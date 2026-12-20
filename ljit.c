@@ -889,9 +889,15 @@ void luaJ_freeproto_ (lua_State *L, Proto *p) {
 ** =======================================================
 */
 
-/* hotness counter underflow at a call: compile; can we enter? */
-int luaJ_hotcall (lua_State *L, Proto *p) {
-  return luaJ_compile(L, p);
+/* the interpreter is about to run 'ci' at 'savedpc' (a call, a return
+   into it or a resume) and either its prototype is compiled or its
+   hotness counter underflowed: compile if needed; can we enter compiled
+   code there now? */
+int luaJ_hotentry (lua_State *L, CallInfo *ci) {
+  Proto *p = ci_func(ci)->p;
+  if (L->hookmask != 0)  /* compiled code never runs with hooks on */
+    return 0;
+  return (p->jit_entry != NULL || luaJ_compile(L, p));
 }
 
 

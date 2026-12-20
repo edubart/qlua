@@ -109,7 +109,7 @@ LUAI_FUNC void luaJ_closestate (lua_State *L);
 LUAI_FUNC void luaJ_initproto (lua_State *L, Proto *p);
 LUAI_FUNC void luaJ_freeproto_ (lua_State *L, Proto *p);
 LUAI_FUNC int luaJ_compile (lua_State *L, Proto *p);
-LUAI_FUNC int luaJ_hotcall (lua_State *L, Proto *p);
+LUAI_FUNC int luaJ_hotentry (lua_State *L, CallInfo *ci);
 LUAI_FUNC int luaJ_backedge (lua_State *L, CallInfo *ci);
 LUAI_FUNC uintptr_t luaJ_run (lua_State *L, CallInfo *ci);
 LUAI_FUNC void luaJ_interp (lua_State *L, CallInfo *ci);
