@@ -89,6 +89,13 @@ RM= rm -f
 
 
 
+# Build layout.  The default compiles the core, the standard libraries
+# and the JIT runtime as ONE translation unit (onelua.c with MAKE_LIB, see
+# there): internal functions become static and GCC inlines across modules.
+# 'make SEPARATE=1' compiles every file separately (the upstream layout).
+# 'make pgo' is an optional profile-guided build (see 'pgo' below).
+SEPARATE=
+
 # Copy-and-patch JIT (ljit*.c).  'make JIT=0' builds the stock
 # interpreter only.  With JIT=1 (default) the JIT is built when the
 # toolchain probe passes (GCC on x86_64 Linux with preserve_none and
@@ -149,12 +156,18 @@ BOOT_T= lua_boot
 LIBS = -lm
 
 CORE_T=	liblua.a
+ifeq ($(SEPARATE),)
+CORE_O=	onelib.o
+AUX_O=
+LIB_O=
+else
 CORE_O=	lapi.o lcode.o lctype.o ldebug.o ldo.o ldump.o lfunc.o lgc.o llex.o \
 	lmem.o lobject.o lopcodes.o lparser.o lstate.o lstring.o ltable.o \
 	ltm.o lundump.o lvm.o lzio.o ltests.o $(JIT_O)
 AUX_O=	lauxlib.o
 LIB_O=	lbaselib.o ldblib.o liolib.o lmathlib.o loslib.o ltablib.o lstrlib.o \
 	lutf8lib.o loadlib.o lcorolib.o linit.o
+endif
 
 LUA_T=	lua
 LUA_O=	lua.o
@@ -172,15 +185,56 @@ o:	$(ALL_O)
 a:	$(ALL_A)
 
 $(CORE_T): $(CORE_O) $(AUX_O) $(LIB_O)
-	$(AR) $@ $?
+	$(RM) $@
+	$(AR) $@ $^
 	$(RANLIB) $@
 
+# the amalgamation: core + libraries + JIT runtime (onelua.c lists the
+# ljit_r_*.c files; check it lists all of them)
+onelib.o: onelua.c $(JIT_GEN)
+	$(CC) $(CFLAGS) $(PGO_CFLAGS) -DMAKE_LIB -c onelua.c -o $@
+
+# Optional profile-guided build of the amalgamation (never the stencils,
+# whose code must stay exactly as compiled): 'make pgo' builds an
+# instrumented 'lua', runs the benchmark suite (bench/*.lua, interpreter
+# and JIT) to train it, and rebuilds with the profile.  The profile lives
+# in .pgo/; 'make clean' removes it.  A later plain 'make' keeps the PGO
+# binary until a source changes.
+PGO_DIR= $(CURDIR)/.pgo
+PGO_TRAIN= binarytrees closures fannkuch fib heapsort json mandelbrot \
+	nbody richards sieve spectralnorm strings
+ifeq ($(PGO),gen)
+PGO_CFLAGS= -fprofile-generate -fprofile-update=single -fprofile-dir=$(PGO_DIR)
+PGO_LDFLAGS= -fprofile-generate
+else ifeq ($(PGO),use)
+PGO_CFLAGS= -fprofile-use -fprofile-correction -fprofile-partial-training \
+	-fprofile-dir=$(PGO_DIR) -Wno-missing-profile
+endif
+
+pgo:
+	$(RM) -r $(PGO_DIR) onelib.o $(CORE_T) $(LUA_T)
+	$(MAKE) PGO=gen $(LUA_T)
+	cd bench && for b in $(PGO_TRAIN); do \
+	  LUA_JIT=0 timeout 60 ../$(LUA_T) $$b.lua >/dev/null || exit 1; \
+	  LUA_JIT=1 timeout 60 ../$(LUA_T) $$b.lua >/dev/null || exit 1; done
+	$(RM) onelib.o $(CORE_T) $(LUA_T)
+	$(MAKE) PGO=use
+
+ifeq ($(JIT_OK)/$(SEPARATE),1/)
+JIT_R_MISSING:= $(filter-out $(shell sed -n 's/^\#include "\(ljit_r_[a-z0-9_]*\.c\)"/\1/p' onelua.c),$(wildcard ljit_r_*.c))
+ifneq ($(JIT_R_MISSING),)
+$(error onelua.c does not include $(JIT_R_MISSING); add it there (or use SEPARATE=1))
+endif
+endif
+
 $(LUA_T): $(LUA_O) $(CORE_T)
-	$(CC) -o $@ $(MYLDFLAGS) $(LUA_O) $(CORE_T) $(LIBS) $(MYLIBS) $(DL)
+	$(CC) -o $@ $(MYLDFLAGS) $(PGO_LDFLAGS) $(LUA_O) $(CORE_T) $(LIBS) $(MYLIBS) $(DL)
 
 
 clean:
-	$(RM) $(ALL_T) $(ALL_O) $(BOOT_T) ljit_stencils.h ljit*.o
+	$(RM) $(ALL_T) $(ALL_O) $(BOOT_T) ljit_stencils.h ljit*.o l*.o onelib.o \
+	  *.d
+	$(RM) -r $(PGO_DIR)
 
 # bootstrap interpreter (JIT off) that runs ljitgen.lua at build time
 $(BOOT_T): onelua.c
@@ -188,7 +242,8 @@ $(BOOT_T): onelua.c
 
 # stencil objects: fixed flags + the core's -D/-U/-I
 ljit_s_%.base.o: ljit_s_%.c ljit_stencil.h ljit_emit.h ljit.h makefile
-	$(CC) $(STENCIL_CFLAGS) $(filter -D% -U% -I%,$(CFLAGS)) -c $< -o $@
+	$(CC) $(STENCIL_CFLAGS) $(filter -D% -U% -I%,$(CFLAGS)) -MMD -MP \
+	  -c $< -o $@
 
 ljit_stencils.h: $(BOOT_T) ljitgen.lua $(JIT_S_O)
 	./$(BOOT_T) ljitgen.lua -o $@ $(addprefix base:,$(JIT_S_O))
@@ -197,6 +252,11 @@ ljit.o $(JIT_R_O): ljit_stencils.h ljit.h ljit_emit.h
 ljit.o: ljit_x86_64.h
 ljit.o ljit_r_t2.o ljit_s_t2.base.o: ljit_t2.h
 $(ALL_O): ljit.h
+
+# header dependencies (complete, compiler-generated; the list at the end
+# of this file is upstream's and covers the core only)
+override CFLAGS+= -MMD -MP
+-include $(wildcard *.d)
 
 depend:
 	@$(CC) $(CFLAGS) -MM *.c
