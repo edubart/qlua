@@ -218,6 +218,40 @@ static void growstrtab (lua_State *L, stringtable *tb) {
 /*
 ** Checks whether short string exists and reuses it or creates a new one.
 */
+/*
+** Equality of 'l' bytes at 'a' and 'b', for short strings whose
+** lengths are already known to be equal: overlapping word loads that
+** never read past either end, instead of a 'memcmp' call (through the
+** PLT) for a few bytes.
+*/
+static l_inline int shrstreq (const char *a, const char *b, size_t l) {
+  if (l >= 8) {
+    size_t i;
+    unsigned long long x, y;
+    for (i = 0; i + 8 < l; i += 8) {
+      memcpy(&x, a + i, 8); memcpy(&y, b + i, 8);
+      if (x != y) return 0;
+    }
+    memcpy(&x, a + l - 8, 8); memcpy(&y, b + l - 8, 8);  /* last 8 bytes */
+    return x == y;
+  }
+  else if (l >= 4) {
+    unsigned int x1, y1, x2, y2;
+    memcpy(&x1, a, 4); memcpy(&y1, b, 4);
+    memcpy(&x2, a + l - 4, 4); memcpy(&y2, b + l - 4, 4);
+    return ((x1 ^ y1) | (x2 ^ y2)) == 0;
+  }
+  else if (l >= 2) {
+    unsigned short x1, y1, x2, y2;
+    memcpy(&x1, a, 2); memcpy(&y1, b, 2);
+    memcpy(&x2, a + l - 2, 2); memcpy(&y2, b + l - 2, 2);
+    return ((x1 ^ y1) | (x2 ^ y2)) == 0;
+  }
+  else
+    return (l == 0 || a[0] == b[0]);
+}
+
+
 static TString *internshrstr (lua_State *L, const char *str, size_t l) {
   TString *ts;
   global_State *g = G(L);
@@ -227,7 +261,7 @@ static TString *internshrstr (lua_State *L, const char *str, size_t l) {
   lua_assert(str != NULL);  /* otherwise 'memcmp'/'memcpy' are undefined */
   for (ts = *list; ts != NULL; ts = ts->u.hnext) {
     if (ts->hash == h && l == cast_uint(ts->shrlen) &&
-        (memcmp(str, getshrstr(ts), l * sizeof(char)) == 0)) {
+        shrstreq(str, getshrstr(ts), l * sizeof(char))) {
       /* found! */
       if (isdead(g, ts))  /* dead (but not collected yet)? */
         changewhite(ts);  /* resurrect it */
