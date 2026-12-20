@@ -36,6 +36,11 @@ local function leaf()
   if r <= 8 then return K() end
   if r == 9 then return "t[" .. pick{"1", "2", "3", "IX", "IX"} .. "]" end
   if r == 10 then return pick{"U1", "U2", "U3", "c"} end
+  if r == 11 and R(4) == 1 then return "G(" .. pick(LOC) .. ")" end
+  if r == 11 and R(2) == 1 then  -- a call (inlined small leaf functions)
+    local function arg() return pick{pick(LOC), K(), "IX"} end
+    return pick{"G1", "G2"} .. "(" .. arg() .. ", " .. arg() .. ")"
+  end
   return "IX"
 end
 local function nexpr(d)
@@ -51,7 +56,23 @@ local function cond()
   return nexpr(1) .. " " .. pick{"<", "<=", "==", "~=", ">", ">="} .. " " .. nexpr(1)
 end
 local function stmt(depth)
-  local r = R(12)
+  local r = R(19)
+  -- call-outs (instructions a region runs through their tier-1 stencil)
+  if r == 13 then return pick(LOC) .. " = G(" .. nexpr(1) .. "); " end
+  if r == 14 then return "t.f = " .. nexpr(1) .. "; " .. pick(LOC) .. " = t.f; " end
+  if r == 15 then return "SL(" .. pick{"1", "2.5", "'x'", "nil", "MX"} .. "); " end
+  if r == 16 then return pick(LOC) .. " = " .. pick{"#t", pick(LOC) .. " ^ 2", "U4 .. ''", "-#t"} .. "; " end
+  if r == 17 then return "U3 = " .. pick(LOC) .. "; " end
+  -- a small loop nest (inner loop with an inlinable call and a field)
+  if r == 18 and depth < 1 then
+    return "for q = " .. pick{"1, 3", "1, 2.5", "0, -1, -1", "1, 4"} .. " do " ..
+      pick(LOC) .. " = G1(" .. pick(LOC) .. ", q); " ..
+      pick{"", "t.g = q; ", pick(LOC) .. " = " .. nexpr(1) .. "; "} .. "end; "
+  end
+  -- the inlined callee replaced by a call-out (fresh Proto, maybe at the
+  -- address of the one just collected)
+  if r == 19 then return "SW(); " end
+  r = R(12)
   if r <= 4 then return pick(LOC) .. " = " .. nexpr() .. "; " end
   if r == 5 then return pick(LOC) .. " = " .. pick(LOC) .. "; " end
   if r == 6 then return "t[" .. pick{"IX", "IX", "1", "2", "9", "(IX + 1)"} .. "] = " .. nexpr(1) .. "; " end
@@ -85,6 +106,20 @@ end
 local function out(...) local t = table.pack(...); for i = 1, t.n do t[i] = canon(t[i]) end
   OUT[#OUT + 1] = table.concat(t, ",") end
 local U1, U2, U3 = 1, 2.5, 3
+local U4 = "s"
+local gcount = 0
+-- call-out helpers: G returns its argument or, now and then, another
+-- type; SL changes a local of its caller (a, b or c) with debug.setlocal
+local function G(x)
+  gcount = gcount + 1
+  local r = gcount % 13
+  if r == 0 then return 0.5 elseif r == 5 then return 7 elseif r == 9 and gcount % 3 == 0 then return nil end
+  return x
+end
+local function SL(v)
+  gcount = gcount + 1
+  if gcount % 4 == 0 then debug.setlocal(2, 1 + gcount % 3, v) end
+end
 local mt = {__index = function(t, k) return 0.25 end,
   __newindex = function(t, k, v) rawset(t, k, v) end,
   __add = function(a, b) return 1 end, __lt = function() return true end}
@@ -97,6 +132,31 @@ local function mk(kind)
   if kind == 6 then return {MX, MN, -1, 0, 1, 2, 3, 4} end
   if kind == 7 then return {1, "2", 3, {}, 5, 6, 7, 8} end
   return {}
+end
+local LF = {
+  function(x, y) return x + y end,
+  function(x, y) local z = x * y - 1; return z / 2 end,
+  function(x, y) return x * 3 - y end,
+  function(x, y) x = x + 1; return x * y end,
+  function(x, y) return (x // 3) + (y % 5) end,
+  function(x, y) return -x end,
+  function(x, y) return 2.5 * x + y * 0.5 end,
+  function(x, y) return x & 7 | y << 2 end,
+  function(x, y) return x end,
+  function(x, y) local a, b, c, d = x + 1, y + 2, x * y, x - y; return (a * b + c) * d end,
+  math.max,
+}
+local G1, G2 = LF[1], LF[2]
+local SRC = {"return function(x, y) return x + y * 2 end",
+  "return function(x, y) return x - y * 2 end",
+  "return function(x, y) return x * 0.5 end"}
+local swn = 0
+local function SW()
+  swn = swn + 1
+  if swn % 7 == 0 then
+    G1 = nil; collectgarbage()
+    G1 = load(SRC[swn % 3 + 1])()
+  end
 end
 local vals = {0, 1, -1, 2, 3, 7, 0.5, -2.5, -0.0, 1/0, 0/0, MX, MN, 2^53, nil, false, true, "3", "x", 10, 4.0}
 ]])
@@ -131,6 +191,9 @@ w("  local h = (it * 7 + " .. R(100) .. ") % 23")
 w("  if it % 5 == 0 then U1 = vals[it % #vals + 1] end")
 w("  if it % 7 == 0 then U2 = (it % 2 == 0) and 0.5 or 3 end")
 w("  if it % 11 == 0 then U3 = vals[(it * 3) % #vals + 1] end")
+w("  if it % 6 == 0 then G1 = LF[(h + it) % #LF + 1] end")
+w("  if it % 13 == 0 then G2 = LF[(h * 3) % #LF + 1] end")
+w("  if it == 33 then G2 = mt end")
 for f = 1, NF do
   setflavor(FL[f])
   w("  do")

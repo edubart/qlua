@@ -21,6 +21,16 @@
 ** to their slots (value + tag) and continues in the generic tier-1 code
 ** of the same pc (or in the interpreter).
 **
+** Call-outs: an instruction tier 2 does not specialize (calls, field
+** accesses, ...) runs its own tier-1 stencil inside the region: all
+** cached registers are written back first (so the slots are current for
+** anything it may raise, call, collect or yield, and for its exits to
+** the interpreter), its continuation reloads every cached register from
+** its slot through a type guard (a callee may have changed locals with
+** debug.setlocal), and the slots it writes become memory-typed.  An
+** operand in memory used as a number is guard-loaded with the type the
+** slot held at compile time.
+**
 ** Knobs: LUA_JIT_T2=0 disables tier 2; LUA_JIT_STATS adds a tier-2 line.
 */
 
@@ -56,11 +66,18 @@ typedef struct JitT2Ref {
   unsigned char *code;    /* arena block of the region (or NULL) */
   size_t codesize;
   struct JitT2Proto *owner;
+  int retry, ntries;      /* compile again (speculation failed); times */
+  /* retries after a rejection (the frame's types may differ later):
+     the back-edge counts 'cooldown' down to 0, then compiles again */
+  uint32_t cooldown;
+  int nretry;
 } JitT2Ref;
 
 typedef struct JitT2Proto {
   Proto *p;
   int n;
+  int *t1st;      /* [2 * sizecode]: tier-1 stencil and POST companion of
+                     each pc (call-outs run them inside regions) */
   JitT2Ref r[1];  /* [n] */
 } JitT2Proto;
 
@@ -75,6 +92,7 @@ __attribute__((visibility("hidden"))) extern void *luaJ_t2_select (struct JitCtx
 __attribute__((visibility("hidden"))) extern uint64_t luaJ_t2_ref (void *t2, int pc);
 __attribute__((visibility("hidden"))) extern void luaJ_t2_free (struct JitState *js, void *t2);
 __attribute__((visibility("hidden"))) extern void luaJ_t2_printstats (void);
+__attribute__((visibility("hidden"))) extern void luaJ_t2_protofree (Proto *f);
 
 #endif
 
