@@ -160,6 +160,8 @@ int luaJ_select_call (JitCtx *J, int pc) {
       J->pcinfo[pc].post = JIT_ST_CALL__post;
       if (b == 2 && getarg(i, POS_C, SIZE_C) == 2)  /* one arg., one result */
         return self ? JIT_ST_CALL__intr1self : JIT_ST_CALL__intr1;
+      if (b == 3 && getarg(i, POS_C, SIZE_C) == 2)  /* two args., one res. */
+        return self ? JIT_ST_CALL__intr2self : JIT_ST_CALL__intr2;
       if (b == 0) return JIT_ST_CALL__b0;
       return self ? JIT_ST_CALL__self : JIT_ST_CALL;
     }

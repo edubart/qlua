@@ -213,6 +213,45 @@ JIT_STENCIL(CALL__intr1self) {
 }
 
 #undef CALL_FAST_C
+
+
+/*
+** CALL with two arguments and one result (B == 3, C == 2): when the
+** callee (not a Lua closure) is string.byte (lstrlib.c), the first
+** argument a string and the second an integer, compute 'string.byte(s,
+** i)' inline: the byte at position i (negative: from the end) or nil
+** when out of range (no value, adjusted to one result).  Anything else
+** (coercions, floats, hooks) takes the normal call.
+*/
+LUAI_FUNC int luaJ_str_byte (lua_State *L);
+
+#define CALL_FAST_C  \
+  if (ttislcf(f) && jit_likely(L->hookmask == 0) &&  \
+      fvalue(f) == (lua_CFunction)JIT_FNADDR(luaJ_str_byte)) {  \
+    TValue *sv = s2v(ra + 1), *iv = s2v(ra + 2);  \
+    if (ttisstring(sv) && ttisinteger(iv)) {  \
+      TString *ts = tsvalue(sv);  \
+      size_t len = tsslen(ts);  \
+      lua_Integer pi = ivalue(iv);  \
+      /* 'posrelatI' and 'getendpos' agree on one position or none */  \
+      size_t k = (pi >= 0) ? (size_t)pi : len + (size_t)pi + 1;  \
+      if (k - 1 < len) { setivalue(f, cast_uchar(getstr(ts)[k - 1])); }  \
+      else { setnilvalue(f); }  /* no value, adjusted to one */  \
+      L->top.p = ra + 1;  \
+      JIT_NEXT();  \
+    }  \
+  }
+
+JIT_STENCIL(CALL__intr2) {
+  CALL_BODY(0)
+}
+
+/* CALL__intr2 that may call its own prototype (see CALL__self) */
+JIT_STENCIL(CALL__intr2self) {
+  CALL_BODY_(0, 1)
+}
+
+#undef CALL_FAST_C
 #define CALL_FAST_C	((void)0)
 
 
