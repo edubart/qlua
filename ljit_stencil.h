@@ -237,6 +237,12 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 #error "no JIT hole accessors for this architecture"
 #endif
 
+/* the same slot, computed by an opaque 'lea': use it on slow paths only,
+   so that GCC does not keep the slot address in a register on the hot
+   path (where loads and stores use base+disp32 directly) */
+#define JIT_SLOWSLOT(h)	({ StkId p_;  \
+	__asm__("leaq %c1(%2), %0" : "=r"(p_) : "i"(_JIT_##h), "r"(base));  \
+	p_; })
 /* stack slot whose byte offset from 'base' is the value of hole 'h' */
 #define JIT_SLOT(h)	((StkId)((char *)base + JIT_U32(h)))
 /* data hole 'h' as an lvalue (accessed RIP-relative) */
