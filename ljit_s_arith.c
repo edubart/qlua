@@ -18,6 +18,9 @@
 ** otherwise the MMBIN* at pc+1 (TARGET).  Variants:
 **   <OP>K__ki  K[C] is an integer that fits in 32 bits (KC_I immediate)
 **   <OP>K__kf  K[C] is a float (the result is always a float)
+** and straight variants (see JIT_STENCIL_STRAIGHT) chosen by the type
+** hints of the operands: <OP>__i, <OP>__f, <OP>K__kis, <OP>K__kfs,
+** ADDI__i, ADDI__f; <OP>__fw tests float x float first.
 */
 
 #define ljit_s_arith_c
@@ -131,6 +134,25 @@ lua_Integer jit_mod (lua_State *L, CallInfo *ci, lua_Integer m,
   }  \
   JIT_GOTO(TARGET); }
 
+/* ARITH_AUX with the float x float case first (same semantics: the
+   cases are disjoint) */
+#define ARITH_AUXF(v1,v2,iop,fop) {  \
+  lua_Number n1_, n2_;  \
+  if (jit_likely(ttisfloat(v1) && ttisfloat(v2))) {  \
+    setfltvalue(JIT_vRA, fop(fltvalue(v1), fltvalue(v2)));  \
+    JIT_NEXT();  \
+  }  \
+  if (ttisinteger(v1) && ttisinteger(v2)) {  \
+    lua_Integer i1_ = ivalue(v1); lua_Integer i2_ = ivalue(v2);  \
+    setivalue(JIT_vRA, iop(i1_, i2_));  \
+    JIT_NEXT();  \
+  }  \
+  if (tonumberns(v1, n1_) && tonumberns(v2, n2_)) {  \
+    setfltvalue(JIT_vRA, fop(n1_, n2_));  \
+    JIT_NEXT();  \
+  }  \
+  JIT_GOTO(TARGET); }
+
 /* op_arithf_aux: numbers -> fop; else MMBIN (TARGET) */
 #define ARITHF_AUX(v1,v2,fop) {  \
   lua_Number n1_, n2_;  \
@@ -172,20 +194,32 @@ lua_Integer jit_mod (lua_State *L, CallInfo *ci, lua_Integer m,
   }  \
   JIT_GOTO(TARGET); }
 
+/* default (types unknown) and variants for hinted types: __i both
+   operands likely integers (straight), __f both likely floats
+   (straight), __fw one likely a float (float first, the mixed case
+   stays warm) */
 #define ARITH_RR(OP,iop,fop)  \
-JIT_STENCIL(OP) { ARITH_AUX(JIT_vRB, JIT_vRC, iop, fop) }
+JIT_STENCIL(OP) { ARITH_AUX(JIT_vRB, JIT_vRC, iop, fop) }  \
+JIT_STENCIL_STRAIGHT(OP##__i) { ARITH_AUX(JIT_vRB, JIT_vRC, iop, fop) }  \
+JIT_STENCIL_STRAIGHT(OP##__f) { ARITH_AUXF(JIT_vRB, JIT_vRC, iop, fop) }  \
+JIT_STENCIL(OP##__fw) { ARITH_AUXF(JIT_vRB, JIT_vRC, iop, fop) }
 
 #define ARITHF_RR(OP,fop)  \
 JIT_STENCIL(OP) { ARITHF_AUX(JIT_vRB, JIT_vRC, fop) }
 
+/* __ki/__kf by the type of K[C]; the straight __kis/__kfs when R[B] is
+   likely an integer/a float too */
 #define ARITH_K(OP,iop,fop)  \
 JIT_STENCIL(OP) { ARITH_AUX(JIT_vRB, JIT_KC, iop, fop) }  \
 JIT_STENCIL(OP##__ki) ARITH_KI(iop, fop)  \
-JIT_STENCIL(OP##__kf) ARITH_KF(fop)
+JIT_STENCIL_STRAIGHT(OP##__kis) ARITH_KI(iop, fop)  \
+JIT_STENCIL(OP##__kf) ARITH_KF(fop)  \
+JIT_STENCIL_STRAIGHT(OP##__kfs) ARITH_KF(fop)
 
 #define ARITHF_K(OP,fop)  \
 JIT_STENCIL(OP) { ARITHF_AUX(JIT_vRB, JIT_KC, fop) }  \
-JIT_STENCIL(OP##__kf) ARITH_KF(fop)
+JIT_STENCIL(OP##__kf) ARITH_KF(fop)  \
+JIT_STENCIL_STRAIGHT(OP##__kfs) ARITH_KF(fop)
 
 
 ARITH_RR(ADD, ji_add, jf_add)
@@ -205,20 +239,27 @@ ARITHF_K(POWK, jf_pow)
 ARITHF_K(DIVK, jf_div)
 
 
-/* op_arithI: R[B] + sC */
-JIT_STENCIL(ADDI) {
-  TValue *v1 = JIT_vRB;
-  lua_Integer imm = (lua_Integer)JIT_S32(SC);
-  if (jit_likely(ttisinteger(v1))) {
-    setivalue(JIT_vRA, ji_add(ivalue(v1), imm));
-    JIT_NEXT();
+/* op_arithI: R[B] + sC; __i/__f straight variants for hinted R[B] */
+#define ADDI_INT(v1,imm,lk)  \
+  if (lk(ttisinteger(v1))) {  \
+    setivalue(JIT_vRA, ji_add(ivalue(v1), imm));  \
+    JIT_NEXT();  \
   }
-  if (ttisfloat(v1)) {
-    setfltvalue(JIT_vRA, jf_add(fltvalue(v1), cast_num(imm)));
-    JIT_NEXT();
+#define ADDI_FLT(v1,imm,lk)  \
+  if (lk(ttisfloat(v1))) {  \
+    setfltvalue(JIT_vRA, jf_add(fltvalue(v1), cast_num(imm)));  \
+    JIT_NEXT();  \
   }
-  JIT_GOTO(TARGET);
-}
+#define BODY_ADDI(first,second) {  \
+  TValue *v1 = JIT_vRB;  \
+  lua_Integer imm = (lua_Integer)JIT_S32(SC);  \
+  first(v1, imm, jit_likely)  \
+  second(v1, imm, )  \
+  JIT_GOTO(TARGET); }
+
+JIT_STENCIL(ADDI) BODY_ADDI(ADDI_INT, ADDI_FLT)
+JIT_STENCIL_STRAIGHT(ADDI__i) BODY_ADDI(ADDI_INT, ADDI_FLT)
+JIT_STENCIL_STRAIGHT(ADDI__f) BODY_ADDI(ADDI_FLT, ADDI_INT)
 
 /* }====================================================== */
 
