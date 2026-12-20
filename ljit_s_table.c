@@ -44,29 +44,30 @@
 	{ luaC_condGC(L, (JIT_SAVEPC(), L->top.p = (c)), (void)0);  \
 	  luai_threadyield(L); }
 
-/* slow paths of GETI/SETI: luaV_finishget/finishset with an integer
-   key (a TValue on the native stack cannot cross a musttail) */
-LUAJ_HELPER void luaJ_h_finishgeti (lua_State *L, const TValue *t,
-                                    lua_Integer k, StkId ra, lu_byte tag)
-                                    LUAJ_COLD;
-LUAJ_HELPER void luaJ_h_finishseti (lua_State *L, const TValue *t,
-                                    lua_Integer k, TValue *val, int hres)
-                                    LUAJ_COLD;
-
 /*
-** luaV_fastget/fastgeti/fastset/fastseti of lvm.h, verbatim except for
-** the branch hint (GCC otherwise lays the slow path out first)
+** Slow paths, TAIL-called (ljit_r_table.c), so that no get/set stencil
+** needs a stack frame: 'luaJ_h_tabslow' redoes the whole instruction
+** (savedpc[-1]) as lvm.c, with its 'Protect' tail, and continues at
+** CONT; 'luaJ_h_tabbarrier' is the GC barrier of a fast set.
 */
-#define T_FASTGET(t,k,res,f,tag) \
-  (tag = (jit_unlikely(!ttistable(t)) ? LUA_VNOTABLE : f(hvalue(t), k, res)))
-#define T_FASTGETI(t,k,res,tag) \
-  if (jit_unlikely(!ttistable(t))) tag = LUA_VNOTABLE; \
-  else { luaH_fastgeti(hvalue(t), k, res, tag); }
-#define T_FASTSET(t,k,val,hres,f) \
-  (hres = (jit_unlikely(!ttistable(t)) ? HNOTATABLE : f(hvalue(t), k, val)))
-#define T_FASTSETI(t,k,val,hres) \
-  if (jit_unlikely(!ttistable(t))) hres = HNOTATABLE; \
-  else { luaH_fastseti(hvalue(t), k, val, hres); }
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci,
+                                             StkId base, void *cont)
+                                             LUAJ_COLD;
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci,
+                                                StkId base, Table *h,
+                                                void *cont);
+
+/* leave for the generic path (the fast attempts had no side effects) */
+#define T_SLOW()  \
+  { JIT_SAVESTATE();  \
+    JIT_MUSTTAIL return luaJ_h_tabslow(L, ci, base, JIT_ADDR(CONT)); }
+
+/* 'luaC_barrierback(L, h, v)' (value parts already loaded), then CONT */
+#define T_BARRIERNEXT(h,vt,vv)  \
+  { if (((vt) & BIT_ISCOLLECTABLE) && isblack(h) && iswhite((vv).gc))  \
+      JIT_MUSTTAIL return luaJ_h_tabbarrier(L, ci, base, (h),  \
+                                            JIT_ADDR(CONT));  \
+    JIT_NEXT(); }
 
 /*
 ** luaH_Hgetshortstr inlined, with the key's hash known when compiling
@@ -92,6 +93,22 @@ TValue *t_hgetshortstr (const Table *h, const TString *key, unsigned hash,
       *cache = (uint32_t)(n - node);
       return gval(n);
     }
+    else {
+      int nx = gnext(n);
+      if (nx == 0)
+        return NULL;
+      n += nx;
+    }
+  }
+}
+
+/* t_hgetshortstr without a cache (key known only at run time) */
+static inline __attribute__((always_inline))
+TValue *t_hgetstr (const Table *h, const TString *key) {
+  Node *n = h->node + lmod(key->hash, sizenode(h));
+  for (;;) {
+    if (keyisshrstr(n) && keyval(n).gc == obj2gco(key))
+      return gval(n);
     else {
       int nx = gnext(n);
       if (nx == 0)
@@ -154,11 +171,7 @@ int t_getstr (lua_State *L, Table *h, const TString *key, unsigned hash,
       jit_likely(t_getstr(L, hvalue(t), tsvalue(JIT_KC),  \
                           (unsigned)JIT_S32(KC_HASH), s2v(ra))))  \
     JIT_NEXT();  \
-  JIT_SAVESTATE();  \
-  luaV_finishget(L, t, JIT_DADDR(KC), ra,  \
-                 ttistable(t) ? LUA_VNIL : LUA_VNOTABLE);  \
-  T_AFTERCALL(X1);  \
-  JIT_NEXT();
+  T_SLOW()
 
 /*
 ** Array-part fast paths (luaH_fastgeti/luaH_fastseti on the hit side
@@ -166,8 +179,9 @@ int t_getstr (lua_State *L, Table *h, const TString *key, unsigned hash,
 ** array[-k] and its tag at (lu_byte*)array + sizeof(unsigned) - 1 + k.
 ** Every load happens before any store, so that GCC does not reload
 ** 'array' after the byte store of the tag (a char store aliases all).
-** On a hit they continue at CONT; otherwise they fall through and the
-** stencil runs its generic path from scratch.
+** On a hit they continue at CONT (an empty slot in a table without a
+** metatable reads nil); otherwise they fall through and the stencil
+** runs its generic path from scratch.
 */
 #define T_ARRGET(t,key,res)  \
   if (jit_likely(ttistable(t))) {  \
@@ -177,9 +191,13 @@ int t_getstr (lua_State *L, Table *h, const TString *key, unsigned hash,
       Value *arr_ = h_->array;  \
       lu_byte tag_ = *(cast(lu_byte*, arr_) + sizeof(unsigned) - 1 + k_);  \
       Value v_ = arr_[-k_];  \
+      TValue *res_ = (res);  \
       if (jit_likely(!tagisempty(tag_))) {  \
-        TValue *res_ = (res);  \
         res_->value_ = v_; settt_(res_, tag_);  \
+        JIT_NEXT();  \
+      }  \
+      if (h_->metatable == NULL) {  \
+        setnilvalue(res_);  \
         JIT_NEXT();  \
       }  \
     }  \
@@ -195,23 +213,17 @@ int t_getstr (lua_State *L, Table *h, const TString *key, unsigned hash,
       const TValue *val_ = (val);  \
       lu_byte vt_ = rawtt(val_);  \
       Value vv_ = val_->value_;  \
-      if (jit_likely(!tagisempty(*tagp_)) ||  \
-          checknoTM(h_->metatable, TM_NEWINDEX)) {  \
+      Table *mt_ = h_->metatable;  \
+      /* no metatable first: then the old tag is not read (a strided  \
+         write that misses the cache does not wait for it) */  \
+      if (jit_likely(mt_ == NULL) || !tagisempty(*tagp_) ||  \
+          (mt_->flags & (1u << TM_NEWINDEX))) {  \
         arr_[-k_] = vv_; *tagp_ = vt_;  \
-        if ((vt_ & BIT_ISCOLLECTABLE) && isblack(h_) && iswhite(vv_.gc))  \
-          luaC_barrierback_(L, obj2gco(h_));  \
-        JIT_NEXT();  \
+        T_BARRIERNEXT(h_, vt_, vv_)  \
       }  \
     }  \
   }
 
-/* absent key in a table without a metatable: the result is nil (the
-   first step of luaV_finishget) */
-#define T_NILIFNOMT(t,tag)  \
-  if (tag != LUA_VNOTABLE && hvalue(t)->metatable == NULL) {  \
-    setnilvalue(s2v(ra));  \
-    JIT_NEXT();  \
-  }
 
 /* upvalue 'idx' of the running closure */
 #define T_UPVAL(idx)	(clLvalue(s2v(ci->func.p))->upvals[idx]->v.p)
@@ -234,21 +246,23 @@ JIT_STENCIL(GETTABLE) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
   TValue *rc = JIT_vRC;
-  lu_byte tag;
-  if (jit_likely(ttisinteger(rc)))
+  if (jit_likely(ttisinteger(rc))) {
     T_ARRGET(rb, ivalue(rc), s2v(ra))
-  if (ttisinteger(rc)) {  /* fast track for integers? */
-    T_FASTGETI(rb, ivalue(rc), s2v(ra), tag);
   }
-  else
-    T_FASTGET(rb, rc, s2v(ra), luaH_get, tag);
-  if (jit_unlikely(tagisempty(tag))) {
-    T_NILIFNOMT(rb, tag)
-    JIT_SAVESTATE();
-    luaV_finishget(L, rb, rc, ra, tag);
-    T_AFTERCALL(X1);
+  else if (ttisshrstring(rc) && jit_likely(ttistable(rb))) {
+    /* luaH_getshortstr inline; absent and no metatable: nil */
+    Table *h = hvalue(rb);
+    const TValue *slot = t_hgetstr(h, tsvalue(rc));
+    if (jit_likely(slot != NULL && !isempty(slot))) {
+      setobj2s(L, ra, slot);
+      JIT_NEXT();
+    }
+    if (h->metatable == NULL) {
+      setnilvalue(s2v(ra));
+      JIT_NEXT();
+    }
   }
-  JIT_NEXT();
+  T_SLOW()
 }
 
 
@@ -256,16 +270,8 @@ JIT_STENCIL(GETI) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
   lua_Integer c = (lua_Integer)JIT_S32(C);  /* S32: no 'C-1' reloc */
-  lu_byte tag;
   T_ARRGET(rb, c, s2v(ra))
-  T_FASTGETI(rb, c, s2v(ra), tag);
-  if (jit_unlikely(tagisempty(tag))) {
-    T_NILIFNOMT(rb, tag)
-    JIT_SAVESTATE();
-    luaJ_h_finishgeti(L, rb, c, ra, tag);
-    T_AFTERCALL(X1);
-  }
-  JIT_NEXT();
+  T_SLOW()
 }
 
 
@@ -341,16 +347,6 @@ JIT_STENCIL(LEN) {
 
 #define T_RKC(isk)	((isk) ? JIT_DADDR(KC) : JIT_vRC)
 
-/* finish a set: barrier on success, 'Protect'-ed luaV_finishset if not */
-#define T_FINISHSET(t,key,rc,hres)  \
-  if (jit_likely(hres == HOK))  \
-    luaV_finishfastset(L, t, rc);  \
-  else {  \
-    JIT_SAVESTATE();  \
-    luaV_finishset(L, t, key, rc, hres);  \
-    T_AFTERCALL(X1);  \
-  }
-
 
 /*
 ** Fast path of a set with a short-string key K[B]: the key exists with
@@ -363,33 +359,30 @@ JIT_STENCIL(LEN) {
     TValue *slot_ = t_hgetshortstr(h_, tsvalue(JIT_KB),  \
                                    (unsigned)JIT_S32(KB_HASH), T_CACHE0);  \
     if (jit_likely(slot_ != NULL)) {  \
+      const TValue *rc_ = (rc);  \
+      lu_byte vt_ = rawtt(rc_);  \
+      Value vv_ = rc_->value_;  \
       if (jit_likely(!ttisnil(slot_))) {  \
-        setobj(L, slot_, rc);  \
-        luaC_barrierback(L, obj2gco(h_), rc);  \
-        JIT_NEXT();  \
+        slot_->value_ = vv_; settt_(slot_, vt_);  \
+        T_BARRIERNEXT(h_, vt_, vv_)  \
       }  \
       else if (h_->metatable == NULL ||  \
                (h_->metatable->flags & (1u << TM_NEWINDEX))) {  \
         /* key present with no value and no __newindex: the  \
            luaH_finishset path of luaV_finishset */  \
-        setobj(L, slot_, rc);  \
+        slot_->value_ = vv_; settt_(slot_, vt_);  \
         invalidateTMcache(h_);  \
-        luaC_barrierback(L, obj2gco(h_), rc);  \
-        JIT_NEXT();  \
+        T_BARRIERNEXT(h_, vt_, vv_)  \
       }  \
     }  \
   }
 
 #define T_SETTABUP(name,isk)  \
 JIT_STENCIL(name) {  \
-  int hres;  \
   TValue *upval = T_UPVAL(JIT_U32(A));  \
   TValue *rc = T_RKC(isk);  \
-  TString *key = tsvalue(JIT_KB);  /* key must be a short string */  \
   T_SETSTR_FAST(upval, rc)  \
-  T_FASTSET(upval, key, rc, hres, luaH_psetshortstr);  \
-  T_FINISHSET(upval, JIT_DADDR(KB), rc, hres)  \
-  JIT_NEXT();  \
+  T_SLOW()  \
 }
 
 T_SETTABUP(SETTABUP, 0)
@@ -399,19 +392,23 @@ T_SETTABUP(SETTABUP__k, 1)
 #define T_SETTABLE(name,isk)  \
 JIT_STENCIL(name) {  \
   StkId ra = JIT_RA;  \
-  int hres;  \
   TValue *rb = JIT_vRB;  /* key (table is in 'ra') */  \
   TValue *rc = T_RKC(isk);  /* value */  \
-  if (jit_likely(ttisinteger(rb)))  \
+  if (jit_likely(ttisinteger(rb))) {  \
     T_ARRSET(s2v(ra), ivalue(rb), rc)  \
-  if (ttisinteger(rb)) {  /* fast track for integers? */  \
-    T_FASTSETI(s2v(ra), ivalue(rb), rc, hres);  \
   }  \
-  else {  \
-    T_FASTSET(s2v(ra), rb, rc, hres, luaH_pset);  \
+  else if (ttisshrstring(rb) && jit_likely(ttistable(s2v(ra)))) {  \
+    /* first case of luaH_psetshortstr: the key has a value */  \
+    Table *h_ = hvalue(s2v(ra));  \
+    TValue *slot_ = t_hgetstr(h_, tsvalue(rb));  \
+    if (jit_likely(slot_ != NULL && !ttisnil(slot_))) {  \
+      lu_byte vt_ = rawtt(rc);  \
+      Value vv_ = rc->value_;  \
+      slot_->value_ = vv_; settt_(slot_, vt_);  \
+      T_BARRIERNEXT(h_, vt_, vv_)  \
+    }  \
   }  \
-  T_FINISHSET(s2v(ra), rb, rc, hres)  \
-  JIT_NEXT();  \
+  T_SLOW()  \
 }
 
 T_SETTABLE(SETTABLE, 0)
@@ -421,19 +418,10 @@ T_SETTABLE(SETTABLE__k, 1)
 #define T_SETI(name,isk)  \
 JIT_STENCIL(name) {  \
   StkId ra = JIT_RA;  \
-  int hres;  \
   lua_Integer b = (lua_Integer)JIT_S32(B);  /* S32: no 'B-1' reloc */  \
   TValue *rc = T_RKC(isk);  \
   T_ARRSET(s2v(ra), b, rc)  \
-  T_FASTSETI(s2v(ra), b, rc, hres);  \
-  if (jit_likely(hres == HOK))  \
-    luaV_finishfastset(L, s2v(ra), rc);  \
-  else {  \
-    JIT_SAVESTATE();  \
-    luaJ_h_finishseti(L, s2v(ra), b, rc, hres);  \
-    T_AFTERCALL(X1);  \
-  }  \
-  JIT_NEXT();  \
+  T_SLOW()  \
 }
 
 T_SETI(SETI, 0)
@@ -443,13 +431,9 @@ T_SETI(SETI__k, 1)
 #define T_SETFIELD(name,isk)  \
 JIT_STENCIL(name) {  \
   StkId ra = JIT_RA;  \
-  int hres;  \
   TValue *rc = T_RKC(isk);  \
-  TString *key = tsvalue(JIT_KB);  /* key must be a short string */  \
   T_SETSTR_FAST(s2v(ra), rc)  \
-  T_FASTSET(s2v(ra), key, rc, hres, luaH_psetshortstr);  \
-  T_FINISHSET(s2v(ra), JIT_DADDR(KB), rc, hres)  \
-  JIT_NEXT();  \
+  T_SLOW()  \
 }
 
 T_SETFIELD(SETFIELD, 0)
