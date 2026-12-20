@@ -672,6 +672,90 @@ static const char *match (MatchState *ms, const char *s, const char *p) {
 
 
 
+/*
+** {======================================================
+** Start-position filter for unanchored searches (find, match, gmatch,
+** gsub). When a pattern (after at most a few leading '(' captures)
+** starts with a single-char item that must match at least once (no
+** suffix, or '+'), 'match' cannot succeed at a position where that
+** item does not match, so the search loops jump over such positions
+** in one scan instead of calling 'match' for each of them.
+** =======================================================
+*/
+
+#define MAXSKIPCAPS	8	/* leading captures looked through */
+
+/*
+** Returns the first item of pattern 'p' (and its end in '*pep') when
+** the filter applies, or NULL. Must be called only where the search
+** loop would call 'match' with this pattern: 'classend' may raise the
+** same "malformed pattern" errors 'match' would raise for this item
+** (with at most MAXSKIPCAPS open captures, 'match' cannot fail earlier).
+*/
+static const char *firstitem (MatchState *ms, const char *p,
+                              const char **pep) {
+  const char *ep;
+  int ncap = 0;
+  while (*p == '(' && p + 1 < ms->p_end && *(p + 1) != ')' &&
+         ncap < MAXSKIPCAPS) {
+    p++; ncap++;
+  }
+  if (p >= ms->p_end)
+    return NULL;
+  switch (*p) {
+    case '(': case ')': return NULL;
+    case '$': {
+      if (p + 1 == ms->p_end) return NULL;  /* end anchor */
+      break;
+    }
+    case L_ESC: {
+      if (p + 1 < ms->p_end) {
+        int c = cast_uchar(*(p + 1));
+        if (c == 'b' || c == 'f' || ('0' <= c && c <= '9'))
+          return NULL;
+      }
+      break;
+    }
+    default: break;
+  }
+  ep = classend(ms, p);
+  if (*ep == '*' || *ep == '?' || *ep == '-')
+    return NULL;  /* item can match the empty string */
+  *pep = ep;
+  return p;
+}
+
+
+/*
+** First position at or after 's' where item [p, ep) matches one char
+** ('ms->src_end' if none): 'match' fails at every position skipped.
+*/
+static const char *skipnomatch (MatchState *ms, const char *s,
+                                const char *p, const char *ep) {
+  const char *e = ms->src_end;
+  switch (*p) {
+    case '.': return s;
+    case L_ESC: {
+      int cl = cast_uchar(*(p + 1));
+      while (s < e && !match_class(cast_uchar(*s), cl)) s++;
+      return s;
+    }
+    case '[': {
+      while (s < e && !matchbracketclass(cast_uchar(*s), p, ep - 1)) s++;
+      return s;
+    }
+    default: {
+      const char *r;
+      if (s >= e) return s;
+      r = (const char *)memchr(s, *p, ct_diff2sz(e - s));
+      return (r != NULL) ? r : e;
+    }
+  }
+}
+
+/* }====================================================== */
+
+
 static const char *lmemfind (const char *s1, size_t l1,
                                const char *s2, size_t l2) {
   if (l2 == 0) return s1;  /* empty strings are everywhere */
@@ -802,12 +886,17 @@ static int str_find_aux (lua_State *L, int find) {
     MatchState ms;
     const char *s1 = s + init;
     int anchor = (*p == '^');
+    const char *fp = NULL, *fep = NULL;  /* start-position filter */
     if (anchor) {
       p++; lp--;  /* skip anchor character */
     }
     prepstate(&ms, L, s, ls, p, lp);
+    if (!anchor && s1 < ms.src_end)
+      fp = firstitem(&ms, p, &fep);
     do {
       const char *res;
+      if (fp != NULL)
+        s1 = skipnomatch(&ms, s1, fp, fep);
       reprepstate(&ms);
       if ((res=match(&ms, s1, p)) != NULL) {
         if (find) {
@@ -847,9 +936,14 @@ typedef struct GMatchState {
 static int gmatch_aux (lua_State *L) {
   GMatchState *gm = (GMatchState *)lua_touserdata(L, lua_upvalueindex(3));
   const char *src;
+  const char *fp = NULL, *fep = NULL;
   gm->ms.L = L;
+  if (gm->src < gm->ms.src_end)
+    fp = firstitem(&gm->ms, gm->p, &fep);
   for (src = gm->src; src <= gm->ms.src_end; src++) {
     const char *e;
+    if (fp != NULL)
+      src = skipnomatch(&gm->ms, src, fp, fep);
     reprepstate(&gm->ms);
     if ((e = match(&gm->ms, src, gm->p)) != NULL && e != gm->lastmatch) {
       gm->src = gm->lastmatch = e;
@@ -961,6 +1055,7 @@ static int str_gsub (lua_State *L) {
   int changed = 0;  /* change flag */
   MatchState ms;
   luaL_Buffer b;
+  const char *fp = NULL, *fep = NULL;  /* start-position filter */
   luaL_argexpected(L, tr == LUA_TNUMBER || tr == LUA_TSTRING ||
                    tr == LUA_TFUNCTION || tr == LUA_TTABLE, 3,
                       "string/function/table");
@@ -969,8 +1064,15 @@ static int str_gsub (lua_State *L) {
     p++; lp--;  /* skip anchor character */
   }
   prepstate(&ms, L, src, srcl, p, lp);
+  if (!anchor && n < max_s && src < ms.src_end)
+    fp = firstitem(&ms, p, &fep);
   while (n < max_s) {
     const char *e;
+    if (fp != NULL) {
+      const char *t = skipnomatch(&ms, src, fp, fep);
+      luaL_addlstring(&b, src, ct_diff2sz(t - src));
+      src = t;
+    }
     reprepstate(&ms);  /* (re)prepare state for new match */
     if ((e = match(&ms, src, p)) != NULL && e != lastmatch) {  /* match? */
       n++;
