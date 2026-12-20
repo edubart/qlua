@@ -26,6 +26,83 @@
 #include "lualib.h"
 #include "llimits.h"
 
+/*
+** qlua: lstrlib is built as part of the core, so its hottest functions
+** read their arguments straight from the stack and push results without
+** going through the public API. An argument that does not already have
+** the expected type falls back to the auxiliary library, which does the
+** usual coercions and raises the usual errors.
+*/
+#include "lapi.h"
+#include "lgc.h"
+#include "lobject.h"
+#include "lstate.h"
+#include "lstring.h"
+
+
+/* size of local arrays for short results */
+#define SHORTBUFF	64
+
+
+/* value of argument 'arg' (>= 1), or NULL when it is absent */
+#define fastarg(L,arg)  \
+  ((L)->ci->func.p + (arg) < (L)->top.p ? s2v((L)->ci->func.p + (arg)) : NULL)
+
+
+static l_inline const char *fcheckstr (lua_State *L, int arg, size_t *len) {
+  const TValue *o = fastarg(L, arg);
+  if (l_likely(o != NULL && ttisstring(o))) {
+    TString *ts = tsvalue(o);
+    return getlstr(ts, *len);
+  }
+  return luaL_checklstring(L, arg, len);
+}
+
+
+static l_inline lua_Integer fcheckint (lua_State *L, int arg) {
+  const TValue *o = fastarg(L, arg);
+  if (l_likely(o != NULL && ttisinteger(o)))
+    return ivalue(o);
+  return luaL_checkinteger(L, arg);
+}
+
+
+static l_inline lua_Integer foptint (lua_State *L, int arg,
+                                     lua_Integer def) {
+  const TValue *o = fastarg(L, arg);
+  if (o == NULL || ttisnil(o))
+    return def;
+  else if (l_likely(ttisinteger(o)))
+    return ivalue(o);
+  return luaL_optinteger(L, arg, def);
+}
+
+
+static l_inline void fpushint (lua_State *L, lua_Integer n) {
+  lua_lock(L);
+  setivalue(s2v(L->top.p), n);
+  api_incr_top(L);
+  lua_unlock(L);
+}
+
+
+/* push a string with length 'len' ('s' may be NULL when 'len' is 0) */
+static l_inline void fpushlstr (lua_State *L, const char *s, size_t len) {
+  TString *ts;
+  lua_lock(L);
+  if (len == 1) {  /* pre-created one-byte string: nothing allocated */
+    setsvalue2s(L, L->top.p, G(L)->onechar[cast_uchar(*s)]);
+    api_incr_top(L);
+  }
+  else {
+    ts = (len == 0) ? luaS_new(L, "") : luaS_newlstr(L, s, len);
+    setsvalue2s(L, L->top.p, ts);
+    api_incr_top(L);
+    luaC_checkGC(L);
+  }
+  lua_unlock(L);
+}
+
 
 /*
 ** maximum number of captures that a pattern can do during
@@ -39,8 +116,8 @@
 
 static int str_len (lua_State *L) {
   size_t l;
-  luaL_checklstring(L, 1, &l);
-  lua_pushinteger(L, (lua_Integer)l);
+  fcheckstr(L, 1, &l);
+  fpushint(L, (lua_Integer)l);
   return 1;
 }
 
@@ -71,7 +148,7 @@ static size_t posrelatI (lua_Integer pos, size_t len) {
 */
 static size_t getendpos (lua_State *L, int arg, lua_Integer def,
                          size_t len) {
-  lua_Integer pos = luaL_optinteger(L, arg, def);
+  lua_Integer pos = foptint(L, arg, def);
   if (pos > (lua_Integer)len)
     return len;
   else if (pos >= 0)
@@ -84,12 +161,12 @@ static size_t getendpos (lua_State *L, int arg, lua_Integer def,
 
 static int str_sub (lua_State *L) {
   size_t l;
-  const char *s = luaL_checklstring(L, 1, &l);
-  size_t start = posrelatI(luaL_checkinteger(L, 2), l);
+  const char *s = fcheckstr(L, 1, &l);
+  size_t start = posrelatI(fcheckint(L, 2), l);
   size_t end = getendpos(L, 3, -1, l);
   if (start <= end)
-    lua_pushlstring(L, s + start - 1, (end - start) + 1);
-  else lua_pushliteral(L, "");
+    fpushlstr(L, s + start - 1, (end - start) + 1);
+  else fpushlstr(L, NULL, 0);
   return 1;
 }
 
@@ -110,8 +187,16 @@ static int str_lower (lua_State *L) {
   size_t l;
   size_t i;
   luaL_Buffer b;
-  const char *s = luaL_checklstring(L, 1, &l);
-  char *p = luaL_buffinitsize(L, &b, l);
+  const char *s = fcheckstr(L, 1, &l);
+  char *p;
+  if (l <= SHORTBUFF) {  /* short result: build it in a local array */
+    char buff[SHORTBUFF];
+    for (i=0; i<l; i++)
+      buff[i] = cast_char(tolower(cast_uchar(s[i])));
+    fpushlstr(L, buff, l);
+    return 1;
+  }
+  p = luaL_buffinitsize(L, &b, l);
   for (i=0; i<l; i++)
     p[i] = cast_char(tolower(cast_uchar(s[i])));
   luaL_pushresultsize(&b, l);
@@ -123,8 +208,16 @@ static int str_upper (lua_State *L) {
   size_t l;
   size_t i;
   luaL_Buffer b;
-  const char *s = luaL_checklstring(L, 1, &l);
-  char *p = luaL_buffinitsize(L, &b, l);
+  const char *s = fcheckstr(L, 1, &l);
+  char *p;
+  if (l <= SHORTBUFF) {  /* short result: build it in a local array */
+    char buff[SHORTBUFF];
+    for (i=0; i<l; i++)
+      buff[i] = cast_char(toupper(cast_uchar(s[i])));
+    fpushlstr(L, buff, l);
+    return 1;
+  }
+  p = luaL_buffinitsize(L, &b, l);
   for (i=0; i<l; i++)
     p[i] = cast_char(toupper(cast_uchar(s[i])));
   luaL_pushresultsize(&b, l);
@@ -138,8 +231,8 @@ static int str_upper (lua_State *L) {
 */
 static int str_rep (lua_State *L) {
   size_t len, lsep;
-  const char *s = luaL_checklstring(L, 1, &len);
-  lua_Integer n = luaL_checkinteger(L, 2);
+  const char *s = fcheckstr(L, 1, &len);
+  lua_Integer n = fcheckint(L, 2);
   const char *sep = luaL_optlstring(L, 3, "", &lsep);
   if (n <= 0 || (len | lsep) == 0)
     lua_pushliteral(L, "");  /* no repetitions or both strings empty */
@@ -165,12 +258,16 @@ static int str_rep (lua_State *L) {
 
 static int str_byte (lua_State *L) {
   size_t l;
-  const char *s = luaL_checklstring(L, 1, &l);
-  lua_Integer pi = luaL_optinteger(L, 2, 1);
+  const char *s = fcheckstr(L, 1, &l);
+  lua_Integer pi = foptint(L, 2, 1);
   size_t posi = posrelatI(pi, l);
   size_t pose = getendpos(L, 3, pi, l);
   int n, i;
   if (posi > pose) return 0;  /* empty interval; return no values */
+  if (posi == pose) {  /* common case: one byte */
+    fpushint(L, cast_uchar(s[posi - 1]));
+    return 1;
+  }
   if (l_unlikely(pose - posi >= (size_t)INT_MAX))  /* arithmetic overflow? */
     return luaL_error(L, "string slice too long");
   n = (int)(pose -  posi) + 1;
@@ -181,11 +278,22 @@ static int str_byte (lua_State *L) {
 }
 
 
-static int str_char (lua_State *L) {
+static int str_char_aux (lua_State *L) {
   int n = lua_gettop(L);  /* number of arguments */
   int i;
   luaL_Buffer b;
-  char *p = luaL_buffinitsize(L, &b, cast_uint(n));
+  char *p;
+  if (n <= 16) {  /* few arguments: build the result in a local array */
+    char buff[16];
+    for (i=1; i<=n; i++) {
+      lua_Unsigned c = (lua_Unsigned)fcheckint(L, i);
+      luaL_argcheck(L, c <= (lua_Unsigned)UCHAR_MAX, i, "value out of range");
+      buff[i - 1] = cast_char(cast_uchar(c));
+    }
+    fpushlstr(L, buff, cast_uint(n));
+    return 1;
+  }
+  p = luaL_buffinitsize(L, &b, cast_uint(n));
   for (i=1; i<=n; i++) {
     lua_Unsigned c = (lua_Unsigned)luaL_checkinteger(L, i);
     luaL_argcheck(L, c <= (lua_Unsigned)UCHAR_MAX, i, "value out of range");
@@ -193,6 +301,21 @@ static int str_char (lua_State *L) {
   }
   luaL_pushresultsize(&b, cast_uint(n));
   return 1;
+}
+
+
+/* common case 'string.char(c)' with an integer 'c' in range */
+static int str_char (lua_State *L) {
+  StkId arg = L->ci->func.p + 1;
+  if (L->top.p - arg == 1 && ttisinteger(s2v(arg)) &&
+      l_castS2U(ivalue(s2v(arg))) <= (lua_Unsigned)UCHAR_MAX) {
+    lua_lock(L);
+    setsvalue2s(L, L->top.p, G(L)->onechar[ivalue(s2v(arg))]);
+    api_incr_top(L);
+    lua_unlock(L);
+    return 1;
+  }
+  return str_char_aux(L);
 }
 
 
@@ -426,9 +549,17 @@ static const char *classend (MatchState *ms, const char *p) {
 }
 
 
-static int match_class (int c, int cl) {
+/*
+** ASCII 'a'-'z' are lower-case letters, and their own 'tolower', in
+** every locale (POSIX requires them in class 'lower'), so the class
+** letter is decoded without calling 'tolower'/'islower' for them.
+*/
+#define asciilower(cl)	((unsigned)((cl) - 'a') <= (unsigned)('z' - 'a'))
+
+
+static l_inline int match_class (int c, int cl) {
   int res;
-  switch (tolower(cl)) {
+  switch (asciilower(cl) ? cl : tolower(cl)) {
     case 'a' : res = isalpha(c); break;
     case 'c' : res = iscntrl(c); break;
     case 'd' : res = isdigit(c); break;
@@ -442,7 +573,44 @@ static int match_class (int c, int cl) {
     case 'z' : res = (c == 0); break;  /* deprecated option */
     default: return (cl == c);
   }
-  return (islower(cl) ? res : !res);
+  return ((asciilower(cl) || islower(cl)) ? res : !res);
+}
+
+
+/*
+** Scan from 's' (up to 'e') while 'match_class(c, cl) == want'; return
+** the first position where that fails. The class letter is decoded once
+** per scan instead of once per character; the character tests are the
+** same <ctype.h> functions 'match_class' uses (same locale behavior).
+*/
+#define CLASSSCAN(test)  \
+  if (pos == want) { while (s < e && test(cast_uchar(*s))) s++; }  \
+  else { while (s < e && !test(cast_uchar(*s))) s++; }  \
+  return s;
+
+#define iszeroc(c)	((c) == 0)
+
+static const char *classscan (const char *s, const char *e, int cl,
+                              int want) {
+  int pos = (asciilower(cl) || islower(cl));
+  switch (asciilower(cl) ? cl : tolower(cl)) {
+    case 'a' : CLASSSCAN(isalpha)
+    case 'c' : CLASSSCAN(iscntrl)
+    case 'd' : CLASSSCAN(isdigit)
+    case 'g' : CLASSSCAN(isgraph)
+    case 'l' : CLASSSCAN(islower)
+    case 'p' : CLASSSCAN(ispunct)
+    case 's' : CLASSSCAN(isspace)
+    case 'u' : CLASSSCAN(isupper)
+    case 'w' : CLASSSCAN(isalnum)
+    case 'x' : CLASSSCAN(isxdigit)
+    case 'z' : CLASSSCAN(iszeroc)
+    default: {
+      if (want) { while (s < e && cast_uchar(*s) == cl) s++; }
+      else { while (s < e && cast_uchar(*s) != cl) s++; }
+      return s;
+    }
+  }
 }
 
 
@@ -505,11 +673,36 @@ static const char *matchbalance (MatchState *ms, const char *s,
 }
 
 
+/*
+** Number of consecutive characters from 's' matching the single-char
+** item 'p'..'ep' (same result as calling 'singlematch' in a loop).
+*/
+static ptrdiff_t itemspan (MatchState *ms, const char *s, const char *p,
+                           const char *ep) {
+  const char *e = ms->src_end;
+  const char *q = s;
+  if (s >= e)
+    return 0;
+  switch (*p) {
+    case '.': return e - s;
+    case L_ESC: return classscan(s, e, cast_uchar(*(p+1)), 1) - s;
+    case '[': {
+      while (q < e && matchbracketclass(cast_uchar(*q), p, ep-1))
+        q++;
+      return q - s;
+    }
+    default: {
+      while (q < e && *q == *p)
+        q++;
+      return q - s;
+    }
+  }
+}
+
+
 static const char *max_expand (MatchState *ms, const char *s,
                                  const char *p, const char *ep) {
-  ptrdiff_t i = 0;  /* counts maximum expand for item */
-  while (singlematch(ms, s + i, p, ep))
-    i++;
+  ptrdiff_t i = itemspan(ms, s, p, ep);  /* counts maximum expand for item */
   /* keeps trying to match with the maximum repetitions */
   while (i>=0) {
     const char *res = match(ms, (s+i), ep+1);
@@ -735,11 +928,7 @@ static const char *skipnomatch (MatchState *ms, const char *s,
   const char *e = ms->src_end;
   switch (*p) {
     case '.': return s;
-    case L_ESC: {
-      int cl = cast_uchar(*(p + 1));
-      while (s < e && !match_class(cast_uchar(*s), cl)) s++;
-      return s;
-    }
+    case L_ESC: return classscan(s, e, cast_uchar(*(p + 1)), 0);
     case '[': {
       while (s < e && !matchbracketclass(cast_uchar(*s), p, ep - 1)) s++;
       return s;
@@ -814,7 +1003,7 @@ static void push_onecapture (MatchState *ms, int i, const char *s,
   const char *cap;
   ptrdiff_t l = get_onecapture(ms, i, s, e, &cap);
   if (l != CAP_POSITION)
-    lua_pushlstring(ms->L, cap, cast_sizet(l));
+    fpushlstr(ms->L, cap, cast_sizet(l));
   /* else position was already pushed */
 }
 
@@ -844,6 +1033,27 @@ static int nospecials (const char *p, size_t l) {
 /*
 ** Prepare state for matches. These fields are not affected by each match.
 */
+/*
+** If the whole pattern 'p' (without anchor) is one single-char item
+** followed by '*', return the end of the item; otherwise NULL.
+*/
+static const char *singlestar (MatchState *ms, const char *p) {
+  const char *ep;
+  switch (*p) {
+    case '(': case ')': return NULL;
+    case L_ESC: {
+      int c = cast_uchar(*(p + 1));
+      if (c == 'b' || c == 'f' || ('0' <= c && c <= '9'))
+        return NULL;
+      break;
+    }
+    default: break;
+  }
+  ep = classend(ms, p);
+  return (ep + 1 == ms->p_end && *ep == '*') ? ep : NULL;
+}
+
+
 static void prepstate (MatchState *ms, lua_State *L,
                        const char *s, size_t ls, const char *p, size_t lp) {
   ms->L = L;
@@ -865,9 +1075,9 @@ static void reprepstate (MatchState *ms) {
 
 static int str_find_aux (lua_State *L, int find) {
   size_t ls, lp;
-  const char *s = luaL_checklstring(L, 1, &ls);
-  const char *p = luaL_checklstring(L, 2, &lp);
-  size_t init = posrelatI(luaL_optinteger(L, 3, 1), ls) - 1;
+  const char *s = fcheckstr(L, 1, &ls);
+  const char *p = fcheckstr(L, 2, &lp);
+  size_t init = posrelatI(foptint(L, 3, 1), ls) - 1;
   if (init > ls) {  /* start after string's end? */
     luaL_pushfail(L);  /* cannot find anything */
     return 1;
@@ -877,8 +1087,8 @@ static int str_find_aux (lua_State *L, int find) {
     /* do a plain search */
     const char *s2 = lmemfind(s + init, ls - init, p, lp);
     if (s2) {
-      lua_pushinteger(L, ct_diff2S(s2 - s) + 1);
-      lua_pushinteger(L, cast_st2S(ct_diff2sz(s2 - s) + lp));
+      fpushint(L, ct_diff2S(s2 - s) + 1);
+      fpushint(L, cast_st2S(ct_diff2sz(s2 - s) + lp));
       return 2;
     }
   }
@@ -891,6 +1101,18 @@ static int str_find_aux (lua_State *L, int find) {
       p++; lp--;  /* skip anchor character */
     }
     prepstate(&ms, L, s, ls, p, lp);
+    if (anchor && lp >= 2 && (fep = singlestar(&ms, p)) != NULL) {
+      /* '^item*': no backtracking, no captures */
+      const char *res = s1 + itemspan(&ms, s1, p, fep);
+      reprepstate(&ms);
+      if (find) {
+        fpushint(L, ct_diff2S(s1 - s) + 1);  /* start */
+        fpushint(L, ct_diff2S(res - s));   /* end */
+        return 2;
+      }
+      else
+        return push_captures(&ms, s1, res);
+    }
     if (!anchor && s1 < ms.src_end)
       fp = firstitem(&ms, p, &fep);
     do {
@@ -900,8 +1122,8 @@ static int str_find_aux (lua_State *L, int find) {
       reprepstate(&ms);
       if ((res=match(&ms, s1, p)) != NULL) {
         if (find) {
-          lua_pushinteger(L, ct_diff2S(s1 - s) + 1);  /* start */
-          lua_pushinteger(L, ct_diff2S(res - s));   /* end */
+          fpushint(L, ct_diff2S(s1 - s) + 1);  /* start */
+          fpushint(L, ct_diff2S(res - s));   /* end */
           return push_captures(&ms, NULL, 0) + 2;
         }
         else
@@ -956,9 +1178,9 @@ static int gmatch_aux (lua_State *L) {
 
 static int gmatch (lua_State *L) {
   size_t ls, lp;
-  const char *s = luaL_checklstring(L, 1, &ls);
-  const char *p = luaL_checklstring(L, 2, &lp);
-  size_t init = posrelatI(luaL_optinteger(L, 3, 1), ls) - 1;
+  const char *s = fcheckstr(L, 1, &ls);
+  const char *p = fcheckstr(L, 2, &lp);
+  size_t init = posrelatI(foptint(L, 3, 1), ls) - 1;
   GMatchState *gm;
   lua_settop(L, 2);  /* keep strings on closure to avoid being collected */
   gm = (GMatchState *)lua_newuserdatauv(L, sizeof(GMatchState), 0);
@@ -1027,6 +1249,20 @@ static int add_value (MatchState *ms, luaL_Buffer *b, const char *s,
       return 1;  /* something changed */
     }
   }
+  {  /* fast path: a string result that fits in the buffer */
+    const TValue *v = s2v(L->top.p - 1);
+    if (ttisstring(v)) {
+      TString *ts = tsvalue(v);
+      size_t len;
+      const char *str = getlstr(ts, len);
+      if (b->size - b->n >= len) {
+        memcpy(b->b + b->n, str, len * sizeof(char));
+        luaL_addsize(b, len);
+        lua_pop(L, 1);  /* pop string */
+        return 1;  /* something changed */
+      }
+    }
+  }
   if (!lua_toboolean(L, -1)) {  /* nil or false? */
     lua_pop(L, 1);  /* remove value */
     luaL_addlstring(b, s, ct_diff2sz(e - s));  /* keep original text */
@@ -1044,8 +1280,8 @@ static int add_value (MatchState *ms, luaL_Buffer *b, const char *s,
 
 static int str_gsub (lua_State *L) {
   size_t srcl, lp;
-  const char *src = luaL_checklstring(L, 1, &srcl);  /* subject */
-  const char *p = luaL_checklstring(L, 2, &lp);  /* pattern */
+  const char *src = fcheckstr(L, 1, &srcl);  /* subject */
+  const char *p = fcheckstr(L, 2, &lp);  /* pattern */
   const char *lastmatch = NULL;  /* end of last match */
   int tr = lua_type(L, 3);  /* replacement type */
   /* max replacements */

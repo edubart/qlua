@@ -130,6 +130,8 @@ void luaS_clearcache (global_State *g) {
 /*
 ** Initialize the string table and the string cache
 */
+static TString *internshrstr (lua_State *L, const char *str, size_t l);
+
 void luaS_init (lua_State *L) {
   global_State *g = G(L);
   int i, j;
@@ -143,6 +145,11 @@ void luaS_init (lua_State *L) {
   for (i = 0; i < STRCACHE_N; i++)  /* fill cache with valid strings */
     for (j = 0; j < STRCACHE_M; j++)
       g->strcache[i][j] = g->memerrmsg;
+  for (i = 0; i < 256; i++) {  /* pre-create all one-byte strings */
+    char c = cast_char(i);
+    g->onechar[i] = internshrstr(L, &c, 1);
+    luaC_fix(L, obj2gco(g->onechar[i]));  /* they are never collected */
+  }
 }
 
 
@@ -247,7 +254,9 @@ static TString *internshrstr (lua_State *L, const char *str, size_t l) {
 ** new string (with explicit length)
 */
 TString *luaS_newlstr (lua_State *L, const char *str, size_t l) {
-  if (l <= LUAI_MAXSHORTLEN)  /* short string? */
+  if (l == 1)  /* one-byte string? (pre-created by 'luaS_init') */
+    return G(L)->onechar[cast_byte(*str)];
+  else if (l <= LUAI_MAXSHORTLEN)  /* short string? */
     return internshrstr(L, str, l);
   else {
     TString *ts;
