@@ -74,19 +74,25 @@
 	JIT_STENCIL_STRAIGHT(name##__f1b) { BODYF(1, 1) }
 
 
-/* OP_LT/OP_LE: 'op_order' of lvm.c ('FF': float x float first) */
+/* OP_LT/OP_LE: 'op_order' of lvm.c ('FF': float x float first).  The
+   likely case addresses the slots as base+disp32 (JIT_vRA); the others
+   recompute them (JIT_SLOWSLOT), so no slot address is kept in a
+   register on the straight path. */
+#define SRA	s2v(JIT_SLOWSLOT(RA))
+#define SRB	s2v(JIT_SLOWSLOT(RB))
 #define CMP_ORDER_(opi,opf,full,K,B,FF) {  \
-	TValue *ra = JIT_vRA;  \
-	TValue *rb = JIT_vRB;  \
 	int cond;  \
-	if (FF && jit_likely(ttisfloat(ra) && ttisfloat(rb)))  \
-	  cond = opf(fltvalue(ra), fltvalue(rb));  \
-	else if (jit_likely(ttisinteger(ra) && ttisinteger(rb)))  \
-	  cond = opi(ivalue(ra), ivalue(rb));  \
-	else if (!FF && ttisfloat(ra) && ttisfloat(rb))  \
-	  cond = opf(fltvalue(ra), fltvalue(rb));  \
+	if (FF && jit_likely(ttisfloat(JIT_vRA) && ttisfloat(JIT_vRB)))  \
+	  cond = opf(fltvalue(JIT_vRA), fltvalue(JIT_vRB));  \
+	else if (!FF && jit_likely(ttisinteger(JIT_vRA) &&  \
+	                           ttisinteger(JIT_vRB)))  \
+	  cond = opi(ivalue(JIT_vRA), ivalue(JIT_vRB));  \
+	else if (FF && ttisinteger(SRA) && ttisinteger(SRB))  \
+	  cond = opi(ivalue(SRA), ivalue(SRB));  \
+	else if (!FF && ttisfloat(SRA) && ttisfloat(SRB))  \
+	  cond = opf(fltvalue(SRA), fltvalue(SRB));  \
 	else  /* mixed numbers (LTnum/LEnum), strings, metamethods */  \
-	  CMP_PROTECT(cond, full(L, ra, rb), K);  \
+	  CMP_PROTECT(cond, full(L, SRA, SRB), K);  \
 	CMP_JUMP(cond, K, B); }
 #define CMP_ORDER(opi,opf,full,K,B)	CMP_ORDER_(opi,opf,full,K,B,0)
 #define CMP_ORDERF(opi,opf,full,K,B)	CMP_ORDER_(opi,opf,full,K,B,1)
@@ -109,17 +115,18 @@ CMP_DEFINE_IF(LE, BODY_LE, BODY_LEF)
 /* OP_LTI/LEI/GTI/GEI: 'op_orderI' of lvm.c ('FF': float first, e.g.
    for an integral float constant, 'x <= 4.0') */
 #define CMP_ORDERI_(opi,opf,inv,tm,K,B,FF) {  \
-	TValue *ra = JIT_vRA;  \
 	lua_Integer im = JIT_S32(SB);  \
 	int cond;  \
-	if (FF && jit_likely(ttisfloat(ra)))  \
-	  cond = opf(fltvalue(ra), cast_num(im));  \
-	else if (jit_likely(ttisinteger(ra)))  \
-	  cond = opi(ivalue(ra), im);  \
-	else if (!FF && ttisfloat(ra))  \
-	  cond = opf(fltvalue(ra), cast_num(im));  \
+	if (FF && jit_likely(ttisfloat(JIT_vRA)))  \
+	  cond = opf(fltvalue(JIT_vRA), cast_num(im));  \
+	else if (!FF && jit_likely(ttisinteger(JIT_vRA)))  \
+	  cond = opi(ivalue(JIT_vRA), im);  \
+	else if (FF && ttisinteger(SRA))  \
+	  cond = opi(ivalue(SRA), im);  \
+	else if (!FF && ttisfloat(SRA))  \
+	  cond = opf(fltvalue(SRA), cast_num(im));  \
 	else  \
-	  CMP_PROTECT(cond, luaT_callorderiTM(L, ra, (int)im, inv,  \
+	  CMP_PROTECT(cond, luaT_callorderiTM(L, SRA, (int)im, inv,  \
 	              (int)JIT_U32(C), tm), K);  \
 	CMP_JUMP(cond, K, B); }
 #define CMP_ORDERI(opi,opf,inv,tm,K,B)  CMP_ORDERI_(opi,opf,inv,tm,K,B,0)
@@ -145,17 +152,18 @@ CMP_DEFINE_IF(GEI, BODY_GEI, BODY_GEIF)
 /* OP_EQ: luaV_equalobj, Protect-ed as in lvm.c except for the inline
    int/int and float/float cases */
 #define BODY_EQ_(K,B,FF) {  \
-	TValue *ra = JIT_vRA;  \
-	TValue *rb = JIT_vRB;  \
 	int cond;  \
-	if (FF && jit_likely(ttisfloat(ra) && ttisfloat(rb)))  \
-	  cond = luai_numeq(fltvalue(ra), fltvalue(rb));  \
-	else if (jit_likely(ttisinteger(ra) && ttisinteger(rb)))  \
-	  cond = (ivalue(ra) == ivalue(rb));  \
-	else if (!FF && ttisfloat(ra) && ttisfloat(rb))  \
-	  cond = luai_numeq(fltvalue(ra), fltvalue(rb));  \
+	if (FF && jit_likely(ttisfloat(JIT_vRA) && ttisfloat(JIT_vRB)))  \
+	  cond = luai_numeq(fltvalue(JIT_vRA), fltvalue(JIT_vRB));  \
+	else if (!FF && jit_likely(ttisinteger(JIT_vRA) &&  \
+	                           ttisinteger(JIT_vRB)))  \
+	  cond = (ivalue(JIT_vRA) == ivalue(JIT_vRB));  \
+	else if (FF && ttisinteger(SRA) && ttisinteger(SRB))  \
+	  cond = (ivalue(SRA) == ivalue(SRB));  \
+	else if (!FF && ttisfloat(SRA) && ttisfloat(SRB))  \
+	  cond = luai_numeq(fltvalue(SRA), fltvalue(SRB));  \
 	else  \
-	  CMP_PROTECT(cond, luaV_equalobj(L, ra, rb), K);  \
+	  CMP_PROTECT(cond, luaV_equalobj(L, SRA, SRB), K);  \
 	CMP_JUMP(cond, K, B); }
 #define BODY_EQ(K,B)	BODY_EQ_(K,B,0)
 #define BODY_EQF(K,B)	BODY_EQ_(K,B,1)
@@ -165,15 +173,16 @@ CMP_DEFINE_IF(EQ, BODY_EQ, BODY_EQF)
 
 /* OP_EQI: integer immediate */
 #define CMP_EQINT_(kv,K,B,FF) {  \
-	TValue *ra = JIT_vRA;  \
 	lua_Integer im = (kv);  \
 	int cond;  \
-	if (FF && jit_likely(ttisfloat(ra)))  \
-	  cond = luai_numeq(fltvalue(ra), cast_num(im));  \
-	else if (jit_likely(ttisinteger(ra)))  \
-	  cond = (ivalue(ra) == im);  \
-	else if (!FF && ttisfloat(ra))  \
-	  cond = luai_numeq(fltvalue(ra), cast_num(im));  \
+	if (FF && jit_likely(ttisfloat(JIT_vRA)))  \
+	  cond = luai_numeq(fltvalue(JIT_vRA), cast_num(im));  \
+	else if (!FF && jit_likely(ttisinteger(JIT_vRA)))  \
+	  cond = (ivalue(JIT_vRA) == im);  \
+	else if (FF && ttisinteger(SRA))  \
+	  cond = (ivalue(SRA) == im);  \
+	else if (!FF && ttisfloat(SRA))  \
+	  cond = luai_numeq(fltvalue(SRA), cast_num(im));  \
 	else  \
 	  cond = 0;  /* other types cannot be equal to a number */  \
 	CMP_JUMP(cond, K, B); }

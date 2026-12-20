@@ -87,6 +87,7 @@ typedef struct JitState {
   int threshold;    /* LUA_JIT_THRESHOLD */
   int stress;       /* LUA_JIT_STRESS=exit */
   int stats;        /* LUA_JIT_STATS */
+  const char *dump; /* LUA_JIT_DUMP: directory for code dumps, or NULL */
   int arenatried;
   unsigned char *arena;  /* NULL until the first compilation */
   Heap code, data;
@@ -151,6 +152,8 @@ void luaJ_initstate (lua_State *L) {
     js->stress = (s != NULL && strcmp(s, "exit") == 0);
   }
   js->stats = envint("LUA_JIT_STATS", 0);
+  js->dump = getenv("LUA_JIT_DUMP");
+  if (js->dump != NULL && *js->dump == '\0') js->dump = NULL;
   js->set = &jit_base_set;
   for (op = 0; op < NUM_OPCODES; op++)  /* idempotent, process-wide */
     jit_default[op] = findstencil(opnames[op]);
@@ -467,7 +470,68 @@ static int selectst (Comp *C, int pc) {
 ** it (no merging at join points: a loop header sees the state its
 ** preheader left).  Selectors use them only to pick the layout of a
 ** stencil (which path is the straight one), never its semantics.
+** Observed types: a prototype is compiled from a live frame ('ci', at
+** a call, a return into it or a back-edge).  The tag each frame slot
+** holds then seeds the pass (parameters, and at a back-edge every live
+** local) and is the guess for any value the pass cannot type (table and
+** field loads, call results): the slot usually still holds what the
+** same instruction wrote last time (in the previous iteration, or in
+** the previous call of this function, as returns do not clear the
+** stack).  Upvalue loads read the upvalue itself.  Loads from a table
+** the pass knows (an upvalue, a parameter of a non-vararg function, or
+** a table read from those) read it: GETFIELD/GETTABUP/SELF/GETI look the
+** key up, GETTABLE samples the array part.  These are plain reads of
+** live objects (no metamethods, no allocation, no GC).  A wrong guess
+** only costs a jump to the cold part.
 */
+static int tagtype (const TValue *v) {
+  return ttisinteger(v) ? JIT_TY_I : ttisfloat(v) ? JIT_TY_F : JIT_TY_U;
+}
+
+/* type hint of the value of key 'k' in 't'; 'kt' gets it if a table */
+static int peekget (Table *t, const TValue *k, Table **kt) {
+  TValue v;
+  *kt = NULL;
+  if (t == NULL) return JIT_TY_U;
+  setnilvalue(&v);  /* the getters do not write absent values */
+  if (ttisshrstring(k)) luaH_getshortstr(t, tsvalue(k), &v);
+  else if (ttisinteger(k)) luaH_getint(t, ivalue(k), &v);
+  else return JIT_TY_U;
+  if (ttistable(&v)) *kt = hvalue(&v);
+  return tagtype(&v);
+}
+
+/* type hint of an element of 't' read with an unknown key: samples of
+   its array part (the first half: more than half of it is in use after
+   a rehash), if those present agree */
+static int peekarray (Table *t) {
+  static const unsigned frac[] = {2, 3, 4, 8};
+  int i, ty = JIT_TY_U;
+  if (t == NULL || t->asize == 0) return JIT_TY_U;
+  for (i = 0; i < (int)(sizeof(frac) / sizeof(frac[0])); i++) {
+    TValue v;
+    int vt;
+    unsigned k = t->asize / frac[i];
+    if (tagisempty(*getArrTag(t, k))) continue;
+    arr2obj(t, k, &v);
+    vt = tagtype(&v);
+    if (vt == JIT_TY_U || (ty != JIT_TY_U && vt != ty)) return JIT_TY_U;
+    ty = vt;
+  }
+  return ty;
+}
+
+/* 'obs[r]': type observed in slot 'r' of the frame of 'ci' (U if none) */
+static void observe (const CallInfo *ci, const Proto *p,
+                     unsigned char *obs, int nobs) {
+  int r, n = p->maxstacksize;
+  memset(obs, JIT_TY_U, (size_t)nobs);
+  if (ci == NULL) return;
+  if (n > nobs) n = nobs;
+  for (r = 0; r < n; r++)  /* the frame size is allocated (luaD_precall) */
+    obs[r] = (unsigned char)tagtype(s2v(ci->func.p + 1 + r));
+}
+
 static int ktype (const Proto *p, int idx) {
   if (idx < 0 || idx >= p->sizek) return JIT_TY_U;
   if (ttisinteger(&p->k[idx])) return JIT_TY_I;
@@ -482,11 +546,21 @@ static int arithtype (int a, int b) {
   return JIT_TY_U;
 }
 
-static void typehints (JitCtx *J) {
+static void typehints (JitCtx *J, const CallInfo *ci) {
   const Proto *p = J->p;
-  unsigned char ty[MAXARG_A + 4];
+  unsigned char ty[MAXARG_A + 4], obs[MAXARG_A + 4];
+  Table *kt[MAXARG_A + 4];  /* known tables (live objects) or NULL */
+  LClosure *cl = (ci != NULL) ? ci_func(ci) : NULL;
   int pc, r, n = J->sizecode;
-  memset(ty, JIT_TY_U, sizeof(ty));
+  observe(ci, p, obs, (int)sizeof(obs));
+  memcpy(ty, obs, sizeof(ty));
+  for (r = 0; r < MAXARG_A + 4; r++) kt[r] = NULL;
+  if (ci != NULL && !isvararg(p)) {  /* parameters are always live */
+    for (r = 0; r < p->numparams && r < p->maxstacksize; r++) {
+      const TValue *v = s2v(ci->func.p + 1 + r);
+      if (ttistable(v)) kt[r] = hvalue(v);
+    }
+  }
   for (pc = 0; pc < n; pc++) {
     Instruction i = J->code[pc];
     OpCode op = GET_OPCODE(i);
@@ -495,21 +569,23 @@ static void typehints (JitCtx *J) {
     int b = getarg(i, POS_B, SIZE_B), c = getarg(i, POS_C, SIZE_C);
     int bx = getarg(i, POS_Bx, SIZE_Bx);
     int t;
+    Table *kb = kt[b];  /* (before R[A], maybe R[B], is written) */
     if (pi->flags & PF_DEAD) continue;
+    if (testAMode(op)) kt[a] = NULL;  /* (refined below) */
     switch (op) {
-      case OP_MOVE: ty[a] = ty[b]; break;
+      case OP_MOVE: ty[a] = ty[b]; kt[a] = kb; break;
       case OP_LOADI: ty[a] = JIT_TY_I; break;
       case OP_LOADF: ty[a] = JIT_TY_F; break;
       case OP_LOADK: ty[a] = (unsigned char)ktype(p, bx); break;
       case OP_ADDI: case OP_UNM:
         pi->t1 = ty[b]; pi->t2 = JIT_TY_I;
-        ty[a] = (unsigned char)(ty[b] == JIT_TY_F ? JIT_TY_F :
-                                ty[b] == JIT_TY_I ? JIT_TY_I : JIT_TY_U);
+        ty[a] = (unsigned char)(ty[b] != JIT_TY_U ? ty[b] : obs[a]);
         break;
       case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_MODK:
       case OP_IDIVK:
         pi->t1 = ty[b]; pi->t2 = (unsigned char)ktype(p, c);
-        ty[a] = (unsigned char)arithtype(pi->t1, pi->t2);
+        t = arithtype(pi->t1, pi->t2);
+        ty[a] = (unsigned char)(t != JIT_TY_U ? t : obs[a]);
         break;
       case OP_POWK: case OP_DIVK:
         pi->t1 = ty[b]; pi->t2 = (unsigned char)ktype(p, c);
@@ -517,7 +593,8 @@ static void typehints (JitCtx *J) {
         break;
       case OP_ADD: case OP_SUB: case OP_MUL: case OP_MOD: case OP_IDIV:
         pi->t1 = ty[b]; pi->t2 = ty[c];
-        ty[a] = (unsigned char)arithtype(pi->t1, pi->t2);
+        t = arithtype(pi->t1, pi->t2);
+        ty[a] = (unsigned char)(t != JIT_TY_U ? t : obs[a]);
         break;
       case OP_POW: case OP_DIV:
         pi->t1 = ty[b]; pi->t2 = ty[c];
@@ -555,11 +632,47 @@ static void typehints (JitCtx *J) {
       case OP_EXTRAARG: case OP_VARARGPREP:
         break;  /* no register written (or kept as is) */
       case OP_CALL: case OP_TAILCALL: case OP_TFORCALL: case OP_VARARG:
-      case OP_LOADNIL:
-        for (r = a; r < MAXARG_A + 4; r++) ty[r] = JIT_TY_U;
+        for (r = a; r < MAXARG_A + 4; r++) { ty[r] = obs[r]; kt[r] = NULL; }
         break;
-      default:  /* anything else writes R[A] (SELF also R[A+1]) */
-        ty[a] = ty[a + 1] = JIT_TY_U;
+      case OP_LOADNIL:
+        for (r = a; r <= a + b && r < MAXARG_A + 4; r++) ty[r] = JIT_TY_U;
+        break;
+      case OP_GETUPVAL:
+        ty[a] = obs[a];
+        if (cl != NULL && b < cl->nupvalues) {
+          const TValue *v = cl->upvals[b]->v.p;
+          ty[a] = (unsigned char)tagtype(v);
+          if (ttistable(v)) kt[a] = hvalue(v);
+        }
+        break;
+      case OP_GETTABUP:
+        t = JIT_TY_U;
+        if (cl != NULL && b < cl->nupvalues && ttistable(cl->upvals[b]->v.p))
+          t = peekget(hvalue(cl->upvals[b]->v.p), &p->k[c], &kt[a]);
+        ty[a] = (unsigned char)(t != JIT_TY_U ? t : obs[a]);
+        break;
+      case OP_GETFIELD:
+        t = peekget(kb, &p->k[c], &kt[a]);
+        ty[a] = (unsigned char)(t != JIT_TY_U ? t : obs[a]);
+        break;
+      case OP_SELF:
+        t = peekget(kb, &p->k[c], &kt[a]);  /* (C is a string key) */
+        ty[a] = (unsigned char)(t != JIT_TY_U ? t : obs[a]);
+        ty[a + 1] = JIT_TY_U; kt[a + 1] = kb;
+        break;
+      case OP_GETI: {
+        TValue key;
+        setivalue(&key, c);
+        t = peekget(kb, &key, &kt[a]);
+        ty[a] = (unsigned char)(t != JIT_TY_U ? t : obs[a]);
+        break;
+      }
+      case OP_GETTABLE:
+        t = peekarray(kb);
+        ty[a] = (unsigned char)(t != JIT_TY_U ? t : obs[a]);
+        break;
+      default:  /* anything else writes R[A] */
+        ty[a] = obs[a];
         break;
     }
   }
@@ -741,6 +854,8 @@ static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
     case JIT_HOLE_NPARAMS: return (uint64_t)p->numparams * sizeof(StackValue);
     case JIT_HOLE_FSIZE: return (uint64_t)p->maxstacksize * sizeof(StackValue);
     case JIT_HOLE_ESKIP: return (uint64_t)C->items[0].size;  /* prologue */
+    case JIT_HOLE_UVB:
+      return (uint64_t)(offsetof(LClosure, upvals) + (size_t)b * sizeof(UpVal *));
     case JIT_HOLE_SB: return (uint64_t)(int64_t)sC2int(getarg(i, POS_B, SIZE_B));
     case JIT_HOLE_SC: return (uint64_t)(int64_t)sC2int(getarg(i, POS_C, SIZE_C));
     case JIT_HOLE_SBX: return (uint64_t)(int64_t)(bx - OFFSET_sBx);
@@ -825,6 +940,37 @@ static int patchitem (Comp *C, JitProto *jp, int it) {
 }
 
 
+/*
+** LUA_JIT_DUMP=dir: write the code of each compiled prototype to
+** 'dir/<n>.bin' and its item list (offset, size, pc, stencil) to
+** 'dir/<n>.txt' (look: objdump -D -b binary -mi386:x86-64 <n>.bin).
+*/
+static void dumpcode (Comp *C, JitProto *jp, size_t codesize) {
+  JitState *js = C->js;
+  const Proto *p = C->J.p;
+  char name[512];
+  FILE *f;
+  int it;
+  snprintf(name, sizeof(name), "%s/%lu.bin", js->dump, js->ncompiled);
+  if ((f = fopen(name, "wb")) == NULL) return;
+  fwrite(jp->code, 1, codesize, f);
+  fclose(f);
+  snprintf(name, sizeof(name), "%s/%lu.txt", js->dump, js->ncompiled);
+  if ((f = fopen(name, "w")) == NULL) return;
+  fprintf(f, "%s:%d code %p\n", p->source ? getstr(p->source) : "?",
+          p->linedefined, (void *)jp->code);
+  for (it = 0; it < C->nitems; it++) {
+    const Item *item = &C->items[it];
+    const JitStencil *s = &js->set->st[item->st];
+    fprintf(f, "%6x %4u cold %6x %4u  pc %3d %-8s %s\n", item->off,
+            item->size, item->coff, s->csize, item->pc,
+            opnames[GET_OPCODE(p->code[item->pc])],
+            jit_stencil_names[item->st]);
+  }
+  fclose(f);
+}
+
+
 static void freejp (JitState *js, JitProto *jp) {
   if (jp->codesize) heapfree(&js->code, jp->codeoff, jp->codesize);
   if (jp->datasize) heapfree(&js->data, jp->dataoff, jp->datasize);
@@ -834,7 +980,8 @@ static void freejp (JitState *js, JitProto *jp) {
 }
 
 
-static int compile (lua_State *L, JitState *js, Proto *p) {
+static int compile (lua_State *L, JitState *js, Proto *p,
+                    const CallInfo *ci) {
   int n = p->sizecode;
   int pc, it, entryit, ok = 0;
   size_t codesize, coldend, datasize, ksize;
@@ -862,7 +1009,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
       C.J.pcinfo[pc + 1].flags |= PF_DEAD;
     }
   }
-  typehints(&C.J);
+  typehints(&C.J, ci);
   for (pc = 0; pc < n; pc++) {
     OpCode op = GET_OPCODE(p->code[pc]);
     if (C.J.pcinfo[pc].flags & PF_DEAD) continue;
@@ -958,6 +1105,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   if (!ok) goto done;
   for (pc = 0; pc < n; pc++)
     jp->pcmap[pc] = C.items[C.first[pc]].off;
+  if (js->dump) dumpcode(&C, jp, coldend);
   p->jit = jp;
   p->jit_entry = jp->code + C.items[entryit].off;
   js->ncompiled++;
@@ -978,7 +1126,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
 ** GC, never allocates through lua_Alloc.  On failure the prototype is
 ** never tried again.
 */
-int luaJ_compile (lua_State *L, Proto *p) {
+static int compileci (lua_State *L, Proto *p, const CallInfo *ci) {
   JitState *js = G(L)->jit;
   if (p->jit != NULL) return 1;
   if (js == NULL || !js->on) { p->jithot = JIT_HOT_NEVER; return 0; }
@@ -987,13 +1135,17 @@ int luaJ_compile (lua_State *L, Proto *p) {
     p->jithot = JIT_HOT_NEVER;
     return 0;
   }
-  if (!compile(L, js, p)) {
+  if (!compile(L, js, p, ci)) {
     js->nfailed++;
     p->jithot = JIT_HOT_NEVER;
     return 0;
   }
   p->jithot = 0;
   return 1;
+}
+
+int luaJ_compile (lua_State *L, Proto *p) {
+  return compileci(L, p, NULL);
 }
 
 
@@ -1029,7 +1181,7 @@ int luaJ_hotentry (lua_State *L, CallInfo *ci) {
   Proto *p = ci_func(ci)->p;
   if (L->hookmask != 0)  /* compiled code never runs with hooks on */
     return 0;
-  return (p->jit_entry != NULL || luaJ_compile(L, p));
+  return (p->jit_entry != NULL || compileci(L, p, ci));
 }
 
 
@@ -1045,7 +1197,7 @@ static int backoff (JitProto *jp) {
    target): compile if needed; can we enter compiled code there now? */
 int luaJ_backedge (lua_State *L, CallInfo *ci) {
   Proto *p = ci_func(ci)->p;
-  if (p->jit == NULL && !luaJ_compile(L, p))
+  if (p->jit == NULL && !compileci(L, p, ci))
     return 0;
   p->jithot = backoff(p->jit);
   return (L->hookmask == 0 && ci->u.l.trap == 0);

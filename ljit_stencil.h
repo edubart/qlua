@@ -203,6 +203,8 @@ JIT_DECL_DATA(KBX, TValue); JIT_DECL_DATA(KAX, TValue);
 /* byte size of the prologue ('entry' stencil): Proto.jit_entry + ESKIP
    is pc 0 (the fast entry of a compiled CALL, ljit_s_call.c) */
 JIT_DECL_HOLE(ESKIP);
+/* byte offset of upvals[B] in the running LClosure (JIT_UPVAL) */
+JIT_DECL_HOLE(UVB);
 /* LUA_JIT_STATS: per-pc native execution counter (core only) */
 JIT_DECL_DATA(NEXEC, uint32_t);
 /* tier 2: the JitT2Ref of the region a back-edge enters (ljit_t2.h) */
@@ -235,6 +237,12 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 #error "no JIT hole accessors for this architecture"
 #endif
 
+/* the same slot, computed by an opaque 'lea': use it on slow paths only,
+   so that GCC does not keep the slot address in a register on the hot
+   path (where loads and stores use base+disp32 directly) */
+#define JIT_SLOWSLOT(h)	({ StkId p_;  \
+	__asm__("leaq %c1(%2), %0" : "=r"(p_) : "i"(_JIT_##h), "r"(base));  \
+	p_; })
 /* stack slot whose byte offset from 'base' is the value of hole 'h' */
 #define JIT_SLOT(h)	((StkId)((char *)base + JIT_U32(h)))
 /* data hole 'h' as an lvalue (accessed RIP-relative) */
@@ -266,6 +274,10 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 #define JIT_SAVEPC()	(ci->u.l.savedpc = (const Instruction *)JIT_U64(PC1))
 /* 'savestate' of lvm.c */
 #define JIT_SAVESTATE()	(JIT_SAVEPC(), L->top.p = ci->top.p)
+/* the running Lua closure (base = ci->func.p + 1 always, I4) and its
+   upvalue B (one load fewer than through 'ci', no index register) */
+#define JIT_CL()	clLvalue(s2v(base - 1))
+#define JIT_UPVAL()	(*(UpVal **)((char *)JIT_CL() + JIT_U32(UVB)))
 /* reload 'base' after any helper that can move the stack (I4) */
 #define JIT_RELOADBASE()	(base = ci->func.p + 1)
 
