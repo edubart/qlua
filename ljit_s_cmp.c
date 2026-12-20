@@ -5,14 +5,189 @@
 **
 ** Owns: EQ, LT, LE, EQK, EQI, LTI, LEI, GTI, GEI, TEST, TESTSET.
 ** Each consumes the following JMP: SKIP = pc+2, TARGET = the JMP's
-** target, CONT = pc+1 (the JMP's standalone out-of-line stencil); use
-** variants __k0/__k1 so that the fall-through is always SKIP.
-** Every opcode without a stencil here compiles to the per-pc exit stub.
-** Helpers and the selector live in ljit_r_cmp.c.  See the family
-** author guide at the top of ljit_stencil.h.
+** target, CONT = pc+1 (the JMP's standalone out-of-line stencil).
+** Every opcode has four variants '<OP>__k<k><b>': 'k' is the k bit
+** baked in (the jump is taken when cond == k) and 'b' ("b" or empty)
+** marks a backward JMP, whose taken branch polls the trap (I5).  The
+** fall-through is always SKIP (laid out right after the stencil).
+** EQK has four sub-kinds by constant: i (integer fitting 32 bits),
+** s (short string), t (nil/false/true: tag compare), g (generic).
+** Metamethods and string orders go through core functions with
+** savedpc = &cmp+1 (I1), so luaV_finishOp works after a yield.
+** The selector lives in ljit_r_cmp.c.
 */
 
 #define ljit_s_cmp_c
 
 #include "ljit_stencil.h"
 
+
+/*
+** Final branch: jump to TARGET when 'cond == K' (polling the trap on a
+** backward jump), else fall through to SKIP.
+*/
+#define CMP_JUMP(cond,K,B) {  \
+	if ((cond) == (K)) {  \
+	  if (B) JIT_POLL(XT);  \
+	  JIT_GOTO(TARGET);  \
+	}  \
+	JIT_GOTO(SKIP); }
+
+
+/*
+** Call 'exp' (a Full core function: metamethods, may yield) as lvm.c's
+** Protect does, then reload base and poll the trap; with hooks on, exit
+** at the boundary the compare goes to (TARGET or pc+2).
+*/
+#define CMP_PROTECT(cond,exp,K) do {  \
+	JIT_SAVESTATE();  \
+	cond = (exp);  \
+	JIT_RELOADBASE();  \
+	if (jit_unlikely(ci->u.l.trap)) {  \
+	  if (jit_likely(L->hookmask == 0)) ci->u.l.trap = 0;  \
+	  else if ((cond) == (K)) JIT_GOTO(XT);  \
+	  else JIT_GOTO(X2);  \
+	} } while (0)
+
+
+/* define the four direction variants of an opcode from 'BODY(K,B)' */
+#define CMP_DEFINE(name,BODY)  \
+	JIT_STENCIL(name##__k0) { BODY(0, 0) }  \
+	JIT_STENCIL(name##__k1) { BODY(1, 0) }  \
+	JIT_STENCIL(name##__k0b) { BODY(0, 1) }  \
+	JIT_STENCIL(name##__k1b) { BODY(1, 1) }
+
+
+/* OP_LT/OP_LE: 'op_order' of lvm.c */
+#define CMP_ORDER(opi,opf,full,K,B) {  \
+	TValue *ra = JIT_vRA;  \
+	TValue *rb = JIT_vRB;  \
+	int cond;  \
+	if (jit_likely(ttisinteger(ra) && ttisinteger(rb)))  \
+	  cond = opi(ivalue(ra), ivalue(rb));  \
+	else if (ttisfloat(ra) && ttisfloat(rb))  \
+	  cond = opf(fltvalue(ra), fltvalue(rb));  \
+	else  /* mixed numbers (LTnum/LEnum), strings, metamethods */  \
+	  CMP_PROTECT(cond, full(L, ra, rb), K);  \
+	CMP_JUMP(cond, K, B); }
+
+#define l_lti(a,b)	((a) < (b))
+#define l_lei(a,b)	((a) <= (b))
+#define l_gti(a,b)	((a) > (b))
+#define l_gei(a,b)	((a) >= (b))
+
+#define BODY_LT(K,B)	CMP_ORDER(l_lti, luai_numlt, luaV_lessthan, K, B)
+#define BODY_LE(K,B)	CMP_ORDER(l_lei, luai_numle, luaV_lessequal, K, B)
+CMP_DEFINE(LT, BODY_LT)
+CMP_DEFINE(LE, BODY_LE)
+
+
+/* OP_LTI/LEI/GTI/GEI: 'op_orderI' of lvm.c */
+#define CMP_ORDERI(opi,opf,inv,tm,K,B) {  \
+	TValue *ra = JIT_vRA;  \
+	lua_Integer im = JIT_S32(SB);  \
+	int cond;  \
+	if (jit_likely(ttisinteger(ra)))  \
+	  cond = opi(ivalue(ra), im);  \
+	else if (ttisfloat(ra))  \
+	  cond = opf(fltvalue(ra), cast_num(im));  \
+	else  \
+	  CMP_PROTECT(cond, luaT_callorderiTM(L, ra, (int)im, inv,  \
+	              (int)JIT_U32(C), tm), K);  \
+	CMP_JUMP(cond, K, B); }
+
+#define BODY_LTI(K,B)	CMP_ORDERI(l_lti, luai_numlt, 0, TM_LT, K, B)
+#define BODY_LEI(K,B)	CMP_ORDERI(l_lei, luai_numle, 0, TM_LE, K, B)
+#define BODY_GTI(K,B)	CMP_ORDERI(l_gti, luai_numgt, 1, TM_LT, K, B)
+#define BODY_GEI(K,B)	CMP_ORDERI(l_gei, luai_numge, 1, TM_LE, K, B)
+CMP_DEFINE(LTI, BODY_LTI)
+CMP_DEFINE(LEI, BODY_LEI)
+CMP_DEFINE(GTI, BODY_GTI)
+CMP_DEFINE(GEI, BODY_GEI)
+
+
+/* OP_EQ: luaV_equalobj, Protect-ed as in lvm.c except for the inline
+   int/int and float/float cases */
+#define BODY_EQ(K,B) {  \
+	TValue *ra = JIT_vRA;  \
+	TValue *rb = JIT_vRB;  \
+	int cond;  \
+	if (jit_likely(ttisinteger(ra) && ttisinteger(rb)))  \
+	  cond = (ivalue(ra) == ivalue(rb));  \
+	else if (ttisfloat(ra) && ttisfloat(rb))  \
+	  cond = luai_numeq(fltvalue(ra), fltvalue(rb));  \
+	else  \
+	  CMP_PROTECT(cond, luaV_equalobj(L, ra, rb), K);  \
+	CMP_JUMP(cond, K, B); }
+CMP_DEFINE(EQ, BODY_EQ)
+
+
+/* OP_EQI: integer immediate */
+#define CMP_EQINT(kv,K,B) {  \
+	TValue *ra = JIT_vRA;  \
+	lua_Integer im = (kv);  \
+	int cond;  \
+	if (jit_likely(ttisinteger(ra)))  \
+	  cond = (ivalue(ra) == im);  \
+	else if (ttisfloat(ra))  \
+	  cond = luai_numeq(fltvalue(ra), cast_num(im));  \
+	else  \
+	  cond = 0;  /* other types cannot be equal to a number */  \
+	CMP_JUMP(cond, K, B); }
+
+#define BODY_EQI(K,B)	CMP_EQINT(JIT_S32(SB), K, B)
+CMP_DEFINE(EQI, BODY_EQI)
+
+
+/*
+** OP_EQK: luaV_rawequalobj(R[A], K[B]) (constants are basic types, no
+** '__eq').  For an integer constant fitting 32 bits this is EQI's test
+** (an int32 converts exactly to a float).
+*/
+#define BODY_EQKi(K,B)	CMP_EQINT(JIT_S32(KB_I), K, B)
+CMP_DEFINE(EQK_i, BODY_EQKi)
+
+/* short-string constant: short strings are interned; a long string can
+   still be equal (external strings), so it takes the full test */
+#define BODY_EQKs(K,B) {  \
+	TValue *ra = JIT_vRA;  \
+	int cond;  \
+	if (jit_likely(rawtt(ra) == ctb(LUA_VSHRSTR)))  \
+	  cond = (tsvalue(ra) == tsvalue(JIT_KB));  \
+	else if (ttisstring(ra))  \
+	  cond = luaV_equalobj(NULL, ra, JIT_DADDR(KB));  \
+	else  \
+	  cond = 0;  \
+	CMP_JUMP(cond, K, B); }
+CMP_DEFINE(EQK_s, BODY_EQKs)
+
+/* nil/false/true constant: equal iff same variant tag */
+#define BODY_EQKt(K,B) {  \
+	TValue *ra = JIT_vRA;  \
+	int cond = (ttypetag(ra) == ttypetag(JIT_KB));  \
+	CMP_JUMP(cond, K, B); }
+CMP_DEFINE(EQK_t, BODY_EQKt)
+
+/* any other constant */
+#define BODY_EQKg(K,B) {  \
+	int cond = luaV_equalobj(NULL, JIT_vRA, JIT_DADDR(KB));  \
+	CMP_JUMP(cond, K, B); }
+CMP_DEFINE(EQK_g, BODY_EQKg)
+
+
+/* OP_TEST */
+#define BODY_TEST(K,B) {  \
+	int cond = !l_isfalse(JIT_vRA);  \
+	CMP_JUMP(cond, K, B); }
+CMP_DEFINE(TEST, BODY_TEST)
+
+
+/* OP_TESTSET: jump (after R[A] := R[B]) when !l_isfalse(R[B]) == k */
+#define BODY_TESTSET(K,B) {  \
+	TValue *rb = JIT_vRB;  \
+	if (l_isfalse(rb) == (K))  \
+	  JIT_GOTO(SKIP);  \
+	setobj2s(L, JIT_RA, rb);  \
+	if (B) JIT_POLL(XT);  \
+	JIT_GOTO(TARGET); }
+CMP_DEFINE(TESTSET, BODY_TESTSET)
