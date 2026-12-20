@@ -36,6 +36,7 @@ local function leaf()
   if r <= 8 then return K() end
   if r == 9 then return "t[" .. pick{"1", "2", "3", "IX", "IX"} .. "]" end
   if r == 10 then return pick{"U1", "U2", "U3", "c"} end
+  if r == 11 and R(4) == 1 then return "G(" .. pick(LOC) .. ")" end
   return "IX"
 end
 local function nexpr(d)
@@ -51,7 +52,14 @@ local function cond()
   return nexpr(1) .. " " .. pick{"<", "<=", "==", "~=", ">", ">="} .. " " .. nexpr(1)
 end
 local function stmt(depth)
-  local r = R(12)
+  local r = R(17)
+  -- call-outs (instructions a region runs through their tier-1 stencil)
+  if r == 13 then return pick(LOC) .. " = G(" .. nexpr(1) .. "); " end
+  if r == 14 then return "t.f = " .. nexpr(1) .. "; " .. pick(LOC) .. " = t.f; " end
+  if r == 15 then return "SL(" .. pick{"1", "2.5", "'x'", "nil", "MX"} .. "); " end
+  if r == 16 then return pick(LOC) .. " = " .. pick{"#t", pick(LOC) .. " ^ 2", "U4 .. ''", "-#t"} .. "; " end
+  if r == 17 then return "U3 = " .. pick(LOC) .. "; " end
+  r = R(12)
   if r <= 4 then return pick(LOC) .. " = " .. nexpr() .. "; " end
   if r == 5 then return pick(LOC) .. " = " .. pick(LOC) .. "; " end
   if r == 6 then return "t[" .. pick{"IX", "IX", "1", "2", "9", "(IX + 1)"} .. "] = " .. nexpr(1) .. "; " end
@@ -85,6 +93,20 @@ end
 local function out(...) local t = table.pack(...); for i = 1, t.n do t[i] = canon(t[i]) end
   OUT[#OUT + 1] = table.concat(t, ",") end
 local U1, U2, U3 = 1, 2.5, 3
+local U4 = "s"
+local gcount = 0
+-- call-out helpers: G returns its argument or, now and then, another
+-- type; SL changes a local of its caller (a, b or c) with debug.setlocal
+local function G(x)
+  gcount = gcount + 1
+  local r = gcount % 13
+  if r == 0 then return 0.5 elseif r == 5 then return 7 elseif r == 9 and gcount % 3 == 0 then return nil end
+  return x
+end
+local function SL(v)
+  gcount = gcount + 1
+  if gcount % 4 == 0 then debug.setlocal(2, 1 + gcount % 3, v) end
+end
 local mt = {__index = function(t, k) return 0.25 end,
   __newindex = function(t, k, v) rawset(t, k, v) end,
   __add = function(a, b) return 1 end, __lt = function() return true end}

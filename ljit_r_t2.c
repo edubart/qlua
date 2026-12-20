@@ -59,6 +59,7 @@ LUAJ_HELPER void luaJ_h_t2deopt (JitT2Ref *r, int reason);
 #define T2_NFREG	7	/* allocatable float registers (F7: scratch) */
 #define T2_NIREG	5	/* allocatable integer registers */
 #define T2_SCRATCH	7
+#define T2_MAXTRIES	4	/* compilations of a region on speculation failures */
 
 /* slot types */
 #define TY_UNK		0	/* in memory (any value) */
@@ -109,13 +110,41 @@ static int supported (OpCode op) {
   }
 }
 
-static int precheck (const Proto *p, int h, int e) {
+/* opcodes a region runs as call-outs (their tier-1 stencil) */
+static int callout (OpCode op) {
+  switch (op) {
+    case OP_CALL: case OP_GETFIELD: case OP_SETFIELD: case OP_GETTABUP:
+    case OP_SETTABUP: case OP_SELF: case OP_LEN: case OP_CONCAT:
+    case OP_CLOSURE: case OP_SETUPVAL: case OP_POW: case OP_POWK:
+    case OP_NOT: case OP_BNOT: case OP_LOADNIL: case OP_LOADTRUE:
+    case OP_LOADFALSE: case OP_CLOSE:
+      return 1;
+    default:
+      return 0;
+  }
+}
+
+/* the instruction at 'pc' can be a call-out: it has a real tier-1
+   stencil and no L->top protocol with its neighbours */
+static int calloutok (const JitCtx *J, int pc) {
+  Instruction i = J->code[pc];
+  OpCode op = GET_OPCODE(i);
+  if (!callout(op) || J->pcinfo[pc].st == JIT_ST_exit ||
+      J->pcinfo[pc].st == JIT_ST_NONE)
+    return 0;
+  if (op == OP_CALL && (GETARG_B(i) == 0 || GETARG_C(i) == 0)) return 0;
+  return 1;
+}
+
+static int precheck (const JitCtx *J, int h, int e) {
+  const Proto *p = J->p;
   int pc;
   if (h < 0 || h > e || e - h >= T2_MAXBODY) return 0;
   for (pc = h; pc < e; pc++) {
     Instruction i = p->code[pc];
     OpCode op = GET_OPCODE(i);
-    if (!supported(op) && op != OP_CLOSE)  /* (dead CLOSEs after breaks) */
+    if (!supported(op) && op != OP_CLOSE &&  /* (dead CLOSEs after breaks) */
+        !calloutok(J, pc))
       return 0;
     if (op == OP_JMP && pc + 1 + sj(i) <= pc) return 0;  /* inner loop */
   }
@@ -145,12 +174,18 @@ void *luaJ_t2_select (JitCtx *J) {
     else if (op == OP_JMP && sj(i) < 0 &&
              !(pc > 0 && iscmpop(GET_OPCODE(J->code[pc - 1]))))
       h = pc + 1 + sj(i);
-    if (h >= 0 && precheck(p, h, pc)) n++;
+    if (h >= 0 && precheck(J, h, pc)) n++;
   }
   if (n == 0) return NULL;
   tp = (JitT2Proto *)calloc(1, sizeof(JitT2Proto) +
                                (size_t)(n - 1) * sizeof(JitT2Ref));
   if (tp == NULL) return NULL;
+  tp->t1st = (int *)malloc(2 * sizeof(int) * (size_t)J->sizecode);
+  if (tp->t1st == NULL) { free(tp); return NULL; }
+  for (pc = 0; pc < J->sizecode; pc++) {
+    tp->t1st[2 * pc] = J->pcinfo[pc].st;
+    tp->t1st[2 * pc + 1] = J->pcinfo[pc].post;
+  }
   tp->p = (Proto *)p;
   for (pc = 0; pc < J->sizecode; pc++) {
     Instruction i = J->code[pc];
@@ -161,7 +196,7 @@ void *luaJ_t2_select (JitCtx *J) {
              !(pc > 0 && iscmpop(GET_OPCODE(J->code[pc - 1])))) {
       h = pc + 1 + sj(i); st = JIT_ST_t2_JMP;
     }
-    if (h >= 0 && precheck(p, h, pc)) {
+    if (h >= 0 && precheck(J, h, pc)) {
       JitT2Ref *r = &tp->r[tp->n++];
       r->head = h; r->end = pc;
       r->isfor = (op == OP_FORLOOP);
@@ -196,6 +231,7 @@ void luaJ_t2_free (struct JitState *js, void *t2) {
     for (k = 0; k < T2D_N; k++) t2stats.ndeopt[k] += r->ndeopt[k];
     if (r->code) luaJ_codefree(js, r->code, r->codesize);
   }
+  free(tp->t1st);
   free(tp);
 }
 
@@ -231,10 +267,16 @@ typedef struct T2Item {
   uint64_t pc0, pc1;
   uint32_t off, size;
   uint32_t coff;       /* offset of the stencil's cold part */
+  /* call-outs: the pc whose tier-1 stencil this is (else -1), and the
+     code holes only tier-1 stencils have */
+  int t1pc;
+  Ref skip, x1, x2, xt, post, entry0;
 } T2Item;
 
 /* exit kinds */
-enum { EX_GENERIC, EX_INTERP, EX_DEOPT, EX_BACK };
+enum { EX_GENERIC, EX_INTERP, EX_DEOPT, EX_BACK,
+       EX_EDGE };  /* write back the slots of 'state', then pc 'tpc' (or
+                     exit 'reason' when >= 0) of the region */
 
 typedef struct Exit {
   int tpc, kind, reason, noflush;
@@ -265,6 +307,11 @@ typedef struct R2 {
   Exit *exits; int nexits, maxexits;
   uint64_t *pool; int npool, maxpool;
   const char *why;      /* rejection reason */
+  /* call-outs and guard-loads */
+  unsigned char *gpc;   /* [nb]: guard-loads an operand (a deopt point) */
+  int retry;            /* rejected on a speculation: compile again later */
+  int curpc;            /* instruction being lowered, and its in-state */
+  const unsigned char *curin;
 } R2;
 
 #define fail(R,msg)	((R)->why = (msg), 0)
@@ -303,6 +350,7 @@ static int newitem (R2 *R, int st) {
   it->target = ref(K_NEXT, 0);
   it->x0 = ref(K_NEXT, 0);
   it->kc = -1;
+  it->t1pc = -1;
   return R->nitems++;
 }
 
@@ -375,8 +423,9 @@ static int merge (R2 *R, int tpc, const unsigned char *s) {
   for (k = 0; k < R->ns; k++) {
     if (d[k] != s[k] && d[k] != TY_CONFLICT) {
       /* a dead slot is overwritten before any read or exit: its stale
-         memory is never observed */
-      int nt = LIVE(R, tpc)[k] ? TY_CONFLICT : TY_UNK;
+         memory is never observed; a live one is kept in memory, the
+         edges that have it in a register write it back ('edge') */
+      int nt = TY_UNK;
       if (d[k] != nt) { d[k] = (unsigned char)nt; changed = 1; }
     }
   }
@@ -384,7 +433,46 @@ static int merge (R2 *R, int tpc, const unsigned char *s) {
   return changed;
 }
 
+static Ref edge0 (R2 *R, int tpc, int isback);
+
+/*
+** An edge into the body whose target keeps in memory a live slot the
+** source has in a register goes through an EX_EDGE stub that writes it
+** back first.
+*/
 static Ref edge (R2 *R, int tpc, int isback) {
+  Ref r = edge0(R, tpc, isback);
+  unsigned char m[256];
+  int k, any = 0;
+  if (!R->emit || !inbody(R, tpc)) return r;
+  for (k = 0; k < R->ns; k++) {
+    int t = R->cur[k];
+    m[k] = TY_UNK;
+    if (S(R, tpc)[k] == TY_UNK && LIVE(R, tpc)[k] &&
+        ((t == TY_INT && R->ireg[k] >= 0) || (t == TY_FLT && R->freg[k] >= 0))) {
+      m[k] = (unsigned char)t;
+      any = 1;
+    }
+  }
+  if (!any) return r;
+  lua_assert(r.kind == K_PC || r.kind == K_EXIT);
+  return ref(K_EXIT, newexit(R, tpc, EX_EDGE, r.kind == K_EXIT ? r.v : -1,
+                             m, 0));
+}
+
+/* a fall-through edge (the next emitted item is the code of 'tpc'),
+   unless it needs a stub */
+static int fallthru (R2 *R, int tpc) {
+  Ref r = edge(R, tpc, 0);
+  if (R->emit && r.kind == K_EXIT) {
+    int it = newitem(R, JIT_ST_t2_jmp);
+    if (it < 0) return 0;
+    R->items[it].target = r;
+  }
+  return 1;
+}
+
+static Ref edge0 (R2 *R, int tpc, int isback) {
   merge(R, tpc, R->cur);
   if (!R->emit) return ref(K_NEXT, 0);
   if (tpc == R->h && isback) {
@@ -449,8 +537,36 @@ typedef struct Opnd {
   lua_Integer i; lua_Number n;
 } Opnd;
 
+static void def (R2 *R, int slot, int ty);
+
+/*
+** A slot in memory used as a number: speculate the type it held when the
+** region was compiled, check it and load it into its register (deopt
+** before the instruction when the type differs).  The pc becomes a deopt
+** point for liveness (see 'analyze').
+*/
+static int guardload (R2 *R, int slot) {
+  int spec = tagtype(ttypetag(s2v(R->base + slot)));
+  if (!isnumty(spec)) {  /* (maybe not written yet: try again later) */
+    R->retry = 1;
+    return fail(R, "non-numeric operand");
+  }
+  if (R->curin == NULL) return fail(R, "guard outside an instruction");
+  R->gpc[R->curpc - R->h] = 1;
+  def(R, slot, spec);
+  if (R->emit) {
+    int it = newitem(R, spec == TY_INT ? stidx("t2_ldi_%d", R->ireg[slot])
+                                       : stidx("t2_ldf_%d", R->freg[slot]));
+    if (it < 0) return 0;
+    R->items[it].ra = (uint32_t)slot * sizeof(StackValue);
+    R->items[it].x0 = deopt(R, R->curpc, T2D_TYPE, R->curin);
+  }
+  return 1;
+}
+
 static int opreg (R2 *R, Opnd *o, int slot) {
   o->isk = 0; o->slot = slot;
+  if (R->cur[slot] == TY_UNK && !guardload(R, slot)) return 0;
   o->ty = R->cur[slot];
   if (!isnumty(o->ty)) return fail(R, "non-numeric operand");
   if (R->mark) R->used[slot] |= (unsigned char)(1 << o->ty);
@@ -645,6 +761,156 @@ static int compare (R2 *R, int pc, const char *cond, Opnd *x, Opnd *y,
 
 
 /*
+** {------------------------------------------------------
+** Call-outs: the tier-1 stencil of the instruction inside the region
+** -------------------------------------------------------
+*/
+
+/* slots [*lo, *hi) the call-out at 'pc' may write (memory-typed after) */
+static void calloutdefs (R2 *R, int pc, int *lo, int *hi) {
+  Instruction i = R->code[pc];
+  OpCode op = GET_OPCODE(i);
+  int a = GETARG_A(i);
+  *lo = a; *hi = a;
+  switch (op) {
+    case OP_CALL: case OP_CONCAT: *hi = R->ns; break;  /* + temporaries */
+    case OP_SELF: *hi = a + 2; break;
+    case OP_LOADNIL: *hi = a + GETARG_B(i) + 1; break;
+    default: if (testAMode(op)) *hi = a + 1; break;
+  }
+  if (*hi > R->ns) *hi = R->ns;
+}
+
+static int flush (R2 *R, const unsigned char *state);
+
+/* state of exits that write nothing back (every slot current) */
+static const unsigned char nostate[256] = {0};
+
+/* exit to the interpreter before 'tpc' with every slot current */
+static Ref xinterp (R2 *R, int tpc) {
+  if (tpc < 0 || tpc >= R->p->sizecode) tpc = R->curpc;
+  return ref(K_EXIT, newexit(R, tpc, EX_INTERP, 0, nostate, 1));
+}
+
+static Ref absref (const void *addr) {
+  Ref r; r.kind = K_ABS; r.v = 0; r.abs = addr; return r;
+}
+
+/* set the code holes of the tier-1 item 'it' of the call-out at 'pc' */
+static void calloutrefs (R2 *R, int it, int pc, Ref cont, Ref post) {
+  const Proto *p = R->p;
+  Instruction i = R->code[pc];
+  OpCode op = GET_OPCODE(i);
+  int ext = (op == OP_NEWTABLE || op == OP_LOADKX) ? 1 : 0;
+  T2Item *item = &R->items[it];
+  item->t1pc = pc;
+  item->cont = cont;
+  item->post = post;
+  if (op >= OP_ADDI && op <= OP_SHR)  /* TARGET: the MMBIN slow path */
+    item->target = absref(luaJ_pcaddr(p, pc + 1));
+  else
+    item->target = xinterp(R, pc);
+  item->skip = (pc + 2 + ext < p->sizecode) ?
+               absref(luaJ_pcaddr(p, pc + 2 + ext)) : xinterp(R, pc);
+  item->x0 = xinterp(R, pc);
+  item->x1 = xinterp(R, pc + 1);
+  item->x2 = xinterp(R, pc + 2);
+  item->xt = xinterp(R, pc);
+  item->entry0 = absref(luaJ_pcaddr(p, 0));
+}
+
+/*
+** Write back every cached register; run the tier-1 stencil (and its POST
+** companion); then reload every typed slot through a guard (deopt after
+** the instruction, all slots current) and go on.
+*/
+static int lowercallout (R2 *R, int pc, const unsigned char *in) {
+  OpCode op = GET_OPCODE(R->code[pc]);
+  int contpc = (op >= OP_ADDI && op <= OP_SHR) ? pc + 2 : pc + 1;
+  int lo, hi, s, it, main, post;
+  int st = R->r->owner->t1st[2 * pc], pst = R->r->owner->t1st[2 * pc + 1];
+  Ref rn;
+  if (st == JIT_ST_NONE || st == JIT_ST_exit) return fail(R, "call-out stencil");
+  calloutdefs(R, pc, &lo, &hi);
+  for (s = lo; s < hi; s++) def(R, s, TY_UNK);
+  rn = edge(R, contpc, 0);
+  if (!R->emit) return 1;
+  if (!flush(R, in)) return 0;
+  main = newitem(R, st);
+  if (main < 0) return 0;
+  post = -1;
+  if (pst != JIT_ST_NONE) {
+    post = newitem(R, pst);
+    if (post < 0) return 0;
+  }
+  /* (both continue at the reloads, right after them) */
+  calloutrefs(R, main, pc, ref(K_ITEM, R->nitems),
+              post >= 0 ? ref(K_ITEM, post) : xinterp(R, pc));
+  if (post >= 0)
+    calloutrefs(R, post, pc, ref(K_ITEM, R->nitems), xinterp(R, pc));
+  for (s = 0; s < R->ns; s++) {
+    int t = R->cur[s];
+    if (t == TY_INT && R->ireg[s] >= 0)
+      it = newitem(R, stidx("t2_ldi_%d", R->ireg[s]));
+    else if (t == TY_FLT && R->freg[s] >= 0)
+      it = newitem(R, stidx("t2_ldf_%d", R->freg[s]));
+    else if (t == TY_INT) it = newitem(R, JIT_ST_t2_chki);
+    else if (t == TY_FLT) it = newitem(R, JIT_ST_t2_chkf);
+    else continue;
+    if (it < 0) return 0;
+    R->items[it].ra = (uint32_t)s * sizeof(StackValue);
+    R->items[it].x0 = ref(K_EXIT, newexit(R, contpc, EX_DEOPT, T2D_TYPE,
+                                          nostate, 1));
+  }
+  it = newitem(R, JIT_ST_t2_jmp);
+  if (it < 0) return 0;
+  R->items[it].target = rn;
+  return 1;
+}
+
+/*
+** The value a MOVE writes into 'slot' is next read by
+** a call-out (an argument): the first later instruction of the same
+** straight-line code that names 'slot' is a call-out.  Then the value is
+** stored straight into the slot (memory-typed), not into a register.
+*/
+static int feedscallout (R2 *R, int pc, int slot) {
+  int q;
+  for (q = pc + 1; q < R->e; q++) {
+    Instruction i = R->code[q];
+    OpCode op = GET_OPCODE(i);
+    int a = GETARG_A(i);
+    if (callout(op)) {
+      if (op == OP_CALL)
+        return (slot >= a && slot < a + GETARG_B(i));
+      return (a == slot || getarg(i, POS_B, SIZE_B) == slot ||
+              getarg(i, POS_C, SIZE_C) == slot);
+    }
+    if (testTMode(op) || op == OP_JMP || op == OP_FORLOOP) return 0;
+    if (a == slot || getarg(i, POS_B, SIZE_B) == slot ||
+        getarg(i, POS_C, SIZE_C) == slot)
+      return 0;
+  }
+  return 0;
+}
+
+/* store the typed value of operand 'o' into 'slot' (memory-typed) */
+static int storeslot (R2 *R, int slot, const Opnd *o) {
+  int it;
+  def(R, slot, TY_UNK);
+  if (!R->emit) return 1;
+  lua_assert(!o->isk);
+  if (o->ty == TY_INT) it = newitem(R, stidx("t2_sti_%d", rI(R, o->slot)));
+  else it = newitem(R, stidx("t2_stf_%d", rF(R, o->slot)));
+  if (it < 0) return 0;
+  R->items[it].ra = (uint32_t)slot * sizeof(StackValue);
+  return 1;
+}
+
+/* }------------------------------------------------------ */
+
+
+/*
 ** Lower the instruction at 'pc' with in-state R->cur (changed to the
 ** out-state); merge/emit its edges.  Returns 0 to reject the region.
 */
@@ -656,6 +922,7 @@ static int lower (R2 *R, int pc) {
   unsigned char in[256];
   Opnd b, c;
   memcpy(in, R->cur, (size_t)R->ns);
+  R->curpc = pc; R->curin = in;
   switch (op) {
     case OP_MOVE: {
       int bs = GETARG_B(i);
@@ -669,16 +936,21 @@ static int lower (R2 *R, int pc) {
           R->items[it].ra = (uint32_t)a * sizeof(StackValue);
           R->items[it].rb = (uint32_t)bs * sizeof(StackValue);
         }
-        edge(R, pc + 1, 0);
+        if (!fallthru(R, pc + 1)) return 0;
         return 1;
       }
       if (!opreg(R, &b, bs)) return 0;
+      if (a != bs && feedscallout(R, pc, a)) {
+        if (!storeslot(R, a, &b)) return 0;
+        if (!fallthru(R, pc + 1)) return 0;
+        return 1;
+      }
       def(R, a, t);
       if (R->emit) {
         if (t == TY_INT) { if (!iload(R, rI(R, a), &b)) return 0; }
         else if (!floadf(R, rF(R, a), &b)) return 0;
       }
-      edge(R, pc + 1, 0);
+      if (!fallthru(R, pc + 1)) return 0;
       return 1;
     }
     case OP_LOADI: case OP_LOADF: {
@@ -689,17 +961,19 @@ static int lower (R2 *R, int pc) {
         if (op == OP_LOADI) { if (!iload(R, rI(R, a), &b)) return 0; }
         else if (!floadf(R, rF(R, a), &b)) return 0;
       }
-      edge(R, pc + 1, 0);
+      if (!fallthru(R, pc + 1)) return 0;
       return 1;
     }
     case OP_LOADK: {
+      if (!ttisnumber(&p->k[GETARG_Bx(i)]) && R->r->owner->t1st != NULL)
+        return lowercallout(R, pc, in);  /* strings, ... */
       if (!opk(R, &b, &p->k[GETARG_Bx(i)])) return 0;
       def(R, a, b.ty);
       if (R->emit) {
         if (b.ty == TY_INT) { if (!iload(R, rI(R, a), &b)) return 0; }
         else if (!floadf(R, rF(R, a), &b)) return 0;
       }
-      edge(R, pc + 1, 0);
+      if (!fallthru(R, pc + 1)) return 0;
       return 1;
     }
     case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_MOD:
@@ -728,7 +1002,7 @@ static int lower (R2 *R, int pc) {
       opimm(&c, GETARG_sC(i));
     doarith:
       if (!arith(R, pc, op, a, &b, &c, in)) return 0;
-      edge(R, pc + 2, 0);  /* skip the MMBIN* */
+      if (!fallthru(R, pc + 2)) return 0;  /* skip the MMBIN* */
       return 1;
     case OP_UNM: {
       if (!opreg(R, &b, GETARG_B(i))) return 0;
@@ -741,7 +1015,7 @@ static int lower (R2 *R, int pc) {
         else if (!floadf(R, rF(R, a), &b) ||
                  newitem(R, stidx("t2_fneg_%d", rF(R, a))) < 0) return 0;
       }
-      edge(R, pc + 1, 0);
+      if (!fallthru(R, pc + 1)) return 0;
       return 1;
     }
     case OP_LT: case OP_LE: case OP_EQ: {
@@ -835,7 +1109,7 @@ static int lower (R2 *R, int pc) {
         if (c.isk) R->items[it].kc = pooli(R, c.i);
         R->items[it].x0 = deopt(R, pc, T2D_TABLE, in);
       }
-      edge(R, pc + 1, 0);
+      if (!fallthru(R, pc + 1)) return 0;
       return 1;
     }
     case OP_SETTABLE: case OP_SETI: {
@@ -867,7 +1141,7 @@ static int lower (R2 *R, int pc) {
         if (b.isk) R->items[it].kc = pooli(R, b.i);
         R->items[it].x0 = deopt(R, pc, T2D_TABLE, in);
       }
-      edge(R, pc + 1, 0);
+      if (!fallthru(R, pc + 1)) return 0;
       return 1;
     }
     case OP_GETUPVAL: {
@@ -883,7 +1157,7 @@ static int lower (R2 *R, int pc) {
         R->items[it].a = (uint32_t)GETARG_B(i);  /* (B hole: see below) */
         R->items[it].x0 = deopt(R, pc, T2D_TYPE, in);
       }
-      edge(R, pc + 1, 0);
+      if (!fallthru(R, pc + 1)) return 0;
       return 1;
     }
     case OP_FORLOOP: {
@@ -920,6 +1194,8 @@ static int lower (R2 *R, int pc) {
       return 1;
     }
     default:
+      if (callout(op) && R->r->owner->t1st != NULL)
+        return lowercallout(R, pc, in);
       return fail(R, "opcode");
   }
 }
@@ -946,6 +1222,8 @@ static int lv_succ (R2 *R, int pc, int *t) {
 
 static int lv_deopts (R2 *R, int pc) {
   Instruction i = R->code[pc];
+  if (R->gpc != NULL && R->gpc[pc - R->h]) return 1;  /* guard-load */
+  if (callout(GET_OPCODE(i))) return 1;
   switch (GET_OPCODE(i)) {
     case OP_GETTABLE: case OP_GETI: case OP_SETTABLE: case OP_SETI:
     case OP_MOD: case OP_IDIV: case OP_CLOSE: case OP_MMBIN:
@@ -1018,7 +1296,48 @@ static void liveness (R2 *R) {
 
 
 /* dataflow to a fixpoint from the entry state at the head */
+static int analyze1 (R2 *R, const unsigned char *entry);
+
+/* guard-loads found by the dataflow are deopt points: redo the liveness
+   and the dataflow until the set is stable */
 static int analyze (R2 *R, const unsigned char *entry) {
+  unsigned char *seen = (unsigned char *)calloc((size_t)R->nb, 1);
+  int round, ok = 0;
+  if (seen == NULL) return fail(R, "out of memory");
+  for (round = 0; round < 8; round++) {
+    memcpy(seen, R->gpc, (size_t)R->nb);
+    memset(R->vis, 0, (size_t)R->nb);
+    memset(R->st, 0, (size_t)R->nb * (size_t)R->ns);
+    if (!analyze1(R, entry)) break;
+    if (memcmp(seen, R->gpc, (size_t)R->nb) == 0) { ok = 1; break; }
+  }
+  if (!ok && round == 8) R->why = "guard fixpoint";
+  free(seen);
+  return ok;
+}
+
+/*
+** A slot typed at entry that conflicts at the head (e.g. callee frame
+** garbage above a call-out, memory-typed on the back-edge) enters in
+** memory instead (always sound: memory is canonical at entry); redo.
+*/
+static int analyzeentry (R2 *R, unsigned char *entry) {
+  int round, s, demoted;
+  for (round = 0; round < 4; round++) {
+    if (!analyze(R, entry)) return 0;
+    demoted = 0;
+    for (s = 0; s < R->ns; s++) {
+      if (S(R, R->h)[s] == TY_CONFLICT && entry[s] != TY_UNK) {
+        entry[s] = TY_UNK;
+        demoted = 1;
+      }
+    }
+    if (!demoted) return 1;
+  }
+  return 1;  /* (the conflict check rejects it) */
+}
+
+static int analyze1 (R2 *R, const unsigned char *entry) {
   int pc, changed;
   int k;
   liveness(R);
@@ -1070,6 +1389,12 @@ static Ref *holeref (T2Item *item, int h) {
     case JIT_HOLE_CONT: return &item->cont;
     case JIT_HOLE_TARGET: return &item->target;
     case JIT_HOLE_X0: return &item->x0;
+    case JIT_HOLE_SKIP: return &item->skip;
+    case JIT_HOLE_X1: return &item->x1;
+    case JIT_HOLE_X2: return &item->x2;
+    case JIT_HOLE_XT: return &item->xt;
+    case JIT_HOLE_POST: return &item->post;
+    case JIT_HOLE_ENTRY0: return &item->entry0;
     default: return NULL;
   }
 }
@@ -1146,7 +1471,13 @@ static int emitregion (R2 *R, CallInfo *ci) {
     if (x->kind == EX_BACK) continue;
     x->item = R->nitems;
     if (!x->noflush && !flush(R, x->state)) return 0;
-    if (x->kind == EX_INTERP) {
+    if (x->kind == EX_EDGE) {
+      it = newitem(R, JIT_ST_t2_jmp);
+      if (it < 0) return 0;
+      R->items[it].target = x->reason >= 0 ? ref(K_EXIT, x->reason)
+                                           : ref(K_PC, x->tpc);
+    }
+    else if (x->kind == EX_INTERP) {
       it = newitem(R, JIT_ST_exit);
       if (it < 0) return 0;
       R->items[it].pc0 = (uint64_t)(uintptr_t)(R->p->code + x->tpc);
@@ -1207,6 +1538,11 @@ static int emitregion (R2 *R, CallInfo *ci) {
           if (t == NULL) { R->why = "unresolved"; goto bad; }
           hv = (uint64_t)(uintptr_t)t;
         }
+        else if (item->t1pc >= 0) {  /* call-out: tier-1 operands */
+          if (!luaJ_t1hole(R->p, item->t1pc, rel->id, &hv)) {
+            R->why = "call-out hole"; goto bad;
+          }
+        }
         else switch (rel->id) {
           case JIT_HOLE_RA: hv = item->ra; break;
           case JIT_HOLE_RB: hv = item->rb; break;
@@ -1262,7 +1598,9 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   R.used = (unsigned char *)calloc((size_t)R.ns, 1);
   R.ireg = (signed char *)malloc((size_t)R.ns);
   R.freg = (signed char *)malloc((size_t)R.ns);
-  if (!R.st || !R.vis || !R.live || !R.cur || !R.used || !R.ireg || !R.freg) {
+  R.gpc = (unsigned char *)calloc((size_t)R.nb, 1);
+  if (!R.st || !R.vis || !R.live || !R.cur || !R.used || !R.ireg || !R.freg ||
+      !R.gpc) {
     R.why = "out of memory";
     goto done;
   }
@@ -1271,7 +1609,7 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
     const TValue *v = s2v(base + s);
     entry[s] = ttisinteger(v) ? TY_INT : ttisfloat(v) ? TY_FLT : TY_UNK;
   }
-  if (!analyze(&R, entry)) goto done;
+  if (!analyzeentry(&R, entry)) goto done;
   /* mark pass: which (slot, type) pairs live in registers */
   R.mark = 1;
   for (s = R.h; s <= R.e; s++) {
@@ -1320,10 +1658,15 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
               r->head + 1, luaG_getfuncline(p, r->head), R.why);
   }
   else t2stats.ncompiled++;
+  if (!ok && R.retry && r->ntries < T2_MAXTRIES) {
+    r->ntries++;
+    r->retry = 1;
+  }
+  else r->retry = 0;
   for (s = 0; s < R.nexits; s++) free(R.exits[s].state);
   free(R.exits); free(R.items); free(R.pool); free(R.pcitem);
   free(R.st); free(R.vis); free(R.live); free(R.cur); free(R.used);
-  free(R.ireg); free(R.freg);
+  free(R.ireg); free(R.freg); free(R.gpc);
   return ok;
 }
 
@@ -1334,8 +1677,13 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
 */
 void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   r->state = T2S_OFF;
-  if (G(L)->jit == NULL || !compileregion(L, ci, r))
+  if (G(L)->jit == NULL || !compileregion(L, ci, r)) {
+    if (r->retry > 0) {  /* a speculation failed: try at a later back-edge */
+      r->retry--;
+      r->state = T2S_NEW;
+    }
     return NULL;
+  }
   r->state = T2S_ON;
   return r->entry;
 }
