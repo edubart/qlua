@@ -30,9 +30,11 @@
 ** luaH_*, ...), never the lua_* API; ljitgen fails the build otherwise,
 ** and on any unknown relocation or '_JIT_' symbol.
 **
-** Straight variants: 'JIT_STENCIL_STRAIGHT(OPNAME__tag)' keeps only the
-** hot trace in the main part (everything else cold); use it when the
-** selector knows or guesses the operand types (J->pcinfo[pc].t1/t2).
+** Layout: ljitgen keeps only the hot trace (GCC's fall-through path from
+** the entry: put the likely case first) in the main part, ending in a
+** strippable jump; every other block goes to the cold part.  Variants
+** for known or guessed operand types (J->pcinfo[pc].t1/t2) are declared
+** with 'JIT_STENCIL_STRAIGHT(OPNAME__tag)' (re-layout must succeed).
 **
 ** Holes (values the emitter patches per pc, see the declarations below):
 **   JIT_RA/RB/RC, JIT_vRA/vRB/vRC   slots R[A], R[B], R[C] (vB/vC in ivABC)
@@ -135,11 +137,10 @@ typedef JIT_PN uintptr_t (*JitFn) (JIT_PARAMS);
 #define JIT_STENCIL(name)	JIT_PN uintptr_t jit_st_##name (JIT_PARAMS)
 
 /*
-** define a "straight" stencil: only its hot trace (GCC's fall-through
-** path from the entry, so put the likely case first) stays in the main
-** part, ending in a strippable jump; every other block goes to the cold
-** part.  For variants whose operand types are known or guessed (type
-** hints, constant operands); ljitgen reads the '.ljit.straight' notes.
+** define a "straight" stencil: like every stencil, only its hot trace
+** stays in the main part, but ljitgen fails the build if it cannot
+** re-lay it out.  For variants whose operand types are known or guessed
+** (type hints, constant operands); ljitgen reads '.ljit.straight'.
 */
 #define JIT_STENCIL_STRAIGHT(name)  \
 	__asm__(".pushsection .ljit.straight,\"\",@progbits\n\t.asciz \""  \

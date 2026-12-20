@@ -421,6 +421,17 @@ static int setprot (JitState *js, uint32_t off, size_t size, int prot) {
 #define PF_CONSUMED	1	/* fused into pc-1: out-of-line standalone */
 #define PF_DEAD		2	/* EXTRAARG: never entered */
 #define PF_EXTRA	4	/* instruction uses the next EXTRAARG */
+#define PF_LOOPHEAD	8	/* target of a back edge (aligned) */
+
+/*
+** Loop heads (targets of back edges) start at a LOOP_ALIGN boundary when
+** that takes at most LOOP_MAXPAD bytes of padding: one multi-byte NOP,
+** run once per loop entry (M10: heapsort -1.5% cycles; a larger pad
+** costs more than it saves on short loops entered often, e.g. fannkuch).
+** Tier-2 code does its own layout.
+*/
+#define LOOP_ALIGN	16
+#define LOOP_MAXPAD	8
 
 /* code references (what a code hole points to) */
 enum { R_PC, R_XSTUB, R_XCSTUB, R_POST, R_NEXT };
@@ -1093,10 +1104,25 @@ static int compile (lua_State *L, JitState *js, Proto *p,
     if (C.J.pcinfo[pc].flags & PF_DEAD) C.first[pc] = C.first[pc - 1];
     lua_assert(C.first[pc] >= 0);
   }
+  /* loop heads: targets of back edges */
+  for (pc = 0; pc < n; pc++) {
+    OpCode op = GET_OPCODE(p->code[pc]);
+    int t;
+    if (C.J.pcinfo[pc].flags & PF_DEAD || isarith(op)) continue;
+    t = branchtarget(p, pc);
+    if (t >= 0 && t <= pc && !(C.J.pcinfo[t].flags & PF_DEAD))
+      C.J.pcinfo[t].flags |= PF_LOOPHEAD;
+  }
   /* pass 1: sizes and offsets */
   codesize = 0;
   for (it = 0; it < C.nitems; it++) {
     const JitStencil *s = &js->set->st[C.items[it].st];
+    int ipc = C.items[it].pc;
+    if (it > 0 && C.first[ipc] == it &&
+        (C.J.pcinfo[ipc].flags & PF_LOOPHEAD)) {
+      size_t pad = (size_t)(-codesize) & (LOOP_ALIGN - 1);
+      if (pad <= LOOP_MAXPAD) codesize += pad;  /* one NOP at most */
+    }
     C.items[it].off = (uint32_t)codesize;
     C.items[it].size = s->size - (strippable(&C, it) ? 5 : 0);
     codesize += C.items[it].size;
@@ -1138,8 +1164,12 @@ static int compile (lua_State *L, JitState *js, Proto *p,
   if (!setprot(js, jp->codeoff, codesize, PROT_READ | PROT_WRITE))
     goto done;
   ok = 1;
-  for (it = 0; it < C.nitems && ok; it++)
+  for (it = 0; it < C.nitems && ok; it++) {
+    uint32_t prevend = it > 0 ? C.items[it - 1].off + C.items[it - 1].size : 0;
+    if (it > 0 && C.items[it].off > prevend)  /* loop-head padding */
+      jit_arch_nops(jp->code + prevend, C.items[it].off - prevend);
     ok = patchitem(&C, jp, it);
+  }
   if (ok)  /* pad the tail with int3 */
     memset(jp->code + coldend, 0xcc, codesize - coldend);
   jit_arch_flush(jp->code, codesize);

@@ -138,8 +138,8 @@ end
 --  * blocks are re-laid out: the hot trace (from the entry, following
 --    GCC's fall-through and unconditional jumps) forms the stencil's
 --    main part, so that it ends in its final 'jmp HOLE' (strippable by
---    the emitter); every other block goes to the cold part, which the
---    emitter places after the function's hot code;
+--    the emitter); every other block (warm or slow) goes to the cold
+--    part, which the emitter places after the function's hot code;
 --  * local branches are re-encoded (rel8 when they fit), cross-part
 --    branches use JIT_T_LOCAL relocations (offset in the virtual image
 --    main..cold, 'id' = PC bias).
@@ -339,8 +339,11 @@ local function relayout (st, insns, straight)
       end
     end
   end
-  -- layout: hot trace, other useful warm chains (original order; not
-  -- for a straight stencil), then the cold part: slow chains
+  -- layout: the hot trace, then the cold part: every other chain (M10:
+  -- warm chains placed after the hot trace kept its final 'jmp CONT'
+  -- from being stripped, a taken jump per execution, e.g. GETTABLE's
+  -- integer-key path; in the cold part they take the same two jumps as
+  -- before).  'straight' only makes a failed re-layout fatal now.
   local placed, hot, cold = {}, {}, {}
   local function chain (bi, list)
     while bi and not placed[bi] do
@@ -363,9 +366,6 @@ local function relayout (st, insns, straight)
     end
   end
   chain(1, hot)
-  for bi = 1, #blocks do
-    if useful[bi] and not placed[bi] and not straight then chain(bi, hot) end
-  end
   for bi = 1, #blocks do
     if reach[bi] and not placed[bi] then chain(bi, cold) end
   end
