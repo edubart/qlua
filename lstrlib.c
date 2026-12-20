@@ -1648,6 +1648,10 @@ static int str_format (lua_State *L) {
           flags = L_FMTFLAGSX;
          intcase: {
           lua_Integer n = luaL_checkinteger(L, arg);
+          if (form[2] == '\0' && (form[1] == 'd' || form[1] == 'i')) {
+            nb = cast_int(luaO_int2str(buff, n));  /* plain '%d' */
+            break;
+          }
           checkformat(L, form, flags, 1);
           addlenmod(form, LUA_INTEGER_FRMLEN);
           nb = l_sprintf(buff, maxitem, form, (LUAI_UACINT)n);
