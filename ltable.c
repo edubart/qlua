@@ -696,8 +696,12 @@ static void reinsertOldSlice (Table *oldt, Table *newt) {
 ** Clear new slice of the array.
 */
 static void clearNewSlice (Table *t, unsigned oldasize, unsigned newasize) {
-  if (oldasize < newasize)  /* tags are contiguous bytes */
+  if (oldasize + 64 < newasize)  /* large slice? (tags are contiguous) */
     memset(getArrTag(t, oldasize), LUA_VEMPTY, newasize - oldasize);
+  else {  /* small slice: the plain loop is cheaper than a call */
+    for (; oldasize < newasize; oldasize++)
+      *getArrTag(t, oldasize) = LUA_VEMPTY;
+  }
 }
 
 
