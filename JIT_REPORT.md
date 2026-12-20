@@ -72,6 +72,7 @@ Geomean ratios over the 12 benchmarks. A ratio above 1 means qlua is faster. "wi
 | M6 perf round 3 | 2026-12-20 | 1a12325b (+report) | `_port` final OK (JIT off, thr0, exit stress); gate --full ALL PASS | 1.13 | 2.52 | 1.83 | 0.52 | 3 |
 | M7 tier 2 merged | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off); gate --full ALL PASS | 1.13 | 2.74 | 1.99 | 0.56 | 3 |
 | M9 perf round 4 | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off); gate --full ALL PASS | 1.09 | 2.92 | 2.12 | 0.60 | 3 |
+| M8 tier 2 v2 | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off); gate --full ALL PASS | — | 3.13 | 2.27 | 0.64 | 4 |
 
 Gap to close: LuaJIT (JIT on) is 4.88x faster than stock (geomean), and `luajit -joff` is 1.38x faster. qlua-jit must beat 4.88x vs stock to reach the goal. qlua-interp's bar is 1.38x.
 
@@ -368,3 +369,40 @@ Notes:
 - The amalgamated build moved the interpreter (JIT off) by code layout alone: mandelbrot is 16% slower and nbody 5% slower in cycles than with the per-file build, json 6% faster; instruction counts are the same. `make pgo` removes the mandelbrot loss. The interpreter geomean in this table (1.09x stock) is lower than M7's 1.13x for that reason.
 - fib is now about 78 instructions per call and bound by instruction throughput (IPC about 4.9, 1.6% of time in mispredicts). The remaining cost is the `CallInfo` protocol itself; going further needs frames that are materialized lazily.
 - Warm-up was measured and is not a lever: thresholds from 4 to 256 are within 2% on every benchmark except strings.
+
+### M8 — tier 2, second version (2026-12-20, merged after M9)
+
+Source: `bench/results/m8-tier2-v2.md`. The run was taken while five other agents were building and testing, so half the cells are marked noisy; the geomean is the reliable figure.
+
+| bench | stock (s)* | luajit-joff (s)* | luajit (s)* | qlua-interp (s) | qlua-jit (s) | luajit-joff x vs stock | luajit x vs stock | qlua-interp x vs stock | qlua-jit x vs stock | stock x vs luajit | luajit-joff x vs luajit | qlua-interp x vs luajit | qlua-jit x vs luajit |
+|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| binarytrees | 0.389 | 0.238 | 0.153 | 0.250 | 0.135~ | 1.64 | 2.53 | 1.55 | 2.87 | 0.39 | 0.65 | 0.61 | 1.13 |
+| closures | 0.301 | 0.198 | 0.125 | 0.279 | 0.115~ | 1.52 | 2.42 | 1.08 | 2.61 | 0.41 | 0.63 | 0.45 | 1.08 |
+| fannkuch | 0.299 | 0.243 | 0.065 | 0.327~ | 0.102 | 1.23 | 4.56 | 0.91 | 2.92 | 0.22 | 0.27 | 0.20 | 0.64 |
+| fib | 0.316 | 0.241 | 0.030 | 0.347 | 0.092~ | 1.31 | 10.71 | 0.91 | 3.45 | 0.09 | 0.12 | 0.09 | 0.32 |
+| heapsort | 0.292 | 0.234 | 0.107 | 0.293~ | 0.132~ | 1.25 | 2.72 | 1.00 | 2.21 | 0.37 | 0.46 | 0.37 | 0.81 |
+| json | 0.301 | 0.269 | 0.185 | 0.210 | 0.151~ | 1.12 | 1.63 | 1.44 | 2.00 | 0.61 | 0.69 | 0.88 | 1.23 |
+| mandelbrot | 0.310 | 0.183 | 0.034 | 0.334~ | 0.043 | 1.69 | 9.05 | 0.93 | 7.18 | 0.11 | 0.19 | 0.10 | 0.79 |
+| nbody | 0.304 | 0.183 | 0.025 | 0.326 | 0.106 | 1.66 | 12.34 | 0.93 | 2.88 | 0.08 | 0.13 | 0.08 | 0.23 |
+| richards | 0.314 | 0.218 | 0.045 | 0.309 | 0.096 | 1.44 | 7.06 | 1.02 | 3.28 | 0.14 | 0.20 | 0.14 | 0.46 |
+| sieve | 0.301 | 0.280 | 0.103 | 0.305 | 0.164 | 1.07 | 2.92 | 0.99 | 1.83 | 0.34 | 0.37 | 0.34 | 0.63 |
+| spectralnorm | 0.443 | 0.335 | 0.018 | 0.465 | 0.052 | 1.32 | 24.79 | 0.95 | 8.43 | 0.04 | 0.05 | 0.04 | 0.34 |
+| strings | 0.296 | 0.201 | 0.121 | 0.173 | 0.116 | 1.47 | 2.44 | 1.71 | 2.54 | 0.41 | 0.60 | 0.70 | 1.04 |
+| **geomean** |  |  |  |  |  | **1.38** | **4.88** | **1.09** | **3.13** | **0.20** | **0.28** | **0.22** | **0.64** |
+
+spectralnorm went from 0.138 s to 0.052 s (LuaJIT 0.018 s). strings is level with LuaJIT (1.04x, within noise). Geomean versus LuaJIT: 0.60x to 0.64x.
+
+What changed in tier 2:
+
+- Small Lua leaf functions are inlined into a region: straight-line bodies of arithmetic on their parameters, no upvalues, at most 64 instructions. The call site guards the callee's identity; no `CallInfo` is pushed. This is what moved spectralnorm (`A(i, j)` in the inner loops).
+- An instruction tier 2 cannot specialize no longer rejects the loop. The region writes its registers back, runs the instruction's tier-1 stencil, and reloads through type guards. Calls, field access, `#`, `..`, closures and upvalue writes are handled this way. It makes more loops compile (heapsort: 7 of 8, was 2 of 8) but is not a speedup by itself: each such instruction costs a full write-back and reload.
+- A slot whose type differs between paths is kept in memory at the merge instead of rejecting the loop. A loop rejected on its first back-edge is retried later with a growing cool-down (spectralnorm's first call sees integers where later calls see floats).
+
+Correctness, from the merge-and-break pass:
+
+- Wrong answer, fixed: an inlined callee was identified by its `Proto` address. A call-out inside the running region could collect that function and load a new one at the same address, and the old inlined body kept running. The guard now also checks that the region is still valid. Regression case `t2_merge.lua` ("aba").
+- Fixed by review, no failing test: a hook installed by a call-out mid-iteration was not seen by a later inlined call in the same iteration.
+- Found at merge time: tier 2 values the holes of tier-1 stencils with its own copy of the hole evaluator, which did not know a hole added in round 4 (`UVB`). It failed safe (the region was rejected). The copy should be replaced by a shared function.
+- 5,000 tier-2 fuzz seeds, 129 differential cases, the full gate and the upstream suite pass.
+
+Still not covered: nbody's inner loop needs about 13 float values against 7 registers and is rejected ("too many floats"); heapsort's sift loop needs 7 integers against 5. Field access inside regions is still a call-out. Loop nests are not regions yet.
