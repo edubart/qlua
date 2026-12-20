@@ -11,14 +11,16 @@
 **
 ** Call protocol (stackless, design spec section 5): a compiled CALL to a
 ** compiled Lua function does the work of 'luaD_precall' inline, stores
-** the address of its POST companion in 'ci->u.l.jitret' and jumps to the
-** callee's prologue ('Proto.jit_entry') with ci = callee, base = callee
-** base.  Every other case (C functions, __call, uncompiled callees, stack
-** or CallInfo growth) goes through 'luaD_precall': a C function is done
-** when it returns (continue at POST), a Lua callee goes back to the
-** driver (J_CALL).  RETURN* do 'luaD_poscall' and continue in the caller
-** through its 'jitret' (NULL when the caller is interpreted: J_CONT), or
-** leave the driver (J_DONE) for CIST_FRESH frames.
+** the address of its next instruction (CONT) in 'ci->u.l.jitret' and
+** jumps to the callee's prologue ('Proto.jit_entry') with ci = callee,
+** base = callee base.  Every other case (C functions, __call, uncompiled
+** callees, stack or CallInfo growth) is tail-called into
+** 'luaJ_h_callslow' ('luaD_precall'): a C function is done when it
+** returns (continue at POST, which polls the trap), a Lua callee goes
+** back to the driver (J_CALL).  RETURN* do 'luaD_poscall' and continue
+** in the caller through its 'jitret' (no trap poll needed: RETURN* leave
+** through X0 when hooks are on; NULL when the caller is interpreted:
+** J_CONT), or leave the driver (J_DONE) for CIST_FRESH frames.
 */
 
 #define ljit_s_call_c
@@ -26,27 +28,33 @@
 #include "ljit_stencil.h"
 
 
-LUAJ_HELPER int luaJ_h_tailcall (lua_State *L, CallInfo *ci, StkId ra,
-                                 int b, int nparams1, int k);
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci,
+                                              StkId base, StkId ra, int b,
+                                              int ck);
 LUAJ_HELPER void luaJ_h_return (lua_State *L, CallInfo *ci, StkId ra,
                                 int n, int nparams1, int k);
 LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
+                                              StkId base, StkId ra,
+                                              int nresults, void *post);
 
 
 /*
 ** Continue in the caller after the frame 'ci' returned (luaD_poscall
 ** done, L->ci already the caller): label 'ret' of lvm.c.
 */
-#define JIT_RETURNTO()  \
-  { CallInfo *pci_;  void *r_;  \
-    if (ci->callstatus & CIST_FRESH)  \
+#define JIT_RETURNTO()  JIT_RETURNTO_(ci->callstatus, ci->previous)
+
+/* the same with 'ci->callstatus' and 'ci->previous' already loaded */
+#define JIT_RETURNTO_(cs,pci)  \
+  { void *r_;  \
+    if ((cs) & CIST_FRESH)  \
       JIT_EXIT(J_DONE);  /* end of this driver's frame */  \
-    pci_ = ci->previous;  \
-    ci = pci_;  \
+    ci = (pci);  \
     base = ci->func.p + 1;  \
     r_ = ci->u.l.jitret;  \
     if (jit_likely(r_ != NULL))  \
-      JIT_JUMP(r_);  /* compiled caller: its CALL's POST */  \
+      JIT_JUMP(r_);  /* compiled caller: right after its CALL */  \
     JIT_EXIT(J_CONT); }  /* interpreted caller */
 
 
@@ -62,23 +70,27 @@ LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
 #define CALL_BODY(b0)  \
   StkId ra = JIT_RA;  \
   TValue *f = s2v(ra);  \
-  CallInfo *nci;  \
+  StkId top = (b0) ? L->top.p : (StkId)((char *)ra + JIT_U32(RB));  \
   if (!(b0))  \
-    L->top.p = (StkId)((char *)ra + JIT_U32(RB));  /* ra + b */  \
+    L->top.p = top;  /* ra + b */  \
   JIT_SAVEPC();  \
-  ci->u.l.jitret = JIT_ADDR(POST);  /* callee returns into POST */  \
+  /* a compiled callee returns straight to the next instruction (CONT):  \
+     RETURN* checked the hooks, so nothing is left to poll; the C-call  \
+     path below goes through POST, which polls */  \
+  ci->u.l.jitret = JIT_ADDR(CONT);  \
   if (CALL_FASTOK && jit_likely(ttisLclosure(f))) {  \
     Proto *p = clLvalue(f)->p;  \
     void *entry = p->jit_entry;  \
-    nci = ci->next;  \
+    CallInfo *nci = ci->next;  \
+    StkId ntop = ra + 1 + p->maxstacksize;  \
+    /* 'checkstackp(L, fsize)': top + fsize < stack_last */  \
     if (jit_likely(entry != NULL && nci != NULL &&  \
-        (char *)L->stack_last.p - (char *)L->top.p >  \
-        (ptrdiff_t)p->maxstacksize * (ptrdiff_t)sizeof(StackValue))) {  \
+        top + p->maxstacksize < L->stack_last.p)) {  \
       /* inline 'luaD_precall' + 'prepCallInfo'; the prologue completes  \
          missing parameters */  \
       nci->func.p = ra;  \
       nci->callstatus = (l_uint32)JIT_U32(CALLST);  /* nresults + 1 */  \
-      nci->top.p = ra + 1 + p->maxstacksize;  \
+      nci->top.p = ntop;  \
       nci->u.l.savedpc = p->code;  \
       L->ci = nci;  \
       ci = nci;  \
@@ -86,13 +98,9 @@ LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
       JIT_JUMP(entry);  \
     }  \
   }  \
-  nci = luaD_precall(L, ra, (int)JIT_U32(NRES) - 1);  \
-  if (nci == NULL) {  /* C function: done */  \
-    JIT_RELOADBASE();  \
-    JIT_GOTO(POST);  \
-  }  \
-  ci = nci;  \
-  JIT_EXIT(J_CALL);  /* Lua function without code (or __call etc.) */
+  /* slow path tail-called (not called), so the stencil needs no frame */ \
+  JIT_MUSTTAIL return luaJ_h_callslow(L, ci, base, ra,  \
+                        (int)JIT_U32(NRES) - 1, JIT_ADDR(POST));
 
 
 JIT_STENCIL(CALL) {
@@ -106,8 +114,10 @@ JIT_STENCIL(CALL__b0) {
 
 
 /*
-** Return point of a CALL in the caller ('ci' is the caller, base already
-** reloaded): 'updatetrap'.
+** Return point of a CALL to a C function (or an interpreted callee whose
+** caller resumes through the pcmap) in the caller ('ci' is the caller,
+** base already reloaded): 'updatetrap'.  Compiled Lua callees return to
+** CONT instead (see CALL_BODY).
 */
 JIT_STENCIL(CALL__post) {
   JIT_POLL(X1);
@@ -116,26 +126,54 @@ JIT_STENCIL(CALL__post) {
 
 
 /*
-** OP_TAILCALL: everything up to 'luaD_pretailcall' (and the C-function
-** case) in the helper.  A Lua callee reuses 'ci'; its prologue finds no
-** missing parameters (pretailcall completed them) and checks hooks.
+** OP_TAILCALL.  Fast path (compiled Lua callee, no upvalues to close,
+** room on the stack): 'luaD_pretailcall' inline, then jump to the
+** callee's prologue, which finds no missing parameters and checks hooks.
+** Everything else is TAIL-called into 'luaJ_h_tailslow' (no frame here).
 */
+#define TAILCALL_BODY(b0)  \
+  StkId ra = JIT_RA;  \
+  TValue *f = s2v(ra);  \
+  int b = (b0) ? (int)(L->top.p - ra) : (int)JIT_U32(B);  \
+  if (CALL_FASTOK && jit_likely(ttisLclosure(f) && JIT_U32(K) == 0)) {  \
+    Proto *p = clLvalue(f)->p;  \
+    void *entry = p->jit_entry;  \
+    int nparams1 = (int)JIT_U32(C);  \
+    /* delta is virtual 'func' - real 'func' (vararg functions) */  \
+    int delta = (nparams1) ? ci->u.l.nextraargs + nparams1 : 0;  \
+    if (jit_likely(entry != NULL &&  \
+        (char *)L->stack_last.p - (char *)(ra + b) >  \
+        ((ptrdiff_t)p->maxstacksize - delta) *  \
+        (ptrdiff_t)sizeof(StackValue))) {  \
+      StkId func = ci->func.p - delta;  \
+      int i, nfix = p->numparams;  \
+      ci->func.p = func;  /* restore 'func' (if vararg) */  \
+      for (i = 0; i < b; i++)  /* move down function and arguments */  \
+        setobjs2s(L, func + i, ra + i);  \
+      for (; b <= nfix; b++)  \
+        setnilvalue(s2v(func + b));  /* complete missing arguments */  \
+      ci->top.p = func + 1 + p->maxstacksize;  \
+      ci->u.l.savedpc = p->code;  \
+      ci->callstatus = (ci->callstatus & ~MAX_CCMT) | CIST_TAIL;  \
+      L->top.p = func + b;  \
+      base = func + 1;  \
+      JIT_JUMP(entry);  \
+    }  \
+  }  \
+  if (!(b0))  \
+    L->top.p = ra + b;  \
+  JIT_SAVEPC();  \
+  JIT_MUSTTAIL return luaJ_h_tailslow(L, ci, base, ra, b,  \
+                       (int)JIT_U32(C) | ((int)JIT_U32(K) << 8));
+
+
 JIT_STENCIL(TAILCALL) {
-  int n;
-  JIT_SAVEPC();
-  n = luaJ_h_tailcall(L, ci, JIT_RA, (int)JIT_U32(B), (int)JIT_U32(C),
-                      (int)JIT_U32(K));
-  if (n < 0) {  /* Lua function */
-    void *entry = ci_func(ci)->p->jit_entry;
-    JIT_RELOADBASE();
-    if (jit_likely(entry != NULL))
-      JIT_JUMP(entry);
-    JIT_EXIT(J_CALL);
-  }
-  if (jit_unlikely(L->hookmask))  /* 'updatetrap': interpreter goes on */
-    { if (ci->callstatus & CIST_FRESH) JIT_EXIT(J_DONE);
-      ci = ci->previous; JIT_EXIT(J_CONT); }
-  JIT_RETURNTO();
+  TAILCALL_BODY(0)
+}
+
+
+JIT_STENCIL(TAILCALL__b0) {
+  TAILCALL_BODY(1)
 }
 
 
@@ -157,33 +195,47 @@ JIT_STENCIL(RETURN) {
 
 
 JIT_STENCIL(RETURN0) {
+  l_uint32 cs;
+  CallInfo *pci;
   int nres;
   if (jit_unlikely(L->hookmask))
     JIT_GOTO(X0);
-  nres = get_nresults(ci->callstatus);
-  L->ci = ci->previous;  /* back to caller */
+  cs = ci->callstatus;
+  pci = ci->previous;
+  nres = get_nresults(cs);
+  L->ci = pci;  /* back to caller */
   L->top.p = base - 1;
   for (; jit_unlikely(nres > 0); nres--)
     setnilvalue(s2v(L->top.p++));  /* all results are nil */
-  JIT_RETURNTO();
+  JIT_RETURNTO_(cs, pci);
 }
 
 
 JIT_STENCIL(RETURN1) {
+  l_uint32 cs;
+  CallInfo *pci;
   int nres;
   if (jit_unlikely(L->hookmask))
     JIT_GOTO(X0);
-  nres = get_nresults(ci->callstatus);
-  L->ci = ci->previous;  /* back to caller */
-  if (nres == 0)
+  cs = ci->callstatus;
+  pci = ci->previous;
+  nres = get_nresults(cs);
+  L->ci = pci;  /* back to caller */
+  if (jit_likely(nres == 1)) {
+    setobjs2s(L, base - 1, JIT_RA);
+    L->top.p = base;
+  }
+  else if (nres == 0)
     L->top.p = base - 1;  /* asked for no results */
   else {
+    StkId t;
     setobjs2s(L, base - 1, JIT_RA);  /* at least this result */
-    L->top.p = base;
-    for (; jit_unlikely(nres > 1); nres--)
-      setnilvalue(s2v(L->top.p++));  /* complete missing results */
+    t = base;
+    for (; nres > 1; nres--)
+      setnilvalue(s2v(t++));  /* complete missing results (or MULTRET) */
+    L->top.p = t;
   }
-  JIT_RETURNTO();
+  JIT_RETURNTO_(cs, pci);
 }
 
 

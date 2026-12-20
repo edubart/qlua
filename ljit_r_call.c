@@ -31,36 +31,84 @@
 #include "ljit_stencils.h"
 
 
-LUAJ_HELPER int luaJ_h_tailcall (lua_State *L, CallInfo *ci, StkId ra,
-                                 int b, int nparams1, int k);
+/* a continuation in compiled code (stencil signature, see ljit_stencil.h) */
+typedef __attribute__((preserve_none)) uintptr_t (*JitCont) (
+    lua_State *L, CallInfo *ci, StkId base);
+
+
+LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_tailslow (
+    lua_State *L, CallInfo *ci, StkId base, StkId ra, int b, int ck);
 LUAJ_HELPER void luaJ_h_return (lua_State *L, CallInfo *ci, StkId ra,
                                 int n, int nparams1, int k);
 LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
+LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_callslow (
+    lua_State *L, CallInfo *ci, StkId base, StkId ra, int nresults,
+    void *post);
 
 
 /*
-** OP_TAILCALL (lvm.c), savedpc already set.  Returns -1 for a Lua callee
-** (its frame replaced 'ci'), or the number of results of a C function
-** (the caller already finished with 'luaD_poscall').
+** Slow path of OP_CALL (C functions, __call, uncompiled callees, stack
+** or CallInfo growth), TAIL-called by the CALL stencils with their own
+** signature (preserve_none: L, ci, base in r12, r13, r14), so that the
+** stencils' fast path needs no stack frame.  L->top and savedpc are
+** already set.  A C function is done: continue at the CALL's POST
+** companion 'post' (it polls the trap) with base reloaded.  Otherwise
+** return to the driver (J_CALL) with the new frame.
 */
-int luaJ_h_tailcall (lua_State *L, CallInfo *ci, StkId ra, int b,
-                     int nparams1, int k) {
+uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
+                           int nresults, void *post) {
+  JitCont k;
+  CallInfo *nci = luaD_precall(L, ra, nresults);
+  if (nci != NULL)
+    return (uintptr_t)nci | J_CALL;  /* Lua function without code etc. */
+  /* C function: done */
+  k = (JitCont)post;
+  base = ci->func.p + 1;
+  { __attribute__((musttail)) return k(L, ci, base); }
+}
+
+
+/*
+** OP_TAILCALL (lvm.c) slow path, TAIL-called by the TAILCALL stencils
+** (preserve_none, see 'luaJ_h_callslow'); savedpc and L->top already set,
+** 'b' is the number of arguments + 1; 'ck' is C | k << 8 (six
+** arguments at most: GCC passes no more in registers).  A Lua callee
+** (its frame replaced 'ci') continues at its prologue (or the driver runs it: J_CALL); after
+** a C function the caller is finished and control goes back to its
+** caller, as JIT_RETURNTO does.
+*/
+uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
+                           int b, int ck) {
+  int nparams1 = ck & 0xff;  /* C */
+  int k = ck >> 8;  /* k */
   int n;
   /* delta is virtual 'func' - real 'func' (vararg functions) */
   int delta = (nparams1) ? ci->u.l.nextraargs + nparams1 : 0;
-  if (b != 0)
-    L->top.p = ra + b;
-  else  /* previous instruction set top */
-    b = cast_int(L->top.p - ra);
   if (k) {
     luaF_closeupval(L, ci->func.p + 1);  /* close upvalues from current call */
     lua_assert(L->tbclist.p < ci->func.p + 1);  /* no pending tbc variables */
   }
-  if ((n = luaD_pretailcall(L, ci, ra, b, delta)) < 0)  /* Lua function? */
-    return -1;
+  if ((n = luaD_pretailcall(L, ci, ra, b, delta)) < 0) {  /* Lua function? */
+    JitCont entry = (JitCont)ci_func(ci)->p->jit_entry;
+    base = ci->func.p + 1;
+    if (entry != NULL)
+      { __attribute__((musttail)) return entry(L, ci, base); }
+    return (uintptr_t)ci | J_CALL;
+  }
   ci->func.p -= delta;  /* restore 'func' (if vararg) */
   luaD_poscall(L, ci, n);  /* finish caller */
-  return n;
+  if (ci->callstatus & CIST_FRESH)
+    return (uintptr_t)ci | J_DONE;  /* end of this driver's frame */
+  ci = ci->previous;
+  if (l_unlikely(L->hookmask))  /* 'updatetrap': interpreter goes on */
+    return (uintptr_t)ci | J_CONT;
+  else {  /* JIT_RETURNTO */
+    JitCont r = (JitCont)ci->u.l.jitret;
+    base = ci->func.p + 1;
+    if (r != NULL)  /* compiled caller: after its CALL */
+      { __attribute__((musttail)) return r(L, ci, base); }
+    return (uintptr_t)ci | J_CONT;  /* interpreted caller */
+  }
 }
 
 
@@ -108,6 +156,9 @@ int luaJ_select_call (JitCtx *J, int pc) {
     case OP_CALL:
       J->pcinfo[pc].post = JIT_ST_CALL__post;
       return (getarg(i, POS_B, SIZE_B) == 0) ? JIT_ST_CALL__b0 : JIT_ST_CALL;
+    case OP_TAILCALL:
+      return (getarg(i, POS_B, SIZE_B) == 0) ? JIT_ST_TAILCALL__b0
+                                             : JIT_ST_TAILCALL;
     default:
       return JIT_ST_NONE;
   }
