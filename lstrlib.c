@@ -1278,6 +1278,9 @@ static int add_value (MatchState *ms, luaL_Buffer *b, const char *s,
 }
 
 
+/* shortest subject for which 'str_gsub' tabulates a first-item set */
+#define CSET_MINLEN	256
+
 static int str_gsub (lua_State *L) {
   size_t srcl, lp;
   const char *src = fcheckstr(L, 1, &srcl);  /* subject */
@@ -1292,6 +1295,8 @@ static int str_gsub (lua_State *L) {
   MatchState ms;
   luaL_Buffer b;
   const char *fp = NULL, *fep = NULL;  /* start-position filter */
+  lu_byte cset[UCHAR_MAX + 1];  /* first item '[set]' decided per char */
+  int usecset = 0;
   luaL_argexpected(L, tr == LUA_TNUMBER || tr == LUA_TSTRING ||
                    tr == LUA_TFUNCTION || tr == LUA_TTABLE, 3,
                       "string/function/table");
@@ -1302,10 +1307,25 @@ static int str_gsub (lua_State *L) {
   prepstate(&ms, L, src, srcl, p, lp);
   if (!anchor && n < max_s && src < ms.src_end)
     fp = firstitem(&ms, p, &fep);
+  if (fp != NULL && *fp == '[' && srcl >= CSET_MINLEN &&
+      (tr == LUA_TSTRING || tr == LUA_TNUMBER)) {
+    /* No Lua code runs during this call, so the locale (and with it
+       the set) cannot change: decide the set once per character value */
+    int c;
+    for (c = 0; c <= UCHAR_MAX; c++)
+      cset[c] = cast_byte(matchbracketclass(c, fp, fep - 1));
+    usecset = 1;
+  }
   while (n < max_s) {
     const char *e;
     if (fp != NULL) {
-      const char *t = skipnomatch(&ms, src, fp, fep);
+      const char *t;
+      if (usecset) {
+        t = src;
+        while (t < ms.src_end && !cset[cast_uchar(*t)]) t++;
+      }
+      else
+        t = skipnomatch(&ms, src, fp, fep);
       luaL_addlstring(&b, src, ct_diff2sz(t - src));
       src = t;
     }
