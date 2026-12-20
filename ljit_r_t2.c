@@ -1129,6 +1129,7 @@ static int t2_inline (R2 *R, int pc, const unsigned char *in) {
     R->items[it].rb = (uint32_t)(A + 1 + nargs + f->maxstacksize) *
                       sizeof(StackValue);
     R->items[it].pc0 = (uint64_t)(uintptr_t)f;
+    R->items[it].pc1 = (uint64_t)(uintptr_t)R->r;  /* (enabled?) */
     R->items[it].x0 = deopt(R, pc, T2D_TYPE, in);
   }
   for (q = 0; q < f->sizecode; q++) {

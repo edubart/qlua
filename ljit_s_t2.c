@@ -455,13 +455,17 @@ T2_FD(UPF_D, x)
 /* guard of an inlined CALL: the function in slot RA is a Lua closure
    of the Proto in PC0, and the real call would neither grow the stack
    (slot RB = func + nargs + 1 + framesize, see luaD_precall) nor
-   allocate a CallInfo; else X0 (deopt before the CALL) */
+   allocate a CallInfo, no hook is on, and the region PC1 is still
+   enabled; else X0 (deopt before the CALL) */
 T2_STENCIL(chkcl) {
   const TValue *v_ = JIT_vRA;
   if (jit_unlikely(!ttisLclosure(v_) ||
                    clLvalue(v_)->p != (Proto *)JIT_U64(PC0) ||
                    JIT_RB >= L->stack_last.p || ci->next == NULL ||
-                   L->hookmask != 0))  /* (a call-out set a hook) */
+                   L->hookmask != 0 ||  /* (a call-out set a hook) */
+                   /* the Proto was freed by a call-out (its address may
+                      be reused): region PC1 disabled */
+                   ((const JitT2Ref *)JIT_U64(PC1))->entry == NULL))
     T2_GOTO(X0);
   T2_NEXT();
 }

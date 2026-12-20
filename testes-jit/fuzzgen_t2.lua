@@ -56,13 +56,22 @@ local function cond()
   return nexpr(1) .. " " .. pick{"<", "<=", "==", "~=", ">", ">="} .. " " .. nexpr(1)
 end
 local function stmt(depth)
-  local r = R(17)
+  local r = R(19)
   -- call-outs (instructions a region runs through their tier-1 stencil)
   if r == 13 then return pick(LOC) .. " = G(" .. nexpr(1) .. "); " end
   if r == 14 then return "t.f = " .. nexpr(1) .. "; " .. pick(LOC) .. " = t.f; " end
   if r == 15 then return "SL(" .. pick{"1", "2.5", "'x'", "nil", "MX"} .. "); " end
   if r == 16 then return pick(LOC) .. " = " .. pick{"#t", pick(LOC) .. " ^ 2", "U4 .. ''", "-#t"} .. "; " end
   if r == 17 then return "U3 = " .. pick(LOC) .. "; " end
+  -- a small loop nest (inner loop with an inlinable call and a field)
+  if r == 18 and depth < 1 then
+    return "for q = " .. pick{"1, 3", "1, 2.5", "0, -1, -1", "1, 4"} .. " do " ..
+      pick(LOC) .. " = G1(" .. pick(LOC) .. ", q); " ..
+      pick{"", "t.g = q; ", pick(LOC) .. " = " .. nexpr(1) .. "; "} .. "end; "
+  end
+  -- the inlined callee replaced by a call-out (fresh Proto, maybe at the
+  -- address of the one just collected)
+  if r == 19 then return "SW(); " end
   r = R(12)
   if r <= 4 then return pick(LOC) .. " = " .. nexpr() .. "; " end
   if r == 5 then return pick(LOC) .. " = " .. pick(LOC) .. "; " end
@@ -138,6 +147,17 @@ local LF = {
   math.max,
 }
 local G1, G2 = LF[1], LF[2]
+local SRC = {"return function(x, y) return x + y * 2 end",
+  "return function(x, y) return x - y * 2 end",
+  "return function(x, y) return x * 0.5 end"}
+local swn = 0
+local function SW()
+  swn = swn + 1
+  if swn % 7 == 0 then
+    G1 = nil; collectgarbage()
+    G1 = load(SRC[swn % 3 + 1])()
+  end
+end
 local vals = {0, 1, -1, 2, 3, 7, 0.5, -2.5, -0.0, 1/0, 0/0, MX, MN, 2^53, nil, false, true, "3", "x", 10, 4.0}
 ]])
 local NF, FL = R(3) + 1, {}
