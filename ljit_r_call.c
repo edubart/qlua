@@ -176,9 +176,20 @@ int luaJ_select_call (JitCtx *J, int pc) {
       return (J->p->flag & PF_VATAB) ? JIT_ST_NONE : JIT_ST_VARARGPREP__hid;
     case OP_VARARG:  /* no vararg table? */
       return (getarg(i, POS_k, 1) == 0) ? JIT_ST_VARARG__hid : JIT_ST_NONE;
-    case OP_TAILCALL:
-      return (getarg(i, POS_B, SIZE_B) == 0) ? JIT_ST_TAILCALL__b0
-                                             : JIT_ST_TAILCALL;
+    case OP_TAILCALL: {
+      int b = getarg(i, POS_B, SIZE_B);
+      if (b == 0) return JIT_ST_TAILCALL__b0;
+      /* not vararg (C == 0), no upvalues to close (k == 0)? */
+      if (getarg(i, POS_C, SIZE_C) == 0 && getarg(i, POS_k, 1) == 0) {
+        switch (b) {
+          case 1: return JIT_ST_TAILCALL__f1;
+          case 2: return JIT_ST_TAILCALL__f2;
+          case 3: return JIT_ST_TAILCALL__f3;
+          case 4: return JIT_ST_TAILCALL__f4;
+        }
+      }
+      return JIT_ST_TAILCALL;
+    }
     default:
       return JIT_ST_NONE;
   }

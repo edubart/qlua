@@ -337,6 +337,46 @@ JIT_STENCIL(TAILCALL__b0) {
 
 
 /*
+** TAILCALL with a fixed small B (NB - 1 arguments, 0 to 3) from a
+** function that is not vararg (C == 0) and has no upvalues to close
+** (k == 0), checked by the selector: the moves are unrolled and, as in
+** CALL, a call passing at least numparams arguments enters past the
+** callee's prologue (I21); otherwise the prologue completes the missing
+** parameters from L->top.  Everything else as TAILCALL.
+*/
+#define TAILCALL_FIX(nb)  \
+  StkId ra = JIT_RA;  \
+  TValue *f = s2v(ra);  \
+  if (CALL_FASTOK && jit_likely(ttisLclosure(f))) {  \
+    Proto *p = clLvalue(f)->p;  \
+    void *entry = p->jit_entry;  \
+    if (jit_likely(entry != NULL &&  \
+        (char *)L->stack_last.p - (char *)(ra + (nb)) >  \
+        (ptrdiff_t)p->maxstacksize * (ptrdiff_t)sizeof(StackValue))) {  \
+      StkId func = ci->func.p;  \
+      int i;  \
+      for (i = 0; i < (nb); i++)  /* move down function and arguments */  \
+        setobjs2s(L, func + i, ra + i);  \
+      ci->top.p = func + 1 + p->maxstacksize;  \
+      ci->u.l.savedpc = p->code;  \
+      ci->callstatus = (ci->callstatus & ~MAX_CCMT) | CIST_TAIL;  \
+      L->top.p = func + (nb);  \
+      if (jit_likely(p->numparams < (nb)))  \
+        JIT_JUMP((char *)entry + JIT_U32(ESKIP));  \
+      JIT_JUMP(entry);  /* completes missing parameters */  \
+    }  \
+  }  \
+  L->top.p = ra + (nb);  \
+  JIT_SAVEPC();  \
+  JIT_MUSTTAIL return luaJ_h_tailslow(L, ci, base, ra, (nb), 0);
+
+JIT_STENCIL(TAILCALL__f1) { TAILCALL_FIX(1) }
+JIT_STENCIL(TAILCALL__f2) { TAILCALL_FIX(2) }
+JIT_STENCIL(TAILCALL__f3) { TAILCALL_FIX(3) }
+JIT_STENCIL(TAILCALL__f4) { TAILCALL_FIX(4) }
+
+
+/*
 ** OP_RETURN (general case): 'luaJ_h_return' does everything up to and
 ** including 'luaD_poscall'.
 */
