@@ -232,6 +232,44 @@ static void addfield (lua_State *L, luaL_Buffer *b, lua_Integer i) {
 }
 
 
+/*
+** Copy t[i..last] and the separators straight into the buffer. Only
+** called after 'concatsize' saw strings in all of [i, last], all of it
+** inside the array part, and the buffer has room for its estimate.
+** (Nothing since then could change the table: no metamethod runs and
+** a GC step does not remove strings or shrink arrays.)
+*/
+static void concatarray (lua_State *L, luaL_Buffer *b, lua_Integer i,
+                         lua_Integer last, const char *sep, size_t lsep) {
+  Table *h = hvalue(s2v(L->ci->func.p + 1));
+  char *p = b->b + b->n;
+  lua_Unsigned u = l_castS2U(i) - 1u;
+  lua_Unsigned e = l_castS2U(last) - 1u;  /* last index (0-based) */
+  for (;;) {
+    TString *ts = gco2ts(getArrVal(h, u)->gc);
+    size_t len = tsslen(ts);
+    const char *s = getstr(ts);
+    lua_assert(novariant(*getArrTag(h, u)) == LUA_TSTRING);
+    if (len == 1)  /* common case: avoid the call */
+      *p++ = *s;
+    else {
+      memcpy(p, s, len * sizeof(char));
+      p += len;
+    }
+    if (u++ == e)
+      break;
+    if (lsep == 1)
+      *p++ = *sep;
+    else if (lsep > 0) {
+      memcpy(p, sep, lsep * sizeof(char));
+      p += lsep;
+    }
+  }
+  luaL_addsize(b, cast_sizet(p - (b->b + b->n)));
+  lua_assert(b->n <= b->size);
+}
+
+
 static int tconcat (lua_State *L) {
   luaL_Buffer b;
   lua_Integer last = aux_getn(L, 1, TAB_R);
@@ -244,6 +282,12 @@ static int tconcat (lua_State *L) {
     size_t est = concatsize(L, i, last, lsep);
     if (est >= LUAL_BUFFERSIZE)
       luaL_prepbuffsize(&b, est + 1);  /* (+1: room for the final '\0') */
+    if (est > 0 && l_castS2U(last) <= hvalue(s2v(L->ci->func.p + 1))->asize
+                && b.size - b.n >= est) {
+      concatarray(L, &b, i, last, sep, lsep);  /* all of it at once */
+      luaL_pushresult(&b);
+      return 1;
+    }
   }
   for (; i < last; i++) {
     addfield(L, &b, i);

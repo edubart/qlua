@@ -483,6 +483,28 @@ l_sinline int arraykeyisempty (const Table *t, unsigned key) {
 
 
 /*
+** Number of non-empty tags among the 'n' tags at 'p'. A tag is empty
+** iff its low nibble (the type, LUA_TNIL == 0) is zero. Eight tags at
+** a time: per byte, (tag & 0x0F) + 0x7F sets bit 7 iff the nibble is
+** not zero, and never carries into the next byte.
+*/
+static unsigned countnonempty (const lu_byte *p, unsigned n) {
+  unsigned c = 0;
+  lua_assert(LUA_TNIL == 0);
+  for (; n >= 8; n -= 8, p += 8) {
+    unsigned long long w;
+    memcpy(&w, p, 8);
+    w = ((w & 0x0F0F0F0F0F0F0F0FULL) + 0x7F7F7F7F7F7F7F7FULL)
+        & 0x8080808080808080ULL;
+    c += cast_uint(((w >> 7) * 0x0101010101010101ULL) >> 56);
+  }
+  for (; n > 0; n--, p++)
+    c += !tagisempty(*p);
+  return c;
+}
+
+
+/*
 ** Count keys in array part of table 't'.
 */
 static void numusearray (const Table *t, Counters *ct) {
@@ -501,10 +523,8 @@ static void numusearray (const Table *t, Counters *ct) {
         break;  /* no more elements to count */
     }
     /* count elements in range (2^(lg - 1), 2^lg] */
-    for (; i <= lim; i++) {
-      if (!arraykeyisempty(t, i))
-        lc++;
-    }
+    lc = countnonempty(getArrTag(t, i - 1), lim - i + 1);
+    i = lim + 1;
     ct->nums[lg] += lc;
     ause += lc;
   }
@@ -676,8 +696,8 @@ static void reinsertOldSlice (Table *oldt, Table *newt) {
 ** Clear new slice of the array.
 */
 static void clearNewSlice (Table *t, unsigned oldasize, unsigned newasize) {
-  for (; oldasize < newasize; oldasize++)
-    *getArrTag(t, oldasize) = LUA_VEMPTY;
+  if (oldasize < newasize)  /* tags are contiguous bytes */
+    memset(getArrTag(t, oldasize), LUA_VEMPTY, newasize - oldasize);
 }
 
 
