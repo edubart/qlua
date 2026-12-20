@@ -86,16 +86,19 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
     /* 'checkstackp(L, fsize)': top + fsize < stack_last */  \
     if (jit_likely(entry != NULL && nci != NULL &&  \
         top + p->maxstacksize < L->stack_last.p)) {  \
-      /* inline 'luaD_precall' + 'prepCallInfo'; the prologue completes  \
-         missing parameters */  \
+      /* inline 'luaD_precall' + 'prepCallInfo' ('savedpc' is dead until  \
+         compiled code sets it, I1; the prologue sets it before its hook  \
+         exit) */  \
       nci->func.p = ra;  \
       nci->callstatus = (l_uint32)JIT_U32(CALLST);  /* nresults + 1 */  \
       nci->top.p = ntop;  \
-      nci->u.l.savedpc = p->code;  \
       L->ci = nci;  \
       ci = nci;  \
       base = ra + 1;  \
-      JIT_JUMP(entry);  \
+      /* no missing parameters: skip the prologue (I21) */  \
+      if (!(b0) && jit_likely(p->numparams < (int)JIT_U32(B)))  \
+        JIT_JUMP((char *)entry + JIT_U32(ESKIP));  \
+      JIT_JUMP(entry);  /* completes missing parameters */  \
     }  \
   }  \
   CALL_FAST_C;  /* intrinsics (CALL__intr1) */  \
@@ -321,6 +324,43 @@ JIT_STENCIL(VARARGPREP) {
 }
 
 
+/*
+** VARARGPREP of a function with hidden varargs (no vararg table): when
+** the trap is clear and 'luaD_checkstack(L, maxstacksize + 1)' would not
+** grow the stack, do 'buildhiddenargs' inline (no error, no GC, no hook
+** possible); anything else goes to the full VARARGPREP above.
+*/
+JIT_STENCIL(VARARGPREP__hid) {
+  StkId func = ci->func.p;
+  StkId top = L->top.p;  /* >= base + numparams (prologue) */
+  if (CALL_FASTOK && jit_likely(ci->u.l.trap == 0 &&
+      (char *)L->stack_last.p - (char *)top >
+      (ptrdiff_t)JIT_U32(FSIZE) + (ptrdiff_t)sizeof(StackValue))) {
+    StkId lim = JIT_SLOT(NPARAMS);  /* old base + numparams */
+    StkId p;
+    /* nextra = totalargs - nfixparams */
+    ci->u.l.nextraargs = cast_int(top - lim);
+    setobjs2s(L, top, func);  /* function after the extra arguments */
+    for (p = func + 1; p < lim; p++) {  /* fixed parameters */
+      setobjs2s(L, top + (p - func), p);
+      setnilvalue2s(p);  /* erase original parameter (for GC) */
+    }
+    /* 'func' now lives after the hidden arguments: func + totalargs + 1
+       is the old top */
+    ci->top.p += top - func;
+    ci->func.p = top;
+    L->top.p = top + (lim - func);
+    base = top + 1;
+    JIT_NEXT();
+  }
+  JIT_SAVEPC();
+  luaJ_h_varargprep(L, ci);
+  JIT_RELOADBASE();
+  JIT_POLL(X1);
+  JIT_NEXT();
+}
+
+
 /* OP_VARARG: Protect(luaT_getvarargs(...)) */
 JIT_STENCIL(VARARG) {
   JIT_SAVESTATE();
@@ -328,6 +368,40 @@ JIT_STENCIL(VARARG) {
                   JIT_U32(K) ? (int)JIT_U32(B) : -1);
   JIT_RELOADBASE();
   JIT_POLL(X1);
+  JIT_NEXT();
+}
+
+
+/*
+** OP_VARARG without a vararg table (k == 0): 'luaT_getvarargs' inline.
+** Only C == 0 (all values) can grow the stack ('checkstackp' against
+** L->top = ci->top, as Protect left it): that case goes to the helper.
+** Pure otherwise: no error, no GC, no hook.
+*/
+JIT_STENCIL(VARARG__hid) {
+  StkId ra = JIT_RA;
+  int nargs = ci->u.l.nextraargs;
+  int wanted = (int)JIT_U32(C) - 1;
+  StkId src = ci->func.p - nargs;
+  int i, touse;
+  if (wanted < 0) {
+    if (!CALL_FASTOK || jit_unlikely((char *)L->stack_last.p - (char *)ci->top.p <=
+                     (ptrdiff_t)nargs * (ptrdiff_t)sizeof(StackValue))) {
+      JIT_SAVESTATE();
+      luaT_getvarargs(L, ci, ra, -1, -1);
+      JIT_RELOADBASE();
+      JIT_POLL(X1);
+      JIT_NEXT();
+    }
+    touse = wanted = nargs;
+    L->top.p = ra + nargs;  /* next instruction will need top */
+  }
+  else
+    touse = (nargs > wanted) ? wanted : nargs;
+  for (i = 0; i < touse; i++)
+    setobjs2s(L, ra + i, src + i);
+  for (; i < wanted; i++)
+    setnilvalue2s(ra + i);
   JIT_NEXT();
 }
 
