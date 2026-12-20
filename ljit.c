@@ -490,7 +490,7 @@ static int selectst (Comp *C, int pc) {
 ** live objects (no metamethods, no allocation, no GC).  A wrong guess
 ** only costs a jump to the cold part.
 */
-static int tagtype (const TValue *v) {
+static int hinttype (const TValue *v) {
   return ttisinteger(v) ? JIT_TY_I : ttisfloat(v) ? JIT_TY_F : JIT_TY_U;
 }
 
@@ -504,7 +504,7 @@ static int peekget (Table *t, const TValue *k, Table **kt) {
   else if (ttisinteger(k)) luaH_getint(t, ivalue(k), &v);
   else return JIT_TY_U;
   if (ttistable(&v)) *kt = hvalue(&v);
-  return tagtype(&v);
+  return hinttype(&v);
 }
 
 /* type hint of an element of 't' read with an unknown key: samples of
@@ -520,7 +520,7 @@ static int peekarray (Table *t) {
     unsigned k = t->asize / frac[i];
     if (tagisempty(*getArrTag(t, k))) continue;
     arr2obj(t, k, &v);
-    vt = tagtype(&v);
+    vt = hinttype(&v);
     if (vt == JIT_TY_U || (ty != JIT_TY_U && vt != ty)) return JIT_TY_U;
     ty = vt;
   }
@@ -535,7 +535,7 @@ static void observe (const CallInfo *ci, const Proto *p,
   if (ci == NULL) return;
   if (n > nobs) n = nobs;
   for (r = 0; r < n; r++)  /* the frame size is allocated (luaD_precall) */
-    obs[r] = (unsigned char)tagtype(s2v(ci->func.p + 1 + r));
+    obs[r] = (unsigned char)hinttype(s2v(ci->func.p + 1 + r));
 }
 
 static int ktype (const Proto *p, int idx) {
@@ -647,7 +647,7 @@ static void typehints (JitCtx *J, const CallInfo *ci) {
         ty[a] = obs[a];
         if (cl != NULL && b < cl->nupvalues) {
           const TValue *v = cl->upvals[b]->v.p;
-          ty[a] = (unsigned char)tagtype(v);
+          ty[a] = (unsigned char)hinttype(v);
           if (ttistable(v)) kt[a] = hvalue(v);
         }
         break;
