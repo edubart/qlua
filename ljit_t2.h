@@ -1,0 +1,81 @@
+/*
+** $Id: ljit_t2.h $
+** Copy-and-patch JIT, tier 2: register-cached numeric loops
+** See Copyright Notice in lua.h
+**
+** Tier 2 is built inside the tier-1 compilation of a Proto.  For each
+** innermost loop that passes a static pre-check (ljit_r_t2.c) the
+** tier-1 back-edge (JMP back or FORLOOP) is compiled to a variant
+** (t2_JMP / t2_FORLOOP, ljit_s_t2.c) that, after the normal back-edge
+** work and trap poll, jumps to the loop's REGION: a specialized copy of
+** the loop body made of tier-2 stencils that keep unboxed integers and
+** floats in machine registers.  The region is compiled lazily on the
+** first back-edge (luaJ_h_t2enter), from the tags it observes in the
+** live frame; its entry re-checks those tags (guards) every time.
+**
+** The Lua stack stays the canonical state: inside a region the slots of
+** cached locals may be stale, but nothing can observe them there (no
+** calls, no allocation, no errors; signals only set the trap, which the
+** region's back-edge polls).  Every way out of a region (loop exit,
+** break, failed guard, trap with hooks) writes the cached registers back
+** to their slots (value + tag) and continues in the generic tier-1 code
+** of the same pc (or in the interpreter).
+**
+** Knobs: LUA_JIT_T2=0 disables tier 2; LUA_JIT_STATS adds a tier-2 line.
+*/
+
+#ifndef ljit_t2_h
+#define ljit_t2_h
+
+#include <stdint.h>
+
+#include "lobject.h"
+#include "lstate.h"
+
+/* region states */
+#define T2S_NEW		0	/* not compiled yet: compile on next back-edge */
+#define T2S_ON		1	/* compiled and enabled */
+#define T2S_OFF		2	/* rejected or disabled */
+
+/* deopt reasons (JitT2Ref.ndeopt index) */
+#define T2D_MISS	0	/* entry guard failed */
+#define T2D_ARITH	1	/* integer division/modulo by 0 or -1 */
+#define T2D_TABLE	2	/* table fast path failed */
+#define T2D_TYPE	3	/* loaded value of an unexpected type */
+#define T2D_N		4
+
+/* one candidate loop (C heap; the address is patched into the tier-1
+   back-edge stencil, so it never moves) */
+typedef struct JitT2Ref {
+  void *entry;            /* region code entry, or NULL */
+  int state;              /* T2S_* */
+  int head, end;          /* first pc of the body, back-edge pc */
+  int isfor;              /* closed by FORLOOP (else by a JMP back) */
+  uint32_t nentry;        /* entries (counted by the region code) */
+  uint32_t ndeopt[T2D_N]; /* deopts by reason */
+  unsigned char *code;    /* arena block of the region (or NULL) */
+  size_t codesize;
+  struct JitT2Proto *owner;
+} JitT2Ref;
+
+typedef struct JitT2Proto {
+  Proto *p;
+  int n;
+  JitT2Ref r[1];  /* [n] */
+} JitT2Proto;
+
+
+#if !defined(ljit_s_t2_c)	/* compiler side (normal ABI) */
+
+struct JitState;
+struct JitCtx;
+
+/* hooks called by ljit.c */
+__attribute__((visibility("hidden"))) extern void *luaJ_t2_select (struct JitCtx *J);
+__attribute__((visibility("hidden"))) extern uint64_t luaJ_t2_ref (void *t2, int pc);
+__attribute__((visibility("hidden"))) extern void luaJ_t2_free (struct JitState *js, void *t2);
+__attribute__((visibility("hidden"))) extern void luaJ_t2_printstats (void);
+
+#endif
+
+#endif

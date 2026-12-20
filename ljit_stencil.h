@@ -39,6 +39,7 @@
 **   JIT_U32(A|B|C|BX|AX|K|NRES|CALLST|NPARAMS|FSIZE|ESKIP)  small unsigned
 **   JIT_S32(SB|SC|SBX|SJ|KB_I|KC_I|KB_HASH|KC_HASH)   signed 32 bits
 **   JIT_U64(PC0|PC1|PC2)            &code[pc], &code[pc+1], &code[pc+2]
+**   JIT_U64(T2REF)                  tier-2 region of a back-edge (ljit_t2.h)
 **   JIT_KB/KC/KBX/KAX               &K[B], &K[C], &K[Bx], &K[Ax of next]
 **   JIT_GOTO(h) / JIT_ADDR(h), h in:
 **     CONT   next instruction (pc+1; pc+2 after an arithmetic op, which
@@ -204,6 +205,8 @@ JIT_DECL_DATA(KBX, TValue); JIT_DECL_DATA(KAX, TValue);
 JIT_DECL_HOLE(ESKIP);
 /* LUA_JIT_STATS: per-pc native execution counter (core only) */
 JIT_DECL_DATA(NEXEC, uint32_t);
+/* tier 2: the JitT2Ref of the region a back-edge enters (ljit_t2.h) */
+JIT_DECL_HOLE(T2REF);
 /* per-pc u32 slots (JIT_NCACHE_N of them, zeroed when compiling),
    e.g. the node index where a constant key was last found */
 typedef uint32_t JitNCache[JIT_NCACHE_N];

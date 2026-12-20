@@ -41,6 +41,7 @@ local HOLES = {
   { "KB_I", "s32" }, { "KC_I", "s32" }, { "KB_HASH", "s32" }, { "KC_HASH", "s32" },
   { "PC0", "u64" }, { "PC1", "u64" }, { "PC2", "u64" },
   { "KB", "data" }, { "KC", "data" }, { "KBX", "data" }, { "KAX", "data" },
+  { "T2REF", "u64" },
   { "NEXEC", "data" }, { "NCACHE", "data" },
   { "ESKIP", "u32" },
 }
