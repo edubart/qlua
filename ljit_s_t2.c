@@ -448,6 +448,29 @@ T2_FD(UPF_D, x)
 
 /*
 ** {======================================================
+** Inlined calls of Lua leaf functions (ljit_r_t2.c, t2_inline)
+** =======================================================
+*/
+
+/* guard of an inlined CALL: the function in slot RA is a Lua closure
+   of the Proto in PC0, and the real call would neither grow the stack
+   (slot RB = func + nargs + 1 + framesize, see luaD_precall) nor
+   allocate a CallInfo; else X0 (deopt before the CALL) */
+T2_STENCIL(chkcl) {
+  const TValue *v_ = JIT_vRA;
+  if (jit_unlikely(!ttisLclosure(v_) ||
+                   clLvalue(v_)->p != (Proto *)JIT_U64(PC0) ||
+                   JIT_RB >= L->stack_last.p || ci->next == NULL ||
+                   L->hookmask != 0))  /* (a call-out set a hook) */
+    T2_GOTO(X0);
+  T2_NEXT();
+}
+
+/* }====================================================== */
+
+
+/*
+** {======================================================
 ** Tier-1 ABI: back-edges that enter regions, deopt counting
 ** =======================================================
 */
@@ -462,8 +485,11 @@ LUAJ_HELPER void luaJ_h_t2deopt (JitT2Ref *r, int reason);
   void *e_ = r_->entry;  \
   if (jit_likely(e_ != NULL)) JIT_JUMP(e_);  \
   if (r_->state == T2S_NEW) {  \
-    e_ = luaJ_h_t2enter(L, ci, r_);  \
-    if (e_ != NULL) JIT_JUMP(e_);  \
+    if (jit_likely(r_->cooldown == 0)) {  \
+      e_ = luaJ_h_t2enter(L, ci, r_);  \
+      if (e_ != NULL) JIT_JUMP(e_);  \
+    }  \
+    else r_->cooldown--;  \
   }  \
   JIT_GOTO(TARGET); }
 
