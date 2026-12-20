@@ -1230,14 +1230,6 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
 #endif
  startfunc:
   trap = cast_int(L->hookmask);
-#if defined(LUA_USE_JIT)
-  if (!trap) {  /* compiled code never runs with hooks on */
-    Proto *p = ci_func(ci)->p;
-    if (p->jit_entry != NULL ||
-        (l_unlikely(--p->jithot < 0) && luaJ_hotcall(L, p)))
-      goto jit_enter;
-  }
-#endif
  returning:  /* trap already set */
   cl = ci_func(ci);
   k = cl->p->k;
@@ -1245,8 +1237,14 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
   if (l_unlikely(trap))
     trap = luaG_tracecall(L);
 #if defined(LUA_USE_JIT)
-  else if (cl->p->jit_entry != NULL && L->hookmask == 0)
-    goto jit_enter;  /* continue in compiled code */
+  /* Compiled, or hot?  Calls, returns and resumes all count towards
+     hotness: one short test here (the rest is in a cold function) keeps
+     the interpreter loop's code and register allocation close to stock
+     (with separate call and return checks, LUA_JIT=0 ran up to 15%
+     slower than stock on loop-heavy code). */
+  else if (l_unlikely(cl->p->jit_entry != NULL || --cl->p->jithot < 0) &&
+           luaJ_hotentry(L, ci))
+    goto jit_enter;  /* run compiled code */
  interpret:
 #endif
   base = ci->func.p + 1;
