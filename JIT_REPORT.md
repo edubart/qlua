@@ -1,0 +1,113 @@
+# qlua JIT progress report
+
+## Goal
+
+qlua adds a copy-and-patch JIT and a faster interpreter to Lua 5.5.
+The target is a geomean wall time below LuaJIT's (JIT on) on the suite in `bench/`.
+It must have no third-party runtime dependencies, be self-contained like Lua and LuaJIT, run on any amd64, and later extend to arm64 and riscv64.
+
+## Machine and method
+
+- CPU: Intel Core i9-14900K. P-cores are logical CPUs 0-15 and E-cores are 16-31. All runs are pinned to CPU 2, a P-core whose hyperthread sibling is CPU 3.
+- Kernel: Linux 7.3.9-arch1-1. cpufreq driver: intel_pstate, turbo on. The governor is not ours to set (no sudo). The M0 baseline ran under `performance` with EPP `performance`; earlier in the day it was `powersave`/`balance_performance`. Times and noise were the same under both (see `bench/README.md`). The TSV records the governor for every run.
+- Toolchain: gcc 16.2.1 (20260810). Reference LuaJIT: system `luajit`, 2.1.1795877850.
+- Stock Lua is built by `bench/build-engines.sh` from the pinned commit `febad3d2`, using its own makefile (`gcc -O2`, `-DLUA_USE_LINUX`, no `ltests`). It is byte-identical to `./lua` built from the untouched tree.
+- Timing: wall clock per process, min of 3 runs. A round runs every engine once in turn (interleaved), so a disturbance costs one sample of each engine instead of all samples of one. Every run's output is checked: exit 0, one line, identical across engines and runs.
+- Suite cost: the full default run (12 benchmarks, 3 engines) takes 24.1 s, measured twice (24.06 s and 24.21 s). It is expected to be about 45 s once qlua-interp and qlua-jit are added.
+- Noise floor: we compared two back-to-back full runs. The geomeans were identical (1.00x on every engine column). The median per-cell difference was 0.2%. The worst cell was LuaJIT `binarytrees` at 8.0% (0.153 s vs 0.166 s). Next were LuaJIT `fib` at 3.5% and stock `richards` at 2.4%. Every other cell was below 2%. LuaJIT `binarytrees` varies between processes: 15 separate runs ranged from 0.164 s to 0.212 s, while stock stays within about 2%. Treat single-benchmark differences under 2% as noise. On PUC-based engines, treat `richards`/`nbody` under 5% as noise. On LuaJIT cells, treat differences under about 8% as noise. A 1% change in a geomean is real.
+- Background load during M0: the 1-minute load average was about 2.3-2.9. Most of it came from an unrelated process at 100% CPU, confined to E-cores 16-31. CPUs 2 and 3 were idle.
+
+Reproduce:
+
+```sh
+bench/build-engines.sh
+bench/run.sh --label m0-baseline            # full suite, all engines -> bench/results/m0-baseline.{tsv,md}
+bench/run.sh --compare m0-baseline <label>  # speedups between two saved runs
+bench/run.sh --engines qlua-jit --reuse m0-baseline --label wip   # time one engine, reuse the others
+```
+
+Correctness (see the M0 entry for why stdin is a pipe and why `_port` is needed on this machine):
+
+```sh
+make -j && (cd testes/libs && make -s)
+cd testes && ulimit -S -s 1100 && : | ../lua -W all.lua                  # full; fails only at files.lua:814 here (environment)
+cd testes && ulimit -S -s 1100 && : | ../lua -e "_port=true" -W all.lua  # must end with 'final OK'
+```
+
+## Engines
+
+- `stock`: unmodified upstream Lua 5.5.1 at commit `febad3d2`, built by `bench/build-engines.sh` (`bench/.build/lua-stock`). It is the fixed baseline and never changes.
+- `luajit-joff`: LuaJIT 2.1 with the JIT disabled (`luajit -joff`). This is LuaJIT's hand-written assembly interpreter, the bar for qlua-interp.
+- `luajit`: LuaJIT 2.1 with its trace JIT on. This is the bar for qlua-jit.
+- `qlua-interp` (to be added): this tree's interpreter with the JIT off.
+- `qlua-jit` (to be added): this tree with the copy-and-patch JIT on.
+
+## Benchmarks
+
+All are in `bench/`. The default N gives about 0.3-0.45 s on stock.
+
+- `binarytrees`: small-table allocation, recursion, GC pressure. N=15.
+- `closures`: closure creation, upvalues, higher-order map/filter/reduce, varargs. N=115.
+- `fannkuch`: small integer arrays, permutations, tight swap loops. N=9, solved 3 times.
+- `fib`: naive recursive Fibonacci, so call/return overhead and integer arithmetic. N=35.
+- `heapsort`: array reads/writes in heapsort, plus a quicksort with a Lua comparator. N=3 passes over 150000 elements.
+- `json`: pure-Lua JSON encode/decode, so string building, string scanning and table construction. N=37.
+- `mandelbrot`: pure floating-point loops, no allocation. N=680 (N x N grid).
+- `nbody`: float arithmetic and string-keyed field access on small tables, `math.sqrt`. N=350000 steps.
+- `richards`: OOP-style OS simulation with metatables, method calls and field access. N=20 iterations.
+- `sieve`: boolean array writes, numeric for-loops with step. N=18 sieves up to 1e6.
+- `spectralnorm`: nested float loops with a small function call in the inner loop, array access. N=720.
+- `strings`: string library (concat, `table.concat`, format, sub/byte/find/gsub/rep/upper), word counts. N=200.
+
+## Scoreboard
+
+Geomean ratios over the 12 benchmarks. A ratio above 1 means qlua is faster. "wins vs luajit" counts benchmarks where qlua-jit beats LuaJIT (JIT on) by more than the noise floor.
+
+| milestone | date | commit | testes | qlua-interp vs stock | qlua-jit vs stock | qlua-jit vs luajit-joff | qlua-jit vs luajit | wins vs luajit (n/12) |
+|:---|:---|:---|:---|---:|---:|---:|---:|---:|
+| M0 baseline | 2026-12-20 | febad3d2 (+bench/) | full: env-fail at files.lua:814 only; `_port`: final OK | — | — | — | — | — |
+
+Gap to close: LuaJIT (JIT on) is 4.88x faster than stock (geomean), and `luajit -joff` is 1.38x faster. qlua-jit must beat 4.88x vs stock to reach the goal. qlua-interp's bar is 1.38x.
+
+## Milestone log
+
+### M0 — baseline (2026-12-20)
+
+Benchmark suite and reference numbers. No engine code changed. Source: `bench/results/m0-baseline.md`. The run took 24.1 s.
+
+commit febad3d2 (dirty: uncommitted bench/) · Intel(R) Core(TM) i9-14900K · cpu 2 pinned · governor performance / epp performance · 2026-12-20T18:42:14-03:00
+
+| bench | stock (s) | luajit-joff (s) | luajit (s) | luajit-joff x vs stock | luajit x vs stock | stock x vs luajit | luajit-joff x vs luajit |
+|:---|---:|---:|---:|---:|---:|---:|---:|
+| binarytrees | 0.389 | 0.238 | 0.153 | 1.64 | 2.53 | 0.39 | 0.65 |
+| closures | 0.301 | 0.198 | 0.125 | 1.52 | 2.42 | 0.41 | 0.63 |
+| fannkuch | 0.299 | 0.243 | 0.065 | 1.23 | 4.56 | 0.22 | 0.27 |
+| fib | 0.316 | 0.241 | 0.030 | 1.31 | 10.71 | 0.09 | 0.12 |
+| heapsort | 0.292 | 0.234 | 0.107 | 1.25 | 2.72 | 0.37 | 0.46 |
+| json | 0.301 | 0.269 | 0.185 | 1.12 | 1.63 | 0.61 | 0.69 |
+| mandelbrot | 0.310 | 0.183 | 0.034 | 1.69 | 9.05 | 0.11 | 0.19 |
+| nbody | 0.304 | 0.183 | 0.025 | 1.66 | 12.34 | 0.08 | 0.13 |
+| richards | 0.314 | 0.218 | 0.045 | 1.44 | 7.06 | 0.14 | 0.20 |
+| sieve | 0.301 | 0.280 | 0.103 | 1.07 | 2.92 | 0.34 | 0.37 |
+| spectralnorm | 0.443 | 0.335 | 0.018 | 1.32 | 24.79 | 0.04 | 0.05 |
+| strings | 0.296 | 0.201 | 0.121 | 1.47 | 2.44 | 0.41 | 0.60 |
+| **geomean** |  |  |  | **1.38** | **4.88** | **0.20** | **0.28** |
+
+Times are the min wall-clock seconds of 3 runs. 'x vs B' = B_time / engine_time (>1 means faster than B).
+
+Testes, on the untouched tree (`./lua` is byte-identical to `lua-stock`):
+
+- Ran: `make -j` (ok), then `cd testes/libs; make -s` (ok, 5 `.so` built), then `cd testes && ulimit -S -s 1100 && time ../lua -W all.lua`.
+- With stdin at `/dev/null` (as in this agent environment), it fails at `files.lua:88` after 3.95 s. The test expects `io.stdin:seek("set", 1000)` to fail, which only holds when stdin is a terminal or pipe. `/dev/null` is seekable.
+- With stdin from a pipe (`: | ../lua -W all.lua`), every file before files.lua passes (main, gc, db, calls, strings, literals, tpack, attrib, gengc, locals, constructs, code, big, cstack, nextvar, pm, utf8, api, memerr, events, vararg, closure, coroutine, goto, errors, math, sort, bitwise, verybig). It then fails at `files.lua:814` after 3.92 s, in the `io.popen`/`os.execute` status test for `sh -c 'kill -s HUP $$'`. That test expects `"exit"`, i.e. that the outer `/bin/sh` survives and exits with 129. Here `/bin/sh` is bash 5.3.20, which execs the last command of a `-c` string in place, so the HUP kills the process popen waits on and Lua reports `"signal", 1`. Busybox ash, tried as `/bin/sh` in a user namespace, behaves the same. This is an environment issue, not a Lua bug. files.lua is the last file in all.lua.
+- With `: | ../lua -e "_port=true" -W all.lua` (skips non-portable tests), the run ends with `final OK` after 2.82 s.
+- Gate for later milestones: the `_port` run must end with `final OK`, and the full piped run must fail only at `files.lua:814`.
+
+Observations:
+
+- LuaJIT's JIT gains most over stock on numeric and call-heavy code: spectralnorm 24.8x, nbody 12.3x, fib 10.7x, mandelbrot 9.1x, richards 7.1x.
+- It gains least where time goes to allocation, GC and the string library: json 1.63x, closures 2.42x, strings 2.44x, binarytrees 2.53x. Over its own interpreter, the JIT adds only 1.45-1.66x on these four.
+- LuaJIT's interpreter alone beats stock everywhere (geomean 1.38x). Its lead is largest on mandelbrot (1.69x), nbody (1.66x) and binarytrees (1.64x), and smallest on sieve (1.07x) and json (1.12x). On sieve and json, a faster interpreter loop alone will not gain much.
+- spectralnorm and fib will be the hardest for a method JIT. LuaJIT's traces inline the small function `A(i,j)` into the inner loop, and record fib's recursion as traces, which skips the generic call/return path. A method JIT pays a full Lua call per element or per fib node unless it inlines or makes calls very cheap.
+- nbody and mandelbrot need floats kept unboxed in registers across loop iterations. nbody also needs constant string-key field lookups (`b.x`) reduced to fixed slot loads, as LuaJIT's HREFK does. Plain copy-and-patch stencils that load and store every value through the Lua stack will lose here.
+- The realistic early wins against LuaJIT are json, strings, closures and binarytrees. There LuaJIT is only 1.6-2.5x faster than stock, and gains come from the runtime (allocation, GC, table and string code) as much as from code generation.
