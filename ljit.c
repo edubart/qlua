@@ -247,9 +247,15 @@ static int reachable (JitState *js, const void *p) {
 }
 
 
+#if defined(LUAJ_ONEFILE)
+/* amalgamation (onelua.c includes this file last): helpers may be static
+   there, so take their C addresses (which also keeps them out of line) */
+#define JIT_HENTRY(n)	(void *)&n,
+#else
 #define JIT_HADDR(n)	extern char jit_hsym_##n[] __asm__(#n);
 JIT_HELPER_LIST(JIT_HADDR)
 #define JIT_HENTRY(n)	(void *)jit_hsym_##n,
+#endif
 static void *const jit_helper_addr[JIT_NHELPERS + 1] = {
   JIT_HELPER_LIST(JIT_HENTRY) NULL
 };
