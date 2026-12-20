@@ -1,0 +1,3 @@
+#!/bin/sh
+# qlua with the JIT disabled (interpreter only); used by engines.conf.
+exec env LUA_JIT=0 "$(dirname "$0")/../lua" "$@"

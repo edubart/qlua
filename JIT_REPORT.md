@@ -66,6 +66,7 @@ Geomean ratios over the 12 benchmarks. A ratio above 1 means qlua is faster. "wi
 | milestone | date | commit | testes | qlua-interp vs stock | qlua-jit vs stock | qlua-jit vs luajit-joff | qlua-jit vs luajit | wins vs luajit (n/12) |
 |:---|:---|:---|:---|---:|---:|---:|---:|---:|
 | M0 baseline | 2026-12-20 | febad3d2 (+bench/) | full: env-fail at files.lua:814 only; `_port`: final OK | — | — | — | — | — |
+| M2 tier-1 JIT | 2026-12-20 | 1be67e40 (+M2 files) | `_port` final OK (JIT off, thr0); gate --full ALL PASS | 0.97 | 1.72 | 1.25 | 0.35 | 0 |
 
 Gap to close: LuaJIT (JIT on) is 4.88x faster than stock (geomean), and `luajit -joff` is 1.38x faster. qlua-jit must beat 4.88x vs stock to reach the goal. qlua-interp's bar is 1.38x.
 
@@ -111,3 +112,33 @@ Observations:
 - spectralnorm and fib will be the hardest for a method JIT. LuaJIT's traces inline the small function `A(i,j)` into the inner loop, and record fib's recursion as traces, which skips the generic call/return path. A method JIT pays a full Lua call per element or per fib node unless it inlines or makes calls very cheap.
 - nbody and mandelbrot need floats kept unboxed in registers across loop iterations. nbody also needs constant string-key field lookups (`b.x`) reduced to fixed slot loads, as LuaJIT's HREFK does. Plain copy-and-patch stencils that load and store every value through the Lua stack will lose here.
 - The realistic early wins against LuaJIT are json, strings, closures and binarytrees. There LuaJIT is only 1.6-2.5x faster than stock, and gains come from the runtime (allocation, GC, table and string code) as much as from code generation.
+
+### M2 — tier-1 baseline JIT (2026-12-20)
+
+All six opcode families (call, load, arith, cmp, table, loop) merged on top of the M1 core. Source: `bench/results/m2-tier1.md` (stock, luajit-joff and luajit reused from m0-baseline; qlua measured on CPU 2). The run took 19.8 s.
+
+| bench | stock (s) | qlua-interp (s) | qlua-jit (s) | luajit-joff (s) | luajit (s) | interp x vs stock | jit x vs stock | jit x vs luajit-joff | jit x vs luajit |
+|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| binarytrees | 0.389 | 0.390 | 0.277 | 0.238 | 0.153 | 1.00 | 1.40 | 0.86 | 0.55 |
+| closures | 0.301 | 0.278 | 0.158 | 0.198 | 0.125 | 1.08 | 1.90 | 1.25 | 0.79 |
+| fannkuch | 0.299 | 0.349 | 0.141 | 0.243 | 0.065 | 0.85 | 2.12 | 1.72 | 0.47 |
+| fib | 0.316 | 0.313 | 0.111 | 0.241 | 0.030 | 1.01 | 2.85 | 2.17 | 0.27 |
+| heapsort | 0.292 | 0.339 | 0.159 | 0.234 | 0.107 | 0.86 | 1.84 | 1.47 | 0.68 |
+| json | 0.301 | 0.318 | 0.275 | 0.269 | 0.185 | 0.95 | 1.09 | 0.98 | 0.67 |
+| mandelbrot | 0.310 | 0.307 | 0.131 | 0.183 | 0.034 | 1.01 | 2.36 | 1.40 | 0.26 |
+| nbody | 0.304 | 0.308 | 0.236 | 0.183 | 0.025 | 0.99 | 1.29 | 0.78 | 0.10 |
+| richards | 0.314 | 0.316 | 0.230 | 0.218 | 0.045 | 1.00 | 1.37 | 0.95 | 0.19 |
+| sieve | 0.301 | 0.302 | 0.190 | 0.280 | 0.103 | 1.00 | 1.59 | 1.47 | 0.54 |
+| spectralnorm | 0.443 | 0.450 | 0.161 | 0.335 | 0.018 | 0.98 | 2.74 | 2.08 | 0.11 |
+| strings | 0.296 | 0.296 | 0.254 | 0.201 | 0.121 | 1.00 | 1.16 | 0.79 | 0.48 |
+| **geomean** |  |  |  |  |  | **0.97** | **1.72** | **1.25** | **0.35** |
+
+Gate: `testes-jit/gate.sh --full` ALL PASS (release, ltests, asan, hardstack x off/thr0/exit), 14.8 s. `diff.sh` 101 cases ALL SAME. `fuzz.sh` 200/200 ok. Upstream suite (`_port`, piped stdin) ends with `final OK` at `LUA_JIT_THRESHOLD=0`. The benchmark runner verified every output.
+
+Opcodes: 84 of 85 have native stencils. Only EXTRAARG has none; it is consumed by LOADKX, NEWTABLE and SETLIST. `LUA_JIT_STATS` shows 0 exits in all four slowest benchmarks. No stencil was disabled.
+
+- The merge was clean. The only core change was the call family's `if (p->sizek > 0)` guard on the constant-pool `memcpy` in `ljit.c` (UBSan, `p->k == NULL`).
+- qlua-jit is 1.72x faster than stock and 1.25x faster than `luajit -joff` (geomean). It is 0.35x LuaJIT and wins no benchmark yet.
+- qlua-interp is 0.97x stock. fannkuch (0.85x) and heapsort (0.86x) are slower than stock with the JIT off; this needs a look at the interpreter-side JIT hooks.
+- nbody and richards spend 30-50% of their time in out-of-line table calls (`luaH_getshortstr`, `luaH_psetshortstr`; for richards also `luaV_finishget`, `luaH_get`, `luaT_gettm_` from SELF/GETFIELD that go through an `__index` table, and `luaD_pretailcall`). Next step: inline GETFIELD/SETFIELD with a KC_HASH slot prediction, and a fast path for `__index`-table chains.
+- spectralnorm and mandelbrot spend over 99% of their time in stencil code, with no exits and no helpers. The cost is the per-instruction load/type-check/store through the Lua stack (no values kept in registers) and, for spectralnorm, a full CALL/RETURN1 per element (20.7M calls). The next steps are tier-2 register-held floats and integers in loops, and cheaper call/return or inlining of small leaf functions.

@@ -1,0 +1,3 @@
+#!/bin/sh
+# qlua with the JIT on at the default threshold; used by engines.conf.
+exec env -u LUA_JIT -u LUA_JIT_THRESHOLD -u LUA_JIT_STRESS -u LUA_JIT_STATS "$(dirname "$0")/../lua" "$@"
