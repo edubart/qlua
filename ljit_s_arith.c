@@ -121,6 +121,10 @@ lua_Integer jit_mod (lua_State *L, CallInfo *ci, lua_Integer m,
     setivalue(JIT_vRA, iop(i1_, i2_));  \
     JIT_NEXT();  \
   }  \
+  if (jit_likely(ttisfloat(v1) && ttisfloat(v2))) {  /* float path */  \
+    setfltvalue(JIT_vRA, fop(fltvalue(v1), fltvalue(v2)));  \
+    JIT_NEXT();  \
+  }  \
   if (tonumberns(v1, n1_) && tonumberns(v2, n2_)) {  \
     setfltvalue(JIT_vRA, fop(n1_, n2_));  \
     JIT_NEXT();  \
@@ -130,6 +134,10 @@ lua_Integer jit_mod (lua_State *L, CallInfo *ci, lua_Integer m,
 /* op_arithf_aux: numbers -> fop; else MMBIN (TARGET) */
 #define ARITHF_AUX(v1,v2,fop) {  \
   lua_Number n1_, n2_;  \
+  if (jit_likely(ttisfloat(v1) && ttisfloat(v2))) {  \
+    setfltvalue(JIT_vRA, fop(fltvalue(v1), fltvalue(v2)));  \
+    JIT_NEXT();  \
+  }  \
   if (tonumberns(v1, n1_) && tonumberns(v2, n2_)) {  \
     setfltvalue(JIT_vRA, fop(n1_, n2_));  \
     JIT_NEXT();  \
@@ -154,6 +162,10 @@ lua_Integer jit_mod (lua_State *L, CallInfo *ci, lua_Integer m,
 #define ARITH_KF(fop) {  \
   TValue *v1_ = JIT_vRB;  \
   lua_Number n1_;  \
+  if (jit_likely(ttisfloat(v1_))) {  \
+    setfltvalue(JIT_vRA, fop(fltvalue(v1_), fltvalue(JIT_KC)));  \
+    JIT_NEXT();  \
+  }  \
   if (tonumberns(v1_, n1_)) {  \
     setfltvalue(JIT_vRA, fop(n1_, fltvalue(JIT_KC)));  \
     JIT_NEXT();  \

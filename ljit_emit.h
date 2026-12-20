@@ -108,7 +108,9 @@ LUAJ_HELPER l_noret luaJ_h_assertfail (int line) LUAJ_COLD;
 enum { JIT_R_ABS64, JIT_R_ABS32, JIT_R_ABS32S, JIT_R_PC32 };
 
 /* what a relocation refers to */
-enum { JIT_T_HOLE, JIT_T_HELPER, JIT_T_SELF, JIT_T_RODATA };
+/* JIT_T_LOCAL: a place in the stencil's own code (main part, then cold
+   part); 'addend' is its offset in the stencil image, 'id' the bias */
+enum { JIT_T_HOLE, JIT_T_HELPER, JIT_T_SELF, JIT_T_RODATA, JIT_T_LOCAL };
 
 /* hole classes */
 enum { JIT_HC_CODE, JIT_HC_U32, JIT_HC_S32, JIT_HC_U64, JIT_HC_DATA };
@@ -127,6 +129,8 @@ typedef struct JitStencil {
   uint32_t size;
   uint16_t nrel;
   int16_t tail_hole;   /* code hole of a final 'jmp rel32' (5 bytes), or -1 */
+  uint32_t csize;      /* cold part: 'csize' bytes after the main 'size' ones,
+                          placed after the function's hot code */
 } JitStencil;
 
 typedef struct JitStencilSet {

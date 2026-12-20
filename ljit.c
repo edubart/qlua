@@ -383,6 +383,7 @@ typedef struct Item {
   int pc;      /* instruction whose operands value the holes */
   int role;    /* I_* */
   uint32_t off, size;
+  uint32_t coff;  /* offset of the stencil's cold part */
 } Item;
 
 typedef struct Comp {
@@ -671,15 +672,23 @@ static int patchitem (Comp *C, JitProto *jp, int it) {
   Item *item = &C->items[it];
   const JitStencil *s = &js->set->st[item->st];
   unsigned char *code = jp->code + item->off;
+  unsigned char *cold = jp->code + item->coff - s->size;  /* image-based */
   int r;
   memcpy(code, s->code, item->size);
+  if (s->csize) memcpy(cold + s->size, s->code + s->size, s->csize);
   for (r = 0; r < s->nrel; r++) {
     const JitReloc *R = &s->rel[r];
-    unsigned char *P = code + R->offset;
+    unsigned char *P = (R->offset < s->size ? code : cold) + R->offset;
     uint64_t v;
-    if (R->offset >= item->size)
+    if (R->offset >= item->size && R->offset < s->size)
       continue;  /* in the stripped tail jump */
     switch (R->target) {
+      case JIT_T_LOCAL:
+        v = (uint64_t)(uintptr_t)(((uint32_t)R->addend < s->size ? code : cold)
+                                  + R->addend);
+        if (!jit_arch_patch(P, R->kind, v + (uint64_t)(int64_t)R->id))
+          return 0;
+        continue;
       case JIT_T_HOLE:
         if (jit_hole_class[R->id] == JIT_HC_CODE) {
           int t, kind = coderef(C, item, R->id, &t);
@@ -714,7 +723,7 @@ static void freejp (JitState *js, JitProto *jp) {
 static int compile (lua_State *L, JitState *js, Proto *p) {
   int n = p->sizecode;
   int pc, it, entryit, ok = 0;
-  size_t codesize, datasize, ksize;
+  size_t codesize, coldend, datasize, ksize;
   JitProto *jp = NULL;
   Comp C;
   memset(&C, 0, sizeof(C));
@@ -784,6 +793,11 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
     C.items[it].size = s->size - (strippable(&C, it) ? 5 : 0);
     codesize += C.items[it].size;
   }
+  for (it = 0; it < C.nitems; it++) {  /* cold parts after the hot code */
+    C.items[it].coff = (uint32_t)codesize;
+    codesize += js->set->st[C.items[it].st].csize;
+  }
+  coldend = codesize;
   codesize = (codesize + CODE_ALIGN - 1) & ~(size_t)(CODE_ALIGN - 1);
   ksize = ((size_t)p->sizek + 1) * sizeof(TValue);
   datasize = ksize + (js->stats ? (size_t)n * sizeof(uint32_t) : 0);
@@ -815,9 +829,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   for (it = 0; it < C.nitems && ok; it++)
     ok = patchitem(&C, jp, it);
   if (ok)  /* pad the tail with int3 */
-    memset(jp->code + C.items[C.nitems - 1].off + C.items[C.nitems - 1].size,
-           0xcc, codesize - (C.items[C.nitems - 1].off +
-                             C.items[C.nitems - 1].size));
+    memset(jp->code + coldend, 0xcc, codesize - coldend);
   jit_arch_flush(jp->code, codesize);
   if (!setprot(js, jp->codeoff, codesize, PROT_READ | PROT_EXEC)) {
     js->on = 0;  /* cannot make code executable any more */
