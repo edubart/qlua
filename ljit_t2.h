@@ -56,6 +56,10 @@ typedef struct JitT2Ref {
   unsigned char *code;    /* arena block of the region (or NULL) */
   size_t codesize;
   struct JitT2Proto *owner;
+  /* retries after a rejection (the frame's types may differ later):
+     the back-edge counts 'cooldown' down to 0, then compiles again */
+  uint32_t cooldown;
+  int nretry;
 } JitT2Ref;
 
 typedef struct JitT2Proto {
@@ -75,6 +79,7 @@ __attribute__((visibility("hidden"))) extern void *luaJ_t2_select (struct JitCtx
 __attribute__((visibility("hidden"))) extern uint64_t luaJ_t2_ref (void *t2, int pc);
 __attribute__((visibility("hidden"))) extern void luaJ_t2_free (struct JitState *js, void *t2);
 __attribute__((visibility("hidden"))) extern void luaJ_t2_printstats (void);
+__attribute__((visibility("hidden"))) extern void luaJ_t2_protofree (Proto *f);
 
 #endif
 

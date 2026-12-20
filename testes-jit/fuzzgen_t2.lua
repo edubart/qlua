@@ -36,6 +36,10 @@ local function leaf()
   if r <= 8 then return K() end
   if r == 9 then return "t[" .. pick{"1", "2", "3", "IX", "IX"} .. "]" end
   if r == 10 then return pick{"U1", "U2", "U3", "c"} end
+  if r == 11 and R(2) == 1 then  -- a call (inlined small leaf functions)
+    local function arg() return pick{pick(LOC), K(), "IX"} end
+    return pick{"G1", "G2"} .. "(" .. arg() .. ", " .. arg() .. ")"
+  end
   return "IX"
 end
 local function nexpr(d)
@@ -98,6 +102,20 @@ local function mk(kind)
   if kind == 7 then return {1, "2", 3, {}, 5, 6, 7, 8} end
   return {}
 end
+local LF = {
+  function(x, y) return x + y end,
+  function(x, y) local z = x * y - 1; return z / 2 end,
+  function(x, y) return x * 3 - y end,
+  function(x, y) x = x + 1; return x * y end,
+  function(x, y) return (x // 3) + (y % 5) end,
+  function(x, y) return -x end,
+  function(x, y) return 2.5 * x + y * 0.5 end,
+  function(x, y) return x & 7 | y << 2 end,
+  function(x, y) return x end,
+  function(x, y) local a, b, c, d = x + 1, y + 2, x * y, x - y; return (a * b + c) * d end,
+  math.max,
+}
+local G1, G2 = LF[1], LF[2]
 local vals = {0, 1, -1, 2, 3, 7, 0.5, -2.5, -0.0, 1/0, 0/0, MX, MN, 2^53, nil, false, true, "3", "x", 10, 4.0}
 ]])
 local NF, FL = R(3) + 1, {}
@@ -131,6 +149,9 @@ w("  local h = (it * 7 + " .. R(100) .. ") % 23")
 w("  if it % 5 == 0 then U1 = vals[it % #vals + 1] end")
 w("  if it % 7 == 0 then U2 = (it % 2 == 0) and 0.5 or 3 end")
 w("  if it % 11 == 0 then U3 = vals[(it * 3) % #vals + 1] end")
+w("  if it % 6 == 0 then G1 = LF[(h + it) % #LF + 1] end")
+w("  if it % 13 == 0 then G2 = LF[(h * 3) % #LF + 1] end")
+w("  if it == 33 then G2 = mt end")
 for f = 1, NF do
   setflavor(FL[f])
   w("  do")

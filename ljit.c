@@ -1000,6 +1000,7 @@ int luaJ_compile (lua_State *L, Proto *p) {
 void luaJ_freeproto_ (lua_State *L, Proto *p) {
   JitState *js = G(L)->jit;
   JitProto *jp = p->jit;
+  luaJ_t2_protofree(p);  /* regions that inlined 'p' */
   p->jit = NULL;
   p->jit_entry = NULL;
   if (js == NULL) return;
