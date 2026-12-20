@@ -19,35 +19,169 @@
 
 #if defined(LUA_USE_JIT)
 
-#include "ljit_emit.h"
-#include "ljit_stencils.h"
+#include "lfunc.h"
+#include "lgc.h"
+#include "lobject.h"
 #include "lopcodes.h"
+#include "lstate.h"
+#include "ltable.h"
 #include "lvm.h"
 
-
-LUAJ_HELPER void luaJ_h_finishgeti (lua_State *L, const TValue *t,
-                                    lua_Integer k, StkId ra, lu_byte tag)
-                                    LUAJ_COLD;
-LUAJ_HELPER void luaJ_h_finishseti (lua_State *L, const TValue *t,
-                                    lua_Integer k, TValue *val, int hres)
-                                    LUAJ_COLD;
+#include "ljit_emit.h"
+#include "ljit_stencils.h"
 
 
-/* GETI slow path (savestate done by the stencil) */
-void luaJ_h_finishgeti (lua_State *L, const TValue *t, lua_Integer k,
-                        StkId ra, lu_byte tag) {
-  TValue key;
-  setivalue(&key, k);
-  luaV_finishget(L, t, &key, ra, tag);
+/* a continuation in compiled code (stencil signature, see ljit_stencil.h) */
+typedef __attribute__((preserve_none)) uintptr_t (*JitCont) (
+    lua_State *L, CallInfo *ci, StkId base);
+
+LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_tabslow (
+    lua_State *L, CallInfo *ci, StkId base, void *cont) LUAJ_COLD;
+LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_tabbarrier (
+    lua_State *L, CallInfo *ci, StkId base, Table *h, void *cont);
+
+
+/*
+** Slow path of every table get/set stencil (GETTABUP, GETTABLE, GETI,
+** GETFIELD, SELF, SETTABUP, SETTABLE, SETI, SETFIELD), TAIL-called with
+** the stencil signature (preserve_none, like 'luaJ_h_callslow'), so that
+** the stencils' fast paths need no stack frame.  The stencil has done
+** 'savestate' (savedpc = PC1, L->top = ci->top); the instruction is
+** savedpc[-1].  Its fast attempts have no visible side effects, so this
+** does the whole instruction from scratch, exactly as its case in
+** luaV_execute (lvm.c), then the 'Protect' tail: reload base, poll the
+** trap (with hooks on: exit before pc+1 = savedpc, X1), continue at
+** 'cont' (the stencil's CONT).
+*/
+uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
+                          void *cont) {
+  Instruction i = ci->u.l.savedpc[-1];
+  LClosure *cl = clLvalue(s2v(ci->func.p));
+  TValue *k = cl->p->k;
+  StkId ra = base + GETARG_A(i);
+  lu_byte tg;
+  int hres;
+  switch (GET_OPCODE(i)) {
+    case OP_GETTABUP: {
+      TValue *upval = cl->upvals[GETARG_B(i)]->v.p;
+      TValue *rc = k + GETARG_C(i);
+      luaV_fastget(upval, tsvalue(rc), s2v(ra), luaH_getshortstr, tg);
+      if (tagisempty(tg))
+        luaV_finishget(L, upval, rc, ra, tg);
+      break;
+    }
+    case OP_GETTABLE: {
+      TValue *rb = s2v(base + GETARG_B(i));
+      TValue *rc = s2v(base + GETARG_C(i));
+      if (ttisinteger(rc)) {
+        luaV_fastgeti(rb, ivalue(rc), s2v(ra), tg);
+      }
+      else
+        luaV_fastget(rb, rc, s2v(ra), luaH_get, tg);
+      if (tagisempty(tg))
+        luaV_finishget(L, rb, rc, ra, tg);
+      break;
+    }
+    case OP_GETI: {
+      TValue *rb = s2v(base + GETARG_B(i));
+      int c = GETARG_C(i);
+      luaV_fastgeti(rb, c, s2v(ra), tg);
+      if (tagisempty(tg)) {
+        TValue key;
+        setivalue(&key, c);
+        luaV_finishget(L, rb, &key, ra, tg);
+      }
+      break;
+    }
+    case OP_GETFIELD: {
+      TValue *rb = s2v(base + GETARG_B(i));
+      TValue *rc = k + GETARG_C(i);
+      luaV_fastget(rb, tsvalue(rc), s2v(ra), luaH_getshortstr, tg);
+      if (tagisempty(tg))
+        luaV_finishget(L, rb, rc, ra, tg);
+      break;
+    }
+    case OP_SELF: {
+      TValue *rb = s2v(base + GETARG_B(i));
+      TValue *rc = k + GETARG_C(i);
+      setobj2s(L, ra + 1, rb);
+      luaV_fastget(rb, tsvalue(rc), s2v(ra), luaH_getshortstr, tg);
+      if (tagisempty(tg))
+        luaV_finishget(L, rb, rc, ra, tg);
+      break;
+    }
+    case OP_SETTABUP: {
+      TValue *upval = cl->upvals[GETARG_A(i)]->v.p;
+      TValue *rb = k + GETARG_B(i);
+      TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
+      luaV_fastset(upval, tsvalue(rb), rc, hres, luaH_psetshortstr);
+      if (hres == HOK)
+        luaV_finishfastset(L, upval, rc);
+      else
+        luaV_finishset(L, upval, rb, rc, hres);
+      break;
+    }
+    case OP_SETTABLE: {
+      TValue *rb = s2v(base + GETARG_B(i));
+      TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
+      if (ttisinteger(rb)) {
+        luaV_fastseti(s2v(ra), ivalue(rb), rc, hres);
+      }
+      else {
+        luaV_fastset(s2v(ra), rb, rc, hres, luaH_pset);
+      }
+      if (hres == HOK)
+        luaV_finishfastset(L, s2v(ra), rc);
+      else
+        luaV_finishset(L, s2v(ra), rb, rc, hres);
+      break;
+    }
+    case OP_SETI: {
+      int b = GETARG_B(i);
+      TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
+      luaV_fastseti(s2v(ra), b, rc, hres);
+      if (hres == HOK)
+        luaV_finishfastset(L, s2v(ra), rc);
+      else {
+        TValue key;
+        setivalue(&key, b);
+        luaV_finishset(L, s2v(ra), &key, rc, hres);
+      }
+      break;
+    }
+    case OP_SETFIELD: {
+      TValue *rb = k + GETARG_B(i);
+      TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
+      luaV_fastset(s2v(ra), tsvalue(rb), rc, hres, luaH_psetshortstr);
+      if (hres == HOK)
+        luaV_finishfastset(L, s2v(ra), rc);
+      else
+        luaV_finishset(L, s2v(ra), rb, rc, hres);
+      break;
+    }
+    default: lua_assert(0);
+  }
+  base = ci->func.p + 1;  /* 'Protect' */
+  if (l_unlikely(ci->u.l.trap)) {
+    if (L->hookmask == 0)
+      ci->u.l.trap = 0;
+    else  /* exit before pc+1 (X1): savedpc already points there */
+      return (uintptr_t)ci | J_INTERP;
+  }
+  { __attribute__((musttail)) return ((JitCont)cont)(L, ci, base); }
 }
 
 
-/* SETI slow path (savestate done by the stencil) */
-void luaJ_h_finishseti (lua_State *L, const TValue *t, lua_Integer k,
-                        TValue *val, int hres) {
-  TValue key;
-  setivalue(&key, k);
-  luaV_finishset(L, t, &key, val, hres);
+/*
+** GC barrier of a fast table set ('luaC_barrierback' with the barrier
+** needed), TAIL-called so that the stencil needs no frame; 'cont' is
+** the stencil's CONT.  luaC_barrierback_ only marks: no GC step, no
+** stack movement, nothing to poll.
+*/
+uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci, StkId base,
+                             Table *h, void *cont) {
+  luaC_barrierback_(L, obj2gco(h));
+  { __attribute__((musttail)) return ((JitCont)cont)(L, ci, base); }
 }
 
 
