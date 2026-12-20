@@ -33,14 +33,25 @@
 #define V4(n)	{ JIT_ST_##n##__k0, JIT_ST_##n##__k1,  \
 		  JIT_ST_##n##__k0b, JIT_ST_##n##__k1b }
 
+#define V4I(n)	{ JIT_ST_##n##__i0, JIT_ST_##n##__i1,  \
+		  JIT_ST_##n##__i0b, JIT_ST_##n##__i1b }
+#define V4F(n)	{ JIT_ST_##n##__f0, JIT_ST_##n##__f1,  \
+		  JIT_ST_##n##__f0b, JIT_ST_##n##__f1b }
+
 static const short st_cmp[][4] = {
   V4(EQ), V4(LT), V4(LE), V4(EQI), V4(LTI), V4(LEI), V4(GTI), V4(GEI),
   V4(TEST), V4(TESTSET),
-  V4(EQK_i), V4(EQK_s), V4(EQK_t), V4(EQK_g)
+  V4(EQK_i), V4(EQK_s), V4(EQK_t), V4(EQK_g),
+  /* straight variants by type hints: integers, then floats likely */
+  V4I(EQ), V4I(LT), V4I(LE), V4I(EQI), V4I(LTI), V4I(LEI), V4I(GTI),
+  V4I(GEI),
+  V4F(EQ), V4F(LT), V4F(LE), V4F(EQI), V4F(LTI), V4F(LEI), V4F(GTI),
+  V4F(GEI)
 };
 
 enum { S_EQ, S_LT, S_LE, S_EQI, S_LTI, S_LEI, S_GTI, S_GEI, S_TEST,
-       S_TESTSET, S_EQKi, S_EQKs, S_EQKt, S_EQKg };
+       S_TESTSET, S_EQKi, S_EQKs, S_EQKt, S_EQKg,
+       S_INT, S_FLT = S_INT + 8 };  /* + S_EQ..S_GEI */
 
 
 /* EQK sub-kind by the type of the constant K[B] */
@@ -87,6 +98,13 @@ int luaJ_select_cmp (JitCtx *J, int pc) {
     case OP_TEST: s = S_TEST; break;
     case OP_TESTSET: s = S_TESTSET; break;
     default: return JIT_ST_NONE;
+  }
+  if (s <= S_GEI) {  /* numeric compare: straight variant by the hints */
+    int t1 = J->pcinfo[pc].t1, t2 = J->pcinfo[pc].t2;
+    if (t1 == JIT_TY_F || t2 == JIT_TY_F)
+      s += S_FLT;
+    else if (t2 == JIT_TY_I && (t1 == JIT_TY_I || s >= S_EQI))
+      s += S_INT;  /* both integers, or an int immediate and no float */
   }
   v = getarg(i, POS_k, 1);
   if (getarg(jmp, POS_sJ, SIZE_sJ) - OFFSET_sJ < 0)

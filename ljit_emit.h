@@ -150,10 +150,18 @@ typedef struct JitStencilSet {
 */
 #define JIT_ST_NONE	(-1)
 
+/* type hints: static guesses (a layout choice, never semantics) */
+#define JIT_TY_U	0	/* unknown */
+#define JIT_TY_I	1	/* likely an integer */
+#define JIT_TY_F	2	/* likely a float */
+
 typedef struct JitPcInfo {
   int st;        /* selected stencil (JIT_ST_*), or JIT_ST_NONE */
   int post;      /* POST companion stencil, or JIT_ST_NONE */
   int flags;     /* JIT_PF_* (internal to ljit.c) */
+  /* JIT_TY_* hints for the two value operands (B and C of arithmetic,
+     A and B/the immediate of compares, the loop type of FORPREP/FORLOOP) */
+  unsigned char t1, t2;
 } JitPcInfo;
 
 typedef struct JitCtx {

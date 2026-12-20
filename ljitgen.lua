@@ -160,7 +160,7 @@ end
 
 local function s8 (b) return b >= 128 and b - 256 or b end
 
-local function relayout (st, insns)
+local function relayout (st, insns, straight)
   local code, relocs = st.code, st.relocs
   if not insns or #insns == 0 or insns[1].off ~= 0 then return false end
   local n = #code
@@ -300,18 +300,57 @@ local function relayout (st, insns)
     add(b.fall)
     for _, ins in ipairs(b.body) do add(ins.dstb) end
   end
-  -- layout: hot trace, other warm chains (original order), then the
-  -- cold part: slow chains
+  -- a warm block that can only end in slow blocks is cold too: keep
+  -- warm only the blocks that reach a fast exit (a hole other than X*)
+  -- through warm blocks
+  local fastend = {}
+  for bi, b in ipairs(blocks) do
+    for _, ins in ipairs(b.body) do
+      if (ins.hole and not EXITS[ins.hole.id]) or
+         (ins.term and not (ins.mn or ""):match("^ret")) then
+        fastend[bi] = true
+      end
+    end
+  end
+  local useful, grew = {}, true
+  while grew do
+    grew = false
+    for bi, b in ipairs(blocks) do
+      if warm[bi] and not useful[bi] then
+        local ok = fastend[bi] or (b.fall and useful[b.fall])
+        for _, ins in ipairs(b.body) do
+          if ins.dstb and useful[ins.dstb] then ok = true end
+        end
+        if ok then useful[bi] = true; grew = true end
+      end
+    end
+  end
+  -- layout: hot trace, other useful warm chains (original order; not
+  -- for a straight stencil), then the cold part: slow chains
   local placed, hot, cold = {}, {}, {}
   local function chain (bi, list)
     while bi and not placed[bi] do
       placed[bi] = true; list[#list + 1] = bi
-      bi = blocks[bi].fall
+      local b = blocks[bi]
+      local f = b.fall
+      if list == hot and f and slow[f] and not slow[bi] then
+        -- leave a slow fall-through successor to the cold part: invert
+        -- a final local 'jcc' to a fast block, else end the trace
+        local last = b.body[#b.body]
+        local d = last and last.br == "jcc" and not last.hole and last.dstb
+        if d and not slow[d] and not placed[d] then
+          last.cc, last.dstb, b.fall = last.cc ~ 1, f, d
+          f = d
+        else
+          f = nil
+        end
+      end
+      bi = f
     end
   end
   chain(1, hot)
   for bi = 1, #blocks do
-    if warm[bi] and not placed[bi] then chain(bi, hot) end
+    if useful[bi] and not placed[bi] and not straight then chain(bi, hot) end
   end
   for bi = 1, #blocks do
     if reach[bi] and not placed[bi] then chain(bi, cold) end
@@ -421,10 +460,17 @@ local function extract (elf, set)
   local secs, data, path = elf.secs, elf.data, elf.path
   local robase = {}   -- section index -> offset in the set's rodata blob
   local fp = {}
+  local straight = {}  -- names of straight stencils (JIT_STENCIL_STRAIGHT)
   for i = 0, #secs do
     local s = secs[i]
     if s.name:match("^%.gnu%.lto") then fail("%s: LTO object (use -fno-lto)", path) end
-    if s.name == ".ljit.fp" then
+    if s.name == ".ljit.straight" then
+      local p, e = s.offset + 1, s.offset + s.size
+      while p <= e do
+        local name; name, p = string.unpack("z", data, p)
+        straight[name] = true
+      end
+    elseif s.name == ".ljit.fp" then
       local p, e = s.offset + 1, s.offset + s.size
       while p <= e do
         local name, np = string.unpack("z", data, p)
@@ -552,7 +598,8 @@ local function extract (elf, set)
         st.relocs[#st.relocs + 1] = rec
       end
       table.sort(st.relocs, function (a, b) return a.offset < b.offset end)
-      if not relayout(st, dis[sec.name]) then
+      if not relayout(st, dis[sec.name], straight[name]) then
+        if straight[name] then fail("%s: straight stencil %s cannot be re-laid out", path, sym.name) end
         st.code, st.relocs, st.hsize = code, { table.unpack(st.relocs) }, #code
       end
       code = st.code
@@ -566,8 +613,11 @@ local function extract (elf, set)
         end
       end
       set.stencils[name] = st
+      straight[name] = nil
     end
   end
+  local left = next(straight)
+  if left then fail("%s: straight note for unknown stencil %s", path, left) end
 end
 
 -------------------------------------------------------------------------------

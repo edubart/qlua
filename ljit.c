@@ -459,6 +459,111 @@ static int selectst (Comp *C, int pc) {
 }
 
 
+/*
+** Type hints (J->pcinfo[pc].t1/t2): one linear pass in pc order that
+** guesses the type of each register from the instructions that wrote
+** it (no merging at join points: a loop header sees the state its
+** preheader left).  Selectors use them only to pick the layout of a
+** stencil (which path is the straight one), never its semantics.
+*/
+static int ktype (const Proto *p, int idx) {
+  if (idx < 0 || idx >= p->sizek) return JIT_TY_U;
+  if (ttisinteger(&p->k[idx])) return JIT_TY_I;
+  if (ttisfloat(&p->k[idx])) return JIT_TY_F;
+  return JIT_TY_U;
+}
+
+/* result type of an arithmetic op (+ - * % //) on types 'a' and 'b' */
+static int arithtype (int a, int b) {
+  if (a == JIT_TY_F || b == JIT_TY_F) return JIT_TY_F;
+  if (a == JIT_TY_I && b == JIT_TY_I) return JIT_TY_I;
+  return JIT_TY_U;
+}
+
+static void typehints (JitCtx *J) {
+  const Proto *p = J->p;
+  unsigned char ty[MAXARG_A + 4];
+  int pc, r, n = J->sizecode;
+  memset(ty, JIT_TY_U, sizeof(ty));
+  for (pc = 0; pc < n; pc++) {
+    Instruction i = J->code[pc];
+    OpCode op = GET_OPCODE(i);
+    JitPcInfo *pi = &J->pcinfo[pc];
+    int a = GETARG_A(i);  /* raw fields: valid for any format */
+    int b = getarg(i, POS_B, SIZE_B), c = getarg(i, POS_C, SIZE_C);
+    int bx = getarg(i, POS_Bx, SIZE_Bx);
+    int t;
+    if (pi->flags & PF_DEAD) continue;
+    switch (op) {
+      case OP_MOVE: ty[a] = ty[b]; break;
+      case OP_LOADI: ty[a] = JIT_TY_I; break;
+      case OP_LOADF: ty[a] = JIT_TY_F; break;
+      case OP_LOADK: ty[a] = (unsigned char)ktype(p, bx); break;
+      case OP_ADDI: case OP_UNM:
+        pi->t1 = ty[b]; pi->t2 = JIT_TY_I;
+        ty[a] = (unsigned char)(ty[b] == JIT_TY_F ? JIT_TY_F :
+                                ty[b] == JIT_TY_I ? JIT_TY_I : JIT_TY_U);
+        break;
+      case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_MODK:
+      case OP_IDIVK:
+        pi->t1 = ty[b]; pi->t2 = (unsigned char)ktype(p, c);
+        ty[a] = (unsigned char)arithtype(pi->t1, pi->t2);
+        break;
+      case OP_POWK: case OP_DIVK:
+        pi->t1 = ty[b]; pi->t2 = (unsigned char)ktype(p, c);
+        ty[a] = JIT_TY_F;
+        break;
+      case OP_ADD: case OP_SUB: case OP_MUL: case OP_MOD: case OP_IDIV:
+        pi->t1 = ty[b]; pi->t2 = ty[c];
+        ty[a] = (unsigned char)arithtype(pi->t1, pi->t2);
+        break;
+      case OP_POW: case OP_DIV:
+        pi->t1 = ty[b]; pi->t2 = ty[c];
+        ty[a] = JIT_TY_F;
+        break;
+      case OP_BANDK: case OP_BORK: case OP_BXORK: case OP_SHLI:
+      case OP_SHRI: case OP_BAND: case OP_BOR: case OP_BXOR: case OP_SHL:
+      case OP_SHR: case OP_BNOT: case OP_LEN:
+        ty[a] = JIT_TY_I;
+        break;
+      case OP_EQ: case OP_LT: case OP_LE:
+        pi->t1 = ty[a]; pi->t2 = ty[b];
+        break;
+      case OP_EQK:
+        pi->t1 = ty[a]; pi->t2 = (unsigned char)ktype(p, b);
+        break;
+      case OP_EQI: case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
+        pi->t1 = ty[a]; pi->t2 = (unsigned char)(c ? JIT_TY_F : JIT_TY_I);
+        break;
+      case OP_FORPREP: {  /* init, limit, step -> count, step, control */
+        int lp = pc + bx + 1;  /* its FORLOOP */
+        t = (ty[a] == JIT_TY_I && ty[a + 2] == JIT_TY_I) ? JIT_TY_I :
+            (ty[a] == JIT_TY_F || ty[a + 1] == JIT_TY_F ||
+             ty[a + 2] == JIT_TY_F) ? JIT_TY_F : JIT_TY_U;
+        pi->t1 = (unsigned char)t;
+        if (lp < n) J->pcinfo[lp].t1 = (unsigned char)t;
+        ty[a] = ty[a + 1] = ty[a + 2] = (unsigned char)t;
+        break;
+      }
+      case OP_FORLOOP: case OP_MMBIN: case OP_MMBINI: case OP_MMBINK:
+      case OP_JMP: case OP_TEST: case OP_SETTABUP: case OP_SETTABLE:
+      case OP_SETI: case OP_SETFIELD: case OP_SETUPVAL: case OP_SETLIST:
+      case OP_RETURN: case OP_RETURN0: case OP_RETURN1: case OP_CLOSE:
+      case OP_TBC: case OP_TFORPREP: case OP_TFORLOOP: case OP_ERRNNIL:
+      case OP_EXTRAARG: case OP_VARARGPREP:
+        break;  /* no register written (or kept as is) */
+      case OP_CALL: case OP_TAILCALL: case OP_TFORCALL: case OP_VARARG:
+      case OP_LOADNIL:
+        for (r = a; r < MAXARG_A + 4; r++) ty[r] = JIT_TY_U;
+        break;
+      default:  /* anything else writes R[A] (SELF also R[A+1]) */
+        ty[a] = ty[a + 1] = JIT_TY_U;
+        break;
+    }
+  }
+}
+
+
 /* structural validation (invariant I20) */
 static int validate (const Proto *p) {
   int pc, n = p->sizecode;
@@ -752,6 +857,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
       C.J.pcinfo[pc + 1].flags |= PF_DEAD;
     }
   }
+  typehints(&C.J);
   for (pc = 0; pc < n; pc++) {
     OpCode op = GET_OPCODE(p->code[pc]);
     if (C.J.pcinfo[pc].flags & PF_DEAD) continue;
