@@ -801,7 +801,8 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   jp->data = js->arena + jp->dataoff;
   jp->sizecode = n;
   /* data block: constant pool (+ dummy), stats counters */
-  memcpy(jp->data, p->k, (size_t)p->sizek * sizeof(TValue));
+  if (p->sizek > 0)  /* p->k may be NULL */
+    memcpy(jp->data, p->k, (size_t)p->sizek * sizeof(TValue));
   setnilvalue((TValue *)jp->data + p->sizek);
   if (js->stats) {
     jp->nexec = (uint32_t *)(jp->data + ksize);
