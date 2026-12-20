@@ -14,6 +14,8 @@
 
 #include "lprefix.h"
 
+#include <stdint.h>
+
 #include "lua.h"
 
 #include "ljit.h"
@@ -28,9 +30,68 @@
 ** Stencil for the instruction at 'pc' (an opcode this family owns), or
 ** JIT_ST_NONE for the default 'jit_st_<OPNAME>' (or the exit stub).
 */
+#define V4(n)	{ JIT_ST_##n##__k0, JIT_ST_##n##__k1,  \
+		  JIT_ST_##n##__k0b, JIT_ST_##n##__k1b }
+
+static const short st_cmp[][4] = {
+  V4(EQ), V4(LT), V4(LE), V4(EQI), V4(LTI), V4(LEI), V4(GTI), V4(GEI),
+  V4(TEST), V4(TESTSET),
+  V4(EQK_i), V4(EQK_s), V4(EQK_t), V4(EQK_g)
+};
+
+enum { S_EQ, S_LT, S_LE, S_EQI, S_LTI, S_LEI, S_GTI, S_GEI, S_TEST,
+       S_TESTSET, S_EQKi, S_EQKs, S_EQKt, S_EQKg };
+
+
+/* EQK sub-kind by the type of the constant K[B] */
+static int eqkkind (JitCtx *J, Instruction i) {
+  int b = getarg(i, POS_B, SIZE_B);
+  const TValue *k;
+  if (b >= J->p->sizek) return S_EQKg;
+  k = luaJ_k(J, b);
+  switch (ttypetag(k)) {
+    case LUA_VNUMINT: {
+      lua_Integer v = ivalue(k);
+      return (v >= INT32_MIN && v <= INT32_MAX) ? S_EQKi : S_EQKg;
+    }
+    case LUA_VSHRSTR: return S_EQKs;
+    case LUA_VNIL: case LUA_VFALSE: case LUA_VTRUE: return S_EQKt;
+    default: return S_EQKg;
+  }
+}
+
+
+/*
+** Stencil for the instruction at 'pc' (an opcode this family owns), or
+** JIT_ST_NONE for the default 'jit_st_<OPNAME>' (or the exit stub).
+** The variant bakes in the k bit and whether the fused JMP at pc+1
+** (checked by the core's 'validate') jumps backward.
+*/
 int luaJ_select_cmp (JitCtx *J, int pc) {
-  (void)J; (void)pc;
-  return JIT_ST_NONE;
+  Instruction i = luaJ_instr(J, pc);
+  Instruction jmp;
+  int s, v;
+  if (pc + 1 >= J->sizecode) return JIT_ST_NONE;
+  jmp = luaJ_instr(J, pc + 1);
+  if (GET_OPCODE(jmp) != OP_JMP) return JIT_ST_NONE;
+  switch (GET_OPCODE(i)) {
+    case OP_EQ: s = S_EQ; break;
+    case OP_LT: s = S_LT; break;
+    case OP_LE: s = S_LE; break;
+    case OP_EQK: s = eqkkind(J, i); break;
+    case OP_EQI: s = S_EQI; break;
+    case OP_LTI: s = S_LTI; break;
+    case OP_LEI: s = S_LEI; break;
+    case OP_GTI: s = S_GTI; break;
+    case OP_GEI: s = S_GEI; break;
+    case OP_TEST: s = S_TEST; break;
+    case OP_TESTSET: s = S_TESTSET; break;
+    default: return JIT_ST_NONE;
+  }
+  v = getarg(i, POS_k, 1);
+  if (getarg(jmp, POS_sJ, SIZE_sJ) - OFFSET_sJ < 0)
+    v += 2;
+  return st_cmp[s][v];
 }
 
 #endif
