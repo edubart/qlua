@@ -92,5 +92,28 @@ LUAI_FUNC void *luaM_shrinkvector_ (lua_State *L, void *block, int *nelem,
                                     int final_n, unsigned size_elem);
 LUAI_FUNC void *luaM_malloc_ (lua_State *L, size_t size, int tag);
 
+
+/*
+** Small-object pool allocator (installed by 'luaL_newstate'; see lmem.c).
+*/
+#define POOL_GRAN	16	/* class granularity (and block alignment) */
+#define POOL_MAXSMALL	512	/* largest pooled block */
+#define POOL_NCLASS	(POOL_MAXSMALL / POOL_GRAN)
+
+typedef struct luaM_PoolFree { struct luaM_PoolFree *next; } luaM_PoolFree;
+
+typedef struct luaM_Pool {
+  luaM_PoolFree *freel[POOL_NCLASS + 1];  /* free lists by class (0 unused) */
+  char *bump;  /* next free byte in the current chunk */
+  char *bumpend;  /* end of the current chunk */
+  void *chunks;  /* list of chunks (first word of each = next) */
+  size_t nlive;  /* live blocks + references */
+} luaM_Pool;
+
+LUAI_FUNC luaM_Pool *luaM_poolnew (void);
+LUAI_FUNC void luaM_poolunref (luaM_Pool *p);
+LUAI_FUNC void *luaM_poolalloc (void *ud, void *ptr, size_t osize,
+                                                     size_t nsize);
+
 #endif
 

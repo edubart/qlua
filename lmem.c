@@ -11,6 +11,8 @@
 
 
 #include <stddef.h>
+#include <stdlib.h>
+#include <string.h>
 
 #include "lua.h"
 
@@ -77,6 +79,239 @@ static void *firsttry (global_State *g, void *block, size_t os, size_t ns) {
 
 
 
+
+/*
+** {======================================================================
+** Small-object pool allocator used by 'luaL_newstate'.
+** Blocks up to POOL_MAXSMALL bytes come from per-size-class free lists
+** carved out of POOL_CHUNK-byte chunks obtained from 'malloc'; larger
+** blocks go straight to malloc/realloc/free. Blocks have no header: the
+** class of a block is recomputed from the size Lua passes back ('osize'),
+** which Lua always gives exactly. Size classes are multiples of 16 bytes,
+** so every block keeps malloc's 16-byte alignment. The pool counts its
+** live blocks (plus one reference held by 'luaL_newstate' while the
+** state is being built); when the count drops to zero, which happens
+** when 'lua_close' frees the main block, all chunks go back to malloc.
+** Lua's own memory accounting (GC pacing, memory errors) is based on
+** the requested sizes, so it is unaffected.
+** It lives in the core so that 'luaM_malloc_' and 'luaM_free_' can take
+** its two hot cases inline when 'g->frealloc' is 'luaM_poolalloc'
+** itself ('poolfastget'/'poolfastput' do exactly what 'luaM_poolalloc'
+** does for the same call). Any other allocator, including a wrapper
+** around the pool installed with 'lua_setallocf', sees every call.
+** =======================================================================
+*/
+
+#define POOL_CHUNK	(64 * 1024)	/* bytes per chunk */
+#define POOL_HDR	16	/* chunk header (keeps 16-byte alignment) */
+
+#define poolclass(sz)	(((sz) + (POOL_GRAN - 1)) / POOL_GRAN)
+
+#if defined(__GNUC__)
+#define pool_noinline	__attribute__((noinline))
+#else
+#define pool_noinline	/* empty */
+#endif
+
+
+static void pool_destroy (luaM_Pool *p) {
+  void *c = p->chunks;
+  while (c != NULL) {
+    void *next = *(void **)c;
+    free(c);
+    c = next;
+  }
+  free(p);
+}
+
+
+static void *pool_refill (luaM_Pool *p, size_t c) {
+  size_t sz = c * POOL_GRAN;
+  size_t rest = cast_sizet(p->bumpend - p->bump);
+  char *chunk;
+  if (rest >= POOL_GRAN) {  /* keep the tail of the old chunk */
+    luaM_PoolFree *b = (luaM_PoolFree *)p->bump;
+    size_t rc = rest / POOL_GRAN;  /* rest < sz <= POOL_MAXSMALL */
+    b->next = p->freel[rc];
+    p->freel[rc] = b;
+  }
+  chunk = (char *)malloc(POOL_CHUNK);
+  if (chunk == NULL) {
+    p->bump = p->bumpend = NULL;
+    return NULL;
+  }
+  *(void **)chunk = p->chunks;
+  p->chunks = chunk;
+  p->bump = chunk + POOL_HDR + sz;
+  p->bumpend = chunk + POOL_CHUNK;
+  return chunk + POOL_HDR;
+}
+
+
+l_sinline void *pool_get (luaM_Pool *p, size_t c) {
+  luaM_PoolFree *b = p->freel[c];
+  if (b != NULL) {
+    p->freel[c] = b->next;
+    return b;
+  }
+  else {
+    size_t sz = c * POOL_GRAN;
+    if (l_likely(cast_sizet(p->bumpend - p->bump) >= sz)) {
+      char *r = p->bump;
+      p->bump = r + sz;
+      return r;
+    }
+    return pool_refill(p, c);
+  }
+}
+
+
+l_sinline void pool_put (luaM_Pool *p, void *ptr, size_t c) {
+  luaM_PoolFree *b = (luaM_PoolFree *)ptr;
+  b->next = p->freel[c];
+  p->freel[c] = b;
+}
+
+
+luaM_Pool *luaM_poolnew (void) {
+  luaM_Pool *p = (luaM_Pool *)malloc(sizeof(luaM_Pool));
+  if (p != NULL) {
+    memset(p, 0, sizeof(luaM_Pool));
+    p->nlive = 1;  /* reference held by the caller */
+  }
+  return p;
+}
+
+
+void luaM_poolunref (luaM_Pool *p) {
+  if (--p->nlive == 0)
+    pool_destroy(p);
+}
+
+
+/*
+** Hot case 1: a small allocation (0 < nsize <= POOL_MAXSMALL) served by
+** a free list or by the current chunk; NULL when it needs the slow path
+** (nothing is changed then).
+*/
+l_sinline void *poolfastget (luaM_Pool *p, size_t nsize) {
+  if (l_likely(nsize - 1 < POOL_MAXSMALL)) {
+    size_t c = poolclass(nsize);
+    luaM_PoolFree *b = p->freel[c];
+    if (l_likely(b != NULL)) {
+      p->freel[c] = b->next;
+      p->nlive++;
+      return b;
+    }
+    else {
+      size_t sz = c * POOL_GRAN;
+      char *r = p->bump;
+      if (l_likely(cast_sizet(p->bumpend - r) >= sz)) {
+        p->bump = r + sz;
+        p->nlive++;
+        return r;
+      }
+    }
+  }
+  return NULL;
+}
+
+
+/*
+** Hot case 2: release of a small block that is not the last reference
+** (the main state's block is live while any other block is). Returns
+** false when it needs the slow path (nothing is changed then).
+*/
+l_sinline int poolfastput (luaM_Pool *p, void *ptr, size_t osize) {
+  if (l_likely(osize <= POOL_MAXSMALL && p->nlive > 1)) {
+    pool_put(p, ptr, poolclass(osize));
+    p->nlive--;
+    return 1;
+  }
+  return 0;
+}
+
+
+/*
+** Everything but the two hot cases (kept out of line, so that the hot
+** cases need no stack frame).
+*/
+static pool_noinline void *pool_allocslow (luaM_Pool *p, void *ptr,
+                                           size_t osize, size_t nsize) {
+  void *nb;
+  if (ptr == NULL) {  /* allocation */
+    if (nsize == 0)
+      return NULL;
+    nb = (nsize <= POOL_MAXSMALL) ? pool_get(p, poolclass(nsize))
+                                  : malloc(nsize);
+    if (nb != NULL)
+      p->nlive++;
+    return nb;
+  }
+  else if (nsize == 0) {  /* deallocation */
+    if (osize <= POOL_MAXSMALL)
+      pool_put(p, ptr, poolclass(osize));
+    else
+      free(ptr);
+    luaM_poolunref(p);
+    return NULL;
+  }
+  else if (osize <= POOL_MAXSMALL) {  /* reallocation of a small block */
+    size_t oc = poolclass(osize);
+    if (nsize <= POOL_MAXSMALL) {
+      size_t nc = poolclass(nsize);
+      if (nc == oc)
+        return ptr;
+      nb = pool_get(p, nc);
+      if (nb == NULL)  /* shrinking must not fail: a larger block is fine */
+        return (nc < oc) ? ptr : NULL;
+    }
+    else {
+      nb = malloc(nsize);
+      if (nb == NULL)
+        return NULL;
+    }
+    memcpy(nb, ptr, (osize < nsize) ? osize : nsize);
+    pool_put(p, ptr, oc);
+    return nb;
+  }
+  else if (nsize > POOL_MAXSMALL)  /* large to large */
+    return realloc(ptr, nsize);
+  else {  /* large to small */
+    nb = pool_get(p, poolclass(nsize));
+    if (nb == NULL)  /* shrinking must not fail: keep the larger block */
+      return ptr;  /* (it is later recycled as a small block) */
+    memcpy(nb, ptr, nsize);
+    free(ptr);
+    return nb;
+  }
+}
+
+
+void *luaM_poolalloc (void *ud, void *ptr, size_t osize, size_t nsize) {
+  luaM_Pool *p = (luaM_Pool *)ud;
+  if (ptr == NULL) {
+    void *nb = poolfastget(p, nsize);
+    if (l_likely(nb != NULL))
+      return nb;
+  }
+  else if (nsize == 0 && poolfastput(p, ptr, osize))
+    return NULL;
+  return pool_allocslow(p, ptr, osize, nsize);
+}
+
+
+/*
+** The pool's hot cases are taken inline only when nothing else must
+** see the call: never with EMERGENCYGCTESTS (every first try fails).
+*/
+#if !defined(EMERGENCYGCTESTS)
+#define ispool(g)	((g)->frealloc == luaM_poolalloc)
+#else
+#define ispool(g)	0
+#endif
+
+/* }====================================================================== */
 
 
 /*
@@ -149,8 +384,10 @@ l_noret luaM_toobig (lua_State *L) {
 void luaM_free_ (lua_State *L, void *block, size_t osize) {
   global_State *g = G(L);
   lua_assert((osize == 0) == (block == NULL));
-  callfrealloc(g, block, osize, 0);
   g->GCdebt += cast(l_mem, osize);
+  if (!(ispool(g) && block != NULL &&
+        poolfastput((luaM_Pool *)g->ud, block, osize)))
+    callfrealloc(g, block, osize, 0);  /* (frees never fail or call Lua) */
 }
 
 
@@ -197,18 +434,31 @@ void *luaM_saferealloc_ (lua_State *L, void *block, size_t osize,
 }
 
 
+static pool_noinline void *mallocslow (lua_State *L, size_t size, int tag) {
+  global_State *g = G(L);
+  void *newblock = firsttry(g, NULL, cast_sizet(tag), size);
+  if (l_unlikely(newblock == NULL)) {
+    newblock = tryagain(L, NULL, cast_sizet(tag), size);
+    if (newblock == NULL)
+      luaM_error(L);
+  }
+  g->GCdebt -= cast(l_mem, size);
+  return newblock;
+}
+
+
 void *luaM_malloc_ (lua_State *L, size_t size, int tag) {
   if (size == 0)
     return NULL;  /* that's all */
   else {
     global_State *g = G(L);
-    void *newblock = firsttry(g, NULL, cast_sizet(tag), size);
-    if (l_unlikely(newblock == NULL)) {
-      newblock = tryagain(L, NULL, cast_sizet(tag), size);
-      if (newblock == NULL)
-        luaM_error(L);
+    if (ispool(g)) {
+      void *newblock = poolfastget((luaM_Pool *)g->ud, size);
+      if (l_likely(newblock != NULL)) {
+        g->GCdebt -= cast(l_mem, size);
+        return newblock;
+      }
     }
-    g->GCdebt -= cast(l_mem, size);
-    return newblock;
+    return mallocslow(L, size, tag);
   }
 }
