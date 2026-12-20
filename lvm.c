@@ -1219,6 +1219,22 @@ void luaV_finishOp (lua_State *L) {
 #define vmbreak		break
 
 
+/*
+** With computed gotos, GCC's cross-jumping and global CSE merge the
+** per-opcode dispatch jumps back into a few shared indirect jumps (3
+** instead of one per opcode at -O2), which defeats threaded dispatch.
+** Turn both off for the interpreter loop only.
+*/
+#if !defined(l_execattr)
+#if LUA_USE_JUMPTABLE && defined(__GNUC__) && !defined(__clang__)
+#define l_execattr  __attribute__((optimize("no-crossjumping,no-gcse")))
+#else
+#define l_execattr  /* empty */
+#endif
+#endif
+
+
+l_execattr
 void luaV_execute (lua_State *L, CallInfo *ci) {
   LClosure *cl;
   TValue *k;
