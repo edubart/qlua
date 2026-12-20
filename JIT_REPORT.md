@@ -68,6 +68,7 @@ Geomean ratios over the 12 benchmarks. A ratio above 1 means qlua is faster. "wi
 | M0 baseline | 2026-12-20 | febad3d2 (+bench/) | full: env-fail at files.lua:814 only; `_port`: final OK | — | — | — | — | — |
 | M2 tier-1 JIT | 2026-12-20 | 1be67e40 (+M2 files) | `_port` final OK (JIT off, thr0); gate --full ALL PASS | 0.97 | 1.72 | 1.25 | 0.35 | 0 |
 | M3 tier-1 perf round | 2026-12-20 | 2bb9f9c3 (+report) | `_port` final OK (JIT off, thr0, `make JIT=0`); gate --full ALL PASS | 1.03 | 2.05 | 1.49 | 0.42 | 0 |
+| M5 tier-1 perf round 2 | 2026-12-20 | 88089549 (+report) | `_port` final OK (JIT off, thr0, exit stress); gate --full ALL PASS | 1.05 | 2.24 | 1.62 | 0.46 | 0 |
 
 Gap to close: LuaJIT (JIT on) is 4.88x faster than stock (geomean), and `luajit -joff` is 1.38x faster. qlua-jit must beat 4.88x vs stock to reach the goal. qlua-interp's bar is 1.38x.
 
@@ -209,3 +210,41 @@ Top remaining bottlenecks:
 - Tables: about 30% of field probes in nbody and richards are off their main position. A per-site cached node index is the next step. SETFIELD/GETTABLE stencils still have a `sub/add rsp` frame on the fast path.
 - Strings and json: the pattern matcher (`match`, `singlematch`, `classend`: 12-17%), C-function call overhead (8-9%) and `table.concat`/`luaL_addvalue`.
 - binarytrees: GC (traverse, sweep, free) plus `luaH_resize` for fresh tables (about 5%).
+
+### M5 — tier-1 performance round 2 (2026-12-20)
+
+Four parallel tracks, merged without conflicts. Source: `bench/results/m5-perf-round2.md` (run took 17 s; stock and LuaJIT columns reused from `m0-baseline`).
+
+| bench | stock (s)* | luajit-joff (s)* | luajit (s)* | qlua-interp (s) | qlua-jit (s) | luajit-joff x vs stock | luajit x vs stock | qlua-interp x vs stock | qlua-jit x vs stock | stock x vs luajit | luajit-joff x vs luajit | qlua-interp x vs luajit | qlua-jit x vs luajit |
+|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| binarytrees | 0.389 | 0.238 | 0.153 | 0.289 | 0.169 | 1.64 | 2.53 | 1.35 | 2.30 | 0.39 | 0.65 | 0.53 | 0.91 |
+| closures | 0.301 | 0.198 | 0.125 | 0.288 | 0.133 | 1.52 | 2.42 | 1.05 | 2.27 | 0.41 | 0.63 | 0.43 | 0.94 |
+| fannkuch | 0.299 | 0.243 | 0.065 | 0.297 | 0.115 | 1.23 | 4.56 | 1.00 | 2.59 | 0.22 | 0.27 | 0.22 | 0.57 |
+| fib | 0.316 | 0.241 | 0.030 | 0.336 | 0.098 | 1.31 | 10.71 | 0.94 | 3.21 | 0.09 | 0.12 | 0.09 | 0.30 |
+| heapsort | 0.292 | 0.234 | 0.107 | 0.293 | 0.136 | 1.25 | 2.72 | 1.00 | 2.15 | 0.37 | 0.46 | 0.37 | 0.79 |
+| json | 0.301 | 0.269 | 0.185 | 0.267 | 0.221 | 1.12 | 1.63 | 1.13 | 1.36 | 0.61 | 0.69 | 0.69 | 0.84 |
+| mandelbrot | 0.310 | 0.183 | 0.034 | 0.313 | 0.105 | 1.69 | 9.05 | 0.99 | 2.96 | 0.11 | 0.19 | 0.11 | 0.33 |
+| nbody | 0.304 | 0.183 | 0.025 | 0.287 | 0.121 | 1.66 | 12.34 | 1.06 | 2.51 | 0.08 | 0.13 | 0.09 | 0.20 |
+| richards | 0.314 | 0.218 | 0.045 | 0.309~ | 0.136 | 1.44 | 7.06 | 1.02 | 2.31 | 0.14 | 0.20 | 0.14 | 0.33 |
+| sieve | 0.301 | 0.280 | 0.103 | 0.297 | 0.176 | 1.07 | 2.92 | 1.01 | 1.72 | 0.34 | 0.37 | 0.35 | 0.59 |
+| spectralnorm | 0.443 | 0.335 | 0.018 | 0.458 | 0.143 | 1.32 | 24.79 | 0.97 | 3.10 | 0.04 | 0.05 | 0.04 | 0.13 |
+| strings | 0.296 | 0.201 | 0.121 | 0.269 | 0.215 | 1.47 | 2.44 | 1.10 | 1.37 | 0.41 | 0.60 | 0.45 | 0.56 |
+| **geomean** |  |  |  |  |  | **1.38** | **4.88** | **1.05** | **2.24** | **0.20** | **0.28** | **0.21** | **0.46** |
+
+Versus M3, qlua-jit: nbody 1.62x faster (0.196 s to 0.121 s), mandelbrot 1.25x, json 1.14x, strings 1.15x, fannkuch 1.05x; fib, heapsort, richards, sieve, spectralnorm and closures within 3%; binarytrees 0.94x (0.159 s to 0.169 s, not explained yet; LuaJIT's own cell varies by 8%).
+
+What changed:
+
+- Emitter: `ljitgen.lua` now re-lays out every stencil at build time (it calls `objdump -d` for instruction boundaries). A branch that landed on a local `jmp HOLE` goes straight to the hole, the hot trace falls through into the next stencil, and slow blocks (calls, exits) move to a cold part placed after the function's hot code. Arithmetic stencils got a straight float x float path.
+- Calls: one-argument calls to `math.sqrt`, `math.floor` and `math.abs` are computed inline, guarded on the identity of the C function; anything else takes the normal call.
+- Tables: a per-site cached node position for constant string keys (GETFIELD, SETFIELD, SELF, GETTABUP), and an inline `#t`.
+- Runtime: `table.concat` reads the array part directly; the pattern matcher skips start positions that cannot match.
+
+Gate: `testes-jit/gate.sh --full` ALL PASS (release, ltests, asan, hardstack; JIT off, threshold 0, exit stress), 108 differential cases, 200 fuzz seeds, upstream suite `final OK` with JIT off, threshold 0 and exit stress.
+
+Notes:
+
+- A first run of this benchmark, taken while another agent's test suite was running, showed sieve 30% slower with the JIT on and off. Three direct reruns and a second full run did not reproduce it, so the table above is the second run.
+- The interpreter with the JIT off is 1.05x stock on geomean; fib is still 0.94x and spectralnorm 0.97x.
+- No benchmark beats LuaJIT yet. Closest: closures 0.94x, binarytrees 0.91x, json 0.84x, heapsort 0.79x.
+- Not done in this round: the fast call entry (fib), frameless table fast paths, float-first compare stencils, integer-only FORLOOP variants, the lstrlib argument-checking overhead.
