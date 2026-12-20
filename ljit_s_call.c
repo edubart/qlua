@@ -67,7 +67,9 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
 #define CALL_FASTOK	1
 #endif
 
-#define CALL_BODY(b0)  \
+#define CALL_BODY(b0)	CALL_BODY_(b0, 0)
+
+#define CALL_BODY_(b0,self)  \
   StkId ra = JIT_RA;  \
   TValue *f = s2v(ra);  \
   StkId top = (b0) ? L->top.p : (StkId)((char *)ra + JIT_U32(RB));  \
@@ -79,7 +81,25 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
      path below goes through POST, which polls */  \
   ci->u.l.jitret = JIT_ADDR(CONT);  \
   if (CALL_FASTOK && jit_likely(ttisLclosure(f))) {  \
-    Proto *p = clLvalue(f)->p;  \
+    Proto *p;  \
+    if ((self) && clLvalue(f) == clLvalue(s2v(base - 1))) {  \
+      /* self call: the callee is this very prototype (compiled, this  \
+         code), so its frame size is FSIZE and, as the selector checked  \
+         that the call passes at least numparams arguments, it starts  \
+         at pc 0 (I21) */  \
+      CallInfo *nci = ci->next;  \
+      if (jit_likely(nci != NULL &&  \
+          (char *)top + JIT_U32(FSIZE) < (char *)L->stack_last.p)) {  \
+        nci->func.p = ra;  \
+        nci->callstatus = (l_uint32)JIT_U32(CALLST);  /* nresults + 1 */  \
+        nci->top.p = (StkId)((char *)(ra + 1) + JIT_U32(FSIZE));  \
+        L->ci = nci;  \
+        ci = nci;  \
+        base = ra + 1;  \
+        JIT_GOTO(ENTRY0);  \
+      }  \
+    }  \
+    p = clLvalue(f)->p;  \
     void *entry = p->jit_entry;  \
     CallInfo *nci = ci->next;  \
     StkId ntop = ra + 1 + p->maxstacksize;  \
@@ -111,6 +131,17 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
 
 JIT_STENCIL(CALL) {
   CALL_BODY(0)
+}
+
+
+/*
+** CALL that may call its own prototype (fixed B, B - 1 >= numparams of
+** this function, checked by the selector): when the function value is
+** the running closure (the value at base - 1), precall needs nothing
+** from the callee's Proto and the jump goes straight to this code's pc 0.
+*/
+JIT_STENCIL(CALL__self) {
+  CALL_BODY_(0, 1)
 }
 
 
@@ -174,6 +205,11 @@ LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
 
 JIT_STENCIL(CALL__intr1) {
   CALL_BODY(0)
+}
+
+/* CALL__intr1 that may call its own prototype (see CALL__self) */
+JIT_STENCIL(CALL__intr1self) {
+  CALL_BODY_(0, 1)
 }
 
 #undef CALL_FAST_C
@@ -291,9 +327,21 @@ JIT_STENCIL(RETURN1) {
     JIT_GOTO(X0);
   cs = ci->callstatus;
   pci = ci->previous;
-  nres = get_nresults(cs);
   L->ci = pci;  /* back to caller */
-  if (jit_likely(nres == 1)) {
+  /* common case in one test: one result wanted, not a fresh frame */
+  if (jit_likely((cs & (CIST_NRESULTS | CIST_FRESH)) == 1 + 1)) {
+    void *r_;
+    setobjs2s(L, base - 1, JIT_RA);
+    L->top.p = base;
+    ci = pci;
+    base = ci->func.p + 1;
+    r_ = ci->u.l.jitret;
+    if (jit_likely(r_ != NULL))
+      JIT_JUMP(r_);  /* compiled caller: right after its CALL */
+    JIT_EXIT(J_CONT);  /* interpreted caller */
+  }
+  nres = get_nresults(cs);
+  if (nres == 1) {
     setobjs2s(L, base - 1, JIT_RA);
     L->top.p = base;
   }

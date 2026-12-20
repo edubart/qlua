@@ -153,11 +153,16 @@ void luaJ_h_varargprep (lua_State *L, CallInfo *ci) {
 int luaJ_select_call (JitCtx *J, int pc) {
   Instruction i = luaJ_instr(J, pc);
   switch (GET_OPCODE(i)) {
-    case OP_CALL:
+    case OP_CALL: {
+      int b = getarg(i, POS_B, SIZE_B);
+      /* a self call would pass enough arguments to skip the prologue? */
+      int self = (b != 0 && b - 1 >= J->p->numparams);
       J->pcinfo[pc].post = JIT_ST_CALL__post;
-      if (getarg(i, POS_B, SIZE_B) == 2 && getarg(i, POS_C, SIZE_C) == 2)
-        return JIT_ST_CALL__intr1;  /* one argument, one result */
-      return (getarg(i, POS_B, SIZE_B) == 0) ? JIT_ST_CALL__b0 : JIT_ST_CALL;
+      if (b == 2 && getarg(i, POS_C, SIZE_C) == 2)  /* one arg., one result */
+        return self ? JIT_ST_CALL__intr1self : JIT_ST_CALL__intr1;
+      if (b == 0) return JIT_ST_CALL__b0;
+      return self ? JIT_ST_CALL__self : JIT_ST_CALL;
+    }
     case OP_VARARGPREP:  /* hidden varargs (no vararg table)? */
       return (J->p->flag & PF_VATAB) ? JIT_ST_NONE : JIT_ST_VARARGPREP__hid;
     case OP_VARARG:  /* no vararg table? */
