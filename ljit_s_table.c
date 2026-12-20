@@ -79,18 +79,67 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci,
 ** there is the key's node), and a hit elsewhere updates it.  This skips
 ** the chain walk when the key is off its main position.
 */
+/*
+** Cache slot encoding (M9): '(byte offset of the node << 8) | lsizenode'
+** of the table it was taken from.  A slot is used only when the table's
+** lsizenode equals its low byte, so the node it names is always inside
+** the node array; then the node address is one add away from 'h->node'
+** (no mask computed on the hit path).  The zeroed slot names node 0 of a
+** one-node table, which is in range too.  Offsets of 2^24 bytes or more
+** are not cached.
+*/
+#define T_CMAXOFF	(1u << 24)
+#define T_CENC(off,lsz)	(((uint32_t)(off) << 8) | (uint32_t)(lsz))
+#define T_CNODE(h,c)	((Node *)((char *)(h)->node + ((c) >> 8)))
+#define T_CVALID(h,c)	((lu_byte)(c) == (h)->lsizenode)
+
+/*
+** 'cache2', when 'way2', is a second way: tables of one site often come
+** in two layouts (instances built by one constructor with some fields
+** nil, so other collisions).  A miss in both ways moves 'cache' to
+** 'cache2' and puts the new node in 'cache'; a hit in either way keeps
+** both, so two alternating layouts each hit their own way.
+*/
+/*
+** The key's hash, read only on the miss paths ('hk' is a constant: 1 and
+** 2 are the holes KC_HASH and KB_HASH, 0 the string's own field), so
+** that GCC does not load it on the hit path.
+*/
+#define T_HK_STR	0
+#define T_HK_KC		1
+#define T_HK_KB		2
+#define T_HASH(hk,key)  \
+	((hk) == T_HK_KC ? (unsigned)JIT_S32(KC_HASH) :  \
+	 (hk) == T_HK_KB ? (unsigned)JIT_S32(KB_HASH) : (key)->hash)
+
 static inline __attribute__((always_inline))
-TValue *t_hgetshortstr (const Table *h, const TString *key, unsigned hash,
-                        uint32_t *cache) {
+TValue *t_hgetshortstr2 (const Table *h, const TString *key, int hk,
+                         uint32_t *cache, uint32_t *cache2, int way2) {
   Node *node = h->node;
-  unsigned mask = sizenode(h) - 1;
-  Node *n = node + (*cache & mask);
-  if (jit_likely(keyisshrstr(n) && keyval(n).gc == obj2gco(key)))
-    return gval(n);
-  n = node + (hash & mask);
+  uint32_t c = *cache;
+  Node *n;
+  if (jit_likely(T_CVALID(h, c))) {
+    n = T_CNODE(h, c);
+    if (jit_likely(keyisshrstr(n) && keyval(n).gc == obj2gco(key)))
+      return gval(n);
+  }
+  if (way2) {
+    uint32_t c2 = *cache2;
+    if (T_CVALID(h, c2)) {
+      n = T_CNODE(h, c2);
+      if (keyisshrstr(n) && keyval(n).gc == obj2gco(key))
+        return gval(n);
+    }
+  }
+  n = node + lmod(T_HASH(hk, key), sizenode(h));
   for (;;) {
     if (keyisshrstr(n) && keyval(n).gc == obj2gco(key)) {
-      *cache = (uint32_t)(n - node);
+      size_t off = (size_t)((char *)n - (char *)node);
+      if (off < T_CMAXOFF) {
+        if (way2)
+          *cache2 = *cache;  /* (reloaded: keeps c dead on the hit path) */
+        *cache = T_CENC(off, h->lsizenode);
+      }
       return gval(n);
     }
     else {
@@ -118,10 +167,48 @@ TValue *t_hgetstr (const Table *h, const TString *key) {
   }
 }
 
+#define t_hgetshortstr(h,key,hk,cache)  \
+	t_hgetshortstr2(h, key, hk, cache, cache, 0)
+
+/*
+** t_hgetshortstr for a key that is usually ABSENT (the instance probe of
+** SELF): the cache slot holds the key's main position for the table's
+** node size (a pure function of 'hash' and lsizenode), so the chain walk
+** that proves absence starts one add away from 'h->node'.  Same result
+** as t_hgetshortstr: the whole chain from the main position is walked.
+*/
+static inline __attribute__((always_inline))
+TValue *t_hgetabsent (const Table *h, const TString *key, int hk,
+                      uint32_t *cache) {
+  Node *node = h->node;
+  uint32_t c = *cache;
+  Node *n;
+  if (jit_likely(T_CVALID(h, c)))
+    n = T_CNODE(h, c);
+  else {
+    size_t off;
+    n = node + lmod(T_HASH(hk, key), sizenode(h));
+    off = (size_t)((char *)n - (char *)node);
+    if (off < T_CMAXOFF)
+      *cache = T_CENC(off, h->lsizenode);
+  }
+  for (;;) {  /* (the pointer first: the mp usually holds another key) */
+    if (jit_unlikely(keyval(n).gc == obj2gco(key)) && keyisshrstr(n))
+      return gval(n);
+    else {
+      int nx = gnext(n);
+      if (jit_likely(nx == 0))
+        return NULL;
+      n += nx;
+    }
+  }
+}
+
 /* the per-site cache slots of this pc */
 #define T_CACHE0	(&JIT_DATA(NCACHE)[0])
 #define T_CACHE1	(&JIT_DATA(NCACHE)[1])
 #define T_CACHE2	(&JIT_DATA(NCACHE)[2])
+#define T_CACHE3	(&JIT_DATA(NCACHE)[3])
 
 /*
 ** Get 't[key]' (key a short string with hash 'hash') into 'res', where
@@ -132,26 +219,30 @@ TValue *t_hgetstr (const Table *h, const TString *key) {
 ** (these lookups have no side effects).
 */
 static inline __attribute__((always_inline))
-int t_getstr (lua_State *L, Table *h, const TString *key, unsigned hash,
-              TValue *res) {
-  const TValue *slot = t_hgetshortstr(h, key, hash, T_CACHE0);
-  if (jit_likely(slot != NULL && !isempty(slot))) {
+int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
+              TValue *res, int isself) {
+  const TValue *slot = isself ? t_hgetabsent(h, key, hk, T_CACHE0)
+                              : t_hgetshortstr2(h, key, hk, T_CACHE0,
+                                                T_CACHE3, 1);
+  /* (hints: SELF expects the class path, the others the instance) */
+  if (isself ? jit_unlikely(slot != NULL && !isempty(slot))
+             : jit_likely(slot != NULL && !isempty(slot))) {
     setobj(L, res, slot);
     return 1;
   }
   else {
     Table *mt = h->metatable;
-    if (mt == NULL) {  /* no metamethod? */
+    if (jit_unlikely(mt == NULL)) {  /* no metamethod? */
       setnilvalue(res);  /* result is nil */
       return 1;
     }
-    if (!(mt->flags & (1u << TM_INDEX))) {  /* may have __index? */
+    if (jit_likely(!(mt->flags & (1u << TM_INDEX)))) {  /* may have __index? */
       TString *ename = G(L)->tmname[TM_INDEX];
-      const TValue *tm = t_hgetshortstr(mt, ename, ename->hash, T_CACHE1);
-      if (tm != NULL && ttistable(tm)) {  /* __index is a table? */
+      const TValue *tm = t_hgetshortstr(mt, ename, T_HK_STR, T_CACHE1);
+      if (jit_likely(tm != NULL && ttistable(tm))) {  /* __index a table? */
         Table *c = hvalue(tm);
-        slot = t_hgetshortstr(c, key, hash, T_CACHE2);
-        if (slot != NULL && !isempty(slot)) {
+        slot = t_hgetshortstr2(c, key, hk, T_CACHE2, T_CACHE3, isself);
+        if (jit_likely(slot != NULL && !isempty(slot))) {
           setobj(L, res, slot);
           return 1;
         }
@@ -166,10 +257,10 @@ int t_getstr (lua_State *L, Table *h, const TString *key, unsigned hash,
 }
 
 /* GETTABUP/GETFIELD/SELF body: R[A] := t[K[C]] */
-#define T_GETSTR(t)  \
+#define T_GETSTR(t,isself)  \
   if (jit_likely(ttistable(t)) &&  \
       jit_likely(t_getstr(L, hvalue(t), tsvalue(JIT_KC),  \
-                          (unsigned)JIT_S32(KC_HASH), s2v(ra))))  \
+                          T_HK_KC, s2v(ra), isself)))  \
     JIT_NEXT();  \
   T_SLOW()
 
@@ -235,10 +326,10 @@ int t_getstr (lua_State *L, Table *h, const TString *key, unsigned hash,
 ** =======================================================
 */
 
-JIT_STENCIL(GETTABUP) {
+JIT_STENCIL_STRAIGHT(GETTABUP) {
   StkId ra = JIT_RA;
   TValue *upval = T_UPVAL(JIT_U32(B));
-  T_GETSTR(upval)
+  T_GETSTR(upval, 0)
 }
 
 
@@ -275,18 +366,18 @@ JIT_STENCIL(GETI) {
 }
 
 
-JIT_STENCIL(GETFIELD) {
+JIT_STENCIL_STRAIGHT(GETFIELD) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
-  T_GETSTR(rb)
+  T_GETSTR(rb, 0)
 }
 
 
-JIT_STENCIL(SELF) {
+JIT_STENCIL_STRAIGHT(SELF) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
   setobj2s(L, ra + 1, rb);
-  T_GETSTR(rb)
+  T_GETSTR(rb, 1)
 }
 
 
@@ -356,8 +447,9 @@ JIT_STENCIL(LEN) {
 #define T_SETSTR_FAST(t,rc)  \
   if (jit_likely(ttistable(t))) {  \
     Table *h_ = hvalue(t);  \
-    TValue *slot_ = t_hgetshortstr(h_, tsvalue(JIT_KB),  \
-                                   (unsigned)JIT_S32(KB_HASH), T_CACHE0);  \
+    TValue *slot_ = t_hgetshortstr2(h_, tsvalue(JIT_KB),  \
+                                    T_HK_KB, T_CACHE0,  \
+                                    T_CACHE1, 1);  \
     if (jit_likely(slot_ != NULL)) {  \
       const TValue *rc_ = (rc);  \
       lu_byte vt_ = rawtt(rc_);  \

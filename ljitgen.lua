@@ -193,7 +193,17 @@ local function relayout (st, insns, straight)
         return r
       end
     end
-    if b0 == 0xeb and ins.len == 2 and #ins.rel == 0 then
+    local function helperrel (at)  -- tail jump to a helper (M9)
+      local r = ins.rel[1]
+      return #ins.rel == 1 and r.offset == s + at and
+             r.target == "HELPER" and ins.len == at + 4
+    end
+    if b0 == 0xe9 and ins.len == 5 and helperrel(1) then
+      ins.term, ins.tail = true, true  -- copied as is, with its relocation
+    elseif b0 == 0x0f and b1 and b1 >= 0x80 and b1 <= 0x8f and
+           ins.len == 6 and helperrel(2) then
+      ins.tail = true  -- conditional tail jump: copied as is, falls through
+    elseif b0 == 0xeb and ins.len == 2 and #ins.rel == 0 then
       ins.br, ins.dst = "jmp", s + 2 + s8(b1)
     elseif b0 == 0xe9 and ins.len == 5 then
       if #ins.rel == 0 then
@@ -286,6 +296,7 @@ local function relayout (st, insns, straight)
     for _, ins in ipairs(b.body) do
       local mn = ins.mn or ""
       if mn:match("^call") or mn:match("^push") or mn:match("^ret") or
+         (ins.tail and ins.term) or
          mn:match("^sub%s+%S+,%%rsp$") or
          (ins.br == "jmp" and ins.hole and EXITS[ins.hole.id]) then
         slow[bi] = true

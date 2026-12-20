@@ -105,7 +105,7 @@ LUAJ_HELPER l_noret luaJ_h_assertfail (int line) LUAJ_COLD;
 
 
 /* u32 slots per pc behind data hole NCACHE (per-site inline caches) */
-#define JIT_NCACHE_N	3
+#define JIT_NCACHE_N	4
 
 /* relocation kinds (what to write; implemented by the backend) */
 enum { JIT_R_ABS64, JIT_R_ABS32, JIT_R_ABS32S, JIT_R_PC32 };
