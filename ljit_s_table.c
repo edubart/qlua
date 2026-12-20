@@ -213,8 +213,11 @@ int t_getstr (lua_State *L, Table *h, const TString *key, unsigned hash,
       const TValue *val_ = (val);  \
       lu_byte vt_ = rawtt(val_);  \
       Value vv_ = val_->value_;  \
-      if (jit_likely(!tagisempty(*tagp_)) ||  \
-          checknoTM(h_->metatable, TM_NEWINDEX)) {  \
+      Table *mt_ = h_->metatable;  \
+      /* no metatable first: then the old tag is not read (a strided  \
+         write that misses the cache does not wait for it) */  \
+      if (jit_likely(mt_ == NULL) || !tagisempty(*tagp_) ||  \
+          (mt_->flags & (1u << TM_NEWINDEX))) {  \
         arr_[-k_] = vv_; *tagp_ = vt_;  \
         T_BARRIERNEXT(h_, vt_, vv_)  \
       }  \
