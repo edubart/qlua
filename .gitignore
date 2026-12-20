@@ -16,4 +16,4 @@ lua
 ljit_stencils.h
 lua_boot
 testes-jit/.build
-bench/.build
+bench/.build/
