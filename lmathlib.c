@@ -702,6 +702,18 @@ static int math_log10 (lua_State *L) {
 /* }================================================================== */
 
 
+#if defined(LUA_USE_JIT)
+/*
+** Compiled calls (ljit_s_call.c, CALL__intr1) recognize these pure
+** functions by address and compute them inline; internal aliases, not
+** API.
+*/
+LUAI_FUNC int luaJ_math_abs (lua_State *L) __attribute__((alias("math_abs")));
+LUAI_FUNC int luaJ_math_floor (lua_State *L)
+                               __attribute__((alias("math_floor")));
+LUAI_FUNC int luaJ_math_sqrt (lua_State *L) __attribute__((alias("math_sqrt")));
+#endif
+
 
 static const luaL_Reg mathlib[] = {
   {"abs", math_abs},
