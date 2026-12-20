@@ -323,6 +323,7 @@ typedef struct R2 {
   int nsf;              /* caller frame size (p->maxstacksize) */
   const Proto **inl;    /* [nb]: callee inlined at a CALL pc, or NULL */
   unsigned char *amove; /* [nb]: 1 + source slot of an aliased arg MOVE */
+  unsigned char *intr;  /* [nb]: intrinsic CALL kind (t2_intrprep), or 0 */
 } R2;
 
 #define fail(R,msg)	((R)->why = (msg), 0)
@@ -897,6 +898,8 @@ static int feedscallout (R2 *R, int pc, int slot) {
     int a = GETARG_A(i);
     if (op == OP_CALL && R->inl != NULL && R->inl[q - R->h] != NULL)
       return 0;  /* (inlined: reads its arguments from registers) */
+    if (op == OP_CALL && R->intr != NULL && R->intr[q - R->h])
+      return 0;  /* (intrinsic: reads its argument from a register) */
     if (callout(op)) {
       if (op == OP_CALL)
         return (slot >= a && slot < a + GETARG_B(i));
@@ -1264,6 +1267,193 @@ void luaJ_t2_protofree (Proto *f) {
 
 
 /*
+** {======================================================
+** Fields with constant short-string keys, and intrinsic calls
+**
+** GETFIELD/GETTABUP of a key present in the table (as observed when the
+** region is compiled) load it typed into a register (int/float, the
+** type it had) or untyped into the slot; SETFIELD/SETTABUP over a
+** present non-nil value store a register, a numeric constant or a
+** slot.  The table is never cached (memory-typed slot or upvalue).  The
+** stencils (ljit_s_t2.c) use the site's tier-1 node cache and deopt
+** before the instruction on any other case (no table, key absent or
+** nil, other type), where the generic code does the full work.
+** A CALL (B == 2, C == 2) whose callee is observed to be math.sqrt (or
+** math.abs on a float) computes it on registers behind a guard on the
+** callee's identity (t2_chkcf, deopt before the CALL).
+** =======================================================
+*/
+
+/* (lmathlib.c; declared there too in the amalgamation) */
+#pragma GCC diagnostic push
+#pragma GCC diagnostic ignored "-Wredundant-decls"
+LUAI_FUNC int luaJ_math_abs (lua_State *L);
+LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
+#pragma GCC diagnostic pop
+
+/* the value slot 'slot' is expected to hold before 'pc' (speculation
+   only; every use is guarded): its last writer in the body when that is
+   an upvalue, a field or a copy, else the slot in the live frame */
+static const TValue *t2_specval (R2 *R, int pc, int slot, int depth) {
+  int q;
+  if (depth > 4) return NULL;
+  for (q = pc - 1; q >= R->h; q--) {
+    Instruction i = R->code[q];
+    OpCode op = GET_OPCODE(i);
+    const TValue *t = NULL, *kk;
+    if (!testAMode(op) || GETARG_A(i) != slot) continue;
+    switch (op) {
+      case OP_GETUPVAL: return R->cl->upvals[GETARG_B(i)]->v.p;
+      case OP_MOVE: return t2_specval(R, q, GETARG_B(i), depth + 1);
+      case OP_GETTABUP: t = R->cl->upvals[GETARG_B(i)]->v.p; break;
+      case OP_GETFIELD: t = t2_specval(R, q, GETARG_B(i), depth + 1); break;
+      default: q = R->h; continue;  /* (the frame's value) */
+    }
+    kk = &R->p->k[GETARG_C(i)];
+    if (t == NULL || !ttistable(t) || !ttisshrstring(kk)) return NULL;
+    return luaH_Hgetshortstr(hvalue(t), tsvalue(kk));
+  }
+  if (slot >= R->nsf) return NULL;
+  return s2v(R->base + slot);
+}
+
+static int t2_field (R2 *R, int pc, const unsigned char *in) {
+  const Proto *p = R->p;
+  Instruction i = R->code[pc];
+  OpCode op = GET_OPCODE(i);
+  int a = GETARG_A(i);
+  int isget = (op == OP_GETFIELD || op == OP_GETTABUP);
+  int isup = (op == OP_GETTABUP || op == OP_SETTABUP);
+  int ts = isup ? -1 : isget ? GETARG_B(i) : a;  /* table slot */
+  const TValue *kk = &p->k[isget ? GETARG_C(i) : GETARG_B(i)];
+  const TValue *tv, *fv;
+  const char *pre = isup ? "u" : "f";
+  uint64_t cache;
+  int it = -1;
+  if (isup) tv = R->cl->upvals[isget ? GETARG_B(i) : a]->v.p;
+  else tv = t2_specval(R, pc, ts, 0);
+  if (!ttisshrstring(kk) || tv == NULL || !ttistable(tv) ||
+      (ts >= 0 && R->cur[ts] != TY_UNK) ||
+      !luaJ_t1hole(p, pc, JIT_HOLE_NCACHE, &cache))
+    return lowercallout(R, pc, in);
+  fv = luaH_Hgetshortstr(hvalue(tv), tsvalue(kk));
+  if (ttisnil(fv)) return lowercallout(R, pc, in);
+  if (isget) {
+    int spec = tagtype(ttypetag(fv));
+    def(R, a, spec);
+    if (R->emit) {
+      if (spec == TY_INT) it = newitem(R, stidx("t2_%sgeti_%d", pre, rI(R, a)));
+      else if (spec == TY_FLT) it = newitem(R, stidx("t2_%sgetf_%d", pre, rF(R, a)));
+      else it = newitem(R, stidx("t2_%sgetm", pre));
+      if (it < 0) return 0;
+      R->items[it].ra = (uint32_t)a * sizeof(StackValue);
+      if (isup) R->items[it].a = (uint32_t)GETARG_B(i);
+      else R->items[it].rb = (uint32_t)ts * sizeof(StackValue);
+    }
+  }
+  else {
+    int cs = GETARG_C(i), vt;
+    Opnd c;
+    if (GETARG_k(i)) {
+      if (!ttisnumber(&p->k[cs])) return lowercallout(R, pc, in);
+      opk(R, &c, &p->k[cs]);
+      vt = c.ty;
+    }
+    else {
+      vt = R->cur[cs];
+      if (vt == TY_CONFLICT) return lowercallout(R, pc, in);
+      if (isnumty(vt) && !opreg(R, &c, cs)) return 0;
+      c.isk = 0;
+    }
+    if (R->emit) {
+      if (c.isk)
+        it = newitem(R, stidx("t2_%sset%c_k", pre, vt == TY_INT ? 'i' : 'f'));
+      else if (vt == TY_INT) it = newitem(R, stidx("t2_%sseti_%d", pre, rI(R, cs)));
+      else if (vt == TY_FLT) it = newitem(R, stidx("t2_%ssetf_%d", pre, rF(R, cs)));
+      else it = newitem(R, stidx("t2_%ssetm", pre));
+      if (it < 0) return 0;
+      if (c.isk)
+        R->items[it].kc = vt == TY_INT ? pooli(R, c.i) : poolf(R, c.n);
+      if (isup) R->items[it].a = (uint32_t)a;
+      else R->items[it].ra = (uint32_t)a * sizeof(StackValue);
+      R->items[it].rb = (uint32_t)cs * sizeof(StackValue);
+    }
+  }
+  if (R->emit) {
+    R->items[it].pc0 = (uint64_t)(uintptr_t)tsvalue(kk);
+    R->items[it].pc1 = cache;
+    R->items[it].x0 = deopt(R, pc, T2D_TABLE, in);
+  }
+  return fallthru(R, pc + 1);
+}
+
+/* the intrinsic a CALL at 'pc' is expected to call (0: none, 1: sqrt,
+   2: abs) */
+static int t2_intrkind (R2 *R, int pc) {
+  Instruction i = R->code[pc];
+  const TValue *fv;
+  if (GET_OPCODE(i) != OP_CALL || GETARG_B(i) != 2 || GETARG_C(i) != 2)
+    return 0;
+  fv = t2_specval(R, pc, GETARG_A(i), 0);
+  if (fv == NULL || !ttislcf(fv)) return 0;
+  if (fvalue(fv) == luaJ_math_sqrt) return 1;
+  if (fvalue(fv) == luaJ_math_abs) return 2;
+  return 0;
+}
+
+/* pre-pass: mark the intrinsic CALLs (their argument MOVEs then feed a
+   register, see feedscallout) */
+static int t2_intrprep (R2 *R) {
+  int pc;
+  for (pc = R->h; pc <= R->e; pc++) {
+    int k;
+    if (R->inl != NULL && R->inl[pc - R->h] != NULL) continue;
+    k = t2_intrkind(R, pc);
+    if (k == 0) continue;
+    if (R->intr == NULL) {
+      R->intr = (unsigned char *)calloc((size_t)R->nb, 1);
+      if (R->intr == NULL) return fail(R, "out of memory");
+    }
+    R->intr[pc - R->h] = (unsigned char)k;
+  }
+  return 1;
+}
+
+static int t2_intrinsic (R2 *R, int pc, const unsigned char *in) {
+  Instruction i = R->code[pc];
+  int A = GETARG_A(i), k = R->intr[pc - R->h];
+  int t = R->cur[A + 1];
+  Opnd b;
+  if (R->cur[A] != TY_UNK || t == TY_CONFLICT ||
+      (t == TY_UNK && (A + 1 >= R->nsf ||
+                       !isnumty(tagtype(ttypetag(s2v(R->base + A + 1)))))))
+    return lowercallout(R, pc, in);
+  if (k == 2 && (t == TY_INT || (t == TY_UNK &&
+                 ttisinteger(s2v(R->base + A + 1)))))
+    return lowercallout(R, pc, in);  /* (integer abs) */
+  if (R->emit) {
+    int it = newitem(R, JIT_ST_t2_chkcf);
+    if (it < 0) return 0;
+    R->items[it].ra = (uint32_t)A * sizeof(StackValue);
+    R->items[it].pc0 = (uint64_t)(uintptr_t)(k == 1 ? luaJ_math_sqrt
+                                                     : luaJ_math_abs);
+    R->items[it].x0 = deopt(R, pc, T2D_TYPE, in);
+  }
+  if (!opreg(R, &b, A + 1)) return 0;
+  def(R, A, TY_FLT);
+  if (R->emit) {
+    int d = rF(R, A);
+    if (!floadf(R, d, &b)) return 0;
+    if (newitem(R, stidx(k == 1 ? "t2_fsqrt_%d" : "t2_fabs_%d", d)) < 0)
+      return 0;
+  }
+  return fallthru(R, pc + 1);
+}
+
+/* }====================================================== */
+
+
+/*
 ** Lower the instruction at 'pc' with in-state R->cur (changed to the
 ** out-state); merge/emit its edges.  Returns 0 to reject the region.
 */
@@ -1547,9 +1737,13 @@ static int lower (R2 *R, int pc) {
       }
       return 1;
     }
+    case OP_GETFIELD: case OP_SETFIELD: case OP_GETTABUP: case OP_SETTABUP:
+      return t2_field(R, pc, in);
     case OP_CALL:
       if (R->inl != NULL && R->inl[pc - R->h] != NULL)
         return t2_inline(R, pc, in);
+      if (R->intr != NULL && R->intr[pc - R->h])
+        return t2_intrinsic(R, pc, in);
       /* else a call-out */
       /* FALLTHROUGH */
     default:
@@ -1963,6 +2157,7 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   R.cl = clLvalue(s2v(ci->func.p));
   if (R.ns <= 0 || R.ns > 255) { R.why = "frame size"; goto done; }
   if ((R.ns = t2_inlprep(&R)) < 0) goto done;
+  if (!t2_intrprep(&R)) goto done;
   R.st = (unsigned char *)calloc((size_t)R.nb, (size_t)R.ns);
   R.vis = (unsigned char *)calloc((size_t)R.nb, 1);
   R.live = (unsigned char *)calloc((size_t)R.nb, (size_t)R.ns);
@@ -2040,7 +2235,7 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   free(R.exits); free(R.items); free(R.pool); free(R.pcitem);
   free(R.st); free(R.vis); free(R.live); free(R.cur); free(R.used);
   free(R.ireg); free(R.freg); free(R.gpc);
-  free(R.inl); free(R.amove);
+  free(R.inl); free(R.amove); free(R.intr);
   return ok;
 }
 

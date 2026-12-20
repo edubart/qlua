@@ -41,6 +41,10 @@ local function leaf()
     local function arg() return pick{pick(LOC), K(), "IX"} end
     return pick{"G1", "G2"} .. "(" .. arg() .. ", " .. arg() .. ")"
   end
+  if r == 12 and R(2) == 1 then  -- fields, numeric globals, intrinsics
+    return pick{"O.f", "O.g", "O.f", "GV", "math.sqrt(" .. pick(LOC) .. ")",
+      "math.abs(" .. pick(LOC) .. ")", "SQ(" .. pick(LOC) .. ")"}
+  end
   return "IX"
 end
 local function nexpr(d)
@@ -56,7 +60,11 @@ local function cond()
   return nexpr(1) .. " " .. pick{"<", "<=", "==", "~=", ">", ">="} .. " " .. nexpr(1)
 end
 local function stmt(depth)
-  local r = R(19)
+  local r = R(22)
+  -- fields with constant keys, numeric globals (typed loads/stores)
+  if r == 20 then return "O." .. pick{"f", "g"} .. " = " .. nexpr(1) .. "; " end
+  if r == 21 then return "GV = " .. nexpr(1) .. "; " end
+  if r == 22 then return pick(LOC) .. " = O." .. pick{"f", "g"} .. " + " .. leaf() .. "; " end
   -- call-outs (instructions a region runs through their tier-1 stencil)
   if r == 13 then return pick(LOC) .. " = G(" .. nexpr(1) .. "); " end
   if r == 14 then return "t.f = " .. nexpr(1) .. "; " .. pick(LOC) .. " = t.f; " end
@@ -158,6 +166,20 @@ local function SW()
     G1 = load(SRC[swn % 3 + 1])()
   end
 end
+local SQ = math.sqrt
+O = {f = 1, g = 2.5}
+GV = 0
+local function mkO(k)
+  if k == 1 then return {f = 1, g = 2.5} end
+  if k == 2 then return {f = 1.5, g = 2, h = 0} end
+  if k == 3 then return {g = 1} end
+  if k == 4 then return setmetatable({g = 1}, {__index = {f = 3},
+    __newindex = function(t, k, v) rawset(t, k, v) end}) end
+  if k == 5 then return {f = "3", g = 1} end
+  if k == 6 then return 42 end
+  if k == 7 then local t = {f = 0.5}; t.x1, t.x2, t.x3 = 1, 2, 3; t.g = 7; return t end
+  return {f = 2, g = -0.0}
+end
 local vals = {0, 1, -1, 2, 3, 7, 0.5, -2.5, -0.0, 1/0, 0/0, MX, MN, 2^53, nil, false, true, "3", "x", 10, 4.0}
 ]])
 local NF, FL = R(3) + 1, {}
@@ -194,6 +216,10 @@ w("  if it % 11 == 0 then U3 = vals[(it * 3) % #vals + 1] end")
 w("  if it % 6 == 0 then G1 = LF[(h + it) % #LF + 1] end")
 w("  if it % 13 == 0 then G2 = LF[(h * 3) % #LF + 1] end")
 w("  if it == 33 then G2 = mt end")
+w("  if it % 3 == 0 then O = mkO(h % 8 + 1) end")
+w("  if it % 4 == 0 then GV = vals[(h + 1) % #vals + 1] end")
+w("  if it % 10 == 0 then SQ = (it % 20 == 0) and math.abs or math.sqrt end")
+w("  if it == 27 then SQ = G end")
 for f = 1, NF do
   setflavor(FL[f])
   w("  do")
@@ -203,6 +229,7 @@ for f = 1, NF do
   w("    if it < 15 then a, b, c = " .. K() .. ", " .. K() .. ", " .. K())
   w("    else a, b, c = vals[h % #vals + 1], vals[(h * 5) % #vals + 1], vals[(h * 3 + it) % #vals + 1] end")
   w("    out(" .. f .. ", it, pcall(F" .. f .. ", a, b, c, t, (it % 9) + 1))")
+  w("    if type(O) == 'table' then out(rawget(O, 'f'), rawget(O, 'g'), GV) end")
   w("    local s = {} for x = 1, 9 do s[x] = canon(rawget(t, x)) end out(table.concat(s, \" \"))")
   w("  end")
 end
