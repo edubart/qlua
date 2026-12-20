@@ -29,8 +29,10 @@ JIT_STENCIL(entry) {
     setnilvalue(s2v(L->top.p));
     L->top.p++;
   }
-  if (jit_unlikely(L->hookmask))
+  if (jit_unlikely(L->hookmask)) {
+    ci->u.l.savedpc = (const Instruction *)JIT_U64(PC0);  /* p->code */
     JIT_EXIT(J_CALL);
+  }
   JIT_NEXT();  /* falls into pc 0 */
 }
 

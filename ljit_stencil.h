@@ -32,7 +32,7 @@
 **
 ** Holes (values the emitter patches per pc, see the declarations below):
 **   JIT_RA/RB/RC, JIT_vRA/vRB/vRC   slots R[A], R[B], R[C] (vB/vC in ivABC)
-**   JIT_U32(A|B|C|BX|AX|K|NRES|CALLST|NPARAMS|FSIZE)  small unsigned
+**   JIT_U32(A|B|C|BX|AX|K|NRES|CALLST|NPARAMS|FSIZE|ESKIP)  small unsigned
 **   JIT_S32(SB|SC|SBX|SJ|KB_I|KC_I|KB_HASH|KC_HASH)   signed 32 bits
 **   JIT_U64(PC0|PC1|PC2)            &code[pc], &code[pc+1], &code[pc+2]
 **   JIT_KB/KC/KBX/KAX               &K[B], &K[C], &K[Bx], &K[Ax of next]
@@ -183,6 +183,9 @@ JIT_DECL_HOLE(PC0); JIT_DECL_HOLE(PC1); JIT_DECL_HOLE(PC2);
 /* data: copies of K[B], K[C], K[Bx], K[Ax of the EXTRAARG] */
 JIT_DECL_DATA(KB, TValue); JIT_DECL_DATA(KC, TValue);
 JIT_DECL_DATA(KBX, TValue); JIT_DECL_DATA(KAX, TValue);
+/* byte size of the prologue ('entry' stencil): Proto.jit_entry + ESKIP
+   is pc 0 (the fast entry of a compiled CALL, ljit_s_call.c) */
+JIT_DECL_HOLE(ESKIP);
 /* LUA_JIT_STATS: per-pc native execution counter (core only) */
 JIT_DECL_DATA(NEXEC, uint32_t);
 /* per-pc u32 slots (JIT_NCACHE_N of them, zeroed when compiling),

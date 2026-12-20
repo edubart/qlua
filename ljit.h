@@ -34,8 +34,10 @@
 **   Full helper; never hoist the poll.  If hookmask==0 clear trap and go
 **   on; otherwise exit at the next boundary (X1/X2/XT).
 ** I6. Compiled code never runs hooks and is never entered while
-**   hookmask != 0.  RETURN* test hookmask first and exit X0.  VARARGPREP
-**   runs in full, including the hookcall, then exits X1.
+**   hookmask != 0 (asynchronous hooks: see I21).  RETURN* test
+**   hookmask first and exit X0.  VARARGPREP
+**   with the trap set runs in full, including the hookcall, then exits
+**   X1 (its inline path needs a clear trap).
 ** I7. Instructions are atomic: exits happen only at instruction
 **   boundaries (finishOp's resume points excepted: CLOSE and RETURN are
 **   re-executed).  Every pc except EXTRAARG has a valid standalone entry.
@@ -69,6 +71,13 @@
 ** I20. Validate the structure at compile time and refuse to compile if it
 **   does not hold: test+JMP, arith+MMBIN, LOADKX/NEWTABLE/SETLIST(k)+
 **   EXTRAARG, TFORPREP->TFORCALL->TFORLOOP (ljit.c 'validate').
+** I21. Fast entry: a compiled CALL passing at least numparams arguments
+**   jumps to Proto.jit_entry + ESKIP (pc 0), past the prologue, and
+**   leaves the callee's savedpc stale: compiled code sets it before any
+**   reader (I1), the prologue sets it before its hook exit.  Every
+**   compiled prototype's code starts with the 'entry' stencil, ESKIP
+**   bytes long.  The hook test skipped there only matters for hooks set
+**   asynchronously (signals): the callee's RETURN* or back-edges see them.
 */
 
 #ifndef ljit_h
