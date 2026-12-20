@@ -706,44 +706,89 @@ w("};\n\n")
 w("static const char *const jit_hole_names[JIT_NHOLES] = {\n")
 for _, h in ipairs(HOLES) do w("  \"%s\",\n", h[1]) end
 w("};\n\n")
-w("static const char *const jit_stencil_names[JIT_NSTENCILS + 1] = {\n")
-for _, n in ipairs(names) do w("  \"%s\",\n", n) end
-w("  NULL\n};\n\n")
+-- stencil names: one sorted string blob (no pointers, so no dynamic
+-- relocations in a PIE 'lua'); offsets in jit_stencil_noff
+do
+  local blob, offs, o = {}, {}, 0
+  for i, n in ipairs(names) do
+    offs[i] = o; blob[i] = n; o = o + #n + 1
+  end
+  w("static const char jit_stencil_nblob[] =")
+  for i = 1, #blob, 4 do
+    local t = {}
+    for j = i, math.min(i + 3, #blob) do t[#t + 1] = blob[j] .. "\\0" end
+    w("\n  \"%s\"", table.concat(t))
+  end
+  w(";\nstatic const uint32_t jit_stencil_noff[JIT_NSTENCILS] = {\n")
+  for i = 1, #offs, 12 do
+    w("  %s,\n", table.concat(offs, ",", i, math.min(i + 11, #offs)))
+  end
+  w("};\n\n")
+end
 -- fingerprint (from the first set; all objects agree)
 w("/* layout fingerprint of the stencil objects: X(name, value) */\n#define JIT_FP_LIST(X)")
 for _, e in ipairs(sets[setorder[1]].fp) do w(" \\\n  X(%s, %d)", e[1], e[2]) end
 w("\n\n")
-local total = 0
+-- per set: one code blob and one relocation array, each shared between
+-- stencils with identical contents (the tier-2 variants repeat a lot),
+-- and a packed stencil table of offsets into them (ljit.c expands it to
+-- JitStencil once, at startup)
+local total, ucode, urel, nrel = 0, 0, 0, 0
+local function chk (v, lo, hi, what, n)
+  if v < lo or v > hi then fail("stencil %s: %s %d does not fit the packed tables", n, what, v) end
+  return v
+end
 for _, sname in ipairs(setorder) do
   local set = sets[sname]
+  local cblob, coff, clen = {}, {}, 0
+  local rlist, roff, rlen = {}, {}, 0
+  local recs = {}
   for _, n in ipairs(names) do
     local st = set.stencils[n]
     total = total + #st.code
-    w("static const unsigned char jit_%s_code_%s[] = {  /* %d bytes */\n%s\n};\n",
-      sname, n, #st.code, bytes(st.code))
-    if #st.relocs > 0 then
-      w("static const JitReloc jit_%s_rel_%s[] = {\n", sname, n)
-      for _, r in ipairs(st.relocs) do
-        w("  { %d, JIT_R_%s, JIT_T_%s, %s, %d },\n", r.offset, r.kind, r.target, r.id, r.addend)
-      end
-      w("};\n")
+    local co = coff[st.code]
+    if not co then
+      co = clen; coff[st.code] = co
+      cblob[#cblob + 1] = st.code; clen = clen + #st.code
     end
+    local rk = {}
+    for i, r in ipairs(st.relocs) do
+      rk[i] = string.format("{%d,JIT_R_%s,JIT_T_%s,%s,%d}", chk(r.offset, 0, 0xffff, "reloc offset", n),
+                            r.kind, r.target, r.id, chk(r.addend, -0x8000, 0x7fff, "addend", n))
+    end
+    local key = table.concat(rk, ",")
+    nrel = nrel + #rk
+    local ro = roff[key]
+    if not ro then
+      ro = rlen; roff[key] = ro
+      for _, e in ipairs(rk) do rlist[#rlist + 1] = e end
+      rlen = rlen + #rk
+    end
+    recs[#recs + 1] = string.format("  { %d, %d, %d, %d, %d, %s },  /* %s */\n",
+      co, chk(ro, 0, 0xffff, "reloc index", n), chk(st.hsize, 0, 0xffff, "size", n),
+      chk(#st.code - st.hsize, 0, 0xffff, "cold size", n), chk(#st.relocs, 0, 0xff, "nrel", n),
+      st.tail or "-1", n)
   end
-  w("static const JitStencil jit_%s_stencils[JIT_NSTENCILS] = {\n", sname)
-  for _, n in ipairs(names) do
-    local st = set.stencils[n]
-    w("  { jit_%s_code_%s, %s, %d, %d, %s, %d },  /* %s */\n", sname, n,
-      #st.relocs > 0 and string.format("jit_%s_rel_%s", sname, n) or "NULL",
-      st.hsize, #st.relocs, st.tail or "-1", #st.code - st.hsize, n)
-  end
+  ucode, urel = ucode + clen, urel + rlen
+  w("static const unsigned char jit_%s_code[%d] = {\n%s\n};\n", sname, clen,
+    bytes(table.concat(cblob)))
+  w("static const JitReloc jit_%s_rel[%d] = {\n", sname, math.max(rlen, 1))
+  for i = 1, #rlist, 4 do w("  %s,\n", table.concat(rlist, ",", i, math.min(i + 3, #rlist))) end
+  if rlen == 0 then w("  {0,0,0,0,0}\n") end
   w("};\n")
+  w("static const JitStencilRec jit_%s_rec[JIT_NSTENCILS] = {\n", sname)
+  for _, l in ipairs(recs) do w("%s", l) end
+  w("};\n")
+  w("static JitStencil jit_%s_st[JIT_NSTENCILS];  /* expanded by ljit.c */\n", sname)
   w("static const unsigned char jit_%s_rodata[] __attribute__((aligned(%d))) = {\n%s\n};\n",
     sname, math.max(set.rodata_align, 16), bytes(set.rodata))
-  w("static const JitStencilSet jit_%s_set = {\n  \"%s\", jit_%s_stencils, jit_%s_rodata, %d, %d\n};\n\n",
-    sname, sname, sname, sname, #set.rodata, math.max(set.rodata_align, 16))
+  w("static const JitStencilSet jit_%s_set = {\n  \"%s\", jit_%s_st, jit_%s_rec, jit_%s_code, jit_%s_rel,\n"
+    .. "  jit_%s_rodata, %d, %d\n};\n\n",
+    sname, sname, sname, sname, sname, sname, sname, #set.rodata, math.max(set.rodata_align, 16))
 end
 w("#endif\n\n#endif\n")
 local f = io.open(out, "w") or fail("cannot write %s", out)
 f:write(table.concat(buf)); f:close()
-io.stderr:write(string.format("ljitgen: %d stencils, %d sets, %d code bytes, %d helpers\n",
-  #names, #setorder, total, #helperlist))
+io.stderr:write(string.format("ljitgen: %d stencils, %d sets, %d code bytes (%d unique), "
+  .. "%d relocations (%d unique), %d helpers\n",
+  #names, #setorder, total, ucode, nrel, urel, #helperlist))

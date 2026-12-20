@@ -118,14 +118,16 @@ enum { JIT_T_HOLE, JIT_T_HELPER, JIT_T_SELF, JIT_T_RODATA, JIT_T_LOCAL };
 /* hole classes */
 enum { JIT_HC_CODE, JIT_HC_U32, JIT_HC_S32, JIT_HC_U64, JIT_HC_DATA };
 
+/* 8 bytes; ljitgen checks that every value fits */
 typedef struct JitReloc {
-  uint32_t offset;   /* within the stencil's code */
+  uint16_t offset;   /* within the stencil's code */
   uint8_t kind;      /* JIT_R_* */
   uint8_t target;    /* JIT_T_* */
   int16_t id;        /* hole id (JIT_HOLE_*) or helper id (JIT_HELPER_*) */
-  int32_t addend;    /* ELF addend, or offset into SELF/RODATA */
+  int16_t addend;    /* ELF addend, or offset into SELF/RODATA */
 } JitReloc;
 
+/* a stencil as the emitters see it (expanded from JitStencilRec) */
 typedef struct JitStencil {
   const unsigned char *code;
   const JitReloc *rel;
@@ -136,9 +138,22 @@ typedef struct JitStencil {
                           placed after the function's hot code */
 } JitStencil;
 
+/* generated (packed) form: offsets into the set's shared code blob and
+   relocation array (stencils with identical contents share them) */
+typedef struct JitStencilRec {
+  uint32_t code;       /* offset in the set's code blob */
+  uint16_t rel;        /* index of the first relocation */
+  uint16_t size, csize;
+  uint8_t nrel;
+  int8_t tail_hole;
+} JitStencilRec;
+
 typedef struct JitStencilSet {
   const char *name;
-  const JitStencil *st;
+  JitStencil *st;      /* [JIT_NSTENCILS], filled from 'rec' at startup */
+  const JitStencilRec *rec;
+  const unsigned char *code;
+  const JitReloc *rel;
   const unsigned char *rodata;
   uint32_t rodata_size;
   uint32_t rodata_align;

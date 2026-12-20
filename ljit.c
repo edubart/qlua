@@ -125,12 +125,50 @@ static int envint (const char *name, int def) {
 /* default stencil of each opcode ('jit_st_<OPNAME>'), or JIT_ST_NONE */
 static int jit_default[NUM_OPCODES];
 
+#define jit_stname(i)	(jit_stencil_nblob + jit_stencil_noff[i])
+
+/* 1 when the names are in strcmp order (ljitgen sorts them) */
+static int jit_namesorted;
+
 static int findstencil (const char *name) {
   int i;
+  if (jit_namesorted) {
+    int lo = 0, hi = JIT_NSTENCILS - 1;
+    while (lo <= hi) {
+      int mid = (lo + hi) / 2;
+      int c = strcmp(jit_stname(mid), name);
+      if (c == 0) return mid;
+      else if (c < 0) lo = mid + 1;
+      else hi = mid - 1;
+    }
+    return JIT_ST_NONE;
+  }
   for (i = 0; i < JIT_NSTENCILS; i++)
-    if (strcmp(jit_stencil_names[i], name) == 0)
+    if (strcmp(jit_stname(i), name) == 0)
       return i;
   return JIT_ST_NONE;
+}
+
+
+/*
+** Expand the packed generated table of 'set' into its JitStencil array
+** (idempotent and process-wide, like 'jit_default').
+*/
+static void expandset (const JitStencilSet *set) {
+  int i, sorted = 1;
+  for (i = 0; i < JIT_NSTENCILS; i++) {
+    const JitStencilRec *r = &set->rec[i];
+    JitStencil *s = &set->st[i];
+    s->code = set->code + r->code;
+    s->rel = set->rel + r->rel;
+    s->size = r->size;
+    s->nrel = r->nrel;
+    s->tail_hole = r->tail_hole;
+    s->csize = r->csize;
+    if (i > 0 && strcmp(jit_stname(i - 1), jit_stname(i)) >= 0)
+      sorted = 0;
+  }
+  jit_namesorted = sorted;
 }
 
 
@@ -155,6 +193,7 @@ void luaJ_initstate (lua_State *L) {
   js->dump = getenv("LUA_JIT_DUMP");
   if (js->dump != NULL && *js->dump == '\0') js->dump = NULL;
   js->set = &jit_base_set;
+  expandset(js->set);
   for (op = 0; op < NUM_OPCODES; op++)  /* idempotent, process-wide */
     jit_default[op] = findstencil(opnames[op]);
   g->jit = js;
@@ -971,7 +1010,7 @@ static void dumpcode (Comp *C, JitProto *jp, size_t codesize) {
     fprintf(f, "%6x %4u cold %6x %4u  pc %3d %-8s %s\n", item->off,
             item->size, item->coff, s->csize, item->pc,
             opnames[GET_OPCODE(p->code[item->pc])],
-            jit_stencil_names[item->st]);
+            jit_stname(item->st));
   }
   fclose(f);
 }
@@ -1243,14 +1282,6 @@ const JitStencil *luaJ_stencil (lua_State *L, int st) {
 }
 
 int luaJ_findstencil (const char *name) {
-  int lo = 0, hi = JIT_NSTENCILS - 1;
-  while (lo <= hi) {  /* names are sorted (ljitgen) */
-    int mid = (lo + hi) / 2;
-    int c = strcmp(jit_stencil_names[mid], name);
-    if (c == 0) return mid;
-    else if (c < 0) lo = mid + 1;
-    else hi = mid - 1;
-  }
   return findstencil(name);
 }
 
