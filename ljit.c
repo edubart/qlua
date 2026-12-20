@@ -395,6 +395,7 @@ typedef struct Comp {
   int *postit;   /* [n] item index of POST of pc, or -1 */
   int *xstub;    /* [n] item index of exit stub before pc, or -1 */
   int *xcstub;   /* [n] item index of J_CONT exit stub before pc, or -1 */
+  size_t ksize;  /* bytes of the constant pool in the data block */
 } Comp;
 
 
@@ -648,6 +649,9 @@ static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
     case JIT_HOLE_KC: return (uint64_t)(uintptr_t)kslot(jp, p, c);
     case JIT_HOLE_KBX: return (uint64_t)(uintptr_t)kslot(jp, p, bx);
     case JIT_HOLE_KAX: return (uint64_t)(uintptr_t)kslot(jp, p, ax);
+    case JIT_HOLE_NCACHE:
+      return (uint64_t)(uintptr_t)(jp->data + C->ksize) +
+             (uint64_t)pc * JIT_NCACHE_N * sizeof(uint32_t);
     case JIT_HOLE_NEXEC:
       return (uint64_t)(uintptr_t)(jp->nexec ? jp->nexec + pc
                                    : (uint32_t *)kslot(jp, p, -1));
@@ -800,7 +804,9 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   coldend = codesize;
   codesize = (codesize + CODE_ALIGN - 1) & ~(size_t)(CODE_ALIGN - 1);
   ksize = ((size_t)p->sizek + 1) * sizeof(TValue);
-  datasize = ksize + (js->stats ? (size_t)n * sizeof(uint32_t) : 0);
+  C.ksize = ksize;  /* the NCACHE slots follow the constant pool */
+  datasize = ksize + (size_t)n * JIT_NCACHE_N * sizeof(uint32_t) +
+             (js->stats ? (size_t)n * sizeof(uint32_t) : 0);
   datasize = (datasize + CODE_ALIGN - 1) & ~(size_t)(CODE_ALIGN - 1);
   if (codesize > UINT32_MAX / 2 || datasize > UINT32_MAX / 2) goto done;
   jp->pcmap = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)n);
@@ -814,12 +820,14 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   jp->code = js->arena + jp->codeoff;
   jp->data = js->arena + jp->dataoff;
   jp->sizecode = n;
-  /* data block: constant pool (+ dummy), stats counters */
+  /* data block: constant pool (+ dummy), NCACHE slots, stats counters */
   if (p->sizek > 0)  /* p->k may be NULL */
     memcpy(jp->data, p->k, (size_t)p->sizek * sizeof(TValue));
   setnilvalue((TValue *)jp->data + p->sizek);
+  memset(jp->data + ksize, 0, (size_t)n * JIT_NCACHE_N * sizeof(uint32_t));
   if (js->stats) {
-    jp->nexec = (uint32_t *)(jp->data + ksize);
+    jp->nexec = (uint32_t *)(jp->data + ksize +
+                             (size_t)n * JIT_NCACHE_N * sizeof(uint32_t));
     memset(jp->nexec, 0, (size_t)n * sizeof(uint32_t));
   }
   /* pass 2: copy and patch */

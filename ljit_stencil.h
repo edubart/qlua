@@ -185,6 +185,10 @@ JIT_DECL_DATA(KB, TValue); JIT_DECL_DATA(KC, TValue);
 JIT_DECL_DATA(KBX, TValue); JIT_DECL_DATA(KAX, TValue);
 /* LUA_JIT_STATS: per-pc native execution counter (core only) */
 JIT_DECL_DATA(NEXEC, uint32_t);
+/* per-pc u32 slots (JIT_NCACHE_N of them, zeroed when compiling),
+   e.g. the node index where a constant key was last found */
+typedef uint32_t JitNCache[JIT_NCACHE_N];
+JIT_DECL_DATA(NCACHE, JitNCache);
 
 
 #if defined(__x86_64__)

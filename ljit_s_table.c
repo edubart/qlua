@@ -72,13 +72,26 @@ LUAJ_HELPER void luaJ_h_finishseti (lua_State *L, const TValue *t,
 ** luaH_Hgetshortstr inlined, with the key's hash known when compiling
 ** (hole KC_HASH/KB_HASH): walk the collision chain from the main
 ** position.  Returns the value slot, or NULL when the key is absent.
+** 'cache' is a per-site slot (hole NCACHE) holding the node index where
+** the key was last found: that node is tried first (masked, so always in
+** range; a live short-string key occupies at most one node, so a match
+** there is the key's node), and a hit elsewhere updates it.  This skips
+** the chain walk when the key is off its main position.
 */
 static inline __attribute__((always_inline))
-TValue *t_hgetshortstr (const Table *h, const TString *key, unsigned hash) {
-  Node *n = gnode(h, lmod(hash, sizenode(h)));
+TValue *t_hgetshortstr (const Table *h, const TString *key, unsigned hash,
+                        uint32_t *cache) {
+  Node *node = h->node;
+  unsigned mask = sizenode(h) - 1;
+  Node *n = node + (*cache & mask);
+  if (jit_likely(keyisshrstr(n) && keyval(n).gc == obj2gco(key)))
+    return gval(n);
+  n = node + (hash & mask);
   for (;;) {
-    if (keyisshrstr(n) && keyval(n).gc == obj2gco(key))
+    if (keyisshrstr(n) && keyval(n).gc == obj2gco(key)) {
+      *cache = (uint32_t)(n - node);
       return gval(n);
+    }
     else {
       int nx = gnext(n);
       if (nx == 0)
@@ -87,6 +100,11 @@ TValue *t_hgetshortstr (const Table *h, const TString *key, unsigned hash) {
     }
   }
 }
+
+/* the per-site cache slots of this pc */
+#define T_CACHE0	(&JIT_DATA(NCACHE)[0])
+#define T_CACHE1	(&JIT_DATA(NCACHE)[1])
+#define T_CACHE2	(&JIT_DATA(NCACHE)[2])
 
 /*
 ** Get 't[key]' (key a short string with hash 'hash') into 'res', where
@@ -99,7 +117,7 @@ TValue *t_hgetshortstr (const Table *h, const TString *key, unsigned hash) {
 static inline __attribute__((always_inline))
 int t_getstr (lua_State *L, Table *h, const TString *key, unsigned hash,
               TValue *res) {
-  const TValue *slot = t_hgetshortstr(h, key, hash);
+  const TValue *slot = t_hgetshortstr(h, key, hash, T_CACHE0);
   if (jit_likely(slot != NULL && !isempty(slot))) {
     setobj(L, res, slot);
     return 1;
@@ -112,10 +130,10 @@ int t_getstr (lua_State *L, Table *h, const TString *key, unsigned hash,
     }
     if (!(mt->flags & (1u << TM_INDEX))) {  /* may have __index? */
       TString *ename = G(L)->tmname[TM_INDEX];
-      const TValue *tm = t_hgetshortstr(mt, ename, ename->hash);
+      const TValue *tm = t_hgetshortstr(mt, ename, ename->hash, T_CACHE1);
       if (tm != NULL && ttistable(tm)) {  /* __index is a table? */
         Table *c = hvalue(tm);
-        slot = t_hgetshortstr(c, key, hash);
+        slot = t_hgetshortstr(c, key, hash, T_CACHE2);
         if (slot != NULL && !isempty(slot)) {
           setobj(L, res, slot);
           return 1;
@@ -266,9 +284,48 @@ JIT_STENCIL(SELF) {
 }
 
 
+/*
+** OP_LEN.  Strings inline; a table without __len (no metatable, or the
+** absence cached in its flags) inline when luaH_getn would answer from
+** the vicinity of its length hint: t[hint] present and t[hint+1] (or
+** t[hint+2], which moves the hint by one, as luaH_getn does) the first
+** empty array slot.  Everything else goes to luaV_objlen.
+*/
 JIT_STENCIL(LEN) {
+  StkId ra = JIT_RA;
+  TValue *rb = JIT_vRB;
+  if (jit_likely(ttistable(rb))) {
+    Table *h = hvalue(rb);
+    Table *mt = h->metatable;
+    unsigned asize = h->asize;
+    if (jit_likely(mt == NULL || (mt->flags & (1u << TM_LEN)))) {
+      /* tag of array key k (1 <= k <= asize) is tags[k] */
+      const lu_byte *tags = cast(lu_byte*, h->array) + sizeof(unsigned) - 1;
+      unsigned limit = asize > 0 ? *lenhint(h) : 0;
+      if (jit_likely(limit - 1u < asize - 1u) &&  /* 1 <= limit < asize */
+          jit_likely(!tagisempty(tags[limit]))) {
+        if (tagisempty(tags[limit + 1])) {
+          setivalue(s2v(ra), (lua_Integer)limit);
+          JIT_NEXT();
+        }
+        if (limit + 1u < asize && tagisempty(tags[limit + 2])) {
+          *lenhint(h) = limit + 1u;
+          setivalue(s2v(ra), (lua_Integer)(limit + 1u));
+          JIT_NEXT();
+        }
+      }
+    }
+  }
+  else if (ttisshrstring(rb)) {
+    setivalue(s2v(ra), tsvalue(rb)->shrlen);
+    JIT_NEXT();
+  }
+  else if (ttislngstring(rb)) {
+    setivalue(s2v(ra), cast_st2S(tsvalue(rb)->u.lnglen));
+    JIT_NEXT();
+  }
   JIT_SAVESTATE();
-  luaV_objlen(L, JIT_RA, JIT_vRB);
+  luaV_objlen(L, ra, rb);
   T_AFTERCALL(X1);
   JIT_NEXT();
 }
@@ -304,7 +361,7 @@ JIT_STENCIL(LEN) {
   if (jit_likely(ttistable(t))) {  \
     Table *h_ = hvalue(t);  \
     TValue *slot_ = t_hgetshortstr(h_, tsvalue(JIT_KB),  \
-                                   (unsigned)JIT_S32(KB_HASH));  \
+                                   (unsigned)JIT_S32(KB_HASH), T_CACHE0);  \
     if (jit_likely(slot_ != NULL)) {  \
       if (jit_likely(!ttisnil(slot_))) {  \
         setobj(L, slot_, rc);  \

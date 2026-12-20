@@ -41,7 +41,7 @@ local HOLES = {
   { "KB_I", "s32" }, { "KC_I", "s32" }, { "KB_HASH", "s32" }, { "KC_HASH", "s32" },
   { "PC0", "u64" }, { "PC1", "u64" }, { "PC2", "u64" },
   { "KB", "data" }, { "KC", "data" }, { "KBX", "data" }, { "KAX", "data" },
-  { "NEXEC", "data" },
+  { "NEXEC", "data" }, { "NCACHE", "data" },
 }
 local HOLEIDX = {}
 for i, h in ipairs(HOLES) do HOLEIDX[h[1]] = { id = i - 1, cls = h[2] } end
