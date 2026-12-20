@@ -68,6 +68,9 @@ LUAJ_HELPER void luaJ_h_t2deopt (JitT2Ref *r, int reason);
 
 #define isnumty(t)	((t) == TY_INT || (t) == TY_FLT)
 
+/* R2.used: bits 1 << TY_INT, 1 << TY_FLT (pairs in registers), and: */
+#define USED_TYPECHK	0x10	/* code depends on the slot's type */
+
 
 /* process-wide statistics */
 static struct {
@@ -216,7 +219,7 @@ void luaJ_t2_printstats (void) {
 */
 
 /* code references */
-enum { K_NEXT, K_ITEM, K_PC, K_EXIT, K_BACK, K_ABS };
+enum { K_NEXT, K_ITEM, K_PC, K_EXIT, K_ABS };
 
 typedef struct Ref { int kind; int v; const void *abs; } Ref;
 
@@ -230,7 +233,7 @@ typedef struct T2Item {
 } T2Item;
 
 /* exit kinds */
-enum { EX_GENERIC, EX_INTERP, EX_DEOPT };
+enum { EX_GENERIC, EX_INTERP, EX_DEOPT, EX_BACK };
 
 typedef struct Exit {
   int tpc, kind, reason, noflush;
@@ -251,13 +254,13 @@ typedef struct R2 {
   const unsigned char *obs;  /* observed entry types [ns] */
   StkId base;           /* the live frame (compile time only) */
   LClosure *cl;
-  unsigned char *used;  /* [ns]: bit TY_INT/TY_FLT used as register */
+  unsigned char *used;  /* [ns]: bit TY_INT/TY_FLT used as register,
+                           USED_TYPECHK */
   signed char *ireg, *freg;  /* [ns] register of (slot, INT/FLT) or -1 */
   int emit, mark;
   /* emission */
   T2Item *items; int nitems, maxitems;
   int *pcitem;          /* [nb + 1] */
-  int backitem;
   Exit *exits; int nexits, maxexits;
   uint64_t *pool; int npool, maxpool;
   const char *why;      /* rejection reason */
@@ -383,7 +386,14 @@ static int merge (R2 *R, int tpc, const unsigned char *s) {
 static Ref edge (R2 *R, int tpc, int isback) {
   merge(R, tpc, R->cur);
   if (!R->emit) return ref(K_NEXT, 0);
-  if (tpc == R->h && isback) return ref(K_BACK, 0);
+  if (tpc == R->h && isback) {
+    /* back-edge stub: poll, then the head.  Its trap exit writes back
+       the registers of THIS edge's state: the head state lacks slots
+       dead at the head, whose registers are still newer than memory
+       (a hook reading them with debug.getlocal must see them) */
+    int xi = newexit(R, R->h, EX_INTERP, 0, R->cur, 0);
+    return ref(K_EXIT, newexit(R, R->h, EX_BACK, xi, R->cur, 1));
+  }
   if (inbody(R, tpc) && tpc != R->h) return ref(K_PC, tpc);
   if (tpc == R->h) return ref(K_PC, tpc);  /* forward into the head? */
   return ref(K_EXIT, newexit(R, tpc, EX_GENERIC, 0, R->cur, 0));
@@ -765,7 +775,11 @@ static int lower (R2 *R, int pc) {
       Ref rj, rn;
       if (t == TY_CONFLICT) return fail(R, "conflict");
       if (isnumty(t)) {  /* never false: (false == k) skips the jump */
-        Ref rr = edge(R, k ? J : pc + 2, k && J <= pc);
+        Ref rr;
+        /* decided statically on the slot's type: if that type comes from
+           the head, the entry must check it even without a register */
+        if (R->mark) R->used[a] |= USED_TYPECHK;
+        rr = edge(R, k ? J : pc + 2, k && J <= pc);
         if (R->emit) {
           int it = newitem(R, JIT_ST_t2_jmp);
           if (it < 0) return 0;
@@ -1034,7 +1048,6 @@ static const unsigned char *resolve (R2 *R, unsigned char *code, int it,
     case K_ITEM: ti = r.v; break;
     case K_PC: ti = R->pcitem[r.v - R->h]; break;
     case K_EXIT: ti = R->exits[r.v].item; break;
-    case K_BACK: ti = R->backitem; break;
     default: return (const unsigned char *)r.abs;
   }
   if (ti < 0 || ti >= R->nitems) return NULL;
@@ -1047,7 +1060,6 @@ static int resolveitem (R2 *R, int it, Ref r) {
     case K_ITEM: return r.v;
     case K_PC: return R->pcitem[r.v - R->h];
     case K_EXIT: return R->exits[r.v].item;
-    case K_BACK: return R->backitem;
     default: return -1;
   }
 }
@@ -1098,6 +1110,12 @@ static int emitregion (R2 *R, CallInfo *ci) {
       it = newitem(R, stidx("t2_ldi_%d", R->ireg[s]));
     else if (t == TY_FLT && R->freg[s] >= 0)
       it = newitem(R, stidx("t2_ldf_%d", R->freg[s]));
+    /* typed at the head, in no register, but the type decided code
+       (OP_TEST): the type is still an assumption to check */
+    else if (t == TY_INT && (R->used[s] & USED_TYPECHK))
+      it = newitem(R, JIT_ST_t2_chki);
+    else if (t == TY_FLT && (R->used[s] & USED_TYPECHK))
+      it = newitem(R, JIT_ST_t2_chkf);
     else continue;
     if (it < 0) return 0;
     R->items[it].ra = (uint32_t)s * sizeof(StackValue);
@@ -1110,17 +1128,21 @@ static int emitregion (R2 *R, CallInfo *ci) {
     memcpy(R->cur, S(R, pc), (size_t)R->ns);
     if (!lower(R, pc)) return 0;
   }
-  /* back-edge: poll, then the head */
-  R->backitem = newitem(R, JIT_ST_t2_poll);
-  if (R->backitem < 0) return 0;
-  R->items[R->backitem].x0 = ref(K_EXIT, newexit(R, R->h, EX_INTERP, 0,
-                                                 S(R, R->h), 0));
-  it = newitem(R, JIT_ST_t2_jmp);
-  if (it < 0) return 0;
-  R->items[it].target = ref(K_PC, R->h);
+  /* back-edge stubs (poll, then the head), right after the body */
+  for (s = 0; s < R->nexits; s++) {
+    Exit *x = &R->exits[s];
+    if (x->kind != EX_BACK) continue;
+    x->item = it = newitem(R, JIT_ST_t2_poll);
+    if (it < 0) return 0;
+    R->items[it].x0 = ref(K_EXIT, x->reason);
+    it = newitem(R, JIT_ST_t2_jmp);
+    if (it < 0) return 0;
+    R->items[it].target = ref(K_PC, R->h);
+  }
   /* exit stubs (the list may grow while emitting: none do) */
   for (s = 0; s < R->nexits; s++) {
     Exit *x = &R->exits[s];
+    if (x->kind == EX_BACK) continue;
     x->item = R->nitems;
     if (!x->noflush && !flush(R, x->state)) return 0;
     if (x->kind == EX_INTERP) {

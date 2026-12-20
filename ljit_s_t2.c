@@ -271,6 +271,10 @@ T2_STENCIL(sti_##d) { setivalue(JIT_vRA, I(d)); T2_NEXT(); }
 T2_FD(LDF_D, x)
 T2_ID(LDI_D, x)
 
+/* entry guard of a slot typed at the head but kept in memory */
+T2_STENCIL(chki) { if (jit_unlikely(!ttisinteger(JIT_vRA))) T2_GOTO(X0); T2_NEXT(); }
+T2_STENCIL(chkf) { if (jit_unlikely(!ttisfloat(JIT_vRA))) T2_GOTO(X0); T2_NEXT(); }
+
 
 /* back-edge trap poll (I5): with hooks, leave through X0 (write-back,
    then the interpreter at the loop head) */

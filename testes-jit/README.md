@@ -38,3 +38,5 @@ design-semantics `mutant/` (tbc_dummy) and `mutant2/` (mm_savedpc, yield_arith T
 **fuzz.sh** `[--seeds A..B] [--n NSTMTS] [--lua BIN] [--mode ...]` generates terminating programs
 (bounded loops, no recursion, strings capped) and runs each under `timeout 5`. A timeout in the reference run discards the seed.
 Rerun one seed: `testes-jit/fuzz.sh --seeds 17..17`; the program and outputs stay in `.build/fuzz/`.
+`--gen t2` uses `fuzzgen_t2.lua` instead: functions with tier-2 numeric loops (tests, breaks, gotos, array
+reads/writes, upvalues) called 40 times with argument, upvalue and table types changing between calls.
