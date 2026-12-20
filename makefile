@@ -207,15 +207,22 @@ onelib.o: onelua.c $(JIT_GEN)
 lvm.o: lvm.c
 	$(CC) $(CFLAGS) $(PGO_CFLAGS) -c lvm.c -o $@
 
-# Optional profile-guided build of the amalgamation (never the stencils,
-# whose code must stay exactly as compiled): 'make pgo' builds an
-# instrumented 'lua', runs the benchmark suite (bench/*.lua, interpreter
-# and JIT) to train it, and rebuilds with the profile.  The profile lives
-# in .pgo/; 'make clean' removes it.  A later plain 'make' keeps the PGO
-# binary until a source changes.
+# Optional profile-guided build of the amalgamation and lvm.o (never the
+# stencils, whose code must stay exactly as compiled): 'make pgo' builds an
+# instrumented 'lua', trains it on bench/*.lua, testes-jit/cases and a few
+# testes files (interpreter and JIT), and rebuilds with the profile.  The
+# profile lives in .pgo/; 'make clean' removes it.  A later plain 'make'
+# keeps the PGO binary until a source changes.
+# RECOMMENDED for speed (M10, cycles vs plain 'make'): interpreter json -16%,
+# strings -9%, mandelbrot/nbody -8%; JIT json -13%, strings -12%,
+# binarytrees -7%; nothing worse than +2% (interpreter sieve).  It passes
+# the upstream suite, diff and fuzzers.  It takes ~35 s and runs the
+# binary it builds, so it is never the default.
 PGO_DIR= $(CURDIR)/.pgo
 PGO_TRAIN= binarytrees closures fannkuch fib heapsort json mandelbrot \
 	nbody richards sieve spectralnorm strings
+PGO_TESTES= strings.lua nextvar.lua sort.lua math.lua closure.lua \
+	calls.lua events.lua vararg.lua tpack.lua utf8.lua pm.lua
 ifeq ($(PGO),gen)
 PGO_CFLAGS= -fprofile-generate -fprofile-update=single -fprofile-dir=$(PGO_DIR)
 PGO_LDFLAGS= -fprofile-generate
@@ -230,6 +237,13 @@ pgo:
 	cd bench && for b in $(PGO_TRAIN); do \
 	  LUA_JIT=0 timeout 60 ../$(LUA_T) $$b.lua >/dev/null || exit 1; \
 	  LUA_JIT=1 timeout 60 ../$(LUA_T) $$b.lua >/dev/null || exit 1; done
+	-cd testes-jit/cases 2>/dev/null && for f in [a-z]*.lua; do \
+	  LUA_JIT=0 timeout 10 ../../$(LUA_T) $$f >/dev/null 2>&1; \
+	  LUA_JIT_THRESHOLD=0 timeout 10 ../../$(LUA_T) $$f >/dev/null 2>&1; done
+	-cd testes 2>/dev/null && for f in $(PGO_TESTES); do \
+	  LUA_JIT=0 timeout 60 ../$(LUA_T) -e _port=true $$f >/dev/null 2>&1; \
+	  LUA_JIT_THRESHOLD=0 timeout 60 ../$(LUA_T) -e _port=true $$f \
+	    >/dev/null 2>&1; done
 	$(RM) $(CORE_O) $(CORE_T) $(LUA_T)
 	$(MAKE) PGO=use
 
