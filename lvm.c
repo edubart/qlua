@@ -23,6 +23,7 @@
 #include "ldo.h"
 #include "lfunc.h"
 #include "lgc.h"
+#include "ljit.h"
 #include "lobject.h"
 #include "lopcodes.h"
 #include "lstate.h"
@@ -1197,6 +1198,22 @@ void luaV_finishOp (lua_State *L) {
   i = *(pc++); \
 }
 
+/*
+** JIT back-edge counter (OSR). Used after a backward jump, when 'pc'
+** already points to the jump target: when the prototype's hotness
+** counter underflows, 'luaJ_backedge' compiles it if needed and tells
+** whether compiled code can be entered at 'pc' right now.
+*/
+#if defined(LUA_USE_JIT)
+#define jitbackedge()  \
+	{ if (l_unlikely(--cl->p->jithot < 0)) {  \
+	    savepc(ci);  \
+	    if (luaJ_backedge(L, ci)) goto jit_enter; } }
+#else
+#define jitbackedge()	((void)0)
+#endif
+
+
 #define vmdispatch(o)	switch(o)
 #define vmcase(l)	case l:
 #define vmbreak		break
@@ -1213,12 +1230,25 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
 #endif
  startfunc:
   trap = cast_int(L->hookmask);
+#if defined(LUA_USE_JIT)
+  if (!trap) {  /* compiled code never runs with hooks on */
+    Proto *p = ci_func(ci)->p;
+    if (p->jit_entry != NULL ||
+        (l_unlikely(--p->jithot < 0) && luaJ_hotcall(L, p)))
+      goto jit_enter;
+  }
+#endif
  returning:  /* trap already set */
   cl = ci_func(ci);
   k = cl->p->k;
   pc = ci->u.l.savedpc;
   if (l_unlikely(trap))
     trap = luaG_tracecall(L);
+#if defined(LUA_USE_JIT)
+  else if (cl->p->jit_entry != NULL && L->hookmask == 0)
+    goto jit_enter;  /* continue in compiled code */
+ interpret:
+#endif
   base = ci->func.p + 1;
   /* main loop of interpreter */
   for (;;) {
@@ -1652,6 +1682,8 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
       }
       vmcase(OP_JMP) {
         dojump(ci, i, 0);
+        if (GETARG_sJ(i) < 0)  /* backward jump? */
+          jitbackedge();
         vmbreak;
       }
       vmcase(OP_EQ) {
@@ -1733,6 +1765,7 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
           L->top.p = ra + b;  /* top signals number of arguments */
         /* else previous instruction set top */
         savepc(ci);  /* in case of errors */
+        luaJ_interpcall(ci);  /* callee returns into the interpreter */
         if ((newci = luaD_precall(L, ra, nresults)) == NULL)
           updatetrap(ci);  /* C call; nothing else to be done */
         else {  /* Lua call: run function in this same C frame */
@@ -1846,10 +1879,13 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
             idx = intop(+, idx, step);  /* add step to index */
             chgivalue(s2v(ra + 2), idx);  /* update control variable */
             pc -= GETARG_Bx(i);  /* jump back */
+            jitbackedge();
           }
         }
-        else if (floatforloop(L, ra))  /* float loop */
+        else if (floatforloop(L, ra)) {  /* float loop */
           pc -= GETARG_Bx(i);  /* jump back */
+          jitbackedge();
+        }
         updatetrap(ci);  /* allows a signal to break the loop */
         vmbreak;
       }
@@ -1901,8 +1937,10 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
       vmcase(OP_TFORLOOP) {
        l_tforloop: {
         StkId ra = RA(i);
-        if (!ttisnil(s2v(ra + 3)))  /* continue loop? */
+        if (!ttisnil(s2v(ra + 3))) {  /* continue loop? */
           pc -= GETARG_Bx(i);  /* jump back */
+          jitbackedge();
+        }
         vmbreak;
       }}
       vmcase(OP_SETLIST) {
@@ -1974,6 +2012,32 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
       }
     }
   }
+#if defined(LUA_USE_JIT)
+ jit_enter: {  /* run compiled code of 'ci' from its 'savedpc' */
+    uintptr_t r = luaJ_run(L, ci);
+    ci = cast(CallInfo *, r & ~J_TAGMASK);
+    switch (r & J_TAGMASK) {
+      case J_DONE:  /* the fresh frame of this driver returned */
+        return;
+      case J_CALL:  /* 'ci' is a prepared Lua callee */
+        goto startfunc;
+      case J_CONT:  /* stopped at an instruction boundary of 'ci' */
+        if (L->hookmask == 0) {
+          trap = 0;
+          goto returning;  /* may re-enter compiled code */
+        }
+        break;
+      default:  /* J_INTERP: interpret at least the current instruction */
+        luaJ_interp(L, ci);
+        break;
+    }
+    cl = ci_func(ci);
+    k = cl->p->k;
+    pc = ci->u.l.savedpc;
+    trap = 1;  /* interpreter checks hooks and stack before next opcode */
+    goto interpret;
+  }
+#endif
 }
 
 /* }================================================================== */

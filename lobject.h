@@ -614,7 +614,14 @@ typedef struct Proto {
   int sizeabslineinfo;  /* size of 'abslineinfo' */
   int linedefined;  /* debug information  */
   int lastlinedefined;  /* debug information  */
+#if defined(LUA_USE_JIT)
+  int jithot;  /* JIT hotness counter (ljit.h) */
+#endif
   TValue *k;  /* constants used by the function */
+#if defined(LUA_USE_JIT)
+  void *jit_entry;  /* native entry (prologue) of compiled code, or NULL */
+  struct JitProto *jit;  /* compiled code and its metadata, or NULL */
+#endif
   Instruction *code;  /* opcodes */
   struct Proto **p;  /* functions defined inside the function */
   Upvaldesc *upvalues;  /* upvalue information */

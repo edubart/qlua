@@ -193,6 +193,9 @@ struct CallInfo {
       const Instruction *savedpc;
       volatile l_signalT trap;  /* function is tracing lines/counts */
       int nextraargs;  /* # of extra arguments in vararg functions */
+#if defined(LUA_USE_JIT)
+      void *jitret;  /* native return point for the pending call or NULL */
+#endif
     } l;
     struct {  /* only for C functions */
       lua_KFunction k;  /* continuation in case of yields */
@@ -368,6 +371,9 @@ typedef struct global_State {
   TString *strcache[STRCACHE_N][STRCACHE_M];  /* cache for strings in API */
   lua_WarnFunction warnf;  /* warning function */
   void *ud_warn;         /* auxiliary data to 'warnf' */
+#if defined(LUA_USE_JIT)
+  struct JitState *jit;  /* JIT state (ljit.c), or NULL if JIT is off */
+#endif
   LX mainth;  /* main thread of this state */
 } global_State;
 

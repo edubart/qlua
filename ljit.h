@@ -1,0 +1,136 @@
+/*
+** $Id: ljit.h $
+** Copy-and-patch JIT: the only JIT header the Lua core sees
+** See Copyright Notice in lua.h
+**
+** Without LUA_USE_JIT (makefile 'JIT=0', a failed toolchain probe, C++
+** builds, non-x86_64 hosts) every entry point below is a no-op macro and
+** the core is exactly the stock interpreter.
+**
+** The stencil ABI, the hole vocabulary and the family author guide are
+** in ljit_stencil.h; the numbered correctness invariants every piece of
+** compiled code must obey are below.
+**
+** CORRECTNESS CONTRACT (compiled code must obey; lvm.c line numbers are
+** for 5.5.1)
+** I1. savedpc = &instr+1 (PC1) before anything that can raise an error,
+**   run the GC, yield, call out or call a hook (lvm.c Protect/savepc;
+**   readers ldebug.c currentpc, lgc.c).  Arithmetic metamethods: &MMBIN+1
+**   (finishOp reads savedpc-2).  Compares: &cmp+1, i.e. the JMP.
+**   EXTRAARG users: one more (PC1 already includes it).
+** I2. L->top at every GC or allocation point equals the interpreter's
+**   value: ci->top (Protect), ra+1 (NEWTABLE, CLOSURE), CONCAT, ra+b
+**   (CALL), ci->top (SETLIST with a fixed n), ra+6 (TFORCALL).
+** I3. Only CALL/RETURN/TAILCALL with B=0, SETLIST with vB=0 and
+**   VARARGPREP read L->top.  CALL/VARARG with C=0 and TAILCALL produce it
+**   exactly.  Entries, pcmap targets and CALL__post never write L->top;
+**   the prologue writes it only as precall does.
+** I4. Reload base after every Full helper (anything that can reallocate
+**   the stack: calls, metamethods, GC with finalizers, growstack), after
+**   VARARGPREP and after VARARG.  Pure helpers (luaH_get* fast paths,
+**   luaV_shiftl, LTnum) and throw-only helpers (luaV_idiv/mod, ERRNNIL)
+**   need no reload.
+** I5. Poll volatile ci->u.l.trap on every taken back-edge and after every
+**   Full helper; never hoist the poll.  If hookmask==0 clear trap and go
+**   on; otherwise exit at the next boundary (X1/X2/XT).
+** I6. Compiled code never runs hooks and is never entered while
+**   hookmask != 0.  RETURN* test hookmask first and exit X0.  VARARGPREP
+**   runs in full, including the hookcall, then exits X1.
+** I7. Instructions are atomic: exits happen only at instruction
+**   boundaries (finishOp's resume points excepted: CLOSE and RETURN are
+**   re-executed).  Every pc except EXTRAARG has a valid standalone entry.
+** I8. The C-stack structure is the interpreter's: CALL and TAILCALL are
+**   stackless and leave nCcalls unchanged; TFORCALL, metamethods, __close
+**   and __gc go through luaD_call/ccall.
+** I9. L->ci == ci at every helper call.
+** I10. Stack-slot writes store value_ (8 bytes) and tt_ (1 byte) only.
+**   Never copy a 16-byte StackValue: tbclist.delta lives in the padding.
+** I11. -ffp-contract=off and the same libm calls as the core (luai_numpow).
+** I12. Numeric semantics: the arithmetic fast path accepts only
+**   int/float (string coercion goes through MMBIN); forprep/forlimit and
+**   the 3-slot loop layout are preserved; mixed comparisons use LTintfloat
+**   and friends; idiv, mod and shifts go through luaV_idiv/mod/shiftl.
+** I13. Table fast paths come from luaV_fastget/fastset/luaH_psetshortstr,
+**   with barriers identical to the interpreter's.
+** I14. (Tier 2) spill/reload register-cached locals around calls and
+**   helpers; reload upvalues after calls; keep for-loop slots in memory.
+** I15. Never burn L, ci, base or stack addresses into code.  Proto- and
+**   global_State-owned addresses are fine.  Only L->ci and its ancestors
+**   may be held.
+** I16. Stencils never call lua_* API functions.  The checkGC helper does
+**   luai_threadyield.
+** I17. longjmp crosses stencils: no JIT state may live only in native
+**   frames.  The JIT is off with C++ exceptions.
+** I18. jitret: only the CALL in progress reads it; the JIT CALL stencil
+**   writes it, the interpreter's OP_CALL writes NULL.  RETURN reads only
+**   ci->previous->u.l.jitret and only for frames without CIST_FRESH.
+** I19. After poscall or pretailcall overwrites ci->func, no GC-capable
+**   call may happen before control leaves the old Proto's code.
+** I20. Validate the structure at compile time and refuse to compile if it
+**   does not hold: test+JMP, arith+MMBIN, LOADKX/NEWTABLE/SETLIST(k)+
+**   EXTRAARG, TFORPREP->TFORCALL->TFORLOOP (ljit.c 'validate').
+*/
+
+#ifndef ljit_h
+#define ljit_h
+
+#include "lobject.h"
+#include "lstate.h"
+
+
+#if defined(LUA_USE_JIT)
+
+#include <stdint.h>
+
+/*
+** Tags returned (in the 2 low bits of a CallInfo pointer) by compiled
+** code to the driver (luaV_execute):
+** J_DONE: the CIST_FRESH frame being run by this driver returned;
+** J_CALL: 'ci' is a callee whose CallInfo is fully prepared (precall
+**         done); start it (call hook, interpreter or compiled code);
+** J_CONT: compiled code made progress and stopped at an instruction
+**         boundary of 'ci' (e.g. returned into an interpreted caller);
+**         the driver may re-enter compiled code right away;
+** J_INTERP: exit to the interpreter at ci->u.l.savedpc, which must run at
+**         least that instruction (unsupported opcode, hooks, ...).
+*/
+#define J_DONE		0
+#define J_CALL		1
+#define J_CONT		2
+#define J_INTERP	3
+#define J_TAGMASK	((uintptr_t)3)
+
+
+/* initial value of Proto.jithot when the JIT is off or Proto is excluded */
+#define JIT_HOT_NEVER	INT_MAX
+
+LUAI_FUNC void luaJ_initstate (lua_State *L);
+LUAI_FUNC void luaJ_closestate (lua_State *L);
+LUAI_FUNC void luaJ_initproto (lua_State *L, Proto *p);
+LUAI_FUNC void luaJ_freeproto_ (lua_State *L, Proto *p);
+LUAI_FUNC int luaJ_compile (lua_State *L, Proto *p);
+LUAI_FUNC int luaJ_hotcall (lua_State *L, Proto *p);
+LUAI_FUNC int luaJ_backedge (lua_State *L, CallInfo *ci);
+LUAI_FUNC uintptr_t luaJ_run (lua_State *L, CallInfo *ci);
+LUAI_FUNC void luaJ_interp (lua_State *L, CallInfo *ci);
+
+#define luaJ_freeproto(L,p)  { if ((p)->jit) luaJ_freeproto_(L, p); }
+
+/* tier 1 holds no GC references in compiled code */
+#define luaJ_traverseproto(g,p)	((void)0)
+
+/* the interpreter's OP_CALL: the callee returns into interpreted code */
+#define luaJ_interpcall(ci)	((ci)->u.l.jitret = NULL)
+
+#else	/* !LUA_USE_JIT */
+
+#define luaJ_initstate(L)	((void)0)
+#define luaJ_closestate(L)	((void)0)
+#define luaJ_initproto(L,p)	((void)0)
+#define luaJ_freeproto(L,p)	((void)0)
+#define luaJ_traverseproto(g,p)	((void)0)
+#define luaJ_interpcall(ci)	((void)0)
+
+#endif
+
+#endif

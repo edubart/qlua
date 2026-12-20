@@ -18,6 +18,7 @@
 #include "ldo.h"
 #include "lfunc.h"
 #include "lgc.h"
+#include "ljit.h"
 #include "lmem.h"
 #include "lobject.h"
 #include "lstate.h"
@@ -265,6 +266,7 @@ Proto *luaF_newproto (lua_State *L) {
   f->linedefined = 0;
   f->lastlinedefined = 0;
   f->source = NULL;
+  luaJ_initproto(L, f);
   return f;
 }
 
@@ -285,6 +287,7 @@ lu_mem luaF_protosize (Proto *p) {
 
 
 void luaF_freeproto (lua_State *L, Proto *f) {
+  luaJ_freeproto(L, f);  /* compiled code belongs to the prototype */
   if (!(f->flag & PF_FIXED)) {
     luaM_freearray(L, f->code, cast_sizet(f->sizecode));
     luaM_freearray(L, f->lineinfo, cast_sizet(f->sizelineinfo));

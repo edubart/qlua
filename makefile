@@ -82,14 +82,68 @@ MYLIBS= -ldl
 
 CC= gcc
 # (Optionally we can use -march=native -mno-avx512f.)
-CFLAGS= -Wall -O2 $(MYCFLAGS) -fno-stack-protector -fno-common
+CFLAGS= -Wall -O2 $(MYCFLAGS) -fno-stack-protector -fno-common $(JIT_CFLAGS)
 AR= ar rc
 RANLIB= ranlib
 RM= rm -f
 
 
 
+# Copy-and-patch JIT (ljit*.c).  'make JIT=0' builds the stock
+# interpreter only.  With JIT=1 (default) the JIT is built when the
+# toolchain probe passes (GCC on x86_64 Linux with preserve_none and
+# musttail); otherwise the build silently falls back to JIT=0.
+JIT= 1
+
+
 # == END OF USER SETTINGS. NO NEED TO CHANGE ANYTHING BELOW THIS LINE =========
+
+# ---- JIT build ----------------------------------------------------------
+# Stencils (ljit_s_*.c) never inherit user CFLAGS: they are compiled with
+# these fixed flags (always -O2, even in test builds) plus the -D/-U/-I
+# flags of the core, so they see the same structure layouts.
+STENCIL_CFLAGS= -std=gnu99 -O2 -fno-pic -fno-pie -mcmodel=small \
+	-ffunction-sections -fno-ipa-icf -fno-lto \
+	-fno-asynchronous-unwind-tables -fno-unwind-tables \
+	-fcf-protection=none -fno-stack-protector -fno-stack-clash-protection \
+	-fomit-frame-pointer -fno-jump-tables -ffp-contract=off \
+	-fno-semantic-interposition -fno-exceptions -fno-strict-aliasing \
+	-fno-tree-vectorize -fno-math-errno -falign-functions=1 \
+	-falign-jumps=1 -falign-labels=1 -falign-loops=1 -mtune=generic \
+	-fno-reorder-blocks-and-partition -march=x86-64 \
+	-Wall -Wextra -Wno-unused-parameter -Werror=attributes
+
+JIT_PROBE_SRC= __attribute__((preserve_none)) int f_(int); \
+	__attribute__((preserve_none)) int g_(int x) \
+	{ __attribute__((musttail)) return f_(x); }
+
+ifeq ($(JIT),1)
+ifneq ($(findstring x86_64,$(findstring linux,$(shell $(CC) -dumpmachine))x86_64),)
+ifneq ($(findstring linux,$(shell $(CC) -dumpmachine)),)
+ifneq ($(findstring x86_64,$(shell $(CC) -dumpmachine)),)
+JIT_OK:= $(shell echo '$(JIT_PROBE_SRC)' | $(CC) -x c -c \
+	-Werror=attributes -o /dev/null - >/dev/null 2>&1 && echo 1)
+endif
+endif
+endif
+endif
+
+ifeq ($(JIT_OK),1)
+JIT_CFLAGS= -DLUA_USE_JIT
+JIT_S_SRC:= $(wildcard ljit_s_*.c)
+JIT_S_O= $(JIT_S_SRC:.c=.base.o)
+JIT_R_O:= $(patsubst %.c,%.o,$(wildcard ljit_r_*.c))
+JIT_O= ljit.o $(JIT_R_O)
+JIT_GEN= ljit_stencils.h
+else
+JIT_CFLAGS=
+JIT_O=
+JIT_S_O=
+JIT_GEN=
+endif
+
+BOOT_T= lua_boot
+
 
 
 LIBS = -lm
@@ -97,7 +151,7 @@ LIBS = -lm
 CORE_T=	liblua.a
 CORE_O=	lapi.o lcode.o lctype.o ldebug.o ldo.o ldump.o lfunc.o lgc.o llex.o \
 	lmem.o lobject.o lopcodes.o lparser.o lstate.o lstring.o ltable.o \
-	ltm.o lundump.o lvm.o lzio.o ltests.o
+	ltm.o lundump.o lvm.o lzio.o ltests.o $(JIT_O)
 AUX_O=	lauxlib.o
 LIB_O=	lbaselib.o ldblib.o liolib.o lmathlib.o loslib.o ltablib.o lstrlib.o \
 	lutf8lib.o loadlib.o lcorolib.o linit.o
@@ -126,7 +180,22 @@ $(LUA_T): $(LUA_O) $(CORE_T)
 
 
 clean:
-	$(RM) $(ALL_T) $(ALL_O)
+	$(RM) $(ALL_T) $(ALL_O) $(BOOT_T) ljit_stencils.h ljit*.o
+
+# bootstrap interpreter (JIT off) that runs ljitgen.lua at build time
+$(BOOT_T): onelua.c
+	$(CC) -std=c99 -O1 -DLUA_USE_LINUX -w -o $@ onelua.c -lm -ldl
+
+# stencil objects: fixed flags + the core's -D/-U/-I
+ljit_s_%.base.o: ljit_s_%.c ljit_stencil.h ljit_emit.h ljit.h makefile
+	$(CC) $(STENCIL_CFLAGS) $(filter -D% -U% -I%,$(CFLAGS)) -c $< -o $@
+
+ljit_stencils.h: $(BOOT_T) ljitgen.lua $(JIT_S_O)
+	./$(BOOT_T) ljitgen.lua -o $@ $(addprefix base:,$(JIT_S_O))
+
+ljit.o $(JIT_R_O): ljit_stencils.h ljit.h ljit_emit.h
+ljit.o: ljit_x86_64.h
+$(ALL_O): ljit.h
 
 depend:
 	@$(CC) $(CFLAGS) -MM *.c

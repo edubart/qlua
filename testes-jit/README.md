@@ -1,0 +1,40 @@
+# testes-jit: fast JIT gate and differential tests
+
+All runs are parallel on CPUs 4-31 (`GATE_CPUS`), each under `timeout`; builds/outputs in `.build/` (gitignored).
+
+| command | what | wall time (stock tree, warm) |
+|---|---|---|
+| `testes-jit/gate.sh` | configs release, ltests x modes off, thr0, exit; 30 testes files each | ~6 s (cold: +1 s build) |
+| `testes-jit/gate.sh --full` | adds asan and hardstack (ltests + HARDSTACKTESTS) | ~10 s (cold: +3 s) |
+| `testes-jit/diff.sh` | 101 cases in `cases/`, LUA_JIT=0 vs thr0 and exit | ~0.5 s |
+| `testes-jit/fuzz.sh` | fuzzgen.lua seeds 1..200, LUA_JIT=0 vs thr0 and exit | ~0.2 s (3000 seeds: ~3 s) |
+
+Modes: `off` LUA_JIT=0, `thr0` LUA_JIT_THRESHOLD=0, `exit` thr0+LUA_JIT_STRESS=exit, `force` (thr0+LUA_JIT_FORCE=1).
+
+**gate.sh** snapshots `*.c *.h *.lua makefile testes/*.lua` of the tree into `.build/<cfg>/`.
+It does a clean rebuild only when their hash (plus the make variables) changes.
+Each testes file runs in its own process through `suite.lua`, in the same environment as all.lua:
+portable mode, stdin a pipe, `ulimit -S -s 1100`, `timeout 60` (`--timeout S`).
+Timeouts are reported as TIMEOUT. Output: config x mode matrix (passes, summed s, slowest file); exit 1 on failure.
+- Narrow: `--config ltests --mode exit --file calls.lua,errors.lua`. `--file` also runs SKIP_TABLE files.
+- Logs: `.build/logs/<cfg>.<mode>.<file>.log`, build logs `.build/logs/build-<cfg>.log`; `-v` prints failing tails.
+- Validate on another tree: `--src DIR` (e.g. a `git archive HEAD` copy).
+- Extra make variables per config: `GATE_MAKEVARS_<cfg>="VAR=val ..."`.
+- Make variables used: release = none (-O2); ltests `TESTS=-DLUA_USER_H='"ltests.h"' -Og -g`;
+  hardstack = ltests + `-DHARDSTACKTESTS`; asan `TESTS=-O1 -g -DLUAI_ASSERT -fsanitize=address,undefined ...`
+  plus `MYLDFLAGS=-Wl,-E -fsanitize=...` (ASAN_OPTIONS=detect_leaks=0).
+  TESTS ends up in CFLAGS. Stencil objects must stay UNINSTRUMENTED: the JIT makefile must
+  compile stencils with STENCIL_CFLAGS + `$(filter -D% -U% -I%,$(CFLAGS))` only (spec section 2),
+  so `-fsanitize`/`-O1`/`-g` never reach them. The runtime/helpers do get them.
+- SKIP_TABLE (in gate.sh): hardstack api/coroutine/cstack/errors (>60 s), hardstack memerr (fails upstream).
+
+**diff.sh** `[--lua BIN] [--mode thr0,exit] [case ...]` compares stdout+stderr+exit status of
+every `cases/*.lua` (default binary `.build/release/lua`, built by gate.sh). `timeout 10` per run.
+Rerun one case: `testes-jit/diff.sh --mode exit yield_arith`. Outputs: `.build/diff/<case>.<mode>`.
+Hidden `--jit-bin BIN` runs the JIT modes with another binary. With it, diff.sh catches
+design-semantics `mutant/` (tbc_dummy) and `mutant2/` (mm_savedpc, yield_arith TIMEOUT).
+`cases/_harness.lua`: each case runs 60 times (JITDIFF_HOT); first and last results are printed.
+
+**fuzz.sh** `[--seeds A..B] [--n NSTMTS] [--lua BIN] [--mode ...]` generates terminating programs
+(bounded loops, no recursion, strings capped) and runs each under `timeout 5`. A timeout in the reference run discards the seed.
+Rerun one seed: `testes-jit/fuzz.sh --seeds 17..17`; the program and outputs stay in `.build/fuzz/`.
