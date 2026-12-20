@@ -270,8 +270,9 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
 ** array[-k] and its tag at (lu_byte*)array + sizeof(unsigned) - 1 + k.
 ** Every load happens before any store, so that GCC does not reload
 ** 'array' after the byte store of the tag (a char store aliases all).
-** On a hit they continue at CONT (an empty slot in a table without a
-** metatable reads nil); otherwise they fall through and the stencil
+** On a hit they continue at CONT (an empty slot, or a key outside the
+** array of a table with no hash part, in a table without a metatable
+** reads nil); otherwise they fall through and the stencil
 ** runs its generic path from scratch.
 */
 #define T_ARRGET(t,key,res)  \
@@ -291,6 +292,12 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
         setnilvalue(res_);  \
         JIT_NEXT();  \
       }  \
+    }  \
+    else if (isdummy(h_) && h_->metatable == NULL) {  \
+      /* outside the array, no hash part (e.g. an empty '{}'): absent,  \
+         and no metatable: nil */  \
+      setnilvalue(res);  \
+      JIT_NEXT();  \
     }  \
   }
 
@@ -316,8 +323,8 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
   }
 
 
-/* upvalue 'idx' of the running closure */
-#define T_UPVAL(idx)	(clLvalue(s2v(ci->func.p))->upvals[idx]->v.p)
+/* upvalue 'idx' of the running closure (through base-1, as JIT_UPVAL) */
+#define T_UPVAL(idx)	(JIT_CL()->upvals[idx]->v.p)
 
 
 /*
@@ -328,12 +335,12 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
 
 JIT_STENCIL_STRAIGHT(GETTABUP) {
   StkId ra = JIT_RA;
-  TValue *upval = T_UPVAL(JIT_U32(B));
+  TValue *upval = JIT_UPVAL()->v.p;  /* upvals[B] (hole UVB) */
   T_GETSTR(upval, 0)
 }
 
 
-JIT_STENCIL(GETTABLE) {
+JIT_STENCIL_STRAIGHT(GETTABLE) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
   TValue *rc = JIT_vRC;
@@ -357,7 +364,7 @@ JIT_STENCIL(GETTABLE) {
 }
 
 
-JIT_STENCIL(GETI) {
+JIT_STENCIL_STRAIGHT(GETI) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
   lua_Integer c = (lua_Integer)JIT_S32(C);  /* S32: no 'C-1' reloc */
@@ -482,7 +489,7 @@ T_SETTABUP(SETTABUP__k, 1)
 
 
 #define T_SETTABLE(name,isk)  \
-JIT_STENCIL(name) {  \
+JIT_STENCIL_STRAIGHT(name) {  \
   StkId ra = JIT_RA;  \
   TValue *rb = JIT_vRB;  /* key (table is in 'ra') */  \
   TValue *rc = T_RKC(isk);  /* value */  \
@@ -508,7 +515,7 @@ T_SETTABLE(SETTABLE__k, 1)
 
 
 #define T_SETI(name,isk)  \
-JIT_STENCIL(name) {  \
+JIT_STENCIL_STRAIGHT(name) {  \
   StkId ra = JIT_RA;  \
   lua_Integer b = (lua_Integer)JIT_S32(B);  /* S32: no 'B-1' reloc */  \
   TValue *rc = T_RKC(isk);  \
