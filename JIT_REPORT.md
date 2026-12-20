@@ -71,6 +71,7 @@ Geomean ratios over the 12 benchmarks. A ratio above 1 means qlua is faster. "wi
 | M5 tier-1 perf round 2 | 2026-12-20 | 88089549 (+report) | `_port` final OK (JIT off, thr0, exit stress); gate --full ALL PASS | 1.05 | 2.24 | 1.62 | 0.46 | 0 |
 | M6 perf round 3 | 2026-12-20 | 1a12325b (+report) | `_port` final OK (JIT off, thr0, exit stress); gate --full ALL PASS | 1.13 | 2.52 | 1.83 | 0.52 | 3 |
 | M7 tier 2 merged | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off); gate --full ALL PASS | 1.13 | 2.74 | 1.99 | 0.56 | 3 |
+| M9 perf round 4 | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off); gate --full ALL PASS | 1.09 | 2.92 | 2.12 | 0.60 | 3 |
 
 Gap to close: LuaJIT (JIT on) is 4.88x faster than stock (geomean), and `luajit -joff` is 1.38x faster. qlua-jit must beat 4.88x vs stock to reach the goal. qlua-interp's bar is 1.38x.
 
@@ -331,3 +332,39 @@ Notes:
 
 - The `lua` binary grew from 531 KB to 1.16 MB with the tier-2 stencil tables.
 - Largest remaining gaps to LuaJIT: spectralnorm 0.13x, nbody 0.21x, fib 0.31x, richards 0.37x.
+
+### M9 — performance round 4 (2026-12-20)
+
+Five parallel tracks, merged cleanly except one static-name clash in the new amalgamated build (fixed by a rename). Source: `bench/results/m9-perf-round4.md` (run took 16 s, on a machine busy with two tier-2 agents; cells marked `~` were noisy).
+
+| bench | stock (s)* | luajit-joff (s)* | luajit (s)* | qlua-interp (s) | qlua-jit (s) | luajit-joff x vs stock | luajit x vs stock | qlua-interp x vs stock | qlua-jit x vs stock | stock x vs luajit | luajit-joff x vs luajit | qlua-interp x vs luajit | qlua-jit x vs luajit |
+|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| binarytrees | 0.389 | 0.238 | 0.153 | 0.258 | 0.134 | 1.64 | 2.53 | 1.51 | 2.91 | 0.39 | 0.65 | 0.59 | 1.15 |
+| closures | 0.301 | 0.198 | 0.125 | 0.277 | 0.110 | 1.52 | 2.42 | 1.09 | 2.73 | 0.41 | 0.63 | 0.45 | 1.13 |
+| fannkuch | 0.299 | 0.243 | 0.065 | 0.297 | 0.092 | 1.23 | 4.56 | 1.01 | 3.24 | 0.22 | 0.27 | 0.22 | 0.71 |
+| fib | 0.316 | 0.241 | 0.030 | 0.335 | 0.085 | 1.31 | 10.71 | 0.94 | 3.71 | 0.09 | 0.12 | 0.09 | 0.35 |
+| heapsort | 0.292 | 0.234 | 0.107 | 0.287 | 0.126 | 1.25 | 2.72 | 1.02 | 2.32 | 0.37 | 0.46 | 0.37 | 0.85 |
+| json | 0.301 | 0.269 | 0.185 | 0.208~ | 0.153 | 1.12 | 1.63 | 1.45 | 1.96 | 0.61 | 0.69 | 0.89 | 1.21 |
+| mandelbrot | 0.310 | 0.183 | 0.034 | 0.324 | 0.046 | 1.69 | 9.05 | 0.96 | 6.67 | 0.11 | 0.19 | 0.11 | 0.74 |
+| nbody | 0.304 | 0.183 | 0.025 | 0.304 | 0.104 | 1.66 | 12.34 | 1.00 | 2.91 | 0.08 | 0.13 | 0.08 | 0.24 |
+| richards | 0.314 | 0.218 | 0.045 | 0.306~ | 0.096 | 1.44 | 7.06 | 1.03 | 3.28 | 0.14 | 0.20 | 0.15 | 0.46 |
+| sieve | 0.301 | 0.280 | 0.103 | 0.291 | 0.150 | 1.07 | 2.92 | 1.03 | 2.01 | 0.34 | 0.37 | 0.35 | 0.69 |
+| spectralnorm | 0.443 | 0.335 | 0.018 | 0.450~ | 0.138~ | 1.32 | 24.79 | 0.98 | 3.20 | 0.04 | 0.05 | 0.04 | 0.13 |
+| strings | 0.296 | 0.201 | 0.121 | 0.238~ | 0.135~ | 1.47 | 2.44 | 1.24 | 2.19 | 0.41 | 0.60 | 0.51 | 0.90 |
+| **geomean** |  |  |  |  |  | **1.38** | **4.88** | **1.09** | **2.92** | **0.20** | **0.28** | **0.22** | **0.60** |
+
+Versus M7, qlua-jit: richards 1.25x faster (0.120 s to 0.096 s), json 1.15x, fib 1.14x, nbody 1.13x, heapsort 1.09x, binarytrees 1.05x, closures 1.05x, strings 1.03x, sieve 1.03x; fannkuch, spectralnorm and mandelbrot unchanged. The three wins over LuaJIT widened: json 1.21x, binarytrees 1.15x, closures 1.13x.
+
+What changed:
+
+- Build: the default `lua` and `liblua.a` are now built from the amalgamation (`onelua.c`, JIT runtime included; stencil objects stay separate). `make SEPARATE=1` gives the old per-file build. Header dependencies are generated (`-MMD`), so the stale-object problem is gone. `make pgo` is an optional profile-guided build (38 s; measured -2.6% cycles on the JIT engine, -14% on json); the default build does not depend on it.
+- Calls: a call to the function being compiled itself is recognized by closure identity and jumps directly to its own first instruction, skipping every per-callee load. `string.byte(s, i)` is computed inline.
+- Tables: a simpler per-site cache encoding (byte offset plus table size) shortens every cached field access; the stencil relayout now also splits stencils that tail-call helpers. richards: 671M to 576M cycles from this alone.
+- Type hints: stencil variants are now chosen from the types seen in the live frame when a function is compiled, not only from constants. Hints choose layout only; every variant still checks tags.
+- Runtime: `gsub` with a character-set pattern uses a table built once per call; integer-to-string conversion avoids `snprintf`; sequential array fills grow the array part without a rehash per doubling.
+
+Notes:
+
+- The amalgamated build moved the interpreter (JIT off) by code layout alone: mandelbrot is 16% slower and nbody 5% slower in cycles than with the per-file build, json 6% faster; instruction counts are the same. `make pgo` removes the mandelbrot loss. The interpreter geomean in this table (1.09x stock) is lower than M7's 1.13x for that reason.
+- fib is now about 78 instructions per call and bound by instruction throughput (IPC about 4.9, 1.6% of time in mispredicts). The remaining cost is the `CallInfo` protocol itself; going further needs frames that are materialized lazily.
+- Warm-up was measured and is not a lever: thresholds from 4 to 256 are within 2% on every benchmark except strings.
