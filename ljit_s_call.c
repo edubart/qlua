@@ -98,14 +98,83 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
       JIT_JUMP(entry);  \
     }  \
   }  \
+  CALL_FAST_C;  /* intrinsics (CALL__intr1) */  \
   /* slow path tail-called (not called), so the stencil needs no frame */ \
   JIT_MUSTTAIL return luaJ_h_callslow(L, ci, base, ra,  \
                         (int)JIT_U32(NRES) - 1, JIT_ADDR(POST));
 
 
+#define CALL_FAST_C	((void)0)
+
 JIT_STENCIL(CALL) {
   CALL_BODY(0)
 }
+
+
+/*
+** CALL with one argument and one result (B == 2, C == 2): when the
+** callee (not a Lua closure) is math.sqrt, math.floor or math.abs
+** (recognized by address, see lmathlib.c) and the argument is a number,
+** compute the result inline, exactly as the C function would (same
+** result type and value; floor of a float outside the integer range
+** stays a float: slow path).  Not with hooks (the call hook must run).
+** Like a C call with one result, it leaves L->top = ra + 1.
+*/
+LUAI_FUNC int luaJ_math_abs (lua_State *L);
+LUAI_FUNC int luaJ_math_floor (lua_State *L);
+LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
+
+/* address of external function 'f' (RIP-relative, like JIT_ADDR) */
+#define JIT_FNADDR(f)	({ void *v_;  \
+	__asm__("leaq %c1(%%rip), %0" : "=r"(v_) : "i"(f)); v_; })
+
+#undef CALL_FAST_C
+#define CALL_FAST_C  \
+  if (ttislcf(f) && jit_likely(L->hookmask == 0)) {  \
+    void *fn = (void *)fvalue(f);  \
+    TValue *x = s2v(ra + 1);  \
+    if (fn == JIT_FNADDR(luaJ_math_sqrt)) {  \
+      lua_Number d;  \
+      if (ttisfloat(x)) d = fltvalue(x);  \
+      else if (ttisinteger(x)) d = cast_num(ivalue(x));  \
+      else goto slow;  \
+      setfltvalue(f, __builtin_sqrt(d));  \
+    }  \
+    else if (fn == JIT_FNADDR(luaJ_math_floor)) {  \
+      if (ttisfloat(x)) {  \
+        lua_Number d = fltvalue(x);  \
+        lua_Integer n;  \
+        /* 'lua_numbertointeger(floor(d))' */  \
+        if (!(d >= (lua_Number)LUA_MININTEGER &&  \
+              d < -(lua_Number)LUA_MININTEGER)) goto slow;  /* or NaN */  \
+        n = (lua_Integer)d;  /* truncation */  \
+        if ((lua_Number)n > d) n--;  /* negative non-integral */  \
+        setivalue(f, n);  \
+      }  \
+      else if (ttisinteger(x)) { setivalue(f, ivalue(x)); }  \
+      else goto slow;  \
+    }  \
+    else if (fn == JIT_FNADDR(luaJ_math_abs)) {  \
+      if (ttisinteger(x)) {  \
+        lua_Integer n = ivalue(x);  \
+        if (n < 0) n = (lua_Integer)(0u - (lua_Unsigned)n);  \
+        setivalue(f, n);  \
+      }  \
+      else if (ttisfloat(x)) { setfltvalue(f, __builtin_fabs(fltvalue(x))); }  \
+      else goto slow;  \
+    }  \
+    else goto slow;  \
+    L->top.p = ra + 1;  \
+    JIT_NEXT();  \
+  }  \
+  slow:
+
+JIT_STENCIL(CALL__intr1) {
+  CALL_BODY(0)
+}
+
+#undef CALL_FAST_C
+#define CALL_FAST_C	((void)0)
 
 
 JIT_STENCIL(CALL__b0) {

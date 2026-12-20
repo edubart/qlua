@@ -155,6 +155,8 @@ int luaJ_select_call (JitCtx *J, int pc) {
   switch (GET_OPCODE(i)) {
     case OP_CALL:
       J->pcinfo[pc].post = JIT_ST_CALL__post;
+      if (getarg(i, POS_B, SIZE_B) == 2 && getarg(i, POS_C, SIZE_C) == 2)
+        return JIT_ST_CALL__intr1;  /* one argument, one result */
       return (getarg(i, POS_B, SIZE_B) == 0) ? JIT_ST_CALL__b0 : JIT_ST_CALL;
     case OP_TAILCALL:
       return (getarg(i, POS_B, SIZE_B) == 0) ? JIT_ST_TAILCALL__b0
