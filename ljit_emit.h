@@ -104,11 +104,16 @@ LUAJ_HELPER l_noret luaJ_h_assertfail (int line) LUAJ_COLD;
   X(emergencygctests, JIT_FP_EMERGENCY)
 
 
+/* u32 slots per pc behind data hole NCACHE (per-site inline caches) */
+#define JIT_NCACHE_N	3
+
 /* relocation kinds (what to write; implemented by the backend) */
 enum { JIT_R_ABS64, JIT_R_ABS32, JIT_R_ABS32S, JIT_R_PC32 };
 
 /* what a relocation refers to */
-enum { JIT_T_HOLE, JIT_T_HELPER, JIT_T_SELF, JIT_T_RODATA };
+/* JIT_T_LOCAL: a place in the stencil's own code (main part, then cold
+   part); 'addend' is its offset in the stencil image, 'id' the bias */
+enum { JIT_T_HOLE, JIT_T_HELPER, JIT_T_SELF, JIT_T_RODATA, JIT_T_LOCAL };
 
 /* hole classes */
 enum { JIT_HC_CODE, JIT_HC_U32, JIT_HC_S32, JIT_HC_U64, JIT_HC_DATA };
@@ -127,6 +132,8 @@ typedef struct JitStencil {
   uint32_t size;
   uint16_t nrel;
   int16_t tail_hole;   /* code hole of a final 'jmp rel32' (5 bytes), or -1 */
+  uint32_t csize;      /* cold part: 'csize' bytes after the main 'size' ones,
+                          placed after the function's hot code */
 } JitStencil;
 
 typedef struct JitStencilSet {
@@ -185,7 +192,8 @@ LUAJ_FUNC unsigned char *luaJ_codealloc (lua_State *L, size_t size);
 LUAJ_FUNC int luaJ_codeseal (lua_State *L, unsigned char *code, size_t size);
 LUAJ_FUNC void luaJ_codefree (struct JitState *js, unsigned char *code,
                               size_t size);
-LUAJ_FUNC int luaJ_patchreloc (lua_State *L, unsigned char *code,
+LUAJ_FUNC int luaJ_patchreloc (lua_State *L, const JitStencil *s,
+                               unsigned char *code, unsigned char *cold,
                                const JitReloc *R, uint64_t hv);
 LUAJ_FUNC const void *luaJ_pcaddr (const Proto *p, int pc);
 LUAJ_FUNC int luaJ_statson (lua_State *L);

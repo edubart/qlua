@@ -11,7 +11,8 @@
 ** C header (included only by ljit.c).  Any unknown relocation type,
 ** unknown '_JIT_' symbol, call to a symbol not declared for JIT use, or a
 ** misuse of a hole class FAILS the build.  Uses only the Lua 5.5
-** standard library (string.unpack).
+** standard library (string.unpack) and binutils' 'objdump -d' (for
+** instruction boundaries: see 'relayout' for the branch-shape pass).
 --]]
 
 local function fail (fmt, ...)
@@ -40,8 +41,8 @@ local HOLES = {
   { "KB_I", "s32" }, { "KC_I", "s32" }, { "KB_HASH", "s32" }, { "KC_HASH", "s32" },
   { "PC0", "u64" }, { "PC1", "u64" }, { "PC2", "u64" },
   { "KB", "data" }, { "KC", "data" }, { "KBX", "data" }, { "KAX", "data" },
-  { "NEXEC", "data" },
   { "T2REF", "u64" },
+  { "NEXEC", "data" }, { "NCACHE", "data" },
 }
 local HOLEIDX = {}
 for i, h in ipairs(HOLES) do HOLEIDX[h[1]] = { id = i - 1, cls = h[2] } end
@@ -128,6 +129,290 @@ local function readelf (path)
 end
 
 -------------------------------------------------------------------------------
+-- Branch shape (x86-64): re-layout of each stencil from its instruction
+-- boundaries (objdump -d, at build time).
+--  * a branch to an unconditional jump goes straight to its final target
+--    (a 'jcc' to a 'jmp HOLE' becomes a 'jcc HOLE', rel32);
+--  * blocks are re-laid out: the hot trace (from the entry, following
+--    GCC's fall-through and unconditional jumps) forms the stencil's
+--    main part, so that it ends in its final 'jmp HOLE' (strippable by
+--    the emitter); every other block goes to the cold part, which the
+--    emitter places after the function's hot code;
+--  * local branches are re-encoded (rel8 when they fit), cross-part
+--    branches use JIT_T_LOCAL relocations (offset in the virtual image
+--    main..cold, 'id' = PC bias).
+-- Anything unexpected keeps the stencil as GCC made it.
+-------------------------------------------------------------------------------
+local function disasm (path)
+  local p = io.popen("objdump -d -w --no-show-raw-insn '" .. path .. "' 2>/dev/null")
+  if not p then return nil end
+  local secs, cur = {}, nil
+  for line in p:lines() do
+    local sname = line:match("^Disassembly of section (%S+):$")
+    if sname then cur = {}; secs[sname] = cur
+    elseif cur then
+      local off, mn = line:match("^%s*(%x+):\t(.*)$")
+      if off then cur[#cur + 1] = { off = tonumber(off, 16), mn = mn } end
+    end
+  end
+  p:close()
+  return secs
+end
+
+local function s8 (b) return b >= 128 and b - 256 or b end
+
+local function relayout (st, insns)
+  local code, relocs = st.code, st.relocs
+  if not insns or #insns == 0 or insns[1].off ~= 0 then return false end
+  local n = #code
+  local I, byoff = {}, {}
+  for k, x in ipairs(insns) do
+    local s = x.off
+    local e = insns[k + 1] and insns[k + 1].off or n
+    if e <= s or e > n then return false end
+    local ins = { s = s, len = e - s, rel = {}, mn = x.mn }
+    I[k] = ins; byoff[s] = k
+  end
+  -- attach relocations
+  local k = 1
+  for _, r in ipairs(relocs) do
+    while I[k] and r.offset >= I[k].s + I[k].len do k = k + 1 end
+    if not I[k] or r.offset < I[k].s then return false end
+    if r.target == "SELF" then return false end
+    I[k].rel[#I[k].rel + 1] = r
+  end
+  -- classify
+  for _, ins in ipairs(I) do
+    local s, b0, b1 = ins.s, code:byte(ins.s + 1), code:byte(ins.s + 2)
+    local isj = ins.mn:match("^j") or ins.mn:match("^loop") or ins.mn:match("^ret")
+    local function holerel (at)
+      local r = ins.rel[1]
+      if #ins.rel == 1 and r.offset == s + at and r.target == "HOLE" and
+         r.kind == "PC32" and r.addend == -4 and ins.len == at + 4 then
+        return r
+      end
+    end
+    if b0 == 0xeb and ins.len == 2 and #ins.rel == 0 then
+      ins.br, ins.dst = "jmp", s + 2 + s8(b1)
+    elseif b0 == 0xe9 and ins.len == 5 then
+      if #ins.rel == 0 then
+        ins.br, ins.dst = "jmp", s + 5 + string.unpack("<i4", code, s + 2)
+      else
+        local r = holerel(1)
+        if not r then return false end
+        ins.br, ins.hole, ins.term = "jmp", r, true
+      end
+    elseif b0 >= 0x70 and b0 <= 0x7f and ins.len == 2 and #ins.rel == 0 then
+      ins.br, ins.cc, ins.dst = "jcc", b0 & 15, s + 2 + s8(b1)
+    elseif b0 == 0x0f and b1 and b1 >= 0x80 and b1 <= 0x8f and ins.len == 6 then
+      ins.br, ins.cc = "jcc", b1 & 15
+      if #ins.rel == 0 then
+        ins.dst = s + 6 + string.unpack("<i4", code, s + 3)
+      else
+        ins.hole = holerel(2)
+        if not ins.hole then return false end
+      end
+    elseif b0 == 0xc3 and ins.len == 1 then
+      ins.term = true
+    elseif b0 == 0xff and ins.mn:match("^jmp%s+%*") then
+      ins.term = true
+    elseif b0 == 0x0f and b1 == 0x0b then
+      ins.term = true
+    elseif isj then
+      return false  -- unknown branch shape
+    end
+    if ins.dst then
+      ins.dst = byoff[ins.dst]
+      if not ins.dst then return false end
+    end
+  end
+  -- thread: a branch to an unconditional jump goes to its target
+  for _, ins in ipairs(I) do
+    if ins.dst then
+      local guard = 0
+      while true do
+        local t = I[ins.dst]
+        if t.br ~= "jmp" or guard > #I then break end
+        guard = guard + 1
+        if t.hole then ins.dst, ins.hole = nil, t.hole; break end
+        if t.dst == ins.dst then break end
+        ins.dst = t.dst
+      end
+    end
+  end
+  -- blocks
+  local lead = { [1] = true }
+  for k, ins in ipairs(I) do
+    if ins.dst then lead[ins.dst] = true end
+    if (ins.br or ins.term) and I[k + 1] then lead[k + 1] = true end
+  end
+  local blocks, bof = {}, {}
+  for k = 1, #I do
+    if lead[k] then blocks[#blocks + 1] = { first = k, body = {} }; bof[k] = #blocks end
+    local b = blocks[#blocks]
+    b.body[#b.body + 1] = I[k]
+  end
+  for bi, b in ipairs(blocks) do
+    local last = b.body[#b.body]
+    if last.br == "jmp" and last.dst then  -- jump successor
+      b.body[#b.body] = nil
+      b.fall = bof[last.dst]
+    elseif last.term or (last.br == "jmp" and last.hole) then
+      b.fall = nil
+    else
+      b.fall = blocks[bi + 1] and bi + 1  -- nil: falls off the end
+      if not b.fall and not (last.mn:match("^call")) then return false end
+    end
+    for _, ins in ipairs(b.body) do
+      if ins.dst then ins.dstb = bof[ins.dst] end
+    end
+  end
+  -- reachability
+  local reach, stack = { [1] = true }, { 1 }
+  while #stack > 0 do
+    local bi = table.remove(stack)
+    local b = blocks[bi]
+    local function add (t) if t and not reach[t] then reach[t] = true; stack[#stack + 1] = t end end
+    add(b.fall)
+    for _, ins in ipairs(b.body) do add(ins.dstb) end
+  end
+  -- slow blocks: calls, stack frames, exits; warm: reachable from the
+  -- entry without entering a slow block
+  local EXITS = { JIT_HOLE_X0 = true, JIT_HOLE_X1 = true, JIT_HOLE_X2 = true,
+                  JIT_HOLE_XT = true }
+  local slow = {}
+  for bi, b in ipairs(blocks) do
+    for _, ins in ipairs(b.body) do
+      local mn = ins.mn or ""
+      if mn:match("^call") or mn:match("^push") or mn:match("^ret") or
+         mn:match("^sub%s+%S+,%%rsp$") or
+         (ins.br == "jmp" and ins.hole and EXITS[ins.hole.id]) then
+        slow[bi] = true
+      end
+    end
+  end
+  local warm = { [1] = true }
+  stack = { 1 }
+  while #stack > 0 do
+    local b = blocks[table.remove(stack)]
+    local function add (t)
+      if t and not warm[t] and not slow[t] then warm[t] = true; stack[#stack + 1] = t end
+    end
+    add(b.fall)
+    for _, ins in ipairs(b.body) do add(ins.dstb) end
+  end
+  -- layout: hot trace, other warm chains (original order), then the
+  -- cold part: slow chains
+  local placed, hot, cold = {}, {}, {}
+  local function chain (bi, list)
+    while bi and not placed[bi] do
+      placed[bi] = true; list[#list + 1] = bi
+      bi = blocks[bi].fall
+    end
+  end
+  chain(1, hot)
+  for bi = 1, #blocks do
+    if warm[bi] and not placed[bi] then chain(bi, hot) end
+  end
+  for bi = 1, #blocks do
+    if reach[bi] and not placed[bi] then chain(bi, cold) end
+  end
+  -- items to encode: per part, a sequence of { ins | jmp to block }
+  local parts = { {}, {} }
+  for p, list in ipairs({ hot, cold }) do
+    local seq = parts[p]
+    for j, bi in ipairs(list) do
+      local b = blocks[bi]
+      b.part = p
+      seq[#seq + 1] = { label = bi }
+      for _, ins in ipairs(b.body) do seq[#seq + 1] = { ins = ins } end
+      if b.fall and list[j + 1] ~= b.fall then
+        seq[#seq + 1] = { ins = { br = "jmp", dstb = b.fall, rel = {} } }
+      end
+    end
+  end
+  -- relaxation: grow short branches that do not fit
+  local long = {}
+  local hsize
+  local addr = {}
+  local function size (e)
+    local ins = e.ins
+    if not ins then return 0 end
+    if ins.br then
+      if ins.hole or blocks[ins.dstb].part ~= e.part or long[e] then
+        return ins.br == "jmp" and 5 or 6
+      end
+      return 2
+    end
+    return ins.len
+  end
+  for p = 1, 2 do for _, e in ipairs(parts[p]) do e.part = p end end
+  for _ = 1, 100 do
+    local o = 0
+    for p = 1, 2 do
+      if p == 2 then hsize = o end
+      for _, e in ipairs(parts[p]) do
+        e.addr = o
+        if e.label then addr[e.label] = o end
+        o = o + size(e)
+      end
+    end
+    local grew = false
+    for p = 1, 2 do
+      for _, e in ipairs(parts[p]) do
+        local ins = e.ins
+        if ins and ins.br and not ins.hole and not long[e] and
+           blocks[ins.dstb].part == p then
+          local d = addr[ins.dstb] - (e.addr + 2)
+          if d < -128 or d > 127 then long[e] = true; grew = true end
+        end
+      end
+    end
+    if not grew then break end
+  end
+  -- encode
+  local out, nrel = {}, {}
+  for p = 1, 2 do
+    for _, e in ipairs(parts[p]) do
+      local ins = e.ins
+      if ins then
+        local a = e.addr
+        if ins.br then
+          local op = ins.br == "jmp" and "\xe9" or string.char(0x0f, 0x80 | ins.cc)
+          if ins.hole then
+            out[#out + 1] = op .. "\0\0\0\0"
+            nrel[#nrel + 1] = { offset = a + #op, kind = "PC32", target = "HOLE",
+                                id = ins.hole.id, addend = -4 }
+          elseif blocks[ins.dstb].part ~= p then
+            out[#out + 1] = op .. "\0\0\0\0"
+            nrel[#nrel + 1] = { offset = a + #op, kind = "PC32", target = "LOCAL",
+                                id = "-4", addend = addr[ins.dstb] }
+          elseif long[e] then
+            out[#out + 1] = op .. string.pack("<i4", addr[ins.dstb] - (a + #op + 4))
+          else
+            local sop = ins.br == "jmp" and 0xeb or (0x70 | ins.cc)
+            out[#out + 1] = string.char(sop) .. string.pack("<i1", addr[ins.dstb] - (a + 2))
+          end
+        else
+          out[#out + 1] = code:sub(ins.s + 1, ins.s + ins.len)
+          for _, r in ipairs(ins.rel) do
+            local nr = {}
+            for kk, v in pairs(r) do nr[kk] = v end
+            nr.offset = a + (r.offset - ins.s)
+            nrel[#nrel + 1] = nr
+          end
+        end
+      end
+    end
+  end
+  st.code = table.concat(out)
+  st.hsize = hsize
+  st.relocs = nrel
+  table.sort(st.relocs, function (a, b) return a.offset < b.offset end)
+  return true
+end
+
+-------------------------------------------------------------------------------
 -- Extraction and validation of one object
 -------------------------------------------------------------------------------
 local SHF_WRITE, SHF_ALLOC, SHF_EXEC = 1, 2, 4
@@ -186,6 +471,7 @@ local function extract (elf, set)
     end
   end
   -- stencils
+  local dis = disasm(path) or fail("%s: cannot run objdump -d", path)
   for _, sym in pairs(elf.syms) do
     local name = sym.name:match("^jit_st_([%w_]+)$")
     if name and sym.type == 2 and sym.shndx ~= 0 then
@@ -267,9 +553,13 @@ local function extract (elf, set)
         st.relocs[#st.relocs + 1] = rec
       end
       table.sort(st.relocs, function (a, b) return a.offset < b.offset end)
-      -- trailing 'jmp rel32' to a code hole: strippable when it targets
-      -- the next emitted code
-      local n = #code
+      if not relayout(st, dis[sec.name]) then
+        st.code, st.relocs, st.hsize = code, { table.unpack(st.relocs) }, #code
+      end
+      code = st.code
+      -- trailing 'jmp rel32' (of the main part) to a code hole: strippable
+      -- when it targets the next emitted code
+      local n = st.hsize
       for _, r in ipairs(st.relocs) do
         if r.offset == n - 4 and r.target == "HOLE" and r.kind == "PC32" and
            r.addend == -4 and code:byte(n - 4) == 0xe9 then
@@ -379,9 +669,9 @@ for _, sname in ipairs(setorder) do
   w("static const JitStencil jit_%s_stencils[JIT_NSTENCILS] = {\n", sname)
   for _, n in ipairs(names) do
     local st = set.stencils[n]
-    w("  { jit_%s_code_%s, %s, %d, %d, %s },  /* %s */\n", sname, n,
+    w("  { jit_%s_code_%s, %s, %d, %d, %s, %d },  /* %s */\n", sname, n,
       #st.relocs > 0 and string.format("jit_%s_rel_%s", sname, n) or "NULL",
-      #st.code, #st.relocs, st.tail or "-1", n)
+      st.hsize, #st.relocs, st.tail or "-1", #st.code - st.hsize, n)
   end
   w("};\n")
   w("static const unsigned char jit_%s_rodata[] __attribute__((aligned(%d))) = {\n%s\n};\n",

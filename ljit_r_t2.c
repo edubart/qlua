@@ -230,6 +230,7 @@ typedef struct T2Item {
   int kc;              /* pool index or -1 */
   uint64_t pc0, pc1;
   uint32_t off, size;
+  uint32_t coff;       /* offset of the stencil's cold part */
 } T2Item;
 
 /* exit kinds */
@@ -1174,6 +1175,13 @@ static int emitregion (R2 *R, CallInfo *ci) {
     }
     codesize += item->size;
   }
+  /* cold parts (relaid-out stencils' slow blocks) after the hot code */
+  for (it = 0; it < R->nitems; it++) {
+    T2Item *item = &R->items[it];
+    const JitStencil *st = luaJ_stencil(R->L, item->st);
+    item->coff = (uint32_t)codesize;
+    codesize += st->csize;
+  }
   total = (poolsize + codesize + 15) & ~(size_t)15;
   blk = luaJ_codealloc(R->L, total);
   if (blk == NULL) return fail(R, "no code space");
@@ -1183,12 +1191,15 @@ static int emitregion (R2 *R, CallInfo *ci) {
     T2Item *item = &R->items[it];
     const JitStencil *st = luaJ_stencil(R->L, item->st);
     unsigned char *P = code + item->off;
+    unsigned char *cold = code + item->coff - st->size;  /* image-based */
     int k;
     memcpy(P, st->code, item->size);
+    if (st->csize) memcpy(cold + st->size, st->code + st->size, st->csize);
     for (k = 0; k < st->nrel; k++) {
       const JitReloc *rel = &st->rel[k];
       uint64_t hv = 0;
-      if (rel->offset >= item->size) continue;  /* stripped tail */
+      if (rel->offset >= item->size && rel->offset < st->size)
+        continue;  /* in the stripped tail jump */
       if (rel->target == JIT_T_HOLE) {
         Ref *rr = holeref(item, rel->id);
         if (rr != NULL) {
@@ -1209,7 +1220,7 @@ static int emitregion (R2 *R, CallInfo *ci) {
           default: R->why = "unknown hole"; goto bad;
         }
       }
-      if (!luaJ_patchreloc(R->L, P, rel, hv)) { R->why = "patch"; goto bad; }
+      if (!luaJ_patchreloc(R->L, st, P, cold, rel, hv)) { R->why = "patch"; goto bad; }
     }
   }
   if (total > poolsize + codesize)
