@@ -67,6 +67,7 @@ Geomean ratios over the 12 benchmarks. A ratio above 1 means qlua is faster. "wi
 |:---|:---|:---|:---|---:|---:|---:|---:|---:|
 | M0 baseline | 2026-12-20 | febad3d2 (+bench/) | full: env-fail at files.lua:814 only; `_port`: final OK | — | — | — | — | — |
 | M2 tier-1 JIT | 2026-12-20 | 1be67e40 (+M2 files) | `_port` final OK (JIT off, thr0); gate --full ALL PASS | 0.97 | 1.72 | 1.25 | 0.35 | 0 |
+| M3 tier-1 perf round | 2026-12-20 | 2bb9f9c3 (+report) | `_port` final OK (JIT off, thr0, `make JIT=0`); gate --full ALL PASS | 1.03 | 2.05 | 1.49 | 0.42 | 0 |
 
 Gap to close: LuaJIT (JIT on) is 4.88x faster than stock (geomean), and `luajit -joff` is 1.38x faster. qlua-jit must beat 4.88x vs stock to reach the goal. qlua-interp's bar is 1.38x.
 
@@ -142,3 +143,69 @@ Opcodes: 84 of 85 have native stencils. Only EXTRAARG has none; it is consumed b
 - qlua-interp is 0.97x stock. fannkuch (0.85x) and heapsort (0.86x) are slower than stock with the JIT off; this needs a look at the interpreter-side JIT hooks.
 - nbody and richards spend 30-50% of their time in out-of-line table calls (`luaH_getshortstr`, `luaH_psetshortstr`; for richards also `luaV_finishget`, `luaH_get`, `luaT_gettm_` from SELF/GETFIELD that go through an `__index` table, and `luaD_pretailcall`). Next step: inline GETFIELD/SETFIELD with a KC_HASH slot prediction, and a fast path for `__index`-table chains.
 - spectralnorm and mandelbrot spend over 99% of their time in stencil code, with no exits and no helpers. The cost is the per-instruction load/type-check/store through the Lua stack (no values kept in registers) and, for spectralnorm, a full CALL/RETURN1 per element (20.7M calls). The next steps are tier-2 register-held floats and integers in loops, and cheaper call/return or inlining of small leaf functions.
+
+### M3 — tier-1 performance round (2026-12-20)
+
+Four tracks (calls, tables, emit, runtime) merged on top of M2, in that order, one at a time, with `testes-jit/gate.sh` after each merge. Every merge was clean: the tracks touched disjoint files. Source: `bench/results/m3-tier1-perf.md` (stock, luajit-joff and luajit reused from m0-baseline; qlua measured on CPU 2 at merge commit 2bb9f9c3). The run took 17.8 s..
+
+| bench | stock (s) | qlua-interp (s) | qlua-jit (s) | luajit-joff (s) | luajit (s) | interp x vs stock | jit x vs stock | jit x vs luajit-joff | jit x vs luajit |
+|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| binarytrees | 0.389 | 0.282 | 0.159 | 0.238 | 0.153 | 1.38 | 2.45 | 1.50 | 0.97 |
+| closures | 0.301 | 0.287 | 0.135 | 0.198 | 0.125 | 1.05 | 2.24 | 1.47 | 0.93 |
+| fannkuch | 0.299 | 0.297 | 0.121 | 0.243 | 0.065 | 1.01 | 2.47 | 2.01 | 0.54 |
+| fib | 0.316 | 0.337 | 0.098 | 0.241 | 0.030 | 0.94 | 3.22 | 2.45 | 0.30 |
+| heapsort | 0.292 | 0.291 | 0.137 | 0.234 | 0.107 | 1.00 | 2.14 | 1.71 | 0.78 |
+| json | 0.301 | 0.291 | 0.251 | 0.269 | 0.185 | 1.04 | 1.20 | 1.07 | 0.74 |
+| mandelbrot | 0.310 | 0.313 | 0.131 | 0.183 | 0.034 | 0.99 | 2.37 | 1.40 | 0.26 |
+| nbody | 0.304 | 0.300 | 0.196 | 0.183 | 0.025 | 1.01 | 1.55 | 0.93 | 0.13 |
+| richards | 0.314 | 0.311 | 0.140 | 0.218 | 0.045 | 1.01 | 2.24 | 1.55 | 0.32 |
+| sieve | 0.301 | 0.298 | 0.179 | 0.280 | 0.103 | 1.01 | 1.68 | 1.56 | 0.58 |
+| spectralnorm | 0.443 | 0.460 | 0.148 | 0.335 | 0.018 | 0.96 | 2.98 | 2.25 | 0.12 |
+| strings | 0.296 | 0.300 | 0.248 | 0.201 | 0.121 | 0.99 | 1.19 | 0.81 | 0.49 |
+| **geomean** |  |  |  |  |  | **1.03** | **2.05** | **1.49** | **0.42** |
+
+Speedup versus M2 (`bench/run.sh --compare m2-tier1 m3-tier1-perf`, M2 time / M3 time):
+
+| bench | qlua-interp | qlua-jit |
+|:---|---:|---:|
+| binarytrees | 1.38 | 1.75 |
+| closures | 0.97 | 1.17 |
+| fannkuch | 1.18 | 1.16 |
+| fib | 0.93 | 1.13 |
+| heapsort | 1.16 | 1.16 |
+| json | 1.09 | 1.10 |
+| mandelbrot | 0.98 | 1.01 |
+| nbody | 1.03 | 1.20 |
+| richards | 1.01 | 1.64 |
+| sieve | 1.01 | 1.06 |
+| spectralnorm | 0.98 | 1.09 |
+| strings | 0.99 | 1.03 |
+| **geomean** | **1.05** | **1.19** |
+
+What each track changed:
+
+- Calls (`ljit_s_call.c`, `ljit_r_call.c`): the CALL fast path has no stack frame; the slow path is tail-called into a `preserve_none` helper `luaJ_h_callslow`. Compiled Lua callees return straight to the caller's CONT. TAILCALL is native for compiled Lua callees with no upvalues to close (`luaJ_h_tailslow` covers the rest and replaces `luaJ_h_tailcall`).
+- Tables (`ljit_s_table.c`): GETFIELD/SELF/GETTABUP inline the short-string chain walk from the KC_HASH main position, plus the class idiom (`__index` is a plain table with no further metatable). SETFIELD/SETTABUP set live keys and safe dead keys inline with the GC barrier. GETTABLE/GETI/SETTABLE/SETI have array-part fast paths; an absent key in a table with no metatable reads nil inline.
+- Emit (`lvm.c`, `ljit.c`, `ljit.h`): the interpreter's JIT hooks are one test at `returning` that calls the cold `luaJ_hotentry` (replaces `luaJ_hotcall`). This fixed the M2 interpreter regression on fannkuch (0.85x to 1.01x stock) and heapsort (0.86x to 1.00x). The planned peephole and stencil branch-shape work was not started.
+- Runtime (`lauxlib.c`, `lstring.c`): `luaL_newstate` installs a pooled small-object allocator (32 classes of 16 bytes up to 512 bytes, 64 KB chunks, no block header); ltests and asan builds keep their own allocators. `internshrstr` compares the stored hash before length and `memcmp`.
+
+New differential cases: `call_tail_fast.lua`, `table_fastpaths.lua`, `rt_alloc_pool.lua`.
+
+Gate on the merged tree: `testes-jit/gate.sh` ALL PASS after each of the four merges. `gate.sh --full` ALL PASS (release, ltests, asan, hardstack x off/thr0/exit). `diff.sh` 104 cases ALL SAME. `fuzz.sh` 200/200 ok. The upstream suite (`_port`, piped stdin) ends with `final OK` under `LUA_JIT_THRESHOLD=0`, under `LUA_JIT=0`, and in a scratch copy built with `make JIT=0`. The benchmark runner verified every output. Nothing was dropped.
+
+Claimed gains versus the merged result:
+
+- The calls, tables and runtime gains add up as claimed or better. richards went from 0.230 to 0.140 s (tables 0.154 plus the TAILCALL work). binarytrees went from 0.277 to 0.159 s, almost all from the allocator. closures went from 0.158 to 0.135 s.
+- nbody is 0.196 s (confirmed by a second run at 0.195 s). The tables track measured 0.180 s on CPU 6 under load. Its cycle counts (1328M to 1054M, -21%) match the 1.20x seen here, so the 0.180 s wall time did not reproduce on CPU 2.
+- qlua-interp fib is 0.94x stock (M2: 1.01x) and spectralnorm 0.96x. The emit track reported this. Its own fix only changed fannkuch and heapsort.
+- mandelbrot did not move (1.01x), because no track changed the arithmetic or compare stencils.
+
+Benchmarks ahead of LuaJIT (JIT on): none. binarytrees (0.97x) and closures (0.93x) are within 3-7%. qlua-jit now beats `luajit -joff` on 10 of 12 (all but nbody 0.93x and strings 0.81x).
+
+Top remaining bottlenecks:
+
+- Numeric loops (mandelbrot, spectralnorm, nbody, fannkuch): every value is loaded, type-checked and stored through the Lua stack. The parallel specializing tier is meant to remove this. Compare stencils still jump twice (jcc to a local `jmp TARGET`), and the integer arithmetic path ends in an internal `jmp CONT`. The emitter peephole planned for the emit track is still open.
+- Calls: fib runs about 96 instructions per invocation (CALL about 28, RETURN1 about 20, entry about 7). The next steps are a second entry point that skips the missing-parameter check, and dropping `savedpc` and the `ci->next` checks. C builtins (`math.sqrt` in nbody) still go through `luaD_precall` and `luaD_poscall`.
+- Tables: about 30% of field probes in nbody and richards are off their main position. A per-site cached node index is the next step. SETFIELD/GETTABLE stencils still have a `sub/add rsp` frame on the fast path.
+- Strings and json: the pattern matcher (`match`, `singlematch`, `classend`: 12-17%), C-function call overhead (8-9%) and `table.concat`/`luaL_addvalue`.
+- binarytrees: GC (traverse, sweep, free) plus `luaH_resize` for fresh tables (about 5%).
