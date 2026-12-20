@@ -40,8 +40,46 @@ local function expr(d)
   if r == 11 then return "(" .. expr(d + 1) .. ")[" .. expr(d + 1) .. "]" end
   return "sel(" .. R(3) .. ", " .. expr(d + 1) .. ", " .. expr(d + 1) .. ")"
 end
+-- tier-2 kernel: a numeric loop over locals only (int/float mixes, type
+-- changes, extremes, mod/idiv by registers, early exits)
+local numk = {"0", "1", "-1", "2", "3", "7", "-3", "0.5", "-2.5", "0.0", "-0.0",
+  "1e308", "(1/0)", "(0/0)", "MX", "MN", "2^53", "9007199254740993", "(MX - 1)"}
+local numops = {"+", "-", "*", "/", "//", "%", "&", "|", "~", "<<", ">>", "+", "*", "-"}
+local function nexpr(d)
+  local r = R(8)
+  if d > 1 or r <= 3 then
+    if R(3) == 1 then return pick(numk) end
+    return pick{"a", "b", "c", "n"}
+  end
+  if r == 4 then return "(- " .. nexpr(d + 1) .. ")" end
+  return "(" .. nexpr(d + 1) .. " " .. pick(numops) .. " " .. nexpr(d + 1) .. ")"
+end
+local function ncmp()
+  return nexpr(1) .. " " .. pick{"<", "<=", "==", "~=", ">", ">="} .. " " .. nexpr(1)
+end
+local function kernel()
+  local s = {"do local MX, MN = math.maxinteger, math.mininteger; local a, b, c = " .. pick(numk) .. ", " .. pick(numk) .. ", " .. pick(numk) .. "; local n = 0; "}
+  local hdr = R(3)
+  if hdr == 1 then s[#s + 1] = "while n < " .. R(9) .. " do "
+  elseif hdr == 2 then s[#s + 1] = "for i = " .. pick{"1", "-3", "0.5", "MX - 3", "a"} .. ", " ..
+    pick{"5", "2.5", "MX", "-1", "b"} .. ", " .. pick{"1", "2", "-1", "0.25"} .. " do if n > 8 then break end; "
+  else s[#s + 1] = "repeat " end
+  for _ = 1, R(4) do
+    local k = R(6)
+    if k <= 3 then s[#s + 1] = pick{"a", "b", "c"} .. " = " .. nexpr(0) .. "; "
+    elseif k == 4 then s[#s + 1] = "if " .. ncmp() .. " then " .. pick{"a", "b", "c"} .. " = " .. nexpr(0) .. " end; "
+    elseif k == 5 then s[#s + 1] = "if " .. ncmp() .. " then break end; "
+    else s[#s + 1] = pick{"a", "b", "c"} .. " = " .. pick{"a", "b", "c"} .. "; " end
+  end
+  s[#s + 1] = "n = n + 1; "
+  if hdr == 3 then s[#s + 1] = "until n >= " .. R(9) .. "; " else s[#s + 1] = "end; " end
+  s[#s + 1] = "out(a, b, c, n) end"
+  return table.concat(s)
+end
+
 local function stmt(d)
-  local r = R(14)
+  local r = R(16)
+  if r >= 15 then return kernel() end
   if r <= 5 then return var() .. " = cap(" .. expr() .. ")" end
   if r == 6 then return "t[" .. expr(2) .. "] = cap(" .. expr() .. ")" end
   if r == 7 then return "out(" .. expr() .. ")" end

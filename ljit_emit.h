@@ -156,6 +156,7 @@ typedef struct JitCtx {
   int sizecode;
   JitPcInfo *pcinfo;     /* [sizecode] */
   struct JitState *js;
+  void *t2;              /* tier-2 regions (ljit_t2.h) or NULL */
 } JitCtx;
 
 
@@ -176,5 +177,17 @@ LUAJ_FUNC int luaJ_select_arith (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_cmp (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_table (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_loop (JitCtx *J, int pc);
+
+/* tier-2 emitter support (ljit.c, for ljit_r_t2.c) */
+LUAJ_FUNC const JitStencil *luaJ_stencil (lua_State *L, int st);
+LUAJ_FUNC int luaJ_findstencil (const char *name);
+LUAJ_FUNC unsigned char *luaJ_codealloc (lua_State *L, size_t size);
+LUAJ_FUNC int luaJ_codeseal (lua_State *L, unsigned char *code, size_t size);
+LUAJ_FUNC void luaJ_codefree (struct JitState *js, unsigned char *code,
+                              size_t size);
+LUAJ_FUNC int luaJ_patchreloc (lua_State *L, unsigned char *code,
+                               const JitReloc *R, uint64_t hv);
+LUAJ_FUNC const void *luaJ_pcaddr (const Proto *p, int pc);
+LUAJ_FUNC int luaJ_statson (lua_State *L);
 
 #endif

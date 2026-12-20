@@ -37,6 +37,7 @@
 #include "lvm.h"
 
 #include "ljit_emit.h"
+#include "ljit_t2.h"
 #define JIT_STENCIL_TABLES
 #include "ljit_stencils.h"
 
@@ -110,6 +111,7 @@ typedef struct JitProto {
   uint32_t *nexec;              /* LUA_JIT_STATS: per-pc counters (data) */
   unsigned long nexits;
   int sizecode;
+  void *t2;                     /* tier-2 regions (ljit_r_t2.c) or NULL */
 } JitProto;
 
 
@@ -175,7 +177,7 @@ void luaJ_closestate (lua_State *L) {
   JitState *js = G(L)->jit;
   int i;
   if (js == NULL) return;
-  if (js->stats) printstats(js);
+  if (js->stats) { printstats(js); luaJ_t2_printstats(); }
   for (i = 0; i < NCLASSES; i++) {
     FreeBlock *b, *nb;
     for (b = js->code.cls[i]; b; b = nb) { nb = b->next; free(b); }
@@ -647,6 +649,7 @@ static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
     case JIT_HOLE_KC: return (uint64_t)(uintptr_t)kslot(jp, p, c);
     case JIT_HOLE_KBX: return (uint64_t)(uintptr_t)kslot(jp, p, bx);
     case JIT_HOLE_KAX: return (uint64_t)(uintptr_t)kslot(jp, p, ax);
+    case JIT_HOLE_T2REF: return luaJ_t2_ref(C->J.t2, pc);
     case JIT_HOLE_NEXEC:
       return (uint64_t)(uintptr_t)(jp->nexec ? jp->nexec + pc
                                    : (uint32_t *)kslot(jp, p, -1));
@@ -706,6 +709,7 @@ static int patchitem (Comp *C, JitProto *jp, int it) {
 static void freejp (JitState *js, JitProto *jp) {
   if (jp->codesize) heapfree(&js->code, jp->codeoff, jp->codesize);
   if (jp->datasize) heapfree(&js->data, jp->dataoff, jp->datasize);
+  luaJ_t2_free(js, jp->t2);
   free(jp->pcmap);
   free(jp);
 }
@@ -746,6 +750,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
     if ((isarith(op) || iscmp(op)) && C.J.pcinfo[pc].st != JIT_ST_exit)
       C.J.pcinfo[pc + 1].flags |= PF_CONSUMED;  /* MMBIN*, JMP */
   }
+  jp->t2 = C.J.t2 = luaJ_t2_select(&C.J);  /* tier-2 back-edges */
   /* layout: prologue, hot stream, out-of-line stream, stubs */
   entryit = additem(&C, JIT_ST_entry, 0, I_ENTRY);
   for (pc = 0; pc < n; pc++) {
@@ -935,6 +940,82 @@ void luaJ_interp (lua_State *L, CallInfo *ci) {
   }
   if (js != NULL && js->stats)
     js->nexit[GET_OPCODE(*ci->u.l.savedpc)]++;
+}
+
+
+/*
+** Tier-2 emitter support (ljit_r_t2.c): stencils, code blocks in the
+** arena (RW until sealed) and relocation patching.
+*/
+const JitStencil *luaJ_stencil (lua_State *L, int st) {
+  return &G(L)->jit->set->st[st];
+}
+
+int luaJ_findstencil (const char *name) {
+  int lo = 0, hi = JIT_NSTENCILS - 1;
+  while (lo <= hi) {  /* names are sorted (ljitgen) */
+    int mid = (lo + hi) / 2;
+    int c = strcmp(jit_stencil_names[mid], name);
+    if (c == 0) return mid;
+    else if (c < 0) lo = mid + 1;
+    else hi = mid - 1;
+  }
+  return findstencil(name);
+}
+
+unsigned char *luaJ_codealloc (lua_State *L, size_t size) {
+  JitState *js = G(L)->jit;
+  uint32_t off;
+  if (js == NULL || js->arena == NULL) return NULL;
+  off = heapalloc(&js->code, size);
+  if (off == 0) return NULL;
+  if (!setprot(js, off, size, PROT_READ | PROT_WRITE)) {
+    heapfree(&js->code, off, size);
+    return NULL;
+  }
+  js->codebytes += size;
+  return js->arena + off;
+}
+
+int luaJ_codeseal (lua_State *L, unsigned char *code, size_t size) {
+  JitState *js = G(L)->jit;
+  jit_arch_flush(code, size);
+  if (!setprot(js, (uint32_t)(code - js->arena), size,
+               PROT_READ | PROT_EXEC)) {
+    js->on = 0;
+    return 0;
+  }
+  return 1;
+}
+
+void luaJ_codefree (struct JitState *js, unsigned char *code, size_t size) {
+  heapfree(&js->code, (uint32_t)(code - js->arena), size);
+}
+
+/* patch relocation 'R' of a stencil copied at 'code'; 'hv' is the value
+   of its hole (when R is a hole reference) */
+int luaJ_patchreloc (lua_State *L, unsigned char *code, const JitReloc *R,
+                     uint64_t hv) {
+  JitState *js = G(L)->jit;
+  uint64_t v;
+  switch (R->target) {
+    case JIT_T_HOLE: v = hv; break;
+    case JIT_T_HELPER: v = (uint64_t)(uintptr_t)js->helpers[R->id]; break;
+    case JIT_T_SELF: v = (uint64_t)(uintptr_t)code; break;
+    case JIT_T_RODATA: v = (uint64_t)(uintptr_t)js->rodata; break;
+    default: return 0;
+  }
+  v += (uint64_t)(int64_t)R->addend;
+  return jit_arch_patch(code + R->offset, R->kind, v);
+}
+
+/* generic (tier-1) code address of 'pc' of compiled 'p' */
+const void *luaJ_pcaddr (const Proto *p, int pc) {
+  return p->jit->code + p->jit->pcmap[pc];
+}
+
+int luaJ_statson (lua_State *L) {
+  return G(L)->jit != NULL && G(L)->jit->stats;
 }
 
 

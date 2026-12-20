@@ -41,6 +41,7 @@ local HOLES = {
   { "PC0", "u64" }, { "PC1", "u64" }, { "PC2", "u64" },
   { "KB", "data" }, { "KC", "data" }, { "KBX", "data" }, { "KAX", "data" },
   { "NEXEC", "data" },
+  { "T2REF", "u64" },
 }
 local HOLEIDX = {}
 for i, h in ipairs(HOLES) do HOLEIDX[h[1]] = { id = i - 1, cls = h[2] } end

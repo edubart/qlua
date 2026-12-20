@@ -195,6 +195,7 @@ ljit_stencils.h: $(BOOT_T) ljitgen.lua $(JIT_S_O)
 
 ljit.o $(JIT_R_O): ljit_stencils.h ljit.h ljit_emit.h
 ljit.o: ljit_x86_64.h
+ljit.o ljit_r_t2.o ljit_s_t2.base.o: ljit_t2.h
 $(ALL_O): ljit.h
 
 depend:
