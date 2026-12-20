@@ -90,11 +90,15 @@ RM= rm -f
 
 
 # Build layout.  The default compiles the core, the standard libraries
-# and the JIT runtime as ONE translation unit (onelua.c with MAKE_LIB, see
-# there): internal functions become static and GCC inlines across modules.
-# 'make SEPARATE=1' compiles every file separately (the upstream layout).
+# and the JIT runtime as ONE translation unit (onelua.c with MAKE_LIB and
+# ONELUA_NOVM, see there), GCC inlining across modules, except lvm.c, which
+# is its own unit: in the amalgam GCC inlined JIT entry and call helpers
+# into luaV_execute and the shifted dispatch code cost the interpreter up
+# to 12% in front-end bubbles (M10).  'make ONEVM=1' puts lvm.c in the
+# amalgam too; 'make SEPARATE=1' compiles every file separately (upstream).
 # 'make pgo' is an optional profile-guided build (see 'pgo' below).
 SEPARATE=
+ONEVM=
 
 # Copy-and-patch JIT (ljit*.c).  'make JIT=0' builds the stock
 # interpreter only.  With JIT=1 (default) the JIT is built when the
@@ -157,7 +161,13 @@ LIBS = -lm
 
 CORE_T=	liblua.a
 ifeq ($(SEPARATE),)
+ifeq ($(ONEVM),)
+CORE_O=	onelib.o lvm.o
+ONE_CFLAGS= -DONELUA_NOVM
+else
 CORE_O=	onelib.o
+ONE_CFLAGS=
+endif
 AUX_O=
 LIB_O=
 else
@@ -192,7 +202,10 @@ $(CORE_T): $(CORE_O) $(AUX_O) $(LIB_O)
 # the amalgamation: core + libraries + JIT runtime (onelua.c lists the
 # ljit_r_*.c files; check it lists all of them)
 onelib.o: onelua.c $(JIT_GEN)
-	$(CC) $(CFLAGS) $(PGO_CFLAGS) -DMAKE_LIB -c onelua.c -o $@
+	$(CC) $(CFLAGS) $(PGO_CFLAGS) $(ONE_CFLAGS) -DMAKE_LIB -c onelua.c -o $@
+
+lvm.o: lvm.c
+	$(CC) $(CFLAGS) $(PGO_CFLAGS) -c lvm.c -o $@
 
 # Optional profile-guided build of the amalgamation (never the stencils,
 # whose code must stay exactly as compiled): 'make pgo' builds an
@@ -212,12 +225,12 @@ PGO_CFLAGS= -fprofile-use -fprofile-correction -fprofile-partial-training \
 endif
 
 pgo:
-	$(RM) -r $(PGO_DIR) onelib.o $(CORE_T) $(LUA_T)
+	$(RM) -r $(PGO_DIR) $(CORE_O) $(CORE_T) $(LUA_T)
 	$(MAKE) PGO=gen $(LUA_T)
 	cd bench && for b in $(PGO_TRAIN); do \
 	  LUA_JIT=0 timeout 60 ../$(LUA_T) $$b.lua >/dev/null || exit 1; \
 	  LUA_JIT=1 timeout 60 ../$(LUA_T) $$b.lua >/dev/null || exit 1; done
-	$(RM) onelib.o $(CORE_T) $(LUA_T)
+	$(RM) $(CORE_O) $(CORE_T) $(LUA_T)
 	$(MAKE) PGO=use
 
 ifeq ($(JIT_OK)/$(SEPARATE),1/)

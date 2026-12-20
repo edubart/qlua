@@ -72,13 +72,18 @@
 
 #include "luaconf.h"
 
-/* do not export internal symbols */
+/* do not export internal symbols.  ONELUA_NOVM (the hybrid build, see
+   the makefile) leaves lvm.c out, to be compiled as its own translation
+   unit: internal symbols then keep their default (hidden extern)
+   linkage, so that lvm.o can reach them and they can reach lvm.o. */
+#if !defined(ONELUA_NOVM)
 #undef LUAI_FUNC
 #undef LUAI_DDEC
 #undef LUAI_DDEF
 #define LUAI_FUNC	static
 #define LUAI_DDEC(def)	/* empty */
 #define LUAI_DDEF	static
+#endif
 
 /* core -- used by all */
 #include "lzio.c"
@@ -99,7 +104,9 @@
 #include "lstring.c"
 #include "ltable.c"
 #include "ldo.c"
+#if !defined(ONELUA_NOVM)
 #include "lvm.c"
+#endif
 #include "lapi.c"
 
 /* auxiliary library -- used by all */
