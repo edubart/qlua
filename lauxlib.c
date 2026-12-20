@@ -26,6 +26,7 @@
 
 #include "lauxlib.h"
 #include "llimits.h"
+#include "lmem.h"
 
 
 /*
@@ -1095,163 +1096,9 @@ void *luaL_alloc (void *ud, void *ptr, size_t osize, size_t nsize) {
 
 
 /*
-** {======================================================================
-** Small-object pool allocator used by 'luaL_newstate'.
-** Blocks up to POOL_MAXSMALL bytes come from per-size-class free lists
-** carved out of POOL_CHUNK-byte chunks obtained from 'malloc'; larger
-** blocks go straight to malloc/realloc/free. Blocks have no header: the
-** class of a block is recomputed from the size Lua passes back ('osize'),
-** which Lua always gives exactly. Size classes are multiples of 16 bytes,
-** so every block keeps malloc's 16-byte alignment. The pool counts its
-** live blocks (plus one reference held by 'luaL_newstate' while the
-** state is being built); when the count drops to zero, which happens
-** when 'lua_close' frees the main block, all chunks go back to malloc.
-** Only the default allocator changes: 'luaL_alloc' itself is untouched,
-** and Lua's own memory accounting (GC pacing, memory errors) is based on
-** the requested sizes, so it is unaffected.
-** =======================================================================
+** 'luaL_newstate' installs the core's small-object pool allocator
+** ('luaM_poolalloc', see lmem.c), except under AddressSanitizer.
 */
-
-#if !defined(__SANITIZE_ADDRESS__)  /* (asan keeps plain malloc blocks) */
-
-#define POOL_GRAN	16	/* class granularity (and block alignment) */
-#define POOL_MAXSMALL	512	/* largest pooled block */
-#define POOL_NCLASS	(POOL_MAXSMALL / POOL_GRAN)
-#define POOL_CHUNK	(64 * 1024)	/* bytes per chunk */
-#define POOL_HDR	16	/* chunk header (keeps 16-byte alignment) */
-
-#define poolclass(sz)	(((sz) + (POOL_GRAN - 1)) / POOL_GRAN)
-
-typedef struct PoolFree { struct PoolFree *next; } PoolFree;
-
-typedef struct Pool {
-  PoolFree *freel[POOL_NCLASS + 1];  /* free lists by class (0 unused) */
-  char *bump;  /* next free byte in the current chunk */
-  char *bumpend;  /* end of the current chunk */
-  void *chunks;  /* list of chunks (first word of each = next) */
-  size_t nlive;  /* live blocks + references */
-} Pool;
-
-
-static void pool_destroy (Pool *p) {
-  void *c = p->chunks;
-  while (c != NULL) {
-    void *next = *(void **)c;
-    free(c);
-    c = next;
-  }
-  free(p);
-}
-
-
-static void *pool_refill (Pool *p, size_t c) {
-  size_t sz = c * POOL_GRAN;
-  size_t rest = cast_sizet(p->bumpend - p->bump);
-  char *chunk;
-  if (rest >= POOL_GRAN) {  /* keep the tail of the old chunk */
-    PoolFree *b = (PoolFree *)p->bump;
-    size_t rc = rest / POOL_GRAN;  /* rest < sz <= POOL_MAXSMALL */
-    b->next = p->freel[rc];
-    p->freel[rc] = b;
-  }
-  chunk = (char *)malloc(POOL_CHUNK);
-  if (chunk == NULL) {
-    p->bump = p->bumpend = NULL;
-    return NULL;
-  }
-  *(void **)chunk = p->chunks;
-  p->chunks = chunk;
-  p->bump = chunk + POOL_HDR + sz;
-  p->bumpend = chunk + POOL_CHUNK;
-  return chunk + POOL_HDR;
-}
-
-
-l_sinline void *pool_get (Pool *p, size_t c) {
-  PoolFree *b = p->freel[c];
-  if (b != NULL) {
-    p->freel[c] = b->next;
-    return b;
-  }
-  else {
-    size_t sz = c * POOL_GRAN;
-    if (l_likely(cast_sizet(p->bumpend - p->bump) >= sz)) {
-      char *r = p->bump;
-      p->bump = r + sz;
-      return r;
-    }
-    return pool_refill(p, c);
-  }
-}
-
-
-l_sinline void pool_put (Pool *p, void *ptr, size_t c) {
-  PoolFree *b = (PoolFree *)ptr;
-  b->next = p->freel[c];
-  p->freel[c] = b;
-}
-
-
-static void pool_unref (Pool *p) {
-  if (--p->nlive == 0)
-    pool_destroy(p);
-}
-
-
-static void *pool_alloc (void *ud, void *ptr, size_t osize, size_t nsize) {
-  Pool *p = (Pool *)ud;
-  void *nb;
-  if (ptr == NULL) {  /* allocation */
-    if (nsize == 0)
-      return NULL;
-    nb = (nsize <= POOL_MAXSMALL) ? pool_get(p, poolclass(nsize))
-                                  : malloc(nsize);
-    if (nb != NULL)
-      p->nlive++;
-    return nb;
-  }
-  else if (nsize == 0) {  /* deallocation */
-    if (osize <= POOL_MAXSMALL)
-      pool_put(p, ptr, poolclass(osize));
-    else
-      free(ptr);
-    pool_unref(p);
-    return NULL;
-  }
-  else if (osize <= POOL_MAXSMALL) {  /* reallocation of a small block */
-    size_t oc = poolclass(osize);
-    if (nsize <= POOL_MAXSMALL) {
-      size_t nc = poolclass(nsize);
-      if (nc == oc)
-        return ptr;
-      nb = pool_get(p, nc);
-      if (nb == NULL)  /* shrinking must not fail: a larger block is fine */
-        return (nc < oc) ? ptr : NULL;
-    }
-    else {
-      nb = malloc(nsize);
-      if (nb == NULL)
-        return NULL;
-    }
-    memcpy(nb, ptr, (osize < nsize) ? osize : nsize);
-    pool_put(p, ptr, oc);
-    return nb;
-  }
-  else if (nsize > POOL_MAXSMALL)  /* large to large */
-    return realloc(ptr, nsize);
-  else {  /* large to small */
-    nb = pool_get(p, poolclass(nsize));
-    if (nb == NULL)  /* shrinking must not fail: keep the larger block */
-      return ptr;  /* (it is later recycled as a small block) */
-    memcpy(nb, ptr, nsize);
-    free(ptr);
-    return nb;
-  }
-}
-
-#endif
-
-/* }====================================================================== */
 
 
 /*
@@ -1384,13 +1231,11 @@ LUALIB_API lua_State *(luaL_newstate) (void) {
   /* under AddressSanitizer, keep one malloc block per object */
   L = lua_newstate(luaL_alloc, NULL, luaL_makeseed(NULL));
 #else
-  Pool *p = (Pool *)malloc(sizeof(Pool));
+  luaM_Pool *p = luaM_poolnew();  /* holds one reference */
   if (p == NULL)
     return NULL;
-  memset(p, 0, sizeof(Pool));
-  p->nlive = 1;  /* reference held while the state is being built */
-  L = lua_newstate(pool_alloc, p, luaL_makeseed(NULL));
-  pool_unref(p);  /* from now on, the state's blocks keep the pool alive */
+  L = lua_newstate(luaM_poolalloc, p, luaL_makeseed(NULL));
+  luaM_poolunref(p);  /* from now on, the state's blocks keep the pool alive */
 #endif
   if (l_likely(L)) {
     lua_atpanic(L, &panic);

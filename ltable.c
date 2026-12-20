@@ -707,6 +707,23 @@ void luaH_resize (lua_State *L, Table *t, unsigned newasize,
   int lhsize = (nhsize == 0) ? 0 : luaO_ceillog2(nhsize);
   if (newasize > MAXASIZE || lhsize > MAXHBITS || (1u << lhsize) > MAXHSIZE)
     luaG_runerror(L, "table overflow");
+  if (t->asize == 0 && isdummy(t)) {  /* empty table (e.g., from NEWTABLE)? */
+    /* nothing to copy, reinsert or free: allocate the new parts only */
+    if (newasize > 0) {
+      otherarray = allocarray(L, t, newasize);  /* doesn't return if error */
+      if (nhsize > 0 && !allochash(L, t, lhsize)) {  /* hash failed? */
+        luaM_freemem(L, otherarray, concretesize(newasize));  /* free it */
+        luaM_error(L);  /* raise memory error */
+      }
+      t->array = otherarray + newasize;
+      t->asize = newasize;
+      clearNewSlice(t, 0, newasize);
+      *lenhint(t) = newasize / 2u;  /* set a valid initial hint */
+    }
+    else if (nhsize > 0 && !allochash(L, t, lhsize))
+      luaM_error(L);  /* raise memory error */
+    return;
+  }
   origt.flags = t->flags; origt.lsizenode = t->lsizenode;
   origt.asize = t->asize; origt.array = t->array; origt.node = t->node;
   otherarray = allocarray(L, t, newasize);  /* doesn't return if error */
@@ -917,8 +934,11 @@ static void luaH_newkey (lua_State *L, Table *t, const TValue *key,
 
 
 static const TValue *getintfromhash (Table *t, lua_Integer key) {
-  Node *n = hashint(t, key);
+  Node *n;
   lua_assert(!ikeyinarray(t, key));
+  if (isdummy(t))  /* no hash part? (skips the division in 'hashint') */
+    return &absentkey;
+  n = hashint(t, key);
   for (;;) {  /* check whether 'key' is somewhere in the chain */
     if (keyisinteger(n) && keyival(n) == key)
       return gval(n);  /* that's it */
