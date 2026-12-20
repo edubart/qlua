@@ -87,15 +87,13 @@ JIT_STENCIL(NOT) {
 
 
 JIT_STENCIL(GETUPVAL) {
-  LClosure *cl = clLvalue(s2v(ci->func.p));
-  setobj2s(L, JIT_RA, cl->upvals[JIT_U32(B)]->v.p);
+  setobj2s(L, JIT_RA, JIT_UPVAL()->v.p);
   JIT_NEXT();
 }
 
 
 JIT_STENCIL(SETUPVAL) {
-  LClosure *cl = clLvalue(s2v(ci->func.p));
-  UpVal *uv = cl->upvals[JIT_U32(B)];
+  UpVal *uv = JIT_UPVAL();
   TValue *ra = JIT_vRA;
   setobj(L, uv->v.p, ra);
   luaC_barrier(L, uv, ra);  /* cannot run the GC or move the stack */
