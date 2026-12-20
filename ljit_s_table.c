@@ -204,6 +204,17 @@ TValue *t_hgetabsent (const Table *h, const TString *key, int hk,
   }
 }
 
+/*
+** The value tag and the key tag of node 'n' in one 16-bit load (they are
+** adjacent: value tag in the low byte, key tag in the high byte), to test
+** "short-string key with a value of type V" in a single compare.
+*/
+typedef uint16_t __attribute__((may_alias)) t_u16a;
+_Static_assert(offsetof(struct NodeKey, key_tt) ==
+               offsetof(struct NodeKey, tt_) + 1, "Node tag layout");
+#define T_KVTAGS(n)	(*(const t_u16a *)(const void *)&(n)->u.tt_)
+#define T_KV(vt)	((uint16_t)((ctb(LUA_VSHRSTR) << 8) | ctb(vt)))
+
 /* the per-site cache slots of this pc */
 #define T_CACHE0	(&JIT_DATA(NCACHE)[0])
 #define T_CACHE1	(&JIT_DATA(NCACHE)[1])
@@ -236,12 +247,41 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
       setnilvalue(res);  /* result is nil */
       return 1;
     }
-    if (jit_likely(!(mt->flags & (1u << TM_INDEX)))) {  /* may have __index? */
+    {
       TString *ename = G(L)->tmname[TM_INDEX];
-      const TValue *tm = t_hgetshortstr(mt, ename, T_HK_STR, T_CACHE1);
-      if (jit_likely(tm != NULL && ttistable(tm))) {  /* __index a table? */
-        Table *c = hvalue(tm);
-        slot = t_hgetshortstr2(c, key, hk, T_CACHE2, T_CACHE3, isself);
+      Table *c;
+      uint32_t c1 = *T_CACHE1;
+      Node *n1 = T_CNODE(mt, c1);
+      if (jit_likely(T_CVALID(mt, c1)) &&
+          jit_likely(T_KVTAGS(n1) == T_KV(LUA_VTABLE)) &&
+          jit_likely(keyval(n1).gc == obj2gco(ename)))
+        c = hvalue(gval(n1));  /* cached '__index' node holding a table
+                                  (the flags only cache absence) */
+      else if (mt->flags & (1u << TM_INDEX))  /* no __index? */
+        return 0;
+      else {
+        const TValue *tm = t_hgetshortstr(mt, ename, T_HK_STR, T_CACHE1);
+        c = (tm != NULL && ttistable(tm)) ? hvalue(tm) : NULL;
+      }
+      if (jit_likely(c != NULL)) {  /* __index a table? */
+        /* SELF: the method is there, cache its node (2 ways); others:
+           usually an absent field (nil in the instance), so cache the
+           key's main position there, which makes the absence proof one
+           node long in the common case */
+        if (isself) {
+          /* the usual method: a Lua function at the cached node */
+          uint32_t c2 = *T_CACHE2;
+          Node *n2 = T_CNODE(c, c2);
+          if (jit_likely(T_CVALID(c, c2)) &&
+              jit_likely(T_KVTAGS(n2) == T_KV(LUA_VLCL)) &&
+              jit_likely(keyval(n2).gc == obj2gco(key))) {
+            setclLvalue(L, res, clLvalue(gval(n2)));
+            return 1;
+          }
+          slot = t_hgetshortstr2(c, key, hk, T_CACHE2, T_CACHE3, 1);
+        }
+        else
+          slot = t_hgetabsent(c, key, hk, T_CACHE2);
         if (jit_likely(slot != NULL && !isempty(slot))) {
           setobj(L, res, slot);
           return 1;
@@ -383,8 +423,14 @@ JIT_STENCIL_STRAIGHT(GETFIELD) {
 JIT_STENCIL_STRAIGHT(SELF) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
-  setobj2s(L, ra + 1, rb);
-  T_GETSTR(rb, 1)
+  Value v = rb->value_;  /* (loaded once: the tag store aliases it) */
+  lu_byte tt = rawtt(rb);
+  s2v(ra + 1)->value_ = v; settt_(s2v(ra + 1), tt);  /* R[A+1] := R[B] */
+  if (jit_likely(tt == ctb(LUA_VTABLE)) &&
+      jit_likely(t_getstr(L, gco2t(v.gc), tsvalue(JIT_KC), T_HK_KC,
+                          s2v(ra), 1)))
+    JIT_NEXT();
+  T_SLOW()
 }
 
 
