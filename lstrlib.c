@@ -278,6 +278,15 @@ static int str_byte (lua_State *L) {
 }
 
 
+#if defined(LUA_USE_JIT)
+/*
+** Compiled calls (ljit_s_call.c, CALL__intr2) recognize this function by
+** address and compute 'string.byte(s, i)' inline; internal alias, not API.
+*/
+LUAI_FUNC int luaJ_str_byte (lua_State *L) __attribute__((alias("str_byte")));
+#endif
+
+
 static int str_char_aux (lua_State *L) {
   int n = lua_gettop(L);  /* number of arguments */
   int i;
