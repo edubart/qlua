@@ -157,7 +157,14 @@ int luaJ_select_call (JitCtx *J, int pc) {
       int b = getarg(i, POS_B, SIZE_B);
       /* a self call would pass enough arguments to skip the prologue? */
       int self = (b != 0 && b - 1 >= J->p->numparams);
+      /* callee slot just produced by SELF ('obj:m(...)'): a method, never
+         one of the C intrinsics (a choice of layout only: the plain
+         variants are correct for any callee) */
+      int meth = (pc > 0 && GET_OPCODE(luaJ_instr(J, pc - 1)) == OP_SELF &&
+                  GETARG_A(luaJ_instr(J, pc - 1)) == GETARG_A(i));
       J->pcinfo[pc].post = JIT_ST_CALL__post;
+      if (meth && b != 0)
+        return self ? JIT_ST_CALL__self : JIT_ST_CALL;
       if (b == 2 && getarg(i, POS_C, SIZE_C) == 2)  /* one arg., one result */
         return self ? JIT_ST_CALL__intr1self : JIT_ST_CALL__intr1;
       if (b == 3 && getarg(i, POS_C, SIZE_C) == 2)  /* two args., one res. */

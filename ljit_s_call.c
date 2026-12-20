@@ -151,12 +151,16 @@ JIT_STENCIL(CALL__self) {
 ** (recognized by address, see lmathlib.c) and the argument is a number,
 ** compute the result inline, exactly as the C function would (same
 ** result type and value; floor of a float outside the integer range
-** stays a float: slow path).  Not with hooks (the call hook must run).
+** stays a float: slow path).  string.char (lstrlib.c) of an integer in
+** [0, 255] is the pre-interned one-byte string (no allocation, no GC
+** step); any other argument (float, string, out of range) takes the
+** call, which converts or raises the C function's error.  Not with hooks (the call hook must run).
 ** Like a C call with one result, it leaves L->top = ra + 1.
 */
 LUAI_FUNC int luaJ_math_abs (lua_State *L);
 LUAI_FUNC int luaJ_math_floor (lua_State *L);
 LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
+LUAI_FUNC int luaJ_str_char (lua_State *L);
 
 /* address of external function 'f' (RIP-relative, like JIT_ADDR) */
 #define JIT_FNADDR(f)	({ void *v_;  \
@@ -195,6 +199,14 @@ LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
         setivalue(f, n);  \
       }  \
       else if (ttisfloat(x)) { setfltvalue(f, __builtin_fabs(fltvalue(x))); }  \
+      else goto slow;  \
+    }  \
+    else if (fn == JIT_FNADDR(luaJ_str_char)) {  \
+      /* the one-byte strings are pre-interned and never collected */  \
+      if (ttisinteger(x) &&  \
+          l_castS2U(ivalue(x)) <= (lua_Unsigned)UCHAR_MAX) {  \
+        setsvalue(L, f, G(L)->onechar[ivalue(x)]);  \
+      }  \
       else goto slow;  \
     }  \
     else goto slow;  \
