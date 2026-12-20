@@ -1344,6 +1344,9 @@ int luaJ_t1hole (const Proto *p, int pc, int h, uint64_t *v) {
     case JIT_HOLE_NPARAMS: *v = (uint64_t)p->numparams * sizeof(StackValue); break;
     case JIT_HOLE_FSIZE: *v = (uint64_t)p->maxstacksize * sizeof(StackValue); break;
     case JIT_HOLE_ESKIP: *v = (uint64_t)jp->pcmap[0]; break;  /* prologue */
+    case JIT_HOLE_UVB:
+      *v = (uint64_t)(offsetof(LClosure, upvals) + (size_t)b * sizeof(UpVal *));
+      break;
     case JIT_HOLE_SB: *v = (uint64_t)(int64_t)sC2int(getarg(i, POS_B, SIZE_B)); break;
     case JIT_HOLE_SC: *v = (uint64_t)(int64_t)sC2int(getarg(i, POS_C, SIZE_C)); break;
     case JIT_HOLE_SBX: *v = (uint64_t)(int64_t)(bx - OFFSET_sBx); break;
