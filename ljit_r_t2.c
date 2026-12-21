@@ -2599,6 +2599,7 @@ static int emitregion (R2 *R, CallInfo *ci) {
   R->r->entry2 = R->nco == 0 ? (void *)(code + R->items[e2].off)
                              : (void *)luaJ_pcaddr(R->p, R->h);
   R->r->entry = code;
+  luaJ_dumpregion(R->L, "t2", blk, total, R->p, R->h);
   return 1;
  bad:
   luaJ_codeseal(R->L, blk, total);

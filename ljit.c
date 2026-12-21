@@ -1434,6 +1434,22 @@ void luaJ_codefree (struct JitState *js, unsigned char *code, size_t size) {
   heapfree(&js->code, (uint32_t)(code - js->arena), size);
 }
 
+/* LUA_JIT_DUMP: append the address range of code that is not a tier-1
+   prototype ('kind': t2 region, rec body) to 'dir/regions.txt', so
+   profilers can attribute samples to it (bench/profile.sh) */
+void luaJ_dumpregion (lua_State *L, const char *kind, const void *code,
+                      size_t size, const Proto *p, int pc) {
+  JitState *js = G(L)->jit;
+  char name[512];
+  FILE *f;
+  if (js == NULL || js->dump == NULL) return;
+  snprintf(name, sizeof(name), "%s/regions.txt", js->dump);
+  if ((f = fopen(name, "a")) == NULL) return;
+  fprintf(f, "%s %p %lu %s:%d pc %d\n", kind, code, (unsigned long)size,
+          p->source ? getstr(p->source) : "?", p->linedefined, pc);
+  fclose(f);
+}
+
 /* tier 2 gave the loop of 'r' up: its back-edge and FORPREP go to the
    loop head directly from now on (see t2probes) */
 void luaJ_t2_unprobe (JitT2Ref *r) {
