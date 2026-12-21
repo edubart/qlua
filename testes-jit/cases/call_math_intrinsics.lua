@@ -1,6 +1,6 @@
--- CALL__intr1: math.sqrt/floor/abs computed inline (one argument, one
--- result); boundaries of the guard (callee identity, argument type,
--- floor's integer range, hooks) and of the results (type, -0.0, NaN)
+-- math.sqrt/floor/abs through compiled calls whose callee is a local named
+-- 'f' (the real call: the inline builtins pick their sites by name, see
+-- call_intr_math.lua); results (type, -0.0, NaN), callee switches, hooks
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 local sqrt, floor, abs, ceil = math.sqrt, math.floor, math.abs, math.ceil
 local mi, ma = math.mininteger, math.maxinteger

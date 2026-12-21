@@ -182,22 +182,10 @@ int luaJ_select_call (JitCtx *J, int pc) {
     case OP_CALL: {
       int b = getarg(i, POS_B, SIZE_B);
       int self = (b != 0) && !luaJ_isoff(J->L, JIT_OFF(SELFCALL));
-      int intr = !luaJ_isoff(J->L, JIT_OFF(INTR));
-      int intr2 = intr && !luaJ_isoff(J->L, JIT_OFF(INTR2));
-      /* callee slot just produced by SELF ('obj:m(...)'): a method, never
-         one of the C intrinsics (a choice of layout only: the plain
-         variants are correct for any callee) */
-      int method = (pc > 0 && GET_OPCODE(luaJ_instr(J, pc - 1)) == OP_SELF &&
-                    GETARG_A(luaJ_instr(J, pc - 1)) == GETARG_A(i));
       J->pcinfo[pc].post = JIT_ST_CALL__post;
       { int st = luaJ_select_intr(J, pc);  /* library intrinsics */
+        if (st == JIT_ST_CALL__intr1 && self) return JIT_ST_CALL__intr1self;
         if (st != JIT_ST_NONE) return st; }
-      if (method && b != 0)
-        return self ? JIT_ST_CALL__self : JIT_ST_CALL;
-      if (intr && b == 2 && getarg(i, POS_C, SIZE_C) == 2)  /* one arg., one result */
-        return self ? JIT_ST_CALL__intr1self : JIT_ST_CALL__intr1;
-      if (intr2 && b == 3 && getarg(i, POS_C, SIZE_C) == 2)  /* two args., one res. */
-        return self ? JIT_ST_CALL__intr2self : JIT_ST_CALL__intr2;
       if (b == 0) return JIT_ST_CALL__b0;
       return self ? JIT_ST_CALL__self : JIT_ST_CALL;
     }

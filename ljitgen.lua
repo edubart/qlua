@@ -46,6 +46,7 @@ local HOLES = {
   { "NEXEC", "data" }, { "NCACHE", "data" },
   { "UVB", "u32" },
   { "MUT", "u32" },
+  { "CFN", "u64" },
 }
 local HOLEIDX = {}
 for i, h in ipairs(HOLES) do HOLEIDX[h[1]] = { id = i - 1, cls = h[2] } end
@@ -59,6 +60,9 @@ local LIBC = {
   fmod = true, pow = true, floor = true, ceil = true, ldexp = true,
   frexp = true, sqrt = true, strcoll = true, strlen = true, strcmp = true,
   abort = true,
+  -- libm functions of the math library's inline builtins (ljit_s_intr.c)
+  sin = true, cos = true, tan = true, asin = true, acos = true,
+  atan2 = true, exp = true, log = true,
 }
 local function helperok (name)
   return name:match("^luaJ_h_") or name:match("^lua%u_") or LIBC[name]

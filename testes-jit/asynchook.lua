@@ -127,10 +127,28 @@ scenario("abs", function (...)
   local y = abs(-37)
   return y
 end, "c", 0, false)
+-- the same under a name that is no builtin's (CALL__intr1, math.sqrt
+-- recognized by identity)
+local q = math.sqrt
+scenario("sqrt-alias", function (...)
+  local t = {...}
+  local y = q(37)
+  return y
+end, "c", 0, false)
 scenario("byte", function (...)
   local t = {...}
   local y = byte("abc", 2)
   return y
+end, "c", 0, false)
+
+-- TFORCALL over the iterator of 'ipairs' (computed inline without
+-- hooks): with hooks the C function must be called (call hook)
+local ipaux = ipairs({})
+scenario("ipairs", function (...)
+  local t = {...}
+  local s = 0
+  for i, v in ipaux, t, 35 do s = s + v end
+  return s
 end, "c", 0, false)
 
 -- result forwarding (ljit.c fwdselect): the hook is set right before a

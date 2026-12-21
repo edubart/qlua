@@ -4,7 +4,8 @@
 -- and SELF, metatables swapped and __index/__newindex/__len changed
 -- mid-loop, integer/float/string/NaN/long-string keys, array holes, rehash
 -- (keys added and removed in bulk), GC steps in every mode, _ENV with a
--- metatable.  Deterministic per seed; every operation's result goes to a
+-- metatable, ipairs loops (the table changed in the body).  Deterministic
+-- per seed; every operation's result goes to a
 -- log printed at the end, errors included (addresses stripped).  The length
 -- operator is reported as "is a border" (the border itself depends on the
 -- string hash seed, which stock Lua randomizes per run).
@@ -48,6 +49,8 @@ local stmts = {
   function() emit(("%s.m = %s"):format(pick(CV), pick({"M1", "M2", "nil", "1"}))) end,
   function() emit(pick({"O(gv1)", "gv1 = i", "gv2 = {}", "O(gv2)", "gv1 = nil", "O(gv3)", "setmetatable(_ENV, MT[%d])", "O(math.pi)"}):format(R(6))) end,
   function() emit(("%s.%s = %s.%s"):format(tab(), pick(KEYS), tab(), pick(KEYS))) end,
+  function() emit(("for k, v in ipairs(%s) do O(k); O(v); if k > %d then break end end"):format(tab(), R(40))) end,
+  function() local x = tab(); emit(("for k, v in ipairs(%s) do O(v); %s[k + %d] = %s; if k > 40 then break end end"):format(x, x, R(3) - 1, val())) end,
 }
 print(({"", "collectgarbage('generational')", "collectgarbage('param', 'pause', 0)"})[seed % 3 + 1])
 print([[

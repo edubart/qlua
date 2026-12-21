@@ -42,10 +42,12 @@ done
 # catches it (mutate.sh then says so).
 KNOWN="
 t1.entry.hook  hooks set anywhere also set every Lua frame's trap, polled before any call (I5): no test reaches a compiled prologue with hooks on (cases/spec_hook_from_gc.lua tries through a finalizer)
-t1.intr.hook   same reason, for the intrinsic C-call fast path of CALL
+t1.intr.hook   same reason, for the math builtins by identity of CALL__intr1 (ljit_s_call.c) (asynchook.lua's 'sqrt-alias' scenario catches it, mutate.sh does not run asynchook)
 t1.intrs.hook  same reason, for the library intrinsics of ljit_s_intr.c
-t1.intr.byte.hook  same reason, for the string.byte fast path of CALL (asynchook.lua's 'byte' scenario reaches it, mutate.sh does not run asynchook)
+t1.im.hook     same reason, for the math builtins of ljit_s_intr.c
+t1.intr.byte.hook  same reason, for the string.byte builtin of ljit_s_intr.c (asynchook.lua's 'byte' scenario reaches it, mutate.sh does not run asynchook)
 t1.stress.hook  same reason, for the LUA_JIT_STRESS=exit stub (asynchook.lua's count-loop-* scenarios in mode exit catch it, mutate.sh does not run asynchook)
+t1.iter.hook  same reason, for the ipairs iterator of TFORCALL (asynchook.lua's 'ipairs' scenario reaches it, mutate.sh does not run asynchook)
 "
 T0=$(date +%s%N)
 STOCK=$SRC/bench/.build/lua-stock

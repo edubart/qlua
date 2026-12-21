@@ -83,3 +83,89 @@ local function err (n)
   until false
 end
 print("err", pcall(err, 20000))
+
+-- (revived in round R7: the back-edge counting is in, switch
+-- -DJIT_ABL_NOCONDBACK)
+-- locals of the body used in the condition, captured by closures: the
+-- loop closes them on every repetition (CLOSE before the back jump)
+local function upv (n, cap)
+  local fs, i = {}, 0
+  repeat
+    i = i + 1
+    local x = i * 2
+    local y <const> = x + 1
+    if cap and i % 1000 == 0 then fs[#fs + 1] = function () x = x + 1; return x + y end end
+  until x >= n and y > n
+  local s = 0
+  for _, f in ipairs(fs) do s = s + f() + f() end
+  return i, #fs, s, fs[1] and fs[1](), fs[#fs] and fs[#fs]()
+end
+print("upv", upv(30000, true))
+print("upv0", upv(30000, false))
+
+-- nested repeat loops, break out of the inner one, goto out of both
+local function nested (n)
+  local i, s, o = 0, 0, {}
+  repeat
+    i = i + 1
+    local j = 0
+    repeat
+      j = j + 1
+      s = s + i * j
+      if j == i % 7 then break end
+    until j >= 5
+    if s > n then goto done end
+  until i >= 100000
+  ::done::
+  o[#o + 1] = i; o[#o + 1] = s
+  local w, k = 0, 0
+  while true do           -- a while loop left by a conditional jump
+    k = k + 1
+    if k > 20000 then break end
+    w = w + k % 3
+  end
+  o[#o + 1] = w
+  return table.concat(o, " ")
+end
+print("nested", nested(10 ^ 8))
+
+-- count and line hooks around repeat loops: the events must be stock's
+local function counted (n)
+  local evs, lines = 0, 0
+  debug.sethook(function (ev, l)
+    evs = evs + 1
+    if l then lines = lines + l end
+  end, "l", 7)
+  local i = 0
+  repeat i = i + 1 until i >= n
+  debug.sethook()
+  return i, evs, lines
+end
+print("counted", counted(3000))
+local function selfremove (n)
+  local i, cnt, at = 0, 0, {}
+  repeat
+    i = i + 1
+    if i == 1000 then
+      debug.sethook(function ()
+        cnt = cnt + 1
+        at[#at + 1] = i
+        if cnt == 30 then debug.sethook() end
+      end, "", 3)
+    end
+  until i >= n
+  return i, cnt, table.concat(at, ",")
+end
+print("selfremove", selfremove(40000))
+
+-- the main chunk is entered once: a repeat loop in it, with an error
+-- raised at the end and caught
+local mi, ms = 0, 0
+repeat
+  mi = mi + 1
+  ms = (ms + mi * 7) % 1000003
+until mi >= 50000 and ms % 2 == 0
+print("main", mi, ms)
+print("mainerr", pcall(load([[
+  local i = 0
+  repeat i = i + 1; local t = i < 40000 and {} or nil; t.x = i until false]])))

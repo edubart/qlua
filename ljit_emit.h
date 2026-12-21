@@ -254,7 +254,7 @@ typedef struct JitCtx {
   _(T2GROW, "t2grow")      /* tier 2: growth deopts do not give up */  \
   _(T2BI, "t2bi")          /* tier 2: math.floor/sqrt/abs in regions */  \
   _(T2INL, "t2inl")        /* tier 2: pure Lua callees inlined in regions */  \
-  _(INTR, "intr")          /* CALL intrinsics (math 1-arg, string.byte) */  \
+  _(INTR, "intr")          /* CALL intrinsics (ljit_r_intr.c), all */  \
   _(INTR2, "intr2")        /* CALL intrinsic string.byte(s, i) only */  \
   _(SELFCALL, "selfcall")  /* CALL: self-call fast path */  \
   _(VARARG, "vararg")      /* inline VARARGPREP/VARARG */  \

@@ -7,7 +7,8 @@
 # candidate loop, tier-1 per-pc counts), and joins the two in
 # bench/census/census.lua.  Usage:
 #   bench/census.sh [outdir]          (default /tmp/qlua-census)
-#   -> <outdir>/census.md, plus <prog>.pcc / <prog>.jl raw files
+#   -> <outdir>/census.md, <outdir>/abandon.md (bench/census/abandon.lua:
+#      what tier 2 abandons, weighted by how often), <prog>.pcc / .jl raw files
 set -e
 ROOT=$(cd "$(dirname "$0")/.." && pwd)
 OUT=${1:-/tmp/qlua-census}
@@ -32,4 +33,5 @@ for f in "$ROOT"/bench/*.lua "$ROOT"/bench/held/*.lua; do
   PROGS="$PROGS $b"
 done
 timeout 120 "$ROOT/lua" "$ROOT/bench/census/census.lua" "$OUT" $PROGS > "$OUT/census.md"
-echo "census: $OUT/census.md"
+timeout 120 "$ROOT/lua" "$ROOT/bench/census/abandon.lua" "$OUT" $PROGS > "$OUT/abandon.md"
+echo "census: $OUT/census.md $OUT/abandon.md"

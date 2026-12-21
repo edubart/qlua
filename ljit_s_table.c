@@ -379,6 +379,40 @@ int t_selfstr (lua_State *L, const TString *key, int hk, TValue *res) {
 ** reads nil); otherwise they fall through and the stencil
 ** runs its generic path from scratch.
 */
+/*
+** Integer keys outside the array part (sparse tables, maps with integer
+** keys, queues whose keys move past the array): 'getintfromhash' of
+** ltable.c inline, with the main position of 'hashint'.  Returns the
+** value slot, or NULL when the key is absent.  No side effects.  A float
+** key with an integer value never gets here (the generic path
+** normalizes it, luaV_flttointns).
+*/
+#if !defined(JIT_ABL_NOHASHINT)
+#define T_HASHINTON	1
+#else  /* ablation build (bench/ablate.sh): no inline hash-part int keys */
+#define T_HASHINTON	0
+#endif
+static inline __attribute__((always_inline))
+TValue *t_hgetint (const Table *h, lua_Integer key) {
+  lua_Unsigned ui = l_castS2U(key);
+  Node *n;
+  if (ui <= cast_uint(INT_MAX))  /* 'hashint' */
+    n = gnode(h, cast_int(ui) % cast_int((sizenode(h)-1) | 1));
+  else
+    n = gnode(h, ui % ((sizenode(h)-1u) | 1u));
+  for (;;) {
+    if ((keyisinteger(n) || JIT_MUTATED("t1.hashint.keytag")) &&
+        keyival(n) == key)
+      return gval(n);
+    else {
+      int nx = gnext(n);
+      if (nx == 0)
+        return NULL;
+      n += nx;
+    }
+  }
+}
+
 #define T_ARRGET_(t,key,res)  \
   if (jit_likely(ttistable(t))) {  \
     Table *h_ = hvalue(t);  \
@@ -398,12 +432,26 @@ int t_selfstr (lua_State *L, const TString *key, int hk, TValue *res) {
         JIT_NEXT();  \
       }  \
     }  \
-    else if (isdummy(h_) && (h_->metatable == NULL ||  \
-                             JIT_MUTATED("t1.arrget.dummynomt"))) {  \
-      /* outside the array, no hash part (e.g. an empty '{}'): absent,  \
-         and no metatable: nil */  \
-      setnilvalue(res);  \
-      JIT_NEXT();  \
+    else if (isdummy(h_)) {  \
+      if (h_->metatable == NULL || JIT_MUTATED("t1.arrget.dummynomt")) {  \
+        /* outside the array, no hash part (e.g. an empty '{}'): absent,  \
+           and no metatable: nil */  \
+        setnilvalue(res);  \
+        JIT_NEXT();  \
+      }  \
+    }  \
+    else if (T_HASHINTON) {  /* the hash part: getintfromhash */  \
+      const TValue *hs_ = t_hgetint(h_, k_);  \
+      TValue *res_ = (res);  \
+      if (jit_likely(hs_ != NULL) && (jit_likely(!isempty(hs_)) ||  \
+                                      JIT_MUTATED("t1.hashint.nonempty"))) {  \
+        setobj(L, res_, hs_);  \
+        JIT_NEXT();  \
+      }  \
+      if (h_->metatable == NULL || JIT_MUTATED("t1.hashint.nomt")) {  \
+        setnilvalue(res_);  /* absent, no metatable: nil */  \
+        JIT_NEXT();  \
+      }  \
     }  \
   }
 
@@ -425,6 +473,21 @@ int t_selfstr (lua_State *L, const TString *key, int hk, TValue *res) {
           JIT_MUTATED("t1.arrset.newindex") ||  \
           (mt_->flags & (1u << TM_NEWINDEX))) {  \
         arr_[-k_] = vv_; *tagp_ = vt_;  \
+        T_BARRIERNEXT(h_, vt_, vv_)  \
+      }  \
+    }  \
+    else if (T_HASHINTON) {  \
+      /* the hash part: luaH_psetint's 'finishnodeset' when the key has  \
+         a value (a store into a present key neither rehashes nor  \
+         consults '__newindex'); an empty or absent slot goes to the  \
+         generic path (__newindex, a new key, a rehash) */  \
+      TValue *hs_ = t_hgetint(h_, k_);  \
+      if (hs_ != NULL && (jit_likely(!isempty(hs_)) ||  \
+                          JIT_MUTATED("t1.hashint.setnonempty"))) {  \
+        const TValue *val_ = (val);  \
+        lu_byte vt_ = rawtt(val_);  \
+        Value vv_ = val_->value_;  \
+        hs_->value_ = vv_; settt_(hs_, vt_);  \
         T_BARRIERNEXT(h_, vt_, vv_)  \
       }  \
     }  \

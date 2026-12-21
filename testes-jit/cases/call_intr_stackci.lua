@@ -7,7 +7,14 @@ local calls = {
   "math.sqrt(4)", "math.floor(2.5)", "math.abs(-3)", "string.byte('abc', 2)",
   "string.sub('abc', 2)", "string.sub('abc', 2, 3)", "string.char(65)",
   "type(1)", "select('#', 1, 2)", "select(2, 1, 2)",
+  "math.ceil(2.5)", "math.tointeger(3.0)", "math.type(1)", "math.sin(1)",
+  "math.cos(1)", "math.tan(1)", "math.asin(0.5)", "math.acos(0.5)",
+  "math.atan(1)", "math.exp(1)", "math.log(2)", "math.min(1, 2)",
+  "math.max(1, 2)", "math.fmod(7, 3)", "math.ult(1, 2)",
+  -- under other names (CALL__intr1: identity at run time)
+  "FL(2.5)", "SQ(4)", "AB(-3)",
 }
+FL, SQ, AB = math.floor, math.sqrt, math.abs
 collectgarbage("stop")
 local function g () return 1 end
 -- a fresh coroutine: its first C call allocates a CallInfo (no g());
@@ -51,3 +58,10 @@ ovf("math.floor(2.5)")
 ovf("string.byte('abc', 2)")
 ovf("type(1)")
 ovf("select('#', 1)")
+ovf("math.ceil(2.5)")
+ovf("math.min(1, 2.5)")
+ovf("math.sin(1)")
+ovf("math.type(1)")
+ovf("FL(2.5)")
+ovf("SQ(4)")
+ovf("AB(-3)")
