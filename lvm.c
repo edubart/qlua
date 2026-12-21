@@ -1140,6 +1140,10 @@ void luaV_finishOp (lua_State *L) {
 
 /* for test instructions, execute the jump instruction that follows it */
 #define donextjump(ci)	{ Instruction ni = *pc; dojump(ci, ni, 1); }
+#if defined(LUA_USE_JIT)  /* a backward conditional jump is a back edge */
+#undef donextjump
+#define donextjump(ci)	{ Instruction ni = *pc; dojump(ci, ni, 1); luaJ_condbackedge(ni); }
+#endif
 
 /*
 ** do a conditional jump: skip next instruction if 'cond' is not what
@@ -2023,6 +2027,9 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
       trap = luaG_tracecall(L);
     goto interpret;
   }
+ jit_condback:  /* a backward conditional jump (see ljit.h) */
+  if (luaJ_vmbackedge()) goto jit_enter;
+  goto interpret;
  jit_enter: {  /* run compiled code of 'ci' from its 'savedpc' */
     uintptr_t r = luaJ_run(L, ci);
     ci = cast(CallInfo *, r & ~J_TAGMASK);
