@@ -72,8 +72,8 @@ else
   [ -x "$STOCK" ] || { echo "check: building the stock binary (bench/build-engines.sh)";
                        timeout 300 "$SRC/bench/build-engines.sh" > "$LOG/stock-build.log" 2>&1; }
   step pool 120 pooltest
-  step dumpcheck 120 dumpcheck
   [ $FULL = 1 ] && step pool-all 120 pooltest all
+  step dumpcheck 120 dumpcheck
   step diff 120 "$HERE/diff.sh" --lua "$REL/lua"
   [ $FULL = 1 ] && [ -x "$HERE/.build/asan/lua" ] &&
     ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 DIFF_TIMEOUT=60 \
