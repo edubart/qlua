@@ -504,7 +504,8 @@ T2_FD(UPF_D, x)
 
 LUAJ_HELPER void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r)
                                   LUAJ_COLD;
-LUAJ_HELPER void luaJ_h_t2deopt (JitT2Ref *r, int reason);
+LUAJ_HELPER void luaJ_h_t2deopt (lua_State *L, CallInfo *ci, JitT2Ref *r,
+                                 int reason);
 
 /* enter the region of T2REF, or continue at TARGET (the generic head) */
 #define T2_ENTER() {  \
@@ -529,7 +530,7 @@ JIT_STENCIL(t2_probe) {
 /* a guard failed (the cached registers are already written back):
    count it (region in PC1, reason in A), then the generic code */
 JIT_STENCIL(t2_deopt) {
-  luaJ_h_t2deopt((JitT2Ref *)JIT_U64(PC1), (int)JIT_U32(A));
+  luaJ_h_t2deopt(L, ci, (JitT2Ref *)JIT_U64(PC1), (int)JIT_U32(A));
   JIT_GOTO(TARGET);
 }
 

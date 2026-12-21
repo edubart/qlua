@@ -45,6 +45,7 @@
 #include "lopcodes.h"
 #include "lstate.h"
 #include "ltable.h"
+#include "ltm.h"
 #include "lvm.h"
 
 #include "ljit_emit.h"
@@ -54,7 +55,8 @@
 
 LUAJ_HELPER void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r)
                                   LUAJ_COLD;
-LUAJ_HELPER void luaJ_h_t2deopt (JitT2Ref *r, int reason);
+LUAJ_HELPER void luaJ_h_t2deopt (lua_State *L, CallInfo *ci, JitT2Ref *r,
+                                 int reason);
 
 #define T2_MAXBODY	512	/* longest loop body considered */
 #define T2_NFREG	7	/* allocatable float registers (F7: scratch) */
@@ -1604,12 +1606,60 @@ void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r) {
 }
 
 
+/*
+** Growth deopts (switch t2grow): the table store that failed at 'pc' is a
+** SETTABLE/SETI of the key asize+1, absent from the hash part, into a
+** table with no __newindex: tier 1 will insert that key (growing the
+** table), so such deopts are bounded by the table's rehashes and do not
+** count towards giving the region up.  Only reads the frame (exact after
+** the exit's write-back) and the table; never allocates or throws.
+*/
+#if !defined(JIT_ABL_NOT2GROW)
+static int growdeopt (lua_State *L, CallInfo *ci, JitT2Ref *r, int pc) {
+  const Proto *p = r->owner->p;
+  StkId base = ci->func.p + 1;
+  Instruction i;
+  const TValue *tv;
+  Table *h;
+  lua_Integer key;
+  TValue v;
+  if (pc < 0 || pc >= p->sizecode) return 0;
+  i = p->code[pc];
+  if (GET_OPCODE(i) == OP_SETI) key = GETARG_B(i);
+  else if (GET_OPCODE(i) == OP_SETTABLE) {
+    const TValue *kv = s2v(base + GETARG_B(i));
+    if (!ttisinteger(kv)) return 0;
+    key = ivalue(kv);
+  }
+  else return 0;
+  tv = s2v(base + GETARG_A(i));
+  if (!ttistable(tv)) return 0;
+  h = hvalue(tv);
+  if (l_castS2U(key) != (lua_Unsigned)h->asize + 1u &&
+      !luaJ_mutated("t2.grow.key"))
+    return 0;
+  if (!tagisempty(luaH_getint(h, key, &v)) && !luaJ_mutated("t2.grow.hash"))
+    return 0;
+  if (!checknoTM(h->metatable, TM_NEWINDEX) && !luaJ_mutated("t2.grow.tm"))
+    return 0;
+  (void)L;
+  return 1;
+}
+#endif
+
+
 /* a guard failed: count; give up regions that keep failing (their code
    stays allocated, as a frame may still run it, until the Proto is
    freed) */
-void luaJ_h_t2deopt (JitT2Ref *r, int a) {
+void luaJ_h_t2deopt (lua_State *L, CallInfo *ci, JitT2Ref *r, int a) {
   int reason = a & 15;
   uint32_t n = ++r->ndeopt[reason];
+#if !defined(JIT_ABL_NOT2GROW)
+  if (reason == T2D_TABLE && !luaJ_isoff(L, JIT_OFF(T2GROW)) &&
+      growdeopt(L, ci, r, a >> 4))
+    r->ngrow++;
+  if (reason == T2D_TABLE) n -= r->ngrow;
+#endif
   if (luaJ_loopsf != NULL) {  /* census: which guard */
     int d;
     for (d = 0; d < 4; d++)

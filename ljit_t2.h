@@ -26,7 +26,8 @@
 ** number) or when its guards keep failing, luaJ_t2_unprobe sends its
 ** back-edge to the loop head for good.  Values beyond the registers live
 ** typed in their own slots (t2spill, ljit_r_t2.c): such a slot is exact
-** at every pc, so exits write nothing for it.
+** at every pc, so exits write nothing for it.  Table deopts that only
+** grow a table (append of key asize+1) do not count (t2grow).
 **
 ** Knobs: LUA_JIT_OFF=t2 disables tier 2; LUA_JIT_STATS adds a tier-2
 ** line (and one line per rejected loop with the reason).
@@ -70,6 +71,7 @@ typedef struct JitT2Ref {
   int head, end;          /* first pc of the body, back-edge pc */
   uint32_t nentry;        /* entries (counted by the region code) */
   uint32_t ndeopt[T2D_N]; /* deopts by reason */
+  uint32_t ngrow;         /* T2D_TABLE deopts that grew a table (t2grow) */
   unsigned char *code;    /* arena block of the region (or NULL) */
   size_t codesize;
   struct JitT2Proto *owner;
