@@ -76,6 +76,7 @@ Geomean ratios over the 12 benchmarks. A ratio above 1 means qlua is faster. "wi
 | M10 perf round 5 | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off); gate --full ALL PASS | 1.15 | 3.36 | 2.43 | 0.69 | 4 |
 | M11 tier 2 v3 | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off); gate --full ALL PASS | 1.18 | 3.60 | 2.61 | 0.74 | 4 |
 | M12 audit + native recursion | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off, rec depth 1); gate --full ALL PASS; stock comparison clean | 1.16 | 3.72 | 2.70 | 0.76 | 4 |
+| M13 tier 2 v4 | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off); gate --full ALL PASS; stock comparison clean | 1.16 | 3.78 | 2.74 | 0.77 | 4 |
 
 Gap to close: LuaJIT (JIT on) is 4.88x faster than stock (geomean), and `luajit -joff` is 1.38x faster. qlua-jit must beat 4.88x vs stock to reach the goal. qlua-interp's bar is 1.38x.
 
@@ -537,3 +538,41 @@ fib went from 0.085 s to 0.059 s (471M to 327M cycles; LuaJIT 0.030 s).
 - Runaway recursion ends in the same `stack overflow` error at the same depth as stock (499,995 levels, identical traceback).
 - Tested with the depth budget forced to 1 and 3, which materializes frames at every depth: the upstream suite and all differential cases pass. `LUA_JIT_REC=0` disables it.
 - Not exercised: a hook installed from a signal handler while native frames are live.
+
+### M13 — tier 2, fourth round (2026-12-20)
+
+Source: `bench/results/m13-tier2-v4.md` (min of 5 runs).
+
+| bench | stock (s)* | luajit-joff (s)* | luajit (s)* | qlua-interp (s) | qlua-jit (s) | luajit-joff x vs stock | luajit x vs stock | qlua-interp x vs stock | qlua-jit x vs stock | stock x vs luajit | luajit-joff x vs luajit | qlua-interp x vs luajit | qlua-jit x vs luajit |
+|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| binarytrees | 0.389 | 0.238 | 0.153 | 0.259 | 0.124 | 1.64 | 2.53 | 1.50 | 3.14 | 0.39 | 0.65 | 0.59 | 1.24 |
+| closures | 0.301 | 0.198 | 0.125 | 0.270 | 0.105 | 1.52 | 2.42 | 1.11 | 2.87 | 0.41 | 0.63 | 0.46 | 1.19 |
+| fannkuch | 0.299 | 0.243 | 0.065 | 0.295 | 0.092 | 1.23 | 4.56 | 1.01 | 3.24 | 0.22 | 0.27 | 0.22 | 0.71 |
+| fib | 0.316 | 0.241 | 0.030 | 0.335 | 0.061 | 1.31 | 10.71 | 0.94 | 5.22 | 0.09 | 0.12 | 0.09 | 0.49 |
+| heapsort | 0.292 | 0.234 | 0.107 | 0.283 | 0.117 | 1.25 | 2.72 | 1.03 | 2.51 | 0.37 | 0.46 | 0.38 | 0.92 |
+| json | 0.301 | 0.269 | 0.185 | 0.202 | 0.142 | 1.12 | 1.63 | 1.49 | 2.12 | 0.61 | 0.69 | 0.91 | 1.30 |
+| mandelbrot | 0.310 | 0.183 | 0.034 | 0.277 | 0.044 | 1.69 | 9.05 | 1.12 | 7.07 | 0.11 | 0.19 | 0.12 | 0.78 |
+| nbody | 0.304 | 0.183 | 0.025 | 0.273 | 0.054 | 1.66 | 12.34 | 1.11 | 5.67 | 0.08 | 0.13 | 0.09 | 0.46 |
+| richards | 0.314 | 0.218 | 0.045 | 0.313 | 0.087~ | 1.44 | 7.06 | 1.01 | 3.62 | 0.14 | 0.20 | 0.14 | 0.51 |
+| sieve | 0.301 | 0.280 | 0.103 | 0.274 | 0.133 | 1.07 | 2.92 | 1.10 | 2.27 | 0.34 | 0.37 | 0.38 | 0.78 |
+| spectralnorm | 0.443 | 0.335 | 0.018 | 0.445 | 0.043 | 1.32 | 24.79 | 1.00 | 10.31 | 0.04 | 0.05 | 0.04 | 0.42 |
+| strings | 0.296 | 0.201 | 0.121 | 0.160 | 0.096 | 1.47 | 2.44 | 1.84 | 3.06 | 0.41 | 0.60 | 0.76 | 1.26 |
+| **geomean** |  |  |  |  |  | **1.38** | **4.88** | **1.16** | **3.78** | **0.20** | **0.28** | **0.24** | **0.77** |
+
+nbody went from 0.067 s to 0.054 s (LuaJIT 0.025 s; 372M to 296M cycles). Geomean versus LuaJIT: 0.76x to 0.77x.
+
+What changed in tier 2:
+
+- Field access at a fixed node: within a straight-line span of code, once a slot is known to hold a table of a given node size with a given key at a given node, later accesses to fields of that slot are a load or store at a baked-in offset plus a tag check. The knowledge is dropped at any branch target, any call-out and any write to the slot; values are never cached, so stores through an alias are seen. nbody: 1,928M to 1,307M instructions.
+- Loops that tier 2 gives up on now cost nothing. The loop's back-edge keeps its ordinary tier-1 stencil and only its jump target is pointed at a probe; when the loop is rejected for good the target is patched back. closures went from 3,294M instructions to 3,122M, equal to tier 2 off (3,121M).
+- Rejections for structural reasons are never retried, and the retry cool-down doubles instead of quadrupling. A loop containing a call that is neither inlined nor an intrinsic is rejected up front: every such region measured slower than tier 1.
+
+With tier 2 on versus off, in millions of cycles: nbody 295/584, spectralnorm 231/745, mandelbrot 238/555, sieve 710/825, fannkuch 509/544, heapsort 645/674; closures, json, fib, richards, binarytrees and strings are equal within 1%. No benchmark is slower with tier 2 on.
+
+Correctness:
+
+- The merge-and-break pass found no wrong answer but found the tests too weak to catch one: a mutant with the call-out barrier of the new field code removed passed all 10,000 fuzz seeds and the first version of the aliasing case. The aliasing case now prints every result of every run and fails on the mutant; the generator turns plain calls into metamethod call-outs in half the seeds so regions with call-outs are generated again.
+- The planned hoisting of guards out of loops was not built. No fact about a table crosses a back-edge.
+- 10,000 tier-2 fuzz seeds, 164 differential cases (all also identical to the stock binary in four modes), the full gate and the upstream suite pass.
+
+Not done in this round: nests containing `while`/`repeat` loops or float `for` loops (fannkuch, sieve, heapsort); spectralnorm's outer loops, still rejected because loop controls and inlined values cannot be spilled; spill choice by loop depth.
