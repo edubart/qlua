@@ -41,6 +41,7 @@ LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_tailslow (
 LUAJ_HELPER void luaJ_h_return (lua_State *L, CallInfo *ci, StkId ra,
                                 int n, int nparams1, int k);
 LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
+LUAJ_FUNC int luaJ_select_intr (JitCtx *J, int pc);  /* ljit_r_intr.c */
 LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_callslow (
     lua_State *L, CallInfo *ci, StkId base, StkId ra, int nresults,
     void *post);
@@ -188,6 +189,8 @@ int luaJ_select_call (JitCtx *J, int pc) {
       int method = (pc > 0 && GET_OPCODE(luaJ_instr(J, pc - 1)) == OP_SELF &&
                     GETARG_A(luaJ_instr(J, pc - 1)) == GETARG_A(i));
       J->pcinfo[pc].post = JIT_ST_CALL__post;
+      { int st = luaJ_select_intr(J, pc);  /* library intrinsics */
+        if (st != JIT_ST_NONE) return st; }
       if (method && b != 0)
         return self ? JIT_ST_CALL__self : JIT_ST_CALL;
       if (intr && b == 2 && getarg(i, POS_C, SIZE_C) == 2)  /* one arg., one result */
