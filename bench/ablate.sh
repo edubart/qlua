@@ -36,8 +36,6 @@ done
 # variant name | kind (env/build) | LUA_JIT_OFF value, env assignment, or -D flags
 VARIANTS=(
   "t2|env|LUA_JIT_OFF=t2"
-  "t2field|env|LUA_JIT_OFF=t2field"
-  "t2fixed|env|LUA_JIT_OFF=t2fixed"
   "t2intr|env|LUA_JIT_OFF=t2intr"
   "t2nest|env|LUA_JIT_OFF=t2nest"
   "t2spill|env|LUA_JIT_OFF=t2spill"

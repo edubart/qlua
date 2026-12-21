@@ -197,8 +197,6 @@ typedef struct JitCtx {
 */
 #define JIT_OFF_LIST(_)  \
   _(T2, "t2")              /* tier 2 as a whole */  \
-  _(T2FIELD, "t2field")    /* tier 2: typed field access */  \
-  _(T2FIXED, "t2fixed")    /* tier 2: fixed-node field spans */  \
   _(T2INTR, "t2intr")      /* tier 2: math.sqrt/abs on registers */  \
   _(T2NEST, "t2nest")      /* tier 2: loop nests, FORPREP entry */  \
   _(T2SPILL, "t2spill")    /* tier 2: spilling */  \
