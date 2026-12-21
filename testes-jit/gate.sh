@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# testes-jit/gate.sh -- fast JIT gate: build configs x JIT modes x testes files,
-# all in parallel, every process under 'timeout'.  See README.md.
+# testes-jit/gate.sh -- build configs x JIT modes x upstream testes files, all
+# in parallel, every process under 'timeout'; run by check.sh.  See README.md.
 #   gate.sh [--full] [--config c1,c2] [--mode m1,m2] [--file f1.lua,f2.lua]
 #           [--timeout S] [--src DIR] [-v]
 # configs: release ltests (default), asan hardstack (--full); modes: off thr0 exit
@@ -8,7 +8,7 @@ set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SRC=$(cd "$HERE/.." && pwd)
 BUILD="$HERE/.build"
-CPUS=${GATE_CPUS:-4-31}
+CPUS=${GATE_CPUS:-16-31}
 TMO=60
 CONFIGS="release ltests"
 MODES="off thr0 exit"
@@ -36,7 +36,6 @@ while [ $# -gt 0 ]; do
     --file|-f) FILES=${2//,/ }; NOSKIP=1; shift ;;
     --timeout) TMO=$2; shift ;;
     --src) SRC=$(cd "$2" && pwd); shift ;;
-    --builddir) BUILD=$2; shift ;;
     -v) VERBOSE=1 ;;
     -h|--help) sed -n 2,6p "$0"; exit 0 ;;
     *) echo "gate: unknown option $1" >&2; exit 2 ;;
@@ -54,7 +53,6 @@ makevars() {   # cfg -> make arguments (one per line); TESTS lands in CFLAGS
     asan)      echo "TESTS=-O1 -g -DLUAI_ASSERT $SAN"; echo "MYLDFLAGS=-Wl,-E $SAN" ;;
     *) echo "gate: unknown config $1" >&2; return 1 ;;
   esac
-  local v="GATE_MAKEVARS_$1"; [ -n "${!v:-}" ] && printf '%s\n' ${!v}
   return 0
 }
 modeenv() {

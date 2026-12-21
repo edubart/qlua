@@ -3,26 +3,24 @@
 # (reference) and in each JIT mode of the SAME binary; stdout+stderr+exit
 # status must be identical.  All runs in parallel, each under 'timeout 10'.
 #   diff.sh [--lua BIN] [--mode thr0,exit] [CASE ...]    (CASE: name or path)
-#   hidden: --jit-bin BIN  run the JIT modes with BIN instead (compare 2 binaries)
+# Run by check.sh.  ASAN_OPTIONS is passed through (an asan build's binary).
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LUA=$HERE/.build/release/lua
-JITBIN=
 MODES="thr0 exit"
 TMO=${DIFF_TIMEOUT:-10}
-CPUS=${GATE_CPUS:-4-31}
+CPUS=${GATE_CPUS:-16-31}
 CASES=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --lua) LUA=$(realpath "$2"); shift ;;
-    --jit-bin) JITBIN=$(realpath "$2"); shift ;;
     --mode|-m) MODES=${2//,/ }; shift ;;
     -h|--help) sed -n 2,6p "$0"; exit 0 ;;
     *) c=${1##*/}; CASES+=("$HERE/cases/${c%.lua}.lua") ;;
   esac
   shift
 done
-[ -x "$LUA" ] || { echo "diff: no binary $LUA (run gate.sh --config release first, or --lua BIN)"; exit 2; }
+[ -x "$LUA" ] || { echo "diff: no binary $LUA (run testes-jit/check.sh first, or --lua BIN)"; exit 2; }
 [ ${#CASES[@]} = 0 ] && CASES=($(ls "$HERE"/cases/*.lua | grep -v '/_'))
 OUT=$HERE/.build/diff; rm -rf "$OUT"; mkdir -p "$OUT"
 modeenv() {
@@ -34,12 +32,13 @@ modeenv() {
   esac
 }
 run1() {       # mode casefile -> $OUT/<case>.<mode>
-  local m=$1 f=$2 bin=$LUA n; n=$(basename "$f" .lua)
-  [ "$m" != off ] && [ -n "$JITBIN" ] && bin=$JITBIN
-  (cd "$HERE/cases" && ulimit -S -s 1100 && : | env -i PATH="$PATH" $(modeenv "$m") \
-     timeout -k 2 "$TMO" "$bin" "$n.lua" > "$OUT/$n.$m" 2>&1; echo "exit=$?" >> "$OUT/$n.$m")
+  local m=$1 f=$2 n; n=$(basename "$f" .lua)
+  (cd "$HERE/cases" && ulimit -S -s 1100 && : | env -i PATH="$PATH" \
+     ${ASAN_OPTIONS:+ASAN_OPTIONS=$ASAN_OPTIONS} $(modeenv "$m") \
+     timeout -k 2 "$TMO" "$LUA" "$n.lua" > "$OUT/$n.$m" 2>&1; echo "exit=$?" >> "$OUT/$n.$m")
+  sed -i 's/^==[0-9]*==/==PID==/' "$OUT/$n.$m"   # (asan reports)
 }
-export -f run1 modeenv; export LUA JITBIN TMO OUT HERE
+export -f run1 modeenv; export LUA TMO OUT HERE
 T0=$(date +%s%N)
 for f in "${CASES[@]}"; do for m in off $MODES; do echo "$m $f"; done; done |
   taskset -c "$CPUS" xargs -P "$(taskset -c "$CPUS" nproc)" -L 1 bash -c 'run1 "$@"' _
@@ -52,7 +51,7 @@ for f in "${CASES[@]}"; do
       fail=$((fail+1))
       grep -q '^exit=\(124\|137\)$' "$OUT/$c.$m" && echo "TIMEOUT: $c [$m]" || echo "DIFF: $c [$m]"
       diff "$OUT/$c.off" "$OUT/$c.$m" | head -8 | sed 's/^/    /'
-      echo "    rerun: testes-jit/diff.sh --lua $LUA ${JITBIN:+--jit-bin $JITBIN }--mode $m $c   (outputs: $OUT/$c.{off,$m})"
+      echo "    rerun: testes-jit/diff.sh --lua $LUA --mode $m $c   (outputs: $OUT/$c.{off,$m})"
     fi
   done
 done
