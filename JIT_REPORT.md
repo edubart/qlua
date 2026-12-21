@@ -6,7 +6,7 @@ Copy-and-patch JIT for Lua 5.5. This file describes the current state of branch 
 
 - The JIT is 2.19x stock Lua 5.5.1 and 0.58x LuaJIT 2.1 over 44 programs (geomean, wall time). The goal of 1.0x LuaJIT is not reached.
 - Since the cleanup the ratio went from 0.53 to 0.58 in five rounds. Every kept mechanism passed the breadth rule; about two thirds of what was built was reverted or parked for helping too few programs.
-- Correctness is the strongest part: `testes-jit/check.sh --full` passes on the final tree (96 mutation points, none surviving), the upstream suite passes in four modes, 900,000 generated programs matched stock in four modes each (180,000 of them on the final tree), and an independent review of the night's code found two differences from stock, both fixed.
+- Correctness is the strongest part: `testes-jit/check.sh --full` passes on the final tree (98 mutation points, none surviving), the upstream suite passes in four modes, 900,000 generated programs matched stock in four modes each (180,000 of them on the final tree), and an independent review of the night's code found two differences from stock, both fixed.
 - Upstream files carry +213 / -4 lines in 10 files.
 - The night's measurements say what the gap is made of: values kept boxed in the Lua stack between instructions, and real frames for every call. Closing it needs values in registers across whole loops and calls, which is the work the cleanup removed as benchmark-specific and which has to be rebuilt in a general form. See "Why parity was not reached".
 
@@ -123,7 +123,7 @@ One entry point: `testes-jit/check.sh` (quick, about 1 minute) and `testes-jit/c
   - 180,000 programs (30,000 per generator) on the final tree, which includes result forwarding: 0 differences.
   - About 240 string programs in total were not compared because stock itself exceeded the time limit.
 - Generators that printed values which vary under stock itself (a table address, `#t` of a table with holes) were fixed. The fuzzer now runs the reference three times and reports such a seed as UNSTABLE, apart from FAILED, so a FAILED seed always means an engine difference.
-- Mutation testing: 96 registered mutation points, each removing one guard or changing one decision. 92 are caught by the cases and fuzzers. The other 4 are hook guards that only the asynchronous-hook test reaches, which the mutation script does not run; they are listed as known in `testes-jit/mutate.sh`.
+- Mutation testing: 98 registered mutation points, each removing one guard or changing one decision. 94 are caught by the cases and fuzzers. The other 4 are hook guards that only the asynchronous-hook test reaches, which the mutation script does not run; they are listed as known in `testes-jit/mutate.sh`.
 - A stencil verifier that re-decodes every re-laid-out stencil and checks it against the object code GCC produced, with rules per stencil family; a check of the final code of compiled functions (no padding executed, no entry into a forwarded variant).
 - A test of hooks installed asynchronously, the way an interrupt handler does it.
 - Independent reviews: one before the cleanup (66 hand-made mutants, no wrong-result bug), one of rounds R1-R3 (below).
