@@ -18,6 +18,9 @@ local function handler(m)
   for k = 1, 10 do
     local name, v = debug.getlocal(2, k)
     if not name then break end
+    -- '(temporary)' registers may hold dead values that depend on when the
+    -- GC last cleared the stack above top: not comparable across builds
+    if name == "(temporary)" then v = "?" end
     vals[#vals+1] = name .. "=" .. (type(v) == "table" and "tbl" or tostring(v))
   end
   return m .. " | " .. table.concat(vals, " ")
