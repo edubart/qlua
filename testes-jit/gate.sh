@@ -108,6 +108,30 @@ for c in $OKCFG; do
 done
 TB=$(date +%s.%N)
 
+# ---------------------------------------------------------------- allocator test
+# rpalloctest.c (srpmalloc, the allocator of the 'lua' executable): seeds 1
+# and 2, plus seed 3 under ASan+UBSan with --full; alongside the testes jobs
+ATESTS=; APIDS=
+atest() {      # variant seeds sweep-stride cflags...
+  local v=$1 seeds=$2 st=$3 s p rc=0 pids=; shift 3
+  local b="$BUILD/rpalloctest-$v" log="$BUILD/logs/rpalloctest-$v.log"
+  taskset -c "$CPUS" cc -std=gnu99 -Wall -Wno-alloc-size-larger-than -g -I"$SRC" "$@" \
+    -o "$b" "$SRC/testes-jit/rpalloctest.c" > "$log" 2>&1 || return 1
+  for s in $seeds; do
+    taskset -c "$CPUS" timeout 60 "$b" "$s" 3 "$st" > "$log.$s" 2>&1 & pids="$pids $!"
+  done
+  for p in $pids; do wait "$p" || rc=1; done
+  for s in $seeds; do cat "$log.$s"; rm -f "$log.$s"; done >> "$log"
+  return $rc
+}
+if [ -f "$SRC/rpmalloc/srpmalloc.c" ] && [ -f "$SRC/testes-jit/rpalloctest.c" ]; then
+  atest plain "1 2" 1 -O2 & APIDS=$!; ATESTS=plain
+  if [ "$FULL" = 1 ]; then
+    atest san 3 8 -O1 -fno-omit-frame-pointer -fsanitize=address,undefined \
+      -fno-sanitize-recover=undefined & APIDS="$APIDS $!"; ATESTS="plain san"
+  fi
+fi
+
 # ---------------------------------------------------------------- jobs
 ALLFILES=$(cd "$BUILD/${OKCFG# }" 2>/dev/null && cd testes && timeout 10 ../lua "$HERE/suite.lua") ||
   ALLFILES=$(cd "$SRC/testes" && timeout 10 lua "$HERE/suite.lua" 2>/dev/null)
@@ -135,6 +159,8 @@ run1() {       # cfg mode file  (one testes file in its own process)
 export -f run1 modeenv; export BUILD HERE TMO RES
 NCPU=$(taskset -c "$CPUS" nproc)
 [ -n "$JOBS" ] && echo "$JOBS" | taskset -c "$CPUS" xargs -P "$NCPU" -L 1 bash -c 'run1 "$@"' _
+AFAIL=; i=0; for p in $APIDS; do
+  i=$((i+1)); wait "$p" || AFAIL="$AFAIL $(echo $ATESTS | cut -d' ' -f$i)"; done
 TE=$(date +%s.%N)
 
 # ---------------------------------------------------------------- report
@@ -162,5 +188,7 @@ awk '$4 != "PASS" && $4 != "SKIP" {print "  " $4 ": " $1 " " $2 " " $3}' "$RES"
 printf 'build %.1fs, tests %.1fs, total %.1fs (sum = cpu-ish seconds of the cell; per-process timeout %ss)\n' \
   "$(echo "$TB - $T0" | bc)" "$(echo "$TE - $TB" | bc)" "$(echo "$TE - $T0" | bc)" "$TMO"
 for c in $SCFAIL; do echo "  STENCILCHECK FAIL: $c"; FAILS=$((FAILS+1)); done
+[ -n "$ATESTS" ] && echo "rpalloctest ($ATESTS): ${AFAIL:+FAIL:}${AFAIL:-PASS}"
+for t in $AFAIL; do echo "  RPALLOCTEST FAIL: $t (log: $BUILD/logs/rpalloctest-$t.log)"; FAILS=$((FAILS+1)); done
 [ "$FAILS" = 0 ] && echo "gate: ALL PASS" || echo "gate: $FAILS cell(s) FAILED"
 [ "$FAILS" = 0 ]

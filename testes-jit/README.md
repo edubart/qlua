@@ -9,6 +9,7 @@ All runs are parallel on CPUs 4-31 (`GATE_CPUS`), each under `timeout`; builds/o
 | `testes-jit/diff.sh` | 101 cases in `cases/`, LUA_JIT=0 vs thr0 and exit | ~0.5 s |
 | `testes-jit/stockdiff.sh` | every case under STOCK Lua 5.5.1 (`bench/.build/lua-stock`) vs `./lua` in modes off, def, thr0, exit (runtime changes too) | ~1.5 s |
 | `testes-jit/fuzz.sh` | fuzzgen.lua seeds 1..200, LUA_JIT=0 vs thr0 and exit | ~0.2 s (3000 seeds: ~3 s) |
+| `rpalloctest.c` | srpmalloc stress test (run by gate.sh, see below) | ~3 s per seed, alongside the gate |
 
 Modes: `off` LUA_JIT=0, `thr0` LUA_JIT_THRESHOLD=0, `exit` thr0+LUA_JIT_STRESS=exit, `force` (thr0+LUA_JIT_FORCE=1).
 diff.sh also has `recd1`/`recd3` (thr0+LUA_JIT_REC_DEPTH=1/3: native self-recursion materializes its frames at every depth, see ljit_rec.h).
@@ -59,6 +60,16 @@ Outputs: `.build/stockdiff/<case>.{ref,<mode>}`.  Known GC-timing-sensitive case
 `fuzzgen_call.lua SEED [N]` generates call-shape programs (fixed/vararg/self/tail/method/`__call`/C/intrinsic
 callees, adjustments, B=0 chains, pcall, coroutines yielding in callees, getinfo); run each under the stock
 binary and `./lua` and compare.
+
+**rpalloctest.c** tests srpmalloc (`rpmalloc/`, the allocator of the `lua` executable) on its own:
+`cc -std=gnu99 -O2 -I. -o rpalloctest testes-jit/rpalloctest.c && ./rpalloctest SEED SECONDS [STRIDE]`.
+Random malloc/calloc/aligned/realloc (as `lua_Alloc` calls it)/free over every size class, the
+small/medium/large/huge limits and multi-MB blocks, each block filled with an address-derived pattern
+checked before every realloc and free; impossible sizes (near SIZE_MAX, calloc overflow) must fail;
+mapping failures injected through the config callbacks (the Nth request, for every N; random 2%;
+bursts) must surface as NULL with the allocator still usable; every mapping must be released by
+`rpmalloc_finalize`. gate.sh builds it into `.build/rpalloctest-*` and runs seeds 1 and 2 (`--full`:
+also seed 3 under ASan+UBSan, sweep stride 8); logs `.build/logs/rpalloctest-*.log`.
 
 ## Machine-code verifiers
 
