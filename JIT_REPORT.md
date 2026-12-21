@@ -150,7 +150,7 @@ What the round established:
 
 ## Tier S: built, correct, not merged (2026-12-21)
 
-A second, specializing tier was built in new files over five stages and went through four independent gates. It is parked on branch `parked/tier-s` (commit 3fb1189b, about 2,600 lines) and is not in `jit`.
+A second, specializing tier was built in new files over five stages and went through four independent gates. It is parked on branch `parked/tier-s` (commit 3fb1189b, about 2,300 lines of JIT code and 500 of tests) and is not in `jit`.
 
 What it does: a second compiled body per hot function. Every value stays in its Lua stack slot. Compile-time facts about slot types and table layout let its stencils skip checks. A failed guard continues in tier-1 code at the same instruction with nothing to write back. A cost model decides which functions get a body.
 
@@ -169,7 +169,7 @@ What would change the verdict: facts that survive modulo, global access and `#` 
 ## Decisions for the owner
 
 - `repeat ... until` loops (and other loops closed by a conditional jump) in a function that is entered once are never compiled. The fix was built and tested (branch `parked/r1-loop-eq-osr`) and reverted under the breadth rule because one program of 44 shows the problem. It costs 7 guarded lines in `lvm.c`.
-- Tier S (branch `parked/tier-s`): correct by every test, +1% on the studied programs, flat to slightly negative on the validation suite, about 2,600 lines. Not merged under the breadth rule. Merge it, continue it, or drop it.
+- Tier S (branch `parked/tier-s`): correct by every test, +1% on the studied programs, flat to slightly negative on the validation suite, about 2,300 lines. Not merged under the breadth rule. Merge it, continue it, or drop it.
 - The string-library fast paths removed in the cleanup were worth about 4% geomean (strings, json). They can come back only as edits to `lstrlib.c` or as a second implementation of library semantics on the JIT side; both were judged against the rules so far.
 
 ## Open items
