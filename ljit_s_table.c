@@ -662,8 +662,16 @@ JIT_STENCIL(LEN) {
       }  \
       else if (h_->metatable == NULL ||  \
                (h_->metatable->flags & (1u << TM_NEWINDEX))) {  \
-        /* key present with no value and no __newindex: the  \
-           luaH_finishset path of luaV_finishset */  \
+        /* key present with no value and no __newindex: a nil value  \
+           is luaH_psetshortstr's "nothing to do"; any other the  \
+           luaH_finishset path of luaV_finishset, which anchors 't'  \
+           at L->top (= ci->top under 'Protect'): a dead slot that  \
+           debug.getlocal shows from a later frame over it  \
+           (cases/table_deadslot_anchor.lua) */  \
+        if (jit_unlikely(novariant(vt_) == LUA_TNIL) &&  \
+            !JIT_MUTATED("t1.setstr.nilval"))  \
+          JIT_NEXT();  \
+        sethvalue2s(L, ci->top.p, h_);  \
         slot_->value_ = vv_; settt_(slot_, vt_);  \
         invalidateTMcache(h_);  \
         T_BARRIERNEXT(h_, vt_, vv_)  \
