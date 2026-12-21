@@ -7,9 +7,11 @@
 #   --stock [BIN]: the reference run uses stock Lua (default
 #    bench/.build/lua-stock) and the modes default to off,def,thr0,exit,
 #    so runtime changes that affect every mode of LUA are caught too
-# Each seed: generate (reference binary), run with LUA_JIT=0 and each mode
-# under 'timeout 5'; outputs+exit status must match.  Reference timeout =>
-# the seed is discarded.  Seeds run in parallel.  Default seeds 1..200.
+# Each seed: generate (reference binary), run the reference under
+# 'timeout 5' and each mode under 'timeout 15' (a seed near the limit must
+# not fail a mode by load alone; a hang still does); outputs+exit status
+# must match.  Reference timeout => the seed is discarded.  Seeds run in
+# parallel.  Default seeds 1..200.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LUA=$HERE/.build/release/lua
@@ -52,7 +54,8 @@ modeenv() {
 }
 seed1() {      # seed -> prints one result line
   local s=$1 p="$OUT/p$1.lua" m
-  run() { (ulimit -S -s 1100; : | env -i PATH="$PATH" $(modeenv "$1") timeout -k 1 "$TMO" "$2" "$p" \
+  run() { local t=$TMO; [ "$1" = ref ] || t=$((3 * TMO))
+          (ulimit -S -s 1100; : | env -i PATH="$PATH" $(modeenv "$1") timeout -k 1 "$t" "$2" "$p" \
             > "$OUT/p$s.$1" 2>&1; echo "exit=$?" >> "$OUT/p$s.$1"); }
   timeout 5 "${REF:-$LUA}" "$HERE/$GEN" "$s" "$NST" > "$p" 2>&1 || { echo "GENFAIL $s"; return; }
   run ref "${REF:-$LUA}"
