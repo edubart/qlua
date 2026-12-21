@@ -637,20 +637,6 @@ l_sinline int precallC (lua_State *L, StkId func, unsigned status,
   n = (*f)(L);  /* do the actual call */
   lua_lock(L);
   api_checknelems(L, n);
-  /* inline 'luaD_poscall' for the common case: one result wanted, no
-     to-be-closed variables, no hooks */
-  if (l_likely((ci->callstatus & (CIST_TBC | CIST_NRESULTS)) == 1 + 1 &&
-               !L->hookmask)) {
-    StkId res = ci->func.p;
-    if (l_likely(n > 0)) {
-      setobjs2s(L, res, L->top.p - n);
-    }
-    else
-      setnilvalue2s(res);
-    L->top.p = res + 1;
-    L->ci = ci->previous;
-    return n;
-  }
   luaD_poscall(L, ci, n);
   return n;
 }
