@@ -347,19 +347,37 @@ JIT_STENCIL(TAILCALL__b0) {
 
 
 /*
+** Hooks at a return (I6).  Compiled code runs only with hooks off, so a
+** hook seen here was installed asynchronously (a signal) since the last
+** poll, or by a __close handler: the interpreter's 'trap' would still be
+** 0, and lvm.c's OP_RETURN* do 'luaD_poscall' (which runs the return
+** hook) without tracing the RETURN itself, then go on in the caller
+** with the trap set.  RET_HOOKED: luaD_poscall done; continue as lvm.c's
+** label 'ret' does: leave the driver (fresh frame) or let the
+** interpreter go on in the caller (J_CONT with hooks on: trap = 1).
+** RET_WITHHOOK(n): lvm.c's RETURN0/RETURN1 hook path ('n' results; never
+** a vararg frame or open upvalues: those return through OP_RETURN).
+*/
+#define RET_HOOKED()  \
+  { if (ci->callstatus & CIST_FRESH) JIT_EXIT(J_DONE);  \
+    ci = ci->previous; JIT_EXIT(J_CONT); }
+#define RET_WITHHOOK(n)  \
+  { JIT_SAVEPC();  \
+    luaJ_h_return(L, ci, JIT_RA, (n), 0, 0);  \
+    RET_HOOKED(); }
+
+
+/*
 ** OP_RETURN (general case): 'luaJ_h_return' does everything up to and
 ** including 'luaD_poscall'.
 */
 JIT_STENCIL(RETURN) {
-  if (jit_unlikely(L->hookmask))
-    JIT_GOTO(X0);  /* the interpreter runs the return hook (I6) */
   JIT_SAVEPC();
   luaJ_h_return(L, ci, JIT_RA, (int)JIT_U32(B) - 1, (int)JIT_U32(C),
                 (int)JIT_U32(K));
-  if (jit_unlikely(L->hookmask) &&  /* set by a __close: interpreter */
-      !JIT_MUTATED("t1.ret.closehook"))  /* cases/call_tail_hook.lua */
-    { if (ci->callstatus & CIST_FRESH) JIT_EXIT(J_DONE);
-      ci = ci->previous; JIT_EXIT(J_CONT); }
+  if (jit_unlikely(L->hookmask) &&  /* hook ran in luaD_poscall, or set */
+      !JIT_MUTATED("t1.ret.closehook"))  /* by a __close (call_tail_hook) */
+    RET_HOOKED();
   JIT_RETURNTO();
 }
 
@@ -368,8 +386,8 @@ JIT_STENCIL(RETURN0) {
   l_uint32 cs;
   CallInfo *pci;
   int nres;
-  if (jit_unlikely(L->hookmask))
-    JIT_GOTO(X0);
+  if (jit_unlikely(L->hookmask) && !JIT_MUTATED("t1.ret0.hook"))
+    RET_WITHHOOK(0);
   cs = ci->callstatus;
   pci = ci->previous;
   nres = get_nresults(cs);
@@ -385,8 +403,8 @@ JIT_STENCIL(RETURN1) {
   l_uint32 cs;
   CallInfo *pci;
   int nres;
-  if (jit_unlikely(L->hookmask))
-    JIT_GOTO(X0);
+  if (jit_unlikely(L->hookmask) && !JIT_MUTATED("t1.ret1.hook"))
+    RET_WITHHOOK(1);
   cs = ci->callstatus;
   pci = ci->previous;
   L->ci = pci;  /* back to caller */

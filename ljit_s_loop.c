@@ -198,6 +198,13 @@ LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
 #define TFORCALL_IPAIRS
 #endif
 
+/*
+** OP_TFORCALL: 'ProtectNT(luaD_call(...))', then lvm.c goes to the
+** TFORLOOP (savedpc, always next) without fetching it, so a trap the
+** call set does not trace the TFORLOOP: with hooks on, do its jump
+** here and let the interpreter go on at the loop body or after the loop
+** (J_CONT: trap = 1 from there on).
+*/
 JIT_STENCIL(TFORCALL) {
   StkId ra = JIT_RA;
   setobjs2s(L, ra + 5, ra + 3);  /* copy the control variable */
@@ -208,7 +215,21 @@ JIT_STENCIL(TFORCALL) {
   JIT_SAVEPC();
   luaD_call(L, ra + 3, (int)JIT_U32(C));
   JIT_RELOADBASE();
-  JIT_POLL(X1);
+  if (jit_unlikely(ci->u.l.trap) && !JIT_MUTATED("t1.trap.poll")) {
+    if (jit_likely(L->hookmask == 0))
+      ci->u.l.trap = 0;
+    else if (JIT_MUTATED("t1.tfor.hookloop"))
+      JIT_GOTO(X1);  /* (the old exit: the interpreter traces TFORLOOP) */
+    else {
+      const Instruction *npc = ci->u.l.savedpc;  /* the TFORLOOP */
+      if (!ttisnil(s2v(JIT_RA + 3)))  /* continue loop? */
+        npc = npc + 1 - getarg(*npc, POS_Bx, SIZE_Bx);  /* jump back */
+      else
+        npc++;
+      ci->u.l.savedpc = npc;
+      JIT_EXIT(J_CONT);
+    }
+  }
   JIT_NEXT();
 }
 

@@ -39,10 +39,6 @@
 #define luai_threadyield(L)	{lua_unlock(L); lua_lock(L);}
 #endif
 
-/* 'checkGC(L, c)' of lvm.c */
-#define T_CHECKGC(c)  \
-	{ luaC_condGC(L, (JIT_SAVEPC(), L->top.p = (c)), (void)0);  \
-	  luai_threadyield(L); }
 
 /*
 ** Slow paths, TAIL-called (ljit_r_table.c), so that no get/set stencil
@@ -806,8 +802,12 @@ JIT_STENCIL(name) {  \
   sethvalue2s(L, ra, t);  \
   if (b != 0 || c != 0)  \
     luaH_resize(L, t, c, b);  /* idem */  \
-  T_CHECKGC(ra + 1);  \
-  T_AFTERCALL(X2);  \
+  { int gc_ = 0;  /* checkGC: 'updatetrap' only when a step ran */  \
+    luaC_condGC(L, L->top.p = ra + 1, gc_ = 1);  \
+    luai_threadyield(L);  \
+    JIT_RELOADBASE();  \
+    if (jit_unlikely(gc_) || JIT_MUTATED("t1.newtable.gconly"))  \
+      JIT_POLL(X2); }  \
   JIT_NEXT();  \
 }
 

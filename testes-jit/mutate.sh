@@ -48,6 +48,12 @@ t1.im.hook     same reason, for the math builtins of ljit_s_intr.c
 t1.intr.byte.hook  same reason, for the string.byte builtin of ljit_s_intr.c (asynchook.lua's 'byte' scenario reaches it, mutate.sh does not run asynchook)
 t1.stress.hook  same reason, for the LUA_JIT_STRESS=exit stub (asynchook.lua's count-loop-* scenarios in mode exit catch it, mutate.sh does not run asynchook)
 t1.iter.hook  same reason, for the ipairs iterator of TFORCALL (asynchook.lua's 'ipairs' scenario reaches it, mutate.sh does not run asynchook)
+t1.ret0.hook  same reason, for RETURN0's return-hook path (asynchook.lua's 'ret0-*' scenarios catch it, mutate.sh does not run asynchook)
+t1.ret1.hook  same reason, for RETURN1's return-hook path (asynchook.lua's 'ret1-*' scenarios catch it)
+t1.closure.gconly  a poll after CLOSURE without a GC step: only an asynchronous hook tells (asynchook.lua's 'clos-*' scenarios catch it)
+t1.newtable.gconly  the same for NEWTABLE (asynchook.lua's 'ntab-*' scenarios catch it)
+t1.tfor.hookloop  TFORCALL's hook exit tracing the TFORLOOP: only an asynchronous hook tells (asynchook.lua's 'tfor-*' scenarios catch it)
+t1.tabslow.protonly  a poll after a table access whose fast path hit in the generic path: only an asynchronous hook tells (asynchook.lua's 'bkey-*' scenarios catch it)
 "
 T0=$(date +%s%N)
 STOCK=$SRC/bench/.build/lua-stock

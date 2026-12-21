@@ -50,7 +50,8 @@ LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_tabbarrier (
 ** savedpc[-1].  Its fast attempts have no visible side effects, so this
 ** does the whole instruction from scratch, exactly as its case in
 ** luaV_execute (lvm.c), then the 'Protect' tail: reload base, poll the
-** trap (with hooks on: exit before pc+1 = savedpc, X1), continue at
+** trap when luaV_finishget/luaV_finishset ran (lvm.c's Protect covers
+** only those; with hooks on: exit before pc+1 = savedpc, X1), go on at
 ** 'cont' (the stencil's CONT).
 */
 uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
@@ -61,13 +62,14 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
   StkId ra = base + GETARG_A(i);
   lu_byte tg;
   int hres;
+  int prot = 0;  /* a 'Protect'-ed call ran (lvm.c's 'updatetrap') */
   switch (GET_OPCODE(i)) {
     case OP_GETTABUP: {
       TValue *upval = cl->upvals[GETARG_B(i)]->v.p;
       TValue *rc = k + GETARG_C(i);
       luaV_fastget(upval, tsvalue(rc), s2v(ra), luaH_getshortstr, tg);
       if (tagisempty(tg))
-        luaV_finishget(L, upval, rc, ra, tg);
+        { luaV_finishget(L, upval, rc, ra, tg); prot = 1; }
       break;
     }
     case OP_GETTABLE: {
@@ -79,7 +81,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       else
         luaV_fastget(rb, rc, s2v(ra), luaH_get, tg);
       if (tagisempty(tg))
-        luaV_finishget(L, rb, rc, ra, tg);
+        { luaV_finishget(L, rb, rc, ra, tg); prot = 1; }
       break;
     }
     case OP_GETI: {
@@ -89,7 +91,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       if (tagisempty(tg)) {
         TValue key;
         setivalue(&key, c);
-        luaV_finishget(L, rb, &key, ra, tg);
+        { luaV_finishget(L, rb, &key, ra, tg); prot = 1; }
       }
       break;
     }
@@ -98,7 +100,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       TValue *rc = k + GETARG_C(i);
       luaV_fastget(rb, tsvalue(rc), s2v(ra), luaH_getshortstr, tg);
       if (tagisempty(tg))
-        luaV_finishget(L, rb, rc, ra, tg);
+        { luaV_finishget(L, rb, rc, ra, tg); prot = 1; }
       break;
     }
     case OP_SELF: {
@@ -107,7 +109,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       setobj2s(L, ra + 1, rb);
       luaV_fastget(rb, tsvalue(rc), s2v(ra), luaH_getshortstr, tg);
       if (tagisempty(tg))
-        luaV_finishget(L, rb, rc, ra, tg);
+        { luaV_finishget(L, rb, rc, ra, tg); prot = 1; }
       break;
     }
     case OP_SETTABUP: {
@@ -118,7 +120,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       if (hres == HOK)
         luaV_finishfastset(L, upval, rc);
       else
-        luaV_finishset(L, upval, rb, rc, hres);
+        { luaV_finishset(L, upval, rb, rc, hres); prot = 1; }
       break;
     }
     case OP_SETTABLE: {
@@ -133,7 +135,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       if (hres == HOK)
         luaV_finishfastset(L, s2v(ra), rc);
       else
-        luaV_finishset(L, s2v(ra), rb, rc, hres);
+        { luaV_finishset(L, s2v(ra), rb, rc, hres); prot = 1; }
       break;
     }
     case OP_SETI: {
@@ -145,7 +147,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       else {
         TValue key;
         setivalue(&key, b);
-        luaV_finishset(L, s2v(ra), &key, rc, hres);
+        { luaV_finishset(L, s2v(ra), &key, rc, hres); prot = 1; }
       }
       break;
     }
@@ -156,13 +158,16 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       if (hres == HOK)
         luaV_finishfastset(L, s2v(ra), rc);
       else
-        luaV_finishset(L, s2v(ra), rb, rc, hres);
+        { luaV_finishset(L, s2v(ra), rb, rc, hres); prot = 1; }
       break;
     }
     default: lua_assert(0);
   }
   base = ci->func.p + 1;  /* 'Protect' */
-  if (l_unlikely(ci->u.l.trap)) {
+  /* only after luaV_finishget/finishset, as lvm.c: a hit of the fast
+     path there does not refresh the interpreter's trap */
+  if (l_unlikely(ci->u.l.trap) &&
+      (prot || luaJ_mutated("t1.tabslow.protonly"))) {
     if (L->hookmask == 0)
       ci->u.l.trap = 0;
     else  /* exit before pc+1 (X1): savedpc already points there */

@@ -33,8 +33,8 @@
 
 
 /* prototypes of the helpers declared in ljit_s_load.c */
-LUAJ_HELPER void luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
-                                 unsigned int bx);
+LUAJ_HELPER int luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
+                                unsigned int bx);
 LUAJ_HELPER void luaJ_h_concat (lua_State *L, CallInfo *ci, StkId ra,
                                 unsigned int n);
 LUAJ_HELPER void luaJ_h_close (lua_State *L, CallInfo *ci, StkId ra);
@@ -51,11 +51,13 @@ LUAJ_HELPER l_noret luaJ_h_errnnil (lua_State *L, CallInfo *ci,
 
 /*
 ** OP_CLOSURE: 'halfProtect(pushclosure(...))' + 'checkGC(L, ra + 1)'
-** (lvm.c).  The stencil already set savedpc; it reloads base and polls
-** the trap afterwards (finalizers may run).
+** (lvm.c).  The stencil already set savedpc; it reloads base and, when
+** this returns 1 (a GC step ran: checkGC's 'updatetrap'; finalizers may
+** have run), polls the trap.
 */
-void luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
-                     unsigned int bx) {
+int luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
+                    unsigned int bx) {
+  int gc = 0;
   LClosure *cl = clLvalue(s2v(ci->func.p));
   StkId base = ci->func.p + 1;
   UpVal **encup = cl->upvals;
@@ -75,8 +77,9 @@ void luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
       ncl->upvals[i] = encup[uv[i].idx];
     luaC_objbarrier(L, ncl, ncl->upvals[i]);
   }
-  luaC_condGC(L, L->top.p = ra + 1, (void)0);
+  luaC_condGC(L, L->top.p = ra + 1, gc = 1);
   luai_threadyield(L);
+  return gc;
 }
 
 
