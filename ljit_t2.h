@@ -28,6 +28,17 @@
 ** typed in their own slots (t2spill, ljit_r_t2.c): such a slot is exact
 ** at every pc, so exits write nothing for it.  Table deopts that only
 ** grow a table (append of key asize+1) do not count (t2grow).
+** math.floor/sqrt/abs calls with one argument and one result are
+** register operations (t2bi): the callee is resolved through its load
+** on the straight line before the call and guarded by identity (at the
+** entry when it comes from an upvalue or a slot the loop never writes);
+** the entry also checks that the real call would neither allocate a
+** CallInfo nor grow the stack (t2_room), both invariant in a region; the
+** C function's push into the dead slot above the call is stored as the
+** real call leaves it.  A hook installed asynchronously during a region
+** (signal) is seen at the next back-edge poll, as for any region: as if
+** the signal had come there (no call hook fires for the builtin calls in
+** between).
 **
 ** Knobs: LUA_JIT_OFF=t2 disables tier 2; LUA_JIT_STATS adds a tier-2
 ** line (and one line per rejected loop with the reason).

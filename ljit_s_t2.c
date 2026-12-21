@@ -124,6 +124,12 @@ T2_STENCIL(fcvt_##d##_##i) { F(d) = cast_num(I(i)); T2_NEXT(); }
 T2_FD(FCVT_D, x)
 FCVT_D(x, 7)
 
+/* builtins (t2bi): math.sqrt and math.abs of a float, in place */
+#define FBI_D(x,d)  \
+T2_STENCIL(fsqrt_##d) { F(d) = __builtin_sqrt(F(d)); T2_NEXT(); }  \
+T2_STENCIL(fabs_##d) { F(d) = __builtin_fabs(F(d)); T2_NEXT(); }
+T2_FD(FBI_D, x)
+
 /* }====================================================== */
 
 
@@ -226,6 +232,27 @@ T2_STENCIL(idivchk_##s) {  \
   T2_NEXT(); }
 
 T2_ID(IDIVCHK_S, x)
+
+/* builtins (t2bi, lmathlib.c): Id = math.floor(Fs) (X0 when the result
+   is no integer: out of range or NaN, as 'lua_numbertointeger');
+   Id = math.abs(Id); Fd = math.sqrt(Fd), math.abs(Fd) */
+#define FFLOOR_DS(x,d,s)  \
+T2_STENCIL(ffloor_##d##_##s) {  \
+  lua_Number v_ = F(s); lua_Integer n_;  \
+  if (jit_unlikely(!(v_ >= (lua_Number)LUA_MININTEGER &&  \
+                     v_ < -(lua_Number)LUA_MININTEGER)) &&  \
+      !JIT_MUTATED("t2.bi.floorrange")) T2_GOTO(X0);  \
+  n_ = (lua_Integer)v_;  /* truncation */  \
+  if ((lua_Number)n_ > v_) n_--;  /* negative non-integral */  \
+  I(d) = n_; T2_NEXT(); }
+#define FFLOOR_D(x,d)	T2_FS(FFLOOR_DS, x, d) FFLOOR_DS(x, d, 7)
+T2_ID(FFLOOR_D, x)
+
+#define IABS_D(x,d)  \
+T2_STENCIL(iabs_##d) {  \
+  if (I(d) < 0) I(d) = (lua_Integer)(0u - (lua_Unsigned)I(d));  \
+  T2_NEXT(); }
+T2_ID(IABS_D, x)
 
 /* }====================================================== */
 
@@ -489,6 +516,28 @@ T2_STENCIL(t2_upf_##d) {  \
 
 T2_ID(UPI_D, x)
 T2_FD(UPF_D, x)
+
+/*
+** Calls in regions (ljit_r_t2.c, t2bi).  Identity guards on the callee:
+** the light C function in slot RA / upvalue B is the one at PC0.  The
+** entry check t2_room holds when the real call would neither allocate a
+** CallInfo ('next_ci') nor grow the stack ('checkstackGCp'): 'ci->next'
+** exists and stack_last - base > A bytes (the largest top + LUA_MINSTACK
+** of the region's calls).  All exit through X0.
+*/
+#define T2_ISFN(v,f)	(ttislcf(v) && (uintptr_t)fvalue(v) == (uintptr_t)(f))
+T2_STENCIL(t2_chkfn) {
+  if (jit_unlikely(!T2_ISFN(JIT_vRA, JIT_U64(PC0)))) T2_GOTO(X0);
+  T2_NEXT(); }
+T2_STENCIL(t2_chkupfn) {
+  if (jit_unlikely(!T2_ISFN(T2_UPV, JIT_U64(PC0)))) T2_GOTO(X0);
+  T2_NEXT(); }
+T2_STENCIL(t2_room) {
+  if (jit_unlikely(ci->next == NULL) && !JIT_MUTATED("t2.bi.ci")) T2_GOTO(X0);
+  if (jit_unlikely((size_t)((char *)L->stack_last.p - (char *)base) <=
+                   (size_t)JIT_U32(A)) && !JIT_MUTATED("t2.bi.stack"))
+    T2_GOTO(X0);
+  T2_NEXT(); }
 
 #undef T2_STENCIL
 #define T2_STENCIL(name)	JIT_PN uintptr_t jit_st_t2_##name (T2_PARAMS)

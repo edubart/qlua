@@ -113,6 +113,17 @@ static int supported (OpCode op) {
   }
 }
 
+/* a call a region may contain (decided on the callee when compiled):
+   one argument and one result, for a builtin (t2bi) */
+static int callshape (lua_State *L, Instruction i) {
+#if !defined(JIT_ABL_NOT2BI)
+  if (GETARG_B(i) == 2 && GETARG_C(i) == 2 && !luaJ_isoff(L, JIT_OFF(T2BI)))
+    return 1;
+#endif
+  (void)L; (void)i;
+  return 0;
+}
+
 static int precheck (const JitCtx *J, int h, int e) {
   const Proto *p = J->p;
   int pc;
@@ -120,6 +131,7 @@ static int precheck (const JitCtx *J, int h, int e) {
   for (pc = h; pc < e; pc++) {
     Instruction i = p->code[pc];
     OpCode op = GET_OPCODE(i);
+    if (op == OP_CALL && callshape(J->L, i)) continue;
     if (!supported(op) && op != OP_CLOSE)  /* (dead CLOSEs after breaks) */
       return 0;
     if (op == OP_JMP && pc + 1 + sj(i) <= pc) return 0;  /* inner loop */
@@ -287,6 +299,13 @@ typedef struct R2 {
   int nomem;            /* 'newexit' failed: some exit reference is bad */
   int conflict;         /* a live slot has two types at a merge */
   int curpc;            /* pc being lowered (LUA_JIT_LOOPS) */
+  /* calls (t2bi) */
+  int *pred;            /* [nb]: the only predecessor of pc, or -1 (several,
+                           or the head) */
+  struct { int how, idx; const void *v; } hg[8];  /* hoisted callee guards */
+  int nhg;
+  unsigned room;        /* entry check t2_room: bytes of stack above base
+                           a real call would need (0: no call) */
 } R2;
 
 #define fail(R,msg)	((R)->why = (msg), 0)
@@ -791,6 +810,247 @@ static int compare (R2 *R, int pc, const char *cond, Opnd *x, Opnd *y,
 
 
 /*
+** {======================================================
+** Calls (switch t2bi)
+** =======================================================
+*/
+
+LUAI_FUNC int luaJ_math_abs (lua_State *L);
+LUAI_FUNC int luaJ_math_floor (lua_State *L);
+LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
+
+/* how the callee of a call is loaded (resolved statically through the
+   instructions on the straight line before the call) */
+#define CL_UPV		1	/* GETUPVAL idx: guarded at entry */
+#define CL_SLOT		2	/* MOVE from slot idx, never written in the body:
+				   guarded at entry */
+#define CL_CALL		3	/* anything else: guarded at the call */
+
+typedef struct Callee { int how, idx; const TValue *v; } Callee;
+
+static int lv_succ (R2 *R, int pc, int *t);
+static void lv_usedef (R2 *R, int pc, unsigned char *u);
+
+/* is slot 's' written anywhere in the body?  (a call writes its own slot
+   and everything above it) */
+static int slotwritten (R2 *R, int s) {
+  int pc;
+  for (pc = R->h; pc <= R->e; pc++) {
+    Instruction i = R->code[pc];
+    OpCode op = GET_OPCODE(i);
+    int a = GETARG_A(i);
+    if (op == OP_CALL || op == OP_FORLOOP) {
+      if (s >= a) return 1;
+    }
+    else if (testAMode(op) && a == s) return 1;
+  }
+  return 0;
+}
+
+/* the callee of the CALL at 'pc' (slot 'ra'): found through the writer of
+   'ra' on the straight line before the call (every path to the call runs
+   it, and nothing writes 'ra' in between) */
+static int callee (R2 *R, int pc, int ra, Callee *c) {
+  int q = pc;
+  for (;;) {
+    Instruction i;
+    q = R->pred[q - R->h];
+    if (q < 0) return fail(R, "callee load");
+    i = R->code[q];
+    if (testAMode(GET_OPCODE(i)) && GETARG_A(i) == ra) break;
+  }
+  {
+    Instruction i = R->code[q];
+    if (GET_OPCODE(i) == OP_GETUPVAL) {
+      c->how = CL_UPV; c->idx = GETARG_B(i);
+      c->v = R->cl->upvals[c->idx]->v.p;
+    }
+    else if (GET_OPCODE(i) == OP_MOVE) {
+      c->idx = GETARG_B(i);
+      c->how = slotwritten(R, c->idx) ? CL_CALL : CL_SLOT;
+      c->v = s2v(R->base + c->idx);
+    }
+    else return fail(R, "callee load");
+  }
+  return 1;
+}
+
+/* the callee guard: hoisted to the region entry (recorded by the mark
+   pass, emitted by emitregion) or at the call */
+static int calleeguard (R2 *R, int pc, int ra, const Callee *c,
+                        const void *v, const unsigned char *in) {
+  if (c->how != CL_CALL) {
+    if (R->mark) {
+      int k;
+      for (k = 0; k < R->nhg; k++)
+        if (R->hg[k].how == c->how && R->hg[k].idx == c->idx) {
+          if (R->hg[k].v != v) return fail(R, "callee guards");
+          return 1;
+        }
+      if (R->nhg >= (int)(sizeof(R->hg) / sizeof(R->hg[0])))
+        return fail(R, "callee guards");
+      R->hg[R->nhg].how = c->how; R->hg[R->nhg].idx = c->idx;
+      R->hg[R->nhg].v = v;
+      R->nhg++;
+    }
+    return 1;
+  }
+  if (R->cur[ra] != TY_UNK) return fail(R, "callee type");
+  if (R->emit && !luaJ_mutated("t2.bi.ident.call")) {
+    int it = newitem(R, JIT_ST_t2_chkfn);
+    if (it < 0) return 0;
+    R->items[it].ra = (uint32_t)ra * sizeof(StackValue);
+    R->items[it].pc0 = (uint64_t)(uintptr_t)v;
+    R->items[it].x0 = deopt(R, pc, T2D_TYPE, in);
+  }
+  return 1;
+}
+
+/* entry part: hoisted callee guards and the stack/CallInfo check */
+static int callentry (R2 *R, int missx) {
+  int k, it;
+  for (k = 0; k < R->nhg; k++) {
+    int up = (R->hg[k].how == CL_UPV);
+    if (up ? luaJ_mutated("t2.bi.ident.up") : luaJ_mutated("t2.bi.ident.slot"))
+      continue;
+    it = newitem(R, up ? JIT_ST_t2_chkupfn : JIT_ST_t2_chkfn);
+    if (it < 0) return 0;
+    if (up) R->items[it].a = (uint32_t)R->hg[k].idx;
+    else R->items[it].ra = (uint32_t)R->hg[k].idx * sizeof(StackValue);
+    R->items[it].pc0 = (uint64_t)(uintptr_t)R->hg[k].v;
+    R->items[it].x0 = ref(K_EXIT, missx);
+  }
+  if (R->room > 0) {
+    it = newitem(R, JIT_ST_t2_room);
+    if (it < 0) return 0;
+    R->items[it].a = R->room;
+    R->items[it].x0 = ref(K_EXIT, missx);
+  }
+  return 1;
+}
+
+/* the C function that a real call would run needs 'top' + LUA_MINSTACK
+   slots ('checkstackGCp' in precallC) */
+static void needroom (R2 *R, int top, int n) {
+  unsigned b = (unsigned)(top + n) * (unsigned)sizeof(StackValue);
+  if (b > R->room) R->room = b;
+}
+
+enum { BI_FLOOR, BI_SQRT, BI_ABS };
+
+/*
+** R[ra] = math.floor/sqrt/abs(R[ra+1]) (B = 2, C = 2): the result in a
+** register; what the C function pushes (its result, at ra+2 = L->top of
+** the call) is stored there as value and tag, as the real call leaves it
+** in that dead slot (floor of an integer pushes nothing).  floor of a
+** float with no integer result deopts before the call.
+*/
+static int builtin (R2 *R, int pc, int ra, int bi, const unsigned char *in) {
+  Opnd b;
+  int rt, push, d, it;
+  if (!opreg(R, &b, ra + 1)) return 0;
+  switch (bi) {
+    case BI_FLOOR: rt = TY_INT; push = (b.ty == TY_FLT); break;
+    case BI_SQRT: rt = TY_FLT; push = 1; break;
+    default: rt = b.ty; push = 1; break;
+  }
+  needroom(R, ra + 2, LUA_MINSTACK);
+  def(R, ra, rt);
+  /* the push slot: written in memory only, so its state stays TY_UNK
+     (see pushslots) */
+  if (push && ra + 2 < R->ns) R->cur[ra + 2] = TY_UNK;
+  if (!R->emit) return 1;
+  d = dreg(R, ra, rt);
+  if (bi == BI_FLOOR && b.ty == TY_INT) {
+    if (!iload(R, d, &b)) return 0;
+  }
+  else if (bi == BI_FLOOR) {
+    int s = ismem(R, &b) ? T2_SCRATCH : rF(R, b.slot);
+    if (s == T2_SCRATCH && !ldslot(R, TY_FLT, s, b.slot)) return 0;
+    it = newitem(R, stidx("t2_ffloor_%d_%d", d, s));
+    if (it < 0) return 0;
+    R->items[it].x0 = deopt(R, pc, T2D_ARITH, in);
+  }
+  else if (rt == TY_INT) {  /* abs of an integer */
+    if (!iload(R, d, &b) || newitem(R, stidx("t2_iabs_%d", d)) < 0) return 0;
+  }
+  else {
+    if (!floadf(R, d, &b) ||
+        newitem(R, bi == BI_SQRT ? stidx("t2_fsqrt_%d", d)
+                                 : stidx("t2_fabs_%d", d)) < 0)
+      return 0;
+  }
+  if (!stdef(R, ra, rt)) return 0;
+  if (push && !luaJ_mutated("t2.bi.push")) {  /* the C function's push */
+    it = newitem(R, rt == TY_INT ? stidx("t2_spi_%d", d)
+                                 : stidx("t2_spf_%d", d));
+    if (it < 0) return 0;
+    R->items[it].ra = (uint32_t)(ra + 2) * sizeof(StackValue);
+  }
+  return 1;
+}
+
+static int t2call (R2 *R, int pc, const unsigned char *in) {
+  Instruction i = R->code[pc];
+  int ra = GETARG_A(i);
+  Callee c;
+  if (!callee(R, pc, ra, &c)) return 0;
+  if (GETARG_B(i) == 2 && GETARG_C(i) == 2 && ttislcf(c.v)) {
+    lua_CFunction f = fvalue(c.v);
+    int bi = (f == luaJ_math_floor) ? BI_FLOOR : (f == luaJ_math_sqrt) ?
+             BI_SQRT : (f == luaJ_math_abs) ? BI_ABS : -1;
+    if (bi >= 0) {
+      if (!calleeguard(R, pc, ra, &c, (const void *)f, in) ||
+          !builtin(R, pc, ra, bi, in))
+        return 0;
+      return fallthru(R, pc + 1);
+    }
+  }
+  return fail(R, "callee");
+}
+
+/*
+** The slot above a builtin call's argument (R[A+2], where the C function
+** pushes its result) is in memory (TY_UNK) from the region entry on, so
+** that the paths with and without the push agree, when no other body
+** instruction reads or writes it: then nothing depends on its type.
+*/
+static void pushslots (R2 *R, unsigned char *entry) {
+  unsigned char u[256];
+  int pc, s;
+  memset(u, 0, (size_t)R->ns);
+  for (pc = R->h; pc <= R->e; pc++) lv_usedef(R, pc, u);
+  for (pc = R->h; pc <= R->e; pc++) {
+    Instruction i = R->code[pc];
+    s = GETARG_A(i) + 2;
+    if (GET_OPCODE(i) == OP_CALL && s < R->ns && !u[s]) entry[s] = TY_UNK;
+  }
+}
+
+/* the predecessor of every body pc when it has only one (for 'callee') */
+static void preds (R2 *R) {
+  int pc, j, n, t[2];
+  for (pc = 0; pc < R->nb; pc++) R->pred[pc] = -2;  /* none yet */
+  R->pred[0] = -1;  /* the head: entry and back-edges */
+  for (pc = R->h; pc <= R->e; pc++) {
+    OpCode op = GET_OPCODE(R->code[pc]);
+    if (op == OP_MMBIN || op == OP_MMBINI || op == OP_MMBINK)
+      continue;  /* never run: the arithmetic before it skips it */
+    n = lv_succ(R, pc, t);
+    for (j = 0; j < n; j++)
+      if (inbody(R, t[j])) {
+        int *p = &R->pred[t[j] - R->h];
+        *p = (*p == -2) ? pc : -1;
+      }
+  }
+  for (pc = 0; pc < R->nb; pc++)
+    if (R->pred[pc] == -2) R->pred[pc] = -1;
+}
+
+/* }====================================================== */
+
+
+/*
 ** Lower the instruction at 'pc' with in-state R->cur (changed to the
 ** out-state); merge/emit its edges.  Returns 0 to reject the region.
 */
@@ -1073,6 +1333,8 @@ static int lower (R2 *R, int pc) {
       }
       return 1;
     }
+    case OP_CALL:
+      return t2call(R, pc, in);
     default:
       return fail(R, "opcode");
   }
@@ -1103,7 +1365,7 @@ static int lv_deopts (R2 *R, int pc) {
   switch (GET_OPCODE(i)) {
     case OP_GETTABLE: case OP_GETI: case OP_SETTABLE: case OP_SETI:
     case OP_MOD: case OP_IDIV: case OP_CLOSE: case OP_MMBIN:
-    case OP_MMBINI: case OP_MMBINK:
+    case OP_MMBINI: case OP_MMBINK: case OP_CALL:
       return 1;
     case OP_GETUPVAL: return specup(R, GETARG_B(i)) != TY_UNK;
     default: return 0;
@@ -1136,6 +1398,12 @@ static void lv_usedef (R2 *R, int pc, unsigned char *u) {
     case OP_SETI: u[a] |= 1; if (!GETARG_k(i)) u[c] |= 1; break;
     case OP_FORLOOP:
       u[a] |= 1; u[a + 1] |= 1; u[a + 2] |= 1; break;
+    case OP_CALL: {  /* (the C function's push above: neither) */
+      int k;
+      for (k = a; k < a + b && k < R->ns; k++) u[k] |= 1;
+      u[a] |= 2;
+      break;
+    }
     default: break;
   }
 }
@@ -1292,6 +1560,7 @@ static int emitregion (R2 *R) {
   R->items[it].pc1 = (uint64_t)(uintptr_t)&R->r->nentry;
   missx = newexit(R, R->h, EX_DEOPT, T2D_MISS, S(R, R->h), 1);
   if (missx < 0) return fail(R, "out of memory");
+  if (!callentry(R, missx)) return 0;
   for (s = 0; s < R->ns; s++) {
     int t = S(R, R->h)[s];
     if (t == TY_INT && R->ireg[s] >= 0)
@@ -1542,17 +1811,20 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   R.freg = (signed char *)malloc((size_t)R.ns);
   R.wt = (unsigned *)calloc((size_t)R.ns * 2, sizeof(unsigned));
   R.pin = (unsigned char *)calloc((size_t)R.ns, 1);
+  R.pred = (int *)malloc(sizeof(int) * (size_t)R.nb);
   R.iscr = R.fscr = R.idst = R.fdst = -1;
   if (!R.st || !R.vis || !R.live || !R.cur || !R.used || !R.ireg || !R.freg ||
-      !R.wt || !R.pin) {
+      !R.wt || !R.pin || !R.pred) {
     R.why = "out of memory";
     goto done;
   }
+  preds(&R);
   /* observed entry types */
   for (s = 0; s < R.ns; s++) {
     const TValue *v = s2v(base + s);
     entry[s] = ttisinteger(v) ? TY_INT : ttisfloat(v) ? TY_FLT : TY_UNK;
   }
+  pushslots(&R, entry);
   if (!analyze(&R, entry)) goto done;
   /* mark pass: which (slot, type) pairs live in registers */
   R.mark = 1;
@@ -1583,7 +1855,7 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   for (s = 0; s < R.nexits; s++) free(R.exits[s].state);
   free(R.exits); free(R.items); free(R.pool); free(R.pcitem);
   free(R.st); free(R.vis); free(R.live); free(R.cur); free(R.used);
-  free(R.ireg); free(R.freg); free(R.wt); free(R.pin);
+  free(R.ireg); free(R.freg); free(R.wt); free(R.pin); free(R.pred);
   return ok;
 }
 

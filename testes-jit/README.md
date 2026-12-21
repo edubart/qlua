@@ -50,7 +50,7 @@ line prints its rerun command.
   A seed whose reference outputs differ is reported as UNSTABLE, apart from FAILED: the generated program prints something that stock Lua itself does not fix, a generator bug to fix.
   So a FAILED line (DIFF or TIMEOUT) always means that the engine differs from the reference. `--mode none` runs only the reference runs (checks a generator for stability, fast).
   Rules for generators (all six follow them): print no address (`tostring` of a table or function, error messages with `0x...` unless stripped), no `pairs`/`next` order, no `#t` of a table that may have holes (stock Lua 5.5 picks the border with the per-process seed, `hash_search` in ltable.c: print whether the result is a border instead, as fuzzgen_table's `OL`, fuzzgen_spec's `LEN` and fuzzgen_t2's `BORDER` do), nothing that depends on time or on when the GC runs (`collectgarbage("count")`, `__gc` order, weak tables).
-  The t2 generator (`fuzzgen_t2.lua`) writes functions with numeric loops, called 40 times with argument, upvalue and table types that change between calls. Loops with calls or nests are rejected by tier 2, so they test rejection.
+  The t2 generator (`fuzzgen_t2.lua`) writes functions with numeric loops, called 40 times with argument, upvalue and table types that change between calls. Loops with calls (other than math.floor/sqrt/abs through an upvalue or a local, which tier 2 computes inline under identity guards: `FLR`, `SQ`, `lf` and a callee chosen in the loop) or nests are rejected by tier 2, so they test rejection.
 
 - `rpalloctest.c` tests srpmalloc (`rpmalloc/`) on its own:
   `cc -std=gnu99 -O2 -I. -o rpalloctest testes-jit/rpalloctest.c && ./rpalloctest SEED SECONDS [STRIDE]`.

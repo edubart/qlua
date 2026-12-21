@@ -57,7 +57,9 @@ local function leaf()
   end
   if r == 12 and R(2) == 1 then  -- fields, numeric globals, intrinsics
     return pick{"O.f", "O.g", "O.f", "GV", "math.sqrt(" .. pick(LOC) .. ")",
-      "math.abs(" .. pick(LOC) .. ")", "SQ(" .. pick(LOC) .. ")"}
+      "math.abs(" .. pick(LOC) .. ")", "SQ(" .. pick(LOC) .. ")",
+      -- builtins in regions (t2bi): through an upvalue or a local slot
+      "FLR(" .. pick(LOC) .. ")", "lf(" .. pick(LOC) .. ")", "FLR(" .. pick(LOC) .. " * 0.5)"}
   end
   return "IX"
 end
@@ -125,6 +127,10 @@ local function stmt(depth)
   if r == 7 then return "if " .. cond() .. " then break end; " end
   if r == 8 then return "if " .. cond() .. " then goto cont end; " end
   if r == 9 then return pick(LOC) .. " = t[" .. pick{"IX", "IX", "1"} .. "]; " end
+  if r == 10 and R(3) == 1 then  -- a builtin callee chosen in the loop
+    return "do local h = lf; if " .. cond() .. " then h = " .. pick{"SQ", "FLR"} ..
+      " end; " .. pick(LOC) .. " = h(" .. nexpr(1) .. ") end; "
+  end
   if depth < 2 then
     local s = "if " .. cond() .. " then " .. stmt(depth + 1)
     if R(2) == 1 then s = s .. "else " .. stmt(depth + 1) end
@@ -232,6 +238,7 @@ local function SW()
   end
 end
 local SQ = math.sqrt
+local FLR = math.floor
 local GM = setmetatable({}, {__concat = function(a, b) return G(b) end})
 local SLM = setmetatable({}, {__newindex = function(t, k, v)
   gcount = gcount + 1
@@ -278,6 +285,7 @@ for f = 1, NF do
   FL[f] = R(2); setflavor(FL[f])
   w("local function F" .. f .. "(a, b, c, t, N)")
   w("  local p, n = " .. K() .. ", 0")
+  w("  local lf = " .. pick{"FLR", "FLR", "SQ", "math.abs"})
   if XF then w("  local o, o2 = O, " .. pick{"O", "mkO(1)", "mkO(7)", "mkO(2)", "O"}) end
   if WIDE then
     w("  local e1, e2, e3 = " .. K() .. ", " .. K() .. ", " .. K())
@@ -317,6 +325,8 @@ if XF then w("  if it % 4 == 2 then SV = vals[(h + 3) % #vals + 1] end") end
 w("  if it % 4 == 0 then GV = vals[(h + 1) % #vals + 1] end")
 w("  if it % 10 == 0 then SQ = (it % 20 == 0) and math.abs or math.sqrt end")
 w("  if it == 27 then SQ = G end")
+w("  if it % 8 == 0 then FLR = (it % 16 == 0) and math.floor or (it == 24) and G or math.abs end")
+w("  if it % 9 == 0 then FLR = math.floor end")
 for f = 1, NF do
   setflavor(FL[f])
   w("  do")

@@ -149,6 +149,21 @@ local function fwdpair (...)
 end
 scenario("fwdpair-call", fwdpair, "c", 0, false)
 
+-- a loop region with a builtin call (t2bi), compiled without hooks: with
+-- the hook set before the loop, every math.floor call is a real call the
+-- hook sees (the region is entered with hooks off only; a hook installed
+-- asynchronously while it runs is seen at its back-edge poll, as if the
+-- signal had come then)
+local floor = math.floor
+local function bloop (...)
+  local t = {...}
+  local x = 0
+  for i = 1, 20 do x = x + floor(i * 0.5) end
+  return x, #t
+end
+for i = 1, 2 * HOT do bloop(1, 2) end
+scenario("t2-builtin-call", bloop, "c", 0, false)
+
 -- Part 2: endless loops stopped by SIGALRM
 local function stopped (name, f)
   alarm(20)
@@ -164,6 +179,10 @@ end)
 stopped("t2-for", function ()
   local x = 0.0
   for i = 1, math.maxinteger do x = x + i end
+end)
+stopped("t2-builtin", function ()
+  local floor, x = math.floor, 0
+  while true do x = floor(x * 0.5 + 1.5) end
 end)
 stopped("t1-while", function ()
   local t = {x = 0}
