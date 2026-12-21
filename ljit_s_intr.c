@@ -51,7 +51,8 @@ LUAI_FUNC int luaJ_select (lua_State *L);
 ** them the place of a "stack overflow" error and the memory count
 ** differ from stock: cases/call_intr_stackci.lua).
 */
-#define INTR_GUARD(fn,top)  \
+#define INTR_GUARD(fn,top)  jit_likely(INTR_GUARD_(fn,top))
+#define INTR_GUARD_(fn,top)  \
   (INTR_OK && ttislcf(f) &&  \
    (fvalue(f) == (lua_CFunction)JIT_FNADDR(fn) ||  \
     JIT_MUTATED("t1.intrs.ident")) &&  \
@@ -83,13 +84,16 @@ LUAI_FUNC int luaJ_select (lua_State *L);
                         (int)JIT_U32(NRES) - 1, JIT_ADDR(POST));
 
 /*
+** (Both guards are 'likely': the builtin's path is the stencil's hot
+** part, the real call its cold part.)
 ** The identity guard of the math builtins: the callee is the function
 ** registered under the builtin's name in lmathlib.c's 'mathlib' array
 ** (hole CFN, patched by the emitter: 'luaJ_intr_cfn', ljit_r_intr.c),
 ** plus the other guards of INTR_GUARD.  One mutation point for each
 ** function's identity, shared ones for the others.
 */
-#define MATH_GUARD(name,top)  \
+#define MATH_GUARD(name,top)  jit_likely(MATH_GUARD_(name,top))
+#define MATH_GUARD_(name,top)  \
   (INTR_OK && ttislcf(f) &&  \
    (fvalue(f) == (lua_CFunction)JIT_U64(CFN) ||  \
     JIT_MUTATED("t1.im." name ".id")) &&  \
@@ -178,13 +182,13 @@ JIT_STENCIL(CALL__isub3) {
 */
 JIT_STENCIL(CALL__ibyte) {
   INTR_PRE
-  if (INTR_OK && ttislcf(f) &&
+  if (jit_likely(INTR_OK && ttislcf(f) &&
       (L->hookmask == 0 || JIT_MUTATED("t1.intr.byte.hook")) &&
       (fvalue(f) == (lua_CFunction)JIT_FNADDR(luaJ_str_byte) ||
        JIT_MUTATED("t1.intr.byte.ident")) &&
       (ci->next != NULL || JIT_MUTATED("t1.intr.byte.ci")) &&
       (L->stack_last.p - top > LUA_MINSTACK ||
-       JIT_MUTATED("t1.intr.byte.stack"))) {
+       JIT_MUTATED("t1.intr.byte.stack")))) {
     TValue *sv = s2v(ra + 1), *iv = s2v(ra + 2);
     if ((ttisstring(sv) || JIT_MUTATED("t1.intr.byte.strtype")) &&
         (ttisinteger(iv) || JIT_MUTATED("t1.intr.byte.inttype"))) {
@@ -367,7 +371,7 @@ JIT_STENCIL(CALL__isel0) {
 
 /* 'luaL_checknumber' of a number 'v' into 'd'; others take the call */
 #define MATH_TONUM(v,d,m)  \
-  if (ttisfloat(v)) d = fltvalue(v);  \
+  if (jit_likely(ttisfloat(v))) d = fltvalue(v);  \
   else if (ttisinteger(v)) d = cast_num(ivalue(v));  \
   else if (JIT_MUTATED(m)) d = fltvalue(v);  \
   else goto slow;

@@ -7,7 +7,11 @@
 # stock Lua 5.5.1 (output or exit status, crash or timeout); a mutant no
 # check catches SURVIVED: a guard no test needs, i.e. a hole in the tests.
 # Checks, cheapest first, stopping at the first catch:
-#   quick: fuzz programs (every generator, few seeds) in modes thr0 and
+#   quick: asynchook.lua (asynchook.c linked against the mutate build;
+#          hooks set the way a signal handler does) in thr0, exit and def
+#          against its LUA_JIT=0 output -- first for the hook points
+#          (names with hook/poll/gconly/protonly), last for the others --;
+#          fuzz programs (every generator, few seeds) in modes thr0 and
 #          spec0/specs1, then every cases/*.lua in thr0 and exit
 #   full (survivors of quick, or every mutant with --full), in parallel
 #          chunks: more fuzz
@@ -41,13 +45,6 @@ done
 # tier-S point may never be listed here.  Remove an entry once a test
 # catches it (mutate.sh then says so).
 KNOWN="
-t1.entry.hook  hooks set anywhere also set every Lua frame's trap, polled before any call (I5): no test reaches a compiled prologue with hooks on (cases/spec_hook_from_gc.lua tries through a finalizer)
-t1.intr.hook   same reason, for the math builtins by identity of CALL__intr1 (ljit_s_call.c) (asynchook.lua's 'sqrt-alias' scenario catches it, mutate.sh does not run asynchook)
-t1.intrs.hook  same reason, for the library intrinsics of ljit_s_intr.c
-t1.im.hook     same reason, for the math builtins of ljit_s_intr.c
-t1.intr.byte.hook  same reason, for the string.byte builtin of ljit_s_intr.c (asynchook.lua's 'byte' scenario reaches it, mutate.sh does not run asynchook)
-t1.stress.hook  same reason, for the LUA_JIT_STRESS=exit stub (asynchook.lua's count-loop-* scenarios in mode exit catch it, mutate.sh does not run asynchook)
-t1.iter.hook  same reason, for the ipairs iterator of TFORCALL (asynchook.lua's 'ipairs' scenario reaches it, mutate.sh does not run asynchook)
 "
 T0=$(date +%s%N)
 STOCK=$SRC/bench/.build/lua-stock
@@ -89,6 +86,12 @@ export -f genref caseref; export W STOCK HERE
   for c in "$HERE"/cases/[!_]*.lua; do echo "caseref $c"; done; } |
   taskset -c "$CPUS" xargs -P "$J" -L 1 bash -c '"$@"' _
 CASES=$(ls "$HERE"/cases/[!_]*.lua)
+# asynchook.c against the mutate build, and its reference (interpreter)
+timeout 60 gcc -O1 -std=gnu99 -DLUA_USE_LINUX -I"$MB" "$HERE/asynchook.c" "$MB/liblua.a" \
+  -lm -ldl -o "$W/asynchook" ||
+  { echo "mutate: building asynchook.c against the mutate build failed"; exit 2; }
+(env -i LUA_JIT=0 timeout -k 2 20 "$W/asynchook" "$HERE/asynchook.lua" > "$W/res/ah.ref" 2>&1
+ echo "exit=$?" >> "$W/res/ah.ref")
 TESTES=$(cd "$MB/testes" && timeout 10 ../lua "$HERE/suite.lua")
 
 # ------------------------------------------------------------ one mutant
@@ -128,6 +131,17 @@ caseset() {    # MUT MODES
   done; done
   return 1
 }
+ahset() {      # MUT MODES: asynchook.lua must print what the interpreter prints
+  local m o
+  for m in $2; do
+    o=$W/res/ah.$1.$m
+    (env -i LUA_JIT_MUTATE="$1" $(modeenv "$m") timeout -k 2 20 "$W/asynchook" \
+       "$HERE/asynchook.lua" > "$o" 2>&1; echo "exit=$?" >> "$o")
+    if ! cmp -s "$W/res/ah.ref" "$o"; then echo "asynchook [$m]"; return 0; fi
+    rm -f "$o"
+  done
+  return 1
+}
 testes1() {    # MUT MODE FILE: an upstream file must pass
   if ! (cd "$MB/testes" && ulimit -S -s 1100 && : | env -i PATH="$PATH" HOME="$HOME" LUA_JIT_MUTATE="$1" \
         $(modeenv "$2") timeout -k 3 60 ../lua -e "_port=true" -W "$HERE/suite.lua" -port "$3" \
@@ -137,8 +151,16 @@ testes1() {    # MUT MODE FILE: an upstream file must pass
 }
 mut1() {       # MUT -> one result line (quick set, first catch wins)
   local by
-  by=$(fuzzset "$1" "$QSEEDS" "thr0 spec0") || by=$(caseset "$1" "thr0 exit") ||
-    by=$(fuzzset "$1" "$QSEEDS" "specs1") || { echo "SURVIVED $1"; return; }
+  case $1 in
+    *hook*|*poll*|*gconly*|*protonly*)  # usually caught by asynchook alone
+      by=$(ahset "$1" "thr0 exit def") || by=$(fuzzset "$1" "$QSEEDS" "thr0 spec0") ||
+        by=$(caseset "$1" "thr0 exit") || by=$(fuzzset "$1" "$QSEEDS" "specs1") ||
+        { echo "SURVIVED $1"; return; } ;;
+    *)
+      by=$(fuzzset "$1" "$QSEEDS" "thr0 spec0") || by=$(caseset "$1" "thr0 exit") ||
+        by=$(fuzzset "$1" "$QSEEDS" "specs1") || by=$(ahset "$1" "thr0 exit def") ||
+        { echo "SURVIVED $1"; return; } ;;
+  esac
   echo "CAUGHT $1  by $by"
 }
 fjob() {       # MUT KIND ARG MODE: one chunk of the full set
@@ -147,15 +169,17 @@ fjob() {       # MUT KIND ARG MODE: one chunk of the full set
     fuzz) by=$(GENS=$3 fuzzset "$1" "$FSEEDS" "$4") ;;
     case) by=$(caseset "$1" "$4") ;;
     testes) by=$(testes1 "$1" "$4" "$3") ;;
+    ah) by=$(ahset "$1" "$4") ;;
   esac
   [ -n "$by" ] && echo "CAUGHT $1  by $by"
   return 0
 }
-export -f modeenv prog fuzzset caseset testes1 mut1 fjob
+export -f modeenv prog fuzzset caseset ahset testes1 mut1 fjob
 export GENS CASES TESTES MB QSEEDS FSEEDS
 
 # the unmutated binary must pass (else every mutant "is caught")
-base=$( { for g in $GENS; do echo "fuzz $g thr0"; done; echo "case - thr0"; echo "case - exit"; } |
+base=$( { for g in $GENS; do echo "fuzz $g thr0"; done; echo "case - thr0"; echo "case - exit"
+         for md in thr0 exit def; do echo "ah - $md"; done; } |
   taskset -c "$CPUS" xargs -P "$J" -L 1 bash -c 'fjob "" "$@"' _ | head -3)
 if [ -n "$base" ]; then echo "mutate: the UNMUTATED mutate build already fails: $base"; exit 2; fi
 

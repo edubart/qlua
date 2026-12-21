@@ -54,6 +54,9 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci,
 LUAJ_HELPER void luaJ_h_return (lua_State *L, CallInfo *ci, StkId ra,
                                 int n, int nparams1, int k);
 LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_rethook (lua_State *L, CallInfo *ci,
+                                             StkId base, StkId ra, int n)
+                                             LUAJ_COLD;
 
 
 /*
@@ -347,19 +350,38 @@ JIT_STENCIL(TAILCALL__b0) {
 
 
 /*
+** Hooks at a return (I6).  Compiled code runs only with hooks off, so a
+** hook seen here was installed asynchronously (a signal) since the last
+** poll, or by a __close handler: the interpreter's 'trap' would still be
+** 0, and lvm.c's OP_RETURN* do 'luaD_poscall' (which runs the return
+** hook) without tracing the RETURN itself, then go on in the caller
+** with the trap set.  RET_HOOKED: luaD_poscall done; continue as lvm.c's
+** label 'ret' does: leave the driver (fresh frame) or let the
+** interpreter go on in the caller (J_CONT with hooks on: trap = 1).
+** RET_WITHHOOK(n): lvm.c's RETURN0/RETURN1 hook path ('n' results; never
+** a vararg frame or open upvalues: those return through OP_RETURN),
+** TAIL-called (luaJ_h_rethook, ljit_r_call.c) so that RETURN0/RETURN1
+** need no stack frame on their hot path.
+*/
+#define RET_HOOKED()  \
+  { if (ci->callstatus & CIST_FRESH) JIT_EXIT(J_DONE);  \
+    ci = ci->previous; JIT_EXIT(J_CONT); }
+#define RET_WITHHOOK(n)  \
+  { JIT_SAVEPC();  \
+    JIT_MUSTTAIL return luaJ_h_rethook(L, ci, base, JIT_RA, (n)); }
+
+
+/*
 ** OP_RETURN (general case): 'luaJ_h_return' does everything up to and
 ** including 'luaD_poscall'.
 */
 JIT_STENCIL(RETURN) {
-  if (jit_unlikely(L->hookmask))
-    JIT_GOTO(X0);  /* the interpreter runs the return hook (I6) */
   JIT_SAVEPC();
   luaJ_h_return(L, ci, JIT_RA, (int)JIT_U32(B) - 1, (int)JIT_U32(C),
                 (int)JIT_U32(K));
-  if (jit_unlikely(L->hookmask) &&  /* set by a __close: interpreter */
-      !JIT_MUTATED("t1.ret.closehook"))  /* cases/call_tail_hook.lua */
-    { if (ci->callstatus & CIST_FRESH) JIT_EXIT(J_DONE);
-      ci = ci->previous; JIT_EXIT(J_CONT); }
+  if (jit_unlikely(L->hookmask) &&  /* hook ran in luaD_poscall, or set */
+      !JIT_MUTATED("t1.ret.closehook"))  /* by a __close (call_tail_hook) */
+    RET_HOOKED();
   JIT_RETURNTO();
 }
 
@@ -368,8 +390,8 @@ JIT_STENCIL(RETURN0) {
   l_uint32 cs;
   CallInfo *pci;
   int nres;
-  if (jit_unlikely(L->hookmask))
-    JIT_GOTO(X0);
+  if (jit_unlikely(L->hookmask) && !JIT_MUTATED("t1.ret0.hook"))
+    RET_WITHHOOK(0);
   cs = ci->callstatus;
   pci = ci->previous;
   nres = get_nresults(cs);
@@ -385,8 +407,8 @@ JIT_STENCIL(RETURN1) {
   l_uint32 cs;
   CallInfo *pci;
   int nres;
-  if (jit_unlikely(L->hookmask))
-    JIT_GOTO(X0);
+  if (jit_unlikely(L->hookmask) && !JIT_MUTATED("t1.ret1.hook"))
+    RET_WITHHOOK(1);
   cs = ci->callstatus;
   pci = ci->previous;
   L->ci = pci;  /* back to caller */
@@ -492,7 +514,8 @@ JIT_STENCIL(VARARG) {
 ** OP_VARARG without a vararg table (k == 0): 'luaT_getvarargs' inline.
 ** Only C == 0 (all values) can grow the stack ('checkstackp' against
 ** L->top = ci->top, as Protect left it): that case goes to the helper.
-** Pure otherwise: no error, no GC, no hook.
+** Pure otherwise: no error, no GC, no hook; then the trap poll of
+** 'Protect'.
 */
 JIT_STENCIL(VARARG__hid) {
   StkId ra = JIT_RA;
@@ -518,6 +541,10 @@ JIT_STENCIL(VARARG__hid) {
     setobjs2s(L, ra + i, src + i);
   for (; i < wanted && !JIT_MUTATED("t1.vararg.nilfill"); i++)
     setnilvalue2s(ra + i);
+  /* lvm.c's 'Protect(luaT_getvarargs(...))' refreshes the trap: an
+     asynchronous hook is seen at the next instruction */
+  if (!JIT_MUTATED("t1.vararg.poll"))
+    JIT_POLL(X1);
   JIT_NEXT();
 }
 

@@ -76,7 +76,10 @@ once per point and fails if a mutant SURVIVES (no check differs from stock):
 a guard that no test needs is a hole in the tests, to be closed with a case
 (printing every intermediate value) or a generator feature.  Quick set per
 mutant, stopping at the first catch: fuzz programs of every generator (40
-seeds) in thr0 and spec0, every case in thr0 and exit, spec fuzz in specs1.
+seeds) in thr0 and spec0, every case in thr0 and exit, spec fuzz in specs1,
+then `asynchook.lua` (asynchook.c linked against the mutate build) in thr0,
+exit and def against its LUA_JIT=0 output; a hook point (name with hook,
+poll, gconly or protonly) runs asynchook first, its usual catcher.
 Survivors escalate to the full set in parallel chunks: 400 seeds per
 generator in thr0/exit/def/specs1/specs7, every case in def and specs7, and
 the upstream testes files in thr0 and exit.  A point whose mutant is

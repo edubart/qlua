@@ -107,8 +107,8 @@ JIT_STENCIL(SETUPVAL) {
 ** GC (finalizers can grow the stack) are followed by a base reload (I4)
 ** and a trap poll (I5).
 */
-LUAJ_HELPER void luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
-                                 unsigned int bx);
+LUAJ_HELPER int luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
+                                unsigned int bx);
 LUAJ_HELPER void luaJ_h_concat (lua_State *L, CallInfo *ci, StkId ra,
                                 unsigned int n);
 LUAJ_HELPER void luaJ_h_close (lua_State *L, CallInfo *ci, StkId ra);
@@ -117,12 +117,16 @@ LUAJ_HELPER l_noret luaJ_h_errnnil (lua_State *L, CallInfo *ci,
                                     unsigned int bx) LUAJ_COLD;
 
 
-/* 'halfProtect(pushclosure)' + 'checkGC(L, ra + 1)' */
+/* 'halfProtect(pushclosure)' + 'checkGC(L, ra + 1)': the trap is
+   polled only when a GC step ran ('updatetrap' in lvm.c's checkGC), so
+   that an asynchronous hook is seen where the interpreter sees it */
 JIT_STENCIL(CLOSURE) {
+  int gc;
   JIT_SAVEPC();
-  luaJ_h_closure(L, ci, JIT_RA, (unsigned int)JIT_U32(BX));
+  gc = luaJ_h_closure(L, ci, JIT_RA, (unsigned int)JIT_U32(BX));
   JIT_RELOADBASE();
-  JIT_POLL(X1);
+  if (jit_unlikely(gc) || JIT_MUTATED("t1.closure.gconly"))
+    JIT_POLL(X1);
   JIT_NEXT();
 }
 

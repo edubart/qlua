@@ -41,6 +41,8 @@ LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_tailslow (
 LUAJ_HELPER void luaJ_h_return (lua_State *L, CallInfo *ci, StkId ra,
                                 int n, int nparams1, int k);
 LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
+LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_rethook (
+    lua_State *L, CallInfo *ci, StkId base, StkId ra, int n) LUAJ_COLD;
 LUAJ_FUNC int luaJ_select_intr (JitCtx *J, int pc);  /* ljit_r_intr.c */
 LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_callslow (
     lua_State *L, CallInfo *ci, StkId base, StkId ra, int nresults,
@@ -157,6 +159,23 @@ void luaJ_h_return (lua_State *L, CallInfo *ci, StkId ra, int n,
     ci->func.p -= ci->u.l.nextraargs + nparams1;
   L->top.p = ra + n;  /* set call for 'luaD_poscall' */
   luaD_poscall(L, ci, n);
+}
+
+
+/*
+** Hook path of RETURN0/RETURN1 (ljit_s_call.c, RET_WITHHOOK), TAIL-called
+** with the stencil signature, savedpc already set: lvm.c's 'luaD_poscall'
+** with 'n' results (it runs the return hook), then its label 'ret':
+** leave the driver for a fresh frame, else go on in the caller in the
+** interpreter (J_CONT with hooks on: trap = 1).
+*/
+uintptr_t luaJ_h_rethook (lua_State *L, CallInfo *ci, StkId base, StkId ra,
+                          int n) {
+  UNUSED(base);
+  luaJ_h_return(L, ci, ra, n, 0, 0);
+  if (ci->callstatus & CIST_FRESH)
+    return (uintptr_t)ci | (uintptr_t)J_DONE;
+  return (uintptr_t)ci->previous | (uintptr_t)J_CONT;
 }
 
 

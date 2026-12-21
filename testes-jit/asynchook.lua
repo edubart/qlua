@@ -28,22 +28,26 @@ end
 cnt = 0
 
 -- run 'f(ARGS)' with the hook armed; the log, results and errors
-local function once (f, mask, count, stop, withlines)
+-- ('nogc': no GC step while 'f' runs, whose timing would depend on the
+-- mode: compiled code allocates its own data)
+local function once (f, mask, count, stop, withlines, nogc)
   log, stopnow, lines, cnt = {}, stop, withlines, 0
   local f0 = fired()
+  if nogc then collectgarbage("stop"); collectgarbage("step") end
   arm(ARM, mask, count)
   local r = table.pack(pcall(f, table.unpack(ARGS)))
   debug.sethook()
+  if nogc then collectgarbage("restart") end
   for i = 1, r.n do r[i] = tostring(r[i]) end
   local s = table.concat(r, " ", 1, r.n) .. " cnt=" .. cnt ..
             " fired=" .. (fired() - f0) .. " log=" .. table.concat(log, ",")
   return s
 end
 
-local function scenario (name, f, mask, count, stop, withlines)
+local function scenario (name, f, mask, count, stop, withlines, nogc)
   local first, last
   for it = 1, HOT do
-    local s = once(f, mask, count, stop, withlines)
+    local s = once(f, mask, count, stop, withlines, nogc)
     if it == 1 then first = s end
     last = s
   end
@@ -140,6 +144,22 @@ scenario("byte", function (...)
   local y = byte("abc", 2)
   return y
 end, "c", 0, false)
+-- the library intrinsics of ljit_s_intr.c (INTR_GUARD's hook test)
+scenario("char", function (...)
+  local t = {...}
+  local y = string.char(65)
+  return y
+end, "c", 0, false)
+scenario("type", function (...)
+  local t = {...}
+  local y = type(t)
+  return y
+end, "c", 0, false)
+scenario("select", function (...)
+  local t = {...}
+  local y = select(2, 7, 8, 9)
+  return y
+end, "c", 0, false)
 
 -- TFORCALL over the iterator of 'ipairs' (computed inline without
 -- hooks): with hooks the C function must be called (call hook)
@@ -203,6 +223,57 @@ end
 for i = 1, 2 * HOT do cloop(1, 2); dloop(1, 2) end
 scenario("count-loop-call", cloop, "", 7, false, true)
 scenario("count-loop-idiv", dloop, "", 7, false, true)
+
+-- Where the interpreter notices the hook: its 'trap' is refreshed only
+-- at 'updatetrap' points (after a Protect-ed call, a taken jump, a GC
+-- step in checkGC, ...).  Compiled code must not notice it anywhere
+-- else: each shape below has the instruction under test right after the
+-- arming SETLIST, then a short loop; count hooks of several periods and
+-- a line hook (each event logs its line) must give the interpreter's
+-- sequence.
+--  ret0/ret1/retv: RETURN0/RETURN1/RETURN do luaD_poscall with the hook
+--    and do not trace the RETURN itself;
+--  clos/ntab: CLOSURE/NEWTABLE refresh the trap only when a GC step ran;
+--  tfor*: TFORCALL refreshes it, then runs TFORLOOP without tracing it;
+--  bkey/setex: a table access done by the generic path whose fast path
+--    hits (no luaV_finishget/finishset) does not refresh it;
+--  vaall/vafix: VARARG ('Protect') refreshes it.
+local function r0 () local t = {many()} end
+local function r1 () return {many()} end
+local function rv (...) local t = {...}; return t, 1 end
+local function itl (s, c) if c < 3 then return c + 1 end end
+local BK = {[true] = 5}
+local function va (...) local t = {many()}; return ... end
+local SH = {
+  {"ret0", function (...) r0(); local x = 0
+     for i = 1, 5 do x = x + i end; return x end},
+  {"ret1", function (...) local t = r1(); local x = #t
+     for i = 1, 5 do x = x + i end; return x end},
+  {"retv", function (...) local t, a = rv(...); local x = a
+     for i = 1, 5 do x = x + i end; return x end},
+  {"clos", function (...) local t = {...}; local g = function () return 1 end
+     local x = 0; for i = 1, 5 do x = x + i end; return x end},
+  {"ntab", function (...) local t = {...}; local u = {}; local v = {1, 2}
+     local w = {a = 1}; local x = 0; for i = 1, 5 do x = x + i end; return x end},
+  {"tfor", function (...) local t = {...}; local x = 0
+     for k, v in next, {1, 2} do x = x + v end; return x end},
+  {"tforlua", function (...) local t = {...}; local x = 0
+     for c in itl, nil, 0 do x = x + c end; return x end},
+  {"bkey", function (...) local t = {...}; local k = true; local v = BK[k]
+     BK[k] = v; local x = v + 1; for i = 1, 5 do x = x + i end; return x end},
+  {"vaall", function (...) local a, b = va(3, 4, 5); local x = a + b
+     for i = 1, 5 do x = x + i end; return x end},
+  {"vafix", function (...) local t = {...}; local a, b = ...; local x = a + b
+     for i = 1, 5 do x = x + i end; return x end},
+}
+for _, sh in ipairs(SH) do
+  for i = 1, 2 * HOT do sh[2](1, 2) end
+  for _, c in ipairs{1, 2, 3, 7} do
+    scenario(sh[1] .. "-count" .. c, sh[2], "", c, false, true, true)
+  end
+  scenario(sh[1] .. "-line", sh[2], "l", 0, false, true, true)
+  scenario(sh[1] .. "-cr", sh[2], "cr", 0, false, false, true)
+end
 
 -- Part 2: endless loops stopped by SIGALRM
 local function stopped (name, f)
