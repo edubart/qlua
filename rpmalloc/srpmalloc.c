@@ -748,12 +748,11 @@ free_list_partial_init(void** list, void** first_block, void* page_start, void* 
     if (block_count > 1) {
         void* free_block = pointer_offset(block_start, block_size);
         void* block_end = pointer_offset(block_start, (size_t)block_size * block_count);
-        //If block size is less than half a memory page, bound init to next memory page boundary
-        if (block_size < (_memory_page_size >> 1)) {
-            void* page_end = pointer_offset(page_start, _memory_page_size);
-            if (page_end < block_end)
-                block_end = page_end;
-        }
+        //Bound init to next memory page boundary (two blocks are always linked, so for blocks of half a
+        //page or more this links two blocks: blocks are only written, and their pages made resident, when needed)
+        void* page_end = pointer_offset(page_start, _memory_page_size);
+        if (page_end < block_end)
+            block_end = page_end;
         *list = free_block;
         block_count = 2;
         void* next_block = pointer_offset(free_block, block_size);
