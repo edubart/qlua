@@ -68,7 +68,6 @@ typedef struct JitT2Ref {
   unsigned char *code;    /* arena block of the region (or NULL) */
   size_t codesize;
   struct JitT2Proto *owner;
-  int retry, ntries;      /* compile again (speculation failed); times */
   /* retries after a rejection (the frame's types may differ later):
      the back-edge counts 'cooldown' down to 0, then compiles again */
   uint32_t cooldown;

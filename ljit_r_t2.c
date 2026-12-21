@@ -13,8 +13,8 @@
 ** 2. luaJ_h_t2enter (first back-edge): the tags of the live frame give
 **    the entry types; a forward dataflow over the body computes the type
 **    of every slot at every pc (INT, FLT, or UNK = kept in memory); any
-**    disagreement at a merge (CONFLICT), any unsupported operand type or
-**    too many registers rejects the region for good.
+**    disagreement at a merge on a live slot, any unsupported operand type
+**    or too many registers rejects the region for good.
 ** 3. Every (slot, type) pair used by a register instruction gets one
 **    machine register for the whole region.  The code is: entry guards
 **    and loads, the body in pc order, the back-edge (trap poll), then
@@ -59,7 +59,6 @@ LUAJ_HELPER void luaJ_h_t2deopt (JitT2Ref *r, int reason);
 #define T2_NFREG	7	/* allocatable float registers (F7: scratch) */
 #define T2_NIREG	5	/* allocatable integer registers */
 #define T2_SCRATCH	7
-#define T2_MAXTRIES	4	/* compilations of a region on speculation failures */
 #define T2_NRETRY	6	/* compiles retried after a rejection */
 /* back-edges before retry 'n': the probe costs about 10 instructions per
    iteration while it counts down (all 6: 64K iterations) */
@@ -69,7 +68,6 @@ LUAJ_HELPER void luaJ_h_t2deopt (JitT2Ref *r, int reason);
 #define TY_UNK		0	/* in memory (any value) */
 #define TY_INT		1
 #define TY_FLT		2
-#define TY_CONFLICT	3
 
 #define isnumty(t)	((t) == TY_INT || (t) == TY_FLT)
 
@@ -249,9 +247,7 @@ typedef struct T2Item {
 } T2Item;
 
 /* exit kinds */
-enum { EX_GENERIC, EX_INTERP, EX_DEOPT, EX_BACK,
-       EX_EDGE };  /* write back the slots of 'state', then pc 'tpc' (or
-                     exit 'reason' when >= 0) of the region */
+enum { EX_GENERIC, EX_INTERP, EX_DEOPT, EX_BACK };
 
 typedef struct Exit {
   int tpc, kind, reason, noflush;
@@ -269,7 +265,6 @@ typedef struct R2 {
   unsigned char *vis;   /* [nb] */
   unsigned char *live;  /* live-in slots [nb][ns] (exits: all live) */
   unsigned char *cur;   /* working state [ns] */
-  const unsigned char *obs;  /* observed entry types [ns] */
   StkId base;           /* the live frame (compile time only) */
   LClosure *cl;
   unsigned char *used;  /* [ns]: bit TY_INT/TY_FLT used as register,
@@ -283,11 +278,7 @@ typedef struct R2 {
   uint64_t *pool; int npool, maxpool;
   const char *why;      /* rejection reason */
   int nomem;            /* 'newexit' failed: some exit reference is bad */
-  /* guard-loads */
-  unsigned char *gpc;   /* [nb]: guard-loads an operand (a deopt point) */
-  int retry;            /* rejected on a speculation: compile again later */
-  int curpc;            /* instruction being lowered, and its in-state */
-  const unsigned char *curin;
+  int conflict;         /* a live slot has two types at a merge */
 } R2;
 
 #define fail(R,msg)	((R)->why = (msg), 0)
@@ -382,57 +373,44 @@ static int newexit (R2 *R, int tpc, int kind, int reason,
 
 /*
 ** Successor edges: in analysis mode, merge the out-state into the
-** successor's in-state (CONFLICT where they differ); in emission mode,
-** return the reference for the edge.
+** successor's in-state; in emission mode, return the reference for the
+** edge.  A slot whose type differs between the paths that meet is kept
+** in memory when it is dead there (overwritten before any read or exit:
+** its stale memory is never observed); when it is live the region is
+** rejected.
 */
-static int merge (R2 *R, int tpc, const unsigned char *s) {
+static void merge (R2 *R, int tpc, const unsigned char *s) {
   unsigned char *d;
   int k, changed = 0;
-  if (!inbody(R, tpc) || R->emit || R->mark) return 0;
+  if (!inbody(R, tpc) || R->emit || R->mark) return;
   d = S(R, tpc);
   if (!R->vis[tpc - R->h]) {
     memcpy(d, s, (size_t)R->ns);
     R->vis[tpc - R->h] = 2;  /* visited, needs (re)processing */
-    return 1;
+    return;
   }
   for (k = 0; k < R->ns; k++) {
-    if (d[k] != s[k] && d[k] != TY_CONFLICT) {
-      /* a dead slot is overwritten before any read or exit: its stale
-         memory is never observed; a live one is kept in memory, the
-         edges that have it in a register write it back ('edge') */
-      int nt = TY_UNK;
-      if (d[k] != nt) { d[k] = (unsigned char)nt; changed = 1; }
+    if (d[k] != s[k]) {
+      if (LIVE(R, tpc)[k]) R->conflict = 1;
+      if (d[k] != TY_UNK) { d[k] = TY_UNK; changed = 1; }
     }
   }
   if (changed) R->vis[tpc - R->h] = 2;
-  return changed;
 }
 
-static Ref edge0 (R2 *R, int tpc, int isback);
-
-/*
-** An edge into the body whose target keeps in memory a live slot the
-** source has in a register goes through an EX_EDGE stub that writes it
-** back first.
-*/
 static Ref edge (R2 *R, int tpc, int isback) {
-  Ref r = edge0(R, tpc, isback);
-  unsigned char m[256];
-  int k, any = 0;
-  if (!R->emit || !inbody(R, tpc)) return r;
-  for (k = 0; k < R->ns; k++) {
-    int t = R->cur[k];
-    m[k] = TY_UNK;
-    if (S(R, tpc)[k] == TY_UNK && LIVE(R, tpc)[k] &&
-        ((t == TY_INT && R->ireg[k] >= 0) || (t == TY_FLT && R->freg[k] >= 0))) {
-      m[k] = (unsigned char)t;
-      any = 1;
-    }
+  merge(R, tpc, R->cur);
+  if (!R->emit) return ref(K_NEXT, 0);
+  if (tpc == R->h && isback) {
+    /* back-edge stub: poll, then the head.  Its trap exit writes back
+       the registers of THIS edge's state: the head state lacks slots
+       dead at the head, whose registers are still newer than memory
+       (a hook reading them with debug.getlocal must see them) */
+    int xi = newexit(R, R->h, EX_INTERP, 0, R->cur, 0);
+    return ref(K_EXIT, newexit(R, R->h, EX_BACK, xi, R->cur, 1));
   }
-  if (!any) return r;
-  lua_assert(r.kind == K_PC || r.kind == K_EXIT);
-  return ref(K_EXIT, newexit(R, tpc, EX_EDGE, r.kind == K_EXIT ? r.v : -1,
-                             m, 0));
+  if (inbody(R, tpc)) return ref(K_PC, tpc);
+  return ref(K_EXIT, newexit(R, tpc, EX_GENERIC, 0, R->cur, 0));
 }
 
 /* a fall-through edge (the next emitted item is the code of 'tpc'),
@@ -445,22 +423,6 @@ static int fallthru (R2 *R, int tpc) {
     R->items[it].target = r;
   }
   return 1;
-}
-
-static Ref edge0 (R2 *R, int tpc, int isback) {
-  merge(R, tpc, R->cur);
-  if (!R->emit) return ref(K_NEXT, 0);
-  if (tpc == R->h && isback) {
-    /* back-edge stub: poll, then the head.  Its trap exit writes back
-       the registers of THIS edge's state: the head state lacks slots
-       dead at the head, whose registers are still newer than memory
-       (a hook reading them with debug.getlocal must see them) */
-    int xi = newexit(R, R->h, EX_INTERP, 0, R->cur, 0);
-    return ref(K_EXIT, newexit(R, R->h, EX_BACK, xi, R->cur, 1));
-  }
-  if (inbody(R, tpc) && tpc != R->h) return ref(K_PC, tpc);
-  if (tpc == R->h) return ref(K_PC, tpc);  /* forward into the head? */
-  return ref(K_EXIT, newexit(R, tpc, EX_GENERIC, 0, R->cur, 0));
 }
 
 /* deopt exit before the current instruction (state 'in') */
@@ -519,34 +481,8 @@ static int t2_reg (R2 *R, int slot, int ty) {
   return ty == TY_INT ? R->ireg[slot] : R->freg[slot];
 }
 
-/*
-** A slot in memory used as a number: speculate the type it held when the
-** region was compiled, check it and load it into its register (deopt
-** before the instruction when the type differs).  The pc becomes a deopt
-** point for liveness (see 'analyze').
-*/
-static int guardload (R2 *R, int slot) {
-  int spec = tagtype(ttypetag(s2v(R->base + slot)));
-  if (!isnumty(spec)) {  /* (maybe not written yet: try again later) */
-    R->retry = 1;
-    return fail(R, "non-numeric operand");
-  }
-  if (R->curin == NULL) return fail(R, "guard outside an instruction");
-  R->gpc[R->curpc - R->h] = 1;
-  def(R, slot, spec);
-  if (R->emit) {
-    int it = newitem(R, spec == TY_INT ? stidx("t2_ldi_%d", R->ireg[slot])
-                                       : stidx("t2_ldf_%d", R->freg[slot]));
-    if (it < 0) return 0;
-    R->items[it].ra = (uint32_t)slot * sizeof(StackValue);
-    R->items[it].x0 = deopt(R, R->curpc, T2D_TYPE, R->curin);
-  }
-  return 1;
-}
-
 static int opreg (R2 *R, Opnd *o, int slot) {
   o->isk = 0; o->slot = slot;
-  if (R->cur[slot] == TY_UNK && !guardload(R, slot)) return 0;
   o->ty = R->cur[slot];
   if (!isnumty(o->ty)) return fail(R, "non-numeric operand");
   if (R->mark) R->used[slot] |= (unsigned char)(1 << o->ty);
@@ -764,12 +700,10 @@ static int lower (R2 *R, int pc) {
   unsigned char in[256];
   Opnd b, c;
   memcpy(in, R->cur, (size_t)R->ns);
-  R->curpc = pc; R->curin = in;
   switch (op) {
     case OP_MOVE: {
       int bs = GETARG_B(i);
       int t = R->cur[bs];
-      if (t == TY_CONFLICT) return fail(R, "conflict");
       if (t == TY_UNK) {  /* memory to memory */
         def(R, a, TY_UNK);
         if (R->emit) {
@@ -868,7 +802,6 @@ static int lower (R2 *R, int pc) {
       int k = GETARG_k(i);
       int t = R->cur[a];
       Ref rj, rn;
-      if (t == TY_CONFLICT) return fail(R, "conflict");
       if (isnumty(t)) {  /* never false: (false == k) skips the jump */
         Ref rr;
         /* decided statically on the slot's type: if that type comes from
@@ -947,7 +880,6 @@ static int lower (R2 *R, int pc) {
       if (GETARG_k(i)) vt = -1;  /* constant */
       else {
         vt = R->cur[cs];
-        if (vt == TY_CONFLICT) return fail(R, "conflict");
         if (isnumty(vt) && !opreg(R, &c, cs)) return 0;
       }
       if (R->emit) {
@@ -1046,7 +978,6 @@ static int lv_succ (R2 *R, int pc, int *t) {
 
 static int lv_deopts (R2 *R, int pc) {
   Instruction i = R->code[pc];
-  if (R->gpc != NULL && R->gpc[pc - R->h]) return 1;  /* guard-load */
   switch (GET_OPCODE(i)) {
     case OP_GETTABLE: case OP_GETI: case OP_SETTABLE: case OP_SETI:
     case OP_MOD: case OP_IDIV: case OP_CLOSE: case OP_MMBIN:
@@ -1120,48 +1051,7 @@ static void liveness (R2 *R) {
 
 
 /* dataflow to a fixpoint from the entry state at the head */
-static int analyze1 (R2 *R, const unsigned char *entry);
-
-/* guard-loads found by the dataflow are deopt points: redo the liveness
-   and the dataflow until the set is stable */
 static int analyze (R2 *R, const unsigned char *entry) {
-  unsigned char *seen = (unsigned char *)calloc((size_t)R->nb, 1);
-  int round, ok = 0;
-  if (seen == NULL) return fail(R, "out of memory");
-  for (round = 0; round < 8; round++) {
-    memcpy(seen, R->gpc, (size_t)R->nb);
-    memset(R->vis, 0, (size_t)R->nb);
-    memset(R->st, 0, (size_t)R->nb * (size_t)R->ns);
-    if (!analyze1(R, entry)) break;
-    if (memcmp(seen, R->gpc, (size_t)R->nb) == 0) { ok = 1; break; }
-  }
-  if (!ok && round == 8) R->why = "guard fixpoint";
-  free(seen);
-  return ok;
-}
-
-/*
-** A slot typed at entry that conflicts at the head (e.g. memory-typed
-** on the back-edge) enters in memory instead (always sound: memory is
-** canonical at entry); redo.
-*/
-static int analyzeentry (R2 *R, unsigned char *entry) {
-  int round, s, demoted;
-  for (round = 0; round < 4; round++) {
-    if (!analyze(R, entry)) return 0;
-    demoted = 0;
-    for (s = 0; s < R->ns; s++) {
-      if (S(R, R->h)[s] == TY_CONFLICT && entry[s] != TY_UNK) {
-        entry[s] = TY_UNK;
-        demoted = 1;
-      }
-    }
-    if (!demoted) return 1;
-  }
-  return 1;  /* (the conflict check rejects it) */
-}
-
-static int analyze1 (R2 *R, const unsigned char *entry) {
   int pc, changed;
   int k;
   liveness(R);
@@ -1176,6 +1066,7 @@ static int analyze1 (R2 *R, const unsigned char *entry) {
       R->vis[pc - R->h] = 1;
       memcpy(R->cur, S(R, pc), (size_t)R->ns);
       if (!lower(R, pc)) return 0;
+      if (R->conflict) return fail(R, "conflict");
       changed = 1;
     }
   } while (changed);
@@ -1289,13 +1180,7 @@ static int emitregion (R2 *R, CallInfo *ci) {
     if (x->kind == EX_BACK) continue;
     x->item = R->nitems;
     if (!x->noflush && !flush(R, x->state)) return 0;
-    if (x->kind == EX_EDGE) {
-      it = newitem(R, JIT_ST_t2_jmp);
-      if (it < 0) return 0;
-      R->items[it].target = x->reason >= 0 ? ref(K_EXIT, x->reason)
-                                           : ref(K_PC, x->tpc);
-    }
-    else if (x->kind == EX_INTERP) {
+    if (x->kind == EX_INTERP) {
       it = newitem(R, JIT_ST_exit);
       if (it < 0) return 0;
       R->items[it].pc0 = (uint64_t)(uintptr_t)(R->p->code + x->tpc);
@@ -1434,13 +1319,12 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   StkId base = ci->func.p + 1;
   unsigned char entry[256];
   R2 R;
-  int s, nf = 0, ni = 0, ok = 0;
+  int s, ok = 0;
   memset(&R, 0, sizeof(R));
   R.L = L; R.p = p; R.code = p->code; R.r = r;
   R.h = r->head; R.e = r->end; R.nb = R.e - R.h + 1;
   R.ns = p->maxstacksize;
   R.why = "?";
-  R.obs = entry;
   R.base = base;
   R.cl = clLvalue(s2v(ci->func.p));
   if (R.ns <= 0 || R.ns > 255) { R.why = "frame size"; goto done; }
@@ -1451,9 +1335,7 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   R.used = (unsigned char *)calloc((size_t)R.ns, 1);
   R.ireg = (signed char *)malloc((size_t)R.ns);
   R.freg = (signed char *)malloc((size_t)R.ns);
-  R.gpc = (unsigned char *)calloc((size_t)R.nb, 1);
-  if (!R.st || !R.vis || !R.live || !R.cur || !R.used || !R.ireg || !R.freg ||
-      !R.gpc) {
+  if (!R.st || !R.vis || !R.live || !R.cur || !R.used || !R.ireg || !R.freg) {
     R.why = "out of memory";
     goto done;
   }
@@ -1462,7 +1344,7 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
     const TValue *v = s2v(base + s);
     entry[s] = ttisinteger(v) ? TY_INT : ttisfloat(v) ? TY_FLT : TY_UNK;
   }
-  if (!analyzeentry(&R, entry)) goto done;
+  if (!analyze(&R, entry)) goto done;
   /* mark pass: which (slot, type) pairs live in registers */
   R.mark = 1;
   for (s = R.h; s <= R.e; s++) {
@@ -1471,17 +1353,6 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
     if (!lower(&R, s)) goto done;
   }
   R.mark = 0;
-  if (memchr(S(&R, R.h), TY_CONFLICT, (size_t)R.ns) != NULL) {
-    R.why = "conflict at head";
-    goto done;
-  }
-  for (s = R.h; s <= R.e; s++) {  /* no conflicts anywhere (v1) */
-    if (R.vis[s - R.h] && memchr(S(&R, s), TY_CONFLICT, (size_t)R.ns) != NULL) {
-      R.why = "conflict";
-      goto done;
-    }
-  }
-  (void)nf; (void)ni;
   if (!t2_regalloc(&R, TY_INT) || !t2_regalloc(&R, TY_FLT)) goto done;
   ok = emitregion(&R, ci);
  done:
@@ -1494,19 +1365,12 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
               r->head + 1, luaG_getfuncline(p, r->head), R.why);
   }
   else t2stats.ncompiled++;
-  if (!ok && t2_final(R.why)) {  /* never again */
-    R.retry = 0;
+  if (!ok && t2_final(R.why))  /* never again */
     r->nretry = T2_NRETRY;
-  }
-  if (!ok && R.retry && r->ntries < T2_MAXTRIES) {
-    r->ntries++;
-    r->retry = 1;
-  }
-  else r->retry = 0;
   for (s = 0; s < R.nexits; s++) free(R.exits[s].state);
   free(R.exits); free(R.items); free(R.pool); free(R.pcitem);
   free(R.st); free(R.vis); free(R.live); free(R.cur); free(R.used);
-  free(R.ireg); free(R.freg); free(R.gpc);
+  free(R.ireg); free(R.freg);
   return ok;
 }
 
@@ -1528,7 +1392,6 @@ static int t2_retire (JitT2Ref *r) {
     t2stats.ndeopt[k] += r->ndeopt[k];
     r->ndeopt[k] = 0;
   }
-  r->ntries = 0;
   return 1;
 }
 
@@ -1541,11 +1404,7 @@ void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   if (r->code != NULL && !t2_retire(r)) return NULL;
   r->state = T2S_OFF;
   if (G(L)->jit == NULL || !compileregion(L, ci, r)) {
-    if (r->retry > 0) {  /* a speculation failed: try at a later back-edge */
-      r->retry--;
-      r->state = T2S_NEW;
-    }
-    else if (G(L)->jit != NULL && r->nretry < T2_NRETRY) {  /* later, again */
+    if (G(L)->jit != NULL && r->nretry < T2_NRETRY) {  /* later, again */
       r->cooldown = T2_COOLDOWN(r->nretry);
       r->nretry++;
       r->state = T2S_NEW;
