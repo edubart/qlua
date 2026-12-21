@@ -2,7 +2,7 @@
 
 Copy-and-patch JIT for Lua 5.5. This file describes the current state of branch `jit`. The milestone-by-milestone log up to the cleanup (M0 to M14, including every bug found and every mechanism added and later removed) is in `bench/results/JIT_REPORT-history-2026-12-20.md`.
 
-## Summary (2026-12-21, morning)
+## Summary (2026-12-21, morning; the afternoon's changes are in their own section below)
 
 - The JIT is 2.19x stock Lua 5.5.1 and 0.58x LuaJIT 2.1 over 44 programs (geomean, wall time). The goal of 1.0x LuaJIT is not reached.
 - Since the cleanup the ratio went from 0.53 to 0.58 in six rounds. Every kept mechanism passed the breadth rule; about two thirds of what was built was reverted or parked for helping too few programs.
@@ -31,6 +31,7 @@ Geomean ratios, wall time. Above 1 means qlua is faster.
 | round R2 | 2026-12-21 | 1.07 | 2.13 | 0.57 | 0.52 | 0.61 | 0.56 |
 | round R3 | 2026-12-21 | 1.08 | 2.17 | 0.58 | 0.53 | 0.63 | 0.57 |
 | round R5, final | 2026-12-21 | 1.08 | 2.19 | 0.59 | 0.54 | 0.63 | 0.58 |
+| register tier P1/P2a, math builtins, revived mechanisms | 2026-12-21 | 1.07 | 2.23 | 0.59 | 0.56 | 0.63 | 0.59 |
 
 Reference points: LuaJIT is 3.81x stock over the 44 programs (core 4.96x, ext 3.84x, validation 2.88x); LuaJIT's interpreter alone is 1.42x stock.
 
@@ -91,14 +92,14 @@ Measurement limits found during the night:
 
 ## Difference from upstream Lua 5.5.1
 
-`git diff --numstat febad3d2` over upstream files: +213 / -4 lines in 10 files (`lua.c` and `onelua.c` are byte-identical to upstream).
+`git diff --numstat febad3d2` over upstream files: +222 / -4 lines in 10 files (`lua.c` and `onelua.c` are byte-identical to upstream).
 
 | file | lines | what |
 |:---|---:|:---|
-| `lvm.c` | +74 | JIT entry, return and back-edge hooks; the dispatch attribute |
+| `lvm.c` | +81 | JIT entry, return and back-edge hooks (plain and conditional); the dispatch attribute |
 | `makefile` | +83 / -4 | JIT probe, stencil rules, generator step, extra objects, allocator switch |
 | `lfunc.c`, `lstate.c` | +10 each | create and free JIT data |
-| `lmathlib.c`, `lstrlib.c`, `lbaselib.c` | +7, +7, +6 | aliases that export the identity of library functions for the inline builtins; no code |
+| `lmathlib.c`, `lstrlib.c`, `lbaselib.c` | +8, +7, +7 | aliases that export the identity of library functions for the inline builtins; no code |
 | `lstate.h`, `lobject.h` | +6, +5 | three fields |
 | `.gitignore` | +5 | build outputs |
 
@@ -185,6 +186,34 @@ Two things caught at integration that the tracks' own checks had passed:
 - R5: a builder reported richards -6.6% for forwarding; the gate re-ran it three times and found noise (richards executes almost none of the forwarded pairs). The same gate later refused the mechanism over a repeating 2% loss on strings until a second engineer showed, with a padding-only build, that the loss came from the interpreter binary's layout.
 
 Result forwarding is the mechanism to look at twice. It passed the rule on the count of programs (four gain 3% or more, in two sessions, with fewer instructions executed), but all four are float-arithmetic code, the geomean gain is under 1%, and it costs 24 KB of binary and about 350 lines. `-DJIT_ABL_NOFWD` builds without it.
+
+## Afternoon of 2026-12-21: register tier, builtins, revived mechanisms
+
+The owner relaxed the breadth rule during the day: a mechanism may merge when it is a coherent, general language or library feature even if one or two suite programs show the gain, provided no program is slower beyond noise and it is not shaped around one benchmark; work that makes the JIT fragile or needs large changes in upstream files is to be avoided. Results: `bench/results/d21b.md` (cycles), `d21b-wall.md`.
+
+A census came first (`bench/census.sh`, `bench/results/t2-census.md`): over the 32 studied programs the register tier ran 9.4% of executed bytecodes, 48.9% ran in loops it refuses, and 36.9% ran outside any loop. Loops are refused mostly over things that run on most iterations: calls (24 programs), constant-key fields (14), method calls (13), `#` (11).
+
+Merged, each after an independent gate:
+
+| mechanism | gain | cost |
+|:---|:---|:---|
+| values beyond the registers live typed in their Lua slot | heapsort -3% cycles (its main loop was rejected before) | JIT files only |
+| table-growth exits do not count toward giving a loop up | sieve keeps its fill loop in the register tier; needed by bigint | JIT files only |
+| `math.floor`, `math.sqrt`, `math.abs` as register operations in loop regions | bigint -18% cycles, -41% instructions | JIT files only |
+| the math library inline in tier 1: 18 functions through one mechanism | base64 -12%, nbody -8%, raytrace -3%, eventsim -3%; geomean -1.2 to -1.4%, validation -1.6 to -1.8% | `lmathlib.c` +1 line (one export of the registration array) |
+| loops closed by a conditional jump (`repeat ... until`) get compiled | minivm +71%; geomean about +2% | `lvm.c` +7 guarded lines |
+| inline `ipairs` iteration | havlak +7%, deltablue +5% | `lbaselib.c` +1 alias line |
+| integer keys in the hash part | minivm +8%, base64 +3.5% | none |
+
+A hook bug was found and fixed on the way: in the exit-stress test mode, a hook installed asynchronously was noticed earlier than stock notices it, giving extra count and line events. Hooks set with `debug.sethook` were never affected (11 programs, count periods 1-8 and line hooks, seven modes: identical to stock).
+
+Built, correct, not merged (branch `jit-t2-p12`): inlining of small pure Lua functions into loop regions. spectralnorm -32% cycles; nothing else gains yet. Its first gate found a wrong-result bug in an alias analysis; that analysis was replaced by a complete structural rule, and two further rounds of testing (about 110,000 fuzz seeds, 37% of them running an inlined region, all 11 of its mutation points caught) found nothing. About 650 lines. Its soundness assumes that no Lua code or metamethod runs inside a region. Held for the owner's decision.
+
+A second census asked how much loop code is abandoned over something rare (`bench/results/t2-abandon.md`). Little: treating blockers that run on under 5% of iterations as region exits would open 1.2% of bytecodes on average; regions given up cost 0.03% in the worst program; one type-merge rejection and one entry-type miss exist in the whole suite.
+
+Known differences from stock found today, not yet fixed: with a hook installed asynchronously, compiled code counts a `RETURN` that immediately follows the installation, and polls for hooks after every `CLOSURE` or `NEWTABLE` where stock polls only when a collection step ran. Both give a few extra hook events in every compiled mode.
+
+Measurement note: the first math-builtin build made binarytrees 3% slower although it calls no math function. The cause was `NEWTABLE`'s common path running through its cold part, whose position moved when an unrelated stencil's cold part changed size.
 
 ## Tier S: built, correct, not merged
 
