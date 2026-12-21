@@ -22,6 +22,30 @@
 #include "llimits.h"
 
 
+/*
+** qlua: under glibc, the standalone interpreter asks malloc to keep a
+** larger pad at the top of the heap (M_TOP_PAD). With the default
+** dynamic thresholds, a program that repeatedly builds and drops a
+** large array (several MB) gets the heap trimmed back to the system
+** after each round and pays a page fault for every page of the next
+** one (sieve: ~35k faults, ~15% of its run time in the kernel). The pad
+** only changes how much freed memory the process keeps mapped; Lua's
+** own memory accounting is unaffected. It is set here, by the
+** application, and not in the library ('luaL_newstate'), because it is
+** a process-wide malloc policy. Define LUA_NOMALLOPT to disable it.
+*/
+#if defined(__GLIBC__) && !defined(LUA_NOMALLOPT)
+#include <malloc.h>
+#if defined(M_TOP_PAD)
+#define l_mallocsetup()	mallopt(M_TOP_PAD, 32 * 1024 * 1024)
+#endif
+#endif
+
+#if !defined(l_mallocsetup)
+#define l_mallocsetup()	((void)0)
+#endif
+
+
 #if !defined(LUA_PROGNAME)
 #define LUA_PROGNAME		"lua"
 #endif
@@ -777,7 +801,9 @@ static int pmain (lua_State *L) {
 
 int main (int argc, char **argv) {
   int status, result;
-  lua_State *L = luaL_newstate();  /* create state */
+  lua_State *L;
+  l_mallocsetup();
+  L = luaL_newstate();  /* create state */
   if (L == NULL) {
     l_message(argv[0], "cannot create state: not enough memory");
     return EXIT_FAILURE;
