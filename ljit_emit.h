@@ -191,6 +191,37 @@ typedef struct JitCtx {
 } JitCtx;
 
 
+/*
+** Ablation switches (bench/ablate.sh): LUA_JIT_OFF=name[,name...], read
+** once when the state is created, turns specializations off; each one
+** then takes the generic path that exists anyway (never semantics).
+*/
+#define JIT_OFF_LIST(_)  \
+  _(T2, "t2")              /* tier 2 as a whole */  \
+  _(T2INLINE, "t2inline")  /* tier 2: inlining of Lua leaf functions */  \
+  _(T2FIELD, "t2field")    /* tier 2: typed field access */  \
+  _(T2FIXED, "t2fixed")    /* tier 2: fixed-node field spans */  \
+  _(T2INTR, "t2intr")      /* tier 2: math.sqrt/abs on registers */  \
+  _(T2NEST, "t2nest")      /* tier 2: loop nests, FORPREP entry */  \
+  _(T2SPILL, "t2spill")    /* tier 2: spilling */  \
+  _(REC, "rec")            /* native self-recursion */  \
+  _(INTR, "intr")          /* CALL intrinsics (math 1-arg, string.char/byte) */  \
+  _(INTR2, "intr2")        /* CALL intrinsic string.byte(s, i) only */  \
+  _(SELFCALL, "selfcall")  /* CALL: self-call fast path */  \
+  _(ENTRY, "entry")        /* calls enter past the callee's prologue */  \
+  _(TAILFIX, "tailfix")    /* TAILCALL with 1-4 fixed arguments */  \
+  _(VARARG, "vararg")      /* inline VARARGPREP/VARARG */  \
+  _(HINTS, "hints")        /* type-hint-selected stencil layouts */  \
+  _(ALIGN, "align")        /* loop-head alignment */
+#define JIT_OFF_BIT(n,s)	JIT_OFF_##n##_,
+enum { JIT_OFF_LIST(JIT_OFF_BIT) JIT_OFF_N_ };
+#undef JIT_OFF_BIT
+#define JIT_OFF(n)	(1u << JIT_OFF_##n##_)
+
+/* is any of the switches 'mask' (JIT_OFF(...)) off in this state? */
+LUAJ_FUNC int luaJ_isoff (lua_State *L, unsigned mask);
+
+
 /* instruction at 'pc' and constant 'i' of the prototype being compiled */
 #define luaJ_instr(J,pc)	((J)->code[pc])
 #define luaJ_k(J,i)		(&(J)->p->k[i])

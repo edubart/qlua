@@ -89,6 +89,7 @@ typedef struct JitState {
   int stress;       /* LUA_JIT_STRESS=exit */
   int stats;        /* LUA_JIT_STATS */
   const char *dump; /* LUA_JIT_DUMP: directory for code dumps, or NULL */
+  unsigned off;     /* LUA_JIT_OFF: JIT_OFF(...) switches turned off */
   int arenatried;
   unsigned char *arena;  /* NULL until the first compilation */
   Heap code, data;
@@ -174,6 +175,32 @@ static void expandset (const JitStencilSet *set) {
 }
 
 
+/* LUA_JIT_OFF: comma-separated names of JIT_OFF_LIST */
+static unsigned offmask (const char *s) {
+#define JIT_OFF_NAME(n,str)	str,
+  static const char *const names[] = { JIT_OFF_LIST(JIT_OFF_NAME) NULL };
+#undef JIT_OFF_NAME
+  unsigned m = 0;
+  while (s != NULL && *s != '\0') {
+    size_t len = strcspn(s, ",");
+    int k;
+    for (k = 0; names[k] != NULL; k++)
+      if (strlen(names[k]) == len && strncmp(names[k], s, len) == 0) break;
+    if (names[k] != NULL) m |= 1u << k;
+    else if (len > 0)
+      fprintf(stderr, "[jit] LUA_JIT_OFF: unknown name '%.*s'\n", (int)len, s);
+    s += len + (s[len] == ',');
+  }
+  return m;
+}
+
+
+int luaJ_isoff (lua_State *L, unsigned mask) {
+  JitState *js = G(L)->jit;
+  return js != NULL && (js->off & mask) != 0;
+}
+
+
 void luaJ_initstate (lua_State *L) {
   global_State *g = G(L);
   JitState *js;
@@ -194,6 +221,7 @@ void luaJ_initstate (lua_State *L) {
   js->stats = envint("LUA_JIT_STATS", 0);
   js->dump = getenv("LUA_JIT_DUMP");
   if (js->dump != NULL && *js->dump == '\0') js->dump = NULL;
+  js->off = offmask(getenv("LUA_JIT_OFF"));
   js->set = &jit_base_set;
   expandset(js->set);
   for (op = 0; op < NUM_OPCODES; op++)  /* idempotent, process-wide */
@@ -931,7 +959,8 @@ static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
     case JIT_HOLE_CALLST: return (uint64_t)c;
     case JIT_HOLE_NPARAMS: return (uint64_t)p->numparams * sizeof(StackValue);
     case JIT_HOLE_FSIZE: return (uint64_t)p->maxstacksize * sizeof(StackValue);
-    case JIT_HOLE_ESKIP: return (uint64_t)C->items[0].size;  /* prologue */
+    case JIT_HOLE_ESKIP:  /* prologue (off: enter at the prologue) */
+      return (C->js->off & JIT_OFF(ENTRY)) ? 0 : (uint64_t)C->items[0].size;
     case JIT_HOLE_UVB:
       return (uint64_t)(offsetof(LClosure, upvals) + (size_t)b * sizeof(UpVal *));
     case JIT_HOLE_SB: return (uint64_t)(int64_t)sC2int(getarg(i, POS_B, SIZE_B));
@@ -1075,6 +1104,7 @@ static int t2probes (Comp *C) {
     C->probe[e] = additem(C, JIT_ST_t2_probe, e, I_OOL);
     if (C->probe[e] < 0) return 0;
     if (r->isfor && f >= 0 && GET_OPCODE(C->J.code[f]) == OP_FORPREP &&
+        !(C->js->off & JIT_OFF(T2NEST)) &&
         C->J.pcinfo[f].st == JIT_ST_FORPREP && C->first[f] >= 0) {
       C->probe[f] = additem(C, JIT_ST_t2_fprobe, f, I_OOL);
       if (C->probe[f] < 0) return 0;
@@ -1151,7 +1181,8 @@ static int compile (lua_State *L, JitState *js, Proto *p,
     }
   }
   jp->rec = C.J.rec = luaJ_rec_select(&C.J);  /* self recursion */
-  typehints(&C.J, ci);
+  if (!(js->off & JIT_OFF(HINTS)))
+    typehints(&C.J, ci);
   for (pc = 0; pc < n; pc++) {
     OpCode op = GET_OPCODE(p->code[pc]);
     if (C.J.pcinfo[pc].flags & PF_DEAD) continue;
@@ -1208,7 +1239,8 @@ static int compile (lua_State *L, JitState *js, Proto *p,
     if (it > 0 && C.first[ipc] == it &&
         (C.J.pcinfo[ipc].flags & PF_LOOPHEAD)) {
       size_t pad = (size_t)(-codesize) & (LOOP_ALIGN - 1);
-      if (pad <= LOOP_MAXPAD) codesize += pad;  /* one NOP at most */
+      if (pad <= LOOP_MAXPAD && !(js->off & JIT_OFF(ALIGN)))
+        codesize += pad;  /* one NOP at most */
     }
     C.items[it].off = (uint32_t)codesize;
     C.items[it].size = s->size - (strippable(&C, it) ? 5 : 0);

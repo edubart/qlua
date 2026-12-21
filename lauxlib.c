@@ -1227,8 +1227,9 @@ LUALIB_API unsigned int luaL_makeseed (lua_State *L) {
 */
 LUALIB_API lua_State *(luaL_newstate) (void) {
   lua_State *L;
-#if defined(__SANITIZE_ADDRESS__)
-  /* under AddressSanitizer, keep one malloc block per object */
+#if defined(__SANITIZE_ADDRESS__) || defined(LUAI_NOPOOL)
+  /* under AddressSanitizer, keep one malloc block per object (LUAI_NOPOOL:
+     the same, for measuring the pool) */
   L = lua_newstate(luaL_alloc, NULL, luaL_makeseed(NULL));
 #else
   luaM_Pool *p = luaM_poolnew();  /* holds one reference */

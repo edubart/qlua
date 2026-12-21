@@ -75,6 +75,22 @@ luajit-joff (stand-ins for qlua-interp and qlua-jit). Reuse runs: luajit only
 3.3 s, an engine as slow as luajit-joff 8.9 s, one as slow as stock 12.1 s
 (`--runs 2` cuts these by a third).
 
+## Held-out set and ablation
+
+`bench/held/*.lua` is a second suite written without knowledge of the JIT
+(`bench/run.sh --dir bench/held ...`; baseline in `results/held-baseline.*`).
+Tune on `bench/`, confirm on `bench/held/`.
+
+`bench/ablate.sh` measures what each specialized JIT mechanism buys: cycles
+(`perf stat -e cycles:u`, min of 3, CPU 12) of `./lua` with everything on
+versus one mechanism off, for every benchmark of both suites, with the
+geomean gain per suite and the benchmarks moving by more than 3%. Run-time
+switches: `LUA_JIT_OFF=name[,name...]` (names in `JIT_OFF_LIST`,
+`ljit_emit.h`); the table fast paths and the allocator pool are switched off
+in ablation builds (`-DJIT_ABL_*`, `-DLUAI_NOPOOL`) that the script makes in
+`bench/.build/ablate/`. A full run takes about 5 minutes; pass benchmark
+names to run a subset (`--out` files can be merged with `--report`).
+
 ## Reading the table
 
 - Engine columns: MIN wall-clock seconds over the runs (3 decimals).

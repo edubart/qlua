@@ -164,7 +164,8 @@ static int precheck (const JitCtx *J, int h, int e) {
   for (pc = h; pc < e; pc++) {
     Instruction i = p->code[pc];
     OpCode op = GET_OPCODE(i);
-    if ((op == OP_FORPREP || op == OP_FORLOOP) && t2_nestok(p, h, e, pc))
+    if ((op == OP_FORPREP || op == OP_FORLOOP) && t2_nestok(p, h, e, pc) &&
+        !luaJ_isoff(J->L, JIT_OFF(T2NEST)))
       continue;
     if (!supported(op) && op != OP_CLOSE &&  /* (dead CLOSEs after breaks) */
         !calloutok(J, pc) &&
@@ -188,7 +189,7 @@ void *luaJ_t2_select (JitCtx *J) {
     const char *s = getenv("LUA_JIT_T2");
     t2on = !(s != NULL && *s != '\0' && atoi(s) == 0);
   }
-  if (!t2on) return NULL;
+  if (!t2on || luaJ_isoff(J->L, JIT_OFF(T2))) return NULL;
   /* count candidates */
   for (pc = 0; pc < J->sizecode; pc++) {
     Instruction i = J->code[pc];
@@ -1274,7 +1275,7 @@ static int t2_inlprep (R2 *R) {
     int A, nargs, r, win = 1;
     const TValue *fv;
     const Proto *f;
-    if (!iscallcand(i)) continue;
+    if (!iscallcand(i) || luaJ_isoff(R->L, JIT_OFF(T2INLINE))) continue;
     if (R->inl == NULL) {
       R->inl = (const Proto **)calloc((size_t)R->nb, sizeof(Proto *));
       R->amove = (unsigned char *)calloc((size_t)R->nb, 1);
@@ -1632,13 +1633,15 @@ static int t2_field (R2 *R, int pc, const unsigned char *in) {
   int it = -1, xm = 0;
   if (isup) tv = R->cl->upvals[isget ? GETARG_B(i) : a]->v.p;
   else tv = t2_specval(R, pc, ts, 0);
-  if (!ttisshrstring(kk) || tv == NULL || !ttistable(tv) ||
+  if (luaJ_isoff(R->L, JIT_OFF(T2FIELD)) ||
+      !ttisshrstring(kk) || tv == NULL || !ttistable(tv) ||
       (ts >= 0 && R->cur[ts] != TY_UNK) ||
       !luaJ_t1hole(p, pc, JIT_HOLE_NCACHE, &cache))
     return lowercallout(R, pc, in);
   fv = luaH_Hgetshortstr(hvalue(tv), tsvalue(kk));
   if (ttisnil(fv)) return lowercallout(R, pc, in);
-  if (R->emit && !isup) xm = t2_xfield(R, pc, ts, kk, tv);
+  if (R->emit && !isup && !luaJ_isoff(R->L, JIT_OFF(T2FIXED)))
+    xm = t2_xfield(R, pc, ts, kk, tv);
   if (isget) {
     int spec = tagtype(ttypetag(fv));
     def(R, a, spec);
@@ -1716,6 +1719,7 @@ static int t2_intrkind (R2 *R, int pc) {
    register, see feedscallout) */
 static int t2_intrprep (R2 *R) {
   int pc;
+  if (luaJ_isoff(R->L, JIT_OFF(T2INTR))) return 1;  /* none */
   for (pc = R->h; pc <= R->e; pc++) {
     int k;
     if (R->inl != NULL && R->inl[pc - R->h] != NULL) continue;
@@ -2648,6 +2652,8 @@ static int t2_regalloc (R2 *R, int ty) {
       if (w[s] != 0) reg[s] = (signed char)k++;
     return 1;
   }
+  if (luaJ_isoff(R->L, JIT_OFF(T2SPILL)))
+    return fail(R, "too many values (spilling off)");
   nreg--;  /* the last one is the scratch */
   if (ty == TY_INT) R->iscr = nreg; else R->fscr = nreg;
   for (k = 0; k < nreg; k++) {

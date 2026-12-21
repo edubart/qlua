@@ -156,7 +156,10 @@ int luaJ_select_call (JitCtx *J, int pc) {
     case OP_CALL: {
       int b = getarg(i, POS_B, SIZE_B);
       /* a self call would pass enough arguments to skip the prologue? */
-      int self = (b != 0 && b - 1 >= J->p->numparams);
+      int self = (b != 0 && b - 1 >= J->p->numparams) &&
+                 !luaJ_isoff(J->L, JIT_OFF(SELFCALL));
+      int intr = !luaJ_isoff(J->L, JIT_OFF(INTR));
+      int intr2 = intr && !luaJ_isoff(J->L, JIT_OFF(INTR2));
       /* callee slot just produced by SELF ('obj:m(...)'): a method, never
          one of the C intrinsics (a choice of layout only: the plain
          variants are correct for any callee) */
@@ -171,22 +174,25 @@ int luaJ_select_call (JitCtx *J, int pc) {
         return JIT_ST_CALL__rec;
       if (meth && b != 0)
         return self ? JIT_ST_CALL__self : JIT_ST_CALL;
-      if (b == 2 && getarg(i, POS_C, SIZE_C) == 2)  /* one arg., one result */
+      if (intr && b == 2 && getarg(i, POS_C, SIZE_C) == 2)  /* one arg., one result */
         return self ? JIT_ST_CALL__intr1self : JIT_ST_CALL__intr1;
-      if (b == 3 && getarg(i, POS_C, SIZE_C) == 2)  /* two args., one res. */
+      if (intr2 && b == 3 && getarg(i, POS_C, SIZE_C) == 2)  /* two args., one res. */
         return self ? JIT_ST_CALL__intr2self : JIT_ST_CALL__intr2;
       if (b == 0) return JIT_ST_CALL__b0;
       return self ? JIT_ST_CALL__self : JIT_ST_CALL;
     }
-    case OP_VARARGPREP:  /* hidden varargs (no vararg table)? */
+    case OP_VARARGPREP: case OP_VARARG:
+      if (luaJ_isoff(J->L, JIT_OFF(VARARG))) return JIT_ST_NONE;
+      if (GET_OPCODE(i) == OP_VARARG)  /* no vararg table? */
+        return (getarg(i, POS_k, 1) == 0) ? JIT_ST_VARARG__hid : JIT_ST_NONE;
+      /* hidden varargs (no vararg table)? */
       return (J->p->flag & PF_VATAB) ? JIT_ST_NONE : JIT_ST_VARARGPREP__hid;
-    case OP_VARARG:  /* no vararg table? */
-      return (getarg(i, POS_k, 1) == 0) ? JIT_ST_VARARG__hid : JIT_ST_NONE;
     case OP_TAILCALL: {
       int b = getarg(i, POS_B, SIZE_B);
       if (b == 0) return JIT_ST_TAILCALL__b0;
       /* not vararg (C == 0), no upvalues to close (k == 0)? */
-      if (getarg(i, POS_C, SIZE_C) == 0 && getarg(i, POS_k, 1) == 0) {
+      if (getarg(i, POS_C, SIZE_C) == 0 && getarg(i, POS_k, 1) == 0 &&
+          !luaJ_isoff(J->L, JIT_OFF(TAILFIX))) {
         switch (b) {
           case 1: return JIT_ST_TAILCALL__f1;
           case 2: return JIT_ST_TAILCALL__f2;
