@@ -6,12 +6,15 @@
 ** realloc/free, and malloc/free are not replaced (C modules keep using
 ** them).  lua.c creates its state with 'lrp_newstate' (see lrpalloc.h):
 ** 'lua_newstate' with an allocator on srpmalloc (rpmalloc/, vendored
-** unmodified, compiled here as part of this file), plus the panic and
-** warning functions that 'luaL_newstate' installs (static in lauxlib.c,
-** so copied below).  Wiring as in Nelua's bundled interpreter.
+** with the changes listed in rpmalloc/README, compiled here as part of
+** this file), plus the panic and warning functions that 'luaL_newstate'
+** installs (static in lauxlib.c, so copied below).  Wiring as in
+** Nelua's bundled interpreter.
 ** srpmalloc is single-threaded: only the state of lua.c, used by the
 ** main thread, allocates from it.  'rpmalloc_finalize' is never called:
-** the memory goes back to the system when the process exits.
+** the memory goes back to the system when the process exits, and the
+** allocator must outlive 'lua_close': a C module can take 'lrp_alloc'
+** with 'lua_getallocf' and free through it from an exit handler.
 */
 
 #include <string.h>
@@ -114,20 +117,8 @@ static void warnfon (void *ud, const char *message, int tocont) {
 
 lua_State *lrp_newstate (void) {
   lua_State *L;
-#if PLATFORM_POSIX
-  if (!rpmalloc_is_thread_initialized()) {  /* not initialized yet? */
-    /* srpmalloc does not check that mapping its heap (about 1 MB)
-       succeeds: make sure it will */
-    void *probe = mmap(NULL, (size_t)2 << 20, PROT_READ | PROT_WRITE,
-                       MAP_PRIVATE | MAP_ANONYMOUS, -1, 0);
-    if (probe == MAP_FAILED)
-      return NULL;
-    munmap(probe, (size_t)2 << 20);
-  }
-#endif
-  rpmalloc_initialize();  /* (does nothing if already done) */
-  if (!rpmalloc_is_thread_initialized())  /* could not map its heap? */
-    return NULL;
+  if (rpmalloc_initialize() != 0)  /* could not map its heap? */
+    return NULL;  /* (does nothing if already initialized) */
   L = lua_newstate(lrp_alloc, NULL, luaL_makeseed(NULL));
   if (L != NULL) {
     lua_atpanic(L, &lrp_panic);

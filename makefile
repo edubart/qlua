@@ -107,7 +107,7 @@ ONEVM=
 JIT= 1
 
 # The 'lua' executable allocates with srpmalloc (rpmalloc/, single-threaded
-# rpmalloc, vendored unmodified; lrpalloc.c); liblua.a keeps the C
+# rpmalloc, vendored with fixes; lrpalloc.c); liblua.a keeps the C
 # library's allocator.
 # 'make RPMALLOC=0' builds without it.  Builds with TESTS (test library,
 # sanitizers) never use it.
