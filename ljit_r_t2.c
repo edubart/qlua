@@ -358,6 +358,7 @@ typedef struct R2 {
   int D;                /* stream length - caller body length */
   Inl inl[T2_MAXINL];
   int ninl;
+  int inlx;             /* an exit after its body's 'lastx' (see 'deopt') */
   unsigned roomi;       /* t2_roomi: as 'room', for the inlined callees */
 } R2;
 
@@ -558,6 +559,10 @@ static Ref deopt (R2 *R, int pc, int reason, const unsigned char *in) {
        memory there before its last exit ('memdefok') */
     unsigned char st[256];
     int s;
+    /* 'lastx' (flatten, from lv_deopts) must cover every exit: the rules
+       that keep the callee's slots exact for a restart stop there.  An
+       exit it missed rejects the region (a safety net: never seen) */
+    if (pc > R->inl[k].lastx) R->inlx = 1;
     memcpy(st, in, (size_t)R->ns);
     for (s = R->inl[k].ra + R->inl[k].b; s < R->ns; s++) st[s] = TY_UNK;
     return ref(K_EXIT, newexit(R, pc, EX_DEOPT, reason, st, 0));
@@ -2370,6 +2375,11 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   }
   if (!t2_regalloc(&R, TY_INT) || !t2_regalloc(&R, TY_FLT)) goto done;
   ok = emitregion(&R);
+  if (ok && R.inlx) {
+    r->entry = NULL;
+    R.why = "inlined exit";
+    ok = 0;
+  }
   if (ok && !adddeps(&R)) {  /* (no list: the region cannot be kept) */
     r->entry = NULL;
     R.why = "out of memory";
