@@ -18,7 +18,8 @@
 **   LUA_JIT_THRESHOLD=n   calls/back-edges of a function before it is
 **                         compiled (default 64; 0: at once)
 **   LUA_JIT_STRESS=exit   leave to the driver before every instruction
-**                         (re-enter through the pcmap): tests only
+**                         (re-enter through the pcmap; with a hook set
+**                         since the last poll, go on): tests only
 **   LUA_JIT_STATS=1       per-opcode and tier-2 statistics at exit
 **   LUA_JIT_DUMP=dir      write the code of every compiled function
 **                         (testes-jit/dumpcheck.lua, bench/profile.sh)

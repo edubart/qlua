@@ -626,6 +626,10 @@ static int coderef (Comp *C, const Item *it, int h, int *rpc) {
     *rpc = 0;
     return R_PC;
   }
+  if (it->role == I_XCSTUB) {  /* exit__cont with hooks: the code of pc */
+    *rpc = pc;
+    return R_PC;
+  }
   if (it->role == I_MAIN && C->probe != NULL && C->probe[pc] >= 0 &&
       h == JIT_HOLE_TARGET) {
     *rpc = pc;  /* tier-2 candidate back-edge */
