@@ -157,7 +157,14 @@ int luaJ_select_call (JitCtx *J, int pc) {
       int b = getarg(i, POS_B, SIZE_B);
       /* a self call would pass enough arguments to skip the prologue? */
       int self = (b != 0 && b - 1 >= J->p->numparams);
+      /* callee slot just produced by SELF ('obj:m(...)'): a method, never
+         one of the C intrinsics (a choice of layout only: the plain
+         variants are correct for any callee) */
+      int meth = (pc > 0 && GET_OPCODE(luaJ_instr(J, pc - 1)) == OP_SELF &&
+                  GETARG_A(luaJ_instr(J, pc - 1)) == GETARG_A(i));
       J->pcinfo[pc].post = JIT_ST_CALL__post;
+      if (meth && b != 0)
+        return self ? JIT_ST_CALL__self : JIT_ST_CALL;
       if (b == 2 && getarg(i, POS_C, SIZE_C) == 2)  /* one arg., one result */
         return self ? JIT_ST_CALL__intr1self : JIT_ST_CALL__intr1;
       if (b == 3 && getarg(i, POS_C, SIZE_C) == 2)  /* two args., one res. */
@@ -169,9 +176,20 @@ int luaJ_select_call (JitCtx *J, int pc) {
       return (J->p->flag & PF_VATAB) ? JIT_ST_NONE : JIT_ST_VARARGPREP__hid;
     case OP_VARARG:  /* no vararg table? */
       return (getarg(i, POS_k, 1) == 0) ? JIT_ST_VARARG__hid : JIT_ST_NONE;
-    case OP_TAILCALL:
-      return (getarg(i, POS_B, SIZE_B) == 0) ? JIT_ST_TAILCALL__b0
-                                             : JIT_ST_TAILCALL;
+    case OP_TAILCALL: {
+      int b = getarg(i, POS_B, SIZE_B);
+      if (b == 0) return JIT_ST_TAILCALL__b0;
+      /* not vararg (C == 0), no upvalues to close (k == 0)? */
+      if (getarg(i, POS_C, SIZE_C) == 0 && getarg(i, POS_k, 1) == 0) {
+        switch (b) {
+          case 1: return JIT_ST_TAILCALL__f1;
+          case 2: return JIT_ST_TAILCALL__f2;
+          case 3: return JIT_ST_TAILCALL__f3;
+          case 4: return JIT_ST_TAILCALL__f4;
+        }
+      }
+      return JIT_ST_TAILCALL;
+    }
     default:
       return JIT_ST_NONE;
   }
