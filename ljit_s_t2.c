@@ -6,14 +6,16 @@
 ** Tier-2 stencils pass a register file along the chain as extra
 ** preserve_none arguments: integers I0..I2 in r15/rdi/rsi (arguments)
 ** and I3/I4 in rbx/rbp (global register variables, callee-saved for the
-** SysV helpers), floats F0..F7 in xmm0..xmm7 (F7 is the compiler's
-** scratch).  L, ci and base stay in r12/r13/r14, so a tier-2 stencil can
+** SysV helpers), floats F0..F7 in xmm0..xmm7.  The emitter allocates
+** I0..I4 and F0..F6; F7 is its scratch: only the destination of an
+** integer-to-float conversion (t2_fcvt_7_<i>) and the source of a float
+** operation that follows it.  L, ci and base stay in r12/r13/r14, so a tier-2 stencil can
 ** tail-call any tier-1 code (the extra registers are then dead) and a
 ** tier-1 stencil can jump to a region entry (which loads the registers).
 **
 ** Names (the compiler in ljit_r_t2.c builds them with snprintf):
 **   t2_fop_<op>_<d>_<s>  Fd = Fd op Fs   op: add sub mul div rsub rdiv
-**     radd rmul (Fd = Fs op Fd; register and _m sources only)
+**     radd rmul (Fd = Fs op Fd; register sources F0..F6 only)
 **   t2_fop_<op>_<d>_k    Fd = Fd op K    (K: 8-byte constant, hole KC)
 **   t2_fmov_<d>_<s|k>, t2_fneg_<d>, t2_fcvt_<d>_<i> (Fd = (double)Ii)
 **   t2_iop_<op>_<d>_<s|k> Id = Id op Is   op: add sub rsub mul band bor bxor
@@ -62,10 +64,10 @@ extern JIT_PN uintptr_t t2h_X1 (T2_PARAMS) __asm__("_JIT_X1");
 #define I(n)	i##n
 
 
-/* iterators over register numbers */
-#define T2_FD(M,a)	M(a,0) M(a,1) M(a,2) M(a,3) M(a,4) M(a,5) M(a,6) M(a,7)
+/* iterators over the allocated register numbers (F7: see above) */
+#define T2_FD(M,a)	M(a,0) M(a,1) M(a,2) M(a,3) M(a,4) M(a,5) M(a,6)
 #define T2_FS(M,a,d)	M(a,d,0) M(a,d,1) M(a,d,2) M(a,d,3) M(a,d,4)  \
-			M(a,d,5) M(a,d,6) M(a,d,7)
+			M(a,d,5) M(a,d,6)
 #define T2_ID(M,a)	M(a,0) M(a,1) M(a,2) M(a,3) M(a,4)
 #define T2_IS(M,a,d)	M(a,d,0) M(a,d,1) M(a,d,2) M(a,d,3) M(a,d,4)
 #define T2_FI(M,a,d)	M(a,d,0) M(a,d,1) M(a,d,2) M(a,d,3) M(a,d,4)
@@ -88,7 +90,7 @@ extern JIT_PN uintptr_t t2h_X1 (T2_PARAMS) __asm__("_JIT_X1");
 
 #define FOP_DS(op,d,s)  \
 T2_STENCIL(fop_##op##_##d##_##s) { F(d) = FX_##op(F(d), F(s)); T2_NEXT(); }
-#define FOP_D(op,d)  T2_FS(FOP_DS, op, d)  \
+#define FOP_D(op,d)  T2_FS(FOP_DS, op, d) FOP_DS(op, d, 7)  \
 T2_STENCIL(fop_##op##_##d##_k) { F(d) = FX_##op(F(d), T2_KF); T2_NEXT(); }
 
 T2_FD(FOP_D, add)
@@ -115,6 +117,7 @@ T2_STENCIL(fcvt_##d##_##i) { F(d) = cast_num(I(i)); T2_NEXT(); }
 #define FCVT_D(x,d)	T2_FI(FCVT_DI, x, d)
 
 T2_FD(FCVT_D, x)
+FCVT_D(x, 7)
 
 /* }====================================================== */
 

@@ -73,6 +73,11 @@ binary and `./lua` and compare.
   storage, so sharing is checked too.  Seeded ljitgen bugs (wrong
   condition, off-by-one displacement, dropped relocation, wrong tail,
   wrong sharing key) all fail it.
+- `stencilrefs.lua [SRCDIR]` (run by `gate.sh` on one built config):
+  lists the stencils of `ljit_stencils.h` that no emitter can select
+  (not an opcode's default, no `JIT_ST_<name>` in the macro-expanded
+  `ljit.c`/`ljit_r_*.c`, no match of a tier-2 `stidx` format) and fails
+  if there is any.
 - `dumpcheck.lua DIR` checks code dumped with `LUA_JIT_DUMP=DIR` (files
   `<pid>-<n>.bin/.txt`): item and cold-part boundaries, NOP-only loop
   padding, every direct jump/call landing in its own item, at an item

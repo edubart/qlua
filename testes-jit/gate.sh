@@ -106,6 +106,16 @@ for c in $OKCFG; do
     tail -5 "$BUILD/logs/stencilcheck-$c.log"; SCFAIL="$SCFAIL $c"
   fi
 done
+# every generated stencil can be selected by some emitter (stencilrefs.lua)
+for c in $OKCFG; do
+  [ -f "$BUILD/$c/ljit_stencils.h" ] || break
+  if ! ( cd "$BUILD/$c" && timeout 60 ./lua "$HERE/stencilrefs.lua" . \
+           > "$BUILD/logs/stencilrefs.log" 2>&1 ); then
+    echo "gate: STENCILREFS FAILED (see $BUILD/logs/stencilrefs.log)"
+    head -5 "$BUILD/logs/stencilrefs.log"; SCFAIL="$SCFAIL stencilrefs"
+  fi
+  break
+done
 TB=$(date +%s.%N)
 
 # ---------------------------------------------------------------- jobs
