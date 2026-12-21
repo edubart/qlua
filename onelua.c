@@ -72,18 +72,13 @@
 
 #include "luaconf.h"
 
-/* do not export internal symbols.  ONELUA_NOVM (the hybrid build, see
-   the makefile) leaves lvm.c out, to be compiled as its own translation
-   unit: internal symbols then keep their default (hidden extern)
-   linkage, so that lvm.o can reach them and they can reach lvm.o. */
-#if !defined(ONELUA_NOVM)
+/* do not export internal symbols */
 #undef LUAI_FUNC
 #undef LUAI_DDEC
 #undef LUAI_DDEF
 #define LUAI_FUNC	static
 #define LUAI_DDEC(def)	/* empty */
 #define LUAI_DDEF	static
-#endif
 
 /* core -- used by all */
 #include "lzio.c"
@@ -104,9 +99,7 @@
 #include "lstring.c"
 #include "ltable.c"
 #include "ldo.c"
-#if !defined(ONELUA_NOVM)
 #include "lvm.c"
-#endif
 #include "lapi.c"
 
 /* auxiliary library -- used by all */
@@ -127,41 +120,13 @@
 #include "linit.c"
 #endif
 
-/* copy-and-patch JIT runtime -- 'make' defines LUA_USE_JIT when the
-   toolchain supports it.  The stencil objects (ljit_s_*.c) are not part
-   of the amalgamation: ljitgen.lua turns them into ljit_stencils.h.
-   ljit.c comes last so that every helper the stencils call (some of them
-   static here) is declared before its address is taken (LUAJ_ONEFILE). */
-#if defined(LUA_USE_JIT) && !defined(MAKE_LUAC)
-#define LUAJ_ONEFILE
-#define JIT_STENCIL_TABLES	/* ljit_stencils.h is included once */
-#include "ljit_r_arith.c"
-#include "ljit_r_call.c"
-#include "ljit_r_cmp.c"
-#include "ljit_r_load.c"
-#define forlimit	luaJ_r_forlimit		/* name clash with lvm.c */
-#include "ljit_r_loop.c"
-#undef forlimit
-#include "ljit_r_table.c"
-#define arith	luaJ_r_t2arith		/* name clash with lstrlib.c */
-#define resolve	luaJ_r_t2resolve	/* name clash with ljit.c */
-#include "ljit_r_t2.c"
-#undef arith
-#undef resolve
-#include "ljit_r_rec.c"
-#include "ljit.c"
-#endif
-
 /* test library -- used only for internal development */
 #if defined(LUA_DEBUG)
-#define resetCI	ltests_resetCI		/* name clash with ldo.c */
 #include "ltests.c"
-#undef resetCI
 #endif
 
 /* lua */
 #ifdef MAKE_LUA
-#include "lpool.c"
 #include "lua.c"
 #endif
 

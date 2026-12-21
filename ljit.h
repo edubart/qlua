@@ -90,6 +90,10 @@
 
 #if defined(LUA_USE_JIT)
 
+/* lobject.h's liveness assertions (ltests builds) need 'isdead'; the JIT
+   runtime files get it here (ljit_r_rec.c did not include lgc.h) */
+#include "lgc.h"
+
 /*
 ** The makefile defines LUA_USE_JIT only after probing the toolchain (GCC
 ** on x86_64 Linux).  The JIT also needs the C longjmp error mechanism:

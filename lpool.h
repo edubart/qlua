@@ -27,4 +27,16 @@ void *lpool_alloc (void *ud, void *ptr, size_t osize, size_t nsize);
 /* like 'luaL_newstate', with the pool allocator */
 lua_State *lpool_newstate (void);
 
+
+/*
+** lua.c (compiled with LUA_USE_LPOOL) creates its state through this
+** macro.  Not under AddressSanitizer (one malloc block per object), not
+** with LUAI_NOPOOL (for measuring the pool), and not when a user header
+** already redefines 'luaL_newstate' (e.g., ltests.h).
+*/
+#if !defined(lpool_c) && !defined(luaL_newstate) && \
+    !defined(__SANITIZE_ADDRESS__) && !defined(LUAI_NOPOOL)
+#define luaL_newstate()		lpool_newstate()
+#endif
+
 #endif
