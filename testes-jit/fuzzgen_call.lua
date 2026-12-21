@@ -1,7 +1,8 @@
 -- testes-jit/fuzzgen_call.lua SEED [NSTMTS]: random program exercising call
 -- shapes (fixed/vararg/self/tail/method/__call/C/intrinsic callees, too
 -- few/many arguments, result adjustment, B=0/C=0 chains, pcall, coroutines
--- with yields inside callees, debug.getinfo of callees).  Deterministic.
+-- with yields inside callees, debug.getinfo of callees).  Deterministic:
+-- no value derived from an address, a hash order or a border is printed.
 local seed, nst = tonumber(arg[1]) or 1, tonumber(arg[2]) or 30
 math.randomseed(seed)
 local R = math.random
@@ -54,7 +55,7 @@ F[22] = math.floor
 F[23] = math.sqrt
 F[24] = math.abs
 F[25] = string.char
-F[26] = tostring
+F[26] = type  -- not tostring: tostring({}) is an address, which string.byte etc. would print
 F[27] = function(a, b) error(a, b) end
 F[28] = function(...) local x <close> = setmetatable({}, {__close = function() Y("c") end}); return ... end
 F[29] = function(a, b) local f = function() return a end; return f(), b end
