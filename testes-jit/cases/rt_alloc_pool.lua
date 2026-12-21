@@ -1,6 +1,6 @@
--- runtime: the pooled default allocator (lauxlib.c). Blocks are reused by
--- size class (16..512 bytes) and resized across classes and across the
--- small/large boundary; contents must survive every move.
+-- runtime: the allocator (srpmalloc in the 'lua' executable). Blocks are
+-- reused by size class and resized across classes and from small to large
+-- sizes and back; contents must survive every move.
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 -- array part growing 1..600 elements (crosses every class and 512 bytes),

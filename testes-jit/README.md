@@ -22,7 +22,7 @@ Steps (quick / `--full`):
 | step | what |
 |---|---|
 | gate | `gate.sh`: builds the configs release and ltests (`--full` adds asan and hardstack). Runs each upstream `testes/*.lua` file in its own process (`suite.lua`, the same environment as all.lua) in modes off, thr0 and exit. Runs `stencilcheck.lua` on every config and `stencilrefs.lua` once. |
-| pool | `pooltest.c` linked against the release build: checks of the allocator pool that Lua code cannot reach (`--full` also runs `pooltest all`) |
+| rpalloc | `rpalloctest.c`: stress test of srpmalloc, the allocator of the `lua` executable, on its own (seeds 1 and 2; `--full` adds rpalloc-san: seed 3 under ASan+UBSan with sweep stride 8) |
 | dumpcheck | runs the release build on every core and ext benchmark with `LUA_JIT_DUMP`, then `dumpcheck.lua` on the dump |
 | diff | `diff.sh`: every `cases/*.lua`, LUA_JIT=0 against thr0 and exit of the same binary (`--full` adds diff-asan: the same under the asan build) |
 | stockdiff | `stockdiff.sh`: every case under stock Lua against the release binary in modes off, def, thr0 and exit. This step catches runtime changes, which also show under LUA_JIT=0 |
@@ -32,7 +32,7 @@ To rerun a failure narrowly, call the worker scripts directly. Each failure
 line prints its rerun command.
 
 - `gate.sh [--full] [--config c1,c2] [--mode m1,m2] [--file f1.lua,...] [--timeout S] [--src DIR] [-v]`.
-  It snapshots `*.c *.h *.lua makefile testes/*.lua` into `.build/<cfg>/` and rebuilds only when their hash changes.
+  It snapshots `*.c *.h *.lua makefile testes/*.lua rpmalloc/` into `.build/<cfg>/` and rebuilds only when their hash changes.
   Each file runs in portable mode, with stdin a pipe, `ulimit -S -s 1100` and `timeout 60`.
   Logs go to `.build/logs/`. SKIP_TABLE in gate.sh lists hardstack api/coroutine/cstack/errors (>60 s) and hardstack memerr (fails upstream).
   Stencil objects must stay uninstrumented: the makefile compiles them with STENCIL_CFLAGS plus only the `-D/-U/-I` flags of CFLAGS.
@@ -42,6 +42,15 @@ line prints its rerun command.
 - `fuzz.sh [--gen NAME] [--seeds A..B] [--n N] [--lua BIN] [--stock [BIN]] [--mode ...]`. Each run has `timeout 5`. A seed whose reference run times out is discarded.
   The program and the outputs of a failing seed stay in `.build/fuzz[-NAME]/`.
   The t2 generator (`fuzzgen_t2.lua`) writes functions with numeric loops, called 40 times with argument, upvalue and table types that change between calls. Loops with calls or nests are rejected by tier 2, so they test rejection.
+
+- `rpalloctest.c` tests srpmalloc (`rpmalloc/`) on its own:
+  `cc -std=gnu99 -O2 -I. -o rpalloctest testes-jit/rpalloctest.c && ./rpalloctest SEED SECONDS [STRIDE]`.
+  Random malloc/calloc/aligned/realloc (as `lua_Alloc` calls it)/free over every size class, the
+  small/medium/large/huge limits and multi-MB blocks, each block filled with an address-derived pattern
+  checked before every realloc and free; impossible sizes (near SIZE_MAX, calloc overflow) must fail;
+  mapping failures injected through the config callbacks (the Nth request, for every N; random 2%;
+  bursts) must surface as NULL with the allocator still usable; every mapping must be released by
+  `rpmalloc_finalize`. check.sh builds it into `.build/rpalloctest-*`.
 
 ## Machine-code verifiers
 

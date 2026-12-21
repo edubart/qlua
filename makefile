@@ -93,6 +93,13 @@ RM= rm -f
 # build (onelua.c) with the JIT is not supported.
 JIT= 1
 
+# The 'lua' executable allocates with srpmalloc (rpmalloc/, single-threaded
+# rpmalloc, vendored with fixes; lrpalloc.c); liblua.a keeps the C
+# library's allocator.
+# 'make RPMALLOC=0' builds without it.  Builds with TESTS (test library,
+# sanitizers) never use it.
+RPMALLOC= 1
+
 
 
 # == END OF USER SETTINGS. NO NEED TO CHANGE ANYTHING BELOW THIS LINE =========
@@ -142,7 +149,10 @@ LIB_O=	lbaselib.o ldblib.o liolib.o lmathlib.o loslib.o ltablib.o lstrlib.o \
 	lutf8lib.o loadlib.o lcorolib.o linit.o
 
 LUA_T=	lua
-LUA_O=	lua.o lpool.o
+ifeq ($(RPMALLOC)/$(TESTS),1/)
+RPMALLOC_O= lrpalloc.o
+endif
+LUA_O=	lua.o $(RPMALLOC_O)
 
 
 ALL_T= $(CORE_T) $(LUA_T)
@@ -163,11 +173,19 @@ $(CORE_T): $(CORE_O) $(AUX_O) $(LIB_O)
 $(LUA_T): $(LUA_O) $(CORE_T)
 	$(CC) -o $@ $(MYLDFLAGS) $(LUA_O) $(CORE_T) $(LIBS) $(MYLIBS) $(DL)
 
-# the standalone interpreter allocates through a small-object pool (lpool.c)
-lua.o: lua.c
-	$(CC) $(CFLAGS) -DLUA_USE_LPOOL -c lua.c
+# lua.c gets lrpalloc.h through lua.h (LUA_USER_H), which redirects
+# 'luaL_newstate'; lrpalloc.c includes rpmalloc/srpmalloc.c and has its
+# own flags
+ifneq ($(RPMALLOC_O),)
+lua.o: override CFLAGS+= -DLUA_USER_H='"lrpalloc.h"'
+lua.o: lrpalloc.h
+endif
+lrpalloc.o: lrpalloc.c lrpalloc.h rpmalloc/srpmalloc.c rpmalloc/srpmalloc.h \
+  lua.h luaconf.h lauxlib.h llimits.h
+	$(CC) -std=gnu99 -O2 -Wall $(filter -m% -D% -U% -I%,$(CFLAGS)) \
+	  -c lrpalloc.c -o $@
 
-# JIT: a bootstrap interpreter (no JIT, no pool) runs ljitgen.lua, which
+# JIT: a bootstrap interpreter (no JIT) runs ljitgen.lua, which
 # turns the stencil objects into ljit_stencils.h
 lua_boot: onelua.c
 	$(CC) -std=c99 -O1 -DLUA_USE_LINUX -w -o $@ onelua.c -lm -ldl
@@ -187,7 +205,7 @@ override CFLAGS+= -MMD -MP
 
 
 clean:
-	$(RM) $(ALL_T) $(ALL_O) lua_boot ljit_stencils.h ljit*.o *.d
+	$(RM) $(ALL_T) $(ALL_O) lrpalloc.o lua_boot ljit_stencils.h ljit*.o *.d
 
 depend:
 	@$(CC) $(CFLAGS) -MM *.c

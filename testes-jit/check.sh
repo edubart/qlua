@@ -1,12 +1,12 @@
 #!/usr/bin/env bash
 # testes-jit/check.sh -- the JIT's test entry point (see README.md).
 #   check.sh          quick (~30 s): release + ltests builds, upstream suite
-#                     per file x off/thr0/exit, stencil verifiers, pool test,
+#                     per file x off/thr0/exit, stencil verifiers, allocator test,
 #                     dumped-code verifier, differential cases (same binary,
 #                     and stock), small fuzz batches of every generator
 #                     against stock
 #   check.sh --full   (~3 min): adds the asan and hardstack builds, the cases
-#                     under asan, the pool test's all-failures run and large
+#                     under asan, the allocator test under asan+ubsan and large
 #                     fuzz batches
 # Every process runs under 'timeout'; steps run one after another on
 # GATE_CPUS (default 16-31).  One line per step, logs in .build/check/;
@@ -44,10 +44,16 @@ step() {
   fi
 }
 
-pooltest() {   # build testes-jit/pooltest.c against the release build, run it
-  timeout 60 gcc -O1 -std=gnu99 -DLUA_USE_LINUX -I"$REL" "$HERE/pooltest.c" "$REL/lpool.c" \
-    "$REL/liblua.a" -lm -ldl -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free \
-    -o "$REL/pooltest" && taskset -c "$GATE_CPUS" timeout -k 5 "$STMO" "$REL/pooltest" "$@"
+rpalloc() {    # NAME SEEDS STRIDE CFLAGS...: build testes-jit/rpalloctest.c (srpmalloc
+  local b=$HERE/.build/rpalloctest-$1 seeds=$2 st=$3 s p rc=0 pids=; shift 3  # on its own)
+  timeout 60 gcc -std=gnu99 -Wall -Wno-alloc-size-larger-than -g -I"$SRC" "$@" \
+    -o "$b" "$HERE/rpalloctest.c" || return 1
+  for s in $seeds; do  # 3 s per seed, in parallel
+    taskset -c "$GATE_CPUS" timeout -k 5 "$STMO" "$b" "$s" 3 "$st" > "$b.$s.log" 2>&1 & pids="$pids $!"
+  done
+  for p in $pids; do wait "$p" || rc=1; done
+  for s in $seeds; do echo "== seed $s"; cat "$b.$s.log"; done
+  return $rc
 }
 
 dumpcheck() {  # the code compiled for every core and ext benchmark (dumpcheck.lua)
@@ -71,8 +77,9 @@ if [ ! -x "$REL/lua" ]; then
 else
   [ -x "$STOCK" ] || { echo "check: building the stock binary (bench/build-engines.sh)";
                        timeout 300 "$SRC/bench/build-engines.sh" > "$LOG/stock-build.log" 2>&1; }
-  step pool 120 pooltest
-  [ $FULL = 1 ] && step pool-all 120 pooltest all
+  step rpalloc 60 rpalloc plain "1 2" 1 -O2
+  [ $FULL = 1 ] && ASAN_OPTIONS=detect_leaks=0 step rpalloc-san 120 rpalloc san 3 8 -O1 \
+    -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
   step dumpcheck 120 dumpcheck
   step diff 120 "$HERE/diff.sh" --lua "$REL/lua"
   [ $FULL = 1 ] && [ -x "$HERE/.build/asan/lua" ] &&

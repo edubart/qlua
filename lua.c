@@ -21,10 +21,6 @@
 #include "lualib.h"
 #include "llimits.h"
 
-#if defined(LUA_USE_LPOOL)
-#include "lpool.h"	/* 'luaL_newstate' with a pool allocator */
-#endif
-
 
 #if !defined(LUA_PROGNAME)
 #define LUA_PROGNAME		"lua"
