@@ -82,6 +82,8 @@ dumpcheck() {  # the code compiled for every core and ext benchmark (dumpcheck.l
 }
 
 fuzz() {       # GEN SEEDS [MODES]: fuzz.sh against stock with the release binary
+               # (the reference runs 3 times: a seed whose stock outputs differ
+               # is UNSTABLE, a generator bug; FAILED is an engine difference)
   local g=() m=()
   [ "$1" != general ] && g=(--gen "$1")
   [ -n "${3:-}" ] && m=(--mode "$3")

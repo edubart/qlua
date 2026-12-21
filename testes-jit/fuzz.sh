@@ -8,11 +8,18 @@
 #   --stock [BIN]: the reference run uses stock Lua (default
 #    bench/.build/lua-stock) and the modes default to off,def,thr0,exit,
 #    so runtime changes that affect every mode of LUA are caught too
+#   --mode none: only the reference runs (stability check of a generator)
 # Each seed: generate (reference binary), run the reference under
 # 'timeout 5' and each mode under 'timeout 15' (a seed near the limit must
 # not fail a mode by load alone; a hang still does); outputs+exit status
 # must match.  Reference timeout => the seed is discarded.  Seeds run in
 # parallel.  Default seeds 1..200.
+# Stability filter: the reference runs REFRUNS times (default 3; stock Lua
+# draws a new string-hash seed, ASLR layout and time per process).  A seed
+# whose reference outputs differ is UNSTABLE: its program prints something
+# that varies under the reference itself (a border of a table with holes,
+# an address, hash order, GC timing), a generator bug, reported apart from
+# FAILED.  So a FAILED seed (DIFF or TIMEOUT) is always an engine difference.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LUA=$HERE/.build/release/lua
@@ -27,6 +34,7 @@ TMO=5
 MUT=
 OUTDIR=
 CPUS=${GATE_CPUS:-16-31}
+REFRUNS=${FUZZ_REFRUNS:-3}
 while [ $# -gt 0 ]; do
   case "$1" in
     --seeds) SEEDS=$2; shift ;;
@@ -37,7 +45,7 @@ while [ $# -gt 0 ]; do
     --lua) LUA=$(realpath "$2"); shift ;;
     --stock) if [ $# -gt 1 ] && [ -x "$2" ] && [ ! -d "$2" ]; then REF=$(realpath "$2"); shift; else REF=$STOCKDEF; fi ;;
     --mode|-m) MODES=${2//,/ }; shift ;;
-    -h|--help) sed -n 2,7p "$0"; exit 0 ;;
+    -h|--help) sed -n 2,20p "$0"; exit 0 ;;
     *) echo "fuzz: unknown option $1" >&2; exit 2 ;;
   esac
   shift
@@ -64,33 +72,46 @@ modeenv() {
   esac
 }
 seed1() {      # seed -> prints one result line
-  local s=$1 p="$OUT/p$1.lua" m
-  run() { local t=$TMO; [ "$1" = ref ] || t=$((3 * TMO))
+  local s=$1 p="$OUT/p$1.lua" m k
+  run() { local t=$TMO; [ "$1" = ref ] || t=$((3 * TMO))      # run MODE BIN [TAG]
           (ulimit -S -s 1100; : | env -i PATH="$PATH" $(modeenv "$1") \
             ${MUT:+$([ "$1" != ref ] && echo LUA_JIT_MUTATE=$MUT)} timeout -k 1 "$t" "$2" "$p" \
-            > "$OUT/p$s.$1" 2>&1; echo "exit=$?" >> "$OUT/p$s.$1"); }
+            > "$OUT/p$s.${3:-$1}" 2>&1; echo "exit=$?" >> "$OUT/p$s.${3:-$1}"); }
+  tmo() { grep -q '^exit=\(124\|137\)$' "$OUT/p$s.$1"; }
   timeout 5 "${REF:-$LUA}" "$HERE/$GEN" "$s" "$NST" > "$p" 2>&1 || { echo "GENFAIL $s"; return; }
   run ref "${REF:-$LUA}"
-  grep -q '^exit=\(124\|137\)$' "$OUT/p$s.ref" && { echo "DISCARD $s"; return; }
+  tmo ref && { echo "DISCARD $s"; return; }
+  for k in $(seq 2 "$REFRUNS"); do
+    run ref "${REF:-$LUA}" "ref$k"
+    tmo "ref$k" && { echo "DISCARD $s"; return; }
+    cmp -s "$OUT/p$s.ref" "$OUT/p$s.ref$k" || { echo "UNSTABLE $s ref$k"; return; }
+  done
   for m in $MODES; do
     [ -z "$REF" ] && [ "$m" = off ] && continue
+    [ "$m" = none ] && continue
     run "$m" "$LUA"
     if ! cmp -s "$OUT/p$s.ref" "$OUT/p$s.$m"; then
-      grep -q '^exit=\(124\|137\)$' "$OUT/p$s.$m" && echo "TIMEOUT $s $m" || echo "DIFF $s $m"; return
+      tmo "$m" && echo "TIMEOUT $s $m" || echo "DIFF $s $m"; return
     fi
   done
   rm -f "$OUT"/p$s.*; echo "OK $s"
 }
-export -f seed1 modeenv; export LUA REF MODES NST TMO OUT HERE GEN MUT
+export -f seed1 modeenv; export LUA REF MODES NST TMO OUT HERE GEN MUT REFRUNS
 T0=$(date +%s%N)
 seq "$A" "$B" | taskset -c "$CPUS" xargs -P "$(taskset -c "$CPUS" nproc)" -n 1 bash -c 'seed1 "$1"' _ > "$OUT/results"
 sort -k2 -n "$OUT/results" | grep -v '^OK' | while read -r st s m; do
   echo "$st seed $s ${m:-}  (program $OUT/p$s.lua; outputs $OUT/p$s.{ref,${m:-?}})"
-  [ "$st" = DIFF ] && diff "$OUT/p$s.ref" "$OUT/p$s.$m" | head -6 | sed 's/^/    /'
-  [ "$st" != DISCARD ] && echo "    rerun: testes-jit/fuzz.sh --seeds $s..$s --lua $LUA ${GENARG:+--gen $GENARG }${REF:+--stock $REF }--mode ${m:-thr0}"
+  case $st in DIFF|UNSTABLE) diff "$OUT/p$s.ref" "$OUT/p$s.$m" | head -6 | sed 's/^/    /' ;; esac
+  case $st in
+    DISCARD) ;;
+    UNSTABLE) echo "    (generator bug: the reference prints different outputs from run to run)"
+      echo "    rerun: testes-jit/fuzz.sh --seeds $s..$s --lua $LUA ${GENARG:+--gen $GENARG }${REF:+--stock $REF }--mode none" ;;
+    *) echo "    rerun: testes-jit/fuzz.sh --seeds $s..$s --lua $LUA ${GENARG:+--gen $GENARG }${REF:+--stock $REF }--mode ${m:-thr0}" ;;
+  esac
 done
-nok=$(grep -c '^OK' "$OUT/results"); nd=$(grep -c '^DISCARD' "$OUT/results"); nt=$(wc -l < "$OUT/results")
-nf=$((nt - nok - nd))
-printf 'fuzz: seeds %s: %d ok, %d discarded, %d FAILED, %.1fs\n' "$SEEDS" "$nok" "$nd" "$nf" \
+nok=$(grep -c '^OK' "$OUT/results"); nd=$(grep -c '^DISCARD' "$OUT/results")
+nu=$(grep -c '^UNSTABLE' "$OUT/results"); nt=$(wc -l < "$OUT/results")
+nf=$((nt - nok - nd - nu))
+printf 'fuzz: seeds %s: %d ok, %d discarded, %d UNSTABLE, %d FAILED, %.1fs\n' "$SEEDS" "$nok" "$nd" "$nu" "$nf" \
   "$(echo "($(date +%s%N) - $T0)/10^9" | bc -l)"
-[ "$nf" = 0 ]
+[ "$nf" = 0 ] && [ "$nu" = 0 ]
