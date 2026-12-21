@@ -127,6 +127,14 @@ scenario("abs", function (...)
   local y = abs(-37)
   return y
 end, "c", 0, false)
+-- the same under a name that is no builtin's (CALL__intr1, math.sqrt
+-- recognized by identity)
+local q = math.sqrt
+scenario("sqrt-alias", function (...)
+  local t = {...}
+  local y = q(37)
+  return y
+end, "c", 0, false)
 scenario("byte", function (...)
   local t = {...}
   local y = byte("abc", 2)
