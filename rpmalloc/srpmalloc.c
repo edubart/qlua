@@ -1913,7 +1913,10 @@ rpmalloc_finalize(void) {
     rpmalloc_thread_finalize(1);
 
     if (_memory_global_reserve) {
-        _memory_global_reserve_master->remaining_spans -= (int32_t)_memory_global_reserve_count;
+        //Unmap the reserved spans (not just drop their count from the master), so that the
+        //superspan is released if the reserve was the last part of it still mapped
+        _rpmalloc_span_mark_as_subspan_unless_master(_memory_global_reserve_master, _memory_global_reserve, _memory_global_reserve_count);
+        _rpmalloc_span_unmap(_memory_global_reserve);
         _memory_global_reserve_master = 0;
         _memory_global_reserve_count = 0;
         _memory_global_reserve = 0;
