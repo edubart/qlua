@@ -46,9 +46,19 @@ JIT_STENCIL(exit) {
 }
 
 
-/* LUA_JIT_STRESS=exit: stop before PC0, let the driver re-enter */
+/*
+** LUA_JIT_STRESS=exit: stop before PC0, let the driver re-enter.  A hook
+** set since the last trap poll (asynchronously: lua_sethook from a
+** signal or an allocation) is not seen here: the interpreter would see it
+** only at its next 'updatetrap', where compiled code polls; the driver
+** would interpret on with 'trap' set and count instructions the
+** interpreter does not count.  So go on in the code of PC0 (CONT), as
+** compiled code without stress does.
+*/
 JIT_STENCIL(exit__cont) {
-  (void)L; (void)base;
+  (void)base;
+  if (jit_unlikely(L->hookmask) && !JIT_MUTATED("t1.stress.hook"))
+    JIT_NEXT();
   ci->u.l.savedpc = (const Instruction *)JIT_U64(PC0);
   JIT_EXIT(J_CONT);
 }
