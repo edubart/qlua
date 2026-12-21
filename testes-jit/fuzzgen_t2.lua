@@ -36,6 +36,10 @@ if WIDE then LOC = {"a", "b", "p", "e1", "e2", "e3", "e4", "e5", "e6"} end
 -- are read and written several times per span (fixed-node field access),
 -- rehashed, swapped and rebound mid-loop
 local XF = (seed % 4 == 1)
+-- one seed in two: no plain calls but inlinable ones (tier 2 rejects a
+-- loop with a call it cannot inline); the call-outs that run Lua code are
+-- metamethods instead (__concat, __newindex, __len)
+local NOCALL = (seed % 2 == 0)
 
 local function leaf()
   local r = R(12)
@@ -43,7 +47,10 @@ local function leaf()
   if r <= 8 then return K() end
   if r == 9 then return "t[" .. pick{"1", "2", "3", "IX", "IX"} .. "]" end
   if r == 10 then return pick{"U1", "U2", "U3", "c"} end
-  if r == 11 and R(4) == 1 then return "G(" .. pick(LOC) .. ")" end
+  if r == 11 and R(4) == 1 then
+    if NOCALL then return "(GM .. " .. pick(LOC) .. ")" end
+    return "G(" .. pick(LOC) .. ")"
+  end
   if r == 11 and R(2) == 1 then  -- a call (inlined small leaf functions)
     local function arg() return pick{pick(LOC), K(), "IX"} end
     return pick{"G1", "G2"} .. "(" .. arg() .. ", " .. arg() .. ")"
@@ -75,7 +82,9 @@ local function stmt(depth)
   if r == 21 then return "GV = " .. nexpr(1) .. "; " end
   if r == 22 then return pick(LOC) .. " = O." .. pick{"f", "g"} .. " + " .. leaf() .. "; " end
   -- call-outs (instructions a region runs through their tier-1 stencil)
+  if r == 13 and NOCALL then return pick(LOC) .. " = GM .. " .. nexpr(1) .. "; " end
   if r == 13 then return pick(LOC) .. " = G(" .. nexpr(1) .. "); " end
+  if r == 15 and NOCALL then return "SLM.v = " .. pick{"1", "2.5", "'x'", "nil", "MX"} .. "; " end
   if r == 14 then return "t.f = " .. nexpr(1) .. "; " .. pick(LOC) .. " = t.f; " end
   if r == 15 then return "SL(" .. pick{"1", "2.5", "'x'", "nil", "MX"} .. "); " end
   if r == 16 then return pick(LOC) .. " = " .. pick{"#t", pick(LOC) .. " ^ 2", "U4 .. ''", "-#t"} .. "; " end
@@ -103,7 +112,7 @@ local function stmt(depth)
   end
   -- the inlined callee replaced by a call-out (fresh Proto, maybe at the
   -- address of the one just collected)
-  if r == 19 then return "SW(); " end
+  if r == 19 then return NOCALL and "SWM.v = 1; " or "SW(); " end
   r = R(12)
   if r <= 4 then return pick(LOC) .. " = " .. nexpr() .. "; " end
   if r == 5 then return pick(LOC) .. " = " .. pick(LOC) .. "; " end
@@ -120,9 +129,25 @@ local function stmt(depth)
 end
 
 function xstmt()
-  local r, l = R(7), pick(LOC)
+  local r, l = R(11), pick(LOC)
+  -- a metamethod call-out (#RM: __len runs RH on RO) between accesses;
+  -- plain calls reject the region, metamethods are call-outs
+  if r == 8 then return l .. " = o.f; RO = o" .. pick{"", "", "", "2"} .. "; " .. l .. " = " .. l .. " + #RM + o.f + o.g; " end
+  -- a store through the (maybe aliased) o2 of a value whose type changes
+  -- between calls and in RH, then reads through o in the same span
+  if r == 9 then return "o2.f = SV; " .. l .. " = o.g + o.f; " .. pick(LOC) .. " = o.f; " end
+  -- inner while/repeat loops over the same fields
+  if r == 10 then
+    return "do local w = 0; while w < " .. pick{"2", "3", "N"} .. " do " .. l .. " = " .. l ..
+      " + o.f; o2.g = o2.g + " .. leaf() .. "; w = w + 1 end end; "
+  end
+  if r == 11 then
+    return "do local w = 0; repeat " .. l .. " = o.g + o2.f; o.f = " .. l .. " * 0.5; w = w + 1 until w >= 3 or w >= " ..
+      pick{"2", "c", "IX"} .. " end; "
+  end
   if r == 1 then return l .. " = o.f + o.g; o.g = " .. l .. " * 0.5; " .. pick(LOC) .. " = o.g - o.f; " end
   if r == 2 then return "o2.f = " .. nexpr(1) .. "; " .. l .. " = o.f + o2.f + o.g; " end
+  if r == 3 and NOCALL then r = 8 end
   if r == 3 then return l .. " = o.f; RH(o, IX); " .. l .. " = " .. l .. " + o.f + o.g; " end
   if r == 4 then return "o.g = " .. pick{l, "U3", "U1", K()} .. "; " .. l .. " = o.g + o.f; " end
   if r == 5 then return "o, o2 = o2, o; " .. l .. " = o.f - o2.g; " end
@@ -202,6 +227,12 @@ local function SW()
   end
 end
 local SQ = math.sqrt
+local GM = setmetatable({}, {__concat = function(a, b) return G(b) end})
+local SLM = setmetatable({}, {__newindex = function(t, k, v)
+  gcount = gcount + 1
+  if gcount % 4 == 0 then debug.setlocal(2, 1 + gcount % 3, v) end
+end})
+local SWM = setmetatable({}, {__newindex = function() SW() end})
 O = {f = 1, g = 2.5}
 GV = 0
 local function mkO(k)
@@ -215,6 +246,7 @@ local function mkO(k)
   if k == 7 then local t = {f = 0.5}; t.x1, t.x2, t.x3 = 1, 2, 3; t.g = 7; return t end
   return {f = 2, g = -0.0}
 end
+local SV
 local rhn = 0
 local function RH(x, i)  -- call-out: rehash, move keys, change types
   if type(x) ~= "table" then return end
@@ -225,8 +257,15 @@ local function RH(x, i)  -- call-out: rehash, move keys, change types
   elseif r == 2 then for q = 1, 20 do x["z" .. q] = q end
   elseif r == 3 then for q = 1, 20 do x["z" .. q] = nil end
   elseif r == 4 then x.g = (rhn % 2 == 0) and 1 or 2.5
-  elseif r == 5 then O = mkO(rhn % 8 + 1) end
+  elseif r == 5 then O = mkO(rhn % 8 + 1)
+  elseif r == 6 then x.f = 3
+  elseif r == 7 then x.f = "2"; SV = (rhn % 3 == 0) and 0.5 or nil
+  elseif r == 8 then setmetatable(x, {__index = function() return 0.5 end}); x.g = nil
+  elseif r == 9 then SV = (rhn % 2 == 0) and 2 or 1.5 end
 end
+RO = false
+local RM = setmetatable({}, {__len = function() RH(RO, rhn); return 1 end})
+SV = 1.5
 local vals = {0, 1, -1, 2, 3, 7, 0.5, -2.5, -0.0, 1/0, 0/0, MX, MN, 2^53, nil, false, true, "3", "x", 10, 4.0}
 ]])
 local NF, FL = R(3) + 1, {}
@@ -269,6 +308,7 @@ w("  if it % 6 == 0 then G1 = LF[(h + it) % #LF + 1] end")
 w("  if it % 13 == 0 then G2 = LF[(h * 3) % #LF + 1] end")
 w("  if it == 33 then G2 = mt end")
 w("  if it % 3 == 0 then O = mkO(h % 8 + 1) end")
+if XF then w("  if it % 4 == 2 then SV = vals[(h + 3) % #vals + 1] end") end
 w("  if it % 4 == 0 then GV = vals[(h + 1) % #vals + 1] end")
 w("  if it % 10 == 0 then SQ = (it % 20 == 0) and math.abs or math.sqrt end")
 w("  if it == 27 then SQ = G end")
