@@ -2081,16 +2081,19 @@ static int purebody (const Proto *P, int nargs, int nres) {
 }
 
 /* the path of nested Protos from 'f' down to 'P' (path[0] = f, path[n] =
-   P); returns n, or -1 when P is not nested in f */
+   P); returns n, -1 when P is not nested in f, or -2 when the search gave
+   up (nesting deeper than 7 or more than 4096 Protos visited): unknown */
 static int protopath (const Proto *f, const Proto *P, const Proto **path,
                       int d, int *budget) {
   int i;
   path[d] = f;
   if (f == P) return d;
-  if (d >= 7) return -1;
-  for (i = 0; i < f->sizep && --*budget > 0; i++) {
-    int n = protopath(f->p[i], P, path, d + 1, budget);
-    if (n >= 0) return n;
+  if (f->sizep > 0 && d >= 7) return -2;
+  for (i = 0; i < f->sizep; i++) {
+    int n;
+    if (--*budget <= 0) return -2;
+    n = protopath(f->p[i], P, path, d + 1, budget);
+    if (n != -1) return n;
   }
   return -1;
 }
@@ -2104,6 +2107,8 @@ static int protopath (const Proto *f, const Proto *P, const Proto **path,
 static int upslot (R2 *R, const Proto *P, int u) {
   const Proto *path[8];
   int budget = 4096, n = protopath(R->p, P, path, 0, &budget);
+  if (n == -2) return MAXARG_A + 1;  /* unknown: may be any slot (above
+                                        every ra, so taken as an alias) */
   for (; n > 0; n--) {
     const Upvaldesc *d = &path[n]->upvalues[u];
     if (d->instack) return (n == 1) ? d->idx : -1;
