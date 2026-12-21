@@ -449,10 +449,10 @@ static int setprot (JitState *js, uint32_t off, size_t size, int prot) {
 #define PF_EXTRA	4	/* instruction uses the next EXTRAARG */
 
 /* code references (what a code hole points to) */
-enum { R_PC, R_XSTUB, R_XCSTUB, R_POST, R_NEXT, R_PROBE, R_ENTRY };
+enum { R_PC, R_XSTUB, R_XCSTUB, R_POST, R_NEXT, R_PROBE, R_ENTRY, R_FWD };
 
 /* items of the code stream */
-enum { I_ENTRY, I_COUNT, I_MAIN, I_POST, I_OOL, I_XSTUB, I_XCSTUB };
+enum { I_ENTRY, I_COUNT, I_MAIN, I_POST, I_OOL, I_XSTUB, I_XCSTUB, I_FWD };
 
 typedef struct Item {
   int st;      /* stencil */
@@ -471,6 +471,9 @@ typedef struct Comp {
   int *postit;   /* [n] item index of POST of pc, or -1 */
   int *xstub;    /* [n] item index of exit stub before pc, or -1 */
   int *xcstub;   /* [n] item index of J_CONT exit stub before pc, or -1 */
+  int *fwd;      /* [2n] item index of the forwarded consumer variant
+                    that FWDI (fwd[pc]) / FWDF (fwd[n+pc]) of the
+                    producer at pc go to, or -1 (then: CONT) */
   int *probe;    /* [n] item index of the t2_probe of a back-edge pc, or
                     -1 (NULL: no tier-2 candidates) */
   size_t ksize;  /* bytes of the constant pool in the data block */
@@ -612,6 +615,12 @@ static int coderef (Comp *C, const Item *it, int h, int *rpc) {
       break;
     case JIT_HOLE_POST: kind = R_POST; t = pc; break;
     case JIT_HOLE_ENTRY: kind = R_ENTRY; t = 0; break;
+    case JIT_HOLE_FWDI: case JIT_HOLE_FWDF: {
+      int f = pc + (h == JIT_HOLE_FWDF ? n : 0);
+      if (C->fwd[f] >= 0) { *rpc = f; return R_FWD; }
+      t = pc + 2;  /* no forwarded variant: the consumer reads the slot */
+      break;
+    }
     default: kind = R_XSTUB; t = pc; break;
   }
   if (t < 0 || t >= n) {  /* never executed (e.g. after the last RETURN) */
@@ -635,6 +644,7 @@ static int resolve (Comp *C, int itidx, int kind, int t) {
     case R_POST: return C->postit[t] >= 0 ? C->postit[t] : C->xstub[t];
     case R_PROBE: return C->probe[t];
     case R_ENTRY: return 0;  /* the prologue is the first item */
+    case R_FWD: return C->fwd[t];
     default: return itidx + 1;  /* R_NEXT */
   }
 }
@@ -898,6 +908,104 @@ static void freejp (JitState *js, JitProto *jp) {
 }
 
 
+/*
+** {======================================================
+** Result forwarding (switch -DJIT_ABL_NOFWD; stencils: '__fw' in
+** ljit_s_arith.c and ljit_s_cmp.c, holes FWDI/FWDF in ljit_stencil.h)
+**
+** A producer P at pc (arithmetic, fast paths with a known result type)
+** whose fall-through successor is the consumer Q at pc+2 (after P's
+** MMBIN) reading R[A of P] gets the variant '<P>__fw': it stores R[A]
+** as always, then continues with the raw value in a register through
+** FWDI (int) / FWDF (float).  Soundness:
+**  - the forwarded consumer variant is an extra item (role I_FWD) laid
+**    out after P's main item; it is never in the pcmap, never a branch
+**    target, never a stub: only P's FWDI/FWDF holes reach it.  Every
+**    other way into pc+2 (jumps, returns, OSR, exits, resumption, the
+**    slow paths of P) goes to Q's regular stencil, which reads the slot.
+**  - P's FWDI/FWDF paths are the int/int and float/float fast paths, so
+**    the type is known statically; the value passed is the value just
+**    stored, and nothing runs between the store and Q.
+**  - a missing variant (or a type the consumer does not take) resolves
+**    to CONT, i.e. Q's regular stencil (the extra argument is ignored).
+**  - stats and the stress mode (exit after every instruction) keep the
+**    plain stencils.
+** Emitter decisions with a mutation point: 'fwd.pos' (operand position
+** of the forwarded value), 'fwd.adj' (P's successor is pc+2).
+** =======================================================
+*/
+static int fwdstencil (int cst, const char *suffix) {
+  char name[96];
+  snprintf(name, sizeof(name), "%s__fw%s", jit_stname(cst), suffix);
+  return findstencil(name);
+}
+
+static void fwdselect (Comp *C) {
+#if !defined(JIT_ABL_NOFWD)
+  const Proto *p = C->J.p;
+  int n = p->sizecode, pc;
+  if (C->js->stats || C->js->stress) return;
+  for (pc = 0; pc + 2 < n; pc++) {
+    Instruction i = p->code[pc], q;
+    OpCode op = GET_OPCODE(i);
+    int a = GETARG_A(i), cpc = pc + 2, cst, pst, fi, ff;
+    const char *pos;
+    char sfx[8];
+    switch (op) {
+      case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_ADDK:
+      case OP_SUBK: case OP_MULK: case OP_DIVK: case OP_ADDI: break;
+      default: continue;
+    }
+    if (C->J.pcinfo[pc].st != jit_default[op]) continue;
+    if (luaJ_mutated("fwd.adj")) cpc = pc + 1;
+    q = p->code[cpc];
+    cst = C->J.pcinfo[cpc].st;
+    if (cst == JIT_ST_exit || (C->J.pcinfo[cpc].flags & (PF_DEAD | PF_CONSUMED)))
+      continue;
+    switch (GET_OPCODE(q)) {
+      case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: {
+        int b = GETARG_B(q) == a, c = GETARG_C(q) == a;
+        pos = (b && c) ? "bc" : b ? "b" : c ? "c" : NULL;
+        break;
+      }
+      case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_DIVK: case OP_ADDI:
+        pos = GETARG_B(q) == a ? "b" : NULL;
+        break;
+      case OP_LT: case OP_LE: {
+        int qa = GETARG_A(q) == a, qb = GETARG_B(q) == a;
+        pos = (qa && qb) ? NULL : qa ? "a" : qb ? "b" : NULL;
+        break;
+      }
+      case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
+        pos = GETARG_A(q) == a ? "a" : NULL;
+        break;
+      default: pos = NULL;
+    }
+    if (pos == NULL) continue;
+    if (luaJ_mutated("fwd.pos"))
+      pos = (pos[0] == 'b' && pos[1] == '\0') ? "c" : (pos[0] == 'c') ? "b" : pos;
+    snprintf(sfx, sizeof(sfx), "i%s", pos);
+    fi = fwdstencil(cst, sfx);
+    snprintf(sfx, sizeof(sfx), "f%s", pos);
+    ff = fwdstencil(cst, sfx);
+    if (fi == JIT_ST_NONE && ff == JIT_ST_NONE) continue;
+    {
+      char pn[32];
+      snprintf(pn, sizeof(pn), "%s__fw", jit_stname(C->J.pcinfo[pc].st));
+      pst = findstencil(pn);
+    }
+    if (pst == JIT_ST_NONE) continue;
+    C->J.pcinfo[pc].st = pst;
+    C->fwd[pc] = fi;  /* stencil numbers until the layout adds the items */
+    C->fwd[n + pc] = ff;
+  }
+#else
+  (void)C;
+#endif
+}
+/* }====================================================== */
+
+
 static int compile (lua_State *L, JitState *js, Proto *p) {
   int n = p->sizecode;
   int pc, it, entryit, ok = 0;
@@ -910,14 +1018,15 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   C.js = js;
   C.J.L = L; C.J.p = p; C.J.code = p->code; C.J.sizecode = n;
   C.J.js = js;
-  C.maxitems = 5 * n + 4;  /* (+ tier-2 probes) */
+  C.maxitems = 7 * n + 4;  /* (+ tier-2 probes) */
   C.J.pcinfo = (JitPcInfo *)calloc((size_t)n, sizeof(JitPcInfo));
   C.items = (Item *)calloc((size_t)C.maxitems, sizeof(Item));
-  C.first = (int *)malloc(sizeof(int) * 4 * (size_t)n);
+  C.first = (int *)malloc(sizeof(int) * 6 * (size_t)n);
   jp = (JitProto *)calloc(1, sizeof(JitProto));
   if (!C.J.pcinfo || !C.items || !C.first || !jp) goto done;
   C.postit = C.first + n; C.xstub = C.first + 2 * n; C.xcstub = C.first + 3 * n;
-  for (pc = 0; pc < 4 * n; pc++) C.first[pc] = -1;
+  C.fwd = C.first + 4 * n;
+  for (pc = 0; pc < 6 * n; pc++) C.first[pc] = -1;
   /* selection */
   for (pc = 0; pc < n; pc++) {
     C.J.pcinfo[pc].post = JIT_ST_NONE;
@@ -933,6 +1042,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
     if ((isarith(op) || iscmp(op)) && C.J.pcinfo[pc].st != JIT_ST_exit)
       C.J.pcinfo[pc + 1].flags |= PF_CONSUMED;  /* MMBIN*, JMP */
   }
+  fwdselect(&C);
   jp->t2 = C.J.t2 = luaJ_t2_select(&C.J);  /* tier-2 back-edges */
   /* layout: prologue, hot stream, out-of-line stream, stubs */
   entryit = additem(&C, JIT_ST_entry, 0, I_ENTRY);
@@ -947,6 +1057,10 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
     else js->nnative[GET_OPCODE(p->code[pc])]++;
     if (pi->post != JIT_ST_NONE)
       C.postit[pc] = additem(&C, pi->post, pc, I_POST);
+    if (C.fwd[pc] >= 0)  /* (fwdselect left stencil numbers here) */
+      C.fwd[pc] = additem(&C, C.fwd[pc], pc + 2, I_FWD);
+    if (C.fwd[n + pc] >= 0)
+      C.fwd[n + pc] = additem(&C, C.fwd[n + pc], pc + 2, I_FWD);
   }
   for (pc = 0; pc < n; pc++) {
     JitPcInfo *pi = &C.J.pcinfo[pc];

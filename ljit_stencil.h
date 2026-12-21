@@ -161,6 +161,23 @@ typedef JIT_PN uintptr_t (*JitFn) (JIT_PARAMS);
 /* continue at a computed native address (e.g. a callee's jit_entry) */
 #define JIT_JUMP(addr)	JIT_MUSTTAIL return ((JitFn)(addr))(JIT_ARGS)
 
+/*
+** Result forwarding (switch: -DJIT_ABL_NOFWD).  A producer variant
+** stores its result in R[A] as usual and continues through FWDI (integer
+** result) or FWDF (float result), passing the raw value as a 4th
+** argument.  The emitter resolves FWDI/FWDF to a consumer variant laid
+** out right after the producer (never in the pcmap) or, when it has none
+** for that type, to CONT (the consumer's regular stencil, which ignores
+** the extra argument and reads the slot).  Forwarded consumers are
+** defined with JIT_STENCIL_FI / JIT_STENCIL_FF and see the value as 'fv'.
+*/
+#define JIT_STENCIL_FI(name)  \
+	JIT_PN uintptr_t jit_st_##name (JIT_PARAMS, lua_Integer fv)
+#define JIT_STENCIL_FF(name)  \
+	JIT_PN uintptr_t jit_st_##name (JIT_PARAMS, lua_Number fv)
+#define JIT_FWDI(v)	JIT_MUSTTAIL return _JIT_FWDI(JIT_ARGS, (v))
+#define JIT_FWDF(v)	JIT_MUSTTAIL return _JIT_FWDF(JIT_ARGS, (v))
+
 /* leave compiled code: return to the driver with a J_* tag (ljit.h) */
 #define JIT_EXIT(tag)	return ((uintptr_t)ci | (uintptr_t)(tag))
 
@@ -189,6 +206,9 @@ typedef JIT_PN uintptr_t (*JitFn) (JIT_PARAMS);
 JIT_DECL_CODE(CONT); JIT_DECL_CODE(SKIP); JIT_DECL_CODE(TARGET);
 JIT_DECL_CODE(X0); JIT_DECL_CODE(X1); JIT_DECL_CODE(X2); JIT_DECL_CODE(XT);
 JIT_DECL_CODE(POST); JIT_DECL_CODE(ENTRY);
+/* forwarding continuations (see JIT_FWDI) */
+extern JIT_PN uintptr_t _JIT_FWDI (JIT_PARAMS, lua_Integer);
+extern JIT_PN uintptr_t _JIT_FWDF (JIT_PARAMS, lua_Number);
 /* slot byte offsets (A*sizeof(StackValue) etc.) */
 JIT_DECL_HOLE(RA); JIT_DECL_HOLE(RB); JIT_DECL_HOLE(RC);
 /* raw operands (B and C are vB/vC for ivABC opcodes) */

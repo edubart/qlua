@@ -52,6 +52,7 @@ VARIANTS=(
   "retbase|build|-DJIT_ABL_NORETBASE"
   "strsub|build|-DJIT_ABL_NOSTRSUB"
   "misc|build|-DJIT_ABL_NOMISC"
+  "fwd|build|-DJIT_ABL_NOFWD"
 )
 if [[ -n "$only" ]]; then
   sel=()
