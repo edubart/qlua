@@ -30,7 +30,7 @@ Steps (quick / `--full`):
 | dumpcheck | runs the release build on every core and ext benchmark with `LUA_JIT_DUMP`, then `dumpcheck.lua` on the dump |
 | diff | `diff.sh`: every `cases/*.lua`, LUA_JIT=0 against thr0 and exit of the same binary; diff-ltests: the same under the ltests build (lua_assert on, and the test library T: external strings) (`--full` adds diff-asan: the same under the asan build) |
 | stockdiff | `stockdiff.sh`: every case under stock Lua against the release binary in modes off, def, thr0 and exit. This step catches runtime changes, which also show under LUA_JIT=0 |
-| fuzz-* | `fuzz.sh --stock`: generated programs under stock Lua against modes off, def, thr0 and exit. Generators: general (`fuzzgen.lua`), t2, call, table, str and spec (`fuzzgen_<gen>.lua`). Quick runs 500 seeds per generator (200 for str). `--full` runs 2000-5000 per generator, and adds modes t1 and t7 for t2. spec also runs the tier-S modes spec0, specs1, specs7 and specx. |
+| fuzz-* | `fuzz.sh --stock`: generated programs under stock Lua against modes off, def, thr0 and exit; the stock reference runs three times and a seed whose reference outputs differ is UNSTABLE (see fuzz.sh below). Generators: general (`fuzzgen.lua`), t2, call, table, str and spec (`fuzzgen_<gen>.lua`). Quick runs 500 seeds per generator (200 for str). `--full` runs 2000-5000 per generator, and adds modes t1 and t7 for t2. spec also runs the tier-S modes spec0, specs1, specs7 and specx. |
 | mutate | `--full` only: `mutate.sh`, mutation testing of the guards (below) |
 
 To rerun a failure narrowly, call the worker scripts directly. Each failure
@@ -44,8 +44,12 @@ line prints its rerun command.
 - `diff.sh [--lua BIN] [--mode thr0,exit] [CASE ...]`. Outputs go to `.build/diff/`. `cases/_harness.lua` runs each case 60 times and prints the first and last results.
 - `stockdiff.sh [--lua BIN] [--stock BIN] [--mode off,def,thr0,exit] [CASE|FILE ...]`. Both binaries run as `lua`, under `env -i` with `LC_ALL=C`. Outputs go to `.build/stockdiff/`.
   Known GC-timing-sensitive case: `t2_deopt_tables`, which prints a dead temporary register through debug.getlocal.
-- `fuzz.sh [--gen NAME] [--seeds A..B] [--n N] [--lua BIN] [--stock [BIN]] [--mode ...]`. The reference run has `timeout 5`, each mode `timeout 15` (so that load alone cannot fail a seed near the limit). A seed whose reference run times out is discarded.
+- `fuzz.sh [--gen NAME] [--seeds A..B] [--n N] [--lua BIN] [--stock [BIN]] [--mode ...|none]`. The reference run has `timeout 5`, each mode `timeout 15` (so that load alone cannot fail a seed near the limit). A seed whose reference run times out is discarded.
   The program and the outputs of a failing seed stay in `.build/fuzz[-NAME]/`.
+  Stability filter: the reference runs `FUZZ_REFRUNS` times (default 3), and stock Lua draws a new string-hash seed (time and ASLR) in every process.
+  A seed whose reference outputs differ is reported as UNSTABLE, apart from FAILED: the generated program prints something that stock Lua itself does not fix, a generator bug to fix.
+  So a FAILED line (DIFF or TIMEOUT) always means that the engine differs from the reference. `--mode none` runs only the reference runs (checks a generator for stability, fast).
+  Rules for generators (all six follow them): print no address (`tostring` of a table or function, error messages with `0x...` unless stripped), no `pairs`/`next` order, no `#t` of a table that may have holes (stock Lua 5.5 picks the border with the per-process seed, `hash_search` in ltable.c: print whether the result is a border instead, as fuzzgen_table's `OL`, fuzzgen_spec's `LEN` and fuzzgen_t2's `BORDER` do), nothing that depends on time or on when the GC runs (`collectgarbage("count")`, `__gc` order, weak tables).
   The t2 generator (`fuzzgen_t2.lua`) writes functions with numeric loops, called 40 times with argument, upvalue and table types that change between calls. Loops with calls or nests are rejected by tier 2, so they test rejection.
 
 - `rpalloctest.c` tests srpmalloc (`rpmalloc/`) on its own:
