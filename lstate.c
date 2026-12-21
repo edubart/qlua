@@ -20,13 +20,16 @@
 #include "ldo.h"
 #include "lfunc.h"
 #include "lgc.h"
-#include "ljit.h"
 #include "llex.h"
 #include "lmem.h"
 #include "lstate.h"
 #include "lstring.h"
 #include "ltable.h"
 #include "ltm.h"
+
+#if defined(LUA_USE_JIT)
+#include "ljit.h"
+#endif
 
 
 

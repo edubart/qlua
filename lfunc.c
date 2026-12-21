@@ -18,10 +18,13 @@
 #include "ldo.h"
 #include "lfunc.h"
 #include "lgc.h"
-#include "ljit.h"
 #include "lmem.h"
 #include "lobject.h"
 #include "lstate.h"
+
+#if defined(LUA_USE_JIT)
+#include "ljit.h"
+#endif
 
 
 
