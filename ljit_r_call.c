@@ -121,7 +121,8 @@ uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
   if (ci->callstatus & CIST_FRESH)
     return (uintptr_t)ci | J_DONE;  /* end of this driver's frame */
   ci = ci->previous;
-  if (l_unlikely(L->hookmask))  /* 'updatetrap': interpreter goes on */
+  if (l_unlikely(L->hookmask) &&  /* 'updatetrap': interpreter goes on */
+      !luaJ_mutated("t1.tail.hook"))  /* cases/call_tail_hook.lua */
     return (uintptr_t)ci | J_CONT;
   else {  /* JIT_RETURNTO */
     JitCont r = (JitCont)ci->u.l.jitret;
