@@ -422,15 +422,30 @@ TValue *t_hgetint (const Table *h, lua_Integer key) {
   }
 }
 
+/* the C index 'u' of key 'k'.  The values grow down from 'array': value u
+   is array[~u], and '~u' is one 'not' of the register the bounds check has;
+   GCC would turn it into '-k' (a copy and a 'neg') if it saw the origin */
+#define T_ARRIDX(u,k)  \
+  lua_Unsigned u = l_castS2U(k) - 1u; __asm__("" : "+r"(u));
+
+/* may value 'u' of 'h', which has a metatable, be assigned without
+   '__newindex'?  (cold: shares no address with the usual path) */
+static inline __attribute__((always_inline))
+int t_arrsetok (const Table *h, Value *arr, lua_Unsigned u) {
+  __asm__("" : "+r"(u));
+  return !tagisempty(*(cast(lu_byte*, arr) + sizeof(unsigned) + u)) ||
+         (h->metatable->flags & (1u << TM_NEWINDEX));
+}
+
 #define T_ARRGET_(t,key,res)  \
   if (jit_likely(ttistable(t))) {  \
     Table *h_ = hvalue(t);  \
     lua_Integer k_ = (key);  \
-    if (jit_likely(l_castS2U(k_) - 1u < h_->asize ||  \
-                   JIT_MUTATED("t1.arrget.bound"))) {  \
+    T_ARRIDX(u_, k_)  \
+    if (jit_likely(u_ < h_->asize || JIT_MUTATED("t1.arrget.bound"))) {  \
       Value *arr_ = h_->array;  \
-      lu_byte tag_ = *(cast(lu_byte*, arr_) + sizeof(unsigned) - 1 + k_);  \
-      Value v_ = arr_[-k_];  \
+      lu_byte tag_ = *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_);  \
+      Value v_ = arr_[(lua_Integer)~u_];  \
       TValue *res_ = (res);  \
       if (jit_likely(!tagisempty(tag_) || JIT_MUTATED("t1.arrget.empty"))) {  \
         res_->value_ = v_; settt_(res_, tag_);  \
@@ -468,20 +483,18 @@ TValue *t_hgetint (const Table *h, lua_Integer key) {
   if (jit_likely(ttistable(t))) {  \
     Table *h_ = hvalue(t);  \
     lua_Integer k_ = (key);  \
-    if (jit_likely(l_castS2U(k_) - 1u < h_->asize ||  \
-                   JIT_MUTATED("t1.arrset.bound"))) {  \
+    T_ARRIDX(u_, k_)  \
+    if (jit_likely(u_ < h_->asize || JIT_MUTATED("t1.arrset.bound"))) {  \
       Value *arr_ = h_->array;  \
-      lu_byte *tagp_ = cast(lu_byte*, arr_) + sizeof(unsigned) - 1 + k_;  \
       const TValue *val_ = (val);  \
       lu_byte vt_ = rawtt(val_);  \
       Value vv_ = val_->value_;  \
-      Table *mt_ = h_->metatable;  \
       /* no metatable first: then the old tag is not read (a strided  \
          write that misses the cache does not wait for it) */  \
-      if (jit_likely(mt_ == NULL) || !tagisempty(*tagp_) ||  \
+      if (jit_likely(!JIT_ISNZ(h_->metatable)) ||  \
           JIT_MUTATED("t1.arrset.newindex") ||  \
-          (mt_->flags & (1u << TM_NEWINDEX))) {  \
-        arr_[-k_] = vv_; *tagp_ = vt_;  \
+          t_arrsetok(h_, arr_, u_)) {  \
+        *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_) = vt_; arr_[(lua_Integer)~u_] = vv_;  \
         T_BARRIERNEXT(h_, vt_, vv_)  \
       }  \
     }  \

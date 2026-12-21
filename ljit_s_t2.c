@@ -243,7 +243,9 @@ T2_STENCIL(ffloor_##d##_##s) {  \
                      v_ < -(lua_Number)LUA_MININTEGER)) &&  \
       !JIT_MUTATED("t2.bi.floorrange")) T2_GOTO(X0);  \
   n_ = (lua_Integer)v_;  /* truncation */  \
-  if ((lua_Number)n_ > v_) n_--;  /* negative non-integral */  \
+  /* negative non-integral; a branch, so that the usual case does not wait  \
+     for the conversion back */  \
+  if (jit_unlikely((lua_Number)n_ > v_)) { __asm__("" : "+r"(n_)); n_--; }  \
   I(d) = n_; T2_NEXT(); }
 #define FFLOOR_D(x,d)	T2_FS(FFLOOR_DS, x, d) FFLOOR_DS(x, d, 7)
 T2_ID(FFLOOR_D, x)
@@ -381,19 +383,26 @@ T2_STENCIL(count) {
 
 
 /* integer FORLOOP: count in Ic, control variable in Ix, step in slot RB
-   (never written in the loop); TARGET = loop body, X0 = trap exit */
+   (never written in the loop); TARGET = loop body, X0 = trap exit.  The
+   usual way is one taken branch: step first, and take the step back when
+   the count was 0 (the loop is over: both as before) */
 #define FORLOOP_CX(x,c,i)  \
 T2_STENCIL(forloop_##c##_##i) {  \
-  if (jit_likely(I(c) != 0)) {  /* unsigned count > 0 */  \
-    I(c) = l_castU2S(l_castS2U(I(c)) - 1);  \
-    I(i) = intop(+, I(i), ivalue(JIT_vRB));  \
-    if (jit_unlikely(ci->u.l.trap)) {  \
-      if (jit_likely(L->hookmask == 0)) ci->u.l.trap = 0;  \
-      else T2_GOTO(X0);  \
-    }  \
-    T2_GOTO(TARGET);  \
-  }  \
-  T2_NEXT(); }
+  I(i) = intop(+, I(i), ivalue(JIT_vRB));  \
+  if (jit_unlikely(JIT_ISNZ(ci->u.l.trap))) goto trap;  \
+ count:  \
+  JIT_DECJNZ(I(c), loop);  \
+  I(i) = intop(-, I(i), ivalue(JIT_vRB));  \
+  I(c) = 0;  \
+  T2_NEXT();  \
+ loop: ;  \
+  T2_GOTO(TARGET);  \
+ trap:  \
+  __asm__ volatile ("");  /* (or GCC merges the two tests) */  \
+  if (I(c) == 0) goto count;  \
+  if (jit_likely(L->hookmask == 0)) { ci->u.l.trap = 0; goto count; }  \
+  I(c) = l_castU2S(l_castS2U(I(c)) - 1u);  \
+  T2_GOTO(X0); }
 #define FORLOOP_C(x,c)	T2_IS(FORLOOP_CX, x, c)
 
 T2_ID(FORLOOP_C, x)

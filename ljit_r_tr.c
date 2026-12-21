@@ -127,7 +127,9 @@ static int trdebug (void) {
 /* what ANT asks for: a number, a table pointer */
 #define W_NUM	1
 #define W_TAB	2
-#define WANTS(a,ty)	((a) & ((ty) == TY_TAB ? W_TAB : W_NUM))
+#define W_STO	4	/* stored in an array: a number in a register needs neither
+			   its tag nor a barrier */
+#define WANTS(a,ty)	((a) & ((ty) == TY_TAB ? W_TAB : W_NUM | W_STO))
 
 /* code references */
 enum { K_NEXT, K_NODE, K_STUB, K_EXIT, K_SLOW, K_ITEM, K_ABS };
@@ -533,6 +535,11 @@ static int guesstab (TR *R, int pc, int s) {
 static int desttype (TR *R, int pc, int a) {
   int w = AOUT(R, pc)[a], ty = TY_ANY;
   if (w & W_NUM) ty = guessdef(R, pc, a);
+  else if ((w & W_STO) && findfb(R, pc, a, 0) == NULL) {
+    const TValue *v = specdef(R, pc, 0, &ty);  /* (no guess without a value) */
+    if (ty == TY_UNK) ty = tagtype(v);
+    if (ty == TY_UNK) ty = TY_ANY;
+  }
   if (ty == TY_NUM) return 0;
   if (ty != TY_ANY) return ty;
   if ((w & W_TAB) && findfb(R, pc, a, 0) == NULL) {
@@ -730,7 +737,7 @@ static int numuses (TR *R, int pc, int *u) {
       return 1;
     case P_GET: u[0] = c; return op == OP_GETTABLE;
     case P_SET: u[0] = b; return op == OP_SETTABLE;
-    case P_FORLOOP: u[0] = a; u[1] = a + 2; return 2;
+    case P_FORLOOP: u[0] = a; u[1] = a + 2; u[2] = a + 1; return 3;
     case P_MATH1: u[0] = a + 1; return 1;
     default: return 0;
   }
@@ -773,6 +780,7 @@ static int ant (TR *R) {
         ADDW(n[a], o[R->nr + GETARG_B(i)] & W_NUM)
       k = numuses(R, pc, u);
       for (j = 0; j < k; j++) ADDW(n[u[j]], W_NUM)
+      if (pl == P_SET && !GETARG_k(i)) ADDW(n[GETARG_C(i)], W_STO)
       if ((j = tabuse(R, pc)) >= 0 && !(n[j] & W_TAB) && guesstab(R, pc, j))
         ADDW(n[j], W_TAB)
     }
@@ -949,7 +957,10 @@ static void merge (TR *R, int m, const unsigned char *s) {
       else if (WANTS(A[k], TYPE(rg)) && !nohoist(R, N->pc, k)) n = rg;
       else n = (TYPE(mm) == TYPE(rg)) ? TYPE(rg) : 0;
     }
-    else n = (TYPE(v) == TYPE(o)) ? o : 0;
+    else if (TYPE(v) == TYPE(o)) n = o;
+    else if (TYPE(v) && TYPE(o)) { F[k] = 1; n = 0; }
+    else  /* known on one side: checked on the edges of the other */
+      n = (WANTS(A[k], TYPE(v | o)) && !nohoist(R, N->pc, k)) ? TYPE(v | o) : 0;
     if (k >= R->nr && k != ROOM(R) && !(n & ST_REG)) n = 0;  /* (an upvalue) */
     if (n != o) { d[k] = (unsigned char)n; changed = 1; }
   }
@@ -1716,6 +1727,14 @@ static int typedload (TR *R, int pc, int a, int ty, const char *pre,
   return fall(R, pc + 1);
 }
 
+/* a table that has no register but is known to be one: through the scratch
+   register, unless the key ('o') has it */
+static int tabscr (TR *R, int s, const Opnd *o) {
+  if (R->mode != M_EMIT || R->iscr < 0 || R->cur[s] != TY_TAB ||
+      (o != NULL && o->mem)) return -1;
+  return ldslot(R, TY_TAB, R->iscr, s) ? R->iscr : -1;
+}
+
 static int lowget (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), isk = GET_OPCODE(i) == OP_GETI;
@@ -1726,6 +1745,7 @@ static int lowget (TR *R, int pc) {
   if (!tabopnd(R, b, a, &t)) return 0;
   if (!isk && !opreg(R, &c, GETARG_C(i), a)) return 0;
   ty = desttype(R, pc, a);
+  if (t < 0) t = tabscr(R, b, isk ? NULL : &c);
   if (R->mode == M_EMIT) {
     if (isk) { strcpy(ks, "_k"); kc = pooli(R, GETARG_C(i)); }
     else {
@@ -1752,6 +1772,7 @@ static int lowset (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), isk = GET_OPCODE(i) == OP_SETI, c = GETARG_C(i);
   int vk = GETARG_k(i), w = -1, it, t, kc = -1, isreg;
+  int knum = vk && !iscollectable(&KT(R, pc)[c]);
   Opnd b, v;
   char ks[24];
   if (!isk && peek(R, GETARG_B(i)) != TY_INT) return memop(R, pc);
@@ -1759,6 +1780,8 @@ static int lowset (TR *R, int pc) {
   if (!isk && !opreg(R, &b, GETARG_B(i), -1)) return 0;
   isreg = !vk && (R->cur[c] & ST_REG) && TYPE(R->cur[c]) != TY_TAB;
   if (!vk && !isreg && !flush1(R, c)) return 0;
+  if (t < 0 && !(isreg && R->creg[c] == R->iscr))
+    t = tabscr(R, a, isk ? NULL : &b);
   if (!isreg && isk && t < 0) return memop(R, pc);
   if (isreg && !regopnd(R, &v, c)) return 0;
   if (R->mode == M_EMIT) {
@@ -1777,11 +1800,16 @@ static int lowset (TR *R, int pc) {
     if (isreg)
       it = stidx("%s%c_%d_%s", t >= 0 ? "tm_pset" : "t2_aset", "?if"[v.ty],
                  v.reg, ks);
-    else if (t >= 0) it = stidx("tm_pset%s_%s", vk ? "mk" : "m", ks);
+    else if (t >= 0)
+      it = stidx("tm_pset%s_%s", !vk ? "m" : knum ? "k" : "mk", ks);
     else it = stidx("tm_as%s_%s", vk ? "mk" : "m", ks);
     if ((it = t1item(R, it, pc, w)) < 0) return 0;
     R->items[it].kc = kc;
-    if (vk) R->items[it].pc0 = (uint64_t)(uintptr_t)&KT(R, pc)[c];
+    if (vk && knum && t >= 0) {
+      R->items[it].baked = 1; R->items[it].noff = rawtt(&KT(R, pc)[c]);
+      memcpy(&R->items[it].pc0, &KT(R, pc)[c].value_, sizeof(uint64_t));
+    }
+    else if (vk) R->items[it].pc0 = (uint64_t)(uintptr_t)&KT(R, pc)[c];
   }
   return fall(R, pc + 1);
 }
@@ -2625,7 +2653,7 @@ static int finish (TR *R) {
         }
         else if (rel->id == JIT_HOLE_ENTRY)
           hv = (uint64_t)(uintptr_t)CT(R, item->t1pc)->p->jit_entry;
-        else if (rel->id == JIT_HOLE_PC0 && item->pc0 != 0) hv = item->pc0;
+        else if (rel->id == JIT_HOLE_PC0 && (item->pc0 != 0 || item->baked)) hv = item->pc0;
         else if (item->baked && rel->id == JIT_HOLE_B) hv = item->noff;
         else if (item->baked && rel->id == JIT_HOLE_C) hv = item->nlsz;
         else if (item->t1pc >= 0 && !(rel->id == JIT_HOLE_KC && item->kc >= 0))

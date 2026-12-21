@@ -264,6 +264,14 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 #define JIT_DADDR(h)	({ __typeof__(&_JIT_##h) v_;  \
 	__asm__("leaq %c1(%%rip), %0" : "=r"(v_) : "i"(&_JIT_##h)); v_; })
 
+/* is the field 'm' in memory not zero?  (one fused compare and branch; GCC
+   loads it into a register first) */
+#define JIT_ISNZ(m)	({ int f_;  \
+	__asm__("cmp%z1 $0, %1" : "=@ccne"(f_) : "m"(m)); f_; })
+/* 'if (c-- != 0) goto l' for an integer register */
+#define JIT_DECJNZ(c,l)  \
+	__asm__ goto("subq $1, %0; jnc %l[" #l "]" : "+r"(c) : : "cc" : l)
+
 #else
 #error "no JIT hole accessors for this architecture"
 #endif
@@ -318,7 +326,7 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 ** that has not been started: X0 before any side effect, X1/X2/XT after).
 */
 #define JIT_POLL(xh)  \
-	{ if (jit_unlikely(ci->u.l.trap) && !JIT_MUTATED("t1.trap.poll")) {  \
+	{ if (jit_unlikely(JIT_ISNZ(ci->u.l.trap)) && !JIT_MUTATED("t1.trap.poll")) {  \
 	    if (jit_likely(L->hookmask == 0)) ci->u.l.trap = 0;  \
 	    else JIT_GOTO(xh); } }
 

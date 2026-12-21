@@ -186,12 +186,13 @@ JIT_STENCIL(chkt) {
 
 /* typed array loads: h[k] with the expected tag */
 #define PGET(h,k,tagv,ASSIGN)  \
-  Table *h_ = (h); lua_Integer k_ = (k);  \
-  if (jit_likely(l_castS2U(k_) - 1u < h_->asize)) {  \
+  Table *h_ = (h);  \
+  T_ARRIDX(u_, k)  \
+  if (jit_likely(u_ < h_->asize)) {  \
     Value *arr_ = h_->array;  \
-    if (jit_likely(*(cast(lu_byte*, arr_) + sizeof(unsigned) - 1 + k_)  \
+    if (jit_likely(*(cast(lu_byte*, arr_) + sizeof(unsigned) + u_)  \
                    == (tagv))) {  \
-      const Value *v = &arr_[-k_]; ASSIGN; JIT_NEXT(); }  \
+      const Value *v = &arr_[(lua_Integer)~u_]; ASSIGN; JIT_NEXT(); }  \
   }  \
   JIT_GOTO(X0);
 #define PH(t)	((Table *)(uintptr_t)I(t))
@@ -210,20 +211,25 @@ JIT_STENCIL(agett_##d##_##ks) {  \
          I(d) = (lua_Integer)(uintptr_t)v->gc) } }
 
 #define PSET(t,k,tagv,ASSIGN)  \
-  Table *h_ = PH(t); lua_Integer k_ = (k);  \
-  if (jit_likely(l_castS2U(k_) - 1u < h_->asize)) {  \
+  Table *h_ = PH(t);  \
+  T_ARRIDX(u_, k)  \
+  if (jit_likely(u_ < h_->asize)) {  \
     Value *arr_ = h_->array;  \
-    lu_byte *tagp_ = cast(lu_byte*, arr_) + sizeof(unsigned) - 1 + k_;  \
-    Table *mt_ = h_->metatable;  \
-    if (jit_likely(mt_ == NULL) || !tagisempty(*tagp_) ||  \
-        (mt_->flags & (1u << TM_NEWINDEX))) {  \
-      Value *v = &arr_[-k_]; ASSIGN; *tagp_ = (tagv); JIT_NEXT(); }  \
+    if (jit_likely(!JIT_ISNZ(h_->metatable)) || t_arrsetok(h_, arr_, u_)) {  \
+      Value *v = &arr_[(lua_Integer)~u_];  \
+      *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_) = (tagv);  \
+      ASSIGN; JIT_NEXT(); }  \
   }  \
   JIT_GOTO(X0);
 #define PSF(d,ks,K,t)  \
 JIT_STENCIL(psetf_##d##_##ks##_##t) { PSET(t, K, LUA_VNUMFLT, v->n = F(d)) }
 #define PSI(d,ks,K,t)  \
 JIT_STENCIL(pseti_##d##_##ks##_##t) { PSET(t, K, LUA_VNUMINT, v->i = I(d)) }
+
+/* a constant that is no object: its value is PC0, its tag B */
+#define PSK(ks,K,t)  \
+JIT_STENCIL(psetk_##ks##_##t) {  \
+  PSET(t, K, (lu_byte)JIT_U32(B), v->i = (lua_Integer)JIT_U64(PC0)) }
 
 /* any value in memory */
 #define PMM(ks,K,t)  \
@@ -302,7 +308,7 @@ EACHF(FM7)
   PGF(7,k,K,t) PSF(7,k,K,t)  /* (through the scratch register) */  \
   PGI(0,k,K,t) PGI(1,k,K,t) PGI(2,k,K,t) PGI(3,k,K,t) PGI(4,k,K,t)  \
   PSI(0,k,K,t) PSI(1,k,K,t) PSI(2,k,K,t) PSI(3,k,K,t) PSI(4,k,K,t)  \
-  PMM(k,K,t)
+  PSK(k,K,t) PMM(k,K,t)
 #define PF_K(k,K)  \
   PF_KT(k,K,0) PF_KT(k,K,1) PF_KT(k,K,2) PF_KT(k,K,3) PF_KT(k,K,4)  \
   AGT(0,k,K) AGT(1,k,K) AGT(2,k,K) AGT(3,k,K) AGT(4,k,K)
