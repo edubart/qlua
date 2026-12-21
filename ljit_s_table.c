@@ -793,26 +793,21 @@ T_SETFIELD(SETFIELD__k, 1)
 ** vC the array size; '__k' adds EXTRAARG * (MAXARG_vC + 1).  savedpc is
 ** set before the allocation too (the interpreter leaves it stale there:
 ** memory errors do not report positions, so this changes nothing).
-** Every common shape (empty, array part, hash part, both) runs in the
-** hot part, which skips the resize forward for an empty table: no
-** branch on b before luaH_new (GCC would duplicate the allocation and
-** leave one shape in the cold part, whose placement then varies).
 */
+LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
+                                  unsigned na);
+
 #define T_NEWTABLE(name,isk)  \
 JIT_STENCIL(name) {  \
   StkId ra = JIT_RA;  \
   unsigned b = (unsigned)JIT_U32(B);  /* log2(hash size) + 1 */  \
   unsigned c = (unsigned)JIT_U32(C);  /* array size */  \
-  Table *t;  \
   b = (unsigned)(((uint64_t)1 << b) >> 1);  /* 0 or 2^(b - 1) */  \
   if (isk)  \
     c += (unsigned)JIT_U32(AX) * (MAXARG_vC + 1);  \
   JIT_SAVEPC();  \
   L->top.p = ra + 1;  /* correct top in case of emergency GC */  \
-  t = luaH_new(L);  /* memory allocation */  \
-  sethvalue2s(L, ra, t);  \
-  if (jit_likely((b | c) != 0))  \
-    luaH_resize(L, t, c, b);  /* idem */  \
+  luaJ_h_newtable(L, ra, b, c);  /* memory allocation */  \
   { int gc_ = 0;  /* checkGC: 'updatetrap' only when a step ran */  \
     luaC_condGC(L, L->top.p = ra + 1, gc_ = 1);  \
     luai_threadyield(L);  \

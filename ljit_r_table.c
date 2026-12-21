@@ -13,6 +13,8 @@
 
 #include "lprefix.h"
 
+#include <string.h>
+
 #include "lua.h"
 
 #include "ljit.h"
@@ -21,6 +23,7 @@
 
 #include "lfunc.h"
 #include "lgc.h"
+#include "lmem.h"
 #include "lobject.h"
 #include "lopcodes.h"
 #include "lstate.h"
@@ -35,6 +38,8 @@
 typedef __attribute__((preserve_none)) uintptr_t (*JitCont) (
     lua_State *L, CallInfo *ci, StkId base);
 
+LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
+                                  unsigned na);
 LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_tabslow (
     lua_State *L, CallInfo *ci, StkId base, void *cont) LUAJ_COLD;
 LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_tabbarrier (
@@ -187,6 +192,43 @@ uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci, StkId base,
                              Table *h, void *cont) {
   luaC_barrierback_(L, obj2gco(h));
   { __attribute__((musttail)) return ((JitCont)cont)(L, ci, base); }
+}
+
+
+/*
+** OP_NEWTABLE: 'luaH_new', the table in 'ra', then what 'luaH_resize'
+** does for an empty table: the same blocks in the same order (array,
+** then hash), without its copy of the old parts.  Hash parts with a
+** 'lastfree' field (8 nodes or more, ltable.c) go to luaH_resize.
+** Layout of the parts: ltable.h.
+*/
+void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh, unsigned na) {
+  Table *t = luaH_new(L);  /* memory allocation */
+  sethvalue2s(L, ra, t);
+  if (nh >= 8 && !luaJ_mutated("t1.newtable.lastfree")) {
+    luaH_resize(L, t, na, nh);  /* idem */
+    return;
+  }
+  if (na > 0) {
+    Value *a = cast(Value *, luaM_malloc_(L,
+                      na * (sizeof(Value) + 1) + sizeof(unsigned), 0));
+    t->array = a + na;  /* between values and tags */
+    *lenhint(t) = na / 2u;
+    memset(getArrTag(t, 0), LUA_VEMPTY, na);
+    t->asize = na;
+  }
+  if (nh > 0) {
+    unsigned i;
+    Node *n = cast(Node *, luaM_malloc_(L, nh * sizeof(Node), 0));
+    for (i = 0; i < nh; i++) {
+      gnext(&n[i]) = 0;
+      setnilkey(&n[i]);
+      setempty(gval(&n[i]));
+    }
+    t->node = n;
+    t->lsizenode = cast_byte(nh >> 1);  /* log2 of 1, 2, 4 */
+    setnodummy(t);
+  }
 }
 
 
