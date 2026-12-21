@@ -104,7 +104,7 @@ feature("mtfield", 2, function(G)
 feature("mmops", 3, function(G)
   local a, b = G.obj(), G.obj()
   return ("P(function() return %s end)"):format(pick({
-    a .. " == " .. b, a .. " < " .. b, a .. " <= " .. b, a .. " .. 'c'", "#" .. a,
+    a .. " == " .. b, a .. " < " .. b, a .. " <= " .. b, a .. " .. 'c'", "LEN(" .. a .. ")",
     a .. " + 1", "-" .. a, a .. " ~= " .. b})) end)
 -- methods, inheritance and polymorphic receivers
 feature("method", 5, function(G)
@@ -187,6 +187,16 @@ local function canon(x)
 end
 local function F(...)
   for k = 1, select("#", ...) do NV = NV + 1; LINE[#LINE + 1] = canon((select(k, ...))) end
+end
+-- '#' of a table with holes may give any border (which one depends on
+-- the string hash seed, random per run): print only that it is a border
+local function LEN(a)
+  local n = #a
+  local mt = getmetatable(a)
+  if type(a) ~= "table" or math.type(n) ~= "integer" or
+     (type(mt) == "table" and rawget(mt, "__len")) then return n end
+  return n == 0 and rawget(a, 1) == nil or
+         n > 0 and rawget(a, n) ~= nil and rawget(a, n + 1) == nil
 end
 local function errv(e)
   if type(e) == "string" then return (e:gsub("0x%%x+", "ADDR")) end
