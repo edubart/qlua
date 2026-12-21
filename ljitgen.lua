@@ -45,7 +45,6 @@ local HOLES = {
   { "NEXEC", "data" }, { "NCACHE", "data" },
   { "ESKIP", "u32" },
   { "UVB", "u32" },
-  { "REC", "u64" },
 }
 local HOLEIDX = {}
 for i, h in ipairs(HOLES) do HOLEIDX[h[1]] = { id = i - 1, cls = h[2] } end

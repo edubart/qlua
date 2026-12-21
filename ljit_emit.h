@@ -187,7 +187,6 @@ typedef struct JitCtx {
   JitPcInfo *pcinfo;     /* [sizecode] */
   struct JitState *js;
   void *t2;              /* tier-2 regions (ljit_t2.h) or NULL */
-  void *rec;             /* native self-recursion (ljit_rec.h) or NULL */
 } JitCtx;
 
 
@@ -204,7 +203,6 @@ typedef struct JitCtx {
   _(T2INTR, "t2intr")      /* tier 2: math.sqrt/abs on registers */  \
   _(T2NEST, "t2nest")      /* tier 2: loop nests, FORPREP entry */  \
   _(T2SPILL, "t2spill")    /* tier 2: spilling */  \
-  _(REC, "rec")            /* native self-recursion */  \
   _(INTR, "intr")          /* CALL intrinsics (math 1-arg, string.char/byte) */  \
   _(INTR2, "intr2")        /* CALL intrinsic string.byte(s, i) only */  \
   _(SELFCALL, "selfcall")  /* CALL: self-call fast path */  \

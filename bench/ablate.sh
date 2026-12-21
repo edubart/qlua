@@ -42,7 +42,6 @@ VARIANTS=(
   "t2intr|env|LUA_JIT_OFF=t2intr"
   "t2nest|env|LUA_JIT_OFF=t2nest"
   "t2spill|env|LUA_JIT_OFF=t2spill"
-  "rec|env|LUA_JIT_OFF=rec"
   "intr|env|LUA_JIT_OFF=intr"
   "intr2|env|LUA_JIT_OFF=intr2"
   "selfcall|env|LUA_JIT_OFF=selfcall"
@@ -103,7 +102,7 @@ taskset -pc "$cpu" $$ >/dev/null
 measure() {  # bin assign file -> sets cyc, outp
   local bin="$1" asg="$2" f="$3" r c best=""
   for ((r = 0; r < runs; r++)); do
-    env -u LUA_JIT -u LUA_JIT_T2 -u LUA_JIT_REC -u LUA_JIT_OFF -u LUA_JIT_THRESHOLD \
+    env -u LUA_JIT -u LUA_JIT_T2 -u LUA_JIT_OFF -u LUA_JIT_THRESHOLD \
       $asg timeout 20 perf stat -x, -e cycles:u -o "$tmp/perf" "$bin" "$f" >"$tmp/o" 2>"$tmp/e" ||
       { echo "FAIL: $asg $bin $f" >&2; head -5 "$tmp/e" >&2; exit 1; }
     c="$(awk -F, '/cpu_core\/cycles/ || /^[0-9]+,,cycles/ {print $1}' "$tmp/perf" | head -n1)"

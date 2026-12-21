@@ -166,12 +166,6 @@ int luaJ_select_call (JitCtx *J, int pc) {
       int meth = (pc > 0 && GET_OPCODE(luaJ_instr(J, pc - 1)) == OP_SELF &&
                   GETARG_A(luaJ_instr(J, pc - 1)) == GETARG_A(i));
       J->pcinfo[pc].post = JIT_ST_CALL__post;
-      /* the prototype has a native self-recursive body (ljit_rec.h):
-         every CALL in it is a self call with numparams arguments and
-         one result */
-      if (J->rec != NULL && b - 1 == J->p->numparams &&
-          getarg(i, POS_C, SIZE_C) == 2)
-        return JIT_ST_CALL__rec;
       if (meth && b != 0)
         return self ? JIT_ST_CALL__self : JIT_ST_CALL;
       if (intr && b == 2 && getarg(i, POS_C, SIZE_C) == 2)  /* one arg., one result */
