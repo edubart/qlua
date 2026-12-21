@@ -470,6 +470,26 @@ T2_STENCIL(chkcl) {
   T2_NEXT();
 }
 
+/* the closure-only half of chkcl: the stack-room, CallInfo, hook and
+   region checks are invariant in a region except across call-outs, so
+   they run once at entry and after each call-out (t2_chkroom, RB = the
+   highest slot an inlined call needs) */
+T2_STENCIL(chkcl1) {
+  const TValue *v_ = JIT_vRA;
+  if (jit_unlikely(!ttisLclosure(v_) ||
+                   clLvalue(v_)->p != (Proto *)JIT_U64(PC0)))
+    T2_GOTO(X0);
+  T2_NEXT();
+}
+
+T2_STENCIL(chkroom) {
+  if (jit_unlikely(JIT_RB >= L->stack_last.p || ci->next == NULL ||
+                   L->hookmask != 0 ||
+                   ((const JitT2Ref *)JIT_U64(PC1))->entry == NULL))
+    T2_GOTO(X0);
+  T2_NEXT();
+}
+
 /* }====================================================== */
 
 

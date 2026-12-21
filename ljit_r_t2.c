@@ -796,6 +796,7 @@ static void calloutdefs (R2 *R, int pc, int *lo, int *hi) {
 }
 
 static int flush (R2 *R, const unsigned char *state);
+static int t2_emitroom (R2 *R, Ref x);
 
 /* state of exits that write nothing back (every slot current) */
 static const unsigned char nostate[256] = {0};
@@ -878,6 +879,9 @@ static int lowercallout (R2 *R, int pc, const unsigned char *in) {
     R->items[it].x0 = ref(K_EXIT, newexit(R, contpc, EX_DEOPT, T2D_TYPE,
                                           nostate, 1));
   }
+  if (!t2_emitroom(R, ref(K_EXIT, newexit(R, contpc, EX_DEOPT, T2D_TYPE,
+                                          nostate, 1))))
+    return 0;
   it = newitem(R, JIT_ST_t2_jmp);
   if (it < 0) return 0;
   R->items[it].target = rn;
@@ -941,8 +945,9 @@ static int storeslot (R2 *R, int slot, const Opnd *o) {
 ** real call (so the slots the debug API can see as temporaries after
 ** the call hold what they would hold); slots at or above the caller's
 ** frame size are VIRTUAL (never live at exits, never written back).
-** A guard (t2_chkcl) checks the Proto of the closure in slot A and that
-** the real call would neither grow the stack nor allocate a CallInfo
+** A guard (t2_chkcl1) checks the Proto of the closure in slot A; and
+** t2_chkroom, at region entry and after each call-out, that the real
+** call would neither grow the stack nor allocate a CallInfo
 ** (so skipping it skips no error, no allocation); when it fails the
 ** region deopts BEFORE the CALL, which then runs in full.  Nothing in
 ** the inlined body can fail, so there is no deopt inside it.
@@ -1118,21 +1123,43 @@ static int inlslot (R2 *R, int cpc, int r) {
   return A + 1 + r;
 }
 
+/*
+** The invariant half of the inline guard (see t2_chkroom in ljit_s_t2.c)
+** at region entry and after every call-out, for the highest slot any
+** inlined call of the region needs; 'x' is the exit when it fails.
+*/
+static int t2_emitroom (R2 *R, Ref x) {
+  int pc, room = 0, it;
+  if (R->inl == NULL) return 1;
+  for (pc = R->h; pc <= R->e; pc++) {
+    const Proto *f = R->inl[pc - R->h];
+    Instruction ci = R->code[pc];
+    int top;
+    if (f == NULL) continue;
+    top = GETARG_A(ci) + GETARG_B(ci) + f->maxstacksize;  /* A+1+nargs+fs */
+    if (top > room) room = top;
+  }
+  if (room == 0) return 1;
+  it = newitem(R, JIT_ST_t2_chkroom);
+  if (it < 0) return 0;
+  R->items[it].rb = (uint32_t)room * sizeof(StackValue);
+  R->items[it].pc1 = (uint64_t)(uintptr_t)R->r;  /* (enabled?) */
+  R->items[it].x0 = x;
+  return 1;
+}
+
 static int t2_inline (R2 *R, int pc, const unsigned char *in) {
   Instruction ci = R->code[pc];
-  int A = GETARG_A(ci), nargs = GETARG_B(ci) - 1;
+  int A = GETARG_A(ci);
   const Proto *f = (R->inl != NULL) ? R->inl[pc - R->h] : NULL;
   int q;
   if (f == NULL) return fail(R, "call");
   if (R->cur[A] != TY_UNK) return fail(R, "call: cached callee");
-  if (R->emit) {
-    int it = newitem(R, JIT_ST_t2_chkcl);
+  if (R->emit) {  /* (the rest of the guard: t2_emitroom) */
+    int it = newitem(R, JIT_ST_t2_chkcl1);
     if (it < 0) return 0;
     R->items[it].ra = (uint32_t)A * sizeof(StackValue);
-    R->items[it].rb = (uint32_t)(A + 1 + nargs + f->maxstacksize) *
-                      sizeof(StackValue);
     R->items[it].pc0 = (uint64_t)(uintptr_t)f;
-    R->items[it].pc1 = (uint64_t)(uintptr_t)R->r;  /* (enabled?) */
     R->items[it].x0 = deopt(R, pc, T2D_TYPE, in);
   }
   for (q = 0; q < f->sizecode; q++) {
@@ -2012,6 +2039,7 @@ static int emitregion (R2 *R, CallInfo *ci) {
     R->items[it].ra = (uint32_t)s * sizeof(StackValue);
     R->items[it].x0 = ref(K_EXIT, missx);
   }
+  if (!t2_emitroom(R, ref(K_EXIT, missx))) return 0;
   /* body */
   for (pc = R->h; pc <= R->e; pc++) {
     R->pcitem[pc - R->h] = R->nitems;
