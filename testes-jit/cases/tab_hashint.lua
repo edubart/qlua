@@ -1,11 +1,8 @@
 -- Integer keys in the HASH part read by GETTABLE/GETI and overwritten by
--- SETTABLE/SETI (ljit_s_table.c t_hgetint: 'getintfromhash' inline).
--- Every result is printed.
--- Mutants: t1.hashint.keytag (a float key whose bits equal the integer
--- key would match), t1.hashint.nonempty (a removed key would read nil
--- instead of running __index), t1.hashint.nomt (an absent key would read
--- nil instead of running __index), t1.hashint.setnonempty (a removed key
--- would be stored without running __newindex).
+-- SETTABLE/SETI: sparse keys, float/int shared chains, removed and absent
+-- keys with __index/__newindex.  Every result is printed.  (An inline
+-- hash-part path, 'hashint', was measured and reverted in round R2; the
+-- case stays as a differential test of the generic path.)
 local fbits = string.unpack("<i8", string.pack("<d", 2.5))
 
 local log = {}
