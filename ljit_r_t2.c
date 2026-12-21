@@ -59,10 +59,6 @@ LUAJ_HELPER void luaJ_h_t2deopt (JitT2Ref *r, int reason);
 #define T2_NFREG	7	/* allocatable float registers (F7: scratch) */
 #define T2_NIREG	5	/* allocatable integer registers */
 #define T2_SCRATCH	7
-#define T2_NRETRY	6	/* compiles retried after a rejection */
-/* back-edges before retry 'n': the probe costs about 10 instructions per
-   iteration while it counts down (all 6: 64K iterations) */
-#define T2_COOLDOWN(n)	(1024u << (n))
 
 /* slot types */
 #define TY_UNK		0	/* in memory (any value) */
@@ -201,12 +197,6 @@ void luaJ_t2_free (struct JitState *js, void *t2) {
     t2stats.nentry += r->nentry;
     for (k = 0; k < T2D_N; k++) t2stats.ndeopt[k] += r->ndeopt[k];
     if (r->code) luaJ_codefree(js, r->code, r->codesize);
-    while (r->old != NULL) {
-      JitT2Old *o = r->old;
-      r->old = o->next;
-      luaJ_codefree(js, o->code, o->codesize);
-      free(o);
-    }
   }
   free(tp);
 }
@@ -1296,24 +1286,6 @@ static int t2_regalloc (R2 *R, int ty) {
 }
 
 
-/*
-** Rejections that do not depend on the types of the live frame: the
-** same loop is rejected again whatever the frame holds, so it is never
-** retried (and its probe is removed).
-*/
-static int t2_final (const char *why) {
-  static const char *const structural[] = {
-    "too many values", "frame size", "missing stencil", "inner FORLOOP",
-    "inner back jump", "opcode", "arith op", "constant divisor 0 or -1",
-    "unknown hole", "unresolved", "no code space", NULL
-  };
-  int k;
-  for (k = 0; structural[k] != NULL; k++)
-    if (strcmp(why, structural[k]) == 0) return 1;
-  return 0;
-}
-
-
 static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   const Proto *p = r->owner->p;
   StkId base = ci->func.p + 1;
@@ -1365,8 +1337,6 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
               r->head + 1, luaG_getfuncline(p, r->head), R.why);
   }
   else t2stats.ncompiled++;
-  if (!ok && t2_final(R.why))  /* never again */
-    r->nretry = T2_NRETRY;
   for (s = 0; s < R.nexits; s++) free(R.exits[s].state);
   free(R.exits); free(R.items); free(R.pool); free(R.pcitem);
   free(R.st); free(R.vis); free(R.live); free(R.cur); free(R.used);
@@ -1376,41 +1346,16 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
 
 
 /*
-** A region disabled by deopts is compiled again (from the types of a
-** later live frame): keep its code (a frame may still be running it)
-** until the Proto is freed.
-*/
-static int t2_retire (JitT2Ref *r) {
-  JitT2Old *o = (JitT2Old *)malloc(sizeof(JitT2Old));
-  int k;
-  if (o == NULL) { r->state = T2S_OFF; return 0; }
-  o->code = r->code; o->codesize = r->codesize;
-  o->next = r->old; r->old = o;
-  r->code = NULL; r->codesize = 0; r->entry = NULL;
-  t2stats.nentry += r->nentry; r->nentry = 0;
-  for (k = 0; k < T2D_N; k++) {
-    t2stats.ndeopt[k] += r->ndeopt[k];
-    r->ndeopt[k] = 0;
-  }
-  return 1;
-}
-
-
-/*
 ** First back-edge of a candidate loop: compile its region from the
 ** live frame.  Never throws, allocates no Lua memory, runs no Lua code.
+** A loop is compiled at most once: when it is rejected, its back-edge
+** goes straight to the loop head from then on.
 */
 void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r) {
-  if (r->code != NULL && !t2_retire(r)) return NULL;
   r->state = T2S_OFF;
-  if (G(L)->jit == NULL || !compileregion(L, ci, r)) {
-    if (G(L)->jit != NULL && r->nretry < T2_NRETRY) {  /* later, again */
-      r->cooldown = T2_COOLDOWN(r->nretry);
-      r->nretry++;
-      r->state = T2S_NEW;
-    }
-    else if (G(L)->jit != NULL)  /* given up: plain tier-1 back-edge */
-      luaJ_t2_unprobe(r);
+  if (G(L)->jit == NULL) return NULL;
+  if (!compileregion(L, ci, r)) {
+    luaJ_t2_unprobe(r);
     return NULL;
   }
   r->state = T2S_ON;
@@ -1418,18 +1363,15 @@ void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r) {
 }
 
 
-/* a guard failed: count; disable regions that keep failing */
+/* a guard failed: count; give up regions that keep failing (their code
+   stays allocated, as a frame may still run it, until the Proto is
+   freed) */
 void luaJ_h_t2deopt (JitT2Ref *r, int reason) {
   uint32_t n = ++r->ndeopt[reason];
   if (n >= 64 && n * 4 > r->nentry && r->entry != NULL) {
     r->entry = NULL;
     r->state = T2S_OFF;
-    if (r->nretry < T2_NRETRY) {  /* compile again, later */
-      r->cooldown = T2_COOLDOWN(r->nretry);
-      r->nretry++;
-      r->state = T2S_NEW;
-    }
-    else luaJ_t2_unprobe(r);  /* given up: plain tier-1 back-edge */
+    luaJ_t2_unprobe(r);
   }
 }
 

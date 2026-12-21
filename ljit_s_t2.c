@@ -470,11 +470,8 @@ LUAJ_HELPER void luaJ_h_t2deopt (JitT2Ref *r, int reason);
   void *e_ = r_->entry;  \
   if (jit_likely(e_ != NULL)) JIT_JUMP(e_);  \
   if (r_->state == T2S_NEW) {  \
-    if (jit_likely(r_->cooldown == 0)) {  \
-      e_ = luaJ_h_t2enter(L, ci, r_);  \
-      if (e_ != NULL) JIT_JUMP(e_);  \
-    }  \
-    else r_->cooldown--;  \
+    e_ = luaJ_h_t2enter(L, ci, r_);  \
+    if (e_ != NULL) JIT_JUMP(e_);  \
   }  \
   JIT_GOTO(TARGET); }
 

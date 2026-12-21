@@ -68,14 +68,6 @@ typedef struct JitT2Ref {
   unsigned char *code;    /* arena block of the region (or NULL) */
   size_t codesize;
   struct JitT2Proto *owner;
-  /* retries after a rejection (the frame's types may differ later):
-     the back-edge counts 'cooldown' down to 0, then compiles again */
-  uint32_t cooldown;
-  int nretry;
-  /* recompilation after a disabling run of deopts: the replaced code
-     stays allocated (a frame may still run it) until the Proto is
-     freed */
-  struct JitT2Old *old;
   /* probe: the TARGET holes of the tier-1 back-edge (whatever stencil
      tier 1 chose for the JMP or FORLOOP) go to the out-of-line probe
      t2_probe (ljit_s_t2.c), which enters or compiles the region.  Once
@@ -83,12 +75,6 @@ typedef struct JitT2Ref {
      the loop head, so the loop costs what it costs without tier 2 */
   JitT2Probe probe;
 } JitT2Ref;
-
-typedef struct JitT2Old {
-  unsigned char *code;
-  size_t codesize;
-  struct JitT2Old *next;
-} JitT2Old;
 
 typedef struct JitT2Proto {
   Proto *p;
