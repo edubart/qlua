@@ -89,7 +89,8 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
          code), so its frame size is FSIZE and its prologue is ENTRY */  \
       CallInfo *nci = ci->next;  \
       if (jit_likely(nci != NULL &&  \
-          (char *)top + JIT_U32(FSIZE) < (char *)L->stack_last.p)) {  \
+          ((char *)top + JIT_U32(FSIZE) < (char *)L->stack_last.p ||  \
+           JIT_MUTATED("t1.call.stackself")))) {  \
         nci->func.p = ra;  \
         nci->callstatus = (l_uint32)JIT_U32(CALLST);  /* nresults + 1 */  \
         nci->top.p = (StkId)((char *)(ra + 1) + JIT_U32(FSIZE));  \
@@ -105,7 +106,8 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
     StkId ntop = ra + 1 + p->maxstacksize;  \
     /* 'checkstackp(L, fsize)': top + fsize < stack_last */  \
     if (jit_likely(entry != NULL && nci != NULL &&  \
-        top + p->maxstacksize < L->stack_last.p)) {  \
+        (top + p->maxstacksize < L->stack_last.p ||  \
+         JIT_MUTATED("t1.call.stack")))) {  \
       /* inline 'luaD_precall' + 'prepCallInfo' ('savedpc' is dead until  \
          compiled code sets it, I1); the prologue completes missing  \
          parameters and tests the hooks */  \
@@ -162,7 +164,8 @@ LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
 
 #undef CALL_FAST_C
 #define CALL_FAST_C  \
-  if (ttislcf(f) && jit_likely(L->hookmask == 0)) {  \
+  if (ttislcf(f) &&  \
+      jit_likely(L->hookmask == 0 || JIT_MUTATED("t1.intr.hook"))) {  \
     void *fn = (void *)fvalue(f);  \
     TValue *x = s2v(ra + 1);  \
     if (fn == JIT_FNADDR(luaJ_math_sqrt)) {  \
@@ -227,7 +230,8 @@ LUAI_FUNC int luaJ_str_byte (lua_State *L);
   if (ttislcf(f) && jit_likely(L->hookmask == 0) &&  \
       fvalue(f) == (lua_CFunction)JIT_FNADDR(luaJ_str_byte)) {  \
     TValue *sv = s2v(ra + 1), *iv = s2v(ra + 2);  \
-    if (ttisstring(sv) && ttisinteger(iv)) {  \
+    if ((ttisstring(sv) || JIT_MUTATED("t1.intr.byte.strtype")) &&  \
+        (ttisinteger(iv) || JIT_MUTATED("t1.intr.byte.inttype"))) {  \
       TString *ts = tsvalue(sv);  \
       size_t len = tsslen(ts);  \
       lua_Integer pi = ivalue(iv);  \
@@ -295,7 +299,8 @@ JIT_STENCIL(CALL__post) {
       ci->func.p = func;  /* restore 'func' (if vararg) */  \
       for (i = 0; i < b; i++)  /* move down function and arguments */  \
         setobjs2s(L, func + i, ra + i);  \
-      for (; b <= nfix; b++)  \
+      for (; b <= nfix; b++)  /* (no mutation point: the 'entry'  \
+                                  prologue fills from L->top too) */  \
         setnilvalue(s2v(func + b));  /* complete missing arguments */  \
       ci->top.p = func + 1 + p->maxstacksize;  \
       ci->u.l.savedpc = p->code;  \
@@ -489,7 +494,7 @@ JIT_STENCIL(VARARG__hid) {
     touse = (nargs > wanted) ? wanted : nargs;
   for (i = 0; i < touse; i++)
     setobjs2s(L, ra + i, src + i);
-  for (; i < wanted; i++)
+  for (; i < wanted && !JIT_MUTATED("t1.vararg.nilfill"); i++)
     setnilvalue2s(ra + i);
   JIT_NEXT();
 }

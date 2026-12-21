@@ -75,7 +75,7 @@ lua_Integer jit_shiftl (lua_Integer x, lua_Integer y) {
 static inline __attribute__((always_inline))
 lua_Integer jit_idiv (lua_State *L, CallInfo *ci, lua_Integer m,
                                                   lua_Integer n) {
-  if (jit_unlikely(l_castS2U(n) + 1u <= 1u)) {  /* -1 or 0 */
+  if (jit_unlikely(l_castS2U(n) + 1u <= 1u) && !JIT_MUTATED("t1.arith.idivzero")) {  /* -1 or 0 */
     JIT_SAVESTATE();  /* in case of division by 0 */
     return luaV_idiv(L, m, n);
   }
@@ -92,7 +92,7 @@ lua_Integer jit_idiv (lua_State *L, CallInfo *ci, lua_Integer m,
 static inline __attribute__((always_inline))
 lua_Integer jit_mod (lua_State *L, CallInfo *ci, lua_Integer m,
                                                  lua_Integer n) {
-  if (jit_unlikely(l_castS2U(n) + 1u <= 1u)) {  /* -1 or 0 */
+  if (jit_unlikely(l_castS2U(n) + 1u <= 1u) && !JIT_MUTATED("t1.arith.modzero")) {  /* -1 or 0 */
     JIT_SAVESTATE();  /* in case of division by 0 */
     return luaV_mod(L, m, n);
   }
@@ -114,12 +114,14 @@ lua_Integer jit_mod (lua_State *L, CallInfo *ci, lua_Integer m,
 /* op_arith_aux: int+int -> iop; numbers -> fop; else MMBIN (TARGET) */
 #define ARITH_AUX(v1,v2,iop,fop) {  \
   lua_Number n1_, n2_;  \
-  if (jit_likely(ttisinteger(v1) && ttisinteger(v2))) {  \
+  if (jit_likely((ttisinteger(v1) && ttisinteger(v2)) ||  \
+                 JIT_MUTATED("t1.arith.inttype"))) {  \
     lua_Integer i1_ = ivalue(v1); lua_Integer i2_ = ivalue(v2);  \
     setivalue(JIT_vRA, iop(i1_, i2_));  \
     JIT_NEXT();  \
   }  \
-  if (jit_likely(ttisfloat(v1) && ttisfloat(v2))) {  /* float path */  \
+  if (jit_likely((ttisfloat(v1) && ttisfloat(v2)) ||  \
+                 JIT_MUTATED("t1.arith.flttype"))) {  /* float path */  \
     setfltvalue(JIT_vRA, fop(fltvalue(v1), fltvalue(v2)));  \
     JIT_NEXT();  \
   }  \
@@ -323,7 +325,7 @@ JIT_STENCIL(MMBINK) {
 JIT_STENCIL(UNM) {
   TValue *rb = JIT_vRB;
   lua_Number nb;
-  if (jit_likely(ttisinteger(rb))) {
+  if (jit_likely(ttisinteger(rb) || JIT_MUTATED("t1.unm.inttype"))) {
     lua_Integer ib = ivalue(rb);
     setivalue(JIT_vRA, intop(-, 0, ib));
     JIT_NEXT();

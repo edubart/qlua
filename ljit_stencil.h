@@ -295,7 +295,7 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 ** that has not been started: X0 before any side effect, X1/X2/XT after).
 */
 #define JIT_POLL(xh)  \
-	{ if (jit_unlikely(ci->u.l.trap)) {  \
+	{ if (jit_unlikely(ci->u.l.trap) && !JIT_MUTATED("t1.trap.poll")) {  \
 	    if (jit_likely(L->hookmask == 0)) ci->u.l.trap = 0;  \
 	    else JIT_GOTO(xh); } }
 

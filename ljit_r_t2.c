@@ -1156,7 +1156,8 @@ static int emitregion (R2 *R) {
     Exit *x = &R->exits[s];
     if (x->kind == EX_BACK) continue;
     x->item = R->nitems;
-    if (!x->noflush && !flush(R, x->state)) return 0;
+    if (!x->noflush && !luaJ_mutated("t2.exit.flush") && !flush(R, x->state))
+      return 0;
     if (x->kind == EX_INTERP) {
       it = newitem(R, JIT_ST_exit);
       if (it < 0) return 0;
