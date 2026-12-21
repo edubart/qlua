@@ -17,7 +17,9 @@
 ** The Lua stack stays the canonical state: inside a region the slots of
 ** cached locals may be stale, but nothing can observe them there (no
 ** calls, no allocation, no errors; signals only set the trap, which the
-** region's back-edge polls).  Every way out of a region (loop exit,
+** region's back-edge polls; an upvalue the region reads that points into
+** the running frame, which lua_upvaluejoin can make, fails a guard: the
+** loop closure's at the entry, an inlined callee's at its CALL).  Every way out of a region (loop exit,
 ** break, failed guard, trap with hooks) writes the cached registers back
 ** to their slots (value + tag) and continues in the generic tier-1 code
 ** of the same pc (or in the interpreter).

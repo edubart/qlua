@@ -380,6 +380,9 @@ typedef struct R2 {
   struct { int how, idx, isproto; const void *v; } hg[8];  /* hoisted callee
                                                             guards */
   int nhg;
+  unsigned char upchk[(MAXARG_B + 8) / 8];  /* upvalues of the running
+                           closure that the region reads: alias guards at
+                           the entry (t2_upvok) */
   unsigned room;        /* entry check t2_room: bytes of stack above base
                            a real call would need (0: no call) */
   /* the instruction stream (t2inl): the body with inlined callees spliced
@@ -479,6 +482,7 @@ static const TValue *frameval (R2 *R, int s) {
 **     which only re-grays the table: no allocation, no step, no
 **     finalizer;
 **   t2_upm/upi/upf, t2_upm_c/upi_c/upf_c: upvalue reads (a tag guard);
+**   t2_upvok/upvok_c/upvat_c: upvalue alias guards (pointer compares);
 **   t2_chkfn/chkupfn/chkproto/chkupproto, t2_room/roomi: identity and
 **     stack/CallInfo room checks (X0).
 ** Helpers: none is called inside a region (t2_deopt's luaJ_h_t2deopt
@@ -524,6 +528,8 @@ static int luaoutsafe (int st) {
          st == JIT_ST_t2_jmp || st == JIT_ST_t2_test ||
          st == JIT_ST_t2_ntest || st == JIT_ST_t2_poll ||
          st == JIT_ST_t2_upm || st == JIT_ST_t2_upm_c ||
+         st == JIT_ST_t2_upvok || st == JIT_ST_t2_upvok_c ||
+         st == JIT_ST_t2_upvat_c ||
          st == JIT_ST_t2_dbgin;  /* (test builds: a thread-local store) */
 }
 
@@ -1255,9 +1261,70 @@ static int calleeguard (R2 *R, int pc, int ra, const Callee *c,
   return 1;
 }
 
+/*
+** Upvalue alias guards.  The region keeps slots of the running frame in
+** registers, and its stack copy is stale; an upvalue read in the region
+** must not point at one.  Lua's nesting would ensure it (a closure's
+** upvalues point into its parent's frames, below the running one), but
+** lua_upvaluejoin (the debug API) can re-target an open upvalue at any
+** live local, so the static rules (the hoisted callee guards, the
+** caller's own upvalue reads, 'upslot' for inlined bodies) are checked
+** at run time: the running closure's upvalues at the entry (nothing in
+** a region re-targets an upvalue or replaces the running closure:
+** LUAOUT), an inlined callee's at its CALL, after its Proto guard (a
+** restart there makes the real call).
+*/
+static int upaliasentry (R2 *R, int missx) {
+  int u, it;
+  if (luaJ_mutated("t2.upv.alias")) return 1;
+  for (u = 0; u <= MAXARG_B; u++) {
+    if (!(R->upchk[u / 8] & (1u << (u % 8)))) continue;
+    it = newitem(R, JIT_ST_t2_upvok);
+    if (it < 0) return 0;
+    R->items[it].a = (uint32_t)u;
+    R->items[it].x0 = ref(K_EXIT, missx);
+  }
+  return 1;
+}
+
+static int upslot (R2 *R, const Proto *P, int u);
+
+/* the inlined callee's upvalues (in slot n->ra, the call's state 'in') */
+static int upaliascall (R2 *R, int pc, const Inl *n,
+                        const unsigned char *in) {
+  unsigned char done[(MAXARG_B + 8) / 8];
+  int k;
+  if (!R->emit || luaJ_mutated("t2.inl.upv.alias")) return 1;
+  memset(done, 0, sizeof(done));
+  for (k = 0; k < n->len; k++) {
+    Instruction ci = n->P->code[k];
+    int u, s, it;
+    if (GET_OPCODE(ci) != OP_GETUPVAL) continue;
+    u = GETARG_B(ci);
+    if (done[u / 8] & (1u << (u % 8))) continue;
+    done[u / 8] |= (unsigned char)(1u << (u % 8));
+    s = upslot(R, n->P, u);  /* (the slot it may point at, or none) */
+    if (s >= 0 && s < n->ra) {
+      if (luaJ_mutated("t2.inl.upv.at")) continue;
+      it = newitem(R, JIT_ST_t2_upvat_c);
+      if (it < 0) return 0;
+      R->items[it].ra = (uint32_t)s * sizeof(StackValue);
+    }
+    else {
+      it = newitem(R, JIT_ST_t2_upvok_c);
+      if (it < 0) return 0;
+    }
+    R->items[it].rb = (uint32_t)n->ra * sizeof(StackValue);
+    R->items[it].a = (uint32_t)u;
+    R->items[it].x0 = deopt(R, pc, T2D_TYPE, in);
+  }
+  return 1;
+}
+
 /* entry part: hoisted callee guards and the stack/CallInfo check */
 static int callentry (R2 *R, int missx) {
   int k, it;
+  if (!upaliasentry(R, missx)) return 0;
   for (k = 0; k < R->nhg; k++) {
     int up = (R->hg[k].how == CL_UPV);
     if (R->hg[k].isproto ? luaJ_mutated("t2.inl.proto") :
@@ -1361,7 +1428,8 @@ static int inlcall (R2 *R, int pc, const Inl *n, const unsigned char *in) {
   int s;
   unsigned b;
   if (R->cur[n->ra] != TY_UNK) return fail(R, "callee type");
-  if (!calleeguard(R, pc, n->ra, &n->c, (const void *)n->P, 1, in))
+  if (!calleeguard(R, pc, n->ra, &n->c, (const void *)n->P, 1, in) ||
+      !upaliascall(R, pc, n, in))
     return 0;
   /* luaD_precall: no stack growth when stack_last - top > fsize, with
      top = ra + B; a CallInfo to reuse (both invariant in a region) */
@@ -1707,6 +1775,8 @@ static int lower (R2 *R, int pc) {
       int spec = specup(R, pc, GETARG_B(i));
       int k = vinl(R, pc);
       def(R, a, spec);
+      if (R->mark && k < 0)  /* (its alias guard: 'upaliasentry') */
+        R->upchk[GETARG_B(i) / 8] |= (unsigned char)(1u << (GETARG_B(i) % 8));
       if (R->emit) {
         int it;
         if (k >= 0) {  /* t2inl: through the callee's closure, in its slot */
@@ -1722,7 +1792,9 @@ static int lower (R2 *R, int pc) {
         if (it < 0) return 0;
         R->items[it].ra = (uint32_t)a * sizeof(StackValue);
         R->items[it].a = (uint32_t)GETARG_B(i);  /* (B hole: see below) */
-        R->items[it].x0 = deopt(R, pc, T2D_TYPE, in);
+        /* only the typed reads exit (t2_upm/upm_c have no X0; 'lv_deopts'
+           agrees, and so must 'lastx': see 'deopt') */
+        if (isnumty(spec)) R->items[it].x0 = deopt(R, pc, T2D_TYPE, in);
         if (isnumty(spec) && !stdef(R, a, spec)) return 0;
       }
       if (!fallthru(R, pc + 1)) return 0;

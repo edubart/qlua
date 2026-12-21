@@ -535,6 +535,31 @@ T2_ID(UPIC_D, x)
 T2_FD(UPFC_D, x)
 
 /*
+** Upvalue alias guards (X0).  Lua's nesting does not bound where an open
+** upvalue points: lua_upvaluejoin can re-target one at any local of any
+** live frame, the running one included, whose slots a region keeps in
+** registers.  T2_INFRAME: 'v' is in this thread's stack at or above
+** 'base' (the running frame: no frame is above it while a region runs;
+** a closed upvalue, or one into another thread's stack, is never there).
+**   t2_upvok: upvalue B of the running closure does not point there;
+**   t2_upvok_c: neither does upvalue B of the Lua closure in slot RB;
+**   t2_upvat_c: it points there only at slot RA (a direct child's own
+**     'instack' capture, which the region does not write).
+*/
+#define T2_INFRAME(v)	((char *)(v) >= (char *)s2v(base) &&  \
+                         (char *)(v) < (char *)s2v(L->stack_last.p + EXTRA_STACK))
+T2_STENCIL(t2_upvok) {
+  if (jit_unlikely(T2_INFRAME(T2_UPV))) T2_GOTO(X0);
+  T2_NEXT(); }
+T2_STENCIL(t2_upvok_c) {
+  if (jit_unlikely(T2_INFRAME(T2_UPVC))) T2_GOTO(X0);
+  T2_NEXT(); }
+T2_STENCIL(t2_upvat_c) {
+  TValue *v_ = T2_UPVC;
+  if (jit_unlikely(T2_INFRAME(v_) && v_ != JIT_vRA)) T2_GOTO(X0);
+  T2_NEXT(); }
+
+/*
 ** Calls in regions (ljit_r_t2.c, t2bi).  Identity guards on the callee:
 ** the light C function in slot RA / upvalue B is the one at PC0.  The
 ** entry check t2_room holds when the real call would neither allocate a
