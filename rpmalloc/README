@@ -24,6 +24,10 @@ Fixes:
 - rpmalloc_finalize unmaps the global span reserve instead of only
   dropping its count, so its superspan is released (upstream too; only
   with span map counts above 64).
+- _rpmalloc_span_map took fewer spans from the global reserve than the
+  request when the heap had no reserve and the heap reserve count was
+  below the request (possible when DEFAULT_SPAN_MAP_COUNT < 63 and a larger
+  span map count is configured): the returned span overlapped the reserve.
 - When mapping fails, the heap's cached and reserved spans and the free
   lists of the size classes are given back to the system and the mapping
   is retried once (_rpmalloc_heap_release_unused), so memory the program

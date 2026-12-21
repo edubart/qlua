@@ -670,6 +670,8 @@ _rpmalloc_span_map(heap_t* heap, size_t span_count) {
     if (use_global_reserve) {
         if (_memory_global_reserve_count >= span_count) {
             size_t reserve_count = (!heap->spans_reserved ? _memory_heap_reserve_count : span_count);
+            if (reserve_count < span_count)
+                reserve_count = span_count;
             if (_memory_global_reserve_count < reserve_count)
                 reserve_count = _memory_global_reserve_count;
             span = _rpmalloc_global_get_reserved_spans(reserve_count);
