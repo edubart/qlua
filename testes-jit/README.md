@@ -40,3 +40,10 @@ design-semantics `mutant/` (tbc_dummy) and `mutant2/` (mm_savedpc, yield_arith T
 Rerun one seed: `testes-jit/fuzz.sh --seeds 17..17`; the program and outputs stay in `.build/fuzz/`.
 `--gen t2` uses `fuzzgen_t2.lua` instead: functions with tier-2 numeric loops (tests, breaks, gotos, array
 reads/writes, upvalues) called 40 times with argument, upvalue and table types changing between calls.
+
+**pooltest.c** (C, not a script): the pooled default allocator and malloc-failure injection, which Lua
+programs cannot reach (blocks returned at `lua_close`, custom allocators bypass the pool, realloc across
+every size class, a failing malloc at every point of a run). Build and run it as its header says; run it
+in the JIT modes too (`LUA_JIT_THRESHOLD=0 .../pooltest all`): the JIT's own mallocs are injected as well.
+Note: pairs() order of string keys and `#t` with the border in the hash part depend on the per-state random
+seed (stock too), and string-key order also on GC timing; cases must not print them.

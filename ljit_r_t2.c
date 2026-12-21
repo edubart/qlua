@@ -312,6 +312,7 @@ typedef struct R2 {
   Exit *exits; int nexits, maxexits;
   uint64_t *pool; int npool, maxpool;
   const char *why;      /* rejection reason */
+  int nomem;            /* 'newexit' failed: some exit reference is bad */
   /* call-outs and guard-loads */
   unsigned char *gpc;   /* [nb]: guard-loads an operand (a deopt point) */
   int retry;            /* rejected on a speculation: compile again later */
@@ -403,12 +404,12 @@ static int newexit (R2 *R, int tpc, int kind, int reason,
   if (R->nexits >= R->maxexits) {
     int n = R->maxexits ? 2 * R->maxexits : 16;
     Exit *ne = (Exit *)realloc(R->exits, (size_t)n * sizeof(Exit));
-    if (ne == NULL) return -1;
+    if (ne == NULL) { R->nomem = 1; return -1; }
     R->exits = ne; R->maxexits = n;
   }
   x = &R->exits[R->nexits];
   x->state = (unsigned char *)malloc((size_t)R->ns);
-  if (x->state == NULL) return -1;
+  if (x->state == NULL) { R->nomem = 1; return -1; }
   memcpy(x->state, state, (size_t)R->ns);
   x->tpc = tpc; x->kind = kind; x->reason = reason; x->noflush = noflush;
   x->item = -1;
@@ -1862,6 +1863,8 @@ static int emitregion (R2 *R, CallInfo *ci) {
       R->items[it].target.abs = luaJ_pcaddr(R->p, x->tpc);
     }
   }
+  if (R->nomem)  /* callers do not check 'newexit': refs may be -1 */
+    return fail(R, "out of memory");
   /* layout */
   poolsize = ((size_t)R->npool * 8 + 15) & ~(size_t)15;
   codesize = 0;
