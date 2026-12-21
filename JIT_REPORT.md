@@ -21,6 +21,7 @@ Geomean ratios, wall time. Above 1 means qlua is faster.
 | after cleanup (M18) | 2026-12-21 | 1.08 | 2.03 | 0.55 | 0.49 | 0.59 | 0.53 |
 | round R1 | 2026-12-21 | 1.08 | 2.09 | 0.56 | 0.51 | 0.61 | 0.55 |
 | round R2 | 2026-12-21 | 1.07 | 2.13 | 0.57 | 0.52 | 0.61 | 0.56 |
+| round R3 | 2026-12-21 | 1.08 | 2.17 | 0.58 | 0.53 | 0.63 | 0.57 |
 
 Reference points: LuaJIT is 3.81x stock over the 44 programs (core 4.96x, ext 3.84x, validation 2.88x); LuaJIT's interpreter alone is 1.42x stock.
 
@@ -52,7 +53,7 @@ Method: every run's output is checked against the other engines. `bench/run.sh` 
 
 ## Difference from upstream Lua 5.5.1
 
-`git diff --numstat febad3d2` over upstream files: +202 / -4 lines in 8 files (`lua.c` and `onelua.c` are byte-identical to upstream).
+`git diff --numstat febad3d2` over upstream files: +208 / -4 lines in 9 files (`lua.c` and `onelua.c` are byte-identical to upstream).
 
 | file | lines | what |
 |:---|---:|:---|
@@ -124,6 +125,28 @@ Reverted at integration:
 - Leaner return stencils alone: two programs.
 
 A bug caught at integration, before merging: the two kept mechanisms were each correct but broke each other. The new intrinsic stored the old kind of return address after the call track had changed what a return expects, so a compiled Lua function named `sub` called from an intrinsic site resumed its caller with the wrong base. It is fixed, with a case that fails on the unfixed binary. The quick check had not caught it; integration now reads each track's stencils against the others' protocol changes.
+
+## Round R3 (2026-12-21)
+
+Three tier-1 tracks; results in `bench/results/r3.md`, `r3-wall.md`, profile in `r3-profile.md`. Only one mechanism met the breadth rule.
+
+Kept:
+
+- `type(v)`, `select('#', ...)` and `select(n, ...)` computed inline, guarded on the library function's identity. Gain core +1.5% / ext +1.1%: closures +9%, funcs +7%, template +5%, raytrace +4%.
+
+Reverted at integration:
+
+- Self calls that skip the callee prologue: only fib gained (+4%).
+- Fixed-arity tail calls: about 1% on a few programs.
+- A shared out-of-line call routine: a net loss on five programs.
+- `ipairs` iteration inline: two programs (havlak +7%, deltablue +6%).
+- Inline `#t`, lean helpers for integer and string key insertion: below 1% together.
+
+What the round established:
+
+- Call-heavy programs spend 61-88% of their time retiring instructions, at about 50 micro-ops per call and return. The remaining serial dependency is the `CallInfo` pointer: a call loads `ci->next`, the return loads `ci->previous`, about 10 cycles per call and return against 14 measured on fib.
+- Per-site table caches hit 99% of the time. Table misses are rehash, resize and GC work that must stay exactly what stock does.
+- Code placement alone moves single programs by up to 8.5% between builds with identical hot code (spectralnorm, richards, fib), because the start of each compiled function shifts by 64 bytes. Several apparent gains and losses in the ablation runs were this. Round R4 aligns function starts.
 
 ## Decisions for the owner
 
