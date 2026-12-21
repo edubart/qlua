@@ -20,6 +20,7 @@ Geomean ratios, wall time. Above 1 means qlua is faster.
 | before cleanup (M17) | 2026-12-20 | 1.18 | 2.42 | 0.77 | 0.55 | 0.66 | 0.64 |
 | after cleanup (M18) | 2026-12-21 | 1.08 | 2.03 | 0.55 | 0.49 | 0.59 | 0.53 |
 | round R1 | 2026-12-21 | 1.08 | 2.09 | 0.56 | 0.51 | 0.61 | 0.55 |
+| round R2 | 2026-12-21 | 1.07 | 2.13 | 0.57 | 0.52 | 0.61 | 0.56 |
 
 Reference points: LuaJIT is 3.81x stock over the 44 programs (core 4.96x, ext 3.84x, validation 2.88x); LuaJIT's interpreter alone is 1.42x stock.
 
@@ -51,7 +52,7 @@ Method: every run's output is checked against the other engines. `bench/run.sh` 
 
 ## Difference from upstream Lua 5.5.1
 
-`git diff --numstat febad3d2` over upstream files: +200 / -4 lines in 8 files (`lua.c` and `onelua.c` are byte-identical to upstream).
+`git diff --numstat febad3d2` over upstream files: +202 / -4 lines in 8 files (`lua.c` and `onelua.c` are byte-identical to upstream).
 
 | file | lines | what |
 |:---|---:|:---|
@@ -106,6 +107,23 @@ Reverted at integration, with their numbers:
 - Inline `==` for two different tables: only rbtree gained (+7%).
 - Counting backward conditional jumps so that `repeat ... until` loops in a function entered once get compiled: minivm 1.62x faster, nothing else moved, and it needs 7 lines in `lvm.c`. This is a gap in when code gets compiled, not a benchmark-specific path, so it is listed under "Decisions for the owner".
 - A shorter path for calls to C functions: about 30 of 240 instructions per call, +0.35% geomean, and coroutines 6.6% slower.
+
+## Round R2 (2026-12-21)
+
+Four tier-1 tracks; results in `bench/results/r2.md`, `r2-wall.md`, profile in `r2-profile.md`.
+
+Kept:
+
+- Returns hand the caller its frame base instead of the caller reloading it. Gain about +1.9% over core+ext: fib +13%, spectralnorm +16% (layout-sensitive), towers +8%, closures +5%, bounce +3%. The finding behind it: call-heavy code runs at 5-6 instructions per cycle with almost no branch misses, so removing instructions does nothing; the cost is chains of dependent loads.
+- `string.sub` and `string.char` computed inline, guarded on the identity of the library function, with the GC check where the library has it. Gain core +2.0% / ext +3.0%: lcs +23%, lzw +19%, strings +15%, csv +13%, base64 +8%, json +4%. Two validation programs that were never looked at gained too (config +12%, tokenizer +9%).
+
+Reverted at integration:
+
+- Integer keys in the hash part inline: one program gained.
+- Float-first arithmetic and compare layouts, division by constants: no program moved beyond noise. The arithmetic cost is the store and reload of boxed values, not branch layout.
+- Leaner return stencils alone: two programs.
+
+A bug caught at integration, before merging: the two kept mechanisms were each correct but broke each other. The new intrinsic stored the old kind of return address after the call track had changed what a return expects, so a compiled Lua function named `sub` called from an intrinsic site resumed its caller with the wrong base. It is fixed, with a case that fails on the unfixed binary. The quick check had not caught it; integration now reads each track's stencils against the others' protocol changes.
 
 ## Decisions for the owner
 
