@@ -92,6 +92,8 @@
 
 #include <stdint.h>
 
+#include "ljit_numop.h"	/* float '+' and '*' keep their operand order */
+
 /*
 ** Tags returned (in the 2 low bits of a CallInfo pointer) by compiled
 ** code to the driver (luaV_execute):
