@@ -124,7 +124,8 @@ TValue *t_hgetshortstr2 (const Table *h, const TString *key, int hk,
   Node *n;
   if (jit_likely(T_CVALID(h, c))) {
     n = T_CNODE(h, c);
-    if (jit_likely(keyisshrstr(n) && keyval(n).gc == obj2gco(key)))
+    if (jit_likely(JIT_MUTATED("t1.ncache.key") ||
+                   (keyisshrstr(n) && keyval(n).gc == obj2gco(key))))
       return gval(n);
   }
   if (way2) {

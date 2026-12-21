@@ -3,7 +3,8 @@
 # in parallel, every process under 'timeout'; run by check.sh.  See README.md.
 #   gate.sh [--full] [--config c1,c2] [--mode m1,m2] [--file f1.lua,f2.lua]
 #           [--timeout S] [--src DIR] [-v]
-# configs: release ltests (default), asan hardstack (--full); modes: off thr0 exit
+# configs: release ltests (default), asan hardstack (--full), mutate
+# (mutate.sh); modes: off thr0 exit
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SRC=$(cd "$HERE/.." && pwd)
@@ -51,6 +52,7 @@ makevars() {   # cfg -> make arguments (one per line); TESTS lands in CFLAGS
     ltests)    echo "TESTS=$LT" ;;
     hardstack) echo "TESTS=$LT -DHARDSTACKTESTS" ;;
     asan)      echo "TESTS=-O1 -g -DLUAI_ASSERT $SAN"; echo "MYLDFLAGS=-Wl,-E $SAN" ;;
+    mutate)    echo "TESTS=-DLUAJ_MUTATE" ;;   # mutation points (mutate.sh)
     *) echo "gate: unknown config $1" >&2; return 1 ;;
   esac
   return 0
