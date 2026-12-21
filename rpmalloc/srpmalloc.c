@@ -1116,12 +1116,13 @@ _rpmalloc_heap_orphan(heap_t* heap, int first_class) {
 //! Allocate a new heap from newly mapped memory pages
 static heap_t*
 _rpmalloc_heap_allocate_new(void) {
-    // Map in pages for a 16 heaps. If page size is greater than required size for this, map a page and
+    // Map in pages for a heap (single-threaded: one heap is all that is used; upstream maps 16, about
+    // 900 KiB that are all zeroed here). If page size is greater than required size for this, map a page and
     // use first part for heaps and remaining part for spans for allocations. Adds a lot of complexity,
     // but saves a lot of memory on systems where page size > 64 spans (4MiB)
     size_t heap_size = sizeof(heap_t);
     size_t aligned_heap_size = 16 * ((heap_size + 15) / 16);
-    size_t request_heap_count = 16;
+    size_t request_heap_count = 1;
     size_t heap_span_count = ((aligned_heap_size * request_heap_count) + sizeof(span_t) + _memory_span_size - 1) / _memory_span_size;
     size_t block_size = _memory_span_size * heap_span_count;
     size_t span_count = heap_span_count;
