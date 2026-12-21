@@ -59,6 +59,7 @@ IFS=',' read -ra cpulist <<<"$cpus"
 bin="$(cd "$(dirname "$bin")" && pwd)/$(basename "$bin")"
 command -v perf >/dev/null || die "perf not found in PATH"
 [[ -x "$LUA" ]] || "$BENCH/build-engines.sh" >/dev/null || die "could not build bench/.build/lua-stock"
+. "$BENCH/lib/cpulock.sh"; cpulock bench
 EVENT="cycles:u"
 # the highest sampling rate the kernel allows (it throttles above it)
 FREQ=$(cat /proc/sys/kernel/perf_event_max_sample_rate 2>/dev/null || echo 4000)

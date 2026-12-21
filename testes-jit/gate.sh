@@ -2,20 +2,21 @@
 # testes-jit/gate.sh -- build configs x JIT modes x upstream testes files, all
 # in parallel, every process under 'timeout'; run by check.sh.  See README.md.
 #   gate.sh [--full] [--config c1,c2] [--mode m1,m2] [--file f1.lua,f2.lua]
-#           [--timeout S] [--src DIR] [-v]
+#           [--timeout S] [--src DIR] [--build] [-v]     (--build: only build)
 # configs: release ltests (default), asan hardstack (--full), mutate
 # (mutate.sh); modes: off thr0 exit
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SRC=$(cd "$HERE/.." && pwd)
 BUILD="$HERE/.build"
-CPUS=${GATE_CPUS:-16-31}
+. "$HERE/pool.sh"
 TMO=60
 CONFIGS="release ltests"
 MODES="off thr0 exit"
 FILES=
 VERBOSE=0
 FULL=0
+BUILDONLY=0
 NOSKIP=   # --file runs the named files even if listed in SKIP_TABLE
 
 # Files that exceed the per-process cap (or fail on the UNTOUCHED upstream
@@ -37,6 +38,7 @@ while [ $# -gt 0 ]; do
     --file|-f) FILES=${2//,/ }; NOSKIP=1; shift ;;
     --timeout) TMO=$2; shift ;;
     --src) SRC=$(cd "$2" && pwd); shift ;;
+    --build) BUILDONLY=1 ;;
     -v) VERBOSE=1 ;;
     -h|--help) sed -n 2,6p "$0"; exit 0 ;;
     *) echo "gate: unknown option $1" >&2; exit 2 ;;
@@ -90,13 +92,14 @@ for c in $CONFIGS; do build "$c" > "$BUILD/logs/.b-$c" 2>&1 & done; wait
 for c in $CONFIGS; do
   cat "$BUILD/logs/.b-$c"; [ -s "$BUILD/logs/.b-$c" ] || OKCFG="$OKCFG $c"; rm -f "$BUILD/logs/.b-$c"
 done
+if [ $BUILDONLY = 1 ]; then [ "$(echo $OKCFG)" = "$(echo $CONFIGS)" ]; exit; fi
 # stencil verifier (stencilcheck.lua): the generated stencil tables of each
 # built config against its stencil objects (~1 s each, in parallel)
 SCFAIL=
 for c in $OKCFG; do
   ( cd "$BUILD/$c" && objs=$(ls ljit_s_*.base.o 2>/dev/null | sed 's/^/base:/') &&
     { [ -n "$objs" ] || { echo "stencilcheck: no JIT, 0 errors"; exit 0; }
-      timeout 60 ./lua "$HERE/stencilcheck.lua" ljit_stencils.h $objs; } \
+      pooljob timeout 60 ./lua "$HERE/stencilcheck.lua" ljit_stencils.h $objs; } \
     > "$BUILD/logs/stencilcheck-$c.log" 2>&1 ) &
 done; wait
 for c in $OKCFG; do
@@ -108,10 +111,10 @@ done
 # every generated stencil can be selected by some emitter (stencilrefs.lua)
 for c in $OKCFG; do
   [ -f "$BUILD/$c/ljit_stencils.h" ] || break
-  if ! ( cd "$BUILD/$c" && timeout 60 ./lua "$HERE/stencilrefs.lua" . \
-           > "$BUILD/logs/stencilrefs.log" 2>&1 ); then
-    echo "gate: STENCILREFS FAILED (see $BUILD/logs/stencilrefs.log)"
-    head -5 "$BUILD/logs/stencilrefs.log"; SCFAIL="$SCFAIL stencilrefs"
+  if ! ( cd "$BUILD/$c" && pooljob timeout 60 ./lua "$HERE/stencilrefs.lua" . \
+           > "$BUILD/logs/stencilrefs-$c.log" 2>&1 ); then
+    echo "gate: STENCILREFS FAILED (see $BUILD/logs/stencilrefs-$c.log)"
+    head -5 "$BUILD/logs/stencilrefs-$c.log"; SCFAIL="$SCFAIL stencilrefs"
   fi
   break
 done
@@ -121,12 +124,11 @@ TB=$(date +%s.%N)
 ALLFILES=$(cd "$BUILD/${OKCFG# }" 2>/dev/null && cd testes && timeout 10 ../lua "$HERE/suite.lua") ||
   ALLFILES=$(cd "$SRC/testes" && timeout 10 lua "$HERE/suite.lua" 2>/dev/null)
 [ -n "$FILES" ] || FILES=$ALLFILES
-RES="$BUILD/logs/results"; : > "$RES"
-TIMES="$BUILD/logs/times"; touch "$TIMES"
+RES="$BUILD/logs/results.$$"; : > "$RES"; trap 'rm -f "$RES"' EXIT
 JOBS=$(for c in $OKCFG; do for m in $MODES; do for f in $FILES; do
          [ -z "$NOSKIP" ] && echo "$SKIP_TABLE" | grep -q "^$c:$f " && { echo "$c $m $f SKIP 0" >> "$RES"; continue; }
-         t=$(awk -v k="$c $m $f" '$1" "$2" "$3==k {print $4}' "$TIMES"); echo "${t:-99} $c $m $f"
-       done; done; done | sort -rn | cut -d' ' -f2-)
+         echo "run1 $c $m $f"
+       done; done; done)
 run1() {       # cfg mode file  (one testes file in its own process)
   local c=$1 m=$2 f=$3 t0 rc st; local log="$BUILD/logs/$c.$m.$f.log"
   local -a extra=(); [ "$c" = asan ] && extra=(ASAN_OPTIONS=detect_leaks=0:abort_on_error=0)
@@ -142,14 +144,10 @@ run1() {       # cfg mode file  (one testes file in its own process)
   return 0
 }
 export -f run1 modeenv; export BUILD HERE TMO RES
-NCPU=$(taskset -c "$CPUS" nproc)
-[ -n "$JOBS" ] && echo "$JOBS" | taskset -c "$CPUS" xargs -P "$NCPU" -L 1 bash -c 'run1 "$@"' _
+[ -n "$JOBS" ] && echo "$JOBS" | runjobs gate
 TE=$(date +%s.%N)
 
 # ---------------------------------------------------------------- report
-awk '$4 != "SKIP" {print $1, $2, $3, $5}' "$RES" | sort -u -k1,3 > "$TIMES.new"
-{ awk 'NR==FNR {k[$1" "$2" "$3]=1; print; next} !(($1" "$2" "$3) in k)' "$TIMES.new" "$TIMES"; } > "$TIMES.tmp"
-mv "$TIMES.tmp" "$TIMES"; rm -f "$TIMES.new"
 FAILS=0
 printf '\n%-10s' "config"; for m in $MODES; do printf ' %-28s' "$m"; done; echo
 for c in $CONFIGS; do

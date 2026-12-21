@@ -25,6 +25,7 @@ bench/run.sh --label ref                 # time everything (core+ext, 5 engines,
 bench/run.sh --engines qlua-jit --reuse ref --label wip
                                          # DEV LOOP: time only qlua-jit, other columns from 'ref'
 bench/run.sh --compare ref wip           # speedups, per suite and overall
+bench/quick.sh A B                       # compare two lua binaries, core+ext, ~15 s
 bench/run.sh fib nbody                   # subset of benchmarks
 bench/run.sh fib:30                      # pass size argument N=30 (row is named 'fib:30')
 bench/profile.sh --ref ref               # where qlua-jit's cycles go, per benchmark and category
@@ -137,6 +138,31 @@ Numbers are only comparable on the same machine, CPU and similar conditions;
 reuse a reference recorded recently (it takes ~30 s), not one from last week,
 and with the same `--metric` and `--jobs`. Rows are matched by suite and name;
 files written before suites existed are read as suite `core`.
+
+### Two binaries (`bench/quick.sh A B`)
+
+Runs `run.sh` (5 rounds, A and B interleaved, outputs checked, any `run.sh`
+option may follow) on two lua executables and prints per program and as a
+geomean the change from A to B in user-mode instructions and cycles. Cycles
+that move by 2% or more are marked `*`, or `layout?` if the instructions did
+not move with them (by a quarter as much, in the same direction): probably
+code placement. Never runs `validation`. Noise, A/A
+three times with `--cpus 0,2` (25 s each): geomean of cycles -0.22%, +0.09%
+and -0.07%; most programs within 0.7%, the worst `richards` -3.3%, `fib`
+-2.3%, `lzw` -1.6%, `eventsim` -1.7%. Programs with string-keyed tables
+(`richards`, `eventsim`, `havlak`, `rbtree`) also vary by up to 2.5% in
+instructions (hash seed, see Noise). A single mark is not a result: repeat,
+or use `--runs 15`.
+
+### Benchmarks and tests at the same time (`bench/lib/cpulock.sh`)
+
+`run.sh`, `quick.sh`, `ablate.sh`, `metrics.sh` and `profile.sh` hold an
+exclusive lock on the P-cores, one per user for all worktrees, so a second
+benchmark waits for the first (at most `CPULOCK_WAIT`, default 1800 s, then
+exit 75). Tests run on the E-cores and need no lock; with a P-core in
+`GATE_CPUS` they share the lock among themselves but exclude benchmarks. The
+lock is an flock on `/tmp/qlua-pcores-UID.lock`: the kernel drops it when the script and the program it was
+running have ended, even after `kill -9`.
 
 ## Held-out set and ablation
 

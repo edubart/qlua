@@ -9,8 +9,8 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LUA=$HERE/../lua
 STOCK=$HERE/../bench/.build/lua-stock
 MODES="off def thr0 exit"
-TMO=${DIFF_TIMEOUT:-10}
-CPUS=${GATE_CPUS:-16-31}
+TMO=${DIFF_TIMEOUT:-30}   # only for hangs: some cases take 5 s on a busy machine
+. "$HERE/pool.sh"
 CASES=()
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -47,8 +47,8 @@ run1() {       # mode casefile -> $OUT/<case>.<mode>
 }
 export -f run1 modeenv; export TMO OUT
 T0=$(date +%s%N)
-for f in "${CASES[@]}"; do for m in ref $MODES; do echo "$m $f"; done; done |
-  taskset -c "$CPUS" xargs -P "$(taskset -c "$CPUS" nproc)" -L 1 bash -c 'run1 "$@"' _
+for f in "${CASES[@]}"; do for m in ref $MODES; do echo "run1 $m $f"; done; done |
+  runjobs stockdiff
 fail=0; n=0
 for f in "${CASES[@]}"; do
   c=$(basename "$f" .lua); n=$((n+1))

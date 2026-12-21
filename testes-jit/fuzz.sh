@@ -33,7 +33,7 @@ GENARG=
 TMO=5
 MUT=
 OUTDIR=
-CPUS=${GATE_CPUS:-16-31}
+. "$HERE/pool.sh"
 REFRUNS=${FUZZ_REFRUNS:-3}
 while [ $# -gt 0 ]; do
   case "$1" in
@@ -100,7 +100,7 @@ seed1() {      # seed -> prints one result line
 }
 export -f seed1 modeenv; export LUA REF MODES NST TMO OUT HERE GEN MUT REFRUNS
 T0=$(date +%s%N)
-seq "$A" "$B" | taskset -c "$CPUS" xargs -P "$(taskset -c "$CPUS" nproc)" -n 1 bash -c 'seed1 "$1"' _ > "$OUT/results"
+seq -f 'seed1 %.0f' "$A" "$B" | runjobs > "$OUT/results"
 sort -k2 -n "$OUT/results" | grep -v '^OK' | while read -r st s m; do
   echo "$st seed $s ${m:-}  (program $OUT/p$s.lua; outputs $OUT/p$s.{ref,${m:-?}})"
   case $st in DIFF|UNSTABLE) diff "$OUT/p$s.ref" "$OUT/p$s.$m" | head -6 | sed 's/^/    /' ;; esac

@@ -25,8 +25,8 @@ set -euo pipefail
 T0=${EPOCHREALTIME/[.,]/}
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BENCH="$ROOT/bench"
-RESULTS="$BENCH/results"
-CONF="$BENCH/engines.conf"
+RESULTS="${BENCH_RESULTS:-$BENCH/results}"   # (quick.sh sets both)
+CONF="${BENCH_CONF:-$BENCH/engines.conf}"
 LUA="$BENCH/.build/lua-stock"
 REPORT="$BENCH/lib/report.lua"
 RUNPERF="$BENCH/.build/runperf"
@@ -86,6 +86,7 @@ while [[ $# -gt 0 ]]; do
   esac
 done
 
+. "$BENCH/lib/cpulock.sh"; cpulock bench   # P-cores: one benchmark run at a time
 jobs="${jobs:-4}"
 cpus="${cpus:-$DEFAULT_CPUS}"
 [[ "$runs" =~ ^[1-9][0-9]*$ ]] || die "--runs must be a positive integer"

@@ -29,6 +29,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
+. "$HERE/lib/cpulock.sh"; cpulock bench
 STOCK=$SRC/bench/.build/lua-stock
 LUA=$SRC/lua
 B=$HERE/.build; RP=$B/runperf; T=$B/metrics; rm -rf "$T"; mkdir -p "$T"

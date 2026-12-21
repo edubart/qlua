@@ -1,20 +1,22 @@
 #!/usr/bin/env bash
 # testes-jit/diff.sh -- differential test: every cases/*.lua runs with LUA_JIT=0
 # (reference) and in each JIT mode of the SAME binary; stdout+stderr+exit
-# status must be identical.  All runs in parallel, each under 'timeout 10'.
-#   diff.sh [--lua BIN] [--mode thr0,exit] [CASE ...]    (CASE: name or path)
+# status must be identical.  All runs in parallel, each under 'timeout 30'.
+#   diff.sh [--lua BIN] [--mode thr0,exit] [--out DIR] [CASE ...]    (CASE: name or path)
 # Run by check.sh.  ASAN_OPTIONS is passed through (an asan build's binary).
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LUA=$HERE/.build/release/lua
 MODES="thr0 exit"
-TMO=${DIFF_TIMEOUT:-10}
-CPUS=${GATE_CPUS:-16-31}
+TMO=${DIFF_TIMEOUT:-30}   # only for hangs: some cases take 5 s on a busy machine
+. "$HERE/pool.sh"
+OUT=$HERE/.build/diff
 CASES=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --lua) LUA=$(realpath "$2"); shift ;;
     --mode|-m) MODES=${2//,/ }; shift ;;
+    --out) OUT=$(realpath -m "$2"); shift ;;
     -h|--help) sed -n 2,6p "$0"; exit 0 ;;
     *) c=${1##*/}; CASES+=("$HERE/cases/${c%.lua}.lua") ;;
   esac
@@ -22,7 +24,7 @@ while [ $# -gt 0 ]; do
 done
 [ -x "$LUA" ] || { echo "diff: no binary $LUA (run testes-jit/check.sh first, or --lua BIN)"; exit 2; }
 [ ${#CASES[@]} = 0 ] && CASES=($(ls "$HERE"/cases/*.lua | grep -v '/_'))
-OUT=$HERE/.build/diff; rm -rf "$OUT"; mkdir -p "$OUT"
+rm -rf "$OUT"; mkdir -p "$OUT"
 modeenv() {
   case "$1" in
     off)  echo "LUA_JIT=0" ;;
@@ -40,8 +42,8 @@ run1() {       # mode casefile -> $OUT/<case>.<mode>
 }
 export -f run1 modeenv; export LUA TMO OUT HERE
 T0=$(date +%s%N)
-for f in "${CASES[@]}"; do for m in off $MODES; do echo "$m $f"; done; done |
-  taskset -c "$CPUS" xargs -P "$(taskset -c "$CPUS" nproc)" -L 1 bash -c 'run1 "$@"' _
+for f in "${CASES[@]}"; do for m in off $MODES; do echo "run1 $m $f"; done; done |
+  runjobs "${OUT##*/}"
 fail=0; n=0
 for f in "${CASES[@]}"; do
   c=$(basename "$f" .lua); n=$((n+1))

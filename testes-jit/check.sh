@@ -1,17 +1,18 @@
 #!/usr/bin/env bash
 # testes-jit/check.sh -- the JIT's test entry point (see README.md).
-#   check.sh          quick (~30 s): release + ltests builds, upstream suite
+#   check.sh          quick: release + ltests builds, upstream suite
 #                     per file x off/thr0/exit, stencil verifiers, allocator test,
 #                     asynchronous hooks (asynchook.c), dumped-code verifier,
 #                     differential cases (release and ltests binaries, and
 #                     stock), small fuzz batches of every generator against
 #                     stock
-#   check.sh --full   (~3 min): adds the asan and hardstack builds, the cases
+#   check.sh --full   adds the asan and hardstack builds, the cases
 #                     under asan, the allocator test under asan+ubsan, large
 #                     fuzz batches and mutation testing (mutate.sh)
-# Every process runs under 'timeout'; steps run one after another on
-# GATE_CPUS (default 16-31).  One line per step, logs in .build/check/;
-# exit status 1 if any step failed.
+# Every process runs under 'timeout'.  gate.sh first builds the binaries, then
+# all steps run at the same time, their jobs sharing one CPU each of GATE_CPUS
+# (default 16-31; pool.sh).  One line per step as it ends, logs in
+# .build/check/; exit status 1 if any step failed.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SRC=$(cd "$HERE/.." && pwd)
@@ -19,38 +20,41 @@ FULL=0
 case "${1:-}" in
   "") ;;
   --full) FULL=1 ;;
-  *) sed -n 2,13p "$0"; exit 2 ;;
+  *) sed -n 2,14p "$0"; exit 2 ;;
 esac
 export GATE_CPUS=${GATE_CPUS:-16-31}
+. "$HERE/pool.sh"
 LOG=$HERE/.build/check; rm -rf "$LOG"; mkdir -p "$LOG"
 REL=$HERE/.build/release
 STOCK=$SRC/bench/.build/lua-stock
-T0=$(date +%s%N); FAILS=0; N=0
+T0=$(date +%s%N); STMO=$((FULL ? 1800 : 300))
 
-# step NAME TIMEOUT CMD...: run CMD (log in $LOG/NAME.log), print one line;
-# a shell function given as CMD puts its commands under 'timeout $STMO'
+# step NAME CMD...: run CMD in the background under 'timeout $STMO' (a limit for
+# hangs: the time includes waiting for the other steps' jobs), its log in
+# $LOG/NAME.log, then print one line and add it to $LOG/steps
 step() {
-  local name=$1 t0 rc st; STMO=$2; shift 2
-  t0=$(date +%s%N)
-  if [ "$(type -t "$1")" = function ]; then "$@"; else timeout -k 5 "$STMO" "$@"; fi \
-    > "$LOG/$name.log" 2>&1; rc=$?
-  case $rc in 0) st=PASS ;; 124|137) st=TIMEOUT ;; *) st=FAIL ;; esac
+  local name=$1; shift
+  { local rc st out t0=$(date +%s%N)
+    timeout -k 5 "$STMO" bash -c '"$@"' _ "$@" > "$LOG/$name.log" 2>&1; rc=$?
+    case $rc in 0) st=PASS ;; 124|137) st=TIMEOUT ;; *) st=FAIL ;; esac
+    out=$(printf '%-7s %-12s %6.1fs  %s' "$st" "$name" "$(( ($(date +%s%N) - t0) / 1000000 ))e-3" \
+      "$(grep -v '^\s*$' "$LOG/$name.log" | tail -n 1 | cut -c1-90)")
+    [ $st = PASS ] || out+=$'\n'$(
+      grep -E 'FAIL|DIFF|TIMEOUT|ERROR|error' "$LOG/$name.log" | head -n 12 | sed 's/^/        /'
+      echo "        (log: $LOG/$name.log)")
+    echo "$out"   # in one piece: other steps print too
+    echo "$st $name" >> "$LOG/steps"
+  } &
   N=$((N + 1))
-  printf '%-7s %-12s %6.1fs  %s\n' "$st" "$name" "$(( ($(date +%s%N) - t0) / 1000000 ))e-3" \
-    "$(grep -v '^\s*$' "$LOG/$name.log" | tail -n 1 | cut -c1-90)"
-  if [ $st != PASS ]; then
-    FAILS=$((FAILS + 1))
-    grep -E 'FAIL|DIFF|TIMEOUT|ERROR|error' "$LOG/$name.log" | head -n 12 | sed 's/^/        /'
-    echo "        (log: $LOG/$name.log)"
-  fi
 }
+N=0
 
 rpalloc() {    # NAME SEEDS STRIDE CFLAGS...: build testes-jit/rpalloctest.c (srpmalloc
   local b=$HERE/.build/rpalloctest-$1 seeds=$2 st=$3 s p rc=0 pids=; shift 3  # on its own)
   timeout 60 gcc -std=gnu99 -Wall -Wno-alloc-size-larger-than -g -I"$SRC" "$@" \
     -o "$b" "$HERE/rpalloctest.c" || return 1
   for s in $seeds; do  # 3 s per seed, in parallel
-    taskset -c "$GATE_CPUS" timeout -k 5 "$STMO" "$b" "$s" 3 "$st" > "$b.$s.log" 2>&1 & pids="$pids $!"
+    pooljob taskset -c "$GATE_CPUS" timeout -k 5 60 "$b" "$s" 3 "$st" > "$b.$s.log" 2>&1 & pids="$pids $!"
   done
   for p in $pids; do wait "$p" || rc=1; done
   for s in $seeds; do echo "== seed $s"; cat "$b.$s.log"; done
@@ -76,10 +80,10 @@ asynchook() {  # hooks set asynchronously (asynchook.c): every mode prints what 
 
 dumpcheck() {  # the code compiled for every core and ext benchmark (dumpcheck.lua)
   local d=$HERE/.build/dump; rm -rf "$d"; mkdir -p "$d"
-  ls "$SRC"/bench/*.lua "$SRC"/bench/held/*.lua | taskset -c "$GATE_CPUS" xargs -P 16 -I{} \
-    env -i LUA_JIT_DUMP="$d" timeout 30 "$REL/lua" {} > /dev/null &&
-  timeout -k 5 "$STMO" "$REL/lua" "$HERE/dumpcheck.lua" "$d"
+  printf 'dump1 %s\n' "$SRC"/bench/*.lua "$SRC"/bench/held/*.lua | runjobs dumpcheck > /dev/null &&
+  pooljob timeout -k 5 60 "$REL/lua" "$HERE/dumpcheck.lua" "$d"
 }
+dump1() { env -i LUA_JIT_DUMP="$HERE/.build/dump" timeout 30 "$REL/lua" "$1"; }
 
 fuzz() {       # GEN SEEDS [MODES]: fuzz.sh against stock with the release binary
                # (the reference runs 3 times: a seed whose stock outputs differ
@@ -87,42 +91,56 @@ fuzz() {       # GEN SEEDS [MODES]: fuzz.sh against stock with the release binar
   local g=() m=()
   [ "$1" != general ] && g=(--gen "$1")
   [ -n "${3:-}" ] && m=(--mode "$3")
-  timeout -k 5 "$STMO" "$HERE/fuzz.sh" "${g[@]}" --seeds "$2" --lua "$REL/lua" --stock "$STOCK" "${m[@]}"
+  "$HERE/fuzz.sh" "${g[@]}" --seeds "$2" --lua "$REL/lua" --stock "$STOCK" "${m[@]}"
 }
 
-if [ $FULL = 1 ]; then step gate 600 "$HERE/gate.sh" --full
-else step gate 300 "$HERE/gate.sh"; fi
+export -f rpalloc asynchook dump1 dumpcheck fuzz runjobs
+export SRC HERE REL STOCK CPUS NCPU
+
+# the builds; if one fails, the gate step reports it
+CFG=release,ltests; [ $FULL = 1 ] && CFG=$CFG,asan,hardstack,mutate
+timeout -k 5 300 "$HERE/gate.sh" --config $CFG --build > "$LOG/build.log" 2>&1
+mkfifo "$LOG/pool"; exec {POOLFD}<>"$LOG/pool"; export POOLFD
+printf "%${NCPU}s" >&"$POOLFD"
+
+trap 'for p in $(jobs -p); do pkill -P "$p"; done; exit 130' INT TERM
+if [ $FULL = 1 ]; then step gate "$HERE/gate.sh" --full
+else step gate "$HERE/gate.sh"; fi
 if [ ! -x "$REL/lua" ]; then
-  echo "check: no release build, remaining steps skipped"; FAILS=$((FAILS + 1))
+  echo "check: no release build, remaining steps skipped"; echo "FAIL build" >> "$LOG/steps"
 else
   [ -x "$STOCK" ] || { echo "check: building the stock binary (bench/build-engines.sh)";
                        timeout 300 "$SRC/bench/build-engines.sh" > "$LOG/stock-build.log" 2>&1; }
-  step rpalloc 60 rpalloc plain "1 2" 1 -O2
-  [ $FULL = 1 ] && ASAN_OPTIONS=detect_leaks=0 step rpalloc-san 120 rpalloc san 3 8 -O1 \
-    -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
-  step asynchook 120 asynchook
-  step dumpcheck 120 dumpcheck
-  step diff 120 "$HERE/diff.sh" --lua "$REL/lua"
+  step rpalloc rpalloc plain "1 2" 1 -O2
+  step asynchook pooljob asynchook
+  step dumpcheck dumpcheck
+  step diff "$HERE/diff.sh" --lua "$REL/lua"
   [ -x "$HERE/.build/ltests/lua" ] &&   # lua_assert on; T (external strings, ...)
-    step diff-ltests 120 "$HERE/diff.sh" --lua "$HERE/.build/ltests/lua"
-  [ $FULL = 1 ] && [ -x "$HERE/.build/asan/lua" ] &&
-    ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 DIFF_TIMEOUT=60 \
-    step diff-asan 300 "$HERE/diff.sh" --lua "$HERE/.build/asan/lua"
-  step stockdiff 120 "$HERE/stockdiff.sh" --lua "$REL/lua" --stock "$STOCK"
+    step diff-ltests "$HERE/diff.sh" --lua "$HERE/.build/ltests/lua" --out "$HERE/.build/diff-ltests"
+  step stockdiff "$HERE/stockdiff.sh" --lua "$REL/lua" --stock "$STOCK"
   if [ $FULL = 1 ]; then
-    step fuzz-general 300 fuzz general 1..3000
-    step fuzz-t2 300 fuzz t2 1..5000 off,def,thr0,exit,t1,t7,r0,r1,r2
-    step fuzz-call 300 fuzz call 1..3000
-    step fuzz-table 300 fuzz table 1..3000
-    step fuzz-str 300 fuzz str 1..2000
-    step fuzz-spec 300 fuzz spec 1..3000 off,def,thr0,exit,spec0,specs1,specs7,specx
-    step mutate 600 "$HERE/mutate.sh"
+    ASAN_OPTIONS=detect_leaks=0 step rpalloc-san rpalloc san 3 8 -O1 \
+      -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
+    [ -x "$HERE/.build/asan/lua" ] &&
+      ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 DIFF_TIMEOUT=60 \
+      step diff-asan "$HERE/diff.sh" --lua "$HERE/.build/asan/lua" --out "$HERE/.build/diff-asan"
+    step fuzz-general fuzz general 1..3000
+    step fuzz-t2 fuzz t2 1..5000 off,def,thr0,exit,t1,t7,r0,r1,r2
+    step fuzz-call fuzz call 1..3000
+    step fuzz-table fuzz table 1..3000
+    step fuzz-str fuzz str 1..2000
+    step fuzz-spec fuzz spec 1..3000 off,def,thr0,exit,spec0,specs1,specs7,specx
+    step mutate "$HERE/mutate.sh"
   else
-    for g in general t2 call table; do step "fuzz-$g" 120 fuzz "$g" 1..500; done
-    step fuzz-str 120 fuzz str 1..200
-    step fuzz-spec 120 fuzz spec 1..500 off,def,thr0,exit,spec0,specs1,specs7,specx
+    for g in general t2 call table; do step "fuzz-$g" fuzz "$g" 1..500; done
+    step fuzz-str fuzz str 1..200
+    step fuzz-spec fuzz spec 1..500 off,def,thr0,exit,spec0,specs1,specs7,specx
   fi
 fi
+wait
+FAILS=$(grep -vc '^PASS' "$LOG/steps")
+# a step that ended without a result is a failure too
+[ "$(wc -l < "$LOG/steps")" -ge $N ] || FAILS=$((FAILS + 1))
 printf 'check%s: %s (%d steps, %.1fs)\n' "$([ $FULL = 1 ] && echo ' --full')" \
   "$([ $FAILS = 0 ] && echo "ALL PASS" || echo "$FAILS FAILED")" "$N" \
   "$(( ($(date +%s%N) - T0) / 1000000 ))e-3"

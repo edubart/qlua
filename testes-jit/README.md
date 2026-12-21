@@ -4,14 +4,19 @@ One entry point:
 
 | command | what | wall time |
 |---|---|---|
-| `testes-jit/check.sh` | quick check, run after every change | ~30 s (cold build: +5 s) |
-| `testes-jit/check.sh --full` | before a commit or merge | ~2-3 min |
+| `testes-jit/check.sh` | quick check, run after every change | 53 s on 8 CPUs, less on 16 (cold build: +10 s) |
+| `testes-jit/check.sh --full` | before a commit or merge | 6 min on 8 CPUs, less on 16 |
 
 It prints one PASS/FAIL line per step and exits non-zero if any step failed.
 Logs are in `.build/check/<step>.log`; every failing step names its log and the
-first failing items. Every Lua process runs under `timeout`. Everything runs in
-parallel on CPUs 16-31 (`GATE_CPUS`). Builds and outputs are in `.build/`
-(gitignored). It needs the stock Lua 5.5.1 binary `bench/.build/lua-stock`;
+first failing items. Every Lua process runs under `timeout`. The builds come
+first; then all steps run at the same time, their jobs drawn from one pool of
+one job per CPU of `GATE_CPUS` (default 16-31, the E-cores; `pool.sh`), so a
+step's time includes waiting for the others. Jobs that took longest last time
+(`.build/times-*`) start first. Builds and outputs are in `.build/`
+(gitignored). If `GATE_CPUS` includes a P-core (0-15), the tests wait for a
+running benchmark and hold new ones back (`bench/lib/cpulock.sh`, see
+bench/README.md). It needs the stock Lua 5.5.1 binary `bench/.build/lua-stock`;
 if that is missing, check.sh builds it with `bench/build-engines.sh`.
 
 Modes: `off` LUA_JIT=0, `def` default threshold, `thr0` LUA_JIT_THRESHOLD=0, `rN` thr0+LUA_JIT_T2REGS=N,
@@ -36,12 +41,13 @@ Steps (quick / `--full`):
 To rerun a failure narrowly, call the worker scripts directly. Each failure
 line prints its rerun command.
 
-- `gate.sh [--full] [--config c1,c2] [--mode m1,m2] [--file f1.lua,...] [--timeout S] [--src DIR] [-v]`.
+- `gate.sh [--full] [--config c1,c2] [--mode m1,m2] [--file f1.lua,...] [--timeout S] [--src DIR] [--build] [-v]`.
+  `--build` only builds.
   It snapshots `*.c *.h *.lua makefile testes/*.lua rpmalloc/` into `.build/<cfg>/` and rebuilds only when their hash changes.
   Each file runs in portable mode, with stdin a pipe, `ulimit -S -s 1100` and `timeout 60`.
   Logs go to `.build/logs/`. SKIP_TABLE in gate.sh lists hardstack api/coroutine/cstack/errors (>60 s) and hardstack memerr (fails upstream).
   Stencil objects must stay uninstrumented: the makefile compiles them with STENCIL_CFLAGS plus only the `-D/-U/-I` flags of CFLAGS.
-- `diff.sh [--lua BIN] [--mode thr0,exit] [CASE ...]`. Outputs go to `.build/diff/`. `cases/_harness.lua` runs each case 60 times and prints the first and last results.
+- `diff.sh [--lua BIN] [--mode thr0,exit] [--out DIR] [CASE ...]`. Outputs go to `.build/diff/` (check.sh: `diff-ltests/`, `diff-asan/` for those builds). `cases/_harness.lua` runs each case 60 times and prints the first and last results.
 - `stockdiff.sh [--lua BIN] [--stock BIN] [--mode off,def,thr0,exit] [CASE|FILE ...]`. Both binaries run as `lua`, under `env -i` with `LC_ALL=C`. Outputs go to `.build/stockdiff/`.
   Known GC-timing-sensitive case: `t2_deopt_tables`, which prints a dead temporary register through debug.getlocal.
 - `fuzz.sh [--gen NAME] [--seeds A..B] [--n N] [--lua BIN] [--stock [BIN]] [--mode ...|none]`. The reference run has `timeout 5`, each mode `timeout 15` (so that load alone cannot fail a seed near the limit). A seed whose reference run times out is discarded.
@@ -71,10 +77,18 @@ stencil as `if (!JIT_MUTATED("t1.ncache.key") && check fails) goto slow;`
 (ljit_emit.h, ljit_stencil.h); a suppressed check must act as passed.  In
 other builds both forms are the constant 0.
 
-`mutate.sh [--only a,b|--match RE] [-j N] [--full] [--keep]` runs the checks
-once per point and fails if a mutant SURVIVES (no check differs from stock):
-a guard that no test needs is a hole in the tests, to be closed with a case
-(printing every intermediate value) or a generator feature.  Quick set per
+`mutate.sh [--only a,b|--match RE|--since COMMIT] [-j N] [--full] [--keep]
+[--save]` runs the checks once per point and fails if a mutant SURVIVES (no
+check differs from stock): a guard that no test needs is a hole in the tests,
+to be closed with a case (printing every intermediate value) or a generator
+feature.  Each mutant first meets the checks that caught it before
+(`mutate.last`, "POINT CHECK" lines, tracked in git; `--save` adds new
+catches).  If they miss, or there are none, the quick set follows: a few
+catches depend on the string-hash seed of the process, `t1.ncache.size` and
+the `t1.newkey.*` points above all.  All these checks must first pass
+without a mutant.  `--since COMMIT` runs only the points whose source file
+changed since COMMIT: for development, since a change elsewhere can also make
+a guard untested; `check.sh --full` runs all points.  Quick set per
 mutant, stopping at the first catch: fuzz programs of every generator (40
 seeds) in thr0 and spec0, every case in thr0 and exit, spec fuzz in specs1,
 then `asynchook.lua` (asynchook.c linked against the mutate build) in thr0,

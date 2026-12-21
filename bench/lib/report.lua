@@ -5,6 +5,7 @@
 --   report.lua md RESULTS.tsv                 -> markdown tables on stdout
 --   report.lua compare A.tsv B.tsv            -> markdown speedup tables
 --   report.lua value RESULTS.tsv              -> 'suite bench engine value' lines
+--   report.lua quick RESULTS.tsv A B          -> change from engine A to B (quick.sh)
 --
 -- RAW: one line per measured (bench, engine), tab-separated:
 --   bench engine hash output times_us suite cycles instructions
@@ -23,6 +24,7 @@ local COLS = { "bench", "engine", "min_s", "median_s", "stddev_s", "runs",
   "src", "hash", "output", "times_s", "suite", "min_mcyc", "median_mcyc",
   "stddev_mcyc", "minstr", "mcyc_s" }
 local NOISE = 0.05 -- stddev/median above this marks a cell as noisy ('~')
+local QUICK_CYC = 0.02 -- quick: smallest change of cycles that gets a mark
 
 local function die(msg)
   io.stderr:write("report.lua: ", msg, "\n")
@@ -488,6 +490,31 @@ local function value(path)
   end
 end
 
+-- change of instructions and cycles from engine a to engine b, per program
+local function quick(path, a, b)
+  local r = load(path)
+  local sum, n = { ins = 0, cyc = 0 }, 0
+  local function pct(x) return string.format("%+.2f%%", 100 * (x - 1)) end
+  print(string.format("%-20s %10s %9s %10s %9s", "program", "Minstr A", "change", "Mcycles A", "change"))
+  for _, key in ipairs(r.benches) do
+    local ca, cb = r.cell[key .. "\0" .. a], r.cell[key .. "\0" .. b]
+    if not (ca.mcyc and cb.mcyc) then die("no cycle counts (perf_event_paranoid > 2?)") end
+    local ins, cyc = cb.minstr / ca.minstr, cb.mcyc / ca.mcyc
+    sum.ins = sum.ins + math.log(ins); sum.cyc = sum.cyc + math.log(cyc); n = n + 1
+    local di, dc = ins - 1, cyc - 1
+    local note = ""
+    if math.abs(dc) >= QUICK_CYC then
+      note = (di * dc > 0 and math.abs(di) >= math.abs(dc) / 4) and " *" or " layout?"
+    end
+    if ca.cnoisy or cb.cnoisy then note = note .. " ~" end
+    print(string.format("%-20s %10.1f %9s %10.1f %9s%s", key, ca.minstr, pct(ins), ca.mcyc, pct(cyc), note))
+  end
+  print(string.format("%-20s %10s %9s %10s %9s", "geomean", "", pct(math.exp(sum.ins / n)), "",
+    pct(math.exp(sum.cyc / n))))
+  print(string.format("* cycles moved by >= %g%%; layout?: so, without a matching change of instructions " ..
+    "(probably code placement); ~: runs vary by > %g%%", 100 * QUICK_CYC, 100 * NOISE))
+end
+
 local cmd = arg[1]
 if cmd == "rows" then
   rows(arg[2], arg[3], arg[4], arg[5])
@@ -499,7 +526,9 @@ elseif cmd == "compare" then
   compare(arg[2], arg[3])
 elseif cmd == "value" then
   value(arg[2])
+elseif cmd == "quick" then
+  quick(arg[2], arg[3], arg[4])
 else
   die("usage: report.lua rows RAW ORDER RUNS [REF.tsv] | outputs REF.tsv | md FILE.tsv | " ..
-    "compare A.tsv B.tsv | value FILE.tsv")
+    "compare A.tsv B.tsv | value FILE.tsv | quick FILE.tsv A B")
 end

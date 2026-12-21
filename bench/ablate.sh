@@ -111,6 +111,7 @@ else
 fi
 
 tmp="$(mktemp -d)"; trap 'rm -rf "$tmp"' EXIT
+. "$ROOT/bench/lib/cpulock.sh"; cpulock bench
 taskset -pc "$cpu" $$ >/dev/null
 
 # min cycles of $runs runs of: env ASSIGN BIN FILE; output must equal $ref
