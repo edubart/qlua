@@ -153,6 +153,10 @@
 #define SIZE_CLASS_LARGE SIZE_CLASS_COUNT
 #define SIZE_CLASS_HUGE ((uint32_t)-1)
 
+//! Maximum size of an allocation: larger requests fail (return null) without overflowing the size
+//  arithmetic (size plus span header, alignment and mapping padding)
+#define MAX_ALLOC_SIZE (((size_t)-1) >> 1)
+
 ////////////
 ///
 /// Data types
@@ -1392,10 +1396,19 @@ static void*
 _rpmalloc_allocate_huge(heap_t* heap, size_t size) {
     rpmalloc_assert(heap, "No thread heap");
     _rpmalloc_heap_cache_adopt_deferred(heap, 0);
+    if (size > MAX_ALLOC_SIZE) {
+        errno = ENOMEM;
+        return 0;
+    }
     size += SPAN_HEADER_SIZE;
     size_t num_pages = size >> _memory_page_size_shift;
     if (size & (_memory_page_size - 1))
         ++num_pages;
+    //The page count is stored in a 32-bit field
+    if ((uint64_t)num_pages > (uint64_t)UINT32_MAX) {
+        errno = ENOMEM;
+        return 0;
+    }
     size_t align_offset = 0;
     span_t* span = (span_t*)_rpmalloc_mmap(num_pages * _memory_page_size, &align_offset);
     if (!span)
@@ -1427,6 +1440,15 @@ static void*
 _rpmalloc_aligned_allocate(heap_t* heap, size_t alignment, size_t size) {
     if (alignment <= SMALL_GRANULARITY)
         return _rpmalloc_allocate(heap, size);
+
+    if (alignment & (alignment - 1)) {
+        errno = EINVAL;
+        return 0;
+    }
+    if (size > MAX_ALLOC_SIZE) {
+        errno = ENOMEM;
+        return 0;
+    }
 
     if ((alignment <= SPAN_HEADER_SIZE) && (size < _memory_medium_size_limit)) {
         // If alignment is less or equal to span header size (which is power of two),
@@ -1483,6 +1505,11 @@ _rpmalloc_aligned_allocate(heap_t* heap, size_t alignment, size_t size) {
     size_t limit_pages = (_memory_span_size / _memory_page_size) * 2;
     if (limit_pages < (original_pages * 2))
         limit_pages = original_pages * 2;
+    //The page count is stored in a 32-bit field
+    if ((uint64_t)limit_pages > (uint64_t)UINT32_MAX) {
+        errno = ENOMEM;
+        return 0;
+    }
 
     size_t mapped_size, align_offset;
     span_t* span;
@@ -1655,7 +1682,8 @@ _rpmalloc_reallocate(heap_t* heap, void* p, size_t size, size_t oldsize, unsigne
             void* block = pointer_offset(span, SPAN_HEADER_SIZE);
             if (!oldsize)
                 oldsize = (current_spans * _memory_span_size) - (size_t)pointer_diff(p, block) - SPAN_HEADER_SIZE;
-            if ((current_spans >= num_spans) && (total_size >= (oldsize / 2))) {
+            //(total_size wraps around for sizes near SIZE_MAX)
+            if ((size <= LARGE_SIZE_LIMIT) && (current_spans >= num_spans) && (total_size >= (oldsize / 2))) {
                 //Still fits in block, never mind trying to save memory, but preserve data if alignment changed
                 if ((p != block) && !(flags & RPMALLOC_NO_PRESERVE))
                     memmove(block, p, oldsize);
@@ -1672,7 +1700,8 @@ _rpmalloc_reallocate(heap_t* heap, void* p, size_t size, size_t oldsize, unsigne
             void* block = pointer_offset(span, SPAN_HEADER_SIZE);
             if (!oldsize)
                 oldsize = (current_pages * _memory_page_size) - (size_t)pointer_diff(p, block) - SPAN_HEADER_SIZE;
-            if ((current_pages >= num_pages) && (num_pages >= (current_pages / 2))) {
+            //(total_size wraps around for sizes near SIZE_MAX)
+            if ((size <= MAX_ALLOC_SIZE) && (current_pages >= num_pages) && (num_pages >= (current_pages / 2))) {
                 //Still fits in block, never mind trying to save memory, but preserve data if alignment changed
                 if ((p != block) && !(flags & RPMALLOC_NO_PRESERVE))
                     memmove(block, p, oldsize);
@@ -1949,6 +1978,10 @@ rpfree(void* ptr) {
 RPMALLOC_ALLOCATOR void*
 rpcalloc(size_t num, size_t size) {
     size_t total;
+    if (num && (size > MAX_ALLOC_SIZE / num)) {
+        errno = ENOMEM;
+        return 0;
+    }
     total = num * size;
     void* block = _rpmalloc_allocate(_memory_thread_heap, total);
     if (block)
@@ -1975,6 +2008,10 @@ rpaligned_alloc(size_t alignment, size_t size) {
 RPMALLOC_ALLOCATOR void*
 rpaligned_calloc(size_t alignment, size_t num, size_t size) {
     size_t total;
+    if (num && (size > MAX_ALLOC_SIZE / num)) {
+        errno = ENOMEM;
+        return 0;
+    }
     total = num * size;
     void* block = rpaligned_alloc(alignment, total);
     if (block)
