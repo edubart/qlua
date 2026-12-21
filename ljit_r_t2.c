@@ -7,8 +7,9 @@
 ** Overview (see also ljit_t2.h and ljit_s_t2.c):
 ** 1. luaJ_t2_select (tier-1 compile time): every innermost loop closed by
 **    a JMP back or a FORLOOP whose body only has opcodes tier 2 knows
-**    becomes a candidate; its back-edge gets the t2_JMP/t2_FORLOOP
-**    stencil, patched with the address of its JitT2Ref.
+**    becomes a candidate; the TARGET holes of its tier-1 back-edge go to
+**    an out-of-line t2_probe, patched with the address of its JitT2Ref
+**    (and patched back to the loop head once the loop is given up).
 ** 2. luaJ_h_t2enter (first back-edge): the tags of the live frame give
 **    the entry types; a forward dataflow over the body computes the type
 **    of every slot at every pc (INT, FLT, or UNK = kept in memory); any
@@ -63,6 +64,9 @@ static void t2_dropdeps (JitT2Proto *tp);
 #define T2_SCRATCH	7
 #define T2_MAXTRIES	4	/* compilations of a region on speculation failures */
 #define T2_NRETRY	6	/* compiles retried after a rejection */
+/* back-edges before retry 'n': the probe costs about 10 instructions per
+   iteration while it counts down (all 6: 64K iterations) */
+#define T2_COOLDOWN(n)	(1024u << (n))
 
 /* slot types */
 #define TY_UNK		0	/* in memory (any value) */
@@ -207,27 +211,26 @@ void *luaJ_t2_select (JitCtx *J) {
     tp->t1st[2 * pc + 1] = J->pcinfo[pc].post;
   }
   tp->p = (Proto *)p;
+  tp->js = J->js;
   for (pc = 0; pc < J->sizecode; pc++) {
     Instruction i = J->code[pc];
     OpCode op = GET_OPCODE(i);
-    int h = -1, st = JIT_ST_NONE;
-    if (op == OP_FORLOOP) { h = pc + 1 - GETARG_Bx(i); st = JIT_ST_t2_FORLOOP; }
+    int h = -1;
+    if (op == OP_FORLOOP) h = pc + 1 - GETARG_Bx(i);
     else if (op == OP_JMP && sj(i) < 0 &&
-             !(pc > 0 && iscmpop(GET_OPCODE(J->code[pc - 1])))) {
-      h = pc + 1 + sj(i); st = JIT_ST_t2_JMP;
-    }
+             !(pc > 0 && iscmpop(GET_OPCODE(J->code[pc - 1]))))
+      h = pc + 1 + sj(i);
     if (h >= 0 && precheck(J, h, pc)) {
       JitT2Ref *r = &tp->r[tp->n++];
       r->head = h; r->end = pc;
       r->isfor = (op == OP_FORLOOP);
       r->owner = tp;
       r->state = T2S_NEW;
-      J->pcinfo[pc].st = st;
+      /* (the back-edge keeps its tier-1 stencil; ljit.c sends its TARGET
+         holes to a t2_probe item) */
       t2stats.ncand++;
-      /* (a for loop is entered at its FORPREP too, once compiled) */
-      if (r->isfor && h > 0 && GET_OPCODE(J->code[h - 1]) == OP_FORPREP &&
-          J->pcinfo[h - 1].st == JIT_ST_FORPREP)
-        J->pcinfo[h - 1].st = JIT_ST_t2_FORPREP;
+      /* (a for loop is entered at its FORPREP too, once compiled: ljit.c
+         sends that FORPREP's CONT holes to a t2_fprobe item) */
     }
   }
   return tp;
@@ -359,6 +362,8 @@ typedef struct R2 {
   int iscr, fscr;       /* scratch registers (-1: nothing spilled) */
   int nco;              /* items of call-out write-backs and reloads */
   unsigned char *intr;  /* [nb]: intrinsic CALL kind (t2_intrprep), or 0 */
+  int ncall;            /* call-outs that are calls */
+  int ncold;            /* calls not inlined: callee not compiled yet */
 } R2;
 
 #define fail(R,msg)	((R)->why = (msg), 0)
@@ -1027,6 +1032,7 @@ static int lowercallout (R2 *R, int pc, const unsigned char *in) {
   it = R->nitems;
   if (!flush(R, in)) return 0;
   R->nco += R->nitems - it;
+  if (op == OP_CALL) R->ncall++;
   main = newitem(R, st);
   if (main < 0) return 0;
   post = -1;
@@ -1254,7 +1260,10 @@ static int t2_inlprep (R2 *R) {
     f = clLvalue(fv)->p;
     if (!inlok(f, nargs)) continue;
     /* compiled, so that freeing it calls luaJ_t2_protofree */
-    if (f->jit == NULL && !luaJ_compile(R->L, (Proto *)f)) continue;
+    /* (not compiled yet: try again later, once tier 1 has compiled it
+       from a live frame; compiling it here, without type hints, gives it
+       slower tier-1 code for all its other calls) */
+    if (f->jit == NULL) { R->ncold++; continue; }
     if (A + 1 + f->maxstacksize > 255) continue;
     R->inl[pc - R->h] = f;
     if (A + 1 + f->maxstacksize > ns) ns = A + 1 + f->maxstacksize;
@@ -2358,9 +2367,15 @@ static int emitregion (R2 *R, CallInfo *ci) {
     if (!lower(R, pc)) return 0;
   }
   /* a body dominated by the write-backs and reloads of its call-outs
-     runs slower than its tier-1 code (e.g. field accesses on every line) */
+     runs slower than its tier-1 code (e.g. field accesses on every line);
+     so does any body with a call that is not inlined: the call costs
+     what it costs either way, the write-back and reload come on top
+     (M13: closures, json, heapsort, strings ran 0.3-5% more instructions
+     with such regions than without tier 2) */
   if (R->nco * 3 > R->nitems * 2)
     return fail(R, "call-out overhead");
+  if (R->ncall > 0)
+    return fail(R, "call not inlined");
   /* the FORPREP entry (JitT2Ref.entry2): the same guards and loads,
      failing to the tier-1 head without counting a deopt */
   e2 = R->nitems;
@@ -2548,6 +2563,40 @@ static int t2_regalloc (R2 *R, int ty) {
 }
 
 
+/* (before the dataflow) every CALL of the body is inlined or an
+   intrinsic: else the region is rejected anyway ('emitregion') */
+static int t2_callfree (R2 *R) {
+  int pc;
+  for (pc = R->h; pc <= R->e; pc++)
+    if (GET_OPCODE(R->code[pc]) == OP_CALL &&
+        !(R->inl != NULL && R->inl[pc - R->h] != NULL) &&
+        !(R->intr != NULL && R->intr[pc - R->h] != 0))
+      return fail(R, R->ncold ? "callee not compiled" : "call not inlined");
+  return 1;
+}
+
+
+/*
+** Rejections that do not depend on the types of the live frame: the
+** same loop is rejected again whatever the frame holds, so it is never
+** retried (and its probe is removed).
+*/
+static int t2_final (const char *why) {
+  static const char *const structural[] = {
+    "call-out overhead", "call not inlined", "spilled loop or inlined value",
+    "spilled inner loop",
+    "frame size", "missing stencil", "call-out stencil", "call: opcode",
+    "call: no return", "for loop not nested", "inner FORLOOP",
+    "inner back jump", "opcode", "arith op", "constant divisor 0 or -1",
+    "call-out hole", "unknown hole", "unresolved", "no code space", NULL
+  };
+  int k;
+  for (k = 0; structural[k] != NULL; k++)
+    if (strcmp(why, structural[k]) == 0) return 1;
+  return 0;
+}
+
+
 static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   const Proto *p = r->owner->p;
   StkId base = ci->func.p + 1;
@@ -2565,6 +2614,7 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   if (R.ns <= 0 || R.ns > 255) { R.why = "frame size"; goto done; }
   if ((R.ns = t2_inlprep(&R)) < 0) goto done;
   if (!t2_intrprep(&R)) goto done;
+  if (!t2_callfree(&R)) goto done;
   R.st = (unsigned char *)calloc((size_t)R.nb, (size_t)R.ns);
   R.vis = (unsigned char *)calloc((size_t)R.nb, 1);
   R.live = (unsigned char *)calloc((size_t)R.nb, (size_t)R.ns);
@@ -2621,6 +2671,10 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
     t2stats.ncompiled++;
     if (R.iscr >= 0 || R.fscr >= 0) t2stats.nspill++;
   }
+  if (!ok && t2_final(R.why)) {  /* never again */
+    R.retry = 0;
+    r->nretry = T2_NRETRY;
+  }
   if (!ok && R.retry && r->ntries < T2_MAXTRIES) {
     r->ntries++;
     r->retry = 1;
@@ -2670,10 +2724,12 @@ void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r) {
       r->state = T2S_NEW;
     }
     else if (G(L)->jit != NULL && r->nretry < T2_NRETRY) {  /* later, again */
-      r->cooldown = 1024u << (2 * r->nretry);
+      r->cooldown = T2_COOLDOWN(r->nretry);
       r->nretry++;
       r->state = T2S_NEW;
     }
+    else if (G(L)->jit != NULL)  /* given up: plain tier-1 back-edge */
+      luaJ_t2_unprobe(r);
     return NULL;
   }
   r->state = T2S_ON;
@@ -2688,10 +2744,11 @@ void luaJ_h_t2deopt (JitT2Ref *r, int reason) {
     r->entry = NULL;
     r->state = T2S_OFF;
     if (!r->dead && r->nretry < T2_NRETRY) {  /* compile again, later */
-      r->cooldown = 1024u << (2 * r->nretry);
+      r->cooldown = T2_COOLDOWN(r->nretry);
       r->nretry++;
       r->state = T2S_NEW;
     }
+    else luaJ_t2_unprobe(r);  /* given up: plain tier-1 back-edge */
   }
 }
 

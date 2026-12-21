@@ -54,6 +54,15 @@
 #define T2D_TYPE	3	/* loaded value of an unexpected type */
 #define T2D_N		4
 
+/* where a tier-1 item's holes 'hole' were sent to a probe (ljit.c) */
+typedef struct JitT2Probe {
+  unsigned char *code, *cold;  /* hot and image-based cold addresses, or
+                                  NULL: no probe (or already removed) */
+  uint32_t size;               /* hot bytes kept (tail jump stripped) */
+  int st, hole;                /* its stencil; the hole kind */
+  void *to;                    /* the address without the probe */
+} JitT2Probe;
+
 /* one candidate loop (C heap; the address is patched into the tier-1
    back-edge stencil, so it never moves) */
 typedef struct JitT2Ref {
@@ -80,6 +89,14 @@ typedef struct JitT2Ref {
      not NULL: its guards fail to the tier-1 head, uncounted (the body
      has not run yet, so the types may still be those before the loop) */
   void *entry2;
+  /* probes: [0] the tier-1 back-edge (whatever stencil tier 1 chose for
+     the JMP or FORLOOP): its TARGET holes go to the out-of-line probe
+     t2_probe (ljit_s_t2.c), which enters or compiles the region; [1] the
+     loop's FORPREP: its CONT holes go to t2_fprobe, which enters the
+     compiled region.  Once the loop is given up, luaJ_t2_unprobe patches
+     those holes back to the loop head, so the loop costs what it costs
+     without tier 2 */
+  JitT2Probe probe[2];
 } JitT2Ref;
 
 typedef struct JitT2Old {
@@ -93,6 +110,7 @@ typedef struct JitT2Proto {
   int n;
   int *t1st;      /* [2 * sizecode]: tier-1 stencil and POST companion of
                      each pc (call-outs run them inside regions) */
+  struct JitState *js;  /* (luaJ_t2_unprobe) */
   JitT2Ref r[1];  /* [n] */
 } JitT2Proto;
 
@@ -108,6 +126,8 @@ __attribute__((visibility("hidden"))) extern uint64_t luaJ_t2_ref (void *t2, int
 __attribute__((visibility("hidden"))) extern void luaJ_t2_free (struct JitState *js, void *t2);
 __attribute__((visibility("hidden"))) extern void luaJ_t2_printstats (void);
 __attribute__((visibility("hidden"))) extern void luaJ_t2_protofree (Proto *f);
+/* by ljit.c, for ljit_r_t2.c */
+__attribute__((visibility("hidden"))) extern void luaJ_t2_unprobe (JitT2Ref *r);
 
 #endif
 

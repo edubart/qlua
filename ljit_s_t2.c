@@ -23,7 +23,8 @@
 **   t2_ldf_<d>, t2_ldi_<d>  guard the tag of slot RA and load (X0 fails)
 **   t2_stf_<d>, t2_sti_<d>  write slot RA (value + tag)
 **   t2_poll, t2_jmp, t2_forloop_<c>_<x>, t2_fforloop_<x>, t2_test[n]
-** Tier-1 ABI: t2_JMP, t2_FORLOOP (back-edges that enter regions),
+** Tier-1 ABI: t2_probe, t2_fprobe (back-edges and FORPREPs that enter
+**   regions),
 **   t2_deopt (count, then TARGET).
 */
 
@@ -751,93 +752,22 @@ LUAJ_HELPER void luaJ_h_t2deopt (JitT2Ref *r, int reason);
   JIT_GOTO(TARGET); }
 
 
-/* OP_JMP backward closing a region candidate */
-JIT_STENCIL(t2_JMP) {
-  JIT_POLL(XT);
+/* out-of-line probe of a region candidate: the TARGET holes of its
+   tier-1 back-edge (JMP__back, FORLOOP, ...: after their trap poll) come
+   here until the loop is rejected for good (luaJ_t2_unprobe) */
+JIT_STENCIL(t2_probe) {
   T2_ENTER();
 }
 
 
-/* OP_FORLOOP closing a region candidate (FORLOOP of ljit_s_loop.c) */
-JIT_STENCIL(t2_FORLOOP) {
-  StkId ra = JIT_RA;
-  if (jit_likely(ttisinteger(s2v(ra + 1)))) {  /* integer loop? */
-    lua_Unsigned count = l_castS2U(ivalue(s2v(ra)));
-    if (jit_likely(count > 0)) {  /* still more iterations? */
-      lua_Integer step = ivalue(s2v(ra + 1));
-      lua_Integer idx = ivalue(s2v(ra + 2));  /* control variable */
-      chgivalue(s2v(ra), l_castU2S(count - 1));  /* update counter */
-      idx = intop(+, idx, step);  /* add step to index */
-      chgivalue(s2v(ra + 2), idx);  /* update control variable */
-      JIT_POLL(XT);
-      T2_ENTER();
-    }
-  }
-  else {  /* float loop ('floatforloop' of lvm.c) */
-    lua_Number step = fltvalue(s2v(ra + 1));
-    lua_Number limit = fltvalue(s2v(ra));
-    lua_Number idx = fltvalue(s2v(ra + 2));  /* control variable */
-    idx = luai_numadd(L, idx, step);  /* increment index */
-    if (luai_numlt(0, step) ? luai_numle(idx, limit)
-                            : luai_numle(limit, idx)) {
-      chgfltvalue(s2v(ra + 2), idx);  /* update control variable */
-      JIT_POLL(XT);
-      T2_ENTER();
-    }
-  }
-  JIT_NEXT();  /* loop is over */
-}
-
-
-LUAJ_HELPER int luaJ_h_forprep (lua_State *L, StkId ra) LUAJ_COLD;
-
-/* OP_FORPREP of a region candidate closed by its FORLOOP (FORPREP of
-   ljit_s_loop.c): when the loop runs and its region is compiled, enter
-   it at the head (the first iteration runs in the region too); never
-   compiles (the body has not run yet: its slots hold nothing typical) */
-JIT_STENCIL(t2_FORPREP) {
-  StkId ra = JIT_RA;
-  TValue *pinit = s2v(ra);
-  TValue *plimit = s2v(ra + 1);
-  TValue *pstep = s2v(ra + 2);
-  if (jit_likely(ttisinteger(pinit) && ttisinteger(pstep) &&
-                 ttisinteger(plimit))) {
-    lua_Integer init = ivalue(pinit);
-    lua_Integer step = ivalue(pstep);
-    lua_Integer limit = ivalue(plimit);
-    lua_Unsigned count;
-    if (jit_likely(step > 0)) {
-      if (init > limit)
-        JIT_GOTO(TARGET);  /* skip the loop */
-      count = l_castS2U(limit) - l_castS2U(init);
-      if (step != 1) {
-        lua_Unsigned d = l_castS2U(step);
-        __asm__("" : "+r"(d));
-        count /= d;
-      }
-    }
-    else if (step < 0) {
-      if (init < limit)
-        JIT_GOTO(TARGET);  /* skip the loop */
-      count = l_castS2U(init) - l_castS2U(limit);
-      count /= l_castS2U(-(step + 1)) + 1u;
-    }
-    else
-      goto slow;  /* step zero: error raised by the helper */
-    chgivalue(s2v(ra), l_castU2S(count));
-    setivalue(s2v(ra + 1), step);
-    chgivalue(s2v(ra + 2), init);
-  }
-  else {
-   slow:
-    JIT_SAVESTATE();  /* in case of errors */
-    if (luaJ_h_forprep(L, ra))
-      JIT_GOTO(TARGET);  /* skip the loop */
-  }
-  {
-    JitT2Ref *r_ = (JitT2Ref *)JIT_U64(T2REF);
-    if (jit_likely(r_->entry != NULL) && !ci->u.l.trap) JIT_JUMP(r_->entry2);
-  }
+/* out-of-line probe of the FORPREP of a region candidate closed by its
+   FORLOOP: the CONT holes of its tier-1 stencil (the loop runs) come here;
+   when the region is compiled, enter it at the head (the first iteration
+   runs in the region too); never compiles (the body has not run yet: its
+   slots hold nothing typical); CONT: the tier-1 head */
+JIT_STENCIL(t2_fprobe) {
+  JitT2Ref *r_ = (JitT2Ref *)JIT_U64(T2REF);
+  if (jit_likely(r_->entry != NULL) && !ci->u.l.trap) JIT_JUMP(r_->entry2);
   JIT_NEXT();
 }
 

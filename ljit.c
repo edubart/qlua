@@ -434,7 +434,7 @@ static int setprot (JitState *js, uint32_t off, size_t size, int prot) {
 #define LOOP_MAXPAD	8
 
 /* code references (what a code hole points to) */
-enum { R_PC, R_XSTUB, R_XCSTUB, R_POST, R_NEXT };
+enum { R_PC, R_XSTUB, R_XCSTUB, R_POST, R_NEXT, R_PROBE };
 
 /* items of the code stream */
 enum { I_ENTRY, I_COUNT, I_MAIN, I_POST, I_OOL, I_XSTUB, I_XCSTUB };
@@ -456,6 +456,9 @@ typedef struct Comp {
   int *postit;   /* [n] item index of POST of pc, or -1 */
   int *xstub;    /* [n] item index of exit stub before pc, or -1 */
   int *xcstub;   /* [n] item index of J_CONT exit stub before pc, or -1 */
+  int *probe;    /* [n] item index of the t2_probe of a back-edge pc or
+                    the t2_fprobe of a FORPREP pc, or -1 (NULL: no tier-2
+                    candidates) */
   size_t ksize;  /* bytes of the constant pool in the data block */
 } Comp;
 
@@ -789,6 +792,11 @@ static int coderef (Comp *C, const Item *it, int h, int *rpc) {
     *rpc = 0;
     return R_PC;
   }
+  if (it->role == I_MAIN && C->probe != NULL && C->probe[pc] >= 0 &&
+      h == (GET_OPCODE(i) == OP_FORPREP ? JIT_HOLE_CONT : JIT_HOLE_TARGET)) {
+    *rpc = pc;  /* tier-2 candidate back-edge or FORPREP */
+    return R_PROBE;
+  }
   switch (h) {
     case JIT_HOLE_CONT:
       t = (isarith(GET_OPCODE(i)) ? pc + 2 : pc + 1 + ext);
@@ -828,6 +836,7 @@ static int resolve (Comp *C, int itidx, int kind, int t) {
     case R_XSTUB: return C->xstub[t];
     case R_XCSTUB: return C->xcstub[t];
     case R_POST: return C->postit[t] >= 0 ? C->postit[t] : C->xstub[t];
+    case R_PROBE: return C->probe[t];
     default: return itidx + 1;  /* R_NEXT */
   }
 }
@@ -946,6 +955,9 @@ static int strippable (Comp *C, int it) {
   int kind, t;
   if (s->tail_hole < 0 || it + 1 >= C->nitems)
     return 0;
+  if (C->probe != NULL && C->probe[C->items[it].pc] >= 0 &&
+      C->items[it].role == I_MAIN)
+    return 0;  /* (its TARGET jumps are patched later: keep them all) */
   kind = coderef(C, &C->items[it], s->tail_hole, &t);
   return resolve(C, it, kind, t) == it + 1;
 }
@@ -1027,6 +1039,64 @@ static void dumpcode (Comp *C, JitProto *jp, size_t codesize) {
 }
 
 
+/*
+** Tier-2 probes: the back-edge of each region candidate keeps its tier-1
+** stencil, but its TARGET holes resolve to an out-of-line t2_probe item
+** of the same pc (whose own TARGET is the loop head); likewise the CONT
+** holes of the FORPREP of a candidate for loop go to a t2_fprobe (whose
+** CONT is the loop head).  The probes enter (t2_probe: or compile) the
+** region; when tier 2 gives the loop up, luaJ_t2_unprobe patches those
+** holes to the loop head.
+*/
+static int t2probes (Comp *C) {
+  JitT2Proto *tp = (JitT2Proto *)C->J.t2;
+  int n = C->J.sizecode, i, pc;
+  C->probe = (int *)malloc(sizeof(int) * (size_t)n);
+  if (C->probe == NULL) return 0;
+  for (pc = 0; pc < n; pc++) C->probe[pc] = -1;
+  for (i = 0; i < tp->n; i++) {
+    const JitT2Ref *r = &tp->r[i];
+    int e = r->end, f = r->head - 1;
+    if (C->first[e] < 0 || C->J.pcinfo[e].st == JIT_ST_exit) continue;
+    C->probe[e] = additem(C, JIT_ST_t2_probe, e, I_OOL);
+    if (C->probe[e] < 0) return 0;
+    if (r->isfor && f >= 0 && GET_OPCODE(C->J.code[f]) == OP_FORPREP &&
+        C->J.pcinfo[f].st == JIT_ST_FORPREP && C->first[f] >= 0) {
+      C->probe[f] = additem(C, JIT_ST_t2_fprobe, f, I_OOL);
+      if (C->probe[f] < 0) return 0;
+    }
+  }
+  return 1;
+}
+
+/* (after pass 2) where the probed items are, for luaJ_t2_unprobe */
+static void t2probed (Comp *C, JitProto *jp) {
+  JitT2Proto *tp = (JitT2Proto *)C->J.t2;
+  const JitStencil *S = C->js->set->st;
+  int it, i;
+  for (it = 0; it < C->nitems; it++) {
+    const Item *item = &C->items[it];
+    int pc = item->pc, t, kind, isprep, h;
+    JitT2Probe *pr;
+    if (item->role != I_MAIN || C->probe[pc] < 0) continue;
+    isprep = (GET_OPCODE(C->J.code[pc]) == OP_FORPREP);
+    for (i = 0; i < tp->n; i++)
+      if (isprep ? (tp->r[i].isfor && tp->r[i].head - 1 == pc)
+                 : tp->r[i].end == pc) break;
+    if (i == tp->n) continue;
+    h = isprep ? JIT_HOLE_CONT : JIT_HOLE_TARGET;
+    pr = &tp->r[i].probe[isprep];
+    kind = coderef(C, &C->items[C->probe[pc]], h, &t);
+    pr->to = jp->code + C->items[resolve(C, C->probe[pc], kind, t)].off;
+    pr->code = jp->code + item->off;
+    pr->cold = jp->code + item->coff - S[item->st].size;
+    pr->size = item->size;
+    pr->st = item->st;
+    pr->hole = h;
+  }
+}
+
+
 static void freejp (JitState *js, JitProto *jp) {
   if (jp->codesize) heapfree(&js->code, jp->codeoff, jp->codesize);
   if (jp->datasize) heapfree(&js->data, jp->dataoff, jp->datasize);
@@ -1049,7 +1119,7 @@ static int compile (lua_State *L, JitState *js, Proto *p,
   C.js = js;
   C.J.L = L; C.J.p = p; C.J.code = p->code; C.J.sizecode = n;
   C.J.js = js;
-  C.maxitems = 4 * n + 4;
+  C.maxitems = 5 * n + 4;  /* (+ tier-2 probes) */
   C.J.pcinfo = (JitPcInfo *)calloc((size_t)n, sizeof(JitPcInfo));
   C.items = (Item *)calloc((size_t)C.maxitems, sizeof(Item));
   C.first = (int *)malloc(sizeof(int) * 4 * (size_t)n);
@@ -1098,6 +1168,7 @@ static int compile (lua_State *L, JitState *js, Proto *p,
     if (pi->st == JIT_ST_exit) C.xstub[pc] = it;
     else js->nnative[GET_OPCODE(p->code[pc])]++;
   }
+  if (C.J.t2 != NULL && !t2probes(&C)) goto done;
   if (C.nitems >= C.maxitems || !needstubs(&C, 0, C.nitems))
     goto done;
   for (pc = 0; pc < n; pc++) {  /* EXTRAARG: re-enter at its owner */
@@ -1180,6 +1251,7 @@ static int compile (lua_State *L, JitState *js, Proto *p,
   if (!ok) goto done;
   for (pc = 0; pc < n; pc++)
     jp->pcmap[pc] = C.items[C.first[pc]].off;
+  if (C.probe != NULL) t2probed(&C, jp);
   if (js->dump) dumpcode(&C, jp, coldend);
   p->jit = jp;
   p->jit_entry = jp->code + C.items[entryit].off;
@@ -1192,6 +1264,7 @@ static int compile (lua_State *L, JitState *js, Proto *p,
   free(C.J.pcinfo);
   free(C.items);
   free(C.first);
+  free(C.probe);
   return ok;
 }
 
@@ -1344,6 +1417,53 @@ int luaJ_codeseal (lua_State *L, unsigned char *code, size_t size) {
 void luaJ_codefree (struct JitState *js, unsigned char *code, size_t size) {
   heapfree(&js->code, (uint32_t)(code - js->arena), size);
 }
+
+/* tier 2 gave the loop of 'r' up: its back-edge and FORPREP go to the
+   loop head directly from now on (see t2probes) */
+void luaJ_t2_unprobe (JitT2Ref *r) {
+  JitState *js = r->owner->js;
+  int p;
+  if (js == NULL || !js->on) return;
+  for (p = 0; p < 2; p++) {
+    JitT2Probe *pr = &r->probe[p];
+    const JitStencil *s;
+    unsigned char *lo = NULL, *hi = NULL;
+    int k;
+    if (pr->code == NULL) continue;
+    s = &js->set->st[pr->st];
+    for (k = 0; k < 2; k++) {  /* 0: extent; 1: patch */
+      int i;
+      for (i = 0; i < s->nrel; i++) {
+        const JitReloc *R = &s->rel[i];
+        unsigned char *P;
+        if (R->target != JIT_T_HOLE || R->id != pr->hole ||
+            (R->offset >= pr->size && R->offset < s->size))
+          continue;
+        P = (R->offset < s->size ? pr->code : pr->cold) + R->offset;
+        if (k == 0) {
+          if (lo == NULL || P < lo) lo = P;
+          if (hi == NULL || P + 8 > hi) hi = P + 8;
+        }
+        else if (!jit_arch_patch(P, R->kind, (uint64_t)(uintptr_t)pr->to +
+                                             (uint64_t)(int64_t)R->addend))
+          lua_assert(0);  /* (it was patched once with a target as near) */
+      }
+      if (lo == NULL) break;
+      if (k == 0 && !setprot(js, (uint32_t)(lo - js->arena),
+                             (size_t)(hi - lo), PROT_READ | PROT_WRITE))
+        return;  /* (keeps probing) */
+    }
+    pr->code = NULL;
+    if (lo == NULL) continue;
+    jit_arch_flush(lo, (size_t)(hi - lo));
+    if (!setprot(js, (uint32_t)(lo - js->arena), (size_t)(hi - lo),
+                 PROT_READ | PROT_EXEC)) {
+      js->on = 0;
+      return;
+    }
+  }
+}
+
 
 /* patch relocation 'R' of stencil 's', whose main part was copied at
    'code' and whose cold part (if any) at 'cold' + s->size (image-based,
