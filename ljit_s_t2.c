@@ -279,60 +279,6 @@ T2_STENCIL(sti_##d) { setivalue(JIT_vRA, I(d)); T2_NEXT(); }
 T2_FD(LDF_D, x)
 T2_ID(LDI_D, x)
 
-/* spilled pairs (typed in memory, no register): unchecked loads of slot
-   RA, and second operands read from slot RB (the tag is known) */
-#define T2_MI	ivalue(JIT_vRB)
-#define T2_MF	fltvalue(JIT_vRB)
-#define LMF_D(x,d)  \
-T2_STENCIL(lmf_##d) { F(d) = fltvalue(JIT_vRA); T2_NEXT(); }  \
-T2_STENCIL(fcvtm_##d) { F(d) = cast_num(ivalue(JIT_vRA)); T2_NEXT(); }
-#define LMI_D(x,d)  \
-T2_STENCIL(lmi_##d) { I(d) = ivalue(JIT_vRA); T2_NEXT(); }
-T2_FD(LMF_D, x)
-T2_ID(LMI_D, x)
-
-#define FOPM_D(op,d)  \
-T2_STENCIL(fop_##op##_##d##_m) { F(d) = FX_##op(F(d), T2_MF); T2_NEXT(); }  \
-T2_STENCIL(fop_##op##_##d##_mi) { F(d) = FX_##op(F(d), cast_num(T2_MI)); T2_NEXT(); }
-T2_FD(FOPM_D, add)
-T2_FD(FOPM_D, sub)
-T2_FD(FOPM_D, mul)
-T2_FD(FOPM_D, div)
-T2_FD(FOPM_D, rsub)
-T2_FD(FOPM_D, rdiv)
-#define FOPMR_D(op,d)  \
-T2_STENCIL(fop_##op##_##d##_m) { F(d) = FX_##op(F(d), T2_MF); T2_NEXT(); }
-T2_FD(FOPMR_D, radd)
-T2_FD(FOPMR_D, rmul)
-
-#define IOPM_D(op,d)  \
-T2_STENCIL(iop_##op##_##d##_m) { I(d) = IX_##op(I(d), T2_MI); T2_NEXT(); }
-T2_ID(IOPM_D, add)
-T2_ID(IOPM_D, sub)
-T2_ID(IOPM_D, rsub)
-T2_ID(IOPM_D, mul)
-T2_ID(IOPM_D, band)
-T2_ID(IOPM_D, bor)
-T2_ID(IOPM_D, bxor)
-T2_ID(IOPM_D, shl)
-T2_ID(IOPM_D, shr)
-T2_ID(IOPM_D, rshl)
-T2_ID(IOPM_D, rshr)
-T2_ID(IOPM_D, mod)
-T2_ID(IOPM_D, rmod)
-T2_ID(IOPM_D, idiv)
-T2_ID(IOPM_D, ridiv)
-
-T2_STENCIL(idivchk_m) {
-  if (jit_unlikely(l_castS2U(T2_MI) + 1u <= 1u)) T2_GOTO(X0);
-  T2_NEXT(); }
-
-#define FCMPM_A(c,a)	T2_STENCIL(fcmp_##c##_##a##_m) CMP_BODY(c, F(a), T2_MF)
-#define ICMPM_A(c,a)	T2_STENCIL(icmp_##c##_##a##_m) CMP_BODY(c, I(a), T2_MI)
-#define CMPSM(c)	T2_FD(FCMPM_A, c) T2_ID(ICMPM_A, c)
-
-CMPSM(lt) CMPSM(le) CMPSM(eq) CMPSM(nlt) CMPSM(nle) CMPSM(neq)
-
 /* entry guard of a slot typed at the head but kept in memory */
 T2_STENCIL(chki) { if (jit_unlikely(!ttisinteger(JIT_vRA))) T2_GOTO(X0); T2_NEXT(); }
 T2_STENCIL(chkf) { if (jit_unlikely(!ttisfloat(JIT_vRA))) T2_GOTO(X0); T2_NEXT(); }

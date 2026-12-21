@@ -80,7 +80,6 @@ LUAJ_HELPER void luaJ_h_t2deopt (JitT2Ref *r, int reason);
 /* process-wide statistics */
 static struct {
   unsigned long ncand, ncompiled, nrejected, nentry, ndeopt[T2D_N];
-  unsigned long nspill;  /* compiled regions with spilled pairs */
   char lastreject[64];
 } t2stats;
 
@@ -218,11 +217,11 @@ void luaJ_t2_free (struct JitState *js, void *t2) {
 void luaJ_t2_printstats (void) {
   fprintf(stderr, "[jit] tier2: candidates %lu, compiled %lu, rejected %lu"
           " (last: %s); entries %lu; deopts: miss %lu, arith %lu, "
-          "table %lu, type %lu; spilling %lu\n", t2stats.ncand,
+          "table %lu, type %lu\n", t2stats.ncand,
           t2stats.ncompiled,
           t2stats.nrejected, t2stats.lastreject[0] ? t2stats.lastreject : "-",
           t2stats.nentry, t2stats.ndeopt[T2D_MISS], t2stats.ndeopt[T2D_ARITH],
-          t2stats.ndeopt[T2D_TABLE], t2stats.ndeopt[T2D_TYPE], t2stats.nspill);
+          t2stats.ndeopt[T2D_TABLE], t2stats.ndeopt[T2D_TYPE]);
 }
 
 /* }====================================================== */
@@ -289,11 +288,6 @@ typedef struct R2 {
   int retry;            /* rejected on a speculation: compile again later */
   int curpc;            /* instruction being lowered, and its in-state */
   const unsigned char *curin;
-  /* spilling: pairs (slot, type) without a register stay typed in memory
-     (value and tag always current); results are computed in the scratch
-     register of their class and stored */
-  unsigned *wcnt;       /* [2 * ns]: weighted uses of (slot, INT/FLT) */
-  int iscr, fscr;       /* scratch registers (-1: nothing spilled) */
 } R2;
 
 #define fail(R,msg)	((R)->why = (msg), 0)
@@ -513,7 +507,6 @@ static int spectable (R2 *R, int pc, int tslot) {
 /* operands */
 typedef struct Opnd {
   int isk;            /* constant */
-  int mem;            /* spilled: typed in memory, no register (emission) */
   int ty;             /* TY_INT / TY_FLT */
   int slot;
   lua_Integer i; lua_Number n;
@@ -521,34 +514,9 @@ typedef struct Opnd {
 
 static void def (R2 *R, int slot, int ty);
 
-/* a use or def of the pair (slot, ty) in the mark pass: weight for the
-   register assignment (t2_regalloc) */
-static void t2_count (R2 *R, int slot, int ty) {
-  unsigned *w = &R->wcnt[2 * slot + (ty == TY_FLT)];
-  if (*w < 0x40000000u) (*w)++;
-}
-
-/* is the pair (slot, ty) spilled (typed in memory, no register)? */
-static int t2_spilled (R2 *R, int slot, int ty) {
-  return (ty == TY_INT ? R->ireg[slot] : R->freg[slot]) < 0;
-}
-
-/* register to compute the value of (slot, ty) into: its own, or the
-   scratch register of its class when spilled (stored by t2_dstore) */
-static int t2_dreg (R2 *R, int slot, int ty) {
-  if (ty == TY_INT) return R->ireg[slot] >= 0 ? R->ireg[slot] : R->iscr;
-  return R->freg[slot] >= 0 ? R->freg[slot] : R->fscr;
-}
-
-/* after computing (slot, ty) into t2_dreg: store it when spilled */
-static int t2_dstore (R2 *R, int slot, int ty) {
-  int it;
-  if (!R->emit || !t2_spilled(R, slot, ty)) return 1;
-  it = newitem(R, ty == TY_INT ? stidx("t2_sti_%d", R->iscr)
-                               : stidx("t2_stf_%d", R->fscr));
-  if (it < 0) return 0;
-  R->items[it].ra = (uint32_t)slot * sizeof(StackValue);
-  return 1;
+/* the register of the pair (slot, ty) */
+static int t2_reg (R2 *R, int slot, int ty) {
+  return ty == TY_INT ? R->ireg[slot] : R->freg[slot];
 }
 
 /*
@@ -567,9 +535,7 @@ static int guardload (R2 *R, int slot) {
   R->gpc[R->curpc - R->h] = 1;
   def(R, slot, spec);
   if (R->emit) {
-    int it = t2_spilled(R, slot, spec) ?
-               newitem(R, spec == TY_INT ? JIT_ST_t2_chki : JIT_ST_t2_chkf) :
-             newitem(R, spec == TY_INT ? stidx("t2_ldi_%d", R->ireg[slot])
+    int it = newitem(R, spec == TY_INT ? stidx("t2_ldi_%d", R->ireg[slot])
                                        : stidx("t2_ldf_%d", R->freg[slot]));
     if (it < 0) return 0;
     R->items[it].ra = (uint32_t)slot * sizeof(StackValue);
@@ -579,21 +545,16 @@ static int guardload (R2 *R, int slot) {
 }
 
 static int opreg (R2 *R, Opnd *o, int slot) {
-  o->isk = 0; o->slot = slot; o->mem = 0;
+  o->isk = 0; o->slot = slot;
   if (R->cur[slot] == TY_UNK && !guardload(R, slot)) return 0;
   o->ty = R->cur[slot];
   if (!isnumty(o->ty)) return fail(R, "non-numeric operand");
-  if (R->mark) {
-    R->used[slot] |= (unsigned char)(1 << o->ty);
-    t2_count(R, slot, o->ty);
-  }
-  if (R->emit)
-    o->mem = (o->ty == TY_INT ? R->ireg[slot] : R->freg[slot]) < 0;
+  if (R->mark) R->used[slot] |= (unsigned char)(1 << o->ty);
   return 1;
 }
 
 static int opk (R2 *R, Opnd *o, const TValue *k) {
-  o->isk = 1; o->slot = -1; o->mem = 0;
+  o->isk = 1; o->slot = -1;
   if (ttisinteger(k)) { o->ty = TY_INT; o->i = ivalue(k); o->n = cast_num(o->i); }
   else if (ttisfloat(k)) { o->ty = TY_FLT; o->n = fltvalue(k); }
   else return fail(R, "non-numeric constant");
@@ -601,22 +562,18 @@ static int opk (R2 *R, Opnd *o, const TValue *k) {
 }
 
 static int opimm (Opnd *o, lua_Integer v) {
-  o->isk = 1; o->slot = -1; o->mem = 0;
+  o->isk = 1; o->slot = -1;
   o->ty = TY_INT; o->i = v; o->n = cast_num(v);
   return 1;
 }
 
 static void def (R2 *R, int slot, int ty) {
   R->cur[slot] = (unsigned char)ty;
-  if (R->mark && isnumty(ty)) {
-    R->used[slot] |= (unsigned char)(1 << ty);
-    t2_count(R, slot, ty);
-  }
+  if (R->mark && isnumty(ty)) R->used[slot] |= (unsigned char)(1 << ty);
 }
 
-/* (a slot <= -2 names the scratch register: t2_cmpmem) */
-static int rI (R2 *R, int slot) { return slot <= -2 ? R->iscr : R->ireg[slot]; }
-static int rF (R2 *R, int slot) { return slot <= -2 ? R->fscr : R->freg[slot]; }
+static int rI (R2 *R, int slot) { return R->ireg[slot]; }
+static int rF (R2 *R, int slot) { return R->freg[slot]; }
 
 
 /* emit 'Fd = src' for any operand */
@@ -626,12 +583,6 @@ static int floadf (R2 *R, int d, const Opnd *o) {
     it = newitem(R, stidx("t2_fmov_%d_k", d));
     if (it < 0) return 0;
     R->items[it].kc = poolf(R, o->n);
-  }
-  else if (o->mem) {  /* spilled */
-    it = newitem(R, o->ty == TY_FLT ? stidx("t2_lmf_%d", d)
-                                    : stidx("t2_fcvtm_%d", d));
-    if (it < 0) return 0;
-    R->items[it].ra = (uint32_t)o->slot * sizeof(StackValue);
   }
   else if (o->ty == TY_FLT) {
     if (rF(R, o->slot) == d) return 1;
@@ -650,13 +601,6 @@ static int fop (R2 *R, const char *op, int d, const Opnd *o) {
     R->items[it].kc = poolf(R, o->n);
     return 1;
   }
-  if (o->mem) {  /* spilled: read from its slot */
-    it = newitem(R, stidx("t2_fop_%s_%d_%s", op, d,
-                          o->ty == TY_FLT ? "m" : "mi"));
-    if (it < 0) return 0;
-    R->items[it].rb = (uint32_t)o->slot * sizeof(StackValue);
-    return 1;
-  }
   if (o->ty == TY_INT) {  /* convert into the scratch register */
     if (newitem(R, stidx("t2_fcvt_%d_%d", T2_SCRATCH, rI(R, o->slot))) < 0)
       return 0;
@@ -673,74 +617,36 @@ static int iload (R2 *R, int d, const Opnd *o) {
     R->items[it].kc = pooli(R, o->i);
     return 1;
   }
-  if (o->mem) {  /* spilled */
-    it = newitem(R, stidx("t2_lmi_%d", d));
-    if (it < 0) return 0;
-    R->items[it].ra = (uint32_t)o->slot * sizeof(StackValue);
-    return 1;
-  }
   if (rI(R, o->slot) == d) return 1;
   return newitem(R, stidx("t2_imov_%d_%d", d, rI(R, o->slot))) >= 0;
 }
 
-/*
-** emit 'slot = src' for a pair (slot, src->ty) (spilled: computed in the
-** scratch register, or copied memory to memory, and stored)
-*/
+/* emit 'slot = src' for a pair (slot, src->ty) */
 static int t2_setslot (R2 *R, int slot, const Opnd *o) {
-  int ty = o->ty;
   if (!R->emit) return 1;
-  if (o->mem && t2_spilled(R, slot, ty)) {  /* memory to memory */
-    int it;
-    if (o->slot == slot) return 1;
-    it = newitem(R, JIT_ST_t2_movemem);
-    if (it < 0) return 0;
-    R->items[it].ra = (uint32_t)slot * sizeof(StackValue);
-    R->items[it].rb = (uint32_t)o->slot * sizeof(StackValue);
-    return 1;
-  }
-  if (!o->isk && !o->mem && t2_spilled(R, slot, ty)) {  /* store its reg */
-    int it = newitem(R, ty == TY_INT ? stidx("t2_sti_%d", rI(R, o->slot))
-                                     : stidx("t2_stf_%d", rF(R, o->slot)));
-    if (it < 0) return 0;
-    R->items[it].ra = (uint32_t)slot * sizeof(StackValue);
-    return 1;
-  }
-  if (ty == TY_INT) { if (!iload(R, t2_dreg(R, slot, ty), o)) return 0; }
-  else if (!floadf(R, t2_dreg(R, slot, ty), o)) return 0;
-  return t2_dstore(R, slot, ty);
+  if (o->ty == TY_INT) return iload(R, rI(R, slot), o);
+  return floadf(R, rF(R, slot), o);
 }
 
 /* emit 'slot = -src' */
 static int t2_unm (R2 *R, int slot, const Opnd *o) {
   int d;
   if (!R->emit) return 1;
-  d = t2_dreg(R, slot, o->ty);
-  if (o->ty == TY_INT) {
-    if (!iload(R, d, o) || newitem(R, stidx("t2_ineg_%d", d)) < 0) return 0;
-  }
-  else if (!floadf(R, d, o) || newitem(R, stidx("t2_fneg_%d", d)) < 0)
-    return 0;
-  return t2_dstore(R, slot, o->ty);
+  d = t2_reg(R, slot, o->ty);
+  if (o->ty == TY_INT)
+    return iload(R, d, o) && newitem(R, stidx("t2_ineg_%d", d)) >= 0;
+  return floadf(R, d, o) && newitem(R, stidx("t2_fneg_%d", d)) >= 0;
 }
 
-/* emit 'Id = Id op src'; returns the item */
-static int iop (R2 *R, const char *fmt, const char *op, int d, const Opnd *o) {
-  char name[48];
+/* emit 'Id = Id op src' */
+static int iop (R2 *R, const char *op, int d, const Opnd *o) {
   int it;
   if (o->isk) {
-    snprintf(name, sizeof(name), fmt, op);
-    it = newitem(R, stidx("%s_%d_k", name, d));
+    it = newitem(R, stidx("t2_iop_%s_%d_k", op, d));
     if (it >= 0) R->items[it].kc = pooli(R, o->i);
-    return it;
+    return it >= 0;
   }
-  snprintf(name, sizeof(name), fmt, op);
-  if (o->mem) {  /* spilled: read from its slot */
-    it = newitem(R, stidx("%s_%d_m", name, d));
-    if (it >= 0) R->items[it].rb = (uint32_t)o->slot * sizeof(StackValue);
-    return it;
-  }
-  return newitem(R, stidx("%s_%d_%d", name, d, rI(R, o->slot)));
+  return newitem(R, stidx("t2_iop_%s_%d_%d", op, d, rI(R, o->slot))) >= 0;
 }
 
 
@@ -748,7 +654,8 @@ static int iop (R2 *R, const char *fmt, const char *op, int d, const Opnd *o) {
 static int arith (R2 *R, int pc, OpCode op, int a, Opnd *b, Opnd *c,
                   const unsigned char *in) {
   const char *name;
-  int comm = 0, rt;
+  char rname[8];
+  int comm = 0, rt, d;
   switch (op) {
     case OP_ADD: case OP_ADDK: case OP_ADDI: name = "add"; comm = 1; break;
     case OP_SUB: case OP_SUBK: name = "sub"; break;
@@ -775,67 +682,36 @@ static int arith (R2 *R, int pc, OpCode op, int a, Opnd *b, Opnd *c,
     if (c->isk && l_castS2U(c->i) + 1u <= 1u)
       return fail(R, "constant divisor 0 or -1");
     if (!c->isk && R->emit) {  /* check before touching any register */
-      int it = c->mem ? newitem(R, JIT_ST_t2_idivchk_m)
-                      : newitem(R, stidx("t2_idivchk_%d", rI(R, c->slot)));
+      int it = newitem(R, stidx("t2_idivchk_%d", rI(R, c->slot)));
       if (it < 0) return 0;
-      R->items[it].rb = (uint32_t)c->slot * sizeof(StackValue);
       R->items[it].x0 = deopt(R, pc, T2D_ARITH, in);
     }
   }
   def(R, a, rt);
   if (!R->emit) return 1;
+  d = t2_reg(R, a, rt);
+  snprintf(rname, sizeof(rname), "r%s", name);  /* d = b op d */
   if (rt == TY_INT) {
-    int d = t2_dreg(R, a, TY_INT);
-    char rname[8];
-    if (!b->isk && !b->mem && rI(R, b->slot) == d) { /* d op= c */ }
-    else if (!c->isk && !c->mem && rI(R, c->slot) == d) {
-      if (comm) { Opnd *t = b; b = c; c = t; }
-      else {  /* d = b op d */
-        snprintf(rname, sizeof(rname), "r%s", name);
-        return iop(R, "t2_iop_%s", rname, d, b) >= 0 &&
-               t2_dstore(R, a, TY_INT);
-      }
+    if (!b->isk && rI(R, b->slot) == d) { /* d op= c */ }
+    else if (!c->isk && rI(R, c->slot) == d) {
+      if (!comm) return iop(R, rname, d, b);
+      { Opnd *t = b; b = c; c = t; }
     }
     else if (!iload(R, d, b)) return 0;
-    return iop(R, "t2_iop_%s", name, d, c) >= 0 && t2_dstore(R, a, TY_INT);
+    return iop(R, name, d, c);
   }
-  else {
-    int d = t2_dreg(R, a, TY_FLT);
-    if (!b->isk && !b->mem && b->ty == TY_FLT && rF(R, b->slot) == d)
-      return fop(R, name, d, c) && t2_dstore(R, a, TY_FLT);
-    if (!c->isk && !c->mem && c->ty == TY_FLT && rF(R, c->slot) == d) {
-      char rname[8];
-      /* a commutative op may swap only when 'b' cannot be a NaN: with two
-         NaNs x86 returns the first operand's (sign, payload), as stock */
-      if (comm && (b->isk || b->ty == TY_INT))
-        return fop(R, name, d, b) && t2_dstore(R, a, TY_FLT);
-      snprintf(rname, sizeof(rname), "r%s", name);  /* d = b op d */
-      return fop(R, rname, d, b) && t2_dstore(R, a, TY_FLT);
-    }
-    if (!floadf(R, d, b)) return 0;
-    return fop(R, name, d, c) && t2_dstore(R, a, TY_FLT);
+  if (!b->isk && b->ty == TY_FLT && rF(R, b->slot) == d)
+    return fop(R, name, d, c);
+  if (!c->isk && c->ty == TY_FLT && rF(R, c->slot) == d) {
+    /* a commutative op may swap only when 'b' cannot be a NaN: with two
+       NaNs x86 returns the first operand's (sign, payload), as stock */
+    if (comm && (b->isk || b->ty == TY_INT))
+      return fop(R, name, d, b);
+    return fop(R, rname, d, b);
   }
+  return floadf(R, d, b) && fop(R, name, d, c);
 }
 
-
-/*
-** Spilled compare operands: the second one is read from its slot (the
-** '_m' variants) unless the first is a constant; the others are loaded
-** into the scratch register.  Afterwards a spilled 'x' names the scratch
-** (x->mem cleared, x->slot left) — see t2_scrslot.
-*/
-static int t2_cmpmem (R2 *R, int isflt, Opnd *x, Opnd *y) {
-  Opnd *ld = NULL;
-  if (x->mem) ld = x;
-  else if (y->mem && x->isk) ld = y;
-  if (ld == NULL) return 1;
-  /* (both spilled: 'x' goes to the scratch, 'y' stays in memory) */
-  if (isflt) { if (!floadf(R, R->fscr, ld)) return 0; }
-  else if (!iload(R, R->iscr, ld)) return 0;
-  ld->mem = 0;
-  ld->slot = -2 - ld->slot;  /* now names the scratch: see rI/rF */
-  return 1;
-}
 
 /*
 ** compare 'x cond y' where cond in lt le eq; the branch goes to 'J'
@@ -858,11 +734,9 @@ static int compare (R2 *R, int pc, const char *cond, Opnd *x, Opnd *y,
   rj = edge(R, J, J <= pc);
   rn = edge(R, pc + 2, 0);
   if (!R->emit) return 1;
-  if (!t2_cmpmem(R, isflt, x, y)) return 0;
   if (x->isk) strcpy(ax, "k");
   else snprintf(ax, sizeof(ax), "%d", isflt ? rF(R, x->slot) : rI(R, x->slot));
   if (y->isk) strcpy(ay, "k");
-  else if (y->mem) strcpy(ay, "m");
   else snprintf(ay, sizeof(ay), "%d", isflt ? rF(R, y->slot) : rI(R, y->slot));
   /* TARGET = pc+2 (falls through after the tail is stripped) */
   it = newitem(R, stidx("t2_%ccmp_%s%s_%s_%s", isflt ? 'f' : 'i',
@@ -870,7 +744,6 @@ static int compare (R2 *R, int pc, const char *cond, Opnd *x, Opnd *y,
   if (it < 0) return 0;
   R->items[it].target = rn;
   R->items[it].cont = rj;
-  if (y->mem) R->items[it].rb = (uint32_t)y->slot * sizeof(StackValue);
   if (x->isk || y->isk) {
     const Opnd *o = x->isk ? x : y;
     R->items[it].kc = isflt ? poolf(R, o->n) : pooli(R, o->i);
@@ -1047,20 +920,18 @@ static int lower (R2 *R, int pc) {
         int it;
         if (c.isk) strcpy(ks, "k");
         else {
-          if (c.mem && !iload(R, R->iscr, &c)) return 0;  /* (spilled) */
-          snprintf(ks, sizeof(ks), "%d", c.mem ? R->iscr : rI(R, c.slot));
+          snprintf(ks, sizeof(ks), "%d", rI(R, c.slot));
         }
         if (spec == TY_INT)
-          it = newitem(R, stidx("t2_ageti_%d_%s", t2_dreg(R, a, spec), ks));
+          it = newitem(R, stidx("t2_ageti_%d_%s", rI(R, a), ks));
         else if (spec == TY_FLT)
-          it = newitem(R, stidx("t2_agetf_%d_%s", t2_dreg(R, a, spec), ks));
+          it = newitem(R, stidx("t2_agetf_%d_%s", rF(R, a), ks));
         else it = newitem(R, stidx("t2_agetm_%s", ks));
         if (it < 0) return 0;
         R->items[it].ra = (uint32_t)a * sizeof(StackValue);
         R->items[it].rb = (uint32_t)bs * sizeof(StackValue);
         if (c.isk) R->items[it].kc = pooli(R, c.i);
         R->items[it].x0 = deopt(R, pc, T2D_TABLE, in);
-        if (isnumty(spec) && !t2_dstore(R, a, spec)) return 0;
       }
       if (!fallthru(R, pc + 1)) return 0;
       return 1;
@@ -1083,10 +954,8 @@ static int lower (R2 *R, int pc) {
         int it;
         if (b.isk) strcpy(ks, "k");
         else {
-          if (b.mem && !iload(R, R->iscr, &b)) return 0;  /* (spilled) */
-          snprintf(ks, sizeof(ks), "%d", b.mem ? R->iscr : rI(R, b.slot));
+          snprintf(ks, sizeof(ks), "%d", rI(R, b.slot));
         }
-        if (isnumty(vt) && c.mem) vt = TY_UNK;  /* (spilled: from memory) */
         if (vt == TY_INT) it = newitem(R, stidx("t2_aseti_%d_%s", rI(R, cs), ks));
         else if (vt == TY_FLT) it = newitem(R, stidx("t2_asetf_%d_%s", rF(R, cs), ks));
         else if (vt == TY_UNK) it = newitem(R, stidx("t2_asetm_%s", ks));
@@ -1106,14 +975,13 @@ static int lower (R2 *R, int pc) {
       def(R, a, spec);
       if (R->emit) {
         int it;
-        if (spec == TY_INT) it = newitem(R, stidx("t2_upi_%d", t2_dreg(R, a, spec)));
-        else if (spec == TY_FLT) it = newitem(R, stidx("t2_upf_%d", t2_dreg(R, a, spec)));
+        if (spec == TY_INT) it = newitem(R, stidx("t2_upi_%d", rI(R, a)));
+        else if (spec == TY_FLT) it = newitem(R, stidx("t2_upf_%d", rF(R, a)));
         else it = newitem(R, JIT_ST_t2_upm);
         if (it < 0) return 0;
         R->items[it].ra = (uint32_t)a * sizeof(StackValue);
         R->items[it].a = (uint32_t)GETARG_B(i);  /* (B hole: see below) */
         R->items[it].x0 = deopt(R, pc, T2D_TYPE, in);
-        if (isnumty(spec) && !t2_dstore(R, a, spec)) return 0;
       }
       if (!fallthru(R, pc + 1)) return 0;
       return 1;
@@ -1389,7 +1257,7 @@ static int emitregion (R2 *R, CallInfo *ci) {
     /* typed at the head, in no register, but the type decided code
        (OP_TEST): the type is still an assumption to check */
     else if (t == TY_INT && (R->used[s] & (USED_TYPECHK | (1 << TY_INT))))
-      it = newitem(R, JIT_ST_t2_chki);  /* (or spilled) */
+      it = newitem(R, JIT_ST_t2_chki);
     else if (t == TY_FLT && (R->used[s] & (USED_TYPECHK | (1 << TY_FLT))))
       it = newitem(R, JIT_ST_t2_chkf);
     else continue;
@@ -1525,51 +1393,20 @@ static int emitregion (R2 *R, CallInfo *ci) {
 
 
 /*
-** Register assignment of the pairs (slot, ty) used as numbers: all of
-** them when they fit; else the heaviest ones (mark-pass use counts) get
-** all but one register, which becomes the class's scratch, and the rest
-** are SPILLED (typed in memory).  The FORLOOP's counter and control
-** variable must have registers.
+** Register assignment: every pair (slot, ty) used as a number gets its
+** own register of its class, in slot order; a loop with more such pairs
+** than registers is rejected.
 */
-#define T2_FORCED	0x80000000u
-
 static int t2_regalloc (R2 *R, int ty) {
   int nreg = (ty == TY_INT) ? T2_NIREG : T2_NFREG;
   signed char *reg = (ty == TY_INT) ? R->ireg : R->freg;
-  unsigned w[256];
-  int s, n = 0, k;
-  Instruction fl = R->code[R->e];
+  int s, k = 0;
   for (s = 0; s < R->ns; s++) {
     if (ty == TY_INT) R->ireg[s] = R->freg[s] = -1;
-    w[s] = 0;
     if (!(R->used[s] & (1 << ty))) continue;
-    n++;
-    w[s] = 1 + R->wcnt[2 * s + (ty == TY_FLT)];
+    if (k >= nreg) return fail(R, "too many values");
+    reg[s] = (signed char)k++;
   }
-  if (GET_OPCODE(fl) == OP_FORLOOP) {
-    int a = GETARG_A(fl);
-    if (ty == TY_INT && (R->used[a] & (1 << TY_INT))) w[a] |= T2_FORCED;
-    if (R->used[a + 2] & (1 << ty)) w[a + 2] |= T2_FORCED;
-  }
-  if (n <= nreg) {  /* everything fits: slot order */
-    for (s = 0, k = 0; s < R->ns; s++)
-      if (w[s] != 0) reg[s] = (signed char)k++;
-    return 1;
-  }
-  if (luaJ_isoff(R->L, JIT_OFF(T2SPILL)))
-    return fail(R, "too many values (spilling off)");
-  nreg--;  /* the last one is the scratch */
-  if (ty == TY_INT) R->iscr = nreg; else R->fscr = nreg;
-  for (k = 0; k < nreg; k++) {
-    int best = -1;
-    for (s = 0; s < R->ns; s++)
-      if (w[s] != 0 && reg[s] < 0 && (best < 0 || w[s] > w[best])) best = s;
-    if (best < 0) break;
-    reg[best] = (signed char)k;
-  }
-  for (s = 0; s < R->ns; s++)
-    if ((w[s] & T2_FORCED) && reg[s] < 0)
-      return fail(R, "spilled loop");
   return 1;
 }
 
@@ -1581,7 +1418,7 @@ static int t2_regalloc (R2 *R, int ty) {
 */
 static int t2_final (const char *why) {
   static const char *const structural[] = {
-    "spilled loop", "frame size", "missing stencil", "inner FORLOOP",
+    "too many values", "frame size", "missing stencil", "inner FORLOOP",
     "inner back jump", "opcode", "arith op", "constant divisor 0 or -1",
     "unknown hole", "unresolved", "no code space", NULL
   };
@@ -1615,10 +1452,8 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   R.ireg = (signed char *)malloc((size_t)R.ns);
   R.freg = (signed char *)malloc((size_t)R.ns);
   R.gpc = (unsigned char *)calloc((size_t)R.nb, 1);
-  R.wcnt = (unsigned *)calloc((size_t)R.ns * 2, sizeof(unsigned));
-  R.iscr = R.fscr = -1;
   if (!R.st || !R.vis || !R.live || !R.cur || !R.used || !R.ireg || !R.freg ||
-      !R.gpc || !R.wcnt) {
+      !R.gpc) {
     R.why = "out of memory";
     goto done;
   }
@@ -1658,10 +1493,7 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
       fprintf(stderr, "[jit] tier2: reject loop at pc %d (line %d): %s\n",
               r->head + 1, luaG_getfuncline(p, r->head), R.why);
   }
-  else {
-    t2stats.ncompiled++;
-    if (R.iscr >= 0 || R.fscr >= 0) t2stats.nspill++;
-  }
+  else t2stats.ncompiled++;
   if (!ok && t2_final(R.why)) {  /* never again */
     R.retry = 0;
     r->nretry = T2_NRETRY;
@@ -1675,7 +1507,6 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   free(R.exits); free(R.items); free(R.pool); free(R.pcitem);
   free(R.st); free(R.vis); free(R.live); free(R.cur); free(R.used);
   free(R.ireg); free(R.freg); free(R.gpc);
-  free(R.wcnt);
   return ok;
 }
 

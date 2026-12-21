@@ -197,7 +197,6 @@ typedef struct JitCtx {
 */
 #define JIT_OFF_LIST(_)  \
   _(T2, "t2")              /* tier 2 as a whole */  \
-  _(T2SPILL, "t2spill")    /* tier 2: spilling */  \
   _(INTR, "intr")          /* CALL intrinsics (math 1-arg, string.char/byte) */  \
   _(INTR2, "intr2")        /* CALL intrinsic string.byte(s, i) only */  \
   _(SELFCALL, "selfcall")  /* CALL: self-call fast path */  \
