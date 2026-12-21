@@ -32,6 +32,10 @@ local LOC = {"a", "b", "p"}
 -- one seed in three: more locals than tier 2 has registers (spilling)
 local WIDE = (seed % 3 == 0)
 if WIDE then LOC = {"a", "b", "p", "e1", "e2", "e3", "e4", "e5", "e6"} end
+-- one seed in four: local tables o, o2 (maybe the same table) whose fields
+-- are read and written several times per span (fixed-node field access),
+-- rehashed, swapped and rebound mid-loop
+local XF = (seed % 4 == 1)
 
 local function leaf()
   local r = R(12)
@@ -62,7 +66,9 @@ local function cond()
   if r == 1 then return pick{"", "not "} .. pick(LOC) end
   return nexpr(1) .. " " .. pick{"<", "<=", "==", "~=", ">", ">="} .. " " .. nexpr(1)
 end
+local xstmt
 local function stmt(depth)
+  if XF and R(6) == 1 then return xstmt() end
   local r = R(22)
   -- fields with constant keys, numeric globals (typed loads/stores)
   if r == 20 then return "O." .. pick{"f", "g"} .. " = " .. nexpr(1) .. "; " end
@@ -111,6 +117,17 @@ local function stmt(depth)
     return s .. "end; "
   end
   return pick(LOC) .. " = " .. K() .. "; "
+end
+
+function xstmt()
+  local r, l = R(7), pick(LOC)
+  if r == 1 then return l .. " = o.f + o.g; o.g = " .. l .. " * 0.5; " .. pick(LOC) .. " = o.g - o.f; " end
+  if r == 2 then return "o2.f = " .. nexpr(1) .. "; " .. l .. " = o.f + o2.f + o.g; " end
+  if r == 3 then return l .. " = o.f; RH(o, IX); " .. l .. " = " .. l .. " + o.f + o.g; " end
+  if r == 4 then return "o.g = " .. pick{l, "U3", "U1", K()} .. "; " .. l .. " = o.g + o.f; " end
+  if r == 5 then return "o, o2 = o2, o; " .. l .. " = o.f - o2.g; " end
+  if r == 6 then return l .. " = o.f; if " .. cond() .. " then o = O end; " .. l .. " = " .. l .. " + o.f * o.g; " end
+  return "o.f = o.f + " .. leaf() .. "; o2.g = o2.g * 0.5; " .. l .. " = o.f + o2.g; "
 end
 
 local P = {}
@@ -198,6 +215,18 @@ local function mkO(k)
   if k == 7 then local t = {f = 0.5}; t.x1, t.x2, t.x3 = 1, 2, 3; t.g = 7; return t end
   return {f = 2, g = -0.0}
 end
+local rhn = 0
+local function RH(x, i)  -- call-out: rehash, move keys, change types
+  if type(x) ~= "table" then return end
+  rhn = rhn + 1
+  local r = (rhn + (math.type(i) == "integer" and i or 0)) % 11
+  if r == 0 then x["k" .. rhn % 40] = rhn
+  elseif r == 1 then local v = rawget(x, "f"); x.f = nil; x.f = v
+  elseif r == 2 then for q = 1, 20 do x["z" .. q] = q end
+  elseif r == 3 then for q = 1, 20 do x["z" .. q] = nil end
+  elseif r == 4 then x.g = (rhn % 2 == 0) and 1 or 2.5
+  elseif r == 5 then O = mkO(rhn % 8 + 1) end
+end
 local vals = {0, 1, -1, 2, 3, 7, 0.5, -2.5, -0.0, 1/0, 0/0, MX, MN, 2^53, nil, false, true, "3", "x", 10, 4.0}
 ]])
 local NF, FL = R(3) + 1, {}
@@ -205,6 +234,7 @@ for f = 1, NF do
   FL[f] = R(2); setflavor(FL[f])
   w("local function F" .. f .. "(a, b, c, t, N)")
   w("  local p, n = " .. K() .. ", 0")
+  if XF then w("  local o, o2 = O, " .. pick{"O", "mkO(1)", "mkO(7)", "mkO(2)", "O"}) end
   if WIDE then
     w("  local e1, e2, e3 = " .. K() .. ", " .. K() .. ", " .. K())
     w("  local e4, e5, e6 = " .. K() .. ", " .. K() .. ", " .. K())
