@@ -33,6 +33,11 @@
 **    the entry does a memory store or a call precede a branch to an exit
 **    hole (X0): a deopt must leave no partial effect.  A self-test on
 **    hand-made code runs every time.
+**  * fwd-store-first (name ending in '__fw', result-forwarding
+**    producers): every path to FWDI/FWDF stores through hole RA first.
+**  * fwd-no-slot-load ('__fw<i|f><pos>', forwarded consumers): some path
+**    from the entry to CONT/SKIP/TARGET has no relocation of the slot
+**    holes of the forwarded operand (the fast path uses the argument).
 ** Exit status 1 and a report on any discrepancy.
 --]]
 
@@ -451,18 +456,100 @@ local function guards_before_stores (P, exits)
   return nil
 end
 
+-- does instruction 'ins' have a relocation of one of the holes 'holes'?
+local function useshole (ins, holes)
+  for _, r in ipairs(ins.rel) do
+    if r.target == "HOLE" and holes[r.id] then return true end
+  end
+  return false
+end
+
+-- walk every path from the entry; 'step(ins, state)' returns the new state
+-- of a plain instruction, 'atexit(ins, state)' is called at each branch to
+-- a hole and returns true to stop with that branch as the result
+local function walk (P, init, step, atexit)
+  local seen, work = {}, { { 0, init } }
+  while #work > 0 do
+    local o, st = table.unpack(table.remove(work))
+    while true do
+      local key = o .. ":" .. tostring(st)
+      if seen[key] or o >= #P.code then break end
+      seen[key] = true
+      local ins = P.at[o]
+      if not ins then break end
+      classify(P, ins, false)
+      if (ins.kind == "jmp" or ins.kind == "jcc") and ins.hole then
+        if atexit(ins, st) then return ins end
+        if ins.kind == "jmp" then break end
+        o = ins.s + ins.len
+      elseif ins.kind == "jmp" then o = ins.dst
+      elseif ins.kind == "jcc" then work[#work + 1] = { ins.dst, st }; o = ins.s + ins.len
+      elseif ins.kind == "plain" then
+        st = step(ins, st)
+        if ins.term then break end
+        o = ins.s + ins.len
+      else break end
+    end
+  end
+  return nil
+end
+
+-- rule "fwd-store-first" (result forwarding producers '<OP>__fw'): on
+-- every path from the entry to FWDI/FWDF, a store addressed through hole
+-- RA precedes the branch (the slot stays canonical).  Returns the
+-- offending branch.
+local function fwd_store_first (P)
+  local RA = { RA = true }
+  return walk(P, false,
+    function (ins, st) return st or (writesmem(ins) and useshole(ins, RA)) end,
+    function (ins, st) return (ins.hole == "FWDI" or ins.hole == "FWDF") and not st end)
+end
+
+-- rule "fwd-no-slot-load" (forwarded consumers '<OP>__fw<t><pos>'): some
+-- path from the entry to a continuation (CONT, SKIP, TARGET) uses no
+-- relocation of the forwarded operand's slot holes (R<pos>, except RA of
+-- an arithmetic consumer, its destination): the fast path takes the value
+-- from the argument.  Returns true when there is no such path.
+local function fwd_no_slot_load (P, holes)
+  local CONTS = { CONT = true, SKIP = true, TARGET = true }
+  local found = walk(P, false,
+    function (ins, st) return st or useshole(ins, holes) end,
+    function (ins, st) return CONTS[ins.hole] and not st end)
+  return found == nil
+end
+
+local function fwdholes (name)
+  local pos = name:match("__fw[if](%l+)$")
+  local cmp = name:match("__k%d") ~= nil
+  local h = {}
+  for c in pos:gmatch(".") do
+    if c ~= "a" or cmp then h["R" .. c:upper()] = true end
+  end
+  return h
+end
+
 local RULES = {
-  { name = "guards-before-stores", prefix = "S_", exits = { X0 = true },
-    check = guards_before_stores },
+  { name = "guards-before-stores", prefix = "S_",
+    check = function (P) return guards_before_stores(P, { X0 = true }) end,
+    msg = "branch to %s at %d after a store or call" },
+  { name = "fwd-store-first", match = "__fw$",
+    check = fwd_store_first,
+    msg = "branch to %s at %d before the store of R[A]" },
+  { name = "fwd-no-slot-load", match = "__fw[if]%l+$",
+    check = function (P, name)
+      return fwd_no_slot_load(P, fwdholes(name)) and { hole = "-", s = 0 }
+    end,
+    msg = "every path to a continuation reads the forwarded slot (%s %d)" },
 }
 local nrules = 0
 local function applyrules (name, O)
   for _, r in ipairs(RULES) do
-    if name:sub(1, #r.prefix) == r.prefix then
+    if (r.prefix and name:sub(1, #r.prefix) == r.prefix) or
+       (r.match and name:match(r.match)) then
       nrules = nrules + 1
-      local bad = r.check(O, r.exits)
+      local bad = r.check(O, name)
       if bad then
-        err("%s: rule %s: branch to %s at %d after a store or call", name, r.name, bad.hole, bad.s)
+        err("%s: rule %s: " .. r.msg, name, r.name, bad.hole, bad.s)
       end
     end
   end

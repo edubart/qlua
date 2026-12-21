@@ -132,6 +132,22 @@ scenario("byte", function (...)
   return y
 end, "c", 0, false)
 
+-- result forwarding (ljit.c fwdselect): the hook is set right before a
+-- chain of producers whose results go to the next instruction in a
+-- register; the call after them polls (call hook).  (A count-hook
+-- variant is left out: the reported line differs under
+-- LUA_JIT_STRESS=exit with or without forwarding, -DJIT_ABL_NOFWD.)
+local function fwdpair (...)
+  local x, y = 3, 2.5
+  local t = {...}
+  local s = x * y
+  local u = s + x
+  local v = u * u
+  local w = v - 1
+  local r = callee(w)
+  return r, s, u
+end
+scenario("fwdpair-call", fwdpair, "c", 0, false)
 
 -- Part 2: endless loops stopped by SIGALRM
 local function stopped (name, f)

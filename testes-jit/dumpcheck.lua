@@ -16,6 +16,7 @@
 **    when its final jump was stripped), at the start of an item (a code
 **    hole), on a helper or on a veneer of the arena's first page; never
 **    in the middle of an instruction;
+**  * no pc map entry enters a forwarded consumer ('__fw<t><pos>');
 **  * every RIP-relative operand points into the function's data block,
 **    its own code, the arena's first page (rodata) or a helper/core
 **    symbol.
@@ -64,6 +65,20 @@ for _, base in ipairs(files) do
       if off then
         items[#items + 1] = { off = tonumber(off, 16), size = tonumber(size),
                               coff = tonumber(coff, 16), csize = tonumber(csize), what = rest }
+      end
+    end
+    -- the pc map never enters a forwarded consumer (ljit.c, fwdselect):
+    -- the item executed at a pcmap offset (the first non-empty one
+    -- starting there) is no '__fw<t><pos>' variant nor its count__fw<t>
+    for pc, off in txt:gmatch("\npcmap (%d+) (%x+)") do
+      off = tonumber(off, 16)
+      for idx, it in ipairs(items) do
+        if it.off == off and it.size > 0 then
+          if it.what:match("__fw[if]%l*$") then
+            err(fn, "pcmap[%s] = %x enters item %d (%s)", pc, off, idx, it.what)
+          end
+          break
+        end
       end
     end
     -- decode
