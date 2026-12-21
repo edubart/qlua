@@ -140,19 +140,6 @@ static int calloutok (const JitCtx *J, int pc) {
   return 1;
 }
 
-/*
-** Loop nests: a numeric for loop wholly inside the body (its FORPREP
-** and FORLOOP both in it) is part of the region (t2_forprep, inner
-** FORLOOP in 'lower').
-*/
-static int t2_nestok (const Proto *p, int h, int e, int pc) {
-  Instruction i = p->code[pc];
-  int bx = GETARG_Bx(i);
-  if (GET_OPCODE(i) == OP_FORPREP)
-    return pc + bx + 1 < e && GET_OPCODE(p->code[pc + bx + 1]) == OP_FORLOOP;
-  return pc - bx >= h && GET_OPCODE(p->code[pc - bx]) == OP_FORPREP;
-}
-
 static int precheck (const JitCtx *J, int h, int e) {
   const Proto *p = J->p;
   int pc;
@@ -160,9 +147,6 @@ static int precheck (const JitCtx *J, int h, int e) {
   for (pc = h; pc < e; pc++) {
     Instruction i = p->code[pc];
     OpCode op = GET_OPCODE(i);
-    if ((op == OP_FORPREP || op == OP_FORLOOP) && t2_nestok(p, h, e, pc) &&
-        !luaJ_isoff(J->L, JIT_OFF(T2NEST)))
-      continue;
     if (!supported(op) && op != OP_CLOSE &&  /* (dead CLOSEs after breaks) */
         !calloutok(J, pc))
       return 0;
@@ -225,8 +209,6 @@ void *luaJ_t2_select (JitCtx *J) {
       /* (the back-edge keeps its tier-1 stencil; ljit.c sends its TARGET
          holes to a t2_probe item) */
       t2stats.ncand++;
-      /* (a for loop is entered at its FORPREP too, once compiled: ljit.c
-         sends that FORPREP's CONT holes to a t2_fprobe item) */
     }
   }
   return tp;
@@ -238,8 +220,7 @@ uint64_t luaJ_t2_ref (void *t2, int pc) {
   int i;
   if (tp != NULL)
     for (i = 0; i < tp->n; i++)
-      if (tp->r[i].end == pc ||
-          (tp->r[i].isfor && tp->r[i].head - 1 == pc))  /* (t2_FORPREP) */
+      if (tp->r[i].end == pc)
         return (uint64_t)(uintptr_t)&tp->r[i];
   lua_assert(0);
   return 0;
@@ -581,12 +562,9 @@ static void def (R2 *R, int slot, int ty);
 
 /* a use or def of the pair (slot, ty) in the mark pass: weight for the
    register assignment (t2_regalloc) */
-static int t2_depth (R2 *R, int pc);
-
 static void t2_count (R2 *R, int slot, int ty) {
   unsigned *w = &R->wcnt[2 * slot + (ty == TY_FLT)];
-  int d = t2_depth(R, R->curpc);
-  if (*w < 0x40000000u) *w += 1u << (3 * (d > 3 ? 3 : d));  /* x8 a level */
+  if (*w < 0x40000000u) (*w)++;
 }
 
 /* is the pair (slot, ty) spilled (typed in memory, no register)? */
@@ -1098,108 +1076,6 @@ static int storeslot (R2 *R, int slot, const Opnd *o) {
 
 
 /*
-** {======================================================
-** Loop nests: integer for loops inside the region's body
-**
-** FORPREP: init, limit and step must be integers (else the region is
-** rejected); their registers are stored, t2_forprep (ljit_s_t2.c) does
-** lvm.c's 'forprep' in memory (step 0: deopt before the FORPREP, where
-** the generic code raises the error; loop skipped: TARGET with the
-** slots unchanged, as lvm.c), and the count and the control variable
-** are loaded into their registers.  The step (slot A+1) stays in memory:
-** the FORLOOP stencils read it there and the body never writes it.
-** The inner FORLOOP is the t2_forloop stencil (it polls the trap, exit
-** to the interpreter at the inner head with every register written back).
-** =======================================================
-*/
-
-static int t2_forprep (R2 *R, int pc, const unsigned char *in) {
-  Instruction i = R->code[pc];
-  int a = GETARG_A(i), k, it;
-  Opnd o[3];
-  Ref rs;
-  if (!inbody(R, pc + GETARG_Bx(i) + 1) || pc + GETARG_Bx(i) + 1 >= R->e)
-    return fail(R, "for loop not nested");
-  for (k = 0; k < 3; k++) {
-    if (R->cur[a + k] == TY_CONFLICT) return fail(R, "conflict");
-    if (!opreg(R, &o[k], a + k)) return 0;
-    if (o[k].ty != TY_INT) return fail(R, "inner for-loop types");
-  }
-  if (R->emit) {  /* registers to memory (spilled: already there) */
-    for (k = 0; k < 3; k++) {
-      if (o[k].mem) continue;
-      it = newitem(R, stidx("t2_sti_%d", rI(R, a + k)));
-      if (it < 0) return 0;
-      R->items[it].ra = (uint32_t)(a + k) * sizeof(StackValue);
-    }
-  }
-  rs = edge(R, pc + GETARG_Bx(i) + 2, 0);  /* (skipped: slots unchanged) */
-  if (R->emit) {
-    it = newitem(R, JIT_ST_t2_forprep);
-    if (it < 0) return 0;
-    R->items[it].ra = (uint32_t)a * sizeof(StackValue);
-    R->items[it].target = rs;
-    R->items[it].x0 = deopt(R, pc, T2D_ARITH, in);
-  }
-  def(R, a + 1, TY_UNK);  /* the step, in memory */
-  def(R, a, TY_INT);      /* the count */
-  def(R, a + 2, TY_INT);  /* the control variable */
-  if (R->emit) {
-    for (k = 0; k < 3; k += 2) {
-      if (t2_spilled(R, a + k, TY_INT)) return fail(R, "spilled inner loop");
-      it = newitem(R, stidx("t2_lmi_%d", rI(R, a + k)));
-      if (it < 0) return 0;
-      R->items[it].ra = (uint32_t)(a + k) * sizeof(StackValue);
-    }
-  }
-  return fallthru(R, pc + 1);
-}
-
-static int t2_innerloop (R2 *R, int pc) {
-  Instruction i = R->code[pc];
-  int a = GETARG_A(i), h2 = pc + 1 - GETARG_Bx(i);
-  Ref rb, rx;
-  if (h2 <= R->h || GET_OPCODE(R->code[h2 - 1]) != OP_FORPREP)
-    return fail(R, "inner FORLOOP");
-  if (R->cur[a] != TY_INT || R->cur[a + 2] != TY_INT ||
-      R->cur[a + 1] != TY_UNK)
-    return fail(R, "inner for-loop types");
-  if (R->mark) {
-    R->used[a] |= 1 << TY_INT;
-    R->used[a + 2] |= 1 << TY_INT;
-  }
-  rb = edge(R, h2, 0);  /* the stencil polls */
-  rx = edge(R, pc + 1, 0);
-  if (R->emit) {
-    int it;
-    if (t2_spilled(R, a, TY_INT) || t2_spilled(R, a + 2, TY_INT))
-      return fail(R, "spilled inner loop");
-    it = newitem(R, stidx("t2_iforloop_%d_%d", rI(R, a), rI(R, a + 2)));
-    if (it < 0) return 0;
-    R->items[it].ra = (uint32_t)a * sizeof(StackValue);
-    R->items[it].rb = (uint32_t)(a + 1) * sizeof(StackValue);
-    R->items[it].target = rb;
-    R->items[it].cont = rx;
-    R->items[it].x0 = ref(K_EXIT, newexit(R, h2, EX_INTERP, 0, R->cur, 0));
-    R->items[it].x1 = ref(K_EXIT, newexit(R, pc, EX_GENERIC, 0, R->cur, 0));
-  }
-  return 1;
-}
-
-/* loop depth of 'pc' inside the body (weights of the register choice) */
-static int t2_depth (R2 *R, int pc) {
-  int q, d = 0;
-  for (q = pc; q < R->e; q++) {
-    Instruction i = R->code[q];
-    if (GET_OPCODE(i) == OP_FORLOOP && q + 1 - GETARG_Bx(i) <= pc) d++;
-  }
-  return d;
-}
-
-/* }====================================================== */
-
-
-/*
 ** Lower the instruction at 'pc' with in-state R->cur (changed to the
 ** out-state); merge/emit its edges.  Returns 0 to reject the region.
 */
@@ -1445,12 +1321,10 @@ static int lower (R2 *R, int pc) {
       if (!fallthru(R, pc + 1)) return 0;
       return 1;
     }
-    case OP_FORPREP:
-      return t2_forprep(R, pc, in);
     case OP_FORLOOP: {
       Ref rb, rx;
       int t = R->cur[a];
-      if (pc != R->e) return t2_innerloop(R, pc);
+      if (pc != R->e) return fail(R, "inner FORLOOP");
       if (t == TY_INT && R->cur[a + 1] == TY_INT && R->cur[a + 2] == TY_INT) {
         if (R->mark) {
           R->used[a] |= 1 << TY_INT;
@@ -1498,7 +1372,6 @@ static int lv_succ (R2 *R, int pc, int *t) {
   switch (op) {
     case OP_JMP: t[0] = pc + 1 + GETARG_sJ(i); return 1;
     case OP_FORLOOP: t[0] = pc + 1 - GETARG_Bx(i); t[1] = pc + 1; return 2;
-    case OP_FORPREP: t[0] = pc + 1; t[1] = pc + GETARG_Bx(i) + 2; return 2;
     case OP_LT: case OP_LE: case OP_EQ: case OP_EQK: case OP_EQI:
     case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI: case OP_TEST:
       t[0] = pc + 2; t[1] = pc + 2 + GETARG_sJ(R->code[pc + 1]); return 2;
@@ -1516,7 +1389,6 @@ static int lv_deopts (R2 *R, int pc) {
     case OP_GETTABLE: case OP_GETI: case OP_SETTABLE: case OP_SETI:
     case OP_MOD: case OP_IDIV: case OP_CLOSE: case OP_MMBIN:
     case OP_MMBINI: case OP_MMBINK:
-    case OP_FORPREP:  /* (step 0) */
       return 1;
     case OP_GETUPVAL: return specup(R, GETARG_B(i)) != TY_UNK;
     default: return 0;
@@ -1547,7 +1419,7 @@ static void lv_usedef (R2 *R, int pc, unsigned char *u) {
       u[a] |= 1; break;
     case OP_SETTABLE: u[a] |= 1; u[b] |= 1; if (!GETARG_k(i)) u[c] |= 1; break;
     case OP_SETI: u[a] |= 1; if (!GETARG_k(i)) u[c] |= 1; break;
-    case OP_FORLOOP: case OP_FORPREP:
+    case OP_FORLOOP:
       u[a] |= 1; u[a + 1] |= 1; u[a + 2] |= 1; break;
     default: break;
   }
@@ -1706,37 +1578,8 @@ static int flush (R2 *R, const unsigned char *state) {
 }
 
 
-/* the entry from the FORPREP: guards and loads of the head state that
-   fail to the generic head (memory is current), then the body */
-static int t2_entry2 (R2 *R) {
-  int s, it, x = newexit(R, R->h, EX_GENERIC, 0, nostate, 1);
-  if (x < 0) return fail(R, "out of memory");
-  for (s = 0; s < R->ns; s++) {
-    int t = S(R, R->h)[s];
-    if (t == TY_INT && R->ireg[s] >= 0)
-      it = newitem(R, stidx("t2_ldi_%d", R->ireg[s]));
-    else if (t == TY_FLT && R->freg[s] >= 0)
-      it = newitem(R, stidx("t2_ldf_%d", R->freg[s]));
-    else if (t == TY_INT && (R->used[s] & (USED_TYPECHK | (1 << TY_INT))))
-      it = newitem(R, JIT_ST_t2_chki);
-    else if (t == TY_FLT && (R->used[s] & (USED_TYPECHK | (1 << TY_FLT))))
-      it = newitem(R, JIT_ST_t2_chkf);
-    else continue;
-    if (it < 0) return 0;
-    R->items[it].ra = (uint32_t)s * sizeof(StackValue);
-    R->items[it].x0 = ref(K_EXIT, x);
-  }
-  it = newitem(R, JIT_ST_t2_count);  /* (entered: weighs the deopts) */
-  if (it < 0) return 0;
-  R->items[it].pc1 = (uint64_t)(uintptr_t)&R->r->nentry;
-  it = newitem(R, JIT_ST_t2_jmp);
-  if (it < 0) return 0;
-  R->items[it].target = ref(K_PC, R->h);
-  return 1;
-}
-
 static int emitregion (R2 *R, CallInfo *ci) {
-  int pc, it, s, missx, e2;
+  int pc, it, s, missx;
   size_t poolsize, codesize, total;
   unsigned char *blk, *code;
   (void)ci;
@@ -1777,10 +1620,6 @@ static int emitregion (R2 *R, CallInfo *ci) {
      runs slower than its tier-1 code (e.g. field accesses on every line) */
   if (R->nco * 3 > R->nitems * 2)
     return fail(R, "call-out overhead");
-  /* the FORPREP entry (JitT2Ref.entry2): the same guards and loads,
-     failing to the tier-1 head without counting a deopt */
-  e2 = R->nitems;
-  if (!t2_entry2(R)) return 0;
   /* back-edge stubs (poll, then the head), right after the body */
   for (s = 0; s < R->nexits; s++) {
     Exit *x = &R->exits[s];
@@ -1896,10 +1735,6 @@ static int emitregion (R2 *R, CallInfo *ci) {
   }
   R->r->code = blk;
   R->r->codesize = total;
-  /* (regions with call-outs pay their entry and exit for few
-     iterations: from the FORPREP, only call-out-free ones) */
-  R->r->entry2 = R->nco == 0 ? (void *)(code + R->items[e2].off)
-                             : (void *)luaJ_pcaddr(R->p, R->h);
   R->r->entry = code;
   luaJ_dumpregion(R->L, "t2", blk, total, R->p, R->h);
   return 1;
@@ -1937,14 +1772,6 @@ static int t2_regalloc (R2 *R, int ty) {
     if (ty == TY_INT && (R->used[a] & (1 << TY_INT))) w[a] |= T2_FORCED;
     if (R->used[a + 2] & (1 << ty)) w[a + 2] |= T2_FORCED;
   }
-  for (k = R->h; k < R->e; k++) {  /* inner loops: count, control */
-    Instruction q = R->code[k];
-    if (GET_OPCODE(q) == OP_FORLOOP && ty == TY_INT) {
-      int a = GETARG_A(q);
-      if (R->used[a] & (1 << TY_INT)) w[a] |= T2_FORCED;
-      if (R->used[a + 2] & (1 << TY_INT)) w[a + 2] |= T2_FORCED;
-    }
-  }
   if (n <= nreg) {  /* everything fits: slot order */
     for (s = 0, k = 0; s < R->ns; s++)
       if (w[s] != 0) reg[s] = (signed char)k++;
@@ -1976,9 +1803,7 @@ static int t2_regalloc (R2 *R, int ty) {
 static int t2_final (const char *why) {
   static const char *const structural[] = {
     "call-out overhead", "spilled loop",
-    "spilled inner loop",
-    "frame size", "missing stencil", "call-out stencil",
-    "for loop not nested", "inner FORLOOP",
+    "frame size", "missing stencil", "call-out stencil", "inner FORLOOP",
     "inner back jump", "opcode", "arith op", "constant divisor 0 or -1",
     "call-out hole", "unknown hole", "unresolved", "no code space", NULL
   };

@@ -496,9 +496,8 @@ typedef struct Comp {
   int *postit;   /* [n] item index of POST of pc, or -1 */
   int *xstub;    /* [n] item index of exit stub before pc, or -1 */
   int *xcstub;   /* [n] item index of J_CONT exit stub before pc, or -1 */
-  int *probe;    /* [n] item index of the t2_probe of a back-edge pc or
-                    the t2_fprobe of a FORPREP pc, or -1 (NULL: no tier-2
-                    candidates) */
+  int *probe;    /* [n] item index of the t2_probe of a back-edge pc, or
+                    -1 (NULL: no tier-2 candidates) */
   size_t ksize;  /* bytes of the constant pool in the data block */
 } Comp;
 
@@ -833,8 +832,8 @@ static int coderef (Comp *C, const Item *it, int h, int *rpc) {
     return R_PC;
   }
   if (it->role == I_MAIN && C->probe != NULL && C->probe[pc] >= 0 &&
-      h == (GET_OPCODE(i) == OP_FORPREP ? JIT_HOLE_CONT : JIT_HOLE_TARGET)) {
-    *rpc = pc;  /* tier-2 candidate back-edge or FORPREP */
+      h == JIT_HOLE_TARGET) {
+    *rpc = pc;  /* tier-2 candidate back-edge */
     return R_PROBE;
   }
   switch (h) {
@@ -1094,11 +1093,9 @@ static void dumpcode (Comp *C, JitProto *jp, size_t codesize) {
 /*
 ** Tier-2 probes: the back-edge of each region candidate keeps its tier-1
 ** stencil, but its TARGET holes resolve to an out-of-line t2_probe item
-** of the same pc (whose own TARGET is the loop head); likewise the CONT
-** holes of the FORPREP of a candidate for loop go to a t2_fprobe (whose
-** CONT is the loop head).  The probes enter (t2_probe: or compile) the
-** region; when tier 2 gives the loop up, luaJ_t2_unprobe patches those
-** holes to the loop head.
+** of the same pc (whose own TARGET is the loop head), which enters (or
+** compiles) the region; when tier 2 gives the loop up, luaJ_t2_unprobe
+** patches those holes to the loop head.
 */
 static int t2probes (Comp *C) {
   JitT2Proto *tp = (JitT2Proto *)C->J.t2;
@@ -1107,17 +1104,10 @@ static int t2probes (Comp *C) {
   if (C->probe == NULL) return 0;
   for (pc = 0; pc < n; pc++) C->probe[pc] = -1;
   for (i = 0; i < tp->n; i++) {
-    const JitT2Ref *r = &tp->r[i];
-    int e = r->end, f = r->head - 1;
+    int e = tp->r[i].end;
     if (C->first[e] < 0 || C->J.pcinfo[e].st == JIT_ST_exit) continue;
     C->probe[e] = additem(C, JIT_ST_t2_probe, e, I_OOL);
     if (C->probe[e] < 0) return 0;
-    if (r->isfor && f >= 0 && GET_OPCODE(C->J.code[f]) == OP_FORPREP &&
-        !(C->js->off & JIT_OFF(T2NEST)) &&
-        C->J.pcinfo[f].st == JIT_ST_FORPREP && C->first[f] >= 0) {
-      C->probe[f] = additem(C, JIT_ST_t2_fprobe, f, I_OOL);
-      if (C->probe[f] < 0) return 0;
-    }
   }
   return 1;
 }
@@ -1129,23 +1119,19 @@ static void t2probed (Comp *C, JitProto *jp) {
   int it, i;
   for (it = 0; it < C->nitems; it++) {
     const Item *item = &C->items[it];
-    int pc = item->pc, t, kind, isprep, h;
+    int pc = item->pc, t, kind;
     JitT2Probe *pr;
     if (item->role != I_MAIN || C->probe[pc] < 0) continue;
-    isprep = (GET_OPCODE(C->J.code[pc]) == OP_FORPREP);
     for (i = 0; i < tp->n; i++)
-      if (isprep ? (tp->r[i].isfor && tp->r[i].head - 1 == pc)
-                 : tp->r[i].end == pc) break;
+      if (tp->r[i].end == pc) break;
     if (i == tp->n) continue;
-    h = isprep ? JIT_HOLE_CONT : JIT_HOLE_TARGET;
-    pr = &tp->r[i].probe[isprep];
-    kind = coderef(C, &C->items[C->probe[pc]], h, &t);
+    pr = &tp->r[i].probe;
+    kind = coderef(C, &C->items[C->probe[pc]], JIT_HOLE_TARGET, &t);
     pr->to = jp->code + C->items[resolve(C, C->probe[pc], kind, t)].off;
     pr->code = jp->code + item->off;
     pr->cold = jp->code + item->coff - S[item->st].size;
     pr->size = item->size;
     pr->st = item->st;
-    pr->hole = h;
   }
 }
 
@@ -1488,50 +1474,44 @@ void luaJ_dumpregion (lua_State *L, const char *kind, const void *code,
   fclose(f);
 }
 
-/* tier 2 gave the loop of 'r' up: its back-edge and FORPREP go to the
-   loop head directly from now on (see t2probes) */
+/* tier 2 gave the loop of 'r' up: its back-edge goes to the loop head
+   directly from now on (see t2probes) */
 void luaJ_t2_unprobe (JitT2Ref *r) {
   JitState *js = r->owner->js;
-  int p;
-  if (js == NULL || !js->on) return;
-  for (p = 0; p < 2; p++) {
-    JitT2Probe *pr = &r->probe[p];
-    const JitStencil *s;
-    unsigned char *lo = NULL, *hi = NULL;
-    int k;
-    if (pr->code == NULL) continue;
-    s = &js->set->st[pr->st];
-    for (k = 0; k < 2; k++) {  /* 0: extent; 1: patch */
-      int i;
-      for (i = 0; i < s->nrel; i++) {
-        const JitReloc *R = &s->rel[i];
-        unsigned char *P;
-        if (R->target != JIT_T_HOLE || R->id != pr->hole ||
-            (R->offset >= pr->size && R->offset < s->size))
-          continue;
-        P = (R->offset < s->size ? pr->code : pr->cold) + R->offset;
-        if (k == 0) {
-          if (lo == NULL || P < lo) lo = P;
-          if (hi == NULL || P + 8 > hi) hi = P + 8;
-        }
-        else if (!jit_arch_patch(P, R->kind, (uint64_t)(uintptr_t)pr->to +
-                                             (uint64_t)(int64_t)R->addend))
-          lua_assert(0);  /* (it was patched once with a target as near) */
+  JitT2Probe *pr = &r->probe;
+  const JitStencil *s;
+  unsigned char *lo = NULL, *hi = NULL;
+  int k;
+  if (js == NULL || !js->on || pr->code == NULL) return;
+  s = &js->set->st[pr->st];
+  for (k = 0; k < 2; k++) {  /* 0: extent; 1: patch */
+    int i;
+    for (i = 0; i < s->nrel; i++) {
+      const JitReloc *R = &s->rel[i];
+      unsigned char *P;
+      if (R->target != JIT_T_HOLE || R->id != JIT_HOLE_TARGET ||
+          (R->offset >= pr->size && R->offset < s->size))
+        continue;
+      P = (R->offset < s->size ? pr->code : pr->cold) + R->offset;
+      if (k == 0) {
+        if (lo == NULL || P < lo) lo = P;
+        if (hi == NULL || P + 8 > hi) hi = P + 8;
       }
-      if (lo == NULL) break;
-      if (k == 0 && !setprot(js, (uint32_t)(lo - js->arena),
-                             (size_t)(hi - lo), PROT_READ | PROT_WRITE))
-        return;  /* (keeps probing) */
+      else if (!jit_arch_patch(P, R->kind, (uint64_t)(uintptr_t)pr->to +
+                                           (uint64_t)(int64_t)R->addend))
+        lua_assert(0);  /* (it was patched once with a target as near) */
     }
-    pr->code = NULL;
-    if (lo == NULL) continue;
-    jit_arch_flush(lo, (size_t)(hi - lo));
-    if (!setprot(js, (uint32_t)(lo - js->arena), (size_t)(hi - lo),
-                 PROT_READ | PROT_EXEC)) {
-      js->on = 0;
-      return;
-    }
+    if (lo == NULL) break;
+    if (k == 0 && !setprot(js, (uint32_t)(lo - js->arena),
+                           (size_t)(hi - lo), PROT_READ | PROT_WRITE))
+      return;  /* (keeps probing) */
   }
+  pr->code = NULL;
+  if (lo == NULL) return;
+  jit_arch_flush(lo, (size_t)(hi - lo));
+  if (!setprot(js, (uint32_t)(lo - js->arena), (size_t)(hi - lo),
+               PROT_READ | PROT_EXEC))
+    js->on = 0;
 }
 
 

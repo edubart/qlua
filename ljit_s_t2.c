@@ -24,9 +24,8 @@
 **   t2_ldf_<d>, t2_ldi_<d>  guard the tag of slot RA and load (X0 fails)
 **   t2_stf_<d>, t2_sti_<d>  write slot RA (value + tag)
 **   t2_poll, t2_jmp, t2_forloop_<c>_<x>, t2_fforloop_<x>, t2_test[n]
-** Tier-1 ABI: t2_probe, t2_fprobe (back-edges and FORPREPs that enter
-**   regions),
-**   t2_deopt (count, then TARGET).
+** Tier-1 ABI: t2_probe (back-edges that enter regions), t2_deopt (count,
+**   then TARGET).
 */
 
 #define ljit_s_t2_c
@@ -376,56 +375,6 @@ T2_STENCIL(forloop_##c##_##i) {  \
 
 T2_ID(FORLOOP_C, x)
 
-/* FORLOOP of a loop nested in the region: as above, but the step in
-   slot RB is checked first (a call-out may have changed it with
-   debug.setlocal): not an integer, X1 (the generic FORLOOP) */
-#define IFORLOOP_CX(x,c,i)  \
-T2_STENCIL(iforloop_##c##_##i) {  \
-  if (jit_unlikely(!ttisinteger(JIT_vRB))) T2_GOTO(X1);  \
-  if (jit_likely(I(c) != 0)) {  /* unsigned count > 0 */  \
-    I(c) = l_castU2S(l_castS2U(I(c)) - 1);  \
-    I(i) = intop(+, I(i), ivalue(JIT_vRB));  \
-    if (jit_unlikely(ci->u.l.trap)) {  \
-      if (jit_likely(L->hookmask == 0)) ci->u.l.trap = 0;  \
-      else T2_GOTO(X0);  \
-    }  \
-    T2_GOTO(TARGET);  \
-  }  \
-  T2_NEXT(); }
-#define IFORLOOP_C(x,c)	T2_IS(IFORLOOP_CX, x, c)
-
-T2_ID(IFORLOOP_C, x)
-
-/* FORPREP of a nested loop: init, limit and step are integers in slots
-   RA, RA+1, RA+2 ('forprep' of lvm.c); TARGET skips the loop (slots
-   unchanged), X0 for a zero step (the generic code raises the error) */
-T2_STENCIL(forprep) {
-  StkId ra = JIT_RA;
-  lua_Integer init = ivalue(s2v(ra));
-  lua_Integer limit = ivalue(s2v(ra + 1));
-  lua_Integer step = ivalue(s2v(ra + 2));
-  lua_Unsigned count;
-  if (jit_likely(step > 0)) {
-    if (init > limit) T2_GOTO(TARGET);
-    count = l_castS2U(limit) - l_castS2U(init);
-    if (step != 1) {
-      lua_Unsigned d = l_castS2U(step);
-      __asm__("" : "+r"(d));
-      count /= d;
-    }
-  }
-  else if (step < 0) {
-    if (init < limit) T2_GOTO(TARGET);
-    count = l_castS2U(init) - l_castS2U(limit);
-    count /= l_castS2U(-(step + 1)) + 1u;
-  }
-  else T2_GOTO(X0);
-  chgivalue(s2v(ra), l_castU2S(count));
-  setivalue(s2v(ra + 1), step);
-  chgivalue(s2v(ra + 2), init);
-  T2_NEXT();
-}
-
 /* float FORLOOP: control variable in Fx, limit in slot RA, step in RB */
 #define FFORLOOP_X(x,i)  \
 T2_STENCIL(fforloop_##i) {  \
@@ -589,18 +538,6 @@ LUAJ_HELPER void luaJ_h_t2deopt (JitT2Ref *r, int reason);
    here until the loop is rejected for good (luaJ_t2_unprobe) */
 JIT_STENCIL(t2_probe) {
   T2_ENTER();
-}
-
-
-/* out-of-line probe of the FORPREP of a region candidate closed by its
-   FORLOOP: the CONT holes of its tier-1 stencil (the loop runs) come here;
-   when the region is compiled, enter it at the head (the first iteration
-   runs in the region too); never compiles (the body has not run yet: its
-   slots hold nothing typical); CONT: the tier-1 head */
-JIT_STENCIL(t2_fprobe) {
-  JitT2Ref *r_ = (JitT2Ref *)JIT_U64(T2REF);
-  if (jit_likely(r_->entry != NULL) && !ci->u.l.trap) JIT_JUMP(r_->entry2);
-  JIT_NEXT();
 }
 
 

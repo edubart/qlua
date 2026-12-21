@@ -54,12 +54,12 @@
 #define T2D_TYPE	3	/* loaded value of an unexpected type */
 #define T2D_N		4
 
-/* where a tier-1 item's holes 'hole' were sent to a probe (ljit.c) */
+/* where a tier-1 back-edge's TARGET holes were sent to a probe (ljit.c) */
 typedef struct JitT2Probe {
   unsigned char *code, *cold;  /* hot and image-based cold addresses, or
                                   NULL: no probe (or already removed) */
   uint32_t size;               /* hot bytes kept (tail jump stripped) */
-  int st, hole;                /* its stencil; the hole kind */
+  int st;                      /* its stencil */
   void *to;                    /* the address without the probe */
 } JitT2Probe;
 
@@ -84,18 +84,12 @@ typedef struct JitT2Ref {
      stays allocated (a frame may still run it) until the Proto is
      freed */
   struct JitT2Old *old;
-  /* entry from the loop's FORPREP (t2_FORPREP), valid while 'entry' is
-     not NULL: its guards fail to the tier-1 head, uncounted (the body
-     has not run yet, so the types may still be those before the loop) */
-  void *entry2;
-  /* probes: [0] the tier-1 back-edge (whatever stencil tier 1 chose for
-     the JMP or FORLOOP): its TARGET holes go to the out-of-line probe
-     t2_probe (ljit_s_t2.c), which enters or compiles the region; [1] the
-     loop's FORPREP: its CONT holes go to t2_fprobe, which enters the
-     compiled region.  Once the loop is given up, luaJ_t2_unprobe patches
-     those holes back to the loop head, so the loop costs what it costs
-     without tier 2 */
-  JitT2Probe probe[2];
+  /* probe: the TARGET holes of the tier-1 back-edge (whatever stencil
+     tier 1 chose for the JMP or FORLOOP) go to the out-of-line probe
+     t2_probe (ljit_s_t2.c), which enters or compiles the region.  Once
+     the loop is given up, luaJ_t2_unprobe patches those holes back to
+     the loop head, so the loop costs what it costs without tier 2 */
+  JitT2Probe probe;
 } JitT2Ref;
 
 typedef struct JitT2Old {
