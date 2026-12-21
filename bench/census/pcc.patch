@@ -1,0 +1,67 @@
+--- a/lvm.c	2026-12-21 10:13:30.577499925 -0300
++++ b/lvm.c	2026-12-21 10:13:30.578192517 -0300
+@@ -30,6 +30,7 @@
+ #include "ltable.h"
+ #include "ltm.h"
+ #include "lvm.h"
++#include "pcc.h"
+ 
+ #if defined(LUA_USE_JIT)
+ #include "ljit.h"
+@@ -1199,6 +1200,10 @@
+     updatebase(ci);  /* correct stack */ \
+   } \
+   i = *(pc++); \
++  { int x_ = cast_int(pc - cl->p->code) - 1; \
++    if (pend_r) { pend_r->tmask[pend_pc] |= pcc_mask(s2v(base + pend_a)); pend_r = NULL; } \
++    pcc_r->cnt[x_]++; pcc_pre(pcc_r, x_, i, base, k, cl); \
++    if (pcc_isload(GET_OPCODE(i))) { pend_r = pcc_r; pend_pc = x_; pend_a = GETARG_A(i); } } \
+ }
+ 
+ #define vmdispatch(o)	switch(o)
+@@ -1231,10 +1236,14 @@
+ #if LUA_USE_JUMPTABLE
+ #include "ljumptab.h"
+ #endif
++ PRec *pcc_r = NULL, *pend_r = NULL; int pend_pc = 0, pend_a = 0;
+  startfunc:
++  pcc_entry(ci);
+   trap = cast_int(L->hookmask);
+  returning:  /* trap already set */
+   cl = ci_func(ci);
++  pcc_r = pcc_get(cl->p);
++  pend_r = NULL;
+   k = cl->p->k;
+   pc = ci->u.l.savedpc;
+   if (l_unlikely(trap))
+@@ -2051,3 +2060,6 @@
+ }
+ 
+ /* }================================================================== */
++
++void pcc_x_dumpall (lua_State *L) { pcc_dumpall(L); }
++void pcc_x_free (const Proto *p) { pcc_free(p); }
+--- a/lstate.c	2026-12-21 10:13:30.578905947 -0300
++++ b/lstate.c	2026-12-21 10:13:30.579568264 -0300
+@@ -409,7 +409,9 @@
+ }
+ 
+ 
++void pcc_x_dumpall (lua_State *L);
+ LUA_API void lua_close (lua_State *L) {
++  pcc_x_dumpall(L);
+   lua_lock(L);
+   L = mainthread(G(L));  /* only the main thread can be closed */
+   close_state(L);
+--- a/lfunc.c	2026-12-21 10:13:30.580160184 -0300
++++ b/lfunc.c	2026-12-21 10:13:30.580653705 -0300
+@@ -291,7 +291,9 @@
+ }
+ 
+ 
++void pcc_x_free (const Proto *p);
+ void luaF_freeproto (lua_State *L, Proto *f) {
++  pcc_x_free(f);
+ #if defined(LUA_USE_JIT)
+   luaJ_freeproto(L, f);  /* compiled code belongs to the prototype */
+ #endif

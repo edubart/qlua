@@ -187,6 +187,18 @@ void luaJ_t2_free (struct JitState *js, void *t2) {
   for (i = 0; i < tp->n; i++) {
     JitT2Ref *r = &tp->r[i];
     t2stats.nentry += r->nentry;
+    if (luaJ_loopsf != NULL && tp->loopid > 0) {
+      int d;
+      fprintf(luaJ_loopsf, "T %d %d %d %d %u %u %u %u %u %s %d", tp->loopid,
+              r->head, r->end, r->state, r->nentry, r->ndeopt[0],
+              r->ndeopt[1], r->ndeopt[2], r->ndeopt[3],
+              r->why ? r->why : "-", r->why ? r->whypc : -1);
+      fprintf(luaJ_loopsf, " R:%d:%d", r->nint, r->nflt);
+      for (d = 0; d < 4 && r->dn[d]; d++)
+        fprintf(luaJ_loopsf, " %u:%u:%u", r->dpc[d] >> 4, r->dpc[d] & 15,
+                r->dn[d]);
+      fputc('\n', luaJ_loopsf);
+    }
     for (k = 0; k < T2D_N; k++) t2stats.ndeopt[k] += r->ndeopt[k];
     if (r->code) luaJ_codefree(js, r->code, r->codesize);
   }
@@ -261,6 +273,7 @@ typedef struct R2 {
   const char *why;      /* rejection reason */
   int nomem;            /* 'newexit' failed: some exit reference is bad */
   int conflict;         /* a live slot has two types at a merge */
+  int curpc;            /* pc being lowered (LUA_JIT_LOOPS) */
 } R2;
 
 #define fail(R,msg)	((R)->why = (msg), 0)
@@ -679,6 +692,7 @@ static int lower (R2 *R, int pc) {
   int a = GETARG_A(i);
   unsigned char in[256];
   Opnd b, c;
+  R->curpc = pc;
   memcpy(in, R->cur, (size_t)R->ns);
   switch (op) {
     case OP_MOVE: {
@@ -1167,7 +1181,9 @@ static int emitregion (R2 *R) {
       it = newitem(R, x->kind == EX_DEOPT ? JIT_ST_t2_deopt : JIT_ST_JMP);
       if (it < 0) return 0;
       R->items[it].pc1 = (uint64_t)(uintptr_t)R->r;
-      R->items[it].a = (uint32_t)x->reason;
+      /* (t2_deopt: the exit pc above the reason, for LUA_JIT_LOOPS) */
+      R->items[it].a = (uint32_t)(x->kind == EX_DEOPT ?
+                                  (x->tpc << 4 | x->reason) : x->reason);
       R->items[it].target.kind = K_ABS;
       R->items[it].target.abs = luaJ_pcaddr(R->p, x->tpc);
     }
@@ -1314,10 +1330,16 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
     if (!lower(&R, s)) goto done;
   }
   R.mark = 0;
+  R.curpc = -1;
+  for (s = 0; s < R.ns; s++) {  /* (LUA_JIT_LOOPS) */
+    if (R.used[s] & (1 << TY_INT)) r->nint++;
+    if (R.used[s] & (1 << TY_FLT)) r->nflt++;
+  }
   if (!t2_regalloc(&R, TY_INT) || !t2_regalloc(&R, TY_FLT)) goto done;
   ok = emitregion(&R);
  done:
   if (!ok) {
+    r->why = R.why; r->whypc = R.curpc;
     snprintf(t2stats.lastreject, sizeof(t2stats.lastreject), "%s@%d",
              R.why, r->head + 1);
     t2stats.nrejected++;
@@ -1355,8 +1377,17 @@ void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r) {
 /* a guard failed: count; give up regions that keep failing (their code
    stays allocated, as a frame may still run it, until the Proto is
    freed) */
-void luaJ_h_t2deopt (JitT2Ref *r, int reason) {
+void luaJ_h_t2deopt (JitT2Ref *r, int a) {
+  int reason = a & 15;
   uint32_t n = ++r->ndeopt[reason];
+  if (luaJ_loopsf != NULL) {  /* census: which guard */
+    int d;
+    for (d = 0; d < 4; d++)
+      if (r->dn[d] == 0 || r->dpc[d] == (uint32_t)a) {
+        r->dpc[d] = (uint32_t)a; r->dn[d]++;
+        break;
+      }
+  }
   if (n >= 64 && n * 4 > r->nentry && r->entry != NULL) {
     r->entry = NULL;
     r->state = T2S_OFF;

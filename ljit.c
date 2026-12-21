@@ -95,6 +95,7 @@ typedef struct JitState {
   int threshold;    /* LUA_JIT_THRESHOLD */
   int stress;       /* LUA_JIT_STRESS=exit */
   int stats;        /* LUA_JIT_STATS */
+  int nloopid;      /* LUA_JIT_LOOPS: ids of compiled Protos */
   const char *dump; /* LUA_JIT_DUMP: directory for code dumps, or NULL */
   unsigned off;     /* LUA_JIT_OFF: JIT_OFF(...) switches turned off */
   int arenatried;
@@ -121,8 +122,20 @@ typedef struct JitProto {
   uint32_t *nexec;              /* LUA_JIT_STATS: per-pc counters (data) */
   unsigned long nexits;
   int sizecode;
+  int loopid;                   /* LUA_JIT_LOOPS: id in the census file */
   void *t2;                     /* tier-2 regions (ljit_r_t2.c) or NULL */
 } JitProto;
+
+/*
+** LUA_JIT_LOOPS=<file>: loop census (bench/census.lua reads it).  Implies
+** LUA_JIT_STATS (per-pc tier-1 counters).  Lines:
+**   C id source linedefined lastlinedefined sizecode   (compiled Proto)
+**   N id pc count ...      (tier-1 executions per pc, when the Proto is freed)
+**   T id head end state entries d.miss d.arith d.table d.type why whypc
+**     [pc:reason:count ...]        (tier-2 candidate, ljit_r_t2.c)
+** Statistics only: nothing changes when the variable is unset.
+*/
+FILE *luaJ_loopsf = NULL;
 
 
 static int envint (const char *name, int def) {
@@ -226,6 +239,12 @@ void luaJ_initstate (lua_State *L) {
     js->stress = (s != NULL && strcmp(s, "exit") == 0);
   }
   js->stats = envint("LUA_JIT_STATS", 0);
+  {
+    const char *s = getenv("LUA_JIT_LOOPS");
+    if (s != NULL && *s != '\0' && luaJ_loopsf == NULL &&
+        (luaJ_loopsf = fopen(s, "w")) != NULL && !js->stats)
+      js->stats = 1;
+  }
   js->dump = getenv("LUA_JIT_DUMP");
   if (js->dump != NULL && *js->dump == '\0') js->dump = NULL;
   js->off = offmask(getenv("LUA_JIT_OFF"));
@@ -273,6 +292,7 @@ void luaJ_closestate (lua_State *L) {
     munmap(js->arena, ARENA_SIZE);
   free(js);
   G(L)->jit = NULL;
+  if (luaJ_loopsf != NULL) { fclose(luaJ_loopsf); luaJ_loopsf = NULL; }
 }
 
 
@@ -1206,6 +1226,13 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
     jp->pcmap[pc] = C.items[C.first[pc]].off;
   if (C.probe != NULL) t2probed(&C, jp);
   if (js->dump) dumpcode(&C, jp, coldend);
+  if (luaJ_loopsf != NULL) {
+    jp->loopid = ++js->nloopid;
+    if (jp->t2 != NULL) ((JitT2Proto *)jp->t2)->loopid = jp->loopid;
+    fprintf(luaJ_loopsf, "C %d %s %d %d %d\n", jp->loopid,
+            p->source ? getstr(p->source) : "=?", p->linedefined,
+            p->lastlinedefined, p->sizecode);
+  }
   p->jit = jp;
   p->jit_entry = jp->code + C.items[entryit].off;
   js->ncompiled++;
@@ -1256,6 +1283,12 @@ void luaJ_freeproto_ (lua_State *L, Proto *p) {
     int pc;
     for (pc = 0; pc < jp->sizecode; pc++)
       js->nexec[GET_OPCODE(p->code[pc])] += jp->nexec[pc];
+    if (luaJ_loopsf != NULL && jp->loopid > 0) {
+      fprintf(luaJ_loopsf, "N %d", jp->loopid);
+      for (pc = 0; pc < jp->sizecode; pc++)
+        if (jp->nexec[pc]) fprintf(luaJ_loopsf, " %d:%u", pc, jp->nexec[pc]);
+      fputc('\n', luaJ_loopsf);
+    }
   }
   js->nfreed++;
   freejp(js, jp);

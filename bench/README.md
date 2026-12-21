@@ -209,6 +209,45 @@ with every rejected loop's reason and line ("why is this loop not in tier
 Without `--ref` it picks the newest `bench/results/*.tsv` that has qlua-jit
 and luajit. Needs `perf` with perf_event_paranoid <= 2.
 
+## Loop and function census (`bench/census.sh`)
+
+Where executed bytecodes run with respect to tier 2, per loop and per
+function, over core + ext (never validation). Results of 2026-12-21:
+`bench/results/t2-census.md`.
+
+```sh
+make                       # the JIT binary ./lua
+bench/census.sh /tmp/c     # ~30 s -> /tmp/c/census.md (+ raw <prog>.pcc / <prog>.jl)
+```
+
+Two sources, joined by `bench/census/census.lua`:
+
+- an instrumented copy of the plain interpreter, built in `<outdir>/build`
+  from the tree plus `bench/census/pcc.patch` and `pcc.h` (the tree itself is
+  not modified): per-pc execution counts, callee per call site, argument and
+  result types per function, receiver and value types per field access,
+  integer keys inside or outside the array part. Output: `PCC_OUT=<file>`.
+- the JIT with `LUA_JIT_LOOPS=<file>` (implies `LUA_JIT_STATS`): one `C` line
+  per compiled function, `N` lines with tier-1 per-pc counts, and one `T` line
+  per tier-2 candidate: `T id head end state entries deopt-miss deopt-arith
+  deopt-table deopt-type why whypc R:<int regs>:<float regs> [pc:reason:count
+  ...]` (state 1 compiled, 2 rejected or given up; `why` is `-` unless
+  rejected; the pc:reason:count triples name the guards that failed).
+
+Tables in `census.md`: per program the share in (a) tier 2, (b) rejected or
+given-up candidates, (c) non-candidate loops by blocking class, (d) outside
+loops; the opportunity map (blocking class -> programs, "any" and "sole");
+what-if coverage for sets of classes; the function census (share, share
+outside its own loops, opcode mix, observed argument/result types, how it is
+called, size, leaf) and the shares (i) recursive, (ii) numeric-heavy, (iii)
+small leaves called from loops, (iv) field-heavy methods, (v) numeric
+signature; every loop with >= 0.5%; the guards of given-up regions; callees
+and field accesses inside non-candidate loops.
+
+`bench/census/entrycost.lua` measures one region entry + exit: an inner loop of
+n iterations inside an outer loop, run with and without `LUA_JIT_OFF=t2`
+(`lua entrycost.lua [total] [n]`).
+
 ## Noise
 
 Measured with back-to-back default full runs (3 engines, 36 cells), 4 runs

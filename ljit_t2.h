@@ -34,6 +34,7 @@
 #define ljit_t2_h
 
 #include <stdint.h>
+#include <stdio.h>
 
 #include "lobject.h"
 #include "lstate.h"
@@ -76,12 +77,18 @@ typedef struct JitT2Ref {
      the loop is given up, luaJ_t2_unprobe patches those holes back to
      the loop head, so the loop costs what it costs without tier 2 */
   JitT2Probe probe;
+  /* LUA_JIT_LOOPS census (statistics only) */
+  const char *why;        /* rejection reason, or NULL */
+  int whypc;              /* pc being lowered when rejected, or -1 */
+  uint32_t dpc[4], dn[4]; /* deopts by (exit pc << 4 | reason) */
+  int nint, nflt;         /* (slot, type) pairs wanting a register */
 } JitT2Ref;
 
 typedef struct JitT2Proto {
   Proto *p;
   int n;
   struct JitState *js;  /* (luaJ_t2_unprobe) */
+  int loopid;           /* LUA_JIT_LOOPS: the Proto's census id */
   JitT2Ref r[1];  /* [n] */
 } JitT2Proto;
 
@@ -97,6 +104,7 @@ __attribute__((visibility("hidden"))) extern uint64_t luaJ_t2_ref (void *t2, int
 __attribute__((visibility("hidden"))) extern void luaJ_t2_free (struct JitState *js, void *t2);
 __attribute__((visibility("hidden"))) extern void luaJ_t2_printstats (void);
 /* by ljit.c, for ljit_r_t2.c */
+__attribute__((visibility("hidden"))) extern FILE *luaJ_loopsf;
 __attribute__((visibility("hidden"))) extern void luaJ_t2_unprobe (JitT2Ref *r);
 
 #endif
