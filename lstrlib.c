@@ -90,8 +90,9 @@ static l_inline void fpushint (lua_State *L, lua_Integer n) {
 static l_inline void fpushlstr (lua_State *L, const char *s, size_t len) {
   TString *ts;
   lua_lock(L);
-  if (len == 1) {  /* pre-created one-byte string: nothing allocated */
-    setsvalue2s(L, L->top.p, G(L)->onechar[cast_uchar(*s)]);
+  if (len == 1) {  /* fixed one-byte string (allocated on first use only) */
+    TString *ts1 = luaS_onechar(L, cast_uchar(*s));
+    setsvalue2s(L, L->top.p, ts1);
     api_incr_top(L);
   }
   else {
@@ -318,8 +319,10 @@ static int str_char (lua_State *L) {
   StkId arg = L->ci->func.p + 1;
   if (L->top.p - arg == 1 && ttisinteger(s2v(arg)) &&
       l_castS2U(ivalue(s2v(arg))) <= (lua_Unsigned)UCHAR_MAX) {
+    TString *ts1;
     lua_lock(L);
-    setsvalue2s(L, L->top.p, G(L)->onechar[ivalue(s2v(arg))]);
+    ts1 = luaS_onechar(L, cast_int(ivalue(s2v(arg))));
+    setsvalue2s(L, L->top.p, ts1);
     api_incr_top(L);
     luaC_checkGC(L);  /* as 'lua_pushlstring' (a GC point, finalizers) */
     lua_unlock(L);
