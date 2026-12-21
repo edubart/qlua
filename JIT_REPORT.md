@@ -127,6 +127,7 @@ One entry point: `testes-jit/check.sh` (quick, about 1 minute) and `testes-jit/c
 - Mutation testing: 98 registered mutation points, each removing one guard or changing one decision. 94 are caught by the cases and fuzzers. The other 4 are hook guards that only the asynchronous-hook test reaches, which the mutation script does not run; they are listed as known in `testes-jit/mutate.sh`.
 - A stencil verifier that re-decodes every re-laid-out stencil and checks it against the object code GCC produced, with rules per stencil family; a check of the final code of compiled functions (no padding executed, no entry into a forwarded variant).
 - A test of hooks installed asynchronously, the way an interrupt handler does it.
+- Accepted difference from stock (owner's decision, 2026-12-21): a hook installed **asynchronously**, from a signal handler or other C code that interrupts running Lua code, can be noticed a few instructions later than in stock, never earlier. It happens where compiled code does not poll and the interpreter does: forward jumps, inline table reads that find nil, string method lookup, stores to a new key or to a present key without a value, inline `string.sub`, and `#t`. Hooks set with `debug.sethook` must match stock exactly. Polling at these places cost 5.7% geomean and kept loops out of the register tier.
 - Independent reviews: one before the cleanup (66 hand-made mutants, no wrong-result bug), one of rounds R1-R3 (below).
 
 ## What was removed in the cleanup, and what it cost
@@ -211,7 +212,7 @@ Built, correct, not merged (branch `jit-t2-p12`): inlining of small pure Lua fun
 
 A second census asked how much loop code is abandoned over something rare (`bench/results/t2-abandon.md`). Little: treating blockers that run on under 5% of iterations as region exits would open 1.2% of bytecodes on average; regions given up cost 0.03% in the worst program; one type-merge rejection and one entry-type miss exist in the whole suite.
 
-Known differences from stock found today, not yet fixed: with a hook installed asynchronously, compiled code counts a `RETURN` that immediately follows the installation, and polls for hooks after every `CLOSURE` or `NEWTABLE` where stock polls only when a collection step ran. Both give a few extra hook events in every compiled mode.
+Two hook differences found that day (extra events when a hook is installed asynchronously just before a `RETURN`, or around `CLOSURE` and `NEWTABLE`) are fixed on `jit`, with three more of the same kind. What remains is the accepted difference described under "Correctness".
 
 Measurement note: the first math-builtin build made binarytrees 3% slower although it calls no math function. The cause was `NEWTABLE`'s common path running through its cold part, whose position moved when an unrelated stencil's cold part changed size.
 
