@@ -71,7 +71,18 @@ typedef struct JitT2Ref {
      the back-edge counts 'cooldown' down to 0, then compiles again */
   uint32_t cooldown;
   int nretry;
+  /* recompilation after a disabling run of deopts: the replaced code
+     stays allocated (a frame may still run it) until the Proto is
+     freed; 'dead': an inlined Proto was freed, never compile again */
+  struct JitT2Old *old;
+  int dead;
 } JitT2Ref;
+
+typedef struct JitT2Old {
+  unsigned char *code;
+  size_t codesize;
+  struct JitT2Old *next;
+} JitT2Old;
 
 typedef struct JitT2Proto {
   Proto *p;

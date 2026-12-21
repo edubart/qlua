@@ -29,6 +29,9 @@ local function K()
   return pick(numk)
 end
 local LOC = {"a", "b", "p"}
+-- one seed in three: more locals than tier 2 has registers (spilling)
+local WIDE = (seed % 3 == 0)
+if WIDE then LOC = {"a", "b", "p", "e1", "e2", "e3", "e4", "e5", "e6"} end
 
 local function leaf()
   local r = R(12)
@@ -165,6 +168,10 @@ for f = 1, NF do
   FL[f] = R(2); setflavor(FL[f])
   w("local function F" .. f .. "(a, b, c, t, N)")
   w("  local p, n = " .. K() .. ", 0")
+  if WIDE then
+    w("  local e1, e2, e3 = " .. K() .. ", " .. K() .. ", " .. K())
+    w("  local e4, e5, e6 = " .. K() .. ", " .. K() .. ", " .. K())
+  end
   local hdr, IX = R(3)
   local body = {}
   if hdr == 1 then
@@ -179,11 +186,11 @@ for f = 1, NF do
     IX = "i"
     w("  for i = " .. lo .. ", " .. hi .. ", " .. st .. " do")
   end
-  for _ = 1, R(5) + 1 do w("    " .. (stmt(0):gsub("IX", IX))) end
+  for _ = 1, R(5) + (WIDE and 4 or 1) do w("    " .. (stmt(0):gsub("IX", IX))) end
   w("    ::cont::")
   if hdr == 1 then w("    n = n + 1") end
   w("  end")
-  w("  return a, b, c, p, n")
+  w(WIDE and "  return a, b, c, p, n, e1, e2, e3, e4, e5, e6" or "  return a, b, c, p, n")
   w("end")
 end
 w("for it = 1, 40 do")
