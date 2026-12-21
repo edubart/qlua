@@ -359,6 +359,11 @@ typedef struct R2 {
   int iscr, fscr;       /* scratch registers (-1: nothing spilled) */
   int nco;              /* items of call-out write-backs and reloads */
   unsigned char *intr;  /* [nb]: intrinsic CALL kind (t2_intrprep), or 0 */
+  /* fixed-node field accesses (t2_xfield; emission only): per pc, a
+     call-out (T2X_BAR) or the mode of a fixed access and the lsizenode
+     it assumed; the offset and lsizenode of the current access */
+  unsigned char *xf, *xlsz;
+  uint32_t xoff, xlszc;
 } R2;
 
 #define fail(R,msg)	((R)->why = (msg), 0)
@@ -1006,6 +1011,26 @@ static void calloutrefs (R2 *R, int it, int pc, Ref cont, Ref post) {
   item->entry0 = absref(luaJ_pcaddr(p, 0));
 }
 
+/* per-pc marks of the fixed-node field accesses (t2_xfield) */
+#define T2X_BAR		1	/* a call-out: anything may happen */
+
+static int t2_xalloc (R2 *R) {
+  if (R->xf == NULL) {
+    R->xf = (unsigned char *)calloc((size_t)R->nb, 1);
+    R->xlsz = (unsigned char *)calloc((size_t)R->nb, 1);
+    if (R->xf == NULL || R->xlsz == NULL) return 0;
+  }
+  return 1;
+}
+
+/* the instruction at 'pc' is emitted as a call-out */
+static int t2_xbar (R2 *R, int pc) {
+  if (!R->emit) return 1;
+  if (!t2_xalloc(R)) return fail(R, "out of memory");
+  R->xf[pc - R->h] = T2X_BAR;
+  return 1;
+}
+
 /*
 ** Write back every cached register; run the tier-1 stencil (and its POST
 ** companion); then reload every typed slot through a guard (deopt after
@@ -1017,6 +1042,7 @@ static int lowercallout (R2 *R, int pc, const unsigned char *in) {
   int lo, hi, s, it, main, post;
   int st = R->r->owner->t1st[2 * pc], pst = R->r->owner->t1st[2 * pc + 1];
   Ref rn;
+  if (!t2_xbar(R, pc)) return 0;
   if (st == JIT_ST_NONE || st == JIT_ST_exit) return fail(R, "call-out stencil");
   calloutdefs(R, pc, &lo, &hi);
   for (s = lo; s < hi; s++) def(R, s, TY_UNK);
@@ -1514,6 +1540,73 @@ static const TValue *t2_specval (R2 *R, int pc, int slot, int depth) {
   return s2v(R->base + slot);
 }
 
+/*
+** Fixed-node field access (emission of a GETFIELD/SETFIELD at 'pc' on
+** the table in slot 'ts', speculated 'tv', short-string key 'kk'): the
+** key's node offset in 'tv' is baked into the stencil (t2_x*, see
+** ljit_s_t2.c).  Mode 't' checks the table (tag, lsizenode) and the key
+** at that node; inside a straight-line span (no branch lands in it, no
+** call-out, no write of slot 'ts'), a later access to the same slot
+** value needs no table check (mode 'k': key only) and a later access to
+** the same key no check at all (mode 'b').  Nothing a region runs
+** outside call-outs can move a key: specialized field stores only
+** overwrite present values (no insertion, no rehash), array stores stay
+** inside the array part; values are never cached (each access loads or
+** stores memory and loads check the value tag), so stores through
+** other slots that alias the same table are seen.  Returns the mode
+** (R->xoff, R->xlszc: the offset and lsizenode), or 0 for the generic
+** field stencils.
+*/
+static int t2_xfield (R2 *R, int pc, int ts, const TValue *kk,
+                      const TValue *tv) {
+  Table *h = hvalue(tv);
+  const TValue *fv = luaH_Hgetshortstr(h, tsvalue(kk));
+  const char *nb = (const char *)h->node;
+  size_t off;
+  int q, mode = 't';
+  if (isdummy(h) || (const char *)fv < nb ||
+      (const char *)fv >= (const char *)(h->node + sizenode(h)))
+    return 0;
+  off = (size_t)((const char *)fv - nb);
+  if (off % sizeof(Node) != 0 || off >= 0x40000000u) return 0;
+  if (!t2_xalloc(R)) return 0;
+  for (q = pc - 1; q >= R->h; q--) {
+    Instruction i = R->code[q];
+    OpCode op = GET_OPCODE(i);
+    int lo, hi, qa = GETARG_A(i);
+    if (R->xf[q - R->h] == T2X_BAR || jumpsinto(R, q, pc)) break;
+    if (op == OP_FORPREP || op == OP_FORLOOP) { lo = qa; hi = qa + 4; }
+    else calloutdefs(R, q, &lo, &hi);
+    if (ts >= lo && ts < hi) break;  /* (written after its own read) */
+    if (R->xf[q - R->h] > T2X_BAR && R->xlsz[q - R->h] == h->lsizenode &&
+        (op == OP_GETFIELD ? GETARG_B(i) : qa) == ts) {
+      lua_assert(op == OP_GETFIELD || op == OP_SETFIELD);
+      if (tsvalue(&R->p->k[op == OP_GETFIELD ? GETARG_C(i) : GETARG_B(i)]) ==
+          tsvalue(kk)) {
+        mode = 'b';
+        break;
+      }
+      mode = 'k';
+    }
+  }
+  R->xf[pc - R->h] = (unsigned char)mode;
+  R->xlsz[pc - R->h] = h->lsizenode;
+  R->xoff = (uint32_t)off;
+  R->xlszc = h->lsizenode;
+  return mode;
+}
+
+/* the stencil of a field access: 't2_<pre><op>[_<opnd>]', or with a
+   fixed node (mode 'xm') 't2_x<op>[_<opnd>]_<xm>' */
+static int t2_fstidx (int xm, const char *pre, const char *op, int opnd) {
+  char o[8];
+  if (opnd == -2) strcpy(o, "_k");
+  else if (opnd >= 0) snprintf(o, sizeof(o), "_%d", opnd);
+  else o[0] = '\0';
+  if (xm) return stidx("t2_x%s%s_%c", op, o, xm);
+  return stidx("t2_%s%s%s", pre, op, o);
+}
+
 static int t2_field (R2 *R, int pc, const unsigned char *in) {
   const Proto *p = R->p;
   Instruction i = R->code[pc];
@@ -1526,7 +1619,7 @@ static int t2_field (R2 *R, int pc, const unsigned char *in) {
   const TValue *tv, *fv;
   const char *pre = isup ? "u" : "f";
   uint64_t cache;
-  int it = -1;
+  int it = -1, xm = 0;
   if (isup) tv = R->cl->upvals[isget ? GETARG_B(i) : a]->v.p;
   else tv = t2_specval(R, pc, ts, 0);
   if (!ttisshrstring(kk) || tv == NULL || !ttistable(tv) ||
@@ -1535,16 +1628,17 @@ static int t2_field (R2 *R, int pc, const unsigned char *in) {
     return lowercallout(R, pc, in);
   fv = luaH_Hgetshortstr(hvalue(tv), tsvalue(kk));
   if (ttisnil(fv)) return lowercallout(R, pc, in);
+  if (R->emit && !isup) xm = t2_xfield(R, pc, ts, kk, tv);
   if (isget) {
     int spec = tagtype(ttypetag(fv));
     def(R, a, spec);
     if (R->emit) {
       /* (spilled: into the scratch register, then stored) */
       if (spec == TY_INT)
-        it = newitem(R, stidx("t2_%sgeti_%d", pre, t2_dreg(R, a, spec)));
+        it = newitem(R, t2_fstidx(xm, pre, "geti", t2_dreg(R, a, spec)));
       else if (spec == TY_FLT)
-        it = newitem(R, stidx("t2_%sgetf_%d", pre, t2_dreg(R, a, spec)));
-      else it = newitem(R, stidx("t2_%sgetm", pre));
+        it = newitem(R, t2_fstidx(xm, pre, "getf", t2_dreg(R, a, spec)));
+      else it = newitem(R, t2_fstidx(xm, pre, "getm", -1));
       if (it < 0) return 0;
       R->items[it].ra = (uint32_t)a * sizeof(StackValue);
       if (isup) R->items[it].a = (uint32_t)GETARG_B(i);
@@ -1569,10 +1663,10 @@ static int t2_field (R2 *R, int pc, const unsigned char *in) {
     }
     if (R->emit) {
       if (c.isk)
-        it = newitem(R, stidx("t2_%sset%c_k", pre, vt == TY_INT ? 'i' : 'f'));
-      else if (vt == TY_INT) it = newitem(R, stidx("t2_%sseti_%d", pre, rI(R, cs)));
-      else if (vt == TY_FLT) it = newitem(R, stidx("t2_%ssetf_%d", pre, rF(R, cs)));
-      else it = newitem(R, stidx("t2_%ssetm", pre));
+        it = newitem(R, t2_fstidx(xm, pre, vt == TY_INT ? "seti" : "setf", -2));
+      else if (vt == TY_INT) it = newitem(R, t2_fstidx(xm, pre, "seti", rI(R, cs)));
+      else if (vt == TY_FLT) it = newitem(R, t2_fstidx(xm, pre, "setf", rF(R, cs)));
+      else it = newitem(R, t2_fstidx(xm, pre, "setm", -1));
       if (it < 0) return 0;
       if (c.isk)
         R->items[it].kc = vt == TY_INT ? pooli(R, c.i) : poolf(R, c.n);
@@ -1584,6 +1678,10 @@ static int t2_field (R2 *R, int pc, const unsigned char *in) {
   if (R->emit) {
     R->items[it].pc0 = (uint64_t)(uintptr_t)tsvalue(kk);
     R->items[it].pc1 = cache;
+    if (xm) {  /* (fixed node: A = its offset, PC1 = lsizenode) */
+      R->items[it].a = R->xoff;
+      R->items[it].pc1 = R->xlszc;
+    }
     R->items[it].x0 = deopt(R, pc, T2D_TABLE, in);
     if (isget && isnumty(R->cur[a]) && !t2_dstore(R, a, R->cur[a])) return 0;
   }
@@ -2631,6 +2729,7 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   free(R.st); free(R.vis); free(R.live); free(R.cur); free(R.used);
   free(R.ireg); free(R.freg); free(R.gpc);
   free(R.inl); free(R.amove); free(R.wcnt); free(R.intr);
+  free(R.xf); free(R.xlsz);
   return ok;
 }
 

@@ -704,6 +704,87 @@ T2_STENCIL(nm) {  \
 FSETM(t2_fsetm, JIT_vRA)
 FSETM(t2_usetm, T2_UPV)
 
+/*
+** Fixed-node field access (t2_xfield in ljit_r_t2.c): the key's node is
+** at byte offset A of the table's node array (observed at compile time).
+** Mode t: check that the slot holds a table with lsizenode PC1 and that
+** the node holds the key PC0.  Mode k: an earlier access to the same
+** slot value in the same straight-line span (nothing between can
+** resize a table) checked the table: check the key only.  Mode b: that
+** key was checked too: no check.  Then as fget/fset (value tag, nil).
+*/
+#define T2_XTAB_t(tt)	if (jit_unlikely(!ttistable(tt) ||  \
+	hvalue(tt)->lsizenode != (lu_byte)JIT_U64(PC1))) T2_GOTO(X0);
+#define T2_XTAB_k(tt)
+#define T2_XTAB_b(tt)
+#define T2_XKEY_t(n)	if (jit_unlikely(!keyisshrstr(n) ||  \
+	keyval(n).gc != obj2gco(T2_FKEY))) T2_GOTO(X0);
+#define T2_XKEY_k(n)	T2_XKEY_t(n)
+#define T2_XKEY_b(n)
+
+#define T2_XSLOT(tv,m,v)  \
+  TValue *v; { const TValue *tt_ = (tv); Node *n_;  \
+  T2_XTAB_##m(tt_)  \
+  n_ = (Node *)((char *)hvalue(tt_)->node + JIT_U32(A));  \
+  T2_XKEY_##m(n_)  \
+  v = gval(n_); }
+
+#define XGET(nm,REG,tagv,fld,d,m)  \
+T2_STENCIL(nm##_##d##_##m) {  \
+  T2_XSLOT(JIT_vRB, m, v_)  \
+  if (jit_unlikely(rawtt(v_) != (tagv))) T2_GOTO(X0);  \
+  REG(d) = v_->value_.fld; T2_NEXT(); }
+#define XGETI_D(x,d)	XGET(t2_xgeti, I, LUA_VNUMINT, i, d, t)  \
+	XGET(t2_xgeti, I, LUA_VNUMINT, i, d, k)  \
+	XGET(t2_xgeti, I, LUA_VNUMINT, i, d, b)
+#define XGETF_D(x,d)	XGET(t2_xgetf, F, LUA_VNUMFLT, n, d, t)  \
+	XGET(t2_xgetf, F, LUA_VNUMFLT, n, d, k)  \
+	XGET(t2_xgetf, F, LUA_VNUMFLT, n, d, b)
+
+T2_ID(XGETI_D, x)
+T2_FD(XGETF_D, x)
+
+#define XGETM(m)  \
+T2_STENCIL(t2_xgetm_##m) {  \
+  T2_XSLOT(JIT_vRB, m, v_)  \
+  if (jit_unlikely(ttisnil(v_))) T2_GOTO(X0);  \
+  setobj2s(L, JIT_RA, v_); T2_NEXT(); }
+
+XGETM(t) XGETM(k) XGETM(b)
+
+#define XSET(nm,ks,m,setv)  \
+T2_STENCIL(nm##_##ks##_##m) {  \
+  T2_XSLOT(JIT_vRA, m, v_)  \
+  if (jit_unlikely(ttisnil(v_))) T2_GOTO(X0);  \
+  setv; T2_NEXT(); }
+#define XSETI_V(x,v)	XSET(t2_xseti, v, t, setivalue(v_, I(v)))  \
+	XSET(t2_xseti, v, k, setivalue(v_, I(v)))  \
+	XSET(t2_xseti, v, b, setivalue(v_, I(v)))
+#define XSETF_V(x,v)	XSET(t2_xsetf, v, t, setfltvalue(v_, F(v)))  \
+	XSET(t2_xsetf, v, k, setfltvalue(v_, F(v)))  \
+	XSET(t2_xsetf, v, b, setfltvalue(v_, F(v)))
+
+T2_ID(XSETI_V, x)
+T2_FD(XSETF_V, x)
+XSET(t2_xseti, k, t, setivalue(v_, T2_KI))
+XSET(t2_xseti, k, k, setivalue(v_, T2_KI))
+XSET(t2_xseti, k, b, setivalue(v_, T2_KI))
+XSET(t2_xsetf, k, t, setfltvalue(v_, T2_KF))
+XSET(t2_xsetf, k, k, setfltvalue(v_, T2_KF))
+XSET(t2_xsetf, k, b, setfltvalue(v_, T2_KF))
+
+#define XSETM(m)  \
+T2_STENCIL(t2_xsetm_##m) {  \
+  const TValue *src_ = JIT_vRB;  \
+  const TValue *t_ = JIT_vRA;  \
+  T2_XSLOT(t_, m, v_)  \
+  if (jit_unlikely(ttisnil(v_))) T2_GOTO(X0);  \
+  setobj(L, v_, src_);  \
+  luaC_barrierback(L, gcvalue(t_), src_);  \
+  T2_NEXT(); }
+
+XSETM(t) XSETM(k) XSETM(b)
+
 /* the callee in slot RA is the light C function PC0 (an intrinsic, see
    CALL__intr1 in ljit_s_call.c) and no hook is on; else X0 */
 T2_STENCIL(t2_chkcf) {
