@@ -6,8 +6,8 @@
 #                     and stock), small fuzz batches of every generator
 #                     against stock
 #   check.sh --full   (~3 min): adds the asan and hardstack builds, the cases
-#                     under asan, the pool test's all-failures run and large
-#                     fuzz batches
+#                     under asan, the pool test's all-failures run, large
+#                     fuzz batches and mutation testing (mutate.sh)
 # Every process runs under 'timeout'; steps run one after another on
 # GATE_CPUS (default 16-31).  One line per step, logs in .build/check/;
 # exit status 1 if any step failed.
@@ -85,9 +85,12 @@ else
     step fuzz-call 300 fuzz call 1..3000
     step fuzz-table 300 fuzz table 1..3000
     step fuzz-str 300 fuzz str 1..2000
+    step fuzz-spec 300 fuzz spec 1..3000 off,def,thr0,exit,spec0,specs1,specs7,specx
+    step mutate 400 "$HERE/mutate.sh"
   else
     for g in general t2 call table; do step "fuzz-$g" 120 fuzz "$g" 1..500; done
     step fuzz-str 120 fuzz str 1..200
+    step fuzz-spec 120 fuzz spec 1..500 off,def,thr0,exit,spec0,specs1,specs7,specx
   fi
 fi
 printf 'check%s: %s (%d steps, %.1fs)\n' "$([ $FULL = 1 ] && echo ' --full')" \

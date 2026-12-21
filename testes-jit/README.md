@@ -15,7 +15,10 @@ parallel on CPUs 16-31 (`GATE_CPUS`). Builds and outputs are in `.build/`
 if that is missing, check.sh builds it with `bench/build-engines.sh`.
 
 Modes: `off` LUA_JIT=0, `def` default threshold, `thr0` LUA_JIT_THRESHOLD=0,
-`exit` thr0+LUA_JIT_STRESS=exit, `tN` LUA_JIT_THRESHOLD=N.
+`exit` thr0+LUA_JIT_STRESS=exit, `tN` LUA_JIT_THRESHOLD=N.  Tier S (fuzz.sh,
+mutate.sh; the knobs are ignored by binaries without tier S): `spec0`
+thr0+LUA_JIT_SPEC_THRESHOLD=0, `specs1`/`specs7` spec0+LUA_JIT_SPEC_STRESS=1/7
+(every k-th tier-S guard fails), `specx` spec0+LUA_JIT_STRESS=exit.
 
 Steps (quick / `--full`):
 
@@ -26,7 +29,8 @@ Steps (quick / `--full`):
 | dumpcheck | runs the release build on every core and ext benchmark with `LUA_JIT_DUMP`, then `dumpcheck.lua` on the dump |
 | diff | `diff.sh`: every `cases/*.lua`, LUA_JIT=0 against thr0 and exit of the same binary (`--full` adds diff-asan: the same under the asan build) |
 | stockdiff | `stockdiff.sh`: every case under stock Lua against the release binary in modes off, def, thr0 and exit. This step catches runtime changes, which also show under LUA_JIT=0 |
-| fuzz-* | `fuzz.sh --stock`: generated programs under stock Lua against modes off, def, thr0 and exit. Generators: general (`fuzzgen.lua`), t2, call, table and str (`fuzzgen_<gen>.lua`). Quick runs 500 seeds per generator (200 for str). `--full` runs 2000-5000 per generator, and adds modes t1 and t7 for t2. |
+| fuzz-* | `fuzz.sh --stock`: generated programs under stock Lua against modes off, def, thr0 and exit. Generators: general (`fuzzgen.lua`), t2, call, table, str and spec (`fuzzgen_<gen>.lua`). Quick runs 500 seeds per generator (200 for str). `--full` runs 2000-5000 per generator, and adds modes t1 and t7 for t2. spec also runs the tier-S modes spec0, specs1, specs7 and specx. |
+| mutate | `--full` only: `mutate.sh`, mutation testing of the guards (below) |
 
 To rerun a failure narrowly, call the worker scripts directly. Each failure
 line prints its rerun command.
@@ -43,6 +47,35 @@ line prints its rerun command.
   The program and the outputs of a failing seed stay in `.build/fuzz[-NAME]/`.
   The t2 generator (`fuzzgen_t2.lua`) writes functions with numeric loops, called 40 times with argument, upvalue and table types that change between calls. Loops with calls or nests are rejected by tier 2, so they test rejection.
 
+## Mutation testing (mutate.sh)
+
+Every guard (and, in tier S, every kill rule) has a mutation point: a name
+that a test build (`-DLUAJ_MUTATE`, gate.sh config `mutate`) can suppress at
+run time with `LUA_JIT_MUTATE=<name>`; `LUA_JIT_MUTATE=list` prints them.
+Declare one in an emitter as `if (!luaJ_mutated("t2.exit.flush")) ...`, in a
+stencil as `if (!JIT_MUTATED("t1.ncache.key") && check fails) goto slow;`
+(ljit_emit.h, ljit_stencil.h); a suppressed check must act as passed.  In
+other builds both forms are the constant 0.
+
+`mutate.sh [--only a,b|--match RE] [-j N] [--full] [--keep]` runs the checks
+once per point and fails if a mutant SURVIVES (no check differs from stock):
+a guard that no test needs is a hole in the tests, to be closed with a case
+(printing every intermediate value) or a generator feature.  Quick set per
+mutant, stopping at the first catch: fuzz programs of every generator (40
+seeds) in thr0 and spec0, every case in thr0 and exit, spec fuzz in specs1.
+Survivors escalate to the full set in parallel chunks: 400 seeds per
+generator in thr0/exit/def/specs1/specs7, every case in def and specs7, and
+the upstream testes files in thr0 and exit.  A point whose mutant is
+equivalent (provably no behaviour change, e.g. a check subsumed by another)
+is not a point: remove it and say why in a comment.
+
+## Fuzz generator for speculation (fuzzgen_spec.lua)
+
+OOP and numeric programs whose types, shapes and metatables change on rare
+iterations; one output line per iteration with every value, object dumps
+every 16.  Add a statement kind with `feature(name, weight, gen)` (see the
+header); `FUZZSPEC_ONLY=a,b` restricts the features when reducing a failure.
+
 ## Machine-code verifiers
 
 - `stencilcheck.lua HEADER.h base:OBJ.o ...` proves that the stencils ljitgen
@@ -52,7 +85,10 @@ line prints its rerun command.
   the same conditions or inverted ones with swapped successors, and the same
   holes. It also checks the main/cold split, `tail_hole`, rodata placement,
   that no PC-relative operand in moved code is left unrelocated, and the
-  shared code/relocation storage.
+  shared code/relocation storage.  Named rules apply by stencil-name
+  prefix (RULES): `guards-before-stores` (prefix `S_`, tier S contract C2):
+  no memory store or call precedes, on any path, a branch to the exit hole
+  X0; a self-test on hand-made code runs every time.
 - `stencilrefs.lua [SRCDIR]` lists the stencils that no emitter can select:
   not an opcode's default, no `JIT_ST_<name>` in the macro-expanded
   `ljit.c`/`ljit_r_*.c`, and no match of a tier-2 `stidx` format. It fails if
