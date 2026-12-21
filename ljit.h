@@ -4,8 +4,9 @@
 ** See Copyright Notice in lua.h
 **
 ** Without LUA_USE_JIT (makefile 'JIT=0', a failed toolchain probe, C++
-** builds, non-x86_64 hosts) every entry point below is a no-op macro and
-** the core is exactly the stock interpreter.
+** builds, non-x86_64 hosts) this header declares nothing, and every use
+** of it in the core sits inside '#if defined(LUA_USE_JIT)', so the core
+** is the stock interpreter.
 **
 ** The stencil ABI, the hole vocabulary and the family author guide are
 ** in ljit_stencil.h; the numbered correctness invariants every piece of
@@ -125,20 +126,8 @@ LUAI_FUNC void luaJ_interp (lua_State *L, CallInfo *ci);
 
 #define luaJ_freeproto(L,p)  { if ((p)->jit) luaJ_freeproto_(L, p); }
 
-/* tier 1 holds no GC references in compiled code */
-#define luaJ_traverseproto(g,p)	((void)0)
-
 /* the interpreter's OP_CALL: the callee returns into interpreted code */
 #define luaJ_interpcall(ci)	((ci)->u.l.jitret = NULL)
-
-#else	/* !LUA_USE_JIT */
-
-#define luaJ_initstate(L)	((void)0)
-#define luaJ_closestate(L)	((void)0)
-#define luaJ_initproto(L,p)	((void)0)
-#define luaJ_freeproto(L,p)	((void)0)
-#define luaJ_traverseproto(g,p)	((void)0)
-#define luaJ_interpcall(ci)	((void)0)
 
 #endif
 

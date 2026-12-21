@@ -26,7 +26,6 @@
 
 #include "lauxlib.h"
 #include "llimits.h"
-#include "lmem.h"
 
 
 /*
@@ -1096,12 +1095,6 @@ void *luaL_alloc (void *ud, void *ptr, size_t osize, size_t nsize) {
 
 
 /*
-** 'luaL_newstate' installs the core's small-object pool allocator
-** ('luaM_poolalloc', see lmem.c), except under AddressSanitizer.
-*/
-
-
-/*
 ** Standard panic function just prints an error message. The test
 ** with 'lua_type' avoids possible memory errors in 'lua_tostring'.
 */
@@ -1226,17 +1219,7 @@ LUALIB_API unsigned int luaL_makeseed (lua_State *L) {
 ** as a macro.
 */
 LUALIB_API lua_State *(luaL_newstate) (void) {
-  lua_State *L;
-#if defined(__SANITIZE_ADDRESS__)
-  /* under AddressSanitizer, keep one malloc block per object */
-  L = lua_newstate(luaL_alloc, NULL, luaL_makeseed(NULL));
-#else
-  luaM_Pool *p = luaM_poolnew();  /* holds one reference */
-  if (p == NULL)
-    return NULL;
-  L = lua_newstate(luaM_poolalloc, p, luaL_makeseed(NULL));
-  luaM_poolunref(p);  /* from now on, the state's blocks keep the pool alive */
-#endif
+  lua_State *L = lua_newstate(luaL_alloc, NULL, luaL_makeseed(NULL));
   if (l_likely(L)) {
     lua_atpanic(L, &panic);
     lua_setwarnf(L, warnfon, L);
