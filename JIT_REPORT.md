@@ -166,10 +166,30 @@ Verdict under the breadth rule: fails. The gain rests on one program and the val
 
 What would change the verdict: facts that survive modulo, global access and `#` (planned, not built), and a lower fixed cost for functions that never pay back (triggers alone cost 0.3-0.7%).
 
+## Independent review of rounds R1-R3 (2026-12-21)
+
+Three reviewers who wrote none of the code attacked what rounds R1-R3 added, by area (calls and returns; inline library functions and string methods; table fast paths and the allocator). A finding needed a program whose output differs from stock. A fourth engineer reproduced each finding and fixed what was confirmed.
+
+Confirmed and fixed, each with a case that fails on the old binary:
+
+- The older inline builtins (`math.sqrt`, `math.floor`, `math.abs`, `string.byte`) skipped the stack-room check a real C call makes. In deep recursion `stack overflow` was raised two lines later and five levels deeper than in stock. They also skipped the `CallInfo` a real call allocates, so `collectgarbage("count")` was 64 bytes lower.
+- Inline builtins did not leave the library function's pushed values in the dead stack slots above the call. `debug.getlocal` on `(temporary)` slots showed different values than stock.
+
+Test gaps closed: mutation points and cases for the hook checks after a tail-called C function and after a `__close` handler, and for the stack and `CallInfo` guards of every inline builtin.
+
+Attacked and held: adjusted and multiple results, tail calls, `__call`, C functions calling back into Lua, coroutines and yields across every boundary, error positions and tracebacks, hooks of every kind, stack reallocation, to-be-closed variables, and every argument class of the inline builtins against the library source.
+
+Confirmed and not fixed:
+
+- `sizeof(Proto)` is 16 bytes larger than stock and `global_State` 8 bytes larger (the JIT's fields), so `collectgarbage("count")` and GC pacing differ slightly from stock in every mode, including `LUA_JIT=0`. Removing this needs the fields moved out of the accounted objects, in upstream files.
+- The allocator handed out by `lua_getallocf` in the `lua` executable is single-threaded. A C module that calls it from a second thread crashes; stock's `realloc`-based allocator would not. `make RPMALLOC=0` restores stock's allocator.
+
 ## Decisions for the owner
 
 - `repeat ... until` loops (and other loops closed by a conditional jump) in a function that is entered once are never compiled. The fix was built and tested (branch `parked/r1-loop-eq-osr`) and reverted under the breadth rule because one program of 44 shows the problem. It costs 7 guarded lines in `lvm.c`.
 - Tier S (branch `parked/tier-s`): correct by every test, +1% on the studied programs, flat to slightly negative on the validation suite, about 2,300 lines. Not merged under the breadth rule. Merge it, continue it, or drop it.
+- The `lua` executable's allocator (srpmalloc) is single-threaded by design. Keep it as the default, add a lock (cost to be measured), or default to `RPMALLOC=0`.
+- Memory accounting differs from stock by 16 bytes per function prototype. Accept it, or move the JIT's per-function fields out of `Proto` (more upstream lines).
 - The string-library fast paths removed in the cleanup were worth about 4% geomean (strings, json). They can come back only as edits to `lstrlib.c` or as a second implementation of library semantics on the JIT side; both were judged against the rules so far.
 
 ## Open items
