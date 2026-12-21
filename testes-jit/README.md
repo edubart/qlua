@@ -4,8 +4,8 @@ One entry point:
 
 | command | what | wall time |
 |---|---|---|
-| `testes-jit/check.sh` | quick check, run after every change | ~25 s (cold build: +5 s) |
-| `testes-jit/check.sh --full` | before a commit or merge | ~2 min |
+| `testes-jit/check.sh` | quick check, run after every change | ~30 s (cold build: +5 s) |
+| `testes-jit/check.sh --full` | before a commit or merge | ~2-3 min |
 
 It prints one PASS/FAIL line per step and exits non-zero if any step failed.
 Logs are in `.build/check/<step>.log`; every failing step names its log and the
@@ -23,8 +23,9 @@ Steps (quick / `--full`):
 |---|---|
 | gate | `gate.sh`: builds the configs release and ltests (`--full` adds asan and hardstack). Runs each upstream `testes/*.lua` file in its own process (`suite.lua`, the same environment as all.lua) in modes off, thr0 and exit. Runs `stencilcheck.lua` on every config and `stencilrefs.lua` once. |
 | rpalloc | `rpalloctest.c`: stress test of srpmalloc, the allocator of the `lua` executable, on its own (seeds 1 and 2; `--full` adds rpalloc-san: seed 3 under ASan+UBSan with sweep stride 8) |
+| asynchook | `asynchook.c` (a host linked against the release build) runs `asynchook.lua` in modes off, def, thr0 and exit; the outputs must agree. It sets hooks the way a signal handler does: from inside an allocation that compiled code makes without polling the trap afterwards (SETLIST's array resize), and from SIGALRM. This covers the back-edge trap polls of tier 1 and tier 2, the hook tests of the prologue, RETURN0/RETURN1 and the CALL intrinsics, which no synchronous hook change reaches (a hook set by Lua code is always seen by the poll after the call that set it) |
 | dumpcheck | runs the release build on every core and ext benchmark with `LUA_JIT_DUMP`, then `dumpcheck.lua` on the dump |
-| diff | `diff.sh`: every `cases/*.lua`, LUA_JIT=0 against thr0 and exit of the same binary (`--full` adds diff-asan: the same under the asan build) |
+| diff | `diff.sh`: every `cases/*.lua`, LUA_JIT=0 against thr0 and exit of the same binary; diff-ltests: the same under the ltests build (lua_assert on, and the test library T: external strings) (`--full` adds diff-asan: the same under the asan build) |
 | stockdiff | `stockdiff.sh`: every case under stock Lua against the release binary in modes off, def, thr0 and exit. This step catches runtime changes, which also show under LUA_JIT=0 |
 | fuzz-* | `fuzz.sh --stock`: generated programs under stock Lua against modes off, def, thr0 and exit. Generators: general (`fuzzgen.lua`), t2, call, table and str (`fuzzgen_<gen>.lua`). Quick runs 500 seeds per generator (200 for str). `--full` runs 2000-5000 per generator, and adds modes t1 and t7 for t2. |
 
@@ -39,7 +40,7 @@ line prints its rerun command.
 - `diff.sh [--lua BIN] [--mode thr0,exit] [CASE ...]`. Outputs go to `.build/diff/`. `cases/_harness.lua` runs each case 60 times and prints the first and last results.
 - `stockdiff.sh [--lua BIN] [--stock BIN] [--mode off,def,thr0,exit] [CASE|FILE ...]`. Both binaries run as `lua`, under `env -i` with `LC_ALL=C`. Outputs go to `.build/stockdiff/`.
   Known GC-timing-sensitive case: `t2_deopt_tables`, which prints a dead temporary register through debug.getlocal.
-- `fuzz.sh [--gen NAME] [--seeds A..B] [--n N] [--lua BIN] [--stock [BIN]] [--mode ...]`. Each run has `timeout 5`. A seed whose reference run times out is discarded.
+- `fuzz.sh [--gen NAME] [--seeds A..B] [--n N] [--lua BIN] [--stock [BIN]] [--mode ...]`. The reference run has `timeout 5`, each mode `timeout 15` (so that load alone cannot fail a seed near the limit). A seed whose reference run times out is discarded.
   The program and the outputs of a failing seed stay in `.build/fuzz[-NAME]/`.
   The t2 generator (`fuzzgen_t2.lua`) writes functions with numeric loops, called 40 times with argument, upvalue and table types that change between calls. Loops with calls or nests are rejected by tier 2, so they test rejection.
 

@@ -2,9 +2,10 @@
 # testes-jit/check.sh -- the JIT's test entry point (see README.md).
 #   check.sh          quick (~30 s): release + ltests builds, upstream suite
 #                     per file x off/thr0/exit, stencil verifiers, allocator test,
-#                     dumped-code verifier, differential cases (same binary,
-#                     and stock), small fuzz batches of every generator
-#                     against stock
+#                     asynchronous hooks (asynchook.c), dumped-code verifier,
+#                     differential cases (release and ltests binaries, and
+#                     stock), small fuzz batches of every generator against
+#                     stock
 #   check.sh --full   (~3 min): adds the asan and hardstack builds, the cases
 #                     under asan, the allocator test under asan+ubsan and large
 #                     fuzz batches
@@ -56,6 +57,23 @@ rpalloc() {    # NAME SEEDS STRIDE CFLAGS...: build testes-jit/rpalloctest.c (sr
   return $rc
 }
 
+asynchook() {  # hooks set asynchronously (asynchook.c): every mode prints what LUA_JIT=0 prints
+  local o=$HERE/.build/asynchook m rc=0
+  rm -rf "$o"; mkdir -p "$o"
+  timeout 60 gcc -O1 -std=gnu99 -DLUA_USE_LINUX -I"$REL" "$HERE/asynchook.c" "$REL/liblua.a" \
+    -lm -ldl -o "$REL/asynchook" || return 1
+  for m in off def thr0 exit; do
+    env -i $(case $m in off) echo LUA_JIT=0 ;; def) echo LUA_JIT=1 ;;
+               thr0) echo LUA_JIT_THRESHOLD=0 ;; exit) echo LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit ;; esac) \
+      taskset -c "$GATE_CPUS" timeout -k 2 20 "$REL/asynchook" "$HERE/asynchook.lua" > "$o/$m" 2>&1 ||
+      { echo "asynchook: mode $m failed (exit $?): $(tail -n 1 "$o/$m")"; rc=1; }
+    [ $m = off ] || cmp -s "$o/off" "$o/$m" ||
+      { echo "asynchook: DIFF off vs $m"; diff "$o/off" "$o/$m" | head -8; rc=1; }
+  done
+  [ $rc = 0 ] && echo "asynchook: $(wc -l < "$o/off") lines, off def thr0 exit agree"
+  return $rc
+}
+
 dumpcheck() {  # the code compiled for every core and ext benchmark (dumpcheck.lua)
   local d=$HERE/.build/dump; rm -rf "$d"; mkdir -p "$d"
   ls "$SRC"/bench/*.lua "$SRC"/bench/held/*.lua | taskset -c "$GATE_CPUS" xargs -P 16 -I{} \
@@ -80,8 +98,11 @@ else
   step rpalloc 60 rpalloc plain "1 2" 1 -O2
   [ $FULL = 1 ] && ASAN_OPTIONS=detect_leaks=0 step rpalloc-san 120 rpalloc san 3 8 -O1 \
     -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
+  step asynchook 120 asynchook
   step dumpcheck 120 dumpcheck
   step diff 120 "$HERE/diff.sh" --lua "$REL/lua"
+  [ -x "$HERE/.build/ltests/lua" ] &&   # lua_assert on; T (external strings, ...)
+    step diff-ltests 120 "$HERE/diff.sh" --lua "$HERE/.build/ltests/lua"
   [ $FULL = 1 ] && [ -x "$HERE/.build/asan/lua" ] &&
     ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 DIFF_TIMEOUT=60 \
     step diff-asan 300 "$HERE/diff.sh" --lua "$HERE/.build/asan/lua"

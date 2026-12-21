@@ -1,0 +1,168 @@
+-- testes-jit/asynchook.lua: run by the host testes-jit/asynchook.c (see
+-- there) under each LUA_JIT mode; check.sh compares the outputs.
+--
+-- Part 1: a hook set by an allocation in the middle of compiled code.
+-- '{...}' with 37 values resizes the new table's array in SETLIST (37
+-- values and tags plus the length hint: 37 * 9 + 4 bytes), which
+-- does not poll the trap afterwards; the instruction after it must
+-- still see the hook as the interpreter does.  Each scenario runs HOT
+-- times (any threshold compiles it); one line per scenario with the
+-- first and the last run.
+--
+-- Part 2: SIGALRM (lua.c's SIGINT handler) must stop every kind of
+-- endless loop: tier-1 back-edges (JMP, FORLOOP, TFORLOOP) and tier-2
+-- regions (while and numeric for).
+
+local HOT = 80
+local ARM = 37 * 9 + 4
+local ARGS = {}
+for i = 1, 37 do ARGS[i] = i end
+
+local log, stopnow = {}, false
+function onhook (ev, ld)
+  log[#log + 1] = ev .. "@" .. ld
+  if stopnow then debug.sethook(); error("stop", 0) end
+end
+
+cnt = 0
+
+-- run 'f(ARGS)' with the hook armed; the log, results and errors
+local function once (f, mask, count, stop)
+  log, stopnow, cnt = {}, stop, 0
+  local f0 = fired()
+  arm(ARM, mask, count)
+  local r = table.pack(pcall(f, table.unpack(ARGS)))
+  debug.sethook()
+  for i = 1, r.n do r[i] = tostring(r[i]) end
+  local s = table.concat(r, " ", 1, r.n) .. " cnt=" .. cnt ..
+            " fired=" .. (fired() - f0) .. " log=" .. table.concat(log, ",")
+  return s
+end
+
+local function scenario (name, f, mask, count, stop)
+  local first, last
+  for it = 1, HOT do
+    local s = once(f, mask, count, stop)
+    if it == 1 then first = s end
+    last = s
+  end
+  print(name, first, (last ~= first) and ("[hot] " .. last) or "")
+end
+
+
+-- callees, warmed up without hooks so that they are compiled; 'many'
+-- returns the 37 values without a poll in its caller (non-vararg
+-- functions return through RETURN0/RETURN1, vararg ones through RETURN)
+local function callee (x) return x end
+local function many () return table.unpack(ARGS) end
+local function ret1 () return {many()} end
+local function ret0 () local t = {many()} end
+for i = 1, 2 * HOT do callee(i); ret1(); ret0() end
+local sqrt, abs = math.sqrt, math.abs
+local byte = string.byte
+
+-- FORLOOP back-edge poll: the count hook stops the loop before the
+-- second 'cnt = cnt + 1'
+scenario("forloop", function (...)
+  for i = 1, 100 do
+    cnt = cnt + 1
+    local t = {...}
+  end
+end, "", 1, true)
+
+-- JMP back-edge poll
+scenario("while", function (...)
+  while true do
+    cnt = cnt + 1
+    local t = {...}
+  end
+end, "", 1, true)
+
+-- TFORLOOP back-edge poll
+scenario("tfor", function (...)
+  for _ in next, {1, 2, 3, 4, 5} do
+    cnt = cnt + 1
+    local t = {...}
+  end
+end, "", 1, true)
+
+-- the callee's prologue: the call hook must run for 'callee' (nothing
+-- between the SETLIST and the CALL polls the trap)
+scenario("call", function (...)
+  local t = {...}
+  local r = callee(37)
+  return r
+end, "c", 0, false)
+
+-- the same through a tail call
+scenario("tailcall", function (...)
+  local t = {...}
+  return callee(37)
+end, "c", 0, false)
+
+-- RETURN1, RETURN0 and RETURN: the return hook must run
+scenario("return1", function (...)
+  local t = ret1()
+  return #t
+end, "r", 0, false)
+scenario("return0", function (...)
+  ret0()
+  return cnt
+end, "r", 0, false)
+scenario("return", function (...)
+  local function inner (...) local t = {...}; return #t, t[1] end
+  local a, b = inner(...)
+  return a + b
+end, "r", 0, false)
+
+-- CALL intrinsics: with hooks the C function must be called (call hook)
+scenario("sqrt", function (...)
+  local t = {...}
+  local y = sqrt(37)
+  return y
+end, "c", 0, false)
+scenario("abs", function (...)
+  local t = {...}
+  local y = abs(-37)
+  return y
+end, "c", 0, false)
+scenario("byte", function (...)
+  local t = {...}
+  local y = byte("abc", 2)
+  return y
+end, "c", 0, false)
+
+
+-- Part 2: endless loops stopped by SIGALRM
+local function stopped (name, f)
+  alarm(20)
+  local ok, msg = pcall(f)
+  -- (where the signal lands decides the position prefix of the message)
+  print(name, ok, (tostring(msg):match("interrupted!$")))
+end
+
+stopped("t2-while", function ()
+  local x = 0
+  while true do x = x + 1 end
+end)
+stopped("t2-for", function ()
+  local x = 0.0
+  for i = 1, math.maxinteger do x = x + i end
+end)
+stopped("t1-while", function ()
+  local t = {x = 0}
+  while true do t.x = t.x + 1 end
+end)
+stopped("t1-for", function ()
+  local t = {x = 0}
+  for i = 1, math.maxinteger do t.x = i end
+end)
+stopped("t1-repeat", function ()
+  local t = {x = 0}
+  repeat t.x = t.x + 1 until t.x < 0
+end)
+stopped("t1-tfor", function ()
+  local function it () return 1 end
+  local t = {x = 0}
+  for _ in it do t.x = t.x + 1 end
+end)
