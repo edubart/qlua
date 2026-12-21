@@ -195,16 +195,17 @@ LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
 	__asm__("leaq %c1(%%rip), %0" : "=r"(v_) : "i"(f)); v_; })
 
 /* precallC: 'next_ci' would not allocate and 'checkstackGCp(L,
-   LUA_MINSTACK)' would not grow the stack (cases/call_intr_stackci.lua) */
-#define INTR_CSTACK  \
-  ((ci->next != NULL || JIT_MUTATED("t1.intr.ci")) &&  \
-   (L->stack_last.p - top > LUA_MINSTACK || JIT_MUTATED("t1.intr.stack")))
+   LUA_MINSTACK)' would not grow the stack (cases/call_intr_stackci.lua,
+   call_intr_stackovf.lua); one pair of mutation points per stencil */
+#define INTR_CSTACK(mci,mstk)  \
+  ((ci->next != NULL || JIT_MUTATED(mci)) &&  \
+   (L->stack_last.p - top > LUA_MINSTACK || JIT_MUTATED(mstk)))
 
 #undef CALL_FAST_C
 #define CALL_FAST_C  \
   if (ttislcf(f) &&  \
       jit_likely(L->hookmask == 0 || JIT_MUTATED("t1.intr.hook")) &&  \
-      INTR_CSTACK) {  \
+      INTR_CSTACK("t1.intr.ci", "t1.intr.stack")) {  \
     void *fn = (void *)fvalue(f);  \
     TValue *x = s2v(ra + 1);  \
     if (fn == JIT_FNADDR(luaJ_math_sqrt)) {  \
@@ -272,7 +273,8 @@ LUAI_FUNC int luaJ_str_byte (lua_State *L);
   if (ttislcf(f) &&  \
       jit_likely(L->hookmask == 0 || JIT_MUTATED("t1.intr.byte.hook")) &&  \
       (fvalue(f) == (lua_CFunction)JIT_FNADDR(luaJ_str_byte) ||  \
-       JIT_MUTATED("t1.intr.byte.ident")) && INTR_CSTACK) {  \
+       JIT_MUTATED("t1.intr.byte.ident")) &&  \
+      INTR_CSTACK("t1.intr.byte.ci", "t1.intr.byte.stack")) {  \
     TValue *sv = s2v(ra + 1), *iv = s2v(ra + 2);  \
     if ((ttisstring(sv) || JIT_MUTATED("t1.intr.byte.strtype")) &&  \
         (ttisinteger(iv) || JIT_MUTATED("t1.intr.byte.inttype"))) {  \
