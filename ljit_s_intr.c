@@ -1,7 +1,7 @@
 /*
 ** $Id: ljit_s_intr.c $
 ** Copy-and-patch JIT: CALL variants computing standard-library functions
-** inline (string.sub, string.char)
+** inline (string.sub, string.char, type, select)
 ** See Copyright Notice in lua.h
 **
 ** Selected by 'luaJ_select_intr' (ljit_r_intr.c) for CALLs whose callee
@@ -28,6 +28,8 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
 
 LUAI_FUNC int luaJ_str_sub (lua_State *L);
 LUAI_FUNC int luaJ_str_char (lua_State *L);
+LUAI_FUNC int luaJ_type (lua_State *L);
+LUAI_FUNC int luaJ_select (lua_State *L);
 
 /* address of external function 'f' (RIP-relative, like JIT_ADDR) */
 #define JIT_FNADDR(f)	({ void *v_;  \
@@ -88,6 +90,7 @@ LUAI_FUNC int luaJ_str_char (lua_State *L);
 */
 LUAJ_HELPER TString *luaJ_h_intrstr (lua_State *L, const char *s, size_t l);
 LUAJ_HELPER TString *luaJ_h_intrchar (lua_State *L, int c);
+LUAJ_HELPER TString *luaJ_h_intrtype (lua_State *L, int t);
 
 #define INTR_RESULT(ts)  \
   if ((ts) == NULL) goto slow;  \
@@ -165,4 +168,77 @@ JIT_STENCIL(CALL__ichar) {
   }
  slow: ;
   INTR_SLOW
+}
+
+
+/*
+** 'type(v)' (luaB_type of lbaselib.c) with one argument: the type name
+** that 'lua_pushstring(L, lua_typename(L, t))' pushes, through the same
+** string cache ('luaJ_h_intrtype'; NULL when its GC check would act).
+*/
+JIT_STENCIL(CALL__itype) {
+  INTR_PRE
+  if (INTR_GUARD(luaJ_type, top)) {
+    TString *r = luaJ_h_intrtype(L, ttype(s2v(ra + 1)));
+    INTR_RESULT(r)
+  }
+ slow: ;
+  INTR_SLOW
+}
+
+
+/*
+** 'select(n, ...)' (luaB_select of lbaselib.c) with one result: a string
+** first argument starting with '#' gives the number of the other
+** arguments; an integer 'n' (negative: from the end; 1 <= n after the
+** adjustment, else the library raises) gives argument n + 1, or nil when
+** the library returns no value.  Anything else (floats, coercions,
+** errors) takes the real call.  'select' has no GC point.  B == 0: the
+** arguments end at L->top (set by the VARARG or call before, I3).
+*/
+#define SELECT_BODY(b0)  \
+  StkId ra = JIT_RA;  \
+  TValue *f = s2v(ra);  \
+  StkId top = (b0) ? L->top.p : (StkId)((char *)ra + JIT_U32(RB));  \
+  if (!(b0)) L->top.p = top;  \
+  JIT_SAVEPC();  \
+  ci->u.l.jitret = INTR_RETADDR;  \
+  if (INTR_GUARD(luaJ_select, top)) {  \
+    lua_Integer n;  /* number of arguments */  \
+    if (b0) n = top - (ra + 1);  \
+    else {  /* B - 1 (opaque: no 'B-1' relocation) */  \
+      n = (lua_Integer)JIT_U32(B);  \
+      __asm__("" : "+r"(n));  \
+      n--;  \
+    }  \
+    TValue *sel = s2v(ra + 1);  \
+    if (n >= 1 || JIT_MUTATED("t1.intrs.sel.none")) {  \
+      if (ttisstring(sel) &&  \
+          (getstr(tsvalue(sel))[0] == '#' ||  \
+           JIT_MUTATED("t1.intrs.sel.hash"))) {  \
+        setivalue(f, n - 1);  \
+        L->top.p = ra + 1;  \
+        JIT_NEXT();  \
+      }  \
+      else if (ttisinteger(sel) || JIT_MUTATED("t1.intrs.sel.int")) {  \
+        lua_Integer i = ivalue(sel);  \
+        if (i < 0) i = n + i;  \
+        else if (i > n) i = n;  \
+        if (1 <= i || JIT_MUTATED("t1.intrs.sel.range")) {  \
+          if (i < n) { setobjs2s(L, ra, ra + 1 + i); }  \
+          else { setnilvalue(f); }  /* no value, adjusted to one */  \
+          L->top.p = ra + 1;  \
+          JIT_NEXT();  \
+        }  \
+      }  \
+    }  \
+  }  \
+  INTR_SLOW
+
+JIT_STENCIL(CALL__isel) {
+  SELECT_BODY(0)
+}
+
+JIT_STENCIL(CALL__isel0) {
+  SELECT_BODY(1)
 }

@@ -454,6 +454,12 @@ static int luaB_select (lua_State *L) {
 }
 
 
+#if defined(LUA_USE_JIT)  /* the JIT computes these inline (ljit_s_intr.c) */
+LUAI_FUNC int luaJ_type (lua_State *L) __attribute__((alias("luaB_type")));
+LUAI_FUNC int luaJ_select (lua_State *L) __attribute__((alias("luaB_select")));
+#endif
+
+
 /*
 ** Continuation function for 'pcall' and 'xpcall'. Both functions
 ** already pushed a 'true' before doing the call, so in case of success
