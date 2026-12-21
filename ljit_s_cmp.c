@@ -109,39 +109,16 @@ CMP_DEFINE(GTI, BODY_GTI)
 CMP_DEFINE(GEI, BODY_GEI)
 
 
-/*
-** OP_EQ: luaV_equalobj, Protect-ed as in lvm.c except for the inline
-** int/int, float/float and table/table (userdata/userdata) cases.  Two
-** tables (or full userdata) are equal when they are the same object;
-** different objects are different unless the first operand's metatable,
-** then the second's, has '__eq': 'checknoTM' (ltm.h) is the test
-** luaV_equalobj's 'fasttm' does before any lookup, so when it proves
-** both absent the result is false with no side effect; anything else
-** (a metatable whose cache bit is not set yet) takes the full path.
-*/
-#define EQ_OBJ(cond,get,lab) {  \
-	if (get(SRA) == get(SRB))  \
-	  cond = 1;  \
-	else if (JIT_MUTATED("t1.eq.notm") ||  \
-	         (checknoTM(get(SRA)->metatable, TM_EQ) &&  \
-	          checknoTM(get(SRB)->metatable, TM_EQ)))  \
-	  cond = 0;  \
-	else goto lab; }
-
+/* OP_EQ: luaV_equalobj, Protect-ed as in lvm.c except for the inline
+   int/int and float/float cases */
 #define BODY_EQ(K,B) {  \
 	int cond;  \
 	if (jit_likely(ttisinteger(JIT_vRA) && ttisinteger(JIT_vRB)))  \
 	  cond = (ivalue(JIT_vRA) == ivalue(JIT_vRB));  \
 	else if (ttisfloat(SRA) && ttisfloat(SRB))  \
 	  cond = luai_numeq(fltvalue(SRA), fltvalue(SRB));  \
-	else if (ttistable(SRA) && ttistable(SRB))  \
-	  EQ_OBJ(cond, hvalue, full)  \
-	else if (ttisfulluserdata(SRA) && ttisfulluserdata(SRB))  \
-	  EQ_OBJ(cond, uvalue, full)  \
-	else {  \
-	 full:  \
+	else  \
 	  CMP_PROTECT(cond, luaV_equalobj(L, SRA, SRB), K);  \
-	}  \
 	CMP_JUMP(cond, K, B); }
 CMP_DEFINE(EQ, BODY_EQ)
 

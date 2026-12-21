@@ -327,6 +327,9 @@ int t_selfstr (lua_State *L, const TString *key, int hk, TValue *res) {
   const TValue *slot;
   uint32_t c1;
   Node *n1;
+#if defined(JIT_ABL_NOSTRSELF)  /* ablation build: no inline string SELF */
+  return 0;
+#endif
   if (jit_unlikely(mt == NULL))  /* no metatable: an error */
     return 0;
   c1 = *T_CACHE1;
@@ -615,13 +618,20 @@ JIT_STENCIL(LEN) {
 ** colliding-node cases, a rehash and everything else take the generic
 ** path), so the table's layout is stock's; no allocation, no GC point.
 */
+#if !defined(JIT_ABL_NONEWKEY) && !defined(HARDMEMTESTS)
+#define T_NEWKEYON	1
+#else  /* ablation build (bench/ablate.sh), or HARDMEMTESTS (luaH_newkey
+          forces a collection at every new key): no inline new key */
+#define T_NEWKEYON	0
+#endif
 #define T_NEWKEY(h,key,hash,rc)  \
   { Node *mp_ = gnode(h, lmod(hash, sizenode(h)));  \
     Table *mt_ = (h)->metatable;  \
     const TValue *v_ = (rc);  \
     lu_byte nt_ = rawtt(v_);  \
     Value nv_ = v_->value_;  \
-    if (jit_likely(isempty(gval(mp_)) || JIT_MUTATED("t1.newkey.mpfree")) &&  \
+    if (T_NEWKEYON &&  \
+        jit_likely(isempty(gval(mp_)) || JIT_MUTATED("t1.newkey.mpfree")) &&  \
         jit_likely(!isdummy(h) || JIT_MUTATED("t1.newkey.dummy")) &&  \
         jit_likely(!isblack(h) || JIT_MUTATED("t1.newkey.black")) &&  \
         jit_likely(!ttisnil(v_) || JIT_MUTATED("t1.newkey.nilval")) &&  \

@@ -1,6 +1,7 @@
 -- loops closed by a backward conditional jump (repeat-until, if+goto) in
--- functions entered once: at the default threshold they get compiled
--- mid-loop (OSR, luaJ_condbackedge); every value is printed
+-- functions entered once, under every mode (the back-edge counting of
+-- such jumps was tried in round R1 and dropped by the breadth rule; the
+-- case stays as a differential test); every value is printed
 local function rep (n)
   local i, s, f, t = 0, 0, 0.5, {}
   repeat

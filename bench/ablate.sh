@@ -47,6 +47,8 @@ VARIANTS=(
   "class|build|-DJIT_ABL_NOCLASS"
   "array|build|-DJIT_ABL_NOARRAY"
   "rpmalloc|build|RPMALLOC=0"
+  "strself|build|-DJIT_ABL_NOSTRSELF"
+  "newkey|build|-DJIT_ABL_NONEWKEY"
 )
 if [[ -n "$only" ]]; then
   sel=()
