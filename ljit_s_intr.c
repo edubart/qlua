@@ -213,7 +213,7 @@ JIT_STENCIL(CALL__itype) {
     }  \
     TValue *sel = s2v(ra + 1);  \
     if (n >= 1 || JIT_MUTATED("t1.intrs.sel.none")) {  \
-      if (ttisstring(sel) &&  \
+      if ((ttisstring(sel) || JIT_MUTATED("t1.intrs.sel.str")) &&  \
           (getstr(tsvalue(sel))[0] == '#' ||  \
            JIT_MUTATED("t1.intrs.sel.hash"))) {  \
         setivalue(f, n - 1);  \
