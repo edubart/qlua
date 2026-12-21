@@ -769,6 +769,35 @@ free_list_partial_init(void** list, void** first_block, void* page_start, void* 
     return block_count;
 }
 
+//! Link the next blocks of the span that were never handed out (number span->free_list_limit onwards,
+//  in the span's block order) into the given free list, up to the next memory page boundary; returns
+//  the first of them in first_block and the number of blocks taken.
+//  The block order of a span starts at a memory page picked by the span address and wraps around at
+//  the end of the span. Every span is aligned to the span size (64 KiB), so if all spans started at
+//  their first page, the first pages of the spans in use (the most used ones) would all have the
+//  same address bits 12-15, which index the L1 data TLB: with 4 KiB pages they compete for one TLB
+//  set (measured on x86-64 without transparent huge pages: 100-300 million L1 data TLB misses in Lua
+//  benchmarks of 2 billion cycles, which ran 10-20% slower); started at different pages, they spread
+//  over the TLB sets
+static uint32_t
+_rpmalloc_span_link_blocks(span_t* span, void** list, void** first_block) {
+    uint32_t block_size = span->block_size;
+    uint32_t block_count = span->block_count;
+    size_t color_offset = (((uintptr_t)span >> _memory_span_size_shift) * _memory_page_size) & (_memory_span_size - 1);
+    uint32_t start = (color_offset > SPAN_HEADER_SIZE) ? (uint32_t)((color_offset - SPAN_HEADER_SIZE + block_size - 1) / block_size) : 0;
+    if (start >= block_count)
+        start = 0;
+    uint32_t index = span->free_list_limit + start;
+    if (index >= block_count)
+        index -= block_count;
+    uint32_t count = block_count - span->free_list_limit;
+    if (count > block_count - index)
+        count = block_count - index;
+    void* block_start = pointer_offset(span, SPAN_HEADER_SIZE + ((size_t)index * block_size));
+    return free_list_partial_init(list, first_block, (void*)((uintptr_t)block_start & ~(_memory_page_size - 1)),
+                                  block_start, count, block_size);
+}
+
 //! Initialize an unused span (from cache or mapped) to be new active span, putting the initial free list in heap class free list
 static void*
 _rpmalloc_span_initialize_new(heap_t* heap, heap_size_class_t* heap_size_class, span_t* span, uint32_t class_idx) {
@@ -785,8 +814,8 @@ _rpmalloc_span_initialize_new(heap_t* heap, heap_size_class_t* heap_size_class, 
 
     //Setup free list. Only initialize one system page worth of free blocks in list
     void* block;
-    span->free_list_limit = free_list_partial_init(&heap_size_class->free_list, &block,
-        span, pointer_offset(span, SPAN_HEADER_SIZE), size_class->block_count, size_class->block_size);
+    span->free_list_limit = 0;
+    span->free_list_limit = _rpmalloc_span_link_blocks(span, &heap_size_class->free_list, &block);
     //Link span as partial if there remains blocks to be initialized as free list, or full if fully initialized
     if (span->free_list_limit < span->block_count) {
         _rpmalloc_span_double_link_list_add(&heap_size_class->partial_span, span);
@@ -1384,10 +1413,7 @@ _rpmalloc_allocate_from_heap_fallback(heap_t* heap, heap_size_class_t* heap_size
             span->free_list = 0;
         } else {
             //If the span did not fully initialize free list, link up another page worth of blocks
-            void* block_start = pointer_offset(span, SPAN_HEADER_SIZE + ((size_t)span->free_list_limit * span->block_size));
-            span->free_list_limit += free_list_partial_init(&heap_size_class->free_list, &block,
-                (void*)((uintptr_t)block_start & ~(_memory_page_size - 1)), block_start,
-                span->block_count - span->free_list_limit, span->block_size);
+            span->free_list_limit += _rpmalloc_span_link_blocks(span, &heap_size_class->free_list, &block);
         }
         rpmalloc_assert(span->free_list_limit <= span->block_count, "Span block count corrupted");
         span->used_count = span->free_list_limit;
