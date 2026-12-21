@@ -29,12 +29,13 @@ cnt = 0
 
 -- run 'f(ARGS)' with the hook armed; the log, results and errors
 -- ('nogc': no GC step while 'f' runs, whose timing would depend on the
--- mode: compiled code allocates its own data)
-local function once (f, mask, count, stop, withlines, nogc)
+-- mode: compiled code allocates its own data; 'size': of the allocation
+-- that sets the hook, default ARM)
+local function once (f, mask, count, stop, withlines, nogc, size)
   log, stopnow, lines, cnt = {}, stop, withlines, 0
   local f0 = fired()
   if nogc then collectgarbage("stop"); collectgarbage("step") end
-  arm(ARM, mask, count)
+  arm(size or ARM, mask, count)
   local r = table.pack(pcall(f, table.unpack(ARGS)))
   debug.sethook()
   if nogc then collectgarbage("restart") end
@@ -44,10 +45,10 @@ local function once (f, mask, count, stop, withlines, nogc)
   return s
 end
 
-local function scenario (name, f, mask, count, stop, withlines, nogc)
+local function scenario (name, f, mask, count, stop, withlines, nogc, size)
   local first, last
   for it = 1, HOT do
-    local s = once(f, mask, count, stop, withlines, nogc)
+    local s = once(f, mask, count, stop, withlines, nogc, size)
     if it == 1 then first = s end
     last = s
   end
@@ -65,6 +66,24 @@ local function ret0 () local t = {many()} end
 for i = 1, 2 * HOT do callee(i); ret1(); ret0() end
 local sqrt, abs = math.sqrt, math.abs
 local byte = string.byte
+
+-- an append that grows the array from 37 to 64 items ('appendarray',
+-- ljit_r_table.c) polls the trap, as the interpreter does after
+-- 'luaV_finishset': the hook sees the next instruction
+scenario("append", function (...)
+  local t, n = {...}, 38
+  t[n] = 1
+  cnt = cnt + 1
+  cnt = cnt + 1
+  return #t
+end, "", 1, true, false, false, 64 * 9 + 4)
+scenario("append-k", function (...)
+  local t = {...}
+  t[38] = 1
+  cnt = cnt + 1
+  cnt = cnt + 1
+  return #t
+end, "", 1, true, false, false, 64 * 9 + 4)
 
 -- FORLOOP back-edge poll: the count hook stops the loop before the
 -- second 'cnt = cnt + 1'

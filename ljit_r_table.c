@@ -46,6 +46,53 @@ LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_tabbarrier (
     lua_State *L, CallInfo *ci, StkId base, Table *h, void *cont);
 
 
+/* guard 'c' unless mutation point 't1.append.<p>' drops it */
+#define ok(p,c)		((c) || luaJ_mutated("t1.append." p))
+
+/*
+** t[n + 1] = v, 'n' the size of the array part, when all its items have
+** a value and 't' has neither a hash part nor a metatable: does what
+** 'luaV_finishset' does, without 'rehash' (ltable.c) counting the keys.
+** Keys 1 to n + 1 being all there, 'computesizes' would choose the
+** smallest power of 2 that holds them, and no hash part.  Returns 0,
+** having done nothing, in any other case.  (A hot function of its own:
+** GCC does not vectorize the loop inside its cold caller.)
+*/
+static __attribute__((noinline, hot)) int appendarray (lua_State *L,
+                    const TValue *o, lua_Integer key, const TValue *v) {
+  Table *t;
+  unsigned i, n;
+  lu_byte hole = 0;  /* (as wide as a tag, for the vectorizer) */
+  if (!ok("table", ttistable(o))) return 0;
+  t = hvalue(o);
+  n = t->asize;
+  if (!ok("key", l_castS2U(key) == cast(lua_Unsigned, n) + 1u) ||
+      !ok("hash", isdummy(t)) ||
+      !ok("mt", t->metatable == NULL) ||
+      !ok("nil", !ttisnil(v)) ||  /* creates no key */
+      /* n + 1 must be an array index, <= MAXASIZE (ltable.c; no mutation
+         point: only a table with 2^30 items would tell) */
+      n >= (1u << 24))
+    return 0;
+  /* with holes (t[n] ~= nil does not exclude them) 'computesizes' may
+     choose a smaller array and put the key in a hash part */
+  for (i = 0; i < n; i++)
+    hole |= tagisempty(*getArrTag(t, i));
+  if (!ok("hole", !hole)) return 0;
+  if (!luaJ_mutated("t1.append.dead"))
+    sethvalue2s(L, L->top.p, t);  /* as luaV_finishset ('t' is in 'ra' too) */
+  L->top.p++;
+  luaH_resize(L, t, 1u << luaO_ceillog2(n + 1u), 0);  /* may raise */
+  L->top.p--;
+  obj2arr(t, n, v);
+  if (!luaJ_mutated("t1.append.barrier"))
+    luaC_barrierback(L, obj2gco(t), v);
+  return 1;
+}
+
+#undef ok
+
+
 /*
 ** Slow path of every table get/set stencil (GETTABUP, GETTABLE, GETI,
 ** GETFIELD, SELF, SETTABUP, SETTABLE, SETI, SETFIELD), TAIL-called with
@@ -132,6 +179,8 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       TValue *rb = s2v(base + GETARG_B(i));
       TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
       if (ttisinteger(rb)) {
+        if (appendarray(L, s2v(ra), ivalue(rb), rc))
+          { prot = !luaJ_mutated("t1.append.poll"); break; }
         luaV_fastseti(s2v(ra), ivalue(rb), rc, hres);
       }
       else {
@@ -146,6 +195,8 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
     case OP_SETI: {
       int b = GETARG_B(i);
       TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
+      if (appendarray(L, s2v(ra), b, rc))
+        { prot = !luaJ_mutated("t1.append.poll"); break; }
       luaV_fastseti(s2v(ra), b, rc, hres);
       if (hres == HOK)
         luaV_finishfastset(L, s2v(ra), rc);

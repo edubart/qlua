@@ -70,7 +70,26 @@ local function libcall()
     or ("local a, b, c = %s; OV(a, b, c)"):format(call)
   emit(("local q = %s; %sE(function() %s end); for j = 1, 6 do O(rawget(q, j)) end"):format(pick(SEQ), mt, use))
 end
+-- appends at the end of the array part ('appendarray', ljit_r_table.c),
+-- also past holes, after nil, with a hash part or a metatable; then the
+-- keys in 'next' order (integers: no hash seed in it), which tells the
+-- array part from the hash part
+local function append()
+  local mk = pick({"{}", "{1}", "{1, 2, 3}", "{unpack(PAD, 1, %d)}", "{unpack(PAD, 1, %d)}",
+    "table.move(PAD, 1, %d, 1, table.create(%d))", "table.create(%d)"}):gsub("%%d", R(20))
+  local s = {("local q = %s; local n = #q"):format(mk)}
+  for _ = 1, R(3) == 1 and R(3) or 0 do s[#s+1] = ("q[%d] = nil"):format(R(20)) end
+  if R(8) == 1 then s[#s+1] = "q.x = 1; q.x = nil" end
+  if R(8) == 1 then s[#s+1] = ("setmetatable(q, MT[%d])"):format(R(6)) end
+  local v = function() return R(6) == 1 and "nil" or pick({"i", "j", "'s'", "{i}", "1.5", "true"}) end
+  for _ = 1, R(3) do
+    s[#s+1] = R(3) == 1 and ("q[%d] = %s"):format(R(9), v():gsub("j", "i"))
+      or ("for j = 1, %d do n = n + 1; q[n%s] = %s end"):format(R(20), R(10) == 1 and "+1" or "", v())
+  end
+  emit(table.concat(s, "; ") .. "; for k, v in next, q do O(k); O(type(v)) end; OL(q, #q)")
+end
 local stmts = {
+  append, append,
   libcall, libcall, libcall,
   -- objects reachable only through an old table, or its metatable
   function() emit(("table.insert(SQ, %s{v = i}); if #SQ > %d then O(table.remove(SQ, 1).v) end"):format(pick({"", "1, ", "#SQ, "}):gsub("#SQ", "#SQ + 1"), R(30))) end,
@@ -144,6 +163,8 @@ local M2 = function(self) return "M2" end
 local log = {}
 local function OL(t, n) if type(t) ~= "table" or rawget(getmetatable(t) or {}, "__len") then O(n) else O((n == 0 or rawget(t, n) ~= nil) and rawget(t, n+1) == nil) end end
 local function OV(...) O(select("#", ...)) for i = 1, select("#", ...) do O((select(i, ...))) end end
+local PAD, unpack = {}, table.unpack
+for i = 1, 20 do PAD[i] = i end
 local SQ, OLD = {nil, nil, nil, nil, nil, nil, nil, nil}, {{}, {}, {}, {}}
 local function E(f) local ok, e = pcall(f); if not ok then O("ERR:" .. tostring(e):gsub("0x%x+", "")) end end
 local MT = {
