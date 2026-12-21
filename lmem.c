@@ -279,8 +279,9 @@ static pool_noinline void *pool_allocslow (luaM_Pool *p, void *ptr,
     return realloc(ptr, nsize);
   else {  /* large to small */
     nb = pool_get(p, poolclass(nsize));
-    if (nb == NULL)  /* shrinking must not fail: keep the larger block */
-      return ptr;  /* (it is later recycled as a small block) */
+    if (nb == NULL)  /* fail (Lua keeps the old block and may retry); */
+      return NULL;  /* keeping 'ptr' would later push a malloc block onto
+                       a free list, which 'pool_destroy' never frees */
     memcpy(nb, ptr, nsize);
     free(ptr);
     return nb;
