@@ -1190,7 +1190,8 @@ _rpmalloc_heap_allocate(int first_class) {
         heap = _rpmalloc_heap_extract_orphan(&_memory_orphan_heaps);
     if (!heap)
         heap = _rpmalloc_heap_allocate_new();
-    _rpmalloc_heap_cache_adopt_deferred(heap, 0);
+    if (heap)
+        _rpmalloc_heap_cache_adopt_deferred(heap, 0);
     return heap;
 }
 
@@ -1779,7 +1780,7 @@ int
 rpmalloc_initialize(void) {
     if (_rpmalloc_initialized) {
         rpmalloc_thread_initialize();
-        return 0;
+        return _memory_thread_heap ? 0 : -1;
     }
     return rpmalloc_initialize_config(0);
 }
@@ -1788,7 +1789,7 @@ int
 rpmalloc_initialize_config(const rpmalloc_config_t* config) {
     if (_rpmalloc_initialized) {
         rpmalloc_thread_initialize();
-        return 0;
+        return _memory_thread_heap ? 0 : -1;
     }
     _rpmalloc_initialized = 1;
 
@@ -1874,7 +1875,7 @@ rpmalloc_initialize_config(const rpmalloc_config_t* config) {
 
     //Initialize this thread
     rpmalloc_thread_initialize();
-    return 0;
+    return _memory_thread_heap ? 0 : -1;
 }
 
 //! Finalize the allocator

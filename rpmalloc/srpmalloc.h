@@ -86,11 +86,13 @@ typedef struct rpmalloc_config_t {
     size_t span_map_count;
 } rpmalloc_config_t;
 
-//! Initialize allocator with default configuration
+//! Initialize allocator with default configuration. Returns 0 on success, or -1 if the
+//  heap could not be mapped (out of memory); calling it again retries.
 RPMALLOC_EXPORT int
 rpmalloc_initialize(void);
 
-//! Initialize allocator with given configuration
+//! Initialize allocator with given configuration. Returns 0 on success, or -1 if the
+//  heap could not be mapped (out of memory); calling it again retries.
 RPMALLOC_EXPORT int
 rpmalloc_initialize_config(const rpmalloc_config_t* config);
 
