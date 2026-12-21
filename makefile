@@ -87,29 +87,35 @@ AR= ar rc
 RANLIB= ranlib
 RM= rm -f
 
-
-
-# Build layout.  The default compiles the core, the standard libraries
-# and the JIT runtime as ONE translation unit (onelua.c with MAKE_LIB and
-# ONELUA_NOVM, see there), GCC inlining across modules, except lvm.c, which
-# is its own unit: in the amalgam GCC inlined JIT entry and call helpers
-# into luaV_execute and the shifted dispatch code cost the interpreter up
-# to 12% in front-end bubbles (M10).  'make ONEVM=1' puts lvm.c in the
-# amalgam too; 'make SEPARATE=1' compiles every file separately (upstream).
-# 'make pgo' is an optional profile-guided build (see 'pgo' below).
-SEPARATE=
-ONEVM=
-
-# Copy-and-patch JIT (ljit*.c).  'make JIT=0' builds the stock
-# interpreter only.  With JIT=1 (default) the JIT is built when the
-# toolchain probe passes (GCC on x86_64 Linux with preserve_none and
-# musttail); otherwise the build silently falls back to JIT=0.
+# Copy-and-patch JIT (ljit*.c).  With JIT=1 (default) it is built when
+# the toolchain probe below passes (GCC on x86_64 Linux); otherwise, and
+# with 'make JIT=0', the build is the plain interpreter.  A single-file
+# build (onelua.c) with the JIT is not supported.
 JIT= 1
+
 
 
 # == END OF USER SETTINGS. NO NEED TO CHANGE ANYTHING BELOW THIS LINE =========
 
-# ---- JIT build ----------------------------------------------------------
+# toolchain probe: GCC (not clang) for x86_64 Linux, with preserve_none
+# and musttail (ljit.h checks the rest: C, longjmp errors)
+JIT_PROBE_SRC= \#if defined(__clang__) || !defined(__GNUC__) || \
+	!defined(__x86_64__) || !defined(__linux__)\n\#error\n\#endif\n \
+	__attribute__((preserve_none)) int f_(int); \
+	__attribute__((preserve_none)) int g_(int x) \
+	{ __attribute__((musttail)) return f_(x); }
+
+ifeq ($(JIT),1)
+JIT_OK:= $(shell printf '$(JIT_PROBE_SRC)' | $(CC) -x c -c \
+	-Werror=attributes -o /dev/null - >/dev/null 2>&1 && echo 1)
+endif
+
+ifeq ($(JIT_OK),1)
+JIT_CFLAGS= -DLUA_USE_JIT
+JIT_O:= ljit.o $(patsubst %.c,%.o,$(wildcard ljit_r_*.c))
+JIT_S_O:= $(patsubst %.c,%.base.o,$(wildcard ljit_s_*.c))
+endif
+
 # Stencils (ljit_s_*.c) never inherit user CFLAGS: they are compiled with
 # these fixed flags (always -O2, even in test builds) plus the -D/-U/-I
 # flags of the core, so they see the same structure layouts.
@@ -124,60 +130,16 @@ STENCIL_CFLAGS= -std=gnu99 -O2 -fno-pic -fno-pie -mcmodel=small \
 	-fno-reorder-blocks-and-partition -march=x86-64 \
 	-Wall -Wextra -Wno-unused-parameter -Werror=attributes
 
-JIT_PROBE_SRC= __attribute__((preserve_none)) int f_(int); \
-	__attribute__((preserve_none)) int g_(int x) \
-	{ __attribute__((musttail)) return f_(x); }
-
-ifeq ($(JIT),1)
-ifneq ($(findstring x86_64,$(findstring linux,$(shell $(CC) -dumpmachine))x86_64),)
-ifneq ($(findstring linux,$(shell $(CC) -dumpmachine)),)
-ifneq ($(findstring x86_64,$(shell $(CC) -dumpmachine)),)
-JIT_OK:= $(shell echo '$(JIT_PROBE_SRC)' | $(CC) -x c -c \
-	-Werror=attributes -o /dev/null - >/dev/null 2>&1 && echo 1)
-endif
-endif
-endif
-endif
-
-ifeq ($(JIT_OK),1)
-JIT_CFLAGS= -DLUA_USE_JIT
-JIT_S_SRC:= $(wildcard ljit_s_*.c)
-JIT_S_O= $(JIT_S_SRC:.c=.base.o)
-JIT_R_O:= $(patsubst %.c,%.o,$(wildcard ljit_r_*.c))
-JIT_O= ljit.o $(JIT_R_O)
-JIT_GEN= ljit_stencils.h
-else
-JIT_CFLAGS=
-JIT_O=
-JIT_S_O=
-JIT_GEN=
-endif
-
-BOOT_T= lua_boot
-
-
 
 LIBS = -lm
 
 CORE_T=	liblua.a
-ifeq ($(SEPARATE),)
-ifeq ($(ONEVM),)
-CORE_O=	onelib.o lvm.o
-ONE_CFLAGS= -DONELUA_NOVM
-else
-CORE_O=	onelib.o
-ONE_CFLAGS=
-endif
-AUX_O=
-LIB_O=
-else
 CORE_O=	lapi.o lcode.o lctype.o ldebug.o ldo.o ldump.o lfunc.o lgc.o llex.o \
 	lmem.o lobject.o lopcodes.o lparser.o lstate.o lstring.o ltable.o \
 	ltm.o lundump.o lvm.o lzio.o ltests.o $(JIT_O)
 AUX_O=	lauxlib.o
 LIB_O=	lbaselib.o ldblib.o liolib.o lmathlib.o loslib.o ltablib.o lstrlib.o \
 	lutf8lib.o loadlib.o lcorolib.o linit.o
-endif
 
 LUA_T=	lua
 LUA_O=	lua.o lpool.o
@@ -195,97 +157,37 @@ o:	$(ALL_O)
 a:	$(ALL_A)
 
 $(CORE_T): $(CORE_O) $(AUX_O) $(LIB_O)
-	$(RM) $@
-	$(AR) $@ $^
+	$(AR) $@ $?
 	$(RANLIB) $@
 
-# the amalgamation: core + libraries + JIT runtime (onelua.c lists the
-# ljit_r_*.c files; check it lists all of them)
-onelib.o: onelua.c $(JIT_GEN)
-	$(CC) $(CFLAGS) $(PGO_CFLAGS) $(ONE_CFLAGS) -DMAKE_LIB -c onelua.c -o $@
-
-lvm.o: lvm.c
-	$(CC) $(CFLAGS) $(PGO_CFLAGS) -c lvm.c -o $@
-
-# Optional profile-guided build of the amalgamation and lvm.o (never the
-# stencils, whose code must stay exactly as compiled): 'make pgo' builds an
-# instrumented 'lua', trains it on bench/*.lua, testes-jit/cases and a few
-# testes files (interpreter and JIT), and rebuilds with the profile.  The
-# profile lives in .pgo/; 'make clean' removes it.  A later plain 'make'
-# keeps the PGO binary until a source changes.
-# RECOMMENDED for speed (M14, cycles vs plain 'make', min of 5): geomean
-# interpreter -8% (json -19%, mandelbrot -16%, nbody -11%, closures and
-# spectralnorm -9%, heapsort/richards/sieve about -1%); JIT -3% (json -17%,
-# strings -10%, binarytrees -8%, the numeric benchmarks unchanged); nothing
-# slower.  It passes the upstream suite, diff, stockdiff and fuzzers.  It
-# takes ~37 s and runs the binary it builds, so it is never the default.
-PGO_DIR= $(CURDIR)/.pgo
-PGO_TRAIN= binarytrees closures fannkuch fib heapsort json mandelbrot \
-	nbody richards sieve spectralnorm strings
-PGO_TESTES= strings.lua nextvar.lua sort.lua math.lua closure.lua \
-	calls.lua events.lua vararg.lua tpack.lua utf8.lua pm.lua
-ifeq ($(PGO),gen)
-PGO_CFLAGS= -fprofile-generate -fprofile-update=single -fprofile-dir=$(PGO_DIR)
-PGO_LDFLAGS= -fprofile-generate
-else ifeq ($(PGO),use)
-PGO_CFLAGS= -fprofile-use -fprofile-correction -fprofile-partial-training \
-	-fprofile-dir=$(PGO_DIR) -Wno-missing-profile
-endif
-
-pgo:
-	$(RM) -r $(PGO_DIR) $(CORE_O) $(CORE_T) $(LUA_T)
-	$(MAKE) PGO=gen $(LUA_T)
-	cd bench && for b in $(PGO_TRAIN); do \
-	  LUA_JIT=0 timeout 60 ../$(LUA_T) $$b.lua >/dev/null || exit 1; \
-	  LUA_JIT=1 timeout 60 ../$(LUA_T) $$b.lua >/dev/null || exit 1; done
-	-cd testes-jit/cases 2>/dev/null && for f in [a-z]*.lua; do \
-	  LUA_JIT=0 timeout 10 ../../$(LUA_T) $$f >/dev/null 2>&1; \
-	  LUA_JIT_THRESHOLD=0 timeout 10 ../../$(LUA_T) $$f >/dev/null 2>&1; done
-	-cd testes 2>/dev/null && for f in $(PGO_TESTES); do \
-	  LUA_JIT=0 timeout 60 ../$(LUA_T) -e _port=true $$f >/dev/null 2>&1; \
-	  LUA_JIT_THRESHOLD=0 timeout 60 ../$(LUA_T) -e _port=true $$f \
-	    >/dev/null 2>&1; done
-	$(RM) $(CORE_O) $(CORE_T) $(LUA_T)
-	$(MAKE) PGO=use
-
-ifeq ($(JIT_OK)/$(SEPARATE),1/)
-JIT_R_MISSING:= $(filter-out $(shell sed -n 's/^\#include "\(ljit_r_[a-z0-9_]*\.c\)"/\1/p' onelua.c),$(wildcard ljit_r_*.c))
-ifneq ($(JIT_R_MISSING),)
-$(error onelua.c does not include $(JIT_R_MISSING); add it there (or use SEPARATE=1))
-endif
-endif
-
 $(LUA_T): $(LUA_O) $(CORE_T)
-	$(CC) -o $@ $(MYLDFLAGS) $(PGO_LDFLAGS) $(LUA_O) $(CORE_T) $(LIBS) $(MYLIBS) $(DL)
+	$(CC) -o $@ $(MYLDFLAGS) $(LUA_O) $(CORE_T) $(LIBS) $(MYLIBS) $(DL)
 
+# the standalone interpreter allocates through a small-object pool (lpool.c)
+lua.o: lua.c
+	$(CC) $(CFLAGS) -DLUA_USE_LPOOL -c lua.c
 
-clean:
-	$(RM) $(ALL_T) $(ALL_O) $(BOOT_T) ljit_stencils.h ljit*.o l*.o onelib.o \
-	  *.d
-	$(RM) -r $(PGO_DIR)
-
-# bootstrap interpreter (JIT off) that runs ljitgen.lua at build time
-$(BOOT_T): onelua.c
+# JIT: a bootstrap interpreter (no JIT, no pool) runs ljitgen.lua, which
+# turns the stencil objects into ljit_stencils.h
+lua_boot: onelua.c
 	$(CC) -std=c99 -O1 -DLUA_USE_LINUX -w -o $@ onelua.c -lm -ldl
 
-# stencil objects: fixed flags + the core's -D/-U/-I
-ljit_s_%.base.o: ljit_s_%.c ljit_stencil.h ljit_emit.h ljit.h makefile
+ljit_s_%.base.o: ljit_s_%.c makefile
 	$(CC) $(STENCIL_CFLAGS) $(filter -D% -U% -I%,$(CFLAGS)) -MMD -MP \
 	  -c $< -o $@
 
-ljit_stencils.h: $(BOOT_T) ljitgen.lua $(JIT_S_O)
-	./$(BOOT_T) ljitgen.lua -o $@ $(addprefix base:,$(JIT_S_O))
+ljit_stencils.h: lua_boot ljitgen.lua $(JIT_S_O)
+	./lua_boot ljitgen.lua -o $@ $(addprefix base:,$(JIT_S_O))
 
-ljit.o $(JIT_R_O): ljit_stencils.h ljit.h ljit_emit.h
-ljit.o: ljit_x86_64.h
-ljit.o ljit_r_t2.o ljit_s_t2.base.o: ljit_t2.h
-ljit.o ljit_r_rec.o ljit_s_rec.base.o: ljit_rec.h
-$(ALL_O): ljit.h
+$(JIT_O): ljit_stencils.h
 
-# header dependencies (complete, compiler-generated; the list at the end
-# of this file is upstream's and covers the core only)
+# header dependencies of the JIT files and of the JIT hooks in the core
 override CFLAGS+= -MMD -MP
 -include $(wildcard *.d)
+
+
+clean:
+	$(RM) $(ALL_T) $(ALL_O) lua_boot ljit_stencils.h ljit*.o *.d
 
 depend:
 	@$(CC) $(CFLAGS) -MM *.c
@@ -368,8 +270,7 @@ ltests.o: ltests.c lprefix.h lua.h luaconf.h lapi.h llimits.h lstate.h \
  ltable.h lualib.h
 ltm.o: ltm.c lprefix.h lua.h luaconf.h ldebug.h lstate.h lobject.h \
  llimits.h ltm.h lzio.h lmem.h ldo.h lgc.h lstring.h ltable.h lvm.h
-lpool.o: lpool.c lua.h luaconf.h lauxlib.h lpool.h
-lua.o: lua.c lprefix.h lua.h luaconf.h lauxlib.h lualib.h llimits.h lpool.h
+lua.o: lua.c lprefix.h lua.h luaconf.h lauxlib.h lualib.h llimits.h
 lundump.o: lundump.c lprefix.h lua.h luaconf.h ldebug.h lstate.h \
  lobject.h llimits.h ltm.h lzio.h lmem.h ldo.h lfunc.h lstring.h lgc.h \
  ltable.h lundump.h

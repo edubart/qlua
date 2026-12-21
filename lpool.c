@@ -3,7 +3,8 @@
 ** Small-object pool allocator for the standalone interpreter
 **
 ** Not part of the Lua library: 'luaL_newstate' keeps the plain
-** realloc/free allocator. lua.c creates its state with 'lpool_newstate',
+** realloc/free allocator. lua.c creates its state with 'lpool_newstate'
+** (through lpool.h, when the makefile defines LUA_USE_LPOOL),
 ** which is 'lua_newstate' with 'lpool_alloc' plus what 'luaL_newstate'
 ** installs (panic and warning functions, copied below from lauxlib.c).
 **
@@ -232,18 +233,6 @@ void *lpool_alloc (void *ud, void *ptr, size_t osize, size_t nsize) {
 ** =======================================================
 */
 
-#if defined(__SANITIZE_ADDRESS__) || defined(luaL_newstate)
-
-/*
-** Under AddressSanitizer, keep one malloc block per object; when a user
-** header redefines 'luaL_newstate' as a macro (e.g., ltests.h), honor it.
-*/
-lua_State *lpool_newstate (void) {
-  return luaL_newstate();
-}
-
-#else
-
 static int pool_panic (lua_State *L) {
   const char *msg = (lua_type(L, -1) == LUA_TSTRING)
                   ? lua_tostring(L, -1)
@@ -310,7 +299,5 @@ lua_State *lpool_newstate (void) {
   }
   return L;
 }
-
-#endif
 
 /* }====================================================== */

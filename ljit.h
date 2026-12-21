@@ -105,7 +105,19 @@
 
 #if defined(LUA_USE_JIT)
 
+/*
+** The makefile defines LUA_USE_JIT only after probing the toolchain (GCC
+** on x86_64 Linux).  The JIT also needs the C longjmp error mechanism:
+** compiled code has no unwind information.
+*/
+#if defined(__cplusplus) || defined(LUAI_THROW) || !defined(__GNUC__) || \
+    defined(__clang__) || !defined(__x86_64__)
+#error "the JIT needs GCC on x86_64, compiling C with longjmp errors (build with JIT=0)"
+#endif
+
 #include <stdint.h>
+
+#include "ljit_numop.h"	/* float '+' and '*' keep their operand order */
 
 /*
 ** Tags returned (in the 2 low bits of a CallInfo pointer) by compiled
@@ -140,7 +152,41 @@ LUAI_FUNC void luaJ_interp (lua_State *L, CallInfo *ci);
 
 #define luaJ_freeproto(L,p)  { if ((p)->jit) luaJ_freeproto_(L, p); }
 
-/* the interpreter's OP_CALL: the callee returns into interpreted code */
+
+/*
+** Hooks in luaV_execute (lvm.c); like lvm.c's own macros they use its
+** locals (L, ci, cl, pc).
+**
+** luaJ_vmentry: at the start of a Lua function, and when a call returns
+** or a coroutine resumes into one: run compiled code?  Calls, returns
+** and resumes all count towards hotness: one short test inline, the rest
+** in luaJ_hotentry, keeps the interpreter loop's code and register
+** allocation close to stock (with separate call and return checks,
+** LUA_JIT=0 ran up to 15% slower than stock on loop-heavy code).  A
+** return into a caller that called from the interpreter (jitret NULL,
+** I18) skips the test ('returned' in lvm.c): it stays interpreted until
+** its next back edge or call (the test there made LUA_JIT=0 about 5%
+** slower than stock on call-heavy code).
+**
+** luaJ_vmbackedge: after a backward jump, with 'pc' at the jump target
+** (OSR): when the prototype's hotness counter underflows, luaJ_backedge
+** compiles it if needed and tells whether compiled code can be entered
+** at 'pc' right now.
+**
+** luaJ_jumpedback: did the loop instruction 'i' (FORLOOP, TFORLOOP) jump
+** back?  If not, 'pc' is right after it; if it did, 'pc' is right after
+** the loop's FORPREP/TFORPREP.
+**
+** luaJ_interpcall: the interpreter's OP_CALL; the callee returns into
+** interpreted code.
+*/
+#define luaJ_vmentry()  \
+	(l_unlikely(cl->p->jit_entry != NULL || --cl->p->jithot < 0) &&  \
+	 luaJ_hotentry(L, ci))
+#define luaJ_vmbackedge()  \
+	(l_unlikely(--cl->p->jithot < 0) &&  \
+	 (ci->u.l.savedpc = pc, luaJ_backedge(L, ci)))
+#define luaJ_jumpedback(i)	(*(pc - 1) != (i))
 #define luaJ_interpcall(ci)	((ci)->u.l.jitret = NULL)
 
 #endif

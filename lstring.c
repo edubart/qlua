@@ -130,8 +130,6 @@ void luaS_clearcache (global_State *g) {
 /*
 ** Initialize the string table and the string cache
 */
-static TString *internshrstr (lua_State *L, const char *str, size_t l);
-
 void luaS_init (lua_State *L) {
   global_State *g = G(L);
   int i, j;
@@ -145,30 +143,6 @@ void luaS_init (lua_State *L) {
   for (i = 0; i < STRCACHE_N; i++)  /* fill cache with valid strings */
     for (j = 0; j < STRCACHE_M; j++)
       g->strcache[i][j] = g->memerrmsg;
-  for (i = 0; i < 256; i++)  /* one-byte strings: created on first use */
-    g->onechar[i] = NULL;
-}
-
-
-/*
-** First use of the one-byte string 'c': intern it and fix it (it is never
-** collected), so that later uses (luaS_onechar) allocate nothing.  They
-** are not pre-created, so a fresh state uses as much memory as stock Lua's
-** (256 strings, about 10 KB, moved GC steps).  Every one-byte short
-** string is created here (luaS_newlstr and luaS_normstr come here), so
-** 'internshrstr' creates a new object, which is first in 'allgc' as
-** 'luaC_fix' needs.  Otherwise (not expected) it is returned uncached.
-*/
-TString *luaS_newonechar (lua_State *L, int c) {
-  global_State *g = G(L);
-  char ch = cast_char(c);
-  TString *ts = internshrstr(L, &ch, 1);
-  lua_assert(g->onechar[c] == NULL);
-  if (l_likely(g->allgc == obj2gco(ts))) {
-    luaC_fix(L, obj2gco(ts));
-    g->onechar[c] = ts;
-  }
-  return ts;
 }
 
 
@@ -237,40 +211,6 @@ static void growstrtab (lua_State *L, stringtable *tb) {
 /*
 ** Checks whether short string exists and reuses it or creates a new one.
 */
-/*
-** Equality of 'l' bytes at 'a' and 'b', for short strings whose
-** lengths are already known to be equal: overlapping word loads that
-** never read past either end, instead of a 'memcmp' call (through the
-** PLT) for a few bytes.
-*/
-static l_inline int shrstreq (const char *a, const char *b, size_t l) {
-  if (l >= 8) {
-    size_t i;
-    unsigned long long x, y;
-    for (i = 0; i + 8 < l; i += 8) {
-      memcpy(&x, a + i, 8); memcpy(&y, b + i, 8);
-      if (x != y) return 0;
-    }
-    memcpy(&x, a + l - 8, 8); memcpy(&y, b + l - 8, 8);  /* last 8 bytes */
-    return x == y;
-  }
-  else if (l >= 4) {
-    unsigned int x1, y1, x2, y2;
-    memcpy(&x1, a, 4); memcpy(&y1, b, 4);
-    memcpy(&x2, a + l - 4, 4); memcpy(&y2, b + l - 4, 4);
-    return ((x1 ^ y1) | (x2 ^ y2)) == 0;
-  }
-  else if (l >= 2) {
-    unsigned short x1, y1, x2, y2;
-    memcpy(&x1, a, 2); memcpy(&y1, b, 2);
-    memcpy(&x2, a + l - 2, 2); memcpy(&y2, b + l - 2, 2);
-    return ((x1 ^ y1) | (x2 ^ y2)) == 0;
-  }
-  else
-    return (l == 0 || a[0] == b[0]);
-}
-
-
 static TString *internshrstr (lua_State *L, const char *str, size_t l) {
   TString *ts;
   global_State *g = G(L);
@@ -279,8 +219,8 @@ static TString *internshrstr (lua_State *L, const char *str, size_t l) {
   TString **list = &tb->hash[lmod(h, tb->size)];
   lua_assert(str != NULL);  /* otherwise 'memcmp'/'memcpy' are undefined */
   for (ts = *list; ts != NULL; ts = ts->u.hnext) {
-    if (ts->hash == h && l == cast_uint(ts->shrlen) &&
-        shrstreq(str, getshrstr(ts), l * sizeof(char))) {
+    if (l == cast_uint(ts->shrlen) &&
+        (memcmp(str, getshrstr(ts), l * sizeof(char)) == 0)) {
       /* found! */
       if (isdead(g, ts))  /* dead (but not collected yet)? */
         changewhite(ts);  /* resurrect it */
@@ -307,9 +247,7 @@ static TString *internshrstr (lua_State *L, const char *str, size_t l) {
 ** new string (with explicit length)
 */
 TString *luaS_newlstr (lua_State *L, const char *str, size_t l) {
-  if (l == 1)  /* one-byte string? (fixed after its first use) */
-    return luaS_onechar(L, cast_byte(*str));
-  else if (l <= LUAI_MAXSHORTLEN)  /* short string? */
+  if (l <= LUAI_MAXSHORTLEN)  /* short string? */
     return internshrstr(L, str, l);
   else {
     TString *ts;
@@ -409,8 +347,6 @@ TString *luaS_normstr (lua_State *L, TString *ts) {
     return ts;  /* long string; keep the original */
   else {
     const char *str = getlngstr(ts);
-    if (len == 1)  /* one-byte strings are all in 'onechar' */
-      return luaS_onechar(L, cast_byte(*str));
     return internshrstr(L, str, len);
   }
 }

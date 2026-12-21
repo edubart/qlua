@@ -23,7 +23,6 @@
 #include "ldo.h"
 #include "lfunc.h"
 #include "lgc.h"
-#include "ljit.h"
 #include "lobject.h"
 #include "lopcodes.h"
 #include "lstate.h"
@@ -31,6 +30,10 @@
 #include "ltable.h"
 #include "ltm.h"
 #include "lvm.h"
+
+#if defined(LUA_USE_JIT)
+#include "ljit.h"
+#endif
 
 
 /*
@@ -949,14 +952,6 @@ void luaV_finishOp (lua_State *L) {
 ** Arithmetic operations with immediate operands. 'iop' is the integer
 ** operation, 'fop' is the float operation.
 */
-/*
-** Float '+' with an integer immediate: the immediate is never a NaN, so
-** the operand order cannot change the result and GCC may commute the
-** addition (luai_numadd pins the order, see llimits.h), which lets it use
-** the register operand as a memory operand.
-*/
-#define l_numaddimm(L,a,b)	((void)L, (a)+(b))
-
 #define op_arithI(L,iop,fop) {  \
   TValue *ra = vRA(i); \
   TValue *v1 = vRB(i);  \
@@ -1206,20 +1201,6 @@ void luaV_finishOp (lua_State *L) {
   i = *(pc++); \
 }
 
-/*
-** JIT back-edge counter (OSR). Used after a backward jump, when 'pc'
-** already points to the jump target: when the prototype's hotness
-** counter underflows, 'luaJ_backedge' compiles it if needed and tells
-** whether compiled code can be entered at 'pc' right now.
-*/
-#if defined(LUA_USE_JIT)
-#define jitbackedge()  \
-	{ if (l_unlikely(--cl->p->jithot < 0)) {  \
-	    savepc(ci);  \
-	    if (luaJ_backedge(L, ci)) goto jit_enter; } }
-#endif
-
-
 #define vmdispatch(o)	switch(o)
 #define vmcase(l)	case l:
 #define vmbreak		break
@@ -1259,13 +1240,7 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
   if (l_unlikely(trap))
     trap = luaG_tracecall(L);
 #if defined(LUA_USE_JIT)
-  /* Compiled, or hot?  Calls, returns and resumes all count towards
-     hotness: one short test here (the rest is in a cold function) keeps
-     the interpreter loop's code and register allocation close to stock
-     (with separate call and return checks, LUA_JIT=0 ran up to 15%
-     slower than stock on loop-heavy code). */
-  else if (l_unlikely(cl->p->jit_entry != NULL || --cl->p->jithot < 0) &&
-           luaJ_hotentry(L, ci))
+  else if (luaJ_vmentry())  /* compiled, or hot? (see ljit.h) */
     goto jit_enter;  /* run compiled code */
  interpret:
 #endif
@@ -1495,7 +1470,7 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
         vmbreak;
       }
       vmcase(OP_ADDI) {
-        op_arithI(L, l_addi, l_numaddimm);
+        op_arithI(L, l_addi, luai_numadd);
         vmbreak;
       }
       vmcase(OP_ADDK) {
@@ -1703,8 +1678,7 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
       vmcase(OP_JMP) {
         dojump(ci, i, 0);
 #if defined(LUA_USE_JIT)
-        if (GETARG_sJ(i) < 0)  /* backward jump? */
-          jitbackedge();
+        if (GETARG_sJ(i) < 0 && luaJ_vmbackedge()) goto jit_enter;
 #endif
         vmbreak;
       }
@@ -1890,8 +1864,7 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
         else {
           ci = ci->previous;
 #if defined(LUA_USE_JIT)
-          if (ci->u.l.jitret == NULL)  /* the interpreter made the call? */
-            goto returned;  /* (I18) */
+          if (ci->u.l.jitret == NULL) goto returned;  /* interpreted call */
 #endif
           goto returning;  /* continue running caller in this frame */
         }
@@ -1907,19 +1880,12 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
             idx = intop(+, idx, step);  /* add step to index */
             chgivalue(s2v(ra + 2), idx);  /* update control variable */
             pc -= GETARG_Bx(i);  /* jump back */
-#if defined(LUA_USE_JIT)
-            jitbackedge();
-#endif
           }
         }
         else if (floatforloop(L, ra))  /* float loop */
+          pc -= GETARG_Bx(i);  /* jump back */
 #if defined(LUA_USE_JIT)
-        {
-          pc -= GETARG_Bx(i);  /* jump back */
-          jitbackedge();
-        }
-#else
-          pc -= GETARG_Bx(i);  /* jump back */
+        if (luaJ_jumpedback(i) && luaJ_vmbackedge()) goto jit_enter;
 #endif
         updatetrap(ci);  /* allows a signal to break the loop */
         vmbreak;
@@ -1973,13 +1939,9 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
        l_tforloop: {
         StkId ra = RA(i);
         if (!ttisnil(s2v(ra + 3)))  /* continue loop? */
+          pc -= GETARG_Bx(i);  /* jump back */
 #if defined(LUA_USE_JIT)
-        {
-          pc -= GETARG_Bx(i);  /* jump back */
-          jitbackedge();
-        }
-#else
-          pc -= GETARG_Bx(i);  /* jump back */
+        if (luaJ_jumpedback(i) && luaJ_vmbackedge()) goto jit_enter;
 #endif
         vmbreak;
       }}
@@ -2053,11 +2015,7 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
     }
   }
 #if defined(LUA_USE_JIT)
- returned: {  /* back in a caller that called from the interpreter */
-    /* as 'returning', without the JIT entry test: a caller in the
-       interpreter stays there until its next back edge or call (on
-       stock's call path, the entry test plus this one made LUA_JIT=0
-       about 5% slower than stock on call-heavy code) */
+ returned: {  /* as 'returning', without the entry test (see ljit.h) */
     cl = ci_func(ci);
     k = cl->p->k;
     pc = ci->u.l.savedpc;

@@ -483,28 +483,6 @@ l_sinline int arraykeyisempty (const Table *t, unsigned key) {
 
 
 /*
-** Number of non-empty tags among the 'n' tags at 'p'. A tag is empty
-** iff its low nibble (the type, LUA_TNIL == 0) is zero. Eight tags at
-** a time: per byte, (tag & 0x0F) + 0x7F sets bit 7 iff the nibble is
-** not zero, and never carries into the next byte.
-*/
-static unsigned countnonempty (const lu_byte *p, unsigned n) {
-  unsigned c = 0;
-  lua_assert(LUA_TNIL == 0);
-  for (; n >= 8; n -= 8, p += 8) {
-    unsigned long long w;
-    memcpy(&w, p, 8);
-    w = ((w & 0x0F0F0F0F0F0F0F0FULL) + 0x7F7F7F7F7F7F7F7FULL)
-        & 0x8080808080808080ULL;
-    c += cast_uint(((w >> 7) * 0x0101010101010101ULL) >> 56);
-  }
-  for (; n > 0; n--, p++)
-    c += !tagisempty(*p);
-  return c;
-}
-
-
-/*
 ** Count keys in array part of table 't'.
 */
 static void numusearray (const Table *t, Counters *ct) {
@@ -523,8 +501,10 @@ static void numusearray (const Table *t, Counters *ct) {
         break;  /* no more elements to count */
     }
     /* count elements in range (2^(lg - 1), 2^lg] */
-    lc = countnonempty(getArrTag(t, i - 1), lim - i + 1);
-    i = lim + 1;
+    for (; i <= lim; i++) {
+      if (!arraykeyisempty(t, i))
+        lc++;
+    }
     ct->nums[lg] += lc;
     ause += lc;
   }
@@ -696,12 +676,8 @@ static void reinsertOldSlice (Table *oldt, Table *newt) {
 ** Clear new slice of the array.
 */
 static void clearNewSlice (Table *t, unsigned oldasize, unsigned newasize) {
-  if (oldasize + 64 < newasize)  /* large slice? (tags are contiguous) */
-    memset(getArrTag(t, oldasize), LUA_VEMPTY, newasize - oldasize);
-  else {  /* small slice: the plain loop is cheaper than a call */
-    for (; oldasize < newasize; oldasize++)
-      *getArrTag(t, oldasize) = LUA_VEMPTY;
-  }
+  for (; oldasize < newasize; oldasize++)
+    *getArrTag(t, oldasize) = LUA_VEMPTY;
 }
 
 
@@ -731,23 +707,6 @@ void luaH_resize (lua_State *L, Table *t, unsigned newasize,
   int lhsize = (nhsize == 0) ? 0 : luaO_ceillog2(nhsize);
   if (newasize > MAXASIZE || lhsize > MAXHBITS || (1u << lhsize) > MAXHSIZE)
     luaG_runerror(L, "table overflow");
-  if (t->asize == 0 && isdummy(t)) {  /* empty table (e.g., from NEWTABLE)? */
-    /* nothing to copy, reinsert or free: allocate the new parts only */
-    if (newasize > 0) {
-      otherarray = allocarray(L, t, newasize);  /* doesn't return if error */
-      if (nhsize > 0 && !allochash(L, t, lhsize)) {  /* hash failed? */
-        luaM_freemem(L, otherarray, concretesize(newasize));  /* free it */
-        luaM_error(L);  /* raise memory error */
-      }
-      t->array = otherarray + newasize;
-      t->asize = newasize;
-      clearNewSlice(t, 0, newasize);
-      *lenhint(t) = newasize / 2u;  /* set a valid initial hint */
-    }
-    else if (nhsize > 0 && !allochash(L, t, lhsize))
-      luaM_error(L);  /* raise memory error */
-    return;
-  }
   origt.flags = t->flags; origt.lsizenode = t->lsizenode;
   origt.asize = t->asize; origt.array = t->array; origt.node = t->node;
   otherarray = allocarray(L, t, newasize);  /* doesn't return if error */
@@ -958,11 +917,8 @@ static void luaH_newkey (lua_State *L, Table *t, const TValue *key,
 
 
 static const TValue *getintfromhash (Table *t, lua_Integer key) {
-  Node *n;
+  Node *n = hashint(t, key);
   lua_assert(!ikeyinarray(t, key));
-  if (isdummy(t))  /* no hash part? (skips the division in 'hashint') */
-    return &absentkey;
-  n = hashint(t, key);
   for (;;) {  /* check whether 'key' is somewhere in the chain */
     if (keyisinteger(n) && keyival(n) == key)
       return gval(n);  /* that's it */

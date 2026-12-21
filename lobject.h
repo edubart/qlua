@@ -614,14 +614,12 @@ typedef struct Proto {
   int sizeabslineinfo;  /* size of 'abslineinfo' */
   int linedefined;  /* debug information  */
   int lastlinedefined;  /* debug information  */
-#if defined(LUA_USE_JIT)
-  int jithot;  /* JIT hotness counter (ljit.h) */
-#endif
-  TValue *k;  /* constants used by the function */
-#if defined(LUA_USE_JIT)
+#if defined(LUA_USE_JIT)  /* copy-and-patch JIT (ljit.h) */
+  int jithot;  /* hotness counter */
   void *jit_entry;  /* native entry (prologue) of compiled code, or NULL */
   struct JitProto *jit;  /* compiled code and its metadata, or NULL */
 #endif
+  TValue *k;  /* constants used by the function */
   Instruction *code;  /* opcodes */
   struct Proto **p;  /* functions defined inside the function */
   Upvaldesc *upvalues;  /* upvalue information */
@@ -860,9 +858,6 @@ LUAI_FUNC void luaO_arith (lua_State *L, int op, const TValue *p1,
                            const TValue *p2, StkId res);
 LUAI_FUNC size_t luaO_str2num (const char *s, TValue *o);
 LUAI_FUNC unsigned luaO_tostringbuff (const TValue *obj, char *buff);
-/* longest result of 'luaO_int2str' (64-bit integers: 20 + sign) */
-#define LUAI_MAXINT2STR	(sizeof(lua_Integer) * 3 + 2)
-LUAI_FUNC unsigned luaO_int2str (char *buff, lua_Integer x);
 LUAI_FUNC lu_byte luaO_hexavalue (int c);
 LUAI_FUNC void luaO_tostring (lua_State *L, TValue *obj);
 LUAI_FUNC const char *luaO_pushvfstring (lua_State *L, const char *fmt,

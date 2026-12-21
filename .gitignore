@@ -18,4 +18,3 @@ lua_boot
 testes-jit/.build
 bench/.build/
 *.d
-.pgo/

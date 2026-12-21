@@ -469,38 +469,13 @@ static int tostringbuffFloat (lua_Number n, char *buff) {
 
 
 /*
-** Decimal representation of 'x' into 'buff' (no '\0'); returns its
-** length (at most LUAI_MAXINT2STR). Same text as 'lua_integer2str' with
-** the default LUA_INTEGER_FMT ('%d' with the integer length modifier),
-** without going through 'snprintf'.
-*/
-unsigned luaO_int2str (char *buff, lua_Integer x) {
-  char tmp[LUAI_MAXINT2STR];
-  char *p = tmp + sizeof(tmp);
-  lua_Unsigned u = (x < 0) ? 0u - l_castS2U(x) : l_castS2U(x);
-  unsigned len;
-  do {
-    *--p = cast_char('0' + cast_int(u % 10u));
-    u /= 10u;
-  } while (u != 0);
-  if (x < 0)
-    *--p = '-';
-  len = cast_uint(tmp + sizeof(tmp) - p);
-  memcpy(buff, p, len);
-  return len;
-}
-
-
-/*
 ** Convert a number object to a string, adding it to a buffer.
 */
 unsigned luaO_tostringbuff (const TValue *obj, char *buff) {
   int len;
   lua_assert(ttisnumber(obj));
-  if (ttisinteger(obj)) {
-    len = cast_int(luaO_int2str(buff, ivalue(obj)));
-    buff[len] = '\0';  /* as 'lua_integer2str' */
-  }
+  if (ttisinteger(obj))
+    len = lua_integer2str(buff, LUA_N2SBUFFSZ, ivalue(obj));
   else
     len = tostringbuffFloat(fltvalue(obj), buff);
   lua_assert(len < LUA_N2SBUFFSZ);

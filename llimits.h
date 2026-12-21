@@ -15,17 +15,6 @@
 #include "lua.h"
 
 
-/*
-** The copy-and-patch JIT (ljit.h) needs GCC on x86_64 and the C
-** longjmp error mechanism (compiled code has no unwind information).
-** The makefile defines LUA_USE_JIT only after probing the toolchain.
-*/
-#if defined(LUA_USE_JIT) && (defined(__cplusplus) || defined(LUAI_THROW) \
-    || !defined(__GNUC__) || defined(__clang__) || !defined(__x86_64__))
-#undef LUA_USE_JIT
-#endif
-
-
 #define l_numbits(t)	cast_int(sizeof(t) * CHAR_BIT)
 
 /*
@@ -282,63 +271,9 @@ typedef long l_int32;
 
 /* the others are quite standard operations */
 #if !defined(luai_numadd)
-
-/*
-** Float '+' and '*' with the operand order pinned.  When both operands
-** are NaNs, x86 'addsd'/'mulsd' return the NaN of the first source
-** operand (its sign and payload), and GCC treats these instructions as
-** commutative: depending on register allocation it may compute 'b+a'
-** for 'a+b'.  Stock Lua's build happens to keep the C order everywhere;
-** ours did not in luaV_execute, so '-(0/0) + 0/0' printed '-nan' in the
-** interpreter and 'nan' in stock and in compiled code.  A one-instruction
-** asm (not volatile: GCC may still CSE, hoist or drop it) fixes the order
-** without costing a move: the 2-operand form takes 'a' in the destination
-** register.  Other targets keep the C expression (AArch64 'fadd' also
-** returns its first NaN operand but GCC has no reason to swap its three
-** operands; RISC-V returns the canonical NaN).
-*/
-#if defined(__GNUC__) && defined(__x86_64__) && defined(__SSE2_MATH__) && \
-    LUA_FLOAT_TYPE == LUA_FLOAT_DOUBLE && !defined(LUAI_NUM_NOPIN)
-
-#if defined(__AVX__)
-#define luai_numop2_(ins,a,b)  \
-  __asm__(#ins "sd %2, %1, %0" : "=x" (r_) : "x" (a), "xm" (b))
-#else
-#define luai_numop2_(ins,a,b)  \
-  __asm__(#ins "sd %2, %0" : "=x" (r_) : "0" (a), "xm" (b))
-#endif
-
-static inline __attribute__((always_inline))
-double luai_numaddpin_ (double a, double b) {
-  double r_;
-#if defined(__AVX__)
-  luai_numop2_(vadd, a, b);
-#else
-  luai_numop2_(add, a, b);
-#endif
-  return r_;
-}
-
-static inline __attribute__((always_inline))
-double luai_nummulpin_ (double a, double b) {
-  double r_;
-#if defined(__AVX__)
-  luai_numop2_(vmul, a, b);
-#else
-  luai_numop2_(mul, a, b);
-#endif
-  return r_;
-}
-
-#define luai_numadd(L,a,b)      ((void)L, luai_numaddpin_((a), (b)))
-#define luai_nummul(L,a,b)      ((void)L, luai_nummulpin_((a), (b)))
-
-#else
 #define luai_numadd(L,a,b)      ((void)L, (a)+(b))
-#define luai_nummul(L,a,b)      ((void)L, (a)*(b))
-#endif
-
 #define luai_numsub(L,a,b)      ((void)L, (a)-(b))
+#define luai_nummul(L,a,b)      ((void)L, (a)*(b))
 #define luai_numunm(L,a)        ((void)L, -(a))
 #define luai_numeq(a,b)         ((a)==(b))
 #define luai_numlt(a,b)         ((a)<(b))
