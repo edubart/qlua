@@ -66,9 +66,10 @@
 #define SRB	s2v(JIT_SLOWSLOT(RB))
 #define CMP_ORDER(opi,opf,full,K,B) {  \
 	int cond;  \
-	if (jit_likely(ttisinteger(JIT_vRA) && ttisinteger(JIT_vRB)))  \
+	if (jit_likely((ttisinteger(JIT_vRA) && ttisinteger(JIT_vRB)) ||  \
+	               JIT_MUTATED("t1.cmp.inttype")))  \
 	  cond = opi(ivalue(JIT_vRA), ivalue(JIT_vRB));  \
-	else if (ttisfloat(SRA) && ttisfloat(SRB))  \
+	else if ((ttisfloat(SRA) && ttisfloat(SRB)) || JIT_MUTATED("t1.cmp.flttype"))  \
 	  cond = opf(fltvalue(SRA), fltvalue(SRB));  \
 	else  /* mixed numbers (LTnum/LEnum), strings, metamethods */  \
 	  CMP_PROTECT(cond, full(L, SRA, SRB), K);  \
@@ -89,9 +90,9 @@ CMP_DEFINE(LE, BODY_LE)
 #define CMP_ORDERI(opi,opf,inv,tm,K,B) {  \
 	lua_Integer im = JIT_S32(SB);  \
 	int cond;  \
-	if (jit_likely(ttisinteger(JIT_vRA)))  \
+	if (jit_likely(ttisinteger(JIT_vRA) || JIT_MUTATED("t1.cmpi.inttype")))  \
 	  cond = opi(ivalue(JIT_vRA), im);  \
-	else if (ttisfloat(SRA))  \
+	else if (ttisfloat(SRA) || JIT_MUTATED("t1.cmpi.flttype"))  \
 	  cond = opf(fltvalue(SRA), cast_num(im));  \
 	else  \
 	  CMP_PROTECT(cond, luaT_callorderiTM(L, SRA, (int)im, inv,  \

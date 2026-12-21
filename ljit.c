@@ -207,6 +207,7 @@ void luaJ_initstate (lua_State *L) {
   g->jit = NULL;
   if (envint("LUA_JIT", 1) == 0)
     return;
+  luaJ_mutate_init();  /* LUA_JIT_MUTATE (-DLUAJ_MUTATE builds only) */
   js = (JitState *)calloc(1, sizeof(JitState));
   if (js == NULL)
     return;  /* JIT off */
@@ -729,6 +730,7 @@ static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
     case JIT_HOLE_KBX: return (uint64_t)(uintptr_t)kslot(jp, p, bx);
     case JIT_HOLE_KAX: return (uint64_t)(uintptr_t)kslot(jp, p, ax);
     case JIT_HOLE_T2REF: return luaJ_t2_ref(C->J.t2, pc);
+    case JIT_HOLE_MUT: return luaJ_muthole;
     case JIT_HOLE_NCACHE:
       return (uint64_t)(uintptr_t)(jp->data + C->ksize) +
              (uint64_t)pc * JIT_NCACHE_N * sizeof(uint32_t);

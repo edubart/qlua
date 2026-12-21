@@ -44,6 +44,7 @@ local HOLES = {
   { "T2REF", "u64" },
   { "NEXEC", "data" }, { "NCACHE", "data" },
   { "UVB", "u32" },
+  { "MUT", "u32" },
 }
 local HOLEIDX = {}
 for i, h in ipairs(HOLES) do HOLEIDX[h[1]] = { id = i - 1, cls = h[2] } end
@@ -501,7 +502,17 @@ local function extract (elf, set)
   for i = 0, #secs do
     local s = secs[i]
     if s.name:match("^%.gnu%.lto") then fail("%s: LTO object (use -fno-lto)", path) end
-    if s.name == ".ljit.straight" then
+    if s.name == ".ljit.mut" then  -- mutation point names (JIT_MUTATED)
+      local p, e = s.offset + 1, s.offset + s.size
+      set.mut = set.mut or {}
+      while p <= e do
+        local name; name, p = string.unpack("z", data, p)
+        if not name:match("^[a-z0-9_.]+$") or #name > 47 then
+          fail("%s: bad mutation point name '%s'", path, name)
+        end
+        set.mut[name] = true
+      end
+    elseif s.name == ".ljit.straight" then
       local p, e = s.offset + 1, s.offset + s.size
       while p <= e do
         local name; name, p = string.unpack("z", data, p)
@@ -721,6 +732,15 @@ w("  JIT_NHELPERS\n};\n\n")
 w("enum {\n")
 for _, n in ipairs(names) do w("  JIT_ST_%s,\n", n) end
 w("  JIT_NSTENCILS\n};\n\n")
+-- mutation points of the stencils (JIT_MUTATED, -DLUAJ_MUTATE builds)
+do
+  local m = {}
+  for n in pairs(sets[setorder[1]].mut or {}) do m[#m + 1] = n end
+  table.sort(m)
+  w("/* stencil mutation points: X(\"name\") */\n#define JIT_MUTATE_STENCIL_LIST(X)")
+  for _, n in ipairs(m) do w(" \\\n  X(\"%s\")", n) end
+  w("\n\n")
+end
 w("/* the tables below are compiled only into ljit.c */\n")
 w("#if defined(JIT_STENCIL_TABLES)\n\n")
 w("static const unsigned char jit_hole_class[JIT_NHOLES] = {\n")

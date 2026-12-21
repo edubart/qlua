@@ -31,8 +31,8 @@ JIT_STENCIL(FORPREP) {
   TValue *pinit = s2v(ra);
   TValue *plimit = s2v(ra + 1);
   TValue *pstep = s2v(ra + 2);
-  if (jit_likely(ttisinteger(pinit) && ttisinteger(pstep) &&
-                 ttisinteger(plimit))) {
+  if (jit_likely((ttisinteger(pinit) && ttisinteger(pstep) &&
+                  ttisinteger(plimit)) || JIT_MUTATED("t1.forprep.inttype"))) {
     lua_Integer init = ivalue(pinit);
     lua_Integer step = ivalue(pstep);
     lua_Integer limit = ivalue(plimit);
@@ -79,7 +79,7 @@ JIT_STENCIL(FORLOOP) {
   StkId ra = JIT_RA;
   if (jit_likely(ttisinteger(s2v(ra + 1)))) {  /* integer loop? */
     lua_Unsigned count = l_castS2U(ivalue(s2v(ra)));
-    if (jit_likely(count > 0)) {  /* still more iterations? */
+    if (jit_likely(count > 0 || JIT_MUTATED("t1.forloop.count"))) {  /* still more iterations? */
       lua_Integer step = ivalue(s2v(ra + 1));
       lua_Integer idx = ivalue(s2v(ra + 2));  /* control variable */
       chgivalue(s2v(ra), l_castU2S(count - 1));  /* update counter */

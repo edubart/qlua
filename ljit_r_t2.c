@@ -1156,7 +1156,8 @@ static int emitregion (R2 *R) {
     Exit *x = &R->exits[s];
     if (x->kind == EX_BACK) continue;
     x->item = R->nitems;
-    if (!x->noflush && !flush(R, x->state)) return 0;
+    if (!x->noflush && !luaJ_mutated("t2.exit.flush") && !flush(R, x->state))
+      return 0;
     if (x->kind == EX_INTERP) {
       it = newitem(R, JIT_ST_exit);
       if (it < 0) return 0;
@@ -1226,6 +1227,7 @@ static int emitregion (R2 *R) {
           case JIT_HOLE_A: case JIT_HOLE_B: hv = item->a; break;
           case JIT_HOLE_PC0: hv = item->pc0; break;
           case JIT_HOLE_PC1: hv = item->pc1; break;
+          case JIT_HOLE_MUT: hv = luaJ_muthole; break;
           case JIT_HOLE_KC:
             if (item->kc < 0) { R->why = "no constant"; goto bad; }
             hv = (uint64_t)(uintptr_t)(blk + (size_t)item->kc * 8);

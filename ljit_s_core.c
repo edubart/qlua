@@ -25,11 +25,11 @@
 */
 JIT_STENCIL(entry) {
   StkId lim = JIT_SLOT(NPARAMS);  /* base + numparams */
-  while (jit_unlikely(L->top.p < lim)) {
+  while (jit_unlikely(L->top.p < lim) && !JIT_MUTATED("t1.entry.nilfill")) {
     setnilvalue(s2v(L->top.p));
     L->top.p++;
   }
-  if (jit_unlikely(L->hookmask)) {
+  if (jit_unlikely(L->hookmask) && !JIT_MUTATED("t1.entry.hook")) {
     ci->u.l.savedpc = (const Instruction *)JIT_U64(PC0);  /* p->code */
     JIT_EXIT(J_CALL);
   }
