@@ -247,7 +247,6 @@ LUAJ_FUNC int luaJ_patchreloc (lua_State *L, const JitStencil *s,
                                unsigned char *code, unsigned char *cold,
                                const JitReloc *R, uint64_t hv);
 LUAJ_FUNC const void *luaJ_pcaddr (const Proto *p, int pc);
-LUAJ_FUNC int luaJ_t1hole (const Proto *p, int pc, int h, uint64_t *v);
 LUAJ_FUNC int luaJ_statson (lua_State *L);
 
 #endif

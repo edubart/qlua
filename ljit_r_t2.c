@@ -115,31 +115,6 @@ static int supported (OpCode op) {
   }
 }
 
-/* opcodes a region runs as call-outs (their tier-1 stencil) */
-static int callout (OpCode op) {
-  switch (op) {
-    case OP_GETFIELD: case OP_SETFIELD: case OP_GETTABUP:
-    case OP_SETTABUP: case OP_SELF: case OP_LEN: case OP_CONCAT:
-    case OP_CLOSURE: case OP_SETUPVAL: case OP_POW: case OP_POWK:
-    case OP_NOT: case OP_BNOT: case OP_LOADNIL: case OP_LOADTRUE:
-    case OP_LOADFALSE: case OP_CLOSE:
-      return 1;
-    default:
-      return 0;
-  }
-}
-
-/* the instruction at 'pc' can be a call-out: it has a real tier-1
-   stencil and no L->top protocol with its neighbours */
-static int calloutok (const JitCtx *J, int pc) {
-  Instruction i = J->code[pc];
-  OpCode op = GET_OPCODE(i);
-  if (!callout(op) || J->pcinfo[pc].st == JIT_ST_exit ||
-      J->pcinfo[pc].st == JIT_ST_NONE)
-    return 0;
-  return 1;
-}
-
 static int precheck (const JitCtx *J, int h, int e) {
   const Proto *p = J->p;
   int pc;
@@ -147,8 +122,7 @@ static int precheck (const JitCtx *J, int h, int e) {
   for (pc = h; pc < e; pc++) {
     Instruction i = p->code[pc];
     OpCode op = GET_OPCODE(i);
-    if (!supported(op) && op != OP_CLOSE &&  /* (dead CLOSEs after breaks) */
-        !calloutok(J, pc))
+    if (!supported(op) && op != OP_CLOSE)  /* (dead CLOSEs after breaks) */
       return 0;
     if (op == OP_JMP && pc + 1 + sj(i) <= pc) return 0;  /* inner loop */
   }
@@ -184,12 +158,6 @@ void *luaJ_t2_select (JitCtx *J) {
   tp = (JitT2Proto *)calloc(1, sizeof(JitT2Proto) +
                                (size_t)(n - 1) * sizeof(JitT2Ref));
   if (tp == NULL) return NULL;
-  tp->t1st = (int *)malloc(2 * sizeof(int) * (size_t)J->sizecode);
-  if (tp->t1st == NULL) { free(tp); return NULL; }
-  for (pc = 0; pc < J->sizecode; pc++) {
-    tp->t1st[2 * pc] = J->pcinfo[pc].st;
-    tp->t1st[2 * pc + 1] = J->pcinfo[pc].post;
-  }
   tp->p = (Proto *)p;
   tp->js = J->js;
   for (pc = 0; pc < J->sizecode; pc++) {
@@ -243,7 +211,6 @@ void luaJ_t2_free (struct JitState *js, void *t2) {
       free(o);
     }
   }
-  free(tp->t1st);
   free(tp);
 }
 
@@ -280,10 +247,6 @@ typedef struct T2Item {
   uint64_t pc0, pc1;
   uint32_t off, size;
   uint32_t coff;       /* offset of the stencil's cold part */
-  /* call-outs: the pc whose tier-1 stencil this is (else -1), and the
-     code holes only tier-1 stencils have */
-  int t1pc;
-  Ref skip, x1, x2, xt, post, entry0;
 } T2Item;
 
 /* exit kinds */
@@ -321,7 +284,7 @@ typedef struct R2 {
   uint64_t *pool; int npool, maxpool;
   const char *why;      /* rejection reason */
   int nomem;            /* 'newexit' failed: some exit reference is bad */
-  /* call-outs and guard-loads */
+  /* guard-loads */
   unsigned char *gpc;   /* [nb]: guard-loads an operand (a deopt point) */
   int retry;            /* rejected on a speculation: compile again later */
   int curpc;            /* instruction being lowered, and its in-state */
@@ -331,7 +294,6 @@ typedef struct R2 {
      register of their class and stored */
   unsigned *wcnt;       /* [2 * ns]: weighted uses of (slot, INT/FLT) */
   int iscr, fscr;       /* scratch registers (-1: nothing spilled) */
-  int nco;              /* items of call-out write-backs and reloads */
 } R2;
 
 #define fail(R,msg)	((R)->why = (msg), 0)
@@ -370,7 +332,6 @@ static int newitem (R2 *R, int st) {
   it->target = ref(K_NEXT, 0);
   it->x0 = ref(K_NEXT, 0);
   it->kc = -1;
-  it->t1pc = -1;
   return R->nitems++;
 }
 
@@ -919,163 +880,6 @@ static int compare (R2 *R, int pc, const char *cond, Opnd *x, Opnd *y,
 
 
 /*
-** {------------------------------------------------------
-** Call-outs: the tier-1 stencil of the instruction inside the region
-** -------------------------------------------------------
-*/
-
-/* slots [*lo, *hi) the call-out at 'pc' may write (memory-typed after) */
-static void calloutdefs (R2 *R, int pc, int *lo, int *hi) {
-  Instruction i = R->code[pc];
-  OpCode op = GET_OPCODE(i);
-  int a = GETARG_A(i);
-  *lo = a; *hi = a;
-  switch (op) {
-    case OP_CONCAT: *hi = R->ns; break;  /* + temporaries */
-    case OP_SELF: *hi = a + 2; break;
-    case OP_LOADNIL: *hi = a + GETARG_B(i) + 1; break;
-    default: if (testAMode(op)) *hi = a + 1; break;
-  }
-  if (*hi > R->ns) *hi = R->ns;
-}
-
-static int flush (R2 *R, const unsigned char *state);
-
-/* state of exits that write nothing back (every slot current) */
-static const unsigned char nostate[256] = {0};
-
-/* exit to the interpreter before 'tpc' with every slot current */
-static Ref xinterp (R2 *R, int tpc) {
-  if (tpc < 0 || tpc >= R->p->sizecode) tpc = R->curpc;
-  return ref(K_EXIT, newexit(R, tpc, EX_INTERP, 0, nostate, 1));
-}
-
-static Ref absref (const void *addr) {
-  Ref r; r.kind = K_ABS; r.v = 0; r.abs = addr; return r;
-}
-
-/* set the code holes of the tier-1 item 'it' of the call-out at 'pc' */
-static void calloutrefs (R2 *R, int it, int pc, Ref cont, Ref post) {
-  const Proto *p = R->p;
-  Instruction i = R->code[pc];
-  OpCode op = GET_OPCODE(i);
-  int ext = (op == OP_NEWTABLE || op == OP_LOADKX) ? 1 : 0;
-  T2Item *item = &R->items[it];
-  item->t1pc = pc;
-  item->cont = cont;
-  item->post = post;
-  if (op >= OP_ADDI && op <= OP_SHR)  /* TARGET: the MMBIN slow path */
-    item->target = absref(luaJ_pcaddr(p, pc + 1));
-  else
-    item->target = xinterp(R, pc);
-  item->skip = (pc + 2 + ext < p->sizecode) ?
-               absref(luaJ_pcaddr(p, pc + 2 + ext)) : xinterp(R, pc);
-  item->x0 = xinterp(R, pc);
-  item->x1 = xinterp(R, pc + 1);
-  item->x2 = xinterp(R, pc + 2);
-  item->xt = xinterp(R, pc);
-  item->entry0 = absref(luaJ_pcaddr(p, 0));
-}
-
-/*
-** Write back every cached register; run the tier-1 stencil (and its POST
-** companion); then reload every typed slot through a guard (deopt after
-** the instruction, all slots current) and go on.
-*/
-static int lowercallout (R2 *R, int pc, const unsigned char *in) {
-  OpCode op = GET_OPCODE(R->code[pc]);
-  int contpc = (op >= OP_ADDI && op <= OP_SHR) ? pc + 2 : pc + 1;
-  int lo, hi, s, it, main, post;
-  int st = R->r->owner->t1st[2 * pc], pst = R->r->owner->t1st[2 * pc + 1];
-  Ref rn;
-  if (st == JIT_ST_NONE || st == JIT_ST_exit) return fail(R, "call-out stencil");
-  calloutdefs(R, pc, &lo, &hi);
-  for (s = lo; s < hi; s++) def(R, s, TY_UNK);
-  rn = edge(R, contpc, 0);
-  if (!R->emit) return 1;
-  it = R->nitems;
-  if (!flush(R, in)) return 0;
-  R->nco += R->nitems - it;
-  main = newitem(R, st);
-  if (main < 0) return 0;
-  post = -1;
-  if (pst != JIT_ST_NONE) {
-    post = newitem(R, pst);
-    if (post < 0) return 0;
-  }
-  /* (both continue at the reloads, right after them) */
-  calloutrefs(R, main, pc, ref(K_ITEM, R->nitems),
-              post >= 0 ? ref(K_ITEM, post) : xinterp(R, pc));
-  if (post >= 0)
-    calloutrefs(R, post, pc, ref(K_ITEM, R->nitems), xinterp(R, pc));
-  for (s = 0; s < R->ns; s++) {
-    int t = R->cur[s];
-    if (t == TY_INT && R->ireg[s] >= 0)
-      it = newitem(R, stidx("t2_ldi_%d", R->ireg[s]));
-    else if (t == TY_FLT && R->freg[s] >= 0)
-      it = newitem(R, stidx("t2_ldf_%d", R->freg[s]));
-    else if (t == TY_INT) it = newitem(R, JIT_ST_t2_chki);
-    else if (t == TY_FLT) it = newitem(R, JIT_ST_t2_chkf);
-    else continue;
-    if (it < 0) return 0;
-    R->nco++;
-    R->items[it].ra = (uint32_t)s * sizeof(StackValue);
-    R->items[it].x0 = ref(K_EXIT, newexit(R, contpc, EX_DEOPT, T2D_TYPE,
-                                          nostate, 1));
-  }
-  it = newitem(R, JIT_ST_t2_jmp);
-  if (it < 0) return 0;
-  R->items[it].target = rn;
-  return 1;
-}
-
-/*
-** The value a MOVE writes into 'slot' is next read by
-** a call-out (an argument): the first later instruction of the same
-** straight-line code that names 'slot' is a call-out.  Then the value is
-** stored straight into the slot (memory-typed), not into a register.
-*/
-static int feedscallout (R2 *R, int pc, int slot) {
-  int q;
-  for (q = pc + 1; q < R->e; q++) {
-    Instruction i = R->code[q];
-    OpCode op = GET_OPCODE(i);
-    int a = GETARG_A(i);
-    if (callout(op)) {
-      return (a == slot || getarg(i, POS_B, SIZE_B) == slot ||
-              getarg(i, POS_C, SIZE_C) == slot);
-    }
-    if (testTMode(op) || op == OP_JMP || op == OP_FORLOOP) return 0;
-    if (a == slot || getarg(i, POS_B, SIZE_B) == slot ||
-        getarg(i, POS_C, SIZE_C) == slot)
-      return 0;
-  }
-  return 0;
-}
-
-/* store the typed value of operand 'o' into 'slot' (memory-typed) */
-static int storeslot (R2 *R, int slot, const Opnd *o) {
-  int it;
-  def(R, slot, TY_UNK);
-  if (!R->emit) return 1;
-  lua_assert(!o->isk);
-  if (o->mem) {  /* spilled: memory to memory */
-    if (o->slot == slot) return 1;
-    it = newitem(R, JIT_ST_t2_movemem);
-    if (it < 0) return 0;
-    R->items[it].rb = (uint32_t)o->slot * sizeof(StackValue);
-  }
-  else if (o->ty == TY_INT) it = newitem(R, stidx("t2_sti_%d", rI(R, o->slot)));
-  else it = newitem(R, stidx("t2_stf_%d", rF(R, o->slot)));
-  if (it < 0) return 0;
-  R->items[it].ra = (uint32_t)slot * sizeof(StackValue);
-  return 1;
-}
-
-/* }------------------------------------------------------ */
-
-
-/*
 ** Lower the instruction at 'pc' with in-state R->cur (changed to the
 ** out-state); merge/emit its edges.  Returns 0 to reject the region.
 */
@@ -1105,11 +909,6 @@ static int lower (R2 *R, int pc) {
         return 1;
       }
       if (!opreg(R, &b, bs)) return 0;
-      if (a != bs && feedscallout(R, pc, a)) {
-        if (!storeslot(R, a, &b)) return 0;
-        if (!fallthru(R, pc + 1)) return 0;
-        return 1;
-      }
       def(R, a, t);
       if (!t2_setslot(R, a, &b)) return 0;
       if (!fallthru(R, pc + 1)) return 0;
@@ -1125,8 +924,6 @@ static int lower (R2 *R, int pc) {
       return 1;
     }
     case OP_LOADK: {
-      if (!ttisnumber(&p->k[GETARG_Bx(i)]) && R->r->owner->t1st != NULL)
-        return lowercallout(R, pc, in);  /* strings, ... */
       if (!opk(R, &b, &p->k[GETARG_Bx(i)])) return 0;
       def(R, a, b.ty);
       if (!t2_setslot(R, a, &b)) return 0;
@@ -1355,8 +1152,6 @@ static int lower (R2 *R, int pc) {
       return 1;
     }
     default:
-      if (callout(op) && R->r->owner->t1st != NULL)
-        return lowercallout(R, pc, in);
       return fail(R, "opcode");
   }
 }
@@ -1384,7 +1179,6 @@ static int lv_succ (R2 *R, int pc, int *t) {
 static int lv_deopts (R2 *R, int pc) {
   Instruction i = R->code[pc];
   if (R->gpc != NULL && R->gpc[pc - R->h]) return 1;  /* guard-load */
-  if (callout(GET_OPCODE(i))) return 1;
   switch (GET_OPCODE(i)) {
     case OP_GETTABLE: case OP_GETI: case OP_SETTABLE: case OP_SETI:
     case OP_MOD: case OP_IDIV: case OP_CLOSE: case OP_MMBIN:
@@ -1479,9 +1273,9 @@ static int analyze (R2 *R, const unsigned char *entry) {
 }
 
 /*
-** A slot typed at entry that conflicts at the head (e.g. callee frame
-** garbage above a call-out, memory-typed on the back-edge) enters in
-** memory instead (always sound: memory is canonical at entry); redo.
+** A slot typed at entry that conflicts at the head (e.g. memory-typed
+** on the back-edge) enters in memory instead (always sound: memory is
+** canonical at entry); redo.
 */
 static int analyzeentry (R2 *R, unsigned char *entry) {
   int round, s, demoted;
@@ -1551,12 +1345,6 @@ static Ref *holeref (T2Item *item, int h) {
     case JIT_HOLE_CONT: return &item->cont;
     case JIT_HOLE_TARGET: return &item->target;
     case JIT_HOLE_X0: return &item->x0;
-    case JIT_HOLE_SKIP: return &item->skip;
-    case JIT_HOLE_X1: return &item->x1;
-    case JIT_HOLE_X2: return &item->x2;
-    case JIT_HOLE_XT: return &item->xt;
-    case JIT_HOLE_POST: return &item->post;
-    case JIT_HOLE_ENTRY0: return &item->entry0;
     default: return NULL;
   }
 }
@@ -1616,10 +1404,6 @@ static int emitregion (R2 *R, CallInfo *ci) {
     memcpy(R->cur, S(R, pc), (size_t)R->ns);
     if (!lower(R, pc)) return 0;
   }
-  /* a body dominated by the write-backs and reloads of its call-outs
-     runs slower than its tier-1 code (e.g. field accesses on every line) */
-  if (R->nco * 3 > R->nitems * 2)
-    return fail(R, "call-out overhead");
   /* back-edge stubs (poll, then the head), right after the body */
   for (s = 0; s < R->nexits; s++) {
     Exit *x = &R->exits[s];
@@ -1705,11 +1489,6 @@ static int emitregion (R2 *R, CallInfo *ci) {
           const unsigned char *t = resolve(R, code, it, *rr);
           if (t == NULL) { R->why = "unresolved"; goto bad; }
           hv = (uint64_t)(uintptr_t)t;
-        }
-        else if (item->t1pc >= 0) {  /* call-out: tier-1 operands */
-          if (!luaJ_t1hole(R->p, item->t1pc, rel->id, &hv)) {
-            R->why = "call-out hole"; goto bad;
-          }
         }
         else switch (rel->id) {
           case JIT_HOLE_RA: hv = item->ra; break;
@@ -1802,10 +1581,9 @@ static int t2_regalloc (R2 *R, int ty) {
 */
 static int t2_final (const char *why) {
   static const char *const structural[] = {
-    "call-out overhead", "spilled loop",
-    "frame size", "missing stencil", "call-out stencil", "inner FORLOOP",
+    "spilled loop", "frame size", "missing stencil", "inner FORLOOP",
     "inner back jump", "opcode", "arith op", "constant divisor 0 or -1",
-    "call-out hole", "unknown hole", "unresolved", "no code space", NULL
+    "unknown hole", "unresolved", "no code space", NULL
   };
   int k;
   for (k = 0; structural[k] != NULL; k++)
@@ -1904,8 +1682,8 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
 
 /*
 ** A region disabled by deopts is compiled again (from the types of a
-** later live frame): keep its code (frames may still be running it, or
-** suspended in its call-outs) until the Proto is freed.
+** later live frame): keep its code (a frame may still be running it)
+** until the Proto is freed.
 */
 static int t2_retire (JitT2Ref *r) {
   JitT2Old *o = (JitT2Old *)malloc(sizeof(JitT2Old));

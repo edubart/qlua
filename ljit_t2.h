@@ -4,14 +4,15 @@
 ** See Copyright Notice in lua.h
 **
 ** Tier 2 is built inside the tier-1 compilation of a Proto.  For each
-** innermost loop that passes a static pre-check (ljit_r_t2.c) the
-** tier-1 back-edge (JMP back or FORLOOP) is compiled to a variant
-** (t2_JMP / t2_FORLOOP, ljit_s_t2.c) that, after the normal back-edge
-** work and trap poll, jumps to the loop's REGION: a specialized copy of
-** the loop body made of tier-2 stencils that keep unboxed integers and
-** floats in machine registers.  The region is compiled lazily on the
-** first back-edge (luaJ_h_t2enter), from the tags it observes in the
-** live frame; its entry re-checks those tags (guards) every time.
+** innermost loop whose body only has opcodes tier 2 specializes (static
+** pre-check, ljit_r_t2.c) the tier-1 back-edge (JMP back or FORLOOP)
+** keeps its stencil, but its jumps to the loop head go to an
+** out-of-line probe (t2_probe, ljit_s_t2.c) that enters the loop's
+** REGION: a specialized copy of the loop body made of tier-2 stencils
+** that keep unboxed integers and floats in machine registers.  The
+** region is compiled lazily on the first back-edge (luaJ_h_t2enter),
+** from the tags it observes in the live frame; its entry re-checks
+** those tags (guards) every time.
 **
 ** The Lua stack stays the canonical state: inside a region the slots of
 ** cached locals may be stale, but nothing can observe them there (no
@@ -20,16 +21,8 @@
 ** break, failed guard, trap with hooks) writes the cached registers back
 ** to their slots (value + tag) and continues in the generic tier-1 code
 ** of the same pc (or in the interpreter).
-**
-** Call-outs: an instruction tier 2 does not specialize (calls, field
-** accesses, ...) runs its own tier-1 stencil inside the region: all
-** cached registers are written back first (so the slots are current for
-** anything it may raise, call, collect or yield, and for its exits to
-** the interpreter), its continuation reloads every cached register from
-** its slot through a type guard (a callee may have changed locals with
-** debug.setlocal), and the slots it writes become memory-typed.  An
-** operand in memory used as a number is guard-loaded with the type the
-** slot held at compile time.
+** An operand in memory used as a number is guard-loaded with the type
+** the slot held at compile time.
 **
 ** Knobs: LUA_JIT_T2=0 disables tier 2; LUA_JIT_STATS adds a tier-2 line.
 */
@@ -101,8 +94,6 @@ typedef struct JitT2Old {
 typedef struct JitT2Proto {
   Proto *p;
   int n;
-  int *t1st;      /* [2 * sizecode]: tier-1 stencil and POST companion of
-                     each pc (call-outs run them inside regions) */
   struct JitState *js;  /* (luaJ_t2_unprobe) */
   JitT2Ref r[1];  /* [n] */
 } JitT2Proto;
