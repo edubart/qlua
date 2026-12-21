@@ -38,10 +38,6 @@ done
 # -D flags and make variables (VAR=value)
 VARIANTS=(
   "t2|env|LUA_JIT_OFF=t2"
-  "t2spill|build|-DJIT_ABL_NOT2SPILL"
-  "t2grow|build|-DJIT_ABL_NOT2GROW"
-  "t2bi|build|-DJIT_ABL_NOT2BI"
-  "t2inl|build|-DJIT_ABL_NOT2INL"
   "intr|env|LUA_JIT_OFF=intr"
   "intr2|env|LUA_JIT_OFF=intr2"
   "selfcall|env|LUA_JIT_OFF=selfcall"

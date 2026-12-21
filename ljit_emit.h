@@ -250,10 +250,6 @@ typedef struct JitCtx {
 */
 #define JIT_OFF_LIST(_)  \
   _(T2, "t2")              /* tier 2 as a whole */  \
-  _(T2SPILL, "t2spill")    /* tier 2: pairs kept typed in their slot */  \
-  _(T2GROW, "t2grow")      /* tier 2: growth deopts do not give up */  \
-  _(T2BI, "t2bi")          /* tier 2: math.floor/sqrt/abs in regions */  \
-  _(T2INL, "t2inl")        /* tier 2: pure Lua callees inlined in regions */  \
   _(INTR, "intr")          /* CALL intrinsics (ljit_r_intr.c), all */  \
   _(INTR2, "intr2")        /* CALL intrinsic string.byte(s, i) only */  \
   _(SELFCALL, "selfcall")  /* CALL: self-call fast path */  \
@@ -300,6 +296,15 @@ LUAJ_FUNC int luaJ_patchreloc (lua_State *L, const JitStencil *s,
                                const JitReloc *R, uint64_t hv);
 LUAJ_FUNC const void *luaJ_pcaddr (const Proto *p, int pc);
 LUAJ_FUNC int luaJ_statson (lua_State *L);
+/* tier-1 items inside a region (ljit_r_tr.c): the stencils tier 1 selects
+   for every pc of the compiled 'p' (malloc'ed), the value of a value/data
+   hole at 'pc', and the pc a code hole leads to (-1: none) */
+LUAJ_FUNC JitPcInfo *luaJ_t1select (lua_State *L, Proto *p);
+LUAJ_FUNC uint64_t luaJ_t1hole (lua_State *L, Proto *p, JitPcInfo *pi,
+                                int pc, int h);
+LUAJ_FUNC int luaJ_t1target (const Proto *p, int pc, int h);
+LUAJ_FUNC const char *luaJ_stencilname (int st);
+LUAJ_FUNC const void *luaJ_postaddr (const Proto *p, int pc);
 
 
 /*

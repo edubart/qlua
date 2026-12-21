@@ -9,6 +9,8 @@
 **   JIT_ARCH_VENEER_SIZE
 **   jit_arch_patch(P, kind, v): write relocation 'kind' (JIT_R_*) at P,
 **     where v = S + A is absolute; returns 0 when 'v' does not fit
+**   jit_arch_nopjump(P): the jump whose operand is at P goes to the next
+**     instruction: replace it by nothing (optional)
 **   jit_arch_veneer(at, target): far jump to 'target' at 'at'
 **   jit_arch_flush(p, n): make new code visible to instruction fetch
 **   luaJ_enter_asm(L, ci, base, target): normal-ABI trampoline into
@@ -55,6 +57,14 @@ static int jit_arch_patch (unsigned char *P, int kind, uint64_t v) {
     default:
       return 0;
   }
+}
+
+
+/* the 5-byte jump whose rel32 is at 'P' leads to the next instruction:
+   make it a 5-byte nop */
+static void jit_arch_nopjump (unsigned char *P) {
+  static const unsigned char op[5] = { 0x0f, 0x1f, 0x44, 0, 0 };
+  if (P[-1] == 0xe9) memcpy(P - 1, op, 5);
 }
 
 

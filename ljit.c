@@ -127,6 +127,7 @@ typedef struct JitProto {
   uint32_t dataoff, datasize;   /* arena block */
   unsigned char *data;
   uint32_t *pcmap;              /* [sizecode] offsets into 'code' */
+  uint32_t *postmap;            /* [sizecode] of the CALLs' return points */
   uint32_t *nexec;              /* LUA_JIT_STATS: per-pc counters (data) */
   uint32_t *ncold;              /* LUA_JIT_STATS=2: per-item cold entries */
   int *itst;                    /* LUA_JIT_STATS=2: per item: stencil, pc
@@ -660,7 +661,12 @@ static int coderef (Comp *C, const Item *it, int h, int *rpc) {
     *rpc = 0;
     return R_NEXT;
   }
-  if (it->role == I_ENTRY) {  /* prologue: falls into pc 0 */
+  if (it->role == I_ENTRY && C->probe != NULL && C->probe[n - 1] >= 0) {
+    *rpc = n - 1;  /* the whole function is a tier-2 candidate */
+    return R_PROBE;
+  }
+  if (it->role == I_ENTRY ||  /* prologue: falls into pc 0 */
+      (it->st == JIT_ST_t2_probe && pc == n - 1)) {
     *rpc = 0;
     return R_PC;
   }
@@ -986,7 +992,9 @@ static void t2probed (Comp *C, JitProto *jp) {
     const Item *item = &C->items[it];
     int pc = item->pc, t, kind;
     JitT2Probe *pr;
-    if (item->role != I_MAIN || C->probe[pc] < 0) continue;
+    if (item->role == I_ENTRY) pc = C->J.sizecode - 1;
+    else if (item->role != I_MAIN || pc == C->J.sizecode - 1) continue;
+    if (C->probe[pc] < 0) continue;
     for (i = 0; i < tp->n; i++)
       if (tp->r[i].end == pc) break;
     if (i == tp->n) continue;
@@ -997,6 +1005,7 @@ static void t2probed (Comp *C, JitProto *jp) {
     pr->cold = jp->code + item->coff - S[item->st].size;
     pr->size = item->size;
     pr->st = item->st;
+    pr->hole = (item->role == I_ENTRY) ? JIT_HOLE_CONT : JIT_HOLE_TARGET;
   }
 }
 
@@ -1007,6 +1016,7 @@ static void freejp (JitState *js, JitProto *jp) {
   luaJ_t2_free(js, jp->t2);
   free(jp->pcmap);
   free(jp->itst);
+  free(jp->postmap);
   free(jp);
 }
 
@@ -1270,6 +1280,8 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   if (codesize > UINT32_MAX / 2 || datasize > UINT32_MAX / 2) goto done;
   jp->pcmap = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)n);
   if (jp->pcmap == NULL) goto done;
+  jp->postmap = (uint32_t *)calloc((size_t)n, sizeof(uint32_t));
+  if (jp->postmap == NULL) goto done;
   jp->codeoff = heapalloc(&js->code, codesize);
   if (jp->codeoff == 0) goto done;
   jp->codesize = (uint32_t)codesize;
@@ -1320,6 +1332,12 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   if (!ok) goto done;
   for (pc = 0; pc < n; pc++)
     jp->pcmap[pc] = C.items[C.first[pc]].off;
+  for (it = 1; it < C.nitems; it++) {
+    int q = C.items[it].pc;
+    if (q >= 0 && q < n && C.J.pcinfo[q].post != JIT_ST_NONE &&
+        C.items[it].st == C.J.pcinfo[q].post)
+      jp->postmap[q] = C.items[it].off;
+  }
   if (C.probe != NULL) t2probed(&C, jp);
   if (js->dump) dumpcode(&C, jp, coldend);
   if (luaJ_loopsf != NULL) {
@@ -1558,8 +1576,8 @@ void luaJ_dumpregion (lua_State *L, const char *kind, const void *code,
   fclose(f);
 }
 
-/* tier 2 gave the loop of 'r' up: its back-edge goes to the loop head
-   directly from now on (see t2probes) */
+/* tier 2 gave the candidate 'r' up: its back-edge goes to the loop head,
+   its prologue to pc 0, directly from now on (see t2probes) */
 void luaJ_t2_unprobe (JitT2Ref *r) {
   JitState *js = r->owner->js;
   JitT2Probe *pr = &r->probe;
@@ -1573,17 +1591,19 @@ void luaJ_t2_unprobe (JitT2Ref *r) {
     for (i = 0; i < s->nrel; i++) {
       const JitReloc *R = &s->rel[i];
       unsigned char *P;
-      if (R->target != JIT_T_HOLE || R->id != JIT_HOLE_TARGET ||
+      if (R->target != JIT_T_HOLE || R->id != pr->hole ||
           (R->offset >= pr->size && R->offset < s->size))
         continue;
       P = (R->offset < s->size ? pr->code : pr->cold) + R->offset;
       if (k == 0) {
-        if (lo == NULL || P < lo) lo = P;
+        if (lo == NULL || P - 1 < lo) lo = P - 1;
         if (hi == NULL || P + 8 > hi) hi = P + 8;
       }
       else if (!jit_arch_patch(P, R->kind, (uint64_t)(uintptr_t)pr->to +
                                            (uint64_t)(int64_t)R->addend))
         lua_assert(0);  /* (it was patched once with a target as near) */
+      else if (P + 4 == (unsigned char *)pr->to && P + 4 == pr->code + pr->size)
+        jit_arch_nopjump(P);  /* a prologue falls into pc 0 again */
     }
     if (lo == NULL) break;
     if (k == 0 && !setprot(js, (uint32_t)(lo - js->arena),
@@ -1627,6 +1647,59 @@ int luaJ_patchreloc (lua_State *L, const JitStencil *s, unsigned char *code,
 const void *luaJ_pcaddr (const Proto *p, int pc) {
   return p->jit->code + p->jit->pcmap[pc];
 }
+
+const void *luaJ_postaddr (const Proto *p, int pc) {
+  return p->jit->code + p->jit->postmap[pc];
+}
+
+/* tier-1 items inside a region (see ljit_emit.h) */
+static void t1comp (lua_State *L, Proto *p, JitPcInfo *pi, Comp *C) {
+  memset(C, 0, sizeof(*C));
+  C->js = G(L)->jit;
+  C->J.L = L; C->J.p = p; C->J.code = p->code; C->J.sizecode = p->sizecode;
+  C->J.js = C->js; C->J.pcinfo = pi;
+  C->ksize = ((size_t)p->sizek + 1) * sizeof(TValue);
+}
+
+JitPcInfo *luaJ_t1select (lua_State *L, Proto *p) {
+  int pc, n = p->sizecode;
+  Comp C;
+  JitPcInfo *pi = (JitPcInfo *)calloc((size_t)n, sizeof(JitPcInfo));
+  if (pi == NULL) return NULL;
+  t1comp(L, p, pi, &C);
+  for (pc = 0; pc < n; pc++) {
+    pi[pc].post = JIT_ST_NONE;
+    if (usesextra(p->code[pc])) {
+      pi[pc].flags |= PF_EXTRA;
+      pi[pc + 1].flags |= PF_DEAD;
+    }
+  }
+  for (pc = 0; pc < n; pc++)
+    if (!(pi[pc].flags & PF_DEAD)) pi[pc].st = selectst(&C, pc);
+  return pi;
+}
+
+uint64_t luaJ_t1hole (lua_State *L, Proto *p, JitPcInfo *pi, int pc, int h) {
+  Comp C;
+  t1comp(L, p, pi, &C);
+  return holevalue(&C, p->jit, pc, h);
+}
+
+int luaJ_t1target (const Proto *p, int pc, int h) {
+  Instruction i = p->code[pc];
+  int ext = usesextra(i) ? 1 : 0;
+  switch (h) {
+    case JIT_HOLE_CONT: return isarith(GET_OPCODE(i)) ? pc + 2 : pc + 1 + ext;
+    case JIT_HOLE_SKIP: return pc + 2 + ext;
+    case JIT_HOLE_TARGET: case JIT_HOLE_XT: return branchtarget(p, pc);
+    case JIT_HOLE_X0: return pc;
+    case JIT_HOLE_X1: return pc + 1;
+    case JIT_HOLE_X2: return pc + 2;
+    default: return -1;
+  }
+}
+
+const char *luaJ_stencilname (int st) { return jit_stname(st); }
 
 int luaJ_statson (lua_State *L) {
   return G(L)->jit != NULL && G(L)->jit->stats;

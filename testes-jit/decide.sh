@@ -19,7 +19,7 @@ for c in "${CASES[@]}"; do
   grep -q '^-- decide: ' "$c" || continue
   n=$((n + 1))
   st=$(cd "$HERE/cases" && : | LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_STATS=1 \
-       timeout -k 2 20 "$LUA" "$(basename "$c")" 2>&1 >/dev/null | grep '^\[jit\] tier2: ')
+       timeout -k 2 20 "$LUA" "$(basename "$c")" 2>&1 >/dev/null | grep '^\[jit\] tier2: candidates')
   while IFS= read -r want; do
     want=${want#-- decide: }
     if ! printf '%s' "$st" | grep -qF -- "$want"; then

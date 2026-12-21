@@ -53,6 +53,18 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci,
                                                 StkId base, Table *h,
                                                 void *cont);
 
+#if defined(JIT_T2MODE)  /* register-preserving copies (ljit_s_tm.c) */
+#define T_SLOW()	JIT_GOTO(X0);
+/* 'ci->top' of the instruction's function, which may be inlined ('ci' is
+   the region's) */
+#define T_CITOP	((StkId)((char *)base + JIT_U32(FSIZE)))
+/* (the store is idempotent: the bridge does it again, with the barrier) */
+#define T_BARRIERNEXT(h,vt,vv)  \
+  { if (((vt) & BIT_ISCOLLECTABLE) && isblack(h) && iswhite((vv).gc))  \
+      JIT_GOTO(X0);  \
+    JIT_NEXT(); }
+#else
+#define T_CITOP	(ci->top.p)
 /* leave for the generic path (the fast attempts had no side effects) */
 #define T_SLOW()  \
   { JIT_SAVESTATE();  \
@@ -65,6 +77,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci,
       JIT_MUSTTAIL return luaJ_h_tabbarrier(L, ci, base, (h),  \
                                             JIT_ADDR(CONT));  \
     JIT_NEXT(); }
+#endif
 
 /*
 ** luaH_Hgetshortstr inlined, with the key's hash known when compiling
@@ -619,10 +632,14 @@ JIT_STENCIL(LEN) {
     setivalue(s2v(ra), cast_st2S(tsvalue(rb)->u.lnglen));
     JIT_NEXT();
   }
+#if defined(JIT_T2MODE)
+  JIT_GOTO(X0);
+#else
   JIT_SAVESTATE();
   luaV_objlen(L, ra, rb);
   T_AFTERCALL(X1);
   JIT_NEXT();
+#endif
 }
 
 /* }====================================================== */
@@ -667,7 +684,7 @@ JIT_STENCIL(LEN) {
         if (jit_unlikely(novariant(vt_) == LUA_TNIL) &&  \
             !JIT_MUTATED("t1.setstr.nilval"))  \
           JIT_NEXT();  \
-        sethvalue2s(L, ci->top.p, h_);  \
+        sethvalue2s(L, T_CITOP, h_);  \
         slot_->value_ = vv_; settt_(slot_, vt_);  \
         invalidateTMcache(h_);  \
         T_BARRIERNEXT(h_, vt_, vv_)  \
@@ -781,6 +798,7 @@ T_SETFIELD(SETFIELD__k, 1)
 /* }====================================================== */
 
 
+#if !defined(JIT_T2MODE)
 /*
 ** {======================================================
 ** Constructors
@@ -857,3 +875,4 @@ T_SETLIST(SETLIST, 0)
 T_SETLIST(SETLIST__k, 1)
 
 /* }====================================================== */
+#endif

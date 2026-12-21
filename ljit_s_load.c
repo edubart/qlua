@@ -86,6 +86,7 @@ JIT_STENCIL(NOT) {
 }
 
 
+#if !defined(JIT_T2MODE)
 JIT_STENCIL(GETUPVAL) {
   setobj2s(L, JIT_RA, JIT_UPVAL()->v.p);
   JIT_NEXT();
@@ -169,3 +170,4 @@ JIT_STENCIL(ERRNNIL) {
   }
   JIT_NEXT();
 }
+#endif

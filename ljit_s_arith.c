@@ -160,17 +160,21 @@ JIT_STENCIL(OP) { ARITHF_AUX(JIT_vRB, JIT_KC, fop) }
 ARITH_RR(ADD, ji_add, jf_add)
 ARITH_RR(SUB, ji_sub, jf_sub)
 ARITH_RR(MUL, ji_mul, jf_mul)
+#if !defined(JIT_T2MODE)
 ARITH_RR(MOD, ji_mod, jf_mod)
 ARITH_RR(IDIV, ji_idiv, jf_idiv)
 ARITHF_RR(POW, jf_pow)
+#endif
 ARITHF_RR(DIV, jf_div)
 
 ARITH_K(ADDK, ji_add, jf_add)
 ARITH_K(SUBK, ji_sub, jf_sub)
 ARITH_K(MULK, ji_mul, jf_mul)
+#if !defined(JIT_T2MODE)
 ARITH_K(MODK, ji_mod, jf_mod)
 ARITH_K(IDIVK, ji_idiv, jf_idiv)
 ARITHF_K(POWK, jf_pow)
+#endif
 ARITHF_K(DIVK, jf_div)
 
 
@@ -208,9 +212,13 @@ int jit_flt2int (lua_Number n, lua_Integer *i) {
 }
 
 /* 'tointegerns': integers inline, floats through the core */
+#if defined(JIT_T2MODE)
+#define TOINT(v,i)	(jit_likely(ttisinteger(v)) ? ((i) = ivalue(v), 1) : 0)
+#else
 #define TOINT(v,i)  \
   (jit_likely(ttisinteger(v)) ? ((i) = ivalue(v), 1) :  \
    (ttisfloat(v) && jit_flt2int(fltvalue(v), &(i))))
+#endif
 
 #define BITWISE_RR(OP,op)  \
 JIT_STENCIL(OP) {  \
@@ -276,6 +284,7 @@ JIT_STENCIL(SHRI) {
 /* }====================================================== */
 
 
+#if !defined(JIT_T2MODE)
 /*
 ** {======================================================
 ** Metamethod fallbacks (out of line, slow path of the op at pc-1)
@@ -316,11 +325,21 @@ JIT_STENCIL(MMBINK) {
 /* }====================================================== */
 
 
+#endif
 /*
 ** {======================================================
 ** Unary
 ** =======================================================
 */
+
+#if defined(JIT_T2MODE)
+#define AR_TM1(tm)	JIT_GOTO(X0);
+#else
+#define AR_TM1(tm)  \
+  JIT_SAVESTATE();  \
+  luaT_trybinTM(L, rb, rb, JIT_RA, tm);  \
+  MM_DONE();
+#endif
 
 JIT_STENCIL(UNM) {
   TValue *rb = JIT_vRB;
@@ -334,9 +353,7 @@ JIT_STENCIL(UNM) {
     setfltvalue(JIT_vRA, luai_numunm(L, nb));
     JIT_NEXT();
   }
-  JIT_SAVESTATE();
-  luaT_trybinTM(L, rb, rb, JIT_RA, TM_UNM);
-  MM_DONE();
+  AR_TM1(TM_UNM)
 }
 
 JIT_STENCIL(BNOT) {
@@ -346,9 +363,7 @@ JIT_STENCIL(BNOT) {
     setivalue(JIT_vRA, intop(^, ~l_castS2U(0), ib));
     JIT_NEXT();
   }
-  JIT_SAVESTATE();
-  luaT_trybinTM(L, rb, rb, JIT_RA, TM_BNOT);
-  MM_DONE();
+  AR_TM1(TM_BNOT)
 }
 
 /* }====================================================== */

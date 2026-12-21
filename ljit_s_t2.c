@@ -328,6 +328,14 @@ T2_STENCIL(sti_##d) { setivalue(JIT_vRA, I(d)); T2_NEXT(); }
 T2_FD(LDF_D, x)
 T2_ID(LDI_D, x)
 
+/* a slot that has an integer or a float, as a float operand */
+T2_STENCIL(ldn_7) {
+  TValue *v_ = JIT_vRA;
+  if (jit_likely(ttisfloat(v_))) { F(7) = fltvalue(v_); T2_NEXT(); }
+  if (jit_unlikely(!ttisinteger(v_))) T2_GOTO(X0);
+  F(7) = cast_num(ivalue(v_)); T2_NEXT();
+}
+
 /* slot-homed pairs (ljit_r_t2.c, t2spill): load the payload of slot RA
    without a tag check (the dataflow proves the type and the entry checked
    it), and store value AND tag on every def */
@@ -613,9 +621,6 @@ T2_STENCIL(t2_room) {
 
 LUAJ_HELPER void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r)
                                   LUAJ_COLD;
-LUAJ_HELPER void luaJ_h_t2deopt (lua_State *L, CallInfo *ci, JitT2Ref *r,
-                                 int reason);
-
 /* enter the region of T2REF, or continue at TARGET (the generic head) */
 #define T2_ENTER() {  \
   JitT2Ref *r_ = (JitT2Ref *)JIT_U64(T2REF);  \
@@ -636,26 +641,76 @@ JIT_STENCIL(t2_probe) {
 }
 
 
-/* test builds (LUAI_ASSERT): the mark "a region is running" of the
-   property LUAOUT (ljit_r_t2.c): set by a region's first item, cleared
-   by every exit stub before it leaves (region in PC1); emitted only in
-   test builds */
-LUAJ_HELPER void luaJ_h_t2dbg (lua_State *L, JitT2Ref *r, int on);
-JIT_STENCIL(t2_dbgin) {
-  luaJ_h_t2dbg(L, (JitT2Ref *)JIT_U64(PC1), 1);
-  JIT_NEXT();
-}
-JIT_STENCIL(t2_dbgout) {
-  luaJ_h_t2dbg(L, (JitT2Ref *)JIT_U64(PC1), 0);
-  JIT_NEXT();
-}
+/* }====================================================== */
 
-
-/* a guard failed (the cached registers are already written back):
-   count it (region in PC1, reason in A), then the generic code */
-JIT_STENCIL(t2_deopt) {
-  luaJ_h_t2deopt(L, ci, (JitT2Ref *)JIT_U64(PC1), (int)JIT_U32(A));
+/* total regions (ljit_r_tr.c): a type guard failed; all registers are
+   already in their slots: record it (guard in PC1), then tier 1 */
+struct TRGuard;
+LUAJ_HELPER void luaJ_h_trdeopt (lua_State *L, CallInfo *ci,
+                                 struct TRGuard *g);
+JIT_STENCIL(tr_deopt) {
+  luaJ_h_trdeopt(L, ci, (struct TRGuard *)JIT_U64(PC1));
   JIT_GOTO(TARGET);
 }
 
-/* }====================================================== */
+/* frames of inlined calls, made real for a bridge or an exit in the
+   callee: RB: its R[0] from the caller's (bytes), A: its frame size in
+   bytes, CALLST: callstatus, PC0: the caller's savedpc, PC1: where the CALL
+   returns to in tier 1 */
+JIT_STENCIL(tr_push) {
+  CallInfo *nci = ci->next;
+  if (jit_unlikely(nci == NULL)) nci = luaE_extendCI(L, 1);
+  ci->u.l.savedpc = (const Instruction *)JIT_U64(PC0);
+  ci->u.l.jitret = (void *)JIT_U64(PC1);
+  base = (StkId)((char *)base + JIT_U32(RB));
+  nci->func.p = base - 1;
+  nci->callstatus = (l_uint32)JIT_U32(CALLST);
+  nci->top.p = (StkId)((char *)base + JIT_U32(A));
+  L->ci = nci; ci = nci;
+  JIT_NEXT();
+}
+JIT_STENCIL(tr_pop) {
+  ci = ci->previous; L->ci = ci;
+  base = (StkId)((char *)base - JIT_U32(RB));
+  JIT_NEXT();
+}
+/* an inlined call: the region is still valid (PC1: its 'entry', cleared when
+   a Proto it inlined is freed; the address may be another Proto's by now),
+   R[A] is a closure of the Proto PC0, and the real call would neither
+   allocate a CallInfo ('d' calls deep) nor grow the stack (B: bytes) */
+#define TR_CHKCALL(d,NOCI)  \
+JIT_STENCIL(tr_chkcall_##d) {  \
+  const TValue *f = JIT_vRA;  \
+  if (jit_unlikely(*(void *const *)JIT_U64(PC1) == NULL)) JIT_GOTO(X1);  \
+  if (jit_unlikely(!ttisLclosure(f) ||  \
+                   (uint64_t)(uintptr_t)clLvalue(f)->p != JIT_U64(PC0)))  \
+    JIT_GOTO(X0);  \
+  if (jit_unlikely(NOCI)) JIT_GOTO(X1);  \
+  if (jit_unlikely((size_t)((char *)L->stack_last.p - (char *)base) <=  \
+                   (size_t)JIT_U32(B))) JIT_GOTO(X1);  \
+  JIT_NEXT(); }
+/* the part that holds until the next bridge */
+#define TR_ROOMCHK(d,NOCI)  \
+JIT_STENCIL(tr_room_##d) {  \
+  if (jit_unlikely(*(void *const *)JIT_U64(PC1) == NULL)) JIT_GOTO(X1);  \
+  if (jit_unlikely(NOCI)) JIT_GOTO(X1);  \
+  if (jit_unlikely((size_t)((char *)L->stack_last.p - (char *)base) <=  \
+                   (size_t)JIT_U32(B))) JIT_GOTO(X1);  \
+  JIT_NEXT(); }
+TR_ROOMCHK(1, ci->next == NULL)
+TR_ROOMCHK(2, ci->next == NULL || ci->next->next == NULL)
+TR_ROOMCHK(3, ci->next == NULL || ci->next->next == NULL ||  \
+              ci->next->next->next == NULL)
+TR_CHKCALL(1, ci->next == NULL)
+TR_CHKCALL(2, ci->next == NULL || ci->next->next == NULL)
+TR_CHKCALL(3, ci->next == NULL || ci->next->next == NULL ||  \
+              ci->next->next->next == NULL)
+/* the same after a tr_chkcall with no bridge between: only the function */
+JIT_STENCIL(tr_chkfn) {
+  const TValue *f = JIT_vRA;
+  if (jit_unlikely(!ttisLclosure(f) ||
+                   (uint64_t)(uintptr_t)clLvalue(f)->p != JIT_U64(PC0)))
+    JIT_GOTO(X0);
+  JIT_NEXT();
+}
+JIT_STENCIL(tr_nil) { setnilvalue(JIT_vRA); JIT_NEXT(); }

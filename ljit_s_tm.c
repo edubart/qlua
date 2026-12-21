@@ -1,0 +1,319 @@
+/*
+** $Id: ljit_s_tm.c $
+** Copy-and-patch JIT: register-preserving copies of the tier-1 stencils
+** (total regions, ljit_r_tr.c) and typed field access
+** See Copyright Notice in lua.h
+**
+** The tier-1 families are compiled a second time with the tier-2
+** signature (JIT_T2MODE): operands and result in their Lua slots as in
+** tier 1, but the integer and float registers of a region pass through.
+** What tier 1 does in a helper or in the core leaves through X0 before
+** any side effect that is not idempotent: X0 is the out-of-line BRIDGE,
+** the ordinary tier-1 stencil of the same instruction.
+** Names: 'tm_<tier-1 name>'.
+*/
+
+#define ljit_s_tm_c
+
+#define JIT_T2MODE
+#define JIT_ABL_NOFWD	/* no forwarding variants here */
+
+#include "ljit_stencil.h"
+
+register lua_Integer gi3 __asm__("rbx");
+register lua_Integer gi4 __asm__("rbp");
+
+#undef JIT_PARAMS
+#undef JIT_ARGS
+#define JIT_PARAMS	lua_State *L, CallInfo *ci, StkId base,  \
+	lua_Integer gi0, lua_Integer gi1, lua_Integer gi2,  \
+	lua_Number gf0, lua_Number gf1, lua_Number gf2, lua_Number gf3,  \
+	lua_Number gf4, lua_Number gf5, lua_Number gf6, lua_Number gf7
+#define JIT_ARGS	L, ci, base, gi0, gi1, gi2, gf0, gf1, gf2, gf3, gf4, gf5, gf6, gf7
+
+extern JIT_PN uintptr_t tmh_CONT (JIT_PARAMS) __asm__("_JIT_CONT");
+extern JIT_PN uintptr_t tmh_SKIP (JIT_PARAMS) __asm__("_JIT_SKIP");
+extern JIT_PN uintptr_t tmh_TARGET (JIT_PARAMS) __asm__("_JIT_TARGET");
+extern JIT_PN uintptr_t tmh_X0 (JIT_PARAMS) __asm__("_JIT_X0");
+extern JIT_PN uintptr_t tmh_XT (JIT_PARAMS) __asm__("_JIT_XT");
+
+#undef JIT_STENCIL
+#undef JIT_STENCIL_STRAIGHT
+#undef JIT_NEXT
+#undef JIT_GOTO
+#define JIT_STENCIL(name)	JIT_PN uintptr_t jit_st_tm_##name (JIT_PARAMS)
+#define JIT_STENCIL_STRAIGHT(name)	JIT_STENCIL(name)
+#define JIT_NEXT()	JIT_MUSTTAIL return tmh_CONT(JIT_ARGS)
+#define JIT_GOTO(h)	JIT_MUSTTAIL return tmh_##h(JIT_ARGS)
+
+#include "ljit_s_table.c"
+#include "ljit_s_load.c"
+#include "ljit_s_cmp.c"
+#include "ljit_s_arith.c"
+#include "ljit_s_loop.c"
+#undef JIT_FNADDR
+#include "ljit_s_intr.c"
+
+#define F(n)	gf##n
+#define I(n)	gi##n
+#define EACHF(M)	M(0) M(1) M(2) M(3) M(4) M(5) M(6)
+#define EACHI(M)	M(0) M(1) M(2) M(3) M(4)
+
+
+/* upvalues: one that points into the running frame (lua_upvaluejoin)
+   takes the bridge, which has every register in its slot */
+/* (first the usual case: an open upvalue of a function further down) */
+#define TM_INFRAME(v)	(jit_unlikely((char *)(v) >= (char *)base) &&  \
+	(size_t)((char *)(v) - (char *)base) <  \
+	(size_t)((char *)L->stack_last.p - (char *)base))
+
+JIT_STENCIL(GETUPVAL) {
+  TValue *v = JIT_UPVAL()->v.p;
+  if (jit_unlikely(TM_INFRAME(v))) JIT_GOTO(X0);
+  setobj2s(L, JIT_RA, v);
+  JIT_NEXT();
+}
+
+JIT_STENCIL(SETUPVAL) {
+  UpVal *uv = JIT_UPVAL();
+  TValue *v = uv->v.p;
+  TValue *ra = JIT_vRA;
+  if (jit_unlikely(TM_INFRAME(v))) JIT_GOTO(X0);
+  setobj(L, v, ra);
+  if (iscollectable(ra) && isblack(uv) && iswhite(gcvalue(ra)))
+    JIT_GOTO(X0);  /* (stores again, with the barrier) */
+  JIT_NEXT();
+}
+
+#define UPV_F(d)  \
+JIT_STENCIL(getupf_##d) {  \
+  TValue *v = JIT_UPVAL()->v.p;  \
+  if (jit_unlikely(!ttisfloat(v))) JIT_GOTO(X0);  \
+  if (jit_unlikely(TM_INFRAME(v))) JIT_GOTO(X0);  \
+  F(d) = fltvalue(v); JIT_NEXT(); }  \
+JIT_STENCIL(setupf_##d) {  \
+  TValue *v = JIT_UPVAL()->v.p;  \
+  if (jit_unlikely(TM_INFRAME(v))) JIT_GOTO(X0);  \
+  setfltvalue(v, F(d)); JIT_NEXT(); }
+#define UPV_I(d)  \
+JIT_STENCIL(getupi_##d) {  \
+  TValue *v = JIT_UPVAL()->v.p;  \
+  if (jit_unlikely(!ttisinteger(v))) JIT_GOTO(X0);  \
+  if (jit_unlikely(TM_INFRAME(v))) JIT_GOTO(X0);  \
+  I(d) = ivalue(v); JIT_NEXT(); }  \
+JIT_STENCIL(setupi_##d) {  \
+  TValue *v = JIT_UPVAL()->v.p;  \
+  if (jit_unlikely(TM_INFRAME(v))) JIT_GOTO(X0);  \
+  setivalue(v, I(d)); JIT_NEXT(); }
+EACHF(UPV_F)
+EACHI(UPV_I)
+
+
+/* key tag and value tag of a node, 'vt' the full tag (T_KV sets the
+   collectable bit, which no number has) */
+#define TM_KVR(vt)	((uint16_t)((ctb(LUA_VSHRSTR) << 8) | (vt)))
+
+/* integer FORLOOP with its count in memory (a loop with bridges): as tier
+   1, and the control variable also in a register */
+#define FLM(d)  \
+JIT_STENCIL(forloopm_##d) {  \
+  StkId ra = JIT_RA;  \
+  lua_Unsigned count;  \
+  if (jit_unlikely(!ttisinteger(s2v(ra + 1)))) JIT_GOTO(X0);  \
+  count = l_castS2U(ivalue(s2v(ra)));  \
+  if (jit_likely(count > 0)) {  \
+    lua_Integer idx = intop(+, ivalue(s2v(ra + 2)), ivalue(s2v(ra + 1)));  \
+    chgivalue(s2v(ra), l_castU2S(count - 1));  \
+    chgivalue(s2v(ra + 2), idx);  \
+    I(d) = idx;  \
+    JIT_POLL(XT);  \
+    JIT_GOTO(TARGET);  \
+  }  \
+  JIT_NEXT(); }
+EACHI(FLM)
+
+
+/* integer keys in a register, any value in memory (array part, nil and
+   hash part as tier 1) */
+#define AGM(k)  \
+JIT_STENCIL(agm_##k) {  \
+  StkId ra = JIT_RA;  \
+  TValue *rb = JIT_vRB;  \
+  T_ARRGET_(rb, I(k), s2v(ra))  \
+  T_SLOW() }  \
+JIT_STENCIL(asm_##k) {  \
+  StkId ra = JIT_RA;  \
+  T_ARRSET_(s2v(ra), I(k), JIT_vRC)  \
+  T_SLOW() }  \
+JIT_STENCIL(asmk_##k) {  \
+  StkId ra = JIT_RA;  \
+  T_ARRSET_(s2v(ra), I(k), JIT_DADDR(KC))  \
+  T_SLOW() }
+EACHI(AGM)
+
+
+/*
+** Table pointers in registers (type TAB of ljit_r_tr.c): the register
+** holds the Table *, its slot may be out of date.  TM_TV makes a TValue
+** of it that GCC folds away.
+*/
+#define TM_TV(nm,t)  \
+  TValue nm; nm.value_.gc = (GCObject *)(uintptr_t)I(t);  \
+  settt_(&nm, ctb(LUA_VTABLE));
+#define TM_KKEY	(*(const lua_Integer *)&JIT_DATA(KC))
+
+#define TABS(d)  \
+JIT_STENCIL(ldt_##d) {  \
+  TValue *ra = JIT_vRA;  \
+  if (jit_unlikely(!ttistable(ra))) JIT_GOTO(X0);  \
+  I(d) = (lua_Integer)(uintptr_t)gcvalue(ra); JIT_NEXT(); }  \
+JIT_STENCIL(lmt_##d) {  /* (known to be a table) */  \
+  I(d) = (lua_Integer)(uintptr_t)hvalue(JIT_vRA); JIT_NEXT(); }  \
+JIT_STENCIL(stt_##d) {  \
+  TValue *ra = JIT_vRA;  \
+  ra->value_.gc = (GCObject *)(uintptr_t)I(d);  \
+  settt_(ra, ctb(LUA_VTABLE)); JIT_NEXT(); }  \
+JIT_STENCIL(getupt_##d) {  \
+  TValue *v = JIT_UPVAL()->v.p;  \
+  if (jit_unlikely(!ttistable(v))) JIT_GOTO(X0);  \
+  if (jit_unlikely(TM_INFRAME(v))) JIT_GOTO(X0);  \
+  I(d) = (lua_Integer)(uintptr_t)gcvalue(v); JIT_NEXT(); }
+EACHI(TABS)
+JIT_STENCIL(chkt) {
+  if (jit_unlikely(!ttistable(JIT_vRA))) JIT_GOTO(X0);
+  JIT_NEXT();
+}
+
+/* typed array loads: h[k] with the expected tag */
+#define PGET(h,k,tagv,ASSIGN)  \
+  Table *h_ = (h); lua_Integer k_ = (k);  \
+  if (jit_likely(l_castS2U(k_) - 1u < h_->asize)) {  \
+    Value *arr_ = h_->array;  \
+    if (jit_likely(*(cast(lu_byte*, arr_) + sizeof(unsigned) - 1 + k_)  \
+                   == (tagv))) {  \
+      const Value *v = &arr_[-k_]; ASSIGN; JIT_NEXT(); }  \
+  }  \
+  JIT_GOTO(X0);
+#define PH(t)	((Table *)(uintptr_t)I(t))
+
+#define PGF(d,ks,K,t)  \
+JIT_STENCIL(pgetf_##d##_##ks##_##t) { PGET(PH(t), K, LUA_VNUMFLT, F(d) = v->n) }
+#define PGI(d,ks,K,t)  \
+JIT_STENCIL(pgeti_##d##_##ks##_##t) { PGET(PH(t), K, LUA_VNUMINT, I(d) = v->i) }  \
+JIT_STENCIL(pgett_##d##_##ks##_##t) { PGET(PH(t), K, ctb(LUA_VTABLE),  \
+                                I(d) = (lua_Integer)(uintptr_t)v->gc) }
+#define AGT(d,ks,K)  \
+JIT_STENCIL(agett_##d##_##ks) {  \
+  TValue *rb = JIT_vRB;  \
+  if (jit_unlikely(!ttistable(rb))) JIT_GOTO(X0);  \
+  { PGET(hvalue(rb), K, ctb(LUA_VTABLE),  \
+         I(d) = (lua_Integer)(uintptr_t)v->gc) } }
+
+#define PSET(t,k,tagv,ASSIGN)  \
+  Table *h_ = PH(t); lua_Integer k_ = (k);  \
+  if (jit_likely(l_castS2U(k_) - 1u < h_->asize)) {  \
+    Value *arr_ = h_->array;  \
+    lu_byte *tagp_ = cast(lu_byte*, arr_) + sizeof(unsigned) - 1 + k_;  \
+    Table *mt_ = h_->metatable;  \
+    if (jit_likely(mt_ == NULL) || !tagisempty(*tagp_) ||  \
+        (mt_->flags & (1u << TM_NEWINDEX))) {  \
+      Value *v = &arr_[-k_]; ASSIGN; *tagp_ = (tagv); JIT_NEXT(); }  \
+  }  \
+  JIT_GOTO(X0);
+#define PSF(d,ks,K,t)  \
+JIT_STENCIL(psetf_##d##_##ks##_##t) { PSET(t, K, LUA_VNUMFLT, v->n = F(d)) }
+#define PSI(d,ks,K,t)  \
+JIT_STENCIL(pseti_##d##_##ks##_##t) { PSET(t, K, LUA_VNUMINT, v->i = I(d)) }
+
+/* any value in memory */
+#define PMM(ks,K,t)  \
+JIT_STENCIL(pgetm_##ks##_##t) {  \
+  StkId ra = JIT_RA;  \
+  TM_TV(tv, t)  \
+  T_ARRGET_(&tv, K, s2v(ra))  \
+  T_SLOW() }  \
+JIT_STENCIL(psetm_##ks##_##t) {  \
+  TM_TV(tv, t)  \
+  T_ARRSET_(&tv, K, JIT_vRC)  \
+  T_SLOW() }  \
+JIT_STENCIL(psetmk_##ks##_##t) {  \
+  TM_TV(tv, t)  \
+  T_ARRSET_(&tv, K, (const TValue *)JIT_U64(PC0))  \
+  T_SLOW() }
+
+/*
+** Baked field access: the node offset, the table size and the key are
+** immediates that the region compiler takes from the site's warm inline
+** cache (holes B, C, PC0).  The checks are those of the cache; any other
+** layout or type is the slow path.
+*/
+#define BK_OK(h,n)  \
+  Node *n = (Node *)((char *)(h)->node + JIT_U32(B));  \
+  if (jit_likely((h)->lsizenode == JIT_U32(C)))
+#define BK_KEY(n)	(keyval(n).gc == (GCObject *)JIT_U64(PC0))
+#define BKG(d,t,nm,ASSIGN,tagv)  \
+JIT_STENCIL(nm##_##d##_##t) {  \
+  Table *h = PH(t);  \
+  BK_OK(h, n) {  \
+    if (jit_likely(T_KVTAGS(n) == TM_KVR(tagv)) && jit_likely(BK_KEY(n))) {  \
+      const TValue *v = gval(n); ASSIGN; JIT_NEXT(); } }  \
+  JIT_GOTO(X0); }
+#define BKS(d,t,nm,ASSIGN,tagv)  \
+JIT_STENCIL(nm##_##d##_##t) {  \
+  Table *h = PH(t);  \
+  BK_OK(h, n) {  \
+    if (jit_likely(T_KVTAGS(n) == TM_KVR(tagv)) && jit_likely(BK_KEY(n))) {  \
+      TValue *v = gval(n); ASSIGN; JIT_NEXT(); } }  /* (over its own type) */  \
+  JIT_GOTO(X0); }
+#define BKF(d,t)  \
+  BKG(d, t, bgetf, F(d) = fltvalue(v), LUA_VNUMFLT)  \
+  BKS(d, t, bsetf, v->value_.n = F(d), LUA_VNUMFLT)
+#define BKI(d,t)  \
+  BKG(d, t, bgeti, I(d) = ivalue(v), LUA_VNUMINT)  \
+  BKG(d, t, bgett, I(d) = (lua_Integer)(uintptr_t)gcvalue(v), ctb(LUA_VTABLE))  \
+  BKS(d, t, bseti, v->value_.i = I(d), LUA_VNUMINT)
+#define BKM(t)  \
+JIT_STENCIL(bgetm_##t) {  \
+  Table *h = PH(t);  \
+  BK_OK(h, n) {  \
+    if (jit_likely(BK_KEY(n)) && jit_likely(keyisshrstr(n)) &&  \
+        jit_likely(!ttisnil(gval(n)))) {  \
+      setobj(L, JIT_vRA, gval(n)); JIT_NEXT(); } }  \
+  JIT_GOTO(X0); }  \
+JIT_STENCIL(bsetm_##t) {  \
+  Table *h = PH(t);  \
+  BK_OK(h, n) {  \
+    if (jit_likely(BK_KEY(n)) && jit_likely(keyisshrstr(n)) &&  \
+        jit_likely(!ttisnil(gval(n)))) {  \
+      const TValue *rc = JIT_vRC; lu_byte vt = rawtt(rc);  \
+      Value vv = rc->value_;  \
+      gval(n)->value_ = vv; settt_(gval(n), vt);  \
+      T_BARRIERNEXT(h, vt, vv) } }  \
+  JIT_GOTO(X0); }
+
+#define FM7(d)  \
+JIT_STENCIL(f7to_##d) { F(d) = F(7); JIT_NEXT(); }  \
+JIT_STENCIL(fto7_##d) { F(7) = F(d); JIT_NEXT(); }
+EACHF(FM7)
+
+#define EACHF1(M,a,b)	M(0,a,b) M(1,a,b) M(2,a,b) M(3,a,b) M(4,a,b) M(5,a,b) M(6,a,b)
+#define EACHI1(M,a,b)	M(0,a,b) M(1,a,b) M(2,a,b) M(3,a,b) M(4,a,b)
+#define PF_KT(k,K,t)	\
+  PGF(7,k,K,t) PSF(7,k,K,t)  /* (through the scratch register) */  \
+  PGI(0,k,K,t) PGI(1,k,K,t) PGI(2,k,K,t) PGI(3,k,K,t) PGI(4,k,K,t)  \
+  PSI(0,k,K,t) PSI(1,k,K,t) PSI(2,k,K,t) PSI(3,k,K,t) PSI(4,k,K,t)  \
+  PMM(k,K,t)
+#define PF_K(k,K)  \
+  PF_KT(k,K,0) PF_KT(k,K,1) PF_KT(k,K,2) PF_KT(k,K,3) PF_KT(k,K,4)  \
+  AGT(0,k,K) AGT(1,k,K) AGT(2,k,K) AGT(3,k,K) AGT(4,k,K)
+PF_K(0,I(0))
+PF_K(1,I(1))
+PF_K(2,I(2))
+PF_K(3,I(3))
+PF_K(4,I(4))
+PF_K(k,TM_KKEY)
+#define BK_T(t)  \
+  BKF(0,t) BKF(1,t) BKF(2,t) BKF(3,t) BKF(4,t) BKF(5,t) BKF(6,t)  \
+  BKI(0,t) BKI(1,t) BKI(2,t) BKI(3,t) BKI(4,t) BKM(t)  \
+  BKS(7, t, bsetf, v->value_.n = F(7), LUA_VNUMFLT)
+EACHI(BK_T)

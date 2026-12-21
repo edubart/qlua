@@ -62,11 +62,15 @@ JIT_STENCIL(FORPREP) {
     chgivalue(s2v(ra + 2), init);  /* change step to init */
     JIT_NEXT();
   }
- slow:
+ slow: ;
+#if defined(JIT_T2MODE)
+  JIT_GOTO(X0);
+#else
   JIT_SAVESTATE();  /* in case of errors */
   if (luaJ_h_forprep(L, ra))
     JIT_GOTO(TARGET);  /* skip the loop */
   JIT_NEXT();
+#endif
 }
 
 
@@ -105,6 +109,7 @@ JIT_STENCIL(FORLOOP) {
 }
 
 
+#if !defined(JIT_T2MODE)
 /*
 ** OP_TFORPREP: swap the control and closing variables, mark the closing
 ** variable as to-be-closed (halfProtect), then go to the TFORCALL
@@ -232,6 +237,7 @@ JIT_STENCIL(TFORCALL) {
   }
   JIT_NEXT();
 }
+#endif
 
 
 /* OP_TFORLOOP: back-edge to TARGET = pc + 1 - Bx while R[A+3] ~= nil */

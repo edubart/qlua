@@ -39,6 +39,9 @@
 ** Protect does, then reload base and poll the trap; with hooks on, exit
 ** at the boundary the compare goes to (TARGET or pc+2).
 */
+#if defined(JIT_T2MODE)
+#define CMP_PROTECT(cond,exp,K)	{ cond = 0; JIT_GOTO(X0); }
+#else
 #define CMP_PROTECT(cond,exp,K) do {  \
 	JIT_SAVESTATE();  \
 	cond = (exp);  \
@@ -48,6 +51,7 @@
 	  else if ((cond) == (K)) JIT_GOTO(XT);  \
 	  else JIT_GOTO(X2);  \
 	} } while (0)
+#endif
 
 
 /* define the four direction variants of an opcode from 'BODY(K,B)' */
@@ -109,6 +113,33 @@ CMP_DEFINE(GTI, BODY_GTI)
 CMP_DEFINE(GEI, BODY_GEI)
 
 
+#if defined(JIT_T2MODE)
+/* no call: values of one tag compare raw (but tables and userdata with a
+   metatable, and long strings); other pairs by the generic code */
+#define BODY_EQ(K,B) {  \
+	int cond;  \
+	const TValue *a_ = JIT_vRA, *b_ = JIT_vRB;  \
+	lu_byte ta_ = rawtt(a_), tb_ = rawtt(b_);  \
+	if (ta_ == tb_) {  \
+	  if (ta_ == LUA_VNUMFLT)  \
+	    cond = luai_numeq(fltvalue(a_), fltvalue(b_));  \
+	  else if (ta_ == LUA_VNUMINT)  \
+	    cond = (ivalue(a_) == ivalue(b_));  \
+	  else if (ta_ & BIT_ISCOLLECTABLE) {  \
+	    if (gcvalue(a_) == gcvalue(b_)) cond = 1;  \
+	    else if (ta_ == ctb(LUA_VSHRSTR)) cond = 0;  \
+	    else if (ta_ == ctb(LUA_VTABLE) && hvalue(a_)->metatable == NULL  \
+	             && hvalue(b_)->metatable == NULL) cond = 0;  \
+	    else JIT_GOTO(X0);  \
+	  }  \
+	  else if (ta_ == LUA_VNIL || ta_ == LUA_VFALSE || ta_ == LUA_VTRUE)  \
+	    cond = 1;  \
+	  else JIT_GOTO(X0);  \
+	}  \
+	else if (novariant(ta_) != novariant(tb_)) cond = 0;  \
+	else JIT_GOTO(X0);  \
+	CMP_JUMP(cond, K, B); }
+#else
 /* OP_EQ: luaV_equalobj, Protect-ed as in lvm.c except for the inline
    int/int and float/float cases */
 #define BODY_EQ(K,B) {  \
@@ -120,6 +151,7 @@ CMP_DEFINE(GEI, BODY_GEI)
 	else  \
 	  CMP_PROTECT(cond, luaV_equalobj(L, SRA, SRB), K);  \
 	CMP_JUMP(cond, K, B); }
+#endif
 CMP_DEFINE(EQ, BODY_EQ)
 
 
@@ -147,6 +179,11 @@ CMP_DEFINE(EQI, BODY_EQI)
 #define BODY_EQKi(K,B)	CMP_EQINT(JIT_S32(KB_I), K, B)
 CMP_DEFINE(EQK_i, BODY_EQKi)
 
+#if defined(JIT_T2MODE)
+#define CMP_LSTREQ(cond,ra)	{ cond = 0; JIT_GOTO(X0); }
+#else
+#define CMP_LSTREQ(cond,ra)	cond = luaV_equalobj(NULL, ra, JIT_DADDR(KB));
+#endif
 /* short-string constant: short strings are interned; a long string can
    still be equal (external strings), so it takes the full test */
 #define BODY_EQKs(K,B) {  \
@@ -155,7 +192,7 @@ CMP_DEFINE(EQK_i, BODY_EQKi)
 	if (jit_likely(rawtt(ra) == ctb(LUA_VSHRSTR)))  \
 	  cond = (tsvalue(ra) == tsvalue(JIT_KB));  \
 	else if (ttisstring(ra))  \
-	  cond = luaV_equalobj(NULL, ra, JIT_DADDR(KB));  \
+	  CMP_LSTREQ(cond, ra)  \
 	else  \
 	  cond = 0;  \
 	CMP_JUMP(cond, K, B); }
@@ -168,11 +205,13 @@ CMP_DEFINE(EQK_s, BODY_EQKs)
 	CMP_JUMP(cond, K, B); }
 CMP_DEFINE(EQK_t, BODY_EQKt)
 
+#if !defined(JIT_T2MODE)
 /* any other constant */
 #define BODY_EQKg(K,B) {  \
 	int cond = luaV_equalobj(NULL, JIT_vRA, JIT_DADDR(KB));  \
 	CMP_JUMP(cond, K, B); }
 CMP_DEFINE(EQK_g, BODY_EQKg)
+#endif
 
 
 /* OP_TEST */

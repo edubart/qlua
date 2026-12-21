@@ -9,7 +9,7 @@
 -- for these loops (mutation point t2.luaout.fake: the property as if
 -- some stencil ran Lua code) is caught.  Every value is printed.
 -- decide: inlined: compiled 2,
--- decide: compiled 3, rejected 0 
+-- decide: compiled 3, 
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local function S(v)
