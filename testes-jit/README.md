@@ -7,6 +7,8 @@ All runs are parallel on CPUs 4-31 (`GATE_CPUS`), each under `timeout`; builds/o
 | `testes-jit/gate.sh` | configs release, ltests x modes off, thr0, exit; 30 testes files each | ~6 s (cold: +1 s build) |
 | `testes-jit/gate.sh --full` | adds asan and hardstack (ltests + HARDSTACKTESTS) | ~10 s (cold: +3 s) |
 | `testes-jit/diff.sh` | 101 cases in `cases/`, LUA_JIT=0 vs thr0 and exit | ~0.5 s |
+| `testes-jit/stockdiff.sh` | every case under STOCK Lua 5.5.1 (`bench/.build/lua-stock`) vs `./lua` in modes off, def, thr0, exit | ~2 s |
+| `testes-jit/fuzz.sh --gen str --stock` | fuzzgen_str.lua (string library, patterns, format, number to string, table.concat, locales) vs stock in off, def, thr0, exit | ~6 s per 1000 seeds |
 | `testes-jit/fuzz.sh` | fuzzgen.lua seeds 1..200, LUA_JIT=0 vs thr0 and exit | ~0.2 s (3000 seeds: ~3 s) |
 
 Modes: `off` LUA_JIT=0, `thr0` LUA_JIT_THRESHOLD=0, `exit` thr0+LUA_JIT_STRESS=exit, `force` (thr0+LUA_JIT_FORCE=1).
@@ -40,3 +42,8 @@ design-semantics `mutant/` (tbc_dummy) and `mutant2/` (mm_savedpc, yield_arith T
 Rerun one seed: `testes-jit/fuzz.sh --seeds 17..17`; the program and outputs stay in `.build/fuzz/`.
 `--gen t2` uses `fuzzgen_t2.lua` instead: functions with tier-2 numeric loops (tests, breaks, gotos, array
 reads/writes, upvalues) called 40 times with argument, upvalue and table types changing between calls.
+
+**stockdiff.sh** `[--lua BIN] [--stock BIN] [--mode off,def,thr0,exit] [case ...]`: diff.sh compares one
+binary with itself, so a change to the runtime (it affects every mode) is invisible to it; stockdiff.sh
+compares against unmodified Lua 5.5.1. Cases must therefore not print addresses or timings.
+**fuzz.sh --stock [BIN]** makes the reference run use the stock binary (modes default to off,def,thr0,exit).
