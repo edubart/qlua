@@ -38,6 +38,7 @@
 
 #include "ljit_emit.h"
 #include "ljit_t2.h"
+#include "ljit_rec.h"
 #define JIT_STENCIL_TABLES
 #include "ljit_stencils.h"
 
@@ -113,6 +114,7 @@ typedef struct JitProto {
   unsigned long nexits;
   int sizecode;
   void *t2;                     /* tier-2 regions (ljit_r_t2.c) or NULL */
+  void *rec;                    /* native self-recursion (ljit_r_rec.c) */
 } JitProto;
 
 
@@ -219,7 +221,9 @@ void luaJ_closestate (lua_State *L) {
   JitState *js = G(L)->jit;
   int i;
   if (js == NULL) return;
-  if (js->stats) { printstats(js); luaJ_t2_printstats(); }
+  if (js->stats) {
+    printstats(js); luaJ_t2_printstats(); luaJ_rec_printstats();
+  }
   for (i = 0; i < NCLASSES; i++) {
     FreeBlock *b, *nb;
     for (b = js->code.cls[i]; b; b = nb) { nb = b->next; free(b); }
@@ -938,6 +942,7 @@ static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
     case JIT_HOLE_KBX: return (uint64_t)(uintptr_t)kslot(jp, p, bx);
     case JIT_HOLE_KAX: return (uint64_t)(uintptr_t)kslot(jp, p, ax);
     case JIT_HOLE_T2REF: return luaJ_t2_ref(C->J.t2, pc);
+    case JIT_HOLE_REC: return (uint64_t)(uintptr_t)C->J.rec;
     case JIT_HOLE_NCACHE:
       return (uint64_t)(uintptr_t)(jp->data + C->ksize) +
              (uint64_t)pc * JIT_NCACHE_N * sizeof(uint32_t);
@@ -1040,6 +1045,7 @@ static void freejp (JitState *js, JitProto *jp) {
   if (jp->codesize) heapfree(&js->code, jp->codeoff, jp->codesize);
   if (jp->datasize) heapfree(&js->data, jp->dataoff, jp->datasize);
   luaJ_t2_free(js, jp->t2);
+  luaJ_rec_free(js, jp->rec);
   free(jp->pcmap);
   free(jp);
 }
@@ -1074,6 +1080,7 @@ static int compile (lua_State *L, JitState *js, Proto *p,
       C.J.pcinfo[pc + 1].flags |= PF_DEAD;
     }
   }
+  jp->rec = C.J.rec = luaJ_rec_select(&C.J);  /* self recursion */
   typehints(&C.J, ci);
   for (pc = 0; pc < n; pc++) {
     OpCode op = GET_OPCODE(p->code[pc]);

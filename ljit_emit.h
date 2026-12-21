@@ -187,6 +187,7 @@ typedef struct JitCtx {
   JitPcInfo *pcinfo;     /* [sizecode] */
   struct JitState *js;
   void *t2;              /* tier-2 regions (ljit_t2.h) or NULL */
+  void *rec;             /* native self-recursion (ljit_rec.h) or NULL */
 } JitCtx;
 
 

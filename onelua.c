@@ -148,6 +148,7 @@
 #include "ljit_r_t2.c"
 #undef arith
 #undef resolve
+#include "ljit_r_rec.c"
 #include "ljit.c"
 #endif
 
