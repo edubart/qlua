@@ -98,8 +98,8 @@ static l_inline void fpushlstr (lua_State *L, const char *s, size_t len) {
     ts = (len == 0) ? luaS_new(L, "") : luaS_newlstr(L, s, len);
     setsvalue2s(L, L->top.p, ts);
     api_incr_top(L);
-    luaC_checkGC(L);
   }
+  luaC_checkGC(L);  /* as 'lua_pushlstring' (a GC point, finalizers) */
   lua_unlock(L);
 }
 
@@ -321,6 +321,7 @@ static int str_char (lua_State *L) {
     lua_lock(L);
     setsvalue2s(L, L->top.p, G(L)->onechar[ivalue(s2v(arg))]);
     api_incr_top(L);
+    luaC_checkGC(L);  /* as 'lua_pushlstring' (a GC point, finalizers) */
     lua_unlock(L);
     return 1;
   }
@@ -332,7 +333,8 @@ static int str_char (lua_State *L) {
 /*
 ** Compiled calls (ljit_s_call.c, CALL__intr1) recognize this function by
 ** address and compute 'string.char(c)' inline for an integer 'c' in
-** [0, 255] (a pre-interned 'onechar' string); internal alias, not API.
+** [0, 255] (a pre-interned 'onechar' string) when no GC step is due;
+** internal alias, not API.
 */
 LUAI_FUNC int luaJ_str_char (lua_State *L) __attribute__((alias("str_char")));
 #endif
