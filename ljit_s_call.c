@@ -54,6 +54,9 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci,
 LUAJ_HELPER void luaJ_h_return (lua_State *L, CallInfo *ci, StkId ra,
                                 int n, int nparams1, int k);
 LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_rethook (lua_State *L, CallInfo *ci,
+                                             StkId base, StkId ra, int n)
+                                             LUAJ_COLD;
 
 
 /*
@@ -356,15 +359,16 @@ JIT_STENCIL(TAILCALL__b0) {
 ** label 'ret' does: leave the driver (fresh frame) or let the
 ** interpreter go on in the caller (J_CONT with hooks on: trap = 1).
 ** RET_WITHHOOK(n): lvm.c's RETURN0/RETURN1 hook path ('n' results; never
-** a vararg frame or open upvalues: those return through OP_RETURN).
+** a vararg frame or open upvalues: those return through OP_RETURN),
+** TAIL-called (luaJ_h_rethook, ljit_r_call.c) so that RETURN0/RETURN1
+** need no stack frame on their hot path.
 */
 #define RET_HOOKED()  \
   { if (ci->callstatus & CIST_FRESH) JIT_EXIT(J_DONE);  \
     ci = ci->previous; JIT_EXIT(J_CONT); }
 #define RET_WITHHOOK(n)  \
   { JIT_SAVEPC();  \
-    luaJ_h_return(L, ci, JIT_RA, (n), 0, 0);  \
-    RET_HOOKED(); }
+    JIT_MUSTTAIL return luaJ_h_rethook(L, ci, base, JIT_RA, (n)); }
 
 
 /*
