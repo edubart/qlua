@@ -44,19 +44,17 @@ LUAI_FUNC int luaJ_select (lua_State *L);
 /*
 ** Guards common to every intrinsic: 'fn' is the callee, 'top' the
 ** call's L->top (ra + B).  precallC: 'checkstackp(L, LUA_MINSTACK)'
-** would not grow the stack and 'next_ci' would not allocate.  These two
-** have no mutation point: without them only memory accounting changes
-** (no CallInfo allocated: GC timing, which differs between builds
-** anyway) or, for the stack, the place of a "stack overflow" error at
-** the full stack, which no case can reach in reasonable time (a scratch
-** test showed the mutant failing there).
+** would not grow the stack and 'next_ci' would not allocate (without
+** them the place of a "stack overflow" error and the memory count
+** differ from stock: cases/call_intr_stackci.lua).
 */
 #define INTR_GUARD(fn,top)  \
   (INTR_OK && ttislcf(f) &&  \
    (fvalue(f) == (lua_CFunction)JIT_FNADDR(fn) ||  \
     JIT_MUTATED("t1.intrs.ident")) &&  \
    (L->hookmask == 0 || JIT_MUTATED("t1.intrs.hook")) &&  \
-   ci->next != NULL && L->stack_last.p - (top) > LUA_MINSTACK)
+   (ci->next != NULL || JIT_MUTATED("t1.intrs.ci")) &&  \
+   (L->stack_last.p - (top) > LUA_MINSTACK || JIT_MUTATED("t1.intrs.stack")))
 
 /* where a compiled Lua callee returns: the same as a plain CALL (see
    CALL_RETADDR in ljit_s_call.c: POST, entered with base = R[A] + 1) */
@@ -86,7 +84,9 @@ LUAI_FUNC int luaJ_select (lua_State *L);
 ** when the GC would run now; then the real call does it all again (a
 ** short string is found interned: no allocation, so the debt is the
 ** same) and runs the step in its own frame.  Otherwise one result,
-** L->top = ra + 1 as after a C call.
+** L->top = ra + 1 as after a C call, and the library's push also left in
+** the dead slot 'top' (= ra + B), where debug.getlocal sees it as a
+** "(temporary)" from a later callee (cases/call_intr_deadslots.lua).
 */
 LUAJ_HELPER TString *luaJ_h_intrstr (lua_State *L, const char *s, size_t l);
 LUAJ_HELPER TString *luaJ_h_intrchar (lua_State *L, int c);
@@ -94,6 +94,7 @@ LUAJ_HELPER TString *luaJ_h_intrtype (lua_State *L, int t);
 
 #define INTR_RESULT(ts)  \
   if ((ts) == NULL) goto slow;  \
+  setsvalue2s(L, top, ts);  \
   setsvalue2s(L, ra, ts);  \
   L->top.p = ra + 1;  \
   JIT_POLL(X1);  \
@@ -163,6 +164,9 @@ JIT_STENCIL(CALL__ichar) {
         ((lua_Unsigned)ivalue(cv) <= (lua_Unsigned)UCHAR_MAX ||
          JIT_MUTATED("t1.intrs.char.range"))) {
       TString *r = luaJ_h_intrchar(L, (int)ivalue(cv));
+      /* the library's buffer placeholder (a light userdata) stays
+         above its result (luaL_buffinit, luaL_pushresult) */
+      if (r != NULL) { setpvalue(s2v(top + 1), (void *)L); }
       INTR_RESULT(r)
     }
   }
@@ -216,6 +220,7 @@ JIT_STENCIL(CALL__itype) {
       if ((ttisstring(sel) || JIT_MUTATED("t1.intrs.sel.str")) &&  \
           (getstr(tsvalue(sel))[0] == '#' ||  \
            JIT_MUTATED("t1.intrs.sel.hash"))) {  \
+        setivalue(s2v(top), n - 1);  /* the library's push */  \
         setivalue(f, n - 1);  \
         L->top.p = ra + 1;  \
         JIT_NEXT();  \
