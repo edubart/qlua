@@ -45,6 +45,7 @@ t1.entry.hook  hooks set anywhere also set every Lua frame's trap, polled before
 t1.intr.hook   same reason, for the intrinsic C-call fast path of CALL
 t1.intrs.hook  same reason, for the library intrinsics of ljit_s_intr.c
 t1.intr.byte.hook  same reason, for the string.byte fast path of CALL (asynchook.lua's 'byte' scenario reaches it, mutate.sh does not run asynchook)
+t1.iter.hook  same reason, for the ipairs iterator of TFORCALL (asynchook.lua's 'ipairs' scenario reaches it, mutate.sh does not run asynchook)
 "
 T0=$(date +%s%N)
 STOCK=$SRC/bench/.build/lua-stock
