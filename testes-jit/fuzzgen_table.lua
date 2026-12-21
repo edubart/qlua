@@ -42,7 +42,41 @@ local function emit(s)
   if DUMPON and R(3) == 1 then s = s .. "; local _ = DX.d" end
   if R(3) == 1 then out[#out+1] = "  " .. s else out[#out+1] = "  E(function() " .. s .. " end)" end
 end
+-- functions called without a C frame (ljit_r_lib.c), on a new sequence
+-- (its border does not depend on the hash seed) or on a wrong argument
+local SEQ = {"{}", "{1}", "{1, 2, 3}", "{'a', 'b', 'c', nil}", "{i, 2, nil, nil}", "{[1] = 'a', [2] = 'b'}",
+  "{'a', 1.5, true}", "{t1, F, 'x', nil}", "{'a', 'b', nil, nil, nil, nil}"}
+local BAD = {"nil", "1", "'q'", "true", "F", "2.0", "1.5", "'2'", "2*5e-324"}
+local POS = {"-1", "0", "1", "1", "1", "2", "2", "3", "4", "5", "9", "i%4"}
+local function libcall()
+  local function pos() return R(5) == 1 and pick(BAD) or pick(POS) end
+  local q = R(12) == 1 and pick(BAD) or "q"
+  local f = pick({"unpack", "remove", "insert", "insert", "concat", "setmt"})
+  local a = {q}
+  if f == "insert" then
+    for j = 2, R(12) == 1 and R(4) or R(2, 3) do a[j] = j == 2 and R(3) > 1 and pos() or val() end
+  elseif f == "concat" then
+    if R(2) == 1 then a[2] = pick({"','", "''", "S", "1", "nil", "F"}) end
+    if R(4) == 1 then a[2] = a[2] or "','"; a[3] = pos() end
+  elseif f == "setmt" then
+    a[2] = pick({"MT[" .. R(6) .. "]", "nil", "{__index = {z = i}}", "1"})
+    if R(8) == 1 then a[3] = "1" end
+  else for j = 2, R(3) do a[j] = pos() end end
+  if R(20) == 1 then a = {} end
+  local call = (f == "setmt" and "setmetatable" or "table." .. f) .. "(" .. table.concat(a, ", ") .. ")"
+  local mt = R(4) == 1 and ("setmetatable(q, MT[%d]); "):format(R(6)) or ""
+  local use = R(3) == 1 and ("OV((function() return %s end)())"):format(call)
+    or f == "insert" and call or R(2) == 1 and ("OV(%s)"):format(call)
+    or ("local a, b, c = %s; OV(a, b, c)"):format(call)
+  emit(("local q = %s; %sE(function() %s end); for j = 1, 6 do O(rawget(q, j)) end"):format(pick(SEQ), mt, use))
+end
 local stmts = {
+  libcall, libcall, libcall,
+  -- objects reachable only through an old table, or its metatable
+  function() emit(("table.insert(SQ, %s{v = i}); if #SQ > %d then O(table.remove(SQ, 1).v) end"):format(pick({"", "1, ", "#SQ, "}):gsub("#SQ", "#SQ + 1"), R(30))) end,
+  function() emit("for j = 1, #SQ do O(SQ[j].v) end") end,
+  function() emit(("setmetatable(OLD[%d], {__index = {v = i}})"):format(R(4))) end,
+  function() emit("for j = 1, 4 do O(OLD[j].v) end") end,
   function() emit(("O(%s.%s)"):format(tab(), pick(KEYS))) end,
   function() emit(("O(%s.%s)"):format(tab(), pick(KEYS))) end,
   function() emit(("%s.%s = %s"):format(tab(), pick(KEYS), val())) end,
@@ -109,6 +143,8 @@ local M1 = function(self) return "M1" end
 local M2 = function(self) return "M2" end
 local log = {}
 local function OL(t, n) if type(t) ~= "table" or rawget(getmetatable(t) or {}, "__len") then O(n) else O((n == 0 or rawget(t, n) ~= nil) and rawget(t, n+1) == nil) end end
+local function OV(...) O(select("#", ...)) for i = 1, select("#", ...) do O((select(i, ...))) end end
+local SQ, OLD = {nil, nil, nil, nil, nil, nil, nil, nil}, {{}, {}, {}, {}}
 local function E(f) local ok, e = pcall(f); if not ok then O("ERR:" .. tostring(e):gsub("0x%x+", "")) end end
 local MT = {
   {__index = nil}, {__index = IF}, {__newindex = function(t, k, v) DUMP("ni") O("NI:" .. tostring(k)); rawset(t, k, v) end},

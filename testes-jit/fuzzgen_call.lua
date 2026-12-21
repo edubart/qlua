@@ -61,6 +61,8 @@ F[28] = function(...) local x <close> = setmetatable({}, {__close = function() Y
 F[29] = function(a, b) local f = function() return a end; return f(), b end
 F[30] = function(a) return a.x.y end
 F[31] = function(a) return (a + 1) end
+F[32], F[33], F[34] = table.unpack, table.concat, table.remove
+F[35], F[36], F[37] = table.insert, setmetatable, string.lower
 local obj = {m = function(self, a, b) return a, b, info(1) end, F = F}
 -- library functions under their own names (the inline builtins pick
 -- their sites by name, ljit_r_intr.c), as upvalues and fields

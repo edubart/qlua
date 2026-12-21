@@ -48,6 +48,25 @@ local calls = {
   fmodf = "math.fmod(7, 2.5)",
   ult = "math.ult(1, 2)",
   byteo = "string.byte(x, 9)",
+  -- called without a C frame (ljit_r_lib.c)
+  concat = "table.concat({'p', 'q'})",
+  concats = "table.concat({'p', 'q'}, '-')",
+  remove = "table.remove({5, 6, 7})",
+  remove1 = "table.remove({5, 6, 7}, 1)",
+  insert = "table.insert({5, 6, nil}, 8)",
+  insert0 = "table.insert({5, 6, 7, nil}, 4, 8)",
+  insert1 = "table.insert({5, 6, 7, nil}, 1, 8)",
+  unpack = "table.unpack({5, 6, 7})",
+  unpack0 = "table.unpack({5, 6, 7}, 5)",
+  unpack2 = "table.unpack({5, 6, 7}, 2, 5)",
+  min3 = "math.min(5, 4, 6)",
+  max3 = "math.max(5.5, 4.5, 6.5)",
+  bytes = "string.byte(x, 1, 3)",
+  byte1 = "string.byte(x)",
+  chars = "string.char(65, 66, 67)",
+  lower = "string.lower('ABC')",
+  upper = "string.upper('abc')",
+  setmt = "setmetatable({}, {})",
 }
 local names = {}
 for k in pairs(calls) do names[#names + 1] = k end

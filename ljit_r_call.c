@@ -65,9 +65,11 @@ uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
 #if !defined(JIT_ABL_NORETBASE)
   ptrdiff_t ra_ = savestack(L, ra);
 #endif
-  CallInfo *nci = luaD_precall(L, ra, nresults);
-  if (nci != NULL)
-    return (uintptr_t)nci | J_CALL;  /* Lua function without code etc. */
+  if (!luaJ_libcall(L, ci, ra, nresults)) {
+    CallInfo *nci = luaD_precall(L, ra, nresults);
+    if (nci != NULL)
+      return (uintptr_t)nci | J_CALL;  /* Lua function without code etc. */
+  }
   /* C function: done */
   k = (JitCont)post;
 #if !defined(JIT_ABL_NORETBASE)
@@ -110,7 +112,9 @@ uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
     luaF_closeupval(L, ci->func.p + 1);  /* close upvalues from current call */
     lua_assert(L->tbclist.p < ci->func.p + 1);  /* no pending tbc variables */
   }
-  if ((n = luaD_pretailcall(L, ci, ra, b, delta)) < 0) {  /* Lua function? */
+  if (luaJ_libcall(L, ci, ra, LUA_MULTRET))
+    n = cast_int(L->top.p - ra);
+  else if ((n = luaD_pretailcall(L, ci, ra, b, delta)) < 0) {  /* Lua function? */
     JitCont entry = (JitCont)ci_func(ci)->p->jit_entry;
     base = ci->func.p + 1;
     if (entry != NULL)

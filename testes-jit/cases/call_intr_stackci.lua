@@ -13,7 +13,10 @@ local calls = {
   "math.max(1, 2)", "math.fmod(7, 3)", "math.ult(1, 2)",
   -- under other names (CALL__intr1: identity at run time)
   "FL(2.5)", "SQ(4)", "AB(-3)",
+  -- called without a C frame (ljit_r_lib.c)
+  "math.min(1, 2, 3)", "table.unpack(T)", "table.concat(T)",
 }
+T = {"a", "b"}
 FL, SQ, AB = math.floor, math.sqrt, math.abs
 collectgarbage("stop")
 local function g () return 1 end

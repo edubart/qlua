@@ -1873,6 +1873,11 @@ static const luaL_Reg strlib[] = {
   {NULL, NULL}
 };
 
+#if defined(LUA_USE_JIT)  /* the JIT computes some of these (ljit_r_lib.c) */
+LUAI_DDEC(const luaL_Reg *const luaJ_strlib;)
+LUAI_DDEF const luaL_Reg *const luaJ_strlib = strlib;
+#endif
+
 
 static void createmetatable (lua_State *L) {
   /* table to be metatable for strings */

@@ -301,4 +301,32 @@ LUAJ_FUNC int luaJ_patchreloc (lua_State *L, const JitStencil *s,
 LUAJ_FUNC const void *luaJ_pcaddr (const Proto *p, int pc);
 LUAJ_FUNC int luaJ_statson (lua_State *L);
 
+
+/*
+** Library functions called without a C frame (ljit_r_lib.c).  'libtab'
+** is the first field of JitState: function address -> fast version.
+*/
+typedef int (*JitLibFn) (lua_State *L, StkId a, int n);
+typedef struct JitLibEntry { lua_CFunction cf; JitLibFn f; } JitLibEntry;
+#define JIT_LIBTAB	64
+#define JIT_LIBPAD	16
+#define luaJ_libtab(L)	((const JitLibEntry *)(void *)G(L)->jit)
+/* where the search for function 'f' starts in the table */
+#define luaJ_libslot(f)	((unsigned)((size_t)(f) >> 4) & (JIT_LIBTAB - 1))
+LUAJ_FUNC void luaJ_libinit (JitLibEntry *tab);
+LUAJ_FUNC int luaJ_libfast (lua_State *L, CallInfo *ci, StkId func,
+                            int wanted, JitLibFn f);
+
+/* try the C function at 'func' ('luaJ_libfast' if it has a fast version) */
+l_sinline int luaJ_libcall (lua_State *L, CallInfo *ci, StkId func,
+                            int wanted) {
+  if (ttislcf(s2v(func))) {
+    lua_CFunction cf = fvalue(s2v(func));
+    const JitLibEntry *e = luaJ_libtab(L) + luaJ_libslot(cf);
+    for (; e->cf != NULL; e++)
+      if (e->cf == cf) return luaJ_libfast(L, ci, func, wanted, e->f);
+  }
+  return 0;
+}
+
 #endif

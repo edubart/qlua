@@ -140,9 +140,34 @@ local function arr ()
   return "{" .. table.concat(t, ", ") .. "}"
 end
 
+-- functions called without a C frame (ljit_r_lib.c): any count and any
+-- type of arguments, metatables, sizes around the buffers' limits --------
+local function libcall ()
+  local function arg ()
+    return pick{"'aBc'", "S1", "S2", "S5", "1", "-1", "0", "2", "3", "2.0", "1.5",
+      "'2'", "3*5e-324", "nil", "true", "{}", "RT", "65", "255", "256"}
+  end
+  local function some (n)
+    local a = {}
+    for i = 1, n do a[i] = arg() end
+    return table.concat(a, ", ")
+  end
+  local k = R(8)
+  if k <= 3 then return string.format("string.%s(%s)", pick{"byte", "char", "lower", "upper"}, some(R(0, 4)))
+  elseif k == 4 then return string.format("math.%s(%s)", pick{"min", "max"}, some(R(0, 4)))
+  elseif k == 5 then return string.format("string.char(table.unpack(BYTES, 1, %d))", R(0, 1100))
+  elseif k == 6 then
+    return string.format("table.concat({string.rep('p', %d), string.rep('q', %d), S5}, %s)", R(0, 700), R(0, 700),
+      pick{"','", "S1", "nil", "7", "true"})
+  elseif k == 7 then return string.format("table.concat(setmetatable(%s, %s), ',')", arr(),
+      pick{"nil", "{}", "{__len = function () return 2 end}", "{__index = function (_, i) return 'I' .. i end, __len = function () return 4 end}"})
+  else return string.format("(%s):%s()", pick{"S1", "S2", "S3", "S6", "('Ab'):rep(20)", "('Ab'):rep(512)", "('Ab'):rep(513)"}, pick{"lower", "upper"})
+  end
+end
+
 -- statements -------------------------------------------------------------
 local function stmt ()
-  local k = R(25)
+  local k = R(27)
   local s, n = subject(), num()
   if k == 1 then return string.format("string.byte(%s, %s, %s)", s, n, num())
   elseif k == 2 then return string.format("string.byte(%s, %s)", s, n)
@@ -175,6 +200,7 @@ local function stmt ()
   elseif k == 22 then return string.format("%s .. %s .. %s", pick(fvals), s, pick{"1", "2.0", "'x'", "-0.0", "maxi"})
   elseif k == 23 then  -- the locale changes while a match is in progress
     return string.format("string.gsub(%s, %s, LOC)", s, pattern())
+  elseif k >= 26 then return libcall()
   elseif k == 24 then
     return string.format("GML(%s, %s)", s, pattern())
   else return string.format("tonumber(%s), tostring(%s)", pick{"'1.5'", "'1,5'", "' 0x1p4 '", "'1e2'", "'.5'", "'5.'"}, numexpr())
@@ -185,6 +211,7 @@ emit([[
 local maxi, mini = math.maxinteger, math.mininteger
 local S1, S2, S3 = string.rep("ab", 40), string.rep("a1 B2,", 500), "x\0y\0z"
 local S4, S5, S6 = string.rep("\0", 70), "((a)(b)[c])", string.rep("Hello World ", 100)
+local BYTES = {} for i = 1, 1100 do BYTES[i] = i % 256 end
 local RT = setmetatable({}, {__index = function (t, k) return #k > 1 and k:upper() or nil end})
 local function Q (v)
   if type(v) == "string" then

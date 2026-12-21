@@ -161,6 +161,18 @@ scenario("select", function (...)
   return y
 end, "c", 0, false)
 
+-- library functions called without a C frame (ljit_r_lib.c), as a call
+-- and as a tail call
+scenario("lib", function (...)
+  local t = {...}
+  local y = math.min(3, 2, 1)
+  return y
+end, "c", 0, false)
+scenario("lib-tail", function (...)
+  local t = {...}
+  return math.min(3, 2, 1)
+end, "c", 0, false)
+
 -- TFORCALL over the iterator of 'ipairs' (computed inline without
 -- hooks): with hooks the C function must be called (call hook)
 local ipaux = ipairs({})

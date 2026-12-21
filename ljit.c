@@ -92,6 +92,7 @@ typedef struct Heap {  /* allocator of one arena half */
 } Heap;
 
 typedef struct JitState {
+  JitLibEntry libtab[JIT_LIBTAB + JIT_LIBPAD];  /* first: luaJ_libtab */
   int on;           /* LUA_JIT */
   int threshold;    /* LUA_JIT_THRESHOLD */
   int stress;       /* LUA_JIT_STRESS=exit */
@@ -245,6 +246,7 @@ void luaJ_initstate (lua_State *L) {
   if (js == NULL)
     return;  /* JIT off */
   js->on = 1;
+  luaJ_libinit(js->libtab);
   js->threshold = envint("LUA_JIT_THRESHOLD", JIT_DEF_THRESHOLD);
   if (js->threshold < 0) js->threshold = 0;
   {

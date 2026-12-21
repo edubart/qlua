@@ -1,0 +1,391 @@
+/*
+** $Id: ljit_r_lib.c $
+** Copy-and-patch JIT: library functions called without a C frame
+** See Copyright Notice in lua.h
+**
+** 'luaJ_libcall' is tried by the slow paths of CALL and TAILCALL
+** (ljit_r_call.c) for light C functions.  It finds the function by its
+** address, whatever name it was called under, and computes the common
+** case on the Lua stack exactly as the library does: same results, same
+** allocations, same values left in the dead slots above the call
+** (debug.getlocal shows them as "(temporary)").  Everything else
+** (errors, coercions, metamethods, results in a box, that is, a
+** luaL_Buffer over LUAL_BUFFERSIZE, a GC step due) is refused before
+** anything visible changed, and the real function is called.
+**
+** To add a function: write 'f_name' and add it to 'fasts'.  It gets its
+** first argument 'a' and their number 'n', pushes its results at L->top
+** (LUA_MINSTACK slots are free) and returns how many, or REFUSE.
+*/
+
+#define ljit_r_lib_c
+#define LUA_CORE
+
+#include "lprefix.h"
+
+#include <ctype.h>
+#include <string.h>
+
+#include "lua.h"
+#include "lauxlib.h"
+
+#include "ljit.h"
+
+#if defined(LUA_USE_JIT)
+
+#include "lgc.h"
+#include "lobject.h"
+#include "lstate.h"
+#include "lstring.h"
+#include "ltable.h"
+
+#include "ljit_emit.h"
+
+
+/* registration arrays of the libraries (their functions' addresses) */
+LUAI_DDEC(const luaL_Reg *const luaJ_mathlib;)
+LUAI_DDEC(const luaL_Reg *const luaJ_strlib;)
+LUAI_DDEC(const luaL_Reg *const luaJ_tablib;)
+LUAI_FUNC int luaJ_setmetatable (lua_State *L);
+
+#define REFUSE		(-1)
+
+/* guard 'c' unless mutation point 't1.lib.<p>' drops it */
+#define ok(p,c)		((c) || luaJ_mutated("t1.lib." p))
+
+/* 'res' = integer argument 'i' (from 0), or 'def' if absent */
+#define optint(p,i,def,res)  \
+  { if (n <= (i)) (res) = (def);  \
+    else if (ok(p, ttisinteger(s2v(a + (i))))) (res) = ivalue(s2v(a + (i)));  \
+    else return REFUSE; }
+
+/* what 'luaL_len' leaves at the top */
+#define deadlen(len)  \
+  { if (!luaJ_mutated("t1.lib.dead.len")) setivalue(s2v(L->top.p), len); }
+
+
+/*
+** Push the string 'luaL_pushresult' pushes from a buffer that never
+** left its initial area (l <= LUAL_BUFFERSIZE), with the buffer's
+** placeholder above it.  Refuse when 'luaC_checkGC' would act after
+** it: before creating a long string (the real call will create it),
+** after creating a short one (it will be found interned).
+*/
+static int pushstr (lua_State *L, const char *s, size_t l) {
+  int isshort = (l <= LUAI_MAXSHORTLEN);
+  TString *ts;
+  if (!isshort &&
+      !ok("str.long", G(L)->GCdebt > (l_mem)luaS_sizelngstr(l, LSTRREG)))
+    return REFUSE;
+  ts = luaS_newlstr(L, s, l);
+#if defined(HARDMEMTESTS)
+  if (gcrunning(G(L))) return REFUSE;  /* 'condchangemem' would run a GC */
+#endif
+  if (isshort && !ok("str.short", G(L)->GCdebt > 0))
+    return REFUSE;
+  setsvalue2s(L, L->top.p, ts);
+  if (!luaJ_mutated("t1.lib.dead.box")) setpvalue(s2v(L->top.p + 1), (void *)L);
+  L->top.p++;
+  return 1;
+}
+
+
+/* first argument: a table without metatable, or NULL */
+static Table *rawtable (StkId a, int n) {
+  Table *t;
+  if (!ok("tab.n", n >= 1) || !ok("tab.type", ttistable(s2v(a)))) return NULL;
+  t = hvalue(s2v(a));
+  return ok("tab.meta", t->metatable == NULL) ? t : NULL;
+}
+
+
+/* table.concat (t [, sep]): strings in the array part */
+static int f_concat (lua_State *L, StkId a, int n) {
+  char buf[LUAL_BUFFERSIZE];
+  const char *sep = "";
+  size_t lsep = 0, l = 0;
+  lua_Unsigned i, len;
+  Table *t = rawtable(a, n);
+  if (t == NULL || !ok("concat.n", n <= 2)) return REFUSE;
+  if (n == 2) {
+    if (!ok("concat.sep", ttisstring(s2v(a + 1)))) return REFUSE;
+    sep = getlstr(tsvalue(s2v(a + 1)), lsep);
+  }
+  len = luaH_getn(L, t);
+  if (!ok("concat.array", len <= t->asize)) return REFUSE;
+  if (len > sizeof(buf)) return REFUSE;  /* only to refuse it sooner */
+  for (i = 0; i < len; i++) {
+    const char *s;
+    size_t ls;
+    if (!ok("concat.elem", novariant(*getArrTag(t, i)) == LUA_TSTRING))
+      return REFUSE;
+    s = getlstr(gco2ts(getArrVal(t, i)->gc), ls);
+    if (!ok("concat.buf", ls + lsep <= sizeof(buf) - l)) return REFUSE;
+    memcpy(buf + l, s, ls); l += ls;
+    if (i + 1 < len) { memcpy(buf + l, sep, lsep); l += lsep; }
+  }
+  return pushstr(L, buf, l);
+}
+
+
+/* table.unpack (t [, i [, j]]) */
+static int f_unpack (lua_State *L, StkId a, int n) {
+  lua_Integer i, e, len;
+  StkId p = L->top.p;
+  Table *t = rawtable(a, n);
+  if (t == NULL) return REFUSE;
+  len = l_castU2S(luaH_getn(L, t));
+  optint("unpack.i", 1, 1, i);
+  optint("unpack.j", 2, len, e);
+  if (i <= e && !ok("unpack.stack", l_castS2U(e) - l_castS2U(i) <
+                    (lua_Unsigned)(L->stack_last.p - p) - LUA_MINSTACK))
+    return REFUSE;  /* needs more stack */
+  deadlen(len);
+  if (i > e) return 0;
+  n = cast_int(e - i) + 1;
+  for (; p < L->top.p + n; p++) {
+    lu_byte tag;
+    luaH_fastgeti(t, i, s2v(p), tag);
+    if (tagisempty(tag)) setnilvalue(s2v(p));
+    i = l_castU2S(l_castS2U(i) + 1u);  /* 'j' may be the last integer */
+  }
+  L->top.p = p;
+  return n;
+}
+
+
+/*
+** table.remove (t [, pos]) and table.insert (t, [pos,] v), sequences in
+** the array part.  Moving values inside a table needs no barrier: it
+** makes no new reference, and a table that is black while one of its
+** values is white (which only the sweep phase makes) is not looked at
+** again in this cycle.
+*/
+static int f_remove (lua_State *L, StkId a, int n) {
+  lua_Integer size, pos;
+  size_t nmove;
+  Table *t = rawtable(a, n);
+  if (t == NULL) return REFUSE;
+  size = l_castU2S(luaH_getn(L, t));
+  optint("remove.pos", 1, size, pos);
+  if (!ok("remove.array", l_castS2U(size) <= t->asize) ||
+      !ok("remove.range", l_castS2U(pos) - 1u < l_castS2U(size)))
+    return REFUSE;
+  pos--;  /* C index */
+  arr2obj(t, pos, s2v(L->top.p));  /* the result */
+  if (ttisnil(s2v(L->top.p))) setnilvalue(s2v(L->top.p));  /* not 'empty' */
+  nmove = cast_sizet(size - 1 - pos);
+  memmove(getArrTag(t, pos), getArrTag(t, pos + 1), nmove);
+  memmove(getArrVal(t, size - 2), getArrVal(t, size - 1),
+          nmove * sizeof(Value));
+  *getArrTag(t, size - 1) = LUA_VNIL;
+  L->top.p++;
+  if (!luaJ_mutated("t1.lib.dead.nil")) setnilvalue(s2v(L->top.p));
+  return 1;
+}
+
+
+static int f_insert (lua_State *L, StkId a, int n) {
+  lua_Unsigned e, pos;  /* C indices */
+  TValue *v = s2v(a + n - 1);
+  Table *t = rawtable(a, n);
+  if (t == NULL || !ok("insert.n", n == 2 || n == 3)) return REFUSE;
+  pos = e = luaH_getn(L, t);  /* first empty element */
+  if (!ok("insert.room", e < t->asize)) return REFUSE;
+  if (n == 3) {
+    lua_Integer p;
+    optint("insert.pos", 1, 0, p);
+    pos = l_castS2U(p) - 1u;
+    if (!ok("insert.range", pos <= e)) return REFUSE;
+  }
+  deadlen(l_castU2S(e));
+  if (pos < e) {
+    if (!luaJ_mutated("t1.lib.dead.moved")) {  /* the last value moved */
+      arr2obj(t, pos, s2v(L->top.p));
+      if (ttisnil(s2v(L->top.p))) setnilvalue(s2v(L->top.p));
+    }
+    memmove(getArrTag(t, pos + 1), getArrTag(t, pos), cast_sizet(e - pos));
+    memmove(getArrVal(t, e), getArrVal(t, e - 1),
+            cast_sizet(e - pos) * sizeof(Value));
+  }
+  obj2arr(t, pos, v);
+  if (!luaJ_mutated("t1.lib.insert.barrier"))
+    luaC_barrierback(L, obj2gco(t), v);
+  return 0;
+}
+
+
+/* math.min, math.max (...): all integers or all floats */
+static int minmax (lua_State *L, StkId a, int n, int max) {
+  StkId m = a;
+  int i, isint;
+  if (!ok("minmax.n", n >= 1)) return REFUSE;
+  isint = ttisinteger(s2v(a));
+  if (!isint && !ok("minmax.first", ttisfloat(s2v(a)))) return REFUSE;
+  for (i = 1; i < n; i++) {
+    const TValue *x = s2v(max ? m : a + i);  /* is x < y? */
+    const TValue *y = s2v(max ? a + i : m);
+    if (!ok("minmax.same", ttypetag(s2v(a + i)) == ttypetag(s2v(a))))
+      return REFUSE;
+    if (isint ? (val_(x).i < val_(y).i) : luai_numlt(val_(x).n, val_(y).n))
+      m = a + i;
+  }
+  setobjs2s(L, L->top.p, m);
+  L->top.p++;
+  return 1;
+}
+
+static int f_min (lua_State *L, StkId a, int n) {
+  return minmax(L, a, n, 0);
+}
+
+static int f_max (lua_State *L, StkId a, int n) {
+  return minmax(L, a, n, 1);
+}
+
+
+/* setmetatable (t, mt), 't' without a metatable, 'mt' a table */
+static int f_setmetatable (lua_State *L, StkId a, int n) {
+  Table *mt, *t = rawtable(a, n);
+  if (t == NULL || !ok("setmt.n", n == 2) ||
+      !ok("setmt.type", ttistable(s2v(a + 1))))
+    return REFUSE;
+  mt = hvalue(s2v(a + 1));
+  t->metatable = mt;
+  if (!luaJ_mutated("t1.lib.setmt.barrier"))
+    luaC_objbarrier(L, obj2gco(t), mt);
+  if (!luaJ_mutated("t1.lib.setmt.fin"))
+    luaC_checkfinalizer(L, obj2gco(t), mt);
+  L->top.p--;  /* the result is the first argument */
+  return 1;
+}
+
+
+/* first argument: a string and its length, or NULL */
+static const char *strarg (StkId a, int n, size_t *l) {
+  if (!ok("strarg.n", n >= 1) || !ok("strarg.type", ttisstring(s2v(a))))
+    return NULL;
+  return getlstr(tsvalue(s2v(a)), *l);
+}
+
+
+/* string.byte (s [, i [, j]]), 'i' >= 1 */
+static int f_byte (lua_State *L, StkId a, int n) {
+  lua_Integer pi, pe;
+  size_t l, i, e;
+  const char *s = strarg(a, n, &l);
+  if (s == NULL) return REFUSE;
+  optint("byte.i", 1, 1, pi);
+  optint("byte.j", 2, pi, pe);
+  if (!ok("byte.neg", pi >= 1 && pe >= 0)) return REFUSE;
+  e = (l_castS2U(pe) > l) ? l : cast_sizet(pe);
+  if (l_castS2U(pi) > e) return 0;
+  i = cast_sizet(pi) - 1;
+  if (!ok("byte.many", e - i <= LUA_MINSTACK)) return REFUSE;
+  n = cast_int(e - i);
+  for (; i < e; i++, L->top.p++)
+    setivalue(s2v(L->top.p), cast_uchar(s[i]));
+  return n;
+}
+
+
+/* string.char (...) */
+static int f_char (lua_State *L, StkId a, int n) {
+  char buf[LUAL_BUFFERSIZE];
+  int i;
+  if (!ok("char.buf", n <= (int)sizeof(buf))) return REFUSE;
+  for (i = 0; i < n; i++) {
+    const TValue *c = s2v(a + i);
+    if (!ok("char.type", ttisinteger(c)) ||
+        !ok("char.range", l_castS2U(val_(c).i) <= (lua_Unsigned)UCHAR_MAX))
+      return REFUSE;
+    buf[i] = cast_char(cast_uchar(val_(c).i));
+  }
+  return pushstr(L, buf, cast_sizet(n));
+}
+
+
+/* string.lower, string.upper (s) */
+static int mapcase (lua_State *L, StkId a, int n, int (*f) (int)) {
+  char buf[LUAL_BUFFERSIZE];
+  size_t l, i;
+  const char *s = strarg(a, n, &l);
+  if (s == NULL || !ok("case.buf", l <= sizeof(buf))) return REFUSE;
+  for (i = 0; i < l; i++)
+    buf[i] = cast_char(f(cast_uchar(s[i])));
+  return pushstr(L, buf, l);
+}
+
+static int f_lower (lua_State *L, StkId a, int n) {
+  return mapcase(L, a, n, tolower);
+}
+
+static int f_upper (lua_State *L, StkId a, int n) {
+  return mapcase(L, a, n, toupper);
+}
+
+
+static const struct { char lib; const char *name; JitLibFn f; } fasts[] = {
+  {'t', "concat", f_concat}, {'t', "unpack", f_unpack},
+  {'t', "remove", f_remove}, {'t', "insert", f_insert},
+  {'m', "min", f_min}, {'m', "max", f_max},
+  {'s', "byte", f_byte}, {'s', "char", f_char},
+  {'s', "lower", f_lower}, {'s', "upper", f_upper},
+  {'b', "setmetatable", f_setmetatable},
+};
+
+
+/* the C function registered as 'name' in library 'lib' */
+static lua_CFunction libfn (char lib, const char *name) {
+  const luaL_Reg *r = (lib == 't') ? luaJ_tablib
+                    : (lib == 's') ? luaJ_strlib : luaJ_mathlib;
+  if (lib == 'b') return luaJ_setmetatable;
+  while (strcmp(r->name, name) != 0) r++;  /* (it is there) */
+  return r->func;
+}
+
+
+/* fill 'tab' (zeroed): open addressing, with room at the end for the
+   longest run, so that a search does not wrap around */
+void luaJ_libinit (JitLibEntry *tab) {
+  size_t i;
+  for (i = 0; i < sizeof(fasts) / sizeof(fasts[0]); i++) {
+    lua_CFunction cf = libfn(fasts[i].lib, fasts[i].name);
+    JitLibEntry *e = tab + luaJ_libslot(cf);
+    while (e->cf != NULL) e++;
+    e->cf = cf;
+    e->f = fasts[i].f;
+    lua_assert(e < tab + JIT_LIBTAB + JIT_LIBPAD - 1);
+  }
+}
+
+
+/*
+** Call 'f' for the function at 'func' with the arguments up to L->top
+** and move its results to 'func' ('wanted' of them, or all and L->top
+** after them), or return 0 with nothing done.  Guards: no hook, and
+** 'precallC' would neither allocate a CallInfo nor grow the stack.
+*/
+int luaJ_libfast (lua_State *L, CallInfo *ci, StkId func, int wanted,
+                  JitLibFn f) {
+  StkId from;
+  int i, n;
+#if defined(HARDSTACKTESTS)
+  return 0;  /* precall moves the stack at every call */
+#endif
+  if (!ok("hook", L->hookmask == 0) || !ok("ci", ci->next != NULL) ||
+      !ok("stack", L->stack_last.p - L->top.p > LUA_MINSTACK))
+    return 0;
+  n = f(L, func + 1, cast_int(L->top.p - func) - 1);
+  if (n == REFUSE) return 0;
+  from = L->top.p - n;
+  if (wanted == LUA_MULTRET) wanted = n;
+  for (i = 0; i < wanted; i++) {
+    if (i < n) { setobjs2s(L, func + i, from + i); }
+    else setnilvalue(s2v(func + i));
+  }
+  L->top.p = func + wanted;
+  return 1;
+}
+
+#endif
