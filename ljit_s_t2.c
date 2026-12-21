@@ -517,6 +517,23 @@ T2_STENCIL(t2_upf_##d) {  \
 T2_ID(UPI_D, x)
 T2_FD(UPF_D, x)
 
+/* t2inl: upvalue B of the inlined callee, the Lua closure in slot RB */
+#define T2_UPVC	(clLvalue(JIT_vRB)->upvals[JIT_U32(B)]->v.p)
+T2_STENCIL(t2_upm_c) { setobj2s(L, JIT_RA, T2_UPVC); T2_NEXT(); }
+#define UPIC_D(x,d)  \
+T2_STENCIL(t2_upi_c_##d) {  \
+  TValue *v_ = T2_UPVC;  \
+  if (jit_unlikely(!ttisinteger(v_)) && !JIT_MUTATED("t2.upval.tag")) T2_GOTO(X0);  \
+  I(d) = ivalue(v_); T2_NEXT(); }
+#define UPFC_D(x,d)  \
+T2_STENCIL(t2_upf_c_##d) {  \
+  TValue *v_ = T2_UPVC;  \
+  if (jit_unlikely(!ttisfloat(v_)) && !JIT_MUTATED("t2.upval.tag")) T2_GOTO(X0);  \
+  F(d) = fltvalue(v_); T2_NEXT(); }
+
+T2_ID(UPIC_D, x)
+T2_FD(UPFC_D, x)
+
 /*
 ** Calls in regions (ljit_r_t2.c, t2bi).  Identity guards on the callee:
 ** the light C function in slot RA / upvalue B is the one at PC0.  The
@@ -531,6 +548,23 @@ T2_STENCIL(t2_chkfn) {
   T2_NEXT(); }
 T2_STENCIL(t2_chkupfn) {
   if (jit_unlikely(!T2_ISFN(T2_UPV, JIT_U64(PC0)))) T2_GOTO(X0);
+  T2_NEXT(); }
+/* t2inl: the Lua closure in slot RA / upvalue B has the Proto at PC0;
+   t2_roomi: t2_room for the inlined callees (A: the largest top + frame
+   size; 'luaD_precall' grows the stack when stack_last - top <= fsize) */
+#define T2_ISPROTO(v,pr)	(ttisLclosure(v) &&  \
+                         (uintptr_t)clLvalue(v)->p == (uintptr_t)(pr))
+T2_STENCIL(t2_chkproto) {
+  if (jit_unlikely(!T2_ISPROTO(JIT_vRA, JIT_U64(PC0)))) T2_GOTO(X0);
+  T2_NEXT(); }
+T2_STENCIL(t2_chkupproto) {
+  if (jit_unlikely(!T2_ISPROTO(T2_UPV, JIT_U64(PC0)))) T2_GOTO(X0);
+  T2_NEXT(); }
+T2_STENCIL(t2_roomi) {
+  if (jit_unlikely(ci->next == NULL) && !JIT_MUTATED("t2.inl.ci")) T2_GOTO(X0);
+  if (jit_unlikely((size_t)((char *)L->stack_last.p - (char *)base) <=
+                   (size_t)JIT_U32(A)) && !JIT_MUTATED("t2.inl.stack"))
+    T2_GOTO(X0);
   T2_NEXT(); }
 T2_STENCIL(t2_room) {
   if (jit_unlikely(ci->next == NULL) && !JIT_MUTATED("t2.bi.ci")) T2_GOTO(X0);

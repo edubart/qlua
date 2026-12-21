@@ -58,6 +58,8 @@ LUAJ_HELPER void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r)
 LUAJ_HELPER void luaJ_h_t2deopt (lua_State *L, CallInfo *ci, JitT2Ref *r,
                                  int reason);
 
+static void freedeps (JitT2Ref *r);
+
 #define T2_MAXBODY	512	/* longest loop body considered */
 #define T2_NFREG	7	/* allocatable float registers (F7: scratch) */
 #define T2_NIREG	5	/* allocatable integer registers */
@@ -118,6 +120,13 @@ static int supported (OpCode op) {
 static int callshape (lua_State *L, Instruction i) {
 #if !defined(JIT_ABL_NOT2BI)
   if (GETARG_B(i) == 2 && GETARG_C(i) == 2 && !luaJ_isoff(L, JIT_OFF(T2BI)))
+    return 1;
+#endif
+#if !defined(JIT_ABL_NOT2INL)
+  /* fixed arguments, 0, 1 or 2 results (2: rejected by 'purebody', so
+     that its mutation point has a candidate) */
+  if (GETARG_B(i) >= 1 && GETARG_C(i) >= 1 && GETARG_C(i) <= 3 &&
+      !luaJ_isoff(L, JIT_OFF(T2INL)))
     return 1;
 #endif
   (void)L; (void)i;
@@ -220,6 +229,7 @@ void luaJ_t2_free (struct JitState *js, void *t2) {
       fputc('\n', luaJ_loopsf);
     }
     for (k = 0; k < T2D_N; k++) t2stats.ndeopt[k] += r->ndeopt[k];
+    freedeps(r);
     if (r->code) luaJ_codefree(js, r->code, r->codesize);
   }
   free(tp);
@@ -269,6 +279,30 @@ typedef struct Exit {
   unsigned char *state; /* [ns] */
 } Exit;
 
+/* how the callee of a call is loaded (resolved statically through the
+   instructions on the straight line before the call) */
+#define CL_UPV		1	/* GETUPVAL idx: guarded at entry */
+#define CL_SLOT		2	/* MOVE from slot idx, never written in the body:
+				   guarded at entry */
+#define CL_CALL		3	/* anything else: guarded at the call */
+
+typedef struct Callee { int how, idx; const TValue *v; } Callee;
+
+/* an inlined call (t2inl) */
+typedef struct Inl {
+  int call;             /* the CALL: caller pc (decision), then stream pc */
+  int ra, b, nres;      /* function slot, B (1 + arguments), results */
+  int len;              /* callee instructions spliced (through its RETURN) */
+  const Proto *P;
+  LClosure *cl;         /* the closure seen at compile time (speculation) */
+  Callee c;
+  int first, last;      /* its body in the stream */
+  int lastx;            /* last body pc that may exit, or -1 */
+} Inl;
+
+#define T2_MAXINL	8	/* inlined calls per region */
+#define T2_INLSIZE	30	/* longest inlined callee */
+
 typedef struct R2 {
   lua_State *L;
   const Proto *p;
@@ -302,16 +336,62 @@ typedef struct R2 {
   /* calls (t2bi) */
   int *pred;            /* [nb]: the only predecessor of pc, or -1 (several,
                            or the head) */
-  struct { int how, idx; const void *v; } hg[8];  /* hoisted callee guards */
+  struct { int how, idx, isproto; const void *v; } hg[8];  /* hoisted callee
+                                                            guards */
   int nhg;
   unsigned room;        /* entry check t2_room: bytes of stack above base
                            a real call would need (0: no call) */
+  /* the instruction stream (t2inl): the body with inlined callees spliced
+     after their CALLs; pcs h..e index it ('stream pcs'), and are the
+     caller's pcs up to the first inlined call */
+  Instruction *vcode;   /* [nb] (R->code) */
+  const Proto **vp;     /* [nb] the Proto of each instruction (constants) */
+  int *vorig;           /* [nb] caller pc; for a callee instruction, the pc
+                           of its CALL (where its exits restart) */
+  signed char *vinl;    /* [nb] inlined body (index in inl) or -1 */
+  signed char *vcall;   /* [nb] inlined CALL (index in inl) or -1 */
+  int D;                /* stream length - caller body length */
+  Inl inl[T2_MAXINL];
+  int ninl;
+  unsigned roomi;       /* t2_roomi: as 'room', for the inlined callees */
 } R2;
 
 #define fail(R,msg)	((R)->why = (msg), 0)
 #define S(R,pc)		((R)->st + (size_t)((pc) - (R)->h) * (size_t)(R)->ns)
 #define inbody(R,pc)	((pc) >= (R)->h && (pc) <= (R)->e)
 #define LIVE(R,pc)	((R)->live + (size_t)((pc) - (R)->h) * (size_t)(R)->ns)
+
+/* the inlined body a stream pc belongs to, or -1 (caller code) */
+static int vinl (R2 *R, int pc) {
+  return inbody(R, pc) ? R->vinl[pc - R->h] : -1;
+}
+
+/* the Proto of the instruction at stream pc 'pc' */
+#define VP(R,pc)	((R)->vp[(pc) - (R)->h])
+
+/* the caller pc of stream pc 'v' (out of the body: shifted by the
+   inlined instructions; an inlined callee's instruction: its CALL) */
+static int callerpc (R2 *R, int v) {
+  if (v < R->h) return v;
+  if (v > R->e) return v - R->D;
+  return R->vorig[v - R->h];
+}
+
+/* upvalue 'idx' of the closure running the instruction at 'pc' (compile
+   time: the caller's, or the inlined callee's closure seen at compile
+   time) */
+static const TValue *upvalv (R2 *R, int pc, int idx) {
+  int k = vinl(R, pc);
+  LClosure *cl = (k >= 0) ? R->inl[k].cl : R->cl;
+  return cl->upvals[idx]->v.p;
+}
+
+/* slot 's' of the live frame, or NULL when it is beyond the stack (an
+   inlined callee's frame may extend past the caller's) */
+static const TValue *frameval (R2 *R, int s) {
+  if (R->base + s >= R->L->stack_last.p) return NULL;
+  return s2v(R->base + s);
+}
 
 
 static int stidx (const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -376,6 +456,7 @@ static int newexit (R2 *R, int tpc, int kind, int reason,
                     const unsigned char *state, int noflush) {
   int i;
   Exit *x;
+  tpc = callerpc(R, tpc);  /* exits go to caller pcs */
   for (i = 0; i < R->nexits; i++) {
     x = &R->exits[i];
     if (x->tpc == tpc && x->kind == kind && x->reason == reason &&
@@ -440,10 +521,15 @@ static Ref edge (R2 *R, int tpc, int isback) {
   return ref(K_EXIT, newexit(R, tpc, EX_GENERIC, 0, R->cur, 0));
 }
 
+static int inlret (R2 *R, int k);
+
 /* a fall-through edge (the next emitted item is the code of 'tpc'),
    unless it needs a stub */
 static int fallthru (R2 *R, int tpc) {
-  Ref r = edge(R, tpc, 0);
+  Ref r;
+  int k = vinl(R, R->curpc);
+  if (k >= 0 && vinl(R, tpc) != k && !inlret(R, k)) return 0;
+  r = edge(R, tpc, 0);
   if (R->emit && r.kind == K_EXIT) {
     int it = newitem(R, JIT_ST_t2_jmp);
     if (it < 0) return 0;
@@ -454,8 +540,34 @@ static int fallthru (R2 *R, int tpc) {
 
 /* deopt exit before the current instruction (state 'in') */
 static Ref deopt (R2 *R, int pc, int reason, const unsigned char *in) {
+  int k;
   if (!R->emit) return ref(K_NEXT, 0);
+  k = vinl(R, pc);
+  if (k >= 0) {
+    /* inside an inlined body (t2inl): restart at the CALL, which tier 1
+       then makes for real.  The slots of the call (function, arguments)
+       are the body's inputs, unchanged by it: written back from their
+       registers.  The callee's other slots keep their memory, which is
+       what stock has there before the call: 'inlcall' stored the
+       caller's registers for them at the CALL, and the body writes no
+       memory there before its last exit ('memdefok') */
+    unsigned char st[256];
+    int s;
+    memcpy(st, in, (size_t)R->ns);
+    for (s = R->inl[k].ra + R->inl[k].b; s < R->ns; s++) st[s] = TY_UNK;
+    return ref(K_EXIT, newexit(R, pc, EX_DEOPT, reason, st, 0));
+  }
   return ref(K_EXIT, newexit(R, pc, EX_DEOPT, reason, in, 0));
+}
+
+/* a body instruction writes slot 'slot' in memory now: refused before
+   the body's last exit for a callee slot (see 'deopt') */
+static int memdefok (R2 *R, int slot) {
+  int k = vinl(R, R->curpc);
+  if (!R->emit || k < 0) return 1;
+  if (slot >= R->inl[k].ra + R->inl[k].b && R->curpc < R->inl[k].lastx)
+    return fail(R, "inlined memory def");
+  return 1;
 }
 
 
@@ -468,8 +580,8 @@ static int tagtype (lu_byte tag) {
   return tag == LUA_VNUMINT ? TY_INT : tag == LUA_VNUMFLT ? TY_FLT : TY_UNK;
 }
 
-static int specup (R2 *R, int up) {
-  return tagtype(ttypetag(R->cl->upvals[up]->v.p));
+static int specup (R2 *R, int pc, int up) {
+  return tagtype(ttypetag(upvalv(R, pc, up)));
 }
 
 static int spectable (R2 *R, int pc, int tslot) {
@@ -480,11 +592,11 @@ static int spectable (R2 *R, int pc, int tslot) {
     Instruction i = R->code[q];
     if (testAMode(GET_OPCODE(i)) && GETARG_A(i) == tslot) {
       if (GET_OPCODE(i) != OP_GETUPVAL) return TY_UNK;
-      t = R->cl->upvals[GETARG_B(i)]->v.p;
+      t = upvalv(R, q, GETARG_B(i));
     }
   }
-  if (t == NULL) t = s2v(R->base + tslot);
-  if (!ttistable(t)) return TY_UNK;
+  if (t == NULL) t = frameval(R, tslot);
+  if (t == NULL || !ttistable(t)) return TY_UNK;
   h = hvalue(t);
   if (h->asize == 0) return TY_UNK;
   t0 = tagtype(*getArrTag(h, 0));
@@ -580,6 +692,7 @@ static int dreg (R2 *R, int slot, int ty) {
 static int stdef (R2 *R, int slot, int ty) {
   int it;
   if (!R->emit || t2_reg(R, slot, ty) != T2_MEM) return 1;
+  if (!memdefok(R, slot)) return 0;
   it = newitem(R, ty == TY_INT ? stidx("t2_spi_%d", R->idst)
                                : stidx("t2_spf_%d", R->fdst));
   if (it < 0) return 0;
@@ -819,15 +932,6 @@ LUAI_FUNC int luaJ_math_abs (lua_State *L);
 LUAI_FUNC int luaJ_math_floor (lua_State *L);
 LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
 
-/* how the callee of a call is loaded (resolved statically through the
-   instructions on the straight line before the call) */
-#define CL_UPV		1	/* GETUPVAL idx: guarded at entry */
-#define CL_SLOT		2	/* MOVE from slot idx, never written in the body:
-				   guarded at entry */
-#define CL_CALL		3	/* anything else: guarded at the call */
-
-typedef struct Callee { int how, idx; const TValue *v; } Callee;
-
 static int lv_succ (R2 *R, int pc, int *t);
 static void lv_usedef (R2 *R, int pc, unsigned char *u);
 
@@ -858,7 +962,11 @@ static int callee (R2 *R, int pc, int ra, Callee *c) {
     if (q < 0) return fail(R, "callee load");
     i = R->code[q];
     if (testAMode(GET_OPCODE(i)) && GETARG_A(i) == ra) break;
+    if (GET_OPCODE(i) == OP_CALL && ra > GETARG_A(i))
+      return fail(R, "callee load");  /* (a call clobbers its frame) */
   }
+  if (vinl(R, q) >= 0) return fail(R, "callee load");  /* (t2inl: loaded
+                                                     inside an inlined body) */
   {
     Instruction i = R->code[q];
     if (GET_OPCODE(i) == OP_GETUPVAL) {
@@ -879,26 +987,29 @@ static int callee (R2 *R, int pc, int ra, Callee *c) {
 /* the callee guard: hoisted to the region entry (recorded by the mark
    pass, emitted by emitregion) or at the call */
 static int calleeguard (R2 *R, int pc, int ra, const Callee *c,
-                        const void *v, const unsigned char *in) {
+                        const void *v, int isproto,
+                        const unsigned char *in) {
   if (c->how != CL_CALL) {
     if (R->mark) {
       int k;
       for (k = 0; k < R->nhg; k++)
         if (R->hg[k].how == c->how && R->hg[k].idx == c->idx) {
-          if (R->hg[k].v != v) return fail(R, "callee guards");
+          if (R->hg[k].v != v || R->hg[k].isproto != isproto)
+            return fail(R, "callee guards");
           return 1;
         }
       if (R->nhg >= (int)(sizeof(R->hg) / sizeof(R->hg[0])))
         return fail(R, "callee guards");
       R->hg[R->nhg].how = c->how; R->hg[R->nhg].idx = c->idx;
-      R->hg[R->nhg].v = v;
+      R->hg[R->nhg].v = v; R->hg[R->nhg].isproto = isproto;
       R->nhg++;
     }
     return 1;
   }
   if (R->cur[ra] != TY_UNK) return fail(R, "callee type");
-  if (R->emit && !luaJ_mutated("t2.bi.ident.call")) {
-    int it = newitem(R, JIT_ST_t2_chkfn);
+  if (R->emit && !(isproto ? luaJ_mutated("t2.inl.proto")
+                            : luaJ_mutated("t2.bi.ident.call"))) {
+    int it = newitem(R, isproto ? JIT_ST_t2_chkproto : JIT_ST_t2_chkfn);
     if (it < 0) return 0;
     R->items[it].ra = (uint32_t)ra * sizeof(StackValue);
     R->items[it].pc0 = (uint64_t)(uintptr_t)v;
@@ -912,9 +1023,13 @@ static int callentry (R2 *R, int missx) {
   int k, it;
   for (k = 0; k < R->nhg; k++) {
     int up = (R->hg[k].how == CL_UPV);
-    if (up ? luaJ_mutated("t2.bi.ident.up") : luaJ_mutated("t2.bi.ident.slot"))
+    if (R->hg[k].isproto ? luaJ_mutated("t2.inl.proto") :
+        up ? luaJ_mutated("t2.bi.ident.up") : luaJ_mutated("t2.bi.ident.slot"))
       continue;
-    it = newitem(R, up ? JIT_ST_t2_chkupfn : JIT_ST_t2_chkfn);
+    if (R->hg[k].isproto)
+      it = newitem(R, up ? JIT_ST_t2_chkupproto : JIT_ST_t2_chkproto);
+    else
+      it = newitem(R, up ? JIT_ST_t2_chkupfn : JIT_ST_t2_chkfn);
     if (it < 0) return 0;
     if (up) R->items[it].a = (uint32_t)R->hg[k].idx;
     else R->items[it].ra = (uint32_t)R->hg[k].idx * sizeof(StackValue);
@@ -925,6 +1040,12 @@ static int callentry (R2 *R, int missx) {
     it = newitem(R, JIT_ST_t2_room);
     if (it < 0) return 0;
     R->items[it].a = R->room;
+    R->items[it].x0 = ref(K_EXIT, missx);
+  }
+  if (R->roomi > 0) {
+    it = newitem(R, JIT_ST_t2_roomi);
+    if (it < 0) return 0;
+    R->items[it].a = R->roomi;
     R->items[it].x0 = ref(K_EXIT, missx);
   }
   return 1;
@@ -991,17 +1112,80 @@ static int builtin (R2 *R, int pc, int ra, int bi, const unsigned char *in) {
   return 1;
 }
 
+/*
+** An inlined call (t2inl): the guard that the callee is a closure of the
+** inlined Proto, the room the real call would need, and the body follows
+** in the stream.  When the body can exit (restarting at this CALL), the
+** caller's registers of the slots the callee may write are stored first,
+** so that those slots hold, at any restart, what stock has there before
+** the call (see 'deopt').
+*/
+static int inlcall (R2 *R, int pc, const Inl *n, const unsigned char *in) {
+  int s;
+  unsigned b;
+  if (R->cur[n->ra] != TY_UNK) return fail(R, "callee type");
+  if (!calleeguard(R, pc, n->ra, &n->c, (const void *)n->P, 1, in))
+    return 0;
+  /* luaD_precall: no stack growth when stack_last - top > fsize, with
+     top = ra + B; a CallInfo to reuse (both invariant in a region) */
+  b = (unsigned)(n->ra + n->b + n->P->maxstacksize) *
+      (unsigned)sizeof(StackValue);
+  if (b > R->roomi) R->roomi = b;
+  if (R->emit && n->lastx >= 0 && !luaJ_mutated("t2.inl.restart")) {
+    for (s = n->ra + n->b; s < R->ns; s++) {
+      int it;
+      if (in[s] == TY_INT && R->ireg[s] >= 0)
+        it = newitem(R, stidx("t2_sti_%d", R->ireg[s]));
+      else if (in[s] == TY_FLT && R->freg[s] >= 0)
+        it = newitem(R, stidx("t2_stf_%d", R->freg[s]));
+      else continue;
+      if (it < 0) return 0;
+      R->items[it].ra = (uint32_t)s * sizeof(StackValue);
+    }
+  }
+  return fallthru(R, pc + 1);
+}
+
+/*
+** The end of an inlined body (the edge back to the caller): the callee's
+** temporaries (above its arguments) are stored as the real call leaves
+** them in its dead frame, and are in memory from then on (TY_UNK), so
+** that the loop head does not depend on their types (stock also writes
+** some of those slots between calls: 'luaV_finishset' anchors a table at
+** the caller's top).
+*/
+static int inlret (R2 *R, int k) {
+  const Inl *n = &R->inl[k];
+  int s, top = n->ra + 1 + n->P->maxstacksize;
+  for (s = n->ra + n->b; s < top && s < R->ns; s++) {
+    if (R->emit && !luaJ_mutated("t2.inl.ret")) {
+      int it;
+      if (R->cur[s] == TY_INT && R->ireg[s] >= 0)
+        it = newitem(R, stidx("t2_sti_%d", R->ireg[s]));
+      else if (R->cur[s] == TY_FLT && R->freg[s] >= 0)
+        it = newitem(R, stidx("t2_stf_%d", R->freg[s]));
+      else it = -2;  /* (in memory already) */
+      if (it == -1) return 0;
+      if (it >= 0) R->items[it].ra = (uint32_t)s * sizeof(StackValue);
+    }
+    R->cur[s] = TY_UNK;
+  }
+  return 1;
+}
+
 static int t2call (R2 *R, int pc, const unsigned char *in) {
   Instruction i = R->code[pc];
   int ra = GETARG_A(i);
   Callee c;
+  if (R->vcall[pc - R->h] >= 0)
+    return inlcall(R, pc, &R->inl[(int)R->vcall[pc - R->h]], in);
   if (!callee(R, pc, ra, &c)) return 0;
   if (GETARG_B(i) == 2 && GETARG_C(i) == 2 && ttislcf(c.v)) {
     lua_CFunction f = fvalue(c.v);
     int bi = (f == luaJ_math_floor) ? BI_FLOOR : (f == luaJ_math_sqrt) ?
              BI_SQRT : (f == luaJ_math_abs) ? BI_ABS : -1;
     if (bi >= 0) {
-      if (!calleeguard(R, pc, ra, &c, (const void *)f, in) ||
+      if (!calleeguard(R, pc, ra, &c, (const void *)f, 0, in) ||
           !builtin(R, pc, ra, bi, in))
         return 0;
       return fallthru(R, pc + 1);
@@ -1024,7 +1208,9 @@ static void pushslots (R2 *R, unsigned char *entry) {
   for (pc = R->h; pc <= R->e; pc++) {
     Instruction i = R->code[pc];
     s = GETARG_A(i) + 2;
-    if (GET_OPCODE(i) == OP_CALL && s < R->ns && !u[s]) entry[s] = TY_UNK;
+    if (GET_OPCODE(i) == OP_CALL && R->vcall[pc - R->h] < 0 && s < R->ns &&
+        !u[s])
+      entry[s] = TY_UNK;
   }
 }
 
@@ -1056,7 +1242,7 @@ static void preds (R2 *R) {
 ** out-state); merge/emit its edges.  Returns 0 to reject the region.
 */
 static int lower (R2 *R, int pc) {
-  const Proto *p = R->p;
+  const Proto *p = VP(R, pc);
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
   int a = GETARG_A(i);
@@ -1071,7 +1257,9 @@ static int lower (R2 *R, int pc) {
       if (t == TY_UNK) {  /* memory to memory */
         def(R, a, TY_UNK);
         if (R->emit) {
-          int it = newitem(R, JIT_ST_t2_movemem);
+          int it;
+          if (!memdefok(R, a)) return 0;
+          it = newitem(R, JIT_ST_t2_movemem);
           if (it < 0) return 0;
           R->items[it].ra = (uint32_t)a * sizeof(StackValue);
           R->items[it].rb = (uint32_t)bs * sizeof(StackValue);
@@ -1226,7 +1414,10 @@ static int lower (R2 *R, int pc) {
           it = newitem(R, stidx("t2_ageti_%d_%s", dreg(R, a, TY_INT), ks));
         else if (spec == TY_FLT)
           it = newitem(R, stidx("t2_agetf_%d_%s", dreg(R, a, TY_FLT), ks));
-        else it = newitem(R, stidx("t2_agetm_%s", ks));
+        else {
+          if (!memdefok(R, a)) return 0;
+          it = newitem(R, stidx("t2_agetm_%s", ks));
+        }
         if (it < 0) return 0;
         R->items[it].ra = (uint32_t)a * sizeof(StackValue);
         R->items[it].rb = (uint32_t)bs * sizeof(StackValue);
@@ -1276,11 +1467,19 @@ static int lower (R2 *R, int pc) {
       return 1;
     }
     case OP_GETUPVAL: {
-      int spec = specup(R, GETARG_B(i));
+      int spec = specup(R, pc, GETARG_B(i));
+      int k = vinl(R, pc);
       def(R, a, spec);
       if (R->emit) {
         int it;
-        if (spec == TY_INT) it = newitem(R, stidx("t2_upi_%d", dreg(R, a, TY_INT)));
+        if (k >= 0) {  /* t2inl: through the callee's closure, in its slot */
+          if (spec == TY_INT) it = newitem(R, stidx("t2_upi_c_%d", dreg(R, a, TY_INT)));
+          else if (spec == TY_FLT) it = newitem(R, stidx("t2_upf_c_%d", dreg(R, a, TY_FLT)));
+          else it = memdefok(R, a) ? newitem(R, JIT_ST_t2_upm_c) : -1;
+          if (it >= 0)
+            R->items[it].rb = (uint32_t)R->inl[k].ra * sizeof(StackValue);
+        }
+        else if (spec == TY_INT) it = newitem(R, stidx("t2_upi_%d", dreg(R, a, TY_INT)));
         else if (spec == TY_FLT) it = newitem(R, stidx("t2_upf_%d", dreg(R, a, TY_FLT)));
         else it = newitem(R, JIT_ST_t2_upm);
         if (it < 0) return 0;
@@ -1368,7 +1567,7 @@ static int lv_deopts (R2 *R, int pc) {
     case OP_MOD: case OP_IDIV: case OP_CLOSE: case OP_MMBIN:
     case OP_MMBINI: case OP_MMBINK: case OP_CALL:
       return 1;
-    case OP_GETUPVAL: return specup(R, GETARG_B(i)) != TY_UNK;
+    case OP_GETUPVAL: return specup(R, pc, GETARG_B(i)) != TY_UNK;
     default: return 0;
   }
 }
@@ -1381,7 +1580,10 @@ static void lv_usedef (R2 *R, int pc, unsigned char *u) {
   int b = getarg(i, POS_B, SIZE_B), c = getarg(i, POS_C, SIZE_C);
   switch (op) {
     case OP_MOVE: case OP_UNM: u[b] |= 1; u[a] |= 2; break;
-    case OP_LOADI: case OP_LOADF: case OP_LOADK: case OP_GETUPVAL:
+    case OP_GETUPVAL:  /* (in an inlined body: reads the callee's slot) */
+      if (vinl(R, pc) >= 0) u[R->inl[(int)R->vinl[pc - R->h]].ra] |= 1;
+      u[a] |= 2; break;
+    case OP_LOADI: case OP_LOADF: case OP_LOADK:
       u[a] |= 2; break;
     case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_MOD:
     case OP_IDIV: case OP_BAND: case OP_BOR: case OP_BXOR: case OP_SHL:
@@ -1402,7 +1604,8 @@ static void lv_usedef (R2 *R, int pc, unsigned char *u) {
     case OP_CALL: {  /* (the C function's push above: neither) */
       int k;
       for (k = a; k < a + b && k < R->ns; k++) u[k] |= 1;
-      u[a] |= 2;
+      if (R->vcall[pc - R->h] < 0)
+        u[a] |= 2;  /* (inlined: the body's RETURN writes it) */
       break;
     }
     default: break;
@@ -1789,6 +1992,308 @@ static int t2_regalloc (R2 *R, int ty) {
 }
 
 
+/*
+** {======================================================
+** Inlining of pure Lua callees (switch t2inl)
+**
+** A CALL whose callee resolves ('callee') to a Lua closure of a PURE
+** Proto P is followed, in the instruction stream the region is compiled
+** from, by P's body: its registers renumbered to the stock slots of the
+** callee frame (base ra+1), its RETURN1 turned into a MOVE to ra.  The
+** stream is analyzed, allocated and emitted like caller code; constants
+** come from each instruction's own Proto, upvalues through the callee's
+** closure (in slot ra).  Any exit inside the body restarts at the CALL
+** (tier 1 makes the real call from scratch): sound because the body is
+** pure, so the real call computes the same from the same inputs (slots
+** ra..ra+B-1, which the body never writes, P's upvalues, which nothing
+** in the region writes, and tables, which the body only reads), and its
+** errors, hooks and tracebacks come from a real frame.  The slots stock
+** leaves after a real call (result or closure in ra, the arguments, the
+** callee's last temporaries) are the ones the body writes: every slot is
+** written back at every exit.
+** =======================================================
+*/
+
+/* opcodes an inlined body may contain (besides its RETURN) */
+static int inlop (OpCode op) {
+  return supported(op) && op != OP_JMP && !iscmpop(op);
+}
+
+/* renumber the registers of a callee instruction to the caller's frame */
+static Instruction renum (Instruction i, int base) {
+  OpCode op = GET_OPCODE(i);
+  SETARG_A(i, GETARG_A(i) + base);
+  switch (op) {
+    case OP_MOVE: case OP_UNM: case OP_GETI: case OP_ADDI: case OP_ADDK:
+    case OP_SUBK: case OP_MULK: case OP_MODK: case OP_DIVK: case OP_IDIVK:
+    case OP_BANDK: case OP_BORK: case OP_BXORK: case OP_SHLI: case OP_SHRI:
+    case OP_MMBIN:
+      SETARG_B(i, GETARG_B(i) + base);
+      break;
+    case OP_ADD: case OP_SUB: case OP_MUL: case OP_MOD: case OP_POW:
+    case OP_DIV: case OP_IDIV: case OP_BAND: case OP_BOR: case OP_BXOR:
+    case OP_SHL: case OP_SHR: case OP_GETTABLE:
+      SETARG_B(i, GETARG_B(i) + base);
+      SETARG_C(i, GETARG_C(i) + base);
+      break;
+    case OP_SETTABLE:
+      SETARG_B(i, GETARG_B(i) + base);
+      if (!GETARG_k(i)) SETARG_C(i, GETARG_C(i) + base);
+      break;
+    case OP_SETI:
+      if (!GETARG_k(i)) SETARG_C(i, GETARG_C(i) + base);
+      break;
+    default: break;  /* LOADI LOADF LOADK GETUPVAL MMBINI MMBINK */
+  }
+  return i;
+}
+
+/*
+** Is P pure for a call with 'nargs' arguments and 'nres' results: may its
+** body run in place of the call and restart at the CALL on any exit?
+** Returns the number of instructions to splice (through its first RETURN)
+** or 0.  Each clause is a mutation point, except where the mutant is
+** equivalent: a vararg Proto starts with VARARGPREP and a backward jump is
+** a JMP, neither in 'inlop'; the size limit is not a soundness rule.
+*/
+static int purebody (const Proto *P, int nargs, int nres) {
+  int k;
+  if (P->numparams != nargs && !luaJ_mutated("t2.inl.pure.nparams"))
+    return 0;  /* (missing parameters are nil, extra ones temporaries) */
+  if (nres > 1 && !luaJ_mutated("t2.inl.pure.nres"))
+    return 0;  /* (the other results are nil) */
+  for (k = 0; k < P->sizecode && k < T2_INLSIZE; k++) {
+    Instruction i = P->code[k];
+    OpCode op = GET_OPCODE(i);
+    if (op == OP_RETURN0 || op == OP_RETURN1) {
+      if (op == OP_RETURN0 && nres > 0) return 0;  /* (a nil result) */
+      return k + 1;
+    }
+    if (op == OP_SETTABLE || op == OP_SETI) {  /* stores: not pure */
+      if (!luaJ_mutated("t2.inl.pure.set")) return 0;
+    }
+    else if (!inlop(op)) return 0;
+    if (testAMode(op) && GETARG_A(i) < P->numparams &&
+        !luaJ_mutated("t2.inl.pure.param"))
+      return 0;  /* writes a parameter: the restart would see it */
+  }
+  return 0;
+}
+
+/* the path of nested Protos from 'f' down to 'P' (path[0] = f, path[n] =
+   P); returns n, or -1 when P is not nested in f */
+static int protopath (const Proto *f, const Proto *P, const Proto **path,
+                      int d, int *budget) {
+  int i;
+  path[d] = f;
+  if (f == P) return d;
+  if (d >= 7) return -1;
+  for (i = 0; i < f->sizep && --*budget > 0; i++) {
+    int n = protopath(f->p[i], P, path, d + 1, budget);
+    if (n >= 0) return n;
+  }
+  return -1;
+}
+
+/*
+** The slot of the caller's frame that upvalue 'u' of a closure of P may
+** point to (an open upvalue of a local of the caller's activation), or -1.
+** Upvalues follow the lexical nesting: only a P nested in the caller's
+** Proto can capture its locals, through the chain of upvalue descriptors.
+*/
+static int upslot (R2 *R, const Proto *P, int u) {
+  const Proto *path[8];
+  int budget = 4096, n = protopath(R->p, P, path, 0, &budget);
+  for (; n > 0; n--) {
+    const Upvaldesc *d = &path[n]->upvalues[u];
+    if (d->instack) return (n == 1) ? d->idx : -1;
+    u = d->idx;
+  }
+  return -1;
+}
+
+/* may the CALL at caller pc 'pc' be inlined?  Fills 'n' */
+static int inlinable (R2 *R, int pc, Inl *n) {
+  Instruction i = R->code[pc];
+  const char *why = R->why;
+  const Proto *P;
+  int k;
+  n->ra = GETARG_A(i); n->b = GETARG_B(i); n->nres = GETARG_C(i) - 1;
+  if (n->b < 1 || n->nres < 0) return 0;
+  if (!callee(R, pc, n->ra, &n->c)) { R->why = why; return 0; }
+  if (!ttisLclosure(n->c.v)) return 0;
+  n->cl = clLvalue(n->c.v);
+  n->P = P = n->cl->p;
+  if (n->ra + 1 + P->maxstacksize > 255) return 0;
+  n->len = purebody(P, n->b - 1, n->nres);
+  if (n->len == 0) return 0;
+  for (k = 0; k < n->len; k++) {  /* upvalues read: not region-written */
+    Instruction ci = P->code[k];
+    if (GET_OPCODE(ci) == OP_GETUPVAL) {
+      int s = upslot(R, P, GETARG_B(ci));
+      if (s >= 0 && (s >= n->ra || slotwritten(R, s)) &&
+          !luaJ_mutated("t2.inl.upv"))
+        return 0;
+    }
+  }
+  /* its JIT data holds the list of the regions to kill when it is freed */
+  if (luaJ_t2_depsof(R->L, (Proto *)P) == NULL) return 0;
+  n->call = pc;
+  return 1;
+}
+
+/* per-stream-pc arrays (code, Proto, caller pc, body, call) for 'nb' */
+static int streamalloc (R2 *R, int nb) {
+  free(R->vcode); free(R->vp); free(R->vorig); free(R->vinl); free(R->vcall);
+  R->vcode = (Instruction *)malloc(sizeof(Instruction) * (size_t)nb);
+  R->vp = (const Proto **)malloc(sizeof(Proto *) * (size_t)nb);
+  R->vorig = (int *)malloc(sizeof(int) * (size_t)nb);
+  R->vinl = (signed char *)malloc((size_t)nb);
+  R->vcall = (signed char *)malloc((size_t)nb);
+  return (R->vcode && R->vp && R->vorig && R->vinl && R->vcall);
+}
+
+static void vset (R2 *R, int v, Instruction i, const Proto *p, int orig,
+                  int inl, int call) {
+  R->vcode[v - R->h] = i; R->vp[v - R->h] = p; R->vorig[v - R->h] = orig;
+  R->vinl[v - R->h] = (signed char)inl; R->vcall[v - R->h] = (signed char)call;
+}
+
+/*
+** Build the stream: the caller's body, each inlined callee's body after
+** its CALL; the caller's jumps re-encoded to the new positions (targets
+** out of the body move by D, see 'callerpc').
+*/
+static int flatten (R2 *R) {
+  int nb0 = R->nb, e0 = R->e, h = R->h, n = R->nb, pc, v, k;
+  int *vpos;
+  for (k = 0; k < R->ninl; k++) n += R->inl[k].len;
+  if (!streamalloc(R, n)) return fail(R, "out of memory");
+  vpos = (int *)malloc(sizeof(int) * (size_t)nb0);
+  if (vpos == NULL) return fail(R, "out of memory");
+  v = h;
+  for (pc = h, k = 0; pc <= e0; pc++) {
+    int call = (k < R->ninl && R->inl[k].call == pc) ? k : -1;
+    vpos[pc - h] = v;
+    vset(R, v++, R->p->code[pc], R->p, pc, -1, call);
+    if (call >= 0) {
+      Inl *in = &R->inl[k++];
+      int j, base = in->ra + 1;
+      in->call = v - 1;
+      in->first = v;
+      for (j = 0; j < in->len; j++) {
+        Instruction i = in->P->code[j];
+        OpCode op = GET_OPCODE(i);
+        if (op == OP_RETURN1) {
+          if (in->nres > 0)  /* the result moves to the function slot */
+            vset(R, v++, CREATE_ABCk(OP_MOVE, in->ra, GETARG_A(i) + base,
+                                     0, 0), in->P, pc, call, -1);
+        }
+        else if (op != OP_RETURN0)
+          vset(R, v++, renum(i, base), in->P, pc, call, -1);
+      }
+      in->last = v - 1;
+    }
+  }
+  R->nb = v - h;
+  R->e = v - 1;
+  R->D = R->nb - nb0;
+  R->code = R->vcode - h;  /* (indexed by stream pc) */
+  for (pc = h; pc <= e0; pc++) {  /* re-encode the caller's jumps */
+    int vv = vpos[pc - h];
+    Instruction *ip = &R->vcode[vv - h];
+    OpCode op = GET_OPCODE(*ip);
+    int t;
+    if (op == OP_JMP) t = pc + 1 + GETARG_sJ(*ip);
+    else if (op == OP_FORLOOP) t = pc + 1 - GETARG_Bx(*ip);
+    else continue;
+    t = (t < h) ? t : (t <= e0) ? vpos[t - h] : t + R->D;
+    if (op == OP_JMP) SETARG_sJ(*ip, t - (vv + 1));
+    else SETARG_Bx(*ip, (vv + 1) - t);
+  }
+  free(vpos);
+  for (k = 0; k < R->ninl; k++) {  /* the last body pc that may exit */
+    Inl *in = &R->inl[k];
+    in->lastx = -1;
+    for (v = in->first; v <= in->last; v++) {
+      OpCode op = GET_OPCODE(R->code[v]);
+      if (lv_deopts(R, v) &&  /* (MMBIN*: skipped by their arithmetic) */
+          op != OP_MMBIN && op != OP_MMBINI && op != OP_MMBINK)
+        in->lastx = v;
+    }
+  }
+  return 1;
+}
+
+/* dependencies: a region dies when a Proto it inlined is freed */
+typedef struct T2Dep {
+  JitT2Ref *r;
+  struct T2Dep *pnext, **pprev;  /* the Proto's list (pprev NULL: off it) */
+  struct T2Dep *rnext;           /* the region's list */
+} T2Dep;
+
+static int adddeps (R2 *R) {
+  int k;
+  for (k = 0; k < R->ninl; k++) {
+    void **head = luaJ_t2_depsof(R->L, (Proto *)R->inl[k].P);
+    T2Dep *d;
+    if (head == NULL || (d = (T2Dep *)malloc(sizeof(T2Dep))) == NULL)
+      return 0;
+    d->r = R->r;
+    d->rnext = R->r->deps; R->r->deps = d;
+    d->pnext = (T2Dep *)*head;
+    d->pprev = (T2Dep **)head;
+    if (d->pnext) d->pnext->pprev = &d->pnext;
+    *head = d;
+  }
+  return 1;
+}
+
+/* a Proto is freed: kill the regions that inlined it (its address may be
+   reused by another Proto, which the guards would take for it) */
+void luaJ_t2_depsfree (void *deps) {
+  T2Dep *d = (T2Dep *)deps, *next;
+  for (; d != NULL; d = next) {
+    next = d->pnext;
+    if (!luaJ_mutated("t2.inl.inval")) {
+      d->r->entry = NULL;
+      d->r->state = T2S_OFF;
+      luaJ_t2_unprobe(d->r);
+    }
+    d->pnext = NULL; d->pprev = NULL;
+  }
+}
+
+static void freedeps (JitT2Ref *r) {
+  T2Dep *d = r->deps, *next;
+  for (; d != NULL; d = next) {
+    next = d->rnext;
+    if (d->pprev != NULL) {
+      *d->pprev = d->pnext;
+      if (d->pnext) d->pnext->pprev = d->pprev;
+    }
+    free(d);
+  }
+  r->deps = NULL;
+}
+
+/* choose the calls to inline (on the caller's stream) and splice them */
+static int inlining (R2 *R) {
+  int pc;
+#if defined(JIT_ABL_NOT2INL)
+  return 1;
+#endif
+  if (luaJ_isoff(R->L, JIT_OFF(T2INL))) return 1;
+  for (pc = R->h; pc <= R->e && R->ninl < T2_MAXINL; pc++)
+    if (GET_OPCODE(R->code[pc]) == OP_CALL &&
+        inlinable(R, pc, &R->inl[R->ninl]))
+      R->ninl++;
+  return (R->ninl == 0) ? 1 : flatten(R);
+}
+
+/* }====================================================== */
+
+
 static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   const Proto *p = r->owner->p;
   StkId base = ci->func.p + 1;
@@ -1796,13 +2301,32 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   R2 R;
   int s, ok = 0;
   memset(&R, 0, sizeof(R));
-  R.L = L; R.p = p; R.code = p->code; R.r = r;
+  R.L = L; R.p = p; R.r = r;
   R.h = r->head; R.e = r->end; R.nb = R.e - R.h + 1;
   R.ns = p->maxstacksize;
   R.why = "?";
   R.base = base;
   R.cl = clLvalue(s2v(ci->func.p));
+  R.curpc = -1;
   if (R.ns <= 0 || R.ns > 255) { R.why = "frame size"; goto done; }
+  /* the caller's stream, its predecessors (callee resolution) */
+  R.pred = (int *)malloc(sizeof(int) * (size_t)R.nb);
+  if (R.pred == NULL || !streamalloc(&R, R.nb)) {
+    R.why = "out of memory";
+    goto done;
+  }
+  for (s = R.h; s <= R.e; s++) vset(&R, s, p->code[s], p, s, -1, -1);
+  R.code = R.vcode - R.h;
+  preds(&R);
+  if (!inlining(&R)) goto done;
+  for (s = 0; s < R.ninl; s++) {  /* the callee frames */
+    int top = R.inl[s].ra + 1 + R.inl[s].P->maxstacksize;
+    if (top > R.ns) R.ns = top;
+  }
+  if (R.ninl > 0) {
+    free(R.pred);
+    R.pred = (int *)malloc(sizeof(int) * (size_t)R.nb);
+  }
   R.st = (unsigned char *)calloc((size_t)R.nb, (size_t)R.ns);
   R.vis = (unsigned char *)calloc((size_t)R.nb, 1);
   R.live = (unsigned char *)calloc((size_t)R.nb, (size_t)R.ns);
@@ -1812,18 +2336,22 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   R.freg = (signed char *)malloc((size_t)R.ns);
   R.wt = (unsigned *)calloc((size_t)R.ns * 2, sizeof(unsigned));
   R.pin = (unsigned char *)calloc((size_t)R.ns, 1);
-  R.pred = (int *)malloc(sizeof(int) * (size_t)R.nb);
   R.iscr = R.fscr = R.idst = R.fdst = -1;
   if (!R.st || !R.vis || !R.live || !R.cur || !R.used || !R.ireg || !R.freg ||
       !R.wt || !R.pin || !R.pred) {
     R.why = "out of memory";
     goto done;
   }
-  preds(&R);
+  if (R.ninl > 0) preds(&R);
   /* observed entry types */
   for (s = 0; s < R.ns; s++) {
-    const TValue *v = s2v(base + s);
-    entry[s] = ttisinteger(v) ? TY_INT : ttisfloat(v) ? TY_FLT : TY_UNK;
+    const TValue *v = frameval(&R, s);
+    entry[s] = (v == NULL) ? TY_UNK : ttisinteger(v) ? TY_INT :
+               ttisfloat(v) ? TY_FLT : TY_UNK;
+  }
+  for (s = 0; s < R.ninl; s++) {  /* callee temporaries: see 'inlret' */
+    int k, top = R.inl[s].ra + 1 + R.inl[s].P->maxstacksize;
+    for (k = R.inl[s].ra + R.inl[s].b; k < top; k++) entry[k] = TY_UNK;
   }
   pushslots(&R, entry);
   if (!analyze(&R, entry)) goto done;
@@ -1842,9 +2370,16 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   }
   if (!t2_regalloc(&R, TY_INT) || !t2_regalloc(&R, TY_FLT)) goto done;
   ok = emitregion(&R);
+  if (ok && !adddeps(&R)) {  /* (no list: the region cannot be kept) */
+    r->entry = NULL;
+    R.why = "out of memory";
+    ok = 0;
+  }
  done:
   if (!ok) {
-    r->why = R.why; r->whypc = R.curpc;
+    r->why = R.why;
+    r->whypc = (R.curpc >= 0 && R.vorig != NULL) ? callerpc(&R, R.curpc) : -1;
+    freedeps(r);
     snprintf(t2stats.lastreject, sizeof(t2stats.lastreject), "%s@%d",
              R.why, r->head + 1);
     t2stats.nrejected++;
@@ -1857,6 +2392,7 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   free(R.exits); free(R.items); free(R.pool); free(R.pcitem);
   free(R.st); free(R.vis); free(R.live); free(R.cur); free(R.used);
   free(R.ireg); free(R.freg); free(R.wt); free(R.pin); free(R.pred);
+  free(R.vcode); free(R.vp); free(R.vorig); free(R.vinl); free(R.vcall);
   return ok;
 }
 

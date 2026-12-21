@@ -39,6 +39,13 @@
 ** (signal) is seen at the next back-edge poll, as for any region: as if
 ** the signal had come there (no call hook fires for the builtin calls in
 ** between).
+** Calls of closures of a pure Proto (fixed parameters, no stores, no
+** parameter writes, no jumps, at most T2_INLSIZE instructions) are
+** inlined (t2inl, ljit_r_t2.c): the callee's body is spliced into the
+** region's instruction stream at the stock slots of its frame, under a
+** Proto guard; any exit inside it restarts at the CALL, where tier 1
+** makes the real call; a region dies when a Proto it inlined is freed
+** (luaJ_t2_depsfree).
 **
 ** Knobs: LUA_JIT_OFF=t2 disables tier 2; LUA_JIT_STATS adds a tier-2
 ** line (and one line per rejected loop with the reason).
@@ -97,6 +104,7 @@ typedef struct JitT2Ref {
   int whypc;              /* pc being lowered when rejected, or -1 */
   uint32_t dpc[4], dn[4]; /* deopts by (exit pc << 4 | reason) */
   int nint, nflt;         /* (slot, type) pairs wanting a register */
+  struct T2Dep *deps;     /* t2inl: the Protos this region inlined */
 } JitT2Ref;
 
 typedef struct JitT2Proto {
@@ -121,6 +129,9 @@ __attribute__((visibility("hidden"))) extern void luaJ_t2_printstats (void);
 /* by ljit.c, for ljit_r_t2.c */
 __attribute__((visibility("hidden"))) extern FILE *luaJ_loopsf;
 __attribute__((visibility("hidden"))) extern void luaJ_t2_unprobe (JitT2Ref *r);
+__attribute__((visibility("hidden"))) extern void **luaJ_t2_depsof (lua_State *L,
+                                                                   Proto *p);
+__attribute__((visibility("hidden"))) extern void luaJ_t2_depsfree (void *deps);
 
 #endif
 
