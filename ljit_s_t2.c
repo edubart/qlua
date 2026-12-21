@@ -13,6 +13,7 @@
 **
 ** Names (the compiler in ljit_r_t2.c builds them with snprintf):
 **   t2_fop_<op>_<d>_<s>  Fd = Fd op Fs   op: add sub mul div rsub rdiv
+**     radd rmul (Fd = Fs op Fd; register and _m sources only)
 **   t2_fop_<op>_<d>_k    Fd = Fd op K    (K: 8-byte constant, hole KC)
 **   t2_fmov_<d>_<s|k>, t2_fneg_<d>, t2_fcvt_<d>_<i> (Fd = (double)Ii)
 **   t2_iop_<op>_<d>_<s|k> Id = Id op Is   op: add sub rsub mul band bor bxor
@@ -82,6 +83,8 @@ extern JIT_PN uintptr_t t2h_X1 (T2_PARAMS) __asm__("_JIT_X1");
 #define FX_div(a,b)	luai_numdiv(L, a, b)
 #define FX_rsub(a,b)	luai_numsub(L, b, a)
 #define FX_rdiv(a,b)	luai_numdiv(L, b, a)
+#define FX_radd(a,b)	luai_numadd(L, b, a)
+#define FX_rmul(a,b)	luai_nummul(L, b, a)
 
 #define FOP_DS(op,d,s)  \
 T2_STENCIL(fop_##op##_##d##_##s) { F(d) = FX_##op(F(d), F(s)); T2_NEXT(); }
@@ -94,6 +97,10 @@ T2_FD(FOP_D, mul)
 T2_FD(FOP_D, div)
 T2_FD(FOP_D, rsub)
 T2_FD(FOP_D, rdiv)
+/* radd/rmul: only register sources (a constant is never a NaN) */
+#define FOPR_D(op,d)	T2_FS(FOP_DS, op, d)
+T2_FD(FOPR_D, radd)
+T2_FD(FOPR_D, rmul)
 
 #define FMOV_DS(x,d,s)  \
 T2_STENCIL(fmov_##d##_##s) { F(d) = F(s); T2_NEXT(); }
@@ -293,6 +300,10 @@ T2_FD(FOPM_D, mul)
 T2_FD(FOPM_D, div)
 T2_FD(FOPM_D, rsub)
 T2_FD(FOPM_D, rdiv)
+#define FOPMR_D(op,d)  \
+T2_STENCIL(fop_##op##_##d##_m) { F(d) = FX_##op(F(d), T2_MF); T2_NEXT(); }
+T2_FD(FOPMR_D, radd)
+T2_FD(FOPMR_D, rmul)
 
 #define IOPM_D(op,d)  \
 T2_STENCIL(iop_##op##_##d##_m) { I(d) = IX_##op(I(d), T2_MI); T2_NEXT(); }

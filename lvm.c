@@ -949,6 +949,14 @@ void luaV_finishOp (lua_State *L) {
 ** Arithmetic operations with immediate operands. 'iop' is the integer
 ** operation, 'fop' is the float operation.
 */
+/*
+** Float '+' with an integer immediate: the immediate is never a NaN, so
+** the operand order cannot change the result and GCC may commute the
+** addition (luai_numadd pins the order, see llimits.h), which lets it use
+** the register operand as a memory operand.
+*/
+#define l_numaddimm(L,a,b)	((void)L, (a)+(b))
+
 #define op_arithI(L,iop,fop) {  \
   TValue *ra = vRA(i); \
   TValue *v1 = vRB(i);  \
@@ -1489,7 +1497,7 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
         vmbreak;
       }
       vmcase(OP_ADDI) {
-        op_arithI(L, l_addi, luai_numadd);
+        op_arithI(L, l_addi, l_numaddimm);
         vmbreak;
       }
       vmcase(OP_ADDK) {
