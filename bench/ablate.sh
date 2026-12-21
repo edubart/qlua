@@ -58,6 +58,7 @@ VARIANTS=(
   "fwd|build|-DJIT_ABL_NOFWD"
   "iter|build|-DJIT_ABL_NOITER"
   "condback|build|-DJIT_ABL_NOCONDBACK"
+  "hashint|build|-DJIT_ABL_NOHASHINT"
 )
 if [[ -n "$only" ]]; then
   sel=()
