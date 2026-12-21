@@ -18,6 +18,11 @@
 **   alarm(ms)  SIGALRM after 'ms' milliseconds sets lua.c's 'lstop' hook
 **       (call, return, line and count 1): any loop must stop with
 **       "interrupted!"
+**   tick(us, mask, count)  SIGALRM every 'us' microseconds sets the hook
+**       of 'arm' (mask and count as there) until tick(0): a hook armed
+**       at any point, in practice at a back-edge poll of a running loop
+**       (the hook must remove itself, debug.sethook(), for the loop to
+**       run compiled again)
 ** usage: asynchook SCRIPT.lua (run under each LUA_JIT mode; the outputs
 ** must agree: testes-jit/check.sh)
 */
@@ -106,6 +111,27 @@ static int l_alarm (lua_State *L) {
 }
 
 
+static int tickmask, tickcount;
+static void ticked (int i) {
+  (void)i;
+  lua_sethook(gL, hookf, tickmask, tickcount);
+}
+static int l_tick (lua_State *L) {
+  struct itimerval it;
+  long us = (long)luaL_checkinteger(L, 1);
+  const char *m = luaL_optstring(L, 2, "");
+  tickmask = 0;
+  if (strchr(m, 'c')) tickmask |= LUA_MASKCALL;
+  if (strchr(m, 'r')) tickmask |= LUA_MASKRET;
+  if (strchr(m, 'l')) tickmask |= LUA_MASKLINE;
+  tickcount = (int)luaL_optinteger(L, 3, 0);
+  if (tickcount > 0) tickmask |= LUA_MASKCOUNT;
+  memset(&it, 0, sizeof(it));
+  it.it_value.tv_usec = it.it_interval.tv_usec = us;
+  signal(SIGALRM, ticked);
+  setitimer(ITIMER_REAL, &it, NULL);
+  return 0;
+}
 int main (int argc, char **argv) {
   lua_State *L;
   int st;
@@ -119,6 +145,7 @@ int main (int argc, char **argv) {
   lua_register(L, "arm", l_arm);
   lua_register(L, "fired", l_fired);
   lua_register(L, "alarm", l_alarm);
+  lua_register(L, "tick", l_tick);
   st = luaL_dofile(L, argv[1]);
   if (st != LUA_OK)
     fprintf(stderr, "asynchook: %s\n", lua_tostring(L, -1));

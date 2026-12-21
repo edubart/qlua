@@ -299,6 +299,7 @@ local function canon(x)
     if math.type(x) == "integer" then return tostring(x) end
     return string.format("%.17g", x) .. (x == 0 and 1/x < 0 and "(-0)" or "")
   elseif tx == "table" then return "tbl"
+  elseif tx == "function" then return "fn"  -- (UJ: a function where a number was)
   elseif tx == "string" then return string.format("%q", x)
   else return tostring(x) end
 end
@@ -458,7 +459,33 @@ local NL = R(4) + 1
 for k = 1, NL do w(genleaf("L" .. k, k == 1 and R(6) > 1)) end
 w("local LALT = {" .. (function() local t = {} for k = 1, NL do t[k] = "L" .. k end
   return table.concat(t, ", ") end)() .. ", CA1, CA2, CT, math.abs, MKA(0.5)}")
+-- debug.upvaluejoin into the running frame: UJ(f, g) joins f's upvalues
+-- U1 U2 U3 UK UJV (if f is a Lua function that has them) to g's first
+-- upvalue, UJ1(f, name, g) the one called 'name'; without g, both
+-- restore the program's own variables (RU)
+w([[
+local UJV = 2
+local LJ = function(x) return x + UJV end
+local RU = {UJV = function() return UJV end, U1 = function() return U1 end, U2 = function() return U2 end,
+  U3 = function() return U3 end, UK = function() return UK end,
+  TA = function() return TA end, AV = function() return AV end,
+  FLR = function() return FLR end, SQ = function() return SQ end,
+  L1 = function() return L1 end}
+local JNUM = {U1 = true, U2 = true, U3 = true, UK = true, UJV = true}
+local function UJ1(f, nm, g)
+  if type(f) ~= "function" then return end
+  for k = 1, 255 do
+    local n = debug.getupvalue(f, k)
+    if n == nil then return end
+    if (nm == nil and JNUM[n]) or n == nm then
+      local h = g or RU[n]
+      if h then debug.upvaluejoin(f, k, h, 1) end
+    end
+  end
+end
+local function UJ(f, g) UJ1(f, nil, g) end]])
 local NF, FL = R(3) + 1, {}
+local RU_NAMES = {UJV = 1, U1 = 1, U2 = 1, U3 = 1, UK = 1, TA = 1, AV = 1, FLR = 1, SQ = 1, L1 = 1}
 for f = 1, NF do
   FL[f] = R(2); setflavor(FL[f])
   w("local function F" .. f .. "(a, b, c, t, N)")
@@ -480,6 +507,42 @@ for f = 1, NF do
   if WIDE then
     w("  local e1, e2, e3 = " .. K() .. ", " .. K() .. ", " .. K())
     w("  local e4, e5, e6 = " .. K() .. ", " .. K() .. ", " .. K())
+  end
+  -- (in one function in three) upvalues joined, for some calls, to a
+  -- local the loop may write (kept in a register by tier 2): the numeric
+  -- upvalues of a leaf the loop may call (inlined) or of this function
+  -- itself (read in the loop); or one upvalue of a leaf or of this
+  -- function (a table, a builtin, its callee L1), of a direct child jf
+  -- (re-joined from the parameter c), or of 'cf' (what it
+  -- captured); the program's variables are restored at the next call
+  -- and after the loop
+  local JT, JN, JR, JV
+  if R(3) == 1 then
+    local r = R(HASCF and 5 or 4)
+    local leaf = (FOCUS and R(3) > 1) and FOCUS.name or "L" .. R(NL)
+    if r == 1 then JT = leaf
+    elseif r == 2 then JT = "F" .. f
+    elseif r == 3 then JT, JN = pick{leaf, "F" .. f}, pick{"TA", "AV", "FLR", "SQ", "L1"}
+    elseif r == 4 then JT, JN = "jf", "c"
+    else JT, JN = "cf", CFCAP or pick{"a", "b", "c", "p", "n", "zz", "w", "k"} end
+    if not JN then JR = "UJ(" .. JT .. ")"
+    elseif RU_NAMES[JN] then JR = "UJ1(" .. JT .. ", \"" .. JN .. "\")" end
+    local loc = (R(4) == 1) and pick{"c", "n", "lf"} or pick(LOC)
+    if r == 4 then w("  local jf = function(x) return x + c end") end
+    if (r <= 2 and R(2) == 1) or r == 4 then
+      -- a local the loop writes, read in the loop through an upvalue
+      -- joined to it: of the leaf LJ (inlined), of this function (UJV),
+      -- of a direct child jf (inlined; statically its upvalue is the
+      -- parameter c, which the loop does not write)
+      JV = (r == 1) and "LJ(IX)" or (r == 2) and "UJV + IX" or "jf(IX)"
+      if r == 1 then JT = "LJ"; JR = "UJ(LJ)" end
+      loc = "jv"
+      w("  local jv = 0")
+    end
+    if JR then w("  " .. JR) end
+    w("  local jc = function() return " .. loc .. " end")
+    w("  if N % " .. pick{"2", "3", "1"} .. " == " .. pick{"0", "1"} .. " then " ..
+      (JN and "UJ1(" .. JT .. ", \"" .. JN .. "\", jc)" or "UJ(" .. JT .. ", jc)") .. " end")
   end
   local hdr, IX = R(3)
   local body = {}
@@ -511,10 +574,12 @@ for f = 1, NF do
     local pre = (R(3) > 1) and (pick(LOC) .. " = " .. deep(R(3) + 3) .. "; ") or ""
     w("    " .. (pre .. pick{pick(LOC) .. " = ", "t[IX] = ", "t[IX] = ", ""} .. "L1(" .. table.concat(args, ", ") .. "); "):gsub("IX", IX))
   end
+  if JV then w("    " .. ("jv = jv + 1; " .. pick(LOC) .. " = " .. JV .. "; "):gsub("IX", IX)) end
   for _ = 1, FORCE and R(3) - 1 or LEAN and R(3) or R(5) + (WIDE and 4 or 1) do w("    " .. (stmt(0):gsub("IX", IX))) end
   w("    ::cont::")
   if hdr == 1 then w("    n = n + 1") end
   w("  end")
+  if JR then w("  " .. JR) end
   w("  local _q = DH + 0")  -- (DUMP of this frame: every slot the loop left)
   w(WIDE and "  return a, b, c, p, n, e1, e2, e3, e4, e5, e6" or "  return a, b, c, p, n")
   w("end")

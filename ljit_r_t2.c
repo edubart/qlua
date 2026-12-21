@@ -1810,6 +1810,10 @@ static int lower (R2 *R, int pc) {
           R->used[a + 2] |= 1 << TY_INT;
           R->pin[a] |= 1 << TY_INT;
           R->pin[a + 2] |= 1 << TY_INT;
+          /* the stencil reads the step from its slot as an integer: no
+             Lua code writes it, but debug.setlocal can (between entries),
+             and OP_FORLOOP tests its type on every iteration */
+          if (!luaJ_mutated("t2.for.chk")) R->used[a + 1] |= USED_TYPECHK;
         }
         else if (R->emit && (rI(R, a) < 0 || rI(R, a + 2) < 0))
           return fail(R, "for-loop control in memory");
@@ -1819,6 +1823,9 @@ static int lower (R2 *R, int pc) {
         if (R->mark) {
           R->used[a + 2] |= 1 << TY_FLT;
           R->pin[a + 2] |= 1 << TY_FLT;
+          /* the step decides the loop's kind, as above (the limit is
+             read as a float unchecked, as floatforloop does) */
+          if (!luaJ_mutated("t2.ffor.chk")) R->used[a + 1] |= USED_TYPECHK;
         }
         else if (R->emit && rF(R, a + 2) < 0)
           return fail(R, "for-loop control in memory");

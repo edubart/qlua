@@ -157,3 +157,91 @@ bijoin = function(n)
   return s
 end
 for r = 1, 3 do print("bijoin", r, bijoin(200), bijoin(7)) end
+
+-- (9) the loop's upvalue U joined to parameter slot 0 (the lowest slot
+-- of the frame: the guard's lower bound), which the loop writes
+local UP = 5
+local pa
+pa = function(x, n, joinit)
+  local function cap() return x end
+  if joinit then dbg.upvaluejoin(pa, upidx(pa, "UP"), cap, 1) end
+  local s = 0
+  for i = 1, n do
+    x = x + 1
+    s = s + UP
+  end
+  return s, x
+end
+for r = 1, 6 do print("pa", r, pa(0, 60, r == 4)) end
+
+-- (10) an inlined callee sharing its upvalue with a closure re-joined to
+-- a written local (g1 and g3 share c's UpVal, which g3's join re-targets
+-- only for g3), and a transitive join (g1 to g2, which points at acc)
+local function shared(n, trans)
+  local acc, c = 0, 100
+  local g1 = function(y) return c + y end
+  local g2 = function() return acc end
+  local g3 = function() return c end
+  if trans then dbg.upvaluejoin(g1, 1, g2, 1)
+  else dbg.upvaluejoin(g1, 1, g3, 1); dbg.upvaluejoin(g3, 1, g2, 1) end
+  local s = 0
+  for i = 1, n do
+    acc = acc + 2
+    s = s + g1(i)
+  end
+  return s, acc, g3()
+end
+for r = 1, 3 do print("shared", r, shared(80, false), shared(80, true)) end
+
+-- (11) coroutines: the frame bounds are the running thread's.  (a) The
+-- 'child' shape (5) and a legitimate direct child inside a coroutine;
+-- (b) an inlined callee whose upvalue is open on another (suspended)
+-- coroutine's stack, then changed there; (c) a loop inside a coroutine
+-- whose callee's upvalue is a local of the resuming thread's frame
+local function cochild(n, joinit)
+  local c, x = 1000, 0
+  local get2 = function(y) return c + y end
+  local h = function() return x end
+  if joinit then dbg.upvaluejoin(get2, 1, h, 1) end
+  local s = 0
+  for i = 1, n do
+    x = x + 3
+    s = s + get2(i)
+  end
+  coroutine.yield(s)
+  return s, x, c
+end
+for r = 1, 4 do
+  local co = coroutine.wrap(cochild)
+  print("cochild", r, co(100, r % 2 == 0), co())
+end
+local holder = coroutine.wrap(function()
+  local v = 7
+  local g = function(y) return v + y end
+  coroutine.yield(g)
+  v = 9.5
+  coroutine.yield(g)
+  v = 11
+  coroutine.yield(g)
+end)
+local function useg(g, n)
+  local s = 0
+  for i = 1, n do s = s + g(i) end
+  return s
+end
+for r = 1, 3 do local g = holder(); print("coheld", r, useg(g, 60), useg(g, 61)) end
+local function outer(n)
+  local x = 0
+  local k = function(y) return x + y end
+  local co = coroutine.wrap(function()
+    local s = 0
+    for i = 1, n do s = s + k(i) end
+    coroutine.yield(s)
+    for i = 1, n do s = s + k(i) end
+    return s
+  end)
+  local a = co()
+  x = 1000
+  return a, co(), x
+end
+for r = 1, 3 do print("cothread", r, outer(50)) end

@@ -12,7 +12,9 @@
 ** that keep unboxed integers and floats in machine registers.  The
 ** region is compiled lazily on the first back-edge (luaJ_h_t2enter),
 ** from the tags it observes in the live frame; its entry re-checks
-** those tags (guards) every time.
+** those tags (guards) every time: of every slot whose type the code
+** depends on, including slots no Lua code writes but debug.setlocal can
+** (the for-loop step, whose type OP_FORLOOP tests on every iteration).
 **
 ** The Lua stack stays the canonical state: inside a region the slots of
 ** cached locals may be stale, but nothing can observe them there (no

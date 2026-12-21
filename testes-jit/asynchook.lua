@@ -225,6 +225,122 @@ scenario("t2-inline-cr", iloop, "cr", 0, false, true)
 scenario("t2-inline-line", iloop, "l", 0, false, true)
 scenario("t2-inline-count", iloop, "", 3, false, true)
 
+-- Part 1b: a hook armed by a periodic signal (tick) lands, in a compiled
+-- loop, at a region's back-edge poll, which exits to the interpreter; the
+-- loop has an inlined callee 'ig' (reading the upvalue K) and a builtin.
+-- 't2-inline-frame': the hook inspects every slot of the loop's frame
+-- with debug.getlocal, '(temporary)' ones included (what the exit wrote
+-- back: caller registers, the callee's dead slots, the builtin's push
+-- slot): the named locals satisfy the loop's invariant, every temporary
+-- is a number, nil or a function.  't2-inline-join': the hook joins the
+-- upvalue of the inlined callee 'kz' (no arguments; loop 'fj') to the
+-- loop's local x (kept in a register) at a random iteration; the sum must be the
+-- closed form for a split at that iteration (the alias guard at the
+-- inlined CALL, point t2.inl.upv.alias: mutate.sh does not run this).
+-- The hook removes itself, so the loop runs compiled again.  Only booleans and
+-- counts that do not depend on where the signal lands are printed.
+do
+  local K = 10
+  local floor = math.floor
+  local Z = 0
+  local function ig (y) return K + y * 2 end
+  local function kz () return Z end
+  local function zref () return Z end
+  local CAP, JI, MODE = nil, nil, "frame"
+  local bad, checks, joins = 0, 0, 0
+  local function f (n)
+    local s, x = 0, 0
+    for i = 1, n do
+      x = x + 1
+      s = s + (floor(i * 0.5) - floor(i * 0.5) + ig(i))
+    end
+    return s, x
+  end
+  local function fj (n)
+    local s, x = 0, 0
+    local cap = function () return x end
+    CAP = cap
+    for i = 1, n do
+      x = x + i
+      s = s + kz()
+    end
+    CAP = nil
+    return s, x
+  end
+  local function sumto (q) return K * q + q * (q + 1) end
+  function onhook ()
+    debug.sethook()
+    local lv = 2   -- (f's frame: below the C function of the hook, if any)
+    while true do
+      local info = debug.getinfo(lv, "f")
+      if not info then return end
+      if info.func == (MODE == "join" and fj or f) then break end
+      lv = lv + 1
+    end
+    if MODE == "join" then
+      if JI or not CAP then return end
+      local i
+      for k = 1, 20 do
+        local name, v = debug.getlocal(lv, k)
+        if name == "i" then i = v end
+        if name == nil then break end
+      end
+      if i then debug.upvaluejoin(kz, 1, CAP, 1); JI = i end
+      return
+    end
+    local vals, k = {}, 1
+    while true do
+      local name, v = debug.getlocal(lv, k)
+      if not name then break end
+      if name == "(temporary)" then
+        local t = type(v)
+        if not (t == "number" or t == "nil" or t == "function") then
+          bad = bad + 1
+          if bad < 5 then print("BADTMP", k, t) end
+        end
+      elseif name ~= "(for state)" then vals[name] = v end
+      k = k + 1
+    end
+    local s, x, i = vals.s, vals.x, vals.i
+    if s and x and i then
+      checks = checks + 1
+      local ok = false
+      for q = i - 1, i do
+        if (x == q or x == q + 1) and
+           (s == sumto(q) or s == sumto(q - 1)) then ok = true end
+      end
+      if not ok then bad = bad + 1; if bad < 5 then print("BAD", i, x, s) end end
+    end
+  end
+  for r = 1, HOT do f(100); fj(100) end   -- compiled without hooks
+  tick(200, "crl", 1)
+  for r = 1, 600 do f(2000) end
+  tick(0)
+  debug.sethook()
+  print("t2-inline-frame", "checks>0", checks > 0, "bad", bad)
+  MODE, bad = "join", 0
+  local n = 2000
+  tick(200, "crl", 1)
+  for r = 1, 600 do
+    JI = nil
+    local s = fj(n)
+    if JI then
+      joins = joins + 1
+      local ok = false
+      for j = JI - 1, JI + 1 do  -- from iteration j on, kz() reads x
+        local e = 0
+        for i = 1, n do e = e + (i < j and 0 or i * (i + 1) // 2) end
+        if e == s then ok = true end
+      end
+      if not ok then bad = bad + 1; if bad < 5 then print("BADJ", r, JI, s) end end
+      debug.upvaluejoin(kz, 1, zref, 1)
+    elseif s ~= 0 then bad = bad + 1; print("BADN", r, s) end
+  end
+  tick(0)
+  debug.sethook()
+  print("t2-inline-join", "joins>0", joins > 0, "bad", bad)
+end
+
 -- Part 2: endless loops stopped by SIGALRM
 local function stopped (name, f)
   alarm(20)
