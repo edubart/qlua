@@ -369,12 +369,14 @@ JIT_STENCIL(BNOT) {
 #if !defined(JIT_ABL_NOFWD)
 
 #define FW_AUX(v1,v2,iop,fop) {  \
-  if (jit_likely(ttisinteger(v1) && ttisinteger(v2))) {  \
+  if (jit_likely((ttisinteger(v1) && ttisinteger(v2)) ||  \
+                 JIT_MUTATED("t1.fwd.pint"))) {  \
     lua_Integer r_ = iop(ivalue(v1), ivalue(v2));  \
     setivalue(JIT_vRA, r_);  \
     JIT_FWDI(r_);  \
   }  \
-  if (jit_likely(ttisfloat(v1) && ttisfloat(v2))) {  \
+  if (jit_likely((ttisfloat(v1) && ttisfloat(v2)) ||  \
+                 JIT_MUTATED("t1.fwd.pflt"))) {  \
     lua_Number r_ = fop(fltvalue(v1), fltvalue(v2));  \
     setfltvalue(JIT_vRA, r_);  \
     JIT_FWDF(r_);  \
@@ -382,7 +384,8 @@ JIT_STENCIL(BNOT) {
   ARITH_AUX(v1, v2, iop, fop) }
 
 #define FWF_AUX(v1,v2,fop) {  \
-  if (jit_likely(ttisfloat(v1) && ttisfloat(v2))) {  \
+  if (jit_likely((ttisfloat(v1) && ttisfloat(v2)) ||  \
+                 JIT_MUTATED("t1.fwd.pfltf"))) {  \
     lua_Number r_ = fop(fltvalue(v1), fltvalue(v2));  \
     setfltvalue(JIT_vRA, r_);  \
     JIT_FWDF(r_);  \
@@ -401,12 +404,12 @@ JIT_STENCIL(DIVK__fw) FWF_AUX(JIT_vRB, JIT_KC, jf_div)
 JIT_STENCIL(ADDI__fw) {
   TValue *v1 = JIT_vRB;
   lua_Integer imm = (lua_Integer)JIT_S32(SC);
-  if (jit_likely(ttisinteger(v1))) {
+  if (jit_likely(ttisinteger(v1) || JIT_MUTATED("t1.fwd.pinti"))) {
     lua_Integer r = ji_add(ivalue(v1), imm);
     setivalue(JIT_vRA, r);
     JIT_FWDI(r);
   }
-  if (ttisfloat(v1)) {
+  if (ttisfloat(v1) || JIT_MUTATED("t1.fwd.pflti")) {
     lua_Number r = jf_add(fltvalue(v1), cast_num(imm));
     setfltvalue(JIT_vRA, r);
     JIT_FWDF(r);
@@ -418,19 +421,21 @@ JIT_STENCIL(ADDI__fw) {
 #define FWC_I(name,o,expi,expf,generic)  \
 JIT_STENCIL_FI(name) {  \
   TValue *o_ = (o);  \
-  if (jit_likely(ttisinteger(o_) || JIT_MUTATED("t1.fwd.otype"))) {  \
+  if (jit_likely(ttisinteger(o_) || JIT_MUTATED("t1.fwd.oint"))) {  \
     lua_Integer x = ivalue(o_); (void)x;  \
     expi; JIT_NEXT(); }  \
-  if (ttisfloat(o_)) { lua_Number x = fltvalue(o_); (void)x;  \
+  if (ttisfloat(o_) || JIT_MUTATED("t1.fwd.oflt")) {  \
+    lua_Number x = fltvalue(o_); (void)x;  \
     lua_Number fvn = cast_num(fv); (void)fvn; expf; JIT_NEXT(); }  \
   generic }
 
 #define FWC_F(name,o,expi,expf,generic)  \
 JIT_STENCIL_FF(name) {  \
   TValue *o_ = (o);  \
-  if (jit_likely(ttisfloat(o_) || JIT_MUTATED("t1.fwd.otype"))) {  \
+  if (jit_likely(ttisfloat(o_) || JIT_MUTATED("t1.fwd.fflt"))) {  \
     lua_Number x = fltvalue(o_); expf; JIT_NEXT(); }  \
-  if (ttisinteger(o_)) { lua_Number x = cast_num(ivalue(o_));  \
+  if (ttisinteger(o_) || JIT_MUTATED("t1.fwd.fint")) {  \
+    lua_Number x = cast_num(ivalue(o_));  \
     expf; JIT_NEXT(); }  \
   generic }
 

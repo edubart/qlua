@@ -584,7 +584,8 @@ static int coderef (Comp *C, const Item *it, int h, int *rpc) {
   int kind = R_PC, t;
   Instruction i = p->code[pc];
   int ext = (C->J.pcinfo[pc].flags & PF_EXTRA) ? 1 : 0;
-  if (it->role == I_COUNT && h == JIT_HOLE_CONT) {
+  if (it->role == I_COUNT && (h == JIT_HOLE_CONT || h == JIT_HOLE_FWDI ||
+                              h == JIT_HOLE_FWDF)) {  /* (FWD: count__fw) */
     *rpc = 0;
     return R_NEXT;
   }
@@ -849,6 +850,8 @@ static void dumpcode (Comp *C, JitProto *jp, size_t codesize) {
             opnames[GET_OPCODE(p->code[item->pc])],
             jit_stname(item->st));
   }
+  for (it = 0; it < p->sizecode; it++)
+    fprintf(f, "pcmap %d %x\n", it, (unsigned)jp->pcmap[it]);
   fclose(f);
 }
 
@@ -923,86 +926,139 @@ static void freejp (JitState *js, JitProto *jp) {
 **    target, never a stub: only P's FWDI/FWDF holes reach it.  Every
 **    other way into pc+2 (jumps, returns, OSR, exits, resumption, the
 **    slow paths of P) goes to Q's regular stencil, which reads the slot.
+**    So no rule about jump targets is needed: a jump into pc+2 cannot
+**    reach the variant.
 **  - P's FWDI/FWDF paths are the int/int and float/float fast paths, so
 **    the type is known statically; the value passed is the value just
-**    stored, and nothing runs between the store and Q.
+**    stored, and nothing runs between the store and Q.  The slot holds
+**    the same value, so every non-fast path of Q reads the slots.
 **  - a missing variant (or a type the consumer does not take) resolves
 **    to CONT, i.e. Q's regular stencil (the extra argument is ignored).
-**  - stats and the stress mode (exit after every instruction) keep the
-**    plain stencils.
-** Emitter decisions with a mutation point: 'fwd.pos' (operand position
-** of the forwarded value), 'fwd.adj' (P's successor is pc+2).
+**  - LUA_JIT_STRESS=exit: P->Q through FWDI/FWDF is one step (no exit
+**    in between; the slot is stored, so an exit there would only skip
+**    the variant); Q's own continuations exit as every instruction's
+**    do, and Q's slow paths exit to the interpreter at pc+2 with the
+**    slot already stored, as from the regular stencil.
+**  - LUA_JIT_STATS: a 'count__fw<t>' item before each variant counts Q.
+** Selection goes through the tables below (JIT_ST_ constants, so that
+** stencilrefs.lua sees every variant).  Emitter decisions with a
+** mutation point: 'fwd.ptype' (FWDI goes to the int variant, FWDF to
+** the float one), 'fwd.pos' (operand position of the forwarded value),
+** 'fwd.reads' (Q reads R[A of P] at that position).  P's successor is
+** pc+2 by construction (an arithmetic CONT, coderef), not a decision.
 ** =======================================================
 */
-static int fwdstencil (int cst, const char *suffix) {
-  char name[96];
-  snprintf(name, sizeof(name), "%s__fw%s", jit_stname(cst), suffix);
-  return findstencil(name);
+#if !defined(JIT_ABL_NOFWD)
+
+enum { FP_A, FP_B, FP_C, FP_BC };  /* forwarded operand position(s) */
+
+/* producers: default stencil -> forwarding variant */
+static const short fwdprod[][2] = {
+  { JIT_ST_ADD, JIT_ST_ADD__fw }, { JIT_ST_SUB, JIT_ST_SUB__fw },
+  { JIT_ST_MUL, JIT_ST_MUL__fw }, { JIT_ST_DIV, JIT_ST_DIV__fw },
+  { JIT_ST_ADDK, JIT_ST_ADDK__fw }, { JIT_ST_SUBK, JIT_ST_SUBK__fw },
+  { JIT_ST_MULK, JIT_ST_MULK__fw }, { JIT_ST_DIVK, JIT_ST_DIVK__fw },
+  { JIT_ST_ADDI, JIT_ST_ADDI__fw }
+};
+
+/* consumers: (selected stencil, position) -> int / float variant */
+typedef struct FwdCons { short st, pos, vi, vf; } FwdCons;
+#define FWC_ARITH(OP)  \
+  { JIT_ST_##OP, FP_B, JIT_ST_##OP##__fwib, JIT_ST_##OP##__fwfb },  \
+  { JIT_ST_##OP, FP_C, JIT_ST_##OP##__fwic, JIT_ST_##OP##__fwfc },  \
+  { JIT_ST_##OP, FP_BC, JIT_ST_##OP##__fwibc, JIT_ST_##OP##__fwfbc },  \
+  { JIT_ST_##OP##K, FP_B, JIT_ST_##OP##K__fwib, JIT_ST_##OP##K__fwfb },
+#define FWC_ORD1(OP,K)  \
+  { JIT_ST_##OP##__##K, FP_A, JIT_ST_##OP##__##K##__fwia,  \
+    JIT_ST_##OP##__##K##__fwfa },  \
+  { JIT_ST_##OP##__##K, FP_B, JIT_ST_##OP##__##K##__fwib,  \
+    JIT_ST_##OP##__##K##__fwfb },
+#define FWC_IMM1(OP,K)  \
+  { JIT_ST_##OP##__##K, FP_A, JIT_ST_##OP##__##K##__fwia,  \
+    JIT_ST_##OP##__##K##__fwfa },
+#define FWC_K4(F,OP)	F(OP,k0) F(OP,k1) F(OP,k0b) F(OP,k1b)
+static const FwdCons fwdcons[] = {
+  FWC_ARITH(ADD) FWC_ARITH(SUB) FWC_ARITH(MUL) FWC_ARITH(DIV)
+  { JIT_ST_ADDI, FP_B, JIT_ST_ADDI__fwib, JIT_ST_ADDI__fwfb },
+  FWC_K4(FWC_ORD1, LT) FWC_K4(FWC_ORD1, LE)
+  FWC_K4(FWC_IMM1, LTI) FWC_K4(FWC_IMM1, LEI)
+  FWC_K4(FWC_IMM1, GTI) FWC_K4(FWC_IMM1, GEI)
+};
+#undef FWC_ARITH
+#undef FWC_ORD1
+#undef FWC_IMM1
+#undef FWC_K4
+
+
+/* position(s) of R[a] among the operands of consumer 'q' (-1: none) */
+static int fwdpos (Instruction q, int a) {
+  switch (GET_OPCODE(q)) {
+    case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: {
+      int b = GETARG_B(q) == a, c = GETARG_C(q) == a;
+      if (luaJ_mutated("fwd.reads")) b = 1;
+      return (b && c) ? FP_BC : b ? FP_B : c ? FP_C : -1;
+    }
+    case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_DIVK: case OP_ADDI:
+      return (GETARG_B(q) == a || luaJ_mutated("fwd.reads")) ? FP_B : -1;
+    case OP_LT: case OP_LE: {
+      int qa = GETARG_A(q) == a, qb = GETARG_B(q) == a;
+      if (luaJ_mutated("fwd.reads")) qa = !qb;
+      return (qa && qb) ? -1 : qa ? FP_A : qb ? FP_B : -1;
+    }
+    case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
+      return (GETARG_A(q) == a || luaJ_mutated("fwd.reads")) ? FP_A : -1;
+    default: return -1;
+  }
 }
 
 static void fwdselect (Comp *C) {
-#if !defined(JIT_ABL_NOFWD)
   const Proto *p = C->J.p;
   int n = p->sizecode, pc;
-  if (C->js->stats || C->js->stress) return;
   for (pc = 0; pc + 2 < n; pc++) {
-    Instruction i = p->code[pc], q;
-    OpCode op = GET_OPCODE(i);
-    int a = GETARG_A(i), cpc = pc + 2, cst, pst, fi, ff;
-    const char *pos;
-    char sfx[8];
-    switch (op) {
-      case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_ADDK:
-      case OP_SUBK: case OP_MULK: case OP_DIVK: case OP_ADDI: break;
-      default: continue;
-    }
-    if (C->J.pcinfo[pc].st != jit_default[op]) continue;
-    if (luaJ_mutated("fwd.adj")) cpc = pc + 1;
-    q = p->code[cpc];
-    cst = C->J.pcinfo[cpc].st;
-    if (cst == JIT_ST_exit || (C->J.pcinfo[cpc].flags & (PF_DEAD | PF_CONSUMED)))
+    int a = GETARG_A(p->code[pc]), cpc = pc + 2, cst = C->J.pcinfo[cpc].st;
+    int pst = JIT_ST_NONE, pos, k;
+    const FwdCons *fc = NULL;
+    for (k = 0; k < (int)(sizeof(fwdprod) / sizeof(fwdprod[0])); k++)
+      if (fwdprod[k][0] == C->J.pcinfo[pc].st) pst = fwdprod[k][1];
+    if (pst == JIT_ST_NONE ||
+        (C->J.pcinfo[cpc].flags & (PF_DEAD | PF_CONSUMED)))
       continue;
-    switch (GET_OPCODE(q)) {
-      case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: {
-        int b = GETARG_B(q) == a, c = GETARG_C(q) == a;
-        pos = (b && c) ? "bc" : b ? "b" : c ? "c" : NULL;
-        break;
-      }
-      case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_DIVK: case OP_ADDI:
-        pos = GETARG_B(q) == a ? "b" : NULL;
-        break;
-      case OP_LT: case OP_LE: {
-        int qa = GETARG_A(q) == a, qb = GETARG_B(q) == a;
-        pos = (qa && qb) ? NULL : qa ? "a" : qb ? "b" : NULL;
-        break;
-      }
-      case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
-        pos = GETARG_A(q) == a ? "a" : NULL;
-        break;
-      default: pos = NULL;
-    }
-    if (pos == NULL) continue;
-    if (luaJ_mutated("fwd.pos"))
-      pos = (pos[0] == 'b' && pos[1] == '\0') ? "c" : (pos[0] == 'c') ? "b" : pos;
-    snprintf(sfx, sizeof(sfx), "i%s", pos);
-    fi = fwdstencil(cst, sfx);
-    snprintf(sfx, sizeof(sfx), "f%s", pos);
-    ff = fwdstencil(cst, sfx);
-    if (fi == JIT_ST_NONE && ff == JIT_ST_NONE) continue;
-    {
-      char pn[32];
-      snprintf(pn, sizeof(pn), "%s__fw", jit_stname(C->J.pcinfo[pc].st));
-      pst = findstencil(pn);
-    }
-    if (pst == JIT_ST_NONE) continue;
+    pos = fwdpos(p->code[cpc], a);
+    if (pos < 0) continue;
+    if (luaJ_mutated("fwd.pos"))  /* b <-> c, a <-> b */
+      pos = pos == FP_B ? (isarith(GET_OPCODE(p->code[cpc])) ? FP_C : FP_A)
+          : pos == FP_C ? FP_B : pos == FP_A ? FP_B : pos;
+    for (k = 0; k < (int)(sizeof(fwdcons) / sizeof(fwdcons[0])); k++)
+      if (fwdcons[k].st == cst && fwdcons[k].pos == pos) fc = &fwdcons[k];
+    if (fc == NULL) continue;
     C->J.pcinfo[pc].st = pst;
-    C->fwd[pc] = fi;  /* stencil numbers until the layout adds the items */
-    C->fwd[n + pc] = ff;
+    /* stencil numbers until the layout adds the items */
+    C->fwd[pc] = luaJ_mutated("fwd.ptype") ? fc->vf : fc->vi;
+    C->fwd[n + pc] = luaJ_mutated("fwd.ptype") ? fc->vi : fc->vf;
   }
-#else
-  (void)C;
-#endif
 }
+
+/* lay out the forwarded consumers of producer 'pc' (after its items);
+   fwdselect left stencil numbers in C->fwd, replaced by item indices */
+static int addfwd (Comp *C, int pc) {
+  int n = C->J.p->sizecode, t;
+  for (t = 0; t < 2; t++) {
+    int f = pc + t * n, st = C->fwd[f], it = -1;
+    if (st < 0) continue;
+    if (C->js->stats)  /* counts Q, passes the value on (I_COUNT, R_NEXT) */
+      it = additem(C, t == 0 ? JIT_ST_count__fwi : JIT_ST_count__fwf,
+                   pc + 2, I_COUNT);
+    C->fwd[f] = additem(C, st, pc + 2, I_FWD);
+    if (C->fwd[f] < 0) return 0;
+    if (it >= 0) C->fwd[f] = it;
+  }
+  return 1;
+}
+
+#else
+#define fwdselect(C)	((void)(C))
+#define addfwd(C,pc)	1
+#endif
 /* }====================================================== */
 
 
@@ -1018,7 +1074,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   C.js = js;
   C.J.L = L; C.J.p = p; C.J.code = p->code; C.J.sizecode = n;
   C.J.js = js;
-  C.maxitems = 7 * n + 4;  /* (+ tier-2 probes) */
+  C.maxitems = 9 * n + 4;  /* (+ tier-2 probes) */
   C.J.pcinfo = (JitPcInfo *)calloc((size_t)n, sizeof(JitPcInfo));
   C.items = (Item *)calloc((size_t)C.maxitems, sizeof(Item));
   C.first = (int *)malloc(sizeof(int) * 6 * (size_t)n);
@@ -1057,10 +1113,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
     else js->nnative[GET_OPCODE(p->code[pc])]++;
     if (pi->post != JIT_ST_NONE)
       C.postit[pc] = additem(&C, pi->post, pc, I_POST);
-    if (C.fwd[pc] >= 0)  /* (fwdselect left stencil numbers here) */
-      C.fwd[pc] = additem(&C, C.fwd[pc], pc + 2, I_FWD);
-    if (C.fwd[n + pc] >= 0)
-      C.fwd[n + pc] = additem(&C, C.fwd[n + pc], pc + 2, I_FWD);
+    if (!addfwd(&C, pc)) goto done;
   }
   for (pc = 0; pc < n; pc++) {
     JitPcInfo *pi = &C.J.pcinfo[pc];

@@ -212,25 +212,25 @@ CMP_DEFINE(TESTSET, BODY_TESTSET)
 #define FWORD(nm,opi,opf,full,K,B)  \
 JIT_STENCIL_FI(nm##__fwia) {  \
   int cond; TValue *o = JIT_vRB;  \
-  if (jit_likely(ttisinteger(o) || JIT_MUTATED("t1.fwd.cmptype")))  \
+  if (jit_likely(ttisinteger(o) || JIT_MUTATED("t1.fwd.cmpia")))  \
     cond = opi(fv, ivalue(o));  \
   else CMP_PROTECT(cond, full(L, SRA, SRB), K);  \
   CMP_JUMP(cond, K, B); }  \
 JIT_STENCIL_FI(nm##__fwib) {  \
   int cond; TValue *o = JIT_vRA;  \
-  if (jit_likely(ttisinteger(o) || JIT_MUTATED("t1.fwd.cmptype")))  \
+  if (jit_likely(ttisinteger(o) || JIT_MUTATED("t1.fwd.cmpib")))  \
     cond = opi(ivalue(o), fv);  \
   else CMP_PROTECT(cond, full(L, SRA, SRB), K);  \
   CMP_JUMP(cond, K, B); }  \
 JIT_STENCIL_FF(nm##__fwfa) {  \
   int cond; TValue *o = JIT_vRB;  \
-  if (jit_likely(ttisfloat(o) || JIT_MUTATED("t1.fwd.cmptype")))  \
+  if (jit_likely(ttisfloat(o) || JIT_MUTATED("t1.fwd.cmpfa")))  \
     cond = opf(fv, fltvalue(o));  \
   else CMP_PROTECT(cond, full(L, SRA, SRB), K);  \
   CMP_JUMP(cond, K, B); }  \
 JIT_STENCIL_FF(nm##__fwfb) {  \
   int cond; TValue *o = JIT_vRA;  \
-  if (jit_likely(ttisfloat(o) || JIT_MUTATED("t1.fwd.cmptype")))  \
+  if (jit_likely(ttisfloat(o) || JIT_MUTATED("t1.fwd.cmpfb")))  \
     cond = opf(fltvalue(o), fv);  \
   else CMP_PROTECT(cond, full(L, SRA, SRB), K);  \
   CMP_JUMP(cond, K, B); }
