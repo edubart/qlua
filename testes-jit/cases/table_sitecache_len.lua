@@ -119,6 +119,23 @@ case("len.borders", function(it)
   return table.concat(out, " ")
 end)
 
+-- the inline '#' with a valid length hint on a table whose metatable
+-- gains and loses __len (mutant t1.len.mt: the cached absence of __len
+-- in the metatable's flags is the only thing that sends it to __len)
+case("len.metatable_hint", function(it)
+  local mt = {}
+  local t = setmetatable({}, mt)
+  for i = 1, 10 do t[i] = i end
+  local out = {}
+  for r = 1, 5 do
+    out[#out + 1] = #t               -- first: luaH_getn sets the hint
+    if r == 2 then mt.__len = function () return 42 end end
+    if r == 3 then mt.__len = nil end
+    if r == 4 then t[11] = 11 end
+  end
+  return table.concat(out, " ")
+end)
+
 case("len.metatable", function(it)
   local mt = {}
   local t = setmetatable({1, 2, 3}, mt)

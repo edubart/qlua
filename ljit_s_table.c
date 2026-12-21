@@ -531,17 +531,20 @@ JIT_STENCIL(LEN) {
     Table *h = hvalue(rb);
     Table *mt = h->metatable;
     unsigned asize = h->asize;
-    if (jit_likely(mt == NULL || (mt->flags & (1u << TM_LEN)))) {
+    if (jit_likely(mt == NULL || (mt->flags & (1u << TM_LEN)) ||
+                   JIT_MUTATED("t1.len.mt"))) {
       /* tag of array key k (1 <= k <= asize) is tags[k] */
       const lu_byte *tags = cast(lu_byte*, h->array) + sizeof(unsigned) - 1;
       unsigned limit = asize > 0 ? *lenhint(h) : 0;
       if (jit_likely(limit - 1u < asize - 1u) &&  /* 1 <= limit < asize */
-          jit_likely(!tagisempty(tags[limit]))) {
-        if (tagisempty(tags[limit + 1])) {
+          jit_likely(!tagisempty(tags[limit]) ||
+                     JIT_MUTATED("t1.len.present"))) {
+        if (tagisempty(tags[limit + 1]) || JIT_MUTATED("t1.len.next")) {
           setivalue(s2v(ra), (lua_Integer)limit);
           JIT_NEXT();
         }
-        if (limit + 1u < asize && tagisempty(tags[limit + 2])) {
+        if (limit + 1u < asize &&
+            (tagisempty(tags[limit + 2]) || JIT_MUTATED("t1.len.next2"))) {
           *lenhint(h) = limit + 1u;
           setivalue(s2v(ra), (lua_Integer)(limit + 1u));
           JIT_NEXT();
