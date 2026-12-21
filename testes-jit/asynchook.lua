@@ -133,6 +133,16 @@ scenario("byte", function (...)
   return y
 end, "c", 0, false)
 
+-- TFORCALL over the iterator of 'ipairs' (computed inline without
+-- hooks): with hooks the C function must be called (call hook)
+local ipaux = ipairs({})
+scenario("ipairs", function (...)
+  local t = {...}
+  local s = 0
+  for i, v in ipaux, t, 35 do s = s + v end
+  return s
+end, "c", 0, false)
+
 -- result forwarding (ljit.c fwdselect): the hook is set right before a
 -- chain of producers whose results go to the next instruction in a
 -- register; the call after them polls (call hook).  (A count-hook

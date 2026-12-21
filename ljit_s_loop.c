@@ -128,11 +128,82 @@ JIT_STENCIL(TFORPREP) {
 ** move the stack, run hooks or yield (finishOp resumes at the TFORLOOP,
 ** savedpc = PC1).  Then CONT = the TFORLOOP.
 */
+#if !defined(JIT_ABL_NOITER)
+/*
+** The iterator of 'ipairs' ('ipairsaux' of lbaselib.c, recognized by
+** its address) computed inline when the real call would neither run a
+** hook, nor raise "C stack overflow" (ccall), nor allocate a CallInfo
+** nor grow the stack (precallC), the state is a table and the control
+** variable an integer (else luaL_checkinteger coerces or raises).  Then
+** 'lua_geti' is luaV_fastgeti; an absent key reads nil only when no
+** '__index' can answer (luaV_finishget: the metatable's cached absence
+** flag), else the real call.  The C function's pushes (i at ra + 6, the
+** value at ra + 7) stay where the real call leaves them, the results
+** are adjusted to C values as 'moveresults' does and L->top = ra + 3 + C
+** as after the call.  ipairsaux has no GC point and cannot yield.
+*/
+LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
+
+/* address of external function 'f' (RIP-relative, like JIT_ADDR) */
+#define JIT_FNADDR(f)	({ void *v_;  \
+	__asm__("leaq %c1(%%rip), %0" : "=r"(v_) : "i"(f)); v_; })
+
+#if defined(HARDSTACKTESTS)
+#define ITER_OK		0	/* precall moves the stack at every call */
+#else
+#define ITER_OK		1
+#endif
+
+#define TFORCALL_IPAIRS  \
+  if (ITER_OK && ttislcf(s2v(ra)) &&  \
+      (fvalue(s2v(ra)) == (lua_CFunction)JIT_FNADDR(luaJ_ipairsaux) ||  \
+       JIT_MUTATED("t1.iter.ident")) &&  \
+      (L->hookmask == 0 || JIT_MUTATED("t1.iter.hook")) &&  \
+      (getCcalls(L) + 1 < LUAI_MAXCCALLS || JIT_MUTATED("t1.iter.ccalls")) &&  \
+      (ci->next != NULL || JIT_MUTATED("t1.iter.ci")) &&  \
+      (L->stack_last.p - (ra + 6) > LUA_MINSTACK ||  \
+       JIT_MUTATED("t1.iter.stack"))) {  \
+    TValue *tv = s2v(ra + 1), *cv = s2v(ra + 5);  \
+    if ((ttistable(tv) || JIT_MUTATED("t1.iter.tab")) &&  \
+        (ttisinteger(cv) || JIT_MUTATED("t1.iter.int"))) {  \
+      lua_Integer k = intop(+, ivalue(cv), 1);  \
+      Table *tab = hvalue(tv);  \
+      Table *mt;  \
+      lu_byte tag;  \
+      unsigned nres = (unsigned)JIT_U32(C), j;  \
+      __asm__("" : "+r"(nres));  /* (a plain value: no PC-relative use) */  \
+      setivalue(s2v(ra + 6), k);  /* lua_pushinteger */  \
+      luaH_fastgeti(tab, k, s2v(ra + 7), tag);  \
+      mt = tab->metatable;  \
+      if (!tagisempty(tag)) {  /* two results: k, v */  \
+        setivalue(s2v(ra + 3), k);  \
+        if (nres >= 2) { setobjs2s(L, ra + 4, ra + 7); }  \
+        j = 2;  \
+      }  \
+      else if (mt == NULL || (mt->flags & (1u << TM_INDEX)) ||  \
+               JIT_MUTATED("t1.iter.mt")) {  \
+        setnilvalue(s2v(ra + 7));  /* luaV_finishget: no '__index' */  \
+        setnilvalue(s2v(ra + 3));  /* one result: nil */  \
+        j = 1;  \
+      }  \
+      else goto slow;  \
+      for (; j < nres; j++)  /* complete missing results with nil */  \
+        setnilvalue(s2v(ra + 3 + j));  \
+      L->top.p = ra + 3 + nres;  \
+      JIT_NEXT();  \
+    }  \
+  }  \
+ slow:
+#else
+#define TFORCALL_IPAIRS
+#endif
+
 JIT_STENCIL(TFORCALL) {
   StkId ra = JIT_RA;
   setobjs2s(L, ra + 5, ra + 3);  /* copy the control variable */
   setobjs2s(L, ra + 4, ra + 1);  /* copy state */
   setobjs2s(L, ra + 3, ra);  /* copy function */
+  TFORCALL_IPAIRS
   L->top.p = ra + 3 + 3;
   JIT_SAVEPC();
   luaD_call(L, ra + 3, (int)JIT_U32(C));
