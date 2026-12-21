@@ -11,6 +11,8 @@
 **     where v = S + A is absolute; returns 0 when 'v' does not fit
 **   jit_arch_veneer(at, target): far jump to 'target' at 'at'
 **   jit_arch_flush(p, n): make new code visible to instruction fetch
+**   jit_arch_nops(p, n): fill n bytes with no-op instructions (padding
+**     that execution may fall through)
 **   luaJ_enter_asm(L, ci, base, target): normal-ABI trampoline into
 **     compiled code; saves the callee-saved registers, pins L/ci/base in
 **     the stencil registers (r12/r13/r14) and calls 'target'; returns
@@ -64,6 +66,28 @@ static void jit_arch_veneer (unsigned char *at, const void *target) {
   uint64_t t = (uint64_t)(uintptr_t)target;
   memcpy(at, op, 6);
   memcpy(at + 6, &t, 8);
+}
+
+
+/* fill 'n' bytes at 'p' with as few NOP instructions as possible
+   (recommended multi-byte forms, valid on every x86-64 CPU) */
+static void jit_arch_nops (unsigned char *p, size_t n) {
+  static const unsigned char nop[9][9] = {
+    { 0x90 },
+    { 0x66, 0x90 },
+    { 0x0f, 0x1f, 0x00 },
+    { 0x0f, 0x1f, 0x40, 0x00 },
+    { 0x0f, 0x1f, 0x44, 0x00, 0x00 },
+    { 0x66, 0x0f, 0x1f, 0x44, 0x00, 0x00 },
+    { 0x0f, 0x1f, 0x80, 0x00, 0x00, 0x00, 0x00 },
+    { 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00 },
+    { 0x66, 0x0f, 0x1f, 0x84, 0x00, 0x00, 0x00, 0x00, 0x00 },
+  };
+  while (n > 0) {
+    size_t k = n > 9 ? 9 : n;
+    memcpy(p, nop[k - 1], k);
+    p += k; n -= k;
+  }
 }
 
 

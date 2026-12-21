@@ -151,12 +151,16 @@ JIT_STENCIL(CALL__self) {
 ** (recognized by address, see lmathlib.c) and the argument is a number,
 ** compute the result inline, exactly as the C function would (same
 ** result type and value; floor of a float outside the integer range
-** stays a float: slow path).  Not with hooks (the call hook must run).
+** stays a float: slow path).  string.char (lstrlib.c) of an integer in
+** [0, 255] is the pre-interned one-byte string (no allocation, no GC
+** step); any other argument (float, string, out of range) takes the
+** call, which converts or raises the C function's error.  Not with hooks (the call hook must run).
 ** Like a C call with one result, it leaves L->top = ra + 1.
 */
 LUAI_FUNC int luaJ_math_abs (lua_State *L);
 LUAI_FUNC int luaJ_math_floor (lua_State *L);
 LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
+LUAI_FUNC int luaJ_str_char (lua_State *L);
 
 /* address of external function 'f' (RIP-relative, like JIT_ADDR) */
 #define JIT_FNADDR(f)	({ void *v_;  \
@@ -195,6 +199,14 @@ LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
         setivalue(f, n);  \
       }  \
       else if (ttisfloat(x)) { setfltvalue(f, __builtin_fabs(fltvalue(x))); }  \
+      else goto slow;  \
+    }  \
+    else if (fn == JIT_FNADDR(luaJ_str_char)) {  \
+      /* the one-byte strings are pre-interned and never collected */  \
+      if (ttisinteger(x) &&  \
+          l_castS2U(ivalue(x)) <= (lua_Unsigned)UCHAR_MAX) {  \
+        setsvalue(L, f, G(L)->onechar[ivalue(x)]);  \
+      }  \
       else goto slow;  \
     }  \
     else goto slow;  \
@@ -322,6 +334,46 @@ JIT_STENCIL(TAILCALL) {
 JIT_STENCIL(TAILCALL__b0) {
   TAILCALL_BODY(1)
 }
+
+
+/*
+** TAILCALL with a fixed small B (NB - 1 arguments, 0 to 3) from a
+** function that is not vararg (C == 0) and has no upvalues to close
+** (k == 0), checked by the selector: the moves are unrolled and, as in
+** CALL, a call passing at least numparams arguments enters past the
+** callee's prologue (I21); otherwise the prologue completes the missing
+** parameters from L->top.  Everything else as TAILCALL.
+*/
+#define TAILCALL_FIX(nb)  \
+  StkId ra = JIT_RA;  \
+  TValue *f = s2v(ra);  \
+  if (CALL_FASTOK && jit_likely(ttisLclosure(f))) {  \
+    Proto *p = clLvalue(f)->p;  \
+    void *entry = p->jit_entry;  \
+    if (jit_likely(entry != NULL &&  \
+        (char *)L->stack_last.p - (char *)(ra + (nb)) >  \
+        (ptrdiff_t)p->maxstacksize * (ptrdiff_t)sizeof(StackValue))) {  \
+      StkId func = ci->func.p;  \
+      int i;  \
+      for (i = 0; i < (nb); i++)  /* move down function and arguments */  \
+        setobjs2s(L, func + i, ra + i);  \
+      ci->top.p = func + 1 + p->maxstacksize;  \
+      ci->u.l.savedpc = p->code;  \
+      ci->callstatus = (ci->callstatus & ~MAX_CCMT) | CIST_TAIL;  \
+      L->top.p = func + (nb);  \
+      if (jit_likely(p->numparams < (nb)))  \
+        JIT_JUMP((char *)entry + JIT_U32(ESKIP));  \
+      JIT_JUMP(entry);  /* completes missing parameters */  \
+    }  \
+  }  \
+  L->top.p = ra + (nb);  \
+  JIT_SAVEPC();  \
+  JIT_MUSTTAIL return luaJ_h_tailslow(L, ci, base, ra, (nb), 0);
+
+JIT_STENCIL(TAILCALL__f1) { TAILCALL_FIX(1) }
+JIT_STENCIL(TAILCALL__f2) { TAILCALL_FIX(2) }
+JIT_STENCIL(TAILCALL__f3) { TAILCALL_FIX(3) }
+JIT_STENCIL(TAILCALL__f4) { TAILCALL_FIX(4) }
 
 
 /*

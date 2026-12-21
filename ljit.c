@@ -125,12 +125,50 @@ static int envint (const char *name, int def) {
 /* default stencil of each opcode ('jit_st_<OPNAME>'), or JIT_ST_NONE */
 static int jit_default[NUM_OPCODES];
 
+#define jit_stname(i)	(jit_stencil_nblob + jit_stencil_noff[i])
+
+/* 1 when the names are in strcmp order (ljitgen sorts them) */
+static int jit_namesorted;
+
 static int findstencil (const char *name) {
   int i;
+  if (jit_namesorted) {
+    int lo = 0, hi = JIT_NSTENCILS - 1;
+    while (lo <= hi) {
+      int mid = (lo + hi) / 2;
+      int c = strcmp(jit_stname(mid), name);
+      if (c == 0) return mid;
+      else if (c < 0) lo = mid + 1;
+      else hi = mid - 1;
+    }
+    return JIT_ST_NONE;
+  }
   for (i = 0; i < JIT_NSTENCILS; i++)
-    if (strcmp(jit_stencil_names[i], name) == 0)
+    if (strcmp(jit_stname(i), name) == 0)
       return i;
   return JIT_ST_NONE;
+}
+
+
+/*
+** Expand the packed generated table of 'set' into its JitStencil array
+** (idempotent and process-wide, like 'jit_default').
+*/
+static void expandset (const JitStencilSet *set) {
+  int i, sorted = 1;
+  for (i = 0; i < JIT_NSTENCILS; i++) {
+    const JitStencilRec *r = &set->rec[i];
+    JitStencil *s = &set->st[i];
+    s->code = set->code + r->code;
+    s->rel = set->rel + r->rel;
+    s->size = r->size;
+    s->nrel = r->nrel;
+    s->tail_hole = r->tail_hole;
+    s->csize = r->csize;
+    if (i > 0 && strcmp(jit_stname(i - 1), jit_stname(i)) >= 0)
+      sorted = 0;
+  }
+  jit_namesorted = sorted;
 }
 
 
@@ -155,6 +193,7 @@ void luaJ_initstate (lua_State *L) {
   js->dump = getenv("LUA_JIT_DUMP");
   if (js->dump != NULL && *js->dump == '\0') js->dump = NULL;
   js->set = &jit_base_set;
+  expandset(js->set);
   for (op = 0; op < NUM_OPCODES; op++)  /* idempotent, process-wide */
     jit_default[op] = findstencil(opnames[op]);
   g->jit = js;
@@ -382,6 +421,17 @@ static int setprot (JitState *js, uint32_t off, size_t size, int prot) {
 #define PF_CONSUMED	1	/* fused into pc-1: out-of-line standalone */
 #define PF_DEAD		2	/* EXTRAARG: never entered */
 #define PF_EXTRA	4	/* instruction uses the next EXTRAARG */
+#define PF_LOOPHEAD	8	/* target of a back edge (aligned) */
+
+/*
+** Loop heads (targets of back edges) start at a LOOP_ALIGN boundary when
+** that takes at most LOOP_MAXPAD bytes of padding: one multi-byte NOP,
+** run once per loop entry (M10: heapsort -1.5% cycles; a larger pad
+** costs more than it saves on short loops entered often, e.g. fannkuch).
+** Tier-2 code does its own layout.
+*/
+#define LOOP_ALIGN	16
+#define LOOP_MAXPAD	8
 
 /* code references (what a code hole points to) */
 enum { R_PC, R_XSTUB, R_XCSTUB, R_POST, R_NEXT };
@@ -971,7 +1021,7 @@ static void dumpcode (Comp *C, JitProto *jp, size_t codesize) {
     fprintf(f, "%6x %4u cold %6x %4u  pc %3d %-8s %s\n", item->off,
             item->size, item->coff, s->csize, item->pc,
             opnames[GET_OPCODE(p->code[item->pc])],
-            jit_stencil_names[item->st]);
+            jit_stname(item->st));
   }
   fclose(f);
 }
@@ -1054,10 +1104,25 @@ static int compile (lua_State *L, JitState *js, Proto *p,
     if (C.J.pcinfo[pc].flags & PF_DEAD) C.first[pc] = C.first[pc - 1];
     lua_assert(C.first[pc] >= 0);
   }
+  /* loop heads: targets of back edges */
+  for (pc = 0; pc < n; pc++) {
+    OpCode op = GET_OPCODE(p->code[pc]);
+    int t;
+    if (C.J.pcinfo[pc].flags & PF_DEAD || isarith(op)) continue;
+    t = branchtarget(p, pc);
+    if (t >= 0 && t <= pc && !(C.J.pcinfo[t].flags & PF_DEAD))
+      C.J.pcinfo[t].flags |= PF_LOOPHEAD;
+  }
   /* pass 1: sizes and offsets */
   codesize = 0;
   for (it = 0; it < C.nitems; it++) {
     const JitStencil *s = &js->set->st[C.items[it].st];
+    int ipc = C.items[it].pc;
+    if (it > 0 && C.first[ipc] == it &&
+        (C.J.pcinfo[ipc].flags & PF_LOOPHEAD)) {
+      size_t pad = (size_t)(-codesize) & (LOOP_ALIGN - 1);
+      if (pad <= LOOP_MAXPAD) codesize += pad;  /* one NOP at most */
+    }
     C.items[it].off = (uint32_t)codesize;
     C.items[it].size = s->size - (strippable(&C, it) ? 5 : 0);
     codesize += C.items[it].size;
@@ -1099,8 +1164,12 @@ static int compile (lua_State *L, JitState *js, Proto *p,
   if (!setprot(js, jp->codeoff, codesize, PROT_READ | PROT_WRITE))
     goto done;
   ok = 1;
-  for (it = 0; it < C.nitems && ok; it++)
+  for (it = 0; it < C.nitems && ok; it++) {
+    uint32_t prevend = it > 0 ? C.items[it - 1].off + C.items[it - 1].size : 0;
+    if (it > 0 && C.items[it].off > prevend)  /* loop-head padding */
+      jit_arch_nops(jp->code + prevend, C.items[it].off - prevend);
     ok = patchitem(&C, jp, it);
+  }
   if (ok)  /* pad the tail with int3 */
     memset(jp->code + coldend, 0xcc, codesize - coldend);
   jit_arch_flush(jp->code, codesize);
@@ -1244,14 +1313,6 @@ const JitStencil *luaJ_stencil (lua_State *L, int st) {
 }
 
 int luaJ_findstencil (const char *name) {
-  int lo = 0, hi = JIT_NSTENCILS - 1;
-  while (lo <= hi) {  /* names are sorted (ljitgen) */
-    int mid = (lo + hi) / 2;
-    int c = strcmp(jit_stencil_names[mid], name);
-    if (c == 0) return mid;
-    else if (c < 0) lo = mid + 1;
-    else hi = mid - 1;
-  }
   return findstencil(name);
 }
 

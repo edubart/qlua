@@ -328,6 +328,16 @@ static int str_char (lua_State *L) {
 }
 
 
+#if defined(LUA_USE_JIT)
+/*
+** Compiled calls (ljit_s_call.c, CALL__intr1) recognize this function by
+** address and compute 'string.char(c)' inline for an integer 'c' in
+** [0, 255] (a pre-interned 'onechar' string); internal alias, not API.
+*/
+LUAI_FUNC int luaJ_str_char (lua_State *L) __attribute__((alias("str_char")));
+#endif
+
+
 /*
 ** Buffer to store the result of 'string.dump'. It must be initialized
 ** after the call to 'lua_dump', to ensure that the function is on the
@@ -489,7 +499,48 @@ static const luaL_Reg stringmetamethods[] = {
 #define CAP_POSITION	(-2)
 
 
+/*
+** Character classes. Under glibc the <ctype.h> predicates are lookups
+** in the per-thread table of the current locale ('*__ctype_b_loc()'),
+** reached through a call for every character. A match runs no Lua
+** code, so the locale cannot change during it: the table pointer is
+** read once ('ms_setctype', at the start of each search and again
+** after any Lua code ran) and the tests index it directly, with the
+** same bits the glibc macros test (same results in every locale).
+** Elsewhere the tests are the plain <ctype.h> calls.
+*/
+#if defined(__GLIBC__) && defined(_ISbit)
+#define MS_CTYPEDECL	const unsigned short *ctab;
+#define ms_setctype(ms)	((ms)->ctab = *__ctype_b_loc())
+#define ms_ct(ms,c,b)	((ms)->ctab[c] & (unsigned short)(b))
+#define ms_isalpha(ms,c)	ms_ct(ms,c,_ISalpha)
+#define ms_iscntrl(ms,c)	ms_ct(ms,c,_IScntrl)
+#define ms_isdigit(ms,c)	ms_ct(ms,c,_ISdigit)
+#define ms_isgraph(ms,c)	ms_ct(ms,c,_ISgraph)
+#define ms_islower(ms,c)	ms_ct(ms,c,_ISlower)
+#define ms_ispunct(ms,c)	ms_ct(ms,c,_ISpunct)
+#define ms_isspace(ms,c)	ms_ct(ms,c,_ISspace)
+#define ms_isupper(ms,c)	ms_ct(ms,c,_ISupper)
+#define ms_isalnum(ms,c)	ms_ct(ms,c,_ISalnum)
+#define ms_isxdigit(ms,c)	ms_ct(ms,c,_ISxdigit)
+#else
+#define MS_CTYPEDECL	/* empty */
+#define ms_setctype(ms)	((void)0)
+#define ms_isalpha(ms,c)	((void)(ms), isalpha(c))
+#define ms_iscntrl(ms,c)	((void)(ms), iscntrl(c))
+#define ms_isdigit(ms,c)	((void)(ms), isdigit(c))
+#define ms_isgraph(ms,c)	((void)(ms), isgraph(c))
+#define ms_islower(ms,c)	((void)(ms), islower(c))
+#define ms_ispunct(ms,c)	((void)(ms), ispunct(c))
+#define ms_isspace(ms,c)	((void)(ms), isspace(c))
+#define ms_isupper(ms,c)	((void)(ms), isupper(c))
+#define ms_isalnum(ms,c)	((void)(ms), isalnum(c))
+#define ms_isxdigit(ms,c)	((void)(ms), isxdigit(c))
+#endif
+
+
 typedef struct MatchState {
+  MS_CTYPEDECL  /* character-class table of the current locale */
   const char *src_init;  /* init of source string */
   const char *src_end;  /* end ('\0') of source string */
   const char *p_end;  /* end ('\0') of pattern */
@@ -566,19 +617,19 @@ static const char *classend (MatchState *ms, const char *p) {
 #define asciilower(cl)	((unsigned)((cl) - 'a') <= (unsigned)('z' - 'a'))
 
 
-static l_inline int match_class (int c, int cl) {
+static l_inline int match_class (const MatchState *ms, int c, int cl) {
   int res;
   switch (asciilower(cl) ? cl : tolower(cl)) {
-    case 'a' : res = isalpha(c); break;
-    case 'c' : res = iscntrl(c); break;
-    case 'd' : res = isdigit(c); break;
-    case 'g' : res = isgraph(c); break;
-    case 'l' : res = islower(c); break;
-    case 'p' : res = ispunct(c); break;
-    case 's' : res = isspace(c); break;
-    case 'u' : res = isupper(c); break;
-    case 'w' : res = isalnum(c); break;
-    case 'x' : res = isxdigit(c); break;
+    case 'a' : res = ms_isalpha(ms, c); break;
+    case 'c' : res = ms_iscntrl(ms, c); break;
+    case 'd' : res = ms_isdigit(ms, c); break;
+    case 'g' : res = ms_isgraph(ms, c); break;
+    case 'l' : res = ms_islower(ms, c); break;
+    case 'p' : res = ms_ispunct(ms, c); break;
+    case 's' : res = ms_isspace(ms, c); break;
+    case 'u' : res = ms_isupper(ms, c); break;
+    case 'w' : res = ms_isalnum(ms, c); break;
+    case 'x' : res = ms_isxdigit(ms, c); break;
     case 'z' : res = (c == 0); break;  /* deprecated option */
     default: return (cl == c);
   }
@@ -593,26 +644,26 @@ static l_inline int match_class (int c, int cl) {
 ** same <ctype.h> functions 'match_class' uses (same locale behavior).
 */
 #define CLASSSCAN(test)  \
-  if (pos == want) { while (s < e && test(cast_uchar(*s))) s++; }  \
-  else { while (s < e && !test(cast_uchar(*s))) s++; }  \
+  if (pos == want) { while (s < e && test(ms, cast_uchar(*s))) s++; }  \
+  else { while (s < e && !test(ms, cast_uchar(*s))) s++; }  \
   return s;
 
-#define iszeroc(c)	((c) == 0)
+#define iszeroc(ms,c)	((c) == 0)
 
-static const char *classscan (const char *s, const char *e, int cl,
-                              int want) {
+static const char *classscan (const MatchState *ms, const char *s,
+                              const char *e, int cl, int want) {
   int pos = (asciilower(cl) || islower(cl));
   switch (asciilower(cl) ? cl : tolower(cl)) {
-    case 'a' : CLASSSCAN(isalpha)
-    case 'c' : CLASSSCAN(iscntrl)
-    case 'd' : CLASSSCAN(isdigit)
-    case 'g' : CLASSSCAN(isgraph)
-    case 'l' : CLASSSCAN(islower)
-    case 'p' : CLASSSCAN(ispunct)
-    case 's' : CLASSSCAN(isspace)
-    case 'u' : CLASSSCAN(isupper)
-    case 'w' : CLASSSCAN(isalnum)
-    case 'x' : CLASSSCAN(isxdigit)
+    case 'a' : CLASSSCAN(ms_isalpha)
+    case 'c' : CLASSSCAN(ms_iscntrl)
+    case 'd' : CLASSSCAN(ms_isdigit)
+    case 'g' : CLASSSCAN(ms_isgraph)
+    case 'l' : CLASSSCAN(ms_islower)
+    case 'p' : CLASSSCAN(ms_ispunct)
+    case 's' : CLASSSCAN(ms_isspace)
+    case 'u' : CLASSSCAN(ms_isupper)
+    case 'w' : CLASSSCAN(ms_isalnum)
+    case 'x' : CLASSSCAN(ms_isxdigit)
     case 'z' : CLASSSCAN(iszeroc)
     default: {
       if (want) { while (s < e && cast_uchar(*s) == cl) s++; }
@@ -623,7 +674,8 @@ static const char *classscan (const char *s, const char *e, int cl,
 }
 
 
-static int matchbracketclass (int c, const char *p, const char *ec) {
+static int matchbracketclass (const MatchState *ms, int c, const char *p,
+                              const char *ec) {
   int sig = 1;
   if (*(p+1) == '^') {
     sig = 0;
@@ -632,7 +684,7 @@ static int matchbracketclass (int c, const char *p, const char *ec) {
   while (++p < ec) {
     if (*p == L_ESC) {
       p++;
-      if (match_class(c, cast_uchar(*p)))
+      if (match_class(ms, c, cast_uchar(*p)))
         return sig;
     }
     else if ((*(p+1) == '-') && (p+2 < ec)) {
@@ -654,8 +706,8 @@ static int singlematch (MatchState *ms, const char *s, const char *p,
     int c = cast_uchar(*s);
     switch (*p) {
       case '.': return 1;  /* matches any char */
-      case L_ESC: return match_class(c, cast_uchar(*(p+1)));
-      case '[': return matchbracketclass(c, p, ep-1);
+      case L_ESC: return match_class(ms, c, cast_uchar(*(p+1)));
+      case '[': return matchbracketclass(ms, c, p, ep-1);
       default:  return (cast_uchar(*p) == c);
     }
   }
@@ -694,9 +746,9 @@ static ptrdiff_t itemspan (MatchState *ms, const char *s, const char *p,
     return 0;
   switch (*p) {
     case '.': return e - s;
-    case L_ESC: return classscan(s, e, cast_uchar(*(p+1)), 1) - s;
+    case L_ESC: return classscan(ms, s, e, cast_uchar(*(p+1)), 1) - s;
     case '[': {
-      while (q < e && matchbracketclass(cast_uchar(*q), p, ep-1))
+      while (q < e && matchbracketclass(ms, cast_uchar(*q), p, ep-1))
         q++;
       return q - s;
     }
@@ -810,8 +862,8 @@ static const char *match (MatchState *ms, const char *s, const char *p) {
               luaL_error(ms->L, "missing '[' after '%%f' in pattern");
             ep = classend(ms, p);  /* points to what is next */
             previous = (s == ms->src_init) ? '\0' : *(s - 1);
-            if (!matchbracketclass(cast_uchar(previous), p, ep - 1) &&
-               matchbracketclass(cast_uchar(*s), p, ep - 1)) {
+            if (!matchbracketclass(ms, cast_uchar(previous), p, ep - 1) &&
+               matchbracketclass(ms, cast_uchar(*s), p, ep - 1)) {
               p = ep; goto init;  /* return match(ms, s, ep); */
             }
             s = NULL;  /* match failed */
@@ -937,9 +989,9 @@ static const char *skipnomatch (MatchState *ms, const char *s,
   const char *e = ms->src_end;
   switch (*p) {
     case '.': return s;
-    case L_ESC: return classscan(s, e, cast_uchar(*(p + 1)), 0);
+    case L_ESC: return classscan(ms, s, e, cast_uchar(*(p + 1)), 0);
     case '[': {
-      while (s < e && !matchbracketclass(cast_uchar(*s), p, ep - 1)) s++;
+      while (s < e && !matchbracketclass(ms, cast_uchar(*s), p, ep - 1)) s++;
       return s;
     }
     default: {
@@ -1069,6 +1121,7 @@ static void prepstate (MatchState *ms, lua_State *L,
   ms->src_init = s;
   ms->src_end = s + ls;
   ms->p_end = p + lp;
+  ms_setctype(ms);
 }
 
 
@@ -1169,6 +1222,7 @@ static int gmatch_aux (lua_State *L) {
   const char *src;
   const char *fp = NULL, *fep = NULL;
   gm->ms.L = L;
+  ms_setctype(&gm->ms);  /* Lua code may have changed the locale */
   if (gm->src < gm->ms.src_end)
     fp = firstitem(&gm->ms, gm->p, &fep);
   for (src = gm->src; src <= gm->ms.src_end; src++) {
@@ -1322,7 +1376,7 @@ static int str_gsub (lua_State *L) {
        the set) cannot change: decide the set once per character value */
     int c;
     for (c = 0; c <= UCHAR_MAX; c++)
-      cset[c] = cast_byte(matchbracketclass(c, fp, fep - 1));
+      cset[c] = cast_byte(matchbracketclass(&ms, c, fp, fep - 1));
     usecset = 1;
   }
   while (n < max_s) {
@@ -1342,6 +1396,8 @@ static int str_gsub (lua_State *L) {
     if ((e = match(&ms, src, p)) != NULL && e != lastmatch) {  /* match? */
       n++;
       changed = add_value(&ms, &b, src, e, tr) || changed;
+      if (tr == LUA_TFUNCTION || tr == LUA_TTABLE)
+        ms_setctype(&ms);  /* Lua code may have changed the locale */
       src = lastmatch = e;
     }
     else if (src < ms.src_end)  /* otherwise, skip one character */
