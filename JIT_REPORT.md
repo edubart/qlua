@@ -5,7 +5,7 @@ Copy-and-patch JIT for Lua 5.5. This file describes the current state of branch 
 ## Summary (2026-12-21, morning)
 
 - The JIT is 2.19x stock Lua 5.5.1 and 0.58x LuaJIT 2.1 over 44 programs (geomean, wall time). The goal of 1.0x LuaJIT is not reached.
-- Since the cleanup the ratio went from 0.53 to 0.58 in five rounds. Every kept mechanism passed the breadth rule; about two thirds of what was built was reverted or parked for helping too few programs.
+- Since the cleanup the ratio went from 0.53 to 0.58 in six rounds. Every kept mechanism passed the breadth rule; about two thirds of what was built was reverted or parked for helping too few programs.
 - Correctness is the strongest part: `testes-jit/check.sh --full` passes on the final tree (98 mutation points, none surviving), the upstream suite passes in four modes, 900,000 generated programs matched stock in four modes each (180,000 of them on the final tree), and an independent review of the night's code found two differences from stock, both fixed.
 - Upstream files carry +213 / -4 lines in 10 files.
 - The night's measurements say what the gap is made of: values kept boxed in the Lua stack between instructions, and real frames for every call. Closing it needs values in registers across whole loops and calls, which is the work the cleanup removed as benchmark-specific and which has to be rebuilt in a general form. See "Why parity was not reached".
@@ -42,13 +42,13 @@ Programs at or above LuaJIT in the final table: binarytrees (1.08x), closures (1
 
 The distance is not spread evenly. On programs that are mostly tables, strings and library calls the JIT is at 0.6x to 1.4x of LuaJIT. On numeric code with objects it is at 0.04x to 0.25x (matrixlib, spectralnorm, raytrace, bounce, nbody), and those programs pull the geomean down. There LuaJIT keeps numbers unboxed in registers across a whole trace, inlines calls, and removes temporary allocations. Tier 1 stores every result to the Lua stack as a boxed value and builds a real frame for every call.
 
-Five rounds measured where tier 1's time goes, and several plausible ideas turned out wrong:
+Six rounds measured where tier 1's time goes, and several plausible ideas turned out wrong:
 
 - Removing instructions or branches does not pay. Call-heavy and arithmetic code already retires 5-6 instructions per cycle with almost no branch misses.
 - Removing type checks while values stay in memory does not pay. Tier S did exactly that and gained about 1% (see "Tier S").
 - The per-site table caches hit 99% of the time; the table misses are rehash, resize and GC work that must stay stock's.
 - A call and return is about 50 micro-ops and near the floor for a real frame. Guessing the `CallInfo` address to shorten the load chain gained nothing even at a 100% hit rate.
-- Passing one result in a register to the next instruction does pay where it applies: 3-10% on four arithmetic programs (round R5). Passing a value loaded from a table the same way gained nothing.
+- Passing one result in a register to the next instruction does pay where it applies: 3-10% on four arithmetic programs (round R5). Passing a value loaded from a table the same way gained nothing, and extending it to returns, stores and chains of arithmetic added 0.1% (round R6). One hop at a time is close to exhausted.
 
 Together these say the remaining cost is structural: one-instruction stencils with the stack as the only state between them. What it takes to move the numeric and object-heavy programs:
 
@@ -144,9 +144,9 @@ Measured by ablation on the 32 studied programs before removal:
 
 Two real bugs found by an earlier audit were in the reverted runtime code (a crash in a `table.concat` fast path and heap corruption in the pool allocator).
 
-## Rounds R1 to R5 (2026-12-21)
+## Rounds R1 to R6 (2026-12-21)
 
-Each round: several tracks in separate worktrees, then an integrator who did not write the code applies the breadth rule per mechanism through its ablation switch, runs the mutation gate and the full checks, and decides what merges. Results per round are in `bench/results/r1..r5(.md, -wall.md, -profile.md)`.
+Each round: several tracks in separate worktrees, then an integrator who did not write the code applies the breadth rule per mechanism through its ablation switch, runs the mutation gate and the full checks, and decides what merges. Results per round are in `bench/results/r1..r5(.md, -wall.md, -profile.md)`; round R6 kept nothing and has no results file.
 
 Kept:
 
@@ -177,6 +177,7 @@ Reverted or parked, with the reason:
 | R3 | inline `#t`, lean helpers for integer and string key insertion | below 1% together |
 | R4 | `CallInfo` address speculation (guess the neighbour, verify against the loaded link) | no gain even at 100% hit rate; hit rate under 12% on most programs |
 | R5 | forwarding a value loaded from a table or upvalue into a comparison or table access | geomean -0.26%, no program at 3%; `parked/r5-fwd-load` |
+| R6 | more forwarding consumers after arithmetic: `return a + b`, storing the result into a table or upvalue, chains (`a*i+b`) | return: about 1% on fib and closures; sets and chains together geomean -0.1% (spectralnorm -3.5%, nbody -3.2%, bounce -1.6%); kept as patches on `parked/r6-fwd-consumers` |
 
 Two things caught at integration that the tracks' own checks had passed:
 
@@ -233,7 +234,6 @@ Test gaps left open: no case compares GC pacing with stock (it would fail today 
 ## Open items
 
 - Loops closed by a conditional jump (`repeat ... until`) in a function entered once are never compiled.
-- Forwarding chains (a forwarded instruction forwarding its own result, as in `a*i+b`) are not built.
 - A build-wide alignment rule for the interpreter's C functions would make 2-3% comparisons less sensitive to layout. Not tried.
 - Portability inventory done (stencil sources compile for arm64 and riscv64 with small shims; GCC 16 has no `preserve_none` on riscv64). Backends not started; deferred until the architecture is settled.
 - Branches: `jit` is the working branch with its full history. `jit-clean` holds the same tree as a short series of commits. Parked experiments are under `parked/`.
