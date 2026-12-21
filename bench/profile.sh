@@ -8,8 +8,8 @@
 # it is never profiled or tuned against), with the JIT on:
 #  1. perf record -e cycles:u (cpu_core PMU) with LUA_JIT_DUMP, then every
 #     sample is attributed to a category (bench/lib/profile.lua): the
-#     interpreter, tier-1 code by opcode family, tier-2 regions, recursion
-#     tier, JIT helpers, the compiler, and runtime subsystems (GC, alloc,
+#     interpreter, tier-1 code by opcode family, tier-2 regions, JIT
+#     helpers, the compiler, and runtime subsystems (GC, alloc,
 #     tables, strings, string library, C calls, other libraries, libc, rest);
 #  2. a LUA_JIT_STATS=1 run: top 5 opcodes by tier-1 executions, tier-2
 #     candidates/compiled/rejected with the reasons.

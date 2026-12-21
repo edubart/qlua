@@ -6,7 +6,7 @@
 --
 -- attr: WORKDIR holds 'script.txt' (perf script -F ip,sym,dso
 -- --show-mmap-events of one run with LUA_JIT_DUMP=WORKDIR/dump), the dump
--- (tier-1 '<n>.txt' item lists, 'regions.txt' for tier-2/recursion code),
+-- (tier-1 '<n>.txt' item lists, 'regions.txt' for tier-2 code),
 -- 'stats.txt' (stderr of a LUA_JIT_STATS=1 run) and 'name' (suite/bench).
 -- Every sample is put in one category (CATS). Symbols of the lua binary are
 -- mapped to their source file by scanning SRCDIR/*.c for definitions.
@@ -22,7 +22,6 @@ local CATS = {
   { "t1.move", "tier-1 code: moves, loads, upvalues" },
   { "t1.other", "tier-1 code: other (CLOSURE, CONCAT, CLOSE, probes, ...)" },
   { "t2", "tier-2 region code" },
-  { "rec", "recursion-tier code" },
   { "jit.other", "JIT code that is in no dump (freed or unknown)" },
   { "helpers", "JIT slow-path helpers (luaJ_h_*) and entry/exit/intrinsics" },
   { "compiler", "the JIT compiler itself" },
@@ -156,7 +155,7 @@ local function jitranges(dump)
       local kind, addr, size = l:match("^(%S+) 0x(%x+) (%d+)")
       if kind then
         local a = tonumber(addr, 16)
-        items[#items + 1] = { a, a + tonumber(size), kind == "rec" and "rec" or "t2" }
+        items[#items + 1] = { a, a + tonumber(size), "t2" }
       end
     end
     rf:close()
@@ -260,7 +259,7 @@ end
 
 local function parsestats(path)
   local s = readfile(path) or ""
-  local ops, rejects, t2line, recline = {}, {}, nil, nil
+  local ops, rejects, t2line = {}, {}, nil
   for l in s:gmatch("[^\n]+") do
     local op, comp, nat, ex = l:match("^%[jit%] (%u[%w_]*)%s+(%d+)%s+(%d+)%s+(%d+)$")
     if op then ops[#ops + 1] = { op, tonumber(nat), tonumber(ex) } end
@@ -272,10 +271,9 @@ local function parsestats(path)
       r[#r + 1] = line
     end
     if l:match("^%[jit%] tier2: candidates") then t2line = l:gsub("^%[jit%] tier2: ", "") end
-    if l:match("^%[jit%] rec:") then recline = l:gsub("^%[jit%] rec: ", "") end
   end
   table.sort(ops, function(a, b) return a[2] > b[2] end)
-  return ops, rejects, t2line, recline
+  return ops, rejects, t2line
 end
 
 local function report(outtsv, outmd, ref, works)
@@ -306,7 +304,7 @@ local function report(outtsv, outmd, ref, works)
     for k, x in a:gmatch("(%S+)\t(%d+)") do
       if k == "total" then r.total = tonumber(x) else r.n[k] = tonumber(x) end
     end
-    r.ops, r.rejects, r.t2, r.rec = parsestats(w .. "/stats.txt")
+    r.ops, r.rejects, r.t2 = parsestats(w .. "/stats.txt")
     r.behind = behind[name]
     rows[#rows + 1] = r
   end
@@ -432,10 +430,6 @@ local function report(outtsv, outmd, ref, works)
     if r.t2 then
       local ent = r.t2:match("entries (%d+)")
       if ent then t2 = t2 .. ", entries " .. ent end
-    end
-    if r.rec then
-      local sp, en = r.rec:match("specialized (%d+), entries (%d+)")
-      if sp and tonumber(sp) > 0 then t2 = t2 .. "; rec " .. sp .. " fn, " .. en .. " entries" end
     end
     p(string.format("| %s | %s | %s | %s |", r.name, table.concat(tops, ", "), t2,
       #rej > 0 and table.concat(rej, "; ") or "-"))

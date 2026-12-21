@@ -378,15 +378,6 @@ static int arenainit (JitState *js) {
   js->code.limit = ARENA_CODE;
   js->data.base = js->data.used = ARENA_CODE;
   js->data.limit = ARENA_SIZE;
-  {  /* LUA_JIT_ARENA=n (debug): only 'n' bytes of each half usable */
-    int lim = envint("LUA_JIT_ARENA", 0);
-    if (lim > 0) {
-      if ((size_t)lim < ARENA_CODE - ARENA_PAGE)
-        js->code.limit = ARENA_PAGE + (size_t)lim;
-      if ((size_t)lim < ARENA_DATA)
-        js->data.limit = ARENA_CODE + (size_t)lim;
-    }
-  }
   return 1;
 }
 
@@ -715,7 +706,6 @@ static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
   int bx = getarg(i, POS_Bx, SIZE_Bx);
   int ax = (pc + 1 < n) ? getarg(p->code[pc + 1], POS_Ax, SIZE_Ax) : 0;
   int ext = (C->J.pcinfo[pc].flags & PF_EXTRA) ? 1 : 0;
-  int pcn;
   switch (h) {
     case JIT_HOLE_RA: return (uint64_t)GETARG_A(i) * sizeof(StackValue);
     case JIT_HOLE_RB: return (uint64_t)b * sizeof(StackValue);
@@ -735,14 +725,11 @@ static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
     case JIT_HOLE_SB: return (uint64_t)(int64_t)sC2int(getarg(i, POS_B, SIZE_B));
     case JIT_HOLE_SC: return (uint64_t)(int64_t)sC2int(getarg(i, POS_C, SIZE_C));
     case JIT_HOLE_SBX: return (uint64_t)(int64_t)(bx - OFFSET_sBx);
-    case JIT_HOLE_SJ:
-      return (uint64_t)(int64_t)(getarg(i, POS_sJ, SIZE_sJ) - OFFSET_sJ);
     case JIT_HOLE_KB_I: return (uint64_t)kint32(p, b);
     case JIT_HOLE_KB_HASH: return (uint64_t)khash(p, b);
     case JIT_HOLE_KC_HASH: return (uint64_t)khash(p, c);
-    case JIT_HOLE_PC0: case JIT_HOLE_PC1: case JIT_HOLE_PC2:
-      pcn = pc + (h - JIT_HOLE_PC0) + (h != JIT_HOLE_PC0 ? ext : 0);
-      return (uint64_t)(uintptr_t)(p->code + pcn);
+    case JIT_HOLE_PC0: return (uint64_t)(uintptr_t)(p->code + pc);
+    case JIT_HOLE_PC1: return (uint64_t)(uintptr_t)(p->code + pc + 1 + ext);
     case JIT_HOLE_KB: return (uint64_t)(uintptr_t)kslot(jp, p, b);
     case JIT_HOLE_KC: return (uint64_t)(uintptr_t)kslot(jp, p, c);
     case JIT_HOLE_KBX: return (uint64_t)(uintptr_t)kslot(jp, p, bx);
@@ -1078,10 +1065,6 @@ static int compileproto (lua_State *L, Proto *p) {
   }
   p->jithot = 0;
   return 1;
-}
-
-int luaJ_compile (lua_State *L, Proto *p) {
-  return compileproto(L, p);
 }
 
 

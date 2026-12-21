@@ -9,7 +9,7 @@
 # one mechanism off, counting user-mode cycles ('perf stat -e cycles:u',
 # the cpu_core line on hybrid CPUs), min of N runs (default 3), pinned to
 # CPU C (default 12). Every run's output must equal the 'all' output.
-# Variants are run-time switches (LUA_JIT_OFF=name, LUA_JIT_T2=0, LUA_JIT=0)
+# Variants are run-time switches (LUA_JIT_OFF=name)
 # or ablation builds (compile-time -D switches, built here from the working
 # tree into bench/.build/ablate/NAME/lua; rebuilt when a source changed).
 # Prints, per variant: geomean gain per suite (cycles off / cycles on - 1:
@@ -44,7 +44,6 @@ VARIANTS=(
   "ncache|build|-DJIT_ABL_NONCACHE"
   "class|build|-DJIT_ABL_NOCLASS"
   "array|build|-DJIT_ABL_NOARRAY"
-  "pool|build|-DLUAI_NOPOOL"
 )
 if [[ -n "$only" ]]; then
   sel=()
@@ -93,7 +92,7 @@ taskset -pc "$cpu" $$ >/dev/null
 measure() {  # bin assign file -> sets cyc, outp
   local bin="$1" asg="$2" f="$3" r c best=""
   for ((r = 0; r < runs; r++)); do
-    env -u LUA_JIT -u LUA_JIT_T2 -u LUA_JIT_OFF -u LUA_JIT_THRESHOLD \
+    env -u LUA_JIT -u LUA_JIT_OFF -u LUA_JIT_THRESHOLD \
       $asg timeout 20 perf stat -x, -e cycles:u -o "$tmp/perf" "$bin" "$f" >"$tmp/o" 2>"$tmp/e" ||
       { echo "FAIL: $asg $bin $f" >&2; head -5 "$tmp/e" >&2; exit 1; }
     c="$(awk -F, '/cpu_core\/cycles/ || /^[0-9]+,,cycles/ {print $1}' "$tmp/perf" | head -n1)"

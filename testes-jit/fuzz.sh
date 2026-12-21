@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # testes-jit/fuzz.sh -- differential fuzzing with fuzzgen.lua programs.
 #   fuzz.sh [--seeds A..B] [--n NSTMTS] [--lua BIN] [--mode thr0,exit,t7] [--gen t2]
-#   (modes: off def thr0 exit force; tN = threshold N)
+#   (modes: off def thr0 exit; tN = threshold N)
 #   (--gen t2: fuzzgen_t2.lua, numeric-loop programs aimed at tier 2;
 #    --gen str: fuzzgen_str.lua, string runtime, best with --stock)
 #   --stock [BIN]: the reference run uses stock Lua (default
@@ -49,7 +49,6 @@ modeenv() {
     def)  echo "LUA_JIT=1" ;;
     thr0) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0" ;;
     exit) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit" ;;
-    force) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_FORCE=1" ;;
     t[0-9]*) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=${1#t}" ;;   # t1, t7: threshold N
     *) return 1 ;;
   esac

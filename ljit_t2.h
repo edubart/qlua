@@ -21,10 +21,13 @@
 ** break, failed guard, trap with hooks) writes the cached registers back
 ** to their slots (value + tag) and continues in the generic tier-1 code
 ** of the same pc (or in the interpreter).
-** An operand in memory used as a number is guard-loaded with the type
-** the slot held at compile time.
+** A loop is compiled at most once: when the dataflow cannot type it (a
+** live slot with two types where paths meet, an operand that is not a
+** number, more values than registers) or when its guards keep failing,
+** luaJ_t2_unprobe sends its back-edge to the loop head for good.
 **
-** Knobs: LUA_JIT_T2=0 disables tier 2; LUA_JIT_STATS adds a tier-2 line.
+** Knobs: LUA_JIT_OFF=t2 disables tier 2; LUA_JIT_STATS adds a tier-2
+** line (and one line per rejected loop with the reason).
 */
 
 #ifndef ljit_t2_h
@@ -62,7 +65,6 @@ typedef struct JitT2Ref {
   void *entry;            /* region code entry, or NULL */
   int state;              /* T2S_* */
   int head, end;          /* first pc of the body, back-edge pc */
-  int isfor;              /* closed by FORLOOP (else by a JMP back) */
   uint32_t nentry;        /* entries (counted by the region code) */
   uint32_t ndeopt[T2D_N]; /* deopts by reason */
   unsigned char *code;    /* arena block of the region (or NULL) */

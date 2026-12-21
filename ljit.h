@@ -9,8 +9,21 @@
 ** is the stock interpreter.
 **
 ** The stencil ABI, the hole vocabulary and the family author guide are
-** in ljit_stencil.h; the numbered correctness invariants every piece of
-** compiled code must obey are below.
+** in ljit_stencil.h; tier 2 is described in ljit_t2.h; the numbered
+** correctness invariants every piece of compiled code must obey are
+** below.
+**
+** KNOBS (environment variables, read when a state is created)
+**   LUA_JIT=0             JIT off (the interpreter only)
+**   LUA_JIT_THRESHOLD=n   calls/back-edges of a function before it is
+**                         compiled (default 64; 0: at once)
+**   LUA_JIT_STRESS=exit   leave to the driver before every instruction
+**                         (re-enter through the pcmap): tests only
+**   LUA_JIT_STATS=1       per-opcode and tier-2 statistics at exit
+**   LUA_JIT_DUMP=dir      write the code of every compiled function
+**                         (testes-jit/dumpcheck.lua, bench/profile.sh)
+**   LUA_JIT_OFF=name,...  turn specializations off (ablation; names in
+**                         JIT_OFF_LIST, ljit_emit.h; bench/ablate.sh)
 **
 ** CORRECTNESS CONTRACT (compiled code must obey; lvm.c line numbers are
 ** for 5.5.1)
@@ -59,8 +72,13 @@
 **   and friends; idiv, mod and shifts go through luaV_idiv/mod/shiftl.
 ** I13. Table fast paths come from luaV_fastget/fastset/luaH_psetshortstr,
 **   with barriers identical to the interpreter's.
-** I14. (Tier 2) spill/reload register-cached locals around calls and
-**   helpers; reload upvalues after calls; keep for-loop slots in memory.
+** I14. (Tier 2) A region runs no instruction that can raise, allocate,
+**   call out or yield (array accesses and integer divisions deopt
+**   before the instruction when they could); upvalues are re-read at
+**   each use.  Every way out writes the cached registers back to their
+**   slots (value and tag) and continues at the same pc in tier-1 code
+**   or the interpreter.  A for loop's step (and a float loop's limit)
+**   stay in memory.
 ** I15. Never burn L, ci, base or stack addresses into code.  Proto- and
 **   global_State-owned addresses are fine.  Only L->ci and its ancestors
 **   may be held.
@@ -115,7 +133,6 @@ LUAI_FUNC void luaJ_initstate (lua_State *L);
 LUAI_FUNC void luaJ_closestate (lua_State *L);
 LUAI_FUNC void luaJ_initproto (lua_State *L, Proto *p);
 LUAI_FUNC void luaJ_freeproto_ (lua_State *L, Proto *p);
-LUAI_FUNC int luaJ_compile (lua_State *L, Proto *p);
 LUAI_FUNC int luaJ_hotentry (lua_State *L, CallInfo *ci);
 LUAI_FUNC int luaJ_backedge (lua_State *L, CallInfo *ci);
 LUAI_FUNC uintptr_t luaJ_run (lua_State *L, CallInfo *ci);

@@ -77,9 +77,6 @@ static struct {
   char lastreject[64];
 } t2stats;
 
-static int t2on = -1;  /* LUA_JIT_T2 */
-
-
 /*
 ** {======================================================
 ** Selection (tier-1 compile time)
@@ -131,11 +128,7 @@ void *luaJ_t2_select (JitCtx *J) {
   const Proto *p = J->p;
   int pc, n = 0;
   JitT2Proto *tp;
-  if (t2on < 0) {
-    const char *s = getenv("LUA_JIT_T2");
-    t2on = !(s != NULL && *s != '\0' && atoi(s) == 0);
-  }
-  if (!t2on || luaJ_isoff(J->L, JIT_OFF(T2))) return NULL;
+  if (luaJ_isoff(J->L, JIT_OFF(T2))) return NULL;
   /* count candidates */
   for (pc = 0; pc < J->sizecode; pc++) {
     Instruction i = J->code[pc];
@@ -164,7 +157,6 @@ void *luaJ_t2_select (JitCtx *J) {
     if (h >= 0 && precheck(J, h, pc)) {
       JitT2Ref *r = &tp->r[tp->n++];
       r->head = h; r->end = pc;
-      r->isfor = (op == OP_FORLOOP);
       r->owner = tp;
       r->state = T2S_NEW;
       /* (the back-edge keeps its tier-1 stencil; ljit.c sends its TARGET
@@ -222,7 +214,7 @@ void luaJ_t2_printstats (void) {
 */
 
 /* code references */
-enum { K_NEXT, K_ITEM, K_PC, K_EXIT, K_ABS };
+enum { K_NEXT, K_PC, K_EXIT, K_ABS };
 
 typedef struct Ref { int kind; int v; const void *abs; } Ref;
 
@@ -463,8 +455,6 @@ typedef struct Opnd {
   int slot;
   lua_Integer i; lua_Number n;
 } Opnd;
-
-static void def (R2 *R, int slot, int ty);
 
 /* the register of the pair (slot, ty) */
 static int t2_reg (R2 *R, int slot, int ty) {
@@ -1070,7 +1060,6 @@ static const unsigned char *resolve (R2 *R, unsigned char *code, int it,
   int ti;
   switch (r.kind) {
     case K_NEXT: ti = it + 1; break;
-    case K_ITEM: ti = r.v; break;
     case K_PC: ti = R->pcitem[r.v - R->h]; break;
     case K_EXIT: ti = R->exits[r.v].item; break;
     default: return (const unsigned char *)r.abs;
@@ -1082,7 +1071,6 @@ static const unsigned char *resolve (R2 *R, unsigned char *code, int it,
 static int resolveitem (R2 *R, int it, Ref r) {
   switch (r.kind) {
     case K_NEXT: return it + 1;
-    case K_ITEM: return r.v;
     case K_PC: return R->pcitem[r.v - R->h];
     case K_EXIT: return R->exits[r.v].item;
     default: return -1;
@@ -1115,11 +1103,10 @@ static int flush (R2 *R, const unsigned char *state) {
 }
 
 
-static int emitregion (R2 *R, CallInfo *ci) {
+static int emitregion (R2 *R) {
   int pc, it, s, missx;
   size_t poolsize, codesize, total;
   unsigned char *blk, *code;
-  (void)ci;
   R->emit = 1;
   R->pcitem = (int *)malloc(sizeof(int) * (size_t)(R->nb + 1));
   if (R->pcitem == NULL) return fail(R, "out of memory");
@@ -1326,7 +1313,7 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   }
   R.mark = 0;
   if (!t2_regalloc(&R, TY_INT) || !t2_regalloc(&R, TY_FLT)) goto done;
-  ok = emitregion(&R, ci);
+  ok = emitregion(&R);
  done:
   if (!ok) {
     snprintf(t2stats.lastreject, sizeof(t2stats.lastreject), "%s@%d",

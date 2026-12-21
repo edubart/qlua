@@ -161,10 +161,10 @@ int luaJ_select_call (JitCtx *J, int pc) {
       /* callee slot just produced by SELF ('obj:m(...)'): a method, never
          one of the C intrinsics (a choice of layout only: the plain
          variants are correct for any callee) */
-      int meth = (pc > 0 && GET_OPCODE(luaJ_instr(J, pc - 1)) == OP_SELF &&
-                  GETARG_A(luaJ_instr(J, pc - 1)) == GETARG_A(i));
+      int method = (pc > 0 && GET_OPCODE(luaJ_instr(J, pc - 1)) == OP_SELF &&
+                    GETARG_A(luaJ_instr(J, pc - 1)) == GETARG_A(i));
       J->pcinfo[pc].post = JIT_ST_CALL__post;
-      if (meth && b != 0)
+      if (method && b != 0)
         return self ? JIT_ST_CALL__self : JIT_ST_CALL;
       if (intr && b == 2 && getarg(i, POS_C, SIZE_C) == 2)  /* one arg., one result */
         return self ? JIT_ST_CALL__intr1self : JIT_ST_CALL__intr1;

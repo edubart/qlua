@@ -149,9 +149,8 @@ Tune on `bench/`, confirm on `bench/held/`.
 versus one mechanism off, for every benchmark of both suites, with the
 geomean gain per suite and the benchmarks moving by more than 3%. Run-time
 switches: `LUA_JIT_OFF=name[,name...]` (names in `JIT_OFF_LIST`,
-`ljit_emit.h`); the table fast paths and the allocator pool are switched off
-in ablation builds (`-DJIT_ABL_*`, `-DLUAI_NOPOOL`) that the script makes in
-`bench/.build/ablate/`. A full run takes about 5 minutes; pass benchmark
+`ljit_emit.h`); the table fast paths are switched off in ablation builds
+(`-DJIT_ABL_*`) that the script makes in `bench/.build/ablate/`. A full run takes about 5 minutes; pass benchmark
 names to run a subset (`--out` files can be merged with `--report`).
 
 ## Reading the table
@@ -183,12 +182,12 @@ bench/profile.sh --ref ref             # core + ext; --suite core, or benchmark 
 
 For every benchmark (never `validation`), with the JIT on: five `perf record
 -e cycles:u` runs (`--repeat`; the kernel caps sampling at 7000/s here) with
-`LUA_JIT_DUMP`, whose per-prototype item lists and `regions.txt` (tier-2 and
-recursion-tier code ranges) map JIT-code samples to their opcode or tier, and
+`LUA_JIT_DUMP`, whose per-prototype item lists and `regions.txt` (tier-2
+code ranges) map JIT-code samples to their opcode or tier, and
 one `LUA_JIT_STATS=1` run. Every sample goes to one category: `interp`
 (luaV_execute), tier-1 code by opcode family (`t1.call`, `t1.table`,
 `t1.arith` = arithmetic/compare/tests/loops, `t1.move` = moves/loads/upvalues,
-`t1.other`), `t2`, `rec`, `helpers` (luaJ_h_* and JIT entry/exit), `compiler`,
+`t1.other`), `t2`, `helpers` (luaJ_h_* and JIT entry/exit), `compiler`,
 `gc`, `alloc` (lmem.c, l_alloc, libc's malloc family), `table` (ltable.c),
 `string` (lstring.c), `strlib` (lstrlib.c), `ccall` (ldo.c, lapi.c,
 lauxlib.c), `libs` (other libraries, libm), `libc` (the rest of libc: memcpy,

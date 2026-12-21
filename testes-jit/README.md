@@ -10,7 +10,7 @@ All runs are parallel on CPUs 4-31 (`GATE_CPUS`), each under `timeout`; builds/o
 | `testes-jit/stockdiff.sh` | every case under STOCK Lua 5.5.1 (`bench/.build/lua-stock`) vs `./lua` in modes off, def, thr0, exit (runtime changes too) | ~1.5 s |
 | `testes-jit/fuzz.sh` | fuzzgen.lua seeds 1..200, LUA_JIT=0 vs thr0 and exit | ~0.2 s (3000 seeds: ~3 s) |
 
-Modes: `off` LUA_JIT=0, `thr0` LUA_JIT_THRESHOLD=0, `exit` thr0+LUA_JIT_STRESS=exit, `force` (thr0+LUA_JIT_FORCE=1).
+Modes: `off` LUA_JIT=0, `thr0` LUA_JIT_THRESHOLD=0, `exit` thr0+LUA_JIT_STRESS=exit.
 
 **gate.sh** snapshots `*.c *.h *.lua makefile testes/*.lua` of the tree into `.build/<cfg>/`.
 It does a clean rebuild only when their hash (plus the make variables) changes.

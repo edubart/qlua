@@ -3,7 +3,7 @@
 # all in parallel, every process under 'timeout'.  See README.md.
 #   gate.sh [--full] [--config c1,c2] [--mode m1,m2] [--file f1.lua,f2.lua]
 #           [--timeout S] [--src DIR] [-v]
-# configs: release ltests (default), asan hardstack (--full); modes: off thr0 exit (force)
+# configs: release ltests (default), asan hardstack (--full); modes: off thr0 exit
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SRC=$(cd "$HERE/.." && pwd)
@@ -62,7 +62,6 @@ modeenv() {
     off)  echo "LUA_JIT=0" ;;
     thr0) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0" ;;
     exit) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit" ;;
-    force) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_FORCE=1" ;;
     *) echo "gate: unknown mode $1" >&2; return 1 ;;
   esac
 }

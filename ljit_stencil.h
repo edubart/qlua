@@ -12,8 +12,9 @@
 ** ------------------
 ** Files: ljit_s_<fam>.c holds stencils (compiled ONLY with the makefile's
 ** STENCIL_CFLAGS, -O2, single fragment); ljit_r_<fam>.c holds the
-** family's normal-ABI helpers and its selector.  Both are picked up by
-** wildcard: never edit the makefile or ljit.c to add one.
+** family's normal-ABI helpers and, if it has variants, its selector
+** (ljit.c 'familyof' maps opcodes to selectors).  Stencil files are
+** picked up by wildcard; runtime files are listed in onelua.c.
 **
 ** Add a stencil: 'JIT_STENCIL(OPNAME) { ...; JIT_NEXT(); }' in your
 ** ljit_s_<fam>.c.  'jit_st_<OPNAME>' is the opcode's default stencil:
@@ -24,6 +25,12 @@
 ** (enum generated in ljit_stencils.h) or JIT_ST_NONE for the default;
 ** it may set J->pcinfo[pc].post to a POST companion (e.g. CALL__post),
 ** laid out right after the main stencil (JIT_GOTO(POST) falls into it).
+** A selector decides from the bytecode alone (operands, constants,
+** neighbouring instructions), never from guesses about run-time types.
+** Add a variant only with a LUA_JIT_OFF switch (JIT_OFF_LIST,
+** ljit_emit.h) and keep it only if bench/ablate.sh shows it pays across
+** programs.  Every generated stencil must be selectable: gate.sh runs
+** testes-jit/stencilrefs.lua.
 ** Helper: 'LUAJ_HELPER void luaJ_h_foo (...) [LUAJ_COLD];' declared in
 ** the stencil file, defined in ljit_r_<fam>.c.  Stencils may call only
 ** luaJ_h_* and Lua core internals 'luaX_*' (luaV_finishget, luaD_precall,
@@ -32,15 +39,15 @@
 **
 ** Layout: ljitgen keeps only the hot trace (GCC's fall-through path from
 ** the entry: put the likely case first) in the main part, ending in a
-** strippable jump; every other block goes to the cold part.  Variants
-** for known or guessed operand types (J->pcinfo[pc].t1/t2) are declared
-** with 'JIT_STENCIL_STRAIGHT(OPNAME__tag)' (re-layout must succeed).
+** strippable jump; every other block goes to the cold part.  A stencil
+** whose speed depends on that split is declared with
+** 'JIT_STENCIL_STRAIGHT(name)' (re-layout must succeed).
 **
 ** Holes (values the emitter patches per pc, see the declarations below):
 **   JIT_RA/RB/RC, JIT_vRA/vRB/vRC   slots R[A], R[B], R[C] (vB/vC in ivABC)
 **   JIT_U32(A|B|C|BX|AX|K|NRES|CALLST|NPARAMS|FSIZE)  small unsigned
-**   JIT_S32(SB|SC|SBX|SJ|KB_I|KB_HASH|KC_HASH)   signed 32 bits
-**   JIT_U64(PC0|PC1|PC2)            &code[pc], &code[pc+1], &code[pc+2]
+**   JIT_S32(SB|SC|SBX|KB_I|KB_HASH|KC_HASH)   signed 32 bits
+**   JIT_U64(PC0|PC1)                &code[pc], &code[pc+1]
 **   JIT_U64(T2REF)                  tier-2 region of a back-edge (ljit_t2.h)
 **   JIT_KB/KC/KBX/KAX               &K[B], &K[C], &K[Bx], &K[Ax of next]
 **   JIT_GOTO(h) / JIT_ADDR(h), h in:
@@ -139,8 +146,8 @@ typedef JIT_PN uintptr_t (*JitFn) (JIT_PARAMS);
 /*
 ** define a "straight" stencil: like every stencil, only its hot trace
 ** stays in the main part, but ljitgen fails the build if it cannot
-** re-lay it out.  For variants whose operand types are known or guessed
-** (type hints, constant operands); ljitgen reads '.ljit.straight'.
+** re-lay it out (e.g. the table fast paths); ljitgen reads
+** '.ljit.straight'.
 */
 #define JIT_STENCIL_STRAIGHT(name)  \
 	__asm__(".pushsection .ljit.straight,\"\",@progbits\n\t.asciz \""  \
@@ -191,13 +198,13 @@ JIT_DECL_HOLE(BX); JIT_DECL_HOLE(AX); JIT_DECL_HOLE(K);
 JIT_DECL_HOLE(NRES); JIT_DECL_HOLE(CALLST);
 JIT_DECL_HOLE(NPARAMS); JIT_DECL_HOLE(FSIZE);
 /* signed operands */
-JIT_DECL_HOLE(SB); JIT_DECL_HOLE(SC); JIT_DECL_HOLE(SBX); JIT_DECL_HOLE(SJ);
+JIT_DECL_HOLE(SB); JIT_DECL_HOLE(SC); JIT_DECL_HOLE(SBX);
 /* constant-derived values (0 when K[B] is not an integer fitting in 32
    bits, resp. when K[B]/K[C] is not a short string) */
 JIT_DECL_HOLE(KB_I);
 JIT_DECL_HOLE(KB_HASH); JIT_DECL_HOLE(KC_HASH);
 /* savedpc values: &code[pc], &code[pc+1] (+1 more after an EXTRAARG) */
-JIT_DECL_HOLE(PC0); JIT_DECL_HOLE(PC1); JIT_DECL_HOLE(PC2);
+JIT_DECL_HOLE(PC0); JIT_DECL_HOLE(PC1);
 /* data: copies of K[B], K[C], K[Bx], K[Ax of the EXTRAARG] */
 JIT_DECL_DATA(KB, TValue); JIT_DECL_DATA(KC, TValue);
 JIT_DECL_DATA(KBX, TValue); JIT_DECL_DATA(KAX, TValue);

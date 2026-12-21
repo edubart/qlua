@@ -30,7 +30,6 @@ modeenv() {
     off)  echo "LUA_JIT=0" ;;
     thr0) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0" ;;
     exit) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit" ;;
-    force) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_FORCE=1" ;;
     *) echo "diff: unknown mode $1" >&2; return 1 ;;
   esac
 }
