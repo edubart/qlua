@@ -82,7 +82,7 @@ MYLIBS= -ldl
 
 CC= gcc
 # (Optionally we can use -march=native -mno-avx512f.)
-CFLAGS= -Wall -O2 $(MYCFLAGS) -fno-stack-protector -fno-common $(JIT_CFLAGS)
+CFLAGS= -Wall -O2 $(LTO_CFLAGS) $(MYCFLAGS) -fno-stack-protector -fno-common $(JIT_CFLAGS)
 AR= ar rc
 RANLIB= ranlib
 RM= rm -f
@@ -99,6 +99,11 @@ JIT= 1
 # 'make RPMALLOC=0' builds without it.  Builds with TESTS (test library,
 # sanitizers) never use it.
 RPMALLOC= 1
+
+# Link-time optimization at -O3 when the JIT is built (an -O or -fno-lto
+# in MYCFLAGS wins); not for TESTS builds.  The objects also hold normal
+# code, so liblua.a links without LTO too.  'make LTO=0' is without both.
+LTO= 1
 
 
 
@@ -121,6 +126,13 @@ ifeq ($(JIT_OK),1)
 JIT_CFLAGS= -DLUA_USE_JIT
 JIT_O:= ljit.o $(patsubst %.c,%.o,$(wildcard ljit_r_*.c))
 JIT_S_O:= $(patsubst %.c,%.base.o,$(wildcard ljit_s_*.c))
+ifeq ($(LTO)/$(TESTS),1/)
+LTO_CFLAGS= -O3 -flto=auto -ffat-lto-objects
+LTO_LDFLAGS= -flto=auto
+# ljit.c declares the functions that stencils call as data under their
+# assembler names, which LTO rejects as conflicting declarations.
+ljit.o: override CFLAGS+= -fno-lto
+endif
 endif
 
 # Stencils (ljit_s_*.c) never inherit user CFLAGS: they are compiled with
@@ -171,7 +183,7 @@ $(CORE_T): $(CORE_O) $(AUX_O) $(LIB_O)
 	$(RANLIB) $@
 
 $(LUA_T): $(LUA_O) $(CORE_T)
-	$(CC) -o $@ $(MYLDFLAGS) $(LUA_O) $(CORE_T) $(LIBS) $(MYLIBS) $(DL)
+	$(CC) -o $@ $(LTO_LDFLAGS) $(MYLDFLAGS) $(LUA_O) $(CORE_T) $(LIBS) $(MYLIBS) $(DL)
 
 # lua.c gets lrpalloc.h through lua.h (LUA_USER_H), which redirects
 # 'luaL_newstate'; lrpalloc.c includes rpmalloc/srpmalloc.c and has its
