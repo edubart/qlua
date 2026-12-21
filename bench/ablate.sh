@@ -39,7 +39,6 @@ VARIANTS=(
   "intr|env|LUA_JIT_OFF=intr"
   "intr2|env|LUA_JIT_OFF=intr2"
   "selfcall|env|LUA_JIT_OFF=selfcall"
-  "tailfix|env|LUA_JIT_OFF=tailfix"
   "vararg|env|LUA_JIT_OFF=vararg"
   "hints|env|LUA_JIT_OFF=hints"
   "align|env|LUA_JIT_OFF=align"
