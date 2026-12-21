@@ -330,8 +330,8 @@ int t_selfstr (lua_State *L, const TString *key, int hk, TValue *res) {
 #if defined(JIT_ABL_NOSTRSELF)  /* ablation build: no inline string SELF */
   return 0;
 #endif
-  if (jit_unlikely(mt == NULL))  /* no metatable: an error */
-    return 0;
+  if (jit_unlikely(mt == NULL) && !JIT_MUTATED("t1.strself.nomt"))
+    return 0;  /* no metatable: an error */
   c1 = *T_CACHE1;
   n1 = T_CNODE(mt, c1);
   if (jit_likely(T_CVALID(mt, c1)) &&
@@ -342,8 +342,9 @@ int t_selfstr (lua_State *L, const TString *key, int hk, TValue *res) {
     c = hvalue(gval(n1));  /* cached '__index' node holding a table */
   else {
     const TValue *tm = t_hgetshortstr(mt, ename, T_HK_STR, T_CACHE1);
-    if (tm == NULL || !ttistable(tm))  /* absent, or not a table? */
-      return 0;
+    if ((tm == NULL && !JIT_MUTATED("t1.strself.idxnone")) ||
+        (!ttistable(tm) && !JIT_MUTATED("t1.strself.idxtab")))
+      return 0;  /* absent, or not a table? */
     c = hvalue(tm);
   }
   slot = t_hgetshortstr(c, key, hk, T_CACHE2);
