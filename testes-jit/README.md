@@ -83,9 +83,11 @@ check differs from stock): a guard that no test needs is a hole in the tests,
 to be closed with a case (printing every intermediate value) or a generator
 feature.  Each mutant first meets the checks that caught it before
 (`mutate.last`, "POINT CHECK" lines, tracked in git; `--save` adds new
-catches).  If they miss, or there are none, the quick set follows: a few
-catches depend on the string-hash seed of the process, `t1.ncache.size` and
-the `t1.newkey.*` points above all.  All these checks must first pass
+catches).  If they miss, or there are none, the quick set follows.  A
+remembered check should catch its mutant on every string-hash seed (a new one
+per process): if it misses now and then, write a case that builds the layout
+it needs, as `cases/table_newkey_free.lua` and `cases/table_ncache_size.lua`
+do, instead of saving more lucky catches.  All these checks must first pass
 without a mutant.  `--since COMMIT` runs only the points whose source file
 changed since COMMIT: for development, since a change elsewhere can also make
 a guard untested; `check.sh --full` runs all points.  Quick set per

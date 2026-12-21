@@ -8,7 +8,8 @@
 -- Mutants: t1.newkey.mpfree (main position taken: another key would be
 -- overwritten), t1.newkey.dummy (empty table: the shared dummy node),
 -- t1.newkey.black (old table: barrier), t1.newkey.nilval (storing nil
--- creates no key), t1.newkey.newindex (__newindex must run).
+-- creates no key), t1.newkey.newindex (__newindex must run); the last three
+-- only on some hash seeds here, on every one in table_newkey_free.lua.
 local function dump(t)
   local r = {}
   for k, v in pairs(t) do
