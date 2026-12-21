@@ -1,0 +1,15 @@
+-- memory runtime: allocation-size limits and memory errors (string.rep,
+-- table.create, huge unpack) must give the stock results and messages.
+print(pcall(string.rep, "x", 2^40))
+print(pcall(table.create, 2^31))
+print(pcall(table.create, 1, 2^31))
+local ok, e = pcall(function() local t = {} t[2^31] = 1 return #t end) print(ok, e)
+print(pcall(table.concat, {string.rep("a", 1000), string.rep("b", 2^20)}, string.rep("-", 600)))
+local t = table.create(100000) for i = 1, 100000 do t[i] = i end print(#t)
+for i = 100000, 1, -1 do t[i] = nil end print(#t, next(t))
+collectgarbage() print(#t, next(t))
+local u = {} for i = 1, 2^17 do u[#u + 1] = i end print(#u)
+print(select('#', table.unpack(u, 1, 10000)))
+print(pcall(table.unpack, u, 1, 2^20))
+local co = coroutine.wrap(function(...) return select('#', ...) end)
+print(co(table.unpack(u, 1, 100000)))

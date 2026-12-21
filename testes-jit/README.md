@@ -7,9 +7,11 @@ All runs are parallel on CPUs 4-31 (`GATE_CPUS`), each under `timeout`; builds/o
 | `testes-jit/gate.sh` | configs release, ltests x modes off, thr0, exit; 30 testes files each | ~6 s (cold: +1 s build) |
 | `testes-jit/gate.sh --full` | adds asan and hardstack (ltests + HARDSTACKTESTS) | ~10 s (cold: +3 s) |
 | `testes-jit/diff.sh` | 101 cases in `cases/`, LUA_JIT=0 vs thr0 and exit | ~0.5 s |
+| `testes-jit/stockdiff.sh` | every case under STOCK Lua 5.5.1 (`bench/.build/lua-stock`) vs `./lua` in modes off, def, thr0, exit (runtime changes too) | ~1.5 s |
 | `testes-jit/fuzz.sh` | fuzzgen.lua seeds 1..200, LUA_JIT=0 vs thr0 and exit | ~0.2 s (3000 seeds: ~3 s) |
 
 Modes: `off` LUA_JIT=0, `thr0` LUA_JIT_THRESHOLD=0, `exit` thr0+LUA_JIT_STRESS=exit, `force` (thr0+LUA_JIT_FORCE=1).
+diff.sh also has `recd1`/`recd3` (thr0+LUA_JIT_REC_DEPTH=1/3: native self-recursion materializes its frames at every depth, see ljit_rec.h).
 
 **gate.sh** snapshots `*.c *.h *.lua makefile testes/*.lua` of the tree into `.build/<cfg>/`.
 It does a clean rebuild only when their hash (plus the make variables) changes.
@@ -35,8 +37,23 @@ Hidden `--jit-bin BIN` runs the JIT modes with another binary. With it, diff.sh 
 design-semantics `mutant/` (tbc_dummy) and `mutant2/` (mm_savedpc, yield_arith TIMEOUT).
 `cases/_harness.lua`: each case runs 60 times (JITDIFF_HOT); first and last results are printed.
 
+**stockdiff.sh** `[--lua BIN] [--stock BIN] [--mode off,def,thr0,exit] [CASE ...]` compares every case
+against STOCK Lua 5.5.1 (`bench/.build/lua-stock`, from `bench/build-engines.sh`) in four modes of the JIT binary
+(off, default, thr0, exit); argv[0] is normalized. Runtime changes (they affect LUA_JIT=0 too) are only visible here.
+`--gen NAME --seeds A..B` runs `fuzzgen_NAME.lua` programs instead (e.g. `--gen table`: constant-key caches, class
+idiom, metatables changed mid-loop, odd keys, rehash, GC modes; about 1000 seeds in 10 s).
+An ltests binary needs a stock binary built with ltests as reference (some upstream error messages differ there).
+
 **fuzz.sh** `[--seeds A..B] [--n NSTMTS] [--lua BIN] [--mode ...]` generates terminating programs
 (bounded loops, no recursion, strings capped) and runs each under `timeout 5`. A timeout in the reference run discards the seed.
 Rerun one seed: `testes-jit/fuzz.sh --seeds 17..17`; the program and outputs stay in `.build/fuzz/`.
 `--gen t2` uses `fuzzgen_t2.lua` instead: functions with tier-2 numeric loops (tests, breaks, gotos, array
 reads/writes, upvalues) called 40 times with argument, upvalue and table types changing between calls.
+
+**stockdiff.sh** `[--lua BIN] [--stock BIN] [--mode off,def,thr0,exit] [case|file ...]` compares stdout+stderr+exit
+status of each case under the stock binary and under `./lua` (both run as `lua`, `env -i`, `LC_ALL=C`).
+Outputs: `.build/stockdiff/<case>.{ref,<mode>}`.  Known GC-timing-sensitive case: `t2_deopt_tables`
+(prints a dead temporary register through debug.getlocal; its value depends on when the GC clears the stack above top).
+`fuzzgen_call.lua SEED [N]` generates call-shape programs (fixed/vararg/self/tail/method/`__call`/C/intrinsic
+callees, adjustments, B=0 chains, pcall, coroutines yielding in callees, getinfo); run each under the stock
+binary and `./lua` and compare.

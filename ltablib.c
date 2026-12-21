@@ -236,8 +236,8 @@ static void addfield (lua_State *L, luaL_Buffer *b, lua_Integer i) {
 ** Copy t[i..last] and the separators straight into the buffer. Only
 ** called after 'concatsize' saw strings in all of [i, last], all of it
 ** inside the array part, and the buffer has room for its estimate.
-** (Nothing since then could change the table: no metamethod runs and
-** a GC step does not remove strings or shrink arrays.)
+** (Nothing since then could change the table: nothing allocates here,
+** so no GC step, finalizer or metamethod runs.)
 */
 static void concatarray (lua_State *L, luaL_Buffer *b, lua_Integer i,
                          lua_Integer last, const char *sep, size_t lsep) {
@@ -280,8 +280,12 @@ static int tconcat (lua_State *L) {
   luaL_buffinit(L, &b);
   {
     size_t est = concatsize(L, i, last, lsep);
-    if (est >= LUAL_BUFFERSIZE)
+    if (est >= LUAL_BUFFERSIZE) {
       luaL_prepbuffsize(&b, est + 1);  /* (+1: room for the final '\0') */
+      /* That allocation may run a GC step, the step may call a finalizer
+         and the finalizer may change the table: look at it again. */
+      est = concatsize(L, i, last, lsep);
+    }
     if (est > 0 && l_castS2U(last) <= hvalue(s2v(L->ci->func.p + 1))->asize
                 && b.size - b.n >= est) {
       concatarray(L, &b, i, last, sep, lsep);  /* all of it at once */

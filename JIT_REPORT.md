@@ -75,6 +75,7 @@ Geomean ratios over the 12 benchmarks. A ratio above 1 means qlua is faster. "wi
 | M8 tier 2 v2 | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off); gate --full ALL PASS | — | 3.13 | 2.27 | 0.64 | 4 |
 | M10 perf round 5 | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off); gate --full ALL PASS | 1.15 | 3.36 | 2.43 | 0.69 | 4 |
 | M11 tier 2 v3 | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off); gate --full ALL PASS | 1.18 | 3.60 | 2.61 | 0.74 | 4 |
+| M12 audit + native recursion | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off, rec depth 1); gate --full ALL PASS; stock comparison clean | 1.16 | 3.72 | 2.70 | 0.76 | 4 |
 
 Gap to close: LuaJIT (JIT on) is 4.88x faster than stock (geomean), and `luajit -joff` is 1.38x faster. qlua-jit must beat 4.88x vs stock to reach the goal. qlua-interp's bar is 1.38x.
 
@@ -483,3 +484,56 @@ Correctness, from the merge-and-break pass (all found before merging to `jit`):
 - 8,000 tier-2 fuzz seeds (the generator now emits loop nests and wide loops), 139 differential cases, the full gate and the upstream suite pass.
 
 Known cost, not fixed: a loop that tier 2 rejects for good still runs a probing back-edge stencil (about 9 extra instructions per iteration) and is retried. closures executes 5.5% more instructions with tier 2 on than off for this reason; json is about 3% slower in cycles. Cycle counts with tier 2 on versus off: mandelbrot 235M vs 555M, fannkuch 516M vs 544M, heapsort 654M vs 682M, json 798M vs 774M.
+
+### M12 — correctness audit and native self-recursion (2026-12-20)
+
+Source: `bench/results/m12-audit-rec.md` (min of 5 runs). A first run of this benchmark showed five benchmarks twice as slow on both engines; an immediate rerun did not, so it was a disturbance on the benchmark CPU and the rerun is recorded.
+
+| bench | stock (s)* | luajit-joff (s)* | luajit (s)* | qlua-interp (s) | qlua-jit (s) | luajit-joff x vs stock | luajit x vs stock | qlua-interp x vs stock | qlua-jit x vs stock | stock x vs luajit | luajit-joff x vs luajit | qlua-interp x vs luajit | qlua-jit x vs luajit |
+|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| binarytrees | 0.389 | 0.238 | 0.153 | 0.253 | 0.119 | 1.64 | 2.53 | 1.54 | 3.28 | 0.39 | 0.65 | 0.61 | 1.29 |
+| closures | 0.301 | 0.198 | 0.125 | 0.268 | 0.108 | 1.52 | 2.42 | 1.12 | 2.79 | 0.41 | 0.63 | 0.46 | 1.16 |
+| fannkuch | 0.299 | 0.243 | 0.065 | 0.294 | 0.093 | 1.23 | 4.56 | 1.01 | 3.22 | 0.22 | 0.27 | 0.22 | 0.71 |
+| fib | 0.316 | 0.241 | 0.030 | 0.333 | 0.059 | 1.31 | 10.71 | 0.95 | 5.38 | 0.09 | 0.12 | 0.09 | 0.50 |
+| heapsort | 0.292 | 0.234 | 0.107 | 0.284~ | 0.117~ | 1.25 | 2.72 | 1.03 | 2.50 | 0.37 | 0.46 | 0.38 | 0.92 |
+| json | 0.301 | 0.269 | 0.185 | 0.208~ | 0.140~ | 1.12 | 1.63 | 1.44 | 2.16 | 0.61 | 0.69 | 0.89 | 1.33 |
+| mandelbrot | 0.310 | 0.183 | 0.034 | 0.277 | 0.043 | 1.69 | 9.05 | 1.12 | 7.18 | 0.11 | 0.19 | 0.12 | 0.79 |
+| nbody | 0.304 | 0.183 | 0.025 | 0.285 | 0.067 | 1.66 | 12.34 | 1.07 | 4.55 | 0.08 | 0.13 | 0.09 | 0.37 |
+| richards | 0.314 | 0.218 | 0.045 | 0.315 | 0.089 | 1.44 | 7.06 | 1.00 | 3.53 | 0.14 | 0.20 | 0.14 | 0.50 |
+| sieve | 0.301 | 0.280 | 0.103 | 0.279 | 0.135 | 1.07 | 2.92 | 1.08 | 2.24 | 0.34 | 0.37 | 0.37 | 0.77 |
+| spectralnorm | 0.443 | 0.335 | 0.018 | 0.442 | 0.042 | 1.32 | 24.79 | 1.00 | 10.46 | 0.04 | 0.05 | 0.04 | 0.42 |
+| strings | 0.296 | 0.201 | 0.121 | 0.159 | 0.097 | 1.47 | 2.44 | 1.86 | 3.03 | 0.41 | 0.60 | 0.76 | 1.25 |
+| **geomean** |  |  |  |  |  | **1.38** | **4.88** | **1.16** | **3.72** | **0.20** | **0.28** | **0.24** | **0.76** |
+
+#### Audit
+
+Five auditors, one per area, each compared this tree against the stock Lua 5.5.1 binary instead of against our own interpreter. That matters because the earlier differential tests ran one binary with the JIT on and off, so a bug in the changed runtime, which both modes share, was invisible to them. New tools: `testes-jit/stockdiff.sh` (all cases under stock and under `./lua` in four modes) and randomized generators for call shapes, table operations and the string library.
+
+Bugs found and fixed:
+
+- Memory safety, string runtime: `table.concat` measured the array, then allocated its buffer, which can run a GC step, which can run a finalizer that changes the table; the unchecked copy then read a non-string. Segfault in every mode, JIT off included. Now the array is re-scanned after the allocation.
+- Memory safety, allocator pool: a realloc that shrank a large block into a pool size class, when the pool could not supply a block, returned the old malloc block as if it were a pool block; it was later pushed onto a pool free list. Now it returns NULL as the allocator contract allows.
+- Wrong result, calls: the inline `VARARGPREP` left out the nil store for a named vararg parameter with no vararg table, so `debug.getlocal` could see a stale value there and the GC could mark a dead object.
+- GC timing, strings: `string.char`, one-byte `string.sub` results and the `string.char` intrinsic skipped the GC check that `lua_pushlstring` does. A loop whose only allocation point was such a call never ran a GC step, so finalizers ran late.
+- Out of memory in tier 2: an exit-table allocation failure was unchecked and could produce wrong code. Regions are now rejected on allocation failure.
+- Test fix: one differential case printed a dead temporary register, whose value depends on GC timing.
+
+Clean after review and fuzzing: the table stencils (per-site caches, class idiom, array paths), the call paths other than the two above (9,000 random call-shape programs against stock in four modes), the core emitter and driver.
+
+Reported and NOT fixed:
+
+- `-(0/0) + 0/0` prints `-nan` in our interpreter and `nan` in stock and in our compiled code. x86 returns the first operand's NaN, and GCC commutes the operands of `+` and `*` in our build of the interpreter loop. Only expressions with two NaNs of different sign are affected. The same expression can therefore print differently before and after it is compiled.
+- An embedder that calls `lua_setallocf` with an unrelated malloc-based allocator after `luaL_newstate` will free pool blocks with `free()` and crash. With stock Lua that works, because its blocks are plain malloc blocks. This is inherent to putting the pool behind `luaL_newstate`.
+- `collectgarbage("count")` starts about 10 KB higher than stock (the 256 pre-interned one-character strings), so GC steps fall at different points than in stock.
+
+Not covered by the audit: a line-by-line review of `ljitgen.lua`'s relayout and of the tier-2 and recursion code; allocation-failure injection aimed at the new fast paths; hooks installed from signal handlers.
+
+#### Native self-recursion
+
+fib went from 0.085 s to 0.059 s (471M to 327M cycles; LuaJIT 0.030 s).
+
+- A self-recursive function whose body is integer arithmetic, compares and calls to itself gets a second, specialized version (`ljit_s_rec.c`, `ljit_r_rec.c`). Arguments are unboxed, a self call is a real `call`/`ret` with a small native frame, and no `CallInfo` or Lua stack frame is written.
+- When something must observe frames (a hook is set, or the native depth budget of 120 levels is used up) the runtime rebuilds every pending activation as an ordinary Lua frame, exactly as tier 1 would have left it, and continues in tier-1 code. Type guards are only at entry: an all-integer body cannot fail a guard inside.
+- Runaway recursion ends in the same `stack overflow` error at the same depth as stock (499,995 levels, identical traceback).
+- Tested with the depth budget forced to 1 and 3, which materializes frames at every depth: the upstream suite and all differential cases pass. `LUA_JIT_REC=0` disables it.
+- Not exercised: a hook installed from a signal handler while native frames are live.

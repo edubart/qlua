@@ -34,9 +34,6 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci,
 LUAJ_HELPER void luaJ_h_return (lua_State *L, CallInfo *ci, StkId ra,
                                 int n, int nparams1, int k);
 LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
-LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
-                                              StkId base, StkId ra,
-                                              int nresults, void *post);
 
 
 /*
@@ -58,74 +55,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
     JIT_EXIT(J_CONT); }  /* interpreted caller */
 
 
-/*
-** OP_CALL.  'b0' tells whether B == 0 (arguments up to L->top).
-*/
-#if defined(HARDSTACKTESTS)
-#define CALL_FASTOK	0	/* precall moves the stack at every call */
-#else
-#define CALL_FASTOK	1
-#endif
-
-#define CALL_BODY(b0)	CALL_BODY_(b0, 0)
-
-#define CALL_BODY_(b0,self)  \
-  StkId ra = JIT_RA;  \
-  TValue *f = s2v(ra);  \
-  StkId top = (b0) ? L->top.p : (StkId)((char *)ra + JIT_U32(RB));  \
-  if (!(b0))  \
-    L->top.p = top;  /* ra + b */  \
-  JIT_SAVEPC();  \
-  /* a compiled callee returns straight to the next instruction (CONT):  \
-     RETURN* checked the hooks, so nothing is left to poll; the C-call  \
-     path below goes through POST, which polls */  \
-  ci->u.l.jitret = JIT_ADDR(CONT);  \
-  if (CALL_FASTOK && jit_likely(ttisLclosure(f))) {  \
-    Proto *p;  \
-    if ((self) && clLvalue(f) == clLvalue(s2v(base - 1))) {  \
-      /* self call: the callee is this very prototype (compiled, this  \
-         code), so its frame size is FSIZE and, as the selector checked  \
-         that the call passes at least numparams arguments, it starts  \
-         at pc 0 (I21) */  \
-      CallInfo *nci = ci->next;  \
-      if (jit_likely(nci != NULL &&  \
-          (char *)top + JIT_U32(FSIZE) < (char *)L->stack_last.p)) {  \
-        nci->func.p = ra;  \
-        nci->callstatus = (l_uint32)JIT_U32(CALLST);  /* nresults + 1 */  \
-        nci->top.p = (StkId)((char *)(ra + 1) + JIT_U32(FSIZE));  \
-        L->ci = nci;  \
-        ci = nci;  \
-        base = ra + 1;  \
-        JIT_GOTO(ENTRY0);  \
-      }  \
-    }  \
-    p = clLvalue(f)->p;  \
-    void *entry = p->jit_entry;  \
-    CallInfo *nci = ci->next;  \
-    StkId ntop = ra + 1 + p->maxstacksize;  \
-    /* 'checkstackp(L, fsize)': top + fsize < stack_last */  \
-    if (jit_likely(entry != NULL && nci != NULL &&  \
-        top + p->maxstacksize < L->stack_last.p)) {  \
-      /* inline 'luaD_precall' + 'prepCallInfo' ('savedpc' is dead until  \
-         compiled code sets it, I1; the prologue sets it before its hook  \
-         exit) */  \
-      nci->func.p = ra;  \
-      nci->callstatus = (l_uint32)JIT_U32(CALLST);  /* nresults + 1 */  \
-      nci->top.p = ntop;  \
-      L->ci = nci;  \
-      ci = nci;  \
-      base = ra + 1;  \
-      /* no missing parameters: skip the prologue (I21) */  \
-      if (!(b0) && jit_likely(p->numparams < (int)JIT_U32(B)))  \
-        JIT_JUMP((char *)entry + JIT_U32(ESKIP));  \
-      JIT_JUMP(entry);  /* completes missing parameters */  \
-    }  \
-  }  \
-  CALL_FAST_C;  /* intrinsics (CALL__intr1) */  \
-  /* slow path tail-called (not called), so the stencil needs no frame */ \
-  JIT_MUSTTAIL return luaJ_h_callslow(L, ci, base, ra,  \
-                        (int)JIT_U32(NRES) - 1, JIT_ADDR(POST));
-
+#include "ljit_s_call.h"
 
 #define CALL_FAST_C	((void)0)
 
@@ -152,8 +82,8 @@ JIT_STENCIL(CALL__self) {
 ** compute the result inline, exactly as the C function would (same
 ** result type and value; floor of a float outside the integer range
 ** stays a float: slow path).  string.char (lstrlib.c) of an integer in
-** [0, 255] is the pre-interned one-byte string (no allocation, no GC
-** step); any other argument (float, string, out of range) takes the
+** [0, 255] is the pre-interned one-byte string (no allocation; when a
+** GC step is due, the call); any other argument (float, string, out of range) takes the
 ** call, which converts or raises the C function's error.  Not with hooks (the call hook must run).
 ** Like a C call with one result, it leaves L->top = ra + 1.
 */
@@ -161,6 +91,12 @@ LUAI_FUNC int luaJ_math_abs (lua_State *L);
 LUAI_FUNC int luaJ_math_floor (lua_State *L);
 LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
 LUAI_FUNC int luaJ_str_char (lua_State *L);
+
+#if defined(HARDMEMTESTS)
+#define CHAR_NOGC(L)	0	/* every GC point runs a full collection */
+#else
+#define CHAR_NOGC(L)	(G(L)->GCdebt > 0)
+#endif
 
 /* address of external function 'f' (RIP-relative, like JIT_ADDR) */
 #define JIT_FNADDR(f)	({ void *v_;  \
@@ -202,8 +138,10 @@ LUAI_FUNC int luaJ_str_char (lua_State *L);
       else goto slow;  \
     }  \
     else if (fn == JIT_FNADDR(luaJ_str_char)) {  \
-      /* the one-byte strings are pre-interned and never collected */  \
-      if (ttisinteger(x) &&  \
+      /* the one-byte strings are pre-interned and never collected; the  \
+         C function is a GC point ('luaC_checkGC' of lua_pushlstring):  \
+         take the call when a step is due */  \
+      if (ttisinteger(x) && CHAR_NOGC(L) &&  \
           l_castS2U(ivalue(x)) <= (lua_Unsigned)UCHAR_MAX) {  \
         setsvalue(L, f, G(L)->onechar[ivalue(x)]);  \
       }  \
@@ -489,6 +427,10 @@ JIT_STENCIL(VARARGPREP__hid) {
     ci->top.p += top - func;
     ci->func.p = top;
     L->top.p = top + (lim - func);
+    /* vararg parameter (register numparams) is nil, as in
+       'luaT_adjustvarargs': the slot holds stale stack contents, visible
+       to debug.getlocal and marked by the GC */
+    setnilvalue2s(L->top.p);
     base = top + 1;
     JIT_NEXT();
   }
