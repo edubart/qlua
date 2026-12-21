@@ -58,7 +58,9 @@ static void *lrp_alloc (void *ud, void *ptr, size_t osize, size_t nsize) {
     rpfree(ptr);  /* rpfree(NULL) does nothing */
     return NULL;
   }
-  else  /* 'osize' is exact when 'ptr' != NULL (ignored when NULL) */
+  else if (ptr == NULL)  /* new block? ('osize' is a type tag) */
+    return rpmalloc(nsize);
+  else  /* 'osize' is exact */
     return rpaligned_realloc(ptr, 16, nsize, osize, 0);
 }
 
