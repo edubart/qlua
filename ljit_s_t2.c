@@ -561,37 +561,6 @@ T2_FD(UPF_D, x)
 
 /*
 ** {======================================================
-** Intrinsic calls (ljit_r_t2.c t2_intrinsic)
-** =======================================================
-*/
-
-#undef T2_STENCIL
-#define T2_STENCIL(name)	JIT_PN uintptr_t jit_st_##name (T2_PARAMS)
-
-/* the callee in slot RA is the light C function PC0 (an intrinsic, see
-   CALL__intr1 in ljit_s_call.c) and no hook is on; else X0 */
-T2_STENCIL(t2_chkcf) {
-  const TValue *v_ = JIT_vRA;
-  if (jit_unlikely(!ttislcf(v_) || (void *)fvalue(v_) != (void *)JIT_U64(PC0) ||
-                   L->hookmask != 0))
-    T2_GOTO(X0);
-  T2_NEXT();
-}
-
-#define FSQRT_D(x,d)  \
-T2_STENCIL(t2_fsqrt_##d) { F(d) = __builtin_sqrt(F(d)); T2_NEXT(); }  \
-T2_STENCIL(t2_fabs_##d) { F(d) = __builtin_fabs(F(d)); T2_NEXT(); }
-
-T2_FD(FSQRT_D, x)
-
-#undef T2_STENCIL
-#define T2_STENCIL(name)	JIT_PN uintptr_t jit_st_t2_##name (T2_PARAMS)
-
-/* }====================================================== */
-
-
-/*
-** {======================================================
 ** Tier-1 ABI: back-edges that enter regions, deopt counting
 ** =======================================================
 */
