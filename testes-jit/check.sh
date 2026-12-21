@@ -109,6 +109,7 @@ else
     ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 DIFF_TIMEOUT=60 \
     step diff-asan 300 "$HERE/diff.sh" --lua "$HERE/.build/asan/lua"
   step stockdiff 120 "$HERE/stockdiff.sh" --lua "$REL/lua" --stock "$STOCK"
+  step decide 60 "$HERE/decide.sh" --lua "$REL/lua"
   if [ $FULL = 1 ]; then
     step fuzz-general 300 fuzz general 1..3000
     step fuzz-t2 300 fuzz t2 1..5000 off,def,thr0,exit,t1,t7,r0,r1,r2
