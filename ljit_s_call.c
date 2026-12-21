@@ -181,9 +181,18 @@ JIT_STENCIL(CALL__self) {
 ** result type and value; floor of a float outside the integer range
 ** stays a float: slow path).  Any other argument takes the call, which
 ** converts or raises the C function's error.  Not with hooks (the call
-** hook must run).
+** hook must run).  Not when the real call would grow the stack or extend
+** the CallInfo list (CALL_INTR_ROOM): precallC's 'checkstackp' raises
+** 'stack overflow' at this call near the limit, and both allocate.
 ** Like a C call with one result, it leaves L->top = ra + 1.
 */
+
+/* the real C call (precallC) proceeds without growing the stack
+   ('checkstackp(L, LUA_MINSTACK)' with L->top = 'top') or the CallInfo
+   list ('next_ci'); the same test as INTR_GUARD in ljit_s_intr.c */
+#define CALL_INTR_ROOM(mci,mstk)  \
+  ((ci->next != NULL || JIT_MUTATED(mci)) &&  \
+   (L->stack_last.p - top > LUA_MINSTACK || JIT_MUTATED(mstk)))
 LUAI_FUNC int luaJ_math_abs (lua_State *L);
 LUAI_FUNC int luaJ_math_floor (lua_State *L);
 LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
@@ -195,7 +204,8 @@ LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
 #undef CALL_FAST_C
 #define CALL_FAST_C  \
   if (ttislcf(f) &&  \
-      jit_likely(L->hookmask == 0 || JIT_MUTATED("t1.intr.hook"))) {  \
+      jit_likely(L->hookmask == 0 || JIT_MUTATED("t1.intr.hook")) &&  \
+      jit_likely(CALL_INTR_ROOM("t1.intr.cinext", "t1.intr.stack"))) {  \
     void *fn = (void *)fvalue(f);  \
     TValue *x = s2v(ra + 1);  \
     if (fn == JIT_FNADDR(luaJ_math_sqrt)) {  \
@@ -252,13 +262,16 @@ JIT_STENCIL(CALL__intr1self) {
 ** argument a string and the second an integer, compute 'string.byte(s,
 ** i)' inline: the byte at position i (negative: from the end) or nil
 ** when out of range (no value, adjusted to one result).  Anything else
-** (coercions, floats, hooks) takes the normal call.
+** (coercions, floats, hooks, no room: CALL_INTR_ROOM) takes the normal
+** call.
 */
 LUAI_FUNC int luaJ_str_byte (lua_State *L);
 
 #define CALL_FAST_C  \
   if (ttislcf(f) && jit_likely(L->hookmask == 0) &&  \
-      fvalue(f) == (lua_CFunction)JIT_FNADDR(luaJ_str_byte)) {  \
+      fvalue(f) == (lua_CFunction)JIT_FNADDR(luaJ_str_byte) &&  \
+      jit_likely(CALL_INTR_ROOM("t1.intr.byte.cinext",  \
+                                "t1.intr.byte.stack"))) {  \
     TValue *sv = s2v(ra + 1), *iv = s2v(ra + 2);  \
     if ((ttisstring(sv) || JIT_MUTATED("t1.intr.byte.strtype")) &&  \
         (ttisinteger(iv) || JIT_MUTATED("t1.intr.byte.inttype"))) {  \
