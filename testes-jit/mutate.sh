@@ -43,6 +43,7 @@ done
 KNOWN="
 t1.entry.hook  hooks set anywhere also set every Lua frame's trap, polled before any call (I5): no test reaches a compiled prologue with hooks on (cases/spec_hook_from_gc.lua tries through a finalizer)
 t1.intr.hook   same reason, for the intrinsic C-call fast path of CALL
+t1.intrs.hook  same reason, for the library intrinsics of ljit_s_intr.c
 "
 T0=$(date +%s%N)
 STOCK=$SRC/bench/.build/lua-stock
