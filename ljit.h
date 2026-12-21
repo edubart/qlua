@@ -69,7 +69,9 @@
 ** I12. Numeric semantics: the arithmetic fast path accepts only
 **   int/float (string coercion goes through MMBIN); forprep/forlimit and
 **   the 3-slot loop layout are preserved; mixed comparisons use LTintfloat
-**   and friends; idiv, mod and shifts go through luaV_idiv/mod/shiftl.
+**   and friends (through luaV_lessthan/lessequal); integer idiv and mod
+**   are copies of luaV_idiv/luaV_mod that send the divisors 0 and -1 to
+**   those functions; shifts are a copy of luaV_shiftl.
 ** I13. Table fast paths come from luaV_fastget/fastset/luaH_psetshortstr,
 **   with barriers identical to the interpreter's.
 ** I14. (Tier 2) A region runs no instruction that can raise, allocate,
