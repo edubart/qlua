@@ -33,4 +33,20 @@ Fixes:
   is retried once (_rpmalloc_heap_release_unused), so memory the program
   freed can be reused for another size after an out-of-memory error.
 
+Tuning (single-threaded use, measured on the 44 Lua benchmarks of ../bench):
+- One heap is mapped instead of 16 (each about 56 KiB, all zeroed).
+- Free lists of medium spans (blocks of half a page or more) are linked
+  one page at a time like the small ones, so unused blocks stay untouched.
+- Each span starts handing out blocks at a page picked by its address
+  (wrapping around), so that the most used first pages of the 64 KiB
+  aligned spans do not all fall in one L1 data TLB set
+  (_rpmalloc_span_link_blocks); without transparent huge pages this made
+  Lua programs 2-4% slower on average, up to 20%.
+- DEFAULT_SPAN_MAP_COUNT is 16 (1 MiB mappings) instead of 64.  This is the
+  knob for transparent huge pages (THP): mappings of 4 MiB (64) get huge
+  pages where THP is "always", 1 MiB ones do not.  Measured with THP
+  "always": 64 is 0.4% faster but uses about 2 MiB (geomean +38%) more
+  resident memory; without THP the two are the same.  To prefer speed:
+  'rm -f lrpalloc.o; make LOCAL=-DDEFAULT_SPAN_MAP_COUNT=64'.
+
 Test: ../testes-jit/rpalloctest.c (run by ../testes-jit/gate.sh).
