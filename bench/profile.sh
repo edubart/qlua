@@ -4,8 +4,8 @@
 #   bench/profile.sh [--suite S]... [--ref LABEL] [--jobs N] [--cpus LIST]
 #                    [--label L] [--lua BIN] [--repeat N] [bench ...]
 #
-# For every benchmark (default suites core + ext; 'validation' is refused:
-# it is never profiled or tuned against), with the JIT on:
+# For every benchmark (default suites core + ext, also fresh; 'validation' and
+# 'sealed' are refused: never profiled or tuned against), with the JIT on:
 #  1. perf record -e cycles:u (cpu_core PMU) with LUA_JIT_DUMP, then every
 #     sample is attributed to a category (bench/lib/profile.lua): the
 #     interpreter, tier-1 code by opcode family, tier-2 regions, JIT
@@ -70,12 +70,13 @@ perf record -q -e "$EVENT" -o /dev/null true 2>/dev/null ||
       "$(cat /proc/sys/kernel/perf_event_paranoid 2>/dev/null) must be <= 2)"
 
 # ---- benchmarks ------------------------------------------------------------
-declare -A sdir=([core]="$BENCH" [ext]="$BENCH/held" [validation]="$BENCH/validation")
+declare -A sdir=([core]="$BENCH" [ext]="$BENCH/held" [validation]="$BENCH/validation"
+                [fresh]="$BENCH/fresh" [sealed]="$BENCH/sealed")
 [[ ${#suites[@]} -gt 0 ]] || suites=(core ext)
 for s in "${suites[@]}"; do
-  [[ "$s" == validation || "$s" == all ]] &&
-    die "the validation suite is never profiled (it is only run at milestones)"
-  [[ -n "${sdir[$s]:-}" ]] || die "unknown suite '$s' (core, ext)"
+  [[ "$s" == validation || "$s" == sealed || "$s" == all ]] &&
+    die "the validation and sealed suites are never profiled (only run at milestones)"
+  [[ -n "${sdir[$s]:-}" ]] || die "unknown suite '$s' (core, ext, fresh)"
 done
 if [[ ${#specs[@]} -eq 0 ]]; then
   shopt -s nullglob
@@ -91,7 +92,7 @@ for sp in "${specs[@]}"; do
     s=""; n="$sp"
     for x in "${suites[@]}"; do [[ -f "${sdir[$x]}/$n.lua" ]] && { s="$x"; break; }; done
   fi
-  [[ "$s" != validation ]] || die "the validation suite is never profiled"
+  [[ "$s" != validation && "$s" != sealed ]] || die "the $s suite is never profiled"
   [[ -n "$s" && -f "${sdir[$s]:-/nonexistent}/$n.lua" ]] || die "benchmark '$sp' not found"
   names+=("$s/$n"); files+=("${sdir[$s]}/$n.lua")
 done

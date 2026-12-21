@@ -11,10 +11,39 @@ shows where qlua-jit spends its cycles across all of them.
 | `core` | `bench/*.lua` | the original twelve; the M0-M13 history is on these |
 | `ext` | `bench/held/*.lua` | more programs, to judge optimizations across many kinds of code |
 | `validation` | `bench/validation/*.lua` | held out: never profiled or tuned against, run only at milestones |
+| `fresh` | `bench/fresh/*.lua` | study half of 20 programs written without knowledge of the JIT: may be read and profiled |
+| `sealed` | `bench/sealed/*.lua` | the other half: **never read, profiled or tuned against**, as `validation` |
 
-Default: `core` + `ext`; `--suite all` adds `validation`. A suite whose
+Default: `core` + `ext`; `--suite all` adds `validation`; `fresh` and
+`sealed` run only when named (`--suite fresh`, `--suite sealed`). A suite whose
 directory does not exist yet is skipped. Benchmarks are named
 `suite/name` (`ext/foo`); a bare name is looked up in the selected suites.
+
+### Fresh and sealed
+
+Twenty programs that do what ordinary Lua programs do (10 numeric, 4 object
+or data-structure code, 4 text processing, 2 mixed), written on 2026-12-21 by
+an author who had not seen the JIT, its report, any result or any other
+benchmark. Within each kind they were ordered by the md5 of the name and
+dealt alternately to `fresh` (first) and `sealed` (second), so the two halves
+are comparable: what is learned on `fresh` should show on `sealed`; a gain on
+`fresh` alone is overfitting.
+
+The rule for `sealed` is that of `validation`: nobody opens the files,
+profiles them, looks at their JIT dumps or statistics, or changes the JIT
+because of one of them. Only their times are looked at, at milestones, and a
+wrong output is reported by `--check`. `bench/profile.sh` refuses both suites;
+`bench/census.sh` and `bench/ablate.sh` do not cover them.
+
+| kind | fresh | sealed |
+|:---|:---|:---|
+| numeric | `leastsq`, `montecarlo`, `neuralnet`, `odesolve`, `sunclock` | `cloth`, `fftfilter`, `imagefilter`, `polygeom`, `sensorstats` |
+| object | `entities`, `roadroute` | `lrucache`, `tasksched` |
+| text | `accesslog`, `markdown` | `csvreport`, `luaserial` |
+| mixed | `scriptlang` | `ruleengine` |
+
+Default sizes take 0.35-0.4 s under stock Lua on an E-core (CPUs 16-19 of the
+i9-14900K, 4.4 GHz); the P-cores used by default are faster.
 
 ## Quick start
 
@@ -39,7 +68,8 @@ bench/run.sh --suite all --jobs 1 --metric wall --label mNN-name
 
 Options: `--label L` (default: short git commit), `--runs N` (default 3),
 `--engines a,b` (default: all in `engines.conf`), `--reuse REF` (see below),
-`--suite S` (repeatable or comma-separated: core, ext, validation, all),
+`--suite S` (repeatable or comma-separated: core, ext, validation, all, fresh,
+sealed),
 `--jobs N` (default 4), `--cpus LIST` (default `2,4,6,12,14,0,8,10`: one
 logical CPU per physical P-core; the first N are used), `--cpu C` (= `--jobs
 1 --cpus C`, the old behaviour), `--metric cycles|wall` (default cycles),
@@ -210,7 +240,7 @@ pass benchmark names to run a subset, `--only v1,v2` to run some variants
 bench/profile.sh --ref ref             # core + ext; --suite core, or benchmark names
 ```
 
-For every benchmark (never `validation`), with the JIT on: five `perf record
+For every benchmark (never `validation` or `sealed`), with the JIT on: five `perf record
 -e cycles:u` runs (`--repeat`; the kernel caps sampling at 7000/s here) with
 `LUA_JIT_DUMP`, whose per-prototype item lists and `regions.txt` (tier-2
 code ranges) map JIT-code samples to their opcode or tier, and
@@ -370,7 +400,8 @@ reports (`bench/lib/report.lua`).
 
 ## Benchmark contract
 
-Each benchmark (`bench/<name>.lua`, `bench/held/<name>.lua`, `bench/validation/<name>.lua`):
+Each benchmark (`bench/<name>.lua`, `bench/held/<name>.lua`, `bench/validation/<name>.lua`, and the
+same in `bench/fresh/` and `bench/sealed/`):
 
 1. Is invoked as `<engine> bench/<name>.lua [N]`. The default N is calibrated
    so stock Lua 5.5 takes 0.30-0.45 s pinned to CPU 2

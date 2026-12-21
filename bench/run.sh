@@ -7,8 +7,10 @@
 #   bench/run.sh --compare LABEL_A LABEL_B
 #
 # Suites: core = bench/*.lua, ext = bench/held/*.lua, validation =
-# bench/validation/*.lua, all = the three; default core + ext. A bench may
-# be named 'suite/name[:N]'. --dir DIR: one suite named after DIR instead.
+# bench/validation/*.lua, all = the three; default core + ext. Only when
+# asked for by name: fresh = bench/fresh/*.lua, sealed = bench/sealed/*.lua
+# (never read, profiled or tuned against, as validation). A bench may be
+# named 'suite/name[:N]'. --dir DIR: one suite named after DIR instead.
 # Each benchmark runs --runs rounds (default 3); a round runs every engine
 # once. Every run is verified: exit status 0 and one output line, identical
 # across engines and runs, or the whole run aborts. Reports the MIN per
@@ -35,7 +37,7 @@ DEFAULT_CPUS="2,4,6,12,14,0,8,10"   # one logical CPU per physical P-core;
 
 die() { echo "run.sh: ERROR: $*" >&2; exit 1; }
 warn() { echo "run.sh: warning: $*" >&2; }
-usage() { sed -n '2,22p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 ensure_stock() {
   if [[ ! -x "$LUA" ]]; then
@@ -172,7 +174,8 @@ if [[ -n "$reftsv" && -z "$engines_filter" ]]; then
 fi
 
 # ---- suites and benchmarks -----------------------------------------------------
-declare -A sdir=([core]="$BENCH" [ext]="$BENCH/held" [validation]="$BENCH/validation")
+declare -A sdir=([core]="$BENCH" [ext]="$BENCH/held" [validation]="$BENCH/validation"
+                [fresh]="$BENCH/fresh" [sealed]="$BENCH/sealed")
 snames=()   # selected suites, in order
 if [[ -n "$dir" ]]; then
   [[ ${#suites[@]} -eq 0 ]] || die "--dir and --suite are exclusive"
@@ -187,8 +190,8 @@ else
   for s in "${suites[@]}"; do
     case "$s" in
       all) snames+=(core ext validation) ;;
-      core|ext|validation) snames+=("$s") ;;
-      *) die "unknown suite '$s' (core, ext, validation, all)" ;;
+      core|ext|validation|fresh|sealed) snames+=("$s") ;;
+      *) die "unknown suite '$s' (core, ext, validation, all, fresh, sealed)" ;;
     esac
   done
 fi
@@ -221,7 +224,7 @@ for s in "${specs[@]}"; do
     su="${n%%/*}"; n="${n##*/}"
     [[ -n "${sdir[$su]:-}" ]] || die "unknown suite '$su' in '$s'"
   else
-    for x in "${snames[@]}" core ext validation; do
+    for x in "${snames[@]}" core ext validation fresh sealed; do
       if [[ -f "${sdir[$x]}/$n.lua" ]]; then su="$x"; break; fi
     done
     [[ -n "$su" ]] || die "benchmark '$n' not found in suites ${snames[*]}"
