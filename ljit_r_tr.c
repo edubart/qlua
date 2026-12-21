@@ -2228,7 +2228,13 @@ static int lower (TR *R, int n) {
       if (t > pc) return fall(R, t);
       {
         Ref rr;
-        if (!branch(R, t, 1, &rr)) return 0;
+        if (R->mode == M_EMIT) {  /* (in line: no jump to a stub and back) */
+          Ref p = newexit(R, EX_INTERP, t, 0, 0, 0);
+          int it = newitem(R, JIT_ST_t2_poll);
+          if (it < 0) return 0;
+          R->items[it].x0 = p;
+        }
+        if (!branch(R, t, 0, &rr)) return 0;
         if (R->mode == M_EMIT) {
           int it = newitem(R, JIT_ST_t2_jmp);
           if (it < 0) return 0;

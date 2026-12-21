@@ -366,7 +366,7 @@ T2_STENCIL(chkf) { if (jit_unlikely(!ttisfloat(JIT_vRA)) && !JIT_MUTATED("t2.ent
 /* back-edge trap poll (I5): with hooks, leave through X0 (write-back,
    then the interpreter at the loop head) */
 T2_STENCIL(poll) {
-  if (jit_unlikely(ci->u.l.trap)) {
+  if (jit_unlikely(JIT_ISNZ(ci->u.l.trap))) {
     if (jit_likely(L->hookmask == 0)) ci->u.l.trap = 0;
     else T2_GOTO(X0);
   }
