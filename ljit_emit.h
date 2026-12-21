@@ -200,7 +200,6 @@ typedef struct JitCtx {
   _(INTR, "intr")          /* CALL intrinsics (math 1-arg, string.char/byte) */  \
   _(INTR2, "intr2")        /* CALL intrinsic string.byte(s, i) only */  \
   _(SELFCALL, "selfcall")  /* CALL: self-call fast path */  \
-  _(ENTRY, "entry")        /* calls enter past the callee's prologue */  \
   _(TAILFIX, "tailfix")    /* TAILCALL with 1-4 fixed arguments */  \
   _(VARARG, "vararg")      /* inline VARARGPREP/VARARG */  \
   _(HINTS, "hints")        /* type-hint-selected stencil layouts */  \

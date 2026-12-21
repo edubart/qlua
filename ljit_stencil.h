@@ -38,7 +38,7 @@
 **
 ** Holes (values the emitter patches per pc, see the declarations below):
 **   JIT_RA/RB/RC, JIT_vRA/vRB/vRC   slots R[A], R[B], R[C] (vB/vC in ivABC)
-**   JIT_U32(A|B|C|BX|AX|K|NRES|CALLST|NPARAMS|FSIZE|ESKIP)  small unsigned
+**   JIT_U32(A|B|C|BX|AX|K|NRES|CALLST|NPARAMS|FSIZE)  small unsigned
 **   JIT_S32(SB|SC|SBX|SJ|KB_I|KC_I|KB_HASH|KC_HASH)   signed 32 bits
 **   JIT_U64(PC0|PC1|PC2)            &code[pc], &code[pc+1], &code[pc+2]
 **   JIT_U64(T2REF)                  tier-2 region of a back-edge (ljit_t2.h)
@@ -50,7 +50,7 @@
 **            compare/test: the target of the fused JMP; for arithmetic:
 **            the out-of-line MMBIN* stencil at pc+1 = the slow path)
 **     X0/X1/X2  exit to the interpreter before pc/pc+1/pc+2 (J_INTERP)
-**     XT     exit before TARGET;  POST  companion;  ENTRY0  pc 0
+**     XT     exit before TARGET;  POST  companion;  ENTRY  the prologue
 **   JIT_EXIT(J_*) returns to the driver (lvm.c).  Fused pairs: compare/
 **   test + JMP, arithmetic + MMBIN*: the consumed pc keeps its own
 **   standalone stencil out of line (its pcmap entry), selected as usual.
@@ -180,7 +180,7 @@ typedef JIT_PN uintptr_t (*JitFn) (JIT_PARAMS);
 /* code: continuations with the stencil signature */
 JIT_DECL_CODE(CONT); JIT_DECL_CODE(SKIP); JIT_DECL_CODE(TARGET);
 JIT_DECL_CODE(X0); JIT_DECL_CODE(X1); JIT_DECL_CODE(X2); JIT_DECL_CODE(XT);
-JIT_DECL_CODE(POST); JIT_DECL_CODE(ENTRY0);
+JIT_DECL_CODE(POST); JIT_DECL_CODE(ENTRY);
 /* slot byte offsets (A*sizeof(StackValue) etc.) */
 JIT_DECL_HOLE(RA); JIT_DECL_HOLE(RB); JIT_DECL_HOLE(RC);
 /* raw operands (B and C are vB/vC for ivABC opcodes) */
@@ -201,9 +201,6 @@ JIT_DECL_HOLE(PC0); JIT_DECL_HOLE(PC1); JIT_DECL_HOLE(PC2);
 /* data: copies of K[B], K[C], K[Bx], K[Ax of the EXTRAARG] */
 JIT_DECL_DATA(KB, TValue); JIT_DECL_DATA(KC, TValue);
 JIT_DECL_DATA(KBX, TValue); JIT_DECL_DATA(KAX, TValue);
-/* byte size of the prologue ('entry' stencil): Proto.jit_entry + ESKIP
-   is pc 0 (the fast entry of a compiled CALL, ljit_s_call.c) */
-JIT_DECL_HOLE(ESKIP);
 /* byte offset of upvals[B] in the running LClosure (JIT_UPVAL) */
 JIT_DECL_HOLE(UVB);
 /* LUA_JIT_STATS: per-pc native execution counter (core only) */

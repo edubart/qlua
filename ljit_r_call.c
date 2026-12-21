@@ -155,9 +155,7 @@ int luaJ_select_call (JitCtx *J, int pc) {
   switch (GET_OPCODE(i)) {
     case OP_CALL: {
       int b = getarg(i, POS_B, SIZE_B);
-      /* a self call would pass enough arguments to skip the prologue? */
-      int self = (b != 0 && b - 1 >= J->p->numparams) &&
-                 !luaJ_isoff(J->L, JIT_OFF(SELFCALL));
+      int self = (b != 0) && !luaJ_isoff(J->L, JIT_OFF(SELFCALL));
       int intr = !luaJ_isoff(J->L, JIT_OFF(INTR));
       int intr2 = intr && !luaJ_isoff(J->L, JIT_OFF(INTR2));
       /* callee slot just produced by SELF ('obj:m(...)'): a method, never

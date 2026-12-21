@@ -474,7 +474,7 @@ static int setprot (JitState *js, uint32_t off, size_t size, int prot) {
 #define LOOP_MAXPAD	8
 
 /* code references (what a code hole points to) */
-enum { R_PC, R_XSTUB, R_XCSTUB, R_POST, R_NEXT, R_PROBE };
+enum { R_PC, R_XSTUB, R_XCSTUB, R_POST, R_NEXT, R_PROBE, R_ENTRY };
 
 /* items of the code stream */
 enum { I_ENTRY, I_COUNT, I_MAIN, I_POST, I_OOL, I_XSTUB, I_XCSTUB };
@@ -853,14 +853,14 @@ static int coderef (Comp *C, const Item *it, int h, int *rpc) {
       if (t < 0) t = pc;
       break;
     case JIT_HOLE_POST: kind = R_POST; t = pc; break;
-    case JIT_HOLE_ENTRY0: t = 0; break;
+    case JIT_HOLE_ENTRY: kind = R_ENTRY; t = 0; break;
     default: kind = R_XSTUB; t = pc; break;
   }
   if (t < 0 || t >= n) {  /* never executed (e.g. after the last RETURN) */
     kind = R_XSTUB;
     t = pc;
   }
-  else if (kind == R_PC && C->js->stress && h != JIT_HOLE_ENTRY0 &&
+  else if (kind == R_PC && C->js->stress &&
            it->role != I_XSTUB && it->role != I_XCSTUB)
     kind = R_XCSTUB;  /* LUA_JIT_STRESS=exit: return to the driver */
   *rpc = t;
@@ -876,6 +876,7 @@ static int resolve (Comp *C, int itidx, int kind, int t) {
     case R_XCSTUB: return C->xcstub[t];
     case R_POST: return C->postit[t] >= 0 ? C->postit[t] : C->xstub[t];
     case R_PROBE: return C->probe[t];
+    case R_ENTRY: return 0;  /* the prologue is the first item */
     default: return itidx + 1;  /* R_NEXT */
   }
 }
@@ -957,8 +958,6 @@ static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
     case JIT_HOLE_CALLST: return (uint64_t)c;
     case JIT_HOLE_NPARAMS: return (uint64_t)p->numparams * sizeof(StackValue);
     case JIT_HOLE_FSIZE: return (uint64_t)p->maxstacksize * sizeof(StackValue);
-    case JIT_HOLE_ESKIP:  /* prologue (off: enter at the prologue) */
-      return (C->js->off & JIT_OFF(ENTRY)) ? 0 : (uint64_t)C->items[0].size;
     case JIT_HOLE_UVB:
       return (uint64_t)(offsetof(LClosure, upvals) + (size_t)b * sizeof(UpVal *));
     case JIT_HOLE_SB: return (uint64_t)(int64_t)sC2int(getarg(i, POS_B, SIZE_B));

@@ -18,7 +18,9 @@
 **   run the GC, yield, call out or call a hook (lvm.c Protect/savepc;
 **   readers ldebug.c currentpc, lgc.c).  Arithmetic metamethods: &MMBIN+1
 **   (finishOp reads savedpc-2).  Compares: &cmp+1, i.e. the JMP.
-**   EXTRAARG users: one more (PC1 already includes it).
+**   EXTRAARG users: one more (PC1 already includes it).  A compiled CALL
+**   leaves the callee's savedpc stale: compiled code sets it before any
+**   reader, the prologue before its hook exit.
 ** I2. L->top at every GC or allocation point equals the interpreter's
 **   value: ci->top (Protect), ra+1 (NEWTABLE, CLOSURE), CONCAT, ra+b
 **   (CALL), ci->top (SETLIST with a fixed n), ra+6 (TFORCALL).
@@ -35,7 +37,9 @@
 **   Full helper; never hoist the poll.  If hookmask==0 clear trap and go
 **   on; otherwise exit at the next boundary (X1/X2/XT).
 ** I6. Compiled code never runs hooks and is never entered while
-**   hookmask != 0 (asynchronous hooks: see I21).  RETURN* test
+**   hookmask != 0: the driver tests it before entering, and a compiled
+**   CALL enters every compiled callee at its prologue (the 'entry'
+**   stencil, Proto.jit_entry), which tests it.  RETURN* test
 **   hookmask first and exit X0.  VARARGPREP
 **   with the trap set runs in full, including the hookcall, then exits
 **   X1 (its inline path needs a clear trap).
@@ -72,13 +76,6 @@
 ** I20. Validate the structure at compile time and refuse to compile if it
 **   does not hold: test+JMP, arith+MMBIN, LOADKX/NEWTABLE/SETLIST(k)+
 **   EXTRAARG, TFORPREP->TFORCALL->TFORLOOP (ljit.c 'validate').
-** I21. Fast entry: a compiled CALL passing at least numparams arguments
-**   jumps to Proto.jit_entry + ESKIP (pc 0), past the prologue, and
-**   leaves the callee's savedpc stale: compiled code sets it before any
-**   reader (I1), the prologue sets it before its hook exit.  Every
-**   compiled prototype's code starts with the 'entry' stencil, ESKIP
-**   bytes long.  The hook test skipped there only matters for hooks set
-**   asynchronously (signals): the callee's RETURN* or back-edges see them.
 */
 
 #ifndef ljit_h

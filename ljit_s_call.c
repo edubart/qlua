@@ -86,9 +86,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
     Proto *p;  \
     if ((self) && clLvalue(f) == clLvalue(s2v(base - 1))) {  \
       /* self call: the callee is this very prototype (compiled, this  \
-         code), so its frame size is FSIZE and, as the selector checked  \
-         that the call passes at least numparams arguments, it starts  \
-         at pc 0 (I21) */  \
+         code), so its frame size is FSIZE and its prologue is ENTRY */  \
       CallInfo *nci = ci->next;  \
       if (jit_likely(nci != NULL &&  \
           (char *)top + JIT_U32(FSIZE) < (char *)L->stack_last.p)) {  \
@@ -98,7 +96,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
         L->ci = nci;  \
         ci = nci;  \
         base = ra + 1;  \
-        JIT_GOTO(ENTRY0);  \
+        JIT_GOTO(ENTRY);  \
       }  \
     }  \
     p = clLvalue(f)->p;  \
@@ -109,18 +107,15 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
     if (jit_likely(entry != NULL && nci != NULL &&  \
         top + p->maxstacksize < L->stack_last.p)) {  \
       /* inline 'luaD_precall' + 'prepCallInfo' ('savedpc' is dead until  \
-         compiled code sets it, I1; the prologue sets it before its hook  \
-         exit) */  \
+         compiled code sets it, I1); the prologue completes missing  \
+         parameters and tests the hooks */  \
       nci->func.p = ra;  \
       nci->callstatus = (l_uint32)JIT_U32(CALLST);  /* nresults + 1 */  \
       nci->top.p = ntop;  \
       L->ci = nci;  \
       ci = nci;  \
       base = ra + 1;  \
-      /* no missing parameters: skip the prologue (I21) */  \
-      if (!(b0) && jit_likely(p->numparams < (int)JIT_U32(B)))  \
-        JIT_JUMP((char *)entry + JIT_U32(ESKIP));  \
-      JIT_JUMP(entry);  /* completes missing parameters */  \
+      JIT_JUMP(entry);  \
     }  \
   }  \
   CALL_FAST_C;  /* intrinsics (CALL__intr1) */  \
@@ -136,10 +131,10 @@ JIT_STENCIL(CALL) {
 
 
 /*
-** CALL that may call its own prototype (fixed B, B - 1 >= numparams of
-** this function, checked by the selector): when the function value is
-** the running closure (the value at base - 1), precall needs nothing
-** from the callee's Proto and the jump goes straight to this code's pc 0.
+** CALL that may call its own prototype (fixed B, checked by the
+** selector): when the function value is the running closure (the value
+** at base - 1), precall needs nothing from the callee's Proto and the
+** jump goes straight to this code's prologue.
 */
 JIT_STENCIL(CALL__self) {
   CALL_BODY_(0, 1)
@@ -349,10 +344,9 @@ JIT_STENCIL(TAILCALL__b0) {
 /*
 ** TAILCALL with a fixed small B (NB - 1 arguments, 0 to 3) from a
 ** function that is not vararg (C == 0) and has no upvalues to close
-** (k == 0), checked by the selector: the moves are unrolled and, as in
-** CALL, a call passing at least numparams arguments enters past the
-** callee's prologue (I21); otherwise the prologue completes the missing
-** parameters from L->top.  Everything else as TAILCALL.
+** (k == 0), checked by the selector: the moves are unrolled and the
+** prologue completes the missing parameters from L->top.  Everything
+** else as TAILCALL.
 */
 #define TAILCALL_FIX(nb)  \
   StkId ra = JIT_RA;  \
@@ -371,8 +365,6 @@ JIT_STENCIL(TAILCALL__b0) {
       ci->u.l.savedpc = p->code;  \
       ci->callstatus = (ci->callstatus & ~MAX_CCMT) | CIST_TAIL;  \
       L->top.p = func + (nb);  \
-      if (jit_likely(p->numparams < (nb)))  \
-        JIT_JUMP((char *)entry + JIT_U32(ESKIP));  \
       JIT_JUMP(entry);  /* completes missing parameters */  \
     }  \
   }  \
