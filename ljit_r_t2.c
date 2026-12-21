@@ -737,16 +737,16 @@ static int specup (R2 *R, int pc, int up) {
   return tagtype(ttypetag(upvalv(R, pc, up)));
 }
 
-static int writes (Instruction i, int s);
-
-/* (speculation only: the typed loads it chooses are guarded) */
+/* (speculation only, so upstream's A-mode bit is enough here: the typed
+   loads it chooses are guarded; a CALL below 'tslot' does not end the
+   search, so an inlined body's table parameter is typed from the frame) */
 static int spectable (R2 *R, int pc, int tslot) {
   const TValue *t = NULL;
   Table *h;
   int q, t0, t1;
   for (q = pc - 1; q >= R->h && t == NULL; q--) {
     Instruction i = R->code[q];
-    if (writes(i, tslot)) {
+    if (testAMode(GET_OPCODE(i)) && GETARG_A(i) == tslot) {
       if (GET_OPCODE(i) != OP_GETUPVAL) return TY_UNK;
       t = upvalv(R, q, GETARG_B(i));
     }
