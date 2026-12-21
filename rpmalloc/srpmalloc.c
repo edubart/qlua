@@ -377,6 +377,9 @@ set_thread_heap(heap_t* heap) {
 ///
 //////
 
+static int
+_rpmalloc_heap_release_unused(heap_t* heap);
+
 //! Map more virtual memory
 //  size is number of bytes to map
 //  offset receives the offset in bytes from start of mapped region
@@ -385,7 +388,11 @@ static void*
 _rpmalloc_mmap(size_t size, size_t* offset) {
     rpmalloc_assert(!(size % _memory_page_size), "Invalid mmap size");
     rpmalloc_assert(size >= _memory_page_size, "Invalid mmap size");
-    return _memory_config.memory_map(size, offset);
+    void* address = _memory_config.memory_map(size, offset);
+    //Out of memory: give the cached and reserved spans back to the system and retry once
+    if (UNEXPECTED(!address) && _memory_thread_heap && _rpmalloc_heap_release_unused(_memory_thread_heap))
+        address = _memory_config.memory_map(size, offset);
+    return address;
 }
 
 //! Unmap virtual memory
@@ -1230,6 +1237,73 @@ _rpmalloc_heap_release(void* heapptr, int first_class, int release_cache) {
 static void
 _rpmalloc_heap_release_raw(void* heapptr, int release_cache) {
     _rpmalloc_heap_release(heapptr, 0, release_cache);
+}
+
+//! Unmap the spans the heap keeps for reuse (span caches, size class caches, reserved spans) and the
+//  global reserve, so that the superspans they belong to are released if nothing else in them is in
+//  use. Called when mapping memory fails. Returns non-zero if anything was unmapped
+static int
+_rpmalloc_heap_release_unused(heap_t* heap) {
+    int released = 0;
+    if (heap->spans_reserved) {
+        span_t* span = _rpmalloc_span_map_from_reserve(heap, heap->spans_reserved);
+        _rpmalloc_span_unmap(span);
+        released = 1;
+    }
+    if (_memory_global_reserve) {
+        _rpmalloc_span_mark_as_subspan_unless_master(_memory_global_reserve_master, _memory_global_reserve, _memory_global_reserve_count);
+        _rpmalloc_span_unmap(_memory_global_reserve);
+        _rpmalloc_global_set_reserved_spans(0, 0, 0);
+        released = 1;
+    }
+    for (size_t iclass = 0; iclass < SIZE_CLASS_COUNT; ++iclass) {
+        heap_size_class_t* heap_size_class = heap->size_class + iclass;
+        if (heap_size_class->cache) {
+            _rpmalloc_span_unmap(heap_size_class->cache);
+            heap_size_class->cache = 0;
+            released = 1;
+        }
+        //Give the blocks of the class free list back to their span (the span the class allocates
+        //from), which is then unmapped if none of its blocks are in use, or else left partial
+        void* free_list = heap_size_class->free_list;
+        if (free_list) {
+            span_t* span = (span_t*)((uintptr_t)free_list & _memory_span_mask);
+            int is_partial = (span->free_list != 0) || (span->free_list_limit < span->block_count);
+            void* last_block = free_list;
+            uint32_t free_count = 1;
+            while (*((void**)last_block)) {
+                last_block = *((void**)last_block);
+                ++free_count;
+            }
+            *((void**)last_block) = span->free_list;
+            span->free_list = free_list;
+            span->used_count -= free_count;
+            heap_size_class->free_list = 0;
+            if (!is_partial)
+                --heap->full_span_count;
+            if (span->used_count == span->list_size) {
+                if (is_partial)
+                    _rpmalloc_span_double_link_list_remove(&heap_size_class->partial_span, span);
+                _rpmalloc_span_unmap(span);
+                released = 1;
+            } else if (!is_partial) {
+                _rpmalloc_span_double_link_list_add(&heap_size_class->partial_span, span);
+            }
+        }
+    }
+    for (size_t iclass = 0; iclass < LARGE_CLASS_COUNT; ++iclass) {
+        span_cache_t* span_cache;
+        if (!iclass)
+            span_cache = &heap->span_cache;
+        else
+            span_cache = (span_cache_t*)(heap->span_large_cache + (iclass - 1));
+        for (size_t ispan = 0; ispan < span_cache->count; ++ispan)
+            _rpmalloc_span_unmap(span_cache->span[ispan]);
+        if (span_cache->count)
+            released = 1;
+        span_cache->count = 0;
+    }
+    return released;
 }
 
 static void
