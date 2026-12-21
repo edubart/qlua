@@ -91,6 +91,21 @@ for c in $CONFIGS; do build "$c" > "$BUILD/logs/.b-$c" 2>&1 & done; wait
 for c in $CONFIGS; do
   cat "$BUILD/logs/.b-$c"; [ -s "$BUILD/logs/.b-$c" ] || OKCFG="$OKCFG $c"; rm -f "$BUILD/logs/.b-$c"
 done
+# stencil verifier (stencilcheck.lua): the generated stencil tables of each
+# built config against its stencil objects (~1 s each, in parallel)
+SCFAIL=
+for c in $OKCFG; do
+  ( cd "$BUILD/$c" && objs=$(ls ljit_s_*.base.o 2>/dev/null | sed 's/^/base:/') &&
+    { [ -n "$objs" ] || { echo "stencilcheck: no JIT, 0 errors"; exit 0; }
+      timeout 60 ./lua "$HERE/stencilcheck.lua" ljit_stencils.h $objs; } \
+    > "$BUILD/logs/stencilcheck-$c.log" 2>&1 ) &
+done; wait
+for c in $OKCFG; do
+  if ! grep -q '^stencilcheck: .* 0 errors$' "$BUILD/logs/stencilcheck-$c.log"; then
+    echo "gate: STENCILCHECK FAILED for $c (see $BUILD/logs/stencilcheck-$c.log)"
+    tail -5 "$BUILD/logs/stencilcheck-$c.log"; SCFAIL="$SCFAIL $c"
+  fi
+done
 TB=$(date +%s.%N)
 
 # ---------------------------------------------------------------- jobs
@@ -146,5 +161,6 @@ awk '$4 != "PASS" && $4 != "SKIP" {print "  " $4 ": " $1 " " $2 " " $3}' "$RES"
   while read -r l; do echo "== $l"; tail -15 "$BUILD/logs/$l"; done
 printf 'build %.1fs, tests %.1fs, total %.1fs (sum = cpu-ish seconds of the cell; per-process timeout %ss)\n' \
   "$(echo "$TB - $T0" | bc)" "$(echo "$TE - $TB" | bc)" "$(echo "$TE - $T0" | bc)" "$TMO"
+for c in $SCFAIL; do echo "  STENCILCHECK FAIL: $c"; FAILS=$((FAILS+1)); done
 [ "$FAILS" = 0 ] && echo "gate: ALL PASS" || echo "gate: $FAILS cell(s) FAILED"
 [ "$FAILS" = 0 ]

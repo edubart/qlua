@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <unistd.h>
 
 #include "ldebug.h"
 #include "ldo.h"
@@ -1024,23 +1025,34 @@ static int patchitem (Comp *C, JitProto *jp, int it) {
 
 /*
 ** LUA_JIT_DUMP=dir: write the code of each compiled prototype to
-** 'dir/<n>.bin' and its item list (offset, size, pc, stencil) to
-** 'dir/<n>.txt' (look: objdump -D -b binary -mi386:x86-64 <n>.bin).
+** 'dir/<pid>-<n>.bin' and its item list (offset, size, pc, stencil) to
+** 'dir/<pid>-<n>.txt' (look: objdump -D -b binary -mi386:x86-64 <n>.bin),
+** with the addresses testes-jit/dumpcheck.lua needs to check every
+** branch: code, data block, arena (rodata and veneer page), helpers.
+** 'n' counts across all states of the process.
 */
+static unsigned long ljit_dumpseq = 0;
+
 static void dumpcode (Comp *C, JitProto *jp, size_t codesize) {
   JitState *js = C->js;
   const Proto *p = C->J.p;
   char name[512];
   FILE *f;
   int it;
-  snprintf(name, sizeof(name), "%s/%lu.bin", js->dump, js->ncompiled);
+  unsigned long seq = ljit_dumpseq++;
+  snprintf(name, sizeof(name), "%s/%ld-%lu.bin", js->dump, (long)getpid(), seq);
   if ((f = fopen(name, "wb")) == NULL) return;
   fwrite(jp->code, 1, codesize, f);
   fclose(f);
-  snprintf(name, sizeof(name), "%s/%lu.txt", js->dump, js->ncompiled);
+  snprintf(name, sizeof(name), "%s/%ld-%lu.txt", js->dump, (long)getpid(), seq);
   if ((f = fopen(name, "w")) == NULL) return;
-  fprintf(f, "%s:%d code %p\n", p->source ? getstr(p->source) : "?",
-          p->linedefined, (void *)jp->code);
+  fprintf(f, "%s:%d code %p size %lu data %p size %lu arena %p page %lu\n",
+          p->source ? getstr(p->source) : "?", p->linedefined,
+          (void *)jp->code, (unsigned long)codesize, (void *)jp->data,
+          (unsigned long)jp->datasize, (void *)js->arena,
+          (unsigned long)ARENA_PAGE);
+  for (it = 0; it < JIT_NHELPERS; it++)
+    fprintf(f, "helper %p %p\n", js->helpers[it], jit_helper_addr[it]);
   for (it = 0; it < C->nitems; it++) {
     const Item *item = &C->items[it];
     const JitStencil *s = &js->set->st[item->st];
