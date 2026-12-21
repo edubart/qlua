@@ -836,8 +836,7 @@ JIT_STENCIL(t2_FORPREP) {
   }
   {
     JitT2Ref *r_ = (JitT2Ref *)JIT_U64(T2REF);
-    void *e_ = r_->entry;
-    if (jit_likely(e_ != NULL) && !ci->u.l.trap) JIT_JUMP(e_);
+    if (jit_likely(r_->entry != NULL) && !ci->u.l.trap) JIT_JUMP(r_->entry2);
   }
   JIT_NEXT();
 }

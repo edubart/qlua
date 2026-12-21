@@ -254,4 +254,23 @@ local function wide(n)
 end
 for k = 1, 4 do P("wide", wide(20 + k)) end
 
+-- 9. entry at the FORPREP: the accumulator is an integer before the loop
+-- and a float after one iteration; a parameter changes type between calls
+local function acc(x, n, k)
+  local a = 0
+  for i = 1, n do a = a + x[i] * k end
+  return a
+end
+local xs = {}
+for i = 1, 50 do xs[i] = i * 0.5 end
+local xi = {}
+for i = 1, 50 do xi[i] = i end
+local s9 = {}
+for k = 1, 300 do
+  local kk = (k % 3 == 0) and 2 or (k % 3 == 1) and 0.5 or 3
+  local r = acc(k % 5 == 0 and xi or xs, 50, kk)
+  if k % 25 == 0 then s9[#s9+1] = tostring(r) .. ":" .. math.type(r) end
+end
+P("entry", table.concat(s9, " "))
+
 print(table.concat(out, "\n"))

@@ -2288,8 +2288,38 @@ static int flush (R2 *R, const unsigned char *state) {
 }
 
 
+/* the entry from the FORPREP: guards and loads of the head state that
+   fail to the generic head (memory is current), then the body */
+static int t2_entry2 (R2 *R) {
+  int s, it, x = newexit(R, R->h, EX_GENERIC, 0, nostate, 1);
+  if (x < 0) return fail(R, "out of memory");
+  for (s = 0; s < R->ns; s++) {
+    int t = S(R, R->h)[s];
+    if (t == TY_INT && R->ireg[s] >= 0)
+      it = newitem(R, stidx("t2_ldi_%d", R->ireg[s]));
+    else if (t == TY_FLT && R->freg[s] >= 0)
+      it = newitem(R, stidx("t2_ldf_%d", R->freg[s]));
+    else if (t == TY_INT && (R->used[s] & (USED_TYPECHK | (1 << TY_INT))))
+      it = newitem(R, JIT_ST_t2_chki);
+    else if (t == TY_FLT && (R->used[s] & (USED_TYPECHK | (1 << TY_FLT))))
+      it = newitem(R, JIT_ST_t2_chkf);
+    else continue;
+    if (it < 0) return 0;
+    R->items[it].ra = (uint32_t)s * sizeof(StackValue);
+    R->items[it].x0 = ref(K_EXIT, x);
+  }
+  if (!t2_emitroom(R, ref(K_EXIT, x))) return 0;
+  it = newitem(R, JIT_ST_t2_count);  /* (entered: weighs the deopts) */
+  if (it < 0) return 0;
+  R->items[it].pc1 = (uint64_t)(uintptr_t)&R->r->nentry;
+  it = newitem(R, JIT_ST_t2_jmp);
+  if (it < 0) return 0;
+  R->items[it].target = ref(K_PC, R->h);
+  return 1;
+}
+
 static int emitregion (R2 *R, CallInfo *ci) {
-  int pc, it, s, missx;
+  int pc, it, s, missx, e2;
   size_t poolsize, codesize, total;
   unsigned char *blk, *code;
   (void)ci;
@@ -2331,6 +2361,10 @@ static int emitregion (R2 *R, CallInfo *ci) {
      runs slower than its tier-1 code (e.g. field accesses on every line) */
   if (R->nco * 3 > R->nitems * 2)
     return fail(R, "call-out overhead");
+  /* the FORPREP entry (JitT2Ref.entry2): the same guards and loads,
+     failing to the tier-1 head without counting a deopt */
+  e2 = R->nitems;
+  if (!t2_entry2(R)) return 0;
   /* back-edge stubs (poll, then the head), right after the body */
   for (s = 0; s < R->nexits; s++) {
     Exit *x = &R->exits[s];
@@ -2444,6 +2478,10 @@ static int emitregion (R2 *R, CallInfo *ci) {
   }
   R->r->code = blk;
   R->r->codesize = total;
+  /* (regions with call-outs pay their entry and exit for few
+     iterations: from the FORPREP, only call-out-free ones) */
+  R->r->entry2 = R->nco == 0 ? (void *)(code + R->items[e2].off)
+                             : (void *)luaJ_pcaddr(R->p, R->h);
   R->r->entry = code;
   return 1;
  bad:

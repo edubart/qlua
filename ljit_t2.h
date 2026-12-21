@@ -76,6 +76,10 @@ typedef struct JitT2Ref {
      freed; 'dead': an inlined Proto was freed, never compile again */
   struct JitT2Old *old;
   int dead;
+  /* entry from the loop's FORPREP (t2_FORPREP), valid while 'entry' is
+     not NULL: its guards fail to the tier-1 head, uncounted (the body
+     has not run yet, so the types may still be those before the loop) */
+  void *entry2;
 } JitT2Ref;
 
 typedef struct JitT2Old {
