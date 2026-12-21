@@ -212,6 +212,23 @@ static const char *calleename (JitCtx *J, int pc, int a, int *self) {
 
 
 /*
+** A CALL with one argument and one result (B == 2, C == 2) whose callee
+** name is no builtin's (or unknown: 't[i](x)') and that is not a method:
+** CALL__intr1 (ljit_s_call.c), the plain CALL plus math.floor, math.sqrt
+** and math.abs recognized by identity at run time ('local f =
+** math.floor'), or JIT_ST_NONE.
+*/
+static int intr1 (int b, int c, int self) {
+#if !defined(JIT_ABL_NOMATH)
+  if (b == 2 && c == 2 && !self)
+    return JIT_ST_CALL__intr1;
+#endif
+  (void)b; (void)c; (void)self;
+  return JIT_ST_NONE;
+}
+
+
+/*
 ** Intrinsic variant for the OP_CALL at 'pc', or JIT_ST_NONE.
 */
 int luaJ_select_intr (JitCtx *J, int pc) {
@@ -227,7 +244,7 @@ int luaJ_select_intr (JitCtx *J, int pc) {
     return JIT_ST_NONE;
   name = calleename(J, pc, GETARG_A(i), &self);
   if (name == NULL)
-    return JIT_ST_NONE;
+    return intr1(b, c, self);
 #if !defined(JIT_ABL_NOMATH)
   if (!self) {  /* (no method is a math function) */
     int k;
@@ -257,8 +274,7 @@ int luaJ_select_intr (JitCtx *J, int pc) {
     if (b >= 2) return JIT_ST_CALL__isel;
   }
 #endif
-  (void)b;
-  return JIT_ST_NONE;
+  return intr1(b, c, self);
 }
 
 #endif

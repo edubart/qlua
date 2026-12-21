@@ -49,14 +49,19 @@ local function fmod_rec (n)
   local y = math.fmod(n, 7)
   return fmod_rec(n + 1) + y
 end
+local fl = math.floor  -- another name: CALL__intr1 (identity at run time)
+local function fl_rec (n)
+  local y = fl(n)
+  return fl_rec(y + 1) + 1
+end
 
-local fs = {floor = floor_rec, sqrt = sqrt_rec, abs = abs_rec, byte = byte_rec,
+local fs = {fl = fl_rec, floor = floor_rec, sqrt = sqrt_rec, abs = abs_rec, byte = byte_rec,
             min = min_rec, sin = sin_rec, mtype = mtype_rec, fmod = fmod_rec}
 for _, name in ipairs{"floor", "sqrt", "abs", "byte", "min", "sin", "mtype",
-                      "fmod"} do
+                      "fmod", "fl"} do
   print(name, xpcall(fs[name], handler, 1))
 end
-for _, name in ipairs{"floor", "byte", "min"} do  -- a coroutine has its own stack
+for _, name in ipairs{"floor", "byte", "min", "fl"} do  -- a coroutine has its own stack
   local co = coroutine.wrap(function () return xpcall(fs[name], handler, 2) end)
   print(name, "co", co())
 end
@@ -65,7 +70,7 @@ end
 -- or error since, so nothing shrank it) but the stack has no room: the
 -- builtin's real call raises the overflow
 local function thin (n) if n == 0 then return 0 end return thin(n - 1) + 1 end
-for _, name in ipairs{"floor", "byte", "sin"} do
+for _, name in ipairs{"floor", "byte", "sin", "fl"} do
   collectgarbage(); collectgarbage("stop")
   thin(340000)  -- 2 slots a level; floor_rec/byte_rec use 3 (333k levels)
   print(name, "ci", xpcall(fs[name], handler, 3))
@@ -99,9 +104,10 @@ local bis = {  -- (not tail calls: CALL, not TAILCALL)
   cos = function (n) local r = math.cos(n); return r end,
   mtype = function (n) local r = math.type(n); return r end,
   ult = function (n) local r = math.ult(n, 3); return r end,
+  fl = function (n) local r = fl(n); return r end,
 }
 for _, name in ipairs{"floor", "sqrt", "abs", "byte", "min", "cos", "mtype",
-                      "ult"} do
+                      "ult", "fl"} do
   local co = coroutine.create(function ()
     local deep = mkdeep(bis[name])
     local out = {}

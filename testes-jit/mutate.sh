@@ -42,6 +42,7 @@ done
 # catches it (mutate.sh then says so).
 KNOWN="
 t1.entry.hook  hooks set anywhere also set every Lua frame's trap, polled before any call (I5): no test reaches a compiled prologue with hooks on (cases/spec_hook_from_gc.lua tries through a finalizer)
+t1.intr.hook   same reason, for the math builtins by identity of CALL__intr1 (ljit_s_call.c)
 t1.intrs.hook  same reason, for the library intrinsics of ljit_s_intr.c
 t1.im.hook     same reason, for the math builtins of ljit_s_intr.c
 t1.intr.byte.hook  same reason, for the string.byte builtin of ljit_s_intr.c (asynchook.lua's 'byte' scenario reaches it, mutate.sh does not run asynchook)

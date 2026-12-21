@@ -150,9 +150,12 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
       JIT_JUMP(entry);  \
     }  \
   }  \
+  CALL_FAST_C;  /* CALL__intr1: math builtins by identity */  \
   /* slow path tail-called (not called), so the stencil needs no frame */ \
   JIT_MUSTTAIL return luaJ_h_callslow(L, ci, base, ra,  \
                         (int)JIT_U32(NRES) - 1, JIT_ADDR(POST));
+
+#define CALL_FAST_C	((void)0)
 
 JIT_STENCIL(CALL) {
   CALL_BODY(0)
@@ -168,6 +171,93 @@ JIT_STENCIL(CALL) {
 JIT_STENCIL(CALL__self) {
   CALL_BODY_(0, 1)
 }
+
+
+/*
+** CALL with one argument and one result (B == 2, C == 2) whose callee
+** was not loaded under the name of a library builtin (a local 'f =
+** math.floor', a parameter, a table field 't.fl', any Lua function:
+** selected by 'luaJ_select_intr', ljit_r_intr.c).  A Lua callee takes
+** the plain CALL path above.  A light C function that is math.sqrt,
+** math.floor or math.abs (recognized by address, lmathlib.c) with a
+** number argument is computed inline, exactly as the C function would
+** (same result type and value; floor of a float outside the integer
+** range stays a float: real call).  Anything else takes the real call,
+** which converts or raises the C function's error.  Not with hooks (the
+** call hook must run), nor when precallC would allocate a CallInfo or
+** grow the stack.  Like a C call with one result, it leaves L->top = ra
+** + 1, and what the C function pushed in the dead slot 'top' (see
+** ljit_s_intr.c).  One mutation point for each identity.
+*/
+LUAI_FUNC int luaJ_math_abs (lua_State *L);
+LUAI_FUNC int luaJ_math_floor (lua_State *L);
+LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
+
+/* address of external function 'f' (RIP-relative, like JIT_ADDR) */
+#define JIT_FNADDR(f)	({ void *v_;  \
+	__asm__("leaq %c1(%%rip), %0" : "=r"(v_) : "i"(f)); v_; })
+
+#undef CALL_FAST_C
+#define CALL_FAST_C  \
+  if (ttislcf(f) &&  \
+      jit_likely(L->hookmask == 0 || JIT_MUTATED("t1.intr.hook")) &&  \
+      (ci->next != NULL || JIT_MUTATED("t1.intr.ci")) &&  \
+      (L->stack_last.p - top > LUA_MINSTACK ||  \
+       JIT_MUTATED("t1.intr.stack"))) {  \
+    void *fn = (void *)fvalue(f);  \
+    TValue *x = s2v(ra + 1);  \
+    if (fn == JIT_FNADDR(luaJ_math_sqrt) || JIT_MUTATED("t1.intr.sqrt.id")) {  \
+      lua_Number d;  \
+      if (ttisfloat(x)) d = fltvalue(x);  \
+      else if (ttisinteger(x)) d = cast_num(ivalue(x));  \
+      else goto slow;  \
+      setfltvalue(f, __builtin_sqrt(d));  \
+      setfltvalue(s2v(top), fltvalue(f));  /* the C function's push */  \
+    }  \
+    else if (fn == JIT_FNADDR(luaJ_math_floor) ||  \
+             JIT_MUTATED("t1.intr.floor.id")) {  \
+      if (ttisfloat(x)) {  \
+        lua_Number d = fltvalue(x);  \
+        lua_Integer n;  \
+        /* 'lua_numbertointeger(floor(d))' */  \
+        if (!(d >= (lua_Number)LUA_MININTEGER &&  \
+              d < -(lua_Number)LUA_MININTEGER)) goto slow;  /* or NaN */  \
+        n = (lua_Integer)d;  /* truncation */  \
+        if ((lua_Number)n > d) n--;  /* negative non-integral */  \
+        setivalue(f, n);  \
+        setivalue(s2v(top), n);  /* the push ('pushnumint') */  \
+      }  \
+      else if (ttisinteger(x)) { setivalue(f, ivalue(x)); }  /* no push */  \
+      else goto slow;  \
+    }  \
+    else if (fn == JIT_FNADDR(luaJ_math_abs) ||  \
+             JIT_MUTATED("t1.intr.abs.id")) {  \
+      if (ttisinteger(x)) {  \
+        lua_Integer n = ivalue(x);  \
+        if (n < 0) n = (lua_Integer)(0u - (lua_Unsigned)n);  \
+        setivalue(f, n);  \
+      }  \
+      else if (ttisfloat(x)) { setfltvalue(f, __builtin_fabs(fltvalue(x))); }  \
+      else goto slow;  \
+      setobj(L, s2v(top), f);  /* the push */  \
+    }  \
+    else goto slow;  \
+    L->top.p = ra + 1;  \
+    JIT_NEXT();  \
+  }  \
+  slow:
+
+JIT_STENCIL(CALL__intr1) {
+  CALL_BODY(0)
+}
+
+/* CALL__intr1 that may call its own prototype (see CALL__self) */
+JIT_STENCIL(CALL__intr1self) {
+  CALL_BODY_(0, 1)
+}
+
+#undef CALL_FAST_C
+#define CALL_FAST_C	((void)0)
 
 
 JIT_STENCIL(CALL__b0) {
