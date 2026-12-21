@@ -1217,8 +1217,6 @@ void luaV_finishOp (lua_State *L) {
 	{ if (l_unlikely(--cl->p->jithot < 0)) {  \
 	    savepc(ci);  \
 	    if (luaJ_backedge(L, ci)) goto jit_enter; } }
-#else
-#define jitbackedge()	((void)0)
 #endif
 
 
@@ -1704,8 +1702,10 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
       }
       vmcase(OP_JMP) {
         dojump(ci, i, 0);
+#if defined(LUA_USE_JIT)
         if (GETARG_sJ(i) < 0)  /* backward jump? */
           jitbackedge();
+#endif
         vmbreak;
       }
       vmcase(OP_EQ) {
@@ -1787,7 +1787,9 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
           L->top.p = ra + b;  /* top signals number of arguments */
         /* else previous instruction set top */
         savepc(ci);  /* in case of errors */
+#if defined(LUA_USE_JIT)
         luaJ_interpcall(ci);  /* callee returns into the interpreter */
+#endif
         if ((newci = luaD_precall(L, ra, nresults)) == NULL)
           updatetrap(ci);  /* C call; nothing else to be done */
         else {  /* Lua call: run function in this same C frame */
@@ -1905,13 +1907,20 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
             idx = intop(+, idx, step);  /* add step to index */
             chgivalue(s2v(ra + 2), idx);  /* update control variable */
             pc -= GETARG_Bx(i);  /* jump back */
+#if defined(LUA_USE_JIT)
             jitbackedge();
+#endif
           }
         }
-        else if (floatforloop(L, ra)) {  /* float loop */
+        else if (floatforloop(L, ra))  /* float loop */
+#if defined(LUA_USE_JIT)
+        {
           pc -= GETARG_Bx(i);  /* jump back */
           jitbackedge();
         }
+#else
+          pc -= GETARG_Bx(i);  /* jump back */
+#endif
         updatetrap(ci);  /* allows a signal to break the loop */
         vmbreak;
       }
@@ -1963,10 +1972,15 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
       vmcase(OP_TFORLOOP) {
        l_tforloop: {
         StkId ra = RA(i);
-        if (!ttisnil(s2v(ra + 3))) {  /* continue loop? */
+        if (!ttisnil(s2v(ra + 3)))  /* continue loop? */
+#if defined(LUA_USE_JIT)
+        {
           pc -= GETARG_Bx(i);  /* jump back */
           jitbackedge();
         }
+#else
+          pc -= GETARG_Bx(i);  /* jump back */
+#endif
         vmbreak;
       }}
       vmcase(OP_SETLIST) {

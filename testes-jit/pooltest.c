@@ -1,6 +1,6 @@
 /*
 ** testes-jit/pooltest.c -- checks for the pooled default allocator
-** ('luaL_newstate', lmem.c) that Lua programs cannot reach:
+** ('lpool_newstate', lpool.c) that Lua programs cannot reach:
 **   1. many states created and closed: every malloc block is returned;
 **   2. a custom allocator given to 'lua_newstate' sees every block;
 **   3. realloc through 'lua_getallocf' across every size-class and the
@@ -14,7 +14,7 @@
 ** malloc/calloc/realloc/free are wrapped at link time to count blocks
 ** and inject failures. Build and run from the source directory (not
 ** under AddressSanitizer, which disables the pool):
-**   gcc -O1 -I. testes-jit/pooltest.c liblua.a -lm -ldl \
+**   gcc -O1 -I. testes-jit/pooltest.c lpool.c liblua.a -lm -ldl \
 **     -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free \
 **     -o testes-jit/.build/pooltest && testes-jit/.build/pooltest
 */
@@ -24,6 +24,7 @@
 #include "lua.h"
 #include "lauxlib.h"
 #include "lualib.h"
+#include "lpool.h"
 
 void *__real_malloc (size_t n);
 void *__real_calloc (size_t a, size_t b);
@@ -109,7 +110,7 @@ static void *countalloc (void *ud, void *p, size_t os, size_t ns) {
 static void test_states (void) {
   int i;
   for (i = 0; i < 200; i++) {
-    lua_State *L = luaL_newstate();
+    lua_State *L = lpool_newstate();
     lua_pushcfunction(L, pmain);
     check(lua_pcall(L, 0, 1, 0) == LUA_OK, "run: %s", lua_tostring(L, -1));
     lua_close(L);
@@ -133,7 +134,7 @@ static void test_matrix (void) {
     65, 127, 128, 129, 255, 256, 257, 496, 497, 511, 512, 513, 520, 1000,
     4096, 70000};
   const size_t nsz = sizeof(sz) / sizeof(sz[0]);
-  lua_State *L = luaL_newstate();
+  lua_State *L = lpool_newstate();
   void *ud;
   lua_Alloc f = lua_getallocf(L, &ud);
   size_t a, b, k, j;
@@ -170,7 +171,7 @@ static void test_matrix (void) {
 }
 
 static void test_shrinkfail (void) {
-  lua_State *L = luaL_newstate();
+  lua_State *L = lpool_newstate();
   void *ud, *big, *s, *blk[5000];
   lua_Alloc f = lua_getallocf(L, &ud);
   int n = 0, i;
@@ -188,7 +189,7 @@ static void test_shrinkfail (void) {
 
 static void test_failures (int all) {
   long n, total, ok = 0, memerr = 0, nostate = 0;
-  lua_State *L = luaL_newstate();
+  lua_State *L = lpool_newstate();
   count = 0;
   lua_pushcfunction(L, pmain);
   check(lua_pcall(L, 0, 1, 0) == LUA_OK, "clean run");
@@ -197,7 +198,7 @@ static void test_failures (int all) {
   for (n = 1; n <= total + 2; n++) {
     if (getenv("POOLTEST_V")) fprintf(stderr, "fail at %ld\n", n);
     count = 0; failat = n; failall = all;
-    L = luaL_newstate();
+    L = lpool_newstate();
     if (L == NULL) nostate++;
     else {
       int st;
