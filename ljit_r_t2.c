@@ -60,6 +60,40 @@ LUAJ_HELPER void luaJ_h_t2deopt (lua_State *L, CallInfo *ci, JitT2Ref *r,
 
 static void freedeps (JitT2Ref *r);
 
+/* test builds (T2DBG): the region running on this thread, or NULL
+   (property LUAOUT, see 'luaout'); every entry back into this file from
+   Lua code, a GC step or another region checks that it is NULL.  The
+   stencils t2_dbgin/t2_dbgout and their helper exist in every build;
+   only test builds emit them */
+#if defined(LUAI_ASSERT)
+#define T2DBG	1
+#else
+#define T2DBG	0
+#endif
+LUAJ_HELPER void luaJ_h_t2dbg (lua_State *L, JitT2Ref *r, int on);
+static __thread const JitT2Ref *t2running;
+void luaJ_h_t2dbg (lua_State *L, JitT2Ref *r, int on) {
+  (void)L;
+  if (on) {  /* entering: no region may be running (nor left by an error) */
+    if (t2running != NULL) {
+      fprintf(stderr, "[jit] tier2: region entered while another runs\n");
+      abort();
+    }
+    t2running = r;
+  }
+  else {
+    if (t2running != r) {
+      fprintf(stderr, "[jit] tier2: region left that was not running\n");
+      abort();
+    }
+    t2running = NULL;
+  }
+}
+#define t2notrunning(what)  \
+  { if (T2DBG && t2running != NULL) {  \
+      fprintf(stderr, "[jit] tier2: %s while a region runs\n", what);  \
+      abort(); } }
+
 #define T2_MAXBODY	512	/* longest loop body considered */
 #define T2_NFREG	7	/* allocatable float registers (F7: scratch) */
 #define T2_NIREG	5	/* allocatable integer registers */
@@ -159,6 +193,7 @@ void *luaJ_t2_select (JitCtx *J) {
   const Proto *p = J->p;
   int pc, n = 0;
   JitT2Proto *tp;
+  t2notrunning("a function compiled");
   if (luaJ_isoff(J->L, JIT_OFF(T2))) return NULL;
   /* count candidates */
   for (pc = 0; pc < J->sizecode; pc++) {
@@ -214,6 +249,7 @@ uint64_t luaJ_t2_ref (void *t2, int pc) {
 void luaJ_t2_free (struct JitState *js, void *t2) {
   JitT2Proto *tp = (JitT2Proto *)t2;
   int i, k;
+  t2notrunning("a function's regions freed");
   if (tp == NULL) return;
   for (i = 0; i < tp->n; i++) {
     JitT2Ref *r = &tp->r[i];
@@ -360,6 +396,12 @@ typedef struct R2 {
   int ninl;
   int inlx;             /* an exit after its body's 'lastx' (see 'deopt') */
   unsigned roomi;       /* t2_roomi: as 'room', for the inlined callees */
+  /* property LUAOUT (see 'luaout'): some code of the region may run Lua
+     code, a metamethod, a finalizer or a GC step */
+  const char *luaout;   /* why (the first lowering that set it), or NULL */
+  int inexit;           /* emitting exit stubs (out of the region) */
+  unsigned char stsafe[(JIT_NSTENCILS + 7) / 8];  /* stencils 'stidx' built
+                                                     from a LUAOUT-free family */
 } R2;
 
 #define fail(R,msg)	((R)->why = (msg), 0)
@@ -400,15 +442,113 @@ static const TValue *frameval (R2 *R, int s) {
 }
 
 
-static int stidx (const char *fmt, ...) __attribute__((format(printf, 1, 2)));
-static int stidx (const char *fmt, ...) {
+/*
+** {======================================================
+** Property LUAOUT: "no Lua code runs inside a region"
+**
+** Inside a region (from its entry to an exit stub) no Lua code, no
+** metamethod, no finalizer and no GC step may run: the hoisted callee
+** guards (CL_UPV, CL_SLOT: checked once at the entry), the alias rule
+** of inlining ('upslot' and 'slotwritten' look only at the region's own
+** instructions) and inlining itself (a body whose inputs nothing in the
+** region changes) are sound only then.  The property is EXPLICIT: every
+** item of the region's entry and body is a stencil whose family is
+** listed below as running no such code ('stidx' families, and the
+** JIT_ST_* ones in 'luaoutsafe'); any other stencil sets LUAOUT, as does
+** a lowering that calls 'luaout' itself; with LUAOUT set, a region with
+** an inlined call or a hoisted callee guard is REJECTED ('compileregion').
+** Exit stubs run after the region (their write-backs, 'exit', 't2_deopt'
+** and JMP leave it): they are not checked.
+**
+** Every stencil and helper a region can reach today, and why it runs no
+** Lua code, metamethod, finalizer or GC step (ljit_s_t2.c):
+**   t2_count, t2_poll (trap read; with hooks it EXITS: the hook runs
+**     after the region), t2_jmp, t2_forloop_*, t2_fforloop_*:
+**     counters and control flow;
+**   t2_chki/chkf, t2_ldi/ldf (tag guards, X0), t2_sti/stf, t2_lmi/lmf,
+**     t2_spi/spf (register <-> slot moves), t2_movemem (setobjs2s);
+**   t2_iop_*, t2_fop_*, t2_imov/fmov/ineg/fneg/fcvt, t2_idivchk (X0 for
+**     divisors 0, -1), t2_icmp_*, t2_fcmp_*, t2_test/ntest (l_isfalse:
+**     a tag test), t2_ffloor (X0 when no integer), t2_iabs, t2_fabs,
+**     t2_fsqrt: register arithmetic (the math builtins are not called);
+**   t2_ageti/agetf/agetm: array-part reads; a missing key, an empty
+**     slot (where __index would run) or a non-table EXITS;
+**   t2_aseti/asetf/asetm/asetmk: array-part stores; an empty slot of a
+**     table whose metatable may have __newindex EXITS (checknoTM only
+**     reads the flags); asetm/asetmk call luaC_barrierback_ (lgc.c),
+**     which only re-grays the table: no allocation, no step, no
+**     finalizer;
+**   t2_upm/upi/upf, t2_upm_c/upi_c/upf_c: upvalue reads (a tag guard);
+**   t2_chkfn/chkupfn/chkproto/chkupproto, t2_room/roomi: identity and
+**     stack/CallInfo room checks (X0).
+** Helpers: none is called inside a region (t2_deopt's luaJ_h_t2deopt
+** runs in an exit stub: counting, 'growdeopt' reads the table only).
+** Tier-1 code (an exit's target) is out of the region.  No stencil of a
+** region allocates, so no GC step (luaC_checkGC) and no finalizer can
+** run, and none raises an error.
+**
+** Test builds (LUAI_ASSERT) also check it at run time: the region entry
+** sets a thread-local mark that every exit stub clears (t2_dbgin and
+** t2_dbgout, luaJ_h_t2dbg), and every way back into this file's code that
+** Lua code or a GC step would take (a region entry or compilation,
+** luaJ_h_t2deopt, a Proto or a region being freed) asserts it is clear.
+** =======================================================
+*/
+
+/* set LUAOUT: the region may run Lua code (see above) */
+static void luaout (R2 *R, const char *why) {
+  if (R->luaout == NULL) R->luaout = why;
+}
+
+/* stencil families (formats of 'stidx') that run no Lua code */
+static const char *const luaoutfree[] = {
+  "t2_agetf_%d_%s", "t2_ageti_%d_%s", "t2_agetm_%s", "t2_asetf_%d_%s",
+  "t2_aseti_%d_%s", "t2_asetmk_%s", "t2_asetm_%s", "t2_%ccmp_%s%s_%s_%s",
+  "t2_fabs_%d", "t2_fcvt_%d_%d", "t2_ffloor_%d_%d", "t2_fforloop_%d",
+  "t2_fmov_%d_%d", "t2_fmov_%d_k", "t2_fneg_%d", "t2_fop_%s_%d_%d",
+  "t2_fop_%s_%d_k", "t2_forloop_%d_%d", "t2_fsqrt_%d", "t2_iabs_%d",
+  "t2_idivchk_%d", "t2_imov_%d_%d", "t2_imov_%d_k", "t2_ineg_%d",
+  "t2_iop_%s_%d_%d", "t2_iop_%s_%d_k", "t2_iop_%s_%d_m", "t2_ldf_%d",
+  "t2_ldi_%d", "t2_lmf_%d", "t2_lmi_%d", "t2_spf_%d", "t2_spi_%d",
+  "t2_stf_%d", "t2_sti_%d", "t2_upf_c_%d", "t2_upf_%d", "t2_upi_c_%d",
+  "t2_upi_%d"
+};
+
+/* JIT_ST_* stencils (not built by 'stidx') that run no Lua code */
+static int luaoutsafe (int st) {
+  return st == JIT_ST_t2_count || st == JIT_ST_t2_chki ||
+         st == JIT_ST_t2_chkf || st == JIT_ST_t2_chkfn ||
+         st == JIT_ST_t2_chkupfn || st == JIT_ST_t2_chkproto ||
+         st == JIT_ST_t2_chkupproto || st == JIT_ST_t2_room ||
+         st == JIT_ST_t2_roomi || st == JIT_ST_t2_movemem ||
+         st == JIT_ST_t2_jmp || st == JIT_ST_t2_test ||
+         st == JIT_ST_t2_ntest || st == JIT_ST_t2_poll ||
+         st == JIT_ST_t2_upm || st == JIT_ST_t2_upm_c ||
+         st == JIT_ST_t2_dbgin;  /* (test builds: a thread-local store) */
+}
+
+static int stidx_ (R2 *R, const char *fmt, ...)
+                   __attribute__((format(printf, 2, 3)));
+static int stidx_ (R2 *R, const char *fmt, ...) {
   char buf[64];
   va_list ap;
+  int st;
+  size_t k;
   va_start(ap, fmt);
   vsnprintf(buf, sizeof(buf), fmt, ap);
   va_end(ap);
-  return luaJ_findstencil(buf);
+  st = luaJ_findstencil(buf);
+  if (st >= 0 && st < JIT_NSTENCILS)
+    for (k = 0; k < sizeof(luaoutfree) / sizeof(luaoutfree[0]); k++)
+      if (strcmp(fmt, luaoutfree[k]) == 0) {
+        R->stsafe[st >> 3] |= (unsigned char)(1u << (st & 7));
+        break;
+      }
+  return st;
 }
+#define stidx(...)	stidx_(R, __VA_ARGS__)
+
+/* }====================================================== */
 
 
 static Ref ref (int kind, int v) { Ref r; r.kind = kind; r.v = v; r.abs = NULL; return r; }
@@ -417,6 +557,9 @@ static Ref ref (int kind, int v) { Ref r; r.kind = kind; r.v = v; r.abs = NULL; 
 static int newitem (R2 *R, int st) {
   T2Item *it;
   if (st < 0) { R->why = "missing stencil"; return -1; }
+  if (!R->inexit && !luaoutsafe(st) &&
+      !(st < JIT_NSTENCILS && (R->stsafe[st >> 3] & (1u << (st & 7)))))
+    luaout(R, "a stencil that may run Lua code");
   if (R->nitems >= R->maxitems) {
     int n = R->maxitems ? 2 * R->maxitems : 256;
     T2Item *ni = (T2Item *)realloc(R->items, (size_t)n * sizeof(T2Item));
@@ -594,13 +737,16 @@ static int specup (R2 *R, int pc, int up) {
   return tagtype(ttypetag(upvalv(R, pc, up)));
 }
 
+static int writes (Instruction i, int s);
+
+/* (speculation only: the typed loads it chooses are guarded) */
 static int spectable (R2 *R, int pc, int tslot) {
   const TValue *t = NULL;
   Table *h;
   int q, t0, t1;
   for (q = pc - 1; q >= R->h && t == NULL; q--) {
     Instruction i = R->code[q];
-    if (testAMode(GET_OPCODE(i)) && GETARG_A(i) == tslot) {
+    if (writes(i, tslot)) {
       if (GET_OPCODE(i) != OP_GETUPVAL) return TY_UNK;
       t = upvalv(R, q, GETARG_B(i));
     }
@@ -945,19 +1091,101 @@ LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
 static int lv_succ (R2 *R, int pc, int *t);
 static void lv_usedef (R2 *R, int pc, unsigned char *u);
 
+/*
+** {======================================================
+** Register writes and operands of the opcodes regions and inlined bodies
+** may contain, DECLARED here rather than inferred from upstream's opmode
+** bits: the alias rule ('slotwritten'), callee resolution ('callee'),
+** the parameter-write check and the renumbering of inlined bodies
+** ('purebody', 'renum') read only this table.  An opcode with no entry
+** writes every register (and an inlined body with it is rejected).  The
+** table is checked once against upstream's testAMode bits ('opwok'):
+** when they disagree, inlining and the hoisted guards are off (and test
+** builds assert).
+** =======================================================
+*/
+
+#define OW_UNDECL	0	/* no entry: may write anything */
+#define OW_NONE		1	/* writes no register */
+#define OW_A		2	/* writes R[A] only */
+#define OW_ABOVE	3	/* writes R[A] and any register above it */
+
+/* register operands besides A (always a register): B, C, and C only when
+   k is 0 (a register; else a constant) */
+#define OR_B		1
+#define OR_C		2
+#define OR_CK		4
+
+typedef struct OpW { unsigned char w, regs; } OpW;
+
+static const OpW opw[NUM_OPCODES] = {
+  [OP_MOVE] = {OW_A, OR_B}, [OP_LOADI] = {OW_A, 0}, [OP_LOADF] = {OW_A, 0},
+  [OP_LOADK] = {OW_A, 0}, [OP_GETUPVAL] = {OW_A, 0},
+  [OP_ADD] = {OW_A, OR_B|OR_C}, [OP_SUB] = {OW_A, OR_B|OR_C},
+  [OP_MUL] = {OW_A, OR_B|OR_C}, [OP_DIV] = {OW_A, OR_B|OR_C},
+  [OP_MOD] = {OW_A, OR_B|OR_C}, [OP_IDIV] = {OW_A, OR_B|OR_C},
+  [OP_BAND] = {OW_A, OR_B|OR_C}, [OP_BOR] = {OW_A, OR_B|OR_C},
+  [OP_BXOR] = {OW_A, OR_B|OR_C}, [OP_SHL] = {OW_A, OR_B|OR_C},
+  [OP_SHR] = {OW_A, OR_B|OR_C},
+  [OP_ADDK] = {OW_A, OR_B}, [OP_SUBK] = {OW_A, OR_B}, [OP_MULK] = {OW_A, OR_B},
+  [OP_DIVK] = {OW_A, OR_B}, [OP_MODK] = {OW_A, OR_B},
+  [OP_IDIVK] = {OW_A, OR_B}, [OP_BANDK] = {OW_A, OR_B},
+  [OP_BORK] = {OW_A, OR_B}, [OP_BXORK] = {OW_A, OR_B},
+  [OP_ADDI] = {OW_A, OR_B}, [OP_SHLI] = {OW_A, OR_B},
+  [OP_SHRI] = {OW_A, OR_B}, [OP_UNM] = {OW_A, OR_B},
+  [OP_GETTABLE] = {OW_A, OR_B|OR_C}, [OP_GETI] = {OW_A, OR_B},
+  [OP_SETTABLE] = {OW_NONE, OR_B|OR_CK}, [OP_SETI] = {OW_NONE, OR_CK},
+  /* (MMBIN*: the metamethod's result goes to the A of the arithmetic
+     before it, declared there) */
+  [OP_MMBIN] = {OW_NONE, OR_B}, [OP_MMBINI] = {OW_NONE, 0},
+  [OP_MMBINK] = {OW_NONE, 0},
+  [OP_LT] = {OW_NONE, OR_B}, [OP_LE] = {OW_NONE, OR_B},
+  [OP_EQ] = {OW_NONE, OR_B}, [OP_EQK] = {OW_NONE, 0},
+  [OP_LTI] = {OW_NONE, 0}, [OP_LEI] = {OW_NONE, 0}, [OP_GTI] = {OW_NONE, 0},
+  [OP_GEI] = {OW_NONE, 0}, [OP_EQI] = {OW_NONE, 0}, [OP_TEST] = {OW_NONE, 0},
+  [OP_JMP] = {OW_NONE, 0}, [OP_CLOSE] = {OW_NONE, 0},
+  [OP_CALL] = {OW_ABOVE, 0}, [OP_FORLOOP] = {OW_ABOVE, 0},
+};
+
+/* does the table agree with upstream's opmodes (testAMode: the opcode
+   writes R[A])?  Checked once */
+static int opwok (void) {
+  static int ok = -1;
+  if (ok < 0) {
+    int op, good = 1;
+    for (op = 0; op < NUM_OPCODES; op++) {
+      int w = opw[op].w;
+      if (w == OW_UNDECL) continue;
+      if ((w == OW_A || w == OW_ABOVE) != (testAMode(op) != 0))
+        good = 0;  /* (no mutation point: with today's table, equivalent) */
+    }
+    lua_assert(good);
+    ok = good;
+  }
+  return ok;
+}
+
+/* does the instruction write register 's'?  (undeclared: yes) */
+static int writes (Instruction i, int s) {
+  int a = GETARG_A(i);
+  switch (opw[GET_OPCODE(i)].w) {
+    case OW_NONE: return 0;
+    case OW_A: return s == a;
+    case OW_ABOVE: return s >= a;
+    default: return 1;
+  }
+}
+
+/* }====================================================== */
+
+
 /* is slot 's' written anywhere in the body?  (a call writes its own slot
    and everything above it) */
 static int slotwritten (R2 *R, int s) {
   int pc;
-  for (pc = R->h; pc <= R->e; pc++) {
-    Instruction i = R->code[pc];
-    OpCode op = GET_OPCODE(i);
-    int a = GETARG_A(i);
-    if (op == OP_CALL || op == OP_FORLOOP) {
-      if (s >= a) return 1;
-    }
-    else if (testAMode(op) && a == s) return 1;
-  }
+  if (!opwok()) return 1;
+  for (pc = R->h; pc <= R->e; pc++)
+    if (writes(R->code[pc], s)) return 1;
   return 0;
 }
 
@@ -969,11 +1197,10 @@ static int callee (R2 *R, int pc, int ra, Callee *c) {
   for (;;) {
     Instruction i;
     q = R->pred[q - R->h];
-    if (q < 0) return fail(R, "callee load");
+    if (q < 0 || !opwok()) return fail(R, "callee load");
     i = R->code[q];
-    if (testAMode(GET_OPCODE(i)) && GETARG_A(i) == ra) break;
-    if (GET_OPCODE(i) == OP_CALL && ra > GETARG_A(i))
-      return fail(R, "callee load");  /* (a call clobbers its frame) */
+    if (writes(i, ra)) break;  /* (a call clobbers its frame: rejected
+                                  below, as any writer but these two) */
   }
   if (vinl(R, q) >= 0) return fail(R, "callee load");  /* (t2inl: loaded
                                                      inside an inlined body) */
@@ -1768,6 +1995,11 @@ static int emitregion (R2 *R) {
   R->emit = 1;
   R->pcitem = (int *)malloc(sizeof(int) * (size_t)(R->nb + 1));
   if (R->pcitem == NULL) return fail(R, "out of memory");
+  if (T2DBG) {  /* test builds: the mark "a region is running" (luaout) */
+    it = newitem(R, JIT_ST_t2_dbgin);
+    if (it < 0) return 0;
+    R->items[it].pc1 = (uint64_t)(uintptr_t)R->r;
+  }
   /* entry: count, guards and loads */
   it = newitem(R, JIT_ST_t2_count);
   if (it < 0) return 0;
@@ -1813,13 +2045,21 @@ static int emitregion (R2 *R) {
     if (it < 0) return 0;
     R->items[it].target = ref(K_PC, R->h);
   }
+  if (luaJ_mutated("t2.luaout.fake"))  /* (the property, as if set) */
+    luaout(R, "t2.luaout.fake");
   /* exit stubs (the list may grow while emitting: none do) */
+  R->inexit = 1;
   for (s = 0; s < R->nexits; s++) {
     Exit *x = &R->exits[s];
     if (x->kind == EX_BACK) continue;
     x->item = R->nitems;
     if (!x->noflush && !luaJ_mutated("t2.exit.flush") && !flush(R, x->state))
       return 0;
+    if (T2DBG) {  /* (the region is left) */
+      it = newitem(R, JIT_ST_t2_dbgout);
+      if (it < 0) return 0;
+      R->items[it].pc1 = (uint64_t)(uintptr_t)R->r;
+    }
     if (x->kind == EX_INTERP) {
       it = newitem(R, JIT_ST_exit);
       if (it < 0) return 0;
@@ -2024,37 +2264,21 @@ static int t2_regalloc (R2 *R, int ty) {
 ** =======================================================
 */
 
-/* opcodes an inlined body may contain (besides its RETURN) */
+/* opcodes an inlined body may contain (besides its RETURN): region
+   opcodes with declared writes and operands ('opw') */
 static int inlop (OpCode op) {
-  return supported(op) && op != OP_JMP && !iscmpop(op);
+  return supported(op) && op != OP_JMP && !iscmpop(op) &&
+         opw[op].w != OW_UNDECL;
 }
 
-/* renumber the registers of a callee instruction to the caller's frame */
+/* renumber the registers of a callee instruction to the caller's frame
+   (its register operands: 'opw') */
 static Instruction renum (Instruction i, int base) {
-  OpCode op = GET_OPCODE(i);
+  int regs = opw[GET_OPCODE(i)].regs;
   SETARG_A(i, GETARG_A(i) + base);
-  switch (op) {
-    case OP_MOVE: case OP_UNM: case OP_GETI: case OP_ADDI: case OP_ADDK:
-    case OP_SUBK: case OP_MULK: case OP_MODK: case OP_DIVK: case OP_IDIVK:
-    case OP_BANDK: case OP_BORK: case OP_BXORK: case OP_SHLI: case OP_SHRI:
-    case OP_MMBIN:
-      SETARG_B(i, GETARG_B(i) + base);
-      break;
-    case OP_ADD: case OP_SUB: case OP_MUL: case OP_MOD: case OP_POW:
-    case OP_DIV: case OP_IDIV: case OP_BAND: case OP_BOR: case OP_BXOR:
-    case OP_SHL: case OP_SHR: case OP_GETTABLE:
-      SETARG_B(i, GETARG_B(i) + base);
-      SETARG_C(i, GETARG_C(i) + base);
-      break;
-    case OP_SETTABLE:
-      SETARG_B(i, GETARG_B(i) + base);
-      if (!GETARG_k(i)) SETARG_C(i, GETARG_C(i) + base);
-      break;
-    case OP_SETI:
-      if (!GETARG_k(i)) SETARG_C(i, GETARG_C(i) + base);
-      break;
-    default: break;  /* LOADI LOADF LOADK GETUPVAL MMBINI MMBINK */
-  }
+  if (regs & OR_B) SETARG_B(i, GETARG_B(i) + base);
+  if ((regs & OR_C) || ((regs & OR_CK) && !GETARG_k(i)))
+    SETARG_C(i, GETARG_C(i) + base);
   return i;
 }
 
@@ -2067,7 +2291,8 @@ static Instruction renum (Instruction i, int base) {
 ** a JMP, neither in 'inlop'; the size limit is not a soundness rule.
 */
 static int purebody (const Proto *P, int nargs, int nres) {
-  int k;
+  int k, p;
+  if (!opwok()) return 0;
   if (P->numparams != nargs && !luaJ_mutated("t2.inl.pure.nparams"))
     return 0;  /* (missing parameters are nil, extra ones temporaries) */
   if (nres > 1 && !luaJ_mutated("t2.inl.pure.nres"))
@@ -2083,9 +2308,12 @@ static int purebody (const Proto *P, int nargs, int nres) {
       if (!luaJ_mutated("t2.inl.pure.set")) return 0;
     }
     else if (!inlop(op)) return 0;
-    if (testAMode(op) && GETARG_A(i) < P->numparams &&
-        !luaJ_mutated("t2.inl.pure.param"))
-      return 0;  /* writes a parameter: the restart would see it */
+    /* (an opcode with no declared writes is not in 'inlop': no mutation
+       point, the mutant would be equivalent) */
+    if (opw[op].w == OW_UNDECL) return 0;
+    for (p = 0; p < P->numparams; p++)
+      if (writes(i, p) && !luaJ_mutated("t2.inl.pure.param"))
+        return 0;  /* writes a parameter: the restart would see it */
   }
   return 0;
 }
@@ -2258,6 +2486,7 @@ static int adddeps (R2 *R) {
    reused by another Proto, which the guards would take for it) */
 void luaJ_t2_depsfree (void *deps) {
   T2Dep *d = (T2Dep *)deps, *next;
+  t2notrunning("a Proto freed");
   for (; d != NULL; d = next) {
     next = d->pnext;
     if (!luaJ_mutated("t2.inl.inval")) {
@@ -2375,6 +2604,12 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   }
   if (!t2_regalloc(&R, TY_INT) || !t2_regalloc(&R, TY_FLT)) goto done;
   ok = emitregion(&R);
+  if (ok && R.luaout != NULL && (R.ninl > 0 || R.nhg > 0)) {
+    /* LUAOUT: inlining and hoisted callee guards are unsound */
+    r->entry = NULL;
+    R.why = "Lua code in a region with inlined calls or hoisted guards";
+    ok = 0;
+  }
   if (ok && R.inlx) {
     r->entry = NULL;
     R.why = "inlined exit";
@@ -2417,6 +2652,7 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
 ** goes straight to the loop head from then on.
 */
 void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r) {
+  t2notrunning("a loop compiled");
   r->state = T2S_OFF;
   if (G(L)->jit == NULL) return NULL;
   if (!compileregion(L, ci, r)) {
@@ -2476,6 +2712,7 @@ static int growdeopt (lua_State *L, CallInfo *ci, JitT2Ref *r, int pc) {
 void luaJ_h_t2deopt (lua_State *L, CallInfo *ci, JitT2Ref *r, int a) {
   int reason = a & 15;
   uint32_t n = ++r->ndeopt[reason];
+  t2notrunning("a deopt counted");  /* (the exit stub cleared it) */
 #if !defined(JIT_ABL_NOT2GROW)
   if (reason == T2D_TABLE && !luaJ_isoff(L, JIT_OFF(T2GROW)) &&
       growdeopt(L, ci, r, a >> 4))

@@ -40,6 +40,10 @@ done
 # reason; they still run and are reported as KNOWN (not a failure).  A
 # tier-S point may never be listed here.  Remove an entry once a test
 # catches it (mutate.sh then says so).
+# Decision mutants: points whose mutant changes what the JIT decides, not
+# how a program behaves (a property forced on, which only makes the JIT
+# refuse more); caught when decide.sh's pinned decisions change.
+DECIDE="t2.luaout.fake"
 KNOWN="
 t1.entry.hook  hooks set anywhere also set every Lua frame's trap, polled before any call (I5): no test reaches a compiled prologue with hooks on (cases/spec_hook_from_gc.lua tries through a finalizer)
 t1.intr.hook   same reason, for the math builtins by identity of CALL__intr1 (ljit_s_call.c) (asynchook.lua's 'sqrt-alias' scenario catches it, mutate.sh does not run asynchook)
@@ -135,10 +139,16 @@ testes1() {    # MUT MODE FILE: an upstream file must pass
     echo "testes $3 [$2]"; return 0; fi
   rm -f "$W/res/testes-$1-$3.$2"; return 1
 }
+decideset() {  # MUT: a decision mutant (DECIDE) against decide.sh's pins
+  echo " $DECIDE " | grep -qF " $1 " || return 1
+  LUA_JIT_MUTATE="$1" timeout -k 2 120 "$HERE/decide.sh" --lua "$MB/lua" > /dev/null 2>&1 && return 1
+  echo "decide.sh"
+}
 mut1() {       # MUT -> one result line (quick set, first catch wins)
   local by
   by=$(fuzzset "$1" "$QSEEDS" "thr0 spec0") || by=$(caseset "$1" "thr0 exit") ||
-    by=$(fuzzset "$1" "$QSEEDS" "specs1") || { echo "SURVIVED $1"; return; }
+    by=$(fuzzset "$1" "$QSEEDS" "specs1") || by=$(decideset "$1") ||
+    { echo "SURVIVED $1"; return; }
   echo "CAUGHT $1  by $by"
 }
 fjob() {       # MUT KIND ARG MODE: one chunk of the full set
@@ -151,8 +161,8 @@ fjob() {       # MUT KIND ARG MODE: one chunk of the full set
   [ -n "$by" ] && echo "CAUGHT $1  by $by"
   return 0
 }
-export -f modeenv prog fuzzset caseset testes1 mut1 fjob
-export GENS CASES TESTES MB QSEEDS FSEEDS
+export -f modeenv prog fuzzset caseset testes1 decideset mut1 fjob
+export GENS CASES TESTES MB QSEEDS FSEEDS DECIDE
 
 # the unmutated binary must pass (else every mutant "is caught")
 base=$( { for g in $GENS; do echo "fuzz $g thr0"; done; echo "case - thr0"; echo "case - exit"; } |

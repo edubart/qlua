@@ -610,6 +610,21 @@ JIT_STENCIL(t2_probe) {
 }
 
 
+/* test builds (LUAI_ASSERT): the mark "a region is running" of the
+   property LUAOUT (ljit_r_t2.c): set by a region's first item, cleared
+   by every exit stub before it leaves (region in PC1); emitted only in
+   test builds */
+LUAJ_HELPER void luaJ_h_t2dbg (lua_State *L, JitT2Ref *r, int on);
+JIT_STENCIL(t2_dbgin) {
+  luaJ_h_t2dbg(L, (JitT2Ref *)JIT_U64(PC1), 1);
+  JIT_NEXT();
+}
+JIT_STENCIL(t2_dbgout) {
+  luaJ_h_t2dbg(L, (JitT2Ref *)JIT_U64(PC1), 0);
+  JIT_NEXT();
+}
+
+
 /* a guard failed (the cached registers are already written back):
    count it (region in PC1, reason in A), then the generic code */
 JIT_STENCIL(t2_deopt) {
