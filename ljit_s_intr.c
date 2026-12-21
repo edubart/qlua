@@ -126,11 +126,13 @@ LUAJ_HELPER TString *luaJ_h_intrtype (lua_State *L, int t);
 /*
 ** 'string.sub(s, i [, j])' (str_sub of lstrlib.c) with a string and
 ** integer positions, when the result is a short string.  'nargs' is 2
-** or 3 (B - 1).
+** or 3 (B - 1).  (INTR_GUARD_, without 'likely': its work ends in a call,
+** which ljitgen puts in the cold part anyway, and the hint made GCC
+** compute start - 1 apart, two more instructions on every call.)
 */
 #define SUB_BODY(nargs)  \
   INTR_PRE  \
-  if (INTR_GUARD(luaJ_str_sub, top)) {  \
+  if (INTR_GUARD_(luaJ_str_sub, top)) {  \
     TValue *sv = s2v(ra + 1), *iv = s2v(ra + 2), *jv = s2v(ra + 3);  \
     if ((ttisstring(sv) || JIT_MUTATED("t1.intrs.sub.str")) &&  \
         (ttisinteger(iv) || JIT_MUTATED("t1.intrs.sub.i")) &&  \
