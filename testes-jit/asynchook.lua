@@ -298,32 +298,55 @@ scenario("t2-inline-count", iloop, "", 3, false, true)
 
 -- Part 1b: a hook armed by a periodic signal (tick) lands, in a compiled
 -- loop, at a region's back-edge poll, which exits to the interpreter; the
--- loop has an inlined callee 'ig' (reading the upvalue K) and a builtin.
--- 't2-inline-frame': the hook inspects every slot of the loop's frame
--- with debug.getlocal, '(temporary)' ones included (what the exit wrote
--- back: caller registers, the callee's dead slots, the builtin's push
--- slot): the named locals satisfy the loop's invariant, every temporary
--- is a number, nil or a function.  't2-inline-join': the hook joins the
--- upvalue of the inlined callee 'kz' (no arguments; loop 'fj') to the
--- loop's local x (kept in a register) at a random iteration; the sum must be the
--- closed form for a split at that iteration (the alias guard at the
--- inlined CALL, point t2.inl.upv.alias).
--- The hook removes itself, so the loop runs compiled again.  Only booleans and
--- counts that do not depend on where the signal lands are printed.
+-- loop has an inlined callee 'ig' (reading the upvalue KF) and a builtin.
+-- 't2-inline-frame' (and 't2-builtin-frame', the builtin alone): the hook
+-- dumps every slot of the loop's frame with debug.getlocal, '(temporary)'
+-- ones included (what the exit wrote back: caller registers, the callee's
+-- dead slots, the builtin's push slot).  The named locals must satisfy
+-- the loop's invariant, and the whole frame must be one that the
+-- interpreter has at some instruction of the same iteration (other runs
+-- of the function, under a count hook, so not compiled, look for it).
+-- 't2-inline-join': the hook joins the upvalue of the inlined callee 'kz'
+-- (no arguments; loop 'fj') to the loop's local x (kept in a register) at
+-- a random iteration; the sum must be the closed form for a split at that
+-- iteration (the alias guard at the inlined CALL, t2.inl.upv.alias).
+-- The hook removes itself, so the loop runs compiled again.  Each part
+-- runs until enough signals hit the loop (WANT; at most 20 s of CPU).
+-- Only booleans and counts that do not depend on where the signal lands
+-- are printed.
 do
   local K = 10
   local floor = math.floor
   local Z = 0
-  local function ig (y) return K + y * 2 end
+  local KF = 10.0
+  -- (floats: its temporaries get registers, so that only 'inlret' puts
+  -- them in their slots, point t2.inl.ret)
+  local function ig (y) return KF + (y * 1.0 + y * 1.0) end
   local function kz () return Z end
   local function zref () return Z end
   local CAP, JI, MODE = nil, nil, "frame"
+  local cf   -- the function whose frame is inspected
   local bad, checks, joins = 0, 0, 0
+  local WANT, frames = 12, {}
+  -- (the call for 'd', outside the loop, makes the frame cover the
+  -- slots that the loop's calls leave dead: the inlined callee's in 'f',
+  -- the builtin's push in 'fb'; in the loop they would make tier 2
+  -- reject it)
   local function f (n)
-    local s, x = 0, 0
+    local s, x = 0.0, 0
+    local d = math.max(0, 0, 0, 0, 0, 0, 0, 0)
     for i = 1, n do
       x = x + 1
       s = s + (floor(i * 0.5) - floor(i * 0.5) + ig(i))
+    end
+    return s, x
+  end
+  local function fb (n)
+    local s, x = 0, 0
+    local d = math.max(0, 0, 0, 0, 0, 0, 0, 0)
+    for i = 1, n do
+      x = x + 1
+      s = s + (K + i * 2) + floor(i * 0.5) * 0
     end
     return s, x
   end
@@ -339,15 +362,64 @@ do
     return s, x
   end
   local function sumto (q) return K * q + q * (q + 1) end
-  function onhook ()
-    debug.sethook()
-    local lv = 2   -- (f's frame: below the C function of the hook, if any)
+  -- every slot of the frame at level 'lv' of the caller but the last
+  -- 'skip' ones, in one string (compared within this process only: it
+  -- has addresses), and local i
+  local function dump (lv, skip)
+    local out, i, k = {}, nil, 1
     while true do
-      local info = debug.getinfo(lv, "f")
-      if not info then return end
-      if info.func == (MODE == "join" and fj or f) then break end
+      local name, v = debug.getlocal(lv + 1, k)
+      if not name then return table.concat(out, " ", 1, #out - skip), i end
+      if name == "i" then i = v end
+      out[k] = name .. "=" .. (math.type(v) or "") .. tostring(v)
+      k = k + 1
+    end
+  end
+  -- level of the running 'f' (level 'lv' of the caller, or below it)
+  local function levelof (f, lv)
+    while true do
+      local info = debug.getinfo(lv + 1, "f")
+      if not info then return nil end
+      if info.func == f then return lv end
       lv = lv + 1
     end
+  end
+  -- the frame of 'f(n)' in the interpreter before its N-th instruction:
+  -- one hook event per run, as in the runs that a signal stops (what a
+  -- hook pushes above a callee's frame lands in dead slots of 'f').
+  -- (Right above the frame that a hook interrupts, ldblib.c's 'hookf'
+  -- pushes its hook table, which the host's hook does not.)
+  local function frameat (f, n, N)
+    local d, i
+    debug.sethook(function ()
+      debug.sethook()
+      local lv = levelof(f, 2)
+      if lv then d, i = dump(lv, lv == 2 and 1 or 0) end
+    end, "", N)
+    f(n)
+    debug.sethook()
+    return d, i
+  end
+  local function ninstr (f, n)  -- instructions of a run
+    local c = 0
+    debug.sethook(function () c = c + 1 end, "", 1)
+    f(n)
+    debug.sethook()
+    return c
+  end
+  -- does the interpreter have the frame 'd' of 'f(n)' in iteration 'i'?
+  local function isframe (f, n, d, i)
+    local n1 = ninstr(f, 1)
+    local per = ninstr(f, 2) - n1   -- of one iteration
+    for N = (i - 1) * per, i * per + n1 do
+      if frameat(f, n, N) == d then return true end
+    end
+    return false
+  end
+  function onhook ()
+    debug.sethook()
+    local lv = levelof(MODE == "join" and fj or cf, 2)
+    if not lv then return end
     if MODE == "join" then
       if JI or not CAP then return end
       local i
@@ -363,14 +435,13 @@ do
     while true do
       local name, v = debug.getlocal(lv, k)
       if not name then break end
-      if name == "(temporary)" then
-        local t = type(v)
-        if not (t == "number" or t == "nil" or t == "function") then
-          bad = bad + 1
-          if bad < 5 then print("BADTMP", k, t) end
-        end
-      elseif name ~= "(for state)" then vals[name] = v end
+      if name:sub(1, 1) ~= "(" then vals[name] = v end
       k = k + 1
+    end
+    -- (from the third iteration on every temporary was written by the loop)
+    if vals.i and vals.i >= 3 and #frames < WANT then
+      local d, i = dump(lv, 0)
+      frames[#frames + 1] = {d, i}
     end
     local s, x, i = vals.s, vals.x, vals.i
     if s and x and i then
@@ -383,16 +454,27 @@ do
       if not ok then bad = bad + 1; if bad < 5 then print("BAD", i, x, s) end end
     end
   end
-  for r = 1, HOT do f(100); fj(100) end   -- compiled without hooks
-  tick(200, "crl", 1)
-  for r = 1, 600 do f(2000) end
-  tick(0)
-  debug.sethook()
-  print("t2-inline-frame", "checks>0", checks > 0, "bad", bad)
-  MODE, bad = "join", 0
+  for r = 1, HOT do f(100); fb(100); fj(100) end   -- compiled without hooks
   local n = 2000
+  local t0
+  for _, c in ipairs{{"t2-inline-frame", f}, {"t2-builtin-frame", fb}} do
+    cf, frames, bad, checks, t0 = c[2], {}, 0, 0, os.clock()
+    tick(200, "", 1)
+    while #frames < WANT and os.clock() - t0 < 20 do cf(n) end
+    tick(0)
+    debug.sethook()
+    for _, fr in ipairs(frames) do
+      if not isframe(cf, n, fr[1], fr[2]) then
+        bad = bad + 1
+        if bad < 5 then print("BADFRAME", fr[1]) end
+      end
+    end
+    print(c[1], "checks", checks >= WANT, "frames", #frames, "bad", bad)
+  end
+  MODE, bad = "join", 0
+  t0 = os.clock()
   tick(200, "crl", 1)
-  for r = 1, 600 do
+  while joins < WANT and os.clock() - t0 < 20 do
     JI = nil
     local s = fj(n)
     if JI then
@@ -409,7 +491,7 @@ do
   end
   tick(0)
   debug.sethook()
-  print("t2-inline-join", "joins>0", joins > 0, "bad", bad)
+  print("t2-inline-join", "joins", joins, "bad", bad)
 end
 
 -- Part 2: endless loops stopped by SIGALRM

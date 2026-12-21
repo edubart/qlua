@@ -1360,9 +1360,10 @@ static double nowsec (void) {  /* stats only */
 void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r);
 static void *t2enter_timed (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   JitState *js = G(L)->jit;
-  double t0 = nowsec();
+  double t0 = nowsec(), t1 = js->t1time;
   void *e = luaJ_h_t2enter(L, ci, r);
-  if (G(L)->jit == js && js != NULL) js->t2time += nowsec() - t0;
+  /* (minus the tier-1 compilation of an inlined callee, luaJ_t2_depsof) */
+  js->t2time += nowsec() - t0 - (js->t1time - t1);
   return e;
 }
 

@@ -546,7 +546,8 @@ T2_FD(UPFC_D, x)
 **   t2_upvat_c: it points there only at slot RA (a direct child's own
 **     'instack' capture, which the region does not write).
 */
-#define T2_INFRAME(v)	((char *)(v) >= (char *)s2v(base) &&  \
+#define T2_INFRAME(v)	((char *)(v) >= (char *)s2v(base) +  \
+                                       (JIT_MUTATED("t2.upv.base") ? 1 : 0) &&  \
                          (char *)(v) < (char *)s2v(L->stack_last.p + EXTRA_STACK))
 T2_STENCIL(t2_upvok) {
   if (jit_unlikely(T2_INFRAME(T2_UPV))) T2_GOTO(X0);
