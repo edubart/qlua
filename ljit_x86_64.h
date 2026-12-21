@@ -67,6 +67,29 @@ static void jit_arch_veneer (unsigned char *at, const void *target) {
 }
 
 
+/*
+** LUA_JIT_STATS=2 only: a stub at 'at' that adds 1 to the 32-bit counter
+** at 'cnt' and jumps to 'target' (both within near range), without
+** touching flags or registers (stencil code may use the red zone, so
+** step over it first).  Returns 0 when out of range.
+*/
+#define JIT_ARCH_COUNTSTUB_SIZE	26
+static int jit_arch_countstub (unsigned char *at, const void *cnt,
+                               const void *target) {
+  static const unsigned char op[JIT_ARCH_COUNTSTUB_SIZE] = {
+    0x48, 0x8d, 0x64, 0x24, 0x80,                 /* lea -128(%rsp),%rsp */
+    0x9c,                                         /* pushfq */
+    0xff, 0x05, 0, 0, 0, 0,                       /* incl cnt(%rip) */
+    0x9d,                                         /* popfq */
+    0x48, 0x8d, 0xa4, 0x24, 0x80, 0, 0, 0,        /* lea 128(%rsp),%rsp */
+    0xe9, 0, 0, 0, 0 };                           /* jmp target */
+  memcpy(at, op, sizeof(op));
+  return jit_arch_patch(at + 8, JIT_R_PC32, (uint64_t)(uintptr_t)cnt - 4) &&
+         jit_arch_patch(at + 22, JIT_R_PC32,
+                        (uint64_t)(uintptr_t)target - 4);
+}
+
+
 /* x86 keeps instruction fetch coherent with stores */
 #define jit_arch_flush(p,n)	((void)(p), (void)(n))
 

@@ -21,6 +21,8 @@
 **                         (re-enter through the pcmap; with a hook set
 **                         since the last poll, go on): tests only
 **   LUA_JIT_STATS=1       per-opcode and tier-2 statistics at exit
+**   LUA_JIT_STATS=2       also per tier-1 stencil: entries and entries
+**                         into its cold part (count stubs; slower)
 **   LUA_JIT_DUMP=dir      write the code of every compiled function
 **                         (testes-jit/dumpcheck.lua, bench/profile.sh)
 **   LUA_JIT_OFF=name,...  turn specializations off (ablation; names in

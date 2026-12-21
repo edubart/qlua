@@ -785,6 +785,10 @@ T_SETFIELD(SETFIELD__k, 1)
 ** vC the array size; '__k' adds EXTRAARG * (MAXARG_vC + 1).  savedpc is
 ** set before the allocation too (the interpreter leaves it stale there:
 ** memory errors do not report positions, so this changes nothing).
+** Every common shape (empty, array part, hash part, both) runs in the
+** hot part, which skips the resize forward for an empty table: no
+** branch on b before luaH_new (GCC would duplicate the allocation and
+** leave one shape in the cold part, whose placement then varies).
 */
 #define T_NEWTABLE(name,isk)  \
 JIT_STENCIL(name) {  \
@@ -792,15 +796,14 @@ JIT_STENCIL(name) {  \
   unsigned b = (unsigned)JIT_U32(B);  /* log2(hash size) + 1 */  \
   unsigned c = (unsigned)JIT_U32(C);  /* array size */  \
   Table *t;  \
-  if (b > 0)  \
-    b = 1u << (b - 1);  /* hash size is 2^(b - 1) */  \
+  b = (unsigned)(((uint64_t)1 << b) >> 1);  /* 0 or 2^(b - 1) */  \
   if (isk)  \
     c += (unsigned)JIT_U32(AX) * (MAXARG_vC + 1);  \
   JIT_SAVEPC();  \
   L->top.p = ra + 1;  /* correct top in case of emergency GC */  \
   t = luaH_new(L);  /* memory allocation */  \
   sethvalue2s(L, ra, t);  \
-  if (b != 0 || c != 0)  \
+  if (jit_likely((b | c) != 0))  \
     luaH_resize(L, t, c, b);  /* idem */  \
   { int gc_ = 0;  /* checkGC: 'updatetrap' only when a step ran */  \
     luaC_condGC(L, L->top.p = ra + 1, gc_ = 1);  \
@@ -827,10 +830,10 @@ JIT_STENCIL(name) {  \
   unsigned n = (unsigned)JIT_U32(B);  \
   unsigned last = (unsigned)JIT_U32(C);  \
   Table *h = hvalue(s2v(ra));  \
-  if (n == 0)  \
-    n = (unsigned)(L->top.p - ra) - 1;  /* get up to the top */  \
-  else  \
+  if (jit_likely(n != 0))  /* the usual case: hot part */  \
     L->top.p = ci->top.p;  /* correct top in case of emergency GC */  \
+  else  \
+    n = (unsigned)(L->top.p - ra) - 1;  /* get up to the top */  \
   last += n;  \
   if (isk)  \
     last += (unsigned)JIT_U32(AX) * (MAXARG_vC + 1);  \

@@ -110,6 +110,8 @@ typedef struct JitState {
   unsigned long nexit[NUM_OPCODES];     /* exits before each opcode */
   unsigned long nnative[NUM_OPCODES];   /* compiled instances (static) */
   unsigned long nexec[NUM_OPCODES];     /* native executions */
+  unsigned long *sthot, *stcold;  /* LUA_JIT_STATS=2: per stencil, entries
+                                     and entries into its cold part */
 } JitState;
 
 /* compiled code of one Proto */
@@ -120,6 +122,10 @@ typedef struct JitProto {
   unsigned char *data;
   uint32_t *pcmap;              /* [sizecode] offsets into 'code' */
   uint32_t *nexec;              /* LUA_JIT_STATS: per-pc counters (data) */
+  uint32_t *ncold;              /* LUA_JIT_STATS=2: per-item cold entries */
+  int *itst;                    /* LUA_JIT_STATS=2: per item: stencil, pc
+                                   whose counter counts its entries (-1) */
+  int nitems;
   unsigned long nexits;
   int sizecode;
   int loopid;                   /* LUA_JIT_LOOPS: id in the census file */
@@ -239,6 +245,12 @@ void luaJ_initstate (lua_State *L) {
     js->stress = (s != NULL && strcmp(s, "exit") == 0);
   }
   js->stats = envint("LUA_JIT_STATS", 0);
+  if (js->stats >= 2) {  /* per-stencil cold-part entries */
+    js->sthot = (unsigned long *)calloc(2 * (size_t)JIT_NSTENCILS,
+                                        sizeof(unsigned long));
+    if (js->sthot == NULL) js->stats = 1;
+    else js->stcold = js->sthot + JIT_NSTENCILS;
+  }
   {
     const char *s = getenv("LUA_JIT_LOOPS");
     if (s != NULL && *s != '\0' && luaJ_loopsf == NULL &&
@@ -268,6 +280,13 @@ static void printstats (JitState *js) {
       fprintf(stderr, "[jit] %-12s %10lu %12lu %12lu\n", opnames[op],
               js->nnative[op], js->nexec[op], js->nexit[op]);
   }
+  if (js->sthot != NULL) {  /* LUA_JIT_STATS=2 */
+    int st;
+    for (st = 0; st < JIT_NSTENCILS; st++)
+      if (js->sthot[st] || js->stcold[st])
+        fprintf(stderr, "[jit] stencil %-28s entries %12lu cold %12lu\n",
+                jit_stname(st), js->sthot[st], js->stcold[st]);
+  }
 }
 
 
@@ -290,6 +309,7 @@ void luaJ_closestate (lua_State *L) {
   }
   if (js->arena != NULL)
     munmap(js->arena, ARENA_SIZE);
+  free(js->sthot);
   free(js);
   G(L)->jit = NULL;
   if (luaJ_loopsf != NULL) { fclose(luaJ_loopsf); luaJ_loopsf = NULL; }
@@ -491,6 +511,7 @@ typedef struct Item {
   int role;    /* I_* */
   uint32_t off, size;
   uint32_t coff;  /* offset of the stencil's cold part */
+  uint32_t soff;  /* LUA_JIT_STATS=2: offset of its count stubs */
 } Item;
 
 typedef struct Comp {
@@ -806,6 +827,19 @@ static int strippable (Comp *C, int it) {
 }
 
 
+/*
+** LUA_JIT_STATS=2: is 'R' a jump from the hot part of 's' into its cold
+** part?  Each one goes through a count stub (after the cold parts) that
+** counts entries into the cold part per item.
+*/
+static int iscoldentry (JitState *js, const JitStencil *s,
+                        const JitReloc *R) {
+  return js->stats >= 2 && R->target == JIT_T_LOCAL &&
+         R->kind == JIT_R_PC32 && R->offset < s->size &&
+         (uint32_t)R->addend >= s->size;
+}
+
+
 static int patchitem (Comp *C, JitProto *jp, int it) {
   JitState *js = C->js;
   Item *item = &C->items[it];
@@ -825,6 +859,13 @@ static int patchitem (Comp *C, JitProto *jp, int it) {
       case JIT_T_LOCAL:
         v = (uint64_t)(uintptr_t)(((uint32_t)R->addend < s->size ? code : cold)
                                   + R->addend);
+        if (iscoldentry(js, s, R)) {  /* through a count stub */
+          unsigned char *stub = jp->code + item->soff;
+          item->soff += JIT_ARCH_COUNTSTUB_SIZE;
+          if (!jit_arch_countstub(stub, jp->ncold + it, (void *)(uintptr_t)v))
+            return 0;
+          v = (uint64_t)(uintptr_t)stub;
+        }
         if (!jit_arch_patch(P, R->kind, v + (uint64_t)(int64_t)R->id))
           return 0;
         continue;
@@ -946,6 +987,7 @@ static void freejp (JitState *js, JitProto *jp) {
   if (jp->datasize) heapfree(&js->data, jp->dataoff, jp->datasize);
   luaJ_t2_free(js, jp->t2);
   free(jp->pcmap);
+  free(jp->itst);
   free(jp);
 }
 
@@ -1186,11 +1228,23 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
     codesize += js->set->st[C.items[it].st].csize;
   }
   coldend = codesize;
+  if (js->stats >= 2) {  /* count stubs of the cold entries */
+    for (it = 0; it < C.nitems; it++) {
+      const JitStencil *s = &js->set->st[C.items[it].st];
+      int r;
+      C.items[it].soff = (uint32_t)codesize;
+      for (r = 0; r < s->nrel; r++)
+        if (iscoldentry(js, s, &s->rel[r]))
+          codesize += JIT_ARCH_COUNTSTUB_SIZE;
+    }
+    coldend = codesize;
+  }
   codesize = alignup(codesize);
   ksize = ((size_t)p->sizek + 1) * sizeof(TValue);
   C.ksize = ksize;  /* the NCACHE slots follow the constant pool */
   datasize = ksize + (size_t)n * JIT_NCACHE_N * sizeof(uint32_t) +
-             (js->stats ? (size_t)n * sizeof(uint32_t) : 0);
+             (js->stats ? (size_t)n * sizeof(uint32_t) : 0) +
+             (js->stats >= 2 ? (size_t)C.nitems * sizeof(uint32_t) : 0);
   datasize = alignup(datasize);
   if (codesize > UINT32_MAX / 2 || datasize > UINT32_MAX / 2) goto done;
   jp->pcmap = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)n);
@@ -1213,6 +1267,19 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
     jp->nexec = (uint32_t *)(jp->data + ksize +
                              (size_t)n * JIT_NCACHE_N * sizeof(uint32_t));
     memset(jp->nexec, 0, (size_t)n * sizeof(uint32_t));
+  }
+  if (js->stats >= 2) {
+    jp->ncold = jp->nexec + n;
+    memset(jp->ncold, 0, (size_t)C.nitems * sizeof(uint32_t));
+    jp->itst = (int *)malloc(2 * sizeof(int) * (size_t)C.nitems);
+    if (jp->itst == NULL) goto done;
+    jp->nitems = C.nitems;
+    for (it = 0; it < C.nitems; it++) {
+      int role = C.items[it].role;
+      jp->itst[2 * it] = C.items[it].st;
+      jp->itst[2 * it + 1] = (role == I_MAIN || role == I_OOL ||
+                              role == I_POST) ? C.items[it].pc : -1;
+    }
   }
   /* pass 2: copy and patch */
   if (!setprot(js, jp->codeoff, codesize, PROT_READ | PROT_WRITE))
@@ -1291,6 +1358,14 @@ void luaJ_freeproto_ (lua_State *L, Proto *p) {
     int pc;
     for (pc = 0; pc < jp->sizecode; pc++)
       js->nexec[GET_OPCODE(p->code[pc])] += jp->nexec[pc];
+    if (jp->itst != NULL && js->sthot != NULL) {
+      int it;
+      for (it = 0; it < jp->nitems; it++) {
+        int st = jp->itst[2 * it], ipc = jp->itst[2 * it + 1];
+        if (ipc >= 0) js->sthot[st] += jp->nexec[ipc];
+        js->stcold[st] += jp->ncold[it];
+      }
+    }
     if (luaJ_loopsf != NULL && jp->loopid > 0) {
       fprintf(luaJ_loopsf, "N %d", jp->loopid);
       for (pc = 0; pc < jp->sizecode; pc++)
