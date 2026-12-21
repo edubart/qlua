@@ -47,6 +47,7 @@ register lua_Integer i4 __asm__("rbp");
 extern JIT_PN uintptr_t t2h_CONT (T2_PARAMS) __asm__("_JIT_CONT");
 extern JIT_PN uintptr_t t2h_TARGET (T2_PARAMS) __asm__("_JIT_TARGET");
 extern JIT_PN uintptr_t t2h_X0 (T2_PARAMS) __asm__("_JIT_X0");
+extern JIT_PN uintptr_t t2h_X1 (T2_PARAMS) __asm__("_JIT_X1");
 
 #define T2_STENCIL(name)	JIT_PN uintptr_t jit_st_t2_##name (T2_PARAMS)
 #define T2_NEXT()	JIT_MUSTTAIL return t2h_CONT(T2_ARGS)
@@ -363,6 +364,56 @@ T2_STENCIL(forloop_##c##_##i) {  \
 
 T2_ID(FORLOOP_C, x)
 
+/* FORLOOP of a loop nested in the region: as above, but the step in
+   slot RB is checked first (a call-out may have changed it with
+   debug.setlocal): not an integer, X1 (the generic FORLOOP) */
+#define IFORLOOP_CX(x,c,i)  \
+T2_STENCIL(iforloop_##c##_##i) {  \
+  if (jit_unlikely(!ttisinteger(JIT_vRB))) T2_GOTO(X1);  \
+  if (jit_likely(I(c) != 0)) {  /* unsigned count > 0 */  \
+    I(c) = l_castU2S(l_castS2U(I(c)) - 1);  \
+    I(i) = intop(+, I(i), ivalue(JIT_vRB));  \
+    if (jit_unlikely(ci->u.l.trap)) {  \
+      if (jit_likely(L->hookmask == 0)) ci->u.l.trap = 0;  \
+      else T2_GOTO(X0);  \
+    }  \
+    T2_GOTO(TARGET);  \
+  }  \
+  T2_NEXT(); }
+#define IFORLOOP_C(x,c)	T2_IS(IFORLOOP_CX, x, c)
+
+T2_ID(IFORLOOP_C, x)
+
+/* FORPREP of a nested loop: init, limit and step are integers in slots
+   RA, RA+1, RA+2 ('forprep' of lvm.c); TARGET skips the loop (slots
+   unchanged), X0 for a zero step (the generic code raises the error) */
+T2_STENCIL(forprep) {
+  StkId ra = JIT_RA;
+  lua_Integer init = ivalue(s2v(ra));
+  lua_Integer limit = ivalue(s2v(ra + 1));
+  lua_Integer step = ivalue(s2v(ra + 2));
+  lua_Unsigned count;
+  if (jit_likely(step > 0)) {
+    if (init > limit) T2_GOTO(TARGET);
+    count = l_castS2U(limit) - l_castS2U(init);
+    if (step != 1) {
+      lua_Unsigned d = l_castS2U(step);
+      __asm__("" : "+r"(d));
+      count /= d;
+    }
+  }
+  else if (step < 0) {
+    if (init < limit) T2_GOTO(TARGET);
+    count = l_castS2U(init) - l_castS2U(limit);
+    count /= l_castS2U(-(step + 1)) + 1u;
+  }
+  else T2_GOTO(X0);
+  chgivalue(s2v(ra), l_castU2S(count));
+  setivalue(s2v(ra + 1), step);
+  chgivalue(s2v(ra + 2), init);
+  T2_NEXT();
+}
+
 /* float FORLOOP: control variable in Fx, limit in slot RA, step in RB */
 #define FFORLOOP_X(x,i)  \
 T2_STENCIL(fforloop_##i) {  \
@@ -520,6 +571,158 @@ T2_STENCIL(chkcl) {
   T2_NEXT();
 }
 
+/* the closure-only half of chkcl: the stack-room, CallInfo, hook and
+   region checks are invariant in a region except across call-outs, so
+   they run once at entry and after each call-out (t2_chkroom, RB = the
+   highest slot an inlined call needs) */
+T2_STENCIL(chkcl1) {
+  const TValue *v_ = JIT_vRA;
+  if (jit_unlikely(!ttisLclosure(v_) ||
+                   clLvalue(v_)->p != (Proto *)JIT_U64(PC0)))
+    T2_GOTO(X0);
+  T2_NEXT();
+}
+
+T2_STENCIL(chkroom) {
+  if (jit_unlikely(JIT_RB >= L->stack_last.p || ci->next == NULL ||
+                   L->hookmask != 0 ||
+                   ((const JitT2Ref *)JIT_U64(PC1))->entry == NULL))
+    T2_GOTO(X0);
+  T2_NEXT();
+}
+
+/* }====================================================== */
+
+
+/*
+** {======================================================
+** Fields with constant short-string keys (GETFIELD/SETFIELD/GETTABUP/
+** SETTABUP, ljit_r_t2.c t2_field).  The key (a TString) is in PC0; PC1
+** is the address of the site's tier-1 node cache (NCACHE slot 0,
+** encoding '(byte offset << 8) | lsizenode', see ljit_s_table.c), tried
+** first and refreshed after a chain walk.  Only a key PRESENT with a
+** non-nil value is handled (then no metamethod can apply); anything
+** else leaves through X0 (deopt before the instruction).
+** =======================================================
+*/
+
+#undef T2_STENCIL
+#define T2_STENCIL(name)	JIT_PN uintptr_t jit_st_##name (T2_PARAMS)
+
+/* the node of short string 'key' in 'h', or NULL */
+static inline __attribute__((always_inline))
+Node *t2_fnode (const Table *h, const TString *key, uint32_t *cache) {
+  uint32_t c = *cache;
+  Node *n;
+  if (jit_likely((lu_byte)c == h->lsizenode)) {
+    n = (Node *)((char *)h->node + (c >> 8));
+    if (jit_likely(keyisshrstr(n) && keyval(n).gc == obj2gco(key)))
+      return n;
+  }
+  n = h->node + lmod(key->hash, sizenode(h));
+  for (;;) {
+    if (keyisshrstr(n) && keyval(n).gc == obj2gco(key)) {
+      size_t off = (size_t)((char *)n - (char *)h->node);
+      if (off < (1u << 24))
+        *cache = ((uint32_t)off << 8) | (uint32_t)h->lsizenode;
+      return n;
+    }
+    else {
+      int nx = gnext(n);
+      if (nx == 0) return NULL;
+      n += nx;
+    }
+  }
+}
+
+#define T2_FKEY		((const TString *)JIT_U64(PC0))
+#define T2_FCACHE	((uint32_t *)JIT_U64(PC1))
+
+/* v = value slot of the key in the table 'tv', else X0 */
+#define T2_FSLOT(tv,v)  \
+  TValue *v; { const TValue *tt_ = (tv); Node *n_;  \
+  if (jit_unlikely(!ttistable(tt_))) T2_GOTO(X0);  \
+  n_ = t2_fnode(hvalue(tt_), T2_FKEY, T2_FCACHE);  \
+  if (jit_unlikely(n_ == NULL)) T2_GOTO(X0);  \
+  v = gval(n_); }
+
+/* table in slot RB (GETFIELD: fget) or in upvalue B (GETTABUP: uget) */
+#define FGET(nm,TV,REG,tagv,fld,d)  \
+T2_STENCIL(nm##_##d) {  \
+  T2_FSLOT(TV, v_)  \
+  if (jit_unlikely(rawtt(v_) != (tagv))) T2_GOTO(X0);  \
+  REG(d) = v_->value_.fld; T2_NEXT(); }
+#define FGETI_D(x,d)	FGET(t2_fgeti, JIT_vRB, I, LUA_VNUMINT, i, d)  \
+	FGET(t2_ugeti, T2_UPV, I, LUA_VNUMINT, i, d)
+#define FGETF_D(x,d)	FGET(t2_fgetf, JIT_vRB, F, LUA_VNUMFLT, n, d)  \
+	FGET(t2_ugetf, T2_UPV, F, LUA_VNUMFLT, n, d)
+
+T2_ID(FGETI_D, x)
+T2_FD(FGETF_D, x)
+
+/* any non-nil value into slot RA */
+#define FGETM(nm,TV)  \
+T2_STENCIL(nm) {  \
+  T2_FSLOT(TV, v_)  \
+  if (jit_unlikely(ttisnil(v_))) T2_GOTO(X0);  \
+  setobj2s(L, JIT_RA, v_); T2_NEXT(); }
+
+FGETM(t2_fgetm, JIT_vRB)
+FGETM(t2_ugetm, T2_UPV)
+
+/* stores over a present non-nil value (luaH_psetshortstr's first case;
+   a number needs no barrier); table in slot RA (fset) or upvalue B
+   (uset); value: a register, a constant (KC), or slot RB (with the
+   barrier of luaV_finishfastset) */
+#define FSET(nm,TV,ks,setv)  \
+T2_STENCIL(nm##_##ks) {  \
+  T2_FSLOT(TV, v_)  \
+  if (jit_unlikely(ttisnil(v_))) T2_GOTO(X0);  \
+  setv; T2_NEXT(); }
+#define FSETI_V(x,v)	FSET(t2_fseti, JIT_vRA, v, setivalue(v_, I(v)))  \
+	FSET(t2_useti, T2_UPV, v, setivalue(v_, I(v)))
+#define FSETF_V(x,v)	FSET(t2_fsetf, JIT_vRA, v, setfltvalue(v_, F(v)))  \
+	FSET(t2_usetf, T2_UPV, v, setfltvalue(v_, F(v)))
+
+T2_ID(FSETI_V, x)
+T2_FD(FSETF_V, x)
+FSET(t2_fseti, JIT_vRA, k, setivalue(v_, T2_KI))
+FSET(t2_useti, T2_UPV, k, setivalue(v_, T2_KI))
+FSET(t2_fsetf, JIT_vRA, k, setfltvalue(v_, T2_KF))
+FSET(t2_usetf, T2_UPV, k, setfltvalue(v_, T2_KF))
+
+#define FSETM(nm,TV)  \
+T2_STENCIL(nm) {  \
+  const TValue *src_ = JIT_vRB;  \
+  const TValue *t_ = (TV);  \
+  T2_FSLOT(t_, v_)  \
+  if (jit_unlikely(ttisnil(v_))) T2_GOTO(X0);  \
+  setobj(L, v_, src_);  \
+  luaC_barrierback(L, gcvalue(t_), src_);  \
+  T2_NEXT(); }
+
+FSETM(t2_fsetm, JIT_vRA)
+FSETM(t2_usetm, T2_UPV)
+
+/* the callee in slot RA is the light C function PC0 (an intrinsic, see
+   CALL__intr1 in ljit_s_call.c) and no hook is on; else X0 */
+T2_STENCIL(t2_chkcf) {
+  const TValue *v_ = JIT_vRA;
+  if (jit_unlikely(!ttislcf(v_) || (void *)fvalue(v_) != (void *)JIT_U64(PC0) ||
+                   L->hookmask != 0))
+    T2_GOTO(X0);
+  T2_NEXT();
+}
+
+#define FSQRT_D(x,d)  \
+T2_STENCIL(t2_fsqrt_##d) { F(d) = __builtin_sqrt(F(d)); T2_NEXT(); }  \
+T2_STENCIL(t2_fabs_##d) { F(d) = __builtin_fabs(F(d)); T2_NEXT(); }
+
+T2_FD(FSQRT_D, x)
+
+#undef T2_STENCIL
+#define T2_STENCIL(name)	JIT_PN uintptr_t jit_st_t2_##name (T2_PARAMS)
+
 /* }====================================================== */
 
 
@@ -583,6 +786,60 @@ JIT_STENCIL(t2_FORLOOP) {
     }
   }
   JIT_NEXT();  /* loop is over */
+}
+
+
+LUAJ_HELPER int luaJ_h_forprep (lua_State *L, StkId ra) LUAJ_COLD;
+
+/* OP_FORPREP of a region candidate closed by its FORLOOP (FORPREP of
+   ljit_s_loop.c): when the loop runs and its region is compiled, enter
+   it at the head (the first iteration runs in the region too); never
+   compiles (the body has not run yet: its slots hold nothing typical) */
+JIT_STENCIL(t2_FORPREP) {
+  StkId ra = JIT_RA;
+  TValue *pinit = s2v(ra);
+  TValue *plimit = s2v(ra + 1);
+  TValue *pstep = s2v(ra + 2);
+  if (jit_likely(ttisinteger(pinit) && ttisinteger(pstep) &&
+                 ttisinteger(plimit))) {
+    lua_Integer init = ivalue(pinit);
+    lua_Integer step = ivalue(pstep);
+    lua_Integer limit = ivalue(plimit);
+    lua_Unsigned count;
+    if (jit_likely(step > 0)) {
+      if (init > limit)
+        JIT_GOTO(TARGET);  /* skip the loop */
+      count = l_castS2U(limit) - l_castS2U(init);
+      if (step != 1) {
+        lua_Unsigned d = l_castS2U(step);
+        __asm__("" : "+r"(d));
+        count /= d;
+      }
+    }
+    else if (step < 0) {
+      if (init < limit)
+        JIT_GOTO(TARGET);  /* skip the loop */
+      count = l_castS2U(init) - l_castS2U(limit);
+      count /= l_castS2U(-(step + 1)) + 1u;
+    }
+    else
+      goto slow;  /* step zero: error raised by the helper */
+    chgivalue(s2v(ra), l_castU2S(count));
+    setivalue(s2v(ra + 1), step);
+    chgivalue(s2v(ra + 2), init);
+  }
+  else {
+   slow:
+    JIT_SAVESTATE();  /* in case of errors */
+    if (luaJ_h_forprep(L, ra))
+      JIT_GOTO(TARGET);  /* skip the loop */
+  }
+  {
+    JitT2Ref *r_ = (JitT2Ref *)JIT_U64(T2REF);
+    void *e_ = r_->entry;
+    if (jit_likely(e_ != NULL) && !ci->u.l.trap) JIT_JUMP(e_);
+  }
+  JIT_NEXT();
 }
 
 
