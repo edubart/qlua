@@ -1,0 +1,127 @@
+/*
+** testes-jit/asynchook.c: hooks set asynchronously, as lua.c's SIGINT
+** handler does (lua_sethook from outside the Lua code being run).
+**
+** Synchronous hook changes (debug.sethook, a hook set by a metamethod or a
+** finalizer) always reach compiled code through a trap poll right after a
+** call.  An asynchronous one can arrive between two polls; then the checks
+** that only such a hook exercises must hold: the trap polls of back-edges
+** (tier 1 and tier 2), the prologue's and RETURN*'s hook tests, the CALL
+** intrinsics' hook test.  This host makes both kinds of arrival
+** reproducible:
+**   arm(size, mask, count)  the next allocation of exactly 'size' bytes
+**       calls lua_sethook(L, hook, mask, count); 'hook' calls the global
+**       Lua function 'onhook(event, linedefined)'.  An allocation inside
+**       a stencil that does not poll afterwards (SETLIST's array resize)
+**       is the place where compiled code runs on with the hook set.
+**   fired()  how many armed hooks were set
+**   alarm(ms)  SIGALRM after 'ms' milliseconds sets lua.c's 'lstop' hook
+**       (call, return, line and count 1): any loop must stop with
+**       "interrupted!"
+** usage: asynchook SCRIPT.lua (run under each LUA_JIT mode; the outputs
+** must agree: testes-jit/check.sh)
+*/
+
+#include <signal.h>
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+#include <sys/time.h>
+
+#include "lua.h"
+#include "lauxlib.h"
+#include "lualib.h"
+
+
+static lua_State *gL;
+static size_t armsize;  /* 0: not armed */
+static int armmask, armcount, nfired;
+
+
+static void hookf (lua_State *L, lua_Debug *ar) {
+  lua_getinfo(L, "S", ar);
+  lua_getglobal(L, "onhook");
+  lua_pushinteger(L, ar->event);
+  lua_pushinteger(L, ar->linedefined);
+  lua_call(L, 2, 0);
+}
+
+
+static void *alloc (void *ud, void *ptr, size_t osize, size_t nsize) {
+  (void)ud; (void)osize;
+  if (nsize == 0) {
+    free(ptr);
+    return NULL;
+  }
+  if (armsize != 0 && nsize == armsize) {
+    armsize = 0;
+    nfired++;
+    lua_sethook(gL, hookf, armmask, armcount);
+  }
+  return realloc(ptr, nsize);
+}
+
+
+static int l_arm (lua_State *L) {
+  const char *m = luaL_checkstring(L, 2);
+  armmask = 0;
+  if (strchr(m, 'c')) armmask |= LUA_MASKCALL;
+  if (strchr(m, 'r')) armmask |= LUA_MASKRET;
+  if (strchr(m, 'l')) armmask |= LUA_MASKLINE;
+  armcount = (int)luaL_optinteger(L, 3, 0);
+  if (armcount > 0) armmask |= LUA_MASKCOUNT;
+  armsize = (size_t)luaL_checkinteger(L, 1);
+  return 0;
+}
+
+
+static int l_fired (lua_State *L) {
+  lua_pushinteger(L, nfired);
+  return 1;
+}
+
+
+/* lua.c's 'lstop' and 'laction' */
+static void lstop (lua_State *L, lua_Debug *ar) {
+  (void)ar;
+  lua_sethook(L, NULL, 0, 0);
+  luaL_error(L, "interrupted!");
+}
+
+static void laction (int i) {
+  (void)i;
+  lua_sethook(gL, lstop,
+              LUA_MASKCALL | LUA_MASKRET | LUA_MASKLINE | LUA_MASKCOUNT, 1);
+}
+
+static int l_alarm (lua_State *L) {
+  struct itimerval it;
+  long ms = (long)luaL_checkinteger(L, 1);
+  memset(&it, 0, sizeof(it));
+  it.it_value.tv_sec = ms / 1000;
+  it.it_value.tv_usec = (ms % 1000) * 1000;
+  signal(SIGALRM, laction);
+  setitimer(ITIMER_REAL, &it, NULL);
+  return 0;
+}
+
+
+int main (int argc, char **argv) {
+  lua_State *L;
+  int st;
+  if (argc != 2) {
+    fprintf(stderr, "usage: %s SCRIPT.lua\n", argv[0]);
+    return 2;
+  }
+  L = gL = lua_newstate(alloc, NULL, 0);
+  if (L == NULL) return 1;
+  luaL_openlibs(L);
+  lua_register(L, "arm", l_arm);
+  lua_register(L, "fired", l_fired);
+  lua_register(L, "alarm", l_alarm);
+  st = luaL_dofile(L, argv[1]);
+  if (st != LUA_OK)
+    fprintf(stderr, "asynchook: %s\n", lua_tostring(L, -1));
+  lua_close(L);
+  return st != LUA_OK;
+}
