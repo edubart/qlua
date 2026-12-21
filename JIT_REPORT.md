@@ -148,14 +148,33 @@ What the round established:
 - Per-site table caches hit 99% of the time. Table misses are rehash, resize and GC work that must stay exactly what stock does.
 - Code placement alone moves single programs by up to 8.5% between builds with identical hot code (spectralnorm, richards, fib), because the start of each compiled function shifts by 64 bytes. Several apparent gains and losses in the ablation runs were this. Round R4 aligns function starts.
 
+## Tier S: built, correct, not merged (2026-12-21)
+
+A second, specializing tier was built in new files over five stages and went through four independent gates. It is parked on branch `parked/tier-s` (commit 3fb1189b, about 2,600 lines) and is not in `jit`.
+
+What it does: a second compiled body per hot function. Every value stays in its Lua stack slot. Compile-time facts about slot types and table layout let its stencils skip checks. A failed guard continues in tier-1 code at the same instruction with nothing to write back. A cost model decides which functions get a body.
+
+Correctness: clean at every gate. 73 mutation points, none of the tier's own survived. 20,000+ fuzz seeds against stock in ten modes. Upstream suite in seven modes.
+
+Speed at the last gate, same binary with the tier on and off, cycles:
+
+- Core+ext geomean +1.05% in two sessions. bounce +18% and spectralnorm +4% are the only programs gaining 3% or more; without bounce the other 31 programs come to +0.4%.
+- No program more than 2% slower in both sessions. The earlier losers (fannkuch, sieve, fib) were fixed by general means: code layout, a direct hand-off to tier 2, and an entry cost in the benefit model.
+- Validation geomean 0.1-0.3% slower with the tier on in all three sessions.
+
+Verdict under the breadth rule: fails. The gain rests on one program and the validation suite does not gain. Skipping type checks while values stay in memory is not where the time goes: the earlier rounds measured the same thing in tier 1 (latency of loads, not the number of checks).
+
+What would change the verdict: facts that survive modulo, global access and `#` (planned, not built), and a lower fixed cost for functions that never pay back (triggers alone cost 0.3-0.7%).
+
 ## Decisions for the owner
 
 - `repeat ... until` loops (and other loops closed by a conditional jump) in a function that is entered once are never compiled. The fix was built and tested (branch `parked/r1-loop-eq-osr`) and reverted under the breadth rule because one program of 44 shows the problem. It costs 7 guarded lines in `lvm.c`.
+- Tier S (branch `parked/tier-s`): correct by every test, +1% on the studied programs, flat to slightly negative on the validation suite, about 2,600 lines. Not merged under the breadth rule. Merge it, continue it, or drop it.
 - The string-library fast paths removed in the cleanup were worth about 4% geomean (strings, json). They can come back only as edits to `lstrlib.c` or as a second implementation of library semantics on the JIT side; both were judged against the rules so far.
 
 ## Open items
 
-- Second tier: a slot-canonical specializing tier ("tier S") is being built in new files. It keeps every value in its Lua slot and uses compile-time facts about slot types and table layout to skip checks. A failed guard continues in tier-1 code at the same instruction with nothing to write back.
+- Second tier: see "Tier S" above; parked on `parked/tier-s`.
 - Loops closed by a conditional jump (`repeat ... until`) in a function entered once are never compiled.
 - With the JIT off the interpreter needs more C stack than stock in deep C-boundary nesting; not yet re-measured after the build went back to per-file.
 - Portability inventory done (stencil sources compile for arm64 and riscv64 with small shims; GCC 16 has no `preserve_none` on riscv64). Backends not started.
