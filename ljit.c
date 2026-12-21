@@ -23,6 +23,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <sys/mman.h>
+#include <time.h>
 #include <unistd.h>
 
 #include "ldebug.h"
@@ -110,6 +111,10 @@ typedef struct JitState {
   unsigned long nexit[NUM_OPCODES];     /* exits before each opcode */
   unsigned long nnative[NUM_OPCODES];   /* compiled instances (static) */
   unsigned long nexec[NUM_OPCODES];     /* native executions */
+  unsigned long ninstr;            /* instructions of compiled Protos */
+  unsigned long t2codebytes;       /* of them, tier-2 code */
+  unsigned long countbytes;        /* of them, LUA_JIT_STATS count items */
+  double t1time, t2time;           /* seconds compiling (stats only) */
   unsigned long *sthot, *stcold;  /* LUA_JIT_STATS=2: per stencil, entries
                                      and entries into its cold part */
 } JitState;
@@ -268,11 +273,19 @@ void luaJ_initstate (lua_State *L) {
 }
 
 
+static void *t2enter_timed (lua_State *L, CallInfo *ci, JitT2Ref *r);
+
+
 static void printstats (JitState *js) {
   int op;
   fprintf(stderr, "[jit] protos compiled %lu, failed %lu, freed %lu; "
           "code %lu bytes, data %lu bytes\n", js->ncompiled, js->nfailed,
           js->nfreed, js->codebytes, js->databytes);
+  fprintf(stderr, "[jit] compile: tier1 %lu instructions, %lu code bytes "
+          "(+%lu of count items), %.3f ms; tier2 %lu code bytes, %.3f ms\n",
+          js->ninstr, js->codebytes - js->t2codebytes - js->countbytes,
+          js->countbytes, js->t1time * 1e3,
+          js->t2codebytes, js->t2time * 1e3);
   fprintf(stderr, "[jit] %-12s %10s %12s %12s\n", "opcode", "compiled",
           "native-exec", "exits");
   for (op = 0; op < NUM_OPCODES; op++) {
@@ -410,6 +423,8 @@ static int arenainit (JitState *js) {
       off += 16;
     }
   }
+  if (js->stats && reachable(js, (void *)t2enter_timed))
+    js->helpers[JIT_HELPER_luaJ_h_t2enter] = (void *)t2enter_timed;
   jit_arch_flush(js->arena, off);
   if (mprotect(js->arena, ARENA_PAGE, PROT_READ | PROT_EXEC) != 0) {
     munmap(js->arena, ARENA_SIZE);
@@ -1220,6 +1235,8 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
     C.items[it].off = (uint32_t)codesize;
     C.items[it].size = s->size - (strippable(&C, it) ? 5 : 0);
     codesize += C.items[it].size;
+    if (C.items[it].role == I_COUNT)  /* stats only: not in the totals */
+      js->countbytes += C.items[it].size;
   }
   hotend = codesize;
   codesize = alignup(codesize);  /* cold part on its own line (int3 pad) */
@@ -1329,8 +1346,28 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
 ** GC, never allocates through lua_Alloc.  On failure the prototype is
 ** never tried again.
 */
+static double nowsec (void) {  /* stats only */
+  struct timespec ts;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  return (double)ts.tv_sec + (double)ts.tv_nsec * 1e-9;
+}
+
+
+/* LUA_JIT_STATS: luaJ_h_t2enter (tier-2 compilation) timed; the helper
+   table points the stencils here instead */
+void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r);
+static void *t2enter_timed (lua_State *L, CallInfo *ci, JitT2Ref *r) {
+  JitState *js = G(L)->jit;
+  double t0 = nowsec();
+  void *e = luaJ_h_t2enter(L, ci, r);
+  if (G(L)->jit == js && js != NULL) js->t2time += nowsec() - t0;
+  return e;
+}
+
+
 static int compileproto (lua_State *L, Proto *p) {
   JitState *js = G(L)->jit;
+  int ok;
   if (p->jit != NULL) return 1;
   if (js == NULL || !js->on) { p->jithot = JIT_HOT_NEVER; return 0; }
   if (js->arena == NULL && (js->arenatried || !arenainit(js))) {
@@ -1338,7 +1375,14 @@ static int compileproto (lua_State *L, Proto *p) {
     p->jithot = JIT_HOT_NEVER;
     return 0;
   }
-  if (!compile(L, js, p)) {
+  if (js->stats) {
+    double t0 = nowsec();
+    ok = compile(L, js, p);
+    js->t1time += nowsec() - t0;
+    if (ok) js->ninstr += (unsigned long)p->sizecode;
+  }
+  else ok = compile(L, js, p);
+  if (!ok) {
     js->nfailed++;
     p->jithot = JIT_HOT_NEVER;
     return 0;
@@ -1464,6 +1508,7 @@ unsigned char *luaJ_codealloc (lua_State *L, size_t size) {
     return NULL;
   }
   js->codebytes += size;
+  js->t2codebytes += size;  /* (only tier 2 allocates here) */
   return js->arena + off;
 }
 

@@ -260,6 +260,33 @@ vary between instances; (5) tier-1 bytecodes per mid-iteration exit.
 n iterations inside an outer loop, run with and without `LUA_JIT_OFF=t2`
 (`lua entrycost.lua [total] [n]`).
 
+## Metrics (`bench/metrics.sh`) and cold parts (`bench/coldscan.sh`)
+
+```sh
+bench/metrics.sh --cpu 8 --out bench/results/metrics-DATE.md   # ~3 min
+bench/coldscan.sh                                              # ~1 min
+```
+
+`metrics.sh` runs every program of core, ext and validation once per
+engine (stock, qlua-interp = `LUA_JIT=0`, qlua-jit), one at a time on one
+P-core, and reports: peak RSS (getrusage through `runperf`) with geomean
+ratios to stock; for qlua-jit, from one more run under `LUA_JIT_STATS=1`,
+Protos and tier-2 regions compiled, tier-1 and tier-2 code bytes, JIT data
+bytes, time spent compiling (stats-only timers around `compile` and
+`luaJ_h_t2enter` in ljit.c; zero cost with stats off) in ms and as a share
+of the plain run's wall time, and code bytes per bytecode instruction; the
+`size` of `lua`, of a `make JIT=0` build of the same tree and of `ljit.o`;
+start-up of `lua -e ""` (min of 20). Validation programs are run, never
+read. Latest: `results/metrics-2026-12-21.md`.
+
+`coldscan.sh` answers "which stencils run their cold part": under
+`LUA_JIT_STATS=2` every jump from a tier-1 stencil's hot part into its cold
+part goes through a count stub, and the script lists, over core + ext,
+each stencil whose cold part is entered on more than 5% of its entries
+(entries, cold entries, cold share, share of all entries, top programs).
+A common path through a cold part costs two taken jumps and depends on
+where earlier cold parts end (the binarytrees/NEWTABLE placement effect).
+
 ## Noise
 
 Measured with back-to-back default full runs (3 engines, 36 cells), 4 runs
