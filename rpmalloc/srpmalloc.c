@@ -28,8 +28,11 @@
 #define ENABLE_ASSERTS            0
 #endif
 #ifndef DEFAULT_SPAN_MAP_COUNT
-//! Default number of spans to map in call to map more virtual memory (default values yield 4MiB here)
-#define DEFAULT_SPAN_MAP_COUNT    64
+//! Default number of spans to map in call to map more virtual memory (default values yield 1MiB here).
+//  Mappings of 1 MiB are not backed by transparent huge pages (2 MiB); with 64 (4 MiB, upstream's value)
+//  they are where the system enables them for all memory, which makes a program a little faster (0.4%
+//  on Lua benchmarks) but adds about 2 MiB to its resident memory (+38% for a typical Lua benchmark)
+#define DEFAULT_SPAN_MAP_COUNT    16
 #endif
 #ifndef GLOBAL_CACHE_MULTIPLIER
 //! Multiplier for global cache
