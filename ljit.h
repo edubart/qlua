@@ -18,7 +18,8 @@
 **   LUA_JIT_THRESHOLD=n   calls/back-edges of a function before it is
 **                         compiled (default 64; 0: at once)
 **   LUA_JIT_STRESS=exit   leave to the driver before every instruction
-**                         (re-enter through the pcmap): tests only
+**                         (re-enter through the pcmap; with a hook set
+**                         since the last poll, go on): tests only
 **   LUA_JIT_STATS=1       per-opcode and tier-2 statistics at exit
 **   LUA_JIT_DUMP=dir      write the code of every compiled function
 **                         (testes-jit/dumpcheck.lua, bench/profile.sh)
@@ -179,6 +180,12 @@ LUAI_FUNC void luaJ_interp (lua_State *L, CallInfo *ci);
 ** back?  If not, 'pc' is right after it; if it did, 'pc' is right after
 ** the loop's FORPREP/TFORPREP.
 **
+** luaJ_condbackedge: in 'donextjump' (a compare or test that took its
+** JMP 'ni'): a backward one is a back edge like OP_JMP's (lvm.c's
+** 'jit_condback' does the same count and entry), so that a 'repeat ...
+** until' loop, or any loop closed by a conditional jump, in a function
+** entered once still gets compiled (OSR).  -DJIT_ABL_NOCONDBACK: not.
+**
 ** luaJ_interpcall: the interpreter's OP_CALL; the callee returns into
 ** interpreted code.
 */
@@ -189,6 +196,12 @@ LUAI_FUNC void luaJ_interp (lua_State *L, CallInfo *ci);
 	(l_unlikely(--cl->p->jithot < 0) &&  \
 	 (ci->u.l.savedpc = pc, luaJ_backedge(L, ci)))
 #define luaJ_jumpedback(i)	(*(pc - 1) != (i))
+#if !defined(JIT_ABL_NOCONDBACK)
+#define luaJ_condbackedge(ni)  \
+	{ if (l_unlikely(GETARG_sJ(ni) < 0)) goto jit_condback; }
+#else  /* ablation build (bench/ablate.sh): only FORLOOP, TFORLOOP, JMP */
+#define luaJ_condbackedge(ni)	{ if (0) goto jit_condback; }
+#endif
 #define luaJ_interpcall(ci)	((ci)->u.l.jitret = NULL)
 
 #endif

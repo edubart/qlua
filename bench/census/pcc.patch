@@ -8,18 +8,19 @@
  
  #if defined(LUA_USE_JIT)
  #include "ljit.h"
-@@ -1199,6 +1200,10 @@
+@@ -1199,6 +1200,11 @@
      updatebase(ci);  /* correct stack */ \
    } \
    i = *(pc++); \
 +  { int x_ = cast_int(pc - cl->p->code) - 1; \
 +    if (pend_r) { pend_r->tmask[pend_pc] |= pcc_mask(s2v(base + pend_a)); pend_r = NULL; } \
 +    pcc_r->cnt[x_]++; pcc_pre(pcc_r, x_, i, base, k, cl); \
++    pcc_loop(pcc_r, x_, base, ci); \
 +    if (pcc_isload(GET_OPCODE(i))) { pend_r = pcc_r; pend_pc = x_; pend_a = GETARG_A(i); } } \
  }
  
  #define vmdispatch(o)	switch(o)
-@@ -1231,10 +1236,14 @@
+@@ -1231,10 +1237,14 @@
  #if LUA_USE_JUMPTABLE
  #include "ljumptab.h"
  #endif
@@ -34,7 +35,7 @@
    k = cl->p->k;
    pc = ci->u.l.savedpc;
    if (l_unlikely(trap))
-@@ -2051,3 +2060,6 @@
+@@ -2051,3 +2061,6 @@
  }
  
  /* }================================================================== */

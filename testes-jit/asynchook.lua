@@ -18,17 +18,18 @@ local ARM = 37 * 9 + 4
 local ARGS = {}
 for i = 1, 37 do ARGS[i] = i end
 
-local log, stopnow = {}, false
+local log, stopnow, lines = {}, false, false
 function onhook (ev, ld)
-  log[#log + 1] = ev .. "@" .. ld
+  log[#log + 1] = ev .. "@" .. ld ..
+                  (lines and ":" .. debug.getinfo(2, "l").currentline or "")
   if stopnow then debug.sethook(); error("stop", 0) end
 end
 
 cnt = 0
 
 -- run 'f(ARGS)' with the hook armed; the log, results and errors
-local function once (f, mask, count, stop)
-  log, stopnow, cnt = {}, stop, 0
+local function once (f, mask, count, stop, withlines)
+  log, stopnow, lines, cnt = {}, stop, withlines, 0
   local f0 = fired()
   arm(ARM, mask, count)
   local r = table.pack(pcall(f, table.unpack(ARGS)))
@@ -39,10 +40,10 @@ local function once (f, mask, count, stop)
   return s
 end
 
-local function scenario (name, f, mask, count, stop)
+local function scenario (name, f, mask, count, stop, withlines)
   local first, last
   for it = 1, HOT do
-    local s = once(f, mask, count, stop)
+    local s = once(f, mask, count, stop, withlines)
     if it == 1 then first = s end
     last = s
   end
@@ -132,6 +133,16 @@ scenario("byte", function (...)
   return y
 end, "c", 0, false)
 
+-- TFORCALL over the iterator of 'ipairs' (computed inline without
+-- hooks): with hooks the C function must be called (call hook)
+local ipaux = ipairs({})
+scenario("ipairs", function (...)
+  local t = {...}
+  local s = 0
+  for i, v in ipaux, t, 35 do s = s + v end
+  return s
+end, "c", 0, false)
+
 -- result forwarding (ljit.c fwdselect): the hook is set right before a
 -- chain of producers whose results go to the next instruction in a
 -- register; the call after them polls (call hook).  (A count-hook
@@ -163,6 +174,27 @@ local function bloop (...)
 end
 for i = 1, 2 * HOT do bloop(1, 2) end
 scenario("t2-builtin-call", bloop, "c", 0, false)
+-- a count hook set by the SETLIST of a vararg function before a for
+-- loop (each event logs its line): the interpreter does not see it before
+-- its next 'updatetrap' (the C call, the FORLOOP), so the instructions
+-- before it are not counted; neither may compiled code count them, also
+-- under LUA_JIT_STRESS=exit (whose exit stubs go on in compiled code when
+-- a hook is on, as the code without stress does)
+local function cloop (...)
+  local t = {...}
+  local x = 0
+  for i = 1, 20 do x = x + floor(i * 0.5) end
+  return x, #t
+end
+local function dloop (...)
+  local t = {...}
+  local x = 0
+  for i = 1, 20 do x = x + i // 1 end
+  return x, #t
+end
+for i = 1, 2 * HOT do cloop(1, 2); dloop(1, 2) end
+scenario("count-loop-call", cloop, "", 7, false, true)
+scenario("count-loop-idiv", dloop, "", 7, false, true)
 
 -- Part 2: endless loops stopped by SIGALRM
 local function stopped (name, f)
