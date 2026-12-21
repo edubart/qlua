@@ -138,6 +138,22 @@ reuse a reference recorded recently (it takes ~30 s), not one from last week,
 and with the same `--metric` and `--jobs`. Rows are matched by suite and name;
 files written before suites existed are read as suite `core`.
 
+## Held-out set and ablation
+
+`bench/held/*.lua` is a second suite written without knowledge of the JIT
+(`bench/run.sh --dir bench/held ...`; baseline in `results/held-baseline.*`).
+Tune on `bench/`, confirm on `bench/held/`.
+
+`bench/ablate.sh` measures what each specialized JIT mechanism buys: cycles
+(`perf stat -e cycles:u`, min of 3, CPU 12) of `./lua` with everything on
+versus one mechanism off, for every benchmark of both suites, with the
+geomean gain per suite and the benchmarks moving by more than 3%. Run-time
+switches: `LUA_JIT_OFF=name[,name...]` (names in `JIT_OFF_LIST`,
+`ljit_emit.h`); the table fast paths and the allocator pool are switched off
+in ablation builds (`-DJIT_ABL_*`, `-DLUAI_NOPOOL`) that the script makes in
+`bench/.build/ablate/`. A full run takes about 5 minutes; pass benchmark
+names to run a subset (`--out` files can be merged with `--report`).
+
 ## Reading the table
 
 - Engine columns: MIN over the runs of millions of user-mode cycles

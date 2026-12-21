@@ -411,7 +411,7 @@ void *luaJ_rec_select (JitCtx *J) {
     rec_depth = rec_envint("LUA_JIT_REC_DEPTH", REC_MAXDEPTH);
     if (rec_depth < 1 || rec_depth > REC_MAXDEPTH) rec_depth = REC_MAXDEPTH;
   }
-  if (!rec_on || isvararg(p) || p->numparams < 1 ||
+  if (!rec_on || luaJ_isoff(J->L, JIT_OFF(REC)) || isvararg(p) || p->numparams < 1 ||
       p->numparams > REC_MAXP || p->maxstacksize > REC_NS ||
       p->sizecode > REC_MAXCODE || p->sizeupvalues < 1)
     return NULL;

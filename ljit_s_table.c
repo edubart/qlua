@@ -91,7 +91,11 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci,
 #define T_CMAXOFF	(1u << 24)
 #define T_CENC(off,lsz)	(((uint32_t)(off) << 8) | (uint32_t)(lsz))
 #define T_CNODE(h,c)	((Node *)((char *)(h)->node + ((c) >> 8)))
+#if !defined(JIT_ABL_NONCACHE)
 #define T_CVALID(h,c)	((lu_byte)(c) == (h)->lsizenode)
+#else  /* ablation build (bench/ablate.sh): no per-site cache hits */
+#define T_CVALID(h,c)	((void)(h), (void)(c), 0)
+#endif
 
 /*
 ** 'cache2', when 'way2', is a second way: tables of one site often come
@@ -247,6 +251,9 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
       setnilvalue(res);  /* result is nil */
       return 1;
     }
+#if defined(JIT_ABL_NOCLASS)  /* ablation build: no inline class idiom */
+    return 0;
+#endif
     {
       TString *ename = G(L)->tmname[TM_INDEX];
       Table *c;
@@ -315,7 +322,7 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
 ** reads nil); otherwise they fall through and the stencil
 ** runs its generic path from scratch.
 */
-#define T_ARRGET(t,key,res)  \
+#define T_ARRGET_(t,key,res)  \
   if (jit_likely(ttistable(t))) {  \
     Table *h_ = hvalue(t);  \
     lua_Integer k_ = (key);  \
@@ -341,7 +348,7 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
     }  \
   }
 
-#define T_ARRSET(t,key,val)  \
+#define T_ARRSET_(t,key,val)  \
   if (jit_likely(ttistable(t))) {  \
     Table *h_ = hvalue(t);  \
     lua_Integer k_ = (key);  \
@@ -361,6 +368,16 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
       }  \
     }  \
   }
+
+#if defined(JIT_ABL_NOARRAY)  /* ablation build: no inline array paths
+                                 (but GETI's and SETI's: a stencil must
+                                 have a hot path) */
+#define T_ARRGET(t,key,res)	{ (void)(key); }
+#define T_ARRSET(t,key,val)	{ (void)(key); }
+#else
+#define T_ARRGET	T_ARRGET_
+#define T_ARRSET	T_ARRSET_
+#endif
 
 
 /* upvalue 'idx' of the running closure (through base-1, as JIT_UPVAL) */
@@ -408,7 +425,7 @@ JIT_STENCIL_STRAIGHT(GETI) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
   lua_Integer c = (lua_Integer)JIT_S32(C);  /* S32: no 'C-1' reloc */
-  T_ARRGET(rb, c, s2v(ra))
+  T_ARRGET_(rb, c, s2v(ra))
   T_SLOW()
 }
 
@@ -565,7 +582,7 @@ JIT_STENCIL_STRAIGHT(name) {  \
   StkId ra = JIT_RA;  \
   lua_Integer b = (lua_Integer)JIT_S32(B);  /* S32: no 'B-1' reloc */  \
   TValue *rc = T_RKC(isk);  \
-  T_ARRSET(s2v(ra), b, rc)  \
+  T_ARRSET_(s2v(ra), b, rc)  \
   T_SLOW()  \
 }
 
