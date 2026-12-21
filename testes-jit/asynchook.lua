@@ -220,12 +220,14 @@ scenario("count-loop-idiv", dloop, "", 7, false, true)
 --  clos/ntab: CLOSURE/NEWTABLE refresh the trap only when a GC step ran;
 --  tfor*: TFORCALL refreshes it, then runs TFORLOOP without tracing it;
 --  bkey/setex: a table access done by the generic path whose fast path
---    hits (no luaV_finishget/finishset) does not refresh it.
+--    hits (no luaV_finishget/finishset) does not refresh it;
+--  vaall/vafix: VARARG ('Protect') refreshes it.
 local function r0 () local t = {many()} end
 local function r1 () return {many()} end
 local function rv (...) local t = {...}; return t, 1 end
 local function itl (s, c) if c < 3 then return c + 1 end end
 local BK = {[true] = 5}
+local function va (...) local t = {many()}; return ... end
 local SH = {
   {"ret0", function (...) r0(); local x = 0
      for i = 1, 5 do x = x + i end; return x end},
@@ -243,6 +245,10 @@ local SH = {
      for c in itl, nil, 0 do x = x + c end; return x end},
   {"bkey", function (...) local t = {...}; local k = true; local v = BK[k]
      BK[k] = v; local x = v + 1; for i = 1, 5 do x = x + i end; return x end},
+  {"vaall", function (...) local a, b = va(3, 4, 5); local x = a + b
+     for i = 1, 5 do x = x + i end; return x end},
+  {"vafix", function (...) local t = {...}; local a, b = ...; local x = a + b
+     for i = 1, 5 do x = x + i end; return x end},
 }
 for _, sh in ipairs(SH) do
   for i = 1, 2 * HOT do sh[2](1, 2) end

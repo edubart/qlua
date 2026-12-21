@@ -54,6 +54,7 @@ t1.closure.gconly  a poll after CLOSURE without a GC step: only an asynchronous 
 t1.newtable.gconly  the same for NEWTABLE (asynchook.lua's 'ntab-*' scenarios catch it)
 t1.tfor.hookloop  TFORCALL's hook exit tracing the TFORLOOP: only an asynchronous hook tells (asynchook.lua's 'tfor-*' scenarios catch it)
 t1.tabslow.protonly  a poll after a table access whose fast path hit in the generic path: only an asynchronous hook tells (asynchook.lua's 'bkey-*' scenarios catch it)
+t1.vararg.poll  VARARG's inline path not polling the trap ('Protect'): only an asynchronous hook tells (asynchook.lua's 'vaall-*' and 'vafix-*' scenarios catch it)
 "
 T0=$(date +%s%N)
 STOCK=$SRC/bench/.build/lua-stock

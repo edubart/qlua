@@ -510,7 +510,8 @@ JIT_STENCIL(VARARG) {
 ** OP_VARARG without a vararg table (k == 0): 'luaT_getvarargs' inline.
 ** Only C == 0 (all values) can grow the stack ('checkstackp' against
 ** L->top = ci->top, as Protect left it): that case goes to the helper.
-** Pure otherwise: no error, no GC, no hook.
+** Pure otherwise: no error, no GC, no hook; then the trap poll of
+** 'Protect'.
 */
 JIT_STENCIL(VARARG__hid) {
   StkId ra = JIT_RA;
@@ -536,6 +537,10 @@ JIT_STENCIL(VARARG__hid) {
     setobjs2s(L, ra + i, src + i);
   for (; i < wanted && !JIT_MUTATED("t1.vararg.nilfill"); i++)
     setnilvalue2s(ra + i);
+  /* lvm.c's 'Protect(luaT_getvarargs(...))' refreshes the trap: an
+     asynchronous hook is seen at the next instruction */
+  if (!JIT_MUTATED("t1.vararg.poll"))
+    JIT_POLL(X1);
   JIT_NEXT();
 }
 
