@@ -347,6 +347,15 @@ static int arenainit (JitState *js) {
   js->code.limit = ARENA_CODE;
   js->data.base = js->data.used = ARENA_CODE;
   js->data.limit = ARENA_SIZE;
+  {  /* LUA_JIT_ARENA=n (debug): only 'n' bytes of each half usable */
+    int lim = envint("LUA_JIT_ARENA", 0);
+    if (lim > 0) {
+      if ((size_t)lim < ARENA_CODE - ARENA_PAGE)
+        js->code.limit = ARENA_PAGE + (size_t)lim;
+      if ((size_t)lim < ARENA_DATA)
+        js->data.limit = ARENA_CODE + (size_t)lim;
+    }
+  }
   return 1;
 }
 
