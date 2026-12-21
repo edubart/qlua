@@ -205,17 +205,6 @@ static int str_char (lua_State *L) {
 }
 
 
-#if defined(LUA_USE_JIT)
-/*
-** Compiled calls (ljit_s_call.c, CALL__intr1) recognize this function by
-** address and compute 'string.char(c)' inline for an integer 'c' in
-** [0, 255] (a pre-interned 'onechar' string) when no GC step is due;
-** internal alias, not API.
-*/
-LUAI_FUNC int luaJ_str_char (lua_State *L) __attribute__((alias("str_char")));
-#endif
-
-
 /*
 ** Buffer to store the result of 'string.dump'. It must be initialized
 ** after the call to 'lua_dump', to ensure that the function is on the

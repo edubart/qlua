@@ -81,22 +81,14 @@ JIT_STENCIL(CALL__self) {
 ** (recognized by address, see lmathlib.c) and the argument is a number,
 ** compute the result inline, exactly as the C function would (same
 ** result type and value; floor of a float outside the integer range
-** stays a float: slow path).  string.char (lstrlib.c) of an integer in
-** [0, 255] is the pre-interned one-byte string (no allocation; when a
-** GC step is due, the call); any other argument (float, string, out of range) takes the
-** call, which converts or raises the C function's error.  Not with hooks (the call hook must run).
+** stays a float: slow path).  Any other argument takes the call, which
+** converts or raises the C function's error.  Not with hooks (the call
+** hook must run).
 ** Like a C call with one result, it leaves L->top = ra + 1.
 */
 LUAI_FUNC int luaJ_math_abs (lua_State *L);
 LUAI_FUNC int luaJ_math_floor (lua_State *L);
 LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
-LUAI_FUNC int luaJ_str_char (lua_State *L);
-
-#if defined(HARDMEMTESTS)
-#define CHAR_NOGC(L)	0	/* every GC point runs a full collection */
-#else
-#define CHAR_NOGC(L)	(G(L)->GCdebt > 0)
-#endif
 
 /* address of external function 'f' (RIP-relative, like JIT_ADDR) */
 #define JIT_FNADDR(f)	({ void *v_;  \
@@ -135,17 +127,6 @@ LUAI_FUNC int luaJ_str_char (lua_State *L);
         setivalue(f, n);  \
       }  \
       else if (ttisfloat(x)) { setfltvalue(f, __builtin_fabs(fltvalue(x))); }  \
-      else goto slow;  \
-    }  \
-    else if (fn == JIT_FNADDR(luaJ_str_char)) {  \
-      /* the one-byte strings are fixed (never collected) once created; the  \
-         C function is a GC point ('luaC_checkGC' of lua_pushlstring):  \
-         take the call when a step is due */  \
-      if (ttisinteger(x) && CHAR_NOGC(L) &&  \
-          l_castS2U(ivalue(x)) <= (lua_Unsigned)UCHAR_MAX &&  \
-          G(L)->onechar[ivalue(x)] != NULL) {  /* (created on 1st use) */  \
-        setsvalue(L, f, G(L)->onechar[ivalue(x)]);  \
-      }  \
       else goto slow;  \
     }  \
     else goto slow;  \
