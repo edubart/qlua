@@ -50,6 +50,8 @@ VARIANTS=(
   "strself|build|-DJIT_ABL_NOSTRSELF"
   "newkey|build|-DJIT_ABL_NONEWKEY"
   "retbase|build|-DJIT_ABL_NORETBASE"
+  "hashint|build|-DJIT_ABL_NOHASHINT"
+  "strsub|build|-DJIT_ABL_NOSTRSUB"
 )
 if [[ -n "$only" ]]; then
   sel=()
