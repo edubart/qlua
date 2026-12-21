@@ -177,6 +177,11 @@ LUAI_FUNC void luaJ_interp (lua_State *L, CallInfo *ci);
 ** back?  If not, 'pc' is right after it; if it did, 'pc' is right after
 ** the loop's FORPREP/TFORPREP.
 **
+** luaJ_condbackedge: in 'donextjump' (a compare or test that took its
+** JMP 'ni'): a backward one is a back edge like OP_JMP's, so that a
+** 'repeat ... until' loop (or a loop closed by an 'if') in a function
+** entered once still gets compiled (OSR).
+**
 ** luaJ_interpcall: the interpreter's OP_CALL; the callee returns into
 ** interpreted code.
 */
@@ -187,6 +192,8 @@ LUAI_FUNC void luaJ_interp (lua_State *L, CallInfo *ci);
 	(l_unlikely(--cl->p->jithot < 0) &&  \
 	 (ci->u.l.savedpc = pc, luaJ_backedge(L, ci)))
 #define luaJ_jumpedback(i)	(*(pc - 1) != (i))
+#define luaJ_condbackedge(ni)  \
+	{ if (l_unlikely(GETARG_sJ(ni) < 0)) goto jit_condback; }
 #define luaJ_interpcall(ci)	((ci)->u.l.jitret = NULL)
 
 #endif
