@@ -9,7 +9,8 @@
 **  * every item's main part and cold part starts at an instruction
 **    boundary, and the code ends at one (nothing straddles an item);
 **  * the main parts of the items are contiguous and nothing lies outside
-**    the items;
+**    the items, except int3 padding between the main parts and the cold
+**    parts (aligned to CODE_ALIGN in ljit.c);
 **  * every direct jump or call lands either inside the item it belongs
 **    to (its main or cold part, or the address right after its main part
 **    when its final jump was stripped), at the start of an item (a code
@@ -112,8 +113,17 @@ for _, base in ipairs(files) do
       end
       prevend = it.off + it.size
     end
+    -- the only bytes outside the items: int3 padding between the end of
+    -- the main parts and the first cold part (aligned, ljit.c CODE_ALIGN);
+    -- no branch may land there (checked below: not an item start)
+    local coldstart = math.huge
+    for _, it in ipairs(items) do
+      if it.csize > 0 and it.coff < coldstart then coldstart = it.coff end
+    end
     for o = 0, #code - 1 do
-      if not owner[o] then err(fn, "byte %x belongs to no item", o); break end
+      if not owner[o] and not (o >= prevend and o < coldstart and code:byte(o + 1) == 0xcc) then
+        err(fn, "byte %x belongs to no item", o); break
+      end
     end
     -- branches and RIP-relative operands
     for _, x in ipairs(I) do

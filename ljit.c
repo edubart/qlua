@@ -69,7 +69,14 @@ JIT_FINGERPRINT(JIT_FPCHK)
 #define ARENA_DATA	((size_t)32 << 20)	/* data half (RW) */
 #define ARENA_SIZE	(ARENA_CODE + ARENA_DATA)
 #define ARENA_PAGE	((size_t)4096)
-#define CODE_ALIGN	16
+/* Allocation unit of both arena halves.  64 bytes (a cache line, and the
+   fetch and decoded-instruction windows of current x86 cores): every
+   compiled function's code, and its cold part, starts on a line boundary,
+   so that a function's hot code keeps its alignment when unrelated code
+   (other stencils, other functions) changes size.  Without it single
+   programs moved by up to 8.5% between builds with identical hot code. */
+#define CODE_ALIGN	64
+#define alignup(n)	(((n) + CODE_ALIGN - 1) & ~(size_t)(CODE_ALIGN - 1))
 #define NCLASSES	1024	/* exact-size free lists up to 16 KB */
 
 typedef struct FreeBlock {
@@ -377,10 +384,12 @@ static int arenainit (JitState *js) {
 }
 
 
-/* allocate 'size' bytes (a multiple of CODE_ALIGN); returns the arena
-   offset, or 0 when the half is exhausted */
+/* allocate 'size' bytes (rounded up to CODE_ALIGN, as heapfree does);
+   returns the arena offset, or 0 when the half is exhausted */
 static uint32_t heapalloc (Heap *h, size_t size) {
-  size_t c = size / CODE_ALIGN;
+  size_t c;
+  size = alignup(size);
+  c = size / CODE_ALIGN;
   FreeBlock *b;
   uint32_t off;
   if (c < NCLASSES && (b = h->cls[c]) != NULL) {
@@ -409,8 +418,10 @@ static uint32_t heapalloc (Heap *h, size_t size) {
 
 
 static void heapfree (Heap *h, uint32_t off, size_t size) {
-  size_t c = size / CODE_ALIGN;
+  size_t c;
   FreeBlock *b = (FreeBlock *)malloc(sizeof(FreeBlock));
+  size = alignup(size);
+  c = size / CODE_ALIGN;
   if (b == NULL) return;  /* leak the block */
   b->off = off;
   b->size = (uint32_t)size;
@@ -901,7 +912,7 @@ static void freejp (JitState *js, JitProto *jp) {
 static int compile (lua_State *L, JitState *js, Proto *p) {
   int n = p->sizecode;
   int pc, it, entryit, ok = 0;
-  size_t codesize, coldend, datasize, ksize;
+  size_t codesize, hotend, coldend, datasize, ksize;
   JitProto *jp = NULL;
   Comp C;
   memset(&C, 0, sizeof(C));
@@ -973,17 +984,19 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
     C.items[it].size = s->size - (strippable(&C, it) ? 5 : 0);
     codesize += C.items[it].size;
   }
+  hotend = codesize;
+  codesize = alignup(codesize);  /* cold part on its own line (int3 pad) */
   for (it = 0; it < C.nitems; it++) {  /* cold parts after the hot code */
     C.items[it].coff = (uint32_t)codesize;
     codesize += js->set->st[C.items[it].st].csize;
   }
   coldend = codesize;
-  codesize = (codesize + CODE_ALIGN - 1) & ~(size_t)(CODE_ALIGN - 1);
+  codesize = alignup(codesize);
   ksize = ((size_t)p->sizek + 1) * sizeof(TValue);
   C.ksize = ksize;  /* the NCACHE slots follow the constant pool */
   datasize = ksize + (size_t)n * JIT_NCACHE_N * sizeof(uint32_t) +
              (js->stats ? (size_t)n * sizeof(uint32_t) : 0);
-  datasize = (datasize + CODE_ALIGN - 1) & ~(size_t)(CODE_ALIGN - 1);
+  datasize = alignup(datasize);
   if (codesize > UINT32_MAX / 2 || datasize > UINT32_MAX / 2) goto done;
   jp->pcmap = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)n);
   if (jp->pcmap == NULL) goto done;
@@ -1012,8 +1025,10 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   ok = 1;
   for (it = 0; it < C.nitems && ok; it++)
     ok = patchitem(&C, jp, it);
-  if (ok)  /* pad the tail with int3 */
+  if (ok) {  /* pad the gap before the cold parts and the tail with int3 */
+    memset(jp->code + hotend, 0xcc, C.items[0].coff - hotend);
     memset(jp->code + coldend, 0xcc, codesize - coldend);
+  }
   jit_arch_flush(jp->code, codesize);
   if (!setprot(js, jp->codeoff, codesize, PROT_READ | PROT_EXEC)) {
     js->on = 0;  /* cannot make code executable any more */
