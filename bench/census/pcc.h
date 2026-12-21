@@ -53,7 +53,30 @@ typedef struct PRec {
   uint64_t nentry, nret;
   uint8_t argmask[8], resmask[4];
   Instruction *code;
+  /* loop iterations (abandonment census): per pc the global step of its
+     last execution; per loop the blocking pcs and per-iteration
+     signatures */
+  uint64_t *last;
+  int *hl, *el;          /* loop index with this head / back-edge pc, or -1 */
+  int nloops, prevpc;
+  struct PLoop *loops;
 } PRec;
+
+#define PL_MAXBLK 63     /* tracked blocking pcs per loop (bit 63: the rest) */
+#define PL_NSIG 128      /* distinct iteration signatures kept per loop */
+#define PL_NTSIG 16      /* distinct entry type signatures kept per loop */
+typedef struct PLoop {
+  int h, e, nexth, nblk, inst;
+  int blk[PL_MAXBLK + 1];
+  int nblkall;
+  uint64_t start, iters, unknown, sigover, tover;
+  const CallInfo *startci;
+  int nsig, ntsig;
+  uint64_t sig[PL_NSIG], sigc[PL_NSIG];
+  uint64_t tint[PL_NTSIG], tflt[PL_NTSIG], tcnt[PL_NTSIG], tbe[PL_NTSIG];
+  int tcur;              /* type signature of the current instance, or -1 */
+} PLoop;
+static uint64_t pcc_step;
 
 static PRec **pcc_tab; static size_t pcc_cap, pcc_n; static int pcc_nextid;
 static FILE *pcc_out; static int pcc_init;
@@ -91,6 +114,59 @@ static const char *pcc_kname (const Proto *p, int idx) {
   return "-";
 }
 
+/* opcodes a tier-2 region body may contain (ljit_r_t2.c: supported(),
+   CLOSE, and a CALL of one argument and one result: callshape()) */
+static int pcc_t2ok (Instruction i) {
+  switch (GET_OPCODE(i)) {
+    case OP_MOVE: case OP_LOADI: case OP_LOADF: case OP_LOADK:
+    case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_MOD:
+    case OP_IDIV: case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_DIVK:
+    case OP_MODK: case OP_IDIVK: case OP_ADDI: case OP_BAND: case OP_BOR:
+    case OP_BXOR: case OP_BANDK: case OP_BORK: case OP_BXORK: case OP_UNM:
+    case OP_SHL: case OP_SHR: case OP_SHLI: case OP_SHRI:
+    case OP_MMBIN: case OP_MMBINI: case OP_MMBINK:
+    case OP_LT: case OP_LE: case OP_EQ: case OP_LTI: case OP_LEI:
+    case OP_GTI: case OP_GEI: case OP_EQI: case OP_EQK: case OP_TEST:
+    case OP_GETTABLE: case OP_GETI: case OP_SETTABLE:
+    case OP_SETI: case OP_GETUPVAL: case OP_CLOSE:
+      return 1;
+    case OP_JMP: return GETARG_sJ(i) >= 0;   /* a backward JMP: inner loop */
+    case OP_CALL: return GETARG_B(i) == 2 && GETARG_C(i) == 2;
+    default: return 0;
+  }
+}
+
+static void pcc_findloops (PRec *r, const Proto *p) {
+  int n = r->sizecode, pc, nl = 0;
+  r->last = calloc(n, 8);
+  r->hl = malloc(n * sizeof(int)); r->el = malloc(n * sizeof(int));
+  for (pc = 0; pc < n; pc++) { r->hl[pc] = r->el[pc] = -1; }
+  for (pc = 0; pc < n; pc++) {
+    Instruction i = p->code[pc]; OpCode op = GET_OPCODE(i);
+    if (op == OP_FORLOOP || op == OP_TFORLOOP || (op == OP_JMP && GETARG_sJ(i) < 0)) nl++;
+  }
+  r->loops = calloc(nl ? nl : 1, sizeof(PLoop));
+  r->prevpc = -1;
+  for (pc = 0; pc < n; pc++) {
+    Instruction i = p->code[pc]; OpCode op = GET_OPCODE(i);
+    int h = -1, q;
+    PLoop *l;
+    if (op == OP_FORLOOP || op == OP_TFORLOOP) h = pc + 1 - GETARG_Bx(i);
+    else if (op == OP_JMP && GETARG_sJ(i) < 0) h = pc + 1 + GETARG_sJ(i);
+    if (h < 0) continue;
+    l = &r->loops[r->nloops];
+    l->h = h; l->e = pc; l->tcur = -1;
+    for (q = h; q < pc; q++)
+      if (!pcc_t2ok(p->code[q])) {
+        if (l->nblk < PL_MAXBLK) l->blk[l->nblk++] = q;
+        l->nblkall++;
+      }
+    l->nexth = r->hl[h]; r->hl[h] = r->nloops;
+    r->el[pc] = r->nloops;
+    r->nloops++;
+  }
+}
+
 static PRec *pcc_new (const Proto *p) {
   PRec *r = (PRec *)calloc(1, sizeof(PRec));
   int n = p->sizecode, pc;
@@ -119,6 +195,7 @@ static PRec *pcc_new (const Proto *p) {
     r->kname[pc] = strdup(k);
     for (char *c = r->kname[pc]; *c; c++) if (*c == ' ' || *c == '\n' || *c == '\t') *c = '_';
   }
+  pcc_findloops(r, p);
   return r;
 }
 
@@ -164,6 +241,19 @@ static void pcc_dump1 (PRec *r) {
             (unsigned long long)r->cnt[pc], r->tmask[pc], r->flags[pc],
             r->siteid[pc], (unsigned long long)r->nsite[pc], r->sitec[pc],
             r->node[pc], (unsigned long long)r->npast[pc], r->kname[pc]);
+  }
+  for (pc = 0; pc < r->nloops; pc++) {
+    PLoop *l = &r->loops[pc]; int b;
+    fprintf(pcc_out, "L %d %d %llu %llu %llu %llu %d", l->h, l->e,
+            (unsigned long long)l->iters, (unsigned long long)l->unknown,
+            (unsigned long long)l->sigover, (unsigned long long)l->tover, l->nblkall);
+    for (b = 0; b < l->nblk; b++) fprintf(pcc_out, " b%d", l->blk[b]);
+    for (b = 0; b < l->nsig; b++) fprintf(pcc_out, " s%llx:%llu",
+            (unsigned long long)l->sig[b], (unsigned long long)l->sigc[b]);
+    for (b = 0; b < l->ntsig; b++) fprintf(pcc_out, " t%llx:%llx:%llu:%llu",
+            (unsigned long long)l->tint[b], (unsigned long long)l->tflt[b],
+            (unsigned long long)l->tcnt[b], (unsigned long long)l->tbe[b]);
+    fputc('\n', pcc_out);
   }
 }
 
@@ -290,6 +380,73 @@ static void pcc_arr (PRec *r, int pc, const TValue *t, lua_Integer k) {
     case OP_RETURN1: pcc_ret(r, base + GETARG_A(i), 1); break; \
     default: break; \
   } } while (0)
+
+/* every executed instruction: stamps; at a loop's back-edge pc, the
+   iteration's blocker signature (bit b: blocking pc blk[b] ran since the
+   head; bit 63: one of the untracked ones); at a head reached from its
+   back-edge, the first back-edge of an instance: the frame's types */
+/* the interpreter runs the JMP after a test and the TFORLOOP after a
+   TFORCALL without fetching them: they count as executed with it */
+static int pcc_inlnext (Instruction i) {
+  switch (GET_OPCODE(i)) {
+    case OP_EQ: case OP_LT: case OP_LE: case OP_EQK: case OP_EQI:
+    case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI: case OP_TEST:
+    case OP_TESTSET: case OP_TFORCALL:
+      return 1;
+    default: return 0;
+  }
+}
+
+static void pcc_loop (PRec *r, int pc, StkId base, const CallInfo *ci) {
+  uint64_t st = ++pcc_step;
+  int li, inl = pcc_inlnext(r->code[pc]) && pc + 1 < r->sizecode;
+  r->last[pc] = st;
+  if (inl) { r->last[pc + 1] = st; li = r->el[pc + 1]; }
+  else li = r->el[pc];
+  if (li >= 0) {
+    PLoop *l = &r->loops[li];
+    l->iters++;
+    if (l->startci != ci || l->start == 0) l->unknown++;
+    else {
+      uint64_t m = 0; int b, q;
+      for (b = 0; b < l->nblk; b++) if (r->last[l->blk[b]] >= l->start) m |= (uint64_t)1 << b;
+      if (l->nblkall > l->nblk)
+        for (q = l->h; q < l->e; q++)
+          if (!pcc_t2ok(r->code[q]) && r->last[q] >= l->start) {
+            int tracked = 0;
+            for (b = 0; b < l->nblk; b++) if (l->blk[b] == q) tracked = 1;
+            if (!tracked) { m |= (uint64_t)1 << 63; break; }
+          }
+      for (b = 0; b < l->nsig; b++) if (l->sig[b] == m) break;
+      if (b < l->nsig) l->sigc[b]++;
+      else if (l->nsig < PL_NSIG) { l->sig[l->nsig] = m; l->sigc[l->nsig++] = 1; }
+      else l->sigover++;
+    }
+  }
+  for (li = r->hl[pc]; li >= 0; li = r->loops[li].nexth) {
+    PLoop *l = &r->loops[li];
+    if ((r->prevpc == l->e || (r->prevpc == l->e - 1 && l->e > 0 &&
+         pcc_inlnext(r->code[l->e - 1]))) && l->startci == ci) {  /* from its back-edge */
+      if (l->inst++ == 0) {  /* first back-edge of this instance: entry types */
+        uint64_t ti = 0, tf = 0; int s, ns = r->maxstack < 64 ? r->maxstack : 64, b;
+        for (s = 0; s < ns; s++) {
+          const TValue *v = s2v(base + s);
+          if (ttisinteger(v)) ti |= (uint64_t)1 << s;
+          else if (ttisfloat(v)) tf |= (uint64_t)1 << s;
+        }
+        for (b = 0; b < l->ntsig; b++) if (l->tint[b] == ti && l->tflt[b] == tf) break;
+        if (b < l->ntsig) l->tcnt[b]++;
+        else if (l->ntsig < PL_NTSIG) { l->tint[b] = ti; l->tflt[b] = tf; l->tcnt[b] = 1; l->ntsig++; }
+        else { l->tover++; b = -1; }
+        l->tcur = b;
+      }
+      else if (l->tcur >= 0) l->tbe[l->tcur]++;   /* later back-edges of it */
+    }
+    else { l->inst = 0; l->tcur = -1; }  /* entered from outside */
+    l->start = st; l->startci = ci;
+  }
+  r->prevpc = pc;
+}
 
 /* result types of loads: recorded at the next fetch of the same frame */
 static int pcc_isload (OpCode op) {
