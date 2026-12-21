@@ -949,6 +949,14 @@ void luaV_finishOp (lua_State *L) {
 ** Arithmetic operations with immediate operands. 'iop' is the integer
 ** operation, 'fop' is the float operation.
 */
+/*
+** Float '+' with an integer immediate: the immediate is never a NaN, so
+** the operand order cannot change the result and GCC may commute the
+** addition (luai_numadd pins the order, see llimits.h), which lets it use
+** the register operand as a memory operand.
+*/
+#define l_numaddimm(L,a,b)	((void)L, (a)+(b))
+
 #define op_arithI(L,iop,fop) {  \
   TValue *ra = vRA(i); \
   TValue *v1 = vRB(i);  \
@@ -1489,7 +1497,7 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
         vmbreak;
       }
       vmcase(OP_ADDI) {
-        op_arithI(L, l_addi, luai_numadd);
+        op_arithI(L, l_addi, l_numaddimm);
         vmbreak;
       }
       vmcase(OP_ADDK) {
@@ -1879,6 +1887,10 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
           return;  /* end this frame */
         else {
           ci = ci->previous;
+#if defined(LUA_USE_JIT)
+          if (ci->u.l.jitret == NULL)  /* the interpreter made the call? */
+            goto returned;  /* (I18) */
+#endif
           goto returning;  /* continue running caller in this frame */
         }
       }
@@ -2027,6 +2039,18 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
     }
   }
 #if defined(LUA_USE_JIT)
+ returned: {  /* back in a caller that called from the interpreter */
+    /* as 'returning', without the JIT entry test: a caller in the
+       interpreter stays there until its next back edge or call (on
+       stock's call path, the entry test plus this one made LUA_JIT=0
+       about 5% slower than stock on call-heavy code) */
+    cl = ci_func(ci);
+    k = cl->p->k;
+    pc = ci->u.l.savedpc;
+    if (l_unlikely(trap))
+      trap = luaG_tracecall(L);
+    goto interpret;
+  }
  jit_enter: {  /* run compiled code of 'ci' from its 'savedpc' */
     uintptr_t r = luaJ_run(L, ci);
     ci = cast(CallInfo *, r & ~J_TAGMASK);

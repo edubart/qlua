@@ -886,9 +886,13 @@ static int arith (R2 *R, int pc, OpCode op, int a, Opnd *b, Opnd *c,
     if (!b->isk && !b->mem && b->ty == TY_FLT && rF(R, b->slot) == d)
       return fop(R, name, d, c) && t2_dstore(R, a, TY_FLT);
     if (!c->isk && !c->mem && c->ty == TY_FLT && rF(R, c->slot) == d) {
-      if (comm) return fop(R, name, d, b) && t2_dstore(R, a, TY_FLT);
-      return fop(R, strcmp(name, "sub") == 0 ? "rsub" : "rdiv", d, b) &&
-             t2_dstore(R, a, TY_FLT);
+      char rname[8];
+      /* a commutative op may swap only when 'b' cannot be a NaN: with two
+         NaNs x86 returns the first operand's (sign, payload), as stock */
+      if (comm && (b->isk || b->ty == TY_INT))
+        return fop(R, name, d, b) && t2_dstore(R, a, TY_FLT);
+      snprintf(rname, sizeof(rname), "r%s", name);  /* d = b op d */
+      return fop(R, rname, d, b) && t2_dstore(R, a, TY_FLT);
     }
     if (!floadf(R, d, b)) return 0;
     return fop(R, name, d, c) && t2_dstore(R, a, TY_FLT);

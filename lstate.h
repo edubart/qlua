@@ -369,7 +369,7 @@ typedef struct global_State {
   TString *tmname[TM_N];  /* array with tag-method names */
   struct Table *mt[LUA_NUMTYPES];  /* metatables for basic types */
   TString *strcache[STRCACHE_N][STRCACHE_M];  /* cache for strings in API */
-  TString *onechar[256];  /* fixed one-byte short strings (lstring.c) */
+  TString *onechar[256];  /* fixed one-byte short strings, NULL until first use (lstring.c) */
   lua_WarnFunction warnf;  /* warning function */
   void *ud_warn;         /* auxiliary data to 'warnf' */
 #if defined(LUA_USE_JIT)

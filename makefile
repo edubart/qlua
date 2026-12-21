@@ -213,11 +213,12 @@ lvm.o: lvm.c
 # testes files (interpreter and JIT), and rebuilds with the profile.  The
 # profile lives in .pgo/; 'make clean' removes it.  A later plain 'make'
 # keeps the PGO binary until a source changes.
-# RECOMMENDED for speed (M10, cycles vs plain 'make'): interpreter json -16%,
-# strings -9%, mandelbrot/nbody -8%; JIT json -13%, strings -12%,
-# binarytrees -7%; nothing worse than +2% (interpreter sieve).  It passes
-# the upstream suite, diff and fuzzers.  It takes ~35 s and runs the
-# binary it builds, so it is never the default.
+# RECOMMENDED for speed (M14, cycles vs plain 'make', min of 5): geomean
+# interpreter -8% (json -19%, mandelbrot -16%, nbody -11%, closures and
+# spectralnorm -9%, heapsort/richards/sieve about -1%); JIT -3% (json -17%,
+# strings -10%, binarytrees -8%, the numeric benchmarks unchanged); nothing
+# slower.  It passes the upstream suite, diff, stockdiff and fuzzers.  It
+# takes ~37 s and runs the binary it builds, so it is never the default.
 PGO_DIR= $(CURDIR)/.pgo
 PGO_TRAIN= binarytrees closures fannkuch fib heapsort json mandelbrot \
 	nbody richards sieve spectralnorm strings

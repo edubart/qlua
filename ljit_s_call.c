@@ -138,11 +138,12 @@ LUAI_FUNC int luaJ_str_char (lua_State *L);
       else goto slow;  \
     }  \
     else if (fn == JIT_FNADDR(luaJ_str_char)) {  \
-      /* the one-byte strings are pre-interned and never collected; the  \
+      /* the one-byte strings are fixed (never collected) once created; the  \
          C function is a GC point ('luaC_checkGC' of lua_pushlstring):  \
          take the call when a step is due */  \
       if (ttisinteger(x) && CHAR_NOGC(L) &&  \
-          l_castS2U(ivalue(x)) <= (lua_Unsigned)UCHAR_MAX) {  \
+          l_castS2U(ivalue(x)) <= (lua_Unsigned)UCHAR_MAX &&  \
+          G(L)->onechar[ivalue(x)] != NULL) {  /* (created on 1st use) */  \
         setsvalue(L, f, G(L)->onechar[ivalue(x)]);  \
       }  \
       else goto slow;  \
