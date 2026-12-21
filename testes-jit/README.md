@@ -35,6 +35,12 @@ Hidden `--jit-bin BIN` runs the JIT modes with another binary. With it, diff.sh 
 design-semantics `mutant/` (tbc_dummy) and `mutant2/` (mm_savedpc, yield_arith TIMEOUT).
 `cases/_harness.lua`: each case runs 60 times (JITDIFF_HOT); first and last results are printed.
 
+**stockdiff.sh** `[--lua BIN] [--stock BIN] [--mode off,def,thr0,exit] [--osr] [--dir DIR] [case ...]` compares
+every case against STOCK Lua 5.5.1 (`bench/.build/lua-stock`, built by `bench/build-engines.sh`), so runtime
+changes that also affect JIT-off mode show up. Default binary `./lua`; `--osr` adds thresholds 1, 2, 3, 64.
+`STOCKDIFF_ENV="LUA_JIT_ARENA=3000"` adds variables to every non-stock run. Outputs: `.build/stockdiff/`.
+Debug knob `LUA_JIT_ARENA=n`: only n bytes of each arena half are usable (compiles fail cleanly when full).
+
 **fuzz.sh** `[--seeds A..B] [--n NSTMTS] [--lua BIN] [--mode ...]` generates terminating programs
 (bounded loops, no recursion, strings capped) and runs each under `timeout 5`. A timeout in the reference run discards the seed.
 Rerun one seed: `testes-jit/fuzz.sh --seeds 17..17`; the program and outputs stay in `.build/fuzz/`.
