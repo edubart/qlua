@@ -489,6 +489,10 @@ JIT_STENCIL(VARARGPREP__hid) {
     ci->top.p += top - func;
     ci->func.p = top;
     L->top.p = top + (lim - func);
+    /* vararg parameter (register numparams) is nil, as in
+       'luaT_adjustvarargs': the slot holds stale stack contents, visible
+       to debug.getlocal and marked by the GC */
+    setnilvalue2s(L->top.p);
     base = top + 1;
     JIT_NEXT();
   }
