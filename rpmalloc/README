@@ -1,0 +1,6 @@
+srpmalloc ("small rpmalloc", a single-threaded C99 fork of rpmalloc by
+Eduardo Bart), from the Nelua repository https://github.com/edubart/nelua-lang
+commit a58450563e2d2ec49bff499865c8b5cfdf6ff81a, files src/srpmalloc/srpmalloc.c
+and src/srpmalloc/srpmalloc.h, copied unmodified (public domain, see their
+headers; LICENSE is the Nelua repository's MIT license). Compiled only as part
+of ../lrpalloc.c, the allocator of the 'lua' executable; not in liblua.a.
