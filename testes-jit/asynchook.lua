@@ -186,6 +186,27 @@ for i = 1, 2 * HOT do cloop(1, 2); dloop(1, 2) end
 scenario("count-loop-call", cloop, "", 7, false, true)
 scenario("count-loop-idiv", dloop, "", 7, false, true)
 
+-- a loop region with an inlined Lua callee (t2inl), compiled without
+-- hooks.  An inlined body allocates nothing and calls nothing, so no
+-- 'arm' can fire inside it: the hook is set by the SETLIST before the
+-- loop, and stock observes every 'inl' call as a real call (call and
+-- return events, its line and its counted instructions); the region is
+-- entered with hooks off only, so tier 1 makes the real calls.  The
+-- asynchronous case proper (a signal while the inlined body runs) is
+-- 't2-inline' in part 2.
+local function inl (x, y) local z = x * 2; return z + y end
+local function iloop (...)
+  local t = {...}
+  local x = 0
+  for i = 1, 6 do x = x + inl(i, 1) end
+  return x, #t
+end
+for i = 1, 2 * HOT do iloop(1, 2) end
+scenario("t2-inline-call", iloop, "c", 0, false)
+scenario("t2-inline-cr", iloop, "cr", 0, false, true)
+scenario("t2-inline-line", iloop, "l", 0, false, true)
+scenario("t2-inline-count", iloop, "", 3, false, true)
+
 -- Part 2: endless loops stopped by SIGALRM
 local function stopped (name, f)
   alarm(20)
@@ -201,6 +222,13 @@ end)
 stopped("t2-for", function ()
   local x = 0.0
   for i = 1, math.maxinteger do x = x + i end
+end)
+-- the region runs the inlined body of 'inl' when the signal sets the
+-- hook (call, return, line and count): stock stops in the loop or in
+-- the callee, both 'interrupted!'
+stopped("t2-inline", function ()
+  local x = 0
+  while true do x = inl(x, 1) % 1000 end
 end)
 stopped("t2-builtin", function ()
   local floor, x = math.floor, 0

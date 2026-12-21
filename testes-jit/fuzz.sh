@@ -96,9 +96,17 @@ seed1() {      # seed -> prints one result line
       tmo "$m" && echo "TIMEOUT $s $m" || echo "DIFF $s $m"; return
     fi
   done
-  rm -f "$OUT"/p$s.*; echo "OK $s"
+  # (t2: does the program run a region with an inlined callee?  stats
+  #  only, measured once in thr0; reported as a share of the OK seeds)
+  local inl=
+  if [ "$GENARG" = t2 ] && [ -z "$MUT" ]; then
+    (ulimit -S -s 1100; : | env -i PATH="$PATH" $(modeenv thr0) LUA_JIT_STATS=1 \
+      timeout -k 1 $((3 * TMO)) "$LUA" "$p" 2>&1 >/dev/null) |
+      grep -q 'inlined: compiled [0-9]*, entries [1-9]' && inl=" inl"
+  fi
+  rm -f "$OUT"/p$s.*; echo "OK $s$inl"
 }
-export -f seed1 modeenv; export LUA REF MODES NST TMO OUT HERE GEN MUT REFRUNS
+export -f seed1 modeenv; export LUA REF MODES NST TMO OUT HERE GEN GENARG MUT REFRUNS
 T0=$(date +%s%N)
 seq "$A" "$B" | taskset -c "$CPUS" xargs -P "$(taskset -c "$CPUS" nproc)" -n 1 bash -c 'seed1 "$1"' _ > "$OUT/results"
 sort -k2 -n "$OUT/results" | grep -v '^OK' | while read -r st s m; do
@@ -114,6 +122,9 @@ done
 nok=$(grep -c '^OK' "$OUT/results"); nd=$(grep -c '^DISCARD' "$OUT/results")
 nu=$(grep -c '^UNSTABLE' "$OUT/results"); nt=$(wc -l < "$OUT/results")
 nf=$((nt - nok - nd - nu))
+if [ "$GENARG" = t2 ] && [ -z "$MUT" ]; then
+  echo "fuzz: $(grep -c '^OK .* inl$' "$OUT/results") of $nok ok programs ran a region with an inlined callee (t2inl stats)"
+fi
 printf 'fuzz: seeds %s: %d ok, %d discarded, %d UNSTABLE, %d FAILED, %.1fs\n' "$SEEDS" "$nok" "$nd" "$nu" "$nf" \
   "$(echo "($(date +%s%N) - $T0)/10^9" | bc -l)"
 [ "$nf" = 0 ] && [ "$nu" = 0 ]

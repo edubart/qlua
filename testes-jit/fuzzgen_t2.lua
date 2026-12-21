@@ -41,8 +41,11 @@ local XF = (seed % 4 == 1)
 -- metamethods instead (__concat, __newindex, __len)
 local NOCALL = (seed % 2 == 0)
 
+local LEAN = false  -- the current loop: only region opcodes and leaf calls
+local lcallx
 local function leaf()
   local r = R(12)
+  if LEAN and r >= 11 then return R(2) == 1 and lcallx() or "IX" end
   if r <= 5 then return pick(LOC) end
   if r <= 8 then return K() end
   if r == 9 then return "t[" .. pick{"1", "2", "3", "IX", "IX"} .. "]" end
@@ -76,10 +79,94 @@ local function cond()
   if r == 1 then return pick{"", "not "} .. pick(LOC) end
   return nexpr(1) .. " " .. pick{"<", "<=", "==", "~=", ">", ">="} .. " " .. nexpr(1)
 end
+
+-- inlining (t2inl): generated leaf functions, called from the loops through
+-- upvalues (L1..L5, reassigned by the driver) and through a local 'cf' of
+-- the loop function (closures at several nesting depths, maybe reassigned
+-- in the loop).  Pure shapes are inlined; impure ones (each kind of
+-- reason) reject the loop.  Arguments come from AV, whose element types
+-- change after a few iterations (int, float, string, a table with
+-- arithmetic metamethods), so that guards fail inside inlined bodies.
+local LEAF = {}      -- {name, np, nr}
+local HASCF = false  -- the current function has a local 'cf' (2 params)
+local FOCUS          -- the leaf the current function calls (nil: any)
+local function lexpr(ps, d)
+  d = d or 0
+  local r = R(8)
+  if d > 1 or r <= 3 then
+    return pick{pick(ps), pick(ps), K(), pick{"U1", "U2", "UK"}, R(2) == 1 and "TA[" .. R(3) .. "]" or pick(ps)}
+  end
+  if r == 4 then return "(- " .. lexpr(ps, d + 1) .. ")" end
+  return "(" .. lexpr(ps, d + 1) .. " " .. pick(ops) .. " " .. lexpr(ps, d + 1) .. ")"
+end
+local function genleaf(name, pure)
+  setflavor(R(2))
+  local np = R(3)
+  local ps = {}
+  for k = 1, np do ps[k] = ({"x", "y", "z"})[k] end
+  local pl, nr, body = table.concat(ps, ", "), 1
+  local kind = R(16)
+  if R(2) == 1 or pure then kind = R(pure and 6 or 7) end  -- more pure ones
+  if kind <= 4 then body = "return " .. lexpr(ps)                       -- pure
+  elseif kind <= 6 then
+    body = "local z1 = " .. lexpr(ps) .. "; local z2 = z1 " .. pick(ops) .. " " .. lexpr(ps) ..
+      "; return " .. lexpr({"z1", "z2", ps[1]})
+  elseif kind == 7 then body = "local z1 = " .. lexpr(ps); nr = 0          -- pure, no result
+  elseif kind == 8 then body = "x = " .. lexpr(ps) .. "; return " .. lexpr(ps)  -- writes a parameter
+  elseif kind == 9 then                                                     -- table store
+    body = pick{"TA[" .. R(3) .. "] = " .. lexpr(ps), "TA[x] = " .. lexpr(ps)} .. "; return " .. lexpr(ps)
+  elseif kind == 10 then body = "UC = " .. lexpr(ps) .. "; return " .. lexpr(ps) .. " + UC"  -- upvalue write
+  elseif kind == 11 then body = "local s = 0; for k = 1, 2 do s = s + " .. lexpr(ps) .. " end; return s"
+  elseif kind == 12 then pl = "..."; body = "local " .. table.concat(ps, ", ") .. " = ...; return " .. lexpr(ps)
+  elseif kind == 13 then body = "return " .. lexpr(ps) .. ", " .. lexpr(ps); nr = 2
+  elseif kind == 14 then body = "return " .. pick{"G", "FLR"} .. "(" .. lexpr(ps) .. ")"   -- a call
+  elseif kind == 15 then body = "if x > " .. K() .. " then return " .. lexpr(ps) .. " end; return " .. lexpr(ps)
+  else body = "return"; nr = 0 end                                          -- no result
+  LEAF[#LEAF + 1] = {name = name, np = np, nr = nr}
+  return "local " .. name .. " = function(" .. pl .. ") " .. body .. " end"
+end
+function lcallx()
+  local L = (HASCF and R(3) == 1) and {name = "cf", np = 2, nr = 1} or FOCUS or pick(LEAF)
+  local np = L.np
+  if R(LEAN and 20 or 10) == 1 then np = math.max(0, np + pick{-1, 1}) end  -- wrong arity
+  local args = {}
+  for k = 1, np do args[k] = pick{pick(LOC), K(), "AV[IX]", "AV[IX]", "IX"} end
+  return L.name .. "(" .. table.concat(args, ", ") .. ")", L
+end
+local function lcall()
+  local call, L = lcallx()
+  local r = R(8)
+  if r == 1 or (L.nr == 0 and R(2) == 1) then return call .. "; " end    -- results unused
+  if r == 2 then return "t[IX] = " .. call .. "; " end                  -- stored
+  if r == 3 or L.nr == 2 then                                          -- two results
+    local l1 = pick(LOC); local l2 = pick(LOC)
+    if l2 == l1 then l2 = (l1 == "a") and "b" or "a" end
+    return l1 .. ", " .. l2 .. " = " .. call .. "; "
+  end
+  return pick(LOC) .. " = " .. call .. "; "
+end
+-- the local 'cf' of a loop function (2 parameters)
+local CAPV = {"a", "b", "p", "n", "c", "U1"}
+local function cfexpr()
+  local r = R(7)
+  local cap = pick(CAPV)
+  if r == 1 then return "function(x, y) return x " .. pick(ops) .. " " .. cap .. " end" end
+  if r == 2 then return "(function() return function(x, y) return x " .. pick(ops) .. " " .. cap .. " end end)()" end
+  if r == 3 then return "(function() local w = " .. cap .. "; return function(x, y) return x + w end end)()" end
+  if r == 4 then return "MKA(" .. K() .. ")" end
+  if r == 5 then return pick{"CA1", "CA2", "CT"} end
+  if r == 6 then return "function(x, y) return x * y - " .. cap .. " end" end
+  return pick(LEAF).name
+end
 local xstmt
 local function stmt(depth)
-  if XF and R(6) == 1 then return xstmt() end
+  if XF and R(6) == 1 and not LEAN then return xstmt() end
+  if R(LEAN and 3 or 4) == 1 then return lcall() end
+  if HASCF and R(12) == 1 then
+    return "if " .. cond() .. " then cf = " .. pick{"CA1", "CA2", "CT", "math.abs", pick(LEAF).name, "U4"} .. " end; "
+  end
   local r = R(22)
+  if LEAN and r >= 13 then r = 1 end
   -- fields with constant keys, numeric globals (typed loads/stores)
   if r == 20 then return "O." .. pick{"f", "g"} .. " = " .. nexpr(1) .. "; " end
   if r == 21 then return "GV = " .. nexpr(1) .. "; " end
@@ -127,7 +214,7 @@ local function stmt(depth)
   if r == 7 then return "if " .. cond() .. " then break end; " end
   if r == 8 then return "if " .. cond() .. " then goto cont end; " end
   if r == 9 then return pick(LOC) .. " = t[" .. pick{"IX", "IX", "1"} .. "]; " end
-  if r == 10 and R(3) == 1 then  -- a builtin callee chosen in the loop
+  if r == 10 and R(3) == 1 and not LEAN then  -- a builtin callee chosen in the loop
     return "do local h = lf; if " .. cond() .. " then h = " .. pick{"SQ", "FLR"} ..
       " end; " .. pick(LOC) .. " = h(" .. nexpr(1) .. ") end; "
   end
@@ -279,13 +366,51 @@ RO = false
 local RM = setmetatable({}, {__len = function() RH(RO, rhn); return 1 end})
 SV = 1.5
 local vals = {0, 1, -1, 2, 3, 7, 0.5, -2.5, -0.0, 1/0, 0/0, MX, MN, 2^53, nil, false, true, "3", "x", 10, 4.0}
+local UK, UC = 3, 0
+local TA = {1, 2.5, 3, 4}
+local MOF = function() return 1 end
+local MO = setmetatable({}, {__add = MOF, __sub = MOF, __mul = MOF, __div = MOF,
+  __mod = MOF, __idiv = MOF, __unm = MOF, __pow = MOF, __band = MOF, __bor = MOF,
+  __bxor = MOF, __shl = MOF, __shr = MOF, __lt = function() return false end,
+  __le = function() return true end})
+local function mkav(kind)
+  local v = {}
+  for i = -2, 12 do
+    local x = i
+    if kind == 2 and i > 4 then x = i + 0.5
+    elseif kind == 3 and i > 5 then x = tostring(i)
+    elseif kind == 4 and i > 6 then x = MO
+    elseif kind == 5 then x = i * 0.25
+    elseif kind == 6 and i % 4 == 0 then x = 2^53 end
+    v[i] = x
+  end
+  return v
+end
+local AV = mkav(1)
+local function MKA(k) return function(x, y) return x * k + y end end
+local CA1, CA2 = MKA(1), MKA(2.5)
+local CT = setmetatable({}, {__call = function(self, x, y) return 7 end})
 ]])
+local NL = R(4) + 1
+for k = 1, NL do w(genleaf("L" .. k, k == 1 and R(6) > 1)) end
+w("local LALT = {" .. (function() local t = {} for k = 1, NL do t[k] = "L" .. k end
+  return table.concat(t, ", ") end)() .. ", CA1, CA2, CT, math.abs, MKA(0.5)}")
 local NF, FL = R(3) + 1, {}
 for f = 1, NF do
   FL[f] = R(2); setflavor(FL[f])
   w("local function F" .. f .. "(a, b, c, t, N)")
   w("  local p, n = " .. K() .. ", 0")
   w("  local lf = " .. pick{"FLR", "FLR", "SQ", "math.abs"})
+  HASCF = R(2) == 1
+  LEAN = R(3) <= 2
+  FOCUS = (R(3) <= 2) and pick(LEAF) or nil
+  local FORCE = (f == 1 or R(2) == 1)  -- a loop that calls L1 (mostly pure)
+  if FORCE then LEAN, FOCUS = true, LEAF[1] end
+  if HASCF then
+    if R(4) == 1 then  -- captured slot closed by a block end, then reused
+      w("  local cf; do local zz = " .. K() .. "; cf = function(x, y) return x * zz + y end end")
+    else w("  local cf = " .. cfexpr()) end
+  end
   if XF then w("  local o, o2 = O, " .. pick{"O", "mkO(1)", "mkO(7)", "mkO(2)", "O"}) end
   if WIDE then
     w("  local e1, e2, e3 = " .. K() .. ", " .. K() .. ", " .. K())
@@ -299,13 +424,20 @@ for f = 1, NF do
     w("  while n <= N do")
   else
     local st = pick{"1", "1", "2", "-1", "0.5", "-0.25"}
+    if LEAN and (R(3) > 1 or FORCE) then st = pick{"1", "1", "2", "-1"} end  -- integer keys
     local lo, hi
     if st:sub(1, 1) == "-" then lo, hi = pick{"N", "N + 0.5", "8"}, pick{"1", "0", "-2"}
     else lo, hi = pick{"1", "0", "-2", "0.5"}, pick{"N", "N + 0.5", "8"} end
+    if LEAN and st:find("%.") == nil and lo == "0.5" then lo = "1" end
     IX = "i"
     w("  for i = " .. lo .. ", " .. hi .. ", " .. st .. " do")
   end
-  for _ = 1, R(5) + (WIDE and 4 or 1) do w("    " .. (stmt(0):gsub("IX", IX))) end
+  if FORCE then  -- one call of L1 with its arity and one result
+    local args = {}
+    for k = 1, LEAF[1].np do args[k] = pick{pick(LOC), "AV[IX]", "AV[IX]", "IX"} end
+    w("    " .. (pick{pick(LOC) .. " = ", "t[IX] = ", ""} .. "L1(" .. table.concat(args, ", ") .. "); "):gsub("IX", IX))
+  end
+  for _ = 1, FORCE and R(3) - 1 or LEAN and R(3) or R(5) + (WIDE and 4 or 1) do w("    " .. (stmt(0):gsub("IX", IX))) end
   w("    ::cont::")
   if hdr == 1 then w("    n = n + 1") end
   w("  end")
@@ -320,6 +452,11 @@ w("  if it % 11 == 0 then U3 = vals[(it * 3) % #vals + 1] end")
 w("  if it % 6 == 0 then G1 = LF[(h + it) % #LF + 1] end")
 w("  if it % 13 == 0 then G2 = LF[(h * 3) % #LF + 1] end")
 w("  if it == 33 then G2 = mt end")
+w("  if it % 4 == 1 then AV = mkav(h % 6 + 1) end")
+for k = 1, NL do
+  w("  if it % " .. pick{"6", "9", "14", "17"} .. " == " .. R(5) .. " then L" .. k .. " = LALT[(h + " .. k .. ") % #LALT + 1] end")
+end
+w("  if it % 10 == 3 then TA = {1, 2.5, 3, 4} end")
 w("  if it % 3 == 0 then O = mkO(h % 8 + 1) end")
 if XF then w("  if it % 4 == 2 then SV = vals[(h + 3) % #vals + 1] end") end
 w("  if it % 4 == 0 then GV = vals[(h + 1) % #vals + 1] end")

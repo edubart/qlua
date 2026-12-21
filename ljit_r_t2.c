@@ -84,6 +84,8 @@ static void freedeps (JitT2Ref *r);
 /* process-wide statistics */
 static struct {
   unsigned long ncand, ncompiled, nrejected, nentry, ndeopt[T2D_N];
+  unsigned long ninlcomp, ninlent;  /* regions with an inlined body: compiled,
+                                       entries (t2inl) */
   char lastreject[64];
 } t2stats;
 
@@ -216,6 +218,7 @@ void luaJ_t2_free (struct JitState *js, void *t2) {
   for (i = 0; i < tp->n; i++) {
     JitT2Ref *r = &tp->r[i];
     t2stats.nentry += r->nentry;
+    if (r->deps != NULL) t2stats.ninlent += r->nentry;
     if (luaJ_loopsf != NULL && tp->loopid > 0) {
       int d;
       fprintf(luaJ_loopsf, "T %d %d %d %d %u %u %u %u %u %s %d", tp->loopid,
@@ -239,11 +242,13 @@ void luaJ_t2_free (struct JitState *js, void *t2) {
 void luaJ_t2_printstats (void) {
   fprintf(stderr, "[jit] tier2: candidates %lu, compiled %lu, rejected %lu"
           " (last: %s); entries %lu; deopts: miss %lu, arith %lu, "
-          "table %lu, type %lu\n", t2stats.ncand,
+          "table %lu, type %lu; inlined: compiled %lu, entries %lu\n",
+          t2stats.ncand,
           t2stats.ncompiled,
           t2stats.nrejected, t2stats.lastreject[0] ? t2stats.lastreject : "-",
           t2stats.nentry, t2stats.ndeopt[T2D_MISS], t2stats.ndeopt[T2D_ARITH],
-          t2stats.ndeopt[T2D_TABLE], t2stats.ndeopt[T2D_TYPE]);
+          t2stats.ndeopt[T2D_TABLE], t2stats.ndeopt[T2D_TYPE],
+          t2stats.ninlcomp, t2stats.ninlent);
 }
 
 /* }====================================================== */
@@ -2080,41 +2085,31 @@ static int purebody (const Proto *P, int nargs, int nres) {
   return 0;
 }
 
-/* the path of nested Protos from 'f' down to 'P' (path[0] = f, path[n] =
-   P); returns n, -1 when P is not nested in f, or -2 when the search gave
-   up (nesting deeper than 7 or more than 4096 Protos visited): unknown */
-static int protopath (const Proto *f, const Proto *P, const Proto **path,
-                      int d, int *budget) {
+/* is P nested, at any depth, in f?  (a complete walk of f's tree, whose
+   depth the parser bounds: nested functions take C levels) */
+static int nested (const Proto *f, const Proto *P) {
   int i;
-  path[d] = f;
-  if (f == P) return d;
-  if (f->sizep > 0 && d >= 7) return -2;
-  for (i = 0; i < f->sizep; i++) {
-    int n;
-    if (--*budget <= 0) return -2;
-    n = protopath(f->p[i], P, path, d + 1, budget);
-    if (n != -1) return n;
-  }
-  return -1;
+  for (i = 0; i < f->sizep; i++)
+    if (f->p[i] == P || nested(f->p[i], P)) return 1;
+  return 0;
 }
 
 /*
-** The slot of the caller's frame that upvalue 'u' of a closure of P may
-** point to (an open upvalue of a local of the caller's activation), or -1.
-** Upvalues follow the lexical nesting: only a P nested in the caller's
-** Proto can capture its locals, through the chain of upvalue descriptors.
+** Can a closure of P read, through an upvalue, a local of the running
+** activation (of the caller's Proto)?  A closure captures locals only of
+** its parent's frame (OP_CLOSURE: 'instack' descriptors), and copies the
+** rest from its parent's closure.  So: a direct child of the caller reads
+** slot 'idx' of a caller frame for an 'instack' descriptor and nothing of
+** it otherwise; a Proto not nested in the caller reads nothing of it; a
+** deeper descendant may read anything (not followed: rejected).  Returns
+** the slot, -1 (none) or MAXARG_A + 1 (any: above every ra, so rejected).
 */
 static int upslot (R2 *R, const Proto *P, int u) {
-  const Proto *path[8];
-  int budget = 4096, n = protopath(R->p, P, path, 0, &budget);
-  if (n == -2) return MAXARG_A + 1;  /* unknown: may be any slot (above
-                                        every ra, so taken as an alias) */
-  for (; n > 0; n--) {
-    const Upvaldesc *d = &path[n]->upvalues[u];
-    if (d->instack) return (n == 1) ? d->idx : -1;
-    u = d->idx;
-  }
-  return -1;
+  int i;
+  for (i = 0; i < R->p->sizep; i++)
+    if (R->p->p[i] == P)
+      return P->upvalues[u].instack ? P->upvalues[u].idx : -1;
+  return nested(R->p, P) ? MAXARG_A + 1 : -1;
 }
 
 /* may the CALL at caller pc 'pc' be inlined?  Fills 'n' */
@@ -2392,7 +2387,10 @@ static int compileregion (lua_State *L, CallInfo *ci, JitT2Ref *r) {
       fprintf(stderr, "[jit] tier2: reject loop at pc %d (line %d): %s\n",
               r->head + 1, luaG_getfuncline(p, r->head), R.why);
   }
-  else t2stats.ncompiled++;
+  else {
+    t2stats.ncompiled++;
+    if (R.ninl > 0) t2stats.ninlcomp++;
+  }
   for (s = 0; s < R.nexits; s++) free(R.exits[s].state);
   free(R.exits); free(R.items); free(R.pool); free(R.pcitem);
   free(R.st); free(R.vis); free(R.live); free(R.cur); free(R.used);
