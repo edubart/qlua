@@ -39,7 +39,9 @@ design-semantics `mutant/` (tbc_dummy) and `mutant2/` (mm_savedpc, yield_arith T
 
 **stockdiff.sh** `[--lua BIN] [--stock BIN] [--mode off,def,thr0,exit] [CASE ...]` compares every case
 against STOCK Lua 5.5.1 (`bench/.build/lua-stock`, from `bench/build-engines.sh`) in four modes of the JIT binary
-(off, default, thr0, exit); argv[0] is normalized. Runtime changes (they affect LUA_JIT=0 too) are only visible here.
+(off, default, thr0, exit); argv[0] is normalized.
+Extra modes of stockdiff.sh and fuzz.sh: `tN` (LUA_JIT_THRESHOLD=N: regions entered at other iterations), `rdN`
+(thr0 + LUA_JIT_REC_DEPTH=N: native recursion materialized every N frames), e.g. `--mode off,def,thr0,exit,t1,t7,rd1,rd120`. Runtime changes (they affect LUA_JIT=0 too) are only visible here.
 `--gen NAME --seeds A..B` runs `fuzzgen_NAME.lua` programs instead (e.g. `--gen table`: constant-key caches, class
 idiom, metatables changed mid-loop, odd keys, rehash, GC modes; about 1000 seeds in 10 s).
 An ltests binary needs a stock binary built with ltests as reference (some upstream error messages differ there).
