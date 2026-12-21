@@ -61,6 +61,7 @@ local function leaf()
   end
   return "IX"
 end
+local BORDER = "((#t == 0 or t[#t] ~= nil) and t[#t + 1] == nil and 1 or 0)"
 local function nexpr(d)
   d = d or 0
   local r = R(9)
@@ -87,7 +88,11 @@ local function stmt(depth)
   if r == 15 and NOCALL then return "SLM.v = " .. pick{"1", "2.5", "'x'", "nil", "MX"} .. "; " end
   if r == 14 then return "t.f = " .. nexpr(1) .. "; " .. pick(LOC) .. " = t.f; " end
   if r == 15 then return "SL(" .. pick{"1", "2.5", "'x'", "nil", "MX"} .. "); " end
-  if r == 16 then return pick(LOC) .. " = " .. pick{"#t", pick(LOC) .. " ^ 2", "U4 .. ''", "-#t"} .. "; " end
+  -- '#t': t has holes, so any border is a legal result, and stock Lua 5.5
+  -- picks one with the per-process random seed (ltable.c hash_search).
+  -- Print only whether the result is a border (always 1 without __index;
+  -- always 0 with mk(5)'s __index, which hides the holes from t[k])
+  if r == 16 then return pick(LOC) .. " = " .. pick{BORDER, pick(LOC) .. " ^ 2", "U4 .. ''", "-" .. BORDER} .. "; " end
   if r == 17 then return "U3 = " .. pick(LOC) .. "; " end
   -- a small loop nest (inner loop with an inlinable call and a field)
   if r == 18 and depth < 1 then
