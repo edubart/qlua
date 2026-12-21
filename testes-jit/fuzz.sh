@@ -62,6 +62,8 @@ modeenv() {
     thr0) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0" ;;
     exit) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit" ;;
     t[0-9]*) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=${1#t}" ;;   # t1, t7: threshold N
+    # r0, r1, r2: thr0 with at most N tier-2 registers per class (spilling)
+    r[0-9]*) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_T2REGS=${1#r}" ;;
     # tier S (stage S1): compile at once, every k-th guard fails, exits
     spec0)  echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_SPEC_THRESHOLD=0" ;;
     specs1) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_SPEC_THRESHOLD=0 LUA_JIT_SPEC_STRESS=1" ;;

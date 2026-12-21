@@ -23,8 +23,10 @@
 ** of the same pc (or in the interpreter).
 ** A loop is compiled at most once: when the dataflow cannot type it (a
 ** live slot with two types where paths meet, an operand that is not a
-** number, more values than registers) or when its guards keep failing,
-** luaJ_t2_unprobe sends its back-edge to the loop head for good.
+** number) or when its guards keep failing, luaJ_t2_unprobe sends its
+** back-edge to the loop head for good.  Values beyond the registers live
+** typed in their own slots (t2spill, ljit_r_t2.c): such a slot is exact
+** at every pc, so exits write nothing for it.
 **
 ** Knobs: LUA_JIT_OFF=t2 disables tier 2; LUA_JIT_STATS adds a tier-2
 ** line (and one line per rejected loop with the reason).

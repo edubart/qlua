@@ -111,7 +111,7 @@ else
   step stockdiff 120 "$HERE/stockdiff.sh" --lua "$REL/lua" --stock "$STOCK"
   if [ $FULL = 1 ]; then
     step fuzz-general 300 fuzz general 1..3000
-    step fuzz-t2 300 fuzz t2 1..5000 off,def,thr0,exit,t1,t7
+    step fuzz-t2 300 fuzz t2 1..5000 off,def,thr0,exit,t1,t7,r0,r1,r2
     step fuzz-call 300 fuzz call 1..3000
     step fuzz-table 300 fuzz table 1..3000
     step fuzz-str 300 fuzz str 1..2000

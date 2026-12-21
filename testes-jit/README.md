@@ -14,7 +14,7 @@ parallel on CPUs 16-31 (`GATE_CPUS`). Builds and outputs are in `.build/`
 (gitignored). It needs the stock Lua 5.5.1 binary `bench/.build/lua-stock`;
 if that is missing, check.sh builds it with `bench/build-engines.sh`.
 
-Modes: `off` LUA_JIT=0, `def` default threshold, `thr0` LUA_JIT_THRESHOLD=0,
+Modes: `off` LUA_JIT=0, `def` default threshold, `thr0` LUA_JIT_THRESHOLD=0, `rN` thr0+LUA_JIT_T2REGS=N,
 `exit` thr0+LUA_JIT_STRESS=exit, `tN` LUA_JIT_THRESHOLD=N.  Tier S (fuzz.sh,
 mutate.sh; the knobs are ignored by binaries without tier S): `spec0`
 thr0+LUA_JIT_SPEC_THRESHOLD=0, `specs1`/`specs7` spec0+LUA_JIT_SPEC_STRESS=1/7
@@ -30,7 +30,7 @@ Steps (quick / `--full`):
 | dumpcheck | runs the release build on every core and ext benchmark with `LUA_JIT_DUMP`, then `dumpcheck.lua` on the dump |
 | diff | `diff.sh`: every `cases/*.lua`, LUA_JIT=0 against thr0 and exit of the same binary; diff-ltests: the same under the ltests build (lua_assert on, and the test library T: external strings) (`--full` adds diff-asan: the same under the asan build) |
 | stockdiff | `stockdiff.sh`: every case under stock Lua against the release binary in modes off, def, thr0 and exit. This step catches runtime changes, which also show under LUA_JIT=0 |
-| fuzz-* | `fuzz.sh --stock`: generated programs under stock Lua against modes off, def, thr0 and exit; the stock reference runs three times and a seed whose reference outputs differ is UNSTABLE (see fuzz.sh below). Generators: general (`fuzzgen.lua`), t2, call, table, str and spec (`fuzzgen_<gen>.lua`). Quick runs 500 seeds per generator (200 for str). `--full` runs 2000-5000 per generator, and adds modes t1 and t7 for t2. spec also runs the tier-S modes spec0, specs1, specs7 and specx. |
+| fuzz-* | `fuzz.sh --stock`: generated programs under stock Lua against modes off, def, thr0 and exit; the stock reference runs three times and a seed whose reference outputs differ is UNSTABLE (see fuzz.sh below). Generators: general (`fuzzgen.lua`), t2, call, table, str and spec (`fuzzgen_<gen>.lua`). Quick runs 500 seeds per generator (200 for str). `--full` runs 2000-5000 per generator, and adds modes t1, t7 and r0, r1, r2 for t2 (`rN`: thr0 with LUA_JIT_T2REGS=N, at most N tier-2 registers per class, so that regions keep most values typed in their slots). spec also runs the tier-S modes spec0, specs1, specs7 and specx. |
 | mutate | `--full` only: `mutate.sh`, mutation testing of the guards (below) |
 
 To rerun a failure narrowly, call the worker scripts directly. Each failure

@@ -25,6 +25,10 @@
 **     c: lt le eq (TARGET when true) and nlt nle neq (TARGET when false)
 **   t2_ldf_<d>, t2_ldi_<d>  guard the tag of slot RA and load (X0 fails)
 **   t2_stf_<d>, t2_sti_<d>  write slot RA (value + tag)
+**   slot-homed pairs (t2spill): t2_lmi_<d>, t2_lmf_<d> load slot RA's
+**     payload unchecked; t2_spi_<d>, t2_spf_<d> store value + tag;
+**     t2_iop_<op>_4_m (I4 op= slot RA), t2_icmp_<c>_4_m, t2_fcmp_<c>_6_m
+**     (scratch vs slot RA); F7 is also a source of radd/rmul
 **   t2_poll, t2_jmp, t2_forloop_<c>_<x>, t2_fforloop_<x>, t2_test[n]
 ** Tier-1 ABI: t2_probe (back-edges that enter regions), t2_deopt (count,
 **   then TARGET).
@@ -99,8 +103,9 @@ T2_FD(FOP_D, mul)
 T2_FD(FOP_D, div)
 T2_FD(FOP_D, rsub)
 T2_FD(FOP_D, rdiv)
-/* radd/rmul: only register sources (a constant is never a NaN) */
-#define FOPR_D(op,d)	T2_FS(FOP_DS, op, d)
+/* radd/rmul: only register sources (a constant is never a NaN); F7
+   holds a slot-homed float loaded by t2_lmf_7 */
+#define FOPR_D(op,d)	T2_FS(FOP_DS, op, d) FOP_DS(op, d, 7)
 T2_FD(FOPR_D, radd)
 T2_FD(FOPR_D, rmul)
 
@@ -207,6 +212,13 @@ T2_ID(IOP_D, rmod)
 T2_ID(IOP_D, idiv)
 T2_ID(IOP_D, ridiv)
 
+/* I4 = I4 op slot RA: the spill scratch I4 is the destination and the
+   source is slot-homed (its payload, typed: no tag check) */
+#define IOPM(op)  \
+T2_STENCIL(iop_##op##_4_m) { I(4) = IX_##op(I(4), ivalue(JIT_vRA)); T2_NEXT(); }
+IOPM(add) IOPM(sub) IOPM(mul) IOPM(band) IOPM(bor) IOPM(bxor) IOPM(shl)
+IOPM(shr) IOPM(mod) IOPM(idiv)
+
 /* divisor 0 or -1: deopt (the generic code raises or special-cases) */
 #define IDIVCHK_S(x,s)  \
 T2_STENCIL(idivchk_##s) {  \
@@ -249,6 +261,13 @@ T2_ID(IDIVCHK_S, x)
 
 CMPS(lt) CMPS(le) CMPS(eq) CMPS(nlt) CMPS(nle) CMPS(neq)
 
+/* compares with a slot-homed second operand (the first one is in the
+   spill scratch I4 / F6) */
+#define ICMPM(c)  \
+  T2_STENCIL(icmp_##c##_4_m) CMP_BODY(c, I(4), ivalue(JIT_vRA))  \
+  T2_STENCIL(fcmp_##c##_6_m) CMP_BODY(c, F(6), fltvalue(JIT_vRA))
+ICMPM(lt) ICMPM(le) ICMPM(eq) ICMPM(nlt) ICMPM(nle) ICMPM(neq)
+
 /* OP_MOVE of a slot kept in memory */
 T2_STENCIL(movemem) { setobjs2s(L, JIT_RA, JIT_RB); T2_NEXT(); }
 
@@ -281,6 +300,26 @@ T2_STENCIL(sti_##d) { setivalue(JIT_vRA, I(d)); T2_NEXT(); }
 
 T2_FD(LDF_D, x)
 T2_ID(LDI_D, x)
+
+/* slot-homed pairs (ljit_r_t2.c, t2spill): load the payload of slot RA
+   without a tag check (the dataflow proves the type and the entry checked
+   it), and store value AND tag on every def */
+#define LMI_D(x,d)  \
+T2_STENCIL(lmi_##d) { I(d) = ivalue(JIT_vRA); T2_NEXT(); }  \
+T2_STENCIL(spi_##d) {  \
+  TValue *v_ = JIT_vRA; val_(v_).i = I(d);  \
+  if (!JIT_MUTATED("t2.spill.tag")) settt_(v_, LUA_VNUMINT);  \
+  T2_NEXT(); }
+#define LMF_D(x,d)  \
+T2_STENCIL(lmf_##d) { F(d) = fltvalue(JIT_vRA); T2_NEXT(); }  \
+T2_STENCIL(spf_##d) {  \
+  TValue *v_ = JIT_vRA; val_(v_).n = F(d);  \
+  if (!JIT_MUTATED("t2.spill.tag")) settt_(v_, LUA_VNUMFLT);  \
+  T2_NEXT(); }
+
+T2_ID(LMI_D, x)
+T2_FD(LMF_D, x)
+T2_STENCIL(lmf_7) { F(7) = fltvalue(JIT_vRA); T2_NEXT(); }
 
 /* entry guard of a slot typed at the head but kept in memory */
 T2_STENCIL(chki) { if (jit_unlikely(!ttisinteger(JIT_vRA)) && !JIT_MUTATED("t2.entry.chk")) T2_GOTO(X0); T2_NEXT(); }
