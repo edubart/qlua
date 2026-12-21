@@ -82,9 +82,8 @@ typedef struct JitT2Ref {
   int nretry;
   /* recompilation after a disabling run of deopts: the replaced code
      stays allocated (a frame may still run it) until the Proto is
-     freed; 'dead': an inlined Proto was freed, never compile again */
+     freed */
   struct JitT2Old *old;
-  int dead;
   /* entry from the loop's FORPREP (t2_FORPREP), valid while 'entry' is
      not NULL: its guards fail to the tier-1 head, uncounted (the body
      has not run yet, so the types may still be those before the loop) */
@@ -125,7 +124,6 @@ __attribute__((visibility("hidden"))) extern void *luaJ_t2_select (struct JitCtx
 __attribute__((visibility("hidden"))) extern uint64_t luaJ_t2_ref (void *t2, int pc);
 __attribute__((visibility("hidden"))) extern void luaJ_t2_free (struct JitState *js, void *t2);
 __attribute__((visibility("hidden"))) extern void luaJ_t2_printstats (void);
-__attribute__((visibility("hidden"))) extern void luaJ_t2_protofree (Proto *f);
 /* by ljit.c, for ljit_r_t2.c */
 __attribute__((visibility("hidden"))) extern void luaJ_t2_unprobe (JitT2Ref *r);
 

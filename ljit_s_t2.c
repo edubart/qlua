@@ -561,53 +561,6 @@ T2_FD(UPF_D, x)
 
 /*
 ** {======================================================
-** Inlined calls of Lua leaf functions (ljit_r_t2.c, t2_inline)
-** =======================================================
-*/
-
-/* guard of an inlined CALL: the function in slot RA is a Lua closure
-   of the Proto in PC0, and the real call would neither grow the stack
-   (slot RB = func + nargs + 1 + framesize, see luaD_precall) nor
-   allocate a CallInfo, no hook is on, and the region PC1 is still
-   enabled; else X0 (deopt before the CALL) */
-T2_STENCIL(chkcl) {
-  const TValue *v_ = JIT_vRA;
-  if (jit_unlikely(!ttisLclosure(v_) ||
-                   clLvalue(v_)->p != (Proto *)JIT_U64(PC0) ||
-                   JIT_RB >= L->stack_last.p || ci->next == NULL ||
-                   L->hookmask != 0 ||  /* (a call-out set a hook) */
-                   /* the Proto was freed by a call-out (its address may
-                      be reused): region PC1 disabled */
-                   ((const JitT2Ref *)JIT_U64(PC1))->entry == NULL))
-    T2_GOTO(X0);
-  T2_NEXT();
-}
-
-/* the closure-only half of chkcl: the stack-room, CallInfo, hook and
-   region checks are invariant in a region except across call-outs, so
-   they run once at entry and after each call-out (t2_chkroom, RB = the
-   highest slot an inlined call needs) */
-T2_STENCIL(chkcl1) {
-  const TValue *v_ = JIT_vRA;
-  if (jit_unlikely(!ttisLclosure(v_) ||
-                   clLvalue(v_)->p != (Proto *)JIT_U64(PC0)))
-    T2_GOTO(X0);
-  T2_NEXT();
-}
-
-T2_STENCIL(chkroom) {
-  if (jit_unlikely(JIT_RB >= L->stack_last.p || ci->next == NULL ||
-                   L->hookmask != 0 ||
-                   ((const JitT2Ref *)JIT_U64(PC1))->entry == NULL))
-    T2_GOTO(X0);
-  T2_NEXT();
-}
-
-/* }====================================================== */
-
-
-/*
-** {======================================================
 ** Fields with constant short-string keys (GETFIELD/SETFIELD/GETTABUP/
 ** SETTABUP, ljit_r_t2.c t2_field).  The key (a TString) is in PC0; PC1
 ** is the address of the site's tier-1 node cache (NCACHE slot 0,
