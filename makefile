@@ -106,6 +106,13 @@ ONEVM=
 # musttail); otherwise the build silently falls back to JIT=0.
 JIT= 1
 
+# The 'lua' executable allocates with srpmalloc (rpmalloc/, single-threaded
+# rpmalloc, vendored unmodified; lrpalloc.c); liblua.a keeps the C
+# library's allocator.
+# 'make RPMALLOC=0' builds without it.  Builds with TESTS (test library,
+# sanitizers) never use it.
+RPMALLOC= 1
+
 
 # == END OF USER SETTINGS. NO NEED TO CHANGE ANYTHING BELOW THIS LINE =========
 
@@ -180,7 +187,10 @@ LIB_O=	lbaselib.o ldblib.o liolib.o lmathlib.o loslib.o ltablib.o lstrlib.o \
 endif
 
 LUA_T=	lua
-LUA_O=	lua.o lpool.o
+ifeq ($(RPMALLOC)/$(TESTS),1/)
+RPMALLOC_O= lrpalloc.o
+endif
+LUA_O=	lua.o $(RPMALLOC_O)
 
 
 ALL_T= $(CORE_T) $(LUA_T)
@@ -257,6 +267,17 @@ endif
 
 $(LUA_T): $(LUA_O) $(CORE_T)
 	$(CC) -o $@ $(MYLDFLAGS) $(PGO_LDFLAGS) $(LUA_O) $(CORE_T) $(LIBS) $(MYLIBS) $(DL)
+
+# lua.c gets lrpalloc.h through lua.h, see there; lrpalloc.c includes
+# rpmalloc/srpmalloc.c and has its own flags
+ifneq ($(RPMALLOC_O),)
+lua.o: override CFLAGS+= -DLUA_USER_H='"lrpalloc.h"'
+lua.o: lrpalloc.h
+endif
+lrpalloc.o: lrpalloc.c lrpalloc.h rpmalloc/srpmalloc.c rpmalloc/srpmalloc.h \
+  lua.h luaconf.h lauxlib.h llimits.h
+	$(CC) -std=gnu99 -O2 -Wall $(filter -m% -D% -U% -I%,$(CFLAGS)) \
+	  -c lrpalloc.c -o $@
 
 
 clean:
@@ -368,8 +389,7 @@ ltests.o: ltests.c lprefix.h lua.h luaconf.h lapi.h llimits.h lstate.h \
  ltable.h lualib.h
 ltm.o: ltm.c lprefix.h lua.h luaconf.h ldebug.h lstate.h lobject.h \
  llimits.h ltm.h lzio.h lmem.h ldo.h lgc.h lstring.h ltable.h lvm.h
-lpool.o: lpool.c lua.h luaconf.h lauxlib.h lpool.h
-lua.o: lua.c lprefix.h lua.h luaconf.h lauxlib.h lualib.h llimits.h lpool.h
+lua.o: lua.c lprefix.h lua.h luaconf.h lauxlib.h lualib.h llimits.h
 lundump.o: lundump.c lprefix.h lua.h luaconf.h ldebug.h lstate.h \
  lobject.h llimits.h ltm.h lzio.h lmem.h ldo.h lfunc.h lstring.h lgc.h \
  ltable.h lundump.h

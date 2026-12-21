@@ -161,7 +161,6 @@
 
 /* lua */
 #ifdef MAKE_LUA
-#include "lpool.c"
 #include "lua.c"
 #endif
 

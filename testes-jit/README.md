@@ -13,7 +13,7 @@ All runs are parallel on CPUs 4-31 (`GATE_CPUS`), each under `timeout`; builds/o
 Modes: `off` LUA_JIT=0, `thr0` LUA_JIT_THRESHOLD=0, `exit` thr0+LUA_JIT_STRESS=exit, `force` (thr0+LUA_JIT_FORCE=1).
 diff.sh also has `recd1`/`recd3` (thr0+LUA_JIT_REC_DEPTH=1/3: native self-recursion materializes its frames at every depth, see ljit_rec.h).
 
-**gate.sh** snapshots `*.c *.h *.lua makefile testes/*.lua` of the tree into `.build/<cfg>/`.
+**gate.sh** snapshots `*.c *.h *.lua makefile testes/*.lua rpmalloc/` of the tree into `.build/<cfg>/`.
 It does a clean rebuild only when their hash (plus the make variables) changes.
 Each testes file runs in its own process through `suite.lua`, in the same environment as all.lua:
 portable mode, stdin a pipe, `ulimit -S -s 1100`, `timeout 60` (`--timeout S`).

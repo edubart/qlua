@@ -74,12 +74,12 @@ mkdir -p "$BUILD/logs"
 build() {      # cfg: snapshot $SRC into $BUILD/$cfg (rebuild only if hash changed)
   local c=$1 d="$BUILD/$1" h mv
   mv=$(makevars "$c") || return 1
-  h=$( { cd "$SRC" && ls -1 *.c *.h *.lua makefile testes/*.lua 2>/dev/null | sort |
+  h=$( { cd "$SRC" && ls -1 *.c *.h *.lua makefile testes/*.lua rpmalloc/* 2>/dev/null | sort |
          xargs sha1sum; echo "$mv"; } | sha1sum | cut -c1-16)
   if [ -x "$d/lua" ] && [ "$(cat "$d/.hash" 2>/dev/null)" = "$h" ]; then return 0; fi
   rm -rf "$d"; mkdir -p "$d/testes"
   (cd "$SRC" && cp -p *.c *.h makefile "$d/" && { cp -p *.lua "$d/" 2>/dev/null; true; } &&
-   cp -p testes/*.lua "$d/testes/")
+   cp -p testes/*.lua "$d/testes/" && { [ ! -d rpmalloc ] || cp -pr rpmalloc "$d/"; })
   local args=(); while IFS= read -r l; do [ -n "$l" ] && args+=("$l"); done <<<"$mv"
   if taskset -c "$CPUS" make -C "$d" -j16 "${args[@]}" >"$BUILD/logs/build-$c.log" 2>&1; then
     echo "$h" > "$d/.hash"

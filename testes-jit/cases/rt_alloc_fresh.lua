@@ -1,7 +1,7 @@
 -- runtime: allocation fast paths. 'luaH_resize' on a fresh empty table
 -- (constructors with array and/or hash sizes, table.move/SETLIST into {}),
--- integer reads from a table with no hash part (dummy node), and the
--- inline pool paths in luaM_malloc_/luaM_free_ (lmem.c) under GC churn.
+-- integer reads from a table with no hash part (dummy node), and
+-- luaM_malloc_/luaM_free_ (lmem.c) under GC churn.
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 -- constructors of every shape: array only, hash only, both, sizes crossing

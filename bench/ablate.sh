@@ -10,8 +10,9 @@
 # the cpu_core line on hybrid CPUs), min of N runs (default 3), pinned to
 # CPU C (default 12). Every run's output must equal the 'all' output.
 # Variants are run-time switches (LUA_JIT_OFF=name, LUA_JIT_T2=0, LUA_JIT=0)
-# or ablation builds (compile-time -D switches, built here from the working
-# tree into bench/.build/ablate/NAME/lua; rebuilt when a source changed).
+# or ablation builds (compile-time -D switches or make variables, built here
+# from the working tree into bench/.build/ablate/NAME/lua; rebuilt when a
+# source changed).
 # Prints, per variant: geomean gain per suite (cycles off / cycles on - 1:
 # positive = the mechanism helps), and the benchmarks moving by more than
 # 3%. Raw cycles go to FILE (default bench/.build/ablate/cycles.tsv).
@@ -33,7 +34,8 @@ while [[ $# -gt 0 ]]; do
     *) names+=("$1"); shift ;;
   esac
 done
-# variant name | kind (env/build) | LUA_JIT_OFF value, env assignment, or -D flags
+# variant name | kind (env/build) | LUA_JIT_OFF value, env assignment, or
+# -D flags and make variables (VAR=value)
 VARIANTS=(
   "t2|env|LUA_JIT_OFF=t2"
   "t2inline|env|LUA_JIT_OFF=t2inline"
@@ -54,7 +56,7 @@ VARIANTS=(
   "ncache|build|-DJIT_ABL_NONCACHE"
   "class|build|-DJIT_ABL_NOCLASS"
   "array|build|-DJIT_ABL_NOARRAY"
-  "pool|build|-DLUAI_NOPOOL"
+  "rpmalloc|build|RPMALLOC=0"
 )
 if [[ -n "$only" ]]; then
   sel=()
@@ -68,19 +70,24 @@ command -v perf >/dev/null || { echo "ablate.sh: perf not found" >&2; exit 1; }
 
 # ---- ablation builds -----------------------------------------------------------
 mkdir -p "$ABL"
-srcs=( "$ROOT"/*.c "$ROOT"/*.h "$ROOT"/makefile "$ROOT"/ljitgen.lua )
+srcs=( "$ROOT"/*.c "$ROOT"/*.h "$ROOT"/makefile "$ROOT"/ljitgen.lua "$ROOT"/rpmalloc/* )
 for v in "${VARIANTS[@]}"; do
   IFS='|' read -r name kind arg <<<"$v"
   [[ "$kind" == build ]] || continue
   d="$ABL/$name"
-  mkdir -p "$d"
+  mkdir -p "$d/rpmalloc"
   for f in "${srcs[@]}"; do  # copy only what changed (make sees the dates)
-    b="${f##*/}"
+    b="${f#"$ROOT"/}"
     [[ "$b" == ljit_stencils.h ]] && continue  # generated
     cmp -s "$f" "$d/$b" || cp -p "$f" "$d/$b"
   done
+  cflags="" mvars=()
+  for w in $arg; do
+    case "$w" in -*) cflags+=" $w" ;; *=*) mvars+=("$w") ;; esac
+  done
   echo "== build $name ($arg)" >&2
-  timeout 300 make -s -C "$d" -j8 MYCFLAGS="-std=c99 -DLUA_USE_LINUX $arg" \
+  timeout 300 make -s -C "$d" -j8 MYCFLAGS="-std=c99 -DLUA_USE_LINUX$cflags" \
+    ${mvars[@]+"${mvars[@]}"} \
     >"$d/build.log" 2>&1 || { echo "build $name FAILED, see $d/build.log" >&2; exit 1; }
 done
 

@@ -149,8 +149,8 @@ Tune on `bench/`, confirm on `bench/held/`.
 versus one mechanism off, for every benchmark of both suites, with the
 geomean gain per suite and the benchmarks moving by more than 3%. Run-time
 switches: `LUA_JIT_OFF=name[,name...]` (names in `JIT_OFF_LIST`,
-`ljit_emit.h`); the table fast paths and the allocator pool are switched off
-in ablation builds (`-DJIT_ABL_*`, `-DLUAI_NOPOOL`) that the script makes in
+`ljit_emit.h`); the table fast paths and srpmalloc are switched off in
+ablation builds (`-DJIT_ABL_*`, `RPMALLOC=0`) that the script makes in
 `bench/.build/ablate/`. A full run takes about 5 minutes; pass benchmark
 names to run a subset (`--out` files can be merged with `--report`).
 
