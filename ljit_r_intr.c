@@ -135,7 +135,6 @@ static const struct { const char *name; int nargs; int st; } mathintr[] = {
   {"fmod", 2, JIT_ST_CALL__mfmod}, {"ult", 2, JIT_ST_CALL__mult},
 };
 #define NMATHINTR	(int)(sizeof(mathintr) / sizeof(mathintr[0]))
-#endif
 
 
 /* the C function registered as math.'name' (NULL if none) */
@@ -146,6 +145,7 @@ static lua_CFunction mathfn (const char *name) {
       return r->func;
   return NULL;
 }
+#endif
 
 
 /*
