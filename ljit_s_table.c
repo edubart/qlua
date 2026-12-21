@@ -599,6 +599,40 @@ JIT_STENCIL(LEN) {
         T_BARRIERNEXT(h_, vt_, vv_)  \
       }  \
     }  \
+    else  \
+      T_NEWKEY(h_, tsvalue(JIT_KB), (unsigned)JIT_S32(KB_HASH), rc)  \
+  }
+
+/*
+** A NEW short-string key (absent: the probe above walked its whole
+** chain): the insertion of luaH_psetshortstr when it completes there
+** with the first case of 'insertkey' (ltable.c), the one constructors
+** ('{x = a}', 'o.x = a' after 'o = {...}') usually take: the key's main
+** position holds no value, the table has a real node array, no
+** __newindex, a non-nil value, and needs no barrier (not black; stock's
+** condition is weaker, so this only sends more cases to the generic
+** path).  The node gets the key and the value as 'insertkey' does (the
+** colliding-node cases, a rehash and everything else take the generic
+** path), so the table's layout is stock's; no allocation, no GC point.
+*/
+#define T_NEWKEY(h,key,hash,rc)  \
+  { Node *mp_ = gnode(h, lmod(hash, sizenode(h)));  \
+    Table *mt_ = (h)->metatable;  \
+    const TValue *v_ = (rc);  \
+    lu_byte nt_ = rawtt(v_);  \
+    Value nv_ = v_->value_;  \
+    if (jit_likely(isempty(gval(mp_)) || JIT_MUTATED("t1.newkey.mpfree")) &&  \
+        jit_likely(!isdummy(h) || JIT_MUTATED("t1.newkey.dummy")) &&  \
+        jit_likely(!isblack(h) || JIT_MUTATED("t1.newkey.black")) &&  \
+        jit_likely(!ttisnil(v_) || JIT_MUTATED("t1.newkey.nilval")) &&  \
+        (jit_likely(mt_ == NULL) || (mt_->flags & (1u << TM_NEWINDEX)) ||  \
+         JIT_MUTATED("t1.newkey.newindex"))) {  \
+      mp_->u.key_val.gc = obj2gco(key);  /* setnodekey */  \
+      mp_->u.key_tt = ctb(LUA_VSHRSTR);  \
+      gval(mp_)->value_ = nv_; settt_(gval(mp_), nt_);  \
+      invalidateTMcache(h);  \
+      JIT_NEXT();  \
+    }  \
   }
 
 #define T_SETTABUP(name,isk)  \
