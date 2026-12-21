@@ -73,6 +73,7 @@ Geomean ratios over the 12 benchmarks. A ratio above 1 means qlua is faster. "wi
 | M7 tier 2 merged | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off); gate --full ALL PASS | 1.13 | 2.74 | 1.99 | 0.56 | 3 |
 | M9 perf round 4 | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off); gate --full ALL PASS | 1.09 | 2.92 | 2.12 | 0.60 | 3 |
 | M8 tier 2 v2 | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off); gate --full ALL PASS | — | 3.13 | 2.27 | 0.64 | 4 |
+| M10 perf round 5 | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off); gate --full ALL PASS | 1.15 | 3.36 | 2.43 | 0.69 | 4 |
 
 Gap to close: LuaJIT (JIT on) is 4.88x faster than stock (geomean), and `luajit -joff` is 1.38x faster. qlua-jit must beat 4.88x vs stock to reach the goal. qlua-interp's bar is 1.38x.
 
@@ -406,3 +407,41 @@ Correctness, from the merge-and-break pass:
 - 5,000 tier-2 fuzz seeds, 129 differential cases, the full gate and the upstream suite pass.
 
 Still not covered: nbody's inner loop needs about 13 float values against 7 registers and is rejected ("too many floats"); heapsort's sift loop needs 7 integers against 5. Field access inside regions is still a call-out. Loop nests are not regions yet.
+
+### M10 — performance round 5 (2026-12-20)
+
+Five parallel tracks, merged without conflicts. Source: `bench/results/m10-perf-round5.md` (run took 14 s).
+
+| bench | stock (s)* | luajit-joff (s)* | luajit (s)* | qlua-interp (s) | qlua-jit (s) | luajit-joff x vs stock | luajit x vs stock | qlua-interp x vs stock | qlua-jit x vs stock | stock x vs luajit | luajit-joff x vs luajit | qlua-interp x vs luajit | qlua-jit x vs luajit |
+|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| binarytrees | 0.389 | 0.238 | 0.153 | 0.262 | 0.127 | 1.64 | 2.53 | 1.49 | 3.06 | 0.39 | 0.65 | 0.59 | 1.21 |
+| closures | 0.301 | 0.198 | 0.125 | 0.278 | 0.112 | 1.52 | 2.42 | 1.08 | 2.68 | 0.41 | 0.63 | 0.45 | 1.11 |
+| fannkuch | 0.299 | 0.243 | 0.065 | 0.301 | 0.091 | 1.23 | 4.56 | 0.99 | 3.27 | 0.22 | 0.27 | 0.22 | 0.72 |
+| fib | 0.316 | 0.241 | 0.030 | 0.336 | 0.086 | 1.31 | 10.71 | 0.94 | 3.69 | 0.09 | 0.12 | 0.09 | 0.34 |
+| heapsort | 0.292 | 0.234 | 0.107 | 0.282 | 0.122 | 1.25 | 2.72 | 1.04 | 2.39 | 0.37 | 0.46 | 0.38 | 0.88 |
+| json | 0.301 | 0.269 | 0.185 | 0.199 | 0.138 | 1.12 | 1.63 | 1.52 | 2.18 | 0.61 | 0.69 | 0.93 | 1.34 |
+| mandelbrot | 0.310 | 0.183 | 0.034 | 0.280 | 0.043 | 1.69 | 9.05 | 1.11 | 7.23 | 0.11 | 0.19 | 0.12 | 0.80 |
+| nbody | 0.304 | 0.183 | 0.025 | 0.278 | 0.106 | 1.66 | 12.34 | 1.09 | 2.87 | 0.08 | 0.13 | 0.09 | 0.23 |
+| richards | 0.314 | 0.218 | 0.045 | 0.325 | 0.090~ | 1.44 | 7.06 | 0.97 | 3.50 | 0.14 | 0.20 | 0.14 | 0.50 |
+| sieve | 0.301 | 0.280 | 0.103 | 0.275 | 0.138 | 1.07 | 2.92 | 1.09 | 2.19 | 0.34 | 0.37 | 0.37 | 0.75 |
+| spectralnorm | 0.443 | 0.335 | 0.018 | 0.448 | 0.052 | 1.32 | 24.79 | 0.99 | 8.44 | 0.04 | 0.05 | 0.04 | 0.34 |
+| strings | 0.296 | 0.201 | 0.121 | 0.161 | 0.099 | 1.47 | 2.44 | 1.83 | 2.98 | 0.41 | 0.60 | 0.75 | 1.22 |
+| **geomean** |  |  |  |  |  | **1.38** | **4.88** | **1.15** | **3.36** | **0.20** | **0.28** | **0.24** | **0.69** |
+
+qlua-jit is ahead of LuaJIT on four benchmarks: json 1.34x, strings 1.22x, binarytrees 1.21x, closures 1.11x. Geomean versus LuaJIT: 0.64x to 0.69x. Versus M8: strings 1.17x faster, sieve 1.19x, json 1.09x, heapsort 1.08x, richards 1.07x, binarytrees 1.06x.
+
+What changed:
+
+- Binary size: `lua` went from 1.21 MB to 636 KB and `liblua.a` from 1.30 MB to 786 KB. The generated stencil tables are packed (8-byte relocation records, shared byte sequences and relocation lists between the repetitive tier-2 variants, names in one blob).
+- Build: the default is now a hybrid. `lvm.c` is its own translation unit and everything else is amalgamated. Measured against the full amalgam with the JIT off: nbody 12% fewer cycles, mandelbrot 6%, no benchmark worse. `make pgo` now trains on the benchmarks plus the test suites.
+- Emitter: loop heads are aligned; heapsort, fannkuch and closures gain 1-2% in cycles.
+- Calls: a call right after `SELF` skips the math-intrinsic test; `string.char(c)` for one byte is computed inline from the pre-interned one-character strings; tail calls with 1 to 4 fixed arguments are native.
+- Tables: reading an integer key that is absent from a table with no hash part and no metatable returns nil inline (binarytrees: 736M to 670M cycles); the class-lookup path in `SELF` does fewer loads.
+- Runtime: short-string interning compares inline instead of calling `memcmp`; several `string.*` functions avoid locale lookups per character while keeping locale behavior (new test under a non-C locale).
+- Standalone interpreter only (`lua.c`, glibc only): `mallopt(M_TOP_PAD, 32 MB)` at startup. Without it glibc returns the heap to the system each time a large array is dropped, and the next round pays a page fault per page. Page faults: sieve 26k to 0.3k, strings 6.6k to 0.4k. This is a process-wide malloc policy, so it is set by the application and not by the library; `-DLUA_NOMALLOPT` turns it off. It makes the process keep up to 32 MB of freed memory mapped.
+
+Notes:
+
+- The interpreter with the JIT off is back to 1.15x stock on geomean (strings 1.83x, json 1.52x, binarytrees 1.49x); fib is 0.94x and richards 0.97x.
+- A per-site callee cache for non-self Lua calls was analysed and not built: a sound version needs as many loads as it removes.
+- richards is now dominated by table stencils: `GETFIELD` 31%, `SELF` 20%, `SETFIELD` 8% of samples.
