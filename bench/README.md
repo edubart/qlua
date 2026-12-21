@@ -217,7 +217,7 @@ function, over core + ext (never validation). Results of 2026-12-21:
 
 ```sh
 make                       # the JIT binary ./lua
-bench/census.sh /tmp/c     # ~30 s -> /tmp/c/census.md (+ raw <prog>.pcc / <prog>.jl)
+bench/census.sh /tmp/c     # ~60 s -> /tmp/c/census.md, /tmp/c/abandon.md (+ raw <prog>.pcc / <prog>.jl)
 ```
 
 Two sources, joined by `bench/census/census.lua`:
@@ -243,6 +243,18 @@ called, size, leaf) and the shares (i) recursive, (ii) numeric-heavy, (iii)
 small leaves called from loops, (iv) field-heavy methods, (v) numeric
 signature; every loop with >= 0.5%; the guards of given-up regions; callees
 and field accesses inside non-candidate loops.
+
+`abandon.md` (`bench/census/abandon.lua`, results of 2026-12-21:
+`bench/results/t2-abandon.md`): what tier 2 abandons, weighted by how often
+the reason happens. The instrumented interpreter also records per loop
+iteration which blocking pcs (outside tier 2's static whitelist) ran, and the
+int/float tags of the frame at the first back-edge of every loop instance
+(`L` lines). Tables: (1) for non-candidate loops, the share of iterations
+free of each blocking class and the bytecodes that would become eligible if
+blockers running on under 1% / 5% / 25% of iterations were region exits;
+(2) rejected candidates by reason and pc; (3) deopting / given-up regions by
+guard with the tier-1 continuation; (4) candidate loops whose entry types
+vary between instances; (5) tier-1 bytecodes per mid-iteration exit.
 
 `bench/census/entrycost.lua` measures one region entry + exit: an inner loop of
 n iterations inside an outer loop, run with and without `LUA_JIT_OFF=t2`
