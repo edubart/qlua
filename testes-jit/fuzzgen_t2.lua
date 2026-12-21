@@ -105,9 +105,27 @@ local function genleaf(name, pure)
   local ps = {}
   for k = 1, np do ps[k] = ({"x", "y", "z"})[k] end
   local pl, nr, body = table.concat(ps, ", "), 1
-  local kind = R(16)
+  if R(3) == 1 then
+    -- a table parameter (AV at the call, an upvalue of the caller: its
+    -- reads in the body are typed and guarded there, and fail when AV's
+    -- element types change mid-loop)
+    ps = (np == 3) and {"x", "y"} or {"x"}
+    local k = R(pure and 3 or 6)
+    local e = "v[x]"
+    if k == 1 then body = "return " .. e .. " " .. pick(ops) .. " " .. lexpr(ps)
+    elseif k == 2 then body = "local z1 = " .. e .. " " .. pick(ops) .. " " .. K() .. "; return z1 " .. pick(ops) .. " v[x + 1]"
+    elseif k == 3 then body = "return " .. ps[#ps]                       -- a parameter
+    elseif k == 4 then body = "x = x + 1; return " .. e .. " " .. pick(ops) .. " " .. K()  -- writes a parameter
+    elseif k == 5 then  -- a store (not idempotent)
+      body = "v[x] = v[x] + 1; return v[x + 1] " .. pick(ops) .. " " .. K()
+    else body = "local z1 = " .. e .. " " .. pick(ops) .. " " .. K() .. "; return z1, x"; nr = 2 end
+    LEAF[#LEAF + 1] = {name = name, np = #ps + 1, nr = nr, tab = true}
+    return "local " .. name .. " = function(v, " .. table.concat(ps, ", ") .. ") " .. body .. " end"
+  end
+  local kind = R(17)
   if R(2) == 1 or pure then kind = R(pure and 6 or 7) end  -- more pure ones
-  if kind <= 4 then body = "return " .. lexpr(ps)                       -- pure
+  if kind == 17 then body = "return " .. ps[np]                       -- pure: a parameter
+  elseif kind <= 4 then body = "return " .. lexpr(ps)                       -- pure
   elseif kind <= 6 then
     body = "local z1 = " .. lexpr(ps) .. "; local z2 = z1 " .. pick(ops) .. " " .. lexpr(ps) ..
       "; return " .. lexpr({"z1", "z2", ps[1]})
@@ -131,6 +149,8 @@ function lcallx()
   if R(LEAN and 20 or 10) == 1 then np = math.max(0, np + pick{-1, 1}) end  -- wrong arity
   local args = {}
   for k = 1, np do args[k] = pick{pick(LOC), K(), "AV[IX]", "AV[IX]", "IX"} end
+  if L.tab and np > 0 then args[1] = "AV" end
+  if L.tab and np > 1 then args[2] = pick{"IX", "IX", pick(LOC)} end
   return L.name .. "(" .. table.concat(args, ", ") .. ")", L
 end
 local function lcall()
@@ -147,9 +167,11 @@ local function lcall()
 end
 -- the local 'cf' of a loop function (2 parameters)
 local CAPV = {"a", "b", "p", "n", "c", "U1"}
+local CFCAP  -- the local of the loop function that 'cf' captures
 local function cfexpr()
   local r = R(7)
   local cap = pick(CAPV)
+  CFCAP = (r == 1 or r == 2 or r == 6) and cap or nil
   if r == 1 then return "function(x, y) return x " .. pick(ops) .. " " .. cap .. " end" end
   if r == 2 then return "(function() return function(x, y) return x " .. pick(ops) .. " " .. cap .. " end end)()" end
   if r == 3 then return "(function() local w = " .. cap .. "; return function(x, y) return x + w end end)()" end
@@ -408,6 +430,7 @@ for f = 1, NF do
   if FORCE then LEAN, FOCUS = true, LEAF[1] end
   if HASCF then
     if R(4) == 1 then  -- captured slot closed by a block end, then reused
+      CFCAP = nil
       w("  local cf; do local zz = " .. K() .. "; cf = function(x, y) return x * zz + y end end")
     else w("  local cf = " .. cfexpr()) end
   end
@@ -432,10 +455,18 @@ for f = 1, NF do
     IX = "i"
     w("  for i = " .. lo .. ", " .. hi .. ", " .. st .. " do")
   end
-  if FORCE then  -- one call of L1 with its arity and one result
+  if FORCE and HASCF and CFCAP and R(2) == 1 then
+    -- cf reads a local the loop writes just before the call (an alias:
+    -- not inlined)
+    local l = (CFCAP == "a" or CFCAP == "b" or CFCAP == "p") and CFCAP or pick(LOC)
+    w("    " .. (l .. " = " .. l .. " + IX; " .. pick(LOC) .. " = cf(IX, " .. pick(LOC) .. "); "):gsub("IX", IX))
+  elseif FORCE then  -- one call of L1 with one result (its arity, or one less)
     local args = {}
-    for k = 1, LEAF[1].np do args[k] = pick{pick(LOC), "AV[IX]", "AV[IX]", "IX"} end
-    w("    " .. (pick{pick(LOC) .. " = ", "t[IX] = ", ""} .. "L1(" .. table.concat(args, ", ") .. "); "):gsub("IX", IX))
+    local np = LEAF[1].np - ((R(6) == 1) and 1 or 0)
+    for k = 1, np do args[k] = pick{pick(LOC), "AV[IX]", "AV[IX]", "IX"} end
+    if LEAF[1].tab and np > 0 then args[1] = "AV" end
+    if LEAF[1].tab and np > 1 then args[2] = "IX" end
+    w("    " .. (pick{pick(LOC) .. " = ", "t[IX] = ", "t[IX] = ", ""} .. "L1(" .. table.concat(args, ", ") .. "); "):gsub("IX", IX))
   end
   for _ = 1, FORCE and R(3) - 1 or LEAN and R(3) or R(5) + (WIDE and 4 or 1) do w("    " .. (stmt(0):gsub("IX", IX))) end
   w("    ::cont::")
