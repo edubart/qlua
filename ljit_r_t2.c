@@ -1609,7 +1609,7 @@ static int t2_xfield (R2 *R, int pc, int ts, const TValue *kk,
 /* the stencil of a field access: 't2_<pre><op>[_<opnd>]', or with a
    fixed node (mode 'xm') 't2_x<op>[_<opnd>]_<xm>' */
 static int t2_fstidx (int xm, const char *pre, const char *op, int opnd) {
-  char o[8];
+  char o[16];
   if (opnd == -2) strcpy(o, "_k");
   else if (opnd >= 0) snprintf(o, sizeof(o), "_%d", opnd);
   else o[0] = '\0';
