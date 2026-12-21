@@ -13,8 +13,8 @@
 ** Files: ljit_s_<fam>.c holds stencils (compiled ONLY with the makefile's
 ** STENCIL_CFLAGS, -O2, single fragment); ljit_r_<fam>.c holds the
 ** family's normal-ABI helpers and, if it has variants, its selector
-** (ljit.c 'familyof' maps opcodes to selectors).  Stencil files are
-** picked up by wildcard; runtime files are listed in onelua.c.
+** (ljit.c 'familyof' maps opcodes to selectors).  The makefile picks
+** up both kinds of files by wildcard.
 **
 ** Add a stencil: 'JIT_STENCIL(OPNAME) { ...; JIT_NEXT(); }' in your
 ** ljit_s_<fam>.c.  'jit_st_<OPNAME>' is the opcode's default stencil:

@@ -1,4 +1,5 @@
--- M6 compare/arith: straight variants chosen by static type hints
+-- Written for the M6 compare/arith variants chosen by static type hints
+-- (removed in M18; the shapes stay as a test)
 -- (LOADF/LOADI/constants make a register "likely float/int"), then fed
 -- values of the other types: ints where floats were guessed, floats where
 -- ints were guessed, strings, NaN, -0.0, metamethods; forward and backward

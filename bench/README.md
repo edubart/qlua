@@ -146,12 +146,15 @@ Tune on `bench/`, confirm on `bench/held/`.
 
 `bench/ablate.sh` measures what each specialized JIT mechanism buys: cycles
 (`perf stat -e cycles:u`, min of 3, CPU 12) of `./lua` with everything on
-versus one mechanism off, for every benchmark of both suites, with the
+versus one mechanism off, for every benchmark of `core` and `ext`, with the
 geomean gain per suite and the benchmarks moving by more than 3%. Run-time
 switches: `LUA_JIT_OFF=name[,name...]` (names in `JIT_OFF_LIST`,
-`ljit_emit.h`); the table fast paths are switched off in ablation builds
-(`-DJIT_ABL_*`) that the script makes in `bench/.build/ablate/`. A full run takes about 5 minutes; pass benchmark
-names to run a subset (`--out` files can be merged with `--report`).
+`ljit_emit.h`: t2, intr, intr2, selfcall, vararg, eqk). Ablation builds,
+made by the script in `bench/.build/ablate/`: the table fast paths
+(`-DJIT_ABL_NONCACHE`, `-DJIT_ABL_NOCLASS`, `-DJIT_ABL_NOARRAY`) and the
+allocator pool of `lua.c` (`-DLUAI_NOPOOL`, see `lpool.h`). A full run
+takes about 5 minutes; pass benchmark names to run a subset, `--only
+v1,v2` to run some variants (`--out` files can be merged with `--report`).
 
 ## Reading the table
 
@@ -192,7 +195,7 @@ one `LUA_JIT_STATS=1` run. Every sample goes to one category: `interp`
 `string` (lstring.c), `strlib` (lstrlib.c), `ccall` (ldo.c, lapi.c,
 lauxlib.c), `libs` (other libraries, libm), `libc` (the rest of libc: memcpy,
 strtod, ...), `other`. Lua symbols are mapped to their source file by
-scanning the `*.c` files, so the amalgamated build needs no debug info.
+scanning the `*.c` files, so the build needs no debug info.
 
 Output (`bench/.build/profile/latest.{tsv,md}`, `--label L` to name it):
 the benchmark x category matrix (% of cycles), the per-suite means, an
@@ -248,11 +251,12 @@ order). The command is split on whitespace; the benchmark path and optional N
 are appended. A first word containing `/` is relative to the repo root,
 otherwise it is looked up in `PATH`. Engines whose binary does not exist are
 skipped with a warning, so `qlua-interp`/`qlua-jit` lines can be added before
-they build. Example:
+they build. Example (the qlua engines are wrappers around `./lua` that set
+or clear the `LUA_JIT*` variables):
 
 ```
-qlua-interp=./lua
-qlua-jit=./lua -jon
+qlua-interp=bench/qlua-interp
+qlua-jit=bench/qlua-jit
 ```
 
 The `stock` engine is built from the pinned upstream commit (`STOCK_COMMIT` in

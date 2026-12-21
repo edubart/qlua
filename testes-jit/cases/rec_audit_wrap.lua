@@ -1,4 +1,4 @@
--- native self-recursion: wraparound and compare polarity, all specialized
+-- self-recursion: wraparound and compare polarity
 local MX, MN = math.maxinteger, math.mininteger
 local function wrap(n, acc)
   if n <= 0 then return acc end

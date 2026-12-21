@@ -1,9 +1,7 @@
--- native self-recursion with lazily materialized frames (ljit_rec.h):
--- results of pure self-recursive functions, entry guards (types,
--- rebinding, hooks), deep recursion past the native depth budget
--- (diff.sh modes recd1/recd3 force materializations at every depth),
--- runaway recursion to 'stack overflow' with its traceback and depth;
--- run by diff.sh
+-- self-recursive functions (once a native recursion tier, removed):
+-- results of pure self-recursive functions, rebinding the function and
+-- hooks during the recursion, deep recursion, runaway recursion to
+-- 'stack overflow' with its traceback and depth
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local function fib (n)

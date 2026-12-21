@@ -1,4 +1,4 @@
--- native self-recursion shapes vs stock
+-- self-recursion shapes vs stock
 local MX, MN = math.maxinteger, math.mininteger
 local function fib(n) if n < 2 then return n end return fib(n - 1) + fib(n - 2) end
 local function ack(m, n)

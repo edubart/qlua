@@ -1,3 +1,4 @@
 #!/bin/sh
-# qlua with the JIT disabled (interpreter only); used by engines.conf.
-exec env LUA_JIT=0 "$(dirname "$0")/../lua" "$@"
+# qlua with the JIT disabled (the interpreter of the JIT build, hooks
+# included; not a 'make JIT=0' build); used by engines.conf.
+exec env -u LUA_JIT_STATS -u LUA_JIT_DUMP LUA_JIT=0 "$(dirname "$0")/../lua" "$@"

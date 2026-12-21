@@ -1,8 +1,7 @@
--- M6 calls: the CALL fast entry (skips the prologue when the call passes
--- at least numparams arguments; savedpc of the callee is set by compiled
--- code only), the inline VARARGPREP for hidden varargs (trap clear, room
--- on the stack) and the inline VARARG without a vararg table; run by
--- diff.sh
+-- M6 calls: the CALL fast entry (removed in M18; it skipped the prologue
+-- when the call passed at least numparams arguments), the inline
+-- VARARGPREP for hidden varargs (trap clear, room on the stack) and the
+-- inline VARARG without a vararg table; run by diff.sh
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local function cat(...)

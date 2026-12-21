@@ -1,4 +1,5 @@
--- M9 observed-type hints: a prototype is compiled from a live frame, and
+-- Written for the M9 observed-type hints (removed in M18; the shapes stay
+-- as a test).  Then: a prototype was compiled from a live frame, and
 -- the tags found there (parameters, stale slots, upvalues, fields and
 -- array elements of tables reachable from parameters and upvalues) pick
 -- int-first or float-first stencil layouts.  Here every function warms up

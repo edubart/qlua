@@ -1,4 +1,4 @@
--- native self-recursion vs stock: stack overflow inside recursion, an
+-- self-recursion vs stock: stack overflow inside recursion, an
 -- error handler that inspects every level (getinfo, getlocal), runs the
 -- GC and builds the traceback; repeated to shrink and regrow the stack
 local function down(n, m)

@@ -8,7 +8,7 @@
 -- log printed at the end, errors included (addresses stripped).  The length
 -- operator is reported as "is a border" (the border itself depends on the
 -- string hash seed, which stock Lua randomizes per run).
--- Compare with stock: testes-jit/stockdiff.sh --gen table --seeds 1..2000.
+-- Compare with stock: testes-jit/fuzz.sh --gen table --stock --seeds 1..2000.
 local seed = tonumber(arg[1]); math.randomseed(seed)
 local NST = tonumber(arg[2]) or 40
 local R = math.random

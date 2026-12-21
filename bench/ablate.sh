@@ -44,6 +44,7 @@ VARIANTS=(
   "ncache|build|-DJIT_ABL_NONCACHE"
   "class|build|-DJIT_ABL_NOCLASS"
   "array|build|-DJIT_ABL_NOARRAY"
+  "pool|build|-DLUAI_NOPOOL"
 )
 if [[ -n "$only" ]]; then
   sel=()
@@ -67,6 +68,10 @@ for v in "${VARIANTS[@]}"; do
     b="${f##*/}"
     [[ "$b" == ljit_stencils.h ]] && continue  # generated
     cmp -s "$f" "$d/$b" || cp -p "$f" "$d/$b"
+  done
+  for f in "$d"/*.c "$d"/*.h; do  # sources deleted from the tree (the
+    b="${f##*/}"                    # makefile finds ljit files by wildcard)
+    [[ -e "$ROOT/$b" || "$b" == ljit_stencils.h ]] || rm -f "$f" "$d/${b%.*}".{o,d,base.o,base.d}
   done
   echo "== build $name ($arg)" >&2
   timeout 300 make -s -C "$d" -j8 MYCFLAGS="-std=c99 -DLUA_USE_LINUX $arg" \
@@ -92,7 +97,8 @@ taskset -pc "$cpu" $$ >/dev/null
 measure() {  # bin assign file -> sets cyc, outp
   local bin="$1" asg="$2" f="$3" r c best=""
   for ((r = 0; r < runs; r++)); do
-    env -u LUA_JIT -u LUA_JIT_OFF -u LUA_JIT_THRESHOLD \
+    env -u LUA_JIT -u LUA_JIT_OFF -u LUA_JIT_THRESHOLD -u LUA_JIT_STRESS \
+      -u LUA_JIT_STATS -u LUA_JIT_DUMP \
       $asg timeout 20 perf stat -x, -e cycles:u -o "$tmp/perf" "$bin" "$f" >"$tmp/o" 2>"$tmp/e" ||
       { echo "FAIL: $asg $bin $f" >&2; head -5 "$tmp/e" >&2; exit 1; }
     c="$(awk -F, '/cpu_core\/cycles/ || /^[0-9]+,,cycles/ {print $1}' "$tmp/perf" | head -n1)"
@@ -106,7 +112,7 @@ T0=$SECONDS
 : >"$out"
 measure "$ROOT/lua" "" "${files[0]}"  # (untimed: wakes the CPU up)
 for f in "${files[@]}"; do
-  suite=orig; [[ "$f" == */held/* ]] && suite=held
+  suite=core; [[ "$f" == */held/* ]] && suite=ext
   b="${f##*/}"; b="${b%.lua}"
   measure "$ROOT/lua" "" "$f"; ref="$outp" base=$cyc
   for v in "${VARIANTS[@]}"; do
@@ -138,7 +144,7 @@ awk -F'\t' -v order="$order" '
   $3 == "all" { base[$1 SUBSEP $2] = $4; next }
   { off[$3 SUBSEP $1 SUBSEP $2] = $4; bench[$1 SUBSEP $2] = 1 }
   END {
-    printf "| off | orig geomean | held geomean | benchmarks moving > 3%% |\n"
+    printf "| off | core geomean | ext geomean | benchmarks moving > 3%% |\n"
     printf "|:---|---:|---:|:---|\n"
     n = split(order, vs, " ")
     for (i = 1; i <= n; i++) {
@@ -147,7 +153,7 @@ awk -F'\t' -v order="$order" '
         split(k, p, SUBSEP)
         if (!((v SUBSEP k) in off)) continue
         r = off[v SUBSEP k] / base[k]
-        if (p[1] == "orig") { so += log(r); no++ } else { sh += log(r); nh++ }
+        if (p[1] == "core" || p[1] == "orig") { so += log(r); no++ } else { sh += log(r); nh++ }
         if (r > 1.03 || r < 0.97)
           mv = mv sprintf("%s%s %+.0f%%", (mv == "" ? "" : ", "), p[2], (r - 1) * 100)
       }

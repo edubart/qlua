@@ -1,4 +1,5 @@
--- string.char(c) computed inline by compiled calls (CALL__intr1): every
+-- string.char(c) through compiled calls (once inline, CALL__intr1; removed
+-- in M18 with the one-byte string table): every
 -- byte value, the range boundaries (-1, 0, 255, 256, extreme integers:
 -- errors from the C function), arguments that need coercion (float or
 -- string: normal call), results used as table keys and compared with

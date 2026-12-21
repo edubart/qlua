@@ -25,8 +25,8 @@
 ** Normal-ABI (SysV) helpers called by stencils are named luaJ_h_* and
 ** defined in ljit_r_<fam>.c with LUAJ_HELPER (slow paths also with
 ** LUAJ_COLD, so GCC moves the calling path of the stencil to its cold
-** fragment).  They are global hidden symbols even in onelua builds,
-** because the generated helper table refers to them by assembler name.
+** fragment).  They are global hidden symbols, because the generated
+** helper table refers to them by assembler name.
 ** Core functions (luaV_*, luaD_*, luaH_*, ...) may be called directly.
 */
 #define LUAJ_HELPER	__attribute__((visibility("hidden"))) extern
@@ -189,7 +189,7 @@ typedef struct JitCtx {
 */
 #define JIT_OFF_LIST(_)  \
   _(T2, "t2")              /* tier 2 as a whole */  \
-  _(INTR, "intr")          /* CALL intrinsics (math 1-arg, string.char/byte) */  \
+  _(INTR, "intr")          /* CALL intrinsics (math 1-arg, string.byte) */  \
   _(INTR2, "intr2")        /* CALL intrinsic string.byte(s, i) only */  \
   _(SELFCALL, "selfcall")  /* CALL: self-call fast path */  \
   _(VARARG, "vararg")      /* inline VARARGPREP/VARARG */  \

@@ -1,4 +1,5 @@
--- TAILCALL__f1..f4 (fixed B of 1 to 4, caller not vararg, nothing to
+-- Written for TAILCALL__f1..f4 (removed in M18; the shapes stay as a
+-- test): fixed B of 1 to 4, caller not vararg, nothing to
 -- close): callees with fewer, exactly as many and more parameters than
 -- the arguments (the prologue-skip boundary numparams == B - 1), vararg
 -- callees, method tail calls, C and __call callees, non-callable values
