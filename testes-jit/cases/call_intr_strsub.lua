@@ -78,6 +78,27 @@ case("sub-other-callee", function (it)
   local char = function (x) return x + 1 end
   return obj:sub(1, 2), sub(1, 2, 3), mt:sub(21), char(41), sub("a", 1)
 end)
+-- a compiled Lua callee named 'sub'/'char' at an intrinsic CALL returns
+-- through the CALL's return point (base = R[A] + 1), in a loop whose
+-- locals live above and below the call's registers
+local LS = {sub = function (self, a, b) return a * 10 + b end}
+local function lsub (o, n)
+  local acc, k2 = 0, 7
+  for k = 1, n do
+    local v = o:sub(k, k2)
+    acc = acc + v + k2
+  end
+  return acc
+end
+local function lchar (n)
+  local char = function (x) return x + 1 end
+  local acc = 0
+  for k = 1, n do acc = acc + char(k) * 2 end
+  return acc
+end
+case("sub-lua-callee", function (it)
+  return lsub(LS, it), lchar(it), LS:sub(it, 1)
+end)
 case("char", function (it)
   local r = {}
   local char = string.char

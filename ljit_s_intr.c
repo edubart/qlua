@@ -56,15 +56,24 @@ LUAI_FUNC int luaJ_str_char (lua_State *L);
    (L->hookmask == 0 || JIT_MUTATED("t1.intrs.hook")) &&  \
    ci->next != NULL && L->stack_last.p - (top) > LUA_MINSTACK)
 
+/* where a compiled Lua callee returns: the same as a plain CALL (see
+   CALL_RETADDR in ljit_s_call.c: POST, entered with base = R[A] + 1) */
+#if !defined(JIT_ABL_NORETBASE)
+#define INTR_RETADDR	JIT_ADDR(POST)
+#else
+#define INTR_RETADDR	JIT_ADDR(CONT)
+#endif
+
 /* the CALL's state (savedpc for memory errors; L->top covers the
-   arguments) and the real call */
+   arguments; the return point for a Lua callee reached through the
+   real call) and the real call */
 #define INTR_PRE  \
   StkId ra = JIT_RA;  \
   TValue *f = s2v(ra);  \
   StkId top = (StkId)((char *)ra + JIT_U32(RB));  \
   L->top.p = top;  \
   JIT_SAVEPC();  \
-  ci->u.l.jitret = JIT_ADDR(CONT);
+  ci->u.l.jitret = INTR_RETADDR;
 
 #define INTR_SLOW  \
   JIT_MUSTTAIL return luaJ_h_callslow(L, ci, base, ra,  \
