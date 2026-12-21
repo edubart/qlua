@@ -165,18 +165,10 @@ typedef struct JitStencilSet {
 */
 #define JIT_ST_NONE	(-1)
 
-/* type hints: static guesses (a layout choice, never semantics) */
-#define JIT_TY_U	0	/* unknown */
-#define JIT_TY_I	1	/* likely an integer */
-#define JIT_TY_F	2	/* likely a float */
-
 typedef struct JitPcInfo {
   int st;        /* selected stencil (JIT_ST_*), or JIT_ST_NONE */
   int post;      /* POST companion stencil, or JIT_ST_NONE */
   int flags;     /* JIT_PF_* (internal to ljit.c) */
-  /* JIT_TY_* hints for the two value operands (B and C of arithmetic,
-     A and B/the immediate of compares, the loop type of FORPREP/FORLOOP) */
-  unsigned char t1, t2;
 } JitPcInfo;
 
 typedef struct JitCtx {
@@ -201,7 +193,7 @@ typedef struct JitCtx {
   _(INTR2, "intr2")        /* CALL intrinsic string.byte(s, i) only */  \
   _(SELFCALL, "selfcall")  /* CALL: self-call fast path */  \
   _(VARARG, "vararg")      /* inline VARARGPREP/VARARG */  \
-  _(HINTS, "hints")        /* type-hint-selected stencil layouts */  \
+  _(EQK, "eqk")            /* EQK variants by constant type */  \
   _(ALIGN, "align")        /* loop-head alignment */
 #define JIT_OFF_BIT(n,s)	JIT_OFF_##n##_,
 enum { JIT_OFF_LIST(JIT_OFF_BIT) JIT_OFF_N_ };
@@ -225,7 +217,6 @@ LUAJ_FUNC int luaJ_isoff (lua_State *L, unsigned mask);
 */
 LUAJ_FUNC int luaJ_select_call (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_load (JitCtx *J, int pc);
-LUAJ_FUNC int luaJ_select_arith (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_cmp (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_table (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_loop (JitCtx *J, int pc);

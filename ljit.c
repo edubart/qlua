@@ -532,12 +532,10 @@ static Selector familyof (OpCode op) {
     case OP_FORLOOP: case OP_FORPREP: case OP_TFORPREP: case OP_TFORCALL:
     case OP_TFORLOOP:
       return luaJ_select_loop;
-    case OP_UNM: case OP_BNOT:
-      return luaJ_select_arith;
     default:
-      if (isarith(op) || ismmbin(op)) return luaJ_select_arith;
       if (iscmp(op)) return luaJ_select_cmp;
-      return NULL;  /* core: JMP, EXTRAARG */
+      /* core (JMP, EXTRAARG) and the arithmetic family (no variants) */
+      return NULL;
   }
 }
 
@@ -559,221 +557,6 @@ static int selectst (Comp *C, int pc) {
   if (st == JIT_ST_NONE)
     st = JIT_ST_exit;
   return st;
-}
-
-
-/*
-** Type hints (J->pcinfo[pc].t1/t2): one linear pass in pc order that
-** guesses the type of each register from the instructions that wrote
-** it (no merging at join points: a loop header sees the state its
-** preheader left).  Selectors use them only to pick the layout of a
-** stencil (which path is the straight one), never its semantics.
-** Observed types: a prototype is compiled from a live frame ('ci', at
-** a call, a return into it or a back-edge).  The tag each frame slot
-** holds then seeds the pass (parameters, and at a back-edge every live
-** local) and is the guess for any value the pass cannot type (table and
-** field loads, call results): the slot usually still holds what the
-** same instruction wrote last time (in the previous iteration, or in
-** the previous call of this function, as returns do not clear the
-** stack).  Upvalue loads read the upvalue itself.  Loads from a table
-** the pass knows (an upvalue, a parameter of a non-vararg function, or
-** a table read from those) read it: GETFIELD/GETTABUP/SELF/GETI look the
-** key up, GETTABLE samples the array part.  These are plain reads of
-** live objects (no metamethods, no allocation, no GC).  A wrong guess
-** only costs a jump to the cold part.
-*/
-static int hinttype (const TValue *v) {
-  return ttisinteger(v) ? JIT_TY_I : ttisfloat(v) ? JIT_TY_F : JIT_TY_U;
-}
-
-/* type hint of the value of key 'k' in 't'; 'kt' gets it if a table */
-static int peekget (Table *t, const TValue *k, Table **kt) {
-  TValue v;
-  *kt = NULL;
-  if (t == NULL) return JIT_TY_U;
-  setnilvalue(&v);  /* the getters do not write absent values */
-  if (ttisshrstring(k)) luaH_getshortstr(t, tsvalue(k), &v);
-  else if (ttisinteger(k)) luaH_getint(t, ivalue(k), &v);
-  else return JIT_TY_U;
-  if (ttistable(&v)) *kt = hvalue(&v);
-  return hinttype(&v);
-}
-
-/* type hint of an element of 't' read with an unknown key: samples of
-   its array part (the first half: more than half of it is in use after
-   a rehash), if those present agree */
-static int peekarray (Table *t) {
-  static const unsigned frac[] = {2, 3, 4, 8};
-  int i, ty = JIT_TY_U;
-  if (t == NULL || t->asize == 0) return JIT_TY_U;
-  for (i = 0; i < (int)(sizeof(frac) / sizeof(frac[0])); i++) {
-    TValue v;
-    int vt;
-    unsigned k = t->asize / frac[i];
-    if (tagisempty(*getArrTag(t, k))) continue;
-    arr2obj(t, k, &v);
-    vt = hinttype(&v);
-    if (vt == JIT_TY_U || (ty != JIT_TY_U && vt != ty)) return JIT_TY_U;
-    ty = vt;
-  }
-  return ty;
-}
-
-/* 'obs[r]': type observed in slot 'r' of the frame of 'ci' (U if none) */
-static void observe (const CallInfo *ci, const Proto *p,
-                     unsigned char *obs, int nobs) {
-  int r, n = p->maxstacksize;
-  memset(obs, JIT_TY_U, (size_t)nobs);
-  if (ci == NULL) return;
-  if (n > nobs) n = nobs;
-  for (r = 0; r < n; r++)  /* the frame size is allocated (luaD_precall) */
-    obs[r] = (unsigned char)hinttype(s2v(ci->func.p + 1 + r));
-}
-
-static int ktype (const Proto *p, int idx) {
-  if (idx < 0 || idx >= p->sizek) return JIT_TY_U;
-  if (ttisinteger(&p->k[idx])) return JIT_TY_I;
-  if (ttisfloat(&p->k[idx])) return JIT_TY_F;
-  return JIT_TY_U;
-}
-
-/* result type of an arithmetic op (+ - * % //) on types 'a' and 'b' */
-static int arithtype (int a, int b) {
-  if (a == JIT_TY_F || b == JIT_TY_F) return JIT_TY_F;
-  if (a == JIT_TY_I && b == JIT_TY_I) return JIT_TY_I;
-  return JIT_TY_U;
-}
-
-static void typehints (JitCtx *J, const CallInfo *ci) {
-  const Proto *p = J->p;
-  unsigned char ty[MAXARG_A + 4], obs[MAXARG_A + 4];
-  Table *kt[MAXARG_A + 4];  /* known tables (live objects) or NULL */
-  LClosure *cl = (ci != NULL) ? ci_func(ci) : NULL;
-  int pc, r, n = J->sizecode;
-  observe(ci, p, obs, (int)sizeof(obs));
-  memcpy(ty, obs, sizeof(ty));
-  for (r = 0; r < MAXARG_A + 4; r++) kt[r] = NULL;
-  if (ci != NULL && !isvararg(p)) {  /* parameters are always live */
-    for (r = 0; r < p->numparams && r < p->maxstacksize; r++) {
-      const TValue *v = s2v(ci->func.p + 1 + r);
-      if (ttistable(v)) kt[r] = hvalue(v);
-    }
-  }
-  for (pc = 0; pc < n; pc++) {
-    Instruction i = J->code[pc];
-    OpCode op = GET_OPCODE(i);
-    JitPcInfo *pi = &J->pcinfo[pc];
-    int a = GETARG_A(i);  /* raw fields: valid for any format */
-    int b = getarg(i, POS_B, SIZE_B), c = getarg(i, POS_C, SIZE_C);
-    int bx = getarg(i, POS_Bx, SIZE_Bx);
-    int t;
-    Table *kb = kt[b];  /* (before R[A], maybe R[B], is written) */
-    if (pi->flags & PF_DEAD) continue;
-    if (testAMode(op)) kt[a] = NULL;  /* (refined below) */
-    switch (op) {
-      case OP_MOVE: ty[a] = ty[b]; kt[a] = kb; break;
-      case OP_LOADI: ty[a] = JIT_TY_I; break;
-      case OP_LOADF: ty[a] = JIT_TY_F; break;
-      case OP_LOADK: ty[a] = (unsigned char)ktype(p, bx); break;
-      case OP_ADDI: case OP_UNM:
-        pi->t1 = ty[b]; pi->t2 = JIT_TY_I;
-        ty[a] = (unsigned char)(ty[b] != JIT_TY_U ? ty[b] : obs[a]);
-        break;
-      case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_MODK:
-      case OP_IDIVK:
-        pi->t1 = ty[b]; pi->t2 = (unsigned char)ktype(p, c);
-        t = arithtype(pi->t1, pi->t2);
-        ty[a] = (unsigned char)(t != JIT_TY_U ? t : obs[a]);
-        break;
-      case OP_POWK: case OP_DIVK:
-        pi->t1 = ty[b]; pi->t2 = (unsigned char)ktype(p, c);
-        ty[a] = JIT_TY_F;
-        break;
-      case OP_ADD: case OP_SUB: case OP_MUL: case OP_MOD: case OP_IDIV:
-        pi->t1 = ty[b]; pi->t2 = ty[c];
-        t = arithtype(pi->t1, pi->t2);
-        ty[a] = (unsigned char)(t != JIT_TY_U ? t : obs[a]);
-        break;
-      case OP_POW: case OP_DIV:
-        pi->t1 = ty[b]; pi->t2 = ty[c];
-        ty[a] = JIT_TY_F;
-        break;
-      case OP_BANDK: case OP_BORK: case OP_BXORK: case OP_SHLI:
-      case OP_SHRI: case OP_BAND: case OP_BOR: case OP_BXOR: case OP_SHL:
-      case OP_SHR: case OP_BNOT: case OP_LEN:
-        ty[a] = JIT_TY_I;
-        break;
-      case OP_EQ: case OP_LT: case OP_LE:
-        pi->t1 = ty[a]; pi->t2 = ty[b];
-        break;
-      case OP_EQK:
-        pi->t1 = ty[a]; pi->t2 = (unsigned char)ktype(p, b);
-        break;
-      case OP_EQI: case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
-        pi->t1 = ty[a]; pi->t2 = (unsigned char)(c ? JIT_TY_F : JIT_TY_I);
-        break;
-      case OP_FORPREP: {  /* init, limit, step -> count, step, control */
-        int lp = pc + bx + 1;  /* its FORLOOP */
-        t = (ty[a] == JIT_TY_I && ty[a + 2] == JIT_TY_I) ? JIT_TY_I :
-            (ty[a] == JIT_TY_F || ty[a + 1] == JIT_TY_F ||
-             ty[a + 2] == JIT_TY_F) ? JIT_TY_F : JIT_TY_U;
-        pi->t1 = (unsigned char)t;
-        if (lp < n) J->pcinfo[lp].t1 = (unsigned char)t;
-        ty[a] = ty[a + 1] = ty[a + 2] = (unsigned char)t;
-        break;
-      }
-      case OP_FORLOOP: case OP_MMBIN: case OP_MMBINI: case OP_MMBINK:
-      case OP_JMP: case OP_TEST: case OP_SETTABUP: case OP_SETTABLE:
-      case OP_SETI: case OP_SETFIELD: case OP_SETUPVAL: case OP_SETLIST:
-      case OP_RETURN: case OP_RETURN0: case OP_RETURN1: case OP_CLOSE:
-      case OP_TBC: case OP_TFORPREP: case OP_TFORLOOP: case OP_ERRNNIL:
-      case OP_EXTRAARG: case OP_VARARGPREP:
-        break;  /* no register written (or kept as is) */
-      case OP_CALL: case OP_TAILCALL: case OP_TFORCALL: case OP_VARARG:
-        for (r = a; r < MAXARG_A + 4; r++) { ty[r] = obs[r]; kt[r] = NULL; }
-        break;
-      case OP_LOADNIL:
-        for (r = a; r <= a + b && r < MAXARG_A + 4; r++) ty[r] = JIT_TY_U;
-        break;
-      case OP_GETUPVAL:
-        ty[a] = obs[a];
-        if (cl != NULL && b < cl->nupvalues) {
-          const TValue *v = cl->upvals[b]->v.p;
-          ty[a] = (unsigned char)hinttype(v);
-          if (ttistable(v)) kt[a] = hvalue(v);
-        }
-        break;
-      case OP_GETTABUP:
-        t = JIT_TY_U;
-        if (cl != NULL && b < cl->nupvalues && ttistable(cl->upvals[b]->v.p))
-          t = peekget(hvalue(cl->upvals[b]->v.p), &p->k[c], &kt[a]);
-        ty[a] = (unsigned char)(t != JIT_TY_U ? t : obs[a]);
-        break;
-      case OP_GETFIELD:
-        t = peekget(kb, &p->k[c], &kt[a]);
-        ty[a] = (unsigned char)(t != JIT_TY_U ? t : obs[a]);
-        break;
-      case OP_SELF:
-        t = peekget(kb, &p->k[c], &kt[a]);  /* (C is a string key) */
-        ty[a] = (unsigned char)(t != JIT_TY_U ? t : obs[a]);
-        ty[a + 1] = JIT_TY_U; kt[a + 1] = kb;
-        break;
-      case OP_GETI: {
-        TValue key;
-        setivalue(&key, c);
-        t = peekget(kb, &key, &kt[a]);
-        ty[a] = (unsigned char)(t != JIT_TY_U ? t : obs[a]);
-        break;
-      }
-      case OP_GETTABLE:
-        t = peekarray(kb);
-        ty[a] = (unsigned char)(t != JIT_TY_U ? t : obs[a]);
-        break;
-      default:  /* anything else writes R[A] */
-        ty[a] = obs[a];
-        break;
-    }
-  }
 }
 
 
@@ -966,7 +749,6 @@ static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
     case JIT_HOLE_SJ:
       return (uint64_t)(int64_t)(getarg(i, POS_sJ, SIZE_sJ) - OFFSET_sJ);
     case JIT_HOLE_KB_I: return (uint64_t)kint32(p, b);
-    case JIT_HOLE_KC_I: return (uint64_t)kint32(p, c);
     case JIT_HOLE_KB_HASH: return (uint64_t)khash(p, b);
     case JIT_HOLE_KC_HASH: return (uint64_t)khash(p, c);
     case JIT_HOLE_PC0: case JIT_HOLE_PC1: case JIT_HOLE_PC2:
@@ -1144,8 +926,7 @@ static void freejp (JitState *js, JitProto *jp) {
 }
 
 
-static int compile (lua_State *L, JitState *js, Proto *p,
-                    const CallInfo *ci) {
+static int compile (lua_State *L, JitState *js, Proto *p) {
   int n = p->sizecode;
   int pc, it, entryit, ok = 0;
   size_t codesize, coldend, datasize, ksize;
@@ -1173,8 +954,6 @@ static int compile (lua_State *L, JitState *js, Proto *p,
       C.J.pcinfo[pc + 1].flags |= PF_DEAD;
     }
   }
-  if (!(js->off & JIT_OFF(HINTS)))
-    typehints(&C.J, ci);
   for (pc = 0; pc < n; pc++) {
     OpCode op = GET_OPCODE(p->code[pc]);
     if (C.J.pcinfo[pc].flags & PF_DEAD) continue;
@@ -1314,7 +1093,7 @@ static int compile (lua_State *L, JitState *js, Proto *p,
 ** GC, never allocates through lua_Alloc.  On failure the prototype is
 ** never tried again.
 */
-static int compileci (lua_State *L, Proto *p, const CallInfo *ci) {
+static int compileproto (lua_State *L, Proto *p) {
   JitState *js = G(L)->jit;
   if (p->jit != NULL) return 1;
   if (js == NULL || !js->on) { p->jithot = JIT_HOT_NEVER; return 0; }
@@ -1323,7 +1102,7 @@ static int compileci (lua_State *L, Proto *p, const CallInfo *ci) {
     p->jithot = JIT_HOT_NEVER;
     return 0;
   }
-  if (!compile(L, js, p, ci)) {
+  if (!compile(L, js, p)) {
     js->nfailed++;
     p->jithot = JIT_HOT_NEVER;
     return 0;
@@ -1333,7 +1112,7 @@ static int compileci (lua_State *L, Proto *p, const CallInfo *ci) {
 }
 
 int luaJ_compile (lua_State *L, Proto *p) {
-  return compileci(L, p, NULL);
+  return compileproto(L, p);
 }
 
 
@@ -1369,7 +1148,7 @@ int luaJ_hotentry (lua_State *L, CallInfo *ci) {
   Proto *p = ci_func(ci)->p;
   if (L->hookmask != 0)  /* compiled code never runs with hooks on */
     return 0;
-  return (p->jit_entry != NULL || compileci(L, p, ci));
+  return (p->jit_entry != NULL || compileproto(L, p));
 }
 
 
@@ -1385,7 +1164,7 @@ static int backoff (JitProto *jp) {
    target): compile if needed; can we enter compiled code there now? */
 int luaJ_backedge (lua_State *L, CallInfo *ci) {
   Proto *p = ci_func(ci)->p;
-  if (p->jit == NULL && !compileci(L, p, ci))
+  if (p->jit == NULL && !compileproto(L, p))
     return 0;
   p->jithot = backoff(p->jit);
   return (L->hookmask == 0 && ci->u.l.trap == 0);

@@ -40,7 +40,7 @@ VARIANTS=(
   "intr2|env|LUA_JIT_OFF=intr2"
   "selfcall|env|LUA_JIT_OFF=selfcall"
   "vararg|env|LUA_JIT_OFF=vararg"
-  "hints|env|LUA_JIT_OFF=hints"
+  "eqk|env|LUA_JIT_OFF=eqk"
   "align|env|LUA_JIT_OFF=align"
   "ncache|build|-DJIT_ABL_NONCACHE"
   "class|build|-DJIT_ABL_NOCLASS"

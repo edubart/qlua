@@ -39,7 +39,7 @@
 ** Holes (values the emitter patches per pc, see the declarations below):
 **   JIT_RA/RB/RC, JIT_vRA/vRB/vRC   slots R[A], R[B], R[C] (vB/vC in ivABC)
 **   JIT_U32(A|B|C|BX|AX|K|NRES|CALLST|NPARAMS|FSIZE)  small unsigned
-**   JIT_S32(SB|SC|SBX|SJ|KB_I|KC_I|KB_HASH|KC_HASH)   signed 32 bits
+**   JIT_S32(SB|SC|SBX|SJ|KB_I|KB_HASH|KC_HASH)   signed 32 bits
 **   JIT_U64(PC0|PC1|PC2)            &code[pc], &code[pc+1], &code[pc+2]
 **   JIT_U64(T2REF)                  tier-2 region of a back-edge (ljit_t2.h)
 **   JIT_KB/KC/KBX/KAX               &K[B], &K[C], &K[Bx], &K[Ax of next]
@@ -192,9 +192,9 @@ JIT_DECL_HOLE(NRES); JIT_DECL_HOLE(CALLST);
 JIT_DECL_HOLE(NPARAMS); JIT_DECL_HOLE(FSIZE);
 /* signed operands */
 JIT_DECL_HOLE(SB); JIT_DECL_HOLE(SC); JIT_DECL_HOLE(SBX); JIT_DECL_HOLE(SJ);
-/* constant-derived values (0 when K[B]/K[C] is not an integer fitting
-   in 32 bits, resp. not a short string) */
-JIT_DECL_HOLE(KB_I); JIT_DECL_HOLE(KC_I);
+/* constant-derived values (0 when K[B] is not an integer fitting in 32
+   bits, resp. when K[B]/K[C] is not a short string) */
+JIT_DECL_HOLE(KB_I);
 JIT_DECL_HOLE(KB_HASH); JIT_DECL_HOLE(KC_HASH);
 /* savedpc values: &code[pc], &code[pc+1] (+1 more after an EXTRAARG) */
 JIT_DECL_HOLE(PC0); JIT_DECL_HOLE(PC1); JIT_DECL_HOLE(PC2);
