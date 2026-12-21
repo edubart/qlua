@@ -55,8 +55,9 @@
 ** I6. Compiled code never runs hooks and is never entered while
 **   hookmask != 0: the driver tests it before entering, and a compiled
 **   CALL enters every compiled callee at its prologue (the 'entry'
-**   stencil, Proto.jit_entry), which tests it.  RETURN* test
-**   hookmask first and exit X0.  VARARGPREP
+**   stencil, Proto.jit_entry), which tests it.  RETURN* test hookmask
+**   (set asynchronously, or by a __close), do luaD_poscall with the
+**   return hook as lvm.c does, and leave to the driver.  VARARGPREP
 **   with the trap set runs in full, including the hookcall, then exits
 **   X1 (its inline path needs a clear trap).
 ** I7. Instructions are atomic: exits happen only at instruction

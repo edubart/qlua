@@ -135,6 +135,8 @@ typedef struct JitProto {
   int sizecode;
   int loopid;                   /* LUA_JIT_LOOPS: id in the census file */
   void *t2;                     /* tier-2 regions (ljit_r_t2.c) or NULL */
+  void *t2deps;                 /* tier-2 regions that inlined this Proto
+                                   (ljit_r_t2.c, t2inl) or NULL */
 } JitProto;
 
 /*
@@ -1358,9 +1360,10 @@ static double nowsec (void) {  /* stats only */
 void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r);
 static void *t2enter_timed (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   JitState *js = G(L)->jit;
-  double t0 = nowsec();
+  double t0 = nowsec(), t1 = js->t1time;
   void *e = luaJ_h_t2enter(L, ci, r);
-  if (G(L)->jit == js && js != NULL) js->t2time += nowsec() - t0;
+  /* (minus the tier-1 compilation of an inlined callee, luaJ_t2_depsof) */
+  js->t2time += nowsec() - t0 - (js->t1time - t1);
   return e;
 }
 
@@ -1418,7 +1421,17 @@ void luaJ_freeproto_ (lua_State *L, Proto *p) {
     }
   }
   js->nfreed++;
+  luaJ_t2_depsfree(jp->t2deps);  /* regions that inlined 'p' die with it */
   freejp(js, jp);
+}
+
+
+/* tier 2 (t2inl): the list head of the regions that inline 'p', which is
+   compiled now if it is not yet (its JIT data must exist so that freeing
+   'p' reaches luaJ_t2_depsfree); NULL if it cannot be compiled */
+void **luaJ_t2_depsof (lua_State *L, Proto *p) {
+  if (p->jit == NULL && !compileproto(L, p)) return NULL;
+  return &p->jit->t2deps;
 }
 
 /* }====================================================== */

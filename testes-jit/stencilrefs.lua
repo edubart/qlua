@@ -56,7 +56,7 @@ for _, f in ipairs(srcs) do
   end
   s = table.concat(keep, "\n")
   for n in s:gmatch("JIT_ST_([%w_]+)") do reach[n] = true end
-  for fmt in s:gmatch('stidx%s*%(%s*"([^"]*)"') do
+  for fmt in s:gmatch('stidx_?%s*%(%s*[%w_]*%s*,?%s*"([^"]*)"') do
     local pat = fmt:gsub("[%^%$%(%)%.%[%]%*%+%-%?]", "%%%0")
                    :gsub("%%d", "%%d+"):gsub("%%s", "[%%w]*")
                    :gsub("%%c", "%%a")

@@ -4,8 +4,8 @@
 #                     per file x off/thr0/exit, stencil verifiers, allocator test,
 #                     asynchronous hooks (asynchook.c), dumped-code verifier,
 #                     differential cases (release and ltests binaries, and
-#                     stock), small fuzz batches of every generator against
-#                     stock
+#                     stock), pinned JIT decisions (decide.sh), small
+#                     fuzz batches of every generator against stock
 #   check.sh --full   adds the asan and hardstack builds, the cases
 #                     under asan, the allocator test under asan+ubsan, large
 #                     fuzz batches and mutation testing (mutate.sh)
@@ -20,7 +20,7 @@ FULL=0
 case "${1:-}" in
   "") ;;
   --full) FULL=1 ;;
-  *) sed -n 2,14p "$0"; exit 2 ;;
+  *) sed -n 2,15p "$0"; exit 2 ;;
 esac
 export GATE_CPUS=${GATE_CPUS:-16-31}
 . "$HERE/pool.sh"
@@ -118,6 +118,7 @@ else
   [ -x "$HERE/.build/ltests/lua" ] &&   # lua_assert on; T (external strings, ...)
     step diff-ltests "$HERE/diff.sh" --lua "$HERE/.build/ltests/lua" --out "$HERE/.build/diff-ltests"
   step stockdiff "$HERE/stockdiff.sh" --lua "$REL/lua" --stock "$STOCK"
+  step decide pooljob "$HERE/decide.sh" --lua "$REL/lua"
   if [ $FULL = 1 ]; then
     ASAN_OPTIONS=detect_leaks=0 step rpalloc-san rpalloc san 3 8 -O1 \
       -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined

@@ -19,7 +19,12 @@
 # whose reference outputs differ is UNSTABLE: its program prints something
 # that varies under the reference itself (a border of a table with holes,
 # an address, hash order, GC timing), a generator bug, reported apart from
-# FAILED.  So a FAILED seed (DIFF or TIMEOUT) is always an engine difference.
+# FAILED.  Stock may print a variant in a few runs out of a hundred only
+# (a dead stack slot that depends on whether an insertion had to rehash),
+# which REFRUNS runs miss: before a DIFF is reported the reference (stock)
+# runs up to FUZZ_RECHECK (default 150) more times, and the seed is
+# UNSTABLE if one of them prints what the mode printed.  So a FAILED seed
+# (DIFF or TIMEOUT) is an engine difference.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LUA=$HERE/.build/release/lua
@@ -35,6 +40,7 @@ MUT=
 OUTDIR=
 . "$HERE/pool.sh"
 REFRUNS=${FUZZ_REFRUNS:-3}
+RECHECK=${FUZZ_RECHECK:-150}
 while [ $# -gt 0 ]; do
   case "$1" in
     --seeds) SEEDS=$2; shift ;;
@@ -93,12 +99,28 @@ seed1() {      # seed -> prints one result line
     [ "$m" = none ] && continue
     run "$m" "$LUA"
     if ! cmp -s "$OUT/p$s.ref" "$OUT/p$s.$m"; then
-      tmo "$m" && echo "TIMEOUT $s $m" || echo "DIFF $s $m"; return
+      tmo "$m" && { echo "TIMEOUT $s $m"; return; }
+      # does the reference print this too, only seldom? (see the header)
+      local t0=$SECONDS
+      [ -z "$REF" ] || for k in $(seq "$RECHECK"); do
+        [ $((SECONDS - t0)) -lt 60 ] || break
+        run ref "${REF:-$LUA}" refx
+        cmp -s "$OUT/p$s.refx" "$OUT/p$s.$m" && { echo "UNSTABLE $s $m"; return; }
+      done
+      echo "DIFF $s $m"; return
     fi
   done
-  rm -f "$OUT"/p$s.*; echo "OK $s"
+  # (t2: does the program run a region with an inlined callee?  stats
+  #  only, measured once in thr0; reported as a share of the OK seeds)
+  local inl=
+  if [ "$GENARG" = t2 ] && [ -z "$MUT" ]; then
+    (ulimit -S -s 1100; : | env -i PATH="$PATH" $(modeenv thr0) LUA_JIT_STATS=1 \
+      timeout -k 1 $((3 * TMO)) "$LUA" "$p" 2>&1 >/dev/null) |
+      grep -q 'inlined: compiled [0-9]*, entries [1-9]' && inl=" inl"
+  fi
+  rm -f "$OUT"/p$s.*; echo "OK $s$inl"
 }
-export -f seed1 modeenv; export LUA REF MODES NST TMO OUT HERE GEN MUT REFRUNS
+export -f seed1 modeenv; export LUA REF MODES NST TMO OUT HERE GEN GENARG MUT REFRUNS RECHECK
 T0=$(date +%s%N)
 seq -f 'seed1 %.0f' "$A" "$B" | runjobs > "$OUT/results"
 sort -k2 -n "$OUT/results" | grep -v '^OK' | while read -r st s m; do
@@ -114,6 +136,9 @@ done
 nok=$(grep -c '^OK' "$OUT/results"); nd=$(grep -c '^DISCARD' "$OUT/results")
 nu=$(grep -c '^UNSTABLE' "$OUT/results"); nt=$(wc -l < "$OUT/results")
 nf=$((nt - nok - nd - nu))
+if [ "$GENARG" = t2 ] && [ -z "$MUT" ]; then
+  echo "fuzz: $(grep -c '^OK .* inl$' "$OUT/results") of $nok ok programs ran a region with an inlined callee (t2inl stats)"
+fi
 printf 'fuzz: seeds %s: %d ok, %d discarded, %d UNSTABLE, %d FAILED, %.1fs\n' "$SEEDS" "$nok" "$nd" "$nu" "$nf" \
   "$(echo "($(date +%s%N) - $T0)/10^9" | bc -l)"
 [ "$nf" = 0 ] && [ "$nu" = 0 ]

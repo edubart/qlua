@@ -16,6 +16,7 @@
 #          (names with hook/poll/gconly/protonly), last for the others --;
 #          fuzz programs (every generator, few seeds) in modes thr0 and
 #          spec0/specs1, then every cases/*.lua in thr0 and exit
+#          (decision mutants, DECIDE below: decide.sh before all of these)
 #   full (survivors of quick, or every mutant with --full), in parallel
 #          chunks: more fuzz
 #          seeds in thr0/exit/def/specs7, every case in def, and the
@@ -54,6 +55,10 @@ done
 # catches it (mutate.sh then says so).
 KNOWN="
 "
+# Decision mutants: points whose mutant changes what the JIT decides, not
+# how a program behaves (a property forced on, which only makes the JIT
+# refuse more); caught when decide.sh's pinned decisions change.
+DECIDE="t2.luaout.fake"
 T0=$(date +%s%N)
 STOCK=$SRC/bench/.build/lua-stock
 [ -x "$STOCK" ] || { echo "mutate: no stock binary $STOCK (bench/build-engines.sh)"; exit 2; }
@@ -170,6 +175,11 @@ testes1() {    # MUT MODE FILE: an upstream file must pass
     echo "testes $3 [$2]"; return 0; fi
   rm -f "$W/res/testes-$1-$3.$2"; return 1
 }
+decideset() {  # MUT: a decision mutant (DECIDE), or none, against decide.sh's pins
+  [ -z "$1" ] || [[ " $DECIDE " = *" $1 "* ]] || return 1
+  LUA_JIT_MUTATE="$1" timeout -k 2 120 "$HERE/decide.sh" --lua "$MB/lua" > /dev/null 2>&1 && return 1
+  echo "decide [thr0]"
+}
 last1() {      # MUT CHECK...: one check, as printed by the functions above
   local k=$2 a=${3:-} b=${*: -1}; b=${b//[][]/}
   case $k in
@@ -177,6 +187,7 @@ last1() {      # MUT CHECK...: one check, as printed by the functions above
     case) [ -f "$HERE/cases/$a.lua" ] && CASES=$HERE/cases/$a.lua caseset "$1" "$b" ;;
     testes) [ -f "$MB/testes/$a" ] && testes1 "$1" "$b" "$a" ;;
     asynchook) ahset "$1" "$b" ;;
+    decide) decideset "$1" ;;
     *) return 1 ;;
   esac
 }
@@ -191,7 +202,8 @@ mut1() {       # MUT -> one result line (quick set, first catch wins)
         by=$(caseset "$1" "thr0 exit") || by=$(fuzzset "$1" "$QS" "specs1") ||
         { echo "SURVIVED $1"; return; } ;;
     *)
-      by=$(fuzzset "$1" "$QS" "thr0 spec0") || by=$(caseset "$1" "thr0 exit") ||
+      by=$(decideset "$1") ||
+        by=$(fuzzset "$1" "$QS" "thr0 spec0") || by=$(caseset "$1" "thr0 exit") ||
         by=$(fuzzset "$1" "$QS" "specs1") || by=$(ahset "$1" "thr0 exit def") ||
         { echo "SURVIVED $1"; return; } ;;
   esac
@@ -214,8 +226,8 @@ basejob() {    # KIND ...: the same without a mutant
   else fjob "" "$@"; fi
   return 0
 }
-export -f modeenv prog fuzzset caseset ahset testes1 last1 mutlast mut1 fjob basejob
-export GENS CASES TESTES MB
+export -f modeenv prog fuzzset caseset ahset testes1 decideset last1 mutlast mut1 fjob basejob
+export GENS CASES TESTES MB DECIDE
 QS=$(echo $(seq 1 "$QSEEDS")) FS=$(echo $(seq 1 "$FSEEDS")); export QS FS
 
 # the unmutated binary must pass every check used (else every mutant "is caught")
@@ -240,7 +252,7 @@ if [ -n "$SURV" ]; then
   refs "$QSEEDS"
   { for g in $GENS; do for md in thr0 spec0 specs1; do echo "basejob fuzz $g $md $QS"; done; done
     for c in $CASES; do for md in thr0 exit; do n=${c##*/}; echo "basejob last case ${n%.lua} [$md]"; done; done
-    for md in thr0 exit def; do echo "basejob ah - $md"; done; } | mustpass || exit 2
+    for md in thr0 exit def; do echo "basejob ah - $md"; done; echo "basejob last decide [thr0]"; } | mustpass || exit 2
   if [ $FULLALL = 0 ]; then
     echo "$SURV" | sed 's/^/mut1 /' | runjobs mutate | grep '^CAUGHT' >> "$W/results"
     SURV=$(survivors)

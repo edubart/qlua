@@ -517,6 +517,49 @@ T2_STENCIL(t2_upf_##d) {  \
 T2_ID(UPI_D, x)
 T2_FD(UPF_D, x)
 
+/* t2inl: upvalue B of the inlined callee, the Lua closure in slot RB */
+#define T2_UPVC	(clLvalue(JIT_vRB)->upvals[JIT_U32(B)]->v.p)
+T2_STENCIL(t2_upm_c) { setobj2s(L, JIT_RA, T2_UPVC); T2_NEXT(); }
+#define UPIC_D(x,d)  \
+T2_STENCIL(t2_upi_c_##d) {  \
+  TValue *v_ = T2_UPVC;  \
+  if (jit_unlikely(!ttisinteger(v_)) && !JIT_MUTATED("t2.upval.tag")) T2_GOTO(X0);  \
+  I(d) = ivalue(v_); T2_NEXT(); }
+#define UPFC_D(x,d)  \
+T2_STENCIL(t2_upf_c_##d) {  \
+  TValue *v_ = T2_UPVC;  \
+  if (jit_unlikely(!ttisfloat(v_)) && !JIT_MUTATED("t2.upval.tag")) T2_GOTO(X0);  \
+  F(d) = fltvalue(v_); T2_NEXT(); }
+
+T2_ID(UPIC_D, x)
+T2_FD(UPFC_D, x)
+
+/*
+** Upvalue alias guards (X0).  Lua's nesting does not bound where an open
+** upvalue points: lua_upvaluejoin can re-target one at any local of any
+** live frame, the running one included, whose slots a region keeps in
+** registers.  T2_INFRAME: 'v' is in this thread's stack at or above
+** 'base' (the running frame: no frame is above it while a region runs;
+** a closed upvalue, or one into another thread's stack, is never there).
+**   t2_upvok: upvalue B of the running closure does not point there;
+**   t2_upvok_c: neither does upvalue B of the Lua closure in slot RB;
+**   t2_upvat_c: it points there only at slot RA (a direct child's own
+**     'instack' capture, which the region does not write).
+*/
+#define T2_INFRAME(v)	((char *)(v) >= (char *)s2v(base) +  \
+                                       (JIT_MUTATED("t2.upv.base") ? 1 : 0) &&  \
+                         (char *)(v) < (char *)s2v(L->stack_last.p + EXTRA_STACK))
+T2_STENCIL(t2_upvok) {
+  if (jit_unlikely(T2_INFRAME(T2_UPV))) T2_GOTO(X0);
+  T2_NEXT(); }
+T2_STENCIL(t2_upvok_c) {
+  if (jit_unlikely(T2_INFRAME(T2_UPVC))) T2_GOTO(X0);
+  T2_NEXT(); }
+T2_STENCIL(t2_upvat_c) {
+  TValue *v_ = T2_UPVC;
+  if (jit_unlikely(T2_INFRAME(v_) && v_ != JIT_vRA)) T2_GOTO(X0);
+  T2_NEXT(); }
+
 /*
 ** Calls in regions (ljit_r_t2.c, t2bi).  Identity guards on the callee:
 ** the light C function in slot RA / upvalue B is the one at PC0.  The
@@ -531,6 +574,23 @@ T2_STENCIL(t2_chkfn) {
   T2_NEXT(); }
 T2_STENCIL(t2_chkupfn) {
   if (jit_unlikely(!T2_ISFN(T2_UPV, JIT_U64(PC0)))) T2_GOTO(X0);
+  T2_NEXT(); }
+/* t2inl: the Lua closure in slot RA / upvalue B has the Proto at PC0;
+   t2_roomi: t2_room for the inlined callees (A: the largest top + frame
+   size; 'luaD_precall' grows the stack when stack_last - top <= fsize) */
+#define T2_ISPROTO(v,pr)	(ttisLclosure(v) &&  \
+                         (uintptr_t)clLvalue(v)->p == (uintptr_t)(pr))
+T2_STENCIL(t2_chkproto) {
+  if (jit_unlikely(!T2_ISPROTO(JIT_vRA, JIT_U64(PC0)))) T2_GOTO(X0);
+  T2_NEXT(); }
+T2_STENCIL(t2_chkupproto) {
+  if (jit_unlikely(!T2_ISPROTO(T2_UPV, JIT_U64(PC0)))) T2_GOTO(X0);
+  T2_NEXT(); }
+T2_STENCIL(t2_roomi) {
+  if (jit_unlikely(ci->next == NULL) && !JIT_MUTATED("t2.inl.ci")) T2_GOTO(X0);
+  if (jit_unlikely((size_t)((char *)L->stack_last.p - (char *)base) <=
+                   (size_t)JIT_U32(A)) && !JIT_MUTATED("t2.inl.stack"))
+    T2_GOTO(X0);
   T2_NEXT(); }
 T2_STENCIL(t2_room) {
   if (jit_unlikely(ci->next == NULL) && !JIT_MUTATED("t2.bi.ci")) T2_GOTO(X0);
@@ -573,6 +633,21 @@ LUAJ_HELPER void luaJ_h_t2deopt (lua_State *L, CallInfo *ci, JitT2Ref *r,
    here until the loop is rejected for good (luaJ_t2_unprobe) */
 JIT_STENCIL(t2_probe) {
   T2_ENTER();
+}
+
+
+/* test builds (LUAI_ASSERT): the mark "a region is running" of the
+   property LUAOUT (ljit_r_t2.c): set by a region's first item, cleared
+   by every exit stub before it leaves (region in PC1); emitted only in
+   test builds */
+LUAJ_HELPER void luaJ_h_t2dbg (lua_State *L, JitT2Ref *r, int on);
+JIT_STENCIL(t2_dbgin) {
+  luaJ_h_t2dbg(L, (JitT2Ref *)JIT_U64(PC1), 1);
+  JIT_NEXT();
+}
+JIT_STENCIL(t2_dbgout) {
+  luaJ_h_t2dbg(L, (JitT2Ref *)JIT_U64(PC1), 0);
+  JIT_NEXT();
 }
 
 

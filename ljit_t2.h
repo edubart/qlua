@@ -12,12 +12,16 @@
 ** that keep unboxed integers and floats in machine registers.  The
 ** region is compiled lazily on the first back-edge (luaJ_h_t2enter),
 ** from the tags it observes in the live frame; its entry re-checks
-** those tags (guards) every time.
+** those tags (guards) every time: of every slot whose type the code
+** depends on, including slots no Lua code writes but debug.setlocal can
+** (the for-loop step, whose type OP_FORLOOP tests on every iteration).
 **
 ** The Lua stack stays the canonical state: inside a region the slots of
 ** cached locals may be stale, but nothing can observe them there (no
 ** calls, no allocation, no errors; signals only set the trap, which the
-** region's back-edge polls).  Every way out of a region (loop exit,
+** region's back-edge polls; an upvalue the region reads that points into
+** the running frame, which lua_upvaluejoin can make, fails a guard: the
+** loop closure's at the entry, an inlined callee's at its CALL).  Every way out of a region (loop exit,
 ** break, failed guard, trap with hooks) writes the cached registers back
 ** to their slots (value + tag) and continues in the generic tier-1 code
 ** of the same pc (or in the interpreter).
@@ -39,6 +43,13 @@
 ** (signal) is seen at the next back-edge poll, as for any region: as if
 ** the signal had come there (no call hook fires for the builtin calls in
 ** between).
+** Calls of closures of a pure Proto (fixed parameters, no stores, no
+** parameter writes, no jumps, at most T2_INLSIZE instructions) are
+** inlined (t2inl, ljit_r_t2.c): the callee's body is spliced into the
+** region's instruction stream at the stock slots of its frame, under a
+** Proto guard; any exit inside it restarts at the CALL, where tier 1
+** makes the real call; a region dies when a Proto it inlined is freed
+** (luaJ_t2_depsfree).
 **
 ** Knobs: LUA_JIT_OFF=t2 disables tier 2; LUA_JIT_STATS adds a tier-2
 ** line (and one line per rejected loop with the reason).
@@ -97,6 +108,7 @@ typedef struct JitT2Ref {
   int whypc;              /* pc being lowered when rejected, or -1 */
   uint32_t dpc[4], dn[4]; /* deopts by (exit pc << 4 | reason) */
   int nint, nflt;         /* (slot, type) pairs wanting a register */
+  struct T2Dep *deps;     /* t2inl: the Protos this region inlined */
 } JitT2Ref;
 
 typedef struct JitT2Proto {
@@ -121,6 +133,9 @@ __attribute__((visibility("hidden"))) extern void luaJ_t2_printstats (void);
 /* by ljit.c, for ljit_r_t2.c */
 __attribute__((visibility("hidden"))) extern FILE *luaJ_loopsf;
 __attribute__((visibility("hidden"))) extern void luaJ_t2_unprobe (JitT2Ref *r);
+__attribute__((visibility("hidden"))) extern void **luaJ_t2_depsof (lua_State *L,
+                                                                   Proto *p);
+__attribute__((visibility("hidden"))) extern void luaJ_t2_depsfree (void *deps);
 
 #endif
 
