@@ -10,7 +10,8 @@
 ** every variant checks the identity of the function it is given and
 ** takes the real call for anything else.
 **
-** Ablation (compile time): -DJIT_ABL_NOSTRSUB (string.sub, string.char).
+** Ablation (compile time): -DJIT_ABL_NOSTRSUB (string.sub, string.char),
+** -DJIT_ABL_NOMISC (type, select).
 ** At run time LUA_JIT_OFF=intr turns them off with the other intrinsics.
 */
 
@@ -33,6 +34,7 @@
 #include "lopcodes.h"
 #include "lstate.h"
 #include "lstring.h"
+#include "ltm.h"
 
 #include "ljit_emit.h"
 #include "ljit_stencils.h"
@@ -41,6 +43,7 @@
 LUAJ_FUNC int luaJ_select_intr (JitCtx *J, int pc);
 LUAJ_HELPER TString *luaJ_h_intrstr (lua_State *L, const char *s, size_t l);
 LUAJ_HELPER TString *luaJ_h_intrchar (lua_State *L, int c);
+LUAJ_HELPER TString *luaJ_h_intrtype (lua_State *L, int t);
 
 
 /*
@@ -66,6 +69,24 @@ TString *luaJ_h_intrstr (lua_State *L, const char *s, size_t l) {
 TString *luaJ_h_intrchar (lua_State *L, int c) {
   char ch = cast_char(cast_uchar(c));
   return luaJ_h_intrstr(L, &ch, 1);
+}
+
+
+/*
+** 'type(v)' result for type tag 't': 'lua_pushstring(L, lua_typename(L,
+** t))', through the API string cache as there; NULL when its GC check
+** would act (see 'luaJ_h_intrstr': the real call then finds the string
+** in the cache).
+*/
+TString *luaJ_h_intrtype (lua_State *L, int t) {
+  TString *ts = luaS_new(L, ttypename(t));
+#if defined(HARDMEMTESTS)
+  if (gcrunning(G(L)) && !luaJ_mutated("t1.intrs.type.gc"))
+    return NULL;  /* 'condchangemem' would run a full GC */
+#endif
+  if (G(L)->GCdebt <= 0 && !luaJ_mutated("t1.intrs.type.gc"))
+    return NULL;
+  return ts;
 }
 
 
@@ -130,9 +151,16 @@ int luaJ_select_intr (JitCtx *J, int pc) {
   }
   else if (strcmp(name, "char") == 0 && b == 2)
     return JIT_ST_CALL__ichar;
-#else
-  (void)b;
 #endif
+#if !defined(JIT_ABL_NOMISC)
+  if (strcmp(name, "type") == 0 && b == 2)
+    return JIT_ST_CALL__itype;
+  else if (strcmp(name, "select") == 0) {
+    if (b == 0) return JIT_ST_CALL__isel0;
+    if (b >= 2) return JIT_ST_CALL__isel;
+  }
+#endif
+  (void)b;
   return JIT_ST_NONE;
 }
 
