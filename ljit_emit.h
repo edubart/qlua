@@ -216,6 +216,9 @@ LUAJ_FUNC unsigned char *luaJ_codealloc (lua_State *L, size_t size);
 LUAJ_FUNC int luaJ_codeseal (lua_State *L, unsigned char *code, size_t size);
 LUAJ_FUNC void luaJ_codefree (struct JitState *js, unsigned char *code,
                               size_t size);
+LUAJ_FUNC void luaJ_dumpregion (lua_State *L, const char *kind,
+                                const void *code, size_t size,
+                                const Proto *p, int pc);
 LUAJ_FUNC int luaJ_patchreloc (lua_State *L, const JitStencil *s,
                                unsigned char *code, unsigned char *cold,
                                const JitReloc *R, uint64_t hv);

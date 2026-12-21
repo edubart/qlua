@@ -1,52 +1,119 @@
 # Benchmarks
 
-Benchmark suite used to measure the qlua interpreter/JIT against stock Lua 5.5
-and LuaJIT 2.1. It is sized to be run constantly: a full run takes about 25 s
-with the three reference engines (about 45 s with five), and timing one engine
-while reusing saved numbers for the others takes 3-12 s.
+Benchmark suites used to measure the qlua interpreter/JIT against stock Lua
+5.5 and LuaJIT 2.1, a runner sized to be run constantly, and a profiler that
+shows where qlua-jit spends its cycles across all of them.
+
+## Suites
+
+| suite | files | purpose |
+|:---|:---|:---|
+| `core` | `bench/*.lua` | the original twelve; the M0-M13 history is on these |
+| `ext` | `bench/held/*.lua` | more programs, to judge optimizations across many kinds of code |
+| `validation` | `bench/validation/*.lua` | held out: never profiled or tuned against, run only at milestones |
+
+Default: `core` + `ext`; `--suite all` adds `validation`. A suite whose
+directory does not exist yet is skipped. Benchmarks are named
+`suite/name` (`ext/foo`); a bare name is looked up in the selected suites.
 
 ## Quick start
 
 ```sh
 bench/build-engines.sh                   # builds bench/.build/lua-stock (idempotent, --force rebuilds)
-bench/run.sh --check                     # verify outputs agree across engines, print peak RSS (~8 s)
-bench/run.sh --label m0-baseline         # time everything -> bench/results/m0-baseline.{tsv,md}
-bench/run.sh --engines qlua-jit --reuse m0-baseline --label wip
-                                         # time only qlua-jit; other columns copied from m0-baseline
+bench/run.sh --check                     # verify outputs agree across engines, print peak RSS
+bench/run.sh --label ref                 # time everything (core+ext, 5 engines, 4 jobs, cycles)
+bench/run.sh --engines qlua-jit --reuse ref --label wip
+                                         # DEV LOOP: time only qlua-jit, other columns from 'ref'
+bench/run.sh --compare ref wip           # speedups, per suite and overall
 bench/run.sh fib nbody                   # subset of benchmarks
 bench/run.sh fib:30                      # pass size argument N=30 (row is named 'fib:30')
-bench/run.sh --compare m0-baseline m1    # speedup table between two saved runs
+bench/profile.sh --ref ref               # where qlua-jit's cycles go, per benchmark and category
+```
+
+Milestone run (the scoreboard in JIT_REPORT.md): every suite, sequential, wall time:
+
+```sh
+bench/run.sh --suite all --jobs 1 --metric wall --label mNN-name
 ```
 
 Options: `--label L` (default: short git commit), `--runs N` (default 3),
 `--engines a,b` (default: all in `engines.conf`), `--reuse REF` (see below),
-`--cpu C` (default 2, a P-core on the i9-14900K; P-cores are 0-15, E-cores
-16-31), `--dir DIR` (default `bench/`), `--check` (verify only). `--reuse`
-and `--compare` accept labels or paths to `.tsv` files. Works from any
-directory. Needs only bash, coreutils (`taskset`, `sha256sum`) and the stock
-Lua; GNU `/usr/bin/time` is used by `--check` for peak RSS if present.
+`--suite S` (repeatable or comma-separated: core, ext, validation, all),
+`--jobs N` (default 4), `--cpus LIST` (default `2,4,6,12,14,0,8,10`: one
+logical CPU per physical P-core; the first N are used), `--cpu C` (= `--jobs
+1 --cpus C`, the old behaviour), `--metric cycles|wall` (default cycles),
+`--dir DIR` (one suite named after DIR instead of `--suite`), `--check`
+(verify only). `--reuse` and `--compare` accept labels or paths to `.tsv`
+files. Works from any directory. Needs bash 5.1+, coreutils (`taskset`,
+`sha256sum`), a C compiler (for `bench/lib/runperf.c`, built on first use)
+and the stock Lua; GNU `/usr/bin/time` is used by `--check` for peak RSS if
+present.
 
 What a run does:
 
-1. Pins itself (and so every engine) to CPU C with `taskset`.
+1. Runs up to `--jobs` benchmarks at the same time, each in a process pinned
+   to its own physical P-core (never both hyperthread siblings).
 2. For each benchmark, runs `--runs` rounds; a round runs every engine once,
    in `engines.conf` order. Interleaving matters: a transient disturbance
-   (another process on the hyperthread sibling, say) then costs one sample of
-   each engine instead of all samples of one engine; with all runs of an
-   engine back to back, one cell came out 27% slow in a test (see Noise).
-3. Times every run (wall clock, `$EPOCHREALTIME` around fork+exec+wait; the
-   overhead is ~35 µs more than hyperfine's) and verifies every run: exit
-   status 0, exactly one non-empty output line, byte-identical across engines
-   and across runs. Any failure aborts the whole run with a non-zero exit and
-   writes no results. There is no per-benchmark warmup run: measured, the
-   first run of a benchmark is as fast as the others (mean deviation from the
-   median -0.01% over 66 cells); only the very first benchmark of a run gets
-   one untimed round, to wake the CPU up.
+   then costs one sample of each engine instead of all samples of one engine.
+3. Measures every run and verifies every run: exit status 0, exactly one
+   non-empty output line, byte-identical across engines and runs (and equal
+   to the `--reuse` reference). Any failure aborts the whole run with a
+   non-zero exit and writes no results. The first benchmark on each CPU gets
+   one untimed round, to wake the core up.
+   With `--metric cycles` each run goes through `bench/.build/runperf`, which
+   counts the run's user-mode cycles and instructions (the counters of `perf
+   stat -e cycles:u,instructions:u`, opened directly with perf_event_open so
+   no perf process adds ~5 ms of startup to the wall time) and its wall time.
+   If the counters cannot be opened (perf_event_paranoid > 2) it warns and
+   falls back to wall time. With `--metric wall` runs are timed by the shell
+   (`$EPOCHREALTIME` around fork+exec+wait) as before.
 4. Writes `bench/results/LABEL.tsv` and `bench/results/LABEL.md` (printed to
-   stdout), and the total wall time.
+   stdout): one table per suite with its geomean row, and (with several
+   suites) a table of per-suite and overall geomeans. Prints the total wall
+   time.
 
 `--check` runs one untimed round per benchmark (under GNU time, for peak RSS)
 and reports every failure instead of stopping at the first.
+
+Measured cost (i9-14900K, default `--runs 3`, 44 programs = 12 core + 20 ext
++ 12 validation): dev loop (`--engines qlua-jit --reuse REF`) 2.8 s for core
++ ext, 4.0 s with validation; full five-engine run of all three suites 36 s;
+core alone with five engines 11-14 s (39 s with `--jobs 1`).
+
+### Parallel jobs and the cycle metric (measured)
+
+Core suite, five engines, `--jobs 1` (twice), 2, 4, 6; each cell's min
+compared with the first `--jobs 1` run:
+
+| run | wall: median abs. cell diff | cycles: median abs. cell diff | worst geomean-ratio drift, wall | worst geomean-ratio drift, cycles |
+|:---|---:|---:|---:|---:|
+| jobs 1 (repeat) | 0.47% | 0.26% | 1.4% | 0.95% |
+| jobs 2 | 0.68% | 0.14% | 1.8% | 0.5% |
+| jobs 4 | 0.92-0.97% | 0.19-0.26% | 3.8% | 1.7% |
+| jobs 6 | 0.82% | 0.18% | 2.4% (one cell +106%) | 0.9% |
+
+- No turbo drop up to 4 jobs on this machine: cycles/wall stayed at 5.54-5.57
+  GHz for jobs 1, 2 and 4.
+- Time sharing: in the jobs-6 run one CPU was shared with another process;
+  `binarytrees` took 2x the wall time on every engine, but the same cycles
+  (within 1%). Cycles only count while the program runs.
+- Shared memory system: `sieve` (up to 122 MB) is bimodal per process on
+  PUC-based engines (1.57 vs 1.96 Gcycles, +25%, in cycles and in wall time
+  alike); with 4 jobs both jobs-4 runs got the slow mode on every PUC engine.
+  Most of the jobs-4 geomean drift is this one benchmark.
+- LuaJIT cells under 30 ms (`fib`, `spectralnorm`) vary by 4-8% in wall time
+  but under 1% in cycles.
+
+Choice: the default is `--jobs 4 --metric cycles` (geomeans within ~1-1.7%
+of sequential, per-cell noise 0.2%, robust to other load), for the dev loop.
+**The scoreboard stays on wall time, sequential** (`--jobs 1 --metric wall`):
+cycles:u leave out kernel time, which differs between engines. On `sieve`,
+LuaJIT spends much of its time in page faults: in cycles qlua-jit is 0.64x
+LuaJIT, in wall time 0.81x (other benchmarks agree within ~5%, and qlua vs
+stock within ~5%). Compare cycles with cycles of the same engine (before and
+after a change), not across engines; when a results file without cycle
+counts is involved, ratios fall back to wall time with a note.
 
 ### Reusing numbers (`--reuse REF`)
 
@@ -67,20 +134,22 @@ new one with a full run. A size argument (`fib:30`) is part of the row name,
 so it only matches a REF that used the same argument.
 
 Numbers are only comparable on the same machine, CPU and similar conditions;
-reuse a reference recorded recently (it takes 25 s), not one from last week.
-
-Measured cost (i9-14900K, CPU 2, default `--runs 3`): full run 24 s with
-stock, luajit-joff, luajit; 45 s with two more engines as slow as stock and
-luajit-joff (stand-ins for qlua-interp and qlua-jit). Reuse runs: luajit only
-3.3 s, an engine as slow as luajit-joff 8.9 s, one as slow as stock 12.1 s
-(`--runs 2` cuts these by a third).
+reuse a reference recorded recently (it takes ~30 s), not one from last week,
+and with the same `--metric` and `--jobs`. Rows are matched by suite and name;
+files written before suites existed are read as suite `core`.
 
 ## Reading the table
 
-- Engine columns: MIN wall-clock seconds over the runs (3 decimals).
-- `E x vs stock` = stock_time / E_time; `E x vs luajit` = luajit_time / E_time.
-  Greater than 1 means E is faster. Last row: geometric mean of each ratio
-  column. The project goal is `qlua-jit x vs luajit` geomean > 1.
+- Engine columns: MIN over the runs of millions of user-mode cycles
+  (`(Mcyc)`, metric cycles) or wall-clock seconds (`(s)`, metric wall). The
+  TSV always has the wall times (`min_s`, `times_s`), and with cycles also
+  `min_mcyc`, `median_mcyc`, `stddev_mcyc`, `mcyc_s` and `minstr` (millions
+  of instructions of the min-cycles run), and a `suite` column.
+- `E x vs stock` = stock / E; `E x vs luajit` = luajit / E.
+  Greater than 1 means E is faster. Last row of each suite table: geometric
+  mean of each ratio column; the last table has the per-suite and overall
+  geomeans. The project goal is `qlua-jit x vs luajit` geomean > 1 (wall
+  time, milestone run).
 - A trailing `~` marks a noisy cell: stddev > 5% of median. With 3 runs this
   is a coarse flag; re-run (or use `--runs 10` on that benchmark) if a
   decision depends on it.
@@ -89,6 +158,37 @@ luajit-joff (stand-ins for qlua-interp and qlua-jit). Reuse runs: luajit only
   (>1 means B is faster), per engine present in both runs, plus geomean. A
   `*` after a time means it was reused in that run, not measured.
 - The TSV keeps every run's time (`times_s`), the median and stddev.
+
+## Profiler (`bench/profile.sh`)
+
+```sh
+bench/profile.sh --ref ref             # core + ext; --suite core, or benchmark names
+```
+
+For every benchmark (never `validation`), with the JIT on: five `perf record
+-e cycles:u` runs (`--repeat`; the kernel caps sampling at 7000/s here) with
+`LUA_JIT_DUMP`, whose per-prototype item lists and `regions.txt` (tier-2 and
+recursion-tier code ranges) map JIT-code samples to their opcode or tier, and
+one `LUA_JIT_STATS=1` run. Every sample goes to one category: `interp`
+(luaV_execute), tier-1 code by opcode family (`t1.call`, `t1.table`,
+`t1.arith` = arithmetic/compare/tests/loops, `t1.move` = moves/loads/upvalues,
+`t1.other`), `t2`, `rec`, `helpers` (luaJ_h_* and JIT entry/exit), `compiler`,
+`gc`, `alloc` (lmem.c, l_alloc, libc's malloc family), `table` (ltable.c),
+`string` (lstring.c), `strlib` (lstrlib.c), `ccall` (ldo.c, lapi.c,
+lauxlib.c), `libs` (other libraries, libm), `libc` (the rest of libc: memcpy,
+strtod, ...), `other`. Lua symbols are mapped to their source file by
+scanning the `*.c` files, so the amalgamated build needs no debug info.
+
+Output (`bench/.build/profile/latest.{tsv,md}`, `--label L` to name it):
+the benchmark x category matrix (% of cycles), the per-suite means, an
+**opportunity ranking** (per category: sum over benchmarks of share x behind,
+with behind = 1 - luajit/qlua-jit from `--ref`, 0 when ahead; categories that
+cost time in many programs that are behind LuaJIT rank first), and per
+benchmark the top 5 opcodes by tier-1 executions and the tier-2 statistics
+with every rejected loop's reason and line ("why is this loop not in tier
+2"). Runs 6 benchmarks at a time on P-cores; about 6 s for 32 programs.
+Without `--ref` it picks the newest `bench/results/*.tsv` that has qlua-jit
+and luajit. Needs `perf` with perf_event_paranoid <= 2.
 
 ## Noise
 
@@ -146,7 +246,7 @@ reports (`bench/lib/report.lua`).
 
 ## Benchmark contract
 
-Each `bench/<name>.lua`:
+Each benchmark (`bench/<name>.lua`, `bench/held/<name>.lua`, `bench/validation/<name>.lua`):
 
 1. Is invoked as `<engine> bench/<name>.lua [N]`. The default N is calibrated
    so stock Lua 5.5 takes 0.30-0.45 s pinned to CPU 2

@@ -375,6 +375,7 @@ static int rec_emit (RecEm *E, RecAn *A) {
   E->rp->code = code;
   E->rp->codesize = total;
   E->rp->entry = code + E->it[E->pcitem[0]].off;
+  luaJ_dumpregion(E->L, "rec", code, total, p, 0);
   return 1;
  bad:
   luaJ_codeseal(E->L, code, total);
