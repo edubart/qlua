@@ -15,17 +15,6 @@
 #include "lua.h"
 
 
-/*
-** The copy-and-patch JIT (ljit.h) needs GCC on x86_64 and the C
-** longjmp error mechanism (compiled code has no unwind information).
-** The makefile defines LUA_USE_JIT only after probing the toolchain.
-*/
-#if defined(LUA_USE_JIT) && (defined(__cplusplus) || defined(LUAI_THROW) \
-    || !defined(__GNUC__) || defined(__clang__) || !defined(__x86_64__))
-#undef LUA_USE_JIT
-#endif
-
-
 #define l_numbits(t)	cast_int(sizeof(t) * CHAR_BIT)
 
 /*

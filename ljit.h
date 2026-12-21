@@ -90,6 +90,16 @@
 
 #if defined(LUA_USE_JIT)
 
+/*
+** The makefile defines LUA_USE_JIT only after probing the toolchain (GCC
+** on x86_64 Linux).  The JIT also needs the C longjmp error mechanism:
+** compiled code has no unwind information.
+*/
+#if defined(__cplusplus) || defined(LUAI_THROW) || !defined(__GNUC__) || \
+    defined(__clang__) || !defined(__x86_64__)
+#error "the JIT needs GCC on x86_64, compiling C with longjmp errors (build with JIT=0)"
+#endif
+
 #include <stdint.h>
 
 #include "ljit_numop.h"	/* float '+' and '*' keep their operand order */

@@ -124,19 +124,17 @@ STENCIL_CFLAGS= -std=gnu99 -O2 -fno-pic -fno-pie -mcmodel=small \
 	-fno-reorder-blocks-and-partition -march=x86-64 \
 	-Wall -Wextra -Wno-unused-parameter -Werror=attributes
 
-JIT_PROBE_SRC= __attribute__((preserve_none)) int f_(int); \
+# toolchain probe: GCC (not clang) for x86_64 Linux, with preserve_none
+# and musttail (ljit.h checks the rest: C, longjmp errors)
+JIT_PROBE_SRC= \#if defined(__clang__) || !defined(__GNUC__) || \
+	!defined(__x86_64__) || !defined(__linux__)\n\#error\n\#endif\n \
+	__attribute__((preserve_none)) int f_(int); \
 	__attribute__((preserve_none)) int g_(int x) \
 	{ __attribute__((musttail)) return f_(x); }
 
 ifeq ($(JIT),1)
-ifneq ($(findstring x86_64,$(findstring linux,$(shell $(CC) -dumpmachine))x86_64),)
-ifneq ($(findstring linux,$(shell $(CC) -dumpmachine)),)
-ifneq ($(findstring x86_64,$(shell $(CC) -dumpmachine)),)
-JIT_OK:= $(shell echo '$(JIT_PROBE_SRC)' | $(CC) -x c -c \
+JIT_OK:= $(shell printf '$(JIT_PROBE_SRC)' | $(CC) -x c -c \
 	-Werror=attributes -o /dev/null - >/dev/null 2>&1 && echo 1)
-endif
-endif
-endif
 endif
 
 ifeq ($(JIT_OK),1)
