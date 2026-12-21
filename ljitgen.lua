@@ -187,7 +187,29 @@ local function relayout (st, insns, straight)
   -- classify
   for _, ins in ipairs(I) do
     local s, b0, b1 = ins.s, code:byte(ins.s + 1), code:byte(ins.s + 2)
-    local isj = ins.mn:match("^j") or ins.mn:match("^loop") or ins.mn:match("^ret")
+    -- control transfers are recognized by their mnemonic after any prefix
+    -- ('bnd jmp', 'ds jne', 'notrack jmp', 'rex.W call'...): a prefixed
+    -- branch is no known shape, and must not pass as a plain instruction
+    local bmn = ins.mn
+    repeat
+      local m = bmn:gsub("^(%a[%w%.]*)%s+(%a)", function (p, c)
+        if p == "bnd" or p == "notrack" or p == "ds" or p == "cs" or p == "ss" or
+           p == "es" or p == "data16" or p == "addr32" or p:match("^rex") then
+          return c
+        end
+      end, 1)
+      local changed = m ~= bmn; bmn = m
+    until not changed
+    local isj = bmn:match("^j") or bmn:match("^loop") or bmn:match("^ret") or
+                bmn:match("^call") or bmn:match("^xbegin")
+    -- a PC-relative operand with no relocation refers to this very code
+    -- (a local label: computed goto, ...); it would be stale once moved
+    if #ins.rel == 0 and (bmn:match("%(%%rip%)") or
+                          (isj and not bmn:match("%*") and not bmn:match("^ret") and
+                           (bmn:match("^call") or bmn:match("^xbegin")))) then
+      return false
+    end
+    if isj and bmn ~= ins.mn then return false end  -- prefixed branch
     local function holerel (at)
       local r = ins.rel[1]
       if #ins.rel == 1 and r.offset == s + at and r.target == "HOLE" and
@@ -231,7 +253,7 @@ local function relayout (st, insns, straight)
       ins.term = true
     elseif b0 == 0x0f and b1 == 0x0b then
       ins.term = true
-    elseif isj then
+    elseif isj and not bmn:match("^call") then
       return false  -- unknown branch shape
     end
     if ins.dst then
@@ -400,7 +422,8 @@ local function relayout (st, insns, straight)
     return ins.len
   end
   for p = 1, 2 do for _, e in ipairs(parts[p]) do e.part = p end end
-  for _ = 1, 100 do
+  local converged = false
+  for _ = 1, #parts[1] + #parts[2] + 1 do  -- each round grows a branch
     local o = 0
     for p = 1, 2 do
       if p == 2 then hsize = o end
@@ -421,8 +444,9 @@ local function relayout (st, insns, straight)
         end
       end
     end
-    if not grew then break end
+    if not grew then converged = true; break end
   end
+  if not converged then return false end
   -- encode
   local out, nrel = {}, {}
   for p = 1, 2 do

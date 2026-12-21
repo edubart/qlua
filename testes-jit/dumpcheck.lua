@@ -1,0 +1,193 @@
+--[[
+** testes-jit/dumpcheck.lua -- checks the final machine code of compiled
+** functions dumped with LUA_JIT_DUMP=dir (ljit.c 'dumpcode')
+**
+** usage: lua dumpcheck.lua [-v] DIR
+**
+** For every dumped function: decodes its code with objdump (binary mode)
+** and checks, mechanically:
+**  * every item's main part and cold part starts at an instruction
+**    boundary, and the code ends at one (nothing straddles an item);
+**  * the bytes between items are the backend's NOP padding (loop heads)
+**    and nothing else lies outside the items;
+**  * every direct jump or call lands either inside the item it belongs
+**    to (its main or cold part, or the address right after its main part
+**    when its final jump was stripped), at the start of an item (a code
+**    hole), on a helper or on a veneer of the arena's first page; never
+**    in the middle of an instruction;
+**  * every RIP-relative operand points into the function's data block,
+**    its own code, the arena's first page (rodata) or a helper/core
+**    symbol.
+--]]
+
+local verbose = arg[1] == "-v"
+local dir = verbose and arg[2] or arg[1]
+if not dir then io.stderr:write("usage: lua dumpcheck.lua [-v] DIR\n"); os.exit(2) end
+
+local nerr, nfun, nins, nbr = 0, 0, 0, 0
+local function err (fn, fmt, ...)
+  nerr = nerr + 1
+  if nerr <= 50 then io.stderr:write("dumpcheck: ", fn, ": ", string.format(fmt, ...), "\n") end
+end
+
+local NOPS = {
+  "\x90", "\x66\x90", "\x0f\x1f\x00", "\x0f\x1f\x40\x00", "\x0f\x1f\x44\x00\x00",
+  "\x66\x0f\x1f\x44\x00\x00", "\x0f\x1f\x80\x00\x00\x00\x00",
+  "\x0f\x1f\x84\x00\x00\x00\x00\x00", "\x66\x0f\x1f\x84\x00\x00\x00\x00\x00",
+}
+local function nops (n)
+  local t = {}
+  while n > 0 do local k = math.min(n, 9); t[#t + 1] = NOPS[k]; n = n - k end
+  return table.concat(t)
+end
+
+local function s8 (b) return b >= 128 and b - 256 or b end
+
+local p = io.popen("ls '" .. dir .. "'")
+local files = {}
+for l in p:lines() do local b = l:match("^(.*)%.txt$"); if b then files[#files + 1] = b end end
+p:close()
+table.sort(files)
+
+for _, base in ipairs(files) do
+  local fn = base
+  local tf = io.open(dir .. "/" .. base .. ".txt"); local txt = tf:read("a"); tf:close()
+  local bf = io.open(dir .. "/" .. base .. ".bin", "rb")
+  if not bf then goto continue end
+  local code = bf:read("a"); bf:close()
+  nfun = nfun + 1
+  do
+    local src, caddr, csz, daddr, dsz, arena, page =
+      txt:match("^(.-) code 0x(%x+) size (%d+) data 0x(%x+) size (%d+) arena 0x(%x+) page (%d+)\n")
+    if not caddr then err(fn, "bad header"); goto continue end
+    fn = base .. " (" .. src .. ")"
+    caddr, daddr, arena = tonumber(caddr, 16), tonumber(daddr, 16), tonumber(arena, 16)
+    dsz, page = tonumber(dsz), tonumber(page)
+    local cend = caddr + #code
+    local helpers = {}
+    for h, real in txt:gmatch("\nhelper 0x(%x+) 0x(%x+)") do
+      helpers[tonumber(h, 16)] = true; helpers[tonumber(real, 16)] = true
+    end
+    local items = {}
+    for line in txt:gmatch("[^\n]+") do
+      local off, size, coff, csize, rest = line:match("^%s*(%x+)%s+(%d+) cold%s+(%x+)%s+(%d+)  (.*)$")
+      if off then
+        items[#items + 1] = { off = tonumber(off, 16), size = tonumber(size),
+                              coff = tonumber(coff, 16), csize = tonumber(csize), what = rest }
+      end
+    end
+    -- decode
+    local bin = dir .. "/" .. base .. ".bin"
+    local pp = io.popen(string.format("objdump -D -b binary -m i386:x86-64 -w --no-show-raw-insn "
+                                      .. "--adjust-vma=0x%x '%s' 2>/dev/null", caddr, bin))
+    local I, at = {}, {}
+    for line in pp:lines() do
+      local a, mn = line:match("^%s*(%x+):\t(.*)$")
+      if a then
+        local x = { a = tonumber(a, 16), mn = mn }
+        I[#I + 1] = x; at[x.a - caddr] = x
+      end
+    end
+    pp:close()
+    for k, x in ipairs(I) do x.len = (I[k + 1] and I[k + 1].a or cend) - x.a end
+    nins = nins + #I
+    -- owner item of every byte; boundaries
+    local owner = {}
+    local starts = {}
+    for idx, it in ipairs(items) do
+      if it.size > 0 then
+        starts[it.off] = true
+        if not at[it.off] then err(fn, "item %d (%s) main part at %x is not an instruction boundary", idx, it.what, it.off) end
+        for o = it.off, it.off + it.size - 1 do
+          if owner[o] then err(fn, "items %d and %d overlap at %x", owner[o], idx, o); break end
+          owner[o] = idx
+        end
+      else
+        starts[it.off] = true
+      end
+      if it.csize > 0 then
+        if not at[it.coff] then err(fn, "item %d (%s) cold part at %x is not an instruction boundary", idx, it.what, it.coff) end
+        for o = it.coff, it.coff + it.csize - 1 do
+          if owner[o] then err(fn, "items %d and %d overlap at %x", owner[o], idx, o); break end
+          owner[o] = idx
+        end
+      end
+    end
+    -- padding: between consecutive main parts, NOPs only
+    local prevend = 0
+    for idx, it in ipairs(items) do
+      if it.off > prevend then
+        local pad = code:sub(prevend + 1, it.off)
+        if pad ~= nops(it.off - prevend) or it.off - prevend > 15 then
+          err(fn, "bytes %x..%x before item %d are not the NOP padding", prevend, it.off, idx)
+        end
+        if not at[prevend] then err(fn, "padding at %x is not an instruction boundary", prevend) end
+        for o = prevend, it.off - 1 do owner[o] = owner[o] or -1 end
+      elseif it.off < prevend then
+        err(fn, "item %d at %x overlaps the previous one (ends %x)", idx, it.off, prevend)
+      end
+      prevend = it.off + it.size
+    end
+    for o = 0, #code - 1 do
+      if not owner[o] then err(fn, "byte %x belongs to no item", o); break end
+    end
+    -- branches and RIP-relative operands
+    for _, x in ipairs(I) do
+      local o = x.a - caddr
+      local b0, b1 = code:byte(o + 1), code:byte(o + 2)
+      local tgt
+      if b0 == 0xe8 and x.len == 5 or b0 == 0xe9 and x.len == 5 then
+        tgt = x.a + 5 + string.unpack("<i4", code, o + 2)
+      elseif b0 == 0xeb and x.len == 2 or (b0 >= 0x70 and b0 <= 0x7f and x.len == 2) then
+        tgt = x.a + 2 + s8(b1)
+      elseif b0 == 0x0f and b1 >= 0x80 and b1 <= 0x8f and x.len == 6 then
+        tgt = x.a + 6 + string.unpack("<i4", code, o + 3)
+      elseif x.mn:match("^j") and not x.mn:match("%*") or x.mn:match("^loop") then
+        err(fn, "unexpected branch form at %x: %s", o, x.mn)
+      elseif x.mn:match("^call") and not x.mn:match("%*") then
+        err(fn, "unexpected call form at %x: %s", o, x.mn)
+      end
+      local me = owner[o]
+      if me == -1 and not x.mn:match("^nop") and not x.mn:match("^xchg%s+%%ax,%%ax") then
+        err(fn, "non-NOP instruction in padding at %x: %s", o, x.mn)
+      end
+      if tgt then
+        nbr = nbr + 1
+        local t = tgt - caddr
+        if tgt >= caddr and tgt < cend then
+          local it = items[me] or { off = -1, size = 0, coff = -1, csize = 0 }
+          local inown = (t >= it.off and t < it.off + it.size) or
+                        (t >= it.coff and t < it.coff + it.csize) or
+                        t == it.off + it.size  -- stripped tail
+          if not at[t] then
+            err(fn, "branch at %x lands inside an instruction (%x)", o, t)
+          elseif not inown and not starts[t] then
+            err(fn, "branch at %x (item %s) lands at %x, neither its own code nor an item start",
+                o, tostring(me), t)
+          end
+        elseif tgt == cend and items[me] and t == items[me].off + items[me].size then
+          -- (cannot happen: main parts are followed by cold parts)
+          err(fn, "branch at %x to the end of the code", o)
+        elseif not helpers[tgt] and not (tgt >= arena and tgt < arena + page) then
+          err(fn, "branch at %x leaves the function to %x (not a helper or veneer)", o, tgt)
+        end
+      end
+      local rip = x.mn:match("%(%%rip%)") and x.mn:match("# 0x(%x+)")
+      if rip then
+        local r = tonumber(rip, 16)
+        if not ((r >= daddr and r < daddr + dsz) or (r >= caddr and r < cend) or
+                (r >= arena and r < arena + page) or helpers[r]) then
+          -- core data symbol (e.g. a luaX_ table): allow only near a helper
+          local near = false
+          for h in pairs(helpers) do if math.abs(h - r) < (64 << 20) then near = true; break end end
+          if not near then err(fn, "RIP-relative operand at %x points to %x", o, r) end
+        end
+      end
+    end
+  end
+  ::continue::
+end
+
+io.stderr:write(string.format("dumpcheck: %d functions, %d instructions, %d direct branches, %d errors\n",
+                              nfun, nins, nbr, nerr))
+os.exit(nerr == 0 and 0 or 1, true)

@@ -57,3 +57,23 @@ Outputs: `.build/stockdiff/<case>.{ref,<mode>}`.  Known GC-timing-sensitive case
 `fuzzgen_call.lua SEED [N]` generates call-shape programs (fixed/vararg/self/tail/method/`__call`/C/intrinsic
 callees, adjustments, B=0 chains, pcall, coroutines yielding in callees, getinfo); run each under the stock
 binary and `./lua` and compare.
+
+## Machine-code verifiers
+
+- `stencilcheck.lua HEADER.h base:OBJ.o ...` (run by `gate.sh` on every
+  built config, ~1 s): proves that the stencils ljitgen re-laid out and
+  packed into `ljit_stencils.h` are the programs GCC compiled.  Decodes
+  the objects (`objdump -d`) and the generated code blob (`objdump -D -b
+  binary`) and checks a bisimulation from the entry (same non-branch
+  bytes and relocations, same conditions or inverted ones with swapped
+  successors, same holes), instruction boundaries at the main/cold split,
+  `tail_hole`, rodata placement, and no unrelocated PC-relative operand
+  in moved code.  Every stencil is read through the shared code/relocation
+  storage, so sharing is checked too.  Seeded ljitgen bugs (wrong
+  condition, off-by-one displacement, dropped relocation, wrong tail,
+  wrong sharing key) all fail it.
+- `dumpcheck.lua DIR` checks code dumped with `LUA_JIT_DUMP=DIR` (files
+  `<pid>-<n>.bin/.txt`): item and cold-part boundaries, NOP-only loop
+  padding, every direct jump/call landing in its own item, at an item
+  start, on a helper or a veneer, and RIP-relative operands.  Slow on big
+  corpora (one objdump per function): sample.
