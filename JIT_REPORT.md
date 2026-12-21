@@ -74,6 +74,7 @@ Geomean ratios over the 12 benchmarks. A ratio above 1 means qlua is faster. "wi
 | M9 perf round 4 | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off); gate --full ALL PASS | 1.09 | 2.92 | 2.12 | 0.60 | 3 |
 | M8 tier 2 v2 | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off); gate --full ALL PASS | — | 3.13 | 2.27 | 0.64 | 4 |
 | M10 perf round 5 | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off); gate --full ALL PASS | 1.15 | 3.36 | 2.43 | 0.69 | 4 |
+| M11 tier 2 v3 | 2026-12-20 | HEAD of this entry | `_port` final OK (JIT off, thr0, exit stress, tier 2 off); gate --full ALL PASS | 1.18 | 3.60 | 2.61 | 0.74 | 4 |
 
 Gap to close: LuaJIT (JIT on) is 4.88x faster than stock (geomean), and `luajit -joff` is 1.38x faster. qlua-jit must beat 4.88x vs stock to reach the goal. qlua-interp's bar is 1.38x.
 
@@ -445,3 +446,40 @@ Notes:
 - The interpreter with the JIT off is back to 1.15x stock on geomean (strings 1.83x, json 1.52x, binarytrees 1.49x); fib is 0.94x and richards 0.97x.
 - A per-site callee cache for non-self Lua calls was analysed and not built: a sound version needs as many loads as it removes.
 - richards is now dominated by table stencils: `GETFIELD` 31%, `SELF` 20%, `SETFIELD` 8% of samples.
+
+### M11 — tier 2, third version (2026-12-20)
+
+Source: `bench/results/m11-tier2-v3.md` (min of 5 runs; taken with six other agents working, load average about 12).
+
+| bench | stock (s)* | luajit-joff (s)* | luajit (s)* | qlua-interp (s) | qlua-jit (s) | luajit-joff x vs stock | luajit x vs stock | qlua-interp x vs stock | qlua-jit x vs stock | stock x vs luajit | luajit-joff x vs luajit | qlua-interp x vs luajit | qlua-jit x vs luajit |
+|:---|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| binarytrees | 0.389 | 0.238 | 0.153 | 0.251 | 0.119 | 1.64 | 2.53 | 1.55 | 3.26 | 0.39 | 0.65 | 0.61 | 1.29 |
+| closures | 0.301 | 0.198 | 0.125 | 0.268 | 0.109 | 1.52 | 2.42 | 1.12 | 2.77 | 0.41 | 0.63 | 0.47 | 1.15 |
+| fannkuch | 0.299 | 0.243 | 0.065 | 0.295 | 0.093 | 1.23 | 4.56 | 1.01 | 3.21 | 0.22 | 0.27 | 0.22 | 0.70 |
+| fib | 0.316 | 0.241 | 0.030 | 0.335 | 0.085 | 1.31 | 10.71 | 0.94 | 3.72 | 0.09 | 0.12 | 0.09 | 0.35 |
+| heapsort | 0.292 | 0.234 | 0.107 | 0.283 | 0.117 | 1.25 | 2.72 | 1.03 | 2.49 | 0.37 | 0.46 | 0.38 | 0.91 |
+| json | 0.301 | 0.269 | 0.185 | 0.199 | 0.141 | 1.12 | 1.63 | 1.52 | 2.13 | 0.61 | 0.69 | 0.93 | 1.31 |
+| mandelbrot | 0.310 | 0.183 | 0.034 | 0.277 | 0.043 | 1.69 | 9.05 | 1.12 | 7.15 | 0.11 | 0.19 | 0.12 | 0.79 |
+| nbody | 0.304 | 0.183 | 0.025 | 0.276 | 0.067 | 1.66 | 12.34 | 1.10 | 4.55 | 0.08 | 0.13 | 0.09 | 0.37 |
+| richards | 0.314 | 0.218 | 0.045 | 0.304 | 0.090 | 1.44 | 7.06 | 1.03 | 3.50 | 0.14 | 0.20 | 0.15 | 0.50 |
+| sieve | 0.301 | 0.280 | 0.103 | 0.272 | 0.130 | 1.07 | 2.92 | 1.11 | 2.32 | 0.34 | 0.37 | 0.38 | 0.79 |
+| spectralnorm | 0.443 | 0.335 | 0.018 | 0.444 | 0.042 | 1.32 | 24.79 | 1.00 | 10.45 | 0.04 | 0.05 | 0.04 | 0.42 |
+| strings | 0.296 | 0.201 | 0.121 | 0.157 | 0.097 | 1.47 | 2.44 | 1.88 | 3.05 | 0.41 | 0.60 | 0.77 | 1.25 |
+| **geomean** |  |  |  |  |  | **1.38** | **4.88** | **1.18** | **3.60** | **0.20** | **0.28** | **0.24** | **0.74** |
+
+nbody went from 0.106 s to 0.067 s (LuaJIT 0.025 s) and spectralnorm from 0.052 s to 0.042 s (LuaJIT 0.018 s). Geomean versus LuaJIT: 0.69x to 0.74x.
+
+What changed in tier 2:
+
+- Spilling: when a loop has more values than registers, the most used get registers and the rest stay typed in their Lua slots, read directly as memory operands. One register per class becomes scratch. heapsort's sift loop (7 integers) and nbody's inner loop (13 floats) now compile.
+- Loop nests: an integer `for` loop wholly inside a region is part of the region, and a region can be entered at its `FORPREP`, not only at a back-edge. nbody's `advance()` i/j nest is one region, entered once per call.
+- Typed field access: `GETFIELD`/`SETFIELD`/`GETTABUP`/`SETTABUP` with constant keys load and store numbers on registers, sharing tier 1's per-site node cache. `math.sqrt`, `floor` and `abs` are computed register to register.
+- A region whose instructions are more than two thirds write-back and reload overhead is rejected (it measured 33% slower on nbody before typed fields landed). A region disabled by repeated deopts is recompiled later with a growing cool-down.
+
+Correctness, from the merge-and-break pass (all found before merging to `jit`):
+
+- Fixed, predates this round: when an inlined call's argument came from a slot still in memory, the argument mover read the slot's type before the guard that loads it, and could pick the float register for a value the guard then loaded as an integer. The fuzzer found it (seed 13) as a rejected region; with a float register also live it would have stored a stale value.
+- Fixed: spilled destinations in the new field and intrinsic lowering produced a missing-stencil rejection (a lost speedup, not a wrong answer).
+- 8,000 tier-2 fuzz seeds (the generator now emits loop nests and wide loops), 139 differential cases, the full gate and the upstream suite pass.
+
+Known cost, not fixed: a loop that tier 2 rejects for good still runs a probing back-edge stencil (about 9 extra instructions per iteration) and is retried. closures executes 5.5% more instructions with tier 2 on than off for this reason; json is about 3% slower in cycles. Cycle counts with tier 2 on versus off: mandelbrot 235M vs 555M, fannkuch 516M vs 544M, heapsort 654M vs 682M, json 798M vs 774M.
