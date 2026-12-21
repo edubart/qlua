@@ -193,8 +193,7 @@ typedef struct JitCtx {
   _(INTR2, "intr2")        /* CALL intrinsic string.byte(s, i) only */  \
   _(SELFCALL, "selfcall")  /* CALL: self-call fast path */  \
   _(VARARG, "vararg")      /* inline VARARGPREP/VARARG */  \
-  _(EQK, "eqk")            /* EQK variants by constant type */  \
-  _(ALIGN, "align")        /* loop-head alignment */
+  _(EQK, "eqk")            /* EQK variants by constant type */
 #define JIT_OFF_BIT(n,s)	JIT_OFF_##n##_,
 enum { JIT_OFF_LIST(JIT_OFF_BIT) JIT_OFF_N_ };
 #undef JIT_OFF_BIT

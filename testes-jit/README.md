@@ -79,7 +79,7 @@ binary and `./lua` and compare.
   `ljit.c`/`ljit_r_*.c`, no match of a tier-2 `stidx` format) and fails
   if there is any.
 - `dumpcheck.lua DIR` checks code dumped with `LUA_JIT_DUMP=DIR` (files
-  `<pid>-<n>.bin/.txt`): item and cold-part boundaries, NOP-only loop
-  padding, every direct jump/call landing in its own item, at an item
+  `<pid>-<n>.bin/.txt`): item and cold-part boundaries, contiguous
+  items, every direct jump/call landing in its own item, at an item
   start, on a helper or a veneer, and RIP-relative operands.  Slow on big
   corpora (one objdump per function): sample.

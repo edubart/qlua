@@ -8,8 +8,8 @@
 ** and checks, mechanically:
 **  * every item's main part and cold part starts at an instruction
 **    boundary, and the code ends at one (nothing straddles an item);
-**  * the bytes between items are the backend's NOP padding (loop heads)
-**    and nothing else lies outside the items;
+**  * the main parts of the items are contiguous and nothing lies outside
+**    the items;
 **  * every direct jump or call lands either inside the item it belongs
 **    to (its main or cold part, or the address right after its main part
 **    when its final jump was stripped), at the start of an item (a code
@@ -28,17 +28,6 @@ local nerr, nfun, nins, nbr = 0, 0, 0, 0
 local function err (fn, fmt, ...)
   nerr = nerr + 1
   if nerr <= 50 then io.stderr:write("dumpcheck: ", fn, ": ", string.format(fmt, ...), "\n") end
-end
-
-local NOPS = {
-  "\x90", "\x66\x90", "\x0f\x1f\x00", "\x0f\x1f\x40\x00", "\x0f\x1f\x44\x00\x00",
-  "\x66\x0f\x1f\x44\x00\x00", "\x0f\x1f\x80\x00\x00\x00\x00",
-  "\x0f\x1f\x84\x00\x00\x00\x00\x00", "\x66\x0f\x1f\x84\x00\x00\x00\x00\x00",
-}
-local function nops (n)
-  local t = {}
-  while n > 0 do local k = math.min(n, 9); t[#t + 1] = NOPS[k]; n = n - k end
-  return table.concat(t)
 end
 
 local function s8 (b) return b >= 128 and b - 256 or b end
@@ -113,16 +102,11 @@ for _, base in ipairs(files) do
         end
       end
     end
-    -- padding: between consecutive main parts, NOPs only
+    -- consecutive main parts are contiguous
     local prevend = 0
     for idx, it in ipairs(items) do
       if it.off > prevend then
-        local pad = code:sub(prevend + 1, it.off)
-        if pad ~= nops(it.off - prevend) or it.off - prevend > 15 then
-          err(fn, "bytes %x..%x before item %d are not the NOP padding", prevend, it.off, idx)
-        end
-        if not at[prevend] then err(fn, "padding at %x is not an instruction boundary", prevend) end
-        for o = prevend, it.off - 1 do owner[o] = owner[o] or -1 end
+        err(fn, "bytes %x..%x before item %d belong to no item", prevend, it.off, idx)
       elseif it.off < prevend then
         err(fn, "item %d at %x overlaps the previous one (ends %x)", idx, it.off, prevend)
       end
@@ -148,9 +132,6 @@ for _, base in ipairs(files) do
         err(fn, "unexpected call form at %x: %s", o, x.mn)
       end
       local me = owner[o]
-      if me == -1 and not x.mn:match("^nop") and not x.mn:match("^xchg%s+%%ax,%%ax") then
-        err(fn, "non-NOP instruction in padding at %x: %s", o, x.mn)
-      end
       if tgt then
         nbr = nbr + 1
         local t = tgt - caddr

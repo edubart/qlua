@@ -41,7 +41,6 @@ VARIANTS=(
   "selfcall|env|LUA_JIT_OFF=selfcall"
   "vararg|env|LUA_JIT_OFF=vararg"
   "eqk|env|LUA_JIT_OFF=eqk"
-  "align|env|LUA_JIT_OFF=align"
   "ncache|build|-DJIT_ABL_NONCACHE"
   "class|build|-DJIT_ABL_NOCLASS"
   "array|build|-DJIT_ABL_NOARRAY"
