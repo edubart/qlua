@@ -19,6 +19,7 @@ Geomean ratios, wall time. Above 1 means qlua is faster.
 |:---|:---|---:|---:|---:|---:|---:|---:|
 | before cleanup (M17) | 2026-12-20 | 1.18 | 2.42 | 0.77 | 0.55 | 0.66 | 0.64 |
 | after cleanup (M18) | 2026-12-21 | 1.08 | 2.03 | 0.55 | 0.49 | 0.59 | 0.53 |
+| round R1 | 2026-12-21 | 1.08 | 2.09 | 0.56 | 0.51 | 0.61 | 0.55 |
 
 Reference points: LuaJIT is 3.81x stock over the 44 programs (core 4.96x, ext 3.84x, validation 2.88x); LuaJIT's interpreter alone is 1.42x stock.
 
@@ -50,16 +51,15 @@ Method: every run's output is checked against the other engines. `bench/run.sh` 
 
 ## Difference from upstream Lua 5.5.1
 
-`git diff --numstat febad3d2` over upstream files: +186 / -4 lines in 9 files.
+`git diff --numstat febad3d2` over upstream files: +200 / -4 lines in 8 files (`lua.c` and `onelua.c` are byte-identical to upstream).
 
 | file | lines | what |
 |:---|---:|:---|
 | `lvm.c` | +74 | JIT entry, return and back-edge hooks; the dispatch attribute |
-| `makefile` | +65 / -4 | JIT probe, stencil rules, generator step, extra objects |
+| `makefile` | +83 / -4 | JIT probe, stencil rules, generator step, extra objects, allocator switch |
 | `lfunc.c`, `lstate.c` | +10 each | create and free JIT data |
 | `lmathlib.c`, `lstrlib.c` | +7, +5 | function identities for the inline builtins |
 | `lstate.h`, `lobject.h` | +6, +5 | three fields |
-| `lua.c` | +4 | allocator hook (goes to zero when the new allocator lands, see below) |
 
 With `LUA_USE_JIT` undefined, every upstream `.c` file preprocesses to the same tokens as upstream except the attribute. `make JIT=0` builds the plain interpreter.
 
@@ -90,9 +90,30 @@ Measured by ablation on the 32 studied programs before removal:
 
 Two real bugs found by an earlier audit were in the reverted runtime code (a crash in a `table.concat` fast path and heap corruption in the pool allocator).
 
+## Round R1 (2026-12-21)
+
+Three tier-1 tracks plus the allocator. Each mechanism was measured on and off over core+ext and kept only if it met the breadth rule. Results: `bench/results/r1.md` (cycles), `r1-wall.md`, profile in `r1-profile.md`.
+
+Kept:
+
+- Method calls on strings (`s:sub(...)`, `s:byte(...)`): the lookup through the string metatable is cached per site and verified on every use. Gain on ext +2.6%: lcs +24%, csv +9%, lzw +7%, raytrace +3%.
+- New string keys stored inline when the key's main position is free and no `__newindex` applies. Gain on ext +2.3%: raytrace +17%, listrec +9%, funcs +6%, eventsim +4%, havlak +5%.
+- Allocator: the standalone interpreter now uses srpmalloc, the single-threaded rpmalloc fork from Nelua, vendored under `rpmalloc/` and linked into the `lua` executable only (`liblua.a` and `luaL_newstate` keep the stock allocator; `lua.c` and `onelua.c` are byte-identical to upstream). Six bugs were fixed in srpmalloc and it was tuned for Lua, each as its own commit; the full patch against the Nelua original is `rpmalloc/srpmalloc-changes.patch`. Speed equals the previous pool; peak memory is about 5-8% higher. `make RPMALLOC=0` builds without it.
+- Test infrastructure: `testes-jit/mutate.sh` runs every registered mutation point (53 now) and fails if one survives; `fuzzgen_spec.lua` generates programs meant to break speculation.
+
+Reverted at integration, with their numbers:
+
+- Inline `==` for two different tables: only rbtree gained (+7%).
+- Counting backward conditional jumps so that `repeat ... until` loops in a function entered once get compiled: minivm 1.62x faster, nothing else moved, and it needs 7 lines in `lvm.c`. This is a gap in when code gets compiled, not a benchmark-specific path, so it is listed under "Decisions for the owner".
+- A shorter path for calls to C functions: about 30 of 240 instructions per call, +0.35% geomean, and coroutines 6.6% slower.
+
+## Decisions for the owner
+
+- `repeat ... until` loops (and other loops closed by a conditional jump) in a function that is entered once are never compiled. The fix was built and tested (branch `parked/r1-loop-eq-osr`) and reverted under the breadth rule because one program of 44 shows the problem. It costs 7 guarded lines in `lvm.c`.
+- The string-library fast paths removed in the cleanup were worth about 4% geomean (strings, json). They can come back only as edits to `lstrlib.c` or as a second implementation of library semantics on the JIT side; both were judged against the rules so far.
+
 ## Open items
 
-- Allocator: the standalone interpreter is moving to srpmalloc (the single-threaded rpmalloc fork from Nelua), vendored under `rpmalloc/` and linked into the `lua` executable only. Six bugs were fixed in it and it was tuned for Lua; the patch against the Nelua original is kept as separate commits. `lua.c` becomes byte-identical to upstream.
 - Second tier: a slot-canonical specializing tier ("tier S") is being built in new files. It keeps every value in its Lua slot and uses compile-time facts about slot types and table layout to skip checks. A failed guard continues in tier-1 code at the same instruction with nothing to write back.
 - Loops closed by a conditional jump (`repeat ... until`) in a function entered once are never compiled.
 - With the JIT off the interpreter needs more C stack than stock in deep C-boundary nesting; not yet re-measured after the build went back to per-file.
