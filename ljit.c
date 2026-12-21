@@ -732,6 +732,8 @@ static int64_t khash (const Proto *p, int idx) {
 }
 
 
+LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);  /* ljit_r_intr.c */
+
 /* value of value/data hole 'h' for the instruction at 'pc' */
 static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
   const Proto *p = C->J.p;
@@ -773,6 +775,8 @@ static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
     case JIT_HOLE_KAX: return (uint64_t)(uintptr_t)kslot(jp, p, ax);
     case JIT_HOLE_T2REF: return luaJ_t2_ref(C->J.t2, pc);
     case JIT_HOLE_MUT: return luaJ_muthole;
+    case JIT_HOLE_CFN:
+      return (uint64_t)(uintptr_t)luaJ_intr_cfn(C->J.pcinfo[pc].st);
     case JIT_HOLE_NCACHE:
       return (uint64_t)(uintptr_t)(jp->data + C->ksize) +
              (uint64_t)pc * JIT_NCACHE_N * sizeof(uint32_t);

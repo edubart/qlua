@@ -1,4 +1,4 @@
--- string.byte(s, i) computed inline by compiled calls (CALL__intr2):
+-- string.byte(s, i) computed inline by compiled calls (CALL__ibyte):
 -- positions in and out of range at both ends (0, len, len + 1, -len,
 -- -len - 1, extreme integers), the method form, long strings, embedded
 -- zeros and high bytes, arguments that need coercion (number subject,
@@ -67,4 +67,15 @@ case("strbyte.loop", function(it)
   local sum = 0
   for i = -5, #s + 5 do sum = sum + (byte(s, i) or 1000) end
   return sum
+end)
+-- a site named 'byte' whose callee is another C function of two
+-- arguments: the identity guard sends it to the real call
+case("strbyte.ident", function(it)
+  local t = {}
+  for _, g in ipairs{string.rep, string.byte, math.max, string.sub} do
+    local byte = g
+    local r = byte("abc", 1 + it % 3)
+    t[#t + 1] = tostring(r)
+  end
+  return table.concat(t, " ")
 end)

@@ -702,13 +702,6 @@ static int math_log10 (lua_State *L) {
 /* }================================================================== */
 
 
-#if defined(LUA_USE_JIT)  /* the JIT computes these inline (ljit_s_call.c) */
-LUAI_FUNC int luaJ_math_abs (lua_State *L) __attribute__((alias("math_abs")));
-LUAI_FUNC int luaJ_math_floor (lua_State *L)
-                               __attribute__((alias("math_floor")));
-LUAI_FUNC int luaJ_math_sqrt (lua_State *L) __attribute__((alias("math_sqrt")));
-#endif
-
 
 static const luaL_Reg mathlib[] = {
   {"abs", math_abs},
@@ -752,6 +745,14 @@ static const luaL_Reg mathlib[] = {
   {NULL, NULL}
 };
 
+#if defined(LUA_USE_JIT)  /* the JIT computes some of these inline */
+LUAI_DDEC(const luaL_Reg *const luaJ_mathlib;)
+LUAI_DDEF const luaL_Reg *const luaJ_mathlib = mathlib;
+LUAI_FUNC int luaJ_math_abs (lua_State *L) __attribute__((alias("math_abs")));
+LUAI_FUNC int luaJ_math_floor (lua_State *L)
+                               __attribute__((alias("math_floor")));
+LUAI_FUNC int luaJ_math_sqrt (lua_State *L) __attribute__((alias("math_sqrt")));
+#endif
 
 /*
 ** Open math library

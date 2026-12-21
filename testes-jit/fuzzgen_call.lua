@@ -62,10 +62,23 @@ F[29] = function(a, b) local f = function() return a end; return f(), b end
 F[30] = function(a) return a.x.y end
 F[31] = function(a) return (a + 1) end
 local obj = {m = function(self, a, b) return a, b, info(1) end, F = F}
+-- library functions under their own names (the inline builtins pick
+-- their sites by name, ljit_r_intr.c), as upvalues and fields
+local floor, ceil, abs, sqrt, tointeger = math.floor, math.ceil, math.abs, math.sqrt, math.tointeger
+local sin, cos, tan, asin, acos, atan = math.sin, math.cos, math.tan, math.asin, math.acos, math.atan
+local exp, log, min, max, fmod, ult = math.exp, math.log, math.min, math.max, math.fmod, math.ult
+local byte, sub, char = string.byte, string.sub, string.char
 ]])
+local NAMED = {"floor", "ceil", "abs", "sqrt", "tointeger", "sin", "cos", "tan",
+  "asin", "acos", "atan", "exp", "log", "min", "max", "fmod", "ult", "math.floor",
+  "math.ceil", "math.abs", "math.sqrt", "math.tointeger", "math.type", "math.sin",
+  "math.cos", "math.tan", "math.asin", "math.acos", "math.atan", "math.exp",
+  "math.log", "math.min", "math.max", "math.fmod", "math.ult", "byte", "sub",
+  "char", "string.byte", "string.sub", "string.char", "type", "select"}
 local NF = 31
 local ATOMS = {"1", "2", "0", "-1", "2.5", "-0.0", "0/0", "1e300", "math.mininteger", "math.maxinteger",
-  "'s'", "'abc'", "''", "nil", "true", "false", "{}", "'10'", "255", "256", "3", "-3", "2^53", "2^63"}
+  "'s'", "'abc'", "''", "nil", "true", "false", "{}", "'10'", "255", "256", "3", "-3", "2^53", "2^63",
+  "-2.5", "0.5", "7", "-7", "1/0", "-1/0", "-2^63", "'4'", "3.0", "-(0/0)"}
 local function args(depth)
   local n = R(0, 4)
   local t = {}
@@ -77,7 +90,8 @@ local function args(depth)
   return table.concat(t, ", ")
 end
 local function callee()
-  local k = R(10)
+  local k = R(12)
+  if k >= 11 then return pick(NAMED) end
   if k == 1 then return "obj:m" end
   if k == 2 then return "obj.F[" .. R(NF) .. "]" end
   if k == 3 then local i = R(NF); return "f" .. i end

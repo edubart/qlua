@@ -1,13 +1,15 @@
 /*
 ** $Id: ljit_s_intr.c $
 ** Copy-and-patch JIT: CALL variants computing standard-library functions
-** inline (string.sub, string.char, type, select)
+** inline (string.sub, string.char, string.byte, type, select, and the
+** math library's pure numeric functions)
 ** See Copyright Notice in lua.h
 **
 ** Selected by 'luaJ_select_intr' (ljit_r_intr.c) for CALLs whose callee
 ** was loaded under the function's name (a layout choice only: every
 ** variant is correct for any callee).  Each one checks the IDENTITY of
-** the light C function in the callee slot (exported by lstrlib.c),
+** the light C function in the callee slot (exported by lstrlib.c,
+** lbaselib.c, or found by name in lmathlib.c's registration array),
 ** that hooks are off, the argument types, that the real call would not
 ** need a new CallInfo nor grow the stack (precallC), and that the
 ** garbage collector would not run (the real call runs luaC_checkGC inside
@@ -26,6 +28,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
                                               StkId base, StkId ra,
                                               int nresults, void *post);
 
+LUAI_FUNC int luaJ_str_byte (lua_State *L);
 LUAI_FUNC int luaJ_str_sub (lua_State *L);
 LUAI_FUNC int luaJ_str_char (lua_State *L);
 LUAI_FUNC int luaJ_type (lua_State *L);
@@ -78,6 +81,21 @@ LUAI_FUNC int luaJ_select (lua_State *L);
 #define INTR_SLOW  \
   JIT_MUSTTAIL return luaJ_h_callslow(L, ci, base, ra,  \
                         (int)JIT_U32(NRES) - 1, JIT_ADDR(POST));
+
+/*
+** The identity guard of the math builtins: the callee is the function
+** registered under the builtin's name in lmathlib.c's 'mathlib' array
+** (hole CFN, patched by the emitter: 'luaJ_intr_cfn', ljit_r_intr.c),
+** plus the other guards of INTR_GUARD.  One mutation point for each
+** function's identity, shared ones for the others.
+*/
+#define MATH_GUARD(name,top)  \
+  (INTR_OK && ttislcf(f) &&  \
+   (fvalue(f) == (lua_CFunction)JIT_U64(CFN) ||  \
+    JIT_MUTATED("t1.im." name ".id")) &&  \
+   (L->hookmask == 0 || JIT_MUTATED("t1.im.hook")) &&  \
+   (ci->next != NULL || JIT_MUTATED("t1.im.ci")) &&  \
+   (L->stack_last.p - (top) > LUA_MINSTACK || JIT_MUTATED("t1.im.stack")))
 
 /*
 ** The result string, created by 'luaJ_h_intrstr' (ljit_r_intr.c): NULL
@@ -153,6 +171,42 @@ JIT_STENCIL(CALL__isub3) {
 
 
 /*
+** 'string.byte(s, i)' (str_byte of lstrlib.c) with a string and an
+** integer: the byte at position i (negative: from the end), pushed at
+** 'top', or nil when out of range (no value, adjusted to one result).
+** Anything else (coercions, floats) takes the real call.  No GC point.
+*/
+JIT_STENCIL(CALL__ibyte) {
+  INTR_PRE
+  if (INTR_OK && ttislcf(f) &&
+      (L->hookmask == 0 || JIT_MUTATED("t1.intr.byte.hook")) &&
+      (fvalue(f) == (lua_CFunction)JIT_FNADDR(luaJ_str_byte) ||
+       JIT_MUTATED("t1.intr.byte.ident")) &&
+      (ci->next != NULL || JIT_MUTATED("t1.intr.byte.ci")) &&
+      (L->stack_last.p - top > LUA_MINSTACK ||
+       JIT_MUTATED("t1.intr.byte.stack"))) {
+    TValue *sv = s2v(ra + 1), *iv = s2v(ra + 2);
+    if ((ttisstring(sv) || JIT_MUTATED("t1.intr.byte.strtype")) &&
+        (ttisinteger(iv) || JIT_MUTATED("t1.intr.byte.inttype"))) {
+      TString *ts = tsvalue(sv);
+      size_t len = tsslen(ts);
+      lua_Integer pi = ivalue(iv);
+      /* 'posrelatI' and 'getendpos' agree on one position or none */
+      size_t k = (pi >= 0) ? (size_t)pi : len + (size_t)pi + 1;
+      if (k - 1 < len) {  /* one value, pushed at 'top' */
+        setivalue(s2v(top), cast_uchar(getstr(ts)[k - 1]));
+        setobj(L, f, s2v(top));
+      }
+      else { setnilvalue(f); }  /* no value, adjusted to one */
+      L->top.p = ra + 1;
+      JIT_NEXT();
+    }
+  }
+  INTR_SLOW
+}
+
+
+/*
 ** 'string.char(c)' (str_char of lstrlib.c) with one integer in [0, 255]
 ** (anything else raises in the library: real call).
 */
@@ -180,12 +234,32 @@ JIT_STENCIL(CALL__ichar) {
 ** that 'lua_pushstring(L, lua_typename(L, t))' pushes, through the same
 ** string cache ('luaJ_h_intrtype'; NULL when its GC check would act).
 */
+LUAJ_HELPER TString *luaJ_h_intrmtype (lua_State *L, int isint);
+
 JIT_STENCIL(CALL__itype) {
   INTR_PRE
+#if !defined(JIT_ABL_NOMISC)
   if (INTR_GUARD(luaJ_type, top)) {
     TString *r = luaJ_h_intrtype(L, ttype(s2v(ra + 1)));
     INTR_RESULT(r)
   }
+#endif
+#if !defined(JIT_ABL_NOMATH)
+  /* 'math.type(x)' (math_type of lmathlib.c), the same name: a number
+     gives "integer" or "float" ('lua_pushstring', a GC point:
+     'luaJ_h_intrmtype'), any other value fail (nil, no GC point) */
+  if (MATH_GUARD("type", top)) {
+    TValue *x = s2v(ra + 1);
+    if (ttisnumber(x) || JIT_MUTATED("t1.im.type.num")) {
+      TString *r = luaJ_h_intrmtype(L, ttisinteger(x));
+      INTR_RESULT(r)
+    }
+    setnilvalue(s2v(top));  /* luaL_pushfail */
+    setnilvalue(f);
+    L->top.p = ra + 1;
+    JIT_NEXT();
+  }
+#endif
  slow: ;
   INTR_SLOW
 }
@@ -247,3 +321,233 @@ JIT_STENCIL(CALL__isel) {
 JIT_STENCIL(CALL__isel0) {
   SELECT_BODY(1)
 }
+
+
+/*
+** {======================================================
+** The math library (lmathlib.c): functions whose result is a pure
+** function of numeric arguments, with the arity the selector checked.
+** Each computes exactly what the C function computes when every argument
+** is a number (an integer converted as 'luaL_checknumber' does, result
+** subtype as the library's push), stores what the C function pushed in
+** the dead slot 'top' (= R[A] + B), and takes the real call for anything
+** else (strings, other types: the library's coercions and errors).  No
+** GC point (pushed numbers, booleans and nil do not check the GC).
+** -DJIT_ABL_NOMATH builds without them.
+** =======================================================
+*/
+
+#if !defined(JIT_ABL_NOMATH)
+
+#include <math.h>
+
+#define MATH_BEGIN(name)  \
+  INTR_PRE  \
+  if (MATH_GUARD(name, top)) {  \
+    TValue *x = s2v(ra + 1);  \
+    TValue *y = s2v(ra + 2);  \
+    (void)y;
+
+#define MATH_END  \
+  }  \
+  goto slow;  /* (no warning when no test jumps there) */  \
+ slow: ;  \
+  INTR_SLOW  \
+ done:  \
+  L->top.p = ra + 1;  \
+  JIT_NEXT();
+
+/* the result: in R[A] and, as the library's push, in the dead slot */
+#define MATH_RETI(v)  \
+  { lua_Integer r_ = (v);  \
+    setivalue(s2v(top), r_); setivalue(f, r_); goto done; }
+#define MATH_RETF(v)  \
+  { lua_Number r_ = (v);  \
+    setfltvalue(s2v(top), r_); setfltvalue(f, r_); goto done; }
+
+/* 'luaL_checknumber' of a number 'v' into 'd'; others take the call */
+#define MATH_TONUM(v,d,m)  \
+  if (ttisfloat(v)) d = fltvalue(v);  \
+  else if (ttisinteger(v)) d = cast_num(ivalue(v));  \
+  else if (JIT_MUTATED(m)) d = fltvalue(v);  \
+  else goto slow;
+
+/* 'lua_numbertointeger' range: [-2^63, 2^63) (false for NaN) */
+#define MATH_FITS(d)  \
+  ((d) >= (lua_Number)LUA_MININTEGER && (d) < -(lua_Number)LUA_MININTEGER)
+
+
+/* math.floor(x): an integer is its own floor (lua_settop: no push);
+   a float 'pushnumint(floor(x))': out of the integer range (or NaN) the
+   result is a float (real call) */
+JIT_STENCIL(CALL__mfloor) {
+  MATH_BEGIN("floor")
+    if (ttisinteger(x)) { setivalue(f, ivalue(x)); goto done; }
+    if (ttisfloat(x) || JIT_MUTATED("t1.im.floor.num")) {
+      lua_Number d = fltvalue(x);
+      if (MATH_FITS(d) || JIT_MUTATED("t1.im.floor.range")) {
+        lua_Integer n = (lua_Integer)d;  /* truncation */
+        if ((lua_Number)n > d) n--;  /* negative non-integral */
+        MATH_RETI(n)
+      }
+    }
+  MATH_END
+}
+
+/* math.ceil(x), the same with 'ceil' */
+JIT_STENCIL(CALL__mceil) {
+  MATH_BEGIN("ceil")
+    if (ttisinteger(x)) { setivalue(f, ivalue(x)); goto done; }
+    if (ttisfloat(x) || JIT_MUTATED("t1.im.ceil.num")) {
+      lua_Number d = fltvalue(x);
+      if (MATH_FITS(d) || JIT_MUTATED("t1.im.ceil.range")) {
+        lua_Integer n = (lua_Integer)d;  /* truncation */
+        if ((lua_Number)n < d) n++;  /* positive non-integral */
+        MATH_RETI(n)
+      }
+    }
+  MATH_END
+}
+
+/* math.abs(x): wrapping negation of an integer; fabs of a float */
+JIT_STENCIL(CALL__mabs) {
+  MATH_BEGIN("abs")
+    if (ttisinteger(x)) {
+      lua_Integer n = ivalue(x);
+      if (n < 0) n = (lua_Integer)(0u - (lua_Unsigned)n);
+      MATH_RETI(n)
+    }
+    if (ttisfloat(x) || JIT_MUTATED("t1.im.abs.num"))
+      MATH_RETF(__builtin_fabs(fltvalue(x)))
+  MATH_END
+}
+
+/*
+** math.tointeger(x) ('lua_tointegerx' with LUA_FLOORN2I = F2Ieq): an
+** integer itself; a float with an exact integer value in range that
+** integer, any other float fail (nil).  (The range test is not a
+** mutation point: on x86-64 an out-of-range conversion gives
+** LUA_MININTEGER, which differs from 'd', so its mutant is equivalent;
+** the test is there because the conversion is undefined in C.)
+*/
+JIT_STENCIL(CALL__mtoint) {
+  MATH_BEGIN("tointeger")
+    if (ttisinteger(x)) MATH_RETI(ivalue(x))
+    if (ttisfloat(x) || JIT_MUTATED("t1.im.tointeger.num")) {
+      lua_Number d = fltvalue(x);
+      if (MATH_FITS(d)) {
+        lua_Integer n = (lua_Integer)d;
+        if ((lua_Number)n == d) MATH_RETI(n)
+      }
+      setnilvalue(s2v(top));  /* luaL_pushfail */
+      setnilvalue(f);
+      goto done;
+    }
+  MATH_END
+}
+
+/* one-argument functions of a float: 'lua_pushnumber(L, l_mathop(fn)(
+   luaL_checknumber(L, 1)))'; math.atan(y) is atan2(y, 1) (the default
+   of 'luaL_optnumber(L, 2, 1)'), math.log(x) is log(x) */
+#define MATH_FLT1(st,name,expr)  \
+JIT_STENCIL(st) {  \
+  MATH_BEGIN(name)  \
+    lua_Number d;  \
+    MATH_TONUM(x, d, "t1.im." name ".num")  \
+    MATH_RETF(expr)  \
+  MATH_END  \
+}
+
+MATH_FLT1(CALL__msqrt, "sqrt", __builtin_sqrt(d))
+MATH_FLT1(CALL__msin, "sin", sin(d))
+MATH_FLT1(CALL__mcos, "cos", cos(d))
+MATH_FLT1(CALL__mtan, "tan", tan(d))
+MATH_FLT1(CALL__masin, "asin", asin(d))
+MATH_FLT1(CALL__macos, "acos", acos(d))
+MATH_FLT1(CALL__matan, "atan", atan2(d, 1))
+MATH_FLT1(CALL__mexp, "exp", exp(d))
+MATH_FLT1(CALL__mlog, "log", log(d))
+
+
+/*
+** math.min(x, y) / math.max(x, y) (math_min / math_max with two
+** arguments): 'lua_compare(L, i, imin, LUA_OPLT)' resp. 'lua_compare(L,
+** imax, i, LUA_OPLT)', so the FIRST minimal (maximal) argument, NaN
+** never replacing nor replaced, and 'lua_pushvalue' of it with its own
+** subtype.  Mixed integer/float pairs through luaV_lessthan (LTnum, no
+** metamethods for numbers, cannot raise).  Not numbers: the real call
+** (strings compare there; others raise from the C function).
+*/
+#define MATH_MINMAX(st,name,lt)  \
+JIT_STENCIL(st) {  \
+  MATH_BEGIN(name)  \
+    const TValue *a = x, *b = y, *r;  \
+    (void)a; (void)b;  \
+    if (ttisinteger(x) && ttisinteger(y))  \
+      r = (ivalue(lt##L) < ivalue(lt##R)) ? lt##W : lt##K;  \
+    else if (ttisfloat(x) && ttisfloat(y))  \
+      r = (fltvalue(lt##L) < fltvalue(lt##R)) ? lt##W : lt##K;  \
+    else if ((ttisnumber(x) && ttisnumber(y)) ||  \
+             JIT_MUTATED("t1.im." name ".num"))  \
+      r = luaV_lessthan(L, lt##L, lt##R) ? lt##W : lt##K;  \
+    else goto slow;  \
+    setobj(L, s2v(top), r);  \
+    setobj(L, f, r);  \
+    goto done;  \
+  MATH_END  \
+}
+
+/* min: y < x ? y : x;  max: x < y ? y : x */
+#define MIN_L	b
+#define MIN_R	a
+#define MIN_W	b
+#define MIN_K	a
+#define MAX_L	a
+#define MAX_R	b
+#define MAX_W	b
+#define MAX_K	a
+MATH_MINMAX(CALL__mmin, "min", MIN_)
+MATH_MINMAX(CALL__mmax, "max", MAX_)
+
+
+/*
+** math.fmod(a, b) (math_fmod): two integers give the C remainder (the
+** divisors 0, an error in the library: real call, and -1, 0 to avoid
+** the overflow); any other pair of numbers fmod of the floats.
+*/
+JIT_STENCIL(CALL__mfmod) {
+  MATH_BEGIN("fmod")
+    lua_Number na, nb;
+    if (ttisinteger(x) && ttisinteger(y)) {
+      lua_Integer d = ivalue(y);
+      if ((lua_Unsigned)d + 1u <= 1u) {  /* special cases: -1 or 0 */
+        if (d == 0 && !JIT_MUTATED("t1.im.fmod.zero"))
+          goto slow;  /* "bad argument #2 to 'fmod' (zero)" */
+        MATH_RETI(0)
+      }
+      MATH_RETI(ivalue(x) % d)
+    }
+    MATH_TONUM(x, na, "t1.im.fmod.num")
+    MATH_TONUM(y, nb, "t1.im.fmod.num")
+    MATH_RETF(fmod(na, nb))
+  MATH_END
+}
+
+
+/* math.ult(m, n) of two integers (floats with an integer value convert
+   in 'luaL_checkinteger': real call) */
+JIT_STENCIL(CALL__mult) {
+  MATH_BEGIN("ult")
+    if ((ttisinteger(x) && ttisinteger(y)) || JIT_MUTATED("t1.im.ult.int")) {
+      if ((lua_Unsigned)ivalue(x) < (lua_Unsigned)ivalue(y)) {
+        setbtvalue(s2v(top)); setbtvalue(f);
+      }
+      else { setbfvalue(s2v(top)); setbfvalue(f); }
+      goto done;
+    }
+  MATH_END
+}
+
+#endif
+
+/* }====================================================== */

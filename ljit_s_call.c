@@ -150,12 +150,9 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
       JIT_JUMP(entry);  \
     }  \
   }  \
-  CALL_FAST_C;  /* intrinsics (CALL__intr1) */  \
   /* slow path tail-called (not called), so the stencil needs no frame */ \
   JIT_MUSTTAIL return luaJ_h_callslow(L, ci, base, ra,  \
                         (int)JIT_U32(NRES) - 1, JIT_ADDR(POST));
-
-#define CALL_FAST_C	((void)0)
 
 JIT_STENCIL(CALL) {
   CALL_BODY(0)
@@ -171,139 +168,6 @@ JIT_STENCIL(CALL) {
 JIT_STENCIL(CALL__self) {
   CALL_BODY_(0, 1)
 }
-
-
-/*
-** CALL with one argument and one result (B == 2, C == 2): when the
-** callee (not a Lua closure) is math.sqrt, math.floor or math.abs
-** (recognized by address, see lmathlib.c) and the argument is a number,
-** compute the result inline, exactly as the C function would (same
-** result type and value; floor of a float outside the integer range
-** stays a float: slow path).  Any other argument takes the call, which
-** converts or raises the C function's error.  Not with hooks (the call
-** hook must run), nor when precallC would allocate a CallInfo or grow
-** the stack (INTR_CSTACK).
-** Like a C call with one result, it leaves L->top = ra + 1, and what the
-** C function pushed in the dead slot 'top' (see ljit_s_intr.c).
-*/
-LUAI_FUNC int luaJ_math_abs (lua_State *L);
-LUAI_FUNC int luaJ_math_floor (lua_State *L);
-LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
-
-/* address of external function 'f' (RIP-relative, like JIT_ADDR) */
-#define JIT_FNADDR(f)	({ void *v_;  \
-	__asm__("leaq %c1(%%rip), %0" : "=r"(v_) : "i"(f)); v_; })
-
-/* precallC: 'next_ci' would not allocate and 'checkstackGCp(L,
-   LUA_MINSTACK)' would not grow the stack (cases/call_intr_stackci.lua,
-   call_intr_stackovf.lua); one pair of mutation points per stencil */
-#define INTR_CSTACK(mci,mstk)  \
-  ((ci->next != NULL || JIT_MUTATED(mci)) &&  \
-   (L->stack_last.p - top > LUA_MINSTACK || JIT_MUTATED(mstk)))
-
-#undef CALL_FAST_C
-#define CALL_FAST_C  \
-  if (ttislcf(f) &&  \
-      jit_likely(L->hookmask == 0 || JIT_MUTATED("t1.intr.hook")) &&  \
-      INTR_CSTACK("t1.intr.ci", "t1.intr.stack")) {  \
-    void *fn = (void *)fvalue(f);  \
-    TValue *x = s2v(ra + 1);  \
-    if (fn == JIT_FNADDR(luaJ_math_sqrt)) {  \
-      lua_Number d;  \
-      if (ttisfloat(x)) d = fltvalue(x);  \
-      else if (ttisinteger(x)) d = cast_num(ivalue(x));  \
-      else goto slow;  \
-      setfltvalue(f, __builtin_sqrt(d));  \
-      setfltvalue(s2v(top), fltvalue(f));  /* the C function's push */  \
-    }  \
-    else if (fn == JIT_FNADDR(luaJ_math_floor)) {  \
-      if (ttisfloat(x)) {  \
-        lua_Number d = fltvalue(x);  \
-        lua_Integer n;  \
-        /* 'lua_numbertointeger(floor(d))' */  \
-        if (!(d >= (lua_Number)LUA_MININTEGER &&  \
-              d < -(lua_Number)LUA_MININTEGER)) goto slow;  /* or NaN */  \
-        n = (lua_Integer)d;  /* truncation */  \
-        if ((lua_Number)n > d) n--;  /* negative non-integral */  \
-        setivalue(f, n);  \
-        setivalue(s2v(top), n);  /* the push ('pushnumint') */  \
-      }  \
-      else if (ttisinteger(x)) { setivalue(f, ivalue(x)); }  /* no push */  \
-      else goto slow;  \
-    }  \
-    else if (fn == JIT_FNADDR(luaJ_math_abs)) {  \
-      if (ttisinteger(x)) {  \
-        lua_Integer n = ivalue(x);  \
-        if (n < 0) n = (lua_Integer)(0u - (lua_Unsigned)n);  \
-        setivalue(f, n);  \
-      }  \
-      else if (ttisfloat(x)) { setfltvalue(f, __builtin_fabs(fltvalue(x))); }  \
-      else goto slow;  \
-      setobj(L, s2v(top), f);  /* the push */  \
-    }  \
-    else goto slow;  \
-    L->top.p = ra + 1;  \
-    JIT_NEXT();  \
-  }  \
-  slow:
-
-JIT_STENCIL(CALL__intr1) {
-  CALL_BODY(0)
-}
-
-/* CALL__intr1 that may call its own prototype (see CALL__self) */
-JIT_STENCIL(CALL__intr1self) {
-  CALL_BODY_(0, 1)
-}
-
-#undef CALL_FAST_C
-
-
-/*
-** CALL with two arguments and one result (B == 3, C == 2): when the
-** callee (not a Lua closure) is string.byte (lstrlib.c), the first
-** argument a string and the second an integer, compute 'string.byte(s,
-** i)' inline: the byte at position i (negative: from the end) or nil
-** when out of range (no value, adjusted to one result).  Anything else
-** (coercions, floats, hooks) takes the normal call.
-*/
-LUAI_FUNC int luaJ_str_byte (lua_State *L);
-
-#define CALL_FAST_C  \
-  if (ttislcf(f) &&  \
-      jit_likely(L->hookmask == 0 || JIT_MUTATED("t1.intr.byte.hook")) &&  \
-      (fvalue(f) == (lua_CFunction)JIT_FNADDR(luaJ_str_byte) ||  \
-       JIT_MUTATED("t1.intr.byte.ident")) &&  \
-      INTR_CSTACK("t1.intr.byte.ci", "t1.intr.byte.stack")) {  \
-    TValue *sv = s2v(ra + 1), *iv = s2v(ra + 2);  \
-    if ((ttisstring(sv) || JIT_MUTATED("t1.intr.byte.strtype")) &&  \
-        (ttisinteger(iv) || JIT_MUTATED("t1.intr.byte.inttype"))) {  \
-      TString *ts = tsvalue(sv);  \
-      size_t len = tsslen(ts);  \
-      lua_Integer pi = ivalue(iv);  \
-      /* 'posrelatI' and 'getendpos' agree on one position or none */  \
-      size_t k = (pi >= 0) ? (size_t)pi : len + (size_t)pi + 1;  \
-      if (k - 1 < len) {  /* one value, pushed at 'top' */  \
-        setivalue(s2v(top), cast_uchar(getstr(ts)[k - 1]));  \
-        setobj(L, f, s2v(top));  \
-      }  \
-      else { setnilvalue(f); }  /* no value, adjusted to one */  \
-      L->top.p = ra + 1;  \
-      JIT_NEXT();  \
-    }  \
-  }
-
-JIT_STENCIL(CALL__intr2) {
-  CALL_BODY(0)
-}
-
-/* CALL__intr2 that may call its own prototype (see CALL__self) */
-JIT_STENCIL(CALL__intr2self) {
-  CALL_BODY_(0, 1)
-}
-
-#undef CALL_FAST_C
-#define CALL_FAST_C	((void)0)
 
 
 JIT_STENCIL(CALL__b0) {

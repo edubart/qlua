@@ -116,7 +116,7 @@ else
     step fuzz-table 300 fuzz table 1..3000
     step fuzz-str 300 fuzz str 1..2000
     step fuzz-spec 300 fuzz spec 1..3000 off,def,thr0,exit,spec0,specs1,specs7,specx
-    step mutate 400 "$HERE/mutate.sh"
+    step mutate 600 "$HERE/mutate.sh"
   else
     for g in general t2 call table; do step "fuzz-$g" 120 fuzz "$g" 1..500; done
     step fuzz-str 120 fuzz str 1..200

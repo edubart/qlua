@@ -1,4 +1,4 @@
--- The library intrinsics (CALL__intr1/intr2, ljit_s_intr.c) leave in the
+-- The library intrinsics (ljit_s_intr.c) leave in the
 -- dead slots above the call what the C function pushed there in stock
 -- Lua (its result at R[A] + B; string.char's buffer placeholder above
 -- it): a later callee (here __index) sees those slots through
@@ -33,6 +33,20 @@ local calls = {
   absi = "math.abs(-3)",
   absf = "math.abs(-2.5)",
   byte = "string.byte(x, 2)",
+  ceilf = "math.ceil(2.5)",
+  ceili = "math.ceil(3)",
+  toint = "math.tointeger(3.0)",
+  tointf = "math.tointeger(3.5)",
+  mtypei = "math.type(1)",
+  mtypen = "math.type(x)",
+  sin = "math.sin(1)",
+  atan = "math.atan(1)",
+  log = "math.log(2)",
+  min = "math.min(2, 1.5)",
+  max = "math.max(2, 1.5)",
+  fmodi = "math.fmod(7, 3)",
+  fmodf = "math.fmod(7, 2.5)",
+  ult = "math.ult(1, 2)",
   byteo = "string.byte(x, 9)",
 }
 local names = {}
