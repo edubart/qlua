@@ -1676,7 +1676,7 @@ _rpmalloc_reallocate(heap_t* heap, void* p, size_t size, size_t oldsize, unsigne
             //Large block
             size_t total_size = size + SPAN_HEADER_SIZE;
             size_t num_spans = total_size >> _memory_span_size_shift;
-            if (total_size & (_memory_span_mask - 1))
+            if (total_size & (_memory_span_size - 1))
                 ++num_spans;
             size_t current_spans = span->span_count;
             void* block = pointer_offset(span, SPAN_HEADER_SIZE);
