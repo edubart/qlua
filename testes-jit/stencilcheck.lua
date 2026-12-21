@@ -27,6 +27,12 @@
 **    rodata blob as the original section reference;
 **  * every stencil read through the shared storage, so stencils sharing
 **    bytes or relocations are proven equal to their own originals.
+** Named rules (RULES), applied to the object code of the stencils whose
+** name starts with the rule's prefix:
+**  * guards-before-stores ('S_', tier S, contract C2): on no path from
+**    the entry does a memory store or a call precede a branch to an exit
+**    hole (X0): a deopt must leave no partial effect.  A self-test on
+**    hand-made code runs every time.
 ** Exit status 1 and a report on any discrepancy.
 --]]
 
@@ -385,6 +391,108 @@ end
 -------------------------------------------------------------------------------
 -- main
 -------------------------------------------------------------------------------
+-------------------------------------------------------------------------------
+-- named rules over the object code of stencils selected by name prefix
+-------------------------------------------------------------------------------
+-- does instruction 'ins' (classified, plain) write memory or call out?
+local RDONLY = { cmp = true, test = true, bt = true, ucomisd = true, ucomiss = true,
+  comisd = true, comiss = true, nop = true, nopw = true, nopl = true, prefetcht0 = true,
+  cmpb = true, cmpw = true, cmpl = true, cmpq = true, testb = true, testw = true,
+  testl = true, testq = true, btl = true, btq = true }
+local ONEOPW = { "^inc", "^dec", "^neg", "^not", "^set", "^pop", "^push" }
+local function writesmem (ins)
+  local op, ops = ins.mn:match("^(%S+)%s*(.*)$")
+  if not op then return false end
+  if op:match("^call") then return true end
+  if op:match("^push") then return true end
+  if op:match("^stos") or op:match("^movs") or op:match("^rep") then return true end
+  local depth, last = 0, 0
+  for i = 1, #ops do
+    local c = ops:sub(i, i)
+    if c == "(" then depth = depth + 1 elseif c == ")" then depth = depth - 1
+    elseif c == "," and depth == 0 then last = i end
+  end
+  local dst = ops:sub(last + 1)
+  if not dst:find("(", 1, true) then return false end
+  if last == 0 then  -- one operand: only the read-modify-write kinds store
+    for _, pat in ipairs(ONEOPW) do if op:match(pat) then return true end end
+    return false
+  end
+  return not RDONLY[op]
+end
+
+-- rule "guards-before-stores" (tier S, contract C2): on every path from
+-- the entry, no memory store or call precedes a branch to an exit hole
+-- (a deopt must leave no partial effect).  Returns the offending branch.
+local function guards_before_stores (P, exits)
+  local seen, work = {}, { { 0, false } }
+  while #work > 0 do
+    local o, stored = table.unpack(table.remove(work))
+    while true do
+      local key = o .. (stored and "s" or "")
+      if seen[key] or o >= #P.code then break end
+      seen[key] = true
+      local ins = P.at[o]
+      if not ins then break end
+      classify(P, ins, false)
+      if (ins.kind == "jmp" or ins.kind == "jcc") and ins.hole then
+        if exits[ins.hole] and stored then return ins end
+        if ins.kind == "jmp" then break end
+        o = ins.s + ins.len
+      elseif ins.kind == "jmp" then o = ins.dst
+      elseif ins.kind == "jcc" then work[#work + 1] = { ins.dst, stored }; o = ins.s + ins.len
+      elseif ins.kind == "plain" then
+        if writesmem(ins) then stored = true end
+        if ins.term then break end
+        o = ins.s + ins.len
+      else break end
+    end
+  end
+  return nil
+end
+
+local RULES = {
+  { name = "guards-before-stores", prefix = "S_", exits = { X0 = true },
+    check = guards_before_stores },
+}
+local nrules = 0
+local function applyrules (name, O)
+  for _, r in ipairs(RULES) do
+    if name:sub(1, #r.prefix) == r.prefix then
+      nrules = nrules + 1
+      local bad = r.check(O, r.exits)
+      if bad then
+        err("%s: rule %s: branch to %s at %d after a store or call", name, r.name, bad.hole, bad.s)
+      end
+    end
+  end
+end
+
+-- self-test of the rules on hand-made programs: 'mov %rax,(%r14)' then
+-- 'jne X0' must fail; the reverse order must pass
+do
+  local function prog (first)
+    local st, br = "\x49\x89\x06", "\x0f\x85\0\0\0\0"
+    local code = (first == "st" and st .. br or br .. st) .. "\xc3"
+    local stmn, brmn = "mov    %rax,(%r14)", "jne    0"
+    local ins, rel
+    if first == "st" then
+      ins = { { off = 0, mn = stmn }, { off = 3, mn = brmn }, { off = 9, mn = "ret" } }
+      rel = { { offset = 5, kind = "PC32", target = "HOLE", id = "X0", addend = -4 } }
+    else
+      ins = { { off = 0, mn = brmn }, { off = 6, mn = stmn }, { off = 9, mn = "ret" } }
+      rel = { { offset = 2, kind = "PC32", target = "HOLE", id = "X0", addend = -4 } }
+    end
+    return mkprog("selftest-" .. first, code, ins, rel, {})
+  end
+  if not guards_before_stores(prog("st"), { X0 = true }) then
+    err("self-test: rule guards-before-stores missed a store before an exit")
+  end
+  if guards_before_stores(prog("br"), { X0 = true }) then
+    err("self-test: rule guards-before-stores rejected a guard before a store")
+  end
+end
+
 local tmpdir = os.getenv("TMPDIR") or "/tmp"
 local nstencils, nshared, nfallback, ninv, nverbatim = 0, 0, 0, 0, 0
 local setobjs = {}
@@ -493,6 +601,7 @@ for sname, objs in pairs(setobjs) do
           end
         end
         for _, ins in ipairs(N.I) do classify(N, ins, true) end
+        applyrules(name, O)   -- named rules by prefix (RULES)
         -- (c) equivalence; rodata: the referenced section must sit in the
         -- packed blob at one base per (object, section)
         if ncode == code and #nrels == #rels then nfallback = nfallback + 1 end
@@ -526,6 +635,7 @@ for sname, objs in pairs(setobjs) do
 end
 
 io.stderr:write(string.format("stencilcheck: %d stencils checked (%d sharing code with another, "
-  .. "%d byte-identical to the object code, %d of them verbatim), %d unreached instructions, %d errors\n",
-  nstencils, nshared, nfallback, nverbatim, ninv, nerr))
+  .. "%d byte-identical to the object code, %d of them verbatim), %d unreached instructions, "
+  .. "%d rule checks, %d errors\n",
+  nstencils, nshared, nfallback, nverbatim, ninv, nrules, nerr))
 os.exit(nerr == 0 and 0 or 1, true)

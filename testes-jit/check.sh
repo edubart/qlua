@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # testes-jit/check.sh -- the JIT's test entry point (see README.md).
 #   check.sh          quick (~30 s): release + ltests builds, upstream suite
-#                     per file x off/thr0/exit, stencil verifiers, pool test,
+#                     per file x off/thr0/exit, stencil verifiers, allocator test,
 #                     asynchronous hooks (asynchook.c), dumped-code verifier,
 #                     differential cases (release and ltests binaries, and
 #                     stock), small fuzz batches of every generator against
 #                     stock
 #   check.sh --full   (~3 min): adds the asan and hardstack builds, the cases
-#                     under asan, the pool test's all-failures run and large
-#                     fuzz batches
+#                     under asan, the allocator test under asan+ubsan, large
+#                     fuzz batches and mutation testing (mutate.sh)
 # Every process runs under 'timeout'; steps run one after another on
 # GATE_CPUS (default 16-31).  One line per step, logs in .build/check/;
 # exit status 1 if any step failed.
@@ -45,10 +45,16 @@ step() {
   fi
 }
 
-pooltest() {   # build testes-jit/pooltest.c against the release build, run it
-  timeout 60 gcc -O1 -std=gnu99 -DLUA_USE_LINUX -I"$REL" "$HERE/pooltest.c" "$REL/lpool.c" \
-    "$REL/liblua.a" -lm -ldl -Wl,--wrap=malloc,--wrap=calloc,--wrap=realloc,--wrap=free \
-    -o "$REL/pooltest" && taskset -c "$GATE_CPUS" timeout -k 5 "$STMO" "$REL/pooltest" "$@"
+rpalloc() {    # NAME SEEDS STRIDE CFLAGS...: build testes-jit/rpalloctest.c (srpmalloc
+  local b=$HERE/.build/rpalloctest-$1 seeds=$2 st=$3 s p rc=0 pids=; shift 3  # on its own)
+  timeout 60 gcc -std=gnu99 -Wall -Wno-alloc-size-larger-than -g -I"$SRC" "$@" \
+    -o "$b" "$HERE/rpalloctest.c" || return 1
+  for s in $seeds; do  # 3 s per seed, in parallel
+    taskset -c "$GATE_CPUS" timeout -k 5 "$STMO" "$b" "$s" 3 "$st" > "$b.$s.log" 2>&1 & pids="$pids $!"
+  done
+  for p in $pids; do wait "$p" || rc=1; done
+  for s in $seeds; do echo "== seed $s"; cat "$b.$s.log"; done
+  return $rc
 }
 
 asynchook() {  # hooks set asynchronously (asynchook.c): every mode prints what LUA_JIT=0 prints
@@ -89,8 +95,9 @@ if [ ! -x "$REL/lua" ]; then
 else
   [ -x "$STOCK" ] || { echo "check: building the stock binary (bench/build-engines.sh)";
                        timeout 300 "$SRC/bench/build-engines.sh" > "$LOG/stock-build.log" 2>&1; }
-  step pool 120 pooltest
-  [ $FULL = 1 ] && step pool-all 120 pooltest all
+  step rpalloc 60 rpalloc plain "1 2" 1 -O2
+  [ $FULL = 1 ] && ASAN_OPTIONS=detect_leaks=0 step rpalloc-san 120 rpalloc san 3 8 -O1 \
+    -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
   step asynchook 120 asynchook
   step dumpcheck 120 dumpcheck
   step diff 120 "$HERE/diff.sh" --lua "$REL/lua"
@@ -106,9 +113,12 @@ else
     step fuzz-call 300 fuzz call 1..3000
     step fuzz-table 300 fuzz table 1..3000
     step fuzz-str 300 fuzz str 1..2000
+    step fuzz-spec 300 fuzz spec 1..3000 off,def,thr0,exit,spec0,specs1,specs7,specx
+    step mutate 400 "$HERE/mutate.sh"
   else
     for g in general t2 call table; do step "fuzz-$g" 120 fuzz "$g" 1..500; done
     step fuzz-str 120 fuzz str 1..200
+    step fuzz-spec 120 fuzz spec 1..500 off,def,thr0,exit,spec0,specs1,specs7,specx
   fi
 fi
 printf 'check%s: %s (%d steps, %.1fs)\n' "$([ $FULL = 1 ] && echo ' --full')" \

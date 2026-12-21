@@ -268,14 +268,14 @@ T2_STENCIL(ntest) { if (!l_isfalse(JIT_vRA)) T2_GOTO(TARGET); T2_NEXT(); }
 #define LDF_D(x,d)  \
 T2_STENCIL(ldf_##d) {  \
   TValue *v_ = JIT_vRA;  \
-  if (jit_unlikely(!ttisfloat(v_))) T2_GOTO(X0);  \
+  if (jit_unlikely(!ttisfloat(v_)) && !JIT_MUTATED("t2.entry.ftag")) T2_GOTO(X0);  \
   F(d) = fltvalue(v_); T2_NEXT(); }  \
 T2_STENCIL(stf_##d) { setfltvalue(JIT_vRA, F(d)); T2_NEXT(); }
 
 #define LDI_D(x,d)  \
 T2_STENCIL(ldi_##d) {  \
   TValue *v_ = JIT_vRA;  \
-  if (jit_unlikely(!ttisinteger(v_))) T2_GOTO(X0);  \
+  if (jit_unlikely(!ttisinteger(v_)) && !JIT_MUTATED("t2.entry.itag")) T2_GOTO(X0);  \
   I(d) = ivalue(v_); T2_NEXT(); }  \
 T2_STENCIL(sti_##d) { setivalue(JIT_vRA, I(d)); T2_NEXT(); }
 
@@ -283,8 +283,8 @@ T2_FD(LDF_D, x)
 T2_ID(LDI_D, x)
 
 /* entry guard of a slot typed at the head but kept in memory */
-T2_STENCIL(chki) { if (jit_unlikely(!ttisinteger(JIT_vRA))) T2_GOTO(X0); T2_NEXT(); }
-T2_STENCIL(chkf) { if (jit_unlikely(!ttisfloat(JIT_vRA))) T2_GOTO(X0); T2_NEXT(); }
+T2_STENCIL(chki) { if (jit_unlikely(!ttisinteger(JIT_vRA)) && !JIT_MUTATED("t2.entry.chk")) T2_GOTO(X0); T2_NEXT(); }
+T2_STENCIL(chkf) { if (jit_unlikely(!ttisfloat(JIT_vRA)) && !JIT_MUTATED("t2.entry.chk")) T2_GOTO(X0); T2_NEXT(); }
 
 
 /* back-edge trap poll (I5): with hooks, leave through X0 (write-back,
@@ -440,12 +440,12 @@ T2_STENCIL(t2_upm) { setobj2s(L, JIT_RA, T2_UPV); T2_NEXT(); }
 #define UPI_D(x,d)  \
 T2_STENCIL(t2_upi_##d) {  \
   TValue *v_ = T2_UPV;  \
-  if (jit_unlikely(!ttisinteger(v_))) T2_GOTO(X0);  \
+  if (jit_unlikely(!ttisinteger(v_)) && !JIT_MUTATED("t2.upval.tag")) T2_GOTO(X0);  \
   I(d) = ivalue(v_); T2_NEXT(); }
 #define UPF_D(x,d)  \
 T2_STENCIL(t2_upf_##d) {  \
   TValue *v_ = T2_UPV;  \
-  if (jit_unlikely(!ttisfloat(v_))) T2_GOTO(X0);  \
+  if (jit_unlikely(!ttisfloat(v_)) && !JIT_MUTATED("t2.upval.tag")) T2_GOTO(X0);  \
   F(d) = fltvalue(v_); T2_NEXT(); }
 
 T2_ID(UPI_D, x)

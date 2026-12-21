@@ -152,9 +152,10 @@ switches: `LUA_JIT_OFF=name[,name...]` (names in `JIT_OFF_LIST`,
 `ljit_emit.h`: t2, intr, intr2, selfcall, vararg, eqk). Ablation builds,
 made by the script in `bench/.build/ablate/`: the table fast paths
 (`-DJIT_ABL_NONCACHE`, `-DJIT_ABL_NOCLASS`, `-DJIT_ABL_NOARRAY`) and the
-allocator pool of `lua.c` (`-DLUAI_NOPOOL`, see `lpool.h`). A full run
-takes about 5 minutes; pass benchmark names to run a subset, `--only
-v1,v2` to run some variants (`--out` files can be merged with `--report`).
+allocator of the `lua` executable (`RPMALLOC=0`: the C library's allocator
+instead of srpmalloc, see `lrpalloc.c`). A full run takes about 5 minutes;
+pass benchmark names to run a subset, `--only v1,v2` to run some variants
+(`--out` files can be merged with `--report`).
 
 ## Reading the table
 

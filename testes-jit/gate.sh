@@ -3,7 +3,8 @@
 # in parallel, every process under 'timeout'; run by check.sh.  See README.md.
 #   gate.sh [--full] [--config c1,c2] [--mode m1,m2] [--file f1.lua,f2.lua]
 #           [--timeout S] [--src DIR] [-v]
-# configs: release ltests (default), asan hardstack (--full); modes: off thr0 exit
+# configs: release ltests (default), asan hardstack (--full), mutate
+# (mutate.sh); modes: off thr0 exit
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SRC=$(cd "$HERE/.." && pwd)
@@ -51,6 +52,7 @@ makevars() {   # cfg -> make arguments (one per line); TESTS lands in CFLAGS
     ltests)    echo "TESTS=$LT" ;;
     hardstack) echo "TESTS=$LT -DHARDSTACKTESTS" ;;
     asan)      echo "TESTS=-O1 -g -DLUAI_ASSERT $SAN"; echo "MYLDFLAGS=-Wl,-E $SAN" ;;
+    mutate)    echo "TESTS=-DLUAJ_MUTATE" ;;   # mutation points (mutate.sh)
     *) echo "gate: unknown config $1" >&2; return 1 ;;
   esac
   return 0
@@ -71,12 +73,12 @@ mkdir -p "$BUILD/logs"
 build() {      # cfg: snapshot $SRC into $BUILD/$cfg (rebuild only if hash changed)
   local c=$1 d="$BUILD/$1" h mv
   mv=$(makevars "$c") || return 1
-  h=$( { cd "$SRC" && ls -1 *.c *.h *.lua makefile testes/*.lua 2>/dev/null | sort |
+  h=$( { cd "$SRC" && ls -1 *.c *.h *.lua makefile testes/*.lua rpmalloc/* 2>/dev/null | sort |
          xargs sha1sum; echo "$mv"; } | sha1sum | cut -c1-16)
   if [ -x "$d/lua" ] && [ "$(cat "$d/.hash" 2>/dev/null)" = "$h" ]; then return 0; fi
   rm -rf "$d"; mkdir -p "$d/testes"
   (cd "$SRC" && cp -p *.c *.h makefile "$d/" && { cp -p *.lua "$d/" 2>/dev/null; true; } &&
-   cp -p testes/*.lua "$d/testes/")
+   cp -p testes/*.lua "$d/testes/" && { [ ! -d rpmalloc ] || cp -pr rpmalloc "$d/"; })
   local args=(); while IFS= read -r l; do [ -n "$l" ] && args+=("$l"); done <<<"$mv"
   if taskset -c "$CPUS" make -C "$d" -j16 "${args[@]}" >"$BUILD/logs/build-$c.log" 2>&1; then
     echo "$h" > "$d/.hash"

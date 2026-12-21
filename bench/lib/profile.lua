@@ -6,7 +6,7 @@
 --
 -- attr: WORKDIR holds 'script.txt' (perf script -F ip,sym,dso
 -- --show-mmap-events of one run with LUA_JIT_DUMP=WORKDIR/dump), the dump
--- (tier-1 '<n>.txt' item lists, 'regions.txt' for tier-2 code),
+-- (tier-1 '<pid>-<n>.txt' item lists, 'regions.txt' for tier-2 code),
 -- 'stats.txt' (stderr of a LUA_JIT_STATS=1 run) and 'name' (suite/bench).
 -- Every sample is put in one category (CATS). Symbols of the lua binary are
 -- mapped to their source file by scanning SRCDIR/*.c for definitions.
@@ -127,7 +127,7 @@ local function jitranges(dump)
   local items = {}
   local p = io.popen("ls '" .. dump .. "' 2>/dev/null")
   for fn in p:lines() do
-    if fn:match("^%d+%.txt$") then
+    if fn:match("^%d+%-?%d*%.txt$") then  -- PID-SEQ.txt (ljit.c)
       local f = io.open(dump .. "/" .. fn)
       local hdr = f:read("l") or ""
       local base = tonumber(hdr:match(" code 0x(%x+)") or "", 16)

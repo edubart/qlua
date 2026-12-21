@@ -1,0 +1,52 @@
+srpmalloc ("small rpmalloc", a single-threaded C99 fork of rpmalloc by
+Eduardo Bart), from the Nelua repository https://github.com/edubart/nelua-lang
+commit a58450563e2d2ec49bff499865c8b5cfdf6ff81a, files src/srpmalloc/srpmalloc.c
+and src/srpmalloc/srpmalloc.h (public domain, see their headers; LICENSE is
+the Nelua repository's MIT license).  Compiled only as part of ../lrpalloc.c,
+the allocator of the 'lua' executable; not in liblua.a.
+
+MODIFIED: the files were vendored unmodified (commit cb876bf2) and then
+changed here, one change per commit (git log -- rpmalloc/); the commit
+messages give the reason and the measurements.  The complete diff against
+the vendored files applies to the Nelua copy as is.
+
+Fixes:
+- _rpmalloc_heap_allocate: check that a new heap could be mapped (the fork
+  lost upstream's 'if (heap)'; rpmalloc_initialize dereferenced NULL when
+  out of memory).  rpmalloc_initialize[_config] return -1 when the calling
+  thread has no heap afterwards (calling again retries).
+- Sizes above MAX_ALLOC_SIZE (SIZE_MAX / 2), overflowing calloc products,
+  huge blocks of 2^32 or more pages fail with ENOMEM instead of wrapping
+  around; aligned allocation rejects non-power-of-two alignments (EINVAL);
+  large/huge realloc no longer "fits" a wrapped size.
+- Large-block realloc: span count rounding used '_memory_span_mask - 1'
+  instead of '_memory_span_size - 1' (moved blocks that fit; upstream too).
+- rpmalloc_finalize unmaps the global span reserve instead of only
+  dropping its count, so its superspan is released (upstream too; only
+  with span map counts above 64).
+- _rpmalloc_span_map took fewer spans from the global reserve than the
+  request when the heap had no reserve and the heap reserve count was
+  below the request (possible when DEFAULT_SPAN_MAP_COUNT < 63 and a larger
+  span map count is configured): the returned span overlapped the reserve.
+- When mapping fails, the heap's cached and reserved spans and the free
+  lists of the size classes are given back to the system and the mapping
+  is retried once (_rpmalloc_heap_release_unused), so memory the program
+  freed can be reused for another size after an out-of-memory error.
+
+Tuning (single-threaded use, measured on the 44 Lua benchmarks of ../bench):
+- One heap is mapped instead of 16 (each about 56 KiB, all zeroed).
+- Free lists of medium spans (blocks of half a page or more) are linked
+  one page at a time like the small ones, so unused blocks stay untouched.
+- Each span starts handing out blocks at a page picked by its address
+  (wrapping around), so that the most used first pages of the 64 KiB
+  aligned spans do not all fall in one L1 data TLB set
+  (_rpmalloc_span_link_blocks); without transparent huge pages this made
+  Lua programs 2-4% slower on average, up to 20%.
+- DEFAULT_SPAN_MAP_COUNT is 16 (1 MiB mappings) instead of 64.  This is the
+  knob for transparent huge pages (THP): mappings of 4 MiB (64) get huge
+  pages where THP is "always", 1 MiB ones do not.  Measured with THP
+  "always": 64 is 0.4% faster but uses about 2 MiB (geomean +38%) more
+  resident memory; without THP the two are the same.  To prefer speed:
+  'rm -f lrpalloc.o; make LOCAL=-DDEFAULT_SPAN_MAP_COUNT=64'.
+
+Test: ../testes-jit/rpalloctest.c (run by ../testes-jit/gate.sh).
