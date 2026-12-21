@@ -308,6 +308,54 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
   }
 }
 
+/*
+** SELF with a string receiver ('s:sub(i, j)'): luaV_finishget's first
+** iteration for a non-table, i.e. 'luaT_gettmbyobj(L, s, TM_INDEX)' (the
+** string metatable G(L)->mt[LUA_TSTRING], probed for "__index" with
+** luaH_getshortstr), when that __index is a plain table (the string
+** library): then 'luaV_fastget' on it.  Nothing is cached but node
+** positions, each verified on use (size, key pointer and tags): a
+** replaced or changed metatable, a replaced __index or a removed method
+** fails a check and the caller takes the generic path, which redoes
+** everything.  Returns 1 with the method in 'res', or 0.
+*/
+static inline __attribute__((always_inline))
+int t_selfstr (lua_State *L, const TString *key, int hk, TValue *res) {
+  Table *mt = G(L)->mt[LUA_TSTRING];
+  TString *ename = G(L)->tmname[TM_INDEX];
+  Table *c;
+  const TValue *slot;
+  uint32_t c1;
+  Node *n1;
+  if (jit_unlikely(mt == NULL))  /* no metatable: an error */
+    return 0;
+  c1 = *T_CACHE1;
+  n1 = T_CNODE(mt, c1);
+  if (jit_likely(T_CVALID(mt, c1)) &&
+      jit_likely(T_KVTAGS(n1) == T_KV(LUA_VTABLE) ||
+                 JIT_MUTATED("t1.strself.idxtag")) &&
+      jit_likely(keyval(n1).gc == obj2gco(ename) ||
+                 JIT_MUTATED("t1.strself.idxkey")))
+    c = hvalue(gval(n1));  /* cached '__index' node holding a table */
+  else {
+    const TValue *tm = t_hgetshortstr(mt, ename, T_HK_STR, T_CACHE1);
+    if (tm == NULL || !ttistable(tm))  /* absent, or not a table? */
+      return 0;
+    c = hvalue(tm);
+  }
+  slot = t_hgetshortstr(c, key, hk, T_CACHE2);
+  if (jit_likely(slot != NULL && (!isempty(slot) ||
+                                  JIT_MUTATED("t1.strself.nonempty")))) {
+    setobj(L, res, slot);
+    return 1;
+  }
+  if (c->metatable == NULL || JIT_MUTATED("t1.strself.absent")) {
+    setnilvalue(res);  /* absent in a table without metatable: nil */
+    return 1;
+  }
+  return 0;
+}
+
 /* GETTABUP/GETFIELD/SELF body: R[A] := t[K[C]] */
 #define T_GETSTR(t,isself)  \
   if (jit_likely(ttistable(t)) &&  \
@@ -452,9 +500,14 @@ JIT_STENCIL_STRAIGHT(SELF) {
   Value v = rb->value_;  /* (loaded once: the tag store aliases it) */
   lu_byte tt = rawtt(rb);
   s2v(ra + 1)->value_ = v; settt_(s2v(ra + 1), tt);  /* R[A+1] := R[B] */
-  if (jit_likely(tt == ctb(LUA_VTABLE)) &&
-      jit_likely(t_getstr(L, gco2t(v.gc), tsvalue(JIT_KC), T_HK_KC,
-                          s2v(ra), 1)))
+  if (jit_likely(tt == ctb(LUA_VTABLE))) {
+    if (jit_likely(t_getstr(L, gco2t(v.gc), tsvalue(JIT_KC), T_HK_KC,
+                            s2v(ra), 1)))
+      JIT_NEXT();
+  }
+  else if ((novariant(tt) == LUA_TSTRING ||
+            JIT_MUTATED("t1.strself.isstr")) &&
+           t_selfstr(L, tsvalue(JIT_KC), T_HK_KC, s2v(ra)))
     JIT_NEXT();
   T_SLOW()
 }
