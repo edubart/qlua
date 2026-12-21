@@ -867,7 +867,8 @@ static int callee (R2 *R, int pc, int ra, Callee *c) {
     }
     else if (GET_OPCODE(i) == OP_MOVE) {
       c->idx = GETARG_B(i);
-      c->how = slotwritten(R, c->idx) ? CL_CALL : CL_SLOT;
+      c->how = (slotwritten(R, c->idx) && !luaJ_mutated("t2.bi.hoist"))
+               ? CL_CALL : CL_SLOT;
       c->v = s2v(R->base + c->idx);
     }
     else return fail(R, "callee load");
