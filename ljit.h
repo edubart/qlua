@@ -16,7 +16,9 @@
 ** KNOBS (environment variables, read when a state is created)
 **   LUA_JIT=0             JIT off (the interpreter only)
 **   LUA_JIT_THRESHOLD=n   calls/back-edges of a function before it is
-**                         compiled (default 64; 0: at once)
+**                         compiled, and then of a loop or a function
+**                         before tier 2 compiles it (default 64; 0: at
+**                         once)
 **   LUA_JIT_STRESS=exit   leave to the driver before every instruction
 **                         (re-enter through the pcmap; with a hook set
 **                         since the last poll, go on): tests only

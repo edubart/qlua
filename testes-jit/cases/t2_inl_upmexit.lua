@@ -3,7 +3,7 @@
 -- for it anyway, which the 'lastx' safety net took for an exit it had
 -- missed and rejected the loop ('inlined exit').  Pinned below
 -- (decide.sh); every value is printed.
--- decide: inlined: compiled 1,
+-- decide: inlined: compiled 3,
 -- decide: rejected 0 
 local U = {}
 local T = {}

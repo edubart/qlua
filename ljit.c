@@ -229,6 +229,13 @@ static unsigned offmask (const char *s) {
 }
 
 
+/* tier 2 compiles for a loop, a function or a failing guard that ran this
+   often (in tier-1 code) */
+unsigned luaJ_threshold (lua_State *L) {
+  return (unsigned)G(L)->jit->threshold;
+}
+
+
 int luaJ_isoff (lua_State *L, unsigned mask) {
   JitState *js = G(L)->jit;
   return js != NULL && (js->off & mask) != 0;

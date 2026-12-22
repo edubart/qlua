@@ -8,9 +8,9 @@
 ** body with fixed parameters.  The tier-1 back-edge of a loop, and the
 ** prologue of a function, go through an out-of-line probe (t2_probe,
 ** ljit_s_t2.c) that enters the candidate's REGION: a second copy of its
-** code, compiled (ljit_r_tr.c) when the probe runs for the first time (a
-** function: after T2_FUNCALLS calls), which keeps integers, floats and
-** table pointers in machine registers.
+** code, compiled (ljit_r_tr.c) when the probe has run as often as tier 1
+** waits for a function (LUA_JIT_THRESHOLD), which keeps integers, floats
+** and table pointers in machine registers.
 **
 ** A region accepts every opcode.  What it has no register version for
 ** runs its tier-1 stencil, either a copy that leaves the registers alone
@@ -23,7 +23,7 @@
 **
 ** The types a region is compiled for come from the live frame and are
 ** only a guess: each is checked where the code depends on it.  A check
-** that keeps failing is recorded (type feedback) and the region compiled
+** that fails that often is recorded (type feedback) and the region compiled
 ** again, at most T2_MAXRECOMP times; then, or when a candidate would gain
 ** nothing, luaJ_t2_unprobe takes the probe out for good.
 **
@@ -52,7 +52,6 @@
 #define T2S_ON		1	/* compiled and enabled */
 #define T2S_OFF		2	/* rejected or disabled */
 
-#define T2_FUNCALLS	60	/* calls before a function body is compiled */
 #define T2_MAXRECOMP	2
 
 /* where tier-1 code was sent to a probe: the 'hole' references of an
@@ -72,7 +71,7 @@ typedef struct JitT2Ref {
   int state;              /* T2S_* */
   int head, end;          /* first and last pc (loops: the back-edge) */
   int fun;                /* a function body, entered from its prologue */
-  uint32_t ncall;         /* its calls before it is compiled */
+  uint32_t nhot;          /* times the probe ran without code */
   uint32_t nentry;        /* entries (counted by the region code) */
   uint32_t ndeopt;        /* type checks that failed */
   unsigned char *code;    /* arena block of the region (or NULL) */

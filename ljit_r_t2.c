@@ -180,9 +180,8 @@ static void freedeps (JitT2Ref *r) {
 ** frame.  Never throws, allocates no Lua memory, runs no Lua code.
 */
 void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r) {
-  if (r->fun && ++r->ncall < T2_FUNCALLS) return NULL;
+  if (G(L)->jit == NULL || ++r->nhot < luaJ_threshold(L)) return NULL;
   r->state = T2S_OFF;
-  if (G(L)->jit == NULL) return NULL;
   if (!luaJ_tr_compile(L, ci, r)) {
     t2stats.nrejected++;
     snprintf(t2stats.lastreject, sizeof(t2stats.lastreject), "%s", r->why);
