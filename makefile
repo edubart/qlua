@@ -88,8 +88,8 @@ RANLIB= ranlib
 RM= rm -f
 
 # Copy-and-patch JIT (ljit*.c).  With JIT=1 (default) it is built when
-# the toolchain probe below passes (GCC on Linux, x86_64, arm64 or riscv64); otherwise, and
-# with 'make JIT=0', the build is the plain interpreter.  A single-file
+# the toolchain probe below passes (GCC on Linux, x86_64, arm64 or
+# riscv64); otherwise, and with 'make JIT=0', the build is the plain interpreter.  A single-file
 # build (onelua.c) with the JIT is not supported.
 JIT= 1
 
@@ -112,7 +112,7 @@ LTO= 1
 # What the JIT needs to know of each machine; the rest is in ljit_<machine>.h
 # and ljitgen_<machine>.lua.
 # PROBE: the macro of the compiler and the attribute of the stencils;
-# CFLAGS: flags of the C files; SFLAGS: of the stencils; NOT: files that were not ported
+# CFLAGS: flags of the C files; SFLAGS: of the stencils
 JIT_PROBE_x86_64= __x86_64__ __attribute__((preserve_none))
 JIT_SFLAGS_x86_64= -mcmodel=small -fcf-protection=none -march=x86-64
 JIT_PROBE_aarch64= __aarch64__ __attribute__((preserve_none))
@@ -125,7 +125,7 @@ JIT_SFLAGS_aarch64= -mcmodel=small -mbranch-protection=none -march=armv8-a \
 JIT_CFLAGS_aarch64= -ffp-contract=off
 
 # (without explicit-relocs both halves of an address stay together)
-JIT_PROBE_riscv64= __riscv
+JIT_PROBE_riscv64= __riscv_float_abi_double
 JIT_SFLAGS_riscv64= -mcmodel=medany -march=rv64g -mabi=lp64d -mno-relax \
 	-mno-explicit-relocs -msmall-data-limit=0 -fno-cse-follow-jumps
 JIT_CFLAGS_riscv64= -ffp-contract=off
@@ -150,8 +150,8 @@ endif
 
 ifeq ($(JIT_OK),1)
 JIT_CFLAGS= -DLUA_USE_JIT $(JIT_CFLAGS_$(JIT_ARCH))
-JIT_O:= ljit.o $(patsubst %.c,%.o,$(filter-out $(JIT_NOT_$(JIT_ARCH)),$(wildcard ljit_r_*.c)))
-JIT_S_O:= $(patsubst %.c,%.o,$(filter-out $(JIT_NOT_$(JIT_ARCH)),$(wildcard ljit_s_*.c)))
+JIT_O:= ljit.o $(patsubst %.c,%.o,$(wildcard ljit_r_*.c))
+JIT_S_O:= $(patsubst %.c,%.o,$(wildcard ljit_s_*.c))
 ifeq ($(LTO)/$(TESTS),1/)
 # (more inlining than by default: 1% fewer cycles for 106 KB)
 LTO_INLINE= --param=inline-unit-growth=80

@@ -11,8 +11,6 @@
 **   JIT_PN: attribute of the stencils' calling convention: L, ci and base
 **     in the first three argument registers, at least 6 arguments in
 **     registers; preserve_none where GCC has it
-**   JIT_ARCH_T2: 1 if tier 2 was ported (the makefile leaves its files
-**     out otherwise)
 **   JIT_ARCH_JUMPSIZE: size of a stencil's final jump to a code hole
 **     (JitStencil.tail_hole), dropped when it leads to the next item
 **   JIT_ARCH_PAD: byte that fills gaps in the code (traps if executed)
@@ -37,7 +35,8 @@
 **   JIT_ARCH_NEAR: the arena must be so near the executable, or 0:
 **     anywhere
 **   JIT_ARCH_CALLRANGE (reach of a pc-relative call), JIT_ARCH_VENEERSIZE
-**   JIT_ARCH_CONDRANGE: reach of a conditional branch, 0: like jumps; if
+**   JIT_ARCH_CONDRANGE: reach of a conditional branch, or of a jump between
+**     the two parts of a stencil (riscv64), 0: like jumps to holes; if
 **     not 0, also JIT_ARCH_ISCOND(kind), and jit_arch_jump(at, v): write a
 **     stencil's jump to 'v' at 'at' (0 when 'v' is too far)
 **   jit_arch_patch(P, kind, v): write relocation 'kind' at P, where
@@ -61,7 +60,6 @@
 
 /* L = r12, ci = r13, base = r14 */
 #define JIT_PN		__attribute__((preserve_none))
-#define JIT_ARCH_T2	1
 #define JIT_ARCH_JUMPSIZE	5	/* jmp rel32 */
 #define JIT_ARCH_PAD	0xcc	/* int3 */
 

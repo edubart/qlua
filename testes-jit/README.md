@@ -6,7 +6,7 @@ One entry point:
 |---|---|---|
 | `testes-jit/check.sh` | quick check, run after every change | 53 s on 8 CPUs, less on 16 (cold build: +10 s) |
 | `testes-jit/check.sh --full` | before a commit or merge | 6 min on 8 CPUs, less on 16 |
-| `testes-jit/port.sh ARCH` | a port (arm64), cross-compiled, under qemu-user: cases, pinned decisions, upstream files, hooks, 100 fuzz seeds per generator, the code verifiers, against stock Lua; its header says what it leaves out | 4 min on 8 CPUs |
+| `testes-jit/port.sh ARCH` | a port (arm64, riscv64), cross-compiled, under qemu-user: cases, pinned decisions, upstream files, hooks, 100 fuzz seeds per generator, the code verifiers, against stock Lua; its header says what it leaves out | 4 min on 8 CPUs |
 | `testes-jit/hw-arm64.sh` | first run on a real arm64 machine (see below) | a few min |
 
 check.sh prints one PASS/FAIL line per step and exits non-zero if any step failed.
@@ -153,7 +153,7 @@ kernel with pages of 16 or 64 KB too, if there is one.
 
 - `stencilcheck.lua HEADER.h OBJ.o ...` proves that the stencils ljitgen
   re-laid out and packed into `ljit_stencils.h` are the programs GCC compiled.
-  It decodes the objects (x86-64: `objdump -d`; arm64: itself) and the generated code blob, then checks
+  It decodes the objects (x86-64: `objdump -d`; arm64, riscv64: itself) and the generated code blob, then checks
   a bisimulation from the entry: the same non-branch bytes and relocations,
   the same conditions or inverted ones with swapped successors, and the same
   holes. It also checks the main/cold split, `tail_hole`, rodata placement,
@@ -163,7 +163,7 @@ kernel with pages of 16 or 64 KB too, if there is one.
   not an opcode's default, no `JIT_ST_<name>` in the macro-expanded
   `ljit.c`/`ljit_r_*.c`, and no match of a tier-2 `stidx` format. It fails if
   there is any.
-- `dumpcheck.lua [-arm64] DIR` checks code dumped with `LUA_JIT_DUMP=DIR`:
+- `dumpcheck.lua [-arm64 | -riscv64] DIR` checks code dumped with `LUA_JIT_DUMP=DIR`:
   - item and cold-part boundaries;
   - items are contiguous;
   - every direct jump or call lands in its own item, at an item start, on a

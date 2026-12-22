@@ -22,7 +22,6 @@
 
 /* L = x20, ci = x21, base = x22 */
 #define JIT_PN		__attribute__((preserve_none))
-#define JIT_ARCH_T2	1
 #define JIT_ARCH_JUMPSIZE	4	/* b */
 #define JIT_ARCH_PAD	0	/* udf #0 */
 

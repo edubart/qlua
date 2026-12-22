@@ -111,17 +111,7 @@ struct JitCtx;
 
 #define T2_FUNC	__attribute__((visibility("hidden"))) extern
 
-#if !JIT_ARCH_T2		/* tier 2 is not ported to this machine: no candidates */
-
-typedef struct JitT2Stats { int unused; } JitT2Stats;
-#define JIT_ST_t2_probe		JIT_ST_NONE
-#define luaJ_t2_select(J)	NULL
-#define luaJ_t2_ref(t2,pc)	((void)(pc), (JitT2Ref *)(t2))
-#define luaJ_t2_free(js,t2)	((void)(t2))
-#define luaJ_t2_printstats(t)	((void)(t))
-#define luaJ_t2_depsfree(deps)	((void)(deps))
-
-#elif !defined(ljit_s_t2_c)	/* compiler side (normal ABI) */
+#if !defined(ljit_s_t2_c)	/* compiler side (normal ABI) */
 
 /* statistics of a state */
 typedef struct JitT2Stats {
@@ -144,9 +134,6 @@ T2_FUNC JitT2Ref *luaJ_t2_ref (void *t2, int pc);
 T2_FUNC void luaJ_t2_free (struct JitState *js, void *t2);
 T2_FUNC void luaJ_t2_printstats (const JitT2Stats *t);
 T2_FUNC void luaJ_t2_depsfree (void *deps);
-#endif
-
-#if !defined(ljit_s_t2_c)
 /* ljit.c, for tier 2 */
 T2_FUNC JitT2Stats *luaJ_t2_stats (struct JitState *js);
 T2_FUNC void luaJ_t2_unprobe (JitT2Ref *r);

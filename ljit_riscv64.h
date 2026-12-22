@@ -17,6 +17,9 @@
 ** A frame with more than 127 slots does not fit the 12 bits of 'addi': its
 ** function stays in the interpreter (or a loop that inlines so much in
 ** tier 1).
+**
+** Landing pads (Zicfilp): neither stencils nor the arena have any, so a
+** process that enforces them needs JIT=0.
 */
 
 #ifndef ljit_riscv64_h
@@ -26,7 +29,6 @@
 #include <string.h>
 
 #define JIT_PN		/* the C convention */
-#define JIT_ARCH_T2	1
 #define JIT_ARCH_JUMPSIZE	8	/* auipc, jr */
 #define JIT_ARCH_PAD	0	/* (an illegal instruction) */
 

@@ -84,6 +84,11 @@ r=$(LUA_JIT_THRESHOLD=0 LUA_JIT_DUMP=$OUT/dump timeout 10 "$LUA" -e \
 (cd "$OUT/jit" && timeout 60 "$STOCK" "$HERE/stencilcheck.lua" ljit_stencils.h ljit_s_*.o) \
    > "$OUT/stencilcheck.log" 2>&1
 report stencilcheck $? "$(tail -n 1 "$OUT/stencilcheck.log")"
+if [ -f "$HERE/patch_$ARCH.c" ]; then  # relocations at their borders
+  timeout 60 ${X}gcc -O1 -w -fno-builtin -I"$SRC" "$HERE/patch_$ARCH.c" -static -o "$OUT/jit/patch" 2> "$OUT/patch.log" &&
+    wrapper "$OUT/bin" "$OUT/jit/patch" patch && timeout 60 "$OUT/bin/patch" >> "$OUT/patch.log"
+  report patch $? "$(tail -n 1 "$OUT/patch.log")"
+fi
 
 # ---------------------------------------------------------------- cases
 cases() {      # NAME BIN MODE CASE...: against stock here, the rest against stock there
