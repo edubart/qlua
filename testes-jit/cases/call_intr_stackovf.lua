@@ -49,7 +49,7 @@ local function fmod_rec (n)
   local y = math.fmod(n, 7)
   return fmod_rec(n + 1) + y
 end
-local fl = math.floor  -- another name: CALL__intr1 (identity at run time)
+local fl = math.floor  -- another name: no builtin in tier 1
 local function fl_rec (n)
   local y = fl(n)
   return fl_rec(y + 1) + 1

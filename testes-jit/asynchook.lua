@@ -150,8 +150,7 @@ scenario("abs", function (...)
   local y = abs(-37)
   return y
 end, "c", 0, false)
--- the same under a name that is no builtin's (CALL__intr1, math.sqrt
--- recognized by identity)
+-- the same under a name that is no builtin's (the real call)
 local q = math.sqrt
 scenario("sqrt-alias", function (...)
   local t = {...}

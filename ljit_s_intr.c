@@ -440,33 +440,6 @@ JIT_STENCIL(CALL__mabs) {
   MATH_END
 }
 
-#if !defined(JIT_T2MODE)
-/*
-** math.tointeger(x) ('lua_tointegerx' with LUA_FLOORN2I = F2Ieq): an
-** integer itself; a float with an exact integer value in range that
-** integer, any other float fail (nil).  (The range test is not a
-** mutation point: on x86-64 an out-of-range conversion gives
-** LUA_MININTEGER, which differs from 'd', so its mutant is equivalent;
-** the test is there because the conversion is undefined in C.)
-*/
-JIT_STENCIL(CALL__mtoint) {
-  MATH_BEGIN("tointeger")
-    if (ttisinteger(x)) MATH_RETI(ivalue(x))
-    if (ttisfloat(x) || JIT_MUTATED("t1.im.tointeger.num")) {
-      lua_Number d = fltvalue(x);
-      if (MATH_FITS(d)) {
-        lua_Integer n = (lua_Integer)d;
-        if ((lua_Number)n == d) MATH_RETI(n)
-      }
-      setnilvalue(s2v(top));  /* luaL_pushfail */
-      setnilvalue(f);
-      goto done;
-    }
-  MATH_END
-}
-
-#endif
-
 /* one-argument functions of a float: 'lua_pushnumber(L, l_mathop(fn)(
    luaL_checknumber(L, 1)))'; math.atan(y) is atan2(y, 1) (the default
    of 'luaL_optnumber(L, 2, 1)'), math.log(x) is log(x) */
@@ -483,9 +456,7 @@ MATH_FLT1(CALL__msqrt, "sqrt", __builtin_sqrt(d))
 #if !defined(JIT_T2MODE)
 MATH_FLT1(CALL__msin, "sin", sin(d))
 MATH_FLT1(CALL__mcos, "cos", cos(d))
-MATH_FLT1(CALL__mtan, "tan", tan(d))
 MATH_FLT1(CALL__masin, "asin", asin(d))
-MATH_FLT1(CALL__macos, "acos", acos(d))
 MATH_FLT1(CALL__matan, "atan", atan2(d, 1))
 MATH_FLT1(CALL__mexp, "exp", exp(d))
 MATH_FLT1(CALL__mlog, "log", log(d))
@@ -537,47 +508,6 @@ JIT_STENCIL(st) {  \
 MATH_MINMAX(CALL__mmin, "min", MIN_)
 MATH_MINMAX(CALL__mmax, "max", MAX_)
 
-
-#if !defined(JIT_T2MODE)
-/*
-** math.fmod(a, b) (math_fmod): two integers give the C remainder (the
-** divisors 0, an error in the library: real call, and -1, 0 to avoid
-** the overflow); any other pair of numbers fmod of the floats.
-*/
-JIT_STENCIL(CALL__mfmod) {
-  MATH_BEGIN("fmod")
-    lua_Number na, nb;
-    if (ttisinteger(x) && ttisinteger(y)) {
-      lua_Integer d = ivalue(y);
-      if ((lua_Unsigned)d + 1u <= 1u) {  /* special cases: -1 or 0 */
-        if (d == 0 && !JIT_MUTATED("t1.im.fmod.zero"))
-          goto slow;  /* "bad argument #2 to 'fmod' (zero)" */
-        MATH_RETI(0)
-      }
-      MATH_RETI(ivalue(x) % d)
-    }
-    MATH_TONUM(x, na, "t1.im.fmod.num")
-    MATH_TONUM(y, nb, "t1.im.fmod.num")
-    MATH_RETF(fmod(na, nb))
-  MATH_END
-}
-
-
-/* math.ult(m, n) of two integers (floats with an integer value convert
-   in 'luaL_checkinteger': real call) */
-JIT_STENCIL(CALL__mult) {
-  MATH_BEGIN("ult")
-    if ((ttisinteger(x) && ttisinteger(y)) || JIT_MUTATED("t1.im.ult.int")) {
-      if ((lua_Unsigned)ivalue(x) < (lua_Unsigned)ivalue(y)) {
-        setbtvalue(s2v(top)); setbtvalue(f);
-      }
-      else { setbfvalue(s2v(top)); setbfvalue(f); }
-      goto done;
-    }
-  MATH_END
-}
-
-#endif
 
 #endif
 

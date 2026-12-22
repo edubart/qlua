@@ -250,7 +250,6 @@ int luaJ_select_call (JitCtx *J, int pc) {
       int self = (b != 0) && !luaJ_isoff(J->L, JIT_OFF(SELFCALL));
       J->pcinfo[pc].post = JIT_ST_CALL__post;
       { int st = luaJ_select_intr(J, pc);  /* library intrinsics */
-        if (st == JIT_ST_CALL__intr1 && self) return JIT_ST_CALL__intr1self;
         if (st != JIT_ST_NONE) return st; }
       if (b == 0) return JIT_ST_CALL__b0;
       return self ? JIT_ST_CALL__self : JIT_ST_CALL;

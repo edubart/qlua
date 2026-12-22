@@ -1,9 +1,7 @@
 -- math.floor/sqrt/abs called under a name that is not their own (a local
 -- 'f', an upvalue 'mfloor', a field 't.fl', a parameter, a global): the
--- call site has no builtin's name, so it gets CALL__intr1 (ljit_s_call.c),
--- which recognizes the three functions by identity at run time and takes
--- the plain call for anything else (Lua functions, other C functions,
--- non-number arguments).  Results (type, -0.0, NaN, range), errors and
+-- call site has no builtin's name, so tier 1 makes the real call; a region
+-- recognizes the three functions by the value it finds there.  Results (type, -0.0, NaN, range), errors and
 -- callee switches must match stock.
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 local mi, ma = math.mininteger, math.maxinteger

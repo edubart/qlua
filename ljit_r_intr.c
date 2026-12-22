@@ -126,13 +126,11 @@ TString *luaJ_h_intrmtype (lua_State *L, int isint) {
 static const struct { const char *name; int nargs; int st; } mathintr[] = {
   {"floor", 1, JIT_ST_CALL__mfloor}, {"ceil", 1, JIT_ST_CALL__mceil},
   {"abs", 1, JIT_ST_CALL__mabs}, {"sqrt", 1, JIT_ST_CALL__msqrt},
-  {"tointeger", 1, JIT_ST_CALL__mtoint}, {"type", 1, JIT_ST_CALL__itype},
+  {"type", 1, JIT_ST_CALL__itype},
   {"sin", 1, JIT_ST_CALL__msin}, {"cos", 1, JIT_ST_CALL__mcos},
-  {"tan", 1, JIT_ST_CALL__mtan}, {"asin", 1, JIT_ST_CALL__masin},
-  {"acos", 1, JIT_ST_CALL__macos}, {"atan", 1, JIT_ST_CALL__matan},
+  {"asin", 1, JIT_ST_CALL__masin}, {"atan", 1, JIT_ST_CALL__matan},
   {"exp", 1, JIT_ST_CALL__mexp}, {"log", 1, JIT_ST_CALL__mlog},
   {"min", 2, JIT_ST_CALL__mmin}, {"max", 2, JIT_ST_CALL__mmax},
-  {"fmod", 2, JIT_ST_CALL__mfmod}, {"ult", 2, JIT_ST_CALL__mult},
 };
 #define NMATHINTR	(int)(sizeof(mathintr) / sizeof(mathintr[0]))
 
@@ -212,23 +210,6 @@ static const char *calleename (JitCtx *J, int pc, int a, int *self) {
 
 
 /*
-** A CALL with one argument and one result (B == 2, C == 2) whose callee
-** name is no builtin's (or unknown: 't[i](x)') and that is not a method:
-** CALL__intr1 (ljit_s_call.c), the plain CALL plus math.floor, math.sqrt
-** and math.abs recognized by identity at run time ('local f =
-** math.floor'), or JIT_ST_NONE.
-*/
-static int intr1 (int b, int c, int self) {
-#if !defined(JIT_ABL_NOMATH)
-  if (b == 2 && c == 2 && !self)
-    return JIT_ST_CALL__intr1;
-#endif
-  (void)b; (void)c; (void)self;
-  return JIT_ST_NONE;
-}
-
-
-/*
 ** Intrinsic variant for the OP_CALL at 'pc', or JIT_ST_NONE.
 */
 int luaJ_select_intr (JitCtx *J, int pc) {
@@ -244,7 +225,7 @@ int luaJ_select_intr (JitCtx *J, int pc) {
     return JIT_ST_NONE;
   name = calleename(J, pc, GETARG_A(i), &self);
   if (name == NULL)
-    return intr1(b, c, self);
+    return JIT_ST_NONE;
 #if !defined(JIT_ABL_NOMATH)
   if (!self) {  /* (no method is a math function) */
     int k;
@@ -274,7 +255,7 @@ int luaJ_select_intr (JitCtx *J, int pc) {
     if (b >= 2) return JIT_ST_CALL__isel;
   }
 #endif
-  return intr1(b, c, self);
+  return JIT_ST_NONE;
 }
 
 #endif

@@ -60,7 +60,7 @@ local LIBC = {
   frexp = true, sqrt = true, strcoll = true, strlen = true, strcmp = true,
   abort = true,
   -- libm functions of the math library's inline builtins (ljit_s_intr.c)
-  sin = true, cos = true, tan = true, asin = true, acos = true,
+  sin = true, cos = true, asin = true,
   atan2 = true, exp = true, log = true,
 }
 local function helperok (name)
