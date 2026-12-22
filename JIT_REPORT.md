@@ -1,6 +1,6 @@
 # JIT report
 
-A copy-and-patch method JIT for Lua 5.5 on Linux, built with GCC: amd64, and arm64 with tier 1 only so far. No tracing, no assembler at run time, no library dependencies.
+A copy-and-patch method JIT for Lua 5.5 on Linux, built with GCC, for amd64 and arm64. No tracing, no assembler at run time, no library dependencies.
 
 ## Where it stands (2026-12-22)
 
@@ -43,7 +43,7 @@ The goal, 1.0x LuaJIT, is not reached. LuaJIT's own times vary by a few percent 
 - **Generator** (`ljitgen.lua`): turns GCC's object files into tables at build time and lays each stencil out again, hot path first.
 - **Allocator**: the `lua` executable uses srpmalloc (`rpmalloc/`), single-threaded. `liblua.a` keeps the C library's. `make RPMALLOC=0` builds without it.
 - `make JIT=0` builds the plain interpreter.
-- **Machines**: `ljit_x86_64.h` and `ljit_arm64.h` (the interface is described at the top of the first) and `ljitgen_x86_64.lua` and `ljitgen_arm64.lua` for the generator. arm64 has tier 1, tested only under qemu (`testes-jit/port.sh arm64`, 2 to 3 minutes): speed, cache maintenance and pages of 16 or 64 KB are untested on hardware. Cross build: `make CC=aarch64-linux-gnu-gcc HOSTCC=gcc`.
+- **Machines**: `ljit_x86_64.h` and `ljit_arm64.h` (the interface is described at the top of the first) and `ljitgen_x86_64.lua` and `ljitgen_arm64.lua` for the generator. arm64 is complete, but tested only under qemu (`testes-jit/port.sh arm64`, 4 minutes): speed, cache maintenance and pages of 16 or 64 KB are untested on hardware. Cross build: `make CC=aarch64-linux-gnu-gcc HOSTCC=gcc`.
 
 Rules for changes in tier 2:
 
@@ -127,7 +127,7 @@ Small mechanisms that matter to one program each, kept for now: second cache way
 
 ## Next
 
-1. Backends: tier 2 on arm64, then riscv64. The stencil sources compile for both with small shims; GCC 16 has no `preserve_none` on riscv64.
+1. Backend for riscv64. The stencil sources compile for both with small shims; GCC 16 has no `preserve_none` on riscv64.
 2. Then the ideas below, one at a time: prototype, full check, independent review for the larger ones, times on unseen programs.
 
 Studied on 2026-12-22 for matrixlib, spectralnorm, raytrace, nbody, matmul, towers and mandelbrot, with prototypes on branches `study/*`. Cycles; "unseen" is sealed, validation and fresh.
