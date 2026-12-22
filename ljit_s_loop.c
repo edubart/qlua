@@ -216,7 +216,7 @@ JIT_STENCIL(TFORCALL) {
     if (jit_likely(L->hookmask == 0))
       ci->u.l.trap = 0;
     else if (JIT_MUTATED("t1.tfor.hookloop"))
-      JIT_GOTO(X1);  /* (the old exit: the interpreter traces TFORLOOP) */
+      JIT_GOTO(X1);  /* (there the interpreter traces TFORLOOP) */
     else {
       const Instruction *npc = ci->u.l.savedpc;  /* the TFORLOOP */
       if (!ttisnil(s2v(JIT_RA + 3)))  /* continue loop? */

@@ -52,7 +52,6 @@
 #include "ldebug.h"
 #include "lobject.h"
 #include "lopcodes.h"
-#include "lopnames.h"
 #include "lstate.h"
 #include "lstring.h"
 #include "ltable.h"
@@ -130,12 +129,18 @@ typedef struct TRGuard {
 
 LUAJ_HELPER void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g);
 
-/* LUA_JIT_T2REGS=N: at most N registers per class (tests) */
+/* checked builds: ljit_r_trck.h, and LUA_JIT_T2REGS=N: at most N registers
+   per class */
+#if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
+#define TR_CHECK
 static int maxregs (int n) {
   static int m = -1;
   if (m < 0) { const char *s = getenv("LUA_JIT_T2REGS"); m = s ? atoi(s) : 99; }
   return n < m ? n : m;
 }
+#else
+#define maxregs(n)	(n)
+#endif
 
 
 /* what ANT asks for: a number, a table pointer */
@@ -159,7 +164,8 @@ typedef struct Item {
   uint64_t pc0, pc1;
   int baked; uint32_t noff, nlsz;  /* holes B and C: a baked node */
   uint32_t off, size, coff;
-  int srcpc, role;     /* (dump) pc lowered; 0 in line, 1 edge stub, 2 exit */
+  int srcpc, role;     /* (ljit_r_trck.h) pc lowered; 0 in line, 1 edge
+                          stub, 2 exit */
 } Item;
 
 /* registers and types at one point (emission) */
@@ -256,7 +262,7 @@ typedef struct TR {
   Stub *stubs; int nstubs, maxstubs;
   uint64_t *pool; int npool, maxpool;
   int next;                       /* node to lay out next, or -1 */
-  int role;                       /* (dump) of the items emitted now */
+  int role;                       /* of the items emitted now */
   unsigned long gain, bridges, total;
   void *mem;                      /* chunks to free, linked */
   char *top; size_t left;         /* free space of the last one */
@@ -2771,32 +2777,6 @@ static uint64_t t1hole (TR *R, Item *it, int h) {
   return v;
 }
 
-/* LUA_JIT_DUMP: the items of a region */
-static void dumpitems (TR *R, const unsigned char *code) {
-  const char *d = getenv("LUA_JIT_DUMP");
-  char name[512];
-  FILE *f;
-  int it;
-  if (d == NULL || *d == '\0') return;
-  snprintf(name, sizeof(name), "%s/items.txt", d);
-  if ((f = fopen(name, "a")) == NULL) return;
-  for (it = 0; it < R->nitems; it++) {
-    Item *i = &R->items[it];
-    fprintf(f, "%lx %u %lx %u %s %d %s %d %d\n",
-            (unsigned long)(uintptr_t)(code + i->off), i->size,
-            (unsigned long)(uintptr_t)(code + i->coff),
-            luaJ_stencil(i->st)->csize, luaJ_stencilname(i->st),
-            i->srcpc + 1, opnames[GET_OPCODE(R->code[i->srcpc])], i->role,
-            CT(R, i->srcpc)->p->linedefined);
-  }
-  fclose(f);
-  snprintf(name, sizeof(name), "%s/region-%lx.bin", d, (unsigned long)(uintptr_t)code);
-  if ((f = fopen(name, "wb")) == NULL) return;
-  it = R->nitems - 1;
-  fwrite(code, 1, R->items[it].coff + luaJ_stencil(R->items[it].st)->csize, f);
-  fclose(f);
-}
-
 /* the code; its address, or NULL */
 static unsigned char *finish (TR *R) {
   int it;
@@ -2875,7 +2855,6 @@ static unsigned char *finish (TR *R) {
   if (!luaJ_codeseal(R->L, blk, total)) { R->why = "seal"; return NULL; }
   R->v->code = blk; R->v->size = total;
   luaJ_dumpregion(R->L, "t2", blk, total, R->p, R->h);
-  dumpitems(R, code);
   return code;
  bad:
   luaJ_codeseal(R->L, blk, total);
@@ -3072,7 +3051,7 @@ static void inlinecalls (TR *R, int lo, int hi, int depth) {
 
 /* }====================================================== */
 
-#if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
+#if defined(TR_CHECK)
 #include "ljit_r_trck.h"
 #else
 #define ckregion(R)	((void)0)

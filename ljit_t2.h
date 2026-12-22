@@ -46,8 +46,6 @@
 ** inside them.  A region dies when a Proto it inlined is freed
 ** (luaJ_t2_depsfree): its entry is NULL from then on, which each way into
 ** its code looks at (emitentry in ljit_r_tr.c lists them).
-**
-** LUA_JIT_T2REGS=N (tests): at most N registers per class.
 */
 
 #ifndef ljit_t2_h

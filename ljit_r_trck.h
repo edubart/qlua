@@ -16,6 +16,8 @@
 ** the running frame, wrong tests inside stencils), dead registers.
 */
 
+#include "lopnames.h"
+
 /* value numbers: bit 0: converted to float; bit 1: an integer constant;
    bit 63: with the sign changed */
 typedef uint64_t Val;

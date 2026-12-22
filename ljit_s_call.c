@@ -9,7 +9,7 @@
 ** Helpers and the selector live in ljit_r_call.c.  See the family
 ** author guide at the top of ljit_stencil.h.
 **
-** Call protocol (stackless, design spec section 5): a compiled CALL to a
+** Call protocol (stackless): a compiled CALL to a
 ** compiled Lua function does the work of 'luaD_precall' inline, stores
 ** the address of its return point (POST) in 'ci->u.l.jitret' and
 ** jumps to the callee's prologue ('Proto.jit_entry') with ci = callee,
