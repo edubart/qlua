@@ -2,7 +2,7 @@
 # Benchmark runner. See bench/README.md.
 #
 #   bench/run.sh [--label L] [--runs N] [--engines a,b] [--reuse REF]
-#                [--suite S]... [--jobs N] [--cpus LIST] [--cpu C]
+#                [--suite S]... [--jobs N] [--cpus LIST]
 #                [--metric wall|cycles] [--dir DIR] [--check] [bench[:N] ...]
 #   bench/run.sh --compare LABEL_A LABEL_B
 #
@@ -15,9 +15,9 @@
 # once. Every run is verified: exit status 0 and one output line, identical
 # across engines and runs, or the whole run aborts. Reports the MIN per
 # engine. --jobs N (default 4): N benchmarks at a time, each pinned to its
-# own physical P-core (--cpus, default 2,4,6,12,14,0,8,10; --cpu C = --jobs 1
-# on C). --metric cycles (default): user-mode cycles (and instructions) per
-# run are recorded besides wall time, and ratios use cycles; wall: time only.
+# own physical P-core (--cpus, default 2,4,6,12,14,0,8,10). --metric cycles
+# (default): user-mode cycles (and instructions) per run are recorded besides
+# wall time, and ratios use cycles; wall: time only.
 # --check: one untimed round, prints outputs and peak RSS.
 # --reuse REF: engines not selected by --engines are not run; their numbers
 # come from bench/results/REF.tsv (refused if a benchmark file changed since).
@@ -37,7 +37,7 @@ DEFAULT_CPUS="2,4,6,12,14,0,8,10"   # one logical CPU per physical P-core;
 
 die() { echo "run.sh: ERROR: $*" >&2; exit 1; }
 warn() { echo "run.sh: warning: $*" >&2; }
-usage() { sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
+usage() { sed -n '2,23p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; }
 
 ensure_stock() {
   if [[ ! -x "$LUA" ]]; then
@@ -62,7 +62,7 @@ resolve_tsv() {
   fi
 }
 
-label="" runs=3 engines_filter="" cpus="" dir="" check=0 reuse="" jobs="" metric=cycles
+label="" runs=3 engines_filter="" cpus="" dir="" check=0 reuse="" jobs=4 metric=cycles
 specs=() suites=()
 while [[ $# -gt 0 ]]; do
   case "$1" in
@@ -70,7 +70,6 @@ while [[ $# -gt 0 ]]; do
     --runs) runs="${2:?--runs needs a value}"; shift 2 ;;
     --engines) engines_filter="${2:?--engines needs a value}"; shift 2 ;;
     --reuse) reuse="${2:?--reuse needs a value}"; shift 2 ;;
-    --cpu) cpus="${2:?--cpu needs a value}"; jobs="${jobs:-1}"; shift 2 ;;
     --cpus) cpus="${2:?--cpus needs a value}"; shift 2 ;;
     --jobs|-j) jobs="${2:?--jobs needs a value}"; shift 2 ;;
     --metric) metric="${2:?--metric needs a value}"; shift 2 ;;
@@ -89,11 +88,10 @@ while [[ $# -gt 0 ]]; do
 done
 
 . "$BENCH/lib/cpulock.sh"; cpulock bench   # P-cores: one benchmark run at a time
-jobs="${jobs:-4}"
 cpus="${cpus:-$DEFAULT_CPUS}"
 [[ "$runs" =~ ^[1-9][0-9]*$ ]] || die "--runs must be a positive integer"
 [[ "$jobs" =~ ^[1-9][0-9]*$ ]] || die "--jobs must be a positive integer"
-[[ "$cpus" =~ ^[0-9]+(,[0-9]+)*$ ]] || die "--cpus/--cpu must be CPU numbers separated by commas"
+[[ "$cpus" =~ ^[0-9]+(,[0-9]+)*$ ]] || die "--cpus must be CPU numbers separated by commas"
 [[ "$metric" == wall || "$metric" == cycles ]] || die "--metric must be 'wall' or 'cycles'"
 IFS=',' read -ra cpulist <<<"$cpus"
 if [[ $jobs -gt ${#cpulist[@]} ]]; then
@@ -108,7 +106,9 @@ cd "$ROOT"
 reftsv=""
 [[ -n "$reuse" ]] && reftsv="$(resolve_tsv "$reuse")"
 
-if [[ "$metric" == cycles && $check -eq 0 ]]; then
+if [[ $check -eq 1 ]]; then
+  ensure_runperf || die "could not build bench/lib/runperf.c"
+elif [[ "$metric" == cycles ]]; then
   if ! ensure_runperf; then
     warn "could not build bench/lib/runperf.c: --metric cycles degrades to wall time"
     metric=wall
@@ -128,12 +128,6 @@ git diff --quiet HEAD -- 2>/dev/null || dirty=yes
 commit="$(git rev-parse --short HEAD)"
 label="${label:-$commit}"
 [[ "$label" =~ ^[A-Za-z0-9._-]+$ ]] || die "label must match [A-Za-z0-9._-]+"
-
-# GNU time, if present, records peak RSS in --check mode (never when timing).
-TIMEBIN=""
-if [[ -x /usr/bin/time ]] && /usr/bin/time -f %M -o /dev/null true 2>/dev/null; then
-  TIMEBIN=/usr/bin/time
-fi
 
 # ---- engines -----------------------------------------------------------------
 declare -A want=()
@@ -255,19 +249,16 @@ argv_for() {
 }
 
 # Run engine i on benchmark j. Sets: st (exit status), us (wall time in
-# microseconds), cyc and ins (cycles:u, instructions:u, or NA), outl (stdout
-# lines). Files in $W (the worker's directory): o, e (stdout, stderr), rss.
-# In --check mode runs under GNU time (if present) to record peak RSS.
+# microseconds), cyc and ins (cycles:u, instructions:u, or NA), rss (peak RSS
+# in KiB; not with --metric wall), outl (stdout lines). Files in $W (the
+# worker's directory): o, e (stdout, stderr).
 run1() {
   argv_for "$1" "$2"
-  local t0 t1 pr
-  cyc=NA ins=NA
-  if [[ $check -eq 1 && -n "$TIMEBIN" ]]; then
-    "$TIMEBIN" -f %M -o "$W/rss" "${argv[@]}" >"$W/o" 2>"$W/e" </dev/null && st=0 || st=$?
-    us=0
-  elif [[ "$metric" == cycles ]]; then
+  local t0 t1
+  cyc=NA ins=NA rss=0
+  if [[ $check -eq 1 || "$metric" == cycles ]]; then
     "$RUNPERF" "$W/perf" "${argv[@]}" >"$W/o" 2>"$W/e" </dev/null && st=0 || st=$?
-    read -r us cyc ins pr <"$W/perf" || { us=0 cyc=NA ins=NA; }
+    read -r us cyc ins rss <"$W/perf" || { us=0 cyc=NA ins=NA rss=0; }
   else
     t0=${EPOCHREALTIME/[.,]/}
     "${argv[@]}" >"$W/o" 2>"$W/e" </dev/null && st=0 || st=$?
@@ -346,12 +337,7 @@ bench1() {
         bfail=1; continue
       fi
       [[ $r -eq $r0 && -s "$W/e" ]] && warn "$su/$b on $e wrote to stderr: $(head -c 200 "$W/e")"
-      if [[ $check -eq 1 && -n "$TIMEBIN" ]]; then
-        mapfile -t rr <"$W/rss"   # peak RSS in KiB
-        if [[ ${#rr[@]} -gt 0 && "${rr[-1]}" =~ ^[0-9]+$ && ${rr[-1]} -gt $rssmax ]]; then
-          rssmax=${rr[-1]} rsseng="$e"
-        fi
-      fi
+      [[ $rss -gt $rssmax ]] && rssmax=$rss rsseng="$e"
       if [[ $r -ge 0 ]]; then
         times[$i]+="${times[$i]:+ }$us"
         cycs[$i]+="${cycs[$i]:+ }$cyc"
@@ -363,9 +349,8 @@ bench1() {
   done
   if [[ $check -eq 1 ]]; then
     if [[ $bfail -eq 0 ]]; then
-      local rssinfo=""
-      [[ -n "$rsseng" ]] && rssinfo="  (peak RSS $((rssmax / 1024)) MiB, $rsseng)"
-      printf '  %-24s ok  %s%s\n' "$su/$b" "$ref" "$rssinfo" >"$W/msg"
+      printf '  %-24s ok  %s  (peak RSS %d MiB, %s)\n' "$su/$b" "$ref" \
+        "$((rssmax / 1024))" "$rsseng" >"$W/msg"
     fi
     return $bfail
   fi

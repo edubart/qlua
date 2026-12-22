@@ -2,7 +2,7 @@
 ** runperf: run a command, report its wall time and user-mode cycles and
 ** instructions (the counters of 'perf stat -e cycles:u,instructions:u',
 ** opened directly with perf_event_open so no perf process adds startup
-** time to the measurement). Used by bench/run.sh --metric cycles.
+** time to the measurement). Used by bench/run.sh (cycles; peak RSS of --check).
 **
 **   runperf OUT cmd [args...]
 **

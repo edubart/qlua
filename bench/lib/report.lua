@@ -4,7 +4,6 @@
 --   report.lua outputs REF.tsv                -> 'suite bench hash output' lines
 --   report.lua md RESULTS.tsv                 -> markdown tables on stdout
 --   report.lua compare A.tsv B.tsv            -> markdown speedup tables
---   report.lua value RESULTS.tsv              -> 'suite bench engine value' lines
 --   report.lua quick RESULTS.tsv A B          -> change from engine A to B (quick.sh)
 --
 -- RAW: one line per measured (bench, engine), tab-separated:
@@ -477,19 +476,6 @@ local function outputs(path)
   end
 end
 
--- every cell of a results TSV with its value under the file's metric
--- (used by bench/profile.sh to weigh benchmarks by how far behind they are)
-local function value(path)
-  local r = load(path)
-  local metric = pickmetric(r)
-  for _, key in ipairs(r.benches) do
-    for _, e in ipairs(r.engines) do
-      local c = r.cell[key .. "\0" .. e]
-      if c then print(table.concat({ c.suite, c.bench, e, tostring((val(c, metric))) }, "\t")) end
-    end
-  end
-end
-
 -- change of instructions and cycles from engine a to engine b, per program
 local function quick(path, a, b)
   local r = load(path)
@@ -524,11 +510,9 @@ elseif cmd == "md" then
   md(arg[2])
 elseif cmd == "compare" then
   compare(arg[2], arg[3])
-elseif cmd == "value" then
-  value(arg[2])
 elseif cmd == "quick" then
   quick(arg[2], arg[3], arg[4])
 else
   die("usage: report.lua rows RAW ORDER RUNS [REF.tsv] | outputs REF.tsv | md FILE.tsv | " ..
-    "compare A.tsv B.tsv | value FILE.tsv | quick FILE.tsv A B")
+    "compare A.tsv B.tsv | quick FILE.tsv A B")
 end

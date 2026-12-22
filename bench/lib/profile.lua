@@ -2,7 +2,7 @@
 --
 --   profile.lua attr SRCDIR WORKDIR      -> WORKDIR/attr.tsv (category, samples)
 -- (WORKDIR/bin: absolute path of the profiled lua binary)
---   profile.lua report OUT.tsv OUT.md REF.tsv|- WORKDIR...
+--   profile.lua report OUT.tsv OUT.md WORKDIR...
 --
 -- attr: WORKDIR holds 'script.txt' (perf script -F ip,sym,dso
 -- --show-mmap-events of one run with LUA_JIT_DUMP=WORKDIR/dump), the dump
@@ -259,10 +259,8 @@ end
 
 local function parsestats(path)
   local s = readfile(path) or ""
-  local ops, rejects, t2line = {}, {}, nil
+  local rejects, t2line = {}, nil
   for l in s:gmatch("[^\n]+") do
-    local op, comp, nat, ex = l:match("^%[jit%] (%u[%w_]*)%s+(%d+)%s+(%d+)%s+(%d+)$")
-    if op then ops[#ops + 1] = { op, tonumber(nat), tonumber(ex) } end
     local why = l:match("^%[jit%] tier2: reject loop at pc %d+ %(line (.-)$")
     if why then
       local line, reason = why:match("^(%d+)%): (.*)$")
@@ -272,29 +270,10 @@ local function parsestats(path)
     end
     if l:match("^%[jit%] tier2: candidates") then t2line = l:gsub("^%[jit%] tier2: ", "") end
   end
-  table.sort(ops, function(a, b) return a[2] > b[2] end)
-  return ops, rejects, t2line
+  return rejects, t2line
 end
 
-local function report(outtsv, outmd, ref, works)
-  -- how far behind LuaJIT each benchmark is: 1 - luajit/qlua-jit (0 if ahead)
-  local behind, refnote = {}, nil
-  if ref ~= "-" then
-    local v = {}
-    for l in io.lines(ref) do
-      local su, b, e, x = l:match("^(%S+)\t(%S+)\t(%S+)\t(%S+)$")
-      if su then v[su .. "/" .. b .. "\0" .. e] = tonumber(x) end
-    end
-    for key, x in pairs(v) do
-      local k, e = key:match("^(.-)%z(.*)$")
-      if e == "qlua-jit" then
-        local lj = v[k .. "\0luajit"]
-        if lj and x and x > 0 then behind[k] = math.max(0, 1 - lj / x) end
-      end
-    end
-    refnote = true
-  end
-
+local function report(outtsv, outmd, works)
   local rows = {}
   for _, w in ipairs(works) do
     local name = (readfile(w .. "/name") or "?"):gsub("%s+$", "")
@@ -304,19 +283,17 @@ local function report(outtsv, outmd, ref, works)
     for k, x in a:gmatch("(%S+)\t(%d+)") do
       if k == "total" then r.total = tonumber(x) else r.n[k] = tonumber(x) end
     end
-    r.ops, r.rejects, r.t2 = parsestats(w .. "/stats.txt")
-    r.behind = behind[name]
+    r.rejects, r.t2 = parsestats(w .. "/stats.txt")
     rows[#rows + 1] = r
   end
 
   local function pct(r, c) return r.total > 0 and 100 * (r.n[c] or 0) / r.total or 0 end
   local tsv = assert(io.open(outtsv, "w"))
-  local hdr = { "suite", "bench", "samples", "behind_luajit" }
+  local hdr = { "suite", "bench", "samples" }
   for _, c in ipairs(CATS) do hdr[#hdr + 1] = c[1] end
   tsv:write(table.concat(hdr, "\t"), "\n")
   for _, r in ipairs(rows) do
-    local f = { r.suite, r.name:match("/(.*)$") or r.name, r.total,
-      r.behind and string.format("%.3f", r.behind) or "NA" }
+    local f = { r.suite, r.name:match("/(.*)$") or r.name, r.total }
     for _, c in ipairs(CATS) do f[#f + 1] = string.format("%.2f", pct(r, c[1])) end
     tsv:write(table.concat(f, "\t"), "\n")
   end
@@ -333,11 +310,11 @@ local function report(outtsv, outmd, ref, works)
   end
   p("## Cycle attribution (qlua-jit, % of user-mode cycles)")
   p("")
-  p("| bench | behind LJ | " .. table.concat(shown, " | ") .. " |")
-  p("|:---|---:|" .. string.rep("---:|", #shown))
+  p("| bench | " .. table.concat(shown, " | ") .. " |")
+  p("|:---|" .. string.rep("---:|", #shown))
   local suites, ssum = {}, {}
   for _, r in ipairs(rows) do
-    local f = { r.name, r.behind and string.format("%.2f", r.behind) or "-" }
+    local f = { r.name }
     for _, c in ipairs(shown) do
       local x = pct(r, c)
       f[#f + 1] = x >= 0.5 and string.format("%.0f", x) or "."
@@ -352,8 +329,6 @@ local function report(outtsv, outmd, ref, works)
   p("Columns (categories under 0.5% everywhere are left out; '.' = under 0.5%):")
   p("")
   for _, c in ipairs(CATS) do p("- `" .. c[1] .. "`: " .. c[2]) end
-  p("- `behind LJ` = 1 - luajit/qlua-jit from the reference results " ..
-    "(the share of qlua-jit's time it would have to lose to tie LuaJIT; 0 = ahead).")
   p("")
   p("### Per suite (mean share over its benchmarks, %)")
   p("")
@@ -366,56 +341,11 @@ local function report(outtsv, outmd, ref, works)
     p("| " .. table.concat(f, " | ") .. " |")
   end
   p("")
-  p("### Opportunity ranking")
+  p("### Tier-2 regions (LUA_JIT_STATS=1 run)")
   p("")
-  if refnote then
-    p("Score of a category = sum over benchmarks of (its share of the benchmark's cycles) x " ..
-      "(behind LJ). Categories that cost time in many programs that are behind LuaJIT rank first. " ..
-      "'programs' = benchmarks behind LuaJIT where the category has >= 5% of the cycles.")
-    p("")
-    local opp = {}
-    for _, c in ipairs(CATS) do
-      local sc, nprog, top = 0, 0, {}
-      for _, r in ipairs(rows) do
-        local sh = pct(r, c[1]) / 100
-        if r.behind and r.behind > 0 then
-          sc = sc + sh * r.behind
-          if sh >= 0.05 then nprog = nprog + 1 end
-          top[#top + 1] = { r.name, sh * r.behind }
-        end
-      end
-      table.sort(top, function(a, b) return a[2] > b[2] end)
-      local tl = {}
-      for i = 1, math.min(3, #top) do
-        if top[i][2] >= 0.005 then tl[#tl + 1] = string.format("%s %.2f", top[i][1], top[i][2]) end
-      end
-      opp[#opp + 1] = { c[1], sc, nprog, table.concat(tl, ", ") }
-    end
-    table.sort(opp, function(a, b) return a[2] > b[2] end)
-    p("| rank | category | score | programs | top contributors |")
-    p("|---:|:---|---:|---:|:---|")
-    for i, o in ipairs(opp) do
-      if o[2] >= 0.005 then
-        p(string.format("| %d | %s | %.2f | %d | %s |", i, o[1], o[2], o[3], o[4]))
-      end
-    end
-  else
-    p("(no reference results: pass --ref LABEL to rank categories)")
-  end
-  p("")
-  p("### Tier-1 hot opcodes and tier-2 regions (LUA_JIT_STATS=1 run)")
-  p("")
-  p("| bench | top 5 opcodes by tier-1 executions (M) | tier 2 | rejected loops (reason: lines) |")
-  p("|:---|:---|:---|:---|")
+  p("| bench | tier 2 | rejected loops (reason: lines) |")
+  p("|:---|:---|:---|")
   for _, r in ipairs(rows) do
-    local tops = {}
-    for i = 1, math.min(5, #r.ops) do
-      local o = r.ops[i]
-      if o[2] > 0 then
-        tops[#tops + 1] = string.format("%s %.1f%s", o[1], o[2] / 1e6,
-          o[3] > 0 and string.format(" (exits %.1f)", o[3] / 1e6) or "")
-      end
-    end
     local rej, reasons = {}, {}
     for why in pairs(r.rejects) do reasons[#reasons + 1] = why end
     table.sort(reasons)
@@ -431,7 +361,7 @@ local function report(outtsv, outmd, ref, works)
       local ent = r.t2:match("entries (%d+)")
       if ent then t2 = t2 .. ", entries " .. ent end
     end
-    p(string.format("| %s | %s | %s | %s |", r.name, table.concat(tops, ", "), t2,
+    p(string.format("| %s | %s | %s |", r.name, t2,
       #rej > 0 and table.concat(rej, "; ") or "-"))
   end
   local f = assert(io.open(outmd, "w"))
@@ -444,8 +374,8 @@ if cmd == "attr" then
   attr(arg[2], arg[3])
 elseif cmd == "report" then
   local works = {}
-  for i = 5, #arg do works[#works + 1] = arg[i] end
-  report(arg[2], arg[3], arg[4], works)
+  for i = 4, #arg do works[#works + 1] = arg[i] end
+  report(arg[2], arg[3], works)
 else
-  die("usage: profile.lua attr SRCDIR WORKDIR | report OUT.tsv OUT.md REF|- WORKDIR...")
+  die("usage: profile.lua attr SRCDIR WORKDIR | report OUT.tsv OUT.md WORKDIR...")
 end

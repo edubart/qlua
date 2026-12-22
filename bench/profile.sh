@@ -1,8 +1,8 @@
 #!/usr/bin/env bash
 # Cross-suite profiler for qlua-jit. See bench/README.md.
 #
-#   bench/profile.sh [--suite S]... [--ref LABEL] [--jobs N] [--cpus LIST]
-#                    [--label L] [--lua BIN] [--repeat N] [bench ...]
+#   bench/profile.sh [--suite S]... [--jobs N] [--cpus LIST] [--label L]
+#                    [--lua BIN] [--repeat N] [bench ...]
 #
 # For every benchmark (default suites core + ext, also fresh; 'validation' and
 # 'sealed' are refused: never profiled or tuned against), with the JIT on:
@@ -11,11 +11,9 @@
 #     interpreter, tier-1 code by opcode family, tier-2 regions, JIT
 #     helpers, the compiler, and runtime subsystems (GC, alloc,
 #     tables, strings, string library, C calls, other libraries, libc, rest);
-#  2. a LUA_JIT_STATS=1 run: top 5 opcodes by tier-1 executions, tier-2
-#     candidates/compiled/rejected with the reasons.
-# --ref LABEL (default: the newest bench/results/*.tsv with qlua-jit and
-# luajit): how far each benchmark is behind LuaJIT, for the opportunity
-# ranking. --jobs N (default 6) benchmarks at a time on --cpus (default
+#  2. a LUA_JIT_STATS=1 run: tier-2 candidates/compiled/rejected with the
+#     reasons.
+# --jobs N (default 6) benchmarks at a time on --cpus (default
 # 2,4,6,12,14,0: one logical CPU per physical P-core). --lua BIN: binary to
 # profile (default ./lua). --repeat N (default 5): perf runs per benchmark
 # (the kernel caps sampling at perf_event_max_sample_rate, 7000/s here, so
@@ -29,23 +27,21 @@ ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 BENCH="$ROOT/bench"
 LUA="$BENCH/.build/lua-stock"
 PROF="$BENCH/lib/profile.lua"
-REPORT="$BENCH/lib/report.lua"
 OUTDIR="$BENCH/.build/profile"
 
 die() { echo "profile.sh: ERROR: $*" >&2; exit 1; }
 warn() { echo "profile.sh: warning: $*" >&2; }
 
-suites=() specs=() ref="" repeat=5 jobs=6 cpus="2,4,6,12,14,0" label=latest bin="$ROOT/lua"
+suites=() specs=() repeat=5 jobs=6 cpus="2,4,6,12,14,0" label=latest bin="$ROOT/lua"
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --suite) IFS=',' read -ra ss <<<"${2:?--suite needs a value}"; suites+=("${ss[@]}"); shift 2 ;;
-    --ref) ref="${2:?--ref needs a value}"; shift 2 ;;
     --jobs|-j) jobs="${2:?--jobs needs a value}"; shift 2 ;;
     --cpus) cpus="${2:?--cpus needs a value}"; shift 2 ;;
     --label) label="${2:?--label needs a value}"; shift 2 ;;
     --lua) bin="${2:?--lua needs a value}"; shift 2 ;;
     --repeat) repeat="${2:?--repeat needs a value}"; shift 2 ;;
-    -h|--help) sed -n '2,24p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
+    -h|--help) sed -n '2,21p' "${BASH_SOURCE[0]}" | sed 's/^# \{0,1\}//'; exit 0 ;;
     --*) die "unknown option '$1' (see --help)" ;;
     *) specs+=("$1"); shift ;;
   esac
@@ -98,20 +94,6 @@ for sp in "${specs[@]}"; do
 done
 [[ ${#names[@]} -gt 0 ]] || die "no benchmarks"
 
-# ---- reference results (how far behind LuaJIT) -------------------------------
-if [[ -z "$ref" ]]; then
-  for f in $(ls -t "$BENCH"/results/*.tsv 2>/dev/null); do
-    if grep -q $'\tqlua-jit\t' "$f" && grep -q $'\tluajit\t' "$f"; then ref="$f"; break; fi
-  done
-fi
-reftsv=-
-if [[ -n "$ref" ]]; then
-  if [[ -f "$ref" ]]; then reftsv="$ref"
-  elif [[ -f "$BENCH/results/$ref.tsv" ]]; then reftsv="$BENCH/results/$ref.tsv"
-  else die "no results for '$ref'"
-  fi
-fi
-
 tmp="$(mktemp -d)"
 pids=()
 cleanup() {
@@ -120,15 +102,8 @@ cleanup() {
   rm -rf "$tmp"
 }
 trap cleanup EXIT
-refvals="$tmp/ref.tsv"
-if [[ "$reftsv" != - ]]; then
-  "$LUA" "$REPORT" value "$reftsv" >"$refvals" || die "could not read $reftsv"
-else
-  refvals=-
-fi
 
-echo "== profiling ${#names[@]} benchmarks with $bin ($jobs jobs on cpus ${cpulist[*]:0:$jobs};" \
-     "ref ${reftsv##*/})" >&2
+echo "== profiling ${#names[@]} benchmarks with $bin ($jobs jobs on cpus ${cpulist[*]:0:$jobs})" >&2
 
 # profile1 J: benchmark J in $tmp/w$J (pinned by the caller); --repeat
 # perf runs (each with its own JIT dump), attributions summed
@@ -183,7 +158,7 @@ while [[ ${#pids[@]} -gt 0 ]]; do reap; done
 mkdir -p "$OUTDIR"
 works=()
 for j in "${!names[@]}"; do works+=("$tmp/w$j"); done
-"$LUA" "$PROF" report "$OUTDIR/$label.tsv" "$OUTDIR/$label.md" "$refvals" "${works[@]}" ||
+"$LUA" "$PROF" report "$OUTDIR/$label.tsv" "$OUTDIR/$label.md" "${works[@]}" ||
   die "report failed"
 cat "$OUTDIR/$label.md"
 echo >&2
