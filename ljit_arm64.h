@@ -94,7 +94,6 @@ char *jit_plus (const void *p, const void *s) {
 #define JIT_ARCH_CALLRANGE	((int64_t)1 << 27)
 #define JIT_ARCH_VENEERSIZE	16
 #define JIT_ARCH_CONDRANGE	(1 << 20)
-#define JIT_ARCH_PAGE	((size_t)65536)	/* (the system's: 4, 16 or 64 KB) */
 
 /* JUMP26: b, bl; BCOND19: b.<cond>, cbz, cbnz; ADRP; LO12_<n>: bits 0-11 of
    an address, or a small value, for add and for loads and stores of 2^n

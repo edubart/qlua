@@ -69,7 +69,7 @@ JIT_FINGERPRINT(JIT_FPCHK)
 #define ARENA_CODE	((size_t)24 << 20)	/* code part (RX) */
 #define ARENA_DATA	((size_t)8 << 20)	/* data part (RW) */
 #define ARENA_SIZE	(ARENA_CODE + ARENA_DATA)
-#define ARENA_PAGE	JIT_ARCH_PAGE
+#define ARENA_PAGE	((size_t)sysconf(_SC_PAGESIZE))  /* 4, 16 or 64 KB */
 /* Allocation unit of both parts.  64 bytes (a cache line, and the
    fetch and decoded-instruction windows of current x86 cores): every
    compiled function's code, and its cold part, starts on a line boundary,
