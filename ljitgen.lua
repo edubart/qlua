@@ -33,7 +33,6 @@ local HOLES = {
   { "CONT", "code" }, { "SKIP", "code" }, { "TARGET", "code" },
   { "X0", "code" }, { "X1", "code" }, { "X2", "code" }, { "XT", "code" },
   { "POST", "code" }, { "ENTRY", "code" },
-  { "FWDI", "code" }, { "FWDF", "code" },
   { "RA", "u32" }, { "RB", "u32" }, { "RC", "u32" },
   { "A", "u32" }, { "B", "u32" }, { "C", "u32" },
   { "BX", "u32" }, { "AX", "u32" }, { "K", "u32" },

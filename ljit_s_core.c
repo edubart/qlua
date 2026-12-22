@@ -7,7 +7,6 @@
 ** exit        per-pc exit stub: savedpc = PC0, J_INTERP
 ** exit__cont  stress-mode exit stub: savedpc = PC0, J_CONT
 ** count       LUA_JIT_STATS: per-pc native execution counter
-** count__fw<t>  the same before a forwarded consumer (ljit.c, addfwd)
 ** JMP         unconditional jump (forward: no trap poll)
 ** JMP__back   backward jump: polls the trap (signals, hooks)
 */
@@ -69,18 +68,6 @@ JIT_STENCIL(count) {
   JIT_DATA(NEXEC)++;
   JIT_NEXT();
 }
-
-#if !defined(JIT_ABL_NOFWD)
-/* the same before a forwarded consumer: passes the forwarded value on */
-JIT_STENCIL_FI(count__fwi) {
-  JIT_DATA(NEXEC)++;
-  JIT_FWDI(fv);
-}
-JIT_STENCIL_FF(count__fwf) {
-  JIT_DATA(NEXEC)++;
-  JIT_FWDF(fv);
-}
-#endif
 
 
 /* OP_JMP forward: nothing to do but jump (no poll needed: hooks can only

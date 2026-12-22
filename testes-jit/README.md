@@ -148,10 +148,7 @@ header); `FUZZSPEC_ONLY=a,b` restricts the features when reducing a failure.
   the same conditions or inverted ones with swapped successors, and the same
   holes. It also checks the main/cold split, `tail_hole`, rodata placement,
   that no PC-relative operand in moved code is left unrelocated, and the
-  shared code/relocation storage.  Named rules apply by stencil-name
-  prefix (RULES): `guards-before-stores` (prefix `S_`, tier S contract C2):
-  no memory store or call precedes, on any path, a branch to the exit hole
-  X0; a self-test on hand-made code runs every time.
+  shared code/relocation storage.
 - `stencilrefs.lua [SRCDIR]` lists the stencils that no emitter can select:
   not an opcode's default, no `JIT_ST_<name>` in the macro-expanded
   `ljit.c`/`ljit_r_*.c`, and no match of a tier-2 `stidx` format. It fails if

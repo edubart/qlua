@@ -16,7 +16,6 @@
 #define ljit_s_tm_c
 
 #define JIT_T2MODE
-#define JIT_ABL_NOFWD	/* no forwarding variants here */
 
 #include "ljit_stencil.h"
 
