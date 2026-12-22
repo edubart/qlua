@@ -116,7 +116,10 @@ LTO= 1
 JIT_PROBE_x86_64= __x86_64__ __attribute__((preserve_none))
 JIT_SFLAGS_x86_64= -mcmodel=small -fcf-protection=none -march=x86-64
 JIT_PROBE_aarch64= __aarch64__ __attribute__((preserve_none))
-JIT_SFLAGS_aarch64= -mcmodel=small -mbranch-protection=none -march=armv8-a
+# (cse-follow-jumps forwards the three argument registers only to a part of
+# the uses, and the rest gets copies of them, which stay to the end)
+JIT_SFLAGS_aarch64= -mcmodel=small -mbranch-protection=none -march=armv8-a \
+	-fno-cse-follow-jumps
 # (stock Lua is C99, where GCC forms no fused multiply-add)
 JIT_CFLAGS_aarch64= -ffp-contract=off
 JIT_NOT_aarch64= ljit_r_t2.c ljit_r_tr.c ljit_s_t2.c ljit_s_tm.c

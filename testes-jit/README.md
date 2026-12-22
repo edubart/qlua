@@ -6,7 +6,7 @@ One entry point:
 |---|---|---|
 | `testes-jit/check.sh` | quick check, run after every change | 53 s on 8 CPUs, less on 16 (cold build: +10 s) |
 | `testes-jit/check.sh --full` | before a commit or merge | 6 min on 8 CPUs, less on 16 |
-| `testes-jit/port.sh ARCH` | a port (arm64), cross-compiled, under qemu-user: cases, upstream files, some fuzz seeds, against stock Lua of this machine, then of ARCH; its header says what it leaves out | 90 s on 8 CPUs |
+| `testes-jit/port.sh ARCH` | a port (arm64), cross-compiled, under qemu-user: cases, upstream files, hooks, some fuzz seeds, against stock Lua of this machine, then of ARCH; its header says what it leaves out | 2 min on 8 CPUs |
 
 check.sh prints one PASS/FAIL line per step and exits non-zero if any step failed.
 Logs are in `.build/check/<step>.log`; every failing step names its log and the
@@ -140,7 +140,7 @@ header); `FUZZSPEC_ONLY=a,b` restricts the features when reducing a failure.
 
 - `stencilcheck.lua HEADER.h OBJ.o ...` proves that the stencils ljitgen
   re-laid out and packed into `ljit_stencils.h` are the programs GCC compiled.
-  It decodes the objects (`objdump -d`) and the generated code blob, then checks
+  It decodes the objects (x86-64: `objdump -d`; arm64: itself) and the generated code blob, then checks
   a bisimulation from the entry: the same non-branch bytes and relocations,
   the same conditions or inverted ones with swapped successors, and the same
   holes. It also checks the main/cold split, `tail_hole`, rodata placement,
@@ -150,7 +150,7 @@ header); `FUZZSPEC_ONLY=a,b` restricts the features when reducing a failure.
   not an opcode's default, no `JIT_ST_<name>` in the macro-expanded
   `ljit.c`/`ljit_r_*.c`, and no match of a tier-2 `stidx` format. It fails if
   there is any.
-- `dumpcheck.lua DIR` checks code dumped with `LUA_JIT_DUMP=DIR`:
+- `dumpcheck.lua DIR` (x86-64 only) checks code dumped with `LUA_JIT_DUMP=DIR`:
   - item and cold-part boundaries;
   - items are contiguous;
   - every direct jump or call lands in its own item, at an item start, on a

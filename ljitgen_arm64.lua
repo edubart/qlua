@@ -59,4 +59,96 @@ function M.tail (code, n, r)
 end
 
 
+-- every instruction has 4 bytes (GCC puts no data into the code)
+function M.instrs ()
+  return function (_, code)
+    local l = {}
+    for off = 0, #code - 4, 4 do l[#l + 1] = { off = off } end
+    return l
+  end
+end
+
+
+local CBR <const>, TBR <const> = 0x7ffff << 5, 0x3fff << 5  -- offset fields
+
+function M.classify (ins, code)
+  local s = ins.s
+  local i = string.unpack("<I4", code, s + 1)
+  local r = ins.rel[1]
+  if #ins.rel > 1 or (r and r.offset ~= s) then return false end
+  local function offset (at, n)  -- signed field of 'n' bits, in bytes
+    local v = (i >> at) & ((1 << n) - 1)
+    return ((v ~ (1 << (n - 1))) - (1 << (n - 1))) * 4
+  end
+  if i & 0xfc000000 == 0x14000000 then  -- b
+    if not r then ins.br, ins.dst = "jmp", s + offset(0, 26)
+    elseif r.target == "HOLE" and r.addend == 0 then
+      ins.br, ins.hole, ins.term = "jmp", r, true
+    elseif r.target == "HELPER" then ins.term, ins.tail = true, true
+    else return false
+    end
+  elseif i & 0xfc000000 == 0x94000000 then  -- bl
+    if not r then return false end
+    ins.call = true
+  elseif i & 0xff000010 == 0x54000000 and i & 15 < 14 or  -- b.<cond>
+         i & 0x7e000000 == 0x34000000 then  -- cbz, cbnz
+    if r then return false end
+    ins.br, ins.op, ins.dst = "jcc", i & ~CBR, s + offset(5, 19)
+  elseif i & 0x7e000000 == 0x36000000 then  -- tbz, tbnz
+    if r then return false end
+    ins.br, ins.op, ins.dst = "jcc", i & ~TBR, s + offset(5, 14)
+  elseif i & 0xfffffc1f == 0xd61f0000 then ins.term = true  -- br
+  elseif i & 0xfffffc1f == 0xd63f0000 then ins.call = true  -- blr
+  elseif i == 0xd65f03c0 then ins.ret, ins.term = true, true
+  elseif i & 0xffe0001f == 0xd4200000 then ins.term = true  -- brk
+  elseif i & 0x1c000000 == 0x14000000 and i & 0xff000000 ~= 0xd5000000 then
+    return false  -- another branch or exception (msr, mrs, hints pass)
+  elseif not r and (i & 0x1f000000 == 0x10000000 or  -- adr, adrp
+                    i & 0x3b000000 == 0x18000000) then  -- ldr (literal)
+    return false  -- a local label: stale once moved
+  end
+  ins.slow = ins.call or ins.ret or
+             i & 0xff8003ff == 0xd10003ff or  -- sub sp, sp, #n
+             i & 0xffc003e0 == 0xa98003e0 or  -- stp x, x, [sp, #n]!
+             i & 0xffe00fe0 == 0xf8000fe0     -- str x, [sp, #n]!
+  return true
+end
+
+
+local function isbit (ins) return ins.op & 0x7e000000 == 0x36000000 end
+
+function M.invert (ins)
+  ins.op = ins.op ~ (ins.op >> 24 == 0x54 and 1 or 1 << 24)
+end
+
+
+-- cbz and b.<cond> reach 1 MB ('farlayout' in ljit.c is for functions with
+-- more code), tbz only 32 KB: its long form is the inverted test and a 'b'
+function M.size (ins, long)
+  return (long and ins.br == "jcc" and isbit(ins)) and 8 or 4
+end
+
+
+function M.fits (ins, d)
+  return ins.br == "jmp" or not isbit(ins) or (-0x8000 <= d and d < 0x8000)
+end
+
+
+function M.encode (ins, long, d)
+  local function b (d) return 0x14000000 | (d >> 2) & 0x3ffffff end
+  if ins.br == "jmp" then
+    if d then return string.pack("<I4", b(d)) end
+    return string.pack("<I4", b(0)), 0, "JUMP26", 0
+  elseif not isbit(ins) then
+    if d then return string.pack("<I4", ins.op | (d >> 2 << 5) & CBR) end
+    return string.pack("<I4", ins.op), 0, "BCOND19", 0
+  elseif not long then
+    return string.pack("<I4", ins.op | (d >> 2 << 5) & TBR)
+  end
+  local skip = ins.op ~ 1 << 24 | 2 << 5  -- (over the 'b')
+  if d then return string.pack("<I4I4", skip, b(d - 4)) end
+  return string.pack("<I4I4", skip, b(0)), 4, "JUMP26", 0
+end
+
+
 return M

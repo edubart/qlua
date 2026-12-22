@@ -470,9 +470,9 @@ local function extract (elf, set)
     end
   end
   -- stencils
-  local dis = {}
+  local instrs = function () end
   if M.instrs then
-    dis = M.instrs(path) or fail("%s: cannot disassemble", path)
+    instrs = M.instrs(path) or fail("%s: cannot disassemble", path)
   end
   for _, sym in pairs(elf.syms) do
     local name = sym.name:match("^jit_st_([%w_]+)$")
@@ -535,7 +535,7 @@ local function extract (elf, set)
         st.relocs[#st.relocs + 1] = rec
       end
       table.sort(st.relocs, function (a, b) return a.offset < b.offset end)
-      if not relayout(st, dis[sec.name], straight[name]) then
+      if not relayout(st, instrs(sec.name, code), straight[name]) then
         if straight[name] and M.instrs then
           fail("%s: straight stencil %s cannot be re-laid out", path, sym.name)
         end

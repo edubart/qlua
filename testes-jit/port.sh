@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # testes-jit/port.sh ARCH -- tests of a port, cross-compiled and run under
-# qemu-user (or on such a machine): 90 s on 8 CPUs, not part of check.sh.  Logs and outputs are in .build/port-ARCH/.
+# qemu-user (or on such a machine): 2 minutes on 8 CPUs, not part of
+# check.sh.  Logs and outputs are in .build/port-ARCH/.
 #   build   the JIT and stock Lua for ARCH (arm64)
 #   cases   cases/*.lua with everything compiled, a sample with an exit after
 #           every instruction too
 #   suite   the upstream testes files, one by one, portable mode
+#   hooks   asynchronous hooks, many states
 #   fuzz    100 seeds of five generators, a sample with exits too
 # The reference is stock Lua of this machine; what differs from it is
 # compared with stock Lua of ARCH, because a platform may print something
@@ -15,7 +17,7 @@ SRC=$(cd "$HERE/.." && pwd)
 ARCH=${1:-}
 case "$ARCH" in
   arm64) CPU=aarch64 ;;
-  *) sed -n 2,14p "$0"; exit 2 ;;
+  *) sed -n 2,16p "$0"; exit 2 ;;
 esac
 . "$HERE/pool.sh"
 OUT=$HERE/.build/port-$ARCH; mkdir -p "$OUT/bin" "$OUT/stock-bin"
@@ -34,6 +36,7 @@ SELFCASES="nan_sign"
 
 X=$CPU-linux-gnu-; RUN="qemu-$CPU -0 lua"
 [ "$(uname -m)" = $CPU ] && { X=; RUN="-a lua"; }
+ulimit -c 0
 FAILS=0
 t0=$SECONDS
 report() {     # NAME STATUS TEXT
@@ -48,8 +51,8 @@ build() {      # DIR MAKEARGS...: (the sources are in DIR)
     "AR=${X}gcc-ar rc" RANLIB=${X}gcc-ranlib MYLDFLAGS=-static "$@" lua > "$d/make.log" 2>&1 ||
     { echo "port: BUILD FAILED (see $d/make.log)"; exit 1; }
 }
-wrapper() {    # DIR BIN: DIR/lua runs BIN
-  printf '#!/bin/bash\nexec %s "%s" "$@"\n' "$RUN" "$2" > "$1/lua"; chmod +x "$1/lua"
+wrapper() {    # DIR BIN [NAME]: DIR/lua (or NAME) runs BIN, whose argv[0] is 'lua'
+  printf '#!/bin/bash\nexec %s "%s" "$@"\n' "$RUN" "$2" > "$1/${3:-lua}"; chmod +x "$1/${3:-lua}"
 }
 if [ ! -x "$OUT/stock/lua" ]; then
   mkdir -p "$OUT/stock"; git -C "$SRC" archive "$STOCK_COMMIT" | tar -x -C "$OUT/stock"
@@ -66,6 +69,11 @@ mkdir -p "$OUT/dump"; find "$OUT/dump" -type f -delete
 r=$(LUA_JIT_THRESHOLD=0 LUA_JIT_DUMP=$OUT/dump timeout 10 "$LUA" -e \
     'local s = 0; for i = 1, 10 do s = s + i * 0.5 end; print(s)' 2>&1)
 [ "$r" = 27.5 ] && [ -n "$(ls "$OUT/dump")" ]; report build $? "$r, $(ls "$OUT/dump" | grep -c bin) functions compiled"
+
+# the generated stencils are the programs GCC made
+(cd "$OUT/jit" && timeout 60 "$STOCK" "$HERE/stencilcheck.lua" ljit_stencils.h ljit_s_*.o) \
+   > "$OUT/stencilcheck.log" 2>&1
+report stencilcheck $? "$(tail -n 1 "$OUT/stencilcheck.log")"
 
 # ---------------------------------------------------------------- cases
 cases() {      # NAME MODE CASE...: against stock here, the rest against stock there
@@ -100,6 +108,24 @@ for f in $FILES; do
   echo "suite1 $e $f"
 done | runjobs "port-$ARCH" > "$OUT/suite.log" 2>&1
 report suite $? "$(wc -w <<< "$FILES") files$(sed 's/^/; /' "$OUT/suite.log" | tr -d '\n')"
+
+# ---------------------------------------------------------------- hooks
+# asynchronous hooks and many states (asynchook.c), as in check.sh
+hooks() {      # MODE SCRIPT ENV...
+  local m=$1 s=$2; shift 2
+  env -i "$@" taskset -c "$CPUS" timeout -k 2 200 "$OUT/bin/asynchook" "$HERE/$s.lua" > "$OUT/$s.$m" 2>/dev/null
+}
+make -C "$OUT/jit" CC=${X}gcc HOSTCC=gcc "AR=${X}gcc-ar rc" RANLIB=${X}gcc-ranlib liblua.a >> "$OUT/jit/make.log" 2>&1 &&
+timeout 60 ${X}gcc -O1 -std=gnu99 -DLUA_USE_LINUX -I"$OUT/jit" "$HERE/asynchook.c" "$OUT/jit/liblua.a" \
+  -lm -ldl -static -o "$OUT/jit/asynchook" 2> "$OUT/asynchook.log" && {
+  wrapper "$OUT/bin" "$OUT/jit/asynchook" asynchook
+  hooks off asynchook LUA_JIT=0 & hooks thr0 asynchook LUA_JIT_THRESHOLD=0 &
+  hooks exit asynchook LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit &
+  hooks thr0 hookstate LUA_JIT_THRESHOLD=0 & wait
+  [ -s "$OUT/asynchook.off" ] && cmp "$OUT/asynchook.off" "$OUT/asynchook.thr0" &&
+    cmp "$OUT/asynchook.off" "$OUT/asynchook.exit" && [ "$(cat "$OUT/hookstate.thr0")" = $'bad\t0\tnil\tnil' ]
+}
+report asynchook $? "$(wc -l < "$OUT/asynchook.off") lines, off thr0 exit; hookstate.lua thr0"
 
 # ---------------------------------------------------------------- fuzz
 fuzz() {       # GEN SEEDS MODE

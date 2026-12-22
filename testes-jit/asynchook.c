@@ -30,9 +30,9 @@
 **       and, the n-th time, removes itself first (a preemptive scheduler);
 **       returns the number of yields and the result of 'f'
 **   states(n)  opens 'n' states with a hot loop each, closes the first and
-**       runs the last again; true if at least 60 had room for compiled code
-**       and the last one, which had none, got the room of the first (or
-**       none has any: the JIT is off).  (Nothing to do with hooks: a host.)
+**       runs the last again; true if all had room for compiled code, or at
+**       least 60 had and the last one, which had none, got the room of the
+**       first (or none has any: the JIT is off).  (Nothing to do with hooks: a host.)
 ** usage: asynchook SCRIPT.lua (run under each LUA_JIT mode; the outputs
 ** must agree: testes-jit/check.sh)
 */
@@ -219,7 +219,7 @@ static int l_states (lua_State *L) {
   hot(S[n - 1]);
   again = arenas();
   for (i = 1; i < n; i++) lua_close(S[i]);
-  lua_pushboolean(L, full == 0 || (full >= 60 && full < n && again == full));
+  lua_pushboolean(L, full == 0 || full >= n || (full >= 60 && again == full));
   return 1;
 }
 

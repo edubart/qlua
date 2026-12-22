@@ -34,32 +34,43 @@
 
 #if defined(ljit_stencil_h)	/* { stencils */
 
-#define JIT_U32(h)	({ uintptr_t v_;  \
-	__asm__("movz %w0, #:abs_g1:_JIT_" #h "\n\t"  \
-	        "movk %w0, #:abs_g0_nc:_JIT_" #h : "=r"(v_)); v_; })
+/* 'const' functions rather than statement expressions: in '__builtin_expect
+   (a && b || 0, 1)' GCC loses the hint if 'a' seems to have effects */
+#define JIT_VALUE(name,T,code)  \
+	static inline __attribute__((always_inline, const))  \
+	T name (const void *s) {  \
+	  T v; __asm__(code : "=r"(v) : "i"(s)); return v; }
+
+JIT_VALUE(jit_u32, uintptr_t, "movz %w0, #:abs_g1:%c1\n\t"
+                              "movk %w0, #:abs_g0_nc:%c1")
 /* (the linker's rule for abs_g1_s: movn if the value is negative) */
-#define JIT_S32(h)	({ int64_t v_;  \
-	__asm__("movz %0, #:abs_g1_s:_JIT_" #h "\n\t"  \
-	        "movk %0, #:abs_g0_nc:_JIT_" #h : "=r"(v_)); v_; })
+JIT_VALUE(jit_s32, int64_t, "movz %0, #:abs_g1_s:%c1\n\t"
+                            "movk %0, #:abs_g0_nc:%c1")
 /* an address: 48 bits (a larger one does not get patched, and the function
    stays in the interpreter) */
-#define JIT_ABS48(sym)  \
-	"movz %0, #:abs_g2:" sym "\n\t"  \
-	"movk %0, #:abs_g1_nc:" sym "\n\t"  \
-	"movk %0, #:abs_g0_nc:" sym
-#define JIT_U64(h)	({ uint64_t v_;  \
-	__asm__(JIT_ABS48("_JIT_" #h) : "=r"(v_)); v_; })
-#define JIT_FNADDR(f)	({ void *v_;  \
-	__asm__(JIT_ABS48("%c1") : "=r"(v_) : "i"(f)); v_; })
-#define JIT_ADDR(h)	({ void *v_;  \
-	__asm__("adrp %0, _JIT_" #h "\n\t"  \
-	        "add %0, %0, #:lo12:_JIT_" #h : "=r"(v_)); v_; })
+JIT_VALUE(jit_abs, uintptr_t, "movz %0, #:abs_g2:%c1\n\t"
+                              "movk %0, #:abs_g1_nc:%c1\n\t"
+                              "movk %0, #:abs_g0_nc:%c1")
+JIT_VALUE(jit_addr, void *, "adrp %0, %c1\n\t"
+                            "add %0, %0, #:lo12:%c1")
+
+static inline __attribute__((always_inline, const))
+char *jit_plus (const void *p, const void *s) {
+  char *r;
+  __asm__("add %0, %1, #:lo12:%c2" : "=r"(r) : "r"(p), "i"(s));
+  return r;
+}
+
+#define JIT_U32(h)	jit_u32(_JIT_##h)
+#define JIT_S32(h)	jit_s32(_JIT_##h)
+#define JIT_U64(h)	((uint64_t)jit_abs(_JIT_##h))
+#define JIT_FNADDR(f)	((void *)jit_abs((const void *)(f)))
+#define JIT_ADDR(h)	jit_addr((const void *)_JIT_##h)
 #define JIT_DADDR(h)	(&_JIT_##h)
 #define JIT_DATAATTR	visibility("hidden")
 
-#define JIT_PLUS(p,h)	JIT_PLUSOPAQUE(p, h)
-#define JIT_PLUSOPAQUE(p,h)	({ char *p_;  \
-	__asm__("add %0, %1, #:lo12:_JIT_" #h : "=r"(p_) : "r"(p)); p_; })
+#define JIT_PLUS(p,h)	jit_plus(p, _JIT_##h)
+#define JIT_PLUSOPAQUE(p,h)	jit_plus(p, _JIT_##h)
 
 #define JIT_ISNZ(m)	((m) != 0)
 
@@ -71,15 +82,19 @@
 #define JIT_ARCH_NEAR	0
 #define JIT_ARCH_CALLRANGE	((int64_t)1 << 27)
 #define JIT_ARCH_VENEERSIZE	16
+#define JIT_ARCH_CONDRANGE	(1 << 20)
 #define JIT_ARCH_PAGE	((size_t)65536)	/* (the system's: 4, 16 or 64 KB) */
 
-/* JUMP26: b, bl; ADRP; LO12_<n>: bits 0-11 of an address, or a small value,
-   for add and for loads and stores of 2^n bytes; G<n>: bits 16n to 16n+15,
-   for movz and movk, 'S' and 'U' check that the value has 16n+16 bits */
-enum { JIT_R_JUMP26, JIT_R_ADRP, JIT_R_LO12_0, JIT_R_LO12_1, JIT_R_LO12_2,
-       JIT_R_LO12_3, JIT_R_G0, JIT_R_G1, JIT_R_G1S, JIT_R_G1U, JIT_R_G2U };
+/* JUMP26: b, bl; BCOND19: b.<cond>, cbz, cbnz; ADRP; LO12_<n>: bits 0-11 of
+   an address, or a small value, for add and for loads and stores of 2^n
+   bytes; G<n>: bits 16n to 16n+15, for movz and movk, 'S' and 'U' check
+   that the value has 16n+16 bits */
+enum { JIT_R_JUMP26, JIT_R_BCOND19, JIT_R_ADRP, JIT_R_LO12_0, JIT_R_LO12_1,
+       JIT_R_LO12_2, JIT_R_LO12_3, JIT_R_G0, JIT_R_G1, JIT_R_G1S, JIT_R_G1U,
+       JIT_R_G2U };
 
 #define JIT_ARCH_ISCALL(kind)	((kind) == JIT_R_JUMP26)
+#define JIT_ARCH_ISCOND(kind)	((kind) == JIT_R_BCOND19)
 
 
 /* the field of 'n' bits at bit 'at' of instruction 'i' := x */
@@ -97,6 +112,13 @@ static int jit_arch_patch (unsigned char *P, int kind, uint64_t v) {
       if ((d & 3) || d < -((int64_t)1 << 27) || d >= ((int64_t)1 << 27))
         return 0;
       setfield(i, 0, 26, d >> 2);
+      break;
+    }
+    case JIT_R_BCOND19: {
+      int64_t d = (int64_t)(v - pc);
+      if ((d & 3) || d < -((int64_t)1 << 20) || d >= ((int64_t)1 << 20))
+        return 0;
+      setfield(i, 5, 19, d >> 2);
       break;
     }
     case JIT_R_ADRP: {
@@ -136,6 +158,13 @@ static int jit_arch_patch (unsigned char *P, int kind, uint64_t v) {
   }
   memcpy(P, &i, 4);
   return 1;
+}
+
+
+static int jit_arch_jump (unsigned char *at, uint64_t v) {
+  static const uint32_t b = 0x14000000u;
+  memcpy(at, &b, 4);
+  return jit_arch_patch(at, JIT_R_JUMP26, v);
 }
 
 

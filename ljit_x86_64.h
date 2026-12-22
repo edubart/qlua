@@ -33,6 +33,9 @@
 **   JIT_ARCH_NEAR: the arena must be so near the executable, or 0:
 **     anywhere
 **   JIT_ARCH_CALLRANGE (reach of a pc-relative call), JIT_ARCH_VENEERSIZE
+**   JIT_ARCH_CONDRANGE: reach of a conditional branch, 0: like jumps; if
+**     not 0, also JIT_ARCH_ISCOND(kind), and jit_arch_jump(at, v): write a
+**     stencil's jump to 'v' at 'at' (0 when 'v' is too far)
 **   JIT_ARCH_PAGE: a multiple of every page size the system may have
 **   jit_arch_patch(P, kind, v): write relocation 'kind' at P, where
 **     v = S + A is absolute; returns 0 when 'v' does not fit; it may be
@@ -117,6 +120,7 @@
 #define JIT_ARCH_NEAR	((int64_t)1 << 31)
 #define JIT_ARCH_CALLRANGE	((int64_t)1 << 31)
 #define JIT_ARCH_VENEERSIZE	14
+#define JIT_ARCH_CONDRANGE	0
 #define JIT_ARCH_PAGE	((size_t)4096)
 
 enum { JIT_R_ABS64, JIT_R_ABS32, JIT_R_ABS32S, JIT_R_PC32 };

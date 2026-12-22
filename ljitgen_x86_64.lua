@@ -16,7 +16,8 @@
 **             'n' bytes of 'code' (JIT_ARCH_JUMPSIZE bytes, strippable)?
 ** and, to lay stencils out again (without 'instrs' they stay as GCC made
 ** them):
-**   instrs(path)  section name -> list of instructions { off =, mn = }
+**   instrs(path)  a function (section name, code) that lists the
+**             instructions of a section, { off =, mn = }
 **   classify(ins, code)  describe the instruction 'ins' (s: offset, len,
 **             rel: its relocations, mn); false if it is unknown.  Sets:
 **      br     "jmp" or "jcc" (any conditional branch), with
@@ -97,7 +98,7 @@ function M.instrs (path)
     end
   end
   p:close()
-  return secs
+  return function (sec) return secs[sec] end
 end
 
 
