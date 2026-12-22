@@ -3,7 +3,7 @@
 # in parallel, every process under 'timeout'; run by check.sh.  See README.md.
 #   gate.sh [--full] [--config c1,c2] [--mode m1,m2] [--file f1.lua,f2.lua]
 #           [--timeout S] [--src DIR] [--build] [-v]     (--build: only build)
-# configs: release ltests (default), asan hardstack (--full), mutate
+# configs: release ltests (default), asan hardstack (--full), check, mutate
 # (mutate.sh); modes: off thr0 exit
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)

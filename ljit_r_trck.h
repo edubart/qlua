@@ -31,6 +31,7 @@ typedef struct CkSt {
   Val L[3][256];  /* before the instruction, after it, after its jump */
   unsigned char out[256];  /* upvalue known to be no slot of the frame */
   int w, nf, base, room, ex, dead;
+  int cis;  /* pc whose builtin has a CallInfo */
   Fact f[512];
 } CkSt;
 
@@ -247,12 +248,18 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
 }
 
 /* a copy of a tier-1 stencil: operands and results in the slots */
+/* a builtin at this pc: in an inlined callee, was its CallInfo checked? */
+static void ckcis (Ck *K, CkSt *S) {
+  ck(K->R->ctxof[K->pc] == 0 || S->cis == K->pc + 1, "no CallInfo checked", 0);
+}
+
 static void cktm (Ck *K, CkSt *S, CkSt *J) {
   Instruction i = K->R->code[K->pc];
   OpCode op = GET_OPCODE(i);
   int m = regargs(i), a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), s, hi = a;
   const Val *B = S->L[0];
 #define USE(x)	ck(S->mem[x] == B[x], "operand not in its slot", x)
+  if (op == OP_CALL) ckcis(K, S);
   if (op == OP_CALL)  /* (and what the C function's frame may leave) */
     hi = a + b + 1 < K->R->nr ? a + b + 1 : K->R->nr - 1;
   else if (op == OP_FORPREP || op == OP_FORLOOP) hi = a + 2;
@@ -326,8 +333,13 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     REG(TY_INT, q) = know(K, S, vop('F', ckopnd(K, S, t, TY_FLT, p), 0), TY_INT, 0);
   else if (IS("t2_fcvt")) REG(TY_FLT, q) = ckopnd(K, S, t, TY_INT, p) | 1;
   else if (IS("t2_idivchk")) ckopnd(K, S, t, TY_INT, p);
+  else if (IS("t2_cis_")) {
+    ck(nm[7] - '0' == CT(R, K->pc)->depth, "CallInfo of another depth", 0);
+    S->cis = K->pc + 1;
+  }
   else if (IS("t2_room")) {  /* math.floor, sqrt, abs: what it gives */
     lua_CFunction fn; int m = mathop(R, K->pc, &fn);
+    ckcis(K, S);
     S->L[1][a] = (m == 1 && vtype(S, B[a + 1]) == TY_INT) ? B[a + 1]
                  : vop("?FSA"[m], B[a + 1], 0);
     if (a + 2 < R->nr && S->L[1][a] != B[a + 1])

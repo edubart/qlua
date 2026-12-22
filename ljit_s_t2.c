@@ -504,6 +504,18 @@ T2_STENCIL(t2_room) {
                    (size_t)JIT_U32(A)) && !JIT_MUTATED("t2.bi.stack"))
     T2_GOTO(X0);
   T2_NEXT(); }
+/* a builtin of a callee inlined 'd' deep: the real call takes the CallInfo
+   after those of the 'd' callees */
+#define T2_CIS(d,NOCI)  \
+T2_STENCIL(t2_cis_##d) {  \
+  if (jit_unlikely(NOCI) && !JIT_MUTATED("t2.bi.cis")) T2_GOTO(X0);  \
+  T2_NEXT(); }
+T2_CIS(1, ci->next == NULL || ci->next->next == NULL)
+T2_CIS(2, ci->next == NULL || ci->next->next == NULL ||  \
+          ci->next->next->next == NULL)
+T2_CIS(3, ci->next == NULL || ci->next->next == NULL ||  \
+          ci->next->next->next == NULL ||  \
+          ci->next->next->next->next == NULL)
 
 #undef T2_STENCIL
 #define T2_STENCIL(name)	JIT_PN uintptr_t jit_st_t2_##name (T2_PARAMS)

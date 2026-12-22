@@ -1850,6 +1850,16 @@ static int tabup (TR *R, int pc) {
 
 /* a register-preserving copy of tier 1's code.  (An upvalue that is a slot
    of the running frame may be out of date: the bridge) */
+/* a builtin called at 'pc', by an inlined callee: is there a CallInfo for
+   it?  (Its stencil looks at the first free one, which is the callee's) */
+static int builtinci (TR *R, int pc, int w) {
+  int it;
+  if (R->ctxof[pc] == 0) return 1;
+  if ((it = newitem(R, stidx("t2_cis_%d", CT(R, pc)->depth))) < 0) return 0;
+  R->items[it].x0 = ref(K_SLOW, w);
+  return 1;
+}
+
 static int memop (TR *R, int pc) {
   RW rw_, *rw = &rw_;
   int k, s, it = -1, w = -1, st = tmst(R, pc), v = tabup(R, pc);
@@ -1869,6 +1879,7 @@ static int memop (TR *R, int pc) {
       if ((it = upvitem(R, JIT_ST_tr_upok, v)) < 0) return 0;
       R->items[it].x0 = ref(K_SLOW, w);
     }
+    if (GET_OPCODE(R->code[pc]) == OP_CALL && !builtinci(R, pc, w)) return 0;
     if ((it = newitem(R, st)) < 0) return 0;
     R->items[it].t1pc = pc;
     R->items[it].x0 = ref(K_SLOW, w);
@@ -2400,7 +2411,8 @@ static int lowmath (TR *R, int pc) {
       R->items[it].pc0 = (uint64_t)(uintptr_t)fn;
       R->items[it].x0 = ref(K_SLOW, w);
     }
-    if ((it = newitem(R, JIT_ST_t2_room)) < 0) return 0;
+    if (!builtinci(R, pc, w) || (it = newitem(R, JIT_ST_t2_room)) < 0)
+      return 0;
     R->items[it].a = (uint32_t)((a + 2 + LUA_MINSTACK) * (int)sizeof(StackValue));
     R->items[it].x0 = ref(K_SLOW, w);
   }
