@@ -12,7 +12,7 @@
 #   icache  a model of the instruction cache, with the whole arena in use; icstress
 #           (two threads, code at the address of old code) proves something only
 #           on hardware (hw.sh)
-#   fuzz    100 seeds of ten generators (coro: 30 in corohost.c), with the
+#   fuzz    100 seeds of eleven generators (coro: 30 in corohost.c), with the
 #           self-check of regions
 # The reference is stock Lua of this machine; what differs from it is
 # compared with stock Lua of ARCH, because a platform may print something
@@ -188,7 +188,7 @@ fuzz() {       # GEN SEEDS MODES [ARGS]: the build that checks its regions again
   grep -A7 -E '^(DIFF|TIMEOUT|GENFAIL)' "$OUT/$n.log" | cut -c1-150
 }
 for g in general call table spec str; do fuzz $g 1..100 thr0,exit; done
-for g in t2 reg items; do fuzz $g 1..100 thr0,exit,r1; done
+for g in t2 reg items chain; do fuzz $g 1..100 thr0,exit,r1; done
 for g in gc hook; do fuzz $g 1..100 thr0,exit; done
 fuzz coro 1..30 thr0,exit --lua "$OUT/bin/corohost"   # (the reference: LUA_JIT=0)
 
