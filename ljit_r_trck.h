@@ -526,9 +526,10 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
     }
     for (k = 0; k < 32; k++) {
       Ref *r = (seen & 1u << k) ? holeref(t, k) : NULL;
-      CkSt *N; int d;
+      CkSt *N; int d, slow;
       if (r == NULL) continue;
-      N = jmp ? &S : r->kind == K_SLOW ? &P : k == JIT_HOLE_X0 &&
+      slow = r->kind == K_EXIT && r->v >= 0 && R->exits[r->v].kind >= EX_SLOW;
+      N = jmp ? &S : slow ? &P : k == JIT_HOLE_X0 &&
           t->t1pc < 0 && strncmp(nm, "t2_forloop", 10) != 0 ? &P :
           (k == JIT_HOLE_TARGET || k == JIT_HOLE_XT || k == JIT_HOLE_X0) ? &J : &S;
       if (N->dead) continue;
@@ -536,7 +537,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
       d = resolveitem(R, it, *r);
       if (r->kind == K_NODE) ckclaims(K, N, r->v, N->L[N->w ? N->w : 1], 0);
       else if (r->kind == K_ABS) ckleave(K, N, N->ex, N->L[N->w]);
-      else if (d == it + 1 && r->kind != K_EXIT && r->kind != K_SLOW &&
+      else if (d == it + 1 && r->kind != K_EXIT &&
                r->kind != K_STUB && N == &S) on = 1;
       else {
         CkSt D = *N;
@@ -545,7 +546,6 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
           D.ex = x->tpc;
           if (!D.w && (x->tpc != K->pc || (x->hoist & 3) == 1)) D.w = 1;
         }
-        else if (r->kind == K_SLOW) D.ex = R->slows[r->v].pc;
         ckwalk(K, &D, d);
       }
     }

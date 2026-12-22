@@ -118,6 +118,8 @@ typedef struct TRGuard {
   const Proto *p; int pc, slot;  /* what to learn about */
   int fslot, nr;       /* the slot in the region's frame; its slots */
   int hoist;
+  int off;             /* of a load that missed: its frame in the region's,
+                          else -1 */
   uint32_t n;
 } TRGuard;
 
@@ -149,7 +151,7 @@ static int trdebug (void) {
 #define WANTS(a,ty)	((a) & ((ty) == TY_TAB ? W_TAB : W_NUM))
 
 /* code references */
-enum { K_NEXT, K_NODE, K_STUB, K_EXIT, K_SLOW, K_ITEM, K_ABS };
+enum { K_NEXT, K_NODE, K_STUB, K_EXIT, K_ITEM, K_ABS };
 typedef struct Ref { int kind; int v; const void *abs; } Ref;
 
 typedef struct Item {
@@ -163,24 +165,18 @@ typedef struct Item {
   uint64_t pc0, pc1;
   int baked; uint32_t noff, nlsz;  /* holes B and C: a baked node */
   uint32_t off, size, coff;
-  int srcpc, role;     /* (dump) pc lowered; 0 in line, 1 edge stub, 2 slow
-                          path, 3 exit */
+  int srcpc, role;     /* (dump) pc lowered; 0 in line, 1 edge stub, 2 exit */
 } Item;
 
 /* registers and types at one point (emission) */
 typedef struct Snap { State *st; signed char *reg; } Snap;
 
 typedef struct Exit { int kind, tpc, slot, hoist, pushed; Snap s; int item; } Exit;
-enum { EX_T1, EX_INTERP, EX_GUARD };
+enum { EX_T1, EX_INTERP, EX_GUARD,
+       EX_SLOW, EX_LOAD };  /* slow path of an instruction: tier 1 runs it;
+                               LOAD: of a typed load, whose type is counted */
 
 typedef struct Stub { Snap from; int node, poll, tpc, item, pop; } Stub;
-
-typedef struct Slow {
-  int pc;
-  Snap before;
-  int load;                 /* a load of a value of known type */
-  int item;
-} Slow;
 
 /* facts about the value of a slot: bit i: a table with node size and offset 'nc'
    (an inline cache) of the key 'key', its value of type 'ty' (layout i); or,
@@ -262,7 +258,6 @@ typedef struct TR {
   Item *items; int nitems, maxitems;
   Exit *exits; int nexits, maxexits;
   Stub *stubs; int nstubs, maxstubs;
-  Slow *slows; int nslows, maxslows;
   uint64_t *pool; int npool, maxpool;
   int next;                       /* node to lay out next, or -1 */
   int role;                       /* (dump) of the items emitted now */
@@ -1796,15 +1791,11 @@ static int rwof (TR *R, int pc, RW *rw) {
   return 1;
 }
 
-static int newslow (TR *R, int pc, int load) {
-  Slow *w;
-  GROW(R, R->slows, R->nslows, R->maxslows, Slow)
-  w = &R->slows[R->nslows];
-  memset(w, 0, sizeof(*w));
-  w->pc = pc; w->item = -1; w->load = load;
-  w->before = snap(R);
-  if (w->before.st == NULL) return -1;
-  return R->nslows++;
+/* the slow path of the instruction at 'pc' from the current state (EMIT);
+   'load': a load of a value of known type */
+static Ref newslow (TR *R, int pc, int load) {
+  return newexit(R, load ? EX_LOAD : EX_SLOW, pc, pc,
+                 load ? GETARG_A(R->code[pc]) : 0, 0);
 }
 
 static void setrefs (Item *it, Ref cont, Ref skip, Ref target) {
@@ -1813,9 +1804,9 @@ static void setrefs (Item *it, Ref cont, Ref skip, Ref target) {
 
 /*
 ** The edges of an instruction that keeps tier 1's continuations (memory
-** operations, bridges); 'it': its item, 'w': its slow path or -1.
+** operations, bridges); 'it': its item, 'w': its slow path.
 */
-static int t1edges (TR *R, int pc, int it, int w, int bridge) {
+static int t1edges (TR *R, int pc, int it, Ref w, int bridge) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
   Ref cont = ref(K_NEXT, 0), skip = cont, target = cont, xt = cont;
@@ -1851,7 +1842,7 @@ static int t1edges (TR *R, int pc, int it, int w, int bridge) {
       setrefs(&R->items[it], cont, skip, target);
       R->items[it].xt = xt;
       if (!bridge && op >= OP_ADDI && op <= OP_SHR)
-        R->items[it].target = ref(K_SLOW, w);
+        R->items[it].target = w;
     }
     if (bridge && PI(R, pc)->post != JIT_ST_NONE) {
       int p = newitem(R, PI(R, pc)->post);
@@ -1901,7 +1892,7 @@ static int bridge (TR *R, int pc) {
       R->items[it].x1 = e ? newexit(R, EX_INTERP, pc + 1, 0, 0, 0) : b;
       R->items[it].x2 = c; }
   }
-  return t1edges(R, pc, it, -1, 1);
+  return t1edges(R, pc, it, ref(K_NEXT, 0), 1);
 }
 
 /* the node the site's inline cache names, when it has seen one layout only:
@@ -1923,11 +1914,11 @@ static void bake (TR *R, int it, uint32_t nc, const TValue *key) {
 
 /* a builtin called at 'pc', by an inlined callee: is there a CallInfo for
    it?  (Its stencil looks at the first free one, which is the callee's) */
-static int builtinci (TR *R, int pc, int w) {
+static int builtinci (TR *R, int pc, Ref w) {
   int it;
   if (R->ctxof[pc] == 0) return 1;
   if ((it = newitem(R, stidx("t2_cis_%d", CT(R, pc)->depth))) < 0) return 0;
-  R->items[it].x0 = ref(K_SLOW, w);
+  R->items[it].x0 = w;
   return 1;
 }
 
@@ -1942,7 +1933,8 @@ static int tabup (TR *R, int pc) {
    that is a slot of the running frame may be out of date: the bridge) */
 static int memop (TR *R, int pc) {
   RW rw_, *rw = &rw_;
-  int k, s, it = -1, w = -1, st = tmst(R, pc), v = tabup(R, pc);
+  int k, s, it = -1, st = tmst(R, pc), v = tabup(R, pc);
+  Ref w = ref(K_NEXT, 0);
   if (st < 0 || !rwof(R, pc, rw)) return bridge(R, pc);
   if ((k = topslot(R, pc, st)) >= 0) { RD(k); WR(k); R->facts[k] = 0; }
   if (GET_OPCODE(R->code[pc]) >= OP_SETTABUP &&
@@ -1956,16 +1948,16 @@ static int memop (TR *R, int pc) {
       if (!killcopies(R, s)) return 0;
   if (GET_OPCODE(R->code[pc]) == OP_SETUPVAL && !killcopies(R, R->nr)) return 0;
   if (R->mode == M_EMIT) {
-    if ((w = newslow(R, pc, 0)) < 0) return 0;
+    w = newslow(R, pc, 0);
     if (v >= 0 && !(R->cur[v] & (ST_REG | ST_FUN)) &&
         !luaJ_mutated("t2.tabup.ok")) {
       if ((it = upvitem(R, JIT_ST_tr_upok, v)) < 0) return 0;
-      R->items[it].x0 = ref(K_SLOW, w);
+      R->items[it].x0 = w;
     }
     if (GET_OPCODE(R->code[pc]) == OP_CALL && !builtinci(R, pc, w)) return 0;
     if ((it = newitem(R, st)) < 0) return 0;
     R->items[it].t1pc = pc;
-    R->items[it].x0 = ref(K_SLOW, w);
+    R->items[it].x0 = w;
   }
   if (v >= 0 && !(R->cur[v] & (ST_REG | ST_FUN))) R->cur[v] = FUNOF(FN_ANY);
   for (k = 0; k < rw->nw; k++)
@@ -2110,11 +2102,11 @@ static int lowmove (TR *R, int pc, int a, int b) {
 }
 
 /* item with tier-1 value holes of 'pc' and the slow path 'w' */
-static int t1item (TR *R, int st, int pc, int w) {
+static int t1item (TR *R, int st, int pc, Ref w) {
   int it = newitem(R, st);
   if (it < 0) return -1;
   R->items[it].t1pc = pc;
-  R->items[it].x0 = ref(K_SLOW, w);
+  R->items[it].x0 = w;
   return it;
 }
 
@@ -2142,7 +2134,7 @@ static void newfact (TR *R, int s, int i) {
 /* before a typed access at 'pc' (cache 'nc') to 'key' of the table of slot
    'a', in register 't': its layout is checked, unless known ('w': slow path) */
 static int layoutchk (TR *R, int pc, int a, int t, uint32_t nc,
-                      const TValue *key, int ty, int w) {
+                      const TValue *key, int ty, Ref w) {
   int k, it, sized = 0, s = srcof(R, a);
   int i = layoutof(R, nc, gcvalue(key), ty);
   if (hasfact(R, s, i)) return 1;
@@ -2211,9 +2203,8 @@ static void isitem (TR *R, int it, int s) {
    a constant integer key, or -1; 'el': see 'items' */
 static int typedload (TR *R, int pc, int a, int ty, const char *pre,
                       const char *key, int kc, int el) {
-  int w = -1, d;
-  if (R->mode == M_EMIT && el < 0 &&
-      (w = newslow(R, pc, 1)) < 0) return 0;
+  Ref w = (el < 0) ? newslow(R, pc, 1) : ref(K_NEXT, 0);
+  int d;
   if (strcmp(pre, "tm_bget") == 0 &&
       !layoutchk(R, pc, GETARG_B(R->code[pc]), key[1] - '0', bakedsite(R, pc, 3),
                  &KT(R, pc)[GETARG_C(R->code[pc])], ty, w)) return 0;
@@ -2246,7 +2237,7 @@ static int tabscr (TR *R, int s, const Opnd *o) {
 static int lowget (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), isk = GET_OPCODE(i) == OP_GETI;
-  int ty, w = -1, t = -1, kc = -1, el = -1;
+  int ty, t = -1, kc = -1, el = -1;
   Opnd c;
   char ks[24];
   if (!isk && peek(R, GETARG_C(i)) != TY_INT) return memop(R, pc);
@@ -2274,7 +2265,7 @@ static int lowget (TR *R, int pc) {
     int it, st = (t >= 0) ? stidx("tm_pgetm%s", ks)
               : stidx("tm_agm%s", ks);
     if (!killcopies(R, a)) return 0;
-    if ((w = newslow(R, pc, 0)) < 0 || (it = t1item(R, st, pc, w)) < 0) return 0;
+    if ((it = t1item(R, st, pc, newslow(R, pc, 0))) < 0) return 0;
     R->items[it].kc = kc;
   }
   if (!defmem(R, a)) return 0;
@@ -2284,7 +2275,8 @@ static int lowget (TR *R, int pc) {
 static int lowset (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), isk = GET_OPCODE(i) == OP_SETI, c = GETARG_C(i);
-  int vk = GETARG_k(i), w = -1, it, t = -1, kc = -1, isreg, el = -1;
+  int vk = GETARG_k(i), it, t = -1, kc = -1, isreg, el = -1;
+  Ref w;
   int knum = vk && !iscollectable(&KT(R, pc)[c]);
   Opnd b, v;
   char ks[24];
@@ -2315,7 +2307,7 @@ static int lowset (TR *R, int pc) {
       snprintf(ks, sizeof(ks), "%d", s);
     }
     if (t >= 0) snprintf(ks + strlen(ks), 12, "_%d", t);
-    if (el < 0 && (w = newslow(R, pc, 0)) < 0) return 0;
+    w = (el < 0) ? newslow(R, pc, 0) : ref(K_NEXT, 0);
     if (isreg && v.ty == TY_FLT && v.reg != 7) {
       if (newitem(R, stidx("t2_fmov_7_%d", v.reg)) < 0) return 0;
       v.reg = 7;
@@ -2340,7 +2332,7 @@ static int lowset (TR *R, int pc) {
 
 static int lowgetfield (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), ty, t, w, it;
+  int a = GETARG_A(i), ty, t, it;
   uint32_t nc = bakedsite(R, pc, 3);
   char ks[24];
   if (nc == 0) return memop(R, pc);
@@ -2351,8 +2343,8 @@ static int lowgetfield (TR *R, int pc) {
   if (ty != 0) return typedload(R, pc, a, ty, "tm_bget", ks, -1, -1);
   if (!killcopies(R, a)) return 0;
   if (R->mode == M_EMIT) {
-    if ((w = newslow(R, pc, 0)) < 0 ||
-        (it = t1item(R, stidx("tm_bgetm_%d", t), pc, w)) < 0) return 0;
+    it = t1item(R, stidx("tm_bgetm_%d", t), pc, newslow(R, pc, 0));
+    if (it < 0) return 0;
     bake(R, it, nc, &KT(R, pc)[GETARG_C(i)]);
   }
   if (!defmem(R, a)) return 0;
@@ -2361,7 +2353,8 @@ static int lowgetfield (TR *R, int pc) {
 
 static int lowsetfield (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int c = GETARG_C(i), t, w = -1, st;
+  int c = GETARG_C(i), t, st;
+  Ref w;
   uint32_t nc = bakedsite(R, pc, 1);
   Opnd v;
   if (nc == 0) return memop(R, pc);
@@ -2373,7 +2366,7 @@ static int lowsetfield (TR *R, int pc) {
   }
   else if (!flush1(R, c)) return 0;
   else if (TYPE(R->cur[srcof(R, c)]) == TY_FLT) v.ty = TY_FLT;
-  if (R->mode == M_EMIT && (w = newslow(R, pc, 0)) < 0) return 0;
+  w = newslow(R, pc, 0);
   if (v.ty != 0) {
     if (!layoutchk(R, pc, GETARG_A(i), t, nc, &KT(R, pc)[GETARG_B(i)], v.ty, w))
       return 0;
@@ -2398,23 +2391,24 @@ static int lowsetfield (TR *R, int pc) {
 
 static int lowgetupval (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), v = R->nr + GETARG_B(i), d = -1, ty, w = -1, it;
+  int a = GETARG_A(i), v = R->nr + GETARG_B(i), d = -1, ty, it;
+  Ref w;
   if (!(R->cur[v] & (ST_REG | ST_FUN))) {
     if ((ty = desttype(R, pc, a)) != 0) {
-      if (R->mode == M_EMIT && (w = newslow(R, pc, 1)) < 0) return 0;
+      w = newslow(R, pc, 1);
       d = setreg(R, v, ty, 0);
       if (d >= 0 && R->mode == M_EMIT) {
         if ((it = loaditem(R, v, ty, 0, d)) < 0) return 0;
-        R->items[it].x0 = ref(K_SLOW, w);
+        R->items[it].x0 = w;
       }
     }
     else if (!(AOUT(R, pc)[a] & (W_NUM | W_TAB | W_FUN))) return memop(R, pc);
     else R->cur[v] = FUNOF(FN_ANY);
     if (d < 0 && R->mode == M_EMIT) {  /* it stays where it is */
       R->cur[v] = 0;
-      if ((w = newslow(R, pc, 0)) < 0 ||
-          (it = upvitem(R, JIT_ST_tr_upok, v)) < 0) return 0;
-      R->items[it].x0 = ref(K_SLOW, w);
+      w = newslow(R, pc, 0);
+      if ((it = upvitem(R, JIT_ST_tr_upok, v)) < 0) return 0;
+      R->items[it].x0 = w;
       R->cur[v] = FUNOF(FN_ANY);
     }
   }
@@ -2425,16 +2419,17 @@ static int lowgetupval (TR *R, int pc) {
    frame; an upvalue that is a slot of the region's frames takes the bridge */
 static int lowgetupval_c (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), f = CT(R, pc)->off - 1, w = -1, it, d = 0;
+  int a = GETARG_A(i), f = CT(R, pc)->off - 1, it, d = 0;
+  Ref w = ref(K_NEXT, 0);
   int ty = desttype(R, pc, a);
   if (ty == TY_TAB) ty = 0;
   if ((f = memof(R, f)) < 0 || !killcopies(R, a)) return 0;
   if (R->mode == M_EMIT) {
-    if ((w = newslow(R, pc, 0)) < 0) return 0;
+    w = newslow(R, pc, 0);
     if ((it = newitem(R, JIT_ST_t2_upvok_c)) < 0) return 0;
     R->items[it].rb = (uint32_t)f * sizeof(StackValue);
     R->items[it].a = (uint32_t)GETARG_B(i);
-    R->items[it].x0 = ref(K_SLOW, w);
+    R->items[it].x0 = w;
   }
   if (ty != 0 && !def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
@@ -2443,7 +2438,7 @@ static int lowgetupval_c (TR *R, int pc) {
     if (it < 0) return 0;
     R->items[it].rb = (uint32_t)f * sizeof(StackValue);
     R->items[it].a = (uint32_t)GETARG_B(i);
-    R->items[it].x0 = ref(K_SLOW, w);
+    R->items[it].x0 = w;
     if (ty != 0 && !stdef(R, a, ty, d)) return 0;
   }
   if (ty == 0) R->cur[a] = 0;
@@ -2495,7 +2490,7 @@ static int lowinline (TR *R, int pc) {
 
 static int lowsetupval (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), v = R->nr + GETARG_B(i), w = -1, d, ty;
+  int a = GETARG_A(i), v = R->nr + GETARG_B(i), d, ty;
   Opnd x;
   if (!killcopies(R, R->nr)) return 0;  /* (first: 'a' may be one) */
   if (!inreg(R, a) || TYPE(R->cur[srcof(R, a)]) == TY_TAB)
@@ -2503,9 +2498,8 @@ static int lowsetupval (TR *R, int pc) {
   regopnd(R, &x, a);
   ty = x.ty;
   if (R->mode == M_EMIT &&
-      ((w = newslow(R, pc, 0)) < 0 ||
-       t1item(R, stidx("tm_setup%c_%d", "?if"[ty], x.reg), pc, w) < 0))
-    return 0;
+      t1item(R, stidx("tm_setup%c_%d", "?if"[ty], x.reg), pc,
+             newslow(R, pc, 0)) < 0) return 0;
   forgetupv(R);
   if (WANTS(AOUT(R, pc)[v], ty)) {
     d = setreg(R, v, ty, 0);
@@ -2517,7 +2511,7 @@ static int lowsetupval (TR *R, int pc) {
 
 static int lowforloop (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), h = tgt(R, pc, JIT_HOLE_TARGET);
-  int ty = TYPE(R->cur[a + 1]), it = -1, w = -1, d;
+  int ty = TYPE(R->cur[a + 1]), it = -1, d;
   Ref rb, x;
   Opnd c, v;
   if (ty == TY_UNK) ty = guess(R, pc, a + 1);
@@ -2551,8 +2545,8 @@ static int lowforloop (TR *R, int pc) {
     }
     /* no registers for them: in memory, typed, as tier 1 */
     if (!flush1(R, a) || !flush1(R, a + 2)) return 0;
-    if ((w = newslow(R, pc, 0)) < 0) return 0;
-    if ((it = t1item(R, stidx("tm_FORLOOP"), pc, w)) < 0) return 0;
+    x = newslow(R, pc, 0);
+    if ((it = t1item(R, stidx("tm_FORLOOP"), pc, x)) < 0) return 0;
     R->cur[a] = R->cur[a + 2] = TY_INT;
     x = newexit(R, EX_INTERP, h, 0, 0, 0);
     if (!branch(R, h, 0, &rb)) return 0;
@@ -2564,7 +2558,8 @@ static int lowforloop (TR *R, int pc) {
 }
 
 static int lowmath (TR *R, int pc) {
-  int a = GETARG_A(R->code[pc]), w = -1, d, it, rt, s, known, k = -1;
+  int a = GETARG_A(R->code[pc]), d, it, rt, s, known, k = -1;
+  Ref w = ref(K_NEXT, 0);
   lua_CFunction fn = NULL;
   int m = mathop(R, pc, &fn);
   Opnd b;
@@ -2575,16 +2570,16 @@ static int lowmath (TR *R, int pc) {
   known = (R->cur[s] == FUNOF(FN_C + m));
   if (!known && (k = memof(R, a)) < 0) return 0;
   if (R->mode == M_EMIT) {
-    if ((w = newslow(R, pc, 0)) < 0) return 0;
+    w = newslow(R, pc, 0);
     if (!known) {
       if ((it = slotitem(R, JIT_ST_t2_chkfn, k)) < 0) return 0;
       R->items[it].pc0 = (uint64_t)(uintptr_t)fn;
-      R->items[it].x0 = ref(K_SLOW, w);
+      R->items[it].x0 = w;
     }
     if (!builtinci(R, pc, w) || (it = newitem(R, JIT_ST_t2_room)) < 0)
       return 0;
     R->items[it].a = (uint32_t)((a + 2 + LUA_MINSTACK) * (int)sizeof(StackValue));
-    R->items[it].x0 = ref(K_SLOW, w);
+    R->items[it].x0 = w;
   }
   rt = (m == 1) ? TY_INT : (m == 2) ? TY_FLT : b.ty;
   if (a + 2 < R->nr) R->cur[a + 2] = 0;
@@ -2594,7 +2589,7 @@ static int lowmath (TR *R, int pc) {
     if (m == 1 && b.ty == TY_FLT) {
       if (!floadf(R, 7, &b)) return 0;
       if ((it = newitem(R, stidx("t2_ffloor_%d_7", d))) < 0) return 0;
-      R->items[it].x0 = ref(K_SLOW, w);
+      R->items[it].x0 = w;
     }
     else if (rt == TY_INT) {
       if (!iload(R, d, &b)) return 0;
@@ -2897,58 +2892,18 @@ static void useSnap (TR *R, const Snap *s) {
   memcpy(R->creg, s->reg, (size_t)R->ns);
 }
 
-/* a slow path leaves the region at 'pc'.  A typed load that missed runs in
-   its tier-1 stencil first, and its type is counted at the exit */
-static int emitslow (TR *R, Slow *w) {
-  int s, it, k, pc = w->pc, a = GETARG_A(R->code[pc]);
-  Ctx *c = CT(R, pc);
-  Ref g;
-  w->item = R->nitems;
-  useSnap(R, &w->before);
-  for (s = 0; s < R->ns && !luaJ_mutated("t2.slow.flush"); s++)
-    if (!flush1(R, s)) return 0;
-  memset(R->cur, 0, (size_t)R->ns * sizeof(State));
-  if (!pushframes(R, R->ctxof[pc])) return 0;
-  if (!w->load) {
-    if ((it = newitem(R, JIT_ST_t2_jmp)) < 0) return 0;
-    R->items[it].target.kind = K_ABS;
-    R->items[it].target.abs = luaJ_pcaddr(c->p, pc - c->start);
-    return 1;
-  }
-  R->pop = R->ctxof[pc];
-  if ((it = newitem(R, PI(R, pc)->st)) < 0) return 0;
-  R->items[it].t1pc = pc;
-  { Ref x = newexit(R, EX_INTERP, pc, 0, 0, 0),
-        y = newexit(R, EX_INTERP, pc + 1, 0, 0, 0),
-        z = newexit(R, EX_INTERP, pc + 2, 0, 0, 0);
-    R->items[it].x0 = x; R->items[it].x1 = y; R->items[it].x2 = z; }
-  if (PI(R, pc)->post != JIT_ST_NONE) {
-    int p = newitem(R, PI(R, pc)->post);
-    if (p < 0) return 0;
-    R->items[p].t1pc = pc;
-    R->items[p].cont = ref(K_NEXT, 0);
-    { Ref b = newexit(R, EX_INTERP, pc + 1, 0, 0, 0); R->items[p].x1 = b; }
-    R->items[it].post = ref(K_ITEM, p);
-  }
-  R->pop = 0;
-  k = R->nitems;
-  if (!popframes(R, R->ctxof[pc])) return 0;
-  g = guardx(R, tgt(R, pc, JIT_HOLE_CONT), pc, a, 0);
-  R->items[it].cont = R->items[it].skip = ref(K_ITEM, k);
-  if ((it = newitem(R, JIT_ST_t2_jmp)) < 0) return 0;
-  R->items[it].target = g;
-  return 1;
-}
-
 static int emitexit (TR *R, Exit *x) {
   int s, it, cx = R->ctxof[x->tpc];
   Ctx *c = &R->ctx[cx];
   x->item = R->nitems;
-  R->pop = 0;
+  R->pop = 0; R->pc = x->tpc;
   useSnap(R, &x->s);
-  for (s = 0; s < R->ns && !luaJ_mutated("t2.exit.flush"); s++)
+  for (s = 0; s < R->ns; s++) {
+    if (x->kind >= EX_SLOW ? luaJ_mutated("t2.slow.flush")
+                           : luaJ_mutated("t2.exit.flush")) break;
     if (!flush1(R, s)) return 0;
-  if (x->kind == EX_GUARD) {
+  }
+  if (x->kind == EX_GUARD || x->kind == EX_LOAD) {
     int gpc = x->hoist >> 2;
     Ctx *gc = CT(R, gpc);
     TRGuard *g = (TRGuard *)calloc(1, sizeof(TRGuard));
@@ -2956,6 +2911,7 @@ static int emitexit (TR *R, Exit *x) {
     g->r = R->r; g->next = R->r->guards; R->r->guards = g;
     g->p = gc->p; g->pc = gpc - gc->start; g->slot = x->slot - gc->off;
     g->hoist = x->hoist & 3; g->fslot = x->slot; g->nr = R->nr;
+    g->off = (x->kind == EX_LOAD) ? gc->off : -1;
     if ((it = newitem(R, JIT_ST_tr_deopt)) < 0) return 0;
     R->items[it].pc1 = (uint64_t)(uintptr_t)g;
     R->items[it].target = ref(K_ITEM, R->nitems);
@@ -2973,10 +2929,10 @@ static int emitexit (TR *R, Exit *x) {
 }
 
 static int emit (TR *R) {
-  int n, it, ns, nw, nx;
+  int n, it, ns, nx;
   R->mode = M_EMIT;
   R->role = R->weak = 0;
-  R->nitems = R->nexits = R->nstubs = R->nslows = R->npool = 0;
+  R->nitems = R->nexits = R->nstubs = R->npool = 0;
   for (n = 0; n < R->nnodes; n++) R->nodes[n].item = -1;
   if ((it = newitem(R, JIT_ST_t2_count)) < 0) return 0;
   R->items[it].pc1 = (uint64_t)(uintptr_t)&R->r->nentry;
@@ -3005,7 +2961,7 @@ static int emit (TR *R) {
     R->nodes[n].item = R->nitems;
     if (!lower(R, n)) return 0;
   }
-  for (ns = nw = nx = 0;;) {  /* stubs, slow paths and exits */
+  for (ns = nx = 0;;) {  /* stubs and exits */
     if (ns < R->nstubs) {
       Stub b = R->stubs[ns];
       R->role = 1;
@@ -3030,15 +2986,9 @@ static int emit (TR *R) {
       }
     }
     else if (R->weak) return fail(R, "state");
-    else if (nw < R->nslows) {
-      Slow w = R->slows[nw];
-      R->role = 2; R->pc = w.pc;
-      if (!emitslow(R, &w)) return 0;
-      R->slows[nw++].item = w.item;
-    }
     else if (nx < R->nexits) {
       Exit x = R->exits[nx];
-      R->role = 3;
+      R->role = 2;
       if (!emitexit(R, &x)) return 0;
       R->exits[nx++].item = x.item;
     }
@@ -3054,7 +3004,6 @@ static int resolveitem (TR *R, int it, Ref r) {
     case K_NODE: return R->nodes[r.v].item;
     case K_STUB: return R->stubs[r.v].item;
     case K_EXIT: return r.v < 0 ? -1 : R->exits[r.v].item;
-    case K_SLOW: return R->slows[r.v].item;
     case K_ITEM: return r.v;
     default: return -1;
   }
@@ -3539,7 +3488,7 @@ int luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   while (R->mem != NULL) { void *m = R->mem; R->mem = *(void **)m; free(m); }
   while (R->nctx > 0) free(R->ctx[--R->nctx].pi);
   free(R->items); free(R->exits); free(R->stubs);
-  free(R->slows); free(R->pool);
+  free(R->pool);
   return ok;
 }
 
@@ -3556,6 +3505,23 @@ static int addfb (JitT2Proto *tp, const Proto *p, int pc, int slot, int ty) {
   tp->fb[tp->nfb].ty = (short)ty;
   tp->nfb++;
   return 1;
+}
+
+/* the type of what the load of 'g', which missed, is about to give */
+static int loadtype (CallInfo *ci, const TRGuard *g) {
+  Instruction i = g->p->code[g->pc];
+  StkId base = ci->func.p + 1 + g->off;
+  const TValue *b = s2v(base + GETARG_B(i));
+  TValue k, v;
+  switch (GET_OPCODE(i)) {
+    case OP_GETUPVAL:
+      return tagtype(clLvalue(s2v(ci->func.p))->upvals[GETARG_B(i)]->v.p);
+    case OP_GETI: setivalue(&k, GETARG_C(i)); break;
+    case OP_GETFIELD: k = g->p->k[GETARG_C(i)]; break;
+    default: k = *s2v(base + GETARG_C(i));
+  }
+  if (!ttistable(b) || tagisempty(luaH_get(hvalue(b), &k, &v))) return TY_UNK;
+  return tagtype(&v);
 }
 
 /* a type guard failed (the frame is canonical): learn, and compile the
@@ -3578,7 +3544,8 @@ void luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
       again = (g->hoist > 1);  /* (once for an access) */
   }
   else {
-    int ty = tagtype(g->fslot < g->nr ? s2v(ci->func.p + 1 + g->fslot)
+    int ty = g->off >= 0 ? loadtype(ci, g) :
+             tagtype(g->fslot < g->nr ? s2v(ci->func.p + 1 + g->fslot)
                 : clLvalue(s2v(ci->func.p))->upvals[g->fslot - g->nr]->v.p);
     TRFb *f = findfb_(tp, g->p, g->pc, g->slot, 0);
     if (ty == TY_UNK) ty = TY_ANY;
