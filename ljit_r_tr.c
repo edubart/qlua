@@ -1673,22 +1673,18 @@ static int rwof (TR *R, int pc, RW *rw) {
       c = getarg(i, POS_C, SIZE_C), k = getarg(i, POS_k, 1);
   rw->nr = rw->nw = 0;
   switch (op) {
-    case OP_MOVE: case OP_NOT: case OP_LEN: case OP_UNM: case OP_BNOT:
-    case OP_GETI: case OP_GETFIELD:
-    case OP_ADDI: case OP_SHRI: case OP_SHLI: case OP_ADDK: case OP_SUBK:
-    case OP_MULK: case OP_DIVK: case OP_BANDK: case OP_BORK: case OP_BXORK:
+    case OP_MOVE: case OP_NOT: case OP_UNM: case OP_GETFIELD:
+    case OP_ADDI: case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_DIVK:
       RD(b); WR(a); break;
-    case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_BAND:
-    case OP_BOR: case OP_BXOR: case OP_SHL: case OP_SHR: case OP_GETTABLE:
+    case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV:
       RD(b); RD(c); WR(a); break;
     case OP_SELF: RD(b); WR(a); WR(a + 1); break;
     case OP_LOADI: case OP_LOADF: case OP_LOADK: case OP_LOADKX:
     case OP_LOADFALSE: case OP_LOADTRUE: case OP_LFALSESKIP:
-    case OP_GETUPVAL: case OP_GETTABUP:
+    case OP_GETUPVAL:
       WR(a); break;
     case OP_LOADNIL: WR(a); rw->w[0].hi = a + b; break;
     case OP_SETUPVAL: RD(a); break;
-    case OP_SETTABUP: if (!k) RD(c); break;
     case OP_SETTABLE: RD(a); RD(b); if (!k) RD(c); break;
     case OP_SETI: RD(a); if (!k) RD(c); break;
     case OP_SETFIELD: RD(a); if (!k) RD(c); break;
@@ -1699,14 +1695,6 @@ static int rwof (TR *R, int pc, RW *rw) {
     case OP_FORPREP: case OP_FORLOOP:
       RD(a); rw->r[0].hi = a + 2; WR(a); rw->w[0].hi = a + 2; break;
     case OP_TFORLOOP: RD(a + 3); break;
-    case OP_CALL:  /* (a builtin with fixed arguments: its result, and the
-                      push of the C function above the arguments) */
-      if (b == 0) return 0;
-      RD(a); rw->r[0].hi = a + b - 1; WR(a); WR(a + b); WR(a + b + 1);
-      if (luaJ_mutated("t2.rw.call")) break;
-      if (a + b < R->nr) RD(a + b);  /* (some write neither: keep them) */
-      if (a + b + 1 < R->nr) RD(a + b + 1);
-      break;
     default: return 0;
   }
   return 1;

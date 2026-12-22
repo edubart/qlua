@@ -85,6 +85,19 @@ do
   collectgarbage("restart")
 end
 
+-- the same without a counter: an access to it is a bridge, after which the
+-- call checks the room again (t2.call.stack); here the entry does
+do
+  local rec = assert(load((REC:gsub("depth.n = depth.n %+ 1", ""))))()
+  collectgarbage(); collectgarbage("stop")
+  print("ovf0", xpcall(rec, handler, 1))
+  collectgarbage()
+  thin(400000)
+  collectgarbage("stop")
+  print("ovfci0", xpcall(rec, handler, 1))
+  collectgarbage("restart")
+end
+
 -- 4. room there at the region's entry and gone after a call in the loop: a
 -- full collection shrinks the stack, and the next call of a function with a
 -- large frame grows it again (point t2.call.stack), which 'count' shows
