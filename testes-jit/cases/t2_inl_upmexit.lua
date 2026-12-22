@@ -4,7 +4,7 @@
 -- missed and rejected the loop ('inlined exit').  Pinned below
 -- (decide.sh); every value is printed.
 -- decide: inlined: compiled 3,
--- decide: rejected 0 
+-- decide: rejected 0;
 local U = {}
 local T = {}
 for i = 1, 100 do T[i] = i end

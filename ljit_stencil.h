@@ -79,9 +79,8 @@
 ** Build and look: 'make' (or 'make JIT=0' for the plain interpreter);
 ** 'objdump -dr ljit_s_<fam>.base.o' shows each stencil and its holes;
 ** ljit_stencils.h lists stencils and helpers.  Test one opcode in seconds:
-**   LUA_JIT_THRESHOLD=0 LUA_JIT_STATS=1 timeout 10 ./lua t.lua
-** (stats: per opcode compiled instances, native executions and exits);
-** add LUA_JIT_STRESS=exit to re-enter through the pcmap after every
+**   LUA_JIT_THRESHOLD=0 timeout 10 ./lua t.lua
+** and add LUA_JIT_STRESS=exit to re-enter through the pcmap after every
 ** instruction.  Then the upstream suite (about 3 s):
 **   cd testes && ulimit -S -s 1100 &&
 **     : | timeout 120 ../lua -e "_port=true" -W all.lua
@@ -210,8 +209,6 @@ JIT_DECL_DATA(KB, TValue); JIT_DECL_DATA(KC, TValue);
 JIT_DECL_DATA(KBX, TValue); JIT_DECL_DATA(KAX, TValue);
 /* byte offset of upvals[B] in the running LClosure (JIT_UPVAL) */
 JIT_DECL_HOLE(UVB);
-/* LUA_JIT_STATS: per-pc native execution counter (core only) */
-JIT_DECL_DATA(NEXEC, uint32_t);
 /* tier 2: the JitT2Ref of the region a back-edge enters (ljit_t2.h) */
 JIT_DECL_HOLE(T2REF);
 /* -DLUAJ_MUTATE builds: JIT_MUTHASH of the active mutant, or 0 */

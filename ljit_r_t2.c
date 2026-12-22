@@ -18,7 +18,6 @@
 
 #include <stdio.h>
 #include <stdlib.h>
-#include <string.h>
 
 #include "lobject.h"
 #include "lopcodes.h"
@@ -84,8 +83,6 @@ void *luaJ_t2_select (JitCtx *J) {
   if (tp == NULL) return NULL;
   tp->p = J->p;
   tp->js = J->js;
-  if (luaJ_statson(J->L))
-    tp->rexec = (uint32_t *)calloc((size_t)J->sizecode, sizeof(uint32_t));
   if (fun) addcand(tp, 0, J->sizecode - 1)->fun = 1;
   for (pc = 0; pc < J->sizecode; pc++)
     if ((h = loopat(J, pc)) >= 0) addcand(tp, h, pc);
@@ -171,14 +168,10 @@ static void freedeps (JitT2Ref *r) {
 ** frame.  Never throws, allocates no Lua memory, runs no Lua code.
 */
 void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r) {
-  JitT2Stats *t;
   if (G(L)->jit == NULL || ++r->nhot < luaJ_threshold(L)) return NULL;
-  t = luaJ_t2_stats(G(L)->jit);
   r->state = T2S_OFF;
   if (luaJ_tr_compile(L, ci, r, NULL, 0) == NULL) {
-    if (r->why == NULL) r->why = "out of memory";
-    t->nrejected++;
-    snprintf(t->lastreject, sizeof(t->lastreject), "%s", r->why);
+    luaJ_t2_stats(G(L)->jit)->nrejected++;
     luaJ_t2_unprobe(r);
     return NULL;
   }
@@ -197,25 +190,17 @@ void luaJ_t2_free (struct JitState *js, void *t2) {
     t->nentry += r->nentry;
     t->ndeopt += r->ndeopt;
     if (r->deps != NULL) t->ninlent += r->nentry;
-    if (luaJ_loopsf != NULL && tp->loopid > 0)  /* (bench/census.sh) */
-      fprintf(luaJ_loopsf, "T %d %d %d %d %u 0 0 0 %u %s %d R:0:0\n",
-              tp->loopid, r->head, r->end, r->state, r->nentry, r->ndeopt,
-              r->why ? r->why : "-", r->why ? r->whypc : -1);
     freedeps(r);
     luaJ_tr_free(js, r);
   }
-  luaJ_tr_freeproto(tp);
   free(tp);
 }
 
 
 void luaJ_t2_printstats (const JitT2Stats *t) {
-  fprintf(stderr, "[jit] tier2: candidates %lu, compiled %lu, rejected %lu"
-          " (last: %s); entries %lu; deopts %lu; "
-          "inlined: compiled %lu, entries %lu\n",
-          t->ncand, t->ncompiled, t->nrejected,
-          t->lastreject[0] ? t->lastreject : "-",
-          t->nentry, t->ndeopt, t->ninlcomp, t->ninlent);
+  fprintf(stderr, "[jit] tier2: candidates %lu, compiled %lu, rejected %lu; "
+          "entries %lu; deopts %lu; inlined: compiled %lu, entries %lu\n",
+          t->ncand, t->ncompiled, t->nrejected, t->nentry, t->ndeopt, t->ninlcomp, t->ninlent);
 }
 
 #endif

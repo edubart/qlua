@@ -137,12 +137,6 @@ static int maxregs (int n) {
   return n < m ? n : m;
 }
 
-static int trdebug (void) {
-  static int f = -1;
-  if (f < 0) { const char *s = getenv("LUA_JIT_T2DEBUG"); f = s ? atoi(s) : 0; }
-  return f;
-}
-
 
 /* what ANT asks for: a number, a table pointer */
 #define W_NUM	1
@@ -575,8 +569,6 @@ static int stidx (const char *fmt, ...) {
   va_start(ap, fmt);
   vsnprintf(buf, sizeof(buf), fmt, ap);
   va_end(ap);
-  if (trdebug() > 1 && luaJ_findstencil(buf) < 0)
-    fprintf(stderr, "[jit] tier2: no stencil %s\n", buf);
   return luaJ_findstencil(buf);
 }
 
@@ -2403,13 +2395,6 @@ static int lower (TR *R, int n) {
     for (s = 0; s < R->ns; s++)
       if (R->cur[s] & ST_REG)
         R->creg[s] = R->wcol[webfind(R, WIN(R, n, s))];
-    if (R->r->owner->rexec != NULL) {  /* LUA_JIT_STATS */
-      int it = newitem(R, JIT_ST_t2_count);
-      if (it < 0) return 0;
-      { int q = pc;  /* (inlined code counts at the region's CALL) */
-        while (R->ctxof[q] > 0) q = CT(R, q)->callpc;
-        R->items[it].pc1 = (uint64_t)(uintptr_t)&R->r->owner->rexec[q]; }
-    }
   }
   if (R->mode == M_MARK) R->total += R->w;
   switch (kind(R, pc, peekn)) {
@@ -2595,11 +2580,7 @@ static int color (TR *R) {
       used |= busy[(x - 1) / (2 * R->ns)];
     if (isf) used >>= 8;
     for (c = 0; c < nr && (used & (1 << c)); c++) ;
-    if (c == nr) {
-      if (trdebug() > 1)
-        fprintf(stderr, "  web %d spilled (weight %u)\n", w[i].root, w[i].wt);
-      continue;
-    }
+    if (c == nr) continue;  /* spilled */
     R->wcol[w[i].root] = (signed char)c;
     for (x = first[w[i].root]; x > 0; x = next[x - 1])
       busy[(x - 1) / (2 * R->ns)] |= 1 << (c + (isf ? 8 : 0));
@@ -3091,39 +3072,6 @@ static void inlinecalls (TR *R, int lo, int hi, int depth) {
 
 /* }====================================================== */
 
-static void debuglist (TR *R) {
-  int it, n;
-  for (n = 0; n < R->nnodes; n++) {
-    TNode *N = &R->nodes[n];
-    int s;
-    if (!N->reach) continue;
-    fprintf(stderr, " n%d%s pc %d %s plan %d w %u item %d in:", n, N->steady ? "s" : "", N->pc + 1,
-            opnames[GET_OPCODE(R->code[N->pc])],
-            R->plan[N->pc], R->weight[N->pc - R->h], N->item);
-    for (s = 0; s < R->ns; s++) {
-      int v = IN(R, n)[s];
-      if (v & ST_COPY) fprintf(stderr, " %d=%d", s, SRC(v));
-      else if (v == ST_OK) fprintf(stderr, " %d:ok", s);
-      else if (v) fprintf(stderr, " %d:%c%s%d", s, "?ift"[TYPE(v)],
-                     (v & ST_DIRTY) ? "*" : (v & ST_REG) ? "" : "m",
-                     (v & ST_REG) ? R->wcol[webfind(R, WIN(R, n, s))] : 0);
-    }
-    fprintf(stderr, " ->");
-    for (s = 0; s < N->nsucc; s++) fprintf(stderr, " n%d", N->succ[s]);
-    fputc('\n', stderr);
-  }
-  if (trdebug() > 2) fprintf(stderr, "  code %p\n", (void *)R->v->code);
-  if (trdebug() > 2)
-    for (it = 0; it < R->nitems; it++) {
-      Item *i = &R->items[it];
-      fprintf(stderr, "  %d %x+%u %s t1pc %d ra %d -> c%d t%d x%d\n", it, i->off,
-              i->size, luaJ_stencilname(i->st), i->t1pc,
-              (int)(i->ra / sizeof(StackValue)), resolveitem(R, it, i->cont),
-              resolveitem(R, it, i->target), resolveitem(R, it, i->x0));
-    }
-}
-
-
 #if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
 #include "ljit_r_trck.h"
 #else
@@ -3184,7 +3132,6 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   memset(R, 0, sizeof(*R));
   R->L = L; R->p = p; R->r = r;
   if ((R->v = newver(g, ty)) == NULL) return NULL;
-  luaJ_t2_clock(L, -1);
   /* is it where the region is entered from now on?  A load that gave another
      type may do so again.  The type of a slot is a matter of this entry: the
      new version is one more choice, entered where its check fails, unless
@@ -3268,7 +3215,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
                             luaJ_mutated("t2.edge.fact")))) break;
   }
  done:
-  if (trdebug() || luaJ_statson(L)) {
+  if (luaJ_statson(L)) {
     const char *k = r->fun ? "function" : "loop";
     int line = luaG_getfuncline(p, r->head);
     if (code == NULL)
@@ -3280,12 +3227,10 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
               "%lu all; %d inlined, version %d\n", k, r->head + 1,
               r->end + 1, line, (int)R->v->size, R->nnodes, R->gain,
               R->bridges, R->total, R->nctx - 1, r->nver + 1);
-    if (trdebug() > 1 && R->nnodes > 0 && R->web != NULL) debuglist(R);
   }
   for (pc = 1; code != NULL && pc < R->nctx; pc++)
     if (!luaJ_t2_adddep(L, r, R->ctx[pc].p)) code = NULL;
   if (code == NULL) {
-    if (g == NULL && R->why) { r->why = R->why; r->whypc = R->pc; }
     freever(G(L)->jit, R->v);
   }
   else {
@@ -3299,7 +3244,6 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   while (R->nctx > 0) free(R->ctx[--R->nctx].pi);
   free(R->items); free(R->exits); free(R->stubs);
   free(R->pool);
-  luaJ_t2_clock(L, 1);
   return to;
 }
 
@@ -3339,9 +3283,6 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
        g->off >= 0 ? loadtype(ci, g) :
        tagtype(g->fslot < g->nr ? s2v(ci->func.p + 1 + g->fslot)
                : clLvalue(s2v(ci->func.p))->upvals[g->fslot - g->nr]->v.p);
-  if (trdebug())
-    fprintf(stderr, "[jit] tier2: guard at pc %d slot %d hoist %d fails\n",
-            g->pc + 1, g->slot, g->hoist);
   g->to = luaJ_tr_compile(L, ci, r, g, ty ? ty : TY_ANY);
   return g->to;
 }
@@ -3351,16 +3292,6 @@ void luaJ_tr_free (struct JitState *js, JitT2Ref *r) {
     TRVer *v = r->ver;
     r->ver = v->next;
     freever(js, v);
-  }
-}
-
-void luaJ_tr_freeproto (JitT2Proto *tp) {
-  if (tp->rexec != NULL) {
-    unsigned long long n = 0;
-    int pc;
-    for (pc = 0; pc < tp->p->sizecode; pc++) n += tp->rexec[pc];
-    fprintf(stderr, "[jit] tier2: %llu instructions run in regions\n", n);
-    free(tp->rexec);
   }
 }
 

@@ -40,13 +40,45 @@ typedef struct Ck {
   unsigned char wr[2][256];  /* slots it writes: going on, jumping */
 } Ck;
 
+/* the nodes and the items of the region */
+static void cklist (TR *R) {
+  int it, n;
+  for (n = 0; n < R->nnodes; n++) {
+    TNode *N = &R->nodes[n];
+    int s;
+    if (!N->reach) continue;
+    fprintf(stderr, " n%d%s pc %d %s plan %d w %u item %d in:", n,
+            N->steady ? "s" : "", N->pc + 1,
+            opnames[GET_OPCODE(R->code[N->pc])],
+            R->plan[N->pc], R->weight[N->pc - R->h], N->item);
+    for (s = 0; s < R->ns; s++) {
+      int v = IN(R, n)[s];
+      if (v & ST_COPY) fprintf(stderr, " %d=%d", s, SRC(v));
+      else if (v == ST_OK) fprintf(stderr, " %d:ok", s);
+      else if (v) fprintf(stderr, " %d:%c%s%d", s, "?ift"[TYPE(v)],
+                     (v & ST_DIRTY) ? "*" : (v & ST_REG) ? "" : "m",
+                     (v & ST_REG) ? R->wcol[webfind(R, WIN(R, n, s))] : 0);
+    }
+    fprintf(stderr, " ->");
+    for (s = 0; s < N->nsucc; s++) fprintf(stderr, " n%d", N->succ[s]);
+    fputc('\n', stderr);
+  }
+  for (it = 0; it < R->nitems; it++) {
+    Item *i = &R->items[it];
+    fprintf(stderr, "  %d %s t1pc %d ra %d -> c%d t%d x%d\n", it,
+            luaJ_stencilname(i->st), i->t1pc,
+            (int)(i->ra / sizeof(StackValue)), resolveitem(R, it, i->cont),
+            resolveitem(R, it, i->target), resolveitem(R, it, i->x0));
+  }
+}
+
 static int ckfail (Ck *K, const char *what, int s) {
   TR *R = K->R;
   fprintf(stderr, "[jit] tier-2 check: %s (slot or register %d) at item %d "
           "%s, node %d pc %d %s, function at line %d\n", what, s, K->it,
           luaJ_stencilname(R->items[K->it].st), K->n, K->pc + 1,
           opnames[GET_OPCODE(R->code[K->pc])], R->p->linedefined);
-  if (trdebug() > 1) debuglist(R);
+  cklist(R);
   abort();
 }
 #define ck(c,what,s)	((void)((c) || ckfail(K, what, s)))

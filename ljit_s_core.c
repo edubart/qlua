@@ -6,7 +6,6 @@
 ** entry       function prologue (Proto.jit_entry), for stackless calls
 ** exit        per-pc exit stub: savedpc = PC0, J_INTERP
 ** exit__cont  stress-mode exit stub: savedpc = PC0, J_CONT
-** count       LUA_JIT_STATS: per-pc native execution counter
 ** JMP         unconditional jump (forward: no trap poll)
 ** JMP__back   backward jump: polls the trap (signals, hooks)
 */
@@ -60,13 +59,6 @@ JIT_STENCIL(exit__cont) {
     JIT_NEXT();
   ci->u.l.savedpc = (const Instruction *)JIT_U64(PC0);
   JIT_EXIT(J_CONT);
-}
-
-
-/* LUA_JIT_STATS: count native executions of an instruction */
-JIT_STENCIL(count) {
-  JIT_DATA(NEXEC)++;
-  JIT_NEXT();
 }
 
 

@@ -42,7 +42,7 @@ local HOLES = {
   { "PC0", "u64" }, { "PC1", "u64" },
   { "KB", "data" }, { "KC", "data" }, { "KBX", "data" }, { "KAX", "data" },
   { "T2REF", "u64" },
-  { "NEXEC", "data" }, { "NCACHE", "data" },
+  { "NCACHE", "data" },
   { "UVB", "u32" },
   { "MUT", "u32" },
   { "CFN", "u64" },

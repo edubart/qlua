@@ -47,16 +47,13 @@
 ** (luaJ_t2_depsfree): its entry is NULL from then on, which each way into
 ** its code looks at (emitentry in ljit_r_tr.c lists them).
 **
-** Knobs: LUA_JIT_STATS=1 prints a line
-** per region and a summary; LUA_JIT_T2REGS=N: at most N registers per
-** class (tests); LUA_JIT_T2DEBUG=1..3: guards that fail, nodes, items.
+** LUA_JIT_T2REGS=N (tests): at most N registers per class.
 */
 
 #ifndef ljit_t2_h
 #define ljit_t2_h
 
 #include <stdint.h>
-#include <stdio.h>
 
 #include "lobject.h"
 #include "lstate.h"
@@ -91,8 +88,6 @@ typedef struct JitT2Ref {
   uint32_t ndeopt;        /* type checks that failed */
   struct JitT2Proto *owner;
   JitT2Probe probe;
-  const char *why;        /* rejection reason, or NULL */
-  int whypc;              /* pc being lowered when rejected, or -1 */
   struct T2Dep *deps;     /* the Protos this region inlined */
   struct TRVer *ver;      /* its versions, the last one first; none is freed
                              before the Proto: a frame may return into it */
@@ -104,8 +99,6 @@ typedef struct JitT2Proto {
   Proto *p;
   int n;
   struct JitState *js;  /* (luaJ_t2_unprobe) */
-  int loopid;           /* LUA_JIT_LOOPS: the Proto's census id */
-  uint32_t *rexec;      /* LUA_JIT_STATS: executions in regions, per pc */
   JitT2Ref r[1];  /* [n] */
 } JitT2Proto;
 
@@ -122,7 +115,6 @@ typedef struct JitT2Stats {
   unsigned long ncand, ncompiled, nrejected, nentry, ndeopt;
   unsigned long ninlcomp, ninlent;  /* regions with an inlined body: compiled,
                                        entries */
-  char lastreject[64];
 } JitT2Stats;
 
 /* ljit_r_tr.c, for ljit_r_t2.c */
@@ -130,7 +122,6 @@ struct TRGuard;
 T2_FUNC void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
                                const struct TRGuard *g, int ty);
 T2_FUNC void luaJ_tr_free (struct JitState *js, JitT2Ref *r);
-T2_FUNC void luaJ_tr_freeproto (JitT2Proto *tp);
 /* ljit_r_t2.c, for ljit_r_tr.c */
 T2_FUNC int luaJ_t2_adddep (lua_State *L, JitT2Ref *r, Proto *p);
 
@@ -141,10 +132,8 @@ T2_FUNC void luaJ_t2_free (struct JitState *js, void *t2);
 T2_FUNC void luaJ_t2_printstats (const JitT2Stats *t);
 T2_FUNC void luaJ_t2_depsfree (void *deps);
 /* ljit.c, for tier 2 */
-T2_FUNC FILE *luaJ_loopsf;
 T2_FUNC JitT2Stats *luaJ_t2_stats (struct JitState *js);
 T2_FUNC void luaJ_t2_unprobe (JitT2Ref *r);
-T2_FUNC void luaJ_t2_clock (lua_State *L, int sign);
 T2_FUNC void **luaJ_t2_depsof (lua_State *L, Proto *p);
 
 #endif
