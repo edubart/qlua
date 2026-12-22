@@ -308,7 +308,12 @@ Total regions (branch `spike/total-regions`, prototype, de04c17d): one compiler 
 - `ipairs` without a C frame: entities, scriptlang, neuralnet 1-3%.
 - Left out: `tonumber` without strtod, `next`, `rawget`, `getmetatable` (too little gain); faster pattern matching (level with LuaJIT already); inherited fields in the slow table path (two programs, 87 lines).
 
-**Method cache for `obj:method()`** (branch `spike/objects`), in study: object programs -5.8% cycles, but the validation program matrixlib +29%, so not merged as it is. The same study found no cheaper call and return (at most 1%) and that inlining larger functions helps only towers.
+**Method cache for `obj:method()`** (branch `spike/objects`, 03fffd48), studied, not merged. One cache per state, keyed by class and name, in place of the inline class lookup; writes to a class table clear it.
+
+- Known object and text programs -2.7% cycles (deltablue -27%, minivm -9%, towers -6%, bounce -5%). The 32 fresh, sealed and validation programs: 0%. It costs 323 more lines, 23 of them in Lua's core files, and a class whose method is replaced on every iteration runs twice as slow.
+- A first form with a cache per call site gained twice as much on the known programs and made the validation program matrixlib 29% slower.
+- Without hooks in the core files only deltablue gains.
+- The same study found no cheaper call and return (at most 1% with the checks removed). Inlining larger functions helps only towers (-27%). Removing temporary tables would help raytrace, but is out of scope.
 
 ### Ablation of 2026-12-22
 
