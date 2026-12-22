@@ -112,11 +112,15 @@
 /*
 ** The makefile defines LUA_USE_JIT only after probing the toolchain (GCC
 ** on x86_64 Linux).  The JIT also needs the C longjmp error mechanism:
-** compiled code has no unwind information.
+** compiled code has no unwind information.  Stencils work on 64-bit
+** integers and doubles.
 */
 #if defined(__cplusplus) || defined(LUAI_THROW) || !defined(__GNUC__) || \
     defined(__clang__) || !defined(__x86_64__)
 #error "the JIT needs GCC on x86_64, compiling C with longjmp errors (build with JIT=0)"
+#endif
+#if LUA_INT_TYPE == LUA_INT_INT || LUA_FLOAT_TYPE != LUA_FLOAT_DOUBLE
+#error "the JIT needs 64-bit integers and doubles (build with JIT=0)"
 #endif
 
 #include <stdint.h>
