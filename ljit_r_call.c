@@ -81,14 +81,16 @@ static int coyield (lua_State *L, CallInfo *ci, StkId func, int nresults) {
       !ok("handler", L->errorJmp != NULL) || !ok("ny", yieldable(L)) ||
       !ok("depth", cast_int(getCcalls(L)) == L->base_ci.u2.nres))
     return 0;
-#if defined(luai_userstateyield)  /* defined by the user (else in ldo.c) */
-  luai_userstateyield(L, n);
-#endif
   L->ci = ci = ci->next;
   ci->func.p = func;
   ci->callstatus = cast_uint(nresults + 1) | CIST_C;
   ci->top.p = L->top.p + LUA_MINSTACK;
   ci->u.c.k = NULL;
+#if defined(luai_userstateyield)  /* defined by the user (else in ldo.c) */
+  lua_unlock(L);  /* as in 'lua_yieldk' */
+  luai_userstateyield(L, n);
+  lua_lock(L);
+#endif
   ci->u2.nyield = n;
   L->status = LUA_YIELD;
   return 1;

@@ -46,7 +46,9 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ "$FULL" = 1 ] && [ "$CONFIGS" = "release ltests" ] && CONFIGS="release ltests asan hardstack"
-LT="-DLUA_USER_H='\"ltests.h\"' -Og -g"
+# (a yield tells the host while the frame of 'coroutine.yield' runs, unlocked)
+YIELD="lua_checkstack(L,0),lua_assert(!isLua(L->ci)||L->hookmask)"
+LT="-DLUA_USER_H='\"ltests.h\"' '-Dluai_userstateyield(L,n)=($YIELD)' -Og -g"
 SAN="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
 makevars() {   # cfg -> make arguments (one per line); TESTS lands in CFLAGS
   case "$1" in
