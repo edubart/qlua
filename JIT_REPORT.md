@@ -54,32 +54,48 @@ Rules for changes in tier 2:
 
 `git diff master` over Lua's own files: about +270 / -5 lines in 14 files. The largest are `makefile` (+100) and `lvm.c` (+81: entry, return and back-edge hooks). With `LUA_USE_JIT` undefined the `.c` files give the same tokens as stock, except for one GCC attribute on `luaV_execute`.
 
-Known differences in behaviour:
+Known differences in behaviour. All are harmless for ordinary programs; every new one must be added here.
 
-- `collectgarbage("count")` is 16 bytes higher per function prototype, in every mode.
-- A hook installed asynchronously (from a signal handler) may be noticed a few instructions late, never early. Accepted by the owner. Hooks set with `debug.sethook` match stock exactly.
+*Memory and the collector*
+
+- `collectgarbage("count")` is 16 bytes higher per function prototype, in every mode, and does not count the JIT's own memory (20,000 hot functions made by `load`: 126 MB resident, 45 MB in stock).
+- `string.format` with `%s` makes its result before the collection step that is due, not after it.
+- So collections come at slightly other moments. What depends on them can differ: when a finalizer runs, dead stack slots seen by `debug.getlocal`, and which message a second stack overflow inside an error handler gives.
+- After "not enough memory" at a table constructor, a traceback names the right line; stock names an earlier one.
+
+*Hooks*
+
+- A hook installed asynchronously (from a signal handler) may be noticed a few instructions late, never early. Hooks set with `debug.sethook` match stock exactly.
+
+*Limits*
+
 - The `lua` executable's allocator must not be called from a second thread.
 - A nesting level Lua to C to Lua needs 40-120 bytes more C stack.
+- Each state reserves 32 MB of addresses near the executable. There is room for about 120 states (60 without PIE); others run in the interpreter until one is closed.
+- A state holds at most 24 MB of compiled code. Functions compiled later stay in the interpreter. A function with thousands of loops gets tier 2 only for the first ones that get hot.
+- If a process gives up the right to make memory executable after the first compilation (`PR_SET_MDWE`, a seccomp filter on `mprotect`), the next compilation can crash it. Given up earlier, the JIT stays off.
+- The JIT needs 64-bit integers and doubles; `LUA_32BITS` needs `JIT=0`.
+
+Bugs of stock Lua 5.5 are the same here: they are reported upstream, not fixed in this tree.
 
 ## Correctness
 
-`testes-jit/check.sh` (about 2 minutes) and `check.sh --full` (about 8). The full check has:
+`testes-jit/check.sh` (about 3 minutes) and `check.sh --full` (10 to 15). The full check has:
 
 - the upstream suite with everything compiled, with an exit after every instruction and with the JIT off, also with assertions, sanitizers and a stack that moves at every chance;
-- about 250 cases compared with stock Lua, and about 23,000 generated programs from eight generators;
+- 266 cases compared with stock Lua, and about 30,000 generated programs from eleven generators;
 - mutation testing: each of the 278 guards and decisions is removed once, and a test must notice (two are known not to matter);
 - a self-check of the region compiler against a second model of registers and slots;
 - a verifier of the machine code against what GCC produced.
 
 Independent reviewers found what these checks had passed, each time after a large change: six bugs in the region compiler, a crash after a hook had yielded, a call into a freed function, a loop counter changed to a float by `debug.setlocal`. All are fixed and have a case. **A large change needs such a review.**
 
+Four reviewers looked at the final code, three of them only at mixtures of subsystems: collector, barriers, closures and finalizers; coroutines, to-be-closed variables, errors and the stack; hooks and the debug library. About 100,000 more programs: no wrong result. Their generators (`gc`, `coro`, `hook`) are part of the check. 400,000 programs of the eight older generators passed too.
+
 Final verification, still to do:
 
-- 50,000 or more programs per generator, mostly `reg`, `t2` and `items`, also with 1 and 2 registers (`LUA_JIT_T2REGS`).
-- The same with the cost rule off (`TR_MINGAIN 0`), under the address sanitizer and with the moving stack.
-- Hooks from signals beyond the present test; the thread sanitizer over several states.
-- Arrays above 2^24 items; a host that defines `luai_userstateyield`; borders of the allocator's size classes; failing allocations inside the compiler.
-- One last review of the whole.
+- The address sanitizer, the moving stack and the cost rule off (`TR_MINGAIN 0`), with many more programs.
+- Borders of the allocator's size classes.
 
 ## What was tried and left out
 
