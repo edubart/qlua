@@ -231,7 +231,8 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 **   JIT_V64(h)     any 64-bit value (PC0 of tier 2's constants)
 **   JIT_PLUS(p,h)  pointer 'p' + a byte offset in [0, 4096)
 **   JIT_PLUSOPAQUE(p,h)  the same, but GCC cannot see what it computes
-**   JIT_DATAATTR   attributes of data holes, which GCC accesses directly
+**   JIT_DATA(h)    data hole 'h' as an lvalue
+**   JIT_DATAATTR   attributes of data holes
 **   JIT_ISNZ(m)    is the field 'm' in memory not zero?
 */
 
@@ -241,8 +242,6 @@ JIT_DECL_DATA(NCACHE, JitNCache);
    does not keep the slot address in a register on the hot path (where
    loads and stores may contain the offset) */
 #define JIT_SLOWSLOT(h)	((StkId)JIT_PLUSOPAQUE(base, h))
-/* data hole 'h' as an lvalue */
-#define JIT_DATA(h)	(_JIT_##h)
 
 /* }====================================================== */
 

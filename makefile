@@ -117,9 +117,10 @@ JIT_PROBE_x86_64= __x86_64__ __attribute__((preserve_none))
 JIT_SFLAGS_x86_64= -mcmodel=small -fcf-protection=none -march=x86-64
 JIT_PROBE_aarch64= __aarch64__ __attribute__((preserve_none))
 # (cse-follow-jumps forwards the three argument registers only to a part of
-# the uses, and the rest gets copies of them, which stay to the end)
+# the uses, and the rest gets copies of them, which stay to the end; x18
+# belongs to some systems; the other erratum is in ljitgen_arm64.lua)
 JIT_SFLAGS_aarch64= -mcmodel=small -mbranch-protection=none -march=armv8-a \
-	-fno-cse-follow-jumps
+	-fno-cse-follow-jumps -ffixed-x18 -mfix-cortex-a53-835769
 # (stock Lua is C99, where GCC forms no fused multiply-add)
 JIT_CFLAGS_aarch64= -ffp-contract=off
 

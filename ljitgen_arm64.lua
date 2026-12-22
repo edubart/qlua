@@ -52,6 +52,17 @@ function M.badcode (code)
   if i & 0xffffff3f == 0xd503241f or i == 0xd503233f then
     return "starts with bti or paciasp (use -mbranch-protection=none)"
   end
+  -- Cortex-A53 erratum 843419: 'adrp xN' at the end of a 4 KB page, a load or
+  -- store, and one with an offset from xN (maybe after another instruction)
+  -- can use a wrong address.  Linkers repair it; here no code may have it
+  for at in code:gmatch("()....") do
+    local i, a, b, c = string.unpack("<I4I4I4I4", code .. ("\0"):rep(12), at)
+    local function off (i) return i & 0x3b0003e0 == 0x39000000 | (code:byte(at) & 31) << 5 end
+    if i & 0x9f000000 == 0x90000000 and a & 0x0a000000 == 0x08000000 and
+       (off(b) or off(c)) then
+      return "has the sequence of Cortex-A53 erratum 843419 (use JIT_DATA or JIT_DADDR)"
+    end
+  end
 end
 
 

@@ -486,8 +486,6 @@ local function extract (elf, set)
              set.stencils[name].path)
       end
       local code = data:sub(sec.offset + 1, sec.offset + sec.size)
-      local bad = M.badcode(code)
-      if bad then fail("%s: %s %s", path, sym.name, bad) end
       local st = { name = name, code = code, relocs = {}, path = path }
       for _, r in ipairs(elf.relas[sec.idx] or {}) do
         local kind = M.reltypes[r.type] or
@@ -542,6 +540,8 @@ local function extract (elf, set)
         st.code, st.relocs, st.hsize = code, { table.unpack(st.relocs) }, #code
       end
       code = st.code
+      local bad = M.badcode(code)
+      if bad then fail("%s: %s %s", path, sym.name, bad) end
       -- final jump (of the main part) to a code hole: strippable
       -- when it targets the next emitted code
       local n = st.hsize

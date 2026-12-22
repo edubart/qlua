@@ -11,7 +11,7 @@
 **   check(cls, kind, addend)  may relocation 'kind' refer to an object of
 **             class 'cls' (a hole class, 'rodata' or 'func')?  Returns
 **             what is wrong, or nil
-**   badcode(code)  what is wrong with the code of a stencil, or nil
+**   badcode(code)  what is wrong with a stencil's final code, or nil
 **   tail(code, n, r)  is relocation 'r' that of a jump that ends the first
 **             'n' bytes of 'code' (JIT_ARCH_JUMPSIZE bytes, strippable)?
 ** and, to lay stencils out again (without 'instrs' they stay as GCC made

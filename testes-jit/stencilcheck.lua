@@ -267,7 +267,7 @@ local function classifyarm (P, ins, isnew)
   elseif top >> 2 == 0x25 or top & 0x1f == 0x10 or  -- bl, adr, adrp
          w & 0x3b000000 == 0x18000000 then  -- ldr (literal)
     if not rel then ins.pcrel_unrelocated = true end
-  elseif top >> 2 & 7 == 5 then ins.kind = "unknown"
+  elseif top >> 2 & 7 == 5 and w ~= 0xd503201f then ins.kind = "unknown"  -- (nop)
   end
   if not bits then return end
   if not rel then

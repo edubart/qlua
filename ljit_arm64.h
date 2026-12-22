@@ -71,7 +71,10 @@ char *jit_plus (const void *p, const void *s) {
 #define JIT_V64(h)	jit_v64(_JIT_##h)
 #define JIT_FNADDR(f)	((void *)jit_abs((const void *)(f)))
 #define JIT_ADDR(h)	jit_addr((const void *)_JIT_##h)
-#define JIT_DADDR(h)	(&_JIT_##h)
+/* never adrp and a load or store with the low bits: Cortex-A53 erratum
+   843419 (ljitgen_arm64.lua) */
+#define JIT_DADDR(h)	((__typeof__(&_JIT_##h))jit_addr(&_JIT_##h))
+#define JIT_DATA(h)	(*JIT_DADDR(h))
 #define JIT_DATAATTR	visibility("hidden")
 
 #define JIT_PLUS(p,h)	jit_plus(p, _JIT_##h)
