@@ -1,7 +1,7 @@
 /*
 ** $Id: ljit_r_trck.h $
 ** Copy-and-patch JIT: check of a finished region (test builds only:
-** included by ljit_r_tr.c with LUAJ_T2CHECK)
+** included by ljit_r_tr.c with lua_assert or LUAJ_T2CHECK)
 ** See Copyright Notice in lua.h
 **
 ** The region compiler believes that a value is in some register or slot
