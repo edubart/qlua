@@ -8,8 +8,7 @@
 ** signature (JIT_T2MODE): operands and result in their Lua slots as in
 ** tier 1, but the integer and float registers of a region pass through.
 ** What tier 1 does in a helper or in the core leaves through X0 before
-** any side effect that is not idempotent: X0 is the out-of-line BRIDGE,
-** the ordinary tier-1 stencil of the same instruction.
+** any side effect that is not idempotent: tier 1 runs the instruction again.
 ** Names: 'tm_<tier-1 name>'.
 */
 
@@ -59,7 +58,7 @@ extern JIT_PN uintptr_t tmh_XT (JIT_PARAMS) __asm__("_JIT_XT");
 
 
 /* upvalues: one that points into the running frame (lua_upvaluejoin)
-   takes the bridge, which has every register in its slot */
+   leaves the region, with every register in its slot */
 /* (first the usual case: an open upvalue of a function further down) */
 #define TM_INFRAME(v,rw)	(jit_unlikely((char *)(v) >= (char *)base) &&  \
 	(size_t)((char *)(v) - (char *)base) <  \

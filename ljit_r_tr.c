@@ -18,7 +18,8 @@
 ** a register, clean or dirty (memory out of date); or a COPY of another
 ** slot or upvalue: a MOVE, and so the arguments of an inlined call, is
 ** only done when one of the two slots changes, and uses of the copy use
-** its source.  The analysis only chooses states; every edge is made true
+** its source.  And facts about its value ('Facts'): a table's layout, a
+** function, the items of a loop.  The analysis only chooses states; every edge is made true
 ** by explicit code (stores, guarded loads, tag checks), so its heuristics
 ** cannot make the code wrong.  A pc of an inner loop may have two nodes: one
 ** for the first iteration, one for the others, which start with everything
@@ -28,7 +29,7 @@
 ** Passes: ANT (backward, per pc: slots used as a number before the next
 ** bridge or definition), ANALYZE (forward to a fixpoint), MARK (final
 ** routes, webs of (node, slot) sharing a register, weights), coloring
-** by weight, EMIT (chains of nodes, then edge stubs, bridges, exits).
+** by weight, EMIT (chains of nodes, then edge stubs and exits).
 ** The same function 'lower' runs in the last three.
 */
 
@@ -89,7 +90,7 @@ typedef unsigned short State;
 
 #define TR_MAXPC	1200	/* longest region (instructions) */
 #define TR_MAXNODES	3000
-#define TR_MAXVER	2	/* nodes per pc: the usual one, and that of an inner
+#define TR_PCNODES	2	/* nodes per pc: the usual one, and that of an inner
 				   loop after its first iteration ('steady') */
 #define TR_MINGAIN	30	/* cost rule: percent of the executed instructions
 				   that must hit a register */
@@ -244,7 +245,7 @@ typedef struct TR {
                                      the pc if no other is in it, or -1 */
   short *lend;                    /* of a loop's start: see 'loops' */
   unsigned w;                     /* (MARK) weight of the current node */
-  int *vers;                      /* [nb] node or -1 */
+  int *nodeof;                    /* [nb][TR_PCNODES] node or -1 */
   TNode *nodes; int nnodes, maxnodes;
   unsigned char *tmpw;            /* [ns] ('merge') */
   int mode, n, pc;                /* current node and its pc */
@@ -985,7 +986,7 @@ static int newnode (TR *R, int pc, int ver) {
   n->forced = (unsigned char *)(n->out + R->ns);
   n->facts = (Facts *)tmem(R, (size_t)R->ns * sizeof(Facts));
   if (n->facts == NULL) return -1;
-  R->vers[(pc - R->h) * TR_MAXVER + ver] = R->nnodes;
+  R->nodeof[(pc - R->h) * TR_PCNODES + ver] = R->nnodes;
   return R->nnodes++;
 }
 
@@ -1105,7 +1106,7 @@ static int knowsmore (TR *R, const State *s, int n) {
 
 /* the node of 'tpc' for state 's' */
 static int route (TR *R, int tpc, const State *s) {
-  int *v = &R->vers[(tpc - R->h) * TR_MAXVER], h = R->loop[tpc];
+  int *v = &R->nodeof[(tpc - R->h) * TR_PCNODES], h = R->loop[tpc];
   if (h >= 0 && h == R->loop[R->nodes[R->n].pc] &&
       (tpc == h || R->nodes[R->n].steady)) {  /* (only its end jumps to 'h') */
     if (v[1] < 0 && R->mode == M_ANALYZE &&
@@ -1233,7 +1234,8 @@ static int defmem (TR *R, int a) {
 }
 
 /* does a pending copy 'f' go to a register on an edge to state 't'? */
-#define edgereg(R,f,t)	(((f) & ST_COPY) && ((t) & ST_REG) &&  	((R)->cur[SRC(f)] & ST_REG) && TYPE((R)->cur[SRC(f)]) == TYPE(t))
+#define edgereg(R,f,t)	(((f) & ST_COPY) && ((t) & ST_REG) &&  \
+	((R)->cur[SRC(f)] & ST_REG) && TYPE((R)->cur[SRC(f)]) == TYPE(t))
 
 /* load or check the slots so that the state R->cur becomes the in-state
    of node m (EMIT); guards leave to tier 1 at m's pc */
@@ -1409,7 +1411,7 @@ static int fall (TR *R, int tpc) {
 
 /*
 ** {======================================================
-** Operands (as ljit_r_t2.c, with a register per operand)
+** Operands
 ** =======================================================
 */
 
@@ -1984,7 +1986,7 @@ static int items (TR *R, int pc, int b, int c, int check) {
     if (!check || i == MAXFACTS || R->nodes[R->n].steady ||
         (!R->r->fun && h == R->h) || findfb(R, pc, b, 2) != NULL ||
         (TYPE(st) != TY_TAB && (TYPE(st) || !guesstab(R, pc, b)))) return -1;
-    k = R->vers[(h - R->h) * TR_MAXVER + 1];  /* do the others use it? */
+    k = R->nodeof[(h - R->h) * TR_PCNODES + 1];  /* do the others use it? */
     if (!used && (k < 0 || !(R->nodes[k].facts[s] >> i & 1))) return -1;
     if (!flush1(R, s) || !flush1(R, l) || !flush1(R, l + 1)) return -2;
     if (R->mode == M_EMIT) {
@@ -2207,7 +2209,7 @@ static int lowgetupval (TR *R, int pc) {
 }
 
 /* GETUPVAL of an inlined callee: its closure is in the slot before its
-   frame; an upvalue that is a slot of the region's frames takes the bridge */
+   frame; when the upvalue is a slot of the region's frames, tier 1 goes on */
 static int lowgetupval_c (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), f = CT(R, pc)->off - 1, it, d = 0;
@@ -2387,7 +2389,7 @@ static int lower (TR *R, int n) {
   R->n = n; R->pc = pc; R->pop = 0;
   R->nodes[n].nsucc = 0;
   R->w = R->weight[pc - R->h];
-  if (!R->nodes[n].steady && R->vers[(pc - R->h) * TR_MAXVER + 1] >= 0)
+  if (!R->nodes[n].steady && R->nodeof[(pc - R->h) * TR_PCNODES + 1] >= 0)
     R->w = (R->w + 7) / 8;  /* first iteration only */
   memcpy(R->cur, IN(R, n), (size_t)R->ns * sizeof(State));
   memcpy(R->facts, R->nodes[n].facts, (size_t)R->ns * sizeof(Facts));
@@ -3005,7 +3007,7 @@ static int tryinline (TR *R, int pc, int depth) {
     if (k == 0) break;
   }
   if (self > 1) return 0;
-  for (k = 0; k < cl->nupvalues; k++)  /* (it would take the bridge) */
+  for (k = 0; k < cl->nupvalues; k++)  /* (it would leave each time) */
     if (cl->upvals[k] == NULL ||
         (cl->upvals[k]->v.p >= s2v(R->base) &&
          cl->upvals[k]->v.p < s2v(R->base + 250))) return 0;
@@ -3211,19 +3213,19 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   if (R->ns > 250) { R->why = "too large"; goto done; }
   R->nb = R->vn - R->h;
   nb = (size_t)R->nb; ns = (size_t)R->ns;
-  R->maxnodes = R->nb * TR_MAXVER;
+  R->maxnodes = R->nb * TR_PCNODES;
   if (R->maxnodes > TR_MAXNODES) R->maxnodes = TR_MAXNODES;
   R->antin = (unsigned char *)tmem(R, nb * ns);
   R->antout = (unsigned char *)tmem(R, nb * ns);
   R->weight = (unsigned *)tmem(R, nb * sizeof(unsigned));
-  R->vers = (int *)tmem(R, nb * TR_MAXVER * sizeof(int));
+  R->nodeof = (int *)tmem(R, nb * TR_PCNODES * sizeof(int));
   R->nodes = (TNode *)tmemraw(R, (size_t)R->maxnodes * sizeof(TNode));
   R->cur = (State *)tmem(R, ns * sizeof(State));
   R->tmpw = (unsigned char *)tmem(R, ns);
   R->facts = (Facts *)tmem(R, ns * sizeof(Facts));
   R->creg = (signed char *)tmem(R, ns);
   if (R->why != NULL) goto done;
-  memset(R->vers, -1, nb * TR_MAXVER * sizeof(int));
+  memset(R->nodeof, -1, nb * TR_PCNODES * sizeof(int));
   for (pc = R->h; pc < R->vn; pc++)
     if (inr(R, pc)) R->plan[pc] = (unsigned char)plan(R, pc);
   weights(R);

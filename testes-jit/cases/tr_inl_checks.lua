@@ -1,5 +1,5 @@
--- regions: what 'tr_chkcall' checks before it runs an inlined callee after
--- a bridge.  1. The region is still valid: the bridge replaced the callee
+-- regions: what 'tr_room' and 'tr_chkfn' check before an inlined callee
+-- runs after a bridge.  1. The region is still valid: the bridge replaced the callee
 -- and collected it, and another Proto got its address.  2. The real call
 -- would allocate no CallInfo and not grow the stack (the bridge collected,
 -- which frees CallInfos and shrinks the stack): shown by the memory count.

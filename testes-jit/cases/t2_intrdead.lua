@@ -1,4 +1,4 @@
--- a builtin compiled in memory (ljit_r_tr.c, 'rwof'): it may write the two
+-- a builtin compiled in memory (ljit_r_tr.c, 'memop'): it may write the two
 -- slots above its arguments, so a value a register has for one is stored first
 collectgarbage("stop")
 local D = setmetatable({}, {__add = function()

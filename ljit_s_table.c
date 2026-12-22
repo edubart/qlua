@@ -58,7 +58,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci,
 /* 'ci->top' of the instruction's function, which may be inlined ('ci' is
    the region's) */
 #define T_CITOP	((StkId)((char *)base + JIT_U32(FSIZE)))
-/* (the store is idempotent: the bridge does it again, with the barrier) */
+/* (the store is idempotent: tier 1 does it again, with the barrier) */
 #define T_BARRIERNEXT(h,vt,vv)  \
   { if (((vt) & BIT_ISCOLLECTABLE) && isblack(h) && iswhite((vv).gc))  \
       JIT_GOTO(X0);  \
