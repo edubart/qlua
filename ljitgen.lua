@@ -3,7 +3,7 @@
 ** Copy-and-patch JIT: stencil extractor, validator and header writer
 ** See Copyright Notice in lua.h
 **
-** usage: lua_boot ljitgen.lua -o ljit_stencils.h SET:OBJ.o [SET:OBJ.o ...]
+** usage: lua_boot ljitgen.lua ljit_stencils.h OBJ.o [OBJ.o ...]
 **
 ** Reads the ELF64 relocatable objects GCC made from the stencil sources
 ** ljit_s_*.c (STENCIL_CFLAGS), extracts every function 'jit_st_<NAME>',
@@ -500,7 +500,7 @@ local SHF_WRITE, SHF_ALLOC, SHF_EXEC = 1, 2, 4
 -- 'set' accumulates: stencils (by name), helpers, rodata blob, fingerprint
 local function extract (elf, set)
   local secs, data, path = elf.secs, elf.data, elf.path
-  local robase = {}   -- section index -> offset in the set's rodata blob
+  local robase = {}   -- section index -> offset in the rodata blob
   local fp = {}
   local straight = {}  -- names of straight stencils (JIT_STENCIL_STRAIGHT)
   for i = 0, #secs do
@@ -508,7 +508,6 @@ local function extract (elf, set)
     if s.name:match("^%.gnu%.lto") then fail("%s: LTO object (use -fno-lto)", path) end
     if s.name == ".ljit.mut" then  -- mutation point names (JIT_MUTATED)
       local p, e = s.offset + 1, s.offset + s.size
-      set.mut = set.mut or {}
       while p <= e do
         local name; name, p = string.unpack("z", data, p)
         if not name:match("^[a-z0-9_.]+$") or #name > 47 then
@@ -549,7 +548,6 @@ local function extract (elf, set)
         set.rodata = set.rodata .. string.rep("\0", pad)
         robase[i] = #set.rodata
         set.rodata = set.rodata .. data:sub(s.offset + 1, s.offset + s.size)
-        if al > set.rodata_align then set.rodata_align = al end
       elseif s.type ~= 7 then  -- notes (.note.gnu.property) are harmless
         fail("%s: unexpected allocated section '%s'", path, s.name)
       end
@@ -675,44 +673,18 @@ end
 -------------------------------------------------------------------------------
 -- Main
 -------------------------------------------------------------------------------
-local out
-local sets, setorder = {}, {}
-do
-  local i = 1
-  while i <= #arg do
-    local a = arg[i]
-    if a == "-o" then out = arg[i + 1]; i = i + 2
-    else
-      local sname, obj = a:match("^([%w_]+):(.+)$")
-      if not sname then fail("bad argument '%s' (want SET:OBJ.o)", a) end
-      if not sets[sname] then
-        sets[sname] = { stencils = {}, helpers = {}, rodata = "", rodata_align = 16 }
-        setorder[#setorder + 1] = sname
-      end
-      extract(readelf(obj), sets[sname])
-      i = i + 1
-    end
-  end
-end
-if not out or #setorder == 0 then
-  fail("usage: lua ljitgen.lua -o OUT.h SET:OBJ.o ...")
-end
+local out = arg[1]
+if #arg < 2 then fail("usage: lua ljitgen.lua OUT.h OBJ.o ...") end
+local set = { stencils = {}, helpers = {}, mut = {}, rodata = "" }
+for i = 2, #arg do extract(readelf(arg[i]), set) end
 
-local names, allhelpers = nil, {}
-for _, sname in ipairs(setorder) do
-  local set = sets[sname]
-  local ns = {}
-  for n in pairs(set.stencils) do ns[#ns + 1] = n end
-  table.sort(ns)
-  if not names then names = ns
-  elseif table.concat(ns, ",") ~= table.concat(names, ",") then
-    fail("stencil sets '%s' and '%s' define different stencils", setorder[1], sname)
-  end
-  for h in pairs(set.helpers) do allhelpers[h] = true end
+local function sortedkeys (t)
+  local l = {}
+  for k in pairs(t) do l[#l + 1] = k end
+  table.sort(l)
+  return l
 end
-local helperlist = {}
-for h in pairs(allhelpers) do helperlist[#helperlist + 1] = h end
-table.sort(helperlist)
+local names, helperlist = sortedkeys(set.stencils), sortedkeys(set.helpers)
 
 local buf = {}
 local function w (...) buf[#buf + 1] = string.format(...) end
@@ -737,21 +709,13 @@ w("enum {\n")
 for _, n in ipairs(names) do w("  JIT_ST_%s,\n", n) end
 w("  JIT_NSTENCILS\n};\n\n")
 -- mutation points of the stencils (JIT_MUTATED, -DLUAJ_MUTATE builds)
-do
-  local m = {}
-  for n in pairs(sets[setorder[1]].mut or {}) do m[#m + 1] = n end
-  table.sort(m)
-  w("/* stencil mutation points: X(\"name\") */\n#define JIT_MUTATE_STENCIL_LIST(X)")
-  for _, n in ipairs(m) do w(" \\\n  X(\"%s\")", n) end
-  w("\n\n")
-end
+w("/* stencil mutation points: X(\"name\") */\n#define JIT_MUTATE_STENCIL_LIST(X)")
+for _, n in ipairs(sortedkeys(set.mut)) do w(" \\\n  X(\"%s\")", n) end
+w("\n\n")
 w("/* the tables below are compiled only into ljit.c */\n")
 w("#if defined(JIT_STENCIL_TABLES)\n\n")
 w("static const unsigned char jit_hole_class[JIT_NHOLES] = {\n")
 for _, h in ipairs(HOLES) do w("  JIT_HC_%s,  /* %s */\n", h[2]:upper(), h[1]) end
-w("};\n\n")
-w("static const char *const jit_hole_names[JIT_NHOLES] = {\n")
-for _, h in ipairs(HOLES) do w("  \"%s\",\n", h[1]) end
 w("};\n\n")
 -- stencil names: one sorted string blob (no pointers, so no dynamic
 -- relocations in a PIE 'lua'); offsets in jit_stencil_noff
@@ -772,70 +736,59 @@ do
   end
   w("};\n\n")
 end
--- fingerprint (from the first set; all objects agree)
+-- fingerprint (all objects agree)
 w("/* layout fingerprint of the stencil objects: X(name, value) */\n#define JIT_FP_LIST(X)")
-for _, e in ipairs(sets[setorder[1]].fp) do w(" \\\n  X(%s, %d)", e[1], e[2]) end
+for _, e in ipairs(set.fp) do w(" \\\n  X(%s, %d)", e[1], e[2]) end
 w("\n\n")
--- per set: one code blob and one relocation array, each shared between
+-- one code blob and one relocation array, each shared between
 -- stencils with identical contents (the tier-2 variants repeat a lot),
 -- and a packed stencil table of offsets into them (ljit.c expands it to
 -- JitStencil once, at startup)
-local total, ucode, urel, nrel = 0, 0, 0, 0
+local total, nrel = 0, 0
+local cblob, coff, clen = {}, {}, 0
+local rlist, roff, rlen = {}, {}, 0
+local recs = {}
 local function chk (v, lo, hi, what, n)
   if v < lo or v > hi then fail("stencil %s: %s %d does not fit the packed tables", n, what, v) end
   return v
 end
-for _, sname in ipairs(setorder) do
-  local set = sets[sname]
-  local cblob, coff, clen = {}, {}, 0
-  local rlist, roff, rlen = {}, {}, 0
-  local recs = {}
-  for _, n in ipairs(names) do
-    local st = set.stencils[n]
-    total = total + #st.code
-    local co = coff[st.code]
-    if not co then
-      co = clen; coff[st.code] = co
-      cblob[#cblob + 1] = st.code; clen = clen + #st.code
-    end
-    local rk = {}
-    for i, r in ipairs(st.relocs) do
-      rk[i] = string.format("{%d,JIT_R_%s,JIT_T_%s,%s,%d}", chk(r.offset, 0, 0xffff, "reloc offset", n),
-                            r.kind, r.target, r.id, chk(r.addend, -0x8000, 0x7fff, "addend", n))
-    end
-    local key = table.concat(rk, ",")
-    nrel = nrel + #rk
-    local ro = roff[key]
-    if not ro then
-      ro = rlen; roff[key] = ro
-      for _, e in ipairs(rk) do rlist[#rlist + 1] = e end
-      rlen = rlen + #rk
-    end
-    recs[#recs + 1] = string.format("  { %d, %d, %d, %d, %d, %s },  /* %s */\n",
-      co, chk(ro, 0, 0xffff, "reloc index", n), chk(st.hsize, 0, 0xffff, "size", n),
-      chk(#st.code - st.hsize, 0, 0xffff, "cold size", n), chk(#st.relocs, 0, 0xff, "nrel", n),
-      st.tail or "-1", n)
+for _, n in ipairs(names) do
+  local st = set.stencils[n]
+  total = total + #st.code
+  local co = coff[st.code]
+  if not co then
+    co = clen; coff[st.code] = co
+    cblob[#cblob + 1] = st.code; clen = clen + #st.code
   end
-  ucode, urel = ucode + clen, urel + rlen
-  w("static const unsigned char jit_%s_code[%d] = {\n%s\n};\n", sname, clen,
-    bytes(table.concat(cblob)))
-  w("static const JitReloc jit_%s_rel[%d] = {\n", sname, math.max(rlen, 1))
-  for i = 1, #rlist, 4 do w("  %s,\n", table.concat(rlist, ",", i, math.min(i + 3, #rlist))) end
-  if rlen == 0 then w("  {0,0,0,0,0}\n") end
-  w("};\n")
-  w("static const JitStencilRec jit_%s_rec[JIT_NSTENCILS] = {\n", sname)
-  for _, l in ipairs(recs) do w("%s", l) end
-  w("};\n")
-  w("static JitStencil jit_%s_st[JIT_NSTENCILS];  /* expanded by ljit.c */\n", sname)
-  w("static const unsigned char jit_%s_rodata[] __attribute__((aligned(%d))) = {\n%s\n};\n",
-    sname, math.max(set.rodata_align, 16), bytes(set.rodata))
-  w("static const JitStencilSet jit_%s_set = {\n  \"%s\", jit_%s_st, jit_%s_rec, jit_%s_code, jit_%s_rel,\n"
-    .. "  jit_%s_rodata, %d, %d\n};\n\n",
-    sname, sname, sname, sname, sname, sname, sname, #set.rodata, math.max(set.rodata_align, 16))
+  local rk = {}
+  for i, r in ipairs(st.relocs) do
+    rk[i] = string.format("{%d,JIT_R_%s,JIT_T_%s,%s,%d}", chk(r.offset, 0, 0xffff, "reloc offset", n),
+                          r.kind, r.target, r.id, chk(r.addend, -0x8000, 0x7fff, "addend", n))
+  end
+  local key = table.concat(rk, ",")
+  nrel = nrel + #rk
+  local ro = roff[key]
+  if not ro then
+    ro = rlen; roff[key] = ro
+    for _, e in ipairs(rk) do rlist[#rlist + 1] = e end
+    rlen = rlen + #rk
+  end
+  recs[#recs + 1] = string.format("  { %d, %d, %d, %d, %d, %s },  /* %s */\n",
+    co, chk(ro, 0, 0xffff, "reloc index", n), chk(st.hsize, 0, 0xffff, "size", n),
+    chk(#st.code - st.hsize, 0, 0xffff, "cold size", n), chk(#st.relocs, 0, 0xff, "nrel", n),
+    st.tail or "-1", n)
 end
+w("static const unsigned char jit_code[%d] = {\n%s\n};\n", clen, bytes(table.concat(cblob)))
+w("static const JitReloc jit_rel[%d] = {\n", rlen)
+for i = 1, #rlist, 4 do w("  %s,\n", table.concat(rlist, ",", i, math.min(i + 3, #rlist))) end
+w("};\n")
+w("static const JitStencilRec jit_rec[JIT_NSTENCILS] = {\n")
+for _, l in ipairs(recs) do w("%s", l) end
+w("};\n")
+w("static const unsigned char jit_rodata[%d] = {\n%s\n};\n\n", #set.rodata, bytes(set.rodata))
 w("#endif\n\n#endif\n")
 local f = io.open(out, "w") or fail("cannot write %s", out)
 f:write(table.concat(buf)); f:close()
-io.stderr:write(string.format("ljitgen: %d stencils, %d sets, %d code bytes (%d unique), "
+io.stderr:write(string.format("ljitgen: %d stencils, %d code bytes (%d unique), "
   .. "%d relocations (%d unique), %d helpers\n",
-  #names, #setorder, total, ucode, nrel, urel, #helperlist))
+  #names, total, clen, nrel, rlen, #helperlist))

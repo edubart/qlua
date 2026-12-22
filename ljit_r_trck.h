@@ -340,7 +340,7 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
   OpCode op = GET_OPCODE(i);
   int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), s, hi = a;
   const Val *B = S->L[0];
-  const JitStencil *st = luaJ_stencil(K->R->L, t->st);
+  const JitStencil *st = luaJ_stencil(t->st);
 #define USE(x)	ck(S->mem[x] == B[x], "operand not in its slot", x)
   if (op == OP_CALL) ckcis(K, S);
   if (op == OP_CALL)  /* (and what the C function's frame may leave) */
@@ -528,7 +528,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
   S = *S0;
   for (;; it++) {
     Item *t = &R->items[it];
-    const JitStencil *st = luaJ_stencil(R->L, t->st);
+    const JitStencil *st = luaJ_stencil(t->st);
     const char *nm = luaJ_stencilname(t->st);
     int jmp = !strcmp(nm, "t2_jmp") || !strcmp(nm, "tr_deopt"), on = 0;
     unsigned seen = 0;

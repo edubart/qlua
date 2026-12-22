@@ -2785,7 +2785,7 @@ static void dumpitems (TR *R, const unsigned char *code) {
     fprintf(f, "%lx %u %lx %u %s %d %s %d %d\n",
             (unsigned long)(uintptr_t)(code + i->off), i->size,
             (unsigned long)(uintptr_t)(code + i->coff),
-            luaJ_stencil(R->L, i->st)->csize, luaJ_stencilname(i->st),
+            luaJ_stencil(i->st)->csize, luaJ_stencilname(i->st),
             i->srcpc + 1, opnames[GET_OPCODE(R->code[i->srcpc])], i->role,
             CT(R, i->srcpc)->p->linedefined);
   }
@@ -2793,7 +2793,7 @@ static void dumpitems (TR *R, const unsigned char *code) {
   snprintf(name, sizeof(name), "%s/region-%lx.bin", d, (unsigned long)(uintptr_t)code);
   if ((f = fopen(name, "wb")) == NULL) return;
   it = R->nitems - 1;
-  fwrite(code, 1, R->items[it].coff + luaJ_stencil(R->L, R->items[it].st)->csize, f);
+  fwrite(code, 1, R->items[it].coff + luaJ_stencil(R->items[it].st)->csize, f);
   fclose(f);
 }
 
@@ -2805,7 +2805,7 @@ static unsigned char *finish (TR *R) {
   unsigned char *blk, *code;
   for (it = 0; it < R->nitems; it++) {
     Item *item = &R->items[it];
-    const JitStencil *st = luaJ_stencil(R->L, item->st);
+    const JitStencil *st = luaJ_stencil(item->st);
     item->off = (uint32_t)codesize;
     item->size = st->size;
     if (st->tail_hole >= 0) {
@@ -2816,7 +2816,7 @@ static unsigned char *finish (TR *R) {
   }
   for (it = 0; it < R->nitems; it++) {
     R->items[it].coff = (uint32_t)codesize;
-    codesize += luaJ_stencil(R->L, R->items[it].st)->csize;
+    codesize += luaJ_stencil(R->items[it].st)->csize;
   }
   total = (poolsize + codesize + 15) & ~(size_t)15;
   blk = luaJ_codealloc(R->L, total);
@@ -2825,7 +2825,7 @@ static unsigned char *finish (TR *R) {
   code = blk + poolsize;
   for (it = 0; it < R->nitems; it++) {
     Item *item = &R->items[it];
-    const JitStencil *st = luaJ_stencil(R->L, item->st);
+    const JitStencil *st = luaJ_stencil(item->st);
     unsigned char *P = code + item->off, *cold = code + item->coff - st->size;
     int k;
     memcpy(P, st->code, item->size);

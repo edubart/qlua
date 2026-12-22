@@ -100,8 +100,6 @@ typedef struct JitState {
   int arenatried;
   unsigned char *arena;  /* NULL until the first compilation */
   Heap code, data;
-  const JitStencilSet *set;
-  const unsigned char *rodata;  /* the set's rodata, inside the arena */
   void *helpers[JIT_NHELPERS + 1];
   JitT2Stats t2;
 } JitState;
@@ -148,17 +146,17 @@ static int findstencil (const char *name) {
 }
 
 
-/*
-** Expand the packed generated table of 'set' into its JitStencil array
-** (process-wide, like 'jit_default').
-*/
-static void expandset (const JitStencilSet *set) {
+/* the stencils, expanded from the packed generated tables (process-wide,
+   like 'jit_default') */
+static JitStencil jit_stencils[JIT_NSTENCILS];
+
+static void expandstencils (void) {
   int i;
   for (i = 0; i < JIT_NSTENCILS; i++) {
-    const JitStencilRec *r = &set->rec[i];
-    JitStencil *s = &set->st[i];
-    s->code = set->code + r->code;
-    s->rel = set->rel + r->rel;
+    const JitStencilRec *r = &jit_rec[i];
+    JitStencil *s = &jit_stencils[i];
+    s->code = jit_code + r->code;
+    s->rel = jit_rel + r->rel;
     s->size = r->size;
     s->nrel = r->nrel;
     s->tail_hole = r->tail_hole;
@@ -175,7 +173,7 @@ static void inittables (void) {
   if (__atomic_load_n(&once, __ATOMIC_ACQUIRE) == 2) return;
   if (__atomic_compare_exchange_n(&once, &none, 1, 0, __ATOMIC_ACQUIRE,
                                   __ATOMIC_ACQUIRE)) {
-    expandset(&jit_base_set);
+    expandstencils();
     for (op = 0; op < NUM_OPCODES; op++)
       jit_default[op] = findstencil(opnames[op]);
     __atomic_store_n(&once, 2, __ATOMIC_RELEASE);
@@ -212,7 +210,6 @@ void luaJ_initstate (lua_State *L) {
   js->stats = envint("LUA_JIT_STATS", 0);
   js->dump = getenv("LUA_JIT_DUMP");
   if (js->dump != NULL && *js->dump == '\0') js->dump = NULL;
-  js->set = &jit_base_set;
   inittables();
   g->jit = js;
 }
@@ -302,7 +299,6 @@ static void *const jit_helper_addr[JIT_NHELPERS + 1] = {
 
 
 static int arenainit (JitState *js) {
-  const JitStencilSet *set = js->set;
   size_t off;
   int i;
   js->arenatried = 1;
@@ -317,9 +313,8 @@ static int arenainit (JitState *js) {
     return 0;
   }
   /* first code page: rodata blob and veneers for far helpers */
-  memcpy(js->arena, set->rodata, set->rodata_size);
-  js->rodata = js->arena;
-  off = (set->rodata_size + 15) & ~(size_t)15;
+  memcpy(js->arena, jit_rodata, sizeof(jit_rodata));
+  off = (sizeof(jit_rodata) + 15) & ~(size_t)15;
   for (i = 0; i < JIT_NHELPERS; i++) {
     void *h = jit_helper_addr[i];
     if (reachable(js, h))
@@ -627,10 +622,9 @@ static int resolve (Comp *C, int kind, int t) {
 
 /* make sure every stub some item refers to exists */
 static int needstubs (Comp *C, int from, int to) {
-  const JitStencil *S = C->js->set->st;
   int it;
   for (it = from; it < to; it++) {
-    const JitStencil *s = &S[C->items[it].st];
+    const JitStencil *s = &jit_stencils[C->items[it].st];
     int r;
     for (r = 0; r < s->nrel; r++) {
       const JitReloc *R = &s->rel[r];
@@ -730,7 +724,7 @@ static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
 
 /* the stencil of item 'it' ends in a jump to the next item? */
 static int strippable (Comp *C, int it) {
-  const JitStencil *s = &C->js->set->st[C->items[it].st];
+  const JitStencil *s = &jit_stencils[C->items[it].st];
   int kind, t;
   if (s->tail_hole < 0 || it + 1 >= C->nitems)
     return 0;
@@ -744,7 +738,7 @@ static int strippable (Comp *C, int it) {
 static int patchitem (Comp *C, JitProto *jp, int it) {
   JitState *js = C->js;
   Item *item = &C->items[it];
-  const JitStencil *s = &js->set->st[item->st];
+  const JitStencil *s = &jit_stencils[item->st];
   unsigned char *code = jp->code + item->off;
   unsigned char *cold = jp->code + item->coff - s->size;  /* image-based */
   int r;
@@ -775,7 +769,7 @@ static int patchitem (Comp *C, JitProto *jp, int it) {
         break;
       case JIT_T_HELPER: v = (uint64_t)(uintptr_t)js->helpers[R->id]; break;
       case JIT_T_SELF: v = (uint64_t)(uintptr_t)code; break;
-      case JIT_T_RODATA: v = (uint64_t)(uintptr_t)js->rodata; break;
+      case JIT_T_RODATA: v = (uint64_t)(uintptr_t)js->arena; break;
       default: return 0;
     }
     v += (uint64_t)(int64_t)R->addend;
@@ -818,7 +812,7 @@ static void dumpcode (Comp *C, JitProto *jp, size_t codesize) {
     fprintf(f, "helper %p %p\n", js->helpers[it], jit_helper_addr[it]);
   for (it = 0; it < C->nitems; it++) {
     const Item *item = &C->items[it];
-    const JitStencil *s = &js->set->st[item->st];
+    const JitStencil *s = &jit_stencils[item->st];
     fprintf(f, "%6x %4u cold %6x %4u  pc %3d %-8s %s\n", item->off,
             item->size, item->coff, s->csize, item->pc,
             opnames[GET_OPCODE(p->code[item->pc])],
@@ -855,7 +849,6 @@ static int t2probes (Comp *C) {
 /* (after pass 2) where the probed items are, for luaJ_t2_unprobe */
 static void t2probed (Comp *C, JitProto *jp) {
   JitT2Proto *tp = (JitT2Proto *)C->J.t2;
-  const JitStencil *S = C->js->set->st;
   int it, i;
   for (it = 0; it < C->nitems; it++) {
     const Item *item = &C->items[it];
@@ -871,7 +864,7 @@ static void t2probed (Comp *C, JitProto *jp) {
     kind = coderef(C, &C->items[C->probe[pc]], JIT_HOLE_TARGET, &t);
     pr->to = jp->code + C->items[resolve(C, kind, t)].off;
     pr->code = jp->code + item->off;
-    pr->cold = jp->code + item->coff - S[item->st].size;
+    pr->cold = jp->code + item->coff - jit_stencils[item->st].size;
     pr->size = item->size;
     pr->st = item->st;
     pr->hole = (item->role == I_ENTRY) ? JIT_HOLE_CONT : JIT_HOLE_TARGET;
@@ -951,7 +944,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   /* pass 1: sizes and offsets */
   codesize = 0;
   for (it = 0; it < C.nitems; it++) {
-    const JitStencil *s = &js->set->st[C.items[it].st];
+    const JitStencil *s = &jit_stencils[C.items[it].st];
     C.items[it].off = (uint32_t)codesize;
     C.items[it].size = s->size - (strippable(&C, it) ? 5 : 0);
     codesize += C.items[it].size;
@@ -960,7 +953,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   codesize = alignup(codesize);  /* cold part on its own line (int3 pad) */
   for (it = 0; it < C.nitems; it++) {  /* cold parts after the hot code */
     C.items[it].coff = (uint32_t)codesize;
-    codesize += js->set->st[C.items[it].st].csize;
+    codesize += jit_stencils[C.items[it].st].csize;
   }
   coldend = codesize;
   codesize = alignup(codesize);
@@ -1133,8 +1126,8 @@ void luaJ_interp (lua_State *L, CallInfo *ci) {
 ** Tier-2 emitter support (ljit_r_t2.c): stencils, code blocks in the
 ** arena (RW until sealed) and relocation patching.
 */
-const JitStencil *luaJ_stencil (lua_State *L, int st) {
-  return &G(L)->jit->set->st[st];
+const JitStencil *luaJ_stencil (int st) {
+  return &jit_stencils[st];
 }
 
 int luaJ_findstencil (const char *name) {
@@ -1194,7 +1187,7 @@ void luaJ_t2_unprobe (JitT2Ref *r) {
   unsigned char *lo = NULL, *hi = NULL;
   int k;
   if (js == NULL || !js->on || pr->code == NULL) return;
-  s = &js->set->st[pr->st];
+  s = &jit_stencils[pr->st];
   for (k = 0; k < 2; k++) {  /* 0: extent; 1: patch */
     int i;
     for (i = 0; i < s->nrel; i++) {
@@ -1245,7 +1238,7 @@ int luaJ_patchreloc (lua_State *L, const JitStencil *s, unsigned char *code,
     case JIT_T_HOLE: v = hv; break;
     case JIT_T_HELPER: v = (uint64_t)(uintptr_t)js->helpers[R->id]; break;
     case JIT_T_SELF: v = (uint64_t)(uintptr_t)code; break;
-    case JIT_T_RODATA: v = (uint64_t)(uintptr_t)js->rodata; break;
+    case JIT_T_RODATA: v = (uint64_t)(uintptr_t)js->arena; break;
     default: return 0;
   }
   v += (uint64_t)(int64_t)R->addend;

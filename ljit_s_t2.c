@@ -488,9 +488,6 @@ T2_STENCIL(tr_chkfnu) {  /* (which is no slot of the running frame) */
   T2_NEXT(); }
 T2_STENCIL(tr_nil) { setnilvalue(JIT_vRA); T2_NEXT(); }
 
-#undef T2_STENCIL
-#define T2_STENCIL(name)	JIT_PN uintptr_t jit_st_t2_##name (T2_PARAMS)
-
 /* }====================================================== */
 
 

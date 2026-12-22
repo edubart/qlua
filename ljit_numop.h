@@ -20,8 +20,7 @@
 **
 ** Other targets keep llimits.h's C expressions (AArch64 'fadd' also
 ** returns its first NaN operand but GCC has no reason to swap its three
-** operands; RISC-V returns the canonical NaN).  LUAI_NUM_NOPIN turns the
-** pin off.
+** operands; RISC-V returns the canonical NaN).
 */
 
 #ifndef ljit_numop_h
@@ -31,7 +30,7 @@
 
 
 #if defined(__GNUC__) && defined(__x86_64__) && defined(__SSE2_MATH__) && \
-    LUA_FLOAT_TYPE == LUA_FLOAT_DOUBLE && !defined(LUAI_NUM_NOPIN)
+    LUA_FLOAT_TYPE == LUA_FLOAT_DOUBLE
 
 #if defined(__AVX__)
 #define luaJ_numop2_(ins,r,a,b)  \

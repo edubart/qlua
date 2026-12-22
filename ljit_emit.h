@@ -199,27 +199,15 @@ typedef struct JitStencil {
                           placed after the function's hot code */
 } JitStencil;
 
-/* generated (packed) form: offsets into the set's shared code blob and
+/* generated (packed) form: offsets into the shared code blob and
    relocation array (stencils with identical contents share them) */
 typedef struct JitStencilRec {
-  uint32_t code;       /* offset in the set's code blob */
+  uint32_t code;       /* offset in the code blob */
   uint16_t rel;        /* index of the first relocation */
   uint16_t size, csize;
   uint8_t nrel;
   int8_t tail_hole;
 } JitStencilRec;
-
-typedef struct JitStencilSet {
-  const char *name;
-  JitStencil *st;      /* [JIT_NSTENCILS], filled from 'rec' at startup */
-  const JitStencilRec *rec;
-  const unsigned char *code;
-  const JitReloc *rel;
-  const unsigned char *rodata;
-  uint32_t rodata_size;
-  uint32_t rodata_align;
-} JitStencilSet;
-
 
 /*
 ** Compilation context passed to selectors and hole functions.
@@ -259,7 +247,7 @@ LUAJ_FUNC int luaJ_select_cmp (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_table (JitCtx *J, int pc);
 
 /* tier-2 emitter support (ljit.c, for ljit_r_t2.c) */
-LUAJ_FUNC const JitStencil *luaJ_stencil (lua_State *L, int st);
+LUAJ_FUNC const JitStencil *luaJ_stencil (int st);
 LUAJ_FUNC int luaJ_findstencil (const char *name);
 LUAJ_FUNC unsigned char *luaJ_codealloc (lua_State *L, size_t size);
 LUAJ_FUNC int luaJ_codeseal (lua_State *L, unsigned char *code, size_t size);

@@ -125,7 +125,7 @@ endif
 ifeq ($(JIT_OK),1)
 JIT_CFLAGS= -DLUA_USE_JIT
 JIT_O:= ljit.o $(patsubst %.c,%.o,$(wildcard ljit_r_*.c))
-JIT_S_O:= $(patsubst %.c,%.base.o,$(wildcard ljit_s_*.c))
+JIT_S_O:= $(patsubst %.c,%.o,$(wildcard ljit_s_*.c))
 ifeq ($(LTO)/$(TESTS),1/)
 # (more inlining than by default: 1% fewer cycles for 106 KB)
 LTO_INLINE= --param=inline-unit-growth=80
@@ -206,12 +206,12 @@ lrpalloc.o: lrpalloc.c lrpalloc.h rpmalloc/srpmalloc.c rpmalloc/srpmalloc.h \
 lua_boot: onelua.c
 	$(CC) -std=c99 -O1 -DLUA_USE_LINUX -w -o $@ onelua.c -lm -ldl
 
-ljit_s_%.base.o: ljit_s_%.c makefile
+$(JIT_S_O): %.o: %.c makefile
 	$(CC) $(STENCIL_CFLAGS) $(filter -D% -U% -I%,$(CFLAGS)) -MMD -MP \
 	  -c $< -o $@
 
 ljit_stencils.h: lua_boot ljitgen.lua $(JIT_S_O)
-	./lua_boot ljitgen.lua -o $@ $(addprefix base:,$(JIT_S_O))
+	./lua_boot ljitgen.lua $@ $(JIT_S_O)
 
 $(JIT_O): ljit_stencils.h
 

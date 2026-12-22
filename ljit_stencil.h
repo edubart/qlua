@@ -77,7 +77,7 @@
 **   emit absolute relocations); lua_assert works in test builds.
 **
 ** Build and look: 'make' (or 'make JIT=0' for the plain interpreter);
-** 'objdump -dr ljit_s_<fam>.base.o' shows each stencil and its holes;
+** 'objdump -dr ljit_s_<fam>.o' shows each stencil and its holes;
 ** ljit_stencils.h lists stencils and helpers.  Test one opcode in seconds:
 **   LUA_JIT_THRESHOLD=0 timeout 10 ./lua t.lua
 ** and add LUA_JIT_STRESS=exit to re-enter through the pcmap after every
