@@ -2,22 +2,26 @@
 
 Copy-and-patch JIT for Lua 5.5. This file describes the current state of branch `jit`. The milestone-by-milestone log up to the cleanup (M0 to M14, including every bug found and every mechanism added and later removed) is in `bench/results/JIT_REPORT-history-2026-12-20.md`.
 
-## Summary (2026-12-21, morning; the afternoon's changes are in their own section below)
+## Summary (2026-12-21, evening)
 
-- The JIT is 2.19x stock Lua 5.5.1 and 0.58x LuaJIT 2.1 over 44 programs (geomean, wall time). The goal of 1.0x LuaJIT is not reached.
-- Since the cleanup the ratio went from 0.53 to 0.58 in six rounds. Every kept mechanism passed the breadth rule; about two thirds of what was built was reverted or parked for helping too few programs.
-- Correctness is the strongest part: `testes-jit/check.sh --full` passes on the final tree (98 mutation points, none surviving), the upstream suite passes in four modes, 900,000 generated programs matched stock in four modes each (180,000 of them on the final tree), and an independent review of the night's code found two differences from stock, both fixed.
-- Upstream files carry +213 / -4 lines in 10 files.
-- The night's measurements say what the gap is made of: values kept boxed in the Lua stack between instructions, and real frames for every call. Closing it needs values in registers across whole loops and calls, which is the work the cleanup removed as benchmark-specific and which has to be rebuilt in a general form. See "Why parity was not reached".
+- The JIT is 2.48x stock Lua 5.5.1 and 0.65x LuaJIT 2.1 over 44 programs (geomean, wall time). The goal of 1.0x LuaJIT is not reached.
+- The step from 0.59 to 0.65 came mostly from the C code around compiled code (link-time optimization, library functions called without a C frame, table building), not from the compiler. See "Evening of 2026-12-21".
+- Correctness: `testes-jit/check.sh --full` passes all 17 steps, 252 of 252 mutation points are caught, and the upstream suite passes. One difference from stock is accepted by the owner (late notice of asynchronous hooks).
+- Upstream files carry +247 / -5 lines in 11 files.
+- Numeric code is the weakest class: about 0.5x LuaJIT. Work on it has started: a prototype that compiles whole loops, loop nests and functions with any opcode ("total regions") takes 10% fewer cycles on numeric programs nobody tuned for, and is being rebuilt as the replacement of tier 2.
 
 ## Goal and rules
 
-- Goal: geomean wall time at or better than LuaJIT 2.1 over a broad benchmark suite.
-- No overfitting: an optimization must show gains across several unrelated programs. The rule applied at integration is about 3% on three or more programs of the studied suites, or about 1% geomean, with no program slower beyond noise; otherwise the change is reverted.
-- Stay close to upstream Lua: upstream files carry only small JIT hooks inside `#if defined(LUA_USE_JIT)` and one attribute on `luaV_execute`. New functionality lives in new files.
-- Correctness before speed: results, error messages, tracebacks, debug API and hook behaviour must match stock Lua 5.5.1. Every guard needs a test that fails when the guard is removed.
-- Copy-and-patch only: machine code comes from stencils compiled ahead of time by GCC. No third-party library at run time.
-- Portability: amd64 today; arm64 and riscv64 backends once the architecture is settled.
+Set by the owner on 2026-12-21.
+
+- Goal: match or beat LuaJIT's geomean on a broad benchmark set, with a method JIT: no tracing, no runtime assembler. Numeric code in general (programs like nbody, mandelbrot, matmul, bigint) being fast is a goal of its own.
+- Priorities: correctness, then efficiency, then simplicity. Between two solutions that do about equally well, the simpler one wins.
+- Copy-and-patch only: machine code comes from stencils compiled by GCC at build time. GCC 16 features are welcome; machine-specific code stays in backend files so that arm64 and riscv64 can follow.
+- The JIT stays minimal: every mechanism earns its size, and those that stop paying are removed. General mechanisms are preferred; a win for one kind of program is taken only if it is simple. Very complex or fragile optimizations are out of scope.
+- Lua's own sources stay close to upstream (tracked below). No new library dependencies.
+- Behaviour matches stock Lua 5.5, including errors, hooks, the debug API and the garbage collector. Every guard has a test that fails when the guard is removed.
+- Validation and sealed benchmarks are never read or tuned against. A change needs a gain on programs it was not tuned on.
+- Short parallel checks, a prototype before a full build, one gate per batch, and the direction re-evaluated at each milestone with measurements, negative results included.
 
 ## Where it stands
 
@@ -32,14 +36,19 @@ Geomean ratios, wall time. Above 1 means qlua is faster.
 | round R3 | 2026-12-21 | 1.08 | 2.17 | 0.58 | 0.53 | 0.63 | 0.57 |
 | round R5, final | 2026-12-21 | 1.08 | 2.19 | 0.59 | 0.54 | 0.63 | 0.58 |
 | register tier P1/P2a, math builtins, revived mechanisms | 2026-12-21 | 1.07 | 2.23 | 0.59 | 0.56 | 0.63 | 0.59 |
+| library functions without a C frame, LTO, table building, inlining in loop regions | 2026-12-21 | 1.15 | 2.48 | 0.65 | 0.61 | 0.72 | 0.65 |
+
+Part of the last step is the compiler's: the JIT build now uses `-O3 -flto` and stock is measured at its normal flags. Stock built with `-O3 -flto` takes about 4.4% fewer cycles.
 
 Reference points: LuaJIT is 3.81x stock over the 44 programs (core 4.96x, ext 3.84x, validation 2.88x); LuaJIT's interpreter alone is 1.42x stock.
 
 The cleanup lowered the score on purpose. It removed mechanisms that helped one or two programs of the original twelve (a native-recursion tier that only fib used, leaf-call inlining that only spectralnorm used, typed field access in loops that only nbody used) and reverted runtime edits in upstream files whose gain was concentrated in two string benchmarks. See "What was removed" below.
 
-Programs at or above LuaJIT in the final table: binarytrees (1.08x), closures (1.07x), exprparser (1.37x), observer (1.49x).
+Programs at or above LuaJIT: binarytrees (1.19x), closures (1.29x), json (1.20x), wordfreq (1.02x), exprparser (1.56x), inventory (1.03x), observer (1.71x), pathfinding (1.05x). Table: `bench/results/d21c-wall.md`.
 
 ## Why parity was not reached
+
+(Written after round R6. "Evening of 2026-12-21" has the newer measurements.)
 
 The distance is not spread evenly. On programs that are mostly tables, strings and library calls the JIT is at 0.6x to 1.4x of LuaJIT. On numeric code with objects it is at 0.04x to 0.25x (matrixlib, spectralnorm, raytrace, bounce, nbody), and those programs pull the geomean down. There LuaJIT keeps numbers unboxed in registers across a whole trace, inlines calls, and removes temporary allocations. Tier 1 stores every result to the Lua stack as a boxed value and builds a real frame for every call.
 
@@ -61,11 +70,13 @@ Items 2 and 3 existed before the cleanup as mechanisms each built for one benchm
 
 ## Benchmarks
 
-Three suites, each program sized for about 0.3 s on stock Lua:
+Five suites, each program sized for about 0.3 s on stock Lua:
 
 - `core` (`bench/*.lua`, 12 programs): the original suite. Several removed mechanisms had been built with these programs in mind.
 - `ext` (`bench/held/*.lua`, 20 programs): written by authors who were not allowed to read the JIT or this report. Studied and profiled.
 - `validation` (`bench/validation/*.lua`, 12 programs): written the same way, never profiled or tuned against. Run at milestones only, as an overfitting check.
+- `fresh` (`bench/fresh/*.lua`, 10 programs, 5 numeric): written on 2026-12-21 by an author who had not seen the JIT's code or results. Studied and profiled since.
+- `sealed` (`bench/sealed/*.lua`, 10 programs, 5 numeric): the other half of the same set. Never read or profiled; timed at milestones only. `fresh` and `sealed` run only when named.
 
 Method: every run's output is checked against the other engines. `bench/run.sh` pins each benchmark to its own physical P-core and can run several in parallel. The development loop uses cycle counts with 4 jobs (about 20 s for both qlua engines over all 44 programs); milestone tables use wall time with 2 jobs. `bench/profile.sh` attributes each program's cycles to fixed categories, and `bench/ablate.sh` measures each mechanism on and off. Details and noise figures are in `bench/README.md`.
 
@@ -85,21 +96,22 @@ Measurement limits found during the night:
   - `==` against a constant by constant type: +1.6% / +2.1% (4 programs)
   - inline varargs and the self-call path: about +0.9% each
   - added in rounds R1-R5: method lookup on strings, inline insertion of new string keys, returns that hand the caller its base, `string.sub` / `string.char` / `type` / `select` inline, result forwarding between arithmetic instructions (numbers in the round sections below)
-- Tier 2, numeric-loop core only: innermost integer and float loops with unboxed values in registers, array access with integer keys, upvalue reads. Any loop containing a call or a field access is rejected, and a rejected loop costs nothing afterwards. Gain: +10.3% / +2.3% (mandelbrot, matmul, sieve, fannkuch).
+- Tier 2, numeric loops only: innermost integer and float loops with unboxed values in registers, array access with integer keys, upvalue reads, `math.floor`/`sqrt`/`abs`, and inlined calls of small pure Lua functions. Any loop containing another call or a field access is rejected, and a rejected loop costs nothing afterwards. Gain: +10.3% / +2.3% (mandelbrot, matmul, sieve, fannkuch).
 - Interpreter: `luaV_execute` is compiled with GCC's cross-jumping and GCSE off, which keeps one dispatch jump per opcode. Worth about 9% with the JIT off.
 - Allocator: the `lua` executable uses srpmalloc (the single-threaded rpmalloc fork from Nelua), vendored under `rpmalloc/` with six fixes and Lua tuning; `liblua.a` keeps the stock allocator. `make RPMALLOC=0` builds without it.
-- Sizes: about 9,200 lines of JIT source including the stencil generator, 2,163 stencils, `lua` binary 598 KB.
+- Library functions called without a C frame (`ljit_r_lib.c`): `table.concat`, `unpack`, `remove`, `insert`, `math.min`, `max`, `string.byte`, `char`, `lower`, `upper`, `setmetatable`.
+- Sizes: about 12,200 lines of JIT source including the stencil generator; `lua` binary 741 KB, 682 KB of it code and constants.
 
 ## Difference from upstream Lua 5.5.1
 
-`git diff --numstat febad3d2` over upstream files: +222 / -4 lines in 10 files (`lua.c` and `onelua.c` are byte-identical to upstream).
+`git diff --numstat febad3d2` over upstream files: +247 / -5 lines in 11 files (`lua.c` and `onelua.c` are byte-identical to upstream).
 
 | file | lines | what |
 |:---|---:|:---|
 | `lvm.c` | +81 | JIT entry, return and back-edge hooks (plain and conditional); the dispatch attribute |
-| `makefile` | +83 / -4 | JIT probe, stencil rules, generator step, extra objects, allocator switch |
+| `makefile` | +96 / -5 | JIT probe, stencil rules, generator step, extra objects, allocator switch, link-time optimization |
 | `lfunc.c`, `lstate.c` | +10 each | create and free JIT data |
-| `lmathlib.c`, `lstrlib.c`, `lbaselib.c` | +8, +7, +7 | aliases that export the identity of library functions for the inline builtins; no code |
+| `lstrlib.c`, `lbaselib.c`, `lmathlib.c`, `ltablib.c` | +12, +9, +8, +5 | aliases that export the identity of library functions for the fast paths; no code |
 | `lstate.h`, `lobject.h` | +6, +5 | three fields |
 | `.gitignore` | +5 | build outputs |
 
@@ -115,16 +127,16 @@ Known behavioural differences from stock, all found by the review:
 
 One entry point: `testes-jit/check.sh` (quick, about 1 minute) and `testes-jit/check.sh --full` (5-9 minutes depending on load). State of the final tree:
 
-- `check.sh --full`: all 16 steps pass.
+- `check.sh --full`: all 17 steps pass (342 s on 8 efficiency cores).
 - The upstream test suite passes with every function compiled, with an exit to the interpreter after every instruction, with the JIT off, and in the default mode; the full check also runs it in assert, sanitizer and stack-reallocation builds.
-- 194 differential cases, each compared against the same binary with the JIT off and against the stock Lua binary in four modes.
+- 223 differential cases, each compared against the same binary with the JIT off and against the stock Lua binary in four modes.
 - Six fuzz generators against the stock binary (general programs, numeric loops, call shapes, table operations, the string library, speculation), each program run with the JIT off, with default thresholds, with every function compiled, and with an exit after every instruction. Soaks during the night:
   - 600,000 programs (100,000 per generator) on the tree as of round R3: 0 differences from stock.
   - 120,000 programs (20,000 per generator) on the tree with alignment and the review fixes: 0 differences.
   - 180,000 programs (30,000 per generator) on the final tree, which includes result forwarding: 0 differences.
   - About 240 string programs in total were not compared because stock itself exceeded the time limit.
 - Generators that printed values which vary under stock itself (a table address, `#t` of a table with holes) were fixed. The fuzzer now runs the reference three times and reports such a seed as UNSTABLE, apart from FAILED, so a FAILED seed always means an engine difference.
-- Mutation testing: 98 registered mutation points, each removing one guard or changing one decision. 94 are caught by the cases and fuzzers. The other 4 are hook guards that only the asynchronous-hook test reaches, which the mutation script does not run; they are listed as known in `testes-jit/mutate.sh`.
+- Mutation testing: 252 registered mutation points, each removing one guard or changing one decision. All 252 are caught.
 - A stencil verifier that re-decodes every re-laid-out stencil and checks it against the object code GCC produced, with rules per stencil family; a check of the final code of compiled functions (no padding executed, no entry into a forwarded variant).
 - A test of hooks installed asynchronously, the way an interrupt handler does it.
 - Accepted difference from stock (owner's decision, 2026-12-21): a hook installed **asynchronously**, from a signal handler or other C code that interrupts running Lua code, can be noticed a few instructions later than in stock, never earlier. It happens where compiled code does not poll and the interpreter does: forward jumps, inline table reads that find nil, string method lookup, stores to a new key or to a present key without a value, inline `string.sub`, and `#t`. Hooks set with `debug.sethook` must match stock exactly. Polling at these places cost 5.7% geomean and kept loops out of the register tier.
@@ -208,13 +220,51 @@ Merged, each after an independent gate:
 
 A hook bug was found and fixed on the way: in the exit-stress test mode, a hook installed asynchronously was noticed earlier than stock notices it, giving extra count and line events. Hooks set with `debug.sethook` were never affected (11 programs, count periods 1-8 and line hooks, seven modes: identical to stock).
 
-Built, correct, not merged (branch `jit-t2-p12`): inlining of small pure Lua functions into loop regions. spectralnorm -32% cycles; nothing else gains yet. Its first gate found a wrong-result bug in an alias analysis; that analysis was replaced by a complete structural rule, and two further rounds of testing (about 110,000 fuzz seeds, 37% of them running an inlined region, all 11 of its mutation points caught) found nothing. About 650 lines. Its soundness assumes that no Lua code or metamethod runs inside a region. Held for the owner's decision.
+Merged in the evening: inlining of small pure Lua functions into loop regions (branch `jit-t2-p12`). spectralnorm -32% cycles; nothing else gains. Its first gate found a wrong-result bug in an alias analysis; that analysis was replaced by a complete structural rule, and about 110,000 further fuzz seeds found nothing. About 650 lines.
 
 A second census asked how much loop code is abandoned over something rare (`bench/results/t2-abandon.md`). Little: treating blockers that run on under 5% of iterations as region exits would open 1.2% of bytecodes on average; regions given up cost 0.03% in the worst program; one type-merge rejection and one entry-type miss exist in the whole suite.
 
 Two hook differences found that day (extra events when a hook is installed asynchronously just before a `RETURN`, or around `CLOSURE` and `NEWTABLE`) are fixed on `jit`, with three more of the same kind. What remains is the accepted difference described under "Correctness".
 
 Measurement note: the first math-builtin build made binarytrees 3% slower although it calls no math function. The cause was `NEWTABLE`'s common path running through its cold part, whose position moved when an unrelated stencil's cold part changed size.
+
+## Evening of 2026-12-21: runtime work, and what limits numeric code
+
+Cycles against the previous `jit` (0497b380), clean builds of exact commits, min of 5:
+
+| | core (12) | ext (20) | validation (12) | fresh (10) | sealed (10) |
+|:---|---:|---:|---:|---:|---:|
+| landed as 79281489 | -3.9% | -9.3% | -9.6% | -9.0% | -7.1% |
+
+Landed:
+
+- Link-time optimization and `-O3` for the JIT build. The stencils are unchanged. `make LTO=0` gives the old build.
+- Eleven library functions found by address and run without a C frame.
+- `NEWTABLE` builds the parts of a small table in one helper.
+- Appending to a full array resizes it without counting every key. Same sizes as stock. odesolve -17%, leastsq -10%, havlak and csv -6%; nothing on the sealed numeric programs.
+- Hooks installed asynchronously are no longer noticed where stock cannot notice them.
+
+Rejected:
+
+- Removing the math stencils selected by name (361 lines). The 44 older programs showed +0.2%, but sunclock got 50% slower, montecarlo 12% and odesolve 6%.
+- A first array size of 4 instead of 1: faster, but `#t` of a table with holes could differ from stock.
+- Profile-guided optimization: about 2.7% more, but the profiles go stale.
+- Extending the inlining of the present tier 2: only spectralnorm gains, on any suite.
+
+Total regions (branch `spike/total-regions`, prototype, de04c17d): one compiler for loops, nests and function bodies; an opcode without a register version runs its tier-1 stencil and control comes back into the region. Cycles / instructions against 0497b380, append fix included:
+
+| programs | total regions | append fix alone |
+|:---|---:|---:|
+| sealed, numeric (5) | -10% / -14% | 0% / 0% |
+| sealed, other (5) | -2% / -3% | -1% / -1% |
+| fresh, numeric (5) | -15% / -18% | -8% / -6% |
+| known numeric (13) | -18% / -19% | 0% / 0% |
+| known other (19) | -4% / -6% | -1% / -1% |
+
+- It helps numeric code in general and little else. nbody takes 0.45x the cycles, matmul 0.88x, bigint 1.00x.
+- Accepting every opcode is not what makes the gain: loops alone gain 0.5% on fresh numeric programs. Function bodies, inlining and table pointers are needed together.
+- The prototype is not ready: 34% slower than the present tier 2 on an all-float spectralnorm, too many stencils, no mutation points.
+- Hand-written regions (branch `spike/ceiling`) put the limit of this approach at roughly 0.8x to 0.9x LuaJIT over the 32 studied programs. Compiled code alone does not reach parity.
 
 ## Tier S: built, correct, not merged
 
@@ -255,20 +305,17 @@ Test gaps left open: no case compares GC pacing with stock (it would fail today 
 
 - Result forwarding (in `jit`, round R5): keep it, or build with `-DJIT_ABL_NOFWD`. Four numeric programs gain 3-10%; geomean under 1%; 24 KB and 350 lines.
 - Tier S (branch `parked/tier-s`): correct by every test, +1% on the studied programs, flat to slightly negative on the validation suite, about 2,300 lines. Not merged under the breadth rule. Merge it, continue it, or drop it.
-- `repeat ... until` loops (and other loops closed by a conditional jump) in a function that is entered once are never compiled. The fix was built and tested (branch `parked/r1-loop-eq-osr`) and reverted under the breadth rule because one program of 44 shows the problem. It costs 7 guarded lines in `lvm.c`.
 - The `lua` executable's allocator (srpmalloc) is single-threaded by design. Keep it as the default, add a lock (cost to be measured), or default to `RPMALLOC=0`.
 - Memory accounting differs from stock by 16 bytes per function prototype. Accept it, or move the JIT's per-function fields out of `Proto` (more upstream lines).
 - The string-library fast paths removed in the cleanup were worth about 4% geomean (strings, json). They can come back only as edits to `lstrlib.c` or as a second implementation of library semantics on the JIT side; both were judged against the rules so far.
-- The next architectural step (see "Why parity was not reached"): extend the register tier to regions with field access and calls, in a general form. This is where the remaining factor is, and it is the kind of work the cleanup removed when it was benchmark-specific.
 
 ## Open items
 
-- Loops closed by a conditional jump (`repeat ... until`) in a function entered once are never compiled.
 - A build-wide alignment rule for the interpreter's C functions would make 2-3% comparisons less sensitive to layout. Not tried.
 - Portability inventory done (stencil sources compile for arm64 and riscv64 with small shims; GCC 16 has no `preserve_none` on riscv64). Backends not started; deferred until the architecture is settled.
-- Branches: `jit` is the working branch with its full history. `jit-clean` holds the same tree as a short series of commits. Parked experiments are under `parked/`.
+- Branches: `jit` is the working branch with its full history. `jit-clean` is a short series of commits of an older tree (morning of 2026-12-21) and has not been refreshed. Parked experiments are under `parked/`.
 
-## Results (2026-12-21, final tree)
+## Results (2026-12-21, morning; the current table is `bench/results/d21c-wall.md`)
 
 Wall time, min of 3 runs. Source: `bench/results/final-wall.tsv`.
 
