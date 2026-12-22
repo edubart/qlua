@@ -62,14 +62,16 @@ rpalloc() {    # NAME SEEDS STRIDE CFLAGS...: build testes-jit/rpalloctest.c (sr
 }
 
 asynchook() {  # hooks set asynchronously (asynchook.c): every mode prints what LUA_JIT=0 prints
-  local o=$HERE/.build/asynchook m rc=0
+  local o=$HERE/.build/asynchook m e rc=0
   rm -rf "$o"; mkdir -p "$o"
   timeout 60 gcc -O1 -std=gnu99 -DLUA_USE_LINUX -I"$REL" "$HERE/asynchook.c" "$REL/liblua.a" \
     -lm -ldl -o "$REL/asynchook" || return 1
   for m in off def thr0 exit; do
-    env -i $(case $m in off) echo LUA_JIT=0 ;; def) echo LUA_JIT=1 ;;
-               thr0) echo LUA_JIT_THRESHOLD=0 ;; exit) echo LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit ;; esac) \
-      taskset -c "$GATE_CPUS" timeout -k 2 20 "$REL/asynchook" "$HERE/asynchook.lua" > "$o/$m" 2>&1 ||
+    case $m in off) e=LUA_JIT=0 ;; def) e=LUA_JIT=1 ;;
+      thr0) e=LUA_JIT_THRESHOLD=0 ;; exit) e="LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit" ;; esac
+    [ "$(env -i $e taskset -c "$GATE_CPUS" timeout -k 2 60 "$REL/asynchook" "$HERE/hookstate.lua" \
+         2>/dev/null)" = $'bad\t0\tnil\tnil' ] || { echo "asynchook: DIFF hookstate.lua $m"; rc=1; }
+    env -i $e taskset -c "$GATE_CPUS" timeout -k 2 20 "$REL/asynchook" "$HERE/asynchook.lua" > "$o/$m" 2>&1 ||
       { echo "asynchook: mode $m failed (exit $?): $(tail -n 1 "$o/$m")"; rc=1; }
     [ $m = off ] || cmp -s "$o/off" "$o/$m" ||
       { echo "asynchook: DIFF off vs $m"; diff "$o/off" "$o/$m" | head -8; rc=1; }
@@ -143,10 +145,11 @@ else
     step fuzz-spec fuzz spec 1..3000 off,def,thr0,exit
     step fuzz-gc fuzz gc 1..3000
     step fuzz-coro fuzz coro 1..1000
+    step fuzz-hook fuzz hook 1..3000
     step corohost corohost 1..1000
     step mutate "$HERE/mutate.sh"
   else
-    for g in general t2 call table items gc; do step "fuzz-$g" fuzz "$g" 1..500; done
+    for g in general t2 call table items gc hook; do step "fuzz-$g" fuzz "$g" 1..500; done
     step fuzz-reg fuzz reg 1..300 def,thr0,exit,r1,r3
     step fuzz-str fuzz str 1..200
     step fuzz-coro fuzz coro 1..100
