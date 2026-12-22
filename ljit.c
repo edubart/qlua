@@ -193,7 +193,7 @@ static int findstencil (const char *name) {
 
 /*
 ** Expand the packed generated table of 'set' into its JitStencil array
-** (idempotent and process-wide, like 'jit_default').
+** (process-wide, like 'jit_default').
 */
 static void expandset (const JitStencilSet *set) {
   int i, sorted = 1;
@@ -210,6 +210,22 @@ static void expandset (const JitStencilSet *set) {
       sorted = 0;
   }
   jit_namesorted = sorted;
+}
+
+/* fill the process-wide tables, once: the first states of two threads may
+   come here together */
+static void inittables (void) {
+  static int once = 0;  /* 1: being filled, 2: filled */
+  int op, none = 0;
+  if (__atomic_load_n(&once, __ATOMIC_ACQUIRE) == 2) return;
+  if (__atomic_compare_exchange_n(&once, &none, 1, 0, __ATOMIC_ACQUIRE,
+                                  __ATOMIC_ACQUIRE)) {
+    expandset(&jit_base_set);
+    for (op = 0; op < NUM_OPCODES; op++)
+      jit_default[op] = findstencil(opnames[op]);
+    __atomic_store_n(&once, 2, __ATOMIC_RELEASE);
+  }
+  else while (__atomic_load_n(&once, __ATOMIC_ACQUIRE) != 2) ;
 }
 
 
@@ -249,7 +265,6 @@ int luaJ_isoff (lua_State *L, unsigned mask) {
 void luaJ_initstate (lua_State *L) {
   global_State *g = G(L);
   JitState *js;
-  int op;
   g->jit = NULL;
   if (envint("LUA_JIT", 1) == 0)
     return;
@@ -282,9 +297,7 @@ void luaJ_initstate (lua_State *L) {
   if (js->dump != NULL && *js->dump == '\0') js->dump = NULL;
   js->off = offmask(getenv("LUA_JIT_OFF"));
   js->set = &jit_base_set;
-  expandset(js->set);
-  for (op = 0; op < NUM_OPCODES; op++)  /* idempotent, process-wide */
-    jit_default[op] = findstencil(opnames[op]);
+  inittables();
   g->jit = js;
 }
 

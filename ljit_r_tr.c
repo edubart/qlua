@@ -213,6 +213,7 @@ typedef struct Ctx {
 #define ST_ROOM	TY_INT
 #define TR_MAXCTX	40
 #define TR_MAXINL	900
+#define TR_MAXTRIES	20
 
 typedef struct TR {
   lua_State *L;
@@ -255,7 +256,8 @@ typedef struct TR {
   unsigned long gain, bridges, total;
   void *mem;                      /* chunks to free, linked */
   char *top; size_t left;         /* free space of the last one */
-  const State *insave;            /* the in-states before 'spill' */
+  State *insave;                  /* the in-states before 'spill' */
+  int weak;                       /* 'fixup' made one of them weaker */
   const char *why;
 } TR;
 
@@ -1223,7 +1225,7 @@ static int defmem (TR *R, int a) {
 /* load or check the slots so that the state R->cur becomes the in-state
    of node m (EMIT); guards leave to tier 1 at m's pc */
 static int fixup (TR *R, int m) {
-  const State *d = IN(R, m);
+  State *d = IN(R, m);
   int s, it, tpc = R->nodes[m].pc;
   for (s = 0; s < R->nr; s++) {  /* copies that do not stay pending */
     int f = R->cur[s], t = d[s];
@@ -1263,9 +1265,15 @@ static int fixup (TR *R, int m) {
       }
       R->cur[s] = (State)t; continue;
     }
-    if ((t & (ST_COPY | ST_FUN)) || s == ROOM(R)) {  /* (MARK took another
-                                          route than ANALYZE; not seen yet) */
-      if (f != t) return fail(R, "state");
+    if ((t & (ST_COPY | ST_FUN)) || s == ROOM(R)) {
+      if (f != t) {  /* 'spill' made this node take another route than in
+                        MARK, which does not give m this: m does without,
+                        and all is emitted again.  (An upvalue still is no
+                        slot of the frame: its pending copies need that) */
+        d[s] = (s >= R->nr && s != ROOM(R)) ? FUNOF(FN_ANY) : 0;
+        R->insave[(size_t)m * (size_t)R->ns + (size_t)s] = d[s];
+        R->weak = 1;
+      }
       continue;
     }
     if (t & ST_REG) {
@@ -2804,7 +2812,7 @@ static int emitexit (TR *R, Exit *x) {
 static int emit (TR *R) {
   int n, it, ns, nw, nx;
   R->mode = M_EMIT;
-  R->role = 0;
+  R->role = R->weak = 0;
   R->nitems = R->nexits = R->nstubs = R->nslows = R->npool = 0;
   for (n = 0; n < R->nnodes; n++) R->nodes[n].item = -1;
   if ((it = newitem(R, JIT_ST_t2_count)) < 0) return 0;
@@ -2858,6 +2866,7 @@ static int emit (TR *R) {
         R->items[it].target = ref(K_NODE, b.node);
       }
     }
+    else if (R->weak) return fail(R, "state");
     else if (nw < R->nslows) {
       Slow w = R->slows[nw];
       R->role = 2; R->pc = w.pc;
@@ -3322,13 +3331,15 @@ int luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   if (save == NULL) goto done;
   savein(R, save, 0);
   R->insave = save;
-  for (tries = 0; tries < 3; tries++) {
+  for (tries = 0; tries < TR_MAXTRIES; tries++) {
     savein(R, save, 1);  /* (undo 'spill') */
     if (!color(R)) goto done;
     spill(R);
     R->why = NULL;
     if (emit(R)) { ckregion(R); ok = finish(R); break; }
-    if (R->why == NULL || strcmp(R->why, "scratch") != 0) break;
+    if (R->why == NULL || (strcmp(R->why, "scratch") != 0 &&
+                           (strcmp(R->why, "state") != 0 ||
+                            luaJ_mutated("t2.edge.fact")))) break;
   }
  done:
   if (trdebug() || luaJ_statson(L)) {
