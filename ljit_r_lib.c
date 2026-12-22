@@ -102,35 +102,6 @@ static Table *rawtable (StkId a, int n) {
 }
 
 
-/* table.concat (t [, sep]): strings in the array part */
-static int f_concat (lua_State *L, StkId a, int n) {
-  char buf[LUAL_BUFFERSIZE];
-  const char *sep = "";
-  size_t lsep = 0, l = 0;
-  lua_Unsigned i, len;
-  Table *t = rawtable(a, n);
-  if (t == NULL || !ok("concat.n", n <= 2)) return REFUSE;
-  if (n == 2) {
-    if (!ok("concat.sep", ttisstring(s2v(a + 1)))) return REFUSE;
-    sep = getlstr(tsvalue(s2v(a + 1)), lsep);
-  }
-  len = luaH_getn(L, t);
-  if (!ok("concat.array", len <= t->asize)) return REFUSE;
-  if (len > sizeof(buf)) return REFUSE;  /* only to refuse it sooner */
-  for (i = 0; i < len; i++) {
-    const char *s;
-    size_t ls;
-    if (!ok("concat.elem", novariant(*getArrTag(t, i)) == LUA_TSTRING))
-      return REFUSE;
-    s = getlstr(gco2ts(getArrVal(t, i)->gc), ls);
-    if (!ok("concat.buf", ls + lsep <= sizeof(buf) - l)) return REFUSE;
-    memcpy(buf + l, s, ls); l += ls;
-    if (i + 1 < len) { memcpy(buf + l, sep, lsep); l += lsep; }
-  }
-  return pushstr(L, buf, l);
-}
-
-
 /* table.unpack (t [, i [, j]]) */
 static int f_unpack (lua_State *L, StkId a, int n) {
   lua_Integer i, e, len;
@@ -303,22 +274,6 @@ static int f_byte (lua_State *L, StkId a, int n) {
 }
 
 
-/* string.char (...) */
-static int f_char (lua_State *L, StkId a, int n) {
-  char buf[LUAL_BUFFERSIZE];
-  int i;
-  if (!ok("char.buf", n <= (int)sizeof(buf))) return REFUSE;
-  for (i = 0; i < n; i++) {
-    const TValue *c = s2v(a + i);
-    if (!ok("char.type", ttisinteger(c)) ||
-        !ok("char.range", l_castS2U(val_(c).i) <= (lua_Unsigned)UCHAR_MAX))
-      return REFUSE;
-    buf[i] = cast_char(cast_uchar(val_(c).i));
-  }
-  return pushstr(L, buf, cast_sizet(n));
-}
-
-
 /* string.lower, string.upper (s) */
 static int mapcase (lua_State *L, StkId a, int n, int (*f) (int)) {
   char buf[LUAL_BUFFERSIZE];
@@ -404,10 +359,10 @@ static int f_format (lua_State *L, StkId a, int n) {
 
 
 static const struct { char lib; const char *name; JitLibFn f; } fasts[] = {
-  {'t', "concat", f_concat}, {'t', "unpack", f_unpack},
+  {'t', "unpack", f_unpack},
   {'t', "remove", f_remove}, {'t', "insert", f_insert},
   {'m', "min", f_min}, {'m', "max", f_max},
-  {'s', "byte", f_byte}, {'s', "char", f_char},
+  {'s', "byte", f_byte},
   {'s', "lower", f_lower}, {'s', "upper", f_upper},
   {'s', "format", f_format},
   {'b', "setmetatable", f_setmetatable}, {'b', "ipairs", f_ipairs},

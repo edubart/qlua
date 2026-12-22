@@ -195,8 +195,6 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
     case OP_SETI: {
       int b = GETARG_B(i);
       TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
-      if (appendarray(L, s2v(ra), b, rc))
-        { prot = !luaJ_mutated("t1.append.poll"); break; }
       luaV_fastseti(s2v(ra), b, rc, hres);
       if (hres == HOK)
         luaV_finishfastset(L, s2v(ra), rc);
