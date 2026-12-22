@@ -88,7 +88,7 @@ RANLIB= ranlib
 RM= rm -f
 
 # Copy-and-patch JIT (ljit*.c).  With JIT=1 (default) it is built when
-# the toolchain probe below passes (GCC on x86_64 Linux); otherwise, and
+# the toolchain probe below passes (GCC on Linux, x86_64); otherwise, and
 # with 'make JIT=0', the build is the plain interpreter.  A single-file
 # build (onelua.c) with the JIT is not supported.
 JIT= 1
@@ -109,23 +109,34 @@ LTO= 1
 
 # == END OF USER SETTINGS. NO NEED TO CHANGE ANYTHING BELOW THIS LINE =========
 
-# toolchain probe: GCC (not clang) for x86_64 Linux, with preserve_none
-# and musttail (ljit.h checks the rest: C, longjmp errors)
+# What the JIT needs to know of each machine; the rest is in ljit_<machine>.h
+# and ljitgen_<machine>.lua.
+# PROBE: the macro of the compiler and the attribute of the stencils;
+# SFLAGS: flags of the stencils; NOT: files that were not ported
+JIT_PROBE_x86_64= __x86_64__ __attribute__((preserve_none))
+JIT_SFLAGS_x86_64= -mcmodel=small -fcf-protection=none -march=x86-64
+
+# toolchain probe: GCC (not clang) for Linux and a machine we know, with
+# musttail (ljit.h checks the rest: C, longjmp errors)
 JIT_PROBE_SRC= \#if defined(__clang__) || !defined(__GNUC__) || \
-	!defined(__x86_64__) || !defined(__linux__)\n\#error\n\#endif\n \
-	__attribute__((preserve_none)) int f_(int); \
-	__attribute__((preserve_none)) int g_(int x) \
+	!defined($(word 1,$(JIT_PROBE))) || !defined(__linux__)\n\#error\n\#endif\n \
+	$(word 2,$(JIT_PROBE)) int f_(int); \
+	$(word 2,$(JIT_PROBE)) int g_(int x) \
 	{ __attribute__((musttail)) return f_(x); }
 
 ifeq ($(JIT),1)
+JIT_ARCH:= $(firstword $(subst -, ,$(shell $(CC) -dumpmachine 2>/dev/null)))
+JIT_PROBE= $(JIT_PROBE_$(JIT_ARCH))
+endif
+ifneq ($(JIT_PROBE),)
 JIT_OK:= $(shell printf '$(JIT_PROBE_SRC)' | $(CC) -x c -c \
 	-Werror=attributes -o /dev/null - >/dev/null 2>&1 && echo 1)
 endif
 
 ifeq ($(JIT_OK),1)
 JIT_CFLAGS= -DLUA_USE_JIT
-JIT_O:= ljit.o $(patsubst %.c,%.o,$(wildcard ljit_r_*.c))
-JIT_S_O:= $(patsubst %.c,%.o,$(wildcard ljit_s_*.c))
+JIT_O:= ljit.o $(patsubst %.c,%.o,$(filter-out $(JIT_NOT_$(JIT_ARCH)),$(wildcard ljit_r_*.c)))
+JIT_S_O:= $(patsubst %.c,%.o,$(filter-out $(JIT_NOT_$(JIT_ARCH)),$(wildcard ljit_s_*.c)))
 ifeq ($(LTO)/$(TESTS),1/)
 # (more inlining than by default: 1% fewer cycles for 106 KB)
 LTO_INLINE= --param=inline-unit-growth=80
@@ -142,15 +153,15 @@ endif
 # Stencils (ljit_s_*.c) never inherit user CFLAGS: they are compiled with
 # these fixed flags (always -O2, even in test builds) plus the -D/-U/-I
 # flags of the core, so they see the same structure layouts.
-STENCIL_CFLAGS= -std=gnu99 -O2 -fno-pic -fno-pie -mcmodel=small \
+STENCIL_CFLAGS= -std=gnu99 -O2 -fno-pic -fno-pie $(JIT_SFLAGS_$(JIT_ARCH)) \
 	-ffunction-sections -fno-ipa-icf -fno-lto \
 	-fno-asynchronous-unwind-tables -fno-unwind-tables \
-	-fcf-protection=none -fno-stack-protector -fno-stack-clash-protection \
+	-fno-stack-protector -fno-stack-clash-protection \
 	-fomit-frame-pointer -fno-jump-tables -ffp-contract=off \
 	-fno-semantic-interposition -fno-exceptions -fno-strict-aliasing \
 	-fno-tree-vectorize -fno-math-errno -falign-functions=1 \
 	-falign-jumps=1 -falign-labels=1 -falign-loops=1 -mtune=generic \
-	-fno-reorder-blocks-and-partition -march=x86-64 \
+	-fno-reorder-blocks-and-partition \
 	-Wall -Wextra -Wno-unused-parameter -Werror=attributes
 
 
@@ -203,14 +214,16 @@ lrpalloc.o: lrpalloc.c lrpalloc.h rpmalloc/srpmalloc.c rpmalloc/srpmalloc.h \
 
 # JIT: a bootstrap interpreter (no JIT) runs ljitgen.lua, which
 # turns the stencil objects into ljit_stencils.h
+# (cross builds: 'make CC=<machine>-linux-gnu-gcc HOSTCC=gcc')
+HOSTCC= $(CC)
 lua_boot: onelua.c
-	$(CC) -std=c99 -O1 -DLUA_USE_LINUX -w -o $@ onelua.c -lm -ldl
+	$(HOSTCC) -std=c99 -O1 -DLUA_USE_LINUX -w -o $@ onelua.c -lm -ldl
 
 $(JIT_S_O): %.o: %.c makefile
 	$(CC) $(STENCIL_CFLAGS) $(filter -D% -U% -I%,$(CFLAGS)) -MMD -MP \
 	  -c $< -o $@
 
-ljit_stencils.h: lua_boot ljitgen.lua $(JIT_S_O)
+ljit_stencils.h: lua_boot $(wildcard ljitgen*.lua) $(JIT_S_O)
 	./lua_boot ljitgen.lua $@ $(JIT_S_O)
 
 $(JIT_O): ljit_stencils.h

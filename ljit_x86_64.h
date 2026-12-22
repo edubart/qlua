@@ -1,22 +1,50 @@
 /*
 ** $Id: ljit_x86_64.h $
-** Copy-and-patch JIT: x86-64 backend (the only machine-specific runtime
-** code; included by ljit.c only)
+** Copy-and-patch JIT: x86-64 backend.  All that the C files know about
+** the machine is here (the makefile has the compile flags of the
+** stencils, ljitgen_x86_64.lua what the generator knows)
 ** See Copyright Notice in lua.h
 **
-** Interface every backend provides:
-**   JIT_ARCH_NEAR_RANGE (reach of a pc-relative call/jump),
-**   JIT_ARCH_VENEER_SIZE
-**   jit_arch_patch(P, kind, v): write relocation 'kind' (JIT_R_*) at P,
-**     where v = S + A is absolute; returns 0 when 'v' does not fit
+** Interface every backend provides (included by ljit.h):
+**
+** to all files
+**   JIT_PN: attribute of the stencils' calling convention: L, ci and base
+**     in the first three argument registers, at least 6 arguments in
+**     registers; preserve_none where GCC has it
+**   JIT_ARCH_T2: 1 if tier 2 was ported (the makefile leaves its files
+**     out otherwise)
+**   JIT_ARCH_JUMPSIZE: size of a stencil's final jump to a code hole
+**     (JitStencil.tail_hole), dropped when it leads to the next item
+**   JIT_ARCH_PAD: byte that fills gaps in the code (traps if executed)
+**   luaJ_numop2_(ins,r,a,b): (optional) 'r = a ins b' for doubles, 'ins'
+**     add or mul, with the operands in this order (ljit_numop.h)
+**
+** to the stencils (ljit_stencil.h says what each one is for)
+**   JIT_U32(h) JIT_S32(h) JIT_U64(h) JIT_ADDR(h) JIT_FNADDR(f)
+**   JIT_DADDR(h) JIT_ISNZ(m)
+**   JIT_PLUS(p,h): pointer 'p' plus the value of hole 'h', a byte offset
+**     in [0, 4096): slots and upvalues
+**   JIT_PLUSOPAQUE(p,h): the same, computed where it stands
+**
+** to ljit.c
+**   JIT_R_*: relocation kinds (ljitgen writes these names)
+**   JIT_ARCH_ISCALL(kind): is it a call or a jump (which can go through a
+**     veneer), not an address?
+**   JIT_ARCH_NEAR: the arena must be so near the executable, or 0:
+**     anywhere
+**   JIT_ARCH_CALLRANGE (reach of a pc-relative call), JIT_ARCH_VENEERSIZE
+**   JIT_ARCH_PAGE: a multiple of every page size the system may have
+**   jit_arch_patch(P, kind, v): write relocation 'kind' at P, where
+**     v = S + A is absolute; returns 0 when 'v' does not fit; it may be
+**     called again for the same P
 **   jit_arch_nopjump(P): the jump whose operand is at P goes to the next
-**     instruction: replace it by nothing (optional)
+**     instruction: replace it by nothing (optional; tier 2)
 **   jit_arch_veneer(at, target): far jump to 'target' at 'at'
 **   jit_arch_flush(p, n): make new code visible to instruction fetch
 **   luaJ_enter_asm(L, ci, base, target): normal-ABI trampoline into
-**     compiled code; saves the callee-saved registers, pins L/ci/base in
-**     the stencil registers (r12/r13/r14) and calls 'target'; returns
-**     the tagged CallInfo* the code returned
+**     compiled code; saves the callee-saved registers, puts L/ci/base in
+**     the stencil registers and calls 'target'; returns the tagged
+**     CallInfo* the code returned
 */
 
 #ifndef ljit_x86_64_h
@@ -25,8 +53,76 @@
 #include <stdint.h>
 #include <string.h>
 
-#define JIT_ARCH_NEAR_RANGE	((int64_t)1 << 31)
-#define JIT_ARCH_VENEER_SIZE	14
+/* L = r12, ci = r13, base = r14 */
+#define JIT_PN		__attribute__((preserve_none))
+#define JIT_ARCH_T2	1
+#define JIT_ARCH_JUMPSIZE	5	/* jmp rel32 */
+#define JIT_ARCH_PAD	0xcc	/* int3 */
+
+/* the 2-operand form takes 'a' in the destination register */
+#if defined(__SSE2_MATH__)
+#if defined(__AVX__)
+#define luaJ_numop2_(ins,r,a,b)  \
+  __asm__("v" #ins "sd %2, %1, %0" : "=x" (r) : "x" (a), "xm" (b))
+#else
+#define luaJ_numop2_(ins,r,a,b)  \
+  __asm__(#ins "sd %2, %0" : "=x" (r) : "0" (a), "xm" (b))
+#endif
+#endif
+
+
+#if defined(ljit_stencil_h)	/* { stencils */
+
+/* u32: value in [0, 2^31); GCC folds it into imm32/disp32 */
+#define JIT_U32(h)	((uintptr_t)_JIT_##h)
+/* s32: any int32; 'movq $imm32' is sign-extending (R_X86_64_32S only) */
+#define JIT_S32(h)	({ int64_t v_;  \
+	__asm__("movq $%c1, %0" : "=r"(v_) : "i"(_JIT_##h)); v_; })
+/* u64: any 64-bit value (movabs, R_X86_64_64) */
+#define JIT_U64(h)	({ uint64_t v_;  \
+	__asm__("movabs $%c1, %0" : "=r"(v_) : "i"(_JIT_##h)); v_; })
+/* address of code hole 'h' as a value (RIP-relative lea) */
+#define JIT_ADDR(h)	({ void *v_;  \
+	__asm__("leaq %c1(%%rip), %0" : "=r"(v_) : "i"(_JIT_##h)); v_; })
+/* address of external function 'f' as a value */
+#define JIT_FNADDR(f)	({ void *v_;  \
+	__asm__("leaq %c1(%%rip), %0" : "=r"(v_) : "i"(f)); v_; })
+/* address of data hole 'h' as a value (never let GCC materialize it:
+   in the small code model it would use an absolute imm32) */
+#define JIT_DADDR(h)	({ __typeof__(&_JIT_##h) v_;  \
+	__asm__("leaq %c1(%%rip), %0" : "=r"(v_) : "i"(&_JIT_##h)); v_; })
+
+/* loads and stores use base+disp32 directly */
+#define JIT_PLUS(p,h)	((char *)(p) + JIT_U32(h))
+/* by an opaque 'lea' */
+#define JIT_PLUSOPAQUE(p,h)	({ void *p_;  \
+	__asm__("leaq %c1(%2), %0" : "=r"(p_) : "i"(_JIT_##h), "r"(p));  \
+	p_; })
+
+/* is the field 'm' in memory not zero?  (one fused compare and branch; GCC
+   loads it into a register first) */
+#define JIT_ISNZ(m)	({ int f_;  \
+	__asm__("cmp%z1 $0, %1" : "=@ccne"(f_) : "m"(m)); f_; })
+/* (tier 2) 'if (c-- != 0) goto l' for an integer register */
+#define JIT_DECJNZ(c,l)  \
+	__asm__ goto("subq $1, %0; jnc %l[" #l "]" : "+r"(c) : : "cc" : l)
+
+#endif				/* } */
+
+
+#if defined(ljit_c)		/* { ljit.c */
+
+/* rel32 calls reach the helpers from everywhere in the arena */
+#define JIT_ARCH_NEAR	((int64_t)1 << 31)
+#define JIT_ARCH_CALLRANGE	((int64_t)1 << 31)
+#define JIT_ARCH_VENEERSIZE	14
+#define JIT_ARCH_PAGE	((size_t)4096)
+
+enum { JIT_R_ABS64, JIT_R_ABS32, JIT_R_ABS32S, JIT_R_PC32 };
+
+/* (stencils take addresses of functions of the executable only: they are
+   near, and need no veneer) */
+#define JIT_ARCH_ISCALL(kind)	1
 
 
 static int jit_arch_patch (unsigned char *P, int kind, uint64_t v) {
@@ -87,9 +183,6 @@ static void jit_arch_veneer (unsigned char *at, const void *target) {
 ** Compiled code never returns here except through 'ret' (stackless
 ** calls), and errors leave it through longjmp, which restores everything.
 */
-uintptr_t luaJ_enter_asm (lua_State *L, CallInfo *ci, StkId base,
-                          const void *target)
-                          __attribute__((visibility("hidden")));
 __asm__(
   ".text\n\t"
   ".p2align 4\n\t"
@@ -119,5 +212,7 @@ __asm__(
   ".size luaJ_enter_asm, .-luaJ_enter_asm\n\t"
   ".text\n"
 );
+
+#endif				/* } */
 
 #endif

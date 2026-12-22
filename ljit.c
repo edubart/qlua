@@ -42,11 +42,10 @@
 #define JIT_STENCIL_TABLES
 #include "ljit_stencils.h"
 
-#if defined(__x86_64__)
-#include "ljit_x86_64.h"
-#else
-#error "no JIT backend for this architecture"
-#endif
+/* trampoline into compiled code (backend) */
+uintptr_t luaJ_enter_asm (lua_State *L, CallInfo *ci, StkId base,
+                          const void *target)
+                          __attribute__((visibility("hidden")));
 
 
 /* the stencils were compiled for this very layout (ljit_emit.h) */
@@ -70,7 +69,7 @@ JIT_FINGERPRINT(JIT_FPCHK)
 #define ARENA_CODE	((size_t)24 << 20)	/* code part (RX) */
 #define ARENA_DATA	((size_t)8 << 20)	/* data part (RW) */
 #define ARENA_SIZE	(ARENA_CODE + ARENA_DATA)
-#define ARENA_PAGE	((size_t)4096)
+#define ARENA_PAGE	JIT_ARCH_PAGE
 /* Allocation unit of both parts.  64 bytes (a cache line, and the
    fetch and decoded-instruction windows of current x86 cores): every
    compiled function's code, and its cold part, starts on a line boundary,
@@ -249,7 +248,7 @@ void luaJ_initproto (lua_State *L, Proto *p) {
 static unsigned char *mapnear (const void *anchor) {
   int flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
   uintptr_t a = (uintptr_t)anchor & ~(((uintptr_t)2 << 20) - 1);
-  uintptr_t reach = JIT_ARCH_NEAR_RANGE - ((uintptr_t)16 << 20);
+  uintptr_t reach = JIT_ARCH_NEAR - ((uintptr_t)16 << 20);
   uintptr_t d;
   int above;
   for (above = 0; above < 2; above++) {  /* (brk grows above) */
@@ -267,11 +266,11 @@ static unsigned char *mapnear (const void *anchor) {
 }
 
 
-/* distance check for rel32 from anywhere in the arena to 'p' */
+/* does a call from anywhere in the arena reach 'p'? */
 static int reachable (JitState *js, const void *p) {
   int64_t d1 = (int64_t)((uintptr_t)p - (uintptr_t)js->arena);
   int64_t d2 = (int64_t)((uintptr_t)p - (uintptr_t)(js->arena + ARENA_SIZE));
-  int64_t lim = JIT_ARCH_NEAR_RANGE - ((int64_t)1 << 20);
+  int64_t lim = JIT_ARCH_CALLRANGE - ((int64_t)1 << 20);
   return (d1 > -lim && d1 < lim && d2 > -lim && d2 < lim);
 }
 
@@ -305,7 +304,7 @@ static int arenainit (JitState *js) {
     if (reachable(js, h))
       js->helpers[i] = h;
     else {  /* e.g. a libc function: go through a veneer */
-      if (off + JIT_ARCH_VENEER_SIZE > ARENA_PAGE) {
+      if (off + JIT_ARCH_VENEERSIZE > ARENA_PAGE) {
         munmap(js->arena, ARENA_SIZE);
         js->arena = NULL;
         return 0;
@@ -697,6 +696,12 @@ static int strippable (Comp *C, int it) {
 }
 
 
+/* where a call of a helper goes (maybe a veneer), or the helper's address */
+#define helperaddr(js,R)  \
+  ((uint64_t)(uintptr_t)(JIT_ARCH_ISCALL((R)->kind) ? (js)->helpers[(R)->id]  \
+                                                    : jit_helper_addr[(R)->id]))
+
+
 static int patchitem (Comp *C, JitProto *jp, int it) {
   JitState *js = C->js;
   Item *item = &C->items[it];
@@ -729,7 +734,7 @@ static int patchitem (Comp *C, JitProto *jp, int it) {
         else
           v = holevalue(C, jp, item->pc, R->id);
         break;
-      case JIT_T_HELPER: v = (uint64_t)(uintptr_t)js->helpers[R->id]; break;
+      case JIT_T_HELPER: v = helperaddr(js, R); break;
       case JIT_T_SELF: v = (uint64_t)(uintptr_t)code; break;
       case JIT_T_RODATA: v = (uint64_t)(uintptr_t)js->arena; break;
       default: return 0;
@@ -906,11 +911,11 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   for (it = 0; it < C.nitems; it++) {
     const JitStencil *s = &jit_stencils[C.items[it].st];
     C.items[it].off = (uint32_t)codesize;
-    C.items[it].size = s->size - (strippable(&C, it) ? 5 : 0);
+    C.items[it].size = s->size - (strippable(&C, it) ? JIT_ARCH_JUMPSIZE : 0);
     codesize += C.items[it].size;
   }
   hotend = codesize;
-  codesize = alignup(codesize);  /* cold part on its own line (int3 pad) */
+  codesize = alignup(codesize);  /* cold part on its own line */
   for (it = 0; it < C.nitems; it++) {  /* cold parts after the hot code */
     C.items[it].coff = (uint32_t)codesize;
     codesize += jit_stencils[C.items[it].st].csize;
@@ -945,9 +950,9 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   ok = 1;
   for (it = 0; it < C.nitems && ok; it++)
     ok = patchitem(&C, jp, it);
-  if (ok) {  /* pad the gap before the cold parts and the tail with int3 */
-    memset(jp->code + hotend, 0xcc, C.items[0].coff - hotend);
-    memset(jp->code + coldend, 0xcc, codesize - coldend);
+  if (ok) {  /* fill the gap before the cold parts and the tail */
+    memset(jp->code + hotend, JIT_ARCH_PAD, C.items[0].coff - hotend);
+    memset(jp->code + coldend, JIT_ARCH_PAD, codesize - coldend);
   }
   jit_arch_flush(jp->code, codesize);
   if (!setprot(js, jp->codeoff, codesize, PROT_READ | PROT_EXEC)) {
@@ -1198,7 +1203,7 @@ int luaJ_patchreloc (lua_State *L, const JitStencil *s, unsigned char *code,
                                 + R->addend);
       return jit_arch_patch(P, R->kind, v + (uint64_t)(int64_t)R->id);
     case JIT_T_HOLE: v = hv; break;
-    case JIT_T_HELPER: v = (uint64_t)(uintptr_t)js->helpers[R->id]; break;
+    case JIT_T_HELPER: v = helperaddr(js, R); break;
     case JIT_T_SELF: v = (uint64_t)(uintptr_t)code; break;
     case JIT_T_RODATA: v = (uint64_t)(uintptr_t)js->arena; break;
     default: return 0;

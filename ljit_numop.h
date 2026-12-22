@@ -15,8 +15,8 @@
 ** not, so '-(0/0) + 0/0' printed '-nan' in the interpreter and 'nan' in
 ** stock and in compiled code (testes-jit/cases/nan_sign.lua, under
 ** stockdiff.sh).  A one-instruction asm (not volatile: GCC may still CSE,
-** hoist or drop it) fixes the order without costing a move: the
-** 2-operand form takes 'a' in the destination register.
+** hoist or drop it) fixes the order without costing a move
+** ('luaJ_numop2_', in the backend's header).
 **
 ** Other targets keep llimits.h's C expressions (AArch64 'fadd' also
 ** returns its first NaN operand but GCC has no reason to swap its three
@@ -29,16 +29,7 @@
 #include "llimits.h"
 
 
-#if defined(__GNUC__) && defined(__x86_64__) && defined(__SSE2_MATH__) && \
-    LUA_FLOAT_TYPE == LUA_FLOAT_DOUBLE
-
-#if defined(__AVX__)
-#define luaJ_numop2_(ins,r,a,b)  \
-  __asm__("v" #ins "sd %2, %1, %0" : "=x" (r) : "x" (a), "xm" (b))
-#else
-#define luaJ_numop2_(ins,r,a,b)  \
-  __asm__(#ins "sd %2, %0" : "=x" (r) : "0" (a), "xm" (b))
-#endif
+#if defined(luaJ_numop2_)	/* (backend) */
 
 static inline __attribute__((always_inline))
 double luaJ_numadd_ (double a, double b) {

@@ -36,9 +36,9 @@
 
 LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
                                   unsigned na);
-LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_tabslow (
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabslow (
     lua_State *L, CallInfo *ci, StkId base, void *cont) LUAJ_COLD;
-LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_tabbarrier (
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (
     lua_State *L, CallInfo *ci, StkId base, Table *h, void *cont);
 
 
@@ -120,7 +120,7 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
 /*
 ** Slow path of every table get/set stencil (GETTABUP, GETTABLE, GETI,
 ** GETFIELD, SELF, SETTABUP, SETTABLE, SETI, SETFIELD), TAIL-called with
-** the stencil signature (preserve_none, like 'luaJ_h_callslow'), so that
+** the stencil signature (JIT_PN, like 'luaJ_h_callslow'), so that
 ** the stencils' fast paths need no stack frame.  The stencil has done
 ** 'savestate' (savedpc = PC1, L->top = ci->top); the instruction is
 ** savedpc[-1].  Its fast attempts have no visible side effects, so this

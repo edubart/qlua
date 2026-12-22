@@ -11,8 +11,9 @@
 ** C header (included only by ljit.c).  Any unknown relocation type,
 ** unknown '_JIT_' symbol, call to a symbol not declared for JIT use, or a
 ** misuse of a hole class FAILS the build.  Uses only the Lua 5.5
-** standard library (string.unpack) and binutils' 'objdump -d' (for
-** instruction boundaries: see 'relayout' for the branch-shape pass).
+** standard library (string.unpack).  What depends on the machine is in
+** ljitgen_<machine>.lua, loaded for the machine of the first object; the
+** interface is described in ljitgen_x86_64.lua.
 --]]
 
 local function fail (fmt, ...)
@@ -23,11 +24,11 @@ end
 -------------------------------------------------------------------------------
 -- Hole table (single source of truth; order defines enum JIT_HOLE_*).
 -- Must match the declarations in ljit_stencil.h.
---   code : native code address (rel32 jmp/call/lea, or abs64)
---   u32  : value in [0, 2^31); GCC may fold it into imm32/disp32
---   s32  : signed 32-bit value, only through JIT_S32 (R_X86_64_32S)
---   u64  : any 64-bit value, only through JIT_U64 (R_X86_64_64)
---   data : object in the per-function RW data block, RIP-relative only
+--   code : native code address
+--   u32  : value in [0, 2^31)
+--   s32  : signed 32-bit value, only through JIT_S32
+--   u64  : an address, only through JIT_U64
+--   data : object in the per-function RW data block, PC-relative only
 -------------------------------------------------------------------------------
 local HOLES = {
   { "CONT", "code" }, { "SKIP", "code" }, { "TARGET", "code" },
@@ -50,7 +51,7 @@ local HOLES = {
 local HOLEIDX = {}
 for i, h in ipairs(HOLES) do HOLEIDX[h[1]] = { id = i - 1, cls = h[2] } end
 
--- external symbols stencils may reference (calls or RIP-relative data):
+-- external symbols stencils may reference:
 -- the JIT's own helpers, Lua core internals ('luaX_' with an upper-case
 -- letter: never the 'lua_'/'luaL_' API, invariant I16), and a few libc
 -- functions GCC or the core macros may use.
@@ -67,14 +68,9 @@ local function helperok (name)
   return name:match("^luaJ_h_") or name:match("^lua%u_") or LIBC[name]
 end
 
--- x86-64 relocation types -> generic kinds (JIT_R_*)
-local RELTYPES = {
-  [1] = "ABS64",    -- R_X86_64_64
-  [2] = "PC32",     -- R_X86_64_PC32
-  [4] = "PC32",     -- R_X86_64_PLT32 (no PLT: patched as PC32)
-  [10] = "ABS32",   -- R_X86_64_32
-  [11] = "ABS32S",  -- R_X86_64_32S
-}
+-- the machine's part (ljitgen_<name>.lua), by ELF machine number
+local MACHINES = { [62] = "x86_64" }
+local M
 
 -------------------------------------------------------------------------------
 -- ELF64 reader
@@ -87,7 +83,11 @@ local function readelf (path)
   end
   local e_type, e_machine = string.unpack("<I2I2", data, 17)
   if e_type ~= 1 then fail("%s: not a relocatable object", path) end
-  if e_machine ~= 62 then fail("%s: unsupported machine %d", path, e_machine) end
+  if not M then
+    local name = MACHINES[e_machine] or fail("%s: unsupported machine %d", path, e_machine)
+    M = dofile(arg[0]:match("^(.-)[^/]*$") .. "ljitgen_" .. name .. ".lua")
+  end
+  if e_machine ~= M.machine then fail("%s: object of another machine", path) end
   local e_shoff = string.unpack("<I8", data, 41)
   local e_shentsize, e_shnum, e_shstrndx = string.unpack("<I2I2I2", data, 59)
   local secs = {}
@@ -135,38 +135,20 @@ local function readelf (path)
 end
 
 -------------------------------------------------------------------------------
--- Branch shape (x86-64): re-layout of each stencil from its instruction
--- boundaries (objdump -d, at build time).
+-- Branch shape: re-layout of each stencil from its instructions, as the
+-- machine's part describes them.
 --  * a branch to an unconditional jump goes straight to its final target
---    (a 'jcc' to a 'jmp HOLE' becomes a 'jcc HOLE', rel32);
+--    (a 'jcc' to a 'jmp HOLE' becomes a 'jcc HOLE');
 --  * blocks are re-laid out: the hot trace (from the entry, following
 --    GCC's fall-through and unconditional jumps) forms the stencil's
 --    main part, so that it ends in its final 'jmp HOLE' (strippable by
 --    the emitter); every other block (warm or slow) goes to the cold
 --    part, which the emitter places after the function's hot code;
---  * local branches are re-encoded (rel8 when they fit), cross-part
+--  * local branches are re-encoded (short when they fit), cross-part
 --    branches use JIT_T_LOCAL relocations (offset in the virtual image
 --    main..cold, 'id' = PC bias).
 -- Anything unexpected keeps the stencil as GCC made it.
 -------------------------------------------------------------------------------
-local function disasm (path)
-  local p = io.popen("objdump -d -w --no-show-raw-insn '" .. path .. "' 2>/dev/null")
-  if not p then return nil end
-  local secs, cur = {}, nil
-  for line in p:lines() do
-    local sname = line:match("^Disassembly of section (%S+):$")
-    if sname then cur = {}; secs[sname] = cur
-    elseif cur then
-      local off, mn = line:match("^%s*(%x+):\t(.*)$")
-      if off then cur[#cur + 1] = { off = tonumber(off, 16), mn = mn } end
-    end
-  end
-  p:close()
-  return secs
-end
-
-local function s8 (b) return b >= 128 and b - 256 or b end
-
 local function relayout (st, insns, straight)
   local code, relocs = st.code, st.relocs
   if not insns or #insns == 0 or insns[1].off ~= 0 then return false end
@@ -187,78 +169,8 @@ local function relayout (st, insns, straight)
     if r.target == "SELF" then return false end
     I[k].rel[#I[k].rel + 1] = r
   end
-  -- classify
   for _, ins in ipairs(I) do
-    local s, b0, b1 = ins.s, code:byte(ins.s + 1), code:byte(ins.s + 2)
-    -- control transfers are recognized by their mnemonic after any prefix
-    -- ('bnd jmp', 'ds jne', 'notrack jmp', 'rex.W call'...): a prefixed
-    -- branch is no known shape, and must not pass as a plain instruction
-    local bmn = ins.mn
-    repeat
-      local m = bmn:gsub("^(%a[%w%.]*)%s+(%a)", function (p, c)
-        if p == "bnd" or p == "notrack" or p == "ds" or p == "cs" or p == "ss" or
-           p == "es" or p == "data16" or p == "addr32" or p:match("^rex") then
-          return c
-        end
-      end, 1)
-      local changed = m ~= bmn; bmn = m
-    until not changed
-    local isj = bmn:match("^j") or bmn:match("^loop") or bmn:match("^ret") or
-                bmn:match("^call") or bmn:match("^xbegin")
-    -- a PC-relative operand with no relocation refers to this very code
-    -- (a local label: computed goto, ...); it would be stale once moved
-    if #ins.rel == 0 and (bmn:match("%(%%rip%)") or
-                          (isj and not bmn:match("%*") and not bmn:match("^ret") and
-                           (bmn:match("^call") or bmn:match("^xbegin")))) then
-      return false
-    end
-    if isj and bmn ~= ins.mn then return false end  -- prefixed branch
-    local function holerel (at)
-      local r = ins.rel[1]
-      if #ins.rel == 1 and r.offset == s + at and r.target == "HOLE" and
-         r.kind == "PC32" and r.addend == -4 and ins.len == at + 4 then
-        return r
-      end
-    end
-    local function helperrel (at)  -- tail jump to a helper
-      local r = ins.rel[1]
-      return #ins.rel == 1 and r.offset == s + at and
-             r.target == "HELPER" and ins.len == at + 4
-    end
-    if b0 == 0xe9 and ins.len == 5 and helperrel(1) then
-      ins.term, ins.tail = true, true  -- copied as is, with its relocation
-    elseif b0 == 0x0f and b1 and b1 >= 0x80 and b1 <= 0x8f and
-           ins.len == 6 and helperrel(2) then
-      ins.tail = true  -- conditional tail jump: copied as is, falls through
-    elseif b0 == 0xeb and ins.len == 2 and #ins.rel == 0 then
-      ins.br, ins.dst = "jmp", s + 2 + s8(b1)
-    elseif b0 == 0xe9 and ins.len == 5 then
-      if #ins.rel == 0 then
-        ins.br, ins.dst = "jmp", s + 5 + string.unpack("<i4", code, s + 2)
-      else
-        local r = holerel(1)
-        if not r then return false end
-        ins.br, ins.hole, ins.term = "jmp", r, true
-      end
-    elseif b0 >= 0x70 and b0 <= 0x7f and ins.len == 2 and #ins.rel == 0 then
-      ins.br, ins.cc, ins.dst = "jcc", b0 & 15, s + 2 + s8(b1)
-    elseif b0 == 0x0f and b1 and b1 >= 0x80 and b1 <= 0x8f and ins.len == 6 then
-      ins.br, ins.cc = "jcc", b1 & 15
-      if #ins.rel == 0 then
-        ins.dst = s + 6 + string.unpack("<i4", code, s + 3)
-      else
-        ins.hole = holerel(2)
-        if not ins.hole then return false end
-      end
-    elseif b0 == 0xc3 and ins.len == 1 then
-      ins.term = true
-    elseif b0 == 0xff and ins.mn:match("^jmp%s+%*") then
-      ins.term = true
-    elseif b0 == 0x0f and b1 == 0x0b then
-      ins.term = true
-    elseif isj and not bmn:match("^call") then
-      return false  -- unknown branch shape
-    end
+    if not M.classify(ins, code) then return false end
     if ins.dst then
       ins.dst = byoff[ins.dst]
       if not ins.dst then return false end
@@ -299,7 +211,7 @@ local function relayout (st, insns, straight)
       b.fall = nil
     else
       b.fall = blocks[bi + 1] and bi + 1  -- nil: falls off the end
-      if not b.fall and not (last.mn:match("^call")) then return false end
+      if not b.fall and not last.call then return false end
     end
     for _, ins in ipairs(b.body) do
       if ins.dst then ins.dstb = bof[ins.dst] end
@@ -321,10 +233,7 @@ local function relayout (st, insns, straight)
   local slow = {}
   for bi, b in ipairs(blocks) do
     for _, ins in ipairs(b.body) do
-      local mn = ins.mn or ""
-      if mn:match("^call") or mn:match("^push") or mn:match("^ret") or
-         (ins.tail and ins.term) or
-         mn:match("^sub%s+%S+,%%rsp$") or
+      if ins.slow or (ins.tail and ins.term) or
          (ins.br == "jmp" and ins.hole and EXITS[ins.hole.id]) then
         slow[bi] = true
       end
@@ -347,7 +256,7 @@ local function relayout (st, insns, straight)
   for bi, b in ipairs(blocks) do
     for _, ins in ipairs(b.body) do
       if (ins.hole and not EXITS[ins.hole.id]) or
-         (ins.term and not (ins.mn or ""):match("^ret")) then
+         (ins.term and not ins.ret) then
         fastend[bi] = true
       end
     end
@@ -382,7 +291,8 @@ local function relayout (st, insns, straight)
         local last = b.body[#b.body]
         local d = last and last.br == "jcc" and not last.hole and last.dstb
         if d and not slow[d] and not placed[d] then
-          last.cc, last.dstb, b.fall = last.cc ~ 1, f, d
+          M.invert(last)
+          last.dstb, b.fall = f, d
           f = d
         else
           f = nil
@@ -417,10 +327,7 @@ local function relayout (st, insns, straight)
     local ins = e.ins
     if not ins then return 0 end
     if ins.br then
-      if ins.hole or blocks[ins.dstb].part ~= e.part or long[e] then
-        return ins.br == "jmp" and 5 or 6
-      end
-      return 2
+      return M.size(ins, ins.hole or blocks[ins.dstb].part ~= e.part or long[e])
     end
     return ins.len
   end
@@ -442,8 +349,9 @@ local function relayout (st, insns, straight)
         local ins = e.ins
         if ins and ins.br and not ins.hole and not long[e] and
            blocks[ins.dstb].part == p then
-          local d = addr[ins.dstb] - (e.addr + 2)
-          if d < -128 or d > 127 then long[e] = true; grew = true end
+          if not M.fits(ins, addr[ins.dstb] - e.addr) then
+            long[e] = true; grew = true
+          end
         end
       end
     end
@@ -458,20 +366,16 @@ local function relayout (st, insns, straight)
       if ins then
         local a = e.addr
         if ins.br then
-          local op = ins.br == "jmp" and "\xe9" or string.char(0x0f, 0x80 | ins.cc)
+          local here = not ins.hole and blocks[ins.dstb].part == p
+          local bytes, at, kind, add =
+            M.encode(ins, long[e] or not here, here and addr[ins.dstb] - a or nil)
+          out[#out + 1] = bytes
           if ins.hole then
-            out[#out + 1] = op .. "\0\0\0\0"
-            nrel[#nrel + 1] = { offset = a + #op, kind = "PC32", target = "HOLE",
-                                id = ins.hole.id, addend = -4 }
-          elseif blocks[ins.dstb].part ~= p then
-            out[#out + 1] = op .. "\0\0\0\0"
-            nrel[#nrel + 1] = { offset = a + #op, kind = "PC32", target = "LOCAL",
-                                id = "-4", addend = addr[ins.dstb] }
-          elseif long[e] then
-            out[#out + 1] = op .. string.pack("<i4", addr[ins.dstb] - (a + #op + 4))
-          else
-            local sop = ins.br == "jmp" and 0xeb or (0x70 | ins.cc)
-            out[#out + 1] = string.char(sop) .. string.pack("<i1", addr[ins.dstb] - (a + 2))
+            nrel[#nrel + 1] = { offset = a + at, kind = kind, target = "HOLE",
+                                id = ins.hole.id, addend = add }
+          elseif not here then
+            nrel[#nrel + 1] = { offset = a + at, kind = kind, target = "LOCAL",
+                                id = tostring(add), addend = addr[ins.dstb] }
           end
         else
           out[#out + 1] = code:sub(ins.s + 1, ins.s + ins.len)
@@ -566,7 +470,10 @@ local function extract (elf, set)
     end
   end
   -- stencils
-  local dis = disasm(path) or fail("%s: cannot run objdump -d", path)
+  local dis = {}
+  if M.instrs then
+    dis = M.instrs(path) or fail("%s: cannot disassemble", path)
+  end
   for _, sym in pairs(elf.syms) do
     local name = sym.name:match("^jit_st_([%w_]+)$")
     if name and sym.type == 2 and sym.shndx ~= 0 then
@@ -579,42 +486,28 @@ local function extract (elf, set)
              set.stencils[name].path)
       end
       local code = data:sub(sec.offset + 1, sec.offset + sec.size)
-      if code:sub(1, 4) == "\xf3\x0f\x1e\xfa" then
-        fail("%s: %s starts with endbr64 (use -fcf-protection=none)", path, sym.name)
-      end
+      local bad = M.badcode(code)
+      if bad then fail("%s: %s %s", path, sym.name, bad) end
       local st = { name = name, code = code, relocs = {}, path = path }
       for _, r in ipairs(elf.relas[sec.idx] or {}) do
-        local kind = RELTYPES[r.type] or
+        local kind = M.reltypes[r.type] or
           fail("%s: %s: unsupported relocation type %d at +0x%x (symbol %s)",
                path, sym.name, r.type, r.offset, r.sym.name)
         local s = r.sym
         local rec = { offset = r.offset, kind = kind, addend = r.addend }
+        local function check (cls)
+          local msg = M.check(cls, kind, r.addend)
+          if msg then
+            fail("%s: %s+0x%x: %s used with %s: %s", path, sym.name, r.offset,
+                 s.name, kind, msg)
+          end
+        end
         local hole = s.name:match("^_JIT_(.*)$")
         if hole then
           local h = HOLEIDX[hole] or
             fail("%s: %s: unknown hole _JIT_%s (see ljit_stencil.h)", path, sym.name, hole)
           rec.target, rec.id = "HOLE", "JIT_HOLE_" .. hole
-          if h.cls == "code" then
-            if kind ~= "PC32" and kind ~= "ABS64" then
-              fail("%s: %s: code hole %s used with %s", path, sym.name, hole, kind)
-            end
-          elseif h.cls == "data" then
-            if kind ~= "PC32" then
-              fail("%s: %s: data hole %s used with %s (only RIP-relative; use JIT_DADDR)",
-                   path, sym.name, hole, kind)
-            end
-          elseif kind == "PC32" then
-            fail("%s: %s: value hole %s used PC-relatively", path, sym.name, hole)
-          elseif h.cls == "u64" and kind ~= "ABS64" then
-            fail("%s: %s: 64-bit hole %s got %s (use JIT_U64)", path, sym.name, hole, kind)
-          elseif h.cls == "s32" and kind ~= "ABS32S" then
-            fail("%s: %s: signed hole %s got %s (use JIT_S32)", path, sym.name, hole, kind)
-          elseif h.cls == "u32" and kind == "ABS64" then
-            fail("%s: %s: u32 hole %s got %s", path, sym.name, hole, kind)
-          elseif h.cls == "u32" and kind == "ABS32" and r.addend < 0 then
-            fail("%s: %s: hole %s%d in zero-extending reloc (use JIT_S32)",
-                 path, sym.name, hole, r.addend)
-          end
+          check(h.cls)
         elseif s.name:match("^jit_st_") then
           fail("%s: %s references stencil %s (use code holes; -fno-ipa-icf)",
                path, sym.name, s.name)
@@ -622,10 +515,7 @@ local function extract (elf, set)
           if s.shndx == sec.idx then
             rec.target, rec.id, rec.addend = "SELF", "0", s.value + r.addend
           elseif robase[s.shndx] then
-            if kind ~= "PC32" then
-              fail("%s: %s: absolute %s reference to rodata '%s'",
-                   path, sym.name, kind, secs[s.shndx].name)
-            end
+            check("rodata")
             rec.target, rec.id = "RODATA", "0"
             rec.addend = robase[s.shndx] + s.value + r.addend
           else
@@ -638,10 +528,7 @@ local function extract (elf, set)
                  .. "(helpers are luaJ_h_* or Lua core luaX_* internals)",
                  path, sym.name, s.name)
           end
-          if kind ~= "PC32" then
-            fail("%s: %s: external symbol %s used with %s (only rel32 calls or "
-                 .. "RIP-relative access)", path, sym.name, s.name, kind)
-          end
+          check("func")
           set.helpers[s.name] = true
           rec.target, rec.id = "HELPER", "JIT_HELPER_" .. s.name
         end
@@ -649,18 +536,17 @@ local function extract (elf, set)
       end
       table.sort(st.relocs, function (a, b) return a.offset < b.offset end)
       if not relayout(st, dis[sec.name], straight[name]) then
-        if straight[name] then fail("%s: straight stencil %s cannot be re-laid out", path, sym.name) end
+        if straight[name] and M.instrs then
+          fail("%s: straight stencil %s cannot be re-laid out", path, sym.name)
+        end
         st.code, st.relocs, st.hsize = code, { table.unpack(st.relocs) }, #code
       end
       code = st.code
-      -- trailing 'jmp rel32' (of the main part) to a code hole: strippable
+      -- final jump (of the main part) to a code hole: strippable
       -- when it targets the next emitted code
       local n = st.hsize
       for _, r in ipairs(st.relocs) do
-        if r.offset == n - 4 and r.target == "HOLE" and r.kind == "PC32" and
-           r.addend == -4 and code:byte(n - 4) == 0xe9 then
-          st.tail = r.id
-        end
+        if r.target == "HOLE" and M.tail(code, n, r) then st.tail = r.id end
       end
       set.stencils[name] = st
       straight[name] = nil

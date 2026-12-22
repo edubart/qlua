@@ -2790,7 +2790,7 @@ static unsigned char *finish (TR *R) {
     item->size = st->size;
     if (st->tail_hole >= 0) {
       Ref *rr = holeref(item, st->tail_hole);
-      if (rr != NULL && resolveitem(R, it, *rr) == it + 1) item->size -= 5;
+      if (rr != NULL && resolveitem(R, it, *rr) == it + 1) item->size -= JIT_ARCH_JUMPSIZE;
     }
     codesize += item->size;
   }
@@ -2851,7 +2851,7 @@ static unsigned char *finish (TR *R) {
     }
   }
   if (total > poolsize + codesize)
-    memset(code + codesize, 0xcc, total - poolsize - codesize);
+    memset(code + codesize, JIT_ARCH_PAD, total - poolsize - codesize);
   if (!luaJ_codeseal(R->L, blk, total)) { R->why = "seal"; return NULL; }
   R->v->code = blk; R->v->size = total;
   luaJ_dumpregion(R->L, "t2", blk, total, R->p, R->h);

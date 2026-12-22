@@ -22,7 +22,7 @@
 
 
 /*
-** Normal-ABI (SysV) helpers called by stencils are named luaJ_h_* and
+** Normal-ABI helpers called by stencils are named luaJ_h_* and
 ** defined in ljit_r_<fam>.c with LUAJ_HELPER (slow paths also with
 ** LUAJ_COLD, so GCC moves the calling path of the stencil to its cold
 ** fragment).  They are global hidden symbols, because the generated
@@ -38,7 +38,7 @@ LUAJ_HELPER l_noret luaJ_h_assertfail (int line) LUAJ_COLD;
 #endif
 
 /* a continuation in compiled code (stencil signature, see ljit_stencil.h) */
-typedef __attribute__((preserve_none)) uintptr_t (*JitCont) (
+typedef JIT_PN uintptr_t (*JitCont) (
     lua_State *L, CallInfo *ci, StkId base);
 
 /* other functions shared between JIT files (never static, see above) */
@@ -172,9 +172,6 @@ LUAJ_FUNC void luaJ_mutate_init (void);
 /* u32 slots per pc behind data hole NCACHE (per-site inline caches) */
 #define JIT_NCACHE_N	4
 
-/* relocation kinds (what to write; implemented by the backend) */
-enum { JIT_R_ABS64, JIT_R_ABS32, JIT_R_ABS32S, JIT_R_PC32 };
-
 /* what a relocation refers to */
 /* JIT_T_LOCAL: a place in the stencil's own code (main part, then cold
    part); 'addend' is its offset in the stencil image, 'id' the bias */
@@ -186,7 +183,7 @@ enum { JIT_HC_CODE, JIT_HC_U32, JIT_HC_S32, JIT_HC_U64, JIT_HC_DATA };
 /* 8 bytes; ljitgen checks that every value fits */
 typedef struct JitReloc {
   uint16_t offset;   /* within the stencil's code */
-  uint8_t kind;      /* JIT_R_* */
+  uint8_t kind;      /* JIT_R_*: what to write (backend) */
   uint8_t target;    /* JIT_T_* */
   int16_t id;        /* hole id (JIT_HOLE_*) or helper id (JIT_HELPER_*) */
   int16_t addend;    /* ELF addend, or offset into SELF/RODATA */
@@ -198,7 +195,7 @@ typedef struct JitStencil {
   const JitReloc *rel;
   uint32_t size;
   uint16_t nrel;
-  int16_t tail_hole;   /* code hole of a final 'jmp rel32' (5 bytes), or -1 */
+  int16_t tail_hole;   /* code hole of a final jump (JIT_ARCH_JUMPSIZE), or -1 */
   uint32_t csize;      /* cold part: 'csize' bytes after the main 'size' ones,
                           placed after the function's hot code */
 } JitStencil;

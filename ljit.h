@@ -4,7 +4,7 @@
 ** See Copyright Notice in lua.h
 **
 ** Without LUA_USE_JIT (makefile 'JIT=0', a failed toolchain probe, C++
-** builds, non-x86_64 hosts) this header declares nothing, and every use
+** builds, other machines) this header declares nothing, and every use
 ** of it in the core sits inside '#if defined(LUA_USE_JIT)', so the core
 ** is the stock interpreter.
 **
@@ -110,19 +110,25 @@
 
 /*
 ** The makefile defines LUA_USE_JIT only after probing the toolchain (GCC
-** on x86_64 Linux).  The JIT also needs the C longjmp error mechanism:
+** on Linux, x86_64 or arm64).  The JIT also needs the C longjmp error mechanism:
 ** compiled code has no unwind information.  Stencils work on 64-bit
 ** integers and doubles.
 */
 #if defined(__cplusplus) || defined(LUAI_THROW) || !defined(__GNUC__) || \
-    defined(__clang__) || !defined(__x86_64__)
-#error "the JIT needs GCC on x86_64, compiling C with longjmp errors (build with JIT=0)"
+    defined(__clang__)
+#error "the JIT needs GCC, compiling C with longjmp errors (build with JIT=0)"
 #endif
 #if LUA_INT_TYPE == LUA_INT_INT || LUA_FLOAT_TYPE != LUA_FLOAT_DOUBLE
 #error "the JIT needs 64-bit integers and doubles (build with JIT=0)"
 #endif
 
 #include <stdint.h>
+
+#if defined(__x86_64__)
+#include "ljit_x86_64.h"
+#else
+#error "no JIT backend for this machine (build with JIT=0)"
+#endif
 
 #include "ljit_numop.h"	/* float '+' and '*' keep their operand order */
 

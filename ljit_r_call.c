@@ -31,15 +31,15 @@
 #include "ljit_stencils.h"
 
 
-LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_tailslow (
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tailslow (
     lua_State *L, CallInfo *ci, StkId base, StkId ra, int b, int ck);
 LUAJ_HELPER void luaJ_h_return (lua_State *L, CallInfo *ci, StkId ra,
                                 int n, int nparams1, int k);
 LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
-LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_rethook (
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_rethook (
     lua_State *L, CallInfo *ci, StkId base, StkId ra, int n) LUAJ_COLD;
 LUAJ_FUNC int luaJ_select_intr (JitCtx *J, int pc);  /* ljit_r_intr.c */
-LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_callslow (
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (
     lua_State *L, CallInfo *ci, StkId base, StkId ra, int nresults,
     void *post);
 
@@ -88,7 +88,7 @@ static int coyield (lua_State *L, CallInfo *ci, StkId func, int nresults) {
 /*
 ** Slow path of OP_CALL (C functions, __call, uncompiled callees, stack
 ** or CallInfo growth), TAIL-called by the CALL stencils with their own
-** signature (preserve_none: L, ci, base in r12, r13, r14), so that the
+** signature (JIT_PN: L, ci, base in registers), so that the
 ** stencils' fast path needs no stack frame.  L->top and savedpc are
 ** already set.  A C function is done: poll the trap and continue at the
 ** CALL's POST companion 'post' with base = R[A] + 1 (CALL__post).
@@ -126,7 +126,7 @@ uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
 
 /*
 ** OP_TAILCALL (lvm.c) slow path, TAIL-called by the TAILCALL stencils
-** (preserve_none, see 'luaJ_h_callslow'); savedpc and L->top already set,
+** (JIT_PN, see 'luaJ_h_callslow'); savedpc and L->top already set,
 ** 'b' is the number of arguments + 1; 'ck' is C | k << 8 (six
 ** arguments at most: GCC passes no more in registers).  A Lua callee
 ** (its frame replaced 'ci') continues at its prologue (or the driver

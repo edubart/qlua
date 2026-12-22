@@ -130,10 +130,9 @@
 ** =======================================================
 */
 
-#define JIT_PN		__attribute__((preserve_none))
 #define JIT_MUSTTAIL	__attribute__((musttail))
 
-/* tier 1: L = r12, ci = r13, base = r14 (x86-64, GCC preserve_none) */
+/* tier 1: three registers (JIT_PN, of the backend) */
 #define JIT_PARAMS	lua_State *L, CallInfo *ci, StkId base
 #define JIT_ARGS	L, ci, base
 
@@ -179,7 +178,7 @@ typedef JIT_PN uintptr_t (*JitFn) (JIT_PARAMS);
 #define JIT_DECL_HOLE(h)	extern char _JIT_##h[] __attribute__((weak))
 /* code holes: continuations with the stencil signature */
 #define JIT_DECL_CODE(h)	extern JIT_PN uintptr_t _JIT_##h (JIT_PARAMS)
-/* data holes: objects in the function's RW data block, RIP-relative */
+/* data holes: objects in the function's RW data block, PC-relative */
 #define JIT_DECL_DATA(h,T)  \
 	extern T _JIT_##h __attribute__((weak, visibility("hidden")))
 
@@ -221,48 +220,26 @@ typedef uint32_t JitNCache[JIT_NCACHE_N];
 JIT_DECL_DATA(NCACHE, JitNCache);
 
 
-#if defined(__x86_64__)
+/*
+** Values of holes; the backend (ljit_x86_64.h, ljit_arm64.h) defines:
+**   JIT_U32(h)     a value in [0, 2^31)
+**   JIT_S32(h)     any int32, sign-extended
+**   JIT_U64(h)     an address (PC0, PC1, T2REF, CFN)
+**   JIT_ADDR(h)    address of code hole 'h' as a value
+**   JIT_DADDR(h)   address of data hole 'h' as a value
+**   JIT_FNADDR(f)  address of external function 'f' as a value
+**   JIT_PLUS(p,h)  pointer 'p' + a byte offset in [0, 4096)
+**   JIT_PLUSOPAQUE(p,h)  the same, but GCC cannot see what it computes
+**   JIT_ISNZ(m)    is the field 'm' in memory not zero?
+*/
 
-/* u32: value in [0, 2^31); GCC folds it into imm32/disp32 */
-#define JIT_U32(h)	((uintptr_t)_JIT_##h)
-/* s32: any int32; 'movq $imm32' is sign-extending (R_X86_64_32S only) */
-#define JIT_S32(h)	({ int64_t v_;  \
-	__asm__("movq $%c1, %0" : "=r"(v_) : "i"(_JIT_##h)); v_; })
-/* u64: any 64-bit value (movabs, R_X86_64_64) */
-#define JIT_U64(h)	({ uint64_t v_;  \
-	__asm__("movabs $%c1, %0" : "=r"(v_) : "i"(_JIT_##h)); v_; })
-/* address of code hole 'h' as a value (RIP-relative lea) */
-#define JIT_ADDR(h)	({ void *v_;  \
-	__asm__("leaq %c1(%%rip), %0" : "=r"(v_) : "i"(_JIT_##h)); v_; })
-/* address of external function 'f' as a value */
-#define JIT_FNADDR(f)	({ void *v_;  \
-	__asm__("leaq %c1(%%rip), %0" : "=r"(v_) : "i"(f)); v_; })
-/* address of data hole 'h' as a value (never let GCC materialize it:
-   in the small code model it would use an absolute imm32) */
-#define JIT_DADDR(h)	({ __typeof__(&_JIT_##h) v_;  \
-	__asm__("leaq %c1(%%rip), %0" : "=r"(v_) : "i"(&_JIT_##h)); v_; })
-
-/* is the field 'm' in memory not zero?  (one fused compare and branch; GCC
-   loads it into a register first) */
-#define JIT_ISNZ(m)	({ int f_;  \
-	__asm__("cmp%z1 $0, %1" : "=@ccne"(f_) : "m"(m)); f_; })
-/* 'if (c-- != 0) goto l' for an integer register */
-#define JIT_DECJNZ(c,l)  \
-	__asm__ goto("subq $1, %0; jnc %l[" #l "]" : "+r"(c) : : "cc" : l)
-
-#else
-#error "no JIT hole accessors for this architecture"
-#endif
-
-/* the same slot, computed by an opaque 'lea': use it on slow paths only,
-   so that GCC does not keep the slot address in a register on the hot
-   path (where loads and stores use base+disp32 directly) */
-#define JIT_SLOWSLOT(h)	({ StkId p_;  \
-	__asm__("leaq %c1(%2), %0" : "=r"(p_) : "i"(_JIT_##h), "r"(base));  \
-	p_; })
 /* stack slot whose byte offset from 'base' is the value of hole 'h' */
-#define JIT_SLOT(h)	((StkId)((char *)base + JIT_U32(h)))
-/* data hole 'h' as an lvalue (accessed RIP-relative) */
+#define JIT_SLOT(h)	((StkId)JIT_PLUS(base, h))
+/* the same slot, computed opaquely: use it on slow paths only, so that GCC
+   does not keep the slot address in a register on the hot path (where
+   loads and stores may contain the offset) */
+#define JIT_SLOWSLOT(h)	((StkId)JIT_PLUSOPAQUE(base, h))
+/* data hole 'h' as an lvalue */
 #define JIT_DATA(h)	(_JIT_##h)
 
 /* }====================================================== */
@@ -294,7 +271,7 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 /* the running Lua closure (base = ci->func.p + 1 always, I4) and its
    upvalue B (one load fewer than through 'ci', no index register) */
 #define JIT_CL()	clLvalue(s2v(base - 1))
-#define JIT_UPVAL()	(*(UpVal **)((char *)JIT_CL() + JIT_U32(UVB)))
+#define JIT_UPVAL()	(*(UpVal **)JIT_PLUS(JIT_CL(), UVB))
 /* reload 'base' after any helper that can move the stack (I4) */
 #define JIT_RELOADBASE()	(base = ci->func.p + 1)
 
