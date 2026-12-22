@@ -127,8 +127,10 @@ JIT_CFLAGS= -DLUA_USE_JIT
 JIT_O:= ljit.o $(patsubst %.c,%.o,$(wildcard ljit_r_*.c))
 JIT_S_O:= $(patsubst %.c,%.base.o,$(wildcard ljit_s_*.c))
 ifeq ($(LTO)/$(TESTS),1/)
-LTO_CFLAGS= -O3 -flto=auto -ffat-lto-objects
-LTO_LDFLAGS= -flto=auto
+# (more inlining than by default: 1% fewer cycles for 106 KB)
+LTO_INLINE= --param=inline-unit-growth=80
+LTO_CFLAGS= -O3 -flto=auto -ffat-lto-objects $(LTO_INLINE)
+LTO_LDFLAGS= -flto=auto $(LTO_INLINE)
 # ljit.c declares the functions that stencils call as data under their
 # assembler names, which LTO rejects as conflicting declarations.
 ljit.o: override CFLAGS+= -fno-lto
