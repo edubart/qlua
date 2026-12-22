@@ -20,10 +20,10 @@
 ** only done when one of the two slots changes, and uses of the copy use
 ** its source.  The analysis only chooses states; every edge is made true
 ** by explicit code (stores, guarded loads, tag checks), so its heuristics
-** cannot make the code wrong.  A pc may have up to TR_MAXVER versions: two
-** that differ in the types of live numbers, and, in an inner loop, one for
-** all iterations but the first, which starts with everything the end of
-** the loop knows (types and functions checked, dead values in registers).
+** cannot make the code wrong.  A pc of an inner loop may have two nodes: one
+** for the first iteration, one for the others, which start with everything
+** the end of the loop knows (types and functions checked, a sum that is a
+** float by now, dead values in registers).
 **
 ** Passes: ANT (backward, per pc: slots used as a number before the next
 ** bridge or definition), ANALYZE (forward to a fixpoint), MARK (final
@@ -76,8 +76,6 @@ LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);
 #define TY_NUM	4	/* guess: a number, sometimes INT and sometimes FLT */
 #define ST_REG	4
 #define ST_DIRTY	8
-#define ST_NUM	16	/* state: in memory, INT or FLT as far as known (two
-			   types where paths meet): a guess, its use checks */
 #define ST_COPY	32	/* state: has the value of slot (or upvalue) SRC; dirty:
 			   not copied yet */
 #define ST_FUN	64	/* state, in memory: number SRC is a context: a closure
@@ -93,12 +91,11 @@ LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);
 #define FN_ANY	255
 #define TYPE(x)	((x) & 3)
 typedef unsigned short State;
-#define ISNUM(v)	((v) == ST_NUM || TYPE(v) == TY_INT || TYPE(v) == TY_FLT)
 
 #define TR_MAXPC	1200	/* longest region (instructions) */
 #define TR_MAXNODES	3000
-#define TR_MAXVER	3	/* nodes per pc: int and float accumulators, and the
-				   loop after its first iteration */
+#define TR_MAXVER	2	/* nodes per pc: the usual one, and that of an inner
+				   loop after its first iteration ('steady') */
 #define TR_MINGAIN	30	/* cost rule: percent of the executed instructions
 				   that must hit a register */
 #define NIREG	5
@@ -1026,8 +1023,7 @@ static int settled (const State *s, int k) {
   int v = s[k];
   if (v & ST_COPY) {
     int f = s[SRC(v)];
-    return (f & ST_REG) ? (TYPE(f) | ST_REG | (v & ST_DIRTY)) :
-           (f == ST_NUM) ? f : TYPE(f);
+    return (f & ST_REG) ? (TYPE(f) | ST_REG | (v & ST_DIRTY)) : TYPE(f);
   }
   return (v & ST_FUN) ? 0 : v;
 }
@@ -1036,13 +1032,7 @@ static int settled (const State *s, int k) {
    edge and 'o' on the others; 'w': what the code after N asks for */
 static int meet (TR *R, TNode *N, int k, int v, int o, int w,
                  unsigned char *forced) {
-  if (*forced && o == ST_NUM)  /* (a third edge may bring no number) */
-    return (ISNUM(v) || luaJ_mutated("t2.meet.num")) ? o : 0;
   if (*forced || v == o) return o;
-  if (ISNUM(v) && ISNUM(o) && k < R->nr &&
-      (v == ST_NUM || o == ST_NUM || TYPE(v) != TYPE(o))) {
-    *forced = 1; return ST_NUM;
-  }
   if (TYPE(v) && TYPE(o) && TYPE(v) != TYPE(o)) {
     *forced = 1;
     return luaJ_mutated("t2.meet.type") ? o : 0;
@@ -1129,54 +1119,33 @@ static void factsafter (TR *R) {
 }
 
 /* does the state 's' at a back-edge know more than node 'n', the loop's
-   start: values not stored yet, types, functions, facts? */
+   start: values not stored yet, other types of numbers, functions, facts? */
 static int knowsmore (TR *R, const State *s, int n) {
   const State *d = IN(R, n);
+  const unsigned char *A = AIN(R, R->nodes[n].pc);
   int k;
-  for (k = 0; k < R->nr; k++)
+  for (k = 0; k < R->nr; k++) {
+    int x = TYPE(settled(d, k)), y = TYPE(settled(s, k));
     if (((s[k] & ST_DIRTY) && !(d[k] & ST_DIRTY)) ||
+        ((A[k] & W_NUM) && x && y && x != y) ||
         (s[k] != d[k] && (s[k] & ST_FUN)) ||
         (R->facts[k] & ~R->nodes[n].facts[k])) return 1;
+  }
   return 0;
 }
 
-/* the node of 'tpc' for state 's'.  The first iteration of an inner loop
-   has its own nodes when the others start with more in registers; and there
-   is another node when a live number has the other type ('local s = 0;
-   for ... s = s + x end') */
+/* the node of 'tpc' for state 's' */
 static int route (TR *R, int tpc, const State *s) {
-  int *v = &R->vers[(tpc - R->h) * TR_MAXVER];
-  int k, i, best = -1, bc = 1 << 30, steady = -1, pc = R->nodes[R->n].pc;
-  for (k = 0; k < TR_MAXVER && v[k] >= 0; k++) {
-    const State *d = IN(R, v[k]);
-    const unsigned char *A = AIN(R, tpc);
-    int c = 0;
-    if (R->nodes[v[k]].steady) { steady = v[k]; continue; }
-    for (i = 0; i < R->nr; i++)
-      if (A[i] & W_NUM) {
-        int x = settled(d, i), y = settled(s, i);
-        if (ISNUM(x) && ISNUM(y) && TYPE(x) && TYPE(y) && TYPE(x) != TYPE(y))
-          c++;
-      }
-    if (c < bc) { bc = c; best = v[k]; }
+  int *v = &R->vers[(tpc - R->h) * TR_MAXVER], h = R->loop[tpc];
+  if (h >= 0 && h == R->loop[R->nodes[R->n].pc] &&
+      (tpc == h || R->nodes[R->n].steady)) {  /* (only its end jumps to 'h') */
+    if (v[1] < 0 && R->mode == M_ANALYZE &&
+        (tpc != h || v[0] < 0 || knowsmore(R, s, v[0])) &&
+        newnode(R, tpc, 1) >= 0) R->nodes[v[1]].steady = 1;
+    if (v[1] >= 0) return v[1];
   }
-  if (R->loop[tpc] >= 0 && R->loop[pc] == R->loop[tpc]) {
-    int back = (tpc == R->loop[tpc]);  /* (only its end jumps there) */
-    if (back || R->nodes[R->n].steady) {
-      if (steady >= 0) return steady;
-      if (R->mode == M_ANALYZE && k < TR_MAXVER &&
-          (!back || best < 0 || bc > 0 || knowsmore(R, s, best))) {
-        int n = newnode(R, tpc, k);
-        if (n >= 0) { R->nodes[n].steady = 1; return n; }
-      }
-    }
-  }
-  if (bc > 0 && R->mode == M_ANALYZE && k < TR_MAXVER - (R->loop[tpc] >= 0 &&
-                                                         steady < 0)) {
-    int n = newnode(R, tpc, k);
-    if (n >= 0) return n;
-  }
-  return best >= 0 ? best : steady;
+  return (v[0] >= 0 || v[1] >= 0 || R->mode != M_ANALYZE) ?
+         (v[0] >= 0 ? v[0] : v[1]) : newnode(R, tpc, 0);
 }
 
 static int webfind (TR *R, int x) {
@@ -1339,7 +1308,6 @@ static int fixup (TR *R, int m) {
   for (s = 0; s < R->ns; s++) {
     int f = R->cur[s], t = d[s];
     if (t == 0) { R->cur[s] = 0; continue; }
-    if (t == ST_NUM) { R->cur[s] = ST_NUM; continue; }
     if (t == FUNOF(FN_ANY) && s >= R->nr) {
       if (!(f & (ST_REG | ST_FUN)) &&
           !guarditem(R, upvitem(R, JIT_ST_tr_upok, s), tpc, s, 1)) return 0;
@@ -2050,7 +2018,7 @@ static int compare (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
 /* the type an operand has or would be guessed to have */
 static int peekn (TR *R, int s) {
   int c = R->cur[srcof(R, s)], ty = TYPE(c);
-  return ty ? ty : c == ST_NUM ? TY_NUM : guessn(R, R->pc, s);
+  return ty ? ty : guessn(R, R->pc, s);
 }
 static int peek (TR *R, int s) {
   int ty = peekn(R, s);
@@ -2138,11 +2106,8 @@ static int items (TR *R, int pc, int b, int c, int check) {
     if (!check || i == MAXFACTS || R->nodes[R->n].steady ||
         (!R->r->fun && h == R->h) || findfb(R, pc, b, 2) != NULL ||
         (TYPE(st) != TY_TAB && (TYPE(st) || !guesstab(R, pc, b)))) return -1;
-    for (k = 0; k < TR_MAXVER; k++) {  /* do the other iterations use it? */
-      int m = R->vers[(h - R->h) * TR_MAXVER + k];
-      used |= (m >= 0 && R->nodes[m].steady && (R->nodes[m].facts[s] >> i & 1));
-    }
-    if (!used) return -1;
+    k = R->vers[(h - R->h) * TR_MAXVER + 1];  /* do the others use it? */
+    if (!used && (k < 0 || !(R->nodes[k].facts[s] >> i & 1))) return -1;
     if (!flush1(R, s) || !flush1(R, l) || !flush1(R, l + 1)) return -2;
     if (R->mode == M_EMIT) {
       Opnd x;
@@ -2577,12 +2542,8 @@ static int lower (TR *R, int n) {
   R->n = n; R->pc = pc; R->pop = 0;
   R->nodes[n].nsucc = 0;
   R->w = R->weight[pc - R->h];
-  if (R->loop[pc] >= 0 && !R->nodes[n].steady) {  /* first iteration only? */
-    const int *v = &R->vers[(pc - R->h) * TR_MAXVER];
-    int k;
-    for (k = 0; k < TR_MAXVER; k++)
-      if (v[k] >= 0 && R->nodes[v[k]].steady) R->w = (R->w + 7) / 8;
-  }
+  if (!R->nodes[n].steady && R->vers[(pc - R->h) * TR_MAXVER + 1] >= 0)
+    R->w = (R->w + 7) / 8;  /* first iteration only */
   memcpy(R->cur, IN(R, n), (size_t)R->ns * sizeof(State));
   memcpy(R->facts, R->nodes[n].facts, (size_t)R->ns * sizeof(Facts));
   if (R->mode == M_EMIT) {
