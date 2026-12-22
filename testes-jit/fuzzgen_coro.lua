@@ -181,6 +181,7 @@ local function drive(co, n, x)
     if status(co) == "dead" then break end
     if fuel <= 0 then break end
     x = r[2]; if math.type(x) ~= "integer" then x = q end
+    if q % 5 == 3 then x = x + 0.0 elseif q % 11 == 7 then x = nil end
   end
 end
 -- the C API around compiled frames (corohost.c); without that host these
@@ -213,6 +214,7 @@ local function sub(ctx, t)
   c.vars = table.move(ctx.vars, 1, #ctx.vars, 1, {})
   c.fl = table.move(ctx.fl, 1, #ctx.fl, 1, {})
   c.ro = table.move(ctx.ro, 1, #ctx.ro, 1, {})
+  c.lfn = table.move(ctx.lfn, 1, #ctx.lfn, 1, {})
   for k, v in pairs(t or {}) do c[k] = v end
   return c
 end
@@ -277,6 +279,29 @@ stat(NUMERIC and 30 or 8, function(ctx)
       ("%s = lf3(A, %s %% 8 + 1) & 0xffff"):format(v, iv(ctx)),
     })
   end
+end)
+stat(NUMERIC and 9 or 3, function(ctx)     -- integer <-> float (never a float with a fraction)
+  local v = pick(ctx.vars)
+  w("%s", pick{
+    ("if %s then %s = %s + 0.0 end"):format(cond(), v, v),
+    ("if %s then %s = math.tointeger(%s) or 1 end"):format(cond(3), v, v),
+    ("if %s then A[%s %% 8 + 1] = %s end"):format(cond(12), iv(ctx), pick{"4.0", "nil", '"5"', "M", "2"}),
+    ("%s = %s // 1 | 0"):format(v, v),
+    ("if %s then %s = %s end"):format(cond(20), v, pick{'"9"', "nil", "M", "{}"}),
+  })
+end)
+stat(NUMERIC and 10 or 4, function(ctx)    -- a small local function over the frame's variables
+  local n, v, u = new("g"), pick(ctx.vars), pick(ctx.vars)
+  if #ctx.lfn > 0 and R(3) > 1 then
+    w("%s = %s(%s)", v, pick(ctx.lfn), iv(ctx)); return
+  end
+  w("local function %s(d) %s end", n, pick{
+    ("%s = %s + d; return %s"):format(v, v, v), ("return %s * 2 + d"):format(v),
+    ("%s = (%s + d) & 0xffff; %s = %s; return d"):format(v, u, u, v),
+    ("if d %% 5 == 4 then %s = %s - 1; return %s end return d + %s"):format(v, v, v, u),
+    ("local t = %s; %s = %s; return t + d"):format(v, v, u)})
+  ctx.lfn[#ctx.lfn + 1] = n
+  w("for j = 1, %d do %s = %s + %s(j) & 0xffffff end", R(3, 25), u, u, n)
 end)
 stat(8, function(ctx) local a = vals(ctx)
   w('ev("%s"%s)', new("p"), a ~= "" and ", " .. a or "") end)
@@ -366,6 +391,7 @@ stat(12, function(ctx)
     ("if isyieldable() then %s = %s + (math.tointeger(yield(%s)) or 0) end"):format(v, v, iv(ctx)),
     ("if %s then yield(%s) end"):format(cond(), iv(ctx)),
     ("local a, b = Y(%s, 2); ev('ab', a, b)"):format(iv(ctx)),
+    ("%s = yield(%s) or %s"):format(v, v, iv(ctx)),
     ("if %s then for a in yield, %s do ev('ty', a) if %s then break end end end"):format(cond(), iv(ctx), "rnd(2) == 0"),
   }:gsub("local a, b = (.*)", "do local a, b = %1 end")) end)
 stat(6, function(ctx)    -- metamethods
@@ -479,7 +505,7 @@ for f = 1, nf do
   w("if fuel <= 0 then return end")
   w("local x, y, f, g = 1, %d, 0.5, 2.0", R(9))
   w("if math.type(a) ~= 'integer' then a = 2 end")
-  local ctx = {vars = {"x", "y"}, fl = {"f", "g"}, ro = {"a"}, loop = false, cont = false, fn = f, va = va}
+  local ctx = {vars = {"x", "y"}, fl = {"f", "g"}, ro = {"a"}, lfn = {}, loop = false, cont = false, fn = f, va = va}
   block(ctx, 99)
   w("ev('end%d', x, y, f, g, a)", f)
   if R(2) == 1 then w("return %s", R(2) == 1 and "x, y" or call(ctx)) end
