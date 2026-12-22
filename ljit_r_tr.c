@@ -1663,6 +1663,8 @@ static int rwof (TR *R, int pc, RW *rw) {
                       push of the C function above the arguments) */
       if (b == 0) return 0;
       RD(a); rw->r[0].hi = a + b - 1; WR(a); WR(a + b); WR(a + b + 1);
+      if (a + b < R->nr) RD(a + b);  /* (some write neither: keep them) */
+      if (a + b + 1 < R->nr) RD(a + b + 1);
       break;
     default: return 0;
   }
