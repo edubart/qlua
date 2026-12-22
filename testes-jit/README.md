@@ -21,7 +21,8 @@ if that is missing, check.sh builds it with `bench/build-engines.sh`.
 
 Modes: `off` LUA_JIT=0, `def` default threshold, `thr0` LUA_JIT_THRESHOLD=0 (both tiers compile at
 once: LUA_JIT_THRESHOLD is also what tier 2 counts to before it compiles a region, and before a
-failing guard makes it compile one again), `rN` thr0+LUA_JIT_T2REGS=N,
+failing guard makes it compile one again), `rN` thr0+LUA_JIT_T2REGS=N
+(at most N registers per class; builds with lua_assert and the config `check` only),
 `exit` thr0+LUA_JIT_STRESS=exit, `tN` LUA_JIT_THRESHOLD=N.
 
 Steps (quick / `--full`):
@@ -43,8 +44,7 @@ Self-check of regions (`ljit_r_trck.h`; builds with lua_assert, and the config `
 replayed with a model of registers and slots taken from what the stencils do,
 not from the states of the compiler, and compared with what the bytecode
 means: operands, results, in-states of the nodes, memory and frames at every
-exit.  It aborts with `tier-2 check: ...`; `LUA_JIT_T2DEBUG=2` adds the
-region.  A program need not take the wrong path, or print anything wrong, to
+exit.  It aborts with `tier-2 check: ...`; it lists the region.  A program need not take the wrong path, or print anything wrong, to
 be caught.  It cannot see what is decided when the code runs (tests inside
 stencils, the values an upvalue or a table has), the order of the operands of
 a commutative float operation (NaNs), a rejected or badly chosen region, or
@@ -66,7 +66,7 @@ line prints its rerun command.
   The program and the outputs of a failing seed stay in `.build/fuzz[-NAME]/`.
   Stability filter: the reference runs `FUZZ_REFRUNS` times (default 3), and stock Lua draws a new string-hash seed (time and ASLR) in every process.
   A seed whose reference outputs differ is no failure by itself: it is RARE if stock also prints, in up to `FUZZ_RECHECK` runs, what each mode printed, and FAILED otherwise (as when its program prints an address, a generator bug). UNSTABLE is only reported without stock or with `--mode none`.
-  Before a DIFF is reported, stock runs up to `FUZZ_RECHECK` (4000; 150 with `--mutate`) more times, for 60 s at most: a seed is RARE, which is no failure, when one of them prints exactly what the mode printed (a variant of stock that shows in a few runs out of a thousand; its other modes are still compared). So a FAILED seed printed what stock never did.
+  Before a DIFF is reported, stock runs up to `FUZZ_RECHECK` (4000) more times, for 60 s at most: a seed is RARE, which is no failure, when one of them prints exactly what the mode printed (a variant of stock that shows in a few runs out of a thousand; its other modes are still compared). So a FAILED seed printed what stock never did.
   So a FAILED line (DIFF or TIMEOUT) means that the engine differs from the reference. `--mode none` runs only the reference runs (checks a generator for stability, fast).
   Rules for generators (all follow them): print no address (`tostring` of a table or function, error messages with `0x...` unless stripped), no `pairs`/`next` order, no `#t` of a table that may have holes (stock Lua 5.5 picks the border with the per-process seed, `hash_search` in ltable.c: print whether the result is a border instead, as fuzzgen_table's `OL`, fuzzgen_spec's `LEN` and fuzzgen_t2's `BORDER` do), nothing that depends on time or on when the GC runs (`collectgarbage("count")`, `__gc` order, weak tables).
   The t2 generator (`fuzzgen_t2.lua`) writes functions with numeric loops and nests, called 40 times with argument, upvalue and table types that change between calls, and leaf functions called from the loops, which are inlined or not. Two seeds in three compare dead stack slots.
@@ -130,7 +130,7 @@ header); `FUZZSPEC_ONLY=a,b` restricts the features when reducing a failure.
 
 ## Machine-code verifiers
 
-- `stencilcheck.lua HEADER.h base:OBJ.o ...` proves that the stencils ljitgen
+- `stencilcheck.lua HEADER.h OBJ.o ...` proves that the stencils ljitgen
   re-laid out and packed into `ljit_stencils.h` are the programs GCC compiled.
   It decodes the objects (`objdump -d`) and the generated code blob, then checks
   a bisimulation from the entry: the same non-branch bytes and relocations,

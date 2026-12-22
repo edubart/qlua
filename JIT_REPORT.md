@@ -66,7 +66,7 @@ Known differences in behaviour:
 `testes-jit/check.sh` (about 2 minutes) and `check.sh --full` (about 8). The full check has:
 
 - the upstream suite with everything compiled, with an exit after every instruction and with the JIT off, also with assertions, sanitizers and a stack that moves at every chance;
-- about 260 cases compared with stock Lua, and about 23,000 generated programs from eight generators;
+- about 250 cases compared with stock Lua, and about 23,000 generated programs from eight generators;
 - mutation testing: each of the 278 guards and decisions is removed once, and a test must notice (two are known not to matter);
 - a self-check of the region compiler against a second model of registers and slots;
 - a verifier of the machine code against what GCC produced.

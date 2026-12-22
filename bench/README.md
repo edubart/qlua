@@ -27,7 +27,7 @@ bench/run.sh --compare ref wip
 bench/run.sh fib nbody                 # some programs; fib:30 passes 30 as its size
 bench/quick.sh A B                     # two lua binaries on core + ext
 bench/loops.sh A B                     # two lua binaries on small loops
-bench/profile.sh --ref ref             # where the cycles go, by category and opcode
+bench/profile.sh                       # where the cycles go, by category and opcode
 bench/run.sh --suite all --jobs 2 --metric wall --label current   # the table of JIT_REPORT.md
 ```
 
