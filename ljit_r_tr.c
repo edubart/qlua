@@ -63,9 +63,6 @@
 #include "ljit_t2.h"
 
 
-LUAI_FUNC int luaJ_math_abs (lua_State *L);
-LUAI_FUNC int luaJ_math_floor (lua_State *L);
-LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
 
 #define TY_UNK	0
 #define TY_INT	1
@@ -567,7 +564,7 @@ static int desttype (TR *R, int pc, int a) {
 */
 
 enum { P_BRIDGE, P_TM, P_ARITH, P_UNM, P_CMP, P_MOVE, P_LOADN, P_GET, P_SET,
-       P_GETFIELD, P_SETFIELD, P_GETUPV, P_SETUPV, P_FORLOOP, P_MATH1,
+       P_GETFIELD, P_SETFIELD, P_GETUPV, P_SETUPV, P_FORLOOP, P_MATH,
        P_JMP, P_INLINE, P_RETJ, P_NIL };
 
 static int stidx (const char *fmt, ...) __attribute__((format(printf, 1, 2)));
@@ -592,23 +589,27 @@ static int tmst (TR *R, int pc) {
   return stidx("tm_%s", luaJ_stencilname(PI(R, pc)->st));
 }
 
-/* the math builtin with a register version that 'pc' calls: 1 floor,
-   2 sqrt, 3 abs, or 0; '*fn': the C function */
+/* the math builtins with a register version, by their tier-1 stencils */
+enum { MO_NONE, MO_FLOOR, MO_CEIL, MO_SQRT, MO_ABS, MO_MIN, MO_MAX };
+static const int mathops[] = {JIT_ST_NONE, JIT_ST_CALL__mfloor,
+  JIT_ST_CALL__mceil, JIT_ST_CALL__msqrt, JIT_ST_CALL__mabs,
+  JIT_ST_CALL__mmin, JIT_ST_CALL__mmax};
+
+/* the one that 'pc' calls (min and max: with 2 or 3 arguments), or MO_NONE;
+   '*fn': the C function */
 static int mathop (TR *R, int pc, lua_CFunction *fn) {
   Instruction i = R->code[pc];
-  int st = PI(R, pc)->st, ty;
-  if (GETARG_B(i) != 2 || GETARG_C(i) != 2) return 0;
-  if (st == JIT_ST_CALL__mfloor || st == JIT_ST_CALL__msqrt ||
-      st == JIT_ST_CALL__mabs)
-    *fn = luaJ_intr_cfn(st);
-  else if (st == JIT_ST_CALL) {
+  int st = PI(R, pc)->st, n = GETARG_B(i) - 1, ty, m;
+  if (n < 1 || n > 3 || GETARG_C(i) != 2) return MO_NONE;
+  if (st == JIT_ST_CALL) {
     const TValue *v = specval(R, pc, GETARG_A(i), 0, &ty);
-    if (v == NULL || !ttislcf(v)) return 0;
+    if (v == NULL || !ttislcf(v)) return MO_NONE;
     *fn = fvalue(v);
   }
-  else return 0;
-  return *fn == luaJ_math_floor ? 1 : *fn == luaJ_math_sqrt ? 2 :
-         *fn == luaJ_math_abs ? 3 : 0;
+  else *fn = luaJ_intr_cfn(st);  /* (NULL: another builtin) */
+  for (m = (n == 1) ? MO_ABS : MO_MAX; m >= ((n == 1) ? MO_FLOOR : MO_MIN); m--)
+    if (*fn != NULL && *fn == luaJ_intr_cfn(mathops[m])) return m;
+  return MO_NONE;
 }
 
 /* arithmetic with a float result when one operand is a float */
@@ -683,9 +684,11 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     case OP_SETUPVAL: return R->ctxof[pc] ? P_TM : P_SETUPV;
     case OP_FORLOOP: return P_FORLOOP;
     case OP_CALL:
-      if (!mathop(R, pc, &fn)) return P_TM;
+      if (mathop(R, pc, &fn) == MO_NONE) return P_TM;
       xt = type(R, pc, GETARG_A(i) + 1);
-      return (xt == TY_INT || xt == TY_FLT) ? P_MATH1 : P_TM;
+      for (yt = 2; yt < GETARG_B(i); yt++)  /* all of one type */
+        if (type(R, pc, GETARG_A(i) + yt) != xt) return P_TM;
+      return (xt == TY_INT || xt == TY_FLT) ? P_MATH : P_TM;
     case OP_POW: case OP_POWK: return P_TM;
     default:
       if ((op < OP_ADDI || op > OP_SHR) && (op < OP_EQ || op > OP_GEI)) return P_TM;
@@ -765,7 +768,8 @@ static int numuses (TR *R, int pc, int *u) {
     case P_GET: u[0] = c; return op == OP_GETTABLE;
     case P_SET: u[0] = b; return op == OP_SETTABLE;
     case P_FORLOOP: u[0] = a; u[1] = a + 2; u[2] = a + 1; return 3;
-    case P_MATH1: u[0] = a + 1; return 1;
+    case P_MATH: while (++n < b) u[n - 1] = a + n;
+      return b - 1;
     default: return 0;
   }
 }
@@ -821,7 +825,7 @@ static void ant (TR *R) {
         ADDW(n[a], o[R->nr + GETARG_B(i)] & W_NUM)
       k = numuses(R, pc, u);
       for (j = 0; j < k; j++) ADDW(n[u[j]], W_NUM)
-      if (pl == P_INLINE || pl == P_MATH1) ADDW(n[a], W_FUN)
+      if (pl == P_INLINE || pl == P_MATH) ADDW(n[a], W_FUN)
       if ((j = tabuse(R, pc)) >= 0 && !(n[j] & W_TAB) && guesstab(R, pc, j))
         ADDW(n[j], W_TAB)
     }
@@ -2401,14 +2405,42 @@ static int lowforloop (TR *R, int pc) {
   return memop(R, pc);  /* (or no registers for them) */
 }
 
+/* (EMIT) the least ('m': MO_MIN) or the greatest of the 'n' operands 'o', all
+   of type 'ty', into register 'd' */
+static int minmax (TR *R, int m, int ty, int d, const Opnd *o, int n) {
+  const char *op = (m == MO_MIN) ? "min" : "max";
+  int k, first, t = (ty == TY_FLT) ? 7 : d;
+  int c = 0;  /* the one to start with */
+  if (ty == TY_FLT) {  /* in order: NaNs, 0.0 and -0.0 */
+    if (!floadf(R, 7, &o[0])) return 0;
+  }
+  else {  /* any order; 'd' may be the register of some */
+    while (c < n - 1 && (o[c].mem || o[c].reg != d)) c++;
+    if (!iload(R, d, &o[c])) return 0;
+  }
+  for (first = 1; first >= 0; first--) {  /* first the others in 'd' */
+    for (k = 0; k < n; k++) {
+      if (k == c || (ty == TY_INT && !o[k].mem && o[k].reg == d) != first)
+        continue;
+      if ((o[k].mem
+           ? slotitem(R, stidx("t2_%c%s_%d_m", TYC(ty), op, t), o[k].slot)
+           : newitem(R, stidx("t2_%c%s_%d_%d", TYC(ty), op, t, o[k].reg))) < 0)
+        return 0;
+    }
+  }
+  return ty == TY_INT || newitem(R, stidx("t2_fmov_%d_7", d)) >= 0;
+}
+
 static int lowmath (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), d, i, it, rt, s, known, k = -1;
   Ref w = ref(K_NEXT, 0);
   lua_CFunction fn = NULL;
-  int m = mathop(R, pc, &fn);
-  Opnd b;
-  if (a + 2 < R->nr && (!flush1(R, a + 2) || !killcopies(R, a + 2))) return 0;
-  if (!opreg(R, &b, a + 1, a)) return 0;
+  int m = mathop(R, pc, &fn), n = GETARG_B(R->code[pc]) - 1;
+  int top = a + 1 + n;  /* the slot where the C function pushes its result */
+  Opnd o[3], *b = &o[0];
+  if (top < R->nr && (!flush1(R, top) || !killcopies(R, top))) return 0;
+  for (i = 0; i < n; i++)
+    if (!opreg(R, &o[i], a + 1 + i, a)) return 0;
   s = srcof(R, a);
   i = layoutof(R, 0, (const void *)(uintptr_t)fn, 0);
   known = hasfact(R, s, i);
@@ -2422,27 +2454,30 @@ static int lowmath (TR *R, int pc) {
     }
     if (!builtinci(R, pc, w) ||
         !exititem(R, it = newitem(R, JIT_ST_t2_room), w)) return 0;
-    R->items[it].a = (uint32_t)((a + 2 + LUA_MINSTACK) * (int)sizeof(StackValue));
+    R->items[it].a = (uint32_t)((top + LUA_MINSTACK) * (int)sizeof(StackValue));
   }
-  rt = (m == 1) ? TY_INT : (m == 2) ? TY_FLT : b.ty;
-  if (a + 2 < R->nr) R->cur[a + 2] = 0;
+  rt = (m == MO_FLOOR || m == MO_CEIL) ? TY_INT : (m == MO_SQRT) ? TY_FLT : b->ty;
+  if (top < R->nr) R->cur[top] = 0;
   newfact(R, s, i);
   if (!def(R, a, rt, &d)) return 0;
   if (R->mode == M_EMIT) {
-    if (m == 1 && b.ty == TY_FLT) {
-      if (!floadf(R, 7, &b) ||
-          !exititem(R, newitem(R, stidx("t2_ffloor_%d_7", d)), w)) return 0;
+    int ok, same = 0;  /* (an integer has no floor to push) */
+    switch (m) {
+      case MO_FLOOR: case MO_CEIL:
+        same = (b->ty == TY_INT);
+        ok = same ? iload(R, d, b) : floadf(R, 7, b) &&
+             exititem(R, newitem(R, stidx("t2_f%s_%d_7",
+                                m == MO_FLOOR ? "floor" : "ceil", d)), w);
+        break;
+      case MO_MIN: case MO_MAX: ok = minmax(R, m, rt, d, o, n); break;
+      default:
+        ok = (rt == TY_INT)
+             ? iload(R, d, b) && newitem(R, stidx("t2_iabs_%d", d)) >= 0
+             : floadf(R, d, b) &&
+               newitem(R, stidx(m == MO_SQRT ? "t2_fsqrt_%d" : "t2_fabs_%d", d)) >= 0;
     }
-    else if (rt == TY_INT) {
-      if (!iload(R, d, &b)) return 0;
-      if (m == 3 && newitem(R, stidx("t2_iabs_%d", d)) < 0) return 0;
-    }
-    else if (!floadf(R, d, &b) ||
-             newitem(R, stidx(m == 2 ? "t2_fsqrt_%d" : "t2_fabs_%d", d)) < 0)
-      return 0;
-    if (!stdef(R, a, rt, d)) return 0;
-    if (!(m == 1 && b.ty == TY_INT) && !luaJ_mutated("t2.bi.dead") &&
-        !storeslot(R, rt, d, a + 2)) return 0;
+    if (!ok || !stdef(R, a, rt, d)) return 0;
+    if (!same && !luaJ_mutated("t2.bi.dead") && !storeslot(R, rt, d, top)) return 0;
   }
   return fall(R, pc + 1);
 }
@@ -2542,7 +2577,7 @@ static int lower (TR *R, int n) {
       return fall(R, R->retto[pc]);
     case P_SETUPV: return lowsetupval(R, pc);
     case P_FORLOOP: return lowforloop(R, pc);
-    case P_MATH1: return lowmath(R, pc);
+    case P_MATH: return lowmath(R, pc);
     default: return memop(R, pc);
   }
 }

@@ -143,6 +143,12 @@ static Val arithval (int o, Val x, Val y) {  /* (x - y is x + -y) */
   return o == '-' ? vop('+', x, VNEG(y)) : vop(o, x, y);
 }
 
+/* a math builtin (of integers: any order) */
+static Val minmaxval (int m, int ty, Val x, Val y) {
+  return ty == TY_INT ? (x & ~(Val)3) + (y & ~(Val)3) + ((Val)m << 32)
+                      : vop(m == MO_MIN ? 'm' : 'M', x, y);
+}
+
 /* the divisor in a stencil 'nm' that divides, or gives the remainder, by the
    constants 'k' without a division (0: it is none, or gives another result) */
 static Val ckdivisor (const char *nm, const uint64_t *k) {
@@ -455,9 +461,15 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("t2_ineg") || IS("t2_fneg"))
     REG(l, p) = know(K, S, VNEG(ckopnd(K, S, t, l, p)), l, 0);
   else if (IS("t2_fsqrt") || IS("t2_fabs") || IS("t2_iabs"))
-    REG(l, p) = know(K, S, vop(nm[4] == 's' ? 'S' : 'A', ckopnd(K, S, t, l, p), 0), l, 0);
-  else if (IS("t2_ffloor"))
-    REG(TY_INT, q) = know(K, S, vop('F', ckopnd(K, S, t, TY_FLT, p), 0), TY_INT, 0);
+    REG(l, p) = know(K, S, vop(nm[4] == 's' ? MO_SQRT : MO_ABS,
+                               ckopnd(K, S, t, l, p), 0), l, 0);
+  else if (IS("t2_ffloor") || IS("t2_fceil"))
+    REG(TY_INT, q) = know(K, S, vop(nm[4] == 'f' ? MO_FLOOR : MO_CEIL,
+                                    ckopnd(K, S, t, TY_FLT, p), 0), TY_INT, 0);
+  else if (IS("t2_imin") || IS("t2_imax") || IS("t2_fmin") || IS("t2_fmax")) {
+    y = ckopnd(K, S, t, l, p); x = ckopnd(K, S, t, l, q);
+    REG(l, q) = know(K, S, minmaxval(nm[5] == 'i' ? MO_MIN : MO_MAX, l, x, y), l, 0);
+  }
   else if (IS("t2_fcvt")) {
     ck(nm[7] == 'x' || op < OP_EQ || op > OP_GEI,
        "compares a rounded value", a);
@@ -468,13 +480,21 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(nm[7] - '0' == CT(R, K->pc)->depth, "CallInfo of another depth", 0);
     S->cis = K->pc + 1;
   }
-  else if (IS("t2_room")) {  /* math.floor, sqrt, abs: what it gives */
-    lua_CFunction fn; int m = mathop(R, K->pc, &fn);
+  else if (IS("t2_room")) {  /* math.floor, min, ...: what it gives */
+    lua_CFunction fn; int m = mathop(R, K->pc, &fn), ty = vtype(S, B[a + 1]);
     ckcis(K, S);
-    S->L[1][a] = (m == 1 && vtype(S, B[a + 1]) == TY_INT) ? B[a + 1]
-                 : vop("?FSA"[m], B[a + 1], 0);
-    if (a + 2 < R->nr && S->L[1][a] != B[a + 1])
-      S->L[1][a + 2] = S->L[1][a];  /* (what the library pushed) */
+    if (m == MO_MIN || m == MO_MAX) {
+      x = B[a + 1];
+      for (s = 2; s < b; s++) {
+        ck(vtype(S, B[a + s]) == ty, "operands of two types", a + s);
+        x = minmaxval(m, ty, x, B[a + s]);
+      }
+    }
+    else x = ((m == MO_FLOOR || m == MO_CEIL) && ty == TY_INT) ? B[a + 1]
+             : vop(m, B[a + 1], 0);
+    S->L[1][a] = x;
+    if (a + b < R->nr && x != B[a + 1])
+      S->L[1][a + b] = x;  /* (what the library pushed) */
   }
   else if (IS("t2_icmp") || IS("t2_fcmp")) {
     x = ckopnd(K, S, t, l, q) & ~(Val)3;  /* (t2_fcmpi: with an integer) */

@@ -19,7 +19,9 @@
 **     I4 op= slot RA
 **   t2_isar_<d>_k  Id >> k; t2_idivk, t2_imodk _<d>  Id // k, Id % k
 **   t2_fmov, t2_imov _<d>_<s|k>, t2_fneg, t2_ineg _<d>, t2_fcvt_<d>_<i>
-**   t2_fcvtx_7_<i>  the same, X0 when it may not be exact
+**   t2_ffloor, t2_fceil _<d>_7  Id = the integer below or above F7
+**   t2_fmin, t2_fmax _7_<s|m>, t2_imin, t2_imax _<d>_<s|m>
+**   t2_fcvtx_7_<i>  t2_fcvt_7_<i>, X0 when it may not be exact
 **   t2_fcmp_<c>_<a>_<b>, t2_icmp_<c>_<a>_<b>  a, b: register, k, or m (slot
 **     RA); c: lt le eq (TARGET when true), nlt nle neq (when false)
 **   t2_fcmpi_<c>_7_<i|m>  F7 with an integer, X0 as t2_fcvtx
@@ -247,22 +249,42 @@ T2_STENCIL(idivchk_##s) {  \
 
 T2_ID(IDIVCHK_S, x)
 
-/* builtins (lmathlib.c): Id = math.floor(F7) (X0 when the result
-   is no integer: out of range or NaN, as 'lua_numbertointeger');
-   Id = math.abs(Id); Fd = math.sqrt(Fd), math.abs(Fd) */
-#define FFLOOR_DS(x,d,s)  \
-T2_STENCIL(ffloor_##d##_##s) {  \
-  lua_Number v_ = F(s); lua_Integer n_;  \
+/* builtins (lmathlib.c): Id = math.floor(F7), math.ceil(F7) (X0 when the
+   result is no integer: out of range or NaN, as 'lua_numbertointeger');
+   Id = math.abs(Id); Fd = math.sqrt(Fd), math.abs(Fd); math.min and max:
+   see below */
+#define FROUND(nm,x,d,off,step)  \
+T2_STENCIL(f##nm##_##d##_7) {  \
+  lua_Number v_ = F(7); lua_Integer n_;  \
   if (jit_unlikely(!(v_ >= (lua_Number)LUA_MININTEGER &&  \
                      v_ < -(lua_Number)LUA_MININTEGER)) &&  \
-      !JIT_MUTATED("t2.bi.floorrange")) T2_GOTO(X0);  \
+      !JIT_MUTATED("t2.bi." #nm "range")) T2_GOTO(X0);  \
   n_ = (lua_Integer)v_;  /* truncation */  \
-  /* negative non-integral; a branch, so that the usual case does not wait  \
-     for the conversion back */  \
-  if (jit_unlikely((lua_Number)n_ > v_)) { __asm__("" : "+r"(n_)); n_--; }  \
+  /* on the wrong side; a branch, so that the usual case does not wait for  \
+     the conversion back */  \
+  if (jit_unlikely((lua_Number)n_ off v_)) { __asm__("" : "+r"(n_)); n_ step; }  \
   I(d) = n_; T2_NEXT(); }
-#define FFLOOR_D(x,d)	FFLOOR_DS(x, d, 7)
-T2_ID(FFLOOR_D, x)
+#define FROUND_D(x,d)	FROUND(floor, x, d, >, --) FROUND(ceil, x, d, <, ++)
+T2_ID(FROUND_D, x)
+
+/* F7 or Id = the least or greatest of it and 's' (a register, or slot RA):
+   as C writes it, for NaNs and the zeros, with 'lua_compare' (OP_LT) of 's'
+   and what is there (max: the other way) */
+#define SETMIN(a,b)	a = (b) < (a) ? (b) : (a)
+#define SETMAX(a,b)	a = (a) < (b) ? (b) : (a)
+#define FMINMAX_S(x,s)  \
+T2_STENCIL(fmin_7_##s) { SETMIN(F(7), F(s)); T2_NEXT(); }  \
+T2_STENCIL(fmax_7_##s) { SETMAX(F(7), F(s)); T2_NEXT(); }
+T2_FD(FMINMAX_S, x)
+T2_STENCIL(fmin_7_m) { SETMIN(F(7), fltvalue(JIT_vRA)); T2_NEXT(); }
+T2_STENCIL(fmax_7_m) { SETMAX(F(7), fltvalue(JIT_vRA)); T2_NEXT(); }
+#define IMINMAX_DS(x,d,s)  \
+T2_STENCIL(imin_##d##_##s) { SETMIN(I(d), I(s)); T2_NEXT(); }  \
+T2_STENCIL(imax_##d##_##s) { SETMAX(I(d), I(s)); T2_NEXT(); }
+#define IMINMAX_D(x,d)  T2_IS(IMINMAX_DS, x, d)  \
+T2_STENCIL(imin_##d##_m) { SETMIN(I(d), ivalue(JIT_vRA)); T2_NEXT(); }  \
+T2_STENCIL(imax_##d##_m) { SETMAX(I(d), ivalue(JIT_vRA)); T2_NEXT(); }
+T2_ID(IMINMAX_D, x)
 
 #define IABS_D(x,d)  \
 T2_STENCIL(iabs_##d) {  \
