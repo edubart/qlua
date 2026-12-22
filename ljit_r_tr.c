@@ -467,10 +467,6 @@ static const TValue *specdef (TR *R, int pc, int depth, int *ty) {
     case OP_LOADK: return &KT(R, pc)[GETARG_Bx(i)];
     case OP_DIV: case OP_DIVK: case OP_POW: case OP_POWK:
       *ty = TY_FLT; return NULL;
-    case OP_BAND: case OP_BOR: case OP_BXOR: case OP_BANDK: case OP_BORK:
-    case OP_BXORK: case OP_SHL: case OP_SHR: case OP_SHLI: case OP_SHRI:
-    case OP_BNOT:
-      *ty = TY_INT; return NULL;
     case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_ADDI: case OP_MODK:
     case OP_IDIVK: case OP_UNM:
       t = specval(R, pc, GETARG_B(i), depth, &d);
@@ -504,8 +500,6 @@ static int guessn (TR *R, int pc, int s) {
   if (ty != TY_UNK) return ty;
   ty = tagtype(v);
   if (ty != TY_UNK) return ty;
-  if (v != NULL && (ttisstring(v) || ttisboolean(v) || ttisfunction(v)))
-    return TY_ANY;
   switch (GET_OPCODE(R->code[pc])) {  /* no idea: wrong at most once */
     case OP_DIV: case OP_DIVK: return TY_FLT;
     case OP_EQ: case OP_EQK: case OP_EQI: return TY_ANY;
@@ -1701,17 +1695,6 @@ static int regargs (Instruction i) {
   return m;
 }
 
-/* the slot at its function's ci->top, when the stencil may write it
-   (T_CITOP): with inlined code around, one of the region; or -1 */
-static int topslot (TR *R, int pc, int st) {
-  const JitStencil *s = luaJ_stencil(R->L, st);
-  int k, top = CT(R, pc)->off + CT(R, pc)->p->maxstacksize;
-  for (k = 0; k < s->nrel; k++)
-    if (s->rel[k].target == JIT_T_HOLE && s->rel[k].id == JIT_HOLE_FSIZE)
-      return (top < R->nr && !luaJ_mutated("t2.rw.top")) ? top : -1;
-  return -1;
-}
-
 /* after a bridge: canonical memory, nothing known */
 static int bridge (TR *R, int pc) {
   int s, it = -1;
@@ -1777,13 +1760,16 @@ static int memop (TR *R, int pc) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
   int s, lo, hi, m = regargs(i), a = GETARG_A(i), it = -1;
-  int st = tmst(R, pc), v = tabup(R, pc), top;
+  int st = tmst(R, pc), v = tabup(R, pc);
+  int top = CT(R, pc)->off + CT(R, pc)->p->maxstacksize;
   Ref w = ref(K_NEXT, 0);
   if (st < 0) return bridge(R, pc);
   if (op >= OP_SETTABUP && op <= OP_SETFIELD && !luaJ_mutated("t2.fact.tmset"))
     nofacts(R);
   wrslots(R, pc, &lo, &hi);
-  if ((top = topslot(R, pc, st)) >= 0) {
+  if (top < R->nr && !luaJ_mutated("t2.rw.top")) {
+    /* (the slot at the function's ci->top, which some stencils write
+       (T_CITOP): with inlined code around, one of the region) */
     if (!flush1(R, top) || !killcopies(R, top)) return 0;
     R->cur[top] = 0; R->facts[top] = 0;
   }
