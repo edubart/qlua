@@ -1123,16 +1123,23 @@ static void webjoin (TR *R, int a, int b) {
 #define WIN(R,n,s)	(2 * ((n) * (R)->ns + (s)))
 #define WOUT(R,n,s)	(WIN(R,n,s) + 1)
 
+/* (EMIT) the register planned for 's', of type 'ty', after this node; or -1
+   (also when it was planned with another type: its number is a register of
+   the other class, which may be in use) */
+static int outreg (TR *R, int s, int ty) {
+  if (TYPE(OUT(R, R->n)[s]) != ty && !luaJ_mutated("t2.out.type")) return -1;
+  return R->wcol[webfind(R, WOUT(R, R->n, s))];
+}
+
 /* give 's' the state "in a register" as the out-state of this node;
    returns its register, or -1 when it lives typed in its slot */
 static int setreg (TR *R, int s, int ty, int dirty) {
   if (R->mode == M_EMIT) {
-    int c = R->wcol[webfind(R, WOUT(R, R->n, s))];
+    int c = outreg(R, s, ty);
     if (c < 0) {
       R->cur[s] = (State)(s < R->nr ? ty : FUNOF(FN_ANY));
       return -1;
     }
-    lua_assert(TYPE(OUT(R, R->n)[s]) == ty);  /* (its register's class) */
     R->creg[s] = (signed char)c;
   }
   R->cur[s] = (State)(ty | ST_REG | (dirty ? ST_DIRTY : 0));
@@ -1268,10 +1275,13 @@ static int fixup (TR *R, int m) {
     if ((t & (ST_COPY | ST_FUN)) || s == ROOM(R)) {
       if (f != t) {  /* 'spill' made this node take another route than in
                         MARK, which does not give m this: m does without,
-                        and all is emitted again.  (An upvalue still is no
-                        slot of the frame: its pending copies need that) */
-        d[s] = (s >= R->nr && s != ROOM(R)) ? FUNOF(FN_ANY) : 0;
-        R->insave[(size_t)m * (size_t)R->ns + (size_t)s] = d[s];
+                        and all is emitted again.  (A copy keeps the type it
+                        was planned with; an upvalue still is no slot of the
+                        frame: its pending copies need that) */
+        State *p = &R->insave[(size_t)m * (size_t)R->ns];
+        d[s] = (State)((t & ST_COPY) ? TYPE(p[SRC(t)]) :
+                       (s >= R->nr && s != ROOM(R)) ? FUNOF(FN_ANY) : 0);
+        p[s] = d[s];
         R->weak = 1;
       }
       continue;
@@ -1464,16 +1474,6 @@ static int memof (TR *R, int s) {
   return s;
 }
 
-/* the type of slot 's', or that of the upvalue 's' of this instruction that
-   found no register: the code after it was planned with that type */
-static int typeof_ (TR *R, int s) {
-  int c = R->cur[s];
-  if (R->mode == M_EMIT && c == FUNOF(FN_ANY) && s >= R->nr &&
-      !luaJ_mutated("t2.spill.type"))
-    c = R->insave[(size_t)R->n * (size_t)R->ns + (size_t)s];
-  return TYPE(c);
-}
-
 /* slot 'a' as a number of type 'ty' (0: guess) for this instruction;
    'dst': the slot the instruction defines, or -1 */
 static int opreg (TR *R, Opnd *o, int a, int dst) {
@@ -1484,7 +1484,6 @@ static int opreg (TR *R, Opnd *o, int a, int dst) {
     countuse(R, s);
     return 1;
   }
-  if (ty == TY_UNK) ty = typeof_(R, s);
   if (ty == TY_UNK) ty = guess(R, R->pc, a);
   if (ty == TY_ANY) return fail(R, "operand");
   o->ty = ty;
@@ -2013,7 +2012,7 @@ static int compare (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
 
 /* the type an operand has or would be guessed to have */
 static int peekn (TR *R, int s) {
-  int c = R->cur[srcof(R, s)], ty = typeof_(R, srcof(R, s));
+  int c = R->cur[srcof(R, s)], ty = TYPE(c);
   return ty ? ty : c == ST_NUM ? TY_NUM : guessn(R, R->pc, s);
 }
 static int peek (TR *R, int s) {
@@ -2350,8 +2349,7 @@ static int lowforloop (TR *R, int pc) {
     }
     if (!opreg(R, &c, a, a) || !opreg(R, &v, a + 2, a + 2)) return 0;
     if (R->mode != M_EMIT ||
-        (R->wcol[webfind(R, WOUT(R, R->n, a))] >= 0 &&
-         R->wcol[webfind(R, WOUT(R, R->n, a + 2))] >= 0)) {
+        (outreg(R, a, TY_INT) >= 0 && outreg(R, a + 2, TY_INT) >= 0)) {
       if (!def(R, a, TY_INT, &d) || !def(R, a + 2, TY_INT, &di)) return 0;
       if (R->mode == M_EMIT && (!iload(R, d, &c) || !iload(R, di, &v))) return 0;
       if (!branch(R, h, 0, &rb)) return 0;
