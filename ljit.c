@@ -168,25 +168,16 @@ static int jit_default[NUM_OPCODES];
 
 #define jit_stname(i)	(jit_stencil_nblob + jit_stencil_noff[i])
 
-/* 1 when the names are in strcmp order (ljitgen sorts them) */
-static int jit_namesorted;
-
+/* (ljitgen writes the names in strcmp order) */
 static int findstencil (const char *name) {
-  int i;
-  if (jit_namesorted) {
-    int lo = 0, hi = JIT_NSTENCILS - 1;
-    while (lo <= hi) {
-      int mid = (lo + hi) / 2;
-      int c = strcmp(jit_stname(mid), name);
-      if (c == 0) return mid;
-      else if (c < 0) lo = mid + 1;
-      else hi = mid - 1;
-    }
-    return JIT_ST_NONE;
+  int lo = 0, hi = JIT_NSTENCILS - 1;
+  while (lo <= hi) {
+    int mid = (lo + hi) / 2;
+    int c = strcmp(jit_stname(mid), name);
+    if (c == 0) return mid;
+    else if (c < 0) lo = mid + 1;
+    else hi = mid - 1;
   }
-  for (i = 0; i < JIT_NSTENCILS; i++)
-    if (strcmp(jit_stname(i), name) == 0)
-      return i;
   return JIT_ST_NONE;
 }
 
@@ -196,7 +187,7 @@ static int findstencil (const char *name) {
 ** (process-wide, like 'jit_default').
 */
 static void expandset (const JitStencilSet *set) {
-  int i, sorted = 1;
+  int i;
   for (i = 0; i < JIT_NSTENCILS; i++) {
     const JitStencilRec *r = &set->rec[i];
     JitStencil *s = &set->st[i];
@@ -206,10 +197,8 @@ static void expandset (const JitStencilSet *set) {
     s->nrel = r->nrel;
     s->tail_hole = r->tail_hole;
     s->csize = r->csize;
-    if (i > 0 && strcmp(jit_stname(i - 1), jit_stname(i)) >= 0)
-      sorted = 0;
+    lua_assert(i == 0 || strcmp(jit_stname(i - 1), jit_stname(i)) < 0);
   }
-  jit_namesorted = sorted;
 }
 
 /* fill the process-wide tables, once: the first states of two threads may
@@ -590,23 +579,13 @@ static Selector familyof (OpCode op) {
     case OP_CALL: case OP_TAILCALL: case OP_RETURN: case OP_RETURN0:
     case OP_RETURN1: case OP_VARARGPREP: case OP_VARARG: case OP_GETVARG:
       return luaJ_select_call;
-    case OP_MOVE: case OP_LOADI: case OP_LOADF: case OP_LOADK:
-    case OP_LOADKX: case OP_LOADFALSE: case OP_LFALSESKIP:
-    case OP_LOADTRUE: case OP_LOADNIL: case OP_GETUPVAL: case OP_SETUPVAL:
-    case OP_CLOSURE: case OP_CLOSE: case OP_TBC: case OP_NOT:
-    case OP_ERRNNIL: case OP_CONCAT:
-      return luaJ_select_load;
     case OP_GETTABUP: case OP_GETTABLE: case OP_GETI: case OP_GETFIELD:
     case OP_SETTABUP: case OP_SETTABLE: case OP_SETI: case OP_SETFIELD:
     case OP_NEWTABLE: case OP_SELF: case OP_LEN: case OP_SETLIST:
       return luaJ_select_table;
-    case OP_FORLOOP: case OP_FORPREP: case OP_TFORPREP: case OP_TFORCALL:
-    case OP_TFORLOOP:
-      return luaJ_select_loop;
     default:
       if (iscmp(op)) return luaJ_select_cmp;
-      /* core (JMP, EXTRAARG) and the arithmetic family (no variants) */
-      return NULL;
+      return NULL;  /* the others have no variants */
   }
 }
 

@@ -276,10 +276,8 @@ LUAJ_FUNC int luaJ_isoff (lua_State *L, unsigned mask);
 ** allocate, throw or run Lua code.
 */
 LUAJ_FUNC int luaJ_select_call (JitCtx *J, int pc);
-LUAJ_FUNC int luaJ_select_load (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_cmp (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_table (JitCtx *J, int pc);
-LUAJ_FUNC int luaJ_select_loop (JitCtx *J, int pc);
 
 /* tier-2 emitter support (ljit.c, for ljit_r_t2.c) */
 LUAJ_FUNC const JitStencil *luaJ_stencil (lua_State *L, int st);

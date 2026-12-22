@@ -22,10 +22,7 @@ if that is missing, check.sh builds it with `bench/build-engines.sh`.
 Modes: `off` LUA_JIT=0, `def` default threshold, `thr0` LUA_JIT_THRESHOLD=0 (both tiers compile at
 once: LUA_JIT_THRESHOLD is also what tier 2 counts to before it compiles a region, and before a
 failing guard makes it compile one again), `rN` thr0+LUA_JIT_T2REGS=N,
-`exit` thr0+LUA_JIT_STRESS=exit, `tN` LUA_JIT_THRESHOLD=N.  Tier S (fuzz.sh,
-mutate.sh; the knobs are ignored by binaries without tier S): `spec0`
-thr0+LUA_JIT_SPEC_THRESHOLD=0, `specs1`/`specs7` spec0+LUA_JIT_SPEC_STRESS=1/7
-(every k-th tier-S guard fails), `specx` spec0+LUA_JIT_STRESS=exit.
+`exit` thr0+LUA_JIT_STRESS=exit, `tN` LUA_JIT_THRESHOLD=N.
 
 Steps (quick / `--full`):
 
@@ -38,7 +35,7 @@ Steps (quick / `--full`):
 | diff | `diff.sh`: every `cases/*.lua`, LUA_JIT=0 against def, thr0 and exit of the same binary; diff-ltests: the same under the ltests build (lua_assert and the self-check of regions on, and the test library T: external strings) (`--full` adds diff-asan: the same under the asan build). A case that dies of a signal, an assertion or a sanitizer report is a failure (`CRASH`) in every mode, LUA_JIT=0 included, even when all modes die alike, unless it has a line that starts with `-- may crash` |
 | stockdiff | `stockdiff.sh`: every case under stock Lua against the release binary in modes off, def, thr0 and exit. This step catches runtime changes, which also show under LUA_JIT=0 |
 | decide | `decide.sh`: JIT decisions pinned by cases. Each `-- decide: TEXT` line of a case must be a substring of its tier-2 statistics line under `LUA_JIT_THRESHOLD=0 LUA_JIT_STATS=1` (e.g. `t2_luaout`: its loops get regions with their calls inlined). mutate.sh runs it for the decision mutants listed in its `DECIDE` (mutants that change what is compiled and not what it does, such as `t2.fb.shared`: what a failed guard teaches the other regions of the function) |
-| fuzz-* | `fuzz.sh --stock`: generated programs under stock Lua against the `check` build (release with the self-check of regions, below) in modes off, def, thr0 and exit; the stock reference runs three times and a seed whose reference outputs differ is UNSTABLE (see fuzz.sh below). Generators: general (`fuzzgen.lua`), t2, call, table, str and spec (`fuzzgen_<gen>.lua`). Quick runs 500 seeds per generator (200 for str). `--full` runs 2000-5000 per generator, and adds modes t1, t7 and r0, r1, r2 for t2 (`rN`: thr0 with LUA_JIT_T2REGS=N, at most N tier-2 registers per class, so that regions keep most values typed in their slots). spec also runs the tier-S modes spec0, specs1, specs7 and specx. |
+| fuzz-* | `fuzz.sh --stock`: generated programs under stock Lua against the `check` build (release with the self-check of regions, below) in modes off, def, thr0 and exit; the stock reference runs three times and a seed whose reference outputs differ is UNSTABLE (see fuzz.sh below). Generators: general (`fuzzgen.lua`), t2, call, table, str and spec (`fuzzgen_<gen>.lua`). Quick runs 500 seeds per generator (200 for str). `--full` runs 2000-5000 per generator, and adds modes t1, t7 and r0, r1, r2 for t2 (`rN`: thr0 with LUA_JIT_T2REGS=N, at most N tier-2 registers per class, so that regions keep most values typed in their slots). |
 | mutate | `--full` only: `mutate.sh`, mutation testing of the guards (below) |
 
 Self-check of regions (`ljit_r_trck.h`; builds with lua_assert, and the config `check`,
@@ -94,7 +91,7 @@ line prints its rerun command.
 
 ## Mutation testing (mutate.sh)
 
-Every guard (and, in tier S, every kill rule; in tier 2, every decision that
+Every guard (and, in tier 2, every decision that
 code relies on: what a store, a bridge or a call makes the region forget,
 what it writes back before an exit) has a mutation point: a name
 that a test build (`-DLUAJ_MUTATE`, gate.sh config `mutate`) can suppress at
@@ -122,12 +119,11 @@ without a mutant.  `--since COMMIT` runs only the points whose source file
 changed since COMMIT: for development, since a change elsewhere can also make
 a guard untested; `check.sh --full` runs all points.  Quick set per
 mutant, stopping at the first catch: fuzz programs of every generator (40
-seeds) in thr0 and spec0, every case in thr0 and exit, spec fuzz in specs1,
-then `asynchook.lua` (asynchook.c linked against the mutate build) in thr0,
+seeds) in thr0, every case in thr0 and exit, then `asynchook.lua` (asynchook.c linked against the mutate build) in thr0,
 exit and def against its LUA_JIT=0 output; a hook point (name with hook,
 poll, gconly or protonly) runs asynchook first, its usual catcher.
 Survivors escalate to the full set in parallel chunks: 400 seeds per
-generator in thr0/exit/def/specs1/specs7, every case in def and specs7, and
+generator in thr0/exit/def, every case in def, and
 the upstream testes files in thr0 and exit.  A point whose mutant is
 equivalent (provably no behaviour change, e.g. a check subsumed by another)
 is not a point: remove it and say why in a comment.

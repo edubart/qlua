@@ -239,6 +239,9 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 /* address of code hole 'h' as a value (RIP-relative lea) */
 #define JIT_ADDR(h)	({ void *v_;  \
 	__asm__("leaq %c1(%%rip), %0" : "=r"(v_) : "i"(_JIT_##h)); v_; })
+/* address of external function 'f' as a value */
+#define JIT_FNADDR(f)	({ void *v_;  \
+	__asm__("leaq %c1(%%rip), %0" : "=r"(v_) : "i"(f)); v_; })
 /* address of data hole 'h' as a value (never let GCC materialize it:
    in the small code model it would use an absolute imm32) */
 #define JIT_DADDR(h)	({ __typeof__(&_JIT_##h) v_;  \

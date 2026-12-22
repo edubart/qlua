@@ -149,10 +149,6 @@ JIT_STENCIL(TFORPREP) {
 */
 LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
 
-/* address of external function 'f' (RIP-relative, like JIT_ADDR) */
-#define JIT_FNADDR(f)	({ void *v_;  \
-	__asm__("leaq %c1(%%rip), %0" : "=r"(v_) : "i"(f)); v_; })
-
 #if defined(HARDSTACKTESTS)
 #define ITER_OK		0	/* precall moves the stack at every call */
 #else

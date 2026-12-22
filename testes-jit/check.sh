@@ -132,13 +132,13 @@ else
     step fuzz-call fuzz call 1..3000
     step fuzz-table fuzz table 1..3000
     step fuzz-str fuzz str 1..2000
-    step fuzz-spec fuzz spec 1..3000 off,def,thr0,exit,spec0,specs1,specs7,specx
+    step fuzz-spec fuzz spec 1..3000 off,def,thr0,exit
     step mutate "$HERE/mutate.sh"
   else
     for g in general t2 call table; do step "fuzz-$g" fuzz "$g" 1..500; done
     step fuzz-reg fuzz reg 1..300 def,thr0,exit,r1,r3
     step fuzz-str fuzz str 1..200
-    step fuzz-spec fuzz spec 1..500 off,def,thr0,exit,spec0,specs1,specs7,specx
+    step fuzz-spec fuzz spec 1..500 off,def,thr0,exit
   fi
 fi
 wait

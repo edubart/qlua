@@ -50,7 +50,6 @@ extern JIT_PN uintptr_t tmh_XT (JIT_PARAMS) __asm__("_JIT_XT");
 #include "ljit_s_cmp.c"
 #include "ljit_s_arith.c"
 #include "ljit_s_loop.c"
-#undef JIT_FNADDR
 #include "ljit_s_intr.c"
 
 #define F(n)	gf##n

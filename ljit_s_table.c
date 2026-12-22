@@ -15,7 +15,7 @@
 ** paths are 'Protect'-ed calls to luaV_finishget/luaV_finishset
 ** (metamethods: may reallocate the stack, yield or set hooks), followed
 ** by a base reload and a trap poll.
-** In front of them (M3): constant short-string keys probe the node chain
+** In front of them: constant short-string keys probe the node chain
 ** inline with the hash known at compile time (t_hgetshortstr), gets
 ** resolve the one-level class idiom (__index = plain table) inline, sets
 ** handle live and dead keys inline, and integer keys hit the array part
@@ -90,7 +90,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci,
 ** the chain walk when the key is off its main position.
 */
 /*
-** Cache slot encoding (M9): '(byte offset of the node << 8) | lsizenode'
+** Cache slot encoding: '(byte offset of the node << 8) | lsizenode'
 ** of the table it was taken from.  A slot is used only when the table's
 ** lsizenode equals its low byte, so the node it names is always inside
 ** the node array; then the node address is one add away from 'h->node'

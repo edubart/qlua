@@ -34,10 +34,6 @@ LUAI_FUNC int luaJ_str_char (lua_State *L);
 LUAI_FUNC int luaJ_type (lua_State *L);
 LUAI_FUNC int luaJ_select (lua_State *L);
 
-/* address of external function 'f' (RIP-relative, like JIT_ADDR) */
-#define JIT_FNADDR(f)	({ void *v_;  \
-	__asm__("leaq %c1(%%rip), %0" : "=r"(v_) : "i"(f)); v_; })
-
 #if defined(HARDSTACKTESTS)
 #define INTR_OK		0	/* precall moves the stack at every call */
 #else
@@ -60,14 +56,6 @@ LUAI_FUNC int luaJ_select (lua_State *L);
    (ci->next != NULL || JIT_MUTATED("t1.intrs.ci")) &&  \
    (L->stack_last.p - (top) > LUA_MINSTACK || JIT_MUTATED("t1.intrs.stack")))
 
-/* where a compiled Lua callee returns: the same as a plain CALL (see
-   CALL_RETADDR in ljit_s_call.c: POST, entered with base = R[A] + 1) */
-#if !defined(JIT_ABL_NORETBASE)
-#define INTR_RETADDR	JIT_ADDR(POST)
-#else
-#define INTR_RETADDR	JIT_ADDR(CONT)
-#endif
-
 /* the CALL's state (savedpc for memory errors; L->top covers the
    arguments; the return point for a Lua callee reached through the
    real call) and the real call */
@@ -84,7 +72,7 @@ LUAI_FUNC int luaJ_select (lua_State *L);
   StkId top = (StkId)((char *)ra + JIT_U32(RB));  \
   L->top.p = top;  \
   JIT_SAVEPC();  \
-  ci->u.l.jitret = INTR_RETADDR;
+  ci->u.l.jitret = JIT_ADDR(POST);
 
 #define INTR_SLOW  \
   JIT_MUSTTAIL return luaJ_h_callslow(L, ci, base, ra,  \
@@ -261,7 +249,6 @@ JIT_STENCIL(CALL__itype) {
     INTR_RESULT(r)
   }
 #endif
-#if !defined(JIT_ABL_NOMATH)
   /* 'math.type(x)' (math_type of lmathlib.c), the same name: a number
      gives "integer" or "float" ('lua_pushstring', a GC point:
      'luaJ_h_intrmtype'), any other value fail (nil, no GC point) */
@@ -276,7 +263,6 @@ JIT_STENCIL(CALL__itype) {
     L->top.p = ra + 1;
     JIT_NEXT();
   }
-#endif
  slow: ;
   INTR_SLOW
 }
@@ -297,7 +283,7 @@ JIT_STENCIL(CALL__itype) {
   StkId top = (b0) ? L->top.p : (StkId)((char *)ra + JIT_U32(RB));  \
   if (!(b0)) L->top.p = top;  \
   JIT_SAVEPC();  \
-  ci->u.l.jitret = INTR_RETADDR;  \
+  ci->u.l.jitret = JIT_ADDR(POST);  \
   if (INTR_GUARD(luaJ_select, top)) {  \
     lua_Integer n;  /* number of arguments */  \
     if (b0) n = top - (ra + 1);  \
@@ -351,11 +337,9 @@ JIT_STENCIL(CALL__isel0) {
 ** the dead slot 'top' (= R[A] + B), and takes the real call for anything
 ** else (strings, other types: the library's coercions and errors).  No
 ** GC point (pushed numbers, booleans and nil do not check the GC).
-** -DJIT_ABL_NOMATH builds without them.
 ** =======================================================
 */
 
-#if !defined(JIT_ABL_NOMATH)
 
 #include <math.h>
 
@@ -509,6 +493,5 @@ MATH_MINMAX(CALL__mmin, "min", MIN_)
 MATH_MINMAX(CALL__mmax, "max", MAX_)
 
 
-#endif
 
 /* }====================================================== */

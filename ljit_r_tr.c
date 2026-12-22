@@ -2940,7 +2940,7 @@ static uint64_t t1hole (TR *R, Item *it, int h) {
   return v;
 }
 
-/* LUA_JIT_DUMP: the items of a region, for testes-jit/.build/attr.lua */
+/* LUA_JIT_DUMP: the items of a region */
 static void dumpitems (TR *R, const unsigned char *code) {
   const char *d = getenv("LUA_JIT_DUMP");
   char name[512];

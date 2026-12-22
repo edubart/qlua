@@ -1,8 +1,7 @@
 #!/usr/bin/env bash
 # testes-jit/fuzz.sh -- differential fuzzing with fuzzgen.lua programs.
 #   fuzz.sh [--seeds A..B] [--n NSTMTS] [--lua BIN] [--mode thr0,exit,t7] [--gen t2]
-#   (modes: off def thr0 exit; tN = threshold N; tier S: spec0 specs1
-#    specs7 specx, spN = thr0 + tier-S threshold N, see modeenv)
+#   (modes: off def thr0 exit; tN = threshold N; rN, see modeenv)
 #   (--gen t2: fuzzgen_t2.lua, numeric-loop programs aimed at tier 2;
 #    --gen str: fuzzgen_str.lua, string runtime, best with --stock)
 #   --stock [BIN]: the reference run uses stock Lua (default
@@ -71,12 +70,6 @@ modeenv() {
     t[0-9]*) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=${1#t}" ;;   # t1, t7: threshold N
     # r0, r1, r2: thr0 with at most N tier-2 registers per class (spilling)
     r[0-9]*) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_T2REGS=${1#r}" ;;
-    # tier S (stage S1): compile at once, every k-th guard fails, exits
-    spec0)  echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_SPEC_THRESHOLD=0" ;;
-    specs1) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_SPEC_THRESHOLD=0 LUA_JIT_SPEC_STRESS=1" ;;
-    specs7) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_SPEC_THRESHOLD=0 LUA_JIT_SPEC_STRESS=7" ;;
-    specx)  echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_SPEC_THRESHOLD=0 LUA_JIT_STRESS=exit" ;;
-    sp[0-9]*) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_SPEC_THRESHOLD=${1#sp}" ;;  # sp1, sp7
     *) return 1 ;;
   esac
 }

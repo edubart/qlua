@@ -31,8 +31,7 @@
 
 
 /*
-** Return protocol (switch: build with -DJIT_ABL_NORETBASE for the old
-** one).  A compiled CALL stores in 'jitret' the address of its POST
+** Return protocol.  A compiled CALL stores in 'jitret' the address of its POST
 ** companion (CALL__post), and every return path jumps there with 'ci' =
 ** the caller and 'base' = the result slot + 1 (the returning frame's
 ** 'func' + 1, i.e. its own 'base' in RETURN0/RETURN1, I4); POST turns it
@@ -41,13 +40,6 @@
 ** the caller's next instruction.  C functions (luaJ_h_callslow) poll
 ** the trap themselves and enter POST the same way.
 */
-#if !defined(JIT_ABL_NORETBASE)
-#define CALL_RETADDR	JIT_ADDR(POST)
-#else
-#define CALL_RETADDR	JIT_ADDR(CONT)
-#endif
-
-
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci,
                                               StkId base, StkId ra, int b,
                                               int ck);
@@ -66,16 +58,11 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_rethook (lua_State *L, CallInfo *ci,
 #define JIT_RETURNTO()  JIT_RETURNTO_(ci->callstatus, ci->previous)
 
 /* the same with 'ci->callstatus' and 'ci->previous' already loaded */
-#if !defined(JIT_ABL_NORETBASE)
 /* POST takes the result slot + 1: 'func' + 1 of the frame that returned
    ('ci', luaD_poscall done: its results start at ci->func) */
 #define RET_SETBASE(pci)	(base = ci->func.p + 1, ci = (pci))
 /* the same in RETURN0/RETURN1 (no vararg frame: base - 1 is 'func', I4) */
 #define RET_SETBASE01(pci)	(ci = (pci))
-#else
-#define RET_SETBASE(pci)	(ci = (pci), base = ci->func.p + 1)
-#define RET_SETBASE01(pci)	RET_SETBASE(pci)
-#endif
 #define JIT_RETURNTO_(cs,pci)	JIT_RETURNTO_X(cs, pci, RET_SETBASE)
 #define JIT_RETURNTO_X(cs,pci,setbase)  \
   { void *r_;  \
@@ -111,10 +98,9 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
   if (!(b0))  \
     L->top.p = top;  /* ra + b */  \
   JIT_SAVEPC();  \
-  /* a compiled callee returns to POST (CONT with -DJIT_ABL_NORETBASE):  \
-     RETURN* checked the hooks, so nothing is left to poll; after a C  \
-     function luaJ_h_callslow polls (or POST does, with the switch) */  \
-  ci->u.l.jitret = CALL_RETADDR;  \
+  /* a compiled callee returns to POST: RETURN* checked the hooks, so  \
+     nothing is left to poll; after a C function luaJ_h_callslow polls */  \
+  ci->u.l.jitret = JIT_ADDR(POST);  \
   if (CALL_FASTOK && jit_likely(ttisLclosure(f))) {  \
     Proto *p;  \
     if ((self) && clLvalue(f) == clLvalue(s2v(base - 1))) {  \
@@ -178,7 +164,6 @@ JIT_STENCIL(CALL__b0) {
 }
 
 
-#if !defined(JIT_ABL_NORETBASE)
 /*
 ** Return point of every CALL ('jitret' and the C-function path of
 ** 'luaJ_h_callslow'), laid out right after the CALL and falling into the
@@ -192,18 +177,6 @@ JIT_STENCIL(CALL__post) {
   base = (StkId)((char *)base - JIT_U32(RA)) - 1;
   JIT_NEXT();
 }
-#else
-/*
-** Return point of a CALL to a C function (or an interpreted callee whose
-** caller resumes through the pcmap) in the caller ('ci' is the caller,
-** base already reloaded): 'updatetrap'.  Compiled Lua callees return to
-** CONT instead (see CALL_BODY).
-*/
-JIT_STENCIL(CALL__post) {
-  JIT_POLL(X1);
-  JIT_NEXT();
-}
-#endif
 
 
 /*
@@ -327,10 +300,7 @@ JIT_STENCIL(RETURN1) {
     void *r_;
     setobjs2s(L, base - 1, JIT_RA);
     L->top.p = base;
-    ci = pci;
-#if defined(JIT_ABL_NORETBASE)
-    base = ci->func.p + 1;
-#endif  /* else this frame's 'base' is what POST takes */
+    ci = pci;  /* ('base' is what POST takes) */
     r_ = ci->u.l.jitret;
     if (jit_likely(r_ != NULL))
       JIT_JUMP(r_);  /* compiled caller: right after its CALL */

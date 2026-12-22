@@ -1,6 +1,5 @@
 -- testes-jit/fuzzgen_spec.lua SEED [NSTMTS] > prog.lua
--- Programs designed to break speculation (tier S, ljit_r_spec.c) and the
--- tier-1/tier-2 guards: object-oriented and numeric code whose types,
+-- Programs designed to break speculation (the tier-1/tier-2 guards): object-oriented and numeric code whose types,
 -- table shapes and metatables change on RARE iterations, so that code
 -- specialized on the common case meets every other case at some point.
 --   - classes with methods and inheritance through __index tables;
@@ -22,9 +21,8 @@
 -- (and at the end) a dump of every object's fields.  Deterministic per
 -- seed, no pairs()/addresses/hash-order dependence.
 -- Run: testes-jit/fuzz.sh --gen spec --stock --seeds 1..2000
--- (check.sh runs it in modes off def thr0 exit spec0 specs1 specs7 specx).
 --
--- EXTENSION POINT (tier-S authors): add a statement kind with
+-- EXTENSION POINT: add a statement kind with
 --   feature("name", weight, function(G) return "<lua statement>" end)
 -- below.  G gives: G.obj() an object expression (o1..o4, aliases, R[k]),
 -- G.field() a field name, G.val() a value expression of any type,

@@ -121,14 +121,4 @@ l_noret luaJ_h_errnnil (lua_State *L, CallInfo *ci, unsigned int bx) {
   luaG_errnnil(L, clLvalue(s2v(ci->func.p)), cast_int(bx));
 }
 
-
-/*
-** Stencil for the instruction at 'pc' (an opcode this family owns), or
-** JIT_ST_NONE for the default 'jit_st_<OPNAME>' (or the exit stub).
-*/
-int luaJ_select_load (JitCtx *J, int pc) {
-  (void)J; (void)pc;
-  return JIT_ST_NONE;
-}
-
 #endif

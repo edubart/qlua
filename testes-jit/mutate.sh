@@ -14,12 +14,12 @@
 #          hooks set the way a signal handler does) in thr0, exit and def
 #          against its LUA_JIT=0 output -- first for the hook points
 #          (names with hook/poll/gconly/protonly), last for the others --;
-#          fuzz programs (every generator, few seeds) in modes thr0 and
-#          spec0/specs1, then every cases/*.lua in thr0 and exit
+#          fuzz programs (every generator, few seeds) in mode thr0,
+#          then every cases/*.lua in thr0 and exit
 #          (decision mutants, DECIDE below: decide.sh before all of these)
 #   full (survivors of quick, or every mutant with --full), in parallel
 #          chunks: more fuzz
-#          seeds in thr0/exit/def/specs7, every case in def, and the
+#          seeds in thr0/exit/def, every case in def, and the
 #          upstream testes files in thr0 and exit (pass/fail)
 # One line per mutant ("CAUGHT name  by <check>" / "SURVIVED name"),
 # a summary, exit status 1 if any mutant survived.  Mutants run in
@@ -50,8 +50,8 @@ while [ $# -gt 0 ]; do
   shift
 done
 # Pre-existing guards whose mutant no test catches yet, each with the
-# reason; they still run and are reported as KNOWN (not a failure).  A
-# tier-S point may never be listed here.  Remove an entry once a test
+# reason; they still run and are reported as KNOWN (not a failure).
+# Remove an entry once a test
 # catches it (mutate.sh then says so).
 KNOWN="
 "
@@ -125,9 +125,6 @@ modeenv() {
     def)  echo "LUA_JIT=1" ;;
     thr0) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0" ;;
     exit) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit" ;;
-    spec0)  echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_SPEC_THRESHOLD=0" ;;
-    specs1) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_SPEC_THRESHOLD=0 LUA_JIT_SPEC_STRESS=1" ;;
-    specs7) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_SPEC_THRESHOLD=0 LUA_JIT_SPEC_STRESS=7" ;;
   esac
 }
 # prog MUT MODE FILE DIR NAME OUT: run FILE (cwd DIR) as 'lua NAME', compare with
@@ -197,13 +194,13 @@ mut1() {       # MUT -> one result line (quick set, first catch wins)
   local by
   case $1 in
     *hook*|*poll*|*gconly*|*protonly*)  # usually caught by asynchook alone
-      by=$(ahset "$1" "thr0 exit def") || by=$(fuzzset "$1" "$QS" "thr0 spec0") ||
-        by=$(caseset "$1" "thr0 exit") || by=$(fuzzset "$1" "$QS" "specs1") ||
+      by=$(ahset "$1" "thr0 exit def") || by=$(fuzzset "$1" "$QS" thr0) ||
+        by=$(caseset "$1" "thr0 exit") ||
         { echo "SURVIVED $1"; return; } ;;
     *)
       by=$(decideset "$1") ||
-        by=$(fuzzset "$1" "$QS" "thr0 spec0") || by=$(caseset "$1" "thr0 exit") ||
-        by=$(fuzzset "$1" "$QS" "specs1") || by=$(ahset "$1" "thr0 exit def") ||
+        by=$(fuzzset "$1" "$QS" thr0) || by=$(caseset "$1" "thr0 exit") ||
+        by=$(ahset "$1" "thr0 exit def") ||
         { echo "SURVIVED $1"; return; } ;;
   esac
   echo "CAUGHT $1  by $by"
@@ -249,7 +246,7 @@ fi
 # quick set for the others, one job per mutant
 if [ -n "$SURV" ]; then
   refs "$QSEEDS"
-  { for g in $GENS; do for md in thr0 spec0 specs1; do echo "basejob fuzz $g $md $QS"; done; done
+  { for g in $GENS; do echo "basejob fuzz $g thr0 $QS"; done
     for c in $CASES; do for md in thr0 exit; do n=${c##*/}; echo "basejob last case ${n%.lua} [$md]"; done; done
     for md in thr0 exit def; do echo "basejob ah - $md"; done; echo "basejob last decide [thr0]"; } | mustpass || exit 2
   if [ $FULLALL = 0 ]; then
@@ -262,8 +259,8 @@ if [ -n "$SURV" ]; then
   refs "$FSEEDS"
   for g in $GENS; do echo "basejob fuzz $g thr0"; done | mustpass || exit 2
   for m in $SURV; do
-    for g in $GENS; do for md in thr0 exit def specs1 specs7; do echo "fjob $m fuzz $g $md"; done; done
-    echo "fjob $m case - def"; echo "fjob $m case - specs7"
+    for g in $GENS; do for md in thr0 exit def; do echo "fjob $m fuzz $g $md"; done; done
+    echo "fjob $m case - def"
     for f in $TESTES; do echo "fjob $m testes $f thr0"; echo "fjob $m testes $f exit"; done
   done | runjobs > "$W/results2"
   for m in $SURV; do

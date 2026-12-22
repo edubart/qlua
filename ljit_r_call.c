@@ -55,9 +55,8 @@ LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_callslow (
 ** signature (preserve_none: L, ci, base in r12, r13, r14), so that the
 ** stencils' fast path needs no stack frame.  L->top and savedpc are
 ** already set.  A C function is done: poll the trap and continue at the
-** CALL's POST companion 'post' with base = R[A] + 1 (CALL__post; with
-** -DJIT_ABL_NORETBASE: POST polls, base is the caller's).  Otherwise
-** return to the driver (J_CALL) with the new frame.
+** CALL's POST companion 'post' with base = R[A] + 1 (CALL__post).
+** Otherwise return to the driver (J_CALL) with the new frame.
 */
 LUAI_FUNC int luaJ_yield (lua_State *L);  /* coroutine.yield (lcorolib.c) */
 
@@ -101,9 +100,7 @@ static int coyield (lua_State *L, CallInfo *ci, StkId func, int nresults) {
 uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
                            int nresults, void *post) {
   JitCont k;
-#if !defined(JIT_ABL_NORETBASE)
   ptrdiff_t ra_ = savestack(L, ra);
-#endif
   if (!luaJ_libcall(L, ci, ra, nresults)) {
     CallInfo *nci;
     if (ttislcf(s2v(ra)) && fvalue(s2v(ra)) == luaJ_yield &&
@@ -115,7 +112,6 @@ uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
   }
   /* C function: done */
   k = (JitCont)post;
-#if !defined(JIT_ABL_NORETBASE)
   /* 'updatetrap' (lvm.c OP_CALL); with hooks, the interpreter goes on at
      the next instruction (savedpc, set by the CALL: J_INTERP as the exit
      stub X1 would do) */
@@ -127,9 +123,6 @@ uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
   }
   /* POST takes the callee's base: R[A] + 1 (see CALL__post) */
   base = restorestack(L, ra_) + 1;
-#else
-  base = ci->func.p + 1;
-#endif
   { __attribute__((musttail)) return k(L, ci, base); }
 }
 
@@ -139,8 +132,8 @@ uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
 ** (preserve_none, see 'luaJ_h_callslow'); savedpc and L->top already set,
 ** 'b' is the number of arguments + 1; 'ck' is C | k << 8 (six
 ** arguments at most: GCC passes no more in registers).  A Lua callee
-** (its frame replaced 'ci') continues at its prologue (or the driver runs it: J_CALL); after
-** a C function the caller is finished and control goes back to its
+** (its frame replaced 'ci') continues at its prologue (or the driver
+** runs it: J_CALL); after a C function the caller is finished and control goes back to its
 ** caller, as JIT_RETURNTO does.
 */
 uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
@@ -175,11 +168,7 @@ uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
     return (uintptr_t)ci | J_CONT;
   else {  /* JIT_RETURNTO */
     JitCont r = (JitCont)ci->u.l.jitret;
-#if !defined(JIT_ABL_NORETBASE)
     base = res + 1;  /* POST takes the result slot + 1 (CALL__post) */
-#else
-    base = ci->func.p + 1;
-#endif
     if (r != NULL)  /* compiled caller: after its CALL */
       { __attribute__((musttail)) return r(L, ci, base); }
     return (uintptr_t)ci | J_CONT;  /* interpreted caller */

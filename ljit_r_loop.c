@@ -112,14 +112,4 @@ int luaJ_h_forprep (lua_State *L, StkId ra) {
   return 0;
 }
 
-
-/*
-** Stencil for the instruction at 'pc' (an opcode this family owns), or
-** JIT_ST_NONE for the default 'jit_st_<OPNAME>' (or the exit stub).
-*/
-int luaJ_select_loop (JitCtx *J, int pc) {
-  (void)J; (void)pc;
-  return JIT_ST_NONE;
-}
-
 #endif

@@ -11,7 +11,7 @@
 ** takes the real call for anything else.
 **
 ** Ablation (compile time): -DJIT_ABL_NOSTRSUB (string.sub, string.char),
-** -DJIT_ABL_NOMISC (type, select), -DJIT_ABL_NOMATH (the math library).
+** -DJIT_ABL_NOMISC (type, select).
 ** At run time LUA_JIT_OFF=intr turns them all off, LUA_JIT_OFF=intr2
 ** string.byte only.
 **
@@ -121,7 +121,6 @@ TString *luaJ_h_intrmtype (lua_State *L, int isint) {
 }
 
 
-#if !defined(JIT_ABL_NOMATH)
 /* the math builtins: library name, number of arguments, stencil */
 static const struct { const char *name; int nargs; int st; } mathintr[] = {
   {"floor", 1, JIT_ST_CALL__mfloor}, {"ceil", 1, JIT_ST_CALL__mceil},
@@ -143,7 +142,6 @@ static lua_CFunction mathfn (const char *name) {
       return r->func;
   return NULL;
 }
-#endif
 
 
 /*
@@ -151,12 +149,10 @@ static lua_CFunction mathfn (const char *name) {
 ** computes, or NULL (no stencil with the hole is selected then).
 */
 lua_CFunction luaJ_intr_cfn (int st) {
-#if !defined(JIT_ABL_NOMATH)
   int k;
   for (k = 0; k < NMATHINTR; k++)
     if (mathintr[k].st == st)
       return mathfn(mathintr[k].name);
-#endif
   (void)st;
   return NULL;
 }
@@ -226,7 +222,6 @@ int luaJ_select_intr (JitCtx *J, int pc) {
   name = calleename(J, pc, GETARG_A(i), &self);
   if (name == NULL)
     return JIT_ST_NONE;
-#if !defined(JIT_ABL_NOMATH)
   if (!self) {  /* (no method is a math function) */
     int k;
     for (k = 0; k < NMATHINTR; k++) {
@@ -235,7 +230,6 @@ int luaJ_select_intr (JitCtx *J, int pc) {
         return mathintr[k].st;
     }
   }
-#endif
   if (strcmp(name, "byte") == 0 && b == 3 && !multi &&
       !luaJ_isoff(J->L, JIT_OFF(INTR2)))
     return JIT_ST_CALL__ibyte;

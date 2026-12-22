@@ -220,7 +220,7 @@ local function relayout (st, insns, straight)
         return r
       end
     end
-    local function helperrel (at)  -- tail jump to a helper (M9)
+    local function helperrel (at)  -- tail jump to a helper
       local r = ins.rel[1]
       return #ins.rel == 1 and r.offset == s + at and
              r.target == "HELPER" and ins.len == at + 4
@@ -365,7 +365,7 @@ local function relayout (st, insns, straight)
       end
     end
   end
-  -- layout: the hot trace, then the cold part: every other chain (M10:
+  -- layout: the hot trace, then the cold part: every other chain (
   -- warm chains placed after the hot trace kept its final 'jmp CONT'
   -- from being stripped, a taken jump per execution, e.g. GETTABLE's
   -- integer-key path; in the cold part they take the same two jumps as
