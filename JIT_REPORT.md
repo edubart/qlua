@@ -4,7 +4,7 @@ Copy-and-patch JIT for Lua 5.5. This file describes the current state of branch 
 
 ## Summary (2026-12-22)
 
-- The JIT is 2.75x stock Lua 5.5.1 and 0.72x LuaJIT 2.1 over 44 programs (geomean, wall time), up from 0.65x. The goal of 1.0x LuaJIT is not reached.
+- The JIT is 2.85x stock Lua 5.5.1 and 0.75x LuaJIT 2.1 over 44 programs (geomean, wall time), up from 0.65x. The goal of 1.0x LuaJIT is not reached.
 - The step came from a new tier 2, "total regions": it compiles loops, loop nests and function bodies with any opcode. Numeric programs take 27% fewer cycles (the known ones) and 10-15% fewer (programs nobody tuned for). Object and text programs do not gain.
 - Correctness: `testes-jit/check.sh --full` passes all 18 steps, 263 of 263 mutation points are caught, and the upstream suite passes. An independent review found six bugs in the new tier before the merge; all are fixed. Long test runs wait for the final verification phase (list below).
 - Upstream files carry +265 / -5 lines in 14 files.
@@ -38,6 +38,7 @@ Geomean ratios, wall time. Above 1 means qlua is faster.
 | register tier P1/P2a, math builtins, revived mechanisms | 2026-12-21 | 1.07 | 2.23 | 0.59 | 0.56 | 0.63 | 0.59 |
 | library functions without a C frame, LTO, table building, inlining in loop regions | 2026-12-21 | 1.15 | 2.48 | 0.65 | 0.61 | 0.72 | 0.65 |
 | total regions replace the loop compiler | 2026-12-22 | 1.13 | 2.75 | 0.82 | 0.67 | 0.73 | 0.72 |
+| C runtime second round, removal pass | 2026-12-22 | 1.13 | 2.85 | 0.83 | 0.71 | 0.73 | 0.75 |
 
 Part of the step to 0.65 is the compiler's: the JIT build now uses `-O3 -flto` and stock is measured at its normal flags. Stock built with `-O3 -flto` takes about 4.4% fewer cycles.
 
@@ -45,7 +46,7 @@ Reference points: LuaJIT is 3.81x stock over the 44 programs (core 4.96x, ext 3.
 
 The cleanup lowered the score on purpose. It removed mechanisms that helped one or two programs of the original twelve (a native-recursion tier that only fib used, leaf-call inlining that only spectralnorm used, typed field access in loops that only nbody used) and reverted runtime edits in upstream files whose gain was concentrated in two string benchmarks. See "What was removed" below.
 
-Programs at or above LuaJIT: binarytrees (1.16x), closures (1.29x), heapsort (1.28x), json (1.18x), queens (1.13x), wordfreq (1.00x), exprparser (2.05x), observer (1.63x), pathfinding (1.12x). Table: `bench/results/d22-wall.md`.
+Programs at or above LuaJIT: binarytrees (1.33x), closures (1.34x), heapsort (1.30x), json (1.22x), queens (1.15x), wordfreq (1.02x), csv (1.00x), rbtree (1.00x), exprparser (1.48x), observer (1.61x), pathfinding (1.09x), inventory (1.08x), gamelogic (1.02x). LuaJIT's own time on exprparser varies from 0.26 to 0.45 s between runs, so that ratio is not reliable. Table: `bench/results/d22b-wall.md`.
 
 ## Why parity was not reached
 
@@ -404,7 +405,7 @@ Test gaps left open: no case compares GC pacing with stock (it would fail today 
 - Portability inventory done (stencil sources compile for arm64 and riscv64 with small shims; GCC 16 has no `preserve_none` on riscv64). Backends not started; deferred until the architecture is settled.
 - Branches: `jit` is the working branch with its full history. `jit-clean` is a short series of commits of an older tree (morning of 2026-12-21) and has not been refreshed. Parked experiments are under `parked/`.
 
-## Results (2026-12-21, morning; the current table is `bench/results/d22-wall.md`)
+## Results (2026-12-21, morning; the current table is `bench/results/d22b-wall.md`)
 
 Wall time, min of 3 runs. Source: `bench/results/final-wall.tsv`.
 
