@@ -57,7 +57,7 @@ KNOWN="
 "
 # Decision mutants: points whose mutant changes what the JIT decides, not
 # how a program behaves; caught when decide.sh's pinned decisions change.
-DECIDE="t2.fb.shared t2.fb.nohoist t2.meet.type t2.edge.fact"
+DECIDE="t2.fb.shared t2.fb.nohoist t2.meet.type t2.meet.num t2.edge.fact"
 T0=$(date +%s%N)
 STOCK=$SRC/bench/.build/lua-stock
 [ -x "$STOCK" ] || { echo "mutate: no stock binary $STOCK (bench/build-engines.sh)"; exit 2; }

@@ -76,6 +76,8 @@ LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);
 #define TY_NUM	4	/* guess: a number, sometimes INT and sometimes FLT */
 #define ST_REG	4
 #define ST_DIRTY	8
+#define ST_NUM	16	/* state: in memory, INT or FLT as far as known (two
+			   types where paths meet): a guess, its use checks */
 #define ST_COPY	32	/* state: has the value of slot (or upvalue) SRC; dirty:
 			   not copied yet */
 #define ST_FUN	64	/* state, in memory: number SRC is a context: a closure
@@ -91,6 +93,7 @@ LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);
 #define FN_ANY	255
 #define TYPE(x)	((x) & 3)
 typedef unsigned short State;
+#define ISNUM(v)	((v) == ST_NUM || TYPE(v) == TY_INT || TYPE(v) == TY_FLT)
 
 #define TR_MAXPC	1200	/* longest region (instructions) */
 #define TR_MAXNODES	3000
@@ -1001,7 +1004,8 @@ static int settled (const State *s, int k) {
   int v = s[k];
   if (v & ST_COPY) {
     int f = s[SRC(v)];
-    return (f & ST_REG) ? (TYPE(f) | ST_REG | (v & ST_DIRTY)) : TYPE(f);
+    return (f & ST_REG) ? (TYPE(f) | ST_REG | (v & ST_DIRTY)) :
+           (f == ST_NUM) ? f : TYPE(f);
   }
   return (v & ST_FUN) ? 0 : v;
 }
@@ -1010,7 +1014,13 @@ static int settled (const State *s, int k) {
    edge and 'o' on the others; 'w': what the code after N asks for */
 static int meet (TR *R, TNode *N, int k, int v, int o, int w,
                  unsigned char *forced) {
+  if (*forced && o == ST_NUM)  /* (a third edge may bring no number) */
+    return (ISNUM(v) || luaJ_mutated("t2.meet.num")) ? o : 0;
   if (*forced || v == o) return o;
+  if (ISNUM(v) && ISNUM(o) && k < R->nr &&
+      (v == ST_NUM || o == ST_NUM || TYPE(v) != TYPE(o))) {
+    *forced = 1; return ST_NUM;
+  }
   if (TYPE(v) && TYPE(o) && TYPE(v) != TYPE(o)) {
     *forced = 1;
     return luaJ_mutated("t2.meet.type") ? o : 0;
@@ -1081,7 +1091,7 @@ static int route (TR *R, int tpc, const State *s) {
     for (i = 0; i < R->nr; i++)
       if (A[i] & W_NUM) {
         int x = settled(d, i), y = settled(s, i);
-        if (TYPE(x) && TYPE(y) && TYPE(x) + TYPE(y) == TY_INT + TY_FLT)
+        if (ISNUM(x) && ISNUM(y) && TYPE(x) && TYPE(y) && TYPE(x) != TYPE(y))
           c++;
       }
     if (c < bc) { bc = c; best = v[k]; }
@@ -1256,6 +1266,7 @@ static int fixup (TR *R, int m) {
   for (s = 0; s < R->ns; s++) {
     int f = R->cur[s], t = d[s];
     if (t == 0) { R->cur[s] = 0; continue; }
+    if (t == ST_NUM) { R->cur[s] = ST_NUM; continue; }
     if (t == FUNOF(FN_ANY) && s >= R->nr) {
       if (!(f & (ST_REG | ST_FUN))) {
         Ref g = guardx(R, tpc, tpc, s, 1);
@@ -1319,6 +1330,7 @@ static int needfix (TR *R, int m) {
       return 1;
     }
     if ((f & ST_DIRTY) && !((t & ST_DIRTY) && TYPE(t) == TYPE(f))) return 1;
+    if (t == ST_NUM) continue;
     if (t & ST_REG) { if (!(f & ST_REG) || TYPE(f) != TYPE(t)) return 1; }
     else if (t && TYPE(t) != TYPE(f)) return 1;
   }
@@ -1999,7 +2011,7 @@ static int compare (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
 /* the type an operand has or would be guessed to have */
 static int peekn (TR *R, int s) {
   int c = R->cur[srcof(R, s)], ty = TYPE(c);
-  return ty ? ty : guessn(R, R->pc, s);
+  return ty ? ty : c == ST_NUM ? TY_NUM : guessn(R, R->pc, s);
 }
 static int peek (TR *R, int s) {
   int ty = peekn(R, s);
