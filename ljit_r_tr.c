@@ -208,7 +208,7 @@ enum { M_ANALYZE, M_MARK, M_EMIT };
    inlined callees, their bytecode renumbered into the region's frame and
    appended to 'code' */
 typedef struct Ctx {
-  Proto *p; LClosure *cl; JitPcInfo *pi;
+  Proto *p; LClosure *cl; const JitPcInfo *pi;
   int off;             /* its R[0] in the region's frame */
   int start, n;        /* its pcs in 'code' */
   int parent, callpc, depth;
@@ -1721,8 +1721,8 @@ static int bridge (TR *R, int pc) {
 static uint32_t bakedsite (TR *R, int pc, int way2) {
   Ctx *c = CT(R, pc);
   const uint32_t *nc;
-  nc = (const uint32_t *)(uintptr_t)luaJ_t1hole(R->L, c->p, c->pi,
-                                               pc - c->start, JIT_HOLE_NCACHE);
+  nc = (const uint32_t *)(uintptr_t)luaJ_t1hole(R->L, c->p, pc - c->start,
+                                               JIT_HOLE_NCACHE);
   if (nc[way2] != 0 && nc[way2] != nc[0]) return 0;
   return nc[0];
 }
@@ -2766,7 +2766,7 @@ static Ref *holeref (Item *item, int h) {
 static uint64_t t1hole (TR *R, Item *it, int h) {
   Ctx *c = CT(R, it->t1pc);
   int pc = it->t1pc - c->start;
-  uint64_t v = luaJ_t1hole(R->L, c->p, c->pi, pc, h);
+  uint64_t v = luaJ_t1hole(R->L, c->p, pc, h);
   if (!it->pushed && c->off > 0) {  /* 'base' is the region's */
     int m = regargs(c->p->code[pc]);
     if ((h == JIT_HOLE_RA && (m & 1)) || (h == JIT_HOLE_RB && (m & 2)) ||
@@ -2982,8 +2982,7 @@ static int tryinline (TR *R, int pc, int depth) {
   X = &R->ctx[x];
   X->p = q; X->cl = cl; X->off = off; X->start = R->vn; X->n = q->sizecode;
   X->parent = R->ctxof[pc]; X->callpc = pc; X->depth = depth;
-  X->pi = luaJ_t1select(R->L, q);
-  if (X->pi == NULL) { R->nctx = sctx; return 0; }
+  X->pi = luaJ_t1select(q);
   reach = (unsigned char *)calloc((size_t)q->sizecode + 2, 1);
   if (reach == NULL) goto no;
   for (k = 0; k < q->sizecode + 2; k++) {
@@ -3036,8 +3035,7 @@ static int tryinline (TR *R, int pc, int depth) {
  no:
   free(reach);
   R->inl[pc] = 0;
-  while (R->nctx > sctx) free(R->ctx[--R->nctx].pi);
-  R->vn = svn; R->nr = snr;
+  R->nctx = sctx; R->vn = svn; R->nr = snr;
   return 0;
 }
 
@@ -3123,6 +3121,8 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->ns = R->nr;
   R->base = ci->func.p + 1; R->cl = clLvalue(s2v(ci->func.p));
   if (R->e - R->h + 1 > TR_MAXPC || R->ns < 1 || R->ns > 250) { R->why = "too large"; goto done; }
+  if (r->owner->work >= T2_MAXWORK && !luaJ_mutated("t2.work")) { R->why = "too many regions"; goto done; }
+  r->owner->work += (uint32_t)p->sizecode;
   R->maxvn = p->sizecode + 2 + TR_MAXINL;
   R->code = (Instruction *)tmem(R, (size_t)R->maxvn * sizeof(Instruction));
   R->ctxof = (short *)tmem(R, (size_t)R->maxvn * sizeof(short));
@@ -3133,8 +3133,8 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->lend = (short *)tmem(R, (size_t)R->maxvn * sizeof(short));
   R->nctx = 1;
   R->ctx[0].p = p; R->ctx[0].cl = R->cl; R->ctx[0].n = p->sizecode;
-  R->ctx[0].pi = luaJ_t1select(L, p);
-  if (R->why != NULL || R->ctx[0].pi == NULL) goto done;
+  R->ctx[0].pi = luaJ_t1select(p);
+  if (R->why != NULL) goto done;
   memcpy(R->code, p->code, (size_t)p->sizecode * sizeof(Instruction));
   R->code[p->sizecode] = R->code[p->sizecode + 1] = CREATE_sJ(OP_JMP, OFFSET_sJ, 0);
   memset(R->retto, -1, (size_t)R->maxvn * sizeof(int));
@@ -3220,7 +3220,6 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
     if (first) r->entry = code;
   }
   while (R->mem != NULL) { void *m = R->mem; R->mem = *(void **)m; free(m); }
-  while (R->nctx > 0) free(R->ctx[--R->nctx].pi);
   free(R->items); free(R->exits); free(R->stubs);
   free(R->pool);
   return to;

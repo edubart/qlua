@@ -215,9 +215,9 @@ typedef struct JitStencilRec {
 #define JIT_ST_NONE	(-1)
 
 typedef struct JitPcInfo {
-  int st;        /* selected stencil (JIT_ST_*), or JIT_ST_NONE */
-  int post;      /* POST companion stencil, or JIT_ST_NONE */
-  int flags;     /* PF_* (internal to ljit.c) */
+  short st;      /* selected stencil (JIT_ST_*), or JIT_ST_NONE */
+  short post;    /* POST companion stencil, or JIT_ST_NONE */
+  short flags;   /* PF_* (internal to ljit.c) */
 } JitPcInfo;
 
 typedef struct JitCtx {
@@ -263,11 +263,10 @@ LUAJ_FUNC const void *luaJ_pcaddr (const Proto *p, int pc);
 LUAJ_FUNC int luaJ_statson (lua_State *L);
 LUAJ_FUNC unsigned luaJ_threshold (lua_State *L);
 /* tier-1 items inside a region (ljit_r_tr.c): the stencils tier 1 selects
-   for every pc of the compiled 'p' (malloc'ed), the value of a value/data
+   for every pc of the compiled 'p', the value of a value/data
    hole at 'pc', and the pc a code hole leads to (-1: none) */
-LUAJ_FUNC JitPcInfo *luaJ_t1select (lua_State *L, Proto *p);
-LUAJ_FUNC uint64_t luaJ_t1hole (lua_State *L, Proto *p, JitPcInfo *pi,
-                                int pc, int h);
+LUAJ_FUNC const JitPcInfo *luaJ_t1select (const Proto *p);
+LUAJ_FUNC uint64_t luaJ_t1hole (lua_State *L, Proto *p, int pc, int h);
 LUAJ_FUNC int luaJ_t1target (const Proto *p, int pc, int h);
 LUAJ_FUNC const char *luaJ_stencilname (int st);
 LUAJ_FUNC const void *luaJ_postaddr (const Proto *p, int pc);

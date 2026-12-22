@@ -112,6 +112,7 @@ typedef struct JitProto {
   uint32_t codeoff, codesize;   /* arena block */
   uint32_t dataoff, datasize;   /* arena block */
   unsigned char *data;
+  JitPcInfo *pi;                /* [sizecode] selected stencils */
   uint32_t *pcmap;              /* [sizecode] offsets into 'code' */
   uint32_t *postmap;            /* [sizecode] of the CALLs' return points */
   unsigned long nexits;
@@ -713,7 +714,8 @@ static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
     case JIT_HOLE_KC: return (uint64_t)(uintptr_t)kslot(jp, p, c);
     case JIT_HOLE_KBX: return (uint64_t)(uintptr_t)kslot(jp, p, bx);
     case JIT_HOLE_KAX: return (uint64_t)(uintptr_t)kslot(jp, p, ax);
-    case JIT_HOLE_T2REF: return luaJ_t2_ref(C->J.t2, pc);
+    case JIT_HOLE_T2REF:
+      return (uint64_t)(uintptr_t)luaJ_t2_ref(C->J.t2, pc);
     case JIT_HOLE_MUT: return luaJ_muthole;
     case JIT_HOLE_CFN:
       return (uint64_t)(uintptr_t)luaJ_intr_cfn(C->J.pcinfo[pc].st);
@@ -851,8 +853,7 @@ static int t2probes (Comp *C) {
 
 /* (after pass 2) where the probed items are, for luaJ_t2_unprobe */
 static void t2probed (Comp *C, JitProto *jp) {
-  JitT2Proto *tp = (JitT2Proto *)C->J.t2;
-  int it, i;
+  int it;
   for (it = 0; it < C->nitems; it++) {
     const Item *item = &C->items[it];
     int pc, t, kind;
@@ -860,10 +861,7 @@ static void t2probed (Comp *C, JitProto *jp) {
     if (item->role != I_ENTRY) pc = probeof(C, item);
     else pc = C->probe[C->J.sizecode - 1] >= 0 ? C->J.sizecode - 1 : -1;
     if (pc < 0) continue;
-    for (i = 0; i < tp->n; i++)
-      if (tp->r[i].end == pc) break;
-    if (i == tp->n) continue;
-    pr = &tp->r[i].probe;
+    pr = &luaJ_t2_ref(C->J.t2, pc)->probe;
     kind = coderef(C, &C->items[C->probe[pc]], JIT_HOLE_TARGET, &t);
     pr->to = jp->code + C->items[resolve(C, kind, t)].off;
     pr->code = jp->code + item->off;
@@ -879,6 +877,7 @@ static void freejp (JitState *js, JitProto *jp) {
   if (jp->codesize) heapfree(&js->code, jp->codeoff, jp->codesize);
   if (jp->datasize) heapfree(&js->data, jp->dataoff, jp->datasize);
   luaJ_t2_free(js, jp->t2);
+  free(jp->pi);
   free(jp->pcmap);
   free(jp->postmap);
   free(jp);
@@ -898,11 +897,12 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   C.J.L = L; C.J.p = p; C.J.code = p->code; C.J.sizecode = n;
   C.J.js = js;
   C.maxitems = 5 * n + 4;  /* (stencil, POST, two stubs, tier-2 probe) */
-  C.J.pcinfo = (JitPcInfo *)calloc((size_t)n, sizeof(JitPcInfo));
   C.items = (Item *)calloc((size_t)C.maxitems, sizeof(Item));
   C.first = (int *)malloc(sizeof(int) * 4 * (size_t)n);
   jp = (JitProto *)calloc(1, sizeof(JitProto));
-  if (!C.J.pcinfo || !C.items || !C.first || !jp) goto done;
+  if (!C.items || !C.first || !jp) goto done;
+  C.J.pcinfo = jp->pi = (JitPcInfo *)calloc((size_t)n, sizeof(JitPcInfo));
+  if (jp->pi == NULL) goto done;
   C.postit = C.first + n; C.xstub = C.first + 2 * n; C.xcstub = C.first + 3 * n;
   for (pc = 0; pc < 4 * n; pc++) C.first[pc] = -1;
   /* selection */
@@ -916,7 +916,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   for (pc = 0; pc < n; pc++) {
     OpCode op = GET_OPCODE(p->code[pc]);
     if (C.J.pcinfo[pc].flags & PF_DEAD) continue;
-    C.J.pcinfo[pc].st = selectst(&C, pc);
+    C.J.pcinfo[pc].st = (short)selectst(&C, pc);
     if ((isarith(op) || iscmp(op)) && C.J.pcinfo[pc].st != JIT_ST_exit)
       C.J.pcinfo[pc + 1].flags |= PF_CONSUMED;  /* MMBIN*, JMP */
   }
@@ -1013,7 +1013,6 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   jp = NULL;
  done:
   if (jp != NULL) freejp(js, jp);
-  free(C.J.pcinfo);
   free(C.items);
   free(C.first);
   free(C.probe);
@@ -1262,35 +1261,15 @@ const void *luaJ_postaddr (const Proto *p, int pc) {
 }
 
 /* tier-1 items inside a region (see ljit_emit.h) */
-static void t1comp (lua_State *L, Proto *p, JitPcInfo *pi, Comp *C) {
-  memset(C, 0, sizeof(*C));
-  C->js = G(L)->jit;
-  C->J.L = L; C->J.p = p; C->J.code = p->code; C->J.sizecode = p->sizecode;
-  C->J.js = C->js; C->J.pcinfo = pi;
-  C->ksize = ((size_t)p->sizek + 1) * sizeof(TValue);
-}
+const JitPcInfo *luaJ_t1select (const Proto *p) { return p->jit->pi; }
 
-JitPcInfo *luaJ_t1select (lua_State *L, Proto *p) {
-  int pc, n = p->sizecode;
+uint64_t luaJ_t1hole (lua_State *L, Proto *p, int pc, int h) {
   Comp C;
-  JitPcInfo *pi = (JitPcInfo *)calloc((size_t)n, sizeof(JitPcInfo));
-  if (pi == NULL) return NULL;
-  t1comp(L, p, pi, &C);
-  for (pc = 0; pc < n; pc++) {
-    pi[pc].post = JIT_ST_NONE;
-    if (usesextra(p->code[pc])) {
-      pi[pc].flags |= PF_EXTRA;
-      pi[pc + 1].flags |= PF_DEAD;
-    }
-  }
-  for (pc = 0; pc < n; pc++)
-    if (!(pi[pc].flags & PF_DEAD)) pi[pc].st = selectst(&C, pc);
-  return pi;
-}
-
-uint64_t luaJ_t1hole (lua_State *L, Proto *p, JitPcInfo *pi, int pc, int h) {
-  Comp C;
-  t1comp(L, p, pi, &C);
+  memset(&C, 0, sizeof(C));
+  C.js = G(L)->jit;
+  C.J.L = L; C.J.p = p; C.J.code = p->code; C.J.sizecode = p->sizecode;
+  C.J.js = C.js; C.J.pcinfo = p->jit->pi;
+  C.ksize = ((size_t)p->sizek + 1) * sizeof(TValue);
   return holevalue(&C, p->jit, pc, h);
 }
 

@@ -90,16 +90,19 @@ void *luaJ_t2_select (JitCtx *J) {
 }
 
 
-/* the candidate that ends at 'pc' */
-uint64_t luaJ_t2_ref (void *t2, int pc) {
+/* the candidate that ends at 'pc' (they are in this order, but for the
+   function: the first one, which ends last) */
+JitT2Ref *luaJ_t2_ref (void *t2, int pc) {
   JitT2Proto *tp = (JitT2Proto *)t2;
-  int i;
-  if (tp != NULL)
-    for (i = 0; i < tp->n; i++)
-      if (tp->r[i].end == pc)
-        return (uint64_t)(uintptr_t)&tp->r[i];
-  lua_assert(0);
-  return 0;
+  int lo = tp->r[0].fun, hi = tp->n - 1;
+  if (lo && tp->r[0].end == pc) return &tp->r[0];
+  while (lo < hi) {
+    int mid = (lo + hi) / 2;
+    if (tp->r[mid].end < pc) lo = mid + 1;
+    else hi = mid;
+  }
+  lua_assert(tp->r[lo].end == pc);
+  return &tp->r[lo];
 }
 
 /* }====================================================== */

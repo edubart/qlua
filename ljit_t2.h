@@ -63,6 +63,10 @@
 
 /* a region whose versions have so many bytes of code gets no more */
 #define T2_MAXCODE	(128 * 1024)
+/* compiling a region costs time in proportion to its whole function: when
+   the instructions looked at add up to this (0.1 s), a function with
+   thousands of loops gets no more regions */
+#define T2_MAXWORK	(1u << 25)
 
 /* where tier-1 code was sent to a probe: the 'hole' references of an
    item (ljit.c) */
@@ -97,6 +101,7 @@ typedef struct JitT2Proto {
   Proto *p;
   int n;
   struct JitState *js;  /* (luaJ_t2_unprobe) */
+  uint32_t work;        /* see T2_MAXWORK */
   JitT2Ref r[1];  /* [n] */
 } JitT2Proto;
 
@@ -125,7 +130,7 @@ T2_FUNC int luaJ_t2_adddep (lua_State *L, JitT2Ref *r, Proto *p);
 
 /* ljit_r_t2.c, for ljit.c */
 T2_FUNC void *luaJ_t2_select (struct JitCtx *J);
-T2_FUNC uint64_t luaJ_t2_ref (void *t2, int pc);
+T2_FUNC JitT2Ref *luaJ_t2_ref (void *t2, int pc);
 T2_FUNC void luaJ_t2_free (struct JitState *js, void *t2);
 T2_FUNC void luaJ_t2_printstats (const JitT2Stats *t);
 T2_FUNC void luaJ_t2_depsfree (void *deps);
