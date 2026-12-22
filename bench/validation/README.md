@@ -20,7 +20,6 @@ byte-identical on Lua 5.5, LuaJIT and LuaJIT -joff, deterministic.
 | exprparser   | recursive-descent calculator, AST evaluator, user functions, pcall  |
 | gamelogic    | entity game tick, dispatch table per kind, grid collisions, churn   |
 | inventory    | orders, group-by with string keys, sort with comparators, report    |
-| matrixlib    | matrix/vector classes with metamethods, Gauss, inverse, power iter  |
 | memoize      | vararg memoize, LRU (linked list + hash), skewed request workload   |
 | observer     | event bus, closures, unsubscribe during dispatch, weak registries   |
 | pathfinding  | A* and Dijkstra on a grid with a binary-heap open list              |

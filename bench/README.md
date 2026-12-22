@@ -7,10 +7,10 @@ Programs that compare qlua with stock Lua 5.5 and LuaJIT 2.1, a runner made to b
 | suite | files | what |
 |:---|:---|:---|
 | `core` | `bench/*.lua` | the original twelve |
-| `ext` | `bench/held/*.lua` | twenty more, of many kinds |
+| `ext` | `bench/held/*.lua` | twenty-one more, of many kinds |
 | `fresh` | `bench/fresh/*.lua` | ten ordinary programs by an author who had not seen the JIT; may be studied |
 | `sealed` | `bench/sealed/*.lua` | the other ten of that set |
-| `validation` | `bench/validation/*.lua` | twelve, held out |
+| `validation` | `bench/validation/*.lua` | eleven, held out |
 
 **Nobody opens, profiles or tunes against `sealed` and `validation`.** Only their times and whether their output is right are looked at. A gain on the other suites that does not show there is overfitting.
 

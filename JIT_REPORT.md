@@ -15,12 +15,12 @@ Geomeans of wall time on an i9-14900K; above 1 means faster.
 | fresh (10) | 2.43 | 0.77 | |
 | sealed (10), never read | 2.59 | 0.85 | |
 
-The goal, 1.0x LuaJIT, is not reached. LuaJIT's own times vary by a few percent between runs; earlier runs of nearly the same code gave 0.77. Per program: `bench/results/current.md`.
+The goal, 1.0x LuaJIT, is not reached. LuaJIT's own times vary by a few percent between runs; earlier runs of nearly the same code gave 0.77. (matrixlib was in `validation` in this run; it is in `ext` now, by the owner's decision.) Per program: `bench/results/current.md`.
 
 - Level with LuaJIT or ahead: binarytrees, closures, heapsort, json, csv, minivm, queens, rbtree, wordfreq, exprparser, gamelogic, inventory, observer, pathfinding.
 - Numeric code runs about 2.2 times LuaJIT's instructions: array access (size, tag, index, load) is 23% of ours, code outside regions 28%.
 - Object and text programs spend about half of their cycles in C: strings, tables, allocation, garbage collection.
-- Furthest behind: raytrace (temporary objects through metamethods), fib, bounce, towers (calls).
+- Furthest behind: matrixlib at 0.04 (its `__index` is a function, see "Next"), raytrace (temporary objects through metamethods), fib, bounce, towers (calls).
 
 ## Goal and rules
 
@@ -119,6 +119,7 @@ Studied on 2026-12-22 for matrixlib, spectralnorm, raytrace, nbody, matmul, towe
 | 7 | a method found on an object is a fact | matrix code with accessors -25 to -39%; unseen 0 | 110 | low |
 | 8 | code that never ran leaves the region | towers -19%, minivm -5%; unseen 0, one program +12% | 60 | medium |
 
+- **matrixlib** (1005 Mcycles, LuaJIT 44): its matrices have a function as `__index`, so each `m:get(i, j)` calls that function through C to find `get`. With a table as `__index` the same program takes 286, with idea 7 as well 138. So the function has to be inlined in regions, not only called without C: idea 4 in a larger form, with idea 8 for its branch that never runs, then idea 7. To be prototyped together.
 - Later, if 4 is in and programs besides raytrace would gain: tables that do not escape are never created. The owner allows `collectgarbage("count")` and the time of collections to differ for it. raytrace about -30% more, 450-600 lines, the highest risk of all.
 - Not worth it: arguments in registers between functions (fib only), lighter call frames (1%), values of loads as facts (0 on programs, 250-400 lines), checking a receiver's class once per path (a sound form keeps a third).
 
