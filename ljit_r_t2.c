@@ -143,6 +143,7 @@ void luaJ_t2_depsfree (void *deps) {
     next = d->pnext;
     if (!luaJ_mutated("t2.inl.inval")) {
       d->r->entry = NULL;
+      luaJ_tr_unlink(d->r);
       d->r->state = T2S_OFF;
       luaJ_t2_unprobe(d->r);
     }
@@ -176,7 +177,7 @@ void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   if (G(L)->jit == NULL || ++r->nhot < luaJ_threshold(L)) return NULL;
   t = luaJ_t2_stats(G(L)->jit);
   r->state = T2S_OFF;
-  if (!luaJ_tr_compile(L, ci, r)) {
+  if (luaJ_tr_compile(L, ci, r, NULL, 0) == NULL) {
     t->nrejected++;
     snprintf(t->lastreject, sizeof(t->lastreject), "%s", r->why);
     luaJ_t2_unprobe(r);
@@ -204,7 +205,6 @@ void luaJ_t2_free (struct JitState *js, void *t2) {
               tp->loopid, r->head, r->end, r->state, r->nentry, r->ndeopt,
               r->why ? r->why : "-", r->why ? r->whypc : -1);
     freedeps(r);
-    if (r->code) luaJ_codefree(js, r->code, r->codesize);
     luaJ_tr_free(js, r);
   }
   luaJ_tr_freeproto(tp);

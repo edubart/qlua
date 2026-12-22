@@ -104,7 +104,7 @@ typedef unsigned short State;
 #define NIREG	5
 #define NFREG	7
 
-/* type feedback: what a failed guard saw */
+/* a fact: what a failed guard saw */
 #define FB_NOHOIST	5	/* do not load the slot on edges into pc */
 #define FB_NOITEMS	6	/* the check of 'items' failed */
 typedef struct TRFb {
@@ -112,23 +112,30 @@ typedef struct TRFb {
   int pc; short slot; short ty;
 } TRFb;
 
+/* one compiled version of a region */
+typedef struct TRVer {
+  struct TRVer *next;
+  unsigned char *code; size_t size;
+  struct TRGuard *guards;
+  int nfb;
+  TRFb fb[1];          /* [nfb]: its facts */
+} TRVer;
+
 typedef struct TRGuard {
-  JitT2Ref *r;
+  void *to;            /* where to go on, or NULL: tier 1 (first: tr_deopt) */
+  JitT2Ref *r; TRVer *v;
   struct TRGuard *next;
   const Proto *p; int pc, slot;  /* what to learn about */
   int fslot, nr;       /* the slot in the region's frame; its slots */
   int hoist;
   int off;             /* of a load that missed: its frame in the region's,
                           else -1 */
-  uint32_t n;
+  int at;              /* where the region goes on, or -1: in inlined code */
+  int tried;
+  uint32_t n, n0;      /* failures; entries of the region at the first one */
 } TRGuard;
 
-typedef struct TROld {
-  struct TROld *next;
-  unsigned char *code; size_t size;
-} TROld;
-
-LUAJ_HELPER void luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g);
+LUAJ_HELPER void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g);
 
 /* LUA_JIT_T2REGS=N: at most N registers per class (tests) */
 static int maxregs (int n) {
@@ -231,7 +238,9 @@ typedef struct TR {
   int vn, maxvn, nctx;
   Ctx ctx[TR_MAXCTX];
   int pop;                 /* context whose frames are pushed now */
-  JitT2Ref *r;
+  JitT2Ref *r; TRVer *v;
+  int last;                /* no more versions after this one */
+  int at, xn, xitem;       /* second entry: its pc (or -1), node, item */
   int h, e, nb;
   int nr, ns;          /* frame slots; and with the upvalues after them */
   StkId base; LClosure *cl;
@@ -330,21 +339,19 @@ static int tgt (TR *R, int pc, int h) {
   return c->start + luaJ_t1target(c->p, pc - c->start, h);
 }
 
-static TRFb *findfb_ (const JitT2Proto *tp, const Proto *p, int pc,
-                      int slot, int hoist) {
+static TRFb *findfact (TRVer *v, const Proto *p, int pc, int slot, int hoist) {
   int i;
-  for (i = 0; i < tp->nfb; i++)
-    if (tp->fb[i].p == p && tp->fb[i].pc == pc && tp->fb[i].slot == slot &&
-        (hoist ? tp->fb[i].ty == FB_NOHOIST - 1 + hoist
-               : tp->fb[i].ty < FB_NOHOIST))
-      return &tp->fb[i];
+  for (i = 0; i < v->nfb; i++)
+    if (v->fb[i].p == p && v->fb[i].pc == pc && v->fb[i].slot == slot &&
+        (hoist ? v->fb[i].ty == FB_NOHOIST - 1 + hoist
+               : v->fb[i].ty < FB_NOHOIST))
+      return &v->fb[i];
   return NULL;
 }
 
 static TRFb *findfb (TR *R, int pc, int slot, int hoist) {
   Ctx *c = CT(R, pc);
-  if (R->r->owner->nfb == 0) return NULL;
-  return findfb_(R->r->owner, c->p, pc - c->start, slot - c->off, hoist);
+  return findfact(R->v, c->p, pc - c->start, slot - c->off, hoist);
 }
 
 static const TValue *frameval (TR *R, int s) {
@@ -544,17 +551,27 @@ static int guess (TR *R, int pc, int s) {
   return ty == TY_NUM ? TY_ANY : ty;
 }
 
-/* expected type of the value the instruction at 'pc' puts in slot 'a' */
+static int isload (OpCode op) {
+  return op == OP_GETUPVAL || op == OP_GETI || op == OP_GETFIELD ||
+         op == OP_GETTABLE;
+}
+
+/* expected type of the value the instruction at 'pc' puts in slot 'a'.  The
+   last version of a region, whose failures have nowhere to go, expects no
+   load to always give the same kind of number */
 static int guessdef (TR *R, int pc, int a) {
   const TRFb *f = findfb(R, pc, a, 0);
   const TValue *v;
   int ty;
-  if (f != NULL) return f->ty;
-  v = specdef(R, pc, 0, &ty);
-  if (ty != TY_UNK) return ty;
-  ty = tagtype(v);
-  if (ty == TY_UNK && v == NULL && R->ctxof[pc] == 0)
-    ty = tagtype(frameval(R, a));
+  if (f != NULL) ty = f->ty;
+  else {
+    v = specdef(R, pc, 0, &ty);
+    if (ty == TY_UNK) ty = tagtype(v);
+    if (ty == TY_UNK && v == NULL && R->ctxof[pc] == 0)
+      ty = tagtype(frameval(R, a));
+  }
+  if (R->last && isload(GET_OPCODE(R->code[pc])) &&
+      (ty == TY_INT || ty == TY_FLT)) return TY_NUM;
   return ty == TY_UNK ? TY_ANY : ty;
 }
 
@@ -2794,7 +2811,7 @@ static int mark (TR *R) {
   }
   memset(R->wwt, 0, cells * sizeof(unsigned));
   for (k = 0; k < (int)cells; k++) R->web[k] = k;
-  R->nodes[0].reach = 1;
+  R->nodes[0].reach = R->nodes[R->xn].reach = 1;
   do {
     changed = 0;
     for (n = 0; n < R->nnodes; n++) {
@@ -2908,10 +2925,11 @@ static int emitexit (TR *R, Exit *x) {
     Ctx *gc = CT(R, gpc);
     TRGuard *g = (TRGuard *)calloc(1, sizeof(TRGuard));
     if (g == NULL) return fail(R, "out of memory");
-    g->r = R->r; g->next = R->r->guards; R->r->guards = g;
+    g->r = R->r; g->v = R->v; g->next = R->v->guards; R->v->guards = g;
     g->p = gc->p; g->pc = gpc - gc->start; g->slot = x->slot - gc->off;
     g->hoist = x->hoist & 3; g->fslot = x->slot; g->nr = R->nr;
     g->off = (x->kind == EX_LOAD) ? gc->off : -1;
+    g->at = (cx == 0) ? x->tpc : -1;
     if ((it = newitem(R, JIT_ST_tr_deopt)) < 0) return 0;
     R->items[it].pc1 = (uint64_t)(uintptr_t)g;
     R->items[it].target = ref(K_ITEM, R->nitems);
@@ -2928,6 +2946,22 @@ static int emitexit (TR *R, Exit *x) {
   return 1;
 }
 
+/* an entry: an edge from memory, of which nothing is known, to node 'n' */
+static int emitentry (TR *R, int n) {
+  R->pc = R->nodes[n].pc; R->pop = 0;
+  memset(R->cur, 0, (size_t)R->ns * sizeof(State));
+  nofacts(R);
+  if (R->nctx > 1) {  /* once for its calls */
+    int it, dep, room = callroom(R, &dep);
+    Ref x = newexit(R, EX_T1, R->pc, 0, 0, 0);
+    if ((it = newitem(R, stidx("tr_room_%d", dep))) < 0) return 0;
+    R->items[it].a = (uint32_t)(room * (int)sizeof(StackValue));
+    R->items[it].x1 = x;
+    R->cur[ROOM(R)] = ST_ROOM;
+  }
+  return fixup(R, n);
+}
+
 static int emit (TR *R) {
   int n, it, ns, nx;
   R->mode = M_EMIT;
@@ -2936,16 +2970,7 @@ static int emit (TR *R) {
   for (n = 0; n < R->nnodes; n++) R->nodes[n].item = -1;
   if ((it = newitem(R, JIT_ST_t2_count)) < 0) return 0;
   R->items[it].pc1 = (uint64_t)(uintptr_t)&R->r->nentry;
-  memset(R->cur, 0, (size_t)R->ns * sizeof(State));
-  if (R->nctx > 1) {  /* once for its calls */
-    int dep, room = callroom(R, &dep);
-    Ref x = newexit(R, EX_T1, R->h, 0, 0, 0);
-    if ((it = newitem(R, stidx("tr_room_%d", dep))) < 0) return 0;
-    R->items[it].a = (uint32_t)(room * (int)sizeof(StackValue));
-    R->items[it].x1 = x;
-    R->cur[ROOM(R)] = ST_ROOM;
-  }
-  if (!fixup(R, 0)) return 0;  /* the entry: an edge from memory */
+  if (!emitentry(R, 0)) return 0;
   R->next = 0;
   for (;;) {  /* chains of nodes */
     int chain = (R->next >= 0);
@@ -2960,6 +2985,12 @@ static int emit (TR *R) {
     n = R->next; R->next = -1;
     R->nodes[n].item = R->nitems;
     if (!lower(R, n)) return 0;
+  }
+  if (R->xn > 0) {
+    R->role = 1; R->xitem = R->nitems;
+    if (!emitentry(R, R->xn)) return 0;
+    if ((it = newitem(R, JIT_ST_t2_jmp)) < 0) return 0;
+    R->items[it].target = ref(K_NODE, R->xn);
   }
   for (ns = nx = 0;;) {  /* stubs and exits */
     if (ns < R->nstubs) {
@@ -3080,7 +3111,8 @@ static void dumpitems (TR *R, const unsigned char *code) {
   fclose(f);
 }
 
-static int finish (TR *R) {
+/* the code; its address, or NULL */
+static unsigned char *finish (TR *R) {
   int it;
   size_t poolsize = ((size_t)R->npool * 8 + 15) & ~(size_t)15;
   size_t codesize = 0, total;
@@ -3102,7 +3134,7 @@ static int finish (TR *R) {
   }
   total = (poolsize + codesize + 15) & ~(size_t)15;
   blk = luaJ_codealloc(R->L, total);
-  if (blk == NULL) return fail(R, "no code space");
+  if (blk == NULL) { R->why = "no code space"; return NULL; }
   if (R->npool > 0) memcpy(blk, R->pool, (size_t)R->npool * 8);
   code = blk + poolsize;
   for (it = 0; it < R->nitems; it++) {
@@ -3154,15 +3186,15 @@ static int finish (TR *R) {
   }
   if (total > poolsize + codesize)
     memset(code + codesize, 0xcc, total - poolsize - codesize);
-  if (!luaJ_codeseal(R->L, blk, total)) return fail(R, "seal");
-  R->r->code = blk; R->r->codesize = total; R->r->entry = code;
+  if (!luaJ_codeseal(R->L, blk, total)) { R->why = "seal"; return NULL; }
+  R->v->code = blk; R->v->size = total;
   luaJ_dumpregion(R->L, "t2", blk, total, R->p, R->h);
   dumpitems(R, code);
-  return 1;
+  return code;
  bad:
   luaJ_codeseal(R->L, blk, total);
   luaJ_codefree(G(R->L)->jit, blk, total);
-  return 0;
+  return NULL;
 }
 
 
@@ -3375,7 +3407,7 @@ static void debuglist (TR *R) {
     for (s = 0; s < N->nsucc; s++) fprintf(stderr, " n%d", N->succ[s]);
     fputc('\n', stderr);
   }
-  if (trdebug() > 2) fprintf(stderr, "  code %p\n", (void *)R->r->code);
+  if (trdebug() > 2) fprintf(stderr, "  code %p\n", (void *)R->v->code);
   if (trdebug() > 2)
     for (it = 0; it < R->nitems; it++) {
       Item *i = &R->items[it];
@@ -3393,14 +3425,55 @@ static void debuglist (TR *R) {
 #define ckregion(R)	((void)0)
 #endif
 
-int luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r) {
+static void freever (struct JitState *js, TRVer *v) {
+  while (v->guards != NULL) {
+    TRGuard *g = v->guards;
+    v->guards = g->next;
+    free(g);
+  }
+  if (v->code) luaJ_codefree(js, v->code, v->size);
+  free(v);
+}
+
+/* a version of region 'r' to be: with the facts of the one the guard 'g'
+   is in, and what 'g' saw ('ty').  NULL: that is nothing new */
+static TRVer *newver (const TRGuard *g, int ty) {
+  int n = g ? g->v->nfb : 0;
+  TRVer *v = (TRVer *)calloc(1, sizeof(TRVer) + (size_t)n * sizeof(TRFb));
+  TRFb *f;
+  if (v == NULL || g == NULL) return v;
+  memcpy(v->fb, g->v->fb, (size_t)n * sizeof(TRFb));
+  v->nfb = n;
+  f = findfact(v, g->p, g->pc, g->slot, g->hoist);
+  if (f == NULL) {
+    f = &v->fb[v->nfb++];
+    f->p = g->p; f->pc = g->pc; f->slot = (short)g->slot; f->ty = (short)ty;
+  }
+  else {
+    if (f->ty != ty) ty = (ty != TY_ANY && f->ty != TY_ANY) ? TY_NUM : TY_ANY;
+    if (f->ty == ty) { free(v); return NULL; }
+    f->ty = (short)ty;
+  }
+  return v;
+}
+
+/* compile region 'r' for the live frame 'ci', whose registers are in their
+   slots: the first version ('g' NULL), or one for the guard 'g' that saw
+   'ty'.  Where to go on in it, or NULL: in tier 1 */
+void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
+                       const TRGuard *g, int ty) {
   Proto *p = r->owner->p;
   TR R_, *R = &R_;
-  int pc, ok = 0, tries;
+  int pc, tries;
+  unsigned char *code = NULL;
+  void *to = NULL;
   size_t nb, ns;
   State *save;
   memset(R, 0, sizeof(*R));
   R->L = L; R->p = p; R->r = r;
+  if ((R->v = newver(g, ty)) == NULL) return NULL;
+  R->at = g ? g->at : -1;
+  R->last = (r->nver == T2_MAXVER - 1);
   R->h = r->head; R->e = r->end;
   R->nr = p->maxstacksize;
   R->ns = R->nr;
@@ -3447,10 +3520,15 @@ int luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   if (!ant(R)) goto done;
   if (newnode(R, R->h, 0) < 0) goto done;
   R->nodes[0].dirty = 2;  /* all in memory, unknown */
-  if (R->nctx > 1) IN(R, 0)[ROOM(R)] = ST_ROOM;
+  if (R->at > R->h) {
+    if ((R->xn = newnode(R, R->at, 0)) < 0) goto done;
+    R->nodes[R->xn].dirty = 2;
+  }
+  if (R->nctx > 1) IN(R, 0)[ROOM(R)] = IN(R, R->xn)[ROOM(R)] = ST_ROOM;
   if (!analyze(R) || !mark(R)) goto done;
-  if (R->gain == 0) { R->why = "nothing in registers"; goto done; }
-  if (R->gain * 100 < R->total * TR_MINGAIN) {
+  if (g != NULL) ;  /* (a region that pays) */
+  else if (R->gain == 0) { R->why = "nothing in registers"; goto done; }
+  else if (R->gain * 100 < R->total * TR_MINGAIN) {
     R->why = "too little in registers"; goto done;
   }
   save = (State *)tmemraw(R, (size_t)R->nnodes * ns * sizeof(State));
@@ -3462,7 +3540,7 @@ int luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r) {
     if (!color(R)) goto done;
     spill(R);
     R->why = NULL;
-    if (emit(R)) { ckregion(R); ok = finish(R); break; }
+    if (emit(R)) { ckregion(R); code = finish(R); break; }
     if (R->why == NULL || (strcmp(R->why, "scratch") != 0 &&
                            (strcmp(R->why, "state") != 0 ||
                             luaJ_mutated("t2.edge.fact")))) break;
@@ -3471,41 +3549,41 @@ int luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   if (trdebug() || luaJ_statson(L)) {
     const char *k = r->fun ? "function" : "loop";
     int line = luaG_getfuncline(p, r->head);
-    if (!ok)
+    if (code == NULL)
       fprintf(stderr, "[jit] tier2: reject %s at pc %d (line %d): %s\n",
               k, r->head + 1, line, R->why ? R->why : "?");
     else
       fprintf(stderr, "[jit] tier2: compiled %s at pc %d-%d (line %d): "
               "%d bytes, %d nodes, weights: %lu in registers, %lu bridges, "
-              "%lu all; %d inlined, recompiled %d\n", k, r->head + 1,
-              r->end + 1, line, (int)r->codesize, R->nnodes, R->gain,
-              R->bridges, R->total, R->nctx - 1, r->nrecomp);
+              "%lu all; %d inlined, version %d\n", k, r->head + 1,
+              r->end + 1, line, (int)R->v->size, R->nnodes, R->gain,
+              R->bridges, R->total, R->nctx - 1, r->nver + 1);
     if (trdebug() > 1 && R->nnodes > 0 && R->web != NULL) debuglist(R);
   }
-  for (pc = 1; ok && pc < R->nctx; pc++)
-    if (!luaJ_t2_adddep(L, r, R->ctx[pc].p)) { r->entry = NULL; ok = 0; }
-  if (!ok) { r->why = R->why; r->whypc = R->pc; }
+  for (pc = 1; code != NULL && pc < R->nctx; pc++)
+    if (!luaJ_t2_adddep(L, r, R->ctx[pc].p)) code = NULL;
+  if (code == NULL) {
+    if (g == NULL) { r->why = R->why; r->whypc = R->pc; }
+    freever(G(L)->jit, R->v);
+  }
+  else {
+    R->v->next = r->ver; r->ver = R->v; r->nver++;
+    to = R->xn > 0 ? code + R->items[R->xitem].off : R->at < 0 && g ? NULL : code;
+    /* where the region is entered from now on.  A slot that has another
+       type is a matter of this entry: the new version is one more choice,
+       reached through its check.  But what a table gives changes from item
+       to item, and a version that knows of two types does for both */
+    if (g == NULL || to == NULL || g->off >= 0 || R->v->nfb == g->v->nfb ||
+        4 * (uint64_t)g->n > 3 * (uint64_t)(r->nentry - g->n0))
+      r->entry = code;
+  }
   while (R->mem != NULL) { void *m = R->mem; R->mem = *(void **)m; free(m); }
   while (R->nctx > 0) free(R->ctx[--R->nctx].pi);
   free(R->items); free(R->exits); free(R->stubs);
   free(R->pool);
-  return ok;
+  return to;
 }
 
-
-static int addfb (JitT2Proto *tp, const Proto *p, int pc, int slot, int ty) {
-  if (tp->nfb >= tp->maxfb) {
-    int k = tp->maxfb ? 2 * tp->maxfb : 16;
-    TRFb *f = (TRFb *)realloc(tp->fb, (size_t)k * sizeof(TRFb));
-    if (f == NULL) return 0;
-    tp->fb = f; tp->maxfb = k;
-  }
-  tp->fb[tp->nfb].p = p;
-  tp->fb[tp->nfb].pc = pc; tp->fb[tp->nfb].slot = (short)slot;
-  tp->fb[tp->nfb].ty = (short)ty;
-  tp->nfb++;
-  return 1;
-}
 
 /* the type of what the load of 'g', which missed, is about to give */
 static int loadtype (CallInfo *ci, const TRGuard *g) {
@@ -3524,57 +3602,41 @@ static int loadtype (CallInfo *ci, const TRGuard *g) {
   return tagtype(&v);
 }
 
-/* a type guard failed (the frame is canonical): learn, and compile the
-   loop again when it keeps failing */
-void luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
+/* a type guard failed (all registers are in their slots; what was inlined
+   has no frame yet): when it keeps failing, make a version for what it saw */
+void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   JitT2Ref *r = g->r;
-  JitT2Proto *tp = r->owner;
-  int again = 0;
-  g->n++;
+  int ty;
   r->ndeopt++;
-  if (g->n < luaJ_threshold(L) || g->n * 32 < r->nentry || r->entry == NULL)
-    return;
+  if (g->n == 0) g->n0 = r->nentry;
+  if (g->tried || ++g->n < luaJ_threshold(L) || g->n * 32 < r->nentry ||
+      r->state != T2S_ON || r->nver >= T2_MAXVER) return NULL;
+  g->tried = 1;
+  ty = g->hoist ? FB_NOHOIST - 1 + g->hoist : g->off >= 0 ? loadtype(ci, g) :
+       tagtype(g->fslot < g->nr ? s2v(ci->func.p + 1 + g->fslot)
+               : clLvalue(s2v(ci->func.p))->upvals[g->fslot - g->nr]->v.p);
+  if (g->off >= 0 && r->nver > 1 && (ty == TY_INT || ty == TY_FLT))
+    ty = TY_NUM;  /* (the first time it may have changed for good) */
   if (trdebug())
     fprintf(stderr, "[jit] tier2: guard at pc %d slot %d hoist %d fails\n",
             g->pc + 1, g->slot, g->hoist);
-  if (g->hoist) {
-    if (findfb_(tp, g->p, g->pc, g->slot, g->hoist) == NULL &&
-        !luaJ_mutated("t2.fb.nohoist") &&
-        addfb(tp, g->p, g->pc, g->slot, FB_NOHOIST - 1 + g->hoist))
-      again = (g->hoist > 1);  /* (once for an access) */
-  }
-  else {
-    int ty = g->off >= 0 ? loadtype(ci, g) :
-             tagtype(g->fslot < g->nr ? s2v(ci->func.p + 1 + g->fslot)
-                : clLvalue(s2v(ci->func.p))->upvals[g->fslot - g->nr]->v.p);
-    TRFb *f = findfb_(tp, g->p, g->pc, g->slot, 0);
-    if (ty == TY_UNK) ty = TY_ANY;
-    if (f == NULL) addfb(tp, g->p, g->pc, g->slot, ty);
-    else if (f->ty != ty || luaJ_mutated("t2.fb.shared"))  /* (else this code is older than 'f', which
-                              another region of the function learned) */
-      f->ty = (ty != TY_ANY && f->ty != TY_ANY) ? TY_NUM : TY_ANY;
-  }
-  {  /* retire the code: a frame may still return into it */
-    TROld *o = (TROld *)malloc(sizeof(TROld));
-    if (o == NULL) return;
-    o->code = r->code; o->size = r->codesize; o->next = r->old; r->old = o;
-    r->code = NULL; r->entry = NULL;
-    if (again || r->nrecomp++ < T2_MAXRECOMP) r->state = T2S_NEW;
-    else { r->state = T2S_OFF; luaJ_t2_unprobe(r); }
-  }
+  g->to = luaJ_tr_compile(L, ci, r, g, ty ? ty : TY_ANY);
+  return g->to;
+}
+
+/* a Proto inlined in 'r' died: no guard leads to its code any more */
+void luaJ_tr_unlink (JitT2Ref *r) {
+  TRVer *v;
+  TRGuard *g;
+  for (v = r->ver; v != NULL; v = v->next)
+    for (g = v->guards; g != NULL; g = g->next) g->to = NULL;
 }
 
 void luaJ_tr_free (struct JitState *js, JitT2Ref *r) {
-  while (r->old != NULL) {
-    TROld *o = r->old;
-    r->old = o->next;
-    if (o->code) luaJ_codefree(js, o->code, o->size);
-    free(o);
-  }
-  while (r->guards != NULL) {
-    TRGuard *g = r->guards;
-    r->guards = g->next;
-    free(g);
+  while (r->ver != NULL) {
+    TRVer *v = r->ver;
+    r->ver = v->next;
+    freever(js, v);
   }
 }
 
@@ -3586,7 +3648,6 @@ void luaJ_tr_freeproto (JitT2Proto *tp) {
     fprintf(stderr, "[jit] tier2: %llu instructions run in regions\n", n);
     free(tp->rexec);
   }
-  free(tp->fb);
 }
 
 /* }====================================================== */

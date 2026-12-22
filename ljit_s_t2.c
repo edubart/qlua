@@ -553,13 +553,17 @@ JIT_STENCIL(t2_probe) {
 
 /* }====================================================== */
 
-/* total regions (ljit_r_tr.c): a type guard failed; all registers are
-   already in their slots: record it (guard in PC1), then tier 1 */
+/* total regions (ljit_r_tr.c): a type guard failed (PC1: its TRGuard); all
+   registers are already in their slots: on in the version made for it, if
+   there is one (or is now), else in tier 1 */
 struct TRGuard;
-LUAJ_HELPER void luaJ_h_trdeopt (lua_State *L, CallInfo *ci,
-                                 struct TRGuard *g);
+LUAJ_HELPER void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci,
+                                  struct TRGuard *g);
 JIT_STENCIL(tr_deopt) {
-  luaJ_h_trdeopt(L, ci, (struct TRGuard *)JIT_U64(PC1));
+  void *e = *(void **)JIT_U64(PC1);  /* 'to' */
+  if (jit_likely(e != NULL)) JIT_JUMP(e);
+  e = luaJ_h_trdeopt(L, ci, (struct TRGuard *)JIT_U64(PC1));
+  if (e != NULL) JIT_JUMP(e);
   JIT_GOTO(TARGET);
 }
 

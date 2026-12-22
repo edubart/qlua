@@ -22,10 +22,16 @@
 ** set the trap, which back-edges poll.
 **
 ** The types a region is compiled for come from the live frame and are
-** only a guess: each is checked where the code depends on it.  A check
-** that fails that often is recorded (type feedback) and the region compiled
-** again, at most T2_MAXRECOMP times; then, or when a candidate would gain
-** nothing, luaJ_t2_unprobe takes the probe out for good.
+** only a guess: each is checked where the code depends on it.  When a
+** check has failed that often too, the region gets another VERSION: compiled
+** for what this check and those that led to its code saw (its facts), and
+** entered where the check failed, from the Lua slots.  From then on the
+** check goes there by itself (TRGuard.to).  Versions share no code, no
+** registers and no belief about a value: what one expects of a slot it
+** checks at its entries.  A check only leads to versions younger than its
+** own, so no two can send control back and forth.  After T2_MAXVER versions
+** checks that fail go to tier 1.  A candidate that would gain nothing loses
+** its probe for good (luaJ_t2_unprobe).
 **
 ** Calls of Lua functions are inlined when the callee is known (the value
 ** seen when compiling, guarded by its Proto) and needs no bridge.  The
@@ -52,7 +58,7 @@
 #define T2S_ON		1	/* compiled and enabled */
 #define T2S_OFF		2	/* rejected or disabled */
 
-#define T2_MAXRECOMP	2
+#define T2_MAXVER	4	/* versions of a region */
 
 /* where tier-1 code was sent to a probe: the 'hole' references of an
    item (ljit.c) */
@@ -74,16 +80,14 @@ typedef struct JitT2Ref {
   uint32_t nhot;          /* times the probe ran without code */
   uint32_t nentry;        /* entries (counted by the region code) */
   uint32_t ndeopt;        /* type checks that failed */
-  unsigned char *code;    /* arena block of the region (or NULL) */
-  size_t codesize;
   struct JitT2Proto *owner;
   JitT2Probe probe;
   const char *why;        /* rejection reason, or NULL */
   int whypc;              /* pc being lowered when rejected, or -1 */
   struct T2Dep *deps;     /* the Protos this region inlined */
-  int nrecomp;            /* recompilations after failed checks */
-  struct TRGuard *guards; /* all checks of all its codes */
-  struct TROld *old;      /* replaced codes (a frame may still run them) */
+  struct TRVer *ver;      /* its versions, the last one first; none is freed
+                             before the Proto: a frame may return into it */
+  int nver;
 } JitT2Ref;
 
 typedef struct JitT2Proto {
@@ -91,8 +95,6 @@ typedef struct JitT2Proto {
   int n;
   struct JitState *js;  /* (luaJ_t2_unprobe) */
   int loopid;           /* LUA_JIT_LOOPS: the Proto's census id */
-  struct TRFb *fb;      /* type feedback of failed checks */
-  int nfb, maxfb;
   uint32_t *rexec;      /* LUA_JIT_STATS: executions in regions, per pc */
   JitT2Ref r[1];  /* [n] */
 } JitT2Proto;
@@ -114,7 +116,10 @@ typedef struct JitT2Stats {
 } JitT2Stats;
 
 /* ljit_r_tr.c, for ljit_r_t2.c */
-T2_FUNC int luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r);
+struct TRGuard;
+T2_FUNC void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
+                               const struct TRGuard *g, int ty);
+T2_FUNC void luaJ_tr_unlink (JitT2Ref *r);
 T2_FUNC void luaJ_tr_free (struct JitState *js, JitT2Ref *r);
 T2_FUNC void luaJ_tr_freeproto (JitT2Proto *tp);
 /* ljit_r_t2.c, for ljit_r_tr.c */

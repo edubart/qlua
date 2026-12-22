@@ -558,12 +558,12 @@ static void ckregion (TR *R) {
   int n;
   if (K == NULL) return;
   K->R = R;
-  for (n = -1; n < R->nnodes; n++) {  /* (-1: the entry) */
+  for (n = R->xn > 0 ? -2 : -1; n < R->nnodes; n++) {  /* (< 0: an entry) */
     CkSt S;
     if (n >= 0 && !R->nodes[n].reach) continue;
     memset(&S, 0, sizeof(S));
-    K->n = n; K->pc = n < 0 ? R->h : R->nodes[n].pc;
-    K->it = n < 0 ? 0 : R->nodes[n].item;
+    K->n = n; K->pc = R->nodes[n >= 0 ? n : n == -1 ? 0 : R->xn].pc;
+    K->it = n >= 0 ? R->nodes[n].item : n == -1 ? 0 : R->xitem;
     if (n < 0) {
       int s;
       for (s = 0; s < ROOM(R); s++)
