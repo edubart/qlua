@@ -1,8 +1,11 @@
 /*
 ** rpalloctest.c -- standalone stress test of srpmalloc (rpmalloc/), the
-** allocator of the 'lua' executable.  Plain C, includes srpmalloc.c.
+** allocator of the 'lua' executable, and of 'lrp_alloc' (lrpalloc.c),
+** which has its usual cases inline.  Plain C, includes lrpalloc.c
+** (linked with liblua.a only for its 'lrp_newstate', not used here).
 **
-**   cc -std=gnu99 -O2 -I. -o rpalloctest testes-jit/rpalloctest.c
+**   cc -std=gnu99 -O2 -I. -o rpalloctest testes-jit/rpalloctest.c \
+**      liblua.a -lm -ldl
 **   (also with -fsanitize=address,undefined; testes-jit/gate.sh runs it)
 **   ./rpalloctest [SEED [SECONDS [STRIDE]]]   (exit status 0 = pass)
 **
@@ -22,7 +25,7 @@
 ** first min(old, new) bytes.  Sizes cover every small and medium class,
 ** the small/medium/large/huge limits +-1, large and multi-megabyte blocks;
 ** operations are malloc, calloc, aligned alloc (16 to 32 KiB), realloc
-** as Lua calls it (rpaligned_realloc(p, 16, n, oldsize, 0)), rprealloc,
+** and free as Lua calls them (lrp_alloc), rprealloc,
 ** aligned realloc, free; plus sizes that cannot be satisfied (near
 ** SIZE_MAX, calloc overflow), which must return NULL and change nothing.
 ** A NULL result is accepted only when a mapping failure was injected
@@ -32,7 +35,7 @@
 ** failures and track every live mapping (address and size).
 */
 
-#include "rpmalloc/srpmalloc.c"
+#include "lrpalloc.c"  /* includes srpmalloc.c */
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -269,8 +272,7 @@ static void one_op (void) {
       case 2: op = "rpaligned_alloc"; align = rand_align();
         p = rpaligned_alloc(align, size); break;
       default:   /* as lua_Alloc: ptr NULL, osize is a type tag */
-        op = "lua_alloc"; p = rpaligned_realloc(NULL, 16, size ? size : 1,
-                                                 rnd(10), 0);
+        op = "lua_alloc"; p = lrp_alloc(NULL, NULL, rnd(10), size ? size : 1);
         if (!size) size = 1;
         break;
     }
@@ -279,7 +281,8 @@ static void one_op (void) {
   }
   else if (r < 450) {   /* free */
     verify(b, "free");
-    rpfree(b->p);
+    if (rnd(4)) lrp_alloc(NULL, b->p, b->size, 0);
+    else rpfree(b->p);
     b->p = NULL;
   }
   else {                /* realloc */
@@ -295,7 +298,7 @@ static void one_op (void) {
     if (nsize > 16 * MB && !big_ok) nsize = 16 * KB;
     if (nsize > 16 * MB) nsize = 16 * MB;
     verify(b, "realloc");
-    if (k < 6) { op = "lua_realloc"; p = rpaligned_realloc(b->p, 16, nsize, osize, 0); }
+    if (k < 6) { op = "lua_realloc"; p = lrp_alloc(NULL, b->p, osize, nsize); }
     else if (k < 8) { op = "rprealloc"; p = rprealloc(b->p, nsize); }
     else { op = "rpaligned_realloc"; align = rand_align();
            p = rpaligned_realloc(b->p, align, nsize, rnd(2) ? osize : 0, 0); }

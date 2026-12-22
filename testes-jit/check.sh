@@ -52,7 +52,7 @@ N=0
 rpalloc() {    # NAME SEEDS STRIDE CFLAGS...: build testes-jit/rpalloctest.c (srpmalloc
   local b=$HERE/.build/rpalloctest-$1 seeds=$2 st=$3 s p rc=0 pids=; shift 3  # on its own)
   timeout 60 gcc -std=gnu99 -Wall -Wno-alloc-size-larger-than -g -I"$SRC" "$@" \
-    -o "$b" "$HERE/rpalloctest.c" || return 1
+    -o "$b" "$HERE/rpalloctest.c" "$REL/liblua.a" -lm -ldl || return 1
   for s in $seeds; do  # 3 s per seed, in parallel
     pooljob taskset -c "$GATE_CPUS" timeout -k 5 60 "$b" "$s" 3 "$st" > "$b.$s.log" 2>&1 & pids="$pids $!"
   done

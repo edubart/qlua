@@ -196,7 +196,7 @@ lua.o: lrpalloc.h
 endif
 lrpalloc.o: lrpalloc.c lrpalloc.h rpmalloc/srpmalloc.c rpmalloc/srpmalloc.h \
   lua.h luaconf.h lauxlib.h llimits.h
-	$(CC) -std=gnu99 -O2 -Wall $(filter -m% -D% -U% -I%,$(CFLAGS)) \
+	$(CC) -std=gnu99 -O2 -Wall $(LTO_CFLAGS) $(filter -m% -D% -U% -I%,$(CFLAGS)) \
 	  -c lrpalloc.c -o $@
 
 # JIT: a bootstrap interpreter (no JIT) runs ljitgen.lua, which

@@ -32,7 +32,7 @@ Steps (quick / `--full`):
 | step | what |
 |---|---|
 | gate | `gate.sh`: builds the configs release and ltests (`--full` adds asan and hardstack). Runs each upstream `testes/*.lua` file in its own process (`suite.lua`, the same environment as all.lua) in modes off, thr0 and exit. Runs `stencilcheck.lua` on every config and `stencilrefs.lua` once. |
-| rpalloc | `rpalloctest.c`: stress test of srpmalloc, the allocator of the `lua` executable, on its own (seeds 1 and 2; `--full` adds rpalloc-san: seed 3 under ASan+UBSan with sweep stride 8) |
+| rpalloc | `rpalloctest.c`: stress test of srpmalloc and `lrp_alloc`, the allocator of the `lua` executable, on its own (seeds 1 and 2; `--full` adds rpalloc-san: seed 3 under ASan+UBSan with sweep stride 8) |
 | asynchook | `asynchook.c` (a host linked against the release build) runs `asynchook.lua` in modes off, def, thr0 and exit; the outputs must agree. It sets hooks the way a signal handler does: from inside an allocation that compiled code makes without polling the trap afterwards (SETLIST's array resize), and from SIGALRM (once, `alarm`, to stop endless loops; periodically, `tick`, to arm a hook that lands at a region's back-edge poll: 't2-inline-frame' and 't2-builtin-frame' dump every slot of the frame of a loop with an inlined callee or a builtin, '(temporary)' ones included, and look for an instruction of the same iteration where the interpreter has exactly that frame; 't2-inline-join' joins an inlined callee's upvalue to the running loop's local). It is the check of the mutants `t2.for.poll` and `t2.jmp.poll`. This covers the back-edge trap polls of tier 1 and tier 2, the hook tests of the prologue, RETURN0/RETURN1, the CALL intrinsics and the stress-mode exit stub (count hooks: no instruction the interpreter does not count before its next `updatetrap`), which no synchronous hook change reaches (a hook set by Lua code is always seen by the poll after the call that set it) |
 | dumpcheck | runs the release build on every core and ext benchmark with `LUA_JIT_DUMP`, then `dumpcheck.lua` on the dump |
 | diff | `diff.sh`: every `cases/*.lua`, LUA_JIT=0 against def, thr0 and exit of the same binary; diff-ltests: the same under the ltests build (lua_assert and the self-check of regions on, and the test library T: external strings) (`--full` adds diff-asan: the same under the asan build). A case that dies of a signal, an assertion or a sanitizer report is a failure (`CRASH`) in every mode, LUA_JIT=0 included, even when all modes die alike, unless it has a line that starts with `-- may crash` |
@@ -83,9 +83,9 @@ line prints its rerun command.
 
   Frame dumps of the table generator (`FUZZ_DUMP=1`, even seeds): every slot of the frames below a metamethod and after statements (through an `__index` probe at `ci->top`), with the collector stopped, so that what each instruction leaves in dead slots is compared (cases/table_deadslot_anchor.lua is the bug it found). Off in check.sh: stock's dead slots also depend on the string-hash seed and heap addresses, so run it with binaries built with `LOCAL="'-Dluai_makeseed()=0x5eedu'"` under `setarch -R`, comparing the JIT modes with `off` of the same binary (`FUZZ_DUMP=1 fuzz.sh --gen table --lua WRAPPER --mode def,thr0,exit`); against stock, seeds that also differ in `off` are that layout noise.
 
-- `rpalloctest.c` tests srpmalloc (`rpmalloc/`) on its own:
-  `cc -std=gnu99 -O2 -I. -o rpalloctest testes-jit/rpalloctest.c && ./rpalloctest SEED SECONDS [STRIDE]`.
-  Random malloc/calloc/aligned/realloc (as `lua_Alloc` calls it)/free over every size class, the
+- `rpalloctest.c` tests srpmalloc (`rpmalloc/`) and `lrp_alloc` (lrpalloc.c, whose usual cases are inline) on their own:
+  `cc -std=gnu99 -O2 -I. -o rpalloctest testes-jit/rpalloctest.c liblua.a -lm -ldl && ./rpalloctest SEED SECONDS [STRIDE]`.
+  Random malloc/calloc/aligned/realloc (`lrp_alloc`)/free over every size class, the
   small/medium/large/huge limits and multi-MB blocks, each block filled with an address-derived pattern
   checked before every realloc and free; impossible sizes (near SIZE_MAX, calloc overflow) must fail;
   mapping failures injected through the config callbacks (the Nth request, for every N; random 2%;

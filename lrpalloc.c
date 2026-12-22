@@ -52,16 +52,74 @@
 #include "rpmalloc/srpmalloc.c"
 
 
-static void *lrp_alloc (void *ud, void *ptr, size_t osize, size_t nsize) {
+/*
+** 'lmem.c' calls 'lrp_alloc' directly when it is the state's allocator,
+** and link-time optimization inlines it there: the usual small block
+** taken from its size class's free list, or put on its span's.  All
+** else is in the functions below.  Inlined, the compiler sees a block
+** both as a free block (a link to the next one) and as the caller's
+** object, two types that it may assume not to overlap: the link is
+** 'may_alias', and 'noipa' hides the other functions' accesses.
+*/
+typedef void *__attribute__((may_alias)) Link;
+
+static __attribute__((noipa)) void *newslow (size_t size) {
+  return rpmalloc(size);
+}
+
+static __attribute__((noipa)) void freeslow (void *ptr) {
+  rpfree(ptr);  /* rpfree(NULL) does nothing */
+}
+
+static __attribute__((noipa)) void *resize (void *ptr, size_t osize,
+                                            size_t nsize) {
+  return rpaligned_realloc(ptr, 16, nsize, osize, 0);
+}
+
+
+/* '_rpmalloc_allocate' of a small size */
+static inline void *newblock (size_t size) {
+  if (l_likely(size <= SMALL_SIZE_LIMIT)) {
+    size_t c = (size + (SMALL_GRANULARITY - 1)) >> SMALL_GRANULARITY_SHIFT;
+    heap_size_class_t *sc = &_memory_thread_heap->size_class[c];
+    void *block = sc->free_list;
+    if (l_likely(block != NULL)) {
+      sc->free_list = *(Link *)block;
+      return block;
+    }
+  }
+  return newslow(size);
+}
+
+
+/* '_rpmalloc_deallocate' when the span stays in the list it is in */
+static inline void freeblock (void *ptr) {
+  span_t *span = (span_t *)((uintptr_t)ptr & _memory_span_mask);
+  if (l_likely(ptr != NULL && span->size_class < SIZE_CLASS_COUNT &&
+               !(span->flags & SPAN_FLAG_ALIGNED_BLOCKS) &&
+               !_rpmalloc_span_is_fully_utilized(span) &&
+               span->used_count - 1 != span->list_size)) {
+    *(Link *)ptr = span->free_list;
+    span->used_count--;
+    span->free_list = ptr;
+  }
+  else
+    freeslow(ptr);
+}
+
+
+extern void *lrp_alloc (void *ud, void *ptr, size_t osize, size_t nsize);
+
+inline void *lrp_alloc (void *ud, void *ptr, size_t osize, size_t nsize) {
   (void)ud;  /* not used */
   if (nsize == 0) {
-    rpfree(ptr);  /* rpfree(NULL) does nothing */
+    freeblock(ptr);
     return NULL;
   }
   else if (ptr == NULL)  /* new block? ('osize' is a type tag) */
-    return rpmalloc(nsize);
+    return newblock(nsize);
   else  /* 'osize' is exact */
-    return rpaligned_realloc(ptr, 16, nsize, osize, 0);
+    return resize(ptr, osize, nsize);
 }
 
 

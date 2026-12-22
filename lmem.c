@@ -46,6 +46,14 @@
 */
 #define callfrealloc(g,block,os,ns)    ((*g->frealloc)(g->ud, block, os, ns))
 
+#if defined(LUA_USE_JIT)  /* the executable's allocator inlined (lrpalloc.c) */
+void *lrp_alloc (void *ud, void *ptr, size_t osize, size_t nsize)
+                __attribute__((weak));  /* NULL without lrpalloc.o */
+#undef callfrealloc
+#define callfrealloc(g,b,os,ns)  (l_likely(g->frealloc == lrp_alloc)  \
+	? lrp_alloc(g->ud, b, os, ns) : (*g->frealloc)(g->ud, b, os, ns))
+#endif
+
 
 /*
 ** When an allocation fails, it will try again after an emergency
