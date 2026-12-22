@@ -3,6 +3,7 @@
 -- with values of all sorts; then the loop goes on.  Not written, because stock
 -- then reads a pointer that is none: a string or an object in the variable of
 -- a numeric loop (FORLOOP changes the value and keeps the tag).
+-- may crash: with lua_assert on, where stock itself does not allow it
 collectgarbage("stop")
 local function canon(v) local t = math.type(v); if t == "float" then return ("%.14g"):format(v) .. "f" end return (t or type(v) == "string" or v == nil or type(v) == "boolean") and tostring(v) or type(v) end
 local tgt, turn, val, k
