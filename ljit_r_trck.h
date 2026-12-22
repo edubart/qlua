@@ -269,8 +269,8 @@ static void cktm (Ck *K, CkSt *S, CkSt *J) {
   if (m & 4) USE(getarg(i, POS_C, SIZE_C));
   if (op == OP_GETUPVAL) USE(K->R->nr + b);
   if (op == OP_GETUPVAL || op == OP_SETUPVAL) S->out[K->R->nr + b] = 1;
-  if (op == OP_GETTABUP)
-    ck(S->out[K->R->nr + b], "upvalue may be a slot", b);
+  if (op == OP_GETTABUP || op == OP_SETTABUP)
+    ck(S->out[K->R->nr + (op == OP_GETTABUP ? b : a)], "upvalue may be a slot", b);
   for (s = 0; s < ROOM(K->R); s++) {
     if (K->wr[0][s]) S->mem[s] = S->L[1][s];
     if (K->wr[1][s]) J->mem[s] = S->L[2][s];

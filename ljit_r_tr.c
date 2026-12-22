@@ -600,7 +600,7 @@ static int stidx (const char *fmt, ...) {
 static int tmst (TR *R, int pc) {
   OpCode op = GET_OPCODE(R->code[pc]);
   if (R->ctxof[pc] > 0 && (op == OP_GETUPVAL || op == OP_SETUPVAL ||
-                           op == OP_GETTABUP))
+                           op == OP_GETTABUP || op == OP_SETTABUP))
     return -1;  /* (they use the running closure) */
   if (op == OP_LEN && R->loop[pc] < 0)
     return -1;  /* (outside inner loops: the bridge leaves these the registers) */
@@ -1704,6 +1704,7 @@ static int rwof (TR *R, int pc, RW *rw) {
       WR(a); break;
     case OP_LOADNIL: WR(a); rw->w[0].hi = a + b; break;
     case OP_SETUPVAL: RD(a); break;
+    case OP_SETTABUP: if (!k && !luaJ_mutated("t2.rw.setup")) RD(c); break;
     case OP_SETTABLE: RD(a); RD(b); if (!k) RD(c); break;
     case OP_SETI: RD(a); if (!k) RD(c); break;
     case OP_SETFIELD: RD(a); if (!k) RD(c); break;
@@ -1861,13 +1862,18 @@ static int builtinci (TR *R, int pc, int w) {
   return 1;
 }
 
+/* the upvalue whose table the instruction gets or sets, or -1 */
+static int tabup (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  return GET_OPCODE(i) == OP_GETTABUP ? R->nr + GETARG_B(i) :
+         GET_OPCODE(i) == OP_SETTABUP ? R->nr + GETARG_A(i) : -1;
+}
+
 /* a register-preserving copy of tier 1's code, or the bridge.  (An upvalue
    that is a slot of the running frame may be out of date: the bridge) */
 static int memop (TR *R, int pc) {
   RW rw_, *rw = &rw_;
-  int k, s, it = -1, w = -1, st = tmst(R, pc);
-  int v = (GET_OPCODE(R->code[pc]) == OP_GETTABUP)
-          ? R->nr + GETARG_B(R->code[pc]) : -1;  /* the table's upvalue */
+  int k, s, it = -1, w = -1, st = tmst(R, pc), v = tabup(R, pc);
   if (st < 0 || !rwof(R, pc, rw)) return bridge(R, pc);
   if ((k = topslot(R, pc, st)) >= 0) { RD(k); WR(k); }
   for (k = 0; k < rw->nr; k++)

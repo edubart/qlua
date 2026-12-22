@@ -753,7 +753,6 @@ JIT_STENCIL(LEN) {
     }  \
   }
 
-#if !defined(JIT_T2MODE)
 #define T_SETTABUP(name,isk)  \
 JIT_STENCIL(name) {  \
   TValue *upval = T_UPVAL(JIT_U32(A));  \
@@ -764,7 +763,6 @@ JIT_STENCIL(name) {  \
 
 T_SETTABUP(SETTABUP, 0)
 T_SETTABUP(SETTABUP__k, 1)
-#endif
 
 
 #define T_SETTABLE(name,isk)  \
