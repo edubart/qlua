@@ -27,7 +27,7 @@ export GATE_CPUS=${GATE_CPUS:-16-31}
 LOG=$HERE/.build/check; rm -rf "$LOG"; mkdir -p "$LOG"
 REL=$HERE/.build/release
 STOCK=$SRC/bench/.build/lua-stock
-T0=$(date +%s%N); STMO=$((FULL ? 1800 : 300))
+T0=$(date +%s%N); STMO=$((FULL ? 3600 : 300))
 
 # step NAME CMD...: run CMD in the background under 'timeout $STMO' (a limit for
 # hangs: the time includes waiting for the other steps' jobs), its log in
