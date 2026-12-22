@@ -722,4 +722,21 @@ JIT_STENCIL(tr_chkfn) {
     JIT_GOTO(X0);
   JIT_NEXT();
 }
+/* the same for a closure in an upvalue, which must not be a slot of the
+   running frame (ljit_r_tr.c, FN_ANY) */
+JIT_STENCIL(tr_chkfnu) {
+  const TValue *f = JIT_UPVAL()->v.p;
+  if (jit_unlikely(!ttisLclosure(f) ||
+                   (uint64_t)(uintptr_t)clLvalue(f)->p != JIT_U64(PC0)))
+    JIT_GOTO(X0);
+  JIT_NEXT();
+}
+JIT_STENCIL(tr_upok) {
+  if (jit_unlikely(T2_INFRAME(JIT_UPVAL()->v.p))) JIT_GOTO(X0);
+  JIT_NEXT();
+}
+JIT_STENCIL(tr_movup) {
+  const TValue *v = JIT_UPVAL()->v.p;
+  setobj(L, JIT_vRA, v); JIT_NEXT();
+}
 JIT_STENCIL(tr_nil) { setnilvalue(JIT_vRA); JIT_NEXT(); }

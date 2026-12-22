@@ -120,6 +120,7 @@ JIT_STENCIL(forloopm_##d) {  \
   StkId ra = JIT_RA;  \
   lua_Unsigned count;  \
   if (jit_unlikely(!ttisinteger(s2v(ra + 1)))) JIT_GOTO(X0);  \
+  if (jit_unlikely(!ttisinteger(s2v(ra + 2)))) JIT_GOTO(X0);  \
   count = l_castS2U(ivalue(s2v(ra)));  \
   if (jit_likely(count > 0)) {  \
     lua_Integer idx = intop(+, ivalue(s2v(ra + 2)), ivalue(s2v(ra + 1)));  \
