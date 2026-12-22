@@ -6,7 +6,7 @@ Copy-and-patch JIT for Lua 5.5. This file describes the current state of branch 
 
 - The JIT is 2.94x stock Lua 5.5.1 and 0.77x LuaJIT 2.1 over 44 programs (geomean, wall time), up from 0.65x. The goal of 1.0x LuaJIT is not reached.
 - The step came from a new tier 2, "total regions": it compiles loops, loop nests and function bodies with any opcode. Numeric programs take 27% fewer cycles (the known ones) and 10-15% fewer (programs nobody tuned for). Object and text programs do not gain.
-- Correctness: `testes-jit/check.sh --full` passes all 19 steps, 277 of 277 mutation points are caught, and the upstream suite passes. An independent review found six bugs in the new tier before the merge; all are fixed. Long test runs wait for the final verification phase (list below).
+- Correctness: `testes-jit/check.sh --full` passes all 19 steps, 286 of 286 mutation points are caught, and the upstream suite passes. An independent review found six bugs in the new tier before the merge; all are fixed. Long test runs wait for the final verification phase (list below).
 - Upstream files carry +265 / -5 lines in 14 files.
 - What limits the rest: non-numeric programs spend 52% of their cycles in C (strings, GC, allocation, tables) and 13% in calls and returns. That is the current study.
 
@@ -103,7 +103,7 @@ Measurement limits found during the night:
 - Interpreter: `luaV_execute` is compiled with GCC's cross-jumping and GCSE off, which keeps one dispatch jump per opcode. Worth about 9% with the JIT off.
 - Allocator: the `lua` executable uses srpmalloc (the single-threaded rpmalloc fork from Nelua), vendored under `rpmalloc/` with six fixes and Lua tuning; `liblua.a` keeps the stock allocator. `make RPMALLOC=0` builds without it.
 - Library functions called without a C frame (`ljit_r_lib.c`): `table.concat`, `unpack`, `remove`, `insert`, `math.min`, `max`, `string.byte`, `char`, `lower`, `upper`, `setmetatable`.
-- Sizes: about 13,800 lines of JIT source including the stencil generator and 500 lines of self-check for test builds; `lua` binary 890 KB.
+- Sizes: about 13,900 lines of JIT source including the stencil generator and 500 lines of self-check for test builds; `lua` binary 894 KB.
 
 ## Difference from upstream Lua 5.5.1
 
@@ -141,7 +141,7 @@ One entry point: `testes-jit/check.sh` (quick, about 1 minute) and `testes-jit/c
   - 180,000 programs (30,000 per generator) on the final tree, which includes result forwarding: 0 differences.
   - About 240 string programs in total were not compared because stock itself exceeded the time limit.
 - Generators that printed values which vary under stock itself (a table address, `#t` of a table with holes) were fixed. The fuzzer now runs the reference three times and reports such a seed as UNSTABLE, apart from FAILED, so a FAILED seed always means an engine difference.
-- Mutation testing: 277 registered mutation points, each removing one guard or changing one decision. All 277 are caught.
+- Mutation testing: 286 registered mutation points, each removing one guard or changing one decision. All 286 are caught.
 - A stencil verifier that re-decodes every re-laid-out stencil and checks it against the object code GCC produced, with rules per stencil family; a check of the final code of compiled functions (no padding executed, no entry into a forwarded variant).
 - A test of hooks installed asynchronously, the way an interrupt handler does it.
 - Accepted difference from stock (owner's decision, 2026-12-21): a hook installed **asynchronously**, from a signal handler or other C code that interrupts running Lua code, can be noticed a few instructions later than in stock, never earlier. It happens where compiled code does not poll and the interpreter does: forward jumps, inline table reads that find nil, string method lookup, stores to a new key or to a present key without a value, inline `string.sub`, and `#t`. Hooks set with `debug.sethook` must match stock exactly. Polling at these places cost 5.7% geomean and kept loops out of the register tier.
@@ -348,11 +348,14 @@ The full check of the fix passed 17 of 18 steps. In fuzz-reg one seed was UNSTAB
 
 **Slow paths of regions are exits** (c12dd5bb), merged. A typed load that misses no longer runs a tier-1 stencil of its own to learn the type: the exit looks at the value. 96% of that code never ran. Tier-2 code of the 42 study programs 5.8 to 4.1 MB, 33 lines fewer, cycles and instructions 1.000 over 64 programs. Full check: 19 of 19 steps, 277 of 277 mutation points.
 
-**Lazy block versioning, second look** (branches `spike/bbv`, `spike/bbv-jit`), in study: the owner wants it tried for simpler and sturdier code at equal speed.
+**Versions of regions** (c9865fe8), merged: the owner's second look at lazy block versioning, wanted for simpler and sturdier code at equal speed.
 
 - The pure form is out. Registers chosen block by block, simulated in today's compiler, cost +19% on known numeric programs (mandelbrot +91%, nbody +89%).
-- Prototype: registers for whole loops as today; a check that keeps failing compiles another version of the region with the type seen and goes on there, at most 4 versions. It replaces the feedback table, recompiling, retired code and giving up. 38 lines more.
-- First timing, cycles: all 64 programs +0.1%, loops whose types alternate -20 to -40%, sealed imagefilter -15%, but sealed fftfilter +30% and odesolve +7.5%. Most of the loss comes from the last version, which takes any number type from every load. Being reworked.
+- What was built: registers for whole loops as before. A check that keeps failing compiles another version of the region with the type seen and goes on there; the check is linked to it. Only the place that failed gets less typed (one type, any number, any value), so the chain ends by itself; 128 KB of code per region is the limit. This replaces the feedback table, recompiling, retired code and giving up after three tries.
+- Cycles against the state before: all 64 programs -0.4%, sealed numeric -4.4% (imagefilter -18%), known numeric +0.4%, validation 0.0%; neuralnet +3%, ruleengine +3%, odesolve +2% (mostly compile time). Six of 14 small loops with changing types gain 21-74%.
+- Size: +103 lines; with the exits above +70.
+- An independent review found one bug, fixed before the merge: a link could enter a version that had inlined a function since freed. All ways into region code now pass one check (`tr_room`, see `emitentry`), with a mutation point for each kind of link. The review ran about 5,700 programs with changing types otherwise clean.
+- Full check: 19 of 19 steps, 286 of 286 mutation points.
 
 ### Ablation of 2026-12-22
 
