@@ -3,9 +3,9 @@
 -- from now on, then both kinds: any number (point t2.ver.num: any value).
 -- (2) An item outside of the array part has the type that is expected but
 -- misses all the same: any value (point t2.ver.any: the region would fail
--- for ever).  (3) What the other loads give is looked up where the frame is
--- in the loop (point t2.ver.index: at item 1, which is of another type).
--- decide: entries 321; deopts 239;
+-- for ever).  (3) The first item of each array is of another type than the
+-- others.
+-- decide: entries 319; deopts 238;
 local function one(a, b, c, n)
   local s = 0.5
   for i = 1, n do s = s + a[i] * 2 - b[i] * i + c[i] end
