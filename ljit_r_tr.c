@@ -2024,7 +2024,6 @@ static int typedload (TR *R, int pc, int a, int ty, const char *pre,
   if (!def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
     int it, via7 = (ty == TY_FLT);
-    if (ty == TY_TAB && strcmp(pre, "t2_aget") == 0) pre = "tm_aget";
     it = t1item(R, stidx("%s%c_%d%s", pre, "?ift"[ty], via7 ? 7 : d, key),
                 pc, w);
     if (it < 0) return 0;
@@ -2057,6 +2056,7 @@ static int lowget (TR *R, int pc) {
   if (!isk && !opreg(R, &c, GETARG_C(i), a)) return 0;
   ty = desttype(R, pc, a);
   if (t < 0) t = tabscr(R, b, isk ? NULL : &c);
+  if (t < 0 && ty == TY_TAB) ty = 0;  /* (no such load) */
   if (R->mode == M_EMIT) {
     if (isk) { strcpy(ks, "_k"); kc = pooli(R, GETARG_C(i)); }
     else {
