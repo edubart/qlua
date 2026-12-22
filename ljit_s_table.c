@@ -610,7 +610,8 @@ JIT_STENCIL_STRAIGHT(SELF) {
 ** absence cached in its flags) inline when luaH_getn would answer from
 ** the vicinity of its length hint: t[hint] present and t[hint+1] (or
 ** t[hint+2], which moves the hint by one, as luaH_getn does) the first
-** empty array slot.  Everything else goes to luaV_objlen.
+** empty array slot; or when the array is full (hint at its end) or has
+** size 0, and there is no hash part.  Everything else goes to luaV_objlen.
 */
 JIT_STENCIL(LEN) {
   StkId ra = JIT_RA;
@@ -637,6 +638,12 @@ JIT_STENCIL(LEN) {
           setivalue(s2v(ra), (lua_Integer)(limit + 1u));
           JIT_NEXT();
         }
+      }
+      if (limit == asize && (isdummy(h) || JIT_MUTATED("t1.len.hash")) &&
+          (asize == 0 || !tagisempty(tags[asize]) ||
+           JIT_MUTATED("t1.len.full"))) {
+        setivalue(s2v(ra), (lua_Integer)asize);
+        JIT_NEXT();
       }
     }
   }
