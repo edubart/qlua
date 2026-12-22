@@ -370,7 +370,9 @@ stat(8, function(ctx)    -- closures that share variables with the frame
   end end)
 stat(7, function(ctx) w('if #LF > 0 then ev("lf", %s(LF[rnd(#LF) + 1], rnd(5))) end',
   pick{"pcall", "pcall", "(function(f, a) return f(a) end)"}) end)
-stat(2, function(ctx) w("if #LF > 1 then debug.upvaluejoin(LF[rnd(#LF) + 1], 1, LF[rnd(#LF) + 1], 1) end") end)
+-- (not with the generational collector: an old closure joined to the variable
+-- of a young coroutine breaks stock's 'remarkupvals', lgc.c)
+if not GC then stat(2, function(ctx) w("if #LF > 1 then debug.upvaluejoin(LF[rnd(#LF) + 1], 1, LF[rnd(#LF) + 1], 1) end") end) end
 stat(8, function(ctx)     -- leave: break, goto, return
   local k = R(5)
   if ctx.loop and k <= 2 then w("if %s then break end", cond())
