@@ -75,6 +75,10 @@ line prints its rerun command.
 
   The items generator (`fuzzgen_items.lua`) writes nests of loops over arrays of floats and fields, with what ends the facts a region has about tables (stores of other types, holes, swaps, calls that change them), mostly in late calls, after compilation.
 
+  The mm generator (`fuzzgen_mm.lua`) writes loops over objects with metamethods that are Lua functions, mostly `__index` functions that give methods, and brings other objects, methods, upvalues, yields, errors, hooks and the limit of C calls late.
+
+  The obj generator (`fuzzgen_obj.lua`) writes loops over objects that lead to each other: methods and metamethods that return objects, chains `o:a():b()`, objects in upvalues, several names of one object, behind `__index` functions and tables. (The mm generator has methods with scalar results only.)
+
   The reg generator (`fuzzgen_reg.lua`) aims at the region compiler: functions called 150 times (enough for tier 1 and then tier 2, so whole bodies become regions; those of t2 run 40 times and do not at the default threshold), nests three deep with `break` and `goto`, runs of plain arithmetic (the cost rule `TR_MINGAIN` rejects a loop with too little of it), copies pending over the branches of `and`/`or` arguments, upvalue moves, inlined leaves with one, two or no results, methods, small library functions, helpers that change object layouts, metatables, upvalues, locals (debug.setlocal) and globals.
   Its frame dumps print dead `(temporary)` slots, whose values stock itself changes in up to 1% of the runs of some programs: about 2 seeds in 10,000 are UNSTABLE or RARE (above).  With a hardstack build set `REG_NOTEMPS=1`, which leaves these slots out: there about 5% of the seeds differ in them.
   By seed: `% 2` shapes change, `% 3 == 1` numbers only, `% 4 == 1` upvalues joined to locals of the running frame (debug.upvaluejoin), `% 5 == 2` coroutines, `% 6 == 3` frame dumps, `% 7 == 3` hooks.

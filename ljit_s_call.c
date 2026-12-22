@@ -235,8 +235,7 @@ JIT_STENCIL(TAILCALL__b0) {
 ** need no stack frame on their hot path.
 */
 #define RET_HOOKED()  \
-  { if (ci->callstatus & CIST_FRESH) JIT_EXIT(J_DONE);  \
-    ci = ci->previous; JIT_EXIT(J_CONT); }
+  JIT_MUSTTAIL return luaJ_h_rethook(L, ci, base, NULL, -1)
 #define RET_WITHHOOK(n)  \
   { JIT_SAVEPC();  \
     JIT_MUSTTAIL return luaJ_h_rethook(L, ci, base, JIT_RA, (n)); }

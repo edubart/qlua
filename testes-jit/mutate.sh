@@ -56,11 +56,12 @@ done
 KNOWN="
 t2.ftoi.range the next test finds the same on amd64; port.sh catches it on arm64 and riscv64
 t2.fact.loop the code after a loop is also reached by the edge that skips it, which has no items
+t2.method.slot only the self-check sees it (case t2_mm_chain with -DLUAJ_T2CHECK)
 t2.upv.store only the self-check sees it (cases tr_upval_join, tr_setupval_spill with -DLUAJ_T2CHECK)
 "
 # Decision mutants: points whose mutant changes what the JIT decides, not
 # how a program behaves; caught when decide.sh's pinned decisions change.
-DECIDE="t2.ver.entry t2.ver.cap t2.ver.first t2.ver.num t2.ver.any t2.ver.pay t2.room.link t2.room.head t2.peek.type t2.fb.nohoist t2.meet.type t2.edge.fact t2.work"
+DECIDE="t2.ver.entry t2.ver.cap t2.ver.first t2.ver.num t2.ver.any t2.ver.pay t2.room.link t2.room.head t2.peek.type t2.fb.nohoist t2.meet.type t2.edge.fact t2.work t2.cold.runs"
 T0=$(date +%s%N)
 STOCK=$SRC/bench/.build/lua-stock
 [ -x "$STOCK" ] || { echo "mutate: no stock binary $STOCK (bench/build-engines.sh)"; exit 2; }
@@ -93,7 +94,7 @@ NP=$(echo "$POINTS" | grep -c .)
 
 # ------------------------------------------------------------ references
 # fuzz programs (generated and run once by stock) and case outputs
-GENS="spec table call t2 general str"
+GENS="spec table call t2 mm obj general str"
 genref() {     # gen seed
   local g=$1 s=$2 f gf=fuzzgen_$1.lua; [ "$1" = general ] && gf=fuzzgen.lua
   f=$W/prog/$g-$s; [ ! -f "$f.ref" ] || return 0

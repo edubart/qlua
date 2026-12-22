@@ -1869,6 +1869,7 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
           ci = ci->previous;
 #if defined(LUA_USE_JIT)
           if (ci->u.l.jitret == NULL) goto returned;  /* interpreted call */
+          luaJ_mmreturned(L, ci);  /* (a metamethod?) */
 #endif
           goto returning;  /* continue running caller in this frame */
         }

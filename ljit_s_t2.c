@@ -540,14 +540,20 @@ T2_STENCIL(t2_room) {
 #define T2_NOCI2	(T2_NOCI1 || ci->next->next == NULL)
 #define T2_NOCI3	(T2_NOCI2 || ci->next->next->next == NULL)
 #define T2_NOCI4	(T2_NOCI3 || ci->next->next->next->next == NULL)
-#define TR_ROOM(d)  \
-T2_STENCIL(tr_room_##d) {  \
+#define TR_ROOM_(name,d,more)  \
+T2_STENCIL(name##_##d) {  \
   if (jit_unlikely(*(void *const *)JIT_U64(PC1) == NULL)) T2_GOTO(X1);  \
   if (jit_unlikely(T2_NOCI##d) && !JIT_MUTATED("t2.room.ci")) T2_GOTO(X1);  \
   if (jit_unlikely((size_t)((char *)L->stack_last.p - (char *)base) <=  \
                    (size_t)JIT_U32(B)) &&  \
       !JIT_MUTATED("t2.room.stack")) T2_GOTO(X1);  \
-  T2_NEXT(); }
+  more T2_NEXT(); }
+/* tr_roomc_<d>: and the C calls that 'd' metamethods count as */
+#define TR_ROOM(d)  \
+  TR_ROOM_(tr_room, d, )  \
+  TR_ROOM_(tr_roomc, d,  \
+    if (jit_unlikely(getCcalls(L) + 4 >= LUAI_MAXCCALLS) &&  \
+        !JIT_MUTATED("t2.room.ccalls")) T2_GOTO(X1);)
 TR_ROOM(1) TR_ROOM(2) TR_ROOM(3)
 /* a builtin of a callee inlined 'd' deep: the real call takes the CallInfo
    after those of the 'd' callees */
@@ -565,6 +571,49 @@ T2_STENCIL(tr_chkfn) {
 T2_STENCIL(tr_chkfnu) {  /* (which is no slot of the running frame) */
   if (jit_unlikely(!T2_ISCL(JIT_UPVAL()->v.p)) && !JIT_MUTATED("t2.call.fnu"))
     T2_GOTO(X0);
+  T2_NEXT(); }
+/* R[A] is the closure PC1, of the Proto PC0 (its address may be another's by
+   now); := that closure */
+T2_STENCIL(tr_chkcl) {
+  const TValue *v = JIT_vRA;
+  if (jit_unlikely(!ttisLclosure(v) ||
+                   (uint64_t)(uintptr_t)gcvalue(v) != JIT_U64(PC1) ||
+                   (uint64_t)(uintptr_t)clLvalue(v)->p != JIT_U64(PC0)) &&
+      !JIT_MUTATED("t2.method.cl")) T2_GOTO(X0);
+  T2_NEXT(); }
+T2_STENCIL(tr_setcl) {
+  TValue *v = JIT_vRA;
+  v->value_.gc = (GCObject *)JIT_U64(PC1); settt_(v, ctb(LUA_VLCL));
+  T2_NEXT(); }
+/* the '__index' function, of Proto PC0, of the table in slot RB, which does not
+   have the string PC1; B, C: the node of '__index' in the metatable, as in
+   the baked accesses (ljit_s_tm.c).  To slot RA, and the key two slots on */
+T2_STENCIL(tr_mmindex) {
+  const TValue *o = JIT_vRB;
+  GCObject *key = (GCObject *)JIT_U64(PC1);
+  const Table *mt;
+  const Node *n;
+  StkId ra = JIT_RA;
+  if (jit_unlikely(!ttistable(o)) && !JIT_MUTATED("t2.mm.table")) T2_GOTO(X0);
+  n = gnode(hvalue(o), lmod(gco2ts(key)->hash, sizenode(hvalue(o))));
+  for (;;) {
+    int nx = gnext(n);
+    if (jit_unlikely(keyval(n).gc == key) && keyisshrstr(n) &&
+        !isempty(gval(n)) && !JIT_MUTATED("t2.mm.key")) T2_GOTO(X0);
+    if (nx == 0) break;
+    n += nx;
+  }
+  mt = hvalue(o)->metatable;
+  if (jit_unlikely(mt == NULL) && !JIT_MUTATED("t2.mm.nomt")) T2_GOTO(X0);
+  if (jit_unlikely(mt->lsizenode != JIT_U32(C)) && !JIT_MUTATED("t2.mm.size"))
+    T2_GOTO(X0);
+  n = (const Node *)((char *)mt->node + JIT_U32(B));
+  if (jit_unlikely(keyval(n).gc != obj2gco(G(L)->tmname[TM_INDEX])) &&
+      !JIT_MUTATED("t2.mm.event")) T2_GOTO(X0);
+  o = gval(n);
+  if (jit_unlikely(!T2_ISCL(o)) && !JIT_MUTATED("t2.mm.fn")) T2_GOTO(X0);
+  s2v(ra)->value_.gc = o->value_.gc; settt_(s2v(ra), ctb(LUA_VLCL));
+  s2v(ra + 2)->value_.gc = key; settt_(s2v(ra + 2), ctb(LUA_VSHRSTR));
   T2_NEXT(); }
 T2_STENCIL(tr_nil) { setnilvalue(JIT_vRA); T2_NEXT(); }
 
@@ -619,16 +668,23 @@ JIT_STENCIL(tr_deopt) {
    callee: RB: its R[0] from the caller's (bytes), A: its frame size in
    bytes, CALLST: callstatus, PC0: the caller's savedpc, PC1: where the CALL
    returns to in tier 1 */
-JIT_STENCIL(tr_push) {
-  CallInfo *nci = ci->next;
-  lua_assert(nci != NULL);  /* (tr_room; frames in use are not freed) */
-  ci->u.l.savedpc = (const Instruction *)JIT_U64(PC0);
-  ci->u.l.jitret = (void *)JIT_U64(PC1);
-  base = (StkId)((char *)base + JIT_U32(RB));
-  nci->func.p = base - 1;
-  nci->callstatus = (l_uint32)JIT_U32(CALLST);
-  nci->top.p = (StkId)((char *)base + JIT_U32(A));
+#define TR_PUSH(st)  \
+  CallInfo *nci = ci->next;  \
+  lua_assert(nci != NULL);  /* (tr_room; frames in use are not freed) */  \
+  ci->u.l.savedpc = (const Instruction *)JIT_U64(PC0);  \
+  ci->u.l.jitret = (void *)JIT_U64(PC1);  \
+  base = (StkId)((char *)base + JIT_U32(RB));  \
+  nci->func.p = base - 1;  \
+  nci->callstatus = (l_uint32)(st);  \
+  nci->top.p = (StkId)((char *)base + JIT_U32(A));  \
   L->ci = nci; ci = nci;
+JIT_STENCIL(tr_push) { TR_PUSH(JIT_U32(CALLST)) JIT_NEXT(); }
+/* that of an '__index' function, as 'luaJ_mmframe' makes it (PC1: its 'jitret';
+   one result); the caller goes on in tier 1, at CALLST from its 'jit_entry' */
+JIT_STENCIL(tr_pushmm) {
+  ci->u2.nres = (int)JIT_U32(CALLST);
+  if (!JIT_MUTATED("t2.mm.count")) L->nCcalls++;
+  TR_PUSH(1 + 1)
   JIT_NEXT();
 }
 JIT_STENCIL(tr_pop) {

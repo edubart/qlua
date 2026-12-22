@@ -2,9 +2,9 @@
 -- after the inlined body's last exit.  The lowering used to make an exit
 -- for it anyway, which the 'lastx' safety net took for an exit it had
 -- missed and rejected the loop ('inlined exit').  Pinned below
--- (decide.sh); every value is printed.
+-- (decide.sh; the one rejected is the metamethod); every value is printed.
 -- decide: inlined: compiled 3,
--- decide: rejected 0;
+-- decide: rejected 1;
 local U = {}
 local T = {}
 for i = 1, 100 do T[i] = i end

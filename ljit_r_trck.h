@@ -34,6 +34,7 @@ typedef struct CkSt {
   Val L[3][256];  /* before the instruction, after it, after its jump */
   unsigned char out[256];  /* upvalue known to be no slot of the frame */
   int w, nf, base, room, ex, dead;
+  int skip;  /* the inlined '__index' function does not run: method known */
   int cis;  /* pc whose builtin has a CallInfo */
   Fact f[512];
 } CkSt;
@@ -184,6 +185,10 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
   if (testAMode(op) && op != OP_FORPREP && op != OP_FORLOOP &&
       op != OP_TFORLOOP && op != OP_TESTSET && !R->inl[K->pc])
     SET(a, vnew(K->pc, a));
+  if (R->inl[K->pc] && R->ctx[R->inl[K->pc]].mm) {  /* function, object, key */
+    s = R->ctx[R->inl[K->pc]].off;
+    SET(s - 1, vnew(K->pc, s - 1)); SET(s, B[b]); SET(s + 1, vnew(K->pc, s + 1));
+  }
   switch (op) {
     case OP_MOVE: A[a] = B[b]; break;
     case OP_LOADI: A[a] = vint(GETARG_sBx(i)); break;
@@ -268,6 +273,16 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
   ck(S->room || !d[ROOM(R)], "room not checked", 0);
 }
 
+/* node 'm' comes after this one: does its pc? */
+static void cknext (Ck *K, const CkSt *S, int m) {
+  TR *R = K->R;
+  int t[2], n, to = R->nodes[m].pc;
+  if (K->n < 0) return;  /* (an entry) */
+  n = succs(R, K->pc, t);
+  if (S->skip) t[0] = K->pc + 1;
+  ck((n > 0 && t[0] == to) || (n > 1 && t[1] == to), "goes to another pc", to);
+}
+
 /* the code leaves for 'pc' ('L': the slots there) */
 static void ckleave (Ck *K, CkSt *S, int pc, const Val *L) {
   int s;
@@ -308,6 +323,23 @@ static uintptr_t cklayout (Ck *K, const Item *t, int ty) {
   }
   return FNLAYOUT + (uintptr_t)i;
 }
+/* the SELF at hand, or that whose '__index' function returns here, or -1 */
+static int ckselfpc (Ck *K) {
+  TR *R = K->R;
+  int pc = K->pc;
+  if (R->retto[pc] >= 0 && CT(R, pc)->mm) pc = CT(R, pc)->callpc;
+  return GET_OPCODE(R->code[pc]) == OP_SELF ? pc : -1;
+}
+/* that the method this SELF asks for is the closure of item 't' */
+static uintptr_t ckmethod (Ck *K, const Item *t) {
+  TR *R = K->R;
+  int pc = ckselfpc(K);
+  const TValue *k = &KT(R, pc)[GETARG_C(R->code[pc])];
+  ck(!R->inl[pc] || R->ctx[R->inl[pc]].pure, "function not pure", 0);
+  return FNLAYOUT + (uintptr_t)layoutcl(R, R->inl[pc] ? R->ctx[R->inl[pc]].mmnode
+                     : 0, gcvalue(k), LY_METHOD,
+                     (const LClosure *)(uintptr_t)t->pc1);
+}
 /* forget the items of loop 'l', or of all (-1) */
 static void cknoitems (Ck *K, CkSt *S, int l) {
   int i;
@@ -316,6 +348,15 @@ static void cknoitems (Ck *K, CkSt *S, int l) {
     const Layout *y = &K->R->layout[k < MAXFACTS ? k : 0];
     if (k < (uintptr_t)K->R->nlayout && y->key == NULL &&
         (l < 0 || (int)y->nc == l)) S->f[i].fn = 0;
+  }
+}
+/* an upvalue changes: what '__index' functions give may change */
+static void cknomm (Ck *K, CkSt *S) {
+  int i;
+  for (i = 0; i < S->nf; i++) {
+    uintptr_t k = S->f[i].fn - FNLAYOUT;
+    if (k < (uintptr_t)K->R->nlayout && K->R->layout[k].ty == LY_METHOD &&
+        K->R->layout[k].nc) S->f[i].fn = 0;
   }
 }
 static void cknolayouts (CkSt *S) {
@@ -402,6 +443,7 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
     for (s = a + b; s < a + b + 2 && s < K->R->nr; s++)
       S->mem[s] = S->L[1][s] = vnew(K->pc, s);
   if (op == OP_FORPREP) cknoitems(K, S, a);
+  if (op == OP_SETUPVAL) cknomm(K, S);
   if (op == OP_FORPREP)
     for (s = a; s < a + 3; s++) {
       know(K, S, S->L[1][s], TY_INT, 0); know(K, S, B[s], TY_INT, 0);
@@ -521,6 +563,13 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   }
   else if (IS("t2_movemem")) S->mem[ra] = S->mem[rb];
   else if (IS("tr_nil")) S->mem[ra] = V_NIL;
+  else if (IS("tr_mmindex")) {
+    ck(S->room, "room not checked", ra);
+    ck(R->inl[K->pc] && ra == R->ctx[R->inl[K->pc]].off - 1, "frame", ra);
+    ck(S->mem[rb] == B[b], "object", rb);
+    know(K, S, B[b], TY_TAB, 0);
+    S->mem[ra] = S->L[1][ra]; S->mem[ra + 2] = S->L[1][ra + 2];
+  }
   else if (IS("t2_chk") && nm[7] == '\0')
     know(K, S, S->mem[ra], ckty(nm[6]), 0);
   else if (IS("t2_ldn")) S->reg[8 + 7] = S->mem[ra] | 1;
@@ -540,6 +589,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(ckopnd(K, S, t, ckty(nm[8]), p) == B[a], "stores another value", a);
     for (s = R->nr; s < ROOM(R); s++) S->mem[s] = S->L[1][s];
     S->out[R->nr + b] = 1;  /* (tested) */
+    cknomm(K, S);
   }
   else if (IS("tr_upok")) S->out[up] = 1;
   else if (IS("tr_movup") || IS("tr_chkfnu")) {
@@ -550,11 +600,32 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   }
   else if (IS("tr_room")) {
     ck(t->pc1 == (uintptr_t)&R->r->entry, "Protos not checked", 0);
+    for (s = 1; s < R->nctx; s++)
+      ck(!R->ctx[s].mm || nm[7] == 'c', "C calls not checked", s);
     S->room = 1;
   }
   else if (IS("tr_chkfn")) {
     ck(S->room, "room not checked", ra);
     know(K, S, S->mem[ra], 0, ckfn(R, t));
+  }
+  else if (IS("tr_chkcl")) {
+    ck(ckselfpc(K) >= 0 && S->mem[ra] == S->L[1][a], "method", ra);
+    know(K, S, S->mem[ra], 0, ckfn(R, t));
+    know(K, S, S->L[1][a + 1], 0, ckmethod(K, t));
+  }
+  else if (IS("tr_setcl")) {
+    s = R->inl[K->pc];
+    ck(op == OP_SELF, "method", ra);
+    ck(knownfn(S, B[b], ckmethod(K, t)), "method not checked", b);
+    ck(ra == a, "method", ra);
+    if (s) {  /* the function does not run: its slots keep what they have */
+      S->skip = 1; S->L[1][a] = vnew(K->pc, a);
+      memcpy(&S->L[1][R->ctx[s].off - 1], &S->L[0][R->ctx[s].off - 1],
+             3 * sizeof(Val));
+    }
+    S->mem[a] = S->L[1][a];
+    know(K, S, S->mem[a], 0, FNLAYOUT + (uintptr_t)layoutof(R, 0,
+         ((const LClosure *)(uintptr_t)t->pc1)->p, 0));
   }
   else if (IS("t2_chkfn")) know(K, S, S->mem[ra], 0, ckfn(R, t));
   else if (IS("t2_up")) {  /* the upvalue of an inlined closure */
@@ -566,7 +637,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("tm_bkc") || IS("tm_bkk")) {
     x = ckopnd(K, S, t, TY_TAB, p);
     for (s = 0; s < R->nlayout; s++)
-      if ((R->layout[s].nc & 0xff) == t->nlsz && R->layout[s].ty &&
+      if ((R->layout[s].nc & 0xff) == t->nlsz && ISTYPED(&R->layout[s]) &&
           knownfn(S, x, FNLAYOUT + (uintptr_t)s)) break;
     ck(nm[5] == 'c' || s < R->nlayout, "size not checked", atoi(p));
     know(K, S, x, 0, cklayout(K, t, ckty(nm[6])));
@@ -605,6 +676,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
           TNode *N = K->n < 0 ? NULL : &R->nodes[K->n];
           k = N ? N->succ[N->nsucc - 1] : 0;  /* (the fall-through) */
           ck(R->nodes[k].item == it, "falls into another node", k);
+          cknext(K, &S, k);
           ckclaims(K, &S, k, S.L[1], 0); return;
         }
     P = J = S; J.w = 2;
@@ -636,8 +708,10 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
       K->it = it;
       d = resolveitem(R, it, *r);
       m = (r->kind == K_NODE) ? r->v : (r->kind == K_STUB) ? R->stubs[r->v].node : -1;
-      if (m >= 0 && R->nodes[m].item == d)  /* (or a stub without code) */
+      if (m >= 0 && R->nodes[m].item == d) {  /* (or a stub without code) */
+        cknext(K, N, m);
         ckclaims(K, N, m, N->L[N->w ? N->w : 1], 0);
+      }
       else if (r->kind == K_ABS) ckleave(K, N, N->ex, N->L[N->w]);
       else if (d == it + 1 && r->kind != K_EXIT &&
                r->kind != K_STUB && N == &S) on = 1;

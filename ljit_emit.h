@@ -274,6 +274,15 @@ LUAJ_FUNC const char *luaJ_stencilname (int st);
 LUAJ_FUNC const void *luaJ_postaddr (const Proto *p, int pc);
 
 
+/* metamethods that are Lua functions, called without C (ljit_r_mm.c) */
+LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_mmpost (
+    lua_State *L, CallInfo *ci, StkId base);
+LUAJ_FUNC CallInfo *luaJ_mmframe (lua_State *L, CallInfo *ci, const TValue *f,
+    const TValue *p1, const TValue *p2, void *cont);
+LUAJ_FUNC CallInfo *luaJ_mmget (lua_State *L, CallInfo *ci, const TValue *t,
+    TValue *key, StkId val, lu_byte tag, void *cont);
+
+
 /*
 ** Library functions called without a C frame (ljit_r_lib.c).  'libtab'
 ** is the first field of JitState: function address -> fast version.

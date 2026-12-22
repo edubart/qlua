@@ -287,36 +287,16 @@ JIT_STENCIL(SHRI) {
 ** =======================================================
 */
 
-/* destination of the arithmetic instruction just before this MMBIN* */
-#define MM_RESULT()  \
-  (base + GETARG_A(((const Instruction *)JIT_U64(PC0))[-1]))
+/* any operator that may call a metamethod (ljit_r_mm.c) */
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmslow (lua_State *L, CallInfo *ci,
+                                            StkId base, void *cont);
+#define AR_MM()  \
+  { JIT_SAVESTATE();  \
+    JIT_MUSTTAIL return luaJ_h_mmslow(L, ci, base, JIT_ADDR(CONT)); }
 
-/* after a metamethod: Protect's updatetrap (I4, I5) */
-#define MM_DONE()  { JIT_RELOADBASE(); JIT_POLL(X1); JIT_NEXT(); }
-
-JIT_STENCIL(MMBIN) {
-  StkId result = MM_RESULT();
-  JIT_SAVESTATE();
-  luaT_trybinTM(L, JIT_vRA, JIT_vRB, result, (TMS)JIT_U32(C));
-  MM_DONE();
-}
-
-JIT_STENCIL(MMBINI) {
-  StkId result = MM_RESULT();
-  JIT_SAVESTATE();
-  luaT_trybiniTM(L, JIT_vRA, (lua_Integer)JIT_S32(SB), (int)JIT_U32(K),
-                 result, (TMS)JIT_U32(C));
-  MM_DONE();
-}
-
-JIT_STENCIL(MMBINK) {
-  StkId result = MM_RESULT();
-  TValue *imm = &clLvalue(s2v(ci->func.p))->p->k[JIT_U32(B)];
-  JIT_SAVESTATE();
-  luaT_trybinassocTM(L, JIT_vRA, imm, (int)JIT_U32(K), result,
-                     (TMS)JIT_U32(C));
-  MM_DONE();
-}
+JIT_STENCIL(MMBIN) { AR_MM() }
+JIT_STENCIL(MMBINI) { AR_MM() }
+JIT_STENCIL(MMBINK) { AR_MM() }
 
 /* }====================================================== */
 
@@ -330,12 +310,7 @@ JIT_STENCIL(MMBINK) {
 */
 
 #if defined(JIT_T2MODE)
-#define AR_TM1(tm)	JIT_GOTO(X0);
-#else
-#define AR_TM1(tm)  \
-  JIT_SAVESTATE();  \
-  luaT_trybinTM(L, rb, rb, JIT_RA, tm);  \
-  MM_DONE();
+#define AR_MM()	JIT_GOTO(X0);
 #endif
 
 JIT_STENCIL(UNM) {
@@ -350,7 +325,7 @@ JIT_STENCIL(UNM) {
     setfltvalue(JIT_vRA, luai_numunm(L, nb));
     JIT_NEXT();
   }
-  AR_TM1(TM_UNM)
+  AR_MM()
 }
 
 #if !defined(JIT_T2MODE)
@@ -361,7 +336,7 @@ JIT_STENCIL(BNOT) {
     setivalue(JIT_vRA, intop(^, ~l_castS2U(0), ib));
     JIT_NEXT();
   }
-  AR_TM1(TM_BNOT)
+  AR_MM()
 }
 #endif
 

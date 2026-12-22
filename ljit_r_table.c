@@ -21,6 +21,7 @@
 
 #if defined(LUA_USE_JIT)
 
+#include "ldebug.h"
 #include "lfunc.h"
 #include "lgc.h"
 #include "lmem.h"
@@ -139,13 +140,14 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
   lu_byte tg;
   int hres;
   int prot = 0;  /* a 'Protect'-ed call ran (lvm.c's 'updatetrap') */
+  CallInfo *nci = NULL;  /* a metamethod to run (ljit_r_mm.c) */
   switch (GET_OPCODE(i)) {
     case OP_GETTABUP: {
       TValue *upval = cl->upvals[GETARG_B(i)]->v.p;
       TValue *rc = k + GETARG_C(i);
       luaV_fastget(upval, tsvalue(rc), s2v(ra), luaH_getshortstr, tg);
       if (tagisempty(tg))
-        { luaV_finishget(L, upval, rc, ra, tg); prot = 1; }
+        { nci = luaJ_mmget(L, ci, upval, rc, ra, tg, cont); prot = 1; }
       break;
     }
     case OP_GETTABLE: {
@@ -157,7 +159,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       else
         luaV_fastget(rb, rc, s2v(ra), luaH_get, tg);
       if (tagisempty(tg))
-        { luaV_finishget(L, rb, rc, ra, tg); prot = 1; }
+        { nci = luaJ_mmget(L, ci, rb, rc, ra, tg, cont); prot = 1; }
       break;
     }
     case OP_GETI: {
@@ -167,7 +169,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       if (tagisempty(tg)) {
         TValue key;
         setivalue(&key, c);
-        { luaV_finishget(L, rb, &key, ra, tg); prot = 1; }
+        { nci = luaJ_mmget(L, ci, rb, &key, ra, tg, cont); prot = 1; }
       }
       break;
     }
@@ -176,7 +178,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       TValue *rc = k + GETARG_C(i);
       luaV_fastget(rb, tsvalue(rc), s2v(ra), luaH_getshortstr, tg);
       if (tagisempty(tg))
-        { luaV_finishget(L, rb, rc, ra, tg); prot = 1; }
+        { nci = luaJ_mmget(L, ci, rb, rc, ra, tg, cont); prot = 1; }
       break;
     }
     case OP_SELF: {
@@ -185,7 +187,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       setobj2s(L, ra + 1, rb);
       luaV_fastget(rb, tsvalue(rc), s2v(ra), luaH_getshortstr, tg);
       if (tagisempty(tg))
-        { luaV_finishget(L, rb, rc, ra, tg); prot = 1; }
+        { nci = luaJ_mmget(L, ci, rb, rc, ra, tg, cont); prot = 1; }
       break;
     }
     case OP_SETTABUP: {
@@ -242,6 +244,10 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       break;
     }
     default: lua_assert(0);
+  }
+  if (nci != NULL) {
+    JitCont entry = (JitCont)ci_func(nci)->p->jit_entry;
+    __attribute__((musttail)) return entry(L, nci, nci->func.p + 1);
   }
   base = ci->func.p + 1;  /* 'Protect' */
   /* only after luaV_finishget/finishset, as lvm.c: a hit of the fast

@@ -63,7 +63,8 @@
 **   re-executed).  Every pc except EXTRAARG has a valid standalone entry.
 ** I8. The C-stack structure is the interpreter's: CALL and TAILCALL are
 **   stackless and leave nCcalls unchanged; TFORCALL, metamethods, __close
-**   and __gc go through luaD_call/ccall.
+**   and __gc go through luaD_call/ccall, but for '__index' and arithmetic
+**   that are Lua functions (ljit_r_mm.c): stackless too, but counted.
 ** I9. L->ci == ci at every helper call.
 ** I10. Stack-slot writes store value_ (8 bytes) and tt_ (1 byte) only.
 **   Never copy a 16-byte StackValue: tbclist.delta lives in the padding.
@@ -92,6 +93,7 @@
 ** I18. jitret: only the CALL in progress reads it; the JIT CALL stencil
 **   writes it, the interpreter's OP_CALL writes NULL.  RETURN reads only
 **   ci->previous->u.l.jitret and only for frames without CIST_FRESH.
+**   A metamethod called without C has 'luaJ_h_mmpost' there.
 ** I19. After poscall or pretailcall overwrites ci->func, no GC-capable
 **   call may happen before control leaves the old Proto's code.
 ** I20. Validate the structure at compile time and refuse to compile if it
@@ -170,6 +172,8 @@ LUAI_FUNC int luaJ_hotentry (lua_State *L, CallInfo *ci);
 LUAI_FUNC int luaJ_backedge (lua_State *L, CallInfo *ci);
 LUAI_FUNC uintptr_t luaJ_run (lua_State *L, CallInfo *ci);
 LUAI_FUNC void luaJ_interp (lua_State *L, CallInfo *ci);
+LUAI_FUNC void luaJ_mmreturned (lua_State *L, CallInfo *ci);
+LUAI_FUNC void luaJ_mmunwind (lua_State *L, int yield);
 
 #define luaJ_freeproto(L,p)  { if ((p)->jit) luaJ_freeproto_(L, p); }
 

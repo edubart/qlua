@@ -147,6 +147,8 @@ else
     step fuzz-coro fuzz coro 1..1000
     step fuzz-hook fuzz hook 1..3000
     step corohost corohost 1..1000
+    step fuzz-mm fuzz mm 1..3000 def,thr0,exit,r0,r1
+    step fuzz-obj fuzz obj 1..5000 def,thr0,exit,t7,r0,r1
     step mutate "$HERE/mutate.sh"
   else
     for g in general t2 call table items gc hook; do step "fuzz-$g" fuzz "$g" 1..500; done
@@ -155,6 +157,8 @@ else
     step fuzz-coro fuzz coro 1..100
     step corohost corohost 1..100
     step fuzz-spec fuzz spec 1..500 off,def,thr0,exit
+    step fuzz-mm fuzz mm 1..500 def,thr0,exit,r1
+    step fuzz-obj fuzz obj 1..500 def,thr0,exit,r1
   fi
 fi
 wait

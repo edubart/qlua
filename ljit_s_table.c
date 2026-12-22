@@ -31,9 +31,6 @@
 #include "lapi.h"
 
 
-/* 'Protect' tail of a slow path: base and trap after a Full call */
-#define T_AFTERCALL(xh)	{ JIT_RELOADBASE(); JIT_POLL(xh); }
-
 /* as in lvm.c */
 #if !defined(luai_threadyield)
 #define luai_threadyield(L)	{lua_unlock(L); lua_lock(L);}
@@ -52,6 +49,8 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci,
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci,
                                                 StkId base, Table *h,
                                                 void *cont);
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmslow (lua_State *L, CallInfo *ci,
+                                            StkId base, void *cont);
 
 #if defined(JIT_T2MODE)  /* register-preserving copies (ljit_s_tm.c) */
 #define T_SLOW()	JIT_GOTO(X0);
@@ -619,6 +618,10 @@ JIT_STENCIL(LEN) {
         setivalue(s2v(ra), (lua_Integer)asize);
         JIT_NEXT();
       }
+#if !defined(JIT_T2MODE)
+      setivalue(s2v(ra), l_castU2S(luaH_getn(L, h)));
+      JIT_NEXT();
+#endif
     }
   }
   else if (ttisshrstring(rb)) {
@@ -633,9 +636,7 @@ JIT_STENCIL(LEN) {
   JIT_GOTO(X0);
 #else
   JIT_SAVESTATE();
-  luaV_objlen(L, ra, rb);
-  T_AFTERCALL(X1);
-  JIT_NEXT();
+  JIT_MUSTTAIL return luaJ_h_mmslow(L, ci, base, JIT_ADDR(CONT));
 #endif
 }
 

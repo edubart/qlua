@@ -92,7 +92,8 @@ static int coyield (lua_State *L, CallInfo *ci, StkId func, int nresults) {
 ** stencils' fast path needs no stack frame.  L->top and savedpc are
 ** already set.  A C function is done: poll the trap and continue at the
 ** CALL's POST companion 'post' with base = R[A] + 1 (CALL__post).
-** Otherwise return to the driver (J_CALL) with the new frame.
+** A Lua function (called through '__call') continues at its prologue;
+** without code yet, return to the driver (J_CALL) with the new frame.
 */
 uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
                            int nresults, void *post) {
@@ -104,8 +105,11 @@ uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
         coyield(L, ci, ra, nresults))
       return (uintptr_t)ci | J_DONE;
     nci = luaD_precall(L, ra, nresults);
-    if (nci != NULL)
-      return (uintptr_t)nci | J_CALL;  /* Lua function without code etc. */
+    if (nci != NULL) {  /* Lua function */
+      k = (JitCont)ci_func(nci)->p->jit_entry;
+      if (k == NULL) return (uintptr_t)nci | J_CALL;
+      { __attribute__((musttail)) return k(L, nci, nci->func.p + 1); }
+    }
   }
   /* C function: done */
   k = (JitCont)post;
@@ -161,8 +165,10 @@ uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
     return (uintptr_t)ci | J_DONE;  /* end of this driver's frame */
   ci = ci->previous;
   if (l_unlikely(L->hookmask) &&  /* 'updatetrap': interpreter goes on */
-      !luaJ_mutated("t1.tail.hook"))  /* cases/call_tail_hook.lua */
+      !luaJ_mutated("t1.tail.hook")) {  /* cases/call_tail_hook.lua */
+    luaJ_mmreturned(L, ci);
     return (uintptr_t)ci | J_CONT;
+  }
   else {  /* JIT_RETURNTO */
     JitCont r = (JitCont)ci->u.l.jitret;
     base = res + 1;  /* POST takes the result slot + 1 (CALL__post) */
@@ -200,14 +206,16 @@ void luaJ_h_return (lua_State *L, CallInfo *ci, StkId ra, int n,
 ** with the stencil signature, savedpc already set: lvm.c's 'luaD_poscall'
 ** with 'n' results (it runs the return hook), then its label 'ret':
 ** leave the driver for a fresh frame, else go on in the caller in the
-** interpreter (J_CONT with hooks on: trap = 1).
+** interpreter (J_CONT with hooks on: trap = 1).  OP_RETURN comes here with
+** 'n' -1, its 'luaD_poscall' done.
 */
 uintptr_t luaJ_h_rethook (lua_State *L, CallInfo *ci, StkId base, StkId ra,
                           int n) {
   UNUSED(base);
-  luaJ_h_return(L, ci, ra, n, 0, 0);
+  if (n >= 0) luaJ_h_return(L, ci, ra, n, 0, 0);
   if (ci->callstatus & CIST_FRESH)
     return (uintptr_t)ci | (uintptr_t)J_DONE;
+  luaJ_mmreturned(L, ci->previous);
   return (uintptr_t)ci->previous | (uintptr_t)J_CONT;
 }
 

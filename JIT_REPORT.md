@@ -52,6 +52,7 @@ Rules for changes in tier 2:
 
 - Every way into region code passes `tr_room`, which looks whether the inlined functions still exist (`emitentry`).
 - A builtin compiled inside a region must not write a table, and a stencil that resizes an array without leaving the region must call `nofacts`. The self-check does not notice a violation.
+- Whatever chooses the next pc of an instruction must decide the same in the passes MARK and EMIT. Facts may be lost between them: see `lowself`.
 - Compare a removal on the small loops too (`bench/loops.sh`): the large programs do not show what ordinary loops lose.
 
 ## Difference from stock Lua
@@ -65,6 +66,7 @@ Known differences in behaviour. All are harmless for ordinary programs; every ne
 - `collectgarbage("count")` is 16 bytes higher per function prototype, in every mode, and does not count the JIT's own memory (20,000 hot functions made by `load`: 126 MB resident, 45 MB in stock).
 - `string.format` with `%s` makes its result before the collection step that is due, not after it.
 - So collections come at slightly other moments. What depends on them can differ: when a finalizer runs, dead stack slots seen by `debug.getlocal`, and which message a second stack overflow inside an error handler gives.
+- `debug.getlocal` may show other values in dead `(temporary)` slots, those that no variable or pending expression owns: a region does not run an `__index` function again when it knows the method, so the slots where stock would have left that function, the object, the key and the method keep what they had. Live variables and temporaries always match.
 - After "not enough memory" at a table constructor, a traceback names the right line; stock names an earlier one.
 
 *Hooks*
