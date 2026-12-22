@@ -1,6 +1,7 @@
 -- tier 2: the control variable of an integer loop set to a float by
 -- debug.setlocal: OP_FORLOOP leaves its tag, so a region may not take it for
 -- an integer after the loop's step because the step is one ('ints' in memop)
+-- may crash: with lua_assert on, where stock itself does not allow it
 local function set ()
   for q = 1, 40 do
     if debug.getlocal(2, q) == "i" then debug.setlocal(2, q, 1.5) break end

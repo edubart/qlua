@@ -50,6 +50,8 @@ fail=0; n=0
 for f in "${CASES[@]}"; do
   c=$(basename "$f" .lua); n=$((n+1))
   if grep -q '^exit=\(124\|137\)$' "$OUT/$c.off"; then echo "TIMEOUT(ref): $c"; fail=$((fail+1)); continue; fi
+  # (stock's own assertion about such a case: this build has no reference)
+  grep -q '^-- may crash' "$f" && grep -q 'Assertion' "$OUT/$c.off" && continue
   # two equal crashes are no pass: death by a signal, a failed C assertion or
   # a sanitizer's report fails the case, unless it says '-- may crash'
   for m in off $MODES; do
