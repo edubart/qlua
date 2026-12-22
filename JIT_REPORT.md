@@ -104,5 +104,22 @@ Small mechanisms that matter to one program each, kept for now: second cache way
 
 1. Final verification (above).
 2. Backends for arm64 and riscv64. The stencil sources compile for both with small shims; GCC 16 has no `preserve_none` on riscv64.
+3. Then the ideas below, one at a time: prototype, full check, independent review for the larger ones, times on unseen programs.
+
+Studied on 2026-12-22 for matrixlib, spectralnorm, raytrace, nbody, matmul, towers and mandelbrot, with prototypes on branches `study/*`. Cycles; "unseen" is sealed, validation and fresh.
+
+| # | idea | gain | lines | risk |
+|---:|:---|:---|---:|:---|
+| 1 | compare a float with an integer in registers (now leaves the region every time) | montecarlo -8%, imagefilter -6%, some loops -49% | 35 | low |
+| 2 | constant arithmetic: `x*2`, `x/2^k`, integer `%` and `//` | mandelbrot -12%, base64 -5%, small loops -6%; unseen 0 | 60 | low |
+| 3 | `math.min`, `max`, `ceil` in registers, 2 and 3 arguments | lcs about -10%, loops up to -80% (estimates) | 80-100 | low |
+| 4 | metamethods called without C, from tier 1, no inlining | raytrace -12%; helps `__call` and `__index` functions too | 100-150 (guess) | high: yields, tracebacks, C stack limit |
+| 5 | array pointer of a loop's items at hand | matmul -6%, spectralnorm -3%; unseen 0 | 25 | medium: the prototype crashed when a table is copied to another variable |
+| 6 | check and load of a field in one stencil | nbody -4%, bounce -4%; unseen 0 | 35, 110 stencils | low |
+| 7 | a method found on an object is a fact | matrix code with accessors -25 to -39%; unseen 0 | 110 | low |
+| 8 | code that never ran leaves the region | towers -19%, minivm -5%; unseen 0, one program +12% | 60 | medium |
+
+- Later, if 4 is in and programs besides raytrace would gain: tables that do not escape are never created. The owner allows `collectgarbage("count")` and the time of collections to differ for it. raytrace about -30% more, 450-600 lines, the highest risk of all.
+- Not worth it: arguments in registers between functions (fib only), lighter call frames (1%), values of loads as facts (0 on programs, 250-400 lines), checking a receiver's class once per path (a sound form keeps a third).
 
 Open decision: whether the allocator stays single-threaded by default, gets a lock, or becomes optional.
