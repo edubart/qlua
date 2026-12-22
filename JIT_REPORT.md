@@ -1,6 +1,6 @@
 # JIT report
 
-A copy-and-patch method JIT for Lua 5.5 on amd64 Linux, built with GCC. No tracing, no assembler at run time, no library dependencies.
+A copy-and-patch method JIT for Lua 5.5 on Linux, built with GCC: amd64, and arm64 with tier 1 only so far. No tracing, no assembler at run time, no library dependencies.
 
 ## Where it stands (2026-12-22)
 
@@ -43,6 +43,7 @@ The goal, 1.0x LuaJIT, is not reached. LuaJIT's own times vary by a few percent 
 - **Generator** (`ljitgen.lua`): turns GCC's object files into tables at build time and lays each stencil out again, hot path first.
 - **Allocator**: the `lua` executable uses srpmalloc (`rpmalloc/`), single-threaded. `liblua.a` keeps the C library's. `make RPMALLOC=0` builds without it.
 - `make JIT=0` builds the plain interpreter.
+- **Machines**: `ljit_x86_64.h` and `ljit_arm64.h` (the interface is described at the top of the first) and `ljitgen_x86_64.lua` and `ljitgen_arm64.lua` for the generator. arm64 has tier 1, tested only under qemu (`testes-jit/port.sh arm64`, 2 to 3 minutes): speed, cache maintenance and pages of 16 or 64 KB are untested on hardware. Cross build: `make CC=aarch64-linux-gnu-gcc HOSTCC=gcc`.
 
 Rules for changes in tier 2:
 
@@ -75,6 +76,8 @@ Known differences in behaviour. All are harmless for ordinary programs; every ne
 - A state holds at most 24 MB of compiled code. Functions compiled later stay in the interpreter. A function with thousands of loops gets tier 2 only for the first ones that get hot.
 - If a process gives up the right to make memory executable after the first compilation (`PR_SET_MDWE`, a seccomp filter on `mprotect`), the next compilation can crash it. Given up earlier, the JIT stays off.
 - The JIT needs 64-bit integers and doubles; `LUA_32BITS` needs `JIT=0`.
+
+- arm64: with two NaNs, `+` and `*` return the first, as on amd64; stock built by GCC 16 for arm64 returns the second. Only the sign that `-(0/0) + 0/0` prints can differ.
 
 Bugs of stock Lua 5.5 are the same here: they are reported upstream, not fixed in this tree.
 
