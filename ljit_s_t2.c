@@ -212,7 +212,7 @@ T2_STENCIL(idivchk_##s) {  \
 
 T2_ID(IDIVCHK_S, x)
 
-/* builtins (lmathlib.c): Id = math.floor(Fs) (X0 when the result
+/* builtins (lmathlib.c): Id = math.floor(F7) (X0 when the result
    is no integer: out of range or NaN, as 'lua_numbertointeger');
    Id = math.abs(Id); Fd = math.sqrt(Fd), math.abs(Fd) */
 #define FFLOOR_DS(x,d,s)  \
@@ -226,7 +226,7 @@ T2_STENCIL(ffloor_##d##_##s) {  \
      for the conversion back */  \
   if (jit_unlikely((lua_Number)n_ > v_)) { __asm__("" : "+r"(n_)); n_--; }  \
   I(d) = n_; T2_NEXT(); }
-#define FFLOOR_D(x,d)	T2_FS(FFLOOR_DS, x, d) FFLOOR_DS(x, d, 7)
+#define FFLOOR_D(x,d)	FFLOOR_DS(x, d, 7)
 T2_ID(FFLOOR_D, x)
 
 #define IABS_D(x,d)  \
@@ -258,8 +258,11 @@ T2_ID(IABS_D, x)
 #define FCMP_AB(c,a,b)	T2_STENCIL(fcmp_##c##_##a##_##b) CMP_BODY(c, F(a), F(b))
 #define FCMP_K(c,a)  \
   T2_STENCIL(fcmp_##c##_##a##_k) CMP_BODY(c, F(a), T2_KF)
-#define FCMP_A(c,a)  T2_FS(FCMP_AB, c, a) FCMP_K(c, a)  \
-  T2_STENCIL(fcmp_##c##_k_##a) CMP_BODY(c, T2_KF, F(a))
+/* (floats: the first operand in the scratch register, so that there are
+   not 7 times as many; the copy costs nothing measurable) */
+#define FCMP(c)  T2_FS(FCMP_AB, c, 7) FCMP_K(c, 7)  \
+  T2_STENCIL(fcmp_##c##_7_m) CMP_BODY(c, F(7), fltvalue(JIT_vRA))
+FCMP(lt) FCMP(le) FCMP(eq) FCMP(nlt) FCMP(nle) FCMP(neq)
 
 #define ICMP_AB(c,a,b)	T2_STENCIL(icmp_##c##_##a##_##b) CMP_BODY(c, I(a), I(b))
 #define ICMP_K(c,a)  \
@@ -267,7 +270,7 @@ T2_ID(IABS_D, x)
 #define ICMP_A(c,a)  T2_IS(ICMP_AB, c, a) ICMP_K(c, a)  \
   T2_STENCIL(icmp_##c##_k_##a) CMP_BODY(c, T2_KI, I(a))
 
-#define CMPS(c)	T2_FD(FCMP_A, c) T2_ID(ICMP_A, c)
+#define CMPS(c)	T2_ID(ICMP_A, c)
 
 CMPS(lt) CMPS(le) CMPS(nlt) CMPS(nle)
 
@@ -275,18 +278,12 @@ CMPS(lt) CMPS(le) CMPS(nlt) CMPS(nle)
 #define T2_PAIRS5(M,c)  \
   M(c,0,0) M(c,0,1) M(c,0,2) M(c,0,3) M(c,0,4) M(c,1,1) M(c,1,2) M(c,1,3)  \
   M(c,1,4) M(c,2,2) M(c,2,3) M(c,2,4) M(c,3,3) M(c,3,4) M(c,4,4)
-#define T2_PAIRS7(M,c)  T2_PAIRS5(M, c)  \
-  M(c,0,5) M(c,0,6) M(c,1,5) M(c,1,6) M(c,2,5) M(c,2,6) M(c,3,5) M(c,3,6)  \
-  M(c,4,5) M(c,4,6) M(c,5,5) M(c,5,6) M(c,6,6)
-#define CMPE(c)	T2_FD(FCMP_K, c) T2_ID(ICMP_K, c)  \
-  T2_PAIRS7(FCMP_AB, c) T2_PAIRS5(ICMP_AB, c)
+#define CMPE(c)	T2_ID(ICMP_K, c) T2_PAIRS5(ICMP_AB, c)
 CMPE(eq) CMPE(neq)
 
-/* compares with a slot-homed second operand (the first one is in the
-   spill scratch I4 / F6) */
+/* compares with an integer slot (the first operand is in the scratch I4) */
 #define ICMPM(c)  \
-  T2_STENCIL(icmp_##c##_4_m) CMP_BODY(c, I(4), ivalue(JIT_vRA))  \
-  T2_STENCIL(fcmp_##c##_6_m) CMP_BODY(c, F(6), fltvalue(JIT_vRA))
+  T2_STENCIL(icmp_##c##_4_m) CMP_BODY(c, I(4), ivalue(JIT_vRA))
 ICMPM(lt) ICMPM(le) ICMPM(eq) ICMPM(nlt) ICMPM(nle) ICMPM(neq)
 
 /* OP_MOVE of a slot kept in memory */

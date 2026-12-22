@@ -328,7 +328,5 @@ EACHI(PGT_KC)
 AGTS(0,I(0)) AGTS(1,I(1)) AGTS(2,I(2)) AGTS(3,I(3)) AGTS(4,I(4))
 AGTS(k,TM_KKEY)
 #define BK_T(t)  \
-  BKF(0,t) BKF(1,t) BKF(2,t) BKF(3,t) BKF(4,t) BKF(5,t) BKF(6,t)  \
-  BKI(0,t) BKI(1,t) BKI(2,t) BKI(3,t) BKI(4,t) BKM(t)  \
-  BKS(7, t, bsetf, v->value_.n = F(7), LUA_VNUMFLT)
+  BKF(7,t) BKI(0,t) BKI(1,t) BKI(2,t) BKI(3,t) BKI(4,t) BKM(t)
 EACHI(BK_T)

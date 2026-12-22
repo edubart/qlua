@@ -1876,20 +1876,23 @@ static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
 static int compare (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
                     int k, int J) {
   int isflt = (x->ty == TY_FLT || y->ty == TY_FLT), it;
-  int ty = isflt ? TY_FLT : TY_INT, sc = -1;
+  int sc = -1;
   Ref rj;
   char ax[8], ay[8];
   if (R->mode == M_EMIT) {
-    if (x->mem || y->mem) {
-      if ((sc = scr(R, ty)) < 0 ||
-          !ldslot(R, ty, sc, x->mem ? x->slot : y->slot)) return 0;
+    if (isflt) {  /* the first operand in F7 */
+      if (!floadf(R, 7, x)) return 0;
+      sc = 7;
     }
-    if (x->isk) strcpy(ax, "k");
-    else snprintf(ax, sizeof(ax), "%d", x->mem ? sc : x->reg);
+    else if ((x->mem || y->mem) &&
+             ((sc = scr(R, TY_INT)) < 0 ||
+              !ldslot(R, TY_INT, sc, x->mem ? x->slot : y->slot))) return 0;
+    if (x->isk && !isflt) strcpy(ax, "k");
+    else snprintf(ax, sizeof(ax), "%d", x->mem || isflt ? sc : x->reg);
     if (y->isk) strcpy(ay, "k");
-    else if (y->mem && x->mem) strcpy(ay, "m");
+    else if (y->mem && (x->mem || isflt)) strcpy(ay, "m");
     else snprintf(ay, sizeof(ay), "%d", y->mem ? sc : y->reg);
-    if (*cond == 'e' && *ay >= '0' && *ay < *ax)  /* the lower one first */
+    if (*cond == 'e' && !isflt && *ay >= '0' && *ay < *ax)  /* the lower one first */
       { char c = *ax; *ax = *ay; *ay = c; }
   }
   if (!branch(R, J, J <= pc, &rj)) return 0;
@@ -1900,10 +1903,10 @@ static int compare (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
     if (it < 0) return 0;
     R->items[it].target = rj;
     R->items[it].cont = ref(K_ITEM, it + 1);
-    if (x->mem && y->mem)
+    if (y->mem && (x->mem || isflt))
       R->items[it].ra = (uint32_t)y->slot * sizeof(StackValue);
-    if (x->isk || y->isk) {
-      const Opnd *o = x->isk ? x : y;
+    if (y->isk || (x->isk && !isflt)) {
+      const Opnd *o = y->isk ? y : x;
       R->items[it].kc = isflt ? poolf(R, o->n) : pooli(R, o->i);
     }
   }
@@ -1950,18 +1953,15 @@ static int typedload (TR *R, int pc, int a, int ty, const char *pre,
   if (R->mode == M_EMIT && (w = newslow(R, pc, 1)) < 0) return 0;
   if (!def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
-    int it, via7 = (ty == TY_FLT && (!strcmp(pre, "tm_pget") ||
-                                       !strcmp(pre, "t2_aget")));
-    uint32_t nc = 0;
+    int it, via7 = (ty == TY_FLT);
     if (ty == TY_TAB && strcmp(pre, "t2_aget") == 0) pre = "tm_aget";
-    if (strcmp(pre, "tm_pfget") == 0 && (nc = bakedsite(R, pc, 3)) != 0)
-      pre = "tm_bget";
     it = t1item(R, stidx("%s%c_%d%s", pre, "?ift"[ty], via7 ? 7 : d, key),
                 pc, w);
     if (it < 0) return 0;
     R->items[it].kc = kc;
     if (via7 && d != 7 && newitem(R, stidx("t2_fmov_%d_7", d)) < 0) return 0;
-    if (nc) bake(R, it, nc, &KT(R, pc)[GETARG_C(R->code[pc])]);
+    if (strcmp(pre, "tm_bget") == 0)
+      bake(R, it, bakedsite(R, pc, 3), &KT(R, pc)[GETARG_C(R->code[pc])]);
     if (!stdef(R, a, ty, d)) return 0;
   }
   return fall(R, pc + 1);
@@ -2063,26 +2063,20 @@ static int lowset (TR *R, int pc) {
 
 static int lowgetfield (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), b = GETARG_B(i), ty, t, w = -1;
-  char ks[24] = "";
-  if (bakedsite(R, pc, 3) == 0) return memop(R, pc);
-  if (!tabopnd(R, b, a, &t)) return 0;
+  int a = GETARG_A(i), ty, t, w, it;
+  uint32_t nc = bakedsite(R, pc, 3);
+  char ks[24];
+  if (nc == 0) return memop(R, pc);
+  if (!tabopnd(R, GETARG_B(i), a, &t)) return 0;
   if (t < 0) return memop(R, pc);
   ty = desttype(R, pc, a);
-  if (t >= 0) snprintf(ks, sizeof(ks), "_%d", t);
-  if (ty != 0) {
-    if (t < 0 && !flush1(R, b)) return 0;
-    return typedload(R, pc, a, ty, t >= 0 ? "tm_pfget" : "tm_get", ks, -1);
-  }
-  if (R->mode == M_EMIT && t < 0) return memop(R, pc);
+  snprintf(ks, sizeof(ks), "_%d", t);
+  if (ty != 0) return typedload(R, pc, a, ty, "tm_bget", ks, -1);
+  if (!killcopies(R, a)) return 0;
   if (R->mode == M_EMIT) {
-    uint32_t nc = bakedsite(R, pc, 3);
-    int it;
-    if (!killcopies(R, a)) return 0;
     if ((w = newslow(R, pc, 0)) < 0 ||
-        (it = t1item(R, stidx("tm_%sgetm%s", nc ? "b" : "pf", ks), pc, w)) < 0)
-      return 0;
-    if (nc) bake(R, it, nc, &KT(R, pc)[GETARG_C(i)]);
+        (it = t1item(R, stidx("tm_bgetm_%d", t), pc, w)) < 0) return 0;
+    bake(R, it, nc, &KT(R, pc)[GETARG_C(i)]);
   }
   if (!defmem(R, a)) return 0;
   return fall(R, pc + 1);
@@ -2090,28 +2084,30 @@ static int lowgetfield (TR *R, int pc) {
 
 static int lowsetfield (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), c = GETARG_C(i), t, w = -1, isreg, st;
-  uint32_t nc = 0;
+  int c = GETARG_C(i), t, w, st;
+  uint32_t nc = bakedsite(R, pc, 1);
   Opnd v;
-  if (bakedsite(R, pc, 1) == 0) return memop(R, pc);
-  if (!tabopnd(R, a, -1, &t)) return 0;
+  if (nc == 0) return memop(R, pc);
+  if (!tabopnd(R, GETARG_A(i), -1, &t)) return 0;
   if (t < 0) return memop(R, pc);
-  isreg = inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB;
-  if (!isreg && t < 0) return memop(R, pc);
-  if (isreg ? !regopnd(R, &v, c) : !flush1(R, c)) return 0;
-  if (R->mode == M_EMIT && !isreg && TYPE(R->cur[srcof(R, c)]) == TY_FLT &&
-      bakedsite(R, pc, 1) != 0) {
-    isreg = 1; v.ty = TY_FLT;  /* from its slot, through F7 */
-    v.reg = 7;
-    if (!ldslot(R, TY_FLT, 7, c)) return 0;
+  v.reg = -1;
+  if (inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB) {
+    if (!regopnd(R, &v, c)) return 0;
   }
+  else if (!flush1(R, c)) return 0;
   if (R->mode == M_EMIT) {
-    const char *pf = (t >= 0 && (nc = bakedsite(R, pc, 1)) != 0) ? "b" : "pf";
-    if (!isreg) st = stidx("tm_%ssetm_%d", pf, t);
-    else if (t >= 0) st = stidx("tm_%sset%c_%d_%d", pf, "?if"[v.ty], v.reg, t);
-    else st = stidx("tm_set%c_%d", "?if"[v.ty], v.reg);
+    if (v.reg < 0 && TYPE(R->cur[srcof(R, c)]) == TY_FLT) {
+      v.ty = TY_FLT; v.reg = 7;  /* from its slot */
+      if (!ldslot(R, TY_FLT, 7, c)) return 0;
+    }
+    if (v.reg >= 0 && v.ty == TY_FLT && v.reg != 7) {
+      if (newitem(R, stidx("t2_fmov_7_%d", v.reg)) < 0) return 0;
+      v.reg = 7;
+    }
+    if (v.reg < 0) st = stidx("tm_bsetm_%d", t);
+    else st = stidx("tm_bset%c_%d_%d", "?if"[v.ty], v.reg, t);
     if ((w = newslow(R, pc, 0)) < 0 || (st = t1item(R, st, pc, w)) < 0) return 0;
-    if (nc) bake(R, st, nc, &KT(R, pc)[GETARG_B(i)]);
+    bake(R, st, nc, &KT(R, pc)[GETARG_B(i)]);
   }
   return fall(R, pc + 1);
 }
@@ -2365,9 +2361,8 @@ static int lowmath (TR *R, int pc) {
   if (!def(R, a, rt, &d)) return 0;
   if (R->mode == M_EMIT) {
     if (m == 1 && b.ty == TY_FLT) {
-      s = b.reg;
-      if (b.mem) { s = 7; if (!ldslot(R, TY_FLT, 7, b.slot)) return 0; }
-      if ((it = newitem(R, stidx("t2_ffloor_%d_%d", d, s))) < 0) return 0;
+      if (!floadf(R, 7, &b)) return 0;
+      if ((it = newitem(R, stidx("t2_ffloor_%d_7", d))) < 0) return 0;
       R->items[it].x0 = ref(K_SLOW, w);
     }
     else if (rt == TY_INT) {
@@ -3303,10 +3298,10 @@ void luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
                 : clLvalue(s2v(ci->func.p))->upvals[g->fslot - g->nr]->v.p);
     TRFb *f = findfb_(tp, g->p, g->pc, g->slot, 0);
     if (ty == TY_UNK) ty = TY_ANY;
-    if (f != NULL)
-      f->ty = (ty != TY_ANY && f->ty != TY_ANY &&
-               f->ty != ty) ? TY_NUM : TY_ANY;
-    else addfb(tp, g->p, g->pc, g->slot, ty);
+    if (f == NULL) addfb(tp, g->p, g->pc, g->slot, ty);
+    else if (f->ty != ty)  /* (else this code is older than 'f', which
+                              another region of the function learned) */
+      f->ty = (ty != TY_ANY && f->ty != TY_ANY) ? TY_NUM : TY_ANY;
   }
   {  /* retire the code: a frame may still return into it */
     TROld *o = (TROld *)malloc(sizeof(TROld));
