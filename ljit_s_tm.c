@@ -232,6 +232,37 @@ JIT_STENCIL(psetm_##ks##_##t) {  \
   T_SLOW() }
 
 /*
+** Items of a counted loop ('items', ljit_r_tr.c), the table in slot RB.
+** rchk: from key k on, as many as the loop's count (slot RA) says, step 1 (the
+** next slot), are floats in the array part.  rget, rset: one of them.
+*/
+#define RITEM(k)	(hvalue(JIT_vRB)->array[-I(k)].n)
+#define RNG(k)  \
+JIT_STENCIL(rchk_##k) {  \
+  const Table *h = hvalue(JIT_vRB);  \
+  lua_Unsigned u = l_castS2U(I(k)) - 1u, n = l_castS2U(ivalue(JIT_vRA));  \
+  uint64_t w, x = LUA_VNUMFLT * (uint64_t)0x0101010101010101u;  \
+  const lu_byte *p, *e;  \
+  __asm__("" : "+r"(x));  \
+  if (jit_unlikely((ivalue(s2v(JIT_RA + 1)) != 1 &&  \
+                    !JIT_MUTATED("t2.items.step")) ||  \
+                   (u >= h->asize && !JIT_MUTATED("t2.items.first")) ||  \
+                   (n >= h->asize - u && !JIT_MUTATED("t2.items.last"))))  \
+    JIT_GOTO(X0);  \
+  p = getArrTag(h, u); e = p + n + 1;  \
+  for (; e - p > 8; p += 8) {  \
+    __builtin_memcpy(&w, p, 8);  \
+    if (jit_unlikely(w != x) && !JIT_MUTATED("t2.items.tags")) JIT_GOTO(X0);  \
+  }  \
+  __builtin_memcpy(&w, e - 8, 8);  /* (values and size are before the tags) */  \
+  if (jit_unlikely((w ^ x) >> (64 - 8 * (e - p)) != 0) &&  \
+      !JIT_MUTATED("t2.items.tail")) JIT_GOTO(X0);  \
+  JIT_NEXT(); }  \
+JIT_STENCIL(rgetf_7_##k) { F(7) = RITEM(k); JIT_NEXT(); }  \
+JIT_STENCIL(rsetf_7_##k) { RITEM(k) = F(7); JIT_NEXT(); }
+EACHI(RNG)
+
+/*
 ** Baked field access: the node offset, the table size and the key are
 ** immediates that the region compiler takes from the site's warm inline
 ** cache (holes B, C, PC0).  The checks are those of the cache; any other

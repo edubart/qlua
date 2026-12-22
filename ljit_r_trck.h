@@ -245,6 +245,16 @@ static uintptr_t cklayout (Ck *K, const Item *t, int ty) {
   }
   return FNLAYOUT + (uintptr_t)i;
 }
+/* forget the items of loop 'l', or of all (-1) */
+static void cknoitems (Ck *K, CkSt *S, int l) {
+  int i;
+  for (i = 0; i < S->nf; i++) {
+    uintptr_t k = S->f[i].fn - FNLAYOUT;  /* (or it is a function) */
+    const Layout *y = &K->R->layout[k < MAXFACTS ? k : 0];
+    if (k < (uintptr_t)K->R->nlayout && y->key == NULL &&
+        (l < 0 || (int)y->nc == l)) S->f[i].fn = 0;
+  }
+}
 static void cknolayouts (CkSt *S) {
   int i;
   for (i = 0; i < S->nf; i++)
@@ -265,10 +275,24 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
                  : ckopnd(K, S, t, TY_INT, p) == B[key], "key", key);
     p += (p[1] == '_') ? 2 : 1;
   }
-  ck((*p ? ckopnd(K, S, t, TY_TAB, p) : S->mem[tab]) == B[tab], "table", tab);
+  ck((*p ? ckopnd(K, S, t, TY_TAB, p) :
+      S->mem[nm[0] == 'r' ? t->rb / sizeof(StackValue) : (size_t)tab]) == B[tab],
+     "table", tab);
   if (nm[0] == 'b' && ty)
     ck(knownfn(S, B[tab], cklayout(K, t, ty)), "layout not checked", tab);
   else if (nm[0] == 'b' && !get) cknolayouts(S);
+  if (nm[0] == 'r') {  /* by the index of a loop whose items were checked */
+    int l, ok = 0;
+    for (l = 0; l < K->R->nlayout; l++) {
+      const Layout *y = &K->R->layout[l];
+      ok |= (y->key == NULL && ty == TY_FLT && B[y->nc + 2] == B[key] &&
+             knownfn(S, B[tab], FNLAYOUT + (uintptr_t)l));
+    }
+    ck(ok, "items not checked", tab);
+  }
+  if (!get && nm[0] != 'b' && (GETARG_k(i) ? tagtype(&KT(K->R, K->pc)[c])
+                                           : vtype(S, B[c])) != TY_FLT)
+    cknoitems(K, S, -1);
   if (get && ty) REG(ty, v) = know(K, S, S->L[1][a], ty, 0);
   else if (get) S->mem[a] = S->L[1][a];
   else if (ty) ck(ckopnd(K, S, t, ty, v) == B[c], "value", c);
@@ -309,6 +333,7 @@ static void cktm (Ck *K, CkSt *S, CkSt *J) {
   if (op == OP_CALL)  /* a builtin: the C function's frame was above */
     for (s = a + b; s < a + b + 2 && s < K->R->nr; s++)
       S->mem[s] = S->L[1][s] = vnew(K->pc, s);
+  if (op == OP_FORPREP) cknoitems(K, S, a);
   if (op == OP_FORPREP)
     for (s = a; s < a + 3; s++) {
       know(K, S, S->L[1][s], TY_INT, 0); know(K, S, B[s], TY_INT, 0);
@@ -446,7 +471,14 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(nm[5] == 'c' || s < R->nlayout, "size not checked", atoi(p));
     know(K, S, x, 0, cklayout(K, t, ckty(nm[6])));
   }
-  else if (t->t1pc >= 0) cktab(K, S, t, nm + 3);
+  else if (IS("tm_rchk_")) {  /* the loop with its count, step and index here */
+    ck(ckopnd(K, S, t, TY_INT, p) == B[ra + 2] && S->mem[ra] == B[ra] &&
+       S->mem[ra + 1] == B[ra + 1], "loop", ra);
+    ck(vtype(S, S->mem[rb]) == TY_TAB, "no table", rb);
+    know(K, S, S->mem[rb], 0, FNLAYOUT + (uintptr_t)layoutof(R, (uint32_t)ra,
+         NULL, TY_FLT));
+  }
+  else if (t->t1pc >= 0 || IS("tm_rget") || IS("tm_rset")) cktab(K, S, t, nm + 3);
   else ckfail(K, "unknown stencil", 0);
 }
 static void ckitem (Ck *K, CkSt *S, CkSt *J) {
@@ -511,7 +543,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
         if (r->kind == K_EXIT) {
           Exit *x = &R->exits[r->v];
           D.ex = x->tpc;
-          if (!D.w && (x->tpc != K->pc || (x->hoist & 3))) D.w = 1;
+          if (!D.w && (x->tpc != K->pc || (x->hoist & 3) == 1)) D.w = 1;
         }
         else if (r->kind == K_SLOW) D.ex = R->slows[r->v].pc;
         ckwalk(K, &D, d);
