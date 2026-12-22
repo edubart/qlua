@@ -3,35 +3,34 @@
 -- already checked, or a copy done late, is forgotten on the way to code
 -- planned with it: that code is compiled without it (point t2.edge.fact).
 -- It was refused for good; pinned below: nothing is refused for "state".
--- decide: inlined: compiled 6,
-local U1, U2 = 1, 3
-L2 = function (x) return x * 2 end  -- (a global)
-local function F (d, n, A)
-  local p, q = 5, d
-  local i = 0
-  while i < n do
-    i = i + 1
-    p = L2(p, q, i)
-    p = (d + U2) + A[1].f
-  end
-  return p
-end
+-- decide: inlined: compiled 3,
+local U1 = 0
 local C = {}
 C.__index = C
-function C:n (x)
-  local s = 0
-  for q = 1, 2 do s = s + self.f end
-  return s
-end
-local function G (q, o, A)
-  for i = 3, 1, -0.5 do
-    q = ((o:n(q) - A[2].f) / 1e10) * (U1 ^ 2.0)
+function C:n (x) return self.dflt or x end
+local function F (a, b, c, d, n, o, A)
+  local p, q, s, extra = -3, a, '', 0
+  for i0, e in ipairs(A) do
+    extra = extra + 1
+    if i0 < (i0 + q) and p > 0 then end
+    A[i0].g = o:n(c)
+    d = d | U1; q = q * U1; b = b + U1; q = q * U1; U1 = p
+    c = c << (U1 & 15); p = p << (a & 15); p = p - U1 * 2
   end
-  return q
+  return b, c, d, p, q, extra
 end
-local A = {}
-for i = 1, 7 do A[i] = {f = i * 0.5, g = i} end
+local vals = {0, 1, -1, 2, 7, 0.5, -2.5, -0.0, 1/0, 0/0, 2^53, "3", "0.25", 10, 4.0, 3, 1.5}
+local function mkobj (x) return setmetatable({f = x, g = x + 1}, C) end
 for it = 1, 150 do
-  local o = setmetatable({f = it, g = 1}, C)
-  print(it, F(3, it % 3 + 2, A), G(1e10, o, A))
+  U1 = 0
+  local a, b, c, d = -3, 2, -1, 5
+  if it > 66 and it % 2 == 0 then
+    local h = it * 7 + 26
+    a = vals[h % #vals + 1]
+    if it % 3 == 0 then b, c = vals[(h * 3) % #vals + 1], vals[(h * 5) % #vals + 1] end
+    if it % 5 == 0 then U1 = vals[(h * 11) % #vals + 1] end
+  end
+  local A = {}
+  for i = 1, 7 do A[i] = mkobj(i) end
+  print(it, pcall(F, a, b, c, d, it % 3 + 2, A[7], A))
 end

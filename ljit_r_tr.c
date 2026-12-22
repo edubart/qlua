@@ -596,8 +596,11 @@ static int stidx (const char *fmt, ...) {
 /* the register-preserving copy of the tier-1 stencil of 'pc', or -1 */
 static int tmst (TR *R, int pc) {
   OpCode op = GET_OPCODE(R->code[pc]);
-  if (R->ctxof[pc] > 0 && (op == OP_GETUPVAL || op == OP_SETUPVAL))
+  if (R->ctxof[pc] > 0 && (op == OP_GETUPVAL || op == OP_SETUPVAL ||
+                           op == OP_GETTABUP))
     return -1;  /* (they use the running closure) */
+  if (op == OP_LEN && R->loop[pc] < 0)
+    return -1;  /* (outside inner loops: the bridge leaves these the registers) */
   return stidx("tm_%s", luaJ_stencilname(PI(R, pc)->st));
 }
 
@@ -1673,7 +1676,8 @@ static int rwof (TR *R, int pc, RW *rw) {
       c = getarg(i, POS_C, SIZE_C), k = getarg(i, POS_k, 1);
   rw->nr = rw->nw = 0;
   switch (op) {
-    case OP_MOVE: case OP_NOT: case OP_UNM: case OP_GETFIELD:
+    case OP_MOVE: case OP_NOT: case OP_LEN: case OP_UNM:
+    case OP_GETI: case OP_GETFIELD:
     case OP_ADDI: case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_DIVK:
       RD(b); WR(a); break;
     case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV:
@@ -1681,7 +1685,7 @@ static int rwof (TR *R, int pc, RW *rw) {
     case OP_SELF: RD(b); WR(a); WR(a + 1); break;
     case OP_LOADI: case OP_LOADF: case OP_LOADK: case OP_LOADKX:
     case OP_LOADFALSE: case OP_LOADTRUE: case OP_LFALSESKIP:
-    case OP_GETUPVAL:
+    case OP_GETUPVAL: case OP_GETTABUP:
       WR(a); break;
     case OP_LOADNIL: WR(a); rw->w[0].hi = a + b; break;
     case OP_SETUPVAL: RD(a); break;
@@ -1695,6 +1699,14 @@ static int rwof (TR *R, int pc, RW *rw) {
     case OP_FORPREP: case OP_FORLOOP:
       RD(a); rw->r[0].hi = a + 2; WR(a); rw->w[0].hi = a + 2; break;
     case OP_TFORLOOP: RD(a + 3); break;
+    case OP_CALL:  /* (a builtin with fixed arguments: its result, and the
+                      push of the C function above the arguments) */
+      if (b == 0) return 0;
+      RD(a); rw->r[0].hi = a + b - 1; WR(a); WR(a + b); WR(a + b + 1);
+      if (luaJ_mutated("t2.rw.call")) break;
+      if (a + b < R->nr) RD(a + b);  /* (some write neither: keep them) */
+      if (a + b + 1 < R->nr) RD(a + b + 1);
+      break;
     default: return 0;
   }
   return 1;
@@ -1834,10 +1846,13 @@ static int builtinci (TR *R, int pc, int w) {
   return 1;
 }
 
-/* a register-preserving copy of tier 1's code, or the bridge */
+/* a register-preserving copy of tier 1's code, or the bridge.  (An upvalue
+   that is a slot of the running frame may be out of date: the bridge) */
 static int memop (TR *R, int pc) {
   RW rw_, *rw = &rw_;
   int k, s, it = -1, w = -1, st = tmst(R, pc);
+  int v = (GET_OPCODE(R->code[pc]) == OP_GETTABUP)
+          ? R->nr + GETARG_B(R->code[pc]) : -1;  /* the table's upvalue */
   if (st < 0 || !rwof(R, pc, rw)) return bridge(R, pc);
   if ((k = topslot(R, pc, st)) >= 0) { RD(k); WR(k); }
   for (k = 0; k < rw->nr; k++)
@@ -1849,10 +1864,17 @@ static int memop (TR *R, int pc) {
   if (GET_OPCODE(R->code[pc]) == OP_SETUPVAL && !killcopies(R, R->nr)) return 0;
   if (R->mode == M_EMIT) {
     if ((w = newslow(R, pc, 0)) < 0) return 0;
+    if (v >= 0 && !(R->cur[v] & (ST_REG | ST_FUN)) &&
+        !luaJ_mutated("t2.tabup.ok")) {
+      if ((it = upvitem(R, JIT_ST_tr_upok, v)) < 0) return 0;
+      R->items[it].x0 = ref(K_SLOW, w);
+    }
+    if (GET_OPCODE(R->code[pc]) == OP_CALL && !builtinci(R, pc, w)) return 0;
     if ((it = newitem(R, st)) < 0) return 0;
     R->items[it].t1pc = pc;
     R->items[it].x0 = ref(K_SLOW, w);
   }
+  if (v >= 0 && !(R->cur[v] & (ST_REG | ST_FUN))) R->cur[v] = FUNOF(FN_ANY);
   for (k = 0; k < rw->nw; k++)
     for (s = rw->w[k].lo; s <= rw->w[k].hi && s < R->nr; s++)
       forget(R, s, luaJ_mutated("t2.fun.store"));
@@ -2012,6 +2034,7 @@ static int typedload (TR *R, int pc, int a, int ty, const char *pre,
   if (!def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
     int it, via7 = (ty == TY_FLT);
+    if (ty == TY_TAB && strcmp(pre, "t2_aget") == 0) pre = "tm_aget";
     it = t1item(R, stidx("%s%c_%d%s", pre, "?ift"[ty], via7 ? 7 : d, key),
                 pc, w);
     if (it < 0) return 0;
@@ -2044,7 +2067,6 @@ static int lowget (TR *R, int pc) {
   if (!isk && !opreg(R, &c, GETARG_C(i), a)) return 0;
   ty = desttype(R, pc, a);
   if (t < 0) t = tabscr(R, b, isk ? NULL : &c);
-  if (t < 0 && ty == TY_TAB) ty = 0;  /* (no such load) */
   if (R->mode == M_EMIT) {
     if (isk) { strcpy(ks, "_k"); kc = pooli(R, GETARG_C(i)); }
     else {
@@ -2056,7 +2078,8 @@ static int lowget (TR *R, int pc) {
   }
   if (ty != 0)
     return typedload(R, pc, a, ty, t >= 0 ? "tm_pget" : "t2_aget", ks, kc);
-  if (R->mode == M_EMIT && t < 0 && isk) return memop(R, pc);
+  if (R->mode == M_EMIT && t < 0 && isk)
+    return memop(R, pc);  /* (a copy: a bridge would not fit the plan) */
   if (R->mode == M_EMIT) {
     int it, st = (t >= 0) ? stidx("tm_pgetm%s", ks)
               : stidx("tm_agm%s", ks);

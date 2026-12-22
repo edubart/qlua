@@ -258,7 +258,10 @@ static void cktm (Ck *K, CkSt *S, CkSt *J) {
   int m = regargs(i), a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), s, hi = a;
   const Val *B = S->L[0];
 #define USE(x)	ck(S->mem[x] == B[x], "operand not in its slot", x)
-  if (op == OP_FORPREP || op == OP_FORLOOP) hi = a + 2;
+  if (op == OP_CALL) ckcis(K, S);
+  if (op == OP_CALL)  /* (and what the C function's frame may leave) */
+    hi = a + b + 1 < K->R->nr ? a + b + 1 : K->R->nr - 1;
+  else if (op == OP_FORPREP || op == OP_FORLOOP) hi = a + 2;
   else if (op == OP_TFORLOOP) { a += 3; hi = a; }
   else if (testAMode(op) || !(m & 1)) hi = -1;
   for (s = a; s <= hi; s++) USE(s);
@@ -266,11 +269,16 @@ static void cktm (Ck *K, CkSt *S, CkSt *J) {
   if (m & 4) USE(getarg(i, POS_C, SIZE_C));
   if (op == OP_GETUPVAL) USE(K->R->nr + b);
   if (op == OP_GETUPVAL || op == OP_SETUPVAL) S->out[K->R->nr + b] = 1;
+  if (op == OP_GETTABUP)
+    ck(S->out[K->R->nr + b], "upvalue may be a slot", b);
   for (s = 0; s < ROOM(K->R); s++) {
     if (K->wr[0][s]) S->mem[s] = S->L[1][s];
     if (K->wr[1][s]) J->mem[s] = S->L[2][s];
   }
   a = GETARG_A(i);
+  if (op == OP_CALL)  /* a builtin: the C function's frame was above */
+    for (s = a + b; s < a + b + 2 && s < K->R->nr; s++)
+      S->mem[s] = S->L[1][s] = vnew(K->pc, s);
   if (op == OP_FORPREP)
     for (s = a; s < a + 3; s++) {
       know(K, S, S->L[1][s], TY_INT, 0); know(K, S, B[s], TY_INT, 0);

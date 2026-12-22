@@ -1,5 +1,5 @@
--- a builtin called by a region (through the bridge) may write the two slots
--- above its arguments: a value a register has for one is stored first
+-- a builtin compiled in memory (ljit_r_tr.c, 'rwof'): it may write the two
+-- slots above its arguments, so a value a register has for one is stored first
 collectgarbage("stop")
 local D = setmetatable({}, {__add = function()
   local s = {}

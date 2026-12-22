@@ -50,6 +50,7 @@ extern JIT_PN uintptr_t tmh_XT (JIT_PARAMS) __asm__("_JIT_XT");
 #include "ljit_s_cmp.c"
 #include "ljit_s_arith.c"
 #include "ljit_s_loop.c"
+#include "ljit_s_intr.c"
 
 #define F(n)	gf##n
 #define I(n)	gi##n
@@ -188,6 +189,14 @@ JIT_STENCIL(pgeti_##d##_##ks##_##t) { PGET(PH(t), K, LUA_VNUMINT, I(d) = v->i) }
 #define PGT(d,ks,K,t)  \
 JIT_STENCIL(pgett_##d##_##ks##_##t) { PGET(PH(t), K, ctb(LUA_VTABLE),  \
                                 I(d) = (lua_Integer)(uintptr_t)v->gc) }
+#define AGT(d,ks,K)  \
+JIT_STENCIL(agett_##d##_##ks) {  \
+  TValue *rb = JIT_vRB;  \
+  if (jit_unlikely(!ttistable(rb)) && !JIT_MUTATED("t2.arr.table"))  \
+    JIT_GOTO(X0);  \
+  { PGET(hvalue(rb), K, ctb(LUA_VTABLE),  \
+         I(d) = (lua_Integer)(uintptr_t)v->gc) } }
+
 #define PSET(t,k,tagv,ASSIGN)  \
   Table *h_ = PH(t);  \
   T_ARRIDX(u_, k)  \
@@ -290,6 +299,8 @@ JIT_STENCIL(bsetm_##t) {  \
 #define PF_KC(t,a,b,c,d)  \
   PF_KT(k,TM_KKEY,t) PF_I(k,TM_KKEY,t,a,b,c) PGI(d,k,TM_KKEY,t)  \
   PSI(d,k,TM_KKEY,t)
+#define AGTS(k,K)  \
+  AGT(0,k,K) AGT(1,k,K) AGT(2,k,K) AGT(3,k,K) AGT(4,k,K)
 PF_KR(0,1,2,3,4) PF_KR(0,2,1,3,4) PF_KR(0,3,1,2,4) PF_KR(0,4,1,2,3)
 PF_KR(1,0,2,3,4) PF_KR(1,2,0,3,4) PF_KR(1,3,0,2,4) PF_KR(1,4,0,2,3)
 PF_KR(2,0,1,3,4) PF_KR(2,1,0,3,4) PF_KR(2,3,0,1,4) PF_KR(2,4,0,1,3)
@@ -304,6 +315,8 @@ PGT(4,4,I(4),0) PGT(4,4,I(4),1) PGT(4,4,I(4),2) PGT(4,4,I(4),3)
   PGT(0,k,TM_KKEY,t) PGT(1,k,TM_KKEY,t) PGT(2,k,TM_KKEY,t)  \
   PGT(3,k,TM_KKEY,t) PGT(4,k,TM_KKEY,t)
 EACHI(PGT_KC)
+AGTS(0,I(0)) AGTS(1,I(1)) AGTS(2,I(2)) AGTS(3,I(3)) AGTS(4,I(4))
+AGTS(k,TM_KKEY)
 #define BK_T(t)  \
   BKF(7,t) BKI(0,t) BKI(1,t) BKI(2,t) BKI(3,t) BKI(4,t) BKM(t)
 EACHI(BK_T)
