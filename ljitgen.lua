@@ -69,7 +69,7 @@ local function helperok (name)
 end
 
 -- the machine's part (ljitgen_<name>.lua), by ELF machine number
-local MACHINES = { [62] = "x86_64" }
+local MACHINES = { [62] = "x86_64", [183] = "arm64" }
 local M
 
 -------------------------------------------------------------------------------
@@ -671,7 +671,7 @@ w("};\n")
 w("static const JitStencilRec jit_rec[JIT_NSTENCILS] = {\n")
 for _, l in ipairs(recs) do w("%s", l) end
 w("};\n")
-w("static const unsigned char jit_rodata[%d] = {\n%s\n};\n\n", #set.rodata, bytes(set.rodata))
+w("static const unsigned char jit_rodata[%d] = {\n%s\n};\n\n", math.max(#set.rodata, 1), bytes(set.rodata))
 w("#endif\n\n#endif\n")
 local f = io.open(out, "w") or fail("cannot write %s", out)
 f:write(table.concat(buf)); f:close()

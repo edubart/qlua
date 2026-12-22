@@ -21,9 +21,9 @@
 **
 ** to the stencils (ljit_stencil.h says what each one is for)
 **   JIT_U32(h) JIT_S32(h) JIT_U64(h) JIT_ADDR(h) JIT_FNADDR(f)
-**   JIT_DADDR(h) JIT_ISNZ(m)
+**   JIT_DADDR(h) JIT_DATAATTR JIT_ISNZ(m)
 **   JIT_PLUS(p,h): pointer 'p' plus the value of hole 'h', a byte offset
-**     in [0, 4096): slots and upvalues
+**     in [0, 4096): slots, frame sizes and upvalues
 **   JIT_PLUSOPAQUE(p,h): the same, computed where it stands
 **
 ** to ljit.c
@@ -91,11 +91,12 @@
    in the small code model it would use an absolute imm32) */
 #define JIT_DADDR(h)	({ __typeof__(&_JIT_##h) v_;  \
 	__asm__("leaq %c1(%%rip), %0" : "=r"(v_) : "i"(&_JIT_##h)); v_; })
+#define JIT_DATAATTR	weak, visibility("hidden")
 
 /* loads and stores use base+disp32 directly */
 #define JIT_PLUS(p,h)	((char *)(p) + JIT_U32(h))
 /* by an opaque 'lea' */
-#define JIT_PLUSOPAQUE(p,h)	({ void *p_;  \
+#define JIT_PLUSOPAQUE(p,h)	({ char *p_;  \
 	__asm__("leaq %c1(%2), %0" : "=r"(p_) : "i"(_JIT_##h), "r"(p));  \
 	p_; })
 

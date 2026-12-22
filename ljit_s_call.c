@@ -92,7 +92,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
 #define CALL_BODY(b0)  \
   StkId ra = JIT_RA;  \
   TValue *f = s2v(ra);  \
-  StkId top = (b0) ? L->top.p : (StkId)((char *)ra + JIT_U32(RB));  \
+  StkId top = (b0) ? L->top.p : (StkId)JIT_PLUS(ra, RB);  \
   if (!(b0))  \
     L->top.p = top;  /* ra + b */  \
   JIT_SAVEPC();  \
@@ -107,11 +107,11 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
          FSIZE and its prologue is ENTRY; nothing is read from the Proto */  \
       CallInfo *nci = ci->next;  \
       if (jit_likely(nci != NULL &&  \
-          ((char *)top + JIT_U32(FSIZE) < (char *)L->stack_last.p ||  \
+          (JIT_PLUS(top, FSIZE) < (char *)L->stack_last.p ||  \
            JIT_MUTATED("t1.call.stackself")))) {  \
         nci->func.p = ra;  \
         nci->callstatus = (l_uint32)JIT_U32(CALLST);  /* nresults + 1 */  \
-        nci->top.p = (StkId)((char *)(ra + 1) + JIT_U32(FSIZE));  \
+        nci->top.p = (StkId)JIT_PLUS(ra + 1, FSIZE);  \
         L->ci = nci;  \
         ci = nci;  \
         base = ra + 1;  \

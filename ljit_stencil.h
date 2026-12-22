@@ -180,7 +180,7 @@ typedef JIT_PN uintptr_t (*JitFn) (JIT_PARAMS);
 #define JIT_DECL_CODE(h)	extern JIT_PN uintptr_t _JIT_##h (JIT_PARAMS)
 /* data holes: objects in the function's RW data block, PC-relative */
 #define JIT_DECL_DATA(h,T)  \
-	extern T _JIT_##h __attribute__((weak, visibility("hidden")))
+	extern T _JIT_##h __attribute__((JIT_DATAATTR))
 
 /* code: continuations with the stencil signature */
 JIT_DECL_CODE(CONT); JIT_DECL_CODE(SKIP); JIT_DECL_CODE(TARGET);
@@ -230,6 +230,7 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 **   JIT_FNADDR(f)  address of external function 'f' as a value
 **   JIT_PLUS(p,h)  pointer 'p' + a byte offset in [0, 4096)
 **   JIT_PLUSOPAQUE(p,h)  the same, but GCC cannot see what it computes
+**   JIT_DATAATTR   attributes of data holes, which GCC accesses directly
 **   JIT_ISNZ(m)    is the field 'm' in memory not zero?
 */
 

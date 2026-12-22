@@ -88,7 +88,7 @@ RANLIB= ranlib
 RM= rm -f
 
 # Copy-and-patch JIT (ljit*.c).  With JIT=1 (default) it is built when
-# the toolchain probe below passes (GCC on Linux, x86_64); otherwise, and
+# the toolchain probe below passes (GCC on Linux, x86_64 or arm64); otherwise, and
 # with 'make JIT=0', the build is the plain interpreter.  A single-file
 # build (onelua.c) with the JIT is not supported.
 JIT= 1
@@ -112,9 +112,14 @@ LTO= 1
 # What the JIT needs to know of each machine; the rest is in ljit_<machine>.h
 # and ljitgen_<machine>.lua.
 # PROBE: the macro of the compiler and the attribute of the stencils;
-# SFLAGS: flags of the stencils; NOT: files that were not ported
+# CFLAGS: flags of the C files; SFLAGS: of the stencils; NOT: files that were not ported
 JIT_PROBE_x86_64= __x86_64__ __attribute__((preserve_none))
 JIT_SFLAGS_x86_64= -mcmodel=small -fcf-protection=none -march=x86-64
+JIT_PROBE_aarch64= __aarch64__ __attribute__((preserve_none))
+JIT_SFLAGS_aarch64= -mcmodel=small -mbranch-protection=none -march=armv8-a
+# (stock Lua is C99, where GCC forms no fused multiply-add)
+JIT_CFLAGS_aarch64= -ffp-contract=off
+JIT_NOT_aarch64= ljit_r_t2.c ljit_r_tr.c ljit_s_t2.c ljit_s_tm.c
 
 # toolchain probe: GCC (not clang) for Linux and a machine we know, with
 # musttail (ljit.h checks the rest: C, longjmp errors)
@@ -134,7 +139,7 @@ JIT_OK:= $(shell printf '$(JIT_PROBE_SRC)' | $(CC) -x c -c \
 endif
 
 ifeq ($(JIT_OK),1)
-JIT_CFLAGS= -DLUA_USE_JIT
+JIT_CFLAGS= -DLUA_USE_JIT $(JIT_CFLAGS_$(JIT_ARCH))
 JIT_O:= ljit.o $(patsubst %.c,%.o,$(filter-out $(JIT_NOT_$(JIT_ARCH)),$(wildcard ljit_r_*.c)))
 JIT_S_O:= $(patsubst %.c,%.o,$(filter-out $(JIT_NOT_$(JIT_ARCH)),$(wildcard ljit_s_*.c)))
 ifeq ($(LTO)/$(TESTS),1/)

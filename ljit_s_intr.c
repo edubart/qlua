@@ -63,13 +63,13 @@ LUAI_FUNC int luaJ_select (lua_State *L);
 #define INTR_PRE  \
   StkId ra = JIT_RA;  \
   TValue *f = s2v(ra);  \
-  StkId top = (StkId)((char *)ra + JIT_U32(RB));
+  StkId top = (StkId)JIT_PLUS(ra, RB);
 #define INTR_SLOW	JIT_GOTO(X0);
 #else
 #define INTR_PRE  \
   StkId ra = JIT_RA;  \
   TValue *f = s2v(ra);  \
-  StkId top = (StkId)((char *)ra + JIT_U32(RB));  \
+  StkId top = (StkId)JIT_PLUS(ra, RB);  \
   L->top.p = top;  \
   JIT_SAVEPC();  \
   ci->u.l.jitret = JIT_ADDR(POST);
@@ -278,7 +278,7 @@ JIT_STENCIL(CALL__itype) {
 #define SELECT_BODY(b0)  \
   StkId ra = JIT_RA;  \
   TValue *f = s2v(ra);  \
-  StkId top = (b0) ? L->top.p : (StkId)((char *)ra + JIT_U32(RB));  \
+  StkId top = (b0) ? L->top.p : (StkId)JIT_PLUS(ra, RB);  \
   if (!(b0)) L->top.p = top;  \
   JIT_SAVEPC();  \
   ci->u.l.jitret = JIT_ADDR(POST);  \

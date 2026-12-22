@@ -236,8 +236,8 @@ void luaJ_initproto (lua_State *L, Proto *p) {
 
 /*
 ** {======================================================
-** Arena: one reservation near the executable's text (so that rel32
-** calls reach the helpers), code part RX and data part RW.  W^X: the
+** Arena: one reservation, near the executable's text if calls have to
+** reach the helpers from there, code part RX and data part RW.  W^X: the
 ** pages of a new function are made RW only while it is written.
 ** (With two mappings of the same memory nothing would change its
 ** protection, but it would be shared: after a 'fork' parent and child would
@@ -251,6 +251,10 @@ static unsigned char *mapnear (const void *anchor) {
   uintptr_t reach = JIT_ARCH_NEAR - ((uintptr_t)16 << 20);
   uintptr_t d;
   int above;
+  if (JIT_ARCH_NEAR == 0) {
+    void *p = mmap(NULL, ARENA_SIZE, PROT_READ | PROT_WRITE, flags, -1, 0);
+    return (p != MAP_FAILED) ? (unsigned char *)p : NULL;
+  }
   for (above = 0; above < 2; above++) {  /* (brk grows above) */
     for (d = ARENA_SIZE; d + ARENA_SIZE <= reach; d += ARENA_SIZE) {
       uintptr_t h = above ? a + d : a - d - ARENA_SIZE;
