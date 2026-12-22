@@ -2339,44 +2339,46 @@ static int lowgetupval_c (TR *R, int pc) {
   return fall(R, pc + 1);
 }
 
-/* stack slots and depth that every inlined call of the region may need */
-static int callroom (TR *R, int *dep) {
-  int k, room = 0;
-  *dep = 1;
+/* the checks that hold for every inlined call of the region until the next
+   bridge: it is valid, and has the stack slots and CallInfos these may need */
+static int room (TR *R, int mut) {
+  int k, it, size = 0, dep = 1;
+  Ref x = newexit(R, EX_T1, R->pc, 0, 0, 0);
+  R->cur[ROOM(R)] = ST_ROOM;
+  if (R->mode != M_EMIT) return 1;
   for (k = 1; k < R->nctx; k++) {
     Ctx *y = &R->ctx[k];
     int n = y->off + GETARG_B(R->code[y->callpc]) - 1 + y->p->maxstacksize;
-    if (n > room) room = n;
-    if (y->depth > *dep) *dep = y->depth;
+    if (n > size) size = n;
+    if (y->depth > dep) dep = y->depth;
   }
-  return room;
+  if ((it = newitem(R, stidx("tr_room_%d", dep))) < 0) return 0;
+  R->items[it].a = (uint32_t)(size * (int)sizeof(StackValue));
+  R->items[it].pc1 = (uint64_t)(uintptr_t)(mut ? (void **)&R->r->owner
+                                               : &R->r->entry);
+  R->items[it].x1 = x;
+  return 1;
 }
 
 /* a Lua call that continues in the callee's code: R[A] still is a closure
-   of the same function, and its frame fits in the stack.  Neither changes
-   before the next bridge (or a store to the slot) */
+   of the same function.  This does not change before the next bridge or a
+   store to the slot */
 static int lowinline (TR *R, int pc) {
   int x = R->inl[pc], a = GETARG_A(R->code[pc]), it, s = srcof(R, a);
   int f = R->cur[s];
   Ctx *c = &R->ctx[x];
   if (R->mode == M_MARK) R->gain += 6 * R->w;
-  if (!(f & ST_FUN) || SRC(f) >= TR_MAXCTX || R->ctx[SRC(f)].p != c->p ||
-      !R->cur[ROOM(R)]) {
-    int dep, room = callroom(R, &dep), up = (s >= R->nr && R->cur[ROOM(R)]);
-    int k = up ? a : memof(R, a);
+  if (!R->cur[ROOM(R)] && !room(R, luaJ_mutated("t2.call.valid"))) return 0;
+  if (!(f & ST_FUN) || SRC(f) >= TR_MAXCTX || R->ctx[SRC(f)].p != c->p) {
+    int k = (s >= R->nr) ? a : memof(R, a);
     if (k < 0) return 0;
     if (R->mode == M_EMIT) {
-      it = up ? upvitem(R, JIT_ST_tr_chkfnu, s)
-              : slotitem(R, R->cur[ROOM(R)] ? JIT_ST_tr_chkfn
-                                            : stidx("tr_chkcall_%d", dep), k);
+      it = (s >= R->nr) ? upvitem(R, JIT_ST_tr_chkfnu, s)
+                        : slotitem(R, JIT_ST_tr_chkfn, k);
       if (!guarditem(R, it, pc, a, 0)) return 0;
       R->items[it].pc0 = (uint64_t)(uintptr_t)c->p;
-      R->items[it].pc1 = (uint64_t)(uintptr_t)&R->r->entry;
-      R->items[it].a = (uint32_t)(room * (int)sizeof(StackValue));
-      { Ref y = newexit(R, EX_T1, pc, 0, 0, 0); R->items[it].x1 = y; }
     }
     R->cur[s] = (State)FUNOF(x);
-    R->cur[ROOM(R)] = ST_ROOM;
   }
   return fall(R, c->start);
 }
@@ -2825,24 +2827,15 @@ static int emitexit (TR *R, Exit *x) {
 ** The first two come here, where tr_room looks whether the inlined Protos
 ** are alive: a link may outlive them.  The last does not, but a bridge makes
 ** the region forget ROOM and all functions, so that the next inlined call
-** has a tr_chkcall, which looks again; and what is running (the callee
+** comes after a tr_room, which looks again; and what is running (the callee
 ** around a bridge inside of it) has a real frame, which keeps it alive.
 */
 static int emitentry (TR *R, int n) {
   R->pc = R->nodes[n].pc; R->pop = 0;
   memset(R->cur, 0, (size_t)R->ns * sizeof(State));
   nofacts(R);
-  if (R->nctx > 1) {  /* once for its calls */
-    int it, dep, room = callroom(R, &dep);
-    Ref x = newexit(R, EX_T1, R->pc, 0, 0, 0);
-    if ((it = newitem(R, stidx("tr_room_%d", dep))) < 0) return 0;
-    R->items[it].a = (uint32_t)(room * (int)sizeof(StackValue));
-    R->items[it].pc1 = (uint64_t)(uintptr_t)
-      ((n == 0 ? luaJ_mutated("t2.room.head") : luaJ_mutated("t2.room.link"))
-       ? (void **)&R->r->owner : &R->r->entry);
-    R->items[it].x1 = x;
-    R->cur[ROOM(R)] = ST_ROOM;
-  }
+  if (R->nctx > 1 && !room(R, n == 0 ? luaJ_mutated("t2.room.head")
+                                     : luaJ_mutated("t2.room.link"))) return 0;
   return fixup(R, n);
 }
 

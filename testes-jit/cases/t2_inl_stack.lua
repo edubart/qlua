@@ -86,7 +86,7 @@ do
 end
 
 -- the same without a counter: an access to it is a bridge, after which the
--- call checks the room again (t2.call.stack); here the entry does
+-- call checks the room again (t2.room.stack); here the entry does
 do
   local rec = assert(load((REC:gsub("depth.n = depth.n %+ 1", ""))))()
   collectgarbage(); collectgarbage("stop")
@@ -100,7 +100,7 @@ end
 
 -- 4. room there at the region's entry and gone after a call in the loop: a
 -- full collection shrinks the stack, and the next call of a function with a
--- large frame grows it again (point t2.call.stack), which 'count' shows
+-- large frame grows it again (point t2.room.stack), which 'count' shows
 collectgarbage(); collectgarbage("stop")
 local count, collect = collectgarbage, collectgarbage
 do
@@ -127,7 +127,7 @@ end
 
 -- 5. the same for the CallInfo records: a collection frees every other one
 -- of those not in use; the third of three calls deep allocates it again
--- (point t2.call.ci)
+-- (point t2.room.ci)
 do
   local function h3 (x) return x + 1 end
   local function h2 (x) return h3(x) * 2 end

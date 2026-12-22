@@ -486,6 +486,12 @@ T2_STENCIL(t2_upvok_c) {
   if (jit_unlikely(T2_INFRAME(T2_UPVC)) && !JIT_MUTATED("t2.upv.cframe"))
     T2_GOTO(X0);
   T2_NEXT(); }
+T2_STENCIL(tr_upok) {
+  if (jit_unlikely(T2_INFRAME(JIT_UPVAL()->v.p)) && !JIT_MUTATED("t2.upv.ok"))
+    T2_GOTO(X0);
+  T2_NEXT(); }
+T2_STENCIL(tr_movup) { setobj(L, JIT_vRA, JIT_UPVAL()->v.p); T2_NEXT(); }
+
 /*
 ** Builtins.  t2_chkfn: the light C function in slot RA is the one at PC0.
 ** t2_room holds when the real call would neither allocate a
@@ -504,18 +510,43 @@ T2_STENCIL(t2_room) {
                    (size_t)JIT_U32(A)) && !JIT_MUTATED("t2.bi.stack"))
     T2_GOTO(X0);
   T2_NEXT(); }
+/*
+** Inlined calls.  tr_room_<d>: the region is still valid (PC1: its 'entry',
+** cleared when a Proto it inlined is freed; the address may be another
+** Proto's by now), and real calls, 'd' deep, would neither allocate a CallInfo
+** nor grow the stack (B: bytes).  It holds until the next bridge.
+*/
+#define T2_NOCI1	(ci->next == NULL)
+#define T2_NOCI2	(T2_NOCI1 || ci->next->next == NULL)
+#define T2_NOCI3	(T2_NOCI2 || ci->next->next->next == NULL)
+#define T2_NOCI4	(T2_NOCI3 || ci->next->next->next->next == NULL)
+#define TR_ROOM(d)  \
+T2_STENCIL(tr_room_##d) {  \
+  if (jit_unlikely(*(void *const *)JIT_U64(PC1) == NULL)) T2_GOTO(X1);  \
+  if (jit_unlikely(T2_NOCI##d) && !JIT_MUTATED("t2.room.ci")) T2_GOTO(X1);  \
+  if (jit_unlikely((size_t)((char *)L->stack_last.p - (char *)base) <=  \
+                   (size_t)JIT_U32(B)) &&  \
+      !JIT_MUTATED("t2.room.stack")) T2_GOTO(X1);  \
+  T2_NEXT(); }
+TR_ROOM(1) TR_ROOM(2) TR_ROOM(3)
 /* a builtin of a callee inlined 'd' deep: the real call takes the CallInfo
    after those of the 'd' callees */
-#define T2_CIS(d,NOCI)  \
+#define T2_CIS(d,n)  \
 T2_STENCIL(t2_cis_##d) {  \
-  if (jit_unlikely(NOCI) && !JIT_MUTATED("t2.bi.cis")) T2_GOTO(X0);  \
+  if (jit_unlikely(T2_NOCI##n) && !JIT_MUTATED("t2.bi.cis")) T2_GOTO(X0);  \
   T2_NEXT(); }
-T2_CIS(1, ci->next == NULL || ci->next->next == NULL)
-T2_CIS(2, ci->next == NULL || ci->next->next == NULL ||  \
-          ci->next->next->next == NULL)
-T2_CIS(3, ci->next == NULL || ci->next->next == NULL ||  \
-          ci->next->next->next == NULL ||  \
-          ci->next->next->next->next == NULL)
+T2_CIS(1, 2) T2_CIS(2, 3) T2_CIS(3, 4)
+/* R[A] is a closure of the Proto PC0 (tr_chkfnu: the upvalue is) */
+#define T2_ISCL(v)	(ttisLclosure(v) &&  \
+	(uint64_t)(uintptr_t)clLvalue(v)->p == JIT_U64(PC0))
+T2_STENCIL(tr_chkfn) {
+  if (jit_unlikely(!T2_ISCL(JIT_vRA)) && !JIT_MUTATED("t2.call.fn")) T2_GOTO(X0);
+  T2_NEXT(); }
+T2_STENCIL(tr_chkfnu) {  /* (which is no slot of the running frame) */
+  if (jit_unlikely(!T2_ISCL(JIT_UPVAL()->v.p)) && !JIT_MUTATED("t2.call.fnu"))
+    T2_GOTO(X0);
+  T2_NEXT(); }
+T2_STENCIL(tr_nil) { setnilvalue(JIT_vRA); T2_NEXT(); }
 
 #undef T2_STENCIL
 #define T2_STENCIL(name)	JIT_PN uintptr_t jit_st_t2_##name (T2_PARAMS)
@@ -588,71 +619,3 @@ JIT_STENCIL(tr_pop) {
   base = (StkId)((char *)base - JIT_U32(RB));
   JIT_NEXT();
 }
-/* an inlined call: the region is still valid (PC1: its 'entry', cleared when
-   a Proto it inlined is freed; the address may be another Proto's by now),
-   R[A] is a closure of the Proto PC0, and the real call would neither
-   allocate a CallInfo ('d' calls deep) nor grow the stack (B: bytes) */
-#define TR_CHKCALL(d,NOCI)  \
-JIT_STENCIL(tr_chkcall_##d) {  \
-  const TValue *f = JIT_vRA;  \
-  if (jit_unlikely(*(void *const *)JIT_U64(PC1) == NULL) &&  \
-      !JIT_MUTATED("t2.call.valid")) JIT_GOTO(X1);  \
-  if (jit_unlikely(!ttisLclosure(f) ||  \
-                   (uint64_t)(uintptr_t)clLvalue(f)->p != JIT_U64(PC0)) &&  \
-      !JIT_MUTATED("t2.call.proto")) JIT_GOTO(X0);  \
-  if (jit_unlikely(NOCI) && !JIT_MUTATED("t2.call.ci")) JIT_GOTO(X1);  \
-  if (jit_unlikely((size_t)((char *)L->stack_last.p - (char *)base) <=  \
-                   (size_t)JIT_U32(B)) &&  \
-      !JIT_MUTATED("t2.call.stack")) JIT_GOTO(X1);  \
-  JIT_NEXT(); }
-/* the door: every way into a version that has inlined calls comes here
-   first (ljit_r_tr.c, emitentry).  It guarantees what holds for all these
-   calls until the next bridge: their Protos are alive (PC1, as above: a
-   guard's link does not look at 'entry') and there is room for them.  So
-   after it, and after a tr_chkcall, tr_chkfn only looks at the function */
-#define TR_ROOMCHK(d,NOCI)  \
-JIT_STENCIL(tr_room_##d) {  \
-  if (jit_unlikely(*(void *const *)JIT_U64(PC1) == NULL)) JIT_GOTO(X1);  \
-  if (jit_unlikely(NOCI) && !JIT_MUTATED("t2.room.ci")) JIT_GOTO(X1);  \
-  if (jit_unlikely((size_t)((char *)L->stack_last.p - (char *)base) <=  \
-                   (size_t)JIT_U32(B)) &&  \
-      !JIT_MUTATED("t2.room.stack")) JIT_GOTO(X1);  \
-  JIT_NEXT(); }
-TR_ROOMCHK(1, ci->next == NULL)
-TR_ROOMCHK(2, ci->next == NULL || ci->next->next == NULL)
-TR_ROOMCHK(3, ci->next == NULL || ci->next->next == NULL ||  \
-              ci->next->next->next == NULL)
-TR_CHKCALL(1, ci->next == NULL)
-TR_CHKCALL(2, ci->next == NULL || ci->next->next == NULL)
-TR_CHKCALL(3, ci->next == NULL || ci->next->next == NULL ||  \
-              ci->next->next->next == NULL)
-/* the same after a tr_room or a tr_chkcall with no bridge between: only the
-   function */
-JIT_STENCIL(tr_chkfn) {
-  const TValue *f = JIT_vRA;
-  if (jit_unlikely(!ttisLclosure(f) ||
-                   (uint64_t)(uintptr_t)clLvalue(f)->p != JIT_U64(PC0)) &&
-      !JIT_MUTATED("t2.call.fn"))
-    JIT_GOTO(X0);
-  JIT_NEXT();
-}
-/* the same for a closure in an upvalue, which must not be a slot of the
-   running frame (ljit_r_tr.c, FN_ANY) */
-JIT_STENCIL(tr_chkfnu) {
-  const TValue *f = JIT_UPVAL()->v.p;
-  if (jit_unlikely(!ttisLclosure(f) ||
-                   (uint64_t)(uintptr_t)clLvalue(f)->p != JIT_U64(PC0)) &&
-      !JIT_MUTATED("t2.call.fnu"))
-    JIT_GOTO(X0);
-  JIT_NEXT();
-}
-JIT_STENCIL(tr_upok) {
-  if (jit_unlikely(T2_INFRAME(JIT_UPVAL()->v.p)) && !JIT_MUTATED("t2.upv.ok"))
-    JIT_GOTO(X0);
-  JIT_NEXT();
-}
-JIT_STENCIL(tr_movup) {
-  const TValue *v = JIT_UPVAL()->v.p;
-  setobj(L, JIT_vRA, v); JIT_NEXT();
-}
-JIT_STENCIL(tr_nil) { setnilvalue(JIT_vRA); JIT_NEXT(); }

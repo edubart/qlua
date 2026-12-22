@@ -450,8 +450,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(t->pc1 == (uintptr_t)&R->r->entry, "Protos not checked", 0);
     S->room = 1;
   }
-  else if (IS("tr_chkfn") || IS("tr_chkcall")) {
-    if (nm[6] == 'c') S->room = 1;
+  else if (IS("tr_chkfn")) {
     ck(S->room, "room not checked", ra);
     know(K, S, S->mem[ra], 0, (uintptr_t)t->pc0);
   }
