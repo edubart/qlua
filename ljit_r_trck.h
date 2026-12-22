@@ -20,7 +20,6 @@
    bit 63: with the sign changed */
 typedef uint64_t Val;
 #define V_JUNK	0
-#define V_ANY	4	/* (a slot that is dead and may have been written) */
 #define V_NIL	8
 #define VNEG(x)	((x) ^ (Val)1 << 63)
 
@@ -171,7 +170,7 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       if (ty) know(K, S, L[s], ty, 0);
     }
     if (!(v & ST_DIRTY))
-      ck(S->mem[s] == L[s] || L[s] == V_ANY, "not in its slot", s);
+      ck(S->mem[s] == L[s], "not in its slot", s);
     if (ty) {
       int t = vtype(S, L[s]);
       ck(t == ty, "not of the type", s);
@@ -203,7 +202,7 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
 static void ckleave (Ck *K, CkSt *S, int pc, const Val *L) {
   int s;
   for (s = 0; s < K->R->nr; s++)
-    ck(S->mem[s] == L[s] || L[s] == V_ANY, "not stored at an exit", s);
+    ck(S->mem[s] == L[s], "not stored at an exit", s);
   ck(S->base == CT(K->R, pc)->off, "frames at an exit", S->base);
 }
 
@@ -278,7 +277,8 @@ static void cktm (Ck *K, CkSt *S, CkSt *J) {
   }
   a = GETARG_A(i);
   if (op == OP_CALL)  /* a builtin: the C function's frame was above */
-    for (s = a + b; s < a + b + 2 && s < K->R->nr; s++) S->L[1][s] = V_ANY;
+    for (s = a + b; s < a + b + 2 && s < K->R->nr; s++)
+      S->mem[s] = S->L[1][s] = vnew(K->pc, s);
   if (op == OP_FORPREP)
     for (s = a; s < a + 3; s++) {
       know(K, S, S->L[1][s], TY_INT, 0); know(K, S, B[s], TY_INT, 0);
@@ -305,7 +305,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   if (t->t1pc >= 0) ck(S->base == (t->pushed ? CT(R, t->t1pc)->off : 0), "base", 0);
   if (t->t1pc >= 0 && (nm[0] != 't' || nm[2] != '_')) {  /* tier 1's: any effect */
     for (s = 0; s < R->nr; s++)
-      ck(S->mem[s] == B[s] || B[s] == V_ANY, "not stored at a bridge", s);
+      ck(S->mem[s] == B[s], "not stored at a bridge", s);
     for (s = 0; s < ROOM(R); s++)
       S->mem[s] = S->L[0][s] = S->L[1][s] = S->L[2][s] = vnew(K->pc, 256 + s);
     memset(S->reg, 0, sizeof(S->reg)); memset(S->out, 0, sizeof(S->out));
@@ -450,7 +450,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
           nm[0] == 't') {  /* writes the slot at ci->top */
         int s = (int)(t1hole(R, t, h) / sizeof(StackValue));
         if (s < R->nr) {
-          P.mem[s] = V_JUNK; P.L[0][s] = V_ANY;
+          P.mem[s] = P.L[0][s] = vnew(K->pc, s + 256);
           S.mem[s] = S.L[1][s] = S.L[2][s] = J.mem[s] = J.L[1][s] = J.L[2][s] =
             vnew(K->pc, 600);
         }
