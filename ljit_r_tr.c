@@ -1038,10 +1038,7 @@ static void merge (TR *R, int m, const State *s) {
     if (N->dirty == 0) n = ((v & ST_REG) && nohoist(R, N->pc, k)) ? 0 : v;
     else if (v == o) n = o;
     else if (SAMECOPY(v, o)) n = v | o;
-    else if (up && v && o)
-      n = !((v | o) & ST_REG) || F[k] || ((v & o & ST_REG) &&
-          TYPE(v) != TYPE(o)) || nohoist(R, N->pc, k) ? ST_OK
-          : (v & ST_REG) ? v : o;
+    else if (up && v && o) n = ST_OK;
     else
       n = meet(R, N, k, settled(s, k), settled(d, k), A[k], &F[k]);
     if (up && !(n & (ST_REG | ST_OK))) n = 0;
