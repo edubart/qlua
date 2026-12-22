@@ -8,7 +8,7 @@
 # each stencil whose cold part is entered on more than 5% of its entries:
 # entries, cold entries, cold share, its share of all stencil entries,
 # and the programs that enter its cold part most.  (POST companions count
-# their CALL's entries; prologue and forwarded variants show 0 entries.)
+# their CALL's entries; prologue variants show 0 entries.)
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 L=${1:-$HERE/../lua}; L=$(cd "$(dirname "$L")" && pwd)/$(basename "$L")
