@@ -7,6 +7,7 @@ One entry point:
 | `testes-jit/check.sh` | quick check, run after every change | 53 s on 8 CPUs, less on 16 (cold build: +10 s) |
 | `testes-jit/check.sh --full` | before a commit or merge | 6 min on 8 CPUs, less on 16 |
 | `testes-jit/port.sh ARCH` | a port (arm64), cross-compiled, under qemu-user: cases, pinned decisions, upstream files, hooks, 100 fuzz seeds per generator, the code verifiers, against stock Lua; its header says what it leaves out | 4 min on 8 CPUs |
+| `testes-jit/hw-arm64.sh build`, then `run` there | first run on a real arm64 machine: patches at their borders (`patch_arm64.c`), new code at old addresses run by another CPU (`icstress.c`), a full arena with the instruction cache modelled (`icache.c`, also under qemu), cases, Cortex-A53 errata (`a53scan.lua`), rough speed | 3 min |
 
 check.sh prints one PASS/FAIL line per step and exits non-zero if any step failed.
 Logs are in `.build/check/<step>.log`; every failing step names its log and the
