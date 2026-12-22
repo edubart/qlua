@@ -384,25 +384,6 @@ FORLOOP_C(FORLOOP_CX, 0, 1,2,3,4) FORLOOP_C(FORLOOP_CX, 1, 0,2,3,4)
 FORLOOP_C(FORLOOP_CX, 2, 0,1,3,4) FORLOOP_C(FORLOOP_CX, 3, 0,1,2,4)
 FORLOOP_C(FORLOOP_CX, 4, 0,1,2,3)
 
-/* float FORLOOP: control variable in Fx, limit in slot RA, step in RB */
-#define FFORLOOP_X(x,i)  \
-T2_STENCIL(fforloop_##i) {  \
-  lua_Number step_ = fltvalue(JIT_vRB);  \
-  lua_Number limit_ = fltvalue(JIT_vRA);  \
-  lua_Number idx_ = luai_numadd(L, F(i), step_);  \
-  if (luai_numlt(0, step_) ? luai_numle(idx_, limit_)  \
-                           : luai_numle(limit_, idx_)) {  \
-    F(i) = idx_;  \
-    if (jit_unlikely(ci->u.l.trap)) {  \
-      if (jit_likely(L->hookmask == 0)) ci->u.l.trap = 0;  \
-      else T2_GOTO(X0);  \
-    }  \
-    T2_GOTO(TARGET);  \
-  }  \
-  T2_NEXT(); }
-
-T2_FD(FFORLOOP_X, x)
-
 /* }====================================================== */
 
 

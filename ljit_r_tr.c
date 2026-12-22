@@ -2236,39 +2236,8 @@ static int lowforloop (TR *R, int pc) {
   Ref rb, x;
   Opnd c, v;
   if (ty == TY_UNK) ty = guess(R, pc, a + 1);
-  if (ty == TY_ANY) return memop(R, pc);
+  if (ty != TY_INT) return memop(R, pc);
   if (!killcopies(R, a + 2)) return 0;
-  if (ty == TY_FLT) {
-    if (!inr(R, h) || !(AIN(R, h)[a + 2] & W_NUM)) return memop(R, pc);
-    if (!flush1(R, a) || !flush1(R, a + 1)) return 0;
-    if (R->mode == M_EMIT) {
-      if (TYPE(R->cur[a + 1]) != TY_FLT) {
-        if ((it = slotitem(R, JIT_ST_t2_chkf, a + 1)) < 0) return 0;
-        { Ref g = guardx(R, pc, pc, a + 1, 0); R->items[it].x0 = g; }
-      }
-      if (TYPE(R->cur[a]) != TY_FLT) {
-        if ((it = slotitem(R, JIT_ST_t2_chkf, a)) < 0) return 0;
-        { Ref g = guardx(R, pc, pc, a, 0); R->items[it].x0 = g; }
-      }
-    }
-    R->cur[a + 1] = (R->cur[a + 1] & ST_REG) ? R->cur[a + 1] : TY_FLT;
-    R->cur[a] = (R->cur[a] & ST_REG) ? R->cur[a] : TY_FLT;
-    if (peek(R, a + 2) != TY_FLT) return memop(R, pc);
-    if (!opreg(R, &v, a + 2, a + 2) || !def(R, a + 2, TY_FLT, &d)) return 0;
-    if (R->mode == M_EMIT && !floadf(R, d, &v)) return 0;
-    if (!(R->mode == M_EMIT) || (R->cur[a + 2] & ST_REG)) {
-      if (!branch(R, h, 0, &rb)) return 0;
-      if (R->mode == M_EMIT) {
-        x = newexit(R, EX_INTERP, h, 0, 0, 0);
-        if ((it = slotitem(R, stidx("t2_fforloop_%d", d), a)) < 0) return 0;
-        R->items[it].rb = (uint32_t)(a + 1) * sizeof(StackValue);
-        R->items[it].target = rb; R->items[it].x0 = x;
-        R->items[it].cont = ref(K_ITEM, it + 1);
-      }
-      return fall(R, pc + 1);
-    }
-    return fail(R, "float loop control in memory");
-  }
   if (inr(R, h) && (AIN(R, h)[a] & W_NUM) && peek(R, a) == TY_INT &&
       peek(R, a + 2) == TY_INT) {  /* count and index in registers */
     int di;
