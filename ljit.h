@@ -76,13 +76,12 @@
 **   those functions; shifts are a copy of luaV_shiftl.
 ** I13. Table fast paths come from luaV_fastget/fastset/luaH_psetshortstr,
 **   with barriers identical to the interpreter's.
-** I14. (Tier 2) A region runs no instruction that can raise, allocate,
-**   call out or yield (array accesses and integer divisions deopt
-**   before the instruction when they could); upvalues are re-read at
-**   each use.  Every way out writes the cached registers back to their
-**   slots (value and tag) and continues at the same pc in tier-1 code
-**   or the interpreter.  A for loop's step (and a float loop's limit)
-**   stay in memory.
+** I14. (Tier 2) Only a bridge can raise, allocate, call out or yield: the
+**   registers are written back to their slots (value and tag) before it,
+**   and nothing is known after it.  Any other instruction that would,
+**   leaves the region before it has an effect.  Every way out writes the
+**   registers back and continues at an instruction boundary in tier-1
+**   code or the interpreter.
 ** I15. Never burn L, ci, base or stack addresses into code.  Proto- and
 **   global_State-owned addresses are fine.  Only L->ci and its ancestors
 **   may be held.

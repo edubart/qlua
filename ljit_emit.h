@@ -37,6 +37,10 @@
 LUAJ_HELPER l_noret luaJ_h_assertfail (int line) LUAJ_COLD;
 #endif
 
+/* a continuation in compiled code (stencil signature, see ljit_stencil.h) */
+typedef __attribute__((preserve_none)) uintptr_t (*JitCont) (
+    lua_State *L, CallInfo *ci, StkId base);
+
 /* other functions shared between JIT files (never static, see above) */
 #define LUAJ_FUNC	__attribute__((visibility("hidden"))) extern
 
@@ -245,6 +249,7 @@ typedef struct JitCtx {
 LUAJ_FUNC int luaJ_select_call (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_cmp (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_table (JitCtx *J, int pc);
+LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);  /* ljit_r_intr.c */
 
 /* tier-2 emitter support (ljit.c, for ljit_r_t2.c) */
 LUAJ_FUNC const JitStencil *luaJ_stencil (int st);
@@ -284,6 +289,7 @@ typedef struct JitLibEntry { lua_CFunction cf; JitLibFn f; } JitLibEntry;
 /* where the search for function 'f' starts in the table */
 #define luaJ_libslot(f)	((unsigned)((size_t)(f) >> 4) & (JIT_LIBTAB - 1))
 LUAJ_FUNC void luaJ_libinit (JitLibEntry *tab);
+LUAJ_FUNC lua_CFunction luaJ_libfn (char lib, const char *name);
 LUAJ_FUNC int luaJ_append (lua_State *L, const TValue *o, lua_Integer key,
                            const TValue *v);
 LUAJ_FUNC int luaJ_libfast (lua_State *L, CallInfo *ci, StkId func,

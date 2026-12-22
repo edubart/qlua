@@ -25,7 +25,6 @@
 #include <string.h>
 
 #include "lua.h"
-#include "lauxlib.h"
 
 #include "ljit.h"
 
@@ -44,13 +43,10 @@
 
 
 LUAJ_FUNC int luaJ_select_intr (JitCtx *J, int pc);
-LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);
 LUAJ_HELPER TString *luaJ_h_intrstr (lua_State *L, const char *s, size_t l);
 LUAJ_HELPER TString *luaJ_h_intrchar (lua_State *L, int c);
 LUAJ_HELPER TString *luaJ_h_intrtype (lua_State *L, int t);
 LUAJ_HELPER TString *luaJ_h_intrmtype (lua_State *L, int isint);
-
-LUAI_DDEC(const luaL_Reg *const luaJ_mathlib;)  /* lmathlib.c's 'mathlib' */
 
 
 /*
@@ -99,20 +95,12 @@ TString *luaJ_h_intrtype (lua_State *L, int t) {
 
 /*
 ** 'math.type(x)' result for a number: the string 'lua_pushstring' pushes
-** ("integer" or "float"); NULL when its GC check would act (see
-** 'luaJ_h_intrstr').  luaS_newlstr, not the API string cache, which is
+** ("integer" or "float").  luaS_newlstr, not the API string cache, which is
 ** keyed by the address of the library's own literal.
 */
 TString *luaJ_h_intrmtype (lua_State *L, int isint) {
-  TString *ts = isint ? luaS_newlstr(L, "integer", 7)
-                      : luaS_newlstr(L, "float", 5);
-#if defined(HARDMEMTESTS)
-  if (gcrunning(G(L)) && !luaJ_mutated("t1.im.type.gc"))
-    return NULL;  /* 'condchangemem' would run a full GC */
-#endif
-  if (G(L)->GCdebt <= 0 && !luaJ_mutated("t1.im.type.gc"))
-    return NULL;
-  return ts;
+  return isint ? luaJ_h_intrstr(L, "integer", 7)
+               : luaJ_h_intrstr(L, "float", 5);
 }
 
 
@@ -129,16 +117,6 @@ static const struct { const char *name; int nargs; int st; } mathintr[] = {
 #define NMATHINTR	(int)(sizeof(mathintr) / sizeof(mathintr[0]))
 
 
-/* the C function registered as math.'name' (NULL if none) */
-static lua_CFunction mathfn (const char *name) {
-  const luaL_Reg *r;
-  for (r = luaJ_mathlib; r->name != NULL; r++)
-    if (r->func != NULL && strcmp(r->name, name) == 0)
-      return r->func;
-  return NULL;
-}
-
-
 /*
 ** Value of hole CFN in stencil 'st': the library function a math builtin
 ** computes, or NULL (no stencil with the hole is selected then).
@@ -147,8 +125,7 @@ lua_CFunction luaJ_intr_cfn (int st) {
   int k;
   for (k = 0; k < NMATHINTR; k++)
     if (mathintr[k].st == st)
-      return mathfn(mathintr[k].name);
-  (void)st;
+      return luaJ_libfn('m', mathintr[k].name);
   return NULL;
 }
 
@@ -220,8 +197,7 @@ int luaJ_select_intr (JitCtx *J, int pc) {
   if (!self) {  /* (no method is a math function) */
     int k;
     for (k = 0; k < NMATHINTR; k++) {
-      if (b == mathintr[k].nargs + 1 && strcmp(name, mathintr[k].name) == 0 &&
-          mathfn(name) != NULL)
+      if (b == mathintr[k].nargs + 1 && strcmp(name, mathintr[k].name) == 0)
         return mathintr[k].st;
     }
   }

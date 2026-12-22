@@ -34,10 +34,6 @@
 #include "ljit_stencils.h"
 
 
-/* a continuation in compiled code (stencil signature, see ljit_stencil.h) */
-typedef __attribute__((preserve_none)) uintptr_t (*JitCont) (
-    lua_State *L, CallInfo *ci, StkId base);
-
 LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
                                   unsigned na);
 LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_tabslow (

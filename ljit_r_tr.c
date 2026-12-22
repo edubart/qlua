@@ -66,7 +66,6 @@
 LUAI_FUNC int luaJ_math_abs (lua_State *L);
 LUAI_FUNC int luaJ_math_floor (lua_State *L);
 LUAI_FUNC int luaJ_math_sqrt (lua_State *L);
-LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);
 
 #define TY_UNK	0
 #define TY_INT	1
@@ -98,7 +97,7 @@ typedef unsigned short State;
 
 /* a fact: what a failed guard saw */
 #define FB_NOHOIST	5	/* do not load the slot on edges into pc */
-#define FB_NOITEMS	6	/* the check of 'items' failed */
+/* (6: the check of 'items' failed: 'hoist' 2) */
 typedef struct TRFb {
   const Proto *p;      /* (only compared) */
   int pc; short slot; short ty;
@@ -171,7 +170,10 @@ typedef struct Item {
 /* registers and types at one point (emission) */
 typedef struct Snap { State *st; signed char *reg; } Snap;
 
-typedef struct Exit { int kind, tpc, slot, hoist, pushed; Snap s; int item; } Exit;
+typedef struct Exit {
+  int kind, tpc, gpc, slot, hoist, pushed, item;
+  Snap s;
+} Exit;
 enum { EX_T1, EX_INTERP, EX_GUARD,
        EX_SLOW, EX_LOAD };  /* slow path of an instruction: tier 1 runs it;
                                LOAD: of a typed load, whose type is counted */
@@ -241,9 +243,9 @@ typedef struct TR {
   unsigned char *antin, *antout;  /* [nb][ns] */
   unsigned char *plan;            /* [nb] */
   unsigned *weight;               /* [nb] */
-  short *loop;                    /* [vn] head of the innermost loop around
+  int *loop;                      /* [vn] head of the innermost loop around
                                      the pc if no other is in it, or -1 */
-  short *lend;                    /* of a loop's start: see 'loops' */
+  int *lend;                      /* of a loop's start: see 'loops' */
   unsigned w;                     /* (MARK) weight of the current node */
   int *nodeof;                    /* [nb][TR_PCNODES] node or -1 */
   TNode *nodes; int nnodes, maxnodes;
@@ -782,7 +784,7 @@ static int addall (unsigned char *d, const unsigned char *s, int n) {
   return changed | (more != 0);
 }
 
-static int ant (TR *R) {
+static void ant (TR *R) {
   int pc, k, j, lo, hi, changed, t[2], u[4];
   do {
     changed = 0;
@@ -813,7 +815,6 @@ static int ant (TR *R) {
         ADDW(n[j], W_TAB)
     }
   } while (changed);
-  return 1;
 }
 
 /* }====================================================== */
@@ -880,7 +881,7 @@ static Ref newexit (TR *R, int kind, int tpc, int gpc, int slot, int hoist) {
   for (i = 0; i < R->nexits; i++) {
     x = &R->exits[i];
     if (x->kind != kind || x->tpc != tpc || x->slot != slot ||
-        x->hoist != (hoist | gpc << 2) || x->pushed != R->pop) continue;
+        x->gpc != gpc || x->hoist != hoist || x->pushed != R->pop) continue;
     for (s = 0; s < R->ns; s++) {
       int v = x->s.st[s], c = R->cur[s];
       if (!((v | c) & ST_DIRTY)) continue;
@@ -892,8 +893,8 @@ static Ref newexit (TR *R, int kind, int tpc, int gpc, int slot, int hoist) {
   }
   GROW(R, R->exits, R->nexits, R->maxexits, Exit, ref(K_EXIT, -1))
   x = &R->exits[R->nexits];
-  x->kind = kind; x->tpc = tpc; x->slot = slot;
-  x->hoist = hoist | gpc << 2; x->item = -1; x->pushed = R->pop;
+  x->kind = kind; x->tpc = tpc; x->gpc = gpc; x->slot = slot;
+  x->hoist = hoist; x->item = -1; x->pushed = R->pop;
   x->s = snap(R);
   if (x->s.st == NULL) return ref(K_EXIT, -1);
   return ref(K_EXIT, R->nexits++);
@@ -2630,13 +2631,12 @@ static int emitexit (TR *R, Exit *x) {
     if (!flush1(R, s)) return 0;
   }
   if (x->kind == EX_GUARD || x->kind == EX_LOAD) {
-    int gpc = x->hoist >> 2;
-    Ctx *gc = CT(R, gpc);
+    Ctx *gc = CT(R, x->gpc);
     TRGuard *g = (TRGuard *)calloc(1, sizeof(TRGuard));
     if (g == NULL) return fail(R, "out of memory");
     g->r = R->r; g->v = R->v; g->next = R->v->guards; R->v->guards = g;
-    g->p = gc->p; g->pc = gpc - gc->start; g->slot = x->slot - gc->off;
-    g->hoist = x->hoist & 3; g->fslot = x->slot; g->nr = R->nr;
+    g->p = gc->p; g->pc = x->gpc - gc->start; g->slot = x->slot - gc->off;
+    g->hoist = x->hoist; g->fslot = x->slot; g->nr = R->nr;
     g->off = (x->kind == EX_LOAD) ? gc->off : -1;
     g->at = (cx == 0) ? x->tpc : -1;
     if ((it = newitem(R, JIT_ST_tr_deopt)) < 0) return 0;
@@ -2883,17 +2883,17 @@ static void weights (TR *R) {
   }
 }
 
-/* the innermost loops ('loop'); an inlined callee without loops belongs to
-   the one of its call */
 static int isbridge (TR *R, int pc) {
   OpCode op = GET_OPCODE(R->code[pc]);
   return R->plan[pc] == P_BRIDGE &&  /* (MMBIN: its operation jumps over it) */
          op != OP_MMBIN && op != OP_MMBINI && op != OP_MMBINK;
 }
 
+/* the innermost loops ('loop'); an inlined callee without loops belongs to
+   the one of its call */
 static void loops (TR *R) {
   int c, pc, q, j;
-  memset(R->loop, -1, (size_t)R->maxvn * sizeof(short));
+  memset(R->loop, -1, (size_t)R->maxvn * sizeof(int));
   for (c = R->nctx - 1; c >= 0; c--) {  /* (callees first) */
     int lo = c ? R->ctx[c].start : R->h;
     int hi = c ? lo + R->ctx[c].n - 1 : R->e;
@@ -2906,7 +2906,7 @@ static void loops (TR *R) {
           inner |= isbridge(R, q) ||
                    (R->loop[q] >= 0 && R->loop[q] != t) ||
                    (R->inl[q] && R->ctx[R->inl[q]].loops);
-        for (q = t; q <= pc && !inner; q++) R->loop[q] = (short)t;
+        for (q = t; q <= pc && !inner; q++) R->loop[q] = t;
         R->ctx[c].loops = 1;
       }
     }
@@ -2919,10 +2919,10 @@ static void loops (TR *R) {
         R->loop[R->ctx[c].start + q] = R->loop[R->ctx[c].callpc];
   /* 'lend': the FORLOOP that is the only way out (a loop that is left early
      may be too short to pay for a check of all its items) */
-  memset(R->lend, 0, (size_t)R->maxvn * sizeof(short));
+  memset(R->lend, 0, (size_t)R->maxvn * sizeof(int));
   for (pc = R->h; pc < R->vn; pc++)
     if (inr(R, pc) && R->loop[pc] >= 0 && !R->inl[pc] && R->retto[pc] < 0 &&
-        GET_OPCODE(R->code[pc]) == OP_FORLOOP) R->lend[R->loop[pc]] = (short)pc;
+        GET_OPCODE(R->code[pc]) == OP_FORLOOP) R->lend[R->loop[pc]] = pc;
   for (pc = R->h; pc < R->vn; pc++) {
     int h = R->loop[pc], k[2];
     if (!inr(R, pc) || h < 0 || pc == R->lend[h]) continue;
@@ -2976,8 +2976,7 @@ static int tryinline (TR *R, int pc, int depth) {
     if (cl->upvals[k] == NULL ||
         (cl->upvals[k]->v.p >= s2v(R->base) &&
          cl->upvals[k]->v.p < s2v(R->base + 250))) return 0;
-  if (luaJ_t2_depsof(R->L, q) == NULL || q->jit == NULL ||
-      q->jit_entry == NULL) return 0;  /* (compiles it) */
+  if (luaJ_t2_depsof(R->L, q) == NULL) return 0;  /* (compiles it) */
   x = R->nctx++;
   X = &R->ctx[x];
   X->p = q; X->cl = cl; X->off = off; X->start = R->vn; X->n = q->sizecode;
@@ -3001,7 +3000,6 @@ static int tryinline (TR *R, int pc, int depth) {
     else if (op == OP_RETURN1) nr = 1;
     else if (op == OP_RETURN && !GETARG_k(o) && GETARG_C(o) == 0 &&
              (GETARG_B(o) == 1 || GETARG_B(o) == 2)) nr = GETARG_B(o) - 1;
-    else if (op == OP_RETURN || op == OP_TAILCALL) continue;
     else continue;
     R->retto[vp] = pc + 1;
     if (c == 1) R->code[vp] = CREATE_sJ(OP_JMP, OFFSET_sJ, 0);
@@ -3042,8 +3040,7 @@ static int tryinline (TR *R, int pc, int depth) {
 static void inlinecalls (TR *R, int lo, int hi, int depth) {
   int pc;
   for (pc = lo; pc <= hi; pc++)
-    if (GET_OPCODE(R->code[pc]) == OP_CALL && R->retto[pc] < 0 &&
-        luaJ_stencilname(PI(R, pc)->st) != NULL)
+    if (GET_OPCODE(R->code[pc]) == OP_CALL && R->retto[pc] < 0)
       tryinline(R, pc, depth);
 }
 
@@ -3129,8 +3126,8 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->retto = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
   R->inl = (short *)tmem(R, (size_t)R->maxvn * sizeof(short));
   R->plan = (unsigned char *)tmem(R, (size_t)R->maxvn);
-  R->loop = (short *)tmem(R, (size_t)R->maxvn * sizeof(short));
-  R->lend = (short *)tmem(R, (size_t)R->maxvn * sizeof(short));
+  R->loop = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
+  R->lend = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
   R->nctx = 1;
   R->ctx[0].p = p; R->ctx[0].cl = R->cl; R->ctx[0].n = p->sizecode;
   R->ctx[0].pi = luaJ_t1select(p);
@@ -3161,7 +3158,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
     if (inr(R, pc)) R->plan[pc] = (unsigned char)plan(R, pc);
   weights(R);
   loops(R);
-  if (!ant(R)) goto done;
+  ant(R);
   if (newnode(R, R->h, 0) < 0) goto done;
   R->nodes[0].dirty = 2;  /* all in memory, unknown */
   if (R->at > R->h) {

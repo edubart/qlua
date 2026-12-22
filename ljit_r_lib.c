@@ -402,7 +402,7 @@ static const struct { char lib; const char *name; JitLibFn f; } fasts[] = {
 
 
 /* the C function registered as 'name' in library 'lib' */
-static lua_CFunction libfn (char lib, const char *name) {
+lua_CFunction luaJ_libfn (char lib, const char *name) {
   const luaL_Reg *r = (lib == 't') ? luaJ_tablib
                     : (lib == 's') ? luaJ_strlib : luaJ_mathlib;
   if (lib == 'b') return (*name == 'i') ? luaJ_ipairs : luaJ_setmetatable;
@@ -416,7 +416,7 @@ static lua_CFunction libfn (char lib, const char *name) {
 void luaJ_libinit (JitLibEntry *tab) {
   size_t i;
   for (i = 0; i < sizeof(fasts) / sizeof(fasts[0]); i++) {
-    lua_CFunction cf = libfn(fasts[i].lib, fasts[i].name);
+    lua_CFunction cf = luaJ_libfn(fasts[i].lib, fasts[i].name);
     JitLibEntry *e = tab + luaJ_libslot(cf);
     while (e->cf != NULL) e++;
     e->cf = cf;

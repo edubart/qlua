@@ -31,11 +31,6 @@
 #include "ljit_stencils.h"
 
 
-/* a continuation in compiled code (stencil signature, see ljit_stencil.h) */
-typedef __attribute__((preserve_none)) uintptr_t (*JitCont) (
-    lua_State *L, CallInfo *ci, StkId base);
-
-
 LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_tailslow (
     lua_State *L, CallInfo *ci, StkId base, StkId ra, int b, int ck);
 LUAJ_HELPER void luaJ_h_return (lua_State *L, CallInfo *ci, StkId ra,
@@ -49,15 +44,6 @@ LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_callslow (
     void *post);
 
 
-/*
-** Slow path of OP_CALL (C functions, __call, uncompiled callees, stack
-** or CallInfo growth), TAIL-called by the CALL stencils with their own
-** signature (preserve_none: L, ci, base in r12, r13, r14), so that the
-** stencils' fast path needs no stack frame.  L->top and savedpc are
-** already set.  A C function is done: poll the trap and continue at the
-** CALL's POST companion 'post' with base = R[A] + 1 (CALL__post).
-** Otherwise return to the driver (J_CALL) with the new frame.
-*/
 LUAI_FUNC int luaJ_yield (lua_State *L);  /* coroutine.yield (lcorolib.c) */
 
 /* guard 'c' unless mutation point 't1.yield.<p>' drops it */
@@ -99,6 +85,15 @@ static int coyield (lua_State *L, CallInfo *ci, StkId func, int nresults) {
 #undef ok
 
 
+/*
+** Slow path of OP_CALL (C functions, __call, uncompiled callees, stack
+** or CallInfo growth), TAIL-called by the CALL stencils with their own
+** signature (preserve_none: L, ci, base in r12, r13, r14), so that the
+** stencils' fast path needs no stack frame.  L->top and savedpc are
+** already set.  A C function is done: poll the trap and continue at the
+** CALL's POST companion 'post' with base = R[A] + 1 (CALL__post).
+** Otherwise return to the driver (J_CALL) with the new frame.
+*/
 uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
                            int nresults, void *post) {
   JitCont k;

@@ -129,11 +129,6 @@ JIT_STENCIL(TFORPREP) {
 
 
 /*
-** OP_TFORCALL: call the iterator through luaD_call (ProtectNT); it can
-** move the stack, run hooks or yield (finishOp resumes at the TFORLOOP,
-** savedpc = PC1).  Then CONT = the TFORLOOP.
-*/
-/*
 ** The iterator of 'ipairs' ('ipairsaux' of lbaselib.c, recognized by
 ** its address) computed inline when the real call would neither run a
 ** hook, nor raise "C stack overflow" (ccall), nor allocate a CallInfo
@@ -196,11 +191,12 @@ LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
  slow:
 
 /*
-** OP_TFORCALL: 'ProtectNT(luaD_call(...))', then lvm.c goes to the
-** TFORLOOP (savedpc, always next) without fetching it, so a trap the
-** call set does not trace the TFORLOOP: with hooks on, do its jump
-** here and let the interpreter go on at the loop body or after the loop
-** (J_CONT: trap = 1 from there on).
+** OP_TFORCALL: call the iterator through luaD_call (ProtectNT); it can
+** move the stack, run hooks or yield (finishOp resumes at the TFORLOOP,
+** savedpc = PC1).  Then lvm.c goes to the TFORLOOP (savedpc, always next)
+** without fetching it, so a trap the call set does not trace the
+** TFORLOOP: with hooks on, do its jump here and let the interpreter go on
+** at the loop body or after the loop (J_CONT: trap = 1 from there on).
 */
 JIT_STENCIL(TFORCALL) {
   StkId ra = JIT_RA;

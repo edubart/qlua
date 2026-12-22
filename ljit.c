@@ -629,8 +629,6 @@ static int64_t khash (const Proto *p, int idx) {
 }
 
 
-LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);  /* ljit_r_intr.c */
-
 /* value of value/data hole 'h' for the instruction at 'pc' */
 static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
   const Proto *p = C->J.p;
@@ -1099,7 +1097,6 @@ int luaJ_findstencil (const char *name) {
 unsigned char *luaJ_codealloc (lua_State *L, size_t size) {
   JitState *js = G(L)->jit;
   uint32_t off;
-  if (js == NULL || js->arena == NULL) return NULL;
   off = heapalloc(js, 1, size);
   if (off == 0) return NULL;
   if (!setprot(js, off, size, PROT_READ | PROT_WRITE)) {
@@ -1132,7 +1129,7 @@ void luaJ_dumpregion (lua_State *L, const char *kind, const void *code,
   JitState *js = G(L)->jit;
   char name[512];
   FILE *f;
-  if (js == NULL || js->dump == NULL) return;
+  if (js->dump == NULL) return;
   snprintf(name, sizeof(name), "%s/regions.txt", js->dump);
   if ((f = fopen(name, "a")) == NULL) return;
   fprintf(f, "%s %p %lu %s:%d pc %d\n", kind, code, (unsigned long)size,
@@ -1246,7 +1243,7 @@ int luaJ_t1target (const Proto *p, int pc, int h) {
 const char *luaJ_stencilname (int st) { return jit_stname(st); }
 
 int luaJ_statson (lua_State *L) {
-  return G(L)->jit != NULL && G(L)->jit->stats;
+  return G(L)->jit->stats;
 }
 
 

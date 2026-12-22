@@ -541,7 +541,7 @@ JIT_STENCIL(tr_deopt) {
    returns to in tier 1 */
 JIT_STENCIL(tr_push) {
   CallInfo *nci = ci->next;
-  if (jit_unlikely(nci == NULL)) nci = luaE_extendCI(L, 1);
+  lua_assert(nci != NULL);  /* (tr_room; frames in use are not freed) */
   ci->u.l.savedpc = (const Instruction *)JIT_U64(PC0);
   ci->u.l.jitret = (void *)JIT_U64(PC1);
   base = (StkId)((char *)base + JIT_U32(RB));
