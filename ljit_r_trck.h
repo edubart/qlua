@@ -188,15 +188,9 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       if (in) { ck(!S->reg[c], "register of two values", s); S->reg[c] = L[s]; }
       ck(S->reg[c] == L[s], "not in its register", s);
     }
-    if (s >= R->nr && (v & (ST_REG | ST_FUN))) {
+    if (s >= R->nr && (v & (ST_REG | ST_OK))) {
       if (in) S->out[s] = 1;
       ck(S->out[s], "upvalue may be a slot", s);
-    }
-    if ((v & ST_FUN) && SRC(v) != FN_ANY) {
-      uintptr_t fn = SRC(v) < TR_MAXCTX ? (uintptr_t)R->ctx[SRC(v)].p
-                                        : (uintptr_t)(SRC(v) - FN_C);
-      if (in) know(K, S, L[s], 0, fn);
-      ck(knownfn(S, L[s], fn), "not the function", s);
     }
     for (i = 0; i < R->nlayout; i++)
       if (R->nodes[m].facts[s] >> i & 1) {
@@ -235,6 +229,10 @@ static Val ckopnd (Ck *K, CkSt *S, const Item *t, int ty, const char *p) {
   return v;
 }
 
+/* that a value is the function an item 't' looks for, as a fact */
+static uintptr_t ckfn (TR *R, const Item *t) {
+  return FNLAYOUT + (uintptr_t)layoutof(R, 0, (void *)(uintptr_t)t->pc0, 0);
+}
 /* the layout a baked item 't' of type 'ty' checks or needs, as a fact */
 static uintptr_t cklayout (Ck *K, const Item *t, int ty) {
   int i;
@@ -444,7 +442,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(S->out[up], "upvalue may be a slot", up);
     ck(S->room || nm[3] == 'm', "room not checked", up);
     if (nm[3] == 'm') S->mem[ra] = S->mem[up];
-    else know(K, S, S->mem[up], 0, (uintptr_t)t->pc0);
+    else know(K, S, S->mem[up], 0, ckfn(R, t));
   }
   else if (IS("tr_room")) {
     ck(t->pc1 == (uintptr_t)&R->r->entry, "Protos not checked", 0);
@@ -452,13 +450,9 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   }
   else if (IS("tr_chkfn")) {
     ck(S->room, "room not checked", ra);
-    know(K, S, S->mem[ra], 0, (uintptr_t)t->pc0);
+    know(K, S, S->mem[ra], 0, ckfn(R, t));
   }
-  else if (IS("t2_chkfn")) {
-    const void *f = (const void *)(uintptr_t)t->pc0;
-    know(K, S, S->mem[ra], 0, f == (const void *)luaJ_math_floor ? 1 :
-                              f == (const void *)luaJ_math_sqrt ? 2 : 3);
-  }
+  else if (IS("t2_chkfn")) know(K, S, S->mem[ra], 0, ckfn(R, t));
   else if (IS("t2_up")) {  /* the upvalue of an inlined closure */
     s = CT(R, K->pc)->off - 1; l = ckty(nm[5]);
     ck(S->mem[rb] == B[s], "closure", s);
@@ -468,7 +462,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("tm_bkc") || IS("tm_bkk")) {
     x = ckopnd(K, S, t, TY_TAB, p);
     for (s = 0; s < R->nlayout; s++)
-      if ((R->layout[s].nc & 0xff) == t->nlsz &&
+      if ((R->layout[s].nc & 0xff) == t->nlsz && R->layout[s].ty &&
           knownfn(S, x, FNLAYOUT + (uintptr_t)s)) break;
     ck(nm[5] == 'c' || s < R->nlayout, "size not checked", atoi(p));
     know(K, S, x, 0, cklayout(K, t, ckty(nm[6])));

@@ -4,7 +4,7 @@
 -- the first argument set is what a region was compiled for and the later ones
 -- fail its checks.  Every value is printed.
 
--- t2.fun.store: a function known to be in a local (a closure to inline, a
+-- t2.fact.slot: a function known to be in a local (a closure to inline, a
 -- builtin), the local then assigned from an array
 local function inc(x) return x + 1 end
 local function dbl(x) return x * 100 end
@@ -42,7 +42,7 @@ for r = 1, 2 do
         storeb(fill(floor), fill(floor, ceil), 60, 0.3))
 end
 
--- t2.fun.bridge: a builtin in an upvalue or a local, replaced by a function
+-- t2.fact.bridge: a builtin in an upvalue or a local, replaced by a function
 -- that the loop calls between two calls of it
 local G = floor
 local function setG(i, at) if i == at then G = ceil end end

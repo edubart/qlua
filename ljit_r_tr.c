@@ -78,17 +78,12 @@ LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);
 #define ST_DIRTY	8
 #define ST_COPY	32	/* state: has the value of slot (or upvalue) SRC; dirty:
 			   not copied yet */
-#define ST_FUN	64	/* state, in memory: number SRC is a context: a closure
-			   of its Proto; FN_C + m: the C function of 'mathop';
-			   FN_ANY: any value.  An upvalue in this state, or in a
-			   register, is no slot of the region's frame */
+#define ST_OK	16	/* state of an upvalue in memory: it is no slot of the
+			   region's frame (nor is one in a register) */
 #define SRC(x)	((x) >> 8)
 #define COPYOF(s)	(ST_COPY | ST_DIRTY | (s) << 8)
 #define ISCOPY(v,s)	(((v) | ST_DIRTY) == COPYOF(s))
 #define SAMECOPY(v,o)	(((v) & ST_COPY) && ((v) | ST_DIRTY) == ((o) | ST_DIRTY))
-#define FUNOF(n)	(ST_FUN | (n) << 8)
-#define FN_C	240
-#define FN_ANY	255
 #define TYPE(x)	((x) & 3)
 typedef unsigned short State;
 
@@ -182,13 +177,14 @@ enum { EX_T1, EX_INTERP, EX_GUARD,
 
 typedef struct Stub { Snap from; int node, poll, tpc, item, pop; } Stub;
 
-/* facts about the value of a slot: bit i: a table with node size and offset 'nc'
-   (an inline cache) of the key 'key', its value of type 'ty' (layout i); or,
-   without 'key', with floats in its array part from the index to the limit
-   of the counted loop in slot 'nc' */
+/* facts about the value of a slot: bit i (layout i): a table with node size and
+   offset 'nc' (an inline cache) of the key 'key', its value of type 'ty'; or,
+   with 'ty' 0, a closure of the Proto, or the C function, 'key'; or, without
+   'key', a table with floats in its array part from the index to the limit of
+   the counted loop in slot 'nc' */
 typedef uint64_t Facts;
 #define MAXFACTS	64
-typedef struct Layout { uint32_t nc; int ty; const GCObject *key; } Layout;
+typedef struct Layout { uint32_t nc; int ty; const void *key; } Layout;
 
 typedef struct TNode {
   int pc, dirty, nsucc, reach;
@@ -375,7 +371,7 @@ static void wrslots (TR *R, int pc, int *lo, int *hi) {
     default: break;
   }
   if (n == 0) a = 0;  /* (A may be no slot) */
-  *lo = a; *hi = a + n;
+  *lo = a; *hi = (a < R->nr && a + n > R->nr) ? R->nr : a + n;
 }
 
 static const TValue *specdef (TR *R, int pc, int depth, int *ty);
@@ -392,7 +388,7 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
     if (op == OP_EXTRAARG || op == OP_MMBIN || op == OP_MMBINI ||
         op == OP_MMBINK) continue;
     wrslots(R, q, &lo, &hi);
-    if (s >= lo && s < hi && (s < R->nr || op == OP_SETUPVAL)) {
+    if (s >= lo && s < hi) {
       const TValue *v;
       if (op == OP_FORPREP) {  /* the loop's type: that of its start */
         v = specval(R, q, GETARG_A(R->code[q]), depth + 1, ty);
@@ -807,7 +803,6 @@ static int ant (TR *R) {
         if (inr(R, t[j])) changed |= addall(o, AIN(R, t[j]), R->ns);
       if (pl != P_BRIDGE) {
         wrslots(R, pc, &lo, &hi);
-        if (lo < R->nr && hi > R->nr) hi = R->nr;
         if (op == OP_FORLOOP || pl == P_INLINE) lo = hi = 0;
         changed |= addall(n, o, lo);
         if (hi < R->ns) changed |= addall(n + hi, o + hi, R->ns - hi);
@@ -1001,7 +996,7 @@ static int settled (const State *s, int k) {
     int f = s[SRC(v)];
     return (f & ST_REG) ? (TYPE(f) | ST_REG | (v & ST_DIRTY)) : TYPE(f);
   }
-  return (v & ST_FUN) ? 0 : v;
+  return v;
 }
 
 /* the state at the start of 'N' of a slot that has the states 'v' on an
@@ -1037,17 +1032,17 @@ static void merge (TR *R, int m, const State *s) {
   for (k = R->ns - 1; k >= 0; k--) {  /* (sources that are upvalues first) */
     int v = s[k], o = d[k], n, up = (k >= R->nr && k != ROOM(R));
     if ((v & (ST_REG | ST_DIRTY)) == ST_REG && !WANTS(A[k], TYPE(v)))
-      v = up ? FUNOF(FN_ANY) : TYPE(v);
+      v = up ? ST_OK : TYPE(v);
     if (N->dirty == 0) n = ((v & ST_REG) && nohoist(R, N->pc, k)) ? 0 : v;
     else if (v == o) n = o;
     else if (SAMECOPY(v, o)) n = v | o;
     else if (up && v && o)
       n = !((v | o) & ST_REG) || F[k] || ((v & o & ST_REG) &&
-          TYPE(v) != TYPE(o)) || nohoist(R, N->pc, k) ? FUNOF(FN_ANY)
+          TYPE(v) != TYPE(o)) || nohoist(R, N->pc, k) ? ST_OK
           : (v & ST_REG) ? v : o;
     else
       n = meet(R, N, k, settled(s, k), settled(d, k), A[k], &F[k]);
-    if (up && !(n & (ST_REG | ST_FUN))) n = 0;
+    if (up && !(n & (ST_REG | ST_OK))) n = 0;
     if ((n & ST_COPY) && SRC(n) >= R->nr && d[SRC(n)] == 0) n = 0;
     if (n != o) { d[k] = (State)n; changed = 1; }
   }
@@ -1095,7 +1090,7 @@ static void factsafter (TR *R) {
 }
 
 /* does the state 's' at a back-edge know more than node 'n', the loop's
-   start: values not stored yet, other types of numbers, functions, facts? */
+   start: values not stored yet, other types of numbers, facts? */
 static int knowsmore (TR *R, const State *s, int n) {
   const State *d = IN(R, n);
   const unsigned char *A = AIN(R, R->nodes[n].pc);
@@ -1104,7 +1099,6 @@ static int knowsmore (TR *R, const State *s, int n) {
     int x = TYPE(settled(d, k)), y = TYPE(settled(s, k));
     if (((s[k] & ST_DIRTY) && !(d[k] & ST_DIRTY)) ||
         ((A[k] & W_NUM) && x && y && x != y) ||
-        (s[k] != d[k] && (s[k] & ST_FUN)) ||
         (R->facts[k] & ~R->nodes[n].facts[k])) return 1;
   }
   return 0;
@@ -1149,7 +1143,7 @@ static int setreg (TR *R, int s, int ty, int dirty) {
   if (R->mode == M_EMIT) {
     int c = outreg(R, s, ty);
     if (c < 0) {
-      R->cur[s] = (State)(s < R->nr ? ty : FUNOF(FN_ANY));
+      R->cur[s] = (State)(s < R->nr ? ty : ST_OK);
       return -1;
     }
     R->creg[s] = (signed char)c;
@@ -1228,11 +1222,6 @@ static int killcopies (TR *R, int b) {
   return 1;
 }
 
-/* nothing is known of 'a' any more ('mut': but for a function) */
-static void forget (TR *R, int a, int mut) {
-  if (!(mut && (R->cur[a] & ST_FUN))) R->cur[a] = 0;
-}
-
 /* a store into an upvalue may change any other (two may be one variable) */
 static void forgetupv (TR *R) {
   int s;
@@ -1243,7 +1232,7 @@ static void forgetupv (TR *R) {
 /* slot 'a' gets any value, in memory */
 static int defmem (TR *R, int a) {
   if (!killcopies(R, a)) return 0;
-  forget(R, a, luaJ_mutated("t2.fun.store"));
+  R->cur[a] = 0;
   return 1;
 }
 
@@ -1279,25 +1268,23 @@ static int fixup (TR *R, int m) {
     int f = R->cur[s];
     if ((f & ST_REG) && !((d[s] & ST_REG) && TYPE(d[s]) == TYPE(f)) &&
         !luaJ_mutated("t2.edge.drop"))
-      R->cur[s] = (State)(s < R->nr ? TYPE(f) : FUNOF(FN_ANY));
+      R->cur[s] = (State)(s < R->nr ? TYPE(f) : ST_OK);
   }
   for (s = 0; s < R->ns; s++) {
     int f = R->cur[s], t = d[s];
     if (t == 0) { R->cur[s] = 0; continue; }
-    if (t == FUNOF(FN_ANY) && s >= R->nr) {
-      if (!(f & (ST_REG | ST_FUN)) &&
+    if (t == ST_OK) {
+      if (!(f & (ST_REG | ST_OK)) &&
           !guarditem(R, upvitem(R, JIT_ST_tr_upok, s), tpc, s, 1)) return 0;
       R->cur[s] = (State)t; continue;
     }
-    if ((t & (ST_COPY | ST_FUN)) || s == ROOM(R)) {
+    if ((t & ST_COPY) || s == ROOM(R)) {
       if (f != t) {  /* 'spill' made this node take another route than in
                         MARK, which does not give m this: m does without,
                         and all is emitted again.  (A copy keeps the type it
-                        was planned with; an upvalue still is no slot of the
-                        frame: its pending copies need that) */
+                        was planned with) */
         State *p = &R->insave[(size_t)m * (size_t)R->ns];
-        d[s] = (State)((t & ST_COPY) ? TYPE(p[SRC(t)]) :
-                       (s >= R->nr && s != ROOM(R)) ? FUNOF(FN_ANY) : 0);
+        d[s] = (State)((t & ST_COPY) ? TYPE(p[SRC(t)]) : 0);
         p[s] = d[s];
         R->weak = 1;
       }
@@ -1776,8 +1763,7 @@ static int bridge (TR *R, int pc) {
   int s, it = -1;
   for (s = 0; s < R->ns && !luaJ_mutated("t2.bridge.flush"); s++)
     if (!flush1(R, s)) return 0;
-  for (s = 0; s < R->ns; s++)
-    forget(R, s, luaJ_mutated("t2.fun.bridge") && s != ROOM(R));
+  memset(R->cur, 0, (size_t)R->ns * sizeof(State));
   if (!luaJ_mutated("t2.fact.bridge")) nofacts(R);
   if (R->mode == M_MARK) R->bridges += R->w;
   if (R->mode == M_EMIT) {
@@ -1851,7 +1837,7 @@ static int memop (TR *R, int pc) {
   if (GET_OPCODE(R->code[pc]) == OP_SETUPVAL && !killcopies(R, R->nr)) return 0;
   if (R->mode == M_EMIT) {
     w = newslow(R, pc, 0);
-    if (v >= 0 && !(R->cur[v] & (ST_REG | ST_FUN)) &&
+    if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK)) &&
         !luaJ_mutated("t2.tabup.ok")) {
       if ((it = upvitem(R, JIT_ST_tr_upok, v)) < 0) return 0;
       R->items[it].x0 = w;
@@ -1861,10 +1847,10 @@ static int memop (TR *R, int pc) {
     R->items[it].t1pc = pc;
     R->items[it].x0 = w;
   }
-  if (v >= 0 && !(R->cur[v] & (ST_REG | ST_FUN))) R->cur[v] = FUNOF(FN_ANY);
+  if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK))) R->cur[v] = ST_OK;
   for (k = 0; k < rw->nw; k++)
     for (s = rw->w[k].lo; s <= rw->w[k].hi && s < R->nr; s++)
-      forget(R, s, luaJ_mutated("t2.fun.store"));
+      R->cur[s] = 0;
   if (GET_OPCODE(R->code[pc]) == OP_SETUPVAL)
     forgetupv(R);
   if (GET_OPCODE(R->code[pc]) == OP_FORPREP) {
@@ -2003,7 +1989,7 @@ static int t1item (TR *R, int st, int pc, Ref w) {
 }
 
 /* the number of a layout, or MAXFACTS */
-static int layoutof (TR *R, uint32_t nc, const GCObject *key, int ty) {
+static int layoutof (TR *R, uint32_t nc, const void *key, int ty) {
   int i;
   for (i = 0; i < R->nlayout; i++)
     if (R->layout[i].nc == nc && R->layout[i].key == key &&
@@ -2031,7 +2017,7 @@ static int layoutchk (TR *R, int pc, int a, int t, uint32_t nc,
   int i = layoutof(R, nc, gcvalue(key), ty);
   if (hasfact(R, s, i)) return 1;
   for (k = 0; k < R->nlayout; k++)
-    sized |= (R->facts[s] >> k & 1) && R->layout[k].key != NULL &&
+    sized |= (R->facts[s] >> k & 1) && R->layout[k].key && R->layout[k].ty &&
              (R->layout[k].nc & 0xff) == (nc & 0xff);
   if (R->mode == M_EMIT) {
     it = t1item(R, stidx("tm_bk%c%c_%d", "ck"[sized], "?ift"[ty], t), pc, w);
@@ -2275,7 +2261,7 @@ static int lowgetupval (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), v = R->nr + GETARG_B(i), d = -1, ty, it;
   Ref w;
-  if (!(R->cur[v] & (ST_REG | ST_FUN))) {
+  if (!(R->cur[v] & (ST_REG | ST_OK))) {
     if ((ty = desttype(R, pc, a)) != 0) {
       w = newslow(R, pc, 1);
       d = setreg(R, v, ty, 0);
@@ -2285,13 +2271,13 @@ static int lowgetupval (TR *R, int pc) {
       }
     }
     else if (!(AOUT(R, pc)[a] & (W_NUM | W_TAB | W_FUN))) return memop(R, pc);
-    else R->cur[v] = FUNOF(FN_ANY);
+    else R->cur[v] = ST_OK;
     if (d < 0 && R->mode == M_EMIT) {  /* it stays where it is */
       R->cur[v] = 0;
       w = newslow(R, pc, 0);
       if ((it = upvitem(R, JIT_ST_tr_upok, v)) < 0) return 0;
       R->items[it].x0 = w;
-      R->cur[v] = FUNOF(FN_ANY);
+      R->cur[v] = ST_OK;
     }
   }
   return lowmove(R, pc, a, v);
@@ -2353,11 +2339,11 @@ static int room (TR *R, int mut) {
    store to the slot */
 static int lowinline (TR *R, int pc) {
   int x = R->inl[pc], a = GETARG_A(R->code[pc]), it, s = srcof(R, a);
-  int f = R->cur[s];
   Ctx *c = &R->ctx[x];
+  int i = layoutof(R, 0, c->p, 0);
   if (R->mode == M_MARK) R->gain += 6 * R->w;
   if (!R->cur[ROOM(R)] && !room(R, luaJ_mutated("t2.call.valid"))) return 0;
-  if (!(f & ST_FUN) || SRC(f) >= TR_MAXCTX || R->ctx[SRC(f)].p != c->p) {
+  if (!hasfact(R, s, i)) {
     int k = (s >= R->nr) ? a : memof(R, a);
     if (k < 0) return 0;
     if (R->mode == M_EMIT) {
@@ -2366,7 +2352,7 @@ static int lowinline (TR *R, int pc) {
       if (!guarditem(R, it, pc, a, 0)) return 0;
       R->items[it].pc0 = (uint64_t)(uintptr_t)c->p;
     }
-    R->cur[s] = (State)FUNOF(x);
+    newfact(R, s, i);
   }
   return fall(R, c->start);
 }
@@ -2439,7 +2425,7 @@ static int lowforloop (TR *R, int pc) {
 }
 
 static int lowmath (TR *R, int pc) {
-  int a = GETARG_A(R->code[pc]), d, it, rt, s, known, k = -1;
+  int a = GETARG_A(R->code[pc]), d, i, it, rt, s, known, k = -1;
   Ref w = ref(K_NEXT, 0);
   lua_CFunction fn = NULL;
   int m = mathop(R, pc, &fn);
@@ -2447,7 +2433,8 @@ static int lowmath (TR *R, int pc) {
   if (a + 2 < R->nr && (!flush1(R, a + 2) || !killcopies(R, a + 2))) return 0;
   if (!opreg(R, &b, a + 1, a)) return 0;
   s = srcof(R, a);
-  known = (R->cur[s] == FUNOF(FN_C + m));
+  i = layoutof(R, 0, (const void *)(uintptr_t)fn, 0);
+  known = hasfact(R, s, i);
   if (!known && (k = memof(R, a)) < 0) return 0;
   if (R->mode == M_EMIT) {
     w = newslow(R, pc, 0);
@@ -2463,7 +2450,7 @@ static int lowmath (TR *R, int pc) {
   }
   rt = (m == 1) ? TY_INT : (m == 2) ? TY_FLT : b.ty;
   if (a + 2 < R->nr) R->cur[a + 2] = 0;
-  R->cur[s] = (State)FUNOF(FN_C + m);
+  newfact(R, s, i);
   if (!def(R, a, rt, &d)) return 0;
   if (R->mode == M_EMIT) {
     if (m == 1 && b.ty == TY_FLT) {
@@ -2737,7 +2724,7 @@ static void spill (TR *R) {
     for (s = 0; s < R->ns; s++)
       if ((IN(R, n)[s] & ST_REG) && R->wcol[webfind(R, WIN(R, n, s))] < 0)
         IN(R, n)[s] = (State)(s < R->nr ? TYPE(IN(R, n)[s])
-                                        : FUNOF(FN_ANY));
+                                        : ST_OK);
 }
 
 static void useSnap (TR *R, const Snap *s) {
@@ -3244,8 +3231,8 @@ static void debuglist (TR *R) {
             R->plan[N->pc], R->weight[N->pc - R->h], N->item);
     for (s = 0; s < R->ns; s++) {
       int v = IN(R, n)[s];
-      if (v & (ST_COPY | ST_FUN))
-        fprintf(stderr, " %d%c%d", s, v & ST_COPY ? '=' : 'F', SRC(v));
+      if (v & ST_COPY) fprintf(stderr, " %d=%d", s, SRC(v));
+      else if (v == ST_OK) fprintf(stderr, " %d:ok", s);
       else if (v) fprintf(stderr, " %d:%c%s%d", s, "?ift"[TYPE(v)],
                      (v & ST_DIRTY) ? "*" : (v & ST_REG) ? "" : "m",
                      (v & ST_REG) ? R->wcol[webfind(R, WIN(R, n, s))] : 0);
