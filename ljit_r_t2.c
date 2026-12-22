@@ -32,14 +32,6 @@
 LUAJ_HELPER void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r)
                                   LUAJ_COLD;
 
-/* process-wide statistics */
-static struct {
-  unsigned long ncand, ncompiled, nrejected, nentry, ndeopt;
-  unsigned long ninlcomp, ninlent;  /* regions with an inlined body: compiled,
-                                       entries */
-  char lastreject[64];
-} t2stats;
-
 
 /*
 ** {======================================================
@@ -77,7 +69,7 @@ static JitT2Ref *addcand (JitT2Proto *tp, int head, int end) {
   JitT2Ref *r = &tp->r[tp->n++];
   r->head = head; r->end = end;
   r->owner = tp; r->state = T2S_NEW;
-  t2stats.ncand++;
+  luaJ_t2_stats(tp->js)->ncand++;
   return r;
 }
 
@@ -180,16 +172,18 @@ static void freedeps (JitT2Ref *r) {
 ** frame.  Never throws, allocates no Lua memory, runs no Lua code.
 */
 void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r) {
+  JitT2Stats *t;
   if (G(L)->jit == NULL || ++r->nhot < luaJ_threshold(L)) return NULL;
+  t = luaJ_t2_stats(G(L)->jit);
   r->state = T2S_OFF;
   if (!luaJ_tr_compile(L, ci, r)) {
-    t2stats.nrejected++;
-    snprintf(t2stats.lastreject, sizeof(t2stats.lastreject), "%s", r->why);
+    t->nrejected++;
+    snprintf(t->lastreject, sizeof(t->lastreject), "%s", r->why);
     luaJ_t2_unprobe(r);
     return NULL;
   }
-  t2stats.ncompiled++;
-  t2stats.ninlcomp += (r->deps != NULL);
+  t->ncompiled++;
+  t->ninlcomp += (r->deps != NULL);
   r->state = T2S_ON;
   return r->entry;
 }
@@ -197,13 +191,14 @@ void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r) {
 
 void luaJ_t2_free (struct JitState *js, void *t2) {
   JitT2Proto *tp = (JitT2Proto *)t2;
+  JitT2Stats *t = luaJ_t2_stats(js);
   int i;
   if (tp == NULL) return;
   for (i = 0; i < tp->n; i++) {
     JitT2Ref *r = &tp->r[i];
-    t2stats.nentry += r->nentry;
-    t2stats.ndeopt += r->ndeopt;
-    if (r->deps != NULL) t2stats.ninlent += r->nentry;
+    t->nentry += r->nentry;
+    t->ndeopt += r->ndeopt;
+    if (r->deps != NULL) t->ninlent += r->nentry;
     if (luaJ_loopsf != NULL && tp->loopid > 0)  /* (bench/census.sh) */
       fprintf(luaJ_loopsf, "T %d %d %d %d %u 0 0 0 %u %s %d R:0:0\n",
               tp->loopid, r->head, r->end, r->state, r->nentry, r->ndeopt,
@@ -217,13 +212,13 @@ void luaJ_t2_free (struct JitState *js, void *t2) {
 }
 
 
-void luaJ_t2_printstats (void) {
+void luaJ_t2_printstats (const JitT2Stats *t) {
   fprintf(stderr, "[jit] tier2: candidates %lu, compiled %lu, rejected %lu"
           " (last: %s); entries %lu; deopts %lu; "
           "inlined: compiled %lu, entries %lu\n",
-          t2stats.ncand, t2stats.ncompiled, t2stats.nrejected,
-          t2stats.lastreject[0] ? t2stats.lastreject : "-",
-          t2stats.nentry, t2stats.ndeopt, t2stats.ninlcomp, t2stats.ninlent);
+          t->ncand, t->ncompiled, t->nrejected,
+          t->lastreject[0] ? t->lastreject : "-",
+          t->nentry, t->ndeopt, t->ninlcomp, t->ninlent);
 }
 
 #endif

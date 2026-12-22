@@ -105,6 +105,14 @@ struct JitCtx;
 
 #define T2_FUNC	__attribute__((visibility("hidden"))) extern
 
+/* statistics of a state */
+typedef struct JitT2Stats {
+  unsigned long ncand, ncompiled, nrejected, nentry, ndeopt;
+  unsigned long ninlcomp, ninlent;  /* regions with an inlined body: compiled,
+                                       entries */
+  char lastreject[64];
+} JitT2Stats;
+
 /* ljit_r_tr.c, for ljit_r_t2.c */
 T2_FUNC int luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r);
 T2_FUNC void luaJ_tr_free (struct JitState *js, JitT2Ref *r);
@@ -116,10 +124,11 @@ T2_FUNC int luaJ_t2_adddep (lua_State *L, JitT2Ref *r, Proto *p);
 T2_FUNC void *luaJ_t2_select (struct JitCtx *J);
 T2_FUNC uint64_t luaJ_t2_ref (void *t2, int pc);
 T2_FUNC void luaJ_t2_free (struct JitState *js, void *t2);
-T2_FUNC void luaJ_t2_printstats (void);
+T2_FUNC void luaJ_t2_printstats (const JitT2Stats *t);
 T2_FUNC void luaJ_t2_depsfree (void *deps);
 /* ljit.c, for tier 2 */
 T2_FUNC FILE *luaJ_loopsf;
+T2_FUNC JitT2Stats *luaJ_t2_stats (struct JitState *js);
 T2_FUNC void luaJ_t2_unprobe (JitT2Ref *r);
 T2_FUNC void **luaJ_t2_depsof (lua_State *L, Proto *p);
 

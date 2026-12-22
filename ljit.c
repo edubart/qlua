@@ -116,6 +116,7 @@ typedef struct JitState {
   unsigned long t2codebytes;       /* of them, tier-2 code */
   unsigned long countbytes;        /* of them, LUA_JIT_STATS count items */
   double t1time, t2time;           /* seconds compiling (stats only) */
+  JitT2Stats t2;
   unsigned long *sthot, *stcold;  /* LUA_JIT_STATS=2: per stencil, entries
                                      and entries into its cold part */
 } JitState;
@@ -151,6 +152,9 @@ typedef struct JitProto {
 ** Statistics only: nothing changes when the variable is unset.
 */
 FILE *luaJ_loopsf = NULL;
+
+
+JitT2Stats *luaJ_t2_stats (JitState *js) { return &js->t2; }
 
 
 static int envint (const char *name, int def) {
@@ -320,7 +324,7 @@ void luaJ_closestate (lua_State *L) {
   int i;
   if (js == NULL) return;
   if (js->stats) {
-    printstats(js); luaJ_t2_printstats();
+    printstats(js); luaJ_t2_printstats(&js->t2);
   }
   for (i = 0; i < NCLASSES; i++) {
     FreeBlock *b, *nb;

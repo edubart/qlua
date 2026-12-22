@@ -76,8 +76,8 @@ LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);
 #define TY_NUM	4	/* guess: a number, sometimes INT and sometimes FLT */
 #define ST_REG	4
 #define ST_DIRTY	8
-#define ST_NUM	16	/* state: INT or FLT, in memory (two types where paths
-			   meet) */
+#define ST_NUM	16	/* state: in memory, INT or FLT as far as known (two
+			   types where paths meet): a guess, its use checks */
 #define ST_COPY	32	/* state: has the value of slot (or upvalue) SRC; dirty:
 			   not copied yet */
 #define ST_FUN	64	/* state, in memory: number SRC is a context: a closure
@@ -228,6 +228,7 @@ typedef struct TR {
   int h, e, nb;
   int nr, ns;          /* frame slots; and with the upvalues after them */
   StkId base; LClosure *cl;
+  TValue specbuf[8];              /* 'specdef': an array's value */
   unsigned char *antin, *antout;  /* [nb][ns] */
   unsigned char *plan;            /* [nb] */
   unsigned *weight;               /* [nb] */
@@ -254,6 +255,7 @@ typedef struct TR {
   unsigned long gain, bridges, total;
   void *mem;                      /* chunks to free, linked */
   char *top; size_t left;         /* free space of the last one */
+  const State *insave;            /* the in-states before 'spill' */
   const char *why;
 } TR;
 
@@ -402,47 +404,33 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
   return frameval(R, s);
 }
 
-static const TValue *tabget (const TValue *t, const TValue *k) {
+/* t[k], 'k' a short string, through tables in '__index' */
+static const TValue *tabget (TR *R, const TValue *t, const TValue *k) {
   int lvl;
   for (lvl = 0; lvl < 3 && t != NULL && ttistable(t); lvl++) {
-    Table *h = hvalue(t), *mt = h->metatable;
-    int i;
-    if (ttisinteger(k)) {
-      lua_Unsigned u = l_castS2U(ivalue(k)) - 1u;
-      if (u < h->asize) return NULL;  /* (see tabelem) */
-    }
-    if (!isdummy(h))
-      for (i = 0; i < (int)sizenode(h); i++) {
-        const TValue *gv = gval(gnode(h, i));
-        if (!isempty(gv) && ttisshrstring(k) && keyisshrstr(gnode(h, i)) &&
-            keystrval(gnode(h, i)) == tsvalue(k))
-          return gv;
-      }
-    if (mt == NULL) return NULL;
-    t = NULL;
-    for (i = 0; i < (int)sizenode(mt); i++)
-      if (keyisshrstr(gnode(mt, i)) &&
-          strcmp(getstr(keystrval(gnode(mt, i))), "__index") == 0)
-        t = gval(gnode(mt, i));
+    Table *mt = hvalue(t)->metatable;
+    const TValue *v = luaH_Hgetshortstr(hvalue(t), tsvalue(k));
+    if (!isempty(v)) return v;
+    t = mt ? luaH_Hgetshortstr(mt, G(R->L)->tmname[TM_INDEX]) : NULL;
   }
   return NULL;
 }
 
+#define MAXSAMPLE	64
+/* t[k], or another value of the array */
 static const TValue *arrval (const TValue *t, lua_Integer k, TValue *buf) {
   Table *h;
   if (t == NULL || !ttistable(t)) return NULL;
   h = hvalue(t);
   if (l_castS2U(k) - 1u >= h->asize) {
-    for (k = 1; k <= (lua_Integer)h->asize; k++)
-      if (!tagisempty(*getArrTag(h, k - 1))) break;
-    if (k > (lua_Integer)h->asize) return NULL;
+    int n = h->asize < MAXSAMPLE ? (int)h->asize : MAXSAMPLE;
+    for (k = 1; k <= n && tagisempty(*getArrTag(h, k - 1)); k++) ;
+    if (k > n) return NULL;
   }
   if (tagisempty(*getArrTag(h, k - 1))) return NULL;
   farr2val(h, k - 1, *getArrTag(h, k - 1), buf);
   return buf;
 }
-
-static TValue specbuf[8];
 
 /* the value the instruction at 'pc' probably defines (its R[A]) */
 static const TValue *specdef (TR *R, int pc, int depth, int *ty) {
@@ -455,19 +443,19 @@ static const TValue *specdef (TR *R, int pc, int depth, int *ty) {
     case OP_MOVE: return specval(R, pc, GETARG_B(i), depth, ty);
     case OP_GETUPVAL: return CT(R, pc)->cl->upvals[GETARG_B(i)]->v.p;
     case OP_GETTABUP:
-      return tabget(CT(R, pc)->cl->upvals[GETARG_B(i)]->v.p, &KT(R, pc)[GETARG_C(i)]);
+      return tabget(R, CT(R, pc)->cl->upvals[GETARG_B(i)]->v.p, &KT(R, pc)[GETARG_C(i)]);
     case OP_SELF: case OP_GETFIELD:
       t = specval(R, pc, GETARG_B(i), depth, &d);
-      return tabget(t, &KT(R, pc)[GETARG_C(i)]);
+      return tabget(R, t, &KT(R, pc)[GETARG_C(i)]);
     case OP_GETI:
       t = specval(R, pc, GETARG_B(i), depth, &d);
-      return arrval(t, GETARG_C(i), &specbuf[depth]);
+      return arrval(t, GETARG_C(i), &R->specbuf[depth]);
     case OP_GETTABLE:
       t = specval(R, pc, GETARG_B(i), depth, &d);
       k = specval(R, pc, GETARG_C(i), depth, &d);
-      if (k != NULL && ttisshrstring(k)) return tabget(t, k);
+      if (k != NULL && ttisshrstring(k)) return tabget(R, t, k);
       return arrval(t, (k != NULL && ttisinteger(k)) ? ivalue(k) : 1,
-                    &specbuf[depth]);
+                    &R->specbuf[depth]);
     case OP_LOADI: case OP_LEN: *ty = TY_INT; return NULL;
     case OP_LOADF: *ty = TY_FLT; return NULL;
     case OP_LOADK: return &KT(R, pc)[GETARG_Bx(i)];
@@ -1142,6 +1130,7 @@ static int setreg (TR *R, int s, int ty, int dirty) {
       R->cur[s] = (State)(s < R->nr ? ty : FUNOF(FN_ANY));
       return -1;
     }
+    lua_assert(TYPE(OUT(R, R->n)[s]) == ty);  /* (its register's class) */
     R->creg[s] = (signed char)c;
   }
   R->cur[s] = (State)(ty | ST_REG | (dirty ? ST_DIRTY : 0));
@@ -1255,10 +1244,17 @@ static int fixup (TR *R, int m) {
     if ((R->cur[s] & (ST_DIRTY | ST_COPY)) == ST_DIRTY &&
         !((d[s] & ST_DIRTY) && TYPE(d[s]) == TYPE(R->cur[s])))
       if (!flush1(R, s)) return 0;
+  for (s = 0; s < ROOM(R); s++) {  /* registers that do not stay: a load
+                                  below may take them, and a guard fail */
+    int f = R->cur[s];
+    if ((f & ST_REG) && !((d[s] & ST_REG) && TYPE(d[s]) == TYPE(f)) &&
+        !luaJ_mutated("t2.edge.drop"))
+      R->cur[s] = (State)(s < R->nr ? TYPE(f) : FUNOF(FN_ANY));
+  }
   for (s = 0; s < R->ns; s++) {
     int f = R->cur[s], t = d[s];
     if (t == 0) { R->cur[s] = 0; continue; }
-    if (t == ST_NUM) { R->cur[s] = ST_NUM; continue; }  /* (true) */
+    if (t == ST_NUM) { R->cur[s] = ST_NUM; continue; }
     if (t == FUNOF(FN_ANY) && s >= R->nr) {
       if (!(f & (ST_REG | ST_FUN))) {
         Ref g = guardx(R, tpc, tpc, s, 1);
@@ -1460,6 +1456,16 @@ static int memof (TR *R, int s) {
   return s;
 }
 
+/* the type of slot 's', or that of the upvalue 's' of this instruction that
+   found no register: the code after it was planned with that type */
+static int typeof_ (TR *R, int s) {
+  int c = R->cur[s];
+  if (R->mode == M_EMIT && c == FUNOF(FN_ANY) && s >= R->nr &&
+      !luaJ_mutated("t2.spill.type"))
+    c = R->insave[(size_t)R->n * (size_t)R->ns + (size_t)s];
+  return TYPE(c);
+}
+
 /* slot 'a' as a number of type 'ty' (0: guess) for this instruction;
    'dst': the slot the instruction defines, or -1 */
 static int opreg (TR *R, Opnd *o, int a, int dst) {
@@ -1470,6 +1476,7 @@ static int opreg (TR *R, Opnd *o, int a, int dst) {
     countuse(R, s);
     return 1;
   }
+  if (ty == TY_UNK) ty = typeof_(R, s);
   if (ty == TY_UNK) ty = guess(R, R->pc, a);
   if (ty == TY_ANY) return fail(R, "operand");
   o->ty = ty;
@@ -1689,14 +1696,7 @@ static int rwof (TR *R, int pc, RW *rw) {
     case OP_SETTABUP: if (!k) RD(c); break;
     case OP_SETTABLE: RD(a); RD(b); if (!k) RD(c); break;
     case OP_SETI: RD(a); if (!k) RD(c); break;
-    case OP_SETFIELD: {  /* (may write the slot at its function's ci->top,
-                            T_CITOP: in an inlined one, a slot of a caller) */
-      Ctx *x = CT(R, pc);
-      int top = x->off + x->p->maxstacksize;
-      RD(a); if (!k) RD(c);
-      if (top < R->nr && !luaJ_mutated("t2.rw.top")) { WR(top); RD(top); }
-      break;
-    }
+    case OP_SETFIELD: RD(a); if (!k) RD(c); break;
     case OP_EQ: case OP_LT: case OP_LE: RD(a); RD(b); break;
     case OP_EQK: case OP_EQI: case OP_LTI: case OP_LEI: case OP_GTI:
     case OP_GEI: case OP_TEST: RD(a); break;
@@ -1788,6 +1788,17 @@ static int t1edges (TR *R, int pc, int it, int w, int bridge) {
   return fall(R, next);
 }
 
+/* the slot at its function's ci->top, when the stencil may write it
+   (T_CITOP): with inlined code around, one of the region; or -1 */
+static int topslot (TR *R, int pc, int st) {
+  const JitStencil *s = luaJ_stencil(R->L, st);
+  int k, top = CT(R, pc)->off + CT(R, pc)->p->maxstacksize;
+  for (k = 0; k < s->nrel; k++)
+    if (s->rel[k].target == JIT_T_HOLE && s->rel[k].id == JIT_HOLE_FSIZE)
+      return (top < R->nr && !luaJ_mutated("t2.rw.top")) ? top : -1;
+  return -1;
+}
+
 /* after a bridge: canonical memory, nothing known */
 static int bridge (TR *R, int pc) {
   int s, it = -1;
@@ -1830,11 +1841,20 @@ static void bake (TR *R, int it, uint32_t nc, const TValue *key) {
   i->pc0 = (uint64_t)(uintptr_t)gcvalue(key);
 }
 
-/* a register-preserving copy of tier 1's code */
+/* the upvalue whose table the instruction gets or sets, or -1 */
+static int tabup (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  return GET_OPCODE(i) == OP_GETTABUP ? R->nr + GETARG_B(i) :
+         GET_OPCODE(i) == OP_SETTABUP ? R->nr + GETARG_A(i) : -1;
+}
+
+/* a register-preserving copy of tier 1's code.  (An upvalue that is a slot
+   of the running frame may be out of date: the bridge) */
 static int memop (TR *R, int pc) {
   RW rw_, *rw = &rw_;
-  int k, s, it = -1, w = -1, st = tmst(R, pc);
+  int k, s, it = -1, w = -1, st = tmst(R, pc), v = tabup(R, pc);
   if (st < 0 || !rwof(R, pc, rw)) return bridge(R, pc);
+  if ((k = topslot(R, pc, st)) >= 0) { RD(k); WR(k); }
   for (k = 0; k < rw->nr; k++)
     for (s = rw->r[k].lo; s <= rw->r[k].hi && s < R->ns; s++)
       if (!flush1(R, s)) return 0;
@@ -1843,10 +1863,17 @@ static int memop (TR *R, int pc) {
       if (!killcopies(R, s)) return 0;
   if (GET_OPCODE(R->code[pc]) == OP_SETUPVAL && !killcopies(R, R->nr)) return 0;
   if (R->mode == M_EMIT) {
-    if ((w = newslow(R, pc, 0)) < 0 || (it = newitem(R, st)) < 0) return 0;
+    if ((w = newslow(R, pc, 0)) < 0) return 0;
+    if (v >= 0 && !(R->cur[v] & (ST_REG | ST_FUN)) &&
+        !luaJ_mutated("t2.tabup.ok")) {
+      if ((it = upvitem(R, JIT_ST_tr_upok, v)) < 0) return 0;
+      R->items[it].x0 = ref(K_SLOW, w);
+    }
+    if ((it = newitem(R, st)) < 0) return 0;
     R->items[it].t1pc = pc;
     R->items[it].x0 = ref(K_SLOW, w);
   }
+  if (v >= 0 && !(R->cur[v] & (ST_REG | ST_FUN))) R->cur[v] = FUNOF(FN_ANY);
   for (k = 0; k < rw->nw; k++)
     for (s = rw->w[k].lo; s <= rw->w[k].hi && s < R->nr; s++)
       forget(R, s, luaJ_mutated("t2.fun.store"));
@@ -1967,8 +1994,8 @@ static int compare (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
 
 /* the type an operand has or would be guessed to have */
 static int peekn (TR *R, int s) {
-  int c = R->cur[srcof(R, s)];
-  return TYPE(c) ? TYPE(c) : c == ST_NUM ? TY_NUM : guessn(R, R->pc, s);
+  int c = R->cur[srcof(R, s)], ty = typeof_(R, srcof(R, s));
+  return ty ? ty : c == ST_NUM ? TY_NUM : guessn(R, R->pc, s);
 }
 static int peek (TR *R, int s) {
   int ty = peekn(R, s);
@@ -2265,9 +2292,10 @@ static int lowsetupval (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), v = R->nr + GETARG_B(i), w = -1, d, ty;
   Opnd x;
+  if (!killcopies(R, R->nr)) return 0;  /* (first: 'a' may be one) */
   if (!inreg(R, a) || TYPE(R->cur[srcof(R, a)]) == TY_TAB)
     return memop(R, pc);
-  if (!killcopies(R, R->nr) || !regopnd(R, &x, a)) return 0;
+  regopnd(R, &x, a);
   ty = x.ty;
   if (R->mode == M_EMIT &&
       ((w = newslow(R, pc, 0)) < 0 ||
@@ -3082,7 +3110,7 @@ static void inlinecalls (TR *R, int lo, int hi, int depth);
 static int tryinline (TR *R, int pc, int depth) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), c = GETARG_C(i), ty, k, x, d;
-  int svn = R->vn, sctx = R->nctx, off = a + 1, self = 0;
+  int svn = R->vn, sctx = R->nctx, snr = R->nr, off = a + 1, self = 0;
   const TValue *v;
   LClosure *cl;
   Proto *q;
@@ -3140,6 +3168,7 @@ static int tryinline (TR *R, int pc, int depth) {
     else R->code[vp] = CREATE_ABCk(OP_MOVE, a, GETARG_A(o) + off, 0, 0);
   }
   R->inl[pc] = (short)x;
+  if (R->nr < off + q->maxstacksize) R->nr = off + q->maxstacksize;
   inlinecalls(R, X->start, X->start + X->n - 1, depth + 1);
   /* reachable code: no bridges, which would make the frame real */
   reach[0] = 1;
@@ -3161,13 +3190,12 @@ static int tryinline (TR *R, int pc, int depth) {
     }
   } while (d);
   free(reach);
-  if (R->nr < off + q->maxstacksize) R->nr = off + q->maxstacksize;
   return 1;
  no:
   free(reach);
   R->inl[pc] = 0;
   while (R->nctx > sctx) free(R->ctx[--R->nctx].pi);
-  R->vn = svn;
+  R->vn = svn; R->nr = snr;
   return 0;
 }
 
@@ -3275,6 +3303,7 @@ int luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   save = (State *)tmemraw(R, (size_t)R->nnodes * ns * sizeof(State));
   if (save == NULL) goto done;
   savein(R, save, 0);
+  R->insave = save;
   for (tries = 0; tries < 3; tries++) {
     savein(R, save, 1);  /* (undo 'spill') */
     if (!color(R)) goto done;
