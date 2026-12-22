@@ -670,6 +670,17 @@ static int branchtarget (const Proto *p, int pc) {
 }
 
 
+/* the tier-2 candidate whose back-edge goes through TARGET of item 'it'
+   (a compare's: through its JMP), or -1 */
+static int probeof (Comp *C, const Item *it) {
+  int pc = it->pc;
+  if (C->probe == NULL || it->st == JIT_ST_t2_probe) return -1;
+  if (it->role == I_OOL) pc--;
+  else if (it->role != I_MAIN || iscmp(GET_OPCODE(C->J.code[pc]))) return -1;
+  return (C->probe[pc] >= 0 && pc < C->J.sizecode - 1) ? pc : -1;
+}
+
+
 /* reference of code hole 'h' of item 'it' as (kind, pc) */
 static int coderef (Comp *C, const Item *it, int h, int *rpc) {
   const Proto *p = C->J.p;
@@ -694,9 +705,13 @@ static int coderef (Comp *C, const Item *it, int h, int *rpc) {
     *rpc = pc;
     return R_PC;
   }
-  if (it->role == I_MAIN && C->probe != NULL && C->probe[pc] >= 0 &&
-      h == JIT_HOLE_TARGET) {
-    *rpc = pc;  /* tier-2 candidate back-edge */
+  if (it->role == I_MAIN && h == JIT_HOLE_TARGET && iscmp(GET_OPCODE(i)) &&
+      branchtarget(p, pc) <= pc) {
+    *rpc = pc + 1;  /* a backward jump: its own stencil polls the trap */
+    return R_PC;
+  }
+  if (h == JIT_HOLE_TARGET && (t = probeof(C, it)) >= 0) {
+    *rpc = t;
     return R_PROBE;
   }
   switch (h) {
@@ -857,8 +872,7 @@ static int strippable (Comp *C, int it) {
   int kind, t;
   if (s->tail_hole < 0 || it + 1 >= C->nitems)
     return 0;
-  if (C->probe != NULL && C->probe[C->items[it].pc] >= 0 &&
-      C->items[it].role == I_MAIN)
+  if (probeof(C, &C->items[it]) >= 0)
     return 0;  /* (its TARGET jumps are patched later: keep them all) */
   kind = coderef(C, &C->items[it], s->tail_hole, &t);
   return resolve(C, it, kind, t) == it + 1;
@@ -976,9 +990,9 @@ static void dumpcode (Comp *C, JitProto *jp, size_t codesize) {
 
 /*
 ** Tier-2 probes: the back-edge of each region candidate keeps its tier-1
-** stencil, but its TARGET holes resolve to an out-of-line t2_probe item
-** of the same pc (whose own TARGET is the loop head), which enters (or
-** compiles) the region; when tier 2 gives the loop up, luaJ_t2_unprobe
+** stencil, but its TARGET holes (a compare: those of its JMP) resolve to
+** an out-of-line t2_probe item of the candidate's last pc (whose own
+** TARGET is the loop head), which enters (or compiles) the region; when tier 2 gives the loop up, luaJ_t2_unprobe
 ** patches those holes to the loop head.
 */
 static int t2probes (Comp *C) {
@@ -1003,11 +1017,11 @@ static void t2probed (Comp *C, JitProto *jp) {
   int it, i;
   for (it = 0; it < C->nitems; it++) {
     const Item *item = &C->items[it];
-    int pc = item->pc, t, kind;
+    int pc, t, kind;
     JitT2Probe *pr;
-    if (item->role == I_ENTRY) pc = C->J.sizecode - 1;
-    else if (item->role != I_MAIN || pc == C->J.sizecode - 1) continue;
-    if (C->probe[pc] < 0) continue;
+    if (item->role != I_ENTRY) pc = probeof(C, item);
+    else pc = C->probe[C->J.sizecode - 1] >= 0 ? C->J.sizecode - 1 : -1;
+    if (pc < 0) continue;
     for (i = 0; i < tp->n; i++)
       if (tp->r[i].end == pc) break;
     if (i == tp->n) continue;

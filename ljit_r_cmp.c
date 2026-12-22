@@ -5,8 +5,7 @@
 **
 ** Owns: EQ, LT, LE, EQK, EQI, LTI, LEI, GTI, GEI, TEST, TESTSET.
 ** Each consumes the following JMP: SKIP = pc+2, TARGET = the JMP's
-** target, CONT = pc+1 (the JMP's standalone out-of-line stencil); use
-** variants __k0/__k1 so that the fall-through is always SKIP.
+** target, CONT = pc+1 (the JMP's standalone out-of-line stencil).
 */
 
 #define ljit_r_cmp_c
@@ -26,17 +25,13 @@
 #include "ljit_stencils.h"
 
 
-/*
-** Stencil for the instruction at 'pc' (an opcode this family owns), or
-** JIT_ST_NONE for the default 'jit_st_<OPNAME>' (or the exit stub).
-*/
-#define V4(n)	{ JIT_ST_##n##__k0, JIT_ST_##n##__k1,  \
-		  JIT_ST_##n##__k0b, JIT_ST_##n##__k1b }
+/* variants by the k bit */
+#define V2(n)	{ JIT_ST_##n##__k0, JIT_ST_##n##__k1 }
 
-static const short st_cmp[][4] = {
-  V4(EQ), V4(LT), V4(LE), V4(EQI), V4(LTI), V4(LEI), V4(GTI), V4(GEI),
-  V4(TEST), V4(TESTSET),
-  V4(EQK_i), V4(EQK_s), V4(EQK_t), V4(EQK_g)
+static const short st_cmp[][2] = {
+  V2(EQ), V2(LT), V2(LE), V2(EQI), V2(LTI), V2(LEI), V2(GTI), V2(GEI),
+  V2(TEST), V2(TESTSET),
+  V2(EQK_i), V2(EQK_s), V2(EQK_t), V2(EQK_g)
 };
 
 enum { S_EQ, S_LT, S_LE, S_EQI, S_LTI, S_LEI, S_GTI, S_GEI, S_TEST,
@@ -64,16 +59,11 @@ static int eqkkind (JitCtx *J, Instruction i) {
 /*
 ** Stencil for the instruction at 'pc' (an opcode this family owns), or
 ** JIT_ST_NONE for the default 'jit_st_<OPNAME>' (or the exit stub).
-** The variant bakes in the k bit and whether the fused JMP at pc+1
-** (checked by the core's 'validate') jumps backward.
+** (The core's 'validate' checked the JMP at pc+1.)
 */
 int luaJ_select_cmp (JitCtx *J, int pc) {
   Instruction i = luaJ_instr(J, pc);
-  Instruction jmp;
-  int s, v;
-  if (pc + 1 >= J->sizecode) return JIT_ST_NONE;
-  jmp = luaJ_instr(J, pc + 1);
-  if (GET_OPCODE(jmp) != OP_JMP) return JIT_ST_NONE;
+  int s;
   switch (GET_OPCODE(i)) {
     case OP_EQ: s = S_EQ; break;
     case OP_LT: s = S_LT; break;
@@ -88,10 +78,7 @@ int luaJ_select_cmp (JitCtx *J, int pc) {
     case OP_TESTSET: s = S_TESTSET; break;
     default: return JIT_ST_NONE;
   }
-  v = getarg(i, POS_k, 1);
-  if (getarg(jmp, POS_sJ, SIZE_sJ) - OFFSET_sJ < 0)
-    v += 2;
-  return st_cmp[s][v];
+  return st_cmp[s][getarg(i, POS_k, 1)];
 }
 
 #endif

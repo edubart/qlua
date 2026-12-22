@@ -1761,7 +1761,7 @@ static int t1edges (TR *R, int pc, int it, int w, int bridge) {
     case OP_LFALSESKIP: next = pc + 2; break;
     default:
       if (iscmp) {
-        if (!branch(R, tt, 0, &target)) return 0;
+        if (!branch(R, tt, tt <= pc, &target)) return 0;
         next = pc + 2;
       }
       else {
