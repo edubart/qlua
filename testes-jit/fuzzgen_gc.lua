@@ -15,8 +15,12 @@
 -- Each object has a check (field 'tag' made from 'id'): V(o) verifies it, so
 -- that an object freed too early shows without a sanitizer.
 -- In builds with the test library (T) the programs also put the collector
--- into each of its states and call T.checkmemory, which verifies the
+-- into each of its states, make allocations fail once (an emergency
+-- collection) and call T.checkmemory, which verifies the
 -- invariants of colors and ages, after stores (GCFUZZ_T=0: not).
+-- In builds with HARDMEMTESTS (a full collection wherever the collector may
+-- run) GCFUZZ_HARD=1 lets the collector run in exact programs too: then
+-- finalizers run in the middle of loops at every allocation, always the same.
 -- Deterministic per seed.  With stock: fuzz.sh --gen gc --stock --seeds 1..2000.
 -- With the test library: fuzz.sh --gen gc --lua .build/ltests/lua --mode thr0
 -- (reference: the same binary with LUA_JIT=0).
@@ -34,7 +38,8 @@ local setmetatable, getmetatable, cg, unpack = setmetatable, getmetatable, colle
 local out, nout = {}, 0
 local function O(x)
   if type(x) == "table" or type(x) == "function" or type(x) == "thread" then x = type(x) end
-  nout = nout + 1; if nout < 4000 then out[nout] = tostring(x) end
+  local s = tostring(x)  -- (may run a finalizer that comes here too, or fail)
+  local n = nout + 1; if n < 4000 then out[n] = s end; nout = n
 end
 local N = 0              -- objects made
 local function mk(i) N = N + 1; return {id = i, tag = "o" .. i, sub = {i}} end
@@ -60,9 +65,14 @@ local function gcst(n)   -- the collector to its state number n
   if T and not EXACT and not busy and kind == "incremental" then T.gcstate(STATES[n % 8 + 1]) else cg("step", n % 3) end
 end
 local function chk() NC = NC + 1; if T and not busy and NC % 5 == 0 and NC < 500 then T.checkmemory() end end
+-- the next allocation fails once: an emergency collection inside it
+local fail = T and T.allocfailnext or function() end
 local function count(t) local n = 0; for _ in next, t do n = n + 1 end return n end
 local function E(f, ...)
-  local ok, m = pcall(f, ...)
+  local ok, m
+  if SEED % 3 == 0 then  -- in a new thread: a small stack, which the collector shrinks again
+    ok, m = coroutine.wrap(function(...) return pcall(f, ...) end)(...)
+  else ok, m = pcall(f, ...) end
   if not ok then
     m = tostring(m)
     if m:find("CORRUPT") then print(m); os.exit(3) end
@@ -90,7 +100,7 @@ local function reset()
   for i = 13, #arr do arr[i] = nil end
 end
 reset()
-if EXACT then cg("stop") else cg("param", "pause", 100 + SEED % 50); cg("param", "stepmul", 50 + SEED % 400) end
+if EXACT then if not os.getenv("GCFUZZ_HARD") then cg("stop") end else cg("param", "pause", 100 + SEED % 50); cg("param", "stepmul", 50 + SEED % 400) end
 ]=])
 
 local SV = {"t1", "t2", "t3", "u1", "objs[i % 12 + 1]", "arr[i % 12 + 1]"}
@@ -115,13 +125,25 @@ local FINS = {
   "coroutine.wrap(function() local function d(n) if n > 0 then return 1 + d(n - 1) end return 0 end; d(50) end)()",
   "error('CAUGHT')",
 }
+-- changes that show in the output (exact programs: finalizers run at known points)
+if EXACT then for _, f in ipairs{
+  "leaf = function(x) return x * 3 + o.id end", "leaf = function(x) return x * 0.5 end", "leaf = math.abs",
+  "leaf2 = function(p) return p.id - o.id end", "cls.m = function(p, k) return p.id * k end", "cls.m = function(p, k) return k + 0.25 end",
+  "cls.c = o.id", "cls.c = 0.5", "fa[nfin % 12 + 1] = nfin", "fa[nfin % 12 + 1] = -0.75", "arr[nfin % 12 + 1] = mkf(o.id + 50)",
+  "arr[nfin % 12 + 1].x = nfin", "arr[2].y = 2.5", "u2 = u2 + 0.5", "u3 = nfin", "u1 = o.id", "u2 = nfin", "t1 = mkf(o.id)", "t2 = o; t2.x = 1",
+  "setmetatable(objs[nfin % 12 + 1], {__index = {m = function(p, k) return -k end, c = 1}})", "for j = 13, 40 do arr[j] = mkf(j) end",
+  "for j = 1, 20 do objs[nfin % 12 + 1]['f' .. j] = j end", "objs[nfin % 12 + 1].c = o.id", "t3 = setmetatable(mk(o.id), {__index = function(_, k) return k end, __newindex = function(t, k, v) rawset(t, k, v) end})",
+  "getmetatable(wv).__mode = 'k'", "for _, f in next, fs do pcall(debug.setupvalue, f, 1, mk(o.id)) end", "debug.setlocal(2, 1, nfin)", "debug.setlocal(3, 2, 0.5)", "debug.setlocal(2, 3, o)", "debug.setlocal(3, 7, nfin)", "debug.setlocal(2, 8, o.id)", "debug.setlocal(2, 9, 0.25)",
+  "fs[1], fs[2], fs[3] = fs[2], fs[3], fs[1]", "u1 = o; o.sub[2] = u1",
+} do FINS[#FINS + 1] = f; FINS[#FINS + 1] = f end end
 -- lua_upvaluejoin in generational mode: not both in one program.  Lua 5.5.1
 -- has a bug there: the barrier marks the upvalue and its value, which stays
 -- "new"; stored into an old table it then needs no barrier, and is freed.
 local JOIN = EXACT or seed % 4 == 0
+local BOTH = os.getenv("GCFUZZ_JOIN")  -- (both all the same)
 
-local gcs = EXACT and {"cg()", "cg(); cg()", "if i % 3 == 0 then cg() end", "if i % 5 == 0 then cg('generational'); cg(); cg('incremental'); cg() end", "cg('collect')"}
-  or {"cg('step', 0)", "cg('step', 1)", "cg('step', 200)", "if i % 4 == 0 then cg() end", "gcst(i)", "gcst(i + 3)", "gcst(i * 7)", "chk()",
+local gcs = EXACT and {"cg()", "cg(); cg()", "fail()", "fail()", "if i % 3 == 0 then cg() end", "if i % 5 == 0 then cg('generational'); cg(); cg('incremental'); cg() end", "cg('collect')"}
+  or {"cg('step', 0)", "cg('step', 1)", "cg('step', 200)", "if i % 4 == 0 then cg() end", "gcst(i)", "gcst(i + 3)", "gcst(i * 7)", "chk()", "fail()", "fail()",
       "if i % 6 == 0 then mode('generational') end", "if i % 7 == 0 then mode('incremental') end",
       "if i % 5 == 0 then cg('stop') elseif i % 5 == 2 then cg('restart') end", "cg('param', 'minormul', i % 30 + 1)", "cg('param', 'pause', 100 + i)",
       "cg('param', 'stepsize', i % 5)", "cg('count')", "O(cg('isrunning') ~= nil)"}
@@ -216,8 +238,8 @@ for k = 1, nf do
   print(F("local function f%d(it)\n  %s  for i = it, it + %d do", k, pre, R(3, 8)))
   for _ = 1, R(per // 2 + 1, per) do
     local s = pick(stmts)()
-    if s:find("upvaluejoin") and not JOIN then s = "u1 = mk(i)" end
-    if not EXACT and JOIN then s = s:gsub("mode%('generational'%)", "cg('step', 9)") end
+    if s:find("upvaluejoin") and not JOIN and not BOTH then s = "u1 = mk(i)" end
+    if not EXACT and JOIN and not BOTH then s = s:gsub("mode%('generational'%)", "cg('step', 9)") end
     if R(6) == 1 then s = F("if i %% %d == 0 then %s end", R(2, 4), s) end
     if R(8) == 1 then s = s .. "; l1 = mk(i); l2 = l2 + 1; O(V(l1))" end
     if R(12) == 1 then s = s .. "; lf(mk(i)); O(V(l1))" end
@@ -240,3 +262,8 @@ busy = true
 print(nout, table.concat(out, " ", 1, math.min(nout, 3999)))
 if not EXACT then cg("restart") end
 ]])
+-- the functions again, compiled by now, from finalizers that lua_close runs
+print("CLOSE1 = setmetatable(mk(1), {__gc = function(o) V(o); nout = 0; out = {}")
+for k = 1, nf do print(F("  E(f%d, %d)", k, k)) end
+print("  if EXACT then print(nout, table.concat(out, ' ')) end end})")
+print("CLOSE2 = setmetatable(mk(2), {__gc = function(o) V(o); V(CLOSE1); for k = 1, 99 do V(u1); V(leaf2(o)) end end})")
