@@ -341,8 +341,9 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
     for (s = a; s < a + 3; s++) {
       know(K, S, S->L[1][s], TY_INT, 0); know(K, S, B[s], TY_INT, 0);
     }
-  if (op == OP_FORLOOP && vtype(S, B[a + 1]) == TY_INT)
-    for (s = a; s < a + 3; s += 2) know(K, S, S->L[2][s], TY_INT, 0);
+  if (op == OP_FORLOOP && vtype(S, B[a + 1]) == TY_INT)  /* the tags stay */
+    for (s = a; s < a + 3; s += 2)
+      if (vtype(S, B[s]) == TY_INT) know(K, S, S->L[2][s], TY_INT, 0);
 }
 
 /* one item: 'S' the state after it, 'J' when it jumps */

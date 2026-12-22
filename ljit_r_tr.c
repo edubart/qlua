@@ -1757,8 +1757,13 @@ static int memop (TR *R, int pc) {
   int s, lo, hi, m = regargs(i), a = GETARG_A(i), it = -1;
   int st = tmst(R, pc), v = tabup(R, pc);
   int top = CT(R, pc)->off + CT(R, pc)->p->maxstacksize;
-  int ints = op == OP_FORPREP ||  /* (the copy: integer loops only) */
-             (op == OP_FORLOOP && TYPE(R->cur[a + 1]) == TY_INT);
+  /* what stays an integer: FORPREP's copy is for integer loops only; with an
+     integer step FORLOOP leaves the tags of count and index as they are (the
+     index may be a float: debug.setlocal) */
+  int ints = op == OP_FORPREP ||
+             (op == OP_FORLOOP && TYPE(R->cur[a]) == TY_INT &&
+              TYPE(R->cur[a + 1]) == TY_INT &&
+              (TYPE(R->cur[a + 2]) == TY_INT || luaJ_mutated("t2.for.index")));
   Ref w = ref(K_NEXT, 0);
   if (st < 0) return bridge(R, pc);
   if (op >= OP_SETTABUP && op <= OP_SETFIELD && !luaJ_mutated("t2.fact.tmset"))
