@@ -1,6 +1,6 @@
 -- regions: a write to a global keeps the registers (tm_SETTABUP); the value
 -- comes from its slot, where a register has to be stored first (point
--- t2.rw.setup)
+-- t2.rw.get)
 total, last, count = 0, 0, 0
 local a = {}
 for i = 1, 32 do a[i] = i * 3 % 17 end

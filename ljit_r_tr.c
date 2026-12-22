@@ -591,6 +591,7 @@ static int tmst (TR *R, int pc) {
   if (R->ctxof[pc] > 0 && (op == OP_GETUPVAL || op == OP_SETUPVAL ||
                            op == OP_GETTABUP || op == OP_SETTABUP))
     return -1;  /* (they use the running closure) */
+  if (op == OP_CALL && GETARG_B(R->code[pc]) == 0) return -1;
   if (op == OP_LEN && R->loop[pc] < 0)
     return -1;  /* (outside inner loops: the bridge leaves these the registers) */
   return stidx("tm_%s", luaJ_stencilname(PI(R, pc)->st));
@@ -1627,59 +1628,6 @@ static int iop (TR *R, const char *op, int d, const Opnd *o) {
 ** =======================================================
 */
 
-/* slots a memory operation reads (or may leave unchanged on some path)
-   and those it writes, as ranges */
-typedef struct RW { int nr, nw; struct { int lo, hi; } r[4], w[4]; } RW;
-#define RD(x)	(rw->r[rw->nr].lo = rw->r[rw->nr].hi = (x), rw->nr++)
-#define WR(x)	(rw->w[rw->nw].lo = rw->w[rw->nw].hi = (x), rw->nw++)
-
-static int rwof (TR *R, int pc, RW *rw) {
-  Instruction i = R->code[pc];
-  OpCode op = GET_OPCODE(i);
-  int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B),
-      c = getarg(i, POS_C, SIZE_C), k = getarg(i, POS_k, 1);
-  rw->nr = rw->nw = 0;
-  switch (op) {
-    case OP_MOVE: case OP_NOT: case OP_LEN: case OP_UNM:
-    case OP_GETI: case OP_GETFIELD:
-    case OP_ADDI: case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_DIVK:
-      RD(b); WR(a); break;
-    case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV:
-      RD(b); RD(c); WR(a); break;
-    case OP_GETTABLE:  /* (table and key may be pending copies) */
-      if (!luaJ_mutated("t2.rw.get")) { RD(b); RD(c); }
-      WR(a); break;
-    case OP_SELF: RD(b); WR(a); WR(a + 1); break;
-    case OP_LOADI: case OP_LOADF: case OP_LOADK: case OP_LOADKX:
-    case OP_LOADFALSE: case OP_LOADTRUE: case OP_LFALSESKIP:
-    case OP_GETUPVAL: case OP_GETTABUP:
-      WR(a); break;
-    case OP_LOADNIL: WR(a); rw->w[0].hi = a + b; break;
-    case OP_SETUPVAL: RD(a); break;
-    case OP_SETTABUP: if (!k && !luaJ_mutated("t2.rw.setup")) RD(c); break;
-    case OP_SETTABLE: RD(a); RD(b); if (!k) RD(c); break;
-    case OP_SETI: RD(a); if (!k) RD(c); break;
-    case OP_SETFIELD: RD(a); if (!k) RD(c); break;
-    case OP_EQ: case OP_LT: case OP_LE: RD(a); RD(b); break;
-    case OP_EQK: case OP_EQI: case OP_LTI: case OP_LEI: case OP_GTI:
-    case OP_GEI: case OP_TEST: RD(a); break;
-    case OP_TESTSET: RD(a); RD(b); WR(a); break;
-    case OP_FORPREP: case OP_FORLOOP:
-      RD(a); rw->r[0].hi = a + 2; WR(a); rw->w[0].hi = a + 2; break;
-    case OP_TFORLOOP: RD(a + 3); break;
-    case OP_CALL:  /* (a builtin with fixed arguments: its result, and the
-                      push of the C function above the arguments) */
-      if (b == 0) return 0;
-      RD(a); rw->r[0].hi = a + b - 1; WR(a); WR(a + b); WR(a + b + 1);
-      if (luaJ_mutated("t2.rw.call")) break;
-      if (a + b < R->nr) RD(a + b);  /* (some write neither: keep them) */
-      if (a + b + 1 < R->nr) RD(a + b + 1);
-      break;
-    default: return 0;
-  }
-  return 1;
-}
-
 /* the slow path of the instruction at 'pc' from the current state (EMIT);
    'load': a load of a value of known type */
 static Ref newslow (TR *R, int pc, int load) {
@@ -1745,6 +1693,23 @@ static int t1edges (TR *R, int pc, int it, Ref w, int bridge) {
   }
   if (next < 0) { R->pop = 0; return 1; }
   return fall(R, next);
+}
+
+/* which of A, B, C are registers of the frame */
+static int regargs (Instruction i) {
+  OpCode op = GET_OPCODE(i);
+  int m = 1;
+  if (op == OP_JMP || op == OP_EXTRAARG || op == OP_SETTABUP) m = 0;
+  if ((op >= OP_ADDI && op <= OP_SHR) || op == OP_MOVE ||
+      op == OP_GETTABLE || op == OP_GETI || op == OP_GETFIELD ||
+      op == OP_SELF || op == OP_UNM || op == OP_BNOT || op == OP_NOT ||
+      op == OP_LEN ||
+      op == OP_EQ || op == OP_LT || op == OP_LE || op == OP_TESTSET ||
+      op == OP_MMBIN || op == OP_SETTABLE) m |= 2;
+  if ((op >= OP_ADD && op <= OP_SHR) || op == OP_GETTABLE) m |= 4;
+  if ((op == OP_SETTABLE || op == OP_SETI || op == OP_SETFIELD ||
+       op == OP_SETTABUP) && !GETARG_k(i)) m |= 4;
+  return m;
 }
 
 /* the slot at its function's ci->top, when the stencil may write it
@@ -1820,21 +1785,31 @@ static int tabup (TR *R, int pc) {
 /* a register-preserving copy of tier 1's code, or the bridge.  (An upvalue
    that is a slot of the running frame may be out of date: the bridge) */
 static int memop (TR *R, int pc) {
-  RW rw_, *rw = &rw_;
-  int k, s, it = -1, st = tmst(R, pc), v = tabup(R, pc);
+  Instruction i = R->code[pc];
+  OpCode op = GET_OPCODE(i);
+  int s, lo, hi, m = regargs(i), a = GETARG_A(i), it = -1;
+  int st = tmst(R, pc), v = tabup(R, pc), top;
   Ref w = ref(K_NEXT, 0);
-  if (st < 0 || !rwof(R, pc, rw)) return bridge(R, pc);
-  if ((k = topslot(R, pc, st)) >= 0) { RD(k); WR(k); R->facts[k] = 0; }
-  if (GET_OPCODE(R->code[pc]) >= OP_SETTABUP &&
-      GET_OPCODE(R->code[pc]) <= OP_SETFIELD && !luaJ_mutated("t2.fact.tmset"))
+  if (st < 0) return bridge(R, pc);
+  if (op >= OP_SETTABUP && op <= OP_SETFIELD && !luaJ_mutated("t2.fact.tmset"))
     nofacts(R);
-  for (k = 0; k < rw->nr; k++)
-    for (s = rw->r[k].lo; s <= rw->r[k].hi && s < R->ns; s++)
+  wrslots(R, pc, &lo, &hi);
+  if ((top = topslot(R, pc, st)) >= 0) {
+    if (!flush1(R, top) || !killcopies(R, top)) return 0;
+    R->cur[top] = 0; R->facts[top] = 0;
+  }
+  /* to the slots: operands, and what it may leave as it is on some path */
+  if (op == OP_CALL || op == OP_FORPREP || op == OP_FORLOOP || op == OP_TESTSET) {
+    for (s = lo; s < hi && !luaJ_mutated("t2.rw.call"); s++)
       if (!flush1(R, s)) return 0;
-  for (k = 0; k < rw->nw; k++)
-    for (s = rw->w[k].lo; s <= rw->w[k].hi && s < R->nr; s++)
-      if (!killcopies(R, s)) return 0;
-  if (GET_OPCODE(R->code[pc]) == OP_SETUPVAL && !killcopies(R, R->nr)) return 0;
+  }
+  else if ((m & 1) && !testAMode(op) && !flush1(R, a)) return 0;
+  if (!luaJ_mutated("t2.rw.get") &&
+      (((m & 2) && !flush1(R, GETARG_B(i))) ||
+       ((m & 4) && !flush1(R, GETARG_C(i))))) return 0;
+  for (s = lo; s < hi && s < R->nr; s++)
+    if (!killcopies(R, s)) return 0;
+  if (op == OP_SETUPVAL && !killcopies(R, R->nr)) return 0;
   if (R->mode == M_EMIT) {
     w = newslow(R, pc, 0);
     if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK)) &&
@@ -1842,21 +1817,16 @@ static int memop (TR *R, int pc) {
       if ((it = upvitem(R, JIT_ST_tr_upok, v)) < 0) return 0;
       R->items[it].x0 = w;
     }
-    if (GET_OPCODE(R->code[pc]) == OP_CALL && !builtinci(R, pc, w)) return 0;
+    if (op == OP_CALL && !builtinci(R, pc, w)) return 0;
     if ((it = newitem(R, st)) < 0) return 0;
     R->items[it].t1pc = pc;
     R->items[it].x0 = w;
   }
   if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK))) R->cur[v] = ST_OK;
-  for (k = 0; k < rw->nw; k++)
-    for (s = rw->w[k].lo; s <= rw->w[k].hi && s < R->nr; s++)
-      R->cur[s] = 0;
-  if (GET_OPCODE(R->code[pc]) == OP_SETUPVAL)
-    forgetupv(R);
-  if (GET_OPCODE(R->code[pc]) == OP_FORPREP) {
-    int a = GETARG_A(R->code[pc]);  /* (the copy: integer loops only) */
+  for (s = lo; s < hi && s < R->nr; s++) R->cur[s] = 0;
+  if (op == OP_SETUPVAL) forgetupv(R);
+  if (op == OP_FORPREP)  /* (the copy: integer loops only) */
     R->cur[a] = R->cur[a + 1] = R->cur[a + 2] = TY_INT;
-  }
   return t1edges(R, pc, it, w, 0);
 }
 
@@ -2886,23 +2856,6 @@ static Ref *holeref (Item *item, int h) {
     case JIT_HOLE_POST: return &item->post;
     default: return NULL;
   }
-}
-
-/* which of A, B, C are registers of the frame */
-static int regargs (Instruction i) {
-  OpCode op = GET_OPCODE(i);
-  int m = 1;
-  if (op == OP_JMP || op == OP_EXTRAARG || op == OP_SETTABUP) m = 0;
-  if ((op >= OP_ADDI && op <= OP_SHR) || op == OP_MOVE ||
-      op == OP_GETTABLE || op == OP_GETI || op == OP_GETFIELD ||
-      op == OP_SELF || op == OP_UNM || op == OP_BNOT || op == OP_NOT ||
-      op == OP_LEN ||
-      op == OP_EQ || op == OP_LT || op == OP_LE || op == OP_TESTSET ||
-      op == OP_MMBIN || op == OP_SETTABLE) m |= 2;
-  if ((op >= OP_ADD && op <= OP_SHR) || op == OP_GETTABLE) m |= 4;
-  if ((op == OP_SETTABLE || op == OP_SETI || op == OP_SETFIELD ||
-       op == OP_SETTABUP) && !GETARG_k(i)) m |= 4;
-  return m;
 }
 
 static uint64_t t1hole (TR *R, Item *it, int h) {

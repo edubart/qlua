@@ -233,7 +233,6 @@ JIT_STENCIL(TFORCALL) {
   }
   JIT_NEXT();
 }
-#endif
 
 
 /* OP_TFORLOOP: back-edge to TARGET = pc + 1 - Bx while R[A+3] ~= nil */
@@ -244,3 +243,4 @@ JIT_STENCIL(TFORLOOP) {
   }
   JIT_NEXT();
 }
+#endif

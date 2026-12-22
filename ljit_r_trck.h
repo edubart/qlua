@@ -303,21 +303,26 @@ static void ckcis (Ck *K, CkSt *S) {
   ck(K->R->ctxof[K->pc] == 0 || S->cis == K->pc + 1, "no CallInfo checked", 0);
 }
 
-static void cktm (Ck *K, CkSt *S, CkSt *J) {
+static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
   Instruction i = K->R->code[K->pc];
   OpCode op = GET_OPCODE(i);
-  int m = regargs(i), a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), s, hi = a;
+  int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), s, hi = a;
   const Val *B = S->L[0];
+  const JitStencil *st = luaJ_stencil(K->R->L, t->st);
 #define USE(x)	ck(S->mem[x] == B[x], "operand not in its slot", x)
   if (op == OP_CALL) ckcis(K, S);
   if (op == OP_CALL)  /* (and what the C function's frame may leave) */
     hi = a + b + 1 < K->R->nr ? a + b + 1 : K->R->nr - 1;
   else if (op == OP_FORPREP || op == OP_FORLOOP) hi = a + 2;
-  else if (op == OP_TFORLOOP) { a += 3; hi = a; }
-  else if (testAMode(op) || !(m & 1)) hi = -1;
+  else if (testAMode(op) || op == OP_SETTABUP) hi = -1;
   for (s = a; s <= hi; s++) USE(s);
-  if (m & 2) USE(b);
-  if (m & 4) USE(getarg(i, POS_C, SIZE_C));
+  for (s = 0; s < st->nrel && op != OP_CALL; s++) {  /* the slots B and C */
+    int h = st->rel[s].id, x;
+    if (st->rel[s].target != JIT_T_HOLE ||
+        (h != JIT_HOLE_RB && h != JIT_HOLE_RC)) continue;
+    x = (int)(t1hole(K->R, t, h) / sizeof(StackValue));
+    USE(x);
+  }
   if (op == OP_GETUPVAL) USE(K->R->nr + b);
   if (op == OP_GETUPVAL || op == OP_SETUPVAL) S->out[K->R->nr + b] = 1;
   if (op == OP_GETTABUP || op == OP_SETTABUP)
@@ -367,7 +372,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   p = strrchr(nm, '_') + 1;  /* the last register, and the one before it */
   for (q = p - 1; q > nm && q[-1] != '_'; q--) ;
   l = ckty(nm[3]);  /* (of t2_i.., t2_f..) */
-  if (IS("tm_") && nm[3] >= 'A' && nm[3] <= 'Z') cktm(K, S, J);
+  if (IS("tm_") && nm[3] >= 'A' && nm[3] <= 'Z') cktm(K, S, J, t);
   else if (IS("tr_push")) S->base += rb;
   else if (IS("tr_pop")) S->base -= rb;
   else if (IS("exit") || IS("t2_jmp") || IS("t2_count") || IS("t2_poll") ||
