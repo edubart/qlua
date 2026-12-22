@@ -132,6 +132,8 @@ LTO_LDFLAGS= -flto=auto
 # ljit.c declares the functions that stencils call as data under their
 # assembler names, which LTO rejects as conflicting declarations.
 ljit.o: override CFLAGS+= -fno-lto
+# The tier-2 compiler runs once per region: small rather than fast.
+ljit_r_tr.o: override CFLAGS+= -Os
 endif
 endif
 
