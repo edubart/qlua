@@ -383,6 +383,16 @@ static void wrslots (TR *R, int pc, int *lo, int *hi) {
 
 static const TValue *specdef (TR *R, int pc, int depth, int *ty);
 
+/* a value of type 'ty' that 'pc' may load, is it just some number?  The last
+   version of a region, whose failures have nowhere to go, expects no load to
+   always give the same kind of number */
+static int anynum (TR *R, int pc, int ty) {
+  OpCode op = GET_OPCODE(R->code[pc]);
+  return R->last && (ty == TY_INT || ty == TY_FLT) &&
+         (op == OP_GETUPVAL || op == OP_GETI || op == OP_GETFIELD ||
+          op == OP_GETTABLE) && !luaJ_mutated("t2.ver.last");
+}
+
 /* the value slot 's' probably has when 'pc' runs, or NULL ('*ty': its
    type when only that is known) */
 static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
@@ -407,9 +417,10 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
         return specval(R, q, GETARG_B(R->code[q]), depth + 1, ty);
       if (findfb(R, q, s, 0) != NULL) {
         *ty = findfb(R, q, s, 0)->ty;  /* seen */
-        return NULL;
+        v = NULL;
       }
-      v = specdef(R, q, depth + 1, ty);
+      else v = specdef(R, q, depth + 1, ty);
+      if (anynum(R, q, *ty ? *ty : tagtype(v))) { *ty = TY_NUM; v = NULL; }
       if (v != NULL || *ty != TY_UNK) return v;
       break;
     }
@@ -551,14 +562,7 @@ static int guess (TR *R, int pc, int s) {
   return ty == TY_NUM ? TY_ANY : ty;
 }
 
-static int isload (OpCode op) {
-  return op == OP_GETUPVAL || op == OP_GETI || op == OP_GETFIELD ||
-         op == OP_GETTABLE;
-}
-
-/* expected type of the value the instruction at 'pc' puts in slot 'a'.  The
-   last version of a region, whose failures have nowhere to go, expects no
-   load to always give the same kind of number */
+/* expected type of the value the instruction at 'pc' puts in slot 'a'. */
 static int guessdef (TR *R, int pc, int a) {
   const TRFb *f = findfb(R, pc, a, 0);
   const TValue *v;
@@ -570,9 +574,7 @@ static int guessdef (TR *R, int pc, int a) {
     if (ty == TY_UNK && v == NULL && R->ctxof[pc] == 0)
       ty = tagtype(frameval(R, a));
   }
-  if (R->last && isload(GET_OPCODE(R->code[pc])) &&
-      (ty == TY_INT || ty == TY_FLT)) return TY_NUM;
-  return ty == TY_UNK ? TY_ANY : ty;
+  return ty == TY_UNK ? TY_ANY : anynum(R, pc, ty) ? TY_NUM : ty;
 }
 
 static int guesstab (TR *R, int pc, int s) {
@@ -3472,7 +3474,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   memset(R, 0, sizeof(*R));
   R->L = L; R->p = p; R->r = r;
   if ((R->v = newver(g, ty)) == NULL) return NULL;
-  R->at = g ? g->at : -1;
+  R->at = (g != NULL && !luaJ_mutated("t2.ver.entry")) ? g->at : -1;
   R->last = (r->nver == T2_MAXVER - 1);
   R->h = r->head; R->e = r->end;
   R->nr = p->maxstacksize;
@@ -3568,12 +3570,14 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   }
   else {
     R->v->next = r->ver; r->ver = R->v; r->nver++;
+    luaJ_t2_stats(G(L)->jit)->ncompiled++;
+    luaJ_t2_stats(G(L)->jit)->ninlcomp += (R->nctx > 1);
     to = R->xn > 0 ? code + R->items[R->xitem].off : R->at < 0 && g ? NULL : code;
     /* where the region is entered from now on.  A slot that has another
        type is a matter of this entry: the new version is one more choice,
        reached through its check.  But what a table gives changes from item
        to item, and a version that knows of two types does for both */
-    if (g == NULL || to == NULL || g->off >= 0 || R->v->nfb == g->v->nfb ||
+    if (g == NULL || to == NULL || g->off >= 0 ||
         4 * (uint64_t)g->n > 3 * (uint64_t)(r->nentry - g->n0))
       r->entry = code;
   }
@@ -3591,8 +3595,10 @@ static int loadtype (CallInfo *ci, const TRGuard *g) {
   StkId base = ci->func.p + 1 + g->off;
   const TValue *b = s2v(base + GETARG_B(i));
   TValue k, v;
+  if (luaJ_mutated("t2.peek.type")) return TY_UNK;
   switch (GET_OPCODE(i)) {
-    case OP_GETUPVAL:
+    case OP_GETUPVAL:  /* (of the region's closure: not when inlined) */
+      lua_assert(g->off == 0);
       return tagtype(clLvalue(s2v(ci->func.p))->upvals[GETARG_B(i)]->v.p);
     case OP_GETI: setivalue(&k, GETARG_C(i)); break;
     case OP_GETFIELD: k = g->p->k[GETARG_C(i)]; break;
@@ -3610,9 +3616,11 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   r->ndeopt++;
   if (g->n == 0) g->n0 = r->nentry;
   if (g->tried || ++g->n < luaJ_threshold(L) || g->n * 32 < r->nentry ||
-      r->state != T2S_ON || r->nver >= T2_MAXVER) return NULL;
+      r->state != T2S_ON || (r->nver >= T2_MAXVER &&
+                             !luaJ_mutated("t2.ver.cap"))) return NULL;
   g->tried = 1;
-  ty = g->hoist ? FB_NOHOIST - 1 + g->hoist : g->off >= 0 ? loadtype(ci, g) :
+  ty = (g->hoist && !luaJ_mutated("t2.fb.nohoist")) ? FB_NOHOIST - 1 + g->hoist :
+       g->off >= 0 ? loadtype(ci, g) :
        tagtype(g->fslot < g->nr ? s2v(ci->func.p + 1 + g->fslot)
                : clLvalue(s2v(ci->func.p))->upvals[g->fslot - g->nr]->v.p);
   if (g->off >= 0 && r->nver > 1 && (ty == TY_INT || ty == TY_FLT))
@@ -3622,14 +3630,6 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
             g->pc + 1, g->slot, g->hoist);
   g->to = luaJ_tr_compile(L, ci, r, g, ty ? ty : TY_ANY);
   return g->to;
-}
-
-/* a Proto inlined in 'r' died: no guard leads to its code any more */
-void luaJ_tr_unlink (JitT2Ref *r) {
-  TRVer *v;
-  TRGuard *g;
-  for (v = r->ver; v != NULL; v = v->next)
-    for (g = v->guards; g != NULL; g = g->next) g->to = NULL;
 }
 
 void luaJ_tr_free (struct JitState *js, JitT2Ref *r) {

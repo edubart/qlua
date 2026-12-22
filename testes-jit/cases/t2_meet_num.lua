@@ -3,7 +3,7 @@
 -- type is guarded.  On a third path that brings no number the state ends:
 -- a use that expects a number would fail there (point t2.meet.num).  Both
 -- are decisions, pinned below (decide.sh): without the state, 17 regions
--- decide: compiled 9, rejected 1
+-- decide: compiled 10, rejected 1
 local function weight (n)
   local s, t, u = 0.0, 0.0, 1.0
   for i = 1, n do

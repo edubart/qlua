@@ -143,7 +143,6 @@ void luaJ_t2_depsfree (void *deps) {
     next = d->pnext;
     if (!luaJ_mutated("t2.inl.inval")) {
       d->r->entry = NULL;
-      luaJ_tr_unlink(d->r);
       d->r->state = T2S_OFF;
       luaJ_t2_unprobe(d->r);
     }
@@ -183,8 +182,6 @@ void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r) {
     luaJ_t2_unprobe(r);
     return NULL;
   }
-  t->ncompiled++;
-  t->ninlcomp += (r->deps != NULL);
   r->state = T2S_ON;
   return r->entry;
 }

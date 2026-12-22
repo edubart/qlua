@@ -119,7 +119,6 @@ typedef struct JitT2Stats {
 struct TRGuard;
 T2_FUNC void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
                                const struct TRGuard *g, int ty);
-T2_FUNC void luaJ_tr_unlink (JitT2Ref *r);
 T2_FUNC void luaJ_tr_free (struct JitState *js, JitT2Ref *r);
 T2_FUNC void luaJ_tr_freeproto (JitT2Proto *tp);
 /* ljit_r_t2.c, for ljit_r_tr.c */

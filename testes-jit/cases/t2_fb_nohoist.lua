@@ -1,9 +1,9 @@
 -- tier 2: a type checked at the entry of a loop although only a rare path
--- needs it: when the check fails, the next region leaves it to that path
--- (point t2.fb.nohoist; pinned below, decide.sh).  Otherwise each new region
--- would fail in the same way, until there is none.  Here 'last' is an
+-- needs it: when the check fails, the next version leaves it to that path
+-- (point t2.fb.nohoist; pinned below, decide.sh).  Otherwise each new
+-- version would fail in the same way, until there are no more.  Here 'last' is an
 -- integer wherever the loop sets it, and nil before.
--- decide: deopts 2;
+-- decide: deopts 4;
 local function f(n)
   local s = 0
   local last
