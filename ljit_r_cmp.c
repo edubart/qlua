@@ -42,7 +42,7 @@ enum { S_EQ, S_LT, S_LE, S_EQI, S_LTI, S_LEI, S_GTI, S_GEI, S_TEST,
 static int eqkkind (JitCtx *J, Instruction i) {
   int b = getarg(i, POS_B, SIZE_B);
   const TValue *k;
-  if (b >= J->p->sizek || luaJ_isoff(J->L, JIT_OFF(EQK))) return S_EQKg;
+  if (b >= J->p->sizek) return S_EQKg;
   k = luaJ_k(J, b);
   switch (ttypetag(k)) {
     case LUA_VNUMINT: {

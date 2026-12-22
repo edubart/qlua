@@ -89,9 +89,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
 #define CALL_FASTOK	1
 #endif
 
-#define CALL_BODY(b0)	CALL_BODY_(b0, 0)
-
-#define CALL_BODY_(b0,self)  \
+#define CALL_BODY(b0)  \
   StkId ra = JIT_RA;  \
   TValue *f = s2v(ra);  \
   StkId top = (b0) ? L->top.p : (StkId)((char *)ra + JIT_U32(RB));  \
@@ -103,9 +101,10 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
   ci->u.l.jitret = JIT_ADDR(POST);  \
   if (CALL_FASTOK && jit_likely(ttisLclosure(f))) {  \
     Proto *p;  \
-    if ((self) && clLvalue(f) == clLvalue(s2v(base - 1))) {  \
-      /* self call: the callee is this very prototype (compiled, this  \
-         code), so its frame size is FSIZE and its prologue is ENTRY */  \
+    if (!(b0) && clLvalue(f) == clLvalue(s2v(base - 1))) {  \
+      /* self call (the function value is the running closure): the callee  \
+         is this very prototype (compiled, this code), so its frame size is  \
+         FSIZE and its prologue is ENTRY; nothing is read from the Proto */  \
       CallInfo *nci = ci->next;  \
       if (jit_likely(nci != NULL &&  \
           ((char *)top + JIT_U32(FSIZE) < (char *)L->stack_last.p ||  \
@@ -145,17 +144,6 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
 
 JIT_STENCIL(CALL) {
   CALL_BODY(0)
-}
-
-
-/*
-** CALL that may call its own prototype (fixed B, checked by the
-** selector): when the function value is the running closure (the value
-** at base - 1), precall needs nothing from the callee's Proto and the
-** jump goes straight to this code's prologue.
-*/
-JIT_STENCIL(CALL__self) {
-  CALL_BODY_(0, 1)
 }
 
 

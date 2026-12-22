@@ -84,8 +84,6 @@ local function err (n)
 end
 print("err", pcall(err, 20000))
 
--- (revived in round R7: the back-edge counting is in, switch
--- -DJIT_ABL_NOCONDBACK)
 -- locals of the body used in the condition, captured by closures: the
 -- loop closes them on every repetition (CLOSE before the back jump)
 local function upv (n, cap)

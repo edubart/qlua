@@ -1,8 +1,6 @@
 -- Integer keys in the HASH part read by GETTABLE/GETI and overwritten by
 -- SETTABLE/SETI: sparse keys, float/int shared chains, removed and absent
--- keys with __index/__newindex.  Every result is printed.  (The inline
--- hash-part path 'hashint', reverted in round R2, is back since round R7:
--- switch -DJIT_ABL_NOHASHINT.)
+-- keys with __index/__newindex.  Every result is printed.
 local fbits = string.unpack("<i8", string.pack("<d", 2.5))
 
 local log = {}

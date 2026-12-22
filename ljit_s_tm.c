@@ -170,15 +170,15 @@ JIT_STENCIL(aset##t##_##d##_##ks) {  \
 JIT_STENCIL(agetm_##ks) {  \
   StkId ra = JIT_RA;  \
   TValue *rb = JIT_vRB;  \
-  T_ARRGET_(rb, K, s2v(ra))  \
+  T_ARRGET(rb, K, s2v(ra))  \
   T_SLOW() }  \
 JIT_STENCIL(asetm_##ks) {  \
   StkId ra = JIT_RA;  \
-  T_ARRSET_(s2v(ra), K, JIT_vRC)  \
+  T_ARRSET(s2v(ra), K, JIT_vRC)  \
   T_SLOW() }  \
 JIT_STENCIL(asetk_##ks) {  \
   StkId ra = JIT_RA;  \
-  T_ARRSET_(s2v(ra), K, (const TValue *)JIT_U64(PC0))  \
+  T_ARRSET(s2v(ra), K, (const TValue *)JIT_U64(PC0))  \
   T_SLOW() }
 #define ACC(d,ks,K)  \
   AGET(i, I, d, i, LUA_VNUMINT, ks, K) AGET(t, I, d, i, ctb(LUA_VTABLE), ks, K)  \
@@ -200,11 +200,11 @@ JIT_STENCIL(psetk_##ks##_##t) {  \
 JIT_STENCIL(pgetm_##ks##_##t) {  \
   StkId ra = JIT_RA;  \
   TM_TV(tv, t)  \
-  T_ARRGET_(&tv, K, s2v(ra))  \
+  T_ARRGET(&tv, K, s2v(ra))  \
   T_SLOW() }  \
 JIT_STENCIL(psetm_##ks##_##t) {  \
   TM_TV(tv, t)  \
-  T_ARRSET_(&tv, K, JIT_vRC)  \
+  T_ARRSET(&tv, K, JIT_vRC)  \
   T_SLOW() }
 
 /*

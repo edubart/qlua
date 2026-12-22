@@ -133,7 +133,6 @@ JIT_STENCIL(TFORPREP) {
 ** move the stack, run hooks or yield (finishOp resumes at the TFORLOOP,
 ** savedpc = PC1).  Then CONT = the TFORLOOP.
 */
-#if !defined(JIT_ABL_NOITER)
 /*
 ** The iterator of 'ipairs' ('ipairsaux' of lbaselib.c, recognized by
 ** its address) computed inline when the real call would neither run a
@@ -195,9 +194,6 @@ LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
     }  \
   }  \
  slow:
-#else
-#define TFORCALL_IPAIRS
-#endif
 
 /*
 ** OP_TFORCALL: 'ProtectNT(luaD_call(...))', then lvm.c goes to the

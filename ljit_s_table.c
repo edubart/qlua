@@ -101,11 +101,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci,
 #define T_CMAXOFF	(1u << 24)
 #define T_CENC(off,lsz)	(((uint32_t)(off) << 8) | (uint32_t)(lsz))
 #define T_CNODE(h,c)	((Node *)((char *)(h)->node + ((c) >> 8)))
-#if !defined(JIT_ABL_NONCACHE)
 #define T_CVALID(h,c)	((lu_byte)(c) == (h)->lsizenode)
-#else  /* ablation build (bench/ablate.sh): no per-site cache hits */
-#define T_CVALID(h,c)	((void)(h), (void)(c), 0)
-#endif
 
 /*
 ** 'cache2', when 'way2', is a second way: tables of one site often come
@@ -263,9 +259,6 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
       setnilvalue(res);  /* result is nil */
       return 1;
     }
-#if defined(JIT_ABL_NOCLASS)  /* ablation build: no inline class idiom */
-    return 0;
-#endif
     {
       TString *ename = G(L)->tmname[TM_INDEX];
       Table *c;
@@ -336,9 +329,6 @@ int t_selfstr (lua_State *L, const TString *key, int hk, TValue *res) {
   const TValue *slot;
   uint32_t c1;
   Node *n1;
-#if defined(JIT_ABL_NOSTRSELF)  /* ablation build: no inline string SELF */
-  return 0;
-#endif
   if (jit_unlikely(mt == NULL) && !JIT_MUTATED("t1.strself.nomt"))
     return 0;  /* no metatable: an error */
   c1 = *T_CACHE1;
@@ -396,11 +386,6 @@ int t_selfstr (lua_State *L, const TString *key, int hk, TValue *res) {
 ** key with an integer value never gets here (the generic path
 ** normalizes it, luaV_flttointns).
 */
-#if !defined(JIT_ABL_NOHASHINT)
-#define T_HASHINTON	1
-#else  /* ablation build (bench/ablate.sh): no inline hash-part int keys */
-#define T_HASHINTON	0
-#endif
 static inline __attribute__((always_inline))
 TValue *t_hgetint (const Table *h, lua_Integer key) {
   lua_Unsigned ui = l_castS2U(key);
@@ -437,7 +422,7 @@ int t_arrsetok (const Table *h, Value *arr, lua_Unsigned u) {
          (h->metatable->flags & (1u << TM_NEWINDEX));
 }
 
-#define T_ARRGET_(t,key,res)  \
+#define T_ARRGET(t,key,res)  \
   if (jit_likely(ttistable(t))) {  \
     Table *h_ = hvalue(t);  \
     lua_Integer k_ = (key);  \
@@ -464,7 +449,7 @@ int t_arrsetok (const Table *h, Value *arr, lua_Unsigned u) {
         JIT_NEXT();  \
       }  \
     }  \
-    else if (T_HASHINTON) {  /* the hash part: getintfromhash */  \
+    else {  /* the hash part: getintfromhash */  \
       const TValue *hs_ = t_hgetint(h_, k_);  \
       TValue *res_ = (res);  \
       if (jit_likely(hs_ != NULL) && (jit_likely(!isempty(hs_)) ||  \
@@ -479,7 +464,7 @@ int t_arrsetok (const Table *h, Value *arr, lua_Unsigned u) {
     }  \
   }
 
-#define T_ARRSET_(t,key,val)  \
+#define T_ARRSET(t,key,val)  \
   if (jit_likely(ttistable(t))) {  \
     Table *h_ = hvalue(t);  \
     lua_Integer k_ = (key);  \
@@ -498,7 +483,7 @@ int t_arrsetok (const Table *h, Value *arr, lua_Unsigned u) {
         T_BARRIERNEXT(h_, vt_, vv_)  \
       }  \
     }  \
-    else if (T_HASHINTON) {  \
+    else {  \
       /* the hash part: luaH_psetint's 'finishnodeset' when the key has  \
          a value (a store into a present key neither rehashes nor  \
          consults '__newindex'); an empty or absent slot goes to the  \
@@ -514,16 +499,6 @@ int t_arrsetok (const Table *h, Value *arr, lua_Unsigned u) {
       }  \
     }  \
   }
-
-#if defined(JIT_ABL_NOARRAY)  /* ablation build: no inline array paths
-                                 (but GETI's and SETI's: a stencil must
-                                 have a hot path) */
-#define T_ARRGET(t,key,res)	{ (void)(key); }
-#define T_ARRSET(t,key,val)	{ (void)(key); }
-#else
-#define T_ARRGET	T_ARRGET_
-#define T_ARRSET	T_ARRSET_
-#endif
 
 
 /* upvalue 'idx' of the running closure (through base-1, as JIT_UPVAL) */
@@ -572,7 +547,7 @@ JIT_STENCIL_STRAIGHT(GETI) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
   lua_Integer c = (lua_Integer)JIT_S32(C);  /* S32: no 'C-1' reloc */
-  T_ARRGET_(rb, c, s2v(ra))
+  T_ARRGET(rb, c, s2v(ra))
   T_SLOW()
 }
 #endif
@@ -728,11 +703,10 @@ JIT_STENCIL(LEN) {
 ** colliding-node cases, a rehash and everything else take the generic
 ** path), so the table's layout is stock's; no allocation, no GC point.
 */
-#if !defined(JIT_ABL_NONEWKEY) && !defined(HARDMEMTESTS)
+#if defined(HARDMEMTESTS)
+#define T_NEWKEYON	0	/* luaH_newkey collects at every new key */
+#else
 #define T_NEWKEYON	1
-#else  /* ablation build (bench/ablate.sh), or HARDMEMTESTS (luaH_newkey
-          forces a collection at every new key): no inline new key */
-#define T_NEWKEYON	0
 #endif
 #define T_NEWKEY(h,key,hash,rc)  \
   { Node *mp_ = gnode(h, lmod(hash, sizenode(h)));  \
@@ -811,7 +785,7 @@ JIT_STENCIL_STRAIGHT(name) {  \
   StkId ra = JIT_RA;  \
   lua_Integer b = (lua_Integer)JIT_S32(B);  /* S32: no 'B-1' reloc */  \
   TValue *rc = T_RKC(isk);  \
-  T_ARRSET_(s2v(ra), b, rc)  \
+  T_ARRSET(s2v(ra), b, rc)  \
   T_SLOW()  \
 }
 

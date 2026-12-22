@@ -47,7 +47,7 @@
 ** (luaJ_t2_depsfree): its entry is NULL from then on, which each way into
 ** its code looks at (emitentry in ljit_r_tr.c lists them).
 **
-** Knobs: LUA_JIT_OFF=t2 disables tier 2; LUA_JIT_STATS=1 prints a line
+** Knobs: LUA_JIT_STATS=1 prints a line
 ** per region and a summary; LUA_JIT_T2REGS=N: at most N registers per
 ** class (tests); LUA_JIT_T2DEBUG=1..3: guards that fail, nodes, items.
 */

@@ -77,7 +77,6 @@ static JitT2Ref *addcand (JitT2Proto *tp, int head, int end) {
 void *luaJ_t2_select (JitCtx *J) {
   int pc, h, n = 0, fun = funcand(J);
   JitT2Proto *tp;
-  if (luaJ_isoff(J->L, JIT_OFF(T2))) return NULL;
   for (pc = 0; pc < J->sizecode; pc++) n += (loopat(J, pc) >= 0);
   if (n + fun == 0) return NULL;
   tp = (JitT2Proto *)calloc(1, sizeof(JitT2Proto) +

@@ -601,7 +601,7 @@ static int mathop (TR *R, int pc, lua_CFunction *fn) {
   if (st == JIT_ST_CALL__mfloor || st == JIT_ST_CALL__msqrt ||
       st == JIT_ST_CALL__mabs)
     *fn = luaJ_intr_cfn(st);
-  else if (st == JIT_ST_CALL || st == JIT_ST_CALL__self) {
+  else if (st == JIT_ST_CALL) {
     const TValue *v = specval(R, pc, GETARG_A(i), 0, &ty);
     if (v == NULL || !ttislcf(v)) return 0;
     *fn = fvalue(v);

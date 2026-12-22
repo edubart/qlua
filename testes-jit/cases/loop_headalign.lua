@@ -12,7 +12,7 @@ local function g0 (n)
   return n
 end
 
--- self-recursive with a loop at pc 0 (CALL__self skips the prologue)
+-- self-recursive with a loop at pc 0 (a self call)
 local function rec (n, acc)
   ::again::
   acc = acc + n

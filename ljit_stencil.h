@@ -27,9 +27,7 @@
 ** laid out right after the main stencil (JIT_GOTO(POST) falls into it).
 ** A selector decides from the bytecode alone (operands, constants,
 ** neighbouring instructions), never from guesses about run-time types.
-** Add a variant only with a LUA_JIT_OFF switch (JIT_OFF_LIST,
-** ljit_emit.h) and keep it only if bench/ablate.sh shows it pays across
-** programs.  Every generated stencil must be selectable: gate.sh runs
+** Every generated stencil must be selectable: gate.sh runs
 ** testes-jit/stencilrefs.lua.
 ** Helper: 'LUAJ_HELPER void luaJ_h_foo (...) [LUAJ_COLD];' declared in
 ** the stencil file, defined in ljit_r_<fam>.c.  Stencils may call only

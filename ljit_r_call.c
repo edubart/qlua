@@ -235,16 +235,12 @@ int luaJ_select_call (JitCtx *J, int pc) {
   Instruction i = luaJ_instr(J, pc);
   switch (GET_OPCODE(i)) {
     case OP_CALL: {
-      int b = getarg(i, POS_B, SIZE_B);
-      int self = (b != 0) && !luaJ_isoff(J->L, JIT_OFF(SELFCALL));
+      int st = luaJ_select_intr(J, pc);  /* library intrinsics */
       J->pcinfo[pc].post = JIT_ST_CALL__post;
-      { int st = luaJ_select_intr(J, pc);  /* library intrinsics */
-        if (st != JIT_ST_NONE) return st; }
-      if (b == 0) return JIT_ST_CALL__b0;
-      return self ? JIT_ST_CALL__self : JIT_ST_CALL;
+      if (st != JIT_ST_NONE) return st;
+      return (getarg(i, POS_B, SIZE_B) == 0) ? JIT_ST_CALL__b0 : JIT_ST_CALL;
     }
     case OP_VARARGPREP: case OP_VARARG:
-      if (luaJ_isoff(J->L, JIT_OFF(VARARG))) return JIT_ST_NONE;
       if (GET_OPCODE(i) == OP_VARARG)  /* no vararg table? */
         return (getarg(i, POS_k, 1) == 0) ? JIT_ST_VARARG__hid : JIT_ST_NONE;
       /* hidden varargs (no vararg table)? */

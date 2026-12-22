@@ -99,7 +99,6 @@ typedef struct JitState {
   int stats;        /* LUA_JIT_STATS */
   int nloopid;      /* LUA_JIT_LOOPS: ids of compiled Protos */
   const char *dump; /* LUA_JIT_DUMP: directory for code dumps, or NULL */
-  unsigned off;     /* LUA_JIT_OFF: JIT_OFF(...) switches turned off */
   int arenatried;
   unsigned char *arena;  /* NULL until the first compilation */
   Heap code, data;
@@ -218,36 +217,10 @@ static void inittables (void) {
 }
 
 
-/* LUA_JIT_OFF: comma-separated names of JIT_OFF_LIST */
-static unsigned offmask (const char *s) {
-#define JIT_OFF_NAME(n,str)	str,
-  static const char *const names[] = { JIT_OFF_LIST(JIT_OFF_NAME) NULL };
-#undef JIT_OFF_NAME
-  unsigned m = 0;
-  while (s != NULL && *s != '\0') {
-    size_t len = strcspn(s, ",");
-    int k;
-    for (k = 0; names[k] != NULL; k++)
-      if (strlen(names[k]) == len && strncmp(names[k], s, len) == 0) break;
-    if (names[k] != NULL) m |= 1u << k;
-    else if (len > 0)
-      fprintf(stderr, "[jit] LUA_JIT_OFF: unknown name '%.*s'\n", (int)len, s);
-    s += len + (s[len] == ',');
-  }
-  return m;
-}
-
-
 /* tier 2 compiles for a loop, a function or a failing guard that ran this
    often (in tier-1 code) */
 unsigned luaJ_threshold (lua_State *L) {
   return (unsigned)G(L)->jit->threshold;
-}
-
-
-int luaJ_isoff (lua_State *L, unsigned mask) {
-  JitState *js = G(L)->jit;
-  return js != NULL && (js->off & mask) != 0;
 }
 
 
@@ -284,7 +257,6 @@ void luaJ_initstate (lua_State *L) {
   }
   js->dump = getenv("LUA_JIT_DUMP");
   if (js->dump != NULL && *js->dump == '\0') js->dump = NULL;
-  js->off = offmask(getenv("LUA_JIT_OFF"));
   js->set = &jit_base_set;
   inittables();
   g->jit = js;

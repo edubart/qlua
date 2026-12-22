@@ -243,27 +243,6 @@ typedef struct JitCtx {
 } JitCtx;
 
 
-/*
-** Ablation switches (bench/ablate.sh): LUA_JIT_OFF=name[,name...], read
-** once when the state is created, turns specializations off; each one
-** then takes the generic path that exists anyway (never semantics).
-*/
-#define JIT_OFF_LIST(_)  \
-  _(T2, "t2")              /* tier 2 as a whole */  \
-  _(INTR, "intr")          /* CALL intrinsics (ljit_r_intr.c), all */  \
-  _(INTR2, "intr2")        /* CALL intrinsic string.byte(s, i) only */  \
-  _(SELFCALL, "selfcall")  /* CALL: self-call fast path */  \
-  _(VARARG, "vararg")      /* inline VARARGPREP/VARARG */  \
-  _(EQK, "eqk")            /* EQK variants by constant type */
-#define JIT_OFF_BIT(n,s)	JIT_OFF_##n##_,
-enum { JIT_OFF_LIST(JIT_OFF_BIT) JIT_OFF_N_ };
-#undef JIT_OFF_BIT
-#define JIT_OFF(n)	(1u << JIT_OFF_##n##_)
-
-/* is any of the switches 'mask' (JIT_OFF(...)) off in this state? */
-LUAJ_FUNC int luaJ_isoff (lua_State *L, unsigned mask);
-
-
 /* instruction at 'pc' and constant 'i' of the prototype being compiled */
 #define luaJ_instr(J,pc)	((J)->code[pc])
 #define luaJ_k(J,i)		(&(J)->p->k[i])

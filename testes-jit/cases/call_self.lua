@@ -1,4 +1,4 @@
--- self calls (CALL__self): a CALL whose function value
+-- self calls: a CALL whose function value
 -- is the running closure skips the callee's Proto checks and jumps to its
 -- own pc 0.  Boundaries: another closure of the same prototype, the
 -- recursion variable rebound mid-recursion (to a C function, to another

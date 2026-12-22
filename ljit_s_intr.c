@@ -243,12 +243,10 @@ LUAJ_HELPER TString *luaJ_h_intrmtype (lua_State *L, int isint);
 
 JIT_STENCIL(CALL__itype) {
   INTR_PRE
-#if !defined(JIT_ABL_NOMISC)
   if (INTR_GUARD(luaJ_type, top)) {
     TString *r = luaJ_h_intrtype(L, ttype(s2v(ra + 1)));
     INTR_RESULT(r)
   }
-#endif
   /* 'math.type(x)' (math_type of lmathlib.c), the same name: a number
      gives "integer" or "float" ('lua_pushstring', a GC point:
      'luaJ_h_intrmtype'), any other value fail (nil, no GC point) */

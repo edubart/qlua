@@ -10,11 +10,6 @@
 ** every variant checks the identity of the function it is given and
 ** takes the real call for anything else.
 **
-** Ablation (compile time): -DJIT_ABL_NOSTRSUB (string.sub, string.char),
-** -DJIT_ABL_NOMISC (type, select).
-** At run time LUA_JIT_OFF=intr turns them all off, LUA_JIT_OFF=intr2
-** string.byte only.
-**
 ** The math builtins find the identity of their C function by name in
 ** lmathlib.c's registration array 'mathlib' (exported as the pointer
 ** 'luaJ_mathlib'), at compile time ('luaJ_intr_cfn', the value of hole
@@ -217,7 +212,7 @@ int luaJ_select_intr (JitCtx *J, int pc) {
      always returns exactly one value: the same, L->top = R[A] + 1 as
      luaD_poscall leaves it (not string.byte and select, which can
      return none) */
-  if (luaJ_isoff(J->L, JIT_OFF(INTR)) || (c != 2 && c != 0))
+  if (c != 2 && c != 0)
     return JIT_ST_NONE;
   name = calleename(J, pc, GETARG_A(i), &self);
   if (name == NULL)
@@ -230,25 +225,20 @@ int luaJ_select_intr (JitCtx *J, int pc) {
         return mathintr[k].st;
     }
   }
-  if (strcmp(name, "byte") == 0 && b == 3 && !multi &&
-      !luaJ_isoff(J->L, JIT_OFF(INTR2)))
+  if (strcmp(name, "byte") == 0 && b == 3 && !multi)
     return JIT_ST_CALL__ibyte;
-#if !defined(JIT_ABL_NOSTRSUB)
   if (strcmp(name, "sub") == 0) {
     if (b == 3) return JIT_ST_CALL__isub2;
     if (b == 4) return JIT_ST_CALL__isub3;
   }
   else if (strcmp(name, "char") == 0 && b == 2)
     return JIT_ST_CALL__ichar;
-#endif
-#if !defined(JIT_ABL_NOMISC)
   if (strcmp(name, "type") == 0 && b == 2)
     return JIT_ST_CALL__itype;
   else if (strcmp(name, "select") == 0 && !multi) {
     if (b == 0) return JIT_ST_CALL__isel0;
     if (b >= 2) return JIT_ST_CALL__isel;
   }
-#endif
   return JIT_ST_NONE;
 }
 
