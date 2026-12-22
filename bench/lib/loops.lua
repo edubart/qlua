@@ -900,3 +900,56 @@ for i = 1, 60 do step(N, 1 / 8) end
 v[N // 3] = 50.5
 for r = 1, 20000 do step(N, 0.05) end
 print(string.format("%.6f %.6f %.6f", u[100], v[200], p[150]))
+
+-- Small functions called in a loop, and what a removal of 2026-12-22 nearly cost
+
+--@ upscale
+-- a small function with constants in upvalues, called in a sum
+local scale, off = 0.5, 3
+local function conv(x) return x * scale + off end
+local function run(n) local s = 0.0 for i = 1, n do s = s + conv(i) * 0.5 end return s end
+print(run(20000000))
+
+--@ twolevel
+-- small functions that call small functions
+local function sq(x) return x * x end
+local function dist2(x, y) return sq(x) + sq(y) end
+local function run(n) local s = 0.0 for i = 1, n do s = s * 0.5 + dist2(i % 7 * 0.5, i % 5 * 0.25) end return s end
+print(run(10000000))
+
+--@ twofun
+-- two local functions called in turn, one loop with a table built in it
+local function sq(x) return x * x end
+local function lerp(a, b, t) return a + (b - a) * t end
+local function run(n) local s, t = 0.0, 0
+  for i = 1, n do s = lerp(s, sq(i % 10), 0.25); t = t + sq(i & 7) end return s + t end
+local function rows(n) local s = 0.0
+  for i = 1, n do local r = {i} for k = 1, 6 do s = s + sq(k) * 0.5 end s = s + r[1] end return s end
+print(run(10000000) .. " " .. rows(300000))
+
+--@ hist
+-- counts by word beside sums
+local W = {} for i = 1, 200 do W[i] = "w" .. i % 17 end
+local function run(reps) local c, s, t = {}, 0.0, 0
+  for i = 0, 16 do c["w" .. i] = 0 end
+  for r = 1, reps do for i = 1, 200 do local w = W[i] c[w] = c[w] + 1 s = s + i * 0.5 t = t + i % 7 end end
+  return c.w3 .. " " .. s .. " " .. t end
+print(run(30000))
+
+--@ link
+-- objects stored in objects beside sums
+local P = {} for i = 1, 100 do P[i] = {next = false, best = false, w = i * 0.5} end
+local function run(reps) local s, n = 0.0, 0
+  for r = 1, reps do local prev = P[100]
+    for i = 1, 100 do local p = P[i] s = s + p.w; n = n + i; prev.next = p; p.best = prev.best; prev = p end end
+  return s + n end
+print(run(100000))
+
+--@ nested
+-- an accumulator that starts as 0 and sums floats across nested loops
+local g = {} for i = 1, 40 do g[i] = {} for j = 1, 8 do g[i][j] = i * 0.5 + j end end
+local function run(reps) local tot = 0
+  for r = 1, reps do local s = 0
+    for i = 1, 40 do local m = 0 for j = 1, 8 do m = m + g[i][j] end s = s + m * 0.125 if s > 1000 then s = 0 end end
+    tot = tot + s end return tot end
+print(run(40000))
