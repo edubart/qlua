@@ -434,18 +434,13 @@ static const TValue *tabget (TR *R, const TValue *t, const TValue *k) {
   return NULL;
 }
 
-#define MAXSAMPLE	64
-/* t[k], or another value of the array */
+/* t[k], or the first value of the array */
 static const TValue *arrval (const TValue *t, lua_Integer k, TValue *buf) {
   Table *h;
   if (t == NULL || !ttistable(t)) return NULL;
   h = hvalue(t);
-  if (l_castS2U(k) - 1u >= h->asize) {
-    int n = h->asize < MAXSAMPLE ? (int)h->asize : MAXSAMPLE;
-    for (k = 1; k <= n && tagisempty(*getArrTag(h, k - 1)); k++) ;
-    if (k > n) return NULL;
-  }
-  if (tagisempty(*getArrTag(h, k - 1))) return NULL;
+  if (l_castS2U(k) - 1u >= h->asize) k = 1;
+  if (h->asize == 0 || tagisempty(*getArrTag(h, k - 1))) return NULL;
   farr2val(h, k - 1, *getArrTag(h, k - 1), buf);
   return buf;
 }
@@ -486,11 +481,6 @@ static const TValue *specdef (TR *R, int pc, int depth, int *ty) {
     case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_ADDI: case OP_MODK:
     case OP_IDIVK: case OP_UNM:
       t = specval(R, pc, GETARG_B(i), depth, &d);
-      if (GET_OPCODE(i) == OP_ADDI && t != NULL && ttisinteger(t)) {
-        TValue *o = &R->specbuf[depth];
-        setivalue(o, intop(+, ivalue(t), GETARG_sC(i)));
-        return o;
-      }
       if (GET_OPCODE(i) != OP_ADDI && GET_OPCODE(i) != OP_UNM && d != TY_ANY &&
           ttisfloat(&KT(R, pc)[GETARG_C(i)])) { *ty = TY_FLT; return NULL; }
       *ty = d ? d : tagtype(t);
@@ -504,25 +494,6 @@ static const TValue *specdef (TR *R, int pc, int depth, int *ty) {
       *ty = (d == TY_FLT || d2 == TY_FLT) ? TY_FLT
           : (d == TY_ANY || d2 == TY_ANY) ? TY_UNK
           : (d == TY_NUM || d2 == TY_NUM) ? TY_NUM : (d && d2) ? TY_INT : 0;
-      return NULL;
-    }
-    case OP_CALL: {
-      const char *nm = luaJ_stencilname(PI(R, pc)->st);
-      if (GETARG_C(i) != 2) return NULL;
-      if (R->inl[pc]) {  /* the value it returns */
-        Ctx *c = &R->ctx[R->inl[pc]];
-        int q;
-        for (q = c->start; q < c->start + c->n; q++)
-          if (R->ctxof[q] == R->inl[pc] && R->retto[q] >= 0 &&
-              GET_OPCODE(R->code[q]) == OP_MOVE)
-            return specval(R, q, GETARG_B(R->code[q]), depth, ty);
-        return NULL;
-      }
-      if (!strcmp(nm, "CALL__mfloor") || !strcmp(nm, "CALL__ibyte") ||
-          !strcmp(nm, "CALL__mceil")) *ty = TY_INT;
-      else if (!strcmp(nm, "CALL__msqrt") || !strcmp(nm, "CALL__msin") ||
-               !strcmp(nm, "CALL__mcos") || !strcmp(nm, "CALL__mexp"))
-        *ty = TY_FLT;
       return NULL;
     }
     default: return NULL;
@@ -565,8 +536,6 @@ static int guessdef (TR *R, int pc, int a) {
   else {
     v = specdef(R, pc, 0, &ty);
     if (ty == TY_UNK) ty = tagtype(v);
-    if (ty == TY_UNK && v == NULL && R->ctxof[pc] == 0)
-      ty = tagtype(frameval(R, a));
   }
   return ty == TY_UNK ? TY_ANY : ty;
 }
