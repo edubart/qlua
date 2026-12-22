@@ -7,7 +7,7 @@ Copy-and-patch JIT for Lua 5.5. This file describes the current state of branch 
 - The JIT is 2.75x stock Lua 5.5.1 and 0.72x LuaJIT 2.1 over 44 programs (geomean, wall time), up from 0.65x. The goal of 1.0x LuaJIT is not reached.
 - The step came from a new tier 2, "total regions": it compiles loops, loop nests and function bodies with any opcode. Numeric programs take 27% fewer cycles (the known ones) and 10-15% fewer (programs nobody tuned for). Object and text programs do not gain.
 - Correctness: `testes-jit/check.sh --full` passes all 18 steps, 282 of 282 mutation points are caught, and the upstream suite passes. An independent review found six bugs in the new tier before the merge; all are fixed. Long test runs wait for the final verification phase (list below).
-- Upstream files carry +247 / -5 lines in 11 files, unchanged by this step.
+- Upstream files carry +265 / -5 lines in 14 files.
 - What limits the rest: non-numeric programs spend 52% of their cycles in C (strings, GC, allocation, tables) and 13% in calls and returns. That is the current study.
 
 ## Goal and rules
@@ -105,7 +105,7 @@ Measurement limits found during the night:
 
 ## Difference from upstream Lua 5.5.1
 
-`git diff --numstat febad3d2` over upstream files: +247 / -5 lines in 11 files (`lua.c` and `onelua.c` are byte-identical to upstream).
+`git diff --numstat febad3d2` over upstream files: +265 / -5 lines in 14 files (`lua.c` and `onelua.c` are byte-identical to upstream).
 
 | file | lines | what |
 |:---|---:|:---|
@@ -114,6 +114,8 @@ Measurement limits found during the night:
 | `lfunc.c`, `lstate.c` | +10 each | create and free JIT data |
 | `lstrlib.c`, `lbaselib.c`, `lmathlib.c`, `ltablib.c` | +12, +9, +8, +5 | aliases that export the identity of library functions for the fast paths; no code |
 | `lstate.h`, `lobject.h` | +6, +5 | three fields |
+| `lmem.c` | +8 | the executable's allocator called directly |
+| `ldo.c`, `lcorolib.c` | +3, +4 | `coroutine.yield` without `longjmp` |
 | `.gitignore` | +5 | build outputs |
 
 With `LUA_USE_JIT` undefined, every upstream `.c` file preprocesses to the same tokens as upstream except the attribute. `make JIT=0` builds the plain interpreter.
@@ -294,6 +296,14 @@ Total regions (branch `spike/total-regions`, prototype, de04c17d): one compiler 
 
 **Address lists over loops** (an outside proposal): not tried. By its own count 96% of the use is in three programs, and it needs two versions of each loop.
 
+**C runtime, second round** (bfe08cb3), merged. A profile of the non-numeric programs by C function and against LuaJIT came first. Cycles against 1eca6715: sealed other -5.0%, fresh other -6.2%, known other -6.6%, validation -1.5%, numeric groups 0 to -2.6%, all 64 programs -3.4% (0.72x to 0.75x LuaJIT in cycles).
+
+- The executable's allocator is inlined in `lmem.c`: binarytrees -12%, funcs -9%. Other allocators behave as before.
+- `string.format` of `%s`, `%d` and `%%` without a C frame or printf: accesslog -16%, csv -12%. Not `%f`: a first version that took it was faster (template -21%) only because it skipped a buffer that stock allocates, so `collectgarbage("count")` differed.
+- `coroutine.yield` returns to `lua_resume` instead of `longjmp`: coroutines -46%.
+- `ipairs` without a C frame: entities, scriptlang, neuralnet 1-3%.
+- Left out: `tonumber` without strtod, `next`, `rawget`, `getmetatable` (too little gain); faster pattern matching (level with LuaJIT already); inherited fields in the slow table path (two programs, 87 lines).
+
 ### Final verification (postponed until the design is settled)
 
 - 50,000 or more seeds per generator on the final tree, mostly `reg` and `t2`, also with 1 and 2 registers (`LUA_JIT_T2REGS`); the last bug showed up in 1 of 12,000 programs.
@@ -337,6 +347,7 @@ Test gaps left open: no case compares GC pacing with stock (it would fail today 
 
 ## Decisions for the owner
 
+- More inlining by GCC in the link step (`--param=inline-unit-growth=80`): 1.4% fewer cycles over 42 programs for 108 KB more code (14%). Not taken.
 - Table facts (`spike/table-facts`): 86 lines that give nbody 8.5% and bounce 10%, and nothing on programs outside the studied set. It fails the rule that a change needs a gain on programs it was not tuned on, but nbody is a named goal. Not merged; recommendation: wait until the runtime work is done, then decide with the other size questions.
 - Tier S (branch `parked/tier-s`): correct by every test, +1% on the studied programs, flat to slightly negative on the validation suite, about 2,300 lines. Not merged under the breadth rule. Merge it, continue it, or drop it.
 - The `lua` executable's allocator (srpmalloc) is single-threaded by design. Keep it as the default, add a lock (cost to be measured), or default to `RPMALLOC=0`.
