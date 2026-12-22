@@ -61,6 +61,17 @@
 	JIT_STENCIL(name##__k0b) { BODY(0, 1) }  \
 	JIT_STENCIL(name##__k1b) { BODY(1, 1) }
 
+/* orders: register-preserving copies only of the forward variants, and
+   none of those with an immediate (regions compare numbers in registers;
+   the rest, metamethods, is the bridge) */
+#if defined(JIT_T2MODE)
+#define CMP_DEFINEO(name,BODY)  \
+	JIT_STENCIL(name##__k0) { BODY(0, 0) }  \
+	JIT_STENCIL(name##__k1) { BODY(1, 0) }
+#else
+#define CMP_DEFINEO(name,BODY)	CMP_DEFINE(name, BODY)
+#endif
+
 
 /* OP_LT/OP_LE: 'op_order' of lvm.c.  The integer case addresses the
    slots as base+disp32 (JIT_vRA); the others recompute them
@@ -86,10 +97,11 @@
 
 #define BODY_LT(K,B)	CMP_ORDER(l_lti, luai_numlt, luaV_lessthan, K, B)
 #define BODY_LE(K,B)	CMP_ORDER(l_lei, luai_numle, luaV_lessequal, K, B)
-CMP_DEFINE(LT, BODY_LT)
-CMP_DEFINE(LE, BODY_LE)
+CMP_DEFINEO(LT, BODY_LT)
+CMP_DEFINEO(LE, BODY_LE)
 
 
+#if !defined(JIT_T2MODE)
 /* OP_LTI/LEI/GTI/GEI: 'op_orderI' of lvm.c */
 #define CMP_ORDERI(opi,opf,inv,tm,K,B) {  \
 	lua_Integer im = JIT_S32(SB);  \
@@ -111,6 +123,7 @@ CMP_DEFINE(LTI, BODY_LTI)
 CMP_DEFINE(LEI, BODY_LEI)
 CMP_DEFINE(GTI, BODY_GTI)
 CMP_DEFINE(GEI, BODY_GEI)
+#endif
 
 
 #if defined(JIT_T2MODE)

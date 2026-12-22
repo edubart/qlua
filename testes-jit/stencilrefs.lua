@@ -7,9 +7,11 @@
 ** when its name is an opcode name (the default 'jit_st_<OPNAME>',
 ** lopnames.h), when some JIT source (ljit.c, ljit_r_*.c, macro-expanded
 ** by 'gcc -E') names its enum constant 'JIT_ST_<name>', or when it
-** matches the format string of a 'stidx("...", ...)' call of the tier-2
-** emitter ('%d' = digits, '%s' = word characters, possibly none, '%c' =
-** one letter).  Prints every other stencil and exits 1 if there is any.
+** matches a string "tm_...", "t2_..." or "tr_..." of the region compiler:
+** a format ('%d' = digits, '%s' = word characters, possibly none, '%c' =
+** one letter), or the start of a name (one letter and operands follow).
+** The register-preserving copy of a tier-1 stencil (format "tm_%s") is
+** reachable when that stencil is.  Prints every other stencil and exits 1 if there is any.
 ** Both rules over-approximate (a constant may be named on a path that
 ** is never taken; a format digit may be a register that is never
 ** allocated): a name it reports is certainly never selected.
@@ -56,17 +58,19 @@ for _, f in ipairs(srcs) do
   end
   s = table.concat(keep, "\n")
   for n in s:gmatch("JIT_ST_([%w_]+)") do reach[n] = true end
-  for fmt in s:gmatch('stidx_?%s*%(%s*[%w_]*%s*,?%s*"([^"]*)"') do
-    local pat = fmt:gsub("[%^%$%(%)%.%[%]%*%+%-%?]", "%%%0")
-                   :gsub("%%d", "%%d+"):gsub("%%s", "[%%w]*")
+  for fmt in s:gmatch('"(t[2mr]_[^"]*)"') do
+    local pat = fmt:gsub("%%d", "%%d+"):gsub("%%s", "[%%w_]*")
                    :gsub("%%c", "%%a")
-    pats[#pats + 1] = "^" .. pat .. "$"
+    if fmt ~= "tm_%s" then
+      pats[#pats + 1] = "^" .. pat .. "$"
+      if fmt == pat then pats[#pats + 1] = "^" .. pat .. "[ift]_[%w_]*$" end
+    end
   end
 end
 
 local dead = {}
 for _, n in ipairs(names) do
-  local ok = reach[n]
+  local ok = reach[n] or (n:sub(1, 3) == "tm_" and reach[n:sub(4)])
   for _, pat in ipairs(pats) do
     if ok then break end
     ok = n:match(pat) ~= nil

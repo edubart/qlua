@@ -138,7 +138,7 @@ typedef struct JitProto {
   int loopid;                   /* LUA_JIT_LOOPS: id in the census file */
   void *t2;                     /* tier-2 regions (ljit_r_t2.c) or NULL */
   void *t2deps;                 /* tier-2 regions that inlined this Proto
-                                   (ljit_r_t2.c, t2inl) or NULL */
+                                   (ljit_r_tr.c) or NULL */
 } JitProto;
 
 /*
@@ -1446,7 +1446,7 @@ void luaJ_freeproto_ (lua_State *L, Proto *p) {
 }
 
 
-/* tier 2 (t2inl): the list head of the regions that inline 'p', which is
+/* tier 2: the list head of the regions that inline 'p', which is
    compiled now if it is not yet (its JIT data must exist so that freeing
    'p' reaches luaJ_t2_depsfree); NULL if it cannot be compiled */
 void **luaJ_t2_depsof (lua_State *L, Proto *p) {

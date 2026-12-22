@@ -201,7 +201,8 @@ JIT_STENCIL(chkt) {
 #define PGF(d,ks,K,t)  \
 JIT_STENCIL(pgetf_##d##_##ks##_##t) { PGET(PH(t), K, LUA_VNUMFLT, F(d) = v->n) }
 #define PGI(d,ks,K,t)  \
-JIT_STENCIL(pgeti_##d##_##ks##_##t) { PGET(PH(t), K, LUA_VNUMINT, I(d) = v->i) }  \
+JIT_STENCIL(pgeti_##d##_##ks##_##t) { PGET(PH(t), K, LUA_VNUMINT, I(d) = v->i) }
+#define PGT(d,ks,K,t)  \
 JIT_STENCIL(pgett_##d##_##ks##_##t) { PGET(PH(t), K, ctb(LUA_VTABLE),  \
                                 I(d) = (lua_Integer)(uintptr_t)v->gc) }
 #define AGT(d,ks,K)  \
@@ -242,10 +243,6 @@ JIT_STENCIL(pgetm_##ks##_##t) {  \
 JIT_STENCIL(psetm_##ks##_##t) {  \
   TM_TV(tv, t)  \
   T_ARRSET_(&tv, K, JIT_vRC)  \
-  T_SLOW() }  \
-JIT_STENCIL(psetmk_##ks##_##t) {  \
-  TM_TV(tv, t)  \
-  T_ARRSET_(&tv, K, (const TValue *)JIT_U64(PC0))  \
   T_SLOW() }
 
 /*
@@ -298,27 +295,38 @@ JIT_STENCIL(bsetm_##t) {  \
       T_BARRIERNEXT(h, vt, vv) } }  \
   JIT_GOTO(X0); }
 
-#define FM7(d)  \
-JIT_STENCIL(f7to_##d) { F(d) = F(7); JIT_NEXT(); }  \
-JIT_STENCIL(fto7_##d) { F(7) = F(d); JIT_NEXT(); }
-EACHF(FM7)
-
-#define EACHF1(M,a,b)	M(0,a,b) M(1,a,b) M(2,a,b) M(3,a,b) M(4,a,b) M(5,a,b) M(6,a,b)
-#define EACHI1(M,a,b)	M(0,a,b) M(1,a,b) M(2,a,b) M(3,a,b) M(4,a,b)
+/* table 't' in a register, key 'k' in another or constant; an integer is
+   loaded or stored through a third one, but for a load into the table's own
+   (4: the scratch register) or the key's; floats through F7 */
 #define PF_KT(k,K,t)	\
-  PGF(7,k,K,t) PSF(7,k,K,t)  /* (through the scratch register) */  \
-  PGI(0,k,K,t) PGI(1,k,K,t) PGI(2,k,K,t) PGI(3,k,K,t) PGI(4,k,K,t)  \
-  PSI(0,k,K,t) PSI(1,k,K,t) PSI(2,k,K,t) PSI(3,k,K,t) PSI(4,k,K,t)  \
-  PSK(k,K,t) PMM(k,K,t)
-#define PF_K(k,K)  \
-  PF_KT(k,K,0) PF_KT(k,K,1) PF_KT(k,K,2) PF_KT(k,K,3) PF_KT(k,K,4)  \
+  PGF(7,k,K,t) PSF(7,k,K,t) PSK(k,K,t) PMM(k,K,t)
+#define PF_I(k,K,t,a,b,c)  \
+  PGI(a,k,K,t) PGI(b,k,K,t) PGI(c,k,K,t)  \
+  PSI(a,k,K,t) PSI(b,k,K,t) PSI(c,k,K,t)
+#define PF_KR(k,t,a,b,c)  \
+  PF_KT(k,I(k),t) PF_I(k,I(k),t,a,b,c) PGI(k,k,I(k),t) PSI(k,k,I(k),t)  \
+  PGT(t,k,I(k),t) PGT(a,k,I(k),t) PGT(b,k,I(k),t) PGT(c,k,I(k),t)
+#define PF_KC(t,a,b,c,d)  \
+  PF_KT(k,TM_KKEY,t) PF_I(k,TM_KKEY,t,a,b,c) PGI(d,k,TM_KKEY,t)  \
+  PSI(d,k,TM_KKEY,t)
+#define AGTS(k,K)  \
   AGT(0,k,K) AGT(1,k,K) AGT(2,k,K) AGT(3,k,K) AGT(4,k,K)
-PF_K(0,I(0))
-PF_K(1,I(1))
-PF_K(2,I(2))
-PF_K(3,I(3))
-PF_K(4,I(4))
-PF_K(k,TM_KKEY)
+PF_KR(0,1,2,3,4) PF_KR(0,2,1,3,4) PF_KR(0,3,1,2,4) PF_KR(0,4,1,2,3)
+PF_KR(1,0,2,3,4) PF_KR(1,2,0,3,4) PF_KR(1,3,0,2,4) PF_KR(1,4,0,2,3)
+PF_KR(2,0,1,3,4) PF_KR(2,1,0,3,4) PF_KR(2,3,0,1,4) PF_KR(2,4,0,1,3)
+PF_KR(3,0,1,2,4) PF_KR(3,1,0,2,4) PF_KR(3,2,0,1,4) PF_KR(3,4,0,1,2)
+PF_KR(4,0,1,2,3) PF_KR(4,1,0,2,3) PF_KR(4,2,0,1,3) PF_KR(4,3,0,1,2)
+PF_KC(0,1,2,3,4) PF_KC(1,0,2,3,4) PF_KC(2,0,1,3,4) PF_KC(3,0,1,2,4)
+PF_KC(4,0,1,2,3)
+PGI(4,0,I(0),4) PGI(4,1,I(1),4) PGI(4,2,I(2),4) PGI(4,3,I(3),4)
+PGI(4,k,TM_KKEY,4)
+PGT(4,4,I(4),0) PGT(4,4,I(4),1) PGT(4,4,I(4),2) PGT(4,4,I(4),3)
+#define PGT_KC(t)  \
+  PGT(0,k,TM_KKEY,t) PGT(1,k,TM_KKEY,t) PGT(2,k,TM_KKEY,t)  \
+  PGT(3,k,TM_KKEY,t) PGT(4,k,TM_KKEY,t)
+EACHI(PGT_KC)
+AGTS(0,I(0)) AGTS(1,I(1)) AGTS(2,I(2)) AGTS(3,I(3)) AGTS(4,I(4))
+AGTS(k,TM_KKEY)
 #define BK_T(t)  \
   BKF(0,t) BKF(1,t) BKF(2,t) BKF(3,t) BKF(4,t) BKF(5,t) BKF(6,t)  \
   BKI(0,t) BKI(1,t) BKI(2,t) BKI(3,t) BKI(4,t) BKM(t)  \

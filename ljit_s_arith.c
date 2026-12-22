@@ -174,8 +174,8 @@ ARITH_K(MULK, ji_mul, jf_mul)
 ARITH_K(MODK, ji_mod, jf_mod)
 ARITH_K(IDIVK, ji_idiv, jf_idiv)
 ARITHF_K(POWK, jf_pow)
-#endif
 ARITHF_K(DIVK, jf_div)
+#endif
 
 
 /* op_arithI: R[B] + sC */

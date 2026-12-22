@@ -440,6 +440,7 @@ JIT_STENCIL(CALL__mabs) {
   MATH_END
 }
 
+#if !defined(JIT_T2MODE)
 /*
 ** math.tointeger(x) ('lua_tointegerx' with LUA_FLOORN2I = F2Ieq): an
 ** integer itself; a float with an exact integer value in range that
@@ -463,6 +464,8 @@ JIT_STENCIL(CALL__mtoint) {
     }
   MATH_END
 }
+
+#endif
 
 /* one-argument functions of a float: 'lua_pushnumber(L, l_mathop(fn)(
    luaL_checknumber(L, 1)))'; math.atan(y) is atan2(y, 1) (the default
@@ -535,6 +538,7 @@ MATH_MINMAX(CALL__mmin, "min", MIN_)
 MATH_MINMAX(CALL__mmax, "max", MAX_)
 
 
+#if !defined(JIT_T2MODE)
 /*
 ** math.fmod(a, b) (math_fmod): two integers give the C remainder (the
 ** divisors 0, an error in the library: real call, and -1, 0 to avoid
@@ -552,13 +556,9 @@ JIT_STENCIL(CALL__mfmod) {
       }
       MATH_RETI(ivalue(x) % d)
     }
-#if defined(JIT_T2MODE)
-    (void)na; (void)nb; goto slow;
-#else
     MATH_TONUM(x, na, "t1.im.fmod.num")
     MATH_TONUM(y, nb, "t1.im.fmod.num")
     MATH_RETF(fmod(na, nb))
-#endif
   MATH_END
 }
 
@@ -576,6 +576,8 @@ JIT_STENCIL(CALL__mult) {
     }
   MATH_END
 }
+
+#endif
 
 #endif
 

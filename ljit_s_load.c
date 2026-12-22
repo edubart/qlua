@@ -18,10 +18,12 @@
 #include "ljit_stencil.h"
 
 
+#if !defined(JIT_T2MODE)
 JIT_STENCIL(MOVE) {
   setobjs2s(L, JIT_RA, JIT_RB);
   JIT_NEXT();
 }
+#endif
 
 
 JIT_STENCIL(LOADI) {
@@ -64,10 +66,12 @@ JIT_STENCIL(LOADNIL) {
 }
 
 
+#if !defined(JIT_T2MODE)
 JIT_STENCIL(LOADKX) {
   setobj2s(L, JIT_RA, JIT_KAX);
   JIT_NEXT();  /* CONT skips the EXTRAARG */
 }
+#endif
 
 
 JIT_STENCIL(LFALSESKIP) {

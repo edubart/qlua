@@ -1560,7 +1560,6 @@ static int floadf (TR *R, int d, const Opnd *o) {
   if (o->ty == TY_FLT) {
     if (o->mem) return ldslot(R, TY_FLT, d, o->slot);
     if (o->reg == d) return 1;
-    if (o->reg == 7) return newitem(R, stidx("tm_f7to_%d", d)) >= 0;
     return newitem(R, stidx("t2_fmov_%d_%d", d, o->reg)) >= 0;
   }
   if ((s = iopnd(R, o)) < 0) return 0;
@@ -1820,7 +1819,6 @@ static int memop (TR *R, int pc) {
 
 static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
   const char *name;
-  char rname[8];
   int comm = 0, rt, d;
   switch (op) {
     case OP_ADD: case OP_ADDK: case OP_ADDI: name = "add"; comm = 1; break;
@@ -1846,11 +1844,17 @@ static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
   if (!def(R, a, rt, &d)) return 0;
   if (R->mode == M_EMIT) {
     int ok;
-    snprintf(rname, sizeof(rname), "r%s", name);
     if (rt == TY_INT) {
       if (!b->isk && !b->mem && b->reg == d) ok = iop(R, name, d, c);
-      else if (!c->isk && !c->mem && c->reg == d)
-        ok = iop(R, comm ? name : rname, d, b);
+      else if (!c->isk && !c->mem && c->reg == d) {
+        int t;
+        if (comm) ok = iop(R, name, d, b);
+        else if (op == OP_SUB)  /* b - d == -d + b */
+          ok = newitem(R, stidx("t2_ineg_%d", d)) >= 0 && iop(R, "add", d, b);
+        else ok = (t = scr(R, TY_INT)) >= 0 && iload(R, t, b) &&
+                  iop(R, name, t, c) &&
+                  newitem(R, stidx("t2_imov_%d_%d", d, t)) >= 0;
+      }
       else ok = iload(R, d, b) && iop(R, name, d, c);
     }
     else {
@@ -1858,7 +1862,10 @@ static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
         ok = fop(R, name, d, c);
       else if (!c->isk && c->ty == TY_FLT &&
                !c->mem && c->reg == d)
-        ok = fop(R, (comm && (b->isk || b->ty == TY_INT)) ? name : rname, d, b);
+        /* (two NaNs: the result is the first operand, so no exchange) */
+        ok = (comm && (b->isk || b->ty == TY_INT)) ? fop(R, name, d, b) :
+             floadf(R, 7, b) && fop(R, name, 7, c) &&
+             newitem(R, stidx("t2_fmov_%d_7", d)) >= 0;
       else ok = floadf(R, d, b) && fop(R, name, d, c);
     }
     if (!ok || !stdef(R, a, rt, d)) return 0;
@@ -1882,6 +1889,8 @@ static int compare (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
     if (y->isk) strcpy(ay, "k");
     else if (y->mem && x->mem) strcpy(ay, "m");
     else snprintf(ay, sizeof(ay), "%d", y->mem ? sc : y->reg);
+    if (*cond == 'e' && *ay >= '0' && *ay < *ax)  /* the lower one first */
+      { char c = *ax; *ax = *ay; *ay = c; }
   }
   if (!branch(R, J, J <= pc, &rj)) return 0;
   if (R->mode == M_EMIT) {
@@ -1941,7 +1950,8 @@ static int typedload (TR *R, int pc, int a, int ty, const char *pre,
   if (R->mode == M_EMIT && (w = newslow(R, pc, 1)) < 0) return 0;
   if (!def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
-    int it, via7 = (ty == TY_FLT && strcmp(pre, "tm_pget") == 0);
+    int it, via7 = (ty == TY_FLT && (!strcmp(pre, "tm_pget") ||
+                                       !strcmp(pre, "t2_aget")));
     uint32_t nc = 0;
     if (ty == TY_TAB && strcmp(pre, "t2_aget") == 0) pre = "tm_aget";
     if (strcmp(pre, "tm_pfget") == 0 && (nc = bakedsite(R, pc, 3)) != 0)
@@ -1950,7 +1960,7 @@ static int typedload (TR *R, int pc, int a, int ty, const char *pre,
                 pc, w);
     if (it < 0) return 0;
     R->items[it].kc = kc;
-    if (via7 && d != 7 && newitem(R, stidx("tm_f7to_%d", d)) < 0) return 0;
+    if (via7 && d != 7 && newitem(R, stidx("t2_fmov_%d_7", d)) < 0) return 0;
     if (nc) bake(R, it, nc, &KT(R, pc)[GETARG_C(R->code[pc])]);
     if (!stdef(R, a, ty, d)) return 0;
   }
@@ -2014,7 +2024,12 @@ static int lowset (TR *R, int pc) {
   if (!vk && !isreg && !flush1(R, c)) return 0;
   if (t < 0 && !(isreg && R->creg[srcof(R, c)] == R->iscr))
     t = tabscr(R, a, isk ? NULL : &b);
-  if (!isreg && isk && t < 0) return memop(R, pc);
+  if (t < 0 && !isreg && isk) return memop(R, pc);
+  if (t >= 0 && vk && !knum && R->mode == M_EMIT) {  /* (an object) */
+    if (!flush1(R, a)) return 0;
+    t = -1;
+    if (isk) return memop(R, pc);
+  }
   if (isreg && !regopnd(R, &v, c)) return 0;
   if (R->mode == M_EMIT) {
     if (isk) { strcpy(ks, "k"); kc = pooli(R, GETARG_B(i)); }
@@ -2025,15 +2040,15 @@ static int lowset (TR *R, int pc) {
     }
     if (t >= 0) snprintf(ks + strlen(ks), 12, "_%d", t);
     if ((w = newslow(R, pc, 0)) < 0) return 0;
-    if (isreg && t >= 0 && v.ty == TY_FLT && v.reg != 7) {
-      if (newitem(R, stidx("tm_fto7_%d", v.reg)) < 0) return 0;
+    if (isreg && v.ty == TY_FLT && v.reg != 7) {
+      if (newitem(R, stidx("t2_fmov_7_%d", v.reg)) < 0) return 0;
       v.reg = 7;
     }
     if (isreg)
       it = stidx("%s%c_%d_%s", t >= 0 ? "tm_pset" : "t2_aset", "?if"[v.ty],
                  v.reg, ks);
     else if (t >= 0)
-      it = stidx("tm_pset%s_%s", !vk ? "m" : knum ? "k" : "mk", ks);
+      it = stidx("tm_pset%s_%s", vk ? "k" : "m", ks);
     else it = stidx("tm_as%s_%s", vk ? "mk" : "m", ks);
     if ((it = t1item(R, it, pc, w)) < 0) return 0;
     R->items[it].kc = kc;
