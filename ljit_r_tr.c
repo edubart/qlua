@@ -643,6 +643,13 @@ static void operands (TR *R, int pc, Opnd *x, Opnd *y) {
   else if (op > OP_EQK) opimm(y, GETARG_sB(i));
 }
 
+/* is the integer 'i' exact as a float, as all others up to it?  (tested when
+   the code runs unless it is a constant: t2_fcvtx, t2_fcmpi) */
+static int fitsf (lua_Integer i) {
+  const lua_Unsigned m = (lua_Unsigned)1 << 53;
+  return m + l_castS2U(i) <= 2 * m || luaJ_mutated("t2.cmp.fitk");
+}
+
 /* the kind of code for the instruction at 'pc', its operands having the
    types that 'type' tells: 'guessn', or 'peekn' when the state is known.
    P_TM: in the slots ('memop') */
@@ -687,7 +694,11 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
   xt = x.isk ? x.ty : type(R, pc, x.slot);
   yt = !y.isk ? type(R, pc, y.slot) : op > OP_EQK ? xt : y.ty;
   if (xt == TY_ANY || yt == TY_ANY) return P_TM;
-  if (op >= OP_EQ) return (xt == yt && xt != TY_NUM) ? P_CMP : P_TM;
+  if (op >= OP_EQ) {
+    if (xt == TY_NUM || yt == TY_NUM) return P_TM;
+    /* a float with an integer constant: the compiler converts it */
+    return (y.isk && xt == TY_FLT && yt == TY_INT && !fitsf(y.i)) ? P_TM : P_CMP;
+  }
   if (xt == TY_NUM || yt == TY_NUM)  /* converted when loaded: see 'lower' */
     return (ISADDMUL(op) && (xt == TY_FLT || yt == TY_FLT)) ? P_ARITH : P_TM;
   if ((xt == TY_FLT || yt == TY_FLT) && !ISADDMUL(op) && op != OP_ADDI)
@@ -1869,15 +1880,25 @@ static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
   return fall(R, pc + 2);
 }
 
+/* (a float with an integer: that one is converted, and when it is too large
+   for it, tier 1 compares) */
 static int compare (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
                     int k, int J) {
   int isflt = (x->ty == TY_FLT || y->ty == TY_FLT), it;
+  int xconv = isflt && !x->isk && x->ty == TY_INT;
+  int yconv = isflt && !y->isk && y->ty == TY_INT;
   int sc = -1;
-  Ref rj;
+  Ref rj, w = ref(K_NEXT, 0);
   char ax[8], ay[8];
   if (R->mode == M_EMIT) {
+    if (xconv || yconv) w = newslow(R, pc, 0);
     if (isflt) {  /* the first operand in F7 */
-      if (!floadf(R, 7, x)) return 0;
+      if (xconv) {
+        int s = iopnd(R, x);
+        if (s < 0 || !exititem(R, newitem(R, stidx("t2_fcvtx_7_%d", s)), w))
+          return 0;
+      }
+      else if (!floadf(R, 7, x)) return 0;
       sc = 7;
     }
     else if ((x->mem || y->mem) &&
@@ -1894,9 +1915,9 @@ static int compare (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
   if (!branch(R, J, J <= pc, &rj)) return 0;
   if (R->mode == M_EMIT) {
     /* TARGET when !(cond == k), i.e. to pc + 2, which falls through */
-    it = newitem(R, stidx("t2_%ccmp_%s%s_%s_%s", isflt ? 'f' : 'i',
-                          k ? "" : "n", cond, ax, ay));
-    if (it < 0) return 0;
+    it = newitem(R, stidx("t2_%ccmp%s_%s%s_%s_%s", isflt ? 'f' : 'i',
+                          yconv ? "i" : "", k ? "" : "n", cond, ax, ay));
+    if (!exititem(R, it, w)) return 0;
     R->items[it].target = rj;
     R->items[it].cont = ref(K_ITEM, it + 1);
     if (y->mem && (x->mem || isflt))

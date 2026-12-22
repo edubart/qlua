@@ -18,8 +18,10 @@
 **     shr mod idiv (t2_idivchk_<s>: X0 for divisors 0, -1); t2_iop_<op>_4_m:
 **     I4 op= slot RA
 **   t2_fmov, t2_imov _<d>_<s|k>, t2_fneg, t2_ineg _<d>, t2_fcvt_<d>_<i>
+**   t2_fcvtx_7_<i>  the same, X0 when it may not be exact
 **   t2_fcmp_<c>_<a>_<b>, t2_icmp_<c>_<a>_<b>  a, b: register, k, or m (slot
 **     RA); c: lt le eq (TARGET when true), nlt nle neq (when false)
+**   t2_fcmpi_<c>_7_<i|m>  F7 with an integer, X0 as t2_fcvtx
 **   t2_ld<t>_<d>  guard the tag of slot RA and load (X0 fails); t2_lm<t>_<d>
 **     load unchecked; t2_st<t>_<d> store; t2_chk<t> only guard.  <t>: f, i,
 **     or t: a table, its pointer in an integer register (type TAB of
@@ -113,6 +115,17 @@ T2_STENCIL(fcvt_##d##_##i) { F(d) = cast_num(I(i)); T2_NEXT(); }
 
 T2_FD(FCVT_D, x)
 FCVT_D(x, 7)
+
+/* an integer to compare with a float: X0 when it may not be exact as a float
+   (more than 53 bits: two points, for the largest and the smallest) */
+#define T2_FITSF(i)  \
+  (((lua_Unsigned)1 << 53) + l_castS2U(i) <= ((lua_Unsigned)2 << 53) ||  \
+   ((i) > 0 ? JIT_MUTATED("t2.cmp.fitmax") : JIT_MUTATED("t2.cmp.fitmin")))
+#define FCVTX_I(x,i)  \
+T2_STENCIL(fcvtx_7_##i) {  \
+  if (jit_unlikely(!T2_FITSF(I(i)))) T2_GOTO(X0);  \
+  F(7) = cast_num(I(i)); T2_NEXT(); }
+T2_ID(FCVTX_I, x)
 
 /* builtins: math.sqrt and math.abs of a float, in place */
 #define FBI_D(x,d)  \
@@ -265,6 +278,16 @@ T2_ID(IABS_D, x)
 #define FCMP(c)  T2_FS(FCMP_AB, c, 7) FCMP_K(c, 7)  \
   T2_STENCIL(fcmp_##c##_7_m) CMP_BODY(c, F(7), fltvalue(JIT_vRA))
 FCMP(lt) FCMP(le) FCMP(eq) FCMP(nlt) FCMP(nle) FCMP(neq)
+
+/* the float F7 with an integer (X0: see t2_fcvtx) */
+#define FCMPI_BODY(c,i)  {  \
+  lua_Integer i_ = (i);  \
+  if (jit_unlikely(!T2_FITSF(i_))) T2_GOTO(X0);  \
+  CMP_BODY(c, F(7), cast_num(i_)) }
+#define FCMPI_B(c,b)	T2_STENCIL(fcmpi_##c##_7_##b) FCMPI_BODY(c, I(b))
+#define FCMPI(c)  T2_ID(FCMPI_B, c)  \
+  T2_STENCIL(fcmpi_##c##_7_m) FCMPI_BODY(c, ivalue(JIT_vRA))
+FCMPI(lt) FCMPI(le) FCMPI(eq) FCMPI(nlt) FCMPI(nle) FCMPI(neq)
 
 #define ICMP_AB(c,a,b)	T2_STENCIL(icmp_##c##_##a##_##b) CMP_BODY(c, I(a), I(b))
 #define ICMP_K(c,a)  \

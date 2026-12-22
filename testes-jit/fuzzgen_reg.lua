@@ -39,6 +39,7 @@ w("local DUMPON, HOOK, CORO = " .. tostring(DUMPON) .. ", " .. tostring(HOOK) ..
 w("local TEMPS = " .. tostring(TEMPS))
 w([[
 local MX, MN = math.maxinteger, math.mininteger
+local I53 <const>, F53 <const> = 9007199254740992, 9007199254740992.0
 local OUT = {}
 local function canon(x)
   local tx = math.type(x)
@@ -279,7 +280,13 @@ function num(d)
   return op(num(d - 1), num(d - 1))
 end
 local function cond()
-  local r = R(9)
+  local r = R(10)
+  if r == 10 then  -- a float with an integer, also around 2^53
+    local x, i = pick(NUM.r), pick{idx(), idx(), "U2", "100000", "(" .. idx() .. " + I53)", "(-I53 - " .. idx() .. ")"}
+    if chance(3) then x = pick{"(" .. x .. " + F53)", "(" .. x .. " - F53)", "0.5", "F53", "-F53"} end
+    if chance(2) then x, i = i, x end
+    return pick{"", "", "not "} .. "(" .. x .. " " .. pick{"<", "<=", ">", ">=", "~=", "=="} .. " " .. i .. ")"
+  end
   if r == 1 then return pick{"o.g", "o.nokey", "o.dflt", "not o.g"} end
   if r == 2 then return any() .. " == " .. any() end
   if r == 3 then return num(1) .. " " .. pick{"<", ">="} .. " " .. num(1) .. " and " .. any() .. " > " .. K() end

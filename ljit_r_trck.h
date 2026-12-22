@@ -424,7 +424,11 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     REG(l, p) = know(K, S, vop(nm[4] == 's' ? 'S' : 'A', ckopnd(K, S, t, l, p), 0), l, 0);
   else if (IS("t2_ffloor"))
     REG(TY_INT, q) = know(K, S, vop('F', ckopnd(K, S, t, TY_FLT, p), 0), TY_INT, 0);
-  else if (IS("t2_fcvt")) REG(TY_FLT, q) = ckopnd(K, S, t, TY_INT, p) | 1;
+  else if (IS("t2_fcvt")) {
+    ck(nm[7] == 'x' || op < OP_EQ || op > OP_GEI,
+       "compares a rounded value", a);
+    REG(TY_FLT, q) = ckopnd(K, S, t, TY_INT, p) | 1;
+  }
   else if (IS("t2_idivchk")) ckopnd(K, S, t, TY_INT, p);
   else if (IS("t2_cis_")) {
     ck(nm[7] - '0' == CT(R, K->pc)->depth, "CallInfo of another depth", 0);
@@ -439,7 +443,8 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
       S->L[1][a + 2] = S->L[1][a];  /* (what the library pushed) */
   }
   else if (IS("t2_icmp") || IS("t2_fcmp")) {
-    x = ckopnd(K, S, t, l, q) & ~(Val)3; y = ckopnd(K, S, t, l, p) & ~(Val)3;
+    x = ckopnd(K, S, t, l, q) & ~(Val)3;  /* (t2_fcmpi: with an integer) */
+    y = ckopnd(K, S, t, nm[7] == 'i' ? TY_INT : l, p) & ~(Val)3;
     s = (op == OP_GTI || op == OP_GEI);
     e[s] = B[a] & ~(Val)3;
     e[!s] = (op == OP_EQ || op == OP_LT || op == OP_LE ? B[b] : op == OP_EQK
