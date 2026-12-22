@@ -47,7 +47,9 @@
 LUAI_DDEC(const luaL_Reg *const luaJ_mathlib;)
 LUAI_DDEC(const luaL_Reg *const luaJ_strlib;)
 LUAI_DDEC(const luaL_Reg *const luaJ_tablib;)
-LUAI_FUNC int luaJ_setmetatable (lua_State *L);
+LUAI_FUNC int luaJ_setmetatable (lua_State *L);  /* lbaselib.c */
+LUAI_FUNC int luaJ_ipairs (lua_State *L);
+LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
 
 #define REFUSE		(-1)
 
@@ -262,6 +264,17 @@ static int f_setmetatable (lua_State *L, StkId a, int n) {
 }
 
 
+/* ipairs (x) */
+static int f_ipairs (lua_State *L, StkId a, int n) {
+  if (!ok("ipairs.n", n >= 1)) return REFUSE;
+  setfvalue(s2v(L->top.p), luaJ_ipairsaux);
+  setobjs2s(L, L->top.p + 1, a);
+  setivalue(s2v(L->top.p + 2), 0);
+  L->top.p += 3;
+  return 3;
+}
+
+
 /* first argument: a string and its length, or NULL */
 static const char *strarg (StkId a, int n, size_t *l) {
   if (!ok("strarg.n", n >= 1) || !ok("strarg.type", ttisstring(s2v(a))))
@@ -397,7 +410,7 @@ static const struct { char lib; const char *name; JitLibFn f; } fasts[] = {
   {'s', "byte", f_byte}, {'s', "char", f_char},
   {'s', "lower", f_lower}, {'s', "upper", f_upper},
   {'s', "format", f_format},
-  {'b', "setmetatable", f_setmetatable},
+  {'b', "setmetatable", f_setmetatable}, {'b', "ipairs", f_ipairs},
 };
 
 
@@ -405,7 +418,7 @@ static const struct { char lib; const char *name; JitLibFn f; } fasts[] = {
 static lua_CFunction libfn (char lib, const char *name) {
   const luaL_Reg *r = (lib == 't') ? luaJ_tablib
                     : (lib == 's') ? luaJ_strlib : luaJ_mathlib;
-  if (lib == 'b') return luaJ_setmetatable;
+  if (lib == 'b') return (*name == 'i') ? luaJ_ipairs : luaJ_setmetatable;
   while (strcmp(r->name, name) != 0) r++;  /* (it is there) */
   return r->func;
 }

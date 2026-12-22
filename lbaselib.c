@@ -456,6 +456,7 @@ static int luaB_select (lua_State *L) {
 
 #if defined(LUA_USE_JIT)  /* the JIT computes these inline (ljit_s_intr.c, ljit_s_loop.c) */
 LUAI_FUNC int luaJ_ipairsaux (lua_State *L) __attribute__((alias("ipairsaux")));
+LUAI_FUNC int luaJ_ipairs (lua_State *L) __attribute__((alias("luaB_ipairs")));
 LUAI_FUNC int luaJ_type (lua_State *L) __attribute__((alias("luaB_type")));
 LUAI_FUNC int luaJ_setmetatable (lua_State *L)
                              __attribute__((alias("luaB_setmetatable")));
