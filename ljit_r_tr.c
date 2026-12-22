@@ -181,6 +181,12 @@ typedef struct Slow {
   int item;
 } Slow;
 
+/* facts about the value of a slot: bit i: a table with node size and offset 'nc'
+   (an inline cache) of the key 'key', its value of type 'ty' (layout i) */
+typedef uint64_t Facts;
+#define MAXFACTS	64
+typedef struct Layout { uint32_t nc; int ty; const GCObject *key; } Layout;
+
 typedef struct TNode {
   int pc, dirty, nsucc, reach;
   int succ[3];
@@ -188,6 +194,7 @@ typedef struct TNode {
   int steady;          /* of an inner loop after its first iteration */
   State *in, *out;     /* what is known of each slot before and after it */
   unsigned char *forced;
+  Facts *facts;        /* before it */
 } TNode;
 
 typedef struct Opnd {
@@ -242,6 +249,8 @@ typedef struct TR {
   int mode, n, pc;                /* current node and its pc */
   State *cur;                     /* [ns] */
   signed char *creg;              /* [ns] register of cur (EMIT) */
+  Facts *facts;                   /* [ns] now */
+  Layout layout[MAXFACTS]; int nlayout;
   size_t ncells;                  /* size of the next three: 2 * nodes * ns */
   int *web;                       /* union-find */
   unsigned *wwt; signed char *wcol;
@@ -993,6 +1002,8 @@ static int newnode (TR *R, int pc, int ver) {
   if (n->in == NULL) return -1;
   n->out = n->in + R->ns;
   n->forced = (unsigned char *)(n->out + R->ns);
+  n->facts = (Facts *)tmem(R, (size_t)R->ns * sizeof(Facts));
+  if (n->facts == NULL) return -1;
   R->vers[(pc - R->h) * TR_MAXVER + ver] = R->nnodes;
   return R->nnodes++;
 }
@@ -1063,7 +1074,33 @@ static void merge (TR *R, int m, const State *s) {
     if ((n & ST_COPY) && SRC(n) >= R->nr && d[SRC(n)] == 0) n = 0;
     if (n != o) { d[k] = (State)n; changed = 1; }
   }
+  for (k = 0; k < R->ns; k++) {
+    Facts f = N->dirty == 0 ? R->facts[k] : N->facts[k] &
+              (luaJ_mutated("t2.fact.meet") ? ~(Facts)0 : R->facts[k]);
+    if (f != N->facts[k]) { N->facts[k] = f; changed = 1; }
+  }
   if (changed || N->dirty == 0) N->dirty = 2;
+}
+
+/*
+** Facts.  Between two bridges no table is resized, no collection runs and no
+** other code: what does that is a bridge, or a slow path, which leaves.  A
+** node keeps its place, its key, and the type of its value, but for a store
+** of any value to a string key ('nofacts'), which may change the type or put
+** a new key in a node without a value.  Stores from number registers keep the
+** type.  Facts belong to values: a slot that changes gets those of the new one.
+*/
+#define nofacts(R)	memset((R)->facts, 0, (size_t)(R)->ns * sizeof(Facts))
+
+/* from those before the current instruction to those after it */
+static void factsafter (TR *R) {
+  int pc = R->pc, op = GET_OPCODE(R->code[pc]), a = GETARG_A(R->code[pc]);
+  int s, hi, b = getarg(R->code[pc], POS_B, SIZE_B);
+  Facts f = (op == OP_MOVE || op == OP_SELF) ? R->facts[b] :
+            (op == OP_GETUPVAL && !R->ctxof[pc]) ? R->facts[R->nr + b] : 0;
+  if (R->inl[pc] || luaJ_mutated("t2.fact.slot")) return;
+  for (wrslots(R, pc, &s, &hi); s < hi && s < R->ns; s++) R->facts[s] = 0;
+  if (f) R->facts[a + (op == OP_SELF)] = f;
 }
 
 /* does the state 's' at a back-edge know more than 'd', the one at the
@@ -1342,8 +1379,18 @@ static int needfix (TR *R, int m) {
 static int edgenode (TR *R, int tpc) {
   TNode *N = &R->nodes[R->n];
   int m, s;
+  factsafter(R);
   if (!inr(R, tpc)) return -1;
-  if (R->mode == M_EMIT) return N->succ[N->nsucc++];
+  if (R->mode == M_EMIT) {
+    m = N->succ[N->nsucc++];
+    for (s = 0; s < R->ns; s++)
+      if (R->nodes[m].facts[s] & ~R->facts[s] &&
+          !luaJ_mutated("t2.fact.meet")) {  /* (not checked: the table
+                                    found no register; as in 'fixup') */
+        R->nodes[m].facts[s] &= R->facts[s]; R->weak = 1;
+      }
+    return m;
+  }
   if ((m = route(R, tpc, R->cur)) < 0) return -2;
   N = &R->nodes[R->n];
   if (R->mode == M_ANALYZE) merge(R, m, R->cur);
@@ -1817,6 +1864,7 @@ static int bridge (TR *R, int pc) {
     if (!flush1(R, s)) return 0;
   for (s = 0; s < R->ns; s++)
     forget(R, s, luaJ_mutated("t2.fun.bridge") && s != ROOM(R));
+  if (!luaJ_mutated("t2.fact.bridge")) nofacts(R);
   if (R->mode == M_MARK) R->bridges += R->w;
   if (R->mode == M_EMIT) {
     if (!pushframes(R, R->ctxof[pc])) return 0;
@@ -1875,7 +1923,10 @@ static int memop (TR *R, int pc) {
   RW rw_, *rw = &rw_;
   int k, s, it = -1, w = -1, st = tmst(R, pc), v = tabup(R, pc);
   if (st < 0 || !rwof(R, pc, rw)) return bridge(R, pc);
-  if ((k = topslot(R, pc, st)) >= 0) { RD(k); WR(k); }
+  if ((k = topslot(R, pc, st)) >= 0) { RD(k); WR(k); R->facts[k] = 0; }
+  if (GET_OPCODE(R->code[pc]) >= OP_SETTABUP &&
+      GET_OPCODE(R->code[pc]) <= OP_SETFIELD && !luaJ_mutated("t2.fact.tmset"))
+    nofacts(R);
   for (k = 0; k < rw->nr; k++)
     for (s = rw->r[k].lo; s <= rw->r[k].hi && s < R->ns; s++)
       if (!flush1(R, s)) return 0;
@@ -2046,12 +2097,39 @@ static int t1item (TR *R, int st, int pc, int w) {
   return it;
 }
 
+/* before a typed access at 'pc' (cache 'nc') to 'key' of the table of slot
+   'a', in register 't': its layout is checked, unless known ('w': slow path) */
+static int layoutchk (TR *R, int pc, int a, int t, uint32_t nc,
+                      const TValue *key, int ty, int w) {
+  int i, k, it, sized = 0, s = srcof(R, a);
+  for (i = 0; i < R->nlayout; i++)
+    if (R->layout[i].nc == nc && R->layout[i].key == gcvalue(key) &&
+        R->layout[i].ty == ty) break;
+  if (i < MAXFACTS && (R->facts[s] >> i & 1)) return 1;
+  for (k = 0; k < R->nlayout; k++)
+    sized |= (R->facts[s] >> k & 1) && (R->layout[k].nc & 0xff) == (nc & 0xff);
+  if (R->mode == M_EMIT) {
+    it = t1item(R, stidx("tm_bk%c%c_%d", "ck"[sized], "?ift"[ty], t), pc, w);
+    if (it < 0) return 0;
+    bake(R, it, nc, key);
+  }
+  if (i == MAXFACTS) return 1;
+  R->layout[i].nc = nc; R->layout[i].key = gcvalue(key); R->layout[i].ty = ty;
+  R->nlayout += (i == R->nlayout);
+  for (k = 0; k < R->ns; k++)  /* (and its copies) */
+    if (srcof(R, k) == s) R->facts[k] |= (Facts)1 << i;
+  return 1;
+}
+
 /* a typed load of R[a]: stencil <pre>{i,f,t}_<d><key>; 'kc': pool index of
    a constant integer key, or -1 */
 static int typedload (TR *R, int pc, int a, int ty, const char *pre,
                       const char *key, int kc) {
   int w = -1, d;
   if (R->mode == M_EMIT && (w = newslow(R, pc, 1)) < 0) return 0;
+  if (strcmp(pre, "tm_bget") == 0 &&
+      !layoutchk(R, pc, GETARG_B(R->code[pc]), key[1] - '0', bakedsite(R, pc, 3),
+                 &KT(R, pc)[GETARG_C(R->code[pc])], ty, w)) return 0;
   if (!def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
     int it, via7 = (ty == TY_FLT);
@@ -2186,20 +2264,27 @@ static int lowgetfield (TR *R, int pc) {
 
 static int lowsetfield (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int c = GETARG_C(i), t, w, st;
+  int c = GETARG_C(i), t, w = -1, st;
   uint32_t nc = bakedsite(R, pc, 1);
   Opnd v;
   if (nc == 0) return memop(R, pc);
   if (!tabopnd(R, GETARG_A(i), -1, &t)) return 0;
   if (t < 0) return memop(R, pc);
-  v.reg = -1;
+  v.reg = -1; v.ty = 0;
   if (inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB) {
     if (!regopnd(R, &v, c)) return 0;
   }
   else if (!flush1(R, c)) return 0;
+  else if (TYPE(R->cur[srcof(R, c)]) == TY_FLT) v.ty = TY_FLT;
+  if (R->mode == M_EMIT && (w = newslow(R, pc, 0)) < 0) return 0;
+  if (v.ty != 0) {
+    if (!layoutchk(R, pc, GETARG_A(i), t, nc, &KT(R, pc)[GETARG_B(i)], v.ty, w))
+      return 0;
+  }
+  else if (!luaJ_mutated("t2.fact.set")) nofacts(R);
   if (R->mode == M_EMIT) {
-    if (v.reg < 0 && TYPE(R->cur[srcof(R, c)]) == TY_FLT) {
-      v.ty = TY_FLT; v.reg = 7;  /* from its slot */
+    if (v.reg < 0 && v.ty == TY_FLT) {
+      v.reg = 7;  /* from its slot */
       if (!ldslot(R, TY_FLT, 7, c)) return 0;
     }
     if (v.reg >= 0 && v.ty == TY_FLT && v.reg != 7) {
@@ -2208,7 +2293,7 @@ static int lowsetfield (TR *R, int pc) {
     }
     if (v.reg < 0) st = stidx("tm_bsetm_%d", t);
     else st = stidx("tm_bset%c_%d_%d", "?if"[v.ty], v.reg, t);
-    if ((w = newslow(R, pc, 0)) < 0 || (st = t1item(R, st, pc, w)) < 0) return 0;
+    if ((st = t1item(R, st, pc, w)) < 0) return 0;
     bake(R, st, nc, &KT(R, pc)[GETARG_B(i)]);
   }
   return fall(R, pc + 1);
@@ -2446,6 +2531,7 @@ static int lower (TR *R, int n) {
       if (v[k] >= 0 && R->nodes[v[k]].steady) R->w = (R->w + 7) / 8;
   }
   memcpy(R->cur, IN(R, n), (size_t)R->ns * sizeof(State));
+  memcpy(R->facts, R->nodes[n].facts, (size_t)R->ns * sizeof(Facts));
   if (R->mode == M_EMIT) {
     int s;
     for (s = 0; s < R->ns; s++)
@@ -3291,6 +3377,7 @@ int luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   R->nodes = (TNode *)tmemraw(R, (size_t)R->maxnodes * sizeof(TNode));
   R->cur = (State *)tmem(R, ns * sizeof(State));
   R->tmpw = (unsigned char *)tmem(R, ns);
+  R->facts = (Facts *)tmem(R, ns * sizeof(Facts));
   R->creg = (signed char *)tmem(R, ns);
   if (R->why != NULL) goto done;
   memset(R->vers, -1, nb * TR_MAXVER * sizeof(int));

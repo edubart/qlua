@@ -237,35 +237,38 @@ JIT_STENCIL(psetm_##ks##_##t) {  \
 ** cache (holes B, C, PC0).  The checks are those of the cache; any other
 ** layout or type is the slow path.
 */
+#define BK_NODE(h)	((Node *)((char *)(h)->node + JIT_U32(B)))
 #define BK_OK(h,n)  \
-  Node *n = (Node *)((char *)(h)->node + JIT_U32(B));  \
+  Node *n = BK_NODE(h);  \
   if (jit_likely((h)->lsizenode == JIT_U32(C)) || JIT_MUTATED("t2.bk.size"))
 #define BK_KEY(n)	(keyval(n).gc == (GCObject *)JIT_U64(PC0) ||  \
 			 JIT_MUTATED("t2.bk.key"))
 #define BK_TAG(n,tagv,rw)	(T_KVTAGS(n) == TM_KVR(tagv) ||  \
 				 JIT_MUTATED("t2.bk." rw "tag"))
 #define BK_NONNIL(n,rw)	(!ttisnil(gval(n)) || JIT_MUTATED("t2.bk." rw "nil"))
-#define BKG(d,t,nm,ASSIGN,tagv)  \
-JIT_STENCIL(nm##_##d##_##t) {  \
+/* a typed access relies on a check of the layout and of the value's type
+   (facts, ljit_r_tr.c): 'c', or 'k' when the size is known */
+#define BKC(ty,t,tagv)  \
+JIT_STENCIL(bkc##ty##_##t) {  \
   Table *h = PH(t);  \
   BK_OK(h, n) {  \
-    if (jit_likely(BK_TAG(n, tagv, "get")) && jit_likely(BK_KEY(n))) {  \
-      const TValue *v = gval(n); ASSIGN; JIT_NEXT(); } }  \
+    if (jit_likely(BK_TAG(n, tagv, #ty)) && jit_likely(BK_KEY(n))) JIT_NEXT(); }  \
+  JIT_GOTO(X0); }  \
+JIT_STENCIL(bkk##ty##_##t) {  \
+  Node *n = BK_NODE(PH(t));  \
+  if (jit_likely(BK_TAG(n, tagv, #ty)) && jit_likely(BK_KEY(n))) JIT_NEXT();  \
   JIT_GOTO(X0); }
-#define BKS(d,t,nm,ASSIGN,tagv)  \
+#define BKCS(r)  \
+  BKC(f, r, LUA_VNUMFLT) BKC(i, r, LUA_VNUMINT) BKC(t, r, ctb(LUA_VTABLE))
+EACHI(BKCS)
+#define BKA(d,t,nm,ASSIGN)  \
 JIT_STENCIL(nm##_##d##_##t) {  \
-  Table *h = PH(t);  \
-  BK_OK(h, n) {  \
-    if (jit_likely(BK_TAG(n, tagv, "set")) && jit_likely(BK_KEY(n))) {  \
-      TValue *v = gval(n); ASSIGN; JIT_NEXT(); } }  /* (over its own type) */  \
-  JIT_GOTO(X0); }
+  TValue *v = gval(BK_NODE(PH(t))); ASSIGN; JIT_NEXT(); }
 #define BKF(d,t)  \
-  BKG(d, t, bgetf, F(d) = fltvalue(v), LUA_VNUMFLT)  \
-  BKS(d, t, bsetf, v->value_.n = F(d), LUA_VNUMFLT)
+  BKA(d, t, bgetf, F(d) = fltvalue(v)) BKA(d, t, bsetf, v->value_.n = F(d))
 #define BKI(d,t)  \
-  BKG(d, t, bgeti, I(d) = ivalue(v), LUA_VNUMINT)  \
-  BKG(d, t, bgett, I(d) = (lua_Integer)(uintptr_t)gcvalue(v), ctb(LUA_VTABLE))  \
-  BKS(d, t, bseti, v->value_.i = I(d), LUA_VNUMINT)
+  BKA(d, t, bgeti, I(d) = ivalue(v)) BKA(d, t, bseti, v->value_.i = I(d))  \
+  BKA(d, t, bgett, I(d) = (lua_Integer)(uintptr_t)gcvalue(v))
 #define BKM(t)  \
 JIT_STENCIL(bgetm_##t) {  \
   Table *h = PH(t);  \

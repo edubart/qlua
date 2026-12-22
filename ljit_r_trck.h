@@ -24,6 +24,7 @@ typedef uint64_t Val;
 #define VNEG(x)	((x) ^ (Val)1 << 63)
 
 typedef struct Fact { Val v; int ty; uintptr_t fn; } Fact;
+#define FNLAYOUT	1000	/* 'fn' of layout i: this + i */
 
 typedef struct CkSt {
   Val mem[256], reg[16];  /* (F0 is reg[8]) */
@@ -75,6 +76,11 @@ static int vtype (const CkSt *S, Val v) {
   for (i = S->nf - 1; i >= 0; i--)
     if (S->f[i].v == v && S->f[i].ty) return S->f[i].ty;
   return TY_UNK;
+}
+static int knownfn (const CkSt *S, Val v, uintptr_t fn) {
+  int i;
+  for (i = S->nf - 1; i >= 0 && !(S->f[i].v == v && S->f[i].fn == fn); i--) ;
+  return i >= 0;
 }
 static Val know (Ck *K, CkSt *S, Val v, int ty, uintptr_t fn) {
   int t = ty ? vtype(S, v) : TY_UNK;
@@ -190,9 +196,14 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       uintptr_t fn = SRC(v) < TR_MAXCTX ? (uintptr_t)R->ctx[SRC(v)].p
                                         : (uintptr_t)(SRC(v) - FN_C);
       if (in) know(K, S, L[s], 0, fn);
-      for (i = S->nf - 1; i >= 0 && !(S->f[i].v == L[s] && S->f[i].fn == fn); i--) ;
-      ck(i >= 0, "not the function", s);
+      ck(knownfn(S, L[s], fn), "not the function", s);
     }
+    for (i = 0; i < R->nlayout; i++)
+      if (R->nodes[m].facts[s] >> i & 1) {
+        if (in && !knownfn(S, L[s], FNLAYOUT + (uintptr_t)i))
+          know(K, S, L[s], 0, FNLAYOUT + (uintptr_t)i);
+        ck(knownfn(S, L[s], FNLAYOUT + (uintptr_t)i), "layout not checked", s);
+      }
   }
   if (in) S->room = d[ROOM(R)];
   ck(S->room || !d[ROOM(R)], "room not checked", 0);
@@ -224,6 +235,21 @@ static Val ckopnd (Ck *K, CkSt *S, const Item *t, int ty, const char *p) {
   return v;
 }
 
+/* the layout a baked item 't' of type 'ty' checks or needs, as a fact */
+static uintptr_t cklayout (Ck *K, const Item *t, int ty) {
+  int i;
+  for (i = 0; i < K->R->nlayout; i++) {
+    Layout *y = &K->R->layout[i];
+    if (y->nc == (t->noff << 8 | t->nlsz) && y->ty == ty &&
+        y->key == (GCObject *)(uintptr_t)t->pc0) break;
+  }
+  return FNLAYOUT + (uintptr_t)i;
+}
+static void cknolayouts (CkSt *S) {
+  int i;
+  for (i = 0; i < S->nf; i++)
+    if (S->f[i].fn >= FNLAYOUT && S->f[i].fn <= FNLAYOUT + MAXFACTS) S->f[i].fn = 0;
+}
 /* a table access: <..get|set><type or m><_register>_<key>_<table> */
 static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   Instruction i = K->R->code[K->pc];
@@ -240,6 +266,9 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
     p += (p[1] == '_') ? 2 : 1;
   }
   ck((*p ? ckopnd(K, S, t, TY_TAB, p) : S->mem[tab]) == B[tab], "table", tab);
+  if (nm[0] == 'b' && ty)
+    ck(knownfn(S, B[tab], cklayout(K, t, ty)), "layout not checked", tab);
+  else if (nm[0] == 'b' && !get) cknolayouts(S);
   if (get && ty) REG(ty, v) = know(K, S, S->L[1][a], ty, 0);
   else if (get) S->mem[a] = S->L[1][a];
   else if (ty) ck(ckopnd(K, S, t, ty, v) == B[c], "value", c);
@@ -275,6 +304,7 @@ static void cktm (Ck *K, CkSt *S, CkSt *J) {
     if (K->wr[0][s]) S->mem[s] = S->L[1][s];
     if (K->wr[1][s]) J->mem[s] = S->L[2][s];
   }
+  if (op >= OP_SETTABUP && op <= OP_SETFIELD) cknolayouts(S);
   a = GETARG_A(i);
   if (op == OP_CALL)  /* a builtin: the C function's frame was above */
     for (s = a + b; s < a + b + 2 && s < K->R->nr; s++)
@@ -407,6 +437,14 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(S->mem[rb] == B[s], "closure", s);
     if (nm[5] == 'm') S->mem[ra] = S->L[1][a];
     else if (l) REG(l, p) = know(K, S, S->L[1][a], l, 0);
+  }
+  else if (IS("tm_bkc") || IS("tm_bkk")) {
+    x = ckopnd(K, S, t, TY_TAB, p);
+    for (s = 0; s < R->nlayout; s++)
+      if ((R->layout[s].nc & 0xff) == t->nlsz &&
+          knownfn(S, x, FNLAYOUT + (uintptr_t)s)) break;
+    ck(nm[5] == 'c' || s < R->nlayout, "size not checked", atoi(p));
+    know(K, S, x, 0, cklayout(K, t, ckty(nm[6])));
   }
   else if (t->t1pc >= 0) cktab(K, S, t, nm + 3);
   else ckfail(K, "unknown stencil", 0);
