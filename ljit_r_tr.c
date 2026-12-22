@@ -236,7 +236,6 @@ typedef struct TR {
   Ctx ctx[TR_MAXCTX];
   int pop;                 /* context whose frames are pushed now */
   JitT2Ref *r; TRVer *v;
-  int live;                /* where the frame is, if known, or -1 */
   int at, xn, xitem;       /* second entry: its pc (or -1), node, item */
   int h, e, nb;
   int nr, ns;          /* frame slots; and with the upvalues after them */
@@ -394,9 +393,6 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
     wrslots(R, q, &lo, &hi);
     if (s >= lo && s < hi && (s < R->nr || op == OP_SETUPVAL)) {
       const TValue *v;
-      if (op == OP_FORPREP && s == GETARG_A(R->code[q]) + 2 && R->live > q &&
-          R->live <= q + 1 + GETARG_Bx(R->code[q]) && !luaJ_mutated("t2.ver.index"))
-        return frameval(R, s);  /* (compiled in mid-loop: its index now) */
       if (op == OP_FORPREP) {  /* the loop's type: that of its start */
         v = specval(R, q, GETARG_A(R->code[q]), depth + 1, ty);
         if (*ty == TY_UNK) *ty = tagtype(v);
@@ -3372,7 +3368,6 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->L = L; R->p = p; R->r = r;
   if ((R->v = newver(g, ty)) == NULL) return NULL;
   luaJ_t2_clock(L, -1);
-  R->live = g ? g->at : -1;
   /* is it where the region is entered from now on?  A load that gave another
      type may do so again.  The type of a slot is a matter of this entry: the
      new version is one more choice, entered where its check fails, unless
