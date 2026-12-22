@@ -1,4 +1,4 @@
--- M5 emit: arithmetic float fast paths (float x float before the generic
+-- arithmetic float fast paths (float x float before the generic
 -- tonumber path; float constant K first) and their boundaries; run by diff.sh
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 local mt = setmetatable({}, { __add = function () return "mm+" end,

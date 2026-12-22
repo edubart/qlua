@@ -1,4 +1,4 @@
--- M6 table track: frameless get/set stencils (slow paths tail-called into
+-- frameless get/set stencils (slow paths tail-called into
 -- luaJ_h_tabslow, which redoes the instruction), inline run-time
 -- short-string keys in GETTABLE/SETTABLE, array-part nil reads without a
 -- metatable, the tail-called GC barrier; run by diff.sh

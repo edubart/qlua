@@ -1,5 +1,5 @@
--- tier 2, fixed-node field access under attack: every fact a straight-line
--- span relies on (slot holds a table, lsizenode, key at node, value tag)
+-- tier 2, field access under attack: every fact about a table that later
+-- accesses rely on (slot holds a table, lsizenode, key at node, value tag)
 -- is broken by something in the loop body: stores through an alias (two
 -- locals, the table in its own field, the same table as an upvalue or a
 -- global) of nil, strings, integers where floats were read; metamethod
@@ -7,7 +7,6 @@
 -- region) that rehash the table, move keys, attach metatables, install
 -- hooks or yield; the table slot reassigned on a rare iteration; inner
 -- while/repeat loops; errors caught by handlers that read the locals.
--- (Loops have no plain calls: tier 2 rejects those regions.)
 -- (every result of the 60 runs is printed, not only the first and last:
 -- a wrong value on a rare (it, table layout) combination must show)
 local HOT = tonumber(os.getenv("JITDIFF_HOT")) or 60

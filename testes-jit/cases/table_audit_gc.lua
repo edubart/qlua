@@ -1,4 +1,4 @@
--- M12 table audit: GC barriers of fast table stores (old tables, generational
+-- GC barriers of fast table stores (old tables, generational
 -- and incremental), weak tables, finalizers writing tables during a loop,
 -- dead keys revived by fast stores.
 local out = {}

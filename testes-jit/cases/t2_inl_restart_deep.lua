@@ -1,4 +1,4 @@
--- tier 2: a restart inside an inlined body (an __index miss)
+-- tier 2: a way out inside an inlined body (an __index miss)
 -- with the caller's temporaries typed in registers in the slots the
 -- callee frame overlaps: a deep expression with non-local operands keeps
 -- several of them live there.

@@ -1,7 +1,5 @@
--- M10: tier-1 loop heads are padded with a NOP to a 16-byte boundary;
--- execution falls through the padding on loop entry.  Loop heads at pc 0
--- (right after the prologue, which fast self-calls skip), after a
--- stripped tail jump, after a compare, nested, and goto/repeat loops.
+-- Loop heads at pc 0 (right after the prologue, which self calls enter),
+-- after a compare, nested, and goto/repeat loops.
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 -- loop head at pc 0: a backward goto to the first instruction

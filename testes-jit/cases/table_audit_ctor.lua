@@ -1,4 +1,4 @@
--- M12 table audit: constructors with more than 2^10 array items (NEWTABLE and
+-- constructors with more than 2^10 array items (NEWTABLE and
 -- SETLIST with EXTRAARG), with a multiple-results tail, '{...}' with many
 -- and with nil-holed varargs.
 local parts = {}

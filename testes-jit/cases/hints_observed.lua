@@ -1,12 +1,8 @@
--- Written for the M9 observed-type hints (removed in M18; the shapes stay
--- as a test).  Then: a prototype was compiled from a live frame, and
--- the tags found there (parameters, stale slots, upvalues, fields and
--- array elements of tables reachable from parameters and upvalues) pick
--- int-first or float-first stencil layouts.  Here every function warms up
--- with one type and is then fed the others (floats, strings, NaN, -0.0,
--- metamethods, nil), so a stale guess must still give the same results.
--- Also GETUPVAL/SETUPVAL at several upvalue indices (hole UVB).  Run by
--- diff.sh.
+-- Functions that warm up with one type and then get the others (floats,
+-- strings, NaN, -0.0, metamethods, nil) in their parameters, upvalues and
+-- the array elements and fields they read: what was compiled for the first
+-- type must still give the same results.  Also GETUPVAL/SETUPVAL at several
+-- upvalue indices (hole UVB).
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 local mt = setmetatable({}, {
   __add = function () return "mm+" end, __sub = function () return "mm-" end,

@@ -1,4 +1,4 @@
--- native TAILCALL fast path (M3 calls) and the CALL/RETURN1 return
+-- native TAILCALL fast path and the CALL/RETURN1 return
 -- protocol: argument adjustment, vararg callers, upvalue closing, C and
 -- __call callees, stack growth, tracebacks, wanted results, hooks set by
 -- a callee; run by diff.sh

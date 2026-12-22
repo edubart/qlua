@@ -1,4 +1,4 @@
--- M9 table track: per-site node caches keyed by the table's node size
+-- per-site node caches keyed by the table's node size
 -- (GETFIELD/SETFIELD/GETTABUP hit at a cached byte offset; SELF caches
 -- the method key's main position in the instance).  Same site, tables of
 -- different node sizes and layouts; the method appearing in / vanishing

@@ -1,4 +1,4 @@
--- M12 table audit: error messages naming variables for every table op on
+-- error messages naming variables for every table op on
 -- values of every type; yields inside __index/__newindex/__len from every
 -- table op; count and line hooks writing the tables a loop reads; errors
 -- in metamethods; '__index'/'__newindex' chains too long.

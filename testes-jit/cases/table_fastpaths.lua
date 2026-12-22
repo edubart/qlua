@@ -1,4 +1,4 @@
--- M3 table track: inline short-string probes (GETFIELD/SELF/GETTABUP/
+-- inline short-string probes (GETFIELD/SELF/GETTABUP/
 -- SETFIELD/SETTABUP), the one-level class lookup, dead keys, array-part
 -- fast paths of GETTABLE/GETI/SETTABLE/SETI; run by diff.sh
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")

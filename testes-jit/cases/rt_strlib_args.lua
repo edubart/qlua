@@ -1,4 +1,4 @@
--- runtime: string-library argument and result fast paths (M6 string track).
+-- runtime: string-library argument and result fast paths.
 -- 1. byte/sub/char/len/rep/upper/lower/find/match/gmatch/gsub read string
 --    and integer arguments straight from the stack; anything else (floats,
 --    numeric strings, numbers as strings, nil, absent, wrong types) goes

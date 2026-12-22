@@ -1,4 +1,4 @@
--- M10 table track: the class idiom paths of GETFIELD and SELF.
+-- the class idiom paths of GETFIELD and SELF.
 -- SELF takes a cached method node with a combined key/value tag check
 -- (short-string key holding a Lua function) and a cached '__index' node
 -- (short-string key holding a table); GETFIELD caches the main position

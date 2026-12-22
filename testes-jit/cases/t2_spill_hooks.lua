@@ -1,4 +1,4 @@
--- tier 2, t2spill: regions with more integers (> 5) and more floats (> 7)
+-- tier 2: regions with more integers (> 5) and more floats (> 7)
 -- than registers, so that some (slot, type) pairs live typed in their
 -- slot.  A count hook in the middle of the loop reads EVERY local
 -- (temporaries included) through debug.getlocal and changes every one of

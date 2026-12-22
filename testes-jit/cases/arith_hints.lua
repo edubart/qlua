@@ -1,9 +1,7 @@
--- Written for the M6 compare/arith variants chosen by static type hints
--- (removed in M18; the shapes stay as a test)
--- (LOADF/LOADI/constants make a register "likely float/int"), then fed
--- values of the other types: ints where floats were guessed, floats where
--- ints were guessed, strings, NaN, -0.0, metamethods; forward and backward
--- (repeat-until) compare jumps.  Run by diff.sh.
+-- Arithmetic and compares whose operands change type while the code runs:
+-- registers that are floats (integers) in the first iteration get integers
+-- (floats), strings, NaN, -0.0 or objects with metamethods in the second;
+-- forward and backward (repeat-until) compare jumps.
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 local mt = setmetatable({}, {
   __add = function () return "mm+" end, __sub = function () return "mm-" end,
@@ -22,8 +20,7 @@ local function p (r, f, ...)
   r[#r + 1] = table.concat(res, ",", 1, res.n)
 end
 
--- float-hinted: zr, zi are floats (LOADF) before the loop, so in the
--- body ADD/MUL/LE are __f; the second iteration feeds them a and b
+-- zr, zi are floats before the loop; the second iteration gets a and b
 local function fl (a, b)
   local zr, zi = 0.0, 0.5
   local acc = 0.0
@@ -48,8 +45,7 @@ local function fl (a, b)
   return s, m, d, q, w, k, c1, c2, c3, c4, c5, c6, acc
 end
 
--- int-hinted: i, j are integers (LOADI) before the loop, so in the body
--- ADD/ADDI/LT/EQI are __i; the second iteration feeds them a and b
+-- i, j are integers before the loop; the second iteration gets a and b
 local function il (a, b)
   local i, j = 0, 1
   local s, m, d, q, w, k, k2, k3, c1, c2, c3, c4, c5, n
@@ -74,7 +70,7 @@ local function il (a, b)
   return s, m, d, q, w, k, k2, k3, c1, c2, c3, c4, c5, n
 end
 
--- mixed hints: one float, one int (ADD__fw), float K with an int register
+-- one float, one integer; a float constant with an integer register
 local function mx (a, b)
   local x, y = 1.5, 2
   local s, t, u, v

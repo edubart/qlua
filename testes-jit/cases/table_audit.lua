@@ -1,4 +1,4 @@
--- M12 table audit: stale per-site node caches (rehash, table swap, key
+-- stale per-site node caches (rehash, table swap, key
 -- removed and reinserted, dummy node part), class idiom attacks (__index
 -- changed/removed/chained, metatable swapped, rawset on class), array fast
 -- paths at borders and with float/negative/zero keys, LEN with holes and

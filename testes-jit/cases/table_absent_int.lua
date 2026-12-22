@@ -1,4 +1,4 @@
--- M10 table track: integer-key reads outside the array part of a table
+-- integer-key reads outside the array part of a table
 -- with no hash part ('{}', '{1,2}') read nil inline when the table has no
 -- metatable.  Boundaries: a metatable with/without __index (function or
 -- table), keys 0, negative, asize+1, huge; the key living in the hash

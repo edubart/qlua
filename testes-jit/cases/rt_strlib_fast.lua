@@ -1,4 +1,4 @@
--- runtime: string-library fast paths (M5 runtime track).
+-- runtime: string-library fast paths.
 -- 1. table.concat reads array-part strings directly when the buffer has
 --    room (estimate pass sizes it once); everything else (numbers, hash
 --    part, nil, __index, non-tables, finalizers that mutate the table)

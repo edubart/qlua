@@ -1,10 +1,8 @@
--- Written for TAILCALL__f1..f4 (removed in M18; the shapes stay as a
--- test): fixed B of 1 to 4, caller not vararg, nothing to
--- close): callees with fewer, exactly as many and more parameters than
--- the arguments (the prologue-skip boundary numparams == B - 1), vararg
--- callees, method tail calls, C and __call callees, non-callable values
--- (error messages), long tail loops (no stack growth), a callee that
--- sets a hook, and tracebacks; run by diff.sh
+-- Tail calls with 0 to 3 arguments, caller not vararg, nothing to close:
+-- callees with fewer, exactly as many and more parameters than the
+-- arguments, vararg callees, method tail calls, C and __call callees,
+-- non-callable values (error messages), long tail loops (no stack growth), a
+-- callee that sets a hook, and tracebacks
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local function p0() return "p0" end

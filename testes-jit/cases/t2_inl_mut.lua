@@ -1,10 +1,9 @@
--- Tier 2 inlining: one section per rule of an older compiler, which ran
--- pure callees only and restarted at the CALL when a guard failed.  Total
--- regions (ljit_r_tr.c) have none of these rules; the shapes stay, as each
--- goes wrong easily.  The callees' guards fail
--- while the region runs (an upvalue's type changes between calls of the
--- loop function, the region being entered at the first back-edge), so
--- that the restart at the CALL happens from the region, not tier 1.
+-- Tier 2 inlining: one section per property of a call that code without a
+-- frame can get wrong (missing arguments and results, stores, writes to
+-- parameters, loops, upvalues).  The callees' guards fail while the region
+-- runs (an upvalue's type changes between calls of the loop function, the
+-- region being entered at the first back-edge), so that the way out is taken
+-- from inside the inlined body.
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 local function S(...)
   local t = table.pack(...)

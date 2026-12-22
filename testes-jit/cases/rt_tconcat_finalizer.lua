@@ -1,11 +1,10 @@
 -- table.concat array fast path: sizing the buffer allocates, that may run a
--- GC step, and the step may call a finalizer that changes the table. The
--- fast path used to trust what it had seen before that allocation: it read
--- the number 42 below as a string pointer (crash), or could copy a longer
--- string than it had room for. (M12 audit, ltablib.c 'concatarray')
+-- GC step, and the step may call a finalizer that changes the table. If
+-- the fast path (ltablib.c 'concatarray') trusted what it saw before that
+-- allocation, it would read the number 42 below as a string pointer
+-- (crash), or copy a longer string than it has room for.
 -- The GC timing cannot be controlled from Lua: the amount of garbage
--- varies so that some finalizer runs inside the buffer allocation (this
--- loop crashed the old code in every JIT mode).
+-- varies so that some finalizer runs inside the buffer allocation.
 local t = {}
 for i = 1, 200 do t[i] = string.rep("x", 20) end
 local hits, during, seen42 = 0, 0, 0

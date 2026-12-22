@@ -1,7 +1,7 @@
--- M6 calls: the CALL fast entry (removed in M18; it skipped the prologue
--- when the call passed at least numparams arguments), the inline
--- VARARGPREP for hidden varargs (trap clear, room on the stack) and the
--- inline VARARG without a vararg table; run by diff.sh
+-- Calls with fewer, as many and more arguments than parameters, errors and
+-- hooks in the callee's first instruction, the inline VARARGPREP for hidden
+-- varargs (trap clear, room on the stack) and the inline VARARG without a
+-- vararg table
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local function cat(...)
@@ -13,13 +13,13 @@ end
 case("call.fastentry_args", function(it)
   local function f2(a, b) return cat(a, b) end
   local function f0() return "z" end
-  -- fewer (prologue fills nil), exact and more (fast entry) arguments
+  -- fewer (the prologue fills nil), exact and more arguments
   return f2(it), f2(it, 1), f2(it, 1, 2, 3), f0(), f0(1, 2)
 end)
 
 case("call.fastentry_errors", function(it)
-  -- errors and tracebacks raised at the first instruction of a callee
-  -- entered past the prologue: line information comes from savedpc
+  -- errors and tracebacks raised at the first instruction of a callee:
+  -- line information comes from savedpc
   local function bad(a, b) return a + b end
   local function badnil(a) return a.x end
   local ok1, e1 = pcall(bad, it, {})
@@ -38,8 +38,7 @@ case("call.fastentry_getinfo", function(it)
 end)
 
 case("call.fastentry_hook_in_callee", function(it)
-  -- a callee entered past the prologue sets a hook: the rest of it and
-  -- its callers run with hooks
+  -- a callee sets a hook: the rest of it and its callers run with hooks
   local n = 0
   local function sethook(a)
     debug.sethook(function() n = n + 1 end, "c")

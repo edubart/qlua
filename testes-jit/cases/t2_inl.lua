@@ -1,14 +1,10 @@
--- tier 2: pure Lua callees inlined into loop regions.  The body
--- of a call to a closure of a pure Proto (fixed parameters, no stores,
--- no parameter writes, no loops) is spliced into the region under a
--- Proto guard; any exit inside it restarts at the CALL, where tier 1
--- makes the real call.  Callees from upvalues, parameters and slots the
--- loop writes; closures of one Proto with other upvalues; other Protos,
--- C functions and callable tables at the same site; upvalue types that
--- change; errors raised by the real call (messages, tracebacks, dead
--- slots seen by the handler); the slots a call leaves (debug.getlocal on
--- '(temporary)' slots at a hook after the loop).  Every value is
--- printed; run by diff.sh and stockdiff.sh
+-- tier 2: Lua callees inlined into loop regions under a Proto guard.
+-- Callees from upvalues, parameters and slots the loop writes; closures of
+-- one Proto with other upvalues; other Protos, C functions and callable
+-- tables at the same site; upvalue types that change; errors raised by the
+-- callee (messages, tracebacks, dead slots seen by the handler); the slots a
+-- call leaves (debug.getlocal on '(temporary)' slots at a hook after the
+-- loop).  Every value is printed.
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local function S(v)

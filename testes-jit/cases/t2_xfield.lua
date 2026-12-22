@@ -1,10 +1,9 @@
--- tier 2: fixed-node field access (one table/key check per straight-line
--- span, later accesses to the same slot value load at a fixed node
--- offset): table layouts differ between calls and mid-loop (other key
+-- tier 2: field accesses that rely on an earlier check of the table's
+-- layout (facts, ljit_r_tr.c): table layouts differ between calls and mid-loop (other key
 -- order, other node size), two slots alias one table, the slot is
--- rewritten inside the span (t = t.next), a nil is stored and read back,
+-- rewritten between accesses (t = t.next), a nil is stored and read back,
 -- call-outs rehash the table or move keys between accesses, branches
--- and inner loops merge into the span
+-- and inner loops between accesses
 local out = {}
 local function P(...) local t = table.pack(...); for i = 1, t.n do t[i] = tostring(t[i]) end; out[#out+1] = table.concat(t, ",") end
 local sqrt = math.sqrt

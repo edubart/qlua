@@ -1,7 +1,6 @@
--- self-recursive functions (once a native recursion tier, removed):
--- results of pure self-recursive functions, rebinding the function and
--- hooks during the recursion, deep recursion, runaway recursion to
--- 'stack overflow' with its traceback and depth
+-- self-recursive functions: results of pure self-recursive functions,
+-- rebinding the function and hooks during the recursion, deep recursion,
+-- runaway recursion to 'stack overflow' with its traceback and depth
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local function fib (n)

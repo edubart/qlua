@@ -1,4 +1,4 @@
--- fuzzgen.lua (ported from design-semantics/fuzz/gen.lua): random Lua 5.5
+-- fuzzgen.lua: random Lua 5.5
 -- program generator for interpreter-vs-JIT differential testing (fuzz.sh).
 -- usage: lua fuzzgen.lua SEED [NSTMTS] > prog.lua
 -- Programs TERMINATE: loops break after <= 7 iterations, while loops run <= 3,

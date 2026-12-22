@@ -2,7 +2,6 @@
 -- a number, an inlined callee, a builtin and a table, each joined in the
 -- middle of the loop to a local that the loop writes, or assigned, before or
 -- after the stack moves; also inside a coroutine.
--- From the review of jit-next (own.lua).
 local src = [==[
 local join, floor, abs = debug.upvaluejoin, math.floor, math.abs
 local function rec(n) if n == 0 then return 0 end return 1 + rec(n - 1) end

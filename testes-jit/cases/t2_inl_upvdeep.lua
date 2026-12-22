@@ -1,11 +1,7 @@
--- tier 2: the upvalue alias check of an inlined callee.  A callee
--- reading, through an open upvalue, a local of the loop's own frame that
--- the region keeps in a register must not be inlined.  The search for the
--- chain of upvalue descriptors from the caller's Proto down to the callee
--- gives up on deep nesting (more than 7 levels) and on large Proto trees
--- (more than 4096 nested Protos); giving up must mean "may alias", not
--- "not nested".  Also the plain case.  Every value is
--- printed; run by diff.sh and stockdiff.sh
+-- tier 2: an inlined callee that reads, through an open upvalue, a local of
+-- the loop's own frame that the region keeps in a register.  The callee is
+-- the loop function's child, or nested more than 7 levels deep in it, or in
+-- a large tree of Protos (more than 4096).  Every value is printed.
 local function deep(n)
   local x = 0
   local get = (function() return (function() return (function() return (function()
