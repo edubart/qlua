@@ -103,7 +103,7 @@ Measurement limits found during the night:
 - Interpreter: `luaV_execute` is compiled with GCC's cross-jumping and GCSE off, which keeps one dispatch jump per opcode. Worth about 9% with the JIT off.
 - Allocator: the `lua` executable uses srpmalloc (the single-threaded rpmalloc fork from Nelua), vendored under `rpmalloc/` with six fixes and Lua tuning; `liblua.a` keeps the stock allocator. `make RPMALLOC=0` builds without it.
 - Library functions called without a C frame (`ljit_r_lib.c`): `table.concat`, `unpack`, `remove`, `insert`, `math.min`, `max`, `string.byte`, `char`, `lower`, `upper`, `setmetatable`.
-- Sizes: about 13,900 lines of JIT source including the stencil generator and 500 lines of self-check for test builds; `lua` binary 890 KB.
+- Sizes: about 13,800 lines of JIT source including the stencil generator and 500 lines of self-check for test builds; `lua` binary 890 KB.
 
 ## Difference from upstream Lua 5.5.1
 
@@ -346,7 +346,13 @@ The full check of the fix passed 17 of 18 steps. In fuzz-reg one seed was UNSTAB
 - Two rules for later work: a builtin compiled inside a region must not write a table, and a stencil that resizes an array without leaving the region must call `nofacts`. The self-check would not notice.
 - Full check: 18 of 19 steps, 277 of 277 mutation points. fuzz-reg stopped at a seed that varies under stock itself; `fuzz.sh` now judges such a seed by whether stock prints the same, and the step passes in full.
 
-**Lazy block versioning, second look** (branch `spike/bbv`), in study: the owner wants it tried for simpler and sturdier code at equal speed. Registers chosen block by block, simulated in today's compiler, cost +19% on known numeric programs (mandelbrot +91%, nbody +89%), so the pure form is out. Now being built: registers for whole loops as today, and a failed type check that continues in another version of the region.
+**Slow paths of regions are exits** (c12dd5bb), merged. A typed load that misses no longer runs a tier-1 stencil of its own to learn the type: the exit looks at the value. 96% of that code never ran. Tier-2 code of the 42 study programs 5.8 to 4.1 MB, 33 lines fewer, cycles and instructions 1.000 over 64 programs. Full check: 19 of 19 steps, 277 of 277 mutation points.
+
+**Lazy block versioning, second look** (branches `spike/bbv`, `spike/bbv-jit`), in study: the owner wants it tried for simpler and sturdier code at equal speed.
+
+- The pure form is out. Registers chosen block by block, simulated in today's compiler, cost +19% on known numeric programs (mandelbrot +91%, nbody +89%).
+- Prototype: registers for whole loops as today; a check that keeps failing compiles another version of the region with the type seen and goes on there, at most 4 versions. It replaces the feedback table, recompiling, retired code and giving up. 38 lines more.
+- First timing, cycles: all 64 programs +0.1%, loops whose types alternate -20 to -40%, sealed imagefilter -15%, but sealed fftfilter +30% and odesolve +7.5%. Most of the loss comes from the last version, which takes any number type from every load. Being reworked.
 
 ### Ablation of 2026-12-22
 
