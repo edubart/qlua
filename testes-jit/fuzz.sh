@@ -76,7 +76,8 @@ seed1() {      # seed -> prints one result line
   local s=$1 p="$OUT/p$1.lua" m k rare=
   run() { local t=$TMO; [ "$1" = ref ] || t=$((3 * TMO))      # run MODE BIN [TAG]
           (ulimit -S -s 1100; : | env -i PATH="$PATH" $(modeenv "$1") \
-            timeout -k 1 "$t" "$2" "$p" \
+            timeout -k 1 "$t" \
+            bash -c 'exec -a lua "$0" "$1"' "$2" "$p" \
             > "$OUT/p$s.${3:-$1}" 2>&1; echo "exit=$?" >> "$OUT/p$s.${3:-$1}"); }
   tmo() { grep -q '^exit=\(124\|137\)$' "$OUT/p$s.$1"; }
   timeout 5 "${REF:-$LUA}" "$HERE/$GEN" "$s" "$NST" > "$p" 2>&1 || { echo "GENFAIL $s"; return; }
