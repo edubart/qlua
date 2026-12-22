@@ -99,7 +99,7 @@ typedef unsigned short State;
 #define TR_MAXNODES	3000
 #define TR_MAXVER	3	/* nodes per pc: int and float accumulators, and the
 				   loop after its first iteration */
-#define TR_MINGAIN	45	/* cost rule: percent of the executed instructions
+#define TR_MINGAIN	30	/* cost rule: percent of the executed instructions
 				   that must hit a register */
 #define NIREG	5
 #define NFREG	7

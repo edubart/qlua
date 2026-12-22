@@ -3,9 +3,10 @@
 -- through an upvalue.  Behaviour is the same with or without tier 2; the
 -- DECISIONS are pinned by the 'decide:' lines below (decide.sh: under
 -- LUA_JIT_THRESHOLD=0 LUA_JIT_STATS=1 the tier-2 statistics line must
--- contain each of them).  Every value is printed.
+-- contain each of them; 5 = the loops and, twice, a small function).
+-- Every value is printed.
 -- decide: inlined: compiled 2,
--- decide: compiled 3, 
+-- decide: compiled 5, 
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local function S(v)
