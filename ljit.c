@@ -79,18 +79,8 @@ JIT_FINGERPRINT(JIT_FPCHK)
    programs moved by up to 8.5% between builds with identical hot code. */
 #define CODE_ALIGN	64
 #define alignup(n)	(((n) + CODE_ALIGN - 1) & ~(size_t)(CODE_ALIGN - 1))
-#define NCLASSES	1024	/* exact-size free lists up to 16 KB */
-
-typedef struct FreeBlock {
-  struct FreeBlock *next;
-  uint32_t off, size;
-} FreeBlock;
-
-typedef struct Heap {  /* allocator of one part of the arena */
-  size_t base, limit, used;  /* offsets in the arena */
-  FreeBlock *cls[NCLASSES];  /* exact-size classes, in CODE_ALIGN units */
-  FreeBlock *big;            /* larger blocks, first fit */
-} Heap;
+/* the start of the data part: a byte for each unit of the arena, 1 if used */
+#define ARENA_MAP	(ARENA_SIZE / CODE_ALIGN)
 
 typedef struct JitState {
   JitLibEntry libtab[JIT_LIBTAB + JIT_LIBPAD];  /* first: luaJ_libtab */
@@ -101,7 +91,6 @@ typedef struct JitState {
   const char *dump; /* LUA_JIT_DUMP: directory for code dumps, or NULL */
   int noroom;       /* 'arenasfreed' + 1 when there was no room, or 0 */
   unsigned char *arena;  /* NULL until the first compilation */
-  Heap code, data;
   void *helpers[JIT_NHELPERS + 1];
   JitT2Stats t2;
 } JitState;
@@ -225,19 +214,8 @@ void luaJ_initstate (lua_State *L) {
 
 void luaJ_closestate (lua_State *L) {
   JitState *js = G(L)->jit;
-  int i;
   if (js == NULL) return;
   if (js->stats) luaJ_t2_printstats(&js->t2);
-  for (i = 0; i < NCLASSES; i++) {
-    FreeBlock *b, *nb;
-    for (b = js->code.cls[i]; b; b = nb) { nb = b->next; free(b); }
-    for (b = js->data.cls[i]; b; b = nb) { nb = b->next; free(b); }
-  }
-  {
-    FreeBlock *b, *nb;
-    for (b = js->code.big; b; b = nb) { nb = b->next; free(b); }
-    for (b = js->data.big; b; b = nb) { nb = b->next; free(b); }
-  }
   if (js->arena != NULL) {
     munmap(js->arena, ARENA_SIZE);
     __atomic_add_fetch(&arenasfreed, 1, __ATOMIC_RELAXED);
@@ -340,57 +318,35 @@ static int arenainit (JitState *js) {
     js->arena = NULL;
     return 0;
   }
-  js->code.base = js->code.used = ARENA_PAGE;
-  js->code.limit = ARENA_CODE;
-  js->data.base = js->data.used = ARENA_CODE;
-  js->data.limit = ARENA_SIZE;
   return 1;
 }
 
 
-/* allocate 'size' bytes (rounded up to CODE_ALIGN, as heapfree does);
-   returns the arena offset, or 0 when the part is full */
-static uint32_t heapalloc (Heap *h, size_t size) {
-  size_t c;
-  FreeBlock *b;
-  uint32_t off;
-  size = alignup(size);
-  c = size / CODE_ALIGN;
-  if (c < NCLASSES && (b = h->cls[c]) != NULL) {
-    h->cls[c] = b->next;
-    off = b->off;
-    free(b);
-    return off;
-  }
-  if (c >= NCLASSES) {
-    FreeBlock **pb;
-    for (pb = &h->big; (b = *pb) != NULL; pb = &b->next) {
-      if (b->size == size) {
-        *pb = b->next;
-        off = b->off;
-        free(b);
-        return off;
-      }
+/* allocate 'size' bytes (rounded up to CODE_ALIGN) in the code or the data
+   part: the first place that is large enough; returns the arena offset, or
+   0 when there is none */
+static uint32_t heapalloc (JitState *js, int iscode, size_t size) {
+  unsigned char *map = js->arena + ARENA_CODE;
+  unsigned char *p = map + (iscode ? ARENA_PAGE : ARENA_CODE + ARENA_MAP) /
+                           CODE_ALIGN;
+  unsigned char *end = map + (iscode ? ARENA_CODE : ARENA_SIZE) / CODE_ALIGN;
+  size_t n = alignup(size) / CODE_ALIGN;
+  while ((p = (unsigned char *)memchr(p, 0, (size_t)(end - p))) != NULL &&
+         (size_t)(end - p) >= n) {
+    unsigned char *q = (unsigned char *)memchr(p, 1, n);
+    if (q == NULL) {
+      memset(p, 1, n);
+      return (uint32_t)((size_t)(p - map) * CODE_ALIGN);
     }
+    p = q;
   }
-  if (h->used + size > h->limit)
-    return 0;
-  off = (uint32_t)h->used;
-  h->used += size;
-  return off;
+  return 0;
 }
 
 
-static void heapfree (Heap *h, uint32_t off, size_t size) {
-  size_t c;
-  FreeBlock *b = (FreeBlock *)malloc(sizeof(FreeBlock));
-  size = alignup(size);
-  c = size / CODE_ALIGN;
-  if (b == NULL) return;  /* leak the block */
-  b->off = off;
-  b->size = (uint32_t)size;
-  if (c < NCLASSES) { b->next = h->cls[c]; h->cls[c] = b; }
-  else { b->next = h->big; h->big = b; }
+static void heapfree (JitState *js, uint32_t off, size_t size) {
+  memset(js->arena + ARENA_CODE + off / CODE_ALIGN, 0,
+         alignup(size) / CODE_ALIGN);
 }
 
 
@@ -874,8 +830,8 @@ static void t2probed (Comp *C, JitProto *jp) {
 
 
 static void freejp (JitState *js, JitProto *jp) {
-  if (jp->codesize) heapfree(&js->code, jp->codeoff, jp->codesize);
-  if (jp->datasize) heapfree(&js->data, jp->dataoff, jp->datasize);
+  if (jp->codesize) heapfree(js, jp->codeoff, jp->codesize);
+  if (jp->datasize) heapfree(js, jp->dataoff, jp->datasize);
   luaJ_t2_free(js, jp->t2);
   free(jp->pi);
   free(jp->pcmap);
@@ -969,10 +925,10 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   if (jp->pcmap == NULL) goto done;
   jp->postmap = (uint32_t *)calloc((size_t)n, sizeof(uint32_t));
   if (jp->postmap == NULL) goto done;
-  jp->codeoff = heapalloc(&js->code, codesize);
+  jp->codeoff = heapalloc(js, 1, codesize);
   if (jp->codeoff == 0) goto done;
   jp->codesize = (uint32_t)codesize;
-  jp->dataoff = heapalloc(&js->data, datasize);
+  jp->dataoff = heapalloc(js, 0, datasize);
   if (jp->dataoff == 0) goto done;
   jp->datasize = (uint32_t)datasize;
   jp->code = js->arena + jp->codeoff;
@@ -1144,10 +1100,10 @@ unsigned char *luaJ_codealloc (lua_State *L, size_t size) {
   JitState *js = G(L)->jit;
   uint32_t off;
   if (js == NULL || js->arena == NULL) return NULL;
-  off = heapalloc(&js->code, size);
+  off = heapalloc(js, 1, size);
   if (off == 0) return NULL;
   if (!setprot(js, off, size, PROT_READ | PROT_WRITE)) {
-    heapfree(&js->code, off, size);
+    heapfree(js, off, size);
     return NULL;
   }
   return js->arena + off;
@@ -1165,7 +1121,7 @@ int luaJ_codeseal (lua_State *L, unsigned char *code, size_t size) {
 }
 
 void luaJ_codefree (struct JitState *js, unsigned char *code, size_t size) {
-  heapfree(&js->code, (uint32_t)(code - js->arena), size);
+  heapfree(js, (uint32_t)(code - js->arena), size);
 }
 
 /* LUA_JIT_DUMP: append the address range of code that is not a tier-1
