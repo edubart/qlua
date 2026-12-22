@@ -275,6 +275,7 @@ typedef struct TR {
 } TR;
 
 #define fail(R,msg)	((R)->why = (msg), 0)
+#define srcof(R,s)	((R)->cur[s] & ST_COPY ? SRC((R)->cur[s]) : (s))
 #define inr(R,pc)	(((pc) >= (R)->h && (pc) <= (R)->e) ||  \
 			 (R)->ctxof[pc] > 0)
 #define CT(R,pc)	(&(R)->ctx[(R)->ctxof[pc]])
@@ -518,8 +519,13 @@ static int guessn (TR *R, int pc, int s) {
   }
 }
 
-static int guess (TR *R, int pc, int s) {
-  int ty = guessn(R, pc, s);
+/* the type an operand has or would be guessed to have */
+static int peekn (TR *R, int pc, int s) {
+  int ty = TYPE(R->cur[srcof(R, s)]);
+  return ty ? ty : guessn(R, pc, s);
+}
+static int peek (TR *R, int s) {
+  int ty = peekn(R, R->pc, s);
   return ty == TY_NUM ? TY_ANY : ty;
 }
 
@@ -618,81 +624,90 @@ static int mathop (TR *R, int pc, lua_CFunction *fn) {
 	(op) == OP_DIV || (op) == OP_ADDK || (op) == OP_SUBK ||  \
 	(op) == OP_MULK || (op) == OP_DIVK)
 
-static int makeplan (TR *R, int pc) {
+static void opk (Opnd *o, const TValue *k) {
+  o->isk = 1; o->slot = -1; o->mem = 0; o->reg = 0;
+  o->ty = ttisnumber(k) ? tagtype(k) : TY_ANY; o->i = 0; o->n = 0;
+  if (ttisinteger(k)) { o->i = ivalue(k); o->n = cast_num(o->i); }
+  else if (ttisfloat(k)) o->n = fltvalue(k);
+}
+
+static void opimm (Opnd *o, lua_Integer v) {
+  o->isk = 1; o->slot = -1; o->mem = 0; o->reg = 0;
+  o->ty = TY_INT; o->i = v; o->n = cast_num(v);
+}
+
+/* the operands of an arithmetic operation or a comparison: constants, or
+   slots */
+static void operands (TR *R, int pc, Opnd *x, Opnd *y) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
-  int mem;
-  int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B),
-      c = getarg(i, POS_C, SIZE_C);
+  int b = getarg(i, POS_B, SIZE_B), c = getarg(i, POS_C, SIZE_C);
+  x->isk = y->isk = 0; x->slot = b; y->slot = c;
+  if (op >= OP_EQ) { x->slot = GETARG_A(i); y->slot = b; }
+  if (op >= OP_ADDK && op <= OP_BXORK) opk(y, &KT(R, pc)[c]);
+  else if (op == OP_EQK) opk(y, &KT(R, pc)[b]);
+  else if (op == OP_ADDI || op == OP_SHRI) opimm(y, GETARG_sC(i));
+  else if (op == OP_SHLI) { opimm(x, GETARG_sC(i)); y->slot = b; }
+  else if (op > OP_EQK) opimm(y, GETARG_sB(i));
+}
+
+/* the kind of code for the instruction at 'pc', its operands having the
+   types that 'type' tells: 'guessn', or 'peekn' when the state is known.
+   P_TM: in the slots ('memop') */
+static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
+  Instruction i = R->code[pc];
+  OpCode op = GET_OPCODE(i);
+  int xt, yt;
+  Opnd x, y;
+  lua_CFunction fn;
   if (pc - CT(R, pc)->start >= CT(R, pc)->n) return P_BRIDGE;  /* padding */
   if (R->retto[pc] >= 0)
     return op == OP_MOVE ? P_MOVE : op == OP_JMP ? P_RETJ : P_NIL;
   if (R->inl[pc]) return P_INLINE;
-  mem = tmst(R, pc) >= 0 ? P_TM : P_BRIDGE;
   switch (op) {
-    case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV: case OP_MOD:
-    case OP_IDIV: case OP_BAND: case OP_BOR: case OP_BXOR: case OP_SHL:
-    case OP_SHR: {
-      int x = guess(R, pc, b), y = guess(R, pc, c);
-      if (ISADDMUL(op)) {  /* (decided by 'lower') */
-        x = guessn(R, pc, b); y = guessn(R, pc, c);
-      }
-      if (x == TY_ANY || y == TY_ANY) return mem;
-      if ((op == OP_MOD || op == OP_IDIV || op >= OP_BAND) &&
-          (x == TY_FLT || y == TY_FLT)) return mem;
-      return P_ARITH;
-    }
-    case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_DIVK: case OP_MODK:
-    case OP_IDIVK: case OP_BANDK: case OP_BORK: case OP_BXORK:
-    case OP_ADDI: case OP_SHRI: case OP_SHLI: {
-      int x = guess(R, pc, b);
-      if (ISADDMUL(op) &&
-          ttisfloat(&KT(R, pc)[c])) x = guessn(R, pc, b);
-      if (x == TY_ANY) return mem;
-      if (op == OP_MODK || op == OP_IDIVK || op == OP_BANDK ||
-          op == OP_BORK || op == OP_BXORK) {
-        const TValue *k = &KT(R, pc)[c];
-        if (x == TY_FLT || !ttisinteger(k)) return mem;
-        if ((op == OP_MODK || op == OP_IDIVK) &&
-            l_castS2U(ivalue(k)) + 1u <= 1u) return mem;
-      }
-      if ((op == OP_SHRI || op == OP_SHLI) && x == TY_FLT) return mem;
-      return P_ARITH;
-    }
-    case OP_UNM: return guess(R, pc, b) == TY_ANY ? mem : P_UNM;
-    case OP_EQ: case OP_LT: case OP_LE: {
-      int x = guess(R, pc, a), y = guess(R, pc, b);
-      return (x == y && x != TY_ANY) ? P_CMP : mem;
-    }
-    case OP_EQK: {
-      const TValue *k = &KT(R, pc)[b];
-      return (tagtype(k) != TY_UNK && guess(R, pc, a) == tagtype(k)) ? P_CMP
-                                                                     : mem;
-    }
-    case OP_EQI: case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
-      return guess(R, pc, a) == TY_ANY ? mem : P_CMP;
+    case OP_UNM:
+      xt = type(R, pc, GETARG_B(i));
+      return (xt == TY_INT || xt == TY_FLT) ? P_UNM : P_TM;
     case OP_MOVE: return P_MOVE;
     case OP_LOADI: case OP_LOADF: return P_LOADN;
-    case OP_LOADK: return tagtype(&KT(R, pc)[GETARG_Bx(i)]) ? P_LOADN : mem;
+    case OP_LOADK: return tagtype(&KT(R, pc)[GETARG_Bx(i)]) ? P_LOADN : P_TM;
     case OP_JMP: return P_JMP;
     case OP_GETTABLE:
-      return guess(R, pc, c) == TY_INT ? P_GET : mem;
+      return type(R, pc, GETARG_C(i)) == TY_INT ? P_GET : P_TM;
     case OP_GETI: return P_GET;
     case OP_SETTABLE:
-      return guess(R, pc, b) == TY_INT ? P_SET : mem;
+      return type(R, pc, GETARG_B(i)) == TY_INT ? P_SET : P_TM;
     case OP_SETI: return P_SET;
     case OP_GETFIELD: return P_GETFIELD;
-    case OP_SETFIELD: return !GETARG_k(i) ? P_SETFIELD : mem;
+    case OP_SETFIELD: return !GETARG_k(i) ? P_SETFIELD : P_TM;
     case OP_GETUPVAL: return P_GETUPV;
-    case OP_SETUPVAL: return R->ctxof[pc] ? mem : P_SETUPV;
+    case OP_SETUPVAL: return R->ctxof[pc] ? P_TM : P_SETUPV;
     case OP_FORLOOP: return P_FORLOOP;
-    case OP_CALL: {
-      lua_CFunction fn;
-      if (mathop(R, pc, &fn) && guess(R, pc, a + 1) != TY_ANY) return P_MATH1;
-      return mem;
-    }
-    default: return mem;
+    case OP_CALL:
+      if (!mathop(R, pc, &fn)) return P_TM;
+      xt = type(R, pc, GETARG_A(i) + 1);
+      return (xt == TY_INT || xt == TY_FLT) ? P_MATH1 : P_TM;
+    case OP_POW: case OP_POWK: return P_TM;
+    default:
+      if ((op < OP_ADDI || op > OP_SHR) && (op < OP_EQ || op > OP_GEI)) return P_TM;
   }
+  operands(R, pc, &x, &y);
+  xt = x.isk ? x.ty : type(R, pc, x.slot);
+  yt = !y.isk ? type(R, pc, y.slot) : op > OP_EQK ? xt : y.ty;
+  if (xt == TY_ANY || yt == TY_ANY) return P_TM;
+  if (op >= OP_EQ) return (xt == yt && xt != TY_NUM) ? P_CMP : P_TM;
+  if (xt == TY_NUM || yt == TY_NUM)  /* converted when loaded: see 'lower' */
+    return (ISADDMUL(op) && (xt == TY_FLT || yt == TY_FLT)) ? P_ARITH : P_TM;
+  if ((xt == TY_FLT || yt == TY_FLT) && !ISADDMUL(op) && op != OP_ADDI)
+    return P_TM;
+  if ((op == OP_MODK || op == OP_IDIVK) && l_castS2U(y.i) + 1u <= 1u)
+    return P_TM;
+  return P_ARITH;
+}
+
+static int plan (TR *R, int pc) {
+  int k = kind(R, pc, guessn);
+  return (k == P_TM && tmst(R, pc) < 0) ? P_BRIDGE : k;
 }
 
 /* }====================================================== */
@@ -735,17 +750,15 @@ static int numuses (TR *R, int pc, int *u) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
   int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B),
-      c = getarg(i, POS_C, SIZE_C);
+      c = getarg(i, POS_C, SIZE_C), n = 0;
+  Opnd x, y;
   switch (R->plan[pc]) {
-    case P_ARITH:
-      u[0] = b;
-      if (op >= OP_ADD && op <= OP_SHR) { u[1] = c; return 2; }
-      return 1;
+    case P_ARITH: case P_CMP:
+      operands(R, pc, &x, &y);
+      if (!x.isk) u[n++] = x.slot;
+      if (!y.isk) u[n++] = y.slot;
+      return n;
     case P_UNM: u[0] = b; return 1;
-    case P_CMP:
-      u[0] = a;
-      if (op == OP_EQ || op == OP_LT || op == OP_LE) { u[1] = b; return 2; }
-      return 1;
     case P_GET: u[0] = c; return op == OP_GETTABLE;
     case P_SET: u[0] = b; return op == OP_SETTABLE;
     case P_FORLOOP: u[0] = a; u[1] = a + 2; u[2] = a + 1; return 3;
@@ -928,8 +941,6 @@ static int chkitem (TR *R, int s, int ty) {
   return slotitem(R, ty == TY_INT ? JIT_ST_t2_chki : ty == TY_FLT
                      ? JIT_ST_t2_chkf : JIT_ST_tm_chkt, s);
 }
-
-#define srcof(R,s)	((R)->cur[s] & ST_COPY ? SRC((R)->cur[s]) : (s))
 
 /* (EMIT) the value of 'b', a slot or upvalue, into the memory of slot 'k' */
 static int copymem (TR *R, int k, int b) {
@@ -1479,7 +1490,7 @@ static int opreg (TR *R, Opnd *o, int a, int dst) {
     countuse(R, s);
     return 1;
   }
-  if (ty == TY_UNK) ty = guess(R, R->pc, a);
+  if (ty == TY_UNK) ty = peek(R, a);
   if (ty == TY_ANY) return fail(R, "operand");
   o->ty = ty;
   if ((wantout(R, s, dst) & W_NUM) &&  /* used again: into its register */
@@ -1518,17 +1529,6 @@ static int tabopnd (TR *R, int a, int dst, int *t) {
     return flush1(R, a);
   *t = intoreg(R, s, TY_TAB, a);
   return (*t == -1) ? flush1(R, a) : *t >= 0;
-}
-
-static void opk (Opnd *o, const TValue *k) {
-  o->isk = 1; o->slot = -1; o->mem = 0; o->reg = 0;
-  if (ttisinteger(k)) { o->ty = TY_INT; o->i = ivalue(k); o->n = cast_num(o->i); }
-  else { o->ty = TY_FLT; o->n = fltvalue(k); o->i = 0; }
-}
-
-static void opimm (Opnd *o, lua_Integer v) {
-  o->isk = 1; o->slot = -1; o->mem = 0; o->reg = 0;
-  o->ty = TY_INT; o->i = v; o->n = cast_num(v);
 }
 
 static int scr (TR *R, int ty) {
@@ -1980,16 +1980,6 @@ static int compare (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
   return fall(R, pc + 2);
 }
 
-/* the type an operand has or would be guessed to have */
-static int peekn (TR *R, int s) {
-  int c = R->cur[srcof(R, s)], ty = TYPE(c);
-  return ty ? ty : guessn(R, R->pc, s);
-}
-static int peek (TR *R, int s) {
-  int ty = peekn(R, s);
-  return ty == TY_NUM ? TY_ANY : ty;
-}
-
 /* R[a] := R[b] ('b' may be an upvalue): done when one of them changes or
    the slot is needed */
 static int lowmove (TR *R, int pc, int a, int b) {
@@ -2134,7 +2124,6 @@ static int lowget (TR *R, int pc) {
   int ty, t = -1, kc = -1, el = -1;
   Opnd c;
   char ks[24];
-  if (!isk && peek(R, GETARG_C(i)) != TY_INT) return memop(R, pc);
   ty = desttype(R, pc, a);
   if (!isk && ty == TY_FLT && (el = items(R, pc, b, GETARG_C(i), 1)) < -1)
     return 0;
@@ -2174,7 +2163,6 @@ static int lowset (TR *R, int pc) {
   int knum = vk && !iscollectable(&KT(R, pc)[c]);
   Opnd b, v;
   char ks[24];
-  if (!isk && peek(R, GETARG_B(i)) != TY_INT) return memop(R, pc);
   if ((vk ? tagtype(&KT(R, pc)[c]) : TYPE(R->cur[srcof(R, c)])) != TY_FLT) {
     if (!luaJ_mutated("t2.fact.store")) noitems(R, -1);
   }
@@ -2409,7 +2397,7 @@ static int lowforloop (TR *R, int pc) {
   int ty = TYPE(R->cur[a + 1]), it = -1, d;
   Ref rb, x;
   Opnd c, v;
-  if (ty == TY_UNK) ty = guess(R, pc, a + 1);
+  if (ty == TY_UNK) ty = peek(R, a + 1);
   if (ty != TY_INT) return memop(R, pc);
   if (!killcopies(R, a + 2)) return 0;
   if (inr(R, h) && (AIN(R, h)[a] & W_NUM) && peek(R, a) == TY_INT &&
@@ -2456,7 +2444,6 @@ static int lowmath (TR *R, int pc) {
   lua_CFunction fn = NULL;
   int m = mathop(R, pc, &fn);
   Opnd b;
-  if (m == 0 || peek(R, a + 1) == TY_ANY) return memop(R, pc);
   if (a + 2 < R->nr && (!flush1(R, a + 2) || !killcopies(R, a + 2))) return 0;
   if (!opreg(R, &b, a + 1, a)) return 0;
   s = srcof(R, a);
@@ -2527,21 +2514,16 @@ static int lower (TR *R, int n) {
     }
   }
   if (R->mode == M_MARK) R->total += R->w;
-  switch (R->plan[pc]) {
+  switch (kind(R, pc, peekn)) {
     case P_BRIDGE: return bridge(R, pc);
     case P_ARITH: {
-      int xt, yt, s;
-      if (op == OP_SHLI) { opimm(&x, GETARG_sC(i)); y.slot = b; y.isk = 0; }
-      else { x.slot = b; x.isk = 0; }
-      if (op == OP_ADDI || op == OP_SHRI) opimm(&y, GETARG_sC(i));
-      else if (op >= OP_ADDK && op <= OP_BXORK) opk(&y, &KT(R, pc)[GETARG_C(i)]);
-      else if (op != OP_SHLI) { y.slot = GETARG_C(i); y.isk = 0; }
-      xt = x.isk ? x.ty : peekn(R, x.slot);
-      yt = y.isk ? y.ty : peekn(R, y.slot);
-      if (ISADDMUL(op) &&
-          ((xt == TY_NUM && yt == TY_FLT) || (xt == TY_FLT && yt == TY_NUM))) {
+      Opnd *m, *o;
+      int s;
+      operands(R, pc, &x, &y);
+      m = (!x.isk && peekn(R, pc, x.slot) == TY_NUM) ? &x : &y;
+      o = (m == &x) ? &y : &x;
+      if (!m->isk && peekn(R, pc, m->slot) == TY_NUM) {
         /* INT or FLT with a float: converted when loaded, float result */
-        Opnd *m = (xt == TY_NUM) ? &x : &y, *o = (xt == TY_NUM) ? &y : &x;
         if (!o->isk && !opreg(R, o, o->slot, a)) return 0;
         if ((s = memof(R, m->slot)) < 0) return 0;
         if (R->mode == M_EMIT &&
@@ -2549,21 +2531,12 @@ static int lower (TR *R, int n) {
           return 0;
         if (R->mode == M_MARK) R->gain += R->w;
         m->mem = 0; m->ty = TY_FLT; m->reg = 7;
-        return arith(R, pc, op, a, &x, &y);
       }
-      if (xt == TY_NUM) xt = TY_ANY;
-      if (yt == TY_NUM) yt = TY_ANY;
-      if (xt == TY_ANY || yt == TY_ANY ||
-          ((xt == TY_FLT || yt == TY_FLT) && op != OP_ADD && op != OP_SUB &&
-           op != OP_MUL && op != OP_DIV && op != OP_ADDK && op != OP_SUBK &&
-           op != OP_MULK && op != OP_DIVK && op != OP_ADDI))
-        return memop(R, pc);
-      if (!x.isk && !opreg(R, &x, x.slot, a)) return 0;
-      if (!y.isk && !opreg(R, &y, y.slot, a)) return 0;
+      else if ((!x.isk && !opreg(R, &x, x.slot, a)) ||
+               (!y.isk && !opreg(R, &y, y.slot, a))) return 0;
       return arith(R, pc, op, a, &x, &y);
     }
     case P_UNM: {
-      if (peek(R, b) == TY_ANY) return memop(R, pc);
       if (!opreg(R, &x, b, a) || !def(R, a, x.ty, &d)) return 0;
       if (R->mode == M_EMIT &&
           (!(x.ty == TY_INT ? iload(R, d, &x) : floadf(R, d, &x)) ||
@@ -2573,20 +2546,13 @@ static int lower (TR *R, int n) {
     }
     case P_CMP: {
       int J = tgt(R, pc, JIT_HOLE_TARGET), k = GETARG_k(i);
-      int xt = peek(R, a), yt;
-      const char *cd = "eq";
-      if (op == OP_EQ || op == OP_LT || op == OP_LE) yt = peek(R, b);
-      else if (op == OP_EQK) { opk(&y, &KT(R, pc)[b]); yt = y.ty; }
-      else { opimm(&y, GETARG_sB(i)); yt = xt; }
-      if (xt == TY_ANY || xt != yt) return memop(R, pc);
-      if (!opreg(R, &x, a, -1)) return 0;
-      if ((op == OP_EQ || op == OP_LT || op == OP_LE) && !opreg(R, &y, b, -1))
-        return 0;
-      if (op == OP_LT || op == OP_LTI || op == OP_GTI) cd = "lt";
-      else if (op == OP_LE || op == OP_LEI || op == OP_GEI) cd = "le";
-      if (op == OP_GTI || op == OP_GEI)
-        return compare(R, pc, cd, &y, &x, k, J);
-      return compare(R, pc, cd, &x, &y, k, J);
+      int ge = (op == OP_GTI || op == OP_GEI);
+      const char *cd = (op == OP_LT || op == OP_LTI || op == OP_GTI) ? "lt" :
+                       (op == OP_LE || op == OP_LEI || op == OP_GEI) ? "le" : "eq";
+      operands(R, pc, &x, &y);
+      if (!opreg(R, &x, x.slot, -1) ||
+          (!y.isk && !opreg(R, &y, y.slot, -1))) return 0;
+      return compare(R, pc, cd, ge ? &y : &x, ge ? &x : &y, k, J);
     }
     case P_MOVE: return lowmove(R, pc, a, b);
     case P_LOADN: {
@@ -3238,7 +3204,7 @@ static int tryinline (TR *R, int pc, int depth) {
       if (reach[k] != 1) continue;
       reach[k] = 2; d = 1;
       if (op == OP_RETURN || op == OP_TAILCALL) goto no;
-      if (makeplan(R, vp) == P_BRIDGE) goto no;
+      if (plan(R, vp) == P_BRIDGE) goto no;
       if (R->retto[vp] >= 0) continue;
       if (R->inl[vp]) { t[0] = vp + 1; n = 1; }
       else n = succs(R, vp, t);
@@ -3408,7 +3374,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   if (R->why != NULL) goto done;
   memset(R->vers, -1, nb * TR_MAXVER * sizeof(int));
   for (pc = R->h; pc < R->vn; pc++)
-    if (inr(R, pc)) R->plan[pc] = (unsigned char)makeplan(R, pc);
+    if (inr(R, pc)) R->plan[pc] = (unsigned char)plan(R, pc);
   weights(R);
   loops(R);
   if (!ant(R)) goto done;
