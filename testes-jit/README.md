@@ -79,6 +79,9 @@ line prints its rerun command.
   Many more loops become regions in a private build with `TR_MINGAIN 0` (ljit_r_tr.c); reproduce what it finds there with a normal build.
 
   The gc generator (`fuzzgen_gc.lua`) mixes barriers, upvalues, weak tables, finalizers, loaded functions and collections in hot loops. Odd seeds print finalizer order and weak tables (collector stopped, full collections only), even seeds let it run. With the test library, and with `GCFUZZ_HARD=1` in a build with `-DHARDMEMTESTS`, it reaches far more: see its header.
+  The coro generator (`fuzzgen_coro.lua`) writes nests of functions, loops, pcall/xpcall, coroutines, `<close>` variables, closures and errors that print every event with an order number.  What happens (a yield, an error, a break, what a `__close` does) is drawn at run time, so that paths change after compilation.
+  It is not part of check.sh.  Linked with `corohost.c` (see there) its programs also go through the C API: `lua_callk`, `lua_pcallk`, `lua_yieldk`, `lua_toclose`, `lua_closethread`, hooks that yield, and with `CORO_FAIL=1` in the environment requests for memory that fail (use a runner that passes it on: fuzz.sh runs programs under `env -i`).
+  A build with ltests.h has other stack limits: compare it with a stock Lua built the same way.
 
   `FUZZ_DUMP=1` makes the table generator dump every slot of a frame (cases/table_deadslot_anchor.lua is the bug it found). Stock's dead slots depend on its hash seed: use binaries with a fixed `luai_makeseed` under `setarch -R`, and compare the modes with `off`.
 
