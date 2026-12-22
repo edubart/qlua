@@ -1676,7 +1676,15 @@ static int rwof (TR *R, int pc, RW *rw) {
     case OP_SETUPVAL: RD(a); break;
     case OP_SETTABUP: if (!k) RD(c); break;
     case OP_SETTABLE: RD(a); RD(b); if (!k) RD(c); break;
-    case OP_SETI: case OP_SETFIELD: RD(a); if (!k) RD(c); break;
+    case OP_SETI: RD(a); if (!k) RD(c); break;
+    case OP_SETFIELD: {  /* (may write the slot at its function's ci->top,
+                            T_CITOP: in an inlined one, a slot of a caller) */
+      Ctx *x = CT(R, pc);
+      int top = x->off + x->p->maxstacksize;
+      RD(a); if (!k) RD(c);
+      if (top < R->nr) { WR(top); RD(top); }
+      break;
+    }
     case OP_EQ: case OP_LT: case OP_LE: RD(a); RD(b); break;
     case OP_EQK: case OP_EQI: case OP_LTI: case OP_LEI: case OP_GTI:
     case OP_GEI: case OP_TEST: RD(a); break;
