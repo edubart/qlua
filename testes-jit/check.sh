@@ -94,7 +94,15 @@ fuzz() {       # GEN SEEDS [MODES]: fuzz.sh against stock with the release binar
   "$HERE/fuzz.sh" "${g[@]}" --seeds "$2" --lua "$HERE/.build/check/lua" --stock "$STOCK" "${m[@]}"
 }
 
-export -f rpalloc asynchook dump1 dumpcheck fuzz runjobs
+corohost() {   # SEEDS: the programs of fuzzgen_coro.lua in a host (corohost.c), whose
+               # C functions they call; the reference is LUA_JIT=0
+  local d=$HERE/.build/check h=$HERE/.build/corohost
+  timeout 60 gcc -O1 -std=gnu99 -DLUA_USE_LINUX -I"$d" "$HERE/corohost.c" "$d/liblua.a" \
+    -lm -ldl -Wl,-E -o "$h" &&
+  "$HERE/fuzz.sh" --gen coro --seeds "$1" --lua "$h" --out "$HERE/.build/fuzz-corohost"
+}
+
+export -f corohost rpalloc asynchook dump1 dumpcheck fuzz runjobs
 export SRC HERE REL STOCK CPUS NCPU
 
 # the builds; if one fails, the gate step reports it
@@ -134,11 +142,15 @@ else
     step fuzz-str fuzz str 1..2000
     step fuzz-spec fuzz spec 1..3000 off,def,thr0,exit
     step fuzz-gc fuzz gc 1..3000
+    step fuzz-coro fuzz coro 1..1000
+    step corohost corohost 1..1000
     step mutate "$HERE/mutate.sh"
   else
     for g in general t2 call table items gc; do step "fuzz-$g" fuzz "$g" 1..500; done
     step fuzz-reg fuzz reg 1..300 def,thr0,exit,r1,r3
     step fuzz-str fuzz str 1..200
+    step fuzz-coro fuzz coro 1..100
+    step corohost corohost 1..100
     step fuzz-spec fuzz spec 1..500 off,def,thr0,exit
   fi
 fi
