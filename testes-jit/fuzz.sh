@@ -14,17 +14,17 @@
 # must match.  Reference timeout => the seed is discarded.  Seeds run in
 # parallel.  Default seeds 1..200.
 # Stability filter: the reference runs REFRUNS times (default 3; stock Lua
-# draws a new string-hash seed, ASLR layout and time per process).  A seed
-# whose reference outputs differ is UNSTABLE: its program prints something
-# that varies under the reference itself (a border of a table with holes,
-# an address, hash order, GC timing), a generator bug, reported apart from
-# FAILED.  Stock may print a variant in a few runs out of a hundred only
-# (a dead stack slot that depends on whether an insertion had to rehash),
-# which REFRUNS runs miss: before a DIFF is reported the reference (stock)
-# runs up to FUZZ_RECHECK (default 4000, 150 with --mutate) more times, for
-# 60 s at most, and the seed is RARE, which is no failure, if one of them
-# prints exactly what the mode printed.  So a FAILED seed (DIFF or TIMEOUT)
-# printed what stock never did.
+# draws a new string-hash seed, ASLR layout and time per process), since a
+# program may print something that varies under stock itself (a dead stack
+# slot that depends on whether an insertion had to rehash, a border of a
+# table with holes).  Before a DIFF is reported, stock runs up to
+# FUZZ_RECHECK (default 4000, 150 with --mutate) more times, for 60 s at
+# most, and the seed is RARE, which is no failure, if one of them prints
+# exactly what the mode printed.  A seed whose first reference runs differ
+# goes the same way: RARE if stock prints what each mode prints, else DIFF.
+# So a FAILED seed (DIFF or TIMEOUT) printed what stock never did (or its
+# program prints an address or the time: a generator bug).  UNSTABLE is left
+# for runs without stock or with '--mode none', where nothing is compared.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LUA=$HERE/.build/release/lua
@@ -86,7 +86,10 @@ seed1() {      # seed -> prints one result line
   for k in $(seq 2 "$REFRUNS"); do
     run ref "${REF:-$LUA}" "ref$k"
     tmo "ref$k" && { echo "DISCARD $s"; return; }
-    cmp -s "$OUT/p$s.ref" "$OUT/p$s.ref$k" || { echo "UNSTABLE $s ref$k"; return; }
+    cmp -s "$OUT/p$s.ref" "$OUT/p$s.ref$k" && continue
+    # the reference varies: each mode must still print what it prints at times
+    { [ -z "$REF" ] || [ "$MODES" = none ]; } && { echo "UNSTABLE $s ref$k"; return; }
+    rare=ref$k; break
   done
   for m in $MODES; do
     [ -z "$REF" ] && [ "$m" = off ] && continue

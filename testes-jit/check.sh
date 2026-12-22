@@ -87,8 +87,7 @@ dump1() { env -i LUA_JIT_DUMP="$HERE/.build/dump" timeout 30 "$REL/lua" "$1"; }
 
 fuzz() {       # GEN SEEDS [MODES]: fuzz.sh against stock with the release binary
                # that checks its regions (ljit_r_trck.h)
-               # (the reference runs 3 times: a seed whose stock outputs differ
-               # is UNSTABLE, a generator bug; FAILED is an engine difference)
+               # (FAILED: a mode printed what stock never does)
   local g=() m=()
   [ "$1" != general ] && g=(--gen "$1")
   [ -n "${3:-}" ] && m=(--mode "$3")
