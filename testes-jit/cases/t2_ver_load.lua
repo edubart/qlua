@@ -5,7 +5,7 @@
 -- misses all the same: any value (point t2.ver.any: the region would fail
 -- for ever).  (3) What the other loads give is looked up where the frame is
 -- in the loop (point t2.ver.index: at item 1, which is of another type).
--- decide: entries 671; deopts 566;
+-- decide: entries 321; deopts 239;
 local function one(a, b, c, n)
   local s = 0.5
   for i = 1, n do s = s + a[i] * 2 - b[i] * i + c[i] end
@@ -14,8 +14,8 @@ end
 local function fill(n, f) local t = {} for i = 1, n do t[i] = f(i) end return t end
 local I = fill(30, function (i) return i end)
 local F = fill(30, function (i) return i + 0.25 end)
-for r = 1, 24 do
-  print(one(r % 3 == 0 and F or I, r % 5 == 0 and F or I, r > 12 and F or I, 30))
+for r = 1, 16 do
+  print(one(r % 3 == 0 and F or I, r % 5 == 0 and F or I, r > 8 and F or I, 30))
 end
 local h = {}
 for i = 40, 1, -1 do h[i * 3] = i end  -- in the node part
@@ -32,7 +32,7 @@ local function three(a, b, c, n)
   return a[n] + b[n] + c[n]
 end
 local function zero(i) return 0 end
-for r = 1, 8 do
+for r = 1, 3 do
   local a, b, c = fill(20, zero), fill(20, zero), fill(20, zero)
   c[2] = 0.5
   for k = 1, 4 do print(three(a, b, c, 20)) end

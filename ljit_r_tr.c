@@ -2945,7 +2945,20 @@ static int emitexit (TR *R, Exit *x) {
   return 1;
 }
 
-/* an entry: an edge from memory, of which nothing is known, to node 'n' */
+/*
+** An entry: an edge from memory, of which nothing is known, to node 'n'.
+** Region code is reached in these ways:
+** - through r->entry: at a call of the function or a back-edge (T2_ENTER),
+**   also right after the compilation (luaJ_h_t2enter);
+** - through a guard's link (TRGuard.to), to the second entry or, when the
+**   check is at the region's head, to the first, at any time later;
+** - by a return after a bridge, also in a coroutine resumed since.
+** The first two come here, where tr_room looks whether the inlined Protos
+** are alive: a link may outlive them.  The last does not, but a bridge makes
+** the region forget ROOM and all functions, so that the next inlined call
+** has a tr_chkcall, which looks again; and what is running (the callee
+** around a bridge inside of it) has a real frame, which keeps it alive.
+*/
 static int emitentry (TR *R, int n) {
   R->pc = R->nodes[n].pc; R->pop = 0;
   memset(R->cur, 0, (size_t)R->ns * sizeof(State));
@@ -2955,6 +2968,9 @@ static int emitentry (TR *R, int n) {
     Ref x = newexit(R, EX_T1, R->pc, 0, 0, 0);
     if ((it = newitem(R, stidx("tr_room_%d", dep))) < 0) return 0;
     R->items[it].a = (uint32_t)(room * (int)sizeof(StackValue));
+    R->items[it].pc1 = (uint64_t)(uintptr_t)
+      ((n == 0 ? luaJ_mutated("t2.room.head") : luaJ_mutated("t2.room.link"))
+       ? (void **)&R->r->owner : &R->r->entry);
     R->items[it].x1 = x;
     R->cur[ROOM(R)] = ST_ROOM;
   }
@@ -3580,11 +3596,11 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   for (pc = 1; code != NULL && pc < R->nctx; pc++)
     if (!luaJ_t2_adddep(L, r, R->ctx[pc].p)) code = NULL;
   if (code == NULL) {
-    if (g == NULL) { r->why = R->why; r->whypc = R->pc; }
+    if (g == NULL && R->why) { r->why = R->why; r->whypc = R->pc; }
     freever(G(L)->jit, R->v);
   }
   else {
-    R->v->next = r->ver; r->ver = R->v; r->nver++;
+    R->v->next = r->ver; r->ver = R->v; r->nver++; r->size += R->v->size;
     luaJ_t2_stats(G(L)->jit)->ncompiled++;
     luaJ_t2_stats(G(L)->jit)->ninlcomp += (R->nctx > 1);
     to = R->xn > 0 ? code + R->items[R->xitem].off : R->at < 0 && g ? NULL : code;
@@ -3627,7 +3643,7 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   if (g->n == 0) g->n0 = r->nentry;
   if (g->tried || ++g->n < luaJ_threshold(L) * (uint32_t)(r->nver * r->nver) ||
       g->n * 32 < r->nentry ||
-      r->state != T2S_ON || (r->nver >= T2_MAXVER &&
+      r->state != T2S_ON || (r->size >= T2_MAXCODE &&
                              !luaJ_mutated("t2.ver.cap"))) return NULL;
   g->tried = 1;
   ty = (g->hoist && !luaJ_mutated("t2.fb.nohoist")) ? FB_NOHOIST - 1 + g->hoist :

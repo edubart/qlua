@@ -26,7 +26,8 @@
 ** check keeps failing, the region gets another VERSION: compiled for what
 ** this check and those that led to its code saw (its facts).  Only the
 ** place that failed gets less typed (newver), so a chain of versions ends by
-** itself; T2_MAXVER only limits its memory.  There are two cases:
+** itself; T2_MAXCODE limits its memory and the time to compile it.  There
+** are two cases:
 ** - a load gave another type: the new version is where the region is
 **   entered from now on; until then this run goes on in tier 1.  If it has
 **   too little in registers, the region is given up;
@@ -43,7 +44,8 @@
 ** seen when compiling, guarded by its Proto) and needs no bridge.  The
 ** frames of inlined calls are only made real for a bridge or an exit
 ** inside them.  A region dies when a Proto it inlined is freed
-** (luaJ_t2_depsfree).
+** (luaJ_t2_depsfree): its entry is NULL from then on, which each way into
+** its code looks at (emitentry in ljit_r_tr.c lists them).
 **
 ** Knobs: LUA_JIT_OFF=t2 disables tier 2; LUA_JIT_STATS=1 prints a line
 ** per region and a summary; LUA_JIT_T2REGS=N: at most N registers per
@@ -64,7 +66,8 @@
 #define T2S_ON		1	/* compiled and enabled */
 #define T2S_OFF		2	/* rejected or disabled */
 
-#define T2_MAXVER	16	/* versions of a region (a limit for its memory) */
+/* a region whose versions have so many bytes of code gets no more */
+#define T2_MAXCODE	(128 * 1024)
 
 /* where tier-1 code was sent to a probe: the 'hole' references of an
    item (ljit.c) */
@@ -94,6 +97,7 @@ typedef struct JitT2Ref {
   struct TRVer *ver;      /* its versions, the last one first; none is freed
                              before the Proto: a frame may return into it */
   int nver;
+  size_t size;            /* bytes of their code */
 } JitT2Ref;
 
 typedef struct JitT2Proto {

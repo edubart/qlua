@@ -605,10 +605,14 @@ JIT_STENCIL(tr_chkcall_##d) {  \
                    (size_t)JIT_U32(B)) &&  \
       !JIT_MUTATED("t2.call.stack")) JIT_GOTO(X1);  \
   JIT_NEXT(); }
-/* the part that holds until the next bridge, at the entry (which is only
-   reached through a non-NULL 'entry') */
+/* the door: every way into a version that has inlined calls comes here
+   first (ljit_r_tr.c, emitentry).  It guarantees what holds for all these
+   calls until the next bridge: their Protos are alive (PC1, as above: a
+   guard's link does not look at 'entry') and there is room for them.  So
+   after it, and after a tr_chkcall, tr_chkfn only looks at the function */
 #define TR_ROOMCHK(d,NOCI)  \
 JIT_STENCIL(tr_room_##d) {  \
+  if (jit_unlikely(*(void *const *)JIT_U64(PC1) == NULL)) JIT_GOTO(X1);  \
   if (jit_unlikely(NOCI) && !JIT_MUTATED("t2.room.ci")) JIT_GOTO(X1);  \
   if (jit_unlikely((size_t)((char *)L->stack_last.p - (char *)base) <=  \
                    (size_t)JIT_U32(B)) &&  \
@@ -622,7 +626,8 @@ TR_CHKCALL(1, ci->next == NULL)
 TR_CHKCALL(2, ci->next == NULL || ci->next->next == NULL)
 TR_CHKCALL(3, ci->next == NULL || ci->next->next == NULL ||  \
               ci->next->next->next == NULL)
-/* the same after a tr_chkcall with no bridge between: only the function */
+/* the same after a tr_room or a tr_chkcall with no bridge between: only the
+   function */
 JIT_STENCIL(tr_chkfn) {
   const TValue *f = JIT_vRA;
   if (jit_unlikely(!ttisLclosure(f) ||

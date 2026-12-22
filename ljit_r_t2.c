@@ -177,6 +177,7 @@ void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   t = luaJ_t2_stats(G(L)->jit);
   r->state = T2S_OFF;
   if (luaJ_tr_compile(L, ci, r, NULL, 0) == NULL) {
+    if (r->why == NULL) r->why = "out of memory";
     t->nrejected++;
     snprintf(t->lastreject, sizeof(t->lastreject), "%s", r->why);
     luaJ_t2_unprobe(r);
