@@ -194,6 +194,9 @@ static int f_insert (lua_State *L, StkId a, int n) {
   Table *t = rawtable(a, n);
   if (t == NULL || !ok("insert.n", n == 2 || n == 3)) return REFUSE;
   pos = e = luaH_getn(L, t);  /* first empty element */
+  /* a full array grows (the table is left in the dead slot) */
+  if (e == t->asize && ok("insert.append", n == 2))
+    return luaJ_append(L, s2v(a), l_castU2S(e) + 1, v) ? 0 : REFUSE;
   if (!ok("insert.room", e < t->asize)) return REFUSE;
   if (n == 3) {
     lua_Integer p;

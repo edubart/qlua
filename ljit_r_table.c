@@ -49,19 +49,26 @@ LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_tabbarrier (
 /* guard 'c' unless mutation point 't1.append.<p>' drops it */
 #define ok(p,c)		((c) || luaJ_mutated("t1.append." p))
 
+/* bytes of an array part ('concretesize', ltable.c) */
+#define ARRBYTES(n)	((n) * (sizeof(Value) + 1) + sizeof(unsigned))
+#define SMALLARR	8  /* copied item by item */
+#define NOVECTOR	_Pragma("GCC novector")
+
 /*
 ** t[n + 1] = v, 'n' the size of the array part, when all its items have
 ** a value and 't' has neither a hash part nor a metatable: does what
 ** 'luaV_finishset' does, without 'rehash' (ltable.c) counting the keys.
 ** Keys 1 to n + 1 being all there, 'computesizes' would choose the
-** smallest power of 2 that holds them, and no hash part.  Returns 0,
+** smallest power of 2 that holds them, and no hash part.  Allocates and
+** frees as 'luaH_resize' (ltable.c) does.  Returns 0,
 ** having done nothing, in any other case.  (A hot function of its own:
 ** GCC does not vectorize the loop inside its cold caller.)
 */
-static __attribute__((noinline, hot)) int appendarray (lua_State *L,
+__attribute__((noinline, hot)) int luaJ_append (lua_State *L,
                     const TValue *o, lua_Integer key, const TValue *v) {
   Table *t;
-  unsigned i, n;
+  unsigned i, n, size;
+  Value *arr, *old;
   lu_byte hole = 0;  /* (as wide as a tag, for the vectorizer) */
   if (!ok("table", ttistable(o))) return 0;
   t = hvalue(o);
@@ -76,14 +83,35 @@ static __attribute__((noinline, hot)) int appendarray (lua_State *L,
     return 0;
   /* with holes (t[n] ~= nil does not exclude them) 'computesizes' may
      choose a smaller array and put the key in a hash part */
-  for (i = 0; i < n; i++)
+  if (n <= SMALLARR) {
+    NOVECTOR for (i = 0; i < n; i++)
+      hole |= tagisempty(*getArrTag(t, i));
+  }
+  else for (i = 0; i < n; i++)
     hole |= tagisempty(*getArrTag(t, i));
   if (!ok("hole", !hole)) return 0;
   if (!luaJ_mutated("t1.append.dead"))
     sethvalue2s(L, L->top.p, t);  /* as luaV_finishset ('t' is in 'ra' too) */
   L->top.p++;
-  luaH_resize(L, t, 1u << luaO_ceillog2(n + 1u), 0);  /* may raise */
+  /* luaH_resize(L, t, size, 0), 't' having no hash part */
+  size = (n == 0) ? 1u : 2u << (31 - __builtin_clz(n));  /* > n */
+  arr = cast(Value *, luaM_newblock(L, ARRBYTES(size))) + size;  /* may raise */
   L->top.p--;
+  old = t->array;
+  t->array = arr; t->asize = size;
+  if (n <= SMALLARR) {
+    NOVECTOR for (i = 0; i < n; i++) {
+      arr[-1 - (int)i] = old[-1 - (int)i];
+      *getArrTag(t, i) = (cast(lu_byte *, old) + sizeof(unsigned))[i];
+    }
+    NOVECTOR for (; i < size; i++) *getArrTag(t, i) = LUA_VEMPTY;
+  }
+  else {
+    memcpy(arr - n, old - n, ARRBYTES(n));
+    memset(getArrTag(t, n), LUA_VEMPTY, size - n);
+  }
+  *lenhint(t) = size / 2u;
+  if (n > 0) luaM_freemem(L, old - n, ARRBYTES(n));
   obj2arr(t, n, v);
   if (!luaJ_mutated("t1.append.barrier"))
     luaC_barrierback(L, obj2gco(t), v);
@@ -179,7 +207,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       TValue *rb = s2v(base + GETARG_B(i));
       TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
       if (ttisinteger(rb)) {
-        if (appendarray(L, s2v(ra), ivalue(rb), rc))
+        if (luaJ_append(L, s2v(ra), ivalue(rb), rc))
           { prot = !luaJ_mutated("t1.append.poll"); break; }
         luaV_fastseti(s2v(ra), ivalue(rb), rc, hres);
       }
@@ -195,6 +223,8 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
     case OP_SETI: {
       int b = GETARG_B(i);
       TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
+      if (luaJ_append(L, s2v(ra), b, rc))
+        { prot = !luaJ_mutated("t1.append.poll"); break; }
       luaV_fastseti(s2v(ra), b, rc, hres);
       if (hres == HOK)
         luaV_finishfastset(L, s2v(ra), rc);

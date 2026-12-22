@@ -1,7 +1,9 @@
--- t[n + 1] = v past a full array of n items ('appendarray', ljit_r_table.c)
+-- t[n + 1] = v past a full array of n items ('luaJ_append', ljit_r_table.c;
+-- also SETI and table.insert)
 -- must leave the array and hash parts that 'rehash' (ltable.c) chooses.
 -- Mutation points t1.append.*
 local create, move, unpack = table.create, table.move, table.unpack
+local insert = table.insert
 local SRC = {}
 for i = 1, 200 do SRC[i] = i end
 
@@ -49,8 +51,13 @@ local mk = {
     for i = 1, n do t[#t + 1] = i end
     return t
   end,
+  insert = function (n)
+    local t = {}
+    for i = 1, n do insert(t, i) end
+    return t
+  end,
 }
-for _, name in ipairs{"ctor", "create", "move", "loop"} do
+for _, name in ipairs{"ctor", "create", "move", "loop", "insert"} do
   local new = mk[name]
   for _, n in ipairs{0, 1, 2, 3, 4, 5, 6, 7, 8, 9, 12, 15, 16, 17, 31, 32,
                      33, 63, 64, 65, 100, 127, 128} do
@@ -63,6 +70,22 @@ for _, name in ipairs{"ctor", "create", "move", "loop"} do
           asize(function () local t = new(n); f(t, 1); return t end))
     assert(order(t) == table.concat(SRC, " ", 1, n + 1))
   end
+end
+
+-- table.insert into a full array: at the end, and at a position (which
+-- moves items: point t1.lib.insert.append); the same memory as by index
+for _, n in ipairs{1, 2, 3, 4, 7, 8, 16, 31} do
+  local t, u, w = mk.ctor(n), mk.ctor(n), mk.ctor(n)
+  collectgarbage(); collectgarbage("stop")
+  local m0 = collectgarbage("count")
+  insert(t, "e")
+  local m1 = collectgarbage("count")
+  set(w, n + 1, "e")
+  local m2 = collectgarbage("count")
+  insert(u, 1, "f")
+  collectgarbage("restart")
+  print("insert", n, #t, t[n + 1], #u, u[1], u[n + 1], (m1 - m0) * 1024,
+        (m2 - m1) * 1024)
 end
 
 -- every set of holes in arrays of 1 to 7 items: the key may go to the hash
@@ -197,6 +220,11 @@ if T then
       print("alloccount", n, m, ok, msg, #t, order(t), t[n + 1], T.querytab(t))
       set(t, n + 1, "w")  -- the table still works
       print("", #t, t[n + 1], T.querytab(t))
+      t = mk.ctor(n)
+      T.alloccount(m)
+      ok, msg = pcall(insert, t, "v")
+      T.alloccount()
+      print("", ok, msg, #t, order(t), t[n + 1], T.querytab(t))
     end
     collectgarbage()
     local t, junk = mk.ctor(n), mk.ctor(200)
