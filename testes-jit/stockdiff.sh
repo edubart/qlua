@@ -3,7 +3,8 @@
 # cases/*.lua runs under bench/.build/lua-stock (reference) and under the JIT
 # binary in modes off (LUA_JIT=0), default, thr0, exit; stdout+stderr+exit
 # status must be byte-identical.  Catches runtime changes that diff.sh misses.
-#   stockdiff.sh [--lua BIN] [--stock BIN] [--mode off,def,thr0,exit] [CASE|FILE ...]
+#   stockdiff.sh [--lua BIN] [--stock BIN] [--mode off,def,thr0,exit] [--out DIR]
+#                [CASE|FILE ...]
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LUA=$HERE/../lua
@@ -11,13 +12,15 @@ STOCK=$HERE/../bench/.build/lua-stock
 MODES="off def thr0 exit"
 TMO=${DIFF_TIMEOUT:-30}   # only for hangs: some cases take 5 s on a busy machine
 . "$HERE/pool.sh"
+OUT=$HERE/.build/stockdiff
 CASES=()
 while [ $# -gt 0 ]; do
   case "$1" in
     --lua) LUA=$(realpath "$2"); shift ;;
     --stock) STOCK=$(realpath "$2"); shift ;;
     --mode|-m) MODES=${2//,/ }; shift ;;
-    -h|--help) sed -n 2,6p "$0"; exit 0 ;;
+    --out) OUT=$(realpath -m "$2"); shift ;;
+    -h|--help) sed -n 2,7p "$0"; exit 0 ;;
     *) if [ -f "$1" ]; then CASES+=("$(realpath "$1")"); else c=${1##*/}; CASES+=("$HERE/cases/${c%.lua}.lua"); fi ;;
   esac
   shift
@@ -26,7 +29,7 @@ LUA=$(realpath "$LUA"); STOCK=$(realpath "$STOCK")
 [ -x "$LUA" ] || { echo "stockdiff: no binary $LUA"; exit 2; }
 [ -x "$STOCK" ] || { echo "stockdiff: no stock binary $STOCK (run bench/build-engines.sh)"; exit 2; }
 [ ${#CASES[@]} = 0 ] && CASES=($(ls "$HERE"/cases/*.lua | grep -v '/_'))
-OUT=$HERE/.build/stockdiff; rm -rf "$OUT"; mkdir -p "$OUT/ref" "$OUT/jit"
+rm -rf "$OUT"; mkdir -p "$OUT/ref" "$OUT/jit"
 # both binaries run as plain 'lua' (argv[0] appears in error messages)
 ln -s "$STOCK" "$OUT/ref/lua"; ln -s "$LUA" "$OUT/jit/lua"
 modeenv() {
@@ -48,7 +51,7 @@ run1() {       # mode casefile -> $OUT/<case>.<mode>
 export -f run1 modeenv; export TMO OUT
 T0=$(date +%s%N)
 for f in "${CASES[@]}"; do for m in ref $MODES; do echo "run1 $m $f"; done; done |
-  runjobs stockdiff
+  runjobs "${OUT##*/}"
 fail=0; n=0
 for f in "${CASES[@]}"; do
   c=$(basename "$f" .lua); n=$((n+1))
