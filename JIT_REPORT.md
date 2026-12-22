@@ -95,10 +95,16 @@ Independent reviewers found what these checks had passed, each time after a larg
 
 Four reviewers looked at the final code, three of them only at mixtures of subsystems: collector, barriers, closures and finalizers; coroutines, to-be-closed variables, errors and the stack; hooks and the debug library. About 100,000 more programs: no wrong result. Their generators (`gc`, `coro`, `hook`) are part of the check. 400,000 programs of the eight older generators passed too.
 
-Final verification, still to do:
+Final verification on amd64 (2026-12-22), no fault of the JIT found:
 
-- The address sanitizer, the moving stack and the cost rule off (`TR_MINGAIN 0`), with many more programs.
-- Borders of the allocator's size classes.
+- 400,000 programs of eight generators against stock Lua.
+- 101,500 of eleven generators with the cost rule off (`TR_MINGAIN 0`), so that nearly every loop becomes a region.
+- 21,700 under the address sanitizer with assertions.
+- 8,750 with a stack that moves at every chance, against the same build with the JIT off.
+
+What these runs reported was stock's own: bug 2 of `LUA_BUGS.md` (an assertion about open upvalues in the generational mode, in about 1 of 40 programs of `reg` in builds with assertions, with the JIT off too), `debug.setlocal` on the state of a numeric loop, and programs over the time limit.
+
+Not done: direct tests of the allocator at the borders of its size classes.
 
 ## What was tried and left out
 
@@ -121,9 +127,8 @@ Small mechanisms that matter to one program each, kept for now: second cache way
 
 ## Next
 
-1. Final verification (above).
-2. Backends for arm64 and riscv64. The stencil sources compile for both with small shims; GCC 16 has no `preserve_none` on riscv64.
-3. Then the ideas below, one at a time: prototype, full check, independent review for the larger ones, times on unseen programs.
+1. Backends: tier 2 on arm64, then riscv64. The stencil sources compile for both with small shims; GCC 16 has no `preserve_none` on riscv64.
+2. Then the ideas below, one at a time: prototype, full check, independent review for the larger ones, times on unseen programs.
 
 Studied on 2026-12-22 for matrixlib, spectralnorm, raytrace, nbody, matmul, towers and mandelbrot, with prototypes on branches `study/*`. Cycles; "unseen" is sealed, validation and fresh.
 
