@@ -318,6 +318,12 @@ Total regions (branch `spike/total-regions`, prototype, de04c17d): one compiler 
 - Without hooks in the core files only deltablue gains.
 - The same study found no cheaper call and return (at most 1% with the checks removed). Inlining larger functions helps only towers (-27%). Removing temporary tables would help raytrace, but is out of scope.
 
+**Second numeric study** (branch `spike/numeric2`, 9f7e7698, on b0cd127c), not merged. Our code runs about 2.2 times LuaJIT's instructions on the 17 numeric study programs. Shares of our instructions: array access 23% (size, tag, index, pointer, load), code outside regions 28%, slot loads and stores 8.5%, register moves 4.5%, table layout checks 4%.
+
+- Items of a counted loop checked once, on entry (`for i ... a[i]`): matmul -26.5% cycles, spectralnorm -15% (both measured together with the next item), sealed fftfilter -4%. Nothing on the other sealed numeric programs, validation (instructions +-0) or the 38 small loops. 244 lines, 24 KB; 6 of its 11 mutation points are not caught yet. Loops that can be left early are excluded, so they do not pay for the check.
+- `ipairs` loops inside regions: neuralnet -15%, montecarlo -3.5%, sealed numeric -0.8%; validation and sealed other +0.4% and +0.7%. 245 lines.
+- Little or nothing: more registers, loads straight into their register (0% cycles), no polls (-0.7%). By reading only: superinstructions (at most one instruction per site). Not measured: numbers in registers across calls that are not inlined.
+
 ### Ablation of 2026-12-22
 
 Cost of switching a mechanism off, geomean % cycles over the 42 core, ext and fresh programs; noise 0.1-0.2.
@@ -383,6 +389,7 @@ Test gaps left open: no case compares GC pacing with stock (it would fail today 
 
 ## Decisions for the owner
 
+- Array items checked once per counted loop (`spike/numeric2`): matmul -26.5%, spectralnorm -15%, one sealed program -4%, nothing elsewhere, for 244 lines and 24 KB. It misses the rule for general gains, but matmul is a named goal. If wanted, it needs tests for 6 guards and a full check first.
 - Small mechanisms that gain 0-0.2% on average but matter to one program: second cache way (eventsim 8-10%), inline varargs (closures 10%), inline tail call (scriptlang 6%), self-call path (fib 3%), method variant of the class lookup (bounce 3%), upvalues of inlined closures (sunclock 10%). Kept for now.
 - More inlining by GCC in the link step (`--param=inline-unit-growth=80`): 1.4% fewer cycles over 42 programs for 108 KB more code (14%). Not taken.
 - Table facts (`spike/table-facts`): 86 lines that give nbody 8.5% and bounce 10%, and nothing on programs outside the studied set. It fails the rule that a change needs a gain on programs it was not tuned on, but nbody is a named goal. Not merged; recommendation: wait until the runtime work is done, then decide with the other size questions.
