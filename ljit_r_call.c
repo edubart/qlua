@@ -59,6 +59,45 @@ LUAJ_HELPER __attribute__((preserve_none)) uintptr_t luaJ_h_callslow (
 ** -DJIT_ABL_NORETBASE: POST polls, base is the caller's).  Otherwise
 ** return to the driver (J_CALL) with the new frame.
 */
+LUAI_FUNC int luaJ_yield (lua_State *L);  /* coroutine.yield (lcorolib.c) */
+
+/* guard 'c' unless mutation point 't1.yield.<p>' drops it */
+#define ok(p,c)		((c) || luaJ_mutated("t1.yield." p))
+
+/*
+** Call 'coroutine.yield' (at 'func', arguments up to L->top) without its
+** 'longjmp', which costs more than the rest of a switch: leave the state
+** that 'precallC' and 'lua_yieldk' leave; the caller returns J_DONE, so
+** that 'luaV_execute' returns, and so do 'unroll' and 'resume' (ldo.c),
+** to 'lua_resume'.  There must be no other C function to jump over: the
+** number of C calls must be the one that 'lua_resume' left in 'base_ci'.
+** That is of this 'lua_resume' if the thread runs in one: with a handler
+** and yieldable ('luaD_pcall' makes a handler too, but not yieldable).
+** Else do nothing and return 0.
+*/
+static int coyield (lua_State *L, CallInfo *ci, StkId func, int nresults) {
+  int n = cast_int(L->top.p - func) - 1;
+  if (!ok("hook", L->hookmask == 0) || !ok("ci", ci->next != NULL) ||
+      !ok("stack", L->stack_last.p - L->top.p > LUA_MINSTACK) ||
+      !ok("handler", L->errorJmp != NULL) || !ok("ny", yieldable(L)) ||
+      !ok("depth", cast_int(getCcalls(L)) == L->base_ci.u2.nres))
+    return 0;
+#if defined(luai_userstateyield)  /* defined by the user (else in ldo.c) */
+  luai_userstateyield(L, n);
+#endif
+  L->ci = ci = ci->next;
+  ci->func.p = func;
+  ci->callstatus = cast_uint(nresults + 1) | CIST_C;
+  ci->top.p = L->top.p + LUA_MINSTACK;
+  ci->u.c.k = NULL;
+  ci->u2.nyield = n;
+  L->status = LUA_YIELD;
+  return 1;
+}
+
+#undef ok
+
+
 uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
                            int nresults, void *post) {
   JitCont k;
@@ -66,7 +105,11 @@ uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
   ptrdiff_t ra_ = savestack(L, ra);
 #endif
   if (!luaJ_libcall(L, ci, ra, nresults)) {
-    CallInfo *nci = luaD_precall(L, ra, nresults);
+    CallInfo *nci;
+    if (ttislcf(s2v(ra)) && fvalue(s2v(ra)) == luaJ_yield &&
+        coyield(L, ci, ra, nresults))
+      return (uintptr_t)ci | J_DONE;
+    nci = luaD_precall(L, ra, nresults);
     if (nci != NULL)
       return (uintptr_t)nci | J_CALL;  /* Lua function without code etc. */
   }

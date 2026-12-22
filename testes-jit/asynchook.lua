@@ -192,6 +192,29 @@ scenario("lib-tail", function (...)
   return math.min(3, 2, 1)
 end, "c", 0, false)
 
+-- coroutine.yield without a 'longjmp' (ljit_r_call.c)
+-- (a coroutine arms its own hook; no pcall: below one, yield jumps)
+do
+  local function f (...)
+    arm(ARM, "c", 0)
+    local t = {...}
+    local y = coroutine.yield(5)
+    return y
+  end
+  local first, last
+  log, stopnow, lines = {}, false, false
+  for it = 1, HOT do
+    local co = coroutine.create(f)
+    log = {}
+    local _, a = coroutine.resume(co, table.unpack(ARGS))
+    debug.sethook(co)
+    local _, b = coroutine.resume(co, 6)
+    last = a .. " " .. b .. " log=" .. table.concat(log, ",")
+    first = first or last
+  end
+  print("yield", first, last)
+end
+
 -- TFORCALL over the iterator of 'ipairs' (computed inline without
 -- hooks): with hooks the C function must be called (call hook)
 local ipaux = ipairs({})
@@ -569,3 +592,13 @@ stopped("t1-tfor", function ()
   local t = {x = 0}
   for _ in it do t.x = t.x + 1 end
 end)
+
+-- a yield in a thread without 'lua_resume' (ljit_r_call.c): stock jumps to
+-- the handler of the main thread, the 'dofile' that runs this file, which
+-- ends without an error: this must stay last
+print("callthread")
+local function deep (n) if n > 0 then deep(n - 1) end end  -- makes room
+local function noresume () deep(20) coroutine.yield(1) print("not reached") end
+for i = 1, HOT do coroutine.wrap(noresume)() end
+callthread(noresume)
+print("not reached either")

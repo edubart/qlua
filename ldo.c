@@ -856,6 +856,7 @@ static void unroll (lua_State *L, void *ud) {
     else {  /* Lua function */
       luaV_finishOp(L);  /* finish interrupted instruction */
       luaV_execute(L, ci);  /* execute down to higher C 'boundary' */
+      if (L->status == LUA_YIELD) return;  /* see 'coyield', ljit_r_call.c */
     }
   }
 }
@@ -965,9 +966,11 @@ LUA_API int lua_resume (lua_State *L, lua_State *from, int nargs,
   L->nCcalls++;
   luai_userstateresume(L, nargs);
   api_checkpop(L, (L->status == LUA_OK) ? nargs + 1 : nargs);
+  L->base_ci.u2.nres = cast_int(getCcalls(L));  /* for 'coyield' */
   status = luaD_rawrunprotected(L, resume, &nargs);
    /* continue running after recoverable errors */
   status = precover(L, status);
+  if (status == LUA_OK) status = L->status;  /* 'coyield' returns here */
   if (l_likely(!errorstatus(status)))
     lua_assert(status == L->status);  /* normal end or yield */
   else {  /* unrecoverable error */

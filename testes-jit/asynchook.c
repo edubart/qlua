@@ -10,7 +10,8 @@
 ** intrinsics' hook test.  This host makes both kinds of arrival
 ** reproducible:
 **   arm(size, mask, count)  the next allocation of exactly 'size' bytes
-**       calls lua_sethook(L, hook, mask, count); 'hook' calls the global
+**       calls lua_sethook(L, hook, mask, count), 'L' the thread that
+**       called 'arm'; 'hook' calls the global
 **       Lua function 'onhook(event, linedefined)'.  An allocation inside
 **       a stencil that does not poll afterwards (SETLIST's array resize)
 **       is the place where compiled code runs on with the hook set.
@@ -23,6 +24,8 @@
 **       at any point, in practice at a back-edge poll of a running loop
 **       (the hook must remove itself, debug.sethook(), for the loop to
 **       run compiled again)
+**   callthread(f)  calls 'f' (it may yield) in a thread that lua_resume does
+**       not run, but ran before at the same C depth
 ** usage: asynchook SCRIPT.lua (run under each LUA_JIT mode; the outputs
 ** must agree: testes-jit/check.sh)
 */
@@ -39,6 +42,7 @@
 
 
 static lua_State *gL;
+static lua_State *armL;  /* the thread that called 'arm' */
 static size_t armsize;  /* 0: not armed */
 static int armmask, armcount, nfired;
 
@@ -61,7 +65,7 @@ static void *alloc (void *ud, void *ptr, size_t osize, size_t nsize) {
   if (armsize != 0 && nsize == armsize) {
     armsize = 0;
     nfired++;
-    lua_sethook(gL, hookf, armmask, armcount);
+    lua_sethook(armL, hookf, armmask, armcount);
   }
   return realloc(ptr, nsize);
 }
@@ -76,6 +80,7 @@ static int l_arm (lua_State *L) {
   armcount = (int)luaL_optinteger(L, 3, 0);
   if (armcount > 0) armmask |= LUA_MASKCOUNT;
   armsize = (size_t)luaL_checkinteger(L, 1);
+  armL = L;
   return 0;
 }
 
@@ -132,6 +137,26 @@ static int l_tick (lua_State *L) {
   setitimer(ITIMER_REAL, &it, NULL);
   return 0;
 }
+
+
+static int finish (lua_State *L, int status, lua_KContext ctx) {
+  (void)L; (void)status; (void)ctx;
+  return 0;
+}
+
+static int l_callthread (lua_State *L) {
+  lua_State *L1 = lua_newthread(L);
+  int n;
+  luaL_loadstring(L1, "");
+  lua_resume(L1, NULL, 0, &n);
+  lua_closethread(L1, NULL);
+  lua_pushvalue(L, 1);
+  lua_xmove(L, L1, 1);
+  lua_callk(L1, 0, 0, 0, finish);  /* with a continuation: yieldable */
+  return 0;
+}
+
+
 int main (int argc, char **argv) {
   lua_State *L;
   int st;
@@ -146,6 +171,7 @@ int main (int argc, char **argv) {
   lua_register(L, "fired", l_fired);
   lua_register(L, "alarm", l_alarm);
   lua_register(L, "tick", l_tick);
+  lua_register(L, "callthread", l_callthread);
   st = luaL_dofile(L, argv[1]);
   if (st != LUA_OK)
     fprintf(stderr, "asynchook: %s\n", lua_tostring(L, -1));
