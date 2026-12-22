@@ -25,6 +25,10 @@
 **   JIT_PLUS(p,h): pointer 'p' plus the value of hole 'h', a byte offset
 **     in [0, 4096): slots, frame sizes and upvalues
 **   JIT_PLUSOPAQUE(p,h): the same, computed where it stands
+**   for tier 2: JIT_T2_I3, JIT_T2_I4: names of two registers that C
+**     functions preserve and that are no argument of a stencil
+**     (preserve_none: up to 6 integers and 8 floats); JIT_V64(h): any
+**     64-bit value; JIT_DECJNZ(c,l)
 **
 ** to ljit.c
 **   JIT_R_*: relocation kinds (ljitgen writes these names)
@@ -41,7 +45,7 @@
 **     v = S + A is absolute; returns 0 when 'v' does not fit; it may be
 **     called again for the same P
 **   jit_arch_nopjump(P): the jump whose operand is at P goes to the next
-**     instruction: replace it by nothing (optional; tier 2)
+**     instruction: replace it by nothing (tier 2)
 **   jit_arch_veneer(at, target): far jump to 'target' at 'at'
 **   jit_arch_flush(p, n): make new code visible to instruction fetch
 **   luaJ_enter_asm(L, ci, base, target): normal-ABI trampoline into
@@ -107,7 +111,11 @@
    loads it into a register first) */
 #define JIT_ISNZ(m)	({ int f_;  \
 	__asm__("cmp%z1 $0, %1" : "=@ccne"(f_) : "m"(m)); f_; })
-/* (tier 2) 'if (c-- != 0) goto l' for an integer register */
+/* tier 2: I0-I2 in r15, rdi, rsi, F0-F7 in xmm0-xmm7 */
+#define JIT_T2_I3	"rbx"
+#define JIT_T2_I4	"rbp"
+#define JIT_V64(h)	JIT_U64(h)
+/* 'if (c-- != 0) goto l' for an integer register */
 #define JIT_DECJNZ(c,l)  \
 	__asm__ goto("subq $1, %0; jnc %l[" #l "]" : "+r"(c) : : "cc" : l)
 

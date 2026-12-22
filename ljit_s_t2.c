@@ -4,11 +4,11 @@
 ** See Copyright Notice in lua.h
 **
 ** Tier-2 stencils pass a register file along the chain as extra
-** preserve_none arguments: integers I0..I2 in r15/rdi/rsi (arguments)
-** and I3/I4 in rbx/rbp (global register variables, callee-saved for the
-** SysV helpers), floats F0..F7 in xmm0..xmm7.  The emitter allocates
+** arguments (JIT_PN): integers I0..I2 and floats F0..F7; I3/I4 are global
+** register variables, callee-saved for the C helpers (the backend's header
+** says which registers they are).  The emitter allocates
 ** I0..I4 and F0..F6; F7 is its scratch, live only within one
-** instruction.  L, ci and base stay in r12/r13/r14, so a tier-2 stencil can
+** instruction.  L, ci and base stay in their registers, so a tier-2 stencil can
 ** tail-call any tier-1 code (the extra registers are then dead) and a
 ** tier-1 stencil can jump to a region entry (which loads the registers).
 **
@@ -35,9 +35,9 @@
 #include "ljit_t2.h"
 
 
-/* registers I3/I4: reserved in this file; preserved by SysV helpers */
-register lua_Integer i3 __asm__("rbx");
-register lua_Integer i4 __asm__("rbp");
+/* registers I3/I4: reserved in this file; preserved by C helpers */
+register lua_Integer i3 __asm__(JIT_T2_I3);
+register lua_Integer i4 __asm__(JIT_T2_I4);
 
 #define T2_PARAMS	lua_State *L, CallInfo *ci, StkId base,  \
 	lua_Integer i0, lua_Integer i1, lua_Integer i2,  \

@@ -22,7 +22,7 @@
 
 /* L = x20, ci = x21, base = x22 */
 #define JIT_PN		__attribute__((preserve_none))
-#define JIT_ARCH_T2	0
+#define JIT_ARCH_T2	1
 #define JIT_ARCH_JUMPSIZE	4	/* b */
 #define JIT_ARCH_PAD	0	/* udf #0 */
 
@@ -51,6 +51,10 @@ JIT_VALUE(jit_s32, int64_t, "movz %0, #:abs_g1_s:%c1\n\t"
 JIT_VALUE(jit_abs, uintptr_t, "movz %0, #:abs_g2:%c1\n\t"
                               "movk %0, #:abs_g1_nc:%c1\n\t"
                               "movk %0, #:abs_g0_nc:%c1")
+JIT_VALUE(jit_v64, uint64_t, "movz %0, #:abs_g3:%c1\n\t"
+                             "movk %0, #:abs_g2_nc:%c1\n\t"
+                             "movk %0, #:abs_g1_nc:%c1\n\t"
+                             "movk %0, #:abs_g0_nc:%c1")
 JIT_VALUE(jit_addr, void *, "adrp %0, %c1\n\t"
                             "add %0, %0, #:lo12:%c1")
 
@@ -64,6 +68,7 @@ char *jit_plus (const void *p, const void *s) {
 #define JIT_U32(h)	jit_u32(_JIT_##h)
 #define JIT_S32(h)	jit_s32(_JIT_##h)
 #define JIT_U64(h)	((uint64_t)jit_abs(_JIT_##h))
+#define JIT_V64(h)	jit_v64(_JIT_##h)
 #define JIT_FNADDR(f)	((void *)jit_abs((const void *)(f)))
 #define JIT_ADDR(h)	jit_addr((const void *)_JIT_##h)
 #define JIT_DADDR(h)	(&_JIT_##h)
@@ -73,6 +78,12 @@ char *jit_plus (const void *p, const void *s) {
 #define JIT_PLUSOPAQUE(p,h)	jit_plus(p, _JIT_##h)
 
 #define JIT_ISNZ(m)	((m) != 0)
+
+/* tier 2: I0-I2 in x23-x25, F0-F7 in d0-d7 */
+#define JIT_T2_I3	"x19"
+#define JIT_T2_I4	"x28"
+#define JIT_DECJNZ(c,l)  \
+	__asm__ goto("subs %0, %0, #1; b.cs %l[" #l "]" : "+r"(c) : : "cc" : l)
 
 #endif				/* } */
 
@@ -91,7 +102,7 @@ char *jit_plus (const void *p, const void *s) {
    that the value has 16n+16 bits */
 enum { JIT_R_JUMP26, JIT_R_BCOND19, JIT_R_ADRP, JIT_R_LO12_0, JIT_R_LO12_1,
        JIT_R_LO12_2, JIT_R_LO12_3, JIT_R_G0, JIT_R_G1, JIT_R_G1S, JIT_R_G1U,
-       JIT_R_G2U };
+       JIT_R_G2, JIT_R_G2U, JIT_R_G3 };
 
 #define JIT_ARCH_ISCALL(kind)	((kind) == JIT_R_JUMP26)
 #define JIT_ARCH_ISCOND(kind)	((kind) == JIT_R_BCOND19)
@@ -151,8 +162,9 @@ static int jit_arch_patch (unsigned char *P, int kind, uint64_t v) {
     }
     case JIT_R_G2U:
       if (v >> 48) return 0;
-      setfield(i, 5, 16, v >> 32);
-      break;
+      /* FALLTHROUGH */
+    case JIT_R_G2: setfield(i, 5, 16, v >> 32); break;
+    case JIT_R_G3: setfield(i, 5, 16, v >> 48); break;
     default:
       return 0;
   }
@@ -168,8 +180,10 @@ static int jit_arch_jump (unsigned char *at, uint64_t v) {
 }
 
 
-/* (tier 2) such a jump stays */
-static void jit_arch_nopjump (unsigned char *P) { (void)P; }
+static void jit_arch_nopjump (unsigned char *P) {
+  static const uint32_t nop = 0xd503201fu;
+  if (P[3] >> 2 == 5) memcpy(P, &nop, 4);  /* b */
+}
 
 
 /* ldr x16, #8; br x16; .quad target */

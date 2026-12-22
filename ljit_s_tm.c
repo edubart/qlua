@@ -18,8 +18,8 @@
 
 #include "ljit_stencil.h"
 
-register lua_Integer gi3 __asm__("rbx");
-register lua_Integer gi4 __asm__("rbp");
+register lua_Integer gi3 __asm__(JIT_T2_I3);
+register lua_Integer gi4 __asm__(JIT_T2_I4);
 
 #undef JIT_PARAMS
 #undef JIT_ARGS
@@ -193,7 +193,7 @@ ACCS(k, TM_KKEY)
 /* a constant that is no object: its value is PC0, its tag B */
 #define PSK(ks,K,t)  \
 JIT_STENCIL(psetk_##ks##_##t) {  \
-  PSET(PH(t), K, (lu_byte)JIT_U32(B), v->i = (lua_Integer)JIT_U64(PC0)) }
+  PSET(PH(t), K, (lu_byte)JIT_U32(B), v->i = (lua_Integer)JIT_V64(PC0)) }
 
 /* any value in memory */
 #define PMM(ks,K,t)  \

@@ -12,6 +12,8 @@ M.reltypes = {
   [265] = "G1U",      -- R_AARCH64_MOVW_UABS_G1
   [266] = "G1",       -- R_AARCH64_MOVW_UABS_G1_NC
   [267] = "G2U",      -- R_AARCH64_MOVW_UABS_G2
+  [268] = "G2",       -- R_AARCH64_MOVW_UABS_G2_NC
+  [269] = "G3",       -- R_AARCH64_MOVW_UABS_G3
   [271] = "G1S",      -- R_AARCH64_MOVW_SABS_G1
   [275] = "ADRP",     -- R_AARCH64_ADR_PREL_PG_HI21
   [277] = "LO12_0",   -- R_AARCH64_ADD_ABS_LO12_NC
@@ -38,8 +40,8 @@ function M.check (cls, kind, addend)
     return "value used PC-relatively"
   elseif addend ~= 0 then return "bad addend"
   elseif cls == "u64" then
-    if kind ~= "G0" and kind ~= "G1" and kind ~= "G2U" then return "use JIT_U64" end
-  elseif kind == "G1" or kind == "G2U" then return "not 64 bits"
+    if not kind:match("^G") or kind == "G1U" or kind == "G1S" then return "use JIT_U64" end
+  elseif kind == "G1" or kind:match("^G[23]") then return "not 64 bits"
   elseif cls == "s32" and kind == "G1U" then return "use JIT_S32"
   end
 end

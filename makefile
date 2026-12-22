@@ -122,7 +122,6 @@ JIT_SFLAGS_aarch64= -mcmodel=small -mbranch-protection=none -march=armv8-a \
 	-fno-cse-follow-jumps
 # (stock Lua is C99, where GCC forms no fused multiply-add)
 JIT_CFLAGS_aarch64= -ffp-contract=off
-JIT_NOT_aarch64= ljit_r_t2.c ljit_r_tr.c ljit_s_t2.c ljit_s_tm.c
 
 # toolchain probe: GCC (not clang) for Linux and a machine we know, with
 # musttail (ljit.h checks the rest: C, longjmp errors)

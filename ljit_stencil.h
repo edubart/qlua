@@ -228,6 +228,7 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 **   JIT_ADDR(h)    address of code hole 'h' as a value
 **   JIT_DADDR(h)   address of data hole 'h' as a value
 **   JIT_FNADDR(f)  address of external function 'f' as a value
+**   JIT_V64(h)     any 64-bit value (PC0 of tier 2's constants)
 **   JIT_PLUS(p,h)  pointer 'p' + a byte offset in [0, 4096)
 **   JIT_PLUSOPAQUE(p,h)  the same, but GCC cannot see what it computes
 **   JIT_DATAATTR   attributes of data holes, which GCC accesses directly

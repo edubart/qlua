@@ -1221,7 +1221,9 @@ void luaJ_t2_unprobe (JitT2Ref *r) {
       }
       else if (!jit_arch_patch(P, R->kind, (uint64_t)(uintptr_t)pr->to +
                                            (uint64_t)(int64_t)R->addend))
-        lua_assert(0);  /* (it was patched once with a target as near) */
+        /* (it was patched once with a target as near, but maybe through an
+           island: then it goes on probing, which costs little) */
+        lua_assert(JIT_ARCH_CONDRANGE);
       else if (P + 4 == (unsigned char *)pr->to && P + 4 == pr->code + pr->size)
         jit_arch_nopjump(P);  /* a prologue falls into pc 0 again */
     }
