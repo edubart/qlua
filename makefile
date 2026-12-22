@@ -124,10 +124,11 @@ JIT_SFLAGS_aarch64= -mcmodel=small -mbranch-protection=none -march=armv8-a \
 # (stock Lua is C99, where GCC forms no fused multiply-add)
 JIT_CFLAGS_aarch64= -ffp-contract=off
 
-# toolchain probe: GCC (not clang) for Linux and a machine we know, with
-# musttail (ljit.h checks the rest: C, longjmp errors)
+# toolchain probe: GCC (not clang) for Linux and a machine we know, 64-bit
+# and little-endian, with musttail (ljit.h checks the rest: C, longjmp errors)
 JIT_PROBE_SRC= \#if defined(__clang__) || !defined(__GNUC__) || \
-	!defined($(word 1,$(JIT_PROBE))) || !defined(__linux__)\n\#error\n\#endif\n \
+	!defined($(word 1,$(JIT_PROBE))) || !defined(__linux__) || \
+	!defined(__LP64__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__\n\#error\n\#endif\n \
 	$(word 2,$(JIT_PROBE)) int f_(int); \
 	$(word 2,$(JIT_PROBE)) int g_(int x) \
 	{ __attribute__((musttail)) return f_(x); }

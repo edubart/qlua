@@ -118,6 +118,9 @@
     defined(__clang__)
 #error "the JIT needs GCC, compiling C with longjmp errors (build with JIT=0)"
 #endif
+#if !defined(__LP64__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#error "the JIT needs a little-endian machine with 64-bit pointers (build with JIT=0)"
+#endif
 #if LUA_INT_TYPE == LUA_INT_INT || LUA_FLOAT_TYPE != LUA_FLOAT_DOUBLE
 #error "the JIT needs 64-bit integers and doubles (build with JIT=0)"
 #endif
@@ -126,7 +129,7 @@
 
 #if defined(__x86_64__)
 #include "ljit_x86_64.h"
-#elif defined(__aarch64__) && defined(__AARCH64EL__)
+#elif defined(__aarch64__)
 #include "ljit_arm64.h"
 #else
 #error "no JIT backend for this machine (build with JIT=0)"
