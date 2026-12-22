@@ -617,6 +617,10 @@ static int mathop (TR *R, int pc, lua_CFunction *fn) {
 	(op) == OP_DIV || (op) == OP_ADDK || (op) == OP_SUBK ||  \
 	(op) == OP_MULK || (op) == OP_DIVK)
 
+/* bitwise operations: a float operand is converted to an integer */
+#define ISBITOP(op)  (((op) >= OP_BANDK && (op) <= OP_SHRI) ||  \
+	((op) >= OP_BAND && (op) <= OP_SHR))
+
 static void opk (Opnd *o, const TValue *k) {
   o->isk = 1; o->slot = -1; o->mem = 0; o->reg = 0;
   o->ty = ttisnumber(k) ? tagtype(k) : TY_ANY; o->i = 0; o->n = 0;
@@ -704,6 +708,9 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
   }
   if (xt == TY_NUM || yt == TY_NUM)  /* converted when loaded: see 'lower' */
     return (ISADDMUL(op) && (xt == TY_FLT || yt == TY_FLT)) ? P_ARITH : P_TM;
+  if (ISBITOP(op))  /* one float at most, and no shift by one: see 'arith' */
+    return (yt == TY_FLT && (xt == TY_FLT || op == OP_SHLI || op >= OP_SHL))
+           ? P_TM : P_ARITH;
   if ((xt == TY_FLT || yt == TY_FLT) && !ISADDMUL(op) && op != OP_ADDI)
     return P_TM;
   if ((op == OP_MODK || op == OP_IDIVK) && l_castS2U(y.i) + 1u <= 1u)
@@ -1887,6 +1894,17 @@ static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
     case OP_BXOR: case OP_BXORK: name = "bxor"; comm = 1; break;
     case OP_SHL: case OP_SHLI: name = "shl"; break;
     default: name = "shr"; break;
+  }
+  if (ISBITOP(op) && (b->ty == TY_FLT || c->ty == TY_FLT)) {
+    Opnd *f = (b->ty == TY_FLT) ? b : c;  /* as an integer in the scratch */
+    if (R->mode == M_EMIT) {
+      Ref w = newslow(R, pc, 0);
+      int s = scr(R, TY_INT);
+      if (s < 0 || !floadf(R, 7, f) ||
+          !exititem(R, newitem(R, stidx("t2_ftoi_%d_7", s)), w)) return 0;
+      f->reg = s;
+    }
+    f->ty = TY_INT; f->mem = 0;
   }
   if (op == OP_DIV || op == OP_DIVK) rt = TY_FLT;
   else rt = (b->ty == TY_INT && c->ty == TY_INT) ? TY_INT : TY_FLT;

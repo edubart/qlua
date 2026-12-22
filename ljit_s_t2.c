@@ -19,6 +19,7 @@
 **     I4 op= slot RA
 **   t2_isar_<d>_k  Id >> k; t2_idivk, t2_imodk _<d>  Id // k, Id % k
 **   t2_fmov, t2_imov _<d>_<s|k>, t2_fneg, t2_ineg _<d>, t2_fcvt_<d>_<i>
+**   t2_ftoi_4_7  I4 = F7, which has an integer value (else X0)
 **   t2_ffloor, t2_fceil _<d>_7  Id = the integer below or above F7
 **   t2_fmin, t2_fmax _7_<s|m>, t2_imin, t2_imax _<d>_<s|m>
 **   t2_fcvtx_7_<i>  t2_fcvt_7_<i>, X0 when it may not be exact
@@ -266,6 +267,19 @@ T2_STENCIL(f##nm##_##d##_7) {  \
   I(d) = n_; T2_NEXT(); }
 #define FROUND_D(x,d)	FROUND(floor, x, d, >, --) FROUND(ceil, x, d, <, ++)
 T2_ID(FROUND_D, x)
+
+/* I4 = F7 as an integer (X0 when it is none, as 'luaV_flttointeger' with
+   F2Ieq).  No mutation point for its range: with amd64's conversion the
+   second test finds these too, with arm64's it does not */
+T2_STENCIL(ftoi_4_7) {
+  lua_Number v_ = F(7); lua_Integer n_;
+  if (jit_unlikely(!(v_ >= (lua_Number)LUA_MININTEGER &&
+                     v_ < -(lua_Number)LUA_MININTEGER))) T2_GOTO(X0);
+  n_ = (lua_Integer)v_;
+  if (jit_unlikely((lua_Number)n_ != v_) && !JIT_MUTATED("t2.ftoi.frac"))
+    T2_GOTO(X0);
+  I(4) = n_; T2_NEXT();
+}
 
 /* F7 or Id = the least or greatest of it and 's' (a register, or slot RA):
    as C writes it, for NaNs and the zeros, with 'lua_compare' (OP_LT) of 's'

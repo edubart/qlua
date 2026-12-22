@@ -177,9 +177,18 @@ end
 -- ops that keep the flavor
 local DIVK = {"1", "2", "8", "64", "10", "12", "1000", "6700417", "(1 << 53)", "(1 << 62)",
   "0x7ffffffffffffffe", "0x4000000000000001"}
+local function minmax(a, b)
+  return pick{"min(", "max("} .. a .. ", " .. b .. pick{"", ", " .. K(), ", " .. a} .. ")"
+end
 local function op(a, b)
   if FLT then
-    local r = R(13)
+    local r = R(15)
+    if r == 15 then return chance(6) and "ceil(" .. a .. ")" or minmax(a, b) end
+    if r == 14 then  -- (a float with an integer value, mostly)
+      local x = "(" .. a .. " // 1 " .. pick{"", "", "", "", "", "", "", "+ F53 ", "* 0.5 "} ..
+        pick{"& 0xffff", "| 5", "~ U2", "& U1", ">> 3", "<< 2"} .. ")"
+      return chance(2) and x or "(" .. pick{"3", "0xff", "U1"} .. pick{" & ", " | ", " ~ "} .. "(" .. a .. " // 1))"
+    end
     if r == 13 then  -- by powers of 2
       return "(" .. a .. pick{" * 2", " * 2.0", " / 2", " / 0.5", " / -8", " / 0x1p-1022", " / 0x1p1023"} .. ")"
     end
@@ -189,7 +198,8 @@ local function op(a, b)
     if r <= 11 then return "(" .. a .. " / " .. pick{b, b, K()} .. ")" end
     return "(" .. a .. pick{" % ", " // ", " ^ "} .. K() .. ")"
   end
-  local r = R(17)
+  local r = R(18)
+  if r == 18 then return minmax(a, b) end
   if r == 17 then return "(" .. a .. pick{" // ", " % "} .. pick(DIVK) .. ")" end
   if r <= 5 then return "(" .. a .. " + " .. b .. ")" end
   if r <= 7 then return "(" .. a .. " - " .. b .. ")" end

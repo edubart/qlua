@@ -18,7 +18,8 @@
 
 #include "lopnames.h"
 
-/* value numbers: bit 0: converted to float; bit 1: an integer constant;
+/* value numbers: bit 0: converted to float; bit 1: an integer constant, or
+   converted to integer;
    bit 63: with the sign changed */
 typedef uint64_t Val;
 #define V_JUNK	0
@@ -474,6 +475,10 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(nm[7] == 'x' || op < OP_EQ || op > OP_GEI,
        "compares a rounded value", a);
     REG(TY_FLT, q) = ckopnd(K, S, t, TY_INT, p) | 1;
+  }
+  else if (IS("t2_ftoi")) {
+    x = (ckopnd(K, S, t, TY_FLT, p) & ~(Val)3) | 2;
+    REG(TY_INT, q) = know(K, S, x, TY_INT, 0);
   }
   else if (IS("t2_idivchk")) ckopnd(K, S, t, TY_INT, p);
   else if (IS("t2_cis_")) {
