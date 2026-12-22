@@ -141,11 +141,12 @@ static uint32_t jalimm (int64_t d) {
 #define fits32(d)	((d) >= -((int64_t)1 << 31) &&  \
 			 (d) < ((int64_t)1 << 31) - 0x800)
 
+/* (C functions may have compressed instructions: their addresses are even) */
 static int jit_arch_patch (unsigned char *P, int kind, uint64_t v) {
   int64_t d = (int64_t)(v - (uint64_t)(uintptr_t)P);
   switch (kind) {
     case JIT_R_JAL20:
-      if ((d & 3) || !fitsjal(d)) return 0;
+      if ((d & 1) || !fitsjal(d)) return 0;
       setimm(P, 0, 0xfffu, jalimm(d));
       return 1;
     case JIT_R_JUMP: {
@@ -153,7 +154,7 @@ static int jit_arch_patch (unsigned char *P, int kind, uint64_t v) {
       static const uint32_t far[2] = { 0x317u, 0x30067u };  /* auipc; jr t1 */
       uint32_t i;
       memcpy(&i, P + 4, 4);
-      if ((d & 3) || !fits32(d)) return 0;
+      if ((d & 1) || !fits32(d)) return 0;
       if ((i & 0xf80u) == 0) {  /* no link: a jump, not a call */
         memcpy(P, fitsjal(d) ? near : far, 8);
         if (fitsjal(d)) return jit_arch_patch(P, JIT_R_JAL20, v);

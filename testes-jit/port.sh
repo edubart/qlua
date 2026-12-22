@@ -23,7 +23,7 @@ ARCH=${1:-}
 NOPIN=mem_code_reuse   # decisions not looked at: too slow, and
 case "$ARCH" in
   arm64) CPU=aarch64 ;;
-  riscv64) CPU=riscv64; NOPIN=$NOPIN\|t2_ver_cap ;;  # more code, fewer versions (17, not 20-29)
+  riscv64) CPU=riscv64; NOPIN="$NOPIN|t2_ver_cap" ;;  # more code, fewer versions (17, not 20-29)
   *) sed -n 2,19p "$0"; exit 2 ;;
 esac
 . "$HERE/pool.sh"
@@ -103,7 +103,7 @@ cases cases-t2 check r1,exit $(grep -E '^(t2|tr)_' <<< "$ALL")
 cases cases-exit lua exit $(grep -vE '^(t2|tr)_' <<< "$ALL" | awk 'NR % 4 == 1')
 "$HERE/diff.sh" --lua "$LUA" --mode thr0,exit --out "$OUT/self" $SELFCASES > "$OUT/self.log" 2>&1
 report cases-self $? "$(tail -n 1 "$OUT/self.log")"
-"$HERE/decide.sh" --lua "$LUA" $(grep -l '^-- decide: ' "$HERE"/cases/*.lua | grep -v "$NOPIN") > "$OUT/decide.log" 2>&1
+"$HERE/decide.sh" --lua "$LUA" $(grep -l '^-- decide: ' "$HERE"/cases/*.lua | grep -vE "$NOPIN") > "$OUT/decide.log" 2>&1
 report decide $? "$(tail -n 1 "$OUT/decide.log")"
 find "$OUT/dump" -type f -delete
 for c in t2_items t2_audit_tables table_append; do  # the code of many functions
