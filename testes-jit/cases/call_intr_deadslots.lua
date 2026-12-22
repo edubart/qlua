@@ -6,6 +6,10 @@
 -- sentinels first; run by diff.sh
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
+-- (a GC cycle clears the dead slots, at points that depend on the engine's
+-- own allocations)
+collectgarbage("stop")
+
 local trig = setmetatable({}, {__index = function (t, k)
   local out = {}
   for i = 1, 10 do
@@ -67,6 +71,10 @@ local calls = {
   lower = "string.lower('ABC')",
   upper = "string.upper('abc')",
   setmt = "setmetatable({}, {})",
+  format = "string.format('%d', 5)",
+  formats = "string.format('%s%d%s', x, 5, x)",
+  format1 = "string.format('%s', x)",
+  formatl = "string.format('literal')",
 }
 local names = {}
 for k in pairs(calls) do names[#names + 1] = k end

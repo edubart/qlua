@@ -120,6 +120,26 @@ local fvals = {"0", "1", "-1", "maxi", "mini", "3.0", "-0.0", "0.1", "1/3",
   "1e-300", "5e-324", "2^-1074", "-1.5", "255", "0.5", "100.25", "'0x10'",
   "maxi+0.0", "1e14+0.5", "99999999999999.5", "0.1+0.2", "3.14159265358979"}
 
+-- formats that are computed without 'printf' (f_format, ljit_r_lib.c)
+local function plainformat ()
+  local sp, a = {}, {}
+  for i = 1, R(1, 6) do
+    local k = R(12)
+    if k <= 6 then
+      sp[i] = "%" .. pick{"", "", "", "0", "-"} .. pick{"", "", tostring(R(1, 25)), tostring(R(0, 99))} .. "d"
+      a[i] = pick{tostring(R(-9, 9)), tostring(R(-2^31, 2^31)), tostring(R(0) >> R(0, 63)), "maxi", "mini"}
+    elseif k <= 9 then
+      sp[i] = "%s"
+      a[i] = pick{lit(rstr(12)), "S1", "S3", "S5", "string.rep('r', " .. R(850, 1100) .. ")", pick(fvals)}
+    elseif k == 10 then sp[i] = pick{"%%", "%%%d", "a%d", "\0%d"}; a[i] = "7"
+    else sp[i] = fmtspec(); a[i] = pick(fvals)
+    end
+  end
+  if R(15) == 1 then a[#a] = nil end
+  return string.format("string.format(%s)", lit(table.concat(sp, pick{"", " ", "|"})) ..
+                       (#a > 0 and ", " .. table.concat(a, ", ") or ""))
+end
+
 -- numbers to string -----------------------------------------------------
 local function numexpr ()
   local k = R(4)
@@ -167,7 +187,7 @@ end
 
 -- statements -------------------------------------------------------------
 local function stmt ()
-  local k = R(27)
+  local k = R(31)
   local s, n = subject(), num()
   if k == 1 then return string.format("string.byte(%s, %s, %s)", s, n, num())
   elseif k == 2 then return string.format("string.byte(%s, %s)", s, n)
@@ -200,6 +220,7 @@ local function stmt ()
   elseif k == 22 then return string.format("%s .. %s .. %s", pick(fvals), s, pick{"1", "2.0", "'x'", "-0.0", "maxi"})
   elseif k == 23 then  -- the locale changes while a match is in progress
     return string.format("string.gsub(%s, %s, LOC)", s, pattern())
+  elseif k >= 28 then return plainformat()
   elseif k >= 26 then return libcall()
   elseif k == 24 then
     return string.format("GML(%s, %s)", s, pattern())

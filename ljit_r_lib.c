@@ -33,6 +33,7 @@
 
 #if defined(LUA_USE_JIT)
 
+#include "lctype.h"
 #include "lgc.h"
 #include "lobject.h"
 #include "lstate.h"
@@ -325,12 +326,77 @@ static int f_upper (lua_State *L, StkId a, int n) {
 }
 
 
+/* does '%s' (luaL_tolstring) use the string itself? */
+static int plainstrings (lua_State *L) {
+  Table *mt = G(L)->mt[LUA_TSTRING];
+  TValue v;
+  return mt != NULL &&
+         tagisempty(luaH_getshortstr(mt, luaS_new(L, "__tostring"), &v));
+}
+
+
+/*
+** string.format (f, ...): '%%', '%s' of a string and '%[-|0][width]d' of
+** an integer.  Not '%f': the library asks for a whole buffer for it, so
+** that it makes a box, except at the start of the result.
+*/
+static int f_format (lua_State *L, StkId a, int n) {
+  char buf[LUAL_BUFFERSIZE];
+  char *b = buf;
+  const char *const be = buf + sizeof(buf);
+  int arg = 0, strs = 0;
+  size_t l;
+  const char *f = strarg(a, n, &l), *fe;
+  if (f == NULL) return REFUSE;
+  for (fe = f + l; f < fe; f++) {
+    char num[32], *p = num + sizeof(num);  /* digits, written backwards */
+    int left, zero, neg, width = 0, i;
+    const TValue *o;
+    lua_Unsigned u;
+    if (!ok("fmt.buf", be - b >= 120)) return REFUSE;  /* its MAX_ITEM */
+    if (*f != '%' || *++f == '%') { *b++ = *f; continue; }
+    if (!ok("fmt.arg", ++arg < n)) return REFUSE;
+    o = s2v(a + arg);
+    if (*f == 's') {
+      const char *s;
+      if (!ok("fmt.s", ttisstring(o))) return REFUSE;
+      if (strs++ == 0 && !ok("fmt.meta", plainstrings(L))) return REFUSE;
+      s = getlstr(tsvalue(o), l);
+      if (!ok("fmt.sbuf", l <= cast_sizet(be - b))) return REFUSE;
+      memcpy(b, s, l); b += l;
+      continue;
+    }
+    left = (*f == '-');
+    zero = (*f == '0');
+    f += left + zero;
+    if (*f != '0')  /* (another flag) */
+      for (i = 0; i < 2 && lisdigit(cast_uchar(*f)); i++)
+        width = width * 10 + (*f++ - '0');
+    if (*f != 'd' || !ok("fmt.d", ttisinteger(o))) return REFUSE;
+    neg = (ivalue(o) < 0);
+    u = neg ? 0u - l_castS2U(ivalue(o)) : l_castS2U(ivalue(o));
+    do { *--p = cast_char('0' + u % 10); } while ((u /= 10) != 0);
+    l = cast_sizet(num + sizeof(num) - p);
+    width -= cast_int(l) + neg;  /* padding */
+    if (!left && !zero) for (; width > 0; width--) *b++ = ' ';
+    if (neg) *b++ = '-';
+    if (zero) for (; width > 0; width--) *b++ = '0';
+    memcpy(b, p, l); b += l;
+    for (; width > 0; width--) *b++ = ' ';
+  }
+  if (strs && !luaJ_mutated("t1.lib.dead.meta"))
+    setnilvalue(s2v(L->top.p + 2));  /* as the search for '__tostring' */
+  return pushstr(L, buf, cast_sizet(b - buf));
+}
+
+
 static const struct { char lib; const char *name; JitLibFn f; } fasts[] = {
   {'t', "concat", f_concat}, {'t', "unpack", f_unpack},
   {'t', "remove", f_remove}, {'t', "insert", f_insert},
   {'m', "min", f_min}, {'m', "max", f_max},
   {'s', "byte", f_byte}, {'s', "char", f_char},
   {'s', "lower", f_lower}, {'s', "upper", f_upper},
+  {'s', "format", f_format},
   {'b', "setmetatable", f_setmetatable},
 };
 
