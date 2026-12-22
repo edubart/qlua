@@ -78,6 +78,8 @@ line prints its rerun command.
   By seed: `% 2` shapes change, `% 3 == 1` numbers only, `% 4 == 1` upvalues joined to locals of the running frame (debug.upvaluejoin), `% 5 == 2` coroutines, `% 6 == 3` frame dumps, `% 7 == 3` hooks.
   Many more loops become regions in a private build with `TR_MINGAIN 0` (ljit_r_tr.c); reproduce what it finds there with a normal build.
 
+  The gc generator (`fuzzgen_gc.lua`, not in check.sh yet) mixes barriers, upvalues, weak tables, finalizers, loaded functions and collections in hot loops. Odd seeds print finalizer order and weak tables (collector stopped, full collections only), even seeds let it run. With the test library, and with `GCFUZZ_HARD=1` in a build with `-DHARDMEMTESTS`, it reaches far more: see its header.
+
   `FUZZ_DUMP=1` makes the table generator dump every slot of a frame (cases/table_deadslot_anchor.lua is the bug it found). Stock's dead slots depend on its hash seed: use binaries with a fixed `luai_makeseed` under `setarch -R`, and compare the modes with `off`.
 
 - `rpalloctest.c` tests srpmalloc and `lrp_alloc` alone: random operations over every size class with checked contents, impossible sizes, injected mapping failures, and that everything is given back at the end.

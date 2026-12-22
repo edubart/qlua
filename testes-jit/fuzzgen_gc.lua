@@ -18,6 +18,9 @@
 -- into each of its states, make allocations fail once (an emergency
 -- collection) and call T.checkmemory, which verifies the
 -- invariants of colors and ages, after stores (GCFUZZ_T=0: not).
+-- T.checkmemory is not used in generational mode, where that of Lua 5.5.1
+-- rejects an open upvalue of age old1 with a new value; with the check in
+-- testobjref1 (ltests.c) corrected set GCFUZZ_GENCHK=1.
 -- In builds with HARDMEMTESTS (a full collection wherever the collector may
 -- run) GCFUZZ_HARD=1 lets the collector run in exact programs too: then
 -- finalizers run in the middle of loops at every allocation, always the same.
@@ -56,6 +59,7 @@ local function V(o)      -- the id of a valid object, or the value
   return type(o) == "function" and "f" or o
 end
 local OV = EXACT and O or function() end  -- (what a finalizer may change)
+local GEN = os.getenv("GCFUZZ_GENCHK")
 local NC = 0
 local STATES = {"propagate", "enteratomic", "sweepallgc", "sweepfinobj", "sweeptobefnz", "sweepend", "callfin", "pause"}
 local kind = "incremental"; cg(kind)  -- (lua.c starts in generational mode)
@@ -64,7 +68,7 @@ local busy = false       -- in a finalizer
 local function gcst(n)   -- the collector to its state number n
   if T and not EXACT and not busy and kind == "incremental" then T.gcstate(STATES[n % 8 + 1]) else cg("step", n % 3) end
 end
-local function chk() NC = NC + 1; if T and not busy and NC % 5 == 0 and NC < 500 then T.checkmemory() end end
+local function chk() NC = NC + 1; if T and not busy and (GEN or kind ~= "generational") and NC % 5 == 0 and NC < 500 then T.checkmemory() end end
 -- the next allocation fails once: an emergency collection inside it
 local fail = T and T.allocfailnext or function() end
 local function count(t) local n = 0; for _ in next, t do n = n + 1 end return n end
