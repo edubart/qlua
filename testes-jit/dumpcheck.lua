@@ -2,10 +2,10 @@
 ** testes-jit/dumpcheck.lua -- checks the final machine code of compiled
 ** functions dumped with LUA_JIT_DUMP=dir (ljit.c 'dumpcode')
 **
-** usage: lua dumpcheck.lua [-v] DIR
+** usage: lua dumpcheck.lua [-v | -arm64] DIR
 **
-** For every dumped function: decodes its code with objdump (binary mode)
-** and checks, mechanically:
+** For every dumped function: decodes its code (x86-64: with objdump, binary
+** mode) and checks, mechanically:
 **  * every item's main part and cold part starts at an instruction
 **    boundary, and the code ends at one (nothing straddles an item);
 **  * the main parts of the items are contiguous and nothing lies outside
@@ -16,13 +16,13 @@
 **    when its final jump was stripped), at the start of an item (a code
 **    hole), on a helper or on a veneer of the arena's first page; never
 **    in the middle of an instruction;
-**  * every RIP-relative operand points into the function's data block,
+**  * every RIP-relative operand (arm64: adrp, its page) points into the function's data block,
 **    its own code, the arena's first page (rodata) or a helper/core
 **    symbol.
 --]]
 
-local verbose = arg[1] == "-v"
-local dir = verbose and arg[2] or arg[1]
+local ARM = arg[1] == "-arm64"
+local dir = arg[2] or arg[1]
 if not dir then io.stderr:write("usage: lua dumpcheck.lua [-v] DIR\n"); os.exit(2) end
 
 local nerr, nfun, nins, nbr = 0, 0, 0, 0
@@ -68,17 +68,22 @@ for _, base in ipairs(files) do
     end
     -- decode
     local bin = dir .. "/" .. base .. ".bin"
-    local pp = io.popen(string.format("objdump -D -b binary -m i386:x86-64 -w --no-show-raw-insn "
+    local pp = not ARM and io.popen(string.format("objdump -D -b binary -m i386:x86-64 -w --no-show-raw-insn "
                                       .. "--adjust-vma=0x%x '%s' 2>/dev/null", caddr, bin))
     local I, at = {}, {}
-    for line in pp:lines() do
+    if ARM then
+      for o = 0, #code - 4, 4 do
+        I[#I + 1] = { a = caddr + o, mn = "", w = string.unpack("<I4", code, o + 1) }
+        at[o] = I[#I]
+      end
+    else for line in pp:lines() do
       local a, mn = line:match("^%s*(%x+):\t(.*)$")
       if a then
         local x = { a = tonumber(a, 16), mn = mn }
         I[#I + 1] = x; at[x.a - caddr] = x
       end
     end
-    pp:close()
+    pp:close() end
     for k, x in ipairs(I) do x.len = (I[k + 1] and I[k + 1].a or cend) - x.a end
     nins = nins + #I
     -- owner item of every byte; boundaries
@@ -121,7 +126,7 @@ for _, base in ipairs(files) do
       if it.csize > 0 and it.coff < coldstart then coldstart = it.coff end
     end
     for o = 0, #code - 1 do
-      if not owner[o] and not (o >= prevend and o < coldstart and code:byte(o + 1) == 0xcc) then
+      if not owner[o] and not (o >= prevend and o < coldstart and code:byte(o + 1) == (ARM and 0 or 0xcc)) then
         err(fn, "byte %x belongs to no item", o); break
       end
     end
@@ -129,8 +134,22 @@ for _, base in ipairs(files) do
     for _, x in ipairs(I) do
       local o = x.a - caddr
       local b0, b1 = code:byte(o + 1), code:byte(o + 2)
-      local tgt
-      if b0 == 0xe8 and x.len == 5 or b0 == 0xe9 and x.len == 5 then
+      local tgt, page_
+      if ARM then
+        local w = x.w
+        local function rel (at, n)  -- signed field of 'n' bits
+          local v = w >> at & (1 << n) - 1
+          return v >= 1 << n - 1 and v - (1 << n) or v
+        end
+        if w >> 26 & 31 == 5 then tgt = x.a + 4 * rel(0, 26)  -- b, bl
+        elseif w >> 24 == 0x54 or w >> 25 & 63 == 26 then tgt = x.a + 4 * rel(5, 19)
+        elseif w >> 25 & 63 == 27 then tgt = x.a + 4 * rel(5, 14)  -- tbz
+        elseif w >> 24 & 0x9f == 0x90 then  -- adrp
+          page_ = ((x.a >> 12) + (rel(5, 19) << 2 | w >> 29 & 3)) << 12
+        elseif w >> 24 & 0x9f == 0x10 or w >> 24 & 0x3b == 0x18 then
+          err(fn, "unexpected adr or literal at %x", o)
+        end
+      elseif b0 == 0xe8 and x.len == 5 or b0 == 0xe9 and x.len == 5 then
         tgt = x.a + 5 + string.unpack("<i4", code, o + 2)
       elseif b0 == 0xeb and x.len == 2 or (b0 >= 0x70 and b0 <= 0x7f and x.len == 2) then
         tgt = x.a + 2 + s8(b1)
@@ -164,6 +183,12 @@ for _, base in ipairs(files) do
         end
       end
       local rip = x.mn:match("%(%%rip%)") and x.mn:match("# 0x(%x+)")
+      if page_ then
+        local function hit (lo, n) return page_ < lo + n and page_ + 4096 > lo end
+        if not (hit(daddr, dsz) or hit(caddr, #code) or hit(arena, page)) then
+          err(fn, "adrp at %x points to page %x", o, page_)
+        end
+      end
       if rip then
         local r = tonumber(rip, 16)
         if not ((r >= daddr and r < daddr + dsz) or (r >= caddr and r < cend) or

@@ -6,7 +6,7 @@ One entry point:
 |---|---|---|
 | `testes-jit/check.sh` | quick check, run after every change | 53 s on 8 CPUs, less on 16 (cold build: +10 s) |
 | `testes-jit/check.sh --full` | before a commit or merge | 6 min on 8 CPUs, less on 16 |
-| `testes-jit/port.sh ARCH` | a port (arm64), cross-compiled, under qemu-user: cases, upstream files, hooks, some fuzz seeds, against stock Lua of this machine, then of ARCH; its header says what it leaves out | 2 min on 8 CPUs |
+| `testes-jit/port.sh ARCH` | a port (arm64), cross-compiled, under qemu-user: cases, pinned decisions, upstream files, hooks, 100 fuzz seeds per generator, the code verifiers, against stock Lua; its header says what it leaves out | 4 min on 8 CPUs |
 
 check.sh prints one PASS/FAIL line per step and exits non-zero if any step failed.
 Logs are in `.build/check/<step>.log`; every failing step names its log and the
@@ -61,7 +61,7 @@ line prints its rerun command.
   Logs go to `.build/logs/`. SKIP_TABLE in gate.sh lists hardstack api/coroutine/cstack/errors (>60 s) and hardstack memerr (fails upstream).
   Stencil objects must stay uninstrumented: the makefile compiles them with STENCIL_CFLAGS plus only the `-D/-U/-I` flags of CFLAGS.
 - `diff.sh [--lua BIN] [--mode def,thr0,exit] [--out DIR] [CASE ...]`. Outputs go to `.build/diff/` (check.sh: `diff-ltests/`, `diff-asan/` for those builds). `cases/_harness.lua` runs each case 60 times and prints the first and last results.
-- `stockdiff.sh [--lua BIN] [--stock BIN] [--mode off,def,thr0,exit] [--out DIR] [CASE|FILE ...]`. Both binaries run as `lua`, under `env -i` with `LC_ALL=C`. Outputs go to `.build/stockdiff/`, or DIR.
+- `stockdiff.sh [--lua BIN] [--stock BIN] [--mode off,def,thr0,exit,rN] [--out DIR] [CASE|FILE ...]`. Both binaries run as `lua`, under `env -i` with `LC_ALL=C`. Outputs go to `.build/stockdiff/`, or DIR.
   Known GC-timing-sensitive case: `t2_deopt_tables`, which prints a dead temporary register through debug.getlocal.
 - `fuzz.sh [--gen NAME] [--seeds A..B] [--n N] [--lua BIN] [--stock [BIN]] [--mode ...|none]`. The reference run has `timeout 5`, each mode `timeout 15` (so that load alone cannot fail a seed near the limit). A seed whose reference run times out is discarded.
   The program and the outputs of a failing seed stay in `.build/fuzz[-NAME]/`.
@@ -150,7 +150,7 @@ header); `FUZZSPEC_ONLY=a,b` restricts the features when reducing a failure.
   not an opcode's default, no `JIT_ST_<name>` in the macro-expanded
   `ljit.c`/`ljit_r_*.c`, and no match of a tier-2 `stidx` format. It fails if
   there is any.
-- `dumpcheck.lua DIR` (x86-64 only) checks code dumped with `LUA_JIT_DUMP=DIR`:
+- `dumpcheck.lua [-arm64] DIR` checks code dumped with `LUA_JIT_DUMP=DIR`:
   - item and cold-part boundaries;
   - items are contiguous;
   - every direct jump or call lands in its own item, at an item start, on a

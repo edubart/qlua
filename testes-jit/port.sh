@@ -1,13 +1,15 @@
 #!/usr/bin/env bash
 # testes-jit/port.sh ARCH -- tests of a port, cross-compiled and run under
-# qemu-user (or on such a machine): 2 minutes on 8 CPUs, not part of
+# qemu-user (or on such a machine): 4 minutes on 8 CPUs, not part of
 # check.sh.  Logs and outputs are in .build/port-ARCH/.
 #   build   the JIT and stock Lua for ARCH (arm64)
 #   cases   cases/*.lua with everything compiled, a sample with an exit after
-#           every instruction too
+#           every instruction too; those of tier 2 also with the self-check of
+#           regions, one register per class; the pinned decisions
 #   suite   the upstream testes files, one by one, portable mode
 #   hooks   asynchronous hooks, many states
-#   fuzz    100 seeds of five generators, a sample with exits too
+#   fuzz    100 seeds of ten generators (coro: 30 in corohost.c), with the
+#           self-check of regions
 # The reference is stock Lua of this machine; what differs from it is
 # compared with stock Lua of ARCH, because a platform may print something
 # else (on arm64: 0/0 is a positive NaN).
@@ -17,7 +19,7 @@ SRC=$(cd "$HERE/.." && pwd)
 ARCH=${1:-}
 case "$ARCH" in
   arm64) CPU=aarch64 ;;
-  *) sed -n 2,16p "$0"; exit 2 ;;
+  *) sed -n 2,19p "$0"; exit 2 ;;
 esac
 . "$HERE/pool.sh"
 OUT=$HERE/.build/port-$ARCH; mkdir -p "$OUT/bin" "$OUT/stock-bin"
@@ -58,11 +60,14 @@ if [ ! -x "$OUT/stock/lua" ]; then
   mkdir -p "$OUT/stock"; git -C "$SRC" archive "$STOCK_COMMIT" | tar -x -C "$OUT/stock"
   build "$OUT/stock"
 fi
-mkdir -p "$OUT/jit/testes" "$OUT/jit/rpmalloc"   # (make rebuilds what changed)
-cp -pu "$SRC"/*.c "$SRC"/*.h "$SRC"/*.lua "$SRC/makefile" "$OUT/jit/"
-cp -pu "$SRC"/testes/*.lua "$OUT/jit/testes/"; cp -pu "$SRC"/rpmalloc/* "$OUT/jit/rpmalloc/"
-build "$OUT/jit"
+for d in jit check; do  # (make rebuilds what changed)
+  mkdir -p "$OUT/$d/testes" "$OUT/$d/rpmalloc"
+  cp -pu "$SRC"/*.c "$SRC"/*.h "$SRC"/*.lua "$SRC/makefile" "$OUT/$d/"
+  cp -pu "$SRC"/testes/*.lua "$OUT/$d/testes/"; cp -pu "$SRC"/rpmalloc/* "$OUT/$d/rpmalloc/"
+done
+build "$OUT/jit"; build "$OUT/check" TESTS=-DLUAJ_T2CHECK
 wrapper "$OUT/bin" "$OUT/jit/lua"; wrapper "$OUT/stock-bin" "$OUT/stock/lua"
+wrapper "$OUT/bin" "$OUT/check/lua" check
 LUA=$OUT/bin/lua; ASTOCK=$OUT/stock-bin/lua
 # does it compile anything at all?
 mkdir -p "$OUT/dump"; find "$OUT/dump" -type f -delete
@@ -76,22 +81,31 @@ r=$(LUA_JIT_THRESHOLD=0 LUA_JIT_DUMP=$OUT/dump timeout 10 "$LUA" -e \
 report stencilcheck $? "$(tail -n 1 "$OUT/stencilcheck.log")"
 
 # ---------------------------------------------------------------- cases
-cases() {      # NAME MODE CASE...: against stock here, the rest against stock there
-  local n=$1 m=$2 l=$OUT/$1.log bad; shift 2
-  DIFF_TIMEOUT=30 "$HERE/stockdiff.sh" --lua "$LUA" --stock "$STOCK" --mode "$m" \
+cases() {      # NAME BIN MODE CASE...: against stock here, the rest against stock there
+  local n=$1 b=$OUT/bin/$2 m=$3 l=$OUT/$1.log bad; shift 3
+  DIFF_TIMEOUT=30 "$HERE/stockdiff.sh" --lua "$b" --stock "$STOCK" --mode "$m" \
     --out "$OUT/$n" "$@" > "$l" 2>&1
   bad=$(sed -nE 's/^(DIFF|TIMEOUT|TIMEOUT\(ref\)): (\S+).*/\2/p' "$l" | sort -u)
-  [ -z "$bad" ] || DIFF_TIMEOUT=60 "$HERE/stockdiff.sh" --lua "$LUA" --stock "$ASTOCK" --mode "$m" \
+  [ -z "$bad" ] || DIFF_TIMEOUT=60 "$HERE/stockdiff.sh" --lua "$b" --stock "$ASTOCK" --mode "$m" \
     --out "$OUT/$n-2" $bad > "$l.2" 2>&1
   report "$n" $? "$# cases, $(wc -w <<< "$bad") of them judged by stock of $ARCH"
   [ -z "$bad" ] || grep -A9 -E '^(DIFF|TIMEOUT)' "$l.2" | cut -c1-150
 }
 ALL=$(ls "$HERE"/cases/*.lua | sed 's/.*\///; s/\.lua$//' | grep -v '^_' |
       grep -vxF "$(tr ' ' '\n' <<< "$SKIPCASES $SELFCASES")")
-cases cases thr0 $ALL
-cases cases-exit exit $(awk 'NR % 4 == 1' <<< "$ALL")
+cases cases lua thr0 $ALL
+cases cases-t2 check r1,exit $(grep -E '^(t2|tr)_' <<< "$ALL")
+cases cases-exit lua exit $(grep -vE '^(t2|tr)_' <<< "$ALL" | awk 'NR % 4 == 1')
 "$HERE/diff.sh" --lua "$LUA" --mode thr0,exit --out "$OUT/self" $SELFCASES > "$OUT/self.log" 2>&1
 report cases-self $? "$(tail -n 1 "$OUT/self.log")"
+"$HERE/decide.sh" --lua "$LUA" $(grep -l '^-- decide: ' "$HERE"/cases/*.lua | grep -v mem_code_reuse) > "$OUT/decide.log" 2>&1
+report decide $? "$(tail -n 1 "$OUT/decide.log")"
+find "$OUT/dump" -type f -delete
+for c in t2_items t2_audit_tables table_append; do  # the code of many functions
+  (cd "$HERE/cases" && LUA_JIT_THRESHOLD=0 LUA_JIT_DUMP=$OUT/dump timeout 30 "$LUA" $c.lua) > /dev/null 2>&1
+done
+"$STOCK" "$HERE/dumpcheck.lua" -$ARCH "$OUT/dump" > "$OUT/dumpcheck.log" 2>&1
+report dumpcheck $? "$(tail -n 1 "$OUT/dumpcheck.log")"
 
 # ---------------------------------------------------------------- suite
 suite1() {     # ENV FILE
@@ -113,37 +127,43 @@ report suite $? "$(wc -w <<< "$FILES") files$(sed 's/^/; /' "$OUT/suite.log" | t
 # asynchronous hooks and many states (asynchook.c), as in check.sh
 hooks() {      # MODE SCRIPT ENV...
   local m=$1 s=$2; shift 2
-  env -i "$@" taskset -c "$CPUS" timeout -k 2 200 "$OUT/bin/asynchook" "$HERE/$s.lua" > "$OUT/$s.$m" 2>/dev/null
+  env -i "$@" taskset -c "$CPUS" timeout -k 2 200 "$OUT/bin/asynchook" "${SDIR:-$HERE}/$s.lua" > "$OUT/$s.$m" 2>/dev/null
 }
 make -C "$OUT/jit" CC=${X}gcc HOSTCC=gcc "AR=${X}gcc-ar rc" RANLIB=${X}gcc-ranlib liblua.a >> "$OUT/jit/make.log" 2>&1 &&
 timeout 60 ${X}gcc -O1 -std=gnu99 -DLUA_USE_LINUX -I"$OUT/jit" "$HERE/asynchook.c" "$OUT/jit/liblua.a" \
-  -lm -ldl -static -o "$OUT/jit/asynchook" 2> "$OUT/asynchook.log" && {
+  -lm -ldl -static -o "$OUT/jit/asynchook" 2> "$OUT/asynchook.log" &&
+timeout 60 ${X}gcc -O1 -std=gnu99 -DLUA_USE_LINUX -I"$OUT/jit" "$HERE/corohost.c" "$OUT/jit/liblua.a" \
+  -lm -ldl -static -o "$OUT/jit/corohost" 2>> "$OUT/asynchook.log" && {
+  wrapper "$OUT/bin" "$OUT/jit/corohost" corohost
   wrapper "$OUT/bin" "$OUT/jit/asynchook" asynchook
   hooks off asynchook LUA_JIT=0 & hooks thr0 asynchook LUA_JIT_THRESHOLD=0 &
   hooks exit asynchook LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit &
-  hooks thr0 hookstate LUA_JIT_THRESHOLD=0 & wait
+  wait
   [ -s "$OUT/asynchook.off" ] && cmp "$OUT/asynchook.off" "$OUT/asynchook.thr0" &&
-    cmp "$OUT/asynchook.off" "$OUT/asynchook.exit" && [ "$(cat "$OUT/hookstate.thr0")" = $'bad\t0\tnil\tnil' ]
+    cmp "$OUT/asynchook.off" "$OUT/asynchook.exit"
 }
-report asynchook $? "$(wc -l < "$OUT/asynchook.off") lines, off thr0 exit; hookstate.lua thr0"
+report asynchook $? "$(wc -l < "$OUT/asynchook.off") lines, off thr0 exit"
+# (half a minute; signals 8 times slower: emulated, a hook can take longer than
+# the time to the next signal, and the program gets nowhere, JIT or not)
+sed 's/tick(us, ev, cnt)/tick(8 * us, ev, cnt)/' "$HERE/hookstate.lua" > "$OUT/hookstate.lua"
+SDIR=$OUT hooks thr0 hookstate LUA_JIT_THRESHOLD=0 & HS=$!
 
 # ---------------------------------------------------------------- fuzz
-fuzz() {       # GEN SEEDS MODE
-  local g=() n=fuzz-$1 rc=0 s l
-  [ "$3" = thr0 ] || n=$n-$3
-  l=$OUT/$n.log; [ "$1" = general ] || g=(--gen "$1")
-  FUZZ_REFRUNS=1 FUZZ_RECHECK=0 "$HERE/fuzz.sh" "${g[@]}" --seeds "$2" --lua "$LUA" \
-    --stock "$STOCK" --mode "$3" --out "$OUT/$n" > "$l" 2>&1
-  local bad=$(sed -nE 's/^(DIFF|TIMEOUT) seed ([0-9]+).*/\2/p' "$l")
-  grep -q '^fuzz: seeds' "$l" && ! grep -q GENFAIL "$l" || rc=1
-  for s in $bad; do
-    FUZZ_RECHECK=300 "$HERE/fuzz.sh" "${g[@]}" --seeds "$s..$s" --lua "$LUA" --stock "$ASTOCK" \
-      --mode "$3" --out "$OUT/$n-$s" > "$l.$s" 2>&1 || { rc=1; grep -A7 -E '^(DIFF|TIMEOUT)' "$l.$s"; }
-  done
-  report "$n" $rc "seeds $2, $(wc -w <<< "$bad") of them judged by stock of $ARCH"
+fuzz() {       # GEN SEEDS MODES [ARGS]: the build that checks its regions against
+               # stock Lua of ARCH (many programs print NaNs)
+  local g=() n=fuzz-$1 a=$1 b=$2 m=$3; shift 3
+  [ "$a" = general ] || g=(--gen "$a")
+  [ $# -gt 0 ] || set -- --lua "$OUT/bin/check" --stock "$ASTOCK"
+  FUZZ_RECHECK=300 "$HERE/fuzz.sh" "${g[@]}" --seeds "$b" --mode "$m" --out "$OUT/$n" "$@" > "$OUT/$n.log" 2>&1
+  report "$n" $? "$(tail -n 1 "$OUT/$n.log" | cut -d' ' -f2-), $m"
+  grep -A7 -E '^(DIFF|TIMEOUT|GENFAIL)' "$OUT/$n.log" | cut -c1-150
 }
-for g in general call table spec str; do fuzz $g 1..100 thr0; done
-for g in general call table spec str; do fuzz $g 101..125 exit; done
+for g in general call table spec str; do fuzz $g 1..100 thr0,exit; done
+for g in t2 reg items; do fuzz $g 1..100 thr0,exit,r1; done
+for g in gc hook; do fuzz $g 1..100 thr0,exit; done
+fuzz coro 1..30 thr0,exit --lua "$OUT/bin/corohost"   # (the reference: LUA_JIT=0)
+
+wait $HS; [ "$(cat "$OUT/hookstate.thr0")" = $'bad\t0\tnil\tnil' ]; report hookstate $? "thr0"
 
 echo "port $ARCH: $([ $FAILS = 0 ] && echo ALL PASS || echo "$FAILS FAILED"), ${SECONDS}s;" \
   "left out: cases $SKIPCASES; default threshold: $DEFFILES"

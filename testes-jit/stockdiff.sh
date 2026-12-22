@@ -39,6 +39,7 @@ modeenv() {
     def)  echo "" ;;
     thr0) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0" ;;
     exit) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit" ;;
+    r[0-9]*) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_T2REGS=${1#r}" ;;  # (as in fuzz.sh)
     *) echo "stockdiff: unknown mode $1" >&2; return 1 ;;
   esac
 }
