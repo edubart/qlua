@@ -169,6 +169,13 @@ reuse a reference recorded recently (it takes ~30 s), not one from last week,
 and with the same `--metric` and `--jobs`. Rows are matched by suite and name;
 files written before suites existed are read as suite `core`.
 
+### Small loops (`bench/loops.sh A B`)
+
+A removal in tier 2 must also pass these: about forty short loops in ordinary
+styles (`bench/lib/loops.lua`).  Three pieces that made no difference on the
+42 programs of core, ext and fresh turned out to be worth up to a factor of
+two in such loops, and had to be put back.
+
 ### Two binaries (`bench/quick.sh A B`)
 
 Runs `run.sh` (5 rounds, A and B interleaved, outputs checked, any `run.sh`
