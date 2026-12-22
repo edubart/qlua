@@ -18,7 +18,7 @@
 # program may print something that varies under stock itself (a dead stack
 # slot that depends on whether an insertion had to rehash, a border of a
 # table with holes).  Before a DIFF is reported, stock runs up to
-# FUZZ_RECHECK (default 4000, 150 with --mutate) more times, for 60 s at
+# FUZZ_RECHECK (default 4000) more times, for 60 s at
 # most, and the seed is RARE, which is no failure, if one of them prints
 # exactly what the mode printed.  A seed whose first reference runs differ
 # goes the same way: RARE if stock prints what each mode prints, else DIFF.
@@ -36,7 +36,6 @@ NST=40
 GEN=fuzzgen.lua
 GENARG=
 TMO=5
-MUT=
 OUTDIR=
 . "$HERE/pool.sh"
 REFRUNS=${FUZZ_REFRUNS:-3}
@@ -45,7 +44,6 @@ while [ $# -gt 0 ]; do
     --seeds) SEEDS=$2; shift ;;
     --n) NST=$2; shift ;;
     --gen) GEN=fuzzgen_$2.lua; GENARG=$2; shift ;;
-    --mutate) MUT=$2; shift ;;   # LUA_JIT_MUTATE for LUA's runs (mutate.sh)
     --out) OUTDIR=$2; shift ;;
     --lua) LUA=$(realpath "$2"); shift ;;
     --stock) if [ $# -gt 1 ] && [ -x "$2" ] && [ ! -d "$2" ]; then REF=$(realpath "$2"); shift; else REF=$STOCKDEF; fi ;;
@@ -55,7 +53,7 @@ while [ $# -gt 0 ]; do
   esac
   shift
 done
-RECHECK=${FUZZ_RECHECK:-$([ -n "$MUT" ] && echo 150 || echo 4000)}
+RECHECK=${FUZZ_RECHECK:-4000}
 [ -x "$LUA" ] || { echo "fuzz: no binary $LUA (run testes-jit/check.sh first, or --lua BIN)"; exit 2; }
 [ -z "$REF" ] || [ -x "$REF" ] || { echo "fuzz: no stock binary $REF (run bench/build-engines.sh)"; exit 2; }
 [ -n "$MODES" ] || { [ -n "$REF" ] && MODES="off def thr0 exit" || MODES="thr0 exit"; }
@@ -78,7 +76,7 @@ seed1() {      # seed -> prints one result line
   local s=$1 p="$OUT/p$1.lua" m k rare=
   run() { local t=$TMO; [ "$1" = ref ] || t=$((3 * TMO))      # run MODE BIN [TAG]
           (ulimit -S -s 1100; : | env -i PATH="$PATH" $(modeenv "$1") \
-            ${MUT:+$([ "$1" != ref ] && echo LUA_JIT_MUTATE=$MUT)} timeout -k 1 "$t" "$2" "$p" \
+            timeout -k 1 "$t" "$2" "$p" \
             > "$OUT/p$s.${3:-$1}" 2>&1; echo "exit=$?" >> "$OUT/p$s.${3:-$1}"); }
   tmo() { grep -q '^exit=\(124\|137\)$' "$OUT/p$s.$1"; }
   timeout 5 "${REF:-$LUA}" "$HERE/$GEN" "$s" "$NST" > "$p" 2>&1 || { echo "GENFAIL $s"; return; }
@@ -112,14 +110,14 @@ seed1() {      # seed -> prints one result line
   # (t2: does the program run a region with an inlined callee?  stats
   #  only, measured once in thr0; reported as a share of the OK seeds)
   local inl=
-  if [ "$GENARG" = t2 ] && [ -z "$MUT" ]; then
+  if [ "$GENARG" = t2 ]; then
     (ulimit -S -s 1100; : | env -i PATH="$PATH" $(modeenv thr0) LUA_JIT_STATS=1 \
       timeout -k 1 $((3 * TMO)) "$LUA" "$p" 2>&1 >/dev/null) |
       grep -q 'inlined: compiled [0-9]*, entries [1-9]' && inl=" inl"
   fi
   rm -f "$OUT"/p$s.*; echo "OK $s$inl"
 }
-export -f seed1 modeenv; export LUA REF MODES NST TMO OUT HERE GEN GENARG MUT REFRUNS RECHECK
+export -f seed1 modeenv; export LUA REF MODES NST TMO OUT HERE GEN GENARG REFRUNS RECHECK
 T0=$(date +%s%N)
 seq -f 'seed1 %.0f' "$A" "$B" | runjobs > "$OUT/results"
 sort -k2 -n "$OUT/results" | grep -v '^OK' | while read -r st s m; do
@@ -136,7 +134,7 @@ done
 nok=$(grep -c '^OK' "$OUT/results"); nd=$(grep -c '^DISCARD' "$OUT/results")
 nu=$(grep -c '^UNSTABLE' "$OUT/results"); nt=$(wc -l < "$OUT/results")
 nr=$(grep -c '^RARE' "$OUT/results"); nf=$((nt - nok - nd - nu - nr))
-if [ "$GENARG" = t2 ] && [ -z "$MUT" ]; then
+if [ "$GENARG" = t2 ]; then
   echo "fuzz: $(grep -c '^OK .* inl$' "$OUT/results") of $nok ok programs ran a region with an inlined callee"
 fi
 printf 'fuzz: seeds %s: %d ok, %d discarded, %d rare, %d UNSTABLE, %d FAILED, %.1fs\n' "$SEEDS" "$nok" "$nd" "$nr" "$nu" "$nf" \

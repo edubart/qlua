@@ -217,7 +217,7 @@ typedef struct JitStencilRec {
 typedef struct JitPcInfo {
   int st;        /* selected stencil (JIT_ST_*), or JIT_ST_NONE */
   int post;      /* POST companion stencil, or JIT_ST_NONE */
-  int flags;     /* JIT_PF_* (internal to ljit.c) */
+  int flags;     /* PF_* (internal to ljit.c) */
 } JitPcInfo;
 
 typedef struct JitCtx {
