@@ -6,7 +6,7 @@ Copy-and-patch JIT for Lua 5.5. This file describes the current state of branch 
 
 - The JIT is 2.75x stock Lua 5.5.1 and 0.72x LuaJIT 2.1 over 44 programs (geomean, wall time), up from 0.65x. The goal of 1.0x LuaJIT is not reached.
 - The step came from a new tier 2, "total regions": it compiles loops, loop nests and function bodies with any opcode. Numeric programs take 27% fewer cycles (the known ones) and 10-15% fewer (programs nobody tuned for). Object and text programs do not gain.
-- Correctness: `testes-jit/check.sh --full` passes all 18 steps, 282 of 282 mutation points are caught, and the upstream suite passes. An independent review found six bugs in the new tier before the merge; all are fixed. Long test runs wait for the final verification phase (list below).
+- Correctness: `testes-jit/check.sh --full` passes all 18 steps, 256 of 256 mutation points are caught, and the upstream suite passes. An independent review found six bugs in the new tier before the merge; all are fixed. Long test runs wait for the final verification phase (list below).
 - Upstream files carry +265 / -5 lines in 14 files.
 - What limits the rest: non-numeric programs spend 52% of their cycles in C (strings, GC, allocation, tables) and 13% in calls and returns. That is the current study.
 
@@ -101,7 +101,7 @@ Measurement limits found during the night:
 - Interpreter: `luaV_execute` is compiled with GCC's cross-jumping and GCSE off, which keeps one dispatch jump per opcode. Worth about 9% with the JIT off.
 - Allocator: the `lua` executable uses srpmalloc (the single-threaded rpmalloc fork from Nelua), vendored under `rpmalloc/` with six fixes and Lua tuning; `liblua.a` keeps the stock allocator. `make RPMALLOC=0` builds without it.
 - Library functions called without a C frame (`ljit_r_lib.c`): `table.concat`, `unpack`, `remove`, `insert`, `math.min`, `max`, `string.byte`, `char`, `lower`, `upper`, `setmetatable`.
-- Sizes: about 14,200 lines of JIT source including the stencil generator and 500 lines of self-check for test builds; `lua` binary 809 KB, 752 KB of it code and constants.
+- Sizes: about 13,400 lines of JIT source including the stencil generator and 500 lines of self-check for test builds; `lua` binary 772 KB.
 
 ## Difference from upstream Lua 5.5.1
 
@@ -130,7 +130,7 @@ Known behavioural differences from stock, all found by the review:
 
 One entry point: `testes-jit/check.sh` (quick, about 1 minute) and `testes-jit/check.sh --full` (5-9 minutes depending on load). State of the final tree:
 
-- `check.sh --full`: all 18 steps pass (388 s).
+- `check.sh --full`: all 18 steps pass (343 s).
 - The upstream test suite passes with every function compiled, with an exit to the interpreter after every instruction, with the JIT off, and in the default mode; the full check also runs it in assert, sanitizer and stack-reallocation builds.
 - 252 differential cases, each compared against the same binary with the JIT off and against the stock Lua binary in four modes.
 - Six fuzz generators against the stock binary (general programs, numeric loops, call shapes, table operations, the string library, speculation), each program run with the JIT off, with default thresholds, with every function compiled, and with an exit after every instruction. Soaks during the night:
@@ -139,7 +139,7 @@ One entry point: `testes-jit/check.sh` (quick, about 1 minute) and `testes-jit/c
   - 180,000 programs (30,000 per generator) on the final tree, which includes result forwarding: 0 differences.
   - About 240 string programs in total were not compared because stock itself exceeded the time limit.
 - Generators that printed values which vary under stock itself (a table address, `#t` of a table with holes) were fixed. The fuzzer now runs the reference three times and reports such a seed as UNSTABLE, apart from FAILED, so a FAILED seed always means an engine difference.
-- Mutation testing: 282 registered mutation points, each removing one guard or changing one decision. All 282 are caught.
+- Mutation testing: 256 registered mutation points, each removing one guard or changing one decision. All 256 are caught.
 - A stencil verifier that re-decodes every re-laid-out stencil and checks it against the object code GCC produced, with rules per stencil family; a check of the final code of compiled functions (no padding executed, no entry into a forwarded variant).
 - A test of hooks installed asynchronously, the way an interrupt handler does it.
 - Accepted difference from stock (owner's decision, 2026-12-21): a hook installed **asynchronously**, from a signal handler or other C code that interrupts running Lua code, can be noticed a few instructions later than in stock, never earlier. It happens where compiled code does not poll and the interpreter does: forward jumps, inline table reads that find nil, string method lookup, stores to a new key or to a present key without a value, inline `string.sub`, and `#t`. Hooks set with `debug.sethook` must match stock exactly. Polling at these places cost 5.7% geomean and kept loops out of the register tier.
@@ -290,7 +290,11 @@ Total regions (branch `spike/total-regions`, prototype, de04c17d): one compiler 
 
 **Lazy block versioning**: studied by measurement, stopped (`bench/results/versioning-study.md`). With all its own costs at zero it could save at most 4.9% on numeric and 4.6% on other programs in place of both tiers, 4.1% and 2.4% in place of the region compiler. It would delete about 660 lines and need 470-600.
 
-**Result forwarding** (round R5) no longer pays: total regions do its work. Without it the 54 core, ext, fresh and validation programs take 0.3% more cycles (0.2% more instructions; raytrace +4%, accesslog +3%, the rest within 2.5%), and the binary loses 28 KB. It is being removed (about 350 lines).
+**Removal pass** (a1ebbb4a), merged: 852 fewer lines of JIT source, 518 fewer lines of tests and tools, the executable 53.5 KB smaller, 217 fewer stencils. Cycles over the 42 study programs -0.3%, validation -1.5%, sealed numeric +0.9% (+2.1% instructions), sealed other -0.7%.
+
+- Gone: result forwarding (total regions do its work; raytrace +3.6% over eight code layouts, the sealed program imagefilter +5%), separate compare stencils for backward jumps, five math builtins no program uses, some register-preserving copies in tier 2, several switches and dead code.
+- Every remaining mechanism was switched off once; the costs are in the table "Ablation of 2026-12-22" below. Those that gain little on average but have one program with a real loss are under "Decisions for the owner".
+- One commit of the pass (679b8399) costs three of the five sealed numeric programs 1.3-2% instructions, which the study programs did not show. The part of it that matters is being put back.
 
 **Table facts** (branch `spike/table-facts`, 5da5cf3b, not merged): a table's layout and a field's type are checked once per region and remembered. bounce -10%, nbody -8.5%, minivm -5% cycles; nothing on the 32 fresh, sealed and validation programs. 86 lines, no larger binary. See "Decisions for the owner".
 
@@ -303,6 +307,30 @@ Total regions (branch `spike/total-regions`, prototype, de04c17d): one compiler 
 - `coroutine.yield` returns to `lua_resume` instead of `longjmp`: coroutines -46%.
 - `ipairs` without a C frame: entities, scriptlang, neuralnet 1-3%.
 - Left out: `tonumber` without strtod, `next`, `rawget`, `getmetatable` (too little gain); faster pattern matching (level with LuaJIT already); inherited fields in the slow table path (two programs, 87 lines).
+
+**Method cache for `obj:method()`** (branch `spike/objects`), in study: object programs -5.8% cycles, but the validation program matrixlib +29%, so not merged as it is. The same study found no cheaper call and return (at most 1%) and that inlining larger functions helps only towers.
+
+### Ablation of 2026-12-22
+
+Cost of switching a mechanism off, geomean % cycles over the 42 core, ext and fresh programs; noise 0.1-0.2.
+
+| tier 1 | all | most affected | tier 2 | all | most affected |
+|:---|---:|:---|:---|---:|:---|
+| class lookup | 7.4 | richards 125 | versions by type | 18.0 | |
+| node cache | 6.1 | richards 65 | table pointers in registers | 6.4 | |
+| inline FORPREP | 2.7 | nbody 68 | typed load, table in memory | 4.2 | spectralnorm 199 |
+| string methods | 1.9 | lcs 50 | field access | 3.6 | bounce 69 |
+| inline `ipairs` | 1.9 | neuralnet 34 | inlining | 3.3 | spectralnorm 239 |
+| condition with jump back | 1.6 | minivm 104 | function bodies | 3.3 | bounce 91 |
+| `string.sub`, `char` | 1.6 | lcs 30 | untyped load, table in register | 3.1 | fannkuch 39 |
+| array append | 1.6 | odesolve 20 | loop nests | 2.4 | nbody 66 |
+| math except floor, abs, sqrt | 1.3 | sunclock 53 | upvalues in registers | 2.3 | heapsort 31 |
+| `==` by constant type | 1.3 | listrec 36 | late copies | 1.8 | spectralnorm 71 |
+| lean key insertion | 1.1 | raytrace 19 | typed fields | 1.6 | bounce 33 |
+| `type`, `select` | 1.1 | funcs 10 | math operations | 1.5 | bigint 47 |
+| library calls without C frame | 1.0 | lcs 17 | untyped store, table in register | 1.2 | fannkuch 17 |
+| set to nil | 0.7 | towers 19 | first iteration apart | 0.9 | spectralnorm 23 |
+| return with base | 0.6 | fib 10 | function identity | 0.6 | spectralnorm 15 |
 
 ### Final verification (postponed until the design is settled)
 
@@ -347,6 +375,7 @@ Test gaps left open: no case compares GC pacing with stock (it would fail today 
 
 ## Decisions for the owner
 
+- Small mechanisms that gain 0-0.2% on average but matter to one program: second cache way (eventsim 8-10%), inline varargs (closures 10%), inline tail call (scriptlang 6%), self-call path (fib 3%), method variant of the class lookup (bounce 3%), upvalues of inlined closures (sunclock 10%). Kept for now.
 - More inlining by GCC in the link step (`--param=inline-unit-growth=80`): 1.4% fewer cycles over 42 programs for 108 KB more code (14%). Not taken.
 - Table facts (`spike/table-facts`): 86 lines that give nbody 8.5% and bounce 10%, and nothing on programs outside the studied set. It fails the rule that a change needs a gain on programs it was not tuned on, but nbody is a named goal. Not merged; recommendation: wait until the runtime work is done, then decide with the other size questions.
 - Tier S (branch `parked/tier-s`): correct by every test, +1% on the studied programs, flat to slightly negative on the validation suite, about 2,300 lines. Not merged under the breadth rule. Merge it, continue it, or drop it.
