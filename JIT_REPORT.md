@@ -6,7 +6,7 @@ Copy-and-patch JIT for Lua 5.5. This file describes the current state of branch 
 
 - The JIT is 2.85x stock Lua 5.5.1 and 0.75x LuaJIT 2.1 over 44 programs (geomean, wall time), up from 0.65x. The goal of 1.0x LuaJIT is not reached.
 - The step came from a new tier 2, "total regions": it compiles loops, loop nests and function bodies with any opcode. Numeric programs take 27% fewer cycles (the known ones) and 10-15% fewer (programs nobody tuned for). Object and text programs do not gain.
-- Correctness: `testes-jit/check.sh --full` passes all 18 steps, 263 of 263 mutation points are caught, and the upstream suite passes. An independent review found six bugs in the new tier before the merge; all are fixed. Long test runs wait for the final verification phase (list below).
+- Correctness: `testes-jit/check.sh --full` passes all 18 steps, 264 of 264 mutation points are caught, and the upstream suite passes. An independent review found six bugs in the new tier before the merge; all are fixed. Long test runs wait for the final verification phase (list below).
 - Upstream files carry +265 / -5 lines in 14 files.
 - What limits the rest: non-numeric programs spend 52% of their cycles in C (strings, GC, allocation, tables) and 13% in calls and returns. That is the current study.
 
@@ -102,7 +102,7 @@ Measurement limits found during the night:
 - Interpreter: `luaV_execute` is compiled with GCC's cross-jumping and GCSE off, which keeps one dispatch jump per opcode. Worth about 9% with the JIT off.
 - Allocator: the `lua` executable uses srpmalloc (the single-threaded rpmalloc fork from Nelua), vendored under `rpmalloc/` with six fixes and Lua tuning; `liblua.a` keeps the stock allocator. `make RPMALLOC=0` builds without it.
 - Library functions called without a C frame (`ljit_r_lib.c`): `table.concat`, `unpack`, `remove`, `insert`, `math.min`, `max`, `string.byte`, `char`, `lower`, `upper`, `setmetatable`.
-- Sizes: about 13,500 lines of JIT source including the stencil generator and 500 lines of self-check for test builds; `lua` binary 780 KB.
+- Sizes: about 13,600 lines of JIT source including the stencil generator and 500 lines of self-check for test builds; `lua` binary 784 KB.
 
 ## Difference from upstream Lua 5.5.1
 
@@ -140,7 +140,7 @@ One entry point: `testes-jit/check.sh` (quick, about 1 minute) and `testes-jit/c
   - 180,000 programs (30,000 per generator) on the final tree, which includes result forwarding: 0 differences.
   - About 240 string programs in total were not compared because stock itself exceeded the time limit.
 - Generators that printed values which vary under stock itself (a table address, `#t` of a table with holes) were fixed. The fuzzer now runs the reference three times and reports such a seed as UNSTABLE, apart from FAILED, so a FAILED seed always means an engine difference.
-- Mutation testing: 263 registered mutation points, each removing one guard or changing one decision. All 263 are caught.
+- Mutation testing: 264 registered mutation points, each removing one guard or changing one decision. All 264 are caught.
 - A stencil verifier that re-decodes every re-laid-out stencil and checks it against the object code GCC produced, with rules per stencil family; a check of the final code of compiled functions (no padding executed, no entry into a forwarded variant).
 - A test of hooks installed asynchronously, the way an interrupt handler does it.
 - Accepted difference from stock (owner's decision, 2026-12-21): a hook installed **asynchronously**, from a signal handler or other C code that interrupts running Lua code, can be noticed a few instructions later than in stock, never earlier. It happens where compiled code does not poll and the interpreter does: forward jumps, inline table reads that find nil, string method lookup, stores to a new key or to a present key without a value, inline `string.sub`, and `#t`. Hooks set with `debug.sethook` must match stock exactly. Polling at these places cost 5.7% geomean and kept loops out of the register tier.
@@ -324,6 +324,13 @@ Total regions (branch `spike/total-regions`, prototype, de04c17d): one compiler 
 - Items of a counted loop checked once, on entry (`for i ... a[i]`): matmul -26.5% cycles, spectralnorm -15% (both measured together with the next item), sealed fftfilter -4%. Nothing on the other sealed numeric programs, validation (instructions +-0) or the 38 small loops. 244 lines, 24 KB; 6 of its 11 mutation points are not caught yet. Loops that can be left early are excluded, so they do not pay for the check.
 - `ipairs` loops inside regions: neuralnet -15%, montecarlo -3.5%, sealed numeric -0.8%; validation and sealed other +0.4% and +0.7%. 245 lines.
 - Little or nothing: more registers, loads straight into their register (0% cycles), no polls (-0.7%). By reading only: superinstructions (at most one instruction per site). Not measured: numbers in registers across calls that are not inlined.
+
+**Numeric work outside regions** (9dc51819, 2ef2c960), merged. Of the instructions of the 17 numeric study programs 28% run outside regions: tier-1 code 11%, libm 4%, helpers 3%, array growth, malloc and GC 2% each, the rest 4%. Loop and function bodies stay in tier 1 almost only through the cost rule.
+
+- Appending to a full array allocates, copies and frees by itself what `luaH_resize` would (same sizes, allocator calls and errors), also for `t[1] = x` and `table.insert`: odesolve -10% cycles, leastsq -5%.
+- The cost rule asks for 30% of the instructions in registers, not 45%: 0.0% on the 42 study programs, 6-26% fewer cycles in five of the 38 small loops.
+- Both: numeric study programs -1.4% cycles, all 42 -0.7%, small loops -2.5%, sealed numeric -1.4%, sealed other -0.8%, validation +0.3% (noise: three programs that looked slower do not differ with 41 runs).
+- Not merged: a scratch register per node (0%; `spike/outside-scratch`). libm (55% of sunclock) stays, for identical results.
 
 ### Ablation of 2026-12-22
 
