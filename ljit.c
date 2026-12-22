@@ -240,6 +240,9 @@ void luaJ_initproto (lua_State *L, Proto *p) {
 ** Arena: one reservation near the executable's text (so that rel32
 ** calls reach the helpers), code part RX and data part RW.  W^X: the
 ** pages of a new function are made RW only while it is written.
+** (With two mappings of the same memory nothing would change its
+** protection, but it would be shared: after a 'fork' parent and child would
+** write into each other's code.)
 ** =======================================================
 */
 
