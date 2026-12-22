@@ -263,7 +263,7 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   Instruction i = K->R->code[K->pc];
   const Val *B = S->L[0];
   int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), c = getarg(i, POS_C, SIZE_C);
-  int get = strstr(nm, "get") != NULL || strncmp(nm, "agm", 3) == 0;
+  int get = strstr(nm, "get") != NULL;
   int tab = get ? b : a, key = get ? c : b;
   const char *p = strchr(nm, '_') + 1, *v = p;
   int m = p[-2], ty = ckty(m);

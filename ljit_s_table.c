@@ -567,6 +567,7 @@ JIT_STENCIL_STRAIGHT(GETTABLE) {
 
 
 
+#if !defined(JIT_T2MODE)
 JIT_STENCIL_STRAIGHT(GETI) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
@@ -574,6 +575,7 @@ JIT_STENCIL_STRAIGHT(GETI) {
   T_ARRGET_(rb, c, s2v(ra))
   T_SLOW()
 }
+#endif
 
 
 JIT_STENCIL_STRAIGHT(GETFIELD) {
@@ -791,6 +793,19 @@ T_SETTABLE(SETTABLE, 0)
 T_SETTABLE(SETTABLE__k, 1)
 
 
+#define T_SETFIELD(name,isk)  \
+JIT_STENCIL(name) {  \
+  StkId ra = JIT_RA;  \
+  TValue *rc = T_RKC(isk);  \
+  T_SETSTR_FAST(s2v(ra), rc)  \
+  T_SLOW()  \
+}
+
+T_SETFIELD(SETFIELD, 0)
+T_SETFIELD(SETFIELD__k, 1)
+
+
+#if !defined(JIT_T2MODE)  /* (regions have their own GETI and SETI) */
 #define T_SETI(name,isk)  \
 JIT_STENCIL_STRAIGHT(name) {  \
   StkId ra = JIT_RA;  \
@@ -803,22 +818,9 @@ JIT_STENCIL_STRAIGHT(name) {  \
 T_SETI(SETI, 0)
 T_SETI(SETI__k, 1)
 
-
-#define T_SETFIELD(name,isk)  \
-JIT_STENCIL(name) {  \
-  StkId ra = JIT_RA;  \
-  TValue *rc = T_RKC(isk);  \
-  T_SETSTR_FAST(s2v(ra), rc)  \
-  T_SLOW()  \
-}
-
-T_SETFIELD(SETFIELD, 0)
-T_SETFIELD(SETFIELD__k, 1)
-
 /* }====================================================== */
 
 
-#if !defined(JIT_T2MODE)
 /*
 ** {======================================================
 ** Constructors

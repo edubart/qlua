@@ -110,25 +110,6 @@ EACHI(UPV_I)
    collectable bit, which no number has) */
 #define TM_KVR(vt)	((uint16_t)((ctb(LUA_VSHRSTR) << 8) | (vt)))
 
-/* integer keys in a register, any value in memory (array part, nil and
-   hash part as tier 1) */
-#define AGM(k)  \
-JIT_STENCIL(agm_##k) {  \
-  StkId ra = JIT_RA;  \
-  TValue *rb = JIT_vRB;  \
-  T_ARRGET_(rb, I(k), s2v(ra))  \
-  T_SLOW() }  \
-JIT_STENCIL(asm_##k) {  \
-  StkId ra = JIT_RA;  \
-  T_ARRSET_(s2v(ra), I(k), JIT_vRC)  \
-  T_SLOW() }  \
-JIT_STENCIL(asmk_##k) {  \
-  StkId ra = JIT_RA;  \
-  T_ARRSET_(s2v(ra), I(k), JIT_DADDR(KC))  \
-  T_SLOW() }
-EACHI(AGM)
-
-
 /* a TValue of the table in a register that GCC folds away */
 #define TM_TV(nm,t)  \
   TValue nm; nm.value_.gc = (GCObject *)(uintptr_t)I(t);  \
@@ -184,11 +165,28 @@ JIT_STENCIL(aget##t##_##d##_##ks) {  \
 JIT_STENCIL(aset##t##_##d##_##ks) {  \
   TValue *ra = JIT_vRA;  \
   ATAB(ra) { PSET(hvalue(ra), K, tag, v->fld = R(d)) } }
+/* (any value in memory: array part, nil and hash part as tier 1; k: a
+   constant, at PC0) */
+#define AMEM(ks,K)  \
+JIT_STENCIL(agetm_##ks) {  \
+  StkId ra = JIT_RA;  \
+  TValue *rb = JIT_vRB;  \
+  T_ARRGET_(rb, K, s2v(ra))  \
+  T_SLOW() }  \
+JIT_STENCIL(asetm_##ks) {  \
+  StkId ra = JIT_RA;  \
+  T_ARRSET_(s2v(ra), K, JIT_vRC)  \
+  T_SLOW() }  \
+JIT_STENCIL(asetk_##ks) {  \
+  StkId ra = JIT_RA;  \
+  T_ARRSET_(s2v(ra), K, (const TValue *)JIT_U64(PC0))  \
+  T_SLOW() }
 #define ACC(d,ks,K)  \
   AGET(i, I, d, i, LUA_VNUMINT, ks, K) AGET(t, I, d, i, ctb(LUA_VTABLE), ks, K)  \
   ASET(i, I, d, i, LUA_VNUMINT, ks, K)
 #define ACCS(ks,K)  \
   AGET(f, F, 7, n, LUA_VNUMFLT, ks, K) ASET(f, F, 7, n, LUA_VNUMFLT, ks, K)  \
+  AMEM(ks, K)  \
   ACC(0, ks, K) ACC(1, ks, K) ACC(2, ks, K) ACC(3, ks, K) ACC(4, ks, K)
 ACCS(0, I(0)) ACCS(1, I(1)) ACCS(2, I(2)) ACCS(3, I(3)) ACCS(4, I(4))
 ACCS(k, TM_KKEY)

@@ -1618,10 +1618,6 @@ static Ref newslow (TR *R, int pc, int load) {
                  load ? GETARG_A(R->code[pc]) : 0, 0);
 }
 
-static void setrefs (Item *it, Ref cont, Ref skip, Ref target) {
-  it->cont = cont; it->skip = skip; it->target = target;
-}
-
 /*
 ** The edges of an instruction that keeps tier 1's continuations (memory
 ** operations, bridges); 'it': its item, 'w': its slow path.
@@ -1629,7 +1625,7 @@ static void setrefs (Item *it, Ref cont, Ref skip, Ref target) {
 static int t1edges (TR *R, int pc, int it, Ref w, int bridge) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
-  Ref cont = ref(K_NEXT, 0), skip = cont, target = cont, xt = cont;
+  Ref cont = ref(K_NEXT, 0), target = cont, xt = cont;
   int tt = tgt(R, pc, JIT_HOLE_TARGET), next = pc + 1;
   int iscmp = (op >= OP_EQ && op <= OP_TESTSET);
   switch (op) {
@@ -1657,10 +1653,10 @@ static int t1edges (TR *R, int pc, int it, Ref w, int bridge) {
   if (R->mode == M_EMIT) {
     if (iscmp || op == OP_FORLOOP || op == OP_TFORLOOP)
       xt = newexit(R, EX_INTERP, tt, 0, 0, 0);
-    skip = cont = ref(K_ITEM, R->nitems + (PI(R, pc)->post != JIT_ST_NONE && bridge));
+    cont = ref(K_ITEM, R->nitems + (PI(R, pc)->post != JIT_ST_NONE && bridge));
     if (it >= 0) {
-      setrefs(&R->items[it], cont, skip, target);
-      R->items[it].xt = xt;
+      Item *t = &R->items[it];
+      t->cont = cont; t->skip = cont; t->target = target; t->xt = xt;
       if (!bridge && op >= OP_ADDI && op <= OP_SHR)
         R->items[it].target = w;
     }
@@ -2014,25 +2010,40 @@ static void isitem (TR *R, int it, int s) {
   R->items[it].t1pc = -1; R->items[it].rb = (uint32_t)s * sizeof(StackValue);
 }
 
-/* a typed load of R[a]: stencil <pre>{i,f,t}_<d><key>; 'kc': pool index of
-   a constant integer key, or -1; 'el': see 'items' */
-static int typedload (TR *R, int pc, int a, int ty, const char *pre,
+/* (EMIT) the end of the name of an array access: the key's register ('o') or
+   the constant 'k' ('kc': its pool index), and the table's register, if any */
+static int keyname (TR *R, char *ks, const Opnd *o, int k, int t, int *kc) {
+  int s = 0;
+  if (o == NULL) { strcpy(ks, "_k"); *kc = pooli(R, k); }
+  else {
+    if ((s = iopnd(R, o)) < 0) return 0;
+    sprintf(ks, "_%d", s);
+  }
+  if (t >= 0) sprintf(ks + strlen(ks), "_%d", t);
+  return 1;
+}
+
+/* a typed load of R[a]: stencil tm_<pre>get<type>_<d><key>; 'pre': the table
+   is in its slot (a), in a register (p), and known to have such items (r) or
+   the field (b); 'kc': pool index of a constant integer key, or -1; 'el':
+   see 'items' */
+static int typedload (TR *R, int pc, int a, int ty, int pre,
                       const char *key, int kc, int el) {
   Ref w = (el < 0) ? newslow(R, pc, 1) : ref(K_NEXT, 0);
   int d;
-  if (strcmp(pre, "tm_bget") == 0 &&
+  if (pre == 'b' &&
       !layoutchk(R, pc, GETARG_B(R->code[pc]), key[1] - '0', bakedsite(R, pc, 3),
                  &KT(R, pc)[GETARG_C(R->code[pc])], ty, w)) return 0;
   if (!def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
     int it, via7 = (ty == TY_FLT);
-    it = t1item(R, stidx("%s%c_%d%s", pre, TYC(ty), via7 ? 7 : d, key),
+    it = t1item(R, stidx("tm_%cget%c_%d%s", pre, TYC(ty), via7 ? 7 : d, key),
                 pc, w);
     if (it < 0) return 0;
     R->items[it].kc = kc;
     if (el >= 0) isitem(R, it, el);
     if (via7 && d != 7 && newitem(R, stidx("t2_fmov_%d_7", d)) < 0) return 0;
-    if (strcmp(pre, "tm_bget") == 0)
+    if (pre == 'b')
       bake(R, it, bakedsite(R, pc, 3), &KT(R, pc)[GETARG_C(R->code[pc])]);
     if (!stdef(R, a, ty, d)) return 0;
   }
@@ -2060,25 +2071,16 @@ static int lowget (TR *R, int pc) {
   if (el < 0 && !tabopnd(R, b, a, &t)) return 0;
   if (!isk && !opreg(R, &c, GETARG_C(i), a)) return 0;
   if (el < 0 && t < 0) t = tabscr(R, b, isk ? NULL : &c);
-  if (R->mode == M_EMIT) {
-    if (isk) { strcpy(ks, "_k"); kc = pooli(R, GETARG_C(i)); }
-    else {
-      int s = iopnd(R, &c);
-      if (s < 0) return 0;
-      snprintf(ks, sizeof(ks), "_%d", s);
-    }
-    if (t >= 0) snprintf(ks + strlen(ks), 12, "_%d", t);
-  }
+  if (R->mode == M_EMIT &&
+      !keyname(R, ks, isk ? NULL : &c, GETARG_C(i), t, &kc)) return 0;
   if (ty != 0)
-    return typedload(R, pc, a, ty, el >= 0 ? "tm_rget" : t >= 0 ? "tm_pget"
-                                                         : "tm_aget", ks, kc, el);
-  if (R->mode == M_EMIT && t < 0 && isk)
-    return memop(R, pc);  /* (a copy: a bridge would not fit the plan) */
+    return typedload(R, pc, a, ty, el >= 0 ? 'r' : t >= 0 ? 'p' : 'a', ks, kc, el);
   if (R->mode == M_EMIT) {
-    int it, st = (t >= 0) ? stidx("tm_pgetm%s", ks)
-              : stidx("tm_agm%s", ks);
+    int it;
     if (!killcopies(R, a)) return 0;
-    if ((it = t1item(R, st, pc, newslow(R, pc, 0))) < 0) return 0;
+    it = t1item(R, stidx("tm_%cgetm%s", t >= 0 ? 'p' : 'a', ks), pc,
+                newslow(R, pc, 0));
+    if (it < 0) return 0;
     R->items[it].kc = kc;
   }
   if (!defmem(R, a)) return 0;
@@ -2104,32 +2106,21 @@ static int lowset (TR *R, int pc) {
   if (!vk && !isreg && !flush1(R, c)) return 0;
   if (el < 0 && t < 0 && !(isreg && R->creg[srcof(R, c)] == R->iscr))
     t = tabscr(R, a, isk ? NULL : &b);
-  if (t < 0 && !isreg && isk) return memop(R, pc);
   if (t >= 0 && vk && !knum && R->mode == M_EMIT) {  /* (an object) */
     if (!flush1(R, a)) return 0;
     t = -1;
-    if (isk) return memop(R, pc);
   }
   if (isreg && !regopnd(R, &v, c)) return 0;
   if (R->mode == M_EMIT) {
-    if (isk) { strcpy(ks, "k"); kc = pooli(R, GETARG_B(i)); }
-    else {
-      int s = iopnd(R, &b);
-      if (s < 0) return 0;
-      snprintf(ks, sizeof(ks), "%d", s);
-    }
-    if (t >= 0) snprintf(ks + strlen(ks), 12, "_%d", t);
+    int pre = el >= 0 ? 'r' : t >= 0 ? 'p' : 'a';
+    if (!keyname(R, ks, isk ? NULL : &b, GETARG_B(i), t, &kc)) return 0;
     w = (el < 0) ? newslow(R, pc, 0) : ref(K_NEXT, 0);
     if (isreg && v.ty == TY_FLT && v.reg != 7) {
       if (newitem(R, stidx("t2_fmov_7_%d", v.reg)) < 0) return 0;
       v.reg = 7;
     }
-    if (isreg)
-      it = stidx("%s%c_%d_%s", el >= 0 ? "tm_rset" : t >= 0 ? "tm_pset"
-                 : "tm_aset", TYC(v.ty), v.reg, ks);
-    else if (t >= 0)
-      it = stidx("tm_pset%s_%s", vk ? "k" : "m", ks);
-    else it = stidx("tm_as%s_%s", vk ? "mk" : "m", ks);
+    it = isreg ? stidx("tm_%cset%c_%d%s", pre, TYC(v.ty), v.reg, ks)
+               : stidx("tm_%cset%c%s", pre, "mk"[vk], ks);
     if ((it = t1item(R, it, pc, w)) < 0) return 0;
     R->items[it].kc = kc;
     if (el >= 0) isitem(R, it, el);
@@ -2152,7 +2143,7 @@ static int lowgetfield (TR *R, int pc) {
   if (t < 0) return memop(R, pc);
   ty = desttype(R, pc, a);
   snprintf(ks, sizeof(ks), "_%d", t);
-  if (ty != 0) return typedload(R, pc, a, ty, "tm_bget", ks, -1, -1);
+  if (ty != 0) return typedload(R, pc, a, ty, 'b', ks, -1, -1);
   if (!killcopies(R, a)) return 0;
   if (R->mode == M_EMIT) {
     it = t1item(R, stidx("tm_bgetm_%d", t), pc, newslow(R, pc, 0));
@@ -2203,25 +2194,18 @@ static int lowsetfield (TR *R, int pc) {
 
 static int lowgetupval (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), v = R->nr + GETARG_B(i), d = -1, ty, it;
-  Ref w;
+  int a = GETARG_A(i), v = R->nr + GETARG_B(i), d, ty, it;
   if (!(R->cur[v] & (ST_REG | ST_OK))) {
-    if ((ty = desttype(R, pc, a)) != 0) {
-      w = newslow(R, pc, 1);
-      d = setreg(R, v, ty, 0);
-      if (d >= 0 && R->mode == M_EMIT) {
-        if ((it = loaditem(R, v, ty, 0, d)) < 0) return 0;
-        R->items[it].x0 = w;
-      }
-    }
-    else if (!(AOUT(R, pc)[a] & (W_NUM | W_TAB | W_FUN))) return memop(R, pc);
-    else R->cur[v] = ST_OK;
-    if (d < 0 && R->mode == M_EMIT) {  /* it stays where it is */
-      R->cur[v] = 0;
-      w = newslow(R, pc, 0);
-      if ((it = upvitem(R, JIT_ST_tr_upok, v)) < 0) return 0;
+    Ref w;
+    if ((ty = desttype(R, pc, a)) == 0 &&
+        !(AOUT(R, pc)[a] & (W_NUM | W_TAB | W_FUN))) return memop(R, pc);
+    d = (ty != 0) ? setreg(R, v, ty, 0) : -1;
+    if (d < 0) R->cur[v] = ST_OK;  /* it stays where it is */
+    if (R->mode == M_EMIT) {
+      w = newslow(R, pc, d >= 0);
+      it = (d >= 0) ? loaditem(R, v, ty, 0, d) : upvitem(R, JIT_ST_tr_upok, v);
+      if (it < 0) return 0;
       R->items[it].x0 = w;
-      R->cur[v] = ST_OK;
     }
   }
   return lowmove(R, pc, a, v);
