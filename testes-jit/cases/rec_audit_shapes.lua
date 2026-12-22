@@ -46,7 +46,7 @@ for _, n in ipairs{0, 1, 5, 40, 63, 64, 100, 200} do print(wrap(n, MX), wrap(n, 
 print(big(300), big(5000000002))
 for n = 0, 22 do io.write(alias(n), " ") end print()
 for a = 0, 30, 3 do print(cmps(a, 3, 7, 123456789012), cmps(a, -3, MX, MN), cmps(a, MN, MX, 0)) end
--- non-integer first arguments: the tier-1 entry must refuse them
+-- first arguments that are no integers
 print(pcall(fib, 10.0)); print(pcall(fib, 2.5)); print(pcall(fib, "10")); print(pcall(fib, nil))
 print(pcall(fib, {})); print(pcall(ack, 2, 3.0)); print(pcall(tak, 18, "12", 6))
 print(pcall(wrap, 10, 0.5)); print(pcall(wrap, 10, "1"))
@@ -75,7 +75,7 @@ debug.upvaluejoin(f3, 1, f1, 1)  -- f3's self upvalue now holds f1
 print(f3(10), f1(10))
 -- extra and missing arguments at the outer call
 print(pcall(fib, 15, "extra", {}), pcall(ack, 2))
--- deep: depth well above the native budget, then a GC with frames live
+-- deep, then a GC with frames live
 local function depth(n) if n == 0 then return 0 end return depth(n - 1) + 1 end
 for _, n in ipairs{118, 119, 120, 121, 122, 239, 240, 241, 1000, 9000} do
   io.write(depth(n), " ")
