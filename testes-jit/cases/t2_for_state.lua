@@ -36,11 +36,14 @@ local function tryf(set)
   debug.sethook()
   print("int", r, math.type(r))
 end
--- (states upstream's lua_assert rejects, the test build ltests (T) aborts
--- on them: an integer loop's count or control variable made a float, a
--- float step with an integer count, and the like; a release build gives
--- them a meaning, which the JIT must reproduce)
-local INVALID = (T == nil)
+-- (states upstream's lua_assert rejects: an integer loop's count or control
+-- variable made a float, a float step with an integer count, and the like; a
+-- build without assertions gives them a meaning, which the JIT must
+-- reproduce.  Which build is this?  A child process tries them in the
+-- interpreter)
+local PROBE = arg[1] == "probe"
+local INVALID = PROBE or os.execute("ulimit -c 0; { LUA_JIT=0 " .. arg[-1] ..
+                                    " " .. arg[0] .. " probe; } >/dev/null 2>&1")
 if INVALID then
   tryf{[3] = 5, [4] = -0.0}      -- float step (stock: the float path)
   tryf{[3] = 10, [4] = -0.0}
@@ -88,6 +91,7 @@ if INVALID then
   tryg{[5] = 2}
   tryg{[5] = 2, [4] = 30}
 end
+if PROBE then os.exit(true) end
 tryg{[4] = 30, [5] = 1, [6] = 10}   -- a consistent integer loop
 tryg{[4] = 5, [5] = 2, [6] = 10}
 tryg{[5] = 0.5}

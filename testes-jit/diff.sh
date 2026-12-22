@@ -3,7 +3,8 @@
 # (reference) and in each JIT mode of the SAME binary; stdout+stderr+exit
 # status must be identical.  All runs in parallel, each under 'timeout 30'.
 #   diff.sh [--lua BIN] [--mode thr0,exit] [--out DIR] [CASE ...]    (CASE: name or path)
-# Run by check.sh.  ASAN_OPTIONS is passed through (an asan build's binary).
+# A case that dies of a signal or a sanitizer in any mode fails, unless it says
+# "-- may crash".  Run by check.sh.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LUA=$HERE/.build/release/lua
@@ -17,7 +18,7 @@ while [ $# -gt 0 ]; do
     --lua) LUA=$(realpath "$2"); shift ;;
     --mode|-m) MODES=${2//,/ }; shift ;;
     --out) OUT=$(realpath -m "$2"); shift ;;
-    -h|--help) sed -n 2,6p "$0"; exit 0 ;;
+    -h|--help) sed -n 2,7p "$0"; exit 0 ;;
     *) c=${1##*/}; CASES+=("$HERE/cases/${c%.lua}.lua") ;;
   esac
   shift
@@ -36,7 +37,7 @@ modeenv() {
 run1() {       # mode casefile -> $OUT/<case>.<mode>
   local m=$1 f=$2 n; n=$(basename "$f" .lua)
   (cd "$HERE/cases" && ulimit -S -s 1100 && : | env -i PATH="$PATH" \
-     ${ASAN_OPTIONS:+ASAN_OPTIONS=$ASAN_OPTIONS} $(modeenv "$m") \
+     ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 $(modeenv "$m") \
      timeout -k 2 "$TMO" "$LUA" "$n.lua" > "$OUT/$n.$m" 2>&1; echo "exit=$?" >> "$OUT/$n.$m")
   sed -i 's/^==[0-9]*==/==PID==/' "$OUT/$n.$m"   # (asan reports)
 }
@@ -48,6 +49,16 @@ fail=0; n=0
 for f in "${CASES[@]}"; do
   c=$(basename "$f" .lua); n=$((n+1))
   if grep -q '^exit=\(124\|137\)$' "$OUT/$c.off"; then echo "TIMEOUT(ref): $c"; fail=$((fail+1)); continue; fi
+  # two equal crashes are no pass: death by a signal, a failed C assertion or
+  # a sanitizer's report fails the case, unless it says '-- may crash'
+  for m in off $MODES; do
+    grep -q '^-- may crash' "$f" && break
+    grep -q '^exit=\(124\|137\)$' "$OUT/$c.$m" && continue
+    if grep -qE '^exit=(12[89]|1[3-9][0-9]|2[0-9][0-9])$|ERROR: [A-Za-z]*Sanitizer|: runtime error: ' "$OUT/$c.$m"; then
+      fail=$((fail+1)); echo "CRASH: $c [$m]"
+      grep -aE 'Sanitizer|runtime error|ssertion' "$OUT/$c.$m" | head -3 | sed 's/^/    /'
+    fi
+  done
   for m in $MODES; do
     if ! cmp -s "$OUT/$c.off" "$OUT/$c.$m"; then
       fail=$((fail+1))

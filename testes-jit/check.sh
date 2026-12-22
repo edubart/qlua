@@ -123,7 +123,7 @@ else
     ASAN_OPTIONS=detect_leaks=0 step rpalloc-san rpalloc san 3 8 -O1 \
       -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
     [ -x "$HERE/.build/asan/lua" ] &&
-      ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 DIFF_TIMEOUT=60 \
+      DIFF_TIMEOUT=60 \
       step diff-asan "$HERE/diff.sh" --lua "$HERE/.build/asan/lua" --out "$HERE/.build/diff-asan"
     step fuzz-general fuzz general 1..3000
     step fuzz-t2 fuzz t2 1..5000 off,def,thr0,exit,t1,t7,r0,r1,r2
