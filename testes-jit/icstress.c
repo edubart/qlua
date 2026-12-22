@@ -5,6 +5,7 @@
 ** without system calls.  Each turn runs the function the other thread has
 ** compiled, checks its result, frees it, and compiles and runs another one,
 ** of other instructions, that gets the same memory.
+** Run by hw-arm64.sh, and by port.sh for a second.
 ** usage: LUA_JIT_THRESHOLD=0 icstress [seconds [pairs]]
 */
 

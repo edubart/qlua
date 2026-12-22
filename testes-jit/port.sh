@@ -8,6 +8,9 @@
 #           regions, one register per class; the pinned decisions
 #   suite   the upstream testes files, one by one, portable mode
 #   hooks   asynchronous hooks, many states
+#   icache  a model of the instruction cache, with the whole arena in use; icstress
+#           (two threads, code at the address of old code) proves something only
+#           on hardware (hw-arm64.sh)
 #   fuzz    100 seeds of ten generators (coro: 30 in corohost.c), with the
 #           self-check of regions
 # The reference is stock Lua of this machine; what differs from it is
@@ -107,6 +110,18 @@ done
 "$STOCK" "$HERE/dumpcheck.lua" -$ARCH "$OUT/dump" > "$OUT/dumpcheck.log" 2>&1
 report dumpcheck $? "$(tail -n 1 "$OUT/dumpcheck.log")"
 
+# ---------------------------------------------------------------- icache
+make -C "$OUT/jit" CC=${X}gcc HOSTCC=gcc "AR=${X}gcc-ar rc" RANLIB=${X}gcc-ranlib liblua.a >> "$OUT/jit/make.log" 2>&1
+host() {       # NAME [LDFLAGS]: NAME.c, a host of the library
+  timeout 60 ${X}gcc -O1 -std=gnu99 -DLUA_USE_LINUX -I"$OUT/jit" "$HERE/$1.c" "$OUT/jit/liblua.a" \
+    -lm -ldl -lpthread -static ${2:-} -o "$OUT/jit/$1" 2> "$OUT/$1.log" && wrapper "$OUT/bin" "$OUT/jit/$1" "$1"
+}
+host icache -Wl,--wrap=mmap64,--wrap=mprotect,--wrap=__clear_cache && (cd "$HERE/cases" &&
+  LUA_JIT_THRESHOLD=0 timeout 60 "$OUT/bin/icache" mem_code_full.lua t2_items.lua) > "$OUT/icache.out" 2>&1
+report icache $? "$(tail -n 1 "$OUT/icache.out")"
+host icstress && LUA_JIT_THRESHOLD=0 timeout 60 taskset -c "$CPUS" "$OUT/bin/icstress" 1 2 > "$OUT/icstress.out" 2>&1
+report icstress $? "$(tail -n 1 "$OUT/icstress.out")"
+
 # ---------------------------------------------------------------- suite
 suite1() {     # ENV FILE
   local rc
@@ -129,13 +144,7 @@ hooks() {      # MODE SCRIPT ENV...
   local m=$1 s=$2; shift 2
   env -i "$@" taskset -c "$CPUS" timeout -k 2 200 "$OUT/bin/asynchook" "${SDIR:-$HERE}/$s.lua" > "$OUT/$s.$m" 2>/dev/null
 }
-make -C "$OUT/jit" CC=${X}gcc HOSTCC=gcc "AR=${X}gcc-ar rc" RANLIB=${X}gcc-ranlib liblua.a >> "$OUT/jit/make.log" 2>&1 &&
-timeout 60 ${X}gcc -O1 -std=gnu99 -DLUA_USE_LINUX -I"$OUT/jit" "$HERE/asynchook.c" "$OUT/jit/liblua.a" \
-  -lm -ldl -static -o "$OUT/jit/asynchook" 2> "$OUT/asynchook.log" &&
-timeout 60 ${X}gcc -O1 -std=gnu99 -DLUA_USE_LINUX -I"$OUT/jit" "$HERE/corohost.c" "$OUT/jit/liblua.a" \
-  -lm -ldl -static -o "$OUT/jit/corohost" 2>> "$OUT/asynchook.log" && {
-  wrapper "$OUT/bin" "$OUT/jit/corohost" corohost
-  wrapper "$OUT/bin" "$OUT/jit/asynchook" asynchook
+host asynchook && host corohost && {
   hooks off asynchook LUA_JIT=0 & hooks thr0 asynchook LUA_JIT_THRESHOLD=0 &
   hooks exit asynchook LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit &
   wait
