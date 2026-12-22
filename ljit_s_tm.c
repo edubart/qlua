@@ -85,28 +85,23 @@ JIT_STENCIL(SETUPVAL) {
   JIT_NEXT();
 }
 
+#define UPV_D(t,R,d,fld,tag)  \
+JIT_STENCIL(getup##t##_##d) {  \
+  TValue *v = JIT_UPVAL()->v.p;  \
+  if (jit_unlikely(rawtt(v) != (tag)) && !JIT_MUTATED("t2.upv." #t "tag"))  \
+    JIT_GOTO(X0);  \
+  if (jit_unlikely(TM_INFRAME(v, "get"))) JIT_GOTO(X0);  \
+  R(d) = v->value_.fld; JIT_NEXT(); }
+#define UPV_SET(t,R,d,fld,tag)  \
+JIT_STENCIL(setup##t##_##d) {  \
+  TValue *v = JIT_UPVAL()->v.p;  \
+  if (jit_unlikely(TM_INFRAME(v, "set"))) JIT_GOTO(X0);  \
+  v->value_.fld = R(d); settt_(v, tag); JIT_NEXT(); }
 #define UPV_F(d)  \
-JIT_STENCIL(getupf_##d) {  \
-  TValue *v = JIT_UPVAL()->v.p;  \
-  if (jit_unlikely(!ttisfloat(v)) && !JIT_MUTATED("t2.upv.ftag"))  \
-    JIT_GOTO(X0);  \
-  if (jit_unlikely(TM_INFRAME(v, "get"))) JIT_GOTO(X0);  \
-  F(d) = fltvalue(v); JIT_NEXT(); }  \
-JIT_STENCIL(setupf_##d) {  \
-  TValue *v = JIT_UPVAL()->v.p;  \
-  if (jit_unlikely(TM_INFRAME(v, "set"))) JIT_GOTO(X0);  \
-  setfltvalue(v, F(d)); JIT_NEXT(); }
+  UPV_D(f, F, d, n, LUA_VNUMFLT) UPV_SET(f, F, d, n, LUA_VNUMFLT)
 #define UPV_I(d)  \
-JIT_STENCIL(getupi_##d) {  \
-  TValue *v = JIT_UPVAL()->v.p;  \
-  if (jit_unlikely(!ttisinteger(v)) && !JIT_MUTATED("t2.upv.itag"))  \
-    JIT_GOTO(X0);  \
-  if (jit_unlikely(TM_INFRAME(v, "get"))) JIT_GOTO(X0);  \
-  I(d) = ivalue(v); JIT_NEXT(); }  \
-JIT_STENCIL(setupi_##d) {  \
-  TValue *v = JIT_UPVAL()->v.p;  \
-  if (jit_unlikely(TM_INFRAME(v, "set"))) JIT_GOTO(X0);  \
-  setivalue(v, I(d)); JIT_NEXT(); }
+  UPV_D(i, I, d, i, LUA_VNUMINT) UPV_SET(i, I, d, i, LUA_VNUMINT)  \
+  UPV_D(t, I, d, i, ctb(LUA_VTABLE))
 EACHF(UPV_F)
 EACHI(UPV_I)
 
@@ -134,40 +129,11 @@ JIT_STENCIL(asmk_##k) {  \
 EACHI(AGM)
 
 
-/*
-** Table pointers in registers (type TAB of ljit_r_tr.c): the register
-** holds the Table *, its slot may be out of date.  TM_TV makes a TValue
-** of it that GCC folds away.
-*/
+/* a TValue of the table in a register that GCC folds away */
 #define TM_TV(nm,t)  \
   TValue nm; nm.value_.gc = (GCObject *)(uintptr_t)I(t);  \
   settt_(&nm, ctb(LUA_VTABLE));
 #define TM_KKEY	(*(const lua_Integer *)&JIT_DATA(KC))
-
-#define TABS(d)  \
-JIT_STENCIL(ldt_##d) {  \
-  TValue *ra = JIT_vRA;  \
-  if (jit_unlikely(!ttistable(ra)) && !JIT_MUTATED("t2.tab.tag"))  \
-    JIT_GOTO(X0);  \
-  I(d) = (lua_Integer)(uintptr_t)gcvalue(ra); JIT_NEXT(); }  \
-JIT_STENCIL(lmt_##d) {  /* (known to be a table) */  \
-  I(d) = (lua_Integer)(uintptr_t)hvalue(JIT_vRA); JIT_NEXT(); }  \
-JIT_STENCIL(stt_##d) {  \
-  TValue *ra = JIT_vRA;  \
-  ra->value_.gc = (GCObject *)(uintptr_t)I(d);  \
-  settt_(ra, ctb(LUA_VTABLE)); JIT_NEXT(); }  \
-JIT_STENCIL(getupt_##d) {  \
-  TValue *v = JIT_UPVAL()->v.p;  \
-  if (jit_unlikely(!ttistable(v)) && !JIT_MUTATED("t2.upv.ttag"))  \
-    JIT_GOTO(X0);  \
-  if (jit_unlikely(TM_INFRAME(v, "get"))) JIT_GOTO(X0);  \
-  I(d) = (lua_Integer)(uintptr_t)gcvalue(v); JIT_NEXT(); }
-EACHI(TABS)
-JIT_STENCIL(chkt) {
-  if (jit_unlikely(!ttistable(JIT_vRA)) && !JIT_MUTATED("t2.tab.chk"))
-    JIT_GOTO(X0);
-  JIT_NEXT();
-}
 
 /* typed array loads: h[k] with the expected tag */
 #define PGET(h,k,tagv,ASSIGN)  \
@@ -189,16 +155,8 @@ JIT_STENCIL(pgeti_##d##_##ks##_##t) { PGET(PH(t), K, LUA_VNUMINT, I(d) = v->i) }
 #define PGT(d,ks,K,t)  \
 JIT_STENCIL(pgett_##d##_##ks##_##t) { PGET(PH(t), K, ctb(LUA_VTABLE),  \
                                 I(d) = (lua_Integer)(uintptr_t)v->gc) }
-#define AGT(d,ks,K)  \
-JIT_STENCIL(agett_##d##_##ks) {  \
-  TValue *rb = JIT_vRB;  \
-  if (jit_unlikely(!ttistable(rb)) && !JIT_MUTATED("t2.arr.table"))  \
-    JIT_GOTO(X0);  \
-  { PGET(hvalue(rb), K, ctb(LUA_VTABLE),  \
-         I(d) = (lua_Integer)(uintptr_t)v->gc) } }
-
-#define PSET(t,k,tagv,ASSIGN)  \
-  Table *h_ = PH(t);  \
+#define PSET(h,k,tagv,ASSIGN)  \
+  Table *h_ = (h);  \
   T_ARRIDX(u_, k)  \
   if (jit_likely(u_ < h_->asize) || JIT_MUTATED("t2.arr.setbound")) {  \
     Value *arr_ = h_->array;  \
@@ -210,14 +168,35 @@ JIT_STENCIL(agett_##d##_##ks) {  \
   }  \
   JIT_GOTO(X0);
 #define PSF(d,ks,K,t)  \
-JIT_STENCIL(psetf_##d##_##ks##_##t) { PSET(t, K, LUA_VNUMFLT, v->n = F(d)) }
+JIT_STENCIL(psetf_##d##_##ks##_##t) { PSET(PH(t), K, LUA_VNUMFLT, v->n = F(d)) }
 #define PSI(d,ks,K,t)  \
-JIT_STENCIL(pseti_##d##_##ks##_##t) { PSET(t, K, LUA_VNUMINT, v->i = I(d)) }
+JIT_STENCIL(pseti_##d##_##ks##_##t) { PSET(PH(t), K, LUA_VNUMINT, v->i = I(d)) }
+
+/* the same with the table in its slot: RB (gets) or RA (sets) */
+#define ATAB(tv)  \
+  if (jit_unlikely(!ttistable(tv)) && !JIT_MUTATED("t2.arr.table"))  \
+    JIT_GOTO(X0);
+#define AGET(t,R,d,fld,tag,ks,K)  \
+JIT_STENCIL(aget##t##_##d##_##ks) {  \
+  TValue *rb = JIT_vRB;  \
+  ATAB(rb) { PGET(hvalue(rb), K, tag, R(d) = v->fld) } }
+#define ASET(t,R,d,fld,tag,ks,K)  \
+JIT_STENCIL(aset##t##_##d##_##ks) {  \
+  TValue *ra = JIT_vRA;  \
+  ATAB(ra) { PSET(hvalue(ra), K, tag, v->fld = R(d)) } }
+#define ACC(d,ks,K)  \
+  AGET(i, I, d, i, LUA_VNUMINT, ks, K) AGET(t, I, d, i, ctb(LUA_VTABLE), ks, K)  \
+  ASET(i, I, d, i, LUA_VNUMINT, ks, K)
+#define ACCS(ks,K)  \
+  AGET(f, F, 7, n, LUA_VNUMFLT, ks, K) ASET(f, F, 7, n, LUA_VNUMFLT, ks, K)  \
+  ACC(0, ks, K) ACC(1, ks, K) ACC(2, ks, K) ACC(3, ks, K) ACC(4, ks, K)
+ACCS(0, I(0)) ACCS(1, I(1)) ACCS(2, I(2)) ACCS(3, I(3)) ACCS(4, I(4))
+ACCS(k, TM_KKEY)
 
 /* a constant that is no object: its value is PC0, its tag B */
 #define PSK(ks,K,t)  \
 JIT_STENCIL(psetk_##ks##_##t) {  \
-  PSET(t, K, (lu_byte)JIT_U32(B), v->i = (lua_Integer)JIT_U64(PC0)) }
+  PSET(PH(t), K, (lu_byte)JIT_U32(B), v->i = (lua_Integer)JIT_U64(PC0)) }
 
 /* any value in memory */
 #define PMM(ks,K,t)  \
@@ -333,8 +312,6 @@ JIT_STENCIL(bsetm_##t) {  \
 #define PF_KC(t,a,b,c,d)  \
   PF_KT(k,TM_KKEY,t) PF_I(k,TM_KKEY,t,a,b,c) PGI(d,k,TM_KKEY,t)  \
   PSI(d,k,TM_KKEY,t)
-#define AGTS(k,K)  \
-  AGT(0,k,K) AGT(1,k,K) AGT(2,k,K) AGT(3,k,K) AGT(4,k,K)
 PF_KR(0,1,2,3,4) PF_KR(0,2,1,3,4) PF_KR(0,3,1,2,4) PF_KR(0,4,1,2,3)
 PF_KR(1,0,2,3,4) PF_KR(1,2,0,3,4) PF_KR(1,3,0,2,4) PF_KR(1,4,0,2,3)
 PF_KR(2,0,1,3,4) PF_KR(2,1,0,3,4) PF_KR(2,3,0,1,4) PF_KR(2,4,0,1,3)
@@ -349,8 +326,6 @@ PGT(4,4,I(4),0) PGT(4,4,I(4),1) PGT(4,4,I(4),2) PGT(4,4,I(4),3)
   PGT(0,k,TM_KKEY,t) PGT(1,k,TM_KKEY,t) PGT(2,k,TM_KKEY,t)  \
   PGT(3,k,TM_KKEY,t) PGT(4,k,TM_KKEY,t)
 EACHI(PGT_KC)
-AGTS(0,I(0)) AGTS(1,I(1)) AGTS(2,I(2)) AGTS(3,I(3)) AGTS(4,I(4))
-AGTS(k,TM_KKEY)
 #define BK_T(t)  \
   BKF(7,t) BKI(0,t) BKI(1,t) BKI(2,t) BKI(3,t) BKI(4,t) BKM(t)
 EACHI(BK_T)

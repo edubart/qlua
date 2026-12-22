@@ -422,16 +422,16 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   }
   else if (IS("t2_movemem")) S->mem[ra] = S->mem[rb];
   else if (IS("tr_nil")) S->mem[ra] = V_NIL;
-  else if (!strcmp(nm, "t2_chki") || !strcmp(nm, "t2_chkf") || IS("tm_chkt"))
+  else if (IS("t2_chk") && nm[7] == '\0')
     know(K, S, S->mem[ra], ckty(nm[6]), 0);
   else if (IS("t2_ldn")) S->reg[8 + 7] = S->mem[ra] | 1;
-  else if (IS("t2_ld") || IS("tm_ld") || IS("t2_lm") || IS("tm_lm")) {
+  else if (IS("t2_ld") || IS("t2_lm")) {
     l = ckty(nm[5]);  /* (ld: tests the type, lm: knows it) */
     if (nm[4] == 'd') know(K, S, S->mem[ra], l, 0);
     ck(vtype(S, S->mem[ra]) == l, "type not known", ra);
     REG(l, p) = S->mem[ra];
   }
-  else if (IS("t2_st") || IS("tm_stt"))
+  else if (IS("t2_st"))
     S->mem[ra] = ckopnd(K, S, t, ckty(nm[5]), p);
   else if (IS("tm_getup")) {
     l = ckty(nm[8]); S->out[up] = 1;

@@ -20,8 +20,10 @@
 **   t2_fmov, t2_imov _<d>_<s|k>, t2_fneg, t2_ineg _<d>, t2_fcvt_<d>_<i>
 **   t2_fcmp_<c>_<a>_<b>, t2_icmp_<c>_<a>_<b>  a, b: register, k, or m (slot
 **     RA); c: lt le eq (TARGET when true), nlt nle neq (when false)
-**   t2_ldf_<d>, t2_ldi_<d>  guard the tag of slot RA and load (X0 fails);
-**     t2_lmf_<d>, t2_lmi_<d> load unchecked; t2_stf_<d>, t2_sti_<d> store
+**   t2_ld<t>_<d>  guard the tag of slot RA and load (X0 fails); t2_lm<t>_<d>
+**     load unchecked; t2_st<t>_<d> store; t2_chk<t> only guard.  <t>: f, i,
+**     or t: a table, its pointer in an integer register (type TAB of
+**     ljit_r_tr.c), while the slot may be out of date
 **   tm_* (ljit_s_tm.c): tier 1's stencils and table accesses, registers kept
 **   tr_*: calls and guards of regions
 ** Tier-1 ABI: t2_probe (back-edges and prologues that enter regions).
@@ -67,7 +69,6 @@ extern JIT_PN uintptr_t t2h_X1 (T2_PARAMS) __asm__("_JIT_X1");
 			M(a,d,5) M(a,d,6)
 #define T2_ID(M,a)	M(a,0) M(a,1) M(a,2) M(a,3) M(a,4)
 #define T2_IS(M,a,d)	M(a,d,0) M(a,d,1) M(a,d,2) M(a,d,3) M(a,d,4)
-#define T2_FI(M,a,d)	M(a,d,0) M(a,d,1) M(a,d,2) M(a,d,3) M(a,d,4)
 
 
 /*
@@ -108,7 +109,7 @@ T2_STENCIL(fmov_7_k) { F(7) = T2_KF; T2_NEXT(); }
 
 #define FCVT_DI(x,d,i)  \
 T2_STENCIL(fcvt_##d##_##i) { F(d) = cast_num(I(i)); T2_NEXT(); }
-#define FCVT_D(x,d)	T2_FI(FCVT_DI, x, d)
+#define FCVT_D(x,d)	T2_IS(FCVT_DI, x, d)
 
 T2_FD(FCVT_D, x)
 FCVT_D(x, 7)
@@ -299,22 +300,31 @@ T2_STENCIL(movemem) { setobjs2s(L, JIT_RA, JIT_RB); T2_NEXT(); }
 ** =======================================================
 */
 
-#define LDF_D(x,d)  \
-T2_STENCIL(ldf_##d) {  \
+/* load slot RA of a type, with or without a check of its tag; store it */
+#define SLOT_D(t,R,d,fld,tag)  \
+T2_STENCIL(ld##t##_##d) {  \
   TValue *v_ = JIT_vRA;  \
-  if (jit_unlikely(!ttisfloat(v_)) && !JIT_MUTATED("t2.entry.ftag")) T2_GOTO(X0);  \
-  F(d) = fltvalue(v_); T2_NEXT(); }  \
-T2_STENCIL(stf_##d) { setfltvalue(JIT_vRA, F(d)); T2_NEXT(); }
-
-#define LDI_D(x,d)  \
-T2_STENCIL(ldi_##d) {  \
+  if (jit_unlikely(rawtt(v_) != (tag)) && !JIT_MUTATED("t2.entry." #t "tag"))  \
+    T2_GOTO(X0);  \
+  R(d) = v_->value_.fld; T2_NEXT(); }  \
+T2_STENCIL(lm##t##_##d) { R(d) = JIT_vRA->value_.fld; T2_NEXT(); }  \
+T2_STENCIL(st##t##_##d) {  \
   TValue *v_ = JIT_vRA;  \
-  if (jit_unlikely(!ttisinteger(v_)) && !JIT_MUTATED("t2.entry.itag")) T2_GOTO(X0);  \
-  I(d) = ivalue(v_); T2_NEXT(); }  \
-T2_STENCIL(sti_##d) { setivalue(JIT_vRA, I(d)); T2_NEXT(); }
+  v_->value_.fld = R(d); settt_(v_, tag); T2_NEXT(); }
+#define SLOTF_D(x,d)	SLOT_D(f, F, d, n, LUA_VNUMFLT)
+#define SLOTI_D(x,d)  \
+  SLOT_D(i, I, d, i, LUA_VNUMINT) SLOT_D(t, I, d, i, ctb(LUA_VTABLE))
+T2_FD(SLOTF_D, x)
+T2_ID(SLOTI_D, x)
+T2_STENCIL(lmf_7) { F(7) = fltvalue(JIT_vRA); T2_NEXT(); }
 
-T2_FD(LDF_D, x)
-T2_ID(LDI_D, x)
+/* only check the type of a slot */
+#define CHK(t,tag)  \
+T2_STENCIL(chk##t) {  \
+  if (jit_unlikely(rawtt(JIT_vRA) != (tag)) && !JIT_MUTATED("t2.entry.chk"))  \
+    T2_GOTO(X0);  \
+  T2_NEXT(); }
+CHK(f, LUA_VNUMFLT) CHK(i, LUA_VNUMINT) CHK(t, ctb(LUA_VTABLE))
 
 /* a slot that has an integer or a float, as a float operand */
 T2_STENCIL(ldn_7) {
@@ -323,20 +333,6 @@ T2_STENCIL(ldn_7) {
   if (jit_unlikely(!ttisinteger(v_)) && !JIT_MUTATED("t2.ldn.tag")) T2_GOTO(X0);
   F(7) = cast_num(ivalue(v_)); T2_NEXT();
 }
-
-/* load the payload of slot RA without a tag check (its type is known) */
-#define LMI_D(x,d)  \
-T2_STENCIL(lmi_##d) { I(d) = ivalue(JIT_vRA); T2_NEXT(); }
-#define LMF_D(x,d)  \
-T2_STENCIL(lmf_##d) { F(d) = fltvalue(JIT_vRA); T2_NEXT(); }
-
-T2_ID(LMI_D, x)
-T2_FD(LMF_D, x)
-T2_STENCIL(lmf_7) { F(7) = fltvalue(JIT_vRA); T2_NEXT(); }
-
-/* entry guard of a slot typed at the head but kept in memory */
-T2_STENCIL(chki) { if (jit_unlikely(!ttisinteger(JIT_vRA)) && !JIT_MUTATED("t2.entry.chk")) T2_GOTO(X0); T2_NEXT(); }
-T2_STENCIL(chkf) { if (jit_unlikely(!ttisfloat(JIT_vRA)) && !JIT_MUTATED("t2.entry.chk")) T2_GOTO(X0); T2_NEXT(); }
 
 
 /* back-edge trap poll (I5): with hooks, leave through X0 (write-back,
@@ -391,80 +387,23 @@ FORLOOP_C(FORLOOP_CX, 4, 0,1,2,3)
 
 /*
 ** {======================================================
-** Arrays (Lua 5.5 array part: separate tags) and upvalues.  The table
-** is in slot RB (gets) / RA (sets), never cached; the key is an integer
-** register or a constant (KC); anything off the fast path leaves
-** through X0 (deopt before the instruction, which the generic code
-** then runs in full).
+** Upvalues of inlined callees, builtins and calls (any name, not 't2_*')
 ** =======================================================
 */
 
 #undef T2_STENCIL
 #define T2_STENCIL(name)	JIT_PN uintptr_t jit_st_##name (T2_PARAMS)
 
-/* h = array table in 'tv' with key 'k' in its array part, else X0 */
-#define T2_ARR(tv,k,h,u)  \
-  Table *h; lua_Unsigned u;  \
-  if (jit_unlikely(!ttistable(tv)) && !JIT_MUTATED("t2.arr.table"))  \
-    T2_GOTO(X0);  \
-  h = hvalue(tv); u = l_castS2U(k) - 1u;  \
-  if (jit_unlikely(u >= h->asize) && !JIT_MUTATED("t2.arr.bound")) T2_GOTO(X0);
-
-/* typed loads: Rd = t[k] when its tag is the expected one */
-#define AGET(nm,REG,tagv,fld,KEY,ks,d)  \
-T2_STENCIL(nm##_##d##_##ks) {  \
-  T2_ARR(JIT_vRB, KEY, h_, u_)  \
-  if (jit_unlikely(*getArrTag(h_, u_) != (tagv)) &&  \
-      !JIT_MUTATED("t2.arr.tag")) T2_GOTO(X0);  \
-  REG(d) = getArrVal(h_, u_)->fld; T2_NEXT(); }
-
-#define AGETI_DK(x,d,k)	AGET(t2_ageti, I, LUA_VNUMINT, i, I(k), k, d)
-#define AGETF_DK(x,d,k)	AGET(t2_agetf, F, LUA_VNUMFLT, n, I(k), k, d)
-#define AGETI_D(x,d)	T2_IS(AGETI_DK, x, d)  \
-	AGET(t2_ageti, I, LUA_VNUMINT, i, T2_KI, k, d)
-#define AGETF_D(x,d)	T2_FI(AGETF_DK, x, d)  \
-	AGET(t2_agetf, F, LUA_VNUMFLT, n, T2_KI, k, d)
-
-T2_ID(AGETI_D, x)
-AGETF_D(x, 7)  /* (through the scratch register) */
-
-/* stores into t[k], t in slot RA: present value or no __newindex */
-#define T2_ASET(KEY,h,u,tag)  \
-  lu_byte *tag;  \
-  T2_ARR(JIT_vRA, KEY, h, u)  \
-  tag = getArrTag(h, u);  \
-  if (jit_unlikely(!(checknoTM(h->metatable, TM_NEWINDEX) ||  \
-                     !tagisempty(*tag))) &&  \
-      !JIT_MUTATED("t2.arr.newindex")) T2_GOTO(X0);
-
-#define ASET(nm,REG,tagv,fld,KEY,ks,v)  \
-T2_STENCIL(nm##_##v##_##ks) {  \
-  T2_ASET(KEY, h_, u_, t_)  \
-  *t_ = (tagv); getArrVal(h_, u_)->fld = REG(v); T2_NEXT(); }
-
-#define ASETI_VK(x,v,k)	ASET(t2_aseti, I, LUA_VNUMINT, i, I(k), k, v)
-#define ASETF_VK(x,v,k)	ASET(t2_asetf, F, LUA_VNUMFLT, n, I(k), k, v)
-#define ASETI_V(x,v)	T2_IS(ASETI_VK, x, v)  \
-	ASET(t2_aseti, I, LUA_VNUMINT, i, T2_KI, k, v)
-#define ASETF_V(x,v)	T2_FI(ASETF_VK, x, v)  \
-	ASET(t2_asetf, F, LUA_VNUMFLT, n, T2_KI, k, v)
-
-T2_ID(ASETI_V, x)
-ASETF_V(x, 7)
-
 /* upvalue B of the inlined callee, the Lua closure in slot RB */
 #define T2_UPVC	(clLvalue(JIT_vRB)->upvals[JIT_U32(B)]->v.p)
 T2_STENCIL(t2_upm_c) { setobj2s(L, JIT_RA, T2_UPVC); T2_NEXT(); }
-#define UPIC_D(x,d)  \
-T2_STENCIL(t2_upi_c_##d) {  \
+#define UPC_D(t,R,d,fld,tag)  \
+T2_STENCIL(t2_up##t##_c_##d) {  \
   TValue *v_ = T2_UPVC;  \
-  if (jit_unlikely(!ttisinteger(v_)) && !JIT_MUTATED("t2.upval.tag")) T2_GOTO(X0);  \
-  I(d) = ivalue(v_); T2_NEXT(); }
-#define UPFC_D(x,d)  \
-T2_STENCIL(t2_upf_c_##d) {  \
-  TValue *v_ = T2_UPVC;  \
-  if (jit_unlikely(!ttisfloat(v_)) && !JIT_MUTATED("t2.upval.tag")) T2_GOTO(X0);  \
-  F(d) = fltvalue(v_); T2_NEXT(); }
+  if (jit_unlikely(rawtt(v_) != (tag)) && !JIT_MUTATED("t2.upval.tag")) T2_GOTO(X0);  \
+  R(d) = v_->value_.fld; T2_NEXT(); }
+#define UPFC_D(x,d)	UPC_D(f, F, d, n, LUA_VNUMFLT)
+#define UPIC_D(x,d)	UPC_D(i, I, d, i, LUA_VNUMINT)
 
 T2_ID(UPIC_D, x)
 T2_FD(UPFC_D, x)

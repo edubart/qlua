@@ -906,9 +906,10 @@ static Ref newexit (TR *R, int kind, int tpc, int gpc, int slot, int hoist) {
   return ref(K_EXIT, R->nexits++);
 }
 
+#define TYC(ty)		("?ift"[ty])  /* in names of stencils */
+
 static int storeslot (TR *R, int ty, int reg, int slot) {
-  return slotitem(R, stidx(ty == TY_INT ? "t2_sti_%d" : ty == TY_FLT
-                           ? "t2_stf_%d" : "tm_stt_%d", reg), slot) >= 0;
+  return slotitem(R, stidx("t2_st%c_%d", TYC(ty), reg), slot) >= 0;
 }
 
 /* an item on upvalue 's' (a slot after the frame's) of the running closure */
@@ -922,20 +923,8 @@ static int upvitem (TR *R, int st, int s) {
 
 /* load slot (or upvalue) 's' into 'reg'; 'known': its tag is known */
 static int loaditem (TR *R, int s, int ty, int known, int reg) {
-  if (s >= R->nr) {
-    return upvitem(R, stidx(ty == TY_INT ? "tm_getupi_%d" : ty == TY_FLT
-                            ? "tm_getupf_%d" : "tm_getupt_%d", reg), s);
-  }
-  if (known)
-    return slotitem(R, stidx(ty == TY_INT ? "t2_lmi_%d" : ty == TY_FLT
-                             ? "t2_lmf_%d" : "tm_lmt_%d", reg), s);
-  return slotitem(R, stidx(ty == TY_INT ? "t2_ldi_%d" : ty == TY_FLT
-                           ? "t2_ldf_%d" : "tm_ldt_%d", reg), s);
-}
-
-static int chkitem (TR *R, int s, int ty) {
-  return slotitem(R, ty == TY_INT ? JIT_ST_t2_chki : ty == TY_FLT
-                     ? JIT_ST_t2_chkf : JIT_ST_tm_chkt, s);
+  if (s >= R->nr) return upvitem(R, stidx("tm_getup%c_%d", TYC(ty), reg), s);
+  return slotitem(R, stidx("t2_l%c%c_%d", "dm"[known], TYC(ty), reg), s);
 }
 
 /* (EMIT) the value of 'b', a slot or upvalue, into the memory of slot 'k' */
@@ -1167,7 +1156,8 @@ static int guarditem (TR *R, int it, int pc, int slot, int hoist) {
    -1: it stays there; unless this is 'known', its type is checked */
 static int typeditem (TR *R, int s, int ty, int known, int reg, int pc,
                       int slot, int hoist) {
-  int it = (reg < 0) ? chkitem(R, s, ty) : loaditem(R, s, ty, known, reg);
+  int it = (reg < 0) ? slotitem(R, stidx("t2_chk%c", TYC(ty)), s)
+                     : loaditem(R, s, ty, known, reg);
   return known ? it >= 0 : guarditem(R, it, pc, slot, hoist);
 }
 
@@ -1529,8 +1519,7 @@ static int scr (TR *R, int ty) {
 }
 
 static int ldslot (TR *R, int ty, int d, int slot) {
-  return slotitem(R, stidx(ty == TY_INT ? "t2_lmi_%d" : ty == TY_FLT
-                           ? "t2_lmf_%d" : "tm_lmt_%d", d), slot) >= 0;
+  return loaditem(R, slot, ty, 1, d) >= 0;
 }
 
 /* define slot 'a' with type 'ty'; '*d' the register to compute it in */
@@ -1990,7 +1979,7 @@ static int layoutchk (TR *R, int pc, int a, int t, uint32_t nc,
     sized |= (R->facts[s] >> k & 1) && R->layout[k].key && R->layout[k].ty &&
              (R->layout[k].nc & 0xff) == (nc & 0xff);
   if (R->mode == M_EMIT) {
-    it = t1item(R, stidx("tm_bk%c%c_%d", "ck"[sized], "?ift"[ty], t), pc, w);
+    it = t1item(R, stidx("tm_bk%c%c_%d", "ck"[sized], TYC(ty), t), pc, w);
     if (it < 0) return 0;
     bake(R, it, nc, key);
   }
@@ -2051,8 +2040,7 @@ static int typedload (TR *R, int pc, int a, int ty, const char *pre,
   if (!def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
     int it, via7 = (ty == TY_FLT);
-    if (ty == TY_TAB && strcmp(pre, "t2_aget") == 0) pre = "tm_aget";
-    it = t1item(R, stidx("%s%c_%d%s", pre, "?ift"[ty], via7 ? 7 : d, key),
+    it = t1item(R, stidx("%s%c_%d%s", pre, TYC(ty), via7 ? 7 : d, key),
                 pc, w);
     if (it < 0) return 0;
     R->items[it].kc = kc;
@@ -2097,7 +2085,7 @@ static int lowget (TR *R, int pc) {
   }
   if (ty != 0)
     return typedload(R, pc, a, ty, el >= 0 ? "tm_rget" : t >= 0 ? "tm_pget"
-                                                         : "t2_aget", ks, kc, el);
+                                                         : "tm_aget", ks, kc, el);
   if (R->mode == M_EMIT && t < 0 && isk)
     return memop(R, pc);  /* (a copy: a bridge would not fit the plan) */
   if (R->mode == M_EMIT) {
@@ -2152,7 +2140,7 @@ static int lowset (TR *R, int pc) {
     }
     if (isreg)
       it = stidx("%s%c_%d_%s", el >= 0 ? "tm_rset" : t >= 0 ? "tm_pset"
-                 : "t2_aset", "?if"[v.ty], v.reg, ks);
+                 : "tm_aset", TYC(v.ty), v.reg, ks);
     else if (t >= 0)
       it = stidx("tm_pset%s_%s", vk ? "k" : "m", ks);
     else it = stidx("tm_as%s_%s", vk ? "mk" : "m", ks);
@@ -2220,7 +2208,7 @@ static int lowsetfield (TR *R, int pc) {
       v.reg = 7;
     }
     if (v.reg < 0) st = stidx("tm_bsetm_%d", t);
-    else st = stidx("tm_bset%c_%d_%d", "?if"[v.ty], v.reg, t);
+    else st = stidx("tm_bset%c_%d_%d", TYC(v.ty), v.reg, t);
     if ((st = t1item(R, st, pc, w)) < 0) return 0;
     bake(R, st, nc, &KT(R, pc)[GETARG_B(i)]);
   }
@@ -2272,7 +2260,7 @@ static int lowgetupval_c (TR *R, int pc) {
   if (ty != 0 && !def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
     it = ty == 0 ? slotitem(R, JIT_ST_t2_upm_c, a)
-                 : newitem(R, stidx("t2_up%c_c_%d", "?if"[ty], d));
+                 : newitem(R, stidx("t2_up%c_c_%d", TYC(ty), d));
     if (it < 0) return 0;
     R->items[it].rb = (uint32_t)f * sizeof(StackValue);
     R->items[it].a = (uint32_t)GETARG_B(i);
@@ -2337,7 +2325,7 @@ static int lowsetupval (TR *R, int pc) {
   regopnd(R, &x, a);
   ty = x.ty;
   if (R->mode == M_EMIT &&
-      t1item(R, stidx("tm_setup%c_%d", "?if"[ty], x.reg), pc,
+      t1item(R, stidx("tm_setup%c_%d", TYC(ty), x.reg), pc,
              newslow(R, pc, 0)) < 0) return 0;
   forgetupv(R);
   if (WANTS(AOUT(R, pc)[v], ty)) {

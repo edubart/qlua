@@ -167,7 +167,7 @@ for r = 1, 2 do
   print("top", top5({x = 1, y = 2}, 51))
 end
 
--- t2.tab.chk: more tables than registers: after a call, which may have
+-- t2.entry.chk: more tables than registers: after a call, which may have
 -- changed any of them, those that stay in memory are checked there, and then
 -- used through a scratch register (which numbers without a register need)
 -- (a long string: taken for a table, its length is the address of the array)
