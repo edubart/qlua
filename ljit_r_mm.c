@@ -24,8 +24,6 @@
 
 #include "lprefix.h"
 
-#include <limits.h>
-
 #include "lua.h"
 
 #include "ljit.h"
@@ -114,21 +112,20 @@ void luaJ_mmreturned (lua_State *L, CallInfo *ci) {
   }
 }
 
-/* the C frames of coroutine 'L' are gone (after an error), or about to go: a
-   yield, when the calls that count in 'nCcalls' since the resume are the only
-   ones to look at (those before it went through here) */
-void luaJ_mmunwind (lua_State *L, int yield) {
-  int n = yield ? cast_int(getCcalls(L)) - L->base_ci.u2.nres : INT_MAX;
+/* bit of 'callstatus': 'luaJ_mmunwind' saw this frame, and all below it */
+#define CIST_MMSEEN	(CIST_FIN << 1)
+
+/* the C frames of coroutine 'L' below L->ci are gone (after an error), or
+   about to go (a yield) */
+void luaJ_mmunwind (lua_State *L) {
   CallInfo *ci = L->ci;
   if (G(L)->jit == NULL || luaJ_mutated("t1.mm.unwind")) return;
-  for (; n > 0 && ci != &L->base_ci; ci = ci->previous) {
+  for (; ci != &L->base_ci && !(ci->callstatus & CIST_MMSEEN);
+       ci = ci->previous) {
     CallInfo *pci = ci->previous;
-    int counts = !isLua(pci) || (isLua(ci) && (ci->callstatus & CIST_FRESH));
-    if (!counts && isLua(ci) && pci->u.l.jitret == (void *)luaJ_h_mmpost) {
+    if (isLua(ci) && isLua(pci) && pci->u.l.jitret == (void *)luaJ_h_mmpost)
       ci->callstatus |= CIST_FRESH;
-      counts = 1;
-    }
-    n -= counts;
+    ci->callstatus |= CIST_MMSEEN;
   }
 }
 

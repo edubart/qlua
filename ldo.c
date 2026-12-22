@@ -119,7 +119,7 @@ void luaD_seterrorobj (lua_State *L, TStatus errcode, StkId oldtop) {
 l_noret luaD_throw (lua_State *L, TStatus errcode) {
   if (L->errorJmp) {  /* thread has an error handler? */
 #if defined(LUA_USE_JIT)
-    if (errcode == LUA_YIELD) luaJ_mmunwind(L, 1);
+    if (errcode == LUA_YIELD) luaJ_mmunwind(L);
 #endif
     L->errorJmp->status = errcode;  /* set status */
     LUAI_THROW(L, L->errorJmp);  /* jump to it */
@@ -950,7 +950,7 @@ static TStatus precover (lua_State *L, TStatus status) {
   while (errorstatus(status) && (ci = findpcall(L)) != NULL) {
     L->ci = ci;  /* go down to recovery functions */
 #if defined(LUA_USE_JIT)
-    luaJ_mmunwind(L, 0);
+    luaJ_mmunwind(L);
 #endif
     setcistrecst(ci, status);  /* status to finish 'pcall' */
     status = luaD_rawrunprotected(L, unroll, NULL);
