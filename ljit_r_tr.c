@@ -3242,6 +3242,12 @@ static void debuglist (TR *R) {
 }
 
 
+#if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
+#include "ljit_r_trck.h"
+#else
+#define ckregion(R)	((void)0)
+#endif
+
 int luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   Proto *p = r->owner->p;
   TR R_, *R = &R_;
@@ -3309,7 +3315,7 @@ int luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r) {
     if (!color(R)) goto done;
     spill(R);
     R->why = NULL;
-    if (emit(R)) { ok = finish(R); break; }
+    if (emit(R)) { ckregion(R); ok = finish(R); break; }
     if (R->why == NULL || strcmp(R->why, "scratch") != 0) break;
   }
  done:

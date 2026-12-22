@@ -2,13 +2,13 @@
 # testes-jit/diff.sh -- differential test: every cases/*.lua runs with LUA_JIT=0
 # (reference) and in each JIT mode of the SAME binary; stdout+stderr+exit
 # status must be identical.  All runs in parallel, each under 'timeout 30'.
-#   diff.sh [--lua BIN] [--mode thr0,exit] [--out DIR] [CASE ...]    (CASE: name or path)
+#   diff.sh [--lua BIN] [--mode def,thr0,exit] [--out DIR] [CASE ...]    (CASE: name or path)
 # A case that dies of a signal or a sanitizer in any mode fails, unless it says
 # "-- may crash".  Run by check.sh.
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LUA=$HERE/.build/release/lua
-MODES="thr0 exit"
+MODES="def thr0 exit"
 TMO=${DIFF_TIMEOUT:-30}   # only for hangs: some cases take 5 s on a busy machine
 . "$HERE/pool.sh"
 OUT=$HERE/.build/diff
@@ -29,6 +29,7 @@ rm -rf "$OUT"; mkdir -p "$OUT"
 modeenv() {
   case "$1" in
     off)  echo "LUA_JIT=0" ;;
+    def)  echo "LUA_JIT=1" ;;
     thr0) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0" ;;
     exit) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit" ;;
     *) echo "diff: unknown mode $1" >&2; return 1 ;;

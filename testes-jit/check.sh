@@ -86,19 +86,20 @@ dumpcheck() {  # the code compiled for every core and ext benchmark (dumpcheck.l
 dump1() { env -i LUA_JIT_DUMP="$HERE/.build/dump" timeout 30 "$REL/lua" "$1"; }
 
 fuzz() {       # GEN SEEDS [MODES]: fuzz.sh against stock with the release binary
+               # that checks its regions (ljit_r_trck.h)
                # (the reference runs 3 times: a seed whose stock outputs differ
                # is UNSTABLE, a generator bug; FAILED is an engine difference)
   local g=() m=()
   [ "$1" != general ] && g=(--gen "$1")
   [ -n "${3:-}" ] && m=(--mode "$3")
-  "$HERE/fuzz.sh" "${g[@]}" --seeds "$2" --lua "$REL/lua" --stock "$STOCK" "${m[@]}"
+  "$HERE/fuzz.sh" "${g[@]}" --seeds "$2" --lua "$HERE/.build/check/lua" --stock "$STOCK" "${m[@]}"
 }
 
 export -f rpalloc asynchook dump1 dumpcheck fuzz runjobs
 export SRC HERE REL STOCK CPUS NCPU
 
 # the builds; if one fails, the gate step reports it
-CFG=release,ltests; [ $FULL = 1 ] && CFG=$CFG,asan,hardstack,mutate
+CFG=release,check,ltests; [ $FULL = 1 ] && CFG=$CFG,asan,hardstack,mutate
 timeout -k 5 300 "$HERE/gate.sh" --config $CFG --build > "$LOG/build.log" 2>&1
 mkfifo "$LOG/pool"; exec {POOLFD}<>"$LOG/pool"; export POOLFD
 printf "%${NCPU}s" >&"$POOLFD"
@@ -127,6 +128,7 @@ else
       step diff-asan "$HERE/diff.sh" --lua "$HERE/.build/asan/lua" --out "$HERE/.build/diff-asan"
     step fuzz-general fuzz general 1..3000
     step fuzz-t2 fuzz t2 1..5000 off,def,thr0,exit,t1,t7,r0,r1,r2
+    step fuzz-reg fuzz reg 1..3000 def,thr0,exit,r0,r1,r2,r3
     step fuzz-call fuzz call 1..3000
     step fuzz-table fuzz table 1..3000
     step fuzz-str fuzz str 1..2000
@@ -134,6 +136,7 @@ else
     step mutate "$HERE/mutate.sh"
   else
     for g in general t2 call table; do step "fuzz-$g" fuzz "$g" 1..500; done
+    step fuzz-reg fuzz reg 1..300 def,thr0,exit,r1,r3
     step fuzz-str fuzz str 1..200
     step fuzz-spec fuzz spec 1..500 off,def,thr0,exit,spec0,specs1,specs7,specx
   fi
