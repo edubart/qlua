@@ -8,6 +8,8 @@
 **   machine   ELF machine number ('ljitgen_<name>.lua' is loaded for it,
 **             see MACHINES in ljitgen.lua)
 **   reltypes  ELF relocation type -> name of the generic kind (JIT_R_*)
+**   relocs(list)  (optional) the relocations of a stencil, or nil and what
+**             is wrong: a chance to make each one stand for itself
 **   check(cls, kind, addend)  may relocation 'kind' refer to an object of
 **             class 'cls' (a hole class, 'rodata' or 'func')?  Returns
 **             what is wrong, or nil

@@ -2,7 +2,7 @@
 ** testes-jit/dumpcheck.lua -- checks the final machine code of compiled
 ** functions dumped with LUA_JIT_DUMP=dir (ljit.c 'dumpcode')
 **
-** usage: lua dumpcheck.lua [-v | -arm64] DIR
+** usage: lua dumpcheck.lua [-v | -arm64 | -riscv64] DIR
 **
 ** For every dumped function: decodes its code (x86-64: with objdump, binary
 ** mode) and checks, mechanically:
@@ -16,12 +16,12 @@
 **    when its final jump was stripped), at the start of an item (a code
 **    hole), on a helper or on a veneer of the arena's first page; never
 **    in the middle of an instruction;
-**  * every RIP-relative operand (arm64: adrp, its page) points into the function's data block,
+**  * every RIP-relative operand (arm64: adrp, its page; riscv64: auipc) points into the function's data block,
 **    its own code, the arena's first page (rodata) or a helper/core
 **    symbol.
 --]]
 
-local ARM = arg[1] == "-arm64"
+local ARM, RV = arg[1] == "-arm64", arg[1] == "-riscv64"
 local dir = arg[2] or arg[1]
 if not dir then io.stderr:write("usage: lua dumpcheck.lua [-v] DIR\n"); os.exit(2) end
 
@@ -68,13 +68,16 @@ for _, base in ipairs(files) do
     end
     -- decode
     local bin = dir .. "/" .. base .. ".bin"
-    local pp = not ARM and io.popen(string.format("objdump -D -b binary -m i386:x86-64 -w --no-show-raw-insn "
+    local pp = not (ARM or RV) and io.popen(string.format("objdump -D -b binary -m i386:x86-64 -w --no-show-raw-insn "
                                       .. "--adjust-vma=0x%x '%s' 2>/dev/null", caddr, bin))
     local I, at = {}, {}
-    if ARM then
-      for o = 0, #code - 4, 4 do
-        I[#I + 1] = { a = caddr + o, mn = "", w = string.unpack("<I4", code, o + 1) }
+    if ARM or RV then
+      local o = 0
+      while o < #code do
+        local w = string.unpack("<I4", code, o + 1)
+        I[#I + 1] = { a = caddr + o, mn = "", w = w }
         at[o] = I[#I]
+        o = o + (RV and w & 0x7f == 0x17 and 8 or 4)  -- (auipc: a pair)
       end
     else for line in pp:lines() do
       local a, mn = line:match("^%s*(%x+):\t(.*)$")
@@ -126,7 +129,7 @@ for _, base in ipairs(files) do
       if it.csize > 0 and it.coff < coldstart then coldstart = it.coff end
     end
     for o = 0, #code - 1 do
-      if not owner[o] and not (o >= prevend and o < coldstart and code:byte(o + 1) == (ARM and 0 or 0xcc)) then
+      if not owner[o] and not (o >= prevend and o < coldstart and code:byte(o + 1) == ((ARM or RV) and 0 or 0xcc)) then
         err(fn, "byte %x belongs to no item", o); break
       end
     end
@@ -148,6 +151,25 @@ for _, base in ipairs(files) do
           page_ = ((x.a >> 12) + (rel(5, 19) << 2 | w >> 29 & 3)) << 12
         elseif w >> 24 & 0x9f == 0x10 or w >> 24 & 0x3b == 0x18 then
           err(fn, "unexpected adr or literal at %x", o)
+        end
+      elseif RV then
+        local w, op = x.w, x.w & 0x7f
+        local function sx (v, n) return v - ((v >> n - 1) << n) end
+        if op == 0x17 then
+          local w2 = string.unpack("<I4", code, o + 5)
+          local lo = w2 & 0x7f == 0x23 or w2 & 0x7f == 0x27  -- a store
+          lo = sx(lo and w2 >> 20 & 0xfe0 | w2 >> 7 & 31 or w2 >> 20, 12)
+          local t = x.a + sx(w & 0xfffff000, 32) + lo
+          if w2 >> 15 & 31 ~= w >> 7 & 31 then err(fn, "'auipc' alone at %x", o)
+          elseif w2 & 0x7f == 0x67 then tgt = t
+          elseif not (t >= daddr and t < daddr + dsz or t >= caddr and t < cend or
+                      t >= arena and t < arena + page) then
+            err(fn, "PC-relative operand at %x points to %x", o, t)
+          end
+        elseif op == 0x6f then
+          tgt = x.a + sx(w >> 20 & 0x7fe | w >> 9 & 0x800 | w & 0xff000 | w >> 11 & 0x100000, 21)
+        elseif op == 0x63 then
+          tgt = x.a + sx(w >> 7 & 0x1e | w >> 20 & 0x7e0 | (w & 0x80) << 4 | w >> 19 & 0x1000, 13)
         end
       elseif b0 == 0xe8 and x.len == 5 or b0 == 0xe9 and x.len == 5 then
         tgt = x.a + 5 + string.unpack("<i4", code, o + 2)

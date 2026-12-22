@@ -315,7 +315,7 @@ static int arenainit (JitState *js) {
       }
       jit_arch_veneer(js->arena + off, h);
       js->helpers[i] = js->arena + off;
-      off += 16;
+      off += (JIT_ARCH_VENEERSIZE + 15) & ~(size_t)15;
     }
   }
   jit_arch_flush(js->arena, off);

@@ -88,7 +88,7 @@ RANLIB= ranlib
 RM= rm -f
 
 # Copy-and-patch JIT (ljit*.c).  With JIT=1 (default) it is built when
-# the toolchain probe below passes (GCC on Linux, x86_64 or arm64); otherwise, and
+# the toolchain probe below passes (GCC on Linux, x86_64, arm64 or riscv64); otherwise, and
 # with 'make JIT=0', the build is the plain interpreter.  A single-file
 # build (onelua.c) with the JIT is not supported.
 JIT= 1
@@ -123,6 +123,12 @@ JIT_SFLAGS_aarch64= -mcmodel=small -mbranch-protection=none -march=armv8-a \
 	-fno-cse-follow-jumps -ffixed-x18 -mfix-cortex-a53-835769
 # (stock Lua is C99, where GCC forms no fused multiply-add)
 JIT_CFLAGS_aarch64= -ffp-contract=off
+
+# (without explicit-relocs both halves of an address stay together)
+JIT_PROBE_riscv64= __riscv
+JIT_SFLAGS_riscv64= -mcmodel=medany -march=rv64g -mabi=lp64d -mno-relax \
+	-mno-explicit-relocs -msmall-data-limit=0 -fno-cse-follow-jumps
+JIT_CFLAGS_riscv64= -ffp-contract=off
 
 # toolchain probe: GCC (not clang) for Linux and a machine we know, 64-bit
 # and little-endian, with musttail (ljit.h checks the rest: C, longjmp errors)

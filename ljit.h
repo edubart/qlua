@@ -110,7 +110,7 @@
 
 /*
 ** The makefile defines LUA_USE_JIT only after probing the toolchain (GCC
-** on Linux, x86_64 or arm64).  The JIT also needs the C longjmp error mechanism:
+** on Linux, x86_64, arm64 or riscv64).  The JIT also needs the C longjmp error mechanism:
 ** compiled code has no unwind information.  Stencils work on 64-bit
 ** integers and doubles.
 */
@@ -131,6 +131,9 @@
 #include "ljit_x86_64.h"
 #elif defined(__aarch64__)
 #include "ljit_arm64.h"
+#elif defined(__riscv) && __riscv_xlen == 64 &&  \
+      defined(__riscv_float_abi_double)
+#include "ljit_riscv64.h"
 #else
 #error "no JIT backend for this machine (build with JIT=0)"
 #endif

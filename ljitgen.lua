@@ -69,7 +69,8 @@ local function helperok (name)
 end
 
 -- the machine's part (ljitgen_<name>.lua), by ELF machine number
-local MACHINES = { [62] = "x86_64", [183] = "arm64" }
+local MACHINES = { [62] = "x86_64", [183] = "arm64",
+                   [243] = "riscv64" }
 local M
 
 -------------------------------------------------------------------------------
@@ -487,7 +488,12 @@ local function extract (elf, set)
       end
       local code = data:sub(sec.offset + 1, sec.offset + sec.size)
       local st = { name = name, code = code, relocs = {}, path = path }
-      for _, r in ipairs(elf.relas[sec.idx] or {}) do
+      local relas = elf.relas[sec.idx] or {}
+      if M.relocs then
+        local new, msg = M.relocs(relas)
+        relas = new or fail("%s: %s: %s", path, sym.name, msg)
+      end
+      for _, r in ipairs(relas) do
         local kind = M.reltypes[r.type] or
           fail("%s: %s: unsupported relocation type %d at +0x%x (symbol %s)",
                path, sym.name, r.type, r.offset, r.sym.name)

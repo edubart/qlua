@@ -2,7 +2,7 @@
 # testes-jit/port.sh ARCH -- tests of a port, cross-compiled and run under
 # qemu-user (or on such a machine): 4 minutes on 8 CPUs, not part of
 # check.sh.  Logs and outputs are in .build/port-ARCH/.
-#   build   the JIT and stock Lua for ARCH (arm64)
+#   build   the JIT and stock Lua for ARCH (arm64, riscv64)
 #   cases   cases/*.lua with everything compiled, a sample with an exit after
 #           every instruction too; those of tier 2 also with the self-check of
 #           regions, one register per class; the pinned decisions
@@ -15,13 +15,15 @@
 #           self-check of regions
 # The reference is stock Lua of this machine; what differs from it is
 # compared with stock Lua of ARCH, because a platform may print something
-# else (on arm64: 0/0 is a positive NaN).
+# else (0/0 is a positive NaN on both).
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SRC=$(cd "$HERE/.." && pwd)
 ARCH=${1:-}
+NOPIN=mem_code_reuse   # decisions not looked at: too slow, and
 case "$ARCH" in
   arm64) CPU=aarch64 ;;
+  riscv64) CPU=riscv64; NOPIN=$NOPIN\|t2_ver_cap ;;  # more code, fewer versions (17, not 20-29)
   *) sed -n 2,19p "$0"; exit 2 ;;
 esac
 . "$HERE/pool.sh"
@@ -101,7 +103,7 @@ cases cases-t2 check r1,exit $(grep -E '^(t2|tr)_' <<< "$ALL")
 cases cases-exit lua exit $(grep -vE '^(t2|tr)_' <<< "$ALL" | awk 'NR % 4 == 1')
 "$HERE/diff.sh" --lua "$LUA" --mode thr0,exit --out "$OUT/self" $SELFCASES > "$OUT/self.log" 2>&1
 report cases-self $? "$(tail -n 1 "$OUT/self.log")"
-"$HERE/decide.sh" --lua "$LUA" $(grep -l '^-- decide: ' "$HERE"/cases/*.lua | grep -v mem_code_reuse) > "$OUT/decide.log" 2>&1
+"$HERE/decide.sh" --lua "$LUA" $(grep -l '^-- decide: ' "$HERE"/cases/*.lua | grep -v "$NOPIN") > "$OUT/decide.log" 2>&1
 report decide $? "$(tail -n 1 "$OUT/decide.log")"
 find "$OUT/dump" -type f -delete
 for c in t2_items t2_audit_tables table_append; do  # the code of many functions
