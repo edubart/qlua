@@ -902,6 +902,24 @@ static Ref newexit (TR *R, int kind, int tpc, int gpc, int slot, int hoist) {
 
 #define TYC(ty)		("?ift"[ty])  /* in names of stencils */
 
+/* item 'it' leaves through X0 to 'x' */
+static int exititem (TR *R, int it, Ref x) {
+  if (it < 0) return 0;
+  R->items[it].x0 = x;
+  return 1;
+}
+static int jump (TR *R, Ref to) {
+  int it = newitem(R, JIT_ST_t2_jmp);
+  if (it < 0) return 0;
+  R->items[it].target = to;
+  return 1;
+}
+/* before a jump back to 'pc': with hooks on, the interpreter goes on */
+static int poll (TR *R, int pc) {
+  return exititem(R, newitem(R, JIT_ST_t2_poll),
+                  newexit(R, EX_INTERP, pc, 0, 0, 0));
+}
+
 static int storeslot (TR *R, int ty, int reg, int slot) {
   return slotitem(R, stidx("t2_st%c_%d", TYC(ty), reg), slot) >= 0;
 }
@@ -1139,11 +1157,7 @@ static int setreg (TR *R, int s, int ty, int dirty) {
 /* (EMIT) item 'it' is a check of 'slot' for the instruction at 'pc' (with
    'hoist': on an edge to it): it leaves through X0 */
 static int guarditem (TR *R, int it, int pc, int slot, int hoist) {
-  Ref x;
-  if (it < 0) return 0;
-  x = newexit(R, EX_GUARD, pc, pc, slot, hoist);
-  R->items[it].x0 = x;
-  return 1;
+  return exititem(R, it, newexit(R, EX_GUARD, pc, pc, slot, hoist));
 }
 
 /* (EMIT) the value of slot 's' (or an upvalue), of type 'ty', into 'reg', or
@@ -1378,7 +1392,7 @@ static int popframes (TR *R, int c) {
 
 /* the fall-through edge: its fix-ups in line, then the target */
 static int fall (TR *R, int tpc) {
-  int m = edgenode(R, tpc), it;
+  int m = edgenode(R, tpc);
   if (m == -2) return fail(R, "too many nodes");
   if (R->mode != M_EMIT) return 1;
   if (R->pop) {
@@ -1386,18 +1400,10 @@ static int fall (TR *R, int tpc) {
     R->pop = 0;
     if (!popframes(R, c)) return 0;
   }
-  if (m == -1) {
-    Ref x = newexit(R, EX_T1, tpc, 0, 0, 0);
-    if ((it = newitem(R, JIT_ST_t2_jmp)) < 0) return 0;
-    R->items[it].target = x;
-    return 1;
-  }
+  if (m == -1) return jump(R, newexit(R, EX_T1, tpc, 0, 0, 0));
   if (!fixup(R, m)) return 0;
-  if (R->nodes[m].item < 0) R->next = m;  /* laid out right here */
-  else {
-    if ((it = newitem(R, JIT_ST_t2_jmp)) < 0) return 0;
-    R->items[it].target = ref(K_NODE, m);
-  }
+  if (R->nodes[m].item >= 0) return jump(R, ref(K_NODE, m));
+  R->next = m;  /* laid out right here */
   return 1;
 }
 
@@ -1705,13 +1711,10 @@ static int bridge (TR *R, int pc) {
     it = newitem(R, PI(R, pc)->st);
     if (it < 0) return 0;
     R->items[it].t1pc = pc;
-    { Ref a = newexit(R, EX_INTERP, pc, 0, 0, 0),
-          b = newexit(R, EX_INTERP, tgt(R, pc, JIT_HOLE_CONT), 0, 0, 0),
-          c = newexit(R, EX_INTERP, pc + 2, 0, 0, 0);
-      int e = tgt(R, pc, JIT_HOLE_CONT) == pc + 2;
-      R->items[it].x0 = a;
-      R->items[it].x1 = e ? newexit(R, EX_INTERP, pc + 1, 0, 0, 0) : b;
-      R->items[it].x2 = c; }
+    s = tgt(R, pc, JIT_HOLE_CONT);
+    R->items[it].x0 = newexit(R, EX_INTERP, pc, 0, 0, 0);
+    R->items[it].x1 = newexit(R, EX_INTERP, s == pc + 2 ? pc + 1 : s, 0, 0, 0);
+    R->items[it].x2 = newexit(R, EX_INTERP, pc + 2, 0, 0, 0);
   }
   return t1edges(R, pc, it, ref(K_NEXT, 0), 1);
 }
@@ -1736,11 +1739,8 @@ static void bake (TR *R, int it, uint32_t nc, const TValue *key) {
 /* a builtin called at 'pc', by an inlined callee: is there a CallInfo for
    it?  (Its stencil looks at the first free one, which is the callee's) */
 static int builtinci (TR *R, int pc, Ref w) {
-  int it;
-  if (R->ctxof[pc] == 0) return 1;
-  if ((it = newitem(R, stidx("t2_cis_%d", CT(R, pc)->depth))) < 0) return 0;
-  R->items[it].x0 = w;
-  return 1;
+  return R->ctxof[pc] == 0 ||
+         exititem(R, newitem(R, stidx("t2_cis_%d", CT(R, pc)->depth)), w);
 }
 
 /* the upvalue whose table the instruction gets or sets, or -1 */
@@ -1758,12 +1758,14 @@ static int memop (TR *R, int pc) {
   int s, lo, hi, m = regargs(i), a = GETARG_A(i), it = -1;
   int st = tmst(R, pc), v = tabup(R, pc);
   int top = CT(R, pc)->off + CT(R, pc)->p->maxstacksize;
+  int ints = op == OP_FORPREP ||  /* (the copy: integer loops only) */
+             (op == OP_FORLOOP && TYPE(R->cur[a + 1]) == TY_INT);
   Ref w = ref(K_NEXT, 0);
   if (st < 0) return bridge(R, pc);
   if (op >= OP_SETTABUP && op <= OP_SETFIELD && !luaJ_mutated("t2.fact.tmset"))
     nofacts(R);
   wrslots(R, pc, &lo, &hi);
-  if (top < R->nr && !luaJ_mutated("t2.rw.top")) {
+  if (top < R->nr && op != OP_FORLOOP && !luaJ_mutated("t2.rw.top")) {
     /* (the slot at the function's ci->top, which some stencils write
        (T_CITOP): with inlined code around, one of the region) */
     if (!flush1(R, top) || !killcopies(R, top)) return 0;
@@ -1784,10 +1786,8 @@ static int memop (TR *R, int pc) {
   if (R->mode == M_EMIT) {
     w = newslow(R, pc, 0);
     if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK)) &&
-        !luaJ_mutated("t2.tabup.ok")) {
-      if ((it = upvitem(R, JIT_ST_tr_upok, v)) < 0) return 0;
-      R->items[it].x0 = w;
-    }
+        !luaJ_mutated("t2.tabup.ok") &&
+        !exititem(R, upvitem(R, JIT_ST_tr_upok, v), w)) return 0;
     if (op == OP_CALL && !builtinci(R, pc, w)) return 0;
     if ((it = newitem(R, st)) < 0) return 0;
     R->items[it].t1pc = pc;
@@ -1796,7 +1796,7 @@ static int memop (TR *R, int pc) {
   if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK))) R->cur[v] = ST_OK;
   for (s = lo; s < hi && s < R->nr; s++) R->cur[s] = 0;
   if (op == OP_SETUPVAL) forgetupv(R);
-  if (op == OP_FORPREP)  /* (the copy: integer loops only) */
+  if (ints)
     R->cur[a] = R->cur[a + 1] = R->cur[a + 2] = TY_INT;
   return t1edges(R, pc, it, w, 0);
 }
@@ -1829,10 +1829,9 @@ static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
   if (op == OP_DIV || op == OP_DIVK) rt = TY_FLT;
   else rt = (b->ty == TY_INT && c->ty == TY_INT) ? TY_INT : TY_FLT;
   if ((op == OP_MOD || op == OP_IDIV) && R->mode == M_EMIT) {
-    int s = iopnd(R, c), it;
-    if (s < 0) return 0;
-    if ((it = newitem(R, stidx("t2_idivchk_%d", s))) < 0) return 0;
-    { Ref x = newexit(R, EX_T1, pc, 0, 0, 0); R->items[it].x0 = x; }
+    int s = iopnd(R, c);
+    if (s < 0 || !exititem(R, newitem(R, stidx("t2_idivchk_%d", s)),
+                           newexit(R, EX_T1, pc, 0, 0, 0))) return 0;
   }
   if (!def(R, a, rt, &d)) return 0;
   if (R->mode == M_EMIT) {
@@ -2204,8 +2203,7 @@ static int lowgetupval (TR *R, int pc) {
     if (R->mode == M_EMIT) {
       w = newslow(R, pc, d >= 0);
       it = (d >= 0) ? loaditem(R, v, ty, 0, d) : upvitem(R, JIT_ST_tr_upok, v);
-      if (it < 0) return 0;
-      R->items[it].x0 = w;
+      if (!exititem(R, it, w)) return 0;
     }
   }
   return lowmove(R, pc, a, v);
@@ -2216,25 +2214,18 @@ static int lowgetupval (TR *R, int pc) {
 static int lowgetupval_c (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), f = CT(R, pc)->off - 1, it, d = 0;
-  Ref w = ref(K_NEXT, 0);
+  Ref w;
   int ty = desttype(R, pc, a);
   if (ty == TY_TAB) ty = 0;
   if ((f = memof(R, f)) < 0 || !killcopies(R, a)) return 0;
-  if (R->mode == M_EMIT) {
-    w = newslow(R, pc, 0);
-    if ((it = newitem(R, JIT_ST_t2_upvok_c)) < 0) return 0;
-    R->items[it].rb = (uint32_t)f * sizeof(StackValue);
-    R->items[it].a = (uint32_t)GETARG_B(i);
-    R->items[it].x0 = w;
-  }
+  w = newslow(R, pc, 0);
   if (ty != 0 && !def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
     it = ty == 0 ? slotitem(R, JIT_ST_t2_upm_c, a)
                  : newitem(R, stidx("t2_up%c_c_%d", TYC(ty), d));
-    if (it < 0) return 0;
+    if (!exititem(R, it, w)) return 0;
     R->items[it].rb = (uint32_t)f * sizeof(StackValue);
     R->items[it].a = (uint32_t)GETARG_B(i);
-    R->items[it].x0 = w;
     if (ty != 0 && !stdef(R, a, ty, d)) return 0;
   }
   if (ty == 0) R->cur[a] = 0;
@@ -2309,7 +2300,7 @@ static int lowsetupval (TR *R, int pc) {
 static int lowforloop (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), h = tgt(R, pc, JIT_HOLE_TARGET);
   int ty = TYPE(R->cur[a + 1]), it = -1, d;
-  Ref rb, x;
+  Ref rb;
   Opnd c, v;
   if (ty == TY_UNK) ty = peek(R, a + 1);
   if (ty != TY_INT) return memop(R, pc);
@@ -2330,26 +2321,16 @@ static int lowforloop (TR *R, int pc) {
       if (R->mode == M_EMIT && (!iload(R, d, &c) || !iload(R, di, &v))) return 0;
       if (!branch(R, h, 0, &rb)) return 0;
       if (R->mode == M_EMIT) {
-        x = newexit(R, EX_INTERP, h, 0, 0, 0);
-        if ((it = slotitem(R, stidx("t2_forloop_%d_%d", d, di), a)) < 0) return 0;
+        it = slotitem(R, stidx("t2_forloop_%d_%d", d, di), a);
+        if (!exititem(R, it, newexit(R, EX_INTERP, h, 0, 0, 0))) return 0;
         R->items[it].rb = (uint32_t)(a + 1) * sizeof(StackValue);
-        R->items[it].target = rb; R->items[it].x0 = x;
+        R->items[it].target = rb;
         R->items[it].cont = ref(K_ITEM, it + 1);
       }
       return fall(R, pc + 1);
     }
-    /* no registers for them: in memory, typed, as tier 1 */
-    if (!flush1(R, a) || !flush1(R, a + 2)) return 0;
-    x = newslow(R, pc, 0);
-    if ((it = t1item(R, stidx("tm_FORLOOP"), pc, x)) < 0) return 0;
-    R->cur[a] = R->cur[a + 2] = TY_INT;
-    x = newexit(R, EX_INTERP, h, 0, 0, 0);
-    if (!branch(R, h, 0, &rb)) return 0;
-    R->items[it].target = rb; R->items[it].xt = x;
-    R->items[it].cont = ref(K_ITEM, it + 1);
-    return fall(R, pc + 1);
   }
-  return memop(R, pc);
+  return memop(R, pc);  /* (or no registers for them) */
 }
 
 static int lowmath (TR *R, int pc) {
@@ -2367,14 +2348,13 @@ static int lowmath (TR *R, int pc) {
   if (R->mode == M_EMIT) {
     w = newslow(R, pc, 0);
     if (!known) {
-      if ((it = slotitem(R, JIT_ST_t2_chkfn, k)) < 0) return 0;
+      it = slotitem(R, JIT_ST_t2_chkfn, k);
+      if (!exititem(R, it, w)) return 0;
       R->items[it].pc0 = (uint64_t)(uintptr_t)fn;
-      R->items[it].x0 = w;
     }
-    if (!builtinci(R, pc, w) || (it = newitem(R, JIT_ST_t2_room)) < 0)
-      return 0;
+    if (!builtinci(R, pc, w) ||
+        !exititem(R, it = newitem(R, JIT_ST_t2_room), w)) return 0;
     R->items[it].a = (uint32_t)((a + 2 + LUA_MINSTACK) * (int)sizeof(StackValue));
-    R->items[it].x0 = w;
   }
   rt = (m == 1) ? TY_INT : (m == 2) ? TY_FLT : b.ty;
   if (a + 2 < R->nr) R->cur[a + 2] = 0;
@@ -2382,9 +2362,8 @@ static int lowmath (TR *R, int pc) {
   if (!def(R, a, rt, &d)) return 0;
   if (R->mode == M_EMIT) {
     if (m == 1 && b.ty == TY_FLT) {
-      if (!floadf(R, 7, &b)) return 0;
-      if ((it = newitem(R, stidx("t2_ffloor_%d_7", d))) < 0) return 0;
-      R->items[it].x0 = w;
+      if (!floadf(R, 7, &b) ||
+          !exititem(R, newitem(R, stidx("t2_ffloor_%d_7", d)), w)) return 0;
     }
     else if (rt == TY_INT) {
       if (!iload(R, d, &b)) return 0;
@@ -2482,23 +2461,11 @@ static int lower (TR *R, int n) {
     }
     case P_JMP: {
       int t = tgt(R, pc, JIT_HOLE_TARGET);
+      Ref rr;
       if (t > pc) return fall(R, t);
-      {
-        Ref rr;
-        if (R->mode == M_EMIT) {  /* (in line: no jump to a stub and back) */
-          Ref p = newexit(R, EX_INTERP, t, 0, 0, 0);
-          int it = newitem(R, JIT_ST_t2_poll);
-          if (it < 0) return 0;
-          R->items[it].x0 = p;
-        }
-        if (!branch(R, t, 0, &rr)) return 0;
-        if (R->mode == M_EMIT) {
-          int it = newitem(R, JIT_ST_t2_jmp);
-          if (it < 0) return 0;
-          R->items[it].target = rr;
-        }
-        return 1;
-      }
+      if ((R->mode == M_EMIT && !poll(R, t)) ||
+          !branch(R, t, 0, &rr)) return 0;
+      return R->mode != M_EMIT || jump(R, rr);
     }
     case P_GET: return lowget(R, pc);
     case P_SET: return lowset(R, pc);
@@ -2746,9 +2713,7 @@ static int emit (TR *R) {
   }
   if (R->xn > 0) {
     R->role = 1; R->xitem = R->nitems;
-    if (!emitentry(R, R->xn)) return 0;
-    if ((it = newitem(R, JIT_ST_t2_jmp)) < 0) return 0;
-    R->items[it].target = ref(K_NODE, R->xn);
+    if (!emitentry(R, R->xn) || !jump(R, ref(K_NODE, R->xn))) return 0;
   }
   for (ns = nx = 0;;) {  /* stubs and exits */
     if (ns < R->nstubs) {
@@ -2758,24 +2723,15 @@ static int emit (TR *R) {
       useSnap(R, &b.from);
       R->pop = 0;
       if (b.pop && !popframes(R, b.pop)) return 0;
-      if (b.poll) {
-        Ref x = newexit(R, EX_INTERP, b.tpc, 0, 0, 0);
-        if ((it = newitem(R, JIT_ST_t2_poll)) < 0) return 0;
-        R->items[it].x0 = x;
-      }
+      if (b.poll && !poll(R, b.tpc)) return 0;
       if (b.node < 0) {
-        Ref x = newexit(R, EX_T1, b.tpc, 0, 0, 0);
-        if ((it = newitem(R, JIT_ST_t2_jmp)) < 0) return 0;
-        R->items[it].target = x;
+        if (!jump(R, newexit(R, EX_T1, b.tpc, 0, 0, 0))) return 0;
       }
       else {
         if (!fixup(R, b.node)) return 0;
         if (R->nitems == R->stubs[ns - 1].item)  /* nothing to do there */
           R->stubs[ns - 1].item = R->nodes[b.node].item;
-        else {
-          if ((it = newitem(R, JIT_ST_t2_jmp)) < 0) return 0;
-          R->items[it].target = ref(K_NODE, b.node);
-        }
+        else if (!jump(R, ref(K_NODE, b.node))) return 0;
       }
     }
     else if (R->weak) return fail(R, "state");

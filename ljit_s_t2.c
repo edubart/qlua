@@ -394,20 +394,6 @@ FORLOOP_C(FORLOOP_CX, 4, 0,1,2,3)
 #undef T2_STENCIL
 #define T2_STENCIL(name)	JIT_PN uintptr_t jit_st_##name (T2_PARAMS)
 
-/* upvalue B of the inlined callee, the Lua closure in slot RB */
-#define T2_UPVC	(clLvalue(JIT_vRB)->upvals[JIT_U32(B)]->v.p)
-T2_STENCIL(t2_upm_c) { setobj2s(L, JIT_RA, T2_UPVC); T2_NEXT(); }
-#define UPC_D(t,R,d,fld,tag)  \
-T2_STENCIL(t2_up##t##_c_##d) {  \
-  TValue *v_ = T2_UPVC;  \
-  if (jit_unlikely(rawtt(v_) != (tag)) && !JIT_MUTATED("t2.upval.tag")) T2_GOTO(X0);  \
-  R(d) = v_->value_.fld; T2_NEXT(); }
-#define UPFC_D(x,d)	UPC_D(f, F, d, n, LUA_VNUMFLT)
-#define UPIC_D(x,d)	UPC_D(i, I, d, i, LUA_VNUMINT)
-
-T2_ID(UPIC_D, x)
-T2_FD(UPFC_D, x)
-
 /*
 ** Upvalue alias guards (X0).  Lua's nesting does not bound where an open
 ** upvalue points: lua_upvaluejoin can re-target one at any local of any
@@ -415,21 +401,36 @@ T2_FD(UPFC_D, x)
 ** registers.  T2_INFRAME: 'v' is in this thread's stack at or above
 ** 'base' (the running frame: no frame is above it while a region runs;
 ** a closed upvalue, or one into another thread's stack, is never there).
-**   t2_upvok_c: upvalue B of the Lua closure in slot RB does not point
-**     there (tr_upok: nor does one of the running closure).
+**   tr_upok: an upvalue of the running closure does not point there.
 */
 #define T2_INFRAME(v)	((char *)(v) >= (char *)s2v(base) +  \
                                        (JIT_MUTATED("t2.upv.base") ? 1 : 0) &&  \
                          (char *)(v) < (char *)s2v(L->stack_last.p + EXTRA_STACK))
-T2_STENCIL(t2_upvok_c) {
-  if (jit_unlikely(T2_INFRAME(T2_UPVC)) && !JIT_MUTATED("t2.upv.cframe"))
-    T2_GOTO(X0);
-  T2_NEXT(); }
 T2_STENCIL(tr_upok) {
   if (jit_unlikely(T2_INFRAME(JIT_UPVAL()->v.p)) && !JIT_MUTATED("t2.upv.ok"))
     T2_GOTO(X0);
   T2_NEXT(); }
 T2_STENCIL(tr_movup) { setobj(L, JIT_vRA, JIT_UPVAL()->v.p); T2_NEXT(); }
+
+/* upvalue B of the inlined callee, the Lua closure in slot RB */
+#define T2_UPVC	(clLvalue(JIT_vRB)->upvals[JIT_U32(B)]->v.p)
+#define T2_UPVOK(v)  \
+  if (jit_unlikely(T2_INFRAME(v)) && !JIT_MUTATED("t2.upv.cframe")) T2_GOTO(X0);
+T2_STENCIL(t2_upm_c) {
+  TValue *v_ = T2_UPVC;
+  T2_UPVOK(v_)
+  setobj2s(L, JIT_RA, v_); T2_NEXT(); }
+#define UPC_D(t,R,d,fld,tag)  \
+T2_STENCIL(t2_up##t##_c_##d) {  \
+  TValue *v_ = T2_UPVC;  \
+  T2_UPVOK(v_)  \
+  if (jit_unlikely(rawtt(v_) != (tag)) && !JIT_MUTATED("t2.upval.tag")) T2_GOTO(X0);  \
+  R(d) = v_->value_.fld; T2_NEXT(); }
+#define UPFC_D(x,d)	UPC_D(f, F, d, n, LUA_VNUMFLT)
+#define UPIC_D(x,d)	UPC_D(i, I, d, i, LUA_VNUMINT)
+
+T2_ID(UPIC_D, x)
+T2_FD(UPFC_D, x)
 
 /*
 ** Builtins.  t2_chkfn: the light C function in slot RA is the one at PC0.
