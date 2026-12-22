@@ -1326,6 +1326,19 @@ static int killslots (TR *R, int lo, int hi) {
   return 1;
 }
 
+/* slot 'a' gets the value of 'b' (or of an upvalue): a pending copy.  All
+   copies are made here, for the order matters: where 'b' has its value is
+   looked up now, not before other slots were killed; it may be in 'a'
+   already; and what was a copy of 'a' must get its value first */
+static int copyslot (TR *R, int a, int b) {
+  b = srcof(R, b);
+  if (a == b) return 1;
+  if (!killcopies(R, a)) return 0;
+  R->cur[a] = (State)COPYOF(b);
+  R->facts[a] = R->facts[b];
+  return 1;
+}
+
 /* a store into an upvalue may change any other (two may be one variable) */
 static void forgetupv (TR *R) {
   Facts f = 0;
@@ -2106,14 +2119,8 @@ static int compare (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
 /* R[a] := R[b] ('b' may be an upvalue): done when one of them changes or
    the slot is needed */
 static int lowmove (TR *R, int pc, int a, int b) {
-  b = srcof(R, b);
-  if (a != b) {
-    if (!killcopies(R, a)) return 0;
-    R->cur[a] = (State)COPYOF(b);
-    if (R->mode == M_MARK && (R->cur[b] & ST_REG))
-      R->gain += R->w;
-  }
-  return fall(R, tgt(R, pc, JIT_HOLE_CONT));
+  if (R->mode == M_MARK && srcof(R, b) != a && inreg(R, b)) R->gain += R->w;
+  return copyslot(R, a, b) && fall(R, tgt(R, pc, JIT_HOLE_CONT));
 }
 
 /* item with tier-1 value holes of 'pc' and the slow path 'w' */
@@ -2392,14 +2399,14 @@ static int room (TR *R, int mut);
 static int lowmm (TR *R, int pc) {
   Instruction i = R->code[pc];
   Ctx *c = &R->ctx[R->inl[pc]];
-  int a = GETARG_A(i), f = c->off - 1, s = srcof(R, GETARG_B(i)), m;
+  int a = GETARG_A(i), b = GETARG_B(i), f = c->off - 1, s, m;
   const TValue *key = &KT(R, pc)[GETARG_C(i)];
   if (R->mode == M_MARK) R->gain += 6 * R->w;
   if (!R->cur[ROOM(R)] && !room(R, luaJ_mutated("t2.call.valid"))) return 0;
-  if ((m = memof(R, GETARG_B(i))) < 0) return 0;
-  if (!killslots(R, f, f + 3)) return 0;
-  if (!luaJ_mutated("t2.mm.frame"))
-    s = srcof(R, GETARG_B(i));  /* (it may have been in the frame's slots) */
+  /* first (the object may be in one of them: a dead frame was there) */
+  if (!luaJ_mutated("t2.mm.frame") && !killslots(R, f, f + 3)) return 0;
+  if ((m = memof(R, b)) < 0) return 0;
+  s = srcof(R, b);
   if (R->mode == M_EMIT) {
     int it = slotitem(R, JIT_ST_tr_mmindex, f);
     if (!exititem(R, it, newexit(R, EX_GUARD, pc, pc, a, 3))) return 0;
@@ -2410,11 +2417,8 @@ static int lowmm (TR *R, int pc) {
   }
   if (s < R->nr && R->cur[s] == 0) R->cur[s] = TY_TAB;
   R->cur[f] = R->cur[f + 2] = 0; R->facts[f] = R->facts[f + 2] = 0;
-  R->cur[f + 1] = (State)COPYOF(s); R->facts[f + 1] = R->facts[s];
-  if (GET_OPCODE(i) == OP_SELF && a + 1 != s) {
-    if (!killcopies(R, a + 1)) return 0;
-    R->cur[a + 1] = (State)COPYOF(s); R->facts[a + 1] = R->facts[s];
-  }
+  if (!copyslot(R, f + 1, b) ||
+      (GET_OPCODE(i) == OP_SELF && !copyslot(R, a + 1, b))) return 0;
   return fall(R, c->start);
 }
 
@@ -2422,19 +2426,15 @@ static int lowmm (TR *R, int pc) {
 static int lowret (TR *R, int pc, int a, int b) {
   Ctx *c = CT(R, pc);
   int q = c->callpc;
-  b = srcof(R, b);
   if (!c->mm || GET_OPCODE(R->code[q]) != OP_SELF) return lowmove(R, pc, a, b);
-  if (!killcopies(R, a)) return 0;
-  R->cur[a] = (State)COPYOF(b); R->facts[a] = R->facts[b];
-  return foundmethod(R, q) && fall(R, R->retto[pc]);
+  return copyslot(R, a, b) && foundmethod(R, q) && fall(R, R->retto[pc]);
 }
 
 static int lowself (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), b = srcof(R, GETARG_B(i)), m;
-  Facts f;
+  int a = GETARG_A(i), b = GETARG_B(i), m;
   const LClosure *cl = methodof(R, pc, &m);
-  if (cl == NULL || !hasfact(R, b, m)) {
+  if (cl == NULL || !hasfact(R, srcof(R, b), m)) {
     if (R->inl[pc] == 0) return memop(R, pc);
     if (R->mode == M_EMIT && !luaJ_mutated("t2.mm.route") &&
         R->nodes[R->nodes[R->n].succ[0]].pc == pc + 1)
@@ -2443,21 +2443,15 @@ static int lowself (TR *R, int pc) {
     return lowmm(R, pc);
   }
   if (R->mode == M_MARK) R->gain += 2 * R->w;
-  f = R->facts[b];
-  if (a + 1 != b) {
-    if (!killcopies(R, a + 1)) return 0;
-    R->cur[a + 1] = (State)COPYOF(b);
-  }
-  if (!killcopies(R, a)) return 0;
+  if (!copyslot(R, a + 1, b) || !defmem(R, a)) return 0;
   if (R->mode == M_EMIT) {
     int it = slotitem(R, JIT_ST_tr_setcl, a);
     if (it < 0) return 0;
     R->items[it].pc1 = (uint64_t)(uintptr_t)cl;
   }
-  R->cur[a] = 0;
   R->selff = FACT(layoutof(R, 0, cl->p, 0));
   if (R->inl[pc] && !luaJ_mutated("t2.method.slot"))  /* (else 'factsafter') */
-    { R->facts[a + 1] = f; R->facts[a] = R->selff; }
+    R->facts[a] = R->selff;
   return fall(R, pc + 1);
 }
 
@@ -2546,7 +2540,7 @@ static int lowgetupval_c (TR *R, int pc) {
   Ref w;
   int ty = desttype(R, pc, a);
   if (ty == TY_TAB) ty = 0;
-  if ((f = memof(R, f)) < 0 || !killcopies(R, a)) return 0;
+  if (!killcopies(R, a) || (f = memof(R, f)) < 0) return 0;
   w = newslow(R, pc, 0);
   if (ty != 0 && !def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {

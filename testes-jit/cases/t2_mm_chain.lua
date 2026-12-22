@@ -2,8 +2,7 @@
 -- returns is in a register of its dead frame, which is where the frame of the
 -- '__index' function of the second call goes: 'lowmm' must look for the object
 -- after it gave the copies of these slots their values, not before.
--- (The third function: the same for an object with a known method, 'mmagain'.
--- Only the self-check of regions sees that one.)
+-- (The third function: an object with a known method, 'lowself'.)
 local P = {}
 function P.next (o, i) return o.nxt end
 function P.get (o) return o.v end
