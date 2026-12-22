@@ -90,11 +90,10 @@ local function cond()
   return nexpr(1) .. " " .. pick{"<", "<=", "==", "~=", ">", ">="} .. " " .. nexpr(1)
 end
 
--- inlining (t2inl): generated leaf functions, called from the loops through
+-- inlining: generated leaf functions, called from the loops through
 -- upvalues (L1..L5, reassigned by the driver) and through a local 'cf' of
 -- the loop function (closures at several nesting depths, maybe reassigned
--- in the loop).  Pure shapes are inlined; impure ones (each kind of
--- reason) reject the loop.  Arguments come from AV, whose element types
+-- in the loop).  Arguments come from AV, whose element types
 -- change after a few iterations (int, float, string, a table with
 -- arithmetic metamethods), so that guards fail inside inlined bodies.
 local LEAF = {}      -- {name, np, nr}

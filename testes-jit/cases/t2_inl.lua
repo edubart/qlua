@@ -1,4 +1,4 @@
--- tier 2 (t2inl): pure Lua callees inlined into loop regions.  The body
+-- tier 2: pure Lua callees inlined into loop regions.  The body
 -- of a call to a closure of a pure Proto (fixed parameters, no stores,
 -- no parameter writes, no loops) is spliced into the region under a
 -- Proto guard; any exit inside it restarts at the CALL, where tier 1

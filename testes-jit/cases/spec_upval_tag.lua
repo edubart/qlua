@@ -1,4 +1,4 @@
--- Tier-2 typed upvalue loads (t2_upi_*/t2_upf_*, mutant t2.upval.tag):
+-- Tier-2 typed upvalue loads (an inlined callee's: mutant t2.upval.tag, the loop's own: t2.upv.itag, t2.upv.ftag):
 -- a numeric loop reads upvalues whose types change between calls (int,
 -- float, string, nil), so a region compiled with one type must deopt
 -- on the next; every result of every call is printed.  Also tail calls

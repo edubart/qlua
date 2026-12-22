@@ -207,7 +207,8 @@ IOPM(shr) IOPM(mod) IOPM(idiv)
 /* divisor 0 or -1: deopt (the generic code raises or special-cases) */
 #define IDIVCHK_S(x,s)  \
 T2_STENCIL(idivchk_##s) {  \
-  if (jit_unlikely(l_castS2U(I(s)) + 1u <= 1u)) T2_GOTO(X0);  \
+  if (jit_unlikely(l_castS2U(I(s)) + 1u <= 1u) &&  \
+      !JIT_MUTATED("t2.idiv.zero")) T2_GOTO(X0);  \
   T2_NEXT(); }
 
 T2_ID(IDIVCHK_S, x)
@@ -319,7 +320,7 @@ T2_ID(LDI_D, x)
 T2_STENCIL(ldn_7) {
   TValue *v_ = JIT_vRA;
   if (jit_likely(ttisfloat(v_))) { F(7) = fltvalue(v_); T2_NEXT(); }
-  if (jit_unlikely(!ttisinteger(v_))) T2_GOTO(X0);
+  if (jit_unlikely(!ttisinteger(v_)) && !JIT_MUTATED("t2.ldn.tag")) T2_GOTO(X0);
   F(7) = cast_num(ivalue(v_)); T2_NEXT();
 }
 
@@ -341,7 +342,7 @@ T2_STENCIL(chkf) { if (jit_unlikely(!ttisfloat(JIT_vRA)) && !JIT_MUTATED("t2.ent
 /* back-edge trap poll (I5): with hooks, leave through X0 (write-back,
    then the interpreter at the loop head) */
 T2_STENCIL(poll) {
-  if (jit_unlikely(JIT_ISNZ(ci->u.l.trap))) {
+  if (jit_unlikely(JIT_ISNZ(ci->u.l.trap)) && !JIT_MUTATED("t2.jmp.poll")) {
     if (jit_likely(L->hookmask == 0)) ci->u.l.trap = 0;
     else T2_GOTO(X0);
   }
@@ -364,7 +365,8 @@ T2_STENCIL(count) {
 #define FORLOOP_CX(x,c,i)  \
 T2_STENCIL(forloop_##c##_##i) {  \
   I(i) = intop(+, I(i), ivalue(JIT_vRB));  \
-  if (jit_unlikely(JIT_ISNZ(ci->u.l.trap))) goto trap;  \
+  if (jit_unlikely(JIT_ISNZ(ci->u.l.trap)) &&  \
+      !JIT_MUTATED("t2.for.poll")) goto trap;  \
  count:  \
   JIT_DECJNZ(I(c), loop);  \
   I(i) = intop(-, I(i), ivalue(JIT_vRB));  \
@@ -403,15 +405,17 @@ FORLOOP_C(FORLOOP_CX, 4, 0,1,2,3)
 /* h = array table in 'tv' with key 'k' in its array part, else X0 */
 #define T2_ARR(tv,k,h,u)  \
   Table *h; lua_Unsigned u;  \
-  if (jit_unlikely(!ttistable(tv))) T2_GOTO(X0);  \
+  if (jit_unlikely(!ttistable(tv)) && !JIT_MUTATED("t2.arr.table"))  \
+    T2_GOTO(X0);  \
   h = hvalue(tv); u = l_castS2U(k) - 1u;  \
-  if (jit_unlikely(u >= h->asize)) T2_GOTO(X0);
+  if (jit_unlikely(u >= h->asize) && !JIT_MUTATED("t2.arr.bound")) T2_GOTO(X0);
 
 /* typed loads: Rd = t[k] when its tag is the expected one */
 #define AGET(nm,REG,tagv,fld,KEY,ks,d)  \
 T2_STENCIL(nm##_##d##_##ks) {  \
   T2_ARR(JIT_vRB, KEY, h_, u_)  \
-  if (jit_unlikely(*getArrTag(h_, u_) != (tagv))) T2_GOTO(X0);  \
+  if (jit_unlikely(*getArrTag(h_, u_) != (tagv)) &&  \
+      !JIT_MUTATED("t2.arr.tag")) T2_GOTO(X0);  \
   REG(d) = getArrVal(h_, u_)->fld; T2_NEXT(); }
 
 #define AGETI_DK(x,d,k)	AGET(t2_ageti, I, LUA_VNUMINT, i, I(k), k, d)
@@ -430,7 +434,8 @@ AGETF_D(x, 7)  /* (through the scratch register) */
   T2_ARR(JIT_vRA, KEY, h, u)  \
   tag = getArrTag(h, u);  \
   if (jit_unlikely(!(checknoTM(h->metatable, TM_NEWINDEX) ||  \
-                     !tagisempty(*tag)))) T2_GOTO(X0);
+                     !tagisempty(*tag))) &&  \
+      !JIT_MUTATED("t2.arr.newindex")) T2_GOTO(X0);
 
 #define ASET(nm,REG,tagv,fld,KEY,ks,v)  \
 T2_STENCIL(nm##_##v##_##ks) {  \
@@ -478,7 +483,8 @@ T2_FD(UPFC_D, x)
                                        (JIT_MUTATED("t2.upv.base") ? 1 : 0) &&  \
                          (char *)(v) < (char *)s2v(L->stack_last.p + EXTRA_STACK))
 T2_STENCIL(t2_upvok_c) {
-  if (jit_unlikely(T2_INFRAME(T2_UPVC))) T2_GOTO(X0);
+  if (jit_unlikely(T2_INFRAME(T2_UPVC)) && !JIT_MUTATED("t2.upv.cframe"))
+    T2_GOTO(X0);
   T2_NEXT(); }
 /*
 ** Builtins.  t2_chkfn: the light C function in slot RA is the one at PC0.
@@ -489,7 +495,8 @@ T2_STENCIL(t2_upvok_c) {
 */
 #define T2_ISFN(v,f)	(ttislcf(v) && (uintptr_t)fvalue(v) == (uintptr_t)(f))
 T2_STENCIL(t2_chkfn) {
-  if (jit_unlikely(!T2_ISFN(JIT_vRA, JIT_U64(PC0)))) T2_GOTO(X0);
+  if (jit_unlikely(!T2_ISFN(JIT_vRA, JIT_U64(PC0))) &&
+      !JIT_MUTATED("t2.bi.fn")) T2_GOTO(X0);
   T2_NEXT(); }
 T2_STENCIL(t2_room) {
   if (jit_unlikely(ci->next == NULL) && !JIT_MUTATED("t2.bi.ci")) T2_GOTO(X0);
@@ -572,21 +579,24 @@ JIT_STENCIL(tr_pop) {
 #define TR_CHKCALL(d,NOCI)  \
 JIT_STENCIL(tr_chkcall_##d) {  \
   const TValue *f = JIT_vRA;  \
-  if (jit_unlikely(*(void *const *)JIT_U64(PC1) == NULL)) JIT_GOTO(X1);  \
+  if (jit_unlikely(*(void *const *)JIT_U64(PC1) == NULL) &&  \
+      !JIT_MUTATED("t2.call.valid")) JIT_GOTO(X1);  \
   if (jit_unlikely(!ttisLclosure(f) ||  \
-                   (uint64_t)(uintptr_t)clLvalue(f)->p != JIT_U64(PC0)))  \
-    JIT_GOTO(X0);  \
-  if (jit_unlikely(NOCI)) JIT_GOTO(X1);  \
+                   (uint64_t)(uintptr_t)clLvalue(f)->p != JIT_U64(PC0)) &&  \
+      !JIT_MUTATED("t2.call.proto")) JIT_GOTO(X0);  \
+  if (jit_unlikely(NOCI) && !JIT_MUTATED("t2.call.ci")) JIT_GOTO(X1);  \
   if (jit_unlikely((size_t)((char *)L->stack_last.p - (char *)base) <=  \
-                   (size_t)JIT_U32(B))) JIT_GOTO(X1);  \
+                   (size_t)JIT_U32(B)) &&  \
+      !JIT_MUTATED("t2.call.stack")) JIT_GOTO(X1);  \
   JIT_NEXT(); }
-/* the part that holds until the next bridge */
+/* the part that holds until the next bridge, at the entry (which is only
+   reached through a non-NULL 'entry') */
 #define TR_ROOMCHK(d,NOCI)  \
 JIT_STENCIL(tr_room_##d) {  \
-  if (jit_unlikely(*(void *const *)JIT_U64(PC1) == NULL)) JIT_GOTO(X1);  \
-  if (jit_unlikely(NOCI)) JIT_GOTO(X1);  \
+  if (jit_unlikely(NOCI) && !JIT_MUTATED("t2.room.ci")) JIT_GOTO(X1);  \
   if (jit_unlikely((size_t)((char *)L->stack_last.p - (char *)base) <=  \
-                   (size_t)JIT_U32(B))) JIT_GOTO(X1);  \
+                   (size_t)JIT_U32(B)) &&  \
+      !JIT_MUTATED("t2.room.stack")) JIT_GOTO(X1);  \
   JIT_NEXT(); }
 TR_ROOMCHK(1, ci->next == NULL)
 TR_ROOMCHK(2, ci->next == NULL || ci->next->next == NULL)
@@ -600,7 +610,8 @@ TR_CHKCALL(3, ci->next == NULL || ci->next->next == NULL ||  \
 JIT_STENCIL(tr_chkfn) {
   const TValue *f = JIT_vRA;
   if (jit_unlikely(!ttisLclosure(f) ||
-                   (uint64_t)(uintptr_t)clLvalue(f)->p != JIT_U64(PC0)))
+                   (uint64_t)(uintptr_t)clLvalue(f)->p != JIT_U64(PC0)) &&
+      !JIT_MUTATED("t2.call.fn"))
     JIT_GOTO(X0);
   JIT_NEXT();
 }
@@ -609,12 +620,14 @@ JIT_STENCIL(tr_chkfn) {
 JIT_STENCIL(tr_chkfnu) {
   const TValue *f = JIT_UPVAL()->v.p;
   if (jit_unlikely(!ttisLclosure(f) ||
-                   (uint64_t)(uintptr_t)clLvalue(f)->p != JIT_U64(PC0)))
+                   (uint64_t)(uintptr_t)clLvalue(f)->p != JIT_U64(PC0)) &&
+      !JIT_MUTATED("t2.call.fnu"))
     JIT_GOTO(X0);
   JIT_NEXT();
 }
 JIT_STENCIL(tr_upok) {
-  if (jit_unlikely(T2_INFRAME(JIT_UPVAL()->v.p))) JIT_GOTO(X0);
+  if (jit_unlikely(T2_INFRAME(JIT_UPVAL()->v.p)) && !JIT_MUTATED("t2.upv.ok"))
+    JIT_GOTO(X0);
   JIT_NEXT();
 }
 JIT_STENCIL(tr_movup) {

@@ -1,4 +1,4 @@
--- tier 2 (t2inl): a region that inlined a Proto dies when that Proto is
+-- tier 2: a region that inlined a Proto dies when that Proto is
 -- freed: another Proto allocated at the same address must not pass its
 -- Proto guard.  Each round compiles a fresh loop around a fresh callee,
 -- drops the callee, collects, loads a different callee (likely at the

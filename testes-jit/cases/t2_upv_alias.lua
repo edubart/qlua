@@ -4,8 +4,8 @@
 -- re-target an open upvalue at any live local, including a local of the
 -- loop that the region keeps in a register (its stack slot stale).  The
 -- region checks it at run time: the loop closure's own upvalues at the
--- entry (point t2.upv.alias), an inlined callee's at its CALL (point
--- t2.inl.upv.alias).  Shapes: the loop's own upvalue read as a value, as
+-- first read (points t2.upv.ok, t2.upv.frameget), an inlined callee's at
+-- each (point t2.upv.cframe).  Shapes: the loop's own upvalue read as a value, as
 -- an inlined callee (hoisted Proto guard), as a builtin (hoisted
 -- identity guard); an inlined callee's upvalue, not nested in the loop
 -- or a direct child re-joined to another local.  Every value is printed.
@@ -245,3 +245,37 @@ local function outer(n)
   return a, co(), x
 end
 for r = 1, 3 do print("cothread", r, outer(50)) end
+
+-- (12) an inlined callee's upvalue joined to slot 0 of the loop's frame
+-- (the lower bound of its check, point t2.upv.base), which the loop keeps in
+-- a register
+local Z0 = 1
+local function getz(y) return Z0 + y end
+local function slot0(x, n)
+  local function cap() return x end
+  dbg.upvaluejoin(getz, 1, cap, 1)
+  local s = 0
+  for i = 1, n do
+    x = x + 3
+    s = s + getz(i)
+  end
+  return s, x
+end
+for r = 1, 3 do print("slot0", r, slot0(0, 60)) end
+
+-- (13) the loop's own upvalue, joined to its local x, written: x must have
+-- the value when the loop reads it (point t2.upv.frameset)
+local W = 0
+local wjoin
+wjoin = function(n, joinit, k)
+  local x, s = k, k - k
+  local function cap() return x end
+  if joinit then dbg.upvaluejoin(wjoin, upidx(wjoin, "W"), cap, 1) end
+  for i = 1, n do
+    W = s + k
+    s = s + x
+    x = x + k
+  end
+  return s, x
+end
+for r = 1, 5 do print("wjoin", r, wjoin(30, r == 3, r % 2 == 0 and 1 or 0.5)) end

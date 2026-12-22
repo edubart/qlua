@@ -237,7 +237,6 @@ typedef struct TR {
   int *vers;                      /* [nb] node or -1 */
   TNode *nodes; int nnodes, maxnodes;
   unsigned char *tmpw;            /* [ns] ('merge') */
-  int remark;                     /* MARK found a state to weaken */
   int mode, n, pc;                /* current node and its pc */
   State *cur;                     /* [ns] */
   signed char *creg;              /* [ns] register of cur (EMIT) */
@@ -908,7 +907,7 @@ static Ref newexit (TR *R, int kind, int tpc, int gpc, int slot, int hoist) {
       if ((v & ST_COPY) && (x->s.st[SRC(v)] != R->cur[SRC(v)] ||
                             x->s.reg[SRC(v)] != R->creg[SRC(v)])) break;
     }
-    if (s == R->ns) return ref(K_EXIT, i);
+    if (s == R->ns || luaJ_mutated("t2.exit.share")) return ref(K_EXIT, i);
   }
   if (R->nexits >= R->maxexits) {
     int k = R->maxexits ? 2 * R->maxexits : 128;
@@ -1029,7 +1028,10 @@ static int meet (TR *R, TNode *N, int k, int v, int o, int w,
       (v == ST_NUM || o == ST_NUM || TYPE(v) != TYPE(o))) {
     *forced = 1; return ST_NUM;
   }
-  if (TYPE(v) && TYPE(o) && TYPE(v) != TYPE(o)) { *forced = 1; return 0; }
+  if (TYPE(v) && TYPE(o) && TYPE(v) != TYPE(o)) {
+    *forced = 1;
+    return luaJ_mutated("t2.meet.type") ? o : 0;
+  }
   if ((v & ST_REG) && (o & ST_REG)) return o | v;
   if ((v | o) & ST_REG) {
     int rg = (v & ST_REG) ? v : o, mm = (v & ST_REG) ? o : v;
@@ -1170,6 +1172,8 @@ static int endcopy (TR *R, int k) {
    is the source of the others from now on */
 static int killcopies (TR *R, int b) {
   int k;
+  if (b < R->nr ? luaJ_mutated("t2.copy.kill") : luaJ_mutated("t2.copy.killup"))
+    return 1;
   for (k = 0; k < R->nr; k++) {
     int v = R->cur[k], f, j, c;
     if (!(v & ST_COPY) || (b < R->nr ? SRC(v) != b : SRC(v) < b)) continue;
@@ -1205,10 +1209,22 @@ static int killcopies (TR *R, int b) {
   return 1;
 }
 
+/* nothing is known of 'a' any more ('mut': but for a function) */
+static void forget (TR *R, int a, int mut) {
+  if (!(mut && (R->cur[a] & ST_FUN))) R->cur[a] = 0;
+}
+
+/* a store into an upvalue may change any other (two may be one variable) */
+static void forgetupv (TR *R) {
+  int s;
+  if (luaJ_mutated("t2.upv.store")) return;
+  for (s = R->nr; s < ROOM(R); s++) R->cur[s] = 0;
+}
+
 /* slot 'a' gets any value, in memory */
 static int defmem (TR *R, int a) {
   if (!killcopies(R, a)) return 0;
-  R->cur[a] = 0;
+  forget(R, a, luaJ_mutated("t2.fun.store"));
   return 1;
 }
 
@@ -1251,7 +1267,8 @@ static int fixup (TR *R, int m) {
       }
       R->cur[s] = (State)t; continue;
     }
-    if ((t & (ST_COPY | ST_FUN)) || s == ROOM(R)) {  /* (see 'edgenode') */
+    if ((t & (ST_COPY | ST_FUN)) || s == ROOM(R)) {  /* (MARK took another
+                                          route than ANALYZE; not seen yet) */
       if (f != t) return fail(R, "state");
       continue;
     }
@@ -1319,10 +1336,6 @@ static int edgenode (TR *R, int tpc) {
     if (!R->nodes[m].reach) R->nodes[m].reach = 1;
     for (s = 0; s < R->ns; s++) {
       int c = R->cur[s];
-      if (((d[s] & (ST_COPY | ST_FUN)) || s == ROOM(R)) && d[s] != c &&
-          !SAMECOPY(d[s], c) &&
-          !(d[s] == 0 || (d[s] == FUNOF(FN_ANY) && s >= R->nr)))
-        R->remark = 1;  /* (another route than the last one of ANALYZE) */
       if (edgereg(R, c, d[s]) && c != d[s]) c = d[s];
       if (!(c & ST_REG)) continue;
       OUT(R, R->n)[s] = (State)c;  /* (union over the edges) */
@@ -1331,7 +1344,6 @@ static int edgenode (TR *R, int tpc) {
       if ((d[s] & ST_REG) && TYPE(d[s]) == TYPE(c))
         webjoin(R, WOUT(R, R->n, s), WIN(R, m, s));
     }
-    if (R->remark) merge(R, m, R->cur);
   }
   return m;
 }
@@ -1682,7 +1694,7 @@ static int rwof (TR *R, int pc, RW *rw) {
       Ctx *x = CT(R, pc);
       int top = x->off + x->p->maxstacksize;
       RD(a); if (!k) RD(c);
-      if (top < R->nr) { WR(top); RD(top); }
+      if (top < R->nr && !luaJ_mutated("t2.rw.top")) { WR(top); RD(top); }
       break;
     }
     case OP_EQ: case OP_LT: case OP_LE: RD(a); RD(b); break;
@@ -1696,6 +1708,7 @@ static int rwof (TR *R, int pc, RW *rw) {
                       push of the C function above the arguments) */
       if (b == 0) return 0;
       RD(a); rw->r[0].hi = a + b - 1; WR(a); WR(a + b); WR(a + b + 1);
+      if (luaJ_mutated("t2.rw.call")) break;
       if (a + b < R->nr) RD(a + b);  /* (some write neither: keep them) */
       if (a + b + 1 < R->nr) RD(a + b + 1);
       break;
@@ -1778,8 +1791,10 @@ static int t1edges (TR *R, int pc, int it, int w, int bridge) {
 /* after a bridge: canonical memory, nothing known */
 static int bridge (TR *R, int pc) {
   int s, it = -1;
-  for (s = 0; s < R->ns; s++) if (!flush1(R, s)) return 0;
-  memset(R->cur, 0, (size_t)R->ns * sizeof(State));
+  for (s = 0; s < R->ns && !luaJ_mutated("t2.bridge.flush"); s++)
+    if (!flush1(R, s)) return 0;
+  for (s = 0; s < R->ns; s++)
+    forget(R, s, luaJ_mutated("t2.fun.bridge") && s != ROOM(R));
   if (R->mode == M_MARK) R->bridges += R->w;
   if (R->mode == M_EMIT) {
     if (!pushframes(R, R->ctxof[pc])) return 0;
@@ -1833,9 +1848,10 @@ static int memop (TR *R, int pc) {
     R->items[it].x0 = ref(K_SLOW, w);
   }
   for (k = 0; k < rw->nw; k++)
-    for (s = rw->w[k].lo; s <= rw->w[k].hi && s < R->nr; s++) R->cur[s] = 0;
+    for (s = rw->w[k].lo; s <= rw->w[k].hi && s < R->nr; s++)
+      forget(R, s, luaJ_mutated("t2.fun.store"));
   if (GET_OPCODE(R->code[pc]) == OP_SETUPVAL)
-    for (s = R->nr; s < ROOM(R); s++) R->cur[s] = 0;
+    forgetupv(R);
   if (GET_OPCODE(R->code[pc]) == OP_FORPREP) {
     int a = GETARG_A(R->code[pc]);  /* (the copy: integer loops only) */
     R->cur[a] = R->cur[a + 1] = R->cur[a + 2] = TY_INT;
@@ -1898,7 +1914,8 @@ static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
       else if (!c->isk && c->ty == TY_FLT &&
                !c->mem && c->reg == d)
         /* (two NaNs: the result is the first operand, so no exchange) */
-        ok = (comm && (b->isk || b->ty == TY_INT)) ? fop(R, name, d, b) :
+        ok = (comm && (b->isk || b->ty == TY_INT || luaJ_mutated("t2.arith.nan")))
+             ? fop(R, name, d, b) :
              floadf(R, 7, b) && fop(R, name, 7, c) &&
              newitem(R, stidx("t2_fmov_%d_7", d)) >= 0;
       else ok = floadf(R, d, b) && fop(R, name, d, c);
@@ -2246,7 +2263,7 @@ static int lowinline (TR *R, int pc) {
 
 static int lowsetupval (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), v = R->nr + GETARG_B(i), w = -1, s, d, ty;
+  int a = GETARG_A(i), v = R->nr + GETARG_B(i), w = -1, d, ty;
   Opnd x;
   if (!inreg(R, a) || TYPE(R->cur[srcof(R, a)]) == TY_TAB)
     return memop(R, pc);
@@ -2256,7 +2273,7 @@ static int lowsetupval (TR *R, int pc) {
       ((w = newslow(R, pc, 0)) < 0 ||
        t1item(R, stidx("tm_setup%c_%d", "?if"[ty], x.reg), pc, w) < 0))
     return 0;
-  for (s = R->nr; s < ROOM(R); s++) R->cur[s] = 0;
+  forgetupv(R);
   if (WANTS(AOUT(R, pc)[v], ty)) {
     d = setreg(R, v, ty, 0);
     if (R->mode == M_EMIT && d >= 0 &&
@@ -2377,7 +2394,8 @@ static int lowmath (TR *R, int pc) {
              newitem(R, stidx(m == 2 ? "t2_fsqrt_%d" : "t2_fabs_%d", d)) < 0)
       return 0;
     if (!stdef(R, a, rt, d)) return 0;
-    if (!(m == 1 && b.ty == TY_INT) && !storeslot(R, rt, d, a + 2)) return 0;
+    if (!(m == 1 && b.ty == TY_INT) && !luaJ_mutated("t2.bi.dead") &&
+        !storeslot(R, rt, d, a + 2)) return 0;
   }
   return fall(R, pc + 1);
 }
@@ -2556,7 +2574,6 @@ static int mark (TR *R) {
   int n, k, changed;
   size_t cells = 2 * (size_t)R->nnodes * (size_t)R->ns;
   R->mode = M_MARK;
-  R->remark = 0;
   R->gain = R->bridges = R->total = 0;
   for (n = 0; n < R->nnodes; n++) {
     R->nodes[n].reach = 0;
@@ -2677,7 +2694,8 @@ static int emitslow (TR *R, Slow *w) {
   Ref g;
   w->item = R->nitems;
   useSnap(R, &w->before);
-  for (s = 0; s < R->ns; s++) if (!flush1(R, s)) return 0;
+  for (s = 0; s < R->ns && !luaJ_mutated("t2.slow.flush"); s++)
+    if (!flush1(R, s)) return 0;
   memset(R->cur, 0, (size_t)R->ns * sizeof(State));
   if (!pushframes(R, R->ctxof[pc])) return 0;
   if (!w->load) {
@@ -2717,7 +2735,8 @@ static int emitexit (TR *R, Exit *x) {
   x->item = R->nitems;
   R->pop = 0;
   useSnap(R, &x->s);
-  for (s = 0; s < R->ns; s++) if (!flush1(R, s)) return 0;
+  for (s = 0; s < R->ns && !luaJ_mutated("t2.exit.flush"); s++)
+    if (!flush1(R, s)) return 0;
   if (x->kind == EX_GUARD) {
     int gpc = x->hoist >> 2;
     Ctx *gc = CT(R, gpc);
@@ -2755,7 +2774,6 @@ static int emit (TR *R) {
     int dep, room = callroom(R, &dep);
     Ref x = newexit(R, EX_T1, R->h, 0, 0, 0);
     if ((it = newitem(R, stidx("tr_room_%d", dep))) < 0) return 0;
-    R->items[it].pc1 = (uint64_t)(uintptr_t)&R->r->entry;
     R->items[it].a = (uint32_t)(room * (int)sizeof(StackValue));
     R->items[it].x1 = x;
     R->cur[ROOM(R)] = ST_ROOM;
@@ -2868,7 +2886,8 @@ static uint64_t t1hole (TR *R, Item *it, int h) {
   if (!it->pushed && c->off > 0) {  /* 'base' is the region's */
     int m = regargs(c->p->code[pc]);
     if ((h == JIT_HOLE_RA && (m & 1)) || (h == JIT_HOLE_RB && (m & 2)) ||
-        (h == JIT_HOLE_RC && (m & 4)) || h == JIT_HOLE_FSIZE)
+        (h == JIT_HOLE_RC && (m & 4)) ||
+        (h == JIT_HOLE_FSIZE && !luaJ_mutated("t2.inl.top")))
       v += (uint64_t)c->off * sizeof(StackValue);
   }
   return v;
@@ -3248,11 +3267,7 @@ int luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   if (newnode(R, R->h, 0) < 0) goto done;
   R->nodes[0].dirty = 2;  /* all in memory, unknown */
   if (R->nctx > 1) IN(R, 0)[ROOM(R)] = ST_ROOM;
-  for (tries = 0; tries < 20; tries++) {
-    if (!analyze(R) || !mark(R)) goto done;
-    if (!R->remark) break;
-  }
-  if (R->remark) { R->why = "no fixpoint"; goto done; }
+  if (!analyze(R) || !mark(R)) goto done;
   if (R->gain == 0) { R->why = "nothing in registers"; goto done; }
   if (R->gain * 100 < R->total * TR_MINGAIN) {
     R->why = "too little in registers"; goto done;
@@ -3321,7 +3336,8 @@ void luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
     fprintf(stderr, "[jit] tier2: guard at pc %d slot %d hoist %d fails\n",
             g->pc + 1, g->slot, g->hoist);
   if (g->hoist) {
-    if (findfb_(tp, g->p, g->pc, g->slot, 1) == NULL)
+    if (findfb_(tp, g->p, g->pc, g->slot, 1) == NULL &&
+        !luaJ_mutated("t2.fb.nohoist"))
       addfb(tp, g->p, g->pc, g->slot, FB_NOHOIST);
   }
   else {
@@ -3330,7 +3346,7 @@ void luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
     TRFb *f = findfb_(tp, g->p, g->pc, g->slot, 0);
     if (ty == TY_UNK) ty = TY_ANY;
     if (f == NULL) addfb(tp, g->p, g->pc, g->slot, ty);
-    else if (f->ty != ty)  /* (else this code is older than 'f', which
+    else if (f->ty != ty || luaJ_mutated("t2.fb.shared"))  /* (else this code is older than 'f', which
                               another region of the function learned) */
       f->ty = (ty != TY_ANY && f->ty != TY_ANY) ? TY_NUM : TY_ANY;
   }

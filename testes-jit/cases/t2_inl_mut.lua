@@ -1,7 +1,7 @@
--- Tier 2 inlining (t2inl): one section per purity clause and per
--- restart/return rule, each shaped so that the loop's region compiles
--- even when the clause is suppressed (its mutation point), and runs the
--- body that would then differ from stock.  The callees' guards fail
+-- Tier 2 inlining: one section per rule of an older compiler, which ran
+-- pure callees only and restarted at the CALL when a guard failed.  Total
+-- regions (ljit_r_tr.c) have none of these rules; the shapes stay, as each
+-- goes wrong easily.  The callees' guards fail
 -- while the region runs (an upvalue's type changes between calls of the
 -- loop function, the region being entered at the first back-edge), so
 -- that the restart at the CALL happens from the region, not tier 1.
@@ -16,7 +16,7 @@ local function S(...)
   return table.concat(t, ",")
 end
 
--- t2.inl.pure.nparams: a parameter with no argument is nil in stock; the
+-- nparams: a parameter with no argument is nil in stock; the
 -- spliced body would read the stale slot above the argument (here a
 -- temporary of the expression just before the call)
 local function sec(x, y) return y end
@@ -31,7 +31,7 @@ local function nparams(n)
   return s, c
 end
 
--- t2.inl.pure.nres: the second result of a one-result callee is nil in
+-- nres: the second result of a one-result callee is nil in
 -- stock; the spliced body leaves the argument there
 local function one(x) return x * 2 end
 local function nres(n)
@@ -50,7 +50,7 @@ end
 -- table comes from an upvalue: T3, T4 and T hold integers but for one
 -- element, whose read fails its guard inside the region)
 
--- t2.inl.pure.param: the callee writes its parameter, then a read fails
+-- param: the callee writes its parameter, then a read fails
 -- its guard (T3[8], a float): a restart would pass the written value to
 -- the real call
 local T3 = {1, 2, 3, 4, 5, 6, 7, 0.5, 9, 10, 11, 12}
@@ -61,7 +61,7 @@ local function param(n)
   return s
 end
 
--- t2.inl.pure.set: the callee stores, then a read fails its guard
+-- set: the callee stores, then a read fails its guard
 -- (T4[7]): a restart would store twice
 local T4
 local function st(t, i) t[1] = t[1] + 1; return i + t[i + 1] end
@@ -72,7 +72,7 @@ local function set(n)
   return s, T4[1]
 end
 
--- t2.inl.restart and t2.inl.ret: the body's array read fails its guard
+-- restart and ret: the body's array read fails its guard
 -- at T[5] (a table with __mul) inside the region, after inlined calls
 -- for T[2] to T[4]; the real call after the restart shows the callee's
 -- frame to the metamethod (debug.getlocal of its temporaries).  The slots the call has not

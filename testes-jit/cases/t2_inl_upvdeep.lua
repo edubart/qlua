@@ -1,10 +1,10 @@
--- tier 2 (t2inl): the upvalue alias check of an inlined callee.  A callee
+-- tier 2: the upvalue alias check of an inlined callee.  A callee
 -- reading, through an open upvalue, a local of the loop's own frame that
 -- the region keeps in a register must not be inlined.  The search for the
 -- chain of upvalue descriptors from the caller's Proto down to the callee
 -- gives up on deep nesting (more than 7 levels) and on large Proto trees
 -- (more than 4096 nested Protos); giving up must mean "may alias", not
--- "not nested".  Also the plain case (point t2.inl.upv).  Every value is
+-- "not nested".  Also the plain case.  Every value is
 -- printed; run by diff.sh and stockdiff.sh
 local function deep(n)
   local x = 0

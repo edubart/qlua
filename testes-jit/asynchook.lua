@@ -306,7 +306,7 @@ for _, sh in ipairs(SH) do
   scenario(sh[1] .. "-cr", sh[2], "cr", 0, false, false, true)
 end
 
--- a loop region with an inlined Lua callee (t2inl), compiled without
+-- a loop region with an inlined Lua callee, compiled without
 -- hooks.  An inlined body allocates nothing and calls nothing, so no
 -- 'arm' can fire inside it: the hook is set by the SETLIST before the
 -- loop, and stock observes every 'inl' call as a real call (call and
@@ -340,7 +340,7 @@ scenario("t2-inline-count", iloop, "", 3, false, true)
 -- 't2-inline-join': the hook joins the upvalue of the inlined callee 'kz'
 -- (no arguments; loop 'fj') to the loop's local x (kept in a register) at
 -- a random iteration; the sum must be the closed form for a split at that
--- iteration (the alias guard at the inlined CALL, t2.inl.upv.alias).
+-- iteration (the alias guard at the inlined CALL, t2.upv.cframe).
 -- The hook removes itself, so the loop runs compiled again.  Each part
 -- runs until enough signals hit the loop (WANT; at most 20 s of CPU).
 -- Only booleans and counts that do not depend on where the signal lands
@@ -351,7 +351,7 @@ do
   local Z = 0
   local KF = 10.0
   -- (floats: its temporaries get registers, so that only 'inlret' puts
-  -- them in their slots, point t2.inl.ret)
+  -- them in their slots)
   local function ig (y) return KF + (y * 1.0 + y * 1.0) end
   local function kz () return Z end
   local function zref () return Z end

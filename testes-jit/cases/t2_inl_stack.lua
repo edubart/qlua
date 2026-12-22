@@ -1,7 +1,8 @@
--- tier 2 (t2inl): an inlined callee runs in place of the call only when
+-- tier 2: an inlined callee runs in place of the call only when
 -- the real call would neither grow the stack ('checkstackGCp(L, fsize)'
 -- in luaD_precall) nor allocate a CallInfo ('next_ci'): the region checks
--- both at its entry (t2_roomi).  Ports of t2_bi_stack.lua with an inlined
+-- both at its entry (tr_room, points t2.room.ci and
+-- t2.room.stack).  Ports of t2_bi_stack.lua with an inlined
 -- callee whose frame is large (20 registers) as the innermost call: a
 -- loop whose first iterations make no call, so that the region (entered
 -- at the first back-edge) makes the first one.
@@ -83,3 +84,56 @@ do
   print("depth", d.n)
   collectgarbage("restart")
 end
+
+-- 4. room there at the region's entry and gone after a call in the loop: a
+-- full collection shrinks the stack, and the next call of a function with a
+-- large frame grows it again (point t2.call.stack), which 'count' shows
+collectgarbage(); collectgarbage("stop")
+local count, collect = collectgarbage, collectgarbage
+do
+  local names = {}
+  for i = 1, 120 do names[i] = "v" .. i end
+  local huge = assert(load("return function (x) local " .. table.concat(names, ",") ..
+                           " = x return x * 2 + 1 end"))()
+  local function lp (n, at)
+    local r, d = 0, 0
+    for i = 1, n do
+      if i == at then collect() end
+      local b = count("count")
+      r = r + huge(i)
+      d = d + (count("count") - b)
+    end
+    return r, d * 1024
+  end
+  local out = {}
+  for k = 1, 70 do
+    out[k] = table.concat({coroutine.wrap(lp)(12, k % 3 == 0 and 9 or 0)}, " ")
+  end
+  print("shrink", out[1], out[2], out[3], out[68], out[69], out[70])
+end
+
+-- 5. the same for the CallInfo records: a collection frees every other one
+-- of those not in use; the third of three calls deep allocates it again
+-- (point t2.call.ci)
+do
+  local function h3 (x) return x + 1 end
+  local function h2 (x) return h3(x) * 2 end
+  local function h1 (x) return h2(x) - 3 end
+  local function lp (n, at)
+    local r, d = 0, 0
+    for i = 1, n do
+      if i == at then collect() end
+      local b = count("count")
+      r = r + h1(i)
+      d = d + (count("count") - b)
+      for k = 1, 3 do r = r * 3 % 1000003 + h1(k + i) * k - (r & 7) end
+    end
+    return r, d * 1024
+  end
+  local out = {}
+  for k = 1, 70 do
+    out[k] = table.concat({coroutine.wrap(lp)(12, k % 3 == 0 and 9 or 0)}, " ")
+  end
+  print("shrinkci", out[1], out[2], out[3], out[68], out[69], out[70])
+end
+collectgarbage("restart")

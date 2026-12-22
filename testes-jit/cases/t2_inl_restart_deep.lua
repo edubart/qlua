@@ -1,7 +1,7 @@
--- tier 2 (t2inl): a restart inside an inlined body (an __index miss)
+-- tier 2: a restart inside an inlined body (an __index miss)
 -- with the caller's temporaries typed in registers in the slots the
 -- callee frame overlaps: a deep expression with non-local operands keeps
--- several of them live there (point t2.inl.restart; also t2.inl.ret).
+-- several of them live there.
 -- The real call's metamethod dumps the real callee frame and the loop
 -- frame, '(temporary)' slots included; caller-side misses after both
 -- inlined calls dump the loop frame.  Every value is printed.

@@ -1,4 +1,4 @@
--- tier 2 (t2inl): the Proto dependency (T2Dep, ljit_r_t2.c) under
+-- tier 2: the Proto dependency (T2Dep, ljit_r_t2.c) under
 -- collector pressure.  A region dies when a Proto it inlined is freed
 -- (luaJ_t2_depsfree); a region's list is unlinked when its own function
 -- is freed (freedeps).  Callers and callees are made by 'load' (a new

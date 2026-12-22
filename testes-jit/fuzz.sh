@@ -137,7 +137,7 @@ nok=$(grep -c '^OK' "$OUT/results"); nd=$(grep -c '^DISCARD' "$OUT/results")
 nu=$(grep -c '^UNSTABLE' "$OUT/results"); nt=$(wc -l < "$OUT/results")
 nf=$((nt - nok - nd - nu))
 if [ "$GENARG" = t2 ] && [ -z "$MUT" ]; then
-  echo "fuzz: $(grep -c '^OK .* inl$' "$OUT/results") of $nok ok programs ran a region with an inlined callee (t2inl stats)"
+  echo "fuzz: $(grep -c '^OK .* inl$' "$OUT/results") of $nok ok programs ran a region with an inlined callee"
 fi
 printf 'fuzz: seeds %s: %d ok, %d discarded, %d UNSTABLE, %d FAILED, %.1fs\n' "$SEEDS" "$nok" "$nd" "$nu" "$nf" \
   "$(echo "($(date +%s%N) - $T0)/10^9" | bc -l)"

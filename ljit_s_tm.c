@@ -63,13 +63,14 @@ extern JIT_PN uintptr_t tmh_XT (JIT_PARAMS) __asm__("_JIT_XT");
 /* upvalues: one that points into the running frame (lua_upvaluejoin)
    takes the bridge, which has every register in its slot */
 /* (first the usual case: an open upvalue of a function further down) */
-#define TM_INFRAME(v)	(jit_unlikely((char *)(v) >= (char *)base) &&  \
+#define TM_INFRAME(v,rw)	(jit_unlikely((char *)(v) >= (char *)base) &&  \
 	(size_t)((char *)(v) - (char *)base) <  \
-	(size_t)((char *)L->stack_last.p - (char *)base))
+	(size_t)((char *)L->stack_last.p - (char *)base) &&  \
+	!JIT_MUTATED("t2.upv.frame" rw))
 
 JIT_STENCIL(GETUPVAL) {
   TValue *v = JIT_UPVAL()->v.p;
-  if (jit_unlikely(TM_INFRAME(v))) JIT_GOTO(X0);
+  if (jit_unlikely(TM_INFRAME(v, "get"))) JIT_GOTO(X0);
   setobj2s(L, JIT_RA, v);
   JIT_NEXT();
 }
@@ -78,9 +79,10 @@ JIT_STENCIL(SETUPVAL) {
   UpVal *uv = JIT_UPVAL();
   TValue *v = uv->v.p;
   TValue *ra = JIT_vRA;
-  if (jit_unlikely(TM_INFRAME(v))) JIT_GOTO(X0);
+  if (jit_unlikely(TM_INFRAME(v, "set"))) JIT_GOTO(X0);
   setobj(L, v, ra);
-  if (iscollectable(ra) && isblack(uv) && iswhite(gcvalue(ra)))
+  if (iscollectable(ra) && isblack(uv) && iswhite(gcvalue(ra)) &&
+      !JIT_MUTATED("t2.upv.barrier"))
     JIT_GOTO(X0);  /* (stores again, with the barrier) */
   JIT_NEXT();
 }
@@ -88,22 +90,24 @@ JIT_STENCIL(SETUPVAL) {
 #define UPV_F(d)  \
 JIT_STENCIL(getupf_##d) {  \
   TValue *v = JIT_UPVAL()->v.p;  \
-  if (jit_unlikely(!ttisfloat(v))) JIT_GOTO(X0);  \
-  if (jit_unlikely(TM_INFRAME(v))) JIT_GOTO(X0);  \
+  if (jit_unlikely(!ttisfloat(v)) && !JIT_MUTATED("t2.upv.ftag"))  \
+    JIT_GOTO(X0);  \
+  if (jit_unlikely(TM_INFRAME(v, "get"))) JIT_GOTO(X0);  \
   F(d) = fltvalue(v); JIT_NEXT(); }  \
 JIT_STENCIL(setupf_##d) {  \
   TValue *v = JIT_UPVAL()->v.p;  \
-  if (jit_unlikely(TM_INFRAME(v))) JIT_GOTO(X0);  \
+  if (jit_unlikely(TM_INFRAME(v, "set"))) JIT_GOTO(X0);  \
   setfltvalue(v, F(d)); JIT_NEXT(); }
 #define UPV_I(d)  \
 JIT_STENCIL(getupi_##d) {  \
   TValue *v = JIT_UPVAL()->v.p;  \
-  if (jit_unlikely(!ttisinteger(v))) JIT_GOTO(X0);  \
-  if (jit_unlikely(TM_INFRAME(v))) JIT_GOTO(X0);  \
+  if (jit_unlikely(!ttisinteger(v)) && !JIT_MUTATED("t2.upv.itag"))  \
+    JIT_GOTO(X0);  \
+  if (jit_unlikely(TM_INFRAME(v, "get"))) JIT_GOTO(X0);  \
   I(d) = ivalue(v); JIT_NEXT(); }  \
 JIT_STENCIL(setupi_##d) {  \
   TValue *v = JIT_UPVAL()->v.p;  \
-  if (jit_unlikely(TM_INFRAME(v))) JIT_GOTO(X0);  \
+  if (jit_unlikely(TM_INFRAME(v, "set"))) JIT_GOTO(X0);  \
   setivalue(v, I(d)); JIT_NEXT(); }
 EACHF(UPV_F)
 EACHI(UPV_I)
@@ -119,8 +123,10 @@ EACHI(UPV_I)
 JIT_STENCIL(forloopm_##d) {  \
   StkId ra = JIT_RA;  \
   lua_Unsigned count;  \
-  if (jit_unlikely(!ttisinteger(s2v(ra + 1)))) JIT_GOTO(X0);  \
-  if (jit_unlikely(!ttisinteger(s2v(ra + 2)))) JIT_GOTO(X0);  \
+  if (jit_unlikely(!ttisinteger(s2v(ra + 1))) &&  \
+      !JIT_MUTATED("t2.for.step")) JIT_GOTO(X0);  \
+  if (jit_unlikely(!ttisinteger(s2v(ra + 2))) &&  \
+      !JIT_MUTATED("t2.for.idx")) JIT_GOTO(X0);  \
   count = l_castS2U(ivalue(s2v(ra)));  \
   if (jit_likely(count > 0)) {  \
     lua_Integer idx = intop(+, ivalue(s2v(ra + 2)), ivalue(s2v(ra + 1)));  \
@@ -166,7 +172,8 @@ EACHI(AGM)
 #define TABS(d)  \
 JIT_STENCIL(ldt_##d) {  \
   TValue *ra = JIT_vRA;  \
-  if (jit_unlikely(!ttistable(ra))) JIT_GOTO(X0);  \
+  if (jit_unlikely(!ttistable(ra)) && !JIT_MUTATED("t2.tab.tag"))  \
+    JIT_GOTO(X0);  \
   I(d) = (lua_Integer)(uintptr_t)gcvalue(ra); JIT_NEXT(); }  \
 JIT_STENCIL(lmt_##d) {  /* (known to be a table) */  \
   I(d) = (lua_Integer)(uintptr_t)hvalue(JIT_vRA); JIT_NEXT(); }  \
@@ -176,12 +183,14 @@ JIT_STENCIL(stt_##d) {  \
   settt_(ra, ctb(LUA_VTABLE)); JIT_NEXT(); }  \
 JIT_STENCIL(getupt_##d) {  \
   TValue *v = JIT_UPVAL()->v.p;  \
-  if (jit_unlikely(!ttistable(v))) JIT_GOTO(X0);  \
-  if (jit_unlikely(TM_INFRAME(v))) JIT_GOTO(X0);  \
+  if (jit_unlikely(!ttistable(v)) && !JIT_MUTATED("t2.upv.ttag"))  \
+    JIT_GOTO(X0);  \
+  if (jit_unlikely(TM_INFRAME(v, "get"))) JIT_GOTO(X0);  \
   I(d) = (lua_Integer)(uintptr_t)gcvalue(v); JIT_NEXT(); }
 EACHI(TABS)
 JIT_STENCIL(chkt) {
-  if (jit_unlikely(!ttistable(JIT_vRA))) JIT_GOTO(X0);
+  if (jit_unlikely(!ttistable(JIT_vRA)) && !JIT_MUTATED("t2.tab.chk"))
+    JIT_GOTO(X0);
   JIT_NEXT();
 }
 
@@ -189,10 +198,10 @@ JIT_STENCIL(chkt) {
 #define PGET(h,k,tagv,ASSIGN)  \
   Table *h_ = (h);  \
   T_ARRIDX(u_, k)  \
-  if (jit_likely(u_ < h_->asize)) {  \
+  if (jit_likely(u_ < h_->asize) || JIT_MUTATED("t2.arr.bound")) {  \
     Value *arr_ = h_->array;  \
     if (jit_likely(*(cast(lu_byte*, arr_) + sizeof(unsigned) + u_)  \
-                   == (tagv))) {  \
+                   == (tagv)) || JIT_MUTATED("t2.arr.tag")) {  \
       const Value *v = &arr_[(lua_Integer)~u_]; ASSIGN; JIT_NEXT(); }  \
   }  \
   JIT_GOTO(X0);
@@ -208,16 +217,18 @@ JIT_STENCIL(pgett_##d##_##ks##_##t) { PGET(PH(t), K, ctb(LUA_VTABLE),  \
 #define AGT(d,ks,K)  \
 JIT_STENCIL(agett_##d##_##ks) {  \
   TValue *rb = JIT_vRB;  \
-  if (jit_unlikely(!ttistable(rb))) JIT_GOTO(X0);  \
+  if (jit_unlikely(!ttistable(rb)) && !JIT_MUTATED("t2.arr.table"))  \
+    JIT_GOTO(X0);  \
   { PGET(hvalue(rb), K, ctb(LUA_VTABLE),  \
          I(d) = (lua_Integer)(uintptr_t)v->gc) } }
 
 #define PSET(t,k,tagv,ASSIGN)  \
   Table *h_ = PH(t);  \
   T_ARRIDX(u_, k)  \
-  if (jit_likely(u_ < h_->asize)) {  \
+  if (jit_likely(u_ < h_->asize) || JIT_MUTATED("t2.arr.setbound")) {  \
     Value *arr_ = h_->array;  \
-    if (jit_likely(!JIT_ISNZ(h_->metatable)) || t_arrsetok(h_, arr_, u_)) {  \
+    if (jit_likely(!JIT_ISNZ(h_->metatable)) || t_arrsetok(h_, arr_, u_) ||  \
+        JIT_MUTATED("t2.arr.newindex")) {  \
       Value *v = &arr_[(lua_Integer)~u_];  \
       *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_) = (tagv);  \
       ASSIGN; JIT_NEXT(); }  \
@@ -253,20 +264,24 @@ JIT_STENCIL(psetm_##ks##_##t) {  \
 */
 #define BK_OK(h,n)  \
   Node *n = (Node *)((char *)(h)->node + JIT_U32(B));  \
-  if (jit_likely((h)->lsizenode == JIT_U32(C)))
-#define BK_KEY(n)	(keyval(n).gc == (GCObject *)JIT_U64(PC0))
+  if (jit_likely((h)->lsizenode == JIT_U32(C)) || JIT_MUTATED("t2.bk.size"))
+#define BK_KEY(n)	(keyval(n).gc == (GCObject *)JIT_U64(PC0) ||  \
+			 JIT_MUTATED("t2.bk.key"))
+#define BK_TAG(n,tagv,rw)	(T_KVTAGS(n) == TM_KVR(tagv) ||  \
+				 JIT_MUTATED("t2.bk." rw "tag"))
+#define BK_NONNIL(n,rw)	(!ttisnil(gval(n)) || JIT_MUTATED("t2.bk." rw "nil"))
 #define BKG(d,t,nm,ASSIGN,tagv)  \
 JIT_STENCIL(nm##_##d##_##t) {  \
   Table *h = PH(t);  \
   BK_OK(h, n) {  \
-    if (jit_likely(T_KVTAGS(n) == TM_KVR(tagv)) && jit_likely(BK_KEY(n))) {  \
+    if (jit_likely(BK_TAG(n, tagv, "get")) && jit_likely(BK_KEY(n))) {  \
       const TValue *v = gval(n); ASSIGN; JIT_NEXT(); } }  \
   JIT_GOTO(X0); }
 #define BKS(d,t,nm,ASSIGN,tagv)  \
 JIT_STENCIL(nm##_##d##_##t) {  \
   Table *h = PH(t);  \
   BK_OK(h, n) {  \
-    if (jit_likely(T_KVTAGS(n) == TM_KVR(tagv)) && jit_likely(BK_KEY(n))) {  \
+    if (jit_likely(BK_TAG(n, tagv, "set")) && jit_likely(BK_KEY(n))) {  \
       TValue *v = gval(n); ASSIGN; JIT_NEXT(); } }  /* (over its own type) */  \
   JIT_GOTO(X0); }
 #define BKF(d,t)  \
@@ -281,14 +296,14 @@ JIT_STENCIL(bgetm_##t) {  \
   Table *h = PH(t);  \
   BK_OK(h, n) {  \
     if (jit_likely(BK_KEY(n)) && jit_likely(keyisshrstr(n)) &&  \
-        jit_likely(!ttisnil(gval(n)))) {  \
+        jit_likely(BK_NONNIL(n, "get"))) {  \
       setobj(L, JIT_vRA, gval(n)); JIT_NEXT(); } }  \
   JIT_GOTO(X0); }  \
 JIT_STENCIL(bsetm_##t) {  \
   Table *h = PH(t);  \
   BK_OK(h, n) {  \
     if (jit_likely(BK_KEY(n)) && jit_likely(keyisshrstr(n)) &&  \
-        jit_likely(!ttisnil(gval(n)))) {  \
+        jit_likely(BK_NONNIL(n, "set"))) {  \
       const TValue *rc = JIT_vRC; lu_byte vt = rawtt(rc);  \
       Value vv = rc->value_;  \
       gval(n)->value_ = vv; settt_(gval(n), vt);  \
