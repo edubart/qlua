@@ -18,9 +18,9 @@
 ** hoist or drop it) fixes the order without costing a move
 ** ('luaJ_numop2_', in the backend's header).
 **
-** Other targets keep llimits.h's C expressions (AArch64 'fadd' also
-** returns its first NaN operand but GCC has no reason to swap its three
-** operands; RISC-V returns the canonical NaN).
+** AArch64 'fadd' and 'fmul' also return the first of two NaNs, and GCC
+** swaps their operands too.  A backend that does not define 'luaJ_numop2_'
+** keeps llimits.h's C expressions (RISC-V returns the canonical NaN).
 */
 
 #ifndef ljit_numop_h
