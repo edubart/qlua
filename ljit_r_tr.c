@@ -239,7 +239,7 @@ typedef struct TR {
   Ctx ctx[TR_MAXCTX];
   int pop;                 /* context whose frames are pushed now */
   JitT2Ref *r; TRVer *v;
-  int last;                /* no more versions after this one */
+  int live;                /* where the frame is, if known, or -1 */
   int at, xn, xitem;       /* second entry: its pc (or -1), node, item */
   int h, e, nb;
   int nr, ns;          /* frame slots; and with the upvalues after them */
@@ -383,16 +383,6 @@ static void wrslots (TR *R, int pc, int *lo, int *hi) {
 
 static const TValue *specdef (TR *R, int pc, int depth, int *ty);
 
-/* a value of type 'ty' that 'pc' may load, is it just some number?  The last
-   version of a region, whose failures have nowhere to go, expects no load to
-   always give the same kind of number */
-static int anynum (TR *R, int pc, int ty) {
-  OpCode op = GET_OPCODE(R->code[pc]);
-  return R->last && (ty == TY_INT || ty == TY_FLT) &&
-         (op == OP_GETUPVAL || op == OP_GETI || op == OP_GETFIELD ||
-          op == OP_GETTABLE) && !luaJ_mutated("t2.ver.last");
-}
-
 /* the value slot 's' probably has when 'pc' runs, or NULL ('*ty': its
    type when only that is known) */
 static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
@@ -407,6 +397,9 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
     wrslots(R, q, &lo, &hi);
     if (s >= lo && s < hi && (s < R->nr || op == OP_SETUPVAL)) {
       const TValue *v;
+      if (op == OP_FORPREP && s == GETARG_A(R->code[q]) + 2 && R->live > q &&
+          R->live <= q + 1 + GETARG_Bx(R->code[q]) && !luaJ_mutated("t2.ver.index"))
+        return frameval(R, s);  /* (compiled in mid-loop: its index now) */
       if (op == OP_FORPREP) {  /* the loop's type: that of its start */
         v = specval(R, q, GETARG_A(R->code[q]), depth + 1, ty);
         if (*ty == TY_UNK) *ty = tagtype(v);
@@ -417,10 +410,9 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
         return specval(R, q, GETARG_B(R->code[q]), depth + 1, ty);
       if (findfb(R, q, s, 0) != NULL) {
         *ty = findfb(R, q, s, 0)->ty;  /* seen */
-        v = NULL;
+        return NULL;
       }
-      else v = specdef(R, q, depth + 1, ty);
-      if (anynum(R, q, *ty ? *ty : tagtype(v))) { *ty = TY_NUM; v = NULL; }
+      v = specdef(R, q, depth + 1, ty);
       if (v != NULL || *ty != TY_UNK) return v;
       break;
     }
@@ -497,6 +489,11 @@ static const TValue *specdef (TR *R, int pc, int depth, int *ty) {
     case OP_ADDK: case OP_SUBK: case OP_MULK: case OP_ADDI: case OP_MODK:
     case OP_IDIVK: case OP_UNM:
       t = specval(R, pc, GETARG_B(i), depth, &d);
+      if (GET_OPCODE(i) == OP_ADDI && t != NULL && ttisinteger(t)) {
+        TValue *o = &R->specbuf[depth];
+        setivalue(o, intop(+, ivalue(t), GETARG_sC(i)));
+        return o;
+      }
       if (GET_OPCODE(i) != OP_ADDI && GET_OPCODE(i) != OP_UNM && d != TY_ANY &&
           ttisfloat(&KT(R, pc)[GETARG_C(i)])) { *ty = TY_FLT; return NULL; }
       *ty = d ? d : tagtype(t);
@@ -574,7 +571,7 @@ static int guessdef (TR *R, int pc, int a) {
     if (ty == TY_UNK && v == NULL && R->ctxof[pc] == 0)
       ty = tagtype(frameval(R, a));
   }
-  return ty == TY_UNK ? TY_ANY : anynum(R, pc, ty) ? TY_NUM : ty;
+  return ty == TY_UNK ? TY_ANY : ty;
 }
 
 static int guesstab (TR *R, int pc, int s) {
@@ -3438,7 +3435,10 @@ static void freever (struct JitState *js, TRVer *v) {
 }
 
 /* a version of region 'r' to be: with the facts of the one the guard 'g'
-   is in, and what 'g' saw ('ty').  NULL: that is nothing new */
+   is in, and what 'g' saw ('ty').  Only the place that failed gets less
+   typed: one type, then any number; or any value, if it saw what it expected
+   (an item that is not in the array part).  So it fails a few times at most.
+   NULL: nothing new */
 static TRVer *newver (const TRGuard *g, int ty) {
   int n = g ? g->v->nfb : 0;
   TRVer *v = (TRVer *)calloc(1, sizeof(TRVer) + (size_t)n * sizeof(TRFb));
@@ -3452,7 +3452,11 @@ static TRVer *newver (const TRGuard *g, int ty) {
     f->p = g->p; f->pc = g->pc; f->slot = (short)g->slot; f->ty = (short)ty;
   }
   else {
-    if (f->ty != ty) ty = (ty != TY_ANY && f->ty != TY_ANY) ? TY_NUM : TY_ANY;
+    if (f->ty == ty && ty < FB_NOHOIST && !luaJ_mutated("t2.ver.any"))
+      ty = TY_ANY;
+    else if (f->ty != ty)
+      ty = (ty == TY_ANY || f->ty == TY_ANY || luaJ_mutated("t2.ver.num"))
+           ? TY_ANY : TY_NUM;
     if (f->ty == ty) { free(v); return NULL; }
     f->ty = (short)ty;
   }
@@ -3466,7 +3470,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
                        const TRGuard *g, int ty) {
   Proto *p = r->owner->p;
   TR R_, *R = &R_;
-  int pc, tries;
+  int pc, tries, first;
   unsigned char *code = NULL;
   void *to = NULL;
   size_t nb, ns;
@@ -3474,8 +3478,15 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   memset(R, 0, sizeof(*R));
   R->L = L; R->p = p; R->r = r;
   if ((R->v = newver(g, ty)) == NULL) return NULL;
-  R->at = (g != NULL && !luaJ_mutated("t2.ver.entry")) ? g->at : -1;
-  R->last = (r->nver == T2_MAXVER - 1);
+  luaJ_t2_clock(L, -1);
+  R->live = g ? g->at : -1;
+  /* is it where the region is entered from now on?  A load that gave another
+     type may do so again.  The type of a slot is a matter of this entry: the
+     new version is one more choice, entered where its check fails, unless
+     most entries end in it (and there were some) */
+  first = (g == NULL || g->at < 0 || g->off >= 0 || luaJ_mutated("t2.ver.first") ||
+           4 * (uint64_t)g->n > 3 * (uint64_t)(r->nentry - g->n0) + 16);
+  R->at = (first || luaJ_mutated("t2.ver.entry")) ? -1 : g->at;
   R->h = r->head; R->e = r->end;
   R->nr = p->maxstacksize;
   R->ns = R->nr;
@@ -3528,10 +3539,14 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   }
   if (R->nctx > 1) IN(R, 0)[ROOM(R)] = IN(R, R->xn)[ROOM(R)] = ST_ROOM;
   if (!analyze(R) || !mark(R)) goto done;
-  if (g != NULL) ;  /* (a region that pays) */
-  else if (R->gain == 0) { R->why = "nothing in registers"; goto done; }
-  else if (R->gain * 100 < R->total * TR_MINGAIN) {
-    R->why = "too little in registers"; goto done;
+  if (R->gain * 100 < R->total * TR_MINGAIN || R->gain == 0) {
+    R->why = R->gain ? "too little in registers" : "nothing in registers";
+    if (g != NULL && first && !luaJ_mutated("t2.ver.pay")) {
+      /* (it paid only while the checks held) */
+      r->entry = NULL; r->state = T2S_OFF;
+      luaJ_t2_unprobe(r);
+    }
+    goto done;
   }
   save = (State *)tmemraw(R, (size_t)R->nnodes * ns * sizeof(State));
   if (save == NULL) goto done;
@@ -3573,18 +3588,13 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
     luaJ_t2_stats(G(L)->jit)->ncompiled++;
     luaJ_t2_stats(G(L)->jit)->ninlcomp += (R->nctx > 1);
     to = R->xn > 0 ? code + R->items[R->xitem].off : R->at < 0 && g ? NULL : code;
-    /* where the region is entered from now on.  A slot that has another
-       type is a matter of this entry: the new version is one more choice,
-       reached through its check.  But what a table gives changes from item
-       to item, and a version that knows of two types does for both */
-    if (g == NULL || to == NULL || g->off >= 0 ||
-        4 * (uint64_t)g->n > 3 * (uint64_t)(r->nentry - g->n0))
-      r->entry = code;
+    if (first) r->entry = code;
   }
   while (R->mem != NULL) { void *m = R->mem; R->mem = *(void **)m; free(m); }
   while (R->nctx > 0) free(R->ctx[--R->nctx].pi);
   free(R->items); free(R->exits); free(R->stubs);
   free(R->pool);
+  luaJ_t2_clock(L, 1);
   return to;
 }
 
@@ -3615,7 +3625,8 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   int ty;
   r->ndeopt++;
   if (g->n == 0) g->n0 = r->nentry;
-  if (g->tried || ++g->n < luaJ_threshold(L) || g->n * 32 < r->nentry ||
+  if (g->tried || ++g->n < luaJ_threshold(L) * (uint32_t)(r->nver * r->nver) ||
+      g->n * 32 < r->nentry ||
       r->state != T2S_ON || (r->nver >= T2_MAXVER &&
                              !luaJ_mutated("t2.ver.cap"))) return NULL;
   g->tried = 1;
@@ -3623,8 +3634,6 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
        g->off >= 0 ? loadtype(ci, g) :
        tagtype(g->fslot < g->nr ? s2v(ci->func.p + 1 + g->fslot)
                : clLvalue(s2v(ci->func.p))->upvals[g->fslot - g->nr]->v.p);
-  if (g->off >= 0 && r->nver > 1 && (ty == TY_INT || ty == TY_FLT))
-    ty = TY_NUM;  /* (the first time it may have changed for good) */
   if (trdebug())
     fprintf(stderr, "[jit] tier2: guard at pc %d slot %d hoist %d fails\n",
             g->pc + 1, g->slot, g->hoist);

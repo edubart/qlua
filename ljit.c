@@ -291,8 +291,6 @@ void luaJ_initstate (lua_State *L) {
 }
 
 
-static void *t2enter_timed (lua_State *L, CallInfo *ci, JitT2Ref *r);
-static void *trdeopt_timed (lua_State *L, CallInfo *ci, struct TRGuard *g);
 
 
 static void printstats (JitState *js) {
@@ -441,10 +439,6 @@ static int arenainit (JitState *js) {
       js->helpers[i] = js->arena + off;
       off += 16;
     }
-  }
-  if (js->stats && reachable(js, (void *)t2enter_timed)) {
-    js->helpers[JIT_HELPER_luaJ_h_t2enter] = (void *)t2enter_timed;
-    js->helpers[JIT_HELPER_luaJ_h_trdeopt] = (void *)trdeopt_timed;
   }
   jit_arch_flush(js->arena, off);
   if (mprotect(js->arena, ARENA_PAGE, PROT_READ | PROT_EXEC) != 0) {
@@ -1230,19 +1224,12 @@ static double nowsec (void) {  /* stats only */
 }
 
 
-/* LUA_JIT_STATS: the tier-2 helpers that compile, timed (minus the tier-1
-   compilation of an inlined callee, luaJ_t2_depsof) */
-void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r);
-void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, struct TRGuard *g);
-#define TIMED(f,T,all)  \
-static void *f##_timed (lua_State *L, CallInfo *ci, T *a) {  \
-  JitState *js = G(L)->jit;  \
-  double t0 = nowsec(), t1 = js->t1time;  \
-  void *e = luaJ_h_##f(L, ci, a);  \
-  if (all || e != NULL) js->t2time += nowsec() - t0 - (js->t1time - t1);  \
-  return e; }
-TIMED(t2enter, JitT2Ref, 1)
-TIMED(trdeopt, struct TRGuard, 0)  /* (most failures compile nothing) */
+/* LUA_JIT_STATS: a tier-2 compilation starts (-1) or ends (1); its time is
+   without that of the tier-1 compilation of a callee (luaJ_t2_depsof) */
+void luaJ_t2_clock (lua_State *L, int sign) {
+  JitState *js = G(L)->jit;
+  if (js->stats) js->t2time += sign * (nowsec() - js->t1time);
+}
 
 
 static int compileproto (lua_State *L, Proto *p) {
