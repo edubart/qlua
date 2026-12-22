@@ -623,3 +623,280 @@ local function run(n)
   return s .. " " .. string.format("%.6f %.6f %.6f", x, y, z)
 end
 print(run(8000000))
+
+-- Types that change while the program runs, or differ from call to call: a
+-- check fails and another version of the region goes on
+
+--@ accfield
+-- a field that starts as an integer and becomes a float in the loop
+local function mk() return { v = 0, k = 1 } end
+local function go(o, n) for i = 1, n do o.v = o.v + o.k if i == 500 then o.k = 0.5 end end return o.v end
+local t = 0
+for r = 1, 20000 do t = t + go(mk(), 1000) end
+print(t)
+
+--@ altcall
+-- a function called with integers and floats in turn
+local function poly(x, n) local s = x for i = 1, n do s = s * 3 - x + i if s > 100000 then s = s - 100000 end end return s end
+local t = 0
+for r = 1, 300000 do t = t + poly(r % 7, 40) % 1000 + poly(r % 5 + 0.5, 40) % 1000 end
+print(string.format("%.3f", t))
+
+--@ altcallee
+-- the function called in the loop changes, and what it returns
+local function f1(x) return x + 1 end
+local function f2(x) return x * 0.5 end
+local function run(f, n) local s = 0 for i = 1, n do s = s + f(i) end return s end
+local t = 0
+for r = 1, 30000 do t = t + run(r % 2 == 0 and f1 or f2, 300) end
+print(t)
+
+--@ callkinds
+-- one numeric function, several arrays; which of them hold integers and
+-- which hold floats differs from call to call
+local N = 200
+local function mk(f) local t = {} for i = 1, N do t[i] = f and (i % 17) * 0.25 or i % 17 end return t end
+local I, F = {}, {}
+for k = 1, 5 do I[k], F[k] = mk(false), mk(true) end
+local function mix(a, b, c, d, e, n)
+  local s, t = 0.0, 0.0
+  for i = 1, n do
+    s = s + a[i] * b[i] - c[i] * 0.5
+    t = t + d[i] * e[i] + a[i] * 0.25 - b[i] * c[i]
+  end
+  return s + t
+end
+local r, x = 0.0, 12345
+for k = 1, 60000 do
+  x = (x * 1103515245 + 12345) % 2147483648
+  local m = (x // 65536) % 8                    -- mostly floats, one or two not
+  local a = m == 0 and I[1] or F[1]
+  local b = m == 1 and I[2] or F[2]
+  local c = m == 2 and I[3] or F[3]
+  local d = m == 3 and I[4] or F[4]
+  local e = m == 4 and I[5] or F[5]
+  r = r + mix(a, b, c, d, e, N) * 1e-3
+end
+print(string.format("%.6f", r))
+
+--@ fewafter
+-- as 'oneafter', but only three of the arrays change (and are read twice)
+local N = 300
+local A = {}
+for k = 1, 8 do A[k] = {} for i = 1, N do A[k][i] = (i * k) % 11 + (k > 3 and 0.5 or 0) end end
+A[1][1] = 3; for k = 1, 3 do for i = 1, N do A[k][i] = (i * k) % 11 end end
+local function run(a, b, c, d, e, f, g, h, n)
+  local s, t = 0.0, 0.0
+  for i = 1, n do
+    local x, y = a[i] * 0.5 + b[i] * 0.25, c[i] * 0.125 - d[i] * 0.5
+    local z, w = e[i] * 0.75 - f[i] * 0.5, g[i] * 0.25 + h[i] * 0.375
+    s = s + x * y - z * w
+    t = t + x * z + y * w
+  end
+  return s - t
+end
+local t = 0.0
+for r = 1, 60000 do
+  if r % 6 == 0 and r <= 18 then
+    local v = A[r // 6]
+    for i = 1, N do v[i] = v[i] + 0.125 end
+  end
+  t = t + run(A[1], A[2], A[3], A[4], A[5], A[6], A[7], A[8], N) * 1e-6
+end
+print(string.format("%.6f", t))
+
+--@ fieldsafter
+-- objects whose fields change from integer to float one after the other
+local O = {}
+for i = 1, 100 do O[i] = {a = i % 7, b = i % 5, c = i % 3, d = 1, e = 2, g = 3} end
+local names = {"a", "b", "c", "d", "e", "g"}
+local function run(O, n)
+  local s = 0.0
+  for i = 1, n do
+    local o = O[i]
+    local x = o.a * 0.5 + o.b * 0.25
+    local y = o.c * 0.125 - o.d * 0.5
+    local z = o.e * 0.75 + o.g * 0.5
+    s = s + x * y + y * z - x * z
+    s = s * 0.999
+  end
+  return s
+end
+local t = 0.0
+for r = 1, 150000 do
+  if r % 300 == 0 and r <= 1800 then
+    local k = names[r // 300]
+    for i = 1, 100 do O[i][k] = O[i][k] + 0.25 end
+  end
+  t = t + run(O, 100) * 1e-3
+end
+print(string.format("%.6f", t))
+
+--@ matmix
+-- matrix kernels on rows: some rows are integers, some floats (coefficients
+-- that happen to be whole), in several nested loops
+local function mat(n, f) local m = {} for i = 1, n do local r = {} m[i] = r for j = 1, n do r[j] = f(i, j) end end return m end
+local n = 40
+local A = mat(n, function (i, j) return i == j and 4 or (i + j) % 3 == 0 and 0.5 or 0 end)
+local L = mat(n, function (i, j) return i == j and 1 or 0 end)
+local function lu(A, L, U, n)
+  for i = 1, n do for j = 1, n do U[i][j] = A[i][j] end end
+  for k = 1, n do
+    local Uk = U[k]
+    for i = k + 1, n do
+      local Ui, Li = U[i], L[i]
+      local f = Ui[k] / Uk[k]
+      Li[k] = f
+      for j = k, n do Ui[j] = Ui[j] - f * Uk[j] end
+    end
+  end
+end
+local function solve(L, U, b, x, y, n)
+  for i = 1, n do
+    local s, Li = b[i], L[i]
+    for j = 1, i - 1 do s = s - Li[j] * y[j] end
+    y[i] = s
+  end
+  for i = n, 1, -1 do
+    local s, Ui = y[i], U[i]
+    for j = i + 1, n do s = s - Ui[j] * x[j] end
+    x[i] = s / Ui[i]
+  end
+  local r = 0
+  for i = 1, n do r = r + x[i] * b[i] end
+  return r
+end
+local U = mat(n, function () return 0 end)
+local b, x, y = {}, {}, {}
+for i = 1, n do b[i], x[i], y[i] = i, 0, 0 end
+local t = 0
+for r = 1, 1200 do lu(A, L, U, n) for q = 1, 8 do b[q] = (r + q) % 5 t = t + solve(L, U, b, x, y, n) end end
+print(string.format("%.6f", t))
+
+--@ midfloat
+-- integer accumulator that turns to a float in mid-loop, array that changes half way
+local a = {}
+for i = 1, 2000 do a[i] = (i <= 1000) and i or i + 0.5 end
+local function sum(a, n) local s = 0 for i = 1, n do s = s + a[i] * 2 - 1 end return s end
+local t = 0
+for r = 1, 12000 do t = t + sum(a, 2000) end
+print(t)
+
+--@ mixedarr
+-- items of both kinds, at random, and a rare nil
+local a, x = {}, 7
+for i = 1, 3000 do x = (x * 1103515245 + 12345) % 2147483648; a[i] = (x // 65536) % 2 == 0 and i or i * 0.25 end
+local function f(a, n) local s, m = 0.0, 0 for i = 1, n do local v = a[i] if v > m then m = v end s = s + v * 0.5 end return s, m end
+local t = 0
+for r = 1, 8000 do local s, m = f(a, 3000) t = t + s + m end
+print(t)
+
+--@ oneafter
+-- a loop over many arrays; one after the other they change from integers to
+-- floats, for good
+local N = 300
+local A = {}
+for k = 1, 8 do A[k] = {} for i = 1, N do A[k][i] = (i * k) % 11 end end
+local function run(a, b, c, d, e, f, g, h, n)
+  local s, t = 0.0, 0.0
+  for i = 1, n do
+    local x, y = a[i] * 0.5 + b[i] * 0.25, c[i] * 0.125 - d[i] * 0.5
+    local z, w = e[i] * 0.75 - f[i] * 0.5, g[i] * 0.25 + h[i] * 0.375
+    s = s + x * y - z * w
+    t = t + x * z + y * w
+  end
+  return s - t
+end
+local t = 0.0
+for r = 1, 60000 do
+  if r % 150 == 0 and r <= 1200 then
+    local v = A[r // 150]
+    for i = 1, N do v[i] = v[i] + 0.125 end
+  end
+  t = t + run(A[1], A[2], A[3], A[4], A[5], A[6], A[7], A[8], N) * 1e-6
+end
+print(string.format("%.6f", t))
+
+--@ onemixed
+-- one of many arrays has items of both kinds; the rest change once for good
+local N = 300
+local a, b, c, d, e, g = {}, {}, {}, {}, {}, {}
+for i = 1, N do a[i], b[i], c[i], d[i], e[i], g[i] = i, 1, 2, 3, 4, i % 3 == 0 and i or i + 0.5 end
+local function run(n)
+  local s = 0.0
+  for i = 1, n do
+    local x = a[i] * b[i] + c[i] * d[i] - e[i]
+    s = s + x * g[i] * 1e-3
+    x = x * b[i] - c[i] * 0.5 + d[i] * e[i]
+    s = s - x * 1e-3
+  end
+  return s
+end
+local t = 0.0
+local arrs = {a, b, c, d, e}
+for r = 1, 50000 do
+  if r % 20 == 0 and r <= 100 then local v = arrs[r // 20] for i = 1, N do v[i] = v[i] + 0.125 end end
+  t = t + run(N)
+end
+print(string.format("%.6f", t))
+
+--@ phases
+-- a kernel whose input type changes for good after a while
+local function dot(a, b, n) local s = 0 for i = 1, n do s = s + a[i] * b[i] end return s end
+local a, b, c = {}, {}, {}
+for i = 1, 300 do a[i], b[i], c[i] = i, 301 - i, i / 3 end
+local t = 0
+for r = 1, 60000 do t = t + dot(a, b, 300) % 7 end
+for r = 1, 100000 do t = t + dot(a, c, 300) % 7 end
+print(string.format("%.3f", t))
+
+--@ zerofields
+-- records whose fields start as integers, become floats at different times
+local B = {}
+for i = 1, 24 do B[i] = {x = i, y = 0, z = 0, vx = 0, vy = 0, vz = 0, m = 1, e = 0} end
+local function advance(b, n, dt)
+  for i = 1, n do
+    local o = b[i]
+    local x, y, z, vx, vy, vz, m = o.x, o.y, o.z, o.vx, o.vy, o.vz, o.m
+    local r = x * x + y * y + z * z + 1
+    local f = m * dt
+    vx = vx - x * f + y * f
+    vy = vy - y * f + z * f
+    vz = vz - z * f + x * f
+    o.e = o.e + vx * vx + vy * vy + vz * vz - r
+    o.vx = vx; o.vy = vy; o.vz = vz
+    o.x = x + vx * dt; o.y = y + vy * dt; o.z = z + vz * dt
+    if o.e > 1000 or o.e < -1000 then o.e = o.e * 0 end
+  end
+end
+for r = 1, 8 do advance(B, 24, 0) end
+for r = 1, 200 do advance(B, 12, 0.001) end
+for r = 1, 200000 do advance(B, 24, 0.001) end
+print(string.format("%.6f %.6f %.6f", B[1].x, B[7].vy, B[24].z))
+
+--@ zeroinit
+-- arrays that start as integer zeros and become floats one after the other
+-- (a relaxation with several fields per cell)
+local N = 400
+local u, v, p, q, w, z = {}, {}, {}, {}, {}, {}
+for i = 1, N do u[i], v[i], p[i], q[i], w[i], z[i] = 0, 0, 0, 0, 0, 0 end
+local function step(n, dt)
+  for i = 2, n - 1 do
+    local a = u[i - 1] + u[i + 1] - 2 * u[i]
+    local b = v[i - 1] + v[i + 1] - 2 * v[i]
+    p[i] = p[i] + a * dt - w[i] * 0.01
+    q[i] = q[i] + b * dt - z[i] * 0.01
+    w[i] = w[i] + (p[i] - w[i]) * dt
+    z[i] = z[i] + (q[i] - z[i]) * dt
+  end
+  for i = 2, n - 1 do
+    u[i] = u[i] + p[i] * dt + z[i] * 0.001
+    v[i] = v[i] + q[i] * dt + w[i] * 0.001
+  end
+end
+for i = 1, 60 do step(N, 1) end
+u[N // 2] = 100
+for i = 1, 60 do step(N, 1 / 8) end
+v[N // 3] = 50.5
+for r = 1, 20000 do step(N, 0.05) end
+print(string.format("%.6f %.6f %.6f", u[100], v[200], p[150]))

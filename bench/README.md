@@ -171,7 +171,7 @@ files written before suites existed are read as suite `core`.
 
 ### Small loops (`bench/loops.sh A B`)
 
-A removal in tier 2 must also pass these: about forty short loops in ordinary
+A removal in tier 2 must also pass these: about fifty short loops in ordinary
 styles (`bench/lib/loops.lua`).  Three pieces that made no difference on the
 42 programs of core, ext and fresh turned out to be worth up to a factor of
 two in such loops, and had to be put back.
