@@ -575,6 +575,32 @@ stopped("t1-tfor", function ()
   for _ in it do t.x = t.x + 1 end
 end)
 
+-- coroutine.yield in compiled code that 'lua_resume' continues after a hook
+-- yielded there ('resume', ldo.c), with the hook gone
+do
+  local yield = coroutine.yield
+  local function sum (k)
+    local s = 0
+    for i = 1, k do
+      s = s + (yield(i) or 0)
+    end
+    return s
+  end
+  local function calls (k)
+    local s = sum(k)
+    s = s + yield(k)
+    return s
+  end
+  for n = 1, 12 do
+    local y, r, y2, r2
+    for _ = 1, 40 do
+      y, r = hookyield(n, function () local a = sum(3); return a end)
+      y2, r2 = hookyield(n, function () return calls(3) + 1 end)
+    end
+    print("hookyield", n, y, r, y2, r2)
+  end
+end
+
 -- a yield in a thread without 'lua_resume' (ljit_r_call.c): stock jumps to
 -- the handler of the main thread, the 'dofile' that runs this file, which
 -- ends without an error: this must stay last

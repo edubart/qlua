@@ -26,6 +26,9 @@
 **       run compiled again)
 **   callthread(f)  calls 'f' (it may yield) in a thread that lua_resume does
 **       not run, but ran before at the same C depth
+**   hookyield(n, f)  runs 'f' in a coroutine with a line hook that yields
+**       and, the n-th time, removes itself first (a preemptive scheduler);
+**       returns the number of yields and the result of 'f'
 ** usage: asynchook SCRIPT.lua (run under each LUA_JIT mode; the outputs
 ** must agree: testes-jit/check.sh)
 */
@@ -157,6 +160,34 @@ static int l_callthread (lua_State *L) {
 }
 
 
+static int hyleft;
+
+static void hyhook (lua_State *L, lua_Debug *ar) {
+  (void)ar;
+  if (--hyleft <= 0) lua_sethook(L, NULL, 0, 0);
+  lua_yield(L, 0);
+}
+
+static int l_hookyield (lua_State *L) {
+  lua_State *L1 = lua_newthread(L);
+  int st, nres, n = 0, y = 0;
+  hyleft = (int)luaL_checkinteger(L, 1);
+  lua_pushvalue(L, 2);
+  lua_xmove(L, L1, 1);
+  lua_sethook(L1, hyhook, LUA_MASKLINE, 0);
+  while ((st = lua_resume(L1, L, n, &nres)) == LUA_YIELD) {
+    y++;
+    lua_pop(L1, nres);
+    n = (nres > 0);  /* answer only what 'f' itself yields */
+    if (n) lua_pushinteger(L1, 10);
+  }
+  if (st != LUA_OK) luaL_error(L, "hookyield: status %d", st);
+  lua_pushinteger(L, y);
+  lua_xmove(L1, L, 1);
+  return 2;
+}
+
+
 int main (int argc, char **argv) {
   lua_State *L;
   int st;
@@ -172,6 +203,7 @@ int main (int argc, char **argv) {
   lua_register(L, "alarm", l_alarm);
   lua_register(L, "tick", l_tick);
   lua_register(L, "callthread", l_callthread);
+  lua_register(L, "hookyield", l_hookyield);
   st = luaL_dofile(L, argv[1]);
   if (st != LUA_OK)
     fprintf(stderr, "asynchook: %s\n", lua_tostring(L, -1));

@@ -914,6 +914,7 @@ static void resume (lua_State *L, void *ud) {
       ci->u.l.savedpc--;
       L->top.p = firstArg;  /* discard arguments */
       luaV_execute(L, ci);  /* just continue running Lua code */
+      if (L->status == LUA_YIELD) return;  /* as in 'unroll' */
     }
     else {  /* 'common' yield */
       if (ci->u.c.k != NULL) {  /* does it have a continuation function? */
