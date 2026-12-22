@@ -1234,15 +1234,15 @@ static double nowsec (void) {  /* stats only */
    compilation of an inlined callee, luaJ_t2_depsof) */
 void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r);
 void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, struct TRGuard *g);
-#define TIMED(f,T)  \
+#define TIMED(f,T,all)  \
 static void *f##_timed (lua_State *L, CallInfo *ci, T *a) {  \
   JitState *js = G(L)->jit;  \
   double t0 = nowsec(), t1 = js->t1time;  \
   void *e = luaJ_h_##f(L, ci, a);  \
-  if (e != NULL) js->t2time += nowsec() - t0 - (js->t1time - t1);  \
+  if (all || e != NULL) js->t2time += nowsec() - t0 - (js->t1time - t1);  \
   return e; }
-TIMED(t2enter, JitT2Ref)
-TIMED(trdeopt, struct TRGuard)
+TIMED(t2enter, JitT2Ref, 1)
+TIMED(trdeopt, struct TRGuard, 0)  /* (most failures compile nothing) */
 
 
 static int compileproto (lua_State *L, Proto *p) {
