@@ -1067,7 +1067,7 @@ uintptr_t luaJ_run (lua_State *L, CallInfo *ci) {
   Proto *p = ci_func(ci)->p;
   JitProto *jp = p->jit;
   ptrdiff_t pc = ci->u.l.savedpc - p->code;
-  lua_assert(jp != NULL && L->hookmask == 0);
+  lua_assert(jp != NULL);  /* (a signal may just have set a hook) */
   lua_assert(0 <= pc && pc < p->sizecode);
   return luaJ_enter_asm(L, ci, ci->func.p + 1, jp->code + jp->pcmap[pc]);
 }
