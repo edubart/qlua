@@ -854,18 +854,22 @@ static int newitem (TR *R, int st) {
   return R->nitems++;
 }
 
-static int poolk (TR *R, uint64_t bits) {
+/* the index in the pool of the 'n' constants 'k', one after the other */
+static int poolk (TR *R, const uint64_t *k, int n) {
   int i;
-  for (i = 0; i < R->npool; i++)
-    if (R->pool[i] == bits) return i;
-  GROW(R, R->pool, R->npool, R->maxpool, uint64_t, -1)
-  R->pool[R->npool] = bits;
-  return R->npool++;
+  for (i = 0; i + n <= R->npool; i++)
+    if (memcmp(&R->pool[i], k, (size_t)n * sizeof(uint64_t)) == 0) return i;
+  GROW(R, R->pool, R->npool + n - 1, R->maxpool, uint64_t, -1)
+  memcpy(&R->pool[R->npool], k, (size_t)n * sizeof(uint64_t));
+  R->npool += n;
+  return R->npool - n;
 }
 static int poolf (TR *R, lua_Number x) {
-  uint64_t b; memcpy(&b, &x, 8); return poolk(R, b);
+  uint64_t b; memcpy(&b, &x, 8); return poolk(R, &b, 1);
 }
-static int pooli (TR *R, lua_Integer x) { return poolk(R, (uint64_t)x); }
+static int pooli (TR *R, lua_Integer x) {
+  uint64_t b = (uint64_t)x; return poolk(R, &b, 1);
+}
 
 static int slotitem (TR *R, int st, int slot) {
   int it = newitem(R, st);
@@ -1571,8 +1575,22 @@ static int floadf (TR *R, int d, const Opnd *o) {
   return newitem(R, stidx("t2_fcvt_%d_%d", d, s)) >= 0;
 }
 
+/* is 'x' a power of 2 (or 0, or an infinity)?  A product with 1/x is then the
+   same as a division by it, also for NaNs and the sign of 0 */
+static int ispow2f (lua_Number x) {
+  uint64_t b; memcpy(&b, &x, 8);
+  return (b & (((uint64_t)1 << 52) - 1)) == 0 || luaJ_mutated("t2.div.pow2");
+}
+
 static int fop (TR *R, const char *op, int d, const Opnd *o) {
   int it;
+  if (o->isk && strcmp(op, "mul") == 0 && o->n == 2)
+    return newitem(R, stidx("t2_fop_add_%d_%d", d, d)) >= 0;
+  if (o->isk && strcmp(op, "div") == 0 && ispow2f(o->n)) {
+    if ((it = newitem(R, stidx("t2_fop_mul_%d_k", d))) < 0) return 0;
+    R->items[it].kc = poolf(R, 1 / o->n);
+    return 1;
+  }
   if (o->isk) {
     if ((it = newitem(R, stidx("t2_fop_%s_%d_k", op, d))) < 0) return 0;
     R->items[it].kc = poolf(R, o->n);
@@ -1601,8 +1619,34 @@ static int iload (TR *R, int d, const Opnd *o) {
   return newitem(R, stidx("t2_imov_%d_%d", d, o->reg)) >= 0;
 }
 
+/*
+** Id = Id % c or Id // c ('mod'), for a constant c > 0: a mask or a shift
+** when it is a power of 2, else a product (t2_imodk).  With 2^s < c < 2^(s+1)
+** and m = floor(2^(64+s) / c) + 1, floor(n / c) is floor(n * m / 2^(64+s)) for
+** all n < 2^63: m*c exceeds 2^(64+s) by c at most, so the product is too large
+** by less than 1/c.  (And m < 2^64.)
+*/
+static int idivk (TR *R, int mod, int d, lua_Integer c) {
+  int it, s = 63 - __builtin_clzll((unsigned long long)c);
+  if ((c & (c - 1)) == 0) {
+    it = newitem(R, stidx(mod ? "t2_iop_band_%d_k" : "t2_isar_%d_k", d));
+    if (it >= 0) R->items[it].kc = pooli(R, mod ? c - 1 : s);
+  }
+  else {
+    uint64_t k[3];
+    k[0] = (uint64_t)(((unsigned __int128)1 << (64 + s)) / (uint64_t)c) +
+           !luaJ_mutated("t2.idivk.round");
+    k[1] = (uint64_t)s; k[2] = (uint64_t)c;
+    it = newitem(R, stidx(mod ? "t2_imodk_%d" : "t2_idivk_%d", d));
+    if (it >= 0) R->items[it].kc = poolk(R, k, 3);
+  }
+  return it >= 0;
+}
+
 static int iop (TR *R, const char *op, int d, const Opnd *o) {
   int it, s;
+  if (o->isk && o->i > 0 && (strcmp(op, "mod") == 0 || strcmp(op, "idiv") == 0))
+    return idivk(R, *op == 'm', d, o->i);
   if (o->isk) {
     if ((it = newitem(R, stidx("t2_iop_%s_%d_k", op, d))) < 0) return 0;
     R->items[it].kc = pooli(R, o->i);

@@ -135,7 +135,31 @@ static int opletter (const char *s) {
   return 0;
 }
 static Val arithval (int o, Val x, Val y) {  /* (x - y is x + -y) */
+  const Val two = vint(2) | 3;
+  if (o == '*' && ((x | 3) == two || (y | 3) == two)) {  /* (2x is x + x) */
+    if ((x | 3) == two) x = y;
+    y = x; o = '+';
+  }
   return o == '-' ? vop('+', x, VNEG(y)) : vop(o, x, y);
+}
+
+/* the divisor in a stencil 'nm' that divides, or gives the remainder, by the
+   constants 'k' without a division (0: it is none, or gives another result) */
+static Val ckdivisor (const char *nm, const uint64_t *k) {
+  if (strncmp(nm, "t2_fop_mul", 10) == 0) {  /* by a power of 2 */
+    lua_Number x; uint64_t b;
+    memcpy(&x, k, 8); x = 1 / x; memcpy(&b, &x, 8);
+    return b << 12 ? 0 : vflt(x);
+  }
+  if (strncmp(nm, "t2_iop_band", 11) == 0)
+    return *k & (*k + 1) ? 0 : vint((lua_Integer)(*k + 1));
+  if (strncmp(nm, "t2_isar", 7) == 0)
+    return *k > 62 ? 0 : vint((lua_Integer)1 << *k);
+  else {  /* (see 'idivk') */
+    unsigned __int128 e = (unsigned __int128)k[0] * k[2];
+    if (k[1] > 62 || e >> 64 != (uint64_t)1 << k[1]) return 0;
+    return ((uint64_t)e - 1) >> k[1] > 1 ? 0 : vint((lua_Integer)k[2]);
+  }
 }
 
 /* what the instruction does to the Lua state ('j': when it jumps) */
@@ -412,6 +436,16 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("tr_pop")) S->base -= rb;
   else if (IS("exit") || IS("t2_jmp") || IS("t2_count") || IS("t2_poll") ||
            IS("tr_deopt")) ;
+  else if (IS("t2_isar_") || IS("t2_idivk_") || IS("t2_imodk_") ||
+           (IS("t2_fop_mul") && *p == 'k' && op == OP_DIVK) ||
+           (IS("t2_iop_band") && *p == 'k' && op == OP_MODK)) {
+    y = ckdivisor(nm, &R->pool[t->kc]);
+    ck(y != 0, "divides by another constant", 0);
+    if (*p != 'k') q = p;
+    x = ckopnd(K, S, t, l, q);
+    REG(l, q) = know(K, S, arithval(l == TY_FLT ? '/' :  /* (or mod) */
+                      nm[4] == 'm' || nm[7] == 'b' ? '%' : 'i', x, y), l, 0);
+  }
   else if (IS("t2_iop_") || IS("t2_fop_")) {
     y = ckopnd(K, S, t, l, p); x = ckopnd(K, S, t, l, q);
     REG(l, q) = know(K, S, arithval(opletter(nm + 7), x, y), l, 0);

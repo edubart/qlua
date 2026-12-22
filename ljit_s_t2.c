@@ -17,6 +17,7 @@
 **   t2_iop_<op>_<d>_<s|k>  Id = Id op Is   op: add sub mul band bor bxor shl
 **     shr mod idiv (t2_idivchk_<s>: X0 for divisors 0, -1); t2_iop_<op>_4_m:
 **     I4 op= slot RA
+**   t2_isar_<d>_k  Id >> k; t2_idivk, t2_imodk _<d>  Id // k, Id % k
 **   t2_fmov, t2_imov _<d>_<s|k>, t2_fneg, t2_ineg _<d>, t2_fcvt_<d>_<i>
 **   t2_fcvtx_7_<i>  the same, X0 when it may not be exact
 **   t2_fcmp_<c>_<a>_<b>, t2_icmp_<c>_<a>_<b>  a, b: register, k, or m (slot
@@ -210,6 +211,25 @@ lua_Integer t2_idiv (lua_Integer m, lua_Integer n) {
 /* (the divisor was checked by t2_idivchk or is a constant) */
 T2_ID(IOP_D, mod)
 T2_ID(IOP_D, idiv)
+
+/* by a constant greater than 0 ('idivk' in ljit_r_tr.c): a power of 2, or the
+   multiplier, shift and divisor at KC.  A negative n is floored through its
+   complement: floor(n / c) == ~floor(~n / c) */
+static inline __attribute__((always_inline))
+lua_Unsigned t2_idivk (lua_Integer i, const lua_Unsigned *k) {
+  lua_Unsigned neg = (lua_Unsigned)(i >> 63);
+  lua_Unsigned n = (lua_Unsigned)i ^ neg;
+  return ((lua_Unsigned)(((unsigned __int128)n * k[0]) >> 64) >> (k[1] & 63)) ^ neg;
+}
+#define T2_KP	((const lua_Unsigned *)(const void *)&JIT_DATA(KC))
+#define IDIVK_D(x,d)  \
+T2_STENCIL(isar_##d##_k) { I(d) >>= T2_KI & 63; T2_NEXT(); }  \
+T2_STENCIL(idivk_##d) {  \
+  I(d) = l_castU2S(t2_idivk(I(d), T2_KP)); T2_NEXT(); }  \
+T2_STENCIL(imodk_##d) {  \
+  const lua_Unsigned *k = T2_KP;  \
+  I(d) = l_castU2S(l_castS2U(I(d)) - t2_idivk(I(d), k) * k[2]); T2_NEXT(); }
+T2_ID(IDIVK_D, x)
 
 /* I4 = I4 op slot RA: the spill scratch I4 is the destination and the
    source is slot-homed (its payload, typed: no tag check) */
