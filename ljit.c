@@ -65,11 +65,13 @@ JIT_FINGERPRINT(JIT_FPCHK)
 
 #define JIT_DEF_THRESHOLD	64
 
-#define ARENA_CODE	((size_t)64 << 20)	/* code half (RX) */
-#define ARENA_DATA	((size_t)32 << 20)	/* data half (RW) */
+/* one arena per state, all of them near the executable: the largest
+   benchmark needs 1.1 MB of code */
+#define ARENA_CODE	((size_t)24 << 20)	/* code part (RX) */
+#define ARENA_DATA	((size_t)8 << 20)	/* data part (RW) */
 #define ARENA_SIZE	(ARENA_CODE + ARENA_DATA)
 #define ARENA_PAGE	((size_t)4096)
-/* Allocation unit of both arena halves.  64 bytes (a cache line, and the
+/* Allocation unit of both parts.  64 bytes (a cache line, and the
    fetch and decoded-instruction windows of current x86 cores): every
    compiled function's code, and its cold part, starts on a line boundary,
    so that a function's hot code keeps its alignment when unrelated code
@@ -84,7 +86,7 @@ typedef struct FreeBlock {
   uint32_t off, size;
 } FreeBlock;
 
-typedef struct Heap {  /* allocator of one arena half */
+typedef struct Heap {  /* allocator of one part of the arena */
   size_t base, limit, used;  /* offsets in the arena */
   FreeBlock *cls[NCLASSES];  /* exact-size classes, in CODE_ALIGN units */
   FreeBlock *big;            /* larger blocks, first fit */
@@ -97,7 +99,7 @@ typedef struct JitState {
   int stress;       /* LUA_JIT_STRESS=exit */
   int stats;        /* LUA_JIT_STATS */
   const char *dump; /* LUA_JIT_DUMP: directory for code dumps, or NULL */
-  int arenatried;
+  int noroom;       /* 'arenasfreed' + 1 when there was no room, or 0 */
   unsigned char *arena;  /* NULL until the first compilation */
   Heap code, data;
   void *helpers[JIT_NHELPERS + 1];
@@ -117,6 +119,10 @@ typedef struct JitProto {
   void *t2deps;                 /* tier-2 regions that inlined this Proto
                                    (ljit_r_tr.c) or NULL */
 } JitProto;
+
+/* arenas unmapped so far in this process: a state that found no room for
+   its own tries again after that */
+static int arenasfreed = 0;
 
 JitT2Stats *luaJ_t2_stats (JitState *js) { return &js->t2; }
 
@@ -231,8 +237,10 @@ void luaJ_closestate (lua_State *L) {
     for (b = js->code.big; b; b = nb) { nb = b->next; free(b); }
     for (b = js->data.big; b; b = nb) { nb = b->next; free(b); }
   }
-  if (js->arena != NULL)
+  if (js->arena != NULL) {
     munmap(js->arena, ARENA_SIZE);
+    __atomic_add_fetch(&arenasfreed, 1, __ATOMIC_RELAXED);
+  }
   free(js);
   G(L)->jit = NULL;
 }
@@ -251,7 +259,7 @@ void luaJ_initproto (lua_State *L, Proto *p) {
 /*
 ** {======================================================
 ** Arena: one reservation near the executable's text (so that rel32
-** calls reach the helpers), code half RX and data half RW.  W^X: the
+** calls reach the helpers), code part RX and data part RW.  W^X: the
 ** pages of a new function are made RW only while it is written.
 ** =======================================================
 */
@@ -259,18 +267,14 @@ void luaJ_initproto (lua_State *L, Proto *p) {
 static unsigned char *mapnear (const void *anchor) {
   int flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
   uintptr_t a = (uintptr_t)anchor & ~(((uintptr_t)2 << 20) - 1);
-  uintptr_t step = (uintptr_t)64 << 20;
+  uintptr_t reach = JIT_ARCH_NEAR_RANGE - ((uintptr_t)16 << 20);
   uintptr_t d;
-  for (d = step; d < ((uintptr_t)1 << 30); d += step) {  /* within 1 GB */
-    int dir;
-    for (dir = 0; dir < 2; dir++) {  /* below first: brk grows above */
-      uintptr_t h;
+  int above;
+  for (above = 0; above < 2; above++) {  /* (brk grows above) */
+    for (d = ARENA_SIZE; d + ARENA_SIZE <= reach; d += ARENA_SIZE) {
+      uintptr_t h = above ? a + d : a - d - ARENA_SIZE;
       void *p;
-      if (dir == 0) {
-        if (a < d + ARENA_SIZE) continue;
-        h = a - d - ARENA_SIZE;
-      }
-      else h = a + d;
+      if (!above && a < d + ARENA_SIZE) break;
       p = mmap((void *)h, ARENA_SIZE, PROT_READ | PROT_WRITE,
                flags | MAP_FIXED_NOREPLACE, -1, 0);
       if (p == (void *)h) return (unsigned char *)p;
@@ -301,11 +305,10 @@ static void *const jit_helper_addr[JIT_NHELPERS + 1] = {
 static int arenainit (JitState *js) {
   size_t off;
   int i;
-  js->arenatried = 1;
   js->arena = mapnear((const void *)&luaV_execute);
   if (js->arena == NULL)
     return 0;
-  /* probe W^X transitions on the code half */
+  /* probe W^X transitions on the code part */
   if (mprotect(js->arena, ARENA_CODE, PROT_READ | PROT_EXEC) != 0 ||
       mprotect(js->arena, ARENA_PAGE, PROT_READ | PROT_WRITE) != 0) {
     munmap(js->arena, ARENA_SIZE);
@@ -345,7 +348,7 @@ static int arenainit (JitState *js) {
 
 
 /* allocate 'size' bytes (rounded up to CODE_ALIGN, as heapfree does);
-   returns the arena offset, or 0 when the half is exhausted */
+   returns the arena offset, or 0 when the part is full */
 static uint32_t heapalloc (Heap *h, size_t size) {
   size_t c;
   FreeBlock *b;
@@ -1021,16 +1024,20 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
 /*
 ** Compile 'p' if it is not compiled yet.  Never throws, never runs the
 ** GC, never allocates through lua_Alloc.  On failure the prototype is
-** never tried again.
+** never tried again, unless there was only no room for an arena.
 */
+#define MAXBACKOFF	(1 << 14)
 static int compileproto (lua_State *L, Proto *p) {
   JitState *js = G(L)->jit;
   if (p->jit != NULL) return 1;
   if (js == NULL || !js->on) { p->jithot = JIT_HOT_NEVER; return 0; }
-  if (js->arena == NULL && (js->arenatried || !arenainit(js))) {
-    js->on = 0;
-    p->jithot = JIT_HOT_NEVER;
-    return 0;
+  if (js->arena == NULL) {
+    int now = __atomic_load_n(&arenasfreed, __ATOMIC_RELAXED) + 1;
+    if (js->noroom == now || !arenainit(js)) {
+      js->noroom = now;
+      p->jithot = MAXBACKOFF;  /* see again later */
+      return 0;
+    }
   }
   if (!compile(L, js, p)) {
     p->jithot = JIT_HOT_NEVER;
@@ -1085,7 +1092,7 @@ int luaJ_hotentry (lua_State *L, CallInfo *ci) {
    make the driver ping-pong forever */
 static int backoff (JitProto *jp) {
   unsigned long e = jp->nexits;
-  return (e < 256) ? 0 : (e < (1ul << 18) ? (int)(e >> 4) : (1 << 14));
+  return (e < 256) ? 0 : (e < (1ul << 18) ? (int)(e >> 4) : MAXBACKOFF);
 }
 
 

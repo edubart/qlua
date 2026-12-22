@@ -601,6 +601,9 @@ do
   end
 end
 
+-- many states, each with its own compiled code
+print("states", states(150))
+
 -- a yield in a thread without 'lua_resume' (ljit_r_call.c): stock jumps to
 -- the handler of the main thread, the 'dofile' that runs this file, which
 -- ends without an error: this must stay last

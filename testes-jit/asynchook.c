@@ -29,6 +29,10 @@
 **   hookyield(n, f)  runs 'f' in a coroutine with a line hook that yields
 **       and, the n-th time, removes itself first (a preemptive scheduler);
 **       returns the number of yields and the result of 'f'
+**   states(n)  opens 'n' states with a hot loop each, closes the first and
+**       runs the last again; true if at least 60 had room for compiled code
+**       and the last one, which had none, got the room of the first (or
+**       none has any: the JIT is off).  (Nothing to do with hooks: a host.)
 ** usage: asynchook SCRIPT.lua (run under each LUA_JIT mode; the outputs
 ** must agree: testes-jit/check.sh)
 */
@@ -188,6 +192,38 @@ static int l_hookyield (lua_State *L) {
 }
 
 
+/* mappings of compiled code: executable and without a name */
+static int arenas (void) {
+  char line[512];
+  int n = 0;
+  FILE *f = fopen("/proc/self/maps", "r");
+  while (f != NULL && fgets(line, sizeof(line), f) != NULL)
+    n += (strstr(line, " r-xp ") != NULL && strpbrk(line, "/[") == NULL);
+  if (f != NULL) fclose(f);
+  return n;
+}
+
+static void hot (lua_State *L) {
+  if (luaL_dostring(L, "local s = 0; for i = 1, 200 do s = s + i end; return s")
+      != LUA_OK || lua_tointeger(L, -1) != 20100)
+    fprintf(stderr, "states: %s\n", lua_tostring(L, -1));
+  lua_settop(L, 0);
+}
+
+static int l_states (lua_State *L) {
+  int i, n = (int)luaL_checkinteger(L, 1), full, again;
+  lua_State **S = (lua_State **)lua_newuserdatauv(L, (size_t)n * sizeof(*S), 0);
+  for (i = 0; i < n; i++) hot(S[i] = luaL_newstate());
+  full = arenas();
+  lua_close(S[0]);
+  hot(S[n - 1]);
+  again = arenas();
+  for (i = 1; i < n; i++) lua_close(S[i]);
+  lua_pushboolean(L, full == 0 || (full >= 60 && full < n && again == full));
+  return 1;
+}
+
+
 int main (int argc, char **argv) {
   lua_State *L;
   int st;
@@ -204,6 +240,7 @@ int main (int argc, char **argv) {
   lua_register(L, "tick", l_tick);
   lua_register(L, "callthread", l_callthread);
   lua_register(L, "hookyield", l_hookyield);
+  lua_register(L, "states", l_states);
   st = luaL_dofile(L, argv[1]);
   if (st != LUA_OK)
     fprintf(stderr, "asynchook: %s\n", lua_tostring(L, -1));
