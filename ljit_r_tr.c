@@ -76,8 +76,6 @@ LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);
 #define TY_NUM	4	/* guess: a number, sometimes INT and sometimes FLT */
 #define ST_REG	4
 #define ST_DIRTY	8
-#define ST_NUM	16	/* state: in memory, INT or FLT as far as known (two
-			   types where paths meet): a guess, its use checks */
 #define ST_COPY	32	/* state: has the value of slot (or upvalue) SRC; dirty:
 			   not copied yet */
 #define ST_FUN	64	/* state, in memory: number SRC is a context: a closure
@@ -93,7 +91,6 @@ LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);
 #define FN_ANY	255
 #define TYPE(x)	((x) & 3)
 typedef unsigned short State;
-#define ISNUM(v)	((v) == ST_NUM || TYPE(v) == TY_INT || TYPE(v) == TY_FLT)
 
 #define TR_MAXPC	1200	/* longest region (instructions) */
 #define TR_MAXNODES	3000
@@ -599,8 +596,7 @@ static int stidx (const char *fmt, ...) {
 /* the register-preserving copy of the tier-1 stencil of 'pc', or -1 */
 static int tmst (TR *R, int pc) {
   OpCode op = GET_OPCODE(R->code[pc]);
-  if (R->ctxof[pc] > 0 && (op == OP_GETUPVAL || op == OP_SETUPVAL ||
-                           op == OP_GETTABUP || op == OP_SETTABUP))
+  if (R->ctxof[pc] > 0 && (op == OP_GETUPVAL || op == OP_SETUPVAL))
     return -1;  /* (they use the running closure) */
   return stidx("tm_%s", luaJ_stencilname(PI(R, pc)->st));
 }
@@ -1002,8 +998,7 @@ static int settled (const State *s, int k) {
   int v = s[k];
   if (v & ST_COPY) {
     int f = s[SRC(v)];
-    return (f & ST_REG) ? (TYPE(f) | ST_REG | (v & ST_DIRTY)) :
-           (f == ST_NUM) ? f : TYPE(f);
+    return (f & ST_REG) ? (TYPE(f) | ST_REG | (v & ST_DIRTY)) : TYPE(f);
   }
   return (v & ST_FUN) ? 0 : v;
 }
@@ -1012,12 +1007,7 @@ static int settled (const State *s, int k) {
    edge and 'o' on the others; 'w': what the code after N asks for */
 static int meet (TR *R, TNode *N, int k, int v, int o, int w,
                  unsigned char *forced) {
-  if (*forced && o == ST_NUM) return ISNUM(v) ? o : 0;
   if (*forced || v == o) return o;
-  if (ISNUM(v) && ISNUM(o) && k < R->nr &&
-      (v == ST_NUM || o == ST_NUM || TYPE(v) != TYPE(o))) {
-    *forced = 1; return ST_NUM;
-  }
   if (TYPE(v) && TYPE(o) && TYPE(v) != TYPE(o)) {
     *forced = 1;
     return luaJ_mutated("t2.meet.type") ? o : 0;
@@ -1088,7 +1078,7 @@ static int route (TR *R, int tpc, const State *s) {
     for (i = 0; i < R->nr; i++)
       if (A[i] & W_NUM) {
         int x = settled(d, i), y = settled(s, i);
-        if (ISNUM(x) && ISNUM(y) && TYPE(x) && TYPE(y) && TYPE(x) != TYPE(y))
+        if (TYPE(x) && TYPE(y) && TYPE(x) + TYPE(y) == TY_INT + TY_FLT)
           c++;
       }
     if (c < bc) { bc = c; best = v[k]; }
@@ -1263,7 +1253,6 @@ static int fixup (TR *R, int m) {
   for (s = 0; s < R->ns; s++) {
     int f = R->cur[s], t = d[s];
     if (t == 0) { R->cur[s] = 0; continue; }
-    if (t == ST_NUM) { R->cur[s] = ST_NUM; continue; }
     if (t == FUNOF(FN_ANY) && s >= R->nr) {
       if (!(f & (ST_REG | ST_FUN))) {
         Ref g = guardx(R, tpc, tpc, s, 1);
@@ -1327,7 +1316,6 @@ static int needfix (TR *R, int m) {
       return 1;
     }
     if ((f & ST_DIRTY) && !((t & ST_DIRTY) && TYPE(t) == TYPE(f))) return 1;
-    if (t == ST_NUM) continue;
     if (t & ST_REG) { if (!(f & ST_REG) || TYPE(f) != TYPE(t)) return 1; }
     else if (t && TYPE(t) != TYPE(f)) return 1;
   }
@@ -1848,15 +1836,6 @@ static void bake (TR *R, int it, uint32_t nc, const TValue *key) {
   i->pc0 = (uint64_t)(uintptr_t)gcvalue(key);
 }
 
-/* the upvalue whose table the instruction gets or sets, or -1 */
-static int tabup (TR *R, int pc) {
-  Instruction i = R->code[pc];
-  return GET_OPCODE(i) == OP_GETTABUP ? R->nr + GETARG_B(i) :
-         GET_OPCODE(i) == OP_SETTABUP ? R->nr + GETARG_A(i) : -1;
-}
-
-/* a register-preserving copy of tier 1's code.  (An upvalue that is a slot
-   of the running frame may be out of date: the bridge) */
 /* a builtin called at 'pc', by an inlined callee: is there a CallInfo for
    it?  (Its stencil looks at the first free one, which is the callee's) */
 static int builtinci (TR *R, int pc, int w) {
@@ -1867,9 +1846,10 @@ static int builtinci (TR *R, int pc, int w) {
   return 1;
 }
 
+/* a register-preserving copy of tier 1's code, or the bridge */
 static int memop (TR *R, int pc) {
   RW rw_, *rw = &rw_;
-  int k, s, it = -1, w = -1, st = tmst(R, pc), v = tabup(R, pc);
+  int k, s, it = -1, w = -1, st = tmst(R, pc);
   if (st < 0 || !rwof(R, pc, rw)) return bridge(R, pc);
   if ((k = topslot(R, pc, st)) >= 0) { RD(k); WR(k); }
   for (k = 0; k < rw->nr; k++)
@@ -1881,17 +1861,10 @@ static int memop (TR *R, int pc) {
   if (GET_OPCODE(R->code[pc]) == OP_SETUPVAL && !killcopies(R, R->nr)) return 0;
   if (R->mode == M_EMIT) {
     if ((w = newslow(R, pc, 0)) < 0) return 0;
-    if (v >= 0 && !(R->cur[v] & (ST_REG | ST_FUN)) &&
-        !luaJ_mutated("t2.tabup.ok")) {
-      if ((it = upvitem(R, JIT_ST_tr_upok, v)) < 0) return 0;
-      R->items[it].x0 = ref(K_SLOW, w);
-    }
-    if (GET_OPCODE(R->code[pc]) == OP_CALL && !builtinci(R, pc, w)) return 0;
     if ((it = newitem(R, st)) < 0) return 0;
     R->items[it].t1pc = pc;
     R->items[it].x0 = ref(K_SLOW, w);
   }
-  if (v >= 0 && !(R->cur[v] & (ST_REG | ST_FUN))) R->cur[v] = FUNOF(FN_ANY);
   for (k = 0; k < rw->nw; k++)
     for (s = rw->w[k].lo; s <= rw->w[k].hi && s < R->nr; s++)
       forget(R, s, luaJ_mutated("t2.fun.store"));
@@ -2013,7 +1986,7 @@ static int compare (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
 /* the type an operand has or would be guessed to have */
 static int peekn (TR *R, int s) {
   int c = R->cur[srcof(R, s)], ty = TYPE(c);
-  return ty ? ty : c == ST_NUM ? TY_NUM : guessn(R, R->pc, s);
+  return ty ? ty : guessn(R, R->pc, s);
 }
 static int peek (TR *R, int s) {
   int ty = peekn(R, s);
@@ -2373,30 +2346,7 @@ static int lowforloop (TR *R, int pc) {
     R->items[it].cont = ref(K_ITEM, it + 1);
     return fall(R, pc + 1);
   }
-  /* count in memory; the index also in a register if the body uses it */
-  if (peek(R, a + 2) == TY_FLT || !inr(R, h) || !(AIN(R, h)[a + 2] & W_NUM)) return memop(R, pc);
-  if (!flush1(R, a) || !flush1(R, a + 1) || !flush1(R, a + 2)) return 0;
-  if (R->mode == M_EMIT && (w = newslow(R, pc, 0)) < 0) return 0;
-  R->cur[a] = 0;
-  R->cur[a + 1] = 0;
-  d = setreg(R, a + 2, TY_INT, 0);
-  if (R->mode == M_MARK)
-    R->wwt[webfind(R, WOUT(R, R->n, a + 2))] += R->w;
-  if (R->mode == M_EMIT) {
-    if (d < 0) d = scr(R, TY_INT);
-    if (d < 0) return 0;
-    if ((it = t1item(R, stidx("tm_forloopm_%d", d), pc, w)) < 0) return 0;
-    x = newexit(R, EX_INTERP, h, 0, 0, 0);
-    R->items[it].xt = x;
-  }
-  if (!branch(R, h, 0, &rb)) return 0;
-  /* (on the way out the register does not hold the index: in memory) */
-  R->cur[a + 2] = TY_INT;
-  if (R->mode == M_EMIT) {
-    R->items[it].target = rb;
-    R->items[it].cont = ref(K_ITEM, it + 1);
-  }
-  return fall(R, pc + 1);
+  return memop(R, pc);
 }
 
 static int lowmath (TR *R, int pc) {

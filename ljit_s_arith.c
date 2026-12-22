@@ -196,6 +196,7 @@ JIT_STENCIL(ADDI) {
 /* }====================================================== */
 
 
+#if !defined(JIT_T2MODE)
 /*
 ** {======================================================
 ** Bitwise (op_bitwise / op_bitwiseK, SHLI, SHRI)
@@ -212,13 +213,9 @@ int jit_flt2int (lua_Number n, lua_Integer *i) {
 }
 
 /* 'tointegerns': integers inline, floats through the core */
-#if defined(JIT_T2MODE)
-#define TOINT(v,i)	(jit_likely(ttisinteger(v)) ? ((i) = ivalue(v), 1) : 0)
-#else
 #define TOINT(v,i)  \
   (jit_likely(ttisinteger(v)) ? ((i) = ivalue(v), 1) :  \
    (ttisfloat(v) && jit_flt2int(fltvalue(v), &(i))))
-#endif
 
 #define BITWISE_RR(OP,op)  \
 JIT_STENCIL(OP) {  \
@@ -284,7 +281,6 @@ JIT_STENCIL(SHRI) {
 /* }====================================================== */
 
 
-#if !defined(JIT_T2MODE)
 /*
 ** {======================================================
 ** Metamethod fallbacks (out of line, slow path of the op at pc-1)
@@ -324,8 +320,9 @@ JIT_STENCIL(MMBINK) {
 
 /* }====================================================== */
 
-
 #endif
+
+
 /*
 ** {======================================================
 ** Unary
@@ -356,6 +353,7 @@ JIT_STENCIL(UNM) {
   AR_TM1(TM_UNM)
 }
 
+#if !defined(JIT_T2MODE)
 JIT_STENCIL(BNOT) {
   TValue *rb = JIT_vRB;
   lua_Integer ib;
@@ -365,6 +363,7 @@ JIT_STENCIL(BNOT) {
   }
   AR_TM1(TM_BNOT)
 }
+#endif
 
 /* }====================================================== */
 

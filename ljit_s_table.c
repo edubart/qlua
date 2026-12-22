@@ -536,6 +536,7 @@ int t_arrsetok (const Table *h, Value *arr, lua_Unsigned u) {
 ** =======================================================
 */
 
+#if !defined(JIT_T2MODE)
 JIT_STENCIL_STRAIGHT(GETTABUP) {
   StkId ra = JIT_RA;
   TValue *upval = JIT_UPVAL()->v.p;  /* upvals[B] (hole UVB) */
@@ -574,6 +575,7 @@ JIT_STENCIL_STRAIGHT(GETI) {
   T_ARRGET_(rb, c, s2v(ra))
   T_SLOW()
 }
+#endif
 
 
 JIT_STENCIL_STRAIGHT(GETFIELD) {
@@ -602,6 +604,7 @@ JIT_STENCIL_STRAIGHT(SELF) {
 }
 
 
+#if !defined(JIT_T2MODE)
 /*
 ** OP_LEN.  Strings inline; a table without __len (no metatable, or the
 ** absence cached in its flags) inline when luaH_getn would answer from
@@ -654,6 +657,7 @@ JIT_STENCIL(LEN) {
   JIT_NEXT();
 #endif
 }
+#endif
 
 /* }====================================================== */
 
@@ -746,6 +750,7 @@ JIT_STENCIL(LEN) {
     }  \
   }
 
+#if !defined(JIT_T2MODE)
 #define T_SETTABUP(name,isk)  \
 JIT_STENCIL(name) {  \
   TValue *upval = T_UPVAL(JIT_U32(A));  \
@@ -756,6 +761,7 @@ JIT_STENCIL(name) {  \
 
 T_SETTABUP(SETTABUP, 0)
 T_SETTABUP(SETTABUP__k, 1)
+#endif
 
 
 #define T_SETTABLE(name,isk)  \

@@ -59,13 +59,6 @@ LUAI_FUNC int luaJ_select (lua_State *L);
 /* the CALL's state (savedpc for memory errors; L->top covers the
    arguments; the return point for a Lua callee reached through the
    real call) and the real call */
-#if defined(JIT_T2MODE)
-#define INTR_PRE  \
-  StkId ra = JIT_RA;  \
-  TValue *f = s2v(ra);  \
-  StkId top = (StkId)((char *)ra + JIT_U32(RB));
-#define INTR_SLOW	JIT_GOTO(X0);
-#else
 #define INTR_PRE  \
   StkId ra = JIT_RA;  \
   TValue *f = s2v(ra);  \
@@ -77,7 +70,6 @@ LUAI_FUNC int luaJ_select (lua_State *L);
 #define INTR_SLOW  \
   JIT_MUSTTAIL return luaJ_h_callslow(L, ci, base, ra,  \
                         (int)JIT_U32(NRES) - 1, JIT_ADDR(POST));
-#endif
 
 /*
 ** (Both guards are 'likely': the builtin's path is the stencil's hot
@@ -119,7 +111,6 @@ LUAJ_HELPER TString *luaJ_h_intrtype (lua_State *L, int t);
   JIT_NEXT();
 
 
-#if !defined(JIT_T2MODE)
 /*
 ** 'string.sub(s, i [, j])' (str_sub of lstrlib.c) with a string and
 ** integer positions, when the result is a short string.  'nargs' is 2
@@ -173,7 +164,6 @@ JIT_STENCIL(CALL__isub3) {
 }
 
 
-#endif
 /*
 ** 'string.byte(s, i)' (str_byte of lstrlib.c) with a string and an
 ** integer: the byte at position i (negative: from the end), pushed at
@@ -210,7 +200,6 @@ JIT_STENCIL(CALL__ibyte) {
 }
 
 
-#if !defined(JIT_T2MODE)
 /*
 ** 'string.char(c)' (str_char of lstrlib.c) with one integer in [0, 255]
 ** (anything else raises in the library: real call).
@@ -326,7 +315,6 @@ JIT_STENCIL(CALL__isel0) {
 }
 
 
-#endif
 /*
 ** {======================================================
 ** The math library (lmathlib.c): functions whose result is a pure
@@ -437,14 +425,12 @@ JIT_STENCIL(st) {  \
 }
 
 MATH_FLT1(CALL__msqrt, "sqrt", __builtin_sqrt(d))
-#if !defined(JIT_T2MODE)
 MATH_FLT1(CALL__msin, "sin", sin(d))
 MATH_FLT1(CALL__mcos, "cos", cos(d))
 MATH_FLT1(CALL__masin, "asin", asin(d))
 MATH_FLT1(CALL__matan, "atan", atan2(d, 1))
 MATH_FLT1(CALL__mexp, "exp", exp(d))
 MATH_FLT1(CALL__mlog, "log", log(d))
-#endif
 
 
 /*
@@ -456,11 +442,7 @@ MATH_FLT1(CALL__mlog, "log", log(d))
 ** metamethods for numbers, cannot raise).  Not numbers: the real call
 ** (strings compare there; others raise from the C function).
 */
-#if defined(JIT_T2MODE)
-#define MATH_MIXEDLT(r,lt)	{ r = NULL; goto slow; }
-#else
 #define MATH_MIXEDLT(r,lt)	r = luaV_lessthan(L, lt##L, lt##R) ? lt##W : lt##K;
-#endif
 #define MATH_MINMAX(st,name,lt)  \
 JIT_STENCIL(st) {  \
   MATH_BEGIN(name)  \

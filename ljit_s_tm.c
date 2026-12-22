@@ -50,7 +50,6 @@ extern JIT_PN uintptr_t tmh_XT (JIT_PARAMS) __asm__("_JIT_XT");
 #include "ljit_s_cmp.c"
 #include "ljit_s_arith.c"
 #include "ljit_s_loop.c"
-#include "ljit_s_intr.c"
 
 #define F(n)	gf##n
 #define I(n)	gi##n
@@ -114,29 +113,6 @@ EACHI(UPV_I)
 /* key tag and value tag of a node, 'vt' the full tag (T_KV sets the
    collectable bit, which no number has) */
 #define TM_KVR(vt)	((uint16_t)((ctb(LUA_VSHRSTR) << 8) | (vt)))
-
-/* integer FORLOOP with its count in memory (a loop with bridges): as tier
-   1, and the control variable also in a register */
-#define FLM(d)  \
-JIT_STENCIL(forloopm_##d) {  \
-  StkId ra = JIT_RA;  \
-  lua_Unsigned count;  \
-  if (jit_unlikely(!ttisinteger(s2v(ra + 1))) &&  \
-      !JIT_MUTATED("t2.for.step")) JIT_GOTO(X0);  \
-  if (jit_unlikely(!ttisinteger(s2v(ra + 2))) &&  \
-      !JIT_MUTATED("t2.for.idx")) JIT_GOTO(X0);  \
-  count = l_castS2U(ivalue(s2v(ra)));  \
-  if (jit_likely(count > 0)) {  \
-    lua_Integer idx = intop(+, ivalue(s2v(ra + 2)), ivalue(s2v(ra + 1)));  \
-    chgivalue(s2v(ra), l_castU2S(count - 1));  \
-    chgivalue(s2v(ra + 2), idx);  \
-    I(d) = idx;  \
-    JIT_POLL(XT);  \
-    JIT_GOTO(TARGET);  \
-  }  \
-  JIT_NEXT(); }
-EACHI(FLM)
-
 
 /* integer keys in a register, any value in memory (array part, nil and
    hash part as tier 1) */
