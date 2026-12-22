@@ -5,7 +5,7 @@
 -- misses all the same: any value (point t2.ver.any: the region would fail
 -- for ever).  (3) The first item of each array is of another type than the
 -- others.
--- decide: entries 319; deopts 238;
+-- decide: entries 323; deopts 242;
 local function one(a, b, c, n)
   local s = 0.5
   for i = 1, n do s = s + a[i] * 2 - b[i] * i + c[i] end
@@ -17,7 +17,7 @@ local F = fill(30, function (i) return i + 0.25 end)
 for r = 1, 16 do
   print(one(r % 3 == 0 and F or I, r % 5 == 0 and F or I, r > 8 and F or I, 30))
 end
-local h = {}
+local h = {7, 8}  -- (what the load is expected to give)
 for i = 40, 1, -1 do h[i * 3] = i end  -- in the node part
 local function two(t, n)
   local s = 0

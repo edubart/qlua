@@ -34,8 +34,50 @@ local function g (n, x)
   end
   return U1, U2, U3, U4, x1, x2, x3, x4, x5, x6, x7, x8, x9
 end
+local function h1 (n, x)
+  local x1, x2, x3, x4, x5, x6, x7, x8, x9 = x, x, x, x, x, x, x, x, x
+  for i = 1, n do
+    x8 = x9+U2
+    for j = 1, 3 do
+      x7 = 2+x1
+      U1 = 0.5*x8
+      x1 = U3+(x5-2.5)
+    end
+    x7 = U2-x2
+    x9 = 4*(U2+U3)
+    for j = 1, 3 do
+    end
+    x9 = U2-x3
+    x2 = 2.5-U2
+    U4 = x5-(x8+4.5)
+    x4 = x5+(x8+4)
+  end
+  return U1, U2, U3, U4, x1, x2, x3, x4, x5, x6, x7, x8, x9
+end
+local function h2 (n, x)
+  local x1, x2, x3, x4, x5, x6, x7, x8, x9 = x, x, x, x, x, x, x, x, x
+  for i = 1, n do
+    x2 = 5*(U4-x8)
+    x1 = 4*(x8-x8)
+    for j = 1, 3 do
+      x7 = U3*U2
+      x4 = 2.5+x5
+    end
+    x1 = U2-(U4+2)
+    x6 = U3+(x4-2.5)
+    U2 = 4*(x2-U4)
+    for j = 1, 3 do
+      x6 = x5*x5
+      x7 = U3-(x8-2.5)
+      x6 = x5+(x6+2.5)
+    end
+    x3 = U2+(U2*2)
+    x6 = 0.5*(x5+x8)
+  end
+  return U1, U2, U3, U4, x1, x2, x3, x4, x5, x6, x7, x8, x9
+end
 local V = {1, 2, 3, 0.25, 2.5, -7, 0.5, 5}
-for _, h in ipairs{f, g} do
+for _, h in ipairs{f, g, h1, h2} do
   for r = 1, 16 do
     for k = 1, 4 do
       local s = r * 5 + k * 3
