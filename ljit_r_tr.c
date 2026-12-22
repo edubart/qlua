@@ -313,11 +313,11 @@ static void *tmem (TR *R, size_t n) {
   return m ? memset(m, 0, n) : NULL;
 }
 
-#define GROW(R,arr,n,max,T)  \
+#define GROW(R,arr,n,max,T,none)  \
   { if ((n) >= (max)) {  \
       int k_ = (max) ? 2 * (max) : 128;  \
       T *a_ = (T *)realloc((arr), (size_t)k_ * sizeof(T));  \
-      if (a_ == NULL) { (R)->why = "out of memory"; return -1; }  \
+      if (a_ == NULL) { (R)->why = "out of memory"; return none; }  \
       (arr) = a_; (max) = k_; } }
 
 
@@ -868,7 +868,7 @@ static Ref ref (int kind, int v) {
 static int newitem (TR *R, int st) {
   Item *it;
   if (st < 0) { R->why = "missing stencil"; return -1; }
-  GROW(R, R->items, R->nitems, R->maxitems, Item)
+  GROW(R, R->items, R->nitems, R->maxitems, Item, -1)
   it = &R->items[R->nitems];
   memset(it, 0, sizeof(*it));
   it->st = st;
@@ -882,7 +882,7 @@ static int poolk (TR *R, uint64_t bits) {
   int i;
   for (i = 0; i < R->npool; i++)
     if (R->pool[i] == bits) return i;
-  GROW(R, R->pool, R->npool, R->maxpool, uint64_t)
+  GROW(R, R->pool, R->npool, R->maxpool, uint64_t, -1)
   R->pool[R->npool] = bits;
   return R->npool++;
 }
@@ -926,12 +926,7 @@ static Ref newexit (TR *R, int kind, int tpc, int gpc, int slot, int hoist) {
     }
     if (s == R->ns || luaJ_mutated("t2.exit.share")) return ref(K_EXIT, i);
   }
-  if (R->nexits >= R->maxexits) {
-    int k = R->maxexits ? 2 * R->maxexits : 128;
-    Exit *a = (Exit *)realloc(R->exits, (size_t)k * sizeof(Exit));
-    if (a == NULL) { R->why = "out of memory"; return ref(K_EXIT, -1); }
-    R->exits = a; R->maxexits = k;
-  }
+  GROW(R, R->exits, R->nexits, R->maxexits, Exit, ref(K_EXIT, -1))
   x = &R->exits[R->nexits];
   x->kind = kind; x->tpc = tpc; x->slot = slot;
   x->hoist = hoist | gpc << 2; x->item = -1; x->pushed = R->pop;
@@ -1218,8 +1213,22 @@ static int setreg (TR *R, int s, int ty, int dirty) {
   return R->mode == M_EMIT ? R->creg[s] : 0;
 }
 
-static Ref guardx (TR *R, int tpc, int gpc, int slot, int hoist) {
-  return newexit(R, EX_GUARD, tpc, gpc, slot, hoist);
+/* (EMIT) item 'it' is a check of 'slot' for the instruction at 'pc' (with
+   'hoist': on an edge to it): it leaves through X0 */
+static int guarditem (TR *R, int it, int pc, int slot, int hoist) {
+  Ref x;
+  if (it < 0) return 0;
+  x = newexit(R, EX_GUARD, pc, pc, slot, hoist);
+  R->items[it].x0 = x;
+  return 1;
+}
+
+/* (EMIT) the value of slot 's' (or an upvalue), of type 'ty', into 'reg', or
+   -1: it stays there; unless this is 'known', its type is checked */
+static int typeditem (TR *R, int s, int ty, int known, int reg, int pc,
+                      int slot, int hoist) {
+  int it = (reg < 0) ? chkitem(R, s, ty) : loaditem(R, s, ty, known, reg);
+  return known ? it >= 0 : guarditem(R, it, pc, slot, hoist);
 }
 
 /* (EMIT) register 'd' := register 's', of type 'ty' */
@@ -1262,13 +1271,8 @@ static int killcopies (TR *R, int b) {
       if ((f & ST_REG) && TYPE(f) == ty) {
         if (!movereg(R, ty, c, R->creg[SRC(v)])) return 0;
       }
-      else {  /* (the source found no register) */
-        int it = loaditem(R, SRC(v), ty, TYPE(f) == ty, c);
-        if (it < 0) return 0;
-        if (TYPE(f) != ty) {
-          Ref g = guardx(R, R->pc, R->pc, k, 0); R->items[it].x0 = g;
-        }
-      }
+      else if (!typeditem(R, SRC(v), ty, TYPE(f) == ty, c, R->pc, k, 0))
+        return 0;  /* (the source found no register) */
       setreg(R, k, ty, v & ST_DIRTY);
     }
     else if (!endcopy(R, k)) return 0;
@@ -1305,7 +1309,7 @@ static int defmem (TR *R, int a) {
    of node m (EMIT); guards leave to tier 1 at m's pc */
 static int fixup (TR *R, int m) {
   State *d = IN(R, m);
-  int s, it, tpc = R->nodes[m].pc;
+  int s, tpc = R->nodes[m].pc;
   for (s = 0; s < R->nr; s++) {  /* copies that do not stay pending */
     int f = R->cur[s], t = d[s];
     if (!(f & ST_COPY)) continue;
@@ -1337,11 +1341,8 @@ static int fixup (TR *R, int m) {
     if (t == 0) { R->cur[s] = 0; continue; }
     if (t == ST_NUM) { R->cur[s] = ST_NUM; continue; }
     if (t == FUNOF(FN_ANY) && s >= R->nr) {
-      if (!(f & (ST_REG | ST_FUN))) {
-        Ref g = guardx(R, tpc, tpc, s, 1);
-        if ((it = upvitem(R, JIT_ST_tr_upok, s)) < 0) return 0;
-        R->items[it].x0 = g;
-      }
+      if (!(f & (ST_REG | ST_FUN)) &&
+          !guarditem(R, upvitem(R, JIT_ST_tr_upok, s), tpc, s, 1)) return 0;
       R->cur[s] = (State)t; continue;
     }
     if ((t & (ST_COPY | ST_FUN)) || s == ROOM(R)) {
@@ -1365,45 +1366,16 @@ static int fixup (TR *R, int m) {
         R->cur[s] = (State)t;
         continue;
       }
-      if (TYPE(f) == TYPE(t))  /* known type: no check */
-        it = loaditem(R, s, TYPE(t), 1, c);
-      else {
-        it = loaditem(R, s, TYPE(t), 0, c);
-        if (it < 0) return 0;
-        { Ref g = guardx(R, tpc, tpc, s, 1); R->items[it].x0 = g; }
-      }
-      if (it < 0) return 0;
+      if (!typeditem(R, s, TYPE(t), TYPE(f) == TYPE(t), c, tpc, s, 1)) return 0;
       R->creg[s] = (signed char)c;
       R->cur[s] = (State)(TYPE(t) | ST_REG);
     }
     else if (TYPE(f) != TYPE(t)) {
-      it = chkitem(R, s, TYPE(t));
-      if (it < 0) return 0;
-      { Ref g = guardx(R, tpc, tpc, s, 1); R->items[it].x0 = g; }
+      if (!typeditem(R, s, TYPE(t), 0, -1, tpc, s, 1)) return 0;
       R->cur[s] = (State)t;
     }
   }
   return 1;
-}
-
-static int needfix (TR *R, int m) {
-  const State *d = IN(R, m);
-  int s;
-  for (s = 0; s < R->ns; s++) {
-    int f = R->cur[s], t = d[s];
-    if (f == t) continue;
-    if (SAMECOPY(f, t) && (t & ST_DIRTY)) continue;
-    if ((f | t) & ST_COPY) return 1;
-    if (t & ST_FUN) {
-      if (t == FUNOF(FN_ANY) && (f & (ST_REG | ST_FUN))) continue;
-      return 1;
-    }
-    if ((f & ST_DIRTY) && !((t & ST_DIRTY) && TYPE(t) == TYPE(f))) return 1;
-    if (t == ST_NUM) continue;
-    if (t & ST_REG) { if (!(f & ST_REG) || TYPE(f) != TYPE(t)) return 1; }
-    else if (t && TYPE(t) != TYPE(f)) return 1;
-  }
-  return 0;
 }
 
 /* the edge number 'k' of the current node, to 'tpc'; the node it goes to,
@@ -1452,13 +1424,7 @@ static int branch (TR *R, int tpc, int poll, Ref *rr) {
   if (m == -2) return fail(R, "too many nodes");
   if (R->mode != M_EMIT) return 1;
   if (m == -1 && !poll && !R->pop) { *rr = newexit(R, EX_T1, tpc, 0, 0, 0); return 1; }
-  if (m >= 0 && !poll && !R->pop && !needfix(R, m)) { *rr = ref(K_NODE, m); return 1; }
-  if (R->nstubs >= R->maxstubs) {
-    int k = R->maxstubs ? 2 * R->maxstubs : 64;
-    Stub *a = (Stub *)realloc(R->stubs, (size_t)k * sizeof(Stub));
-    if (a == NULL) return fail(R, "out of memory");
-    R->stubs = a; R->maxstubs = k;
-  }
+  GROW(R, R->stubs, R->nstubs, R->maxstubs, Stub, 0)
   b = &R->stubs[R->nstubs];
   b->from = snap(R); b->node = m; b->poll = poll; b->tpc = tpc; b->item = -1;
   b->pop = R->pop;
@@ -1556,10 +1522,24 @@ static int memof (TR *R, int s) {
   return s;
 }
 
+/* slot 's', for this instruction its operand 'a', expected to have type 'ty',
+   is in a register from now on; the register, -1: it gets none, -2: error */
+static int intoreg (TR *R, int s, int ty, int a) {
+  State c = R->cur[s];
+  int rg = setreg(R, s, ty, 0);
+  if (rg < 0) R->cur[s] = c;
+  else if (R->mode == M_EMIT) {
+    R->cur[s] = c;  /* (state at the check) */
+    if (!typeditem(R, s, ty, TYPE(c) == ty, rg, R->pc, a, 0)) return -2;
+    setreg(R, s, ty, 0);
+  }
+  return rg;
+}
+
 /* slot 'a' as a number of type 'ty' (0: guess) for this instruction;
    'dst': the slot the instruction defines, or -1 */
 static int opreg (TR *R, Opnd *o, int a, int dst) {
-  int s = srcof(R, a), c = R->cur[s], ty = TYPE(c), it;
+  int s = srcof(R, a), c = R->cur[s], ty = TYPE(c);
   o->isk = 0; o->slot = s; o->mem = 0; o->reg = 0;
   if (c & ST_REG) {
     o->ty = ty; o->reg = R->creg[s];
@@ -1569,30 +1549,13 @@ static int opreg (TR *R, Opnd *o, int a, int dst) {
   if (ty == TY_UNK) ty = guess(R, R->pc, a);
   if (ty == TY_ANY) return fail(R, "operand");
   o->ty = ty;
-  if (wantout(R, s, dst) & W_NUM) {  /* used again: into its register */
-    int known = (TYPE(c) == ty), before = R->cur[s];
-    int rg = setreg(R, s, ty, 0);
-    if (rg >= 0) {
-      o->reg = rg;
-      if (R->mode == M_EMIT) {
-        R->cur[s] = (State)before;  /* (state at the guard) */
-        it = loaditem(R, s, ty, known, rg);
-        if (it < 0) return 0;
-        if (!known) { Ref g = guardx(R, R->pc, R->pc, a, 0); R->items[it].x0 = g; }
-        setreg(R, s, ty, 0);
-      }
-      return 1;
-    }
-    R->cur[s] = (State)before;
-  }
+  if ((wantout(R, s, dst) & W_NUM) &&  /* used again: into its register */
+      (o->reg = intoreg(R, s, ty, a)) != -1) return o->reg >= 0;
   o->mem = 1;
   if (s >= R->nr && (o->slot = memof(R, a)) < 0) return 0;
   if (TYPE(c) != ty) {
-    if (R->mode == M_EMIT) {
-      it = slotitem(R, ty == TY_INT ? JIT_ST_t2_chki : JIT_ST_t2_chkf, o->slot);
-      if (it < 0) return 0;
-      { Ref g = guardx(R, R->pc, R->pc, a, 0); R->items[it].x0 = g; }
-    }
+    if (R->mode == M_EMIT &&
+        !typeditem(R, o->slot, ty, 0, -1, R->pc, a, 0)) return 0;
     if (s < R->nr) R->cur[s] = (State)ty;
   }
   return 1;
@@ -1610,7 +1573,7 @@ static int regopnd (TR *R, Opnd *o, int s) {
 
 /* slot 'a' as the table operand: '*t' its register, or -1: in its slot */
 static int tabopnd (TR *R, int a, int dst, int *t) {
-  int s = srcof(R, a), c = R->cur[s], rg, it;
+  int s = srcof(R, a), c = R->cur[s];
   Opnd o;
   *t = -1;
   if ((c & ST_REG) && TYPE(c) == TY_TAB) {
@@ -1620,18 +1583,8 @@ static int tabopnd (TR *R, int a, int dst, int *t) {
   }
   if ((c & ST_REG) || !(wantout(R, s, dst) & W_TAB) || !guesstab(R, R->pc, a))
     return flush1(R, a);
-  rg = setreg(R, s, TY_TAB, 0);
-  if (rg < 0) { R->cur[s] = (State)c; return flush1(R, a); }
-  if (R->mode == M_EMIT) {
-    R->cur[s] = (State)c;
-    if ((it = loaditem(R, s, TY_TAB, TYPE(c) == TY_TAB, rg)) < 0) return 0;
-    if (TYPE(c) != TY_TAB) {
-      Ref g = guardx(R, R->pc, R->pc, a, 0); R->items[it].x0 = g;
-    }
-    setreg(R, s, TY_TAB, 0);
-  }
-  *t = rg;
-  return 1;
+  *t = intoreg(R, s, TY_TAB, a);
+  return (*t == -1) ? flush1(R, a) : *t >= 0;
 }
 
 static void opk (Opnd *o, const TValue *k) {
@@ -2193,17 +2146,12 @@ static int items (TR *R, int pc, int b, int c, int check) {
     if (!flush1(R, s) || !flush1(R, l) || !flush1(R, l + 1)) return -2;
     if (R->mode == M_EMIT) {
       Opnd x;
-      Ref g;
       int r;
-      if (TYPE(st) != TY_TAB) {
-        if ((it = chkitem(R, s, TY_TAB)) < 0) return -2;
-        g = guardx(R, pc, pc, s, 0); R->items[it].x0 = g;
-      }
-      if (!opreg(R, &x, c, -1) || (r = iopnd(R, &x)) < 0) return -2;
-      g = guardx(R, pc, pc, b, 2);
-      if ((it = slotitem(R, stidx("tm_rchk_%d", r), l)) < 0) return -2;
+      if ((TYPE(st) != TY_TAB && !typeditem(R, s, TY_TAB, 0, -1, pc, s, 0)) ||
+          !opreg(R, &x, c, -1) || (r = iopnd(R, &x)) < 0) return -2;
+      it = slotitem(R, stidx("tm_rchk_%d", r), l);
+      if (!guarditem(R, it, pc, b, 2)) return -2;
       R->items[it].rb = (uint32_t)s * sizeof(StackValue);
-      R->items[it].x0 = g;
     }
     newfact(R, s, i);
   }
@@ -2491,12 +2439,11 @@ static int lowinline (TR *R, int pc) {
       it = up ? upvitem(R, JIT_ST_tr_chkfnu, s)
               : slotitem(R, R->cur[ROOM(R)] ? JIT_ST_tr_chkfn
                                             : stidx("tr_chkcall_%d", dep), k);
-      if (it < 0) return 0;
+      if (!guarditem(R, it, pc, a, 0)) return 0;
       R->items[it].pc0 = (uint64_t)(uintptr_t)c->p;
       R->items[it].pc1 = (uint64_t)(uintptr_t)&R->r->entry;
       R->items[it].a = (uint32_t)(room * (int)sizeof(StackValue));
-      { Ref g = guardx(R, pc, pc, a, 0), y = newexit(R, EX_T1, pc, 0, 0, 0);
-        R->items[it].x0 = g; R->items[it].x1 = y; }
+      { Ref y = newexit(R, EX_T1, pc, 0, 0, 0); R->items[it].x1 = y; }
     }
     R->cur[s] = (State)FUNOF(x);
     R->cur[ROOM(R)] = ST_ROOM;
@@ -2538,10 +2485,8 @@ static int lowforloop (TR *R, int pc) {
     int di;
     if (!flush1(R, a + 1)) return 0;
     if (TYPE(R->cur[a + 1]) != TY_INT) {
-      if (R->mode == M_EMIT) {
-        if ((it = slotitem(R, JIT_ST_t2_chki, a + 1)) < 0) return 0;
-        { Ref g = guardx(R, pc, pc, a + 1, 0); R->items[it].x0 = g; }
-      }
+      if (R->mode == M_EMIT &&
+          !typeditem(R, a + 1, TY_INT, 0, -1, pc, a + 1, 0)) return 0;
       R->cur[a + 1] = TY_INT;
     }
     if (!opreg(R, &c, a, a) || !opreg(R, &v, a + 2, a + 2)) return 0;
@@ -2671,11 +2616,9 @@ static int lower (TR *R, int n) {
         Opnd *m = (xt == TY_NUM) ? &x : &y, *o = (xt == TY_NUM) ? &y : &x;
         if (!o->isk && !opreg(R, o, o->slot, a)) return 0;
         if ((s = memof(R, m->slot)) < 0) return 0;
-        if (R->mode == M_EMIT) {
-          int it = slotitem(R, JIT_ST_t2_ldn_7, s);
-          if (it < 0) return 0;
-          { Ref g = guardx(R, pc, pc, m->slot, 0); R->items[it].x0 = g; }
-        }
+        if (R->mode == M_EMIT &&
+            !guarditem(R, slotitem(R, JIT_ST_t2_ldn_7, s), pc, m->slot, 0))
+          return 0;
         if (R->mode == M_MARK) R->gain += R->w;
         m->mem = 0; m->ty = TY_FLT; m->reg = 7;
         return arith(R, pc, op, a, &x, &y);
@@ -3027,8 +2970,12 @@ static int emit (TR *R) {
       }
       else {
         if (!fixup(R, b.node)) return 0;
-        if ((it = newitem(R, JIT_ST_t2_jmp)) < 0) return 0;
-        R->items[it].target = ref(K_NODE, b.node);
+        if (R->nitems == R->stubs[ns - 1].item)  /* nothing to do there */
+          R->stubs[ns - 1].item = R->nodes[b.node].item;
+        else {
+          if ((it = newitem(R, JIT_ST_t2_jmp)) < 0) return 0;
+          R->items[it].target = ref(K_NODE, b.node);
+        }
       }
     }
     else if (R->weak) return fail(R, "state");

@@ -529,7 +529,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
     }
     for (k = 0; k < 32; k++) {
       Ref *r = (seen & 1u << k) ? holeref(t, k) : NULL;
-      CkSt *N; int d, slow;
+      CkSt *N; int d, slow, m;
       if (r == NULL) continue;
       slow = r->kind == K_EXIT && r->v >= 0 && R->exits[r->v].kind >= EX_SLOW;
       N = jmp ? &S : slow ? &P : k == JIT_HOLE_X0 &&
@@ -538,7 +538,9 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
       if (N->dead) continue;
       K->it = it;
       d = resolveitem(R, it, *r);
-      if (r->kind == K_NODE) ckclaims(K, N, r->v, N->L[N->w ? N->w : 1], 0);
+      m = (r->kind == K_NODE) ? r->v : (r->kind == K_STUB) ? R->stubs[r->v].node : -1;
+      if (m >= 0 && R->nodes[m].item == d)  /* (or a stub without code) */
+        ckclaims(K, N, m, N->L[N->w ? N->w : 1], 0);
       else if (r->kind == K_ABS) ckleave(K, N, N->ex, N->L[N->w]);
       else if (d == it + 1 && r->kind != K_EXIT &&
                r->kind != K_STUB && N == &S) on = 1;
