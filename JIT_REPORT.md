@@ -332,6 +332,10 @@ Total regions (branch `spike/total-regions`, prototype, de04c17d): one compiler 
 - Both: numeric study programs -1.4% cycles, all 42 -0.7%, small loops -2.5%, sealed numeric -1.4%, sealed other -0.8%, validation +0.3% (noise: three programs that looked slower do not differ with 41 runs).
 - Not merged: a scratch register per node (0%; `spike/outside-scratch`). libm (55% of sunclock) stays, for identical results.
 
+**Independent review of everything merged after total regions** (1eca6715 to 3102c370). One bug: a crash when a C host's hook had yielded in a coroutine, was removed, and compiled code then called `coroutine.yield` (`resume`, ldo.c, did not see the new suspension; since a256d5d4). Lua code alone cannot reach it. Fixed in e9edbcf2 with a case in `asynchook.c`. No difference in about 15,000 generated programs, nor with failing allocations, in array growth, allocator, `string.format`, `ipairs`, tier 2 and the removals. Replacing `_ENV` inside loops was tested afterwards, also under asan: no difference.
+
+The full check of the fix passed 17 of 18 steps. In fuzz-reg one seed was UNSTABLE: stock prints different values of dead stack slots in about 0.7-2% of its runs, and prints the same variants as the JIT. That step alone passed when repeated.
+
 ### Ablation of 2026-12-22
 
 Cost of switching a mechanism off, geomean % cycles over the 42 core, ext and fresh programs; noise 0.1-0.2.
@@ -356,6 +360,8 @@ Cost of switching a mechanism off, geomean % cycles over the 42 core, ext and fr
 
 ### Final verification (postponed until the design is settled)
 
+- Not reached by the review of 2026-12-22: arrays above 2^24 items, a host that defines `luai_userstateyield`, size-class borders of the inlined allocator paths.
+- `fuzzgen_reg.lua` prints dead stack slots, which vary in stock too (seeds 2859, 2865): leave them out or fix the string-hash seed.
 - 50,000 or more seeds per generator on the final tree, mostly `reg` and `t2`, also with 1 and 2 registers (`LUA_JIT_T2REGS`); the last bug showed up in 1 of 12,000 programs.
 - The same with the region cost limit off (`TR_MINGAIN 0`), under the address sanitizer and with the hardstack build.
 - Asynchronous hooks beyond the current test; thread sanitizer over several states.
