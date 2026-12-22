@@ -1682,6 +1682,9 @@ static int rwof (TR *R, int pc, RW *rw) {
       RD(b); WR(a); break;
     case OP_ADD: case OP_SUB: case OP_MUL: case OP_DIV:
       RD(b); RD(c); WR(a); break;
+    case OP_GETTABLE:  /* (table and key may be pending copies) */
+      if (!luaJ_mutated("t2.rw.get")) { RD(b); RD(c); }
+      WR(a); break;
     case OP_SELF: RD(b); WR(a); WR(a + 1); break;
     case OP_LOADI: case OP_LOADF: case OP_LOADK: case OP_LOADKX:
     case OP_LOADFALSE: case OP_LOADTRUE: case OP_LFALSESKIP:

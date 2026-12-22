@@ -542,7 +542,6 @@ JIT_STENCIL_STRAIGHT(GETTABUP) {
   T_GETSTR(upval, 0)
 }
 
-#if !defined(JIT_T2MODE)
 JIT_STENCIL_STRAIGHT(GETTABLE) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
@@ -565,7 +564,6 @@ JIT_STENCIL_STRAIGHT(GETTABLE) {
   }
   T_SLOW()
 }
-#endif
 
 
 
