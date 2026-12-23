@@ -50,7 +50,9 @@ local function walk ()
     s = s .. pick{t .. x .. " = " .. t .. x .. " + s", t .. x .. ", " .. t .. y .. " = " .. t .. y .. ", " .. t .. x,
       "s = s + " .. t .. x .. " * " .. t .. y, t .. x .. " = " .. pick{"i", "s", "0.5", "7", t .. y, NH and "'3'" or "nil"},
       "j = j " .. pick{"+ 1", "- 1", "+ k"}, "h = j" .. pick{"", " + 1", " - 1"}, "h = h + 1", "s = s + h",
-      "c = " .. pick{"a", "b"}, "if j > 5 then j = 1 end", t .. x .. " = " .. t .. x .. " * 0.5"} .. "; "
+      "c = " .. pick{"a", "b"}, "if j > 5 then j = 1 end", "assert(" .. t .. x .. ")",
+      "s = s + assert(j + 1, s)", "s = s + math.sin(h) * " .. t .. x, "j = floor(j + 0.5)", "j = j << 1 & 7",
+      "h = assert(" .. pick{"j", "j + 1"} .. ") >> 1", t .. x .. " = " .. t .. x .. " * 0.5"} .. "; "
   end
   return loop and s .. "j = j + 1 end" or s
 end
@@ -86,6 +88,7 @@ print("-- fuzzgen_items.lua seed " .. seed)
 print("local NH = " .. tostring(NH))
 print([[
 local late, u1, u2, o = false
+local floor = math.floor
 local function get (t, k) return t[k] end
 local function put (t, k, v) t[k] = v end
 local count, what, at = 0
