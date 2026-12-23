@@ -1,22 +1,22 @@
 #!/usr/bin/env bash
-# testes-jit/hw-arm64.sh -- the first run on a real arm64 machine
-#   hw-arm64.sh pack    after 'port.sh arm64': its static binaries, the cases and
-#                       this script, in .build/hw-arm64.tar.gz
-#   ./hw-arm64.sh run   there, in the unpacked directory (needs only bash and coreutils)
+# testes-jit/hw.sh -- the first run on a real arm64 or riscv64 machine
+#   hw.sh pack ARCH  after 'port.sh ARCH': its static binaries, the cases and
+#                    this script, in .build/hw-ARCH.tar.gz
+#   ./hw.sh run      there, in the unpacked directory (needs only bash and coreutils)
 set -u
 cd "$(dirname "${BASH_SOURCE[0]}")" || exit 2
 if [ "${1:-}" = pack ]; then
-  P=.build/port-arm64; D=.build/hw-arm64
-  rm -rf $D; mkdir -p $D/jit $D/stock &&
-  cp $P/jit/{lua,icache,icstress} $D/jit/ && cp $P/stock/lua $D/stock/ && cp -r cases hw-arm64.sh $D/ &&
-  tar -C .build -czf $D.tar.gz hw-arm64 && echo "$PWD/$D.tar.gz"
+  P=.build/port-$2; D=.build/hw-$2
+  rm -rf "$D"; mkdir -p "$D/jit" "$D/stock" &&
+  cp "$P"/jit/{lua,icache,icstress} "$D/jit/" && cp "$P/stock/lua" "$D/stock/" && cp -r cases hw.sh "$D/" &&
+  tar -C .build -czf "$D.tar.gz" "hw-$2" && echo "$PWD/$D.tar.gz"
   exit
 fi
 [ "${1:-}" = run ] || { sed -n 2,6p "$0"; exit 2; }
 ulimit -c 0; HERE=$PWD; FAILS=0; mkdir -p out
 report() { [ "$1" = 0 ] && echo "PASS $2" || { echo "FAIL $2"; FAILS=$((FAILS + 1)); }; }
 echo "$(uname -srm), pages of $(getconf PAGESIZE) bytes, $(nproc) CPUs:"
-grep -E '^CPU (part|variant|revision)' /proc/cpuinfo | sort | uniq -c
+grep -E '^(CPU (part|variant|revision)|uarch|isa)' /proc/cpuinfo | sort | uniq -c
 export LUA_JIT_THRESHOLD=0
 r=$(timeout 120 jit/icstress 30 2>&1); report $? "$r"
 r=$(cd cases && timeout 120 ../jit/icache mem_code_full.lua t2_items.lua mem_code_reuse.lua 2>&1 > /dev/null); report $? "$r"

@@ -95,7 +95,6 @@ char *jit_plus (const void *p, const void *s) {
 #define JIT_ARCH_NEAR	0
 #define JIT_ARCH_CALLRANGE	((int64_t)1 << 27)
 #define JIT_ARCH_VENEERSIZE	16
-#define JIT_ARCH_CONDRANGE	(1 << 20)
 
 /* JUMP26: b, bl; BCOND19: b.<cond>, cbz, cbnz; ADRP; LO12_<n>: bits 0-11 of
    an address, or a small value, for add and for loads and stores of 2^n
@@ -106,7 +105,6 @@ enum { JIT_R_JUMP26, JIT_R_BCOND19, JIT_R_ADRP, JIT_R_LO12_0, JIT_R_LO12_1,
        JIT_R_G2, JIT_R_G2U, JIT_R_G3 };
 
 #define JIT_ARCH_ISCALL(kind)	((kind) == JIT_R_JUMP26)
-#define JIT_ARCH_ISCOND(kind)	((kind) == JIT_R_BCOND19)
 
 
 /* the field of 'n' bits at bit 'at' of instruction 'i' := x */
@@ -171,13 +169,6 @@ static int jit_arch_patch (unsigned char *P, int kind, uint64_t v) {
   }
   memcpy(P, &i, 4);
   return 1;
-}
-
-
-static int jit_arch_jump (unsigned char *at, uint64_t v) {
-  static const uint32_t b = 0x14000000u;
-  memcpy(at, &b, 4);
-  return jit_arch_patch(at, JIT_R_JUMP26, v);
 }
 
 

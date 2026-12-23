@@ -135,8 +135,8 @@ function M.invert (ins)
 end
 
 
--- cbz and b.<cond> reach 1 MB ('farlayout' in ljit.c is for functions with
--- more code), tbz only 32 KB: its long form is the inverted test and a 'b'
+-- cbz and b.<cond> reach 1 MB (a function with more code does not get
+-- patched and stays in the interpreter), tbz only 32 KB: its long form is the inverted test and a 'b'
 function M.size (ins, long)
   return (long and ins.br == "jcc" and isbit(ins)) and 8 or 4
 end

@@ -148,7 +148,8 @@ function M.invert (ins) ins.op = ins.op ~ 0x1000 end
 
 -- Branches reach 4 KB.  The long form is the inverted branch over a jump:
 -- a 'jal' (1 MB) to the other part of the stencil, which clobbers nothing;
--- to a hole what GCC uses for it.  (See 'farlayout' in ljit.c)
+-- to a hole what GCC uses for it.  (A function with over 1 MB of code does
+-- not get patched and stays in the interpreter)
 function M.size (ins, long)
   local n = ins.hole and 8 or 4
   if ins.br == "jmp" then return n end

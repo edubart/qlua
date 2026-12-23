@@ -5,12 +5,13 @@
 #   build   the JIT and stock Lua for ARCH (arm64, riscv64)
 #   cases   cases/*.lua with everything compiled, a sample with an exit after
 #           every instruction too; those of tier 2 also with the self-check of
-#           regions, one register per class; the pinned decisions
+#           regions, one register per class; the pinned decisions; two guards
+#           removed that amd64 cannot test
 #   suite   the upstream testes files, one by one, portable mode
 #   hooks   asynchronous hooks, many states
 #   icache  a model of the instruction cache, with the whole arena in use; icstress
 #           (two threads, code at the address of old code) proves something only
-#           on hardware (hw-arm64.sh)
+#           on hardware (hw.sh)
 #   fuzz    100 seeds of ten generators (coro: 30 in corohost.c), with the
 #           self-check of regions
 # The reference is stock Lua of this machine; what differs from it is
@@ -20,10 +21,10 @@ set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SRC=$(cd "$HERE/.." && pwd)
 ARCH=${1:-}
-NOPIN=mem_code_reuse   # decisions not looked at: too slow, and
+NOPIN="mem_code_reuse|t2_many_loops"  # decisions not looked at: too slow; over 1 MB of code
 case "$ARCH" in
   arm64) CPU=aarch64 ;;
-  riscv64) CPU=riscv64; NOPIN="$NOPIN|t2_ver_cap" ;;  # more code, fewer versions (17, not 20-29)
+  riscv64) CPU=riscv64; NOPIN="$NOPIN|t2_ver_cap" ;;  # (more code, fewer versions)
   *) sed -n 2,19p "$0"; exit 2 ;;
 esac
 . "$HERE/pool.sh"
@@ -65,14 +66,15 @@ if [ ! -x "$OUT/stock/lua" ]; then
   mkdir -p "$OUT/stock"; git -C "$SRC" archive "$STOCK_COMMIT" | tar -x -C "$OUT/stock"
   build "$OUT/stock"
 fi
-for d in jit check; do  # (make rebuilds what changed)
+for d in jit check mutate; do  # (make rebuilds what changed)
   mkdir -p "$OUT/$d/testes" "$OUT/$d/rpmalloc"
   cp -pu "$SRC"/*.c "$SRC"/*.h "$SRC"/*.lua "$SRC/makefile" "$OUT/$d/"
   cp -pu "$SRC"/testes/*.lua "$OUT/$d/testes/"; cp -pu "$SRC"/rpmalloc/* "$OUT/$d/rpmalloc/"
 done
 build "$OUT/jit"; build "$OUT/check" TESTS=-DLUAJ_T2CHECK
+build "$OUT/mutate" TESTS=-DLUAJ_MUTATE
 wrapper "$OUT/bin" "$OUT/jit/lua"; wrapper "$OUT/stock-bin" "$OUT/stock/lua"
-wrapper "$OUT/bin" "$OUT/check/lua" check
+wrapper "$OUT/bin" "$OUT/check/lua" check; wrapper "$OUT/bin" "$OUT/mutate/lua" mutate
 LUA=$OUT/bin/lua; ASTOCK=$OUT/stock-bin/lua
 # does it compile anything at all?
 mkdir -p "$OUT/dump"; find "$OUT/dump" -type f -delete
@@ -117,13 +119,24 @@ done
 "$STOCK" "$HERE/dumpcheck.lua" -$ARCH "$OUT/dump" > "$OUT/dumpcheck.log" 2>&1
 report dumpcheck $? "$(tail -n 1 "$OUT/dumpcheck.log")"
 
+# guards that amd64 does not need, or tests by a trap (mutate.sh): without them
+# their case must fail here
+r=
+for g in t2.ftoi.range:tr_bit_float t2.idiv.zero:tr_div_zero; do
+  for m in none "${g%:*}"; do
+    (cd "$HERE/cases" && LUA_JIT_MUTATE=${m#none} LUA_JIT_THRESHOLD=0 timeout 60 "$OUT/bin/mutate" "${g#*:}.lua") > "$OUT/guard.$m" 2>&1
+  done
+  cmp -s "$OUT/guard.none" "$OUT/guard.${g%:*}" && r="$r ${g%:*} not caught"
+done
+[ -z "$r" ]; report guards $? "${r:-caught}"
+
 # ---------------------------------------------------------------- icache
 make -C "$OUT/jit" CC=${X}gcc HOSTCC=gcc "AR=${X}gcc-ar rc" RANLIB=${X}gcc-ranlib liblua.a >> "$OUT/jit/make.log" 2>&1
 host() {       # NAME [LDFLAGS]: NAME.c, a host of the library
   timeout 60 ${X}gcc -O1 -std=gnu99 -DLUA_USE_LINUX -I"$OUT/jit" "$HERE/$1.c" "$OUT/jit/liblua.a" \
     -lm -ldl -lpthread -static ${2:-} -o "$OUT/jit/$1" 2> "$OUT/$1.log" && wrapper "$OUT/bin" "$OUT/jit/$1" "$1"
 }
-host icache -Wl,--wrap=mmap64,--wrap=mprotect,--wrap=__clear_cache && (cd "$HERE/cases" &&
+host icache -Wl,--wrap=mmap64,--wrap=mprotect,--wrap=__clear_cache,--wrap=__riscv_flush_icache && (cd "$HERE/cases" &&
   LUA_JIT_THRESHOLD=0 timeout 60 "$OUT/bin/icache" mem_code_full.lua t2_items.lua) > "$OUT/icache.out" 2>&1
 report icache $? "$(tail -n 1 "$OUT/icache.out")"
 host icstress && LUA_JIT_THRESHOLD=0 timeout 60 taskset -c "$CPUS" "$OUT/bin/icstress" 1 2 > "$OUT/icstress.out" 2>&1

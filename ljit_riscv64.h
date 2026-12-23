@@ -78,6 +78,7 @@ char *jit_plus (const void *p, const void *s) {
 #define JIT_FNADDR(f)	((void *)jit_64((const void *)(f)))
 #define JIT_ADDR(h)	jit_addr((const void *)_JIT_##h)
 #define JIT_DADDR(h)	(&_JIT_##h)
+#define JIT_DATA(h)	(_JIT_##h)
 #define JIT_DATAATTR	visibility("hidden")
 
 #define JIT_PLUS(p,h)	jit_plus(p, _JIT_##h)
@@ -99,7 +100,6 @@ char *jit_plus (const void *p, const void *s) {
 #define JIT_ARCH_NEAR	0
 #define JIT_ARCH_CALLRANGE	((int64_t)1 << 31)
 #define JIT_ARCH_VENEERSIZE	24
-#define JIT_ARCH_PAGE	((size_t)4096)
 
 /* JAL20: jal, between the parts of a stencil; JUMP: auipc and jalr; PCHI,
    PCLO_I, PCLO_S: auipc and what follows it, 'addi' and loads or stores;
@@ -109,12 +109,6 @@ enum { JIT_R_JAL20, JIT_R_JUMP, JIT_R_PCHI, JIT_R_PCLO_I, JIT_R_PCLO_S,
        JIT_R_HI20, JIT_R_LO12, JIT_R_SLOT, JIT_R_ABS64 };
 
 #define JIT_ARCH_ISCALL(kind)	((kind) == JIT_R_JUMP)
-
-/* the reach of JAL20 (jumps to code holes, also conditional ones, have
-   JUMP: no islands) */
-#define JIT_ARCH_CONDRANGE	(1 << 20)
-#define JIT_ARCH_ISCOND(kind)	0
-#define jit_arch_jump(at,v)	((void)(at), (void)(v), 0)
 
 #define fitsjal(d)	((d) >= -((int64_t)1 << 20) && (d) < ((int64_t)1 << 20))
 

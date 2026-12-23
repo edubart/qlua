@@ -1,11 +1,11 @@
 /*
 ** icache.c -- runs a Lua file with a model of the instruction cache: 'cache'
-** holds the code part of the arena as of the last __clear_cache of each byte.
+** holds the code part of the arena as of the last flush of each byte.
 ** Pages that become executable must agree with it and lie in the code part.
 ** (Emulators and x86 keep the real cache coherent and hide such errors.)  The
 ** arena starts one system page after a multiple of 64 KB.  Link with
-**   -Wl,--wrap=mmap64,--wrap=mprotect,--wrap=__clear_cache
-** Run by port.sh and hw-arm64.sh with cases that fill the arena and use its
+**   -Wl,--wrap=mmap64,--wrap=mprotect,--wrap=__clear_cache,--wrap=__riscv_flush_icache
+** Run by port.sh and hw.sh with cases that fill the arena and use its
 ** memory again.
 */
 
@@ -24,7 +24,13 @@
 
 void *__real_mmap64 (void *a, size_t n, int prot, int flags, int fd, off_t o);
 int __real_mprotect (void *a, size_t n, int prot);
-void __real___clear_cache (void *a, void *b);
+/* what __builtin___clear_cache calls */
+#if defined(__riscv)
+#define FLUSH(p)	p##__riscv_flush_icache
+#else
+#define FLUSH(p)	p##__clear_cache
+#endif
+void FLUSH(__real_) (void *a, void *b, unsigned long flags);  /* (flags: riscv) */
 
 static char *arena = NULL, *cache;
 static int nexec = 0, nbad = 0;
@@ -40,10 +46,10 @@ void *__wrap_mmap64 (void *a, size_t n, int prot, int flags, int fd, off_t o) {
   return arena;
 }
 
-void __wrap___clear_cache (void *a, void *b) {
+void FLUSH(__wrap_) (void *a, void *b, unsigned long flags) {
   size_t o = (size_t)((char *)a - arena);
   if (arena != NULL && o < CODE) memcpy(cache + o, a, (size_t)((char *)b - (char *)a));
-  __real___clear_cache(a, b);
+  FLUSH(__real_)(a, b, flags);
 }
 
 int __wrap_mprotect (void *a, size_t n, int prot) {

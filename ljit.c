@@ -706,49 +706,6 @@ static int strippable (Comp *C, int it) {
                                                     : jit_helper_addr[(R)->id]))
 
 
-/*
-** Where conditional branches reach less far than jumps, a function with more
-** code than that has another layout: each item keeps its final jump and is
-** followed by its cold part and by its "islands", a jump for every
-** conditional branch to a code hole.  A branch that does not reach its
-** target goes to its island.
-*/
-#if JIT_ARCH_CONDRANGE
-#define iscondhole(R)	((R)->target == JIT_T_HOLE && JIT_ARCH_ISCOND((R)->kind))
-
-/* pass 1 of such a function; returns its size */
-static size_t farlayout (Comp *C) {
-  size_t size = 0;
-  int it, r;
-  for (it = 0; it < C->nitems; it++) {
-    const JitStencil *s = &jit_stencils[C->items[it].st];
-    C->items[it].off = (uint32_t)size;
-    C->items[it].size = s->size;
-    C->items[it].coff = (uint32_t)(size + s->size);
-    size += s->size + s->csize;
-    for (r = 0; r < s->nrel; r++)
-      if (iscondhole(&s->rel[r])) size += JIT_ARCH_JUMPSIZE;
-  }
-  return size;
-}
-
-/* branch 'r' of 's' at 'P' does not reach 'v' */
-static int patchisland (const JitStencil *s, int r, unsigned char *cold,
-                        unsigned char *P, uint64_t v) {
-  unsigned char *island = cold + s->size + s->csize;
-  int i;
-  if (!iscondhole(&s->rel[r])) return 0;
-  for (i = 0; i < r; i++)
-    if (iscondhole(&s->rel[i])) island += JIT_ARCH_JUMPSIZE;
-  return jit_arch_jump(island, v) &&
-         jit_arch_patch(P, s->rel[r].kind, (uint64_t)(uintptr_t)island);
-}
-#else
-#define farlayout(C)	((size_t)0)
-#define patchisland(s,r,cold,P,v)	0
-#endif
-
-
 static int patchitem (Comp *C, JitProto *jp, int it) {
   JitState *js = C->js;
   Item *item = &C->items[it];
@@ -787,7 +744,7 @@ static int patchitem (Comp *C, JitProto *jp, int it) {
       default: return 0;
     }
     v += (uint64_t)(int64_t)R->addend;
-    if (!jit_arch_patch(P, R->kind, v) && !patchisland(s, r, cold, P, v))
+    if (!jit_arch_patch(P, R->kind, v))
       return 0;
   }
   return 1;
@@ -968,10 +925,6 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
     codesize += jit_stencils[C.items[it].st].csize;
   }
   coldend = codesize;
-  if (JIT_ARCH_CONDRANGE && codesize >= JIT_ARCH_CONDRANGE) {
-    coldend = codesize = farlayout(&C);
-    hotend = C.items[0].coff;  /* (no gap) */
-  }
   codesize = alignup(codesize);
   ksize = ((size_t)p->sizek + 1) * sizeof(TValue);
   C.ksize = ksize;  /* the NCACHE slots follow the constant pool */
@@ -1221,9 +1174,7 @@ void luaJ_t2_unprobe (JitT2Ref *r) {
       }
       else if (!jit_arch_patch(P, R->kind, (uint64_t)(uintptr_t)pr->to +
                                            (uint64_t)(int64_t)R->addend))
-        /* (it was patched once with a target as near, but maybe through an
-           island: then it goes on probing, which costs little) */
-        lua_assert(JIT_ARCH_CONDRANGE);
+        lua_assert(0);  /* (it was patched once with a target as near) */
       else if (P + 4 == (unsigned char *)pr->to && P + 4 == pr->code + pr->size)
         jit_arch_nopjump(P);  /* a prologue falls into pc 0 again */
     }

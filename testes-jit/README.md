@@ -7,7 +7,7 @@ One entry point:
 | `testes-jit/check.sh` | quick check, run after every change | 53 s on 8 CPUs, less on 16 (cold build: +10 s) |
 | `testes-jit/check.sh --full` | before a commit or merge | 6 min on 8 CPUs, less on 16 |
 | `testes-jit/port.sh ARCH` | a port (arm64, riscv64), cross-compiled, under qemu-user: cases, pinned decisions, upstream files, hooks, 100 fuzz seeds per generator, the code verifiers, against stock Lua; its header says what it leaves out | 4 min on 8 CPUs |
-| `testes-jit/hw-arm64.sh` | first run on a real arm64 machine (see below) | a few min |
+| `testes-jit/hw.sh` | first run on a real arm64 or riscv64 machine (see below) | a few min |
 
 check.sh prints one PASS/FAIL line per step and exits non-zero if any step failed.
 Logs are in `.build/check/<step>.log`; every failing step names its log and the
@@ -137,10 +137,10 @@ iterations; one output line per iteration with every value, object dumps
 every 16.  Add a statement kind with `feature(name, weight, gen)` (see the
 header); `FUZZSPEC_ONLY=a,b` restricts the features when reducing a failure.
 
-## First run on a real arm64 machine (hw-arm64.sh)
+## First run on a real arm64 or riscv64 machine (hw.sh)
 
-Run `port.sh arm64`, then `hw-arm64.sh pack`; copy `.build/hw-arm64.tar.gz` to the
-machine, unpack it and run `./hw-arm64.sh run` (static binaries: no compiler
+Run `port.sh ARCH`, then `hw.sh pack ARCH`; copy `.build/hw-ARCH.tar.gz` to the
+machine, unpack it and run `./hw.sh run` (static binaries: no compiler
 needed). It looks for what qemu hides: `icstress` lets pairs of threads on two CPUs
 pass a state on and run new code at the address of old code (a wrong result means
 stale instructions); `icache` checks that all code is flushed before it becomes

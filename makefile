@@ -124,10 +124,12 @@ JIT_SFLAGS_aarch64= -mcmodel=small -mbranch-protection=none -march=armv8-a \
 # (stock Lua is C99, where GCC forms no fused multiply-add)
 JIT_CFLAGS_aarch64= -ffp-contract=off
 
-# (without explicit-relocs both halves of an address stay together)
+# (without explicit-relocs both halves of an address stay together; tier 2's
+# constants are up to three words behind a hole declared as a TValue)
 JIT_PROBE_riscv64= __riscv_float_abi_double
 JIT_SFLAGS_riscv64= -mcmodel=medany -march=rv64g -mabi=lp64d -mno-relax \
-	-mno-explicit-relocs -msmall-data-limit=0 -fno-cse-follow-jumps
+	-mno-explicit-relocs -msmall-data-limit=0 -fno-cse-follow-jumps \
+	-Wno-array-bounds
 JIT_CFLAGS_riscv64= -ffp-contract=off
 
 # toolchain probe: GCC (not clang) for Linux and a machine we know, 64-bit
