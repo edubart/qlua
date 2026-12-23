@@ -147,6 +147,7 @@ else
     step fuzz-general fuzz general 1..3000
     step fuzz-t2 fuzz t2 1..5000 off,def,thr0,exit,t1,t7,r0,r1,r2
     step fuzz-reg fuzz reg 1..3000 def,thr0,exit,r0,r1,r2,r3
+    step fuzz-slot fuzz slot 1..3000 def,thr0,exit,r0,r1,r2,r3
     step fuzz-call fuzz call 1..3000
     step fuzz-table fuzz table 1..3000
     step fuzz-items fuzz items 1..3000 def,thr0,exit,r1
@@ -165,6 +166,7 @@ else
   else
     for g in general t2 call table items gc hook; do step "fuzz-$g" fuzz "$g" 1..500; done
     step fuzz-reg fuzz reg 1..300 def,thr0,exit,r1,r3
+    step fuzz-slot fuzz slot 1..500 def,thr0,exit,r1,r3
     step fuzz-str fuzz str 1..200
     step fuzz-coro fuzz coro 1..100
     step corohost corohost 1..100
