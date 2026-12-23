@@ -18,8 +18,9 @@ The goal, 1.0x LuaJIT, is not reached.
 |:---|---:|---:|
 | 40 numeric programs, from which round 3 took its ideas | 0.79 | 0.72 |
 | 8 numeric programs that nobody had read until that round was over | 0.63 | 0.63 |
+| 20 numeric programs written after round 3, unread by all who work on the JIT | **0.80** | 0.73 |
 
-**What the three numeric rounds of 2026-12-23 gave on programs nobody had read: -3%, -0.4% and -1% cycles.** Each round made the programs it studied 9 to 15% faster. Many small ideas, however general, do not add up on new programs; the next work has to be on structure (see "Next").
+**Do ideas carry over to programs that nobody has read?** On these 20, cycles: the first two numeric rounds of 2026-12-23 -4.3%, round 3 -8.7%, together -13.3% (no program slower). Round 3, whose ideas came from causes counted over 40 programs, gave -9.2% on those 40, so it carries over almost fully. Two sets of 8 had said otherwise (-3%, -0.4%, -1%): eight programs are too few to judge by. (The authors of the 20 did not read the project; their sessions showed them some commit titles.)
 
 - **Compiling** takes 0.1 to 10 ms, under 5% of a run except for matrixlib (21%).
 - **Short runs** (2 to 20 ms in stock, `bench/results/current-small.md`): 1.92x stock, 0.73x LuaJIT. Tier 1 compiles a function after 64 calls or loop turns, tier 2 a loop or function after 2048 more and a new version after 256 failures of a check. With 64 for all three, short runs were at 1.80x; with 4096 for tier 2, spectralnorm lost 4% in normal runs.
