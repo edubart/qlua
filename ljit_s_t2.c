@@ -567,6 +567,11 @@ T2_STENCIL(name##_##k) {  \
   FCALLK(t2_fcall2, k, ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))
 T2_FD(FCALL, x)
 FCALLK(t2_fcall1, 7, ((T2Fn1)JIT_U64(PC0))(F(7)))
+/* the loop's step, in slot RA, is 1 */
+T2_STENCIL(tr_step1) {
+  if (jit_unlikely(ivalue(JIT_vRA) != 1) && !JIT_MUTATED("t2.carry.step"))
+    T2_GOTO(X0);
+  T2_NEXT(); }
 /* the top after an open call: the slot after its only result */
 T2_STENCIL(tr_settop) { L->top.p = JIT_RA; T2_NEXT(); }
 /* R[A] := the C function PC0 */

@@ -254,8 +254,13 @@ typedef struct Ctx {
    A slot that gets another table may get what is known of that one too: the
    address is forgotten ('newvalues') */
 #define NARR	2
-#define ARRS(R)	(ROOM(R) - NARR)
-#define ISARR(R,s)	((s) >= ARRS(R) && (s) < ROOM(R))
+#define ARRS(R)	(ROOM(R) - (R)->nextra)
+#define ONLYREG(R,s)	((s) >= ARRS(R) && (s) < ROOM(R))
+#define ISARR(R,s)	(ONLYREG(R, s) && (s) < ARRS(R) + NARR)
+/* two more, floats: what a loop stored last at the key 'index + o' of a table
+   ('carry'), for the load of it in the next turn; and the same after the step */
+#define CARRY(R)	(ARRS(R) + NARR)
+#define STEPPED(R)	(CARRY(R) + 1)
 /* the last pseudo-slot: ST_ROOM when the checks that hold until the next
    bridge were made (region valid, CallInfos, stack: 'lowinline') */
 #define ROOM(R)	((R)->ns - 1)
@@ -295,6 +300,9 @@ typedef struct TR {
   int *loop;                      /* [vn] head of the innermost loop around
                                      the pc if no other is in it, or -1 */
   short arrof[NARR];              /* a slot, or -1 */
+  int nextra;                     /* pseudo-slots for registers, or 0 */
+  int cart, carx, caro, carh;     /* 'carry': table, index (or -1), o, loop */
+  int step;                       /* on the edge back to a loop's start */
   int *lend;                      /* of a loop's start: see 'loops' */
   unsigned w;                     /* (MARK) weight of the current node */
   int *nodeof;                    /* [nb][TR_PCNODES] node or -1 */
@@ -1243,7 +1251,7 @@ static int settled (const State *s, int k) {
 
 /* the state of 's', a value of type 'ty', without a register */
 static int noreg (TR *R, int s, int ty) {
-  return s < R->nr ? ty : ISARR(R, s) ? 0 : ST_OK;
+  return s < R->nr ? ty : ONLYREG(R, s) ? 0 : ST_OK;
 }
 
 /* the state at the start of 'N' of a slot that has the states 'v' on an
@@ -1282,7 +1290,7 @@ static void merge (TR *R, int m, const State *s) {
       v = noreg(R, k, TYPE(v));
     if (N->dirty == 0) n = ((v & ST_REG) && nohoist(R, N->pc, k)) ? 0 : v;
     else if (v == o) n = o;
-    else if (ISARR(R, k)) n = 0;
+    else if (ONLYREG(R, k)) n = 0;
     else if (SAMECOPY(v, o)) n = v | o;
     else if (up && v && o) n = ST_OK;
     else
@@ -1319,6 +1327,10 @@ static void forget (TR *R, Facts f) {
   for (s = 0; f && s < R->ns; s++) R->facts[s] &= ~f;
 }
 
+static void nocarry (TR *R) {
+  if (R->carx >= 0) R->cur[CARRY(R)] = R->cur[STEPPED(R)] = 0;
+}
+
 /* the slots 'lo' to 'hi' - 1 get other values: forget what is known of the old
    ones, and the items that have them as keys */
 static void newvalues (TR *R, int lo, int hi) {
@@ -1331,6 +1343,8 @@ static void newvalues (TR *R, int lo, int hi) {
   if (!luaJ_mutated("t2.item.key")) forget(R, f);
   for (s = 0; s < NARR && !luaJ_mutated("t2.arr.slot"); s++)
     if (R->arrof[s] >= lo && R->arrof[s] < hi) R->cur[ARRS(R) + s] = 0;
+  if (R->cart >= lo && R->cart < hi && !luaJ_mutated("t2.carry.table"))
+    nocarry(R);
   for (s = lo; s < hi && s < R->ns; s++) R->facts[s] = 0;
 }
 
@@ -1357,6 +1371,7 @@ static void factsafter (TR *R) {
   if (f) R->facts[a + (op == OP_SELF)] = f;
   if (op == OP_SELF || op == OP_GETTABUP) R->facts[a] = R->selff;
   if (op == OP_FORPREP && !luaJ_mutated("t2.fact.loop")) noitems(R, a);
+  if (R->step) R->cur[STEPPED(R)] = TY_FLT | ST_REG;
 }
 
 /* does the state 's' at a back-edge know more than node 'n', the loop's
@@ -1735,7 +1750,7 @@ static void countuse (TR *R, int s) {
   if (R->mode != M_MARK) return;
   R->wwt[webfind(R, (IN(R, R->n)[s] & ST_REG) ? WIN(R, R->n, s)
                     : WOUT(R, R->n, s))] +=
-    (s >= R->nr && !ISARR(R, s) ? 4 : 2) * R->w;
+    (s >= R->nr && !ONLYREG(R, s) ? 4 : 2) * R->w;
   R->gain += R->w;
 }
 
@@ -2156,8 +2171,10 @@ static int memop (TR *R, int pc) {
               (TYPE(R->cur[a + 2]) == TY_INT || luaJ_mutated("t2.for.index")));
   Ref w = ref(K_NEXT, 0);
   if (st < 0) return bridge(R, pc);
-  if (op >= OP_SETTABUP && op <= OP_SETFIELD && !luaJ_mutated("t2.fact.tmset"))
-    nofacts(R);
+  if (op >= OP_SETTABUP && op <= OP_SETFIELD) {
+    if (!luaJ_mutated("t2.fact.tmset")) nofacts(R);
+    if (!luaJ_mutated("t2.carry.tmset")) nocarry(R);
+  }
   wrslots(R, pc, &lo, &hi);
   if (top < R->nr && op != OP_FORLOOP && !luaJ_mutated("t2.rw.top")) {
     /* (the slot at the function's ci->top, which some stencils write
@@ -2429,17 +2446,24 @@ static int layoutchk (TR *R, int pc, int a, int t, uint32_t nc,
   return 1;
 }
 
+/* the loop at 'h' wants pseudo-slot 's' in a register */
+static void wanted (TR *R, int s, int h) {
+  int pc;
+  for (pc = R->h; pc < R->vn; pc++)
+    if (inr(R, pc) && R->loop[pc] == h) AIN(R, pc)[s] = W_NUM;
+}
+
 /* the pseudo-slot for the array of the table in slot 's', or -1; with 'h'
-   not -1 there may be a new one, wanted in the loop at 'h' */
+   not -1 there may be a new one, for the loop at 'h' */
 static int arrslot (TR *R, int s, int h) {
-  int k, pc;
+  int k;
   for (k = 0; k < NARR && R->arrof[k] != s; k++) ;
-  if (h < 0 || R->mode != M_ANALYZE) return k < NARR ? ARRS(R) + k : -1;
+  if (h < 0 || R->mode != M_ANALYZE || R->nextra == 0)
+    return k < NARR ? ARRS(R) + k : -1;
   if (k == NARR) for (k = 0; k < NARR && R->arrof[k] >= 0; k++) ;
   if (k == NARR) return -1;
   R->arrof[k] = (short)s;
-  for (pc = R->h; pc < R->vn; pc++)
-    if (inr(R, pc) && R->loop[pc] == h) AIN(R, pc)[ARRS(R) + k] = W_NUM;
+  wanted(R, ARRS(R) + k, h);
   return ARRS(R) + k;
 }
 
@@ -2558,6 +2582,63 @@ static int tabscr (TR *R, int s, const Opnd *o) {
   return ldslot(R, TY_TAB, R->iscr, s) ? R->iscr : -1;
 }
 
+/* is the key of the access at 'pc', in slot 'k', the index 'x' of the loop that
+   starts at 'h' plus 'o'?  (By the bytecode alone) */
+static int keyis (TR *R, int pc, int h, int k, int x, int o) {
+  int lo, hi;
+  if (k == x) return o == 0;
+  while (--pc >= h) {
+    Instruction i = R->code[pc];
+    wrslots(R, pc, &lo, &hi);
+    if (k >= lo && k < hi)
+      return GET_OPCODE(i) == OP_ADDI && GETARG_B(i) == x && GETARG_sC(i) == o;
+  }
+  return 0;
+}
+
+/*
+** Recurrences, 'v[i] = f(v[i - 1])': the store of an iteration is what the load
+** of the next one waits for, longer than for all else.  A loop with a step of 1
+** that stores a float at 'index + o' of a table, and loads from the same slot at
+** 'index + o - 1', keeps the float in a register.  Another store to any array
+** may be to this item: then it is loaded as always.  One such pair per region.
+** (Here too: which regions have pseudo-slots at all.)
+*/
+static void carry (TR *R) {
+  int pc, q, o;
+  R->cart = R->carx = -1; R->nextra = 0;
+  memset(R->arrof, -1, sizeof(R->arrof));
+  for (pc = R->h; pc < R->vn; pc++) {
+    Instruction i = R->code[pc];
+    int h = R->loop[pc], e = h < 0 ? 0 : R->lend[h], x;
+    if (!inr(R, pc) || e == 0) continue;
+    x = GETARG_A(R->code[e]) + 2;
+    if (GET_OPCODE(i) == OP_GETTABLE && (R->r->fun || h != R->h) &&  /* 'items' */
+        (R->ctxof[pc] || GETARG_C(i) == x)) R->nextra = NARR;
+    if (GET_OPCODE(i) != OP_SETTABLE || h < 2 || R->ctxof[pc] || R->carx >= 0)
+      continue;
+    if (R->code[h - 2] != CREATE_ABx(OP_LOADI, x, 1 + OFFSET_sBx)) continue;
+    for (q = h; q < e; q++) {
+      if (GET_OPCODE(R->code[q]) != OP_GETTABLE ||
+          GETARG_B(R->code[q]) != GETARG_A(i)) continue;
+      for (o = -1; o <= 1; o++)
+        if (keyis(R, pc, h, GETARG_B(i), x, o) &&
+            keyis(R, q, h, GETARG_C(R->code[q]), x, o - 1)) {
+          R->cart = GETARG_A(i); R->carx = x; R->caro = o + 127; R->carh = h;
+        }
+    }
+  }
+  if (R->carx >= 0) R->nextra = NARR + 2;
+}
+
+/* is the key in slot 'k', of the table in slot 't', that of 'carry' plus 'o'? */
+static int iscarry (TR *R, int t, int k, int o) {
+  State v = R->cur[srcof(R, k)];
+  return t == R->cart &&
+         ((v & ST_SUM) ? SRC(v) == R->carx && (int)OFF(v) == R->caro + o
+                       : srcof(R, k) == R->carx && R->caro + o == 127);
+}
+
 static int lowget (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), isk = GET_OPCODE(i) == OP_GETI;
@@ -2565,6 +2646,15 @@ static int lowget (TR *R, int pc) {
   Opnd c;
   char ks[24];
   ty = desttype(R, pc, a);
+  if (!isk && ty == TY_FLT && iscarry(R, b, GETARG_C(i), -1) &&
+      (R->cur[STEPPED(R)] & ST_REG)) {
+    int r = R->creg[STEPPED(R)], d;
+    countuse(R, STEPPED(R));
+    if (!def(R, a, TY_FLT, &d)) return 0;
+    if (R->mode == M_EMIT &&
+        (!movereg(R, TY_FLT, d, r) || !stdef(R, a, TY_FLT, d))) return 0;
+    return fall(R, pc + 1);
+  }
   fk = !isk && peekn(R, pc, GETARG_C(i)) == TY_FLT;
   if (!isk && !fk && ty == TY_FLT &&
       (el = items(R, pc, b, GETARG_C(i), 1)) < -1) return 0;
@@ -2643,6 +2733,10 @@ static int lowset (TR *R, int pc) {
     }
     else if (vk) R->items[it].pc0 = (uint64_t)(uintptr_t)&KT(R, pc)[c];
   }
+  if (!luaJ_mutated("t2.carry.store")) nocarry(R);
+  if (isreg && v.ty == TY_FLT && !isk && iscarry(R, a, GETARG_B(i), 0) &&
+      (it = setreg(R, CARRY(R), TY_FLT, 0)) >= 0 && R->mode == M_EMIT &&
+      !movereg(R, TY_FLT, it, v.reg)) return 0;
   return fall(R, pc + 1);
 }
 
@@ -3001,7 +3095,7 @@ static int lowsetupval (TR *R, int pc) {
 
 static int lowforloop (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), h = tgt(R, pc, JIT_HOLE_TARGET);
-  int ty = TYPE(R->cur[a + 1]), it = -1, d;
+  int ty = TYPE(R->cur[a + 1]), it = -1, d, s = -1;
   Ref rb;
   Opnd c, v;
   if (ty == TY_UNK) ty = peek(R, a + 1);
@@ -3016,6 +3110,15 @@ static int lowforloop (TR *R, int pc) {
           !typeditem(R, a + 1, TY_INT, 0, -1, pc, a + 1, 0)) return 0;
       R->cur[a + 1] = TY_INT;
     }
+    if (a + 2 == R->carx && (R->cur[CARRY(R)] & ST_REG)) {
+      int r = R->creg[CARRY(R)];
+      countuse(R, CARRY(R));
+      if (R->mode == M_EMIT &&
+          !exititem(R, slotitem(R, JIT_ST_tr_step1, a + 1), newslow(R, pc, 0)))
+        return 0;
+      s = setreg(R, STEPPED(R), TY_FLT, 0);
+      if (s >= 0 && R->mode == M_EMIT && !movereg(R, TY_FLT, s, r)) return 0;
+    }
     if (!opreg(R, &c, a, a) || !opreg(R, &v, a + 2, a + 2)) return 0;
     /* without registers for both the count stays in its slot, and maybe the
        index */
@@ -3028,7 +3131,9 @@ static int lowforloop (TR *R, int pc) {
     if (im) R->cur[a + 2] = TY_INT;
     if (R->mode == M_EMIT &&
         ((!cm && !iload(R, d, &c)) || (!im && !iload(R, di, &v)))) return 0;
+    nocarry(R); R->step = (s >= 0);
     if (!branch(R, h, 0, &rb)) return 0;
+    nocarry(R); R->step = 0;
     if (R->mode == M_EMIT) {
       it = slotitem(R, im ? JIT_ST_t2_forloopm_m :
                        cm ? stidx("t2_forloopm_%d", di) :
@@ -4028,16 +4133,22 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   for (pc = R->h; pc <= R->e; pc++) R->cold[pc] = (unsigned char)never(R, pc);
   for (pc = R->h; pc <= R->e; pc++) closeopen(R, pc);
   for (pc = R->h; pc <= R->e; pc++) inlineat(R, pc, 1);
-  R->ns = R->nr + p->sizeupvalues + NARR + 1;
-  memset(R->arrof, -1, sizeof(R->arrof));
-  if (R->ns > 250) { R->why = "too large"; goto done; }
   R->nb = R->vn - R->h;
-  nb = (size_t)R->nb; ns = (size_t)R->ns;
+  nb = (size_t)R->nb;
+  R->weight = (unsigned *)tmem(R, nb * sizeof(unsigned));
+  if (R->weight == NULL) goto done;
+  for (pc = R->h; pc < R->vn; pc++)
+    if (inr(R, pc)) R->plan[pc] = (unsigned char)plan(R, pc);
+  weights(R);
+  loops(R);
+  carry(R);
+  R->ns = R->nr + p->sizeupvalues + R->nextra + 1;
+  if (R->ns > 250) { R->why = "too large"; goto done; }
+  ns = (size_t)R->ns;
   R->maxnodes = R->nb * TR_PCNODES;
   if (R->maxnodes > TR_MAXNODES) R->maxnodes = TR_MAXNODES;
   R->antin = (unsigned char *)tmem(R, nb * ns);
   R->antout = (unsigned char *)tmem(R, nb * ns);
-  R->weight = (unsigned *)tmem(R, nb * sizeof(unsigned));
   R->nodeof = (int *)tmem(R, nb * TR_PCNODES * sizeof(int));
   R->nodes = (TNode *)tmemraw(R, (size_t)R->maxnodes * sizeof(TNode));
   R->cur = (State *)tmem(R, ns * sizeof(State));
@@ -4046,11 +4157,10 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->creg = (signed char *)tmem(R, ns);
   if (R->why != NULL) goto done;
   memset(R->nodeof, -1, nb * TR_PCNODES * sizeof(int));
-  for (pc = R->h; pc < R->vn; pc++)
-    if (inr(R, pc)) R->plan[pc] = (unsigned char)plan(R, pc);
-  weights(R);
-  loops(R);
   ant(R);
+  if (R->carx >= 0) {
+    wanted(R, CARRY(R), R->carh); wanted(R, STEPPED(R), R->carh);
+  }
   if (newnode(R, R->h, 0) < 0) goto done;
   R->nodes[0].dirty = 2;  /* all in memory, unknown */
   if (R->at > R->h) {

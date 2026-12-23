@@ -59,7 +59,12 @@ end
 local block
 local function stmt ()
   if R(5) == 1 then return walk() end
-  local r = R(20)
+  local r = R(23)
+  if r > 20 then  -- a recurrence
+    local t, i, o = pick(TAB), idx[#idx], pick{{"", " - 1"}, {"", " - 1"}, {" + 1", ""}, {" - 1", " - 2"}}
+    local s = t .. "[" .. i .. o[1] .. "] = " .. t .. "[" .. i .. o[2] .. "] * 0.5 + " .. val()
+    return R(3) == 1 and "if s > " .. R(9) .. " then " .. s .. " end" or s
+  end
   if r <= 6 then return "s = s + " .. val() end
   if r <= 9 then return store(pick{"s * 0.5", "s", val() .. " * 0.25", "2.5"}) end
   if r == 10 then return "o." .. pick{"x", "y"} .. " = " .. pick{"s", val()} end

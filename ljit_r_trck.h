@@ -39,6 +39,9 @@ typedef struct CkSt {
   int w, nf, base, room, ex, dead;
   int skip;  /* the inlined '__index' function does not run: method known */
   int t1call;  /* this CALL ran in a stencil of tier 1 */
+  struct { Val t, k, v; } car[2];  /* items: the last float stored, and one that
+                                      'carry' knew before */
+  int step;  /* the loop's step is 1 */
   int top;  /* the slot of L->top after a builtin that was open, or 0 */
   Fact f[512];
 } CkSt;
@@ -257,6 +260,20 @@ static void cktop (Ck *K, const CkSt *S, int pc) {
 /* the address of the array of the table 'v' */
 static Val ckarr (Val v) { return vop('a', v, 0); }
 
+#define REG(ty,p)	(S->reg[atoi(p) + ((ty) == TY_FLT ? 8 : 0)])
+/* the register of pseudo-slot 's' at the start of node 'm', as in a name */
+static const char *ckregof (TR *R, int m, int s) {
+  static char b[8];
+  snprintf(b, sizeof(b), "%d", R->wcol[webfind(R, WIN(R, m, s))]);
+  return b;
+}
+/* the value that the item 'k' of table 't' has, if a store told, else 0 */
+static Val ckitemis (const CkSt *S, Val t, Val k) {
+  int i;
+  for (i = 0; i < 2; i++)
+    if (S->car[i].t == t && (S->car[i].k | 3) == (k | 3)) return S->car[i].v;
+  return 0;
+}
 /* the state 'd' of a node: what the machine has there ('in'), or a claim
    that must hold for 'L' */
 static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
@@ -272,6 +289,7 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
     }
   for (s = 0; s < ROOM(R); s++) {
     int v = d[s], ty = TYPE(v), c;
+    if (R->carx >= 0 && s >= CARRY(R)) continue;
     if (ISARR(R, s)) {
       int o = R->arrof[s - ARRS(R)];
       if (!(v & ST_REG)) continue;
@@ -324,6 +342,19 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
         ck(knownfn(S, L[s], cklay(R, i, L)), "layout not checked", s);
       }
   }
+  if (R->carx >= 0)
+    for (i = 0; i < 2; i++) {
+      Val k = ckoff(L[R->carx], (uint32_t)(R->caro - i)), v;
+      s = CARRY(R) + i;
+      if (!(d[s] & ST_REG)) continue;
+      v = REG(TY_FLT, ckregof(R, m, s));
+      if (in) {
+        ck(!v, "register of two values", s);
+        v = REG(TY_FLT, ckregof(R, m, s)) = know(K, S, vnew(-1, s), TY_FLT, 0);
+        S->car[i].t = L[R->cart]; S->car[i].k = k; S->car[i].v = v;
+      }
+      ck(ckitemis(S, L[R->cart], k) == v, "not the item stored last", s);
+    }
   if (in) S->room = d[ROOM(R)];
   if (in) S->top = cktopat(R, R->nodes[m].pc);
   cktop(K, S, R->nodes[m].pc);
@@ -402,7 +433,6 @@ static void ckleave (Ck *K, CkSt *S, int pc, const Val *L) {
 static int ckty (int c) {
   return c == 'i' ? TY_INT : c == 'f' ? TY_FLT : c == 't' ? TY_TAB : 0;
 }
-#define REG(ty,p)	(S->reg[atoi(p) + ((ty) == TY_FLT ? 8 : 0)])
 static Val ckopnd (Ck *K, CkSt *S, const Item *t, int ty, const char *p) {
   Val v;
   if (*p == 'k') {
@@ -520,6 +550,13 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   if (!get && nm[0] != 'b' && (GETARG_k(i) ? tagtype(&KT(K->R, K->pc)[c])
                                            : vtype(S, B[c])) != TY_FLT)
     cknoitems(K, S, -1);
+  if (!get && nm[0] != 'b') {  /* may be to any item */
+    memset(S->car, 0, sizeof(S->car));
+    if (ty == TY_FLT) {
+      S->car[0].t = B[tab]; S->car[0].v = B[c];
+      S->car[0].k = (op == OP_SETI) ? vint(key) : B[key];
+    }
+  }
   if (get && ty) REG(ty, v) = know(K, S, S->L[1][a], ty, 0);
   else if (get) S->mem[a] = S->L[1][a];
   else if (ty) ck(ckopnd(K, S, t, ty, v) == B[c], "value", c);
@@ -571,7 +608,9 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
     if (K->wr[0][s]) S->mem[s] = S->L[1][s];
     if (K->wr[1][s]) J->mem[s] = S->L[2][s];
   }
-  if (op >= OP_SETTABUP && op <= OP_SETFIELD) cknolayouts(S);
+  if (op >= OP_SETTABUP && op <= OP_SETFIELD) {
+    cknolayouts(S); memset(S->car, 0, sizeof(S->car));
+  }
   a = GETARG_A(i);
   if (op == OP_CALL)  /* a builtin: the C function's frame was above */
     for (s = a + b; s < a + b + 2 && s < K->R->nr; s++)
@@ -719,6 +758,10 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("t2_movemem")) S->mem[ra] = S->mem[rb];
   else if (IS("tr_nil")) S->mem[ra] = V_NIL;
   else if (IS("tr_settop")) S->top = ra;
+  else if (IS("tr_step1")) {
+    ck(S->mem[ra] == B[a + 1], "step", ra);
+    S->step = 1;
+  }
   else if (IS("tr_mmindex")) {
     ck(S->room, "room not checked", ra);
     ck(R->inl[K->pc] && ra == R->ctx[R->inl[K->pc]].off - 1, "frame", ra);
@@ -843,7 +886,16 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else ckfail(K, "unknown stencil", 0);
 }
 static void ckitem (Ck *K, CkSt *S, CkSt *J) {
+  TR *R = K->R;
+  int x = GETARG_A(R->code[K->pc]) + 2;
   ckitem1(K, S, J);
+  if (GET_OPCODE(R->code[K->pc]) == OP_FORLOOP) {  /* the index is stepped */
+    Val v = (S->step && x == R->carx) ? ckitemis(S, S->L[0][R->cart],
+                       ckoff(S->L[0][x], (uint32_t)R->caro)) : 0;
+    memset(J->car, 0, sizeof(J->car));
+    J->car[1].v = v; J->car[1].t = v ? S->L[0][R->cart] : 0;
+    J->car[1].k = v ? ckoff(S->L[2][x], (uint32_t)R->caro - 1) : 0;
+  }
   memcpy(J->f, S->f, sizeof(S->f)); J->nf = S->nf; J->dead = S->dead;
 }
 
@@ -943,6 +995,11 @@ static void ckregion (TR *R) {
     else {
       ckclaims(K, &S, n, S.L[0], 1);
       ckstep(K, S.L[0], S.L[1], 0); ckstep(K, S.L[0], S.L[2], 1);
+      if (GET_OPCODE(R->code[K->pc]) == OP_GETTABLE) {  /* of an item known */
+        Instruction i = R->code[K->pc];
+        Val v = ckitemis(&S, S.L[0][GETARG_B(i)], S.L[0][GETARG_C(i)]);
+        if (v) S.L[1][GETARG_A(i)] = v;
+      }
     }
     ckwalk(K, &S, K->it);
   }
