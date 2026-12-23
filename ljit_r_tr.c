@@ -137,6 +137,7 @@ typedef struct TRGuard {
   uint32_t nc;         /* see TRFb */
   uint32_t nc2;        /* of 'fuselib': the node of the second key */
   int tried, ty;       /* (of a load: the type expected) */
+  int skip;            /* (of a store: see tm_newkey) */
   uint32_t n, n0;      /* failures; entries of the region at the first one */
 } TRGuard;
 
@@ -2807,7 +2808,6 @@ static int lowset (TR *R, int pc) {
     it = isreg ? stidx("tm_%cset%c_%d%s", pre, TYC(v.ty), v.reg, ks)
                : stidx("tm_%cset%c%s", pre, "mk"[vk], ks);
     if ((it = t1item(R, it, pc, w)) < 0) return 0;
-    R->items[it].x1 = (isreg && !hs && el < 0 && !known) ? newslow(R, pc, 0) : w;
     setkey(R, it, &b, el);
     if (vk && knum && t >= 0) {
       R->items[it].baked = 1; R->items[it].noff = rawtt(&KT(R, pc)[c]);
@@ -3747,6 +3747,16 @@ static int emitexit (TR *R, Exit *x) {
       g->nc = bakedsite(R, x->gpc);
     if (g->nc && ISFUSED(R, x->gpc) && !luaJ_mutated("t2.lib.node2"))
       g->nc2 = bakedsite(R, x->gpc + 1);
+    if (x->hoist == 5) {  /* (a store) */
+      int k = GETARG_B(R->code[x->gpc]);
+      it = slotitem(R, op == OP_SETI ? JIT_ST_tm_newkey_k : JIT_ST_tm_newkey_m,
+                    GETARG_A(R->code[x->gpc]));
+      if (it < 0) return 0;
+      R->items[it].a = (uint32_t)k;
+      R->items[it].rb = (uint32_t)k * sizeof(StackValue);
+      R->items[it].pc1 = (uint64_t)(uintptr_t)&g->skip;
+      R->items[it].x0 = ref(K_ITEM, it + 2);
+    }
     if ((it = newitem(R, JIT_ST_tr_deopt)) < 0) return 0;
     R->items[it].pc1 = (uint64_t)(uintptr_t)g;
     R->items[it].target = ref(K_ITEM, R->nitems);
@@ -4480,24 +4490,11 @@ static int loadtype (CallInfo *ci, const TRGuard *g) {
   return tagtype(&v);
 }
 
-/* does the store of 'g', which missed, find an item (in the hash part)?  (Else
-   the table is about to grow) */
-static int hasitem (CallInfo *ci, const TRGuard *g) {
-  Instruction i = g->p->code[g->pc];
-  StkId base = ci->func.p + 1 + (g->fslot - g->slot);
-  const TValue *t = s2v(base + GETARG_A(i));
-  TValue k, v;
-  if (GET_OPCODE(i) == OP_SETI) { setivalue(&k, GETARG_B(i)); }
-  else k = *s2v(base + GETARG_B(i));
-  return ttistable(t) && !tagisempty(luaH_get(hvalue(t), &k, &v));
-}
-
 /* a type guard failed (all registers are in their slots; what was inlined
    has no frame yet): when it keeps failing, make a version for what it saw */
 void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   JitT2Ref *r = g->r;
   int ty;
-  if (g->hoist == 5 && !hasitem(ci, g)) return NULL;
   r->ndeopt++;
   if (g->n == 0) g->n0 = r->nentry;
   if (g->tried ||

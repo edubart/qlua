@@ -653,7 +653,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("tr_push")) S->base += rb;
   else if (IS("tr_pop")) S->base -= rb;
   else if (IS("exit") || IS("t2_jmp") || IS("t2_count") || IS("t2_poll") ||
-           IS("tr_deopt")) ;
+           IS("tr_deopt") || IS("tm_newkey")) ;
   else if (IS("t2_ishl_") || IS("t2_ishr_") || IS("t2_isar_")) {
     lua_Integer n = (lua_Integer)t->a;
     x = ckopnd(K, S, t, l, p);

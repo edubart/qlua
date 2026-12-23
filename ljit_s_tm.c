@@ -152,7 +152,6 @@ JIT_STENCIL(pgett_##d##_##ks##_##t) { PGET(PH(t), K, ctb(LUA_VTABLE),  \
       ASSIGN; JIT_NEXT(); }  \
   }  \
   ELSE  \
-  if (u_ >= h_->asize && isdummy(h_)) JIT_GOTO(X1);  /* it is to grow */  \
   JIT_GOTO(X0);
 #define PSF(d,ks,K,t)  \
 JIT_STENCIL(psetf_##d##_##ks##_##t) { PSET(PH(t), K, LUA_VNUMFLT, v->n = F(d), ) }
@@ -220,6 +219,22 @@ JIT_STENCIL(asetk_##ks) {  \
   ACC(0, ks, K) ACC(1, ks, K) ACC(2, ks, K) ACC(3, ks, K) ACC(4, ks, K)
 ACCS(0, KEY(0)) ACCS(1, KEY(1)) ACCS(2, KEY(2)) ACCS(3, KEY(3)) ACCS(4, KEY(4))
 ACCS(k, TM_KKEY)
+
+/* after a store that missed, all in the slots: go on only if the hash part has
+   the item.  Else it is a new key: nothing to learn, and as the next ones are
+   likely to be new too, 15 of them are not looked up (PC1: how many still).
+   A: a constant key */
+#define NEWKEY(nm,test,key)  \
+JIT_STENCIL(newkey_##nm) {  \
+  const TValue *ra = JIT_vRA;  \
+  int *skip = (int *)JIT_U64(PC1);  \
+  if (*skip > 0) { --*skip; JIT_GOTO(X0); }  \
+  if (ttistable(ra) && (test)) {  \
+    const TValue *v = t_hgetint(hvalue(ra), key);  \
+    if (v != NULL && !isempty(v)) JIT_NEXT(); }  \
+  *skip = 15; JIT_GOTO(X0); }
+NEWKEY(m, ttisinteger(JIT_vRB), ivalue(JIT_vRB))
+NEWKEY(k, 1, (lua_Integer)JIT_U32(A))
 
 /* a constant that is no object: its value is PC0, its tag B */
 #define PSK(ks,K,t)  \
