@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# testes-jit/train.sh LUA -- runs the programs whose profile 'make native' uses
+# testes-jit/train.sh LUA -- runs the programs whose profile 'make pgo' uses
 # (LUA is instrumented): the benchmarks, in short runs without the JIT, then
 # programs, libraries of others and the tests of the standard library, each with
 # the JIT and without.  3 s on 16 CPUs.

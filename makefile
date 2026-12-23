@@ -319,11 +319,10 @@ $(JIT_O): ljit_stencils.h
 override CFLAGS+= -MMD -MP
 -include $(wildcard *.d)
 
-# 'make native' (GCC only) builds lua and liblua.a for this machine alone, in
-# native/: -march=native, and laid out by a profile of the programs that
-# testes-jit/train.sh runs.  Cycles: -2% in numeric programs, -4% in those with
-# strings and tables, -6% without the JIT.  All of it comes from the profile:
-# 'make native MARCH=x86-64-v3' is as fast, and runs elsewhere too.
+# 'make pgo' (GCC only) builds lua and liblua.a in pgo/, optimized by a profile
+# of the programs that testes-jit/train.sh runs.  Cycles: -11% in everyday
+# programs (strings, tables, objects), -2% in numeric ones, -6% without the JIT.
+# 'make pgo MARCH=native' is for this machine alone; it was no faster.
 # Always from scratch, so that no object or profile is of another build.  Some
 # functions end by longjmp: their counts need correction.  Code that did not
 # run while training is compiled as usual, not for size.  The stencils are the
@@ -331,25 +330,24 @@ override CFLAGS+= -MMD -MP
 # (with JIT=0 the sign of 'nan + nan' may be another one than stock's)
 PGO_USE= -fprofile-use -fprofile-correction -fprofile-partial-training \
 	-Werror=missing-profile
-NATIVE_MAKE= $(MAKE) $(if $(findstring jobserver,$(MAKEFLAGS)),,-j$(shell nproc)) \
+PGO_MAKE= $(MAKE) $(if $(findstring jobserver,$(MAKEFLAGS)),,-j$(shell nproc)) \
 	MARCH=$(MARCH)
-.PHONY: native
-native: MARCH= native
-native:
-	$(if $(CLANG),$(error 'make native' needs GCC))
-	$(RM) -r native
-	mkdir -p native/train
-	cp -r *.c *.h *.lua makefile rpmalloc native/train
-	cp -r *.c *.h *.lua makefile rpmalloc native
-	$(NATIVE_MAKE) -C native/train PGO_CFLAGS=-fprofile-generate
-	testes-jit/train.sh native/train/lua
-	cp native/train/*.gcda native
-	$(NATIVE_MAKE) -C native PGO_CFLAGS="$(PGO_USE)"
-	@echo "Built native/lua and native/liblua.a (-march=$(MARCH), profiled)$(if \
+.PHONY: pgo
+pgo:
+	$(if $(CLANG),$(error 'make pgo' needs GCC))
+	$(RM) -r pgo
+	mkdir -p pgo/train
+	cp -r *.c *.h *.lua makefile rpmalloc pgo/train
+	cp -r *.c *.h *.lua makefile rpmalloc pgo
+	$(PGO_MAKE) -C pgo/train PGO_CFLAGS=-fprofile-generate
+	testes-jit/train.sh pgo/train/lua
+	cp pgo/train/*.gcda pgo
+	$(PGO_MAKE) -C pgo PGO_CFLAGS="$(PGO_USE)"
+	@echo "Built pgo/lua and pgo/liblua.a (-march=$(MARCH), profiled)$(if \
 	  $(filter native,$(MARCH)),: for this machine only)."
 
 clean:
-	$(RM) -r native
+	$(RM) -r pgo
 	$(RM) $(ALL_T) lua.exe $(ALL_O) lrpalloc.o lua_boot ljit_stencils.h compiler.stamp \
 	  ljit*.o *.d
 

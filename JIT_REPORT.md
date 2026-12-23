@@ -67,17 +67,17 @@ They spend 66% of their cycles in Lua's C functions, 20% in code of tier 1, 13% 
   - It is for the C code only, and gains nothing on an i9-14900K: +0.27% cycles on the 32 programs, +0.17% on 34 numeric ones not among them, +0.25% on 44 older ones (two copies of one binary: up to 0.13%).
   - Stencils stay x86-64. With v3 they pass `stencilcheck` and gain nothing either (another +0.1%): tier 2's float arithmetic is `Fd = Fd op Fs` by design, and the moves for it are stencils of their own. To save them takes stencils `Fd = Fa op Fs`, about seven times as many, and an emitter that uses them.
   - Results do not change: `-ffp-contract=off` keeps GCC and clang from forming fused multiply-adds.
-- **For one's own machine**: `make native` (GCC only, 25 s on 16 E-cores) builds `native/lua` and `native/liblua.a` with `-march=native` and a profile of the programs that `testes-jit/train.sh` runs (the benchmarks, the programs and libraries of the test suite), with the JIT and without. The build in the main folder, the tests and all numbers in this report are without it.
+- **With a profile**: `make pgo` (GCC only, 25 s on 16 E-cores) builds `pgo/lua` and `pgo/liblua.a` with a profile of the programs that `testes-jit/train.sh` runs (the benchmarks, the programs and libraries of the test suite), with the JIT and without. The build in the main folder, the tests and all numbers in this report are without it.
   | cycles against the default build | 32 benchmarks (trained on) | 34 numeric programs (not trained on) | 44 older benchmarks, many with strings and tables (not trained on) |
   |:---|---:|---:|---:|
   | two copies of the default build (noise) | -0.3% | -0.3% | -0.1% |
   | `-march=native` alone | -0.2% | -0.3% | -0.4% |
-  | the profile alone (`make native MARCH=x86-64-v3`) | -3.6% | -2.2% | -4.2% |
-  | `make native` | -3.6% | -1.8% | -4.1% |
-  | `make native`, both with `LUA_JIT=0` | | -6.0% | -6.3% |
+  | **`make pgo`** | -3.6% | -2.2% | -4.2% |
+  | `make pgo MARCH=native` | -3.6% | -1.8% | -4.1% |
+  | `make pgo MARCH=native`, both with `LUA_JIT=0` | | -6.0% | -6.3% |
   | link-time optimization, which the default build has (against `LTO=0`) | -2.7% | -3.2% | -5.2% |
 
-  On 40 everyday programs (text, data structures, application logic, small languages), not trained on: **-10.7%**. They spend two thirds of their time in Lua's C functions.
+  On 40 everyday programs (text, data structures, application logic, small languages), not trained on: **`make pgo` -11.0%**. They spend two thirds of their time in Lua's C functions.
 
   - So the profile gives all of it and `-march=native` nothing (i9-14900K); alone, it makes the interpreter up to 24% slower on some programs.
   - Compiled code is the same: stencils are never instrumented and stay x86-64.
@@ -175,6 +175,7 @@ Not done: direct tests of the allocator at the borders of its size classes.
 | more registers, loads straight into them, no polls in loops | under 1% |
 | native recursion, call inlining for one program each | removed: helped fib and spectralnorm only |
 | edits to Lua's string library | about 4% on two programs; too far from upstream |
+| a pattern matcher of our own for `find`, `match`, `gmatch`, `gsub` | cycles of everyday programs -12%, some halved; left out by the owner's decision (2026-12-23): Lua's own code is to be used. Without any change of `lstrlib.c` it takes 550 lines. `make pgo` gets part of the gain from Lua's own matcher |
 | operators on objects without a C call | not tried: up to 12-17% on raytrace, high risk |
 
 What each remaining mechanism is worth, in % more cycles over 42 programs without it: versions by type 18, class lookup 7, table pointers in registers 6, caches for string keys 6, field access in regions 4, inlining 3, function bodies 3, inline `FORPREP` 3, loop nests 2, upvalues in registers 2; the others below 2.
