@@ -325,7 +325,7 @@ static int ckbuiltin (Ck *K, CkSt *S) {
   const Val *B = &S->L[0][a + 1];
   Val *A = &S->L[1][a], x = B[0];
   if (K->n < 0 || GET_OPCODE(i) != OP_CALL || S->t1call || R->inl[K->pc] ||
-      (m = builtin(R, K->pc)) == MO_NONE) return MO_NONE;
+      (m = builtin(R, K->pc, 0)) == MO_NONE) return MO_NONE;
   if (m == MO_ASSERT) {
     if (c == 1) A[0] = B[-1];
     for (s = 0; s < c - 1; s++) A[s] = s < n ? B[s] : V_NIL;
@@ -644,7 +644,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(vtype(S, x) == TY_FLT && (!y || vtype(S, y) == TY_FLT), "operand", 7);
     memset(&S->reg[8 + atoi(p)], 0, (size_t)(8 - atoi(p)) * sizeof(Val));
     if (op == OP_CALL) {
-      s = builtin(R, K->pc);
+      s = builtin(R, K->pc, 0);
       ck((uintptr_t)builtins[s].f == t->pc0, "another function", s);
       x = vop(s, x, y);
     }

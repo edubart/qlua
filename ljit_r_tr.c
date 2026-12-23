@@ -422,6 +422,7 @@ static void wrslots (TR *R, int pc, int *lo, int *hi) {
 }
 
 static const TValue *specdef (TR *R, int pc, int depth, int *ty);
+static int builtin (TR *R, int pc, int depth);
 
 /* the instruction that calls the '__index' function 'c' */
 #define MMCALL(R,c)	((R)->code[(c)->callpc])
@@ -452,6 +453,8 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
         *ty = findfb(R, q, s, 0)->ty;  /* seen */
         return NULL;
       }
+      if (op == OP_CALL && builtin(R, q, depth + 1) == MO_ASSERT)
+        return specval(R, q, s + 1, depth + 1, ty);
       v = specdef(R, q, depth + 1, ty);
       if (v != NULL || *ty != TY_UNK) return v;
       break;
@@ -671,12 +674,12 @@ builtins[NBUILTIN] = {
 };
 
 /* the one that 'pc' calls, or MO_NONE */
-static int builtin (TR *R, int pc) {
+static int builtin (TR *R, int pc, int depth) {
   Instruction i = R->code[pc];
   int st = PI(R, pc)->st, n = GETARG_B(i) - 1, ty, m;
   const TValue *v = NULL;
   lua_CFunction fn;
-  if (st == JIT_ST_CALL) v = specval(R, pc, GETARG_A(i), 0, &ty);
+  if (st == JIT_ST_CALL) v = specval(R, pc, GETARG_A(i), depth, &ty);
   fn = (v != NULL && ttislcf(v)) ? fvalue(v) : luaJ_intr_cfn(st);
   for (m = NBUILTIN - 1; m > MO_NONE; m--)
     if (fn == R->fns[m] && n >= builtins[m].lo && n <= builtins[m].hi &&
@@ -823,7 +826,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     case OP_GETTABUP:
       return (!R->ctxof[pc] || bakedsite(R, pc)) ? P_GETGLOB : P_TM;
     case OP_CALL: {
-      int m = builtin(R, pc);
+      int m = builtin(R, pc, 0);
       if (m == MO_NONE) return P_TM;
       if (m == MO_ASSERT) return P_ASSERT;
       xt = type(R, pc, GETARG_A(i) + 1);
@@ -3030,7 +3033,7 @@ static int lowassert (TR *R, int pc) {
 static int lowmath (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), d, i, rt;
   Ref w = ref(K_NEXT, 0);
-  int m = builtin(R, pc), n = GETARG_B(R->code[pc]) - 1;
+  int m = builtin(R, pc, 0), n = GETARG_B(R->code[pc]) - 1;
   int top = a + 1 + n;  /* the slot where the C function pushes its result */
   Opnd o[3], *b = &o[0];
   if (top < R->nr && (!flush1(R, top) || !killcopies(R, top))) return 0;
