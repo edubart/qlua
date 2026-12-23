@@ -1,7 +1,7 @@
 -- Regions: what had not run when the region was compiled (a read of a global)
 -- leaves it; when it runs again and again, a version of the region has it.
 -- Without that version ('t2.cold.runs') every iteration would leave.
--- decide: deopts 4;
+-- decide: deopts 2;
 SEEN = 0
 STEP = 1
 local function work (n, from)

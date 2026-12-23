@@ -574,6 +574,27 @@ T2_STENCIL(tr_noclose) {
   if (jit_unlikely(L->openupval != NULL && uplevel(L->openupval) >= ra) &&
       !JIT_MUTATED("t2.close.upval")) T2_GOTO(X0);
   T2_NEXT(); }
+/* math.min and math.max of an integer and a float, in the slots after RA: the
+   one it is to RA, and to the slot after them, as the C function pushes it.
+   (An integer that no float is goes to tier 1) */
+#define T2_MIXNUM(n,v)  \
+  if (ttisfloat(v)) n = fltvalue(v);  \
+  else if ((ttisinteger(v) || JIT_MUTATED("t2.mix.num")) && T2_FITSF(ivalue(v)))  \
+    n = cast_num(ivalue(v));  \
+  else T2_GOTO(X0);
+#define T2_MIXMM(name,second)  \
+T2_STENCIL(name) {  \
+  StkId ra = JIT_RA;  \
+  const TValue *v = s2v(ra + 1);  \
+  lua_Number x, y;  \
+  T2_MIXNUM(x, v)  \
+  T2_MIXNUM(y, s2v(ra + 2))  \
+  if (second) v = s2v(ra + 2);  \
+  setobj(L, s2v(ra), v);  \
+  setobj(L, s2v(ra + 3), v);  \
+  T2_NEXT(); }
+T2_MIXMM(tr_mixmin, luai_numlt(y, x))
+T2_MIXMM(tr_mixmax, luai_numlt(x, y))
 /* the top after an open call: the slot after its only result */
 T2_STENCIL(tr_settop) { L->top.p = JIT_RA; T2_NEXT(); }
 /* R[A] := the C function PC0 */

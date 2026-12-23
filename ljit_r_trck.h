@@ -866,6 +866,13 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ckbiroom(K, S, a + 6);
     J->mem[a + 3] = J->mem[a + 4] = V_NIL;
   }
+  else if (IS("tr_mixm")) {
+    ck(ra == a && builtin(R, K->pc, 0) == (nm[7] == 'i' ? MO_MIN : MO_MAX),
+       "another function", ra);
+    ck(S->mem[a + 1] == B[a + 1] && S->mem[a + 2] == B[a + 2], "operand", a);
+    S->mem[a] = S->L[1][a];
+    if (a + 3 < R->nr) S->mem[a + 3] = S->L[1][a + 3];
+  }
   else if (IS("tr_noclose")) ck(op == OP_CLOSE && ra == a, "closes", ra);
   else if (IS("tr_setfn")) {
     ck(knownfn(S, B[ckglobslot(K)], ckglob(K, t)), "global not checked", b);

@@ -6,7 +6,7 @@
 -- t2.ver.any: the region would fail
 -- for ever).  (3) The first item of each array is of another type than the
 -- others.
--- decide: entries 321; deopts 240;
+-- decide: entries 306; deopts 239;
 local function one(a, b, c, n)
   local s = 0.5
   for i = 1, n do s = s + a[i] * 2 - b[i] * i + c[i] end

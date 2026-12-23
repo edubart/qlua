@@ -5,7 +5,7 @@
 -- handlers reading locals, yields, GC and stack reallocation in
 -- call-outs, argument and field types changing mid-loop, metatables
 -- appearing mid-loop, integer edge cases in inlined bodies
--- decide: entries 46628; deopts 3512;
+-- decide: entries 46527; deopts 3412;
 local out = {}
 local function P(...) local t = table.pack(...); for i = 1, t.n do t[i] = tostring(t[i]) end; out[#out+1] = table.concat(t, ",") end
 local N = 300
