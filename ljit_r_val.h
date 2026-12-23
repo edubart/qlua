@@ -8,6 +8,9 @@
 */
 #define NVN	256
 #define NVAL	24
+#if !defined(VALDEF)
+#define VALDEF	0
+#endif
 enum { V_SLOT, V_K, V_ADD, V_ARITH, V_UPV, V_LS, V_LI, V_HDR };
 typedef struct { uint64_t w[NVN / 64]; } Vset;
 typedef struct Vn { short op, x, y, val; int off; uint64_t k; Vset anc; int n, tab, hot, set; } Vn;
@@ -22,7 +25,7 @@ typedef struct Vals {
 
 static int valflags (void) {
   static int f = -1;
-  if (f < 0) { const char *s = getenv("LUA_VAL"); f = s ? atoi(s) : 3; }
+  if (f < 0) { const char *s = getenv("LUA_VAL"); f = s ? atoi(s) : VALDEF; }
   return f;
 }
 #define VHAS(s,i)	((s)->w[(i) >> 6] >> ((i) & 63) & 1)
@@ -255,7 +258,7 @@ static int findvals (TR *R) {
     Vn *v = &V->vn[j];
     if ((((v->op == V_LS || v->op == V_LI) && !(valflags() & 256)) || v->op == V_HDR) && (v->n >= 2 || v->hot)) {
       if (v->op == V_HDR && n + 1 >= NVAL) continue;
-      if (v->n < (v->op == V_HDR ? 3 : 2)) {  /* the same in every turn of its loop? */
+      if (v->n < (v->op == V_HDR ? (valflags() & 1024) ? 999 : 3 : 2)) {  /* the same in every turn of its loop? */
         int h = -1, dead = 0;
         for (pc = R->h; pc < R->vn; pc++) if (V->at[pc - R->h] == j || V->hdr[pc - R->h] == j) h = R->loop[pc];
         for (pc = R->h; pc < R->vn && !dead; pc++)

@@ -1196,7 +1196,8 @@ static void ant (TR *R) {
         ADDW(n[a], W_FUN)
       for (j = 1; pl == P_ASSERT && j < GETARG_B(i) && j < GETARG_C(i); j++)
         ADDW(n[a + j], o[a + j - 1])  /* its results */
-      if ((j = tabuse(R, pc)) >= 0 && !(n[j] & W_TAB) && guesstab(R, pc, j))
+      if ((j = tabuse(R, pc)) >= 0 && !(n[j] & W_TAB) &&
+          !((valflags() & 512) && (k = hdrslot(R, pc)) >= 0 && !valkilled(R, pc, k)) && guesstab(R, pc, j))
         ADDW(n[j], W_TAB)
     }
   } while (changed);
