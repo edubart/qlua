@@ -51,10 +51,11 @@ DEFFILES="constructs.lua"
 SELFCASES="nan_sign"
 
 X=$CPU-linux-gnu-; RUN="qemu-$CPU -0 lua"
-T=lua; SKIPFILES=; STOCKARGS=; HOSTLIBS="-DLUA_USE_LINUX -ldl -lpthread"
+T=lua; SKIPFILES=; STOCKARGS=(); HOSTLIBS="-DLUA_USE_LINUX -ldl -lpthread"
 if [ $ARCH = windows ]; then
   X=x86_64-w64-mingw32-; T=lua.exe; SKIPFILES="files.lua"; HOSTLIBS=
-  STOCKARGS="MYCFLAGS=-std=gnu99 MYLIBS="
+  # (stock's longjmp unwinds the stack there, a minute for the case mm_unwind)
+  STOCKARGS=(MYLIBS= "MYCFLAGS=-std=gnu99 -D__USE_MINGW_SETJMP_NON_SEH")
   # (the servers would go on, and hold the lock of cpulock.sh)
   trap 'for p in "$OUT"/wine-*; do WINEPREFIX=$p wineserver -k; done' EXIT
   # (the value of a boolean as a float: whatever was in the slot before)
@@ -90,7 +91,7 @@ wrapper() {    # DIR BIN [NAME]: DIR/lua (or NAME) runs BIN, whose argv[0] is 'l
 }
 if [ ! -x "$OUT/stock/$T" ]; then
   mkdir -p "$OUT/stock"; git -C "$SRC" archive "$STOCK_COMMIT" | tar -x -C "$OUT/stock"
-  build "$OUT/stock" $STOCKARGS lua
+  build "$OUT/stock" ${STOCKARGS[@]+"${STOCKARGS[@]}"} lua
 fi
 for d in jit check mutate; do  # (make rebuilds what changed)
   mkdir -p "$OUT/$d/testes" "$OUT/$d/rpmalloc"
