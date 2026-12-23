@@ -1600,7 +1600,7 @@ static int drop (TR *R, int s) {
 }
 
 /* leave the registers at 'pc': all slots but the dead ones are stored */
-static int flushall (TR *R, int pc) {
+static int storeall (TR *R, int pc) {
   int s;
   for (s = 0; s < R->ns; s++)
     if (!drops(R, R->cur, pc, s) && !flush1(R, s)) return 0;
@@ -2473,7 +2473,7 @@ static int bridge (TR *R, int pc) {
       Ref x = newexit(R, EX_GUARD, pc, q, GETARG_A(R->code[q]), 3);
       return R->mode != M_EMIT || jump(R, x);
     }
-  if (!luaJ_mutated("t2.bridge.flush") && !flushall(R, pc)) return 0;
+  if (!luaJ_mutated("t2.bridge.flush") && !storeall(R, pc)) return 0;
   memset(R->cur, 0, (size_t)R->ns * sizeof(State));
   if (!luaJ_mutated("t2.fact.bridge")) nofacts(R);
   if (R->mode == M_MARK) R->bridges += R->w;
@@ -3949,7 +3949,7 @@ static int emitexit (TR *R, Exit *x) {
   useSnap(R, &x->s);
   if (!(x->kind >= EX_SLOW ? luaJ_mutated("t2.slow.flush")
                            : luaJ_mutated("t2.exit.flush")) &&
-      !flushall(R, x->tpc)) return 0;
+      !storeall(R, x->tpc)) return 0;
   if (x->kind == EX_GUARD || x->kind == EX_LOAD) {
     Ctx *gc = CT(R, x->gpc);
     int in = R->inl[x->gpc], op = GET_OPCODE(R->code[x->gpc]);
