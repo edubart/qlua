@@ -88,7 +88,7 @@ end
 
 -- instruction boundaries (objdump -d, at build time)
 function M.instrs (path)
-  local p = io.popen("objdump -d -w --no-show-raw-insn '" .. path .. "' 2>/dev/null")
+  local p = io.popen('objdump -d -w --no-show-raw-insn "' .. path .. '"')
   if not p then return nil end
   local secs, cur = {}, nil
   for line in p:lines() do

@@ -14,6 +14,13 @@
 #           on hardware (hw.sh)
 #   fuzz    100 seeds of eleven generators (coro: 30 in corohost.c), with the
 #           self-check of regions
+# CC=clang in the environment: with clang (arm64 only); its logs are in
+# .build/port-ARCH-clang/.
+# ARCH may also be 'windows': 64-bit Windows, built by MinGW GCC, run by wine
+# (each binary in its own prefix in .build/, as L:\\lua.exe).  Then the
+# reference is stock Lua for Windows, and left out are: 'hooks' and
+# 'icstress' (POSIX signals and threads), 'icache' (wraps mmap), 'guards'
+# (needs sections of ELF; the code is amd64's), and what stock fails there.
 # The reference is stock Lua of this machine; what differs from it is
 # compared with stock Lua of ARCH, because a platform may print something
 # else (0/0 is a positive NaN on both).
@@ -24,11 +31,12 @@ ARCH=${1:-}
 NOPIN="mem_code_reuse|t2_many_loops"  # decisions not looked at: too slow; over 1 MB of code
 case "$ARCH" in
   arm64) CPU=aarch64 ;;
+  windows) CPU=x86_64 ;;
   riscv64) CPU=riscv64; NOPIN="$NOPIN|t2_ver_cap" ;;  # (more code, fewer versions)
-  *) sed -n 2,19p "$0"; exit 2 ;;
+  *) sed -n 2,26p "$0"; exit 2 ;;
 esac
 . "$HERE/pool.sh"
-OUT=$HERE/.build/port-$ARCH; mkdir -p "$OUT/bin" "$OUT/stock-bin"
+OUT=$HERE/.build/port-$ARCH${CC:+-$CC}; mkdir -p "$OUT/bin" "$OUT/stock-bin"
 STOCK=$SRC/bench/.build/lua-stock
 STOCK_COMMIT=$(sed -n 's/^STOCK_COMMIT=//p' "$SRC/bench/build-engines.sh")
 
@@ -43,7 +51,14 @@ DEFFILES="constructs.lua"
 SELFCASES="nan_sign"
 
 X=$CPU-linux-gnu-; RUN="qemu-$CPU -0 lua"
-[ "$(uname -m)" = $CPU ] && { X=; RUN="-a lua"; }
+T=lua; SKIPFILES=; STOCKARGS=; HOSTLIBS="-DLUA_USE_LINUX -ldl -lpthread"
+if [ $ARCH = windows ]; then
+  X=x86_64-w64-mingw32-; T=lua.exe; SKIPFILES="files.lua"; HOSTLIBS=
+  STOCKARGS="MYCFLAGS=-std=gnu99 MYLIBS="
+  # (the value of a boolean as a float: whatever was in the slot before)
+  SKIPCASES="$SKIPCASES debug_setlocal_loops"
+elif [ "$(uname -m)" = $CPU ]; then X=; RUN="-a lua"; fi
+CC=${CC:+$CC -target $CPU-linux-gnu${X:+ --sysroot=/usr/$CPU-linux-gnu}}; CC=${CC:-${X}gcc}
 ulimit -c 0
 FAILS=0
 t0=$SECONDS
@@ -55,39 +70,48 @@ report() {     # NAME STATUS TEXT
 # ---------------------------------------------------------------- build
 build() {      # DIR MAKEARGS...: (the sources are in DIR)
   local d=$1; shift
-  taskset -c "$CPUS" timeout 300 make -C "$d" -j "$NCPU" CC=${X}gcc HOSTCC=gcc \
-    "AR=${X}gcc-ar rc" RANLIB=${X}gcc-ranlib MYLDFLAGS=-static "$@" lua > "$d/make.log" 2>&1 ||
+  taskset -c "$CPUS" timeout 300 make -C "$d" -j "$NCPU" CC="$CC" HOSTCC=gcc \
+    "AR=${X}gcc-ar rc" RANLIB=${X}gcc-ranlib MYLDFLAGS=-static "$@" > "$d/make.log" 2>&1 ||
     { echo "port: BUILD FAILED (see $d/make.log)"; exit 1; }
 }
 wrapper() {    # DIR BIN [NAME]: DIR/lua (or NAME) runs BIN, whose argv[0] is 'lua'
-  printf '#!/bin/bash\nexec %s "%s" "$@"\n' "$RUN" "$2" > "$1/${3:-lua}"; chmod +x "$1/${3:-lua}"
+  local w="exec $RUN \"$2\""
+  if [ $ARCH = windows ]; then  # (the program of drive L:)
+    local p; p=$OUT/wine-$(basename "$1")-${3:-lua}; export WINEDEBUG=-all
+    [ -d "$p/dosdevices" ] || WINEPREFIX=$p timeout 100 wineboot -i > /dev/null 2>&1
+    mkdir -p "$p/l"; cp "${2%.exe}.exe" "$p/l/lua.exe"; ln -sfn ../l "$p/dosdevices/l:"
+    WINEPREFIX=$p wineserver -p30
+    w="WINEPREFIX=\"$p\" WINEDEBUG=-all HOME=\"$p\" exec wine 'L:\\\\lua.exe'"
+  fi
+  printf '#!/bin/bash\n%b "$@"\n' "$w" > "$1/${3:-lua}"; chmod +x "$1/${3:-lua}"
 }
-if [ ! -x "$OUT/stock/lua" ]; then
+if [ ! -x "$OUT/stock/$T" ]; then
   mkdir -p "$OUT/stock"; git -C "$SRC" archive "$STOCK_COMMIT" | tar -x -C "$OUT/stock"
-  build "$OUT/stock"
+  build "$OUT/stock" $STOCKARGS lua
 fi
 for d in jit check mutate; do  # (make rebuilds what changed)
   mkdir -p "$OUT/$d/testes" "$OUT/$d/rpmalloc"
   cp -pu "$SRC"/*.c "$SRC"/*.h "$SRC"/*.lua "$SRC/makefile" "$OUT/$d/"
   cp -pu "$SRC"/testes/*.lua "$OUT/$d/testes/"; cp -pu "$SRC"/rpmalloc/* "$OUT/$d/rpmalloc/"
 done
-build "$OUT/jit"; build "$OUT/check" TESTS=-DLUAJ_T2CHECK
-build "$OUT/mutate" TESTS=-DLUAJ_MUTATE
+build "$OUT/jit" $T; build "$OUT/check" TESTS=-DLUAJ_T2CHECK $T
+[ $ARCH = windows ] || build "$OUT/mutate" TESTS=-DLUAJ_MUTATE $T
 wrapper "$OUT/bin" "$OUT/jit/lua"; wrapper "$OUT/stock-bin" "$OUT/stock/lua"
-wrapper "$OUT/bin" "$OUT/check/lua" check; wrapper "$OUT/bin" "$OUT/mutate/lua" mutate
+wrapper "$OUT/bin" "$OUT/check/lua" check
+[ $ARCH = windows ] || wrapper "$OUT/bin" "$OUT/mutate/lua" mutate
 LUA=$OUT/bin/lua; ASTOCK=$OUT/stock-bin/lua
 # does it compile anything at all?
 mkdir -p "$OUT/dump"; find "$OUT/dump" -type f -delete
 r=$(LUA_JIT_THRESHOLD=0 LUA_JIT_DUMP=$OUT/dump timeout 10 "$LUA" -e \
     'local s = 0; for i = 1, 10 do s = s + i * 0.5 end; print(s)' 2>&1)
-[ "$r" = 27.5 ] && [ -n "$(ls "$OUT/dump")" ]; report build $? "$r, $(ls "$OUT/dump" | grep -c bin) functions compiled"
+[ "${r%$'\r'}" = 27.5 ] && [ -n "$(ls "$OUT/dump")" ]; report build $? "$r, $(ls "$OUT/dump" | grep -c bin) functions compiled"
 
 # the generated stencils are the programs GCC made
 (cd "$OUT/jit" && timeout 60 "$STOCK" "$HERE/stencilcheck.lua" ljit_stencils.h ljit_s_*.o) \
    > "$OUT/stencilcheck.log" 2>&1
 report stencilcheck $? "$(tail -n 1 "$OUT/stencilcheck.log")"
 if [ -f "$HERE/patch_$ARCH.c" ]; then  # relocations at their borders
-  timeout 60 ${X}gcc -O1 -w -fno-builtin -I"$SRC" "$HERE/patch_$ARCH.c" -static -o "$OUT/jit/patch" 2> "$OUT/patch.log" &&
+  timeout 60 $CC -O1 -w -fno-builtin -I"$SRC" "$HERE/patch_$ARCH.c" -static -o "$OUT/jit/patch" 2> "$OUT/patch.log" &&
     wrapper "$OUT/bin" "$OUT/jit/patch" patch && timeout 60 "$OUT/bin/patch" >> "$OUT/patch.log"
   report patch $? "$(tail -n 1 "$OUT/patch.log")"
 fi
@@ -95,9 +119,10 @@ fi
 # ---------------------------------------------------------------- cases
 cases() {      # NAME BIN MODE CASE...: against stock here, the rest against stock there
   local n=$1 b=$OUT/bin/$2 m=$3 l=$OUT/$1.log bad; shift 3
-  DIFF_TIMEOUT=30 "$HERE/stockdiff.sh" --lua "$b" --stock "$STOCK" --mode "$m" \
+  if [ $ARCH = windows ]; then bad=$*  # (lines end differently)
+  else DIFF_TIMEOUT=30 "$HERE/stockdiff.sh" --lua "$b" --stock "$STOCK" --mode "$m" \
     --out "$OUT/$n" "$@" > "$l" 2>&1
-  bad=$(sed -nE 's/^(DIFF|TIMEOUT|TIMEOUT\(ref\)): (\S+).*/\2/p' "$l" | sort -u)
+  bad=$(sed -nE 's/^(DIFF|TIMEOUT|TIMEOUT\(ref\)): (\S+).*/\2/p' "$l" | sort -u); fi
   [ -z "$bad" ] || DIFF_TIMEOUT=60 "$HERE/stockdiff.sh" --lua "$b" --stock "$ASTOCK" --mode "$m" \
     --out "$OUT/$n-2" $bad > "$l.2" 2>&1
   report "$n" $? "$# cases, $(wc -w <<< "$bad") of them judged by stock of $ARCH"
@@ -119,6 +144,7 @@ done
 "$STOCK" "$HERE/dumpcheck.lua" -$ARCH "$OUT/dump" > "$OUT/dumpcheck.log" 2>&1
 report dumpcheck $? "$(tail -n 1 "$OUT/dumpcheck.log")"
 
+if [ $ARCH != windows ]; then
 # guards that amd64 does not need, or tests by a trap (mutate.sh): without them
 # their case must fail here
 r=
@@ -129,18 +155,21 @@ for g in t2.ftoi.range:tr_bit_float t2.idiv.zero:tr_div_zero; do
   cmp -s "$OUT/guard.none" "$OUT/guard.${g%:*}" && r="$r ${g%:*} not caught"
 done
 [ -z "$r" ]; report guards $? "${r:-caught}"
+fi
 
 # ---------------------------------------------------------------- icache
-make -C "$OUT/jit" CC=${X}gcc HOSTCC=gcc "AR=${X}gcc-ar rc" RANLIB=${X}gcc-ranlib liblua.a >> "$OUT/jit/make.log" 2>&1
+make -C "$OUT/jit" CC="$CC" HOSTCC=gcc "AR=${X}gcc-ar rc" RANLIB=${X}gcc-ranlib liblua.a >> "$OUT/jit/make.log" 2>&1
 host() {       # NAME [LDFLAGS]: NAME.c, a host of the library
-  timeout 60 ${X}gcc -O1 -std=gnu99 -DLUA_USE_LINUX -I"$OUT/jit" "$HERE/$1.c" "$OUT/jit/liblua.a" \
-    -lm -ldl -lpthread -static ${2:-} -o "$OUT/jit/$1" 2> "$OUT/$1.log" && wrapper "$OUT/bin" "$OUT/jit/$1" "$1"
+  timeout 60 $CC -O1 -std=gnu99 -I"$OUT/jit" "$HERE/$1.c" "$OUT/jit/liblua.a" \
+    -lm $HOSTLIBS -static ${2:-} -o "$OUT/jit/$1" 2> "$OUT/$1.log" && wrapper "$OUT/bin" "$OUT/jit/$1" "$1"
 }
+if [ $ARCH != windows ]; then
 host icache -Wl,--wrap=mmap64,--wrap=mprotect,--wrap=__clear_cache,--wrap=__riscv_flush_icache && (cd "$HERE/cases" &&
   LUA_JIT_THRESHOLD=0 timeout 60 "$OUT/bin/icache" mem_code_full.lua t2_items.lua) > "$OUT/icache.out" 2>&1
 report icache $? "$(tail -n 1 "$OUT/icache.out")"
 host icstress && LUA_JIT_THRESHOLD=0 timeout 60 taskset -c "$CPUS" "$OUT/bin/icstress" 1 2 > "$OUT/icstress.out" 2>&1
 report icstress $? "$(tail -n 1 "$OUT/icstress.out")"
+fi
 
 # ---------------------------------------------------------------- suite
 suite1() {     # ENV FILE
@@ -151,7 +180,7 @@ suite1() {     # ENV FILE
 }
 export -f suite1; export OUT HERE
 mkdir -p "$OUT/suite"
-FILES=$(cd "$SRC/testes" && "$STOCK" "$HERE/suite.lua")
+FILES=$(cd "$SRC/testes" && "$STOCK" "$HERE/suite.lua" | tr ' ' '\n' | grep -vxF "$SKIPFILES")
 for f in $FILES; do
   e=LUA_JIT_THRESHOLD=0; [[ " $DEFFILES " = *" $f "* ]] && e=LUA_JIT=1
   echo "suite1 $e $f"
@@ -160,11 +189,12 @@ report suite $? "$(wc -w <<< "$FILES") files$(sed 's/^/; /' "$OUT/suite.log" | t
 
 # ---------------------------------------------------------------- hooks
 # asynchronous hooks and many states (asynchook.c), as in check.sh
+if [ $ARCH != windows ]; then
 hooks() {      # MODE SCRIPT ENV...
   local m=$1 s=$2; shift 2
   env -i "$@" taskset -c "$CPUS" timeout -k 2 200 "$OUT/bin/asynchook" "${SDIR:-$HERE}/$s.lua" > "$OUT/$s.$m" 2>/dev/null
 }
-host asynchook && host corohost && {
+host asynchook && {
   hooks off asynchook LUA_JIT=0 & hooks thr0 asynchook LUA_JIT_THRESHOLD=0 &
   hooks exit asynchook LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit &
   wait
@@ -176,6 +206,7 @@ report asynchook $? "$(wc -l < "$OUT/asynchook.off") lines, off thr0 exit"
 # the time to the next signal, and the program gets nowhere, JIT or not)
 sed 's/tick(us, ev, cnt)/tick(8 * us, ev, cnt)/' "$HERE/hookstate.lua" > "$OUT/hookstate.lua"
 SDIR=$OUT hooks thr0 hookstate LUA_JIT_THRESHOLD=0 & HS=$!
+fi
 
 # ---------------------------------------------------------------- fuzz
 fuzz() {       # GEN SEEDS MODES [ARGS]: the build that checks its regions against
@@ -190,10 +221,11 @@ fuzz() {       # GEN SEEDS MODES [ARGS]: the build that checks its regions again
 for g in general call table spec str; do fuzz $g 1..100 thr0,exit; done
 for g in t2 reg items chain; do fuzz $g 1..100 thr0,exit,r1; done
 for g in gc hook; do fuzz $g 1..100 thr0,exit; done
-fuzz coro 1..30 thr0,exit --lua "$OUT/bin/corohost"   # (the reference: LUA_JIT=0)
-
+host corohost && fuzz coro 1..30 thr0,exit --lua "$OUT/bin/corohost"  # (the reference: LUA_JIT=0)
+if [ $ARCH != windows ]; then
 wait $HS; [ "$(cat "$OUT/hookstate.thr0")" = $'bad\t0\tnil\tnil' ]; report hookstate $? "thr0"
+fi
 
 echo "port $ARCH: $([ $FAILS = 0 ] && echo ALL PASS || echo "$FAILS FAILED"), ${SECONDS}s;" \
-  "left out: cases $SKIPCASES; default threshold: $DEFFILES"
+  "left out: cases $SKIPCASES; default threshold: $DEFFILES${SKIPFILES:+; left out: files $SKIPFILES}"
 [ $FAILS = 0 ]

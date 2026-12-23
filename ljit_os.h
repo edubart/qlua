@@ -18,8 +18,30 @@
 
 #include <stddef.h>
 
+#include <unistd.h>  /* getpid */
+
+
+#if defined(_WIN32)	/* { Windows */
+
+#define WIN32_LEAN_AND_MEAN
+#include <windows.h>
+
+#define JIT_OS_RW	PAGE_READWRITE
+#define JIT_OS_RX	PAGE_EXECUTE_READ
+
+#define jit_os_pagesize()	((size_t)4096)
+#define jit_os_unmap(p,n)	((void)(n), (void)VirtualFree(p, 0, MEM_RELEASE))
+#define jit_os_map(at,n)  \
+	VirtualAlloc(at, n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)
+
+static int jit_os_protect (void *p, size_t n, int prot) {
+  DWORD old;
+  return VirtualProtect(p, n, (DWORD)prot, &old) != 0;
+}
+
+#else				/* }{ POSIX */
+
 #include <sys/mman.h>
-#include <unistd.h>
 
 #define JIT_OS_RW	(PROT_READ | PROT_WRITE)
 #define JIT_OS_RX	(PROT_READ | PROT_EXEC)
@@ -37,5 +59,7 @@ static void *jit_os_map (void *at, size_t n) {
   munmap(p, n);  /* flag ignored */
   return NULL;
 }
+
+#endif				/* } */
 
 #endif

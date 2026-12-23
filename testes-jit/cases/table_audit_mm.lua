@@ -113,7 +113,7 @@ for rep = 1, 3 do
     for j = 1, 14 do P(pcall(f, vals[j], vals[j])) end
   end
 end
-for i = 1, #out do print((out[i]:gsub("0x%x+", "ADDR"))) end
+for i = 1, #out do print((out[i]:gsub("%f[%w]0[x0]%x%x%x%x+", "ADDR"))) end
 -- uncaught error traceback
 local t = setmetatable({}, {__index = function(t, k) return nil + k end})
 local function deep(o) return o.field end

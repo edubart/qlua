@@ -44,7 +44,7 @@ local function inspect(msg)
   end
   collectgarbage()
   out[#out + 1] = debug.traceback("tb", 1)
-  return (table.concat(out, "\n"):gsub("0x%x+", "ADDR"))
+  return (table.concat(out, "\n"):gsub("%f[%w]0[x0]%x%x%x%x+", "ADDR"))
 end
 for r = 1, 1 do
   local ok, m = xpcall(down, inspect, 1, r)

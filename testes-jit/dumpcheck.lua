@@ -42,6 +42,7 @@ table.sort(files)
 for _, base in ipairs(files) do
   local fn = base
   local tf = io.open(dir .. "/" .. base .. ".txt"); local txt = tf:read("a"); tf:close()
+  txt = txt:gsub("\r\n", "\n"):gsub(" (%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x%x)%f[%X]", " 0x%1")  -- (Windows)
   local bf = io.open(dir .. "/" .. base .. ".bin", "rb")
   if not bf then goto continue end
   local code = bf:read("a"); bf:close()

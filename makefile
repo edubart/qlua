@@ -117,6 +117,7 @@ LTO= 1
 JIT_PROBE_x86_64= __x86_64__ __attribute__((preserve_none))
 JIT_SFLAGS_x86_64= -mcmodel=small -fcf-protection=none -march=x86-64
 JIT_SFLAGS_clang_x86_64= $(JIT_SFLAGS_x86_64)
+JIT_SFLAGS_windows_x86_64= $(JIT_SFLAGS_x86_64) -mno-red-zone -fno-ident
 JIT_PROBE_aarch64= __aarch64__ __attribute__((preserve_none))
 # (cse-follow-jumps forwards the three argument registers only to a part of
 # the uses, and the rest gets copies of them, which stay to the end; x18
@@ -136,7 +137,7 @@ JIT_SFLAGS_riscv64= -mcmodel=medany -march=rv64g -mabi=lp64d -mno-relax \
 # and little-endian, with musttail (ljit.h checks the rest: C, longjmp errors)
 JIT_PROBE_SRC= \#if !defined(__GNUC__) || \
 	!defined($(word 1,$(JIT_PROBE))) || \
-	!defined(__linux__) || \
+	!(defined(__linux__) || defined(_WIN64)) || \
 	__SIZEOF_POINTER__ != 8 || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__\n\#error\n\#endif\n \
 	$(word 2,$(JIT_PROBE)) int f_(int); \
 	$(word 2,$(JIT_PROBE)) int g_(int x) \
@@ -147,10 +148,20 @@ CLANG= clang_
 CWARNGCC=
 endif
 
+MACHINE:= $(shell $(CC) -dumpmachine 2>/dev/null)
+ifneq ($(findstring mingw,$(MACHINE)),)
+JIT_CC= $(CLANG)windows_
+MYCFLAGS= $(LOCAL) -std=gnu99
+MYLDFLAGS=
+MYLIBS=
+LUA_T= lua.exe
+else
 JIT_CC= $(CLANG)
+LUA_T= lua
+endif
 
 ifeq ($(JIT),1)
-JIT_ARCH:= $(firstword $(subst -, ,$(shell $(CC) -dumpmachine 2>/dev/null)))
+JIT_ARCH:= $(firstword $(subst -, ,$(MACHINE)))
 JIT_PROBE= $(JIT_PROBE_$(JIT_ARCH))
 endif
 ifneq ($(and $(JIT_PROBE),$(JIT_SFLAGS_$(JIT_CC)$(JIT_ARCH))),)
@@ -161,6 +172,13 @@ endif
 ifeq ($(JIT_OK),1)
 # (stock Lua is C99, where GCC forms no fused multiply-add)
 JIT_CFLAGS= -DLUA_USE_JIT -ffp-contract=off
+ifneq ($(findstring mingw,$(MACHINE)),)
+# longjmp must not unwind the stack: compiled code has no tables for that.
+# The stencil objects become ELF files.
+JIT_CFLAGS+= -D__USE_MINGW_SETJMP_NON_SEH -mno-red-zone
+STENCIL_ELF= $(shell $(CC) -print-prog-name=objcopy) -O elf64-x86-64 \
+	--rename-section .rdata=.rodata $@ && ./lua_boot ljitgen_pe.lua $@
+endif
 JIT_O:= ljit.o $(patsubst %.c,%.o,$(wildcard ljit_r_*.c))
 JIT_S_O:= $(patsubst %.c,%.o,$(wildcard ljit_s_*.c))
 ifeq ($(JIT_ARCH),riscv64)
@@ -212,7 +230,6 @@ AUX_O=	lauxlib.o
 LIB_O=	lbaselib.o ldblib.o liolib.o lmathlib.o loslib.o ltablib.o lstrlib.o \
 	lutf8lib.o loadlib.o lcorolib.o linit.o
 
-LUA_T=	lua
 ifeq ($(RPMALLOC)/$(TESTS),1/)
 RPMALLOC_O= lrpalloc.o
 endif
@@ -253,12 +270,19 @@ lrpalloc.o: lrpalloc.c lrpalloc.h rpmalloc/srpmalloc.c rpmalloc/srpmalloc.h \
 # turns the stencil objects into ljit_stencils.h
 # (cross builds: 'make CC=<machine>-linux-gnu-gcc HOSTCC=gcc')
 HOSTCC= $(CC)
+HOSTFLAGS= $(if $(findstring mingw,$(shell $(HOSTCC) -dumpmachine)),, \
+	-DLUA_USE_LINUX -ldl)
 lua_boot: onelua.c
-	$(HOSTCC) -std=c99 -O1 -DLUA_USE_LINUX -w -o $@ onelua.c -lm -ldl
+	$(HOSTCC) -std=gnu99 -O1 $(HOSTFLAGS) -w -o $@ onelua.c -lm
 
 $(JIT_S_O): %.o: %.c makefile
 	$(CC) $(STENCIL_CFLAGS) $(filter -D% -U% -I%,$(CFLAGS)) -MMD -MP \
 	  -c $< -o $@
+	$(STENCIL_ELF)
+
+ifneq ($(STENCIL_ELF),)
+$(JIT_S_O): ljitgen_pe.lua | lua_boot
+endif
 
 ljit_stencils.h: lua_boot $(wildcard ljitgen*.lua) $(JIT_S_O)
 	./lua_boot ljitgen.lua $@ $(JIT_S_O)
