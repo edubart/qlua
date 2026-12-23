@@ -217,6 +217,15 @@ local function stmt ()
     return string.format("tostring(%s), (%s) .. '', %s .. 1, string.format('%%s', %s)", e, e, e, e)
   elseif k == 21 then return string.format("table.concat(%s%s)", arr(),
       R(2) == 1 and "" or ", " .. pick{"','", "''", "'--'", "1", "nil"} .. (R(2) == 1 and "" or ", " .. smallint() .. ", " .. smallint()))
+  elseif k == 22 and R(3) > 1 then  -- results of about 40 bytes, empty operands, numbers
+    local t, left = {}, R(36, 43)
+    for i = 1, R(2, 5) do
+      local l = pick{0, 1, 3, 4, 7, 8, 9, 16, 17, left, left}
+      if l > left then l = left end
+      left = left - l
+      t[i] = R(9) == 1 and pick(fvals) or string.format("string.rep(%s, %d)", lit(pick{"a", "z", "\0"}), l)
+    end
+    return (table.concat(t, " .. "))
   elseif k == 22 then return string.format("%s .. %s .. %s", pick(fvals), s, pick{"1", "2.0", "'x'", "-0.0", "maxi"})
   elseif k == 23 then  -- the locale changes while a match is in progress
     return string.format("string.gsub(%s, %s, LOC)", s, pattern())

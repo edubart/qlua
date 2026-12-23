@@ -76,7 +76,9 @@ local NAMED = {"floor", "ceil", "abs", "sqrt", "tointeger", "sin", "cos", "tan",
   "math.ceil", "math.abs", "math.sqrt", "math.tointeger", "math.type", "math.sin",
   "math.cos", "math.tan", "math.asin", "math.acos", "math.atan", "math.exp",
   "math.log", "math.min", "math.max", "math.fmod", "math.ult", "byte", "sub",
-  "char", "string.byte", "string.sub", "string.char", "type", "select"}
+  "char", "string.byte", "string.sub", "string.char", "type", "select",
+  -- called through their own code
+  "rawequal", "rawlen", "rawget", "next", "tonumber", "pcall", "string.find", "string.reverse", "table.pack", "coroutine.wrap"}
 local NF = 31
 local ATOMS = {"1", "2", "0", "-1", "2.5", "-0.0", "0/0", "1e300", "math.mininteger", "math.maxinteger",
   "'s'", "'abc'", "''", "nil", "true", "false", "{}", "'10'", "255", "256", "3", "-3", "2^53", "2^63",

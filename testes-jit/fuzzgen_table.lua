@@ -4,7 +4,7 @@
 -- and SELF, metatables swapped and __index/__newindex/__len changed
 -- mid-loop, integer/float/string/NaN/long-string keys, array holes, rehash
 -- (keys added and removed in bulk), GC steps in every mode, _ENV with a
--- metatable, ipairs loops (the table changed in the body).  Deterministic
+-- metatable, loops over ipairs and next (the table changed in the body).  Deterministic
 -- per seed; every operation's result goes to a
 -- log printed at the end, errors included (addresses stripped).  The length
 -- operator is reported as "is a border" (the border itself depends on the
@@ -123,6 +123,18 @@ local stmts = {
   function() emit(("%s.%s = %s.%s"):format(tab(), pick(KEYS), tab(), pick(KEYS))) end,
   function() emit(("for k, v in ipairs(%s) do O(k); O(v); if k > %d then break end end"):format(tab(), R(40))) end,
   function() local x = tab(); emit(("for k, v in ipairs(%s) do O(v); %s[k + %d] = %s; if k > 40 then break end end"):format(x, x, R(3) - 1, val())) end,
+  -- loops over 'next': integer and float keys only (their order is that of stock)
+  function()
+    local t = {}
+    for j = 1, R(0, 6) do t[j] = R(4) == 1 and "nil" or val() end
+    for j = 1, R(0, 6) do t[#t + 1] = "[" .. pick{"100", "i*50", "-3", "1.5", "2^53", "7", "9"} .. (R(2) == 1 and "" or "+" .. R(90)) .. "] = " .. val() end
+    local change = pick{"", "", "w[k] = nil", "w[k] = i", "w[k] = nil; collectgarbage()", "if n == 2 then w[1] = nil; w[2] = nil end",
+      "w[n * 7] = n", "w[k] = nil; for j = 1, 30 do w[j * 11] = j end", "w = {}", "if n == 2 then nx = rawlen end",
+      "if n == 2 then debug.setlocal(1, 8, " .. pick{"1", "3", "'none'", "2.0", "nil", "F"} .. ") end"}
+    emit("local n, nx, w = 0, next, {" .. table.concat(t, ", ") .. "}; local w0 = w; for " .. pick{"k", "k, v", "k, v", "k, v, x"} ..
+      " in " .. pick{"pairs(w)", "nx, w", "nx, w, nil", "nx, w, 1", "nx, w, 3.0", "nx, " .. tab() .. " and w"} ..
+      " do n = n + 1; O(k); O(v); O(x); " .. change .. "; if n > 30 then break end end; O(n)")
+  end,
 }
 print(DUMPON and "collectgarbage('stop')" or ({"", "collectgarbage('generational')", "collectgarbage('param', 'pause', 0)"})[seed % 3 + 1])
 print("local DUMPON, DI = " .. tostring(DUMPON) .. ", 0")
