@@ -2011,9 +2011,9 @@ static int def (TR *R, int a, int ty, int *d) {
 static int stdef (TR *R, int a, int ty, int d) {
   if (R->mode != M_EMIT) return 1;
   if (R->cur[a] & ST_REG) return 1;
-  /* (a float gains nothing) */
-  return ty == TY_INT && R->isint
-         ? slotitem(R, stidx("t2_smi_%d", d), a) >= 0 : storeslot(R, ty, d, a);
+  /* ('d' is a scratch register; a float gains nothing) */
+  return ty == TY_INT && R->isint ? slotitem(R, JIT_ST_t2_smi_5, a) >= 0
+                                  : storeslot(R, ty, d, a);
 }
 
 static int iopnd (TR *R, const Opnd *o) {

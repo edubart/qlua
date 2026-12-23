@@ -29,7 +29,7 @@
 **     RA); c: lt le eq (TARGET when true), nlt nle neq (when false)
 **   t2_fcmpi_<c>_7_<i|m>  F7 with an integer, X0 as t2_fcvtx
 **   t2_ld<t>_<d>  guard the tag of slot RA and load (X0 fails); t2_lm<t>_<d>
-**     load unchecked; t2_st<t>_<d> store; t2_smi_<d> only the value, the tag
+**     load unchecked; t2_st<t>_<d> store; t2_smi_5 only the value, the tag
 **     being there; t2_sts_<i|m> store the sum of an integer (m: slot RB) and
 **     KO; t2_chk<t> only guard.  <t>: f, i,
 **     or t: a table, its pointer in an integer register (type TAB of
@@ -56,11 +56,12 @@
 #define I(n)	gi##n
 
 
-/* iterators over the register numbers: the allocated ones and I5 (F7: see
-   above) */
+/* iterators over the register numbers: the allocated ones (T2_IR) and I5 (F7:
+   see above) */
 #define T2_FD(M,a)	M(a,0) M(a,1) M(a,2) M(a,3) M(a,4) M(a,5) M(a,6)
 #define T2_FS(M,a,d)	M(a,d,0) M(a,d,1) M(a,d,2) M(a,d,3) M(a,d,4)  \
 			M(a,d,5) M(a,d,6)
+#define T2_IR(M,a)	M(a,0) M(a,1) M(a,2) M(a,3) M(a,4)
 #define T2_ID(M,a)	M(a,0) M(a,1) M(a,2) M(a,3) M(a,4) M(a,5)
 #define T2_IS(M,a,d)	M(a,d,0) M(a,d,1) M(a,d,2) M(a,d,3) M(a,d,4) M(a,d,5)
 
@@ -251,10 +252,10 @@ T2_STENCIL(fmax_7_##s) { SETMAX(F(7), F(s)); T2_NEXT(); }
 T2_FD(FMINMAX_S, x)
 T2_STENCIL(fmin_7_m) { SETMIN(F(7), fltvalue(JIT_vRA)); T2_NEXT(); }
 T2_STENCIL(fmax_7_m) { SETMAX(F(7), fltvalue(JIT_vRA)); T2_NEXT(); }
-#define IMINMAX_DS(x,d,s)  \
+#define IMINMAX_DS(d,s)  \
 T2_STENCIL(imin_##d##_##s) { SETMIN(I(d), I(s)); T2_NEXT(); }  \
 T2_STENCIL(imax_##d##_##s) { SETMAX(I(d), I(s)); T2_NEXT(); }
-#define IMINMAX_D(x,d)  T2_IS(IMINMAX_DS, x, d)  \
+#define IMINMAX_D(x,d)  T2_IR(IMINMAX_DS, d)  \
 T2_STENCIL(imin_##d##_m) { SETMIN(I(d), ivalue(JIT_vRA)); T2_NEXT(); }  \
 T2_STENCIL(imax_##d##_m) { SETMAX(I(d), ivalue(JIT_vRA)); T2_NEXT(); }
 T2_ID(IMINMAX_D, x)
@@ -300,7 +301,7 @@ FCMP(lt) FCMP(le) FCMP(eq) FCMP(nlt) FCMP(nle) FCMP(neq)
   if (jit_unlikely(!T2_FITSF(i_))) T2_GOTO(X0);  \
   CMP_BODY(c, F(7), cast_num(i_)) }
 #define FCMPI_B(c,b)	T2_STENCIL(fcmpi_##c##_7_##b) FCMPI_BODY(c, I(b))
-#define FCMPI(c)  T2_ID(FCMPI_B, c)  \
+#define FCMPI(c)  T2_IR(FCMPI_B, c)  \
   T2_STENCIL(fcmpi_##c##_7_m) FCMPI_BODY(c, ivalue(JIT_vRA))
 FCMPI(lt) FCMPI(le) FCMPI(eq) FCMPI(nlt) FCMPI(nle) FCMPI(neq)
 
@@ -352,16 +353,16 @@ T2_STENCIL(st##t##_##d) {  \
   v_->value_.fld = R(d); settt_(v_, tag); T2_NEXT(); }
 #define SLOTF_D(x,d)	SLOT_D(f, F, d, n, LUA_VNUMFLT)
 #define SLOTI_D(x,d)  \
-  SLOT_D(i, I, d, i, LUA_VNUMINT) SLOT_D(t, I, d, i, ctb(LUA_VTABLE))  \
-T2_STENCIL(smi_##d) { JIT_vRA->value_.i = I(d); T2_NEXT(); }
+  SLOT_D(i, I, d, i, LUA_VNUMINT) SLOT_D(t, I, d, i, ctb(LUA_VTABLE))
 T2_FD(SLOTF_D, x)
 T2_ID(SLOTI_D, x)
+T2_STENCIL(smi_5) { JIT_vRA->value_.i = I(5); T2_NEXT(); }
 #define STSUM(x,d,i)  \
 T2_STENCIL(sts_##d) {  \
   lua_Integer i_ = JIT_KEYPLUS(i); TValue *v_ = JIT_vRA;  \
   setivalue(v_, i_); T2_NEXT(); }
 #define STSUM_D(x,d)	STSUM(x, d, I(d))
-T2_ID(STSUM_D, x) STSUM(x, m, ivalue(JIT_vRB))
+T2_IR(STSUM_D, x) STSUM(x, m, ivalue(JIT_vRB))
 T2_STENCIL(lmf_7) { F(7) = fltvalue(JIT_vRA); T2_NEXT(); }
 
 /* only check the type of a slot */
@@ -443,7 +444,7 @@ T2_STENCIL(forloopm_##nm) {  \
   }  \
   T2_GOTO(TARGET); }
 #define FORLOOPM_D(x,d)	FORLOOPM(d, I(d))
-T2_ID(FORLOOPM_D, x)
+T2_IR(FORLOOPM_D, x)
 FORLOOPM(m, s2v(JIT_RB + 1)->value_.i)
 
 /* }====================================================== */
