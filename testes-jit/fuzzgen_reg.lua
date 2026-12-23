@@ -62,6 +62,10 @@ local sbyte, ssub, type, select, rawget, rawequal = string.byte, string.sub, typ
 local S0 = "hello world"
 local floor, sqrt, abs, max, min = math.floor, math.sqrt, math.abs, math.max, math.min
 local ceil = math.ceil
+local exp, sin, fmod, atan = math.exp, math.sin, math.fmod, math.atan
+local realassert = assert
+local function myassert(v, m) return m or v end
+local function pick2(n) return n % 2 == 0 and myassert or realassert end
 if DUMPON then collectgarbage("stop") end
 local dn = 0
 local function DUMP(tag)   -- every slot of the two frames below the caller
@@ -213,11 +217,18 @@ local function op(a, b)
   return "(" .. a .. " - " .. b .. " * 2)"
 end
 
+-- calls of C functions of floats, and of 'assert' for its value
+local function ccallof(a, b)
+  return pick{"exp(" .. a .. " * 0.01)", "sin(" .. a .. ")", "atan(" .. a .. ")", "atan(" .. a .. ", " .. b .. ")",
+    FLT and "fmod(" .. a .. ", " .. b .. ")" or "sin(" .. b .. ")", "(" .. a .. " ^ 2)", "(" .. a .. " ^ " .. b .. ")",
+    "assert(" .. a .. ")", "(assert(" .. a .. ", " .. b .. "))"}
+end
+
 -- leaves and methods that the region may inline
 local LEAF = {}
 local function lx(ps, d)
   if d <= 0 or chance(3) then
-    if chance(5) then return pick{"U1", "U2", K()} end
+    if chance(5) then return pick{"U1", "U2", K(), "GV"} end
     return pick(ps)
   end
   if chance(9) then return "(- " .. lx(ps, d - 1) .. ")" end
@@ -233,10 +244,11 @@ local function genleaf(k, flt)
   elseif r == 7 then b = "if x > " .. K() .. " then x = " .. lx(ps, 1) .. " else return x end; return " .. lx(ps, 1)
   elseif r == 8 then b = "local s = x; for q = 1, 3 do s = " .. op("s", pick{"q", "x", "s"}) .. " end return s"
   elseif r == 9 and k > 1 and not LEAF[k - 1].none then b = "return " .. op("L" .. (k - 1) .. "(x, x, x)", lx(ps, 1))
-  elseif r == 10 then b = "return " .. pick{"floor(x)", "abs(x)", "max(x, " .. K() .. ")", "min(" .. K() .. ", x, x)", "ceil(x)", "sqrt(x)"}
+  elseif r == 10 then b = "return " .. pick{"floor(x)", "abs(x)", "max(x, " .. K() .. ")", "min(" .. K() .. ", x, x)", "ceil(x)", "sqrt(x)", ccallof("x", K())}
   elseif r == 11 then b = "local u, v = x, " .. lx(ps, 1) .. "; u, v = v, u; return " .. op("u", "v")
   elseif chance(2) then b = "local u = " .. lx(ps, 1) .. "; return " .. pick{"u, x", "x, u", "x, " .. lx(ps, 1) .. ", u"}
   else b = "x = " .. lx(ps, 1) end   -- no result
+  if chance(5) then b = pick{"assert(", "assert(", "x = assert("} .. pick{"x", "x == x", "x, 'm'", "y or x, U1, x"} .. "); " .. b end
   LEAF[k] = {name = name, np = #ps, none = (r == 12 and b:sub(1, 3) == "x ="), flt = flt}
   w("local function " .. name .. "(" .. args .. ") " .. b .. " end")
 end
@@ -267,6 +279,7 @@ local function lv() return pick(NUM.w) end           -- a local to assign
 local function any() return pick(chance(3) and #IDX > 0 and IDX or NUM.r) end
 local function idx() return #IDX > 0 and chance(2) and pick(IDX) or pick{"1", "2", "3"} end
 local num
+local function ccall() return ccallof(any(), pick{any(), K()}) end
 local function leafx()
   local r = R(PURE and 13 or 17)
   if r <= 7 then return any() end
@@ -288,6 +301,7 @@ local function leafx()
     return L.name .. "(" .. table.concat(a, ", ") .. ")"
   end
   if r == 16 then return pick{"o", "o2", "o"} .. ":" .. pick{"m", "n"} .. "(" .. any() .. ")" end
+  if chance(3) then return ccall() end
   if chance(3) then return pick{"max(", "min("} .. any() .. ", " .. any() .. ", " .. any() .. ")" end
   return pick{"abs(" .. any() .. ")", "max(" .. any() .. ", " .. any() .. ")", "min(" .. any() .. ", " .. any() .. ")",
     "ceil(" .. any() .. ")", FLT and "sqrt(" .. any() .. ")" or "floor(" .. any() .. ")"}
@@ -447,6 +461,11 @@ function block(depth, n, ind)
       w(ind .. "if " .. cond() .. " and tick % 3 == 0 then return " .. any() .. ", " .. any() .. " end")
     elseif r == 32 then w(ind .. "s = s .. " .. pick{any(), "'k'"} .. "; if #s > 40 then s = '' end")
     elseif r == 33 and DUMPON then w(ind .. "local _ = MO + 1")
+    elseif r == 34 then
+      w(ind .. pick{"assert(" .. any() .. ")", "assert(" .. cond() .. " or a, " .. any() .. ")",
+        lv() .. " = assert(" .. any() .. ", " .. any() .. ")",
+        "do local u, v, z = assert(" .. any() .. ", " .. any() .. "); " .. lv() .. " = v or z or u end",
+        "if tick % 7 == 0 then assert = late and pick2(tick) or realassert end"})
     else w(ind .. assign()) end
   end
   while #NUM.r > nr do NUM.r[#NUM.r] = nil end
@@ -494,7 +513,7 @@ w("  if not r[1] then r[2] = debug.traceback(co, tostring(r[2])) end")
 w("  return table.unpack(r, 1, r.n)")
 w("end")
 w("for it = 1, " .. CALLS .. " do")
-w("  late = it > 66 and it % 2 == 0")
+w("  late = it > 66 and it % 2 == 0; assert = realassert")
 for f = 1, NF do
   FLT = FL[f]
   w("  do")

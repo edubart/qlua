@@ -88,6 +88,7 @@ line prints its rerun command.
 
   The reg generator (`fuzzgen_reg.lua`) aims at the region compiler: functions called 150 times (enough for tier 1 and then tier 2, so whole bodies become regions; those of t2 run 40 times and do not at the default threshold), nests three deep with `break` and `goto`, runs of plain arithmetic (the cost rule `TR_MINGAIN` rejects a loop with too little of it), copies pending over the branches of `and`/`or` arguments, upvalue moves, inlined leaves with one, two or no results, methods, small library functions, helpers that change object layouts, metatables, upvalues, locals (debug.setlocal) and globals.
   Its frame dumps print dead `(temporary)` slots, whose values stock itself changes in up to 1% of the runs of some programs: about 2 seeds in 10,000 are UNSTABLE or RARE (above).  With a hardstack build set `REG_NOTEMPS=1`, which leaves these slots out: there about 5% of the seeds differ in them.
+  Calls of `math.exp`, `fmod`, ... and `assert` (its results used, and replaced by another function late) are everywhere, also in the leaves.
   By seed: `% 2` shapes change, `% 3 == 1` numbers only, `% 4 == 1` upvalues joined to locals of the running frame (debug.upvaluejoin), `% 5 == 2` coroutines, `% 6 == 3` frame dumps, `% 7 == 3` hooks.
   Many more loops become regions in a private build with `TR_MINGAIN 0` (ljit_r_tr.c); reproduce what it finds there with a normal build.
 
