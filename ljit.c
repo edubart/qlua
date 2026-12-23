@@ -298,8 +298,11 @@ static int arenainit (JitState *js) {
   if (js->arena == NULL)
     return 0;
   /* probe W^X transitions on the code part */
-  if (!jit_os_protect(js->arena, ARENA_CODE, JIT_OS_RX) ||
-      !jit_os_protect(js->arena, ARENA_PAGE, JIT_OS_RW)) {
+  if (!jit_os_protect(js->arena, JIT_OS_COMMITS ? ARENA_PAGE : ARENA_CODE,
+                      JIT_OS_RX) ||
+      !jit_os_protect(js->arena, ARENA_PAGE, JIT_OS_RW) ||
+      (JIT_OS_COMMITS &&
+       !jit_os_protect(js->arena + ARENA_CODE, ARENA_MAP, JIT_OS_RW))) {
     jit_os_unmap(js->arena, ARENA_SIZE);
     js->arena = NULL;
     return 0;
@@ -945,6 +948,8 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   jp->dataoff = heapalloc(js, 0, datasize);
   if (jp->dataoff == 0) goto done;
   jp->datasize = (uint32_t)datasize;
+  if (JIT_OS_COMMITS && !setprot(js, jp->dataoff, datasize, JIT_OS_RW))
+    goto done;
   jp->code = js->arena + jp->codeoff;
   jp->data = js->arena + jp->dataoff;
   /* data block: constant pool (+ dummy), NCACHE slots */

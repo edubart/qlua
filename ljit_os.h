@@ -9,6 +9,8 @@
 **   jit_os_pagesize()  unit of protection: 4, 16 or 64 KB
 **   jit_os_map(at, n)  'n' bytes of new memory, RW, at 'at' or, if it is
 **     NULL, anywhere; NULL if there is no room
+**   JIT_OS_COMMITS  is that only a range of addresses, whose pages get memory
+**     by 'jit_os_protect'? (Windows counts them before they are used)
 **   jit_os_unmap(p, n)  give back what 'jit_os_map' returned
 **   jit_os_protect(p, n, prot)  change whole pages; 0 if refused
 */
@@ -31,12 +33,13 @@
 
 #define jit_os_pagesize()	((size_t)4096)
 #define jit_os_unmap(p,n)	((void)(n), (void)VirtualFree(p, 0, MEM_RELEASE))
-#define jit_os_map(at,n)  \
-	VirtualAlloc(at, n, MEM_RESERVE | MEM_COMMIT, PAGE_READWRITE)
+#define jit_os_map(at,n)	VirtualAlloc(at, n, MEM_RESERVE, PAGE_NOACCESS)
+#define JIT_OS_COMMITS	1
 
 static int jit_os_protect (void *p, size_t n, int prot) {
   DWORD old;
-  return VirtualProtect(p, n, (DWORD)prot, &old) != 0;
+  return VirtualAlloc(p, n, MEM_COMMIT, (DWORD)prot) != NULL &&
+         VirtualProtect(p, n, (DWORD)prot, &old) != 0;
 }
 
 #else				/* }{ POSIX */
@@ -60,6 +63,7 @@ static int jit_os_protect (void *p, size_t n, int prot) {
 #define jit_os_pagesize()	((size_t)sysconf(_SC_PAGESIZE))
 #define jit_os_unmap(p,n)	((void)munmap(p, n))
 #define jit_os_protect(p,n,prot)	(mprotect(p, n, prot) == 0)
+#define JIT_OS_COMMITS	0
 
 static void *jit_os_map (void *at, size_t n) {
   int flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
