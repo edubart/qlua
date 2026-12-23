@@ -35,10 +35,11 @@ if [ "$CC" != gcc ]; then  # (the order in which C evaluates arguments shows)
     git -C "$SRC" archive "$(sed -n 's/^STOCK_COMMIT=//p' "$SRC/bench/build-engines.sh")" | tar -x -C "$d"
     make -C "$d" -j "$NCPU" "CC=$CC" CWARNGCC= lua > "$LOG/stock-build.log" 2>&1; }
 fi
-T0=$(date +%s%N); STMO=$((FULL ? 3600 : 300))
+T0=$(date +%s%N); STMO=${STEP_TIMEOUT:-$((FULL ? 3600 : 300))}
 
 # step NAME CMD...: run CMD in the background under 'timeout $STMO' (a limit for
-# hangs: the time includes waiting for the other steps' jobs), its log in
+# hangs; the time includes waiting for the other steps' jobs: STEP_TIMEOUT=900 on
+# a busy machine), its log in
 # $LOG/NAME.log, then print one line and add it to $LOG/steps
 step() {
   local name=$1; shift
