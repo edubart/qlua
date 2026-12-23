@@ -67,6 +67,8 @@ JitI2 luaJ_h_flt2int (lua_Number n) {
 ** q < 3, or if b is an integer (both are below 2^53).  So is r = t - q*b: it is
 ** 0 or a multiple of the last bit of t, and no larger than t.  But t / b may
 ** have been rounded up to q; r is negative then.
+** (A 'luai_nummod' of another meaning, in luaconf.h, is not seen here when b is
+** positive.)
 */
 lua_Number luaJ_h_nummod (lua_Number a, lua_Number b) {
   lua_Number t = l_mathop(fabs)(a);

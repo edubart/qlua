@@ -63,7 +63,10 @@ t2.upv.store only the self-check sees it (cases tr_upval_join, tr_setupval_spill
 # how a program behaves; caught when decide.sh's pinned decisions change.
 DECIDE="t2.ver.entry t2.ver.cap t2.ver.first t2.ver.num t2.ver.any t2.ver.pay t2.room.link t2.room.head t2.peek.type t2.fb.nohoist t2.meet.type t2.edge.fact t2.work t2.cold.runs t2.field.leave t2.key.leave t2.node.moved"
 T0=$(date +%s%N)
-STOCK=${STOCK:-$SRC/bench/.build/lua-stock}
+case ${CC:-gcc} in   # (as in check.sh, which exports it and builds the second)
+  gcc) STOCK=${STOCK:-$SRC/bench/.build/lua-stock} ;;
+  *) STOCK=${STOCK:-$HERE/.build/stock-${CC##*/}/lua} ;;
+esac
 [ -x "$STOCK" ] || { echo "mutate: no stock binary $STOCK (bench/build-engines.sh)"; exit 2; }
 # ------------------------------------------------------------ build
 "$HERE/gate.sh" --config mutate --mode thr0 --file math.lua > /dev/null 2>&1 ||
