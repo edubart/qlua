@@ -533,6 +533,14 @@ T2_STENCIL(t2_upm_c) {
   TValue *v_ = T2_UPVC;
   T2_UPVOK(v_, "t2.upv.cframe")
   setobj2s(L, JIT_RA, v_); T2_NEXT(); }
+T2_STENCIL(tr_setup_c) {  /* upvalue B := slot RA */
+  UpVal *uv = clLvalue(JIT_vRB)->upvals[JIT_U32(B)];
+  TValue *v = uv->v.p;
+  const TValue *ra = JIT_vRA;
+  T2_UPVOK(v, "t2.setup.cframe")
+  if (iscollectable(ra) && isblack(uv) && iswhite(gcvalue(ra))) T2_GOTO(X0);
+  setobj(L, v, ra);
+  T2_NEXT(); }
 #define UPC_D(t,R,d,fld,tag)  \
 T2_STENCIL(t2_up##t##_c_##d) {  \
   TValue *v_ = T2_UPVC;  \
@@ -541,6 +549,16 @@ T2_STENCIL(t2_up##t##_c_##d) {  \
   R(d) = v_->value_.fld; T2_NEXT(); }
 #define UPFC_D(x,d)	UPC_D(f, F, d, n, LUA_VNUMFLT)
 #define UPIC_D(x,d)	UPC_D(i, I, d, i, LUA_VNUMINT)
+
+#define SETUPC_D(t,R,d,fld,tag)  \
+T2_STENCIL(t2_setup##t##_c_##d) {  \
+  TValue *v_ = T2_UPVC;  \
+  T2_UPVOK(v_, "t2.setup.cframe")  \
+  v_->value_.fld = R(d); settt_(v_, tag); T2_NEXT(); }
+#define SETUPFC_D(x,d)	SETUPC_D(f, F, d, n, LUA_VNUMFLT)
+#define SETUPIC_D(x,d)	SETUPC_D(i, I, d, i, LUA_VNUMINT)
+T2_ID(SETUPIC_D, x)
+T2_FD(SETUPFC_D, x)
 
 T2_ID(UPIC_D, x)
 T2_FD(UPFC_D, x)

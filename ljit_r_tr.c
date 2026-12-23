@@ -724,7 +724,7 @@ static int desttype (TR *R, int pc, int a) {
 enum { P_BRIDGE, P_TM, P_ARITH, P_UNM, P_CMP, P_MOVE, P_LOADN, P_GET, P_SET,
        P_GETFIELD, P_SETFIELD, P_GETUPV, P_SETUPV, P_FORLOOP, P_MATH,
        P_JMP, P_INLINE, P_RETJ, P_NIL, P_COLD, P_ASSERT, P_GETGLOB,
-       P_MIXMM, P_IPAIRS, P_IPCALL, P_CLOSE };
+       P_MIXMM, P_IPAIRS, P_IPCALL, P_CLOSE, P_SETUPC };
 
 /* the stencil of a name, by a format with %c, %s and %d (of -9 to 99) only:
    'vsnprintf' took a tenth of the time to compile a region */
@@ -953,7 +953,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     case OP_GETFIELD: return P_GETFIELD;
     case OP_SETFIELD: return !GETARG_k(i) ? P_SETFIELD : P_TM;
     case OP_GETUPVAL: return P_GETUPV;
-    case OP_SETUPVAL: return R->ctxof[pc] ? P_TM : P_SETUPV;
+    case OP_SETUPVAL: return R->ctxof[pc] ? P_SETUPC : P_SETUPV;
     case OP_FORLOOP: return P_FORLOOP;
     case OP_GETTABUP:
       return (!R->ctxof[pc] || bakedsite(R, pc)) ? P_GETGLOB : P_TM;
@@ -3185,6 +3185,25 @@ static int lowsetupval (TR *R, int pc) {
   return fall(R, pc + 1);
 }
 
+/* SETUPVAL of an inlined callee: see 'lowgetupval_c' */
+static int lowsetupval_c (TR *R, int pc) {
+  int f = memof(R, CT(R, pc)->off - 1), a = GETARG_A(R->code[pc]), it;
+  Opnd x;
+  x.reg = -1;
+  if (f < 0 || !killcopies(R, R->nr)) return 0;
+  if (inreg(R, a) && TYPE(R->cur[srcof(R, a)]) != TY_TAB) regopnd(R, &x, a);
+  else if ((a = memof(R, a)) < 0) return 0;
+  if (R->mode == M_EMIT) {
+    it = x.reg < 0 ? slotitem(R, JIT_ST_tr_setup_c, a) :
+                     newitem(R, stidx("t2_setup%c_c_%d", TYC(x.ty), x.reg));
+    if (!exititem(R, it, newslow(R, pc, 0))) return 0;
+    R->items[it].rb = (uint32_t)f * sizeof(StackValue);
+    R->items[it].a = (uint32_t)GETARG_B(R->code[pc]);
+  }
+  forgetupv(R);
+  return fall(R, pc + 1);
+}
+
 static int lowforloop (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), h = tgt(R, pc, JIT_HOLE_TARGET);
   int ty = TYPE(R->cur[a + 1]), it = -1, d;
@@ -3573,6 +3592,7 @@ static int lower (TR *R, int n) {
     case P_IPAIRS: return lowipairs(R, pc);
     case P_IPCALL: return lowipcall(R, pc);
     case P_CLOSE: return lowclose(R, pc);
+    case P_SETUPC: return lowsetupval_c(R, pc);
     case P_GETGLOB: return lowgetglob(R, pc);
     default: return op == OP_SELF ? lowself(R, pc) : memop(R, pc);
   }
@@ -4084,6 +4104,23 @@ static int puremm (TR *R, int x) {
   return GETARG_B(R->code[X->ret]) >= X->off + 2;
 }
 
+/* does a jump go to 'k'? */
+static int istarget (const Proto *p, int k) {
+  int i;
+  for (i = 0; i < p->sizecode; i++) {
+    Instruction o = p->code[i];
+    switch (GET_OPCODE(o)) {
+      case OP_JMP: if (i + 1 + GETARG_sJ(o) == k) return 1; break;
+      case OP_FORLOOP: case OP_TFORLOOP:
+        if (i + 1 - GETARG_Bx(o) == k) return 1; break;
+      case OP_FORPREP: if (i + 2 + GETARG_Bx(o) == k) return 1; break;
+      case OP_TFORPREP: if (i + 1 + GETARG_Bx(o) == k) return 1; break;
+      default: break;
+    }
+  }
+  return 0;
+}
+
 /* the code of 'cl', called at 'pc' (by an '__index': 'mmnode' is where the
    metatable has it, else 0): its R[0] is slot 'off' */
 static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
@@ -4129,6 +4166,13 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
   }
   R->vn += q->sizecode + 2;
   memset(R->open + X->start, 0, (size_t)q->sizecode + 2);
+  for (k = 1; k < q->sizecode; k++) {  /* a read right after the write */
+    Instruction o = q->code[k - 1], n = q->code[k];
+    if (GET_OPCODE(o) == OP_SETUPVAL && GET_OPCODE(n) == OP_GETUPVAL &&
+        GETARG_B(o) == GETARG_B(n) && !istarget(q, k))
+      R->code[X->start + k] = CREATE_ABCk(OP_MOVE, GETARG_A(n) + off,
+                                          GETARG_A(o) + off, 0, 0);
+  }
   for (k = 0; k < q->sizecode; k++) {
     closeopen(R, X->start + k); fuselib(R, X->start + k);
   }
