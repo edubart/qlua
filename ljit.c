@@ -668,7 +668,6 @@ static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
     case JIT_HOLE_BX: return (uint64_t)bx;
     case JIT_HOLE_AX: return (uint64_t)ax;
     case JIT_HOLE_K: return (uint64_t)getarg(i, POS_k, 1);
-    case JIT_HOLE_NRES: return (uint64_t)c;
     case JIT_HOLE_CALLST: return (uint64_t)c;
     case JIT_HOLE_NPARAMS: return (uint64_t)p->numparams * sizeof(StackValue);
     case JIT_HOLE_FSIZE: return (uint64_t)p->maxstacksize * sizeof(StackValue);

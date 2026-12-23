@@ -83,12 +83,6 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
 /*
 ** OP_CALL.  'b0' tells whether B == 0 (arguments up to L->top).
 */
-#if defined(HARDSTACKTESTS)
-#define CALL_FASTOK	0	/* precall moves the stack at every call */
-#else
-#define CALL_FASTOK	1
-#endif
-
 #define CALL_BODY(b0)  \
   StkId ra = JIT_RA;  \
   TValue *f = s2v(ra);  \
@@ -99,7 +93,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
   /* a compiled callee returns to POST: RETURN* checked the hooks, so  \
      nothing is left to poll; after a C function luaJ_h_callslow polls */  \
   ci->u.l.jitret = JIT_ADDR(POST);  \
-  if (CALL_FASTOK && jit_likely(ttisLclosure(f))) {  \
+  if (JIT_CALLSOK && jit_likely(ttisLclosure(f))) {  \
     Proto *p;  \
     if (!(b0) && clLvalue(f) == clLvalue(s2v(base - 1))) {  \
       /* self call (the function value is the running closure): the callee  \
@@ -140,7 +134,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
   }  \
   /* slow path tail-called (not called), so the stencil needs no frame */ \
   JIT_TAILHELPER(luaJ_h_callslow)(L, ci, base, ra,  \
-                        (int)JIT_U32(NRES) - 1, JIT_ADDR(POST));
+                        (int)JIT_U32(C) - 1, JIT_ADDR(POST));
 
 JIT_STENCIL(CALL) {
   CALL_BODY(0)
@@ -177,7 +171,7 @@ JIT_STENCIL(CALL__post) {
   StkId ra = JIT_RA;  \
   TValue *f = s2v(ra);  \
   int b = (b0) ? (int)(L->top.p - ra) : (int)JIT_U32(B);  \
-  if (CALL_FASTOK && jit_likely(ttisLclosure(f) && JIT_U32(K) == 0)) {  \
+  if (JIT_CALLSOK && jit_likely(ttisLclosure(f) && JIT_U32(K) == 0)) {  \
     Proto *p = clLvalue(f)->p;  \
     void *entry = p->jit_entry;  \
     int nparams1 = (int)JIT_U32(C);  \
@@ -334,7 +328,7 @@ JIT_STENCIL(VARARGPREP) {
 JIT_STENCIL(VARARGPREP__hid) {
   StkId func = ci->func.p;
   StkId top = L->top.p;  /* >= base + numparams (prologue) */
-  if (CALL_FASTOK && jit_likely(ci->u.l.trap == 0 &&
+  if (JIT_CALLSOK && jit_likely(ci->u.l.trap == 0 &&
       (char *)L->stack_last.p - (char *)top >
       (ptrdiff_t)JIT_U32(FSIZE) + (ptrdiff_t)sizeof(StackValue))) {
     StkId lim = JIT_SLOT(NPARAMS);  /* old base + numparams */
@@ -391,7 +385,7 @@ JIT_STENCIL(VARARG__hid) {
   StkId src = ci->func.p - nargs;
   int i, touse;
   if (wanted < 0) {
-    if (!CALL_FASTOK || jit_unlikely((char *)L->stack_last.p - (char *)ci->top.p <=
+    if (!JIT_CALLSOK || jit_unlikely((char *)L->stack_last.p - (char *)ci->top.p <=
                      (ptrdiff_t)nargs * (ptrdiff_t)sizeof(StackValue))) {
       JIT_SAVESTATE();
       luaT_getvarargs(L, ci, ra, -1, -1);

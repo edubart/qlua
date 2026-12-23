@@ -46,12 +46,6 @@ LUAJ_HELPER l_noret luaJ_h_errnnil (lua_State *L, CallInfo *ci,
                                     unsigned int bx) LUAJ_COLD;
 
 
-/* as in lvm.c */
-#if !defined(luai_threadyield)
-#define luai_threadyield(L)	{lua_unlock(L); lua_lock(L);}
-#endif
-
-
 /*
 ** OP_CLOSURE: 'halfProtect(pushclosure(...))' + 'checkGC(L, ra + 1)'
 ** (lvm.c).  The stencil already set savedpc; it reloads base and, when

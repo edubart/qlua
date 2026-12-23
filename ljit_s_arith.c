@@ -43,10 +43,8 @@ LUAJ_HELPER JitI2 luaJ_h_flt2int (lua_Number n);
 #define ji_shl(a,b)	jit_shiftl(a, b)
 #define ji_shr(a,b)	jit_shiftl(a, intop(-, 0, b))  /* luaV_shiftr */
 
-/* luaV_idiv / luaV_mod with the special cases (0 and -1) out of line
-   through the core functions (they raise for 0: savestate as lvm.c) */
-#define ji_idiv(a,b)	jit_idiv(L, ci, a, b)
-#define ji_mod(a,b)	jit_mod(L, ci, a, b)
+#define ji_idiv(a,b)	ar_idiv(L, ci, a, b)
+#define ji_mod(a,b)	ar_mod(L, ci, a, b)
 
 /* float operations (luai_num* of llimits.h) */
 #define jf_add(a,b)	luai_numadd(L, a, b)
@@ -58,52 +56,19 @@ LUAJ_HELPER JitI2 luaJ_h_flt2int (lua_Number n);
 #define jf_idiv(a,b)	luaJ_h_numidiv(L, a, b)
 
 
-/* copy of luaV_shiftl (lvm.c) so that it inlines */
-static inline __attribute__((always_inline))
-lua_Integer jit_shiftl (lua_Integer x, lua_Integer y) {
-  if (y < 0) {  /* shift right? */
-    if (y <= -l_numbits(lua_Integer)) return 0;
-    else return intop(>>, x, -y);
-  }
-  else {  /* shift left */
-    if (y >= l_numbits(lua_Integer)) return 0;
-    else return intop(<<, x, y);
-  }
+/* luaV_idiv and luaV_mod (lvm.c), the special cases through the real ones */
+#define AR_DIVISION(name,mut)  \
+static inline __attribute__((always_inline))  \
+lua_Integer ar_##name (lua_State *L, CallInfo *ci, lua_Integer m,  \
+                                                   lua_Integer n) {  \
+  if (jit_unlikely(l_castS2U(n) + 1u <= 1u) && !JIT_MUTATED(mut)) {  /* -1 or 0 */  \
+    JIT_SAVESTATE();  /* in case of division by 0 */  \
+    return luaV_##name(L, m, n);  \
+  }  \
+  return jit_##name(m, n);  \
 }
-
-
-/* luaV_idiv (lvm.c) with its special cases through the real function */
-static inline __attribute__((always_inline))
-lua_Integer jit_idiv (lua_State *L, CallInfo *ci, lua_Integer m,
-                                                  lua_Integer n) {
-  if (jit_unlikely(l_castS2U(n) + 1u <= 1u) && !JIT_MUTATED("t1.arith.idivzero")) {  /* -1 or 0 */
-    JIT_SAVESTATE();  /* in case of division by 0 */
-    return luaV_idiv(L, m, n);
-  }
-  else {
-    lua_Integer q = m / n;
-    if ((m ^ n) < 0 && m % n != 0)
-      q -= 1;
-    return q;
-  }
-}
-
-
-/* luaV_mod (lvm.c) with its special cases through the real function */
-static inline __attribute__((always_inline))
-lua_Integer jit_mod (lua_State *L, CallInfo *ci, lua_Integer m,
-                                                 lua_Integer n) {
-  if (jit_unlikely(l_castS2U(n) + 1u <= 1u) && !JIT_MUTATED("t1.arith.modzero")) {  /* -1 or 0 */
-    JIT_SAVESTATE();  /* in case of division by 0 */
-    return luaV_mod(L, m, n);
-  }
-  else {
-    lua_Integer r = m % n;
-    if (r != 0 && (r ^ n) < 0)
-      r += n;
-    return r;
-  }
-}
+AR_DIVISION(idiv, "t1.arith.idivzero")
+AR_DIVISION(mod, "t1.arith.modzero")
 
 
 /*

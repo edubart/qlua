@@ -43,36 +43,16 @@
 
 #include "ljit_stencil.h"
 #include "ljit_t2.h"
-
-
-/* registers I3 to I5: reserved in this file; C helpers preserve I3 and I4 */
-#if defined(JIT_T2_I3)
 #include "ljit_t2regs.h"
-JIT_NOTE(".ljit.scratch", jit_scratch_, JIT_SCRATCH);
-#endif
 
-#define T2_PARAMS	lua_State *L, CallInfo *ci, StkId base,  \
-	lua_Integer gi0, lua_Integer gi1, lua_Integer gi2, JIT_T2_PARAMS35  \
-	lua_Number f0, lua_Number f1, lua_Number f2, lua_Number f3,  \
-	lua_Number f4, lua_Number f5, lua_Number f6, lua_Number f7
-#define T2_ARGS	L, ci, base, gi0, gi1, gi2, JIT_T2_ARGS35  \
-	f0, f1, f2, f3, f4, f5, f6, f7
-
-/* the code holes, seen with the tier-2 signature */
-extern JIT_PN uintptr_t t2h_CONT (T2_PARAMS) __asm__("_JIT_CONT");
-extern JIT_PN uintptr_t t2h_TARGET (T2_PARAMS) __asm__("_JIT_TARGET");
-extern JIT_PN uintptr_t t2h_X0 (T2_PARAMS) __asm__("_JIT_X0");
-extern JIT_PN uintptr_t t2h_X1 (T2_PARAMS) __asm__("_JIT_X1");
 
 #define T2_STENCIL(name)	JIT_PN uintptr_t jit_st_t2_##name (T2_PARAMS)
-#define T2_NEXT()	JIT_MUSTTAIL return t2h_CONT(T2_ARGS)
-#define T2_GOTO(h)	JIT_MUSTTAIL return t2h_##h(T2_ARGS)
 
 /* 8-byte constant of the region's pool */
 #define T2_KF	(*(const lua_Number *)&JIT_DATA(KC))
 #define T2_KI	(*(const lua_Integer *)&JIT_DATA(KC))
 
-#define F(n)	f##n
+#define F(n)	gf##n
 #define I(n)	gi##n
 
 
@@ -161,20 +141,8 @@ T2_FD(FBI_D, x)
 #define IX_bor(a,b)	intop(|, a, b)
 #define IX_bxor(a,b)	intop(^, a, b)
 
-/* luaV_shiftl (lvm.c) */
-static inline __attribute__((always_inline))
-lua_Integer t2_shiftl (lua_Integer x, lua_Integer y) {
-  if (y < 0) {
-    if (y <= -l_numbits(lua_Integer)) return 0;
-    else return intop(>>, x, -y);
-  }
-  else {
-    if (y >= l_numbits(lua_Integer)) return 0;
-    else return intop(<<, x, y);
-  }
-}
-#define IX_shl(a,b)	t2_shiftl(a, b)
-#define IX_shr(a,b)	t2_shiftl(a, intop(-, 0, b))
+#define IX_shl(a,b)	jit_shiftl(a, b)
+#define IX_shr(a,b)	jit_shiftl(a, intop(-, 0, b))  /* luaV_shiftr */
 
 #define IOP_DS(op,d,s)  \
 T2_STENCIL(iop_##op##_##d##_##s) { I(d) = IX_##op(I(d), I(s)); T2_NEXT(); }
@@ -200,25 +168,8 @@ T2_STENCIL(ineg_##d) { I(d) = intop(-, 0, I(d)); T2_NEXT(); }
 T2_ID(IMOV_D, x)
 
 
-/* luaV_mod / luaV_idiv (lvm.c) for divisors other than 0 and -1 */
-static inline __attribute__((always_inline))
-lua_Integer t2_mod (lua_Integer m, lua_Integer n) {
-  lua_Integer r = m % n;
-  if (r != 0 && (r ^ n) < 0)
-    r += n;
-  return r;
-}
-
-static inline __attribute__((always_inline))
-lua_Integer t2_idiv (lua_Integer m, lua_Integer n) {
-  lua_Integer q = m / n;
-  if ((m ^ n) < 0 && m % n != 0)
-    q -= 1;
-  return q;
-}
-
-#define IX_mod(a,b)	t2_mod(a, b)
-#define IX_idiv(a,b)	t2_idiv(a, b)
+#define IX_mod(a,b)	jit_mod(a, b)
+#define IX_idiv(a,b)	jit_idiv(a, b)
 
 /* (the divisor was checked by t2_idivchk or is a constant) */
 T2_ID(IOP_D, mod)

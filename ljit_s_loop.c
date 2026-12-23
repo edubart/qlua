@@ -143,14 +143,8 @@ JIT_STENCIL(TFORPREP) {
 */
 LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
 
-#if defined(HARDSTACKTESTS)
-#define ITER_OK		0	/* precall moves the stack at every call */
-#else
-#define ITER_OK		1
-#endif
-
 #define TFORCALL_IPAIRS  \
-  if (ITER_OK && ttislcf(s2v(ra)) &&  \
+  if (JIT_CALLSOK && ttislcf(s2v(ra)) &&  \
       (fvalue(s2v(ra)) == (lua_CFunction)JIT_FNADDR(luaJ_ipairsaux) ||  \
        JIT_MUTATED("t1.iter.ident")) &&  \
       (L->hookmask == 0 || JIT_MUTATED("t1.iter.hook")) &&  \

@@ -34,12 +34,6 @@ LUAI_FUNC int luaJ_str_char (lua_State *L);
 LUAI_FUNC int luaJ_type (lua_State *L);
 LUAI_FUNC int luaJ_select (lua_State *L);
 
-#if defined(HARDSTACKTESTS)
-#define INTR_OK		0	/* precall moves the stack at every call */
-#else
-#define INTR_OK		1
-#endif
-
 /*
 ** Guards common to every intrinsic: 'fn' is the callee, 'top' the
 ** call's L->top (ra + B).  precallC: 'checkstackp(L, LUA_MINSTACK)'
@@ -49,7 +43,7 @@ LUAI_FUNC int luaJ_select (lua_State *L);
 */
 #define INTR_GUARD(fn,top)  jit_likely(INTR_GUARD_(fn,top))
 #define INTR_GUARD_(fn,top)  \
-  (INTR_OK && ttislcf(f) &&  \
+  (JIT_CALLSOK && ttislcf(f) &&  \
    (fvalue(f) == (lua_CFunction)JIT_FNADDR(fn) ||  \
     JIT_MUTATED("t1.intrs.ident")) &&  \
    (L->hookmask == 0 || JIT_MUTATED("t1.intrs.hook")) &&  \
@@ -76,7 +70,7 @@ LUAI_FUNC int luaJ_select (lua_State *L);
 
 #define INTR_SLOW  \
   JIT_TAILHELPER(luaJ_h_callslow)(L, ci, base, ra,  \
-                        (int)JIT_U32(NRES) - 1, JIT_ADDR(POST));
+                        (int)JIT_U32(C) - 1, JIT_ADDR(POST));
 #endif
 
 /*
@@ -90,7 +84,7 @@ LUAI_FUNC int luaJ_select (lua_State *L);
 */
 #define MATH_GUARD(name,top)  jit_likely(MATH_GUARD_(name,top))
 #define MATH_GUARD_(name,top)  \
-  (INTR_OK && ttislcf(f) &&  \
+  (JIT_CALLSOK && ttislcf(f) &&  \
    (fvalue(f) == (lua_CFunction)JIT_U64(CFN) ||  \
     JIT_MUTATED("t1.im." name ".id")) &&  \
    (L->hookmask == 0 || JIT_MUTATED("t1.im.hook")) &&  \
@@ -182,7 +176,7 @@ JIT_STENCIL(CALL__isub3) {
 */
 JIT_STENCIL(CALL__ibyte) {
   INTR_PRE
-  if (jit_likely(INTR_OK && ttislcf(f) &&
+  if (jit_likely(JIT_CALLSOK && ttislcf(f) &&
       (L->hookmask == 0 || JIT_MUTATED("t1.intr.byte.hook")) &&
       (fvalue(f) == (lua_CFunction)JIT_FNADDR(luaJ_str_byte) ||
        JIT_MUTATED("t1.intr.byte.ident")) &&

@@ -43,7 +43,7 @@
 **
 ** Holes (values the emitter patches per pc, see the declarations below):
 **   JIT_RA/RB/RC, JIT_vRA/vRB/vRC   slots R[A], R[B], R[C] (vB/vC in ivABC)
-**   JIT_U32(A|B|C|BX|AX|K|NRES|CALLST|NPARAMS|FSIZE)  small unsigned
+**   JIT_U32(A|B|C|BX|AX|K|CALLST|NPARAMS|FSIZE)  small unsigned
 **   JIT_S32(SB|SC|SBX|KB_I|KB_HASH|KC_HASH)   signed 32 bits
 **   JIT_U64(PC0|PC1)                &code[pc], &code[pc+1]
 **   JIT_U64(T2REF)                  tier-2 region of a back-edge (ljit_t2.h)
@@ -148,18 +148,6 @@
 
 typedef JIT_PN uintptr_t (*JitFn) (JIT_PARAMS);
 
-/* tier 2: I3, I4 and I5 are global register variables (ljit_t2regs.h) or,
-   without JIT_T2_I3, arguments after I2.  I5 is the scratch, which calls
-   destroy: it has a value only between the items of one instruction (ljitgen
-   refuses a stencil that uses it and has no 5 in its name, or after a call) */
-#if defined(JIT_T2_I3)
-#define JIT_T2_PARAMS35
-#define JIT_T2_ARGS35
-#else
-#define JIT_T2_PARAMS35	lua_Integer gi3, lua_Integer gi4, lua_Integer gi5,
-#define JIT_T2_ARGS35	gi3, gi4, gi5,
-#endif
-
 /* define the stencil 'jit_st_<name>' */
 #define JIT_STENCIL(name)	JIT_PN uintptr_t jit_st_##name (JIT_PARAMS)
 
@@ -215,10 +203,9 @@ JIT_DECL_HOLE(RA); JIT_DECL_HOLE(RB); JIT_DECL_HOLE(RC);
 /* raw operands (B and C are vB/vC for ivABC opcodes) */
 JIT_DECL_HOLE(A); JIT_DECL_HOLE(B); JIT_DECL_HOLE(C);
 JIT_DECL_HOLE(BX); JIT_DECL_HOLE(AX); JIT_DECL_HOLE(K);
-/* call-related: C, C as callstatus, numparams and maxstacksize as
-   slot byte offsets */
-JIT_DECL_HOLE(NRES); JIT_DECL_HOLE(CALLST);
-JIT_DECL_HOLE(NPARAMS); JIT_DECL_HOLE(FSIZE);
+/* call-related: C as callstatus, numparams and maxstacksize as slot byte
+   offsets */
+JIT_DECL_HOLE(CALLST); JIT_DECL_HOLE(NPARAMS); JIT_DECL_HOLE(FSIZE);
 /* tier 2: what is added to an integer key: a number in [0, 255] plus 127 */
 JIT_DECL_HOLE(KO);
 /* signed operands */
@@ -327,6 +314,14 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 #define cast_num(i)	JIT_I2D(i)
 #endif
 
+/* may calls be done without 'luaD_precall'?  (With HARDSTACKTESTS it moves the
+   stack at every call) */
+#if defined(HARDSTACKTESTS)
+#define JIT_CALLSOK	0
+#else
+#define JIT_CALLSOK	1
+#endif
+
 /* }====================================================== */
 
 
@@ -355,6 +350,37 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 #else
 #define JIT_MUTATED(name)	0
 #endif
+
+
+/* copies of luaV_shiftl, luaV_idiv and luaV_mod (lvm.c), so that they inline;
+   the last two for divisors other than 0 and -1 */
+static inline __attribute__((always_inline))
+lua_Integer jit_shiftl (lua_Integer x, lua_Integer y) {
+  if (y < 0) {  /* shift right? */
+    if (y <= -l_numbits(lua_Integer)) return 0;
+    else return intop(>>, x, -y);
+  }
+  else {  /* shift left */
+    if (y >= l_numbits(lua_Integer)) return 0;
+    else return intop(<<, x, y);
+  }
+}
+
+static inline __attribute__((always_inline))
+lua_Integer jit_idiv (lua_Integer m, lua_Integer n) {
+  lua_Integer q = m / n;
+  if ((m ^ n) < 0 && m % n != 0)
+    q -= 1;
+  return q;
+}
+
+static inline __attribute__((always_inline))
+lua_Integer jit_mod (lua_Integer m, lua_Integer n) {
+  lua_Integer r = m % n;
+  if (r != 0 && (r ^ n) < 0)
+    r += n;
+  return r;
+}
 
 
 /* is 'n' an integer '*i' ('luaV_flttointns' with F2Ieq)?  Out of range, the

@@ -53,6 +53,11 @@ typedef JIT_PN uintptr_t (*JitCont) (
 	__attribute__((musttail)) return (k)(L, ci, base)
 #endif
 
+/* as in lvm.c */
+#if !defined(luai_threadyield)
+#define luai_threadyield(L)	{lua_unlock(L); lua_lock(L);}
+#endif
+
 /* other functions shared between JIT files (never static, see above) */
 #define LUAJ_FUNC	JIT_HIDDEN extern
 

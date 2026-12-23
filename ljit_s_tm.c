@@ -17,37 +17,16 @@
 #define JIT_T2MODE
 
 #include "ljit_stencil.h"
-
-#if defined(JIT_T2_I3)
 #include "ljit_t2regs.h"
-JIT_NOTE(".ljit.scratch", jit_scratch_, JIT_SCRATCH);
-#endif
-
-#undef JIT_PARAMS
-#undef JIT_ARGS
-#define JIT_PARAMS	lua_State *L, CallInfo *ci, StkId base,  \
-	lua_Integer gi0, lua_Integer gi1, lua_Integer gi2,  \
-	JIT_T2_PARAMS35  \
-	lua_Number gf0, lua_Number gf1, lua_Number gf2, lua_Number gf3,  \
-	lua_Number gf4, lua_Number gf5, lua_Number gf6, lua_Number gf7
-#define JIT_ARGS	L, ci, base, gi0, gi1, gi2, JIT_T2_ARGS35  \
-	gf0, gf1, gf2, gf3, gf4, gf5, gf6, gf7
-
-extern JIT_PN uintptr_t tmh_CONT (JIT_PARAMS) __asm__("_JIT_CONT");
-extern JIT_PN uintptr_t tmh_SKIP (JIT_PARAMS) __asm__("_JIT_SKIP");
-extern JIT_PN uintptr_t tmh_TARGET (JIT_PARAMS) __asm__("_JIT_TARGET");
-extern JIT_PN uintptr_t tmh_X0 (JIT_PARAMS) __asm__("_JIT_X0");
-extern JIT_PN uintptr_t tmh_X1 (JIT_PARAMS) __asm__("_JIT_X1");
-extern JIT_PN uintptr_t tmh_XT (JIT_PARAMS) __asm__("_JIT_XT");
 
 #undef JIT_STENCIL
 #undef JIT_STENCIL_STRAIGHT
 #undef JIT_NEXT
 #undef JIT_GOTO
-#define JIT_STENCIL(name)	JIT_PN uintptr_t jit_st_tm_##name (JIT_PARAMS)
+#define JIT_STENCIL(name)	JIT_PN uintptr_t jit_st_tm_##name (T2_PARAMS)
 #define JIT_STENCIL_STRAIGHT(name)	JIT_STENCIL(name)
-#define JIT_NEXT()	JIT_MUSTTAIL return tmh_CONT(JIT_ARGS)
-#define JIT_GOTO(h)	JIT_MUSTTAIL return tmh_##h(JIT_ARGS)
+#define JIT_NEXT()	T2_NEXT()
+#define JIT_GOTO(h)	T2_GOTO(h)
 
 #include "ljit_s_table.c"
 #include "ljit_s_load.c"

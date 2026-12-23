@@ -31,12 +31,6 @@
 #include "lapi.h"
 
 
-/* as in lvm.c */
-#if !defined(luai_threadyield)
-#define luai_threadyield(L)	{lua_unlock(L); lua_lock(L);}
-#endif
-
-
 /*
 ** Slow paths, TAIL-called (ljit_r_table.c), so that no get/set stencil
 ** needs a stack frame: 'luaJ_h_tabslow' redoes the whole instruction
