@@ -276,17 +276,10 @@ T2_STENCIL(f##nm##_##d##_7) {  \
 #define FROUND_D(x,d)	FROUND(floor, x, d, >, --) FROUND(ceil, x, d, <, ++)
 T2_ID(FROUND_D, x)
 
-/* I4 = F7 as an integer (X0 when it is none, as 'luaV_flttointeger' with
-   F2Ieq).  Out of range, the second test finds what amd64's conversion
-   gives, but not what those of arm64 and riscv64 do (port.sh, 'guards') */
+/* I4 = F7 as an integer (X0 when it is none) */
 T2_STENCIL(ftoi_4_7) {
-  lua_Number v_ = F(7); lua_Integer n_;
-  if (jit_unlikely(!(v_ >= (lua_Number)LUA_MININTEGER &&
-                     v_ < -(lua_Number)LUA_MININTEGER)) &&
-      !JIT_MUTATED("t2.ftoi.range")) T2_GOTO(X0);
-  n_ = (lua_Integer)v_;
-  if (jit_unlikely(cast_num(n_) != v_) && !JIT_MUTATED("t2.ftoi.frac"))
-    T2_GOTO(X0);
+  lua_Integer n_;
+  if (jit_unlikely(!jit_ftoi(F(7), &n_))) T2_GOTO(X0);
   I(4) = n_; T2_NEXT();
 }
 

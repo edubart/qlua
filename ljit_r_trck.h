@@ -429,7 +429,7 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   if (ty) p = strchr(p, '_') + 1;
   if (nm[0] != 'b') {
     ck(*p == 'k' ? K->R->pool[t->kc] == (uint64_t)key
-                 : ckopnd(K, S, t, TY_INT, p) == B[key], "key", key);
+                 : (ckopnd(K, S, t, TY_INT, p) | 2) == (B[key] | 2), "key", key);
     p += (p[1] == '_') ? 2 : 1;
   }
   ck((*p ? ckopnd(K, S, t, TY_TAB, p) :

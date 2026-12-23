@@ -771,11 +771,10 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     case OP_LOADI: case OP_LOADF: return P_LOADN;
     case OP_LOADK: return tagtype(&KT(R, pc)[GETARG_Bx(i)]) ? P_LOADN : P_TM;
     case OP_JMP: return P_JMP;
-    case OP_GETTABLE:
-      return type(R, pc, GETARG_C(i)) == TY_INT ? P_GET : P_TM;
+    case OP_GETTABLE: case OP_SETTABLE:
+      xt = type(R, pc, op == OP_GETTABLE ? GETARG_C(i) : GETARG_B(i));
+      return (xt != TY_INT && xt != TY_FLT) ? P_TM : op == OP_GETTABLE ? P_GET : P_SET;
     case OP_GETI: return P_GET;
-    case OP_SETTABLE:
-      return type(R, pc, GETARG_B(i)) == TY_INT ? P_SET : P_TM;
     case OP_SETI: return P_SET;
     case OP_GETFIELD: return P_GETFIELD;
     case OP_SETFIELD: return !GETARG_k(i) ? P_SETFIELD : P_TM;
@@ -2036,6 +2035,20 @@ static int memop (TR *R, int pc) {
 ** {===============================================** Register operations
 ** ================================================*/
 
+/* the float operand 'f' of the instruction at 'pc' as an integer, in the scratch
+   register */
+static int toint (TR *R, int pc, Opnd *f) {
+  if (R->mode == M_EMIT) {
+    Ref w = newslow(R, pc, 0);  /* (it may have none) */
+    int s = scr(R, TY_INT);
+    if (s < 0 || !floadf(R, 7, f) ||
+        !exititem(R, newitem(R, stidx("t2_ftoi_%d_7", s)), w)) return 0;
+    f->reg = s;
+  }
+  f->ty = TY_INT; f->mem = 0;
+  return 1;
+}
+
 static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
   const char *name;
   int comm = 0, rt, d;
@@ -2053,15 +2066,7 @@ static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
     default: name = "shr"; break;
   }
   if (ISBITOP(op) && (b->ty == TY_FLT || c->ty == TY_FLT)) {
-    Opnd *f = (b->ty == TY_FLT) ? b : c;  /* as an integer in the scratch */
-    if (R->mode == M_EMIT) {
-      Ref w = newslow(R, pc, 0);
-      int s = scr(R, TY_INT);
-      if (s < 0 || !floadf(R, 7, f) ||
-          !exititem(R, newitem(R, stidx("t2_ftoi_%d_7", s)), w)) return 0;
-      f->reg = s;
-    }
-    f->ty = TY_INT; f->mem = 0;
+    if (!toint(R, pc, (b->ty == TY_FLT) ? b : c)) return 0;
   }
   if (op == OP_DIV || op == OP_DIVK) rt = TY_FLT;
   else rt = (b->ty == TY_INT && c->ty == TY_INT) ? TY_INT : TY_FLT;
@@ -2333,15 +2338,17 @@ static int tabscr (TR *R, int s, const Opnd *o) {
 static int lowget (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), isk = GET_OPCODE(i) == OP_GETI;
-  int ty, t = -1, kc = -1, el = -1;
+  int ty, t = -1, kc = -1, el = -1, fk;  /* (fk: a float key) */
   Opnd c;
   char ks[24];
   ty = desttype(R, pc, a);
-  if (!isk && ty == TY_FLT && (el = items(R, pc, b, GETARG_C(i), 1)) < -1)
-    return 0;
+  fk = !isk && peekn(R, pc, GETARG_C(i)) == TY_FLT;
+  if (!isk && !fk && ty == TY_FLT &&
+      (el = items(R, pc, b, GETARG_C(i), 1)) < -1) return 0;
   if (el < 0 && !tabopnd(R, b, a, &t)) return 0;
   if (!isk && !opreg(R, &c, GETARG_C(i), a)) return 0;
-  if (el < 0 && t < 0) t = tabscr(R, b, isk ? NULL : &c);
+  if (fk && !toint(R, pc, &c)) return 0;
+  if (el < 0 && t < 0 && !fk) t = tabscr(R, b, isk ? NULL : &c);
   if (R->mode == M_EMIT &&
       !keyname(R, ks, isk ? NULL : &c, GETARG_C(i), t, &kc)) return 0;
   if (ty != 0)
@@ -2361,27 +2368,29 @@ static int lowget (TR *R, int pc) {
 static int lowset (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), isk = GET_OPCODE(i) == OP_SETI, c = GETARG_C(i);
-  int vk = GETARG_k(i), it, t = -1, kc = -1, isreg, el = -1;
+  int vk = GETARG_k(i), it, t = -1, kc = -1, isreg, el = -1, fk;
   Ref w;
   int knum = vk && !iscollectable(&KT(R, pc)[c]);
   Opnd b, v;
   char ks[24];
+  fk = !isk && peekn(R, pc, GETARG_B(i)) == TY_FLT;
   if ((vk ? tagtype(&KT(R, pc)[c]) : TYPE(R->cur[srcof(R, c)])) != TY_FLT) {
     if (!luaJ_mutated("t2.fact.store")) noitems(R, -1);
   }
-  else if (!isk && !vk && inreg(R, c) &&
+  else if (!isk && !fk && !vk && inreg(R, c) &&
            (el = items(R, pc, a, GETARG_B(i), 0)) < -1) return 0;
   if (el < 0 && !tabopnd(R, a, -1, &t)) return 0;
   if (!isk && !opreg(R, &b, GETARG_B(i), -1)) return 0;
   isreg = !vk && inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB;
   if (!vk && !isreg && !flush1(R, c)) return 0;
-  if (el < 0 && t < 0 && !(isreg && R->creg[srcof(R, c)] == R->iscr))
+  if (el < 0 && t < 0 && !fk && !(isreg && R->creg[srcof(R, c)] == R->iscr))
     t = tabscr(R, a, isk ? NULL : &b);
   if (t >= 0 && vk && !knum && R->mode == M_EMIT) {  /* (an object) */
     if (!flush1(R, a)) return 0;
     t = -1;
   }
   if (isreg && !regopnd(R, &v, c)) return 0;
+  if (fk && !toint(R, pc, &b)) return 0;
   if (R->mode == M_EMIT) {
     int pre = el >= 0 ? 'r' : t >= 0 ? 'p' : 'a';
     if (!keyname(R, ks, isk ? NULL : &b, GETARG_B(i), t, &kc)) return 0;

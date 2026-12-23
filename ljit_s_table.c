@@ -381,9 +381,7 @@ int t_selfstr (lua_State *L, const TString *key, int hk, TValue *res) {
 ** Integer keys outside the array part (sparse tables, maps with integer
 ** keys, queues whose keys move past the array): 'getintfromhash' of
 ** ltable.c inline, with the main position of 'hashint'.  Returns the
-** value slot, or NULL when the key is absent.  No side effects.  A float
-** key with an integer value never gets here (the generic path
-** normalizes it, luaV_flttointns).
+** value slot, or NULL when the key is absent.  No side effects.
 */
 static inline __attribute__((always_inline))
 TValue *t_hgetint (const Table *h, lua_Integer key) {
@@ -520,8 +518,10 @@ JIT_STENCIL_STRAIGHT(GETTABLE) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
   TValue *rc = JIT_vRC;
-  if (jit_likely(ttisinteger(rc))) {
-    T_ARRGET(rb, ivalue(rc), s2v(ra))
+  lua_Integer k = rc->value_.i;  /* (if it is one) */
+  if (jit_likely(ttisinteger(rc)) ||
+      (ttisfloat(rc) && jit_ftoi(fltvalue(rc), &k))) {
+    T_ARRGET(rb, k, s2v(ra))
   }
   else if (ttisshrstring(rc) && jit_likely(ttistable(rb))) {
     /* luaH_getshortstr inline; absent and no metatable: nil */
@@ -747,8 +747,10 @@ JIT_STENCIL_STRAIGHT(name) {  \
   StkId ra = JIT_RA;  \
   TValue *rb = JIT_vRB;  /* key (table is in 'ra') */  \
   TValue *rc = T_RKC(isk);  /* value */  \
-  if (jit_likely(ttisinteger(rb))) {  \
-    T_ARRSET(s2v(ra), ivalue(rb), rc)  \
+  lua_Integer k = rb->value_.i;  /* (if it is one) */  \
+  if (jit_likely(ttisinteger(rb)) ||  \
+      (ttisfloat(rb) && jit_ftoi(fltvalue(rb), &k))) {  \
+    T_ARRSET(s2v(ra), k, rc)  \
   }  \
   else if (ttisshrstring(rb) && jit_likely(ttistable(s2v(ra)))) {  \
     /* first case of luaH_psetshortstr: the key has a value */  \

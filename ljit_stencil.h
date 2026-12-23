@@ -351,6 +351,18 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 #endif
 
 
+/* is 'n' an integer '*i' ('luaV_flttointns' with F2Ieq)?  Out of range, the
+   second test finds what amd64's conversion gives, but not what those of arm64
+   and riscv64 do (port.sh, 'guards') */
+static inline __attribute__((always_inline))
+int jit_ftoi (lua_Number n, lua_Integer *i) {
+  if (!(n >= (lua_Number)LUA_MININTEGER && n < -(lua_Number)LUA_MININTEGER) &&
+      !JIT_MUTATED("t2.ftoi.range")) return 0;
+  *i = (lua_Integer)n;
+  return cast_num(*i) == n || JIT_MUTATED("t2.ftoi.frac");
+}
+
+
 /* layout fingerprint of this configuration (see ljit_emit.h): names and
    values, one after the other (ljitgen reads them) */
 #define JIT_FP_FIELD(name,expr)	char n_##name[sizeof(#name)]; int64_t v_##name;
