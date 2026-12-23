@@ -18,24 +18,24 @@ Programs that compare qlua with stock Lua 5.5 and LuaJIT 2.1, a runner made to b
 | sor | SciMark SOR: a stencil over a 2-D grid | SciMark for Lua | lcs (2-D tables) |
 | lu | SciMark LU: elimination with pivots, row by row | SciMark for Lua | leastsq |
 | sparse | SciMark SPARSE: indices that come from another array | SciMark for Lua | |
-| montecarlo | an integer random generator in an object; `exp`, `log`, `sqrt` | ours | odesolve, sunclock, sensorstats |
 | array3d | a 3-D array in one table, behind methods that check bounds; an iterator | ours, after array3d of LuaJIT | |
-| collatz | integers with `//` and `%`, branches that nobody can predict | ours, after euler14 of LuaJIT | |
 | sha256 | 32-bit words: bit operators and rotations | ours, FIPS 180-4; LuaJIT uses md5 | base64 |
 | bigint | long integers in arrays: carries, `%` | ours; LuaJIT uses pidigits | |
-| neuralnet | float vectors in objects, small functions in a table | ours | |
-| imagefilter | integers in one array by row and column; histogram, flood fill | ours | |
+| peak_fit | closures over arrays, called from `map` and `sum`; a small dense solve; `exp`, `log`, `sqrt` | outside, science | montecarlo |
+| motor_tuning | small functions with several results, state in closures, a function that gets functions | outside, science | gamelogic |
+| fish_school | objects with methods that change float fields, neighbours in a hash grid | outside, games | bounce, gamelogic |
+| photo_filter | flat arrays from index 0, by row and by column; colours as three results | outside, graphics | imagefilter |
+| customer_segments | many points of three numbers, nested `ipairs`, a random generator in an object | outside, statistics | neuralnet |
+| calendar | integers: division by `math.floor`, `%`, small functions with several results | outside, algorithms | collatz |
 
 | other | what it stresses | origin | replaces |
 |:---|:---|:---|:---|
 | fib | calls | well known | towers, listrec |
 | binarytrees | allocation and collection of small tables | Benchmarks Game | |
 | richards | classes, method calls, linked lists | Are We Fast Yet, V8 | deltablue, statemachine |
-| bounce | methods that change float fields | Are We Fast Yet | cloth, entities |
 | raytrace | temporary vectors made by arithmetic metamethods | ours | polygeom |
 | matrixlib | a matrix class: `__index` functions, `__mul`, `#` | ours | |
 | havlak | graphs of objects, tables as sets, union-find | Are We Fast Yet | rbtree, roadroute, pathfinding |
-| gamelogic | objects of several kinds in one loop, dispatch tables | ours | eventsim, inventory, ruleengine |
 | funcs | closures, varargs, iterators, `pcall` | ours | closures, observer, memoize |
 | coroutines | generators, pipelines, a scheduler | ours | tasksched, queuesim |
 | minivm | an interpreter: long `if` chains, handler tables | ours | scriptlang, exprparser |
@@ -43,6 +43,16 @@ Programs that compare qlua with stock Lua 5.5 and LuaJIT 2.1, a runner made to b
 | strings | the string library: patterns, `format`, `gsub`, buffers | ours | template, textwrap, markdown, config, luaserial |
 | json | a parser and a writer, character by character | ours; Are We Fast Yet has one | csv, csvreport, tokenizer, accesslog |
 | knucleotide | short substrings as keys of a hash table | ours, after k-nucleotide of the Benchmarks Game | wordfreq, lzw, lrucache |
+
+"Outside": by one of four authors who had not seen the JIT, asked for ordinary numeric programs of their field. They came in on 2026-12-23, because our own numeric programs were not written as other people write. Of 40 such programs and of our 17, so many had:
+
+| habit | 40 outside | our 17 |
+|:---|---:|---:|
+| `math.f(...)` through the global table, not a local name | 33 | 6 |
+| `ipairs` | 31 | 3 |
+| index 0, or loops from 0 | 18 | 3 |
+
+They were chosen by field, style and angle, without knowing their times. What left for them was ours, with an angle that a newcomer has too: the generator and the logarithms of montecarlo are in peak_fit and customer_segments, the pixels of imagefilter in photo_filter, the vectors of neuralnet in customer_segments, the divisions of collatz in calendar, the moving objects of bounce and gamelogic in fish_school. Not covered any more: `//` (the tests do), a histogram, and dispatch on the kind of an object but for richards and minivm. array3d stays, though the JIT is slow on it: no other program checks bounds in methods.
 
 Not covered on purpose: programs that mostly wait for one C function (`load`, long `string.rep`), and `string.pack`, `utf8`, integers above 2^53 or `<close>`, which LuaJIT lacks.
 
@@ -85,7 +95,7 @@ A run has six engines:
 ## A program
 
 1. Runs as `<engine> file.lua [N]`. The default N takes stock Lua 0.5 to 1 s, never more than 2 s. The first line gives its kind and the size of a short run: `--@ numeric small=60`.
-2. Runs unchanged on Lua 5.5 and LuaJIT: Lua 5.1 syntax, integers below 2^53, numbers printed with `string.format`. What only one side has (`//`, bit operators) is chosen when the program is loaded, by replacing text in its source, so that both run the same algorithm: see `sha256` and `collatz`.
+2. Runs unchanged on Lua 5.5 and LuaJIT: Lua 5.1 syntax, integers below 2^53, numbers printed with `string.format`. What only one side has (bit operators, `//`) is chosen when the program is loaded, by replacing text in its source, so that both run the same algorithm: see `sha256`.
 3. Is deterministic: no time, no `math.random`, nothing that depends on the order of `pairs`.
 4. Prints one line, a checksum of all its work.
 5. Needs no `require` and less than 500 MB. Programs from outside keep their author and licence (`programs/LICENSES.md`).
