@@ -98,8 +98,13 @@ A run has six engines:
 
 ## Noise
 
-- The report shows the spread of each program. In `quick.sh`, below 2% on one program is noise, below 5% for `richards` and `nbody`: stock Lua draws a new string-hash seed in every process. A geomean that moves by 1% is real.
-- If cycles change and instructions do not, suspect where the code lies in memory. Repeat with another layout before believing it.
+The machine has other users. So:
+
+- **Instructions first.** They differ by 0.07% on average between two copies of one binary, on any core and under any load. Use them while developing; measure time when a change is ready.
+- **Rounds are compared, not runs.** Each round runs all engines one after the other on one pinned core, every other round in the opposite order; the result is the median of the ratios of the rounds. Two copies of one binary, 9 rounds, 32 programs: at most 1.7% apart, 0.4% on average. The fastest run of each, which these scripts used until 2026-12-23, showed 33% for one program (a lucky run) and over 2% for four.
+- **`quick.sh` marks a change (`*`) only if the rounds agree**: 8 of 9, or all of 5. `~N` marks a program whose rounds vary; repeat it alone with more rounds (`quick.sh A B --runs 31 PROGRAM`).
+- Benchmarks hold a lock on the P-cores; tests and `soak.sh` stay on the E-cores meanwhile. `quick.sh A A` shows the noise of the moment.
+- If cycles change and instructions do not (`layout?`), suspect where the code lies in memory. Repeat with another layout before believing it.
 
 ## A program
 

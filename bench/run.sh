@@ -2,7 +2,7 @@
 # bench/run.sh [options] [program[:N] ...] -- time the programs of bench/programs
 # (all of them, or the named ones, N being the size) on all engines.
 #   --small        a short run of each program: does compiling pay off so soon?
-#   --runs N       rounds; a round runs every engine once (default 3; --small 11)
+#   --runs N       rounds; a round runs every engine once (default 5; --small 11)
 #   --engines a,b  of stock, luajit, interp, tier1, jit, cost (default all)
 #   --jobs N       programs at a time, each on a P-core of its own (default 2)
 #   --label L      name of the results, bench/results/L.{tsv,md} (default: last,
@@ -28,7 +28,7 @@ while [[ "${1:-}" == --* ]]; do
   esac
   shift 2
 done
-runs="${runs:-$((${SMALL:-0} ? 11 : 3))}" label="${label:-${SMALL:+small}}" label="${label:-last}"
+runs="${runs:-$((${SMALL:-0} ? 11 : 5))}" label="${label:-${SMALL:+small}}" label="${label:-last}"
 [[ "$runs$jobs" =~ ^[0-9]+$ && $jobs -le ${#CPUS[@]} ]] || die "bad number"
 
 # ---- engines: 'name=[VAR=value ...] executable'; quick.sh gives its own
@@ -61,6 +61,7 @@ one() {
   [[ -n "$SMALL" ]] && n=$small || n=
   [[ "$1" == *:* ]] && n=${1#*:}
   for ((r = 0; r < RUNS; r++)); do
+    # (every other round in the opposite order)
     while IFS= read -r e; do
       read -ra cmd <<<"${e#*=}"
       timeout 60 "$W/runperf" "$TMP/$name.perf" "${cmd[@]}" "$file" $n \
@@ -73,7 +74,7 @@ one() {
       cost=$(sed -n 's/^\[jit\] cost: //p' "$TMP/$name.err")
       printf '%s\t' "$kind" "$name" "${e%%=*}" "$us" "$cyc" "$ins" "$rss" "${cost:--}" >>"$TMP/$name.tsv"
       echo "$out" >>"$TMP/$name.tsv"
-    done <<<"${ENGINES%$'\n'}"
+    done < <(((r % 2)) && tac <<<"${ENGINES%$'\n'}" || echo "${ENGINES%$'\n'}")
   done
   echo "  $name" >&2
 }

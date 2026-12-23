@@ -25,11 +25,12 @@ The goal, 1.0x LuaJIT, is not reached. Since 2026-12-23 six of the 32 programs a
 
 ## Goal and rules
 
-- Match or beat LuaJIT's geomean on a broad set of programs. Fast numeric code in general (nbody, mandelbrot, matmul, bigint) is a goal of its own.
+- Beat LuaJIT on a broad set of programs, with Lua 5.5; the work goes on until that is true. Fast numeric code in general (nbody, mandelbrot, matmul, bigint) is a goal of its own.
 - Correctness, then efficiency, then simplicity. Between two solutions that do about equally well, the simpler one wins.
 - Machine code comes from stencils compiled by GCC at build time; machine-specific code stays in few files, so that arm64 and riscv64 can follow.
 - Every mechanism earns its size. General mechanisms are preferred, and a change needs a gain on programs it was not tuned on. Exceptions are the owner's decision (table facts and array items were one).
 - Behaviour equals stock Lua, with errors, hooks, the debug API and the collector. Every guard has a test that fails without it.
+- Time and CPUs are limited: a test runs where its answer is worth the wait. Fast tests while writing, review beside the checks, new random programs on idle CPUs, everything on all machines at milestones (`testes-jit/README.md`).
 - No tuning for single programs. After a large round, somebody who has not seen the JIT writes a few new programs; they are timed once.
 
 ## How it works

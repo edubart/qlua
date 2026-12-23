@@ -11,4 +11,4 @@ a="$(realpath "$1")" b="$(realpath "$2")"; shift 2
 d="$(mktemp -d "$BENCH/.build/quick.XXXXXX")"; trap 'rm -rf "$d"' EXIT
 mkdir "$d/A" "$d/B"; ln -s "$a" "$d/A/lua"; ln -s "$b" "$d/B/lua"   # paths of equal length
 BENCH_ENGINES="A=$d/A/lua"$'\n'"B=$d/B/lua" BENCH_RESULTS="$d" BENCH_REPORT=quick \
-  "$BENCH/run.sh" --runs 5 --jobs 4 "$@" 2>"$d/log" || { cat "$d/log" >&2; exit 1; }
+  "$BENCH/run.sh" --runs 9 --jobs 4 "$@" 2>"$d/log" || { cat "$d/log" >&2; exit 1; }

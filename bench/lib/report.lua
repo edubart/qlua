@@ -36,18 +36,35 @@ local function least(name, engine, field)
   return best
 end
 
--- the median of 'field' over the least, less 1
-local function spread(name, engine, field)
-  local t = {}
-  for _, run in ipairs(cells[name][engine] or {}) do t[#t + 1] = run[field] end
+-- a / b of a field in each round, sorted; more is better for engine 'b'.  The
+-- two runs of a round come right after each other on one CPU, so that what
+-- else the machine does changes both; the fastest run may be a lucky one
+local function pairsof(name, a, b, field)
+  local x, y, t = cells[name][a], cells[name][b], {}
+  for i = 1, x and y and math.min(#x, #y) or 0 do t[i] = x[i][field] / y[i][field] end
   table.sort(t)
-  return #t > 0 and t[(#t + 1) // 2] / t[1] - 1 or 0
+  return t
 end
 
--- a / b of a field, more is better for engine 'b'
-local function ratio(name, a, b, field)
-  local x, y = least(name, a, field), least(name, b, field)
-  return x and y and x / y
+local function median(t)
+  local n = #t
+  return n > 0 and (t[(n + 1) // 2] + t[n // 2 + 1]) / 2 or nil
+end
+
+local function ratio(name, a, b, field) return median(pairsof(name, a, b, field)) end
+
+-- half the width of the middle half of the rounds, in % of the median
+local function noise(name, a, b, field)
+  local t = pairsof(name, a, b, field); local n = #t
+  return n > 1 and 50 * (t[n - n // 4] - t[1 + n // 4]) / median(t) or 0
+end
+
+-- do the rounds agree that 'b' is faster, or slower?  (1 of 9 may differ:
+-- chance does that in 4 of 100 cases)
+local function agree(name, a, b, field)
+  local up, down, t = 0, 0, pairsof(name, a, b, field)
+  for _, x in ipairs(t) do if x > 1 then up = up + 1 elseif x < 1 then down = down + 1 end end
+  return math.min(up, down) <= #t // 9 and #t >= 5
 end
 
 local function geomean(kind, f)
@@ -107,11 +124,8 @@ end
 local function full()
   local jitlj = versus("luajit", "jit", "us")
   print("## Benchmark results\n\n" .. title .. "\n")
-  print("Ratios are of wall time, the fastest run of each; above 1 means faster.\n")
+  print("Ratios are of wall time, the median of the rounds; above 1 means faster.\n")
 
-  local function pct(engine) return function(name)
-    return name ~= "empty" and cells[name][engine] and 100 * spread(name, engine, "us") or nil
-  end end
   print("### Speed\n")
   printtable {
     { "stock, ms", "%.1f", function(name)
@@ -119,10 +133,10 @@ local function full()
     { "LuaJIT vs stock", "%.2f", versus("stock", "luajit", "us"), mean = true },
     { "JIT vs stock", "%.2f", versus("stock", "jit", "us"), mean = true },
     { "JIT vs LuaJIT", "%.2f", jitlj, mean = true },
-    { "spread LuaJIT, %", "%.1f", pct("luajit") },
-    { "spread JIT, %", "%.1f", pct("jit") },
+    { "noise, %", "%.1f", function(name)
+      return jitlj(name) and noise(name, "luajit", "jit", "us") or nil end },
   }
-  print("Spread: how far the median run is from the fastest.\n")
+  print("Noise: half of the rounds are within this distance of JIT vs LuaJIT.\n")
   local worst = {}
   for _, name in ipairs(order) do
     if jitlj(name) then worst[#worst + 1] = name end
@@ -182,10 +196,11 @@ local function quick()
   for _, name in ipairs(order) do
     if name ~= "empty" then
       local di, dc, note = ins(name) - 1, cyc(name) - 1, ""
-      if math.abs(dc) >= 0.02 then
+      if math.abs(dc) >= 0.01 and agree(name, "B", "A", "cyc") then
         note = (di * dc > 0 and math.abs(di) >= math.abs(dc) / 4) and " *" or " layout?"
       end
-      if math.max(spread(name, "A", "cyc"), spread(name, "B", "cyc")) > 0.03 then note = note .. " ~" end
+      local n = noise(name, "B", "A", "cyc")
+      if n > 1 then note = note .. (" ~%.1f"):format(n) end
       print(("%-14s %10.1f %9s %10.1f %9s%s"):format(name, least(name, "A", "ins") / 1e6,
         change(ins(name)), least(name, "A", "cyc") / 1e6, change(cyc(name)), note))
     end
@@ -196,7 +211,8 @@ local function quick()
         change(geomean(kind, cyc))))
     end
   end
-  print("*: cycles moved by 2% or more; layout?: so, but instructions did not; ~: runs vary")
+  print("*: cycles moved by 1% or more, and the rounds agree; layout?: so, but instructions\n" ..
+    "did not; ~N: half of the rounds are within N% only")
 end
 
 if arg[1] == "quick" then quick() else full() end
