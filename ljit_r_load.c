@@ -21,11 +21,14 @@
 
 #if defined(LUA_USE_JIT)
 
+#include <string.h>
+
 #include "lapi.h"
 #include "ldebug.h"
 #include "lfunc.h"
 #include "lgc.h"
 #include "lstate.h"
+#include "lstring.h"
 #include "lvm.h"
 
 #include "ljit_emit.h"
@@ -83,6 +86,47 @@ int luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
 }
 
 
+/* guard 'c' unless mutation point 't1.concat.<p>' drops it */
+#define ok(p,c)		((c) || luaJ_mutated("t1.concat." p))
+
+/*
+** Concatenation of 'n' short strings at 'ra' with a short result, what
+** 'luaV_concat' does with one 'luaS_newlstr': the operands stay above the
+** result.  0: not that.  An empty operand of several is left to it, for it may
+** write the next one over it.
+*/
+static int shortconcat (lua_State *L, StkId ra, unsigned int n) {
+  char b[LUAI_MAXSHORTLEN];
+  size_t l = 0;
+  unsigned int i;
+  for (i = 0; i < n; i++) {
+    const TValue *o = s2v(ra + i);
+    const char *s;
+    size_t k;
+    if (!ok("str", ttisshrstring(o))) return 0;
+    k = cast_sizet(tsvalue(o)->shrlen);
+    s = getshrstr(tsvalue(o));
+    if (!ok("len", k <= sizeof(b) - l) || !ok("empty", k > 0 || n == 2)) return 0;
+    if (k >= 8) {  /* (without a call; the ends overlap) */
+      size_t j;
+      for (j = 0; j + 8 < k; j += 8) memcpy(b + l + j, s + j, 8);
+      memcpy(b + l + k - 8, s + k - 8, 8);
+    }
+    else if (k >= 4) {
+      memcpy(b + l, s, 4); memcpy(b + l + k - 4, s + k - 4, 4);
+    }
+    else {
+      size_t j;
+      for (j = 0; j < k; j++) b[l + j] = s[j];
+    }
+    l += k;
+  }
+  setsvalue2s(L, ra, luaS_newlstr(L, b, l));
+  L->top.p = ra + 1;
+  return 1;
+}
+
+
 /*
 ** OP_CONCAT: 'L->top = ra + n; ProtectNT(luaV_concat(L, n));
 ** checkGC(L, L->top)'.  A yield inside a __concat metamethod is
@@ -91,7 +135,8 @@ int luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
 void luaJ_h_concat (lua_State *L, CallInfo *ci, StkId ra, unsigned int n) {
   (void)ci;
   L->top.p = ra + n;  /* mark the end of concat operands */
-  luaV_concat(L, cast_int(n));
+  if (!shortconcat(L, ra, n))
+    luaV_concat(L, cast_int(n));
   luaC_condGC(L, (void)0, (void)0);  /* 'luaV_concat' ensures correct top */
   luai_threadyield(L);
 }
