@@ -100,7 +100,7 @@ genref() {     # gen seed
   f=$W/prog/$g-$s; [ ! -f "$f.ref" ] || return 0
   timeout 5 "$STOCK" "$HERE/$gf" "$s" 40 > "$f.lua" 2>/dev/null || { rm -f "$f.lua"; return; }
   (cd "$W/prog" && ulimit -S -s 1100 && ulimit -S -t 5 && : | env -i PATH="$W/ref:$PATH" LC_ALL=C timeout -k 1 50 lua "$g-$s.lua" > "$f.ref" 2>&1
-   echo "exit=$?" >> "$f.ref")
+   echo "exit=$?" >> "$f.ref") 2>/dev/null
   grep -q '^exit=\(124\|137\|152\)$' "$f.ref" && rm -f "$f.lua" "$f.ref"
   return 0
 }
@@ -110,7 +110,7 @@ casename() {   # casefile -> its name in mutate.last: without cases/ and .lua
 caseref() {    # casefile
   local n o; n=$(casename "$1"); o=$W/res/case-${n//\//.}.ref; [ -f "$1" ] && [ ! -f "$o" ] || return 0
   (cd "$(dirname "$1")" && ulimit -S -s 1100 && ulimit -S -t 20 && : | env -i PATH="$W/ref:$PATH" LC_ALL=C \
-     timeout -k 2 200 lua "$(basename "$1")" > "$o" 2>&1; echo "exit=$?" >> "$o")
+     timeout -k 2 200 lua "$(basename "$1")" > "$o" 2>&1; echo "exit=$?" >> "$o") 2>/dev/null
 }
 export -f genref casename caseref; export W STOCK HERE
 refs() {       # LASTSEED: every case, and seeds 1 to LASTSEED of every generator
