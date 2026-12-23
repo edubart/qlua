@@ -244,7 +244,7 @@ local function genleaf(k, flt)
   elseif r == 7 then b = "if x > " .. K() .. " then x = " .. lx(ps, 1) .. " else return x end; return " .. lx(ps, 1)
   elseif r == 8 then b = "local s = x; for q = 1, 3 do s = " .. op("s", pick{"q", "x", "s"}) .. " end return s"
   elseif r == 9 and k > 1 and not LEAF[k - 1].none then b = "return " .. op("L" .. (k - 1) .. "(x, x, x)", lx(ps, 1))
-  elseif r == 10 then b = "return " .. pick{"floor(x)", "abs(x)", "max(x, " .. K() .. ")", "min(" .. K() .. ", x, x)", "ceil(x)", "sqrt(x)", ccallof("x", K())}
+  elseif r == 10 then b = "return " .. pick{"floor(x)", "abs(x)", "max(x, " .. K() .. ")", "min(" .. K() .. ", x, x)", "ceil(x)", "sqrt(x)", "floor(sqrt(x))", "max(1, abs(x))", ccallof("x", K())}
   elseif r == 11 then b = "local u, v = x, " .. lx(ps, 1) .. "; u, v = v, u; return " .. op("u", "v")
   elseif chance(2) then b = "local u = " .. lx(ps, 1) .. "; return " .. pick{"u, x", "x, u", "x, " .. lx(ps, 1) .. ", u"}
   else b = "x = " .. lx(ps, 1) end   -- no result
@@ -303,7 +303,7 @@ local function leafx()
   if r == 16 then return pick{"o", "o2", "o"} .. ":" .. pick{"m", "n"} .. "(" .. any() .. ")" end
   if chance(3) then return ccall() end
   if chance(3) then return pick{"max(", "min("} .. any() .. ", " .. any() .. ", " .. any() .. ")" end
-  return pick{"abs(" .. any() .. ")", "max(" .. any() .. ", " .. any() .. ")", "min(" .. any() .. ", " .. any() .. ")",
+  return pick{"abs(" .. any() .. ")", "max(" .. any() .. ", abs(" .. any() .. "))", "max(" .. any() .. ", " .. any() .. ")", "min(" .. any() .. ", " .. any() .. ")",
     "ceil(" .. any() .. ")", FLT and "sqrt(" .. any() .. ")" or "floor(" .. any() .. ")"}
 end
 function num(d)
