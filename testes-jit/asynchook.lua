@@ -546,6 +546,14 @@ stopped("t2-for", function ()
   local x = 0.0
   for i = 1, math.maxinteger do x = x + i end
 end)
+-- more integers than registers: the count of the loop stays in its slot
+stopped("t2-for-slots", function ()
+  local a, b, c, d, e, f = 1, 2, 3, 4, 5, 6
+  for i = 1, math.maxinteger do
+    a = a + b; b = b ~ c; c = c + d; d = d ~ e; e = e + f; f = f ~ a
+    a = a ~ e; b = b + f; c = c ~ a; d = d + b; e = e ~ c; f = f + i
+  end
+end)
 -- the region runs the inlined body of 'inl' when the signal sets the
 -- hook (call, return, line and count): stock stops in the loop or in
 -- the callee, both 'interrupted!'
