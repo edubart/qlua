@@ -1,5 +1,5 @@
--- math.fmod of two NaNs of opposite sign: GCC compiles 'fmod' in line (x87) in lmathlib.c, and a region
--- must call a function compiled the same way, not libm's ('ffmod' in ljit_r_tr.c)
+-- math.fmod of two NaNs of opposite sign: GCC compiles 'fmod' in line (x87) in lmathlib.c, which gives
+-- another NaN than libm's function: a region has to call the library function itself
 local fmod, nan = math.fmod, 0/0
 local function f(n, c, b) local d for i = 1, n do d = fmod(c, b) end return d end
 local function g(n, c, b) local d for i = 1, n do d = c % b end return d end

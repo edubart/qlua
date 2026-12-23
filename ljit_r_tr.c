@@ -259,7 +259,7 @@ typedef struct Ctx {
 
 /* C functions with code in regions: 'builtins' */
 enum { MO_NONE, MO_FLOOR, MO_CEIL, MO_SQRT, MO_ABS, MO_MIN, MO_MAX, MO_ASSERT,
-       MO_FMOD, NBUILTIN = MO_FMOD + 10 };
+       MO_EXP, NBUILTIN = MO_EXP + 9 };
 
 typedef struct TR {
   lua_State *L;
@@ -652,17 +652,13 @@ static int tmst (TR *R, int pc) {
 /* a C function of floats and nothing else, which gives a float */
 typedef void (*FltFn) (void);  /* (of one or two arguments) */
 static lua_Number fatan (lua_Number x) { return l_mathop(atan2)(x, 1); }
-/* (not libm's: GCC has an inline form, which gives another NaN) */
-static lua_Number ffmod (lua_Number x, lua_Number y) {
-  return l_mathop(fmod)(x, y);
-}
 static lua_Number fpow (lua_Number x, lua_Number y) {
   return luai_numpow(NULL, x, y);
 }
 #define FN(f)	((FltFn)(f))  /* (doubles: no 'l_mathop', a cast on Windows) */
 
 /* the library functions with code in regions: library, name, least and largest
-   number of arguments; from MO_FMOD on, what computes the result */
+   number of arguments; from MO_EXP on, what computes the result */
 static const struct { char lib; const char *name; int lo, hi; FltFn f; }
 builtins[NBUILTIN] = {
   {0, NULL, 0, 0, NULL},
@@ -670,7 +666,8 @@ builtins[NBUILTIN] = {
   {'m', "sqrt", 1, 1, NULL}, {'m', "abs", 1, 1, NULL},
   {'m', "min", 2, 3, NULL}, {'m', "max", 2, 3, NULL},
   {'b', "assert", 1, 255, NULL},
-  {'m', "fmod", 2, 2, FN(ffmod)}, {'m', "exp", 1, 1, FN(exp)},
+  {'m', "exp", 1, 1, FN(exp)},  /* (not fmod: stock has GCC's inline code,
+                                   which gives other NaNs than libm's) */
   {'m', "log", 1, 1, FN(log)}, {'m', "sin", 1, 1, FN(sin)},
   {'m', "cos", 1, 1, FN(cos)}, {'m', "tan", 1, 1, FN(tan)},
   {'m', "asin", 1, 1, FN(asin)}, {'m', "acos", 1, 1, FN(acos)},
@@ -834,7 +831,6 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
       if (m == MO_NONE) return P_TM;
       if (m == MO_ASSERT) return P_ASSERT;
       xt = type(R, pc, GETARG_A(i) + 1);
-      if (m == MO_FMOD && xt == TY_INT) return P_TM;
       for (yt = 2; yt < GETARG_B(i); yt++)  /* all of one type */
         if (type(R, pc, GETARG_A(i) + yt) != xt) return P_TM;
       return (xt == TY_INT || xt == TY_FLT) ? P_MATH : P_TM;
@@ -3046,12 +3042,12 @@ static int lowmath (TR *R, int pc) {
   w = newslow(R, pc, 0);
   if (!chkcfn(R, a, R->fns[m], w) || !builtinroom(R, pc, w)) return 0;
   rt = (m == MO_FLOOR || m == MO_CEIL) ? TY_INT :
-       (m == MO_SQRT || m >= MO_FMOD) ? TY_FLT : b->ty;
+       (m == MO_SQRT || m >= MO_EXP) ? TY_FLT : b->ty;
   if (top < R->nr) R->cur[top] = 0;
   if (!def(R, a, rt, &d)) return 0;
   if (R->mode == M_EMIT) {
     int ok, same = 0;  /* (an integer has no floor to push) */
-    if (m >= MO_FMOD) ok = callflt(R, builtins[m].f, d, b, n > 1 ? &o[1] : NULL);
+    if (m >= MO_EXP) ok = callflt(R, builtins[m].f, d, b, n > 1 ? &o[1] : NULL);
     else switch (m) {
       case MO_FLOOR: case MO_CEIL:
         same = (b->ty == TY_INT);
