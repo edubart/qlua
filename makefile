@@ -304,7 +304,7 @@ override CFLAGS+= -MMD -MP
 
 
 clean:
-	$(RM) $(ALL_T) $(ALL_O) lrpalloc.o lua_boot ljit_stencils.h compiler.stamp \
+	$(RM) $(ALL_T) lua.exe $(ALL_O) lrpalloc.o lua_boot ljit_stencils.h compiler.stamp \
 	  ljit*.o *.d
 
 depend:

@@ -42,8 +42,7 @@
 
 #include "ljit_emit.h"
 
-/* a continuation in compiled code (stencil signature, see ljit_stencil.h) */
-typedef JIT_PN uintptr_t (*JitCont) (lua_State *L, CallInfo *ci, StkId base);
+/* go on in compiled code at 'k' with the frame 'ci' */
 #define GOTO(k,ci)  \
   { __attribute__((musttail)) return ((JitCont)(k))(L, ci, ci->func.p + 1); }
 
