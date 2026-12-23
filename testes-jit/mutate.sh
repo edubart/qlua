@@ -99,6 +99,7 @@ NP=$(echo "$POINTS" | grep -c .)
 
 # ------------------------------------------------------------ references
 # fuzz programs (generated and run once by stock) and case outputs
+NOTEMPS='s/\(temporary\)=("[^"]*"|[^ ,]*)//g'; export NOTEMPS  # (as fuzz.sh does)
 GENS="spec table call t2 mm obj general str"
 genref() {     # gen seed
   local g=$1 s=$2 f gf=fuzzgen_$1.lua; [ "$1" = general ] && gf=fuzzgen.lua
@@ -106,6 +107,7 @@ genref() {     # gen seed
   timeout 5 "$STOCK" "$HERE/$gf" "$s" 40 > "$f.lua" 2>/dev/null || { rm -f "$f.lua"; return; }
   (cd "$W/prog" && ulimit -S -s 1100 && ulimit -S -t 5 && : | env -i PATH="$W/ref:$PATH" LC_ALL=C timeout -k 1 50 lua "$g-$s.lua" > "$f.ref" 2>&1
    echo "exit=$?" >> "$f.ref") 2>/dev/null
+  sed -i -E "$NOTEMPS" "$f.ref"
   grep -q '^exit=\(124\|137\|152\)$' "$f.ref" && rm -f "$f.lua" "$f.ref"
   return 0
 }
@@ -116,6 +118,7 @@ caseref() {    # casefile
   local n o; n=$(casename "$1"); o=$W/res/case-${n//\//.}.ref; [ -f "$1" ] && [ ! -f "$o" ] || return 0
   (cd "$(dirname "$1")" && ulimit -S -s 1100 && ulimit -S -t 20 && : | env -i PATH="$W/ref:$PATH" LC_ALL=C \
      timeout -k 2 200 lua "$(basename "$1")" > "$o" 2>&1; echo "exit=$?" >> "$o") 2>/dev/null
+  sed -i -E "$NOTEMPS" "$o"
 }
 export -f genref casename caseref; export W STOCK HERE
 refs() {       # LASTSEED: every case, and seeds 1 to LASTSEED of every generator
@@ -146,6 +149,7 @@ prog() {
   local o=$W/res/out.$1.$$
   (cd "$4" && ulimit -S -s 1100 && ulimit -S -t "${TMOP:-5}" && : | env -i PATH="$W/jit:$PATH" LC_ALL=C LUA_JIT_MUTATE="$1" \
      $(modeenv "$2") timeout -k 1 "${TMOP:-5}0" lua "$5" > "$o" 2>&1; echo "exit=$?" >> "$o") 2>/dev/null
+  sed -i -E "$NOTEMPS" "$o"
   ! cmp -s "$6.ref" "$o"
 }
 fuzzset() {    # MUT SEEDS MODES -> prints the catching check
