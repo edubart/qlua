@@ -68,6 +68,7 @@ char *jit_plus (const void *p, const void *s) {
 #define JIT_S32(h)	jit_s32(_JIT_##h)
 #define JIT_U64(h)	((uint64_t)jit_abs(_JIT_##h))
 #define JIT_V64(h)	jit_v64(_JIT_##h)
+#define JIT_FREG	"w"	/* asm constraint: a float register */
 #define JIT_FNADDR(f)	((void *)jit_abs((const void *)(f)))
 #define JIT_ADDR(h)	jit_addr((const void *)_JIT_##h)
 /* never adrp and a load or store with the low bits: Cortex-A53 erratum

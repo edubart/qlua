@@ -31,3 +31,23 @@ for i = 4, N - 1, 4 do
   end
 end
 print("wrong sums", wrong)
+
+-- the same for a global of an inlined callee (tr_getglob, point t2.glob.size)
+wrong = 0
+for i = 4, N - 1, 4 do
+  local key = keys[i + 1]
+  local new = load("local v = ... return {" .. key .. " = v}")
+  local src = "local _ENV; local function g () return " .. key .. " end " ..
+              "return function (...) local ts, a, b = ... local s = 0 " ..
+              "for i = a, b do _ENV = ts[i]; s = s + g() end return s end"
+  local small = {}
+  for j = 1, 300 do small[j] = new(j) end
+  for j = 1, 280, 9 do
+    local sum = load(src)()
+    for _ = 1, 2 do
+      if sum(bigs, j, j + 15) ~= 16 * big[key] then wrong = wrong + 1 end
+    end
+    if sum(small, j, j + 15) ~= 16 * j + 120 then wrong = wrong + 1 end
+  end
+end
+print("wrong sums", wrong)

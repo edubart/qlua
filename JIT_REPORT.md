@@ -39,6 +39,7 @@ The goal, 1.0x LuaJIT, is not reached. Complete runs give 0.70 to 0.71. On 8 num
   - Numbers and table pointers are in registers, chosen for the whole region.
   - An opcode without a register form runs its tier-1 stencil and comes back.
   - Small Lua functions are inlined.
+  - Some C functions have code in regions (table `builtins`): the common ones of `math`, also those that call the C library (`exp`, `sin`, ...; so does `^`), and `assert` of a true value. Whether a global still is the function expected is checked once per path.
   - Metamethods that are Lua functions (`__index`, arithmetic, `#`) run without a C frame, and small `__index` functions are inlined; comparisons, `..` and `__newindex` go through C. The method found on an object is known at the next call.
   - Code that never ran (a global whose cache is empty) leaves the region.
   - What is known about a table (layout, field types, floats in an array) or a function is checked once per path.

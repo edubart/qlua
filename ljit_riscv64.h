@@ -75,6 +75,7 @@ char *jit_plus (const void *p, const void *s) {
 #define JIT_S32(h)	jit_32(_JIT_##h)
 #define JIT_U64(h)	((uint64_t)jit_64(_JIT_##h))
 #define JIT_V64(h)	JIT_U64(h)
+#define JIT_FREG	"f"	/* asm constraint: a float register */
 #define JIT_FNADDR(f)	((void *)jit_64((const void *)(f)))
 #define JIT_ADDR(h)	jit_addr((const void *)_JIT_##h)
 #define JIT_DADDR(h)	(&_JIT_##h)

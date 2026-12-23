@@ -541,21 +541,57 @@ T2_FD(UPFC_D, x)
 
 /*
 ** Builtins.  t2_chkfn: the light C function in slot RA is the one at PC0.
-** t2_room holds when the real call would neither allocate a
-** CallInfo ('next_ci') nor grow the stack ('checkstackGCp'): 'ci->next'
-** exists and stack_last - base > A bytes (the largest top + LUA_MINSTACK
-** of the call).  Both exit through X0.
+** t2_room_<d> holds when the real call, by a callee inlined 'd' - 1 deep, would
+** neither allocate a CallInfo ('next_ci') nor grow the stack
+** ('checkstackGCp'): stack_last - base > A bytes (its top + LUA_MINSTACK).
+** Both exit through X0.
+** t2_fcall<n>_<k>: F7 = the C function at PC0 of F7 (and F6, with n 2), a
+** pure function of floats.  F0 to F<k-1> and the integers are preserved: the
+** region compiler chooses 'k', so that only registers in use are saved.
 */
 #define T2_ISFN(v,f)	(ttislcf(v) && (uintptr_t)fvalue(v) == (uintptr_t)(f))
 T2_STENCIL(t2_chkfn) {
   if (jit_unlikely(!T2_ISFN(JIT_vRA, JIT_U64(PC0))) &&
       !JIT_MUTATED("t2.bi.fn")) T2_GOTO(X0);
   T2_NEXT(); }
-T2_STENCIL(t2_room) {
-  if (jit_unlikely(ci->next == NULL) && !JIT_MUTATED("t2.bi.ci")) T2_GOTO(X0);
-  if (jit_unlikely((size_t)((char *)L->stack_last.p - (char *)base) <=
-                   (size_t)JIT_U32(A)) && !JIT_MUTATED("t2.bi.stack"))
+typedef lua_Number (*T2Fn1) (lua_Number);
+typedef lua_Number (*T2Fn2) (lua_Number, lua_Number);
+#define FDEAD(k,n)	if ((n) >= (k)) __asm__("# F" #n : "=" JIT_FREG(F(n)));
+#define FCALLK(name,k,call)  \
+T2_STENCIL(name##_##k) {  \
+  F(7) = call;  \
+  FDEAD(k,0) FDEAD(k,1) FDEAD(k,2) FDEAD(k,3) FDEAD(k,4) FDEAD(k,5) FDEAD(k,6)  \
+  T2_NEXT(); }
+#define FCALL(x,k)  \
+  FCALLK(t2_fcall1, k, ((T2Fn1)JIT_U64(PC0))(F(7)))  \
+  FCALLK(t2_fcall2, k, ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))
+T2_FD(FCALL, x)
+FCALLK(t2_fcall1, 7, ((T2Fn1)JIT_U64(PC0))(F(7)))
+/* R[A] := the C function PC0 */
+T2_STENCIL(tr_setfn) {
+  TValue *v = JIT_vRA;
+  v->value_.f = (lua_CFunction)JIT_U64(PC0); settt_(v, LUA_VLCF);
+  T2_NEXT(); }
+/* slot RA is not false (assert) */
+T2_STENCIL(tr_true) {
+  if (jit_unlikely(l_isfalse(JIT_vRA)) && !JIT_MUTATED("t2.bi.true"))
     T2_GOTO(X0);
+  T2_NEXT(); }
+/* R[A] := the string key PC0 of the table in the upvalue UVB of the inlined
+   callee, the Lua closure in slot RB; B, C: its node, as in the baked accesses
+   (ljit_s_tm.c) */
+T2_STENCIL(tr_getglob) {
+  const TValue *v = (*(UpVal **)JIT_PLUS(clLvalue(JIT_vRB), UVB))->v.p;
+  const Node *n;
+  T2_UPVOK(v)
+  if (jit_unlikely(!ttistable(v)) && !JIT_MUTATED("t2.glob.table")) T2_GOTO(X0);
+  if (jit_unlikely(hvalue(v)->lsizenode != JIT_U32(C)) &&
+      !JIT_MUTATED("t2.glob.size")) T2_GOTO(X0);
+  n = (const Node *)((char *)hvalue(v)->node + JIT_U32(B));
+  if (jit_unlikely(keyval(n).gc != (GCObject *)JIT_U64(PC0) || !keyisshrstr(n)) &&
+      !JIT_MUTATED("t2.glob.key")) T2_GOTO(X0);
+  if (jit_unlikely(isempty(gval(n))) && !JIT_MUTATED("t2.glob.nil")) T2_GOTO(X0);
+  setobj2s(L, JIT_RA, gval(n));
   T2_NEXT(); }
 /*
 ** Inlined calls.  tr_room_<d>: the region is still valid (PC1: its 'entry',
@@ -582,13 +618,14 @@ T2_STENCIL(name##_##d) {  \
     if (jit_unlikely(getCcalls(L) + 4 >= LUAI_MAXCCALLS) &&  \
         !JIT_MUTATED("t2.room.ccalls")) T2_GOTO(X1);)
 TR_ROOM(1) TR_ROOM(2) TR_ROOM(3)
-/* a builtin of a callee inlined 'd' deep: the real call takes the CallInfo
-   after those of the 'd' callees */
-#define T2_CIS(d,n)  \
-T2_STENCIL(t2_cis_##d) {  \
-  if (jit_unlikely(T2_NOCI##n) && !JIT_MUTATED("t2.bi.cis")) T2_GOTO(X0);  \
+#define T2_ROOM(d)  \
+T2_STENCIL(t2_room_##d) {  \
+  if (jit_unlikely(T2_NOCI##d) && !JIT_MUTATED("t2.bi.ci")) T2_GOTO(X0);  \
+  if (jit_unlikely((size_t)((char *)L->stack_last.p - (char *)base) <=  \
+                   (size_t)JIT_U32(A)) && !JIT_MUTATED("t2.bi.stack"))  \
+    T2_GOTO(X0);  \
   T2_NEXT(); }
-T2_CIS(1, 2) T2_CIS(2, 3) T2_CIS(3, 4)
+T2_ROOM(1) T2_ROOM(2) T2_ROOM(3) T2_ROOM(4)
 /* R[A] is a closure of the Proto PC0 (tr_chkfnu: the upvalue is) */
 #define T2_ISCL(v)	(ttisLclosure(v) &&  \
 	(uint64_t)(uintptr_t)clLvalue(v)->p == JIT_U64(PC0))

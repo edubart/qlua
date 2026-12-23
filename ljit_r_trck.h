@@ -24,10 +24,12 @@
 typedef uint64_t Val;
 #define V_JUNK	0
 #define V_NIL	8
+#define V_ROOM	16	/* of the pseudo-slot ROOM, for its facts */
 #define VNEG(x)	((x) ^ (Val)1 << 63)
 
 typedef struct Fact { Val v; int ty; uintptr_t fn; } Fact;
 #define FNLAYOUT	1000	/* 'fn' of layout i: this + i */
+#define FNTRUE	1	/* 'fn' of a value that is not false */
 
 typedef struct CkSt {
   Val mem[256], reg[16];  /* (F0 is reg[8]) */
@@ -35,7 +37,7 @@ typedef struct CkSt {
   unsigned char out[256];  /* upvalue known to be no slot of the frame */
   int w, nf, base, room, ex, dead;
   int skip;  /* the inlined '__index' function does not run: method known */
-  int cis;  /* pc whose builtin has a CallInfo */
+  int t1call;  /* this CALL ran in a stencil of tier 1 */
   Fact f[512];
 } CkSt;
 
@@ -138,6 +140,7 @@ static int opletter (const char *s) {
 }
 static Val arithval (int o, Val x, Val y) {  /* (x - y is x + -y) */
   const Val two = vint(2) | 3;
+  if (o == 'p' && (y | 3) == two) { o = '*'; y = x; }
   if (o == '*' && ((x | 3) == two || (y | 3) == two)) {  /* (2x is x + x) */
     if ((x | 3) == two) x = y;
     y = x; o = '+';
@@ -170,7 +173,7 @@ static Val ckdivisor (const char *nm, const uint64_t *k) {
 
 /* what the instruction does to the Lua state ('j': when it jumps) */
 static void ckstep (Ck *K, const Val *B, Val *A, int j) {
-  static const char ar[] = "+-*%^/i&|^<>";  /* OP_ADD ... */
+  static const char ar[] = "+-*%p/i&|^<>";  /* OP_ADD ... */
   TR *R = K->R;
   Instruction i = R->code[K->pc];
   OpCode op = GET_OPCODE(i);
@@ -231,6 +234,11 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
   int s, i;
   if (in)
     for (s = 0; s < ROOM(R); s++) L[s] = vnew(-1, s);
+  for (i = 0; i < R->nlayout; i++)
+    if (R->nodes[m].facts[ROOM(R)] >> i & 1) {
+      if (in) know(K, S, V_ROOM, 0, FNLAYOUT + (uintptr_t)i);
+      ck(knownfn(S, V_ROOM, FNLAYOUT + (uintptr_t)i), "no room for a builtin", i);
+    }
   for (s = 0; s < ROOM(R); s++) {
     int v = d[s], ty = TYPE(v), c;
     if (v & ST_COPY) {
@@ -271,11 +279,58 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
   ck(S->room || !d[ROOM(R)], "room not checked", 0);
 }
 
+/* a builtin at this pc: was it checked that it can be called? */
+static void ckbiroom (Ck *K, CkSt *S) {
+  Instruction i = K->R->code[K->pc];
+  int k;
+  for (k = 0; k < K->R->nlayout; k++) {
+    const Layout *y = &K->R->layout[k];
+    if (y->ty >= LY_ROOM + CT(K->R, K->pc)->depth &&
+        (int)y->nc >= GETARG_A(i) + GETARG_B(i) &&
+        knownfn(S, V_ROOM, FNLAYOUT + (uintptr_t)k)) return;
+  }
+  ck(0, "no CallInfo checked", 0);
+}
+/* the results of a builtin compiled here, by what is known of its operands */
+static int ckbuiltin (Ck *K, CkSt *S) {
+  TR *R = K->R;
+  Instruction i = R->code[K->pc];
+  int a = GETARG_A(i), n = getarg(i, POS_B, SIZE_B) - 1;
+  int c = getarg(i, POS_C, SIZE_C), s, m, ty;
+  const Val *B = &S->L[0][a + 1];
+  Val *A = &S->L[1][a], x = B[0];
+  if (K->n < 0 || GET_OPCODE(i) != OP_CALL || S->t1call || R->inl[K->pc] ||
+      (m = builtin(R, K->pc)) == MO_NONE) return MO_NONE;
+  if (m == MO_ASSERT) {
+    if (c == 1) A[0] = B[-1];
+    for (s = 0; s < c - 1; s++) A[s] = s < n ? B[s] : V_NIL;
+    return m;
+  }
+  ty = vtype(S, x);
+  if (m == MO_MIN || m == MO_MAX) {
+    for (s = 1; s < n; s++) x = minmaxval(m, ty, x, B[s]);
+  }
+  else if ((m != MO_FLOOR && m != MO_CEIL) || ty != TY_INT)
+    x = vop(m, x, n > 1 ? B[1] : 0);
+  A[0] = x;
+  if (a + 1 + n < R->nr)  /* (what it pushed, if the type is known by now) */
+    A[1 + n] = x != B[0] ? x : B[n];
+  return m;
+}
+
 /* node 'm' comes after this one: does its pc? */
-static void cknext (Ck *K, const CkSt *S, int m) {
+static void cknext (Ck *K, CkSt *S, int m) {
   TR *R = K->R;
   int t[2], n, to = R->nodes[m].pc;
   if (K->n < 0) return;  /* (an entry) */
+  if ((n = ckbuiltin(K, S)) != MO_NONE) {
+    const Val *B = &S->L[0][GETARG_A(R->code[K->pc])];
+    ckbiroom(K, S);
+    ck(knownfn(S, B[0], FNLAYOUT + (uintptr_t)layoutof(R, 0,
+         (void *)(uintptr_t)R->fns[n], 0)), "function not checked", n);
+    ck(n != MO_ASSERT || vtype(S, B[1]) || knownfn(S, B[1], FNTRUE),
+       "assert of what may be false", 0);
+  }
   n = succs(R, K->pc, t);
   if (S->skip) t[0] = K->pc + 1;
   ck((n > 0 && t[0] == to) || (n > 1 && t[1] == to), "goes to another pc", to);
@@ -353,8 +408,8 @@ static void cknomm (Ck *K, CkSt *S) {
   int i;
   for (i = 0; i < S->nf; i++) {
     uintptr_t k = S->f[i].fn - FNLAYOUT;
-    if (k < (uintptr_t)K->R->nlayout && K->R->layout[k].ty == LY_METHOD &&
-        K->R->layout[k].nc) S->f[i].fn = 0;
+    if (k < (uintptr_t)K->R->nlayout && (K->R->layout[k].ty == LY_METHOD ||
+        K->R->layout[k].ty == LY_GLOBAL) && K->R->layout[k].nc) S->f[i].fn = 0;
   }
 }
 static void cknolayouts (CkSt *S) {
@@ -401,11 +456,21 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   else if (m == 'm') ck(S->mem[c] == B[c], "value", c);
 }
 
-/* a copy of a tier-1 stencil: operands and results in the slots */
-/* a builtin at this pc: in an inlined callee, was its CallInfo checked? */
-static void ckcis (Ck *K, CkSt *S) {
-  ck(K->R->ctxof[K->pc] == 0 || S->cis == K->pc + 1, "no CallInfo checked", 0);
+/* the slot whose value has the table or upvalue of this GETTABUP */
+static int ckglobslot (Ck *K) {
+  Ctx *c = CT(K->R, K->pc);
+  return c->depth ? c->off - 1 : K->R->nr + GETARG_B(K->R->code[K->pc]);
 }
+/* that the global it gets is the function of item 't' */
+static uintptr_t ckglob (Ck *K, const Item *t) {
+  TR *R = K->R;
+  Instruction i = R->code[K->pc];
+  return FNLAYOUT + (uintptr_t)layoutcl(R, R->ctxof[K->pc] ?
+      (uint32_t)GETARG_B(i) + 1 : 0, gcvalue(&KT(R, K->pc)[GETARG_C(i)]),
+      LY_GLOBAL, (const LClosure *)(uintptr_t)t->pc0);
+}
+
+/* a copy of a tier-1 stencil: operands and results in the slots */
 
 static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
   Instruction i = K->R->code[K->pc];
@@ -414,7 +479,8 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
   const Val *B = S->L[0];
   const JitStencil *st = luaJ_stencil(t->st);
 #define USE(x)	ck(S->mem[x] == B[x], "operand not in its slot", x)
-  if (op == OP_CALL) ckcis(K, S);
+  if (op == OP_CALL && K->R->ctxof[K->pc]) ckbiroom(K, S);
+  S->t1call = 1;
   if (op == OP_CALL)  /* (and what the C function's frame may leave) */
     hi = a + b + 1 < K->R->nr ? a + b + 1 : K->R->nr - 1;
   else if (op == OP_FORPREP || op == OP_FORLOOP) hi = a + 2;
@@ -467,13 +533,14 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   if (ra >= R->nr) ra = 255;  /* (above the frames: no slot) */
 #define IS(n)	(strncmp(nm, n, sizeof(n) - 1) == 0)
   if (t->t1pc >= 0) ck(S->base == (t->pushed ? CT(R, t->t1pc)->off : 0), "base", 0);
+  ckbuiltin(K, S);
   if (t->t1pc >= 0 && (nm[0] != 't' || nm[2] != '_')) {  /* tier 1's: any effect */
     for (s = 0; s < R->nr; s++)
       ck(S->mem[s] == B[s], "not stored at a bridge", s);
     for (s = 0; s < ROOM(R); s++)
       S->mem[s] = S->L[0][s] = S->L[1][s] = S->L[2][s] = vnew(K->pc, 256 + s);
     memset(S->reg, 0, sizeof(S->reg)); memset(S->out, 0, sizeof(S->out));
-    S->nf = S->room = 0; *J = *S; return;
+    S->nf = S->room = S->t1call = 1; *J = *S; return;
   }
   p = strrchr(nm, '_');  /* the last register, and the one before it */
   p = (p != NULL) ? p + 1 : nm;
@@ -530,25 +597,24 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     REG(TY_INT, q) = know(K, S, x, TY_INT, 0);
   }
   else if (IS("t2_idivchk")) ckopnd(K, S, t, TY_INT, p);
-  else if (IS("t2_cis_")) {
-    ck(nm[7] - '0' == CT(R, K->pc)->depth, "CallInfo of another depth", 0);
-    S->cis = K->pc + 1;
-  }
-  else if (IS("t2_room")) {  /* math.floor, min, ...: what it gives */
-    lua_CFunction fn; int m = mathop(R, K->pc, &fn), ty = vtype(S, B[a + 1]);
-    ckcis(K, S);
-    if (m == MO_MIN || m == MO_MAX) {
-      x = B[a + 1];
-      for (s = 2; s < b; s++) {
-        ck(vtype(S, B[a + s]) == ty, "operands of two types", a + s);
-        x = minmaxval(m, ty, x, B[a + s]);
-      }
+  else if (IS("t2_room_"))
+    know(K, S, V_ROOM, 0, FNLAYOUT + (uintptr_t)layoutof(R,
+         (uint32_t)(t->a / sizeof(StackValue)) - LUA_MINSTACK, R,
+         LY_ROOM + nm[8] - '1'));
+  else if (IS("t2_fcall")) {  /* of F7 and F6; it leaves F7 and those below k */
+    x = S->reg[8 + 7]; y = nm[8] == '2' ? S->reg[8 + 6] : 0;
+    ck(vtype(S, x) == TY_FLT && (!y || vtype(S, y) == TY_FLT), "operand", 7);
+    memset(&S->reg[8 + atoi(p)], 0, (size_t)(8 - atoi(p)) * sizeof(Val));
+    if (op == OP_CALL) {
+      s = builtin(R, K->pc);
+      ck((uintptr_t)builtins[s].f == t->pc0, "another function", s);
+      x = vop(s, x, y);
     }
-    else x = ((m == MO_FLOOR || m == MO_CEIL) && ty == TY_INT) ? B[a + 1]
-             : vop(m, B[a + 1], 0);
-    S->L[1][a] = x;
-    if (a + b < R->nr && x != B[a + 1])
-      S->L[1][a + b] = x;  /* (what the library pushed) */
+    else {
+      ck((uintptr_t)FN(fpow) == t->pc0, "another function", 0);
+      x = arithval('p', x, y);
+    }
+    S->reg[8 + 7] = know(K, S, x, TY_FLT, 0);
   }
   else if (IS("t2_icmp") || IS("t2_fcmp")) {
     x = ckopnd(K, S, t, l, q) & ~(Val)3;  /* (t2_fcmpi: with an integer) */
@@ -645,7 +711,24 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     know(K, S, S->mem[a], 0, FNLAYOUT + (uintptr_t)layoutof(R, 0,
          ((const LClosure *)(uintptr_t)t->pc1)->p, 0));
   }
-  else if (IS("t2_chkfn")) know(K, S, S->mem[ra], 0, ckfn(R, t));
+  else if (IS("t2_chkfn")) {
+    know(K, S, S->mem[ra], 0, ckfn(R, t));
+    if (op == OP_GETTABUP) {
+      ck(S->mem[ra] == S->L[1][a], "global", ra);
+      know(K, S, B[ckglobslot(K)], 0, ckglob(K, t));
+    }
+  }
+  else if (IS("tr_getglob")) {
+    s = ckglobslot(K);
+    ck(S->mem[rb] == B[s], "closure", s);
+    S->mem[ra] = S->L[1][a];
+  }
+  else if (IS("tr_setfn")) {
+    ck(knownfn(S, B[ckglobslot(K)], ckglob(K, t)), "global not checked", b);
+    ck(ra == a, "global", ra);
+    know(K, S, S->mem[a] = S->L[1][a], 0, ckfn(R, t));
+  }
+  else if (IS("tr_true")) know(K, S, S->mem[ra], 0, FNTRUE);
   else if (IS("t2_up")) {  /* the upvalue of an inlined closure */
     s = CT(R, K->pc)->off - 1; l = ckty(nm[5]);
     ck(S->mem[rb] == B[s], "closure", s);
@@ -722,7 +805,9 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
       Ref *r = (seen & 1u << k) ? holeref(t, k) : NULL;
       CkSt *N; int d, slow, m;
       if (r == NULL) continue;
-      slow = r->kind == K_EXIT && r->v >= 0 && R->exits[r->v].kind >= EX_SLOW;
+      slow = r->kind == K_EXIT && r->v >= 0 && (R->exits[r->v].kind >= EX_SLOW ||
+             (R->exits[r->v].kind == EX_GUARD && R->exits[r->v].tpc == K->pc &&
+              R->exits[r->v].hoist != 1));
       N = jmp ? &S : slow ? &P : k == JIT_HOLE_X0 &&
           t->t1pc < 0 && strncmp(nm, "t2_forloop", 10) != 0 ? &P :
           (k == JIT_HOLE_TARGET || k == JIT_HOLE_XT || k == JIT_HOLE_X0) ? &J : &S;

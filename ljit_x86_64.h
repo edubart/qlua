@@ -160,6 +160,7 @@ char *jit_plus (const void *p, const void *s) {
 #define JIT_SHIFTK(ins,o,x,h)	({ __typeof__(x) v_ = (x);  \
 	__asm__(#ins "q %1, %0" : "+r"(v_) : "i"(_JIT_##h) : "cc"); v_; })
 #endif
+#define JIT_FREG	"x"	/* asm constraint: a float register */
 /* 'if (c-- != 0) goto l' for an integer register */
 #define JIT_DECJNZ(c,l)  \
 	__asm__ goto("subq $1, %0; jnc %l[" #l "]" : "+r"(c) : : "cc" : l)

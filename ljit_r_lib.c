@@ -48,6 +48,7 @@ LUAI_DDEC(const luaL_Reg *const luaJ_mathlib;)
 LUAI_DDEC(const luaL_Reg *const luaJ_strlib;)
 LUAI_DDEC(const luaL_Reg *const luaJ_tablib;)
 LUAI_FUNC int luaJ_setmetatable (lua_State *L);  /* lbaselib.c */
+LUAI_FUNC int luaJ_assert (lua_State *L);
 LUAI_FUNC int luaJ_ipairs (lua_State *L);
 LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
 
@@ -405,7 +406,8 @@ static const struct { char lib; const char *name; JitLibFn f; } fasts[] = {
 lua_CFunction luaJ_libfn (char lib, const char *name) {
   const luaL_Reg *r = (lib == 't') ? luaJ_tablib
                     : (lib == 's') ? luaJ_strlib : luaJ_mathlib;
-  if (lib == 'b') return (*name == 'i') ? luaJ_ipairs : luaJ_setmetatable;
+  if (lib == 'b') return (*name == 'i') ? luaJ_ipairs :
+                         (*name == 'a') ? luaJ_assert : luaJ_setmetatable;
   while (strcmp(r->name, name) != 0) r++;  /* (it is there) */
   return r->func;
 }

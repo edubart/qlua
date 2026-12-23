@@ -15,19 +15,20 @@ local function leaf2(x, y)               -- one in memory
   if y > 0 then a = max(x, 2.0) end
   return a + x
 end
-local function make(g)
-  return load([[local g = ... return function(n, at)
+local function make(g, before)           -- 'before': a builtin of the caller
+  return load([[local g, sqrt = ... return function(n, at)
     local s, t = 0.0, 1.0
     for i = 1, n do
       s = s + i * 0.5; t = t + s; s = s - t * 0.25; t = t * 0.5 + 1.0
       s = s * 0.5; t = t + 2.0
+]] .. before .. [[
       if i > 3 then s = s + g(s, i - at) end   -- (not in the first ones)
     end
     return s
-  end]])(g)
+  end]])(g, sqrt)
 end
-for k, g in ipairs{leaf, leaf2} do
-  local f = make(g)
+for k, g in ipairs{leaf, leaf2, leaf, leaf2} do
+  local f = make(g, k > 2 and "t = t + sqrt(s * s)" or "")
   for r = 1, 100 do
     local at = r % 2 == 0 and 8 or 20      -- 20: the builtin does not run
     local co = coroutine.create(f)
