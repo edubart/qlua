@@ -161,6 +161,12 @@ once and with the default threshold, and four loops timed against stock. Send ba
 the whole output: its first lines say which kernel, page size and CPU it was. Try a
 kernel with pages of 16 or 64 KB too, if there is one.
 
+## Other compilers and systems
+
+- Windows: an error is a `longjmp` that only restores registers. The C functions
+  it leaves run no C++ destructors and no SEH handlers, and an exception (C++ or
+  SEH) cannot cross compiled code.
+
 ## Machine-code verifiers
 
 - `stencilcheck.lua HEADER.h OBJ.o ...` proves that the stencils ljitgen

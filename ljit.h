@@ -124,6 +124,9 @@
 #if __SIZEOF_POINTER__ != 8 || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
 #error "the JIT needs a little-endian machine with 64-bit pointers (build with JIT=0)"
 #endif
+#if defined(_WIN64) && !defined(__USE_MINGW_SETJMP_NON_SEH)
+#error "longjmp must not unwind compiled code: -D__USE_MINGW_SETJMP_NON_SEH"
+#endif
 #if LUA_INT_TYPE == LUA_INT_INT || LUA_FLOAT_TYPE != LUA_FLOAT_DOUBLE
 #error "the JIT needs 64-bit integers and doubles (build with JIT=0)"
 #endif
