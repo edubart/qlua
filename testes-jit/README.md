@@ -107,7 +107,7 @@ line prints its rerun command.
 A test is a Lua program that prints. `testes-jit/run.sh` runs each one in stock Lua 5.5 and in this
 Lua with LUA_JIT=0, with tier 1 only and with both tiers at once; output, errors and exit status must be
 the same bytes. **To add a test, drop a `.lua` file into a folder**; to run some,
-`run.sh suite/lang late my/file.lua`.
+`run.sh suite/lang late-tables my/file.lua`.
 
 - `suite/lang` the language, `suite/lib` the libraries, `suite/debug` messages, tracebacks, hooks,
   `suite/programs` ordinary programs, `suite/libs` libraries of other authors with their tests,

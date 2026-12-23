@@ -3,6 +3,7 @@
 # qemu-user (or on such a machine): 4 minutes on 8 CPUs, not part of
 # check.sh.  Logs and outputs are in .build/port-ARCH/.
 #   build   the JIT and stock Lua for ARCH (arm64, riscv64)
+#   lua-tests  the programs of suite/, both tiers at once
 #   cases   cases/*.lua with everything compiled, a sample with an exit after
 #           every instruction too; those of tier 2 also with the self-check of
 #           regions, one register per class; the pinned decisions; two guards
@@ -34,7 +35,7 @@ case "$ARCH" in
   arm64) CPU=aarch64 ;;
   windows) CPU=x86_64 ;;
   riscv64) CPU=riscv64; NOPIN="$NOPIN|t2_ver_cap" ;;  # (more code, fewer versions)
-  *) sed -n 2,27p "$0"; exit 2 ;;
+  *) sed -n 2,28p "$0"; exit 2 ;;
 esac
 . "$HERE/pool.sh"
 OUT=$HERE/.build/port-$ARCH${CC:+-$CC}; mkdir -p "$OUT/bin" "$OUT/stock-bin"
@@ -43,6 +44,7 @@ STOCK_COMMIT=$(sed -n 's/^STOCK_COMMIT=//p' "$SRC/bench/build-engines.sh")
 
 # too slow under emulation (over 20 s)
 SKIPCASES="mem_code_reuse t2_audit_bits t2_audit_cmp t2_audit_ops"
+SKIPSUITE="late-tables|late-numbers"   # over a minute
 # with the default threshold only (it compiles thousands of functions: a
 # minute, in the emulated 'memchr' of 'heapalloc')
 DEFFILES="constructs.lua"
@@ -136,7 +138,7 @@ cases() {      # NAME BIN MODE CASE...: against stock here, the rest against sto
 ALL=$(ls "$HERE"/cases/*.lua | sed 's/.*\///; s/\.lua$//' | grep -v '^_' |
       grep -vxF "$(tr ' ' '\n' <<< "$SKIPCASES $SELFCASES")")
 cases cases lua thr0 $ALL
-cases suite lua thr0 "$HERE/suite"
+cases lua-tests lua thr0 $(alltests | grep /testes-jit/suite/ | grep -vE "/($SKIPSUITE)[.]lua")
 cases cases-t2 check r1,exit $(grep -E '^(t2|tr)_' <<< "$ALL")
 cases cases-exit lua exit $(grep -vE '^(t2|tr)_' <<< "$ALL" | awk 'NR % 4 == 1')
 "$HERE/run.sh" --self --lua "$LUA" --mode thr0,exit --out "$OUT/self" $SELFCASES > "$OUT/self.log" 2>&1
@@ -243,5 +245,5 @@ wait $HS; [ "$(cat "$OUT/hookstate.thr0")" = $'bad\t0\tnil\tnil' ]; report hooks
 fi
 
 echo "port $ARCH: $([ $FAILS = 0 ] && echo ALL PASS || echo "$FAILS FAILED"), ${SECONDS}s;" \
-  "left out: cases $SKIPCASES; default threshold: $DEFFILES${SKIPFILES:+; left out: files $SKIPFILES}"
+  "left out: cases $SKIPCASES ${SKIPSUITE//|/ }; default threshold: $DEFFILES${SKIPFILES:+; left out: files $SKIPFILES}"
 [ $FAILS = 0 ]
