@@ -2,7 +2,49 @@
 
 Programs that compare qlua with stock Lua 5.5 and LuaJIT 2.1, a runner made to be used constantly, and a profiler.
 
-## Suites
+## The programs
+
+32 at most, in `bench/programs`. Chosen by what they stress, before our own speed on them was known; one program for each angle. A program is never dropped or added because the JIT is slow or fast on it. To add one, take one out, and say why here.
+
+| numeric | what it stresses | origin | replaces |
+|:---|:---|:---|:---|
+| nbody | float fields of records, `sqrt` | Benchmarks Game | |
+| spectralnorm | a small function in the innermost float loop | Benchmarks Game | |
+| mandelbrot | floats in local variables only, loop exits that nobody can predict | Benchmarks Game | |
+| fannkuch | permutations in small integer arrays | Benchmarks Game | queens |
+| sieve | a large array of booleans, written with a stride | Benchmarks Game, Are We Fast Yet | |
+| matmul | dense matrices, by rows and by columns | ours | |
+| fft | SciMark FFT: one float array, strides that double, bit reversal | SciMark for Lua | fftfilter |
+| sor | SciMark SOR: a stencil over a 2-D grid | SciMark for Lua | lcs (2-D tables) |
+| lu | SciMark LU: elimination with pivots, row by row | SciMark for Lua | leastsq |
+| sparse | SciMark SPARSE: indices that come from another array | SciMark for Lua | |
+| montecarlo | an integer random generator in an object; `exp`, `log`, `sqrt` | ours | odesolve, sunclock, sensorstats |
+| array3d | a 3-D array in one table, behind methods that check bounds; an iterator | ours, after array3d of LuaJIT | |
+| collatz | integers with `//` and `%`, branches that nobody can predict | ours, after euler14 of LuaJIT | |
+| sha256 | 32-bit words: bit operators and rotations | ours, FIPS 180-4; LuaJIT uses md5 | base64 |
+| bigint | long integers in arrays: carries, `%` | ours; LuaJIT uses pidigits | |
+| neuralnet | float vectors in objects, small functions in a table | ours | |
+| imagefilter | integers in one array by row and column; histogram, flood fill | ours | |
+
+| other | what it stresses | origin | replaces |
+|:---|:---|:---|:---|
+| fib | calls | well known | towers, listrec |
+| binarytrees | allocation and collection of small tables | Benchmarks Game | |
+| richards | classes, method calls, linked lists | Are We Fast Yet, V8 | deltablue, statemachine |
+| bounce | methods that change float fields | Are We Fast Yet | cloth, entities |
+| raytrace | temporary vectors made by arithmetic metamethods | ours | polygeom |
+| matrixlib | a matrix class: `__index` functions, `__mul`, `#` | ours | |
+| havlak | graphs of objects, tables as sets, union-find | Are We Fast Yet | rbtree, roadroute, pathfinding |
+| gamelogic | objects of several kinds in one loop, dispatch tables | ours | eventsim, inventory, ruleengine |
+| funcs | closures, varargs, iterators, `pcall` | ours | closures, observer, memoize |
+| coroutines | generators, pipelines, a scheduler | ours | tasksched, queuesim |
+| minivm | an interpreter: long `if` chains, handler tables | ours | scriptlang, exprparser |
+| sort | heapsort and quicksort in Lua, `table.sort` with a comparator | ours | heapsort |
+| strings | the string library: patterns, `format`, `gsub`, buffers | ours | template, textwrap, markdown, config, luaserial |
+| json | a parser and a writer, character by character | ours; Are We Fast Yet has one | csv, csvreport, tokenizer, accesslog |
+| knucleotide | short substrings as keys of a hash table | ours, after k-nucleotide of the Benchmarks Game | wordfreq, lzw, lrucache |
+
+## Suites (until the table above replaces them)
 
 | suite | files | what |
 |:---|:---|:---|
