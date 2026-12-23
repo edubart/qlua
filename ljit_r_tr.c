@@ -787,6 +787,8 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     case OP_LOADK: return tagtype(&KT(R, pc)[GETARG_Bx(i)]) ? P_LOADN : P_TM;
     case OP_JMP: return P_JMP;
     case OP_GETTABLE: case OP_SETTABLE:
+      if (findfb(R, pc, GETARG_A(i), 3) != NULL && !luaJ_mutated("t2.key.leave"))
+        return P_BRIDGE;
       xt = type(R, pc, op == OP_GETTABLE ? GETARG_C(i) : GETARG_B(i));
       return (xt != TY_INT && xt != TY_FLT) ? P_TM : op == OP_GETTABLE ? P_GET : P_SET;
     case OP_GETI: return P_GET;
@@ -1359,7 +1361,7 @@ static int movereg (TR *R, int ty, int d, int s) {
 /* (EMIT) register 'd', which has the source of the pending 'v', := its value */
 static int addsum (TR *R, int d, int v) {
   int it;
-  if (!(v & ST_SUM)) return 1;
+  if (!(v & ST_SUM) || luaJ_mutated("t2.sum.add")) return 1;
   if ((it = newitem(R, stidx("t2_iop_add_%d_k", d))) < 0) return 0;
   R->items[it].kc = pooli(R, (lua_Integer)OFF(v) - 127);
   return 1;
@@ -1429,7 +1431,8 @@ static int killslots (TR *R, int lo, int hi) {
 static int copyslot (TR *R, int a, int b) {
   b = srcof(R, b);
   if (a == b) return 1;
-  if ((R->cur[b] & ST_SUM) && !endcopy(R, b)) return 0;
+  if ((R->cur[b] & ST_SUM) && !luaJ_mutated("t2.sum.copy") && !endcopy(R, b))
+    return 0;
   if (!killcopies(R, a)) return 0;
   newvalues(R, a, a + 1);
   R->cur[a] = (State)COPYOF(b);
@@ -2109,10 +2112,12 @@ static int memop (TR *R, int pc) {
 ** ================================================*/
 
 /* the float operand 'f' of the instruction at 'pc' as an integer, in the scratch
-   register */
+   register.  A key that has none again and again gets the bridge ('kind') */
 static int toint (TR *R, int pc, Opnd *f) {
   if (R->mode == M_EMIT) {
-    Ref w = newslow(R, pc, 0);  /* (it may have none) */
+    Instruction i = R->code[pc];
+    Ref w = ISBITOP(GET_OPCODE(i)) ? newslow(R, pc, 0) :
+            newexit(R, EX_GUARD, pc, pc, GETARG_A(i), 3);
     int s = scr(R, TY_INT);
     if (s < 0 || !floadf(R, 7, f) ||
         !exititem(R, newitem(R, stidx("t2_ftoi_%d_7", s)), w)) return 0;
@@ -2490,8 +2495,7 @@ static int lowset (TR *R, int pc) {
   if (fk && !toint(R, pc, &b)) return 0;
   item = (el < 0) ? itemkey(R, &b) : MAXFACTS;
   known = isreg && t >= 0 && hasfact(R, srcof(R, a), item);
-  /* (a constant into a table in its slot may go to the hash part) */
-  if (isreg || (knum && vty && (t >= 0 || luaJ_mutated("t2.item.hash"))))
+  if (isreg)  /* (a constant may go to the hash part) */
     newfact(R, srcof(R, a), item);
   if (R->mode == M_EMIT) {
     int pre = el >= 0 ? 'r' : known ? 'k' : t >= 0 ? 'p' : 'a';

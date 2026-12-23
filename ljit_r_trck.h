@@ -482,8 +482,7 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   if (!get && nm[0] != 'b' && (GETARG_k(i) ? ttisnil(&KT(K->R, K->pc)[c])
                                            : vtype(S, B[c]) == TY_UNK))
     cknoitems(K, S, -2);
-  if ((nm[0] == 'p' || nm[0] == 'a') && (ty || (m == 'k' && nm[0] == 'p' &&
-                                             tagtype(&KT(K->R, K->pc)[c]))))
+  if ((nm[0] == 'p' || nm[0] == 'a') && ty)
     know(K, S, B[tab], 0, ckitemkey(op == OP_GETI || op == OP_SETI ?
                                     vint(key) : B[key]));
   if (!get && nm[0] != 'b' && (GETARG_k(i) ? tagtype(&KT(K->R, K->pc)[c])
