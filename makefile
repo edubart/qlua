@@ -154,6 +154,10 @@ ifeq ($(JIT_OK),1)
 JIT_CFLAGS= -DLUA_USE_JIT $(JIT_CFLAGS_$(JIT_ARCH))
 JIT_O:= ljit.o $(patsubst %.c,%.o,$(wildcard ljit_r_*.c))
 JIT_S_O:= $(patsubst %.c,%.o,$(wildcard ljit_s_*.c))
+ifeq ($(JIT_ARCH),riscv64)
+# compiled code has no landing pads: no object may say that all has them
+ljit.o: override CFLAGS+= -fcf-protection=none
+endif
 ifeq ($(LTO)/$(TESTS),1/)
 # (more inlining than by default: 1% fewer cycles for 106 KB)
 LTO_INLINE= --param=inline-unit-growth=80

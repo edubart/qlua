@@ -190,7 +190,7 @@ static void jit_arch_veneer (unsigned char *at, const void *target) {
 /* after the code was written and before its pages become executable, so
    that no instruction is fetched from them in between */
 #define jit_arch_flush(p,n)  \
-	__builtin___clear_cache((char *)(p), (char *)(p) + (n))
+	(__builtin___clear_cache((char *)(p), (char *)(p) + (n)), 1)
 
 
 /*

@@ -43,7 +43,8 @@
 **   jit_arch_nopjump(P): the jump whose operand is at P goes to the next
 **     instruction: replace it by nothing (tier 2)
 **   jit_arch_veneer(at, target): far jump to 'target' at 'at'
-**   jit_arch_flush(p, n): make new code visible to instruction fetch
+**   jit_arch_flush(p, n): make new code visible to instruction fetch; 0 if
+**     the system refuses (only the first call is checked)
 **   luaJ_enter_asm(L, ci, base, target): normal-ABI trampoline into
 **     compiled code; saves the callee-saved registers, puts L/ci/base in
 **     the stencil registers and calls 'target'; returns the tagged
@@ -180,7 +181,7 @@ static void jit_arch_veneer (unsigned char *at, const void *target) {
 
 
 /* x86 keeps instruction fetch coherent with stores */
-#define jit_arch_flush(p,n)	((void)(p), (void)(n))
+#define jit_arch_flush(p,n)	((void)(p), (void)(n), 1)
 
 
 /*

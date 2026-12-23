@@ -14,6 +14,7 @@ local M = { machine = 243 }
 
 M.reltypes = {
   [2] = "ABS64",     -- R_RISCV_64 (on the first instruction of 'jit_64')
+  [18] = "JUMP",     -- R_RISCV_CALL (the same, from older assemblers)
   [19] = "JUMP",     -- R_RISCV_CALL_PLT
   [23] = "PCHI",     -- R_RISCV_PCREL_HI20
   [24] = "PCLO_I",   -- R_RISCV_PCREL_LO12_I

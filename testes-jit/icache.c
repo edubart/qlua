@@ -30,7 +30,7 @@ int __real_mprotect (void *a, size_t n, int prot);
 #else
 #define FLUSH(p)	p##__clear_cache
 #endif
-void FLUSH(__real_) (void *a, void *b, unsigned long flags);  /* (flags: riscv) */
+int FLUSH(__real_) (void *a, void *b, unsigned long flags);  /* (flags, result: riscv) */
 
 static char *arena = NULL, *cache;
 static int nexec = 0, nbad = 0;
@@ -46,10 +46,10 @@ void *__wrap_mmap64 (void *a, size_t n, int prot, int flags, int fd, off_t o) {
   return arena;
 }
 
-void FLUSH(__wrap_) (void *a, void *b, unsigned long flags) {
+int FLUSH(__wrap_) (void *a, void *b, unsigned long flags) {
   size_t o = (size_t)((char *)a - arena);
   if (arena != NULL && o < CODE) memcpy(cache + o, a, (size_t)((char *)b - (char *)a));
-  FLUSH(__real_)(a, b, flags);
+  return FLUSH(__real_)(a, b, flags);
 }
 
 int __wrap_mprotect (void *a, size_t n, int prot) {

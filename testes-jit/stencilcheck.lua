@@ -134,7 +134,7 @@ do
       [286] = "LO12_3" }
     RELW = setmetatable({}, { __index = function () return 4 end })
   elseif RV then
-    RELTYPES = { [2] = "ABS64", [19] = "JUMP", [23] = "PCHI", [24] = "PCLO_I",
+    RELTYPES = { [2] = "ABS64", [18] = "JUMP", [19] = "JUMP", [23] = "PCHI", [24] = "PCLO_I",
       [25] = "PCLO_S", [26] = "HI20", [27] = "LO12", [30] = "SLOT" }
     RELW = setmetatable({ JUMP = 8 }, { __index = function () return 4 end })
   end

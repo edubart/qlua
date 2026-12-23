@@ -16,7 +16,7 @@ fi
 ulimit -c 0; HERE=$PWD; FAILS=0; mkdir -p out
 report() { [ "$1" = 0 ] && echo "PASS $2" || { echo "FAIL $2"; FAILS=$((FAILS + 1)); }; }
 echo "$(uname -srm), pages of $(getconf PAGESIZE) bytes, $(nproc) CPUs:"
-grep -E '^(CPU (part|variant|revision)|uarch|isa)' /proc/cpuinfo | sort | uniq -c
+grep -E '^(CPU (part|variant|revision)|uarch|isa|m(vendor|arch|imp)id)' /proc/cpuinfo | sort | uniq -c
 export LUA_JIT_THRESHOLD=0
 r=$(timeout 120 jit/icstress 30 2>&1); report $? "$r"
 r=$(cd cases && timeout 120 ../jit/icache mem_code_full.lua t2_items.lua mem_code_reuse.lua 2>&1 > /dev/null); report $? "$r"

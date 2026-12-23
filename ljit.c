@@ -318,8 +318,8 @@ static int arenainit (JitState *js) {
       off += (JIT_ARCH_VENEERSIZE + 15) & ~(size_t)15;
     }
   }
-  jit_arch_flush(js->arena, off);
-  if (mprotect(js->arena, ARENA_PAGE, PROT_READ | PROT_EXEC) != 0) {
+  if (!jit_arch_flush(js->arena, off) ||
+      mprotect(js->arena, ARENA_PAGE, PROT_READ | PROT_EXEC) != 0) {
     munmap(js->arena, ARENA_SIZE);
     js->arena = NULL;
     return 0;
@@ -958,7 +958,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
     memset(jp->code + hotend, JIT_ARCH_PAD, C.items[0].coff - hotend);
     memset(jp->code + coldend, JIT_ARCH_PAD, codesize - coldend);
   }
-  jit_arch_flush(jp->code, codesize);
+  (void)jit_arch_flush(jp->code, codesize);
   if (!setprot(js, jp->codeoff, codesize, PROT_READ | PROT_EXEC)) {
     js->on = 0;  /* cannot make code executable any more */
     ok = 0;
@@ -1120,7 +1120,7 @@ unsigned char *luaJ_codealloc (lua_State *L, size_t size) {
 
 int luaJ_codeseal (lua_State *L, unsigned char *code, size_t size) {
   JitState *js = G(L)->jit;
-  jit_arch_flush(code, size);
+  (void)jit_arch_flush(code, size);
   if (!setprot(js, (uint32_t)(code - js->arena), size,
                PROT_READ | PROT_EXEC)) {
     js->on = 0;
@@ -1185,7 +1185,7 @@ void luaJ_t2_unprobe (JitT2Ref *r) {
   }
   pr->code = NULL;
   if (lo == NULL) return;
-  jit_arch_flush(lo, (size_t)(hi - lo));
+  (void)jit_arch_flush(lo, (size_t)(hi - lo));
   if (!setprot(js, (uint32_t)(lo - js->arena), (size_t)(hi - lo),
                PROT_READ | PROT_EXEC))
     js->on = 0;

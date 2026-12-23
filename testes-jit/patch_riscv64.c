@@ -103,7 +103,7 @@ int main (void) {
       if (ok) { run(m + 64, 1); CK(x[15] == 1000 + v); }
     }
   jit_arch_veneer(m + 4096, (void *)&abs);  /* (this one runs) */
-  jit_arch_flush(m + 4096, 32);
+  CK(jit_arch_flush(m + 4096, 32));
   { int (*f) (int) = (int (*) (int))(void *)(m + 4096); CK(f(-7) == 7); }
   printf("%s\n", bad ? "FAILED" : "patches at all borders: ok");
   return bad != 0;

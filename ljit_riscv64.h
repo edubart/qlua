@@ -18,8 +18,8 @@
 ** function stays in the interpreter (or a loop that inlines so much in
 ** tier 1).
 **
-** Landing pads (Zicfilp): neither stencils nor the arena have any, so a
-** process that enforces them needs JIT=0.
+** Landing pads (Zicfilp): neither stencils nor the arena have any.  The
+** makefile leaves ljit.o unmarked, so that no system enforces them.
 */
 
 #ifndef ljit_riscv64_h
@@ -200,12 +200,14 @@ static void jit_arch_veneer (unsigned char *at, const void *target) {
 
 
 /*
-** (the C library's '__riscv_flush_icache': the vdso or the kernel, for all
+** (what '__builtin___clear_cache' calls: the vdso or the kernel, for all
 ** harts this process runs on or moves to.  Never a bare 'fence.i', which is
 ** for this hart only.)  Before the pages become executable, as on arm64.
+** It is a system call, which a sandbox may refuse.
 */
+extern int __riscv_flush_icache (void *, void *, unsigned long);
 #define jit_arch_flush(p,n)  \
-	__builtin___clear_cache((char *)(p), (char *)(p) + (n))
+	(__riscv_flush_icache((char *)(p), (char *)(p) + (n), 0) == 0)
 
 
 /*
