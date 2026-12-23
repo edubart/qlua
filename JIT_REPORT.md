@@ -60,6 +60,20 @@ The goal, 1.0x LuaJIT, is not reached.
   - It is for the C code only, and gains nothing on an i9-14900K: +0.27% cycles on the 32 programs, +0.17% on 34 numeric ones not among them, +0.25% on 44 older ones (two copies of one binary: up to 0.13%).
   - Stencils stay x86-64. With v3 they pass `stencilcheck` and gain nothing either (another +0.1%): tier 2's float arithmetic is `Fd = Fd op Fs` by design, and the moves for it are stencils of their own. To save them takes stencils `Fd = Fa op Fs`, about seven times as many, and an emitter that uses them.
   - Results do not change: `-ffp-contract=off` keeps GCC and clang from forming fused multiply-adds.
+- **For one's own machine**: `make native` (GCC only, 25 s on 16 E-cores) builds `native/lua` and `native/liblua.a` with `-march=native` and a profile of the programs that `testes-jit/train.sh` runs (the benchmarks, the programs and libraries of the test suite), with the JIT and without. The build in the main folder, the tests and all numbers in this report are without it.
+  | cycles against the default build | 32 benchmarks (trained on) | 34 numeric programs (not trained on) | 44 older benchmarks, many with strings and tables (not trained on) |
+  |:---|---:|---:|---:|
+  | two copies of the default build (noise) | -0.3% | -0.3% | -0.1% |
+  | `-march=native` alone | -0.2% | -0.3% | -0.4% |
+  | the profile alone (`make native MARCH=x86-64-v3`) | -3.6% | -2.2% | -4.2% |
+  | `make native` | -3.6% | -1.8% | -4.1% |
+  | `make native`, both with `LUA_JIT=0` | | -6.0% | -6.3% |
+  | link-time optimization, which the default build has (against `LTO=0`) | -2.7% | -3.2% | -5.2% |
+
+  - So the profile gives all of it and `-march=native` nothing (i9-14900K); alone, it makes the interpreter up to 24% slower on some programs.
+  - Compiled code is the same: stencils are never instrumented and stay x86-64.
+  - Results are stock's. A profile would change which NaN `fmod` and `%` give for two NaNs, so there is one `fmod` without a profile (`lfmod.c`). With `JIT=0` as well, the sign of `nan + nan` may differ.
+  - No two of these binaries are equal: the counts depend on hash seeds and addresses.
 - **Machines**: one header, `ljit_<machine>.h` (the interface is described at the top of `ljit_x86_64.h`), one file of the generator, `ljitgen_<machine>.lua`, and a few flags in the makefile. Both tiers run on each of the three. Everything else gets the plain interpreter.
   - arm64 and riscv64 (rv64gc, lp64d) were tested under qemu only. Speed, caches of several cores and other page sizes need real hardware: `testes-jit/hw.sh pack ARCH` here, then `./hw.sh run` there.
   - `make CC=clang` builds the JIT on Linux for amd64 and arm64 (tested: clang 23 and 24), about 5% slower than GCC's. Another compiler in the same tree rebuilds everything. icx, and clang on riscv64, build the interpreter.

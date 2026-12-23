@@ -17,6 +17,7 @@ ljit_stencils.h
 lua_boot
 luac.out
 compiler.stamp
+native/
 testes-jit/.build
 bench/.build/
 *.d

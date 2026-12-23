@@ -85,7 +85,7 @@ CC= gcc
 # Zen (2017) and newer; 'make MARCH=x86-64' is for all of them.  An -march in
 # MYCFLAGS wins.
 MARCH= x86-64-v3
-CFLAGS= -Wall -O2 $(LTO_CFLAGS) $(MARCH_CFLAGS) $(MYCFLAGS) -fno-stack-protector -fno-common $(JIT_CFLAGS)
+CFLAGS= -Wall -O2 $(LTO_CFLAGS) $(MARCH_CFLAGS) $(PGO_CFLAGS) $(MYCFLAGS) -fno-stack-protector -fno-common $(JIT_CFLAGS)
 AR= ar rc
 RANLIB= ranlib
 RM= rm -f
@@ -240,10 +240,18 @@ STENCIL_CFLAGS_clang= -fno-slp-vectorize -fno-unroll-loops \
 
 LIBS = -lm
 
+# (a profile would change which NaN 'fmod' gives: see lfmod.c)
+ifneq ($(PGO_CFLAGS),)
+FMOD_O= lfmod.o
+override CFLAGS+= -Dfmod=luai_fmod
+lfmod.o: override CFLAGS+= -Ufmod -fno-lto -fno-profile-generate \
+	-fno-profile-use -fno-branch-probabilities
+endif
+
 CORE_T=	liblua.a
 CORE_O=	lapi.o lcode.o lctype.o ldebug.o ldo.o ldump.o lfunc.o lgc.o llex.o \
 	lmem.o lobject.o lopcodes.o lparser.o lstate.o lstring.o ltable.o \
-	ltm.o lundump.o lvm.o lzio.o ltests.o $(JIT_O)
+	ltm.o lundump.o lvm.o lzio.o ltests.o $(JIT_O) $(FMOD_O)
 AUX_O=	lauxlib.o
 LIB_O=	lbaselib.o ldblib.o liolib.o lmathlib.o loslib.o ltablib.o lstrlib.o \
 	lutf8lib.o loadlib.o lcorolib.o linit.o
@@ -270,7 +278,7 @@ $(CORE_T): $(CORE_O) $(AUX_O) $(LIB_O)
 	$(RANLIB) $@
 
 $(LUA_T): $(LUA_O) $(CORE_T)
-	$(CC) -o $@ $(LTO_LDFLAGS) $(MYLDFLAGS) $(LUA_O) $(CORE_T) $(LIBS) $(MYLIBS) $(DL)
+	$(CC) -o $@ $(LTO_LDFLAGS) $(PGO_CFLAGS) $(MYLDFLAGS) $(LUA_O) $(CORE_T) $(LIBS) $(MYLIBS) $(DL)
 
 # lua.c gets lrpalloc.h through lua.h (LUA_USER_H), which redirects
 # 'luaL_newstate'; lrpalloc.c includes rpmalloc/srpmalloc.c and has its
@@ -281,7 +289,7 @@ lua.o: lrpalloc.h
 endif
 lrpalloc.o: lrpalloc.c lrpalloc.h rpmalloc/srpmalloc.c rpmalloc/srpmalloc.h \
   lua.h luaconf.h lauxlib.h llimits.h
-	$(CC) -std=gnu99 -O2 -Wall $(LTO_CFLAGS) $(filter -m% -D% -U% -I%,$(CFLAGS)) \
+	$(CC) -std=gnu99 -O2 -Wall $(LTO_CFLAGS) $(PGO_CFLAGS) $(filter -m% -D% -U% -I%,$(CFLAGS)) \
 	  -c lrpalloc.c -o $@
 
 # JIT: a bootstrap interpreter (no JIT) runs ljitgen.lua, which
@@ -311,8 +319,37 @@ $(JIT_O): ljit_stencils.h
 override CFLAGS+= -MMD -MP
 -include $(wildcard *.d)
 
+# 'make native' (GCC only) builds lua and liblua.a for this machine alone, in
+# native/: -march=native, and laid out by a profile of the programs that
+# testes-jit/train.sh runs.  Cycles: -2% in numeric programs, -4% in those with
+# strings and tables, -6% without the JIT.  All of it comes from the profile:
+# 'make native MARCH=x86-64-v3' is as fast, and runs elsewhere too.
+# Always from scratch, so that no object or profile is of another build.  Some
+# functions end by longjmp: their counts need correction.  Code that did not
+# run while training is compiled as usual, not for size.  The stencils are the
+# same as in every build.
+# (with JIT=0 the sign of 'nan + nan' may be another one than stock's)
+PGO_USE= -fprofile-use -fprofile-correction -fprofile-partial-training \
+	-Werror=missing-profile
+NATIVE_MAKE= $(MAKE) $(if $(findstring jobserver,$(MAKEFLAGS)),,-j$(shell nproc)) \
+	MARCH=$(MARCH)
+.PHONY: native
+native: MARCH= native
+native:
+	$(if $(CLANG),$(error 'make native' needs GCC))
+	$(RM) -r native
+	mkdir -p native/train
+	cp -r *.c *.h *.lua makefile rpmalloc native/train
+	cp -r *.c *.h *.lua makefile rpmalloc native
+	$(NATIVE_MAKE) -C native/train PGO_CFLAGS=-fprofile-generate
+	testes-jit/train.sh native/train/lua
+	cp native/train/*.gcda native
+	$(NATIVE_MAKE) -C native PGO_CFLAGS="$(PGO_USE)"
+	@echo "Built native/lua and native/liblua.a (-march=$(MARCH), profiled)$(if \
+	  $(filter native,$(MARCH)),: for this machine only)."
 
 clean:
+	$(RM) -r native
 	$(RM) $(ALL_T) lua.exe $(ALL_O) lrpalloc.o lua_boot ljit_stencils.h compiler.stamp \
 	  ljit*.o *.d
 
