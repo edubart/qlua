@@ -8,16 +8,17 @@ Geomeans of wall time on an i9-14900K; above 1 means faster.
 
 | programs | JIT vs stock Lua 5.5.1 | JIT vs LuaJIT 2.1 | interpreter vs stock |
 |:---|---:|---:|---:|
-| core (12) | 4.23 | 0.87 | 1.15 |
-| ext (20) | 2.85 | 0.75 | 1.20 |
-| validation (12), never tuned against | 2.14 | 0.78 | 1.21 |
-| **these 44** | **2.94** | **0.79** | 1.19 |
-| fresh (10) | 2.43 | 0.77 | |
-| sealed (10), never read | 2.59 | 0.85 | |
+| core (12) | 4.26 | 0.87 | 1.14 |
+| ext (21) | 3.15 | 0.73 | 1.20 |
+| validation (11), never tuned against | 2.19 | 0.97 | 1.21 |
+| **these 44** | **3.12** | **0.82** | 1.19 |
+| fresh (10) | 2.44 | 0.78 | 1.19 |
+| sealed (10), never read | 2.67 | 0.87 | 1.17 |
+| **all 64** | **2.93** | **0.82** | |
 
-The goal, 1.0x LuaJIT, is not reached. LuaJIT's own times vary by a few percent between runs; earlier runs of nearly the same code gave 0.77. (matrixlib was in `validation` in this run; it is in `ext` now, by the owner's decision.) Per program: `bench/results/current.md`.
+The goal, 1.0x LuaJIT, is not reached. LuaJIT's own times vary by a few percent between runs. Compared with older tables: matrixlib moved from `validation` to `ext`. Per program: `bench/results/current.md`.
 
-- Level with LuaJIT or ahead: binarytrees, closures, heapsort, json, csv, minivm, queens, rbtree, wordfreq, exprparser, gamelogic, inventory, observer, pathfinding.
+- Level with LuaJIT or ahead (18 of 64): binarytrees, closures, heapsort, json, csv, lzw, minivm, queens, wordfreq, markdown, odesolve, imagefilter, polygeom, exprparser, gamelogic, inventory, observer, pathfinding.
 - Numeric code runs about 2.2 times LuaJIT's instructions: array access (size, tag, index, load) is 23% of ours, code outside regions 28%.
 - Object and text programs spend about half of their cycles in C: strings, tables, allocation, garbage collection.
 - Furthest behind: raytrace (temporary objects through metamethods), fib, bounce, towers (calls).
