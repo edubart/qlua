@@ -151,6 +151,7 @@ else
     step fuzz-call fuzz call 1..3000
     step fuzz-table fuzz table 1..3000
     step fuzz-items fuzz items 1..3000 def,thr0,exit,r1
+    step fuzz-alias fuzz alias 1..3000 def,thr0,exit,r1
     step fuzz-str fuzz str 1..2000
     step fuzz-spec fuzz spec 1..3000 off,def,thr0,exit
     step fuzz-gc fuzz gc 1..3000
@@ -164,7 +165,7 @@ else
     step fuzz-mix fuzz mix 1..3000
     step mutate "$HERE/mutate.sh"
   else
-    for g in general t2 call table items gc hook; do step "fuzz-$g" fuzz "$g" 1..500; done
+    for g in general t2 call table items alias gc hook; do step "fuzz-$g" fuzz "$g" 1..500; done
     step fuzz-reg fuzz reg 1..300 def,thr0,exit,r1,r3
     step fuzz-slot fuzz slot 1..500 def,thr0,exit,r1,r3
     step fuzz-str fuzz str 1..200
