@@ -652,13 +652,17 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     if (nm[5] == 'm') S->mem[ra] = S->L[1][a];
     else if (l) REG(l, p) = know(K, S, S->L[1][a], l, 0);
   }
-  else if (IS("tm_bkc") || IS("tm_bkk")) {
+  else if (IS("tm_bkc") || IS("tm_bkk") || IS("tm_blc") || IS("tm_blk")) {
     x = ckopnd(K, S, t, TY_TAB, p);
     for (s = 0; s < R->nlayout; s++)
       if ((R->layout[s].nc & 0xff) == t->nlsz && ISTYPED(&R->layout[s]) &&
           knownfn(S, x, FNLAYOUT + (uintptr_t)s)) break;
     ck(nm[5] == 'c' || s < R->nlayout, "size not checked", atoi(p));
     know(K, S, x, 0, cklayout(K, t, ckty(nm[6])));
+    if (nm[4] == 'l') {  /* and loads the field into F7 */
+      ck(x == B[b], "table", b);
+      S->reg[8 + 7] = know(K, S, S->L[1][a], TY_FLT, 0);
+    }
   }
   else if (IS("tm_rchk_")) {  /* the loop with its count, step and index here */
     ck(ckopnd(K, S, t, TY_INT, p) == B[ra + 2] && S->mem[ra] == B[ra] &&

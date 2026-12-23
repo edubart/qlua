@@ -2173,16 +2173,18 @@ static void newfact (TR *R, int s, int i) {
 }
 
 /* before a typed access at 'pc' (cache 'nc') to 'key' of the table of slot
-   'a', in register 't': its layout is checked, unless known ('w': slow path) */
+   'a', in register 't': its layout is checked, unless known ('w': slow path);
+   or, with 'how', by the access itself, in this way */
 static int layoutchk (TR *R, int pc, int a, int t, uint32_t nc,
-                      const TValue *key, int ty, Ref w) {
+                      const TValue *key, int ty, Ref w, int *how) {
   int k, it, sized = 0, s = srcof(R, a);
   int i = layoutof(R, nc, gcvalue(key), ty);
   if (hasfact(R, s, i)) return 1;
   for (k = 0; k < R->nlayout; k++)
     sized |= (R->facts[s] >> k & 1) && ISTYPED(&R->layout[k]) &&
              (R->layout[k].nc & 0xff) == (nc & 0xff);
-  if (R->mode == M_EMIT) {
+  if (how != NULL) *how = "ck"[sized];
+  else if (R->mode == M_EMIT) {
     it = t1item(R, stidx("tm_bk%c%c_%d", "ck"[sized], TYC(ty), t), pc, w);
     if (it < 0) return 0;
     bake(R, it, nc, key);
@@ -2252,14 +2254,16 @@ static int keyname (TR *R, char *ks, const Opnd *o, int k, int t, int *kc) {
 static int typedload (TR *R, int pc, int a, int ty, int pre,
                       const char *key, int kc, int el) {
   Ref w = (el < 0) ? newslow(R, pc, 1) : ref(K_NEXT, 0);
-  int d;
+  int d, how = 0;
   if (pre == 'b' &&
       !layoutchk(R, pc, GETARG_B(R->code[pc]), key[1] - '0', bakedsite(R, pc, 3),
-                 &KT(R, pc)[GETARG_C(R->code[pc])], ty, w)) return 0;
+                 &KT(R, pc)[GETARG_C(R->code[pc])], ty, w,
+                 ty == TY_FLT ? &how : NULL)) return 0;
   if (!def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
     int it, via7 = (ty == TY_FLT);
-    it = t1item(R, stidx("tm_%cget%c_%d%s", pre, TYC(ty), via7 ? 7 : d, key),
+    it = t1item(R, how ? stidx("tm_bl%cf_7%s", how, key) :
+                stidx("tm_%cget%c_%d%s", pre, TYC(ty), via7 ? 7 : d, key),
                 pc, w);
     if (it < 0) return 0;
     R->items[it].kc = kc;
@@ -2509,7 +2513,8 @@ static int lowsetfield (TR *R, int pc) {
   else if (TYPE(R->cur[srcof(R, c)]) == TY_FLT) v.ty = TY_FLT;
   w = newslow(R, pc, 0);
   if (v.ty != 0) {
-    if (!layoutchk(R, pc, GETARG_A(i), t, nc, &KT(R, pc)[GETARG_B(i)], v.ty, w))
+    if (!layoutchk(R, pc, GETARG_A(i), t, nc, &KT(R, pc)[GETARG_B(i)], v.ty, w,
+                   NULL))
       return 0;
   }
   else if (!luaJ_mutated("t2.fact.set")) nofacts(R);

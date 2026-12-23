@@ -254,21 +254,40 @@ EACHI(RNG)
 #define BK_TAG(n,tagv,rw)	(T_KVTAGS(n) == TM_KVR(tagv) ||  \
 				 JIT_MUTATED("t2.bk." rw "tag"))
 #define BK_NONNIL(n,rw)	(!ttisnil(gval(n)) || JIT_MUTATED("t2.bk." rw "nil"))
+/* check type and key of the node, then 'more'.  (The 'asm': or GCC computes the
+   node's address, instead of three uses with the offset in them) */
+#define BK_AT(p)	((Node *)((p) + JIT_U32(B)))
+#define BKTK(h,tagv,ty,more)  {  \
+  char *p_ = (char *)(h)->node;  \
+  if (jit_likely(BK_TAG(BK_AT(p_), tagv, ty))) {  \
+    __asm__("" : "+r"(p_));  \
+    if (jit_likely(BK_KEY(BK_AT(p_)))) {  \
+      __asm__("" : "+r"(p_)); more; JIT_NEXT(); } } }
 /* a typed access relies on a check of the layout and of the value's type
    (facts, ljit_r_tr.c): 'c', or 'k' when the size is known */
 #define BKC(ty,t,tagv)  \
 JIT_STENCIL(bkc##ty##_##t) {  \
   Table *h = PH(t);  \
-  BK_OK(h, n) {  \
-    if (jit_likely(BK_TAG(n, tagv, #ty)) && jit_likely(BK_KEY(n))) JIT_NEXT(); }  \
+  if (jit_likely(h->lsizenode == JIT_U32(C)) || JIT_MUTATED("t2.bk.size"))  \
+    BKTK(h, tagv, #ty, )  \
   JIT_GOTO(X0); }  \
 JIT_STENCIL(bkk##ty##_##t) {  \
-  Node *n = BK_NODE(PH(t));  \
-  if (jit_likely(BK_TAG(n, tagv, #ty)) && jit_likely(BK_KEY(n))) JIT_NEXT();  \
+  BKTK(PH(t), tagv, #ty, )  \
+  JIT_GOTO(X0); }
+/* the same and the load */
+#define BLF(t)  \
+JIT_STENCIL(blcf_7_##t) {  \
+  Table *h = PH(t);  \
+  if (jit_likely(h->lsizenode == JIT_U32(C)) || JIT_MUTATED("t2.bk.size"))  \
+    BKTK(h, LUA_VNUMFLT, "f", F(7) = fltvalue(gval(BK_AT(p_))))  \
+  JIT_GOTO(X0); }  \
+JIT_STENCIL(blkf_7_##t) {  \
+  BKTK(PH(t), LUA_VNUMFLT, "f", F(7) = fltvalue(gval(BK_AT(p_))))  \
   JIT_GOTO(X0); }
 #define BKCS(r)  \
   BKC(f, r, LUA_VNUMFLT) BKC(i, r, LUA_VNUMINT) BKC(t, r, ctb(LUA_VTABLE))
 EACHI(BKCS)
+EACHI(BLF)
 #define BKA(d,t,nm,ASSIGN)  \
 JIT_STENCIL(nm##_##d##_##t) {  \
   TValue *v = gval(BK_NODE(PH(t))); ASSIGN; JIT_NEXT(); }
