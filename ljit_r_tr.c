@@ -1598,6 +1598,8 @@ static int fixup (TR *R, int m) {
         p[s] = d[s];
         R->weak = 1;
       }
+      else if ((t & ST_REG) && R->creg[s] != R->wcol[webfind(R, WIN(R, m, s))])
+        return fail(R, "web");
       continue;
     }
     if (t & ST_REG) {
