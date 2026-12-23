@@ -139,6 +139,9 @@ typedef struct TRGuard {
   int tried, ty;       /* (of a load: the type expected) */
   int skip;            /* (of a store: see tm_newkey) */
   uint32_t n, n0;      /* failures; entries of the region at the first one */
+#if defined(LUAJ_PROF)
+  uint32_t all, after; const char *why; int line, op;
+#endif
 } TRGuard;
 
 LUAJ_HELPER void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g);
@@ -358,6 +361,20 @@ typedef struct TR {
 #define FORCED(R,n)	((R)->nodes[n].forced)
 
 #define TR_CHUNK	((size_t)16 << 10)
+
+static const TValue *specval (TR *R, int pc, int s, int depth, int *ty);
+#if defined(LUAJ_PROF)
+static int newitem (TR *R, int st);
+#include "ljit_r_prof.h"
+#define NOINL(why)	{ prof_call(R, pc, why); return 0; }
+#else
+#define NOTE(R,pc,...)	((void)0)
+#define prof_call(R,pc,why)	((void)0)
+#define prof_count(R)	((void)0)
+#define prof_start(R)	((void)0)
+#define prof_region(R,c)	((void)0)
+#define NOINL(why)	return 0
+#endif
 
 /* memory that lives as long as the compilation; 'tmem': zeroed */
 static void *tmemraw (TR *R, size_t n) {
@@ -3489,6 +3506,7 @@ static int lower (TR *R, int n) {
         R->creg[s] = R->wcol[webfind(R, WIN(R, n, s))];
   }
   if (R->mode == M_MARK) R->total += R->w;
+  if (R->mode == M_EMIT) prof_count(R);
   switch (kind(R, pc, peekn)) {
     case P_BRIDGE: return bridge(R, pc);
     case P_COLD: return leave(R, pc);
@@ -3724,6 +3742,7 @@ static int emitexit (TR *R, Exit *x) {
   Ctx *c = &R->ctx[cx];
   x->item = R->nitems;
   R->pop = 0; R->pc = x->tpc;
+  prof_count(R);
   useSnap(R, &x->s);
   for (s = 0; s < R->ns; s++) {
     if (x->kind >= EX_SLOW ? luaJ_mutated("t2.slow.flush")
@@ -3736,6 +3755,9 @@ static int emitexit (TR *R, Exit *x) {
     TRGuard *g = (TRGuard *)calloc(1, sizeof(TRGuard));
     if (g == NULL) return fail(R, "out of memory");
     g->r = R->r; g->v = R->v; g->next = R->v->guards; R->v->guards = g;
+#if defined(LUAJ_PROF)
+    g->line = prof_line(R, x->gpc); g->op = op;
+#endif
     g->p = gc->p; g->pc = x->gpc - gc->start; g->slot = x->slot - gc->off;
     g->ty = (x->kind == EX_LOAD) ? desttype(R, x->gpc, x->slot) : 0;
     g->hoist = x->hoist; g->fslot = x->slot; g->nr = R->nr;
@@ -3799,6 +3821,7 @@ static int emitentry (TR *R, int n) {
 static int emit (TR *R) {
   int n, it, ns, nx;
   R->mode = M_EMIT;
+  prof_start(R);
   R->role = R->weak = 0;
   R->nitems = R->nexits = R->nstubs = R->npool = 0;
   for (n = 0; n < R->nnodes; n++) R->nodes[n].item = -1;
@@ -4102,20 +4125,23 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
   Ctx *X;
   unsigned char *reach;
   c = mm ? 2 : GETARG_C(R->code[pc]);
-  if (depth > 3 || R->nctx >= TR_MAXCTX || isvararg(q) || q->sizecode > 70 ||
-      q->numparams > (mm ? 2 : GETARG_B(R->code[pc]) - 1) ||
+  if (depth > 3) NOINL("depth");
+  if (isvararg(q)) NOINL("vararg");
+  if (q->sizecode > 70) NOINL("size");
+  if (q->numparams > (mm ? 2 : GETARG_B(R->code[pc]) - 1)) NOINL("missing-args");
+  if (R->nctx >= TR_MAXCTX ||
       off + q->maxstacksize > 200 || R->vn + q->sizecode + 2 > R->maxvn)
-    return 0;
+    NOINL("limits");
   for (k = R->ctxof[pc]; ; k = R->ctx[k].parent) {
     if (R->ctx[k].p == q) self++;
     if (k == 0) break;
   }
-  if (self > 1) return 0;
+  if (self > 1) NOINL("recursive");
   for (k = 0; k < cl->nupvalues; k++)  /* (it would leave each time: T2_INFRAME) */
     if (cl->upvals[k] == NULL ||
         (cl->upvals[k]->v.p >= s2v(R->base) &&
-         cl->upvals[k]->v.p < s2v(R->L->stack_last.p + EXTRA_STACK))) return 0;
-  if (luaJ_t2_depsof(R->L, q) == NULL) return 0;  /* (compiles it) */
+         cl->upvals[k]->v.p < s2v(R->L->stack_last.p + EXTRA_STACK))) NOINL("open-upvalue");
+  if (luaJ_t2_depsof(R->L, q) == NULL) NOINL("no-code");  /* (compiles it) */
   x = R->nctx++;
   X = &R->ctx[x];
   X->p = q; X->cl = cl; X->off = off; X->start = R->vn; X->n = q->sizecode;
@@ -4170,7 +4196,15 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
       if (ISFUSED(R, vp)) reach[k + 1] |= 1;
       if (R->retto[vp] < 0) inlineat(R, vp, depth + 1);
       if (op == OP_RETURN || op == OP_TAILCALL ||
-          plan(R, vp) == P_BRIDGE) goto no;
+          plan(R, vp) == P_BRIDGE) {
+#if defined(LUAJ_PROF)
+        const char *w = (op == OP_CALL) ? prof_note[vp] : "";
+        if (op == OP_CALL && w == NULL) w = "";
+        if (op == OP_RETURN) w = GETARG_k(R->code[vp]) ? "k" : GETARG_B(R->code[vp]) == 0 ? "open" : "multi";
+        prof_call(R, pc, prof_str("has[%s %s]", luaJ_opname(op), w));
+#endif
+        goto no;
+      }
       j = GETARG_A(R->code[vp]);
       if (mm && op == OP_TEST && findfb(R, vp, j, 3) == NULL &&
           (v = specval(R, vp, j, 0, &n)) != NULL)
@@ -4219,8 +4253,13 @@ static void trycall (TR *R, int pc, int depth) {
     return;
   }
   if (GETARG_B(i) == 0 || (GETARG_C(i) != 1 && GETARG_C(i) != 2) ||
-      findfb(R, pc, a, 0) != NULL) return;
+      findfb(R, pc, a, 0) != NULL) {
+    prof_call(R, pc, GETARG_B(i) == 0 ? "open-args" : GETARG_C(i) == 0 ? "open-results" :
+              GETARG_C(i) > 2 ? "multi-results" : "polymorphic");
+    return;
+  }
   v = specval(R, pc, a, 0, &ty);
+  prof_call(R, pc, "notLua");
   if (v != NULL && ttisLclosure(v))
     inlinefn(R, pc, depth, clLvalue(v), a + 1, 0);
 }
@@ -4327,6 +4366,9 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   State *save;
   memset(R, 0, sizeof(*R));
   R->L = L; R->p = p; R->r = r;
+#if defined(LUAJ_PROF)
+  prof_lastwhy = "nothing new";
+#endif
   if ((R->v = newver(L, g, ty)) == NULL) return NULL;
   /* is it where the region is entered from now on?  A load that gave another
      type may do so again.  The type of a slot is a matter of this entry: the
@@ -4345,6 +4387,10 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   if (r->owner->work >= T2_MAXWORK && !luaJ_mutated("t2.work")) { R->why = "too many regions"; goto done; }
   r->owner->work += (uint32_t)p->sizecode;
   R->maxvn = p->sizecode + 2 + TR_MAXINL;
+#if defined(LUAJ_PROF)
+  memset(prof_note, 0, sizeof(prof_note));
+  if (R->maxvn > (int)(sizeof(prof_note) / sizeof(*prof_note))) { R->why = "too large"; goto done; }
+#endif
   R->code = (Instruction *)tmem(R, (size_t)R->maxvn * sizeof(Instruction));
   R->ctxof = (short *)tmem(R, (size_t)R->maxvn * sizeof(short));
   R->retto = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
@@ -4435,6 +4481,10 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
                             luaJ_mutated("t2.edge.fact")))) break;
   }
  done:
+  prof_region(R, code);
+#if defined(LUAJ_PROF)
+  prof_lastwhy = code ? NULL : R->why;
+#endif
   if (luaJ_statson(L)) {
     const char *k = r->fun ? "function" : "loop";
     int line = luaG_getfuncline(p, r->head);
@@ -4496,6 +4546,10 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   JitT2Ref *r = g->r;
   int ty;
   r->ndeopt++;
+#if defined(LUAJ_PROF)
+  g->all++; g->after += (g->tried != 0);
+  if (!g->tried && r->size >= T2_MAXCODE) g->why = "maxcode";
+#endif
   if (g->n == 0) g->n0 = r->nentry;
   if (g->tried ||
       ++g->n < luaJ_threshold(L, 1) * (uint32_t)(r->nver * r->nver) ||
@@ -4508,13 +4562,33 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
        tagtype(g->fslot < g->nr ? s2v(ci->func.p + 1 + g->fslot)
                : clLvalue(s2v(ci->func.p))->upvals[g->fslot - g->nr]->v.p);
   g->to = costof(2, luaJ_tr_compile(L, ci, r, g, ty ? ty : TY_ANY));
+#if defined(LUAJ_PROF)
+  g->why = prof_str("ty%d %s", ty, g->to ? "ok" : prof_lastwhy ? prof_lastwhy : "newentry");
+#endif
   return g->to;
 }
+
+#if defined(LUAJ_PROF)
+static void prof_guards (JitT2Ref *r, TRVer *v) {  /* those that failed often */
+  FILE *f = prof_open();
+  TRGuard *g;
+  if (f == NULL) return;
+  for (g = v->guards; g != NULL; g = g->next)
+    if (g->all >= 200)
+      fprintf(f, "G\t%d\t%d\t%d\t%s\t%d\t%d\t%u\t%u\t%d\t%lu\t%u\t%s\n", r->owner->p->linedefined,
+              r->head, g->line, luaJ_opname(g->op),
+              g->off >= 0, g->hoist, g->all, g->after, r->nver, (unsigned long)r->size, r->nentry, g->why ? g->why : "rare");
+  fclose(f);
+}
+#endif
 
 void luaJ_tr_free (struct JitState *js, JitT2Ref *r) {
   while (r->ver != NULL) {
     TRVer *v = r->ver;
     r->ver = v->next;
+#if defined(LUAJ_PROF)
+    prof_guards(r, v);
+#endif
     freever(js, v);
   }
 }

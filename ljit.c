@@ -776,6 +776,22 @@ static int patchitem (Comp *C, JitProto *jp, int it) {
 */
 static unsigned long ljit_dumpseq = 0;
 
+#if defined(LUAJ_PROF)  /* (bench/causes.sh) */
+#include "ldebug.h"
+#define PROFLINE	" %d %s"
+#define PROFLINEV	, luaG_getfuncline(p, item->pc), profkey(p, item->pc)
+static const char *profkey (const Proto *p, int pc) {
+  Instruction i = p->code[pc];
+  OpCode o = GET_OPCODE(i);
+  return (o == OP_GETTABUP || o == OP_GETFIELD || o == OP_SELF)
+         ? getstr(tsvalue(&p->k[GETARG_C(i)])) : "-";
+}
+LUAI_FUNC const char *luaJ_opname (int op) { return opnames[op]; }
+#else
+#define PROFLINE	""
+#define PROFLINEV
+#endif
+
 static void dumpcode (Comp *C, JitProto *jp, size_t codesize) {
   JitState *js = C->js;
   const Proto *p = C->J.p;
@@ -799,10 +815,10 @@ static void dumpcode (Comp *C, JitProto *jp, size_t codesize) {
   for (it = 0; it < C->nitems; it++) {
     const Item *item = &C->items[it];
     const JitStencil *s = &jit_stencils[item->st];
-    fprintf(f, "%6x %4u cold %6x %4u  pc %3d %-8s %s\n", item->off,
+    fprintf(f, "%6x %4u cold %6x %4u  pc %3d %-8s %s" PROFLINE "\n", item->off,
             item->size, item->coff, s->csize, item->pc,
             opnames[GET_OPCODE(p->code[item->pc])],
-            jit_stname(item->st));
+            jit_stname(item->st) PROFLINEV);
   }
   for (it = 0; it < p->sizecode; it++)
     fprintf(f, "pcmap %d %x\n", it, (unsigned)jp->pcmap[it]);
