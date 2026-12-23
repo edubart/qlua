@@ -8,11 +8,11 @@ Geomeans of wall time over the 32 programs of `bench/README.md`, on an i9-14900K
 
 | programs | JIT vs LuaJIT 2.1 | JIT vs stock Lua 5.5.1 | tier 1 only vs stock | interpreter vs stock |
 |:---|---:|---:|---:|---:|
-| numeric (17) | 0.80 | 6.09 | 2.79 | 1.02 |
-| other (15) | 0.71 | 3.49 | 2.72 | 1.24 |
-| **all 32** | **0.75** | **4.69** | **2.76** | **1.12** |
+| numeric (17) | 0.81 | 6.20 | 2.80 | 1.02 |
+| other (15) | 0.69 | 3.43 | 2.70 | 1.24 |
+| **all 32** | **0.75** | **4.70** | **2.75** | **1.12** |
 
-The goal, 1.0x LuaJIT, is not reached. On numeric programs by authors who do not know the JIT, unread by all who worked on it, it is lower: 0.63x and 0.59x LuaJIT on two sets of 8. The numeric round of 2026-12-23 brought 3% on the first set, against 10% on the 17 above. The first set has been read since; the second is still closed.
+The goal, 1.0x LuaJIT, is not reached. On numeric programs by authors who do not know the JIT it is lower: about 0.61x LuaJIT on 8 that nobody who works on the JIT has read, 0.74x on 8 others that were studied after a first blind measurement of 0.61x. The whole table varies by about 1% from run to run.
 
 - **Compiling** takes 0.1 to 10 ms, under 5% of a run except for matrixlib (21%).
 - **Short runs** (2 to 20 ms in stock, `bench/results/current-small.md`): 2.04x stock, 0.75x LuaJIT; montecarlo lost 69% (0.7 ms) to compiling a large loop that was rejected before. Tier 1 compiles a function after 64 calls or loop turns, tier 2 a loop or function after 2048 more and a new version after 256 failures of a check. With 64 for all three, short runs were at 1.80x; with 4096 for tier 2, spectralnorm lost 4% in normal runs.
@@ -105,9 +105,9 @@ Bugs of stock Lua 5.5 are the same here: they are reported upstream, not fixed i
 `testes-jit/check.sh` (about 3 minutes) and `check.sh --full` (10 to 15). The full check has:
 
 - the upstream suite with everything compiled, with an exit after every instruction and with the JIT off, also with assertions, sanitizers and a stack that moves at every chance;
-- 358 Lua programs compared with stock Lua (`testes-jit/run.sh`: 309 cases of the JIT, and a suite of 49 files with 15 libraries of other authors), without the JIT, with tier 1 only and with both tiers; the suite and the cases of that time ran 96% of the lines of stock's C code;
-- about 60,000 generated programs from nineteen generators;
-- mutation testing: each of the 324 guards and decisions is removed once, and a test must notice (four are known: they cannot matter on amd64, or only the self-check sees them);
+- 365 Lua programs compared with stock Lua (`testes-jit/run.sh`: 316 cases of the JIT, and a suite of 49 files with 15 libraries of other authors), without the JIT, with tier 1 only and with both tiers; the suite and the cases of that time ran 96% of the lines of stock's C code;
+- about 60,000 generated programs from twenty-two generators;
+- mutation testing: each of the 332 guards and decisions is removed once, and a test must notice (four are known: they cannot matter on amd64, or only the self-check sees them);
 - a self-check of the region compiler against a second model of registers and slots;
 - a verifier of the machine code against what GCC produced.
 
@@ -147,16 +147,14 @@ Small mechanisms that matter to one program each, kept for now: second cache way
 
 ## Next
 
-Studied on 2026-12-23 on the 8 formerly unseen programs and our 17 numeric ones (branch `study/unseen`, rough prototypes). All six prototypes together: the 8 from 0.62x to 0.75x LuaJIT, the 17 from 0.80x to 0.84x, other programs 0. Each is finished on a branch, with tests and an independent review, before the owner decides.
+Studied on 2026-12-23 on the 8 formerly unseen programs and our 17 numeric ones (branch `study/unseen`, rough prototypes). All six prototypes together: the 8 from 0.62x to 0.75x LuaJIT, the 17 from 0.80x to 0.84x, other programs 0. What is left of them:
 
-Ideas 1 to 4 are finished on branch `land/numeric2` (about 250 lines, 110 more in the self-check), not merged. Cycles: our 17 numeric programs -3.9% (0.79x to 0.83x LuaJIT), the 8 programs of the study -14.7% (0.64x to 0.74x), **the second set of 8, which nobody has read, -0.4% (0.61x to 0.61x)**. So these gaps are real but not common: each program is slow for reasons of its own, and eight programs are too few to choose by. Without idea 4 only sor changes.
+Ideas 1 to 3 are in (2026-12-23, 151 lines and 48 in the self-check, two independent reviews). Cycles: grove -51%, dune -18%, lu -18%, amber -17%, ember -9%, matmul -8%, cedar -7%. Idea 4 was finished too (sor -33%, 130 lines) and left out: a value is carried in 3 loops of sor and in none of the other 31 programs (branch `land/numeric2`).
+
+With all four, the 8 programs that nobody has read changed by -0.4%. These gaps are real but not common, and eight programs are too few to choose by. So first: a count of causes over about 40 numeric programs, weighted by time.
 
 | # | idea | gain in cycles | lines | risk |
 |---:|:---|:---|---:|:---|
-| 1 | float `%` in registers | grove -56% | 40 | low |
-| 2 | calls of builtins in `return sin(x)` and `max(a, abs(b))` as ordinary calls with one result | amber -17%, dune -18% | 45 | low to medium |
-| 3 | the array pointer of a counted loop's table in a register | lu -17%, matmul -9%, cedar -9%, ember -8% | 70 | medium: stale after a resize |
-| 4 | a float stored into an array item stays in its register for the next turn | sor -34%, no other | 75 | medium: aliases |
 | 5 | `ipairs` loops in regions | neuralnet -17%, montecarlo -8%, unseen 0 | 200 | medium |
 | 6 | inline functions that set upvalues or give several results | amber -9% | 65 | the prototype has a wrong result |
 | 7 | tables that do not escape are never created; the owner allows `collectgarbage("count")` and the time of collections to differ | raytrace about -30%, heron at most -27% | 450-600 | highest |
