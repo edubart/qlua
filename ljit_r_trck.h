@@ -220,6 +220,14 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
       break;
     case OP_TESTSET: if (j) SET(a, B[b]);
       break;
+    case OP_CALL:  /* of ipairs, with the TFORPREP: function, nil, 0 */
+      if (R->ipair[K->pc]) { SET(a + 2, V_NIL); SET(a + 3, vint(0)); }
+      break;
+    case OP_TFORCALL:  /* (over ipairs; when it jumps the loop ends) */
+      if (!R->ipair[K->pc]) break;
+      SET(a + 3, j ? V_NIL : arithval('+', B[a + 3], vint(1)));
+      if (j || GETARG_C(i) == 2) SET(a + 4, j ? V_NIL : vnew(K->pc, a + 4));
+      break;
     default:
       if (op >= OP_ADDK && op <= OP_IDIVK && ttisnumber(&k[c]))
         A[a] = arithval(ar[op - OP_ADDK], B[b], vk(&k[c]));
@@ -335,14 +343,14 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
   ck(S->room || !d[ROOM(R)], "room not checked", 0);
 }
 
-/* a builtin at this pc: was it checked that it can be called? */
-static void ckbiroom (Ck *K, CkSt *S) {
-  Instruction i = K->R->code[K->pc];
+/* a builtin at this pc, whose arguments end at 'top': was it checked that it
+   can be called? */
+static void ckbiroom (Ck *K, CkSt *S, int top) {
   int k;
   for (k = 0; k < K->R->nlayout; k++) {
     const Layout *y = &K->R->layout[k];
     if (y->ty >= LY_ROOM + CT(K->R, K->pc)->depth &&
-        (int)y->nc >= GETARG_A(i) + GETARG_B(i) &&
+        (int)y->nc >= top &&
         knownfn(S, V_ROOM, FNLAYOUT + (uintptr_t)k)) return;
   }
   /* (checked, but no number was left for the fact) */
@@ -382,7 +390,7 @@ static void cknext (Ck *K, CkSt *S, int m) {
   if (K->n < 0) return;  /* (an entry) */
   if ((n = ckbuiltin(K, S)) != MO_NONE) {
     const Val *B = &S->L[0][GETARG_A(R->code[K->pc])];
-    ckbiroom(K, S);
+    ckbiroom(K, S, CALLTOP(K->R, K->pc));
     ck(knownfn(S, B[0], FNLAYOUT + (uintptr_t)layoutof(R, 0,
          (void *)(uintptr_t)R->fns[n], 0)), "function not checked", n);
     ck(n != MO_ASSERT || vtype(S, B[1]) || knownfn(S, B[1], FNTRUE),
@@ -471,14 +479,22 @@ static void cknomm (Ck *K, CkSt *S) {
         K->R->layout[k].ty == LY_GLOBAL) && K->R->layout[k].nc) S->f[i].fn = 0;
   }
 }
-static void cknolayouts (CkSt *S) {
+/* a store of any value by a string key: globals with other names stay */
+static void cknolayouts (Ck *K, CkSt *S) {
+  Instruction in = K->R->code[K->pc];
   int i, r;
   for (i = 0; i < 256; i++)
     for (r = 0; r < NIREG; r++)
       if (S->reg[r] == ckarr(S->L[0][i])) S->reg[r] = V_STALE;
-  for (i = 0; i < S->nf; i++)
-    if ((S->f[i].fn >= FNLAYOUT && S->f[i].fn <= FNLAYOUT + MAXFACTS) ||
-        (S->f[i].fn & CKITEM)) S->f[i].fn = 0;
+  for (i = 0; i < S->nf; i++) {
+    uintptr_t k = S->f[i].fn - FNLAYOUT;
+    if (SETSFIELD(in) && k < (uintptr_t)K->R->nlayout) {
+      const Layout *y = &K->R->layout[k];
+      const void *key = fieldkey(CT(K->R, K->pc)->p, in);
+      if (y->ty == LY_GLOBAL && y->key != key && y->key2 != key) continue;
+    }
+    if (k <= MAXFACTS || (S->f[i].fn & CKITEM)) S->f[i].fn = 0;
+  }
 }
 /* a table access: <..get|set><type or m><_register>_<key>_<table> */
 static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
@@ -487,13 +503,20 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), c = getarg(i, POS_C, SIZE_C);
   int op = GET_OPCODE(i);
   int get = strstr(nm, "get") != NULL;
-  int tab = get ? b : a, key = get ? c : b;
+  int tab = get ? b : a, key = get ? c : b, ip = (op == OP_TFORCALL);
+  const Val *Bk = B;
+  Val next[256];
   const char *p = strchr(nm, '_') + 1, *v = p;
   int m = p[-2], ty = ckty(m);
+  if (ip) {  /* ipairs: the item after the index */
+    ck(K->R->ipair[K->pc] && get, "no ipairs", a);
+    tab = a + 1; a += 4; key = 0; next[0] = arithval('+', B[tab + 2], vint(1));
+    Bk = next;
+  }
   if (ty) p = strchr(p, '_') + 1;
   if (nm[0] != 'b') {
     ck(*p == 'k' ? K->R->pool[t->kc] == (uint64_t)key
-                 : (ckoff(ckopnd(K, S, t, TY_INT, p), t->ko) | 2) == (B[key] | 2),
+                 : (ckoff(ckopnd(K, S, t, TY_INT, p), t->ko) | 2) == (Bk[key] | 2),
        "key", key);
     p += (p[1] == '_') ? 2 : 1;
   }
@@ -503,7 +526,7 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
      "table", tab);
   if (nm[0] == 'b' && ty)
     ck(knownfn(S, B[tab], cklayout(K, t, ty)), "layout not checked", tab);
-  else if (nm[0] == 'b' && !get) cknolayouts(S);
+  else if (nm[0] == 'b' && !get) cknolayouts(K, S);
   if (nm[0] == 'r' || nm[0] == 'x') {  /* by the index of a loop whose items were checked */
     int l, ok = 0;
     for (l = 0; l < K->R->nlayout; l++) {
@@ -521,7 +544,7 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
     cknoitems(K, S, -2);
   if ((nm[0] == 'p' || nm[0] == 'a') && ty)
     know(K, S, B[tab], 0, ckitemkey(op == OP_GETI || op == OP_SETI ?
-                                    vint(key) : B[key]));
+                                    vint(key) : Bk[key]));
   if (!get && nm[0] != 'b' && (GETARG_k(i) ? tagtype(&KT(K->R, K->pc)[c])
                                            : vtype(S, B[c])) != TY_FLT)
     cknoitems(K, S, -1);
@@ -555,7 +578,7 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
   const Val *B = S->L[0];
   const JitStencil *st = luaJ_stencil(t->st);
 #define USE(x)	ck(S->mem[x] == B[x], "operand not in its slot", x)
-  if (op == OP_CALL && K->R->ctxof[K->pc]) ckbiroom(K, S);
+  if (op == OP_CALL && K->R->ctxof[K->pc]) ckbiroom(K, S, CALLTOP(K->R, K->pc));
   S->t1call = 1;
   if (op == OP_CALL)  /* (and what the C function's frame may leave) */
     hi = a + b + 1 < K->R->nr ? a + b + 1 : K->R->nr - 1;
@@ -577,7 +600,7 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
     if (K->wr[0][s]) S->mem[s] = S->L[1][s];
     if (K->wr[1][s]) J->mem[s] = S->L[2][s];
   }
-  if (op >= OP_SETTABUP && op <= OP_SETFIELD) cknolayouts(S);
+  if (op >= OP_SETTABUP && op <= OP_SETFIELD) cknolayouts(K, S);
   a = GETARG_A(i);
   if (op == OP_CALL)  /* a builtin: the C function's frame was above */
     for (s = a + b; s < a + b + 2 && s < K->R->nr; s++)
@@ -824,6 +847,24 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     know(K, S, B[s], 0, ckglob(K, t));
     know(K, S, S->mem[ra] = S->L[1][a], 0, ckfn(R, t));
   }
+  else if (IS("tr_setfn") && op == OP_CALL) {  /* of ipairs */
+    ck(R->ipair[K->pc] && ra == a && t->pc0 == (uintptr_t)luaJ_ipairsaux,
+       "iterator", ra);
+    ck(knownfn(S, B[a], FNLAYOUT + (uintptr_t)layoutof(R, 0,
+         (void *)(uintptr_t)luaJ_ipairs, 0)), "function not checked", a);
+    ckbiroom(K, S, GETARG_A(i) + GETARG_B(i));
+    know(K, S, S->mem[a] = S->L[1][a], 0, ckfn(R, t));
+  }
+  else if (IS("tm_ipnext_")) {
+    ck(R->ipair[K->pc] && ra == a + 3, "no ipairs", ra);
+    ck(ckopnd(K, S, t, TY_INT, p) == B[a + 3] && S->mem[rb] == B[a + 1],
+       "index or table", rb);
+    ck(knownfn(S, B[a], FNLAYOUT + (uintptr_t)layoutof(R, 0,
+         (void *)(uintptr_t)luaJ_ipairsaux, 0)), "function not checked", a);
+    ckbiroom(K, S, a + 6);
+    J->mem[a + 3] = J->mem[a + 4] = V_NIL;
+  }
+  else if (IS("tr_noclose")) ck(op == OP_CLOSE && ra == a, "closes", ra);
   else if (IS("tr_setfn")) {
     ck(knownfn(S, B[ckglobslot(K)], ckglob(K, t)), "global not checked", b);
     ck(ra == a, "global", ra);
@@ -859,7 +900,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(vtype(S, S->mem[rb]) == TY_TAB, "no table", rb);
     REG(TY_INT, p) = ckarr(S->mem[rb]);
   }
-  else if (t->t1pc >= 0 || IS("tm_rget") || IS("tm_rset") || IS("tm_xget") ||
+  else if (t->t1pc >= 0 || op == OP_TFORCALL || IS("tm_rget") || IS("tm_rset") || IS("tm_xget") ||
            IS("tm_xset")) cktab(K, S, t, nm + 3);
   else ckfail(K, "unknown stencil", 0);
 }

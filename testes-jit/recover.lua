@@ -132,7 +132,7 @@ K["ipairs"] = function ()
   for i = 1, 100 do t[i] = i * 0.5 end
   return function (n) local s = 0.0 for r = 1, 2 do for i, v in ipairs(t) do s = s + v end end return s end,
     {grow = function () grow(_G) end, type = function () for i = 1, 100 do t[i] = i end end, ["hash part"] = function () for i = 1, 100 do t[i] = nil end grow(t) for i = 100, 1, -1 do t[i] = i * 0.5 end end,
-     ["metatable"] = function () setmetatable(t, {}) end,
+     ["metatable"] = function () setmetatable(t, {}) end, class = function () setmetatable(t, {__index = {n = 1}}) end,
      back = {function () ipairs = function (t) return next, t end end, function () ipairs = real end}}
 end
 K["metatable"] = function ()

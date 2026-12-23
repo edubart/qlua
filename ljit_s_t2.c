@@ -567,6 +567,13 @@ T2_STENCIL(name##_##k) {  \
   FCALLK(t2_fcall2, k, ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))
 T2_FD(FCALL, x)
 FCALLK(t2_fcall1, 7, ((T2Fn1)JIT_U64(PC0))(F(7)))
+/* OP_CLOSE of slot RA with nothing to close */
+T2_STENCIL(tr_noclose) {
+  StkId ra = JIT_RA;
+  if (jit_unlikely(L->tbclist.p >= ra) && !JIT_MUTATED("t2.close.tbc")) T2_GOTO(X0);
+  if (jit_unlikely(L->openupval != NULL && uplevel(L->openupval) >= ra) &&
+      !JIT_MUTATED("t2.close.upval")) T2_GOTO(X0);
+  T2_NEXT(); }
 /* the top after an open call: the slot after its only result */
 T2_STENCIL(tr_settop) { L->top.p = JIT_RA; T2_NEXT(); }
 /* R[A] := the C function PC0 */
@@ -652,6 +659,8 @@ TR_ROOM(1) TR_ROOM(2) TR_ROOM(3)
 #define T2_ROOM(d)  \
 T2_STENCIL(t2_room_##d) {  \
   if (jit_unlikely(T2_NOCI##d) && !JIT_MUTATED("t2.bi.ci")) T2_GOTO(X0);  \
+  if (jit_unlikely(getCcalls(L) + 1 >= LUAI_MAXCCALLS) &&  \
+      !JIT_MUTATED("t2.bi.ccalls")) T2_GOTO(X0);  /* (iterators) */  \
   if (jit_unlikely((size_t)((char *)L->stack_last.p - (char *)base) <=  \
                    (size_t)JIT_U32(A)) && !JIT_MUTATED("t2.bi.stack"))  \
     T2_GOTO(X0);  \

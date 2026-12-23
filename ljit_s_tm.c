@@ -34,6 +34,7 @@ extern JIT_PN uintptr_t tmh_CONT (JIT_PARAMS) __asm__("_JIT_CONT");
 extern JIT_PN uintptr_t tmh_SKIP (JIT_PARAMS) __asm__("_JIT_SKIP");
 extern JIT_PN uintptr_t tmh_TARGET (JIT_PARAMS) __asm__("_JIT_TARGET");
 extern JIT_PN uintptr_t tmh_X0 (JIT_PARAMS) __asm__("_JIT_X0");
+extern JIT_PN uintptr_t tmh_X1 (JIT_PARAMS) __asm__("_JIT_X1");
 extern JIT_PN uintptr_t tmh_XT (JIT_PARAMS) __asm__("_JIT_XT");
 
 #undef JIT_STENCIL
@@ -256,6 +257,30 @@ JIT_STENCIL(rchk_##k) {  \
 JIT_STENCIL(rgetf_7_##k) { F(7) = RITEM(k); JIT_NEXT(); }  \
 JIT_STENCIL(rsetf_7_##k) { RITEM(k) = F(7); JIT_NEXT(); }
 EACHI(RNG)
+
+/*
+** ipairs: has the table in slot RB an item after index k, in the array part?  If
+** it has none at all, the two variables (slot RA) are nil, and the loop ends; X1:
+** '__index' may give one.
+*/
+#define IPNEXT(k)  \
+JIT_STENCIL(ipnext_##k) {  \
+  const TValue *rb = JIT_vRB;  \
+  if (jit_likely(ttistable(rb)) || JIT_MUTATED("t2.ip.table")) {  \
+    Table *h = hvalue(rb);  \
+    lua_Unsigned u = l_castS2U(I(k));  \
+    TValue v;  \
+    if (jit_likely(u < h->asize) && jit_likely(!tagisempty(*getArrTag(h, u))))  \
+      JIT_NEXT();  \
+    if (tagisempty(luaH_getint(h, l_castU2S(u + 1u), &v)) ||  \
+        JIT_MUTATED("t2.ip.hash")) {  \
+      StkId ra = JIT_RA;  \
+      if (h->metatable != NULL && !(h->metatable->flags & (1u << TM_INDEX)) &&  \
+          !JIT_MUTATED("t2.ip.meta")) JIT_GOTO(X1);  \
+      setnilvalue(s2v(ra)); setnilvalue(s2v(ra + 1));  \
+      JIT_GOTO(TARGET); } }  \
+  JIT_GOTO(X0); }
+EACHI(IPNEXT)
 
 /*
 ** Baked field access: the node offset, the table size and the key are

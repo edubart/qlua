@@ -75,6 +75,7 @@ Known differences in behaviour. All are harmless for ordinary programs; every ne
 - `string.format` with `%s` makes its result before the collection step that is due, not after it.
 - So collections come at slightly other moments. What depends on them can differ: when a finalizer runs, dead stack slots seen by `debug.getlocal`, and which message a second stack overflow inside an error handler gives.
 - `debug.getlocal` may show other values in dead `(temporary)` slots, those that no variable or pending expression owns: a region does not run an `__index` function again when it knows the method, so the slots where stock would have left that function, the object, the key and the method keep what they had. Live variables and temporaries always match.
+- The same in a loop over `ipairs` and after it: a region does not call the iterator, so the dead `(temporary)` slots above the loop's variables do not get the copy of the iterator, the table and the index that stock leaves there. The variables and the `(for state)` slots always match.
 - After "not enough memory" at a table constructor, a traceback names the right line; stock names an earlier one.
 
 *Hooks*

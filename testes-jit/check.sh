@@ -169,6 +169,7 @@ else
     step fuzz-glob fuzz glob 1..3000
     step fuzz-lib fuzz lib 1..1500 def,thr0,exit,r1
     step fuzz-pair fuzz pair 1..3000 def,thr0,exit,r1
+    step fuzz-ipairs fuzz ipairs 1..3000 def,thr0,exit,r1
     step fuzz-open fuzz open 1..3000
     step fuzz-dead fuzz dead 1..3000
     step mutate "$HERE/mutate.sh"
@@ -188,6 +189,7 @@ else
     step fuzz-glob fuzz glob 1..500
     step fuzz-lib fuzz lib 1..150
     step fuzz-pair fuzz pair 1..300
+    step fuzz-ipairs fuzz ipairs 1..400
     step fuzz-dead fuzz dead 1..200
   fi
 fi
