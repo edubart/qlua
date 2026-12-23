@@ -161,40 +161,6 @@ once and with the default threshold, and four loops timed against stock. Send ba
 the whole output: its first lines say which kernel, page size and CPU it was. Try a
 kernel with pages of 16 or 64 KB too, if there is one.
 
-## First run on a Mac
-
-The JIT for macOS was written from documentation and compiled here without
-Apple's headers; it was never run, and a plain `make` builds the interpreter
-there. On an arm64 Mac, in this order; stop at the first step that fails and
-send back its whole output:
-
-1. `make` (the interpreter), `./lua -v`; keep this binary as `lua-interp`.
-2. `sw_vers; uname -m; clang --version; clang -dumpmachine; objdump --version`.
-3. Does Apple's clang know the calling convention, and write ELF objects?
-   `echo '__attribute__((preserve_none)) int f(int); __attribute__((preserve_none)) int g(int x) { __attribute__((musttail)) return f(x); }' > t.c`,
-   `clang -Werror=unknown-attributes -c t.c` and
-   `clang -target aarch64-none-elf -O2 -c t.c && file t.o`. If not: clang of
-   Homebrew's LLVM (`make CC=.../clang`).
-4. `make clean; make JIT_MACOS=1`. If only the stencils (`ljit_s_*.c`) do not
-   compile with Apple's headers, make their tables on Linux:
-   `make CC="clang -target aarch64-linux-gnu --sysroot=..." HOSTCC=gcc ljit_stencils.h`,
-   copy `ljit_stencils.h` over, then
-   `make JIT_MACOS=1 -o ljit_stencils.h -o lua_boot` (ljit.c checks that the
-   layouts are the same).
-5. Is memory executable at all? `LUA_JIT_THRESHOLD=0 LUA_JIT_STATS=1 ./lua -e
-   'local s = 0; for i = 1, 100 do s = s + i * 0.5 end; print(s)'` must print
-   2525.0 and `compiled 1`. No statistics of compiled code: `mprotect` was
-   refused (ljit_os.h).
-6. Every file of `cases/` with `LUA_JIT=0`, `LUA_JIT_THRESHOLD=0`, and that with
-   `LUA_JIT_STRESS=exit`: equal outputs.
-7. `icstress` (see above), which shows stale instructions, then the upstream
-   suite as `suite.lua` says, then times against `lua-interp`.
-
-A stencil must not pass an argument smaller than an `int` to a C function:
-arm64 of Apple wants it extended by the caller, which ELF code does not do
-(today none does: look for `i8` and `i16` in the `declare` lines of
-`clang -S -emit-llvm`).
-
 ## Machine-code verifiers
 
 - `stencilcheck.lua HEADER.h OBJ.o ...` proves that the stencils ljitgen

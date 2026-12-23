@@ -182,10 +182,9 @@ static int str_byte (lua_State *L) {
 
 
 #if defined(LUA_USE_JIT)  /* the JIT computes it inline (ljit_s_call.c) */
-#include "ljit_alias.h"
-JIT_ALIAS(luaJ_str_byte, str_byte);
-JIT_ALIAS(luaJ_str_sub, str_sub);
-JIT_ALIAS(luaJ_str_char, str_char);
+LUAI_FUNC int luaJ_str_byte (lua_State *L) __attribute__((alias("str_byte")));
+LUAI_FUNC int luaJ_str_sub (lua_State *L) __attribute__((alias("str_sub")));
+LUAI_FUNC int luaJ_str_char (lua_State *L) __attribute__((alias("str_char")));
 #endif
 
 

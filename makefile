@@ -93,9 +93,6 @@ RM= rm -f
 # 'make JIT=0', the build is the plain interpreter.  A single-file build
 # (onelua.c) with the JIT is not supported.
 JIT= 1
-# The JIT on macOS was never run: 'make JIT_MACOS=1' tries it (see
-# testes-jit/README.md)
-JIT_MACOS= 0
 
 # The 'lua' executable allocates with srpmalloc (rpmalloc/, single-threaded
 # rpmalloc, vendored with fixes; lrpalloc.c); liblua.a keeps the C
@@ -128,13 +125,6 @@ JIT_PROBE_aarch64= __aarch64__ __attribute__((preserve_none))
 JIT_SFLAGS_aarch64= -mcmodel=small -mbranch-protection=none -march=armv8-a \
 	-fno-cse-follow-jumps -ffixed-x18 -mfix-cortex-a53-835769
 JIT_SFLAGS_clang_aarch64= $(filter-out -fno-cse%,$(JIT_SFLAGS_aarch64))
-ifeq ($(JIT_MACOS),1)
-# (UNTESTED: stencils as ELF objects, with the headers of macOS)
-JIT_ELF= -none-elf -isystem $(shell xcrun --show-sdk-path)/usr/include -D__APPLE__
-JIT_SFLAGS_clang_macos_x86_64= $(JIT_SFLAGS_x86_64) -target x86_64$(JIT_ELF)
-JIT_SFLAGS_clang_macos_aarch64= $(JIT_SFLAGS_clang_aarch64) \
-	-target aarch64$(JIT_ELF) -D__arm64__
-endif
 
 # (without explicit-relocs both halves of an address stay together; tier 2's
 # constants are up to three words behind a hole declared as a TValue)
@@ -147,7 +137,7 @@ JIT_SFLAGS_riscv64= -mcmodel=medany -march=rv64g -mabi=lp64d -mno-relax \
 # and little-endian, with musttail (ljit.h checks the rest: C, longjmp errors)
 JIT_PROBE_SRC= \#if !defined(__GNUC__) || \
 	!defined($(word 1,$(JIT_PROBE))) || \
-	!(defined(__linux__) || defined(_WIN64) || defined(__APPLE__)) || \
+	!(defined(__linux__) || defined(_WIN64)) || \
 	__SIZEOF_POINTER__ != 8 || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__\n\#error\n\#endif\n \
 	$(word 2,$(JIT_PROBE)) int f_(int); \
 	$(word 2,$(JIT_PROBE)) int g_(int x) \
@@ -168,8 +158,7 @@ LUA_T= lua.exe
 else
 JIT_CC= $(CLANG)
 LUA_T= lua
-ifneq ($(findstring apple,$(MACHINE)),)
-JIT_CC= $(CLANG)macos_
+ifneq ($(findstring apple,$(MACHINE)),)  # (macOS: the interpreter)
 MYCFLAGS= $(LOCAL) -std=gnu99 -DLUA_USE_POSIX -DLUA_USE_DLOPEN
 MYLDFLAGS=
 MYLIBS=
@@ -177,7 +166,7 @@ endif
 endif
 
 ifeq ($(JIT),1)
-JIT_ARCH:= $(patsubst arm64,aarch64,$(firstword $(subst -, ,$(MACHINE))))
+JIT_ARCH:= $(firstword $(subst -, ,$(MACHINE)))
 JIT_PROBE= $(JIT_PROBE_$(JIT_ARCH))
 endif
 ifneq ($(and $(JIT_PROBE),$(JIT_SFLAGS_$(JIT_CC)$(JIT_ARCH))),)

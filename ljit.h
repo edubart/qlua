@@ -131,7 +131,7 @@
 #include <stdint.h>
 
 /* symbols of the JIT that no other module may see (a DLL shows none) */
-#if defined(__ELF__) || defined(__MACH__)
+#if defined(__ELF__)
 #define JIT_HIDDEN	__attribute__((visibility("hidden")))
 #else
 #define JIT_HIDDEN	/* empty */
