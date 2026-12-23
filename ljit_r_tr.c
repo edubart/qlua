@@ -201,8 +201,9 @@ typedef struct Stub { Snap from; int node, poll, tpc, item, pop; } Stub;
    that node 'nc' of its metatable has (see 'puremm'), if 'nc' is not 0; or,
    with LY_ITEM, a table with a value (not nil) in its array part at the key
    'slot + constant' that 'nc' says ('itemkey'); or, with LY_GLOBAL, a table
-   where 'key' has the C function 'cl', or, if 'nc' is not 0, a closure whose
-   upvalue 'nc' - 1 has such a table; LY_ROOM: see 'builtinroom' */
+   where 'key' has the C function 'cl' (with 'key2': or a table where that has
+   it), or, if 'nc' is not 0, a closure whose upvalue 'nc' - 1 has such a table;
+   LY_ROOM: see 'builtinroom' */
 typedef uint64_t Facts;
 #define MAXFACTS	64
 #define FACT(i)		((i) < MAXFACTS ? (Facts)1 << (i) : 0)
@@ -211,7 +212,7 @@ typedef uint64_t Facts;
 #define LY_GLOBAL	7
 #define LY_ROOM		8	/* (and the next ones: + depth) */
 typedef struct Layout {
-  uint32_t nc; int ty; const void *key; const LClosure *cl;
+  uint32_t nc; int ty; const void *key, *key2; const LClosure *cl;
 } Layout;
 #define ISTYPED(y)	((y)->key != NULL && (y)->ty != 0 && (y)->ty < LY_METHOD)
 
@@ -276,7 +277,8 @@ typedef struct TR {
   short *ctxof;            /* [vn] */
   int *retto;              /* [vn] where an inlined return goes, or -1 */
   short *inl;              /* [vn] context a CALL is inlined as, or 0 */
-  unsigned char *open;     /* [vn] a builtin's call that was open: 'closeopen' */
+  unsigned char *open;     /* [vn] a builtin's call that was open: 'closeopen';
+                              a GETTABUP: 'fuselib' */
   unsigned char *cold;     /* [vn] not compiled: the region leaves there */
   unsigned char *pred;     /* [vn] a test of which one way is compiled: 1 the
                               next pc, 2 the jump (0: both) */
@@ -956,6 +958,24 @@ static void closeopen (TR *R, int pc) {
     SETARG_B(*q, GETARG_A(*i) - GETARG_A(*q) + 2);
 }
 
+/*
+** 'math.floor': a GETTABUP and a GETFIELD of what it gives, in one slot.  When
+** that is a C function, the first pc does both (what jumps to the second finds
+** the GETFIELD there).
+*/
+static void fuselib (TR *R, int pc) {
+  Instruction i = R->code[pc], j = R->code[pc + 1];
+  int ty, a = GETARG_A(i);
+  const TValue *v;
+  if (GET_OPCODE(i) != OP_GETTABUP || GET_OPCODE(j) != OP_GETFIELD ||
+      GETARG_A(j) != a || GETARG_B(j) != a || R->cold[pc] ||
+      findfb(R, pc, a, 3) != NULL || !bakedsite(R, pc) || !bakedsite(R, pc + 1))
+    return;
+  v = specdef(R, pc + 1, 0, &ty);
+  R->open[pc] = (v != NULL && ttislcf(v));
+}
+#define ISFUSED(R,pc)	((R)->open[pc] && GET_OPCODE((R)->code[pc]) == OP_GETTABUP)
+
 static int plan (TR *R, int pc) {
   int k = kind(R, pc, guessn);
   return (k == P_TM && tmst(R, pc) < 0) ? P_BRIDGE : k;
@@ -986,6 +1006,7 @@ static int succs (TR *R, int pc, int *t) {
       t[n++] = pc + 1;
       t[n++] = tgt(R, pc, JIT_HOLE_TARGET); return n;
     case OP_LFALSESKIP: t[0] = pc + 2; return 1;
+    case OP_GETTABUP: t[0] = pc + 1 + R->open[pc]; return 1;
     default:
       if (op >= OP_EQ && op <= OP_TESTSET) {
         t[0] = pc + 2; t[1] = tgt(R, pc, JIT_HOLE_TARGET);
@@ -1412,6 +1433,8 @@ static int knowsmore (TR *R, const State *s, int n) {
         ((A[k] & W_NUM) && x && y && x != y) ||
         (R->facts[k] & ~R->nodes[n].facts[k])) return 1;
   }
+  for (; k < R->ns; k++)  /* (globals) */
+    if (R->facts[k] & ~R->nodes[n].facts[k]) return 1;
   return 0;
 }
 
@@ -2427,21 +2450,22 @@ static int t1item (TR *R, int st, int pc, Ref w) {
 }
 
 /* the number of a layout, or MAXFACTS */
-static int layoutcl (TR *R, uint32_t nc, const void *key, int ty,
-                     const LClosure *cl) {
+static int layoutcl (TR *R, uint32_t nc, const void *key, const void *key2,
+                     int ty, const LClosure *cl) {
   int i;
   for (i = 0; i < R->nlayout; i++)
     if (R->layout[i].nc == nc && R->layout[i].key == key &&
-        R->layout[i].ty == ty && R->layout[i].cl == cl) return i;
+        R->layout[i].key2 == key2 && R->layout[i].ty == ty &&
+        R->layout[i].cl == cl) return i;
   /* (items are many: they leave some for the others) */
   if (i >= MAXFACTS - (ty == LY_ITEM ? 16 : 0)) return MAXFACTS;
   R->layout[i].nc = nc; R->layout[i].key = key; R->layout[i].ty = ty;
-  R->layout[i].cl = cl;
+  R->layout[i].key2 = key2; R->layout[i].cl = cl;
   R->nlayout++;
   if (ty == LY_ITEM) R->itemf |= FACT(i);
   return i;
 }
-#define layoutof(R,nc,key,ty)	layoutcl(R, nc, key, ty, NULL)
+#define layoutof(R,nc,key,ty)	layoutcl(R, nc, key, NULL, ty, NULL)
 #define hasfact(R,s,i)	((i) < MAXFACTS && ((R)->facts[s] >> (i) & 1))
 
 /* fact 'i' was checked for the value of slot 's' (and its copies) */
@@ -2709,7 +2733,7 @@ static const LClosure *methodof (TR *R, int pc, int *m) {
   if (!(AOUT(R, end)[a] & W_FUN) || findfb(R, pc, a, 0) != NULL ||
       (v = specdef(R, pc, 0, &ty)) == NULL || !ttisLclosure(v)) return NULL;
   *m = layoutcl(R, mm ? R->ctx[mm].mmnode : 0,
-                gcvalue(&KT(R, pc)[GETARG_C(i)]), LY_METHOD, clLvalue(v));
+                gcvalue(&KT(R, pc)[GETARG_C(i)]), NULL, LY_METHOD, clLvalue(v));
   return (*m < MAXFACTS) ? clLvalue(v) : NULL;
 }
 
@@ -2913,7 +2937,8 @@ static int lowgetupval_c (TR *R, int pc) {
 ** Global C functions.  As with methods, what GETTABUP finds is compared with
 ** the function expected, and that is a fact about the table (an upvalue) or
 ** about the inlined closure whose upvalue has it, until any string key or
-** upvalue is set.  The next GETTABUP does not look it up.
+** upvalue is set.  The next GETTABUP does not look it up.  (Also of a field of
+** a global table: 'fuselib')
 */
 
 /* that fact, for what the GETTABUP at 'pc' gets and a call wants; the slot it
@@ -2921,10 +2946,12 @@ static int lowgetupval_c (TR *R, int pc) {
 static int globfact (TR *R, int pc, int *s, const TValue **v) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), in = R->ctxof[pc] > 0, ty;
+  int two = R->open[pc];
   *s = in ? srcof(R, CT(R, pc)->off - 1) : R->nr + b;
-  if (!(AOUT(R, pc)[a] & W_FUN) || findfb(R, pc, a, 0) != NULL ||
-      (*v = specdef(R, pc, 0, &ty)) == NULL || !ttislcf(*v)) return MAXFACTS;
-  return layoutcl(R, in ? (uint32_t)b + 1 : 0, gcvalue(&KT(R, pc)[GETARG_C(i)]),
+  if ((!two && !(AOUT(R, pc)[a] & W_FUN)) || findfb(R, pc, a, 0) != NULL ||
+      (*v = specdef(R, pc + two, 0, &ty)) == NULL || !ttislcf(*v)) return MAXFACTS;
+  return layoutcl(R, in ? (uint32_t)b + 1 : 0, fieldkey(CT(R, pc)->p, i),
+                  two ? fieldkey(CT(R, pc)->p, R->code[pc + 1]) : NULL,
                   LY_GLOBAL, (const LClosure *)(uintptr_t)fvalue(*v));
 }
 
@@ -2933,8 +2960,8 @@ static int foundglob (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), s, it;
   const TValue *v;
   int i = globfact(R, pc, &s, &v);
-  if (i == MAXFACTS) return 1;
-  if (R->mode == M_EMIT) {
+  if (i == MAXFACTS && !R->open[pc]) return 1;
+  if (R->mode == M_EMIT && !R->open[pc]) {
     it = slotitem(R, JIT_ST_t2_chkfn, a);
     if (!exititem(R, it, newexit(R, EX_GUARD, pc + 1, pc, a, 0))) return 0;
     R->items[it].pc0 = (uint64_t)(uintptr_t)fvalue(v);
@@ -2946,33 +2973,46 @@ static int foundglob (TR *R, int pc) {
 
 static int lowgetglob (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), f = CT(R, pc)->off - 1, s, it;
+  int a = GETARG_A(i), f = CT(R, pc)->off - 1, s, it, in = R->ctxof[pc] > 0;
+  int two = R->open[pc], next = pc + 1 + two;
   const TValue *v;
   int k = globfact(R, pc, &s, &v);
   if (hasfact(R, s, k)) {
-    if (R->mode == M_MARK) R->gain += 2 * R->w;
+    if (R->mode == M_MARK) R->gain += 2 * R->w * (unsigned)(1 + two);
     if (!defmem(R, a)) return 0;
     if (R->mode == M_EMIT) {
       if ((it = slotitem(R, JIT_ST_tr_setfn, a)) < 0) return 0;
       R->items[it].pc0 = (uint64_t)(uintptr_t)fvalue(v);
     }
     R->selff = FACT(layoutof(R, 0, (const void *)(uintptr_t)fvalue(v), 0));
-    return fall(R, pc + 1);
+    return fall(R, next);
   }
-  if (R->ctxof[pc] == 0) return memop(R, pc);
+  if (!in && !two) return memop(R, pc);
+  if (R->mode == M_MARK && two) R->gain += R->w;
   /* of an inlined callee: where its cache says, or tier 1 goes on */
-  if (!killcopies(R, a) || (f = memof(R, f)) < 0) return 0;
+  if (!killcopies(R, a) || (in && (f = memof(R, f)) < 0)) return 0;
   if (R->mode == M_EMIT) {
     Ref w = leavenode(R, pc);
-    it = slotitem(R, JIT_ST_tr_getglob, a);
+    it = slotitem(R, !two ? JIT_ST_tr_getglob : in ? JIT_ST_tr_libc
+                                                   : JIT_ST_tr_lib, a);
     if (!exititem(R, it, w)) return 0;
-    R->items[it].rb = (uint32_t)f * sizeof(StackValue);
+    if (in) R->items[it].rb = (uint32_t)f * sizeof(StackValue);
     R->items[it].uvb = (uint32_t)(offsetof(LClosure, upvals) +
                                   (size_t)GETARG_B(i) * sizeof(UpVal *));
     bake(R, it, bakedsite(R, pc), &KT(R, pc)[GETARG_C(i)]);
+    if (two) {
+      uint32_t nc = bakedsite(R, pc + 1);
+      uint64_t c[2];
+      c[0] = R->items[it].pc0;
+      c[1] = (uint64_t)(uintptr_t)fieldkey(CT(R, pc)->p, R->code[pc + 1]);
+      R->items[it].a = nc >> 8; R->items[it].cs = nc & 0xff;
+      R->items[it].pc0 = (uint64_t)(uintptr_t)fvalue(v);
+      if ((R->items[it].kc = poolk(R, c, 2)) < 0) return 0;
+    }
   }
+  if (!in && !R->cur[s]) R->cur[s] = ST_OK;
   R->cur[a] = 0;
-  return foundglob(R, pc) && fall(R, pc + 1);
+  return foundglob(R, pc) && fall(R, next);
 }
 
 /* the checks that hold for every inlined call of the region until the next
@@ -3867,7 +3907,9 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
   }
   R->vn += q->sizecode + 2;
   memset(R->open + X->start, 0, (size_t)q->sizecode + 2);
-  for (k = 0; k < q->sizecode; k++) closeopen(R, X->start + k);
+  for (k = 0; k < q->sizecode; k++) {
+    closeopen(R, X->start + k); fuselib(R, X->start + k);
+  }
   /* returns */
   for (k = 0; k < q->sizecode; k++) {
     int vp = X->start + k, nr;
@@ -3897,6 +3939,7 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
       if (reach[k] != 1) continue;
       reach[k] = 2; d = 1;
       if (R->cold[vp]) continue;
+      if (ISFUSED(R, vp)) reach[k + 1] |= 1;
       if (R->retto[vp] < 0) inlineat(R, vp, depth + 1);
       if (op == OP_RETURN || op == OP_TAILCALL ||
           plan(R, vp) == P_BRIDGE) goto no;
@@ -3965,7 +4008,7 @@ static void trymm (TR *R, int pc, int depth) {
 
 static void inlineat (TR *R, int pc, int depth) {
   OpCode op = GET_OPCODE(R->code[pc]);
-  if (R->cold[pc]) return;
+  if (R->cold[pc] || (pc > 0 && ISFUSED(R, pc - 1))) return;
   if (op == OP_CALL) trycall(R, pc, depth);
   else if (op == OP_SELF || op == OP_GETFIELD) trymm(R, pc, depth);
 }
@@ -4070,7 +4113,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   memset(R->retto, -1, (size_t)R->maxvn * sizeof(int));
   R->vn = p->sizecode + 2;
   for (pc = R->h; pc <= R->e; pc++) R->cold[pc] = (unsigned char)never(R, pc);
-  for (pc = R->h; pc <= R->e; pc++) closeopen(R, pc);
+  for (pc = R->h; pc <= R->e; pc++) { closeopen(R, pc); fuselib(R, pc); }
   for (pc = R->h; pc <= R->e; pc++) inlineat(R, pc, 1);
   R->nb = R->vn - R->h;
   nb = (size_t)R->nb;

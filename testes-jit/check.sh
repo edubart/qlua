@@ -165,6 +165,7 @@ else
     step fuzz-fact fuzz fact 1..5000 def,thr0,exit,t7,r0,r1
     step fuzz-mix fuzz mix 1..3000
     step fuzz-glob fuzz glob 1..3000
+    step fuzz-lib fuzz lib 1..1500 def,thr0,exit,r1
     step fuzz-open fuzz open 1..3000
     step fuzz-dead fuzz dead 1..3000
     step mutate "$HERE/mutate.sh"
@@ -182,6 +183,7 @@ else
     step fuzz-fact fuzz fact 1..500 def,thr0,exit,r1
     step fuzz-mix fuzz mix 1..300
     step fuzz-glob fuzz glob 1..500
+    step fuzz-lib fuzz lib 1..150
     step fuzz-dead fuzz dead 1..200
   fi
 fi

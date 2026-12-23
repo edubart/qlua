@@ -247,7 +247,8 @@ static uintptr_t cklay (TR *R, int i, const Val *L) {
 /* the slot of L->top before 'pc', if this comes after a builtin whose call was
    open and takes all values up to there; else 0 */
 static int cktopat (TR *R, int pc) {
-  return (pc > R->h && R->open[pc - 1]) ? GETARG_A(R->code[pc - 1]) + 1 : 0;
+  return (pc > R->h && R->open[pc - 1] &&
+          GET_OPCODE(R->code[pc - 1]) == OP_CALL) ? GETARG_A(R->code[pc - 1]) + 1 : 0;
 }
 static void cktop (Ck *K, const CkSt *S, int pc) {
   int s = cktopat(K->R, pc);
@@ -447,7 +448,7 @@ static uintptr_t ckmethod (Ck *K, const Item *t) {
   const TValue *k = &KT(R, pc)[GETARG_C(R->code[pc])];
   ck(!R->inl[pc] || R->ctx[R->inl[pc]].pure, "function not pure", 0);
   return FNLAYOUT + (uintptr_t)layoutcl(R, R->inl[pc] ? R->ctx[R->inl[pc]].mmnode
-                     : 0, gcvalue(k), LY_METHOD,
+                     : 0, gcvalue(k), NULL, LY_METHOD,
                      (const LClosure *)(uintptr_t)t->pc1);
 }
 /* forget the items of loop 'l', or of all (-1) */
@@ -541,6 +542,7 @@ static uintptr_t ckglob (Ck *K, const Item *t) {
   Instruction i = R->code[K->pc];
   return FNLAYOUT + (uintptr_t)layoutcl(R, R->ctxof[K->pc] ?
       (uint32_t)GETARG_B(i) + 1 : 0, gcvalue(&KT(R, K->pc)[GETARG_C(i)]),
+      R->open[K->pc] ? fieldkey(CT(R, K->pc)->p, R->code[K->pc + 1]) : NULL,
       LY_GLOBAL, (const LClosure *)(uintptr_t)t->pc0);
 }
 
@@ -806,6 +808,21 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
        fieldkey(CT(R, K->pc)->p, i), "another global", up);
     ck((t->noff << 8 | t->nlsz) == bakedsite(R, K->pc), "another node", a);
     S->mem[ra] = S->L[1][a];
+  }
+  else if (IS("tr_lib")) {  /* two lookups at once ('fuselib') */
+    const Proto *q = CT(R, K->pc)->p;
+    const uint64_t *k = &R->pool[t->kc];
+    s = ckglobslot(K);
+    ck(op == OP_GETTABUP && R->open[K->pc] && ra == a, "no two lookups", a);
+    ck((nm[6] == 'c') == (R->ctxof[K->pc] > 0), "whose upvalue", s);
+    ck(nm[6] != 'c' || S->mem[rb] == B[s], "closure", s);
+    ck(up - R->nr == GETARG_B(i) && k[0] == (uintptr_t)fieldkey(q, i) &&
+       k[1] == (uintptr_t)fieldkey(q, R->code[K->pc + 1]), "another global", up);
+    ck((t->noff << 8 | t->nlsz) == bakedsite(R, K->pc) &&
+       (t->a << 8 | t->cs) == bakedsite(R, K->pc + 1), "another node", a);
+    if (nm[6] != 'c') S->out[up] = 1;
+    know(K, S, B[s], 0, ckglob(K, t));
+    know(K, S, S->mem[ra] = S->L[1][a], 0, ckfn(R, t));
   }
   else if (IS("tr_setfn")) {
     ck(knownfn(S, B[ckglobslot(K)], ckglob(K, t)), "global not checked", b);
