@@ -5,8 +5,8 @@
 -- '<close>' variables.  'g' is reached as a local, an upvalue, a field, a
 -- global or 'math.x', and is replaced late (and put back) by functions with any
 -- number of results, callable tables, nil, functions that yield, raise, set a
--- hook, or show the frames around them.  Every fifth seed dumps the
--- (temporary) slots too, from a hook.  Rules for generators: README.md.
+-- hook, or show the frames around them.  Every fifth seed shows
+-- them from a hook too.  Rules for generators: README.md.
 local seed = tonumber(arg[1]) or 1
 math.randomseed(seed)
 local R = math.random

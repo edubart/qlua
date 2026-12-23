@@ -16,6 +16,7 @@ local function dump(level, tag)
   for i = 1, 250 do
     local n, v = debug.getlocal(level, i)
     if not n then break end
+    if n == "(temporary)" then v = nil end  -- (not promised: JIT_REPORT.md)
     out[#out+1] = n .. "=" .. show(v)
   end
   print(tag, table.concat(out, " "))

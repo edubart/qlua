@@ -79,9 +79,8 @@ seed1() {      # seed -> prints one result line
             timeout -k 1 "$t" \
             bash -c 'exec -a lua "$0" "$1"' "$2" "$p" \
             > "$OUT/p$s.${3:-$1}" 2>&1; echo "exit=$?" >> "$OUT/p$s.${3:-$1}")
-          # (dead slots may differ from stock's, see JIT_REPORT.md: seeds that
-          # nobody has seen before are compared without them)
-          [ -z "${FUZZ_NOTEMPS:-}" ] || sed -i -E 's/\(temporary\)=[^ ,]*//g' "$OUT/p$s.${3:-$1}"; }
+          # (what a slot without a name holds is not promised: JIT_REPORT.md)
+          sed -i -E 's/\(temporary\)=[^ ,]*//g' "$OUT/p$s.${3:-$1}"; }
   tmo() { grep -q '^exit=\(124\|137\)$' "$OUT/p$s.$1"; }
   timeout 5 "${REF:-$LUA}" "$HERE/$GEN" "$s" "$NST" > "$p" 2>&1 || { echo "GENFAIL $s"; return; }
   run ref "${REF:-$LUA}"

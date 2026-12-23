@@ -114,7 +114,7 @@ local D = setmetatable({}, {__add = function ()
   for i = 1, 250 do
     local n, v = debug.getlocal(2, i)
     if n == nil then break end
-    if type(v) == "number" then s[#s + 1] = i .. "=" .. fmt(v) end
+    if type(v) == "number" and n ~= "(temporary)" then s[#s + 1] = i .. "=" .. fmt(v) end
   end
   print(table.concat(s, " "))
   return 0

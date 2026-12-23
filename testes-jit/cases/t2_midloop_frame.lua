@@ -85,7 +85,7 @@ for mode = 1, 4 do
   print("yield1", ok, v)
   -- the loop frame is level 2 of co (level 1: the __index function)
   local names = {}
-  for j = 1, 20 do local nm, val = debug.getlocal(co, 2, j); if not nm then break end; names[#names+1] = nm.."="..(type(val)=="number" and tostring(val) or type(val)) end
+  for j = 1, 20 do local nm, val = debug.getlocal(co, 2, j); if not nm then break end; names[#names+1] = nm.."="..(nm == "(temporary)" and "?" or type(val)=="number" and tostring(val) or type(val)) end
   print(table.concat(names, " "))
   if mode == 1 then
     -- join inc's upvalue 'base' to cap's upvalue 's' (the running loop's local)

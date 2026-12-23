@@ -244,6 +244,8 @@ enum { M_ANALYZE, M_MARK, M_EMIT };
 /* a function whose code is in the region: 0: the running one; others:
    inlined callees, their bytecode renumbered into the region's frame and
    appended to 'code' */
+typedef struct Slots { uint64_t w[4]; } Slots;
+
 typedef struct Ctx {
   Proto *p; LClosure *cl; const JitPcInfo *pi;
   int off;             /* its R[0] in the region's frame */
@@ -255,6 +257,7 @@ typedef struct Ctx {
   uint32_t mmnode;     /* of one: the node of its metatable that has it, as in
                           an inline cache; and MM_NODE */
   int ret, pure;       /* of one: where it returns, or -1; see 'puremm' */
+  Slots live;          /* the slots live as long as it runs: 'liveness' */
 } Ctx;
 /* pseudo-slots before the last: the address, in a register, of the array of the
    table in slot 'arrof'.  Only for its known items ('items'): what makes them
@@ -298,6 +301,7 @@ typedef struct TR {
   int at, xn, xitem;       /* second entry: its pc (or -1), node, item */
   int h, e, nb;
   int nr, ns;          /* frame slots; and with the upvalues after them */
+  Slots *live;             /* [vn] the slots that are not dead: 'liveness' */
   StkId base; LClosure *cl;
   struct TRSpec { TValue v; int mixed; }
     specbuf[8];                   /* 'specdef': an array's value, and whether
@@ -1094,6 +1098,179 @@ static int succs (TR *R, int pc, int *t) {
   }
 }
 
+/*
+** {===============================================** Dead slots.  A register whose slot no code reads any more is not stored
+** when it is given up: at the end of a block, for a bridge or an exit
+** ('dropped').  What reads a slot at 'pc' or later:
+**  - the original bytecode, not that of the region, of the function and the
+**    inlined callees, on all ways: tier 1 goes on with it at any exit;
+**  - the debug library while the slot is a variable: from the pc on where
+**    its name begins, though it got its value before;
+**  - closures: a slot that is an upvalue of one is never dead;
+**  - what comes after the call, for the slots of the callers.
+** The slot keeps an older value, as slots of dead temporaries always do: the
+** collector marks it or, above the top, clears it.  Only debug.getlocal shows
+** it, as a "(temporary)".  Checked builds store nil there: whoever reads it
+** gives another result.
+** ================================================*/
+
+#define HASSLOT(l,s)	((l)->w[(s) >> 6 & 3] >> ((s) & 63) & 1)
+
+static void addslots (Slots *l, int lo, int hi) {
+  for (; lo < hi && lo < 256; lo++) l->w[lo >> 6] |= (uint64_t)1 << (lo & 63);
+}
+static void delslots (Slots *l, int lo, int hi) {
+  for (; lo < hi && lo < 256; lo++) l->w[lo >> 6] &= ~((uint64_t)1 << (lo & 63));
+}
+
+/* from the slots live after the instruction 'i' (in 'l') to those live before
+   it; 'o': the first slot of its frame; 'top': the end of its operands from A
+   on when it has B == 0 */
+static void livebefore (Instruction i, int top, int o, Slots *l) {
+  OpCode op = GET_OPCODE(i);
+  int a = GETARG_A(i) + o, b = getarg(i, POS_B, SIZE_B), c = getarg(i, POS_C, SIZE_C);
+#define RD(s)	addslots(l, s, (s) + 1)
+#define WR(s)	delslots(l, s, (s) + 1)
+  switch (op) {
+    case OP_MOVE: case OP_UNM: case OP_BNOT: case OP_NOT: case OP_LEN:
+    case OP_GETI: case OP_GETFIELD: case OP_ADDI: case OP_ADDK: case OP_SUBK:
+    case OP_MULK: case OP_MODK: case OP_POWK: case OP_DIVK: case OP_IDIVK:
+    case OP_BANDK: case OP_BORK: case OP_BXORK: case OP_SHLI: case OP_SHRI:
+      WR(a); RD(b + o); break;
+    case OP_SELF: delslots(l, a, a + 2); RD(b + o); break;
+    case OP_LOADI: case OP_LOADF: case OP_LOADK: case OP_LOADKX:
+    case OP_LOADFALSE: case OP_LFALSESKIP: case OP_LOADTRUE: case OP_GETUPVAL:
+    case OP_GETTABUP: case OP_NEWTABLE: case OP_CLOSURE:
+      WR(a); break;
+    case OP_LOADNIL: delslots(l, a, a + b + 1); break;
+    case OP_ADD: case OP_SUB: case OP_MUL: case OP_MOD: case OP_POW: case OP_DIV:
+    case OP_IDIV: case OP_BAND: case OP_BOR: case OP_BXOR: case OP_SHL:
+    case OP_SHR: case OP_GETTABLE: case OP_GETVARG:
+      WR(a); RD(b + o); RD(c + o); break;
+    case OP_SETTABUP: if (!GETARG_k(i)) RD(c + o); break;
+    case OP_SETTABLE: RD(b + o);  /* FALLTHROUGH */
+    case OP_SETI: case OP_SETFIELD: RD(a); if (!GETARG_k(i)) RD(c + o); break;
+    case OP_MMBIN: case OP_EQ: case OP_LT: case OP_LE: RD(a); RD(b + o); break;
+    case OP_TESTSET: RD(b + o); break;
+    case OP_SETUPVAL: case OP_MMBINI: case OP_MMBINK: case OP_TBC: case OP_EQK:
+    case OP_EQI: case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI: case OP_TEST:
+    case OP_RETURN1: case OP_ERRNNIL: RD(a); break;
+    case OP_CONCAT: delslots(l, a, 256); addslots(l, a, a + b); break;
+    case OP_CALL: case OP_TAILCALL:
+      delslots(l, a, 256); addslots(l, a, b ? a + b : top); break;
+    case OP_RETURN: addslots(l, a, b ? a + b - 1 : top); break;
+    case OP_FORLOOP: case OP_FORPREP: addslots(l, a, a + 3); break;
+    case OP_TFORCALL: delslots(l, a + 4, 256);  /* FALLTHROUGH */
+    case OP_TFORPREP: case OP_TFORLOOP: addslots(l, a, a + 4); break;
+    case OP_SETLIST:
+      b = GETARG_vB(i); addslots(l, a, b ? a + b + 1 : top); break;
+    case OP_VARARG: delslots(l, a, 256); if (GETARG_k(i)) RD(b + o); break;
+    case OP_JMP: case OP_CLOSE: case OP_RETURN0: case OP_VARARGPREP:
+    case OP_EXTRAARG: break;
+    default: addslots(l, 0, 256); break;
+  }
+#undef RD
+#undef WR
+}
+
+/* the pcs after 'k' in 'p' (not only those in the region) */
+static int allsuccs (const Proto *p, int k, int *t) {
+  Instruction i = p->code[k];
+  OpCode op = GET_OPCODE(i);
+  t[0] = k + 1;
+  switch (op) {
+    case OP_RETURN: case OP_RETURN0: case OP_RETURN1: return 0;
+    case OP_JMP: t[0] += GETARG_sJ(i); return 1;
+    case OP_LFALSESKIP: t[0]++; return 1;
+    case OP_FORLOOP: case OP_TFORLOOP: t[1] = k + 1 - GETARG_Bx(i); return 2;
+    case OP_FORPREP: t[1] = k + 2 + GETARG_Bx(i); return 2;
+    case OP_TFORPREP: t[0] += GETARG_Bx(i); return 1;
+    default:
+      t[1] = k + 2;
+      return 1 + ((op >= OP_ADDI && op <= OP_SHR) || (op >= OP_EQ && op <= OP_TESTSET));
+  }
+}
+
+/* one pass over the context 'x'; did something change? */
+static int livectx (TR *R, int x, const unsigned char *nact) {
+  Ctx *c = &R->ctx[x];
+  const Proto *p = c->p;
+  int start = x ? c->start : 0, k, j, u, changed = 0;
+  Slots *all = &c->live, l;  /* live at all pcs of 'x' */
+  for (k = 0; k < p->sizep && !luaJ_mutated("t2.dead.upval"); k++)
+    for (u = 0; u < p->p[k]->sizeupvalues; u++)
+      if (p->p[k]->upvalues[u].instack)
+        addslots(all, c->off + p->p[k]->upvalues[u].idx,
+                 c->off + p->p[k]->upvalues[u].idx + 1);
+  if (x) {  /* what the callers need when it is over, and while it runs */
+    Ctx *y = &R->ctx[c->parent];
+    l = R->live[c->callpc + 1];
+    j = GETARG_A(R->code[c->callpc]);  /* (its result) */
+    delslots(&l, j, c->mm ? j + 1 : 256);
+    addslots(&l, y->off, y->off + nact[c->callpc]);
+    addslots(&l, c->off - 1, c->off + (c->mm ? 2 : 0));
+    for (j = 0; j < 4 && !luaJ_mutated("t2.dead.caller"); j++)
+      all->w[j] |= l.w[j] | y->live.w[j];
+  }
+  for (k = p->sizecode - 1; k >= 0; k--) {
+    int t[2], n = allsuccs(p, k, t);
+    memset(&l, 0, sizeof(l));
+    while (--n >= 0) {
+      Slots m;
+      if (t[n] >= p->sizecode) continue;
+      m = R->live[start + t[n]];
+      u = c->off + GETARG_A(p->code[k]);
+      if (n == 0 && GET_OPCODE(p->code[k]) == OP_TESTSET)
+        delslots(&m, u, u + 1);  /* (written on this way only) */
+      for (j = 0; j < 4; j++) l.w[j] |= m.w[j];
+    }
+    j = luaJ_mutated("t2.dead.open") ? 0 : 256;  /* open operands end at the
+                                       top: known after 'closeopen' */
+    if (k > 0 && R->open[start + k - 1] &&
+        GET_OPCODE(R->code[start + k - 1]) == OP_CALL)
+      j = GETARG_A(R->code[start + k - 1]) + 1;
+    livebefore(p->code[k], j, c->off, &l);
+    addslots(&l, c->off, c->off + nact[start + k]);
+    for (j = 0; j < 4; j++) {
+      l.w[j] |= all->w[j];
+      if (l.w[j] & ~R->live[start + k].w[j]) {
+        R->live[start + k].w[j] |= l.w[j]; changed = 1;
+      }
+    }
+  }
+  return changed;
+}
+
+/* (the variables of a function are its first slots: 'nact' of them) */
+static void liveness (TR *R) {
+  unsigned char *nact = (unsigned char *)tmem(R, (size_t)R->vn);
+  int x, k, i, changed;
+  R->live = (Slots *)tmem(R, (size_t)R->vn * sizeof(Slots));
+  if (R->why != NULL) return;
+  for (k = 0; k < R->vn; k++) R->live[k].w[0] = R->live[k].w[1] = R->live[k].w[2] =
+                                 R->live[k].w[3] = ~(uint64_t)0;
+  for (x = 0; x < R->nctx; x++) {
+    const Proto *p = R->ctx[x].p;
+    int start = x ? R->ctx[x].start : 0;
+    memset(&R->ctx[x].live, 0, sizeof(Slots));
+    memset(&R->live[start], 0, (size_t)p->sizecode * sizeof(Slots));
+    for (i = 0; i < p->sizelocvars && !luaJ_mutated("t2.dead.name"); i++)
+      for (k = p->locvars[i].startpc; k < p->locvars[i].endpc && k < p->sizecode; k++)
+        nact[start + k]++;
+  }
+  do {
+    for (changed = x = 0; x < R->nctx; x++) changed |= livectx(R, x, nact);
+  } while (changed);
+}
+
+/* is slot 's' dead before 'pc'? */
+static int deadslot (TR *R, int pc, int s) {
+  return s < R->nr && !HASSLOT(&R->live[pc], s);
+}
+
+/* }====================================================== */
+
+
 static int numuses (TR *R, int pc, int *u) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
@@ -1327,6 +1504,16 @@ static int copymem (TR *R, int k, int b) {
   return 1;
 }
 
+/* slot 's' is dead: its register, if it is out of date, is not stored */
+static int dropped (TR *R, int s) {
+#if defined(TR_CHECK)
+  if ((R->cur[s] & ST_DIRTY) && R->mode == M_EMIT &&
+      slotitem(R, JIT_ST_tr_nil, s) < 0) return 0;
+#endif
+  R->cur[s] = 0;
+  return 1;
+}
+
 /* bring the memory of slot 's' up to date; its register (or that it is a
    copy) stays valid */
 static int flush1 (TR *R, int s) {
@@ -1352,6 +1539,17 @@ static int flush1 (TR *R, int s) {
 /*
 ** {===============================================** Nodes, routes and edges
 ** ================================================*/
+
+/* the slots that others are pending copies of in state 's' */
+static Slots sources (TR *R, const State *s) {
+  Slots l;
+  int k;
+  memset(&l, 0, sizeof(l));
+  for (k = 0; k < R->nr; k++)
+    if (s[k] & PENDING && !luaJ_mutated("t2.dead.src"))
+      addslots(&l, SRC(s[k]), SRC(s[k]) + 1);
+  return l;
+}
 
 static int newnode (TR *R, int pc, int ver) {
   TNode *n;
@@ -1414,11 +1612,18 @@ static void merge (TR *R, int m, const State *s) {
   State *d = IN(R, m);
   unsigned char *F = FORCED(R, m), *A = R->tmpw;
   int k, changed = 0;
+  Slots srcs;
   memcpy(A, AIN(R, N->pc), (size_t)R->ns);
   for (k = 0; k < R->nr; k++)  /* a use of a copy is one of its source */
     if (s[k] & PENDING) A[SRC(s[k])] |= AIN(R, N->pc)[k];
+  srcs = sources(R, s);
   for (k = R->ns - 1; k >= 0; k--) {  /* (sources that are upvalues first) */
     int v = s[k], o = d[k], n, up = (k >= R->nr && k != ROOM(R));
+    if (deadslot(R, N->pc, k) && (!HASSLOT(&srcs, k) || (N->dirty && !o))) {
+      if (o != 0) { d[k] = 0; changed = 1; }  /* (dropped on some edge: it is
+                                                 never loaded again) */
+      continue;
+    }
     if ((v & (ST_REG | ST_DIRTY)) == ST_REG && !WANTS(A[k], TYPE(v)))
       v = noreg(R, k, TYPE(v));
     if (N->dirty == 0) n = ((v & ST_REG) && nohoist(R, N->pc, k)) ? 0 : v;
@@ -1508,6 +1713,7 @@ static int knowsmore (TR *R, const State *s, int n) {
   int k;
   for (k = 0; k < R->nr; k++) {
     int x = TYPE(settled(d, k)), y = TYPE(settled(s, k));
+    if (deadslot(R, R->nodes[n].pc, k)) continue;
     if (((s[k] & ST_DIRTY) && !(d[k] & ST_DIRTY)) ||
         ((A[k] & W_NUM) && x && y && x != y) ||
         (R->facts[k] & ~R->nodes[n].facts[k])) return 1;
@@ -1699,9 +1905,14 @@ static int defmem (TR *R, int a) {
 static int fixup (TR *R, int m) {
   State *d = IN(R, m);
   int s, tpc = R->nodes[m].pc;
+  Slots srcs = sources(R, d);
   for (s = 0; s < R->nr; s++) {  /* copies that do not stay pending */
     int f = R->cur[s], t = d[s];
     if (!(f & PENDING)) continue;
+    if (t == 0 && deadslot(R, tpc, s)) {
+      if (!dropped(R, s)) return 0;
+      continue;
+    }
     if (SAMECOPY(f, t)) {
       if (!(t & ST_DIRTY) && !flush1(R, s)) return 0;
       R->cur[s] = (State)t;
@@ -1714,6 +1925,9 @@ static int fixup (TR *R, int m) {
     }
     else if (!endcopy(R, s)) return 0;
   }
+  for (s = 0; s < R->nr; s++)
+    if (d[s] == 0 && deadslot(R, tpc, s) && !HASSLOT(&srcs, s) &&
+        !dropped(R, s)) return 0;
   for (s = 0; s < R->ns; s++)  /* stores first */
     if ((R->cur[s] & (ST_DIRTY | PENDING)) == ST_DIRTY &&
         !((d[s] & ST_DIRTY) && TYPE(d[s]) == TYPE(R->cur[s])))
@@ -1792,6 +2006,7 @@ static int edgenode (TR *R, int tpc) {
     if (!R->nodes[m].reach) R->nodes[m].reach = 1;
     for (s = 0; s < R->ns; s++) {
       int c = R->cur[s];
+      if (d[s] == 0 && deadslot(R, tpc, s)) continue;
       if (edgereg(R, c, d[s]) && c != d[s]) c = d[s];
       if (!(c & ST_REG)) continue;
       OUT(R, R->n)[s] = (State)c;  /* (union over the edges) */
@@ -2002,7 +2217,7 @@ static int def (TR *R, int a, int ty, int *d) {
   if (!killcopies(R, a)) return 0;
   R->isint = (c | ST_REG) == (TY_INT | ST_REG) || luaJ_mutated("t2.store.tag");
   r = setreg(R, a, ty, 1);
-  if (R->mode == M_MARK) R->wwt[webfind(R, WOUT(R, R->n, a))] += R->w;
+  if (R->mode == M_MARK) R->wwt[webfind(R, WOUT(R, R->n, a))] += 2 * R->w;
   if (R->mode != M_EMIT) { *d = 0; return 1; }
   *d = (r >= 0) ? r : scr(R, ty);
   return *d >= 0;
@@ -2247,7 +2462,9 @@ static int bridge (TR *R, int pc) {
       return R->mode != M_EMIT || jump(R, x);
     }
   for (s = 0; s < R->ns && !luaJ_mutated("t2.bridge.flush"); s++)
-    if (!flush1(R, s)) return 0;
+    if (!deadslot(R, pc, s) && !flush1(R, s)) return 0;
+  for (s = 0; s < R->nr; s++)  /* (now no copy needs them) */
+    if (deadslot(R, pc, s) && !dropped(R, s)) return 0;
   memset(R->cur, 0, (size_t)R->ns * sizeof(State));
   if (!luaJ_mutated("t2.fact.bridge")) nofacts(R);
   if (R->mode == M_MARK) R->bridges += R->w;
@@ -2762,6 +2979,10 @@ static int lowset (TR *R, int pc) {
   Ref w;
   int knum = vk && !iscollectable(&KT(R, pc)[c]);
   int hs = findfb(R, pc, a, 5) != NULL;
+  int vs = vk ? 0 : srcof(R, c);  /* a number that found no register goes */
+  int mm = R->mode == M_EMIT && !vk && vs < R->nr && !inreg(R, c);
+  int mf = mm && vty == TY_FLT, mi = mm && vty == TY_INT && !hs;  /* through F7
+                                 or, when key and table do not, ISCR */
   Opnd b, v;
   char ks[24];
   fk = !isk && peekn(R, pc, GETARG_B(i)) == TY_FLT;
@@ -2770,22 +2991,24 @@ static int lowset (TR *R, int pc) {
   if (vty != TY_FLT) {
     if (!luaJ_mutated("t2.fact.store")) noitems(R, -1);
   }
-  else if (!hs && !isk && !fk && !vk && inreg(R, c) &&
+  else if (!hs && !isk && !fk && !vk && (inreg(R, c) || mf) &&
            (el = items(R, pc, a, GETARG_B(i), 0)) < -1) return 0;
-  hs = hs && !vk && inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB;
+  hs = hs && !vk && (mf || (inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB));
   if (hs ? !flush1(R, a) : el < 0 && !tabopnd(R, a, -1, &t)) return 0;
   if (isk) opimm(&b, GETARG_B(i));
   else if (!keyopnd(R, &b, GETARG_B(i), -1)) return 0;
-  isreg = !vk && inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB;
+  mi = mi && !b.mem && !fk;
+  isreg = mf || mi || (!vk && inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB);
   if (!vk && !isreg && !flush1(R, c)) return 0;
   if (el >= 0) t = arrreg(R, el);
-  else if (t < 0 && !hs && !fk)
+  else if (t < 0 && !hs && !fk && !mi)
     t = tabscr(R, a, &b);
   if (t >= 0 && vk && !knum && R->mode == M_EMIT) {  /* (an object) */
     if (!flush1(R, a)) return 0;
     t = -1;
   }
-  if (isreg && !regopnd(R, &v, c)) return 0;
+  if (mf || mi) { v.ty = vty; v.reg = mf ? 7 : ISCR; }
+  else if (isreg && !regopnd(R, &v, c)) return 0;
   if (fk && !toint(R, pc, &b)) return 0;
   item = (el < 0 && (!hs || luaJ_mutated("t2.hash.set"))) ? itemkey(R, &b)
                                                           : MAXFACTS;
@@ -2797,6 +3020,7 @@ static int lowset (TR *R, int pc) {
     if (!keyname(R, ks, &b, t)) return 0;
     w = (el >= 0 || known) ? ref(K_NEXT, 0) : (isreg && !hs) ?
         newexit(R, EX_GUARD, pc, pc, a, 5) : newslow(R, pc, 0);
+    if ((mf || mi) && !ldslot(R, vty, v.reg, vs)) return 0;
     if (isreg && v.ty == TY_FLT && v.reg != 7) {
       if (newitem(R, stidx("t2_fmov_7_%d", v.reg)) < 0) return 0;
       v.reg = 7;
@@ -3314,24 +3538,20 @@ static int lowmath (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), d, i, rt;
   Ref w = ref(K_NEXT, 0);
   int m = builtin(R, pc, 0), n = GETARG_B(R->code[pc]) - 1;
-  int top = a + 1 + n;  /* the slot where the C function pushes its result */
   Opnd o[3], *b = &o[0];
-  if (top < R->nr && (!flush1(R, top) || !killcopies(R, top))) return 0;
   for (i = 0; i < n; i++)
     if (!opreg(R, &o[i], a + 1 + i, a)) return 0;
   w = newslow(R, pc, 0);
   if (!chkcfn(R, a, R->fns[m], w) || !builtinroom(R, pc, CALLTOP(R, pc), w)) return 0;
   rt = (m == MO_FLOOR || m == MO_CEIL) ? TY_INT :
        (m == MO_SQRT || m >= MO_EXP) ? TY_FLT : b->ty;
-  if (top < R->nr) R->cur[top] = 0;
   if (!def(R, a, rt, &d)) return 0;
   if (R->mode == M_EMIT) {
-    int ok, same = 0;  /* (an integer has no floor to push) */
+    int ok;
     if (m >= MO_EXP) ok = callflt(R, builtins[m].f, d, b, n > 1 ? &o[1] : NULL);
     else switch (m) {
       case MO_FLOOR: case MO_CEIL:
-        same = (b->ty == TY_INT);
-        ok = same ? iload(R, d, b) : floadf(R, 7, b) &&
+        ok = (b->ty == TY_INT) ? iload(R, d, b) : floadf(R, 7, b) &&
              exititem(R, newitem(R, stidx("t2_f%s_%d_7",
                                 m == MO_FLOOR ? "floor" : "ceil", d)), w);
         break;
@@ -3343,7 +3563,6 @@ static int lowmath (TR *R, int pc) {
                newitem(R, stidx(m == MO_SQRT ? "t2_fsqrt_%d" : "t2_fabs_%d", d)) >= 0;
     }
     if (!ok || !stdef(R, a, rt, d)) return 0;
-    if (!same && !luaJ_mutated("t2.bi.dead") && !storeslot(R, rt, d, top)) return 0;
     if (R->open[pc] && !luaJ_mutated("t2.open.top") &&
         slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
   }
@@ -3440,8 +3659,9 @@ static int lowclose (TR *R, int pc) {
 static int lowmixmm (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), m = builtin(R, pc, 0), s, it;
   Ref w;
-  for (s = a; s <= a + 3 && s < R->nr; s++)
-    if (!flush1(R, s) || !killcopies(R, s)) return 0;
+  for (s = a; s <= a + 2; s++)
+    if (!flush1(R, s)) return 0;
+  if (!killcopies(R, a)) return 0;
   w = newslow(R, pc, 0);
   if (!chkcfn(R, a, R->fns[m], w) ||
       !builtinroom(R, pc, CALLTOP(R, pc), w)) return 0;
@@ -3451,7 +3671,6 @@ static int lowmixmm (TR *R, int pc) {
     if (R->open[pc] && slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
   }
   R->cur[a] = 0;
-  if (a + 3 < R->nr) R->cur[a + 3] = 0;
   return fall(R, pc + 1);
 }
 
@@ -3722,8 +3941,10 @@ static int emitexit (TR *R, Exit *x) {
   for (s = 0; s < R->ns; s++) {
     if (x->kind >= EX_SLOW ? luaJ_mutated("t2.slow.flush")
                            : luaJ_mutated("t2.exit.flush")) break;
-    if (!flush1(R, s)) return 0;
+    if (!deadslot(R, x->tpc, s) && !flush1(R, s)) return 0;
   }
+  for (s = 0; s < R->nr; s++)
+    if (deadslot(R, x->tpc, s) && !dropped(R, s)) return 0;
   if (x->kind == EX_GUARD || x->kind == EX_LOAD) {
     Ctx *gc = CT(R, x->gpc);
     int in = R->inl[x->gpc], op = GET_OPCODE(R->code[x->gpc]);
@@ -4395,6 +4616,8 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->creg = (signed char *)tmem(R, ns);
   if (R->why != NULL) goto done;
   memset(R->nodeof, -1, nb * TR_PCNODES * sizeof(int));
+  liveness(R);
+  if (R->why != NULL) goto done;
   ant(R);
   if (newnode(R, R->h, 0) < 0) goto done;
   R->nodes[0].dirty = 2;  /* all in memory, unknown */

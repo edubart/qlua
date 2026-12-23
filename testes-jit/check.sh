@@ -120,7 +120,6 @@ corohost() {   # SEEDS: the programs of fuzzgen_coro.lua in a host (corohost.c),
 }
 
 BASE=${FUZZ_BASE:-$((RANDOM * 32768 + RANDOM + 100000))}
-[ $FULL = 0 ] || export FUZZ_NOTEMPS=1
 from() { echo "$BASE..$((BASE + $1 - 1))"; }  # N: that many seeds, --full
 
 export -f corohost rpalloc asynchook dump1 dumpcheck fuzz runjobs

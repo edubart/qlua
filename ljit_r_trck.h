@@ -273,6 +273,7 @@ static Val ckarr (Val v) { return vop('a', v, 0); }
 static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
   TR *R = K->R;
   const State *d = IN(R, m);
+  Slots srcs = sources(R, d);
   int s, i;
   if (in)
     for (s = 0; s < ROOM(R); s++) L[s] = vnew(-1, s);
@@ -283,6 +284,7 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
     }
   for (s = 0; s < ROOM(R); s++) {
     int v = d[s], ty = TYPE(v), c;
+    int dead = v == 0 && deadslot(R, R->nodes[m].pc, s) && !HASSLOT(&srcs, s);
     if (ISARR(R, s)) {
       int o = R->arrof[s - ARRS(R)], items = 0;
       if (!(v & ST_REG)) continue;
@@ -312,10 +314,10 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       know(K, S, L[s], TY_INT, 0);
     }
     if (in) {
-      S->mem[s] = (v & ST_DIRTY) ? V_JUNK : L[s];
+      S->mem[s] = (v & ST_DIRTY) || dead ? V_JUNK : L[s];
       if (ty) know(K, S, L[s], ty, 0);
     }
-    if (!(v & ST_DIRTY))
+    if (!(v & ST_DIRTY) && !dead)
       ck(S->mem[s] == L[s], "not in its slot", s);
     if (ty) {
       int t = vtype(S, L[s]);
@@ -380,8 +382,6 @@ static int ckbuiltin (Ck *K, CkSt *S) {
   else if ((m != MO_FLOOR && m != MO_CEIL) || ty != TY_INT)
     x = vop(m, x, n > 1 ? B[1] : 0);
   A[0] = x;
-  if (a + 1 + n < R->nr)  /* (what it pushed, if the type is known by now) */
-    A[1 + n] = x != B[0] ? x : B[n];
   return m;
 }
 
@@ -407,7 +407,7 @@ static void cknext (Ck *K, CkSt *S, int m) {
 static void ckleave (Ck *K, CkSt *S, int pc, const Val *L) {
   int s;
   for (s = 0; s < K->R->nr; s++)
-    ck(S->mem[s] == L[s], "not stored at an exit", s);
+    ck(S->mem[s] == L[s] || deadslot(K->R, pc, s), "not stored at an exit", s);
   ck(S->base == CT(K->R, pc)->off, "frames at an exit", S->base);
   cktop(K, S, pc);
 }
@@ -588,7 +588,8 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
     hi = a + b + 1 < K->R->nr ? a + b + 1 : K->R->nr - 1;
   else if (op == OP_FORPREP || op == OP_FORLOOP) hi = a + 2;
   else if (testAMode(op) || op == OP_SETTABUP) hi = -1;
-  for (s = a; s <= hi; s++) USE(s);
+  for (s = a; s <= hi; s++)
+    if (op != OP_CALL || !deadslot(K->R, K->pc, s)) USE(s);
   for (s = 0; s < st->nrel && op != OP_CALL; s++) {  /* the slots B and C */
     int h = st->rel[s].id, x;
     if (st->rel[s].target != JIT_T_HOLE ||
@@ -607,7 +608,8 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
   if (op >= OP_SETTABUP && op <= OP_SETFIELD) cknolayouts(K, S);
   a = GETARG_A(i);
   if (op == OP_CALL)  /* a builtin: the C function's frame was above */
-    for (s = a + b; s < a + b + 2 && s < K->R->nr; s++)
+    for (s = GETARG_C(i) ? a + b : a + 1;  /* (open results: up to the top) */
+         (s < a + b + 2 || GETARG_C(i) == 0) && s < K->R->nr; s++)
       S->mem[s] = S->L[1][s] = vnew(K->pc, s);
   if (op == OP_FORPREP) cknoitems(K, S, a);
   if (op == OP_SETUPVAL) cknomm(K, S);
@@ -640,7 +642,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   if (t->t1pc >= 0 && !S->t1call) cktop(K, S, t->t1pc);
   if (t->t1pc >= 0 && (nm[0] != 't' || nm[2] != '_')) {  /* tier 1's: any effect */
     for (s = 0; s < R->nr; s++)
-      ck(S->mem[s] == B[s], "not stored at a bridge", s);
+      ck(S->mem[s] == B[s] || deadslot(R, t->t1pc, s), "not stored at a bridge", s);
     for (s = 0; s < ROOM(R); s++)
       S->mem[s] = S->L[0][s] = S->L[1][s] = S->L[2][s] = vnew(K->pc, 256 + s);
     memset(S->reg, 0, sizeof(S->reg)); memset(S->out, 0, sizeof(S->out));
@@ -874,7 +876,6 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     S->mix = 1; ckbuiltin(K, S);
     ck(S->mem[a + 1] == B[a + 1] && S->mem[a + 2] == B[a + 2], "operand", a);
     S->mem[a] = S->L[1][a];
-    if (a + 3 < R->nr) S->mem[a + 3] = S->L[1][a + 3];
   }
   else if (IS("tr_noclose")) ck(op == OP_CLOSE && ra == a, "closes", ra);
   else if (IS("tr_setfn")) {

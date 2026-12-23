@@ -2,9 +2,8 @@
 -- Callees from upvalues, parameters and slots the loop writes; closures of
 -- one Proto with other upvalues; other Protos, C functions and callable
 -- tables at the same site; upvalue types that change; errors raised by the
--- callee (messages, tracebacks, dead slots seen by the handler); the slots a
--- call leaves (debug.getlocal on '(temporary)' slots at a hook after the
--- loop).  Every value is printed.
+-- callee (messages, tracebacks, variables seen by the handler) and at a hook after
+-- the loop.  Every value is printed.
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local function S(v)
@@ -107,6 +106,7 @@ local function handler(msg)
     for k = 1, 8 do
       local n, v = debug.getlocal(lv, k)
       if n == nil then break end
+      if n == "(temporary)" then v = nil end  -- (not promised: JIT_REPORT.md)
       o[#o + 1] = n .. "=" .. S(v)
     end
   end
@@ -156,6 +156,7 @@ local function handler2(msg)
   local o = {tostring(msg)}
   for k = 1, 4 do  -- (above: stale slots, cleared by GC atomic phases)
     local n, v = debug.getlocal(2, k)
+    if n == "(temporary)" then v = nil end
     o[#o + 1] = tostring(n) .. "=" .. S(v)
   end
   return table.concat(o, " ")

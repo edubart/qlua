@@ -581,8 +581,8 @@ T2_STENCIL(tr_noclose) {
       !JIT_MUTATED("t2.close.upval")) T2_GOTO(X0);
   T2_NEXT(); }
 /* math.min and math.max of an integer and a float, in the slots after RA: the
-   one it is to RA, and to the slot after them, as the C function pushes it.
-   Compared as floats: rounding keeps the order, but may make them equal */
+   one it is to RA.  Compared as floats: rounding keeps the order, but may make
+   them equal */
 #define T2_MIXNUM(n,v)  \
   if (ttisfloat(v)) n = fltvalue(v);  \
   else if (ttisinteger(v) || JIT_MUTATED("t2.mix.num")) n = cast_num(ivalue(v));  \
@@ -604,7 +604,6 @@ T2_STENCIL(name) {  \
   T2_MIXNUM(nw, w)  \
   if (luai_numlt(x, y) || (jit_unlikely(nv == nw) && t2_lttie(a, b, nv))) v = w;  \
   setobj(L, s2v(ra), v);  \
-  setobj(L, s2v(ra + 3), v);  \
   T2_NEXT(); }
 T2_MIXMM(tr_mixmin, w, v, nw, nv)
 T2_MIXMM(tr_mixmax, v, w, nv, nw)

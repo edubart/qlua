@@ -129,6 +129,7 @@ local trig = setmetatable({}, {__index = function (t, k)
   for i = 1, 10 do  -- (the slots above are cleared when the GC runs)
     local n, v = debug.getlocal(2, i)
     if not n then break end
+    if n == "(temporary)" then v = nil end  -- (not promised: JIT_REPORT.md)
     out[#out + 1] = n .. "=" .. S(v)
   end
   return table.concat(out, " ")
@@ -161,6 +162,7 @@ local function hnd (m)
   for i = 1, 20 do
     local n, v = debug.getlocal(2, i)
     if not n then break end
+    if n == "(temporary)" then v = nil end  -- (not promised: JIT_REPORT.md)
     out[#out + 1] = n .. "=" .. S(v)
   end
   return table.concat(out, " ")

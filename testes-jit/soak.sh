@@ -4,7 +4,7 @@
 # one waits for them.  Default 30 minutes, GATE_CPUS as in check.sh.  A seed that
 # fails is run again alone; what fails twice is in .build/soak/FAILED, with the
 # commit and the command to repeat it, and makes the exit status 1.
-set -u; export FUZZ_NOTEMPS=1
+set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd); O=$HERE/.build/soak; mkdir -p "$O"
 END=$((SECONDS + 60 * ${1:-30})) N=0 BAD=0
 "$HERE/gate.sh" --build --config check > "$O/build.log" 2>&1 || { echo "soak: no build ($O/build.log)"; exit 2; }

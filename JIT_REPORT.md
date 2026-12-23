@@ -110,8 +110,7 @@ Known differences in behaviour. All are harmless for ordinary programs; every ne
 - `collectgarbage("count")` is 16 bytes higher per function prototype, in every mode, and does not count the JIT's own memory (20,000 hot functions made by `load`: 126 MB resident, 45 MB in stock).
 - `string.format` with `%s` makes its result before the collection step that is due, not after it.
 - So collections come at slightly other moments. What depends on them can differ: when a finalizer runs, dead stack slots seen by `debug.getlocal`, and which message a second stack overflow inside an error handler gives.
-- `debug.getlocal` may show other values in dead `(temporary)` slots, those that no variable or pending expression owns: a region does not run an `__index` function again when it knows the method, so the slots where stock would have left that function, the object, the key and the method keep what they had. Live variables and temporaries always match.
-- The same in a loop over `ipairs` and after it: a region does not call the iterator, so the dead `(temporary)` slots above the loop's variables do not get the copy of the iterator, the table and the index that stock leaves there. The variables and the `(for state)` slots always match.
+- `debug.getlocal` may show other values in `(temporary)` slots, those without a variable. A region does not store a register when no code will read its slot again (the original bytecode, on all ways; captured slots and those of the callers count as read); it knows the method instead of running an `__index` function again, and does not call the iterator of `ipairs`. Such a slot keeps an older value, as in stock after a call; an object that only it refers to may be collected later. Variables, also `(for state)`, always match.
 - After "not enough memory" at a table constructor, a traceback names the right line; stock names an earlier one.
 
 *Hooks*
@@ -197,6 +196,7 @@ Next:
 3. Temporary objects that never leave a function: raytrace 0.22, hobby (complex numbers) 0.23, heron.
 
 Rounds up to now, and what they left open:
+- **Done** (2026-12-23): registers of dead slots are not stored (`liveness`): at the end of a block, for a bridge and at an exit; nor is what a math function of C leaves above its arguments. With it a write counts twice in the choice of registers, and a number without a register is stored into an array through the scratch register. Instructions, median of 5: the 40 -1.4%, bench/programs -1.7%, unseen2 -2.1% (richards -8, sort -7, sandpile -6, bittern -6, fft -5); cycles -0.6%, -1.4%, -1.3%. sha256 +2% (cycles +5%): its five registers go to other temporaries.
 - **Done** (2026-12-23): the scratch register for integers is one of its own (r11 on x86-64, x15 on arm64, t6 on riscv64, an argument with clang), not one of the five for values. Instructions, median of 5: the 40 -1.3%, bench/programs -1.0%, unseen2 -2.5% (finch -10, bigint -8, sandpile -7, edit_distance -6), no program over +2%; cycles (one run) -1.2%, -0.8%, -2.0%.
 
 

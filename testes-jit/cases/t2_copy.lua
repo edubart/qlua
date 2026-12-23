@@ -92,7 +92,7 @@ local function dead(n, bad)    -- dead slots seen by a metamethod
     for i = 1, 40 do
       local nm, v = debug.getlocal(2, i)
       if not nm then break end
-      t[#t + 1] = type(v) == "number" and v or type(v)
+      t[#t + 1] = nm == "(temporary)" and nm or type(v) == "number" and v or type(v)
     end
     seen = table.concat(t, ","); return 1
   end})

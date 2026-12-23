@@ -74,18 +74,14 @@ end
 -- restart and ret: the body's array read fails its guard
 -- at T[5] (a table with __mul) inside the region, after inlined calls
 -- for T[2] to T[4]; the real call after the restart shows the callee's
--- frame to the metamethod (debug.getlocal of its temporaries).  The slots the call has not
--- written yet hold what stock leaves there: in 'restart', the caller's
--- temporaries of the statement before the call (held in registers by the
--- region: stored at the CALL); in 'ret', the callee's own temporaries of
--- the previous (inlined) call (stored when the region leaves the body).
--- (floats: all of them fit in registers, 7 float pairs at most)
+-- frame to the metamethod (debug.getlocal of its variables: what the slots
+-- without a name hold is not promised).
 local seen
 local tbl = setmetatable({}, {__mul = function (a, b)
   local o = {}
   for k = 1, 4 do  -- (the callee's slots within the caller's frame)
     local nm, v = debug.getlocal(2, k)
-    if nm then o[#o + 1] = S(v) end
+    if nm then o[#o + 1] = nm == "(temporary)" and "?" or S(v) end
   end
   seen = table.concat(o, " ")
   return 0

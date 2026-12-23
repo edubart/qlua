@@ -113,13 +113,13 @@ line prints its rerun command.
 
   The zero generator (`fuzzgen_zero.lua`) has arrays with items at 0 and below and moves items between the array part and the hash part.  About one seed in 400 is RARE: stock chooses the border of a table with holes by its string-hash seed.
 
-  The open generator (`fuzzgen_open.lua`) is about calls of builtins whose results are all taken (`f(x, g(y))`, `return g(y)`, `{g(y)}`) and float `%`: the builtin is reached by many ways, and replaced late by functions with any number of results, that yield, raise, set a hook or show the frames around them.  Every fifth seed dumps the dead slots too.
-  The dead generator (`fuzzgen_dead.lua`) shows, from a hook set late, what such calls leave in dead slots.
+  The open generator (`fuzzgen_open.lua`) is about calls of builtins whose results are all taken (`f(x, g(y))`, `return g(y)`, `{g(y)}`) and float `%`: the builtin is reached by many ways, and replaced late by functions with any number of results, that yield, raise, set a hook or show the frames around them.
+  The dead generator (`fuzzgen_dead.lua`) shows, from a hook set late, the variables around such calls.
 
   The mix generator (`fuzzgen_mix.lua`) takes the programs of gc, coro and hook by turns and makes their classes `__index` functions, so that these meet collections, yields, errors and hooks.
 
   The reg generator (`fuzzgen_reg.lua`) aims at the region compiler: functions called 150 times (enough for tier 1 and then tier 2, so whole bodies become regions; those of t2 run 40 times and do not at the default threshold), nests three deep with `break` and `goto`, runs of plain arithmetic (the cost rule `TR_MINGAIN` rejects a loop with too little of it), copies pending over the branches of `and`/`or` arguments, upvalue moves, inlined leaves with one, two or no results, methods, small library functions, helpers that change object layouts, metatables, upvalues, locals (debug.setlocal) and globals.
-  Its frame dumps print dead `(temporary)` slots, whose values stock itself changes in up to 1% of the runs of some programs: about 2 seeds in 10,000 are UNSTABLE or RARE (above).  Half of the dumping programs (`% 12 == 9`) have no loop over `ipairs` and print these slots; the others leave them out, since such a loop in a region leaves other values there (JIT_REPORT.md).  With a hardstack build set `REG_NOTEMPS=1`, which leaves these slots out: there about 5% of the seeds differ in them.
+  What `debug.getlocal` gives for slots without a name is not promised (JIT_REPORT.md): `fuzz.sh` takes `(temporary)=...` out of every output before it compares, and cases do not print it.  In the builds with the self-check a region stores nil in such a slot when it gives up a newer value that is in a register, so code that reads it after all gives another result.
   Calls of `math.exp`, `fmod`, ... and `assert` (its results used, and replaced by another function late) are everywhere, also in the leaves.
   By seed: `% 2` shapes change, `% 3 == 1` numbers only, `% 4 == 1` upvalues joined to locals of the running frame (debug.upvaluejoin), `% 5 == 2` coroutines, `% 6 == 3` frame dumps, `% 7 == 3` hooks.
   Many more loops become regions in a private build with `TR_MINGAIN 0` (ljit_r_tr.c); reproduce what it finds there with a normal build.
