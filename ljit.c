@@ -22,8 +22,6 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
-#include <sys/mman.h>
-#include <unistd.h>
 
 #include "ldebug.h"
 #include "ldo.h"
@@ -38,6 +36,7 @@
 #include "lvm.h"
 
 #include "ljit_emit.h"
+#include "ljit_os.h"
 #include "ljit_t2.h"
 #define JIT_STENCIL_TABLES
 #include "ljit_stencils.h"
@@ -69,7 +68,7 @@ JIT_FINGERPRINT(JIT_FPCHK)
 #define ARENA_CODE	((size_t)24 << 20)	/* code part (RX) */
 #define ARENA_DATA	((size_t)8 << 20)	/* data part (RW) */
 #define ARENA_SIZE	(ARENA_CODE + ARENA_DATA)
-#define ARENA_PAGE	((size_t)sysconf(_SC_PAGESIZE))  /* 4, 16 or 64 KB */
+#define ARENA_PAGE	jit_os_pagesize()
 /* Allocation unit of both parts.  64 bytes (a cache line, and the
    fetch and decoded-instruction windows of current x86 cores): every
    compiled function's code, and its cold part, starts on a line boundary,
@@ -220,7 +219,7 @@ void luaJ_closestate (lua_State *L) {
   luaJ_costprint();
 #endif
   if (js->arena != NULL) {
-    munmap(js->arena, ARENA_SIZE);
+    jit_os_unmap(js->arena, ARENA_SIZE);
     __atomic_add_fetch(&arenasfreed, 1, __ATOMIC_RELAXED);
   }
   free(js);
@@ -250,24 +249,19 @@ void luaJ_initproto (lua_State *L, Proto *p) {
 */
 
 static unsigned char *mapnear (const void *anchor) {
-  int flags = MAP_PRIVATE | MAP_ANONYMOUS | MAP_NORESERVE;
   uintptr_t a = (uintptr_t)anchor & ~(((uintptr_t)2 << 20) - 1);
   uintptr_t reach = JIT_ARCH_NEAR - ((uintptr_t)16 << 20);
   uintptr_t d;
   int above;
-  if (JIT_ARCH_NEAR == 0) {
-    void *p = mmap(NULL, ARENA_SIZE, PROT_READ | PROT_WRITE, flags, -1, 0);
-    return (p != MAP_FAILED) ? (unsigned char *)p : NULL;
-  }
+  if (JIT_ARCH_NEAR == 0)
+    return (unsigned char *)jit_os_map(NULL, ARENA_SIZE);
   for (above = 0; above < 2; above++) {  /* (brk grows above) */
     for (d = ARENA_SIZE; d + ARENA_SIZE <= reach; d += ARENA_SIZE) {
       uintptr_t h = above ? a + d : a - d - ARENA_SIZE;
       void *p;
       if (!above && a < d + ARENA_SIZE) break;
-      p = mmap((void *)h, ARENA_SIZE, PROT_READ | PROT_WRITE,
-               flags | MAP_FIXED_NOREPLACE, -1, 0);
-      if (p == (void *)h) return (unsigned char *)p;
-      if (p != MAP_FAILED) munmap(p, ARENA_SIZE);  /* flag ignored */
+      p = jit_os_map((void *)h, ARENA_SIZE);
+      if (p != NULL) return (unsigned char *)p;
     }
   }
   return NULL;
@@ -298,9 +292,9 @@ static int arenainit (JitState *js) {
   if (js->arena == NULL)
     return 0;
   /* probe W^X transitions on the code part */
-  if (mprotect(js->arena, ARENA_CODE, PROT_READ | PROT_EXEC) != 0 ||
-      mprotect(js->arena, ARENA_PAGE, PROT_READ | PROT_WRITE) != 0) {
-    munmap(js->arena, ARENA_SIZE);
+  if (!jit_os_protect(js->arena, ARENA_CODE, JIT_OS_RX) ||
+      !jit_os_protect(js->arena, ARENA_PAGE, JIT_OS_RW)) {
+    jit_os_unmap(js->arena, ARENA_SIZE);
     js->arena = NULL;
     return 0;
   }
@@ -313,7 +307,7 @@ static int arenainit (JitState *js) {
       js->helpers[i] = h;
     else {  /* e.g. a libc function: go through a veneer */
       if (off + JIT_ARCH_VENEERSIZE > ARENA_PAGE) {
-        munmap(js->arena, ARENA_SIZE);
+        jit_os_unmap(js->arena, ARENA_SIZE);
         js->arena = NULL;
         return 0;
       }
@@ -323,8 +317,8 @@ static int arenainit (JitState *js) {
     }
   }
   if (!jit_arch_flush(js->arena, off) ||
-      mprotect(js->arena, ARENA_PAGE, PROT_READ | PROT_EXEC) != 0) {
-    munmap(js->arena, ARENA_SIZE);
+      !jit_os_protect(js->arena, ARENA_PAGE, JIT_OS_RX)) {
+    jit_os_unmap(js->arena, ARENA_SIZE);
     js->arena = NULL;
     return 0;
   }
@@ -364,7 +358,7 @@ static int setprot (JitState *js, uint32_t off, size_t size, int prot) {
   uintptr_t s = (uintptr_t)(js->arena + off) & ~(uintptr_t)(ARENA_PAGE - 1);
   uintptr_t e = (uintptr_t)(js->arena + off + size + ARENA_PAGE - 1) &
                 ~(uintptr_t)(ARENA_PAGE - 1);
-  return mprotect((void *)s, e - s, prot) == 0;
+  return jit_os_protect((void *)s, e - s, prot);
 }
 
 /* }====================================================== */
@@ -953,7 +947,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   setnilvalue((TValue *)jp->data + p->sizek);
   memset(jp->data + ksize, 0, (size_t)n * JIT_NCACHE_N * sizeof(uint32_t));
   /* pass 2: copy and patch */
-  if (!setprot(js, jp->codeoff, codesize, PROT_READ | PROT_WRITE))
+  if (!setprot(js, jp->codeoff, codesize, JIT_OS_RW))
     goto done;
   ok = 1;
   for (it = 0; it < C.nitems && ok; it++)
@@ -963,7 +957,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
     memset(jp->code + coldend, JIT_ARCH_PAD, codesize - coldend);
   }
   (void)jit_arch_flush(jp->code, codesize);
-  if (!setprot(js, jp->codeoff, codesize, PROT_READ | PROT_EXEC)) {
+  if (!setprot(js, jp->codeoff, codesize, JIT_OS_RX)) {
     js->on = 0;  /* cannot make code executable any more */
     ok = 0;
   }
@@ -1116,7 +1110,7 @@ unsigned char *luaJ_codealloc (lua_State *L, size_t size) {
   uint32_t off;
   off = heapalloc(js, 1, size);
   if (off == 0) return NULL;
-  if (!setprot(js, off, size, PROT_READ | PROT_WRITE)) {
+  if (!setprot(js, off, size, JIT_OS_RW)) {
     heapfree(js, off, size);
     return NULL;
   }
@@ -1126,8 +1120,7 @@ unsigned char *luaJ_codealloc (lua_State *L, size_t size) {
 int luaJ_codeseal (lua_State *L, unsigned char *code, size_t size) {
   JitState *js = G(L)->jit;
   (void)jit_arch_flush(code, size);
-  if (!setprot(js, (uint32_t)(code - js->arena), size,
-               PROT_READ | PROT_EXEC)) {
+  if (!setprot(js, (uint32_t)(code - js->arena), size, JIT_OS_RX)) {
     js->on = 0;
     return 0;
   }
@@ -1185,14 +1178,13 @@ void luaJ_t2_unprobe (JitT2Ref *r) {
     }
     if (lo == NULL) break;
     if (k == 0 && !setprot(js, (uint32_t)(lo - js->arena),
-                           (size_t)(hi - lo), PROT_READ | PROT_WRITE))
+                           (size_t)(hi - lo), JIT_OS_RW))
       return;  /* (keeps probing) */
   }
   pr->code = NULL;
   if (lo == NULL) return;
   (void)jit_arch_flush(lo, (size_t)(hi - lo));
-  if (!setprot(js, (uint32_t)(lo - js->arena), (size_t)(hi - lo),
-               PROT_READ | PROT_EXEC))
+  if (!setprot(js, (uint32_t)(lo - js->arena), (size_t)(hi - lo), JIT_OS_RX))
     js->on = 0;
 }
 
