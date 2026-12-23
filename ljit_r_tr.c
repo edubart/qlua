@@ -3887,10 +3887,10 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
     if (k == 0) break;
   }
   if (self > 1) return 0;
-  for (k = 0; k < cl->nupvalues; k++)  /* (it would leave each time) */
+  for (k = 0; k < cl->nupvalues; k++)  /* (it would leave each time: T2_INFRAME) */
     if (cl->upvals[k] == NULL ||
         (cl->upvals[k]->v.p >= s2v(R->base) &&
-         cl->upvals[k]->v.p < s2v(R->base + 250))) return 0;
+         cl->upvals[k]->v.p < s2v(R->L->stack_last.p + EXTRA_STACK))) return 0;
   if (luaJ_t2_depsof(R->L, q) == NULL) return 0;  /* (compiles it) */
   x = R->nctx++;
   X = &R->ctx[x];
