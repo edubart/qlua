@@ -163,6 +163,12 @@ kernel with pages of 16 or 64 KB too, if there is one.
 
 ## Other compilers and systems
 
+- clang: tested with versions 23 and 24 on Linux. Tables of stencils
+  (`ljit_stencils.h`) made on another machine need the same major version there:
+  ljit.c does not compile with others.
+- clang's `-fsanitize=undefined` needs `-fno-sanitize=function`, and
+  `-fsanitize=cfi-icall` cannot be used: compiled code is called, and calls,
+  through types that they do not know (`JIT_CONTINUE`).
 - Windows: an error is a `longjmp` that only restores registers. The C functions
   it leaves run no C++ destructors and no SEH handlers, and an exception (C++ or
   SEH) cannot cross compiled code.
