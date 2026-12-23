@@ -7,7 +7,7 @@ One entry point:
 | `testes-jit/check.sh` | quick check, run after every change | 53 s on 8 CPUs, less on 16 (cold build: +10 s) |
 | `testes-jit/check.sh --full` | before a commit or merge | 6 min on 8 CPUs, less on 16 |
 | `testes-jit/port.sh ARCH` | a port (arm64, riscv64), cross-compiled, under qemu-user: the Lua tests (but for `late*.lua`, too slow there), pinned decisions, upstream files, hooks, 100 fuzz seeds per generator, the code verifiers, against stock Lua; its header says what it leaves out | 5 min on 8 CPUs |
-| `testes-jit/port.sh windows` | 64-bit Windows: built by MinGW GCC, run by wine, against stock Lua for Windows; its header says what it leaves out | 1 min; the first time 2 |
+| `testes-jit/port.sh windows` | 64-bit Windows: built by MinGW GCC, run by wine, all Lua tests and the rest against stock Lua for Windows; its header says what it leaves out | 1 min; the first time 2 |
 | `CC=clang testes-jit/check.sh [--full]` | the same checks with clang on amd64, against stock Lua built by clang (`.build/stock-clang`): the order in which C evaluates arguments shows in a few error messages.  `CC=clang testes-jit/port.sh arm64`: the port. On riscv64 clang has no `preserve_none`, and builds the interpreter | as above |
 | `testes-jit/hw.sh` | first run on a real arm64 or riscv64 machine (see below) | a few min |
 
@@ -122,6 +122,7 @@ the same bytes. **To add a test, drop a `.lua` file into a folder**; to run some
   comparison over 100 elements, no `#t` of a table with holes, files only from `os.tmpname` and removed.
   Check a new test for this against stock itself:
   `run.sh --lua ../bench/.build/lua-stock --mode off,def,tier1,thr0,exit FILE`.
+- `run.sh` limits the CPU time of a process (30 s, `DIFF_TIMEOUT`), so that a busy machine fails no test.
 - Lines a file may have: `-- may crash` (stock dies of it too), `-- release only` (not with `--self`).
 - The whole must stay under a minute in stock Lua (the last line of `run.sh` says how long it was; on a busy machine more).
 

@@ -3,7 +3,10 @@
 local L = dofile "../_lib.lua"
 local case, p = L.case, L.p
 local name = os.tmpname()
-local function clean(s) return (tostring(s):gsub(name:gsub("%p", "%%%0"), "TMP"):gsub("0x%x+", "PTR")) end
+local function clean(s)   -- (its name as it is, and as %q writes it, on Windows)
+  for _, n in ipairs{name, (name:gsub("\\", "\\\\"))} do s = tostring(s):gsub(n:gsub("%p", "%%%0"), "TMP") end
+  return L.strip(s)
+end
 local function try(f, ...) print(clean(L.show(pcall(f, ...)))) end
 local function put(s, mode) local f = assert(io.open(name, mode or "w")); assert(f:write(s)); f:close() end
 local function get() local f = assert(io.open(name, "rb")); local s = f:read "a"; f:close(); return s end
@@ -36,4 +39,4 @@ do local g <close> = io.open(name); local it = g:lines(); it() end; do local ok,
 case("iterclose", function(i) put "a\nb\nc"; local n = 0 for l in io.lines(name) do n = n + 1; if n == 2 then break end end local a, b, c, d = io.lines(name); d:close(); return n, type(a), b, c, io.type(d) end)
 try(function() for l in io.lines(name, "n", "l") do p(l) end end); do put "1 2 3"; local s = 0 for n in io.lines(name, "n") do s = s + n end p(s) end
 f = io.tmpfile(); f:write "tmp"; f:seek "set"; p(f:read "a", io.type(f)); f:close(); f = io.open(name); f = nil; collectgarbage()
-io.stderr:write "to stderr\n"; p(io.stdin:read(0), io.read "a", io.type(io.stdout)); p(io.open(name, "r"):close()); try(io.lines, name, table.unpack({}, 1, 260)); p(os.remove(name)); print(clean(select(2, os.remove(name)))); print(clean(select(2, io.open(name))))
+io.stderr:write "to stderr\n"; p(io.stdin:read(0), io.read "a", io.type(io.stdout)); p(io.open(name, "r"):close()); try(io.lines, name, table.unpack({}, 1, 260)); collectgarbage(); p(os.remove(name)); print(clean(select(2, os.remove(name)))); print(clean(select(2, io.open(name))))

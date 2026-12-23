@@ -3,12 +3,13 @@ local L = dofile "../_lib.lua"
 local case, p, try = L.case, L.p, L.try
 local V = {0, 1, -1, 7, -7, 0.5, -0.5, 1.5, 2.5, -2.5, 1e15, 2 ^ 53, 2 ^ 63, -2 ^ 63, 1e308, math.huge, -math.huge, 0 / 0, -0.0, math.maxinteger, math.mininteger, "3", "x"}
 for _, f in ipairs{"abs", "ceil", "floor", "sqrt", "sin", "cos", "tan", "asin", "acos", "atan", "exp", "log", "deg", "rad", "modf", "frexp", "tointeger", "type"} do
-  local g = math[f] or (f == "frexp" and math.frexp)
+  local g = math[f]
   if g then
     -- through a loop with the function in a local, a field and called with an integer that turns into a float
     local h = load("local v = ... local r, q for i = 1, 4 do r, q = math." .. f .. "(v) end return r, q", "=h")
     local t = {}
     for i, v in ipairs(V) do
+      if f == "frexp" and type(v) == "number" and v - v ~= 0 then v = 1 end   -- (C does not say what the exponent is)
       local s = L.show(pcall(h, v))
       if s ~= L.show(pcall(function(x) local a, b = g(x) return a, b end, v)) and not s:find "bad arg" then print("differs", f, v, s) end
       t[i] = s:gsub("^true ", ""):gsub("(%d%.%d%d%d%d%d%d%d%d%d%d%d%d)%d+", "%1")

@@ -20,7 +20,8 @@ end
 function L.p(...) print(L.show(...)) end
 -- p of what f returns, or of its error
 function L.try(f, ...) print(L.show(pcall(f, ...))) end
-function L.strip(s) return (tostring(s):gsub("0x%x+", "PTR")) end
+-- (on Windows an address is 16 digits without 0x)
+function L.strip(s) return (tostring(s):gsub("0x%x+", "PTR"):gsub("([:(] ?)" .. ("%x"):rep(16) .. "%f[%X]", "%1PTR")) end
 
 -- case(name, f): f(i) for i = 1 to HOT, so that it gets compiled and compiled
 -- again; prints the first result and every later one that is new
