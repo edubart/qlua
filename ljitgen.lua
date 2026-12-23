@@ -412,6 +412,7 @@ local function extract (elf, set)
   local fp = {}
   local straight = {}  -- names of straight stencils (JIT_STENCIL_STRAIGHT)
   local tailed = {}  -- helpers that must be tail-called (JIT_TAILHELPER)
+  local scratch  -- the register that only tier-2 stencils named so may use
   for i = 0, #secs do
     local s = secs[i]
     if s.name:match("^%.gnu%.lto") then fail("%s: LTO object (use -fno-lto)", path) end
