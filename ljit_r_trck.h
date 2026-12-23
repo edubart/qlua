@@ -762,6 +762,9 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("tr_getglob")) {
     s = ckglobslot(K);
     ck(S->mem[rb] == B[s], "closure", s);
+    ck(up - R->nr == GETARG_B(i) && (void *)(uintptr_t)t->pc0 ==
+       fieldkey(CT(R, K->pc)->p, i), "another global", up);
+    ck((t->noff << 8 | t->nlsz) == bakedsite(R, K->pc), "another node", a);
     S->mem[ra] = S->L[1][a];
   }
   else if (IS("tr_setfn")) {
