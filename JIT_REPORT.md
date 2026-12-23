@@ -20,6 +20,13 @@ The goal, 1.0x LuaJIT, is not reached.
 | 8 numeric programs that nobody had read until that round was over | 0.63 | 0.63 |
 | 20 numeric programs written after round 3, unread by all who work on the JIT | **0.80** | 0.74 |
 
+| everyday programs, not numeric (2026-12-23) | JIT vs LuaJIT | vs stock |
+|:---|---:|---:|
+| 40: text, data structures, application logic, small languages | 1.03 (0.97 without one program at 12.9, which LuaJIT compiles again and again) | 1.88 |
+| 20 others, unread by all who work on the JIT | 1.02 | 1.80 |
+
+They spend 66% of their cycles in Lua's C functions, 20% in code of tier 1, 13% in regions; pattern matching alone takes 16.6%.
+
 **Do ideas carry over to programs that nobody has read?** On these 20, cycles: the first two numeric rounds of 2026-12-23 -4.3%, round 3 -8.7%, together -13.3% (0.71 to 0.80 of LuaJIT; no program slower). Round 3, whose ideas came from causes counted over 40 programs, gave -9.2% on those 40, so it carries over almost fully. Two sets of 8 had said otherwise (-3%, -0.4%, -1%): eight programs are too few to judge by. (The authors of the 20 did not read the project; their sessions showed them some commit titles.)
 
 - **Compiling** takes 0.1 to 10 ms, under 5% of a run except for matrixlib (21%).
