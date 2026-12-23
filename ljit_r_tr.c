@@ -1870,6 +1870,7 @@ static int pushframes (TR *R, int c) {
   R->items[it].a = (uint32_t)x->p->maxstacksize * sizeof(StackValue);
   R->items[it].cs = x->mm ? (uint32_t)((const char *)luaJ_pcaddr(y->p, cpc + 1)
                                        - (const char *)y->p->jit_entry)
+                          : R->open[x->callpc] ? 0
                           : (uint32_t)GETARG_C(R->code[x->callpc]);
   R->items[it].pc0 = (uint64_t)(uintptr_t)(y->p->code + cpc + 1);
   R->items[it].pc1 = x->mm ? (uint64_t)(uintptr_t)luaJ_h_mmpost
@@ -4258,7 +4259,8 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
              GETARG_B(o) != 0) nr = GETARG_B(o) - 1;
     else continue;
     R->retto[vp] = pc + 1;
-    if (c > 2) {
+    if (R->open[pc] && nr != 1) R->nres[vp] = 255;
+    else if (c > 2) {
       R->nres[vp] = (unsigned char)(c - 1);
       R->code[vp] = CREATE_ABCk(OP_MOVE, a, nr ? GETARG_A(o) : a, nr, 0);
     }
@@ -4297,6 +4299,7 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
         R->pred[vp] = (l_isfalse(v) != GETARG_k(R->code[vp])) ? 2 : 1;
       if (R->retto[vp] >= 0) {
         if (mm) { nret++; X->ret = vp; }
+        else if (R->nres[vp] == 255) goto no;  /* (open: not one result) */
         continue;
       }
       if (R->inl[vp]) { t[0] = vp + 1; n = 1; }
@@ -4319,19 +4322,6 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
   return 0;
 }
 
-/* does 'p' return one value, always? */
-static int oneresult (const Proto *p) {
-  int k, n = 0;
-  for (k = 0; k < p->sizecode; k++) {
-    Instruction i = p->code[k];
-    OpCode op = GET_OPCODE(i);
-    if (op == OP_RETURN1 || (op == OP_RETURN && GETARG_B(i) == 2)) n++;
-    else if (op == OP_TAILCALL) { n++; k++; }  /* (a builtin's, or not inlined) */
-    else if ((op == OP_RETURN || op == OP_RETURN0) && k != p->sizecode - 1) return 0;
-  }
-  return n > 0;
-}
-
 /* a call with open results, 'f(x, g(y))', of a function that has one, to be
    inlined: a call for one result, as in 'closeopen' */
 static void tryopen (TR *R, int pc, int depth) {
@@ -4339,8 +4329,7 @@ static void tryopen (TR *R, int pc, int depth) {
   int a = GETARG_A(old), ty;
   const TValue *v = specval(R, pc, a, 0, &ty);
   if (GET_OPCODE(*q) != OP_CALL || GETARG_B(*q) != 0 || GETARG_B(old) == 0 ||
-      v == NULL || !ttisLclosure(v) || findfb(R, pc, a, 0) != NULL ||
-      !oneresult(clLvalue(v)->p)) return;
+      v == NULL || !ttisLclosure(v) || findfb(R, pc, a, 0) != NULL) return;
   SETARG_C(R->code[pc], 2);
   SETARG_B(*q, a - GETARG_A(*q) + 1);
   R->open[pc] = 1;
