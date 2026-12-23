@@ -20,7 +20,7 @@
 **                         compiled, and then of a loop or a function
 **                         before tier 2 compiles it, and failures of a
 **                         check there before it compiles again (0: at once;
-**                         default 64, 4096 and 256)
+**                         default 64, 2048 and 256)
 **   LUA_JIT_STRESS=exit   leave to the driver before every instruction
 **                         (re-enter through the pcmap; with a hook set
 **                         since the last poll, go on): tests only

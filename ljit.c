@@ -66,7 +66,7 @@ JIT_FINGERPRINT(JIT_FPCHK)
    of a few milliseconds do not get back; not so long for a failing guard,
    whose region is hot already */
 #define JIT_DEF_THRESHOLD	64
-#define JIT_DEF_T2REGION	4096
+#define JIT_DEF_T2REGION	2048
 #define JIT_DEF_T2GUARD		256
 
 /* one arena per state, all of them near the executable: the largest
