@@ -224,6 +224,10 @@ fuzz() {       # GEN SEEDS MODES [ARGS]: the build that checks its regions again
 for g in general call table spec str; do fuzz $g 1..100 thr0,exit; done
 for g in t2 reg items chain; do fuzz $g 1..100 thr0,exit,r1; done
 for g in gc hook; do fuzz $g 1..100 thr0,exit; done
+if [ $ARCH = windows ]; then  # (not emulated: there is time for the others)
+  for g in mm obj fact; do fuzz $g 1..100 thr0,exit,r1; done
+  fuzz mix 1..100 thr0,exit
+fi
 host corohost && fuzz coro 1..30 thr0,exit --lua "$OUT/bin/corohost"  # (the reference: LUA_JIT=0)
 if [ $ARCH != windows ]; then
 wait $HS; [ "$(cat "$OUT/hookstate.thr0")" = $'bad\t0\tnil\tnil' ]; report hookstate $? "thr0"
