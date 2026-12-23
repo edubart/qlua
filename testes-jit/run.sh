@@ -9,7 +9,7 @@
 # --self: the reference is BIN with LUA_JIT=0, for builds with other limits than
 # stock (ltests, asan).  A new test is a .lua file in one of these folders;
 # names that start with '_' are not tests.  A test that dies of a signal, an
-# assertion or a sanitizer, or whose Lua does not start, fails, unless it has a line "-- may crash"; --self
+# assertion or a sanitizer fails, unless it has a line "-- may crash"; --self
 # leaves out those with a line "-- release only".
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -44,6 +44,9 @@ if [ $SELF = 1 ]; then
   FILES=($(grep -L '^-- release only' "${FILES[@]}"))
   [ ${#FILES[@]} -gt 0 ] || { echo "run: FAILED, no test for --self"; exit 2; }
 elif [ ! -x "$STOCK" ]; then echo "run: no stock binary $STOCK (bench/build-engines.sh)"; exit 2; fi
+for b in "$LUA" "$STOCK"; do  # (else the next 'lua' in PATH would run)
+  r=$(ASAN_OPTIONS=detect_leaks=0 "$b" -e 'print(1)' 2>&1 < /dev/null); [ "${r%$'\r'}" = 1 ] || { echo "run: FAILED, $b does not run: $r"; exit 2; }
+done
 rm -rf "$OUT"; mkdir -p "$OUT/ref" "$OUT/jit"
 # both binaries run as plain 'lua' (argv[0] appears in error messages)
 ln -s "$(realpath "$STOCK")" "$OUT/ref/lua"; ln -s "$(realpath "$LUA")" "$OUT/jit/lua"
