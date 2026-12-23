@@ -23,7 +23,7 @@ if that is missing, check.sh builds it with `bench/build-engines.sh`.
 
 Modes: `off` LUA_JIT=0, `def` default threshold, `thr0` LUA_JIT_THRESHOLD=0 (both tiers compile at
 once: LUA_JIT_THRESHOLD is also what tier 2 counts to before it compiles a region, and before a
-failing guard makes it compile one again), `rN` thr0+LUA_JIT_T2REGS=N
+failing guard makes it compile one again), `tier1` thr0+LUA_JIT_TIER=1 (no regions), `rN` thr0+LUA_JIT_T2REGS=N
 (at most N registers per class; builds with lua_assert and the config `check` only),
 `exit` thr0+LUA_JIT_STRESS=exit, `tN` LUA_JIT_THRESHOLD=N.
 

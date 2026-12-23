@@ -173,7 +173,8 @@ static void freedeps (JitT2Ref *r) {
 void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   if (++r->nhot < luaJ_threshold(L)) return NULL;
   r->state = T2S_OFF;
-  if (luaJ_tr_compile(L, ci, r, NULL, 0) == NULL) {
+  if (luaJ_t2_stats(G(L)->jit)->off ||
+      luaJ_tr_compile(L, ci, r, NULL, 0) == NULL) {
     luaJ_t2_stats(G(L)->jit)->nrejected++;
     luaJ_t2_unprobe(r);
     return NULL;

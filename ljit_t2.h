@@ -118,6 +118,7 @@ typedef struct JitT2Stats {
   unsigned long ncand, ncompiled, nrejected, nentry, ndeopt;
   unsigned long ninlcomp, ninlent;  /* regions with an inlined body: compiled,
                                        entries */
+  int off;  /* LUA_JIT_TIER=1: no region is compiled */
 } JitT2Stats;
 
 /* ljit_r_tr.c, for ljit_r_t2.c */

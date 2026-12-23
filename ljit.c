@@ -202,6 +202,7 @@ void luaJ_initstate (lua_State *L) {
     const char *s = getenv("LUA_JIT_STRESS");
     js->stress = (s != NULL && strcmp(s, "exit") == 0);
   }
+  js->t2.off = (envint("LUA_JIT_TIER", 2) < 2);
   js->stats = envint("LUA_JIT_STATS", 0);
   js->dump = getenv("LUA_JIT_DUMP");
   if (js->dump != NULL && *js->dump == '\0') js->dump = NULL;
