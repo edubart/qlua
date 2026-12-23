@@ -560,6 +560,15 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck((x == e[0] && y == e[1]) || (strstr(nm, "eq_") != NULL && x == e[1] &&
         y == e[0]), "compares other values", a);
   }
+  else if (IS("t2_forloopm")) {
+    int m = *p == 'm';
+    ck(S->mem[ra] == B[a] && S->mem[rb] == B[a + 1] &&
+       (m ? S->mem[rb + 1] : ckopnd(K, S, t, TY_INT, p)) == B[a + 2] &&
+       vtype(S, B[a]) == TY_INT && vtype(S, B[a + 1]) == TY_INT &&
+       vtype(S, B[a + 2]) == TY_INT, "loop", a);
+    J->mem[a] = know(K, S, S->L[2][a], TY_INT, 0);
+    *(m ? &J->mem[a + 2] : &J->reg[atoi(p)]) = know(K, S, S->L[2][a + 2], TY_INT, 0);
+  }
   else if (IS("t2_forloop")) {
     ck(ckopnd(K, S, t, TY_INT, q) == B[a] && S->mem[rb] == B[a + 1] &&
        ckopnd(K, S, t, TY_INT, p) == B[a + 2] &&
