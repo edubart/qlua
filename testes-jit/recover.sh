@@ -17,7 +17,9 @@ while [ $# -gt 0 ]; do case "$1" in --lua) LUA=$(realpath "$2"); shift ;; -v) V=
 KNOWN="|assert: back|global: back|__index function: back|library function in callees: back|library function in callees: own|Lua function: back|Lua function: other|method: back|method: other|"
 SLOW="|ipairs: back|argument: back|field load: back|field store: back|upvalue: back|"
 entries() { LUA_JIT_STATS=1 timeout 60 "$LUA" "$HERE/recover.lua" "$@" 2>&1 | sed -n 's/.*; entries \([0-9]*\);.*/\1/p'; }
-instr() { perf stat -x, -e instructions:u timeout 60 "$LUA" "$HERE/recover.lua" "$@" 2>&1 >/dev/null | awk -F, '$1 ~ /^[0-9]+$/ {n += $1} END {print n + 0}'; }
+# (on the CPU where it is just now: perf counts wrong when a process changes
+# between CPUs of two kinds)
+instr() { taskset -c "$(cut -d' ' -f39 /proc/self/stat)" perf stat -x, -e instructions:u timeout 60 "$LUA" "$HERE/recover.lua" "$@" 2>&1 >/dev/null | awk -F, '$1 ~ /^[0-9]+$/ {n += $1} END {print n + 0}'; }
 one() {
   local k=$1 c=$2 x y r i0= i1=
   x=$(entries "$k" none 5000) y=$(entries "$k" "$c" 5000)
