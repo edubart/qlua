@@ -2671,11 +2671,6 @@ static void setkey (TR *R, int it, const Opnd *o, int el) {
   if (el >= 0) { t->t1pc = -1; t->rb = (uint32_t)el * sizeof(StackValue); }
 }
 
-/* (EMIT) item 'it', whose table is in its slot, looks into the hash part too? */
-static void sethash (TR *R, int it, int hash) {
-  R->items[it].baked = 1; R->items[it].noff = (uint32_t)hash;
-}
-
 /* (EMIT) the end of the name of an array access: the register of the key 'o',
    or a constant (then its pool index), and the table's register, if any */
 static int keyname (TR *R, char *ks, Opnd *o, int t) {
@@ -2711,7 +2706,6 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
                 pc, w);
     if (it < 0) return 0;
     if (c != NULL) setkey(R, it, c, el);
-    if (c != NULL && pre == 'a') sethash(R, it, hash);
     if (via7 && d != 7 && newitem(R, stidx("t2_fmov_%d_7", d)) < 0) return 0;
     if (pre == 'b')
       bake(R, it, bakedsite(R, pc), &KT(R, pc)[GETARG_C(R->code[pc])]);
@@ -2749,7 +2743,7 @@ static int lowget (TR *R, int pc) {
   else if (t < 0 && !fk && !hs) t = tabscr(R, b, &c);
   if (R->mode == M_EMIT && !keyname(R, ks, &c, t)) return 0;
   if (ty != 0)
-    return typedload(R, pc, a, ty, el < 0 ? (t < 0 ? 'a' : 'p') : t < 0 ? 'r' : 'x',
+    return typedload(R, pc, a, ty, el < 0 ? (t < 0 ? "ah"[hs] : 'p') : t < 0 ? 'r' : 'x',
                      ks, &c, el);
   if (R->mode == M_EMIT) {
     int it;
@@ -2802,7 +2796,7 @@ static int lowset (TR *R, int pc) {
   if (isreg)  /* (a constant may go to the hash part) */
     newfact(R, srcof(R, a), item);
   if (R->mode == M_EMIT) {
-    int pre = el < 0 ? (known ? 'k' : t < 0 ? 'a' : 'p') : t < 0 ? 'r' : 'x';
+    int pre = el < 0 ? (known ? 'k' : t < 0 ? "ah"[hs] : 'p') : t < 0 ? 'r' : 'x';
     if (!keyname(R, ks, &b, t)) return 0;
     w = (el >= 0 || known) ? ref(K_NEXT, 0) : (isreg && !hs) ?
         newexit(R, EX_GUARD, pc, pc, a, 5) : newslow(R, pc, 0);
@@ -2813,8 +2807,8 @@ static int lowset (TR *R, int pc) {
     it = isreg ? stidx("tm_%cset%c_%d%s", pre, TYC(v.ty), v.reg, ks)
                : stidx("tm_%cset%c%s", pre, "mk"[vk], ks);
     if ((it = t1item(R, it, pc, w)) < 0) return 0;
+    R->items[it].x1 = (isreg && !hs && el < 0 && !known) ? newslow(R, pc, 0) : w;
     setkey(R, it, &b, el);
-    if (isreg && pre == 'a') sethash(R, it, hs);
     if (vk && knum && t >= 0) {
       R->items[it].baked = 1; R->items[it].noff = rawtt(&KT(R, pc)[c]);
       memcpy(&R->items[it].pc0, &KT(R, pc)[c].value_, sizeof(uint64_t));

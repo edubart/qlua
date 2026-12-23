@@ -152,6 +152,7 @@ JIT_STENCIL(pgett_##d##_##ks##_##t) { PGET(PH(t), K, ctb(LUA_VTABLE),  \
       ASSIGN; JIT_NEXT(); }  \
   }  \
   ELSE  \
+  if (u_ >= h_->asize && isdummy(h_)) JIT_GOTO(X1);  /* it is to grow */  \
   JIT_GOTO(X0);
 #define PSF(d,ks,K,t)  \
 JIT_STENCIL(psetf_##d##_##ks##_##t) { PSET(PH(t), K, LUA_VNUMFLT, v->n = F(d), ) }
@@ -168,10 +169,10 @@ JIT_STENCIL(nm##_##k##_##t) {  \
   arr_[(lua_Integer)~u_].ASSIGN; JIT_NEXT(); }
 #define KSI(d,k,t)	KSET(kseti_##d, k, t, LUA_VNUMINT, i = I(d))
 
-/* the same with the table in its slot: RB (gets) or RA (sets); with hole B also
-   items in the hash part, as t[0] */
+/* the same with the table in its slot: RB (gets) or RA (sets); hget and hset look
+   into the hash part too, as for t[0] (apart: the others get no jump over it) */
 #define HITEM(h,test,...)  \
-  if (JIT_U32(B) && u_ >= (h)->asize && !isdummy(h)) {  \
+  if (u_ >= (h)->asize && !isdummy(h)) {  \
     TValue *hs_ = t_hgetint(h, t_arrkey(u_));  \
     if (hs_ != NULL && (test)) { Value *v = &hs_->value_; __VA_ARGS__; JIT_NEXT(); } }
 #define ATAB(tv)  \
@@ -180,10 +181,16 @@ JIT_STENCIL(nm##_##k##_##t) {  \
 #define AGET(t,R,d,fld,tag,ks,K)  \
 JIT_STENCIL(aget##t##_##d##_##ks) {  \
   TValue *rb = JIT_vRB;  \
+  ATAB(rb) { PGET(hvalue(rb), K, tag, R(d) = v->fld, ) } }  \
+JIT_STENCIL(hget##t##_##d##_##ks) {  \
+  TValue *rb = JIT_vRB;  \
   ATAB(rb) { PGET(hvalue(rb), K, tag, R(d) = v->fld,  \
     HITEM(h_, rawtt(hs_) == (tag) || JIT_MUTATED("t2.hash.tag"), R(d) = v->fld)) } }
 #define ASET(t,R,d,fld,tag,ks,K)  \
 JIT_STENCIL(aset##t##_##d##_##ks) {  \
+  TValue *ra = JIT_vRA;  \
+  ATAB(ra) { PSET(hvalue(ra), K, tag, v->fld = R(d), ) } }  \
+JIT_STENCIL(hset##t##_##d##_##ks) {  \
   TValue *ra = JIT_vRA;  \
   ATAB(ra) { PSET(hvalue(ra), K, tag, v->fld = R(d),  \
     HITEM(h_, !isempty(hs_) || JIT_MUTATED("t2.hash.empty"),  \
