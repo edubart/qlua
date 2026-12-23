@@ -96,6 +96,23 @@ for _ = 1, 3 do
   show(closures(60)); show(closures(3)); show(stripped(60)); show(stripped(3))
 end
 
+-- values that only the next turn of a loop reads, without names
+local function turns (t, n)
+  local i, s, p, q = 1, 0, 1, 2.5
+  while i <= n do
+    local x = t[i]
+    s = s + x * p; p, q = p + i, q * 0.5 + p
+    repeat p = p - 7; i = i + 1 until p < 50
+  end
+  return s, p, q, i
+end
+turns = load(string.dump(turns, true))
+do
+  local t = {}
+  for i = 1, 90 do t[i] = i % 23 == 0 and i + 0.5 or i % 31 == 0 and tostring(i) or i end
+  for _ = 1, 4 do show(turns(t, 90)) end
+end
+
 -- an exit in an inlined function: temporaries of the callers
 local function inner (x, y) local z = x - y; return z * x end
 local function outer (x, y) return (x + y) * 3 - inner(x, y) * (x - 1) end

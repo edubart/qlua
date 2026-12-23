@@ -244,7 +244,7 @@ enum { M_ANALYZE, M_MARK, M_EMIT };
 /* a function whose code is in the region: 0: the running one; others:
    inlined callees, their bytecode renumbered into the region's frame and
    appended to 'code' */
-typedef struct Slots { uint64_t w[4]; } Slots;
+typedef struct Slots { uint64_t w[4]; } Slots;  /* a set */
 
 typedef struct Ctx {
   Proto *p; LClosure *cl; const JitPcInfo *pi;
@@ -257,7 +257,6 @@ typedef struct Ctx {
   uint32_t mmnode;     /* of one: the node of its metatable that has it, as in
                           an inline cache; and MM_NODE */
   int ret, pure;       /* of one: where it returns, or -1; see 'puremm' */
-  Slots live;          /* the slots live as long as it runs: 'liveness' */
 } Ctx;
 /* pseudo-slots before the last: the address, in a register, of the array of the
    table in slot 'arrof'.  Only for its known items ('items'): what makes them
@@ -1116,11 +1115,25 @@ static int succs (TR *R, int pc, int *t) {
 
 #define HASSLOT(l,s)	((l)->w[(s) >> 6 & 3] >> ((s) & 63) & 1)
 
-static void addslots (Slots *l, int lo, int hi) {
-  for (; lo < hi && lo < 256; lo++) l->w[lo >> 6] |= (uint64_t)1 << (lo & 63);
+/* add the slots 'lo' to 'hi' - 1 to 'l' ('on'), or take them out */
+static void setslots (Slots *l, int lo, int hi, int on) {
+  int j;
+  if (hi > 256) hi = 256;
+  for (j = lo >> 6; lo < hi; j++, lo = j << 6) {
+    uint64_t m = ~(uint64_t)0 << (lo & 63);
+    if (hi - (j << 6) < 64) m &= ((uint64_t)1 << (hi & 63)) - 1;
+    if (on) l->w[j] |= m; else l->w[j] &= ~m;
+  }
 }
-static void delslots (Slots *l, int lo, int hi) {
-  for (; lo < hi && lo < 256; lo++) l->w[lo >> 6] &= ~((uint64_t)1 << (lo & 63));
+#define addslots(l,lo,hi)	setslots(l, lo, hi, 1)
+#define delslots(l,lo,hi)	setslots(l, lo, hi, 0)
+
+/* add 's' to 'l'; is any of it new? */
+static int joinslots (Slots *l, const Slots *s) {
+  uint64_t more = 0;
+  int j;
+  for (j = 0; j < 4; j++) { more |= s->w[j] & ~l->w[j]; l->w[j] |= s->w[j]; }
+  return more != 0;
 }
 
 /* from the slots live after the instruction 'i' (in 'l') to those live before
@@ -1191,76 +1204,72 @@ static int allsuccs (const Proto *p, int k, int *t) {
   }
 }
 
-/* one pass over the context 'x'; did something change? */
-static int livectx (TR *R, int x, const unsigned char *nact) {
-  Ctx *c = &R->ctx[x];
+/* the live slots of the context 'x'; its caller's are known.  'names' is
+   scratch.  The variables are the first slots of a function */
+static void livectx (TR *R, int x, short *names) {
+  const Ctx *c = &R->ctx[x];
   const Proto *p = c->p;
-  int start = x ? c->start : 0, k, j, u, changed = 0;
-  Slots *all = &c->live, l;  /* live at all pcs of 'x' */
+  int start = x ? c->start : 0, i, k, u, n, t[2], again;
+  Slots *live = R->live + start, all, l, m;
+  memset(live, 0, (size_t)p->sizecode * sizeof(Slots));
+  memset(names, 0, ((size_t)p->sizecode + 1) * sizeof(short));
+  for (i = 0; i < p->sizelocvars && !luaJ_mutated("t2.dead.name"); i++) {
+    int lo = p->locvars[i].startpc, hi = p->locvars[i].endpc;
+    if (0 <= lo && lo < hi && hi <= p->sizecode) { names[lo]++; names[hi]--; }
+  }
+  memset(&all, 0, sizeof(all));  /* what is live at all its pcs */
   for (k = 0; k < p->sizep && !luaJ_mutated("t2.dead.upval"); k++)
-    for (u = 0; u < p->p[k]->sizeupvalues; u++)
-      if (p->p[k]->upvalues[u].instack)
-        addslots(all, c->off + p->p[k]->upvalues[u].idx,
-                 c->off + p->p[k]->upvalues[u].idx + 1);
-  if (x) {  /* what the callers need when it is over, and while it runs */
-    Ctx *y = &R->ctx[c->parent];
-    l = R->live[c->callpc + 1];
-    j = GETARG_A(R->code[c->callpc]);  /* (its result) */
-    delslots(&l, j, c->mm ? j + 1 : 256);
-    addslots(&l, y->off, y->off + nact[c->callpc]);
-    addslots(&l, c->off - 1, c->off + (c->mm ? 2 : 0));
-    for (j = 0; j < 4 && !luaJ_mutated("t2.dead.caller"); j++)
-      all->w[j] |= l.w[j] | y->live.w[j];
-  }
-  for (k = p->sizecode - 1; k >= 0; k--) {
-    int t[2], n = allsuccs(p, k, t);
-    memset(&l, 0, sizeof(l));
-    while (--n >= 0) {
-      Slots m;
-      if (t[n] >= p->sizecode) continue;
-      m = R->live[start + t[n]];
-      u = c->off + GETARG_A(p->code[k]);
-      if (n == 0 && GET_OPCODE(p->code[k]) == OP_TESTSET)
-        delslots(&m, u, u + 1);  /* (written on this way only) */
-      for (j = 0; j < 4; j++) l.w[j] |= m.w[j];
-    }
-    j = luaJ_mutated("t2.dead.open") ? 0 : 256;  /* open operands end at the
-                                       top: known after 'closeopen' */
-    if (k > 0 && R->open[start + k - 1] &&
-        GET_OPCODE(R->code[start + k - 1]) == OP_CALL)
-      j = GETARG_A(R->code[start + k - 1]) + 1;
-    livebefore(p->code[k], j, c->off, &l);
-    addslots(&l, c->off, c->off + nact[start + k]);
-    for (j = 0; j < 4; j++) {
-      l.w[j] |= all->w[j];
-      if (l.w[j] & ~R->live[start + k].w[j]) {
-        R->live[start + k].w[j] |= l.w[j]; changed = 1;
+    for (i = 0; i < p->p[k]->sizeupvalues; i++)
+      if (p->p[k]->upvalues[i].instack) {
+        u = c->off + p->p[k]->upvalues[i].idx;
+        addslots(&all, u, u + 1);
       }
-    }
+  if (x && !luaJ_mutated("t2.dead.caller")) {
+    m = R->live[c->callpc + 1];  /* after the call, but for its results */
+    u = GETARG_A(R->code[c->callpc]);
+    delslots(&m, u, c->mm ? u + 1 : 256);
+    joinslots(&all, &m);
+    joinslots(&all, &R->live[c->callpc]);
+    addslots(&all, c->off - 1, c->off + (c->mm ? 2 : 0));
   }
-  return changed;
-}
-
-/* (the variables of a function are its first slots: 'nact' of them) */
-static void liveness (TR *R) {
-  unsigned char *nact = (unsigned char *)tmem(R, (size_t)R->vn);
-  int x, k, i, changed;
-  R->live = (Slots *)tmem(R, (size_t)R->vn * sizeof(Slots));
-  if (R->why != NULL) return;
-  for (k = 0; k < R->vn; k++) R->live[k].w[0] = R->live[k].w[1] = R->live[k].w[2] =
-                                 R->live[k].w[3] = ~(uint64_t)0;
-  for (x = 0; x < R->nctx; x++) {
-    const Proto *p = R->ctx[x].p;
-    int start = x ? R->ctx[x].start : 0;
-    memset(&R->ctx[x].live, 0, sizeof(Slots));
-    memset(&R->live[start], 0, (size_t)p->sizecode * sizeof(Slots));
-    for (i = 0; i < p->sizelocvars && !luaJ_mutated("t2.dead.name"); i++)
-      for (k = p->locvars[i].startpc; k < p->locvars[i].endpc && k < p->sizecode; k++)
-        nact[start + k]++;
+  for (k = u = 0; k < p->sizecode; k++) {
+    u += names[k];
+    live[k] = all;
+    addslots(&live[k], c->off, c->off + u);
   }
   do {
-    for (changed = x = 0; x < R->nctx; x++) changed |= livectx(R, x, nact);
-  } while (changed);
+    again = 0;
+    memset(names, 0, ((size_t)p->sizecode + 1) * sizeof(short));
+    for (k = p->sizecode - 1; k >= 0; k--) {
+      n = allsuccs(p, k, t);
+      memset(&l, 0, sizeof(l));
+      while (--n >= 0) {
+        if (t[n] >= p->sizecode) continue;
+        if (t[n] <= k) names[t[n]] = 1;  /* (read before it is known) */
+        m = live[t[n]];
+        u = c->off + GETARG_A(p->code[k]);
+        if (n == 0 && GET_OPCODE(p->code[k]) == OP_TESTSET)
+          delslots(&m, u, u + 1);  /* (written on this way only) */
+        joinslots(&l, &m);
+      }
+      u = luaJ_mutated("t2.dead.open") ? 0 : 256;  /* open operands end at
+                                     the top: known after 'closeopen' */
+      if (k > 0 && R->open[start + k - 1] &&
+          GET_OPCODE(R->code[start + k - 1]) == OP_CALL)
+        u = GETARG_A(R->code[start + k - 1]) + 1;
+      livebefore(p->code[k], u, c->off, &l);
+      again |= joinslots(&live[k], &l) & names[k];
+    }
+  } while (again && !luaJ_mutated("t2.dead.loop"));
+}
+
+static void liveness (TR *R) {
+  short *names = (short *)tmemraw(R, ((size_t)R->vn + 1) * sizeof(short));
+  int x;
+  R->live = (Slots *)tmemraw(R, (size_t)R->vn * sizeof(Slots));
+  if (R->why != NULL) return;
+  memset(R->live, -1, (size_t)R->vn * sizeof(Slots));
+  for (x = 0; x < R->nctx; x++) livectx(R, x, names);
 }
 
 /* is slot 's' dead before 'pc'? */
@@ -1619,7 +1628,7 @@ static void merge (TR *R, int m, const State *s) {
   srcs = sources(R, s);
   for (k = R->ns - 1; k >= 0; k--) {  /* (sources that are upvalues first) */
     int v = s[k], o = d[k], n, up = (k >= R->nr && k != ROOM(R));
-    if (deadslot(R, N->pc, k) && (!HASSLOT(&srcs, k) || (N->dirty && !o))) {
+    if ((v | o) != 0 && deadslot(R, N->pc, k) && (!HASSLOT(&srcs, k) || (N->dirty && !o))) {
       if (o != 0) { d[k] = 0; changed = 1; }  /* (dropped on some edge: it is
                                                  never loaded again) */
       continue;
@@ -1713,10 +1722,10 @@ static int knowsmore (TR *R, const State *s, int n) {
   int k;
   for (k = 0; k < R->nr; k++) {
     int x = TYPE(settled(d, k)), y = TYPE(settled(s, k));
-    if (deadslot(R, R->nodes[n].pc, k)) continue;
-    if (((s[k] & ST_DIRTY) && !(d[k] & ST_DIRTY)) ||
-        ((A[k] & W_NUM) && x && y && x != y) ||
-        (R->facts[k] & ~R->nodes[n].facts[k])) return 1;
+    if ((((s[k] & ST_DIRTY) && !(d[k] & ST_DIRTY)) ||
+         ((A[k] & W_NUM) && x && y && x != y) ||
+         (R->facts[k] & ~R->nodes[n].facts[k])) &&
+        !deadslot(R, R->nodes[n].pc, k)) return 1;
   }
   for (; k < R->ns; k++)  /* (globals) */
     if (R->facts[k] & ~R->nodes[n].facts[k]) return 1;
@@ -1926,7 +1935,7 @@ static int fixup (TR *R, int m) {
     else if (!endcopy(R, s)) return 0;
   }
   for (s = 0; s < R->nr; s++)
-    if (d[s] == 0 && deadslot(R, tpc, s) && !HASSLOT(&srcs, s) &&
+    if (d[s] == 0 && R->cur[s] && deadslot(R, tpc, s) && !HASSLOT(&srcs, s) &&
         !dropped(R, s)) return 0;
   for (s = 0; s < R->ns; s++)  /* stores first */
     if ((R->cur[s] & (ST_DIRTY | PENDING)) == ST_DIRTY &&
@@ -2006,7 +2015,7 @@ static int edgenode (TR *R, int tpc) {
     if (!R->nodes[m].reach) R->nodes[m].reach = 1;
     for (s = 0; s < R->ns; s++) {
       int c = R->cur[s];
-      if (d[s] == 0 && deadslot(R, tpc, s)) continue;
+      if (c == 0 || (d[s] == 0 && deadslot(R, tpc, s))) continue;
       if (edgereg(R, c, d[s]) && c != d[s]) c = d[s];
       if (!(c & ST_REG)) continue;
       OUT(R, R->n)[s] = (State)c;  /* (union over the edges) */
@@ -2462,9 +2471,9 @@ static int bridge (TR *R, int pc) {
       return R->mode != M_EMIT || jump(R, x);
     }
   for (s = 0; s < R->ns && !luaJ_mutated("t2.bridge.flush"); s++)
-    if (!deadslot(R, pc, s) && !flush1(R, s)) return 0;
+    if (R->cur[s] && !deadslot(R, pc, s) && !flush1(R, s)) return 0;
   for (s = 0; s < R->nr; s++)  /* (now no copy needs them) */
-    if (deadslot(R, pc, s) && !dropped(R, s)) return 0;
+    if (R->cur[s] && deadslot(R, pc, s) && !dropped(R, s)) return 0;
   memset(R->cur, 0, (size_t)R->ns * sizeof(State));
   if (!luaJ_mutated("t2.fact.bridge")) nofacts(R);
   if (R->mode == M_MARK) R->bridges += R->w;
@@ -3941,10 +3950,10 @@ static int emitexit (TR *R, Exit *x) {
   for (s = 0; s < R->ns; s++) {
     if (x->kind >= EX_SLOW ? luaJ_mutated("t2.slow.flush")
                            : luaJ_mutated("t2.exit.flush")) break;
-    if (!deadslot(R, x->tpc, s) && !flush1(R, s)) return 0;
+    if (R->cur[s] && !deadslot(R, x->tpc, s) && !flush1(R, s)) return 0;
   }
   for (s = 0; s < R->nr; s++)
-    if (deadslot(R, x->tpc, s) && !dropped(R, s)) return 0;
+    if (R->cur[s] && deadslot(R, x->tpc, s) && !dropped(R, s)) return 0;
   if (x->kind == EX_GUARD || x->kind == EX_LOAD) {
     Ctx *gc = CT(R, x->gpc);
     int in = R->inl[x->gpc], op = GET_OPCODE(R->code[x->gpc]);
