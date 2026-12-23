@@ -326,6 +326,7 @@ typedef struct TR {
   char *top; size_t left;         /* free space of the last one */
   State *insave;                  /* the in-states before 'spill' */
   int weak;                       /* 'fixup' made one of them weaker */
+  struct TRMemo *memo;            /* [MEMO], or NULL: the code may change */
   const char *why;
   lua_CFunction fns[NBUILTIN];    /* of 'builtins' */
 } TR;
@@ -570,9 +571,24 @@ static const TValue *specdef (TR *R, int pc, int depth, int *ty) {
   }
 }
 
+/* What is guessed of slot 's' at 'pc' is the same as long as the code and the
+   frame are: each pass asks again.  The last answer for some hash of the
+   question is kept. */
+#define MEMO	2048
+typedef struct TRMemo { uint32_t key; int v; } TRMemo;
+static int memo (TR *R, int (*f) (TR *R, int pc, int s), uint32_t what,
+                 int pc, int s) {
+  uint32_t k = ((uint32_t)pc << 10 | (uint32_t)s << 2 | what) + 1;
+  TRMemo *m;
+  if (R->memo == NULL) return f(R, pc, s);
+  m = &R->memo[k * 2654435761u >> 21];
+  if (m->key != k) { m->v = f(R, pc, s); m->key = k; }
+  return m->v;
+}
+
 /* the type to expect in slot 's' (in memory) when 'pc' uses it as a
    number: INT or FLT, or ANY when it is no number or has several types */
-static int guessn (TR *R, int pc, int s) {
+static int guessn_ (TR *R, int pc, int s) {
   const TRFb *f = findfb(R, pc, s, 0);
   const TValue *v;
   int ty;
@@ -590,6 +606,7 @@ static int guessn (TR *R, int pc, int s) {
     default: return TY_INT;
   }
 }
+static int guessn (TR *R, int pc, int s) { return memo(R, guessn_, 0, pc, s); }
 
 /* the type an operand has or would be guessed to have */
 static int peekn (TR *R, int pc, int s) {
@@ -602,7 +619,7 @@ static int peek (TR *R, int s) {
 }
 
 /* expected type of the value the instruction at 'pc' puts in slot 'a'. */
-static int guessdef (TR *R, int pc, int a) {
+static int guessdef_ (TR *R, int pc, int a) {
   const TRFb *f = findfb(R, pc, a, 0);
   const TValue *v;
   int ty;
@@ -613,14 +630,16 @@ static int guessdef (TR *R, int pc, int a) {
   }
   return ty == TY_UNK ? TY_ANY : ty;
 }
+static int guessdef (TR *R, int pc, int a) { return memo(R, guessdef_, 1, pc, a); }
 
-static int guesstab (TR *R, int pc, int s) {
+static int guesstab_ (TR *R, int pc, int s) {
   const TValue *v;
   int ty;
   if (findfb(R, pc, s, 0)) return 0;
   v = specval(R, pc, s, 0, &ty);
   return v != NULL && ttistable(v);
 }
+static int guesstab (TR *R, int pc, int s) { return memo(R, guesstab_, 2, pc, s); }
 
 /* the typed result to compute for the load at 'pc' into slot 'a': INT,
    FLT, TAB, or 0 for any value into the slot */
@@ -647,13 +666,31 @@ enum { P_BRIDGE, P_TM, P_ARITH, P_UNM, P_CMP, P_MOVE, P_LOADN, P_GET, P_SET,
        P_GETFIELD, P_SETFIELD, P_GETUPV, P_SETUPV, P_FORLOOP, P_MATH,
        P_JMP, P_INLINE, P_RETJ, P_NIL, P_COLD, P_ASSERT, P_GETGLOB };
 
+/* the stencil of a name, by a format with %c, %s and %d (of -9 to 99) only:
+   'vsnprintf' took a tenth of the time to compile a region */
 static int stidx (const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static int stidx (const char *fmt, ...) {
-  char buf[64];
+  char buf[64], *b = buf;
   va_list ap;
   va_start(ap, fmt);
-  vsnprintf(buf, sizeof(buf), fmt, ap);
+  for (; *fmt; fmt++) {
+    lua_assert(b < buf + sizeof(buf) - 32);
+    if (*fmt != '%') *b++ = *fmt;
+    else if (*++fmt == 'c') *b++ = (char)va_arg(ap, int);
+    else if (*fmt == 's') {
+      const char *t = va_arg(ap, const char *);
+      while (*t) *b++ = *t++;
+    }
+    else {
+      int d = va_arg(ap, int);
+      lua_assert(*fmt == 'd' && -10 < d && d < 100);
+      if (d < 0) { *b++ = '-'; d = -d; }
+      if (d > 9) *b++ = (char)('0' + d / 10);
+      *b++ = (char)('0' + d % 10);
+    }
+  }
   va_end(ap);
+  *b = '\0';
   return luaJ_findstencil(buf);
 }
 
@@ -696,7 +733,7 @@ builtins[NBUILTIN] = {
 };
 
 /* the one that 'pc' calls, or MO_NONE */
-static int builtin (TR *R, int pc, int depth) {
+static int builtin_ (TR *R, int pc, int depth) {
   Instruction i = R->code[pc];
   int st = PI(R, pc)->st, n = GETARG_B(i) - 1, ty, m;
   const TValue *v = NULL;
@@ -708,6 +745,9 @@ static int builtin (TR *R, int pc, int depth) {
     if (fn == R->fns[m] && n >= builtins[m].lo && n <= builtins[m].hi &&
         (m == MO_ASSERT ? GETARG_C(i) != 0 : GETARG_C(i) == 2)) return m;
   return MO_NONE;
+}
+static int builtin (TR *R, int pc, int depth) {  /* (deeper: may give up) */
+  return depth ? builtin_(R, pc, depth) : memo(R, builtin_, 3, pc, 0);
 }
 
 /* arithmetic with a float result when one operand is a float */
@@ -4036,6 +4076,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   nb = (size_t)R->nb;
   R->weight = (unsigned *)tmem(R, nb * sizeof(unsigned));
   if (R->weight == NULL) goto done;
+  R->memo = (TRMemo *)tmem(R, MEMO * sizeof(TRMemo));  /* (the code is complete) */
   for (pc = R->h; pc < R->vn; pc++)
     if (inr(R, pc)) R->plan[pc] = (unsigned char)plan(R, pc);
   weights(R);
