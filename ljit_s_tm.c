@@ -203,6 +203,51 @@ JIT_STENCIL(asetk_##ks) {  \
 ACCS(0, KEY(0)) ACCS(1, KEY(1)) ACCS(2, KEY(2)) ACCS(3, KEY(3)) ACCS(4, KEY(4))
 ACCS(k, TM_KKEY)
 
+/* typed loads and stores of an item that may be in the hash part (as t[0]);
+   the table in its slot */
+#define HGET(t,R,d,fld,tag,ks,K)  \
+JIT_STENCIL(hget##t##_##d##_##ks) {  \
+  TValue *rb = JIT_vRB;  \
+  ATAB(rb) {  \
+    Table *h_ = hvalue(rb);  \
+    T_ARRIDX(u_, K)  \
+    if (jit_likely(u_ < h_->asize)) {  \
+      Value *arr_ = h_->array;  \
+      if (jit_likely(*(cast(lu_byte*, arr_) + sizeof(unsigned) + u_) == (tag))) {  \
+        R(d) = arr_[(lua_Integer)~u_].fld; JIT_NEXT(); }  \
+    }  \
+    else if (!isdummy(h_)) {  \
+      const TValue *hs_ = t_hgetint(h_, t_arrkey(u_));  \
+      if (hs_ != NULL && rawtt(hs_) == (tag)) { R(d) = hs_->value_.fld; JIT_NEXT(); }  \
+    }  \
+    JIT_GOTO(X0); } }
+#define HSET(t,R,d,fld,tag,ks,K)  \
+JIT_STENCIL(hset##t##_##d##_##ks) {  \
+  TValue *ra = JIT_vRA;  \
+  ATAB(ra) {  \
+    Table *h_ = hvalue(ra);  \
+    T_ARRIDX(u_, K)  \
+    if (jit_likely(u_ < h_->asize)) {  \
+      Value *arr_ = h_->array;  \
+      if (jit_likely(!JIT_ISNZ(h_->metatable)) || t_arrsetok(h_, arr_, u_)) {  \
+        *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_) = (tag);  \
+        arr_[(lua_Integer)~u_].fld = R(d); JIT_NEXT(); }  \
+    }  \
+    else if (!isdummy(h_)) {  \
+      TValue *hs_ = t_hgetint(h_, t_arrkey(u_));  \
+      if (hs_ != NULL && !isempty(hs_)) {  \
+        hs_->value_.fld = R(d); settt_(hs_, tag); JIT_NEXT(); }  \
+    }  \
+    JIT_GOTO(X0); } }
+#define HACC(d,ks,K)  \
+  HGET(i, I, d, i, LUA_VNUMINT, ks, K) HGET(t, I, d, i, ctb(LUA_VTABLE), ks, K)  \
+  HSET(i, I, d, i, LUA_VNUMINT, ks, K)
+#define HACCS(ks,K)  \
+  HGET(f, F, 7, n, LUA_VNUMFLT, ks, K) HSET(f, F, 7, n, LUA_VNUMFLT, ks, K)  \
+  HACC(0, ks, K) HACC(1, ks, K) HACC(2, ks, K) HACC(3, ks, K) HACC(4, ks, K)
+HACCS(0, KEY(0)) HACCS(1, KEY(1)) HACCS(2, KEY(2)) HACCS(3, KEY(3)) HACCS(4, KEY(4))
+HACCS(k, TM_KKEY)
+
 /* a constant that is no object: its value is PC0, its tag B */
 #define PSK(ks,K,t)  \
 JIT_STENCIL(psetk_##ks##_##t) {  \

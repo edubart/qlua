@@ -107,6 +107,7 @@ typedef int State;
 /* (6: the check of 'items' failed: 'hoist' 2) */
 #define FB_RUNS		7	/* what the region left out at pc does run */
 /* (8: the node in the code at pc is not the key's: 'hoist' 4) */
+#define FB_HASH		9	/* the item at pc is in the hash part at times: 5 */
 typedef struct TRFb {
   const Proto *p;      /* (only compared) */
   const void *key;     /* (as well) of the field, if 'nc' */
@@ -2728,7 +2729,7 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
       !layoutchk(R, pc, GETARG_B(R->code[pc]), key[1] - '0', bakedsite(R, pc),
                  &KT(R, pc)[GETARG_C(R->code[pc])], ty, w,
                  ty == TY_FLT ? &how : NULL)) return 0;
-  if (c != NULL && el < 0)
+  if (c != NULL && el < 0 && pre != 'h')
     newfact(R, srcof(R, GETARG_B(R->code[pc])), itemkey(R, c));
   if (!def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
@@ -2759,21 +2760,23 @@ static int lowget (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), isk = GET_OPCODE(i) == OP_GETI;
   int ty, t = -1, el = -1, fk;  /* (fk: a float key) */
+  int hs = findfb(R, pc, a, 5) != NULL;
   Opnd c;
   char ks[24];
   ty = desttype(R, pc, a);
   fk = !isk && peekn(R, pc, GETARG_C(i)) == TY_FLT;
-  if (!isk && !fk && ty == TY_FLT &&
+  if (ty == 0) hs = 0;
+  if (!hs && !isk && !fk && ty == TY_FLT &&
       (el = items(R, pc, b, GETARG_C(i), 1)) < -1) return 0;
-  if (el < 0 && !tabopnd(R, b, a, &t)) return 0;
+  if (hs ? !flush1(R, b) : el < 0 && !tabopnd(R, b, a, &t)) return 0;
   if (isk) opimm(&c, GETARG_C(i));
   else if (!keyopnd(R, &c, GETARG_C(i), a)) return 0;
   if (fk && !toint(R, pc, &c)) return 0;
   if (el >= 0) t = arrreg(R, el);
-  else if (t < 0 && !fk) t = tabscr(R, b, &c);
+  else if (t < 0 && !fk && !hs) t = tabscr(R, b, &c);
   if (R->mode == M_EMIT && !keyname(R, ks, &c, t)) return 0;
   if (ty != 0)
-    return typedload(R, pc, a, ty, el < 0 ? (t < 0 ? 'a' : 'p') : t < 0 ? 'r' : 'x',
+    return typedload(R, pc, a, ty, hs ? 'h' : el < 0 ? (t < 0 ? 'a' : 'p') : t < 0 ? 'r' : 'x',
                      ks, &c, el);
   if (R->mode == M_EMIT) {
     int it;
@@ -2794,6 +2797,7 @@ static int lowset (TR *R, int pc) {
   int vty = vk ? tagtype(&KT(R, pc)[c]) : TYPE(R->cur[srcof(R, c)]);
   Ref w;
   int knum = vk && !iscollectable(&KT(R, pc)[c]);
+  int hs = findfb(R, pc, a, 5) != NULL;
   Opnd b, v;
   char ks[24];
   fk = !isk && peekn(R, pc, GETARG_B(i)) == TY_FLT;
@@ -2802,15 +2806,16 @@ static int lowset (TR *R, int pc) {
   if (vty != TY_FLT) {
     if (!luaJ_mutated("t2.fact.store")) noitems(R, -1);
   }
-  else if (!isk && !fk && !vk && inreg(R, c) &&
+  else if (!hs && !isk && !fk && !vk && inreg(R, c) &&
            (el = items(R, pc, a, GETARG_B(i), 0)) < -1) return 0;
-  if (el < 0 && !tabopnd(R, a, -1, &t)) return 0;
+  hs = hs && !vk && inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB;
+  if (hs ? !flush1(R, a) : el < 0 && !tabopnd(R, a, -1, &t)) return 0;
   if (isk) opimm(&b, GETARG_B(i));
   else if (!keyopnd(R, &b, GETARG_B(i), -1)) return 0;
   isreg = !vk && inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB;
   if (!vk && !isreg && !flush1(R, c)) return 0;
   if (el >= 0) t = arrreg(R, el);
-  else if (t < 0 && !fk && !(isreg && R->creg[srcof(R, c)] == R->iscr))
+  else if (t < 0 && !hs && !fk && !(isreg && R->creg[srcof(R, c)] == R->iscr))
     t = tabscr(R, a, &b);
   if (t >= 0 && vk && !knum && R->mode == M_EMIT) {  /* (an object) */
     if (!flush1(R, a)) return 0;
@@ -2818,14 +2823,15 @@ static int lowset (TR *R, int pc) {
   }
   if (isreg && !regopnd(R, &v, c)) return 0;
   if (fk && !toint(R, pc, &b)) return 0;
-  item = (el < 0) ? itemkey(R, &b) : MAXFACTS;
+  item = (el < 0 && !hs) ? itemkey(R, &b) : MAXFACTS;
   known = isreg && t >= 0 && hasfact(R, srcof(R, a), item);
   if (isreg)  /* (a constant may go to the hash part) */
     newfact(R, srcof(R, a), item);
   if (R->mode == M_EMIT) {
-    int pre = el < 0 ? (known ? 'k' : t < 0 ? 'a' : 'p') : t < 0 ? 'r' : 'x';
+    int pre = hs ? 'h' : el < 0 ? (known ? 'k' : t < 0 ? 'a' : 'p') : t < 0 ? 'r' : 'x';
     if (!keyname(R, ks, &b, t)) return 0;
-    w = (el < 0 && !known) ? newslow(R, pc, 0) : ref(K_NEXT, 0);
+    w = (el >= 0 || known) ? ref(K_NEXT, 0) : (isreg && !hs) ?
+        newexit(R, EX_GUARD, pc, pc, a, 5) : newslow(R, pc, 0);
     if (isreg && v.ty == TY_FLT && v.reg != 7) {
       if (newitem(R, stidx("t2_fmov_7_%d", v.reg)) < 0) return 0;
       v.reg = 7;
@@ -4416,7 +4422,8 @@ static TRVer *newver (const TRGuard *g, int ty) {
   v->nfb = n;
   f = findfact(v, g->p, g->pc, g->slot, g->hoist);
   if (f == NULL) {
-    if (ty < FB_NOHOIST && ty == g->ty) ty = TY_ANY;
+    if (ty < FB_NOHOIST && ty == g->ty)
+      ty = (g->off < 0 || findfact(v, g->p, g->pc, g->slot, 5) != NULL) ? TY_ANY : FB_HASH;
     else if (g->ty == TY_FLT && ty == TY_INT) ty = TY_NUM;
     f = &v->fb[v->nfb++];
     f->p = g->p; f->pc = g->pc; f->slot = (short)g->slot; f->ty = (short)ty;
