@@ -138,7 +138,7 @@ typedef struct TRGuard {
   int tried, ty;       /* (the type expected) */
   uint32_t n, n0;      /* failures; entries of the region at the first one */
 #if defined(LUAJ_PROF)
-  uint32_t all, after; const char *why;
+  uint32_t all, after; const char *why; int line, op;
 #endif
 } TRGuard;
 
@@ -3849,6 +3849,9 @@ static int emitexit (TR *R, Exit *x) {
     TRGuard *g = (TRGuard *)calloc(1, sizeof(TRGuard));
     if (g == NULL) return fail(R, "out of memory");
     g->r = R->r; g->v = R->v; g->next = R->v->guards; R->v->guards = g;
+#if defined(LUAJ_PROF)
+    g->line = prof_line(R, x->gpc); g->op = op;
+#endif
     g->p = gc->p; g->pc = x->gpc - gc->start; g->slot = x->slot - gc->off;
     g->ty = x->ty;
     g->hoist = x->hoist; g->fslot = x->slot; g->nr = R->nr;
@@ -4667,7 +4670,7 @@ static void prof_guards (JitT2Ref *r, TRVer *v) {  /* those that failed often */
   for (g = v->guards; g != NULL; g = g->next)
     if (g->all >= 200)
       fprintf(f, "G\t%d\t%d\t%d\t%s\t%d\t%d\t%u\t%u\t%d\t%lu\t%u\t%s\n", r->owner->p->linedefined,
-              r->head, luaG_getfuncline(g->p, g->pc), luaJ_opname(GET_OPCODE(g->p->code[g->pc])),
+              r->head, g->line, luaJ_opname(g->op),
               g->off >= 0, g->hoist, g->all, g->after, r->nver, (unsigned long)r->size, r->nentry, g->why ? g->why : "rare");
   fclose(f);
 }
