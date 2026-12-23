@@ -234,7 +234,9 @@ STENCIL_CFLAGS= -std=gnu99 -O2 -fno-pic -fno-pie \
 	-Wall -Wextra -Wno-unused-parameter -Werror=attributes
 STENCIL_CFLAGS_gcc= -fno-ipa-icf -falign-jumps=1 -falign-labels=1 \
 	-fno-reorder-blocks-and-partition
-STENCIL_CFLAGS_clang= -fno-slp-vectorize -fno-unroll-loops
+# (a mutant may read through NULL: clang would drop the guard's test)
+STENCIL_CFLAGS_clang= -fno-slp-vectorize -fno-unroll-loops \
+	$(if $(findstring LUAJ_MUTATE,$(TESTS)),-fno-delete-null-pointer-checks)
 
 
 LIBS = -lm
