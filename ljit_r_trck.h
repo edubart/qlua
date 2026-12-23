@@ -161,8 +161,6 @@ static Val ckdivisor (const char *nm, const uint64_t *k) {
   }
   if (strncmp(nm, "t2_iop_band", 11) == 0)
     return *k & (*k + 1) ? 0 : vint((lua_Integer)(*k + 1));
-  if (strncmp(nm, "t2_isar", 7) == 0)
-    return *k > 62 ? 0 : vint((lua_Integer)1 << *k);
   else {  /* (see 'idivk') */
     unsigned __int128 e = (unsigned __int128)k[0] * k[2];
     if (k[1] > 62 || e >> 64 != (uint64_t)1 << k[1]) return 0;
@@ -486,7 +484,15 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("tr_pop")) S->base -= rb;
   else if (IS("exit") || IS("t2_jmp") || IS("t2_count") || IS("t2_poll") ||
            IS("tr_deopt")) ;
-  else if (IS("t2_isar_") || IS("t2_idivk_") || IS("t2_imodk_") ||
+  else if (IS("t2_ishl_") || IS("t2_ishr_") || IS("t2_isar_")) {
+    lua_Integer n = (lua_Integer)t->a;
+    x = ckopnd(K, S, t, l, p);
+    ck(n < 64, "shift", (int)n);
+    REG(l, p) = know(K, S, nm[4] == 's' && nm[5] == 'a' ?
+                     arithval('i', x, vint(n < 63 ? (lua_Integer)1 << n : 0)) :
+                     arithval('>', x, vint(nm[6] == 'l' ? -n : n)), l, 0);
+  }
+  else if (IS("t2_idivk_") || IS("t2_imodk_") ||
            (IS("t2_fop_mul") && *p == 'k' && op == OP_DIVK) ||
            (IS("t2_iop_band") && *p == 'k' && op == OP_MODK)) {
     y = ckdivisor(nm, &R->pool[t->kc]);

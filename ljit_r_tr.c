@@ -776,6 +776,8 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     return P_TM;
   if ((op == OP_MODK || op == OP_IDIVK) && l_castS2U(y.i) + 1u <= 1u)
     return P_TM;
+  if (op == OP_SHRI && (y.i < -63 || y.i > 63) && !luaJ_mutated("t2.shift.range"))
+    return P_TM;  /* (see 'shiftk') */
   return P_ARITH;
 }
 
@@ -1734,6 +1736,13 @@ static int iload (TR *R, int d, const Opnd *o) {
   return newitem(R, stidx("t2_imov_%d_%d", d, o->reg)) >= 0;
 }
 
+/* shift Id by the constant 'n', 0 to 63 */
+static int shiftk (TR *R, const char *op, int d, lua_Integer n) {
+  int it = newitem(R, stidx("t2_i%s_%d", op, d));
+  if (it >= 0) R->items[it].a = (uint32_t)n;
+  return it >= 0;
+}
+
 /*
 ** Id = Id % c or Id // c ('mod'), for a constant c > 0: a mask or a shift
 ** when it is a power of 2, else a product (t2_imodk).  With 2^s < c < 2^(s+1)
@@ -1744,8 +1753,9 @@ static int iload (TR *R, int d, const Opnd *o) {
 static int idivk (TR *R, int mod, int d, lua_Integer c) {
   int it, s = 63 - __builtin_clzll((unsigned long long)c);
   if ((c & (c - 1)) == 0) {
-    it = newitem(R, stidx(mod ? "t2_iop_band_%d_k" : "t2_isar_%d_k", d));
-    if (it >= 0) R->items[it].kc = pooli(R, mod ? c - 1 : s);
+    if (!mod) return shiftk(R, "sar", d, s);
+    it = newitem(R, stidx("t2_iop_band_%d_k", d));
+    if (it >= 0) R->items[it].kc = pooli(R, c - 1);
   }
   else {
     uint64_t k[3];
@@ -1762,6 +1772,8 @@ static int iop (TR *R, const char *op, int d, const Opnd *o) {
   int it, s;
   if (o->isk && o->i > 0 && (strcmp(op, "mod") == 0 || strcmp(op, "idiv") == 0))
     return idivk(R, *op == 'm', d, o->i);
+  if (o->isk && strcmp(op, "shr") == 0)  /* (OP_SHRI) */
+    return o->i < 0 ? shiftk(R, "shl", d, -o->i) : shiftk(R, op, d, o->i);
   if (o->isk) {
     if ((it = newitem(R, stidx("t2_iop_%s_%d_k", op, d))) < 0) return 0;
     R->items[it].kc = pooli(R, o->i);
