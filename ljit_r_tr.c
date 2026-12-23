@@ -336,6 +336,7 @@ typedef struct TR {
   void *mem;                      /* chunks to free, linked */
   char *top; size_t left;         /* free space of the last one */
   State *insave;                  /* the in-states before 'spill' */
+  uint32_t *memk; signed char *memv;  /* [MEMO] results of guesses */
   int exty;                       /* for the next 'newexit': see 'Exit' */
   int weak;                       /* 'fixup' made one of them weaker */
   const char *why;
@@ -649,9 +650,25 @@ static const TValue *specdef (TR *R, int pc, int depth, int *ty) {
   }
 }
 
+/* guesses do not change once the code is complete */
+#define MEMO	2048
+static int *memoof (TR *R, int what, int pc, int s, int *res) {
+  uint32_t k = ((uint32_t)pc << 10 | (uint32_t)s << 2 | (uint32_t)what) + 1;
+  uint32_t h = (k * 2654435761u) >> 21;
+  if (R->memk == NULL) return NULL;
+  if (R->memk[h] == k) { *res = R->memv[h]; return res; }
+  return NULL;
+}
+static int memoset (TR *R, int what, int pc, int s, int v) {
+  uint32_t k = ((uint32_t)pc << 10 | (uint32_t)s << 2 | (uint32_t)what) + 1;
+  uint32_t h = (k * 2654435761u) >> 21;
+  if (R->memk != NULL) { R->memk[h] = k; R->memv[h] = (signed char)v; }
+  return v;
+}
+
 /* the type to expect in slot 's' (in memory) when 'pc' uses it as a
    number: INT or FLT, or ANY when it is no number or has several types */
-static int guessn (TR *R, int pc, int s) {
+static int guessn_ (TR *R, int pc, int s) {
   const TRFb *f = findfb(R, pc, s, 0);
   const TValue *v;
   int ty;
@@ -669,6 +686,10 @@ static int guessn (TR *R, int pc, int s) {
     default: return TY_INT;
   }
 }
+static int guessn (TR *R, int pc, int s) {
+  int r;
+  return memoof(R, 0, pc, s, &r) ? r : memoset(R, 0, pc, s, guessn_(R, pc, s));
+}
 
 /* the type an operand has or would be guessed to have */
 static int peekn (TR *R, int pc, int s) {
@@ -681,7 +702,7 @@ static int peek (TR *R, int s) {
 }
 
 /* expected type of the value the instruction at 'pc' puts in slot 'a'. */
-static int guessdef (TR *R, int pc, int a) {
+static int guessdef_ (TR *R, int pc, int a) {
   const TRFb *f = findfb(R, pc, a, 0);
   const TValue *v;
   int ty;
@@ -692,13 +713,21 @@ static int guessdef (TR *R, int pc, int a) {
   }
   return ty == TY_UNK ? TY_ANY : ty;
 }
+static int guessdef (TR *R, int pc, int a) {
+  int r;
+  return memoof(R, 1, pc, a, &r) ? r : memoset(R, 1, pc, a, guessdef_(R, pc, a));
+}
 
-static int guesstab (TR *R, int pc, int s) {
+static int guesstab_ (TR *R, int pc, int s) {
   const TValue *v;
   int ty;
   if (findfb(R, pc, s, 0)) return 0;
   v = specval(R, pc, s, 0, &ty);
   return v != NULL && ttistable(v);
+}
+static int guesstab (TR *R, int pc, int s) {
+  int r;
+  return memoof(R, 2, pc, s, &r) ? r : memoset(R, 2, pc, s, guesstab_(R, pc, s));
 }
 
 /* the typed result to compute for the load at 'pc' into slot 'a': INT,
@@ -732,7 +761,21 @@ static int stidx (const char *fmt, ...) {
   char buf[64];
   va_list ap;
   va_start(ap, fmt);
-  vsnprintf(buf, sizeof(buf), fmt, ap);
+  {
+    char *q = buf;
+    for (; *fmt; fmt++) {  /* (%c, %s, and %d of one or two digits) */
+      if (*fmt != '%') { *q++ = *fmt; continue; }
+      if (*++fmt == 'c') *q++ = (char)va_arg(ap, int);
+      else if (*fmt == 'd') {
+        int d = va_arg(ap, int);
+        if (d < 0) { *q++ = '-'; d = -d; }
+        if (d > 9) *q++ = (char)('0' + d / 10);
+        *q++ = (char)('0' + d % 10);
+      }
+      else { const char *t = va_arg(ap, const char *); while (*t) *q++ = *t++; }
+    }
+    *q = 0;
+  }
   va_end(ap);
   return luaJ_findstencil(buf);
 }
@@ -776,7 +819,7 @@ builtins[NBUILTIN] = {
 };
 
 /* the one that 'pc' calls, or MO_NONE */
-static int builtin (TR *R, int pc, int depth) {
+static int builtin_ (TR *R, int pc, int depth) {
   Instruction i = R->code[pc];
   int st = PI(R, pc)->st, n = GETARG_B(i) - 1, ty, m;
   const TValue *v = NULL;
@@ -788,6 +831,10 @@ static int builtin (TR *R, int pc, int depth) {
     if (fn == R->fns[m] && n >= builtins[m].lo && n <= builtins[m].hi &&
         (m == MO_ASSERT ? GETARG_C(i) != 0 : GETARG_C(i) == 2)) return m;
   return MO_NONE;
+}
+static int builtin (TR *R, int pc, int depth) {
+  int r;
+  return memoof(R, 3, pc, 0, &r) ? r : memoset(R, 3, pc, 0, builtin_(R, pc, depth));
 }
 
 /* arithmetic with a float result when one operand is a float */
@@ -4438,6 +4485,8 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   nb = (size_t)R->nb;
   R->weight = (unsigned *)tmem(R, nb * sizeof(unsigned));
   if (R->weight == NULL) goto done;
+  R->memv = (signed char *)tmem(R, MEMO);
+  R->memk = (uint32_t *)tmem(R, MEMO * sizeof(uint32_t));
   for (pc = R->h; pc < R->vn; pc++)
     if (inr(R, pc)) R->plan[pc] = (unsigned char)plan(R, pc);
   weights(R);

@@ -134,11 +134,17 @@ static int jit_default[NUM_OPCODES];
 
 /* (ljitgen writes the names in strcmp order) */
 static int findstencil (const char *name) {
+  static unsigned short last[1024];  /* found before, by a hash of the name */
   int lo = 0, hi = JIT_NSTENCILS - 1;
+  uint32_t h = 0;
+  const char *q;
+  for (q = name; *q; q++) h = h * 31 + (unsigned char)*q;
+  h &= 1023;
+  if (strcmp(jit_stname(last[h]), name) == 0) return last[h];
   while (lo <= hi) {
     int mid = (lo + hi) / 2;
     int c = strcmp(jit_stname(mid), name);
-    if (c == 0) return mid;
+    if (c == 0) { last[h] = (unsigned short)mid; return mid; }
     else if (c < 0) lo = mid + 1;
     else hi = mid - 1;
   }
