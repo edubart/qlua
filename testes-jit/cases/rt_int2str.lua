@@ -1,5 +1,5 @@
 -- integer to decimal text: tostring, '..', and string.format's '%d'/'%i'
--- (stockdiff.sh: identical to stock)
+-- (run.sh: identical to stock)
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 local mi, ma = math.mininteger, math.maxinteger
 local vals = {0, 1, -1, 9, 10, -10, 99, 100, -100, 12345, -98765, ma, mi,

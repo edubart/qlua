@@ -1,4 +1,4 @@
--- tier 2 (register-cached numeric loops): types, deopts, exits; run by diff.sh
+-- tier 2 (register-cached numeric loops): types, deopts, exits; run by run.sh
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 local mi, ma = math.mininteger, math.maxinteger
 local inf, nan = 1/0, 0/0

@@ -2,7 +2,7 @@
 -- poll: a tail-called C function (debug.sethook, luaJ_h_tailslow; plain
 -- and vararg) and a __close run by a compiled RETURN (k set).  The
 -- caller must go on in the interpreter, which runs its line hooks.
--- Run by stockdiff.sh (and diff.sh)
+-- Run by run.sh
 local log = {}
 local function h (ev, line) log[#log + 1] = ev:sub(1, 1) .. line end
 local function seth () return debug.sethook(h, "l") end  -- TAILCALL to C

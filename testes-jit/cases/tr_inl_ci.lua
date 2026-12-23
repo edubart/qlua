@@ -2,7 +2,7 @@
 -- gets the CallInfo after the callee's, which a new coroutine must allocate;
 -- the region checks only the first free one ('t2_room', the MATH_GUARD of
 -- the register-preserving stencils) as if the callee had no frame.
--- Run by stockdiff.sh (and diff.sh); not with the harness: memory counts
+-- Run by run.sh; not with the harness: memory counts
 collectgarbage("stop")
 local sqrt, max = math.sqrt, math.max
 local function leaf(x, y)                -- a builtin in registers

@@ -7,7 +7,7 @@
 -- VARARGPREP), __close on return, errors and coroutines across calls,
 -- and a line hook set and cleared by C calls in straight-line code (no
 -- back-edge in between: only the poll after the C call sees it); run by
--- diff.sh and stockdiff.sh
+-- run.sh
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local function id(x) return x end

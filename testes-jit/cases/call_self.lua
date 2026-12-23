@@ -5,7 +5,7 @@
 -- Lua function, to a callable table), fewer arguments than parameters (no
 -- self variant), vararg self calls, deep recursion that grows the stack
 -- and the CallInfo list, errors and tracebacks through self frames,
--- wanted results other than one; run by diff.sh
+-- wanted results other than one; run by run.sh
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 case("self.fib", function(it)

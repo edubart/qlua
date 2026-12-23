@@ -2,7 +2,7 @@
 -- removed and reinserted, dummy node part), class idiom attacks (__index
 -- changed/removed/chained, metatable swapped, rawset on class), array fast
 -- paths at borders and with float/negative/zero keys, LEN with holes and
--- __len.  Output must equal stock Lua 5.5.1 (testes-jit/stockdiff.sh).
+-- __len.  Output must equal stock Lua 5.5.1 (testes-jit/run.sh).
 do
 -- stale caches: rehash, table swap, key removal/reinsertion, collisions
 local function get(t) return t.x end

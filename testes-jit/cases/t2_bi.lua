@@ -4,7 +4,7 @@
 -- otherwise.  floor of a float with no integer result (out of range,
 -- NaN, inf) deopts; what the C function pushes above the call (its result
 -- in the dead slot R[A+2]) is written as the real call leaves it.  Every
--- value is printed; run by diff.sh and stockdiff.sh
+-- value is printed; run by run.sh
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local floor, sqrt, abs = math.floor, math.sqrt, math.abs

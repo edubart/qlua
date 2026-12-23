@@ -5,7 +5,7 @@
 -- whose dead temporaries debug.getlocal shows from an __index function)
 -- sees the table.  A nil value is luaH_psetshortstr's "nothing to do":
 -- no anchor.  SETFIELD, SETFIELD with a constant, SETTABUP (a global);
--- each body fills its registers with sentinels first; run by diff.sh
+-- each body fills its registers with sentinels first; run by run.sh
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local trig = setmetatable({}, {__index = function (t, k)

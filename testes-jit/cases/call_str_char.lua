@@ -3,7 +3,7 @@
 -- errors from the C function), arguments that need coercion (float or
 -- string: normal call), results used as table keys and compared with
 -- other one-byte strings, string.char rebound to other functions, and
--- method calls through SELF (plain CALL variants); run by diff.sh
+-- method calls through SELF (plain CALL variants); run by run.sh
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local char = string.char

@@ -2,7 +2,7 @@
 -- neither allocate a CallInfo ('next_ci') nor grow the stack
 -- ('checkstackGCp(L, LUA_MINSTACK)' in precallC): otherwise the memory
 -- count and the place of a "stack overflow" differ from stock.
--- Run by stockdiff.sh (and diff.sh); not with the harness: memory counts
+-- Run by run.sh; not with the harness: memory counts
 local calls = {
   "math.sqrt(4)", "math.floor(2.5)", "math.abs(-3)", "string.byte('abc', 2)",
   "string.sub('abc', 2)", "string.sub('abc', 2, 3)", "string.char(65)",

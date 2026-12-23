@@ -4,7 +4,7 @@
 -- EQK_s stencil compares interned pointers for short strings and must
 -- take luaV_equalobj for long-variant ones.  External strings need the
 -- test library T (ltests build: check.sh's diff-ltests step); without
--- it the case compares plain strings only.  Run by diff.sh
+-- it the case compares plain strings only.  Run by run.sh
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local T = rawget(_G, "T")

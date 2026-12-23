@@ -2,8 +2,8 @@
 -- freed: another Proto allocated at the same address must not pass its
 -- Proto guard.  Each round compiles a fresh loop around a fresh callee,
 -- drops the callee, collects, loads a different callee (likely at the
--- freed address) and runs the same loop with it.  Run by diff.sh and
--- stockdiff.sh (not with the harness: rounds are the repetition)
+-- freed address) and runs the same loop with it.
+-- (not with the harness: rounds are the repetition)
 local loopsrc = [[
   return function (f, n)
     local s = 0

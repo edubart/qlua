@@ -1,7 +1,7 @@
 -- frameless get/set stencils (slow paths tail-called into
 -- luaJ_h_tabslow, which redoes the instruction), inline run-time
 -- short-string keys in GETTABLE/SETTABLE, array-part nil reads without a
--- metatable, the tail-called GC barrier; run by diff.sh
+-- metatable, the tail-called GC barrier; run by run.sh
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 case("tf.strkeys", function()

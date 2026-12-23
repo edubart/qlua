@@ -16,7 +16,7 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LUA=$HERE/.build/release/lua
 STOCK=$HERE/../bench/.build/lua-stock
 MODES="off tier1 thr0"
-TMO=${DIFF_TIMEOUT:-30}   # only for hangs: some cases take 5 s on a busy machine
+TMO=${DIFF_TIMEOUT:-30}   # seconds of CPU time, for hangs (and ten times as long in all)
 . "$HERE/pool.sh"
 OUT=$HERE/.build/run
 SELF=0; FILES=()
@@ -63,14 +63,13 @@ outname() { local n=${1#"$HERE"/}; n=${n#cases/}; n=${n%.lua}; echo "${n//\//.}"
 run1() {       # MODE FILE -> $OUT/<name>.<mode>
   local dir=$OUT/jit o; o=$OUT/$(outname "$2").$1
   [ "$1" = ref ] && dir=$OUT/ref
-  local lua=lua; [ "$SELF" = 0 ] || lua=$LUA   # (memory, so when it collects, counts this name)
-  { cd "$(dirname "$2")" && ulimit -S -s 1100 && : | env -i PATH="$dir:$PATH" LC_ALL=C \
+  { cd "$(dirname "$2")" && ulimit -S -s 1100 && ulimit -S -t "$TMO" && : | env -i PATH="$dir:$PATH" LC_ALL=C \
      ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 $(modeenv "$1") \
-     timeout -k 2 "$TMO" "$lua" "$(basename "$2")" > "$o" 2>&1
+     timeout -k 2 $((10 * TMO)) lua "$(basename "$2")" > "$o" 2>&1
     printf '\nexit=%d\n' $? >> "$o"; } 2> /dev/null
   [ "$SELF" = 0 ] || sed -i 's/^==[0-9]*==/==PID==/' "$o"   # (asan reports)
 }
-export -f run1 modeenv outname; export TMO OUT SELF HERE LUA
+export -f run1 modeenv outname; export TMO OUT SELF HERE
 T0=$(date +%s%N)
 for f in "${FILES[@]}"; do for m in ref $MODES; do echo "run1 $m $f"; done; done | runjobs "${OUT##*/}"
 fail=0; args="--lua $LUA "; [ $SELF = 0 ] || args+="--self "
@@ -87,7 +86,7 @@ for f in "${FILES[@]}"; do
   # (stock's own assertion about such a case: this build has no reference)
   [ $crash = 1 ] && grep -q 'Assertion' "$o.ref" && continue
   for m in ref $MODES; do
-    if grep -qx 'exit=\(124\|137\)' "$o.$m"; then failed TIMEOUT $m "$f"
+    if grep -qx 'exit=\(124\|137\|152\)' "$o.$m"; then failed TIMEOUT $m "$f"
     elif [ $crash = 0 ] && grep -qaE '^exit=(12[89]|1[3-9][0-9]|2[0-9][0-9])$|ERROR: [A-Za-z]*Sanitizer|: runtime error: ' "$o.$m"
     then failed CRASH $m "$f"
     elif ! cmp -s "$o.ref" "$o.$m"; then failed DIFF $m "$f"; fi

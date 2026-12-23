@@ -4,7 +4,7 @@
 -- both at its entry (t2_room).  Ports of call_intr_stackci.lua and
 -- call_intr_stackovf.lua to loops whose first iterations make no call, so
 -- that the region (entered at the first back-edge) makes the first one.
--- Run by stockdiff.sh (and diff.sh); not with the harness: memory counts
+-- Run by run.sh; not with the harness: memory counts
 
 -- 1. a fresh coroutine: the loop's first builtin call allocates the
 -- coroutine's first CallInfo above the function's

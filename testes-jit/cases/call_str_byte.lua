@@ -3,7 +3,7 @@
 -- -len - 1, extreme integers), the method form, long strings, embedded
 -- zeros and high bytes, arguments that need coercion (number subject,
 -- float or string index: normal call), errors, and string.byte rebound
--- to other functions; run by diff.sh
+-- to other functions; run by run.sh
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local byte = string.byte

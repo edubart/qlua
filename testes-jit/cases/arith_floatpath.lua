@@ -1,5 +1,5 @@
 -- arithmetic float fast paths (float x float before the generic
--- tonumber path; float constant K first) and their boundaries; run by diff.sh
+-- tonumber path; float constant K first) and their boundaries; run by run.sh
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 local mt = setmetatable({}, { __add = function () return "mm+" end,
   __mul = function () return "mm*" end, __div = function () return "mm/" end,

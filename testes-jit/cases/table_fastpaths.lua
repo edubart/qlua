@@ -1,6 +1,6 @@
 -- inline short-string probes (GETFIELD/SELF/GETTABUP/
 -- SETFIELD/SETTABUP), the one-level class lookup, dead keys, array-part
--- fast paths of GETTABLE/GETI/SETTABLE/SETI; run by diff.sh
+-- fast paths of GETTABLE/GETI/SETTABLE/SETI; run by run.sh
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 case("table.field_collisions", function()

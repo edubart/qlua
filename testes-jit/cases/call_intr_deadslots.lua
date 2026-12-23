@@ -3,7 +3,7 @@
 -- Lua (its result at R[A] + B; string.char's buffer placeholder above
 -- it): a later callee (here __index) sees those slots through
 -- debug.getlocal as "(temporary)".  Each body fills its registers with
--- sentinels first; run by diff.sh
+-- sentinels first; run by run.sh
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 -- (a GC cycle clears the dead slots, at points that depend on the engine's

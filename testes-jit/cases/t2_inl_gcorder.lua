@@ -8,7 +8,7 @@
 -- callee, both in one cycle, under collectgarbage("step") between calls,
 -- in incremental and generational mode; at the end many callers and
 -- callees with live regions (one in a suspended coroutine) are left for
--- lua_close.  Run by diff.sh (release, ltests, asan) and stockdiff.sh.
+-- lua_close.  Run by run.sh (release, ltests, asan).
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local function S(v)

@@ -1,5 +1,5 @@
--- NaN sign and payload through every arithmetic form; run by diff.sh and
--- stockdiff.sh.  With two NaN operands x86 returns the FIRST operand's NaN
+-- NaN sign and payload through every arithmetic form (run.sh).
+-- With two NaN operands x86 returns the FIRST operand's NaN
 -- (sign and payload); stock Lua keeps the C operand order, so every engine
 -- (interpreter, tier 1, tier 2 incl. its reversed and spilled forms) must
 -- too.  Results are printed as raw bits, so a swapped operand order shows.
