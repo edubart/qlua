@@ -548,7 +548,7 @@ local function extract (elf, set)
       end
       table.sort(st.relocs, function (a, b) return a.offset < b.offset end)
       local ins = instrs(sec.name, code)
-      local why = scratch and M.badscratch and M.badscratch(ins, scratch, name)
+      local why = scratch and M.badscratch and M.badscratch(ins, scratch, name, st.relocs)
       if why then fail("%s: %s %s", path, sym.name, why) end
       if not relayout(st, ins, tailed) then
         for _, r in ipairs(st.relocs) do
