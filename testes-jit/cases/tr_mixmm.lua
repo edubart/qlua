@@ -1,5 +1,5 @@
 -- tier 2: math.min and math.max of an integer and a float give one of the two, with
--- its type ('lowmixmm', tr_mixmin and tr_mixmax; points t2.mix.num, t2.cmp.fit*)
+-- its type ('lowmixmm', tr_mixmin and tr_mixmax; points t2.mix.num, t2.mix.tie)
 local function show(...)
   local t = table.pack(...)
   for i = 1, t.n do t[i] = math.type(t[i]) == "float" and string.format("%a", t[i]) or tostring(t[i]) end
