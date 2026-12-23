@@ -602,6 +602,29 @@ T2_STENCIL(tr_getglob) {
   if (jit_unlikely(isempty(gval(n))) && !JIT_MUTATED("t2.glob.nil")) T2_GOTO(X0);
   setobj2s(L, JIT_RA, gval(n));
   T2_NEXT(); }
+/* R[A] := the C function that the key K[1] of the table with the key K[0] of
+   the table in an upvalue has, if it is K[2]; the nodes: B, C, and A (hole),
+   CALLST.  (c: the upvalue is one of the inlined callee, in slot RB) */
+#define LIBNODE(n,h,size,off,k)  \
+  if (jit_unlikely((h)->lsizenode != (size))) T2_GOTO(X0);  \
+  n = (const Node *)((char *)(h)->node + (off));  \
+  if (jit_unlikely(keyval(n).gc != (k) || !keyisshrstr(n))) T2_GOTO(X0);
+#define LIBFN(name,uv)  \
+T2_STENCIL(name) {  \
+  const TValue *v = (uv)->v.p;  \
+  GCObject *const *k = (GCObject *const *)(const void *)&JIT_DATA(KC);  \
+  const Node *n;  \
+  T2_UPVOK(v, "t2.glob.cframe")  \
+  if (jit_unlikely(!ttistable(v))) T2_GOTO(X0);  \
+  LIBNODE(n, hvalue(v), JIT_U32(C), JIT_U32(B), k[0])  \
+  if (jit_unlikely(!ttistable(gval(n)))) T2_GOTO(X0);  \
+  LIBNODE(n, hvalue(gval(n)), JIT_U32(CALLST), JIT_U32(NRES), k[1])  \
+  if (jit_unlikely(!ttislcf(gval(n)) ||  \
+      (GCObject *)(void *)fvalue(gval(n)) != k[2])) T2_GOTO(X0);  \
+  setobj2s(L, JIT_RA, gval(n));  \
+  T2_NEXT(); }
+LIBFN(tr_lib, JIT_UPVAL())
+LIBFN(tr_libc, *(UpVal **)JIT_PLUS(clLvalue(JIT_vRB), UVB))
 /*
 ** Inlined calls.  tr_room_<d>: the region is still valid (PC1: its 'entry',
 ** cleared when a Proto it inlined is freed; the address may be another

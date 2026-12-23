@@ -216,9 +216,11 @@ typedef uint64_t Facts;
 #define LY_GLOBAL	7
 #define LY_ROOM		8	/* (and the next ones: + depth) */
 typedef struct Layout {
-  uint32_t nc; int ty; const void *key; const LClosure *cl;
+  uint32_t nc; int ty; const void *key; const LClosure *cl; const void *key2;
 } Layout;
-#define ISTYPED(y)	((y)->key != NULL && (y)->ty != 0 && (y)->ty < LY_METHOD)
+#define LY_LIB		20	/* a table where 'key2' has a table where 'key' has
+				   the C function 'cl' ('nc': as LY_GLOBAL) */
+#define ISTYPED(y)	((y)->key2 == NULL && (y)->key != NULL && (y)->ty != 0 && (y)->ty < LY_METHOD)
 
 typedef struct TNode {
   int pc, dirty, nsucc, reach;
@@ -708,7 +710,7 @@ static int desttype (TR *R, int pc, int a) {
 enum { P_BRIDGE, P_TM, P_ARITH, P_UNM, P_CMP, P_MOVE, P_LOADN, P_GET, P_SET,
        P_GETFIELD, P_SETFIELD, P_GETUPV, P_SETUPV, P_FORLOOP, P_MATH,
        P_JMP, P_INLINE, P_RETJ, P_NIL, P_COLD, P_ASSERT, P_GETGLOB,
-       P_IPAIRS, P_IPCALL, P_CLOSE };
+       P_IPAIRS, P_LIBFN, P_IPCALL, P_CLOSE };
 
 static int stidx (const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static int stidx (const char *fmt, ...) {
@@ -878,6 +880,27 @@ static uint32_t bakedsite (TR *R, int pc) {
   return ok ? nc[0] : 0;
 }
 
+/* 'math.floor', and it is a C function: a GETTABUP and a GETFIELD of its result
+   in the same slot, compiled as one instruction */
+static int libpair (TR *R, int pc) {
+  Ctx *c = CT(R, pc);
+  Instruction i = R->code[pc], j;
+  const TValue *v;
+  int ty, k, a = GETARG_A(i);
+  if (pc + 1 - c->start >= c->n || (R->ctxof[pc] == 0 && pc + 1 > R->e)) return 0;
+  j = R->code[pc + 1];
+  if (GET_OPCODE(j) != OP_GETFIELD || GETARG_A(j) != a || GETARG_B(j) != a ||
+      R->inl[pc + 1] || R->cold[pc + 1] || findfb(R, pc, a, 3) != NULL ||
+      bakedsite(R, pc) == 0 || bakedsite(R, pc + 1) == 0 ||
+      (v = specdef(R, pc + 1, 0, &ty)) == NULL || !ttislcf(v)) return 0;
+  for (k = 0; k < c->n; k++) {  /* does anything jump between them? */
+    OpCode op = GET_OPCODE(c->p->code[k]);
+    if ((op == OP_JMP && k + 1 + GETARG_sJ(c->p->code[k]) == pc + 1 - c->start) ||
+        (op == OP_LFALSESKIP && k + 2 == pc + 1 - c->start)) return 0;
+  }
+  return 1;
+}
+
 /* the kind of code for the instruction at 'pc', its operands having the
    types that 'type' tells: 'guessn', or 'peekn' when the state is known.
    P_TM: in the slots ('memop') */
@@ -914,6 +937,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     case OP_SETUPVAL: return R->ctxof[pc] ? P_TM : P_SETUPV;
     case OP_FORLOOP: return P_FORLOOP;
     case OP_GETTABUP:
+      if (libpair(R, pc)) return P_LIBFN;
       return (!R->ctxof[pc] || bakedsite(R, pc)) ? P_GETGLOB : P_TM;
     case OP_CALL: {
       int m = builtin(R, pc, 0), no;
@@ -1002,6 +1026,7 @@ static int succs (TR *R, int pc, int *t) {
   if (R->retto[pc] >= 0) { t[0] = R->retto[pc]; return 1; }
   if (R->inl[pc]) { t[0] = R->ctx[R->inl[pc]].start; return 1; }
   if (R->cold[pc]) return 0;
+  if (op == OP_GETTABUP && R->plan[pc] == P_LIBFN) { t[0] = pc + 2; return 1; }
   if (op == OP_CALL && R->ipair[pc]) {
     t[0] = tgt(R, pc + 1, JIT_HOLE_TARGET); return 1;
   }
@@ -1605,7 +1630,8 @@ static void forgetupv (TR *R) {
   Facts f = 0;
   int s;
   for (s = 0; s < R->nlayout; s++)  /* (what is known through one) */
-    if ((R->layout[s].ty == LY_METHOD || R->layout[s].ty == LY_GLOBAL) &&
+    if ((R->layout[s].ty == LY_METHOD || R->layout[s].ty == LY_GLOBAL ||
+         R->layout[s].ty == LY_LIB) &&
         R->layout[s].nc != 0) f |= FACT(s);
   for (s = 0; f && s < R->ns && !luaJ_mutated("t2.mm.upv"); s++)
     R->facts[s] &= ~f;
@@ -2978,6 +3004,57 @@ static int foundglob (TR *R, int pc) {
   return 1;
 }
 
+/* see 'libpair' */
+static int lowlibfn (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  int a = GETARG_A(i), in = R->ctxof[pc] > 0, ty, it, k, f = CT(R, pc)->off - 1;
+  int s = in ? srcof(R, f) : R->nr + GETARG_B(i);
+  uint32_t n1 = bakedsite(R, pc), n2 = bakedsite(R, pc + 1);
+  const TValue *v = specdef(R, pc + 1, 0, &ty);
+  const void *k1 = gcvalue(&KT(R, pc)[GETARG_C(i)]);
+  const void *k2 = gcvalue(&KT(R, pc)[GETARG_C(R->code[pc + 1])]);
+  const LClosure *fn = (const LClosure *)(uintptr_t)fvalue(v);
+  uint32_t nc = in ? (uint32_t)GETARG_B(i) + 1 : 0;
+  for (k = 0; k < R->nlayout; k++)
+    if (R->layout[k].ty == LY_LIB && R->layout[k].nc == nc && R->layout[k].cl == fn &&
+        R->layout[k].key == k2 && R->layout[k].key2 == k1) break;
+  if (k == R->nlayout && k < MAXFACTS) {
+    Layout *y = &R->layout[R->nlayout++];
+    y->nc = nc; y->ty = LY_LIB; y->key = k2; y->key2 = k1; y->cl = fn;
+  }
+  if (hasfact(R, s, k)) {
+    if (R->mode == M_MARK) R->gain += 4 * R->w;
+    if (!defmem(R, a)) return 0;
+    if (R->mode == M_EMIT) {
+      if ((it = slotitem(R, JIT_ST_tr_setfn, a)) < 0) return 0;
+      R->items[it].pc0 = (uint64_t)(uintptr_t)fvalue(v);
+    }
+  }
+  else {
+    if (!killcopies(R, a) || (in && (f = memof(R, f)) < 0)) return 0;
+    if (R->mode == M_EMIT) {
+      uint64_t c[3];
+      Ref w = leavenode(R, pc);
+      c[0] = (uint64_t)(uintptr_t)k1; c[1] = (uint64_t)(uintptr_t)k2;
+      c[2] = (uint64_t)(uintptr_t)fvalue(v);
+      if ((it = slotitem(R, in ? JIT_ST_tr_libc : JIT_ST_tr_lib, a)) < 0) return 0;
+      R->items[it].x0 = w;
+      if (in) R->items[it].rb = (uint32_t)f * sizeof(StackValue);
+      R->items[it].uvb = (uint32_t)(offsetof(LClosure, upvals) +
+                                    (size_t)GETARG_B(i) * sizeof(UpVal *));
+      if ((R->items[it].kc = poolk(R, c, 3)) < 0) return 0;
+      R->items[it].baked = 1;
+      R->items[it].noff = n1 >> 8; R->items[it].nlsz = n1 & 0xff;
+      R->items[it].cs = n2 & 0xff; R->items[it].a = n2 >> 8;
+    }
+    R->cur[a] = 0;
+    if (!in && !(R->cur[s] & (ST_REG | ST_OK))) R->cur[s] = ST_OK;
+  }
+  newfact(R, s, k);
+  R->selff = FACT(layoutof(R, 0, (const void *)(uintptr_t)fvalue(v), 0));
+  return fall(R, pc + 2);
+}
+
 static int lowgetglob (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), f = CT(R, pc)->off - 1, s, it;
@@ -3465,6 +3542,7 @@ static int lower (TR *R, int n) {
     case P_IPCALL: return lowipcall(R, pc);
     case P_CLOSE: return lowclose(R, pc);
     case P_GETGLOB: return lowgetglob(R, pc);
+    case P_LIBFN: return lowlibfn(R, pc);
     default: return op == OP_SELF ? lowself(R, pc) : memop(R, pc);
   }
 }
@@ -3829,7 +3907,7 @@ static unsigned char *finish (TR *R) {
         else switch (rel->id) {
           case JIT_HOLE_RA: hv = item->ra; break;
           case JIT_HOLE_RB: hv = item->rb; break;
-          case JIT_HOLE_A: case JIT_HOLE_B: hv = item->a; break;
+          case JIT_HOLE_A: case JIT_HOLE_B: case JIT_HOLE_NRES: hv = item->a; break;
           case JIT_HOLE_UVB: hv = item->uvb; break;
           case JIT_HOLE_CALLST: hv = item->cs; break;
           case JIT_HOLE_PC0: hv = item->pc0; break;
