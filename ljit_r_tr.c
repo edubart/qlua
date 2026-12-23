@@ -248,6 +248,14 @@ typedef struct Ctx {
                           an inline cache; and MM_NODE */
   int ret, pure;       /* of one: where it returns, or -1; see 'puremm' */
 } Ctx;
+/* pseudo-slots before the last: the address, in a register, of the array of the
+   table in slot 'arrof'.  Only for its known items ('items'): what makes them
+   known loads it again, and an array that may be resized has none ('Facts').
+   A slot that gets another table may get what is known of that one too: the
+   address is forgotten ('newvalues') */
+#define NARR	2
+#define ARRS(R)	(ROOM(R) - NARR)
+#define ISARR(R,s)	((s) >= ARRS(R) && (s) < ROOM(R))
 /* the last pseudo-slot: ST_ROOM when the checks that hold until the next
    bridge were made (region valid, CallInfos, stack: 'lowinline') */
 #define ROOM(R)	((R)->ns - 1)
@@ -286,6 +294,7 @@ typedef struct TR {
   unsigned *weight;               /* [nb] */
   int *loop;                      /* [vn] head of the innermost loop around
                                      the pc if no other is in it, or -1 */
+  short arrof[NARR];              /* a slot, or -1 */
   int *lend;                      /* of a loop's start: see 'loops' */
   unsigned w;                     /* (MARK) weight of the current node */
   int *nodeof;                    /* [nb][TR_PCNODES] node or -1 */
@@ -1232,6 +1241,11 @@ static int settled (const State *s, int k) {
   return v;
 }
 
+/* the state of 's', a value of type 'ty', without a register */
+static int noreg (TR *R, int s, int ty) {
+  return s < R->nr ? ty : ISARR(R, s) ? 0 : ST_OK;
+}
+
 /* the state at the start of 'N' of a slot that has the states 'v' on an
    edge and 'o' on the others; 'w': what the code after N asks for */
 static int meet (TR *R, TNode *N, int k, int v, int o, int w,
@@ -1265,9 +1279,10 @@ static void merge (TR *R, int m, const State *s) {
   for (k = R->ns - 1; k >= 0; k--) {  /* (sources that are upvalues first) */
     int v = s[k], o = d[k], n, up = (k >= R->nr && k != ROOM(R));
     if ((v & (ST_REG | ST_DIRTY)) == ST_REG && !WANTS(A[k], TYPE(v)))
-      v = up ? ST_OK : TYPE(v);
+      v = noreg(R, k, TYPE(v));
     if (N->dirty == 0) n = ((v & ST_REG) && nohoist(R, N->pc, k)) ? 0 : v;
     else if (v == o) n = o;
+    else if (ISARR(R, k)) n = 0;
     else if (SAMECOPY(v, o)) n = v | o;
     else if (up && v && o) n = ST_OK;
     else
@@ -1314,6 +1329,8 @@ static void newvalues (TR *R, int lo, int hi) {
     if (k >= lo && k < hi) f |= m & -m;
   }
   if (!luaJ_mutated("t2.item.key")) forget(R, f);
+  for (s = 0; s < NARR && !luaJ_mutated("t2.arr.slot"); s++)
+    if (R->arrof[s] >= lo && R->arrof[s] < hi) R->cur[ARRS(R) + s] = 0;
   for (s = lo; s < hi && s < R->ns; s++) R->facts[s] = 0;
 }
 
@@ -1396,7 +1413,7 @@ static int setreg (TR *R, int s, int ty, int dirty) {
   if (R->mode == M_EMIT) {
     int c = outreg(R, s, ty);
     if (c < 0) {
-      R->cur[s] = (State)(s < R->nr ? ty : ST_OK);
+      R->cur[s] = (State)noreg(R, s, ty);
       return -1;
     }
     R->creg[s] = (signed char)c;
@@ -1561,7 +1578,7 @@ static int fixup (TR *R, int m) {
     int f = R->cur[s];
     if ((f & ST_REG) && !((d[s] & ST_REG) && TYPE(d[s]) == TYPE(f)) &&
         !luaJ_mutated("t2.edge.drop"))
-      R->cur[s] = (State)(s < R->nr ? TYPE(f) : ST_OK);
+      R->cur[s] = (State)noreg(R, s, TYPE(f));
   }
   for (s = 0; s < R->ns; s++) {
     int f = R->cur[s], t = d[s];
@@ -1571,7 +1588,7 @@ static int fixup (TR *R, int m) {
           !guarditem(R, upvitem(R, JIT_ST_tr_upok, s), tpc, s, 1)) return 0;
       R->cur[s] = (State)t; continue;
     }
-    if ((t & PENDING) || s == ROOM(R)) {
+    if ((t & PENDING) || s >= ARRS(R)) {
       if (f != t) {  /* 'spill' made this node take another route than in
                         MARK, which does not give m this: m does without,
                         and all is emitted again.  (A copy keeps the type it
@@ -1717,7 +1734,8 @@ static int fall (TR *R, int tpc) {
 static void countuse (TR *R, int s) {
   if (R->mode != M_MARK) return;
   R->wwt[webfind(R, (IN(R, R->n)[s] & ST_REG) ? WIN(R, R->n, s)
-                    : WOUT(R, R->n, s))] += (s >= R->nr ? 4 : 2) * R->w;
+                    : WOUT(R, R->n, s))] +=
+    (s >= R->nr && !ISARR(R, s) ? 4 : 2) * R->w;
   R->gain += R->w;
 }
 
@@ -2411,6 +2429,28 @@ static int layoutchk (TR *R, int pc, int a, int t, uint32_t nc,
   return 1;
 }
 
+/* the pseudo-slot for the array of the table in slot 's', or -1; with 'h'
+   not -1 there may be a new one, wanted in the loop at 'h' */
+static int arrslot (TR *R, int s, int h) {
+  int k, pc;
+  for (k = 0; k < NARR && R->arrof[k] != s; k++) ;
+  if (h < 0 || R->mode != M_ANALYZE) return k < NARR ? ARRS(R) + k : -1;
+  if (k == NARR) for (k = 0; k < NARR && R->arrof[k] >= 0; k++) ;
+  if (k == NARR) return -1;
+  R->arrof[k] = (short)s;
+  for (pc = R->h; pc < R->vn; pc++)
+    if (inr(R, pc) && R->loop[pc] == h) AIN(R, pc)[ARRS(R) + k] = W_NUM;
+  return ARRS(R) + k;
+}
+
+/* the register that has it, or -1 */
+static int arrreg (TR *R, int s) {
+  int k = arrslot(R, s, -1);
+  if (k < 0 || !(R->cur[k] & ST_REG)) return -1;
+  countuse(R, k);
+  return R->mode == M_EMIT ? R->creg[k] : 0;
+}
+
 /*
 ** Floats by the index of a loop: 'for i = lo, hi do ... a[i] ... end'.  Its
 ** first iteration checks all of them at once; the others read and store them
@@ -2443,6 +2483,11 @@ static int items (TR *R, int pc, int b, int c, int check) {
       R->items[it].rb = (uint32_t)s * sizeof(StackValue);
     }
     newfact(R, s, i);
+    if ((k = arrslot(R, s, h)) >= 0 && (k = setreg(R, k, TY_INT, 0)) >= 0 &&
+        R->mode == M_EMIT) {
+      if ((it = newitem(R, stidx("tm_arr_%d", k))) < 0) return -2;
+      R->items[it].rb = (uint32_t)s * sizeof(StackValue);
+    }
   }
   return flush1(R, s) ? s : -2;
 }
@@ -2475,8 +2520,9 @@ static int keyname (TR *R, char *ks, Opnd *o, int t) {
 }
 
 /* a typed load of R[a]: stencil tm_<pre>get<type>_<d><key>; 'pre': the table
-   is in its slot (a), in a register (p), and known to have such items (r) or
-   the field (b); 'c': the key of an array; 'el': see 'items' */
+   is in its slot (a), in a register (p), and known to have such items (r; x: by
+   the address of its array) or the field (b); 'c': the key of an array; 'el':
+   see 'items' */
 static int typedload (TR *R, int pc, int a, int ty, int pre,
                       const char *key, const Opnd *c, int el) {
   Ref w = (el < 0) ? newslow(R, pc, 1) : ref(K_NEXT, 0);
@@ -2526,10 +2572,12 @@ static int lowget (TR *R, int pc) {
   if (isk) opimm(&c, GETARG_C(i));
   else if (!keyopnd(R, &c, GETARG_C(i), a)) return 0;
   if (fk && !toint(R, pc, &c)) return 0;
-  if (el < 0 && t < 0 && !fk) t = tabscr(R, b, &c);
+  if (el >= 0) t = arrreg(R, el);
+  else if (t < 0 && !fk) t = tabscr(R, b, &c);
   if (R->mode == M_EMIT && !keyname(R, ks, &c, t)) return 0;
   if (ty != 0)
-    return typedload(R, pc, a, ty, el >= 0 ? 'r' : t >= 0 ? 'p' : 'a', ks, &c, el);
+    return typedload(R, pc, a, ty, el < 0 ? (t < 0 ? 'a' : 'p') : t < 0 ? 'r' : 'x',
+                     ks, &c, el);
   if (R->mode == M_EMIT) {
     int it;
     if (!killcopies(R, a)) return 0;
@@ -2564,7 +2612,8 @@ static int lowset (TR *R, int pc) {
   else if (!keyopnd(R, &b, GETARG_B(i), -1)) return 0;
   isreg = !vk && inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB;
   if (!vk && !isreg && !flush1(R, c)) return 0;
-  if (el < 0 && t < 0 && !fk && !(isreg && R->creg[srcof(R, c)] == R->iscr))
+  if (el >= 0) t = arrreg(R, el);
+  else if (t < 0 && !fk && !(isreg && R->creg[srcof(R, c)] == R->iscr))
     t = tabscr(R, a, &b);
   if (t >= 0 && vk && !knum && R->mode == M_EMIT) {  /* (an object) */
     if (!flush1(R, a)) return 0;
@@ -2577,7 +2626,7 @@ static int lowset (TR *R, int pc) {
   if (isreg)  /* (a constant may go to the hash part) */
     newfact(R, srcof(R, a), item);
   if (R->mode == M_EMIT) {
-    int pre = el >= 0 ? 'r' : known ? 'k' : t >= 0 ? 'p' : 'a';
+    int pre = el < 0 ? (known ? 'k' : t < 0 ? 'a' : 'p') : t < 0 ? 'r' : 'x';
     if (!keyname(R, ks, &b, t)) return 0;
     w = (el < 0 && !known) ? newslow(R, pc, 0) : ref(K_NEXT, 0);
     if (isreg && v.ty == TY_FLT && v.reg != 7) {
@@ -3334,6 +3383,9 @@ static int color (TR *R) {
   for (i = 0; i < nw; i++) {
     int used = 0, c, isf = w[i].isf;
     int nr = maxregs(isf ? NFREG - (R->fscr >= 0) : NIREG - (R->iscr >= 0));
+    /* (an array does not take the last one: without it others would need a
+       scratch register) */
+    if (nr == NIREG && ISARR(R, w[i].root / 2 % R->ns)) nr--;
     for (x = first[w[i].root]; x > 0; x = next[x - 1])
       used |= busy[(x - 1) / (2 * R->ns)];
     if (isf) used >>= 8;
@@ -3361,8 +3413,7 @@ static void spill (TR *R) {
   for (n = 0; n < R->nnodes; n++)
     for (s = 0; s < R->ns; s++)
       if ((IN(R, n)[s] & ST_REG) && R->wcol[webfind(R, WIN(R, n, s))] < 0)
-        IN(R, n)[s] = (State)(s < R->nr ? TYPE(IN(R, n)[s])
-                                        : ST_OK);
+        IN(R, n)[s] = (State)noreg(R, s, TYPE(IN(R, n)[s]));
 }
 
 static void useSnap (TR *R, const Snap *s) {
@@ -3977,7 +4028,8 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   for (pc = R->h; pc <= R->e; pc++) R->cold[pc] = (unsigned char)never(R, pc);
   for (pc = R->h; pc <= R->e; pc++) closeopen(R, pc);
   for (pc = R->h; pc <= R->e; pc++) inlineat(R, pc, 1);
-  R->ns = R->nr + p->sizeupvalues + 1;
+  R->ns = R->nr + p->sizeupvalues + NARR + 1;
+  memset(R->arrof, -1, sizeof(R->arrof));
   if (R->ns > 250) { R->why = "too large"; goto done; }
   R->nb = R->vn - R->h;
   nb = (size_t)R->nb; ns = (size_t)R->ns;
