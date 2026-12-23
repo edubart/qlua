@@ -123,7 +123,7 @@ the same bytes. **To add a test, drop a `.lua` file into a folder**; to run some
   Check a new test for this against stock itself:
   `run.sh --lua ../bench/.build/lua-stock --mode off,def,tier1,thr0,exit FILE`.
 - Lines a file may have: `-- may crash` (stock dies of it too), `-- release only` (not with `--self`).
-- The whole must stay under a minute in stock Lua (the last line of `run.sh` says how long it was).
+- The whole must stay under a minute in stock Lua (the last line of `run.sh` says how long it was; on a busy machine more).
 
 `coverage.sh` shows what the tests cover of stock's C code. What they miss (3% of the lines) needs the C API, a failed
 allocation or a string of gigabytes.
