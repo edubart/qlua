@@ -28,6 +28,7 @@ LUAJ_HELPER lua_Number luaJ_h_numpow (lua_State *L, lua_Number a,
                                       lua_Number b);
 LUAJ_HELPER lua_Number luaJ_h_numidiv (lua_State *L, lua_Number a,
                                        lua_Number b);
+LUAJ_HELPER lua_Number luaJ_h_nummod (lua_Number a, lua_Number b);
 typedef struct JitI2 { lua_Integer v; lua_Integer ok; } JitI2;
 LUAJ_HELPER JitI2 luaJ_h_flt2int (lua_Number n);
 
@@ -52,7 +53,7 @@ LUAJ_HELPER JitI2 luaJ_h_flt2int (lua_Number n);
 #define jf_sub(a,b)	luai_numsub(L, a, b)
 #define jf_mul(a,b)	luai_nummul(L, a, b)
 #define jf_div(a,b)	luai_numdiv(L, a, b)
-#define jf_mod(a,b)	luaV_modf(L, a, b)
+#define jf_mod(a,b)	luaJ_h_nummod(a, b)
 #define jf_pow(a,b)	luaJ_h_numpow(L, a, b)
 #define jf_idiv(a,b)	luaJ_h_numidiv(L, a, b)
 

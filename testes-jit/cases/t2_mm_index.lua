@@ -195,7 +195,7 @@ end, 70)
 -- runs again
 local MTb = {__index = function (t, k)
   local s = 1
-  for i = 1, 3 do s = s % 2 * 0.5 end
+  for i = 1, 3 do s = s // 2 * 0.5 end
   if s < 9 then return methods[k] end
 end}
 local function bridged (a, n)

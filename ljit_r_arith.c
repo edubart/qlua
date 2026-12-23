@@ -35,6 +35,7 @@ LUAJ_HELPER lua_Number luaJ_h_numpow (lua_State *L, lua_Number a,
                                       lua_Number b);
 LUAJ_HELPER lua_Number luaJ_h_numidiv (lua_State *L, lua_Number a,
                                        lua_Number b);
+LUAJ_HELPER lua_Number luaJ_h_nummod (lua_Number a, lua_Number b);
 typedef struct JitI2 { lua_Integer v; lua_Integer ok; } JitI2;
 LUAJ_HELPER JitI2 luaJ_h_flt2int (lua_Number n);
 
@@ -59,5 +60,29 @@ JitI2 luaJ_h_flt2int (lua_Number n) {
   return r;
 }
 
+
+/*
+** 'luaV_modf', without the slow 'fmod' (20 to 100 cycles) when no step here
+** rounds.  Let t = |a| < 2^52 and q = trunc(t / b).  Then q*b is exact if
+** q < 3, or if b is an integer (both are below 2^53).  So is r = t - q*b: it is
+** 0 or a multiple of the last bit of t, and no larger than t.  But t / b may
+** have been rounded up to q; r is negative then.
+*/
+lua_Number luaJ_h_nummod (lua_Number a, lua_Number b) {
+  lua_Number t = l_mathop(fabs)(a);
+  if (l_likely(b > 0 || luaJ_mutated("t1.mod.sign")) &&
+      l_likely(t < 4503599627370496.0 || luaJ_mutated("t1.mod.large"))) {
+    lua_Number d = t / b;
+    if (l_likely(d < 3 || cast_num((lua_Integer)b) == b ||
+                 luaJ_mutated("t1.mod.exact"))) {
+      lua_Number r = t - cast_num((lua_Integer)d) * b;
+      if (l_likely(r >= 0 || luaJ_mutated("t1.mod.up"))) {
+        r = l_mathop(copysign)(r, a);
+        return l_unlikely(r < 0) ? r + b : r;
+      }
+    }
+  }
+  return luaV_modf(NULL, a, b);
+}
 
 #endif
