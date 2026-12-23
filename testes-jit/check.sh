@@ -9,7 +9,11 @@
 #                     fuzz batches of every generator against stock
 #   check.sh --full   adds the asan and hardstack builds, the Lua tests
 #                     under asan, the allocator test under asan+ubsan, large
-#                     fuzz batches and mutation testing (mutate.sh)
+#                     fuzz batches and mutation testing (mutate.sh).  The
+#                     batches have other seeds in every run (the last line says
+#                     from where; FUZZ_BASE=N in the environment repeats one)
+#   check.sh --light  under a minute, for CC=clang between two full checks:
+#                     cases, Lua tests, dumped code and a few fuzz seeds
 # Every process runs under 'timeout'.  gate.sh first builds the binaries, then
 # all steps run at the same time, their jobs sharing one CPU each of GATE_CPUS
 # (default 16-31; pool.sh).  One line per step as it ends, logs in
@@ -19,11 +23,12 @@ set -u
 export CC=${CC:-gcc}
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SRC=$(cd "$HERE/.." && pwd)
-FULL=0
+FULL=0 LIGHT=0
 case "${1:-}" in
   "") ;;
   --full) FULL=1 ;;
-  *) sed -n 2,16p "$0"; exit 2 ;;
+  --light) LIGHT=1 ;;
+  *) sed -n 2,21p "$0"; exit 2 ;;
 esac
 export GATE_CPUS=${GATE_CPUS:-16-31}
 . "$HERE/pool.sh"
@@ -114,23 +119,34 @@ corohost() {   # SEEDS: the programs of fuzzgen_coro.lua in a host (corohost.c),
   "$HERE/fuzz.sh" --gen coro --seeds "$1" --lua "$h" --out "$HERE/.build/fuzz-corohost"
 }
 
+BASE=${FUZZ_BASE:-$((RANDOM * 32768 + RANDOM + 100000))}
+[ $FULL = 0 ] || export FUZZ_NOTEMPS=1
+from() { echo "$BASE..$((BASE + $1 - 1))"; }  # N: that many seeds, --full
+
 export -f corohost rpalloc asynchook dump1 dumpcheck fuzz runjobs
 export SRC HERE REL STOCK CPUS NCPU
 
 # the builds; if one fails, the gate step reports it
-CFG=release,check,ltests; [ $FULL = 1 ] && CFG=$CFG,asan,hardstack,mutate
+CFG=release,check; [ $LIGHT = 1 ] || CFG=$CFG,ltests; [ $FULL = 1 ] && CFG=$CFG,asan,hardstack,mutate
 timeout -k 5 300 "$HERE/gate.sh" --config $CFG --build > "$LOG/build.log" 2>&1
 mkfifo "$LOG/pool"; exec {POOLFD}<>"$LOG/pool"; export POOLFD
 printf "%${NCPU}s" >&"$POOLFD"
 
 trap 'for p in $(jobs -p); do pkill -P "$p"; done; exit 130' INT TERM
 if [ $FULL = 1 ]; then step gate "$HERE/gate.sh" --full
-else step gate "$HERE/gate.sh"; fi
+elif [ $LIGHT = 0 ]; then step gate "$HERE/gate.sh"; fi
 if [ ! -x "$REL/lua" ]; then
   echo "check: no release build, remaining steps skipped"; echo "FAIL build" >> "$LOG/steps"
 else
   [ -x "$STOCK" ] || { echo "check: building the stock binary (bench/build-engines.sh)";
                        timeout 300 "$SRC/bench/build-engines.sh" > "$LOG/stock-build.log" 2>&1; }
+  if [ $LIGHT = 1 ]; then
+    step dumpcheck dumpcheck
+    step suite "$HERE/run.sh" --stock "$STOCK" --mode thr0 "$HERE/suite"
+    step cases "$HERE/run.sh" --stock "$STOCK" --mode dflt,thr0 --out "$HERE/.build/cases" "$HERE/cases"
+    step decide pooljob "$HERE/decide.sh" --lua "$REL/lua"
+    for g in general t2 reg items ipairs; do step "fuzz-$g" fuzz "$g" 1..100 thr0,r1; done
+  else
   step rpalloc rpalloc plain "1 2" 1 -O2
   step asynchook pooljob asynchook
   step dumpcheck dumpcheck
@@ -140,41 +156,42 @@ else
     step run-ltests "$HERE/run.sh" --self --mode def,thr0,exit --lua "$HERE/.build/ltests/lua" --out "$HERE/.build/run-ltests"
   step decide pooljob "$HERE/decide.sh" --lua "$REL/lua"
   step recover pooljob "$HERE/recover.sh" --lua "$REL/lua"
+  fi
   if [ $FULL = 1 ]; then
     ASAN_OPTIONS=detect_leaks=0 step rpalloc-san rpalloc san 3 8 -O1 \
       -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
     [ -x "$HERE/.build/asan/lua" ] &&
       DIFF_TIMEOUT=60 \
       step run-asan "$HERE/run.sh" --self --mode def,thr0,exit --lua "$HERE/.build/asan/lua" --out "$HERE/.build/run-asan"
-    step fuzz-general fuzz general 1..3000
-    step fuzz-t2 fuzz t2 1..5000 off,def,thr0,exit,t1,t7,r0,r1,r2
-    step fuzz-reg fuzz reg 1..3000 def,thr0,exit,r0,r1,r2,r3
-    step fuzz-slot fuzz slot 1..3000 def,thr0,exit,r0,r1,r2,r3
-    step fuzz-call fuzz call 1..3000
-    step fuzz-table fuzz table 1..3000
-    step fuzz-items fuzz items 1..3000 def,thr0,exit,r1
-    step fuzz-arr fuzz arr 1..3000 def,thr0,exit,r1,r3
-    step fuzz-alias fuzz alias 1..3000 def,thr0,exit,r1
-    step fuzz-str fuzz str 1..2000
-    step fuzz-spec fuzz spec 1..3000 off,def,thr0,exit
-    step fuzz-gc fuzz gc 1..3000
-    step fuzz-coro fuzz coro 1..1000
-    step fuzz-hook fuzz hook 1..3000
-    step corohost corohost 1..1000
-    step fuzz-mm fuzz mm 1..3000 def,thr0,exit,r0,r1
-    step fuzz-obj fuzz obj 1..5000 def,thr0,exit,t7,r0,r1
-    step fuzz-chain fuzz chain 1..5000 def,thr0,exit,t7,r0,r1
-    step fuzz-fact fuzz fact 1..5000 def,thr0,exit,t7,r0,r1
-    step fuzz-mix fuzz mix 1..3000
-    step fuzz-glob fuzz glob 1..3000
-    step fuzz-lib fuzz lib 1..1500 def,thr0,exit,r1
-    step fuzz-pair fuzz pair 1..3000 def,thr0,exit,r1
-    step fuzz-ipairs fuzz ipairs 1..3000 def,thr0,exit,r1
-    step fuzz-zero fuzz zero 1..3000 def,thr0,exit,r1
-    step fuzz-open fuzz open 1..3000
-    step fuzz-dead fuzz dead 1..3000
+    step fuzz-general fuzz general $(from 1000)
+    step fuzz-t2 fuzz t2 $(from 1700) off,def,thr0,exit,t1,t7,r0,r1,r2
+    step fuzz-reg fuzz reg $(from 1000) def,thr0,exit,r0,r1,r2,r3
+    step fuzz-slot fuzz slot $(from 1000) def,thr0,exit,r0,r1,r2,r3
+    step fuzz-call fuzz call $(from 1000)
+    step fuzz-table fuzz table $(from 1000)
+    step fuzz-items fuzz items $(from 1000) def,thr0,exit,r1
+    step fuzz-arr fuzz arr $(from 1000) def,thr0,exit,r1,r3
+    step fuzz-alias fuzz alias $(from 1000) def,thr0,exit,r1
+    step fuzz-str fuzz str $(from 700)
+    step fuzz-spec fuzz spec $(from 1000) off,def,thr0,exit
+    step fuzz-gc fuzz gc $(from 1000)
+    step fuzz-coro fuzz coro $(from 350)
+    step fuzz-hook fuzz hook $(from 1000)
+    step corohost corohost $(from 350)
+    step fuzz-mm fuzz mm $(from 1000) def,thr0,exit,r0,r1
+    step fuzz-obj fuzz obj $(from 1700) def,thr0,exit,t7,r0,r1
+    step fuzz-chain fuzz chain $(from 1700) def,thr0,exit,t7,r0,r1
+    step fuzz-fact fuzz fact $(from 1700) def,thr0,exit,t7,r0,r1
+    step fuzz-mix fuzz mix $(from 1000)
+    step fuzz-glob fuzz glob $(from 1000)
+    step fuzz-lib fuzz lib $(from 500) def,thr0,exit,r1
+    step fuzz-pair fuzz pair $(from 1000) def,thr0,exit,r1
+    step fuzz-ipairs fuzz ipairs $(from 1000) def,thr0,exit,r1
+    step fuzz-zero fuzz zero $(from 1000) def,thr0,exit,r1
+    step fuzz-open fuzz open $(from 1000)
+    step fuzz-dead fuzz dead $(from 1000)
     step mutate "$HERE/mutate.sh"
-  else
+  elif [ $LIGHT = 0 ]; then
     for g in general t2 call table items arr alias gc hook open; do step "fuzz-$g" fuzz "$g" 1..500; done
     step fuzz-reg fuzz reg 1..300 def,thr0,exit,r1,r3
     step fuzz-slot fuzz slot 1..500 def,thr0,exit,r1,r3
@@ -199,7 +216,8 @@ wait
 FAILS=$(grep -vc '^PASS' "$LOG/steps")
 # a step that ended without a result is a failure too
 [ "$(wc -l < "$LOG/steps")" -ge $N ] || FAILS=$((FAILS + 1))
-printf 'check%s: %s (%d steps, %.1fs)\n' "$([ $FULL = 1 ] && echo ' --full')" \
+printf 'check%s: %s (%d steps, %.1fs)\n' "$([ $FULL = 1 ] && echo ' --full'; [ $LIGHT = 1 ] && echo ' --light')" \
   "$([ $FAILS = 0 ] && echo "ALL PASS" || echo "$FAILS FAILED")" "$N" \
   "$(( ($(date +%s%N) - T0) / 1000000 ))e-3"
+[ $FULL = 0 ] || echo "check --full: fuzz seeds from FUZZ_BASE=$BASE"
 [ $FAILS = 0 ]

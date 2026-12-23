@@ -562,6 +562,7 @@ log(("end %d %d %d"):format(nact, nev, hsh))
 for k = 1, #LOG do
   local l = LOG[k]
   if k <= 6000 then io.write(l, "\n") end
+  l = l:gsub("%(temporary%)=[^ ,]*", "")  -- (FUZZ_NOTEMPS in fuzz.sh)
   for j = 1, #l, 3 do hsh = (hsh * 31 + sbyte(l, j)) & 0xffffffffff end
 end
 io.write(nlog, " ", hsh, "\n")

@@ -5,10 +5,22 @@ One entry point:
 | command | what | wall time |
 |---|---|---|
 | `testes-jit/check.sh` | quick check, run after every change | 53 s on 8 CPUs, less on 16 (cold build: +10 s) |
-| `testes-jit/check.sh --full` | before a commit or merge | 6 min on 8 CPUs, less on 16 |
+| `testes-jit/check.sh --full` | at a milestone; its fuzz seeds are new in every run (`FUZZ_BASE=N` repeats one) | 6 min on 8 CPUs, less on 16 |
 | `testes-jit/port.sh ARCH` | a port (arm64, riscv64), cross-compiled, under qemu-user: the Lua tests (but for `late*.lua`, too slow there), pinned decisions, upstream files, hooks, 100 fuzz seeds per generator, the code verifiers, against stock Lua; its header says what it leaves out | 5 min on 8 CPUs |
 | `testes-jit/port.sh windows` | 64-bit Windows: built by MinGW GCC, run by wine, all Lua tests and the rest against stock Lua for Windows; its header says what it leaves out | 1 min; the first time 2 |
 | `CC=clang testes-jit/check.sh [--full]` | the same checks with clang on amd64, against stock Lua built by clang (`.build/stock-clang`): the order in which C evaluates arguments shows in a few error messages.  `CC=clang testes-jit/port.sh arm64`: the port. On riscv64 clang has no `preserve_none`, and builds the interpreter | as above |
+| `testes-jit/port.sh --quick ARCH` | between two full runs of a port: the build, the stencils, a quarter of the cases (another one each time), some fuzz seeds | under 1 min |
+| `CC=clang testes-jit/check.sh --light` | the same for clang | under 1 min |
+| `testes-jit/soak.sh [MINUTES]` | generated programs with new seeds, on CPU time that nobody else wants; failures in `.build/soak/FAILED` | runs beside the work |
+
+What to run when, so that nobody waits for a test that will not tell them anything:
+
+- **While writing** (answers within a minute): the build `check`, the cases with everything compiled, `decide.sh`, `recover.sh`, some hundred seeds of the generator that makes the code that changed. Speed: instruction counts, which need no quiet machine.
+- **Before a merge** (within 5 minutes, beside the review): `check.sh`, and `mutate.sh` for the points that were added or touched.
+- **All the time**: `soak.sh` on the newest version.
+- **At a milestone** (end of a round of work, or when asked): `check.sh --full`, all ports, clang, timing of everything.
+
+Why: of 349 removed guards the cases notice 271, `asynchook` and `decide` 43, all 24 generators together 38 (2026-12-23). What the tests did not notice was found by somebody else reading the code, or by a new generator made for the change.
 | `testes-jit/hw.sh` | first run on a real arm64 or riscv64 machine (see below) | a few min |
 
 check.sh prints one PASS/FAIL line per step and exits non-zero if any step failed.

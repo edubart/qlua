@@ -1,7 +1,9 @@
 #!/usr/bin/env bash
-# testes-jit/port.sh ARCH -- tests of a port, cross-compiled and run under
+# testes-jit/port.sh [--quick] ARCH -- tests of a port, cross-compiled and run under
 # qemu-user (or on such a machine): 4 minutes on 8 CPUs, not part of
 # check.sh.  Logs and outputs are in .build/port-ARCH/.
+# --quick: under a minute, between two full runs: the build, the stencils, a
+# quarter of the cases (another one each time), some fuzz seeds.
 #   build   the JIT and stock Lua for ARCH (arm64, riscv64)
 #   lua-tests  the programs of suite/, both tiers at once
 #   cases   cases/*.lua with everything compiled, a sample with an exit after
@@ -29,13 +31,14 @@
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SRC=$(cd "$HERE/.." && pwd)
+QUICK=0; [ "${1:-}" = --quick ] && { QUICK=1; shift; }
 ARCH=${1:-}
 NOPIN="mem_code_reuse|t2_many_loops"  # decisions not looked at: too slow; over 1 MB of code
 case "$ARCH" in
   arm64) CPU=aarch64 ;;
   windows) CPU=x86_64 ;;
   riscv64) CPU=riscv64; NOPIN="$NOPIN|t2_ver_cap" ;;  # (more code, fewer versions)
-  *) sed -n 2,28p "$0"; exit 2 ;;
+  *) sed -n 2,30p "$0"; exit 2 ;;
 esac
 . "$HERE/pool.sh"
 OUT=$HERE/.build/port-$ARCH${CC:+-$CC}; mkdir -p "$OUT/bin" "$OUT/stock-bin"
@@ -107,10 +110,10 @@ for d in jit check mutate; do  # (make rebuilds what changed)
   cp -pu "$SRC"/testes/*.lua "$OUT/$d/testes/"; cp -pu "$SRC"/rpmalloc/* "$OUT/$d/rpmalloc/"
 done
 build "$OUT/jit" $T; build "$OUT/check" TESTS=-DLUAJ_T2CHECK $T
-[ $ARCH = windows ] || build "$OUT/mutate" TESTS=-DLUAJ_MUTATE $T
+[ $ARCH = windows ] || [ $QUICK = 1 ] || build "$OUT/mutate" TESTS=-DLUAJ_MUTATE $T
 wrapper "$OUT/bin" "$OUT/jit/lua"; wrapper "$OUT/stock-bin" "$OUT/stock/lua"
 wrapper "$OUT/bin" "$OUT/check/lua" check
-[ $ARCH = windows ] || wrapper "$OUT/bin" "$OUT/mutate/lua" mutate
+[ $ARCH = windows ] || [ $QUICK = 1 ] || wrapper "$OUT/bin" "$OUT/mutate/lua" mutate
 LUA=$OUT/bin/lua; ASTOCK=$OUT/stock-bin/lua
 # does it compile anything at all?
 mkdir -p "$OUT/dump"; find "$OUT/dump" -type f -delete
@@ -145,10 +148,16 @@ cases() {      # NAME BIN MODE CASE...: against stock here, the rest against sto
 }
 ALL=$(ls "$HERE"/cases/*.lua | sed 's/.*\///; s/\.lua$//' | grep -v '^_' |
       grep -vxF "$(tr ' ' '\n' <<< "$SKIPCASES $SELFCASES")")
+if [ $QUICK = 1 ]; then
+  Q=$((RANDOM % 4)); ALL=$(awk "NR % 4 == $Q" <<< "$ALL")
+  cases cases lua thr0 $(grep -vE '^(t2|tr)_' <<< "$ALL")
+  cases cases-t2 check thr0,r1 $(grep -E '^(t2|tr)_' <<< "$ALL")
+else
 cases cases lua thr0 $ALL
 cases lua-tests lua thr0 $(alltests | grep /testes-jit/suite/ | grep -vE "/($SKIPSUITE)[.]lua")
 cases cases-t2 check r1,exit $(grep -E '^(t2|tr)_' <<< "$ALL")
 cases cases-exit lua exit $(grep -vE '^(t2|tr)_' <<< "$ALL" | awk 'NR % 4 == 1')
+fi
 "$HERE/run.sh" --self --lua "$LUA" --mode thr0,exit --out "$OUT/self" $SELFCASES > "$OUT/self.log" 2>&1
 report cases-self $? "$(tail -n 1 "$OUT/self.log")"
 "$HERE/decide.sh" --lua "$LUA" $(grep -l '^-- decide: ' "$HERE"/cases/*.lua | grep -vE "$NOPIN") > "$OUT/decide.log" 2>&1
@@ -160,7 +169,7 @@ done
 "$STOCK" "$HERE/dumpcheck.lua" -$ARCH "$OUT/dump" > "$OUT/dumpcheck.log" 2>&1
 report dumpcheck $? "$(tail -n 1 "$OUT/dumpcheck.log")"
 
-if [ $ARCH != windows ]; then
+if [ $ARCH != windows ] && [ $QUICK = 0 ]; then
 # guards that amd64 does not need, or tests by a trap (mutate.sh): without them
 # their case must fail here
 r=
@@ -171,6 +180,22 @@ for g in t2.ftoi.range:tr_bit_float t2.idiv.zero:tr_div_zero; do
   cmp -s "$OUT/guard.none" "$OUT/guard.${g%:*}" && r="$r ${g%:*} not caught"
 done
 [ -z "$r" ]; report guards $? "${r:-caught}"
+fi
+
+# ---------------------------------------------------------------- fuzz
+fuzz() {       # GEN SEEDS MODES [ARGS]: the build that checks its regions against
+               # stock Lua of ARCH (many programs print NaNs)
+  local g=() n=fuzz-$1 a=$1 b=$2 m=$3; shift 3
+  [ "$a" = general ] || g=(--gen "$a")
+  [ $# -gt 0 ] || set -- --lua "$OUT/bin/check" --stock "$ASTOCK"
+  FUZZ_RECHECK=300 "$HERE/fuzz.sh" "${g[@]}" --seeds "$b" --mode "$m" --out "$OUT/$n" "$@" > "$OUT/$n.log" 2>&1
+  report "$n" $? "$(tail -n 1 "$OUT/$n.log" | cut -d' ' -f2-), $m"
+  grep -A7 -E '^(DIFF|TIMEOUT|GENFAIL)' "$OUT/$n.log" | cut -c1-150
+}
+if [ $QUICK = 1 ]; then
+  for g in t2 reg items; do fuzz $g 1..30 thr0,r1; done
+  echo "port --quick $ARCH: $([ $FAILS = 0 ] && echo ALL PASS || echo "$FAILS FAILED"), ${SECONDS}s"
+  exit $((FAILS > 0))
 fi
 
 # ---------------------------------------------------------------- icache
@@ -232,16 +257,6 @@ sed 's/tick(us, ev, cnt)/tick(8 * us, ev, cnt)/' "$HERE/hookstate.lua" > "$OUT/h
 SDIR=$OUT hooks thr0 hookstate LUA_JIT_THRESHOLD=0 & HS=$!
 fi
 
-# ---------------------------------------------------------------- fuzz
-fuzz() {       # GEN SEEDS MODES [ARGS]: the build that checks its regions against
-               # stock Lua of ARCH (many programs print NaNs)
-  local g=() n=fuzz-$1 a=$1 b=$2 m=$3; shift 3
-  [ "$a" = general ] || g=(--gen "$a")
-  [ $# -gt 0 ] || set -- --lua "$OUT/bin/check" --stock "$ASTOCK"
-  FUZZ_RECHECK=300 "$HERE/fuzz.sh" "${g[@]}" --seeds "$b" --mode "$m" --out "$OUT/$n" "$@" > "$OUT/$n.log" 2>&1
-  report "$n" $? "$(tail -n 1 "$OUT/$n.log" | cut -d' ' -f2-), $m"
-  grep -A7 -E '^(DIFF|TIMEOUT|GENFAIL)' "$OUT/$n.log" | cut -c1-150
-}
 for g in general call table spec str; do fuzz $g 1..100 thr0,exit; done
 for g in t2 reg items chain lib pair ipairs zero; do fuzz $g 1..100 thr0,exit,r1; done
 for g in gc hook; do fuzz $g 1..100 thr0,exit; done
