@@ -303,7 +303,8 @@ override CFLAGS+= -MMD -MP
 
 
 clean:
-	$(RM) $(ALL_T) $(ALL_O) lrpalloc.o lua_boot ljit_stencils.h ljit*.o *.d
+	$(RM) $(ALL_T) $(ALL_O) lrpalloc.o lua_boot ljit_stencils.h compiler.stamp \
+	  ljit*.o *.d
 
 depend:
 	@$(CC) $(CFLAGS) -MM *.c
@@ -319,7 +320,13 @@ echo:
 	@echo "MYLIBS = $(MYLIBS)"
 	@echo "DL = $(DL)"
 
-$(ALL_O): makefile ltests.h
+$(ALL_O): makefile ltests.h compiler.stamp
+
+# another compiler (or version, or target): everything again
+$(JIT_S_O): compiler.stamp
+compiler.stamp: FORCE
+	@$(CC) --version 2>&1 | cmp -s - $@ || $(CC) --version > $@ 2>&1
+FORCE:
 
 # DO NOT EDIT
 # automatically made with 'gcc -MM l*.c'

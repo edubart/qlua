@@ -138,6 +138,12 @@ LUAJ_FUNC void luaJ_mutate_init (void);
 #else
 #define JIT_FP_EMERGENCY	0
 #endif
+/* (clang has I3 and I4 elsewhere; its preserve_none may change) */
+#if defined(__clang__)
+#define JIT_FP_COMPILER	__clang_major__
+#else
+#define JIT_FP_COMPILER	0
+#endif
 #if defined(LUAJ_MUTATE)
 #define JIT_FP_MUTATE	1
 #else
@@ -178,7 +184,8 @@ LUAJ_FUNC void luaJ_mutate_init (void);
   X(hardstacktests, JIT_FP_HARDSTACK) \
   X(hardmemtests, JIT_FP_HARDMEM) \
   X(emergencygctests, JIT_FP_EMERGENCY) \
-  X(mutate, JIT_FP_MUTATE)
+  X(mutate, JIT_FP_MUTATE) \
+  X(compiler, JIT_FP_COMPILER)
 
 
 /* u32 slots per pc behind data hole NCACHE (per-site inline caches) */

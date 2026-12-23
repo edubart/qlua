@@ -15,6 +15,7 @@ temp
 lua
 ljit_stencils.h
 lua_boot
+compiler.stamp
 testes-jit/.build
 bench/.build/
 *.d
