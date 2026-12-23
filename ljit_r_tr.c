@@ -107,6 +107,7 @@ typedef int State;
 /* (6: the check of 'items' failed: 'hoist' 2) */
 #define FB_RUNS		7	/* what the region left out at pc does run */
 /* (8: the node in the code at pc is not the key's: 'hoist' 4) */
+#define FB_HASH		9	/* the item at pc is in the hash part at times: 5 */
 typedef struct TRFb {
   const Proto *p;      /* (only compared) */
   const void *key;     /* (as well) of the field, if 'nc' */
@@ -135,7 +136,7 @@ typedef struct TRGuard {
   int at;              /* where the region goes on, or -1: in inlined code */
   uint32_t nc;         /* see TRFb */
   uint32_t nc2;        /* of 'fuselib': the node of the second key */
-  int tried;
+  int tried, ty;       /* (of a load: the type expected) */
   uint32_t n, n0;      /* failures; entries of the region at the first one */
 } TRGuard;
 
@@ -2657,6 +2658,11 @@ static void setkey (TR *R, int it, const Opnd *o, int el) {
   if (el >= 0) { t->t1pc = -1; t->rb = (uint32_t)el * sizeof(StackValue); }
 }
 
+/* (EMIT) item 'it', whose table is in its slot, looks into the hash part too? */
+static void sethash (TR *R, int it, int hash) {
+  R->items[it].baked = 1; R->items[it].noff = (uint32_t)hash;
+}
+
 /* (EMIT) the end of the name of an array access: the register of the key 'o',
    or a constant (then its pool index), and the table's register, if any */
 static int keyname (TR *R, char *ks, Opnd *o, int t) {
@@ -2677,12 +2683,12 @@ static int keyname (TR *R, char *ks, Opnd *o, int t) {
 static int typedload (TR *R, int pc, int a, int ty, int pre,
                       const char *key, const Opnd *c, int el) {
   Ref w = (el < 0) ? newslow(R, pc, 1) : ref(K_NEXT, 0);
-  int d, how = 0;
+  int d, how = 0, hash = findfb(R, pc, a, 5) != NULL;
   if (pre == 'b' &&
       !layoutchk(R, pc, GETARG_B(R->code[pc]), key[1] - '0', bakedsite(R, pc),
                  &KT(R, pc)[GETARG_C(R->code[pc])], ty, w,
                  ty == TY_FLT ? &how : NULL)) return 0;
-  if (c != NULL && el < 0)
+  if (c != NULL && el < 0 && (!hash || luaJ_mutated("t2.hash.get")))
     newfact(R, srcof(R, GETARG_B(R->code[pc])), itemkey(R, c));
   if (!def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
@@ -2692,6 +2698,7 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
                 pc, w);
     if (it < 0) return 0;
     if (c != NULL) setkey(R, it, c, el);
+    if (c != NULL && pre == 'a') sethash(R, it, hash);
     if (via7 && d != 7 && newitem(R, stidx("t2_fmov_%d_7", d)) < 0) return 0;
     if (pre == 'b')
       bake(R, it, bakedsite(R, pc), &KT(R, pc)[GETARG_C(R->code[pc])]);
@@ -2713,18 +2720,20 @@ static int lowget (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), isk = GET_OPCODE(i) == OP_GETI;
   int ty, t = -1, el = -1, fk;  /* (fk: a float key) */
+  int hs = findfb(R, pc, a, 5) != NULL;
   Opnd c;
   char ks[24];
   ty = desttype(R, pc, a);
   fk = !isk && peekn(R, pc, GETARG_C(i)) == TY_FLT;
-  if (!isk && !fk && ty == TY_FLT &&
+  if (ty == 0) hs = 0;
+  if (!hs && !isk && !fk && ty == TY_FLT &&
       (el = items(R, pc, b, GETARG_C(i), 1)) < -1) return 0;
-  if (el < 0 && !tabopnd(R, b, a, &t)) return 0;
+  if (hs ? !flush1(R, b) : el < 0 && !tabopnd(R, b, a, &t)) return 0;
   if (isk) opimm(&c, GETARG_C(i));
   else if (!keyopnd(R, &c, GETARG_C(i), a)) return 0;
   if (fk && !toint(R, pc, &c)) return 0;
   if (el >= 0) t = arrreg(R, el);
-  else if (t < 0 && !fk) t = tabscr(R, b, &c);
+  else if (t < 0 && !fk && !hs) t = tabscr(R, b, &c);
   if (R->mode == M_EMIT && !keyname(R, ks, &c, t)) return 0;
   if (ty != 0)
     return typedload(R, pc, a, ty, el < 0 ? (t < 0 ? 'a' : 'p') : t < 0 ? 'r' : 'x',
@@ -2748,6 +2757,7 @@ static int lowset (TR *R, int pc) {
   int vty = vk ? tagtype(&KT(R, pc)[c]) : TYPE(R->cur[srcof(R, c)]);
   Ref w;
   int knum = vk && !iscollectable(&KT(R, pc)[c]);
+  int hs = findfb(R, pc, a, 5) != NULL;
   Opnd b, v;
   char ks[24];
   fk = !isk && peekn(R, pc, GETARG_B(i)) == TY_FLT;
@@ -2756,15 +2766,16 @@ static int lowset (TR *R, int pc) {
   if (vty != TY_FLT) {
     if (!luaJ_mutated("t2.fact.store")) noitems(R, -1);
   }
-  else if (!isk && !fk && !vk && inreg(R, c) &&
+  else if (!hs && !isk && !fk && !vk && inreg(R, c) &&
            (el = items(R, pc, a, GETARG_B(i), 0)) < -1) return 0;
-  if (el < 0 && !tabopnd(R, a, -1, &t)) return 0;
+  hs = hs && !vk && inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB;
+  if (hs ? !flush1(R, a) : el < 0 && !tabopnd(R, a, -1, &t)) return 0;
   if (isk) opimm(&b, GETARG_B(i));
   else if (!keyopnd(R, &b, GETARG_B(i), -1)) return 0;
   isreg = !vk && inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB;
   if (!vk && !isreg && !flush1(R, c)) return 0;
   if (el >= 0) t = arrreg(R, el);
-  else if (t < 0 && !fk && !(isreg && R->creg[srcof(R, c)] == R->iscr))
+  else if (t < 0 && !hs && !fk && !(isreg && R->creg[srcof(R, c)] == R->iscr))
     t = tabscr(R, a, &b);
   if (t >= 0 && vk && !knum && R->mode == M_EMIT) {  /* (an object) */
     if (!flush1(R, a)) return 0;
@@ -2772,14 +2783,16 @@ static int lowset (TR *R, int pc) {
   }
   if (isreg && !regopnd(R, &v, c)) return 0;
   if (fk && !toint(R, pc, &b)) return 0;
-  item = (el < 0) ? itemkey(R, &b) : MAXFACTS;
+  item = (el < 0 && (!hs || luaJ_mutated("t2.hash.set"))) ? itemkey(R, &b)
+                                                          : MAXFACTS;
   known = isreg && t >= 0 && hasfact(R, srcof(R, a), item);
   if (isreg)  /* (a constant may go to the hash part) */
     newfact(R, srcof(R, a), item);
   if (R->mode == M_EMIT) {
     int pre = el < 0 ? (known ? 'k' : t < 0 ? 'a' : 'p') : t < 0 ? 'r' : 'x';
     if (!keyname(R, ks, &b, t)) return 0;
-    w = (el < 0 && !known) ? newslow(R, pc, 0) : ref(K_NEXT, 0);
+    w = (el >= 0 || known) ? ref(K_NEXT, 0) : (isreg && !hs) ?
+        newexit(R, EX_GUARD, pc, pc, a, 5) : newslow(R, pc, 0);
     if (isreg && v.ty == TY_FLT && v.reg != 7) {
       if (newitem(R, stidx("t2_fmov_7_%d", v.reg)) < 0) return 0;
       v.reg = 7;
@@ -2788,6 +2801,7 @@ static int lowset (TR *R, int pc) {
                : stidx("tm_%cset%c%s", pre, "mk"[vk], ks);
     if ((it = t1item(R, it, pc, w)) < 0) return 0;
     setkey(R, it, &b, el);
+    if (isreg && pre == 'a') sethash(R, it, hs);
     if (vk && knum && t >= 0) {
       R->items[it].baked = 1; R->items[it].noff = rawtt(&KT(R, pc)[c]);
       memcpy(&R->items[it].pc0, &KT(R, pc)[c].value_, sizeof(uint64_t));
@@ -3694,6 +3708,7 @@ static int emitexit (TR *R, Exit *x) {
     if (g == NULL) return fail(R, "out of memory");
     g->r = R->r; g->v = R->v; g->next = R->v->guards; R->v->guards = g;
     g->p = gc->p; g->pc = x->gpc - gc->start; g->slot = x->slot - gc->off;
+    g->ty = (x->kind == EX_LOAD) ? desttype(R, x->gpc, x->slot) : 0;
     g->hoist = x->hoist; g->fslot = x->slot; g->nr = R->nr;
     g->off = (x->kind == EX_LOAD) ? gc->off : -1;
     g->at = (cx == 0) ? x->tpc : -1;
@@ -4219,6 +4234,9 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
   v->nfb = n;
   f = findfact(v, g->p, g->pc, g->slot, g->hoist);
   if (f == NULL) {
+    OpCode op = GET_OPCODE(g->p->code[g->pc]);
+    if (g->ty != 0 && ty == g->ty && (op == OP_GETTABLE || op == OP_GETI))
+      ty = findfact(v, g->p, g->pc, g->slot, 5) ? TY_ANY : FB_HASH;
     f = &v->fb[v->nfb++];
     f->p = g->p; f->pc = g->pc; f->slot = (short)g->slot; f->ty = (short)ty;
   }
@@ -4419,11 +4437,24 @@ static int loadtype (CallInfo *ci, const TRGuard *g) {
   return tagtype(&v);
 }
 
+/* does the store of 'g', which missed, find an item (in the hash part)?  (Else
+   the table is about to grow) */
+static int hasitem (CallInfo *ci, const TRGuard *g) {
+  Instruction i = g->p->code[g->pc];
+  StkId base = ci->func.p + 1 + (g->fslot - g->slot);
+  const TValue *t = s2v(base + GETARG_A(i));
+  TValue k, v;
+  if (GET_OPCODE(i) == OP_SETI) { setivalue(&k, GETARG_B(i)); }
+  else k = *s2v(base + GETARG_B(i));
+  return ttistable(t) && !tagisempty(luaH_get(hvalue(t), &k, &v));
+}
+
 /* a type guard failed (all registers are in their slots; what was inlined
    has no frame yet): when it keeps failing, make a version for what it saw */
 void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   JitT2Ref *r = g->r;
   int ty;
+  if (g->hoist == 5 && !hasitem(ci, g)) return NULL;
   r->ndeopt++;
   if (g->n == 0) g->n0 = r->nentry;
   if (g->tried ||

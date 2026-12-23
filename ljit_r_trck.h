@@ -544,7 +544,7 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   if (!get && nm[0] != 'b' && (GETARG_k(i) ? ttisnil(&KT(K->R, K->pc)[c])
                                            : vtype(S, B[c]) == TY_UNK))
     cknoitems(K, S, -2);
-  if ((nm[0] == 'p' || nm[0] == 'a') && ty)
+  if ((nm[0] == 'p' || (nm[0] == 'a' && !t->noff)) && ty)
     know(K, S, B[tab], 0, ckitemkey(op == OP_GETI || op == OP_SETI ?
                                     vint(key) : Bk[key]));
   if (!get && nm[0] != 'b' && (GETARG_k(i) ? tagtype(&KT(K->R, K->pc)[c])
@@ -976,7 +976,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
         if (r->kind == K_EXIT) {
           Exit *x = &R->exits[r->v];
           D.ex = x->tpc;
-          if (!D.w && (x->tpc != K->pc || (x->hoist & 3) == 1 ||
+          if (!D.w && (x->tpc != K->pc || x->hoist == 1 ||
                        !strcmp(nm, "t2_poll"))) D.w = 1;  /* (an empty body) */
         }
         ckwalk(K, &D, d);

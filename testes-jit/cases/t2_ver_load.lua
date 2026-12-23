@@ -2,10 +2,11 @@
 -- the next version of the region.  (1) It gives the other kind of number
 -- from now on, then both kinds: any number (point t2.ver.num: any value).
 -- (2) An item outside of the array part has the type that is expected but
--- misses all the same: any value (point t2.ver.any: the region would fail
+-- misses all the same: one that looks into the hash part, or any value (point
+-- t2.ver.any: the region would fail
 -- for ever).  (3) The first item of each array is of another type than the
 -- others.
--- decide: entries 323; deopts 242;
+-- decide: entries 321; deopts 240;
 local function one(a, b, c, n)
   local s = 0.5
   for i = 1, n do s = s + a[i] * 2 - b[i] * i + c[i] end

@@ -119,8 +119,8 @@ EACHI(UPV_I)
 /* a key in a register: plus a constant ('ST_SUM', ljit_r_tr.c) */
 #define KEY(k)	JIT_KEYPLUS(I(k))
 
-/* typed array loads: h[k] with the expected tag */
-#define PGET(h,k,tagv,ASSIGN)  \
+/* typed array loads: h[k] with the expected tag; ELSE: not in the array part */
+#define PGET(h,k,tagv,ASSIGN,ELSE)  \
   Table *h_ = (h);  \
   T_ARRIDX(u_, k)  \
   if (jit_likely(u_ < h_->asize) || JIT_MUTATED("t2.arr.bound")) {  \
@@ -129,17 +129,18 @@ EACHI(UPV_I)
                    == (tagv)) || JIT_MUTATED("t2.arr.tag")) {  \
       const Value *v = &arr_[(lua_Integer)~u_]; ASSIGN; JIT_NEXT(); }  \
   }  \
+  ELSE  \
   JIT_GOTO(X0);
 #define PH(t)	((Table *)(uintptr_t)I(t))
 
 #define PGF(d,ks,K,t)  \
-JIT_STENCIL(pgetf_##d##_##ks##_##t) { PGET(PH(t), K, LUA_VNUMFLT, F(d) = v->n) }
+JIT_STENCIL(pgetf_##d##_##ks##_##t) { PGET(PH(t), K, LUA_VNUMFLT, F(d) = v->n, ) }
 #define PGI(d,ks,K,t)  \
-JIT_STENCIL(pgeti_##d##_##ks##_##t) { PGET(PH(t), K, LUA_VNUMINT, I(d) = v->i) }
+JIT_STENCIL(pgeti_##d##_##ks##_##t) { PGET(PH(t), K, LUA_VNUMINT, I(d) = v->i, ) }
 #define PGT(d,ks,K,t)  \
 JIT_STENCIL(pgett_##d##_##ks##_##t) { PGET(PH(t), K, ctb(LUA_VTABLE),  \
-                                I(d) = (lua_Integer)(uintptr_t)v->gc) }
-#define PSET(h,k,tagv,ASSIGN)  \
+                                I(d) = (lua_Integer)(uintptr_t)v->gc, ) }
+#define PSET(h,k,tagv,ASSIGN,ELSE)  \
   Table *h_ = (h);  \
   T_ARRIDX(u_, k)  \
   if (jit_likely(u_ < h_->asize) || JIT_MUTATED("t2.arr.setbound")) {  \
@@ -150,11 +151,12 @@ JIT_STENCIL(pgett_##d##_##ks##_##t) { PGET(PH(t), K, ctb(LUA_VTABLE),  \
       *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_) = (tagv);  \
       ASSIGN; JIT_NEXT(); }  \
   }  \
+  ELSE  \
   JIT_GOTO(X0);
 #define PSF(d,ks,K,t)  \
-JIT_STENCIL(psetf_##d##_##ks##_##t) { PSET(PH(t), K, LUA_VNUMFLT, v->n = F(d)) }
+JIT_STENCIL(psetf_##d##_##ks##_##t) { PSET(PH(t), K, LUA_VNUMFLT, v->n = F(d), ) }
 #define PSI(d,ks,K,t)  \
-JIT_STENCIL(pseti_##d##_##ks##_##t) { PSET(PH(t), K, LUA_VNUMINT, v->i = I(d)) }
+JIT_STENCIL(pseti_##d##_##ks##_##t) { PSET(PH(t), K, LUA_VNUMINT, v->i = I(d), ) }
 
 /* a store of a number into an item known to have a value ('LY_ITEM',
    ljit_r_tr.c): the array has it, and '__newindex' does not matter */
@@ -166,18 +168,26 @@ JIT_STENCIL(nm##_##k##_##t) {  \
   arr_[(lua_Integer)~u_].ASSIGN; JIT_NEXT(); }
 #define KSI(d,k,t)	KSET(kseti_##d, k, t, LUA_VNUMINT, i = I(d))
 
-/* the same with the table in its slot: RB (gets) or RA (sets) */
+/* the same with the table in its slot: RB (gets) or RA (sets); with hole B also
+   items in the hash part, as t[0] */
+#define HITEM(h,test,...)  \
+  if (JIT_U32(B) && u_ >= (h)->asize && !isdummy(h)) {  \
+    TValue *hs_ = t_hgetint(h, t_arrkey(u_));  \
+    if (hs_ != NULL && (test)) { Value *v = &hs_->value_; __VA_ARGS__; JIT_NEXT(); } }
 #define ATAB(tv)  \
   if (jit_unlikely(!ttistable(tv)) && !JIT_MUTATED("t2.arr.table"))  \
     JIT_GOTO(X0);
 #define AGET(t,R,d,fld,tag,ks,K)  \
 JIT_STENCIL(aget##t##_##d##_##ks) {  \
   TValue *rb = JIT_vRB;  \
-  ATAB(rb) { PGET(hvalue(rb), K, tag, R(d) = v->fld) } }
+  ATAB(rb) { PGET(hvalue(rb), K, tag, R(d) = v->fld,  \
+    HITEM(h_, rawtt(hs_) == (tag) || JIT_MUTATED("t2.hash.tag"), R(d) = v->fld)) } }
 #define ASET(t,R,d,fld,tag,ks,K)  \
 JIT_STENCIL(aset##t##_##d##_##ks) {  \
   TValue *ra = JIT_vRA;  \
-  ATAB(ra) { PSET(hvalue(ra), K, tag, v->fld = R(d)) } }
+  ATAB(ra) { PSET(hvalue(ra), K, tag, v->fld = R(d),  \
+    HITEM(h_, !isempty(hs_) || JIT_MUTATED("t2.hash.empty"),  \
+          v->fld = R(d); settt_(hs_, tag))) } }
 /* (any value in memory: array part, nil and hash part as tier 1; k: a
    constant, at PC0) */
 #define AMEM(ks,K)  \
@@ -207,7 +217,7 @@ ACCS(k, TM_KKEY)
 /* a constant that is no object: its value is PC0, its tag B */
 #define PSK(ks,K,t)  \
 JIT_STENCIL(psetk_##ks##_##t) {  \
-  PSET(PH(t), K, (lu_byte)JIT_U32(B), v->i = (lua_Integer)JIT_V64(PC0)) }
+  PSET(PH(t), K, (lu_byte)JIT_U32(B), v->i = (lua_Integer)JIT_V64(PC0), ) }
 
 /* any value in memory */
 #define PMM(ks,K,t)  \
