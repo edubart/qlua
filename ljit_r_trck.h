@@ -479,7 +479,8 @@ static void cknomm (Ck *K, CkSt *S) {
         K->R->layout[k].ty == LY_GLOBAL) && K->R->layout[k].nc) S->f[i].fn = 0;
   }
 }
-/* a store of any value by a string key: globals with other names stay */
+/* a store of any value by a string key: globals with other names stay, but not
+   when it is a metamethod's name */
 static void cknolayouts (Ck *K, CkSt *S) {
   Instruction in = K->R->code[K->pc];
   int i, r;
@@ -491,7 +492,8 @@ static void cknolayouts (Ck *K, CkSt *S) {
     if (SETSFIELD(in) && k < (uintptr_t)K->R->nlayout) {
       const Layout *y = &K->R->layout[k];
       const void *key = fieldkey(CT(K->R, K->pc)->p, in);
-      if (y->ty == LY_GLOBAL && y->key != key && y->key2 != key) continue;
+      if (y->ty == LY_GLOBAL && y->key != key && y->key2 != key &&
+          memcmp(getstr((const TString *)key), "__", 2) != 0) continue;
     }
     if (k <= MAXFACTS || (S->f[i].fn & CKITEM)) S->f[i].fn = 0;
   }

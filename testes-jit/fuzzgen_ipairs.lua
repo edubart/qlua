@@ -116,7 +116,7 @@ local function loop(ind, T, k)
   local item = two and V or T .. "[" .. I .. "]"
   if not two then k = 7 end
   for _ = 1, chance(12) and 0 or R(3) do
-    local r = R(12)
+    local r = R(14)
     if r <= 4 then w(ind .. "  s = s " .. pick{"+", "-", "* 0.5 +"} .. " " .. use(item, k))
     elseif r == 5 then w(ind .. "  n = n + " .. I)
     elseif r == 6 and k ~= 5 then w(ind .. "  if val(" .. item .. ") > " .. R(5) .. " then n = n + 1 else s = s + 0.5 end")
@@ -124,6 +124,10 @@ local function loop(ind, T, k)
     elseif r == 8 and depth < 3 then loop(ind .. "  ", pick{"A", "B"}, 7)
     elseif r == 9 and k == 4 and depth < 3 then loop(ind .. "  ", item, 3)
     elseif r == 10 then w(ind .. "  for j = 1, " .. R(3) .. " do s = s + j * 0.25 end")
+    elseif r >= 13 then  -- its variables are assigned: copies of others
+      w(ind .. "  " .. pick(two and {V .. " = " .. I, V .. " = n; s = s + n", V .. " = s", "local a = " .. I .. "; " .. V .. " = a; s = s + a", V .. ", n = n, " .. I, V .. " = " .. I .. " + 1; n = n + " .. V}
+        or {"n = " .. I, "local a = " .. I .. "; s = s + a"}))
+      item = T .. "[" .. I .. "]"
     elseif r == 11 then w(ind .. "  if n % " .. R(3, 7) .. " == 0 then " .. pick{"g = g + 1", "break", "n = n + 3", "goto done"} .. " end")
     else w(ind .. "  s = s + math.floor(n * 0.5)") end
   end

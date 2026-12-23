@@ -2272,10 +2272,13 @@ static int builtinroom (TR *R, int pc, int top, Ref w);
 #define CALLTOP(R,pc)	(GETARG_A((R)->code[pc]) + GETARG_B((R)->code[pc]))
 
 /* some table gets any value at the string key 'k' (NULL: at some key): only
-   globals with other names stay known */
+   globals with other names stay known.  None does after a store to a name as
+   '__index', by which other tables may be searched */
 static void keyset (TR *R, const void *k) {
   Facts keep = 0;
   int i;
+  if (k != NULL && strncmp(getshrstr((const TString *)k), "__", 2) == 0 &&
+      !luaJ_mutated("t2.fact.mmname")) k = NULL;
   for (i = 0; k != NULL && i < R->nlayout; i++) {
     const Layout *y = &R->layout[i];
     if (y->ty == LY_GLOBAL && ((y->key != k && y->key2 != k) ||
@@ -3364,6 +3367,7 @@ static int lowipairs (TR *R, int pc) {
   Opnd c, one;
   char ks[24];
   if (!chkcfn(R, a, luaJ_ipairsaux, w) || !builtinroom(R, pc, a + 6, w) ||
+      ((R->cur[v] & PENDING) && !endcopy(R, v)) ||
       !killslots(R, k, v + 1) || (s = memof(R, a + 1)) < 0 ||
       !opreg(R, &c, k, k)) return 0;
   if (c.ty != TY_INT) return fail(R, "index");
@@ -4408,7 +4412,7 @@ static int loadtype (CallInfo *ci, const TRGuard *g) {
     case OP_TFORCALL:
       b = s2v(base + GETARG_A(i) + 1);
       if (!ttisinteger(s2v(base + GETARG_A(i) + 3))) return TY_UNK;
-      setivalue(&k, ivalue(s2v(base + GETARG_A(i) + 3)) + 1); break;
+      setivalue(&k, intop(+, ivalue(s2v(base + GETARG_A(i) + 3)), 1)); break;
     default: k = *s2v(base + GETARG_C(i));
   }
   if (!ttistable(b) || tagisempty(luaH_get(hvalue(b), &k, &v))) return TY_UNK;
