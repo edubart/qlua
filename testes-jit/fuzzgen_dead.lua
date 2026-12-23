@@ -9,7 +9,7 @@ local function c(x) local t = math.type(x) return t == "float" and string.format
 local n = 0
 local function hook(e, l) n = n + 1; if n > 4 then debug.sethook() return end
   local r = {e, tostring(l)}
-  for k = 1, 250 do local a, b = debug.getlocal(2, k); if not a then break end r[#r + 1] = a .. "=" .. c(b) end
+  for k = 1, 250 do local a, b = debug.getlocal(2, k); if not a then break end r[#r + 1] = a .. "=" .. (a == "(temporary)" and "" or c(b)) end
   print(table.concat(r, " ")) end
 local function p9(a, b, c, d, e, f, g, h, x) return x end
 local seth = debug.sethook]]

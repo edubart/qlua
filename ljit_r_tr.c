@@ -1645,7 +1645,7 @@ static void merge (TR *R, int m, const State *s) {
   memcpy(A, AIN(R, N->pc), (size_t)R->ns);
   memset(&srcs, 0, sizeof(srcs));  /* the sources of copies that stay */
   for (k = 0; k < R->nr; k++)  /* a use of a copy is one of its source */
-    if ((s[k] & PENDING) && !drops(R, s, N->pc, k)) {
+    if ((s[k] & PENDING) && !deadslot(R, N->pc, k)) {
       A[SRC(s[k])] |= AIN(R, N->pc)[k];
       if (!luaJ_mutated("t2.dead.src")) addslots(&srcs, SRC(s[k]), SRC(s[k]) + 1);
     }
