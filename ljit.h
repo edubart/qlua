@@ -112,8 +112,9 @@
 #if defined(LUA_USE_JIT)
 
 /*
-** The makefile defines LUA_USE_JIT only after probing the toolchain (GCC
-** on Linux, x86_64, arm64 or riscv64).  The JIT also needs the C longjmp error mechanism:
+** The makefile defines LUA_USE_JIT only after probing the toolchain (its
+** comment on 'JIT' lists systems, machines and compilers).  The JIT also
+** needs the C longjmp error mechanism, without unwinding of the stack:
 ** compiled code has no unwind information.  Stencils work on 64-bit
 ** integers and doubles.
 */

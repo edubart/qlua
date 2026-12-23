@@ -95,7 +95,10 @@ function M.instrs (path)
     local sname = line:match("^Disassembly of section (%S+):$")
     if sname then cur = {}; secs[sname] = cur
     elseif cur then
-      local off, mn = line:match("^%s*(%x+):\t(.*)$")
+      local off, mn = line:match("^%s*(%x+):%s*\t(.*)$")
+      if off and mn:find("\t") then  -- LLVM's: as GNU's, 'jmpq\t*%rax'
+        mn = mn:gsub("q?\t", " ", 1):gsub(", ", ",")
+      end
       if off then cur[#cur + 1] = { off = tonumber(off, 16), mn = mn } end
     end
   end

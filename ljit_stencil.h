@@ -62,6 +62,11 @@
 **   test + JMP, arithmetic + MMBIN*: the consumed pc keeps its own
 **   standalone stencil out of line (its pcmap entry), selected as usual.
 **
+** Compilers: GCC and clang on Linux, MinGW GCC on Windows (check.sh,
+** CC=clang check.sh, port.sh windows).  Tail calls of helpers that take more
+** arguments than a stencil: JIT_TAILHELPER(luaJ_h_foo)(L, ci, base, ...),
+** and in the helper JIT_CONTINUE (ljit_emit.h).
+**
 ** Rules that matter most (full list: invariants I1-I20 in ljit.h):
 ** - JIT_SAVEPC() (savedpc = PC1) before anything that can raise, run the
 **   GC, call out, yield or hook (I1).

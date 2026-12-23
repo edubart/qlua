@@ -160,7 +160,8 @@ static lua_State *getoptco (lua_State *L) {
 
 
 #if defined(LUA_USE_JIT)  /* called without a 'longjmp' (ljit_r_call.c) */
-LUAI_FUNC int luaJ_yield (lua_State *L) __attribute__((alias("luaB_yield")));
+#include "ljit_alias.h"
+JIT_ALIAS(luaJ_yield, luaB_yield);
 #endif
 
 static int luaB_yieldable (lua_State *L) {

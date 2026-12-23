@@ -41,7 +41,18 @@ static int jit_os_protect (void *p, size_t n, int prot) {
 
 #else				/* }{ POSIX */
 
+/*
+** macOS (UNTESTED): pages are never writable and executable at once, which
+** Apple's arm64 requires.  Without the hardened runtime that is enough; with
+** it, MAP_JIT memory (whose protection changes per thread) is not used, so
+** 'mprotect' is refused and the JIT stays off, unless the program has the
+** entitlement com.apple.security.cs.allow-unsigned-executable-memory.
+*/
 #include <sys/mman.h>
+
+#if !defined(MAP_FIXED_NOREPLACE)  /* the address is a hint then */
+#define MAP_FIXED_NOREPLACE	0
+#endif
 
 #define JIT_OS_RW	(PROT_READ | PROT_WRITE)
 #define JIT_OS_RX	(PROT_READ | PROT_EXEC)

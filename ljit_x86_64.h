@@ -10,7 +10,7 @@
 ** to all files
 **   JIT_PN: attribute of the stencils' calling convention: L, ci and base
 **     in the first three argument registers, at least 6 arguments in
-**     registers; preserve_none where GCC has it
+**     registers; preserve_none where the compiler has it
 **   JIT_ARCH_JUMPSIZE: size of a stencil's final jump to a code hole
 **     (JitStencil.tail_hole), dropped when it leads to the next item
 **   JIT_ARCH_PAD: byte that fills gaps in the code (traps if executed)
@@ -25,8 +25,10 @@
 **   JIT_PLUSOPAQUE(p,h): the same, computed where it stands
 **   for tier 2: JIT_T2_I3, JIT_T2_I4: names of two registers that C
 **     functions preserve and that are no argument of a stencil
-**     (preserve_none: up to 6 integers and 8 floats); JIT_V64(h): any
-**     64-bit value; JIT_DECJNZ(c,l)
+**     (preserve_none: up to 6 integers and 8 floats), or not defined:
+**     then they are arguments (clang: 8 integers and 8 floats);
+**     JIT_V64(h): any 64-bit value; JIT_DECJNZ(c,l); JIT_I2D(i): (optional)
+**     an integer as a double
 **
 ** to ljit.c
 **   JIT_R_*: relocation kinds (ljitgen writes these names)
@@ -45,12 +47,12 @@
 **   jit_arch_veneer(at, target): far jump to 'target' at 'at'
 **   jit_arch_flush(p, n): make new code visible to instruction fetch; 0 if
 **     the system refuses (only the first call is checked)
-**   luaJ_enter_asm(L, ci, base, target): normal-ABI trampoline into
-**     compiled code; saves the callee-saved registers, puts L/ci/base in
-**     the stencil registers and calls 'target'; returns the tagged
-**     CallInfo* the code returned.  (clang calls compiled code itself, in
-**     whatever registers its version has for preserve_none, and saves what
-**     its caller needs: a macro.  GCC would have to know of I3 and I4)
+**   luaJ_enter_asm(L, ci, base, target): trampoline into compiled code, a
+**     function with attribute JIT_ENTERABI: saves the registers its caller
+**     needs, puts L, ci and base in those of the stencils and calls
+**     'target'; returns the tagged CallInfo* the code returned.  (With
+**     clang a macro: clang does all that itself, in whatever registers its
+**     version has for preserve_none.  GCC would have to know of I3 and I4)
 */
 
 #ifndef ljit_x86_64_h

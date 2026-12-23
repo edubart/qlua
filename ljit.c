@@ -6,6 +6,7 @@
 */
 
 #define _GNU_SOURCE
+#define _DARWIN_C_SOURCE
 
 #define ljit_c
 #define LUA_CORE
@@ -278,7 +279,11 @@ static int reachable (JitState *js, const void *p) {
 }
 
 
-#define JIT_HADDR(n)	extern char jit_hsym_##n[] __asm__(#n);
+/* (names in assembler start with '_' on macOS) */
+#define JIT_STR_(x)	#x
+#define JIT_STR(x)	JIT_STR_(x)
+#define JIT_HADDR(n)  \
+	extern char jit_hsym_##n[] __asm__(JIT_STR(__USER_LABEL_PREFIX__) #n);
 JIT_HELPER_LIST(JIT_HADDR)
 #define JIT_HENTRY(n)	(void *)jit_hsym_##n,
 static void *const jit_helper_addr[JIT_NHELPERS + 1] = {

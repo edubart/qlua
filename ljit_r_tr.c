@@ -3604,7 +3604,8 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   }
   if (R->nctx > 1) IN(R, 0)[ROOM(R)] = IN(R, R->xn)[ROOM(R)] = ST_ROOM;
   if (!analyze(R) || !mark(R)) goto done;
-  if (R->gain * 100 < R->total * TR_MINGAIN || R->gain == 0) {
+  if ((uint64_t)R->gain * 100 < (uint64_t)R->total * TR_MINGAIN ||
+      R->gain == 0) {
     R->why = R->gain ? "too little in registers" : "nothing in registers";
     if (g != NULL && first && !luaJ_mutated("t2.ver.pay")) {
       /* (it paid only while the checks held) */

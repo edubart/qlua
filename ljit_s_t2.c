@@ -5,8 +5,8 @@
 **
 ** Tier-2 stencils pass a register file along the chain as extra
 ** arguments (JIT_PN): integers I0..I2 and floats F0..F7; I3/I4 are global
-** register variables, callee-saved for the C helpers (the backend's header
-** says which registers they are).  The emitter allocates
+** register variables, callee-saved for the C helpers, or arguments too (the
+** backend's header says which registers they are).  The emitter allocates
 ** I0..I4 and F0..F6; F7 is its scratch, live only within one
 ** instruction.  L, ci and base stay in their registers, so a tier-2 stencil can
 ** tail-call any tier-1 code (the extra registers are then dead) and a
