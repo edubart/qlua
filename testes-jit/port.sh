@@ -14,7 +14,7 @@
 #   icache  a model of the instruction cache, with the whole arena in use; icstress
 #           (two threads, code at the address of old code) proves something only
 #           on hardware (hw.sh)
-#   fuzz    100 seeds of eleven generators (coro: 30 in corohost.c), with the
+#   fuzz    100 seeds of most generators (coro: 30 in corohost.c), with the
 #           self-check of regions
 # CC=clang in the environment: with clang (arm64 only); its logs are in
 # .build/port-ARCH-clang/.
@@ -243,7 +243,7 @@ fuzz() {       # GEN SEEDS MODES [ARGS]: the build that checks its regions again
   grep -A7 -E '^(DIFF|TIMEOUT|GENFAIL)' "$OUT/$n.log" | cut -c1-150
 }
 for g in general call table spec str; do fuzz $g 1..100 thr0,exit; done
-for g in t2 reg items chain; do fuzz $g 1..100 thr0,exit,r1; done
+for g in t2 reg items chain lib; do fuzz $g 1..100 thr0,exit,r1; done
 for g in gc hook; do fuzz $g 1..100 thr0,exit; done
 if [ $ARCH = windows ]; then  # (not emulated: there is time for the others)
   for g in mm obj fact; do fuzz $g 1..100 thr0,exit,r1; done
