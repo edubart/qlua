@@ -216,6 +216,9 @@ void luaJ_closestate (lua_State *L) {
   JitState *js = G(L)->jit;
   if (js == NULL) return;
   if (js->stats) luaJ_t2_printstats(&js->t2);
+#if defined(LUAJ_STATS)
+  luaJ_costprint();
+#endif
   if (js->arena != NULL) {
     munmap(js->arena, ARENA_SIZE);
     __atomic_add_fetch(&arenasfreed, 1, __ATOMIC_RELAXED);
@@ -999,16 +1002,17 @@ static int compileproto (lua_State *L, Proto *p) {
   if (js == NULL || !js->on) { p->jithot = JIT_HOT_NEVER; return 0; }
   if (js->arena == NULL) {
     int now = __atomic_load_n(&arenasfreed, __ATOMIC_RELAXED) + 1;
-    if (js->noroom == now || !arenainit(js)) {
+    if (js->noroom == now || !costof(1, arenainit(js))) {
       js->noroom = now;
       p->jithot = MAXBACKOFF;  /* see again later */
       return 0;
     }
   }
-  if (!compile(L, js, p)) {
+  if (!costof(1, compile(L, js, p))) {
     p->jithot = JIT_HOT_NEVER;
     return 0;
   }
+  costadd(1, p->jit->codesize);
   p->jithot = 0;
   return 1;
 }

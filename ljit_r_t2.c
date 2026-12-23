@@ -174,7 +174,7 @@ void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   if (++r->nhot < luaJ_threshold(L)) return NULL;
   r->state = T2S_OFF;
   if (luaJ_t2_stats(G(L)->jit)->off ||
-      luaJ_tr_compile(L, ci, r, NULL, 0) == NULL) {
+      costof(2, luaJ_tr_compile(L, ci, r, NULL, 0)) == NULL) {
     luaJ_t2_stats(G(L)->jit)->nrejected++;
     luaJ_t2_unprobe(r);
     return NULL;
@@ -206,5 +206,35 @@ void luaJ_t2_printstats (const JitT2Stats *t) {
           "entries %lu; deopts %lu; inlined: compiled %lu, entries %lu\n",
           t->ncand, t->ncompiled, t->nrejected, t->nentry, t->ndeopt, t->ninlcomp, t->ninlent);
 }
+
+
+#if defined(LUAJ_STATS)
+#include <time.h>
+
+static struct { unsigned long n, bytes, ns; } cost[3];  /* 0: not compiling */
+
+/* the time from now on is for tier 't'; what it was for before */
+int luaJ_costclock (int t) {
+  static int cur = 0;
+  static unsigned long last = 0;
+  struct timespec ts;
+  unsigned long now;
+  int old = cur;
+  clock_gettime(CLOCK_MONOTONIC, &ts);
+  now = (unsigned long)ts.tv_sec * 1000000000ul + (unsigned long)ts.tv_nsec;
+  cost[cur].ns += now - last;
+  last = now; cur = t;
+  return old;
+}
+
+void luaJ_costadd (int t, size_t n) {
+  cost[t].n++; cost[t].bytes += n;
+}
+
+void luaJ_costprint (void) {  /* pieces, bytes, ns of tier 1, then tier 2 */
+  fprintf(stderr, "[jit] cost: %lu %lu %lu %lu %lu %lu\n", cost[1].n,
+          cost[1].bytes, cost[1].ns, cost[2].n, cost[2].bytes, cost[2].ns);
+}
+#endif
 
 #endif

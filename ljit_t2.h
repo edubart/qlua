@@ -139,6 +139,21 @@ T2_FUNC void luaJ_t2_depsfree (void *deps);
 T2_FUNC JitT2Stats *luaJ_t2_stats (struct JitState *js);
 T2_FUNC void luaJ_t2_unprobe (JitT2Ref *r);
 T2_FUNC void **luaJ_t2_depsof (lua_State *L, Proto *p);
+
+/* -DLUAJ_STATS (bench/run.sh): what compiling costs, printed at exit.
+   costof: the value of 'e', its time counted for tier 't'; costadd: one
+   more piece of code, of 'n' bytes */
+#if defined(LUAJ_STATS)
+T2_FUNC int luaJ_costclock (int t);
+T2_FUNC void luaJ_costadd (int t, size_t n);
+T2_FUNC void luaJ_costprint (void);
+#define costof(t,e)	__extension__ ({ int o_ = luaJ_costclock(t);  \
+	__typeof__(e) r_ = (e); luaJ_costclock(o_); r_; })
+#define costadd(t,n)	luaJ_costadd(t, n)
+#else
+#define costof(t,e)	(e)
+#define costadd(t,n)	((void)0)
+#endif
 #endif
 
 #endif

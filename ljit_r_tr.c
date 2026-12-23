@@ -3648,6 +3648,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   }
   else {
     R->v->next = r->ver; r->ver = R->v; r->nver++; r->size += R->v->size;
+    costadd(2, R->v->size);
     luaJ_t2_stats(G(L)->jit)->ncompiled++;
     luaJ_t2_stats(G(L)->jit)->ninlcomp += (R->nctx > 1);
     to = R->xn > 0 ? code + R->items[R->xitem].off : R->at < 0 && g ? NULL : code;
@@ -3695,7 +3696,7 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
        g->off >= 0 ? loadtype(ci, g) :
        tagtype(g->fslot < g->nr ? s2v(ci->func.p + 1 + g->fslot)
                : clLvalue(s2v(ci->func.p))->upvals[g->fslot - g->nr]->v.p);
-  g->to = luaJ_tr_compile(L, ci, r, g, ty ? ty : TY_ANY);
+  g->to = costof(2, luaJ_tr_compile(L, ci, r, g, ty ? ty : TY_ANY));
   return g->to;
 }
 
