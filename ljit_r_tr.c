@@ -269,6 +269,7 @@ typedef struct TR {
   signed char *creg;              /* [ns] register of cur (EMIT) */
   Facts *facts;                   /* [ns] now */
   Layout layout[MAXFACTS]; int nlayout;
+  int isint;                      /* ('def') the slot has an integer's tag */
   Facts selff;                    /* of the function that this SELF gives */
   size_t ncells;                  /* size of the next three: 2 * nodes * ns */
   int *web;                       /* union-find */
@@ -1654,8 +1655,9 @@ static int ldslot (TR *R, int ty, int d, int slot) {
 
 /* define slot 'a' with type 'ty'; '*d' the register to compute it in */
 static int def (TR *R, int a, int ty, int *d) {
-  int r;
+  int r, c = R->cur[a];
   if (!killcopies(R, a)) return 0;
+  R->isint = (c | ST_REG) == (TY_INT | ST_REG) || luaJ_mutated("t2.store.tag");
   r = setreg(R, a, ty, 1);
   if (R->mode == M_MARK) R->wwt[webfind(R, WOUT(R, R->n, a))] += R->w;
   if (R->mode != M_EMIT) { *d = 0; return 1; }
@@ -1665,7 +1667,10 @@ static int def (TR *R, int a, int ty, int *d) {
 
 static int stdef (TR *R, int a, int ty, int d) {
   if (R->mode != M_EMIT) return 1;
-  return (R->cur[a] & ST_REG) || storeslot(R, ty, d, a);
+  if (R->cur[a] & ST_REG) return 1;
+  /* (a float gains nothing) */
+  return ty == TY_INT && R->isint
+         ? slotitem(R, stidx("t2_smi_%d", d), a) >= 0 : storeslot(R, ty, d, a);
 }
 
 static int iopnd (TR *R, const Opnd *o) {
