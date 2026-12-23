@@ -2645,7 +2645,7 @@ static int lowforloop (TR *R, int pc) {
   if (!killcopies(R, a + 2)) return 0;
   if (inr(R, h) && (AIN(R, h)[a] & W_NUM) && peek(R, a) == TY_INT &&
       peek(R, a + 2) == TY_INT) {  /* count and index in registers */
-    int di;
+    int di, cm, im;
     if (!flush1(R, a + 1)) return 0;
     if (TYPE(R->cur[a + 1]) != TY_INT) {
       if (R->mode == M_EMIT &&
@@ -2653,22 +2653,30 @@ static int lowforloop (TR *R, int pc) {
       R->cur[a + 1] = TY_INT;
     }
     if (!opreg(R, &c, a, a) || !opreg(R, &v, a + 2, a + 2)) return 0;
-    if (R->mode != M_EMIT ||
-        (outreg(R, a, TY_INT) >= 0 && outreg(R, a + 2, TY_INT) >= 0)) {
-      if (!def(R, a, TY_INT, &d) || !def(R, a + 2, TY_INT, &di)) return 0;
-      if (R->mode == M_EMIT && (!iload(R, d, &c) || !iload(R, di, &v))) return 0;
-      if (!branch(R, h, 0, &rb)) return 0;
-      if (R->mode == M_EMIT) {
-        it = slotitem(R, stidx("t2_forloop_%d_%d", d, di), a);
-        if (!exititem(R, it, newexit(R, EX_INTERP, h, 0, 0, 0))) return 0;
-        R->items[it].rb = (uint32_t)(a + 1) * sizeof(StackValue);
-        R->items[it].target = rb;
-        R->items[it].cont = ref(K_ITEM, it + 1);
-      }
-      return fall(R, pc + 1);
+    /* without registers for both the count stays in its slot, and maybe the
+       index */
+    im = R->mode == M_EMIT && outreg(R, a + 2, TY_INT) < 0;
+    cm = R->mode == M_EMIT && (im || outreg(R, a, TY_INT) < 0);
+    if (cm ? !flush1(R, a) || !killcopies(R, a) : !def(R, a, TY_INT, &d))
+      return 0;
+    if (cm) R->cur[a] = TY_INT;
+    if (im ? !flush1(R, a + 2) : !def(R, a + 2, TY_INT, &di)) return 0;
+    if (im) R->cur[a + 2] = TY_INT;
+    if (R->mode == M_EMIT &&
+        ((!cm && !iload(R, d, &c)) || (!im && !iload(R, di, &v)))) return 0;
+    if (!branch(R, h, 0, &rb)) return 0;
+    if (R->mode == M_EMIT) {
+      it = slotitem(R, im ? JIT_ST_t2_forloopm_m :
+                       cm ? stidx("t2_forloopm_%d", di) :
+                            stidx("t2_forloop_%d_%d", d, di), a);
+      if (!exititem(R, it, newexit(R, EX_INTERP, h, 0, 0, 0))) return 0;
+      R->items[it].rb = (uint32_t)(a + 1) * sizeof(StackValue);
+      R->items[it].target = rb;
+      R->items[it].cont = ref(K_ITEM, it + 1);
     }
+    return fall(R, pc + 1);
   }
-  return memop(R, pc);  /* (or no registers for them) */
+  return memop(R, pc);
 }
 
 /* (EMIT) the least ('m': MO_MIN) or the greatest of the 'n' operands 'o', all

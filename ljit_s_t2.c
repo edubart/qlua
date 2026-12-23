@@ -469,6 +469,24 @@ FORLOOP_C(FORLOOP_CX, 0, 1,2,3,4) FORLOOP_C(FORLOOP_CX, 1, 0,2,3,4)
 FORLOOP_C(FORLOOP_CX, 2, 0,1,3,4) FORLOOP_C(FORLOOP_CX, 3, 0,1,2,4)
 FORLOOP_C(FORLOOP_CX, 4, 0,1,2,3)
 
+/* the same with the count in its slot RA, and the index in Ix or (m) in its
+   slot, the one after the step */
+#define FORLOOPM(nm,X)  \
+T2_STENCIL(forloopm_##nm) {  \
+  lua_Unsigned n_ = l_castS2U(ivalue(JIT_vRA));  \
+  if (jit_unlikely(n_ == 0)) T2_NEXT();  \
+  JIT_vRA->value_.i = l_castU2S(n_ - 1u);  \
+  X = intop(+, X, ivalue(JIT_vRB));  \
+  if (jit_unlikely(JIT_ISNZ(ci->u.l.trap)) &&  \
+      !JIT_MUTATED("t2.form.poll")) {  \
+    if (jit_likely(L->hookmask == 0)) ci->u.l.trap = 0;  \
+    else T2_GOTO(X0);  \
+  }  \
+  T2_GOTO(TARGET); }
+#define FORLOOPM_D(x,d)	FORLOOPM(d, I(d))
+T2_ID(FORLOOPM_D, x)
+FORLOOPM(m, s2v(JIT_RB + 1)->value_.i)
+
 /* }====================================================== */
 
 
