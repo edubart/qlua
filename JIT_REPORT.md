@@ -216,6 +216,8 @@ LuaJIT with one of its own optimizations switched off, on the 40 programs: witho
 
 What stopped it is the register allocator: a variable has one register for the whole region or none, and there are five for integers. It is what also limits lu, fft, nbody and sha256 (spills and moves are 20 to 25% of their instructions). Measured (branch `study/alloc`): 4.6% of the instructions on the 40 exist because a value has no register. Colours per innermost loop would save at most 1.6%, live ranges split anywhere 1.8%, because in 60% of the loop turns there are too few integer registers whatever one does; one register less costs 2.7%. A larger item is not registers at all: 5.9% are loads, stores and checks around generic code inside regions.
 
+**The tool** that counts where cycles go, by instruction and cause, on the present engine: `bench/causes.sh` on branch `study/causes2` (a profiling build; its changes of the engine are not in `jit`).
+
 ### Rounds up to now
 
 - **Done** (2026-12-23): a write counts twice, not once, in the choice of the values that get registers. One line; sha256 -7.5% instructions and -6.4% cycles, the averages of all sets within 0.4%, no program over +2%. (Tried with the factor 3 instead of 2: matrixlib +13%, finch +9%.)
