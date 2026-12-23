@@ -25,19 +25,27 @@ K["library function in callees"] = function ()
     {grow = function () grow(math) end, own = function () math.floor = function (x) return x // 1 end end,
      back = {function () math.floor = function (x) return 1 end end, function () math.floor = floor end}}
 end
-K["library table"] = function ()             -- another one now and then, at one place
-  M1 = {f = floor, g = math.ceil, h = math.abs}
-  local M2 = M1
+K["library table"] = function ()             -- another one now and then, at a place of its own
+  P1 = {f = floor, g = math.ceil, x = 1}
+  local one, two = P1, P1
   return function (n)
-    local s, one, two = 0, M1, M2
+    local s = 0
     for i = 1, n do
-      if i % 20 == 7 then M1 = two end
-      s = s + M1.f(i + 0.5)
-      if i % 20 == 7 then M1 = one end
-      s = s + M1.g(i + 0.5) + M1.h(i) + M1.f(i + 0.25)
+      if i % 20 == 0 then P1 = two s = s + P1.f(i * 0.5) P1 = one end
+      s = s + P1.f(i * 0.5) + P1.g(i * 0.25)
     end
     return s end,
-    {odd = function () M2 = {f = floor, g = floor, h = floor} grow(M2) end}
+    {odd = function () two = {f = math.sqrt, g = math.sin, h = 3, y = 2} end}
+end
+K["library copy"] = function ()              -- one of the same size, in another order
+  local function lib (first)                 -- ("a1" and "c1" have one hash, modulo 2)
+    local t = {}
+    if first then t.a1 = floor t.c1 = math.ceil else t.c1 = math.ceil t.a1 = floor end
+    return t
+  end
+  L1 = lib(true)
+  return function (n) local s = 0 for i = 1, n do s = s + L1.a1(i + 0.5) + L1.c1(i + 0.25) end return s end,
+    {other = function () L1 = lib(false) end}
 end
 K["assert"] = function ()
   local real = assert

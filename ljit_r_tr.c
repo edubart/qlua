@@ -839,21 +839,25 @@ static const void *fieldkey (const Proto *p, Instruction i) {
 ** node in the code failed in an earlier version, either the table has another
 ** size by now, and the cache its new node (and the old one in its second way);
 ** or the field is nil at times: then no access to a field of this name has a
-** node, else each would cost a version.
+** node, else each would cost a version.  (Not so for a field of a global, as in
+** 'math.floor': there may be another library by now, and the last one counts)
 */
 static uint32_t bakedsite (TR *R, int pc) {
   Ctx *c = CT(R, pc);
   const uint32_t *nc = (const uint32_t *)(uintptr_t)
     luaJ_t1hole(R->L, c->p, pc - c->start, JIT_HOLE_NCACHE);
   uint32_t old = nc[GET_OPCODE(R->code[pc]) == OP_SETFIELD ? 1 : 3];
-  int k, ok = (old == 0 || old == nc[0]);
+  int k, ok = (old == 0 || old == nc[0]) ||
+              (GET_OPCODE(R->code[pc]) == OP_GETFIELD && pc > c->start &&
+               GET_OPCODE(R->code[pc - 1]) == OP_GETTABUP &&
+               !luaJ_mutated("t2.lib.newer"));
   if (findfb(R, pc, GETARG_A(R->code[pc]), 3) != NULL) return 0;
   for (k = 0; k < R->v->nfb; k++) {
     const TRFb *f = &R->v->fb[k];
     if (f->nc == nc[0] && f->key == fieldkey(c->p, R->code[pc]) &&
         (f->ty == TY_ANY || f->ty >= FB_RUNS)) return 0;
-    if (f->nc != 0 && (f->nc == old || ((lu_byte)f->nc == (lu_byte)old &&
-        (lu_byte)old != (lu_byte)nc[0])) && !luaJ_mutated("t2.node.moved")) ok = 1;
+    if (f->nc != 0 && (lu_byte)f->nc == (lu_byte)old &&
+        (lu_byte)old != (lu_byte)nc[0] && !luaJ_mutated("t2.node.moved")) ok = 1;
   }
   return ok ? nc[0] : 0;
 }
@@ -4089,9 +4093,10 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   /* is it where the region is entered from now on?  A load that gave another
      type may do so again.  The type of a slot is a matter of this entry: the
      new version is one more choice, entered where its check fails, unless
-     most entries end in it (and there were some) */
+     most entries end in it (and there were some).  Never that of a library, which
+     may be another one just now: from tier 1 its other functions learn nothing */
   first = (g == NULL || g->at < 0 || g->off >= 0 || luaJ_mutated("t2.ver.first") ||
-           (g->nc2 == 0 &&  /* (a library: others do not learn from it) */
+           ((g->nc2 == 0 || luaJ_mutated("t2.lib.first")) &&
             4 * (uint64_t)g->n > 3 * (uint64_t)(r->nentry - g->n0) + 16));
   R->at = (first || luaJ_mutated("t2.ver.entry")) ? -1 : g->at;
   R->h = r->head; R->e = r->end;

@@ -60,8 +60,9 @@ t2.method.slot only the self-check sees it (case t2_mm_chain with -DLUAJ_T2CHECK
 t2.upv.store only the self-check sees it (cases tr_upval_join, tr_setupval_spill with -DLUAJ_T2CHECK)
 "
 # Decision mutants: points whose mutant changes what the JIT decides, not
-# how a program behaves; caught when decide.sh's pinned decisions change.
-DECIDE="t2.lib.node2 t2.lib.fuse t2.ver.entry t2.ver.cap t2.ver.first t2.ver.num t2.ver.any t2.ver.pay t2.room.link t2.room.head t2.peek.type t2.fb.nohoist t2.meet.type t2.edge.fact t2.work t2.cold.runs t2.field.leave t2.key.leave t2.node.moved"
+# how a program behaves; caught when decide.sh's pinned decisions change, or a
+# loop does not come back to its regions (recover.sh).
+DECIDE="t2.lib.newer t2.lib.first t2.lib.node2 t2.lib.fuse t2.ver.entry t2.ver.cap t2.ver.first t2.ver.num t2.ver.any t2.ver.pay t2.room.link t2.room.head t2.peek.type t2.fb.nohoist t2.meet.type t2.edge.fact t2.work t2.cold.runs t2.field.leave t2.key.leave t2.node.moved"
 T0=$(date +%s%N)
 case ${CC:-gcc} in   # (as in check.sh, which exports it and builds the second)
   gcc) STOCK=${STOCK:-$SRC/bench/.build/lua-stock} ;;
@@ -182,10 +183,14 @@ testes1() {    # MUT MODE FILE: an upstream file must pass
     echo "testes $3 [$2]"; return 0; fi
   rm -f "$W/res/testes-$1-$3.$2"; return 1
 }
-decideset() {  # MUT: a decision mutant (DECIDE), or none, against decide.sh's pins
+decideset() {  # MUT: a decision mutant (DECIDE), or none, against the pins of decide.sh
+               # and what recover.sh expects
   [ -z "$1" ] || [[ " $DECIDE " = *" $1 "* ]] || return 1
-  LUA_JIT_MUTATE="$1" timeout -k 2 120 "$HERE/decide.sh" --lua "$MB/lua" > /dev/null 2>&1 && return 1
-  echo "decide [thr0]"
+  if ! LUA_JIT_MUTATE="$1" timeout -k 2 120 "$HERE/decide.sh" --lua "$MB/lua" > /dev/null 2>&1; then
+    echo "decide [thr0]"
+  elif ! LUA_JIT_MUTATE="$1" timeout -k 2 120 "$HERE/recover.sh" --lua "$MB/lua" > /dev/null 2>&1; then
+    echo "decide [recover]"
+  else return 1; fi
 }
 last1() {      # MUT CHECK...: one check, as printed by the functions above
   local k=$2 a=${3:-} b=${*: -1}; b=${b//[][]/}
