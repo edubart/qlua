@@ -86,6 +86,8 @@ line prints its rerun command.
 
   The fact generator (`fuzzgen_fact.lua`) calls the same methods of the same objects several times in an iteration, with stores between them that change what an `__index` function gives.
 
+  The glob generator (`fuzzgen_glob.lua`) changes what globals, C functions and `assert` give between two uses in a hot loop: by any name of the table, by `_ENV`, by the debug library, in callees with an `_ENV` of their own.  It is not part of check.sh.
+
   The mix generator (`fuzzgen_mix.lua`) takes the programs of gc, coro and hook by turns and makes their classes `__index` functions, so that these meet collections, yields, errors and hooks.
 
   The reg generator (`fuzzgen_reg.lua`) aims at the region compiler: functions called 150 times (enough for tier 1 and then tier 2, so whole bodies become regions; those of t2 run 40 times and do not at the default threshold), nests three deep with `break` and `goto`, runs of plain arithmetic (the cost rule `TR_MINGAIN` rejects a loop with too little of it), copies pending over the branches of `and`/`or` arguments, upvalue moves, inlined leaves with one, two or no results, methods, small library functions, helpers that change object layouts, metatables, upvalues, locals (debug.setlocal) and globals.
