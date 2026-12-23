@@ -39,6 +39,7 @@ typedef struct CkSt {
   int w, nf, base, room, ex, dead;
   int skip;  /* the inlined '__index' function does not run: method known */
   int t1call;  /* this CALL ran in a stencil of tier 1 */
+  int mix;  /* math.min or max of numbers of two types: in memory */
   int top;  /* the slot of L->top after a builtin that was open, or 0 */
   Fact f[512];
 } CkSt;
@@ -371,7 +372,7 @@ static int ckbuiltin (Ck *K, CkSt *S) {
     for (s = 0; s < c - 1; s++) A[s] = s < n ? B[s] : V_NIL;
     return m;
   }
-  ty = vtype(S, x);
+  ty = S->mix ? TY_NUM : vtype(S, x);  /* (what is learned later is no matter) */
   if (m == MO_MIN || m == MO_MAX) {
     for (s = 1; s < n; s++) x = minmaxval(m, ty, x, B[s]);
   }
@@ -869,6 +870,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("tr_mixm")) {
     ck(ra == a && builtin(R, K->pc, 0) == (nm[7] == 'i' ? MO_MIN : MO_MAX),
        "another function", ra);
+    S->mix = 1; ckbuiltin(K, S);
     ck(S->mem[a + 1] == B[a + 1] && S->mem[a + 2] == B[a + 2], "operand", a);
     S->mem[a] = S->L[1][a];
     if (a + 3 < R->nr) S->mem[a + 3] = S->L[1][a + 3];

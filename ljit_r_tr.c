@@ -4215,7 +4215,7 @@ static void trycall (TR *R, int pc, int depth) {
     return;
   }
   if (GETARG_B(i) == 0 || (GETARG_C(i) != 1 && GETARG_C(i) != 2) ||
-      (R->open[pc] && !luaJ_mutated("t2.open.inline")) || findfb(R, pc, a, 0) != NULL) return;
+      findfb(R, pc, a, 0) != NULL) return;
   v = specval(R, pc, a, 0, &ty);
   if (v != NULL && ttisLclosure(v))
     inlinefn(R, pc, depth, clLvalue(v), a + 1, 0);

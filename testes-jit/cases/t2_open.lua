@@ -112,8 +112,9 @@ for _, late in ipairs{39, 60} do
 end
 
 -- known by its name only, then found in an '__index' function that is inlined: a
--- Lua function, which is not inlined for one result
-for k, other in ipairs{three, none, id, function (x) return x, 1000 end} do
+-- Lua function, inlined if it has one result; the result goes to a call, a
+-- constructor and a return
+for k, other in ipairs{three, none, id, function (x) return x, 1000 end, function (x, y) return x * y end} do
   local G = {max = other, sin = other}
   local lib = setmetatable({}, {__index = function (t, k) return G[k] end})
   local function leaf (x) local l = lib; return max(1, l.max(x, 2)) end
@@ -123,6 +124,13 @@ for k, other in ipairs{three, none, id, function (x) return x, 1000 end} do
     return c, d
   end
   case("by name " .. k, function () return show(pcall(loop, 60)) end)
+  local function both (x) local l = lib; return x, l.max(x, 2) end
+  local function loop2 (n)
+    local c, d = 0, 0
+    for i = 1, n do local l = lib; c = c + #{i, l.max(i, 2)}; d = d + i + c - (c & 3) + select("#", both(i)) end
+    return c, d
+  end
+  case("by name, others " .. k, function () return show(pcall(loop2, 60)) end)
 end
 
 local function second (a, b) return b end
@@ -141,6 +149,27 @@ for k, other in ipairs{three, none, id, function () return 5, 1000 end} do
         else
           c = c + max(1, G.mx(x, i)); d = d + c
           c = c + (second(1, G.mx(x, i)) or 7)
+        end
+      end
+      return c, d
+    end
+    return show(pcall(loop, 60, G))
+  end)
+end
+-- (three operands: of two types there is no code for them)
+for k, other in ipairs{three, none, id, function () return 5, 1000 end} do
+  for i = 1, 200 do other(i, i) end   -- (compiled: its return leads back to the region)
+  case("branches of three " .. k, function ()
+    local G = {mx = math.max}
+    local function loop (n, G)
+      local c, d = 0, 0
+      for i = 1, n do
+        if i == 50 then G.mx = other end
+        local x = i * 0.5
+        if i % 4 == 0 then x = i; d = d + x
+        else
+          c = c + max(1, G.mx(x, i, 7)); d = d + c
+          c = c + (second(1, G.mx(x, i, 7)) or 7)
         end
       end
       return c, d
