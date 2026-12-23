@@ -176,6 +176,7 @@ Not done: direct tests of the allocator at the borders of its size classes.
 | not storing registers whose slot no code reads again | cycles -1.1% on the 40, -1.2% on bench/programs, -1.0% on unseen2 (instructions -1.1, -1.1, -2.0%), but short runs +1.6 to 2.3%, sha256 +5%, minivm +7%; about 240 lines. Branch `land/numeric4`. Objects have to be stored all the same, or they are collected earlier than in stock; that is what minivm pays |
 | native recursion, call inlining for one program each | removed: helped fib and spectralnorm only |
 | edits to Lua's string library | about 4% on two programs; too far from upstream |
+| inlining functions that set an upvalue | instructions -0.6% on the 40 numeric programs, -0.2% on bench/programs, -2.4% on unseen2, but cycles -0.1, -0.1 and -1.0%, short runs +2 to 3%, synth_tune +7.5% cycles with 5.6% fewer instructions: its region grows from 20 to 94 KB. Prototype of 64 lines, branch `study/setupval`. To try again only with a limit on the size of a region after its paths are split |
 | a pattern matcher of our own for `find`, `match`, `gmatch`, `gsub` | cycles of everyday programs -12%, some halved; left out by the owner's decision (2026-12-23): Lua's own code is to be used. Without any change of `lstrlib.c` it takes 550 lines. `make pgo` gets part of the gain from Lua's own matcher |
 | operators on objects without a C call | not tried: up to 12-17% on raytrace, high risk |
 
