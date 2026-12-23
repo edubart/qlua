@@ -7,6 +7,7 @@
 #   --stock [BIN]: the reference run uses stock Lua (default
 #    bench/.build/lua-stock) and the modes default to off,def,thr0,exit,
 #    so runtime changes that affect every mode of LUA are caught too
+#   --strip: the programs run without debug information (strip.lua), in both
 #   --mode none: only the reference runs (stability check of a generator)
 # Each seed: generate (reference binary), run the reference under
 # 'timeout 5' and each mode under 'timeout 15' (a seed near the limit must
@@ -36,6 +37,7 @@ NST=40
 GEN=fuzzgen.lua
 GENARG=
 TMO=5
+STRIP=
 OUTDIR=
 . "$HERE/pool.sh"
 REFRUNS=${FUZZ_REFRUNS:-3}
@@ -48,6 +50,7 @@ while [ $# -gt 0 ]; do
     --lua) LUA=$(realpath "$2"); shift ;;
     --stock) if [ $# -gt 1 ] && [ -x "$2" ] && [ ! -d "$2" ]; then REF=$(realpath "$2"); shift; else REF=$STOCKDEF; fi ;;
     --mode|-m) MODES=${2//,/ }; shift ;;
+    --strip) STRIP=$HERE/strip.lua ;;
     -h|--help) sed -n 2,20p "$0"; exit 0 ;;
     *) echo "fuzz: unknown option $1" >&2; exit 2 ;;
   esac
@@ -77,7 +80,7 @@ seed1() {      # seed -> prints one result line
   run() { local t=$TMO; [ "$1" = ref ] || t=$((3 * TMO))      # run MODE BIN [TAG]
           (ulimit -S -s 1100; : | env -i PATH="$PATH" $(modeenv "$1") \
             timeout -k 1 "$t" \
-            bash -c 'exec -a lua "$0" "$1"' "$2" "$p" \
+            bash -c 'exec -a lua "$0" "$@"' "$2" $STRIP "$p" \
             > "$OUT/p$s.${3:-$1}" 2>&1; echo "exit=$?" >> "$OUT/p$s.${3:-$1}")
           # (what a slot without a name holds is not promised: JIT_REPORT.md)
           sed -i -E 's/\(temporary\)=("[^"]*"|[^ ,]*)//g' "$OUT/p$s.${3:-$1}"; }
@@ -120,7 +123,7 @@ seed1() {      # seed -> prints one result line
   fi
   rm -f "$OUT"/p$s.*; echo "OK $s$inl"
 }
-export -f seed1 modeenv; export LUA REF MODES NST TMO OUT HERE GEN GENARG REFRUNS RECHECK
+export -f seed1 modeenv; export LUA REF MODES NST TMO OUT HERE GEN GENARG STRIP REFRUNS RECHECK
 T0=$(date +%s%N)
 seq -f 'seed1 %.0f' "$A" "$B" | runjobs > "$OUT/results"
 sort -k2 -n "$OUT/results" | grep -v '^OK' | while read -r st s m; do

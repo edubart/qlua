@@ -3,6 +3,7 @@
 -- call site has no builtin's name, so tier 1 makes the real call; a region
 -- recognizes the three functions by the value it finds there.  Results (type, -0.0, NaN, range), errors and
 -- callee switches must match stock.
+-- needs names: else the message has the first name found in a table
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 local mi, ma = math.mininteger, math.maxinteger
 local vals = {0, -0.0, 1, -1, 2.5, -2.5, 0.5, -0.5, 1e300, -1e300, 0/0,

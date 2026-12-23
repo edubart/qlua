@@ -108,7 +108,12 @@ fuzz() {       # GEN SEEDS [MODES]: fuzz.sh against stock with the release binar
   local g=() m=()
   [ "$1" != general ] && g=(--gen "$1")
   [ -n "${3:-}" ] && m=(--mode "$3")
-  "$HERE/fuzz.sh" "${g[@]}" --seeds "$2" --lua "$HERE/.build/check/lua" --stock "$STOCK" "${m[@]}"
+  "$HERE/fuzz.sh" "${g[@]}" --seeds "$2" --lua "$HERE/.build/check/lua" --stock "$STOCK" "${m[@]}" "${@:4}"
+}
+strip() {      # SEEDS MODES GEN...: the same without debug information
+  local g rc=0
+  for g in "${@:3}"; do fuzz "$g" "$1" "$2" --strip --out "$HERE/.build/fuzz-strip-$g" || rc=1; done
+  return $rc
 }
 
 corohost() {   # SEEDS: the programs of fuzzgen_coro.lua in a host (corohost.c), whose
@@ -122,7 +127,7 @@ corohost() {   # SEEDS: the programs of fuzzgen_coro.lua in a host (corohost.c),
 BASE=${FUZZ_BASE:-$((RANDOM * 32768 + RANDOM + 100000))}
 from() { echo "$BASE..$((BASE + $1 - 1))"; }  # N: that many seeds, --full
 
-export -f corohost rpalloc asynchook dump1 dumpcheck fuzz runjobs
+export -f corohost rpalloc asynchook dump1 dumpcheck fuzz strip runjobs
 export SRC HERE REL STOCK CPUS NCPU
 
 # the builds; if one fails, the gate step reports it
@@ -190,6 +195,8 @@ else
     step fuzz-live fuzz live $(from 1000) def,thr0,exit,r1
     step fuzz-open fuzz open $(from 1000)
     step fuzz-dead fuzz dead $(from 1000)
+    step fuzz-temps fuzz temps $(from 1000) def,thr0,exit,r0,r1
+    step strip strip $(from 1000) thr0,exit,r1 t2 temps reg slot live open mix
     step mutate "$HERE/mutate.sh"
   elif [ $LIGHT = 0 ]; then
     for g in general t2 call table items arr alias gc hook open; do step "fuzz-$g" fuzz "$g" 1..500; done
@@ -211,6 +218,9 @@ else
     step fuzz-zero fuzz zero 1..400
     step fuzz-live fuzz live 1..300
     step fuzz-dead fuzz dead 1..200
+    step fuzz-temps fuzz temps 1..500 def,thr0,exit,r0,r1
+    step strip strip 1..150 thr0,r1 t2 temps reg slot live open mix
+    step strip-cases "$HERE/run.sh" --strip --stock "$STOCK" --mode thr0 --lua "$HERE/.build/check/lua" --out "$HERE/.build/strip-cases" "$HERE/cases"
   fi
 fi
 wait
