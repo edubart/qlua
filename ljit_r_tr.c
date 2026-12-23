@@ -2002,7 +2002,7 @@ static int def (TR *R, int a, int ty, int *d) {
   if (!killcopies(R, a)) return 0;
   R->isint = (c | ST_REG) == (TY_INT | ST_REG) || luaJ_mutated("t2.store.tag");
   r = setreg(R, a, ty, 1);
-  if (R->mode == M_MARK) R->wwt[webfind(R, WOUT(R, R->n, a))] += R->w;
+  if (R->mode == M_MARK) R->wwt[webfind(R, WOUT(R, R->n, a))] += 2 * R->w;
   if (R->mode != M_EMIT) { *d = 0; return 1; }
   *d = (r >= 0) ? r : scr(R, ty);
   return *d >= 0;
