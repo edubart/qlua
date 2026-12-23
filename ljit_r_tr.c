@@ -104,9 +104,11 @@ typedef int State;
 #define FB_NOHOIST	5	/* do not load the slot on edges into pc */
 /* (6: the check of 'items' failed: 'hoist' 2) */
 #define FB_RUNS		7	/* what the region left out at pc does run */
+/* (8: the node in the code at pc is not the key's: 'hoist' 4) */
 typedef struct TRFb {
   const Proto *p;      /* (only compared) */
-  const void *field;   /* (as well) see 'fieldleft', or NULL */
+  const void *key;     /* (as well) of the field, if 'nc' */
+  uint32_t nc;         /* the node in the code there (an inline cache), or 0 */
   int pc; short slot; short ty;
 } TRFb;
 
@@ -129,6 +131,7 @@ typedef struct TRGuard {
   int off;             /* of a load that missed: its frame in the region's,
                           else -1 */
   int at;              /* where the region goes on, or -1: in inlined code */
+  uint32_t nc;         /* see TRFb */
   int tried;
   uint32_t n, n0;      /* failures; entries of the region at the first one */
 } TRGuard;
@@ -754,15 +757,34 @@ static int never (TR *R, int pc) {
   return c->warm;
 }
 
-/* the node the site's inline cache names, when it has seen one layout only:
-   immediates for the b* stencils ('way2': index of its second way) */
-static uint32_t bakedsite (TR *R, int pc, int way2) {
+/* the key of a GETTABUP, SELF, GETFIELD or SETFIELD of 'p' */
+static const void *fieldkey (const Proto *p, Instruction i) {
+  return gcvalue(&p->k[GET_OPCODE(i) == OP_SETFIELD ? GETARG_B(i) : GETARG_C(i)]);
+}
+
+/*
+** The node the site's inline cache names, when it has seen one layout only:
+** immediates for the b* stencils; or 0: it gets the code of tier 1.  When the
+** node in the code failed in an earlier version, either the table has another
+** size by now, and the cache its new node (and the old one in its second way);
+** or the field is nil at times: then no access to a field of this name has a
+** node, else each would cost a version.
+*/
+static uint32_t bakedsite (TR *R, int pc) {
   Ctx *c = CT(R, pc);
-  const uint32_t *nc;
-  nc = (const uint32_t *)(uintptr_t)luaJ_t1hole(R->L, c->p, pc - c->start,
-                                               JIT_HOLE_NCACHE);
-  if (nc[way2] != 0 && nc[way2] != nc[0]) return 0;
-  return nc[0];
+  const uint32_t *nc = (const uint32_t *)(uintptr_t)
+    luaJ_t1hole(R->L, c->p, pc - c->start, JIT_HOLE_NCACHE);
+  uint32_t old = nc[GET_OPCODE(R->code[pc]) == OP_SETFIELD ? 1 : 3];
+  int k, ok = (old == 0 || old == nc[0]);
+  if (findfb(R, pc, GETARG_A(R->code[pc]), 3) != NULL) return 0;
+  for (k = 0; k < R->v->nfb; k++) {
+    const TRFb *f = &R->v->fb[k];
+    if (f->nc == nc[0] && f->key == fieldkey(c->p, R->code[pc]) &&
+        (f->ty == TY_ANY || f->ty >= FB_RUNS)) return 0;
+    if (f->nc != 0 && (lu_byte)f->nc == (lu_byte)old &&
+        (lu_byte)old != (lu_byte)nc[0] && !luaJ_mutated("t2.node.moved")) ok = 1;
+  }
+  return ok ? nc[0] : 0;
 }
 
 /* the kind of code for the instruction at 'pc', its operands having the
@@ -799,7 +821,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     case OP_SETUPVAL: return R->ctxof[pc] ? P_TM : P_SETUPV;
     case OP_FORLOOP: return P_FORLOOP;
     case OP_GETTABUP:
-      return (!R->ctxof[pc] || bakedsite(R, pc, 3)) ? P_GETGLOB : P_TM;
+      return (!R->ctxof[pc] || bakedsite(R, pc)) ? P_GETGLOB : P_TM;
     case OP_CALL: {
       int m = builtin(R, pc);
       if (m == MO_NONE) return P_TM;
@@ -1918,6 +1940,15 @@ static Ref newslow (TR *R, int pc, int load) {
                  load ? GETARG_A(R->code[pc]) : 0, 0);
 }
 
+/* the exit of the instruction at 'pc' when the node in its code is not the
+   key's: when it fails again and again a version looks where the key is now
+   ('bakedsite', 'trymm'), and if that one fails too the next does without */
+static Ref leavenode (TR *R, int pc) {
+  int a = GETARG_A(R->code[pc]);
+  if (luaJ_mutated("t2.field.leave")) return newslow(R, pc, 0);
+  return newexit(R, EX_GUARD, pc, pc, a, findfb(R, pc, a, 4) != NULL ? 3 : 4);
+}
+
 /*
 ** The edges of an instruction that keeps tier 1's continuations (memory
 ** operations, bridges); 'it': its item, 'w': its slow path.
@@ -2403,7 +2434,7 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
   Ref w = (el < 0) ? newslow(R, pc, 1) : ref(K_NEXT, 0);
   int d, how = 0;
   if (pre == 'b' &&
-      !layoutchk(R, pc, GETARG_B(R->code[pc]), key[1] - '0', bakedsite(R, pc, 3),
+      !layoutchk(R, pc, GETARG_B(R->code[pc]), key[1] - '0', bakedsite(R, pc),
                  &KT(R, pc)[GETARG_C(R->code[pc])], ty, w,
                  ty == TY_FLT ? &how : NULL)) return 0;
   if (c != NULL && el < 0)
@@ -2418,7 +2449,7 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
     if (c != NULL) setkey(R, it, c, el);
     if (via7 && d != 7 && newitem(R, stidx("t2_fmov_%d_7", d)) < 0) return 0;
     if (pre == 'b')
-      bake(R, it, bakedsite(R, pc, 3), &KT(R, pc)[GETARG_C(R->code[pc])]);
+      bake(R, it, bakedsite(R, pc), &KT(R, pc)[GETARG_C(R->code[pc])]);
     if (!stdef(R, a, ty, d)) return 0;
   }
   return fall(R, pc + 1);
@@ -2588,7 +2619,7 @@ static int lowmm (TR *R, int pc) {
   s = srcof(R, b);
   if (R->mode == M_EMIT) {
     int it = slotitem(R, JIT_ST_tr_mmindex, f);
-    if (!exititem(R, it, newexit(R, EX_GUARD, pc, pc, a, 3))) return 0;
+    if (!exititem(R, it, leavenode(R, pc))) return 0;
     R->items[it].rb = (uint32_t)m * sizeof(StackValue);
     bake(R, it, c->mmnode & ~MM_NODE, key);
     R->items[it].pc0 = (uint64_t)(uintptr_t)c->p;
@@ -2636,28 +2667,12 @@ static int lowself (TR *R, int pc) {
   return fall(R, pc + 1);
 }
 
-/* the baked access to a field at 'pc' failed; when it does so again and again,
-   as with a field that is nil at times, it gets the code of tier 1 (as what
-   was left out: 'findfb' with 3), and so do all accesses to fields of this name:
-   else each costs a version */
-static Ref leavefield (TR *R, int pc) {
-  if (luaJ_mutated("t2.field.leave")) return newslow(R, pc, 0);
-  return newexit(R, EX_GUARD, pc, pc, GETARG_A(R->code[pc]), 3);
-}
-
-static int fieldleft (TR *R, const TValue *key) {
-  int i;
-  for (i = 0; i < R->v->nfb; i++)
-    if (R->v->fb[i].field == gcvalue(key)) return 1;
-  return 0;
-}
-
 static int lowgetfield (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), ty, t, it;
-  uint32_t nc = bakedsite(R, pc, 3);
+  uint32_t nc = bakedsite(R, pc);
   char ks[24];
-  if (nc == 0 || fieldleft(R, &KT(R, pc)[GETARG_C(i)])) return memop(R, pc);
+  if (nc == 0) return memop(R, pc);
   if (!tabopnd(R, GETARG_B(i), a, &t)) return 0;
   if (t < 0) return memop(R, pc);
   ty = desttype(R, pc, a);
@@ -2665,7 +2680,7 @@ static int lowgetfield (TR *R, int pc) {
   if (ty != 0) return typedload(R, pc, a, ty, 'b', ks, NULL, -1);
   if (!killcopies(R, a)) return 0;
   if (R->mode == M_EMIT) {
-    it = t1item(R, stidx("tm_bgetm_%d", t), pc, leavefield(R, pc));
+    it = t1item(R, stidx("tm_bgetm_%d", t), pc, leavenode(R, pc));
     if (it < 0) return 0;
     bake(R, it, nc, &KT(R, pc)[GETARG_C(i)]);
   }
@@ -2677,9 +2692,9 @@ static int lowsetfield (TR *R, int pc) {
   Instruction i = R->code[pc];
   int c = GETARG_C(i), t, st;
   Ref w;
-  uint32_t nc = bakedsite(R, pc, 1);
+  uint32_t nc = bakedsite(R, pc);
   Opnd v;
-  if (nc == 0 || fieldleft(R, &KT(R, pc)[GETARG_B(i)])) return memop(R, pc);
+  if (nc == 0) return memop(R, pc);
   if (!tabopnd(R, GETARG_A(i), -1, &t)) return 0;
   if (t < 0) return memop(R, pc);
   v.reg = -1; v.ty = 0;
@@ -2688,7 +2703,7 @@ static int lowsetfield (TR *R, int pc) {
   }
   else if (!flush1(R, c)) return 0;
   else if (TYPE(R->cur[srcof(R, c)]) == TY_FLT) v.ty = TY_FLT;
-  w = leavefield(R, pc);
+  w = leavenode(R, pc);
   if (v.ty != 0) {
     if (!layoutchk(R, pc, GETARG_A(i), t, nc, &KT(R, pc)[GETARG_B(i)], v.ty, w,
                    NULL))
@@ -2807,13 +2822,13 @@ static int lowgetglob (TR *R, int pc) {
   /* of an inlined callee: where its cache says, or tier 1 goes on */
   if (!killcopies(R, a) || (f = memof(R, f)) < 0) return 0;
   if (R->mode == M_EMIT) {
-    Ref w = newslow(R, pc, 0);
+    Ref w = leavenode(R, pc);
     it = slotitem(R, JIT_ST_tr_getglob, a);
     if (!exititem(R, it, w)) return 0;
     R->items[it].rb = (uint32_t)f * sizeof(StackValue);
     R->items[it].uvb = (uint32_t)(offsetof(LClosure, upvals) +
                                   (size_t)GETARG_B(i) * sizeof(UpVal *));
-    bake(R, it, bakedsite(R, pc, 3), &KT(R, pc)[GETARG_C(i)]);
+    bake(R, it, bakedsite(R, pc), &KT(R, pc)[GETARG_C(i)]);
   }
   R->cur[a] = 0;
   return foundglob(R, pc) && fall(R, pc + 1);
@@ -3317,6 +3332,7 @@ static int emitexit (TR *R, Exit *x) {
   }
   if (x->kind == EX_GUARD || x->kind == EX_LOAD) {
     Ctx *gc = CT(R, x->gpc);
+    int in = R->inl[x->gpc], op = GET_OPCODE(R->code[x->gpc]);
     TRGuard *g = (TRGuard *)calloc(1, sizeof(TRGuard));
     if (g == NULL) return fail(R, "out of memory");
     g->r = R->r; g->v = R->v; g->next = R->v->guards; R->v->guards = g;
@@ -3324,6 +3340,10 @@ static int emitexit (TR *R, Exit *x) {
     g->hoist = x->hoist; g->fslot = x->slot; g->nr = R->nr;
     g->off = (x->kind == EX_LOAD) ? gc->off : -1;
     g->at = (cx == 0) ? x->tpc : -1;
+    if (x->hoist < 3 && x->kind != EX_LOAD) ;
+    else if (in) g->nc = R->ctx[in].mmnode;
+    else if (op == OP_GETTABUP || op == OP_GETFIELD || op == OP_SETFIELD)
+      g->nc = bakedsite(R, x->gpc);
     if ((it = newitem(R, JIT_ST_tr_deopt)) < 0) return 0;
     R->items[it].pc1 = (uint64_t)(uintptr_t)g;
     R->items[it].target = ref(K_ITEM, R->nitems);
@@ -3775,8 +3795,10 @@ static void trycall (TR *R, int pc, int depth) {
 static void trymm (TR *R, int pc, int depth) {
   Instruction i = R->code[pc];
   const TValue *key = &KT(R, pc)[GETARG_C(i)], *v;
+  const TRFb *f = findfb(R, pc, GETARG_A(i), 4);
   Table *mt;
   size_t off;
+  uint32_t nc;
   int ty;
   if (findfb(R, pc, GETARG_A(i), 3) != NULL) return;
   v = specval(R, pc, GETARG_B(i), 0, &ty);
@@ -3786,10 +3808,11 @@ static void trymm (TR *R, int pc, int depth) {
   v = luaH_Hgetshortstr(mt, G(R->L)->tmname[TM_INDEX]);
   if (!ttisLclosure(v)) return;
   off = (size_t)((const char *)v - (const char *)mt->node);
-  if (off < (1u << 23))  /* (a node starts with its value) */
+  if (off >= (1u << 23)) return;  /* (a node starts with its value) */
+  nc = MM_NODE | (uint32_t)off << 8 | mt->lsizenode;
+  if (f == NULL || (f->nc != nc && !luaJ_mutated("t2.node.moved")))
     inlinefn(R, pc, depth, clLvalue(v),
-             CT(R, pc)->off + CT(R, pc)->p->maxstacksize + 1,
-             MM_NODE | (uint32_t)off << 8 | mt->lsizenode);
+             CT(R, pc)->off + CT(R, pc)->p->maxstacksize + 1, nc);
 }
 
 static void inlineat (TR *R, int pc, int depth) {
@@ -3826,7 +3849,6 @@ static TRVer *newver (const TRGuard *g, int ty) {
   int n = g ? g->v->nfb : 0;
   TRVer *v = (TRVer *)calloc(1, sizeof(TRVer) + (size_t)n * sizeof(TRFb));
   TRFb *f;
-  Instruction i;
   if (v == NULL || g == NULL) return v;
   memcpy(v->fb, g->v->fb, (size_t)n * sizeof(TRFb));
   v->nfb = n;
@@ -3844,10 +3866,8 @@ static TRVer *newver (const TRGuard *g, int ty) {
     if (f->ty == ty) { free(v); return NULL; }
     f->ty = (short)ty;
   }
-  i = g->p->code[g->pc];  /* (ANY: a load of a type gave none) */
-  if (f->ty == FB_RUNS || (f->ty == TY_ANY && f->slot == GETARG_A(i)))
-    f->field = GET_OPCODE(i) == OP_GETFIELD ? gcvalue(&g->p->k[GETARG_C(i)]) :
-               GET_OPCODE(i) == OP_SETFIELD ? gcvalue(&g->p->k[GETARG_B(i)]) : NULL;
+  f->nc = g->nc;
+  f->key = f->nc ? fieldkey(g->p, g->p->code[g->pc]) : NULL;
   return v;
 }
 
