@@ -44,7 +44,9 @@ STOCK_COMMIT=$(sed -n 's/^STOCK_COMMIT=//p' "$SRC/bench/build-engines.sh")
 
 # too slow under emulation (over 20 s)
 SKIPCASES="mem_code_reuse t2_audit_bits t2_audit_cmp t2_audit_ops"
-SKIPSUITE="late-tables|late-numbers"   # over a minute
+# half a minute to two each; by hand: DIFF_TIMEOUT=400 run.sh --lua .build/port-ARCH/bin/lua
+# --stock .build/port-ARCH/stock-bin/lua suite/lang/late-*.lua suite/lib/late.lua
+SKIPSUITE="late.*"
 # with the default threshold only (it compiles thousands of functions: a
 # minute, in the emulated 'memchr' of 'heapalloc')
 DEFFILES="constructs.lua"
@@ -245,5 +247,5 @@ wait $HS; [ "$(cat "$OUT/hookstate.thr0")" = $'bad\t0\tnil\tnil' ]; report hooks
 fi
 
 echo "port $ARCH: $([ $FAILS = 0 ] && echo ALL PASS || echo "$FAILS FAILED"), ${SECONDS}s;" \
-  "left out: cases $SKIPCASES ${SKIPSUITE//|/ }; default threshold: $DEFFILES${SKIPFILES:+; left out: files $SKIPFILES}"
+  "left out: cases $SKIPCASES ${SKIPSUITE%.*}; default threshold: $DEFFILES${SKIPFILES:+; left out: files $SKIPFILES}"
 [ $FAILS = 0 ]
