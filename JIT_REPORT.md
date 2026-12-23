@@ -169,6 +169,20 @@ Before that, ideas 1 to 4 of a study of 8 programs: 1 to 3 (float `%`, calls of 
 
 Further: values that are sometimes integer, sometimes float (cedar at most -22%), range checks for strided loops (fft at most -15%), closures of generic `for` inlined (array3d at most -20%).
 
+**Loops that do not come back.** `testes-jit/recover.sh` changes once what a compiled loop assumes. Most kinds recover: tables that grow, other types, other objects. These do not; the loop stays in tier 1 or leaves its region at every turn from then on. Instructions per turn before and long after:
+
+| what changes | before | after |
+|:---|---:|---:|
+| object with another `__index` function for a while, then the old one | 27 | 379 |
+| library function replaced for a while, called in inlined functions | 63 | 268 (191 before round 3) |
+| `assert` replaced for a while | 16 | 126 |
+| method of the class, or the object's class for a while | 53 | 137 to 151 |
+| global Lua function replaced, for good or for a while | 54 | 112 to 120 |
+| type of an upvalue of an inlined function | 36 | 128 |
+| global number that is a string for a while | 45 | 64 |
+
+The cause is the same in all but the upvalue: the version for the new thing becomes the entry of the region, and versions only get less typed, so what is known to fail is not tried again. Milder, in regions but slower: a field's object of another layout for a while (17 to 56), an upvalue's type for a while (14 to 37).
+
 - **Done** (2026-12-23, round 3 part A, 113 lines and 17 in the self-check): a C function of a global table, `math.floor`, is looked up once per path (`fuselib`), and the region compiler keeps its guesses. Cycles: the 40 -2.6% (patrol_path -11, asteroid_ephemeris -12, calendar -16), numeric -1.4%, other -0.4%, short runs -4% and -3%.
 - **Done** (2026-12-22, ideas 1 to 3 of the study): compares of a float with an integer, arithmetic with constants, `math.min`, `max` and `ceil`, and bit operations with a float operand, all in registers. Cycles: all 64 programs -1.4%, sealed -1.2%, validation -1.1%, fresh -1.5%; lcs -15%, montecarlo -13%, mandelbrot -12%, base64 -6%, imagefilter -6%; the 58 small loops -14%.
 - **Done** (2026-12-22, ideas 4, 7 and 8 together, 664 lines): metamethods without C, `__index` functions inlined, methods as facts, exits at code that never ran. Cycles: matrixlib -85% (0.04 to 0.28 of LuaJIT), towers -18%, raytrace -5%, minivm -5%, sealed cloth -8%; validation -1.5%, sealed and fresh 0. Knowing the method after the first call is worth a factor of 2 on matrixlib and a third on loops with several calls on one object. Three independent reviews: the first two found a wrong result each, both from looking up the source of a copy before other slots were killed; `copyslot` is now the only place that makes copies.
