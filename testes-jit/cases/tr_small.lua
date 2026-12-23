@@ -52,3 +52,22 @@ for k, new in ipairs{math.abs, function (x) return x, x, x end, function () end,
   for _ = 1, 3 do f(20, 0) end
   show(k, f(20, 0)); show(k, pcall(f, 20, 11, new)); show(k, xpcall(f, debug.traceback, 9, 3, new))
 end
+
+-- '==' of objects whose class gets an '__eq', loses it and gets it again
+for _, how in ipairs{"C.__eq = yes", "C[k] = yes", "rawset(C, k, yes)", "getmetatable(a).__eq = yes", "setmetatable(a, D)"} do
+ for _, back in ipairs{"C.__eq = nil", "rawset(C, k, nil)"} do
+  local C, D = {}, {__eq = function () return true end}
+  local f = load([[local C, D, k, yes = ...
+   return function (a, b, at) local n = 0
+    for q = 1, 80 do
+      if a == b then n = n + 1 end
+      if q == at then ]] .. how .. [[ end
+      if a == b then n = n + 1 end
+      if q == at + 9 then ]] .. back .. [[; setmetatable(a, C) end
+      if a ~= b then n = n + 1000 end
+    end
+    return n end]], "=e")(C, D, "__eq", function () return true end)
+  local r = {}
+  for n = 1, 40 do local a, b = setmetatable({}, C), setmetatable({}, C); r[#r + 1] = f(a, b, n % 4 == 0 and n or 200); C.__eq = nil end
+  print(how, back, table.concat(r, " "))
+ end end
