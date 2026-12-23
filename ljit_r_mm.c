@@ -42,15 +42,13 @@
 
 #include "ljit_emit.h"
 
-#define PN	__attribute__((preserve_none))
-
 /* a continuation in compiled code (stencil signature, see ljit_stencil.h) */
-typedef PN uintptr_t (*JitCont) (lua_State *L, CallInfo *ci, StkId base);
+typedef JIT_PN uintptr_t (*JitCont) (lua_State *L, CallInfo *ci, StkId base);
 #define GOTO(k,ci)  \
   { __attribute__((musttail)) return ((JitCont)(k))(L, ci, ci->func.p + 1); }
 
-LUAJ_HELPER PN uintptr_t luaJ_h_mmslow (lua_State *L, CallInfo *ci,
-                                        StkId base, void *cont);
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmslow (lua_State *L, CallInfo *ci,
+                                            StkId base, void *cont);
 
 /* guard 'c' unless mutation point 't1.mm.<p>' drops it */
 #define ok(p,c)		((c) || luaJ_mutated("t1.mm." p))
