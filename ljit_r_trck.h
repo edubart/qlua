@@ -974,7 +974,8 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
         if (r->kind == K_EXIT) {
           Exit *x = &R->exits[r->v];
           D.ex = x->tpc;
-          if (!D.w && (x->tpc != K->pc || (x->hoist & 3) == 1)) D.w = 1;
+          if (!D.w && (x->tpc != K->pc || (x->hoist & 3) == 1 ||
+                       !strcmp(nm, "t2_poll"))) D.w = 1;  /* (an empty body) */
         }
         ckwalk(K, &D, d);
       }

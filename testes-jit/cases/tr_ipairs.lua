@@ -139,3 +139,10 @@ return function (t, at, to) local s = 0
 for _, to in ipairs{4, 4.0, "4", 4.5, "x", -1, math.maxinteger, math.mininteger} do
   show(pcall(warm(IDX, {1, 2, 3, 4, 5, 6}, 0), {1, 2, 3, 4, 5, 6}, 2, to))
 end
+
+-- a body without an instruction (the loop's poll leaves for the TFORCALL)
+local EMPTY = [[
+return function (t) local x = 0
+  for q = 1, 3 do for i, v in ipairs(t) do end; for i in ipairs(t) do end; x = x + q end
+  return x end]]
+show(warm(EMPTY, {1, 2, 3})({4, 5, 6, 7})); show(pcall(warm(EMPTY, {1, 2, 3}), nil))

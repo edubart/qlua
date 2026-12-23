@@ -91,7 +91,7 @@ local function event(T, I)
     T .. "[" .. I .. "] = nil", "table.remove(" .. T .. ")", "table.insert(" .. T .. ", " .. T .. "[1])", "table.remove(" .. T .. ", 1)",
     T .. " = arr(" .. R(7) .. ", 4)", T .. "[" .. I .. " + 1] = " .. pick{"1.5", "2", "'x'", "{x = 1}", "true"},
     "for q = #" .. T .. ", " .. I .. ", -1 do " .. T .. "[q] = nil end",
-    "do local u = " .. T .. "; for q = 1, 12 do u['k' .. q] = q end end",
+    "do local u = " .. T .. "; for q = 1, 12 do u[q + 0.5] = q end end",  -- (not strings: the order of 'next')
     "setmetatable(" .. T .. ", {__index = function(t, i) if type(i) == 'number' and i < 9 then return " .. pick{"i", "i * 0.5", "nil"} .. " end end})",
     "setmetatable(" .. T .. ", {__index = {10, 20, 30, 40, 50, 60, 70}})", "setmetatable(" .. T .. ", nil)",
     "setmetatable(" .. T .. ", {__index = function(t, i) if type(i) == 'number' then error('idx' .. i) end end})", "setmetatable(" .. T .. ", {})",
@@ -115,7 +115,7 @@ local function loop(ind, T, k)
   else w(ind .. "for " .. I .. (two and ", " .. V or "") .. " in " .. ip .. "(" .. T .. ") do") end
   local item = two and V or T .. "[" .. I .. "]"
   if not two then k = 7 end
-  for _ = 1, R(3) do
+  for _ = 1, chance(12) and 0 or R(3) do
     local r = R(12)
     if r <= 4 then w(ind .. "  s = s " .. pick{"+", "-", "* 0.5 +"} .. " " .. use(item, k))
     elseif r == 5 then w(ind .. "  n = n + " .. I)
