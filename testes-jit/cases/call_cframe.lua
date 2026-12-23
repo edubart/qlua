@@ -1,6 +1,7 @@
 -- C functions called by compiled code without 'luaD_precall' (cframe and
 -- luaJ_h_callslow, ljit_r_call.c; points t1.cframe.*, t1.ccall.*).  CallInfo and
 -- stack: call_intr_stackci.lua; hooks set by signals: asynchook.lua
+-- needs names: without them stock itself prints different garbage
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 local function where (e) return (tostring(e):gsub("0x%x+", "PTR"):gsub("\n%s*", "|")) end
 

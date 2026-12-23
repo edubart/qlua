@@ -115,6 +115,8 @@ line prints its rerun command.
 
   The open generator (`fuzzgen_open.lua`) is about calls of builtins whose results are all taken (`f(x, g(y))`, `return g(y)`, `{g(y)}`) and float `%`: the builtin is reached by many ways, and replaced late by functions with any number of results, that yield, raise, set a hook or show the frames around them.  Every fifth seed dumps the dead slots too.
   The dead generator (`fuzzgen_dead.lua`) shows, from a hook set late, what such calls leave in dead slots.
+  The temps generator (`fuzzgen_temps.lua`) keeps temporaries alive over what ends a register: lists with `...` and calls, closures, `<close>`, metamethods that yield.
+  `--strip` (fuzz.sh, run.sh) runs the programs without debug information, on both sides: names of variables may hide a mistake in tier 2, and code from `string.dump(f, true)` or `luac -s` has none.  A case with a line `-- needs names` is left out, where stock itself prints something else each time.
 
   The mix generator (`fuzzgen_mix.lua`) takes the programs of gc, coro and hook by turns and makes their classes `__index` functions, so that these meet collections, yields, errors and hooks.
 
