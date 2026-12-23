@@ -307,6 +307,8 @@ typedef struct TR {
   int narr;                       /* NARR, or 0: no loop here can use them */
   short arrof[NARR];              /* a slot, or -1 */
   int *lend;                      /* of a loop's start: see 'loops' */
+  int *lhead;                     /* of it: where an iteration starts: the
+                                     same, or the TFORCALL of 'ipairs' */
   unsigned w;                     /* (MARK) weight of the current node */
   int *nodeof;                    /* [nb][TR_PCNODES] node or -1 */
   TNode *nodes; int nnodes, maxnodes;
@@ -1541,6 +1543,8 @@ static int knowsmore (TR *R, const State *s, int n) {
         ((A[k] & W_NUM) && x && y && x != y) ||
         (R->facts[k] & ~R->nodes[n].facts[k])) return 1;
   }
+  for (; k < R->ns; k++)  /* (library functions: 'lowlibfn') */
+    if (R->facts[k] & ~R->nodes[n].facts[k]) return 1;
   return 0;
 }
 
@@ -1548,9 +1552,9 @@ static int knowsmore (TR *R, const State *s, int n) {
 static int route (TR *R, int tpc, const State *s) {
   int *v = &R->nodeof[(tpc - R->h) * TR_PCNODES], h = R->loop[tpc];
   if (h >= 0 && h == R->loop[R->nodes[R->n].pc] &&
-      (tpc == h || R->nodes[R->n].steady)) {  /* (only its end jumps to 'h') */
+      (tpc == R->lhead[h] || R->nodes[R->n].steady)) {  /* (only its end jumps there) */
     if (v[1] < 0 && R->mode == M_ANALYZE &&
-        (tpc != h || v[0] < 0 || knowsmore(R, s, v[0])) &&
+        (tpc != R->lhead[h] || v[0] < 0 || knowsmore(R, s, v[0])) &&
         newnode(R, tpc, 1) >= 0) R->nodes[v[1]].steady = 1;
     if (v[1] >= 0) return v[1];
   }
@@ -2315,6 +2319,19 @@ static int foundmethod (TR *R, int pc);
 static int foundglob (TR *R, int pc);
 static int builtinroom (TR *R, int pc, Ref w);
 
+/* the string key 'k' (NULL: any key) of some table gets any value: only what
+   is known of globals with other names stays */
+static void keyset (TR *R, const void *k) {
+  Facts keep = 0;
+  int i;
+  for (i = 0; k != NULL && i < R->nlayout; i++) {
+    const Layout *y = &R->layout[i];
+    if ((y->ty == LY_LIB || y->ty == LY_GLOBAL) && y->key != k && y->key2 != k)
+      keep |= FACT(i);
+  }
+  for (i = 0; i < R->ns; i++) R->facts[i] &= keep;
+}
+
 /* a register-preserving copy of tier 1's code, or the bridge.  (An upvalue
    that is a slot of the running frame may be out of date: the bridge) */
 static int memop (TR *R, int pc) {
@@ -2333,7 +2350,7 @@ static int memop (TR *R, int pc) {
   Ref w = ref(K_NEXT, 0);
   if (st < 0) return bridge(R, pc);
   if (op >= OP_SETTABUP && op <= OP_SETFIELD && !luaJ_mutated("t2.fact.tmset"))
-    nofacts(R);
+    keyset(R, op == OP_SETFIELD ? gcvalue(&KT(R, pc)[GETARG_B(i)]) : NULL);
   wrslots(R, pc, &lo, &hi);
   if (top < R->nr && op != OP_FORLOOP && !luaJ_mutated("t2.rw.top")) {
     /* (the slot at the function's ci->top, which some stencils write
@@ -3000,7 +3017,7 @@ static int lowsetfield (TR *R, int pc) {
                    NULL))
       return 0;
   }
-  else if (!luaJ_mutated("t2.fact.set")) nofacts(R);
+  else if (!luaJ_mutated("t2.fact.set")) keyset(R, gcvalue(&KT(R, pc)[GETARG_B(i)]));
   if (R->mode == M_EMIT) {
     if (v.reg < 0 && v.ty == TY_FLT) {
       v.reg = 7;  /* from its slot */
@@ -4105,6 +4122,8 @@ static void loops (TR *R) {
                    (R->loop[q] >= 0 && R->loop[q] != t) ||
                    (R->inl[q] && R->ctx[R->inl[q]].loops);
         for (q = t; q <= pc && !inner; q++) R->loop[q] = t;
+        if (R->lhead[t] == 0 || GET_OPCODE(R->code[pc]) == OP_TFORCALL)
+          R->lhead[t] = (GET_OPCODE(R->code[pc]) == OP_TFORCALL) ? pc : t;
         R->ctx[c].loops = 1;
       }
     }
@@ -4465,6 +4484,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->plan = (unsigned char *)tmem(R, (size_t)R->maxvn);
   R->loop = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
   R->lend = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
+  R->lhead = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
   for (pc = 1; pc < NBUILTIN; pc++)
     R->fns[pc] = luaJ_libfn(builtins[pc].lib, builtins[pc].name);
   R->nctx = 1;
