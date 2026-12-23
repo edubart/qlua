@@ -4,7 +4,8 @@
 #                     per file x off/thr0/exit, stencil verifiers, allocator test,
 #                     asynchronous hooks (asynchook.c), dumped-code verifier,
 #                     the Lua tests against stock and in the ltests build
-#                     (run.sh), pinned JIT decisions (decide.sh), small
+#                     (run.sh), pinned JIT decisions (decide.sh), regions
+#                     after a change (recover.sh), small
 #                     fuzz batches of every generator against stock
 #   check.sh --full   adds the asan and hardstack builds, the Lua tests
 #                     under asan, the allocator test under asan+ubsan, large
@@ -138,6 +139,7 @@ else
   [ -x "$HERE/.build/ltests/lua" ] &&   # lua_assert on; T (external strings, ...)
     step run-ltests "$HERE/run.sh" --self --mode def,thr0,exit --lua "$HERE/.build/ltests/lua" --out "$HERE/.build/run-ltests"
   step decide pooljob "$HERE/decide.sh" --lua "$REL/lua"
+  step recover pooljob "$HERE/recover.sh" --lua "$REL/lua"
   if [ $FULL = 1 ]; then
     ASAN_OPTIONS=detect_leaks=0 step rpalloc-san rpalloc san 3 8 -O1 \
       -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined

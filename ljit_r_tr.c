@@ -132,6 +132,7 @@ typedef struct TRGuard {
                           else -1 */
   int at;              /* where the region goes on, or -1: in inlined code */
   uint32_t nc;         /* see TRFb */
+  uint32_t nc2;        /* of 'fuselib': the node of the second key */
   int tried;
   uint32_t n, n0;      /* failures; entries of the region at the first one */
 } TRGuard;
@@ -851,8 +852,8 @@ static uint32_t bakedsite (TR *R, int pc) {
     const TRFb *f = &R->v->fb[k];
     if (f->nc == nc[0] && f->key == fieldkey(c->p, R->code[pc]) &&
         (f->ty == TY_ANY || f->ty >= FB_RUNS)) return 0;
-    if (f->nc != 0 && (lu_byte)f->nc == (lu_byte)old &&
-        (lu_byte)old != (lu_byte)nc[0] && !luaJ_mutated("t2.node.moved")) ok = 1;
+    if (f->nc != 0 && (f->nc == old || ((lu_byte)f->nc == (lu_byte)old &&
+        (lu_byte)old != (lu_byte)nc[0])) && !luaJ_mutated("t2.node.moved")) ok = 1;
   }
   return ok ? nc[0] : 0;
 }
@@ -968,11 +969,10 @@ static void fuselib (TR *R, int pc) {
   int ty, a = GETARG_A(i);
   const TValue *v;
   if (GET_OPCODE(i) != OP_GETTABUP || GET_OPCODE(j) != OP_GETFIELD ||
-      GETARG_A(j) != a || GETARG_B(j) != a || R->cold[pc] ||
-      findfb(R, pc, a, 3) != NULL || !bakedsite(R, pc) || !bakedsite(R, pc + 1))
-    return;
+      GETARG_A(j) != a || GETARG_B(j) != a || !bakedsite(R, pc) ||
+      !bakedsite(R, pc + 1)) return;
   v = specdef(R, pc + 1, 0, &ty);
-  R->open[pc] = (v != NULL && ttislcf(v));
+  R->open[pc] = (v != NULL && ttislcf(v) && !luaJ_mutated("t2.lib.fuse"));
 }
 #define ISFUSED(R,pc)	((R)->open[pc] && GET_OPCODE((R)->code[pc]) == OP_GETTABUP)
 
@@ -1594,7 +1594,8 @@ static void forgetupv (TR *R) {
   Facts f = 0;
   int s;
   for (s = 0; s < R->nlayout; s++)  /* (what is known through one) */
-    if ((R->layout[s].ty == LY_METHOD || R->layout[s].ty == LY_GLOBAL) &&
+    if ((R->layout[s].ty == LY_METHOD ||
+         (R->layout[s].ty == LY_GLOBAL && !luaJ_mutated("t2.glob.upv"))) &&
         R->layout[s].nc != 0) f |= FACT(s);
   for (s = 0; f && s < R->ns && !luaJ_mutated("t2.mm.upv"); s++)
     R->facts[s] &= ~f;
@@ -2455,7 +2456,8 @@ static int layoutcl (TR *R, uint32_t nc, const void *key, const void *key2,
   int i;
   for (i = 0; i < R->nlayout; i++)
     if (R->layout[i].nc == nc && R->layout[i].key == key &&
-        R->layout[i].key2 == key2 && R->layout[i].ty == ty &&
+        (R->layout[i].key2 == key2 || luaJ_mutated("t2.fact.key2")) &&
+        R->layout[i].ty == ty &&
         R->layout[i].cl == cl) return i;
   /* (items are many: they leave some for the others) */
   if (i >= MAXFACTS - (ty == LY_ITEM ? 16 : 0)) return MAXFACTS;
@@ -3530,6 +3532,8 @@ static int emitexit (TR *R, Exit *x) {
     else if (in) g->nc = R->ctx[in].mmnode;
     else if (op == OP_GETTABUP || op == OP_GETFIELD || op == OP_SETFIELD)
       g->nc = bakedsite(R, x->gpc);
+    if (g->nc && ISFUSED(R, x->gpc) && !luaJ_mutated("t2.lib.node2"))
+      g->nc2 = bakedsite(R, x->gpc + 1);
     if ((it = newitem(R, JIT_ST_tr_deopt)) < 0) return 0;
     R->items[it].pc1 = (uint64_t)(uintptr_t)g;
     R->items[it].target = ref(K_ITEM, R->nitems);
@@ -4008,7 +4012,7 @@ static void trymm (TR *R, int pc, int depth) {
 
 static void inlineat (TR *R, int pc, int depth) {
   OpCode op = GET_OPCODE(R->code[pc]);
-  if (R->cold[pc] || (pc > 0 && ISFUSED(R, pc - 1))) return;
+  if (R->cold[pc]) return;
   if (op == OP_CALL) trycall(R, pc, depth);
   else if (op == OP_SELF || op == OP_GETFIELD) trymm(R, pc, depth);
 }
@@ -4036,7 +4040,7 @@ static void freever (struct JitState *js, TRVer *v) {
    typed: one type, then any number; or any value, if it saw what it expected
    (an item that is not in the array part).  So it fails a few times at most.
    NULL: nothing new */
-static TRVer *newver (const TRGuard *g, int ty) {
+static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
   int n = g ? g->v->nfb : 0;
   TRVer *v = (TRVer *)calloc(1, sizeof(TRVer) + (size_t)n * sizeof(TRFb));
   TRFb *f;
@@ -4058,7 +4062,12 @@ static TRVer *newver (const TRGuard *g, int ty) {
     f->ty = (short)ty;
   }
   f->nc = g->nc;
-  f->key = f->nc ? fieldkey(g->p, g->p->code[g->pc]) : NULL;
+  n = g->pc;
+  if (g->nc2 != 0 && g->nc == *(const uint32_t *)(uintptr_t)
+                                luaJ_t1hole(L, g->p, n, JIT_HOLE_NCACHE)) {
+    f->nc = g->nc2; n++;  /* the first key is where it was: about the second */
+  }
+  f->key = f->nc ? fieldkey(g->p, g->p->code[n]) : NULL;
   return v;
 }
 
@@ -4076,13 +4085,14 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   State *save;
   memset(R, 0, sizeof(*R));
   R->L = L; R->p = p; R->r = r;
-  if ((R->v = newver(g, ty)) == NULL) return NULL;
+  if ((R->v = newver(L, g, ty)) == NULL) return NULL;
   /* is it where the region is entered from now on?  A load that gave another
      type may do so again.  The type of a slot is a matter of this entry: the
      new version is one more choice, entered where its check fails, unless
      most entries end in it (and there were some) */
   first = (g == NULL || g->at < 0 || g->off >= 0 || luaJ_mutated("t2.ver.first") ||
-           4 * (uint64_t)g->n > 3 * (uint64_t)(r->nentry - g->n0) + 16);
+           (g->nc2 == 0 &&  /* (a library: others do not learn from it) */
+            4 * (uint64_t)g->n > 3 * (uint64_t)(r->nentry - g->n0) + 16));
   R->at = (first || luaJ_mutated("t2.ver.entry")) ? -1 : g->at;
   R->h = r->head; R->e = r->end;
   R->nr = p->maxstacksize;
