@@ -163,6 +163,7 @@ else
     step fuzz-chain fuzz chain 1..5000 def,thr0,exit,t7,r0,r1
     step fuzz-fact fuzz fact 1..5000 def,thr0,exit,t7,r0,r1
     step fuzz-mix fuzz mix 1..3000
+    step fuzz-glob fuzz glob 1..3000
     step mutate "$HERE/mutate.sh"
   else
     for g in general t2 call table items alias gc hook; do step "fuzz-$g" fuzz "$g" 1..500; done
@@ -177,6 +178,7 @@ else
     step fuzz-chain fuzz chain 1..500 def,thr0,exit,r1
     step fuzz-fact fuzz fact 1..500 def,thr0,exit,r1
     step fuzz-mix fuzz mix 1..300
+    step fuzz-glob fuzz glob 1..500
   fi
 fi
 wait

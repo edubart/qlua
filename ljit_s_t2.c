@@ -521,16 +521,16 @@ T2_STENCIL(tr_movup) { setobj(L, JIT_vRA, JIT_UPVAL()->v.p); T2_NEXT(); }
 
 /* upvalue B of the inlined callee, the Lua closure in slot RB */
 #define T2_UPVC	(clLvalue(JIT_vRB)->upvals[JIT_U32(B)]->v.p)
-#define T2_UPVOK(v)  \
-  if (jit_unlikely(T2_INFRAME(v)) && !JIT_MUTATED("t2.upv.cframe")) T2_GOTO(X0);
+#define T2_UPVOK(v,mut)  \
+  if (jit_unlikely(T2_INFRAME(v)) && !JIT_MUTATED(mut)) T2_GOTO(X0);
 T2_STENCIL(t2_upm_c) {
   TValue *v_ = T2_UPVC;
-  T2_UPVOK(v_)
+  T2_UPVOK(v_, "t2.upv.cframe")
   setobj2s(L, JIT_RA, v_); T2_NEXT(); }
 #define UPC_D(t,R,d,fld,tag)  \
 T2_STENCIL(t2_up##t##_c_##d) {  \
   TValue *v_ = T2_UPVC;  \
-  T2_UPVOK(v_)  \
+  T2_UPVOK(v_, "t2.upv.cframe")  \
   if (jit_unlikely(rawtt(v_) != (tag)) && !JIT_MUTATED("t2.upval.tag")) T2_GOTO(X0);  \
   R(d) = v_->value_.fld; T2_NEXT(); }
 #define UPFC_D(x,d)	UPC_D(f, F, d, n, LUA_VNUMFLT)
@@ -583,7 +583,7 @@ T2_STENCIL(tr_true) {
 T2_STENCIL(tr_getglob) {
   const TValue *v = (*(UpVal **)JIT_PLUS(clLvalue(JIT_vRB), UVB))->v.p;
   const Node *n;
-  T2_UPVOK(v)
+  T2_UPVOK(v, "t2.glob.cframe")
   if (jit_unlikely(!ttistable(v)) && !JIT_MUTATED("t2.glob.table")) T2_GOTO(X0);
   if (jit_unlikely(hvalue(v)->lsizenode != JIT_U32(C)) &&
       !JIT_MUTATED("t2.glob.size")) T2_GOTO(X0);
