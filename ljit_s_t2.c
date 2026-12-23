@@ -574,6 +574,17 @@ T2_STENCIL(tr_noclose) {
                    (L->openupval != NULL && uplevel(L->openupval) >= ra)))
     T2_GOTO(X0);
   T2_NEXT(); }
+/* SETUPVAL of an inlined callee, whose closure is in slot RB: upvalue A := slot
+   RA (X0: in the running frame, or with a barrier) */
+T2_STENCIL(tr_setup_c) {
+  UpVal *uv = clLvalue(JIT_vRB)->upvals[JIT_U32(A)];
+  TValue *v = uv->v.p;
+  const TValue *ra = JIT_vRA;
+  if (jit_unlikely((char *)v >= (char *)base && (char *)v < (char *)L->stack_last.p))
+    T2_GOTO(X0);
+  if (iscollectable(ra) && isblack(uv) && iswhite(gcvalue(ra))) T2_GOTO(X0);
+  setobj(L, v, ra);
+  T2_NEXT(); }
 /* the top after an open call: the slot after its only result */
 T2_STENCIL(tr_settop) { L->top.p = JIT_RA; T2_NEXT(); }
 /* R[A] := the C function PC0 */
