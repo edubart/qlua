@@ -45,11 +45,11 @@ typedef JIT_PN uintptr_t (*JitCont) (
    with '...' as further arguments.  (clang wants to see the signature of
    the caller; what is in those registers does not matter then) */
 #if defined(__clang__)
-#define JIT_CONTINUE(k,f,...)  \
+#define JIT_CONTINUE(k,f,ci,base,...)  \
 	__attribute__((musttail))  \
 	return ((__typeof__(&f))(void *)(k))(L, ci, base, __VA_ARGS__)
 #else
-#define JIT_CONTINUE(k,f,...)  \
+#define JIT_CONTINUE(k,f,ci,base,...)  \
 	__attribute__((musttail)) return (k)(L, ci, base)
 #endif
 
