@@ -112,6 +112,8 @@ CMP_DEFINE(GEI, BODY_GEI)
 
 
 #if defined(JIT_T2MODE)
+/* a metatable known to have no '__eq' */
+#define CMP_NOEQ(mt)	((mt) == NULL || ((mt)->flags & (1u << TM_EQ)))
 /* no call: values of one tag compare raw (but tables and userdata with a
    metatable, and long strings); other pairs by the generic code */
 #define BODY_EQ(K) {  \
@@ -126,8 +128,8 @@ CMP_DEFINE(GEI, BODY_GEI)
 	  else if (ta_ & BIT_ISCOLLECTABLE) {  \
 	    if (gcvalue(a_) == gcvalue(b_)) cond = 1;  \
 	    else if (ta_ == ctb(LUA_VSHRSTR)) cond = 0;  \
-	    else if (ta_ == ctb(LUA_VTABLE) && hvalue(a_)->metatable == NULL  \
-	             && hvalue(b_)->metatable == NULL) cond = 0;  \
+	    else if (ta_ == ctb(LUA_VTABLE) && CMP_NOEQ(hvalue(a_)->metatable)  \
+	             && CMP_NOEQ(hvalue(b_)->metatable)) cond = 0;  \
 	    else JIT_GOTO(X0);  \
 	  }  \
 	  else if (ta_ == LUA_VNIL || ta_ == LUA_VFALSE || ta_ == LUA_VTRUE)  \
