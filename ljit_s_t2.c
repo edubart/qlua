@@ -567,6 +567,13 @@ T2_STENCIL(name##_##k) {  \
   FCALLK(t2_fcall2, k, ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))
 T2_FD(FCALL, x)
 FCALLK(t2_fcall1, 7, ((T2Fn1)JIT_U64(PC0))(F(7)))
+/* OP_CLOSE of slot RA with nothing to close */
+T2_STENCIL(tr_noclose) {
+  StkId ra = JIT_RA;
+  if (jit_unlikely(L->tbclist.p >= ra ||
+                   (L->openupval != NULL && uplevel(L->openupval) >= ra)))
+    T2_GOTO(X0);
+  T2_NEXT(); }
 /* the top after an open call: the slot after its only result */
 T2_STENCIL(tr_settop) { L->top.p = JIT_RA; T2_NEXT(); }
 /* R[A] := the C function PC0 */

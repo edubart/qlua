@@ -437,7 +437,9 @@ static void wrslots (TR *R, int pc, int *lo, int *hi) {
   OpCode op = GET_OPCODE(i);
   int a = GETARG_A(i), n = (testAMode(op) != 0);
   switch (op) {
-    case OP_CALL: case OP_VARARG: n = 256; break;  /* all from A */
+    case OP_CALL: case OP_VARARG: n = 256;  /* all from A */
+      if (R->ipair[pc]) { a += 2; n = 2; }
+      break;
     case OP_TFORCALL: a += 3; n = R->ipair[pc] ? 3 : 256; break;
     case OP_SELF: n = 2; break;
     case OP_LOADNIL: n = GETARG_B(i) + 1; break;
@@ -531,15 +533,18 @@ static int callsipairs (TR *R, int pc, int depth) {
 }
 
 /* is the TFORCALL at 'pc' of a loop over 'ipairs'? */
-static int isipairs (TR *R, int pc) {
+static int isipairs (TR *R, int pc) {  /* (and its call of 'ipairs') */
   int q, a = GETARG_A(R->code[pc]);
   const TValue *v;
   if (GETARG_C(R->code[pc]) > 2) return 0;
   for (q = pc - 1; q > R->h; q--)
     if (GET_OPCODE(R->code[q]) == OP_TFORPREP &&
-        tgt(R, q, JIT_HOLE_TARGET) == pc)
-      return GET_OPCODE(R->code[q - 1]) == OP_CALL &&
-             GETARG_A(R->code[q - 1]) == a && callsipairs(R, q - 1, 0);
+        tgt(R, q, JIT_HOLE_TARGET) == pc) {
+      if (GET_OPCODE(R->code[q - 1]) != OP_CALL ||
+          GETARG_A(R->code[q - 1]) != a || !callsipairs(R, q - 1, 0)) return 0;
+      R->ipair[q - 1] = (GETARG_B(R->code[q - 1]) == 2);
+      return 1;
+    }
   v = frameval(R, a);
   return v != NULL && ttislcf(v) && fvalue(v) == luaJ_ipairsaux;
 }
@@ -703,7 +708,7 @@ static int desttype (TR *R, int pc, int a) {
 enum { P_BRIDGE, P_TM, P_ARITH, P_UNM, P_CMP, P_MOVE, P_LOADN, P_GET, P_SET,
        P_GETFIELD, P_SETFIELD, P_GETUPV, P_SETUPV, P_FORLOOP, P_MATH,
        P_JMP, P_INLINE, P_RETJ, P_NIL, P_COLD, P_ASSERT, P_GETGLOB,
-       P_IPAIRS };
+       P_IPAIRS, P_IPCALL, P_CLOSE };
 
 static int stidx (const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static int stidx (const char *fmt, ...) {
@@ -886,7 +891,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     return op == OP_MOVE ? P_MOVE : op == OP_JMP ? P_RETJ : P_NIL;
   if (R->inl[pc]) return P_INLINE;
   if (R->cold[pc]) return P_COLD;
-  if (R->ipair[pc]) return P_IPAIRS;
+  if (R->ipair[pc]) return op == OP_CALL ? P_IPCALL : P_IPAIRS;
   switch (op) {
     case OP_UNM:
       xt = type(R, pc, GETARG_B(i));
@@ -895,6 +900,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     case OP_LOADI: case OP_LOADF: return P_LOADN;
     case OP_LOADK: return tagtype(&KT(R, pc)[GETARG_Bx(i)]) ? P_LOADN : P_TM;
     case OP_JMP: return P_JMP;
+    case OP_CLOSE: return findfb(R, pc, CT(R, pc)->off, 3) ? P_BRIDGE : P_CLOSE;
     case OP_GETTABLE: case OP_SETTABLE:
       if (findfb(R, pc, GETARG_A(i), 3) != NULL && !luaJ_mutated("t2.key.leave"))
         return P_BRIDGE;
@@ -996,6 +1002,9 @@ static int succs (TR *R, int pc, int *t) {
   if (R->retto[pc] >= 0) { t[0] = R->retto[pc]; return 1; }
   if (R->inl[pc]) { t[0] = R->ctx[R->inl[pc]].start; return 1; }
   if (R->cold[pc]) return 0;
+  if (op == OP_CALL && R->ipair[pc]) {
+    t[0] = tgt(R, pc + 1, JIT_HOLE_TARGET); return 1;
+  }
   switch (op) {
     case OP_RETURN: case OP_RETURN0: case OP_RETURN1: case OP_TAILCALL:
       return 0;
@@ -1103,7 +1112,8 @@ static void ant (TR *R) {
       k = numuses(R, pc, u);
       for (j = 0; j < k; j++)
         ADDW(n[u[j]], (pl == P_GET || pl == P_SET) ? W_NUM : W_NUM | W_ARI)
-      if (pl == P_INLINE || pl == P_MATH || pl == P_ASSERT) ADDW(n[a], W_FUN)
+      if (pl == P_INLINE || pl == P_MATH || pl == P_ASSERT || pl == P_IPCALL)
+        ADDW(n[a], W_FUN)
       for (j = 1; pl == P_ASSERT && j < GETARG_B(i) && j < GETARG_C(i); j++)
         ADDW(n[a + j], o[a + j - 1])  /* its results */
       if ((j = tabuse(R, pc)) >= 0 && !(n[j] & W_TAB) && guesstab(R, pc, j))
@@ -3305,6 +3315,37 @@ static int lowipairs (TR *R, int pc) {
 }
 
 
+/* CALL of ipairs and TFORPREP: the iterator, the table (there already), no
+   closing value, index 0 */
+static int lowipcall (TR *R, int pc) {
+  int a = GETARG_A(R->code[pc]), it, d;
+  Ref w = newslow(R, pc, 0);
+  Opnd z;
+  opimm(&z, 0);
+  if (!chkcfn(R, a, luaJ_ipairs, w) || !builtinroom(R, pc, w)) return 0;
+  if (!killslots(R, a, a + 1) || !killslots(R, a + 2, a + 4)) return 0;
+  R->cur[a] = 0; newvalues(R, a, a + 1);
+  if (R->mode == M_EMIT) {
+    if ((it = slotitem(R, JIT_ST_tr_setfn, a)) < 0) return 0;
+    R->items[it].pc0 = (uint64_t)(uintptr_t)luaJ_ipairsaux;
+    if (slotitem(R, JIT_ST_tr_nil, a + 2) < 0) return 0;
+  }
+  R->cur[a + 2] = 0;
+  newfact(R, a, layoutof(R, 0, (const void *)(uintptr_t)luaJ_ipairsaux, 0));
+  if (!def(R, a + 3, TY_INT, &d)) return 0;
+  if (R->mode == M_EMIT &&
+      (!iload(R, d, &z) || !stdef(R, a + 3, TY_INT, d))) return 0;
+  return fall(R, tgt(R, pc + 1, JIT_HOLE_TARGET));
+}
+
+static int lowclose (TR *R, int pc) {
+  Ref w = newexit(R, EX_GUARD, pc, pc, CT(R, pc)->off, 3);
+  if (R->mode == M_EMIT &&
+      !exititem(R, slotitem(R, JIT_ST_tr_noclose, GETARG_A(R->code[pc])), w))
+    return 0;
+  return fall(R, pc + 1);
+}
+
 /* what was left out at 'pc' (or its bridge) is to run: in tier 1 */
 static int leave (TR *R, int pc) {
   Ref x = newexit(R, EX_GUARD, pc, pc, CT(R, pc)->off, 3);
@@ -3421,6 +3462,8 @@ static int lower (TR *R, int n) {
     case P_MATH: return lowmath(R, pc);
     case P_ASSERT: return lowassert(R, pc);
     case P_IPAIRS: return lowipairs(R, pc);
+    case P_IPCALL: return lowipcall(R, pc);
+    case P_CLOSE: return lowclose(R, pc);
     case P_GETGLOB: return lowgetglob(R, pc);
     default: return op == OP_SELF ? lowself(R, pc) : memop(R, pc);
   }
