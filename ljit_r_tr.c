@@ -178,6 +178,7 @@ typedef struct Item {
   int pushed;          /* 'base' is that of the inlined callee */
   int t1pc;            /* value holes are those of tier 1 at this pc, or -1 */
   uint64_t pc0, pc1;
+  int awhy, anode;  /* STUDY */
   int baked; uint32_t noff, nlsz;  /* holes B and C: a baked node */
   uint32_t off, size, coff;
   int srcpc, role;     /* (ljit_r_trck.h) pc lowered; 0 in line, 1 edge
@@ -1193,6 +1194,19 @@ static void ant (TR *R) {
 ** {===============================================** Items, exits, stubs (EMIT)
 ** ================================================*/
 
+/* STUDY (study/alloc): what the allocation costs.  ALLOG=file: every region with its
+   items, how often they ran, and the uses of slots */
+typedef struct { int node, slot; char kind, ty; signed char reg; } AEv;
+static AEv *aev; static int naev, maxaev, awhy, aon = -1;
+static uint32_t *acnt; static int nacnt;
+static void alog (TR *R, int kind, int slot, int ty, int reg) {
+  if (aon <= 0 || R->mode != M_EMIT || R->role != 0) return;
+  if (naev == maxaev) { maxaev = maxaev * 2 + 256; aev = (AEv *)realloc(aev, (size_t)maxaev * sizeof(AEv)); }
+  aev[naev].node = R->n; aev[naev].slot = slot; aev[naev].kind = (char)kind; aev[naev].ty = (char)ty;
+  aev[naev++].reg = (signed char)reg;
+}
+static int acount (TR *R);
+
 static Ref ref (int kind, int v) {
   Ref r; r.kind = kind; r.v = v; r.abs = NULL; return r;
 }
@@ -1207,6 +1221,7 @@ static int newitem (TR *R, int st) {
   it->kc = it->t1pc = -1; it->ko = 127;
   it->pushed = (R->pop > 0);
   it->srcpc = R->pc; it->role = R->role;
+  it->awhy = awhy; awhy = 0; it->anode = R->n;
   return R->nitems++;
 }
 
@@ -1225,6 +1240,17 @@ static int poolf (TR *R, lua_Number x) {
 }
 static int pooli (TR *R, lua_Integer x) {
   uint64_t b = (uint64_t)x; return poolk(R, &b, 1);
+}
+
+static int acount (TR *R) {
+  int it;
+  if (aon < 0) aon = getenv("ALLOG") != NULL;
+  if (!aon) return 1;
+  if (!acnt || nacnt == 60000) { acnt = (uint32_t *)calloc(60000, 4); nacnt = 0; }
+  if ((it = newitem(R, JIT_ST_t2_count)) < 0) return 0;
+  R->items[it].pc1 = (uint64_t)(uintptr_t)&acnt[nacnt++];
+  R->items[it].awhy = 'N';
+  return 1;
 }
 
 static int slotitem (TR *R, int st, int slot) {
@@ -1581,6 +1607,7 @@ static int typeditem (TR *R, int s, int ty, int known, int reg, int pc,
 
 /* (EMIT) register 'd' := register 's', of type 'ty' */
 static int movereg (TR *R, int ty, int d, int s) {
+  awhy = d == s ? 0 : 'c';
   return d == s || newitem(R, stidx(ty == TY_FLT ? "t2_fmov_%d_%d"
                                                  : "t2_imov_%d_%d", d, s)) >= 0;
 }
@@ -1862,7 +1889,7 @@ static int fall (TR *R, int tpc) {
     if (!popframes(R, c)) return 0;
   }
   if (m == -1) return jump(R, newexit(R, EX_T1, tpc, 0, 0, 0));
-  if (!fixup(R, m)) return 0;
+  if (!acount(R) || !fixup(R, m)) return 0;
   if (R->nodes[m].item >= 0) return jump(R, ref(K_NODE, m));
   R->next = m;  /* laid out right here */
   return 1;
@@ -1929,15 +1956,15 @@ static int opreg (TR *R, Opnd *o, int a, int dst) {
   o->isk = 0; o->slot = s; o->mem = 0; o->reg = 0;
   if (c & ST_REG) {
     o->ty = ty; o->reg = R->creg[s];
-    countuse(R, s);
+    countuse(R, s); alog(R, 'r', s, ty, o->reg);
     return 1;
   }
   if (ty == TY_UNK) ty = peek(R, a);
   if (ty == TY_ANY) return fail(R, "operand");
   o->ty = ty;
   if ((wantout(R, s, dst) & W_NUM) &&  /* used again: into its register */
-      (o->reg = intoreg(R, s, ty, a)) != -1) return o->reg >= 0;
-  o->mem = 1;
+      (o->reg = intoreg(R, s, ty, a)) != -1) { alog(R, 'l', s, ty, o->reg); return o->reg >= 0; }
+  o->mem = 1; alog(R, (wantout(R, s, dst) & W_NUM) ? 'm' : 'M', s, ty, -1);
   if (s >= R->nr && (o->slot = memof(R, a)) < 0) return 0;
   if (TYPE(c) != ty) {
     if (R->mode == M_EMIT &&
@@ -1974,12 +2001,12 @@ static int tabopnd (TR *R, int a, int dst, int *t) {
   *t = -1;
   if ((c & ST_REG) && TYPE(c) == TY_TAB) {
     regopnd(R, &o, s);
-    *t = o.reg;
+    *t = o.reg; alog(R, 't', s, TY_TAB, o.reg);
     return 1;
   }
   if ((c & ST_REG) || !(wantout(R, s, dst) & W_TAB) || !guesstab(R, R->pc, a))
     return flush1(R, a);
-  *t = intoreg(R, s, TY_TAB, a);
+  *t = intoreg(R, s, TY_TAB, a); alog(R, *t >= 0 ? 'l' : 'T', s, TY_TAB, *t);
   return (*t == -1) ? flush1(R, a) : *t >= 0;
 }
 
@@ -2004,6 +2031,7 @@ static int def (TR *R, int a, int ty, int *d) {
   r = setreg(R, a, ty, 1);
   if (R->mode == M_MARK) R->wwt[webfind(R, WOUT(R, R->n, a))] += R->w;
   if (R->mode != M_EMIT) { *d = 0; return 1; }
+  alog(R, 'w', a, ty, r);
   *d = (r >= 0) ? r : scr(R, ty);
   return *d >= 0;
 }
@@ -2013,7 +2041,7 @@ static int stdef (TR *R, int a, int ty, int d) {
   if (R->cur[a] & ST_REG) return 1;
   /* (a float gains nothing) */
   return ty == TY_INT && R->isint
-         ? slotitem(R, stidx("t2_smi_%d", d), a) >= 0 : storeslot(R, ty, d, a);
+         ? (awhy = 'p', slotitem(R, stidx("t2_smi_%d", d), a) >= 0) : (awhy = 'p', storeslot(R, ty, d, a));
 }
 
 static int iopnd (TR *R, const Opnd *o) {
@@ -2034,6 +2062,7 @@ static int floadf (TR *R, int d, const Opnd *o) {
   if (o->ty == TY_FLT) {
     if (o->mem) return ldslot(R, TY_FLT, d, o->slot);
     if (o->reg == d) return 1;
+    awhy = (o->slot >= 0 && o->slot < R->ns && AOUT(R, R->pc)[o->slot]) ? 'o' : 'O';
     return newitem(R, stidx("t2_fmov_%d_%d", d, o->reg)) >= 0;
   }
   if ((s = iopnd(R, o)) < 0) return 0;
@@ -2081,6 +2110,7 @@ static int iload (TR *R, int d, const Opnd *o) {
   }
   if (o->mem) return ldslot(R, TY_INT, d, o->slot);
   if (o->reg == d) return 1;
+  awhy = (o->slot >= 0 && o->slot < R->ns && AOUT(R, R->pc)[o->slot]) ? 'o' : 'O';
   return newitem(R, stidx("t2_imov_%d_%d", d, o->reg)) >= 0;
 }
 
@@ -2707,6 +2737,7 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
                 pc, w);
     if (it < 0) return 0;
     if (c != NULL) setkey(R, it, c, el);
+    awhy = (via7 && d != 7) ? 'L' : 0;
     if (via7 && d != 7 && newitem(R, stidx("t2_fmov_%d_7", d)) < 0) return 0;
     if (pre == 'b')
       bake(R, it, bakedsite(R, pc), &KT(R, pc)[GETARG_C(R->code[pc])]);
@@ -2802,6 +2833,7 @@ static int lowset (TR *R, int pc) {
     w = (el >= 0 || known) ? ref(K_NEXT, 0) : (isreg && !hs) ?
         newexit(R, EX_GUARD, pc, pc, a, 5) : newslow(R, pc, 0);
     if (isreg && v.ty == TY_FLT && v.reg != 7) {
+      awhy = 'S';
       if (newitem(R, stidx("t2_fmov_7_%d", v.reg)) < 0) return 0;
       v.reg = 7;
     }
@@ -2945,6 +2977,7 @@ static int lowgetfield (TR *R, int pc) {
   char ks[24];
   if (nc == 0) return memop(R, pc);
   if (!tabopnd(R, GETARG_B(i), a, &t)) return 0;
+  if (t < 0 && guesstab(R, pc, GETARG_B(i))) alog(R, 'g', srcof(R, GETARG_B(i)), TY_TAB, -1);
   if (t < 0) return memop(R, pc);
   ty = desttype(R, pc, a);
   snprintf(ks, sizeof(ks), "_%d", t);
@@ -2967,6 +3000,7 @@ static int lowsetfield (TR *R, int pc) {
   Opnd v;
   if (nc == 0) return memop(R, pc);
   if (!tabopnd(R, GETARG_A(i), -1, &t)) return 0;
+  if (t < 0 && guesstab(R, pc, GETARG_A(i))) alog(R, 'g', srcof(R, GETARG_A(i)), TY_TAB, -1);
   if (t < 0) return memop(R, pc);
   v.reg = -1; v.ty = 0;
   if (inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB) {
@@ -2987,6 +3021,7 @@ static int lowsetfield (TR *R, int pc) {
       if (!ldslot(R, TY_FLT, 7, c)) return 0;
     }
     if (v.reg >= 0 && v.ty == TY_FLT && v.reg != 7) {
+      awhy = 'S';
       if (newitem(R, stidx("t2_fmov_7_%d", v.reg)) < 0) return 0;
       v.reg = 7;
     }
@@ -3714,6 +3749,43 @@ static void spill (TR *R) {
         IN(R, n)[s] = (State)noreg(R, s, TYPE(IN(R, n)[s]));
 }
 
+typedef struct AReg { struct AReg *next; char *txt; Item *it; int nit; AEv *ev; int nev; } AReg;
+static AReg *aregs;
+FILE *open_memstream (char **, size_t *);
+static void aprint (void) {
+  FILE *f = fopen(getenv("ALLOG"), "w"); AReg *r; int i;
+  for (r = aregs; r; r = r->next) {
+    uint32_t c = 0;
+    fputs(r->txt, f);
+    for (i = 0; i < r->nit; i++) {
+      Item *t = &r->it[i];
+      if (t->awhy == 'N') { c = *(uint32_t *)(uintptr_t)t->pc1; fprintf(f, "C %d %d %u\n", t->role, t->anode, c); continue; }
+      if (t->role == 2 || c == 0) continue;
+      fprintf(f, "I %s %d %c %d %d %d\n", luaJ_stencilname(t->st), (int)(t->ra / sizeof(StackValue)), t->awhy ? t->awhy : '-', t->role, t->anode, t->srcpc);
+    }
+    for (i = 0; i < r->nev; i++) fprintf(f, "E %d %c %d %d %d\n", r->ev[i].node, r->ev[i].kind, r->ev[i].slot, r->ev[i].ty, r->ev[i].reg);
+  }
+  fclose(f);
+}
+static void akeep (TR *R) {
+  AReg *r = (AReg *)calloc(1, sizeof(AReg)); size_t sz; int n, s;
+  FILE *f = open_memstream(&r->txt, &sz);
+  if (!aregs) atexit(aprint);
+  r->next = aregs; aregs = r;
+  fprintf(f, "R %s %d v%d regs %d %d nr %d\n", R->r->fun ? "fun" : "loop", luaG_getfuncline(R->p, R->r->head), R->r->nver, NIREG - (R->iscr >= 0), NFREG - (R->fscr >= 0), R->nr);
+  for (n = 0; n < R->nnodes; n++) {
+    int pc = R->nodes[n].pc;
+    if (!R->nodes[n].reach) continue;
+    fprintf(f, "N %d %d %d %d", n, pc, R->nodes[n].steady, R->loop[pc]);
+    for (s = 0; s < R->ns; s++) { State v = R->insave[(size_t)n * (size_t)R->ns + (size_t)s];
+      if (v & ST_REG) fprintf(f, " %d:%d:%d", s, TYPE(v), R->wcol[webfind(R, WIN(R, n, s))]); }
+    fprintf(f, "\n");
+  }
+  fclose(f);
+  r->it = (Item *)malloc((size_t)R->nitems * sizeof(Item)); memcpy(r->it, R->items, (size_t)R->nitems * sizeof(Item)); r->nit = R->nitems;
+  r->ev = (AEv *)malloc((size_t)(naev + 1) * sizeof(AEv)); memcpy(r->ev, aev, (size_t)naev * sizeof(AEv)); r->nev = naev;
+}
+
 static void useSnap (TR *R, const Snap *s) {
   memcpy(R->cur, s->st, (size_t)R->ns * sizeof(State));
   memcpy(R->creg, s->reg, (size_t)R->ns);
@@ -3800,7 +3872,7 @@ static int emit (TR *R) {
   int n, it, ns, nx;
   R->mode = M_EMIT;
   R->role = R->weak = 0;
-  R->nitems = R->nexits = R->nstubs = R->npool = 0;
+  R->nitems = R->nexits = R->nstubs = R->npool = 0; naev = 0;
   for (n = 0; n < R->nnodes; n++) R->nodes[n].item = -1;
   if ((it = newitem(R, JIT_ST_t2_count)) < 0) return 0;
   R->items[it].pc1 = (uint64_t)(uintptr_t)&R->r->nentry;
@@ -3817,8 +3889,8 @@ static int emit (TR *R) {
       R->next = best;
     }
     n = R->next; R->next = -1;
-    R->nodes[n].item = R->nitems;
-    if (!lower(R, n)) return 0;
+    R->nodes[n].item = R->nitems; R->n = n;
+    if (!acount(R) || !lower(R, n)) return 0;
   }
   if (R->xn > 0) {
     R->role = 1; R->xitem = R->nitems;
@@ -3830,7 +3902,8 @@ static int emit (TR *R) {
       R->role = 1;
       R->stubs[ns++].item = R->nitems;
       useSnap(R, &b.from);
-      R->pop = 0;
+      R->pop = 0; R->n = b.node < 0 ? 0 : b.node;
+      if (!acount(R)) return 0;
       if (b.pop && !popframes(R, b.pop)) return 0;
       if (b.poll && !poll(R, b.tpc)) return 0;
       if (b.node < 0) {
@@ -4429,7 +4502,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
     if (!color(R)) goto done;
     spill(R);
     R->why = NULL;
-    if (emit(R)) { ckregion(R); code = finish(R); break; }
+    if (emit(R)) { ckregion(R); code = finish(R); if (code && aon > 0) akeep(R); break; }
     if (R->why == NULL || (strcmp(R->why, "scratch") != 0 &&
                            (strcmp(R->why, "state") != 0 ||
                             luaJ_mutated("t2.edge.fact")))) break;
