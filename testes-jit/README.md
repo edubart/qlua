@@ -7,7 +7,7 @@ One entry point:
 | `testes-jit/check.sh` | quick check, run after every change | 53 s on 8 CPUs, less on 16 (cold build: +10 s) |
 | `testes-jit/check.sh --full` | before a commit or merge | 6 min on 8 CPUs, less on 16 |
 | `testes-jit/port.sh ARCH` | a port (arm64, riscv64), cross-compiled, under qemu-user: cases, pinned decisions, upstream files, hooks, 100 fuzz seeds per generator, the code verifiers, against stock Lua; its header says what it leaves out | 4 min on 8 CPUs |
-| `testes-jit/port.sh windows` | 64-bit Windows: built by MinGW GCC, run by wine, against stock Lua for Windows; its header says what it leaves out | 2 min on 8 CPUs |
+| `testes-jit/port.sh windows` | 64-bit Windows: built by MinGW GCC, run by wine, against stock Lua for Windows; its header says what it leaves out | 1 min; the first time 2 |
 | `CC=clang testes-jit/check.sh [--full]` | the same checks with clang on amd64, against stock Lua built by clang (`.build/stock-clang`): the order in which C evaluates arguments shows in a few error messages.  `CC=clang testes-jit/port.sh arm64`: the port | as above |
 | `testes-jit/hw.sh` | first run on a real arm64 or riscv64 machine (see below) | a few min |
 

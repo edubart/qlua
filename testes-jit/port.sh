@@ -55,6 +55,8 @@ T=lua; SKIPFILES=; STOCKARGS=; HOSTLIBS="-DLUA_USE_LINUX -ldl -lpthread"
 if [ $ARCH = windows ]; then
   X=x86_64-w64-mingw32-; T=lua.exe; SKIPFILES="files.lua"; HOSTLIBS=
   STOCKARGS="MYCFLAGS=-std=gnu99 MYLIBS="
+  # (the servers would go on, and hold the lock of cpulock.sh)
+  trap 'for p in "$OUT"/wine-*; do WINEPREFIX=$p wineserver -k; done' EXIT
   # (the value of a boolean as a float: whatever was in the slot before)
   SKIPCASES="$SKIPCASES debug_setlocal_loops"
 elif [ "$(uname -m)" = $CPU ]; then X=; RUN="-a lua"; fi
@@ -80,7 +82,8 @@ wrapper() {    # DIR BIN [NAME]: DIR/lua (or NAME) runs BIN, whose argv[0] is 'l
     local p; p=$OUT/wine-$(basename "$1")-${3:-lua}; export WINEDEBUG=-all
     [ -d "$p/dosdevices" ] || WINEPREFIX=$p timeout 100 wineboot -i > /dev/null 2>&1
     mkdir -p "$p/l"; cp "${2%.exe}.exe" "$p/l/lua.exe"; ln -sfn ../l "$p/dosdevices/l:"
-    WINEPREFIX=$p wineserver -p30
+    WINEPREFIX=$p wineserver -p  # (and its services, which keep their output open)
+    WINEPREFIX=$p timeout 30 wine cmd /c exit > /dev/null 2>&1 < /dev/null
     w="WINEPREFIX=\"$p\" WINEDEBUG=-all HOME=\"$p\" exec wine 'L:\\\\lua.exe'"
   fi
   printf '#!/bin/bash\n%b "$@"\n' "$w" > "$1/${3:-lua}"; chmod +x "$1/${3:-lua}"
