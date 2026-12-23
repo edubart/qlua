@@ -164,11 +164,11 @@ LuaJIT with one of its own optimizations switched off, on the 40 programs: witho
 
 **Tried and dropped** (2026-12-23, branch `study/peel`, prototypes): using a loaded value again instead of loading it a second time, with the first iterations that loops have. An instrumented interpreter gave the bound: 6.6 to 10.7% of the instructions on the 40 are such repeats. Reached: instructions -2.9% on the 40 (-1.1% on the half that the idea was not derived from), cycles -1.5%, short runs +5%, about 450 lines; huckel_orbitals -32%, house_prices -14%, but peak_fit +10 to +14%, lu +9%. Address and size of arrays in registers: -0.7% instructions, +1% cycles. First iterations for more loops: nothing. Arithmetic that is the same in every turn: 1.1% of the instructions, not tried.
 
-What stopped it is the register allocator: a variable has one register for the whole region or none, and there are five for integers. It is what also limits lu, fft, nbody and sha256 (spills and moves are 20 to 25% of their instructions).
+What stopped it is the register allocator: a variable has one register for the whole region or none, and there are five for integers. It is what also limits lu, fft, nbody and sha256 (spills and moves are 20 to 25% of their instructions). Measured (branch `study/alloc`): 4.6% of the instructions on the 40 exist because a value has no register. Colours per innermost loop would save at most 1.6%, live ranges split anywhere 1.8%, because in 60% of the loop turns there are too few integer registers whatever one does; one register less costs 2.7%. A larger item is not registers at all: 5.9% are loads, stores and checks around generic code inside regions.
 
 Next:
 
-1. Registers per loop instead of per region (live ranges split at loops): first a bound, then a prototype.
+1. A scratch register of its own (r11 on x86-64): today one of the five integer registers is given away as scratch in 60 to 90% of the turns of innermost loops. Expected 1 to 2%, 40 to 80 lines; dropped if under 1%.
 2. Inlining functions that set an upvalue (bound 1.7% on the 40), several callees at one place (2%).
 3. Causes counted over programs that are not numeric, as was done for the 40 numeric ones; new unread programs, at least 20.
 4. Temporary objects that never leave a function: raytrace 0.22, hobby (complex numbers) 0.23, heron.
