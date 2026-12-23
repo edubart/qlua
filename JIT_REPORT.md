@@ -1,23 +1,24 @@
 # JIT report
 
-A copy-and-patch method JIT for Lua 5.5 on little-endian 64-bit Linux, built with GCC, for amd64, arm64 and riscv64. No tracing, no assembler at run time, no library dependencies.
+A copy-and-patch method JIT for Lua 5.5 on 64-bit little-endian machines: Linux on amd64, arm64 and riscv64, and Windows on amd64, built with GCC or, on amd64 and arm64 Linux, clang. No tracing, no assembler at run time, no library dependencies.
 
-## Where it stands (2026-12-22)
+## Where it stands (2026-12-23)
 
 Geomeans of wall time over the 32 programs of `bench/README.md`, on an i9-14900K; above 1 means faster. Each program takes about 0.6 s in stock Lua. Per program: `bench/results/current.md`.
 
 | programs | JIT vs LuaJIT 2.1 | JIT vs stock Lua 5.5.1 | tier 1 only vs stock | interpreter vs stock |
 |:---|---:|---:|---:|---:|
-| numeric (17) | 0.71 | 5.46 | 2.79 | 1.02 |
-| other (15) | 0.70 | 3.44 | 2.71 | 1.24 |
-| **all 32** | **0.70** | **4.40** | **2.75** | **1.12** |
+| numeric (17) | 0.72 | 5.49 | 2.78 | 1.02 |
+| other (15) | 0.70 | 3.52 | 2.70 | 1.25 |
+| **all 32** | **0.71** | **4.46** | **2.75** | **1.12** |
 
-The goal, 1.0x LuaJIT, is not reached. Three complete runs gave 0.70 to 0.71.
+The goal, 1.0x LuaJIT, is not reached. Complete runs give 0.70 to 0.71. On 8 numeric programs by an author who does not know the JIT, and which nobody who works on it has read: 0.61x LuaJIT, 3.35x stock.
 
 - **Compiling** takes 0.1 to 10 ms, under 5% of a run except for matrixlib (21%).
-- **Short runs** (2 to 20 ms in stock, `bench/results/current-small.md`): 1.76x stock with both tiers, 2.00x with tier 1 only, 2.66x for LuaJIT. Tier 2 starts too early for them.
-- **Peak memory** is 1.9 times stock's and 1.6 times LuaJIT's; about 2 MB of it is one huge page under the machine code.
-- Furthest behind LuaJIT: array3d 0.21, raytrace 0.23 (temporary objects), matrixlib 0.31, fft 0.33, fib 0.38 (calls), bounce 0.41, sha256 0.42.
+- **Short runs** (2 to 20 ms in stock, `bench/results/current-small.md`): 2.06x stock, 0.76x LuaJIT. Tier 1 compiles a function after 64 calls or loop turns, tier 2 a loop or function after 2048 more and a new version after 256 failures of a check. With 64 for all three, short runs were at 1.80x; with 4096 for tier 2, spectralnorm lost 4% in normal runs.
+- **Peak memory** is 1.4 times stock's and 1.2 times LuaJIT's.
+- Furthest behind LuaJIT: array3d 0.21, raytrace 0.23 (temporary objects), matrixlib 0.33, fft 0.33, fib 0.35 (calls), bounce 0.42, sha256 0.43.
+- Open question: coroutines rarely (about 1 process in 80, once in all runs of a set) takes 30 to 65% more cycles for the same instructions. Older versions do too.
 - Level or ahead: imagefilter, collatz, binarytrees, sort, json, sparse, minivm, gamelogic; mandelbrot and coroutines within 2%.
 - Older numbers cannot be compared: until 2026-12-22 there were 64 programs in five suites, 21 of them closed to everyone who worked on the JIT. The last result there (42cddb14) was 0.82x LuaJIT and 2.93x stock; on the closed ones 0.97 and 0.87. So the lower number now comes from the choice of programs, more of them numeric, not from a slower JIT.
 - Object and text programs spend about half of their cycles in C: strings, tables, allocation, garbage collection.
@@ -47,6 +48,10 @@ The goal, 1.0x LuaJIT, is not reached. Three complete runs gave 0.70 to 0.71.
 - `make JIT=0` builds the plain interpreter.
 - **Machines**: one header, `ljit_<machine>.h` (the interface is described at the top of `ljit_x86_64.h`), one file of the generator, `ljitgen_<machine>.lua`, and a few flags in the makefile. Both tiers run on each of the three. Everything else gets the plain interpreter.
   - arm64 and riscv64 (rv64gc, lp64d) were tested under qemu only. Speed, caches of several cores and other page sizes need real hardware: `testes-jit/hw.sh pack ARCH` here, then `./hw.sh run` there.
+  - `make CC=clang` builds the JIT on Linux for amd64 and arm64 (tested: clang 23 and 24), about 5% slower than GCC's. Another compiler in the same tree rebuilds everything. icx, and clang on riscv64, build the interpreter.
+  - `make CC=x86_64-w64-mingw32-gcc HOSTCC=gcc` builds `lua.exe` for 64-bit Windows, tested only under wine (`testes-jit/port.sh windows`). An error runs no C++ destructors or SEH handlers in the C functions it leaves, and exceptions cannot cross compiled code.
+  - macOS has the interpreter; the JIT's parts for it, never run, are on branch `port/macos`.
+  - What the JIT needs from the system is in `ljit_os.h`.
   - Cross build: `make CC=riscv64-linux-gnu-gcc HOSTCC=gcc AR="riscv64-linux-gnu-gcc-ar rc" RANLIB=riscv64-linux-gnu-gcc-ranlib` (arm64: `aarch64-linux-gnu-`). Test: `testes-jit/port.sh arm64` or `riscv64`, about 5 minutes.
   - arm64 stencils avoid two errata of the Cortex-A53 (`ljitgen` refuses the sequence of 843419) and never use x18.
 
@@ -140,7 +145,7 @@ Small mechanisms that matter to one program each, kept for now: second cache way
 
 ## Next
 
-1. Other compilers and systems: clang on Linux, Windows (MinGW), macOS.
+1. Numeric programs, in this order: C functions such as `assert` and `math.exp` inside regions without a C call through the stack (array3d -56% if `assert` were free), float array indices (fft -33%), fewer steps for each array access (sor: 68 instructions for each point, LuaJIT 25), a study of integer code (sha256), field check and load in one step. At most 600 lines.
 2. Then the ideas below, one at a time: prototype, full check, independent review for the larger ones, times on unseen programs.
 
 Studied on 2026-12-22 for matrixlib, spectralnorm, raytrace, nbody, matmul, towers and mandelbrot, with prototypes on branches `study/*`. Cycles; "unseen" are the 31 programs of that time that nobody had tuned for.
