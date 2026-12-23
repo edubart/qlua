@@ -70,6 +70,8 @@ The goal, 1.0x LuaJIT, is not reached.
   | `make native`, both with `LUA_JIT=0` | | -6.0% | -6.3% |
   | link-time optimization, which the default build has (against `LTO=0`) | -2.7% | -3.2% | -5.2% |
 
+  On 40 everyday programs (text, data structures, application logic, small languages), not trained on: **-10.7%**. They spend two thirds of their time in Lua's C functions.
+
   - So the profile gives all of it and `-march=native` nothing (i9-14900K); alone, it makes the interpreter up to 24% slower on some programs.
   - Compiled code is the same: stencils are never instrumented and stay x86-64.
   - Results are stock's. A profile would change which NaN `fmod` and `%` give for two NaNs, so there is one `fmod` without a profile (`lfmod.c`). With `JIT=0` as well, the sign of `nan + nan` may differ.
