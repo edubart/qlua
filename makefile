@@ -112,7 +112,7 @@ LTO= 1
 # What the JIT needs to know of each machine; the rest is in ljit_<machine>.h
 # and ljitgen_<machine>.lua.
 # PROBE: the macro of the compiler and the attribute of the stencils;
-# CFLAGS: flags of the C files; SFLAGS: of the stencils
+# SFLAGS: flags of the stencils
 JIT_PROBE_x86_64= __x86_64__ __attribute__((preserve_none))
 JIT_SFLAGS_x86_64= -mcmodel=small -fcf-protection=none -march=x86-64
 JIT_PROBE_aarch64= __aarch64__ __attribute__((preserve_none))
@@ -121,8 +121,6 @@ JIT_PROBE_aarch64= __aarch64__ __attribute__((preserve_none))
 # belongs to some systems; the other erratum is in ljitgen_arm64.lua)
 JIT_SFLAGS_aarch64= -mcmodel=small -mbranch-protection=none -march=armv8-a \
 	-fno-cse-follow-jumps -ffixed-x18 -mfix-cortex-a53-835769
-# (stock Lua is C99, where GCC forms no fused multiply-add)
-JIT_CFLAGS_aarch64= -ffp-contract=off
 
 # (without explicit-relocs both halves of an address stay together; tier 2's
 # constants are up to three words behind a hole declared as a TValue)
@@ -130,7 +128,6 @@ JIT_PROBE_riscv64= __riscv_float_abi_double
 JIT_SFLAGS_riscv64= -mcmodel=medany -march=rv64g -mabi=lp64d -mno-relax \
 	-mno-explicit-relocs -msmall-data-limit=0 -fno-cse-follow-jumps \
 	-Wno-array-bounds
-JIT_CFLAGS_riscv64= -ffp-contract=off
 
 # toolchain probe: GCC (not clang) for Linux and a machine we know, 64-bit
 # and little-endian, with musttail (ljit.h checks the rest: C, longjmp errors)
@@ -151,7 +148,8 @@ JIT_OK:= $(shell printf '$(JIT_PROBE_SRC)' | $(CC) -x c -c \
 endif
 
 ifeq ($(JIT_OK),1)
-JIT_CFLAGS= -DLUA_USE_JIT $(JIT_CFLAGS_$(JIT_ARCH))
+# (stock Lua is C99, where GCC forms no fused multiply-add)
+JIT_CFLAGS= -DLUA_USE_JIT -ffp-contract=off
 JIT_O:= ljit.o $(patsubst %.c,%.o,$(wildcard ljit_r_*.c))
 JIT_S_O:= $(patsubst %.c,%.o,$(wildcard ljit_s_*.c))
 ifeq ($(JIT_ARCH),riscv64)
