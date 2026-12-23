@@ -51,6 +51,8 @@ done
 YIELD="lua_checkstack(L,0),lua_assert(!isLua(L->ci)||L->hookmask)"
 LT="-DLUA_USER_H='\"ltests.h\"' '-Dluai_userstateyield(L,n)=($YIELD)' -Og -g"
 SAN="-fsanitize=address,undefined -fno-sanitize-recover=undefined -fno-omit-frame-pointer"
+# (JIT_CONTINUE calls through another type; the arguments are in registers)
+[ "${CC##*/}" = clang ] && SAN="$SAN -fno-sanitize=function"
 makevars() {   # cfg -> make arguments (one per line); TESTS lands in CFLAGS
   case "$1" in
     release)   ;;
