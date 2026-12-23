@@ -2520,12 +2520,22 @@ static int lowself (TR *R, int pc) {
   return fall(R, pc + 1);
 }
 
+/* the baked access to a field at 'pc' failed; when it does so again and again,
+   as with a field that is nil at times, it gets the code of tier 1 (as what
+   was left out: 'findfb' with 3) */
+static Ref leavefield (TR *R, int pc) {
+  if (luaJ_mutated("t2.field.leave")) return newslow(R, pc, 0);
+  return newexit(R, EX_GUARD, pc, pc, GETARG_A(R->code[pc]), 3);
+}
+
 static int lowgetfield (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), ty, t, it;
   uint32_t nc = bakedsite(R, pc, 3);
   char ks[24];
-  if (nc == 0) return memop(R, pc);
+  const TRFb *f = findfb(R, pc, a, 0);  /* (a load of a type gave none) */
+  if (nc == 0 || findfb(R, pc, a, 3) != NULL || (f != NULL && f->ty == TY_ANY))
+    return memop(R, pc);
   if (!tabopnd(R, GETARG_B(i), a, &t)) return 0;
   if (t < 0) return memop(R, pc);
   ty = desttype(R, pc, a);
@@ -2533,7 +2543,7 @@ static int lowgetfield (TR *R, int pc) {
   if (ty != 0) return typedload(R, pc, a, ty, 'b', ks, -1, -1);
   if (!killcopies(R, a)) return 0;
   if (R->mode == M_EMIT) {
-    it = t1item(R, stidx("tm_bgetm_%d", t), pc, newslow(R, pc, 0));
+    it = t1item(R, stidx("tm_bgetm_%d", t), pc, leavefield(R, pc));
     if (it < 0) return 0;
     bake(R, it, nc, &KT(R, pc)[GETARG_C(i)]);
   }
@@ -2547,7 +2557,7 @@ static int lowsetfield (TR *R, int pc) {
   Ref w;
   uint32_t nc = bakedsite(R, pc, 1);
   Opnd v;
-  if (nc == 0) return memop(R, pc);
+  if (nc == 0 || findfb(R, pc, GETARG_A(i), 3) != NULL) return memop(R, pc);
   if (!tabopnd(R, GETARG_A(i), -1, &t)) return 0;
   if (t < 0) return memop(R, pc);
   v.reg = -1; v.ty = 0;
@@ -2556,7 +2566,7 @@ static int lowsetfield (TR *R, int pc) {
   }
   else if (!flush1(R, c)) return 0;
   else if (TYPE(R->cur[srcof(R, c)]) == TY_FLT) v.ty = TY_FLT;
-  w = newslow(R, pc, 0);
+  w = leavefield(R, pc);
   if (v.ty != 0) {
     if (!layoutchk(R, pc, GETARG_A(i), t, nc, &KT(R, pc)[GETARG_B(i)], v.ty, w,
                    NULL))
