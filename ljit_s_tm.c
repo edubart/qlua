@@ -57,6 +57,7 @@ extern JIT_PN uintptr_t tmh_XT (JIT_PARAMS) __asm__("_JIT_XT");
 #define I(n)	gi##n
 #define EACHF(M)	M(0) M(1) M(2) M(3) M(4) M(5) M(6)
 #define EACHI(M)	M(0) M(1) M(2) M(3) M(4)
+#define gi9	((lua_Integer)(uintptr_t)hvalue(JIT_vRB))	/* STUDY: a table in its slot */
 
 
 /* upvalues: one that points into the running frame (lua_upvaluejoin)
@@ -363,6 +364,7 @@ JIT_STENCIL(blkf_7_##t) {  \
   BKC(f, r, LUA_VNUMFLT) BKC(i, r, LUA_VNUMINT) BKC(t, r, ctb(LUA_VTABLE))
 EACHI(BKCS)
 EACHI(BLF)
+BKCS(9) BLF(9)
 #define BKA(d,t,nm,ASSIGN)  \
 JIT_STENCIL(nm##_##d##_##t) {  \
   TValue *v = gval(BK_NODE(PH(t))); ASSIGN; JIT_NEXT(); }
@@ -425,3 +427,4 @@ EACHI(PGT_KC)
 #define BK_T(t)  \
   BKF(7,t) BKI(0,t) BKI(1,t) BKI(2,t) BKI(3,t) BKI(4,t) BKM(t)
 EACHI(BK_T)
+BK_T(9)

@@ -178,6 +178,7 @@ typedef struct Item {
   int pushed;          /* 'base' is that of the inlined callee */
   int t1pc;            /* value holes are those of tier 1 at this pc, or -1 */
   uint64_t pc0, pc1;
+  int tslot;  /* (+ 1) the slot of the table: stencils with table 9 */
   int baked; uint32_t noff, nlsz;  /* holes B and C: a baked node */
   uint32_t off, size, coff;
   int srcpc, role;     /* (ljit_r_trck.h) pc lowered; 0 in line, 1 edge
@@ -296,7 +297,7 @@ typedef struct TR {
   int at, xn, xitem;       /* second entry: its pc (or -1), node, item */
   int h, e, nb;
   int nr, ns;          /* frame slots; and with the upvalues after them */
-  int nv0; struct Vals *vals; int valsrc;  /* 'ljit_r_val.h' */
+  int tslot; int nv0; struct Vals *vals; int valsrc;  /* 'ljit_r_val.h' */
   StkId base; LClosure *cl;
   struct TRSpec { TValue v; int mixed; }
     specbuf[8];                   /* 'specdef': an array's value, and whether
@@ -1665,6 +1666,7 @@ static int killcopies (TR *R, int b) {
       if (!addsum(R, c, v)) return 0;
       setreg(R, k, ty, v & ST_DIRTY);
     }
+    else if (ISVAL(R, k) && (valflags() & 8)) { R->cur[k] = 0; continue; }
     else if (!endcopy(R, k)) return 0;
     for (j = k + 1; j < R->nr; j++)
       if (SAMECOPY(R->cur[j], v))
@@ -2628,6 +2630,7 @@ static int layoutchk (TR *R, int pc, int a, int t, uint32_t nc,
     it = t1item(R, stidx("tm_bk%c%c_%d", "ck"[sized], TYC(ty), t), pc, w);
     if (it < 0) return 0;
     bake(R, it, nc, key);
+    R->items[it].tslot = R->tslot;
   }
   newfact(R, s, i);
   return 1;
@@ -2769,14 +2772,16 @@ static void valset (TR *R, int pc, int c) {
 static int typedload (TR *R, int pc, int a, int ty, int pre,
                       const char *key, const Opnd *c, int el) {
   Ref w = (el < 0) ? newslow(R, pc, 1) : ref(K_NEXT, 0);
-  int d, how = 0, hash = findfb(R, pc, a, 5) != NULL;
+  int d, how = 0, hash = findfb(R, pc, a, 5) != NULL, vs, dst = a;
   if (pre == 'b' &&
       !layoutchk(R, pc, GETARG_B(R->code[pc]), key[1] - '0', bakedsite(R, pc),
                  &KT(R, pc)[GETARG_C(R->code[pc])], ty, w,
                  ty == TY_FLT ? &how : NULL)) return 0;
   if (c != NULL && el < 0 && (!hash || luaJ_mutated("t2.hash.get")))
     newfact(R, srcof(R, GETARG_B(R->code[pc])), itemkey(R, c));
-  if (!def(R, a, ty, &d)) return 0;
+  if (R->vals && (vs = valslot(R, pc)) >= 0 && (valflags() & 4) &&
+      !valkilled(R, pc, vs) && AOUT(R, pc)[vs] && !R->cur[vs]) dst = vs;
+  if (!def(R, dst, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
     int it, via7 = (ty == TY_FLT);
     it = t1item(R, how ? stidx("tm_bl%cf_7%s", how, key) :
@@ -2786,10 +2791,15 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
     if (c != NULL) setkey(R, it, c, el);
     if (via7 && d != 7 && newitem(R, stidx("t2_fmov_%d_7", d)) < 0) return 0;
     if (pre == 'b')
-      bake(R, it, bakedsite(R, pc), &KT(R, pc)[GETARG_C(R->code[pc])]);
-    if (!stdef(R, a, ty, d)) return 0;
+      bake(R, it, bakedsite(R, pc), &KT(R, pc)[GETARG_C(R->code[pc])]), R->items[it].tslot = R->tslot;
+    if (!stdef(R, dst, ty, d)) return 0;
   }
-  if (R->vals) { valset(R, pc, a); }
+  if (dst != a) {
+    R->facts[dst] = 0;
+    if (!copyslot(R, a, dst)) return 0;
+    R->valsrc = dst;
+  }
+  else if (R->vals) valset(R, pc, a);
   return fall(R, pc + 1);
 }
 
@@ -3018,6 +3028,23 @@ static int lowself (TR *R, int pc) {
   return fall(R, pc + 1);
 }
 
+/* the table of slot 'b', which has no register, from its slot: 't' = 9 */
+static int tabmem (TR *R, int pc, int b, int *t) {
+  int s = srcof(R, b), c;
+  R->tslot = 0;
+  if (*t >= 0 || !(valflags() & 64)) return 1;
+  if (s >= R->nr) s = b;
+  c = R->cur[s];
+  if (c & (ST_REG | PENDING)) return 1;
+  if (TYPE(c) != TY_TAB) {
+    if (TYPE(c) || !guesstab(R, pc, b) || findfb(R, pc, b, 0) != NULL) return 1;
+    if (R->mode == M_EMIT && !typeditem(R, s, TY_TAB, 0, -1, pc, b, 0)) return 0;
+    R->cur[s] = TY_TAB;
+  }
+  *t = 9; R->tslot = s + 1;
+  return 1;
+}
+
 static int lowgetfield (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), ty, t, it;
@@ -3025,7 +3052,7 @@ static int lowgetfield (TR *R, int pc) {
   char ks[24];
   if (R->vals && (ty = valuse(R, pc)) != 0) return ty > 0;
   if (nc == 0) return memop(R, pc);
-  if (!tabopnd(R, GETARG_B(i), a, &t)) return 0;
+  if (!tabopnd(R, GETARG_B(i), a, &t) || !tabmem(R, pc, GETARG_B(i), &t)) return 0;
   if (t < 0) return memop(R, pc);
   ty = desttype(R, pc, a);
   snprintf(ks, sizeof(ks), "_%d", t);
@@ -3035,6 +3062,7 @@ static int lowgetfield (TR *R, int pc) {
     it = t1item(R, stidx("tm_bgetm_%d", t), pc, leavenode(R, pc));
     if (it < 0) return 0;
     bake(R, it, nc, &KT(R, pc)[GETARG_C(i)]);
+    R->items[it].tslot = R->tslot;
   }
   if (!defmem(R, a)) return 0;
   return fall(R, pc + 1);
@@ -3047,7 +3075,7 @@ static int lowsetfield (TR *R, int pc) {
   uint32_t nc = bakedsite(R, pc);
   Opnd v;
   if (nc == 0) return memop(R, pc);
-  if (!tabopnd(R, GETARG_A(i), -1, &t)) return 0;
+  if (!tabopnd(R, GETARG_A(i), -1, &t) || !tabmem(R, pc, GETARG_A(i), &t)) return 0;
   if (t < 0) return memop(R, pc);
   v.reg = -1; v.ty = 0;
   if (inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB) {
@@ -3075,6 +3103,7 @@ static int lowsetfield (TR *R, int pc) {
     else st = stidx("tm_bset%c_%d_%d", TYC(v.ty), v.reg, t);
     if ((st = t1item(R, st, pc, w)) < 0) return 0;
     bake(R, st, nc, &KT(R, pc)[GETARG_B(i)]);
+    R->items[st].tslot = R->tslot;
   }
   if (R->vals && !GETARG_k(i)) valset(R, pc, c);
   return fall(R, pc + 1);
@@ -3571,7 +3600,7 @@ static int lower (TR *R, int n) {
         R->creg[s] = R->wcol[webfind(R, WIN(R, n, s))];
   }
   if (R->mode == M_MARK) R->total += R->w;
-  R->valsrc = -1;
+  R->valsrc = -1; R->tslot = 0;
   if (R->vals && !valkill(R, pc)) return 0;
   switch (kind(R, pc, peekn)) {
     case P_BRIDGE: return bridge(R, pc);
@@ -4031,6 +4060,7 @@ static unsigned char *finish (TR *R) {
           hv = (uint64_t)(uintptr_t)CT(R, item->t1pc)->p->jit_entry;
         else if (rel->id == JIT_HOLE_PC0 && (item->pc0 != 0 || item->baked)) hv = item->pc0;
         else if (rel->id == JIT_HOLE_KO) hv = item->ko;
+        else if (item->tslot && rel->id == JIT_HOLE_RB) hv = (uint64_t)(item->tslot - 1) * sizeof(StackValue);
         else if (item->baked && rel->id == JIT_HOLE_B) hv = item->noff;
         else if (item->baked && rel->id == JIT_HOLE_C) hv = item->nlsz;
         else if (item->t1pc >= 0 && !(rel->id == JIT_HOLE_KC && item->kc >= 0))
@@ -4459,7 +4489,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
       R->ipair[pc] = (unsigned char)isipairs(R, pc);
   for (pc = R->h; pc <= R->e; pc++) inlineat(R, pc, 1);
   R->nv0 = 0; R->vals = NULL; R->valsrc = -1;
-  if (valflags() && R->nr + 3 + NVAL + p->sizeupvalues < 240) { R->nv0 = R->nr + 3; R->nr += 3 + NVAL; }
+  if ((valflags() & 1) && R->nr + 3 + NVAL + p->sizeupvalues < 240) { R->nv0 = R->nr + 3; R->nr += 3 + NVAL; }
   R->nb = R->vn - R->h;
   nb = (size_t)R->nb;
   R->weight = (unsigned *)tmem(R, nb * sizeof(unsigned));
@@ -4469,7 +4499,8 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
     if (inr(R, pc)) R->plan[pc] = (unsigned char)plan(R, pc);
   weights(R);
   loops(R);
-  if (R->nv0) findvals(R);
+  if (R->nv0 && !(valflags() & 32)) findvals(R);
+  if (valflags() & 16) R->vals = NULL;
   if (R->why != NULL) goto done;
   for (pc = R->h; pc < R->vn; pc++)  /* (see 'items') */
     if (inr(R, pc) && GET_OPCODE(R->code[pc]) == OP_GETTABLE && R->loop[pc] >= 0 &&
@@ -4518,7 +4549,19 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
     if (!color(R)) goto done;
     spill(R);
     R->why = NULL;
-    if (emit(R)) { ckregion(R); code = finish(R); break; }
+    if (emit(R)) {
+      const char *dl = getenv("LUA_VALDUMP");
+      if (dl && atoi(dl) == luaG_getfuncline(p, r->head)) {
+        int it; fprintf(stderr, "=== region try %d\n", tries);
+        for (it = 0; it < R->nitems; it++) { int q;
+          for (q = 0; q < R->nnodes; q++) if (R->nodes[q].reach && R->nodes[q].item == it) { int z;
+            fprintf(stderr, " n%d%s pc %d %d:", q, R->nodes[q].steady ? "s" : "", R->nodes[q].pc + 1, GET_OPCODE(R->code[R->nodes[q].pc]));
+            for (z = 0; z < R->ns; z++) if (IN(R,q)[z]) { int v = IN(R,q)[z]; fprintf(stderr, v & PENDING ? " %d=%d" : v & ST_REG ? " %dr%d" : " %dm%d", z, v & PENDING ? SRC(v) : TYPE(v)); }
+            fprintf(stderr, "\n"); }
+          if (R->items[it].role == 0) fprintf(stderr, "    %s ra%d\n", luaJ_stencilname(R->items[it].st), (int)(R->items[it].ra / sizeof(StackValue)));
+        }
+      }
+      ckregion(R); code = finish(R); break; }
     if (R->why == NULL || (strcmp(R->why, "scratch") != 0 &&
                            (strcmp(R->why, "state") != 0 ||
                             luaJ_mutated("t2.edge.fact")))) break;
@@ -4550,6 +4593,8 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
     to = R->xn > 0 ? code + R->items[R->xitem].off : R->at < 0 && g ? NULL : code;
     if (first) r->entry = code;
   }
+  if (code != NULL && getenv("LUA_VALMAP"))
+    fprintf(stderr, "MAP %lx %lx %s:%d-%d v%d\n", (unsigned long)(size_t)code, (unsigned long)R->v->size, r->fun ? "fun" : "loop", luaG_getfuncline(p, r->head), luaG_getfuncline(p, r->end), r->nver);
   while (R->mem != NULL) { void *m = R->mem; R->mem = *(void **)m; free(m); }
   free(R->items); free(R->exits); free(R->stubs);
   free(R->pool);

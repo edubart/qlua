@@ -224,7 +224,7 @@ static int findvals (TR *R) {
   Vwalk W;
   int pc, j, k, n = 0;
   size_t nb = (size_t)(R->vn - R->h);
-  if (!valflags()) return 0;
+  if (!(valflags() & 1)) return 0;
   V = (Vals *)tmem(R, sizeof(Vals));
   if (V == NULL) return 0;
   V->at = (short *)tmem(R, nb * sizeof(short));
