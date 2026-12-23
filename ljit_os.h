@@ -10,7 +10,7 @@
 **   jit_os_map(at, n)  'n' bytes of new memory, RW, at 'at' or, if it is
 **     NULL, anywhere; NULL if there is no room
 **   JIT_OS_COMMITS  is that only a range of addresses, whose pages get memory
-**     by 'jit_os_protect'? (Windows counts them before they are used)
+**     when they become RW? (Windows counts them before they are used)
 **   jit_os_unmap(p, n)  give back what 'jit_os_map' returned
 **   jit_os_protect(p, n, prot)  change whole pages; 0 if refused
 */
@@ -38,8 +38,9 @@
 
 static int jit_os_protect (void *p, size_t n, int prot) {
   DWORD old;
-  return VirtualAlloc(p, n, MEM_COMMIT, (DWORD)prot) != NULL &&
-         VirtualProtect(p, n, (DWORD)prot, &old) != 0;
+  if (prot == JIT_OS_RW && VirtualAlloc(p, n, MEM_COMMIT, JIT_OS_RW) == NULL)
+    return 0;
+  return VirtualProtect(p, n, (DWORD)prot, &old) != 0;
 }
 
 #else				/* }{ POSIX */

@@ -293,11 +293,12 @@ static int arenainit (JitState *js) {
   if (js->arena == NULL)
     return 0;
   /* probe W^X transitions on the code part */
-  if (!jit_os_protect(js->arena, JIT_OS_COMMITS ? ARENA_PAGE : ARENA_CODE,
+  if ((JIT_OS_COMMITS &&
+       (!jit_os_protect(js->arena, ARENA_PAGE, JIT_OS_RW) ||
+        !jit_os_protect(js->arena + ARENA_CODE, ARENA_MAP, JIT_OS_RW))) ||
+      !jit_os_protect(js->arena, JIT_OS_COMMITS ? ARENA_PAGE : ARENA_CODE,
                       JIT_OS_RX) ||
-      !jit_os_protect(js->arena, ARENA_PAGE, JIT_OS_RW) ||
-      (JIT_OS_COMMITS &&
-       !jit_os_protect(js->arena + ARENA_CODE, ARENA_MAP, JIT_OS_RW))) {
+      !jit_os_protect(js->arena, ARENA_PAGE, JIT_OS_RW)) {
     jit_os_unmap(js->arena, ARENA_SIZE);
     js->arena = NULL;
     return 0;
