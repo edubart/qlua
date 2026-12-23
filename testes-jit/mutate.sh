@@ -99,9 +99,9 @@ genref() {     # gen seed
   local g=$1 s=$2 f gf=fuzzgen_$1.lua; [ "$1" = general ] && gf=fuzzgen.lua
   f=$W/prog/$g-$s; [ ! -f "$f.ref" ] || return 0
   timeout 5 "$STOCK" "$HERE/$gf" "$s" 40 > "$f.lua" 2>/dev/null || { rm -f "$f.lua"; return; }
-  (cd "$W/prog" && ulimit -S -s 1100 && : | env -i PATH="$W/ref:$PATH" LC_ALL=C timeout -k 1 5 lua "$g-$s.lua" > "$f.ref" 2>&1
+  (cd "$W/prog" && ulimit -S -s 1100 && ulimit -S -t 5 && : | env -i PATH="$W/ref:$PATH" LC_ALL=C timeout -k 1 50 lua "$g-$s.lua" > "$f.ref" 2>&1
    echo "exit=$?" >> "$f.ref")
-  grep -q '^exit=\(124\|137\)$' "$f.ref" && rm -f "$f.lua" "$f.ref"
+  grep -q '^exit=\(124\|137\|152\)$' "$f.ref" && rm -f "$f.lua" "$f.ref"
   return 0
 }
 casename() {   # casefile -> its name in mutate.last: without cases/ and .lua
@@ -109,8 +109,8 @@ casename() {   # casefile -> its name in mutate.last: without cases/ and .lua
 }
 caseref() {    # casefile
   local n o; n=$(casename "$1"); o=$W/res/case-${n//\//.}.ref; [ -f "$1" ] && [ ! -f "$o" ] || return 0
-  (cd "$(dirname "$1")" && ulimit -S -s 1100 && : | env -i PATH="$W/ref:$PATH" LC_ALL=C \
-     timeout -k 2 20 lua "$(basename "$1")" > "$o" 2>&1; echo "exit=$?" >> "$o")
+  (cd "$(dirname "$1")" && ulimit -S -s 1100 && ulimit -S -t 20 && : | env -i PATH="$W/ref:$PATH" LC_ALL=C \
+     timeout -k 2 200 lua "$(basename "$1")" > "$o" 2>&1; echo "exit=$?" >> "$o")
 }
 export -f genref casename caseref; export W STOCK HERE
 refs() {       # LASTSEED: every case, and seeds 1 to LASTSEED of every generator
@@ -134,12 +134,13 @@ modeenv() {
     exit) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit" ;;
   esac
 }
+# (limits are of CPU time, so that a busy machine fails nothing)
 # prog MUT MODE FILE DIR NAME OUT: run FILE (cwd DIR) as 'lua NAME', compare with
 # OUT.ref; the job's last output, of the catch if any, stays in res/out.MUT.PID
 prog() {
   local o=$W/res/out.$1.$$
-  (cd "$4" && ulimit -S -s 1100 && : | env -i PATH="$W/jit:$PATH" LC_ALL=C LUA_JIT_MUTATE="$1" \
-     $(modeenv "$2") timeout -k 1 "${TMOP:-5}" lua "$5" > "$o" 2>&1; echo "exit=$?" >> "$o") 2>/dev/null
+  (cd "$4" && ulimit -S -s 1100 && ulimit -S -t "${TMOP:-5}" && : | env -i PATH="$W/jit:$PATH" LC_ALL=C LUA_JIT_MUTATE="$1" \
+     $(modeenv "$2") timeout -k 1 "${TMOP:-5}0" lua "$5" > "$o" 2>&1; echo "exit=$?" >> "$o") 2>/dev/null
   ! cmp -s "$6.ref" "$o"
 }
 fuzzset() {    # MUT SEEDS MODES -> prints the catching check
