@@ -254,7 +254,7 @@ typedef struct Ctx {
    A slot that gets another table may get what is known of that one too: the
    address is forgotten ('newvalues') */
 #define NARR	2
-#define ARRS(R)	(ROOM(R) - NARR)
+#define ARRS(R)	(ROOM(R) - (R)->narr)
 #define ISARR(R,s)	((s) >= ARRS(R) && (s) < ROOM(R))
 /* the last pseudo-slot: ST_ROOM when the checks that hold until the next
    bridge were made (region valid, CallInfos, stack: 'lowinline') */
@@ -294,6 +294,7 @@ typedef struct TR {
   unsigned *weight;               /* [nb] */
   int *loop;                      /* [vn] head of the innermost loop around
                                      the pc if no other is in it, or -1 */
+  int narr;                       /* NARR, or 0: no loop here can use them */
   short arrof[NARR];              /* a slot, or -1 */
   int *lend;                      /* of a loop's start: see 'loops' */
   unsigned w;                     /* (MARK) weight of the current node */
@@ -2436,7 +2437,8 @@ static int layoutchk (TR *R, int pc, int a, int t, uint32_t nc,
 static int arrslot (TR *R, int s, int h) {
   int k, pc;
   for (k = 0; k < NARR && R->arrof[k] != s; k++) ;
-  if (h < 0 || R->mode != M_ANALYZE) return k < NARR ? ARRS(R) + k : -1;
+  if (h < 0 || R->mode != M_ANALYZE || R->narr == 0)
+    return k < NARR ? ARRS(R) + k : -1;
   if (k == NARR) for (k = 0; k < NARR && R->arrof[k] >= 0; k++) ;
   if (k == NARR) return -1;
   R->arrof[k] = (short)s;
@@ -4030,16 +4032,25 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   for (pc = R->h; pc <= R->e; pc++) R->cold[pc] = (unsigned char)never(R, pc);
   for (pc = R->h; pc <= R->e; pc++) closeopen(R, pc);
   for (pc = R->h; pc <= R->e; pc++) inlineat(R, pc, 1);
-  R->ns = R->nr + p->sizeupvalues + NARR + 1;
+  R->nb = R->vn - R->h;
+  nb = (size_t)R->nb;
+  R->weight = (unsigned *)tmem(R, nb * sizeof(unsigned));
+  if (R->weight == NULL) goto done;
+  for (pc = R->h; pc < R->vn; pc++)
+    if (inr(R, pc)) R->plan[pc] = (unsigned char)plan(R, pc);
+  weights(R);
+  loops(R);
+  for (pc = R->h; pc < R->vn; pc++)  /* (see 'items') */
+    if (inr(R, pc) && GET_OPCODE(R->code[pc]) == OP_GETTABLE && R->loop[pc] >= 0 &&
+        R->lend[R->loop[pc]] != 0 && (r->fun || R->loop[pc] != R->h)) R->narr = NARR;
+  R->ns = R->nr + p->sizeupvalues + R->narr + 1;
   memset(R->arrof, -1, sizeof(R->arrof));
   if (R->ns > 250) { R->why = "too large"; goto done; }
-  R->nb = R->vn - R->h;
-  nb = (size_t)R->nb; ns = (size_t)R->ns;
+  ns = (size_t)R->ns;
   R->maxnodes = R->nb * TR_PCNODES;
   if (R->maxnodes > TR_MAXNODES) R->maxnodes = TR_MAXNODES;
   R->antin = (unsigned char *)tmem(R, nb * ns);
   R->antout = (unsigned char *)tmem(R, nb * ns);
-  R->weight = (unsigned *)tmem(R, nb * sizeof(unsigned));
   R->nodeof = (int *)tmem(R, nb * TR_PCNODES * sizeof(int));
   R->nodes = (TNode *)tmemraw(R, (size_t)R->maxnodes * sizeof(TNode));
   R->cur = (State *)tmem(R, ns * sizeof(State));
@@ -4048,10 +4059,6 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->creg = (signed char *)tmem(R, ns);
   if (R->why != NULL) goto done;
   memset(R->nodeof, -1, nb * TR_PCNODES * sizeof(int));
-  for (pc = R->h; pc < R->vn; pc++)
-    if (inr(R, pc)) R->plan[pc] = (unsigned char)plan(R, pc);
-  weights(R);
-  loops(R);
   ant(R);
   if (newnode(R, R->h, 0) < 0) goto done;
   R->nodes[0].dirty = 2;  /* all in memory, unknown */
