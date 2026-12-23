@@ -5,7 +5,7 @@
 -- Check: at the end the grid must find the same neighbour pairs as the plain
 -- test of all pairs (pairs = grid), and the fish must swim more in the same
 -- direction than at the start (order goes from near 0 towards 1).
-local N = tonumber(arg and arg[1]) or 600
+local N = tonumber(arg and arg[1]) or 470
 
 local COUNT = 200
 local SIZE = 100

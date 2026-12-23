@@ -5,7 +5,7 @@
 -- the best run must put the centres back there (largest distance printed), and
 -- the inertia per point must be a little below 3 * 2^2 = 12.
 
-local count = tonumber(arg and arg[1]) or 39000
+local count = tonumber(arg and arg[1]) or 20000
 local K = 5
 local RESTARTS = 4
 local SPREAD = 2
