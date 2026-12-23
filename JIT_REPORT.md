@@ -149,6 +149,8 @@ Small mechanisms that matter to one program each, kept for now: second cache way
 
 Studied on 2026-12-23 on the 8 formerly unseen programs and our 17 numeric ones (branch `study/unseen`, rough prototypes). All six prototypes together: the 8 from 0.62x to 0.75x LuaJIT, the 17 from 0.80x to 0.84x, other programs 0. Each is finished on a branch, with tests and an independent review, before the owner decides.
 
+Ideas 1 to 4 are finished on branch `land/numeric2` (about 250 lines, 110 more in the self-check), not merged. Cycles: our 17 numeric programs -3.9% (0.79x to 0.83x LuaJIT), the 8 programs of the study -14.7% (0.64x to 0.74x), **the second set of 8, which nobody has read, -0.4% (0.61x to 0.61x)**. So these gaps are real but not common: each program is slow for reasons of its own, and eight programs are too few to choose by. Without idea 4 only sor changes.
+
 | # | idea | gain in cycles | lines | risk |
 |---:|:---|:---|---:|:---|
 | 1 | float `%` in registers | grove -56% | 40 | low |
