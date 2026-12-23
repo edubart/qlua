@@ -9,6 +9,7 @@
 #           removed that amd64 cannot test
 #   suite   the upstream testes files, one by one, portable mode
 #   hooks   asynchronous hooks, many states
+#   winhost errors, yields, threads and many states in winhost.c (windows only)
 #   icache  a model of the instruction cache, with the whole arena in use; icstress
 #           (two threads, code at the address of old code) proves something only
 #           on hardware (hw.sh)
@@ -33,7 +34,7 @@ case "$ARCH" in
   arm64) CPU=aarch64 ;;
   windows) CPU=x86_64 ;;
   riscv64) CPU=riscv64; NOPIN="$NOPIN|t2_ver_cap" ;;  # (more code, fewer versions)
-  *) sed -n 2,26p "$0"; exit 2 ;;
+  *) sed -n 2,27p "$0"; exit 2 ;;
 esac
 . "$HERE/pool.sh"
 OUT=$HERE/.build/port-$ARCH${CC:+-$CC}; mkdir -p "$OUT/bin" "$OUT/stock-bin"
@@ -167,7 +168,13 @@ host() {       # NAME [LDFLAGS]: NAME.c, a host of the library
   timeout 60 $CC -O1 -std=gnu99 -I"$OUT/jit" "$HERE/$1.c" "$OUT/jit/liblua.a" \
     -lm $HOSTLIBS -static ${2:-} -o "$OUT/jit/$1" 2> "$OUT/$1.log" && wrapper "$OUT/bin" "$OUT/jit/$1" "$1"
 }
-if [ $ARCH != windows ]; then
+if [ $ARCH = windows ]; then  # (threads end in any order)
+  host winhost && for m in LUA_JIT=0 LUA_JIT_THRESHOLD=0; do
+    env $m timeout 100 "$OUT/bin/winhost" 160 2>&1 | sed '/^after/d; s/, virtual.*//' | sort > "$OUT/winhost.$m"
+  done
+  cmp "$OUT"/winhost.LUA_JIT* && [ "$(grep -c '^thread 0' "$OUT/winhost.LUA_JIT=0")" = 8 ]
+  report winhost $? "$(grep states "$OUT/winhost.LUA_JIT_THRESHOLD=0")"
+else
 host icache -Wl,--wrap=mmap64,--wrap=mprotect,--wrap=__clear_cache,--wrap=__riscv_flush_icache && (cd "$HERE/cases" &&
   LUA_JIT_THRESHOLD=0 timeout 60 "$OUT/bin/icache" mem_code_full.lua t2_items.lua) > "$OUT/icache.out" 2>&1
 report icache $? "$(tail -n 1 "$OUT/icache.out")"
@@ -186,7 +193,7 @@ export -f suite1; export OUT HERE
 mkdir -p "$OUT/suite"
 FILES=$(cd "$SRC/testes" && "$STOCK" "$HERE/suite.lua" | tr ' ' '\n' | grep -vxF "$SKIPFILES")
 for f in $FILES; do
-  e=LUA_JIT_THRESHOLD=0; [[ " $DEFFILES " = *" $f "* ]] && e=LUA_JIT=1
+  e=LUA_JIT_THRESHOLD=0; [[ " $DEFFILES " = *" $f "* ]] && e=LUA_JIT_THRESHOLD=64
   echo "suite1 $e $f"
 done | runjobs "port-$ARCH" > "$OUT/suite.log" 2>&1
 report suite $? "$(wc -w <<< "$FILES") files$(sed 's/^/; /' "$OUT/suite.log" | tr -d '\n')"
