@@ -28,7 +28,7 @@ while [ $# -gt 0 ]; do
     --mode|-m) MODES=${2//,/ }; shift ;;
     --out) OUT=$(realpath -m "$2"); shift ;;
     -*) sed -n 2,16p "$0"; exit 2 ;;
-    *) if [ -d "$1" ]; then f=$(find "$(realpath "$1")" -name '[!_]*.lua' ! -path '*/_*' | sort)
+    *) if [ -d "$1" ]; then f=$(find "$(realpath "$1")" -name '_*' -prune -o -name '*.lua' -print | sort)
        elif [ -f "$1" ]; then f=$(realpath "$1")
        else f=$(ls "$HERE"/{cases,suite/*}/"${1%.lua}.lua" 2>/dev/null); fi
        [ -n "$f" ] || { echo "run: no test $1"; exit 2; }
@@ -66,7 +66,8 @@ run1() {       # MODE FILE -> $OUT/<name>.<mode>
   local lua=lua; [ "$SELF" = 0 ] || lua=$LUA   # (memory, so when it collects, counts this name)
   { cd "$(dirname "$2")" && ulimit -S -s 1100 && : | env -i PATH="$dir:$PATH" LC_ALL=C \
      ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 $(modeenv "$1") \
-     timeout -k 2 "$TMO" "$lua" "$(basename "$2")" > "$o" 2>&1; echo "exit=$?" >> "$o"; } 2> /dev/null
+     timeout -k 2 "$TMO" "$lua" "$(basename "$2")" > "$o" 2>&1
+    printf '\nexit=%d\n' $? >> "$o"; } 2> /dev/null
   [ "$SELF" = 0 ] || sed -i 's/^==[0-9]*==/==PID==/' "$o"   # (asan reports)
 }
 export -f run1 modeenv outname; export TMO OUT SELF HERE LUA
