@@ -38,6 +38,7 @@ typedef struct CkSt {
   int w, nf, base, room, ex, dead;
   int skip;  /* the inlined '__index' function does not run: method known */
   int t1call;  /* this CALL ran in a stencil of tier 1 */
+  int top;  /* the slot of L->top after a builtin that was open, or 0 */
   Fact f[512];
 } CkSt;
 
@@ -242,6 +243,16 @@ static uintptr_t cklay (TR *R, int i, const Val *L) {
          ckitemkey(ckoff(L[y->nc & 0xff], y->nc >> 8));
 }
 
+/* the slot of L->top before 'pc', if this comes after a builtin whose call was
+   open and takes all values up to there; else 0 */
+static int cktopat (TR *R, int pc) {
+  return (pc > R->h && R->open[pc - 1]) ? GETARG_A(R->code[pc - 1]) + 1 : 0;
+}
+static void cktop (Ck *K, const CkSt *S, int pc) {
+  int s = cktopat(K->R, pc);
+  ck(!s || S->top == s, "top of an open call", S->top);
+}
+
 /* the state 'd' of a node: what the machine has there ('in'), or a claim
    that must hold for 'L' */
 static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
@@ -300,6 +311,8 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       }
   }
   if (in) S->room = d[ROOM(R)];
+  if (in) S->top = cktopat(R, R->nodes[m].pc);
+  cktop(K, S, R->nodes[m].pc);
   ck(S->room || !d[ROOM(R)], "room not checked", 0);
 }
 
@@ -367,6 +380,7 @@ static void ckleave (Ck *K, CkSt *S, int pc, const Val *L) {
   for (s = 0; s < K->R->nr; s++)
     ck(S->mem[s] == L[s], "not stored at an exit", s);
   ck(S->base == CT(K->R, pc)->off, "frames at an exit", S->base);
+  cktop(K, S, pc);
 }
 
 /* names: a type's letter; the operand 'p' of type 'ty' (0: any): 'k' the
@@ -572,13 +586,14 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
 #define IS(n)	(strncmp(nm, n, sizeof(n) - 1) == 0)
   if (t->t1pc >= 0) ck(S->base == (t->pushed ? CT(R, t->t1pc)->off : 0), "base", 0);
   ckbuiltin(K, S);
+  if (t->t1pc >= 0 && !S->t1call) cktop(K, S, t->t1pc);
   if (t->t1pc >= 0 && (nm[0] != 't' || nm[2] != '_')) {  /* tier 1's: any effect */
     for (s = 0; s < R->nr; s++)
       ck(S->mem[s] == B[s], "not stored at a bridge", s);
     for (s = 0; s < ROOM(R); s++)
       S->mem[s] = S->L[0][s] = S->L[1][s] = S->L[2][s] = vnew(K->pc, 256 + s);
     memset(S->reg, 0, sizeof(S->reg)); memset(S->out, 0, sizeof(S->out));
-    S->nf = S->room = 0; S->t1call = 1; *J = *S; return;
+    S->nf = S->room = S->top = 0; S->t1call = 1; *J = *S; return;
   }
   p = strrchr(nm, '_');  /* the last register, and the one before it */
   p = (p != NULL) ? p + 1 : nm;
@@ -685,6 +700,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   }
   else if (IS("t2_movemem")) S->mem[ra] = S->mem[rb];
   else if (IS("tr_nil")) S->mem[ra] = V_NIL;
+  else if (IS("tr_settop")) S->top = ra;
   else if (IS("tr_mmindex")) {
     ck(S->room, "room not checked", ra);
     ck(R->inl[K->pc] && ra == R->ctx[R->inl[K->pc]].off - 1, "frame", ra);
@@ -897,6 +913,9 @@ static void ckregion (TR *R) {
       int s;
       for (s = 0; s < ROOM(R); s++)
         S.mem[s] = S.L[0][s] = S.L[1][s] = S.L[2][s] = vnew(-1, s);
+      S.top = cktopat(R, K->pc);  /* (a guard there leads here: the builtin ran
+                                     in the older version too, else its call
+                                     and what follows were bridges) */
     }
     else {
       ckclaims(K, &S, n, S.L[0], 1);

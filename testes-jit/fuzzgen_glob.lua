@@ -40,12 +40,14 @@ end
 local real, exp, sin = assert, math.exp, math.sin
 local G = _G
 local function mine(v, m) return m or v, v, 5 end
+local function none() end
 local function mk(k)          -- an environment
   local E = {assert = real, math = {exp = math.exp, sin = math.sin, fmod = math.fmod, atan = math.atan,
                log = math.log, floor = math.floor, max = math.max},
              exp = math.exp, sin = math.sin, fmod = math.fmod, val = k, num = k * 0.5, G = 0,
              debug = debug, setmetatable = setmetatable, rawset = rawset, collectgarbage = collectgarbage,
-             coroutine = coroutine, out = out, mine = mine, real = real, pcall = pcall, select = select,
+             coroutine = coroutine, out = out, mine = mine, none = none, real = real, max = math.max,
+             count = function(...) return select('#', ...) end, pcall = pcall, select = select,
              type = type, tostring = tostring, string = string}
   E.E = E
   return E
@@ -63,7 +65,13 @@ local num = FLT and function() return pick{"0.5", "1.25", "2.0", "0.0", "-1.5"} 
                  or function() return pick{"1", "2", "3", "0", "-1", "7"} end
 local FN = {"exp", "sin", "fmod", "math.exp", "math.sin", "math.fmod", "math.atan", "math.log"}
 local function call(a, b)      -- a C function or an assert as an expression
-  local f = R(14)
+  local f = R(18)
+  if f > 14 then               -- open calls: all their results are arguments
+    local g = pick{"sin(" .. b .. ")", "math.sin(" .. b .. ")", "exp(" .. b .. " * 0.01)", "max(" .. b .. ", " .. a .. ")",
+                   "max(" .. a .. ", sin(" .. b .. "))"}
+    local f = pick{"max(" .. a .. ", ", "math.max(", "count(1, ", "count(", "math.floor(", "select('#', " .. a .. ", ", "#({"}
+    return f .. g .. (f == "#({" and "})" or ")")
+  end
   if f <= 4 then return "assert(" .. a .. ")" end
   if f == 5 then return "(assert(" .. a .. ", " .. b .. "))" end
   if f == 6 then return "exp(" .. a .. " * 0.01)" end
@@ -129,7 +137,7 @@ for f = 1, NF do
     "setmetatable({}, {__gc = function() assert = what end}); collectgarbage()",
     "coroutine.wrap(function() assert = what; for q = 1, 20 do E['c' .. q] = q end end)()",
     "assert(false, 'm' .. i)", "assert(nil)", "assert(false, E)", "assert()", "V(1); assert = what", "setmetatable(E, {__index = other, __newindex = function(t, k, v) G = G + 1 end}); newg = 1; val = nil",
-    "assert = 5", "a = '3'", "b = nil", "c = 1/0", "d = false", "exp = nil", "local s = val; val = 'x'; val = s",
+    "exp = mine", "sin = mine", "max = mine", "math.sin = mine", "sin = none", "max = none", "assert = 5", "a = '3'", "b = nil", "c = 1/0", "d = false", "exp = nil", "local s = val; val = 'x'; val = s",
     "local x <close> = setmetatable({}, {__close = function() assert = what end})",
   }
   if HOOKS then

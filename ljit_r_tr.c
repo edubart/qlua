@@ -268,6 +268,7 @@ typedef struct TR {
   short *ctxof;            /* [vn] */
   int *retto;              /* [vn] where an inlined return goes, or -1 */
   short *inl;              /* [vn] context a CALL is inlined as, or 0 */
+  unsigned char *open;     /* [vn] a builtin's call that was open: 'closeopen' */
   unsigned char *cold;     /* [vn] not compiled: the region leaves there */
   unsigned char *pred;     /* [vn] a test of which one way is compiled: 1 the
                               next pc, 2 the jump (0: both) */
@@ -453,8 +454,17 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
         *ty = findfb(R, q, s, 0)->ty;  /* seen */
         return NULL;
       }
-      if (op == OP_CALL && builtin(R, q, depth + 1) == MO_ASSERT)
-        return specval(R, q, s + 1, depth + 1, ty);
+      if (op == OP_CALL) {  /* of what a builtin gives */
+        int m = builtin(R, q, depth + 1), a = GETARG_A(R->code[q]) + 1;
+        if (m == MO_ASSERT) return specval(R, q, s + 1, depth + 1, ty);
+        if (m == MO_FLOOR || m == MO_CEIL) { *ty = TY_INT; return NULL; }
+        if (m == MO_SQRT || m >= MO_EXP) { *ty = TY_FLT; return NULL; }
+        if (m != MO_NONE) {  /* (as its first operand) */
+          v = specval(R, q, a, depth + 1, ty);
+          if (*ty == TY_UNK) *ty = tagtype(v);
+          return NULL;
+        }
+      }
       v = specdef(R, q, depth + 1, ty);
       if (v != NULL || *ty != TY_UNK) return v;
       break;
@@ -681,7 +691,8 @@ static int builtin (TR *R, int pc, int depth) {
   int st = PI(R, pc)->st, n = GETARG_B(i) - 1, ty, m;
   const TValue *v = NULL;
   lua_CFunction fn;
-  if (st == JIT_ST_CALL) v = specval(R, pc, GETARG_A(i), depth, &ty);
+  if (st == JIT_ST_CALL || st == JIT_ST_CALL__b0 || st == JIT_ST_TAILCALL ||
+      st == JIT_ST_TAILCALL__b0) v = specval(R, pc, GETARG_A(i), depth, &ty);
   fn = (v != NULL && ttislcf(v)) ? fvalue(v) : luaJ_intr_cfn(st);
   for (m = NBUILTIN - 1; m > MO_NONE; m--)
     if (fn == R->fns[m] && n >= builtins[m].lo && n <= builtins[m].hi &&
@@ -830,13 +841,14 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     case OP_GETTABUP:
       return (!R->ctxof[pc] || bakedsite(R, pc)) ? P_GETGLOB : P_TM;
     case OP_CALL: {
-      int m = builtin(R, pc, 0);
-      if (m == MO_NONE) return P_TM;
-      if (m == MO_ASSERT) return P_ASSERT;
+      int m = builtin(R, pc, 0), no;
+      no = (R->open[pc] && !luaJ_mutated("t2.open.cold")) ? P_COLD : P_TM;
+      if (m == MO_ASSERT && !R->open[pc]) return P_ASSERT;
+      if (m == MO_NONE || m == MO_ASSERT) return no;
       xt = type(R, pc, GETARG_A(i) + 1);
       for (yt = 2; yt < GETARG_B(i); yt++)  /* all of one type */
-        if (type(R, pc, GETARG_A(i) + yt) != xt) return P_TM;
-      return (xt == TY_INT || xt == TY_FLT) ? P_MATH : P_TM;
+        if (type(R, pc, GETARG_A(i) + yt) != xt) return no;
+      return (xt == TY_INT || xt == TY_FLT) ? P_MATH : no;
     }
     default:
       if ((op < OP_ADDI || op > OP_SHR) && (op < OP_EQ || op > OP_GEI)) return P_TM;
@@ -864,6 +876,34 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
   if ((op == OP_MODK || op == OP_IDIVK) && l_castS2U(y.i) + 1u <= 1u)
     return P_TM;
   return P_ARITH;
+}
+
+/*
+** An open call of a builtin, 'f(x, g(y))' or 'return g(y)', has one result: it
+** becomes a call for one, and what follows gets the number of its arguments.
+** A tail call is such a call too: a C function takes no frame.  L->top is
+** set all the same, for tier 1's code of what follows.  When the types are not
+** those of a builtin after all, the region leaves (P_COLD), and the next
+** version has the open call.
+*/
+static void closeopen (TR *R, int pc) {
+  Instruction old = R->code[pc], *i = &R->code[pc], *q = i + 1;
+  OpCode op = GET_OPCODE(old);
+  const TValue *v;
+  int m, ty;
+  if (!(op == OP_TAILCALL || (op == OP_CALL && GETARG_C(old) == 0)) ||
+      findfb(R, pc, CT(R, pc)->off, 3) != NULL) return;
+  SET_OPCODE(*i, OP_CALL); SETARG_C(*i, 2);
+  m = builtin(R, pc, 0);  /* (it may go by the name alone) */
+  v = specval(R, pc, GETARG_A(old), 0, &ty);
+  if (m == MO_NONE || m == MO_ASSERT || kind(R, pc, guessn) != P_MATH ||
+      (v != NULL && !(ttislcf(v) && fvalue(v) == R->fns[m]))) { *i = old; return; }
+  R->open[pc] = 1;
+  op = GET_OPCODE(*q);
+  if (op == OP_CALL || op == OP_TAILCALL)
+    SETARG_B(*q, GETARG_A(*i) - GETARG_A(*q) + 1);
+  else if (op == OP_RETURN && R->ctxof[pc] > 0)
+    SETARG_B(*q, GETARG_A(*i) - GETARG_A(*q) + 2);
 }
 
 static int plan (TR *R, int pc) {
@@ -3069,6 +3109,8 @@ static int lowmath (TR *R, int pc) {
     }
     if (!ok || !stdef(R, a, rt, d)) return 0;
     if (!same && !luaJ_mutated("t2.bi.dead") && !storeslot(R, rt, d, top)) return 0;
+    if (R->open[pc] && !luaJ_mutated("t2.open.top") &&
+        slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
   }
   return fall(R, pc + 1);
 }
@@ -3729,11 +3771,13 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
     R->cold[vp] = k < q->sizecode && never(R, vp);
   }
   R->vn += q->sizecode + 2;
+  memset(R->open + X->start, 0, (size_t)q->sizecode + 2);
+  for (k = 0; k < q->sizecode; k++) closeopen(R, X->start + k);
   /* returns */
   for (k = 0; k < q->sizecode; k++) {
-    Instruction o = q->code[k];
-    OpCode op = GET_OPCODE(o);
     int vp = X->start + k, nr;
+    Instruction o = R->code[vp];
+    OpCode op = GET_OPCODE(o);
     if (op == OP_RETURN0) nr = 0;
     else if (op == OP_RETURN1) nr = 1;
     else if (op == OP_RETURN && !GETARG_k(o) && GETARG_C(o) == 0 &&
@@ -3742,7 +3786,7 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
     R->retto[vp] = pc + 1;
     if (c == 1) R->code[vp] = CREATE_sJ(OP_JMP, OFFSET_sJ, 0);
     else if (nr == 0) R->code[vp] = CREATE_ABCk(OP_LOADNIL, a, 0, 0, 0);
-    else R->code[vp] = CREATE_ABCk(OP_MOVE, a, GETARG_A(o) + off, 0, 0);
+    else R->code[vp] = CREATE_ABCk(OP_MOVE, a, GETARG_A(o), 0, 0);
   }
   R->inl[pc] = (short)x;
   if (R->nr < off + q->maxstacksize) R->nr = off + q->maxstacksize;
@@ -3794,7 +3838,7 @@ static void trycall (TR *R, int pc, int depth) {
   int a = GETARG_A(i), ty;
   const TValue *v;
   if (GETARG_B(i) == 0 || (GETARG_C(i) != 1 && GETARG_C(i) != 2) ||
-      findfb(R, pc, a, 0) != NULL) return;
+      (R->open[pc] && !luaJ_mutated("t2.open.inline")) || findfb(R, pc, a, 0) != NULL) return;
   v = specval(R, pc, a, 0, &ty);
   if (v != NULL && ttisLclosure(v))
     inlinefn(R, pc, depth, clLvalue(v), a + 1, 0);
@@ -3914,6 +3958,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->ctxof = (short *)tmem(R, (size_t)R->maxvn * sizeof(short));
   R->retto = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
   R->inl = (short *)tmem(R, (size_t)R->maxvn * sizeof(short));
+  R->open = (unsigned char *)tmem(R, (size_t)R->maxvn);
   R->cold = (unsigned char *)tmem(R, (size_t)R->maxvn);
   R->pred = (unsigned char *)tmem(R, (size_t)R->maxvn);
   R->plan = (unsigned char *)tmem(R, (size_t)R->maxvn);
@@ -3930,6 +3975,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   memset(R->retto, -1, (size_t)R->maxvn * sizeof(int));
   R->vn = p->sizecode + 2;
   for (pc = R->h; pc <= R->e; pc++) R->cold[pc] = (unsigned char)never(R, pc);
+  for (pc = R->h; pc <= R->e; pc++) closeopen(R, pc);
   for (pc = R->h; pc <= R->e; pc++) inlineat(R, pc, 1);
   R->ns = R->nr + p->sizeupvalues + 1;
   if (R->ns > 250) { R->why = "too large"; goto done; }
