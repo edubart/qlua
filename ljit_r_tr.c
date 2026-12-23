@@ -1651,8 +1651,8 @@ static void merge (TR *R, int m, const State *s) {
     }
   for (k = R->ns - 1; k >= 0; k--) {  /* (sources that are upvalues first) */
     int v = s[k], o = d[k], n, up = (k >= R->nr && k != ROOM(R));
-    if (N->dirty && o == 0 ? deadslot(R, N->pc, k)  /* (given up on an edge) */
-                           : drops(R, s, N->pc, k) && !HASSLOT(&srcs, k)) {
+    /* nothing is claimed of a dead slot: it is given up on some edge */
+    if (deadslot(R, N->pc, k) && (!HASSLOT(&srcs, k) || (N->dirty && !o))) {
       if (o != 0) { d[k] = 0; changed = 1; }
       continue;
     }
@@ -1984,6 +1984,8 @@ static int fixup (TR *R, int m) {
         State *p = &R->insave[(size_t)m * (size_t)R->ns];
         d[s] = (State)((t & ST_COPY) ? TYPE(p[SRC(t)]) : (t & ST_SUM) ? TY_INT : 0);
         p[s] = d[s];
+        if (deadslot(R, tpc, SRC(t)) && !issource(R, d, SRC(t)))
+          d[SRC(t)] = p[SRC(t)] = 0;  /* (only the copy needed it) */
         R->weak = 1;
       }
       else if ((t & ST_REG) && R->creg[s] != R->wcol[webfind(R, WIN(R, m, s))])
