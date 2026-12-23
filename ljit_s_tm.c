@@ -223,9 +223,15 @@ JIT_STENCIL(psetm_##ks##_##t) {  \
 /*
 ** Items of a counted loop ('items', ljit_r_tr.c), the table in slot RB.
 ** rchk: from key k on, as many as the loop's count (slot RA) says, step 1 (the
-** next slot), are floats in the array part.  rget, rset: one of them.
+** next slot), are floats in the array part.  rget, rset: one of them.  arr: the
+** address of the array, for xget and xset (below): the same, by it.
 */
 #define RITEM(k)	(hvalue(JIT_vRB)->array[-I(k)].n)
+#define XITEM(k,t)	(((Value *)(uintptr_t)I(t))[-I(k)].n)
+#define ARR(t)  \
+JIT_STENCIL(arr_##t) {  \
+  I(t) = (lua_Integer)(uintptr_t)hvalue(JIT_vRB)->array; JIT_NEXT(); }
+EACHI(ARR)
 #define RNG(k)  \
 JIT_STENCIL(rchk_##k) {  \
   const Table *h = hvalue(JIT_vRB);  \
@@ -336,6 +342,8 @@ JIT_STENCIL(bsetm_##t) {  \
   PGI(a,k,K,t) PGI(b,k,K,t) PGI(c,k,K,t)  \
   PSI(a,k,K,t) PSI(b,k,K,t) PSI(c,k,K,t)
 #define PF_KR(k,t,a,b,c)  \
+  JIT_STENCIL(xgetf_7_##k##_##t) { F(7) = XITEM(k, t); JIT_NEXT(); }  \
+  JIT_STENCIL(xsetf_7_##k##_##t) { XITEM(k, t) = F(7); JIT_NEXT(); }  \
   KSET(ksetf_7, k, t, LUA_VNUMFLT, n = F(7))  \
   KSI(a,k,t) KSI(b,k,t) KSI(c,k,t) KSI(k,k,t)  \
   PF_KT(k,KEY(k),t) PF_I(k,KEY(k),t,a,b,c) PGI(k,k,KEY(k),t) PSI(k,k,KEY(k),t)  \

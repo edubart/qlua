@@ -25,6 +25,7 @@ typedef uint64_t Val;
 #define V_JUNK	0
 #define V_NIL	8
 #define V_ROOM	16	/* of the pseudo-slot ROOM, for its facts */
+#define V_STALE	24	/* the address of an array that may be another by now */
 #define VNEG(x)	((x) ^ (Val)1 << 63)
 
 typedef struct Fact { Val v; int ty; uintptr_t fn; } Fact;
@@ -253,6 +254,9 @@ static void cktop (Ck *K, const CkSt *S, int pc) {
   ck(!s || S->top == s, "top of an open call", S->top);
 }
 
+/* the address of the array of the table 'v' */
+static Val ckarr (Val v) { return vop('a', v, 0); }
+
 /* the state 'd' of a node: what the machine has there ('in'), or a claim
    that must hold for 'L' */
 static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
@@ -268,6 +272,16 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
     }
   for (s = 0; s < ROOM(R); s++) {
     int v = d[s], ty = TYPE(v), c;
+    if (ISARR(R, s)) {
+      int o = R->arrof[s - ARRS(R)];
+      if (!(v & ST_REG)) continue;
+      c = R->wcol[webfind(R, WIN(R, m, s))];
+      if (in) { ck(!S->reg[c], "register of two values", s); S->reg[c] = ckarr(L[o]); }
+      for (i = 0; i < R->nlayout; i++)  /* (without items no one uses it) */
+        ck(!(R->nodes[m].facts[o] >> i & 1) || R->layout[i].key != NULL ||
+           R->layout[i].ty != TY_FLT || S->reg[c] == ckarr(L[o]), "not the array", o);
+      continue;
+    }
     if (v & ST_COPY) {
       ck(!(d[SRC(v)] & ST_COPY), "copy of a copy", s);
       if (in) L[s] = L[SRC(v)];
@@ -453,7 +467,10 @@ static void cknomm (Ck *K, CkSt *S) {
   }
 }
 static void cknolayouts (CkSt *S) {
-  int i;
+  int i, r;
+  for (i = 0; i < 256; i++)
+    for (r = 0; r < NIREG; r++)
+      if (S->reg[r] == ckarr(S->L[0][i])) S->reg[r] = V_STALE;
   for (i = 0; i < S->nf; i++)
     if ((S->f[i].fn >= FNLAYOUT && S->f[i].fn <= FNLAYOUT + MAXFACTS) ||
         (S->f[i].fn & CKITEM)) S->f[i].fn = 0;
@@ -475,13 +492,14 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
        "key", key);
     p += (p[1] == '_') ? 2 : 1;
   }
-  ck((*p ? ckopnd(K, S, t, TY_TAB, p) :
+  if (nm[0] == 'x') ck(REG(TY_INT, p) == ckarr(B[tab]), "array", tab);
+  else ck((*p ? ckopnd(K, S, t, TY_TAB, p) :
       S->mem[nm[0] == 'r' ? t->rb / sizeof(StackValue) : (size_t)tab]) == B[tab],
      "table", tab);
   if (nm[0] == 'b' && ty)
     ck(knownfn(S, B[tab], cklayout(K, t, ty)), "layout not checked", tab);
   else if (nm[0] == 'b' && !get) cknolayouts(S);
-  if (nm[0] == 'r') {  /* by the index of a loop whose items were checked */
+  if (nm[0] == 'r' || nm[0] == 'x') {  /* by the index of a loop whose items were checked */
     int l, ok = 0;
     for (l = 0; l < K->R->nlayout; l++) {
       const Layout *y = &K->R->layout[l];
@@ -816,7 +834,12 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     know(K, S, S->mem[rb], 0, FNLAYOUT + (uintptr_t)layoutof(R, (uint32_t)ra,
          NULL, TY_FLT));
   }
-  else if (t->t1pc >= 0 || IS("tm_rget") || IS("tm_rset")) cktab(K, S, t, nm + 3);
+  else if (IS("tm_arr_")) {
+    ck(vtype(S, S->mem[rb]) == TY_TAB, "no table", rb);
+    REG(TY_INT, p) = ckarr(S->mem[rb]);
+  }
+  else if (t->t1pc >= 0 || IS("tm_rget") || IS("tm_rset") || IS("tm_xget") ||
+           IS("tm_xset")) cktab(K, S, t, nm + 3);
   else ckfail(K, "unknown stencil", 0);
 }
 static void ckitem (Ck *K, CkSt *S, CkSt *J) {

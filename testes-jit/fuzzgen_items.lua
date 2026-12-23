@@ -70,7 +70,8 @@ local function stmt ()
   if r == 15 then return pick{"a, b = b, a", "a = u1", "u1 = b", "c = b", "u1, u2 = u2, u1"} end
   -- the rare ones
   return "if " .. pick{"late and ", "late and ", ""} .. idx[#idx] .. " == " .. R(12) .. " then " ..
-    (r == 16 and pick{"break", "goto done"} or r == 17 and "a[n + 1] = 0.5" or store(odd())) .. " end"
+    (r == 16 and pick{"break", "goto done"} or r == 17 and
+     pick{"a[n + 1] = 0.5", "u1[n + 1] = 0.5; u1[n + 2] = 0.5", "for q = n, n + 40 do b[q] = q + 0.5 end"} or store(odd())) .. " end"
 end
 function block ()
   local i = ({"i", "j", "l"})[depth + 1]
