@@ -29,7 +29,7 @@ for f in cases/[!_]*.lua; do
   c=$(basename "$f" .lua)
   [ "$c" = nan_sign ] && continue  # (see port.sh)
   run stock "$c"
-  for e in LUA_JIT_THRESHOLD=0 LUA_JIT=1; do
+  for e in LUA_JIT_THRESHOLD=0 LUA_JIT_THRESHOLD=64; do
     run jit "$c" $e; cmp -s "out/$c.stock" "out/$c.jit" || { bad+=" $c($e)"; cp "out/$c.jit" "out/$c.$e"; }
   done
 done

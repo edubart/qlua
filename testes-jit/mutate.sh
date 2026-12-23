@@ -126,7 +126,7 @@ TESTES=$(cd "$MB/testes" && timeout 10 ../lua "$HERE/suite.lua")
 # ------------------------------------------------------------ one mutant
 modeenv() {
   case "$1" in
-    def)  echo "LUA_JIT=1" ;;
+    def)  echo "LUA_JIT=1 LUA_JIT_THRESHOLD=64" ;;
     thr0) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0" ;;
     exit) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit" ;;
   esac

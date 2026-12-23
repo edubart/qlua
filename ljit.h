@@ -18,8 +18,9 @@
 **   LUA_JIT_TIER=1        tier 1 only (tests and measurements)
 **   LUA_JIT_THRESHOLD=n   calls/back-edges of a function before it is
 **                         compiled, and then of a loop or a function
-**                         before tier 2 compiles it (default 64; 0: at
-**                         once)
+**                         before tier 2 compiles it, and failures of a
+**                         check there before it compiles again (0: at once;
+**                         default 64, 4096 and 256)
 **   LUA_JIT_STRESS=exit   leave to the driver before every instruction
 **                         (re-enter through the pcmap; with a hook set
 **                         since the last poll, go on): tests only

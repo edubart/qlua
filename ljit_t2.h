@@ -8,9 +8,9 @@
 ** body with fixed parameters.  The tier-1 back-edge of a loop, and the
 ** prologue of a function, go through an out-of-line probe (t2_probe,
 ** ljit_s_t2.c) that enters the candidate's REGION: a second copy of its
-** code, compiled (ljit_r_tr.c) when the probe has run as often as tier 1
-** waits for a function (LUA_JIT_THRESHOLD), which keeps integers, floats
-** and table pointers in machine registers.
+** code, compiled (ljit_r_tr.c) when the probe has run often enough
+** (LUA_JIT_THRESHOLD), which keeps integers, floats and table pointers in
+** machine registers.
 **
 ** A region accepts every opcode.  What it has no register version for
 ** runs its tier-1 stencil, either a copy that leaves the registers alone

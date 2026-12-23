@@ -62,7 +62,7 @@ OUT=${OUTDIR:-$HERE/.build/fuzz${GENARG:+-$GENARG}}; rm -rf "$OUT"; mkdir -p "$O
 modeenv() {
   case "$1" in
     off|ref)  echo "LUA_JIT=0" ;;
-    def)  echo "LUA_JIT=1" ;;
+    def)  echo "LUA_JIT=1 LUA_JIT_THRESHOLD=64" ;;
     thr0) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0" ;;
     exit) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit" ;;
     t[0-9]*) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=${1#t}" ;;   # t1, t7: threshold N

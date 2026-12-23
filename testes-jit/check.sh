@@ -75,7 +75,7 @@ asynchook() {  # hooks set asynchronously (asynchook.c): every mode prints what 
   timeout 60 $CC -O1 -std=gnu99 -DLUA_USE_LINUX -I"$REL" "$HERE/asynchook.c" "$REL/liblua.a" \
     -lm -ldl -o "$REL/asynchook" || return 1
   for m in off def thr0 exit; do
-    case $m in off) e=LUA_JIT=0 ;; def) e=LUA_JIT=1 ;;
+    case $m in off) e=LUA_JIT=0 ;; def) e=LUA_JIT_THRESHOLD=64 ;;
       thr0) e=LUA_JIT_THRESHOLD=0 ;; exit) e="LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit" ;; esac
     [ "$(env -i $e taskset -c "$GATE_CPUS" timeout -k 2 60 "$REL/asynchook" "$HERE/hookstate.lua" \
          2>/dev/null)" = $'bad\t0\tnil\tnil' ] || { echo "asynchook: DIFF hookstate.lua $m"; rc=1; }
@@ -93,7 +93,7 @@ dumpcheck() {  # the code compiled for every benchmark (dumpcheck.lua)
   printf 'dump1 %s\n' "$SRC"/bench/programs/*.lua | runjobs dumpcheck > /dev/null &&
   pooljob timeout -k 5 60 "$REL/lua" "$HERE/dumpcheck.lua" "$d"
 }
-dump1() { env -i LUA_JIT_DUMP="$HERE/.build/dump" timeout 30 "$REL/lua" "$1"; }
+dump1() { env -i LUA_JIT_THRESHOLD=64 LUA_JIT_DUMP="$HERE/.build/dump" timeout 30 "$REL/lua" "$1"; }
 
 fuzz() {       # GEN SEEDS [MODES]: fuzz.sh against stock with the release binary
                # that checks its regions (ljit_r_trck.h)

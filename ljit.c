@@ -62,7 +62,12 @@ JIT_FINGERPRINT(JIT_FPCHK)
 ** =======================================================
 */
 
+/* tier 2 waits longer for a region: compiling one costs far more, which runs
+   of a few milliseconds do not get back; not so long for a failing guard,
+   whose region is hot already */
 #define JIT_DEF_THRESHOLD	64
+#define JIT_DEF_T2REGION	4096
+#define JIT_DEF_T2GUARD		256
 
 /* one arena per state, all of them near the executable: the largest
    benchmark needs 1.1 MB of code */
@@ -84,7 +89,7 @@ JIT_FINGERPRINT(JIT_FPCHK)
 typedef struct JitState {
   JitLibEntry libtab[JIT_LIBTAB + JIT_LIBPAD];  /* first: luaJ_libtab */
   int on;           /* LUA_JIT */
-  int threshold;    /* LUA_JIT_THRESHOLD */
+  int threshold, t2region, t2guard;  /* LUA_JIT_THRESHOLD */
   int stress;       /* LUA_JIT_STRESS=exit */
   int stats;        /* LUA_JIT_STATS */
   const char *dump; /* LUA_JIT_DUMP: directory for code dumps, or NULL */
@@ -177,10 +182,16 @@ static void inittables (void) {
 }
 
 
-/* tier 2 compiles for a loop, a function or a failing guard that ran this
-   often (in tier-1 code) */
-unsigned luaJ_threshold (lua_State *L) {
-  return (unsigned)G(L)->jit->threshold;
+/* tier 2 compiles for a loop or a function, or for a failing guard, that ran
+   this often (in tier-1 code) */
+unsigned luaJ_threshold (lua_State *L, int guard) {
+  JitState *js = G(L)->jit;
+  return (unsigned)(guard ? js->t2guard : js->t2region);
+}
+
+static int threshold (int def) {
+  int n = envint("LUA_JIT_THRESHOLD", def);
+  return (n < 0) ? 0 : n;
 }
 
 
@@ -196,8 +207,9 @@ void luaJ_initstate (lua_State *L) {
     return;  /* JIT off */
   js->on = 1;
   luaJ_libinit(js->libtab);
-  js->threshold = envint("LUA_JIT_THRESHOLD", JIT_DEF_THRESHOLD);
-  if (js->threshold < 0) js->threshold = 0;
+  js->threshold = threshold(JIT_DEF_THRESHOLD);
+  js->t2region = threshold(JIT_DEF_T2REGION);
+  js->t2guard = threshold(JIT_DEF_T2GUARD);
   {
     const char *s = getenv("LUA_JIT_STRESS");
     js->stress = (s != NULL && strcmp(s, "exit") == 0);
