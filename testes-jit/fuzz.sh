@@ -140,4 +140,6 @@ if [ "$GENARG" = t2 ]; then
 fi
 printf 'fuzz: seeds %s: %d ok, %d discarded, %d rare, %d UNSTABLE, %d FAILED, %.1fs\n' "$SEEDS" "$nok" "$nd" "$nr" "$nu" "$nf" \
   "$(echo "($(date +%s%N) - $T0)/10^9" | bc -l)"
+# (every seed has a result, and not all programs were discarded)
+[ "$nt" = $((B - A + 1)) ] && [ "$nok" -gt 0 ] || { echo "fuzz: FAILED, $nt results for seeds $SEEDS, $nok ok"; exit 1; }
 [ "$nf" = 0 ] && [ "$nu" = 0 ]

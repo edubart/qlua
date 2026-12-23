@@ -28,5 +28,6 @@ for c in "${CASES[@]}"; do
     fi
   done < <(grep '^-- decide: ' "$c")
 done
+[ $n -gt 0 ] || { echo "decide: FAILED, no cases"; rc=1; }
 [ $rc = 0 ] && echo "decide: $n cases, every decision as pinned"
 exit $rc

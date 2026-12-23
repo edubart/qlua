@@ -9,7 +9,7 @@
 # --self: the reference is BIN with LUA_JIT=0, for builds with other limits than
 # stock (ltests, asan).  A new test is a .lua file in one of these folders;
 # names that start with '_' are not tests.  A test that dies of a signal, an
-# assertion or a sanitizer fails, unless it has a line "-- may crash"; --self
+# assertion or a sanitizer, or whose Lua does not start, fails, unless it has a line "-- may crash"; --self
 # leaves out those with a line "-- release only".
 set -u
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -37,10 +37,12 @@ while [ $# -gt 0 ]; do
   shift
 done
 [ ${#FILES[@]} = 0 ] && FILES=($(alltests))
+[ ${#FILES[@]} -gt 0 ] || { echo "run: FAILED, no tests in $HERE"; exit 2; }
 [ -x "$LUA" ] || { echo "run: no binary $LUA (testes-jit/gate.sh --build, or --lua BIN)"; exit 2; }
 if [ $SELF = 1 ]; then
   STOCK=$LUA; MODES=" $MODES "; MODES=${MODES/ off / }
   FILES=($(grep -L '^-- release only' "${FILES[@]}"))
+  [ ${#FILES[@]} -gt 0 ] || { echo "run: FAILED, no test for --self"; exit 2; }
 elif [ ! -x "$STOCK" ]; then echo "run: no stock binary $STOCK (bench/build-engines.sh)"; exit 2; fi
 rm -rf "$OUT"; mkdir -p "$OUT/ref" "$OUT/jit"
 # both binaries run as plain 'lua' (argv[0] appears in error messages)
@@ -87,7 +89,7 @@ for f in "${FILES[@]}"; do
   [ $crash = 1 ] && grep -q 'Assertion' "$o.ref" && continue
   for m in ref $MODES; do
     if grep -qx 'exit=\(124\|137\|152\)' "$o.$m"; then failed TIMEOUT $m "$f"
-    elif [ $crash = 0 ] && grep -qaE '^exit=(12[89]|1[3-9][0-9]|2[0-9][0-9])$|ERROR: [A-Za-z]*Sanitizer|: runtime error: ' "$o.$m"
+    elif [ $crash = 0 ] && grep -qaE '^exit=(12[6-9]|1[3-9][0-9]|2[0-9][0-9])$|ERROR: [A-Za-z]*Sanitizer|: runtime error: ' "$o.$m"
     then failed CRASH $m "$f"
     elif ! cmp -s "$o.ref" "$o.$m"; then failed DIFF $m "$f"; fi
   done

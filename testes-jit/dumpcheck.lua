@@ -227,6 +227,7 @@ for _, base in ipairs(files) do
   ::continue::
 end
 
+if nfun == 0 then err(dir, "no functions") end
 io.stderr:write(string.format("dumpcheck: %d functions, %d instructions, %d direct branches, %d errors\n",
                               nfun, nins, nbr, nerr))
 os.exit(nerr == 0 and 0 or 1, true)

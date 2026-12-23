@@ -668,6 +668,7 @@ do
   end
 end
 
+if nstencils == 0 then err("no stencils") end
 io.stderr:write(string.format("stencilcheck: %d stencils checked (%d sharing code with another, "
   .. "%d byte-identical to the object code, %d of them verbatim), %d unreached instructions, "
   .. "%d errors\n",

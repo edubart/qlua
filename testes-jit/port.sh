@@ -40,6 +40,9 @@ esac
 . "$HERE/pool.sh"
 OUT=$HERE/.build/port-$ARCH${CC:+-$CC}; mkdir -p "$OUT/bin" "$OUT/stock-bin"
 STOCK=$SRC/bench/.build/lua-stock
+[ -x "$STOCK" ] || { echo "port: building the stock binary (bench/build-engines.sh)"
+  timeout 300 "$SRC/bench/build-engines.sh" > "$OUT/stock-build.log" 2>&1
+  [ -x "$STOCK" ] || { echo "port: no stock binary $STOCK (see $OUT/stock-build.log)"; exit 2; }; }
 STOCK_COMMIT=$(sed -n 's/^STOCK_COMMIT=//p' "$SRC/bench/build-engines.sh")
 
 # too slow under emulation (over 20 s)
@@ -127,11 +130,14 @@ fi
 
 # ---------------------------------------------------------------- cases
 cases() {      # NAME BIN MODE CASE...: against stock here, the rest against stock there
-  local n=$1 b=$OUT/bin/$2 m=$3 l=$OUT/$1.log bad; shift 3
+  local n=$1 b=$OUT/bin/$2 m=$3 l=$OUT/$1.log bad rc=0; shift 3
+  [ $# -gt 0 ] || { report "$n" 1 "no cases"; return; }
   if [ $ARCH = windows ]; then bad=$*  # (lines end differently)
   else DIFF_TIMEOUT=30 "$HERE/run.sh" --lua "$b" --stock "$STOCK" --mode "$m" \
-    --out "$OUT/$n" "$@" > "$l" 2>&1
-  bad=$(sed -nE "s|^(DIFF\|TIMEOUT\|CRASH): (\S+).*|$HERE/\2|p" "$l" | sort -u); fi
+    --out "$OUT/$n" "$@" > "$l" 2>&1; rc=$?
+  bad=$(sed -nE "s|^(DIFF\|TIMEOUT\|CRASH): (\S+).*|$HERE/\2|p" "$l" | sort -u)
+  # (it fails without naming a test: an error of its own)
+  [ $rc = 0 ] || [ -n "$bad" ] || { report "$n" 1 "$(tail -n 1 "$l")"; return; }; fi
   [ -z "$bad" ] || DIFF_TIMEOUT=60 "$HERE/run.sh" --lua "$b" --stock "$ASTOCK" --mode "$m" \
     --out "$OUT/$n-2" $bad > "$l.2" 2>&1
   report "$n" $? "$# cases, $(wc -w <<< "$bad") of them judged by stock of $ARCH"
@@ -174,6 +180,7 @@ host() {       # NAME [LDFLAGS]: NAME.c, a host of the library
     -lm $HOSTLIBS -static ${2:-} -o "$OUT/jit/$1" 2> "$OUT/$1.log" && wrapper "$OUT/bin" "$OUT/jit/$1" "$1"
 }
 if [ $ARCH = windows ]; then  # (threads end in any order)
+  rm -f "$OUT"/winhost.LUA_JIT*
   host winhost && for m in LUA_JIT=0 LUA_JIT_THRESHOLD=0; do
     env $m timeout 100 "$OUT/bin/winhost" 160 2>&1 | sed '/^after/d; s/, virtual.*//' | sort > "$OUT/winhost.$m"
   done
@@ -201,7 +208,8 @@ for f in $FILES; do
   e=LUA_JIT_THRESHOLD=0; [[ " $DEFFILES " = *" $f "* ]] && e=LUA_JIT_THRESHOLD=64
   echo "suite1 $e $f"
 done | runjobs "port-$ARCH" > "$OUT/suite.log" 2>&1
-report suite $? "$(wc -w <<< "$FILES") files$(sed 's/^/; /' "$OUT/suite.log" | tr -d '\n')"
+rc=$?; [ -n "$FILES" ] || rc=1
+report suite $rc "$(wc -w <<< "$FILES") files$(sed 's/^/; /' "$OUT/suite.log" | tr -d '\n')"
 
 # ---------------------------------------------------------------- hooks
 # asynchronous hooks and many states (asynchook.c), as in check.sh
@@ -241,7 +249,8 @@ if [ $ARCH = windows ]; then  # (not emulated: there is time for the others)
   for g in mm obj fact; do fuzz $g 1..100 thr0,exit,r1; done
   fuzz mix 1..100 thr0,exit
 fi
-host corohost && fuzz coro 1..30 thr0,exit --lua "$OUT/bin/corohost"  # (the reference: LUA_JIT=0)
+host corohost || report corohost 1 "not built (see $OUT/corohost.log)"
+[ ! -x "$OUT/bin/corohost" ] || fuzz coro 1..30 thr0,exit --lua "$OUT/bin/corohost"  # (the reference: LUA_JIT=0)
 if [ $ARCH != windows ]; then
 wait $HS; [ "$(cat "$OUT/hookstate.thr0")" = $'bad\t0\tnil\tnil' ]; report hookstate $? "thr0"
 fi
