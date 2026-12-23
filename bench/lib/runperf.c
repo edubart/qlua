@@ -2,9 +2,9 @@
 ** runperf: run a command, report its wall time and user-mode cycles and
 ** instructions (the counters of 'perf stat -e cycles:u,instructions:u',
 ** opened directly with perf_event_open so no perf process adds startup
-** time to the measurement). Used by bench/run.sh (cycles; peak RSS of --check).
+** time to the measurement), and its peak memory. Used by bench/run.sh.
 **
-**   runperf OUT cmd [args...]
+**   runperf OUT [VAR=value...] cmd [args...]
 **
 ** stdin/stdout/stderr are inherited. Writes one line to the file OUT:
 **   wall_us cycles instructions maxrss_kib
@@ -67,8 +67,13 @@ int main (int argc, char **argv) {
   struct rusage ru;
   FILE *out;
   if (argc < 3) {
-    fprintf(stderr, "usage: runperf OUT cmd [args...]\n");
+    fprintf(stderr, "usage: runperf OUT [VAR=value...] cmd [args...]\n");
     return 2;
+  }
+  while (argc > 3 && strchr(argv[2], '=') != NULL) {
+    putenv(argv[2]);
+    argv[2] = argv[1];
+    argv++; argc--;
   }
   if (pipe(go) != 0) { perror("runperf: pipe"); return 2; }
   t0 = now_us();

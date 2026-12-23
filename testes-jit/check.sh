@@ -80,9 +80,9 @@ asynchook() {  # hooks set asynchronously (asynchook.c): every mode prints what 
   return $rc
 }
 
-dumpcheck() {  # the code compiled for every core and ext benchmark (dumpcheck.lua)
+dumpcheck() {  # the code compiled for every benchmark (dumpcheck.lua)
   local d=$HERE/.build/dump; rm -rf "$d"; mkdir -p "$d"
-  printf 'dump1 %s\n' "$SRC"/bench/*.lua "$SRC"/bench/held/*.lua | runjobs dumpcheck > /dev/null &&
+  printf 'dump1 %s\n' "$SRC"/bench/programs/*.lua | runjobs dumpcheck > /dev/null &&
   pooljob timeout -k 5 60 "$REL/lua" "$HERE/dumpcheck.lua" "$d"
 }
 dump1() { env -i LUA_JIT_DUMP="$HERE/.build/dump" timeout 30 "$REL/lua" "$1"; }

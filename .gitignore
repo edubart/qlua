@@ -18,3 +18,5 @@ lua_boot
 testes-jit/.build
 bench/.build/
 *.d
+bench/results/*
+!bench/results/current*.md

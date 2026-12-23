@@ -44,52 +44,48 @@ Programs that compare qlua with stock Lua 5.5 and LuaJIT 2.1, a runner made to b
 | json | a parser and a writer, character by character | ours; Are We Fast Yet has one | csv, csvreport, tokenizer, accesslog |
 | knucleotide | short substrings as keys of a hash table | ours, after k-nucleotide of the Benchmarks Game | wordfreq, lzw, lrucache |
 
-## Suites (until the table above replaces them)
-
-| suite | files | what |
-|:---|:---|:---|
-| `core` | `bench/*.lua` | the original twelve |
-| `ext` | `bench/held/*.lua` | twenty-one more, of many kinds |
-| `fresh` | `bench/fresh/*.lua` | ten ordinary programs by an author who had not seen the JIT; may be studied |
-| `sealed` | `bench/sealed/*.lua` | the other ten of that set |
-| `validation` | `bench/validation/*.lua` | eleven, held out |
-
-**Nobody opens, profiles or tunes against `sealed` and `validation`.** Only their times and whether their output is right are looked at. A gain on the other suites that does not show there is overfitting.
-
-The default is `core` + `ext`; `--suite all` adds `validation`; `fresh` and `sealed` run only when named.
+Not covered on purpose: programs that mostly wait for one C function (`load`, long `string.rep`), and `string.pack`, `utf8`, integers above 2^53 or `<close>`, which LuaJIT lacks.
 
 ## Use
 
 ```sh
-bench/build-engines.sh                 # stock Lua, in bench/.build/lua-stock
-bench/run.sh --check                   # do all engines print the same?
-bench/run.sh --label ref               # time all engines
-bench/run.sh --engines qlua-jit --reuse ref --label wip    # only one, the rest from 'ref'
-bench/run.sh --compare ref wip
-bench/run.sh fib nbody                 # some programs; fib:30 passes 30 as its size
-bench/quick.sh A B                     # two lua binaries on core + ext
-bench/loops.sh A B                     # two lua binaries on small loops
+bench/run.sh                           # everything, about 2 minutes; builds what it needs
+bench/run.sh fib nbody:1000            # some programs, one with its own size
+bench/run.sh --small                   # short runs (stock takes 1 to 20 ms): does compiling pay off so soon?
+bench/run.sh --label current           # keep the results: bench/results/current.{tsv,md}
+bench/quick.sh A B                     # two lua binaries: instructions and cycles, 20 s
+bench/loops.sh A B                     # the same on 58 small loops
 bench/profile.sh                       # where the cycles go, by category and opcode
-bench/run.sh --suite all --jobs 2 --metric wall --label current   # the table of JIT_REPORT.md
 ```
 
-- `run.sh` pins each program to its own P-core and runs the engines in turn, `--runs` times (3). It keeps the least time of each and checks that every output is the same. Results go to `bench/results/LABEL.{tsv,md}`.
-- The metric is user-mode cycles, which other load hardly disturbs. Compare cycles of one engine before and after a change. Compare engines by wall time: cycles leave out the kernel, where LuaJIT spends much of `sieve`.
-- `loops.sh` runs short loops in ordinary styles (`bench/lib/loops.lua`). Any removal in tier 2 must pass it: pieces that made no difference on 42 programs were worth a factor of two there.
-- Engines are lines `name=command` in `engines.conf`.
+A run has six engines:
+
+| engine | what |
+|:---|:---|
+| `stock` | Lua 5.5.1 as released, its own makefile (`build-engines.sh`) |
+| `luajit` | the `luajit` in the path |
+| `interp` | our release build with `LUA_JIT=0` |
+| `tier1` | the same with `LUA_JIT_TIER=1` |
+| `jit` | our release build as it is |
+| `cost` | a build with `-DLUAJ_STATS`, which counts what compiling costs; its time is not shown |
+
+- Each program has its own P-core, and the engines take turns on it, `--runs` times (3). The report takes the fastest run of each. A run fails if a program prints something else on one engine.
+- **Compare engines by wall time**; cycles are user mode only, and LuaJIT spends much of `sieve` in the kernel. **Compare two of our builds by cycles** (`quick.sh`): other load hardly disturbs them.
+- Any removal in tier 2 must pass `loops.sh` too: pieces that made no difference on the large programs were worth a factor of two there.
+- Peak memory is the largest resident size of the process. Compare with the row of the empty script: executables and allocators differ.
+- Compile time is wall time inside the compiler, with the system calls that make code executable.
 - The scripts hold a lock on the P-cores (`bench/lib/cpulock.sh`, waiting at most `CPULOCK_WAIT` seconds). Tests use the E-cores and need none.
 - Cycles need `perf_event_paranoid` <= 2; `profile.sh` needs `perf`.
 
 ## Noise
 
-- Below 2% on one program is noise, below 5% for `richards`, `nbody`, `eventsim` and `rbtree`: stock Lua draws a new string-hash seed in every process. A geomean that moves by 1% is real.
-- LuaJIT varies by 2-6% per process, on `exprparser` by much more.
-- If cycles change and instructions do not, suspect code placement. Repeat with another layout before believing it.
+- The report shows the spread of each program. In `quick.sh`, below 2% on one program is noise, below 5% for `richards` and `nbody`: stock Lua draws a new string-hash seed in every process. A geomean that moves by 1% is real.
+- If cycles change and instructions do not, suspect where the code lies in memory. Repeat with another layout before believing it.
 
-## A new program
+## A program
 
-1. Runs as `<engine> file.lua [N]`; the default N takes stock Lua 0.3 to 0.45 s.
-2. Runs unchanged on Lua 5.5 and LuaJIT: Lua 5.1 syntax, integers below 2^53, numbers printed with `string.format`.
+1. Runs as `<engine> file.lua [N]`. The default N takes stock Lua 0.5 to 1 s, never more than 2 s. The first line gives its kind and the size of a short run: `--@ numeric small=60`.
+2. Runs unchanged on Lua 5.5 and LuaJIT: Lua 5.1 syntax, integers below 2^53, numbers printed with `string.format`. What only one side has (`//`, bit operators) is chosen when the program is loaded, by replacing text in its source, so that both run the same algorithm: see `sha256` and `collatz`.
 3. Is deterministic: no time, no `math.random`, nothing that depends on the order of `pairs`.
 4. Prints one line, a checksum of all its work.
-5. Is ordinary Lua of 40 to 200 lines without `require`, and uses less than 500 MB.
+5. Needs no `require` and less than 500 MB. Programs from outside keep their author and licence (`programs/LICENSES.md`).

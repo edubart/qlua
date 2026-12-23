@@ -7,7 +7,7 @@
 -- attr: WORKDIR holds 'script.txt' (perf script -F ip,sym,dso
 -- --show-mmap-events of one run with LUA_JIT_DUMP=WORKDIR/dump), the dump
 -- (tier-1 '<pid>-<n>.txt' item lists, 'regions.txt' for tier-2 code),
--- 'stats.txt' (stderr of a LUA_JIT_STATS=1 run) and 'name' (suite/bench).
+-- 'stats.txt' (stderr of a LUA_JIT_STATS=1 run) and 'name' (the program).
 -- Every sample is put in one category (CATS). Symbols of the lua binary are
 -- mapped to their source file by scanning SRCDIR/*.c for definitions.
 -- libc has no symbol table here: its samples are 'alloc' when they fall in
@@ -75,7 +75,7 @@ local FILECAT = {
   ["lcorolib.c"] = "libs", ["ldblib.c"] = "libs", ["loadlib.c"] = "libs",
 }
 local RUNTIME = { luaJ_run = true, luaJ_interp = true, luaJ_backedge = true,
-  luaJ_hotentry = true, luaJ_pcaddr = true, luaJ_t2_unprobe = true }
+  luaJ_hotentry = true, luaJ_libfast = true, luaJ_pcaddr = true, luaJ_t2_unprobe = true }
 
 -- symbol name -> source file, from definitions at column 0 in SRCDIR/*.c
 local function symfiles(srcdir)
@@ -279,7 +279,7 @@ local function report(outtsv, outmd, works)
     local name = (readfile(w .. "/name") or "?"):gsub("%s+$", "")
     local a = readfile(w .. "/attr.tsv")
     if not a then die("no attribution in " .. w) end
-    local r = { name = name, suite = name:match("^(.-)/") or "?", n = {}, total = 0 }
+    local r = { name = name, n = {}, total = 0 }
     for k, x in a:gmatch("(%S+)\t(%d+)") do
       if k == "total" then r.total = tonumber(x) else r.n[k] = tonumber(x) end
     end
@@ -289,11 +289,11 @@ local function report(outtsv, outmd, works)
 
   local function pct(r, c) return r.total > 0 and 100 * (r.n[c] or 0) / r.total or 0 end
   local tsv = assert(io.open(outtsv, "w"))
-  local hdr = { "suite", "bench", "samples" }
+  local hdr = { "program", "samples" }
   for _, c in ipairs(CATS) do hdr[#hdr + 1] = c[1] end
   tsv:write(table.concat(hdr, "\t"), "\n")
   for _, r in ipairs(rows) do
-    local f = { r.suite, r.name:match("/(.*)$") or r.name, r.total }
+    local f = { r.name, r.total }
     for _, c in ipairs(CATS) do f[#f + 1] = string.format("%.2f", pct(r, c[1])) end
     tsv:write(table.concat(f, "\t"), "\n")
   end
@@ -308,11 +308,10 @@ local function report(outtsv, outmd, works)
       if pct(r, c[1]) >= 0.5 then shown[#shown + 1] = c[1]; break end
     end
   end
-  p("## Cycle attribution (qlua-jit, % of user-mode cycles)")
+  p("## Cycle attribution (% of user-mode cycles)")
   p("")
-  p("| bench | " .. table.concat(shown, " | ") .. " |")
+  p("| program | " .. table.concat(shown, " | ") .. " |")
   p("|:---|" .. string.rep("---:|", #shown))
-  local suites, ssum = {}, {}
   for _, r in ipairs(rows) do
     local f = { r.name }
     for _, c in ipairs(shown) do
@@ -320,30 +319,22 @@ local function report(outtsv, outmd, works)
       f[#f + 1] = x >= 0.5 and string.format("%.0f", x) or "."
     end
     p("| " .. table.concat(f, " | ") .. " |")
-    if not ssum[r.suite] then ssum[r.suite] = { n = 0 }; suites[#suites + 1] = r.suite end
-    local s = ssum[r.suite]
-    s.n = s.n + 1
-    for _, c in ipairs(CATS) do s[c[1]] = (s[c[1]] or 0) + pct(r, c[1]) end
   end
+  local mean = { "**mean**" }
+  for _, c in ipairs(shown) do
+    local sum = 0
+    for _, r in ipairs(rows) do sum = sum + pct(r, c) end
+    mean[#mean + 1] = string.format("%.1f", sum / #rows)
+  end
+  p("| " .. table.concat(mean, " | ") .. " |")
   p("")
   p("Columns (categories under 0.5% everywhere are left out; '.' = under 0.5%):")
   p("")
   for _, c in ipairs(CATS) do p("- `" .. c[1] .. "`: " .. c[2]) end
   p("")
-  p("### Per suite (mean share over its benchmarks, %)")
-  p("")
-  p("| suite | n | " .. table.concat(shown, " | ") .. " |")
-  p("|:---|---:|" .. string.rep("---:|", #shown))
-  for _, su in ipairs(suites) do
-    local s = ssum[su]
-    local f = { su, tostring(s.n) }
-    for _, c in ipairs(shown) do f[#f + 1] = string.format("%.1f", s[c] / s.n) end
-    p("| " .. table.concat(f, " | ") .. " |")
-  end
-  p("")
   p("### Tier-2 regions (LUA_JIT_STATS=1 run)")
   p("")
-  p("| bench | tier 2 | rejected loops (reason: lines) |")
+  p("| program | tier 2 | rejected loops (reason: lines) |")
   p("|:---|:---|:---|")
   for _, r in ipairs(rows) do
     local rej, reasons = {}, {}
