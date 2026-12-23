@@ -53,6 +53,7 @@
 #include <string.h>
 
 #include "ldebug.h"
+#include "lfunc.h"
 #include "lobject.h"
 #include "lopcodes.h"
 #include "lstate.h"
@@ -1199,6 +1200,7 @@ static void ant (TR *R) {
 typedef struct { int node, slot; char kind, ty; signed char reg; } AEv;
 static AEv *aev; static int naev, maxaev, awhy, aon = -1;
 static uint32_t *acnt; static int nacnt;
+static int infix_ (void);
 static void alog (TR *R, int kind, int slot, int ty, int reg) {
   if (aon <= 0 || R->mode != M_EMIT || R->role != 0) return;
   if (naev == maxaev) { maxaev = maxaev * 2 + 256; aev = (AEv *)realloc(aev, (size_t)maxaev * sizeof(AEv)); }
@@ -1221,7 +1223,7 @@ static int newitem (TR *R, int st) {
   it->kc = it->t1pc = -1; it->ko = 127;
   it->pushed = (R->pop > 0);
   it->srcpc = R->pc; it->role = R->role;
-  it->awhy = awhy; awhy = 0; it->anode = R->n;
+  it->awhy = awhy ? awhy : infix_() ? 'e' : 0; awhy = 0; it->anode = R->n;
   return R->nitems++;
 }
 
@@ -1721,7 +1723,11 @@ static int defmem (TR *R, int a) {
 
 /* load or check the slots so that the state R->cur becomes the in-state
    of node m (EMIT); guards leave to tier 1 at m's pc */
-static int fixup (TR *R, int m) {
+static int infix;
+static int infix_ (void) { return infix; }
+static int fixup0 (TR *R, int m);
+static int fixup (TR *R, int m) { int r; infix = 1; r = fixup0(R, m); infix = 0; return r; }
+static int fixup0 (TR *R, int m) {
   State *d = IN(R, m);
   int s, tpc = R->nodes[m].pc;
   for (s = 0; s < R->nr; s++) {  /* copies that do not stay pending */
@@ -1741,8 +1747,14 @@ static int fixup (TR *R, int m) {
   }
   for (s = 0; s < R->ns; s++)  /* stores first */
     if ((R->cur[s] & (ST_DIRTY | PENDING)) == ST_DIRTY &&
-        !((d[s] & ST_DIRTY) && TYPE(d[s]) == TYPE(R->cur[s])))
+        !((d[s] & ST_DIRTY) && TYPE(d[s]) == TYPE(R->cur[s]))) {
+      State was = R->insave ? R->insave[(size_t)m * (size_t)R->ns + (size_t)s] : 0;
+      Ctx *cc = CT(R, tpc);
+      int loc = s >= cc->off ? luaF_getlocalname(cc->p, s - cc->off + 1, tpc - cc->start + 1) != NULL : 2;
+      awhy = (was & ST_REG) ? 'k' : AIN(R, tpc)[s] ? 'g' : loc == 1 ? 'v' : loc == 0 ? 't' : 'u';
       if (!flush1(R, s)) return 0;
+      awhy = 0;
+    }
   for (s = 0; s < ROOM(R); s++) {  /* registers that do not stay: a load
                                   below may take them, and a guard fail */
     int f = R->cur[s];
@@ -3767,6 +3779,8 @@ static void aprint (void) {
   }
   fclose(f);
 }
+#include "lopnames.h"
+static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s));
 static void akeep (TR *R) {
   AReg *r = (AReg *)calloc(1, sizeof(AReg)); size_t sz; int n, s;
   FILE *f = open_memstream(&r->txt, &sz);
@@ -3779,6 +3793,22 @@ static void akeep (TR *R) {
     fprintf(f, "N %d %d %d %d", n, pc, R->nodes[n].steady, R->loop[pc]);
     for (s = 0; s < R->ns; s++) { State v = R->insave[(size_t)n * (size_t)R->ns + (size_t)s];
       if (v & ST_REG) fprintf(f, " %d:%d:%d", s, TYPE(v), R->wcol[webfind(R, WIN(R, n, s))]); }
+    fprintf(f, "\n");
+  }
+  for (n = R->h; n < R->vn; n++) {
+    int lo, hi, ty; const TValue *v = NULL; OpCode op = GET_OPCODE(R->code[n]);
+    if (!inr(R, n) || R->cold[n]) continue;
+    wrslots(R, n, &lo, &hi);
+    fprintf(f, "P %d %s %d %d %d %d %d %d", n, opnames[op], R->plan[n], lo, hi, R->ctxof[n] ? CT(R, n)->start : -1, R->ctxof[n] ? CT(R, n)->callpc : -1, R->inl[n]);
+    if (op == OP_CALL || op == OP_SELF || op == OP_TAILCALL || op == OP_TFORCALL) {
+      if (op != OP_SELF) v = specval(R, n, GETARG_A(R->code[n]), 0, &ty);
+      if (v && ttisLclosure(v)) { Proto *q = clLvalue(v)->p; int j, su = 0, al = 0;
+        for (j = 0; j < q->sizecode; j++) { OpCode o = GET_OPCODE(q->code[j]); su |= o == OP_SETUPVAL; al |= o == OP_NEWTABLE || o == OP_CLOSURE || o == OP_CONCAT; }
+        fprintf(f, " Lua:%s", isvararg(q) ? "vararg" : q->sizecode > 70 ? "large" : su ? "setupval" : al ? "allocates" : "other"); }
+      else if (v && ttislcf(v)) fprintf(f, " C:%lx", (unsigned long)((char *)(size_t)fvalue(v) - (char *)(size_t)luaV_execute));
+      else if (v && ttisCclosure(v)) fprintf(f, " C:%lx", (unsigned long)((char *)(size_t)clCvalue(v)->f - (char *)(size_t)luaV_execute));
+      else fprintf(f, " ?");
+    }
     fprintf(f, "\n");
   }
   fclose(f);
