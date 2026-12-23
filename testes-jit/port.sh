@@ -54,8 +54,8 @@ X=$CPU-linux-gnu-; RUN="qemu-$CPU -0 lua"
 T=lua; SKIPFILES=; STOCKARGS=(); HOSTLIBS="-DLUA_USE_LINUX -ldl -lpthread"
 if [ $ARCH = windows ]; then
   X=x86_64-w64-mingw32-; T=lua.exe; SKIPFILES="files.lua"; HOSTLIBS=
-  # (stock's longjmp unwinds the stack there, a minute for the case mm_unwind)
-  STOCKARGS=(MYLIBS= "MYCFLAGS=-std=gnu99 -D__USE_MINGW_SETJMP_NON_SEH")
+  STOCKARGS=(MYLIBS= MYCFLAGS=-std=gnu99)
+  SELFCASES="$SELFCASES mm_unwind"  # (stock takes a minute, with wine's malloc)
   # (the servers would go on, and hold the lock of cpulock.sh)
   trap 'for p in "$OUT"/wine-*; do WINEPREFIX=$p wineserver -k; done' EXIT
   # (the value of a boolean as a float: whatever was in the slot before)
