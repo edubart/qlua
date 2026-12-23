@@ -74,7 +74,9 @@ line prints its rerun command.
   Rules for generators (all follow them): print no address (`tostring` of a table or function, error messages with `0x...` unless stripped), no `pairs`/`next` order, no `#t` of a table that may have holes (stock Lua 5.5 picks the border with the per-process seed, `hash_search` in ltable.c: print whether the result is a border instead, as fuzzgen_table's `OL`, fuzzgen_spec's `LEN` and fuzzgen_t2's `BORDER` do), nothing that depends on time or on when the GC runs (`collectgarbage("count")`, `__gc` order, weak tables).
   The t2 generator (`fuzzgen_t2.lua`) writes functions with numeric loops and nests, called 40 times with argument, upvalue and table types that change between calls, and leaf functions called from the loops, which are inlined or not. Two seeds in three compare dead stack slots.
 
-  The items generator (`fuzzgen_items.lua`) writes nests of loops over arrays of floats and fields, with what ends the facts a region has about tables (stores of other types, holes, swaps, calls that change them), mostly in late calls, after compilation.
+  The items generator (`fuzzgen_items.lua`) writes nests of loops over arrays of floats and fields, with what ends the facts a region has about tables (stores of other types, holes, swaps, arrays that grow, calls that change them), mostly in late calls, after compilation.
+
+  The arr generator (`fuzzgen_arr.lua`) aims at what a region keeps of an array between two turns: its address. Most of its loops know the items of three tables and give a name another table (an assignment, a swap, a row, a callee's names) in between; the others also resize arrays, whose memory is used again at once.  Without the point `t2.arr.slot` 7 of 100 of its programs fail.
 
   The alias generator (`fuzzgen_alias.lua`) has one array under several names, and between a load of an item and the next store what may end the knowledge that the item is there: another key, a nil, the hash part, a swap, a call.
 
@@ -86,7 +88,10 @@ line prints its rerun command.
 
   The fact generator (`fuzzgen_fact.lua`) calls the same methods of the same objects several times in an iteration, with stores between them that change what an `__index` function gives.
 
-  The glob generator (`fuzzgen_glob.lua`) changes what globals, C functions and `assert` give between two uses in a hot loop: by any name of the table, by `_ENV`, by the debug library, in callees with an `_ENV` of their own.
+  The glob generator (`fuzzgen_glob.lua`) changes what globals, C functions (also as the last argument of another call and in tail calls) and `assert` give between two uses in a hot loop: by any name of the table, by `_ENV`, by the debug library, in callees with an `_ENV` of their own.
+
+  The open generator (`fuzzgen_open.lua`) is about calls of builtins whose results are all taken (`f(x, g(y))`, `return g(y)`, `{g(y)}`) and float `%`: the builtin is reached by many ways, and replaced late by functions with any number of results, that yield, raise, set a hook or show the frames around them.  Every fifth seed dumps the dead slots too.
+  The dead generator (`fuzzgen_dead.lua`) shows, from a hook set late, what such calls leave in dead slots.
 
   The mix generator (`fuzzgen_mix.lua`) takes the programs of gc, coro and hook by turns and makes their classes `__index` functions, so that these meet collections, yields, errors and hooks.
 

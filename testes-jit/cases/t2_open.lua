@@ -2,7 +2,7 @@
 -- '{g(y)}' have one result as long as 'g' is the function expected.  What
 -- follows such a call finds L->top as tier 1 leaves it
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
-local sin, abs, floor, max, sqrt, fmod = math.sin, math.abs, math.floor, math.max, math.sqrt, math.fmod
+local sin, abs, floor, max, sqrt = math.sin, math.abs, math.floor, math.max, math.sqrt
 local rsin = math.sin
 local function show (...)
   local t = table.pack(...)

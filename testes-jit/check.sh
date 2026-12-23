@@ -151,6 +151,7 @@ else
     step fuzz-call fuzz call 1..3000
     step fuzz-table fuzz table 1..3000
     step fuzz-items fuzz items 1..3000 def,thr0,exit,r1
+    step fuzz-arr fuzz arr 1..3000 def,thr0,exit,r1,r3
     step fuzz-alias fuzz alias 1..3000 def,thr0,exit,r1
     step fuzz-str fuzz str 1..2000
     step fuzz-spec fuzz spec 1..3000 off,def,thr0,exit
@@ -164,9 +165,11 @@ else
     step fuzz-fact fuzz fact 1..5000 def,thr0,exit,t7,r0,r1
     step fuzz-mix fuzz mix 1..3000
     step fuzz-glob fuzz glob 1..3000
+    step fuzz-open fuzz open 1..3000
+    step fuzz-dead fuzz dead 1..3000
     step mutate "$HERE/mutate.sh"
   else
-    for g in general t2 call table items alias gc hook; do step "fuzz-$g" fuzz "$g" 1..500; done
+    for g in general t2 call table items arr alias gc hook open; do step "fuzz-$g" fuzz "$g" 1..500; done
     step fuzz-reg fuzz reg 1..300 def,thr0,exit,r1,r3
     step fuzz-slot fuzz slot 1..500 def,thr0,exit,r1,r3
     step fuzz-str fuzz str 1..200
@@ -179,6 +182,7 @@ else
     step fuzz-fact fuzz fact 1..500 def,thr0,exit,r1
     step fuzz-mix fuzz mix 1..300
     step fuzz-glob fuzz glob 1..500
+    step fuzz-dead fuzz dead 1..200
   fi
 fi
 wait
