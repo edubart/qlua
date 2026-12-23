@@ -1,0 +1,22 @@
+package.path = "../_vendor/penlight/?.lua;" .. package.path
+dofile("../_vendor/busted.lua"){
+  "../_vendor/penlight/class_spec.lua",
+  "../_vendor/penlight/compat_spec.lua",
+  "../_vendor/penlight/comprehension_spec.lua",
+  "../_vendor/penlight/lexer_spec.lua",
+  "../_vendor/penlight/list_spec.lua",
+  "../_vendor/penlight/map_spec.lua",
+  "../_vendor/penlight/multimap_spec.lua",
+  "../_vendor/penlight/orderedmap_spec.lua",
+  "../_vendor/penlight/permute_spec.lua",
+  "../_vendor/penlight/pretty_spec.lua",
+  "../_vendor/penlight/set_spec.lua",
+  "../_vendor/penlight/sip_spec.lua",
+  "../_vendor/penlight/tablex_spec.lua",
+  "../_vendor/penlight/template_spec.lua",
+  "../_vendor/penlight/utils-choose_spec.lua",
+  "../_vendor/penlight/utils-deprecate_spec.lua",
+  "../_vendor/penlight/utils-enum_spec.lua",
+  "../_vendor/penlight/utils-kpairs_spec.lua",
+  "../_vendor/penlight/utils-npairs_spec.lua",
+}
