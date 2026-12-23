@@ -1998,7 +1998,8 @@ static int memop (TR *R, int pc) {
     R->items[it].x0 = w;
   }
   if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK))) R->cur[v] = ST_OK;
-  for (s = lo; s < hi && s < R->nr; s++) R->cur[s] = 0;
+  for (s = lo; s < hi && s < R->nr; s++)
+    R->cur[s] = (op == OP_LOADI) ? TY_INT : 0;
   if (op == OP_SETUPVAL) forgetupv(R);
   if (ints)
     R->cur[a] = R->cur[a + 1] = R->cur[a + 2] = TY_INT;
@@ -2644,6 +2645,32 @@ static int lowsetupval (TR *R, int pc) {
   return fall(R, pc + 1);
 }
 
+static int lowforprep (TR *R, int pc) {
+  int a = GETARG_A(R->code[pc]), s, it = -1;
+  Ref w, skip;
+  for (s = a; s < a + 3; s++) {
+    int ty = TYPE(settled(R->cur, s));
+    if ((ty ? ty : peek(R, s)) != TY_INT) return memop(R, pc);
+  }
+  for (s = a; s < a + 3; s++)
+    if (!flush1(R, s)) return 0;
+  if (!killslots(R, a, a + 3)) return 0;
+  w = newslow(R, pc, 0);
+  for (s = a; s < a + 3; s++) {
+    if (R->mode == M_EMIT && TYPE(settled(R->cur, s)) != TY_INT &&
+        !exititem(R, slotitem(R, JIT_ST_t2_chki, s), w)) return 0;
+  }
+  R->cur[a] = R->cur[a + 1] = R->cur[a + 2] = TY_INT;
+  if (R->mode == M_EMIT &&
+      !exititem(R, it = slotitem(R, JIT_ST_t2_forprep, a), w)) return 0;
+  if (!branch(R, tgt(R, pc, JIT_HOLE_TARGET), 0, &skip)) return 0;
+  if (R->mode == M_EMIT) {
+    R->items[it].target = skip;
+    R->items[it].cont = ref(K_ITEM, it + 1);
+  }
+  return fall(R, pc + 1);
+}
+
 static int lowforloop (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), h = tgt(R, pc, JIT_HOLE_TARGET);
   int ty = TYPE(R->cur[a + 1]), it = -1, d;
@@ -2870,7 +2897,8 @@ static int lower (TR *R, int n) {
     case P_SETUPV: return lowsetupval(R, pc);
     case P_FORLOOP: return lowforloop(R, pc);
     case P_MATH: return lowmath(R, pc);
-    default: return op == OP_SELF ? lowself(R, pc) : memop(R, pc);
+    default: return op == OP_SELF ? lowself(R, pc) :
+                    op == OP_FORPREP ? lowforprep(R, pc) : memop(R, pc);
   }
 }
 

@@ -442,6 +442,7 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
       S->mem[s] = S->L[1][s] = vnew(K->pc, s);
   if (op == OP_FORPREP) cknoitems(K, S, a);
   if (op == OP_SETUPVAL) cknomm(K, S);
+  if (op == OP_LOADI) know(K, S, S->L[1][a], TY_INT, 0);
   if (op == OP_FORPREP)
     for (s = a; s < a + 3; s++) {
       know(K, S, S->L[1][s], TY_INT, 0); know(K, S, B[s], TY_INT, 0);
@@ -559,6 +560,13 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
              ? vk(&KT(R, K->pc)[b]) : vint(GETARG_sB(i))) & ~(Val)3;
     ck((x == e[0] && y == e[1]) || (strstr(nm, "eq_") != NULL && x == e[1] &&
         y == e[0]), "compares other values", a);
+  }
+  else if (IS("t2_forprep")) {
+    for (s = a; s < a + 3; s++) {
+      ck(S->mem[s] == B[s] && vtype(S, B[s]) == TY_INT, "loop", s);
+      S->mem[s] = know(K, S, S->L[1][s], TY_INT, 0);
+    }
+    cknoitems(K, S, a);
   }
   else if (IS("t2_forloopm")) {
     int m = *p == 'm';

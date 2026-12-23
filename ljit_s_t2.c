@@ -443,6 +443,33 @@ T2_STENCIL(count) {
 }
 
 
+/* FORPREP of three integers in their slots, whose tags stay ('forprep' of
+   lvm.c; step 0: X0); TARGET: skip the loop */
+T2_STENCIL(forprep) {
+  TValue *ra = JIT_vRA;
+  lua_Integer init = ivalue(ra), step = ivalue(s2v(JIT_RA + 2));
+  lua_Integer limit = ivalue(s2v(JIT_RA + 1));
+  lua_Unsigned n;
+  if (jit_likely(step > 0)) {
+    if (init > limit) T2_GOTO(TARGET);
+    n = l_castS2U(limit) - l_castS2U(init);
+    if (jit_unlikely(step != 1)) {
+      __asm__("" : "+r"(step));  /* (or GCC divides always) */
+      n /= l_castS2U(step);
+    }
+  }
+  else {
+    if (jit_unlikely(step == 0) && !JIT_MUTATED("t2.forprep.zero")) T2_GOTO(X0);
+    if (init < limit) T2_GOTO(TARGET);
+    n = (l_castS2U(init) - l_castS2U(limit)) / (l_castS2U(-(step + 1)) + 1u);
+  }
+  ra->value_.i = l_castU2S(n);
+  s2v(JIT_RA + 1)->value_.i = step;
+  s2v(JIT_RA + 2)->value_.i = init;
+  T2_NEXT();
+}
+
+
 /* integer FORLOOP: count in Ic, control variable in Ix, step in slot RB
    (never written in the loop); TARGET = loop body, X0 = trap exit.  The
    usual way is one taken branch: step first, and take the step back when
