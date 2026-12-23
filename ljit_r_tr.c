@@ -2879,6 +2879,8 @@ static int lowret (TR *R, int pc, int a, int b) {
     R->multi = 0;
     return j;
   }
+  if (R->open[q] && !c->mm && R->mode == M_EMIT &&
+      slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
   if (!c->mm || GET_OPCODE(R->code[q]) != OP_SELF) return lowmove(R, pc, a, b);
   return copyslot(R, a, b) && foundmethod(R, q) && fall(R, R->retto[pc]);
 }
@@ -4240,12 +4242,42 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
   return 0;
 }
 
+/* does 'p' return one value, always? */
+static int oneresult (const Proto *p) {
+  int k, n = 0;
+  for (k = 0; k < p->sizecode; k++) {
+    Instruction i = p->code[k];
+    OpCode op = GET_OPCODE(i);
+    if (op == OP_RETURN1 || (op == OP_RETURN && GETARG_B(i) == 2)) n++;
+    else if (op == OP_TAILCALL) { n++; k++; }  /* (a builtin's, or not inlined) */
+    else if ((op == OP_RETURN || op == OP_RETURN0) && k != p->sizecode - 1) return 0;
+  }
+  return n > 0;
+}
+
+/* a call with open results, 'f(x, g(y))', of a function that has one, to be
+   inlined: a call for one result, as in 'closeopen' */
+static void tryopen (TR *R, int pc, int depth) {
+  Instruction old = R->code[pc], *q = &R->code[pc + 1], oq = *q;
+  int a = GETARG_A(old), ty;
+  const TValue *v = specval(R, pc, a, 0, &ty);
+  if (GET_OPCODE(*q) != OP_CALL || GETARG_B(*q) != 0 || GETARG_B(old) == 0 ||
+      v == NULL || !ttisLclosure(v) || findfb(R, pc, a, 0) != NULL ||
+      !oneresult(clLvalue(v)->p)) return;
+  SETARG_C(R->code[pc], 2);
+  SETARG_B(*q, a - GETARG_A(*q) + 1);
+  R->open[pc] = 1;
+  if (!inlinefn(R, pc, depth, clLvalue(v), a + 1, 0)) {
+    R->code[pc] = old; R->code[pc + 1] = oq; R->open[pc] = 0;
+  }
+}
+
 static void trycall (TR *R, int pc, int depth) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), ty;
   const TValue *v;
   if (GETARG_B(i) == 0) { prof_call(R, pc, "open-args"); return; }
-  if (GETARG_C(i) == 0) { prof_call(R, pc, "open-results"); return; }
+  if (GETARG_C(i) == 0) { prof_call(R, pc, "open-results"); tryopen(R, pc, depth); return; }
   if (GETARG_C(i) > 5) { prof_call(R, pc, "multi-results"); return; }
   if (findfb(R, pc, a, 0) != NULL) { prof_call(R, pc, "polymorphic"); return; }
   if (R->open[pc] && !luaJ_mutated("t2.open.inline")) return;
