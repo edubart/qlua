@@ -12,7 +12,7 @@ Geomeans of wall time over the 32 programs of `bench/README.md`, on an i9-14900K
 | other (15) | 0.71 | 3.49 | 2.72 | 1.24 |
 | **all 32** | **0.75** | **4.69** | **2.76** | **1.12** |
 
-The goal, 1.0x LuaJIT, is not reached. On 8 numeric programs by an author who does not know the JIT, unread by all who worked on it, the last round (numeric code, 2026-12-23) brought 3% (0.61x to 0.63x LuaJIT), against 10% on the 17 above: most of its gain is in three weak programs of ours.
+The goal, 1.0x LuaJIT, is not reached. On numeric programs by authors who do not know the JIT, unread by all who worked on it, it is lower: 0.63x and 0.59x LuaJIT on two sets of 8. The numeric round of 2026-12-23 brought 3% on the first set, against 10% on the 17 above. The first set has been read since; the second is still closed.
 
 - **Compiling** takes 0.1 to 10 ms, under 5% of a run except for matrixlib (21%).
 - **Short runs** (2 to 20 ms in stock, `bench/results/current-small.md`): 2.04x stock, 0.75x LuaJIT; montecarlo lost 69% (0.7 ms) to compiling a large loop that was rejected before. Tier 1 compiles a function after 64 calls or loop turns, tier 2 a loop or function after 2048 more and a new version after 256 failures of a check. With 64 for all three, short runs were at 1.80x; with 4096 for tier 2, spectralnorm lost 4% in normal runs.
@@ -147,20 +147,24 @@ Small mechanisms that matter to one program each, kept for now: second cache way
 
 ## Next
 
-1. Study why the 8 formerly unseen numeric programs are slow (amber 0.44, dune 0.49, grove 0.27, heron 0.59 of LuaJIT); new unseen ones for the round after.
-2. Then the ideas below, one at a time: prototype, full check, independent review for the larger ones, times on unseen programs.
+Studied on 2026-12-23 on the 8 formerly unseen programs and our 17 numeric ones (branch `study/unseen`, rough prototypes). All six prototypes together: the 8 from 0.62x to 0.75x LuaJIT, the 17 from 0.80x to 0.84x, other programs 0. Each is finished on a branch, with tests and an independent review, before the owner decides.
 
-Studied on 2026-12-22 for matrixlib, spectralnorm, raytrace, nbody, matmul, towers and mandelbrot, with prototypes on branches `study/*`. Cycles; "unseen" are the 31 programs of that time that nobody had tuned for.
-
-| # | idea | gain | lines | risk |
+| # | idea | gain in cycles | lines | risk |
 |---:|:---|:---|---:|:---|
-| 5 | the value stored into an array item stays in its register for the next turn | sor: its limit is the chain from the store of `v[x-1]` to its load, not the number of instructions | not known | not known |
+| 1 | float `%` in registers | grove -56% | 40 | low |
+| 2 | calls of builtins in `return sin(x)` and `max(a, abs(b))` as ordinary calls with one result | amber -17%, dune -18% | 45 | low to medium |
+| 3 | the array pointer of a counted loop's table in a register | lu -17%, matmul -9%, cedar -9%, ember -8% | 70 | medium: stale after a resize |
+| 4 | a float stored into an array item stays in its register for the next turn | sor -34%, no other | 75 | medium: aliases |
+| 5 | `ipairs` loops in regions | neuralnet -17%, montecarlo -8%, unseen 0 | 200 | medium |
+| 6 | inline functions that set upvalues or give several results | amber -9% | 65 | the prototype has a wrong result |
+| 7 | tables that do not escape are never created; the owner allows `collectgarbage("count")` and the time of collections to differ | raytrace about -30%, heron at most -27% | 450-600 | highest |
+
+Further: values that are sometimes integer, sometimes float (cedar at most -22%), range checks for strided loops (fft at most -15%), closures of generic `for` inlined (array3d at most -20%).
 
 - **Done** (2026-12-22, ideas 1 to 3 of the study): compares of a float with an integer, arithmetic with constants, `math.min`, `max` and `ceil`, and bit operations with a float operand, all in registers. Cycles: all 64 programs -1.4%, sealed -1.2%, validation -1.1%, fresh -1.5%; lcs -15%, montecarlo -13%, mandelbrot -12%, base64 -6%, imagefilter -6%; the 58 small loops -14%.
 - **Done** (2026-12-22, ideas 4, 7 and 8 together, 664 lines): metamethods without C, `__index` functions inlined, methods as facts, exits at code that never ran. Cycles: matrixlib -85% (0.04 to 0.28 of LuaJIT), towers -18%, raytrace -5%, minivm -5%, sealed cloth -8%; validation -1.5%, sealed and fresh 0. Knowing the method after the first call is worth a factor of 2 on matrixlib and a third on loops with several calls on one object. Three independent reviews: the first two found a wrong result each, both from looking up the source of a copy before other slots were killed; `copyslot` is now the only place that makes copies.
 - **Done** (2026-12-23, numeric round, 501 lines and 150 in the self-check): `assert`, `exp`, `sin` and others, and `^`, called inside regions; globals in inlined functions; a table that grows after compiling gives the next version its new nodes; float indices converted in line; `a[i+c]` as one access, and no check for a store into an item just read; shifts by constants in one instruction; loops with their count in the slot; field check and load in one stencil. Cycles: array3d -47%, fft -43%, sha256 -38%, montecarlo -5%, nbody -5%; numeric -10%, other 0, small loops -9%; unseen -3%, one of them (cedar) +2 to 3%. Three independent reviews: no wrong result; one lasting slowdown (globals defined after compiling), fixed.
 - Tried in that round and left out: block check of tags for `i-1` and `i+1` (-14% instructions, +2% cycles on sor), loads straight into the wanted register (under 1%), arithmetic with a slot as operand (bigint -6% instructions, 0 cycles), inlining larger functions (bounce -2%, gamelogic +7%), storing dead temporaries early (mandelbrot +54%), FORPREP of three known integers (fannkuch -3%, 60 lines, branch `proto/num-int-forprep`), one more register (there is none; taking one away costs 1 to 18%).
-- Later, if programs besides raytrace would gain: tables that do not escape are never created. The owner allows `collectgarbage("count")` and the time of collections to differ for it. raytrace about -30% more, 450-600 lines, the highest risk of all.
 - Not worth it: arguments in registers between functions (fib only), lighter call frames (1%), values of loads as facts (0 on programs, 250-400 lines), checking a receiver's class once per path (a sound form keeps a third).
 
 Open decision: whether the allocator stays single-threaded by default, gets a lock, or becomes optional.
