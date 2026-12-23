@@ -88,7 +88,7 @@ JIT_FINGERPRINT(JIT_FPCHK)
 
 typedef struct JitState {
   JitLibEntry libtab[JIT_LIBTAB + JIT_LIBPAD];  /* first: luaJ_libtab */
-  int on;           /* LUA_JIT */
+  int on;           /* 0: code cannot be made executable any more */
   int threshold, t2region, t2guard;  /* LUA_JIT_THRESHOLD */
   int stress;       /* LUA_JIT_STRESS=exit */
   int stats;        /* LUA_JIT_STATS */
@@ -133,7 +133,7 @@ static int jit_default[NUM_OPCODES];
 #define jit_stname(i)	(jit_stencil_nblob + jit_stencil_noff[i])
 
 /* (ljitgen writes the names in strcmp order) */
-static int findstencil (const char *name) {
+int luaJ_findstencil (const char *name) {
   int lo = 0, hi = JIT_NSTENCILS - 1;
   while (lo <= hi) {
     int mid = (lo + hi) / 2;
@@ -175,7 +175,7 @@ static void inittables (void) {
                                   __ATOMIC_ACQUIRE)) {
     expandstencils();
     for (op = 0; op < NUM_OPCODES; op++)
-      jit_default[op] = findstencil(opnames[op]);
+      jit_default[op] = luaJ_findstencil(opnames[op]);
     __atomic_store_n(&once, 2, __ATOMIC_RELEASE);
   }
   else while (__atomic_load_n(&once, __ATOMIC_ACQUIRE) != 2) ;
@@ -221,7 +221,6 @@ void luaJ_initstate (lua_State *L) {
   inittables();
   g->jit = js;
 }
-
 
 
 void luaJ_closestate (lua_State *L) {
@@ -398,7 +397,6 @@ static int setprot (JitState *js, uint32_t off, size_t size, int prot) {
 /* per-pc flags (JitPcInfo.flags) */
 #define PF_CONSUMED	1	/* fused into pc-1: out-of-line standalone */
 #define PF_DEAD		2	/* EXTRAARG: never entered */
-#define PF_EXTRA	4	/* instruction uses the next EXTRAARG */
 
 /* code references (what a code hole points to) */
 enum { R_PC, R_XSTUB, R_XCSTUB, R_POST, R_PROBE, R_ENTRY };
@@ -516,6 +514,22 @@ static int branchtarget (const Proto *p, int pc) {
 }
 
 
+/* the pc that code hole 'h' of the instruction at 'pc' leads to (-1: none) */
+int luaJ_t1target (const Proto *p, int pc, int h) {
+  Instruction i = p->code[pc];
+  int ext = usesextra(i) ? 1 : 0;
+  switch (h) {
+    case JIT_HOLE_CONT: return isarith(GET_OPCODE(i)) ? pc + 2 : pc + 1 + ext;
+    case JIT_HOLE_SKIP: return pc + 2 + ext;
+    case JIT_HOLE_TARGET: case JIT_HOLE_XT: return branchtarget(p, pc);
+    case JIT_HOLE_X0: return pc;
+    case JIT_HOLE_X1: return pc + 1;
+    case JIT_HOLE_X2: return pc + 2;
+    default: return -1;
+  }
+}
+
+
 /* the tier-2 candidate whose back-edge goes through TARGET of item 'it'
    (a compare's: through its JMP), or -1 */
 static int probeof (Comp *C, const Item *it) {
@@ -532,8 +546,6 @@ static int coderef (Comp *C, const Item *it, int h, int *rpc) {
   const Proto *p = C->J.p;
   int pc = it->pc, n = p->sizecode;
   int kind = R_PC, t;
-  Instruction i = p->code[pc];
-  int ext = (C->J.pcinfo[pc].flags & PF_EXTRA) ? 1 : 0;
   if (it->role == I_ENTRY && C->probe != NULL && C->probe[n - 1] >= 0) {
     *rpc = n - 1;  /* the whole function is a tier-2 candidate */
     return R_PROBE;
@@ -547,8 +559,8 @@ static int coderef (Comp *C, const Item *it, int h, int *rpc) {
     *rpc = pc;
     return R_PC;
   }
-  if (it->role == I_MAIN && h == JIT_HOLE_TARGET && iscmp(GET_OPCODE(i)) &&
-      branchtarget(p, pc) <= pc) {
+  if (it->role == I_MAIN && h == JIT_HOLE_TARGET &&
+      iscmp(GET_OPCODE(p->code[pc])) && branchtarget(p, pc) <= pc) {
     *rpc = pc + 1;  /* a backward jump: its own stencil polls the trap */
     return R_PC;
   }
@@ -556,32 +568,17 @@ static int coderef (Comp *C, const Item *it, int h, int *rpc) {
     *rpc = t;
     return R_PROBE;
   }
-  switch (h) {
-    case JIT_HOLE_CONT:
-      t = (isarith(GET_OPCODE(i)) ? pc + 2 : pc + 1 + ext);
-      break;
-    case JIT_HOLE_SKIP: t = pc + 2 + ext; break;
-    case JIT_HOLE_TARGET:
-      t = branchtarget(p, pc);
-      if (t < 0) { kind = R_XSTUB; t = pc; }
-      break;
-    case JIT_HOLE_X0: kind = R_XSTUB; t = pc; break;
-    case JIT_HOLE_X1: kind = R_XSTUB; t = pc + 1; break;
-    case JIT_HOLE_X2: kind = R_XSTUB; t = pc + 2; break;
-    case JIT_HOLE_XT:
-      kind = R_XSTUB; t = branchtarget(p, pc);
-      if (t < 0) t = pc;
-      break;
-    case JIT_HOLE_POST: kind = R_POST; t = pc; break;
-    case JIT_HOLE_ENTRY: kind = R_ENTRY; t = 0; break;
-    default: kind = R_XSTUB; t = pc; break;
-  }
-  if (t < 0 || t >= n) {  /* never executed (e.g. after the last RETURN) */
+  t = luaJ_t1target(p, pc, h);
+  if (h == JIT_HOLE_POST) { kind = R_POST; t = pc; }
+  else if (h == JIT_HOLE_ENTRY) { kind = R_ENTRY; t = 0; }
+  else if (h == JIT_HOLE_X0 || h == JIT_HOLE_X1 || h == JIT_HOLE_X2 ||
+           h == JIT_HOLE_XT) kind = R_XSTUB;
+  if (t < 0 || t >= n) {  /* no target, or never executed (e.g. after the
+                             last RETURN) */
     kind = R_XSTUB;
     t = pc;
   }
-  else if (kind == R_PC && C->js->stress &&
-           it->role != I_XSTUB && it->role != I_XCSTUB)
+  else if (kind == R_PC && C->js->stress)
     kind = R_XCSTUB;  /* LUA_JIT_STRESS=exit: return to the driver */
   *rpc = t;
   return kind;
@@ -660,7 +657,7 @@ static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
   int c = ivabc ? getarg(i, POS_vC, SIZE_vC) : getarg(i, POS_C, SIZE_C);
   int bx = getarg(i, POS_Bx, SIZE_Bx);
   int ax = (pc + 1 < n) ? getarg(p->code[pc + 1], POS_Ax, SIZE_Ax) : 0;
-  int ext = (C->J.pcinfo[pc].flags & PF_EXTRA) ? 1 : 0;
+  int ext = usesextra(i) ? 1 : 0;
   switch (h) {
     case JIT_HOLE_RA: return (uint64_t)GETARG_A(i) * sizeof(StackValue);
     case JIT_HOLE_RB: return (uint64_t)b * sizeof(StackValue);
@@ -715,14 +712,34 @@ static int strippable (Comp *C, int it) {
 }
 
 
-/* where a call of a helper goes (maybe a veneer), or the helper's address */
-#define helperaddr(js,R)  \
-  ((uint64_t)(uintptr_t)(JIT_ARCH_ISCALL((R)->kind) ? (js)->helpers[(R)->id]  \
-                                                    : jit_helper_addr[(R)->id]))
+/* patch relocation 'R' of stencil 's', whose main part was copied at
+   'code' and whose cold part (if any) at 'cold' + s->size (image-based
+   offsets); 'hv' is the value of its hole (when R is a hole reference) */
+int luaJ_patchreloc (lua_State *L, const JitStencil *s, unsigned char *code,
+                     unsigned char *cold, const JitReloc *R, uint64_t hv) {
+  JitState *js = G(L)->jit;
+  unsigned char *P = (R->offset < s->size ? code : cold) + R->offset;
+  uint64_t v;
+  switch (R->target) {
+    case JIT_T_LOCAL:
+      v = (uint64_t)(uintptr_t)(((uint32_t)R->addend < s->size ? code : cold)
+                                + R->addend);
+      return jit_arch_patch(P, R->kind, v + (uint64_t)(int64_t)R->id);
+    case JIT_T_HOLE: v = hv; break;
+    case JIT_T_HELPER:  /* where a call goes (maybe a veneer), or the address */
+      v = (uint64_t)(uintptr_t)(JIT_ARCH_ISCALL(R->kind) ? js->helpers[R->id]
+                                                         : jit_helper_addr[R->id]);
+      break;
+    case JIT_T_SELF: v = (uint64_t)(uintptr_t)code; break;
+    case JIT_T_RODATA: v = (uint64_t)(uintptr_t)js->arena; break;
+    default: return 0;
+  }
+  v += (uint64_t)(int64_t)R->addend;
+  return jit_arch_patch(P, R->kind, v);
+}
 
 
 static int patchitem (Comp *C, JitProto *jp, int it) {
-  JitState *js = C->js;
   Item *item = &C->items[it];
   const JitStencil *s = &jit_stencils[item->st];
   unsigned char *code = jp->code + item->off;
@@ -732,34 +749,20 @@ static int patchitem (Comp *C, JitProto *jp, int it) {
   if (s->csize) memcpy(cold + s->size, s->code + s->size, s->csize);
   for (r = 0; r < s->nrel; r++) {
     const JitReloc *R = &s->rel[r];
-    unsigned char *P = (R->offset < s->size ? code : cold) + R->offset;
-    uint64_t v;
+    uint64_t v = 0;
     if (R->offset >= item->size && R->offset < s->size)
       continue;  /* in the stripped tail jump */
-    switch (R->target) {
-      case JIT_T_LOCAL:
-        v = (uint64_t)(uintptr_t)(((uint32_t)R->addend < s->size ? code : cold)
-                                  + R->addend);
-        if (!jit_arch_patch(P, R->kind, v + (uint64_t)(int64_t)R->id))
-          return 0;
-        continue;
-      case JIT_T_HOLE:
-        if (jit_hole_class[R->id] == JIT_HC_CODE) {
-          int t, kind = coderef(C, item, R->id, &t);
-          int ti = resolve(C, kind, t);
-          lua_assert(ti >= 0 && ti < C->nitems);
-          v = (uint64_t)(uintptr_t)(jp->code + C->items[ti].off);
-        }
-        else
-          v = holevalue(C, jp, item->pc, R->id);
-        break;
-      case JIT_T_HELPER: v = helperaddr(js, R); break;
-      case JIT_T_SELF: v = (uint64_t)(uintptr_t)code; break;
-      case JIT_T_RODATA: v = (uint64_t)(uintptr_t)js->arena; break;
-      default: return 0;
+    if (R->target == JIT_T_HOLE) {
+      if (jit_hole_class[R->id] == JIT_HC_CODE) {
+        int t, kind = coderef(C, item, R->id, &t);
+        int ti = resolve(C, kind, t);
+        lua_assert(ti >= 0 && ti < C->nitems);
+        v = (uint64_t)(uintptr_t)(jp->code + C->items[ti].off);
+      }
+      else
+        v = holevalue(C, jp, item->pc, R->id);
     }
-    v += (uint64_t)(int64_t)R->addend;
-    if (!jit_arch_patch(P, R->kind, v))
+    if (!luaJ_patchreloc(C->J.L, s, code, cold, R, v))
       return 0;
   }
   return 1;
@@ -814,8 +817,9 @@ static void dumpcode (Comp *C, JitProto *jp, size_t codesize) {
 ** Tier-2 probes: the back-edge of each region candidate keeps its tier-1
 ** stencil, but its TARGET holes (a compare: those of its JMP) resolve to
 ** an out-of-line t2_probe item of the candidate's last pc (whose own
-** TARGET is the loop head), which enters (or compiles) the region; when tier 2 gives the loop up, luaJ_t2_unprobe
-** patches those holes to the loop head.
+** TARGET is the loop head), which enters (or compiles) the region; when
+** tier 2 gives the loop up, luaJ_t2_unprobe patches those holes to the
+** loop head.
 */
 static int t2probes (Comp *C) {
   JitT2Proto *tp = (JitT2Proto *)C->J.t2;
@@ -889,10 +893,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   /* selection */
   for (pc = 0; pc < n; pc++) {
     C.J.pcinfo[pc].post = JIT_ST_NONE;
-    if (usesextra(p->code[pc])) {
-      C.J.pcinfo[pc].flags |= PF_EXTRA;
-      C.J.pcinfo[pc + 1].flags |= PF_DEAD;
-    }
+    if (usesextra(p->code[pc])) C.J.pcinfo[pc + 1].flags |= PF_DEAD;
   }
   for (pc = 0; pc < n; pc++) {
     OpCode op = GET_OPCODE(p->code[pc]);
@@ -1120,10 +1121,6 @@ const JitStencil *luaJ_stencil (int st) {
   return &jit_stencils[st];
 }
 
-int luaJ_findstencil (const char *name) {
-  return findstencil(name);
-}
-
 unsigned char *luaJ_codealloc (lua_State *L, size_t size) {
   JitState *js = G(L)->jit;
   uint32_t off;
@@ -1150,18 +1147,17 @@ void luaJ_codefree (struct JitState *js, unsigned char *code, size_t size) {
   heapfree(js, (uint32_t)(code - js->arena), size);
 }
 
-/* LUA_JIT_DUMP: append the address range of code that is not a tier-1
-   prototype ('kind': t2 region) to 'dir/regions.txt', so
-   profilers can attribute samples to it (bench/profile.sh) */
-void luaJ_dumpregion (lua_State *L, const char *kind, const void *code,
-                      size_t size, const Proto *p, int pc) {
+/* LUA_JIT_DUMP: append the address range of a region to 'dir/regions.txt',
+   so that profilers can attribute samples to it (bench/profile.sh) */
+void luaJ_dumpregion (lua_State *L, const void *code, size_t size,
+                      const Proto *p, int pc) {
   JitState *js = G(L)->jit;
   char name[512];
   FILE *f;
   if (js->dump == NULL) return;
   snprintf(name, sizeof(name), "%s/regions.txt", js->dump);
   if ((f = fopen(name, "a")) == NULL) return;
-  fprintf(f, "%s %p %lu %s:%d pc %d\n", kind, code, (unsigned long)size,
+  fprintf(f, "t2 %p %lu %s:%d pc %d\n", code, (unsigned long)size,
           p->source ? getstr(p->source) : "?", p->linedefined, pc);
   fclose(f);
 }
@@ -1208,30 +1204,6 @@ void luaJ_t2_unprobe (JitT2Ref *r) {
 }
 
 
-/* patch relocation 'R' of stencil 's', whose main part was copied at
-   'code' and whose cold part (if any) at 'cold' + s->size (image-based,
-   as in 'patchitem'); 'hv' is the value of its hole (when R is a hole
-   reference) */
-int luaJ_patchreloc (lua_State *L, const JitStencil *s, unsigned char *code,
-                     unsigned char *cold, const JitReloc *R, uint64_t hv) {
-  JitState *js = G(L)->jit;
-  unsigned char *P = (R->offset < s->size ? code : cold) + R->offset;
-  uint64_t v;
-  switch (R->target) {
-    case JIT_T_LOCAL:
-      v = (uint64_t)(uintptr_t)(((uint32_t)R->addend < s->size ? code : cold)
-                                + R->addend);
-      return jit_arch_patch(P, R->kind, v + (uint64_t)(int64_t)R->id);
-    case JIT_T_HOLE: v = hv; break;
-    case JIT_T_HELPER: v = helperaddr(js, R); break;
-    case JIT_T_SELF: v = (uint64_t)(uintptr_t)code; break;
-    case JIT_T_RODATA: v = (uint64_t)(uintptr_t)js->arena; break;
-    default: return 0;
-  }
-  v += (uint64_t)(int64_t)R->addend;
-  return jit_arch_patch(P, R->kind, v);
-}
-
 /* generic (tier-1) code address of 'pc' of compiled 'p' */
 const void *luaJ_pcaddr (const Proto *p, int pc) {
   return p->jit->code + p->jit->pcmap[pc];
@@ -1252,20 +1224,6 @@ uint64_t luaJ_t1hole (lua_State *L, Proto *p, int pc, int h) {
   C.J.js = C.js; C.J.pcinfo = p->jit->pi;
   C.ksize = ((size_t)p->sizek + 1) * sizeof(TValue);
   return holevalue(&C, p->jit, pc, h);
-}
-
-int luaJ_t1target (const Proto *p, int pc, int h) {
-  Instruction i = p->code[pc];
-  int ext = usesextra(i) ? 1 : 0;
-  switch (h) {
-    case JIT_HOLE_CONT: return isarith(GET_OPCODE(i)) ? pc + 2 : pc + 1 + ext;
-    case JIT_HOLE_SKIP: return pc + 2 + ext;
-    case JIT_HOLE_TARGET: case JIT_HOLE_XT: return branchtarget(p, pc);
-    case JIT_HOLE_X0: return pc;
-    case JIT_HOLE_X1: return pc + 1;
-    case JIT_HOLE_X2: return pc + 2;
-    default: return -1;
-  }
 }
 
 const char *luaJ_stencilname (int st) { return jit_stname(st); }

@@ -145,8 +145,7 @@
 #include "ljit_x86_64.h"
 #elif defined(__aarch64__)
 #include "ljit_arm64.h"
-#elif defined(__riscv_float_abi_double) && defined(__LP64__) &&  \
-      __BYTE_ORDER__ == __ORDER_LITTLE_ENDIAN__
+#elif defined(__riscv_float_abi_double)
 #include "ljit_riscv64.h"
 #else
 #error "no JIT backend for this machine (build with JIT=0)"

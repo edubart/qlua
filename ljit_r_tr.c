@@ -3967,7 +3967,7 @@ static unsigned char *finish (TR *R) {
     memset(code + codesize, JIT_ARCH_PAD, total - poolsize - codesize);
   if (!luaJ_codeseal(R->L, blk, total)) { R->why = "seal"; return NULL; }
   R->v->code = blk; R->v->size = total;
-  luaJ_dumpregion(R->L, "t2", blk, total, R->p, R->h);
+  luaJ_dumpregion(R->L, blk, total, R->p, R->h);
   return code;
  bad:
   luaJ_codeseal(R->L, blk, total);
