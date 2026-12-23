@@ -91,7 +91,7 @@ echo "== $# programs, $(grep -c . <<<"$ENGINES") engines, $runs runs, $jobs jobs
 printf '%s\n' empty "$@" | xargs -P "$jobs" -n 1 --process-slot-var=SLOT bash -c 'one "$1"' _ ||
   die "failed, no results"
 {
-  echo "# $(git -C "$BENCH" log -1 --format='commit %h')$(git -C "$BENCH" diff --quiet HEAD || echo ' and changes')," \
+  echo "# $(git -C "$BENCH" log -1 --format='commit %h')$(git -C "$BENCH" diff --quiet HEAD -- .. ':!results' || echo ' and changes')," \
     "$(sed -n 's/^model name[[:space:]]*: //p' /proc/cpuinfo | head -n 1)," \
     "$(luajit -v 2>/dev/null | cut -d' ' -f1-2), $runs runs, $jobs jobs${SMALL:+, short runs}, $(date +%F)"
   for p in empty "$@"; do cat "$TMP/${p%%:*}.tsv"; done
