@@ -23,7 +23,7 @@ running benchmark and hold new ones back (`bench/lib/cpulock.sh`, see
 bench/README.md). It needs the stock Lua 5.5.1 binary `bench/.build/lua-stock`;
 if that is missing, check.sh builds it with `bench/build-engines.sh`.
 
-Modes: `off` LUA_JIT=0, `def` LUA_JIT_THRESHOLD=64 (both tiers wait 64 times), `dflt` nothing set (tier 2 waits longer; `diff` only), `thr0` LUA_JIT_THRESHOLD=0 (both tiers compile at
+Modes: `off` LUA_JIT=0, `def` LUA_JIT_THRESHOLD=64 (both tiers wait 64 times), `dflt` nothing set (tier 2 waits longer; the steps suite and cases only), `thr0` LUA_JIT_THRESHOLD=0 (both tiers compile at
 once: LUA_JIT_THRESHOLD is also what tier 2 counts to before it compiles a region, and before a
 failing guard makes it compile one again), `tier1` thr0+LUA_JIT_TIER=1 (no regions), `rN` thr0+LUA_JIT_T2REGS=N
 (at most N registers per class; builds with lua_assert and the config `check` only),
@@ -37,8 +37,8 @@ Steps (quick / `--full`):
 | rpalloc | `rpalloctest.c`: stress test of srpmalloc and `lrp_alloc`, the allocator of the `lua` executable, on its own (seeds 1 and 2; `--full` adds rpalloc-san: seed 3 under ASan+UBSan with sweep stride 8) |
 | asynchook | `asynchook.c`, a host linked against the release build, runs `asynchook.lua` in modes off, def, thr0 and exit; the outputs must agree. It sets hooks as a signal handler does: from inside an allocation of compiled code and from SIGALRM, so that they arrive between two polls. It also yields from hooks. No synchronous hook reaches these checks. The same host opens many states, more than have room for compiled code, and runs `hookstate.lua`: signals at random moments of compiled loops, where every hook must see a state between two instructions. |
 | dumpcheck | runs the release build on every program of `bench/programs` with `LUA_JIT_DUMP`, then `dumpcheck.lua` on the dump |
-| diff | `diff.sh`: every `cases/*.lua`, LUA_JIT=0 against dflt, def, thr0 and exit of the same binary; diff-ltests: the same under the ltests build (lua_assert and the self-check of regions on, the test library T: external strings, and a `luai_userstateyield` that checks where it is called) (`--full` adds diff-asan: the same under the asan build). A case that dies of a signal, an assertion or a sanitizer report is a failure (`CRASH`) in every mode, LUA_JIT=0 included, even when all modes die alike, unless it has a line that starts with `-- may crash` |
-| stockdiff | `stockdiff.sh`: every case under stock Lua against the release binary in modes off, def, thr0 and exit. This step catches runtime changes, which also show under LUA_JIT=0 |
+| suite, cases | `run.sh`: the Lua tests (below) under stock Lua against the release binary: `suite/` in modes off, tier1, thr0 and dflt (`--full`: def and exit too), `cases/` in off, dflt, def, thr0 and exit |
+| run-ltests | `run.sh --self`: the same files under the ltests build (lua_assert and the self-check of regions on, the test library T: external strings, and a `luai_userstateyield` that checks where it is called), whose limits are not stock's: def, thr0 and exit against its own LUA_JIT=0 (`--full` adds run-asan: the same under the asan build) |
 | decide | `decide.sh`: JIT decisions pinned by cases. Each `-- decide: TEXT` line of a case must be a substring of its tier-2 statistics line under `LUA_JIT_THRESHOLD=0 LUA_JIT_STATS=1` (e.g. `t2_luaout`: its loops get regions with their calls inlined). mutate.sh runs it for the decision mutants listed in its `DECIDE` (mutants that change what is compiled and not what it does, such as `t2.ver.cap`: how much code the versions of a region may have) |
 | fuzz-* | `fuzz.sh --stock`: generated programs under stock Lua against the `check` build (release with the self-check of regions, below) in modes off, def, thr0 and exit; the stock reference runs three times and a seed whose reference outputs differ is judged as fuzz.sh says below. Generators: general (`fuzzgen.lua`), t2, reg, call, table, items, str, spec, gc, coro, hook, mm, obj, chain, fact and mix (`fuzzgen_<gen>.lua`). Quick runs 500 seeds per generator (300 for reg and mix, 200 for str, 100 for coro). `--full` runs 1000-5000 per generator, and adds modes t1, t7 and r0, r1, r2 for t2 (`rN`: thr0 with LUA_JIT_T2REGS=N, at most N tier-2 registers per class, so that regions keep most values typed in their slots). |
 | mutate | `--full` only: `mutate.sh`, mutation testing of the guards (below) |
@@ -63,8 +63,7 @@ line prints its rerun command.
   Each file runs in portable mode, with stdin a pipe, `ulimit -S -s 1100` and `timeout 60`.
   Logs go to `.build/logs/`. SKIP_TABLE in gate.sh lists hardstack api/coroutine/cstack/errors (>60 s) and hardstack memerr (fails upstream).
   Stencil objects must stay uninstrumented: the makefile compiles them with STENCIL_CFLAGS plus only the `-D/-U/-I` flags of CFLAGS.
-- `diff.sh [--lua BIN] [--mode def,thr0,exit] [--out DIR] [CASE ...]`. Outputs go to `.build/diff/` (check.sh: `diff-ltests/`, `diff-asan/` for those builds). `cases/_harness.lua` runs each case 60 times and prints the first and last results.
-- `stockdiff.sh [--lua BIN] [--stock BIN] [--mode off,def,thr0,exit,rN] [--out DIR] [CASE|FILE ...]`. Both binaries run as `lua`, under `env -i` with `LC_ALL=C`. Outputs go to `.build/stockdiff/`, or DIR.
+- `run.sh [--mode ...] [--lua BIN] [--stock BIN | --self] [--out DIR] [FILE|DIRECTORY|NAME ...]`: see below. Both binaries run as `lua`, under `env -i` with `LC_ALL=C`.
   Known GC-timing-sensitive case: `t2_deopt_tables`, which prints a dead temporary register through debug.getlocal.
 - `fuzz.sh [--gen NAME] [--seeds A..B] [--n N] [--lua BIN] [--stock [BIN]] [--mode ...|none]`. The reference run has `timeout 5`, each mode `timeout 15` (so that load alone cannot fail a seed near the limit). A seed whose reference run times out is discarded.
   The program and the outputs of a failing seed stay in `.build/fuzz[-NAME]/`.
@@ -103,6 +102,32 @@ line prints its rerun command.
 
 - `rpalloctest.c` tests srpmalloc and `lrp_alloc` alone: random operations over every size class with checked contents, impossible sizes, injected mapping failures, and that everything is given back at the end.
 
+## The Lua tests (run.sh, suite/, cases/)
+
+A test is a Lua program that prints. `testes-jit/run.sh` runs each one in stock Lua 5.5 and in this
+Lua with LUA_JIT=0, with tier 1 only and with both tiers at once; output, errors and exit status must be
+the same bytes. **To add a test, drop a `.lua` file into a folder**; to run some,
+`run.sh suite/lang late my/file.lua`.
+
+- `suite/lang` the language, `suite/lib` the libraries, `suite/debug` messages, tracebacks, hooks,
+  `suite/programs` ordinary programs, `suite/libs` libraries of other authors with their tests,
+  `suite/bugs` programs that once broke something: a fixed bug gets its test here or in `cases/`.
+- `cases/` tests of the JIT's own decisions: guards, facts, exits. `decide.sh` pins what the JIT does on them.
+- `suite/_vendor` code of others: `suite/ORIGINS.md` lists authors, versions, licences and changes. Names that start
+  with `_` are not tests.
+- `suite/_lib.lua` prints values without addresses; its `case(name, f)` calls `f` 30 times and prints each result that is new.
+  `suite/_late.lua` crosses pieces of code with events: hot loops in which a function, a type or a
+  metatable changes late. This finds more than any other file, so extend its lists first.
+- Rules: no address, no `pairs` order, no clock, no `math.random` without a seed, no number of calls of `table.sort`'s
+  comparison over 100 elements, no `#t` of a table with holes, files only from `os.tmpname` and removed.
+  Check a new test for this against stock itself:
+  `run.sh --lua ../bench/.build/lua-stock --mode off,def,tier1,thr0,exit FILE`.
+- Lines a file may have: `-- may crash` (stock dies of it too), `-- release only` (not with `--self`).
+- The whole must stay under a minute in stock Lua (the last line of `run.sh` says how long it was).
+
+`coverage.sh` shows what the tests cover of stock's C code. What they miss (3% of the lines) needs the C API, a failed
+allocation or a string of gigabytes.
+
 ## Mutation testing (mutate.sh)
 
 Every guard (and, in tier 2, every decision that
@@ -133,7 +158,7 @@ without a mutant.  `--since COMMIT` runs only the points whose source file
 changed since COMMIT: for development, since a change elsewhere can also make
 a guard untested; `check.sh --full` runs all points.  Quick set per
 mutant, stopping at the first catch: fuzz programs of every generator (40
-seeds) in thr0, every case in thr0 and exit, then `asynchook.lua` (asynchook.c linked against the mutate build) in thr0,
+seeds) in thr0, every Lua test in thr0 and exit, then `asynchook.lua` (asynchook.c linked against the mutate build) in thr0,
 exit and def against its LUA_JIT=0 output; a hook point (name with hook,
 poll, gconly or protonly) runs asynchook first, its usual catcher.
 Survivors escalate to the full set in parallel chunks: 400 seeds per

@@ -6,7 +6,7 @@
 -- callee whose frame is large (20 registers) as the innermost call: a
 -- loop whose first iterations make no call, so that the region (entered
 -- at the first back-edge) makes the first one.
--- Run by stockdiff.sh (and diff.sh); not with the harness: memory counts
+-- Run by run.sh; not with the harness: memory counts
 local BIG = [[
   local function big (x)
     local a1, a2, a3, a4, a5, a6, a7, a8, a9, a10 = 1, 2, 3, 4, 5, 6, 7, 8, 9, 10

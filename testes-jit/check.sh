@@ -3,10 +3,10 @@
 #   check.sh          quick: release + ltests builds, upstream suite
 #                     per file x off/thr0/exit, stencil verifiers, allocator test,
 #                     asynchronous hooks (asynchook.c), dumped-code verifier,
-#                     differential cases (release and ltests binaries, and
-#                     stock), pinned JIT decisions (decide.sh), small
+#                     the Lua tests against stock and in the ltests build
+#                     (run.sh), pinned JIT decisions (decide.sh), small
 #                     fuzz batches of every generator against stock
-#   check.sh --full   adds the asan and hardstack builds, the cases
+#   check.sh --full   adds the asan and hardstack builds, the Lua tests
 #                     under asan, the allocator test under asan+ubsan, large
 #                     fuzz batches and mutation testing (mutate.sh)
 # Every process runs under 'timeout'.  gate.sh first builds the binaries, then
@@ -132,17 +132,17 @@ else
   step rpalloc rpalloc plain "1 2" 1 -O2
   step asynchook pooljob asynchook
   step dumpcheck dumpcheck
-  step diff "$HERE/diff.sh" --lua "$REL/lua"
+  step suite "$HERE/run.sh" --mode "$([ $FULL = 1 ] && echo off,dflt,def,tier1,thr0,exit || echo off,dflt,tier1,thr0)" "$HERE/suite"
+  step cases "$HERE/run.sh" --mode off,dflt,def,thr0,exit --out "$HERE/.build/cases" "$HERE/cases"
   [ -x "$HERE/.build/ltests/lua" ] &&   # lua_assert on; T (external strings, ...)
-    step diff-ltests "$HERE/diff.sh" --lua "$HERE/.build/ltests/lua" --out "$HERE/.build/diff-ltests"
-  step stockdiff "$HERE/stockdiff.sh" --lua "$REL/lua" --stock "$STOCK"
+    step run-ltests "$HERE/run.sh" --self --mode def,thr0,exit --lua "$HERE/.build/ltests/lua" --out "$HERE/.build/run-ltests"
   step decide pooljob "$HERE/decide.sh" --lua "$REL/lua"
   if [ $FULL = 1 ]; then
     ASAN_OPTIONS=detect_leaks=0 step rpalloc-san rpalloc san 3 8 -O1 \
       -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
     [ -x "$HERE/.build/asan/lua" ] &&
       DIFF_TIMEOUT=60 \
-      step diff-asan "$HERE/diff.sh" --lua "$HERE/.build/asan/lua" --out "$HERE/.build/diff-asan"
+      step run-asan "$HERE/run.sh" --self --mode def,thr0,exit --lua "$HERE/.build/asan/lua" --out "$HERE/.build/run-asan"
     step fuzz-general fuzz general 1..3000
     step fuzz-t2 fuzz t2 1..5000 off,def,thr0,exit,t1,t7,r0,r1,r2
     step fuzz-reg fuzz reg 1..3000 def,thr0,exit,r0,r1,r2,r3

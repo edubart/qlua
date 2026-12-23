@@ -3,7 +3,7 @@
 -- and collected it, and another Proto got its address.  2. The real call
 -- would allocate no CallInfo and not grow the stack (the bridge collected,
 -- which frees CallInfos and shrinks the stack): shown by the memory count.
--- Run by stockdiff.sh (and diff.sh); not with the harness: memory counts
+-- Run by run.sh; not with the harness: memory counts
 local function make(k)
   return load("local k = ... return function(x) return x * 3 + " .. k .. " end")(k)
 end

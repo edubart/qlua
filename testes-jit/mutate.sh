@@ -15,7 +15,7 @@
 #          against its LUA_JIT=0 output -- first for the hook points
 #          (names with hook/poll/gconly/protonly), last for the others --;
 #          fuzz programs (every generator, few seeds) in mode thr0,
-#          then every cases/*.lua in thr0 and exit
+#          then every Lua test (cases/ and suite/) in thr0 and exit
 #          (decision mutants, DECIDE below: decide.sh before all of these)
 #   full (survivors of quick, or every mutant with --full), in parallel
 #          chunks: more fuzz
@@ -104,17 +104,20 @@ genref() {     # gen seed
   grep -q '^exit=\(124\|137\)$' "$f.ref" && rm -f "$f.lua" "$f.ref"
   return 0
 }
-caseref() {    # casefile
-  local n; n=$(basename "$1" .lua); [ -f "$1" ] && [ ! -f "$W/res/case-$n.ref" ] || return 0
-  (cd "$HERE/cases" && ulimit -S -s 1100 && : | env -i PATH="$W/ref:$PATH" LC_ALL=C \
-     timeout -k 2 20 lua "$n.lua" > "$W/res/case-$n.ref" 2>&1; echo "exit=$?" >> "$W/res/case-$n.ref")
+casename() {   # casefile -> its name in mutate.last: without cases/ and .lua
+  local n=${1#"$HERE"/}; n=${n#cases/}; echo "${n%.lua}"
 }
-export -f genref caseref; export W STOCK HERE
+caseref() {    # casefile
+  local n o; n=$(casename "$1"); o=$W/res/case-${n//\//.}.ref; [ -f "$1" ] && [ ! -f "$o" ] || return 0
+  (cd "$(dirname "$1")" && ulimit -S -s 1100 && : | env -i PATH="$W/ref:$PATH" LC_ALL=C \
+     timeout -k 2 20 lua "$(basename "$1")" > "$o" 2>&1; echo "exit=$?" >> "$o")
+}
+export -f genref casename caseref; export W STOCK HERE
 refs() {       # LASTSEED: every case, and seeds 1 to LASTSEED of every generator
   { for g in $GENS; do for s in $(seq 1 "$1"); do echo "genref $g $s"; done; done
     for c in $CASES; do echo "caseref $c"; done; } | runjobs
 }
-CASES=$(ls "$HERE"/cases/[!_]*.lua)
+CASES=$(alltests)
 # asynchook.c against the mutate build, and its reference (interpreter)
 timeout 60 ${CC:-gcc} -O1 -std=gnu99 -DLUA_USE_LINUX -I"$MB" "$HERE/asynchook.c" "$MB/liblua.a" \
   -lm -ldl -o "$W/asynchook" ||
@@ -151,8 +154,8 @@ fuzzset() {    # MUT SEEDS MODES -> prints the catching check
 caseset() {    # MUT MODES
   local m c n
   for m in $2; do for c in $CASES; do
-    n=$(basename "$c" .lua)
-    if TMOP=20 prog "$1" "$m" "$c" "$HERE/cases" "$n.lua" "$W/res/case-$n"; then
+    n=$(casename "$c")
+    if TMOP=20 prog "$1" "$m" "$c" "$(dirname "$c")" "$(basename "$c")" "$W/res/case-${n//\//.}"; then
       echo "case $n [$m]"; return 0; fi
   done; done
   return 1
@@ -184,7 +187,8 @@ last1() {      # MUT CHECK...: one check, as printed by the functions above
   local k=$2 a=${3:-} b=${*: -1}; b=${b//[][]/}
   case $k in
     fuzz-*) GENS=${k#fuzz-} fuzzset "$1" "$4" "$b" ;;
-    case) [ -f "$HERE/cases/$a.lua" ] && CASES=$HERE/cases/$a.lua caseset "$1" "$b" ;;
+    case) [[ $a = */* ]] || a=cases/$a
+          [ -f "$HERE/$a.lua" ] && CASES=$HERE/$a.lua caseset "$1" "$b" ;;
     testes) [ -f "$MB/testes/$a" ] && testes1 "$1" "$b" "$a" ;;
     asynchook) ahset "$1" "$b" ;;
     decide) decideset "$1" ;;
@@ -241,8 +245,8 @@ survivors() { comm -23 <(echo "$POINTS" | sort) <(awk '{ print $2 }' "$W/results
 # the remembered checks
 if [ $FULLALL = 0 ] && [ -f "$LAST" ]; then
   awk 'NR == FNR { ok[$1]; next } $1 in ok' <(echo "$POINTS") "$LAST" > "$W/last"
-  awk -v d="$HERE/cases" '$2 ~ /^fuzz-/ { print "genref", substr($2, 6), $4 }
-                          $2 == "case" { print "caseref", d "/" $3 ".lua" }' "$W/last" | sort -u | runjobs
+  awk -v d="$HERE" '$2 ~ /^fuzz-/ { print "genref", substr($2, 6), $4 }
+                          $2 == "case" { print "caseref", d ($3 ~ /\// ? "/" : "/cases/") $3 ".lua" }' "$W/last" | sort -u | runjobs
   cut -d' ' -f2- "$W/last" | sort -u | sed 's/^/basejob last /' | mustpass || exit 2
   sed 's/^/mutlast /' "$W/last" | runjobs mutlast | sort -u -k2,2 > "$W/results"
   SURV=$(survivors)
@@ -251,7 +255,7 @@ fi
 if [ -n "$SURV" ]; then
   refs "$QSEEDS"
   { for g in $GENS; do echo "basejob fuzz $g thr0 $QS"; done
-    for c in $CASES; do for md in thr0 exit; do n=${c##*/}; echo "basejob last case ${n%.lua} [$md]"; done; done
+    for c in $CASES; do for md in thr0 exit; do echo "basejob last case $(casename "$c") [$md]"; done; done
     for md in thr0 exit def; do echo "basejob ah - $md"; done; echo "basejob last decide [thr0]"; } | mustpass || exit 2
   if [ $FULLALL = 0 ]; then
     echo "$SURV" | sed 's/^/mut1 /' | runjobs mutate | grep '^CAUGHT' >> "$W/results"

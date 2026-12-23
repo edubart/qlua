@@ -125,20 +125,21 @@ fi
 cases() {      # NAME BIN MODE CASE...: against stock here, the rest against stock there
   local n=$1 b=$OUT/bin/$2 m=$3 l=$OUT/$1.log bad; shift 3
   if [ $ARCH = windows ]; then bad=$*  # (lines end differently)
-  else DIFF_TIMEOUT=30 "$HERE/stockdiff.sh" --lua "$b" --stock "$STOCK" --mode "$m" \
+  else DIFF_TIMEOUT=30 "$HERE/run.sh" --lua "$b" --stock "$STOCK" --mode "$m" \
     --out "$OUT/$n" "$@" > "$l" 2>&1
-  bad=$(sed -nE 's/^(DIFF|TIMEOUT|TIMEOUT\(ref\)): (\S+).*/\2/p' "$l" | sort -u); fi
-  [ -z "$bad" ] || DIFF_TIMEOUT=60 "$HERE/stockdiff.sh" --lua "$b" --stock "$ASTOCK" --mode "$m" \
+  bad=$(sed -nE "s|^(DIFF\|TIMEOUT\|CRASH): (\S+).*|$HERE/\2|p" "$l" | sort -u); fi
+  [ -z "$bad" ] || DIFF_TIMEOUT=60 "$HERE/run.sh" --lua "$b" --stock "$ASTOCK" --mode "$m" \
     --out "$OUT/$n-2" $bad > "$l.2" 2>&1
   report "$n" $? "$# cases, $(wc -w <<< "$bad") of them judged by stock of $ARCH"
-  [ -z "$bad" ] || grep -A9 -E '^(DIFF|TIMEOUT)' "$l.2" | cut -c1-150
+  [ -z "$bad" ] || grep -A9 -E '^(DIFF|TIMEOUT|CRASH)' "$l.2" | cut -c1-150
 }
 ALL=$(ls "$HERE"/cases/*.lua | sed 's/.*\///; s/\.lua$//' | grep -v '^_' |
       grep -vxF "$(tr ' ' '\n' <<< "$SKIPCASES $SELFCASES")")
 cases cases lua thr0 $ALL
+cases suite lua thr0 "$HERE/suite"
 cases cases-t2 check r1,exit $(grep -E '^(t2|tr)_' <<< "$ALL")
 cases cases-exit lua exit $(grep -vE '^(t2|tr)_' <<< "$ALL" | awk 'NR % 4 == 1')
-"$HERE/diff.sh" --lua "$LUA" --mode thr0,exit --out "$OUT/self" $SELFCASES > "$OUT/self.log" 2>&1
+"$HERE/run.sh" --self --lua "$LUA" --mode thr0,exit --out "$OUT/self" $SELFCASES > "$OUT/self.log" 2>&1
 report cases-self $? "$(tail -n 1 "$OUT/self.log")"
 "$HERE/decide.sh" --lua "$LUA" $(grep -l '^-- decide: ' "$HERE"/cases/*.lua | grep -vE "$NOPIN") > "$OUT/decide.log" 2>&1
 report decide $? "$(tail -n 1 "$OUT/decide.log")"

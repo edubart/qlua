@@ -1,4 +1,4 @@
--- shared harness for diff.sh cases: case(name, f) runs f HOT times (so any
+-- shared harness for the cases: case(name, f) runs f HOT times (so any
 -- threshold compiles it) and prints the first and the last (hot) result.
 local HOT = tonumber(os.getenv("JITDIFF_HOT")) or 60
 return function (name, f)

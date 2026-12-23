@@ -14,7 +14,7 @@
 ** JIT build of luaV_execute (its hooks change register allocation) did
 ** not, so '-(0/0) + 0/0' printed '-nan' in the interpreter and 'nan' in
 ** stock and in compiled code (testes-jit/cases/nan_sign.lua, under
-** stockdiff.sh).  A one-instruction asm (not volatile: GCC may still CSE,
+** run.sh).  A one-instruction asm (not volatile: GCC may still CSE,
 ** hoist or drop it) fixes the order without costing a move
 ** ('luaJ_numop2_', in the backend's header).
 **

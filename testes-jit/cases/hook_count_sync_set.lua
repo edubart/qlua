@@ -6,7 +6,7 @@
 -- the line and the function of the instruction it counts: the counted
 -- instructions and the hookcount state must be stock's after every
 -- exit and re-entry (LUA_JIT_STRESS=exit included).
--- Run by stockdiff.sh (and diff.sh)
+-- Run by run.sh
 local log = {}
 local function h (ev)
   local d = debug.getinfo(2, "lS")

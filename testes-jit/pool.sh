@@ -4,6 +4,9 @@ NCPU=$(taskset -c "$CPUS" nproc) || exit 2
 . "$HERE/../bench/lib/cpulock.sh"
 cpulock tests "$CPUS"
 
+# alltests: the files of the Lua tests (run.sh), one per line
+alltests() { ls "$HERE"/cases/[!_]*.lua "$HERE"/suite/[!_]*/[!_]*.lua; }
+
 # pooljob CMD...: run CMD when a CPU is free.  Under check.sh all steps share
 # POOLFD, a pipe holding one byte per CPU of GATE_CPUS: a job takes a byte and
 # puts it back when it ends.  Waiting jobs are served in order of arrival.

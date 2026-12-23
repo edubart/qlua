@@ -8,7 +8,7 @@ cd "$(dirname "${BASH_SOURCE[0]}")" || exit 2
 if [ "${1:-}" = pack ]; then
   P=.build/port-$2; D=.build/hw-$2
   rm -rf "$D"; mkdir -p "$D/jit" "$D/stock" &&
-  cp "$P"/jit/{lua,icache,icstress} "$D/jit/" && cp "$P/stock/lua" "$D/stock/" && cp -r cases hw.sh "$D/" &&
+  cp "$P"/jit/{lua,icache,icstress} "$D/jit/" && cp "$P/stock/lua" "$D/stock/" && cp -r cases suite hw.sh "$D/" &&
   tar -C .build -czf "$D.tar.gz" "hw-$2" && echo "$PWD/$D.tar.gz"
   exit
 fi
@@ -20,17 +20,17 @@ grep -E '^(CPU (part|variant|revision)|uarch|isa|m(vendor|arch|imp)id)' /proc/cp
 export LUA_JIT_THRESHOLD=0
 r=$(timeout 120 jit/icstress 30 2>&1); report $? "$r"
 r=$(cd cases && timeout 120 ../jit/icache mem_code_full.lua t2_items.lua mem_code_reuse.lua 2>&1 > /dev/null); report $? "$r"
-run() {        # jit|stock CASE ENV...
-  (cd cases && ulimit -S -s 1100 && env -i PATH="$HERE/$1:$PATH" LC_ALL=C "${@:3}" \
-     timeout 60 lua "$2.lua" < /dev/null 2>&1; echo "exit=$?") > "out/$2.$1"
+run() {        # jit|stock FILE ENV...
+  (cd "$(dirname "$2")" && ulimit -S -s 1100 && env -i PATH="$HERE/$1:$PATH" LC_ALL=C "${@:3}" \
+     timeout 60 lua "$(basename "$2")" < /dev/null 2>&1; echo "exit=$?") > "out/$c.$1"
 }
 bad=
-for f in cases/[!_]*.lua; do
-  c=$(basename "$f" .lua)
+for f in cases/[!_]*.lua suite/[!_]*/[!_]*.lua; do
+  c=${f%.lua}; c=${c#cases/}; c=${c//\//.}
   [ "$c" = nan_sign ] && continue  # (see port.sh)
-  run stock "$c"
+  run stock "$f"
   for e in LUA_JIT_THRESHOLD=0 LUA_JIT_THRESHOLD=64; do
-    run jit "$c" $e; cmp -s "out/$c.stock" "out/$c.jit" || { bad+=" $c($e)"; cp "out/$c.jit" "out/$c.$e"; }
+    run jit "$f" $e; cmp -s "out/$c.stock" "out/$c.jit" || { bad+=" $c($e)"; cp "out/$c.jit" "out/$c.$e"; }
   done
 done
 [ -z "$bad" ]; report $? "cases against stock:${bad:- all equal} (outputs: out/)"

@@ -1,5 +1,5 @@
 -- per-site node cache (NCACHE) of GETFIELD/SELF/GETTABUP/
--- SETFIELD/SETTABUP, and the inline OP_LEN; run by diff.sh
+-- SETFIELD/SETTABUP, and the inline OP_LEN; run by run.sh
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local function mk (n, prefix)
