@@ -190,8 +190,10 @@ LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
   }  \
  slow:
 
+LUAJ_HELPER void luaJ_h_tforcall (lua_State *L, StkId func, int nresults);
+
 /*
-** OP_TFORCALL: call the iterator through luaD_call (ProtectNT); it can
+** OP_TFORCALL: call the iterator as luaD_call does (ProtectNT); it can
 ** move the stack, run hooks or yield (finishOp resumes at the TFORLOOP,
 ** savedpc = PC1).  Then lvm.c goes to the TFORLOOP (savedpc, always next)
 ** without fetching it, so a trap the call set does not trace the
@@ -206,7 +208,7 @@ JIT_STENCIL(TFORCALL) {
   TFORCALL_IPAIRS
   L->top.p = ra + 3 + 3;
   JIT_SAVEPC();
-  luaD_call(L, ra + 3, (int)JIT_U32(C));
+  luaJ_h_tforcall(L, ra + 3, (int)JIT_U32(C));
   JIT_RELOADBASE();
   if (jit_unlikely(ci->u.l.trap) && !JIT_MUTATED("t1.trap.poll")) {
     if (jit_likely(L->hookmask == 0))

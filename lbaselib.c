@@ -458,6 +458,7 @@ static int luaB_select (lua_State *L) {
 LUAI_FUNC int luaJ_assert (lua_State *L) __attribute__((alias("luaB_assert")));
 LUAI_FUNC int luaJ_ipairsaux (lua_State *L) __attribute__((alias("ipairsaux")));
 LUAI_FUNC int luaJ_ipairs (lua_State *L) __attribute__((alias("luaB_ipairs")));
+LUAI_FUNC int luaJ_next (lua_State *L) __attribute__((alias("luaB_next")));
 LUAI_FUNC int luaJ_type (lua_State *L) __attribute__((alias("luaB_type")));
 LUAI_FUNC int luaJ_setmetatable (lua_State *L)
                              __attribute__((alias("luaB_setmetatable")));

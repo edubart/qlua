@@ -22,9 +22,11 @@
 #include "ldebug.h"
 #include "ldo.h"
 #include "lfunc.h"
+#include "lgc.h"
 #include "lobject.h"
 #include "lopcodes.h"
 #include "lstate.h"
+#include "ltable.h"
 #include "ltm.h"
 
 #include "ljit_emit.h"
@@ -45,9 +47,31 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (
 
 
 LUAI_FUNC int luaJ_yield (lua_State *L);  /* coroutine.yield (lcorolib.c) */
+LUAI_FUNC int luaJ_next (lua_State *L);  /* lbaselib.c */
+LUAJ_HELPER void luaJ_h_tforcall (lua_State *L, StkId func, int nresults);
 
-/* guard 'c' unless mutation point 't1.yield.<p>' drops it */
-#define ok(p,c)		((c) || luaJ_mutated("t1.yield." p))
+/* guard 'c' unless mutation point 't1.<p>' drops it */
+#define ok(p,c)		((c) || luaJ_mutated("t1." p))
+
+/*
+** The frame of a C function called at 'func' with arguments up to L->top, as
+** 'precallC' makes it; or NULL, with nothing done, when that would run a hook,
+** allocate a CallInfo or grow the stack.
+*/
+l_sinline CallInfo *cframe (lua_State *L, StkId func, int nresults) {
+  CallInfo *ci = L->ci->next;
+#if defined(HARDSTACKTESTS)
+  return NULL;  /* precall moves the stack at every call */
+#endif
+  if (!ok("cframe.hook", L->hookmask == 0) || !ok("cframe.ci", ci != NULL) ||
+      !ok("cframe.stack", L->stack_last.p - L->top.p > LUA_MINSTACK))
+    return NULL;
+  ci->func.p = func;
+  ci->callstatus = cast_uint(nresults + 1) | CIST_C;
+  ci->top.p = L->top.p + LUA_MINSTACK;
+  L->ci = ci;
+  return ci;
+}
 
 /*
 ** Call 'coroutine.yield' (at 'func', arguments up to L->top) without its
@@ -60,17 +84,14 @@ LUAI_FUNC int luaJ_yield (lua_State *L);  /* coroutine.yield (lcorolib.c) */
 ** and yieldable ('luaD_pcall' makes a handler too, but not yieldable).
 ** Else do nothing and return 0.
 */
-static int coyield (lua_State *L, CallInfo *ci, StkId func, int nresults) {
+static int coyield (lua_State *L, StkId func, int nresults) {
   int n = cast_int(L->top.p - func) - 1;
-  if (!ok("hook", L->hookmask == 0) || !ok("ci", ci->next != NULL) ||
-      !ok("stack", L->stack_last.p - L->top.p > LUA_MINSTACK) ||
-      !ok("handler", L->errorJmp != NULL) || !ok("ny", yieldable(L)) ||
-      !ok("depth", cast_int(getCcalls(L)) == L->base_ci.u2.nres))
+  CallInfo *ci;
+  if (!ok("yield.handler", L->errorJmp != NULL) ||
+      !ok("yield.ny", yieldable(L)) ||
+      !ok("yield.depth", cast_int(getCcalls(L)) == L->base_ci.u2.nres) ||
+      (ci = cframe(L, func, nresults)) == NULL)
     return 0;
-  L->ci = ci = ci->next;
-  ci->func.p = func;
-  ci->callstatus = cast_uint(nresults + 1) | CIST_C;
-  ci->top.p = L->top.p + LUA_MINSTACK;
   ci->u.c.k = NULL;
 #if defined(luai_userstateyield)  /* defined by the user (else in ldo.c) */
   lua_unlock(L);  /* as in 'lua_yieldk' */
@@ -82,7 +103,33 @@ static int coyield (lua_State *L, CallInfo *ci, StkId func, int nresults) {
   return 1;
 }
 
-#undef ok
+
+/*
+** The call of TFORCALL: 'luaD_call', but 'next' (lbaselib.c) with a table, that
+** is, a loop over 'pairs', is computed here.  It has a frame for its error
+** ("invalid key to 'next'"), and leaves the same values above its results.
+*/
+void luaJ_h_tforcall (lua_State *L, StkId func, int nresults) {
+  CallInfo *ci;
+  if (ttislcf(s2v(func)) && ok("next.ident", fvalue(s2v(func)) == luaJ_next) &&
+      ok("next.tab", ttistable(s2v(func + 1))) &&
+      ok("next.ccalls", getCcalls(L) + 1 < LUAI_MAXCCALLS) &&
+      (ci = cframe(L, func, nresults)) != NULL) {
+    int j = 1;
+    L->nCcalls++;
+    if (luaH_next(L, hvalue(s2v(func + 1)), func + 2)) {
+      if (nresults >= 2) { setobjs2s(L, func + 1, func + 3); }
+      j = 2;
+    }
+    else setnilvalue(s2v(func + 2));
+    setobjs2s(L, func, func + 2);
+    for (; j < nresults; j++) setnilvalue(s2v(func + j));
+    L->top.p = func + nresults;
+    L->nCcalls--;
+    L->ci = ci->previous;
+  }
+  else luaD_call(L, func, nresults);
+}
 
 
 /*
@@ -102,7 +149,7 @@ uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
   if (!luaJ_libcall(L, ci, ra, nresults)) {
     CallInfo *nci;
     if (ttislcf(s2v(ra)) && fvalue(s2v(ra)) == luaJ_yield &&
-        coyield(L, ci, ra, nresults))
+        coyield(L, ra, nresults))
       return (uintptr_t)ci | J_DONE;
     nci = luaD_precall(L, ra, nresults);
     if (nci != NULL) {  /* Lua function */
