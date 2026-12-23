@@ -1,6 +1,6 @@
 # JIT report
 
-A copy-and-patch method JIT for Lua 5.5 on Linux, built with GCC, for amd64 and arm64. No tracing, no assembler at run time, no library dependencies.
+A copy-and-patch method JIT for Lua 5.5 on little-endian 64-bit Linux, built with GCC, for amd64, arm64 and riscv64. No tracing, no assembler at run time, no library dependencies.
 
 ## Where it stands (2026-12-22)
 
@@ -43,7 +43,10 @@ The goal, 1.0x LuaJIT, is not reached. LuaJIT's own times vary by a few percent 
 - **Generator** (`ljitgen.lua`): turns GCC's object files into tables at build time and lays each stencil out again, hot path first.
 - **Allocator**: the `lua` executable uses srpmalloc (`rpmalloc/`), single-threaded. `liblua.a` keeps the C library's. `make RPMALLOC=0` builds without it.
 - `make JIT=0` builds the plain interpreter.
-- **Machines**: `ljit_x86_64.h` and `ljit_arm64.h` (the interface is described at the top of the first) and `ljitgen_x86_64.lua` and `ljitgen_arm64.lua` for the generator. arm64 is complete, but tested only under qemu (`testes-jit/port.sh arm64`, 4 minutes): speed, cache maintenance and pages of 16 or 64 KB are untested on hardware. Cross build: `make CC=aarch64-linux-gnu-gcc HOSTCC=gcc`.
+- **Machines**: one header, `ljit_<machine>.h` (the interface is described at the top of `ljit_x86_64.h`), one file of the generator, `ljitgen_<machine>.lua`, and a few flags in the makefile. Both tiers run on each of the three. Everything else gets the plain interpreter.
+  - arm64 and riscv64 (rv64gc, lp64d) were tested under qemu only. Speed, caches of several cores and other page sizes need real hardware: `testes-jit/hw.sh pack ARCH` here, then `./hw.sh run` there.
+  - Cross build: `make CC=riscv64-linux-gnu-gcc HOSTCC=gcc AR="riscv64-linux-gnu-gcc-ar rc" RANLIB=riscv64-linux-gnu-gcc-ranlib` (arm64: `aarch64-linux-gnu-`). Test: `testes-jit/port.sh arm64` or `riscv64`, about 5 minutes.
+  - arm64 stencils avoid two errata of the Cortex-A53 (`ljitgen` refuses the sequence of 843419) and never use x18.
 
 Rules for changes in tier 2:
 
@@ -77,6 +80,12 @@ Known differences in behaviour. All are harmless for ordinary programs; every ne
 - If a process gives up the right to make memory executable after the first compilation (`PR_SET_MDWE`, a seccomp filter on `mprotect`), the next compilation can crash it. Given up earlier, the JIT stays off.
 - The JIT needs 64-bit integers and doubles; `LUA_32BITS` needs `JIT=0`.
 
+*Machines*
+
+- arm64 and riscv64: a function with more than about 1 MB of machine code (some thousands of instructions) stays in the interpreter; on riscv64 also one with more than 127 registers.
+- arm64: where `malloc` returns pointers with a tag in the top byte (Android, HWASan, MTE), nothing is compiled.
+- arm64: a state that goes to another thread without a system call could in theory run stale code on the new CPU after code memory was reused (`testes-jit/icstress.c` tests it on hardware).
+- riscv64: a sandbox that refuses the system call for flushing instruction caches after the JIT has started is not noticed.
 - arm64: with two NaNs, `+` and `*` return the first, as on amd64; stock built by GCC 16 for arm64 returns the second. Only the sign that `-(0/0) + 0/0` prints can differ.
 
 Bugs of stock Lua 5.5 are the same here: they are reported upstream, not fixed in this tree.
@@ -87,7 +96,7 @@ Bugs of stock Lua 5.5 are the same here: they are reported upstream, not fixed i
 
 - the upstream suite with everything compiled, with an exit after every instruction and with the JIT off, also with assertions, sanitizers and a stack that moves at every chance;
 - 266 cases compared with stock Lua, and about 30,000 generated programs from eleven generators;
-- mutation testing: each of the 285 guards and decisions is removed once, and a test must notice (two are known not to matter);
+- mutation testing: each of the 286 guards and decisions is removed once, and a test must notice (two are known not to matter);
 - a self-check of the region compiler against a second model of registers and slots;
 - a verifier of the machine code against what GCC produced.
 
@@ -127,7 +136,7 @@ Small mechanisms that matter to one program each, kept for now: second cache way
 
 ## Next
 
-1. Backend for riscv64. The stencil sources compile for both with small shims; GCC 16 has no `preserve_none` on riscv64.
+1. Other compilers and systems: clang on Linux, Windows (MinGW), macOS.
 2. Then the ideas below, one at a time: prototype, full check, independent review for the larger ones, times on unseen programs.
 
 Studied on 2026-12-22 for matrixlib, spectralnorm, raytrace, nbody, matmul, towers and mandelbrot, with prototypes on branches `study/*`. Cycles; "unseen" is sealed, validation and fresh.
