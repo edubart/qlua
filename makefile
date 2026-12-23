@@ -195,7 +195,7 @@ STENCIL_ELF= $(shell $(CC) -print-prog-name=objcopy) -O elf64-x86-64 \
 	--rename-section .rdata=.rodata $@ && ./lua_boot ljitgen_pe.lua $@
 endif
 JIT_O:= ljit.o $(patsubst %.c,%.o,$(wildcard ljit_r_*.c))
-JIT_S_O:= $(patsubst %.c,%.o,$(wildcard ljit_s_*.c))
+JIT_S_O:= $(patsubst %.c,%.o,$(sort $(wildcard ljit_s_*.c)))
 ifeq ($(JIT_ARCH),riscv64)
 # compiled code has no landing pads: no object may say that all has them
 ljit.o: override CFLAGS+= -fcf-protection=none

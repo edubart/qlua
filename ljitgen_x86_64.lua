@@ -87,15 +87,31 @@ function M.tail (code, n, r)
 end
 
 
--- a tier-2 stencil may use the scratch register 'reg' as I5 only: it has a 5 in
--- its name, and has made no call before, which would have destroyed it
+-- What tier 2 relies on (ISCR, ljit_r_tr.c; 'ckitem', ljit_r_trck.h): a stencil
+-- uses the scratch register 'reg' as I5 only, so its name says 5 for an integer
+-- (t2_fop_add_5_3 has F5); and only the stencils named here call a function,
+-- which destroys it: they do not use it from there on.
+local callers = { "^t2_fcall[12]_", "^tm_ipnext_", "^tr_deopt$", "^t2_probe$" }
+local function hasi5 (name)
+  name = name:gsub("^t2_fcvt_%d", "")
+  if not name:find("_5") or name:find("^t2_[ls][dmt]f_") or
+     name:find("^tm_[gs]etupf_") then return false end
+  local op = name:match("^t2_(f%a+)")  -- floats, but for these
+  return not op or op == "fcvtx" or op == "fcmpi" or op == "ftoi" or
+         op == "ffloor" or op == "fceil" or op:find("^forloop")
+end
 function M.badscratch (ins, reg, name)
   local called = false
   for _, i in ipairs(ins) do
     if i.mn:find("%" .. reg, 1, true) then
-      if not name:find("5") then return "uses the scratch register" end
+      if not hasi5(name) then return "uses the scratch register" end
       if called then return "uses the scratch register after a call" end
-    elseif i.mn:find("^call") then called = true end
+    elseif i.mn:find("^call") or i.mn:find("%scall") then
+      called = true
+      local ok = false
+      for _, p in ipairs(callers) do ok = ok or name:find(p) end
+      if not ok then return "makes a call (see 'callers', ljitgen_x86_64.lua)" end
+    end
   end
 end
 

@@ -264,7 +264,7 @@ SDIR=$OUT hooks thr0 hookstate LUA_JIT_THRESHOLD=0 & HS=$!
 fi
 
 for g in general call table spec str; do fuzz $g 1..100 thr0,exit; done
-for g in t2 reg items chain lib pair ipairs zero; do fuzz $g 1..100 thr0,exit,r1; done
+for g in t2 reg items chain lib pair ipairs zero live; do fuzz $g 1..100 thr0,exit,r1; done
 for g in gc hook; do fuzz $g 1..100 thr0,exit; done
 if [ $ARCH = windows ]; then  # (not emulated: there is time for the others)
   for g in mm obj fact; do fuzz $g 1..100 thr0,exit,r1; done

@@ -188,6 +188,7 @@ else
     step fuzz-pair fuzz pair $(from 1000) def,thr0,exit,r1
     step fuzz-ipairs fuzz ipairs $(from 1000) def,thr0,exit,r1
     step fuzz-zero fuzz zero $(from 1000) def,thr0,exit,r1
+    step fuzz-live fuzz live $(from 1000) def,thr0,exit,r1
     step fuzz-open fuzz open $(from 1000)
     step fuzz-dead fuzz dead $(from 1000)
     step mutate "$HERE/mutate.sh"
@@ -209,6 +210,7 @@ else
     step fuzz-pair fuzz pair 1..300
     step fuzz-ipairs fuzz ipairs 1..400
     step fuzz-zero fuzz zero 1..400
+    step fuzz-live fuzz live 1..300
     step fuzz-dead fuzz dead 1..200
   fi
 fi

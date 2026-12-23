@@ -109,6 +109,8 @@ line prints its rerun command.
 
   The ipairs generator (`fuzzgen_ipairs.lua`) writes loops over `ipairs`, nested, with one or two variables, left in every way, whose table grows, shrinks, gets holes, items in the hash part, a metatable or is replaced, and in which `ipairs` is another function late.  It prints live variables only: dead slots differ (JIT_REPORT.md).
 
+  The live generator (`fuzzgen_live.lua`) has more live integers, floats and tables than registers in one hot loop, with calls of C functions in between: what goes through the scratch register.
+
   The zero generator (`fuzzgen_zero.lua`) has arrays with items at 0 and below and moves items between the array part and the hash part.  About one seed in 400 is RARE: stock chooses the border of a table with holes by its string-hash seed.
 
   The open generator (`fuzzgen_open.lua`) is about calls of builtins whose results are all taken (`f(x, g(y))`, `return g(y)`, `{g(y)}`) and float `%`: the builtin is reached by many ways, and replaced late by functions with any number of results, that yield, raise, set a hook or show the frames around them.  Every fifth seed dumps the dead slots too.
@@ -234,7 +236,7 @@ kernel with pages of 16 or 64 KB too, if there is one.
 
 ## Machine-code verifiers
 
-- `scratchcheck.sh OBJDUMP REGISTER OBJ.o ...` looks at the machine code of tier 2's stencils: only those with a 5 in their name use the scratch register, and none after a call. `port.sh` runs it; on x86-64 ljitgen refuses such a stencil at every build.
+- `scratchcheck.sh OBJDUMP REGISTER OBJ.o ...` looks at the machine code of tier 2's stencils: only those with an integer 5 in their name use the scratch register; only `t2_fcall`, `tm_ipnext`, `tr_deopt` and `t2_probe` call a function (the self-check takes the scratch as lost there), and none uses it from the call on. `port.sh` runs it for arm64 and riscv64; on x86-64 ljitgen refuses such a stencil at every build.
 - `stencilcheck.lua HEADER.h OBJ.o ...` proves that the stencils ljitgen
   re-laid out and packed into `ljit_stencils.h` are the programs GCC compiled.
   It decodes the objects (x86-64: `objdump -d`; arm64, riscv64: itself) and the generated code blob, then checks
