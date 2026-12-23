@@ -173,6 +173,7 @@ Not done: direct tests of the allocator at the borders of its size classes.
 | passing results to the next instruction in a register | regions do its work |
 | cheaper calls and returns | at most 1% |
 | more registers, loads straight into them, no polls in loops | under 1% |
+| not storing registers whose slot no code reads again | cycles -1.1% on the 40, -1.2% on bench/programs, -1.0% on unseen2 (instructions -1.1, -1.1, -2.0%), but short runs +1.6 to 2.3%, sha256 +5%, minivm +7%; about 240 lines. Branch `land/numeric4`. Objects have to be stored all the same, or they are collected earlier than in stock; that is what minivm pays |
 | native recursion, call inlining for one program each | removed: helped fib and spectralnorm only |
 | edits to Lua's string library | about 4% on two programs; too far from upstream |
 | a pattern matcher of our own for `find`, `match`, `gmatch`, `gsub` | cycles of everyday programs -12%, some halved; left out by the owner's decision (2026-12-23): Lua's own code is to be used. Without any change of `lstrlib.c` it takes 550 lines. `make pgo` gets part of the gain from Lua's own matcher |
@@ -197,6 +198,7 @@ Next:
 3. Temporary objects that never leave a function: raytrace 0.22, hobby (complex numbers) 0.23, heron.
 
 Rounds up to now, and what they left open:
+- **Done** (2026-12-23): a write counts twice, not once, in the choice of the values that get registers. One line; sha256 -7.5% instructions and -6.4% cycles, all else within the noise (three times: matrixlib +13%, finch +9%).
 - **Done** (2026-12-23): the scratch register for integers is one of its own (r11 on x86-64, x15 on arm64, t6 on riscv64, an argument with clang), not one of the five for values. Instructions, median of 5: the 40 -1.3%, bench/programs -1.0%, unseen2 -2.5% (finch -10, bigint -8, sandpile -7, edit_distance -6), no program over +2%; cycles (one run) -1.2%, -0.8%, -2.0%.
 
 
