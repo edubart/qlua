@@ -1,7 +1,8 @@
 -- testes-jit/fuzzgen_items.lua SEED [NSTMTS] > prog.lua
 -- Nests of counted loops over arrays of floats ('items' and the facts of
 -- tables, ljit_r_tr.c): reads and stores by the loop's index, straight,
--- through copies, upvalues and inlined functions, next to fields; and all
+-- through copies, upvalues and inlined functions, by it plus a constant and
+-- as a float, by keys that change ('walk'), next to fields; and all
 -- that ends what a region knows of an array: another type stored (also by
 -- another name), a hole, a shorter or a longer array, tables swapped, calls
 -- and metamethods that change them.  Some of it comes only in later calls,
@@ -16,7 +17,10 @@ local TAB = {"a", "a", "a", "b", "b", "c", "u1", "u2"}
 local depth, idx = 0, {}
 
 local function key ()
-  if R(8) == 1 then return pick{"1", "n", "k", idx[#idx] .. " + 1"} end
+  local r = R(16)
+  if r <= 2 then return pick{"1", "n", "k", "k + 1"} end
+  if r <= 5 then return pick(idx) .. pick{" + 1", " - 1", " + 1", " - 1", " + 2", " - 128", " + 127"} end
+  if r == 6 then return pick{idx[#idx] .. " * 1.0", idx[#idx] .. " / 2", "k / 1 + 1", "n / 2"} end
   return R(5) == 1 and pick(idx) or idx[#idx]
 end
 local function item ()
@@ -35,8 +39,24 @@ local function store (v)
   if R(5) == 1 then return "put(" .. t .. ", " .. k .. ", " .. v .. ")" end
   return t .. "[" .. k .. "] = " .. v
 end
+-- a table read and written by keys that change: 'j', the same plus a constant
+local function walk ()
+  local s = "local c, j = " .. pick{"a", "b", "u1", "a"} .. ", " .. pick(idx) .. pick{"", "", " - 1", " / 2"} .. "; local h = j; "
+  local loop = R(3) == 1
+  if loop then s = s .. "local q = 0; while q < 4 do q = q + 1; " end
+  local function k () return "[" .. pick{"j", "j", "j + 1", "j + 1", "j - 1", "h", "h + 1"} .. "]" end
+  for _ = 1, 1 + R(4) do
+    local t, x, y = pick{"c", "c", "a", "b"}, k(), k()
+    s = s .. pick{t .. x .. " = " .. t .. x .. " + s", t .. x .. ", " .. t .. y .. " = " .. t .. y .. ", " .. t .. x,
+      "s = s + " .. t .. x .. " * " .. t .. y, t .. x .. " = " .. pick{"i", "s", "0.5", "7", t .. y, NH and "'3'" or "nil"},
+      "j = j " .. pick{"+ 1", "- 1", "+ k"}, "h = j" .. pick{"", " + 1", " - 1"}, "h = h + 1", "s = s + h",
+      "c = " .. pick{"a", "b"}, "if j > 5 then j = 1 end", t .. x .. " = " .. t .. x .. " * 0.5"} .. "; "
+  end
+  return loop and s .. "j = j + 1 end" or s
+end
 local block
 local function stmt ()
+  if R(5) == 1 then return walk() end
   local r = R(20)
   if r <= 6 then return "s = s + " .. val() end
   if r <= 9 then return store(pick{"s * 0.5", "s", val() .. " * 0.25", "2.5"}) end

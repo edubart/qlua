@@ -419,11 +419,17 @@ int t_arrsetok (const Table *h, Value *arr, lua_Unsigned u) {
          (h->metatable->flags & (1u << TM_NEWINDEX));
 }
 
+/* the key again (cold, as above) */
+static inline __attribute__((always_inline))
+lua_Integer t_arrkey (lua_Unsigned u) {
+  __asm__("" : "+r"(u));
+  return l_castU2S(u + 1u);
+}
+
 #define T_ARRGET(t,key,res)  \
   if (jit_likely(ttistable(t))) {  \
     Table *h_ = hvalue(t);  \
-    lua_Integer k_ = (key);  \
-    T_ARRIDX(u_, k_)  \
+    T_ARRIDX(u_, key)  \
     if (jit_likely(u_ < h_->asize || JIT_MUTATED("t1.arrget.bound"))) {  \
       Value *arr_ = h_->array;  \
       lu_byte tag_ = *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_);  \
@@ -447,7 +453,7 @@ int t_arrsetok (const Table *h, Value *arr, lua_Unsigned u) {
       }  \
     }  \
     else {  /* the hash part: getintfromhash */  \
-      const TValue *hs_ = t_hgetint(h_, k_);  \
+      const TValue *hs_ = t_hgetint(h_, t_arrkey(u_));  \
       TValue *res_ = (res);  \
       if (jit_likely(hs_ != NULL) && (jit_likely(!isempty(hs_)) ||  \
                                       JIT_MUTATED("t1.hashint.nonempty"))) {  \
@@ -464,8 +470,7 @@ int t_arrsetok (const Table *h, Value *arr, lua_Unsigned u) {
 #define T_ARRSET(t,key,val)  \
   if (jit_likely(ttistable(t))) {  \
     Table *h_ = hvalue(t);  \
-    lua_Integer k_ = (key);  \
-    T_ARRIDX(u_, k_)  \
+    T_ARRIDX(u_, key)  \
     if (jit_likely(u_ < h_->asize || JIT_MUTATED("t1.arrset.bound"))) {  \
       Value *arr_ = h_->array;  \
       const TValue *val_ = (val);  \
@@ -485,7 +490,7 @@ int t_arrsetok (const Table *h, Value *arr, lua_Unsigned u) {
          a value (a store into a present key neither rehashes nor  \
          consults '__newindex'); an empty or absent slot goes to the  \
          generic path (__newindex, a new key, a rehash) */  \
-      TValue *hs_ = t_hgetint(h_, k_);  \
+      TValue *hs_ = t_hgetint(h_, t_arrkey(u_));  \
       if (hs_ != NULL && (jit_likely(!isempty(hs_)) ||  \
                           JIT_MUTATED("t1.hashint.setnonempty"))) {  \
         const TValue *val_ = (val);  \

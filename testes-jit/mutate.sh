@@ -56,6 +56,7 @@ done
 KNOWN="
 t2.ftoi.range the next test finds the same on amd64; port.sh catches it on arm64 and riscv64
 t2.fact.loop the code after a loop is also reached by the edge that skips it, which has no items
+t2.item.hash only the self-check sees it (case tr_item_known with -DLUAJ_T2CHECK and LUA_JIT_T2REGS=0)
 t2.method.slot only the self-check sees it (case t2_mm_chain with -DLUAJ_T2CHECK)
 t2.upv.store only the self-check sees it (cases tr_upval_join, tr_setupval_spill with -DLUAJ_T2CHECK)
 "

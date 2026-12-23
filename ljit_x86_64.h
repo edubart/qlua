@@ -29,7 +29,8 @@
 **     then they are arguments (clang: 8 integers and 8 floats);
 **     JIT_V64(h): any 64-bit value; JIT_DECJNZ(c,l); JIT_I2D(i): (optional)
 **     an integer as a double; JIT_SHIFTK(ins,o,x,h): (optional) 'x o h' for a
-**     shift 'o' (instruction 'ins') by a hole in [0, 63]
+**     shift 'o' (instruction 'ins') by a hole in [0, 63]; JIT_PLUSIDX(i,h):
+**     (optional) integer 'i' plus a value in [0, 255] minus 128
 **
 ** to ljit.c
 **   JIT_R_*: relocation kinds (ljitgen writes these names)
@@ -110,6 +111,13 @@ char *jit_plus (const void *p, const void *s) {
 #define JIT_U32(h)	jit_u32(_JIT_##h)
 #define JIT_PLUS(p,h)	jit_plus(p, _JIT_##h)
 #endif
+/* 'i' plus a value in [0, 255] minus 128: in one byte (disp32 made loops with
+   many array accesses up to 12% slower) */
+#if !defined(_WIN64)
+#define JIT_PLUSIDX(i,h)	({ uint64_t v_;  \
+	__asm__("leaq 1(%2), %0\n\t.reloc .-1, R_X86_64_8, %c1-128"  \
+	        : "=r"(v_) : "i"(_JIT_##h), "r"((int64_t)(i))); v_; })
+#endif
 /* s32: any int32; 'movq $imm32' is sign-extending (R_X86_64_32S only) */
 #define JIT_S32(h)	({ int64_t v_;  \
 	__asm__("movq $%c1, %0" : "=r"(v_) : "i"(_JIT_##h)); v_; })
@@ -187,9 +195,6 @@ static int jit_arch_patch (unsigned char *P, int kind, uint64_t v) {
     case JIT_R_ABS64:
       memcpy(P, &v, 8);
       return 1;
-    case JIT_R_ABS8:
-      *P = (unsigned char)v;
-      return v < 128;
     case JIT_R_ABS32: {
       uint32_t x = (uint32_t)v;
       if (v != (uint64_t)x) return 0;
@@ -202,6 +207,9 @@ static int jit_arch_patch (unsigned char *P, int kind, uint64_t v) {
       memcpy(P, &x, 4);
       return 1;
     }
+    case JIT_R_ABS8:
+      *P = (unsigned char)v;
+      return v + 128 < 256;
     case JIT_R_PC32: {
       int64_t d = (int64_t)(v - (uint64_t)(uintptr_t)P);
       int32_t x = (int32_t)d;

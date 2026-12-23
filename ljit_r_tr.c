@@ -18,13 +18,15 @@
 ** a register, clean or dirty (memory out of date); or a COPY of another
 ** slot or upvalue: a MOVE, and so the arguments of an inlined call, is
 ** only done when one of the two slots changes, and uses of the copy use
-** its source.  And facts about its value ('Facts'): a table's layout, a
-** function, the items of a loop.  The analysis only chooses states; every edge is made true
-** by explicit code (stores, guarded loads, tag checks), so its heuristics
-** cannot make the code wrong.  A pc of an inner loop may have two nodes: one
-** for the first iteration, one for the others, which start with everything
-** the end of the loop knows (types and functions checked, a sum that is a
-** float by now, dead values in registers).
+** its source; or a SUM, the same for 'slot + constant' that is only used as
+** the key of arrays, whose accesses add the constant ('addkey').  And facts
+** about its value ('Facts'): a table's layout, a function, the items of a
+** loop, an item of an array.  The analysis only chooses states; every edge is
+** made true by explicit code (stores, guarded loads, tag checks), so its
+** heuristics cannot make the code wrong.  A pc of an inner loop may have two
+** nodes: one for the first iteration, one for the others, which start with
+** everything the end of the loop knows (types and functions checked, a sum
+** that is a float by now, dead values in registers).
 **
 ** Passes: ANT (backward, per pc: slots used as a number before the next
 ** bridge or definition), ANALYZE (forward to a fixpoint), MARK (final
@@ -77,12 +79,17 @@
 			   not copied yet */
 #define ST_OK	16	/* state of an upvalue in memory: it is no slot of the
 			   region's frame (nor is one in a register) */
-#define SRC(x)	((x) >> 8)
+#define ST_SUM	64	/* state (with TY_INT): the integer in slot SRC plus OFF -
+				   127, in no register; dirty: not in memory either */
+#define SRC(x)	((x) >> 8 & 0xff)
+#define OFF(x)	((uint32_t)(x) >> 16)
+#define SUMOF(s,o)	(TY_INT | ST_SUM | ST_DIRTY | (State)(s) << 8 | (State)(o) << 16)
+#define PENDING	(ST_COPY | ST_SUM)
 #define COPYOF(s)	(ST_COPY | ST_DIRTY | (s) << 8)
 #define ISCOPY(v,s)	(((v) | ST_DIRTY) == COPYOF(s))
-#define SAMECOPY(v,o)	(((v) & ST_COPY) && ((v) | ST_DIRTY) == ((o) | ST_DIRTY))
+#define SAMECOPY(v,o)	(((v) & PENDING) && ((v) | ST_DIRTY) == ((o) | ST_DIRTY))
 #define TYPE(x)	((x) & 3)
-typedef unsigned short State;
+typedef int State;
 
 #define TR_MAXPC	1200	/* longest region (instructions) */
 #define TR_MAXNODES	3000
@@ -145,6 +152,7 @@ static int maxregs (int n) {
 #define W_NUM	1
 #define W_TAB	2
 #define W_FUN	4	/* called */
+#define W_ARI	8	/* (with W_NUM) not only as the key of an array */
 #define WANTS(a,ty)	((a) & ((ty) == TY_TAB ? W_TAB : W_NUM))
 
 /* code references */
@@ -157,6 +165,7 @@ typedef struct Item {
   uint32_t ra, rb, a;
   int kc;              /* pool index or -1 */
   uint32_t uvb, cs;
+  uint32_t ko;         /* hole KO */
   int pushed;          /* 'base' is that of the inlined callee */
   int t1pc;            /* value holes are those of tier 1 at this pc, or -1 */
   uint64_t pc0, pc1;
@@ -186,15 +195,17 @@ typedef struct Stub { Snap from; int node, poll, tpc, item, pop; } Stub;
    the counted loop in slot 'nc'; or, with 'ty' LY_METHOD, an object whose
    method of name 'key' is the closure 'cl', given by the '__index' function
    that node 'nc' of its metatable has (see 'puremm'), if 'nc' is not 0; or,
-   with LY_GLOBAL, a table where 'key' has the C function 'cl', or, if 'nc' is
-   not 0, a closure whose upvalue 'nc' - 1 has such a table; LY_ROOM: see
-   'builtinroom' */
+   with LY_ITEM, a table with a value (not nil) in its array part at the key
+   'slot + constant' that 'nc' says ('itemkey'); or, with LY_GLOBAL, a table
+   where 'key' has the C function 'cl', or, if 'nc' is not 0, a closure whose
+   upvalue 'nc' - 1 has such a table; LY_ROOM: see 'builtinroom' */
 typedef uint64_t Facts;
 #define MAXFACTS	64
 #define FACT(i)		((i) < MAXFACTS ? (Facts)1 << (i) : 0)
 #define LY_METHOD	5
-#define LY_GLOBAL	6
-#define LY_ROOM		7
+#define LY_ITEM		6
+#define LY_GLOBAL	7
+#define LY_ROOM		8	/* (and the next ones: + depth) */
 typedef struct Layout {
   uint32_t nc; int ty; const void *key; const LClosure *cl;
 } Layout;
@@ -212,6 +223,7 @@ typedef struct TNode {
 
 typedef struct Opnd {
   int isk, ty, slot, reg, mem;
+  uint32_t off;        /* of a key: its hole KO */
   lua_Integer i; lua_Number n;
 } Opnd;
 
@@ -279,6 +291,8 @@ typedef struct TR {
   signed char *creg;              /* [ns] register of cur (EMIT) */
   Facts *facts;                   /* [ns] now */
   Layout layout[MAXFACTS]; int nlayout;
+  Facts itemf;                    /* those with LY_ITEM */
+  int sums;                       /* is there any ST_SUM? */
   int isint;                      /* ('def') the slot has an integer's tag */
   Facts selff;                    /* of the function that this SELF, or
                                      GETTABUP, gives */
@@ -684,7 +698,7 @@ static void opk (Opnd *o, const TValue *k) {
 
 static void opimm (Opnd *o, lua_Integer v) {
   o->isk = 1; o->slot = -1; o->mem = 0; o->reg = 0;
-  o->ty = TY_INT; o->i = v; o->n = cast_num(v);
+  o->ty = TY_INT; o->i = v; o->n = cast_num(v); o->off = 127;
 }
 
 /* the operands of an arithmetic operation or a comparison: constants, or
@@ -940,9 +954,10 @@ static void ant (TR *R) {
       else if (op == OP_GETUPVAL && !R->ctxof[pc])
         ADDW(n[R->nr + GETARG_B(i)], o[a])
       else if (op == OP_SETUPVAL)
-        ADDW(n[a], o[R->nr + GETARG_B(i)] & W_NUM)
+        ADDW(n[a], o[R->nr + GETARG_B(i)] & (W_NUM | W_ARI))
       k = numuses(R, pc, u);
-      for (j = 0; j < k; j++) ADDW(n[u[j]], W_NUM)
+      for (j = 0; j < k; j++)
+        ADDW(n[u[j]], (pl == P_GET || pl == P_SET) ? W_NUM : W_NUM | W_ARI)
       if (pl == P_INLINE || pl == P_MATH || pl == P_ASSERT) ADDW(n[a], W_FUN)
       for (j = 1; pl == P_ASSERT && j < GETARG_B(i) && j < GETARG_C(i); j++)
         ADDW(n[a + j], o[a + j - 1])  /* its results */
@@ -970,7 +985,7 @@ static int newitem (TR *R, int st) {
   it = &R->items[R->nitems];
   memset(it, 0, sizeof(*it));
   it->st = st;
-  it->kc = it->t1pc = -1;
+  it->kc = it->t1pc = -1; it->ko = 127;
   it->pushed = (R->pop > 0);
   it->srcpc = R->pc; it->role = R->role;
   return R->nitems++;
@@ -1023,7 +1038,7 @@ static Ref newexit (TR *R, int kind, int tpc, int gpc, int slot, int hoist) {
       int v = x->s.st[s], c = R->cur[s];
       if (!((v | c) & ST_DIRTY)) continue;
       if ((v != c || ((v & ST_REG) && x->s.reg[s] != R->creg[s]))) break;
-      if ((v & ST_COPY) && (x->s.st[SRC(v)] != R->cur[SRC(v)] ||
+      if ((v & PENDING) && (x->s.st[SRC(v)] != R->cur[SRC(v)] ||
                             x->s.reg[SRC(v)] != R->creg[SRC(v)])) break;
     }
     if (s == R->ns || luaJ_mutated("t2.exit.share")) return ref(K_EXIT, i);
@@ -1098,6 +1113,15 @@ static int flush1 (TR *R, int s) {
   R->cur[s] &= (State)~ST_DIRTY;
   if (R->mode != M_EMIT) return 1;
   if (R->cur[s] & ST_COPY) return copymem(R, s, SRC(R->cur[s]));
+  if (R->cur[s] & ST_SUM) {
+    int b = SRC(R->cur[s]), it;
+    it = slotitem(R, (R->cur[b] & ST_REG) ? stidx("t2_sts_%d", R->creg[b])
+                                          : JIT_ST_t2_sts_m, s);
+    if (it < 0) return 0;
+    R->items[it].rb = (uint32_t)b * sizeof(StackValue);
+    R->items[it].ko = OFF(R->cur[s]);
+    return 1;
+  }
   return storeslot(R, TYPE(R->cur[s]), R->creg[s], s);
 }
 
@@ -1129,9 +1153,10 @@ static int newnode (TR *R, int pc, int ver) {
 /* what the state 'v' of slot 'k' in 's' is once a pending copy is done */
 static int settled (const State *s, int k) {
   int v = s[k];
-  if (v & ST_COPY) {
+  if (v & PENDING) {
     int f = s[SRC(v)];
-    return (f & ST_REG) ? (TYPE(f) | ST_REG | (v & ST_DIRTY)) : TYPE(f);
+    return (f & ST_REG) ? (TYPE(f) | ST_REG | (v & ST_DIRTY))
+                        : (v & ST_SUM) ? TY_INT : TYPE(f);
   }
   return v;
 }
@@ -1165,7 +1190,7 @@ static void merge (TR *R, int m, const State *s) {
   int k, changed = 0;
   memcpy(A, AIN(R, N->pc), (size_t)R->ns);
   for (k = 0; k < R->nr; k++)  /* a use of a copy is one of its source */
-    if (s[k] & ST_COPY) A[SRC(s[k])] |= AIN(R, N->pc)[k];
+    if (s[k] & PENDING) A[SRC(s[k])] |= AIN(R, N->pc)[k];
   for (k = R->ns - 1; k >= 0; k--) {  /* (sources that are upvalues first) */
     int v = s[k], o = d[k], n, up = (k >= R->nr && k != ROOM(R));
     if ((v & (ST_REG | ST_DIRTY)) == ST_REG && !WANTS(A[k], TYPE(v)))
@@ -1196,29 +1221,51 @@ static void merge (TR *R, int m, const State *s) {
 ** a new key in a node without a value.  Stores from number registers keep the
 ** type.  Facts belong to values: a slot that changes gets those of the new one.
 ** The floats of a loop go with a store of another type by an integer key, and
-** when it starts again, with another range ('noitems').
+** when it starts again, with another range ('noitems').  An item that has a
+** value keeps one until a store of what may be nil, and is known by a slot,
+** until that changes ('newvalues').
 */
 #define nofacts(R)	memset((R)->facts, 0, (size_t)(R)->ns * sizeof(Facts))
+
+/* forget the facts 'f' about any slot */
+static void forget (TR *R, Facts f) {
+  int s;
+  for (s = 0; f && s < R->ns; s++) R->facts[s] &= ~f;
+}
+
+/* the slots 'lo' to 'hi' - 1 get other values: forget what is known of the old
+   ones, and the items that have them as keys */
+static void newvalues (TR *R, int lo, int hi) {
+  Facts f = 0, m;
+  int s;
+  for (m = R->itemf; m; m &= m - 1) {
+    int k = (int)(R->layout[__builtin_ctzll(m)].nc & 0xff);
+    if (k >= lo && k < hi) f |= m & -m;
+  }
+  if (!luaJ_mutated("t2.item.key")) forget(R, f);
+  for (s = lo; s < hi && s < R->ns; s++) R->facts[s] = 0;
+}
 
 /* forget the items of loop 'l', or of all (-1) */
 static void noitems (TR *R, int l) {
   Facts f = 0;
-  int i, s;
+  int i;
   for (i = 0; i < R->nlayout; i++) {
     const Layout *y = &R->layout[i];
     if (y->key == NULL && (l < 0 || (int)y->nc == l)) f |= (Facts)1 << i;
   }
-  for (s = 0; f && s < R->ns; s++) R->facts[s] &= ~f;
+  forget(R, f & ~R->itemf);
 }
 
 /* from those before the current instruction to those after it */
 static void factsafter (TR *R) {
   int pc = R->pc, op = GET_OPCODE(R->code[pc]), a = GETARG_A(R->code[pc]);
-  int s, hi, b = getarg(R->code[pc], POS_B, SIZE_B);
+  int lo, hi, b = getarg(R->code[pc], POS_B, SIZE_B);
   Facts f = (op == OP_MOVE || op == OP_SELF) ? R->facts[b] :
             (op == OP_GETUPVAL && !R->ctxof[pc]) ? R->facts[R->nr + b] : 0;
   if (R->inl[pc] || luaJ_mutated("t2.fact.slot")) return;
-  for (wrslots(R, pc, &s, &hi); s < hi && s < R->ns; s++) R->facts[s] = 0;
+  wrslots(R, pc, &lo, &hi);
+  newvalues(R, lo, hi);
   if (f) R->facts[a + (op == OP_SELF)] = f;
   if (op == OP_SELF || op == OP_GETTABUP) R->facts[a] = R->selff;
   if (op == OP_FORPREP && !luaJ_mutated("t2.fact.loop")) noitems(R, a);
@@ -1308,6 +1355,15 @@ static int movereg (TR *R, int ty, int d, int s) {
                                                  : "t2_imov_%d_%d", d, s)) >= 0;
 }
 
+/* (EMIT) register 'd', which has the source of the pending 'v', := its value */
+static int addsum (TR *R, int d, int v) {
+  int it;
+  if (!(v & ST_SUM)) return 1;
+  if ((it = newitem(R, stidx("t2_iop_add_%d_k", d))) < 0) return 0;
+  R->items[it].kc = pooli(R, (lua_Integer)OFF(v) - 127);
+  return 1;
+}
+
 /* 'k' is no copy any more, but a value in memory */
 static int endcopy (TR *R, int k) {
   int n;
@@ -1326,7 +1382,7 @@ static int killcopies (TR *R, int b) {
     return 1;
   for (k = 0; k < R->nr; k++) {
     int v = R->cur[k], f, j, c;
-    if (!(v & ST_COPY) || (b < R->nr ? SRC(v) != b : SRC(v) < b)) continue;
+    if (!(v & PENDING) || (b < R->nr ? SRC(v) != b : SRC(v) < b)) continue;
     f = R->cur[SRC(v)];
     if (R->mode != M_EMIT) {
       int rg = (f & ST_REG) && ((v & ST_DIRTY) ||
@@ -1344,6 +1400,7 @@ static int killcopies (TR *R, int b) {
       }
       else if (!typeditem(R, SRC(v), ty, TYPE(f) == ty, c, R->pc, k, 0))
         return 0;  /* (the source found no register) */
+      if (!addsum(R, c, v)) return 0;
       setreg(R, k, ty, v & ST_DIRTY);
     }
     else if (!endcopy(R, k)) return 0;
@@ -1371,7 +1428,9 @@ static int killslots (TR *R, int lo, int hi) {
 static int copyslot (TR *R, int a, int b) {
   b = srcof(R, b);
   if (a == b) return 1;
+  if ((R->cur[b] & ST_SUM) && !endcopy(R, b)) return 0;
   if (!killcopies(R, a)) return 0;
+  newvalues(R, a, a + 1);
   R->cur[a] = (State)COPYOF(b);
   R->facts[a] = R->facts[b];
   return 1;
@@ -1398,7 +1457,7 @@ static int defmem (TR *R, int a) {
 }
 
 /* does a pending copy 'f' go to a register on an edge to state 't'? */
-#define edgereg(R,f,t)	(((f) & ST_COPY) && ((t) & ST_REG) &&  \
+#define edgereg(R,f,t)	(((f) & PENDING) && ((t) & ST_REG) &&  \
 	((R)->cur[SRC(f)] & ST_REG) && TYPE((R)->cur[SRC(f)]) == TYPE(t))
 
 /* load or check the slots so that the state R->cur becomes the in-state
@@ -1408,21 +1467,21 @@ static int fixup (TR *R, int m) {
   int s, tpc = R->nodes[m].pc;
   for (s = 0; s < R->nr; s++) {  /* copies that do not stay pending */
     int f = R->cur[s], t = d[s];
-    if (!(f & ST_COPY)) continue;
+    if (!(f & PENDING)) continue;
     if (SAMECOPY(f, t)) {
       if (!(t & ST_DIRTY) && !flush1(R, s)) return 0;
       R->cur[s] = (State)t;
     }
     else if (edgereg(R, f, t)) {
       int c = R->wcol[webfind(R, WIN(R, m, s))];
-      if (!movereg(R, TYPE(t), c, R->creg[SRC(f)])) return 0;
+      if (!movereg(R, TYPE(t), c, R->creg[SRC(f)]) || !addsum(R, c, f)) return 0;
       R->creg[s] = (signed char)c;
       R->cur[s] = (State)(TYPE(t) | ST_REG | (f & ST_DIRTY));
     }
     else if (!endcopy(R, s)) return 0;
   }
   for (s = 0; s < R->ns; s++)  /* stores first */
-    if ((R->cur[s] & (ST_DIRTY | ST_COPY)) == ST_DIRTY &&
+    if ((R->cur[s] & (ST_DIRTY | PENDING)) == ST_DIRTY &&
         !((d[s] & ST_DIRTY) && TYPE(d[s]) == TYPE(R->cur[s])))
       if (!flush1(R, s)) return 0;
   for (s = 0; s < ROOM(R); s++) {  /* registers that do not stay: a load
@@ -1440,13 +1499,13 @@ static int fixup (TR *R, int m) {
           !guarditem(R, upvitem(R, JIT_ST_tr_upok, s), tpc, s, 1)) return 0;
       R->cur[s] = (State)t; continue;
     }
-    if ((t & ST_COPY) || s == ROOM(R)) {
+    if ((t & PENDING) || s == ROOM(R)) {
       if (f != t) {  /* 'spill' made this node take another route than in
                         MARK, which does not give m this: m does without,
                         and all is emitted again.  (A copy keeps the type it
                         was planned with) */
         State *p = &R->insave[(size_t)m * (size_t)R->ns];
-        d[s] = (State)((t & ST_COPY) ? TYPE(p[SRC(t)]) : 0);
+        d[s] = (State)((t & ST_COPY) ? TYPE(p[SRC(t)]) : (t & ST_SUM) ? TY_INT : 0);
         p[s] = d[s];
         R->weak = 1;
       }
@@ -1598,7 +1657,8 @@ static int wantout (TR *R, int s, int dst) {
   int k, w = A[s];
   if (s == dst) return 0;
   for (k = 0; k < R->nr; k++)
-    if (k != dst && ISCOPY(R->cur[k], s)) w |= A[k];
+    if (k != dst && (ISCOPY(R->cur[k], s) ||
+                     ((R->cur[k] & ST_SUM) && SRC(R->cur[k]) == s))) w |= A[k];
   return w;
 }
 
@@ -1627,7 +1687,9 @@ static int intoreg (TR *R, int s, int ty, int a) {
 /* slot 'a' as a number of type 'ty' (0: guess) for this instruction;
    'dst': the slot the instruction defines, or -1 */
 static int opreg (TR *R, Opnd *o, int a, int dst) {
-  int s = srcof(R, a), c = R->cur[s], ty = TYPE(c);
+  int s = srcof(R, a), c, ty;
+  if ((R->cur[s] & ST_SUM) && !endcopy(R, s)) return 0;
+  c = R->cur[s]; ty = TYPE(c);
   o->isk = 0; o->slot = s; o->mem = 0; o->reg = 0;
   if (c & ST_REG) {
     o->ty = ty; o->reg = R->creg[s];
@@ -1649,6 +1711,14 @@ static int opreg (TR *R, Opnd *o, int a, int dst) {
   return 1;
 }
 
+/* the integer key in slot 'a', maybe plus a constant */
+static int keyopnd (TR *R, Opnd *o, int a, int dst) {
+  State v = R->cur[srcof(R, a)];
+  o->off = 127;
+  if (v & ST_SUM) { a = SRC(v); o->off = OFF(v); }
+  return opreg(R, o, a, dst);
+}
+
 /* slot 's', which is in a register, as an operand of its type */
 static int regopnd (TR *R, Opnd *o, int s) {
   s = srcof(R, s);
@@ -1661,8 +1731,10 @@ static int regopnd (TR *R, Opnd *o, int s) {
 
 /* slot 'a' as the table operand: '*t' its register, or -1: in its slot */
 static int tabopnd (TR *R, int a, int dst, int *t) {
-  int s = srcof(R, a), c = R->cur[s];
+  int s = srcof(R, a), c;
   Opnd o;
+  if ((R->cur[s] & ST_SUM) && !endcopy(R, s)) return 0;
+  c = R->cur[s];
   *t = -1;
   if ((c & ST_REG) && TYPE(c) == TY_TAB) {
     regopnd(R, &o, s);
@@ -1992,7 +2064,7 @@ static int memop (TR *R, int pc) {
     /* (the slot at the function's ci->top, which some stencils write
        (T_CITOP): with inlined code around, one of the region) */
     if (!flush1(R, top) || !killcopies(R, top)) return 0;
-    R->cur[top] = 0; R->facts[top] = 0;
+    R->cur[top] = 0; newvalues(R, top, top + 1);
   }
   /* to the slots: operands, and what it may leave as it is on some path */
   if (op == OP_CALL || op == OP_FORPREP || op == OP_FORLOOP || op == OP_TESTSET) {
@@ -2182,6 +2254,16 @@ static int compare (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
   return fall(R, pc + 2);
 }
 
+/* R[a] := R[b] + (C - 127), the key of arrays only: added there */
+static int addkey (TR *R, int pc, int a, int b) {
+  Opnd x;
+  int s = srcof(R, b);
+  if (!opreg(R, &x, b, a) || !killcopies(R, a)) return 0;
+  R->cur[a] = SUMOF(s, GETARG_C(R->code[pc]));
+  R->sums = 1;
+  return fall(R, pc + 2);
+}
+
 /* R[a] := R[b] ('b' may be an upvalue): done when one of them changes or
    the slot is needed */
 static int lowmove (TR *R, int pc, int a, int b) {
@@ -2205,11 +2287,12 @@ static int layoutcl (TR *R, uint32_t nc, const void *key, int ty,
   for (i = 0; i < R->nlayout; i++)
     if (R->layout[i].nc == nc && R->layout[i].key == key &&
         R->layout[i].ty == ty && R->layout[i].cl == cl) return i;
-  if (i < MAXFACTS) {
-    R->layout[i].nc = nc; R->layout[i].key = key; R->layout[i].ty = ty;
-    R->layout[i].cl = cl;
-    R->nlayout++;
-  }
+  /* (items are many: they leave some for the others) */
+  if (i >= MAXFACTS - (ty == LY_ITEM ? 16 : 0)) return MAXFACTS;
+  R->layout[i].nc = nc; R->layout[i].key = key; R->layout[i].ty = ty;
+  R->layout[i].cl = cl;
+  R->nlayout++;
+  if (ty == LY_ITEM) R->itemf |= FACT(i);
   return i;
 }
 #define layoutof(R,nc,key,ty)	layoutcl(R, nc, key, ty, NULL)
@@ -2279,16 +2362,25 @@ static int items (TR *R, int pc, int b, int c, int check) {
   return flush1(R, s) ? s : -2;
 }
 
-/* access 'it' to the table in slot 's' */
-static void isitem (TR *R, int it, int s) {
-  R->items[it].t1pc = -1; R->items[it].rb = (uint32_t)s * sizeof(StackValue);
+/* the item of an array with key 'o' as a fact, or MAXFACTS */
+static int itemkey (TR *R, const Opnd *o) {
+  return (o->isk || o->slot < 0 || o->slot >= R->nr) ? MAXFACTS :
+         layoutof(R, (uint32_t)o->slot | o->off << 8, NULL, LY_ITEM);
 }
 
-/* (EMIT) the end of the name of an array access: the key's register ('o') or
-   the constant 'k' ('kc': its pool index), and the table's register, if any */
-static int keyname (TR *R, char *ks, const Opnd *o, int k, int t, int *kc) {
+/* (EMIT) item 'it' has key 'o', in a register ('keyname'); 'el': see 'items' */
+static void setkey (TR *R, int it, const Opnd *o, int el) {
+  Item *t = &R->items[it];
+  t->kc = o->isk ? o->reg : -1;
+  t->ko = o->off;
+  if (el >= 0) { t->t1pc = -1; t->rb = (uint32_t)el * sizeof(StackValue); }
+}
+
+/* (EMIT) the end of the name of an array access: the register of the key 'o',
+   or a constant (then its pool index), and the table's register, if any */
+static int keyname (TR *R, char *ks, Opnd *o, int t) {
   int s = 0;
-  if (o == NULL) { strcpy(ks, "_k"); *kc = pooli(R, k); }
+  if (o->isk) { strcpy(ks, "_k"); if ((o->reg = pooli(R, o->i)) < 0) return 0; }
   else {
     if ((s = iopnd(R, o)) < 0) return 0;
     sprintf(ks, "_%d", s);
@@ -2299,16 +2391,17 @@ static int keyname (TR *R, char *ks, const Opnd *o, int k, int t, int *kc) {
 
 /* a typed load of R[a]: stencil tm_<pre>get<type>_<d><key>; 'pre': the table
    is in its slot (a), in a register (p), and known to have such items (r) or
-   the field (b); 'kc': pool index of a constant integer key, or -1; 'el':
-   see 'items' */
+   the field (b); 'c': the key of an array; 'el': see 'items' */
 static int typedload (TR *R, int pc, int a, int ty, int pre,
-                      const char *key, int kc, int el) {
+                      const char *key, const Opnd *c, int el) {
   Ref w = (el < 0) ? newslow(R, pc, 1) : ref(K_NEXT, 0);
   int d, how = 0;
   if (pre == 'b' &&
       !layoutchk(R, pc, GETARG_B(R->code[pc]), key[1] - '0', bakedsite(R, pc, 3),
                  &KT(R, pc)[GETARG_C(R->code[pc])], ty, w,
                  ty == TY_FLT ? &how : NULL)) return 0;
+  if (c != NULL && el < 0)
+    newfact(R, srcof(R, GETARG_B(R->code[pc])), itemkey(R, c));
   if (!def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
     int it, via7 = (ty == TY_FLT);
@@ -2316,8 +2409,7 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
                 stidx("tm_%cget%c_%d%s", pre, TYC(ty), via7 ? 7 : d, key),
                 pc, w);
     if (it < 0) return 0;
-    R->items[it].kc = kc;
-    if (el >= 0) isitem(R, it, el);
+    if (c != NULL) setkey(R, it, c, el);
     if (via7 && d != 7 && newitem(R, stidx("t2_fmov_%d_7", d)) < 0) return 0;
     if (pre == 'b')
       bake(R, it, bakedsite(R, pc, 3), &KT(R, pc)[GETARG_C(R->code[pc])]);
@@ -2331,14 +2423,14 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
 static int tabscr (TR *R, int s, const Opnd *o) {
   int c = R->cur[srcof(R, s)];
   if (R->mode != M_EMIT || R->iscr < 0 || (c & ST_REG) || TYPE(c) != TY_TAB ||
-      (o != NULL && o->mem)) return -1;
+      o->mem) return -1;
   return ldslot(R, TY_TAB, R->iscr, s) ? R->iscr : -1;
 }
 
 static int lowget (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), isk = GET_OPCODE(i) == OP_GETI;
-  int ty, t = -1, kc = -1, el = -1, fk;  /* (fk: a float key) */
+  int ty, t = -1, el = -1, fk;  /* (fk: a float key) */
   Opnd c;
   char ks[24];
   ty = desttype(R, pc, a);
@@ -2346,20 +2438,20 @@ static int lowget (TR *R, int pc) {
   if (!isk && !fk && ty == TY_FLT &&
       (el = items(R, pc, b, GETARG_C(i), 1)) < -1) return 0;
   if (el < 0 && !tabopnd(R, b, a, &t)) return 0;
-  if (!isk && !opreg(R, &c, GETARG_C(i), a)) return 0;
+  if (isk) opimm(&c, GETARG_C(i));
+  else if (!keyopnd(R, &c, GETARG_C(i), a)) return 0;
   if (fk && !toint(R, pc, &c)) return 0;
-  if (el < 0 && t < 0 && !fk) t = tabscr(R, b, isk ? NULL : &c);
-  if (R->mode == M_EMIT &&
-      !keyname(R, ks, isk ? NULL : &c, GETARG_C(i), t, &kc)) return 0;
+  if (el < 0 && t < 0 && !fk) t = tabscr(R, b, &c);
+  if (R->mode == M_EMIT && !keyname(R, ks, &c, t)) return 0;
   if (ty != 0)
-    return typedload(R, pc, a, ty, el >= 0 ? 'r' : t >= 0 ? 'p' : 'a', ks, kc, el);
+    return typedload(R, pc, a, ty, el >= 0 ? 'r' : t >= 0 ? 'p' : 'a', ks, &c, el);
   if (R->mode == M_EMIT) {
     int it;
     if (!killcopies(R, a)) return 0;
     it = t1item(R, stidx("tm_%cgetm%s", t >= 0 ? 'p' : 'a', ks), pc,
                 newslow(R, pc, 0));
     if (it < 0) return 0;
-    R->items[it].kc = kc;
+    setkey(R, it, &c, -1);
   }
   if (!defmem(R, a)) return 0;
   return fall(R, pc + 1);
@@ -2368,33 +2460,42 @@ static int lowget (TR *R, int pc) {
 static int lowset (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), isk = GET_OPCODE(i) == OP_SETI, c = GETARG_C(i);
-  int vk = GETARG_k(i), it, t = -1, kc = -1, isreg, el = -1, fk;
+  int vk = GETARG_k(i), it, t = -1, isreg, el = -1, fk, item, known;
+  int vty = vk ? tagtype(&KT(R, pc)[c]) : TYPE(R->cur[srcof(R, c)]);
   Ref w;
   int knum = vk && !iscollectable(&KT(R, pc)[c]);
   Opnd b, v;
   char ks[24];
   fk = !isk && peekn(R, pc, GETARG_B(i)) == TY_FLT;
-  if ((vk ? tagtype(&KT(R, pc)[c]) : TYPE(R->cur[srcof(R, c)])) != TY_FLT) {
+  if ((vk ? ttisnil(&KT(R, pc)[c]) : vty == TY_UNK) && !luaJ_mutated("t2.item.nil"))
+    forget(R, R->itemf);
+  if (vty != TY_FLT) {
     if (!luaJ_mutated("t2.fact.store")) noitems(R, -1);
   }
   else if (!isk && !fk && !vk && inreg(R, c) &&
            (el = items(R, pc, a, GETARG_B(i), 0)) < -1) return 0;
   if (el < 0 && !tabopnd(R, a, -1, &t)) return 0;
-  if (!isk && !opreg(R, &b, GETARG_B(i), -1)) return 0;
+  if (isk) opimm(&b, GETARG_B(i));
+  else if (!keyopnd(R, &b, GETARG_B(i), -1)) return 0;
   isreg = !vk && inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB;
   if (!vk && !isreg && !flush1(R, c)) return 0;
   if (el < 0 && t < 0 && !fk && !(isreg && R->creg[srcof(R, c)] == R->iscr))
-    t = tabscr(R, a, isk ? NULL : &b);
+    t = tabscr(R, a, &b);
   if (t >= 0 && vk && !knum && R->mode == M_EMIT) {  /* (an object) */
     if (!flush1(R, a)) return 0;
     t = -1;
   }
   if (isreg && !regopnd(R, &v, c)) return 0;
   if (fk && !toint(R, pc, &b)) return 0;
+  item = (el < 0) ? itemkey(R, &b) : MAXFACTS;
+  known = isreg && t >= 0 && hasfact(R, srcof(R, a), item);
+  /* (a constant into a table in its slot may go to the hash part) */
+  if (isreg || (knum && vty && (t >= 0 || luaJ_mutated("t2.item.hash"))))
+    newfact(R, srcof(R, a), item);
   if (R->mode == M_EMIT) {
-    int pre = el >= 0 ? 'r' : t >= 0 ? 'p' : 'a';
-    if (!keyname(R, ks, isk ? NULL : &b, GETARG_B(i), t, &kc)) return 0;
-    w = (el < 0) ? newslow(R, pc, 0) : ref(K_NEXT, 0);
+    int pre = el >= 0 ? 'r' : known ? 'k' : t >= 0 ? 'p' : 'a';
+    if (!keyname(R, ks, &b, t)) return 0;
+    w = (el < 0 && !known) ? newslow(R, pc, 0) : ref(K_NEXT, 0);
     if (isreg && v.ty == TY_FLT && v.reg != 7) {
       if (newitem(R, stidx("t2_fmov_7_%d", v.reg)) < 0) return 0;
       v.reg = 7;
@@ -2402,8 +2503,7 @@ static int lowset (TR *R, int pc) {
     it = isreg ? stidx("tm_%cset%c_%d%s", pre, TYC(v.ty), v.reg, ks)
                : stidx("tm_%cset%c%s", pre, "mk"[vk], ks);
     if ((it = t1item(R, it, pc, w)) < 0) return 0;
-    R->items[it].kc = kc;
-    if (el >= 0) isitem(R, it, el);
+    setkey(R, it, &b, el);
     if (vk && knum && t >= 0) {
       R->items[it].baked = 1; R->items[it].noff = rawtt(&KT(R, pc)[c]);
       memcpy(&R->items[it].pc0, &KT(R, pc)[c].value_, sizeof(uint64_t));
@@ -2490,7 +2590,8 @@ static int lowmm (TR *R, int pc) {
     R->items[it].pc1 = (uint64_t)(uintptr_t)gcvalue(key);
   }
   if (s < R->nr && R->cur[s] == 0) R->cur[s] = TY_TAB;
-  R->cur[f] = R->cur[f + 2] = 0; R->facts[f] = R->facts[f + 2] = 0;
+  R->cur[f] = R->cur[f + 2] = 0;
+  newvalues(R, f, f + 3);
   if (!copyslot(R, f + 1, b) ||
       (GET_OPCODE(i) == OP_SELF && !copyslot(R, a + 1, b))) return 0;
   return fall(R, c->start);
@@ -2518,6 +2619,7 @@ static int lowself (TR *R, int pc) {
   }
   if (R->mode == M_MARK) R->gain += 2 * R->w;
   if (!copyslot(R, a + 1, b) || !defmem(R, a)) return 0;
+  newvalues(R, a, a + 1);
   if (R->mode == M_EMIT) {
     int it = slotitem(R, JIT_ST_tr_setcl, a);
     if (it < 0) return 0;
@@ -2549,7 +2651,7 @@ static int lowgetfield (TR *R, int pc) {
   if (t < 0) return memop(R, pc);
   ty = desttype(R, pc, a);
   snprintf(ks, sizeof(ks), "_%d", t);
-  if (ty != 0) return typedload(R, pc, a, ty, 'b', ks, -1, -1);
+  if (ty != 0) return typedload(R, pc, a, ty, 'b', ks, NULL, -1);
   if (!killcopies(R, a)) return 0;
   if (R->mode == M_EMIT) {
     it = t1item(R, stidx("tm_bgetm_%d", t), pc, leavefield(R, pc));
@@ -2958,6 +3060,9 @@ static int lower (TR *R, int n) {
     R->w = (R->w + 7) / 8;  /* first iteration only */
   memcpy(R->cur, IN(R, n), (size_t)R->ns * sizeof(State));
   memcpy(R->facts, R->nodes[n].facts, (size_t)R->ns * sizeof(Facts));
+  for (d = 0; R->sums && d < R->nr; d++)  /* (a sum knows it when the slot forgot) */
+    if ((R->cur[d] & ST_SUM) && TYPE(R->cur[SRC(R->cur[d])]) == TY_UNK)
+      R->cur[SRC(R->cur[d])] = TY_INT;
   if (R->mode == M_EMIT) {
     int s;
     for (s = 0; s < R->ns; s++)
@@ -2972,6 +3077,10 @@ static int lower (TR *R, int n) {
       Opnd *m, *o;
       int s;
       operands(R, pc, &x, &y);
+      s = x.isk ? a : srcof(R, x.slot);
+      if (op == OP_ADDI && peekn(R, pc, x.slot) == TY_INT && s != a && s < R->nr &&
+          (AOUT(R, pc)[a] & (W_NUM | W_ARI)) == W_NUM && y.i != 0)
+        return addkey(R, pc, a, b);
       m = (!x.isk && peekn(R, pc, x.slot) == TY_NUM) ? &x : &y;
       o = (m == &x) ? &y : &x;
       if (!m->isk && peekn(R, pc, m->slot) == TY_NUM) {
@@ -3392,6 +3501,7 @@ static unsigned char *finish (TR *R) {
         else if (rel->id == JIT_HOLE_ENTRY)
           hv = (uint64_t)(uintptr_t)CT(R, item->t1pc)->p->jit_entry;
         else if (rel->id == JIT_HOLE_PC0 && (item->pc0 != 0 || item->baked)) hv = item->pc0;
+        else if (rel->id == JIT_HOLE_KO) hv = item->ko;
         else if (item->baked && rel->id == JIT_HOLE_B) hv = item->noff;
         else if (item->baked && rel->id == JIT_HOLE_C) hv = item->nlsz;
         else if (item->t1pc >= 0 && !(rel->id == JIT_HOLE_KC && item->kc >= 0))

@@ -221,6 +221,8 @@ JIT_DECL_HOLE(BX); JIT_DECL_HOLE(AX); JIT_DECL_HOLE(K);
    slot byte offsets */
 JIT_DECL_HOLE(NRES); JIT_DECL_HOLE(CALLST);
 JIT_DECL_HOLE(NPARAMS); JIT_DECL_HOLE(FSIZE);
+/* tier 2: what is added to an integer key: a number in [0, 255] plus 127 */
+JIT_DECL_HOLE(KO);
 /* signed operands */
 JIT_DECL_HOLE(SB); JIT_DECL_HOLE(SC); JIT_DECL_HOLE(SBX);
 /* constant-derived values (0 when K[B] is not an integer fitting in 32
@@ -299,6 +301,12 @@ JIT_DECL_DATA(NCACHE, JitNCache);
    upvalue B (one load fewer than through 'ci', no index register) */
 #define JIT_CL()	clLvalue(s2v(base - 1))
 #define JIT_UPVAL()	(*(UpVal **)JIT_PLUS(JIT_CL(), UVB))
+/* (tier 2) the integer 'i' plus the constant of hole KO, wrapping around */
+#if !defined(JIT_PLUSIDX)
+#define JIT_PLUSIDX(i,h)  \
+	((uint64_t)(uintptr_t)JIT_PLUS((char *)((uintptr_t)(i) - 128), h))
+#endif
+#define JIT_KEYPLUS(i)	l_castU2S(JIT_PLUSIDX(i, KO) + 1u)
 /* reload 'base' after any helper that can move the stack (I4) */
 #define JIT_RELOADBASE()	(base = ci->func.p + 1)
 

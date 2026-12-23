@@ -115,6 +115,8 @@ EACHI(UPV_I)
   TValue nm; nm.value_.gc = (GCObject *)(uintptr_t)I(t);  \
   settt_(&nm, ctb(LUA_VTABLE));
 #define TM_KKEY	(*(const lua_Integer *)&JIT_DATA(KC))
+/* a key in a register: plus a constant ('ST_SUM', ljit_r_tr.c) */
+#define KEY(k)	JIT_KEYPLUS(I(k))
 
 /* typed array loads: h[k] with the expected tag */
 #define PGET(h,k,tagv,ASSIGN)  \
@@ -153,6 +155,16 @@ JIT_STENCIL(psetf_##d##_##ks##_##t) { PSET(PH(t), K, LUA_VNUMFLT, v->n = F(d)) }
 #define PSI(d,ks,K,t)  \
 JIT_STENCIL(pseti_##d##_##ks##_##t) { PSET(PH(t), K, LUA_VNUMINT, v->i = I(d)) }
 
+/* a store of a number into an item known to have a value ('LY_ITEM',
+   ljit_r_tr.c): the array has it, and '__newindex' does not matter */
+#define KSET(nm,k,t,tagv,ASSIGN)  \
+JIT_STENCIL(nm##_##k##_##t) {  \
+  Value *arr_ = PH(t)->array;  \
+  T_ARRIDX(u_, KEY(k))  \
+  *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_) = (tagv);  \
+  arr_[(lua_Integer)~u_].ASSIGN; JIT_NEXT(); }
+#define KSI(d,k,t)	KSET(kseti_##d, k, t, LUA_VNUMINT, i = I(d))
+
 /* the same with the table in its slot: RB (gets) or RA (sets) */
 #define ATAB(tv)  \
   if (jit_unlikely(!ttistable(tv)) && !JIT_MUTATED("t2.arr.table"))  \
@@ -188,7 +200,7 @@ JIT_STENCIL(asetk_##ks) {  \
   AGET(f, F, 7, n, LUA_VNUMFLT, ks, K) ASET(f, F, 7, n, LUA_VNUMFLT, ks, K)  \
   AMEM(ks, K)  \
   ACC(0, ks, K) ACC(1, ks, K) ACC(2, ks, K) ACC(3, ks, K) ACC(4, ks, K)
-ACCS(0, I(0)) ACCS(1, I(1)) ACCS(2, I(2)) ACCS(3, I(3)) ACCS(4, I(4))
+ACCS(0, KEY(0)) ACCS(1, KEY(1)) ACCS(2, KEY(2)) ACCS(3, KEY(3)) ACCS(4, KEY(4))
 ACCS(k, TM_KKEY)
 
 /* a constant that is no object: its value is PC0, its tag B */
@@ -324,8 +336,10 @@ JIT_STENCIL(bsetm_##t) {  \
   PGI(a,k,K,t) PGI(b,k,K,t) PGI(c,k,K,t)  \
   PSI(a,k,K,t) PSI(b,k,K,t) PSI(c,k,K,t)
 #define PF_KR(k,t,a,b,c)  \
-  PF_KT(k,I(k),t) PF_I(k,I(k),t,a,b,c) PGI(k,k,I(k),t) PSI(k,k,I(k),t)  \
-  PGT(t,k,I(k),t) PGT(a,k,I(k),t) PGT(b,k,I(k),t) PGT(c,k,I(k),t)
+  KSET(ksetf_7, k, t, LUA_VNUMFLT, n = F(7))  \
+  KSI(a,k,t) KSI(b,k,t) KSI(c,k,t) KSI(k,k,t)  \
+  PF_KT(k,KEY(k),t) PF_I(k,KEY(k),t,a,b,c) PGI(k,k,KEY(k),t) PSI(k,k,KEY(k),t)  \
+  PGT(t,k,KEY(k),t) PGT(a,k,KEY(k),t) PGT(b,k,KEY(k),t) PGT(c,k,KEY(k),t)
 #define PF_KC(t,a,b,c,d)  \
   PF_KT(k,TM_KKEY,t) PF_I(k,TM_KKEY,t,a,b,c) PGI(d,k,TM_KKEY,t)  \
   PSI(d,k,TM_KKEY,t)
@@ -336,9 +350,9 @@ PF_KR(3,0,1,2,4) PF_KR(3,1,0,2,4) PF_KR(3,2,0,1,4) PF_KR(3,4,0,1,2)
 PF_KR(4,0,1,2,3) PF_KR(4,1,0,2,3) PF_KR(4,2,0,1,3) PF_KR(4,3,0,1,2)
 PF_KC(0,1,2,3,4) PF_KC(1,0,2,3,4) PF_KC(2,0,1,3,4) PF_KC(3,0,1,2,4)
 PF_KC(4,0,1,2,3)
-PGI(4,0,I(0),4) PGI(4,1,I(1),4) PGI(4,2,I(2),4) PGI(4,3,I(3),4)
+PGI(4,0,KEY(0),4) PGI(4,1,KEY(1),4) PGI(4,2,KEY(2),4) PGI(4,3,KEY(3),4)
 PGI(4,k,TM_KKEY,4)
-PGT(4,4,I(4),0) PGT(4,4,I(4),1) PGT(4,4,I(4),2) PGT(4,4,I(4),3)
+PGT(4,4,KEY(4),0) PGT(4,4,KEY(4),1) PGT(4,4,KEY(4),2) PGT(4,4,KEY(4),3)
 #define PGT_KC(t)  \
   PGT(0,k,TM_KKEY,t) PGT(1,k,TM_KKEY,t) PGT(2,k,TM_KKEY,t)  \
   PGT(3,k,TM_KKEY,t) PGT(4,k,TM_KKEY,t)

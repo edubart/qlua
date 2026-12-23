@@ -60,6 +60,8 @@ static void cklist (TR *R) {
     for (s = 0; s < R->ns; s++) {
       int v = IN(R, n)[s];
       if (v & ST_COPY) fprintf(stderr, " %d=%d", s, SRC(v));
+      else if (v & ST_SUM)
+        fprintf(stderr, " %d=%d%+d", s, SRC(v), (int)OFF(v) - 127);
       else if (v == ST_OK) fprintf(stderr, " %d:ok", s);
       else if (v) fprintf(stderr, " %d:%c%s%d", s, "?ift"[TYPE(v)],
                      (v & ST_DIRTY) ? "*" : (v & ST_REG) ? "" : "m",
@@ -226,6 +228,20 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
   }
 }
 
+/* 'x' plus hole KO of an array's key or a sum */
+static Val ckoff (Val x, uint32_t ko) {
+  return ko == 127 ? x : arithval('+', x, vint((lua_Integer)ko - 127));
+}
+
+/* an array item with key 'k', as a fact; layout 'i' as one ('L': the slots) */
+#define CKITEM	((uintptr_t)1 << 63)
+static uintptr_t ckitemkey (Val k) { return CKITEM | vmix(k | 3) >> 1; }
+static uintptr_t cklay (TR *R, int i, const Val *L) {
+  const Layout *y = &R->layout[i];
+  return y->ty != LY_ITEM ? FNLAYOUT + (uintptr_t)i :
+         ckitemkey(ckoff(L[y->nc & 0xff], y->nc >> 8));
+}
+
 /* the state 'd' of a node: what the machine has there ('in'), or a claim
    that must hold for 'L' */
 static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
@@ -246,6 +262,14 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       if (in) L[s] = L[SRC(v)];
       ck(L[s] == L[SRC(v)], "not a copy", s);
       ty = 0;
+    }
+    if (v & ST_SUM) {
+      ck(!(d[SRC(v)] & PENDING), "sum of a pending one", s);
+      if (in) L[s] = ckoff(L[SRC(v)], OFF(v));
+      ck(L[s] == ckoff(L[SRC(v)], OFF(v)), "not the sum", s);
+      if (in) know(K, S, L[SRC(v)], TY_INT, 0);
+      ck(vtype(S, L[SRC(v)]) == TY_INT, "sum of no integer", s);
+      know(K, S, L[s], TY_INT, 0);
     }
     if (in) {
       S->mem[s] = (v & ST_DIRTY) ? V_JUNK : L[s];
@@ -270,9 +294,9 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
     }
     for (i = 0; i < R->nlayout; i++)
       if (R->nodes[m].facts[s] >> i & 1) {
-        if (in && !knownfn(S, L[s], FNLAYOUT + (uintptr_t)i))
-          know(K, S, L[s], 0, FNLAYOUT + (uintptr_t)i);
-        ck(knownfn(S, L[s], FNLAYOUT + (uintptr_t)i), "layout not checked", s);
+        if (in && !knownfn(S, L[s], cklay(R, i, L)))
+          know(K, S, L[s], 0, cklay(R, i, L));
+        ck(knownfn(S, L[s], cklay(R, i, L)), "layout not checked", s);
       }
   }
   if (in) S->room = d[ROOM(R)];
@@ -289,7 +313,8 @@ static void ckbiroom (Ck *K, CkSt *S) {
         (int)y->nc >= GETARG_A(i) + GETARG_B(i) &&
         knownfn(S, V_ROOM, FNLAYOUT + (uintptr_t)k)) return;
   }
-  ck(0, "no CallInfo checked", 0);
+  /* (checked, but no number was left for the fact) */
+  ck(knownfn(S, V_ROOM, FNLAYOUT + MAXFACTS), "no CallInfo checked", 0);
 }
 /* the results of a builtin compiled here, by what is known of its operands */
 static int ckbuiltin (Ck *K, CkSt *S) {
@@ -399,7 +424,8 @@ static void cknoitems (Ck *K, CkSt *S, int l) {
   for (i = 0; i < S->nf; i++) {
     uintptr_t k = S->f[i].fn - FNLAYOUT;  /* (or it is a function) */
     const Layout *y = &K->R->layout[k < MAXFACTS ? k : 0];
-    if (k < (uintptr_t)K->R->nlayout && y->key == NULL &&
+    if (l == -2) S->f[i].fn &= (S->f[i].fn & CKITEM) ? 0 : ~(uintptr_t)0;
+    else if (k < (uintptr_t)K->R->nlayout && y->key == NULL && y->ty == TY_FLT &&
         (l < 0 || (int)y->nc == l)) S->f[i].fn = 0;
   }
 }
@@ -415,13 +441,15 @@ static void cknomm (Ck *K, CkSt *S) {
 static void cknolayouts (CkSt *S) {
   int i;
   for (i = 0; i < S->nf; i++)
-    if (S->f[i].fn >= FNLAYOUT && S->f[i].fn <= FNLAYOUT + MAXFACTS) S->f[i].fn = 0;
+    if ((S->f[i].fn >= FNLAYOUT && S->f[i].fn <= FNLAYOUT + MAXFACTS) ||
+        (S->f[i].fn & CKITEM)) S->f[i].fn = 0;
 }
 /* a table access: <..get|set><type or m><_register>_<key>_<table> */
 static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   Instruction i = K->R->code[K->pc];
   const Val *B = S->L[0];
   int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), c = getarg(i, POS_C, SIZE_C);
+  int op = GET_OPCODE(i);
   int get = strstr(nm, "get") != NULL;
   int tab = get ? b : a, key = get ? c : b;
   const char *p = strchr(nm, '_') + 1, *v = p;
@@ -429,7 +457,8 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   if (ty) p = strchr(p, '_') + 1;
   if (nm[0] != 'b') {
     ck(*p == 'k' ? K->R->pool[t->kc] == (uint64_t)key
-                 : (ckopnd(K, S, t, TY_INT, p) | 2) == (B[key] | 2), "key", key);
+                 : (ckoff(ckopnd(K, S, t, TY_INT, p), t->ko) | 2) == (B[key] | 2),
+       "key", key);
     p += (p[1] == '_') ? 2 : 1;
   }
   ck((*p ? ckopnd(K, S, t, TY_TAB, p) :
@@ -442,11 +471,21 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
     int l, ok = 0;
     for (l = 0; l < K->R->nlayout; l++) {
       const Layout *y = &K->R->layout[l];
-      ok |= (y->key == NULL && ty == TY_FLT && B[y->nc + 2] == B[key] &&
+      ok |= (y->key == NULL && ty == TY_FLT && y->ty == TY_FLT &&
+             B[y->nc + 2] == B[key] &&
              knownfn(S, B[tab], FNLAYOUT + (uintptr_t)l));
     }
     ck(ok, "items not checked", tab);
   }
+  if (nm[0] == 'k')
+    ck(knownfn(S, B[tab], ckitemkey(B[key])), "item not checked", tab);
+  if (!get && nm[0] != 'b' && (GETARG_k(i) ? ttisnil(&KT(K->R, K->pc)[c])
+                                           : vtype(S, B[c]) == TY_UNK))
+    cknoitems(K, S, -2);
+  if ((nm[0] == 'p' || nm[0] == 'a') && (ty || (m == 'k' && nm[0] == 'p' &&
+                                             tagtype(&KT(K->R, K->pc)[c]))))
+    know(K, S, B[tab], 0, ckitemkey(op == OP_GETI || op == OP_SETI ?
+                                    vint(key) : B[key]));
   if (!get && nm[0] != 'b' && (GETARG_k(i) ? tagtype(&KT(K->R, K->pc)[c])
                                            : vtype(S, B[c])) != TY_FLT)
     cknoitems(K, S, -1);
@@ -661,6 +700,9 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(vtype(S, S->mem[ra]) == l, "type not known", ra);
     REG(l, p) = S->mem[ra];
   }
+  else if (IS("t2_sts"))
+    S->mem[ra] = know(K, S, ckoff(*p == 'm' ? S->mem[rb] :
+                 ckopnd(K, S, t, TY_INT, p), t->ko), TY_INT, 0);
   else if (IS("t2_st") || IS("t2_smi")) {
     ck(nm[4] == 't' || vtype(S, S->mem[ra]) == TY_INT, "tag not there", ra);
     S->mem[ra] = ckopnd(K, S, t, ckty(nm[5]), p);
