@@ -56,6 +56,7 @@ bench/run.sh --label current           # keep the results: bench/results/current
 bench/quick.sh A B                     # two lua binaries: instructions and cycles, 20 s
 bench/loops.sh A B                     # the same on 58 small loops
 bench/profile.sh                       # where the cycles go, by category and opcode
+bench/causes.sh OUT DIR/*.lua          # why they go there: each cause, summed over a folder of programs
 ```
 
 A run has six engines:

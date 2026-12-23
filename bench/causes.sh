@@ -1,8 +1,9 @@
 #!/usr/bin/env bash
 # bench/causes.sh OUT [program.lua ...] -- where the cycles go, by place: for each
 # program OUT/NAME.tsv (bench/lib/causes.lua tells the columns), how often each
-# piece of region code ran (OUT/NAME.cnt), and the regions rejected.  Builds the
-# tree with -DLUAJ_PROF.  RUNS=5 runs of each.  Needs perf.
+# piece of region code ran (OUT/NAME.cnt), regions made and rejected and checks
+# that failed (OUT/NAME.rej); prints the causes over all of them.  Builds the tree
+# with -DLUAJ_PROF.  RUNS=5 runs of each.  Needs perf, and the call stack of Intel CPUs.
 set -euo pipefail
 B="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$(mkdir -p "$1" && cd "$1" && pwd)"; shift
@@ -36,3 +37,4 @@ export -f one; export B OUT bin
 . "$B/lib/cpulock.sh"; cpulock bench
 unset ${!LUA_JIT*}
 printf '%s\n' "$@" | xargs -P 6 -n 1 --process-slot-var=SLOT bash -c 'one "$1"' _
+"$B/.build/lua-stock" "$B/lib/causes.lua" report $(printf '%s\n' "$@" | sed "s|.*/\(.*\)\.lua$|$OUT/\1.tsv|")

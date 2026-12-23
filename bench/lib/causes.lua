@@ -43,6 +43,79 @@ if arg[1] == "count" then  -- runs of each place: times, tier, function, pc, lin
   return
 end
 
+if arg[1] == "report" then  -- FILE.tsv ...: the causes, summed over the programs
+  -- share: of the cycles, mean of the programs; bound: how much faster (geomean)
+  -- they would be without it, 'part' of its cycles being the avoidable ones
+  local function calls (r) return r.note:match("^L:%d+ ") end
+  local math = {}
+  for n in ("floor ceil sqrt abs min max exp log sin cos tan asin acos atan huge pi fmod random"):gmatch("%S+") do
+    math["." .. n] = true end
+  local rules = {  -- the first that holds: name, part, test
+    {"compiling, failed checks", 1, function (r) return r.leaf == "compile" or r.cal:find("deopt") or r.cal:find("backedge") or r.leaf:find("t2enter") end},
+    {"exits", 1, function (r) return r.tier == "x" end},
+    {"libm, '^'", 0, function (r) return r.leaf == "libm" or r.cal:find("pow") or r.cal == "fatan" end},
+    {"float %", .6, function (r) return (r.cal .. r.leaf):find("nummod") end},
+    {"looking up math.f", 1, function (r) return r.reg and (r.note == "_ENV.math" or r.op == "GETFIELD" and math[r.note]) end},
+    {"checks of calls of builtins", .5, function (r) return r.reg and (r.note:find("^math%.") or r.op == "TAILCALL" and r.tier == "2") end},
+    {"fields of upvalue tables", .6, function (r) return r.reg and r.op == "GETTABUP" and not r.note:find("^_ENV") end},
+    {"ipairs loops", .85, function (r) return r.op:find("^TFOR") and (r.cal == "" or r.cal == "luaH_getint") or (r.cal .. r.note):find("ipairs") end},
+    {"other iterators", .5, function (r) return r.op == "TFORCALL" end},
+    {"calls and returns of Lua functions", .8, function (r) return r.cal == "luaJ_h_return" or r.tier ~= "2" and r.op:find("^RETURN") or
+       r.tier == "1" and r.op:find("CALL") or r.tier == "b" and calls(r) end},
+    {"table.sort", .5, function (r) return r.cal:find("^luaD_pre") and (r.leaf .. " "):find("sort") or r.leaf:find("^lua_[gs]eti") end},
+    {"allocation, collector", .5, function (r) return r.leaf:find("^lua[CM]_") or r.leaf:find("mark") or r.leaf:find("sweep") or r.leaf:find("free") or
+       r.leaf:find("span") or r.cal:find("newtable") end},
+    {"tables in C", .4, function (r) return r.cal:find("finishset") or r.cal:find("^luaH_") or r.cal:find("append") or r.cal:find("tabslow") end},
+    {"calls of C functions", .7, function (r) return r.cal:find("libfast") or r.cal:find("slow") or r.cal:find("^luaD_") end},
+    {"driver, interpreter", .7, function (r) return (r.cal .. r.leaf):find("luaV_execute") or r.cal:find("luaJ_run") or r.cal:find("enter_asm") or r.cal:find("hotentry") end},
+    {"tier 1", .5, function (r) return r.tier == "1" end},
+    {"bridges", .8, function (r) return r.tier == "b" end},
+    {"region: checks", .6, function (r) return r.st:find("^t2_ld%a_") or r.st:find("^t2_chk") or r.st:find("^tr_upok") or r.st:find("room") or
+       r.st:find("^tr_chk") or r.st:find("^tm_b[kl]") end},
+    {"region: arrays", .3, function (r) return r.op:find("TABLE$") or r.op:find("^[GS]ETI$") end},
+    {"region: fields, upvalues, loops", .3, function (r) return r.op:find("FIELD") or r.op:find("UPVAL") or r.op:find("^FOR") end},
+    {"region: the rest", .1, function (r) return r.tier == "2" end},
+    {"other", 0, function () return true end}}
+  local share, cut, n = {}, {}, #arg - 1
+  for p = 2, #arg do
+    local rows, tot = {}, 0
+    for l in io.lines(arg[p]) do
+      local c, tier, op, st, note, cal, leaf =
+        l:match("^(%d+)\t(%S+)\t%d+\t%d+\t%d+\t(%S+)\t(%S+)\t([^\t]*)\t([^\t]*)\t([^\t]*)$")
+      if not (tier == "-" and (leaf:find("^lib") and leaf ~= "libm" or leaf == "ld" or (cal .. leaf):find("prof_"))) then
+        rows[#rows + 1] = {n = tonumber(c), tier = tier, op = op, st = st, note = note, cal = cal,
+                           leaf = leaf, reg = tier == "2" or tier == "b"}
+        tot = tot + tonumber(c)
+      end
+    end
+    for _, r in ipairs(rows) do
+      for i, u in ipairs(rules) do
+        if u[3](r) then
+          share[i] = share[i] or {}; share[i][p] = (share[i][p] or 0) + r.n / tot
+          break
+        end
+      end
+    end
+  end
+  print("| cause | share, % | bound, % | programs over 2% | most in |\n|:---|---:|---:|---:|:---|")
+  local out = {}
+  for i, u in ipairs(rules) do
+    local sum, log, many, top = 0, 0, 0, {}
+    for p, x in pairs(share[i] or {}) do
+      sum = sum + x; log = log + _G.math.log(1 - _G.math.min(.97, u[2] * x))
+      if u[2] * x >= .02 then many = many + 1 end
+      top[#top + 1] = {x, arg[p]:match("([^/]+)%.tsv$")}
+    end
+    table.sort(top, function (a, b) return a[1] > b[1] end)
+    for k = 1, #top do top[k] = k <= 4 and ("%s %.0f"):format(top[k][2], 100 * top[k][1]) or nil end
+    out[i] = {1 - _G.math.exp(log / n), ("| %s | %.1f | %.1f | %d | %s |"):format(u[1], 100 * sum / n,
+              100 * (1 - _G.math.exp(log / n)), many, table.concat(top, ", "))}
+  end
+  table.sort(out, function (a, b) return a[1] > b[1] end)
+  for _, o in ipairs(out) do print(o[2]) end
+  return
+end
+
 local work, bin = arg[2], arg[3]
 local ranges, regs = {}, {}
 local function add (lo, n, r) if n > 0 then ranges[#ranges + 1] = {lo, lo + n, r, #ranges} end end
