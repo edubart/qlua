@@ -258,6 +258,28 @@ JIT_STENCIL(rsetf_7_##k) { RITEM(k) = F(7); JIT_NEXT(); }
 EACHI(RNG)
 
 /*
+** ipairs: does the table in slot RB have an item after index k?  If not, the
+** two variables (slot RA) are nil, and the loop ends (TARGET).
+*/
+#define IPNEXT(k)  \
+JIT_STENCIL(ipnext_##k) {  \
+  const TValue *rb = JIT_vRB;  \
+  if (jit_likely(ttistable(rb))) {  \
+    Table *h = hvalue(rb);  \
+    lua_Unsigned u = l_castS2U(I(k));  \
+    if (jit_likely(u < h->asize) && jit_likely(!tagisempty(*getArrTag(h, u))))  \
+      JIT_NEXT();  \
+    if (h->metatable == NULL) {  \
+      TValue v;  \
+      if ((h->lsizenode == 0 && !keyisinteger(gnode(h, 0))) ||  \
+          tagisempty(luaH_getint(h, l_castU2S(u + 1u), &v))) {  \
+        StkId ra = JIT_RA;  \
+        setnilvalue(s2v(ra)); setnilvalue(s2v(ra + 1));  \
+        JIT_GOTO(TARGET); } } }  \
+  JIT_GOTO(X0); }
+EACHI(IPNEXT)
+
+/*
 ** Baked field access: the node offset, the table size and the key are
 ** immediates that the region compiler takes from the site's warm inline
 ** cache (holes B, C, PC0).  The checks are those of the cache; any other

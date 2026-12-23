@@ -65,6 +65,8 @@
 #include "ljit_stencils.h"
 #include "ljit_t2.h"
 
+LUAI_FUNC int luaJ_ipairs (lua_State *L);  /* lbaselib.c */
+LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
 
 
 #define TY_UNK	0
@@ -280,6 +282,7 @@ typedef struct TR {
   int *retto;              /* [vn] where an inlined return goes, or -1 */
   short *inl;              /* [vn] context a CALL is inlined as, or 0 */
   unsigned char *open;     /* [vn] a builtin's call that was open: 'closeopen' */
+  unsigned char *ipair;    /* [vn] a TFORCALL of 'ipairs', see 'lowipairs' */
   unsigned char *cold;     /* [vn] not compiled: the region leaves there */
   unsigned char *pred;     /* [vn] a test of which one way is compiled: 1 the
                               next pc, 2 the jump (0: both) */
@@ -435,7 +438,7 @@ static void wrslots (TR *R, int pc, int *lo, int *hi) {
   int a = GETARG_A(i), n = (testAMode(op) != 0);
   switch (op) {
     case OP_CALL: case OP_VARARG: n = 256; break;  /* all from A */
-    case OP_TFORCALL: a += 3; n = 256; break;
+    case OP_TFORCALL: a += 3; n = R->ipair[pc] ? 3 : 256; break;
     case OP_SELF: n = 2; break;
     case OP_LOADNIL: n = GETARG_B(i) + 1; break;
     case OP_FORLOOP: case OP_FORPREP: n = 3; break;
@@ -451,6 +454,7 @@ static void wrslots (TR *R, int pc, int *lo, int *hi) {
 
 static const TValue *specdef (TR *R, int pc, int depth, int *ty);
 static int builtin (TR *R, int pc, int depth);
+static int callsipairs (TR *R, int pc, int depth);
 
 /* the instruction that calls the '__index' function 'c' */
 #define MMCALL(R,c)	((R)->code[(c)->callpc])
@@ -466,6 +470,16 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
     if (R->ctxof[q] != R->ctxof[pc] || R->cold[q]) continue;
     if (op == OP_EXTRAARG || op == OP_MMBIN || op == OP_MMBINI ||
         op == OP_MMBINK) continue;
+    if (op == OP_TFORPREP && !R->ctxof[q]) {  /* the variables of its loop */
+      int c = tgt(R, q, JIT_HOLE_TARGET), a3 = GETARG_A(R->code[q]) + 3;
+      if (s == a3 && R->ipair[c]) { *ty = TY_INT; return NULL; }
+      if (s == a3 + 1 && R->ipair[c]) {
+        if (findfb(R, c, s, 0) != NULL) {
+          *ty = findfb(R, c, s, 0)->ty; return NULL;
+        }
+        return specdef(R, c, depth + 1, ty);
+      }
+    }
     wrslots(R, q, &lo, &hi);
     if (s >= lo && s < hi) {
       const TValue *v;
@@ -481,6 +495,8 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
         *ty = findfb(R, q, s, 0)->ty;  /* seen */
         return NULL;
       }
+      if (op == OP_CALL && s == GETARG_A(R->code[q]) + 1 && callsipairs(R, q, depth))
+        return specval(R, q, s, depth + 1, ty);
       if (op == OP_CALL) {  /* of what a builtin gives */
         int m = builtin(R, q, depth + 1), a = GETARG_A(R->code[q]) + 1;
         if (m == MO_ASSERT) return specval(R, q, s + 1, depth + 1, ty);
@@ -506,6 +522,26 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
     return specval(R, c->callpc, s, depth + 1, ty);
   }
   return frameval(R, s);
+}
+
+static int callsipairs (TR *R, int pc, int depth) {
+  int ty;
+  const TValue *v = specval(R, pc, GETARG_A(R->code[pc]), depth + 1, &ty);
+  return v != NULL && ttislcf(v) && fvalue(v) == luaJ_ipairs;
+}
+
+/* is the TFORCALL at 'pc' of a loop over 'ipairs'? */
+static int isipairs (TR *R, int pc) {
+  int q, a = GETARG_A(R->code[pc]);
+  const TValue *v;
+  if (GETARG_C(R->code[pc]) > 2) return 0;
+  for (q = pc - 1; q > R->h; q--)
+    if (GET_OPCODE(R->code[q]) == OP_TFORPREP &&
+        tgt(R, q, JIT_HOLE_TARGET) == pc)
+      return GET_OPCODE(R->code[q - 1]) == OP_CALL &&
+             GETARG_A(R->code[q - 1]) == a && callsipairs(R, q - 1, 0);
+  v = frameval(R, a);
+  return v != NULL && ttislcf(v) && fvalue(v) == luaJ_ipairsaux;
 }
 
 /* t[k], 'k' a short string, through tables in '__index' */
@@ -560,6 +596,10 @@ static const TValue *specdef (TR *R, int pc, int depth, int *ty) {
       if (k != NULL && ttisshrstring(k)) return tabget(R, t, k);
       return arrval(t, (k != NULL && ttisinteger(k)) ? ivalue(k) : 1,
                     &R->specbuf[depth]);
+    case OP_TFORCALL:
+      if (!R->ipair[pc]) return NULL;
+      t = specval(R, pc, GETARG_A(i) + 1, depth, &d);
+      return arrval(t, 1, &R->specbuf[depth]);
     case OP_LOADI: case OP_LEN: *ty = TY_INT; return NULL;
     case OP_LOADF: *ty = TY_FLT; return NULL;
     case OP_LOADK: return &KT(R, pc)[GETARG_Bx(i)];
@@ -662,7 +702,8 @@ static int desttype (TR *R, int pc, int a) {
 
 enum { P_BRIDGE, P_TM, P_ARITH, P_UNM, P_CMP, P_MOVE, P_LOADN, P_GET, P_SET,
        P_GETFIELD, P_SETFIELD, P_GETUPV, P_SETUPV, P_FORLOOP, P_MATH,
-       P_JMP, P_INLINE, P_RETJ, P_NIL, P_COLD, P_ASSERT, P_GETGLOB };
+       P_JMP, P_INLINE, P_RETJ, P_NIL, P_COLD, P_ASSERT, P_GETGLOB,
+       P_IPAIRS };
 
 static int stidx (const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static int stidx (const char *fmt, ...) {
@@ -845,6 +886,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     return op == OP_MOVE ? P_MOVE : op == OP_JMP ? P_RETJ : P_NIL;
   if (R->inl[pc]) return P_INLINE;
   if (R->cold[pc]) return P_COLD;
+  if (R->ipair[pc]) return P_IPAIRS;
   switch (op) {
     case OP_UNM:
       xt = type(R, pc, GETARG_B(i));
@@ -959,6 +1001,9 @@ static int succs (TR *R, int pc, int *t) {
       return 0;
     case OP_JMP: case OP_TFORPREP:
       t[0] = tgt(R, pc, JIT_HOLE_TARGET); return 1;
+    case OP_TFORCALL:
+      if (!R->ipair[pc]) { t[0] = pc + 1; return 1; }
+      t[0] = tgt(R, pc + 1, JIT_HOLE_TARGET); t[1] = pc + 2; return 2;
     case OP_FORPREP: case OP_FORLOOP: case OP_TFORLOOP:
       t[n++] = pc + 1;
       t[n++] = tgt(R, pc, JIT_HOLE_TARGET); return n;
@@ -990,6 +1035,7 @@ static int numuses (TR *R, int pc, int *u) {
     case P_UNM: u[0] = b; return 1;
     case P_GET: u[0] = c; return op == OP_GETTABLE;
     case P_SET: u[0] = b; return op == OP_SETTABLE;
+    case P_IPAIRS: u[0] = a + 3; return 1;
     case P_FORLOOP: u[0] = a; u[1] = a + 2; u[2] = a + 1; return 3;
     case P_MATH: while (++n < b) u[n - 1] = a + n;
       return b - 1;
@@ -1003,6 +1049,7 @@ static int tabuse (TR *R, int pc) {
   switch (R->plan[pc]) {
     case P_GET: case P_GETFIELD: return GETARG_B(i);
     case P_SET: case P_SETFIELD: return GETARG_A(i);
+    case P_IPAIRS: return GETARG_A(i) + 1;
     default: return -1;
   }
 }
@@ -3186,6 +3233,78 @@ static int lowmath (TR *R, int pc) {
 }
 
 
+/*
+** TFORCALL and TFORLOOP of 'ipairs': the item after the index is loaded as
+** by a GETTABLE, or the loop ends.  Until the index is stepped tier 1 can do
+** all of it again.
+*/
+static int lowipairs (TR *R, int pc) {
+  int a = GETARG_A(R->code[pc]), k = a + 3, v = a + 4, s, t, d, ty = 0, it;
+  int end = pc + 2, body = tgt(R, pc + 1, JIT_HOLE_TARGET);
+  int two = (GETARG_C(R->code[pc]) == 2);
+  State st[2];
+  Ref w = newslow(R, pc, 0), re, rb;
+  Opnd c;
+  char ks[24];
+  if (R->mode == M_MARK) R->gain += 2 * R->w;
+  if (!chkcfn(R, a, luaJ_ipairsaux, w) || !killslots(R, k, k + 3)) return 0;
+  if ((s = memof(R, a + 1)) < 0) return 0;
+  if (R->cur[k] & PENDING && !endcopy(R, k)) return 0;
+  if (!opreg(R, &c, k, k)) return 0;
+  if (c.ty != TY_INT) return fail(R, "index");
+  st[0] = R->cur[k]; st[1] = R->cur[v];
+  R->cur[k] = R->cur[v] = 0;
+  if (!branch(R, end, 0, &re)) return 0;
+  R->cur[k] = st[0]; R->cur[v] = st[1];
+  if (R->mode == M_EMIT) {
+    int r = iopnd(R, &c);
+    if (r < 0) return 0;
+    it = slotitem(R, stidx("tm_ipnext_%d", r), k);
+    if (!exititem(R, it, w)) return 0;
+    R->items[it].rb = (uint32_t)s * sizeof(StackValue);
+    R->items[it].target = re;
+    R->items[it].cont = ref(K_ITEM, it + 1);
+  }
+  if (two) {
+    ty = desttype(R, pc, v);
+    if (!tabopnd(R, a + 1, -1, &t)) return 0;
+    c.off = 128;
+    if (R->mode == M_EMIT && !keyname(R, ks, &c, t)) return 0;
+    if (ty != 0) {
+      Ref l = newexit(R, EX_LOAD, pc, pc, v, 0);
+      if (!def(R, v, ty, &d)) return 0;
+      if (R->mode == M_EMIT) {
+        it = slotitem(R, stidx("tm_%cget%c_%d%s", t >= 0 ? 'p' : 'a', TYC(ty),
+                               ty == TY_FLT ? 7 : d, ks), v);
+        if (!exititem(R, it, l)) return 0;
+        R->items[it].ko = 128; R->items[it].rb = (uint32_t)s * sizeof(StackValue);
+        if (ty == TY_FLT && newitem(R, stidx("t2_fmov_%d_7", d)) < 0) return 0;
+        if (!stdef(R, v, ty, d)) return 0;
+      }
+    }
+    else {
+      if (R->mode == M_EMIT) {
+        it = slotitem(R, stidx("tm_%cgetm%s", t >= 0 ? 'p' : 'a', ks), v);
+        if (!exititem(R, it, w)) return 0;
+        R->items[it].ko = 128; R->items[it].rb = (uint32_t)s * sizeof(StackValue);
+      }
+      if (!defmem(R, v)) return 0;
+    }
+  }
+  if (!def(R, k, TY_INT, &d)) return 0;
+  if (R->mode == M_EMIT) {
+    Opnd one;
+    opimm(&one, 1);
+    if (!iload(R, d, &c) || !iop(R, "add", d, &one) || !stdef(R, k, TY_INT, d))
+      return 0;
+    if (!poll(R, body)) return 0;
+  }
+  R->cur[a + 5] = 0;
+  if (!branch(R, body, 0, &rb)) return 0;
+  return R->mode != M_EMIT || jump(R, rb);
+}
+
+
 /* what was left out at 'pc' (or its bridge) is to run: in tier 1 */
 static int leave (TR *R, int pc) {
   Ref x = newexit(R, EX_GUARD, pc, pc, CT(R, pc)->off, 3);
@@ -3301,6 +3420,7 @@ static int lower (TR *R, int n) {
     case P_FORLOOP: return lowforloop(R, pc);
     case P_MATH: return lowmath(R, pc);
     case P_ASSERT: return lowassert(R, pc);
+    case P_IPAIRS: return lowipairs(R, pc);
     case P_GETGLOB: return lowgetglob(R, pc);
     default: return op == OP_SELF ? lowself(R, pc) : memop(R, pc);
   }
@@ -4057,6 +4177,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->inl = (short *)tmem(R, (size_t)R->maxvn * sizeof(short));
   R->open = (unsigned char *)tmem(R, (size_t)R->maxvn);
   R->cold = (unsigned char *)tmem(R, (size_t)R->maxvn);
+  R->ipair = (unsigned char *)tmem(R, (size_t)R->maxvn);
   R->pred = (unsigned char *)tmem(R, (size_t)R->maxvn);
   R->plan = (unsigned char *)tmem(R, (size_t)R->maxvn);
   R->loop = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
@@ -4073,6 +4194,9 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->vn = p->sizecode + 2;
   for (pc = R->h; pc <= R->e; pc++) R->cold[pc] = (unsigned char)never(R, pc);
   for (pc = R->h; pc <= R->e; pc++) closeopen(R, pc);
+  for (pc = R->h; pc <= R->e; pc++)
+    if (GET_OPCODE(R->code[pc]) == OP_TFORCALL && !R->cold[pc])
+      R->ipair[pc] = (unsigned char)isipairs(R, pc);
   for (pc = R->h; pc <= R->e; pc++) inlineat(R, pc, 1);
   R->nb = R->vn - R->h;
   nb = (size_t)R->nb;
@@ -4185,6 +4309,10 @@ static int loadtype (CallInfo *ci, const TRGuard *g) {
       return tagtype(clLvalue(s2v(ci->func.p))->upvals[GETARG_B(i)]->v.p);
     case OP_GETI: setivalue(&k, GETARG_C(i)); break;
     case OP_GETFIELD: k = g->p->k[GETARG_C(i)]; break;
+    case OP_TFORCALL:
+      b = s2v(base + GETARG_A(i) + 1);
+      if (!ttisinteger(s2v(base + GETARG_A(i) + 3))) return TY_UNK;
+      setivalue(&k, ivalue(s2v(base + GETARG_A(i) + 3)) + 1); break;
     default: k = *s2v(base + GETARG_C(i));
   }
   if (!ttistable(b) || tagisempty(luaH_get(hvalue(b), &k, &v))) return TY_UNK;
