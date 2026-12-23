@@ -150,6 +150,7 @@ else
     step fuzz-mm fuzz mm 1..3000 def,thr0,exit,r0,r1
     step fuzz-obj fuzz obj 1..5000 def,thr0,exit,t7,r0,r1
     step fuzz-chain fuzz chain 1..5000 def,thr0,exit,t7,r0,r1
+    step fuzz-fact fuzz fact 1..5000 def,thr0,exit,t7,r0,r1
     step fuzz-mix fuzz mix 1..3000
     step mutate "$HERE/mutate.sh"
   else
@@ -162,6 +163,7 @@ else
     step fuzz-mm fuzz mm 1..500 def,thr0,exit,r1
     step fuzz-obj fuzz obj 1..500 def,thr0,exit,r1
     step fuzz-chain fuzz chain 1..500 def,thr0,exit,r1
+    step fuzz-fact fuzz fact 1..500 def,thr0,exit,r1
     step fuzz-mix fuzz mix 1..300
   fi
 fi
