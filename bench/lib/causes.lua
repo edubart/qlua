@@ -8,7 +8,9 @@
 
 if arg[1] == "count" then  -- runs of each place: times, tier, function, pc, line, opcode, stencil, note
   local w, n, seq, items, out = arg[2], {}, nil, {}, {}
-  for l in io.lines(w .. "/counts.txt") do
+  local f = io.open(w .. "/counts.txt")
+  if not f then return end  -- (no region)
+  for l in f:lines() do
     local r, i, c = l:match("(%d+)\t(%d+)\t(%d+)")
     n[r .. ":" .. i] = tonumber(c)
   end
@@ -200,7 +202,7 @@ for l in io.lines() do
     local ip, stack = l:match("^%s*(%x+)(.*)$")
     if ip then
       ip = tonumber(ip, 16)
-      local place, callee, leaf = find(ranges, ip), "", ""
+      local place, callee, leaf, cfn = find(ranges, ip), "", ""
       if not place then
         leaf = sym(ip); callee = leaf
         for from, to in stack:gmatch("0x(%x+)/0x(%x+)/") do
@@ -209,8 +211,10 @@ for l in io.lines() do
           if place then callee = s; break end
           if s:match("^luaV_exec") or s:match("^luaJ_run") or s:match("^luaJ_enter") or
              s:match("^ccall") or s:match("^luaD_call") or find(ranges, tonumber(to, 16)) then break end
+          if s:match("^luaD_pre") or s:match("^luaJ_libfast") then cfn = cfn or callee end
           callee = s  -- (called by a jump from compiled code: the outermost one)
         end
+        if cfn and cfn ~= callee then callee = callee .. ":" .. cfn end  -- (the library function)
       end
       local k = (place or "-\t0\t0\t0\t-\t-\t") .. "\t" .. callee .. "\t" .. leaf
       count[k] = (count[k] or 0) + 1

@@ -3,7 +3,8 @@
 # program OUT/NAME.tsv (bench/lib/causes.lua tells the columns), how often each
 # piece of region code ran (OUT/NAME.cnt), regions made and rejected and checks
 # that failed (OUT/NAME.rej); prints the causes over all of them.  Builds the tree
-# with -DLUAJ_PROF.  RUNS=5 runs of each.  Needs perf, and the call stack of Intel CPUs.
+# with -DLUAJ_PROF.  RUNS=5 runs of each; EVENT= and COUNT= another event and its
+# period (EVENT=cpu_core/frontend_retired.l1i_miss/upp COUNT=1009).  Needs perf, and the call stack of Intel CPUs.
 set -euo pipefail
 B="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)" ROOT="$(cd "$(dirname "$0")/.." && pwd)"
 OUT="$(mkdir -p "$1" && cd "$1" && pwd)"; shift
@@ -20,8 +21,8 @@ one() {
   rm -rf "$W"; mkdir -p "$W"
   for ((r = 0; r < ${RUNS:-5}; r++)); do
     mkdir -p "$W/$r/dump"
-    LUA_JIT_DUMP="$W/$r/dump" timeout 60 perf record -q --per-thread -m 128 -c 50003 -j stack,u -o "$W/p.data" \
-      -e cpu_core/cycles/upp "$bin" "$1" >"$W/out" 2>"$W/err" || { echo "FAIL $n" >&2; return 255; }
+    LUA_JIT_DUMP="$W/$r/dump" timeout 60 perf record -q --per-thread -m 128 -c "${COUNT:-50003}" -j stack,u -o "$W/p.data" \
+      -e "${EVENT:-cpu_core/cycles/upp}" "$bin" "$1" >"$W/out" 2>"$W/err" || { echo "FAIL $n" >&2; return 255; }
     perf script -i "$W/p.data" --show-mmap-events -F ip,brstack 2>/dev/null |
       "$B/.build/lua-stock" "$B/lib/causes.lua" attr "$W/$r" "$bin" >"$W/$r.tsv"
   done
