@@ -27,7 +27,9 @@ local muts = {
   function(E) if E.R.set then E.R.set(3) end end, function(E) if E.R.set then E.R.set(0.25) end end,
   function(E) if E.last then E.last(11) end end, function(E) if E.last then E.last(1.75) end end,
 }
-collectgarbage("incremental"); if not T then collectgarbage("stop") end
+collectgarbage("incremental")
+if T then collectgarbage("param", "stepsize", 0)  -- (a step at every check)
+else collectgarbage("stop") end
 for _, p in ipairs(progs) do
   local name, src = p[1], p[2]
   for mi, m in ipairs(muts) do
@@ -42,7 +44,7 @@ for _, p in ipairs(progs) do
       if on and i % 5 == 0 and not pend then
         pend = true
         local z = setmetatable({}, {__gc = function() pend = false; m(E) end}); z = nil
-        if T then T.gcstate("sweepend") ; T.gcstate("callfin")  -- the next check calls it
+        if T then T.gcstate("pause"); T.gcstate("sweepend"); T.gcstate("callfin")  -- the next check calls it
         else collectgarbage() end
       end
     end
