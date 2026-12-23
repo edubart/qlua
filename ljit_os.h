@@ -60,9 +60,12 @@ static void *jit_os_map (void *at, size_t n) {
   void *p = mmap(at, n, JIT_OS_RW,
                  at != NULL ? flags | MAP_FIXED_NOREPLACE : flags, -1, 0);
   if (p == MAP_FAILED) return NULL;
-  if (at == NULL || p == at) return p;
-  munmap(p, n);  /* flag ignored */
-  return NULL;
+  if (at != NULL && p != at) {  /* flag ignored? */
+    munmap(p, n);
+    return NULL;
+  }
+  (void)madvise(p, n, MADV_NOHUGEPAGE);  /* (2 MB in every process) */
+  return p;
 }
 
 #endif				/* } */
