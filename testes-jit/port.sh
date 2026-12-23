@@ -243,7 +243,7 @@ fuzz() {       # GEN SEEDS MODES [ARGS]: the build that checks its regions again
   grep -A7 -E '^(DIFF|TIMEOUT|GENFAIL)' "$OUT/$n.log" | cut -c1-150
 }
 for g in general call table spec str; do fuzz $g 1..100 thr0,exit; done
-for g in t2 reg items chain lib pair; do fuzz $g 1..100 thr0,exit,r1; done
+for g in t2 reg items chain lib pair ipairs; do fuzz $g 1..100 thr0,exit,r1; done
 for g in gc hook; do fuzz $g 1..100 thr0,exit; done
 if [ $ARCH = windows ]; then  # (not emulated: there is time for the others)
   for g in mm obj fact; do fuzz $g 1..100 thr0,exit,r1; done
