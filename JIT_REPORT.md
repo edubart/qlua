@@ -4,22 +4,29 @@ A copy-and-patch method JIT for Lua 5.5 on 64-bit little-endian machines: Linux 
 
 ## Where it stands (2026-12-23)
 
-Geomeans of wall time over the 32 programs of `bench/README.md`, on an i9-14900K; above 1 means faster. Each program takes about 0.6 s in stock Lua. Per program: `bench/results/current.md`.
+Geomeans of wall time (medians of paired rounds) over the 32 programs of `bench/README.md`, on an i9-14900K; above 1 means faster. Each program takes about 0.6 s in stock Lua. Per program: `bench/results/current.md`.
 
 | programs | JIT vs LuaJIT 2.1 | JIT vs stock Lua 5.5.1 | tier 1 only vs stock | interpreter vs stock |
 |:---|---:|---:|---:|---:|
-| numeric (19) | 0.65 | 5.67 | 2.80 | 1.04 |
-| other (13) | 0.71 | 3.32 | 2.70 | 1.27 |
-| **all 32** | **0.68** | **4.56** | **2.76** | **1.13** |
+| numeric (19) | 0.69 | 5.97 | 2.80 | 1.04 |
+| other (13) | 0.71 | 3.35 | 2.69 | 1.25 |
+| **all 32** | **0.70** | **4.72** | **2.75** | **1.12** |
 
-The goal, 1.0x LuaJIT, is not reached. Since 2026-12-23 six of the 32 programs are by authors who had not seen the JIT, because ours were not written as other people write; the set before gives 0.76x LuaJIT and 4.70x stock (numeric 0.80 and 6.15) with the same binary. On numeric programs by authors who do not know the JIT it is lower: about 0.61x LuaJIT on 8 that nobody who works on the JIT has read, 0.74x on 8 others that were studied after a first blind measurement of 0.61x. The whole table varies by about 1% from run to run.
+The goal, 1.0x LuaJIT, is not reached.
+
+| other programs, all by authors who do not know the JIT | JIT vs LuaJIT | before round 3 |
+|:---|---:|---:|
+| 40 numeric programs, from which round 3 took its ideas | 0.79 | 0.72 |
+| 8 numeric programs that nobody had read until that round was over | 0.63 | 0.63 |
+
+**What the three numeric rounds of 2026-12-23 gave on programs nobody had read: -3%, -0.4% and -1% cycles.** Each round made the programs it studied 9 to 15% faster. Many small ideas, however general, do not add up on new programs; the next work has to be on structure (see "Next").
 
 - **Compiling** takes 0.1 to 10 ms, under 5% of a run except for matrixlib (21%).
-- **Short runs** (2 to 20 ms in stock, `bench/results/current-small.md`): 1.91x stock, 0.72x LuaJIT. Tier 1 compiles a function after 64 calls or loop turns, tier 2 a loop or function after 2048 more and a new version after 256 failures of a check. With 64 for all three, short runs were at 1.80x; with 4096 for tier 2, spectralnorm lost 4% in normal runs.
+- **Short runs** (2 to 20 ms in stock, `bench/results/current-small.md`): 1.92x stock, 0.73x LuaJIT. Tier 1 compiles a function after 64 calls or loop turns, tier 2 a loop or function after 2048 more and a new version after 256 failures of a check. With 64 for all three, short runs were at 1.80x; with 4096 for tier 2, spectralnorm lost 4% in normal runs.
 - **Peak memory** is 1.4 times stock's and 1.2 times LuaJIT's.
-- Furthest behind LuaJIT: raytrace 0.23 (temporary objects), calendar 0.27 (`math.floor` through the global), motor_tuning 0.29 (closures), matrixlib 0.33, peak_fit 0.36, customer_segments 0.36 (`ipairs`).
+- Furthest behind LuaJIT: raytrace 0.22 (temporary objects), motor_tuning 0.29 (closures), calendar 0.32, fib 0.37 (calls), matrixlib 0.38, array3d 0.40.
 - Open question: coroutines rarely (about 1 process in 80, once in all runs of a set) takes 30 to 65% more cycles for the same instructions. Older versions do too.
-- Level or ahead: photo_filter, binarytrees, sort, json, sparse, minivm; mandelbrot and coroutines within 3%.
+- Level or ahead: photo_filter, binarytrees, sort, json, sparse, fish_school, minivm; mandelbrot, coroutines and bigint within 5%.
 - Older numbers cannot be compared: until 2026-12-22 there were 64 programs in five suites (42cddb14: 0.82x LuaJIT, 2.93x stock).
 - Object and text programs spend about half of their cycles in C: strings, tables, allocation, garbage collection.
 
@@ -107,9 +114,9 @@ Bugs of stock Lua 5.5 are the same here: they are reported upstream, not fixed i
 `testes-jit/check.sh` (about 3 minutes) and `check.sh --full` (10 to 15). The full check has:
 
 - the upstream suite with everything compiled, with an exit after every instruction and with the JIT off, also with assertions, sanitizers and a stack that moves at every chance;
-- 368 Lua programs compared with stock Lua (`testes-jit/run.sh`: 316 cases of the JIT, and a suite of 52 files with 15 libraries of other authors), without the JIT, with tier 1 only and with both tiers; the suite and the cases of that time ran 96% of the lines of stock's C code;
-- about 60,000 generated programs from twenty-two generators;
-- mutation testing: each of the 332 guards and decisions is removed once, and a test must notice (four are known: they cannot matter on amd64, or only the self-check sees them);
+- 377 Lua programs compared with stock Lua (`testes-jit/run.sh`: 325 cases of the JIT, and a suite of 52 files with 15 libraries of other authors), without the JIT, with tier 1 only and with both tiers; the suite and the cases of that time ran 96% of the lines of stock's C code;
+- about 60,000 generated programs from twenty-seven generators;
+- mutation testing: each of the 354 guards and decisions is removed once, and a test must notice (four are known: they cannot matter on amd64, or only the self-check sees them);
 - a self-check of the region compiler against a second model of registers and slots;
 - a verifier of the machine code against what GCC produced.
 
@@ -147,6 +154,16 @@ What each remaining mechanism is worth, in % more cycles over 42 programs withou
 Small mechanisms that matter to one program each, kept for now: second cache way (eventsim 8-10%), inline varargs (closures 10%), inline tail call (scriptlang 6%), self-call path (fib 3%), upvalues of inlined closures (sunclock 10%).
 
 ## Next
+
+LuaJIT with one of its own optimizations switched off, on the 40 programs: without loop unrolling 1.24 times slower, without forwarding of loads 1.18, without allocation sinking 1.03, without removal of bounds checks 1.02, all together 1.36. So first, each as a short experiment judged by instruction counts on the 40 programs, and in the end on at least 20 new programs that nobody has read:
+
+1. **What does not change is done once, before the loop**: the first iteration of its own, which `ipairs` loops have, for all loops; checks, lookups and loads whose inputs the loop does not change move into it.
+2. **A value that was loaded or stored is used again** instead of being loaded a second time ("values of loads as facts" gave nothing on the old programs, without a first iteration).
+3. **Calls**: 7.6% of the cycles of the 40.
+4. **Temporary objects** that never leave a function: raytrace 0.22, hobby (complex numbers) 0.23, heron.
+
+Rounds up to now, and what they left open:
+
 
 **Causes counted over 40 numeric programs** (2026-12-23; four authors who do not know the JIT, ten programs each; branch `study/causes`, tool `bench/causes.sh`). JIT against LuaJIT by wall time: all 0.72, science and engineering 0.46, games/graphics/audio 0.93, statistics/finance/data 0.73, integers and algorithms 0.86. Our own numeric programs are written differently from theirs: `math.f(...)` through the global is in 33 of the 40 and in 6 of our 17, `ipairs` in 31 and 3, index 0 in 18 and 3.
 
