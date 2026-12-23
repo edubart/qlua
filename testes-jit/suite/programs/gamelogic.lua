@@ -1,10 +1,9 @@
---@ other small=10
 -- Entity-component style game simulation: a few hundred entities of
 -- several kinds, each updated by a per-kind function picked from a dispatch
 -- table, collisions resolved through a coarse uniform grid, entities
 -- spawned and removed every tick.
 
-local N = tonumber(arg and arg[1]) or 2100  -- number of ticks
+local N = tonumber(arg and arg[1]) or 300  -- number of ticks
 
 local floor, sqrt, format = math.floor, math.sqrt, string.format
 

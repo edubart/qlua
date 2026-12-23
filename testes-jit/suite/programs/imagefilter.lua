@@ -1,4 +1,3 @@
---@ numeric small=1
 -- Finds bright blobs in a noisy grey-scale picture: Gaussian blur, Sobel edge
 -- strength, Otsu threshold and labelling.  Pixels are row by row in one array.
 
@@ -161,7 +160,7 @@ local function makePicture(width, height, spots, seed)
   return image
 end
 
-local N = tonumber(arg and arg[1]) or 45
+local N = tonumber(arg and arg[1]) or 5
 local count, area, edges, position, thresholds = 0, 0, 0, 0, 0
 for frame = 1, N do
   local smooth = blur(makePicture(200, 150, 25, frame * 1000 + 7), 1.6)

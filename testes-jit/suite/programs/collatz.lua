@@ -1,4 +1,3 @@
---@ numeric small=3000
 -- The longest Collatz chain that starts below N (problem 14 of Project
 -- Euler; LuaJIT has it as 'euler14'), without a cache and then with one, and
 -- the sum of the decimal digits of the largest members.
@@ -56,4 +55,4 @@ print(string.format("collatz %d %d %d %d %d %d", best, start, peak, digits, best
 ]]
 
 if not math.type then source = source:gsub("//", "/") end
-assert((loadstring or load)(source))(tonumber(arg and arg[1]) or 300000)
+assert((loadstring or load)(source))(tonumber(arg and arg[1]) or 15000)

@@ -22,7 +22,7 @@ Programs that compare qlua with stock Lua 5.5 and LuaJIT 2.1, a runner made to b
 | sha256 | 32-bit words: bit operators and rotations | ours, FIPS 180-4; LuaJIT uses md5 | base64 |
 | bigint | long integers in arrays: carries, `%` | ours; LuaJIT uses pidigits | |
 | peak_fit | closures over arrays, called from `map` and `sum`; a small dense solve; `exp`, `log`, `sqrt` | outside, science | montecarlo |
-| motor_tuning | small functions with several results, state in closures, a function that gets functions | outside, science | gamelogic |
+| motor_tuning | small functions with several results, state in closures, a function that gets functions | outside, science | |
 | fish_school | objects with methods that change float fields, neighbours in a hash grid | outside, games | bounce, gamelogic |
 | photo_filter | flat arrays from index 0, by row and by column; colours as three results | outside, graphics | imagefilter |
 | customer_segments | many points of three numbers, nested `ipairs`, a random generator in an object | outside, statistics | neuralnet |
