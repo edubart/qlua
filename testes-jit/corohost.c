@@ -197,7 +197,9 @@ int main (int argc, char **argv) {
   status = luaL_dofile(L, argv[1]);
   if (status) {
     fflush(stdout);
-    fprintf(stderr, "corohost: %s\n", luaL_tolstring(L, -1, NULL));
+    /* (no address: it is another one in every run) */
+    fprintf(stderr, "corohost: %s\n", lua_isstring(L, -1) ?
+            lua_tostring(L, -1) : luaL_typename(L, -1));
   }
   lua_close(L);
   return status;
