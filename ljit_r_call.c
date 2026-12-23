@@ -19,6 +19,7 @@
 
 #if defined(LUA_USE_JIT)
 
+#include "lapi.h"
 #include "ldebug.h"
 #include "ldo.h"
 #include "lfunc.h"
@@ -148,11 +149,28 @@ uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
   ptrdiff_t ra_ = savestack(L, ra);
   if (!luaJ_libcall(L, ci, ra, nresults)) {
     CallInfo *nci;
-    if (ttislcf(s2v(ra)) && fvalue(s2v(ra)) == luaJ_yield &&
-        coyield(L, ra, nresults))
+    lua_CFunction f = ttislcf(s2v(ra)) ? fvalue(s2v(ra)) :
+                      ttisCclosure(s2v(ra)) ? clCvalue(s2v(ra))->f : NULL;
+    if (f == luaJ_yield && coyield(L, ra, nresults))
       return (uintptr_t)ci | J_DONE;
-    nci = luaD_precall(L, ra, nresults);
-    if (nci != NULL) {  /* Lua function */
+    if (f != NULL && (nci = cframe(L, ra, nresults)) != NULL) {
+      int n;
+      lua_unlock(L);
+      n = (*f)(L);
+      lua_lock(L);
+      api_checknelems(L, n);
+      if ((unsigned)nresults > 1 || !ok("ccall.hook", L->hookmask == 0) ||
+          !ok("ccall.tbc", !(nci->callstatus & CIST_TBC)))
+        luaD_poscall(L, nci, n);
+      else {  /* the same for no result or one */
+        ra = nci->func.p;
+        if (nresults > 0 && n > 0) { setobjs2s(L, ra, L->top.p - n); }
+        else if (nresults > 0) setnilvalue(s2v(ra));
+        L->top.p = ra + nresults;
+        L->ci = nci->previous;
+      }
+    }
+    else if ((nci = luaD_precall(L, ra, nresults)) != NULL) {  /* Lua function */
       k = (JitCont)ci_func(nci)->p->jit_entry;
       if (k == NULL) return (uintptr_t)nci | J_CALL;
       { JIT_CONTINUE(k, luaJ_h_callslow, nci, nci->func.p + 1, NULL, 0, NULL); }
