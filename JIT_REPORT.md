@@ -185,22 +185,40 @@ Small mechanisms that matter to one program each, kept for now: second cache way
 
 ## Next
 
+Written for somebody who starts fresh. The goal is at least 1.0x LuaJIT on numeric and on everyday programs, each on its own. Read "Goal and rules" above and `testes-jit/README.md` ("What to run when") first.
+
+**How a step is done.** A branch and a prototype; an upper bound by counting before the code; instructions first, then cycles in paired rounds (`bench/quick.sh OLD NEW`) on the 32 benchmarks and on at least 40 other programs, half of them everyday ones; mutation points; `check.sh`; a review by somebody who did not write it, about assumptions and not a repeat of the tests. Reviews found wrong results that every test had missed, several times. Drop what gains less than its limit below, or slows a program by more than 2% without a general remedy. Judge what carries over by at least 20 programs that nobody has read.
+
+**A. Objects, methods, calls** (agreed with the owner: at most 2000 engine lines for all; each step has to earn its size). The estimates come from an outside study of 50 programs (2026-12-23); what is marked "measured" was repeated on this engine. A guess for all of A is 3 to 6%.
+
+| # | step | evidence | lines | stop if |
+|---:|:---|:---|---:|:---|
+| 1 | Methods and fields found in a parent class without C: `t_getstr` (`ljit_s_table.c`) goes through one `__index` table, then calls `luaJ_mmget`; the region compiler already guesses through three | measured, instructions per turn: own class 45, parent 534, grandparent 515 (tier 1: 176, 450, 501); a game loop with one level of inheritance takes 85 ms, with the parent's methods copied into the classes 41, LuaJIT 15 | 40-80 | not under 100 instructions per turn |
+| 2 | Regions that recover. The slow path of an instruction (`EX_SLOW`) leaves the region, is not counted and never leads to another version, so the rest of each turn runs in tier 1. Count these exits; when one is taken in most turns, compile a version in which that instruction is a bridge. The same place should cure the loops below that do not come back | measured: 16 of 40 everyday programs leave their regions over 30 times per 1000 region instructions (metro_network 192, school_places 149), mostly this way, for absent items, `#t`, `==` | 100-250 | everyday programs gain under 1%, or numeric ones lose |
+| 3 | Several results returned without C; a function called from C (`pcall`, comparators of `sort`, callbacks) enters its region: `luaJ_run` jumps past the prologue that holds the probe | measured: two results 188 instructions per call, `pcall` 709, the same with and without tier 2; a prototype of 20 lines gave motor_tuning -11% and calendar -7% instructions | 30-80 | under 0.5% |
+| 4 | Constructors with constant keys copy a prepared node part, without changing `ltable.c`; order of `pairs`, sizes and memory accounting as in stock | a table of three fields costs 450 to 520 instructions from creation to freeing; `NEWTABLE` with its C is 4 to 6% of the time | 100-200 | under 15% fewer instructions per table |
+| 5 | Inlining of functions with several results, with tail calls, and of several callees at one place | several callees: at most 2% on the 40 numeric programs; the other two about 0.3 to 0.4% of the time each | 150-400 | under 0.5% per step |
+
+**B. Temporary objects that are never created**, together with operators on objects without C. The largest known gaps: raytrace 0.22, hobby 0.23, programs with a vector class similar. 550 to 900 lines and the highest risk, since every exit must be able to create the objects. Needs 4 and 5 of A. First a count over all programs, then a design for the owner to approve. The owner allows `collectgarbage("count")` and the time of collections to differ.
+
+**C. Numeric loops.** The open question of the project: small steps gave about 1% in the last round, and the design as it is probably ends near 0.85 to 0.9x on numeric programs (a guess). LuaJIT's lead is loop unrolling and loads used again (numbers below). Measure first how far both could go together with an allocator that gives a value a register for a part of a region; the attempts below failed one by one, each for lack of registers. If the bound does not reach 1.0x, that is the owner's decision: another constraint or another goal.
+
+**Smaller, or only for predictable behaviour:** loops that do not come back (table below), closure iterators in generic `for` (287 instructions per item), exact number formatting (8 to 10 times faster `tostring` of floats, but beside Lua's `lobject.c`: the owner decides), runs on real arm64 and riscv64 machines (`testes-jit/hw.sh`), macOS (branch `port/macos`, never run).
+
+**Not to be proposed again** without a new reason: a pattern matcher, string hash or table code of our own (owner's decision: Lua's algorithms and files stay), and the table "What was tried and left out".
+
+### What is known about the gap
+
 LuaJIT with one of its own optimizations switched off, on the 40 programs: without loop unrolling 1.24 times slower, without forwarding of loads 1.18, without allocation sinking 1.03, without removal of bounds checks 1.02, all together 1.36.
 
 **Tried and dropped** (2026-12-23, branch `study/peel`, prototypes): using a loaded value again instead of loading it a second time, with the first iterations that loops have. An instrumented interpreter gave the bound: 6.6 to 10.7% of the instructions on the 40 are such repeats. Reached: instructions -2.9% on the 40 (-1.1% on the half that the idea was not derived from), cycles -1.5%, short runs +5%, about 450 lines; huckel_orbitals -32%, house_prices -14%, but peak_fit +10 to +14%, lu +9%. Address and size of arrays in registers: -0.7% instructions, +1% cycles. First iterations for more loops: nothing. Arithmetic that is the same in every turn: 1.1% of the instructions, not tried.
 
 What stopped it is the register allocator: a variable has one register for the whole region or none, and there are five for integers. It is what also limits lu, fft, nbody and sha256 (spills and moves are 20 to 25% of their instructions). Measured (branch `study/alloc`): 4.6% of the instructions on the 40 exist because a value has no register. Colours per innermost loop would save at most 1.6%, live ranges split anywhere 1.8%, because in 60% of the loop turns there are too few integer registers whatever one does; one register less costs 2.7%. A larger item is not registers at all: 5.9% are loads, stores and checks around generic code inside regions.
 
-Next:
+### Rounds up to now
 
-1. Inlining functions that set an upvalue (bound 1.7% on the 40), several callees at one place (2%).
-2. Causes counted over programs that are not numeric, as was done for the 40 numeric ones; new unread programs, at least 20.
-3. Temporary objects that never leave a function: raytrace 0.22, hobby (complex numbers) 0.23, heron.
-
-Rounds up to now, and what they left open:
 - **Done** (2026-12-23): a write counts twice, not once, in the choice of the values that get registers. One line; sha256 -7.5% instructions and -6.4% cycles, the averages of all sets within 0.4%, no program over +2%. (Tried with the factor 3 instead of 2: matrixlib +13%, finch +9%.)
 - **Done** (2026-12-23): the scratch register for integers is one of its own (r11 on x86-64, x15 on arm64, t6 on riscv64, an argument with clang), not one of the five for values. Instructions, median of 5: the 40 -1.3%, bench/programs -1.0%, unseen2 -2.5% (finch -10, bigint -8, sandpile -7, edit_distance -6), no program over +2%; cycles (one run) -1.2%, -0.8%, -2.0%.
-
 
 **Causes counted over 40 numeric programs** (2026-12-23; four authors who do not know the JIT, ten programs each; branch `study/causes`, tool `bench/causes.sh`). JIT against LuaJIT by wall time: all 0.72, science and engineering 0.46, games/graphics/audio 0.93, statistics/finance/data 0.73, integers and algorithms 0.86. Our own numeric programs are written differently from theirs: `math.f(...)` through the global is in 33 of the 40 and in 6 of our 17, `ipairs` in 31 and 3, index 0 in 18 and 3.
 
