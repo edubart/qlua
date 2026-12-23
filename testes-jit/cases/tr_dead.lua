@@ -113,6 +113,30 @@ do
   for _ = 1, 4 do show(turns(t, 90)) end
 end
 
+-- a value that is read on one way only: 'p = v or p' (TESTSET writes when it
+-- jumps), and before a new value on the other
+local function ways (t, n)
+  local s, p, q = 0, 1, 2
+  for i = 1, n do
+    p = i * 3 + s % 7; q = i * 5 + s % 11
+    s = (s + p * p - q * p) % 1000003
+    if i % 4 == 0 then s = s + 1 end
+    local v = t[i]
+    p = v or p
+    s = (s + p * 2 + p * p) % 1000003
+    if s % 3 == 0 then s = s + q * 2 end
+    q = i
+    s = s + q * p
+  end
+  return s
+end
+ways = load(string.dump(ways, true))
+for _ = 1, 3 do
+  local t = {}
+  for i = 1, 90 do t[i] = i % 3 == 0 and i end
+  show(ways(t, 90)); t[50] = 50.5; show(ways(t, 90))
+end
+
 -- an exit in an inlined function: temporaries of the callers
 local function inner (x, y) local z = x - y; return z * x end
 local function outer (x, y) return (x + y) * 3 - inner(x, y) * (x - 1) end
@@ -172,6 +196,17 @@ local function open (n, ...)
   return s * 2, two(s + 1, s - 1)
 end
 for _ = 1, 3 do show(open(60, 4, 5.5 // 1 | 0, 6)) end
+local function few (n)            -- (enough arithmetic for a region)
+  local s = 0
+  for i = 1, n do
+    local x, y = i * 3, i + 0.5
+    s = (s + x * x - i * x + (x * 5 + i) * (x - i) + (i * 7 - x) * i) % 1000003
+    s = s + sum(x, i, x + 1, two(i, x)) + x * i + y
+    s = s // 1 | 0
+  end
+  return s
+end
+for _ = 1, 3 do show(few(60)) end
 
 -- concatenation, comparisons and conditions between temporaries
 local function mixed (n, y)
