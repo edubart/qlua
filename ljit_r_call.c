@@ -124,7 +124,7 @@ uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
   }
   /* POST takes the callee's base: R[A] + 1 (see CALL__post) */
   base = restorestack(L, ra_) + 1;
-  { __attribute__((musttail)) return k(L, ci, base); }
+  { JIT_CONTINUE(k, luaJ_h_callslow, NULL, 0, NULL); }
 }
 
 
@@ -155,7 +155,7 @@ uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
     JitCont entry = (JitCont)ci_func(ci)->p->jit_entry;
     base = ci->func.p + 1;
     if (entry != NULL)
-      { __attribute__((musttail)) return entry(L, ci, base); }
+      { JIT_CONTINUE(entry, luaJ_h_tailslow, NULL, 0, 0); }
     return (uintptr_t)ci | J_CALL;
   }
   ci->func.p -= delta;  /* restore 'func' (if vararg) */
@@ -173,7 +173,7 @@ uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
     JitCont r = (JitCont)ci->u.l.jitret;
     base = res + 1;  /* POST takes the result slot + 1 (CALL__post) */
     if (r != NULL)  /* compiled caller: after its CALL */
-      { __attribute__((musttail)) return r(L, ci, base); }
+      { JIT_CONTINUE(r, luaJ_h_tailslow, NULL, 0, 0); }
     return (uintptr_t)ci | J_CONT;  /* interpreted caller */
   }
 }

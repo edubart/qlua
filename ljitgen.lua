@@ -150,7 +150,7 @@ end
 --    main..cold, 'id' = PC bias).
 -- Anything unexpected keeps the stencil as GCC made it.
 -------------------------------------------------------------------------------
-local function relayout (st, insns, straight)
+local function relayout (st, insns, tailed)
   local code, relocs = st.code, st.relocs
   if not insns or #insns == 0 or insns[1].off ~= 0 then return false end
   local n = #code
@@ -172,6 +172,9 @@ local function relayout (st, insns, straight)
   end
   for _, ins in ipairs(I) do
     if not M.classify(ins, code) then return false end
+    if ins.call and ins.rel[1] and tailed[ins.rel[1].id] then
+      fail("%s: stencil %s: %s: not a tail call", st.path, st.name, ins.rel[1].id)
+    end
     if ins.dst then
       ins.dst = byoff[ins.dst]
       if not ins.dst then return false end
@@ -279,7 +282,7 @@ local function relayout (st, insns, straight)
   -- warm chains placed after the hot trace kept its final 'jmp CONT'
   -- from being stripped, a taken jump per execution, e.g. GETTABLE's
   -- integer-key path; in the cold part they take the same two jumps as
-  -- before).  'straight' only makes a failed re-layout fatal now.
+  -- before).
   local placed, hot, cold = {}, {}, {}
   local function chain (bi, list)
     while bi and not placed[bi] do
@@ -408,28 +411,30 @@ local function extract (elf, set)
   local robase = {}   -- section index -> offset in the rodata blob
   local fp = {}
   local straight = {}  -- names of straight stencils (JIT_STENCIL_STRAIGHT)
+  local tailed = {}  -- helpers that must be tail-called (JIT_TAILHELPER)
   for i = 0, #secs do
     local s = secs[i]
     if s.name:match("^%.gnu%.lto") then fail("%s: LTO object (use -fno-lto)", path) end
     if s.name == ".ljit.mut" then  -- mutation point names (JIT_MUTATED)
-      local p, e = s.offset + 1, s.offset + s.size
-      while p <= e do
-        local name; name, p = string.unpack("z", data, p)
+      for name in data:sub(s.offset + 1, s.offset + s.size):gmatch("%Z+") do
         if not name:match("^[a-z0-9_.]+$") or #name > 47 then
           fail("%s: bad mutation point name '%s'", path, name)
         end
         set.mut[name] = true
       end
     elseif s.name == ".ljit.straight" then
-      local p, e = s.offset + 1, s.offset + s.size
-      while p <= e do
-        local name; name, p = string.unpack("z", data, p)
+      for name in data:sub(s.offset + 1, s.offset + s.size):gmatch("%Z+") do
         straight[name] = true
+      end
+    elseif s.name == ".ljit.tail" then
+      for name in data:sub(s.offset + 1, s.offset + s.size):gmatch("%Z+") do
+        tailed["JIT_HELPER_" .. name] = true
       end
     elseif s.name == ".ljit.fp" then
       local p, e = s.offset + 1, s.offset + s.size
       while p <= e do
         local name, np = string.unpack("z", data, p)
+        if name == "" then break end  -- (the end, filled up)
         local v; v, p = string.unpack("<i8", data, np)
         fp[#fp + 1] = { name, v }
       end
@@ -539,7 +544,10 @@ local function extract (elf, set)
         st.relocs[#st.relocs + 1] = rec
       end
       table.sort(st.relocs, function (a, b) return a.offset < b.offset end)
-      if not relayout(st, instrs(sec.name, code), straight[name]) then
+      if not relayout(st, instrs(sec.name, code), tailed) then
+        for _, r in ipairs(st.relocs) do
+          if tailed[r.id] then fail("%s: %s: is %s tail-called?", path, sym.name, r.id) end
+        end
         if straight[name] and M.instrs then
           fail("%s: straight stencil %s cannot be re-laid out", path, sym.name)
         end

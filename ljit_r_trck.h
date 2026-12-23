@@ -477,7 +477,8 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     memset(S->reg, 0, sizeof(S->reg)); memset(S->out, 0, sizeof(S->out));
     S->nf = S->room = 0; *J = *S; return;
   }
-  p = strrchr(nm, '_') + 1;  /* the last register, and the one before it */
+  p = strrchr(nm, '_');  /* the last register, and the one before it */
+  p = (p != NULL) ? p + 1 : nm;
   for (q = p - 1; q > nm && q[-1] != '_'; q--) ;
   l = ckty(nm[3]);  /* (of t2_i.., t2_f..) */
   if (IS("tm_") && nm[3] >= 'A' && nm[3] <= 'Z') cktm(K, S, J, t);

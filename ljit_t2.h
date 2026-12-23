@@ -109,7 +109,7 @@ typedef struct JitT2Proto {
 struct JitState;
 struct JitCtx;
 
-#define T2_FUNC	__attribute__((visibility("hidden"))) extern
+#define T2_FUNC	JIT_HIDDEN extern
 
 #if !defined(ljit_s_t2_c)	/* compiler side (normal ABI) */
 

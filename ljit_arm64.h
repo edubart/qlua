@@ -82,8 +82,10 @@ char *jit_plus (const void *p, const void *s) {
 #define JIT_ISNZ(m)	((m) != 0)
 
 /* tier 2: I0-I2 in x23-x25, F0-F7 in d0-d7 */
+#if !defined(__clang__)	/* (clang: arguments, in x26 and x27) */
 #define JIT_T2_I3	"x19"
 #define JIT_T2_I4	"x28"
+#endif
 #define JIT_DECJNZ(c,l)  \
 	__asm__ goto("subs %0, %0, #1; b.cs %l[" #l "]" : "+r"(c) : : "cc" : l)
 
@@ -198,6 +200,10 @@ static void jit_arch_veneer (unsigned char *at, const void *target) {
 ** function must preserve (x19-x30, d8-d15): stencils preserve nothing but
 ** the return address (x30).  hint #34 is 'bti c'.
 */
+#if defined(__clang__)
+#define luaJ_enter_asm(L,ci,b,to)	((JitCont)(to))(L, ci, b)
+#else
+#define JIT_ENTERABI	/* empty */
 __asm__(
   ".text\n\t"
   ".p2align 4\n\t"
@@ -235,6 +241,7 @@ __asm__(
   ".size luaJ_enter_asm, .-luaJ_enter_asm\n\t"
   ".text\n"
 );
+#endif
 
 #endif				/* } */
 

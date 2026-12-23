@@ -63,6 +63,10 @@
 */
 typedef void *__attribute__((may_alias)) Link;
 
+#if defined(__clang__)  /* (has no 'noipa', nor GCC's analysis of types) */
+#define noipa	noinline
+#endif
+
 static __attribute__((noipa)) void *newslow (size_t size) {
   return rpmalloc(size);
 }

@@ -91,10 +91,6 @@
 #ifndef ljit_stencil_h
 #define ljit_stencil_h
 
-#if !defined(__GNUC__) || defined(__clang__)
-#error "stencils must be compiled by GCC"
-#endif
-
 #if !defined(LUA_CORE)
 #define LUA_CORE
 #endif
@@ -131,12 +127,35 @@
 */
 
 #define JIT_MUSTTAIL	__attribute__((musttail))
+/* tail call of helper 'f' with more arguments than a stencil has.  clang's
+   musttail does not take it: clang makes it one at -O2, and ljitgen, which
+   reads '.ljit.tail', fails if it did not */
+#if defined(__clang__)
+#define JIT_TAILHELPER(f)  \
+	return __extension__ ({ JIT_NOTE(".ljit.tail", tail_, #f); f; })
+#else
+#define JIT_TAILHELPER(f)	JIT_MUSTTAIL return f
+#endif
 
 /* tier 1: three registers (JIT_PN, of the backend) */
 #define JIT_PARAMS	lua_State *L, CallInfo *ci, StkId base
 #define JIT_ARGS	L, ci, base
 
 typedef JIT_PN uintptr_t (*JitFn) (JIT_PARAMS);
+
+/* tier 2: I3 and I4 (named 'a' and 'b' here) are global register variables
+   or, without JIT_T2_I3, arguments after I2 */
+#if defined(JIT_T2_I3)
+#define JIT_T2_GLOBALS(a,b)  \
+	register lua_Integer a __asm__(JIT_T2_I3);  \
+	register lua_Integer b __asm__(JIT_T2_I4)
+#define JIT_T2_PARAMS34(a,b)
+#define JIT_T2_ARGS34(a,b)
+#else
+#define JIT_T2_GLOBALS(a,b)	extern int jit_t2_noglobals_
+#define JIT_T2_PARAMS34(a,b)	lua_Integer a, lua_Integer b,
+#define JIT_T2_ARGS34(a,b)	a, b,
+#endif
 
 /* define the stencil 'jit_st_<name>' */
 #define JIT_STENCIL(name)	JIT_PN uintptr_t jit_st_##name (JIT_PARAMS)
@@ -145,11 +164,13 @@ typedef JIT_PN uintptr_t (*JitFn) (JIT_PARAMS);
 ** define a "straight" stencil: like every stencil, only its hot trace
 ** stays in the main part, but ljitgen fails the build if it cannot
 ** re-lay it out (e.g. the table fast paths); ljitgen reads
-** '.ljit.straight'.
+** '.ljit.straight' (names, maybe with zeros between them).
 */
+#define JIT_NOTE(sec,var,text)  \
+	static const char var[] __attribute__((used, section(sec),  \
+	                                       aligned(1))) = text
 #define JIT_STENCIL_STRAIGHT(name)  \
-	__asm__(".pushsection .ljit.straight,\"\",@progbits\n\t.asciz \""  \
-	        #name "\"\n\t.popsection");  \
+	JIT_NOTE(".ljit.straight", jit_straight_##name, #name);  \
 	JIT_STENCIL(name)
 
 /* continue at the next instruction (CONT) / at code hole 'h' */
@@ -286,6 +307,12 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 	    if (jit_likely(L->hookmask == 0)) ci->u.l.trap = 0;  \
 	    else JIT_GOTO(xh); } }
 
+/* (optional, of the backend) */
+#if defined(JIT_I2D)
+#undef cast_num
+#define cast_num(i)	JIT_I2D(i)
+#endif
+
 /* }====================================================== */
 
 
@@ -309,18 +336,21 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 #if defined(LUAJ_MUTATE)
 #define JIT_MUTATED(name)  __extension__ ({  \
 	_Static_assert(sizeof(name) <= JIT_MUTNAMEMAX + 1, "mutation point name too long");  \
-	__asm__(".pushsection .ljit.mut,\"\",@progbits\n\t.asciz \"" name  \
-	        "\"\n\t.popsection");  \
+	JIT_NOTE(".ljit.mut", mpn_, name);  \
 	(uint32_t)JIT_U32(MUT) == (uint32_t)JIT_MUTHASH(name); })
 #else
 #define JIT_MUTATED(name)	0
 #endif
 
 
-/* layout fingerprint of this configuration (see ljit_emit.h) */
-#define JIT_FP_EMIT(name,expr)  \
-	__asm__(".pushsection .ljit.fp,\"\",@progbits\n\t.asciz \"" #name  \
-	        "\"\n\t.quad %c0\n\t.popsection" :: "i"((long)(expr)));
-JIT_FINGERPRINT(JIT_FP_EMIT)
+/* layout fingerprint of this configuration (see ljit_emit.h): names and
+   values, one after the other (ljitgen reads them) */
+#define JIT_FP_FIELD(name,expr)	char n_##name[sizeof(#name)]; int64_t v_##name;
+#define JIT_FP_VALUE(name,expr)	#name, (int64_t)(expr),
+static const struct __attribute__((packed)) {
+  JIT_FINGERPRINT(JIT_FP_FIELD)
+} jit_fingerprint_ __attribute__((used, section(".ljit.fp"))) = {
+  JIT_FINGERPRINT(JIT_FP_VALUE)
+};
 
 #endif

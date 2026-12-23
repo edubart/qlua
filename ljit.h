@@ -117,11 +117,10 @@
 ** compiled code has no unwind information.  Stencils work on 64-bit
 ** integers and doubles.
 */
-#if defined(__cplusplus) || defined(LUAI_THROW) || !defined(__GNUC__) || \
-    defined(__clang__)
-#error "the JIT needs GCC, compiling C with longjmp errors (build with JIT=0)"
+#if defined(__cplusplus) || defined(LUAI_THROW) || !defined(__GNUC__)
+#error "the JIT needs GCC or clang, and C with longjmp errors (build with JIT=0)"
 #endif
-#if !defined(__LP64__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
+#if __SIZEOF_POINTER__ != 8 || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__
 #error "the JIT needs a little-endian machine with 64-bit pointers (build with JIT=0)"
 #endif
 #if LUA_INT_TYPE == LUA_INT_INT || LUA_FLOAT_TYPE != LUA_FLOAT_DOUBLE
@@ -129,6 +128,13 @@
 #endif
 
 #include <stdint.h>
+
+/* symbols of the JIT that no other module may see (a DLL shows none) */
+#if defined(__ELF__) || defined(__MACH__)
+#define JIT_HIDDEN	__attribute__((visibility("hidden")))
+#else
+#define JIT_HIDDEN	/* empty */
+#endif
 
 #if defined(__x86_64__)
 #include "ljit_x86_64.h"

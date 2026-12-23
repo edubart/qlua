@@ -75,7 +75,7 @@ LUAI_FUNC int luaJ_select (lua_State *L);
   ci->u.l.jitret = JIT_ADDR(POST);
 
 #define INTR_SLOW  \
-  JIT_MUSTTAIL return luaJ_h_callslow(L, ci, base, ra,  \
+  JIT_TAILHELPER(luaJ_h_callslow)(L, ci, base, ra,  \
                         (int)JIT_U32(NRES) - 1, JIT_ADDR(POST));
 #endif
 

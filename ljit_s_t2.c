@@ -42,14 +42,14 @@
 
 
 /* registers I3/I4: reserved in this file; preserved by C helpers */
-register lua_Integer i3 __asm__(JIT_T2_I3);
-register lua_Integer i4 __asm__(JIT_T2_I4);
+JIT_T2_GLOBALS(i3, i4);
 
 #define T2_PARAMS	lua_State *L, CallInfo *ci, StkId base,  \
-	lua_Integer i0, lua_Integer i1, lua_Integer i2,  \
+	lua_Integer i0, lua_Integer i1, lua_Integer i2, JIT_T2_PARAMS34(i3, i4)  \
 	lua_Number f0, lua_Number f1, lua_Number f2, lua_Number f3,  \
 	lua_Number f4, lua_Number f5, lua_Number f6, lua_Number f7
-#define T2_ARGS	L, ci, base, i0, i1, i2, f0, f1, f2, f3, f4, f5, f6, f7
+#define T2_ARGS	L, ci, base, i0, i1, i2, JIT_T2_ARGS34(i3, i4)  \
+	f0, f1, f2, f3, f4, f5, f6, f7
 
 /* the code holes, seen with the tier-2 signature */
 extern JIT_PN uintptr_t t2h_CONT (T2_PARAMS) __asm__("_JIT_CONT");
@@ -263,7 +263,7 @@ T2_STENCIL(f##nm##_##d##_7) {  \
   n_ = (lua_Integer)v_;  /* truncation */  \
   /* on the wrong side; a branch, so that the usual case does not wait for  \
      the conversion back */  \
-  if (jit_unlikely((lua_Number)n_ off v_)) { __asm__("" : "+r"(n_)); n_ step; }  \
+  if (jit_unlikely(cast_num(n_) off v_)) { __asm__("" : "+r"(n_)); n_ step; }  \
   I(d) = n_; T2_NEXT(); }
 #define FROUND_D(x,d)	FROUND(floor, x, d, >, --) FROUND(ceil, x, d, <, ++)
 T2_ID(FROUND_D, x)
@@ -277,7 +277,7 @@ T2_STENCIL(ftoi_4_7) {
                      v_ < -(lua_Number)LUA_MININTEGER)) &&
       !JIT_MUTATED("t2.ftoi.range")) T2_GOTO(X0);
   n_ = (lua_Integer)v_;
-  if (jit_unlikely((lua_Number)n_ != v_) && !JIT_MUTATED("t2.ftoi.frac"))
+  if (jit_unlikely(cast_num(n_) != v_) && !JIT_MUTATED("t2.ftoi.frac"))
     T2_GOTO(X0);
   I(4) = n_; T2_NEXT();
 }

@@ -29,7 +29,7 @@
 ** helper table refers to them by assembler name.
 ** Core functions (luaV_*, luaD_*, luaH_*, ...) may be called directly.
 */
-#define LUAJ_HELPER	__attribute__((visibility("hidden"))) extern
+#define LUAJ_HELPER	JIT_HIDDEN extern
 #define LUAJ_COLD	__attribute__((cold))
 
 #if defined(LUAI_ASSERT)
@@ -41,8 +41,20 @@ LUAJ_HELPER l_noret luaJ_h_assertfail (int line) LUAJ_COLD;
 typedef JIT_PN uintptr_t (*JitCont) (
     lua_State *L, CallInfo *ci, StkId base);
 
+/* go on in compiled code at 'k' from helper 'f', which a stencil tail-called
+   with '...' as further arguments.  (clang wants to see the signature of
+   the caller; what is in those registers does not matter then) */
+#if defined(__clang__)
+#define JIT_CONTINUE(k,f,...)  \
+	__attribute__((musttail))  \
+	return ((__typeof__(&f))(void *)(k))(L, ci, base, __VA_ARGS__)
+#else
+#define JIT_CONTINUE(k,f,...)  \
+	__attribute__((musttail)) return (k)(L, ci, base)
+#endif
+
 /* other functions shared between JIT files (never static, see above) */
-#define LUAJ_FUNC	__attribute__((visibility("hidden"))) extern
+#define LUAJ_FUNC	JIT_HIDDEN extern
 
 
 /*

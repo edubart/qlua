@@ -42,9 +42,10 @@
 #include "ljit_stencils.h"
 
 /* trampoline into compiled code (backend) */
-uintptr_t luaJ_enter_asm (lua_State *L, CallInfo *ci, StkId base,
-                          const void *target)
-                          __attribute__((visibility("hidden")));
+#if !defined(luaJ_enter_asm)
+extern JIT_HIDDEN JIT_ENTERABI uintptr_t luaJ_enter_asm (lua_State *L,
+                        CallInfo *ci, StkId base, const void *target);
+#endif
 
 
 /* the stencils were compiled for this very layout (ljit_emit.h) */

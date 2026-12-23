@@ -13,20 +13,28 @@
 # all steps run at the same time, their jobs sharing one CPU each of GATE_CPUS
 # (default 16-31; pool.sh).  One line per step as it ends, logs in
 # .build/check/; exit status 1 if any step failed.
+# CC=clang in the environment: the same with clang.
 set -u
+export CC=${CC:-gcc}
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SRC=$(cd "$HERE/.." && pwd)
 FULL=0
 case "${1:-}" in
   "") ;;
   --full) FULL=1 ;;
-  *) sed -n 2,15p "$0"; exit 2 ;;
+  *) sed -n 2,16p "$0"; exit 2 ;;
 esac
 export GATE_CPUS=${GATE_CPUS:-16-31}
 . "$HERE/pool.sh"
 LOG=$HERE/.build/check; rm -rf "$LOG"; mkdir -p "$LOG"
 REL=$HERE/.build/release
 STOCK=$SRC/bench/.build/lua-stock
+if [ "$CC" != gcc ]; then  # (the order in which C evaluates arguments shows)
+  STOCK=$HERE/.build/stock-${CC##*/}/lua
+  [ -x "$STOCK" ] || { d=$(dirname "$STOCK"); mkdir -p "$d"
+    git -C "$SRC" archive "$(sed -n 's/^STOCK_COMMIT=//p' "$SRC/bench/build-engines.sh")" | tar -x -C "$d"
+    make -C "$d" -j "$NCPU" "CC=$CC" CWARNGCC= lua > "$LOG/stock-build.log" 2>&1; }
+fi
 T0=$(date +%s%N); STMO=$((FULL ? 3600 : 300))
 
 # step NAME CMD...: run CMD in the background under 'timeout $STMO' (a limit for
@@ -51,7 +59,7 @@ N=0
 
 rpalloc() {    # NAME SEEDS STRIDE CFLAGS...: build testes-jit/rpalloctest.c (srpmalloc
   local b=$HERE/.build/rpalloctest-$1 seeds=$2 st=$3 s p rc=0 pids=; shift 3  # on its own)
-  timeout 60 gcc -std=gnu99 -Wall -Wno-alloc-size-larger-than -g -I"$SRC" "$@" \
+  timeout 60 $CC -std=gnu99 -Wall -Wno-alloc-size-larger-than -g -I"$SRC" "$@" \
     -o "$b" "$HERE/rpalloctest.c" "$REL/liblua.a" -lm -ldl || return 1
   for s in $seeds; do  # 3 s per seed, in parallel
     pooljob taskset -c "$GATE_CPUS" timeout -k 5 60 "$b" "$s" 3 "$st" > "$b.$s.log" 2>&1 & pids="$pids $!"
@@ -64,7 +72,7 @@ rpalloc() {    # NAME SEEDS STRIDE CFLAGS...: build testes-jit/rpalloctest.c (sr
 asynchook() {  # hooks set asynchronously (asynchook.c): every mode prints what LUA_JIT=0 prints
   local o=$HERE/.build/asynchook m e rc=0
   rm -rf "$o"; mkdir -p "$o"
-  timeout 60 gcc -O1 -std=gnu99 -DLUA_USE_LINUX -I"$REL" "$HERE/asynchook.c" "$REL/liblua.a" \
+  timeout 60 $CC -O1 -std=gnu99 -DLUA_USE_LINUX -I"$REL" "$HERE/asynchook.c" "$REL/liblua.a" \
     -lm -ldl -o "$REL/asynchook" || return 1
   for m in off def thr0 exit; do
     case $m in off) e=LUA_JIT=0 ;; def) e=LUA_JIT=1 ;;
@@ -99,7 +107,7 @@ fuzz() {       # GEN SEEDS [MODES]: fuzz.sh against stock with the release binar
 corohost() {   # SEEDS: the programs of fuzzgen_coro.lua in a host (corohost.c), whose
                # C functions they call; the reference is LUA_JIT=0
   local d=$HERE/.build/check h=$HERE/.build/corohost
-  timeout 60 gcc -O1 -std=gnu99 -DLUA_USE_LINUX -I"$d" "$HERE/corohost.c" "$d/liblua.a" \
+  timeout 60 $CC -O1 -std=gnu99 -DLUA_USE_LINUX -I"$d" "$HERE/corohost.c" "$d/liblua.a" \
     -lm -ldl -Wl,-E -o "$h" &&
   "$HERE/fuzz.sh" --gen coro --seeds "$1" --lua "$h" --out "$HERE/.build/fuzz-corohost"
 }

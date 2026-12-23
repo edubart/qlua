@@ -18,16 +18,17 @@
 
 #include "ljit_stencil.h"
 
-register lua_Integer gi3 __asm__(JIT_T2_I3);
-register lua_Integer gi4 __asm__(JIT_T2_I4);
+JIT_T2_GLOBALS(gi3, gi4);
 
 #undef JIT_PARAMS
 #undef JIT_ARGS
 #define JIT_PARAMS	lua_State *L, CallInfo *ci, StkId base,  \
 	lua_Integer gi0, lua_Integer gi1, lua_Integer gi2,  \
+	JIT_T2_PARAMS34(gi3, gi4)  \
 	lua_Number gf0, lua_Number gf1, lua_Number gf2, lua_Number gf3,  \
 	lua_Number gf4, lua_Number gf5, lua_Number gf6, lua_Number gf7
-#define JIT_ARGS	L, ci, base, gi0, gi1, gi2, gf0, gf1, gf2, gf3, gf4, gf5, gf6, gf7
+#define JIT_ARGS	L, ci, base, gi0, gi1, gi2, JIT_T2_ARGS34(gi3, gi4)  \
+	gf0, gf1, gf2, gf3, gf4, gf5, gf6, gf7
 
 extern JIT_PN uintptr_t tmh_CONT (JIT_PARAMS) __asm__("_JIT_CONT");
 extern JIT_PN uintptr_t tmh_SKIP (JIT_PARAMS) __asm__("_JIT_SKIP");

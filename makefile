@@ -88,9 +88,10 @@ RANLIB= ranlib
 RM= rm -f
 
 # Copy-and-patch JIT (ljit*.c).  With JIT=1 (default) it is built when
-# the toolchain probe below passes (GCC on Linux, x86_64, arm64 or
-# riscv64); otherwise, and with 'make JIT=0', the build is the plain interpreter.  A single-file
-# build (onelua.c) with the JIT is not supported.
+# the toolchain probe below passes (Linux; GCC on x86_64, arm64 or riscv64,
+# clang on the first two); otherwise, and with 'make JIT=0', the build is
+# the plain interpreter.  A single-file build (onelua.c) with the JIT is
+# not supported.
 JIT= 1
 
 # The 'lua' executable allocates with srpmalloc (rpmalloc/, single-threaded
@@ -115,12 +116,14 @@ LTO= 1
 # SFLAGS: flags of the stencils
 JIT_PROBE_x86_64= __x86_64__ __attribute__((preserve_none))
 JIT_SFLAGS_x86_64= -mcmodel=small -fcf-protection=none -march=x86-64
+JIT_SFLAGS_clang_x86_64= $(JIT_SFLAGS_x86_64)
 JIT_PROBE_aarch64= __aarch64__ __attribute__((preserve_none))
 # (cse-follow-jumps forwards the three argument registers only to a part of
 # the uses, and the rest gets copies of them, which stay to the end; x18
 # belongs to some systems; the other erratum is in ljitgen_arm64.lua)
 JIT_SFLAGS_aarch64= -mcmodel=small -mbranch-protection=none -march=armv8-a \
 	-fno-cse-follow-jumps -ffixed-x18 -mfix-cortex-a53-835769
+JIT_SFLAGS_clang_aarch64= $(filter-out -fno-cse%,$(JIT_SFLAGS_aarch64))
 
 # (without explicit-relocs both halves of an address stay together; tier 2's
 # constants are up to three words behind a hole declared as a TValue)
@@ -129,20 +132,28 @@ JIT_SFLAGS_riscv64= -mcmodel=medany -march=rv64g -mabi=lp64d -mno-relax \
 	-mno-explicit-relocs -msmall-data-limit=0 -fno-cse-follow-jumps \
 	-Wno-array-bounds
 
-# toolchain probe: GCC (not clang) for Linux and a machine we know, 64-bit
+# toolchain probe: GCC or clang for a system and a machine we know, 64-bit
 # and little-endian, with musttail (ljit.h checks the rest: C, longjmp errors)
-JIT_PROBE_SRC= \#if defined(__clang__) || !defined(__GNUC__) || \
-	!defined($(word 1,$(JIT_PROBE))) || !defined(__linux__) || \
-	!defined(__LP64__) || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__\n\#error\n\#endif\n \
+JIT_PROBE_SRC= \#if !defined(__GNUC__) || \
+	!defined($(word 1,$(JIT_PROBE))) || \
+	!defined(__linux__) || \
+	__SIZEOF_POINTER__ != 8 || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__\n\#error\n\#endif\n \
 	$(word 2,$(JIT_PROBE)) int f_(int); \
 	$(word 2,$(JIT_PROBE)) int g_(int x) \
 	{ __attribute__((musttail)) return f_(x); }
+
+ifneq ($(findstring clang,$(shell $(CC) --version 2>/dev/null)),)
+CLANG= clang_
+CWARNGCC=
+endif
+
+JIT_CC= $(CLANG)
 
 ifeq ($(JIT),1)
 JIT_ARCH:= $(firstword $(subst -, ,$(shell $(CC) -dumpmachine 2>/dev/null)))
 JIT_PROBE= $(JIT_PROBE_$(JIT_ARCH))
 endif
-ifneq ($(JIT_PROBE),)
+ifneq ($(and $(JIT_PROBE),$(JIT_SFLAGS_$(JIT_CC)$(JIT_ARCH))),)
 JIT_OK:= $(shell printf '$(JIT_PROBE_SRC)' | $(CC) -x c -c \
 	-Werror=attributes -o /dev/null - >/dev/null 2>&1 && echo 1)
 endif
@@ -161,6 +172,11 @@ ifeq ($(LTO)/$(TESTS),1/)
 LTO_INLINE= --param=inline-unit-growth=80
 LTO_CFLAGS= -O3 -flto=auto -ffat-lto-objects $(LTO_INLINE)
 LTO_LDFLAGS= -flto=auto $(LTO_INLINE)
+ifneq ($(CLANG),)  # (only with lld, which can link such objects)
+LTO_LDFLAGS= $(if $(findstring /,$(shell $(CC) -print-prog-name=ld.lld)), \
+	-flto=thin -ffat-lto-objects -fuse-ld=lld)
+LTO_CFLAGS= -O3 $(filter -flto% -ffat%,$(LTO_LDFLAGS))
+endif
 # ljit.c declares the functions that stencils call as data under their
 # assembler names, which LTO rejects as conflicting declarations.
 ljit.o: override CFLAGS+= -fno-lto
@@ -172,16 +188,18 @@ endif
 # Stencils (ljit_s_*.c) never inherit user CFLAGS: they are compiled with
 # these fixed flags (always -O2, even in test builds) plus the -D/-U/-I
 # flags of the core, so they see the same structure layouts.
-STENCIL_CFLAGS= -std=gnu99 -O2 -fno-pic -fno-pie $(JIT_SFLAGS_$(JIT_ARCH)) \
-	-ffunction-sections -fno-ipa-icf -fno-lto \
+STENCIL_CFLAGS= -std=gnu99 -O2 -fno-pic -fno-pie \
+	$(JIT_SFLAGS_$(JIT_CC)$(JIT_ARCH)) -ffunction-sections -fno-lto \
 	-fno-asynchronous-unwind-tables -fno-unwind-tables \
 	-fno-stack-protector -fno-stack-clash-protection \
 	-fomit-frame-pointer -fno-jump-tables -ffp-contract=off \
 	-fno-semantic-interposition -fno-exceptions -fno-strict-aliasing \
 	-fno-tree-vectorize -fno-math-errno -falign-functions=1 \
-	-falign-jumps=1 -falign-labels=1 -falign-loops=1 -mtune=generic \
-	-fno-reorder-blocks-and-partition \
+	-falign-loops=1 -mtune=generic $(STENCIL_CFLAGS_$(if $(CLANG),clang,gcc)) \
 	-Wall -Wextra -Wno-unused-parameter -Werror=attributes
+STENCIL_CFLAGS_gcc= -fno-ipa-icf -falign-jumps=1 -falign-labels=1 \
+	-fno-reorder-blocks-and-partition
+STENCIL_CFLAGS_clang= -fno-slp-vectorize -fno-unroll-loops
 
 
 LIBS = -lm

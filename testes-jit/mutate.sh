@@ -63,7 +63,7 @@ t2.upv.store only the self-check sees it (cases tr_upval_join, tr_setupval_spill
 # how a program behaves; caught when decide.sh's pinned decisions change.
 DECIDE="t2.ver.entry t2.ver.cap t2.ver.first t2.ver.num t2.ver.any t2.ver.pay t2.room.link t2.room.head t2.peek.type t2.fb.nohoist t2.meet.type t2.edge.fact t2.work t2.cold.runs"
 T0=$(date +%s%N)
-STOCK=$SRC/bench/.build/lua-stock
+STOCK=${STOCK:-$SRC/bench/.build/lua-stock}
 [ -x "$STOCK" ] || { echo "mutate: no stock binary $STOCK (bench/build-engines.sh)"; exit 2; }
 # ------------------------------------------------------------ build
 "$HERE/gate.sh" --config mutate --mode thr0 --file math.lua > /dev/null 2>&1 ||
@@ -116,7 +116,7 @@ refs() {       # LASTSEED: every case, and seeds 1 to LASTSEED of every generato
 }
 CASES=$(ls "$HERE"/cases/[!_]*.lua)
 # asynchook.c against the mutate build, and its reference (interpreter)
-timeout 60 gcc -O1 -std=gnu99 -DLUA_USE_LINUX -I"$MB" "$HERE/asynchook.c" "$MB/liblua.a" \
+timeout 60 ${CC:-gcc} -O1 -std=gnu99 -DLUA_USE_LINUX -I"$MB" "$HERE/asynchook.c" "$MB/liblua.a" \
   -lm -ldl -o "$W/asynchook" ||
   { echo "mutate: building asynchook.c against the mutate build failed"; exit 2; }
 (env -i LUA_JIT=0 timeout -k 2 20 "$W/asynchook" "$HERE/asynchook.lua" > "$W/res/ah.ref" 2>&1

@@ -259,7 +259,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
     else  /* exit before pc+1 (X1): savedpc already points there */
       return (uintptr_t)ci | J_INTERP;
   }
-  { __attribute__((musttail)) return ((JitCont)cont)(L, ci, base); }
+  { JIT_CONTINUE((JitCont)cont, luaJ_h_tabslow, NULL); }
 }
 
 
@@ -272,7 +272,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
 uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci, StkId base,
                              Table *h, void *cont) {
   luaC_barrierback_(L, obj2gco(h));
-  { __attribute__((musttail)) return ((JitCont)cont)(L, ci, base); }
+  { JIT_CONTINUE((JitCont)cont, luaJ_h_tabbarrier, NULL, NULL); }
 }
 
 

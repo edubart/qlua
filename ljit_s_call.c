@@ -139,7 +139,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
     }  \
   }  \
   /* slow path tail-called (not called), so the stencil needs no frame */ \
-  JIT_MUSTTAIL return luaJ_h_callslow(L, ci, base, ra,  \
+  JIT_TAILHELPER(luaJ_h_callslow)(L, ci, base, ra,  \
                         (int)JIT_U32(NRES) - 1, JIT_ADDR(POST));
 
 JIT_STENCIL(CALL) {
@@ -206,7 +206,7 @@ JIT_STENCIL(CALL__post) {
   if (!(b0))  \
     L->top.p = ra + b;  \
   JIT_SAVEPC();  \
-  JIT_MUSTTAIL return luaJ_h_tailslow(L, ci, base, ra, b,  \
+  JIT_TAILHELPER(luaJ_h_tailslow)(L, ci, base, ra, b,  \
                        (int)JIT_U32(C) | ((int)JIT_U32(K) << 8));
 
 
@@ -238,7 +238,7 @@ JIT_STENCIL(TAILCALL__b0) {
   JIT_MUSTTAIL return luaJ_h_rethook(L, ci, base, NULL, -1)
 #define RET_WITHHOOK(n)  \
   { JIT_SAVEPC();  \
-    JIT_MUSTTAIL return luaJ_h_rethook(L, ci, base, JIT_RA, (n)); }
+    JIT_TAILHELPER(luaJ_h_rethook)(L, ci, base, JIT_RA, (n)); }
 
 
 /*

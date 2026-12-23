@@ -67,13 +67,13 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmslow (lua_State *L, CallInfo *ci,
 /* leave for the generic path (the fast attempts had no side effects) */
 #define T_SLOW()  \
   { JIT_SAVESTATE();  \
-    JIT_MUSTTAIL return luaJ_h_tabslow(L, ci, base, JIT_ADDR(CONT)); }
+    JIT_TAILHELPER(luaJ_h_tabslow)(L, ci, base, JIT_ADDR(CONT)); }
 
 /* 'luaC_barrierback(L, h, v)' (value parts already loaded), then CONT */
 #define T_BARRIERNEXT(h,vt,vv)  \
   { if (((vt) & BIT_ISCOLLECTABLE) && isblack(h) && iswhite((vv).gc) &&  \
         !JIT_MUTATED("t1.table.barrier"))  \
-      JIT_MUSTTAIL return luaJ_h_tabbarrier(L, ci, base, (h),  \
+      JIT_TAILHELPER(luaJ_h_tabbarrier)(L, ci, base, (h),  \
                                             JIT_ADDR(CONT));  \
     JIT_NEXT(); }
 #endif

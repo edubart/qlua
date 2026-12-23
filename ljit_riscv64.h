@@ -214,6 +214,7 @@ extern int __riscv_flush_icache (void *, void *, unsigned long);
 ** Trampoline: a0 = L, a1 = ci, a2 = base, as in stencils, a3 = target.
 ** Stencils preserve what C functions do, but for I3 and I4.
 */
+#define JIT_ENTERABI	/* empty */
 __asm__(
   ".text\n\t"
   ".p2align 4\n\t"

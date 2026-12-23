@@ -48,7 +48,9 @@
 **   luaJ_enter_asm(L, ci, base, target): normal-ABI trampoline into
 **     compiled code; saves the callee-saved registers, puts L/ci/base in
 **     the stencil registers and calls 'target'; returns the tagged
-**     CallInfo* the code returned
+**     CallInfo* the code returned.  (clang calls compiled code itself, in
+**     whatever registers its version has for preserve_none, and saves what
+**     its caller needs: a macro.  GCC would have to know of I3 and I4)
 */
 
 #ifndef ljit_x86_64_h
@@ -58,26 +60,53 @@
 #include <string.h>
 
 /* L = r12, ci = r13, base = r14 */
+#if defined(_WIN64)
+/* the registers of the other systems; the C functions that stencils call have
+   the convention of Windows, which preserves rbx and rbp too */
+#define JIT_PN		__attribute__((preserve_none, sysv_abi))
+#else
 #define JIT_PN		__attribute__((preserve_none))
+#endif
 #define JIT_ARCH_JUMPSIZE	5	/* jmp rel32 */
 #define JIT_ARCH_PAD	0xcc	/* int3 */
 
-/* the 2-operand form takes 'a' in the destination register */
+/* the 2-operand form takes 'a' in the destination register; (clang always
+   chooses the memory of "xm") */
+#if defined(__clang__)
+#define JIT_XM		"x"
+#else
+#define JIT_XM		"xm"
+#endif
 #if defined(__SSE2_MATH__)
 #if defined(__AVX__)
 #define luaJ_numop2_(ins,r,a,b)  \
-  __asm__("v" #ins "sd %2, %1, %0" : "=x" (r) : "x" (a), "xm" (b))
+  __asm__("v" #ins "sd %2, %1, %0" : "=x" (r) : "x" (a), JIT_XM (b))
 #else
 #define luaJ_numop2_(ins,r,a,b)  \
-  __asm__(#ins "sd %2, %0" : "=x" (r) : "0" (a), "xm" (b))
+  __asm__(#ins "sd %2, %0" : "=x" (r) : "0" (a), JIT_XM (b))
 #endif
 #endif
 
 
 #if defined(ljit_stencil_h)	/* { stencils */
 
-/* u32: value in [0, 2^31); GCC folds it into imm32/disp32 */
+/* u32: value in [0, 2^31); GCC folds it into imm32/disp32.  JIT_PLUS: loads
+   and stores use base+disp32 directly */
+#if !defined(_WIN64)
 #define JIT_U32(h)	((uintptr_t)_JIT_##h)
+#define JIT_PLUS(p,h)	((char *)(p) + JIT_U32(h))
+#else	/* (there it takes every address PC-relatively) */
+static inline __attribute__((always_inline, const))
+uintptr_t jit_u32 (const void *s) {
+  uintptr_t v; __asm__("movl $%c1, %k0" : "=r"(v) : "i"(s)); return v;
+}
+static inline __attribute__((always_inline, const))
+char *jit_plus (const void *p, const void *s) {
+  char *r; __asm__("leaq %c1(%2), %0" : "=r"(r) : "i"(s), "r"(p)); return r;
+}
+#define JIT_U32(h)	jit_u32(_JIT_##h)
+#define JIT_PLUS(p,h)	jit_plus(p, _JIT_##h)
+#endif
 /* s32: any int32; 'movq $imm32' is sign-extending (R_X86_64_32S only) */
 #define JIT_S32(h)	({ int64_t v_;  \
 	__asm__("movq $%c1, %0" : "=r"(v_) : "i"(_JIT_##h)); v_; })
@@ -95,10 +124,12 @@
 #define JIT_DADDR(h)	({ __typeof__(&_JIT_##h) v_;  \
 	__asm__("leaq %c1(%%rip), %0" : "=r"(v_) : "i"(&_JIT_##h)); v_; })
 #define JIT_DATA(h)	(_JIT_##h)	/* (GCC accesses it directly) */
+#if defined(__ELF__)
 #define JIT_DATAATTR	weak, visibility("hidden")
+#else
+#define JIT_DATAATTR	/* empty */
+#endif
 
-/* loads and stores use base+disp32 directly */
-#define JIT_PLUS(p,h)	((char *)(p) + JIT_U32(h))
 /* by an opaque 'lea' */
 #define JIT_PLUSOPAQUE(p,h)	({ char *p_;  \
 	__asm__("leaq %c1(%2), %0" : "=r"(p_) : "i"(_JIT_##h), "r"(p));  \
@@ -106,11 +137,21 @@
 
 /* is the field 'm' in memory not zero?  (one fused compare and branch; GCC
    loads it into a register first) */
+#if defined(__clang__)
+#define JIT_ISNZ(m)	((m) != 0)
+/* an integer as a double: without the 'xorps', which clang leaves out, it
+   waits for the last value of the register (in the next stencil's loop) */
+#define JIT_I2D(i)	({ double d_ = 0;  \
+	__asm__("cvtsi2sdq %1, %0" : "+x"(d_) : "r"((int64_t)(i))); d_; })
+#else
 #define JIT_ISNZ(m)	({ int f_;  \
 	__asm__("cmp%z1 $0, %1" : "=@ccne"(f_) : "m"(m)); f_; })
+#endif
 /* tier 2: I0-I2 in r15, rdi, rsi, F0-F7 in xmm0-xmm7 */
+#if !defined(__clang__)	/* (clang: arguments, in rdx and rcx) */
 #define JIT_T2_I3	"rbx"
 #define JIT_T2_I4	"rbp"
+#endif
 #define JIT_V64(h)	JIT_U64(h)
 /* 'if (c-- != 0) goto l' for an integer register */
 #define JIT_DECJNZ(c,l)  \
@@ -191,12 +232,22 @@ static void jit_arch_veneer (unsigned char *at, const void *target) {
 ** Compiled code never returns here except through 'ret' (stackless
 ** calls), and errors leave it through longjmp, which restores everything.
 */
+#if defined(__clang__)
+#define luaJ_enter_asm(L,ci,b,to)	((JitCont)(to))(L, ci, b)
+#else
+#if defined(_WIN64)
+#define JIT_ENTERABI	__attribute__((sysv_abi))
+#else
+#define JIT_ENTERABI	/* empty */
+#endif
 __asm__(
   ".text\n\t"
   ".p2align 4\n\t"
   ".globl luaJ_enter_asm\n\t"
+#if defined(__ELF__)
   ".hidden luaJ_enter_asm\n\t"
   ".type luaJ_enter_asm, @function\n"
+#endif
   "luaJ_enter_asm:\n\t"
   "pushq %rbp\n\t"
   "pushq %rbx\n\t"
@@ -217,9 +268,12 @@ __asm__(
   "popq %rbx\n\t"
   "popq %rbp\n\t"
   "retq\n\t"
+#if defined(__ELF__)
   ".size luaJ_enter_asm, .-luaJ_enter_asm\n\t"
+#endif
   ".text\n"
 );
+#endif
 
 #endif				/* } */
 
