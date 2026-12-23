@@ -20,7 +20,7 @@ The goal, 1.0x LuaJIT, is not reached. LuaJIT's own times vary by a few percent 
 - Level with LuaJIT or ahead: binarytrees, closures, heapsort, json, csv, minivm, queens, rbtree, wordfreq, exprparser, gamelogic, inventory, observer, pathfinding.
 - Numeric code runs about 2.2 times LuaJIT's instructions: array access (size, tag, index, load) is 23% of ours, code outside regions 28%.
 - Object and text programs spend about half of their cycles in C: strings, tables, allocation, garbage collection.
-- Furthest behind: matrixlib at 0.04 (its `__index` is a function, see "Next"), raytrace (temporary objects through metamethods), fib, bounce, towers (calls).
+- Furthest behind: raytrace (temporary objects through metamethods), fib, bounce, towers (calls).
 
 ## Goal and rules
 
@@ -38,6 +38,8 @@ The goal, 1.0x LuaJIT, is not reached. LuaJIT's own times vary by a few percent 
   - Numbers and table pointers are in registers, chosen for the whole region.
   - An opcode without a register form runs its tier-1 stencil and comes back.
   - Small Lua functions are inlined.
+  - Metamethods that are Lua functions (`__index`, arithmetic, `#`) run without a C frame, and small `__index` functions are inlined; comparisons, `..` and `__newindex` go through C. The method found on an object is known at the next call.
+  - Code that never ran (a global whose cache is empty) leaves the region.
   - What is known about a table (layout, field types, floats in an array) or a function is checked once per path.
   - A check that keeps failing compiles another version of the region with the type seen, and goes on there. Only the place that failed gets less typed. Nothing is recompiled or thrown away.
 - **Generator** (`ljitgen.lua`): turns GCC's object files into tables at build time and lays each stencil out again, hot path first.
@@ -51,7 +53,7 @@ The goal, 1.0x LuaJIT, is not reached. LuaJIT's own times vary by a few percent 
 Rules for changes in tier 2:
 
 - Every way into region code passes `tr_room`, which looks whether the inlined functions still exist (`emitentry`).
-- A builtin compiled inside a region must not write a table, and a stencil that resizes an array without leaving the region must call `nofacts`. The self-check does not notice a violation.
+- A builtin compiled inside a region must not write a table or run a collection, a store of a number must only replace a number, and a stencil that resizes an array without leaving the region must call `nofacts`. The self-check does not notice a violation.
 - Whatever chooses the next pc of an instruction must decide the same in the passes MARK and EMIT. Facts may be lost between them: see `lowself`.
 - Compare a removal on the small loops too (`bench/loops.sh`): the large programs do not show what ordinary loops lose.
 
@@ -97,8 +99,8 @@ Bugs of stock Lua 5.5 are the same here: they are reported upstream, not fixed i
 `testes-jit/check.sh` (about 3 minutes) and `check.sh --full` (10 to 15). The full check has:
 
 - the upstream suite with everything compiled, with an exit after every instruction and with the JIT off, also with assertions, sanitizers and a stack that moves at every chance;
-- 266 cases compared with stock Lua, and about 30,000 generated programs from eleven generators;
-- mutation testing: each of the 286 guards and decisions is removed once, and a test must notice (two are known not to matter);
+- 295 cases compared with stock Lua, and about 50,000 generated programs from sixteen generators;
+- mutation testing: each of the 307 guards and decisions is removed once, and a test must notice (four are known: they cannot matter on amd64, or only the self-check sees them);
 - a self-check of the region compiler against a second model of registers and slots;
 - a verifier of the machine code against what GCC produced.
 
@@ -145,15 +147,12 @@ Studied on 2026-12-22 for matrixlib, spectralnorm, raytrace, nbody, matmul, towe
 
 | # | idea | gain | lines | risk |
 |---:|:---|:---|---:|:---|
-| 4 | metamethods called without C, from tier 1, no inlining | raytrace -12%; helps `__call` and `__index` functions too | 100-150 (guess) | high: yields, tracebacks, C stack limit |
 | 5 | array pointer of a loop's items at hand | matmul -6%, spectralnorm -3%; unseen 0 | 25 | medium: the prototype crashed when a table is copied to another variable |
 | 6 | check and load of a field in one stencil | nbody -4%, bounce -4%; unseen 0 | 35, 110 stencils | low |
-| 7 | a method found on an object is a fact | matrix code with accessors -25 to -39%; unseen 0 | 110 | low |
-| 8 | code that never ran leaves the region | towers -19%, minivm -5%; unseen 0, one program +12% | 60 | medium |
 
 - **Done** (2026-12-22, ideas 1 to 3 of the study): compares of a float with an integer, arithmetic with constants, `math.min`, `max` and `ceil`, and bit operations with a float operand, all in registers. Cycles: all 64 programs -1.4%, sealed -1.2%, validation -1.1%, fresh -1.5%; lcs -15%, montecarlo -13%, mandelbrot -12%, base64 -6%, imagefilter -6%; the 58 small loops -14%.
-- **matrixlib** (1005 Mcycles, LuaJIT 44): its matrices have a function as `__index`, so each `m:get(i, j)` calls that function through C to find `get`. With a table as `__index` the same program takes 286, with idea 7 as well 138. So the function has to be inlined in regions, not only called without C: idea 4 in a larger form, with idea 8 for its branch that never runs, then idea 7. To be prototyped together.
-- Later, if 4 is in and programs besides raytrace would gain: tables that do not escape are never created. The owner allows `collectgarbage("count")` and the time of collections to differ for it. raytrace about -30% more, 450-600 lines, the highest risk of all.
+- **Done** (2026-12-22, ideas 4, 7 and 8 together, 664 lines): metamethods without C, `__index` functions inlined, methods as facts, exits at code that never ran. Cycles: matrixlib -85% (0.04 to 0.28 of LuaJIT), towers -18%, raytrace -5%, minivm -5%, sealed cloth -8%; validation -1.5%, sealed and fresh 0. Knowing the method after the first call is worth a factor of 2 on matrixlib and a third on loops with several calls on one object. Three independent reviews: the first two found a wrong result each, both from looking up the source of a copy before other slots were killed; `copyslot` is now the only place that makes copies.
+- Later, if programs besides raytrace would gain: tables that do not escape are never created. The owner allows `collectgarbage("count")` and the time of collections to differ for it. raytrace about -30% more, 450-600 lines, the highest risk of all.
 - Not worth it: arguments in registers between functions (fib only), lighter call frames (1%), values of loads as facts (0 on programs, 250-400 lines), checking a receiver's class once per path (a sound form keeps a third).
 
 Open decision: whether the allocator stays single-threaded by default, gets a lock, or becomes optional.
