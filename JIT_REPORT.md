@@ -147,16 +147,24 @@ Small mechanisms that matter to one program each, kept for now: second cache way
 
 ## Next
 
-Studied on 2026-12-23 on the 8 formerly unseen programs and our 17 numeric ones (branch `study/unseen`, rough prototypes). All six prototypes together: the 8 from 0.62x to 0.75x LuaJIT, the 17 from 0.80x to 0.84x, other programs 0. What is left of them:
+**Causes counted over 40 numeric programs** (2026-12-23; four authors who do not know the JIT, ten programs each; branch `study/causes`, tool `bench/causes.sh`). JIT against LuaJIT by wall time: all 0.72, science and engineering 0.46, games/graphics/audio 0.93, statistics/finance/data 0.73, integers and algorithms 0.86. Our own numeric programs are written differently from theirs: `math.f(...)` through the global is in 33 of the 40 and in 6 of our 17, `ipairs` in 31 and 3, index 0 in 18 and 3.
 
-Ideas 1 to 3 are in (2026-12-23, 151 lines and 48 in the self-check, two independent reviews). Cycles: grove -51%, dune -18%, lu -18%, amber -17%, ember -9%, matmul -8%, cedar -7%. Idea 4 was finished too (sor -33%, 130 lines) and left out: a value is carried in 3 loops of sor and in none of the other 31 programs (branch `land/numeric2`).
+| prototype (cycles, geomean) | the 40 | our 17 numeric | other 15 | lines | risk |
+|:---|---:|---:|---:|---:|:---|
+| `ipairs` loops in regions, with a first iteration of their own | -3.7% | -2.2% | -0.4% | 235 | medium |
+| the function `math.f` known once per path | -2.5% | -0.1% | -0.1% | 106 | low to medium |
+| items in the hash part (index 0, negative); a failed check learns at once | -1.4% | -1.4% | +0.3% | 80 | low |
+| a faster region compiler | -0.6% | -0.2% | -0.2% | 61 | low |
+| `==` of objects without `__eq`; type of an inlined function's upvalue; open calls `f(x, g(y))` inlined (option_tree -65%, else few) | -3.2% | 0 | -0.6% | 42 | low to medium |
+| `math.max(x, 0)` of a float and an integer; inlined functions that set upvalues or give several results | -1.1% | +0.1% | 0 | 117 | medium |
+| all together | -11.3% | -3.5% | -1.9% | about 640 | |
 
-With all four, the 8 programs that nobody has read changed by -0.4%. These gaps are real but not common, and eight programs are too few to choose by. So first: a count of causes over about 40 numeric programs, weighted by time.
+They are prototypes: right on all programs and the Lua tests, but without self-check, mutation points, cases and ports. Not built: rows of 2-D arrays kept over an inner loop (bound 2%, 250-400 lines, high risk), floats that are sometimes integers (bound 2%, 250 lines, high risk). Estimated limit of this design on the 40: about 0.86 of LuaJIT; what remains is mostly loop unrolling and forwarding of loads, which need traces.
+
+Before that, ideas 1 to 4 of a study of 8 programs: 1 to 3 (float `%`, calls of builtins, array pointers; 151 lines) are in: grove -51%, dune -18%, lu -18%, amber -17%, ember -9%, matmul -8%, cedar -7%, but -0.4% on 8 programs that nobody has read, which is why causes were counted. Idea 4 (a stored float carried to the next turn, sor -33%, 130 lines, branch `land/numeric2`) helps sor only and was left out. Still open from there:
 
 | # | idea | gain in cycles | lines | risk |
 |---:|:---|:---|---:|:---|
-| 5 | `ipairs` loops in regions | neuralnet -17%, montecarlo -8%, unseen 0 | 200 | medium |
-| 6 | inline functions that set upvalues or give several results | amber -9% | 65 | the prototype has a wrong result |
 | 7 | tables that do not escape are never created; the owner allows `collectgarbage("count")` and the time of collections to differ | raytrace about -30%, heron at most -27% | 450-600 | highest |
 
 Further: values that are sometimes integer, sometimes float (cedar at most -22%), range checks for strided loops (fft at most -15%), closures of generic `for` inlined (array3d at most -20%).
