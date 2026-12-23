@@ -407,6 +407,7 @@ do
       local name, v = debug.getlocal(lv + 1, k)
       if not name then return table.concat(out, " ", 1, #out - skip), i end
       if name == "i" then i = v end
+      if name == "(temporary)" then v = "?" end  -- (not promised: JIT_REPORT.md)
       out[k] = name .. "=" .. (math.type(v) or "") .. tostring(v)
       k = k + 1
     end

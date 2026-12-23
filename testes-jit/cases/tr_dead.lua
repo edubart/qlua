@@ -13,7 +13,7 @@ local function slots (level)      -- the named variables of a function
   for i = 1, 100 do
     local n, v = debug.getlocal(level + 1, i)
     if n == nil then break end
-    if type(v) == "table" then v = "table" end
+    if type(v) == "table" or type(v) == "function" then v = type(v) end
     if n ~= "(temporary)" then t[#t + 1] = n .. "=" .. tostring(v) end
   end
   names[#names + 1] = table.concat(t, " ")
@@ -37,6 +37,26 @@ local function unread (n, t, c)
 end
 show(unread(60, {1, 2, 3, 4}, true)); flush()
 show(unread(60, {1, 2.5, 3, 4}, false)); flush()
+
+-- parameters that change and variables that a closure captures, also in a function
+-- that is inlined
+local function part (x, y, t) x = x * 2; y = y - x; return t[y] + x end
+local function shown (n, k, t)
+  local kept, s = 0, 0
+  local function get () return kept end
+  for i = 1, n do
+    k = k + i; kept = k * 2
+    s = s + k * kept + part(i, k, t)
+    if i % 20 == 0 then s = s + spy[i] + get() end
+    kept = s; k = kept % 7
+  end
+  return s, k, get()
+end
+local any = setmetatable({}, {__index = function (_, y)
+  if y % 5 == 0 then slots(2); slots(3) end
+  return 1
+end})
+for _ = 1, 2 do show(shown(60, 1, any)); flush() end
 
 -- variables of a function that raises an error, seen by the handler
 local function raise (n, bad)
