@@ -515,8 +515,15 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
         if (m == MO_FLOOR || m == MO_CEIL) { *ty = TY_INT; return NULL; }
         if (m == MO_SQRT || m >= MO_EXP) { *ty = TY_FLT; return NULL; }
         if (m != MO_NONE) {  /* (as its first operand) */
+          int t2;
           v = specval(R, q, a, depth + 1, ty);
           if (*ty == TY_UNK) *ty = tagtype(v);
+          if ((m == MO_MIN || m == MO_MAX) && GETARG_B(R->code[q]) == 3) {
+            v = specval(R, q, a + 1, depth + 1, &t2);
+            if (t2 == TY_UNK) t2 = tagtype(v);
+            if (*ty != TY_UNK && t2 != TY_UNK && t2 != *ty)
+              *ty = (t2 == TY_ANY || *ty == TY_ANY) ? TY_ANY : TY_NUM;
+          }
           return NULL;
         }
       }
@@ -718,7 +725,7 @@ static int desttype (TR *R, int pc, int a) {
 enum { P_BRIDGE, P_TM, P_ARITH, P_UNM, P_CMP, P_MOVE, P_LOADN, P_GET, P_SET,
        P_GETFIELD, P_SETFIELD, P_GETUPV, P_SETUPV, P_FORLOOP, P_MATH,
        P_JMP, P_INLINE, P_RETJ, P_NIL, P_COLD, P_ASSERT, P_GETGLOB,
-       P_IPAIRS, P_LIBFN, P_IPCALL, P_CLOSE, P_SETUPC };
+       P_IPAIRS, P_LIBFN, P_MIXMM, P_IPCALL, P_CLOSE, P_SETUPC };
 
 static int stidx (const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static int stidx (const char *fmt, ...) {
@@ -953,6 +960,9 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
       if (m == MO_ASSERT && !R->open[pc]) return P_ASSERT;
       if (m == MO_NONE || m == MO_ASSERT) return no;
       xt = type(R, pc, GETARG_A(i) + 1);
+      if ((m == MO_MIN || m == MO_MAX) && GETARG_B(i) == 3 && xt != TY_ANY &&
+          (yt = type(R, pc, GETARG_A(i) + 2)) != TY_ANY && (xt != yt || xt == TY_NUM))
+        return P_MIXMM;
       for (yt = 2; yt < GETARG_B(i); yt++)  /* all of one type */
         if (type(R, pc, GETARG_A(i) + yt) != xt) return no;
       return (xt == TY_INT || xt == TY_FLT) ? P_MATH : no;
@@ -1002,9 +1012,10 @@ static void closeopen (TR *R, int pc) {
       findfb(R, pc, CT(R, pc)->off, 3) != NULL) return;
   SET_OPCODE(*i, OP_CALL); SETARG_C(*i, 2);
   m = builtin(R, pc, 0);  /* (it may go by the name alone) */
-  v = specval(R, pc, GETARG_A(old), 0, &ty);
-  if (m == MO_NONE || m == MO_ASSERT || kind(R, pc, guessn) != P_MATH ||
-      (v != NULL && !(ttislcf(v) && fvalue(v) == R->fns[m]))) { *i = old; return; }
+  if (m == MO_NONE || m == MO_ASSERT ||
+      ((ty = kind(R, pc, guessn)) != P_MATH && ty != P_MIXMM) ||
+      ((v = specval(R, pc, GETARG_A(old), 0, &ty)) != NULL &&
+       !(ttislcf(v) && fvalue(v) == R->fns[m]))) { *i = old; return; }
   R->open[pc] = 1;
   op = GET_OPCODE(*q);
   if (op == OP_CALL || op == OP_TAILCALL)
@@ -3467,6 +3478,24 @@ static int lowclose (TR *R, int pc) {
   return fall(R, pc + 1);
 }
 
+/* math.min or math.max of an integer and a float: in the slots */
+static int lowmixmm (TR *R, int pc) {
+  int a = GETARG_A(R->code[pc]), m = builtin(R, pc, 0), s, it;
+  Ref w;
+  for (s = a; s <= a + 3 && s < R->nr; s++)
+    if (!flush1(R, s) || !killcopies(R, s)) return 0;
+  w = newslow(R, pc, 0);
+  if (!chkcfn(R, a, R->fns[m], w) || !builtinroom(R, pc, w)) return 0;
+  if (R->mode == M_EMIT) {
+    it = slotitem(R, m == MO_MIN ? JIT_ST_tr_mixmin : JIT_ST_tr_mixmax, a);
+    if (!exititem(R, it, w)) return 0;
+    if (R->open[pc] && slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
+  }
+  R->cur[a] = 0;
+  if (a + 3 < R->nr) R->cur[a + 3] = 0;
+  return fall(R, pc + 1);
+}
+
 /* what was left out at 'pc' (or its bridge) is to run: in tier 1 */
 static int leave (TR *R, int pc) {
   Ref x = newexit(R, EX_GUARD, pc, pc, CT(R, pc)->off, 3);
@@ -3588,6 +3617,7 @@ static int lower (TR *R, int n) {
     case P_SETUPC: return lowsetupc(R, pc);
     case P_GETGLOB: return lowgetglob(R, pc);
     case P_LIBFN: return lowlibfn(R, pc);
+    case P_MIXMM: return lowmixmm(R, pc);
     default: return op == OP_SELF ? lowself(R, pc) : memop(R, pc);
   }
 }

@@ -585,6 +585,27 @@ T2_STENCIL(tr_setup_c) {
   if (iscollectable(ra) && isblack(uv) && iswhite(gcvalue(ra))) T2_GOTO(X0);
   setobj(L, v, ra);
   T2_NEXT(); }
+/* math.min and math.max of two numbers, one an integer and one a float, in the
+   slots after RA: the result to RA, and to the slot after them, as the C
+   function pushes it */
+#define MIXMM(name,mm)  \
+T2_STENCIL(name) {  \
+  TValue *a = JIT_vRA;  \
+  const TValue *x = s2v(JIT_RA + 1), *y = s2v(JIT_RA + 2), *r;  \
+  lua_Number nx, ny;  \
+  if (jit_likely(ttisfloat(x))) nx = fltvalue(x);  \
+  else if (ttisinteger(x) && T2_FITSF(ivalue(x))) nx = cast_num(ivalue(x));  \
+  else T2_GOTO(X0);  \
+  if (jit_likely(ttisfloat(y))) ny = fltvalue(y);  \
+  else if (ttisinteger(y) && T2_FITSF(ivalue(y))) ny = cast_num(ivalue(y));  \
+  else T2_GOTO(X0);  \
+  r = (mm) ? y : x;  \
+  { Value v = r->value_; lu_byte tt = rawtt(r);  \
+    a[0].value_ = v; settt_(a, tt);  \
+    s2v(JIT_RA + 3)->value_ = v; settt_(s2v(JIT_RA + 3), tt); }  \
+  T2_NEXT(); }
+MIXMM(tr_mixmin, ny < nx)
+MIXMM(tr_mixmax, nx < ny)
 /* the top after an open call: the slot after its only result */
 T2_STENCIL(tr_settop) { L->top.p = JIT_RA; T2_NEXT(); }
 /* R[A] := the C function PC0 */
