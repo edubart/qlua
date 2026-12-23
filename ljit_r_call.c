@@ -108,7 +108,7 @@ uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
     if (nci != NULL) {  /* Lua function */
       k = (JitCont)ci_func(nci)->p->jit_entry;
       if (k == NULL) return (uintptr_t)nci | J_CALL;
-      { __attribute__((musttail)) return k(L, nci, nci->func.p + 1); }
+      { JIT_CONTINUE(k, luaJ_h_callslow, nci, nci->func.p + 1, NULL, 0, NULL); }
     }
   }
   /* C function: done */

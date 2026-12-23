@@ -292,7 +292,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmslow (lua_State *L, CallInfo *ci,
                                             StkId base, void *cont);
 #define AR_MM()  \
   { JIT_SAVESTATE();  \
-    JIT_MUSTTAIL return luaJ_h_mmslow(L, ci, base, JIT_ADDR(CONT)); }
+    JIT_TAILHELPER(luaJ_h_mmslow)(L, ci, base, JIT_ADDR(CONT)); }
 
 JIT_STENCIL(MMBIN) { AR_MM() }
 JIT_STENCIL(MMBINI) { AR_MM() }

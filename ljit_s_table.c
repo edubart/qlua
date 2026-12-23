@@ -636,7 +636,7 @@ JIT_STENCIL(LEN) {
   JIT_GOTO(X0);
 #else
   JIT_SAVESTATE();
-  JIT_MUSTTAIL return luaJ_h_mmslow(L, ci, base, JIT_ADDR(CONT));
+  JIT_TAILHELPER(luaJ_h_mmslow)(L, ci, base, JIT_ADDR(CONT));
 #endif
 }
 

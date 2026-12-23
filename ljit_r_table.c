@@ -247,7 +247,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
   }
   if (nci != NULL) {
     JitCont entry = (JitCont)ci_func(nci)->p->jit_entry;
-    __attribute__((musttail)) return entry(L, nci, nci->func.p + 1);
+    JIT_CONTINUE(entry, luaJ_h_tabslow, nci, nci->func.p + 1, NULL);
   }
   base = ci->func.p + 1;  /* 'Protect' */
   /* only after luaV_finishget/finishset, as lvm.c: a hit of the fast
