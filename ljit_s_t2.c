@@ -28,7 +28,8 @@
 **     RA); c: lt le eq (TARGET when true), nlt nle neq (when false)
 **   t2_fcmpi_<c>_7_<i|m>  F7 with an integer, X0 as t2_fcvtx
 **   t2_ld<t>_<d>  guard the tag of slot RA and load (X0 fails); t2_lm<t>_<d>
-**     load unchecked; t2_st<t>_<d> store; t2_chk<t> only guard.  <t>: f, i,
+**     load unchecked; t2_st<t>_<d> store; t2_sm<t>_<d>, only the
+**     value, the tag being there; t2_chk<t> only guard.  <t>: f, i,
 **     or t: a table, its pointer in an integer register (type TAB of
 **     ljit_r_tr.c), while the slot may be out of date
 **   tm_* (ljit_s_tm.c): tier 1's stencils and table accesses, registers kept
@@ -395,6 +396,7 @@ T2_STENCIL(ld##t##_##d) {  \
     T2_GOTO(X0);  \
   R(d) = v_->value_.fld; T2_NEXT(); }  \
 T2_STENCIL(lm##t##_##d) { R(d) = JIT_vRA->value_.fld; T2_NEXT(); }  \
+T2_STENCIL(sm##t##_##d) { JIT_vRA->value_.fld = R(d); T2_NEXT(); }  \
 T2_STENCIL(st##t##_##d) {  \
   TValue *v_ = JIT_vRA;  \
   v_->value_.fld = R(d); settt_(v_, tag); T2_NEXT(); }

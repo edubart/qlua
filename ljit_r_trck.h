@@ -595,8 +595,10 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(vtype(S, S->mem[ra]) == l, "type not known", ra);
     REG(l, p) = S->mem[ra];
   }
-  else if (IS("t2_st"))
+  else if (IS("t2_st") || IS("t2_sm")) {
+    ck(nm[4] == 't' || vtype(S, S->mem[ra]) == ckty(nm[5]), "tag not there", ra);
     S->mem[ra] = ckopnd(K, S, t, ckty(nm[5]), p);
+  }
   else if (IS("tm_getup")) {
     l = ckty(nm[8]); S->out[up] = 1;
     REG(l, p) = know(K, S, S->mem[up], l, 0);

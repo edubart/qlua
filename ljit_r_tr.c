@@ -269,6 +269,7 @@ typedef struct TR {
   signed char *creg;              /* [ns] register of cur (EMIT) */
   Facts *facts;                   /* [ns] now */
   Layout layout[MAXFACTS]; int nlayout;
+  int tagok;                      /* ('def') the slot has the type's tag */
   Facts selff;                    /* of the function that this SELF gives */
   size_t ncells;                  /* size of the next three: 2 * nodes * ns */
   int *web;                       /* union-find */
@@ -1654,8 +1655,10 @@ static int ldslot (TR *R, int ty, int d, int slot) {
 
 /* define slot 'a' with type 'ty'; '*d' the register to compute it in */
 static int def (TR *R, int a, int ty, int *d) {
-  int r;
+  int r, c = R->cur[a];
   if (!killcopies(R, a)) return 0;
+  /* (what its slot has now; not dirty: its state tells) */
+  R->tagok = TYPE(c) == ty && !(c & (ST_DIRTY | ST_COPY));
   r = setreg(R, a, ty, 1);
   if (R->mode == M_MARK) R->wwt[webfind(R, WOUT(R, R->n, a))] += R->w;
   if (R->mode != M_EMIT) { *d = 0; return 1; }
@@ -1665,7 +1668,8 @@ static int def (TR *R, int a, int ty, int *d) {
 
 static int stdef (TR *R, int a, int ty, int d) {
   if (R->mode != M_EMIT) return 1;
-  return (R->cur[a] & ST_REG) || storeslot(R, ty, d, a);
+  if (R->cur[a] & ST_REG) return 1;
+  return slotitem(R, stidx("t2_s%c%c_%d", "tm"[R->tagok], TYC(ty), d), a) >= 0;
 }
 
 static int iopnd (TR *R, const Opnd *o) {
