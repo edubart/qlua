@@ -25,7 +25,8 @@ typedef uint64_t Val;
 #define V_JUNK	0
 #define V_NIL	8
 #define V_ROOM	16	/* of the pseudo-slot ROOM, for its facts */
-#define V_STALE	24	/* the address of an array that may be another by now */
+#define V_STALE	24	/* the address of an array that may be another by now, or
+			   what the scratch register had */
 #define VNEG(x)	((x) ^ (Val)1 << 63)
 
 typedef struct Fact { Val v; int ty; uintptr_t fn; } Fact;
@@ -916,7 +917,9 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else ckfail(K, "unknown stencil", 0);
 }
 static void ckitem (Ck *K, CkSt *S, CkSt *J) {
+  const char *nm = luaJ_stencilname(K->R->items[K->it].st);
   ckitem1(K, S, J);
+  if (IS("t2_fcall") || IS("tm_ipnext")) S->reg[ISCR] = V_STALE;  /* (calls) */
   memcpy(J->f, S->f, sizeof(S->f)); J->nf = S->nf; J->dead = S->dead;
 }
 
@@ -932,6 +935,8 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
     const char *nm = luaJ_stencilname(t->st);
     int jmp = !strcmp(nm, "t2_jmp") || !strcmp(nm, "tr_deopt"), on = 0;
     unsigned seen = 0;
+    /* (the scratch register: within one instruction, and lost by a jump) */
+    if (it == first || t->srcpc != R->items[it - 1].srcpc) S.reg[ISCR] = V_STALE;
     K->it = it;
     if (t->role == 0 && (it > first || t->srcpc != K->pc))
       for (k = 0; k < R->nnodes; k++)

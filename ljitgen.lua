@@ -426,6 +426,8 @@ local function extract (elf, set)
       for name in data:sub(s.offset + 1, s.offset + s.size):gmatch("%Z+") do
         straight[name] = true
       end
+    elseif s.name == ".ljit.scratch" then  -- tier 2's scratch register
+      scratch = data:sub(s.offset + 1, s.offset + s.size):match("%Z+")
     elseif s.name == ".ljit.tail" then
       for name in data:sub(s.offset + 1, s.offset + s.size):gmatch("%Z+") do
         tailed["JIT_HELPER_" .. name] = true
@@ -544,7 +546,10 @@ local function extract (elf, set)
         st.relocs[#st.relocs + 1] = rec
       end
       table.sort(st.relocs, function (a, b) return a.offset < b.offset end)
-      if not relayout(st, instrs(sec.name, code), tailed) then
+      local ins = instrs(sec.name, code)
+      local why = scratch and M.badscratch and M.badscratch(ins, scratch, name)
+      if why then fail("%s: %s %s", path, sym.name, why) end
+      if not relayout(st, ins, tailed) then
         for _, r in ipairs(st.relocs) do
           if tailed[r.id] then fail("%s: %s: is %s tail-called?", path, sym.name, r.id) end
         end

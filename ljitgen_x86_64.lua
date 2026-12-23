@@ -87,6 +87,19 @@ function M.tail (code, n, r)
 end
 
 
+-- a tier-2 stencil may use the scratch register 'reg' as I5 only: it has a 5 in
+-- its name, and has made no call before, which would have destroyed it
+function M.badscratch (ins, reg, name)
+  local called = false
+  for _, i in ipairs(ins) do
+    if i.mn:find("%" .. reg, 1, true) then
+      if not name:find("5") then return "uses the scratch register" end
+      if called then return "uses the scratch register after a call" end
+    elseif i.mn:find("^call") then called = true end
+  end
+end
+
+
 -- instruction boundaries (objdump -d, at build time)
 function M.instrs (path)
   local p = io.popen('objdump -d -w --no-show-raw-insn "' .. path .. '"')

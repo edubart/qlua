@@ -89,6 +89,7 @@ char *jit_plus (const void *p, const void *s) {
 
 #define JIT_T2_I3	"s2"
 #define JIT_T2_I4	"s3"
+#define JIT_SCRATCH	"t6"
 #define JIT_DECJNZ(c,l)  \
 	{ lua_Unsigned c_ = l_castS2U(c);  \
 	  (c) = l_castU2S(c_ - 1u); if (c_ != 0) goto l; }

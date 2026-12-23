@@ -184,12 +184,12 @@ What stopped it is the register allocator: a variable has one register for the w
 
 Next:
 
-1. A scratch register of its own (r11 on x86-64): today one of the five integer registers is given away as scratch in 60 to 90% of the turns of innermost loops. Expected 1 to 2%, 40 to 80 lines; dropped if under 1%.
-2. Inlining functions that set an upvalue (bound 1.7% on the 40), several callees at one place (2%).
-3. Causes counted over programs that are not numeric, as was done for the 40 numeric ones; new unread programs, at least 20.
-4. Temporary objects that never leave a function: raytrace 0.22, hobby (complex numbers) 0.23, heron.
+1. Inlining functions that set an upvalue (bound 1.7% on the 40), several callees at one place (2%).
+2. Causes counted over programs that are not numeric, as was done for the 40 numeric ones; new unread programs, at least 20.
+3. Temporary objects that never leave a function: raytrace 0.22, hobby (complex numbers) 0.23, heron.
 
 Rounds up to now, and what they left open:
+- **Done** (2026-12-23): the scratch register for integers is one of its own (r11 on x86-64, x15 on arm64, t6 on riscv64, an argument with clang), not one of the five for values. Instructions, median of 5: the 40 -1.5%, bench/programs -1.1%, unseen2 -2.5% (finch -10, bigint -8, sandpile -7, edit_distance -6), no program over +2%; cycles -0.8%, -0.6%, -2.2%.
 
 
 **Causes counted over 40 numeric programs** (2026-12-23; four authors who do not know the JIT, ten programs each; branch `study/causes`, tool `bench/causes.sh`). JIT against LuaJIT by wall time: all 0.72, science and engineering 0.46, games/graphics/audio 0.93, statistics/finance/data 0.73, integers and algorithms 0.86. Our own numeric programs are written differently from theirs: `math.f(...)` through the global is in 33 of the 40 and in 6 of our 17, `ipairs` in 31 and 3, index 0 in 18 and 3.

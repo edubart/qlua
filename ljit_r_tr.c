@@ -100,6 +100,8 @@ typedef int State;
 #define TR_MINGAIN	30	/* cost rule: percent of the executed instructions
 				   that must hit a register */
 #define NIREG	5
+#define ISCR	5	/* the scratch register: for the items of one instruction, up to
+			   a call (t2_fcall, tm_ipnext) */
 #define NFREG	7
 
 /* a fact: what a failed guard saw */
@@ -327,7 +329,7 @@ typedef struct TR {
   size_t ncells;                  /* size of the next three: 2 * nodes * ns */
   int *web;                       /* union-find */
   unsigned *wwt; signed char *wcol;
-  int iscr, fscr, needi, needf;
+  int fscr, needf;
   Item *items; int nitems, maxitems;
   Exit *exits; int nexits, maxexits;
   Stub *stubs; int nstubs, maxstubs;
@@ -1983,13 +1985,11 @@ static int tabopnd (TR *R, int a, int dst, int *t) {
   return (*t == -1) ? flush1(R, a) : *t >= 0;
 }
 
+/* (EMIT) a register for a value of type 'ty' that has none */
 static int scr (TR *R, int ty) {
-  int r = (ty != TY_FLT) ? R->iscr : R->fscr;
-  if (r < 0) {
-    if (ty != TY_FLT) R->needi = 1; else R->needf = 1;
-    R->why = "scratch";
-  }
-  return r;
+  if (ty != TY_FLT) return ISCR;
+  if (R->fscr < 0) { R->needf = 1; R->why = "scratch"; }
+  return R->fscr;
 }
 
 static int ldslot (TR *R, int ty, int d, int slot) {
@@ -2017,11 +2017,8 @@ static int stdef (TR *R, int a, int ty, int d) {
 }
 
 static int iopnd (TR *R, const Opnd *o) {
-  int s;
   if (!o->mem) return o->reg;
-  s = scr(R, TY_INT);
-  if (s < 0) return -1;
-  return ldslot(R, TY_INT, s, o->slot) ? s : -1;
+  return ldslot(R, TY_INT, ISCR, o->slot) ? ISCR : -1;
 }
 
 static int floadf (TR *R, int d, const Opnd *o) {
@@ -2128,7 +2125,7 @@ static int iop (TR *R, const char *op, int d, const Opnd *o) {
     return 1;
   }
   if (o->mem) {
-    if (d == R->iscr)
+    if (d == ISCR)
       return slotitem(R, stidx("t2_iop_%s_%d_m", op, d), o->slot) >= 0;
     if ((s = iopnd(R, o)) < 0) return 0;
     return newitem(R, stidx("t2_iop_%s_%d_%d", op, d, s)) >= 0;
@@ -2376,10 +2373,9 @@ static int toint (TR *R, int pc, Opnd *f) {
     Instruction i = R->code[pc];
     Ref w = ISBITOP(GET_OPCODE(i)) ? newslow(R, pc, 0) :
             newexit(R, EX_GUARD, pc, pc, GETARG_A(i), 3);
-    int s = scr(R, TY_INT);
-    if (s < 0 || !floadf(R, 7, f) ||
-        !exititem(R, newitem(R, stidx("t2_ftoi_%d_7", s)), w)) return 0;
-    f->reg = s;
+    if (!floadf(R, 7, f) ||
+        !exititem(R, newitem(R, JIT_ST_t2_ftoi_5_7), w)) return 0;
+    f->reg = ISCR;
   }
   f->ty = TY_INT; f->mem = 0;
   return 1;
@@ -2719,9 +2715,9 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
    register, unless the key ('o') has it */
 static int tabscr (TR *R, int s, const Opnd *o) {
   int c = R->cur[srcof(R, s)];
-  if (R->mode != M_EMIT || R->iscr < 0 || (c & ST_REG) || TYPE(c) != TY_TAB ||
+  if (R->mode != M_EMIT || (c & ST_REG) || TYPE(c) != TY_TAB ||
       o->mem) return -1;
-  return ldslot(R, TY_TAB, R->iscr, s) ? R->iscr : -1;
+  return ldslot(R, TY_TAB, ISCR, s) ? ISCR : -1;
 }
 
 static int lowget (TR *R, int pc) {
@@ -2783,7 +2779,7 @@ static int lowset (TR *R, int pc) {
   isreg = !vk && inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB;
   if (!vk && !isreg && !flush1(R, c)) return 0;
   if (el >= 0) t = arrreg(R, el);
-  else if (t < 0 && !hs && !fk && !(isreg && R->creg[srcof(R, c)] == R->iscr))
+  else if (t < 0 && !hs && !fk)
     t = tabscr(R, a, &b);
   if (t >= 0 && vk && !knum && R->mode == M_EMIT) {  /* (an object) */
     if (!flush1(R, a)) return 0;
@@ -3650,7 +3646,6 @@ static int color (TR *R) {
   int *busy;  /* per node: registers taken (integer bits 0.., float 8..) */
   int *first, *next;  /* per web, its places (+ 1), linked */
   Web *w;
-  R->iscr = R->needi ? NIREG - 1 : -1;
   R->fscr = R->needf ? NFREG - 1 : -1;
   first = (int *)tmem(R, cells * sizeof(int));
   next = (int *)tmemraw(R, cells * sizeof(int));
@@ -3680,10 +3675,9 @@ static int color (TR *R) {
   memset(R->wcol, -1, cells);
   for (i = 0; i < nw; i++) {
     int used = 0, c, isf = w[i].isf;
-    int nr = maxregs(isf ? NFREG - (R->fscr >= 0) : NIREG - (R->iscr >= 0));
-    /* (an array does not take the last one: without it others would need a
-       scratch register) */
-    if (nr == NIREG && ISARR(R, w[i].root / 2 % R->ns)) nr--;
+    /* (t2.scr.value: the scratch register too, for values that must last) */
+    int nr = maxregs(isf ? NFREG - (R->fscr >= 0) : NIREG +
+                     luaJ_mutated("t2.scr.value"));
     for (x = first[w[i].root]; x > 0; x = next[x - 1])
       used |= busy[(x - 1) / (2 * R->ns)];
     if (isf) used >>= 8;

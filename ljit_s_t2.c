@@ -7,20 +7,21 @@
 ** arguments (JIT_PN): integers I0..I2 and floats F0..F7; I3/I4 are global
 ** register variables, callee-saved for the C helpers, or arguments too (the
 ** backend's header says which registers they are).  The emitter allocates
-** I0..I4 and F0..F6; F7 is its scratch, live only within one
-** instruction.  L, ci and base stay in their registers, so a tier-2 stencil can
+** I0..I4 and F0..F6.  Its scratch registers are F7, live only within one
+** instruction, and I5, the same, but that calls of C functions destroy it
+** (t2_fcall, tm_ipnext).  L, ci and base stay in their registers, so a tier-2 stencil can
 ** tail-call any tier-1 code (the extra registers are then dead) and a
 ** tier-1 stencil can jump to a region entry (which loads the registers).
 **
 ** Names (the region compiler, ljit_r_tr.c, builds them with 'stidx'):
 **   t2_fop_<op>_<d>_<s|k>  Fd = Fd op Fs   op: add sub mul div
 **   t2_iop_<op>_<d>_<s|k>  Id = Id op Is   op: add sub mul band bor bxor shl
-**     shr mod idiv (t2_idivchk_<s>: X0 for divisors 0, -1); t2_iop_<op>_4_m:
-**     I4 op= slot RA
+**     shr mod idiv (t2_idivchk_<s>: X0 for divisors 0, -1); t2_iop_<op>_5_m:
+**     I5 op= slot RA
 **   t2_ishl, t2_ishr, t2_isar _<d>  Id << A, Id >> A (sar: with the sign)
 **   t2_idivk, t2_imodk _<d>  Id // k, Id % k
 **   t2_fmov, t2_imov _<d>_<s|k>, t2_fneg, t2_ineg _<d>, t2_fcvt_<d>_<i>
-**   t2_ftoi_4_7  I4 = F7, which has an integer value (else X0)
+**   t2_ftoi_5_7  I5 = F7, which has an integer value (else X0)
 **   t2_ffloor, t2_fceil _<d>_7  Id = the integer below or above F7
 **   t2_fmin, t2_fmax _7_<s|m>, t2_imin, t2_imax _<d>_<s|m>
 **   t2_fcvtx_7_<i>  t2_fcvt_7_<i>, X0 when it may not be exact
@@ -44,14 +45,17 @@
 #include "ljit_t2.h"
 
 
-/* registers I3/I4: reserved in this file; preserved by C helpers */
-JIT_T2_GLOBALS(i3, i4);
+/* registers I3 to I5: reserved in this file; C helpers preserve I3 and I4 */
+#if defined(JIT_T2_I3)
+#include "ljit_t2regs.h"
+JIT_NOTE(".ljit.scratch", jit_scratch_, JIT_SCRATCH);
+#endif
 
 #define T2_PARAMS	lua_State *L, CallInfo *ci, StkId base,  \
-	lua_Integer i0, lua_Integer i1, lua_Integer i2, JIT_T2_PARAMS34(i3, i4)  \
+	lua_Integer gi0, lua_Integer gi1, lua_Integer gi2, JIT_T2_PARAMS35  \
 	lua_Number f0, lua_Number f1, lua_Number f2, lua_Number f3,  \
 	lua_Number f4, lua_Number f5, lua_Number f6, lua_Number f7
-#define T2_ARGS	L, ci, base, i0, i1, i2, JIT_T2_ARGS34(i3, i4)  \
+#define T2_ARGS	L, ci, base, gi0, gi1, gi2, JIT_T2_ARGS35  \
 	f0, f1, f2, f3, f4, f5, f6, f7
 
 /* the code holes, seen with the tier-2 signature */
@@ -69,15 +73,16 @@ extern JIT_PN uintptr_t t2h_X1 (T2_PARAMS) __asm__("_JIT_X1");
 #define T2_KI	(*(const lua_Integer *)&JIT_DATA(KC))
 
 #define F(n)	f##n
-#define I(n)	i##n
+#define I(n)	gi##n
 
 
-/* iterators over the allocated register numbers (F7: see above) */
+/* iterators over the register numbers: the allocated ones and I5 (F7: see
+   above) */
 #define T2_FD(M,a)	M(a,0) M(a,1) M(a,2) M(a,3) M(a,4) M(a,5) M(a,6)
 #define T2_FS(M,a,d)	M(a,d,0) M(a,d,1) M(a,d,2) M(a,d,3) M(a,d,4)  \
 			M(a,d,5) M(a,d,6)
-#define T2_ID(M,a)	M(a,0) M(a,1) M(a,2) M(a,3) M(a,4)
-#define T2_IS(M,a,d)	M(a,d,0) M(a,d,1) M(a,d,2) M(a,d,3) M(a,d,4)
+#define T2_ID(M,a)	M(a,0) M(a,1) M(a,2) M(a,3) M(a,4) M(a,5)
+#define T2_IS(M,a,d)	M(a,d,0) M(a,d,1) M(a,d,2) M(a,d,3) M(a,d,4) M(a,d,5)
 
 
 /*
@@ -243,10 +248,10 @@ T2_STENCIL(imodk_##d) {  \
   I(d) = l_castU2S(l_castS2U(I(d)) - t2_idivk(I(d), k) * k[2]); T2_NEXT(); }
 T2_ID(IDIVK_D, x)
 
-/* I4 = I4 op slot RA: the spill scratch I4 is the destination and the
+/* I5 = I5 op slot RA: the scratch I5 is the destination and the
    source is slot-homed (its payload, typed: no tag check) */
 #define IOPM(op)  \
-T2_STENCIL(iop_##op##_4_m) { I(4) = IX_##op(I(4), ivalue(JIT_vRA)); T2_NEXT(); }
+T2_STENCIL(iop_##op##_5_m) { I(5) = IX_##op(I(5), ivalue(JIT_vRA)); T2_NEXT(); }
 IOPM(add) IOPM(sub) IOPM(mul) IOPM(band) IOPM(bor) IOPM(bxor) IOPM(shl)
 IOPM(shr) IOPM(mod) IOPM(idiv)
 
@@ -277,11 +282,11 @@ T2_STENCIL(f##nm##_##d##_7) {  \
 #define FROUND_D(x,d)	FROUND(floor, x, d, >, --) FROUND(ceil, x, d, <, ++)
 T2_ID(FROUND_D, x)
 
-/* I4 = F7 as an integer (X0 when it is none) */
-T2_STENCIL(ftoi_4_7) {
+/* I5 = F7 as an integer (X0 when it is none) */
+T2_STENCIL(ftoi_5_7) {
   lua_Integer n_;
   if (jit_unlikely(!jit_ftoi(F(7), &n_))) T2_GOTO(X0);
-  I(4) = n_; T2_NEXT();
+  I(5) = n_; T2_NEXT();
 }
 
 /* F7 or Id = the least or greatest of it and 's' (a register, or slot RA):
@@ -359,15 +364,16 @@ FCMPI(lt) FCMPI(le) FCMPI(eq) FCMPI(nlt) FCMPI(nle) FCMPI(neq)
 CMPS(lt) CMPS(le) CMPS(nlt) CMPS(nle)
 
 /* eq, neq: the constant or the higher register second */
-#define T2_PAIRS5(M,c)  \
-  M(c,0,0) M(c,0,1) M(c,0,2) M(c,0,3) M(c,0,4) M(c,1,1) M(c,1,2) M(c,1,3)  \
-  M(c,1,4) M(c,2,2) M(c,2,3) M(c,2,4) M(c,3,3) M(c,3,4) M(c,4,4)
-#define CMPE(c)	T2_ID(ICMP_K, c) T2_PAIRS5(ICMP_AB, c)
+#define T2_PAIRS(M,c)  \
+  M(c,0,0) M(c,0,1) M(c,0,2) M(c,0,3) M(c,0,4) M(c,0,5) M(c,1,1) M(c,1,2)  \
+  M(c,1,3) M(c,1,4) M(c,1,5) M(c,2,2) M(c,2,3) M(c,2,4) M(c,2,5) M(c,3,3)  \
+  M(c,3,4) M(c,3,5) M(c,4,4) M(c,4,5)
+#define CMPE(c)	T2_ID(ICMP_K, c) T2_PAIRS(ICMP_AB, c)
 CMPE(eq) CMPE(neq)
 
-/* compares with an integer slot (the first operand is in the scratch I4) */
+/* compares with an integer slot (the first operand is in the scratch I5) */
 #define ICMPM(c)  \
-  T2_STENCIL(icmp_##c##_4_m) CMP_BODY(c, I(4), ivalue(JIT_vRA))
+  T2_STENCIL(icmp_##c##_5_m) CMP_BODY(c, I(5), ivalue(JIT_vRA))
 ICMPM(lt) ICMPM(le) ICMPM(eq) ICMPM(nlt) ICMPM(nle) ICMPM(neq)
 
 /* OP_MOVE of a slot kept in memory */

@@ -148,18 +148,16 @@
 
 typedef JIT_PN uintptr_t (*JitFn) (JIT_PARAMS);
 
-/* tier 2: I3 and I4 (named 'a' and 'b' here) are global register variables
-   or, without JIT_T2_I3, arguments after I2 */
+/* tier 2: I3, I4 and I5 are global register variables (ljit_t2regs.h) or,
+   without JIT_T2_I3, arguments after I2.  I5 is the scratch, which calls
+   destroy: it has a value only between the items of one instruction (ljitgen
+   refuses a stencil that uses it and has no 5 in its name, or after a call) */
 #if defined(JIT_T2_I3)
-#define JIT_T2_GLOBALS(a,b)  \
-	register lua_Integer a __asm__(JIT_T2_I3);  \
-	register lua_Integer b __asm__(JIT_T2_I4)
-#define JIT_T2_PARAMS34(a,b)
-#define JIT_T2_ARGS34(a,b)
+#define JIT_T2_PARAMS35
+#define JIT_T2_ARGS35
 #else
-#define JIT_T2_GLOBALS(a,b)	extern int jit_t2_noglobals_
-#define JIT_T2_PARAMS34(a,b)	lua_Integer a, lua_Integer b,
-#define JIT_T2_ARGS34(a,b)	a, b,
+#define JIT_T2_PARAMS35	lua_Integer gi3, lua_Integer gi4, lua_Integer gi5,
+#define JIT_T2_ARGS35	gi3, gi4, gi5,
 #endif
 
 /* define the stencil 'jit_st_<name>' */

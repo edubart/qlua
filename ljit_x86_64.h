@@ -26,7 +26,9 @@
 **   for tier 2: JIT_T2_I3, JIT_T2_I4: names of two registers that C
 **     functions preserve and that are no argument of a stencil
 **     (preserve_none: up to 6 integers and 8 floats), or not defined:
-**     then they are arguments (clang: 8 integers and 8 floats);
+**     then they are arguments (clang: 9 integers and 8 floats);
+**     JIT_SCRATCH: with them, the name of a third register, that no stencil
+**     has for an argument; C functions may destroy it;
 **     JIT_V64(h): any 64-bit value; JIT_DECJNZ(c,l); JIT_I2D(i): (optional)
 **     an integer as a double; JIT_SHIFTK(ins,o,x,h): (optional) 'x o h' for a
 **     shift 'o' (instruction 'ins') by a hole in [0, 63]; JIT_PLUSIDX(i,h):
@@ -159,9 +161,10 @@ char *jit_plus (const void *p, const void *s) {
 	__asm__("cmp%z1 $0, %1" : "=@ccne"(f_) : "m"(m)); f_; })
 #endif
 /* tier 2: I0-I2 in r15, rdi, rsi, F0-F7 in xmm0-xmm7 */
-#if !defined(__clang__)	/* (clang: arguments, in rdx and rcx) */
+#if !defined(__clang__)	/* (clang: arguments, in rdx, rcx and r8) */
 #define JIT_T2_I3	"rbx"
 #define JIT_T2_I4	"rbp"
+#define JIT_SCRATCH	"r11"
 #endif
 #define JIT_V64(h)	JIT_U64(h)
 #if !defined(_WIN64)	/* (COFF has no 8-bit relocation) */

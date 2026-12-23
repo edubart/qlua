@@ -18,16 +18,19 @@
 
 #include "ljit_stencil.h"
 
-JIT_T2_GLOBALS(gi3, gi4);
+#if defined(JIT_T2_I3)
+#include "ljit_t2regs.h"
+JIT_NOTE(".ljit.scratch", jit_scratch_, JIT_SCRATCH);
+#endif
 
 #undef JIT_PARAMS
 #undef JIT_ARGS
 #define JIT_PARAMS	lua_State *L, CallInfo *ci, StkId base,  \
 	lua_Integer gi0, lua_Integer gi1, lua_Integer gi2,  \
-	JIT_T2_PARAMS34(gi3, gi4)  \
+	JIT_T2_PARAMS35  \
 	lua_Number gf0, lua_Number gf1, lua_Number gf2, lua_Number gf3,  \
 	lua_Number gf4, lua_Number gf5, lua_Number gf6, lua_Number gf7
-#define JIT_ARGS	L, ci, base, gi0, gi1, gi2, JIT_T2_ARGS34(gi3, gi4)  \
+#define JIT_ARGS	L, ci, base, gi0, gi1, gi2, JIT_T2_ARGS35  \
 	gf0, gf1, gf2, gf3, gf4, gf5, gf6, gf7
 
 extern JIT_PN uintptr_t tmh_CONT (JIT_PARAMS) __asm__("_JIT_CONT");
@@ -56,7 +59,7 @@ extern JIT_PN uintptr_t tmh_XT (JIT_PARAMS) __asm__("_JIT_XT");
 #define F(n)	gf##n
 #define I(n)	gi##n
 #define EACHF(M)	M(0) M(1) M(2) M(3) M(4) M(5) M(6)
-#define EACHI(M)	M(0) M(1) M(2) M(3) M(4)
+#define EACHI(M)	M(0) M(1) M(2) M(3) M(4) M(5)
 
 
 /* upvalues: one that points into the running frame (lua_upvaluejoin)
@@ -216,8 +219,10 @@ JIT_STENCIL(asetk_##ks) {  \
 #define ACCS(ks,K)  \
   AGET(f, F, 7, n, LUA_VNUMFLT, ks, K) ASET(f, F, 7, n, LUA_VNUMFLT, ks, K)  \
   AMEM(ks, K)  \
-  ACC(0, ks, K) ACC(1, ks, K) ACC(2, ks, K) ACC(3, ks, K) ACC(4, ks, K)
+  ACC(0, ks, K) ACC(1, ks, K) ACC(2, ks, K) ACC(3, ks, K) ACC(4, ks, K)  \
+  ACC(5, ks, K)
 ACCS(0, KEY(0)) ACCS(1, KEY(1)) ACCS(2, KEY(2)) ACCS(3, KEY(3)) ACCS(4, KEY(4))
+ACCS(5, KEY(5))
 ACCS(k, TM_KKEY)
 
 /* after a store that missed, all in the slots: go on only if the hash part has
@@ -391,8 +396,8 @@ JIT_STENCIL(bsetm_##t) {  \
   JIT_GOTO(X0); }
 
 /* table 't' in a register, key 'k' in another or constant; an integer is
-   loaded or stored through a third one, but for a load into the table's own
-   (4: the scratch register) or the key's; floats through F7 */
+   loaded or stored through a third one, or loaded into the key's; floats
+   through F7 */
 #define PF_KT(k,K,t)	\
   PGF(7,k,K,t) PSF(7,k,K,t) PSK(k,K,t) PMM(k,K,t)
 #define PF_I(k,K,t,a,b,c)  \
@@ -415,13 +420,31 @@ PF_KR(3,0,1,2,4) PF_KR(3,1,0,2,4) PF_KR(3,2,0,1,4) PF_KR(3,4,0,1,2)
 PF_KR(4,0,1,2,3) PF_KR(4,1,0,2,3) PF_KR(4,2,0,1,3) PF_KR(4,3,0,1,2)
 PF_KC(0,1,2,3,4) PF_KC(1,0,2,3,4) PF_KC(2,0,1,3,4) PF_KC(3,0,1,2,4)
 PF_KC(4,0,1,2,3)
-PGI(4,0,KEY(0),4) PGI(4,1,KEY(1),4) PGI(4,2,KEY(2),4) PGI(4,3,KEY(3),4)
-PGI(4,k,TM_KKEY,4)
-PGT(4,4,KEY(4),0) PGT(4,4,KEY(4),1) PGT(4,4,KEY(4),2) PGT(4,4,KEY(4),3)
+/* the same with the scratch register (5) as the value 'v', the key or the
+   table; it may be two of them for a load */
+#define PF_V5(k,t)  \
+  PGI(5,k,KEY(k),t) PGT(5,k,KEY(k),t) PSI(5,k,KEY(k),t) KSI(5,k,t)
+#define PF_K5(v,t)	PGI(v,5,KEY(5),t) PSI(v,5,KEY(5),t) KSI(v,5,t)
+#define PF_T5(v,k)	PF_I5(v,k,KEY(k)) PGT(v,k,KEY(k),5) KSI(v,k,5)
+#define PF_I5(v,k,K)	PGI(v,k,K,5) PSI(v,k,K,5)
+#define PF_5(r,a,b,c,d)  \
+  PF_V5(a,r) PF_V5(b,r) PF_V5(c,r) PF_V5(d,r)  \
+  PGI(5,k,TM_KKEY,r) PSI(5,k,TM_KKEY,r)  \
+  JIT_STENCIL(xgetf_7_5_##r) { F(7) = XITEM(5, r); JIT_NEXT(); }  \
+  JIT_STENCIL(xsetf_7_5_##r) { XITEM(5, r) = F(7); JIT_NEXT(); }  \
+  KSET(ksetf_7, 5, r, LUA_VNUMFLT, n = F(7)) PF_KT(5,KEY(5),r)  \
+  PF_K5(a,r) PF_K5(b,r) PF_K5(c,r) PF_K5(d,r) PF_K5(5,r)  \
+  PGT(a,5,KEY(5),r) PGT(b,5,KEY(5),r) PGT(c,5,KEY(5),r) PGT(d,5,KEY(5),r)  \
+  PGT(r,5,KEY(5),r) PGT(5,5,KEY(5),r)  \
+  KSET(ksetf_7, r, 5, LUA_VNUMFLT, n = F(7)) PF_KT(r,KEY(r),5)  \
+  PF_T5(a,r) PF_T5(b,r) PF_T5(c,r) PF_T5(d,r) PF_T5(r,r)  \
+  PGI(5,r,KEY(r),5) PGT(5,r,KEY(r),5) PF_I5(r,k,TM_KKEY)
+PF_5(0,1,2,3,4) PF_5(1,0,2,3,4) PF_5(2,0,1,3,4) PF_5(3,0,1,2,4) PF_5(4,0,1,2,3)
+PF_KT(k,TM_KKEY,5) PGI(5,k,TM_KKEY,5)
 #define PGT_KC(t)  \
   PGT(0,k,TM_KKEY,t) PGT(1,k,TM_KKEY,t) PGT(2,k,TM_KKEY,t)  \
-  PGT(3,k,TM_KKEY,t) PGT(4,k,TM_KKEY,t)
+  PGT(3,k,TM_KKEY,t) PGT(4,k,TM_KKEY,t) PGT(5,k,TM_KKEY,t)
 EACHI(PGT_KC)
 #define BK_T(t)  \
-  BKF(7,t) BKI(0,t) BKI(1,t) BKI(2,t) BKI(3,t) BKI(4,t) BKM(t)
+  BKF(7,t) BKI(0,t) BKI(1,t) BKI(2,t) BKI(3,t) BKI(4,t) BKI(5,t) BKM(t)
 EACHI(BK_T)
