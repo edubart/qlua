@@ -1180,6 +1180,7 @@ static void ant (TR *R) {
             if (!valkilled(R, pc, v)) ADDW(n[v], o[a])
           }
           else if (v >= 0 && !GETARG_k(i)) ADDW(n[GETARG_C(i)], o[v])
+          if ((v = hdrslot(R, pc)) >= 0 && !valkilled(R, pc, v)) ADDW(n[v], W_NUM)
         }
       }
       if (op == OP_MOVE) ADDW(n[GETARG_B(i)], o[a])
@@ -1441,7 +1442,7 @@ static void merge (TR *R, int m, const State *s) {
       if (N->dirty == 0 || v == o) { if (v != o) { d[k] = (State)v; changed = 1; } continue; }
       if (!SAMECOPY(v, o)) {
         int x = settled(s, k), y = settled(d, k);
-        n = (TYPE(x) != TYPE(y)) ? 0 : (x & y & ST_REG) ? x | y | ST_DIRTY : TYPE(x);
+        n = (TYPE(x) != TYPE(y)) ? 0 : (x & y & ST_REG) ? x | y : TYPE(x);
         if (n != o) { d[k] = (State)n; changed = 1; }
         continue;
       }
@@ -2732,8 +2733,9 @@ static int valkill (TR *R, int pc) {
   int s;
   for (s = R->nv0; s < R->nv0 + R->vals->nval; s++) {
     int k = valkilled(R, pc, s);
-    Vn *v = &R->vals->vn[R->vals->loadof[s - R->nv0]];
+    Vn *v = R->vals->loadof[s - R->nv0] < 0 ? NULL : &R->vals->vn[R->vals->loadof[s - R->nv0]];
     OpCode op = GET_OPCODE(R->code[pc]);
+    if (v == NULL) continue;
     if (!k && (op == OP_SETTABLE || op == OP_SETI) && v->op == V_LI &&
         !GETARG_k(R->code[pc])) {  /* no number after all: ends all items */
       int t = TYPE(R->cur[srcof(R, GETARG_C(R->code[pc]))]);
@@ -2754,6 +2756,38 @@ static int valuse (TR *R, int pc) {
   if (!copyslot(R, a, s)) return -1;
   R->valsrc = s;
   return fall(R, pc + 1) ? 1 : -1;
+}
+/* the header of the array of table 'b' for the access at 'pc': '*h' its register,
+   9 its slot, -1 none.  0 on failure */
+static int tabmem (TR *R, int pc, int b, int *t);
+static int hdruse (TR *R, int pc, int b, int *h) {
+  int s = hdrslot(R, pc), t, it;
+  Vn *v;
+  *h = -1;
+  if (s < 0 || valkilled(R, pc, s)) return 1;
+  v = &R->vals->vn[R->vals->loadof[s - R->nv0]];
+  if (R->cur[s] == 0) {
+    if (!(AOUT(R, pc)[s] & W_NUM) || findfb(R, pc, b, 6) != NULL) return 1;
+    if (!tabopnd(R, b, -1, &t) || !tabmem(R, pc, b, &t)) return 0;
+    if (t < 0) return 1;
+    *h = setreg(R, s, TY_INT, 0);
+    if (R->mode == M_EMIT) {
+      int st = stidx(v->set ? "tm_hdn_%d_%d" : "tm_hdr_%d_%d", *h < 0 ? 9 : *h, t), ts = R->tslot;
+      State c = R->cur[s];
+      R->cur[s] = 0;  /* (state at the check) */
+      if (*h < 0) *h = 9;
+      it = slotitem(R, st, s);
+      if (it < 0) return 0;
+      R->items[it].tslot = ts;
+      if (v->set && !guarditem(R, it, pc, b, 6)) return 0;
+      R->cur[s] = c;
+    }
+    R->tslot = 0;
+    return 1;
+  }
+  if (R->cur[s] & ST_REG) { countuse(R, s); *h = R->mode == M_EMIT ? R->creg[s] : 0; }
+  else if ((*h = intoreg(R, s, TY_INT, s)) == -1) *h = 9;
+  return *h != -2;
 }
 /* slot 'c' has what the load or store at 'pc' is about */
 static void valset (TR *R, int pc, int c) {
@@ -2789,6 +2823,7 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
                 pc, w);
     if (it < 0) return 0;
     if (c != NULL) setkey(R, it, c, el);
+    if (pre == 'u') R->items[it].tslot = R->tslot;
     if (via7 && d != 7 && newitem(R, stidx("t2_fmov_%d_7", d)) < 0) return 0;
     if (pre == 'b')
       bake(R, it, bakedsite(R, pc), &KT(R, pc)[GETARG_C(R->code[pc])]), R->items[it].tslot = R->tslot;
@@ -2816,7 +2851,7 @@ static int lowget (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), isk = GET_OPCODE(i) == OP_GETI;
   int ty, t = -1, el = -1, fk;  /* (fk: a float key) */
-  int hs = findfb(R, pc, a, 5) != NULL;
+  int hs = findfb(R, pc, a, 5) != NULL, hd = -1;
   Opnd c;
   char ks[24];
   if (R->vals && (ty = valuse(R, pc)) != 0) return ty > 0;
@@ -2825,13 +2860,15 @@ static int lowget (TR *R, int pc) {
   if (ty == 0) hs = 0;
   if (!hs && !isk && !fk && ty == TY_FLT &&
       (el = items(R, pc, b, GETARG_C(i), 1)) < -1) return 0;
-  if (hs ? !flush1(R, b) : el < 0 && !tabopnd(R, b, a, &t)) return 0;
+  if (!hs && el < 0 && ty != 0 && !fk && R->vals && !hdruse(R, pc, b, &hd)) return 0;
+  if (hs ? !flush1(R, b) : hd < 0 && el < 0 && !tabopnd(R, b, a, &t)) return 0;
   if (isk) opimm(&c, GETARG_C(i));
   else if (!keyopnd(R, &c, GETARG_C(i), a)) return 0;
   if (fk && !toint(R, pc, &c)) return 0;
   if (el >= 0) t = arrreg(R, el);
-  else if (t < 0 && !fk && !hs) t = tabscr(R, b, &c);
-  if (R->mode == M_EMIT && !keyname(R, ks, &c, t)) return 0;
+  else if (hd < 0 && t < 0 && !fk && !hs) t = tabscr(R, b, &c);
+  if (R->mode == M_EMIT && !keyname(R, ks, &c, hd >= 0 ? hd : t)) return 0;
+  if (hd >= 0) { R->tslot = hdrslot(R, pc) + 1; return typedload(R, pc, a, ty, 'u', ks, &c, -1); }
   if (ty != 0)
     return typedload(R, pc, a, ty, el < 0 ? (t < 0 ? "ah"[hs] : 'p') : t < 0 ? 'r' : 'x',
                      ks, &c, el);
@@ -2854,7 +2891,7 @@ static int lowset (TR *R, int pc) {
   int vty = vk ? tagtype(&KT(R, pc)[c]) : TYPE(R->cur[srcof(R, c)]);
   Ref w;
   int knum = vk && !iscollectable(&KT(R, pc)[c]);
-  int hs = findfb(R, pc, a, 5) != NULL;
+  int hs = findfb(R, pc, a, 5) != NULL, hd = -1;
   Opnd b, v;
   char ks[24];
   fk = !isk && peekn(R, pc, GETARG_B(i)) == TY_FLT;
@@ -2866,13 +2903,15 @@ static int lowset (TR *R, int pc) {
   else if (!hs && !isk && !fk && !vk && inreg(R, c) &&
            (el = items(R, pc, a, GETARG_B(i), 0)) < -1) return 0;
   hs = hs && !vk && inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB;
-  if (hs ? !flush1(R, a) : el < 0 && !tabopnd(R, a, -1, &t)) return 0;
+  if (!hs && el < 0 && !vk && !fk && inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB && R->vals &&
+      !hdruse(R, pc, a, &hd)) return 0;
+  if (hs ? !flush1(R, a) : hd < 0 && el < 0 && !tabopnd(R, a, -1, &t)) return 0;
   if (isk) opimm(&b, GETARG_B(i));
   else if (!keyopnd(R, &b, GETARG_B(i), -1)) return 0;
   isreg = !vk && inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB;
   if (!vk && !isreg && !flush1(R, c)) return 0;
   if (el >= 0) t = arrreg(R, el);
-  else if (t < 0 && !hs && !fk && !(isreg && R->creg[srcof(R, c)] == R->iscr))
+  else if (hd < 0 && t < 0 && !hs && !fk && !(isreg && R->creg[srcof(R, c)] == R->iscr))
     t = tabscr(R, a, &b);
   if (t >= 0 && vk && !knum && R->mode == M_EMIT) {  /* (an object) */
     if (!flush1(R, a)) return 0;
@@ -2882,12 +2921,12 @@ static int lowset (TR *R, int pc) {
   if (fk && !toint(R, pc, &b)) return 0;
   item = (el < 0 && (!hs || luaJ_mutated("t2.hash.set"))) ? itemkey(R, &b)
                                                           : MAXFACTS;
-  known = isreg && t >= 0 && hasfact(R, srcof(R, a), item);
+  known = isreg && t >= 0 && hd < 0 && hasfact(R, srcof(R, a), item);
   if (isreg)  /* (a constant may go to the hash part) */
     newfact(R, srcof(R, a), item);
   if (R->mode == M_EMIT) {
-    int pre = el < 0 ? (known ? 'k' : t < 0 ? "ah"[hs] : 'p') : t < 0 ? 'r' : 'x';
-    if (!keyname(R, ks, &b, t)) return 0;
+    int pre = hd >= 0 ? 'u' : el < 0 ? (known ? 'k' : t < 0 ? "ah"[hs] : 'p') : t < 0 ? 'r' : 'x';
+    if (!keyname(R, ks, &b, hd >= 0 ? hd : t)) return 0;
     w = (el >= 0 || known) ? ref(K_NEXT, 0) : (isreg && !hs) ?
         newexit(R, EX_GUARD, pc, pc, a, 5) : newslow(R, pc, 0);
     if (isreg && v.ty == TY_FLT && v.reg != 7) {
@@ -2897,6 +2936,7 @@ static int lowset (TR *R, int pc) {
     it = isreg ? stidx("tm_%cset%c_%d%s", pre, TYC(v.ty), v.reg, ks)
                : stidx("tm_%cset%c%s", pre, "mk"[vk], ks);
     if ((it = t1item(R, it, pc, w)) < 0) return 0;
+    if (hd >= 0) R->items[it].tslot = hdrslot(R, pc) + 1;
     setkey(R, it, &b, el);
     if (vk && knum && t >= 0) {
       R->items[it].baked = 1; R->items[it].noff = rawtt(&KT(R, pc)[c]);

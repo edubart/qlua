@@ -159,6 +159,48 @@ JIT_STENCIL(psetf_##d##_##ks##_##t) { PSET(PH(t), K, LUA_VNUMFLT, v->n = F(d), )
 #define PSI(d,ks,K,t)  \
 JIT_STENCIL(pseti_##d##_##ks##_##t) { PSET(PH(t), K, LUA_VNUMINT, v->i = I(d), ) }
 
+/* STUDY: the array of a table by its address in a register (or, 9, in the slot RB);
+   its size is in the slot after RB.  hdr: both, of a table; hdn: that has no
+   metatable */
+#define gu0 gi0
+#define gu1 gi1
+#define gu2 gi2
+#define gu3 gi3
+#define gu4 gi4
+#define gu9 ivalue(JIT_vRB)
+#define UITEM(k,h,test,...)  \
+  T_ARRIDX(u_, k)  \
+  if (jit_likely(u_ < l_castS2U((JIT_vRB + 1)->value_.i))) {  \
+    char *arr_ = (char *)(uintptr_t)gu##h;  \
+    lu_byte *tag_ = cast(lu_byte*, arr_) + sizeof(unsigned) + u_; (void)tag_;  \
+    if (jit_likely(test)) {  \
+      Value *v = &((Value *)arr_)[(lua_Integer)~u_]; __VA_ARGS__; JIT_NEXT(); } }  \
+  JIT_GOTO(X0);
+#define UD(d,ks,K,h)  \
+JIT_STENCIL(ugeti_##d##_##ks##_##h) { UITEM(K, h, *tag_ == LUA_VNUMINT, I(d) = v->i) }  \
+JIT_STENCIL(ugett_##d##_##ks##_##h) { UITEM(K, h, *tag_ == ctb(LUA_VTABLE), I(d) = (lua_Integer)(uintptr_t)v->gc) }  \
+JIT_STENCIL(useti_##d##_##ks##_##h) { UITEM(K, h, 1, *tag_ = LUA_VNUMINT; v->i = I(d)) }
+#define UK(ks,K,h)  \
+JIT_STENCIL(ugetf_7_##ks##_##h) { UITEM(K, h, *tag_ == LUA_VNUMFLT, F(7) = v->n) }  \
+JIT_STENCIL(usetf_7_##ks##_##h) { UITEM(K, h, 1, *tag_ = LUA_VNUMFLT; v->n = F(7)) }  \
+UD(0,ks,K,h) UD(1,ks,K,h) UD(2,ks,K,h) UD(3,ks,K,h) UD(4,ks,K,h)
+#define UH(h) UK(0,KEY(0),h) UK(1,KEY(1),h) UK(2,KEY(2),h) UK(3,KEY(3),h) UK(4,KEY(4),h) UK(k,(*(const lua_Integer *)&JIT_DATA(KC)),h)
+EACHI(UH) UH(9)
+#define UHSET(h)  \
+  JIT_vRA->value_.i = (lua_Integer)(uintptr_t)(h)->array; (JIT_vRA + 1)->value_.i = (lua_Integer)(h)->asize;
+#define UHDR(d,t)  \
+JIT_STENCIL(hdr_##d##_##t) { Table *h = PH(t); UHSET(h) I(d) = JIT_vRA->value_.i; JIT_NEXT(); }  \
+JIT_STENCIL(hdn_##d##_##t) { Table *h = PH(t);  \
+  if (jit_unlikely(h->metatable != NULL)) JIT_GOTO(X0);  \
+  UHSET(h) I(d) = JIT_vRA->value_.i; JIT_NEXT(); }
+#define UHDRM(t)  \
+JIT_STENCIL(hdr_9_##t) { Table *h = PH(t); UHSET(h) JIT_NEXT(); }  \
+JIT_STENCIL(hdn_9_##t) { Table *h = PH(t);  \
+  if (jit_unlikely(h->metatable != NULL)) JIT_GOTO(X0);  \
+  UHSET(h) JIT_NEXT(); }
+#define UHDRS(t) UHDR(0,t) UHDR(1,t) UHDR(2,t) UHDR(3,t) UHDR(4,t) UHDRM(t)
+EACHI(UHDRS) UHDRS(9)
+
 /* a store of a number into an item known to have a value ('LY_ITEM',
    ljit_r_tr.c): the array has it, and '__newindex' does not matter */
 #define KSET(nm,k,t,tagv,ASSIGN)  \

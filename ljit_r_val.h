@@ -8,13 +8,14 @@
 */
 #define NVN	256
 #define NVAL	24
-enum { V_SLOT, V_K, V_ADD, V_ARITH, V_UPV, V_LS, V_LI };
+enum { V_SLOT, V_K, V_ADD, V_ARITH, V_UPV, V_LS, V_LI, V_HDR };
 typedef struct { uint64_t w[NVN / 64]; } Vset;
-typedef struct Vn { short op, x, y, val; int off; uint64_t k; Vset anc; int n, tab, hot; } Vn;
+typedef struct Vn { short op, x, y, val; int off; uint64_t k; Vset anc; int n, tab, hot, set; } Vn;
 typedef struct Vals {
   Vn vn[NVN]; int nvn, nval;
   short loadof[NVAL];
   short *at;          /* [nb] the Vn that a load gives, or a store sets; or -1 */
+  short *hdr;         /* [nb] that of the array's header */
   uint32_t *kills;    /* [nb] virtual slots whose value ends */
   unsigned char *num; /* [nb] a store of what should be a number */
 } Vals;
@@ -165,6 +166,8 @@ static int valwalk (Vwalk *W, int lo, int hi) {
         TValue kv;
         if ((x = slotvn(W, t)) < 0) break;
         V->vn[x].tab = 1;
+        if ((valflags() & 128) && (V->hdr[pc - R->h] = (short)(y = vnof(V, V_HDR, x, 0, 0, 0))) >= 0) {
+          V->vn[y].n++; V->vn[y].set |= set; if (R->loop[pc] >= 0) V->vn[y].hot = 1; }
         if (op == OP_GETI || op == OP_SETI) { setivalue(&kv, k); y = kvn(V, &kv); }
         else {
           const TValue *v = specval(R, pc, k, 0, &ty);
@@ -228,12 +231,13 @@ static int findvals (TR *R) {
   V = (Vals *)tmem(R, sizeof(Vals));
   if (V == NULL) return 0;
   V->at = (short *)tmem(R, nb * sizeof(short));
+  V->hdr = (short *)tmem(R, nb * sizeof(short));
   V->kills = (uint32_t *)tmem(R, nb * sizeof(uint32_t));
   V->num = (unsigned char *)tmem(R, nb);
   W.np = (short *)tmem(R, (size_t)R->vn * sizeof(short));
   W.pred = (short *)tmem(R, (size_t)R->vn * sizeof(short));
   if (R->why != NULL) return 0;
-  memset(V->at, -1, nb * sizeof(short));
+  memset(V->at, -1, nb * sizeof(short)); memset(V->hdr, -1, nb * sizeof(short));
   W.R = R; W.V = V; W.last = -1;
   memset(W.map, -1, sizeof(W.map));
   for (pc = R->h; pc < R->vn; pc++) {
@@ -249,10 +253,11 @@ static int findvals (TR *R) {
   valwalk(&W, R->h, R->e);
   for (j = 0; j < V->nvn && n < NVAL; j++) {
     Vn *v = &V->vn[j];
-    if ((v->op == V_LS || v->op == V_LI) && (v->n >= 2 || v->hot)) {
-      if (v->n < 2) {  /* the same in every turn of its loop? */
+    if ((((v->op == V_LS || v->op == V_LI) && !(valflags() & 256)) || v->op == V_HDR) && (v->n >= 2 || v->hot)) {
+      if (v->op == V_HDR && n + 1 >= NVAL) continue;
+      if (v->n < (v->op == V_HDR ? 3 : 2)) {  /* the same in every turn of its loop? */
         int h = -1, dead = 0;
-        for (pc = R->h; pc < R->vn; pc++) if (V->at[pc - R->h] == j) h = R->loop[pc];
+        for (pc = R->h; pc < R->vn; pc++) if (V->at[pc - R->h] == j || V->hdr[pc - R->h] == j) h = R->loop[pc];
         for (pc = R->h; pc < R->vn && !dead; pc++)
           if (inr(R, pc) && R->loop[pc] == h && !R->cold[pc]) {
             Vset D; valends(R, V, pc, &D, 0); dead = vdies(V, j, &D);
@@ -260,6 +265,7 @@ static int findvals (TR *R) {
         if (dead || h < 0) continue;
       }
       v->val = (short)n; V->loadof[n++] = (short)j;
+      if (v->op == V_HDR) V->loadof[n++] = -1;  /* (the size) */
     }
   }
   V->nval = n;
@@ -269,7 +275,7 @@ static int findvals (TR *R) {
     if (!inr(R, pc)) continue;
     valends(R, V, pc, &D, 0);
     for (k = 0; k < n; k++)
-      if (vdies(V, V->loadof[k], &D)) V->kills[pc - R->h] |= 1u << k;
+      if (V->loadof[k] >= 0 && vdies(V, V->loadof[k], &D)) V->kills[pc - R->h] |= 1u << k;
   }
   R->vals = V;
   return n;
@@ -279,6 +285,12 @@ static int findvals (TR *R) {
 static int valslot (TR *R, int pc) {
   int e;
   if (R->vals == NULL || (e = R->vals->at[pc - R->h]) < 0) return -1;
+  e = R->vals->vn[e].val;
+  return e < 0 ? -1 : R->nv0 + e;
+}
+static int hdrslot (TR *R, int pc) {
+  int e;
+  if (R->vals == NULL || (e = R->vals->hdr[pc - R->h]) < 0) return -1;
   e = R->vals->vn[e].val;
   return e < 0 ? -1 : R->nv0 + e;
 }
