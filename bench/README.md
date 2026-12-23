@@ -54,6 +54,15 @@ Programs that compare qlua with stock Lua 5.5 and LuaJIT 2.1, a runner made to b
 
 They were chosen by field, style and angle, without knowing their times. What left for them was ours, with an angle that a newcomer has too: the generator and the logarithms of montecarlo are in peak_fit and customer_segments, the pixels of imagefilter in photo_filter, the vectors of neuralnet in customer_segments, the divisions of collatz in calendar, the moving objects of bounce and gamelogic in fish_school. Not covered any more: `//` (the tests do), a histogram, and dispatch on the kind of an object but for richards and minivm. array3d stays, though the JIT is slow on it: no other program checks bounds in methods.
 
+**Numbers from before and after this change cannot be compared.** Both sets with the same binary (dd8c437d), geomeans of wall time:
+
+| | JIT vs stock | JIT vs LuaJIT | numeric only, vs stock | vs LuaJIT |
+|:---|---:|---:|---:|---:|
+| set until 2026-12-22 | 4.70 | 0.76 | 6.15 | 0.80 |
+| this set | 4.56 | 0.68 | 5.67 | 0.65 |
+| short runs, until 2026-12-22 | 1.95 | 0.76 | 2.16 | 0.71 |
+| short runs, this set | 1.91 | 0.72 | 2.02 | 0.65 |
+
 Not covered on purpose: programs that mostly wait for one C function (`load`, long `string.rep`), and `string.pack`, `utf8`, integers above 2^53 or `<close>`, which LuaJIT lacks.
 
 ## Use
