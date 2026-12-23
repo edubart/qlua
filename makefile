@@ -81,8 +81,11 @@ MYLIBS= -ldl
 
 
 CC= gcc
-# (Optionally we can use -march=native -mno-avx512f.)
-CFLAGS= -Wall -O2 $(LTO_CFLAGS) $(MYCFLAGS) -fno-stack-protector -fno-common $(JIT_CFLAGS)
+# x86_64 only: the CPUs that the build runs on.  x86-64-v3 is Haswell (2013),
+# Zen (2017) and newer; 'make MARCH=x86-64' is for all of them.  An -march in
+# MYCFLAGS wins.
+MARCH= x86-64-v3
+CFLAGS= -Wall -O2 $(LTO_CFLAGS) $(MARCH_CFLAGS) $(MYCFLAGS) -fno-stack-protector -fno-common $(JIT_CFLAGS)
 AR= ar rc
 RANLIB= ranlib
 RM= rm -f
@@ -113,7 +116,8 @@ LTO= 1
 # What the JIT needs to know of each machine; the rest is in ljit_<machine>.h
 # and ljitgen_<machine>.lua.
 # PROBE: the macro of the compiler and the attribute of the stencils;
-# SFLAGS: flags of the stencils
+# SFLAGS: flags of the stencils (for any x86_64: with x86-64-v3 they pass all
+# checks too, but programs take the same cycles, 0.1% more on average)
 JIT_PROBE_x86_64= __x86_64__ __attribute__((preserve_none))
 JIT_SFLAGS_x86_64= -mcmodel=small -fcf-protection=none -march=x86-64
 JIT_SFLAGS_clang_x86_64= $(JIT_SFLAGS_x86_64)
@@ -164,6 +168,11 @@ MYCFLAGS= $(LOCAL) -std=gnu99 -DLUA_USE_POSIX -DLUA_USE_DLOPEN
 MYLDFLAGS=
 MYLIBS=
 endif
+endif
+
+ifneq ($(filter x86_64-%,$(MACHINE)),)
+# (results must stay those of a CPU without fused multiply-add)
+MARCH_CFLAGS= $(addprefix -march=,$(MARCH)) -ffp-contract=off
 endif
 
 ifeq ($(JIT),1)
@@ -323,10 +332,11 @@ echo:
 
 $(ALL_O): makefile ltests.h compiler.stamp
 
-# another compiler (or version, or target): everything again
+# another compiler (or version, or target) or machine flag: everything again
+STAMP= { $(CC) --version; echo $(filter -m%,$(CFLAGS)); } 2>&1
 $(JIT_S_O): compiler.stamp
 compiler.stamp: FORCE
-	@$(CC) --version 2>&1 | cmp -s - $@ || $(CC) --version > $@ 2>&1
+	@$(STAMP) | cmp -s - $@ || $(STAMP) > $@
 FORCE:
 
 # DO NOT EDIT

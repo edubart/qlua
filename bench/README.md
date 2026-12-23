@@ -81,7 +81,7 @@ A run has six engines:
 
 | engine | what |
 |:---|:---|
-| `stock` | Lua 5.5.1 as released, its own makefile (`build-engines.sh`) |
+| `stock` | Lua 5.5.1 as released, its own makefile (`build-engines.sh`), so for any amd64; ours needs x86-64-v3 (`MARCH` in the makefile) |
 | `luajit` | the `luajit` in the path |
 | `interp` | our release build with `LUA_JIT=0` |
 | `tier1` | the same with `LUA_JIT_TIER=1` |

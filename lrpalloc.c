@@ -17,6 +17,8 @@
 ** with 'lua_getallocf' and free through it from an exit handler.
 */
 
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "lua.h"
@@ -110,6 +112,18 @@ static inline void freeblock (void *ptr) {
   else
     freeslow(ptr);
 }
+
+
+#if defined(__AVX2__)
+/* a message instead of an illegal instruction (see MARCH in the makefile) */
+static __attribute__((constructor)) void checkcpu (void) {
+  __builtin_cpu_init();
+  if (!__builtin_cpu_supports("avx2")) {
+    fputs("lua: built for CPUs with AVX2; use 'make MARCH=x86-64'\n", stderr);
+    exit(EXIT_FAILURE);
+  }
+}
+#endif
 
 
 extern void *lrp_alloc (void *ud, void *ptr, size_t osize, size_t nsize);
