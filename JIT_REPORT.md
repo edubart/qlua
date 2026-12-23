@@ -160,12 +160,18 @@ Small mechanisms that matter to one program each, kept for now: second cache way
 
 ## Next
 
-LuaJIT with one of its own optimizations switched off, on the 40 programs: without loop unrolling 1.24 times slower, without forwarding of loads 1.18, without allocation sinking 1.03, without removal of bounds checks 1.02, all together 1.36. So first, each as a short experiment judged by instruction counts on the 40 programs, and in the end on at least 20 new programs that nobody has read:
+LuaJIT with one of its own optimizations switched off, on the 40 programs: without loop unrolling 1.24 times slower, without forwarding of loads 1.18, without allocation sinking 1.03, without removal of bounds checks 1.02, all together 1.36.
 
-1. **What does not change is done once, before the loop**: the first iteration of its own, which `ipairs` loops have, for all loops; checks, lookups and loads whose inputs the loop does not change move into it.
-2. **A value that was loaded or stored is used again** instead of being loaded a second time ("values of loads as facts" gave nothing on the old programs, without a first iteration).
-3. **Calls**: 7.6% of the cycles of the 40.
-4. **Temporary objects** that never leave a function: raytrace 0.22, hobby (complex numbers) 0.23, heron.
+**Tried and dropped** (2026-12-23, branch `study/peel`, prototypes): using a loaded value again instead of loading it a second time, with the first iterations that loops have. An instrumented interpreter gave the bound: 6.6 to 10.7% of the instructions on the 40 are such repeats. Reached: instructions -2.9% on the 40 (-1.1% on the half that the idea was not derived from), cycles -1.5%, short runs +5%, about 450 lines; huckel_orbitals -32%, house_prices -14%, but peak_fit +10 to +14%, lu +9%. Address and size of arrays in registers: -0.7% instructions, +1% cycles. First iterations for more loops: nothing. Arithmetic that is the same in every turn: 1.1% of the instructions, not tried.
+
+What stopped it is the register allocator: a variable has one register for the whole region or none, and there are five for integers. It is what also limits lu, fft, nbody and sha256 (spills and moves are 20 to 25% of their instructions).
+
+Next:
+
+1. Registers per loop instead of per region (live ranges split at loops): first a bound, then a prototype.
+2. Inlining functions that set an upvalue (bound 1.7% on the 40), several callees at one place (2%).
+3. Causes counted over programs that are not numeric, as was done for the 40 numeric ones; new unread programs, at least 20.
+4. Temporary objects that never leave a function: raytrace 0.22, hobby (complex numbers) 0.23, heron.
 
 Rounds up to now, and what they left open:
 
