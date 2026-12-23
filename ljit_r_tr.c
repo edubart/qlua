@@ -652,6 +652,10 @@ static int tmst (TR *R, int pc) {
 /* a C function of floats and nothing else, which gives a float */
 typedef void (*FltFn) (void);  /* (of one or two arguments) */
 static lua_Number fatan (lua_Number x) { return l_mathop(atan2)(x, 1); }
+/* (not libm's: GCC has an inline form, which gives another NaN) */
+static lua_Number ffmod (lua_Number x, lua_Number y) {
+  return l_mathop(fmod)(x, y);
+}
 static lua_Number fpow (lua_Number x, lua_Number y) {
   return luai_numpow(NULL, x, y);
 }
@@ -666,7 +670,7 @@ builtins[NBUILTIN] = {
   {'m', "sqrt", 1, 1, NULL}, {'m', "abs", 1, 1, NULL},
   {'m', "min", 2, 3, NULL}, {'m', "max", 2, 3, NULL},
   {'b', "assert", 1, 255, NULL},
-  {'m', "fmod", 2, 2, FN(fmod)}, {'m', "exp", 1, 1, FN(exp)},
+  {'m', "fmod", 2, 2, FN(ffmod)}, {'m', "exp", 1, 1, FN(exp)},
   {'m', "log", 1, 1, FN(log)}, {'m', "sin", 1, 1, FN(sin)},
   {'m', "cos", 1, 1, FN(cos)}, {'m', "tan", 1, 1, FN(tan)},
   {'m', "asin", 1, 1, FN(asin)}, {'m', "acos", 1, 1, FN(acos)},
