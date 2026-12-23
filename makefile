@@ -134,8 +134,9 @@ JIT_SFLAGS_riscv64= -mcmodel=medany -march=rv64g -mabi=lp64d -mno-relax \
 	-Wno-array-bounds
 
 # toolchain probe: GCC or clang for a system and a machine we know, 64-bit
-# and little-endian, with musttail (ljit.h checks the rest: C, longjmp errors)
-JIT_PROBE_SRC= \#if !defined(__GNUC__) || \
+# and little-endian, with musttail; not Intel's clang, which was never tried
+# and has fast arithmetic by default (ljit.h checks the rest: C, longjmp errors)
+JIT_PROBE_SRC= \#if !defined(__GNUC__) || defined(__INTEL_LLVM_COMPILER) || \
 	!defined($(word 1,$(JIT_PROBE))) || \
 	!(defined(__linux__) || defined(_WIN64)) || \
 	__SIZEOF_POINTER__ != 8 || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__\n\#error\n\#endif\n \
@@ -143,7 +144,7 @@ JIT_PROBE_SRC= \#if !defined(__GNUC__) || \
 	$(word 2,$(JIT_PROBE)) int g_(int x) \
 	{ __attribute__((musttail)) return f_(x); }
 
-ifneq ($(findstring clang,$(shell $(CC) --version 2>/dev/null)),)
+ifneq ($(findstring __clang__,$(shell $(CC) -dM -E -x c /dev/null 2>/dev/null)),)
 CLANG= clang_
 CWARNGCC=
 endif
