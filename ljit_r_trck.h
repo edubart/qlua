@@ -540,7 +540,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     for (s = 0; s < ROOM(R); s++)
       S->mem[s] = S->L[0][s] = S->L[1][s] = S->L[2][s] = vnew(K->pc, 256 + s);
     memset(S->reg, 0, sizeof(S->reg)); memset(S->out, 0, sizeof(S->out));
-    S->nf = S->room = S->t1call = 1; *J = *S; return;
+    S->nf = S->room = 0; S->t1call = 1; *J = *S; return;
   }
   p = strrchr(nm, '_');  /* the last register, and the one before it */
   p = (p != NULL) ? p + 1 : nm;
