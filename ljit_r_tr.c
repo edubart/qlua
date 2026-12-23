@@ -3068,7 +3068,9 @@ static int lowgetupval_c (TR *R, int pc) {
   int ty = desttype(R, pc, a);
   if (ty == TY_TAB) ty = 0;
   if (!killcopies(R, a) || (f = memof(R, f)) < 0) return 0;
-  w = newslow(R, pc, 0);
+  R->exty = ty;
+  w = newslow(R, pc, ty != 0);
+  R->exty = 0;
   if (ty != 0 && !def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
     it = ty == 0 ? slotitem(R, JIT_ST_t2_upm_c, a)
@@ -4620,8 +4622,7 @@ static int loadtype (CallInfo *ci, const TRGuard *g) {
   if (luaJ_mutated("t2.peek.type")) return TY_UNK;
   switch (GET_OPCODE(i)) {
     case OP_GETUPVAL:  /* (of the region's closure: not when inlined) */
-      lua_assert(g->off == 0);
-      return tagtype(clLvalue(s2v(ci->func.p))->upvals[GETARG_B(i)]->v.p);
+      return tagtype(clLvalue(s2v(base - 1))->upvals[GETARG_B(i)]->v.p);
     case OP_GETI: setivalue(&k, GETARG_C(i)); break;
     case OP_GETFIELD: k = g->p->k[GETARG_C(i)]; break;
     case OP_TFORCALL:
