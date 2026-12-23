@@ -273,13 +273,17 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
   for (s = 0; s < ROOM(R); s++) {
     int v = d[s], ty = TYPE(v), c;
     if (ISARR(R, s)) {
-      int o = R->arrof[s - ARRS(R)];
+      int o = R->arrof[s - ARRS(R)], items = 0;
       if (!(v & ST_REG)) continue;
       c = R->wcol[webfind(R, WIN(R, m, s))];
-      if (in) { ck(!S->reg[c], "register of two values", s); S->reg[c] = ckarr(L[o]); }
-      for (i = 0; i < R->nlayout; i++)  /* (without items no one uses it) */
-        ck(!(R->nodes[m].facts[o] >> i & 1) || R->layout[i].key != NULL ||
-           R->layout[i].ty != TY_FLT || S->reg[c] == ckarr(L[o]), "not the array", o);
+      for (i = 0; i < R->nlayout; i++)
+        items |= (R->nodes[m].facts[o] >> i & 1) && R->layout[i].key == NULL &&
+                 R->layout[i].ty == TY_FLT;
+      if (in) {
+        ck(!S->reg[c], "register of two values", s);
+        S->reg[c] = items ? ckarr(L[o]) : V_STALE;
+      }
+      ck(!items || S->reg[c] == ckarr(L[o]), "not the array", o);
       continue;
     }
     if (v & ST_COPY) {
