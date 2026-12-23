@@ -1,6 +1,7 @@
 -- tier 2: integers without a register in slots that held something else before:
 -- the limit of a loop that did not run, tables, strings, floats; variables
 -- changed by debug.setlocal, seen by hooks, over yields
+-- may crash: with lua_assert on, where stock itself does not allow a float index
 local function show(...) local t = table.pack(...) for i = 1, t.n do t[i] = (math.type(t[i]) or type(t[i])) .. ":" .. tostring(t[i]) end print(table.concat(t, " ")) end
 local mi, ma = math.mininteger, math.maxinteger
 local function live(tag) local t = {tag} for i = 1, 100 do local n, v = debug.getlocal(2, i) if not n then break end if n ~= "(temporary)" and n ~= "(C temporary)" then t[#t+1] = n .. "=" .. (math.type(v) or type(v)) .. ":" .. (type(v) == "number" and tostring(v) or "") end end print(table.concat(t, " ")) end
