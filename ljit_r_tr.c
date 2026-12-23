@@ -1547,11 +1547,12 @@ static int fall (TR *R, int tpc) {
 ** =======================================================
 */
 
-/* (MARK) a use of the register of 's' */
+/* (MARK) a use of the register of 's'; without one, an upvalue costs much more
+   than a slot: it is copied to one each time */
 static void countuse (TR *R, int s) {
   if (R->mode != M_MARK) return;
   R->wwt[webfind(R, (IN(R, R->n)[s] & ST_REG) ? WIN(R, R->n, s)
-                    : WOUT(R, R->n, s))] += 2 * R->w;
+                    : WOUT(R, R->n, s))] += (s >= R->nr ? 4 : 2) * R->w;
   R->gain += R->w;
 }
 
