@@ -106,6 +106,7 @@ typedef int State;
 #define FB_RUNS		7	/* what the region left out at pc does run */
 typedef struct TRFb {
   const Proto *p;      /* (only compared) */
+  const void *field;   /* (as well) see 'fieldleft', or NULL */
   int pc; short slot; short ty;
 } TRFb;
 
@@ -2633,10 +2634,18 @@ static int lowself (TR *R, int pc) {
 
 /* the baked access to a field at 'pc' failed; when it does so again and again,
    as with a field that is nil at times, it gets the code of tier 1 (as what
-   was left out: 'findfb' with 3) */
+   was left out: 'findfb' with 3), and so do all accesses to fields of this name:
+   else each costs a version */
 static Ref leavefield (TR *R, int pc) {
   if (luaJ_mutated("t2.field.leave")) return newslow(R, pc, 0);
   return newexit(R, EX_GUARD, pc, pc, GETARG_A(R->code[pc]), 3);
+}
+
+static int fieldleft (TR *R, const TValue *key) {
+  int i;
+  for (i = 0; i < R->v->nfb; i++)
+    if (R->v->fb[i].field == gcvalue(key)) return 1;
+  return 0;
 }
 
 static int lowgetfield (TR *R, int pc) {
@@ -2644,9 +2653,7 @@ static int lowgetfield (TR *R, int pc) {
   int a = GETARG_A(i), ty, t, it;
   uint32_t nc = bakedsite(R, pc, 3);
   char ks[24];
-  const TRFb *f = findfb(R, pc, a, 0);  /* (a load of a type gave none) */
-  if (nc == 0 || findfb(R, pc, a, 3) != NULL || (f != NULL && f->ty == TY_ANY))
-    return memop(R, pc);
+  if (nc == 0 || fieldleft(R, &KT(R, pc)[GETARG_C(i)])) return memop(R, pc);
   if (!tabopnd(R, GETARG_B(i), a, &t)) return 0;
   if (t < 0) return memop(R, pc);
   ty = desttype(R, pc, a);
@@ -2668,7 +2675,7 @@ static int lowsetfield (TR *R, int pc) {
   Ref w;
   uint32_t nc = bakedsite(R, pc, 1);
   Opnd v;
-  if (nc == 0 || findfb(R, pc, GETARG_A(i), 3) != NULL) return memop(R, pc);
+  if (nc == 0 || fieldleft(R, &KT(R, pc)[GETARG_B(i)])) return memop(R, pc);
   if (!tabopnd(R, GETARG_A(i), -1, &t)) return 0;
   if (t < 0) return memop(R, pc);
   v.reg = -1; v.ty = 0;
@@ -3815,6 +3822,7 @@ static TRVer *newver (const TRGuard *g, int ty) {
   int n = g ? g->v->nfb : 0;
   TRVer *v = (TRVer *)calloc(1, sizeof(TRVer) + (size_t)n * sizeof(TRFb));
   TRFb *f;
+  Instruction i;
   if (v == NULL || g == NULL) return v;
   memcpy(v->fb, g->v->fb, (size_t)n * sizeof(TRFb));
   v->nfb = n;
@@ -3832,6 +3840,10 @@ static TRVer *newver (const TRGuard *g, int ty) {
     if (f->ty == ty) { free(v); return NULL; }
     f->ty = (short)ty;
   }
+  i = g->p->code[g->pc];  /* (ANY: a load of a type gave none) */
+  if (f->ty == FB_RUNS || (f->ty == TY_ANY && f->slot == GETARG_A(i)))
+    f->field = GET_OPCODE(i) == OP_GETFIELD ? gcvalue(&g->p->k[GETARG_C(i)]) :
+               GET_OPCODE(i) == OP_SETFIELD ? gcvalue(&g->p->k[GETARG_B(i)]) : NULL;
   return v;
 }
 
