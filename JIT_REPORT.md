@@ -8,19 +8,19 @@ Geomeans of wall time over the 32 programs of `bench/README.md`, on an i9-14900K
 
 | programs | JIT vs LuaJIT 2.1 | JIT vs stock Lua 5.5.1 | tier 1 only vs stock | interpreter vs stock |
 |:---|---:|---:|---:|---:|
-| numeric (17) | 0.81 | 6.20 | 2.80 | 1.02 |
-| other (15) | 0.69 | 3.43 | 2.70 | 1.24 |
-| **all 32** | **0.75** | **4.70** | **2.75** | **1.12** |
+| numeric (19) | 0.65 | 5.67 | 2.80 | 1.04 |
+| other (13) | 0.71 | 3.32 | 2.70 | 1.27 |
+| **all 32** | **0.68** | **4.56** | **2.76** | **1.13** |
 
-The goal, 1.0x LuaJIT, is not reached. On numeric programs by authors who do not know the JIT it is lower: about 0.61x LuaJIT on 8 that nobody who works on the JIT has read, 0.74x on 8 others that were studied after a first blind measurement of 0.61x. The whole table varies by about 1% from run to run.
+The goal, 1.0x LuaJIT, is not reached. Since 2026-12-23 six of the 32 programs are by authors who had not seen the JIT, because ours were not written as other people write; the set before gives 0.76x LuaJIT and 4.70x stock (numeric 0.80 and 6.15) with the same binary. On numeric programs by authors who do not know the JIT it is lower: about 0.61x LuaJIT on 8 that nobody who works on the JIT has read, 0.74x on 8 others that were studied after a first blind measurement of 0.61x. The whole table varies by about 1% from run to run.
 
 - **Compiling** takes 0.1 to 10 ms, under 5% of a run except for matrixlib (21%).
-- **Short runs** (2 to 20 ms in stock, `bench/results/current-small.md`): 2.04x stock, 0.75x LuaJIT; montecarlo lost 69% (0.7 ms) to compiling a large loop that was rejected before. Tier 1 compiles a function after 64 calls or loop turns, tier 2 a loop or function after 2048 more and a new version after 256 failures of a check. With 64 for all three, short runs were at 1.80x; with 4096 for tier 2, spectralnorm lost 4% in normal runs.
+- **Short runs** (2 to 20 ms in stock, `bench/results/current-small.md`): 1.91x stock, 0.72x LuaJIT. Tier 1 compiles a function after 64 calls or loop turns, tier 2 a loop or function after 2048 more and a new version after 256 failures of a check. With 64 for all three, short runs were at 1.80x; with 4096 for tier 2, spectralnorm lost 4% in normal runs.
 - **Peak memory** is 1.4 times stock's and 1.2 times LuaJIT's.
-- Furthest behind LuaJIT: raytrace 0.23 (temporary objects), matrixlib 0.35, fib 0.37 (calls), array3d 0.40, bounce 0.43, neuralnet 0.51, knucleotide 0.52.
+- Furthest behind LuaJIT: raytrace 0.23 (temporary objects), calendar 0.27 (`math.floor` through the global), motor_tuning 0.29 (closures), matrixlib 0.33, peak_fit 0.36, customer_segments 0.36 (`ipairs`).
 - Open question: coroutines rarely (about 1 process in 80, once in all runs of a set) takes 30 to 65% more cycles for the same instructions. Older versions do too.
-- Level or ahead: imagefilter, collatz, binarytrees, sort, json, sparse, minivm, gamelogic; mandelbrot and coroutines within 2%.
-- Older numbers cannot be compared: until 2026-12-22 there were 64 programs in five suites, 21 of them closed to everyone who worked on the JIT. The last result there (42cddb14) was 0.82x LuaJIT and 2.93x stock; on the closed ones 0.97 and 0.87. So the lower number now comes from the choice of programs, more of them numeric, not from a slower JIT.
+- Level or ahead: photo_filter, binarytrees, sort, json, sparse, minivm; mandelbrot and coroutines within 3%.
+- Older numbers cannot be compared: until 2026-12-22 there were 64 programs in five suites (42cddb14: 0.82x LuaJIT, 2.93x stock).
 - Object and text programs spend about half of their cycles in C: strings, tables, allocation, garbage collection.
 
 ## Goal and rules
@@ -105,7 +105,7 @@ Bugs of stock Lua 5.5 are the same here: they are reported upstream, not fixed i
 `testes-jit/check.sh` (about 3 minutes) and `check.sh --full` (10 to 15). The full check has:
 
 - the upstream suite with everything compiled, with an exit after every instruction and with the JIT off, also with assertions, sanitizers and a stack that moves at every chance;
-- 365 Lua programs compared with stock Lua (`testes-jit/run.sh`: 316 cases of the JIT, and a suite of 49 files with 15 libraries of other authors), without the JIT, with tier 1 only and with both tiers; the suite and the cases of that time ran 96% of the lines of stock's C code;
+- 368 Lua programs compared with stock Lua (`testes-jit/run.sh`: 316 cases of the JIT, and a suite of 52 files with 15 libraries of other authors), without the JIT, with tier 1 only and with both tiers; the suite and the cases of that time ran 96% of the lines of stock's C code;
 - about 60,000 generated programs from twenty-two generators;
 - mutation testing: each of the 332 guards and decisions is removed once, and a test must notice (four are known: they cannot matter on amd64, or only the self-check sees them);
 - a self-check of the region compiler against a second model of registers and slots;
