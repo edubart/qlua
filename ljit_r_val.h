@@ -97,7 +97,7 @@ static void valends (TR *R, Vals *V, int pc, Vset *D, int all) {
     }
     return;
   }
-  if (op == OP_CALL && !R->ipair[pc]) hi = R->nv0, lo = GETARG_A(i);
+  if (op == OP_CALL && !R->ipair[pc]) hi = 256, lo = GETARG_A(i);
   else wrslots(R, pc, &lo, &hi);
   for (j = 0; j < V->nvn; j++)
     if (V->vn[j].op == V_SLOT && V->vn[j].x >= lo && V->vn[j].x < hi) VADD(D, j);

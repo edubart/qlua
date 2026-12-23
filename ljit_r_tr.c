@@ -4489,7 +4489,6 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
       R->ipair[pc] = (unsigned char)isipairs(R, pc);
   for (pc = R->h; pc <= R->e; pc++) inlineat(R, pc, 1);
   R->nv0 = 0; R->vals = NULL; R->valsrc = -1;
-  if ((valflags() & 1) && R->nr + 3 + NVAL + p->sizeupvalues < 240) { R->nv0 = R->nr + 3; R->nr += 3 + NVAL; }
   R->nb = R->vn - R->h;
   nb = (size_t)R->nb;
   R->weight = (unsigned *)tmem(R, nb * sizeof(unsigned));
@@ -4499,8 +4498,11 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
     if (inr(R, pc)) R->plan[pc] = (unsigned char)plan(R, pc);
   weights(R);
   loops(R);
-  if (R->nv0 && !(valflags() & 32)) findvals(R);
-  if (valflags() & 16) R->vals = NULL;
+  if ((valflags() & 1) && R->nr + 3 + NVAL + p->sizeupvalues < 240 && (pc = findvals(R)) > 0) {
+    struct Vals *v = R->vals;  /* (what is remembered has other numbers of upvalues) */
+    R->nv0 = R->nr + 3; R->nr += 3 + pc; R->vals = v;
+    memset(R->memo, 0, MEMO * sizeof(TRMemo));
+  }
   if (R->why != NULL) goto done;
   for (pc = R->h; pc < R->vn; pc++)  /* (see 'items') */
     if (inr(R, pc) && GET_OPCODE(R->code[pc]) == OP_GETTABLE && R->loop[pc] >= 0 &&
@@ -4630,6 +4632,8 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   JitT2Ref *r = g->r;
   int ty;
   r->ndeopt++;
+  static int vg = -1; if (vg < 0) vg = getenv("LUA_VALGUARD") != NULL;
+  if (vg) { static int c; if (++c % 5000 == 0) fprintf(stderr, "GUARD %s:%d pc %d op %d slot %d hoist %d off %d v%d tried %d\n", getstr(g->p->source), luaG_getfuncline(g->p, g->pc), g->pc + 1, GET_OPCODE(g->p->code[g->pc]), g->slot, g->hoist, g->off, r->nver, g->tried); }
   if (g->n == 0) g->n0 = r->nentry;
   if (g->tried ||
       ++g->n < luaJ_threshold(L, 1) * (uint32_t)(r->nver * r->nver) ||
