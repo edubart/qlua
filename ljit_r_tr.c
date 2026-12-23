@@ -134,7 +134,7 @@ typedef struct TRGuard {
                           else -1 */
   int at;              /* where the region goes on, or -1: in inlined code */
   uint32_t nc;         /* see TRFb */
-  int tried;
+  int tried, ty;       /* (the type expected) */
   uint32_t n, n0;      /* failures; entries of the region at the first one */
 #if defined(LUAJ_PROF)
   uint32_t all, after; const char *why;
@@ -189,6 +189,7 @@ typedef struct Snap { State *st; signed char *reg; } Snap;
 
 typedef struct Exit {
   int kind, tpc, gpc, slot, hoist, pushed, item;
+  int ty;              /* the type expected (of a load, or a check), or 0 */
   Snap s;
 } Exit;
 enum { EX_T1, EX_INTERP, EX_GUARD,
@@ -333,6 +334,7 @@ typedef struct TR {
   void *mem;                      /* chunks to free, linked */
   char *top; size_t left;         /* free space of the last one */
   State *insave;                  /* the in-states before 'spill' */
+  int exty;                       /* for the next 'newexit': see 'Exit' */
   int weak;                       /* 'fixup' made one of them weaker */
   const char *why;
   lua_CFunction fns[NBUILTIN];    /* of 'builtins' */
@@ -1226,7 +1228,7 @@ static Ref newexit (TR *R, int kind, int tpc, int gpc, int slot, int hoist) {
   GROW(R, R->exits, R->nexits, R->maxexits, Exit, ref(K_EXIT, -1))
   x = &R->exits[R->nexits];
   x->kind = kind; x->tpc = tpc; x->gpc = gpc; x->slot = slot;
-  x->hoist = hoist; x->item = -1; x->pushed = R->pop;
+  x->hoist = hoist; x->item = -1; x->pushed = R->pop; x->ty = R->exty;
   x->s = snap(R);
   if (x->s.st == NULL) return ref(K_EXIT, -1);
   return ref(K_EXIT, R->nexits++);
@@ -1534,7 +1536,10 @@ static int typeditem (TR *R, int s, int ty, int known, int reg, int pc,
                       int slot, int hoist) {
   int it = (reg < 0) ? slotitem(R, stidx("t2_chk%c", TYC(ty)), s)
                      : loaditem(R, s, ty, known, reg);
-  return known ? it >= 0 : guarditem(R, it, pc, slot, hoist);
+  R->exty = ty;
+  it = known ? it >= 0 : guarditem(R, it, pc, slot, hoist);
+  R->exty = 0;
+  return it;
 }
 
 /* (EMIT) register 'd' := register 's', of type 'ty' */
@@ -2629,8 +2634,11 @@ static int keyname (TR *R, char *ks, Opnd *o, int t) {
    see 'items' */
 static int typedload (TR *R, int pc, int a, int ty, int pre,
                       const char *key, const Opnd *c, int el) {
-  Ref w = (el < 0) ? newslow(R, pc, 1) : ref(K_NEXT, 0);
   int d, how = 0;
+  Ref w = ref(K_NEXT, 0);
+  R->exty = ty;
+  if (el < 0) w = newslow(R, pc, 1);
+  R->exty = 0;
   if (pre == 'b' &&
       !layoutchk(R, pc, GETARG_B(R->code[pc]), key[1] - '0', bakedsite(R, pc),
                  &KT(R, pc)[GETARG_C(R->code[pc])], ty, w,
@@ -3703,6 +3711,7 @@ static int emitexit (TR *R, Exit *x) {
     if (g == NULL) return fail(R, "out of memory");
     g->r = R->r; g->v = R->v; g->next = R->v->guards; R->v->guards = g;
     g->p = gc->p; g->pc = x->gpc - gc->start; g->slot = x->slot - gc->off;
+    g->ty = x->ty;
     g->hoist = x->hoist; g->fslot = x->slot; g->nr = R->nr;
     g->off = (x->kind == EX_LOAD) ? gc->off : -1;
     g->at = (cx == 0) ? x->tpc : -1;
@@ -4238,6 +4247,8 @@ static TRVer *newver (const TRGuard *g, int ty) {
   v->nfb = n;
   f = findfact(v, g->p, g->pc, g->slot, g->hoist);
   if (f == NULL) {
+    if (ty < FB_NOHOIST && ty == g->ty) ty = TY_ANY;
+    else if (g->ty == TY_FLT && ty == TY_INT) ty = TY_NUM;
     f = &v->fb[v->nfb++];
     f->p = g->p; f->pc = g->pc; f->slot = (short)g->slot; f->ty = (short)ty;
   }
