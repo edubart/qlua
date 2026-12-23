@@ -74,7 +74,7 @@ function set.any(arr, n, w)
   return s
 end
 
-local xaddr = tonumber(string.format("%p", "x"))   -- the bits of the key "x"
+local xaddr = tonumber((string.format("%p", "x"):gsub("^0x", "")), 16)   -- the bits of the key "x"
 local val = {num = 1.5, int = 3, any = "v", tab = {id = 5}}
 local function mk(n, f) local t = {} for i = 1, n do t[i] = f(i) end return t end
 local function dump(arr)              -- the fields after a loop of stores
