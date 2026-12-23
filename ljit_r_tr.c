@@ -649,6 +649,7 @@ static int tmst (TR *R, int pc) {
   return stidx("tm_%s", luaJ_stencilname(PI(R, pc)->st));
 }
 
+LUAJ_HELPER lua_Number luaJ_h_nummod (lua_Number a, lua_Number b);
 /* a C function of floats and nothing else, which gives a float */
 typedef void (*FltFn) (void);  /* (of one or two arguments) */
 static lua_Number fatan (lua_Number x) { return l_mathop(atan2)(x, 1); }
@@ -691,6 +692,8 @@ static int builtin (TR *R, int pc, int depth) {
 #define ISADDMUL(op)  ((op) == OP_ADD || (op) == OP_SUB || (op) == OP_MUL ||  \
 	(op) == OP_DIV || (op) == OP_ADDK || (op) == OP_SUBK ||  \
 	(op) == OP_MULK || (op) == OP_DIVK)
+
+#define ISMOD(op)	((op) == OP_MOD || (op) == OP_MODK)
 
 /* bitwise operations: a float operand is converted to an integer */
 #define ISBITOP(op)  (((op) >= OP_BANDK && (op) <= OP_SHRI) ||  \
@@ -856,8 +859,8 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
   if (ISBITOP(op))  /* one float at most, and no shift by one: see 'arith' */
     return (yt == TY_FLT && (xt == TY_FLT || op == OP_SHLI || op >= OP_SHL))
            ? P_TM : P_ARITH;
-  if ((xt == TY_FLT || yt == TY_FLT) && !ISADDMUL(op) && op != OP_ADDI)
-    return P_TM;
+  if (xt == TY_FLT || yt == TY_FLT)
+    return (ISADDMUL(op) || op == OP_ADDI || ISMOD(op)) ? P_ARITH : P_TM;
   if ((op == OP_MODK || op == OP_IDIVK) && l_castS2U(y.i) + 1u <= 1u)
     return P_TM;
   return P_ARITH;
@@ -2234,13 +2237,15 @@ static int callflt (TR *R, FltFn f, int d, const Opnd *x, const Opnd *y) {
   return newitem(R, stidx("t2_fmov_%d_7", d)) >= 0;
 }
 
+/* '^', and '%' of floats */
 static int lowpow (TR *R, int pc, int a, const Opnd *x, const Opnd *y) {
-  int d;
+  int d, mod = ISMOD(GET_OPCODE(R->code[pc]));
   if (!def(R, a, TY_FLT, &d)) return 0;
   if (R->mode == M_EMIT &&
-      (!(y->isk && y->n == 2  /* (as 'luai_numpow') */
+      (!(!mod && y->isk && y->n == 2  /* (as 'luai_numpow') */
          ? floadf(R, d, x) && newitem(R, stidx("t2_fop_mul_%d_%d", d, d)) >= 0
-         : callflt(R, FN(fpow), d, x, y)) || !stdef(R, a, TY_FLT, d))) return 0;
+         : callflt(R, mod ? FN(luaJ_h_nummod) : FN(fpow), d, x, y)) ||
+       !stdef(R, a, TY_FLT, d))) return 0;
   return fall(R, pc + 2);
 }
 
@@ -3124,7 +3129,8 @@ static int lower (TR *R, int n) {
       }
       else if ((!x.isk && !opreg(R, &x, x.slot, a)) ||
                (!y.isk && !opreg(R, &y, y.slot, a))) return 0;
-      return (op == OP_POW || op == OP_POWK) ? lowpow(R, pc, a, &x, &y)
+      return (op == OP_POW || op == OP_POWK ||
+              (ISMOD(op) && (x.ty == TY_FLT || y.ty == TY_FLT))) ? lowpow(R, pc, a, &x, &y)
                                              : arith(R, pc, op, a, &x, &y);
     }
     case P_UNM: {

@@ -649,8 +649,10 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
       x = vop(s, x, y);
     }
     else {
-      ck((uintptr_t)FN(fpow) == t->pc0, "another function", 0);
-      x = arithval('p', x, y);
+      s = ISMOD(op) ? '%' : 'p';
+      ck((uintptr_t)(s == 'p' ? FN(fpow) : FN(luaJ_h_nummod)) == t->pc0,
+         "another function", s);
+      x = arithval(s, x, y);
     }
     S->reg[8 + 7] = know(K, S, x, TY_FLT, 0);
   }

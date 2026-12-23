@@ -200,7 +200,7 @@ local function op(a, b)
     if r <= 6 then return "(" .. a .. " - " .. b .. ")" end
     if r <= 9 then return "(" .. a .. " * " .. b .. ")" end
     if r <= 11 then return "(" .. a .. " / " .. pick{b, b, K()} .. ")" end
-    return "(" .. a .. pick{" % ", " // ", " ^ "} .. K() .. ")"
+    return "(" .. a .. pick{" % ", " // ", " ^ "} .. pick{K(), K(), b} .. ")"
   end
   local r = R(18)
   if r == 18 then return minmax(a, b) end
