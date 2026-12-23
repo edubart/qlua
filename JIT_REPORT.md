@@ -198,7 +198,7 @@ Next:
 3. Temporary objects that never leave a function: raytrace 0.22, hobby (complex numbers) 0.23, heron.
 
 Rounds up to now, and what they left open:
-- **Done** (2026-12-23): a write counts twice, not once, in the choice of the values that get registers. One line; sha256 -7.5% instructions and -6.4% cycles, all else within the noise (three times: matrixlib +13%, finch +9%).
+- **Done** (2026-12-23): a write counts twice, not once, in the choice of the values that get registers. One line; sha256 -7.5% instructions and -6.4% cycles, the averages of all sets within 0.4%, no program over +2%. (Tried with the factor 3 instead of 2: matrixlib +13%, finch +9%.)
 - **Done** (2026-12-23): the scratch register for integers is one of its own (r11 on x86-64, x15 on arm64, t6 on riscv64, an argument with clang), not one of the five for values. Instructions, median of 5: the 40 -1.3%, bench/programs -1.0%, unseen2 -2.5% (finch -10, bigint -8, sandpile -7, edit_distance -6), no program over +2%; cycles (one run) -1.2%, -0.8%, -2.0%.
 
 
