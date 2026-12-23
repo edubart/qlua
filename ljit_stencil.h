@@ -313,6 +313,9 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 	    else JIT_GOTO(xh); } }
 
 /* (optional, of the backend) */
+#if !defined(JIT_SHIFTK)
+#define JIT_SHIFTK(ins,o,x,h)	((x) o JIT_U32(h))
+#endif
 #if defined(JIT_I2D)
 #undef cast_num
 #define cast_num(i)	JIT_I2D(i)

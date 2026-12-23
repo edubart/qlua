@@ -119,8 +119,9 @@ end
 -------------------------------------------------------------------------------
 -- ELF64 objects (minimal reader)
 -------------------------------------------------------------------------------
-local RELTYPES = { [1] = "ABS64", [2] = "PC32", [4] = "PC32", [10] = "ABS32", [11] = "ABS32S" }
-local RELW = { ABS64 = 8, PC32 = 4, ABS32 = 4, ABS32S = 4 }
+local RELTYPES = { [1] = "ABS64", [2] = "PC32", [4] = "PC32", [10] = "ABS32", [11] = "ABS32S",
+                   [14] = "ABS8" }
+local RELW = { ABS64 = 8, PC32 = 4, ABS32 = 4, ABS32S = 4, ABS8 = 1 }
 local ARM, RV = false, false  -- arm64, riscv64 (the first object says so)
 do
   local f = io.open(args[1], "rb") or die("cannot open %s", args[1])

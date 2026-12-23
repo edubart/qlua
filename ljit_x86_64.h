@@ -28,7 +28,8 @@
 **     (preserve_none: up to 6 integers and 8 floats), or not defined:
 **     then they are arguments (clang: 8 integers and 8 floats);
 **     JIT_V64(h): any 64-bit value; JIT_DECJNZ(c,l); JIT_I2D(i): (optional)
-**     an integer as a double
+**     an integer as a double; JIT_SHIFTK(ins,o,x,h): (optional) 'x o h' for a
+**     shift 'o' (instruction 'ins') by a hole in [0, 63]
 **
 ** to ljit.c
 **   JIT_R_*: relocation kinds (ljitgen writes these names)
@@ -155,6 +156,10 @@ char *jit_plus (const void *p, const void *s) {
 #define JIT_T2_I4	"rbp"
 #endif
 #define JIT_V64(h)	JIT_U64(h)
+#if !defined(_WIN64)	/* (COFF has no 8-bit relocation) */
+#define JIT_SHIFTK(ins,o,x,h)	({ __typeof__(x) v_ = (x);  \
+	__asm__(#ins "q %1, %0" : "+r"(v_) : "i"(_JIT_##h) : "cc"); v_; })
+#endif
 /* 'if (c-- != 0) goto l' for an integer register */
 #define JIT_DECJNZ(c,l)  \
 	__asm__ goto("subq $1, %0; jnc %l[" #l "]" : "+r"(c) : : "cc" : l)
@@ -169,7 +174,7 @@ char *jit_plus (const void *p, const void *s) {
 #define JIT_ARCH_CALLRANGE	((int64_t)1 << 31)
 #define JIT_ARCH_VENEERSIZE	14
 
-enum { JIT_R_ABS64, JIT_R_ABS32, JIT_R_ABS32S, JIT_R_PC32 };
+enum { JIT_R_ABS64, JIT_R_ABS8, JIT_R_ABS32, JIT_R_ABS32S, JIT_R_PC32 };
 
 /* (stencils take addresses of functions of the executable only: they are
    near, and need no veneer) */
@@ -181,6 +186,9 @@ static int jit_arch_patch (unsigned char *P, int kind, uint64_t v) {
     case JIT_R_ABS64:
       memcpy(P, &v, 8);
       return 1;
+    case JIT_R_ABS8:
+      *P = (unsigned char)v;
+      return v < 128;
     case JIT_R_ABS32: {
       uint32_t x = (uint32_t)v;
       if (v != (uint64_t)x) return 0;

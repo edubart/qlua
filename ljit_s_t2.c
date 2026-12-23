@@ -17,7 +17,8 @@
 **   t2_iop_<op>_<d>_<s|k>  Id = Id op Is   op: add sub mul band bor bxor shl
 **     shr mod idiv (t2_idivchk_<s>: X0 for divisors 0, -1); t2_iop_<op>_4_m:
 **     I4 op= slot RA
-**   t2_isar_<d>_k  Id >> k; t2_idivk, t2_imodk _<d>  Id // k, Id % k
+**   t2_ishl, t2_ishr, t2_isar _<d>  Id << A, Id >> A (sar: with the sign)
+**   t2_idivk, t2_imodk _<d>  Id // k, Id % k
 **   t2_fmov, t2_imov _<d>_<s|k>, t2_fneg, t2_ineg _<d>, t2_fcvt_<d>_<i>
 **   t2_ftoi_4_7  I4 = F7, which has an integer value (else X0)
 **   t2_ffloor, t2_fceil _<d>_7  Id = the integer below or above F7
@@ -170,7 +171,8 @@ lua_Integer t2_shiftl (lua_Integer x, lua_Integer y) {
 
 #define IOP_DS(op,d,s)  \
 T2_STENCIL(iop_##op##_##d##_##s) { I(d) = IX_##op(I(d), I(s)); T2_NEXT(); }
-#define IOP_D(op,d)  T2_IS(IOP_DS, op, d)  \
+#define IOP_R(op,d)	T2_IS(IOP_DS, op, d)
+#define IOP_D(op,d)  IOP_R(op, d)  \
 T2_STENCIL(iop_##op##_##d##_k) { I(d) = IX_##op(I(d), T2_KI); T2_NEXT(); }
 
 T2_ID(IOP_D, add)
@@ -179,8 +181,8 @@ T2_ID(IOP_D, mul)
 T2_ID(IOP_D, band)
 T2_ID(IOP_D, bor)
 T2_ID(IOP_D, bxor)
-T2_ID(IOP_D, shl)
-T2_ID(IOP_D, shr)
+T2_ID(IOP_R, shl)
+T2_ID(IOP_R, shr)
 
 #define IMOV_DS(x,d,s)  \
 T2_STENCIL(imov_##d##_##s) { I(d) = I(s); T2_NEXT(); }
@@ -225,8 +227,13 @@ lua_Unsigned t2_idivk (lua_Integer i, const lua_Unsigned *k) {
   return ((lua_Unsigned)(((unsigned __int128)n * k[0]) >> 64) >> (k[1] & 63)) ^ neg;
 }
 #define T2_KP	((const lua_Unsigned *)(const void *)&JIT_DATA(KC))
+/* (shifts by the constant A, 0 to 63) */
+#define ISHK(d,nm,o,T)  \
+T2_STENCIL(i##nm##_##d) {  \
+  I(d) = (lua_Integer)JIT_SHIFTK(nm, o, (T)I(d), A); T2_NEXT(); }
 #define IDIVK_D(x,d)  \
-T2_STENCIL(isar_##d##_k) { I(d) >>= T2_KI & 63; T2_NEXT(); }  \
+ISHK(d, shl, <<, lua_Unsigned) ISHK(d, shr, >>, lua_Unsigned)  \
+ISHK(d, sar, >>, lua_Integer)  \
 T2_STENCIL(idivk_##d) {  \
   I(d) = l_castU2S(t2_idivk(I(d), T2_KP)); T2_NEXT(); }  \
 T2_STENCIL(imodk_##d) {  \
