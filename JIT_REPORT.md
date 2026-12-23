@@ -4,24 +4,23 @@ A copy-and-patch method JIT for Lua 5.5 on little-endian 64-bit Linux, built wit
 
 ## Where it stands (2026-12-22)
 
-Geomeans of wall time on an i9-14900K; above 1 means faster.
+Geomeans of wall time over the 32 programs of `bench/README.md`, on an i9-14900K; above 1 means faster. Each program takes about 0.6 s in stock Lua. Per program: `bench/results/current.md`.
 
-| programs | JIT vs stock Lua 5.5.1 | JIT vs LuaJIT 2.1 | interpreter vs stock |
-|:---|---:|---:|---:|
-| core (12) | 4.26 | 0.87 | 1.14 |
-| ext (21) | 3.15 | 0.73 | 1.20 |
-| validation (11), never tuned against | 2.19 | 0.97 | 1.21 |
-| **these 44** | **3.12** | **0.82** | 1.19 |
-| fresh (10) | 2.44 | 0.78 | 1.19 |
-| sealed (10), never read | 2.67 | 0.87 | 1.17 |
-| **all 64** | **2.93** | **0.82** | |
+| programs | JIT vs LuaJIT 2.1 | JIT vs stock Lua 5.5.1 | tier 1 only vs stock | interpreter vs stock |
+|:---|---:|---:|---:|---:|
+| numeric (17) | 0.71 | 5.46 | 2.79 | 1.02 |
+| other (15) | 0.70 | 3.44 | 2.71 | 1.24 |
+| **all 32** | **0.70** | **4.40** | **2.75** | **1.12** |
 
-The goal, 1.0x LuaJIT, is not reached. LuaJIT's own times vary by a few percent between runs. Compared with older tables: matrixlib moved from `validation` to `ext`. Per program: `bench/results/current.md`.
+The goal, 1.0x LuaJIT, is not reached. Three complete runs gave 0.70 to 0.71.
 
-- Level with LuaJIT or ahead (18 of 64): binarytrees, closures, heapsort, json, csv, lzw, minivm, queens, wordfreq, markdown, odesolve, imagefilter, polygeom, exprparser, gamelogic, inventory, observer, pathfinding.
-- Numeric code runs about 2.2 times LuaJIT's instructions: array access (size, tag, index, load) is 23% of ours, code outside regions 28%.
+- **Compiling** takes 0.1 to 10 ms, under 5% of a run except for matrixlib (21%).
+- **Short runs** (2 to 20 ms in stock, `bench/results/current-small.md`): 1.76x stock with both tiers, 2.00x with tier 1 only, 2.66x for LuaJIT. Tier 2 starts too early for them.
+- **Peak memory** is 1.9 times stock's and 1.6 times LuaJIT's; about 2 MB of it is one huge page under the machine code.
+- Furthest behind LuaJIT: array3d 0.21, raytrace 0.23 (temporary objects), matrixlib 0.31, fft 0.33, fib 0.38 (calls), bounce 0.41, sha256 0.42.
+- Level or ahead: imagefilter, collatz, binarytrees, sort, json, sparse, minivm, gamelogic; mandelbrot and coroutines within 2%.
+- Older numbers cannot be compared: until 2026-12-22 there were 64 programs in five suites, 21 of them closed to everyone who worked on the JIT. The last result there (42cddb14) was 0.82x LuaJIT and 2.93x stock; on the closed ones 0.97 and 0.87. So the lower number now comes from the choice of programs, more of them numeric, not from a slower JIT.
 - Object and text programs spend about half of their cycles in C: strings, tables, allocation, garbage collection.
-- Furthest behind: raytrace (temporary objects through metamethods), fib, bounce, towers (calls).
 
 ## Goal and rules
 
@@ -30,7 +29,7 @@ The goal, 1.0x LuaJIT, is not reached. LuaJIT's own times vary by a few percent 
 - Machine code comes from stencils compiled by GCC at build time; machine-specific code stays in few files, so that arm64 and riscv64 can follow.
 - Every mechanism earns its size. General mechanisms are preferred, and a change needs a gain on programs it was not tuned on. Exceptions are the owner's decision (table facts and array items were one).
 - Behaviour equals stock Lua, with errors, hooks, the debug API and the collector. Every guard has a test that fails without it.
-- Validation and sealed programs are never read, profiled or tuned against.
+- No tuning for single programs. After a large round, somebody who has not seen the JIT writes a few new programs; they are timed once.
 
 ## How it works
 
@@ -144,7 +143,7 @@ Small mechanisms that matter to one program each, kept for now: second cache way
 1. Other compilers and systems: clang on Linux, Windows (MinGW), macOS.
 2. Then the ideas below, one at a time: prototype, full check, independent review for the larger ones, times on unseen programs.
 
-Studied on 2026-12-22 for matrixlib, spectralnorm, raytrace, nbody, matmul, towers and mandelbrot, with prototypes on branches `study/*`. Cycles; "unseen" is sealed, validation and fresh.
+Studied on 2026-12-22 for matrixlib, spectralnorm, raytrace, nbody, matmul, towers and mandelbrot, with prototypes on branches `study/*`. Cycles; "unseen" are the 31 programs of that time that nobody had tuned for.
 
 | # | idea | gain | lines | risk |
 |---:|:---|:---|---:|:---|
