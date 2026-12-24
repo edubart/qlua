@@ -978,7 +978,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
       if (PI(R, pc)->tpl == NULL) return !GETARG_k(i) ? P_SETFIELD : P_TM;
       return findfb(R, pc, GETARG_A(i), 3) ? P_BRIDGE : P_SETFIELD;
     case OP_GETUPVAL: return P_GETUPV;
-    case OP_SETUPVAL: return R->ctxof[pc] ? P_TM : P_SETUPV;
+    case OP_SETUPVAL: return P_SETUPV;
     case OP_FORLOOP: return P_FORLOOP;
     case OP_GETTABUP:
       return (!R->ctxof[pc] || bakedsite(R, pc)) ? P_GETGLOB : P_TM;
@@ -2931,9 +2931,9 @@ static int lowmm (TR *R, int pc) {
    each is taken before it may be overwritten */
 static int lowret (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), b = GETARG_B(i), k, n = wanted(R, pc);
-  int have = GET_OPCODE(i) == OP_MOVE ? GETARG_C(i) : 0, q = CT(R, pc)->callpc;
-  if (GET_OPCODE(i) == OP_JMP) n = 0;
+  int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), k, q = CT(R, pc)->callpc;
+  int have = GET_OPCODE(i) == OP_MOVE ? GETARG_C(i) : 0;
+  int n = GET_OPCODE(i) == OP_JMP ? 0 : wanted(R, pc);
   if (R->open[q] && R->mode == M_EMIT && !luaJ_mutated("t2.open.rettop") &&
       slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
   for (k = 0; k < n; k++) {
@@ -3289,6 +3289,27 @@ static int lowsetupval (TR *R, int pc) {
     if (R->mode == M_EMIT && d >= 0 &&
         !(ty == TY_INT ? iload(R, d, &x) : floadf(R, d, &x))) return 0;
   }
+  return fall(R, pc + 1);
+}
+
+/* SETUPVAL of an inlined callee */
+static int lowsetupval_c (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  int a = GETARG_A(i), f = CT(R, pc)->off - 1, it, reg;
+  Opnd x;
+  if (!killcopies(R, R->nr) || (f = memof(R, f)) < 0) return 0;
+  reg = inreg(R, a) && TYPE(R->cur[srcof(R, a)]) != TY_TAB;
+  if (!reg && !flush1(R, a)) return 0;
+  if (reg) regopnd(R, &x, a);
+  if (R->mode == M_EMIT) {
+    Ref w = newslow(R, pc, 0);
+    it = reg ? newitem(R, stidx("t2_setup%c_%d", TYC(x.ty), x.reg))
+             : slotitem(R, JIT_ST_t2_setupm, a);
+    if (!exititem(R, it, w)) return 0;
+    R->items[it].rb = (uint32_t)f * sizeof(StackValue);
+    R->items[it].a = (uint32_t)GETARG_B(i);
+  }
+  forgetupv(R);
   return fall(R, pc + 1);
 }
 
@@ -3667,7 +3688,8 @@ static int lower (TR *R, int n) {
     case P_INLINE: return op == OP_CALL || op == OP_TAILCALL ? lowinline(R, pc) :
                           op == OP_SELF ? lowself(R, pc) : lowmm(R, pc);
     case P_RET: return lowret(R, pc);
-    case P_SETUPV: return lowsetupval(R, pc);
+    case P_SETUPV: return R->ctxof[pc] ? lowsetupval_c(R, pc)
+                                      : lowsetupval(R, pc);
     case P_FORLOOP: return lowforloop(R, pc);
     case P_MATH: return lowmath(R, pc);
     case P_MIXMM: return lowmixmm(R, pc);
