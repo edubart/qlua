@@ -337,8 +337,9 @@ T2_ID(IABS_D, x)
 #define CX_nle(a,b)	(!((a) <= (b)))
 #define CX_neq(a,b)	(!((a) == (b)))
 
+/* (not T2_NEXT: after 'a == b' GCC would pass one register in both places) */
 #define CMP_BODY(c,x,y)  \
-  { if (CX_##c(x, y)) T2_GOTO(TARGET); T2_NEXT(); }
+  { if (CX_##c(x, y)) T2_GOTO(TARGET); T2_GOTO(CONT); }
 
 #define FCMP_AB(c,a,b)	T2_STENCIL(fcmp_##c##_##a##_##b) CMP_BODY(c, F(a), F(b))
 #define FCMP_K(c,a)  \
