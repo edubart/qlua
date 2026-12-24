@@ -195,6 +195,11 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
     s = R->ctx[R->inl[K->pc]].off;
     SET(s - 1, vnew(K->pc, s - 1)); SET(s, B[b]); SET(s + 1, vnew(K->pc, s + 1));
   }
+  if (R->retto[K->pc] >= 0) {
+    for (s = 0; op != OP_JMP && s < wanted(R, K->pc); s++)
+      SET(a + s, op == OP_MOVE && s < c ? B[b + s] : V_NIL);
+    return;
+  }
   switch (op) {
     case OP_MOVE: A[a] = B[b]; break;
     case OP_LOADI: A[a] = vint(GETARG_sBx(i)); break;
