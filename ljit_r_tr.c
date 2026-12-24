@@ -1789,7 +1789,7 @@ static void ant (TR *R) {
   unsigned char turn = 0, *chg = (unsigned char *)tmem(R, (size_t)R->nb);
   if (chg == NULL) return;
   do {
-    changed = 0; turn += turn < 250;
+    changed = 0; if (turn < 250) turn++;
     for (pc = R->vn - 1; pc >= R->h; pc--) {
       unsigned char *o = AOUT(R, pc), *n = AIN(R, pc);
       Instruction i = R->code[pc];
@@ -4385,6 +4385,15 @@ static int chkups (TR *R, int pc, const Ctx *c, int s, int a) {
   return 1;
 }
 
+/* the metatable of the object in slot 's' (of a virtual one: -1) has the function
+   of context 'c', now in slot 'f': 'n' slots from there on get new values */
+static int foundmm (TR *R, int pc, const Ctx *c, int s, int f, int n) {
+  if (s >= 0 && s < R->nr && R->cur[s] == 0) R->cur[s] = TY_TAB;
+  R->cur[f] = 0;
+  newvalues(R, f, f + n);
+  return chkups(R, pc, c, f, f);
+}
+
 /*
 ** '__index' functions.  A SELF or GETFIELD of a key that is not in the object,
 ** whose metatable has a Lua function as '__index', continues in the code of
@@ -4396,7 +4405,7 @@ static int chkups (TR *R, int pc, const Ctx *c, int s, int a) {
 static int lowmm (TR *R, int pc) {
   Instruction i = R->code[pc];
   Ctx *c = &R->ctx[R->inl[pc]];
-  int a = GETARG_A(i), b = MMOBJ(i), f = c->off - 1, s, m, k = 0, set = ISMMSET(i);
+  int a = GETARG_A(i), b = MMOBJ(i), f = c->off - 1, m, k = 0, set = ISMMSET(i);
   int reg = MMREGK(i);  /* is the key in a slot? */
   Item *t;
   if (R->mode == M_MARK) R->gain += 6 * R->w;
@@ -4406,15 +4415,12 @@ static int lowmm (TR *R, int pc) {
   if ((m = memof(R, b)) < 0 || (reg && (k = memof(R, MMKEY(i))) < 0) ||
       !(t = chk(R, reg ? JIT_ST_tr_mmindexk : JIT_ST_tr_mmindex, f,
                 leavenode(R, pc)))) return 0;
-  s = srcof(R, b);
   t->rb = SLOTS(m);
   t->a = set ? TM_NEWINDEX : TM_INDEX;
   bake(t, c->mmnode, c->p);
   t->pc1 = reg ? SLOTS(k) : ADDR(KEYOF(R, pc));
-  if (s < R->nr && R->cur[s] == 0) R->cur[s] = TY_TAB;
-  R->cur[f] = R->cur[f + 2] = 0;
-  newvalues(R, f, f + 3 + set);
-  if (!chkups(R, pc, c, f, f)) return 0;
+  R->cur[f + 2] = 0;
+  if (!foundmm(R, pc, c, srcof(R, b), f, 3 + set)) return 0;
   if (set && GETARG_k(i)) {
     R->cur[f + 3] = 0;
     if (!(t = put(R, JIT_ST_tr_setk, f + 3))) return 0;
@@ -4479,13 +4485,9 @@ static int lowoper (TR *R, int pc) {
     if (!chk(R, ty == TY_INT || ty == TY_FLT ? JIT_ST_tr_nummt : JIT_ST_tr_isnum, t,
              leavenode(R, pc))) return 0;
   }
-  if (!chkoper(R, pc, f, m, virt, c->mmnode, c->p, ev)) return 0;
-  if (!virt && s < R->nr && R->cur[s] == 0) R->cur[s] = TY_TAB;
-  R->cur[f] = 0;
-  newvalues(R, f, f + 3);
-  if (!chkups(R, pc, c, f, f)) return 0;
-  /* its arguments */
-  if (!copyslot(R, n + flip, b)) return 0;
+  if (!chkoper(R, pc, f, m, virt, c->mmnode, c->p, ev) ||
+      !foundmm(R, pc, c, virt ? -1 : s, f, 3) ||
+      !copyslot(R, n + flip, b)) return 0;  /* (its arguments) */
   n += !flip;
   if (s2 >= 0 || op == OP_UNM) { if (!copyslot(R, n, s2 >= 0 ? s2 : b)) return 0; }
   else {
@@ -5076,11 +5078,8 @@ static int leave (TR *R, int pc);
 static int lowcallmm (TR *R, int pc, const Ctx *c) {
   int a = GETARG_A(R->code[pc]), n = GETARG_B(R->code[pc]), f = CMSLOT(R, pc), m, i, k;
   if (!flush1(R, srcof(R, a)) || !killslots(R, f, f + 1) || (m = memof(R, a)) < 0 ||
-      !chkoper(R, pc, f, m, 0, c->mmnode, c->p, TM_CALL)) return 0;
-  if ((i = srcof(R, a)) < R->nr && R->cur[i] == 0) R->cur[i] = TY_TAB;
-  R->cur[f] = 0;
-  newvalues(R, f, f + 1);
-  if (!chkups(R, pc, c, f, f)) return 0;
+      !chkoper(R, pc, f, m, 0, c->mmnode, c->p, TM_CALL) ||
+      !foundmm(R, pc, c, srcof(R, a), f, 1)) return 0;
   for (k = 1; k < n; k++) {  /* a tail call goes down, another one up */
     i = (c->at != c->callpc) ? k : n - k;
     if (!copyslot(R, FUN0(c) + i, a + i - !luaJ_mutated("t2.cm.arg"))) return 0;
@@ -6573,7 +6572,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
         continue;
       }
       if (R->ipair[vp] || (op == OP_CALL && typesite(R, vp)))
-        reach[k + 1] |= 2 + part;
+        reach[k + 1] |= (unsigned char)(2 + part);
       if (R->retto[vp] < 0 && !part) inlineat(R, vp, depth + 1);
       if ((op >= OP_RETURN && op <= OP_RETURN1 && R->retto[vp] < 0) || (op == OP_TAILCALL && !R->inl[vp] &&
                               GET_OPCODE(R->code[vp]) == op) ||
