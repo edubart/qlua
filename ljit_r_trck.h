@@ -555,11 +555,28 @@ static int cktabof (Ck *K) {
   return k;
 }
 
+/* the value that LY_INDEX, or a layout of items, 'y' says; and a number for
+   what it adds to the index of the loop, which has to be the same in all turns */
+static Val ckindex (const Val *L, const Layout *y) {
+  Val x = ckoff(y->key2 ? ckindex(L, (const Layout *)y->key2)
+                        : L[(y->nc & 0xff) + 2], y->nc >> 8);
+  uint32_t k = (uint32_t)(uintptr_t)y->key;
+  return k ? arithval(k >> 24 ? '-' : '+', x, ckfixed(L, NULL, k & 0xffffff)) : x;
+}
+static Val ckdelta (const Val *L, const Layout *y) {
+  uint32_t k = (uint32_t)(uintptr_t)y->key;
+  return vop('x', y->key2 ? ckdelta(L, (const Layout *)y->key2) : 0,
+             k ? ckfixed(L, NULL, k & 0xffffff) + (k >> 24) * 4 : 0);
+}
+
 /* an array item with key 'k', as a fact; layout 'i' as one ('L': the slots) */
 #define CKITEM	((uintptr_t)1 << 63)
+#define CKSUM	((uintptr_t)1 << 62)  /* (the layout is in the lowest bits) */
 static uintptr_t ckitemkey (Val k) { return CKITEM | vmix(k | 3) >> 1; }
 static uintptr_t cklay (TR *R, int i, const Val *L) {
   const Layout *y = &R->layout[i];
+  if (y->key == NULL && y->ty == TY_FLT && y->key2)
+    return CKSUM | vmix(ckdelta(L, y)) >> 18 << 16 | LAY(i);
   return y->ty != LY_ITEM ? LAY(i) :
          ckitemkey(ckoff(L[y->nc & 0xff], y->nc >> 8));
 }
@@ -629,6 +646,11 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       if (in) know(K, S, V_ROOM, 0, LAY(i));
       ck(knownfn(S, V_ROOM, LAY(i)), "no room for a builtin", i);
     }
+  for (s = 0; s < R->nkept && in; s++) ckkeptis(R, L, d, s);
+  for (s = 0; s < KEPT(R) && in; s++)
+    for (i = 0; i < R->nlayout; i++)
+      if ((R->nodes[m].facts[s] >> i & 1) && R->layout[i].ty == LY_INDEX)
+        L[(d[s] & ST_COPY) ? (int)SRC(d[s]) : s] = L[s] = ckindex(L, &R->layout[i]);
   for (s = 0; s < R->nkept && in; s++) ckkeptis(R, L, d, s);
   for (s = 0; s < ROOM(R); s++) {
     int v = d[s], ty = TYPE(v);
@@ -721,6 +743,8 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       if (R->layout[i].ty == LY_INT && (R->nodes[m].facts[s] >> i & 1))
         ck(L[s] == vint((lua_Integer)(uintptr_t)R->layout[i].key),
            "not the integer", s);
+      else if (R->layout[i].ty == LY_INDEX && (R->nodes[m].facts[s] >> i & 1))
+        ck(L[s] == ckindex(L, &R->layout[i]), "not by the index", s);
       else if ((R->nodes[m].facts[s] >> i & 1) && R->layout[i].ty == LY_UPVAL)
         ck(L[s] == L[R->nr + (int)R->layout[i].nc], "not the upvalue", s);
       else if ((R->nodes[m].facts[s] >> i & 1) && R->layout[i].ty == LY_ITEM &&
@@ -1042,10 +1066,12 @@ static void cknoitems (Ck *K, CkSt *S, int l) {
   int i;
   for (i = 0; i < S->nf; i++) {
     uintptr_t k = S->f[i].fn - FNLAYOUT;  /* (or it is a function) */
-    const Layout *y = &K->R->layout[k < MAXFACTS ? k : 0];
+    const Layout *y;
+    if ((S->f[i].fn >> 62) == 1) k = (S->f[i].fn & 0xffff) - FNLAYOUT;
+    y = &K->R->layout[k < MAXFACTS ? k : 0];
     if (l == -2) S->f[i].fn &= (S->f[i].fn & CKITEM) ? 0 : ~(uintptr_t)0;
     else if (k < (uintptr_t)K->R->nlayout && y->key == NULL && y->ty == TY_FLT &&
-        (l < 0 || (int)y->nc == l)) S->f[i].fn = 0;
+        (l < 0 || (int)(y->nc & 0xff) == l)) S->f[i].fn = 0;
   }
 }
 /* an upvalue changes: what '__index' functions give may change */
@@ -1159,8 +1185,7 @@ static void cktab (Ck *K, CkSt *S, CkSt *J, const Item *t, const char *nm) {
     for (l = 0; l < K->R->nlayout; l++) {
       const Layout *y = &K->R->layout[l];
       ok |= (y->key == NULL && ty == TY_FLT && y->ty == TY_FLT &&
-             B[y->nc + 2] == B[key] &&
-             knownfn(S, B[tab], LAY(l)));
+             ckindex(B, y) == Bk[key] && knownfn(S, B[tab], cklay(K->R, l, B)));
     }
     ck(ok, "items not checked", tab);
   }
@@ -1985,10 +2010,12 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     if (ty) know(K, S, B[a], 0, cklayout(K, t, ty));
   }
   else if (IS("tm_rchk_")) {  /* the loop with its count, step and index here */
-    ck(ckopnd(K, S, t, TY_INT, p) == B[ra + 2] && S->mem[ra] == B[ra] &&
+    const Layout *y = &R->layout[t->bn[0].off];
+    ck(ckoff(ckopnd(K, S, t, TY_INT, p), t->ko) == ckindex(B, y) &&
+       (int)(y->nc & 0xff) == ra && y->key == NULL && y->ty == TY_FLT && S->mem[ra] == B[ra] &&
        S->mem[ra + 1] == B[ra + 1], "loop", ra);
     ck(vtype(S, S->mem[rb]) == TY_TAB, "no table", rb);
-    know(K, S, S->mem[rb], 0, LAY(layoutof(R, (uint32_t)ra, NULL, TY_FLT)));
+    know(K, S, S->mem[rb], 0, cklay(R, t->bn[0].off, B));
   }
   else if (IS("tm_arr_")) {
     ck(vtype(S, S->mem[rb]) == TY_TAB, "no table", rb);

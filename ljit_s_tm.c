@@ -362,8 +362,8 @@ JIT_STENCIL(psetm_##ks##_##t) {  \
 ** next slot), are floats in the array part.  rget, rset: one of them.  arr: the
 ** address of the array, for xget and xset (below): the same, by it.
 */
-#define RITEM(k)	(hvalue(JIT_vRB)->array[-I(k)].n)
-#define XITEM(k,t)	(((Value *)(uintptr_t)I(t))[-I(k)].n)
+#define RITEM(k)	(hvalue(JIT_vRB)->array[-l_castU2S(KEY(k))].n)
+#define XITEM(k,t)	(((Value *)(uintptr_t)I(t))[-l_castU2S(KEY(k))].n)
 #define ARR(t)  \
 JIT_STENCIL(arr_##t) {  \
   I(t) = (lua_Integer)(uintptr_t)hvalue(JIT_vRB)->array; JIT_NEXT(); }
@@ -390,7 +390,7 @@ typedef long long T2Tags __attribute__((vector_size(16), aligned(1)));
 #define RNG(k)  \
 JIT_STENCIL(rchk_##k) {  \
   const Table *h = hvalue(JIT_vRB);  \
-  lua_Unsigned u = l_castS2U(I(k)) - 1u, n = l_castS2U(ivalue(JIT_vRA));  \
+  lua_Unsigned u = KEY(k) - 1u, n = l_castS2U(ivalue(JIT_vRA));  \
   uint64_t w, x = LUA_VNUMFLT * (uint64_t)0x0101010101010101u;  \
   const lu_byte *p, *e;  \
   __asm__("" : "+r"(x));  \

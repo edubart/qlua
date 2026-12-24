@@ -17,7 +17,12 @@ local TAB = {"a", "a", "a", "b", "b", "c", "u1", "u2"}
 local depth, idx = 0, {}
 
 local function key ()
-  local r = R(16)
+  local r = R(20)
+  if r > 16 then  -- the index and values that the loop may change
+    local i, v = pick(idx), pick{"k", "k", "o.z", "k * 2", "k * n", "d", "d"}
+    if r == 17 then return i .. " - " .. v end
+    return pick{i .. " + " .. v, v .. " + " .. i, i .. " + " .. v .. pick{" - 1", " - k", " + 1", " - o.z"}}
+  end
   if r <= 2 then return pick{"1", "n", "k", "k + 1"} end
   if r <= 5 then return pick(idx) .. pick{" + 1", " - 1", " + 1", " - 1", " + 2", " - 128", " + 127"} end
   if r == 6 then return pick{idx[#idx] .. " * 1.0", idx[#idx] .. " / 2", "k / 1 + 1", "n / 2"} end
@@ -65,7 +70,7 @@ local function stmt ()
   if r == 10 then return "o." .. pick{"x", "y"} .. " = " .. pick{"s", val()} end
   if r == 11 then return "local c = " .. pick{"a", "b", "u1"} .. "; s = s + c[" .. key() .. "]; c[" .. key() .. "] = s" end
   if r == 12 and depth < 3 then return block() end
-  if r == 13 then return "s = s + #MM" end  -- (a metamethod: may change all)
+  if r == 13 then return pick{"d = d + 1", "o.z = d", "o.z = 1", "k = k - 1", "s = s + #MM", "s = s + #MM"} end  -- (a metamethod: may change all)
   if r == 14 then return "ev(" .. idx[#idx] .. ")" end
   if r == 15 then return pick{"a, b = b, a", "a = u1", "u1 = b", "c = b", "u1, u2 = u2, u1"} end
   -- the rare ones
@@ -116,7 +121,7 @@ local function mk (n, kind, at)
 end]])
 local NF = 3
 for f = 1, NF do
-  print("local function f" .. f .. " (a, b, n, k)\n  local s, c = " .. pick{"0", "0.0"} .. ", a\n  " ..
+  print("local function f" .. f .. " (a, b, n, k)\n  local s, c, d = " .. pick{"0", "0.0"} .. ", a, 1\n  " ..
         block() .. "\n  " .. (R(2) == 1 and block() or "") .. "\n  ::done:: return s\nend")
 end
 print([[
@@ -131,7 +136,7 @@ local function run (name, f, seed)
     local kind = late and rnd(9) or 0
     local a, b = mk(n, kind, rnd(n)), mk(late and rnd(3) == 1 and n - 1 or n, kind == 0 and 0 or rnd(9), 1)
     u1, u2 = rnd(2) == 1 and a or mk(n, 0, 1), b
-    o = {x = 1.5, y = 2.5}; what, at = rnd(6), rnd(n)
+    o = {x = 1.5, y = 2.5, z = 2}; what, at = rnd(6), rnd(n)
     local ok, v = pcall(f, a, b, n, rnd(3))
     local out = {name, call, tostring(ok), show(v), show(o.x), show(o.y)}
     for i = 0, 14 do out[#out + 1] = show(rawget(a, i)); out[#out + 1] = show(rawget(b, i)) end
