@@ -271,10 +271,12 @@ static int virtall (void) {
 
 /* the bit for table 'k' in JitT2Ref.created */
 static uint64_t vbit (TR *R, int k) {
-  const Ctx *c = CT(R, R->vo[k].pc);
-  int at = c->callpc;  /* (its callers in the order of their code) */
-  return (uint64_t)1 << ((R->vo[k].pc - c->start + 7 * c->p->linedefined +
-                          (c->parent ? 0 : 13 * at)) & 63);
+  int x = R->ctxof[R->vo[k].pc];
+  unsigned h = (unsigned)(R->vo[k].pc - R->ctx[x].start);
+  for (; x != 0; x = R->ctx[x].parent)  /* the function, and where it is called */
+    h = 31 * h + (unsigned)(7 * R->ctx[x].p->linedefined + R->ctx[x].callpc -
+                            R->ctx[R->ctx[x].parent].start);
+  return (uint64_t)1 << (h % 61);
 }
 
 /* (after MARK) are there virtual tables that get real for the most part?  These
