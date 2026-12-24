@@ -323,19 +323,8 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
            usually an absent field (nil in the instance), so cache the
            key's main position there, which makes the absence proof one
            node long in the common case */
-        if (isself) {
-          /* the usual method: a Lua function at the cached node */
-          uint32_t c2 = *T_CACHE2;
-          Node *n2 = T_CNODE(c, c2);
-          if (jit_likely(T_CVALID(c, c2)) &&
-              jit_likely(T_KVTAGS(n2) == T_KV(LUA_VLCL) ||
-                         JIT_MUTATED("t1.self.methodtag")) &&
-              jit_likely(keyval(n2).gc == obj2gco(key))) {
-            setclLvalue(L, res, clLvalue(gval(n2)));
-            return 1;
-          }
+        if (isself)
           slot = t_hgetshortstr2(c, key, hk, T_CACHE2, T_CACHE3, 1);
-        }
         else
           slot = t_hgetabsent(c, key, hk, T_CACHE2);
         if (jit_likely(slot != NULL && !isempty(slot))) {
