@@ -58,6 +58,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmslow (lua_State *L, CallInfo *ci,
       JIT_GOTO(X0);  \
     JIT_NEXT(); }
 #else
+#define T2_KEEP(call)	call;
 #define T_CITOP	(ci->top.p)
 /* leave for the generic path (the fast attempts had no side effects) */
 #define T_SLOW()  \
@@ -658,10 +659,10 @@ JIT_STENCIL(LEN) {
         setivalue(s2v(ra), (lua_Integer)asize);
         JIT_NEXT();
       }
-#if !defined(JIT_T2MODE)
-      setivalue(s2v(ra), l_castU2S(luaH_getn(L, h)));
+      lua_Unsigned n;
+      T2_KEEP(n = luaH_getn(L, h))
+      setivalue(s2v(ra), l_castU2S(n));
       JIT_NEXT();
-#endif
     }
   }
   else if (ttisshrstring(rb)) {
