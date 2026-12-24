@@ -838,6 +838,10 @@ static void ckleave (Ck *K, CkSt *S, int pc, const Val *L) {
   int s;
   for (s = 0; s < R->nf && s < c->off + c->p->maxstacksize; s++)
     ck(S->mem[s] == L[s] || !cklive(K, L, pc, s, 0), "not stored at an exit", s);
+  for (; c != R->ctx; c = &R->ctx[c->parent])  /* (whatever 'cklive' says) */
+    ck(c->dup || (S->mem[c->off - 1] == L[c->off - 1] &&
+                  S->mem[FUN0(c)] == L[FUN0(c)]), "no function of a frame", c->off);
+  c = CT(R, pc);
   if (pc != K->pc) ckway(K, S, pc);
   ck(S->base == c->off - (PREVA(R, pc) ? c->va : 0) &&
      (!PREVA(R, pc) || S->top == c->off - 1), "frames at an exit", S->base);

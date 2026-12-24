@@ -171,6 +171,16 @@ static void vundo (TR *R, int nv, int vn) {
     while (R->vo[k].n > 0 && R->vo[k].at[R->vo[k].n - 1] >= vn) R->vo[k].n--;
 }
 
+/* the functions of the frames that an exit in context 'c' makes, also one to a
+   'return': the slot below each, and with '...' the one below its extra arguments */
+static void functions (TR *R, uint64_t *b, int c) {
+  for (; c != 0 && !luaJ_mutated("t2.live.func"); c = R->ctx[c].parent)
+    if (!R->ctx[c].dup) {
+      SETBIT(b, R->ctx[c].off - 1);
+      SETBIT(b, FUN0(&R->ctx[c]));  /* (for a return hook) */
+    }
+}
+
 /* all local variables that are active at 'pc' of context 'c', and those of its
    callers at their calls: the debug library can see them */
 static void locals (TR *R, uint64_t *b, int c, int pc) {
@@ -178,10 +188,6 @@ static void locals (TR *R, uint64_t *b, int c, int pc) {
     const Ctx *x = &R->ctx[c];
     const Proto *p = x->p;
     int i, n = 0;
-    if (c != 0 && !x->dup && !luaJ_mutated("t2.live.func")) {
-      SETBIT(b, x->off - 1);  /* its function, and with '...' the one below */
-      SETBIT(b, FUN0(x));  /* (for a return hook) */
-    }
     if (luaJ_mutated("t2.virt.local")) return;
     for (i = 0; i < p->sizelocvars && p->locvars[i].startpc <= pc - x->start; i++)
       if (pc - x->start < p->locvars[i].endpc) { SETBIT(b, x->off + n); n++; }
@@ -512,6 +518,7 @@ static int liveness (TR *R) {
                                       marks them, as in 'local q = 1, r, f()') */
       if (R->retto[pc] < 0 && pc - CT(R, pc)->start < CT(R, pc)->n && !isret)
         locals(R, b, R->ctxof[pc], pc);
+      functions(R, b, R->ctxof[pc]);
       for (j = CT(R, pc)->off + CT(R, pc)->p->maxstacksize + CT(R, pc)->va;
            j < R->nf; j++) CLRBIT(b, j);  /* (above its frame) */
       if (capof != R->ctxof[pc]) {
