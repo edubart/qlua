@@ -738,13 +738,15 @@ static const TValue *firstof (const TValue *t, int key, TRSpec *buf) {
 /* the value slot 's' probably has when 'pc' runs, or NULL ('*ty': its
    type when only that is known) */
 static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
-  int q, lo, hi;
+  int q, lo, hi, first = R->ctxof[pc] ? CT(R, pc)->start : R->h;
   const TRFb *f = findopnd(R, pc, s);
   *ty = TY_UNK;
   if (depth > 6) return NULL;
   if (f != NULL && f->slot >= 1 << 10) { *ty = f->ty; return NULL; }
-  for (q = pc - 1; q >= (R->ctxof[pc] ? CT(R, pc)->start : R->h); q--) {
+  for (q = pc - 1; q >= first; q--) {
     OpCode op = GET_OPCODE(R->code[q]);
+    if (s < GETARG_A(R->code[q]) && op != OP_TFORPREP && op != OP_VARARG &&
+        op != OP_VARARGPREP) continue;  /* (what the others write is from A on) */
     wrslots(R, q, &lo, &hi);
     if ((s < lo || s >= hi) && op != OP_TFORPREP) continue;
     if (R->ctxof[q] != R->ctxof[pc] || R->cold[q] || R->retto[q] >= 0) continue;
