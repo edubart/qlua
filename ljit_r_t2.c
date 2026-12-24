@@ -60,7 +60,7 @@ static int loopat (const JitCtx *J, int pc) {
 /* is the whole function a candidate? */
 static int funcand (const JitCtx *J) {
   OpCode last = GET_OPCODE(J->code[J->sizecode - 1]);
-  return !isvararg(J->p) && J->sizecode >= 4 && J->sizecode <= 600 &&
+  return !isvararg(J->p) && J->sizecode >= 4 &&
          (last == OP_RETURN || last == OP_RETURN0 || last == OP_RETURN1);
 }
 
