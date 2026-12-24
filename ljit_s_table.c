@@ -641,6 +641,7 @@ JIT_STENCIL_STRAIGHT(SELF) {
 ** empty and is t[1] or follows a present item, as after the last item of a
 ** stack or queue was removed.  Everything else goes to luaV_objlen.
 */
+#define T_LEN(n)	{ setivalue(s2v(ra), (lua_Integer)(n)); JIT_NEXT(); }
 JIT_STENCIL(LEN) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
@@ -650,40 +651,35 @@ JIT_STENCIL(LEN) {
     unsigned asize = h->asize;
     if (jit_likely(mt == NULL || (mt->flags & (1u << TM_LEN)) ||
                    JIT_MUTATED("t1.len.mt"))) {
-      /* tag of array key k (1 <= k <= asize) is tags[k] */
+      /* tag of array key k (1 <= k <= asize) is tags[k]; tags[0], a byte of the
+         hint, is 0 (empty) when the hint is */
       const lu_byte *tags = cast(lu_byte*, h->array) + sizeof(unsigned) - 1;
-      unsigned limit = asize > 0 ? *lenhint(h) : 0;
-      if (jit_likely(limit - 1u < asize - 1u) &&  /* 1 <= limit < asize */
-          jit_likely(!tagisempty(tags[limit]) ||
-                     JIT_MUTATED("t1.len.present"))) {
-        if (tagisempty(tags[limit + 1]) || JIT_MUTATED("t1.len.next")) {
-          setivalue(s2v(ra), (lua_Integer)limit);
-          JIT_NEXT();
-        }
-        if (limit + 1u < asize &&
-            (tagisempty(tags[limit + 2]) || JIT_MUTATED("t1.len.next2"))) {
-          *lenhint(h) = limit + 1u;
-          setivalue(s2v(ra), (lua_Integer)(limit + 1u));
-          JIT_NEXT();
-        }
+      size_t limit = asize > 0 ? *lenhint(h) : 0;
+      if (asize == 0) {
+        if (isdummy(h) || JIT_MUTATED("t1.len.hash0")) T_LEN(0)
       }
-      if (limit == asize && (isdummy(h) || JIT_MUTATED("t1.len.hash")) &&
-          (asize == 0 || !tagisempty(tags[asize]) ||
-           JIT_MUTATED("t1.len.full"))) {
-        setivalue(s2v(ra), (lua_Integer)asize);
-        JIT_NEXT();
-      }
-      if (asize > 0) {
-        unsigned k = limit + (limit == 0);
-        if ((tagisempty(tags[k]) || JIT_MUTATED("t1.len.empty")) &&
-            (k == 1 || !tagisempty(tags[k - 1]) || JIT_MUTATED("t1.len.prev"))) {
-          *lenhint(h) = k - 1;
-          setivalue(s2v(ra), (lua_Integer)(k - 1));
-          JIT_NEXT();
+      else if (!tagisempty(tags[limit]) || JIT_MUTATED("t1.len.present")) {
+        if (jit_likely(limit < asize)) {
+          if (tagisempty(tags[limit + 1]) || JIT_MUTATED("t1.len.next"))
+            T_LEN(limit)
+          if (limit + 1 < asize &&
+              (tagisempty(tags[limit + 2]) || JIT_MUTATED("t1.len.next2"))) {
+            *lenhint(h) = (unsigned)(limit + 1);
+            T_LEN(limit + 1)
+          }
         }
+        else if (isdummy(h) || JIT_MUTATED("t1.len.hash")) T_LEN(limit)
       }
+      else if (limit <= 1 ? limit == 1 || tagisempty(tags[1])
+                          : !tagisempty(tags[limit - 1]) ||
+                            JIT_MUTATED("t1.len.prev")) {
+        limit -= (limit != 0);
+        *lenhint(h) = (unsigned)limit;
+        T_LEN(limit)
+      }
+      T_COLDREGS();
       lua_Unsigned n;
-      T2_KEEP(n = luaH_getn(L, h))
+      T2_KEEP(n = luaH_getn(L, hvalue(JIT_vRB)))
       setivalue(s2v(ra), l_castU2S(n));
       JIT_NEXT();
     }

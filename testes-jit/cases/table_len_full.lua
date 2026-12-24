@@ -1,5 +1,5 @@
 -- '#t' inline for a full array and for a table without an array part
--- (LEN in ljit_s_table.c): the last item may be gone (t1.len.full), and the
+-- (LEN in ljit_s_table.c): the last item may be gone, and the
 -- hash part may go on after the array (t1.len.hash), or hold it all
 local function len (t, n)
   local s = 0
