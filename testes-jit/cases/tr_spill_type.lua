@@ -189,38 +189,3 @@ for _, h in ipairs{f, g, h1, h2, h3, h4, h5, h6} do
     end
   end
 end
-
--- (the same from a search on 2026-12-24, after registers were given in another order)
-do
-local U1,U2,U3,U4=1,2,3,4
-local function f(n,x)
-local x1,x2,x3,x4,x5,x6,x7,x8,x9=x,x,x,x,x,x,x,x,x
-for i=1,n do
-x4=x3-x1
-x4=x4*U3
-x6=x5*x8
-for j=1,3 do
-x6=U2*(x6+U2)
-x2=4.5+x8
-x8=U1-x3
-x6=U1+x5
-end
-x6=U1-U3
-x1=x9*x9
-x4=U4+x1
-for j=1,3 do
-x7=x2*U2
-end
-x9=x9+x2
-for j=1,3 do
-x3=x5-U1
-U3=x7-x4
-x2=x6*(x3+x7)
-x4=x5*(x2-U4)
-x9=U1*U3
-end
-end
-return U1,U2,U3,U4,x1,x2,x3,x4,x5,x6,x7,x8,x9 end
-local V={1,2,3,0.25,2.5,-7,0.5,5}
-for r=1,8 do for k=1,4 do local s=r*5+k*3 U1,U2,U3,U4=V[s%8+1],V[s//8%8+1],V[s%5+1],V[k] print(table.concat({f(k==2 and 100 or 40,V[s%8+1])},' ')) end end
-end

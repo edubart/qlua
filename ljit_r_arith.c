@@ -2,13 +2,6 @@
 ** $Id: ljit_r_arith.c $
 ** Copy-and-patch JIT: ARITH family helpers (normal ABI)
 ** See Copyright Notice in lua.h
-**
-** Owns: ADD, SUB, MUL, MOD, POW, DIV, IDIV, BAND, BOR, BXOR, SHL,
-** SHR; ADDI, SHLI, SHRI; ADDK, SUBK, MULK, MODK, POWK, DIVK, IDIVK, BANDK,
-** BORK, BXORK; MMBIN, MMBINI, MMBINK (out of line,
-** savedpc = PC1 of the MMBIN); UNM, BNOT.  Emitter rule for the binary
-** ops followed by MMBIN*: CONT = SKIP = pc+2 (fast path), TARGET = pc+1
-** (the out-of-line MMBIN* stencil, slow path).
 */
 
 #define ljit_r_arith_c
@@ -28,16 +21,6 @@
 
 #include "llimits.h"
 #include "lvm.h"
-
-
-/* helpers called by the stencils (ljit_s_arith.c) */
-LUAJ_HELPER lua_Number luaJ_h_numpow (lua_State *L, lua_Number a,
-                                      lua_Number b);
-LUAJ_HELPER lua_Number luaJ_h_numidiv (lua_State *L, lua_Number a,
-                                       lua_Number b);
-LUAJ_HELPER lua_Number luaJ_h_nummod (lua_Number a, lua_Number b);
-typedef struct JitI2 { lua_Integer v; lua_Integer ok; } JitI2;
-LUAJ_HELPER JitI2 luaJ_h_flt2int (lua_Number n);
 
 
 /* float exponentiation, as the interpreter does it */

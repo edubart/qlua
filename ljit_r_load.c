@@ -31,17 +31,6 @@
 #include "ljit_emit.h"
 
 
-/* prototypes of the helpers declared in ljit_s_load.c */
-LUAJ_HELPER int luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
-                                unsigned int bx);
-LUAJ_HELPER void luaJ_h_concat (lua_State *L, CallInfo *ci, StkId ra,
-                                unsigned int n);
-LUAJ_HELPER void luaJ_h_close (lua_State *L, CallInfo *ci, StkId ra);
-LUAJ_HELPER void luaJ_h_tbc (lua_State *L, CallInfo *ci, StkId ra);
-LUAJ_HELPER l_noret luaJ_h_errnnil (lua_State *L, CallInfo *ci,
-                                    unsigned int bx) LUAJ_COLD;
-
-
 /*
 ** OP_CLOSURE: 'halfProtect(pushclosure(...))' + 'checkGC(L, ra + 1)'
 ** (lvm.c).  The stencil already set savedpc; it reloads base and, when
@@ -80,23 +69,28 @@ int luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
 #define ok(p,c)		((c) || luaJ_mutated("t1.concat." p))
 
 /*
-** Concatenation of 'n' short strings at 'ra' with a short result, what
-** 'luaV_concat' does with one 'luaS_newlstr': the operands stay above the
-** result.  0: not that.  An empty operand of several is left to it, for it may
+** Concatenation of 'n' short strings and numbers at 'ra' with a short result,
+** what 'luaV_concat' does with one 'luaS_newlstr': the operands stay above the
+** result (the numbers as they are).  0: not that.  An empty operand of several is left to it, for it may
 ** write the next one over it.
 */
 static int shortconcat (lua_State *L, StkId ra, unsigned int n) {
-  char b[LUAI_MAXSHORTLEN];
+  char b[LUAI_MAXSHORTLEN + LUA_N2SBUFFSZ];
   size_t l = 0;
   unsigned int i;
   for (i = 0; i < n; i++) {
     const TValue *o = s2v(ra + i);
     const char *s;
     size_t k;
+    if (ttisnumber(o)) {
+      l += luaJ_num2str(o, b + l);
+      if (!ok("numlen", l <= LUAI_MAXSHORTLEN)) return 0;
+      continue;
+    }
     if (!ok("str", ttisshrstring(o))) return 0;
     k = cast_sizet(tsvalue(o)->shrlen);
     s = getshrstr(tsvalue(o));
-    if (!ok("len", k <= sizeof(b) - l) || !ok("empty", k > 0 || n == 2)) return 0;
+    if (!ok("len", k <= LUAI_MAXSHORTLEN - l) || !ok("empty", k > 0 || n == 2)) return 0;
     if (k >= 8) {  /* (without a call; the ends overlap) */
       size_t j;
       for (j = 0; j + 8 < k; j += 8) memcpy(b + l + j, s + j, 8);

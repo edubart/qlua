@@ -22,16 +22,6 @@
 #include "ljit_stencil.h"
 
 
-/* helpers (ljit_r_arith.c): libm through the core's own macros */
-LUAJ_HELPER lua_Number luaJ_h_numpow (lua_State *L, lua_Number a,
-                                      lua_Number b);
-LUAJ_HELPER lua_Number luaJ_h_numidiv (lua_State *L, lua_Number a,
-                                       lua_Number b);
-LUAJ_HELPER lua_Number luaJ_h_nummod (lua_Number a, lua_Number b);
-typedef struct JitI2 { lua_Integer v; lua_Integer ok; } JitI2;
-LUAJ_HELPER JitI2 luaJ_h_flt2int (lua_Number n);
-
-
 /* integer operations of lvm.c (l_addi, ...) */
 #define ji_add(a,b)	intop(+, a, b)
 #define ji_sub(a,b)	intop(-, a, b)
@@ -253,8 +243,6 @@ JIT_STENCIL(SHRI) {
 */
 
 /* any operator that may call a metamethod (ljit_r_mm.c) */
-LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmslow (lua_State *L, CallInfo *ci,
-                                            StkId base, void *cont);
 #define AR_MM()  \
   { JIT_SAVESTATE();  \
     JIT_TAILHELPER(luaJ_h_mmslow)(L, ci, base, JIT_ADDR(CONT)); }

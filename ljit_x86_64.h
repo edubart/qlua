@@ -35,8 +35,8 @@
 **     shift 'o' (instruction 'ins') by a hole in [0, 63]; JIT_PLUSIDX(i,h):
 **     (optional) integer 'i' plus a value in [0, 255] minus 128;
 **     JIT_PLUSS32(i,h): (optional) 'i' plus any int32;
-**     JIT_F2I(f), JIT_F2IOK(i): (optional) a double truncated, LUA_MININTEGER
-**     if that is no integer; is it another one?
+**     JIT_F2I(f): (optional) a double truncated, LUA_MININTEGER if that is no
+**     integer
 **
 ** to ljit.c
 **   JIT_R_*: relocation kinds (ljitgen writes these names)
@@ -136,9 +136,6 @@ char *jit_plus (const void *p, const void *s) {
 /* 'cvttsd2si': LUA_MININTEGER for NaN and what is out of range */
 #define JIT_F2I(f)	({ int64_t i_;  \
 	__asm__("cvttsd2siq %1, %0" : "=r"(i_) : "x"((double)(f))); i_; })
-/* is 'i' not LUA_MININTEGER? */
-#define JIT_F2IOK(i)	({ int f_;  \
-	__asm__("cmpq $1, %1" : "=@ccno"(f_) : "r"((int64_t)(i))); f_; })
 /* s32: any int32; 'movq $imm32' is sign-extending (R_X86_64_32S only) */
 #define JIT_S32(h)	({ int64_t v_;  \
 	__asm__("movq $%c1, %0" : "=r"(v_) : "i"(_JIT_##h)); v_; })

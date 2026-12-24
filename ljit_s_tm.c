@@ -58,12 +58,10 @@
 
 
 /* upvalues: one that points into the running frame (lua_upvaluejoin)
-   leaves the region, with every register in its slot */
-/* (first the usual case: an open upvalue of a function further down) */
-#define TM_INFRAME(v,rw)	(jit_unlikely((char *)(v) >= (char *)base) &&  \
-	(size_t)((char *)(v) - (char *)base) <  \
-	(size_t)((char *)L->stack_last.p - (char *)base) &&  \
-	!JIT_MUTATED("t2.upv.frame" rw))
+   leaves the region, with every register in its slot ('T2_INFRAME') */
+#define TM_INFRAME(v,rw)  \
+  (jit_unlikely((uintptr_t)(v) - (uintptr_t)s2v(base) < JIT_U32(FSIZE)) &&  \
+   !JIT_MUTATED("t2.upv.frame" rw))
 
 JIT_STENCIL(GETUPVAL) {
   TValue *v = JIT_UPVAL()->v.p;
@@ -573,7 +571,6 @@ JIT_STENCIL(how##setk_##t) {  \
 ** nset: a field of such a table, which has the key at the node of hole B, no
 ** metatable, and needs no barrier: it is new, and no collection runs in between.
 */
-LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl);
 #define TM_FDEAD(k,n)  \
 	if ((n) >= (k)) __asm__("# F" #n : "=" JIT_FREG(F(n)));
 #define NEWT(k)  \
@@ -697,8 +694,9 @@ JIT_STENCIL(bglobal) {
 }
 /* R[A] := the C function PC0, if that is what the key K[1] has in the table that
    the key K[0] has in the table in upvalue UVB; the node of the second: holes A
-   and K.  (blibc: the upvalue is one of the inlined callee, as above) */
-#define BK_LIB(name,up)  \
+   and K.  (blibc: the upvalue is one of the inlined callee, as above; blibe: only
+   the check, where the region is entered) */
+#define BK_LIB(name,up,set)  \
 JIT_STENCIL(name) {  \
   const TValue *v = (up)->v.p;  \
   void *const *k = (void *const *)(const void *)&JIT_DATA(KC);  \
@@ -710,11 +708,12 @@ JIT_STENCIL(name) {  \
       n = BS_NODE(hvalue(gval(n)), A);  \
       if (BS_IS(n, k[1], LUA_VLCF, "t2.lib.f") &&  \
           jit_likely(gval(n)->value_.p == f || JIT_MUTATED("t2.lib.fn"))) {  \
-        JIT_vRA->value_.p = f; settt_(JIT_vRA, LUA_VLCF);  \
+        if (set) { JIT_vRA->value_.p = f; settt_(JIT_vRA, LUA_VLCF); }  \
         JIT_NEXT(); } } }  \
   JIT_GOTO(X0); }
-BK_LIB(blib, JIT_UPVAL())
-BK_LIB(blibc, BK_UPVC)
+BK_LIB(blib, JIT_UPVAL(), 1)
+BK_LIB(blibc, BK_UPVC, 1)
+BK_LIB(blibe, JIT_UPVAL(), 0)
 
 /* table 't' in a register, key 'k' in another or constant; the value in a third
    one, or loaded into one of the two.  The scratch register: of a store, for one

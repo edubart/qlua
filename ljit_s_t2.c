@@ -44,6 +44,7 @@
 
 #include "ljit_stencil.h"
 #include "ljit_t2.h"
+#include "ljit_hash.h"
 #include "ljit_t2regs.h"
 
 
@@ -749,16 +750,19 @@ T2_STENCIL(tr_setcl) {
        !(keyval(n).gc == (k) && keyisshrstr(n));  \
        n += gnext(n)) if (gnext(n) == 0) { n = NULL; break; }
 /* R[A] is a table with metatable PC1 that has no string PC0 */
-T2_STENCIL(tr_objof) {
-  const TValue *o = JIT_vRA;
-  GCObject *key = (GCObject *)JIT_U64(PC0);
-  const Node *n;
-  if (jit_unlikely(!ttistable(o)) && !JIT_MUTATED("t2.class.table")) T2_GOTO(X0);
-  if (jit_unlikely((uint64_t)(uintptr_t)hvalue(o)->metatable != JIT_U64(PC1)) &&
-      !JIT_MUTATED("t2.class.other")) T2_GOTO(X0);
-  TR_FIND(n, hvalue(o), key)
-  if (jit_unlikely(n != NULL) && !JIT_MUTATED("t2.class.own")) T2_GOTO(X0);
+#define TR_OBJOF(nm,obj)  \
+T2_STENCIL(nm) {  \
+  const TValue *o = obj;  \
+  GCObject *key = (GCObject *)JIT_U64(PC0);  \
+  const Node *n;  \
+  if (jit_unlikely(!ttistable(o)) && !JIT_MUTATED("t2.class.table")) T2_GOTO(X0);  \
+  if (jit_unlikely((uint64_t)(uintptr_t)hvalue(o)->metatable != JIT_U64(PC1)) &&  \
+      !JIT_MUTATED("t2.class.other")) T2_GOTO(X0);  \
+  TR_FIND(n, hvalue(o), key)  \
+  if (jit_unlikely(n != NULL) && !JIT_MUTATED("t2.class.own")) T2_GOTO(X0);  \
   T2_NEXT(); }
+TR_OBJOF(tr_objof, JIT_vRA)
+TR_OBJOF(tr_objof_u, JIT_UPVAL()->v.p)  /* (_u: in an upvalue) */
 /* its metatable leads to the closure PC1 for this key: with '__index' in the
    node A, K of the metatable and the key in the node BX, AX of that table (1);
    over one more table, whose metatable has '__index' in the node B, C (2); or
@@ -826,7 +830,7 @@ T2_STENCIL(t2_sbyte_##d##_##nm) {  \
 T2_ID(SBYTE_D, x)
 /* R[A] = the string of the character at position Is of the string in slot RB,
    found where 'internshrstr' (lstring.c) would, without a step of the collector
-   that is due */
+   that is due; CALLST: the seed of the hashes */
 #if defined(HARDMEMTESTS)
 #define SC_GCDUE(g)	(gcrunning(g) || (g)->GCdebt <= 0)
 #else
@@ -838,11 +842,11 @@ T2_STENCIL(tr_schar_##i) {  \
   global_State *g = G(L);  \
   TString *c;  \
   size_t k = (size_t)I(i);  /* (not one from the end) */  \
-  unsigned h = g->seed ^ 1u, b;  \
+  unsigned h, b;  \
   if (jit_unlikely(k - 1 >= tsslen(s)) && !JIT_MUTATED("t2.char.range"))  \
     T2_GOTO(X0);  \
   b = cast_uchar(getstr(s)[k - 1]);  \
-  h ^= (h << 5) + (h >> 2) + b;  \
+  h = luaS_hashchar(JIT_U32(CALLST), b);  \
   for (c = g->strt.hash[lmod(h, g->strt.size)]; ; c = c->u.hnext) {  \
     if (jit_unlikely(c == NULL)) T2_GOTO(X0);  \
     /* (no mutation point for the first: the hashes of single characters  \
@@ -852,31 +856,35 @@ T2_STENCIL(tr_schar_##i) {  \
   }  \
   if (jit_unlikely(isdead(g, c)) && !JIT_MUTATED("t2.char.dead")) T2_GOTO(X0);  \
   if (jit_unlikely(SC_GCDUE(g)) && !JIT_MUTATED("t2.char.gc")) T2_GOTO(X0);  \
-  setsvalue(L, JIT_vRA, c);  \
+  JIT_vRA->value_.gc = obj2gco(c); settt_(JIT_vRA, ctb(LUA_VSHRSTR));  \
   T2_NEXT(); }
 T2_IS(SCHAR, x)
-T2_STENCIL(tr_leadsto) {
-  GCObject *key = (GCObject *)JIT_U64(PC0);
-  GCObject *index = obj2gco(G(L)->tmname[TM_INDEX]);
-  const Table *t = hvalue(JIT_vRA);
-  int turns;
-  for (turns = 0; turns < 16 || JIT_MUTATED("t2.class.cycle"); turns++) {
-    const Node *n;
-    t = t->metatable;
-    if (jit_unlikely(t == NULL) && !JIT_MUTATED("t2.class.end")) T2_GOTO(X0);
-    TR_FIND(n, t, index)
-    if ((jit_unlikely(n == NULL) || jit_unlikely(!ttistable(gval(n)))) &&
-        !JIT_MUTATED("t2.class.index")) T2_GOTO(X0);
-    t = hvalue(gval(n));
-    TR_FIND(n, t, key)
-    if (n != NULL) {
-      if (jit_unlikely(!ttisLclosure(gval(n)) || !TR_ISM(gval(n))) &&
-          !JIT_MUTATED("t2.class.far")) T2_GOTO(X0);
-      T2_NEXT();
-    }
-  }
-  T2_GOTO(X0);  /* the classes form a cycle, maybe: that is an error in Lua */
+/* (after 16 the classes form a cycle, maybe: that is an error in Lua) */
+#define TR_LEADSANY(nm,obj)  \
+T2_STENCIL(nm) {  \
+  GCObject *key = (GCObject *)JIT_U64(PC0);  \
+  GCObject *index = obj2gco(G(L)->tmname[TM_INDEX]);  \
+  const Table *t = hvalue(obj);  \
+  int turns;  \
+  for (turns = 0; turns < 16 || JIT_MUTATED("t2.class.cycle"); turns++) {  \
+    const Node *n;  \
+    t = t->metatable;  \
+    if (jit_unlikely(t == NULL) && !JIT_MUTATED("t2.class.end")) T2_GOTO(X0);  \
+    TR_FIND(n, t, index)  \
+    if ((jit_unlikely(n == NULL) || jit_unlikely(!ttistable(gval(n)))) &&  \
+        !JIT_MUTATED("t2.class.index")) T2_GOTO(X0);  \
+    t = hvalue(gval(n));  \
+    TR_FIND(n, t, key)  \
+    if (n != NULL) {  \
+      if (jit_unlikely(!ttisLclosure(gval(n)) || !TR_ISM(gval(n))) &&  \
+          !JIT_MUTATED("t2.class.far")) T2_GOTO(X0);  \
+      T2_NEXT();  \
+    }  \
+  }  \
+  T2_GOTO(X0);  \
 }
+TR_LEADSANY(tr_leadsto, JIT_vRA)
+TR_LEADSANY(tr_leadsto_u, JIT_UPVAL()->v.p)
 /* the '__index' function, of Proto PC0, of the table in slot RB, which does not
    have the string PC1; B, C: the node of '__index' in the metatable, as in
    the baked accesses (ljit_s_tm.c).  To slot RA, and the key two slots on */
@@ -1032,8 +1040,6 @@ T2_FORCE(tr_exit, 1, )
 ** =======================================================
 */
 
-LUAJ_HELPER void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r)
-                                  LUAJ_COLD;
 /* out-of-line probe of a region candidate: the TARGET holes of its
    tier-1 back-edge (JMP__back, FORLOOP, ...: after their trap poll) come
    here until the loop is rejected for good (luaJ_t2_unprobe).  Enter the
@@ -1052,9 +1058,6 @@ JIT_STENCIL(t2_probe) {
 /* a type guard failed (PC1: its TRGuard, ljit_r_tr.c); all registers are
    already in their slots: on in the version made for it, if there is one (or
    is now), else in tier 1 */
-struct TRGuard;
-LUAJ_HELPER void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci,
-                                  struct TRGuard *g);
 JIT_STENCIL(tr_deopt) {
   void *e = *(void **)JIT_U64(PC1);  /* 'to' */
   if (jit_likely(e != NULL)) JIT_JUMP(e);
@@ -1065,17 +1068,12 @@ JIT_STENCIL(tr_deopt) {
 
 /* a virtual table is made in slot RA (PC0: its VTpl); all registers are in
    their slots */
-LUAJ_HELPER void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *d);
 JIT_STENCIL(tr_real) {
   luaJ_h_real(L, base, JIT_RA, (void *)JIT_U64(PC0));
   JIT_NEXT();
 }
 /* at an exit to the instruction before PC0, after that; A: it uses L->top.
    X0: a hook is set by now */
-LUAJ_HELPER void luaJ_h_gcstep (lua_State *L, CallInfo *ci,
-                                const Instruction *pc, int top);
-LUAJ_HELPER void luaJ_h_moreroom (lua_State *L, CallInfo *ci,
-                                  const Instruction *pc, int top, int need);
 JIT_STENCIL(tr_gcstep) {
   if (jit_unlikely(G(L)->GCdebt <= 0)) {
     luaJ_h_gcstep(L, ci, (const Instruction *)JIT_U64(PC0), (int)JIT_U32(A));

@@ -2,10 +2,6 @@
 ** $Id: ljit_r_table.c $
 ** Copy-and-patch JIT: TABLE family selector and helpers (normal ABI)
 ** See Copyright Notice in lua.h
-**
-** Owns: GETTABUP, GETTABLE, GETI, GETFIELD, SETTABUP, SETTABLE,
-** SETI, SETFIELD, SELF, LEN, NEWTABLE (EXTRAARG: CONT = pc+2), SETLIST
-** (EXTRAARG when k: CONT = pc+2; vB=0 reads L->top).
 */
 
 #define ljit_r_table_c
@@ -36,16 +32,6 @@
 #include "ljit_stencils.h"
 
 
-LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
-                                  unsigned na);
-LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl);
-LUAJ_HELPER void luaJ_h_growlist (lua_State *L, Table *t, unsigned na);
-LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabslow (
-    lua_State *L, CallInfo *ci, StkId base, void *cont) LUAJ_COLD;
-LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (
-    lua_State *L, CallInfo *ci, StkId base, Table *h, void *cont);
-
-
 /* guard 'c' unless mutation point 't1.append.<p>' drops it */
 #define ok(p,c)		((c) || luaJ_mutated("t1.append." p))
 
@@ -58,7 +44,6 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (
 #define MAXTPLARRAY	64
 
 /* the field 'lastfree' of large hash parts ('getlastfree', ltable.c) */
-#define MAXNILS		4  /* see 'cut' in JitTpl */
 #define LASTFREE(n)	(((Node **)(n))[-1])
 
 /* the executable's allocator, inlined as in lmem.c */
@@ -187,7 +172,7 @@ static void tplkeys (lua_State *L, const Proto *p, const JitTpl *tpl, int pc,
 ** copy of the template: take the keys that have no value yet out of 't', so that its nodes are as the
 ** stock functions make them: with the keys so far, in their order.  This is
 ** for a nil value; or the collector saw 't', half made, and a key without a
-** value is dead since.  When it 'isnil' often, later copies end before 'pc'.
+** value is dead since.  When it 'isnil', later copies end before 'pc'.
 */
 static void untpl (lua_State *L, const Proto *p, JitTpl *tpl, int pc,
                    Table *t, int isnil) {
@@ -208,7 +193,7 @@ static void untpl (lua_State *L, const Proto *p, JitTpl *tpl, int pc,
       luaH_set(L, t, &key, &v);
     }
   }
-  if (isnil && ++tpl->nils >= MAXNILS && pc < (tpl->cut ? tpl->cut : tpl)->end) {
+  if (isnil && pc < (tpl->cut ? tpl->cut : tpl)->end) {  /* without them then */
     size_t sz = sizeof(JitTpl) + (n + 1) * sizeof(Node);
     JitTpl *c = (JitTpl *)malloc(sz);
     if (c == NULL) return;
@@ -218,7 +203,7 @@ static void untpl (lua_State *L, const Proto *p, JitTpl *tpl, int pc,
     clearnodes(&c->t, c->nhead);
     tplkeys(L, p, tpl, pc, &c->t, NULL);
     for (k = 0; k < n; k++) setempty(gval(gnode(&c->t, k)));
-    tpl->next = c; tpl->cut = c; tpl->nils = 0;
+    tpl->next = c; tpl->cut = c;
   }
 }
 
@@ -383,13 +368,8 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
   base = ci->func.p + 1;  /* 'Protect' */
   /* only after luaV_finishget/finishset, as lvm.c: a hit of the fast
      path there does not refresh the interpreter's trap */
-  if (l_unlikely(ci->u.l.trap) &&
-      (prot || luaJ_mutated("t1.tabslow.protonly"))) {
-    if (L->hookmask == 0)
-      ci->u.l.trap = 0;
-    else  /* exit before pc+1 (X1): savedpc already points there */
-      return (uintptr_t)ci | J_INTERP;
-  }
+  if ((prot || luaJ_mutated("t1.tabslow.protonly")) && luaJ_trapped(L, ci))
+    return (uintptr_t)ci | J_INTERP;  /* before pc+1 (X1), as savedpc is */
   { JIT_CONTINUE((JitCont)cont, luaJ_h_tabslow, ci, base, NULL); }
 }
 

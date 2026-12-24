@@ -110,14 +110,6 @@ JIT_STENCIL(SETUPVAL) {
 ** GC (finalizers can grow the stack) are followed by a base reload (I4)
 ** and a trap poll (I5).
 */
-LUAJ_HELPER int luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
-                                unsigned int bx);
-LUAJ_HELPER void luaJ_h_concat (lua_State *L, CallInfo *ci, StkId ra,
-                                unsigned int n);
-LUAJ_HELPER void luaJ_h_close (lua_State *L, CallInfo *ci, StkId ra);
-LUAJ_HELPER void luaJ_h_tbc (lua_State *L, CallInfo *ci, StkId ra);
-LUAJ_HELPER l_noret luaJ_h_errnnil (lua_State *L, CallInfo *ci,
-                                    unsigned int bx) LUAJ_COLD;
 
 
 /* 'halfProtect(pushclosure)' + 'checkGC(L, ra + 1)': the trap is

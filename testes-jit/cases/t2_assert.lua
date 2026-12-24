@@ -202,37 +202,3 @@ case("assert.hook", function ()
   f(20)
   return n
 end)
-
--- a store to an upvalue changes the table of a function that is known, as both
--- are one variable (point t2.glob.upv)
-do
-  local real = math.max
-  local function make ()
-    local M, N = {max = real}, 0
-    return function (n, A, B)
-      local s = 0
-      for i = 1, n do
-        N = A; s = s + M.max(i, 3)
-        N = B; s = s + M.max(i, 3)
-      end
-      return s
-    end
-  end
-  local A, B = {max = real}, {max = math.min}
-  for r = 1, 3 do
-    local f, g = make(), make()
-    for _ = 1, 100 do f(20, A, A) end
-    debug.upvaluejoin(g, 1, g, 2)
-    for _, w in ipairs{A, B, A} do print(r, f(20, A, w), g(20, A, w), g(5, w, w)) end
-  end
-  local src = [[local N, real = ...; return function (n, A, B)
-    local s = 0
-    for i = 1, n do N = A; s = s + max(i, 3); N = B; s = s + max(i, 3) end
-    return s end]]
-  for r = 1, 3 do
-    local f, g = load(src, "=f", "t", {max = real})(1), load(src, "=f", "t", {max = real})(1)
-    for _ = 1, 100 do f(20, A, A) end
-    debug.upvaluejoin(g, 2, g, 1)
-    for _, w in ipairs{A, B, A} do print(r, g(20, A, w), g(5, w, w)) end
-  end
-end

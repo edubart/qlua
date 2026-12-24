@@ -24,16 +24,6 @@
 #include "ljit_stencil.h"
 
 
-LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
-                                              StkId base, StkId ra,
-                                              int nresults, void *post);
-
-LUAI_FUNC int luaJ_str_byte (lua_State *L);
-LUAI_FUNC int luaJ_str_sub (lua_State *L);
-LUAI_FUNC int luaJ_str_char (lua_State *L);
-LUAI_FUNC int luaJ_type (lua_State *L);
-LUAI_FUNC int luaJ_select (lua_State *L);
-
 /*
 ** Guards common to every intrinsic: 'fn' is the callee, 'top' the
 ** call's L->top (ra + B).  precallC: 'checkstackp(L, LUA_MINSTACK)'
@@ -73,6 +63,18 @@ LUAI_FUNC int luaJ_select (lua_State *L);
                         (int)JIT_U32(C) - 1, JIT_ADDR(POST));
 #endif
 
+/* 'luaC_barrierback(L, h, v)' of a value with tag 'vt', in line */
+#define INTR_BARRIERNEXT(h,vt,vv)  \
+  { if (((vt) & BIT_ISCOLLECTABLE) && jit_unlikely(isblack(h)) &&  \
+        jit_unlikely(iswhite((vv).gc)) && !JIT_MUTATED("t1.tab.barrier")) {  \
+      if (getage(h) != G_TOUCHED2) {  /* not in a gray list? */  \
+        (h)->gclist = G(L)->grayagain; G(L)->grayagain = obj2gco(h);  \
+      }  \
+      resetbits((h)->marked, bitmask(BLACKBIT) | WHITEBITS);  \
+      if (isold(h)) setage(h, G_TOUCHED1);  \
+    }  \
+    JIT_NEXT(); }
+
 /*
 ** (Both guards are 'likely': the builtin's path is the stencil's hot
 ** part, the real call its cold part.)
@@ -100,9 +102,6 @@ LUAI_FUNC int luaJ_select (lua_State *L);
 ** the dead slot 'top' (= ra + B), where debug.getlocal sees it as a
 ** "(temporary)" from a later callee (cases/call_intr_deadslots.lua).
 */
-LUAJ_HELPER TString *luaJ_h_intrstr (lua_State *L, const char *s, size_t l);
-LUAJ_HELPER TString *luaJ_h_intrchar (lua_State *L, int c);
-LUAJ_HELPER TString *luaJ_h_intrtype (lua_State *L, int t);
 
 #define INTR_RESULT(ts)  \
   if ((ts) == NULL) goto slow;  \
@@ -233,7 +232,6 @@ JIT_STENCIL(CALL__ichar) {
 ** that 'lua_pushstring(L, lua_typename(L, t))' pushes, through the same
 ** string cache ('luaJ_h_intrtype'; NULL when its GC check would act).
 */
-LUAJ_HELPER TString *luaJ_h_intrmtype (lua_State *L, int isint);
 
 JIT_STENCIL(CALL__itype) {
   INTR_PRE
@@ -320,6 +318,82 @@ JIT_STENCIL(CALL__isel0) {
 
 #endif
 /*
+** 'table.insert(t, v)' and 'table.remove(t)' (ltablib.c) of a table without
+** a metatable, when the end of its list is found in the array part next to
+** the hint, as 'luaH_getn' finds it (same border, same new hint), and an
+** insertion has room there.  'e': the length.  No GC point.
+*/
+#define TAB_BEGIN(name)  \
+  INTR_PRE  \
+  if (MATH_GUARD(name, top) && jit_likely(ttistable(s2v(ra + 1)))) {  \
+    Table *h = hvalue(s2v(ra + 1));  \
+    unsigned asize = h->asize, k, e;  \
+    /* tag of array key i (1 <= i <= asize) is tags[i] */  \
+    lu_byte *tags = cast(lu_byte*, h->array) + sizeof(unsigned) - 1;  \
+    if (jit_unlikely(h->metatable != NULL) && !JIT_MUTATED("t1.tab.mt"))  \
+      goto slow;  \
+    if (jit_unlikely(asize == 0)) goto slow;  \
+    k = *lenhint(h);  \
+    if (k == 0) k = 1;  \
+    if (tagisempty(tags[k])) {  \
+      if (k > 1 && tagisempty(tags[k - 1]) && !JIT_MUTATED("t1.tab.prev"))  \
+        goto slow;  \
+      e = k - 1;  \
+    }
+
+#define TAB_END  \
+  }  \
+  goto slow;  \
+ slow: ;  \
+  INTR_SLOW
+
+#define TAB_NEXT(i)	(k + (i) <= asize && tagisempty(tags[k + (i)]))
+
+JIT_STENCIL(CALL__tinsert) {
+  TAB_BEGIN("insert")
+    else if (jit_likely(TAB_NEXT(1))) e = k;
+    else if (TAB_NEXT(2)) e = k + 1;
+    else goto slow;
+    {
+      const TValue *v = s2v(ra + 2);
+      lu_byte tt = rawtt(v);
+      Value vv = v->value_;
+      *lenhint(h) = e;
+      tags[e + 1] = tt; h->array[-1 - (lua_Integer)e] = vv;
+      if (!JIT_MUTATED("t1.lib.dead.len"))
+        setivalue(s2v(top), (lua_Integer)e);
+      L->top.p = ra;
+      INTR_BARRIERNEXT(h, tt, vv)
+    }
+  TAB_END
+}
+
+#define TREMOVE(name,res)  \
+JIT_STENCIL(name) {  \
+  TAB_BEGIN("remove")  \
+    else if (TAB_NEXT(1)) e = k;  \
+    else if (TAB_NEXT(2)) e = k + 1;  \
+    else if (k == asize && (isdummy(h) || JIT_MUTATED("t1.tab.hash"))) e = k;  \
+    else goto slow;  \
+    if (jit_unlikely(e == 0)) goto slow;  /* (it is t[0]) */  \
+    {  \
+      Value vv = h->array[-(lua_Integer)e];  \
+      lu_byte tt = tags[e];  \
+      *lenhint(h) = e;  \
+      tags[e] = LUA_VNIL;  \
+      s2v(top)->value_ = vv; settt_(s2v(top), tt);  \
+      if (!JIT_MUTATED("t1.lib.dead.nil")) setnilvalue(s2v(top + 1));  \
+      if (res) { f->value_ = vv; settt_(f, tt); }  \
+      L->top.p = ra + (res);  \
+      JIT_NEXT();  \
+    }  \
+  TAB_END  \
+}
+TREMOVE(CALL__tremove, 1)
+TREMOVE(CALL__tremove0, 0)
+
+
+/*
 ** {======================================================
 ** The math library (lmathlib.c): functions of one number.  Each computes
 ** exactly what the C function computes, stores what that pushed in the
@@ -359,37 +433,25 @@ JIT_STENCIL(CALL__isel0) {
   ((d) >= (lua_Number)LUA_MININTEGER && (d) < -(lua_Number)LUA_MININTEGER)
 
 
-/* math.floor(x): an integer is its own floor (lua_settop: no push);
-   a float 'pushnumint(floor(x))': out of the integer range (or NaN) the
-   result is a float (real call) */
-JIT_STENCIL(CALL__mfloor) {
-  MATH_BEGIN("floor")
-    if (ttisinteger(x)) { setivalue(f, ivalue(x)); goto done; }
-    if (ttisfloat(x) || JIT_MUTATED("t1.im.floor.num")) {
-      lua_Number d = fltvalue(x);
-      if (MATH_FITS(d) || JIT_MUTATED("t1.im.floor.range")) {
-        lua_Integer n = (lua_Integer)d;  /* truncation */
-        if ((lua_Number)n > d) n--;  /* negative non-integral */
-        MATH_RETI(n)
-      }
-    }
-  MATH_END
+/* math.floor(x), math.ceil(x): an integer is its own floor (lua_settop: no
+   push); a float 'pushnumint(floor(x))': out of the integer range (or NaN) the
+   result is a float (real call).  'adjust' corrects the truncated 'n' */
+#define MATH_ROUND(name,adjust)  \
+JIT_STENCIL(CALL__m##name) {  \
+  MATH_BEGIN(#name)  \
+    if (ttisinteger(x)) { setivalue(f, ivalue(x)); goto done; }  \
+    if (ttisfloat(x) || JIT_MUTATED("t1.im." #name ".num")) {  \
+      lua_Number d = fltvalue(x);  \
+      if (MATH_FITS(d) || JIT_MUTATED("t1.im." #name ".range")) {  \
+        lua_Integer n = (lua_Integer)d;  \
+        adjust;  \
+        MATH_RETI(n)  \
+      }  \
+    }  \
+  MATH_END  \
 }
-
-/* math.ceil(x), the same with 'ceil' */
-JIT_STENCIL(CALL__mceil) {
-  MATH_BEGIN("ceil")
-    if (ttisinteger(x)) { setivalue(f, ivalue(x)); goto done; }
-    if (ttisfloat(x) || JIT_MUTATED("t1.im.ceil.num")) {
-      lua_Number d = fltvalue(x);
-      if (MATH_FITS(d) || JIT_MUTATED("t1.im.ceil.range")) {
-        lua_Integer n = (lua_Integer)d;  /* truncation */
-        if ((lua_Number)n < d) n++;  /* positive non-integral */
-        MATH_RETI(n)
-      }
-    }
-  MATH_END
-}
+MATH_ROUND(floor, if ((lua_Number)n > d) n--)  /* negative non-integral */
+MATH_ROUND(ceil, if ((lua_Number)n < d) n++)  /* positive non-integral */
 
 /* math.abs(x): wrapping negation of an integer; fabs of a float */
 JIT_STENCIL(CALL__mabs) {

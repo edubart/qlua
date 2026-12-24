@@ -129,6 +129,7 @@ line prints its rerun command.
   The glob generator (`fuzzgen_glob.lua`) changes what globals, C functions (also as the last argument of another call and in tail calls) and `assert` give between two uses in a hot loop: by any name of the table, by `_ENV`, by the debug library, in callees with an `_ENV` of their own.
 
   The lib generator (`fuzzgen_lib.lua`) calls functions of a table in a global or an upvalue (`math.floor`, `M.max`), on some paths only, and lets the table or the function become something else between two calls: by any name, any key, a metatable, a number, `_ENV`, the debug library, a finalizer.
+  The given generator (`fuzzgen_given.lua`) nests loops that call methods and library functions in every turn, on objects in locals, upvalues or either, and changes an object, its class, a method or the functions' table in some turn, directly or in a call.
 
   The pair generator (`fuzzgen_pair.lua`) has the two lookups of `M.f` in all places of an expression, with jumps to the second one, closures of one function with several environments, stores of numbers beside the functions, late hooks that show the slots between the lookups, and errors that name them.
 
@@ -147,8 +148,6 @@ line prints its rerun command.
   The dead generator (`fuzzgen_dead.lua`) shows, from a hook set late, what such calls leave in dead slots.
   The temps generator (`fuzzgen_temps.lua`) keeps temporaries alive over what ends a register: lists with `...` and calls, closures, `<close>`, metamethods that yield.
   `--strip` (fuzz.sh, run.sh) runs the programs without debug information, on both sides: names of variables may hide a mistake in tier 2, and code from `string.dump(f, true)` or `luac -s` has none.  A case with a line `-- needs names` is left out, where stock itself prints something else each time.
-
-  The all generator (`fuzzgen_all.lua`) mixes in the same loops what regions do about tables looked up in every turn, values nobody reads, functions with `...`, iterators, tables that are not created and operators.  The changes that end what a region knows (other tables, metatables, functions, hooks, collections, yields) come through `pcall(fs[i])`, so that the region is not left before them.  Its count hooks run at other instructions in an `ltests` build: compare that with itself (`LUA_JIT=0`).
 
   The mix generator (`fuzzgen_mix.lua`) takes the programs of gc, coro and hook by turns and makes their classes `__index` functions, so that these meet collections, yields, errors and hooks.
 

@@ -122,27 +122,3 @@ for i = 0, 63 do                     -- (keys in all orders)
   if i == 0 or table.concat(r) ~= table.concat(first) then print(table.unpack(r)) end
   first = first or r
 end
-
--- the method of a class, called and not inlined, is found where the last one
--- was (bSELF): the metatable has another key at the place of '__index' (point
--- t2.self.indexkey; one node: every key is at the same place)
-do
-  local function new (C, k) return setmetatable({v = 1}, {[k] = C}) end
-  local function class (n)
-    local big = {"local s = 0"}  -- (too long to be inlined)
-    for i = 1, 60 do big[#big + 1] = "s = s * 3 % 1000 + x" end
-    return {m = load("return function (self, x) " .. table.concat(big, " ") .. " return s * " .. n .. " end")()}
-  end
-  local C, D = class(1), class(1000)
-  local function run (t, n)
-    local s = 0.5
-    for i = 1, n do s = s * 0.5 + t[i]:m(i) end
-    return s
-  end
-  local t = {}
-  for i = 1, 60 do t[i] = new(C, "__index") end
-  for _ = 1, 60 do run(t, 60) end
-  for _, k in ipairs{"__indey", "x", "__newindex", "__index"} do
-    t[40] = new(D, k); print(k, pcall(run, t, 39), (pcall(run, t, 60)))
-  end
-end

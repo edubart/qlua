@@ -26,6 +26,7 @@
 #include <ctype.h>
 #include <locale.h>
 #include <math.h>
+#include <stdlib.h>
 #include <string.h>
 
 #include "lua.h"
@@ -66,8 +67,10 @@
 #define decimalpoint()	lua_getlocaledecpoint()
 #endif
 
-static const lua_Number p10[] = {1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9};
-#define NP10	cast_int(sizeof(p10) / sizeof(p10[0]))
+/* (all the powers that are exact) */
+static const lua_Number p10[] = {1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9,
+  1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
+#define NP10	10  /* those that 'luaJ_num2str' tries */
 
 /* the decimal digits of 'u' end at 'e'; returns where they start */
 static char *digits (char *e, lua_Unsigned u) {
@@ -122,6 +125,39 @@ unsigned luaJ_num2str (const TValue *o, char *buff) {
 }
 
 /*
+** 'strtod' (for lobject.c, see ljit_inline.h).  Up to 2^53 the digits are an
+** exact number 'u', and so is 10^k up to 22: 'u' * 10^k and 'u' / 10^k are
+** rounded once, as 'strtod' does.  What has more, or ends with anything but
+** a '\0' or a space, is left to the C library.
+*/
+double luaJ_strtod (const char *s, char **end) {
+  const char *p = s + (*s == '-'), *b = p;
+  lua_Unsigned u = 0;
+  int n, k = 0;
+  for (; lisdigit(cast_uchar(*p)); p++) u = u * 10 + cast_uint(*p - '0');
+  n = cast_int(p - b);
+  if (*p == '.') {
+    for (b = ++p; lisdigit(cast_uchar(*p)); p++)
+      u = u * 10 + cast_uint(*p - '0');
+    k = cast_int(b - p);
+  }
+  if (n - k == 0 || !ok("read.digits", n - k <= 19)) return strtod(s, end);
+  if ((*p | 0x20) == 'e') {
+    int e = 0, neg = (p[1] == '-');
+    b = (p += 1 + (neg || p[1] == '+'));
+    for (; lisdigit(cast_uchar(*p)) && p - b < 5; p++) e = e * 10 + (*p - '0');
+    if (p == b) return strtod(s, end);
+    k += neg ? -e : e;
+  }
+  if (*p != '\0' && *p != ' ') return strtod(s, end);
+  if (!ok("read.exact", u <= (lua_Unsigned)1 << 53) ||
+      !ok("read.power", -22 <= k && k <= 22)) return strtod(s, end);
+  if (end != NULL) *end = cast_charp(p);
+  { lua_Number r = k < 0 ? cast_num(u) / p10[-k & 31] : cast_num(u) * p10[k & 31];
+    return *s == '-' ? -r : r; }
+}
+
+/*
 ** What '%.<k>f' writes for 'n' (without its sign), ending at 'e': the exact
 ** value m * 2^x, times 10^k, rounded to the nearest integer, a tie to the even
 ** one.  NULL when that is too large (or 'n' no number).
@@ -157,12 +193,6 @@ static char *fixed (char *e, lua_Number n, int k) {
 LUAI_DDEC(const luaL_Reg *const luaJ_mathlib;)
 LUAI_DDEC(const luaL_Reg *const luaJ_strlib;)
 LUAI_DDEC(const luaL_Reg *const luaJ_tablib;)
-LUAI_FUNC int luaJ_setmetatable (lua_State *L);  /* lbaselib.c */
-LUAI_FUNC int luaJ_type (lua_State *L);
-LUAI_FUNC int luaJ_assert (lua_State *L);
-LUAI_FUNC int luaJ_ipairs (lua_State *L);
-LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
-LUAI_FUNC int luaJ_tostring (lua_State *L);
 
 /* 'res' = integer argument 'i' (from 0), or 'def' if absent */
 #define optint(p,i,def,res)  \
