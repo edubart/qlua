@@ -251,3 +251,20 @@ do
     print("both", both(fill(floor), 60, 0.3), both(fill(floor, ceil), 60, 0.3))
   end
 end
+
+-- t2.rw.top: a store of an inlined callee into a field that is there with no
+-- value writes the slot at the top of the callee's frame; here that is a
+-- temporary whose value a local of the loop still has to get
+do
+  local function put(o, v) local a, b, c, d, e = 1, 2, 3, v, 5; o.y = v; return a end
+  local function set(o, v) o.y = v end
+  local function run(o, n)
+    local a, b, c = 1.5, o, o
+    for i = 1, n do
+      c = put(o, nil)
+      set(o, b)
+      if i % 13 == 0 then print("anchor", i, a, b == o, c) end
+    end
+  end
+  for r = 1, 3 do run({x = 1, y = 2}, 40) end
+end

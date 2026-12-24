@@ -94,6 +94,10 @@ T2_FD(FOP_D, add) FOP_D(add, 7)
 T2_FD(FOP_D, sub) FOP_D(sub, 7)
 T2_FD(FOP_D, mul) FOP_D(mul, 7)
 T2_FD(FOP_D, div) FOP_D(div, 7)
+#if defined(__FP_FAST_FMA)  /* (and 'floor' is an instruction) */
+#define FX_idiv(a,b)	__builtin_floor(luai_numdiv(L, a, b))
+FOP_A(idiv, 7, 7)
+#endif
 #define FMOV_DS(x,d,s)  \
 T2_STENCIL(fmov_##d##_##s) { F(d) = F(s); T2_NEXT(); }
 #define FMOV_S7(x,d)	FMOV_DS(x, d, 7)
@@ -583,16 +587,32 @@ T2_STENCIL(t2_chkfn) {
 typedef lua_Number (*T2Fn1) (lua_Number);
 typedef lua_Number (*T2Fn2) (lua_Number, lua_Number);
 #define FDEAD(k,n)	if ((n) >= (k)) __asm__("# F" #n : "=" JIT_FREG(F(n)));
-#define FCALLK(name,k,call)  \
+#define FCALLK(name,k,pre,call)  \
 T2_STENCIL(name##_##k) {  \
+  pre  \
   T2_KEEP(F(7) = call)  \
   FDEAD(k,0) FDEAD(k,1) FDEAD(k,2) FDEAD(k,3) FDEAD(k,4) FDEAD(k,5) FDEAD(k,6)  \
   T2_NEXT(); }
+/* t2_fcallm_<k>: the same for '%'.  Let r = a - q*b, exactly, with an integer q.
+   If 0 <= r < b, q is floor(a / b) also where a / b was rounded; if a < 0, r is
+   rounded once, as in 'luai_nummod'.  (The function returns -0 for a multiple
+   of b when a is negative or -0.) */
+#if defined(__FP_FAST_FMA)  /* (and 'floor' is an instruction) */
+#define T2_FMOD(a,b)  \
+  lua_Number r_ = __builtin_fma(-__builtin_floor((a) / (b)), b, a);  \
+  if (((r_ < (b) || JIT_MUTATED("t2.fmod.below")) &&  \
+       ((a) > 0 || JIT_MUTATED("t2.fmod.zero") ? r_ >= 0 : r_ > 0)) ||  \
+      JIT_MUTATED("t2.fmod.up")) {  \
+    a = r_; T2_NEXT(); }
+#else
+#define T2_FMOD(a,b)	/* empty */
+#endif
 #define FCALL(x,k)  \
-  FCALLK(t2_fcall1, k, ((T2Fn1)JIT_U64(PC0))(F(7)))  \
-  FCALLK(t2_fcall2, k, ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))
+  FCALLK(t2_fcallm, k, T2_FMOD(F(7), F(6)), ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))  \
+  FCALLK(t2_fcall1, k, , ((T2Fn1)JIT_U64(PC0))(F(7)))  \
+  FCALLK(t2_fcall2, k, , ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))
 T2_FD(FCALL, x)
-FCALLK(t2_fcall1, 7, ((T2Fn1)JIT_U64(PC0))(F(7)))
+FCALLK(t2_fcall1, 7, , ((T2Fn1)JIT_U64(PC0))(F(7)))
 /* OP_CLOSE of slot RA with nothing to close */
 T2_STENCIL(tr_noclose) {
   StkId ra = JIT_RA;

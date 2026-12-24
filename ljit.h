@@ -183,6 +183,15 @@
 /* initial value of Proto.jithot when the JIT is off or Proto is excluded */
 #define JIT_HOT_NEVER	INT_MAX
 
+/*
+** The large hash part that got a new string key last, as a guess for the
+** next strings: 'internshrstr' (ljit_inline.h) has the CPU load a string's
+** node there while it looks for the string.  The memory may be gone by
+** then: it is prefetched, never read.  First field of JitState.
+*/
+typedef struct JitHint { const Node *node; unsigned mask; } JitHint;
+#define JIT_HINTSIZE	8	/* log2 of the smallest size */
+
 LUAI_FUNC void luaJ_initstate (lua_State *L);
 LUAI_FUNC void luaJ_closestate (lua_State *L);
 LUAI_FUNC void luaJ_initproto (lua_State *L, Proto *p);

@@ -245,7 +245,8 @@ typedef struct Stub { Snap from; int node, poll, tpc, item, pop; } Stub;
    with LY_TPL, a table copied from the template 'key' (JitTpl), not seen by any
    other code yet; LY_INT: the integer 'key' > 0; LY_ROOM: see 'builtinroom';
    LY_CCALLS: a C function may be called from C, as TFORCALL does; LY_UPS: a
-   closure with its upvalues in the slots where the closure 'key' had them ('ups') */
+   closure with its upvalues in the slots where the closure 'key' had them ('ups');
+   LY_KEY: as with a type, but with any value */
 typedef uint64_t Facts;
 #define MAXFACTS	64
 #define FACT(i)		((i) < MAXFACTS ? (Facts)1 << (i) : 0)
@@ -260,11 +261,13 @@ typedef uint64_t Facts;
 #define LY_SELF		13	/* the running closure */
 #define LY_CI		14	/* (of ROOM) a call was made: see 'room' */
 #define LY_NONEW	15	/* a metatable without '__newindex' */
-#define LY_ROOM		16	/* (and the next ones: + depth) */
+#define LY_KEY		16
+#define LY_ROOM		17	/* (and the next ones: + depth) */
 typedef struct Layout {
   uint32_t nc; int ty; const void *key, *key2; const LClosure *cl;
 } Layout;
 #define ISTYPED(y)	((y)->key != NULL && (y)->ty != 0 && (y)->ty < LY_METHOD)
+#define HASNODE(y)	(ISTYPED(y) || (y)->ty == LY_KEY)
 
 typedef struct TNode {
   int pc, dirty, nsucc, reach;
@@ -1208,6 +1211,11 @@ static int builtin (TR *R, int pc, int depth) {  /* (deeper: may give up) */
 /* arithmetic with a float result when one operand is a float */
 
 #define ISMOD(op)	((op) == OP_MOD || (op) == OP_MODK)
+#if defined(__FP_FAST_FMA)  /* '//' of floats has stencils */
+#define ISFLOORF(op)	((op) == OP_IDIV || (op) == OP_IDIVK)
+#else
+#define ISFLOORF(op)	0
+#endif
 
 /* bitwise operations: a float operand is converted to an integer */
 #define ISBITOP(op)  (((op) >= OP_BANDK && (op) <= OP_SHRI) ||  \
@@ -1412,7 +1420,8 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
       return vsite(R, pc) >= 0 ? P_NEW : tplof(R, pc) != NULL ? P_NEWT : P_BRIDGE;
     case OP_SETTABUP:
     case OP_SETFIELD:
-      if (tplof(R, pc) == NULL) return !GETARG_k(i) ? P_SETFIELD : P_TM;
+      if (tplof(R, pc) == NULL)
+        return !GETARG_k(i) || op == OP_SETFIELD ? P_SETFIELD : P_TM;
       return !findfb(R, pc, GETARG_A(i), 3) ? P_SETFIELD :
              invctor(R, pc) ? P_TM : P_BRIDGE;
     case OP_LOADTRUE: return R->open[pc] ? P_ASSERT : P_TM;
@@ -1464,7 +1473,8 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     return (yt == TY_FLT && (xt == TY_FLT || op == OP_SHLI || op >= OP_SHL))
            ? P_TM : P_ARITH;
   if (xt == TY_FLT || yt == TY_FLT)
-    return (ISADDMUL(op) || op == OP_ADDI || ISMOD(op)) ? P_ARITH : P_TM;
+    return (ISADDMUL(op) || op == OP_ADDI || ISMOD(op) || ISFLOORF(op))
+           ? P_ARITH : P_TM;
   if ((op == OP_MODK || op == OP_IDIVK) && l_castS2U(y.i) + 1u <= 1u)
     return P_TM;
   return P_ARITH;
@@ -2963,24 +2973,6 @@ static int regargs (Instruction i) {
   return m;
 }
 
-/* before the bridge at 'pc': a return needs only what it gives (unless a hook
-   looks at it), any other bridge what is alive */
-static int vbridge (TR *R, int pc) {
-  Instruction i = R->code[pc];
-  OpCode op = GET_OPCODE(i);
-  int s, n, a = GETARG_A(i), any = 0;
-  if ((op != OP_RETURN && op != OP_RETURN0 && op != OP_RETURN1) ||
-      (op == OP_RETURN && (GETARG_k(i) || GETARG_B(i) == 0))) return 1;
-  n = op == OP_RETURN ? GETARG_B(i) - 1 : op == OP_RETURN1;
-  for (s = 0; s < R->nf; s++)
-    any |= ISVT(R->cur[s]) && (s < a || s >= a + n);
-  if (any && R->mode == M_EMIT && !poll(R, pc)) return 0;
-  for (s = 0; s < R->nf; s++)
-    if (ISVT(R->cur[s]) && (s < a || s >= a + n)) R->cur[s] = 0;
-  vdrop(R, -1);
-  return 1;
-}
-
 /* after a bridge: canonical memory, nothing known */
 static int layoutcl (TR *R, uint32_t nc, const void *key, const void *key2,
                      int ty, const LClosure *cl);
@@ -3009,7 +3001,6 @@ static int bridge (TR *R, int pc) {
       return R->mode != M_EMIT || jump(R, x);
     }
   }
-  if (R->nv > 0 && !vbridge(R, pc)) return 0;
   if (GET_OPCODE(i) == OP_CALL && (R->ctxof[pc] == 0 || CT(R, pc)->dup)) {
     s = GETARG_A(i);
     if (hasfact(R, srcof(R, s), layoutof(R, 0, R->p, LY_SELF)) &&
@@ -3134,6 +3125,7 @@ static void keyset (TR *R, const void *k, int had) {
     if ((y->ty == LY_GLOBAL || y->ty == LY_CLASS ||
          (y->ty == LY_METHOD && y->nc == 0)) && ((y->key != k && y->key2 != k) ||
                                luaJ_mutated("t2.fact.name"))) keep |= FACT(i);
+    if (y->ty == LY_KEY && (had || luaJ_mutated("t2.fact.new"))) keep |= FACT(i);
     if (had && ISTYPED(y) && (y->key != k || luaJ_mutated("t2.fact.field")))
       keep |= FACT(i);
   }
@@ -3309,21 +3301,35 @@ static int callflt (TR *R, FltFn f, int d, const Opnd *x, const Opnd *y) {
     return fail(R, "scratch");
   }
   if (n < 0 || !floadf(R, 7, x) || (y != NULL && !floadf(R, n, y))) return 0;
-  it = newitem(R, stidx("t2_fcall%d_%d", 1 + (y != NULL), floatsused(R)));
+  it = newitem(R, stidx("t2_fcall%s_%d", y == NULL ? "1" :
+                        f == FN(luaJ_h_nummod) ? "m" : "2", floatsused(R)));
   if (it < 0) return 0;
   R->items[it].pc0 = (uint64_t)(uintptr_t)f;
   return movereg(R, TY_FLT, d, 7);
 }
 
-/* '^', and '%' of floats */
+/* (EMIT) Fd := x // y */
+static int lowfloor (TR *R, int d, const Opnd *x, Opnd y) {
+  if (!y.isk && y.ty == TY_INT) {  /* (F7 has the other one) */
+    int n = scr(R, TY_FLT);
+    if (n < 0 || !floadf(R, n, &y)) return 0;
+    y.ty = TY_FLT; y.mem = 0; y.reg = n;
+  }
+  return floadf(R, 7, x) && fop(R, "idiv", 7, 7, &y) && movereg(R, TY_FLT, d, 7);
+}
+
+/* '^', and '%' and '//' of floats */
 static int lowpow (TR *R, int pc, int a, const Opnd *x, const Opnd *y) {
-  int d, s, mod = ISMOD(GET_OPCODE(R->code[pc]));
+  OpCode op = GET_OPCODE(R->code[pc]);
+  int d, s;
   if (!def(R, a, TY_FLT, &d)) return 0;
   if (R->mode == M_EMIT &&
-      (!(!mod && y->isk && y->n == 2  /* (as 'luai_numpow') */
+      (!(op != OP_POW && op != OP_POWK && !ISMOD(op)
+         ? lowfloor(R, d, x, *y)
+         : !ISMOD(op) && y->isk && y->n == 2  /* (as 'luai_numpow') */
          ? (s = freg(R, d, x)) >= 0 &&
            newitem(R, stidx("t2_fop_mul_%d_%d_%d", d, s, s)) >= 0
-         : callflt(R, mod ? FN(luaJ_h_nummod) : FN(fpow), d, x, y)) ||
+         : callflt(R, ISMOD(op) ? FN(luaJ_h_nummod) : FN(fpow), d, x, y)) ||
        !stdef(R, a, TY_FLT, d))) return 0;
   return fall(R, pc + 2);
 }
@@ -3389,7 +3395,8 @@ static int addkey (TR *R, int pc, int a, int b) {
    the slot is needed */
 static int lowmove (TR *R, int pc, int a, int b) {
   if (R->mode == M_MARK && srcof(R, b) != a && inreg(R, b)) R->gain += R->w;
-  return copyslot(R, a, b) && tohome(R, a) &&
+  return copyslot(R, a, b) &&
+         (GET_OPCODE(R->code[pc]) != OP_MOVE || tohome(R, a)) &&
          fall(R, tgt(R, pc, JIT_HOLE_CONT));
 }
 
@@ -3418,17 +3425,28 @@ static void newfact (TR *R, int s, int i) {
     if (srcof(R, k) == s) R->facts[k] |= (Facts)1 << i;
 }
 
+/* what is known of the table in slot 's' for an access with cache 'nc' to 'key',
+   as the first letter of its stencil: 'q': the key is there; 's': the size; or 'b' */
+static int nodeknown (TR *R, int s, uint32_t nc, const TValue *key) {
+  int k, res = 'b';
+  for (k = 0; k < R->nlayout; k++) {
+    const Layout *y = &R->layout[k];
+    if (!(R->facts[s] >> k & 1) || !HASNODE(y)) continue;
+    if (y->nc == nc && y->key == gcvalue(key)) return 'q';
+    if ((y->nc & 0xff) == (nc & 0xff)) res = 's';
+  }
+  return res;
+}
+
 /* before a typed access at 'pc' (cache 'nc') to 'key' of the table of slot
    'a', in register 't': its layout is checked, unless known ('w': slow path);
    or, with 'how', by the access itself, in this way */
 static int layoutchk (TR *R, int pc, int a, int t, uint32_t nc,
                       const TValue *key, int ty, Ref w, int *how) {
-  int k, it, sized = 0, s = srcof(R, a);
+  int it, sized, s = srcof(R, a);
   int i = layoutof(R, nc, gcvalue(key), ty);
   if (hasfact(R, s, i)) return 1;
-  for (k = 0; k < R->nlayout; k++)
-    sized |= (R->facts[s] >> k & 1) && ISTYPED(&R->layout[k]) &&
-             (R->layout[k].nc & 0xff) == (nc & 0xff);
+  sized = nodeknown(R, s, nc, key) != 'b';
   if (how != NULL) *how = "ck"[sized];
   else if (R->mode == M_EMIT) {
     it = t1item(R, stidx("tm_bk%c%c_%d", "ck"[sized], TYC(ty), t), pc, w);
@@ -4180,7 +4198,7 @@ static int lowret (TR *R, int pc) {
   int n = GET_OPCODE(i) == OP_JMP ? 0 : wanted(R, pc);
   if (R->open[q] && R->mode == M_EMIT && !luaJ_mutated("t2.open.rettop") &&
       slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
-  if (!copies(R, a, b, have, n) || !tohome(R, a)) return 0;
+  if (!copies(R, a, b, have, n) || (n > 0 && !tohome(R, a))) return 0;
   if (CT(R, pc)->mm && GET_OPCODE(R->code[q]) == OP_SELF &&
       !foundmethod(R, q)) return 0;
   return fall(R, R->retto[pc]);
@@ -4341,19 +4359,27 @@ static int lowgetfield (TR *R, int pc) {
   uint32_t nc = fieldsite(R, pc);
   int pre = nc == MANYNODES ? 'f' : 'b';
   char ks[24];
-  if (nc == 0 || (pre == 'f' && findfb(R, pc, a, 0) != NULL)) return memop(R, pc);
+  if (nc == 0 || (pre == 'f' && findfb(R, pc, a, 0) != NULL)) pre = 'o';
   if (!fieldopnd(R, pc, fieldtab(R, i), a, &t)) return 0;
   if (t < 0) return memop(R, pc);
-  ty = desttype(R, pc, a);
+  ty = (pre == 'o') ? 0 : desttype(R, pc, a);
   snprintf(ks, sizeof(ks), "_%d", t);
   if (pre == 'b' && numload(R, pc, a)) return lownum(R, pc, a, 'y', ks, NULL);
   if (ty != 0) return typedload(R, pc, a, ty, pre, ks, NULL, -1);
+  if (R->mode == M_MARK) R->gain += R->w;
+  if (pre == 'b') {
+    int s = srcof(R, fieldtab(R, i));
+    const TValue *key = &KT(R, pc)[GETARG_C(i)];
+    pre = nodeknown(R, s, nc, key);
+    newfact(R, s, layoutof(R, nc, gcvalue(key), LY_KEY));
+  }
   if (!killcopies(R, a)) return 0;
   if (R->mode == M_EMIT) {
     it = t1item(R, stidx("tm_%cgetm_%d", pre, t), pc,
+                pre == 'o' ? newslow(R, pc, 0) :
                 pre == 'f' ? newexit(R, EX_GUARD, pc, pc, a, 3) : leavenode(R, pc));
     if (it < 0) return 0;
-    bake(R, it, nc, &KT(R, pc)[GETARG_C(i)]);
+    if (pre != 'o') bake(R, it, nc, &KT(R, pc)[GETARG_C(i)]);
   }
   if (!defmem(R, a)) return 0;
   return fall(R, pc + 1);
@@ -4426,14 +4452,19 @@ static int lowsetfield (TR *R, int pc) {
   int c = GETARG_C(i), h = fieldtab(R, i), t, st;
   Ref w;
   uint32_t nc = fieldsite(R, pc);
-  int pre = nc == MANYNODES ? 'f' : 'b';
+  int pre = nc == MANYNODES ? 'f' : 'b', s, kty = LY_KEY;
+  const TValue *key = &KT(R, pc)[GETARG_B(i)];
   Opnd v;
   if (tplof(R, pc) != NULL) return lowctor(R, pc);
   if (nc == 0) return memop(R, pc);
   if (!fieldopnd(R, pc, h, -1, &t)) return 0;
   if (t < 0) return memop(R, pc);
   v.reg = -1; v.ty = 0;
-  if (inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB) {
+  if (GETARG_k(i)) {
+    if (nc == MANYNODES) return memop(R, pc);
+    kty = tagtype(&KT(R, pc)[c]);
+  }
+  else if (inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB) {
     if (!regopnd(R, &v, c)) return 0;
   }
   else if (!flush1(R, c)) return 0;
@@ -4441,17 +4472,22 @@ static int lowsetfield (TR *R, int pc) {
   w = pre == 'f' ? newexit(R, EX_GUARD, pc, pc, GETARG_A(i), 3) : leavenode(R, pc);
   if (pre == 'b' && findfb(R, pc, GETARG_A(i), 0) != NULL) pre = 'y';
   if (v.ty != 0 && pre == 'b') {
-    if (!layoutchk(R, pc, h, t, nc, &KT(R, pc)[GETARG_B(i)], v.ty, w,
-                   NULL))
-      return 0;
+    if (!layoutchk(R, pc, h, t, nc, key, v.ty, w, NULL)) return 0;
   }
-  else if (!luaJ_mutated("t2.fact.set")) keyset(R, fieldkey(CT(R, pc)->p, i), 1);
+  else {
+    s = srcof(R, h);
+    if (R->mode == M_MARK) R->gain += R->w;
+    if (pre == 'b') pre = nodeknown(R, s, nc, key);
+    if (!luaJ_mutated("t2.fact.set")) keyset(R, gcvalue(key), 1);
+    if (pre != 'f') newfact(R, s, layoutof(R, nc, gcvalue(key), kty ? kty : LY_KEY));
+  }
   if (R->mode == M_EMIT) {
     if (v.ty == TY_FLT && v.reg < 0 && !ldslot(R, TY_FLT, v.reg = 7, c)) return 0;
-    if (v.reg < 0) st = stidx("tm_%csetm_%d", pre == 'y' ? 'b' : pre, t);
+    if (v.reg < 0) st = stidx("tm_%cset%c_%d", pre == 'y' ? 'b' : pre,
+                              "mk"[GETARG_k(i)], t);
     else st = stidx("tm_%cset%c_%d_%d", pre, TYC(v.ty), v.reg, t);
     if ((st = t1item(R, st, pc, w)) < 0) return 0;
-    bake(R, st, nc, &KT(R, pc)[GETARG_B(i)]);
+    bake(R, st, nc, key);
   }
   return fall(R, pc + 1);
 }
@@ -5300,8 +5336,9 @@ static int lower (TR *R, int n) {
       else if ((!x.isk && !opreg(R, &x, x.slot, a)) ||
                (!y.isk && !opreg(R, &y, y.slot, a))) return 0;
       return (op == OP_POW || op == OP_POWK ||
-              (ISMOD(op) && (x.ty == TY_FLT || y.ty == TY_FLT))) ? lowpow(R, pc, a, &x, &y)
-                                             : arith(R, pc, op, a, &x, &y);
+              ((ISMOD(op) || ISFLOORF(op)) &&
+               (x.ty == TY_FLT || y.ty == TY_FLT)))
+             ? lowpow(R, pc, a, &x, &y) : arith(R, pc, op, a, &x, &y);
     }
     case P_UNM: {
       if (!opreg(R, &x, b, a) || !def(R, a, x.ty, &d)) return 0;

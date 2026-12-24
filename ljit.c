@@ -89,7 +89,8 @@ JIT_FINGERPRINT(JIT_FPCHK)
 #define ARENA_MAP	(ARENA_SIZE / CODE_ALIGN)
 
 typedef struct JitState {
-  JitLibEntry libtab[JIT_LIBTAB + JIT_LIBPAD];  /* first: luaJ_libtab */
+  JitHint hint;     /* first (ljit.h) */
+  JitLibEntry libtab[JIT_LIBTAB + JIT_LIBPAD];  /* second: luaJ_libtab */
   int on;           /* 0: code cannot be made executable any more */
   int threshold, t2region, t2guard;  /* LUA_JIT_THRESHOLD */
   int stress;       /* LUA_JIT_STRESS=exit */

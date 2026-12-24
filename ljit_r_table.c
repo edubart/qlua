@@ -185,10 +185,12 @@ static void tplkeys (lua_State *L, const Proto *p, const JitTpl *tpl, int pc,
 /*
 ** Before the generic way of a SETFIELD of 'tpl' at 'pc', which is a
 ** copy of the template: take the keys that have no value yet out of 't', so that its nodes are as the
-** stock functions make them: with the keys so far, in their order.
+** stock functions make them: with the keys so far, in their order.  This is
+** for a nil value; or the collector saw 't', half made, and a key without a
+** value is dead since.  When it 'isnil' often, later copies end before 'pc'.
 */
 static void untpl (lua_State *L, const Proto *p, JitTpl *tpl, int pc,
-                   Table *t) {
+                   Table *t, int isnil) {
   Node old[MAXTPLNODES];
   Table ot;
   unsigned k, n = sizenode(t);
@@ -206,7 +208,7 @@ static void untpl (lua_State *L, const Proto *p, JitTpl *tpl, int pc,
       luaH_set(L, t, &key, &v);
     }
   }
-  if (++tpl->nils >= MAXNILS && pc < (tpl->cut ? tpl->cut : tpl)->end) {
+  if (isnil && ++tpl->nils >= MAXNILS && pc < (tpl->cut ? tpl->cut : tpl)->end) {
     size_t sz = sizeof(JitTpl) + (n + 1) * sizeof(Node);
     JitTpl *c = (JitTpl *)malloc(sz);
     if (c == NULL) return;
@@ -322,6 +324,12 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
         luaV_fastseti(s2v(ra), ivalue(rb), rc, hres);
       }
       else {
+        if (ttisshrstring(rb) && ttistable(s2v(ra)) &&
+            hvalue(s2v(ra))->lsizenode >= JIT_HINTSIZE) {
+          JitHint *h = (JitHint *)(void *)G(L)->jit;
+          h->node = hvalue(s2v(ra))->node;
+          h->mask = sizenode(hvalue(s2v(ra))) - 1u;
+        }
         luaV_fastset(s2v(ra), rb, rc, hres, luaH_pset);
       }
       if (hres == HOK)
@@ -356,7 +364,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
           luaH_Hgetshortstr(&tpl->t, tsvalue(rb)) - tpl->t.node);
         if (t->lsizenode == tpl->t.lsizenode && !isdummy(t) &&
             !keyisnil(n) && isempty(gval(n)))  /* (maybe dead by now) */
-          untpl(L, cl->p, tpl, pc, t);
+          untpl(L, cl->p, tpl, pc, t, ttisnil(rc));
         else if (ttisnil(rc) && t->metatable == NULL) break;  /* no copy */
       }
       luaV_fastset(s2v(ra), tsvalue(rb), rc, hres, luaH_psetshortstr);
