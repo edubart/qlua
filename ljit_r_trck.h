@@ -304,6 +304,7 @@ static void ckvirt (Ck *K, const Val *B, Val *A) {
     j = op == OP_GETI ? vfield(&R->vo[k], NULL, c)
                       : vfield(&R->vo[k], tsvalue(&kt[c]), 0);
     if (j >= 0 && j < (int)(B[CNT(k)] & 0xff)) A[a] = B[R->vo[k].f + j];
+    else if (B[CNT(k)] <= 0xff) A[a] = V_NIL;
   }
   else if ((op == OP_SETFIELD || op == OP_SETI) && (k = ckvt(R, B[a])) >= 0) {
     j = op == OP_SETI ? vfield(&R->vo[k], NULL, b)
