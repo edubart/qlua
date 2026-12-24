@@ -1,7 +1,7 @@
 -- regions: a function called by an inlined one is inlined if it is small, or
 -- if the call is in a 'for' loop.  Of these functions 'once' is not a region
 -- with 'mid' inlined, 'few' and 'loop' are.
--- decide: inlined: compiled 3, entries 298
+-- decide: inlined: compiled 2, entries 2
 local function big (a, b)
   local c, d = a * 2, b * 3
   return (c - d) * (c + d) - (a + (b + (c + d)))
