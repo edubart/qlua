@@ -1899,6 +1899,12 @@ static int kitem (TR *R, int st, int k) {
   return it >= 0;
 }
 
+/* the same as an address, for more holes; or NULL */
+static Item *item (TR *R, int st) {
+  int it = newitem(R, st);
+  return it < 0 ? NULL : &R->items[it];
+}
+
 static int slotitem (TR *R, int st, int slot) {
   int it = newitem(R, st);
   if (it >= 0) R->items[it].ra = SLOTS(slot);
@@ -1908,8 +1914,7 @@ static int slotitem (TR *R, int st, int slot) {
 /* an item on upvalue 's' (a slot after the frame's) of the running closure */
 static int upvitem (TR *R, int st, int s) {
   int it = newitem(R, st);
-  if (it >= 0)
-    R->items[it].uvb = UPVOFF(s - R->nr);
+  if (it >= 0) R->items[it].uvb = UPVOFF(s - R->nr);
   return it;
 }
 
@@ -1979,10 +1984,9 @@ static Item *noitem (TR *R) { return &R->none; }
 	((R)->mode != M_EMIT ? noitem(R) : chk_(R, st, slot, x))
 
 static int jump (TR *R, Ref to) {
-  int it = newitem(R, JIT_ST_t2_jmp);
-  if (it < 0) return 0;
-  R->items[it].target = to;
-  return 1;
+  Item *t = item(R, JIT_ST_t2_jmp);
+  if (t != NULL) t->target = to;
+  return t != NULL;
 }
 /* before a jump back to 'pc': with hooks on, the interpreter goes on */
 static int poll (TR *R, int pc) {
@@ -2002,16 +2006,13 @@ static int loaditem (TR *R, int s, int ty, int known, int reg) {
 
 /* (EMIT) the value of 'b', a slot or upvalue, into the memory of slot 'k' */
 static int copymem (TR *R, int k, int b) {
-  int it;
+  Item *t;
   if (R->cur[b] & ST_REG)
     return storeslot(R, TYPE(R->cur[b]), R->creg[b], k);
-  if (b >= R->nr) {
-    if ((it = upvitem(R, JIT_ST_tr_movup, b)) < 0) return 0;
-    R->items[it].ra = SLOTS(k);
-    return 1;
-  }
-  if ((it = slotitem(R, JIT_ST_t2_movemem, k)) < 0) return 0;
-  R->items[it].rb = SLOTS(b);
+  if (!(t = item(R, b >= R->nr ? JIT_ST_tr_movup : JIT_ST_t2_movemem))) return 0;
+  t->ra = SLOTS(k);
+  if (b >= R->nr) t->uvb = UPVOFF(b - R->nr);
+  else t->rb = SLOTS(b);
   return 1;
 }
 
@@ -2025,12 +2026,12 @@ static int flush1 (TR *R, int s) {
   if (R->mode != M_EMIT) return 1;
   if (R->cur[s] & ST_COPY) return copymem(R, s, SRC(R->cur[s]));
   if (R->cur[s] & ST_SUM) {
-    int b = SRC(R->cur[s]), it;
-    it = slotitem(R, (R->cur[b] & ST_REG) ? stidx("t2_sts_%d", R->creg[b])
+    int b = SRC(R->cur[s]);
+    Item *t = put(R, (R->cur[b] & ST_REG) ? stidx("t2_sts_%d", R->creg[b])
                                           : JIT_ST_t2_sts_m, s);
-    if (it < 0) return 0;
-    R->items[it].rb = SLOTS(b);
-    R->items[it].ko = OFF(R->cur[s]);
+    if (t == NULL) return 0;
+    t->rb = SLOTS(b);
+    t->ko = OFF(R->cur[s]);
     return 1;
   }
   return storeslot(R, TYPE(R->cur[s]), R->creg[s], s);
@@ -2822,37 +2823,35 @@ static int branch_ (TR *R, int tpc, int poll, Ref *rr) {
    their slots).  'va': before its OP_VARARGPREP, which moves the frame so far */
 static int pushframes (TR *R, int c, int va) {
   Ctx *x = &R->ctx[c], *y;
-  int it, cpc, k;
+  Item *t;
+  int cpc, k;
   if (c == 0 || x->dup) return 1;
   if (!pushframes(R, x->parent, 0)) return 0;
   y = &R->ctx[x->parent];
   cpc = x->callpc - y->start + x->skip;
-  if ((it = newitem(R, x->va > va ? JIT_ST_tr_pushva : !x->mm ? JIT_ST_tr_push :
-                       JIT_ST_tr_pushmm)) < 0)
-    return 0;
-  R->items[it].rb = SLOTS(x->off - va - y->off);
-  R->items[it].a = (uint32_t)x->p->maxstacksize * sizeof(StackValue);
-  R->items[it].cs = x->mm ? (uint32_t)((const char *)luaJ_pcaddr(y->p, cpc + 1)
-                                       - (const char *)y->p->jit_entry)
-                          : R->open[x->callpc] && !luaJ_mutated("t2.open.nres") ? 0
-                          : (uint32_t)GETARG_C(R->code[x->callpc]);
-  k = x->mm ? 1 + wanted(R, x->start) : (int)R->items[it].cs;
+  if (!(t = item(R, x->va > va ? JIT_ST_tr_pushva : !x->mm ? JIT_ST_tr_push :
+                    JIT_ST_tr_pushmm))) return 0;
+  t->rb = SLOTS(x->off - va - y->off);
+  t->a = SLOTS(x->p->maxstacksize);
+  t->cs = x->mm ? (uint32_t)((const char *)luaJ_pcaddr(y->p, cpc + 1) -
+                             (const char *)y->p->jit_entry)
+                : R->open[x->callpc] && !luaJ_mutated("t2.open.nres") ? 0
+                : (uint32_t)GETARG_C(R->code[x->callpc]);
+  k = x->mm ? 1 + wanted(R, x->start) : (int)t->cs;
   if (x->at != x->callpc && !luaJ_mutated("t2.tail.status")) k |= (int)CIST_TAIL;
   if (!luaJ_mutated("t2.cm.status")) k |= x->cm << CIST_CCMT;
-  if (!x->mm) R->items[it].cs = (uint32_t)k;
-  if (x->va > va) { R->items[it].baked = 1; R->items[it].bn[0].off = (uint32_t)EXTRA(x); }
-  if (x->mm) { R->items[it].baked = 1; R->items[it].bn[0].off = (uint32_t)k; }
-  R->items[it].pc0 = ADDR(y->p->code + cpc + 1);
-  R->items[it].pc1 = x->mm ? (uint64_t)(uintptr_t)luaJ_h_mmpost
-                           : ADDR(luaJ_postaddr(y->p, cpc));
+  if (!x->mm) t->cs = (uint32_t)k;
+  t->baked = (x->va > va || x->mm);
+  t->bn[0].off = (uint32_t)(x->mm ? k : EXTRA(x));
+  t->pc0 = ADDR(y->p->code + cpc + 1);
+  t->pc1 = x->mm ? ADDR(luaJ_h_mmpost) : ADDR(luaJ_postaddr(y->p, cpc));
   return 1;
 }
 static int popframes (TR *R, int c) {
   for (; c != 0 && !R->ctx[c].dup; c = R->ctx[c].parent) {
-    int it = newitem(R, JIT_ST_tr_pop);
-    if (it < 0) return 0;
-    R->items[it].rb = (uint32_t)(R->ctx[c].off - R->ctx[R->ctx[c].parent].off)
-                      * sizeof(StackValue);
+    Item *t = item(R, JIT_ST_tr_pop);
+    if (t == NULL) return 0;
+    t->rb = SLOTS(R->ctx[c].off - R->ctx[R->ctx[c].parent].off);
   }
   return 1;
 }
@@ -3092,9 +3091,9 @@ static int setnum (TR *R, int a, const Opnd *o) {
 
 /* shift Id by the constant 'n', 0 to 63 */
 static int shiftk (TR *R, const char *op, int d, lua_Integer n) {
-  int it = newitem(R, stidx("t2_i%s_%d", op, d));
-  if (it >= 0) R->items[it].a = (uint32_t)n;
-  return it >= 0;
+  Item *t = item(R, stidx("t2_i%s_%d", op, d));
+  if (t != NULL) t->a = (uint32_t)n;
+  return t != NULL;
 }
 
 /*
@@ -3298,11 +3297,10 @@ static int bridge (TR *R, int pc) {
     if (q != NULL) {
       it = slotitem(R, self ? JIT_ST_tr_callself : JIT_ST_tr_call, GETARG_A(i));
       if (it < 0) return 0;
-      R->items[it].a = (uint32_t)q->maxstacksize * sizeof(StackValue);
-      R->items[it].rb = (uint32_t)GETARG_B(i) * sizeof(StackValue);
+      R->items[it].a = SLOTS(q->maxstacksize);
+      R->items[it].rb = SLOTS(GETARG_B(i));
       R->items[it].cs = (uint32_t)GETARG_C(i);
-      R->items[it].pc0 = (uint64_t)(uintptr_t)
-                         (R->p->code + (pc - CT(R, pc)->start) + 1);
+      R->items[it].pc0 = ADDR(R->p->code + (pc - CT(R, pc)->start) + 1);
       R->items[it].pc1 = ADDR(q->jit_entry);
     }
     else {
@@ -3502,11 +3500,11 @@ static int iarith (TR *R, const char *op, int comm, int d, const Opnd *b,
   if (c->isk && !b->isk && (*op == 'a' || strcmp(op, "sub") == 0)) {
     lua_Integer n = (*op == 'a') ? c->i : intop(-, 0, c->i);
     if (n == (int32_t)n) {  /* plus an int32, from any register */
-      int it;
-      if (b->mem && !iload(R, d, b)) return 0;
-      it = newitem(R, stidx("t2_iop_add_%d_%d_k", d, b->mem ? d : b->reg));
-      if (it >= 0) R->items[it].a = (uint32_t)n;
-      return it >= 0;
+      Item *t;
+      if ((b->mem && !iload(R, d, b)) ||
+          !(t = item(R, stidx("t2_iop_add_%d_%d_k", d, b->mem ? d : b->reg)))) return 0;
+      t->a = (uint32_t)n;
+      return 1;
     }
   }
   if (c->isk || c->mem || c->reg != d || (!b->isk && !b->mem && b->reg == d))
@@ -3570,16 +3568,16 @@ static int floatsused (TR *R) {
 /* (EMIT) register 'd' := f(x) or, unless 'y' is NULL, f(x, y).  The stencil
    saves the integers and as many floats as are in use; it computes in F7 */
 static int callflt (TR *R, FltFn f, int d, const Opnd *x, const Opnd *y) {
-  int it, n = (y != NULL) ? scr(R, TY_FLT) : 0;
+  int n = (y != NULL) ? scr(R, TY_FLT) : 0;
+  Item *t;
   if (y != NULL && n != NFREG - 1) {  /* (not saved, so the last one) */
     R->needf = 1;
     return fail(R, "scratch");
   }
   if (n < 0 || !floadf(R, 7, x) || (y != NULL && !floadf(R, n, y))) return 0;
-  it = newitem(R, stidx("t2_fcall%s_%d", y == NULL ? "1" :
-                        f == FN(luaJ_h_nummod) ? "m" : "2", floatsused(R)));
-  if (it < 0) return 0;
-  R->items[it].pc0 = ADDR(f);
+  if (!(t = item(R, stidx("t2_fcall%s_%d", y == NULL ? "1" :
+                          f == FN(luaJ_h_nummod) ? "m" : "2", floatsused(R))))) return 0;
+  t->pc0 = ADDR(f);
   return movereg(R, TY_FLT, d, 7);
 }
 
@@ -4581,13 +4579,12 @@ static int chkstr (TR *R, int a, Ref x) {
 
 /* slot 'a' gets the C function 'fn' */
 static int setfn (TR *R, int a, lua_CFunction fn) {
-  int f = layoutof(R, 0, (const void *)(uintptr_t)fn, 0);
   Item *t;
   if (!defmem(R, a) || !(t = put(R, JIT_ST_tr_setfn, a))) return 0;
   t->pc0 = ADDR(fn);
-  newvalues(R, a, a + 1); newfact(R, a, f);
-  R->selff = FACT(f);  /* ('factsafter') */
-  return 1;
+  newvalues(R, a, a + 1);
+  R->selff = FACT(layoutof(R, 0, (const void *)(uintptr_t)fn, 0));
+  return 1;  /* (the fact: 'factsafter', for R[a] may be an operand) */
 }
 
 /* the method of a string, a C function: R[B] is a string, and as a fact of
@@ -4707,11 +4704,11 @@ static int lownewt (TR *R, int pc) {
   if (R->mode == M_MARK) R->gain += 4 * R->w;
   if (!def(R, a, TY_TAB, &d)) return 0;
   if (R->mode == M_EMIT) {
-    int it, m = floatsused(R);  /* ('def' may move one) */
+    Item *t;
+    int m = floatsused(R);  /* ('def' may move one) */
     if (n < m) n = m;
-    it = newitem(R, stidx("tm_newt_5_%d", n));
-    if (!exititem(R, it, w)) return 0;
-    R->items[it].pc1 = ADDR(tplof(R, pc));
+    if (!(t = item(R, stidx("tm_newt_5_%d", n)))) return 0;
+    t->x0 = w; t->pc1 = ADDR(tplof(R, pc));
     if ((d != ISCR && !movereg(R, TY_TAB, d, ISCR)) ||
         !stdef(R, a, TY_TAB, d)) return 0;
   }
@@ -4836,21 +4833,19 @@ static int lowgetupval (TR *R, int pc) {
    frame; when the upvalue is a slot of the region's frames, tier 1 goes on */
 static int lowgetupval_c (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), f = CT(R, pc)->off - 1, it, d = 0;
+  int a = GETARG_A(i), f = CT(R, pc)->off - 1, d = 0;
+  Item *t;
   Ref w;
   int ty = desttype(R, pc, a);
   if (ty == TY_TAB) ty = 0;
   if (!killcopies(R, a) || (f = memof(R, f)) < 0) return 0;
   w = newslow(R, pc, ty != 0 && !luaJ_mutated("t2.upv.learn"));
   if (ty != 0 && !def(R, a, ty, &d)) return 0;
-  if (R->mode == M_EMIT) {
-    it = ty == 0 ? slotitem(R, JIT_ST_t2_upm_c, a)
-                 : newitem(R, stidx("t2_up%c_c_%d", TYC(ty), d));
-    if (!exititem(R, it, w)) return 0;
-    R->items[it].rb = SLOTS(f);
-    R->items[it].uvb = UPVOFF(GETARG_B(i));
-    if (ty != 0 && !stdef(R, a, ty, d)) return 0;
-  }
+  if (!(t = chk(R, ty == 0 ? JIT_ST_t2_upm_c : stidx("t2_up%c_c_%d", TYC(ty), d), a, w)))
+    return 0;
+  t->rb = SLOTS(f);
+  t->uvb = UPVOFF(GETARG_B(i));
+  if (R->mode == M_EMIT && ty != 0 && !stdef(R, a, ty, d)) return 0;
   if (ty == 0) R->cur[a] = 0;
   return fall(R, pc + 1);
 }
@@ -5145,27 +5140,25 @@ static int lowsetupval (TR *R, int pc) {
 /* SETUPVAL of an inlined callee */
 static int lowsetupval_c (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), f = CT(R, pc)->off - 1, it, reg;
+  int a = GETARG_A(i), f = CT(R, pc)->off - 1, reg;
+  Item *t;
   Opnd x;
   if (!killcopies(R, R->nr) || (f = memof(R, f)) < 0) return 0;
   reg = inreg(R, a) && TYPE(R->cur[srcof(R, a)]) != TY_TAB;
   if (!reg && !flush1(R, a)) return 0;
   if (reg) regopnd(R, &x, a);
-  if (R->mode == M_EMIT) {
-    Ref w = newslow(R, pc, 0);
-    it = reg ? newitem(R, stidx("t2_setup%c_%d", TYC(x.ty), x.reg))
-             : slotitem(R, JIT_ST_t2_setupm, a);
-    if (!exititem(R, it, w)) return 0;
-    R->items[it].rb = SLOTS(f);
-    R->items[it].uvb = UPVOFF(GETARG_B(i));
-  }
+  if (!(t = chk(R, reg ? stidx("t2_setup%c_%d", TYC(x.ty), x.reg) : JIT_ST_t2_setupm,
+                a, newslow(R, pc, 0)))) return 0;
+  t->rb = SLOTS(f);
+  t->uvb = UPVOFF(GETARG_B(i));
   forgetupv(R);
   return fall(R, pc + 1);
 }
 
 static int lowforloop (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), h = tgt(R, pc, JIT_HOLE_TARGET);
-  int ty = TYPE(R->cur[a + 1]), it = -1, d;
+  int ty = TYPE(R->cur[a + 1]), d;
+  Item *t;
   int cv = (R->cend == pc) ? R->cur[CARRY(R)] : 0;
   Ref rb;
   Opnd c, v;
@@ -5198,15 +5191,12 @@ static int lowforloop (TR *R, int pc) {
     if (R->mode == M_EMIT &&
         ((!cm && !iload(R, d, &c)) || (!im && !iload(R, di, &v)))) return 0;
     if (!branch(R, h, 0, &rb)) return 0;
-    if (R->mode == M_EMIT) {
-      it = slotitem(R, im ? JIT_ST_t2_forloopm_m :
-                       cm ? stidx("t2_forloopm_%d", di) :
-                            stidx("t2_forloop_%d_%d", d, di), a);
-      if (!exititem(R, it, newexit(R, EX_INTERP, h, 0, 0, 0))) return 0;
-      R->items[it].rb = SLOTS(a + 1);
-      R->items[it].target = rb;
-      R->items[it].cont = ref(K_ITEM, it + 1);
-    }
+    if (!(t = chk(R, im ? JIT_ST_t2_forloopm_m : cm ? stidx("t2_forloopm_%d", di) :
+                     stidx("t2_forloop_%d_%d", d, di), a,
+                  newexit(R, EX_INTERP, h, 0, 0, 0)))) return 0;
+    t->rb = SLOTS(a + 1);
+    t->target = rb;
+    t->cont = ref(K_ITEM, R->nitems);
     return fall(R, pc + 1);
   }
   return memop(R, pc);
@@ -5214,8 +5204,8 @@ static int lowforloop (TR *R, int pc) {
 
 /* the start of a loop over integers with step 1 or -1 */
 static int lowforprep (TR *R, int pc) {
-  int a = GETARG_A(R->code[pc]), d, di;
-  int it, k;
+  int a = GETARG_A(R->code[pc]), d, di, k;
+  Item *t;
   State s[2];
   int down = stepone(R, pc) < 0;
   Opnd x, y, step, *lo = down ? &y : &x, *hi = down ? &x : &y;
@@ -5237,10 +5227,8 @@ static int lowforprep (TR *R, int pc) {
     opimm(&step, down ? -1 : 1);
     if (R->cur[a + 2] & ST_REG) { if (!iload(R, di, &x)) return 0; }
     else if (!x.mem) { if (!storeslot(R, TY_INT, x.reg, a + 2)) return 0; }
-    else {
-      if ((it = slotitem(R, JIT_ST_t2_movemem, a + 2)) < 0) return 0;
-      R->items[it].rb = (uint32_t)x.slot * sizeof(StackValue);
-    }
+    else if (!(t = put(R, JIT_ST_t2_movemem, a + 2))) return 0;
+    else t->rb = SLOTS(x.slot);
     if (!((R->cur[a] & ST_REG) ? movereg(R, TY_INT, d, ISCR) :
                                  storeslot(R, TY_INT, ISCR, a)) ||
         !iload(R, ISCR, &step) || !storeslot(R, TY_INT, ISCR, a + 1)) return 0;
@@ -5439,15 +5427,18 @@ static int lowipcall (TR *R, int pc) {
   Ref w;
   Opnd z;
   opimm(&z, 0);
-  return chkcall(R, pc, pc, luaJ_ipairs, &w) && setfn(R, a, luaJ_ipairsaux) &&
-         setnil(R, a + 2) && setnum(R, a + 3, &z) && fall(R, tgt(R, pc + 1, JIT_HOLE_TARGET));
+  if (!chkcall(R, pc, pc, luaJ_ipairs, &w) || !setfn(R, a, luaJ_ipairsaux)) return 0;
+  R->facts[a] = R->selff;
+  return setnil(R, a + 2) && setnum(R, a + 3, &z) &&
+         fall(R, tgt(R, pc + 1, JIT_HOLE_TARGET));
 }
 
 static int lowipairs (TR *R, int pc) {
-  int a = GETARG_A(R->code[pc]), k = a + 3, v = a + 4, s, t, d, it, ty = 0;
+  int a = GETARG_A(R->code[pc]), k = a + 3, v = a + 4, s, t, d = 0, it, ty = 0;
   int body = tgt(R, pc + 1, JIT_HOLE_TARGET), two = GETARG_C(R->code[pc]) == 2;
   Ref w = newguard(R, pc, 3), re;
   State sk, sv;
+  Item *n;
   Opnd c, one;
   char ks[24];
   if (!chkiter(R, pc, luaJ_ipairsaux, w) ||
@@ -5459,14 +5450,12 @@ static int lowipairs (TR *R, int pc) {
   R->cur[k] = R->cur[v] = 0;
   if (!branch(R, pc + 2, 0, &re)) return 0;
   R->cur[k] = sk; R->cur[v] = sv;
-  if (R->mode == M_EMIT) {
-    if ((d = iopnd(R, &c)) < 0 ||
-        !exititem(R, it = slotitem(R, stidx("tm_ipnext_%d", d), k), w)) return 0;
-    R->items[it].rb = SLOTS(s);
-    R->items[it].x1 = newslow(R, pc, 0);  /* (once a loop: nothing to learn) */
-    R->items[it].target = re;
-    R->items[it].cont = ref(K_ITEM, it + 1);
-  }
+  if ((R->mode == M_EMIT && (d = iopnd(R, &c)) < 0) ||
+      !(n = chk(R, stidx("tm_ipnext_%d", d), k, w))) return 0;
+  n->rb = SLOTS(s);
+  n->x1 = newslow(R, pc, 0);  /* (once a loop: nothing to learn) */
+  n->target = re;
+  n->cont = ref(K_ITEM, R->nitems);
   if (two) {
     ty = desttype(R, pc, v);
     if (!tabopnd(R, a + 1, -1, &t)) return 0;
@@ -5478,8 +5467,8 @@ static int lowipairs (TR *R, int pc) {
       if (!keyname(R, ks, &c, t)) return 0;
       it = ty == 0 ? stidx("tm_%cgetm%s", "pa"[t < 0], ks) :
            stidx("tm_%cget%c_%d%s", "pa"[t < 0], TYC(ty), f, ks);
-      if (!exititem(R, it = slotitem(R, it, v), w)) return 0;
-      R->items[it].ko = 128; R->items[it].rb = SLOTS(s);
+      if (!(n = chk(R, it, v, w))) return 0;
+      n->ko = 128; n->rb = SLOTS(s);
       if (ty == TY_FLT && !movereg(R, TY_FLT, d, f)) return 0;
       if (ty != 0 && !stdef(R, v, ty, d)) return 0;
     }
@@ -5848,8 +5837,9 @@ static void useSnap (TR *R, const Snap *s) {
 }
 
 static int emitexit (TR *R, Exit *x) {
-  int s, it, cx = R->ctxof[x->tpc];
+  int s, cx = R->ctxof[x->tpc];
   Ctx *c = &R->ctx[cx];
+  Item *t;
   int va = PREVA(R, x->tpc) && !luaJ_mutated("t2.varg.exit") ? c->va : 0;
   x->item = R->nitems;
   R->pop = 0; R->pc = x->tpc;
@@ -5891,44 +5881,42 @@ static int emitexit (TR *R, Exit *x) {
       g->nc2 = bakedsite(R, x->gpc + 1);
     if (x->hoist == 5) {  /* (a store) */
       int k = GETARG_B(R->code[x->gpc]);
-      it = slotitem(R, op == OP_SETI ? JIT_ST_tm_newkey_k : JIT_ST_tm_newkey_m,
-                    GETARG_A(R->code[x->gpc]));
-      if (it < 0) return 0;
-      R->items[it].a = (uint32_t)k;
-      R->items[it].rb = SLOTS(k);
-      R->items[it].pc1 = ADDR(&g->skip);
-      R->items[it].x0 = ref(K_ITEM, it + 2);
+      if (!(t = put(R, op == OP_SETI ? JIT_ST_tm_newkey_k : JIT_ST_tm_newkey_m,
+                    GETARG_A(R->code[x->gpc])))) return 0;
+      t->a = (uint32_t)k;
+      t->rb = SLOTS(k);
+      t->pc1 = ADDR(&g->skip);
+      t->x0 = ref(K_ITEM, R->nitems + 1);
     }
-    if ((it = newitem(R, JIT_ST_tr_deopt)) < 0) return 0;
-    R->items[it].pc1 = ADDR(g);
-    R->items[it].target = ref(K_ITEM, R->nitems);
+    if (!(t = item(R, JIT_ST_tr_deopt))) return 0;
+    t->pc1 = ADDR(g);
+    t->target = ref(K_ITEM, R->nitems);
   }
   if (va && slotitem(R, JIT_ST_tr_settop, c->off - 1) < 0) return 0;
   if (!x->pushed && !pushframes(R, cx, va)) return 0;
   if (R->made || (x->room && !luaJ_mutated("t2.room.more"))) {
     /* a collection may be due; make room, which tier 1 may not need */
     const Instruction *u = c->p->code + (x->tpc - c->start);
-    if ((it = newitem(R, x->room ? JIT_ST_tr_moreroom : JIT_ST_tr_gcstep)) < 0) return 0;
-    R->items[it].pc0 = ADDR(u + 1);
-    R->items[it].a = (uint32_t)(luaP_isIT(*u) + (x->room && R->made ? 2 : 0));
-    R->items[it].pc1 = ADDR(R->r);
-    R->items[it].cs = (uint32_t)(x->room - NEEDROOM(c->off - va, 0));
-    R->items[it].x0 = ref(K_ITEM, it + 1);
-    R->items[it].cont = ref(K_ITEM, it + 1);
+    if (!(t = item(R, x->room ? JIT_ST_tr_moreroom : JIT_ST_tr_gcstep))) return 0;
+    t->pc0 = ADDR(u + 1);
+    t->a = (uint32_t)(luaP_isIT(*u) + (x->room && R->made ? 2 : 0));
+    t->pc1 = ADDR(R->r);
+    t->cs = (uint32_t)(x->room - NEEDROOM(c->off - va, 0));
+    t->x0 = t->cont = ref(K_ITEM, R->nitems);
     if (x->kind != EX_INTERP) {
-      R->items[it].cont = ref(K_ITEM, it + 2);
-      if ((it = newitem(R, JIT_ST_exit)) < 0) return 0;
-      R->items[it].pc0 = ADDR(u);
+      t->cont = ref(K_ITEM, R->nitems + 1);
+      if (!(t = item(R, JIT_ST_exit))) return 0;
+      t->pc0 = ADDR(u);
     }
   }
   if (x->kind == EX_INTERP) {
-    if ((it = newitem(R, JIT_ST_exit)) < 0) return 0;
-    R->items[it].pc0 = ADDR(c->p->code + (x->tpc - c->start));
+    if (!(t = item(R, JIT_ST_exit))) return 0;
+    t->pc0 = ADDR(c->p->code + (x->tpc - c->start));
     return 1;
   }
-  if ((it = newitem(R, JIT_ST_t2_jmp)) < 0) return 0;
-  R->items[it].target.kind = K_ABS;
-  R->items[it].target.abs = luaJ_pcaddr(c->p, x->tpc - c->start);
+  if (!(t = item(R, JIT_ST_t2_jmp))) return 0;
+  t->target.kind = K_ABS;
+  t->target.abs = luaJ_pcaddr(c->p, x->tpc - c->start);
   return 1;
 }
 
@@ -6391,6 +6379,20 @@ static int knowntest (TR *R, int call, int val) {
   return k > call + !ISCMP(i) ? k : 0;
 }
 
+/* the code from 'from' to 'to', before anything is inlined in it.  'part': of
+   an inlined beginning, without tables and loops */
+static void prepare (TR *R, int from, int to, int part) {
+  int pc;
+  for (pc = from; pc < to; pc++) {
+    if (GET_OPCODE(R->code[pc]) == OP_NEWTABLE && !part) newsite(R, pc);
+    closeopen(R, pc); fuselib(R, pc);
+    if (pc > from + 1) { fusediv(R, pc); fuseassert(R, pc); }
+  }
+  for (pc = from; pc < to && !part; pc++)
+    if (GET_OPCODE(R->code[pc]) == OP_TFORCALL && !R->cold[pc])
+      R->ipair[pc] = (unsigned char)isipairs(R, pc);
+}
+
 /* the code of 'q', called at 'pc' (by an '__index': 'mmnode' is where the
    metatable has it, else 0): its R[0] is slot 'off'.  'cl': a closure of 'q',
    or NULL.  'part': only the ways to a return that have no effect (as in a
@@ -6482,11 +6484,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
                    (GET_OPCODE(i[1]) == OP_RETURN));
   }
   if (R->nr < top) R->nr = top;  /* (first: a slot from there on would be an upvalue) */
-  for (k = 0; k < q->sizecode; k++) {
-    if (GET_OPCODE(q->code[k]) == OP_NEWTABLE && !part) newsite(R, X->start + k);
-    closeopen(R, X->start + k); fuselib(R, X->start + k);
-    if (k > 1) { fusediv(R, X->start + k); fuseassert(R, X->start + k); }
-  }
+  prepare(R, X->start, X->start + q->sizecode, part);
   /* returns */
   for (k = 0; k < q->sizecode; k++) {
     int vp = X->start + k, nr;
@@ -6521,9 +6519,6 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   for (k = 0; k < q->sizecode; k++)
     hasloop |= GET_OPCODE(q->code[k]) == OP_TFORLOOP ? 2 :
                GET_OPCODE(q->code[k]) == OP_FORLOOP;
-  for (k = 0; k < q->sizecode; k++)
-    if (GET_OPCODE(q->code[k]) == OP_TFORCALL && !R->cold[X->start + k] && !part)
-      R->ipair[X->start + k] = (unsigned char)isipairs(R, X->start + k);
   /* the code that is reached: no bridges, which would make the frame real, and
      no new tables beside loops, where the call costs little.  Of
      the ways of an '__index' function only that of the object at hand is
@@ -6907,6 +6902,10 @@ static int firstnodes (TR *R) {
   return 1;
 }
 
+/* the array 'f' for each instruction, inlined ones too: 'n' items, all 0 */
+#define PERPC(f,n)  \
+	(R->f = (__typeof__(R->f))tmem(R, (size_t)R->maxvn * (n) * sizeof(*R->f)))
+
 /* compile region 'r' for the live frame 'ci', whose registers are in their
    slots: the first version ('g' NULL), or one for the guard 'g' that saw
    'ty'.  Where to go on in it, or NULL: in tier 1 */
@@ -6947,24 +6946,10 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   if (r->owner->work >= T2_MAXWORK && !luaJ_mutated("t2.work")) { R->why = "too many regions"; goto done; }
   r->owner->work += (uint32_t)p->sizecode;
   R->maxvn = p->sizecode + 2 + TR_MAXINL;
-  R->code = (Instruction *)tmem(R, (size_t)R->maxvn * sizeof(Instruction));
-  R->ctxof = (short *)tmem(R, (size_t)R->maxvn * sizeof(short));
-  R->retto = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
-  R->inl = (short *)tmem(R, (size_t)R->maxvn * sizeof(short));
-  R->cst = (short *)tmem(R, (size_t)R->maxvn * sizeof(short));
-  memset(R->cst, 0xff, (size_t)R->maxvn * sizeof(short));  /* JIT_ST_NONE */
-  R->open = (unsigned char *)tmem(R, (size_t)R->maxvn);
-  R->cold = (unsigned char *)tmem(R, (size_t)R->maxvn);
-  R->ipair = (unsigned char *)tmem(R, (size_t)R->maxvn);
-  R->pred = (unsigned char *)tmem(R, (size_t)R->maxvn);
-  R->plan = (unsigned char *)tmem(R, (size_t)R->maxvn);
-  R->same = (unsigned char *)tmem(R, (size_t)R->maxvn);
-  R->lw = (uint64_t *)tmem(R, (size_t)R->maxvn * 4 * sizeof(uint64_t));
-  R->loop = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
-  R->lend = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
-  R->lhead = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
-  R->want = (Facts *)tmem(R, (size_t)R->maxvn * sizeof(Facts));
-  R->gone = (Facts *)tmem(R, (size_t)R->maxvn * sizeof(Facts));
+  PERPC(code, 1); PERPC(ctxof, 1); PERPC(retto, 1); PERPC(inl, 1); PERPC(cst, 1);
+  PERPC(open, 1); PERPC(cold, 1); PERPC(ipair, 1); PERPC(pred, 1); PERPC(plan, 1);
+  PERPC(same, 1); PERPC(lw, 4); PERPC(loop, 1); PERPC(lend, 1); PERPC(lhead, 1);
+  PERPC(want, 1); PERPC(gone, 1);
   for (pc = 1; pc < NBUILTIN; pc++)
     R->fns[pc] = luaJ_libfn(builtins[pc].lib, builtins[pc].name);
   R->nctx = 1;
@@ -6974,16 +6959,10 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   memcpy(R->code, p->code, (size_t)p->sizecode * sizeof(Instruction));
   R->code[p->sizecode] = R->code[p->sizecode + 1] = CREATE_sJ(OP_JMP, OFFSET_sJ, 0);
   memset(R->retto, -1, (size_t)R->maxvn * sizeof(int));
+  memset(R->cst, 0xff, (size_t)R->maxvn * sizeof(short));  /* JIT_ST_NONE */
   R->vn = p->sizecode + 2;
   for (pc = R->h; pc <= R->e; pc++) R->cold[pc] = (unsigned char)never(R, pc);
-  for (pc = R->h; pc <= R->e; pc++) {
-    if (GET_OPCODE(R->code[pc]) == OP_NEWTABLE) newsite(R, pc);
-    closeopen(R, pc); fuselib(R, pc);
-    if (pc > R->h + 1) { fusediv(R, pc); fuseassert(R, pc); }
-  }
-  for (pc = R->h; pc <= R->e; pc++)
-    if (GET_OPCODE(R->code[pc]) == OP_TFORCALL && !R->cold[pc])
-      R->ipair[pc] = (unsigned char)isipairs(R, pc);
+  prepare(R, R->h, R->e + 1, 0);
   for (pc = R->h; pc <= R->e; pc++) { inlineat(R, pc, 1); latekey(R, pc); }
   vslots(R);
   R->nb = R->vn - R->h;
