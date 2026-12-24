@@ -332,6 +332,7 @@ typedef struct Ctx {
 #define NUPT	4
 #define NCARRY	2
 #define NKEPT	8
+#define NSEEN	8
 #define NPSEUDO	(NARR + NUPT + NCARRY)
 #define CARRY(R)	(ARRS(R) + NARR + NUPT)
 /* the last slots of a region: values that stay the same in a loop, see 'fixed' */
@@ -374,6 +375,8 @@ typedef struct VObj {
 
 /* a value that stays the same in the loop at 'h' ('kept') */
 typedef struct Kept { int h, op, ty, st; uint32_t b, c; const void *key; } Kept;
+
+#define ISSUM(v)	((v)->op > 1)  /* an operation, else a load */
 
 typedef struct TRChunk { struct TRChunk *next; size_t size; } TRChunk;
 
@@ -426,6 +429,9 @@ typedef struct TR {
   int bitop, bidep;               /* see 'builtinroom' */
   int nkept, nroom;               /* values that stay in a loop, slots for them */
   int nost;                       /* none that the loop stores, too */
+  int nsums, rep[NKEPT];          /* see 'keptsum': where sums are made that come again */
+  int more;                       /* one more: analyze (1) or plan (2) again */
+  struct { Kept v; int pc; } seen[NSEEN]; int iseen;  /* the last ones */
   Kept kept[NKEPT];
   int into;                       /* the one that this instruction gives, or -1 */
   int iscopy;                     /* it gives a copy ('copyslot' did the facts) */
@@ -2115,6 +2121,7 @@ static int copymem (TR *R, int k, int b) {
 /* bring the memory of slot 's' up to date; its register (or that it is a
    copy) stays valid */
 static int real (TR *R, int k);
+static int copyinto (TR *R, int pc);
 static int putfn (TR *R, int s, uint64_t fn, int st) {
   Item *t = put(R, st, s);
   if (t != NULL) t->pc0 = t->pc1 = fn;
@@ -3663,7 +3670,7 @@ static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
     }
     if (!ok || !stdef(R, a, rt, d)) return 0;
   }
-  return fall(R, pc + 2);
+  return copyinto(R, pc) && fall(R, pc + 2);
 }
 
 /* (EMIT) the float registers that a stencil with a call has to preserve: those
@@ -4058,13 +4065,96 @@ static int unkept (TR *R, const Kept *v) {
   return st;
 }
 
+/* a slot for 'v', or -1 */
+static int newkept (TR *R, const Kept *v) {
+  int pc, k = R->nkept;
+  if (k >= R->nroom - NTOP || R->mode != M_ANALYZE) return -1;
+  memcpy(&R->kept[R->nkept++], v, sizeof(*v));
+  for (pc = R->h; pc < R->vn; pc++)
+    if (inr(R, pc) && R->loop[pc] == v->h)
+      AIN(R, pc)[KEPT(R) + k] = AOUT(R, pc)[KEPT(R) + k] = W_NUM | W_TAB;
+  return KEPT(R) + k;
+}
+
+/*
+** Integer products and sums are kept too, mostly for the keys of arrays, as
+** (y - 1) * w + x: a product of values that the loop does not change ('st' 0),
+** and what comes more than once in a turn, until one of its operands changes
+** ('endsums').  The latter are found by the analysis ('seen'), which then
+** starts again.
+*/
+static int keptsum (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  int k, o, h = R->loop[pc];
+  uint32_t s[2];
+  Kept v;
+  if (h < 0 || R->plan[pc] != P_ARITH) return -1;
+  memset(&v, 0, sizeof(v));
+  v.h = h; v.op = GET_OPCODE(i); v.ty = TY_INT;
+  for (k = 0; k < 2; k++) {
+    int x = k ? GETARG_C(i) : GETARG_B(i);
+    if (peekn(R, pc, x) != TY_INT) return -1;
+    if (!fixed(R, h, x)) v.st = 3;
+    o = R->cur[x];
+    if (o & PENDING) x = SRC(o);
+    if (x == GETARG_A(i) ||  /* (x = x + y: copies of x get their value first) */
+        (x >= R->nf && x < R->nr && (!ISKEPT(R, x) || R->kept[x - KEPT(R)].st))) return -1;
+    s[k] = (uint32_t)x + 1 + ((o & ST_SUM ? OFF(o) : 127u) << 8);
+  }
+  if (v.st && R->nost) return -1;
+  k = s[0] > s[1];  /* (in any order) */
+  v.b = s[k]; v.c = s[!k];
+  for (k = 0; k < R->nkept; k++)
+    if (memcmp(&R->kept[k], &v, sizeof(v)) == 0) return KEPT(R) + k;
+  if (R->mode != M_ANALYZE) return -1;
+  if (v.st == 0 ? R->same[pc] == 2 : R->same[pc] == 4) return newkept(R, &v);
+  if (R->same[pc] != 5 || (AOUT(R, pc)[GETARG_A(i)] & (W_NUM | W_ARI)) != W_NUM) return -1;
+  for (k = 0; k < NSEEN; k++)
+    if (R->seen[k].pc != pc && R->same[R->seen[k].pc] != 4 &&
+        memcmp(&R->seen[k].v, &v, sizeof(v)) == 0) {
+      if (R->nsums < NKEPT) {
+        R->same[R->rep[R->nsums++] = R->seen[k].pc] = 4;
+        R->more = R->nkept < R->nroom - NTOP ? 1 : 2;
+      }
+      R->seen[k].v.st = 0;
+      return -1;
+    }
+  k = R->iseen++ % NSEEN;
+  R->seen[k].v = v; R->seen[k].pc = pc;
+  return -1;
+}
+
+#define INSLOTS(x,lo,hi)	((int)((x) & 0xff) > (lo) && (int)((x) & 0xff) <= (hi))
+#define CHANGES(v)	((v).st == 3 && (INSLOTS((v).b, lo, hi) || INSLOTS((v).c, lo, hi)))
+
+/* the instruction at 'pc' changes slots: sums of them end */
+static int endsums (TR *R, int pc) {
+  int k, x, lo, hi;
+  wrslots(R, pc, &lo, &hi);
+  for (x = luaJ_mutated("t2.keep.sumfr") ? 0 : R->inl[pc]; x; x = R->ctx[x].alt) {  /* its frame */
+    if (lo == hi || R->ctx[x].off - 1 < lo) lo = R->ctx[x].off - 1;
+    hi = R->nf;
+  }
+  if (lo == hi) return 1;
+  for (k = 0; k < NSEEN; k++) if (CHANGES(R->seen[k].v)) R->seen[k].v.st = 0;
+  for (k = 0; k < R->nkept; k++) {
+    int s = KEPT(R) + k;
+    if (!R->cur[s] || !CHANGES(R->kept[k]) || luaJ_mutated("t2.keep.sum")) continue;
+    if (!killcopies(R, s)) return 0;
+    newvalues(R, s, s + 1);
+    R->cur[s] = 0;
+  }
+  return 1;
+}
+
 /* the slot for the value that the instruction at 'pc' gives in every turn of
    its loop, or -1 */
 static int keptslot (TR *R, int pc) {
   Instruction i = R->code[pc];
   Kept v;
   int k, m = -1;
-  if (!R->same[pc]) return -1;
+  if (GET_OPCODE(i) == OP_MUL || GET_OPCODE(i) == OP_ADD) return keptsum(R, pc);
+  if (R->same[pc] == 0 || R->same[pc] > 2) return -1;
   v = place(R, R->loop[pc], pc);
   if (v.b == 0 || v.b >> 8 != 127 || (v.ty = desttype(R, pc, GETARG_A(i))) == 0) return -1;
   for (k = 0; k < R->nkept; k++) {  /* (one that is there: of any type) */
@@ -4077,20 +4167,16 @@ static int keptslot (TR *R, int pc) {
     }
   }
   if (m >= 0) return m;
-  if (k >= R->nroom - NTOP || R->same[pc] != 2 || R->mode != M_ANALYZE ||
-      numload(R, pc, GETARG_A(i)) || (v.st = unkept(R, &v)) == 1) return -1;
-  memcpy(&R->kept[R->nkept++], &v, sizeof(v));
-  for (pc = R->h; pc < R->vn; pc++)
-    if (inr(R, pc) && R->loop[pc] == v.h)
-      AIN(R, pc)[KEPT(R) + k] = AOUT(R, pc)[KEPT(R) + k] = W_NUM | W_TAB;
-  return KEPT(R) + k;
+  if (R->same[pc] != 2 || R->mode != M_ANALYZE || numload(R, pc, GETARG_A(i)) ||
+      (v.st = unkept(R, &v)) == 1) return -1;
+  return newkept(R, &v);
 }
 
 /* does a table that is kept come from an item? */
 static int keptitem (TR *R) {
   int k;
   for (k = 0; k < R->nkept; k++)
-    if (R->cur[KEPT(R) + k] && R->kept[k].key == NULL) return 1;
+    if (R->cur[KEPT(R) + k] && R->kept[k].key == NULL && !ISSUM(&R->kept[k])) return 1;
   return 0;
 }
 
@@ -4113,7 +4199,7 @@ static int stkept (TR *R, int pc) {
   for (k = 0; k < R->nkept; k++) {
     const Kept *v = &R->kept[k];
     int s = KEPT(R) + k;
-    if (!v->st || !R->cur[s] || v->key != w.key) continue;
+    if (v->st != 2 || !R->cur[s] || v->key != w.key) continue;
     if (v->h == w.h && v->b == w.b && v->c == w.c && v->op == w.op) m = s;
     else if (luaJ_mutated("t2.keep.other")) continue;
     if (!killcopies(R, s)) return -2;
@@ -4167,6 +4253,17 @@ static int sameloads (TR *R, int pc, int end, int h, uint64_t *fx, int each,
         R->same[pc] = (unsigned char)(fix ? 1 + (pc >= far) : 0);
         n += R->same[pc] >> 1;
         break;
+      case OP_ADD:
+        if (pc + 2 >= far) R->same[pc] = 5;
+        break;
+      case OP_MUL:
+        fix = BIT(fx, b) && BIT(fx, GETARG_C(i));
+        R->same[pc] = (unsigned char)(fix ? 1 + (pc + 2 >= far) : 0);
+        n += R->same[pc] >> 1;
+        for (k = pc - 1; R->same[pc] == 2 && k > pc - 8 && k >= R->h && inr(R, k); k--)
+          if (GET_OPCODE(R->code[k]) == OP_ADDI && (GETARG_A(R->code[k]) == b ||
+              GETARG_A(R->code[k]) == GETARG_C(i))) R->same[k] = 3;  /* ('addkey') */
+        break;
       default: break;
     }
     wrslots(R, pc, &lo, &hi);
@@ -4200,6 +4297,7 @@ static void loopsets (TR *R) {
       for (k = 0; k < 4; k++) fx[k] = ~R->lw[pc * 4 + k];
       n += sameloads(R, pc, CT(R, pc)->start + CT(R, pc)->n, pc, fx, 1, &x);
     }
+  for (k = 0; k < R->nsums; k++, n++) R->same[R->rep[k]] = 4;
   R->nroom = n == 0 ? 0 : (n < NKEPT ? n : NKEPT) + NTOP;
   if (R->nr + R->nroom > 200) R->nroom = 0;
   R->nr += R->nroom;
@@ -4232,6 +4330,14 @@ static int keyname (TR *R, char *ks, Opnd *o, int t) {
   return 1;
 }
 
+/* the slot of a value that is kept has it now: that of the instruction, too */
+static int copyinto (TR *R, int pc) {
+  if (R->into < 0) return 1;
+  newvalues(R, R->into, R->into + 1);
+  R->iscopy = 1;
+  return copyslot(R, GETARG_A(R->code[pc]), R->into);
+}
+
 /* a typed load of R[a]: stencil tm_<pre>get<type>_<d><key>; 'pre': the table
    is in its slot (a), in a register (p), and known to have such items (r; x: by
    the address of its array) or the field (b; f: looked for in some places); 'c': the key of an array; 'el':
@@ -4260,12 +4366,7 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
       bake(&R->items[it], bakedsite(R, pc), KEYOF(R, pc));
     if (!stdef(R, a, ty, d)) return 0;
   }
-  if (R->into >= 0) {
-    newvalues(R, a, a + 1);
-    if (!copyslot(R, GETARG_A(R->code[pc]), a)) return 0;
-    R->iscopy = 1;
-  }
-  return fall(R, pc + 1);
+  return copyinto(R, pc) && fall(R, pc + 1);
 }
 
 /*
@@ -5788,10 +5889,11 @@ static int lower (TR *R, int n) {
       !luaJ_mutated("t2.carry.set"))
     R->cur[CARRY(R)] = R->cur[CARRY(R) + 1] = 0;
   R->vpc = pc;
+  if (R->loop[pc] >= 0 && !endsums(R, pc)) return 0;
   if ((d = keptslot(R, pc)) >= 0) {
     if (R->cur[d]) {
       R->iscopy = 1;
-      return copyslot(R, a, d) && fall(R, pc + 1);
+      return copyslot(R, a, d) && fall(R, pc + 1 + ISSUM(&R->kept[d - KEPT(R)]));
     }
     if (!R->cur[ROOM(R)] && !room(R, 0)) return 0;
     R->into = d;
@@ -5820,13 +5922,15 @@ static int lower (TR *R, int n) {
       int s;
       operands(R, pc, &x, &y);
       divisor(R, pc, &y);
+      if (R->into >= 0) a = R->into;
       if (R->open[pc] && R->plan[pc + 2] == P_MATH &&
           (x.isk ? x.ty : peekn(R, pc, x.slot)) == TY_INT &&
           (y.isk ? y.ty : peekn(R, pc, y.slot)) == TY_INT)
         return lowdivfl(R, pc, &x, &y);
       s = x.isk ? a : srcof(R, x.slot);
       if (op == OP_ADDI && peekn(R, pc, x.slot) == TY_INT && s != a && s < R->nr &&
-          (AOUT(R, pc)[a] & (W_NUM | W_ARI)) == W_NUM && y.i != 0)
+          ((AOUT(R, pc)[a] & (W_NUM | W_ARI)) == W_NUM ||
+           (R->same[pc] == 3 && fixed(R, R->loop[pc], x.slot))) && y.i != 0)
         return addkey(R, pc, a, b);
       m = isnum(R, pc, &x, &y) ? &x : &y;
       o = (m == &x) ? &y : &x;
@@ -5932,6 +6036,7 @@ static int analyze (TR *R) {
       R->nodes[n].dirty = 1;
       if (!lower(R, n)) return 0;
       changed = 1;
+      if (R->more) return 1;
       if (++steps > 40 * R->maxnodes) return fail(R, "no fixpoint");
     }
   } while (changed);
@@ -7168,6 +7273,7 @@ static int plans (TR *R) {
 static int firstnodes (TR *R) {
   memset(R->nodeof, -1, (size_t)R->nb * TR_PCNODES * sizeof(int));
   R->nnodes = R->again = 0;
+  memset(R->seen, 0, sizeof(R->seen));  /* ('st' 0: none) */
   if (newnode(R, R->h, 0) < 0) return 0;
   R->nodes[0].dirty = 2;  /* all in memory, unknown */
   given(R, 0, R->nodes[0].facts, 1);
@@ -7250,6 +7356,8 @@ again:
     if (!plans(R)) goto done;
     do {
       if (!firstnodes(R) || !analyze(R)) goto done;
+      if (R->more == 2) { R->more = 0; goto again; }
+      if (R->more) { R->more = 0; R->again = 1; continue; }
       moregiven(R);
     } while (R->again);
     if (!mark(R)) goto done;
