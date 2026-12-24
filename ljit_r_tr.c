@@ -5808,20 +5808,24 @@ static int cmpweb (const void *a, const void *b) {
   return x->root - y->root;
 }
 
+/* a node that a web is in, and the web's next one (+ 1) */
+typedef struct Place { int next, node; } Place;
+
 /* registers by decreasing weight; a web that finds none lives in memory */
 static int color (TR *R) {
-  int x = 0, nw = 0, n, s, i;
+  int x = 0, nw = 0, np = 0, n, s, i;
   size_t cells = 2 * (size_t)R->nnodes * (size_t)R->ns;
   int *busy;  /* (integer bits 0.., float 16..) */
-  int *first, *next;  /* per web, its places (+ 1), linked */
+  int *first;  /* per web, its first place (+ 1) */
+  Place *at;
   Web *w;
   R->fscr = R->needf ? NFREG - 1 : -1;
   R->usesci = 0;
   first = (int *)tmem(R, cells * sizeof(int));
-  next = (int *)tmemraw(R, cells * sizeof(int));
+  at = (Place *)tmemraw(R, cells * sizeof(Place));
   R->busy = busy = (int *)tmem(R, (size_t)R->nnodes * sizeof(int));
   w = (Web *)tmemraw(R, cells * sizeof(Web));
-  if (!first || !next || !busy || !w) return 0;
+  if (!first || !at || !busy || !w) return 0;
   for (n = 0; n < R->nnodes; n++)
     for (s = 0; s < R->ns; s++)
       for (i = 0; i < 2; i++, x++) {
@@ -5832,7 +5836,8 @@ static int color (TR *R) {
           w[nw].root = r; w[nw].wt = R->wwt[r];
           w[nw++].isf = (TYPE(v) == TY_FLT);
         }
-        next[x] = first[r]; first[r] = x + 1;
+        else if (at[first[r] - 1].node == n) continue;
+        at[np].next = first[r]; at[np].node = n; first[r] = ++np;
       }
   for (i = 0; i < nw; i++) {  /* floats that live in few places come first: they
                     take little from the others (integers only lose by this) */
@@ -5847,15 +5852,15 @@ static int color (TR *R) {
     /* (t2.scr.value: the scratch register too, for values that must last) */
     int nr = maxregs(isf ? NFREG - (R->fscr >= 0) : NIREG +
                      luaJ_mutated("t2.scr.value"));
-    for (x = first[w[i].root]; x > 0; x = next[x - 1])
-      used |= busy[(x - 1) / (2 * R->ns)];
+    for (x = first[w[i].root]; x > 0; x = at[x - 1].next)
+      used |= busy[at[x - 1].node];
     if (isf) used >>= 16;
     for (c = 0; c < nr && (used & (1 << c)); c++) ;
     if (c == nr) continue;  /* spilled */
     if (!isf && c == 5 && !luaJ_mutated("t2.ci.used")) R->usesci = 1;
     R->wcol[w[i].root] = (signed char)(isf ? c : c == NIREG ? ISCR : c + (c >= ISCR));
-    for (x = first[w[i].root]; x > 0; x = next[x - 1])
-      busy[(x - 1) / (2 * R->ns)] |= 1 << (c + (isf ? 16 : 0));
+    for (x = first[w[i].root]; x > 0; x = at[x - 1].next)
+      busy[at[x - 1].node] |= 1 << (c + (isf ? 16 : 0));
   }
   return 1;
 }
