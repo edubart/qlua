@@ -64,6 +64,13 @@ register lua_Integer gi7 __asm__(JIT_T2_I7);
 #define T2_IS(M,...)	M(__VA_ARGS__,0) M(__VA_ARGS__,1) M(__VA_ARGS__,2)  \
 	M(__VA_ARGS__,3) M(__VA_ARGS__,4) M(__VA_ARGS__,5) M(__VA_ARGS__,6)  \
 	T2_IS7_(M,__VA_ARGS__)
+/* those of the floats, without F7, the scratch (three, for one in the other) */
+#define T2_FD(M,...)	M(__VA_ARGS__,0) M(__VA_ARGS__,1) M(__VA_ARGS__,2)  \
+	M(__VA_ARGS__,3) M(__VA_ARGS__,4) M(__VA_ARGS__,5) M(__VA_ARGS__,6)
+#define T2_FE(M,...)	M(__VA_ARGS__,0) M(__VA_ARGS__,1) M(__VA_ARGS__,2)  \
+	M(__VA_ARGS__,3) M(__VA_ARGS__,4) M(__VA_ARGS__,5) M(__VA_ARGS__,6)
+#define T2_FS(M,...)	M(__VA_ARGS__,0) M(__VA_ARGS__,1) M(__VA_ARGS__,2)  \
+	M(__VA_ARGS__,3) M(__VA_ARGS__,4) M(__VA_ARGS__,5) M(__VA_ARGS__,6)
 
 /* poll for hooks: instead of the trap of 'ci', which is set with them */
 #define T2_HOOKED	JIT_ISNZ(L->hookmask)
