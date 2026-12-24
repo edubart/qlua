@@ -57,6 +57,7 @@ They spend 66% of their cycles in Lua's C functions, 20% in code of tier 1, 13% 
   - Small Lua functions are inlined.
   - Some C functions have code in regions (table `builtins`): the common ones of `math`, also those that call the C library (`exp`, `sin`, ...; so does `^`), and `assert` of a true value. Whether a global still is the function expected is checked once per path.
   - Metamethods that are Lua functions (`__index`, arithmetic, `#`) run without a C frame, and small `__index` functions are inlined; comparisons, `..` and `__newindex` go through C. The method found on an object is known at the next call.
+  - Tables of constructors that nothing needs as tables are not created (`ljit_r_virt.h`): their fields are slots of the region, also through inlined functions, methods and operators. Exits create those that are still in use. A constructor whose tables get real for the most part creates them at once.
   - Code that never ran (a global whose cache is empty) leaves the region.
   - What is known about a table (layout, field types, floats in an array) or a function is checked once per path.
   - A check that keeps failing compiles another version of the region with the type seen, and goes on there. Only the place that failed gets less typed. Nothing is recompiled or thrown away.
@@ -96,6 +97,7 @@ Rules for changes in tier 2:
 
 - Every way into region code passes `tr_room`, which looks whether the inlined functions still exist (`emitentry`).
 - A builtin compiled inside a region must not write a table or run a collection, a store of a number must only replace a number, and a stencil that resizes an array without leaving the region must call `nofacts`. The self-check does not notice a violation.
+- A virtual table is in the state of its slots only. An instruction that is new to regions gets virtual tables made for it (`realargs`), if `reads` knows its operands. A slot that a closure may have (`captured`) or a debugger can name (`locals`) is never dead.
 - Whatever chooses the next pc of an instruction must decide the same in the passes MARK and EMIT. Facts may be lost between them: see `lowself`.
 - Compare a removal on the small loops too (`bench/loops.sh`): the large programs do not show what ordinary loops lose.
 
@@ -110,6 +112,7 @@ Known differences in behaviour. All are harmless for ordinary programs; every ne
 - `collectgarbage("count")` is 16 bytes higher per function prototype, in every mode, and does not count the JIT's own memory (20,000 hot functions made by `load`: 126 MB resident, 45 MB in stock).
 - `string.format` with `%s` makes its result before the collection step that is due, not after it.
 - `string.format` and `table.concat` do not create the string of each number they put into the result, nor `string.format` the buffer object (a userdata) that stock creates for a `%f` behind other text. So `collectgarbage("count")` grows less.
+- A table that nothing needs as a table is not created (`ljit_r_virt.h`): it does not count in `collectgarbage("count")`, starts no collection, and no finalizer runs there.
 - So collections come at slightly other moments. What depends on them can differ: when a finalizer runs, dead stack slots seen by `debug.getlocal`, and which message a second stack overflow inside an error handler gives.
 - `debug.getlocal` may show other values in dead `(temporary)` slots, those that no variable or pending expression owns: a region does not run an `__index` function again when it knows the method, so the slots where stock would have left that function, the object, the key and the method keep what they had. Live variables and temporaries always match.
 - The same in a loop over `ipairs` and after it: a region does not call the iterator, so the dead `(temporary)` slots above the loop's variables do not get the copy of the iterator, the table and the index that stock leaves there. The variables and the `(for state)` slots always match.
@@ -181,7 +184,9 @@ Not done: direct tests of the allocator at the borders of its size classes.
 | edits to Lua's string library | about 4% on two programs; too far from upstream |
 | inlining functions that set an upvalue | instructions -0.6% on the 40 numeric programs, -0.2% on bench/programs, -2.4% on unseen2, but cycles -0.1, -0.1 and -1.0%, short runs +2 to 3%, synth_tune +7.5% cycles with 5.6% fewer instructions: its region grows from 20 to 94 KB. Prototype of 64 lines, branch `study/setupval`. To try again only with a limit on the size of a region after its paths are split |
 | a pattern matcher of our own for `find`, `match`, `gmatch`, `gsub` | cycles of everyday programs -12%, some halved; left out by the owner's decision (2026-12-23): Lua's own code is to be used. Without any change of `lstrlib.c` it takes 550 lines. `make pgo` gets part of the gain from Lua's own matcher |
-| operators on objects without a C call | not tried: up to 12-17% on raytrace, high risk |
+| operators in Lua without virtual tables | benchmarks -0.05%, general programs 0: the time is in the objects they create. They came in with those (2026-12-24) |
+| virtual tables: learning types from other guards of the same version, guesses from types nearby, and sibling fields | each helped one program (raytrace or solar_system_leapfrog, 1 to 4%): out |
+| virtual tables: regions wait longer the larger they are | richards, peak_fit and matrixlib slower |
 
 What each remaining mechanism is worth, in % more cycles over 42 programs without it: versions by type 18, class lookup 7, table pointers in registers 6, caches for string keys 6, field access in regions 4, inlining 3, function bodies 3, inline `FORPREP` 3, loop nests 2, upvalues in registers 2; the others below 2.
 
@@ -223,7 +228,7 @@ Written for somebody who starts fresh. The goal is at least 1.0x LuaJIT on numer
 | 4 | Constructors with constant keys copy a prepared node part, without changing `ltable.c`; order of `pairs`, sizes and memory accounting as in stock | a table of three fields costs 450 to 520 instructions from creation to freeing; `NEWTABLE` with its C is 4 to 6% of the time | 100-200 | under 15% fewer instructions per table |
 | 5 | Inlining of functions with several results, with tail calls, and of several callees at one place | several callees: at most 2% on the 40 numeric programs; the other two about 0.3 to 0.4% of the time each | 150-400 | under 0.5% per step |
 
-**B. Temporary objects that are never created**, together with operators on objects without C. The largest known gaps: raytrace 0.22, hobby 0.23, programs with a vector class similar. 550 to 900 lines and the highest risk, since every exit must be able to create the objects. Needs 4 and 5 of A. First a count over all programs, then a design for the owner to approve. The owner allows `collectgarbage("count")` and the time of collections to differ.
+**B. Temporary objects that are never created: done** (2026-12-24, `jit-next`; design and counts in the commit messages). Instructions: raytrace -34%, solar_system_leapfrog -30%, accfield -40%, twofun -15%; 32 benchmarks -1.4%, 18 general programs about -1.4%. Programs with a vector class never need 76 to 90% of their tables, others 1 to 30%. Losses: link +4.5% (a loop of nothing but stores of objects), job_scheduler +2.4% (compile time). Not done: objects that live from one turn of a loop to the next, of more than 8 fields, or in loops with `pairs`.
 
 **C. Numeric loops.** The open question of the project: small steps gave about 1% in the last round, and the design as it is probably ends near 0.85 to 0.9x on numeric programs (a guess). LuaJIT's lead is loop unrolling and loads used again (numbers below). Measure first how far both could go together with an allocator that gives a value a register for a part of a region; the attempts below failed one by one, each for lack of registers. If the bound does not reach 1.0x, that is the owner's decision: another constraint or another goal.
 
@@ -264,7 +269,7 @@ Before that, ideas 1 to 4 of a study of 8 programs: 1 to 3 (float `%`, calls of 
 
 | # | idea | gain in cycles | lines | risk |
 |---:|:---|:---|---:|:---|
-| 7 | tables that do not escape are never created; the owner allows `collectgarbage("count")` and the time of collections to differ | raytrace about -30%, heron at most -27% | 450-600 | highest |
+| 7 | (done) tables that do not escape are never created; the owner allows `collectgarbage("count")` and the time of collections to differ | raytrace about -30%, heron at most -27% | 450-600 | highest |
 
 Further: values that are sometimes integer, sometimes float (cedar at most -22%), range checks for strided loops (fft at most -15%), closures of generic `for` inlined (array3d at most -20%).
 
