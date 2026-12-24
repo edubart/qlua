@@ -321,41 +321,6 @@ static Table *rawtable (StkId a, int n) {
 }
 
 
-/* table.concat (t [, sep]): strings and numbers in the array part */
-static int f_concat (lua_State *L, StkId a, int n) {
-  char buf[LUAL_BUFFERSIZE];
-  const char *sep = "";
-  size_t lsep = 0, l = 0;
-  lua_Unsigned i, len;
-  Table *t = rawtable(a, n);
-  if (t == NULL || !ok("concat.n", n <= 2)) return REFUSE;
-  if (n == 2) {
-    if (!ok("concat.sep", ttisstring(s2v(a + 1)))) return REFUSE;
-    sep = getlstr(tsvalue(s2v(a + 1)), lsep);
-  }
-  len = luaH_getn(L, t);
-  if (!ok("concat.array", len <= t->asize)) return REFUSE;
-  if (len > sizeof(buf)) return REFUSE;  /* only to refuse it sooner */
-  for (i = 0; i < len; i++) {
-    const char *s;
-    size_t ls;
-    char num[LUA_N2SBUFFSZ];
-    if (novariant(*getArrTag(t, i)) == LUA_TNUMBER) {
-      TValue v;
-      arr2obj(t, i, &v);
-      ls = luaJ_num2str(&v, num); s = num;
-    }
-    else if (ok("concat.elem", novariant(*getArrTag(t, i)) == LUA_TSTRING))
-      s = getlstr(gco2ts(getArrVal(t, i)->gc), ls);
-    else return REFUSE;
-    if (!ok("concat.buf", ls + lsep <= sizeof(buf) - l)) return REFUSE;
-    memcpy(buf + l, s, ls); l += ls;
-    if (i + 1 < len) { memcpy(buf + l, sep, lsep); l += lsep; }
-  }
-  return pushresult(L, buf, l);
-}
-
-
 /* table.unpack (t [, i [, j]]) */
 static int f_unpack (lua_State *L, StkId a, int n) {
   lua_Integer i, e, len;
@@ -780,8 +745,8 @@ static int f_tostring (lua_State *L, StkId a, int n) {
 /* 'kind': see 'luaJ_libkeep' */
 static const struct { char lib; const char *name; JitLibFn f; int kind; }
 fasts[] = {
-  {'t', "concat", f_concat, 1}, {'t', "unpack", f_unpack, 0},
-  {'t', "remove", f_remove, 3}, {'t', "insert", f_insert, 2},
+  {'t', "unpack", f_unpack, 0}, {'t', "remove", f_remove, 3},
+  {'t', "insert", f_insert, 2},
   {'m', "min", f_min, 1}, {'m', "max", f_max, 1},
   {'s', "byte", f_byte, 4}, {'s', "char", f_char, 1},
   {'s', "find", f_find, 12}, {'s', "rep", f_rep, 1},
