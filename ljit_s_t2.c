@@ -151,6 +151,11 @@ T2_STENCIL(iop_##op##_##d##_##s) { I(d) = IX_##op(I(d), I(s)); T2_NEXT(); }
 T2_STENCIL(iop_##op##_##d##_k) { I(d) = IX_##op(I(d), T2_KI); T2_NEXT(); }
 
 T2_ID(IOP_D, add)
+/* Id = Is + an int32 */
+#define IADDK_DS(d,s)  \
+T2_STENCIL(iop_add_##d##_##s##_k) { I(d) = JIT_PLUSS32(I(s), SC); T2_NEXT(); }
+#define IADDK_D(x,d)	T2_IS(IADDK_DS, d)
+T2_ID(IADDK_D, x)
 T2_ID(IOP_D, sub)
 T2_ID(IOP_D, mul)
 T2_ID(IOP_D, band)

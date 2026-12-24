@@ -34,6 +34,7 @@
 **     an integer as a double; JIT_SHIFTK(ins,o,x,h): (optional) 'x o h' for a
 **     shift 'o' (instruction 'ins') by a hole in [0, 63]; JIT_PLUSIDX(i,h):
 **     (optional) integer 'i' plus a value in [0, 255] minus 128;
+**     JIT_PLUSS32(i,h): (optional) 'i' plus any int32;
 **     JIT_F2I(f), JIT_F2IOK(i): (optional) a double truncated, LUA_MININTEGER
 **     if that is no integer; is it another one?
 **
@@ -123,6 +124,9 @@ char *jit_plus (const void *p, const void *s) {
 	__asm__("leaq 1(%2), %0\n\t.reloc .-1, R_X86_64_8, %c1-128"  \
 	        : "=r"(v_) : "i"(_JIT_##h), "r"((int64_t)(i))); v_; })
 #endif
+/* 'i' plus any int32 */
+#define JIT_PLUSS32(i,h)	({ int64_t v_;  \
+	__asm__("leaq %c1(%2), %0" : "=r"(v_) : "i"(_JIT_##h), "r"((int64_t)(i))); v_; })
 /* is the byte 'm' in memory the value of hole 'h', at most 127? */
 #if !defined(_WIN64) && !defined(__clang__)
 #define JIT_EQ8(m,h)	({ int f_;  \

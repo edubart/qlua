@@ -3046,6 +3046,16 @@ static int toint (TR *R, int pc, Opnd *f) {
 /* Id = b op c, integers ('comm': or c op b) */
 static int iarith (TR *R, const char *op, int comm, int d, const Opnd *b,
                    const Opnd *c) {
+  if (c->isk && !b->isk && (*op == 'a' || strcmp(op, "sub") == 0)) {
+    lua_Integer n = (*op == 'a') ? c->i : intop(-, 0, c->i);
+    if (n == (int32_t)n) {  /* plus an int32, from any register */
+      int it;
+      if (b->mem && !iload(R, d, b)) return 0;
+      it = newitem(R, stidx("t2_iop_add_%d_%d_k", d, b->mem ? d : b->reg));
+      if (it >= 0) R->items[it].a = (uint32_t)n;
+      return it >= 0;
+    }
+  }
   if (c->isk || c->mem || c->reg != d || (!b->isk && !b->mem && b->reg == d))
     return iload(R, d, b) && iop(R, op, d, c);
   if (comm) return iop(R, op, d, b);
@@ -5305,6 +5315,7 @@ static unsigned char *finish (TR *R) {
           case JIT_HOLE_RA: hv = item->ra; break;
           case JIT_HOLE_RB: hv = item->rb; break;
           case JIT_HOLE_A: case JIT_HOLE_B: hv = item->a; break;
+          case JIT_HOLE_SC: hv = (uint64_t)(int64_t)(int32_t)item->a; break;
           case JIT_HOLE_UVB: hv = item->uvb; break;
           case JIT_HOLE_FSIZE: hv = (uint64_t)R->nr * sizeof(StackValue); break;
           case JIT_HOLE_CALLST: hv = item->cs; break;
