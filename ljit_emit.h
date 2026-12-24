@@ -260,8 +260,8 @@ typedef struct JitPcInfo {
 ** make, with these keys in the nodes where the stock functions put them,
 ** but without values.  NEWTABLE copies it.  A key without a value is as
 ** good as none, but for the places of others, and so for the order of
-** 'next', which depends on the hash seed anyway.  A second template, 'more',
-** also has the keys that most tables get later ('latekey').
+** 'next', which depends on the hash seed anyway.  Another template, 'more',
+** also has the keys that many tables get later ('latekey').
 */
 #define MAXLATE	256	/* that many copies are looked at */
 typedef struct JitTpl {
