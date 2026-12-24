@@ -506,7 +506,8 @@ FORLOOPM(m, s2v(JIT_RB + 1)->value_.i)
 ** registers.  T2_INFRAME: 'v' is one of the FSIZE bytes of slots that the
 ** region has at 'base' (a closed upvalue, or one into another thread's stack,
 ** is never there).
-**   tr_upok: an upvalue of the running closure does not point there.
+**   tr_upok: an upvalue of the running closure does not point there;
+**   tr_upokc: nor does one of the inlined callee, the closure in slot RB.
 */
 #define T2_INFRAME(v)  \
 	((uintptr_t)(v) - (uintptr_t)s2v(base) -  \
@@ -514,9 +515,8 @@ FORLOOPM(m, s2v(JIT_RB + 1)->value_.i)
 T2_STENCIL(tr_upok) {
   T2_X0IF(T2_INFRAME(JIT_UPVAL()->v.p), "t2.upv.ok")
   T2_NEXT(); }
-T2_STENCIL(tr_upself) {  /* and it is the running closure */
+T2_STENCIL(tr_upself) {  /* that upvalue is the running closure */
   const TValue *v = JIT_UPVAL()->v.p;
-  T2_X0IF(T2_INFRAME(v), "t2.self.frame")
   T2_X0IF(!ttisLclosure(v) || gcvalue(v) != gcvalue(s2v(base - 1)), "t2.self.fn")
   T2_NEXT(); }
 T2_STENCIL(tr_movup) { setobj(L, JIT_vRA, JIT_UPVAL()->v.p); T2_NEXT(); }
@@ -524,16 +524,15 @@ T2_STENCIL(tr_movup) { setobj(L, JIT_vRA, JIT_UPVAL()->v.p); T2_NEXT(); }
 /* upvalue B of the inlined callee, the Lua closure in slot RB */
 #define T2_UPVCL	(*(UpVal **)JIT_PLUS(clLvalue(JIT_vRB), UVB))
 #define T2_UPVC	(T2_UPVCL->v.p)
-#define T2_UPVOK(v,mut)  \
-  if (jit_unlikely(T2_INFRAME(v)) && !JIT_MUTATED(mut)) T2_GOTO(X0);
+T2_STENCIL(tr_upokc) {
+  T2_X0IF(T2_INFRAME(T2_UPVC), "t2.upv.cframe")
+  T2_NEXT(); }
 T2_STENCIL(t2_upm_c) {
   TValue *v_ = T2_UPVC;
-  T2_UPVOK(v_, "t2.upv.cframe")
   setobj2s(L, JIT_RA, v_); T2_NEXT(); }
 #define UPC_D(t,R,d,fld,tag)  \
 T2_STENCIL(t2_up##t##_c_##d) {  \
   TValue *v_ = T2_UPVC;  \
-  T2_UPVOK(v_, "t2.upv.cframe")  \
   T2_X0IF(rawtt(v_) != (tag), "t2.upval.tag")  \
   R(d) = v_->value_.fld; T2_NEXT(); }
 #define UPFC_D(x,d)	UPC_D(f, F, d, n, LUA_VNUMFLT)
@@ -548,14 +547,12 @@ T2_FD(UPFC_D, x)
 T2_STENCIL(t2_setupm) {
   UpVal *uv = T2_UPVCL;
   TValue *v = uv->v.p, *ra = JIT_vRA;
-  T2_UPVOK(v, "t2.upv.csetm")
   if (iscollectable(ra) && isblack(uv) && iswhite(gcvalue(ra)) &&
       !JIT_MUTATED("t2.upv.cbarrier")) T2_GOTO(X0);
   setobj(L, v, ra); T2_NEXT(); }
 #define SUPC_D(t,R,d,fld,tag)  \
 T2_STENCIL(t2_setup##t##_##d) {  \
   TValue *v = T2_UPVC;  \
-  T2_UPVOK(v, "t2.upv.cset")  \
   v->value_.fld = R(d); settt_(v, tag); T2_NEXT(); }
 #define SUPFC_D(x,d)	SUPC_D(f, F, d, n, LUA_VNUMFLT)
 #define SUPIC_D(x,d)	SUPC_D(i, I, d, i, LUA_VNUMINT)

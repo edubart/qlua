@@ -685,7 +685,7 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
     }
     if (s >= R->nr && (v & (ST_REG | ST_OK))) {
       if (in) S->out[s] = 1;
-      ck(S->out[s], "upvalue may be a slot", s);
+      ck(S->out[s] || !R->alias, "upvalue may be a slot", s);
     }
    facts:
     for (i = 0; i < R->nlayout; i++)
@@ -1239,7 +1239,7 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
   if (op == OP_GETUPVAL) USE(K->R->nr + b);
   if (op == OP_GETUPVAL || op == OP_SETUPVAL) S->out[K->R->nr + b] = 1;
   if (op == OP_GETTABUP || op == OP_SETTABUP)
-    ck(S->out[K->R->nr + (op == OP_GETTABUP ? b : a)], "upvalue may be a slot", b);
+    ck(S->out[K->R->nr + (op == OP_GETTABUP ? b : a)] || !K->R->alias, "upvalue may be a slot", b);
   for (s = 0; s < ROOM(K->R); s++) {
     if (K->wr[0][s]) S->mem[s] = S->L[1][s];
     if (K->wr[1][s]) J->mem[s] = S->L[2][s];
@@ -1556,14 +1556,14 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     S->out[R->nr + b] = 1;  /* (tested) */
     cknomm(K, S);
   }
-  else if (IS("tr_upok")) S->out[up] = 1;
+  else if (IS("tr_upok")) S->out[up] |= (nm[7] == '\0' && t->uvb != 0);
   else if (IS("tr_upself")) {
     S->out[up] = 1;
     know(K, S, S->mem[up], 0, LAYOF(R->p, 0));
     know(K, S, S->mem[up], 0, LAYOF(R->p, LY_SELF));
   }
   else if (IS("tr_movup") || IS("tr_chkfnu")) {
-    ck(S->out[up], "upvalue may be a slot", up);
+    ck(S->out[up] || !R->alias, "upvalue may be a slot", up);
     ck(S->room || nm[3] == 'm', "room not checked", up);
     if (nm[3] == 'm') S->mem[ra] = S->mem[up];
     else know(K, S, S->mem[up], 0, ckfn(R, t));

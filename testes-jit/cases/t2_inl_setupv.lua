@@ -2,7 +2,7 @@
 -- tier 2: inlined functions that assign to an upvalue: numbers from registers,
 -- any value from its slot, with the barrier when the closure is old, the same
 -- variable seen by the loop and by two functions, and an upvalue joined to a
--- slot of the loop's own frame (points t2.upv.cset, t2.upv.csetm,
+-- slot of the loop's own frame (points t2.upv.alias, t2.upv.cframe,
 -- t2.upv.cbarrier).
 local dbg = debug
 

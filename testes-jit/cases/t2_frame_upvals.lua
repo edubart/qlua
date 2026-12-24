@@ -239,7 +239,7 @@ do
 end
 
 -- compiled for a closure whose table is on the heap; then that of another one is
--- a variable of the loop, whose slot is out of date (t2.upv.frameglob)
+-- a variable of the loop, whose slot is out of date (t2.upv.cframe)
 do
   local function run (k, heap)
     local T, U, s = {x = 1, y = 2}, {x = 100, y = 200}, 0

@@ -55,15 +55,9 @@
 #define EACHI(M)	EACHR(M) M(5)  /* (the scratch too) */
 
 
-/* upvalues: one that points into the running frame (lua_upvaluejoin)
-   leaves the region, with every register in its slot ('T2_INFRAME') */
-#define TM_INFRAME(v,rw)  \
-  (jit_unlikely((uintptr_t)(v) - (uintptr_t)s2v(base) < JIT_U32(FSIZE)) &&  \
-   !JIT_MUTATED("t2.upv.frame" rw))
-
+/* upvalues (for one that may point into the running frame: 'tr_upok') */
 JIT_STENCIL(GETUPVAL) {
   TValue *v = JIT_UPVAL()->v.p;
-  if (jit_unlikely(TM_INFRAME(v, "get"))) JIT_GOTO(X0);
   setobj2s(L, JIT_RA, v);
   JIT_NEXT();
 }
@@ -72,7 +66,6 @@ JIT_STENCIL(SETUPVAL) {
   UpVal *uv = JIT_UPVAL();
   TValue *v = uv->v.p;
   TValue *ra = JIT_vRA;
-  if (jit_unlikely(TM_INFRAME(v, "set"))) JIT_GOTO(X0);
   setobj(L, v, ra);
   if (iscollectable(ra) && isblack(uv) && iswhite(gcvalue(ra)) &&
       !JIT_MUTATED("t2.upv.barrier"))
@@ -85,12 +78,10 @@ JIT_STENCIL(getup##t##_##d) {  \
   TValue *v = JIT_UPVAL()->v.p;  \
   if (jit_unlikely(rawtt(v) != (tag)) && !JIT_MUTATED("t2.upv." #t "tag"))  \
     JIT_GOTO(X0);  \
-  if (jit_unlikely(TM_INFRAME(v, "get"))) JIT_GOTO(X0);  \
   R(d) = v->value_.fld; JIT_NEXT(); }
 #define UPV_SET(t,R,d,fld,tag)  \
 JIT_STENCIL(setup##t##_##d) {  \
   TValue *v = JIT_UPVAL()->v.p;  \
-  if (jit_unlikely(TM_INFRAME(v, "set"))) JIT_GOTO(X0);  \
   v->value_.fld = R(d); settt_(v, tag); JIT_NEXT(); }
 #define UPV_F(d)  \
   UPV_D(f, F, d, n, LUA_VNUMFLT) UPV_SET(f, F, d, n, LUA_VNUMFLT)
@@ -736,7 +727,7 @@ JIT_STENCIL(bSELF) {
 #define BK_UPVC	(*(UpVal **)JIT_PLUS(clLvalue(JIT_vRB), UVB))
 JIT_STENCIL(bglobal) {
   const TValue *v = BK_UPVC->v.p;
-  if (!TM_INFRAME(v, "glob") && BK_ISTAB(v))
+  if (BK_ISTAB(v))
     { BK_GET(HOW_b, hvalue(v), JIT_vRA) }
   JIT_GOTO(X0);
 }
@@ -748,7 +739,7 @@ JIT_STENCIL(bglobal) {
 JIT_STENCIL(name) {  \
   const TValue *v = (up)->v.p;  \
   void *const *k = (void *const *)(const void *)&JIT_DATA(KC);  \
-  if (!TM_INFRAME(v, "lib") && BK_ISTAB(v) && BK_SIZE(hvalue(v))) {  \
+  if (BK_ISTAB(v) && BK_SIZE(hvalue(v))) {  \
     const Node *n = BK_NODE(hvalue(v));  \
     if (BS_IS(n, k[0], ctb(LUA_VTABLE), "t2.lib.") &&  \
         BK_SIZEIS(hvalue(gval(n)), K)) {  \

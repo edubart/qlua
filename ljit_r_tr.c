@@ -399,6 +399,7 @@ typedef struct TR {
   Proto *p;
   Instruction *code;       /* [vn] */
   int usesci;              /* a value is in the register of 'ci' */
+  int alias;               /* may upvalues be slots of the frame? ('aliases') */
   int selftop;             /* the slots that a call of itself needs, or 0 */
   short *ctxof;            /* [vn] */
   int *retto;              /* [vn] where an inlined return goes, or -1 */
@@ -1991,7 +1992,7 @@ static Ref ref (int kind, int v) {
   Ref r; r.kind = kind; r.v = v; return r;
 }
 
-static int newitem (TR *R, int st) {
+static int newitem_ (TR *R, int st) {
   Item *it;
   if (st < 0) { R->why = "missing stencil"; return -1; }
   GROW(R, R->items, R->nitems, R->maxitems, Item, -1)
@@ -2002,6 +2003,23 @@ static int newitem (TR *R, int st) {
   it->pushed = (R->pop > 0);
   it->srcpc = R->pc; it->role = R->role;
   return R->nitems++;
+}
+
+static int hashole (int st, int h) {
+  const JitStencil *s = luaJ_stencil(st);
+  int k = s->nrel;
+  while (--k >= 0 && (jit_strel(s)[k].target != JIT_T_HOLE || jit_strel(s)[k].id != h)) ;
+  return k >= 0;
+}
+
+/* a new item; before one that takes an upvalue which may be a slot of the
+   frame, its check ('upvchecks' completes it) */
+static int newitem (TR *R, int st) {
+  if (R->alias && st >= 0 && hashole(st, JIT_HOLE_UVB) &&
+      st != JIT_ST_tr_upok && st != JIT_ST_tr_movup &&
+      newitem_(R, hashole(st, JIT_HOLE_RB) ? JIT_ST_tr_upokc : JIT_ST_tr_upok) < 0)
+    return -1;
+  return newitem_(R, st);
 }
 
 /* the index in the pool of the 'n' constants 'k', one after the other */
@@ -2755,7 +2773,7 @@ static int fixup (TR *R, int m, unsigned need) {
     }
     if (t == ST_OK) {
       if (!(f & (ST_REG | ST_OK)) &&
-          !guarditem(R, upvitem(R, JIT_ST_tr_upok, s), tpc, s, 1)) return 0;
+          R->alias && !guarditem(R, upvitem(R, JIT_ST_tr_upok, s), tpc, s, 1)) return 0;
       R->cur[s] = (State)t; continue;
     }
     if (ISVT(t) && f != t) return fail(R, "virtual");
@@ -3633,7 +3651,7 @@ static int memop (TR *R, int pc) {
   if (R->mode == M_EMIT) {
     w = leaveset(R, pc);
     if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK)) &&
-        !luaJ_mutated("t2.tabup.ok") &&
+        R->alias && !luaJ_mutated("t2.tabup.ok") &&
         !exititem(R, upvitem(R, JIT_ST_tr_upok, v), w)) return 0;
   }
   /* (the stencil looks at the first free CallInfo: that of the callee) */
@@ -5283,7 +5301,7 @@ static int lowgetupval (TR *R, int pc) {
         !(AOUT(R, pc)[a] & (W_NUM | W_TAB | W_FUN))) return memop(R, pc);
     d = (ty != 0) ? setreg(R, v, ty, 0) : -1;
     if (d < 0) R->cur[v] = ST_OK;  /* it stays where it is */
-    if (R->mode == M_EMIT) {
+    if (R->mode == M_EMIT && (d >= 0 || R->alias)) {
       w = newslow(R, pc, d >= 0);
       it = (d >= 0) ? loaditem(R, v, ty, 0, d) : upvitem(R, JIT_ST_tr_upok, v);
       if (!exititem(R, it, w)) return 0;
@@ -5468,7 +5486,7 @@ static int checkgiven (TR *R, int m, const Given *g, unsigned all) {
     return 1;
   }
   if (s >= R->nr) {
-    if (!R->cur[s] && !exititem(R, upvitem(R, JIT_ST_tr_upok, s), x)) return 0;
+    if (!R->cur[s] && R->alias && !exititem(R, upvitem(R, JIT_ST_tr_upok, s), x)) return 0;
     R->cur[s] = R->cur[s] ? R->cur[s] : ST_OK;
   }
   else if ((s = memof(R, s)) < 0) return 0;
@@ -6665,6 +6683,19 @@ static uint64_t t1hole (TR *R, Item *it, int h) {
   return v;
 }
 
+/* the checks that 'newitem' made are about the upvalue of the item after them */
+static int upvchecks (TR *R) {
+  int k;
+  for (k = 0; R->alias && k < R->nitems - 1; k++) {
+    Item *t = &R->items[k];
+    if ((t->st == JIT_ST_tr_upok && t->uvb == 0) || t->st == JIT_ST_tr_upokc) {
+      t->uvb = t[1].uvb; t->rb = t[1].rb; t->t1pc = t[1].t1pc; t->x0 = t[1].x0;
+      if (t->x0.kind == K_NEXT) return fail(R, "no exit");
+    }
+  }
+  return 1;
+}
+
 /* the code; its address, or NULL */
 static unsigned char *finish (TR *R) {
   int it;
@@ -7475,12 +7506,27 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
   return v;
 }
 
+/* may an upvalue of the function, or of an inlined one, be a slot of the
+   region's frame?  Only if a function here makes closures over its variables:
+   'lua_upvaluejoin' gives a closure no variable that no closure has */
+static int aliases (const TR *R) {
+  int c, k, j;
+  for (c = 0; c < R->nctx; c++) {
+    const Proto *p = R->ctx[c].p;
+    for (k = 0; k < p->sizep; k++)
+      for (j = 0; j < p->p[k]->sizeupvalues; j++)
+        if (p->p[k]->upvalues[j].instack) return !luaJ_mutated("t2.upv.alias");
+  }
+  return 0;
+}
+
 /* what each instruction is, and what it needs */
 static int plans (TR *R) {
   size_t nb = (size_t)R->nb;
   int pc, lo, hi;
   short (*wr)[2];
   R->nlayout = R->narr = R->cend = R->nkept = R->ngiven = 0; R->itemf = 0;
+  R->alias = aliases(R);
   R->nr -= R->nroom; R->nroom = 0;
   memset(R->gone, 0, (size_t)R->maxvn * sizeof(Facts));
   memset(R->want, 0, (size_t)R->maxvn * sizeof(Facts));
@@ -7642,7 +7688,7 @@ again:
     if (nostreg(R)) { R->nost = 1; goto again; }
     spill(R);
     R->why = NULL;
-    if (emit(R) && force(R)) { ckregion(R); code = finish(R); break; }
+    if (emit(R) && upvchecks(R) && force(R)) { ckregion(R); code = finish(R); break; }
     if (R->why == NULL || (strcmp(R->why, "scratch") != 0 &&
                            (strcmp(R->why, "state") != 0 ||
                             luaJ_mutated("t2.edge.fact")))) break;
