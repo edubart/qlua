@@ -462,7 +462,7 @@ static int liveness (TR *R) {
   if (!R->live || !R->vsave || !chg) return 0;
   for (j = 0; j < R->nf; j++) SETBIT(all, j);
   do {
-    changed = 0; turn += turn < 250;
+    changed = 0; if (turn < 250) turn++;
     for (pc = R->vn - 1; pc >= R->h; pc--) {
       uint64_t b[4] = {0, 0, 0, 0}, *o = LV(R, pc);
       Instruction i = R->code[pc];
