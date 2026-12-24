@@ -498,7 +498,7 @@ static int real (TR *R, int k) {
       R->cur[s] = (State)(s == first ? TY_TAB : COPYOF(first));
       R->facts[s] = 0;
     }
-  nofacts(R);
+  onlyfns(R);  /* (no other code ran) */
   R->cur[ROOM(R)] = 0;
   return 1;
 }

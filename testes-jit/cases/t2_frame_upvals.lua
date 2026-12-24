@@ -306,3 +306,20 @@ do
   end
   print("virtual", #out, out[1], out[#out])
 end
+
+-- in such a function a virtual table gets real ('#q'): what is known of the
+-- functions stays (check build: "upvalues forgotten")
+do
+  local function run (n)
+    local x, y, q, t = 1, 2, {1, 2, 3}, {x = 1}
+    local function fa (p)
+      q[#q + 1] = x
+      if #q > 9 then q = {1, 2} end
+      q = {p, 2, 3, x}
+      return t.x
+    end
+    for i = 1, n do local o = x; x = (x + fa(i) * i) % 400; y = (y + q[4] - o) % 100 end
+    return #q, q[1], q[4], x, y
+  end
+  for k = 1, 12 do print("real", run(20 + k)) end
+end

@@ -983,6 +983,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   Val x, y, e[2];
   if (ra >= R->nr) ra = 255;  /* (above the frames: no slot) */
 #define IS(n)	(strncmp(nm, n, sizeof(n) - 1) == 0)
+#define IS_(t,n)	(strcmp(luaJ_stencilname((t)->st), n) == 0)
   if (t->t1pc >= 0) ck(S->base == (t->pushed ? CT(R, t->t1pc)->off : 0), "base", 0);
   ckbuiltin(K, S);
   if (t->t1pc >= 0 && !S->t1call) cktop(K, S, t->t1pc);
@@ -1230,8 +1231,9 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     const Ctx *c = &R->ctx[R->inl[K->pc]];
     for (s = 0; s < c->nups && (c->ups[s].b != (int)t->a ||
          c->ups[s].slot != (int)(t->rb / sizeof(StackValue))); ) s++;
-    ck(s < c->nups && S->mem[ra] == B[a] && (s == 0 || !strcmp(
-       luaJ_stencilname(t[-1].st), "tr_chkup")), "upvalue", ra);
+    for (t--; IS_(t, "tr_force"); ) t--;
+    ck(s < c->nups && S->mem[ra] == B[a] && (s == 0 || IS_(t, "tr_chkup")),
+       "upvalue", ra);
     if (s == c->nups - 1) know(K, S, B[a], 0, ckups(K, R->inl[K->pc]));
   }
   else if (IS("tr_chkfn")) {
