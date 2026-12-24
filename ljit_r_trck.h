@@ -585,7 +585,12 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
   for (s = 0; s < R->nkept && in; s++) ckkeptis(R, L, d, s);
   for (s = 0; s < ROOM(R); s++) {
     int v = d[s], ty = TYPE(v);
-    if (v == 0 && ISKEPT(R, s)) { if (in) S->mem[s] = V_JUNK; continue; }
+    if (v == 0 && ISKEPT(R, s)) {
+      c = issource(R, d, s);  /* (forgotten, but a copy is still to be made?) */
+      if (in) S->mem[s] = c ? L[s] : V_JUNK;
+      ck(!c || S->mem[s] == L[s], "not in its slot", s);
+      continue;
+    }
     if (ISVT(v)) { if (in) S->mem[s] = V_JUNK; continue; }
     if (v == 0 && !cklive(K, L, R->nodes[m].pc, s, held)) {
       if (in) S->mem[s] = L[s];
