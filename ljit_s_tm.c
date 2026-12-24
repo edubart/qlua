@@ -119,19 +119,22 @@ UPV_D(t, I, 5, i, ctb(LUA_VTABLE))
   JIT_GOTO(X0);
 #define PH(t)	((Table *)(uintptr_t)I(t))
 
-/* an integer into the scratch register, or a float into register 7 and on at
-   TARGET: 'v' with tag 'tg' */
-#define INTORF(tg,v)  {  \
-  if (jit_likely((tg) == LUA_VNUMINT)) { I(5) = (v)->i; JIT_NEXT(); }  \
-  if (jit_likely((tg) == LUA_VNUMFLT) || JIT_MUTATED("t2.way.tag")) {  \
-    F(7) = (v)->n; JIT_GOTO(TARGET); } }
-#define QGET(h,K)  \
+/* 'v' with tag 'tg', a number: of the frequent kind, into its scratch register,
+   or of the other one, into the slot and on at TARGET */
+#define WAYS(tg,ASSIGN,tag,v,other)  {  \
+  if (jit_likely((tg) == (tag))) { ASSIGN; JIT_NEXT(); }  \
+  if (jit_likely((tg) == (other)) || JIT_MUTATED("t2.way.tag")) {  \
+    TValue *ra_ = JIT_vRA;  \
+    ra_->value_ = *(v); settt_(ra_, other); JIT_GOTO(TARGET); } }
+#define WAYS_5(tg,v)	WAYS(tg, I(5) = (v)->i, LUA_VNUMINT, v, LUA_VNUMFLT)
+#define WAYS_7(tg,v)	WAYS(tg, F(7) = (v)->n, LUA_VNUMFLT, v, LUA_VNUMINT)
+#define QGET(d,h,K)  \
   Table *h_ = (h);  \
   T_ARRIDX(u_, K)  \
   if (jit_likely(u_ < h_->asize) || JIT_MUTATED("t2.way.bound")) {  \
     Value *arr_ = h_->array;  \
     lu_byte tg_ = T_ARRTAG(arr_, u_);  \
-    INTORF(tg_, &T_ARRVAL(arr_, u_)) }  \
+    WAYS_##d(tg_, &T_ARRVAL(arr_, u_)) }  \
   JIT_GOTO(X0);
 #define PGF(d,ks,K,t)  \
 JIT_STENCIL(pgetf_##d##_##ks##_##t) { PGET(PH(t), K, LUA_VNUMFLT, F(d) = v->n, ) }
@@ -153,8 +156,8 @@ JIT_STENCIL(pgett_##d##_##ks##_##t) { PGET(PH(t), K, ctb(LUA_VTABLE),  \
   }  \
   ELSE  \
   JIT_GOTO(X0);
-#define PGQ(ks,K,t)  \
-JIT_STENCIL(pgetq_5_##ks##_##t) { QGET(PH(t), K) }
+#define PGQ(d,ks,K,t)  \
+JIT_STENCIL(pgetq_##d##_##ks##_##t) { QGET(d, PH(t), K) }
 #define PSF(d,ks,K,t)  \
 JIT_STENCIL(psetf_##d##_##ks##_##t) { PSET(PH(t), K, LUA_VNUMFLT, v->n = F(d), ) }
 #define PSI(d,ks,K,t)  \
@@ -197,15 +200,17 @@ JIT_STENCIL(hset##t##_##d##_##ks) {  \
           v->fld = R(d); settt_(hs_, tag))) } }
 /* (any value in memory: array part, nil and hash part as tier 1; k: a
    constant, at PC0) */
+#define AGQ(d,ks,K)  \
+JIT_STENCIL(agetq_##d##_##ks) {  \
+  TValue *rb = JIT_vRB;  \
+  ATAB(rb) { QGET(d, hvalue(rb), K) } }
 #define AMEM(ks,K)  \
 JIT_STENCIL(agetm_##ks) {  \
   StkId ra = JIT_RA;  \
   TValue *rb = JIT_vRB;  \
   T_ARRGET(rb, K, s2v(ra))  \
   T_SLOW() }  \
-JIT_STENCIL(agetq_5_##ks) {  \
-  TValue *rb = JIT_vRB;  \
-  ATAB(rb) { QGET(hvalue(rb), K) } }  \
+AGQ(5,ks,K) AGQ(7,ks,K)  \
 JIT_STENCIL(asetm_##ks) {  \
   StkId ra = JIT_RA;  \
   T_ARRSET(s2v(ra), K, JIT_vRC)  \
@@ -589,13 +594,14 @@ JIT_STENCIL(how##look##p##_##t) {  \
                    lu_byte vt_ = rawtt(rc); Value vv_ = (rc)->value_;  \
                    gval(BK_AT(p_))->value_ = vv_;  \
                    jit_setkvtags(gval(BK_AT(p_)), vt_); T_BARRIERNEXT(h, vt_, vv_))
-/* a number of either type: read as what it is, written with its tag (y) */
-#define BKNH(how,t)  \
-JIT_STENCIL(how##getq_5_##t) {  \
+/* a number of either type: read as what it is ('WAYS'), written with its tag (y) */
+#define BKQ(how,d,t)  \
+JIT_STENCIL(how##getq_##d##_##t) {  \
   Table *h = PH(t);  \
   BK_ANYH(HOW_##how, h, BK_NONNIL(tg_, "get"),  \
-          INTORF(tg_, &gval(BK_AT(p_))->value_))  \
+          WAYS_##d(tg_, &gval(BK_AT(p_))->value_))  \
   JIT_GOTO(X0); }
+#define BKNH(how,t)	BKQ(how,5,t) BKQ(how,7,t)
 #define BKNUM(t)	BKNH(b, t) BKNH(s, t) BKNH(q, t)
 #define BKPUT(nm,t,ASSIGN,tag)  \
 JIT_STENCIL(nm##_##t) {  \
@@ -826,7 +832,7 @@ BK_LIB(blibe, JIT_UPVAL(), 0)
    one, or loaded into one of the two.  The scratch register: of a store, for one
    of the two */
 #define PF_KT(k,K,t)  \
-  PGQ(k,K,t) NAT(k,K,t)  \
+  PGQ(5,k,K,t) PGQ(7,k,K,t) NAT(k,K,t)  \
   T2_FD(PF_F,k,K,t) T2_IS(PF_GET,k,K,t) T2_IR(PF_SET,k,K,t)  \
   PSK(k,K,t) PMM(k,K,t) PSF(7,k,K,t)
 #define PF_F(k,K,t,d)	PGF(d,k,K,t) PSF(d,k,K,t)

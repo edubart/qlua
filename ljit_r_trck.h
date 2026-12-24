@@ -62,7 +62,9 @@ typedef struct CkSt {
   int leaves;  /* this is an exit */
   int is;  /* the test of a type: 1: succeeded, 2: failed; 3: a comparison */
   int num;  /* the first operand is a number, and these have no metatable */
-  Val way;  /* this value is an integer here, a float after the jump */
+  Val way;  /* this value, of slot 'ways', is a float ('wayf') or an integer here,
+               and the other one after the jump */
+  int wayf, ways;
   int asks;  /* the node only asks for a type ('askway') */
   int store;  /* a virtual table was made: its field is still to be stored */
   Fact f[768];
@@ -1214,7 +1216,7 @@ static void cktab (Ck *K, CkSt *S, CkSt *J, const Item *t, const char *nm) {
        "converts an integer", a);
     REG(TY_FLT, v) = S->L[1][a] = S->L[1][a] | 1;
   }
-  else if (m == 'q') S->way = S->L[1][a];
+  else if (m == 'q') { S->way = S->L[1][a]; S->wayf = v[0] == '7'; S->ways = a; }
   else if (get && ty) REG(ty, v) = know(K, S, S->L[1][a], ty, 0);
   else if (look) {  /* the test after it, too */
     const Instruction j = K->R->code[K->pc + 1];
@@ -1651,6 +1653,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     know(K, S, S->mem[ra], ckty(nm[6]), 0);
   else if (IS("t2_num")) {
     S->way = S->mem[ra];
+    S->wayf = nm[7] == '7'; S->ways = ra;
     S->asks = ISWAY(op);  /* (else what the instruction loaded) */
   }
   else if (IS("t2_ldn")) S->reg[RF0 + 7] = S->mem[ra] | 1;
@@ -2055,9 +2058,9 @@ static void ckitem (Ck *K, CkSt *S, CkSt *J) {
   if (IS("t2_fcall") || IS("tm_LEN") || IS("tm_CALL"))  /* (calls) */
     S->reg[ISCR] = V_STALE;
   memcpy(J->f, S->f, sizeof(S->f)); J->nf = S->nf; J->dead = S->dead;
-  if (S->way) {  /* an integer goes on, a float jumps */
-    S->reg[ISCR] = know(K, S, S->way, TY_INT, 0);
-    J->reg[RF0 + 7] = know(K, J, S->way, TY_FLT, 0);
+  if (S->way) {  /* the one goes on, the other one jumps */
+    S->reg[S->wayf ? RF0 + 7 : ISCR] = know(K, S, S->way, TY_INT + S->wayf, 0);
+    J->mem[S->ways] = know(K, J, S->way, TY_FLT - S->wayf, 0);
     S->way = J->way = 0;
     if ((J->asks = S->asks) != 0) J->w = 0;  /* (nothing ran) */
   }

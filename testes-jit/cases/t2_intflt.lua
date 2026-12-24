@@ -97,6 +97,9 @@ local function run (name, t, n)
 end
 for _, name in ipairs {"items", "least", "fields", "copies", "many", "chain", "rows", "keys", "called"} do
   for k = 2, 5 do run(name, mixed(300, k), 300) end
+  local g = {}
+  for i = 1, 300 do g[i] = i % 9 == 0 and i or i + 0.5 end  -- mostly floats
+  run(name, g, 300); g[299] = true; run(name, g, 300)
   local t = mixed(300, 3)  -- values that are no numbers, or not in the array
   t[200] = "17"; run(name, t, 300)
   t = mixed(300, 3); t[250] = nil; run(name, t, 300)
