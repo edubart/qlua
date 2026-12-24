@@ -494,6 +494,9 @@ static void cknext (Ck *K, CkSt *S, int m) {
   for (k = R->inl[K->pc]; k != 0 && R->ctx[k].start != to; ) k = R->ctx[k].alt;
   ck(k == 0 || R->ctx[k].nups == 0 || knownfn(S, S->L[0][GETARG_A(
      R->code[K->pc])], ckups(K, k)), "upvalues not checked", k);
+  k = R->ctxof[K->pc];  /* (still, after this instruction) */
+  ck(R->ctxof[to] != k || R->ctx[k].nups == 0 ||
+     knownfn(S, S->L[0][R->ctx[k].off - 1], ckups(K, k)), "upvalues forgotten", k);
   n = succs(R, K->pc + S->two, t);
   if (S->skip) t[0] = K->pc + 1;
   for (k = 0; k < n && t[k] != to; ) k++;

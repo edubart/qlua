@@ -262,9 +262,10 @@ end
 -- an inlined function whose store to a global calls '__newindex', which gives
 -- the function another variable before its next use (t2.call.upbridge)
 do
-  local join = debug.upvaluejoin
-  local function run (n, at, env)
-    local _ENV = env
+  local join, print, setmetatable = debug.upvaluejoin, print, setmetatable
+  local hook
+  local _ENV = setmetatable({}, {__newindex = function (_, _, i) hook(i) end})
+  local function run (n, at)
     local a, b, f = 1, 1000, nil
     local function g () return b end
     function f (i) a = a + 1; X = i; a = a + 2; return a end
@@ -273,10 +274,6 @@ do
     for i = 1, n do s = s + f(i) end
     return s, a, b
   end
-  local function new ()
-    local e = {hook = 0}
-    return setmetatable(e, {__newindex = function (_, _, i) e.hook(i) end})
-  end
-  for _ = 1, 3 do print("newindex", run(300, 0, new())) end
-  for _ = 1, 3 do print("newindex", run(300, 200, new())) end
+  for _ = 1, 3 do print("newindex", run(300, 0)) end
+  for _ = 1, 3 do print("newindex", run(300, 200)) end
 end
