@@ -6470,7 +6470,6 @@ static int lowchar (TR *R, int pc) {
     if (o.mem && !iload(R, o.reg = 5, &o)) return 0;
     if (!(t = chk(R, stidx("tr_schar_%d", o.reg), a, w))) return 0;
     t->rb = SLOTS(s);
-    t->cs = G(R->L)->seed;
   }
   return settop(R, pc, a + 1) && fall(R, pc + 1);
 }

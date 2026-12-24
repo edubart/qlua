@@ -17,6 +17,7 @@
 #define JIT_T2MODE
 
 #include "ljit_stencil.h"
+#include "ljit_hash.h"
 #include "ljit_t2regs.h"
 
 #undef JIT_STENCIL
@@ -655,12 +656,20 @@ JIT_STENCIL(len_5_##k) {  \
   I(5) = (lua_Integer)n; JIT_NEXT(); }
 EACHF(LENR) LENR(7)
 /* sub_5_<k>: slot RA = string.sub of the string in slot A, from I5 to the integer
-   in slot RB or, if PC0 is -1, to the end; it preserves what newt does */
+   in slot RB or, if PC0 is -1, to the end; it preserves what newt does.  One of a
+   single character mostly exists already */
+#define SUB_J	(JIT_vRB->value_.i | (lua_Integer)JIT_U64(PC0))
 #define SUBSTR(k)  \
 JIT_STENCIL(sub_5_##k) {  \
-  lua_Integer j = JIT_vRB->value_.i | (lua_Integer)JIT_U64(PC0);  \
+  const TValue *o = (TValue *)JIT_PLUS(base, A);  \
   TString *s;  \
-  T2_KEEP(s = luaJ_h_substr(L, tsvalue((TValue *)JIT_PLUS(base, A)), I(5), j))  \
+  if ((I(5) == SUB_J || JIT_MUTATED("t2.sub.char")) &&  \
+      jit_likely((s = jit_charstr(G(L), tsvalue(o), I(5))) != NULL)) {  \
+    JIT_vRA->value_.gc = obj2gco(s); settt_(JIT_vRA, ctb(LUA_VSHRSTR));  \
+    JIT_NEXT();  \
+  }  \
+  __asm__("" : : : "memory");  /* (nothing for the call before the test) */  \
+  T2_KEEP(s = luaJ_h_substr(L, tsvalue(o), I(5), SUB_J))  \
   FDEADS(k) FDEAD(k,7)  \
   if (jit_unlikely(s == NULL)) JIT_GOTO(X0);  \
   setsvalue2s(L, JIT_RA, s);  \

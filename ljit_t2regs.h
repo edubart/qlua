@@ -42,6 +42,31 @@ register lua_Integer gi7 __asm__(JIT_T2_I7);
 #define JIT_ADDTO(c,m)	c = intop(+, c, m)
 #endif
 
+/* the string of the character at position 'i' (not one from the end) of 's', in Lua's
+   cache of strings, else found where 'internshrstr' (lstring.c) would; NULL when there
+   is none, it is dead, or a step of the collector is due */
+static inline __attribute__((always_inline))
+TString *jit_charstr (global_State *g, const TString *s, lua_Integer i) {
+  size_t k = (size_t)i;
+  unsigned b;
+  TString *c, **known;
+  if (jit_unlikely(k - 1 >= tsslen(s)) && !JIT_MUTATED("t2.char.range")) return NULL;
+  b = cast_uchar(getstr(s)[k - 1]);
+  known = &g->strcache[0][0] + b % (STRCACHE_N * STRCACHE_M);
+  c = *known;
+  if ((jit_unlikely(c->shrlen != 1) && !JIT_MUTATED("t2.char.len")) ||
+      jit_unlikely(cast_uchar(getshrstr(c)[0]) != b)) {
+    for (c = g->strt.hash[lmod(luaS_hashchar(g->seed, b), g->strt.size)]; ;
+         c = c->u.hnext) {
+      if (jit_unlikely(c == NULL)) return NULL;
+      if (cast_uchar(getshrstr(c)[0]) == b && c->shrlen == 1) break;
+    }
+    if (jit_unlikely(isdead(g, c)) && !JIT_MUTATED("t2.char.dead")) return NULL;
+    *known = c;
+  }
+  return (jit_unlikely(JIT_GCDUE(g)) && !JIT_MUTATED("t2.char.gc")) ? NULL : c;
+}
+
 #undef JIT_CI
 #define JIT_CI	(L->ci)
 
