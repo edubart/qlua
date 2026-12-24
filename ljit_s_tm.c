@@ -610,7 +610,7 @@ JIT_STENCIL(how##setk_##t) {  \
 */
 #define NEWT(k)  \
 JIT_STENCIL(newt_5_##k) {  \
-  Table *t; T2_KEEP(t = luaJ_h_newtpl(L, (const JitTpl *)JIT_U64(PC1)))  \
+  Table *t; T2_KEEP(t = luaJ_h_newtpl(L, (JitTpl *)JIT_U64(PC1)))  \
   FDEADS(k) FDEAD(k,7)  \
   if (jit_unlikely(t == NULL)) JIT_GOTO(X0);  \
   I(5) = (lua_Integer)(uintptr_t)t; JIT_NEXT(); }
@@ -640,9 +640,7 @@ JIT_STENCIL(name##_##t) {  \
 JIT_STENCIL(nsetk_##t) {  \
   setobj(L, gval(BK_NODE(PH(t))), JIT_KC); JIT_NEXT(); }  \
 JIT_STENCIL(nsetm_##t) {  \
-  const TValue *rc = JIT_vRC;  \
-  T2_X0IF(ttisnil(rc), "t2.nset.nil")  \
-  setobj(L, gval(BK_NODE(PH(t))), rc); JIT_NEXT(); }
+  setobj(L, gval(BK_NODE(PH(t))), JIT_vRC); JIT_NEXT(); }
 EACHI(NSETS)
 
 /* items of a constructor, B of them after its table: only into an array part

@@ -34,7 +34,7 @@ for r = 1, 3 do
     for j, a in ipairs(args) do
       local t = f(unpack(a, 1, a.n))
       print(i, j, show(t))
-      t[#t + 1] = "more"; t.new = true; t[1] = nil
+      t[#t + 1] = "more"; rawset(t, "new", true); t[1] = nil  -- (else later ones have room for it)
       print(show(t))
     end
   end
