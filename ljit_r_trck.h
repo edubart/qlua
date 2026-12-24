@@ -780,13 +780,13 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   const Val *Bk = B;
   Val next[256];
   const char *p = strchr(nm, '_') + 1, *v = p;
-  int m = p[-2], ty = ckty(m), fld = (nm[0] == 'b' || nm[0] == 'f');
+  int m = p[-2], ty = ckty(m), fld = (nm[0] == 'b' || nm[0] == 'f' || nm[0] == 'y');
   if (ip) {  /* ipairs: the item after the index */
     ck(K->R->ipair[K->pc] && get, "no ipairs", a);
     tab = a + 1; a += 4; key = 0; next[0] = arithval('+', B[tab + 2], vint(1));
     Bk = next;
   }
-  if (ty) p = strchr(p, '_') + 1;
+  if (ty || m == 'n') p = strchr(p, '_') + 1;
   if (!fld) {
     ck(*p == 'k' ? K->R->pool[t->kc] == (uint64_t)key
                  : (ckoff(ckopnd(K, S, t, TY_INT, p), t->ko) | 2) == (Bk[key] | 2),
@@ -821,7 +821,17 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   if (!get && !fld && (GETARG_k(i) ? tagtype(&KT(K->R, K->pc)[c])
                                            : vtype(S, B[c])) != TY_FLT)
     cknoitems(K, S, -1);
-  if (get && ty) REG(ty, v) = know(K, S, S->L[1][a], ty, 0);
+  if (m == 'n') {  /* converted: only for a sum with a float, in the same slot */
+    Opnd x, y;
+    operands(K->R, K->pc + 1, &x, &y);
+    if (y.slot == a && !y.isk) { Opnd z = x; x = y; y = z; }
+    ck(!x.isk && x.slot == a && GETARG_A(K->R->code[K->pc + 1]) == a &&
+       ISADDMUL(GET_OPCODE(K->R->code[K->pc + 1])) &&
+       (y.isk ? y.ty : y.slot == a ? 0 : vtype(S, B[y.slot])) == TY_FLT,
+       "converts an integer", a);
+    REG(TY_FLT, v) = S->L[1][a] = S->L[1][a] | 1;
+  }
+  else if (get && ty) REG(ty, v) = know(K, S, S->L[1][a], ty, 0);
   else if (get) S->mem[a] = S->L[1][a];
   else if (ty) ck(ckopnd(K, S, t, ty, v) == B[c], "value", c);
   else if (m == 'm') ck(S->mem[c] == B[c], "value", c);
