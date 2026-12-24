@@ -6292,7 +6292,7 @@ static int inlinefns (TR *R, int pc, int depth) {
     R->fnhere = f[k].here;
     ok = inlinefn(R, pc, depth, f[k].p, f[k].cl, off, 0, 0);
     if (!ok && R->ctxof[pc] == 0 && !R->open[pc] && ty == 1 && off == a + 1) {
-      R->self[0] = f[k].self[0]; R->fnhere = f[k].here;
+      R->fnhere = f[k].here;
       ok = inlinefn(R, pc, depth, f[k].p, f[k].cl, off, 0, 1);
     }
     if (!ok ||
