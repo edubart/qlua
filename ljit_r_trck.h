@@ -62,6 +62,8 @@ typedef struct CkSt {
   int leaves;  /* this is an exit */
   int is;  /* the test of a type: 1: succeeded, 2: failed; 3: a comparison */
   int num;  /* the first operand is a number, and these have no metatable */
+  Val way;  /* this value is an integer here, a float after the jump */
+  int asks;  /* the node only asks for a type ('askway') */
   int store;  /* a virtual table was made: its field is still to be stored */
   Fact f[768];
 } CkSt;
@@ -890,6 +892,7 @@ static void cknext (Ck *K, CkSt *S, int m) {
   TR *R = K->R;
   int t[MAXFNS], n, k, to = R->nodes[m].pc;
   if (K->n < 0) return;  /* (an entry) */
+  if (S->asks) { ck(to == K->pc, "goes to another pc", to); return; }
   if ((n = ckbuiltin(K, S)) != MO_NONE) ckbicall(K, S, n);
   ck(!S->store, "field not stored", 0);
   ckway(K, S, to);
@@ -1109,7 +1112,7 @@ static void cktab (Ck *K, CkSt *S, CkSt *J, const Item *t, const char *nm) {
     tab = a + 1; a += 4; key = 0; next[0] = arithval('+', B[tab + 2], vint(1));
     Bk = next;
   }
-  if (ty || m == 'n') p = strchr(p, '_') + 1;
+  if (ty || m == 'n' || m == 'q') p = strchr(p, '_') + 1;
   if (!fld) {
     ck(*p == 'k' ? K->R->pool[t->kc] == (uint64_t)key
                  : (ckoff(ckopnd(K, S, t, TY_INT, p), t->ko) | 2) == (Bk[key] | 2),
@@ -1157,7 +1160,7 @@ static void cktab (Ck *K, CkSt *S, CkSt *J, const Item *t, const char *nm) {
     ck(knownfn(S, B[tab], ckitemkey(B[key])), "item not checked", tab);
   if (!get && !fld)
     ckstored(K, S, (nm[0] == 'p' || nm[0] == 'a') && ty);
-  else if ((nm[0] == 'p' || nm[0] == 'a') && ty)
+  else if ((nm[0] == 'p' || nm[0] == 'a') && (ty || m == 'q'))
     know(K, S, B[tab], 0, ckitemkey(op == OP_GETI ? vint(key) : Bk[key]));
   if (m == 'n') {  /* converted: only for a sum with a float, in the same slot */
     Opnd x, y;
@@ -1169,6 +1172,7 @@ static void cktab (Ck *K, CkSt *S, CkSt *J, const Item *t, const char *nm) {
        "converts an integer", a);
     REG(TY_FLT, v) = S->L[1][a] = S->L[1][a] | 1;
   }
+  else if (m == 'q') S->way = S->L[1][a];
   else if (get && ty) REG(ty, v) = know(K, S, S->L[1][a], ty, 0);
   else if (look) {  /* the test after it, too */
     const Instruction j = K->R->code[K->pc + 1];
@@ -1599,6 +1603,10 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("t2_chk") && nm[7] == '\0')
     know(K, S, S->mem[ra], ckty(nm[6]), 0);
   else if (IS("t2_ldx")) REG(TY_FLT, p) = S->mem[ra] | 1;
+  else if (IS("t2_num")) {
+    S->way = S->mem[ra];
+    S->asks = ISWAY(op);  /* (else what the instruction loaded) */
+  }
   else if (IS("t2_ldn")) S->reg[RF0 + 7] = S->mem[ra] | 1;
   else if (IS("t2_ld") || IS("t2_lm")) {
     l = ckty(nm[5]);  /* (ld: tests the type, lm: knows it) */
@@ -1652,8 +1660,9 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     for (; in != 0 && R->ctx[in].p != (Proto *)(uintptr_t)t->pc0; )
       in = R->ctx[in].alt;
     if (in != 0 && R->ctx[in].nups) {  /* its upvalues first, then a jump */
-      for (n += R->ctx[in].nups; IS_(&R->items[n], "tr_force") ||
-                                 IS_(&R->items[n], "tr_chkup"); ) n++;
+      if (!IS_(&R->items[n], "t2_jmp")) n += R->ctx[in].nups;  /* (or known) */
+      for (; IS_(&R->items[n], "tr_force") ||
+             IS_(&R->items[n], "tr_chkup"); ) n++;
       n = R->items[n].target.kind == K_STUB
             ? R->stubs[R->items[n].target.v].node : R->items[n].target.v;
     }
@@ -1968,6 +1977,12 @@ static void ckitem (Ck *K, CkSt *S, CkSt *J) {
   if (IS("t2_fcall") || IS("tm_LEN") || IS("tm_CALL"))  /* (calls) */
     S->reg[ISCR] = V_STALE;
   memcpy(J->f, S->f, sizeof(S->f)); J->nf = S->nf; J->dead = S->dead;
+  if (S->way) {  /* an integer goes on, a float jumps */
+    S->reg[ISCR] = know(K, S, S->way, TY_INT, 0);
+    J->reg[RF0 + 7] = know(K, J, S->way, TY_FLT, 0);
+    S->way = J->way = 0;
+    if ((J->asks = S->asks) != 0) J->w = 0;  /* (nothing ran) */
+  }
 }
 
 /* follow the items from 'it' on, to all their ends */
@@ -1995,7 +2010,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
           k = N ? N->succ[N->nsucc - 1] : 0;  /* (the fall-through) */
           ck(R->nodes[k].item == it, "falls into another node", k);
           cknext(K, &S, k);
-          ckclaims(K, &S, k, S.L[1], 0); return;
+          ckclaims(K, &S, k, S.L[!S.asks], 0); return;
         }
     P = J = S; J.w = 2;
     ckitem(K, &S, &J);
@@ -2031,7 +2046,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
       m = (r->kind == K_NODE) ? r->v : (r->kind == K_STUB) ? R->stubs[r->v].node : -1;
       if (m >= 0 && R->nodes[m].item == d) {  /* (or a stub without code) */
         cknext(K, N, m);
-        ckclaims(K, N, m, N->L[N->w ? N->w : 1], 0);
+        ckclaims(K, N, m, N->L[N->w ? N->w : !N->asks], 0);
       }
       else if (r->kind == K_ABS) ckleave(K, N, N->ex, N->L[N->w]);
       else if (d == it + 1 && r->kind != K_EXIT &&
@@ -2041,7 +2056,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
         if (r->kind == K_EXIT) {
           Exit *x = &R->exits[r->v];
           D.ex = x->tpc; D.leaves = 1;
-          if (!D.w && (x->tpc != K->pc || x->hoist == 1 ||
+          if (!D.w && !D.asks && (x->tpc != K->pc || x->hoist == 1 ||
                        IS_(t, "t2_poll") || (jmp && IS_(t - 1, "t2_pollj"))))
             D.w = 1;  /* (an empty body) */
         }
