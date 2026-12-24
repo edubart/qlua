@@ -139,6 +139,7 @@ line prints its rerun command.
   The carry generator (`fuzzgen_carry.lua`) writes loops that read the item stored one turn before, with other stores, conditions and jumps in between and steps other than 1.
 
   The hof generator (`fuzzgen_hof.lua`) writes helpers with loops that call functions made at the call, kept or joined to other variables.  The iter generator (`fuzzgen_iter.lua`) writes `for ... in` loops over iterators written in Lua: closures with state, functions of state and control, with several results, errors and yields.
+  The keep generator (`fuzzgen_keep.lua`) writes loops that look up the same tables in every turn (`o.rows[j][i]`), with stores that may replace one of them: by other names, by inlined functions, by keys in variables, of numbers, nil and tables.
 
   The open generator (`fuzzgen_open.lua`) is about calls of builtins whose results are all taken (`f(x, g(y))`, `return g(y)`, `{g(y)}`) and float `%`: the builtin is reached by many ways, and replaced late by functions with any number of results, that yield, raise, set a hook or show the frames around them.  Every fifth seed dumps the dead slots too.
   The dead generator (`fuzzgen_dead.lua`) shows, from a hook set late, what such calls leave in dead slots.
