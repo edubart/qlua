@@ -100,12 +100,12 @@ for c in $CONFIGS; do
 done
 if [ $BUILDONLY = 1 ]; then [ "$(echo $OKCFG)" = "$(echo $CONFIGS)" ]; exit; fi
 # stencil verifier (stencilcheck.lua): the generated stencil tables of each
-# built config against its stencil objects (~1 s each, in parallel)
+# built config against its stencil objects (~40 s each, in parallel)
 SCFAIL=
 for c in $OKCFG; do
   ( cd "$BUILD/$c" && objs=$(ls ljit_s_*.o 2>/dev/null) &&
     { [ -n "$objs" ] || { echo "stencilcheck: no JIT, 0 errors"; exit 0; }
-      pooljob timeout 60 ./lua "$HERE/stencilcheck.lua" ljit_stencils.h $objs; } \
+      pooljob timeout 240 ./lua "$HERE/stencilcheck.lua" ljit_stencils.h $objs; } \
     > "$BUILD/logs/stencilcheck-$c.log" 2>&1 ) &
 done; wait
 for c in $OKCFG; do
