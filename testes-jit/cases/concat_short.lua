@@ -77,7 +77,7 @@ case("dead", function ()
          dump(g, "", "b"), dump(g, "a", ""), dump(g, "a", 5)
 end)
 -- numbers, which are written straight into the result: around 40 bytes
--- (t1.concat.numlen), with empty strings, and before what has a metamethod
+-- (t1.concat.len), with empty strings, and before what has a metamethod
 case("numbers", function ()
   local bad, n = 0, 0
   local nums = {0, -1, 7, 1234567, math.mininteger, math.maxinteger, 0.5, -0.0, 1e15, 1e100,
@@ -118,7 +118,7 @@ print("gc", n)
 collectgarbage("incremental")
 
 -- many long numbers: the text of each has to be followed by the check of the
--- length, as the next one is written behind it (point t1.concat.numlen)
+-- length, as the next one is written behind it (point t1.concat.len)
 do
   local function cat (a, b) return a .. b .. a .. b .. a .. b .. a .. b .. a .. b .. a .. b .. a .. b .. a .. b end
   for i = 1, 100 do

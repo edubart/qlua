@@ -1,7 +1,9 @@
 /*
 ** $Id: ljit_hash.h $
 ** The hash of strings with the JIT, for lstring.c: as Lua's it depends on
-** all bytes and the seed, but it reads 8 bytes at a time
+** all bytes and the seed, but it reads 8 bytes at a time.  And the digits of
+** numbers, written 8 at a time: a load of what several stores have just
+** written has to wait for the cache
 ** See Copyright Notice in lua.h
 */
 
@@ -51,6 +53,34 @@ unsigned luaS_hash (const char *str, size_t l, unsigned seed) {
   p = h;
   p *= HASHMUL;
   return cast_uint(p) ^ cast_uint(p >> 64);
+}
+
+/* the 8 decimal digits of 'u' (values, the first one in the lowest byte) */
+static inline unsigned long long jit_8digits (unsigned u) {
+  unsigned long long x = u / 10000 | (unsigned long long)(u % 10000) << 32;
+  unsigned long long t = x * 10486 >> 20 & 0x7F0000007Fu;  /* (x / 100) */
+  x = t | (x - 100 * t) << 16;
+  t = x * 103 >> 10 & 0x000F000F000F000Fu;  /* (x / 10) */
+  return t | (x - 10 * t) << 8;
+}
+
+#define JIT_ASCII0	0x3030303030303030u
+
+/* how many of them are left without zeros in front (at least 1) */
+#define jit_ndigits(w)	\
+	(8 - cast_uint(__builtin_ctzll((w) | 1ull << 56)) / 8)
+
+/* 'i' as characters in '*w'; returns how many, or 0 if it has too many digits */
+static inline unsigned jit_int2word (long long i, unsigned long long *w) {
+  unsigned long long u = (i < 0) ? 0 - (unsigned long long)i
+                                 : (unsigned long long)i;
+  unsigned n;
+  if (u >= 10000000) return 0;
+  *w = jit_8digits(cast_uint(u));
+  n = jit_ndigits(*w);
+  *w = (*w | JIT_ASCII0) >> 8 * (8 - n);
+  if (i < 0) { *w = *w << 8 | '-'; n++; }
+  return n;
 }
 
 #endif

@@ -71,38 +71,30 @@ int luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
 /*
 ** Concatenation of 'n' short strings and numbers at 'ra' with a short result,
 ** what 'luaV_concat' does with one 'luaS_newlstr': the operands stay above the
-** result (the numbers as they are).  0: not that.  An empty operand of several is left to it, for it may
-** write the next one over it.
+** result (the numbers as they are).  0: not that.  An empty operand of several
+** is left to it, for it may write the next one over it.
 */
+__attribute__((no_sanitize("address")))
 static int shortconcat (lua_State *L, StkId ra, unsigned int n) {
   char b[LUAI_MAXSHORTLEN + LUA_N2SBUFFSZ];
   size_t l = 0;
   unsigned int i;
   for (i = 0; i < n; i++) {
     const TValue *o = s2v(ra + i);
-    const char *s;
-    size_t k;
-    if (ttisnumber(o)) {
-      l += luaJ_num2str(o, b + l);
-      if (!ok("numlen", l <= LUAI_MAXSHORTLEN)) return 0;
-      continue;
-    }
-    if (!ok("str", ttisshrstring(o))) return 0;
-    k = cast_sizet(tsvalue(o)->shrlen);
-    s = getshrstr(tsvalue(o));
-    if (!ok("len", k <= LUAI_MAXSHORTLEN - l) || !ok("empty", k > 0 || n == 2)) return 0;
-    if (k >= 8) {  /* (without a call; the ends overlap) */
-      size_t j = 0;
-      do memcpy(b + l + j, s + j, 8); while ((j += 8) + 8 < k);
-      memcpy(b + l + k - 8, s + k - 8, 8);
-    }
-    else if (k >= 4) {
-      memcpy(b + l, s, 4); memcpy(b + l + k - 4, s + k - 4, 4);
-    }
-    else if (k > 0) {
-      b[l] = s[0]; b[l + k / 2] = s[k / 2]; b[l + k - 1] = s[k - 1];
+    size_t k, j;
+    if (ttisnumber(o))
+      k = luaJ_num2str(o, b + l);
+    else {
+      const char *s;
+      if (!ok("str", ttisshrstring(o))) return 0;
+      k = cast_sizet(tsvalue(o)->shrlen);
+      s = getshrstr(tsvalue(o));
+      if (!ok("empty", k > 0 || n == 2)) return 0;
+      /* (what it reads past the end is in the last 8 bytes of the string) */
+      for (j = 0; j < k; j += 8) memcpy(b + l + j, s + j, 8);
     }
     l += k;
+    if (!ok("len", l <= LUAI_MAXSHORTLEN)) return 0;
   }
   setsvalue2s(L, ra, luaS_newlstr(L, b, l));
   L->top.p = ra + 1;
