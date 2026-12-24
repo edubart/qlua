@@ -5541,6 +5541,29 @@ static int lowgetfield (TR *R, int pc) {
   return copyinto(R, pc) && fall(R, pc + 1);
 }
 
+/* the length of what is a table in a register; else in the slots */
+static int lowlen (TR *R, int pc) {
+  int t, d, n, m, a = GETARG_A(R->code[pc]), b = GETARG_B(R->code[pc]);
+  Ref w;
+  if (!tabopnd(R, b, a, &t) ||
+      (t < 0 && TYPE(R->cur[srcof(R, b)]) == TY_TAB && !fieldopnd(R, pc, b, a, &t)))
+    return 0;
+  if (t < 0) return memop(R, pc);
+  w = newslow(R, pc, 0); n = floatsused(R);  /* (for the exit) */
+  if (R->mode == M_EMIT && !movereg(R, TY_TAB, ISCR, t)) return 0;
+  if (GET_OPCODE(R->code[pc + 2]) == OP_FORPREP) {  /* the limit of a loop: its */
+    if (!defmem(R, a)) return 0;  /* values need the registers more */
+    R->cur[a] = TY_INT; R->isint = 0; d = ISCR;
+  }
+  else if (!def(R, a, TY_INT, &d)) return 0;
+  if (R->mode == M_EMIT) {
+    m = floatsused(R);
+    if (!exititem(R, newitem(R, stidx("tm_len_5_%d", n > m ? n : m)), w) ||
+        !movereg(R, TY_INT, d, ISCR) || !stdef(R, a, TY_INT, d)) return 0;
+  }
+  return fall(R, pc + 1);
+}
+
 /* 't[k]' where 'k' is known to be one string, an argument of the inlined call: a
    field, at the place where the table at hand has it.  -1: not known.  When it
    fails the next version does not know the type, then not the place */
@@ -6729,7 +6752,8 @@ static int lower (TR *R, int n) {
     case P_NEWT: return lownewt(R, pc);
     default:
       if (op == OP_GETTABLE && (d = lowgetis(R, pc)) >= 0) return d;
-      return op == OP_SELF ? lowself(R, pc) : memop(R, pc);
+      return op == OP_SELF ? lowself(R, pc) :
+             op == OP_LEN ? lowlen(R, pc) : memop(R, pc);
   }
 }
 

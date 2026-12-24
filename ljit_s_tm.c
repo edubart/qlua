@@ -656,6 +656,19 @@ JIT_STENCIL(newt_5_##k) {  \
   if (jit_unlikely(t == NULL)) JIT_GOTO(X0);  \
   I(5) = (lua_Integer)(uintptr_t)t; JIT_NEXT(); }
 EACHF(NEWT) NEWT(7)
+/* len_5_<k>: the length of the table in I5, as OP_LEN gets it, to I5 (X0: it may
+   have a '__len'); it preserves what newt does */
+#define LENR(k)  \
+JIT_STENCIL(len_5_##k) {  \
+  Table *h = PH(5); size_t n;  \
+  if (jit_unlikely(!T_NOLEN(h))) JIT_GOTO(X0);  \
+  T_LENGTH(h, n, { T_COLDREGS(); T2_MOVED(I(5)) h = PH(5);  \
+                   T2_KEEP(I(5) = l_castU2S(luaH_getn(L, h)))  \
+                   FDEADS(k) FDEAD(k,7)  \
+                   JIT_NEXT(); })  \
+ done:  \
+  I(5) = (lua_Integer)n; JIT_NEXT(); }
+EACHF(LENR) LENR(7)
 /* sub_5_<k>: slot RA = string.sub of the string in slot A, from I5 to the integer
    in slot RB or, if PC0 is -1, to the end; it preserves what newt does */
 #define SUBSTR(k)  \
