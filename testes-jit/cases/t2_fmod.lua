@@ -11,7 +11,7 @@ local vals = {
   1 - 0x1p-53, 1 + 0x1p-52, 2 * math.pi, 360.0, huge, -huge, huge - huge
 }
 
-local function show (x) return x ~= x and "nan" or ("%a"):format(x) end
+local function show (x) return x ~= x and "nan" or ("%.17g"):format(x) end
 
 local function ops (a, b, n)
   local m, q, s, t = 0.0, 0.0, 0.0, 0.0
