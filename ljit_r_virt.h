@@ -149,9 +149,11 @@ static void latekey (TR *R, int pc) {
   Instruction i = R->code[pc];
   const TString *key;
   VObj *o;
-  int ty, c = GETARG_C(i);
+  int ty, c;
   if (GET_OPCODE(i) != OP_SETFIELD || R->inl[pc] || R->cold[pc] ||
-      R->nv == 0 || (GETARG_k(i) && ttisnil(&KT(R, pc)[c]))) return;
+      R->nv == 0) return;
+  c = GETARG_C(i);
+  if (GETARG_k(i) && ttisnil(&KT(R, pc)[c])) return;
   key = tsvalue(&KT(R, pc)[GETARG_B(i)]);
   if (strncmp(getshrstr(key), "__", 2) != 0 &&
       (o = vguess(R, specval(R, pc, GETARG_A(i), 0, &ty))) != NULL)
