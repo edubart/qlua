@@ -271,10 +271,6 @@ TString *luaJ_newlstr (lua_State *L, const char *s, size_t l) {
   return makestr(L, s, l, h);
 }
 
-TString *luaJ_newlstr (lua_State *L, const char *s, size_t l) {
-  return newlstr(L, s, l);
-}
-
 /*
 ** The string, or NULL when 'luaC_checkGC' would act after
 ** it: before creating a long string (the real call will create it),
