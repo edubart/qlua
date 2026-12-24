@@ -877,6 +877,10 @@ static int tmst (TR *R, int pc) {
   if (op == OP_SETLIST && GETARG_vB(R->code[pc]) == 0) return -1;
   return stidx("tm_%s", luaJ_stencilname(PI(R, pc)->st));
 }
+/* does it have one for the library function called at 'pc'? */
+static int tmintr (TR *R, int pc) {
+  return luaJ_intr_cfn(PI(R, pc)->st) != NULL && tmst(R, pc) >= 0;
+}
 
 LUAJ_HELPER lua_Number luaJ_h_nummod (lua_Number a, lua_Number b);
 /* a C function of floats and nothing else, which gives a float */
@@ -1120,7 +1124,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
       return (!R->ctxof[pc] || bakedsite(R, pc)) ? P_GETGLOB : P_TM;
     case OP_CALL: {
       int m = builtin(R, pc, 0), no;
-      no = (R->open[pc] && !luaJ_mutated("t2.open.cold")) ? P_COLD : P_TM;
+      no = (R->open[pc] && !tmintr(R, pc) && !luaJ_mutated("t2.open.cold")) ? P_COLD : P_TM;
       if (m == MO_ASSERT && !R->open[pc]) return P_ASSERT;
       if (m == MO_NONE || m == MO_ASSERT) return no;
       if (m == MO_BYTE)
@@ -1166,8 +1170,8 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
 ** becomes a call for one, and what follows gets the number of its arguments.
 ** A tail call is such a call too: a C function takes no frame.  L->top is
 ** set all the same, for tier 1's code of what follows.  When the types are not
-** those of a builtin after all, the region leaves (P_COLD), and the next
-** version has the open call.
+** those of a builtin after all, tier 1's stencil for it does the call; if there
+** is none the region leaves (P_COLD), and the next version has the open call.
 */
 static void closeopen (TR *R, int pc) {
   Instruction old = R->code[pc], *i = &R->code[pc], *q = i + 1;
@@ -1179,7 +1183,8 @@ static void closeopen (TR *R, int pc) {
   SET_OPCODE(*i, OP_CALL); SETARG_C(*i, 2);
   m = builtin(R, pc, 0);  /* (it may go by the name alone) */
   if (m == MO_NONE || m == MO_ASSERT ||
-      ((ty = kind(R, pc, guessn)) != P_MATH && ty != P_MIXMM) ||
+      ((ty = kind(R, pc, guessn)) != P_MATH && ty != P_MIXMM &&
+       !tmintr(R, pc)) ||
       ((v = specval(R, pc, GETARG_A(old), 0, &ty)) != NULL &&
        !(ttislcf(v) && fvalue(v) == R->fns[m]))) { *i = old; return; }
   R->open[pc] = 1;
@@ -2659,6 +2664,9 @@ static int memop (TR *R, int pc) {
   if (op == OP_LEN) R->cur[a] = TY_INT;
   if (ints)
     R->cur[a] = R->cur[a + 1] = R->cur[a + 2] = TY_INT;
+  if (op == OP_CALL && R->open[pc] && R->mode == M_EMIT &&
+      !luaJ_mutated("t2.open.top") &&
+      slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
   if (op == OP_SELF && !foundmethod(R, pc)) return 0;
   if (op == OP_GETTABUP && !foundglob(R, pc)) return 0;
   return t1edges(R, pc, it, w, 0);
