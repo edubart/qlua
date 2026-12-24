@@ -1017,10 +1017,14 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
           !(S->f[j].fn & CKITEM)) S->f[j].fn = 0;
     ck(knownfn(S, B[b], ckmethod(K, t)), "method not checked", b);
     ck(ra == a, "method", ra);
-    if (s) {  /* the function does not run: its slots keep what they have */
+    if (s) {  /* the function does not run: its slots keep what they have, and
+                 so does what is known by them */
+      s = R->ctx[s].off - 1;
       S->skip = 1; S->L[1][a] = vnew(K->pc, a);
-      memcpy(&S->L[1][R->ctx[s].off - 1], &S->L[0][R->ctx[s].off - 1],
-             3 * sizeof(Val));
+      memcpy(&S->L[1][s], &S->L[0][s], 3 * sizeof(Val));
+      for (j = NARR; j < R->narr; j++)
+        if (R->arrof[j] >= s && R->arrof[j] < s + 3)
+          S->L[1][ARRS(R) + j] = S->L[0][ARRS(R) + j];
     }
     S->mem[a] = S->L[1][a];
     know(K, S, S->mem[a], 0, FNLAYOUT + (uintptr_t)layoutof(R, 0,
