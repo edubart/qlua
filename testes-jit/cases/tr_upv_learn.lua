@@ -1,6 +1,6 @@
 -- tier 2: what the upvalue of an inlined callee gives is learned when it changes, as
 -- of other loads: a version for each type, not an exit each time (t2.upv.learn)
--- decide: compiled 9
+-- decide: compiled 10
 local function show(...) print(...) end
 local function counter () local v = 1; return function () return v end, function (x) v = x end end
 local get, set = counter()

@@ -660,6 +660,10 @@ T2_STENCIL(tr_ccalls) {
 T2_STENCIL(tr_chkfn) {
   if (jit_unlikely(!T2_ISCL(JIT_vRA)) && !JIT_MUTATED("t2.call.fn")) T2_GOTO(X0);
   T2_NEXT(); }
+T2_STENCIL(tr_chkup) {  /* the upvalue B of this closure is the slot RB */
+  if (jit_unlikely(clLvalue(JIT_vRA)->upvals[JIT_U32(B)]->v.p != JIT_vRB) &&
+      !JIT_MUTATED("t2.call.up")) T2_GOTO(X0);
+  T2_NEXT(); }
 T2_STENCIL(tr_isfn) {  /* (one of several: to its code) */
   if (T2_ISCL(JIT_vRA) || JIT_MUTATED("t2.call.isfn")) T2_GOTO(TARGET);
   T2_NEXT(); }
