@@ -36,7 +36,7 @@ local ops = {
   tconcat = function(i) local t = {"a", "b" .. i}; failnext(); return {table.concat(t, ",")}, 1 end,
   upper = function(i) failnext(); return {("abc" .. i):upper()}, 1 end,
   coro = function(i) local x = {i}; failnext(); local c = coroutine.wrap(function() local y = x; coroutine.yield(y); return x end); c(); failnext(); return c(), 1 end,
-  setup = function(i) local v = {}; local f = function(x) v = x; return v end; failnext(); f({i}); return f({i}), 1 end,
+  setup = function(i) local v = {}; local f = function(x) v = x; return v end; failnext(); up[2] = f({i}); return f({i}), 1 end,
 }
 local names = {}; for k in pairs(ops) do names[#names + 1] = k end; table.sort(names)
 
