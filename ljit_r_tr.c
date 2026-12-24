@@ -917,7 +917,7 @@ static uint32_t bakedsite (TR *R, int pc) {
   Ctx *c = CT(R, pc);
   const uint32_t *nc = (const uint32_t *)(uintptr_t)
     luaJ_t1hole(R->L, c->p, pc - c->start, JIT_HOLE_NCACHE);
-  uint32_t old = nc[GET_OPCODE(R->code[pc]) == OP_SETFIELD ? 1 : 3];
+  uint32_t old = nc[SETSFIELD(R->code[pc]) ? 1 : 3];
   int k, ok = (old == 0 || old == nc[0]) ||
               (GET_OPCODE(R->code[pc]) == OP_GETFIELD && pc > c->start &&
                GET_OPCODE(R->code[pc - 1]) == OP_GETTABUP &&
@@ -964,6 +964,8 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     case OP_GETI: return P_GET;
     case OP_SETI: return P_SET;
     case OP_GETFIELD: return P_GETFIELD;
+    case OP_SETTABUP: if (R->ctxof[pc]) return P_TM;
+      /* FALLTHROUGH */
     case OP_SETFIELD: return !GETARG_k(i) ? P_SETFIELD : P_TM;
     case OP_GETUPVAL: return P_GETUPV;
     case OP_SETUPVAL: return R->ctxof[pc] ? P_TM : P_SETUPV;
@@ -1132,12 +1134,24 @@ static int numuses (TR *R, int pc, int *u) {
   }
 }
 
+/* the table of an access by a string key: a slot or, for a GETTABUP or
+   SETTABUP, an upvalue (of the running closure) */
+static int fieldtab (TR *R, Instruction i) {
+  OpCode op = GET_OPCODE(i);
+  return (op == OP_GETTABUP || op == OP_SETTABUP ? R->nr : 0) +
+         (SETSFIELD(i) ? GETARG_A(i) : GETARG_B(i));
+}
+
 /* the slot used as a table, or -1 */
 static int tabuse (TR *R, int pc) {
   Instruction i = R->code[pc];
   switch (R->plan[pc]) {
-    case P_GET: case P_GETFIELD: return GETARG_B(i);
-    case P_SET: case P_SETFIELD: return GETARG_A(i);
+    case P_GETGLOB:  /* (a function: see 'foundglob') */
+      return (R->ctxof[pc] || R->open[pc] || (AOUT(R, pc)[GETARG_A(i)] & W_FUN))
+             ? -1 : fieldtab(R, i);
+    case P_GETFIELD: case P_SETFIELD: return fieldtab(R, i);
+    case P_GET: return GETARG_B(i);
+    case P_SET: return GETARG_A(i);
     case P_IPAIRS: return GETARG_A(i) + 1;
     default: return -1;
   }
@@ -2688,7 +2702,7 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
   Ref w = (el < 0) ? newslow(R, pc, 1) : ref(K_NEXT, 0);
   int d, how = 0, hash = findfb(R, pc, a, 5) != NULL;
   if (pre == 'b' &&
-      !layoutchk(R, pc, GETARG_B(R->code[pc]), key[1] - '0', bakedsite(R, pc),
+      !layoutchk(R, pc, fieldtab(R, R->code[pc]), key[1] - '0', bakedsite(R, pc),
                  &KT(R, pc)[GETARG_C(R->code[pc])], ty, w,
                  ty == TY_FLT ? &how : NULL)) return 0;
   if (c != NULL && el < 0 && (!hash || luaJ_mutated("t2.hash.get")))
@@ -2939,7 +2953,7 @@ static int lowgetfield (TR *R, int pc) {
   uint32_t nc = bakedsite(R, pc);
   char ks[24];
   if (nc == 0) return memop(R, pc);
-  if (!tabopnd(R, GETARG_B(i), a, &t)) return 0;
+  if (!tabopnd(R, fieldtab(R, i), a, &t)) return 0;
   if (t < 0) return memop(R, pc);
   ty = desttype(R, pc, a);
   snprintf(ks, sizeof(ks), "_%d", t);
@@ -2956,12 +2970,12 @@ static int lowgetfield (TR *R, int pc) {
 
 static int lowsetfield (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int c = GETARG_C(i), t, st;
+  int c = GETARG_C(i), h = fieldtab(R, i), t, st;
   Ref w;
   uint32_t nc = bakedsite(R, pc);
   Opnd v;
   if (nc == 0) return memop(R, pc);
-  if (!tabopnd(R, GETARG_A(i), -1, &t)) return 0;
+  if (!tabopnd(R, h, -1, &t)) return 0;
   if (t < 0) return memop(R, pc);
   v.reg = -1; v.ty = 0;
   if (inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB) {
@@ -2971,7 +2985,7 @@ static int lowsetfield (TR *R, int pc) {
   else if (TYPE(R->cur[srcof(R, c)]) == TY_FLT) v.ty = TY_FLT;
   w = leavenode(R, pc);
   if (v.ty != 0) {
-    if (!layoutchk(R, pc, GETARG_A(i), t, nc, &KT(R, pc)[GETARG_B(i)], v.ty, w,
+    if (!layoutchk(R, pc, h, t, nc, &KT(R, pc)[GETARG_B(i)], v.ty, w,
                    NULL))
       return 0;
   }
@@ -3085,7 +3099,8 @@ static int lowgetglob (TR *R, int pc) {
     R->selff = FACT(layoutof(R, 0, (const void *)(uintptr_t)fvalue(v), 0));
     return fall(R, next);
   }
-  if (!in && !two) return memop(R, pc);
+  if (!in && !two)
+    return (AOUT(R, pc)[a] & W_FUN) ? memop(R, pc) : lowgetfield(R, pc);
   if (R->mode == M_MARK && two) R->gain += R->w;
   /* of an inlined callee: where its cache says, or tier 1 goes on */
   if (!killcopies(R, a) || (in && (f = memof(R, f)) < 0)) return 0;
@@ -3728,7 +3743,7 @@ static int emitexit (TR *R, Exit *x) {
     g->at = (cx == 0) ? x->tpc : -1;
     if (x->hoist < 3 && x->kind != EX_LOAD) ;
     else if (in) g->nc = R->ctx[in].mmnode;
-    else if (op == OP_GETTABUP || op == OP_GETFIELD || op == OP_SETFIELD)
+    else if (op == OP_GETTABUP || op == OP_GETFIELD || SETSFIELD(R->code[x->gpc]))
       g->nc = bakedsite(R, x->gpc);
     if (g->nc && ISFUSED(R, x->gpc) && !luaJ_mutated("t2.lib.node2"))
       g->nc2 = bakedsite(R, x->gpc + 1);
@@ -4475,6 +4490,8 @@ static int loadtype (CallInfo *ci, const TRGuard *g) {
     case OP_GETUPVAL:  /* (of the region's closure: not when inlined) */
       return tagtype(clLvalue(s2v(base - 1))->upvals[GETARG_B(i)]->v.p);
     case OP_GETI: setivalue(&k, GETARG_C(i)); break;
+    case OP_GETTABUP: b = clLvalue(s2v(base - 1))->upvals[GETARG_B(i)]->v.p;
+      /* FALLTHROUGH */
     case OP_GETFIELD: k = g->p->k[GETARG_C(i)]; break;
     case OP_TFORCALL:
       b = s2v(base + GETARG_A(i) + 1);
