@@ -692,8 +692,7 @@ static int ckbuiltin (Ck *K, CkSt *S) {
   else if ((m != MO_FLOOR && m != MO_CEIL) || ty != TY_INT)
     x = vop(m, x, n > 1 ? B[1] : 0);
   A[0] = x;
-  if (a + 1 + n < R->nr)  /* (what it pushed, if the type is known by now) */
-    A[1 + n] = x != B[0] ? x : B[n];
+  if (S->mix && a + 1 + n < R->nr) A[1 + n] = S->mem[a + 1 + n];
   return m;
 }
 
@@ -1204,7 +1203,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
        arithval('/', x | 1, y | 1) == S->L[1][a + 1], "divides other values", 0);
     x = know(K, S, vop(MO_FLOOR, S->L[1][a + 1], 0), l, 0);
     REG(l, nm[4] == 'o' ? q : p) = x;
-    for (s = a; s < a + 3 && s < R->nr; s++) S->L[1][s] = x;
+    for (s = a; s < a + 3 && s < R->nr; s++) S->L[1][s] = s > a ? S->mem[s] : x;
     S->two = 2;
   }
   else if (IS("t2_iop_add_") && nm[14] == '_') {  /* plus an int32 */
@@ -1462,7 +1461,6 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     x = ckopnd(K, S, t, TY_INT, p);
     ck(x == B[a + 2] && x == B[a + 3], "position", a);
     S->mem[a] = vop(MO_SUB, B[a + 1], x);
-    if (a + 4 < R->nr) S->mem[a + 4] = S->mem[a];
   }
   else if (IS("tr_setfn") && op == OP_SELF) {  /* of a string */
     ck(ra == a && knownfn(S, B[b], FNSTR) && knownfn(S, V_ROOM,
