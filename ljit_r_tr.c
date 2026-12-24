@@ -4603,12 +4603,15 @@ static int room (TR *R, int mut) {
   return 1;
 }
 
+static int leave (TR *R, int pc);
+
 /* a Lua call that continues in the callee's code: R[A] still is a closure
    of the same function.  This does not change before the next bridge or a
    store to the slot */
 static int lowinline (TR *R, int pc) {
   int x = R->inl[pc], a = GETARG_A(R->code[pc]), it, s = srcof(R, a), i;
   Ctx *c;
+  if (ISVT(R->cur[a])) return leave(R, pc);  /* (a new table is no function) */
   if (R->mode == M_MARK) R->gain += 6 * R->w;
   if (!R->cur[ROOM(R)] && !room(R, luaJ_mutated("t2.call.valid"))) return 0;
   for (i = x; i != 0 && !hasfact(R, s, layoutof(R, 0, R->ctx[i].p, 0)); )

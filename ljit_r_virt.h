@@ -147,7 +147,7 @@ static void locals (TR *R, uint64_t *b, int c, int pc) {
     const Ctx *x = &R->ctx[c];
     const Proto *p = x->p;
     int i, n = 0;
-    if (c != 0 && !luaJ_mutated("t2.live.func")) {
+    if (c != 0 && !x->dup && !luaJ_mutated("t2.live.func")) {
       SETBIT(b, x->off - 1);  /* its function, and with '...' the one below */
       SETBIT(b, FUN0(x));  /* (for a return hook) */
     }
