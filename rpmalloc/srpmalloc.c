@@ -39,6 +39,7 @@
 //  a large heap then misses the TLB less, and a page of 2 MiB more or less no longer counts
 #define HUGE_PAGES_FROM           ((size_t)16 << 20)
 #endif
+#define HUGE_PAGE_SIZE            ((size_t)2 << 20)
 #ifndef KEEP_SIZE
 //! Bytes of freed memory kept for the next blocks at first; grows by what was given back to the system and is
 //  needed again (_memory_keep_limit).  So a program that drops and makes large structures again and again does
@@ -494,7 +495,20 @@ _rpmalloc_mmap_os(size_t size, size_t* offset) {
     int fd = (int)VM_MAKE_TAG(240U);
     void* ptr = mmap(0, size + padding, PROT_READ | PROT_WRITE, flags, fd, 0);
 #  else
-    void* ptr = mmap(0, size + padding, PROT_READ | PROT_WRITE, flags, -1, 0);
+    void* ptr = MAP_FAILED;
+#    ifdef MADV_HUGEPAGE
+    //Recent kernels align mappings of a multiple of 2 MiB for huge pages, if they are not padded
+    if (padding && !(size % HUGE_PAGE_SIZE) && (_memory_mapped + size >= HUGE_PAGES_FROM)) {
+        ptr = mmap(0, size, PROT_READ | PROT_WRITE, flags, -1, 0);
+        if ((ptr != MAP_FAILED) && ((uintptr_t)ptr & ~_memory_span_mask)) {
+            munmap(ptr, size);
+            ptr = MAP_FAILED;
+        } else if (ptr != MAP_FAILED)
+            padding = 0;
+    }
+    if (ptr == MAP_FAILED)
+#    endif
+    ptr = mmap(0, size + padding, PROT_READ | PROT_WRITE, flags, -1, 0);
 #  endif
     if ((ptr == MAP_FAILED) || !ptr) {
         if (_memory_config.map_fail_callback) {
