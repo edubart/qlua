@@ -2,6 +2,9 @@
 -- COPY of ljit_r_tr.c), and inner loops have separate nodes for their first
 -- iteration.  Prints values after the copies' sources changed, in loops
 -- that leave in the middle, across calls and through dead slots.
+-- dead temporaries only show in a run without debug information, where a region
+-- stores them (no slot has a name there)
+local STRIPPED = debug.getinfo(1, "l").currentline < 0
 local out = {}
 local function P(...)
   local t = table.pack(...)
@@ -92,7 +95,7 @@ local function dead(n, bad)    -- dead slots seen by a metamethod
     for i = 1, 40 do
       local nm, v = debug.getlocal(2, i)
       if not nm then break end
-      t[#t + 1] = type(v) == "number" and v or type(v)
+      if (nm ~= "(temporary)" or STRIPPED) then t[#t + 1] = type(v) == "number" and v or type(v) end
     end
     seen = table.concat(t, ","); return 1
   end})

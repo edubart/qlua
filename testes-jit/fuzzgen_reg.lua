@@ -43,6 +43,7 @@ w([[
 local MX, MN = math.maxinteger, math.mininteger
 local I53 <const>, F53 <const> = 9007199254740992, 9007199254740992.0
 local OUT = {}
+local STRIPPED = debug.getinfo(1, "l").currentline < 0  -- (without names all are "(temporary)", and right)
 local function canon(x)
   local tx = math.type(x)
   if tx == "integer" then return tostring(x) end
@@ -79,7 +80,7 @@ local function DUMP(tag)   -- every slot of the two frames below the caller
     for i = 1, 250 do
       local n, v = debug.getlocal(lv, i)
       if n == nil then break end
-      if TEMPS and not (IPAIRS and n == "(temporary)") or n:sub(1, 1) ~= "(" then
+      if TEMPS and (n ~= "(temporary)" or STRIPPED and not IPAIRS) or n:sub(1, 1) ~= "(" then
         s[#s + 1] = n .. "=" .. (math.type(v) and canon(v) or v and "obj" or tostring(v))
       end
     end
