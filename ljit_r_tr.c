@@ -2249,6 +2249,8 @@ static void merge (TR *R, int m, const State *s) {
   State *d = IN(R, m);
   unsigned char *F = FORCED(R, m), *A = R->tmpw;
   int k, changed = 0, virt = hasvirt(R, s) || hasvirt(R, d);
+  Facts first = N->dirty == 0 ? ~(Facts)0 : 0, diff = 0;
+  Facts lax = !first && luaJ_mutated("t2.fact.meet") ? ~(Facts)0 : 0;
   if (virt) memcpy(R->vsave, d, (size_t)R->ns * sizeof(State));
   memcpy(A, AIN(R, N->pc), (size_t)R->ns);
   for (k = 0; k < R->nr; k++)  /* a use of a copy is one of its source */
@@ -2273,12 +2275,14 @@ static void merge (TR *R, int m, const State *s) {
     if ((n & ST_COPY) && SRC(n) >= R->nr && d[SRC(n)] == 0) n = 0;
     if (n != o) { d[k] = (State)n; changed = 1; }
   }
-  for (k = 0; k < R->ns; k++) {
-    Facts f = N->dirty == 0 ? R->facts[k] : N->facts[k] &
-              (luaJ_mutated("t2.fact.meet") ? ~(Facts)0 : R->facts[k]);
-    if (ISKEPT(R, k) && d[k] == 0) f = 0;
-    if (f != N->facts[k]) { N->facts[k] = f; changed = 1; }
+  for (k = 0; k < R->ns; k++) {  /* (a loop without jumps: vectors) */
+    Facts f = (N->facts[k] | first) & (R->facts[k] | lax);
+    diff |= f ^ N->facts[k];
+    N->facts[k] = f;
   }
+  if (diff != 0) changed = 1;
+  for (k = KEPT(R); k < R->nr; k++)
+    if (d[k] == 0 && N->facts[k]) { N->facts[k] = 0; changed = 1; }
   if (virt) {
     State *old = R->vsave;
     vmerge(R, m, s, old);
@@ -2803,6 +2807,7 @@ static unsigned given (TR *R, int m, Facts *facts, int entry) {
 static int edgenode (TR *R, int tpc) {
   TNode *N = &R->nodes[R->n];
   int m, s;
+  Facts lost;
   factsafter(R);
   vdrop(R, tpc);
   R->need = 0;
@@ -2818,7 +2823,9 @@ static int edgenode (TR *R, int tpc) {
     }
     N->nsucc++;
     if (!turns(R, tpc)) R->need = given(R, m, R->facts, 0);
-    for (s = 0; s < R->ns; s++)
+    for (lost = 0, s = 0; s < R->ns; s++)
+      lost |= R->nodes[m].facts[s] & ~R->facts[s];
+    for (s = lost ? 0 : R->ns; s < R->ns; s++)
       if (R->nodes[m].facts[s] & ~R->facts[s] &&
           !luaJ_mutated("t2.fact.meet")) {  /* (not checked: the table
                                     found no register; as in 'fixup') */
@@ -2838,6 +2845,7 @@ static int edgenode (TR *R, int tpc) {
     if (!R->nodes[m].reach) R->nodes[m].reach = 1;
     for (s = 0; s < R->ns; s++) {
       int c = R->cur[s];
+      if (c == 0) continue;
       if (edgereg(R, c, d[s]) && c != d[s]) c = d[s];
       if (!(c & ST_REG)) continue;
       OUT(R, R->n)[s] = (State)c;  /* (union over the edges) */

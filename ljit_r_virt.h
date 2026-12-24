@@ -568,13 +568,16 @@ static inline void vdrop (TR *R, int pc) {
           (R->stripped || s >= R->nf || BIT(lv, s)) &&
           !luaJ_mutated("t2.live.copy"))
         SETBIT(used, SRC(R->cur[s]));
-    for (k = 0; k < 4; k++) {
-      uint64_t m = luaJ_mutated("t2.virt.live") ? ~(uint64_t)0 : ~used[k];
-      for (s = k * 64; m != 0 && s < R->nf; s++, m >>= 1)
-        if (m & 1) {
-          if (ISVT(R->cur[s]) || !R->stripped) R->cur[s] = 0;
-          R->facts[s] = 0;
-        }
+    for (k = 0; k < R->nf; k += 64) {
+      uint64_t u = luaJ_mutated("t2.virt.live") ? 0 : used[k >> 6];
+      State *restrict c = R->cur + k, keep = R->stripped ? (State)~0 : 0;
+      Facts *restrict f = R->facts + k;
+      int n = R->nf - k < 64 ? R->nf - k : 64;
+      for (s = 0; s < n; s++) {  /* (without jumps: vectors) */
+        uint64_t m = -(u >> s & 1);
+        c[s] &= (State)(m | (ISVT(c[s]) ? 0 : keep));
+        f[s] &= m;
+      }
     }
   }
   if (hasvirt(R, R->cur)) vfree(R, R->cur, R->facts);
