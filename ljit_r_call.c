@@ -326,7 +326,8 @@ int luaJ_select_call (JitCtx *J, int pc) {
       return (J->p->flag & PF_VATAB) ? JIT_ST_NONE : JIT_ST_VARARGPREP__hid;
     case OP_VARARG: return GETARG_k(i) ? JIT_ST_NONE : JIT_ST_VARARG__hid;
     case OP_TAILCALL:
-      if (GETARG_B(i) == 0) return JIT_ST_TAILCALL__b0;
+      if (GETARG_B(i) == 0) return GETARG_C(i) || GETARG_k(i) ? JIT_ST_TAILCALL__b0
+                                                            : JIT_ST_TAILCALL__v;
       switch (GETARG_C(i) || GETARG_k(i) ? 0 : GETARG_B(i)) {
         case 1: return JIT_ST_TAILCALL__1;
         case 2: return JIT_ST_TAILCALL__2;

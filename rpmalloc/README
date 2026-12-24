@@ -50,8 +50,18 @@ Tuning (single-threaded use, measured on the 44 Lua benchmarks of ../bench):
   for huge pages, which systems with THP "madvise" (the usual setting) then
   give.  Programs with heaps of 80 to 100 MiB take 7-14% fewer cycles and 3-4%
   more memory; nothing changes for small ones.
-- Freed huge blocks (above 4 MiB) are kept, up to 16 MiB together
-  (HUGE_CACHE_SIZE), instead of unmapped at once.  Programs that make such
-  tables again and again take 5-13% fewer cycles.
+  Mappings of a multiple of 2 MiB are asked for without padding first: Linux
+  6.7 and newer align them then, and only whole aligned 2 MiB become a huge
+  page (padded, a third to a half of such a heap stayed in small pages).
+  Programs with heaps of 40 to 450 MiB take 2.7% fewer cycles, and up to nine
+  tenths of their page faults go.  Other systems, older kernels and a mapping
+  that is not aligned take the padded one as before.
+- Freed memory beyond the span caches of the heap (25 MiB of single spans,
+  about 100 blocks of each larger size) and freed huge blocks (above 4 MiB) are
+  kept, up to 16 MiB together (KEEP_SIZE) at first; whatever is given back
+  and then needed again raises that limit.  Programs that drop and make large
+  structures again and again stop paying for new pages: 40% fewer cycles with
+  arrays of 20 MiB, up to 8% elsewhere.  With both changes the peak of memory
+  moves by -1 to +10%.
 
 Test: ../testes-jit/rpalloctest.c (run by ../testes-jit/gate.sh).

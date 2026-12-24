@@ -1,5 +1,8 @@
 -- string.sub(s, i, i) in regions ('lowchar', tr_schar): the interned string of
 -- one character.  Mutation points t2.char.*
+-- dead temporaries only show in a run without debug information, where a region
+-- stores them (no slot has a name there)
+local STRIPPED = debug.getinfo(1, "l").currentline < 0
 local sub, char = string.sub, string.char
 local all = {}
 for i = 0, 255 do all[#all + 1] = char(i) end
@@ -111,7 +114,7 @@ do
     for i = 1, 14 do
       local n, v = debug.getlocal(2, i)
       if not n then break end
-      r[#r + 1] = type(v) == "string" and v or type(v)
+      if (n ~= "(temporary)" or STRIPPED) then r[#r + 1] = type(v) == "string" and v or type(v) end
     end
     return table.concat(r, " ")
   end})

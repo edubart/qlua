@@ -328,7 +328,9 @@ local function DUMP(tag)
     for i = 1, 250 do
       local n, v = debug.getlocal(lv, i)
       if n == nil then break end
-      s[#s + 1] = n .. "=" .. DV(v)
+      if n ~= "(temporary)" or debug.getinfo(1, "l").currentline < 0 then  -- (stripped)
+        s[#s + 1] = n .. "=" .. DV(v)
+      end
     end
     OUT[#OUT + 1] = table.concat(s, " ")
   end

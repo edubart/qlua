@@ -3,7 +3,7 @@
 -- wanted than there are; types change in the middle; the code leaves inside of the
 -- callee, and the frames are those of stock Lua: after a tail call the caller's is
 -- gone.
--- decide: compiled 48, rejected 21; entries 3298; deopts 34;
+-- decide: compiled 48, rejected 21; entries 3213; deopts 34;
 
 local function two (x) return x + 1, x * 0.5 end
 local function swap (x, y) return y, x end
@@ -52,7 +52,7 @@ print(gcd(1071, 462), gcd(2.0 ^ 40, 48))
 -- tail calls
 local function inc (x) return x + 1 end
 local function twice (f, x) return f(f(x)) end
-local function dec (x, ...) return x - 1 end   -- (vararg)
+local function dec (x, ...t) return x - 1 + t.n end   -- (not inlined)
 local function pass (x, y) return swap(y, x) end
 local function deep (x) return pass(x, x * 2) end
 local function pick (x)

@@ -39,10 +39,13 @@
 //  a large heap then misses the TLB less, and a page of 2 MiB more or less no longer counts
 #define HUGE_PAGES_FROM           ((size_t)16 << 20)
 #endif
-#ifndef HUGE_CACHE_SIZE
-//! Bytes of freed huge blocks (above LARGE_SIZE_LIMIT) kept for the next ones: a program that makes such
-//  tables again and again does not get each page of them anew from the system, which has to clear it
-#define HUGE_CACHE_SIZE           ((size_t)16 << 20)
+#define HUGE_PAGE_SIZE            ((size_t)2 << 20)
+#ifndef KEEP_SIZE
+//! Bytes of freed memory kept for the next blocks at first; grows by what was given back to the system and is
+//  needed again (_memory_keep_limit).  So a program that drops and makes large structures again and again does
+//  not get each page of them anew from the system, which has to clear it, and others keep little.  Counts huge
+//  blocks (above LARGE_SIZE_LIMIT) and the spans that the arrays of the heap have no room for
+#define KEEP_SIZE                 ((size_t)16 << 20)
 #endif
 #ifndef GLOBAL_CACHE_MULTIPLIER
 //! Multiplier for global cache
@@ -296,6 +299,8 @@ struct heap_t {
     int          finalize;
     //! Master heap owning the memory pages
     heap_t*      master_heap;
+    //! Fully freed spans that the arrays have no room for (single linked lists), by span count less one
+    span_t*      span_kept[LARGE_CLASS_COUNT];
     //! Arrays of fully freed spans, large spans with > 1 span count
     span_large_cache_t span_large_cache[LARGE_CLASS_COUNT - 1];
 };
@@ -355,6 +360,12 @@ static size_t _memory_heap_reserve_count;
 static span_t* _memory_huge_cache[HUGE_CACHE_COUNT];
 //! Bytes mapped now
 static size_t _memory_mapped;
+//! Bytes in the lists 'span_kept'
+static size_t _memory_spans_kept;
+//! Most bytes to keep, see KEEP_SIZE
+static size_t _memory_keep_limit = KEEP_SIZE;
+//! Bytes given back because of that limit, less those that were needed again
+static size_t _memory_given_back;
 //! Global size classes
 static size_class_t _memory_size_class[SIZE_CLASS_COUNT];
 //! Run-time size limit of medium blocks
@@ -410,6 +421,11 @@ _rpmalloc_mmap(size_t size, size_t* offset) {
     //Out of memory: give the cached and reserved spans back to the system and retry once
     if (UNEXPECTED(!address) && _memory_thread_heap && _rpmalloc_heap_release_unused(_memory_thread_heap))
         address = _memory_config.memory_map(size, offset);
+    if (address) {
+        size_t again = (size < _memory_given_back) ? size : _memory_given_back;
+        _memory_given_back -= again;
+        _memory_keep_limit += again;
+    }
     return address;
 }
 
@@ -428,11 +444,11 @@ _rpmalloc_unmap(void* address, size_t size, size_t offset, size_t release) {
     _memory_config.memory_unmap(address, size, offset, release);
 }
 
-//! Keep the freed huge block 'span', if any, and unmap the blocks (the older ones first) that are more than
-//  'limit' bytes together; returns whether any was unmapped
+//! Keep the freed huge block 'span', if any, and unmap huge blocks (the older ones first) until at most
+//  'limit' bytes are kept, kept spans counted; returns whether any was unmapped
 static int
 _rpmalloc_huge_cache_insert(span_t* span, size_t limit) {
-    size_t size = 0;
+    size_t size = _memory_spans_kept;
     int released = 0;
     for (int i = 0; i < HUGE_CACHE_COUNT; ++i) {
         span_t* kept = _memory_huge_cache[i];
@@ -447,6 +463,7 @@ _rpmalloc_huge_cache_insert(span_t* span, size_t limit) {
         size += kept_size;
         if ((size > limit) || (i == HUGE_CACHE_COUNT - 1)) {
             _memory_huge_cache[i] = 0;
+            _memory_given_back += kept_size;
             _rpmalloc_unmap(kept, kept_size, kept->align_offset, kept_size);
             released = 1;
         }
@@ -478,7 +495,20 @@ _rpmalloc_mmap_os(size_t size, size_t* offset) {
     int fd = (int)VM_MAKE_TAG(240U);
     void* ptr = mmap(0, size + padding, PROT_READ | PROT_WRITE, flags, fd, 0);
 #  else
-    void* ptr = mmap(0, size + padding, PROT_READ | PROT_WRITE, flags, -1, 0);
+    void* ptr = MAP_FAILED;
+#    ifdef MADV_HUGEPAGE
+    //Recent kernels align mappings of a multiple of 2 MiB for huge pages, if they are not padded
+    if (padding && !(size % HUGE_PAGE_SIZE) && (_memory_mapped + size >= HUGE_PAGES_FROM)) {
+        ptr = mmap(0, size, PROT_READ | PROT_WRITE, flags, -1, 0);
+        if ((ptr != MAP_FAILED) && ((uintptr_t)ptr & ~_memory_span_mask)) {
+            munmap(ptr, size);
+            ptr = MAP_FAILED;
+        } else if (ptr != MAP_FAILED)
+            padding = 0;
+    }
+    if (ptr == MAP_FAILED)
+#    endif
+    ptr = mmap(0, size + padding, PROT_READ | PROT_WRITE, flags, -1, 0);
 #  endif
     if ((ptr == MAP_FAILED) || !ptr) {
         if (_memory_config.map_fail_callback) {
@@ -628,6 +658,9 @@ _rpmalloc_span_double_link_list_remove(span_t** head, span_t* span) {
 
 static void
 _rpmalloc_heap_cache_insert(heap_t* heap, span_t* span);
+
+static int
+_rpmalloc_heap_cache_unmap(heap_t* heap);
 
 static void
 _rpmalloc_heap_finalize(heap_t* heap);
@@ -1009,16 +1042,7 @@ _rpmalloc_heap_global_finalize(heap_t* heap) {
 
     _rpmalloc_heap_finalize(heap);
 
-    for (size_t iclass = 0; iclass < LARGE_CLASS_COUNT; ++iclass) {
-        span_cache_t* span_cache;
-        if (!iclass)
-            span_cache = &heap->span_cache;
-        else
-            span_cache = (span_cache_t*)(heap->span_large_cache + (iclass - 1));
-        for (size_t ispan = 0; ispan < span_cache->count; ++ispan)
-            _rpmalloc_span_unmap(span_cache->span[ispan]);
-        span_cache->count = 0;
-    }
+    _rpmalloc_heap_cache_unmap(heap);
 
     if (heap->full_span_count) {
         --heap->finalize;
@@ -1045,6 +1069,60 @@ _rpmalloc_heap_global_finalize(heap_t* heap) {
     _rpmalloc_heap_unmap(heap);
 }
 
+//! Keep a span that the arrays of the heap have no room for, or unmap it
+static void
+_rpmalloc_heap_keep_span(heap_t* heap, span_t* span) {
+    size_t size = span->span_count * _memory_span_size;
+    size_t kept = _memory_spans_kept + size;
+    for (int i = 0; i < HUGE_CACHE_COUNT; ++i) {
+        if (_memory_huge_cache[i])
+            kept += _memory_huge_cache[i]->span_count * _memory_page_size;
+    }
+    if (kept > _memory_keep_limit) {
+        _memory_given_back += size;
+        _rpmalloc_span_unmap(span);
+        return;
+    }
+    span->next = heap->span_kept[span->span_count - 1];
+    heap->span_kept[span->span_count - 1] = span;
+    _memory_spans_kept += size;
+}
+
+//! Take a span of 'span_count' spans that '_rpmalloc_heap_keep_span' has kept
+static span_t*
+_rpmalloc_heap_kept_extract(heap_t* heap, size_t span_count) {
+    span_t* span = heap->span_kept[span_count - 1];
+    if (span) {
+        heap->span_kept[span_count - 1] = span->next;
+        _memory_spans_kept -= span_count * _memory_span_size;
+    }
+    return span;
+}
+
+//! Unmap all spans in the caches of the heap; returns whether there were any
+static int
+_rpmalloc_heap_cache_unmap(heap_t* heap) {
+    int released = 0;
+    for (size_t iclass = 0; iclass < LARGE_CLASS_COUNT; ++iclass) {
+        span_cache_t* span_cache;
+        span_t* span;
+        if (!iclass)
+            span_cache = &heap->span_cache;
+        else
+            span_cache = (span_cache_t*)(heap->span_large_cache + (iclass - 1));
+        for (size_t ispan = 0; ispan < span_cache->count; ++ispan)
+            _rpmalloc_span_unmap(span_cache->span[ispan]);
+        if (span_cache->count)
+            released = 1;
+        span_cache->count = 0;
+        while ((span = _rpmalloc_heap_kept_extract(heap, iclass + 1)) != 0) {
+            _rpmalloc_span_unmap(span);
+            released = 1;
+        }
+    }
+    return released;
+}
+
 //! Insert a single span into thread heap cache, releasing to global cache if overflow
 static void
 _rpmalloc_heap_cache_insert(heap_t* heap, span_t* span) {
@@ -1060,7 +1138,7 @@ _rpmalloc_heap_cache_insert(heap_t* heap, span_t* span) {
         if (span_cache->count == MAX_THREAD_SPAN_CACHE) {
             const size_t remain_count = MAX_THREAD_SPAN_CACHE - THREAD_SPAN_CACHE_TRANSFER;
             for (size_t ispan = 0; ispan < THREAD_SPAN_CACHE_TRANSFER; ++ispan)
-                _rpmalloc_span_unmap(span_cache->span[remain_count + ispan]);
+                _rpmalloc_heap_keep_span(heap, span_cache->span[remain_count + ispan]);
             span_cache->count = remain_count;
         }
     } else {
@@ -1073,7 +1151,7 @@ _rpmalloc_heap_cache_insert(heap_t* heap, span_t* span) {
             const size_t transfer_count = (THREAD_SPAN_LARGE_CACHE_TRANSFER <= transfer_limit ? THREAD_SPAN_LARGE_CACHE_TRANSFER : transfer_limit);
             const size_t remain_count = cache_limit - transfer_count;
             for (size_t ispan = 0; ispan < transfer_count; ++ispan)
-                _rpmalloc_span_unmap(span_cache->span[remain_count + ispan]);
+                _rpmalloc_heap_keep_span(heap, span_cache->span[remain_count + ispan]);
             span_cache->count = remain_count;
         }
     }
@@ -1082,7 +1160,6 @@ _rpmalloc_heap_cache_insert(heap_t* heap, span_t* span) {
 //! Extract the given number of spans from the different cache levels
 static span_t*
 _rpmalloc_heap_thread_cache_extract(heap_t* heap, size_t span_count) {
-    span_t* span = 0;
     span_cache_t* span_cache;
     if (span_count == 1)
         span_cache = &heap->span_cache;
@@ -1091,7 +1168,7 @@ _rpmalloc_heap_thread_cache_extract(heap_t* heap, size_t span_count) {
     if (span_cache->count) {
         return span_cache->span[--span_cache->count];
     }
-    return span;
+    return _rpmalloc_heap_kept_extract(heap, span_count);
 }
 
 static span_t*
@@ -1299,18 +1376,7 @@ _rpmalloc_heap_release(void* heapptr, int first_class, int release_cache) {
     //Release thread cache spans back to global cache
     _rpmalloc_heap_cache_adopt_deferred(heap, 0);
     if (release_cache  || heap->finalize) {
-        for (size_t iclass = 0; iclass < LARGE_CLASS_COUNT; ++iclass) {
-            span_cache_t* span_cache;
-            if (!iclass)
-                span_cache = &heap->span_cache;
-            else
-                span_cache = (span_cache_t*)(heap->span_large_cache + (iclass - 1));
-            if (!span_cache->count)
-                continue;
-            for (size_t ispan = 0; ispan < span_cache->count; ++ispan)
-                _rpmalloc_span_unmap(span_cache->span[ispan]);
-            span_cache->count = 0;
-        }
+        _rpmalloc_heap_cache_unmap(heap);
     }
 
     if (_memory_thread_heap == heap)
@@ -1376,19 +1442,7 @@ _rpmalloc_heap_release_unused(heap_t* heap) {
             }
         }
     }
-    for (size_t iclass = 0; iclass < LARGE_CLASS_COUNT; ++iclass) {
-        span_cache_t* span_cache;
-        if (!iclass)
-            span_cache = &heap->span_cache;
-        else
-            span_cache = (span_cache_t*)(heap->span_large_cache + (iclass - 1));
-        for (size_t ispan = 0; ispan < span_cache->count; ++ispan)
-            _rpmalloc_span_unmap(span_cache->span[ispan]);
-        if (span_cache->count)
-            released = 1;
-        span_cache->count = 0;
-    }
-    return released;
+    return _rpmalloc_heap_cache_unmap(heap) || released;
 }
 
 static void
@@ -1424,16 +1478,7 @@ _rpmalloc_heap_finalize(heap_t* heap) {
         }
     }
 
-    for (size_t iclass = 0; iclass < LARGE_CLASS_COUNT; ++iclass) {
-        span_cache_t* span_cache;
-        if (!iclass)
-            span_cache = &heap->span_cache;
-        else
-            span_cache = (span_cache_t*)(heap->span_large_cache + (iclass - 1));
-        for (size_t ispan = 0; ispan < span_cache->count; ++ispan)
-            _rpmalloc_span_unmap(span_cache->span[ispan]);
-        span_cache->count = 0;
-    }
+    _rpmalloc_heap_cache_unmap(heap);
     rpmalloc_assert(!heap->span_free_deferred, "Heaps still active during finalization");
 }
 
@@ -1787,7 +1832,7 @@ _rpmalloc_deallocate_huge(span_t* span) {
     rpmalloc_assert(span->heap->full_span_count, "Heap span counter corrupted");
     --span->heap->full_span_count;
 
-    _rpmalloc_huge_cache_insert(span, HUGE_CACHE_SIZE);
+    _rpmalloc_huge_cache_insert(span, _memory_keep_limit);
 }
 
 //! Deallocate the given block
@@ -2097,6 +2142,8 @@ rpmalloc_finalize(void) {
         }
     }
 
+    _memory_keep_limit = KEEP_SIZE;
+    _memory_given_back = 0;
     _rpmalloc_initialized = 0;
 }
 

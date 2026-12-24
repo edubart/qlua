@@ -17,6 +17,10 @@
 ** that have it, so it stays one table.  So do exits, and edges to nodes where
 ** other paths do not have it as such; but not for slots that nobody reads any
 ** more, not even as a local variable ('live').
+**   A table that a variable takes into the next turn of a loop ('acc = acc +
+** d') would be another one at the loop's head on each way there, and so get
+** real.  Such a variable has a virtual table of its own (its HOME, 'homefor'),
+** and what is assigned to it moves there with all fields ('tohome').
 **   Nothing of this runs a collection.  When one is due where a region makes
 ** a table it leaves; and every exit that made one looks, with all frames in
 ** place (tr_gcstep).
@@ -26,7 +30,7 @@
 static int vsite (TR *R, int pc) {
   int k;
   for (k = 0; k < R->nv && R->vo[k].pc != pc; k++) ;
-  return (k < R->nv && R->vo[k].f != 0) ? k : -1;
+  return (k < R->nv && R->vo[k].f != 0 && R->vo[k].n > 0 && !R->vo[k].home) ? k : -1;
 }
 
 /* (MARK) an instruction worth 'n' is saved; in loops behind the constructor it
@@ -133,11 +137,42 @@ static void newsite (TR *R, int pc) {
       if ((a >= lo && a < hi) || (op >= OP_TAILCALL && op <= OP_RETURN1)) break;
     }
   }
-  if (o->n == 0) return;
   setnilkey(&o->node); setempty(gval(&o->node));
   o->t.tt = LUA_VTABLE; o->t.node = &o->node;
   o->tv.value_.gc = obj2gco(&o->t); settt_(&o->tv, ctb(LUA_VTABLE));
   R->nv++;
+}
+
+/* the SETFIELD at 'pc': may it be a key more for one of them, set after its
+   constructor?  Or a call of 'setmetatable' without a result: its class */
+static void latekey (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  const TString *key;
+  VObj *o;
+  OpCode op = GET_OPCODE(i);
+  int ty, c;
+  if (op != OP_SETFIELD && op != OP_CALL) return;
+  c = GETARG_C(i);
+  if (op == OP_CALL && c == 1 && !R->inl[pc] && R->nv > 0 &&
+      builtin(R, pc, 1) == MO_SETMT &&
+      (o = vguess(R, specval(R, pc, GETARG_A(i) + 1, 0, &ty))) != NULL) {
+    const TValue *mt = specval(R, pc, GETARG_A(i) + 2, 0, &ty);
+    o->t.metatable = (mt && ttistable(mt)) ? hvalue(mt) : NULL;
+  }
+  if (op == OP_CALL || R->inl[pc] || R->cold[pc] ||
+      R->nv == 0 || (GETARG_k(i) && ttisnil(&KT(R, pc)[c]))) return;
+  key = tsvalue(&KT(R, pc)[GETARG_B(i)]);
+  if (strncmp(getshrstr(key), "__", 2) != 0 &&
+      (o = vguess(R, specval(R, pc, GETARG_A(i), 0, &ty))) != NULL)
+    (void)newkey(o, key, 0, pc, GETARG_k(i) ? -1 - c : c);
+}
+
+/* forget the objects from 'nv' on, and the keys that the code from 'vn' on sets */
+static void vundo (TR *R, int nv, int vn) {
+  int k;
+  R->nv = nv;
+  for (k = 0; k < nv; k++)
+    while (R->vo[k].n > 0 && R->vo[k].at[R->vo[k].n - 1] >= vn) R->vo[k].n--;
 }
 
 /* all local variables that are active at 'pc' of context 'c', and those of its
@@ -147,9 +182,15 @@ static void locals (TR *R, uint64_t *b, int c, int pc) {
     const Ctx *x = &R->ctx[c];
     const Proto *p = x->p;
     int i, n = 0;
+    if (c != 0 && !x->dup && !luaJ_mutated("t2.live.func")) {
+      SETBIT(b, x->off - 1);  /* its function, and with '...' the one below */
+      SETBIT(b, FUN0(x));  /* (for a return hook) */
+    }
     if (luaJ_mutated("t2.virt.local")) return;
     for (i = 0; i < p->sizelocvars && p->locvars[i].startpc <= pc - x->start; i++)
       if (pc - x->start < p->locvars[i].endpc) { SETBIT(b, x->off + n); n++; }
+    for (i = 2; i <= x->va - p->numparams && !luaJ_mutated("t2.varg.live"); i++)
+      SETBIT(b, x->off - i);  /* its extra arguments */
     if (c == 0) return;
     pc = x->callpc; c = x->parent;
   }
@@ -181,6 +222,11 @@ static int reads (TR *R, int pc, int *lo, int *hi) {
     *lo = GETARG_B(i); *hi = *lo + GETARG_C(i);
     return -1;
   }
+  if (ISVARG(R, pc)) {
+    int to, n;
+    *lo = vargs(R, pc, &to, &n); *hi = *lo + hasvargs(R, pc);
+    return -1;
+  }
   switch (op) {
     case OP_CALL: case OP_TAILCALL: case OP_RETURN: case OP_CONCAT:
       if (op == OP_CONCAT || GETARG_B(i) != 0)
@@ -191,31 +237,111 @@ static int reads (TR *R, int pc, int *lo, int *hi) {
     case OP_SETLIST:
       if (GETARG_vB(i) != 0) *hi = a + 1 + (int)GETARG_vB(i);
       return -1;
-    case OP_CLOSE: case OP_TBC: return -1;
+    case OP_LOADTRUE:  /* 'assert': its function */
+      if (R->open[pc]) { *lo = a - 1; *hi = a; return -1; }
+      return 0;
+    case OP_CLOSE: return 0;  /* (tier 1 made what is to be closed, in memory;
+                                 for upvalues see 'captured') */
+    case OP_TBC: return -1;
     case OP_CLOSURE: case OP_GETVARG: case OP_VARARG: *lo = 0; return -1;
     case OP_RETURN0: return 0;
     default: return regargs(i) & ~(testAMode(op) ? 1 : 0);
   }
 }
 
+/* A virtual table that lives into the next turn of a loop, as in
+   'sum = sum + v * k': while its constructor makes the next one it is in use
+   still.  So the variable 's', which has it at the head of the loop, gets a
+   virtual table of its own, and where the one of 'o' is assigned to it at 'pc'
+   that one takes over all fields ('tohome').  All ways to the head of the loop
+   then have the same virtual table there */
+static int homeof (TR *R, int s) {
+  int k;
+  for (k = 0; k < R->nv && R->vo[k].home != s; k++) ;
+  return (k < R->nv && R->vo[k].f != 0) ? k : -1;
+}
+
+static void newhome (TR *R, const VObj *o, int pc, int s) {
+  const Ctx *c = CT(R, pc);
+  int q, t, end = c->start + c->n;
+  if (R->nv == VMAX || homeof(R, s) >= 0 || R->nr + o->n + 1 > 200) return;
+  for (q = pc; q < end; q++) {
+    OpCode op = GET_OPCODE(R->code[q]);
+    if (!inr(R, q) || R->retto[q] >= 0 ||
+        (op != OP_JMP && op != OP_FORLOOP && op != OP_TFORLOOP)) continue;
+    t = tgt(R, q, JIT_HOLE_TARGET);
+    if (t <= pc && inr(R, t) && islocal(R, t, s)) {
+      VObj *h = &R->vo[R->nv++];
+      *h = *o;
+      h->home = s; h->f = R->nr; R->nr += o->n + 1;
+      return;
+    }
+  }
+}
+
+/* may the table 'v' of a constructor become the one of variable 's'?  It must be
+   complete, with the same keys; and nobody else may have the last one.  'd': the
+   state before.  Returns its number, or -1 */
+static int homefor (TR *R, State v, int s, const State *d) {
+  int p = homeof(R, s), k = SRC(v), j;
+  const VObj *o = &R->vo[k], *h = &R->vo[p < 0 ? 0 : p];
+  if (p < 0 || !ISVT(v) || o->home || VTCOUNT(v) != o->n || o->n != h->n ||
+      o->na != h->na || o->nh != h->nh)
+    return -1;
+  for (j = 0; j < o->n; j++)
+    if (o->key[j] != h->key[j] || (o->key[j] == NULL && o->ikey[j] != h->ikey[j]))
+      return -1;
+  for (j = 0; j < R->nr; j++)
+    if (j != s && ISVTOF(d[j], p) && !luaJ_mutated("t2.home.used")) return -1;
+  return p;
+}
+
+/* is slot 's' a field of such a table? */
+static int homefield (TR *R, int s) {
+  int k;
+  for (k = 0; s >= R->nf && k < R->nv; k++)
+    if (R->vo[k].home && s >= R->vo[k].f && s < VMETA(&R->vo[k])) return 1;
+  return 0;
+}
+
+/* slot 'a' got a value */
+static int tohome (TR *R, int a) {
+  State v = R->cur[a];
+  int p = R->nv > 0 ? homefor(R, v, a, R->cur) : -1, k = SRC(v), j, s;
+  if (p < 0) return 1;
+  j = R->vo[p].f; s = R->vo[k].f;
+  if (!killslots(R, j, j + R->vo[k].n + 1)) return 0;
+  for (; s < VMETA(&R->vo[k]) + ((v & VT_META) != 0); s++, j++)
+    if (!copyslot(R, j, s)) return 0;
+  for (s = 0; s < R->nr; s++)
+    if (ISVTOF(R->cur[s], k)) R->cur[s] = (v & ~VT(0xff)) | VT(p);
+  return 1;
+}
+
 /* does the virtual table made at 'pc' surely escape: is the first use of it, after
-   its constructor and before any branch, one that needs a table? */
-static int escapes (TR *R, int pc) {
-  int s = GETARG_A(R->code[pc]), q = pc + 2, n;
+   its constructor and before any branch, one that needs a table?  With 'home',
+   its 'newhome' */
+static int escapes (TR *R, const VObj *o, int home) {
+  int s = GETARG_A(R->code[o->pc]), q = o->pc + 2, n, s0 = s;
   for (n = 0; n < 60 && inr(R, q); n++) {
     Instruction i = R->code[q];
     OpCode op = GET_OPCODE(i);
     int a = GETARG_A(i), lo, hi, m, next = q + 1, was = s;
     if (R->retto[q] >= 0) {
       if (op != OP_MOVE || s != GETARG_B(i)) return 0;
+      if (home) newhome(R, o, CT(R, q)->callpc, a);
       s = a; q = R->retto[q]; continue;
     }
     if (R->inl[q] || R->cold[q]) return 0;
     m = reads(R, q, &lo, &hi);
-    if (op == OP_CALL && builtin(R, q, 0) == MO_SETMT && s == a + 1) s = a;
+    if (op == OP_CALL && builtin(R, q, 0) == MO_SETMT && s == a + 1)
+      s = GETARG_C(i) == 1 ? s0 : a;
     else if (op == OP_CALL && builtin(R, q, 0) == MO_TYPE) ;
     else if (op == OP_SETLIST && s == a) ;  /* (its own) */
-    else if (op == OP_MOVE && GETARG_B(i) == s) s = a;  /* (goes on in that one) */
+    else if (op == OP_MOVE && GETARG_B(i) == s) {  /* (goes on in that one) */
+      if (home) newhome(R, o, q, a);
+      s0 = s; s = a;
+    }
     else if (m < 0 ? (s >= lo && s < hi) : ((m & 4) && GETARG_C(i) == s)) {
       if (op == OP_SETFIELD || op == OP_SETI || op == OP_SETLIST)
         return !invctor(R, q);
@@ -223,7 +349,8 @@ static int escapes (TR *R, int pc) {
              op == OP_SETTABLE || op == OP_SETTABUP;
     }
     else if (m >= 0 && (m & 1) && a == s)
-      if (op != OP_SETFIELD && op != OP_SETI)
+      if (op == OP_SETFIELD && vfield(o, tsvalue(&KT(R, q)[GETARG_B(i)]), 0) >= 0) ;
+      else if (op != OP_SETFIELD && op != OP_SETI)
         return op == OP_RETURN1 || op == OP_SETUPVAL;
     if (op == OP_JMP) next = tgt(R, q, JIT_HOLE_TARGET);
     else if (testTMode(op) || op == OP_FORLOOP || op == OP_FORPREP ||
@@ -279,7 +406,7 @@ static int vlosers (TR *R) {
     if (o->f == 0) continue;
     if (2 * o->gain < 3 * o->loss && !virtall()) {
       o->f = 0; any = 1;
-      R->r->created |= vbit(R, k);
+      if (!o->home) R->r->created |= vbit(R, k);
     }
     else {
       if (o->gain > o->loss) R->gain += o->gain - o->loss;
@@ -294,17 +421,19 @@ static int vlosers (TR *R) {
 /* the slots of their fields, behind those of all frames (and a few more: a C
    function's result, 'lowmath') */
 static void vslots (TR *R) {
-  int k, any = 0;
+  int k, n, any = 0;
   R->nf = R->nr;
   if (R->nv == 0) return;
   R->nr += 4;
   for (k = 0; k < R->nv; k++) {
     VObj *o = &R->vo[k];
-    if (R->nr + o->n + 1 > 200 || (!virtall() && (escapes(R, o->pc) ||
+    if (R->nr + o->n + 1 > 200 || o->n == 0 || (!virtall() && (escapes(R, o, 0) ||
         (R->r->created & vbit(R, k)) != 0))) { o->f = 0; continue; }
     o->f = R->nr; R->nr += o->n + 1; any = 1;
   }
-  R->nguess = R->nv;
+  R->nguess = n = R->nv;
+  for (k = 0; k < n; k++)
+    if (R->vo[k].f != 0) (void)escapes(R, &R->vo[k], 1);
   if (!any) { R->nv = 0; R->nr = R->nf; }
 }
 
@@ -317,7 +446,9 @@ static int liveness (TR *R) {
   for (pc = R->h; pc < R->vn && !any; pc++)
     any = inr(R, pc) && GET_OPCODE(R->code[pc]) == OP_CALL && !R->inl[pc] &&
           typesite(R, pc);
-  if (!any) return 1;
+  R->anyvirt = any;
+  for (R->stripped = 0, j = 0; j < R->nctx; j++)
+    R->stripped |= R->ctx[j].p->sizelineinfo == 0 && !luaJ_mutated("t2.live.strip");
   R->live = (uint64_t *)tmem(R, (size_t)R->nb * 4 * sizeof(uint64_t));
   R->vsave = (State *)tmem(R, 256 * sizeof(State));
   if (!R->live || !R->vsave) return 0;
@@ -361,10 +492,13 @@ static int liveness (TR *R) {
         if (m & 2) SETBIT(b, getarg(i, POS_B, SIZE_B));
         if (m & 4) SETBIT(b, getarg(i, POS_C, SIZE_C));
       }
+      if (op == OP_CALL && !luaJ_mutated("t2.live.call"))
+        for (j = CT(R, pc)->off; j < a; j++) SETBIT(b, j);  /* (a collection there
+                                      marks them, as in 'local q = 1, r, f()') */
       if (R->retto[pc] < 0 && pc - CT(R, pc)->start < CT(R, pc)->n && !isret)
         locals(R, b, R->ctxof[pc], pc);
-      for (j = CT(R, pc)->off + CT(R, pc)->p->maxstacksize; j < R->nf; j++)
-        CLRBIT(b, j);  /* (above its frame) */
+      for (j = CT(R, pc)->off + CT(R, pc)->p->maxstacksize + CT(R, pc)->va;
+           j < R->nf; j++) CLRBIT(b, j);  /* (above its frame) */
       if (capof != R->ctxof[pc]) {
         memset(cap, 0, sizeof(cap));
         captured(R, cap, capof = R->ctxof[pc]);
@@ -405,17 +539,29 @@ static int vfree (TR *R, State *d, Facts *facts) {
   return any;
 }
 
-/* and the tables in slots that nobody reads from 'pc' on (-1: any may be) */
+/* and what is in slots that nobody reads from 'pc' on (-1: any may be), if it is
+   not in memory yet: it need not get there */
 static void vdrop (TR *R, int pc) {
-  int s;
-  if (!hasvirt(R, R->cur)) return;
-  if (pc >= 0 && inr(R, pc) && pc - CT(R, pc)->start < CT(R, pc)->n)
-    for (s = 0; s < R->nf; s++)
-      if (ISVT(R->cur[s]) &&
-          (!BIT(LV(R, pc), s) || luaJ_mutated("t2.virt.live"))) {
-        R->cur[s] = 0; R->facts[s] = 0;
-      }
-  vfree(R, R->cur, R->facts);
+  int s, k;
+  if (pc >= 0 && inr(R, pc) && pc - CT(R, pc)->start < CT(R, pc)->n) {
+    const uint64_t *lv = LV(R, pc);
+    uint64_t used[4];
+    memcpy(used, lv, sizeof(used));
+    for (s = 0; s < R->nr; s++)  /* (copies need their sources) */
+      if ((R->cur[s] & PENDING) && !ISVT(R->cur[s]) &&
+          (R->stripped || s >= R->nf || BIT(lv, s)) &&
+          !luaJ_mutated("t2.live.copy"))
+        SETBIT(used, SRC(R->cur[s]));
+    for (k = 0; k < 4; k++) {
+      uint64_t m = luaJ_mutated("t2.virt.live") ? ~(uint64_t)0 : ~used[k];
+      for (s = k * 64; m != 0 && s < R->nf; s++, m >>= 1)
+        if (m & 1) {
+          if (ISVT(R->cur[s]) || !R->stripped) R->cur[s] = 0;
+          R->facts[s] = 0;
+        }
+    }
+  }
+  if (hasvirt(R, R->cur)) vfree(R, R->cur, R->facts);
 }
 
 /* (ANALYZE) 'merge' for virtual tables: node 'm' had the in-state 'old', and
@@ -499,7 +645,7 @@ static int real (TR *R, int k) {
       R->cur[s] = (State)(s == first ? TY_TAB : COPYOF(first));
       R->facts[s] = 0;
     }
-  onlyfns(R);  /* (no other code ran) */
+  keyset(R, NULL, 0);  /* (no other code ran) */
   R->cur[ROOM(R)] = 0;
   return 1;
 }
@@ -561,6 +707,18 @@ static int notnil (TR *R, int pc, int c) {
          exititem(R, slotitem(R, JIT_ST_tr_notnil, m), vleave(R, pc)));
 }
 
+/* a new key in table 'k', which has a metatable: without '__newindex'? */
+static int nonewindex (TR *R, int pc, int k) {
+  int m, s = VMETA(&R->vo[k]);
+  int f = layoutof(R, 0, G(R->L)->tmname[TM_NEWINDEX], LY_NONEW);
+  if (hasfact(R, srcof(R, s), f)) return 1;
+  if ((m = memof(R, s)) < 0) return 0;
+  if (R->mode == M_EMIT &&
+      !exititem(R, slotitem(R, JIT_ST_tr_nonew, m), vleave(R, pc))) return 0;
+  newfact(R, srcof(R, s), f);
+  return 1;
+}
+
 /* field 'j' of table 'k' := slot 'c' ('notnil'), or the constant 'v'.  -1: not
    possible */
 static int vset (TR *R, int k, int j, int c, const TValue *v) {
@@ -568,8 +726,7 @@ static int vset (TR *R, int k, int j, int c, const TValue *v) {
   int s, n = 0;
   for (s = 0; s < R->nr; s++)
     if (ISVTOF(R->cur[s], k)) { n = R->cur[s]; break; }
-  if (j < 0 || j > VTCOUNT(n) || (j == VTCOUNT(n) && (n & VT_META)) ||
-      (v != NULL && ttisnil(v))) return -1;
+  if (j < 0 || j > VTCOUNT(n) || (v != NULL && ttisnil(v))) return -1;
   if (v != NULL) { if (!setconst(R, o->f + j, v)) return 0; }
   else {
     s = srcof(R, c);
@@ -639,7 +796,8 @@ static int lowsetmt (TR *R, int pc) {
     const TValue *mt = specval(R, pc, a + 2, 0, &ty);
     if (mt != NULL && ttistable(mt))  /* (sets the bits that tr_mtok wants) */
       (void)(gfasttm(G(R->L), hvalue(mt), TM_GC) ||
-             gfasttm(G(R->L), hvalue(mt), TM_MODE));
+             gfasttm(G(R->L), hvalue(mt), TM_MODE) ||
+             gfasttm(G(R->L), hvalue(mt), TM_NEWINDEX));
     if (R->mode == M_EMIT &&
         !exititem(R, slotitem(R, JIT_ST_tr_mtok, m), w)) return 0;
     VGAIN(k, 6)
@@ -724,7 +882,7 @@ static int lowvirt (TR *R, int pc) {
     R->cur[a] = VT(k);
     return fall(R, pc + 2);
   }
-  if (R->retto[pc] >= 0 || op == OP_MOVE || R->inl[pc]) return -1;
+  if (R->retto[pc] >= 0 || op == OP_MOVE || R->inl[pc] || ISVARG(R, pc)) return -1;
   if (R->nv == 0) return -1;
   if ((op == OP_SETFIELD || op == OP_SETI || op == OP_SETLIST || op == OP_TEST)
       && ISVT(R->cur[a])) {
@@ -751,7 +909,10 @@ static int lowvirt (TR *R, int pc) {
     else {
       j = op == OP_SETI ? vfield(o, NULL, b)
                         : vfield(o, tsvalue(&KT(R, pc)[b]), 0);
+      if (j < 0 || j > VTCOUNT(R->cur[a])) return -1;
       if (!GETARG_k(i) && !notnil(R, pc, c)) return 0;
+      if (j == VTCOUNT(R->cur[a]) && (R->cur[a] & VT_META) &&
+          !luaJ_mutated("t2.virt.newindex") && !nonewindex(R, pc, k)) return 0;
       r = vset(R, k, j, c, GETARG_k(i) ? &KT(R, pc)[c] : NULL);
       if (r != 1) return r;
     }

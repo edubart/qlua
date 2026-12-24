@@ -63,14 +63,27 @@
    likely path. */
 #define SRA	s2v(JIT_SLOWSLOT(RA))
 #define SRB	s2v(JIT_SLOWSLOT(RB))
+
+/* the number 'o' as a float, when that is exact for sure (as 'l_intfitsf',
+   lvm.c, without a call for the others) */
+static inline __attribute__((always_inline))
+int cmp_flt (const TValue *o, lua_Number *n) {
+  if (ttisfloat(o)) { *n = fltvalue(o); return 1; }
+  if (!ttisinteger(o) || (l_castS2U(ivalue(o)) + (1ull << 53) > (1ull << 54) &&
+                          !JIT_MUTATED("t1.cmp.exact"))) return 0;
+  *n = cast_num(ivalue(o));
+  return 1;
+}
+
 #define CMP_ORDER(opi,opf,full,K) {  \
 	int cond;  \
+	lua_Number na, nb;  \
 	if (jit_likely((ttisinteger(JIT_vRA) && ttisinteger(JIT_vRB)) ||  \
 	               JIT_MUTATED("t1.cmp.inttype")))  \
 	  cond = opi(ivalue(JIT_vRA), ivalue(JIT_vRB));  \
-	else if ((ttisfloat(SRA) && ttisfloat(SRB)) || JIT_MUTATED("t1.cmp.flttype"))  \
-	  cond = opf(fltvalue(SRA), fltvalue(SRB));  \
-	else  /* mixed numbers (LTnum/LEnum), strings, metamethods */  \
+	else if (cmp_flt(SRA, &na) && cmp_flt(SRB, &nb))  \
+	  cond = opf(na, nb);  \
+	else  /* large integers with floats, strings, metamethods */  \
 	  CMP_PROTECT(cond, full(L, SRA, SRB), K);  \
 	CMP_JUMP(cond, K); }
 
@@ -120,6 +133,7 @@ CMP_DEFINE(GEI, BODY_GEI)
 #define BODY_EQ(K) {  \
 	int cond;  \
 	const TValue *a_ = JIT_vRA, *b_ = JIT_vRB;  \
+	lua_Number na, nb;  \
 	lu_byte ta_ = rawtt(a_), tb_ = rawtt(b_);  \
 	if (ta_ == tb_) {  \
 	  if (ta_ == LUA_VNUMFLT)  \
@@ -138,6 +152,7 @@ CMP_DEFINE(GEI, BODY_GEI)
 	  else JIT_GOTO(X0);  \
 	}  \
 	else if (novariant(ta_) != novariant(tb_)) cond = 0;  \
+	else if (cmp_flt(a_, &na) && cmp_flt(b_, &nb)) cond = luai_numeq(na, nb);  \
 	else JIT_GOTO(X0);  \
 	CMP_JUMP(cond, K); }
 #else
@@ -145,10 +160,11 @@ CMP_DEFINE(GEI, BODY_GEI)
    int/int and float/float cases */
 #define BODY_EQ(K) {  \
 	int cond;  \
+	lua_Number na, nb;  \
 	if (jit_likely(ttisinteger(JIT_vRA) && ttisinteger(JIT_vRB)))  \
 	  cond = (ivalue(JIT_vRA) == ivalue(JIT_vRB));  \
-	else if (ttisfloat(SRA) && ttisfloat(SRB))  \
-	  cond = luai_numeq(fltvalue(SRA), fltvalue(SRB));  \
+	else if (cmp_flt(SRA, &na) && cmp_flt(SRB, &nb))  \
+	  cond = luai_numeq(na, nb);  \
 	else  \
 	  CMP_PROTECT(cond, luaV_equalobj(L, SRA, SRB), K);  \
 	CMP_JUMP(cond, K); }

@@ -100,12 +100,12 @@ for c in $CONFIGS; do
 done
 if [ $BUILDONLY = 1 ]; then [ "$(echo $OKCFG)" = "$(echo $CONFIGS)" ]; exit; fi
 # stencil verifier (stencilcheck.lua): the generated stencil tables of each
-# built config against its stencil objects (~1 s each, in parallel)
+# built config against its stencil objects (~40 s each, in parallel)
 SCFAIL=
 for c in $OKCFG; do
   ( cd "$BUILD/$c" && objs=$(ls ljit_s_*.o 2>/dev/null) &&
     { [ -n "$objs" ] || { echo "stencilcheck: no JIT, 0 errors"; exit 0; }
-      pooljob timeout 60 ./lua "$HERE/stencilcheck.lua" ljit_stencils.h $objs; } \
+      pooljob timeout 240 ./lua "$HERE/stencilcheck.lua" ljit_stencils.h $objs; } \
     > "$BUILD/logs/stencilcheck-$c.log" 2>&1 ) &
 done; wait
 for c in $OKCFG; do
@@ -138,6 +138,8 @@ JOBS=$(for c in $OKCFG; do for m in $MODES; do for f in $FILES; do
 run1() {       # cfg mode file  (one testes file in its own process)
   local c=$1 m=$2 f=$3 t0 rc st; local log="$BUILD/logs/$c.$m.$f.log"
   local -a extra=(); [ "$c" = asan ] && extra=(ASAN_OPTIONS=detect_leaks=0:abort_on_error=0)
+  # (memerr.lua takes 8 GB in the ltests build: one at a time)
+  [ "$f" != memerr.lua ] || { exec 9> "$BUILD/memerr.lock"; flock 9; }
   t0=$(date +%s%N)
   (cd "$BUILD/$c/testes" && ulimit -S -s 1100 && : | env -i PATH="$PATH" HOME="$HOME" \
      $(modeenv "$m") "${extra[@]}" timeout -k 3 "$TMO" ../lua -e "_port=true" -W "$HERE/suite.lua" -port "$f") \

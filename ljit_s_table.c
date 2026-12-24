@@ -648,7 +648,9 @@ JIT_STENCIL_STRAIGHT(SELF) {
 ** the vicinity of its length hint: t[hint] present and t[hint+1] (or
 ** t[hint+2], which moves the hint by one, as luaH_getn does) the first
 ** empty array slot; or when the array is full (hint at its end) or has
-** size 0, and there is no hash part.  Everything else goes to luaV_objlen.
+** size 0, and there is no hash part; or when t[hint] (t[1] for hint 0) is
+** empty and is t[1] or follows a present item, as after the last item of a
+** stack or queue was removed.  Everything else goes to luaV_objlen.
 */
 JIT_STENCIL(LEN) {
   StkId ra = JIT_RA;
@@ -681,6 +683,15 @@ JIT_STENCIL(LEN) {
            JIT_MUTATED("t1.len.full"))) {
         setivalue(s2v(ra), (lua_Integer)asize);
         JIT_NEXT();
+      }
+      if (asize > 0) {
+        unsigned k = limit + (limit == 0);
+        if ((tagisempty(tags[k]) || JIT_MUTATED("t1.len.empty")) &&
+            (k == 1 || !tagisempty(tags[k - 1]) || JIT_MUTATED("t1.len.prev"))) {
+          *lenhint(h) = k - 1;
+          setivalue(s2v(ra), (lua_Integer)(k - 1));
+          JIT_NEXT();
+        }
       }
       lua_Unsigned n;
       T2_KEEP(n = luaH_getn(L, h))

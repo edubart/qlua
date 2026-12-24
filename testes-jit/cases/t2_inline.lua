@@ -81,7 +81,10 @@ local function handler(m)
   for k = 1, 30 do
     local name, v = debug.getlocal(2, k)
     if not name then break end
-    vals[#vals+1] = name .. "=" .. (type(v) == "table" and "tbl" or tostring(v))
+    -- (temporaries that nobody reads may be older, unless there are no names)
+    if name ~= "(temporary)" or debug.getinfo(2, "l").currentline < 0 then
+      vals[#vals+1] = name .. "=" .. (type(v) == "table" and "tbl" or tostring(v))
+    end
   end
   return m .. " | " .. table.concat(vals, " ")
 end

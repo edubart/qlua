@@ -48,7 +48,7 @@ local function dump(l)
     for k = 1, 250 do
       local n, v = debug.getlocal(d, k)
       if not n then break end
-      if i.what == "Lua" and (TEMPS or n:sub(1, 1) ~= "(") then r[#r + 1] = n .. "=" .. canon(v) end
+      if i.what == "Lua" and (n:sub(1, 1) ~= "(" or TEMPS and (n ~= "(temporary)" or debug.getinfo(1, "l").currentline < 0)) then r[#r + 1] = n .. "=" .. canon(v) end
     end
   end
   out("dump", table.concat(r, " "))

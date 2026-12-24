@@ -1,4 +1,4 @@
--- decide: inlined: compiled 37
+-- decide: inlined: compiled 43
 -- 'return f(g(x))': the inner call, open, is inlined, and the outer one, a tail
 -- call; the functions come from closures of the same code with other upvalues
 
