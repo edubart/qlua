@@ -265,10 +265,11 @@ JIT_STENCIL(CALL__itype) {
 JIT_STENCIL(CALL__itype) {
   INTR_PRE
   const TValue *x = s2v(ra + 1);
-  int nm = ttype(x), isty = fvalue(f) == (lua_CFunction)JIT_FNADDR(luaJ_type);
+  int nm = ttype(x);
+  int isty = val_(f).f == (lua_CFunction)JIT_FNADDR(luaJ_type);  /* (if it is one) */
   TString *r;
   if (!GUARD_("type", ttislcf(f),
-              isty ? (lua_CFunction)JIT_U64(CFN) : fvalue(f), top)) goto slow;
+              isty ? (lua_CFunction)JIT_U64(CFN) : val_(f).f, top)) goto slow;
   if (!isty) {  /* 'math.type' */
     if (!ttisnumber(x)) {
       setnilvalue(s2v(top)); setnilvalue(f);
