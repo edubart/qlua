@@ -1,6 +1,7 @@
 /*
 ** $Id: ljit_r_mm.c $
-** Copy-and-patch JIT: metamethods that are Lua functions, without C
+** Copy-and-patch JIT: metamethods (and iterators) that are Lua functions,
+** without C
 ** See Copyright Notice in lua.h
 **
 ** 'luaT_callTMres' runs a metamethod in a 'luaV_execute' of its own.  Here
@@ -44,6 +45,8 @@
 
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmslow (lua_State *L, CallInfo *ci,
                                             StkId base, void *cont);
+LUAJ_HELPER CallInfo *luaJ_h_tforframe (lua_State *L, CallInfo *ci,
+                                        StkId func, int nresults, void *cont);
 
 /* guard 'c' unless mutation point 't1.mm.<p>' drops it */
 #define ok(p,c)		((c) || luaJ_mutated("t1.mm." p))
@@ -83,10 +86,23 @@ CallInfo *luaJ_mmframe (lua_State *L, CallInfo *ci, const TValue *f,
 }
 
 
+/* the same for the iterator, a Lua function, of a TFORCALL: its arguments are in
+   place above 'func' (L->top after them), and its results come there */
+CallInfo *luaJ_h_tforframe (lua_State *L, CallInfo *ci, StkId func,
+                            int nresults, void *cont) {
+  CallInfo *nci;
+  L->top.p = func;
+  nci = luaJ_mmframe(L, ci, s2v(func), s2v(func + 1), s2v(func + 2), cont);
+  if (nci != NULL) nci->callstatus = cast_uint(nresults + 1);
+  L->top.p = func + 3;
+  return nci;
+}
+
+
 /* the metamethod called for the current instruction of L->ci returned */
 static void mmfinish (lua_State *L) {
   if (!luaJ_mutated("t1.mm.uncount")) L->nCcalls--;
-  luaV_finishOp(L);
+  luaV_finishOp(L);  /* (nothing for a TFORCALL) */
 }
 
 /* the same in compiled code */
@@ -102,8 +118,13 @@ uintptr_t luaJ_h_mmpost (lua_State *L, CallInfo *ci, StkId base) {
    a metamethod called by 'luaJ_mmframe'? */
 void luaJ_mmreturned (lua_State *L, CallInfo *ci) {
   if (ci->u.l.jitret == (void *)luaJ_h_mmpost && !luaJ_mutated("t1.mm.interp")) {
+    const Instruction *pc = ci->u.l.savedpc;
     mmfinish(L);
     ci->u.l.jitret = NULL;
+    if (GET_OPCODE(pc[-1]) == OP_TFORCALL && !luaJ_mutated("t1.mm.tforloop"))
+      /* do the TFORLOOP too, which no hook sees after a TFORCALL */
+      ci->u.l.savedpc = pc + 1 - (ttisnil(s2v(ci->func.p + 4 + GETARG_A(*pc)))
+                                  ? 0 : GETARG_Bx(*pc));
   }
 }
 

@@ -185,6 +185,8 @@ LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
  slow:
 
 LUAJ_HELPER void luaJ_h_tforcall (lua_State *L, StkId func, int nresults);
+LUAJ_HELPER CallInfo *luaJ_h_tforframe (lua_State *L, CallInfo *ci,
+                                        StkId func, int nresults, void *cont);
 
 /*
 ** OP_TFORCALL: call the iterator as luaD_call does (ProtectNT); it can
@@ -193,6 +195,7 @@ LUAJ_HELPER void luaJ_h_tforcall (lua_State *L, StkId func, int nresults);
 ** without fetching it, so a trap the call set does not trace the
 ** TFORLOOP: with hooks on, do its jump here and let the interpreter go on
 ** at the loop body or after the loop (J_CONT: trap = 1 from there on).
+** A Lua function is called without C, as metamethods are (ljit_r_mm.c).
 */
 JIT_STENCIL(TFORCALL) {
   StkId ra = JIT_RA;
@@ -202,6 +205,15 @@ JIT_STENCIL(TFORCALL) {
   TFORCALL_IPAIRS
   L->top.p = ra + 3 + 3;
   JIT_SAVEPC();
+  if (ttisLclosure(s2v(ra))) {
+    CallInfo *nci = luaJ_h_tforframe(L, ci, ra + 3, (int)JIT_U32(C),
+                                     JIT_ADDR(CONT));
+    if (jit_likely(nci != NULL)) {
+      ci = nci;
+      base = nci->func.p + 1;
+      JIT_JUMP(ci_func(ci)->p->jit_entry);
+    }
+  }
   luaJ_h_tforcall(L, ra + 3, (int)JIT_U32(C));
   JIT_RELOADBASE();
   if (jit_unlikely(ci->u.l.trap) && !JIT_MUTATED("t1.trap.poll")) {
