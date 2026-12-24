@@ -3573,7 +3573,7 @@ static int room (TR *R, int mut) {
                                                : &R->r->entry);
   R->items[it].x1 = x;
   if (x.v >= 0 && R->nv > 0)  /* (more than tier 1 will ask for) */
-    R->exits[x.v].room = 2 * size;
+    R->exits[x.v].room = 2 * size | 1;
   return 1;
 }
 

@@ -2,7 +2,8 @@
 -- Tables that live shortly in loops: constructors (with fields by name and by
 -- number, nested, with a metatable, of functions that make objects), fields read,
 -- written, added and set to nil, operators and methods written in Lua that
--- return new objects, 'type' and 'setmetatable' in all places, tables that
+-- return new objects, 'type' and 'setmetatable' in all places, functions in
+-- fields, closures over the locals that have the tables, tables that
 -- escape on some way only (upvalue, field, call, return, yield, error, exit
 -- of the loop), and the debug library looking at them.
 -- Run: testes-jit/fuzz.sh --gen virt --stock --seeds 1..2000
@@ -36,10 +37,12 @@ local function show (v, d)
     return "{" .. table.concat(t, ",") .. "|" .. n .. (m == C and "C" or m == D and "D" or m and "?" or "") .. "}"
   end
   if math.type(v) == "float" then return v ~= v and "nan" or ("%.10g"):format(v) .. "f" end
-  return type(v) == "function" and "F" or tostring(v)
+  return type(v) == "function" and "F" or type(v) == "userdata" and "U" or tostring(v)
 end
 local function put (v) keep[#keep % 40 + 1] = v; return v end
 local function pass (v) cnt = cnt + 1; return v end
+local function inc (v) return num(v) + 1 end
+local function two (v) return num(v) * 2 end
 ]]
 local V = {"p", "q", "r"}           -- locals with tables (or numbers)
 local F = {"x", "y", "z", "x", "y"}
@@ -64,7 +67,8 @@ end
 local function val (d)                -- any value for a field
   local r = R(12)
   if r <= 7 then return numb(d) elseif r == 8 then return pick{"nil", "true", "'s'", "false"}
-  elseif r <= 10 and d < 2 then return obj(d + 1) else return pick(V) end
+  elseif r <= 10 and d < 2 then return obj(d + 1)
+  elseif r == 11 then return pick{"inc", "two", "io.stdout", "math.abs"} else return pick(V) end
 end
 local function ctor (d)
   local t, seen = {}, {}
@@ -116,14 +120,14 @@ for _, m in ipairs{"C", "D"} do
 end
 local function stat (d)
   local a, b, f = pick(V), pick(V), pick(F)
-  local r = R(30)
+  local r = R(34)
   if r <= 4 then return ("%s = %s"):format(pick{"p", "q"}, vec(0))
   elseif r <= 7 then return "r = " .. obj(0)
   elseif r <= 10 then return ("if type(%s) == 'table' then s = (s + num(%s.%s)) %% 65521 end"):format(a, a, f)
   elseif r <= 12 then return ("if type(%s) == 'table' then %s.%s = %s end"):format(a, a, f, val(1))
   elseif r == 13 then return ("if type(%s) == 'table' and getmetatable(%s) then s = (s + num(%s:len())) %% 65521 end"):format(a, a, a)
   elseif r == 14 then return ("if type(%s) == 'table' and getmetatable(%s) then r = %s:dup(%s) end"):format(a, a, a, val(1))
-  elseif r == 15 then return ("local t = type(%s) if t == %s then s = s + 1 %send"):format(a, pick{"'table'", "'number'", "'nil'"}, chance(30) and "log[1] = t " or "")
+  elseif r == 15 then return ("local t = type(%s) if t == %s then s = s + 1 %send"):format(a, pick{"'table'", "'number'", "'nil'", "'userdata'", "'function'"}, chance(30) and "log[1] = t " or "")
   elseif r == 16 then return ("if i %% %d == %d then put(%s) end"):format(R(2, 50), R(0, 1), a)
   elseif r == 17 then return ("up = %s"):format(a)
   elseif r == 18 then return pick{"p = pass(q)", "q = pass(q)", "r = pass(p)", "r = pass(r)"}
@@ -148,11 +152,19 @@ local function stat (d)
       "if i % 45 == 3 and co then coroutine.yield(" .. a .. ") end", "if i == 150 then error(" .. a .. ") end"}
   elseif r == 28 then return ("if %s == %s then s = s + 1 end"):format(a, b)
   elseif r == 29 and d < 2 then return ("for _ = 1, 3 do if type(r) == 'table' then r = r.%s end end"):format(pick{"x", "y"})
+  elseif r <= 32 then
+    local g = pick{"inc", "two"}
+    return ("do local o = {a = %s, x = %s} s = (s + o.a(i)) %% 65521 %s if type(o.a) == 'function' then s = (s + o.a(%s)) %% 65521 end end"):format(
+      g, numb(1), pick{"", "if i % 9 == 4 then o.a = 5 end", "o.a = two", "if i > 200 then o.a = 0.5 end", "if sw then o.a = o.x end"}, numb(1))
+  elseif r == 33 then return pick{"s = (s + num(get())) % 65521", "set(" .. val(1) .. ")", "if i % 30 == 7 then return get, get end",
+      "if i % 11 == 5 then set(r) end", "do local g = function () return " .. a .. " end s = (s + num(g())) % 65521 if i % 60 == 3 then up = g() end end"}
   else return ("s = (s + num(%s)) %% 65521"):format(a) end
 end
 for j = 1, 3 do
   w(("local function f%d (n, p, q, co)"):format(j))
   w("local r, s = " .. pick{"nil", "p", "{x = 1}", "3"} .. ", 0")
+  local c = pick(V)
+  w(("local get, set = function () return %s end, function (v) %s end"):format(c, chance(50) and c ~= "r" and "" or c .. " = v"))
   w("for i = 1, n do")
   for _ = 1, R(3, 8) do
     local t = stat(0)
@@ -165,7 +177,7 @@ end
 w[[
 local function run (name, f, ...)
   local t = table.pack(pcall(f, ...))
-  for i = 1, t.n do t[i] = i > 1 and type(t[i]) == "string" and (t[i]:gsub("0x%x+", "ADDR")) or show(t[i]) end
+  for i = 1, t.n do if type(t[i]) == "function" then t[i] = t[i]() end t[i] = i > 1 and type(t[i]) == "string" and (t[i]:gsub("0x%x+", "ADDR")) or show(t[i]) end
   print(name, table.concat(t, " ", 1, t.n))
 end
 for j, f in ipairs{f1, f2, f3} do

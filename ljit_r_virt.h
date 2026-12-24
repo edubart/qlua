@@ -67,9 +67,8 @@ static int typesite (TR *R, int pc) {
       !ttisshrstring(k = &KT(R, pc)[GETARG_B(j)]) || builtin(R, pc, 0) != MO_TYPE)
     return 0;
   for (ty = LUA_TTHREAD; ty >= 0; ty--)  /* (there are two "userdata") */
-    if (strcmp(getstr(tsvalue(k)), ttypename(ty)) == 0 && ty != LUA_TUSERDATA)
-      break;
-  return ty + 1;
+    if (strcmp(getstr(tsvalue(k)), ttypename(ty)) == 0) break;
+  return (ty == LUA_TUSERDATA) ? 0 : ty + 1;
 }
 
 /* the one of which 'v' is the guess ('newsite'), or NULL */
@@ -145,6 +144,21 @@ static void locals (TR *R, uint64_t *b, int c, int pc) {
       if (pc - x->start < p->locvars[i].endpc) { SETBIT(b, x->off + n); n++; }
     if (c == 0) return;
     pc = x->callpc; c = x->parent;
+  }
+}
+
+/* and those that a closure may have as an upvalue: in the frames of 'c' and its
+   callers, wherever they are */
+static void captured (TR *R, uint64_t *b, int c) {
+  int i, j;
+  if (luaJ_mutated("t2.virt.upval")) return;
+  for (;; c = R->ctx[c].parent) {
+    const Ctx *x = &R->ctx[c];
+    for (i = 0; i < x->p->sizep; i++)
+      for (j = 0; j < x->p->p[i]->sizeupvalues; j++)
+        if (x->p->p[i]->upvalues[j].instack)
+          SETBIT(b, x->off + x->p->p[i]->upvalues[j].idx);
+    if (c == 0) return;
   }
 }
 
@@ -314,6 +328,7 @@ static int liveness (TR *R) {
         locals(R, b, R->ctxof[pc], pc);
       for (j = CT(R, pc)->off + CT(R, pc)->p->maxstacksize; j < R->nf; j++)
         CLRBIT(b, j);  /* (above its frame) */
+      captured(R, b, R->ctxof[pc]);
       for (w = 0; w < 4; w++)
         if (b[w] & ~o[w]) { o[w] |= b[w]; changed = 1; }
     }
@@ -467,8 +482,10 @@ static int setconst (TR *R, int a, const TValue *v) {
   Opnd x;
   if (ty) {
     opk(&x, v);
-    return def(R, a, ty, &d) && (R->mode != M_EMIT ||
-      ((ty == TY_INT ? iload(R, d, &x) : floadf(R, d, &x)) && stdef(R, a, ty, d)));
+    if (!def(R, a, ty, &d)) return 0;
+    newvalues(R, a, a + 1);
+    return R->mode != M_EMIT ||
+      ((ty == TY_INT ? iload(R, d, &x) : floadf(R, d, &x)) && stdef(R, a, ty, d));
   }
   if (!defmem(R, a)) return 0;
   newvalues(R, a, a + 1);

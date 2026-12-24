@@ -173,3 +173,29 @@ local function reg(n, q) for i = 1, n do q = 2.25 * q end return q end
 local bad = 0
 for i = 1, 400 do local q = reg(5, new(2.5, 1)) if q.x ~= 2.5 * 2.25 ^ 5 or q.y ~= 2.25 then bad = bad + 1 end end
 print(bad)
+-- a local that a closure has, which its own function does not read any more
+local get
+local function capt(m, c)
+  local p = {x = 0} get = function() return p.x end
+  local n = 0
+  for i = 1, m do p = {x = i, y = 1} n = n + p.x + p.y + p.x if i == c then return end end
+end
+bad = 0
+for i = 1, 200 do capt(20, i % 19 + 1) if get() ~= i % 19 + 1 then bad = bad + 1 end end
+print(bad)
+-- a constant in the place of a function
+local function g(x) return x + 1 end
+local function repl(n, v)
+  local s = 0
+  for i = 1, n do
+    local t = {f = g, y = i} s = s + t.f(i)
+    if i == n - 2 then t.f = 5 end
+    s = s + t.y + t.f(2)
+  end
+  return s
+end
+print(pcall(repl, 50)) print(pcall(repl, 400))
+-- both kinds of userdata have one name
+local function isud(x) if type(x) == "userdata" then return 1 end return 0 end
+local function uds(v, n) local c = 0 for i = 1, n do c = c + isud(v) if type(v) ~= "userdata" then c = c + 1000 end end return c end
+print(uds(io.stdout, 100), uds(1, 100))

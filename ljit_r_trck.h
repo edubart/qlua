@@ -509,6 +509,7 @@ static int ckbuiltin (Ck *K, CkSt *S) {
   if (m == MO_SETMT) {
     int k = ckvt(R, x);
     if (c != 1) A[0] = x;
+    else A[0] = S->L[2][a] = S->mem[a];  /* (nor of this one) */
     if (k >= 0 && S->L[0][CNT(k)] <= 0xff) {
       S->L[1][VMETA(&R->vo[k])] = B[1];
       S->L[1][CNT(k)] = S->L[0][CNT(k)] | 0x100;
