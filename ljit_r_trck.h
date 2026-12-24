@@ -101,7 +101,7 @@ static void cklist (TR *R) {
     fprintf(stderr, " slot %d keeps, in the loop at %d, %c of %d", KEPT(R) + n,
             v->h + 1, "?ift"[v->ty], (int)(v->b & 0xff) - 1);
     if (v->key) fprintf(stderr, ".%s\n", getstr(gco2ts((GCObject *)v->key)));
-    else if (v->op) fprintf(stderr, "[%d]\n", (int)v->c);
+    else if (v->op == 1) fprintf(stderr, "[%d]\n", (int)v->c);
     else fprintf(stderr, "[%d%+d]\n", (int)(v->c & 0xff) - 1, (int)(v->c >> 8) - 127);
   }
   for (it = 0; it < R->nitems; it++) {
@@ -346,7 +346,8 @@ static Val ckfixed (const Val *L, const State *d, uint32_t s) {
    to have it is right if the machine has that value */
 static void ckkeptis (TR *R, Val *L, const State *d, int k) {
   const Kept *v = &R->kept[k];
-  L[KEPT(R) + k] = ckload(v->key, ckfixed(L, d, v->b), v->key ? 0 :
+  L[KEPT(R) + k] = ISSUM(v) ? arithval(v->op == OP_MUL ? '*' : '+',
+                                       ckfixed(L, d, v->b), ckfixed(L, d, v->c)) : ckload(v->key, ckfixed(L, d, v->b), v->key ? 0 :
       v->op ? vint((lua_Integer)v->c) : ckfixed(L, d, v->c));
 }
 
@@ -369,6 +370,7 @@ static void ckkept (Ck *K, const Val *B, Val *A, int notab) {
   for (k = 0; k < R->nkept; k++) {
     const Kept *v = &R->kept[k];
     ckkeptis(R, A, NULL, k);
+    if (ISSUM(v)) continue;
     if (plan == P_BRIDGE || (plain && ((set && plan != P_SET) ||
         (set && v->key == NULL && !(notab && v->ty == TY_TAB)) ||
         (op == OP_CALL && v->key == NULL && setsitem(R, K->pc)) ||
