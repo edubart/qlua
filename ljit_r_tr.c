@@ -2934,8 +2934,9 @@ static int edgenode (TR *R, int tpc) {
   if (R->mode == M_EMIT) {
     m = N->succ[N->nsucc];
     if ((m < 0 || R->nodes[m].pc != tpc) && !luaJ_mutated("t2.mm.route")) {
-      if (GET_OPCODE(R->code[R->pc]) == OP_CALL && !R->inl[R->pc] &&
-          typesite(R, R->pc)) return -1;  /* (no way for MARK, who knew the type:
+      OpCode op = GET_OPCODE(R->code[R->pc]);
+      if (op == OP_TEST || op == OP_EQK || (op == OP_CALL && !R->inl[R->pc] &&
+          typesite(R, R->pc))) return -1;  /* (no way for MARK, who knew the type:
                                           what has it found no register) */
       R->why = "another edge";  /* MARK believed in a fact that did not last */
       return -2;
@@ -6153,13 +6154,10 @@ static int lower (TR *R, int n) {
   }
   else if (R->nkept && op >= OP_SETTABUP && op <= OP_SETFIELD &&
            (R->into = stkept(R, pc)) < -1) return 0;
+  if ((d = onlyway(R, pc)) != 0) return d > pc ? fall(R, d) : jumpback(R, d);
   if (R->anyvirt) {
     d = lowvirt(R, pc);
     if (d >= 0) return d;
-    if (R->mode == M_EMIT && !R->pred[pc] &&
-        op == OP_TEST && R->nodes[n].succ[0] >= 0 &&
-        R->nodes[R->nodes[n].succ[0]].pc != tgt(R, pc, JIT_HOLE_TARGET))
-      return fail(R, "type forgotten");  /* (as in 'lowself') */
     d = kind(R, pc, peekn);
     if (R->nv > 0 && !(op == OP_MOVE || R->inl[pc] || d == P_RET || d == P_SETMT || d == P_TYPE || d == P_VARG)
         && !realargs(R, pc)) return 0;
@@ -6267,10 +6265,6 @@ static int lower (TR *R, int n) {
     case P_GETGLOB: return lowgetglob(R, pc);
     case P_NEWT: return lownewt(R, pc);
     default:
-      if (op == OP_TEST && factof(R, a, LY_IS) < MAXFACTS) {  /* (it is not false) */
-        int t = wayof(R, pc, 1);
-        return t > pc ? fall(R, t) : jumpback(R, t);
-      }
       return op == OP_SELF ? lowself(R, pc) : memop(R, pc);
   }
 }

@@ -819,6 +819,21 @@ static int wayof (TR *R, int pc, int c) {
   return c == GETARG_k(R->code[pc]) ? tgt(R, pc, JIT_HOLE_TARGET) : pc + 2;
 }
 
+/* where the TEST at 'pc', or the EQK with a constant of another type, goes by
+   what is known of the slot; 0: not known, or the way that is cut off */
+static int onlyway (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  int s = srcof(R, GETARG_A(i)), v = R->cur[s], ty = TYPE(v), no = R->pred[pc];
+  int c = GET_OPCODE(i) == OP_TEST, t;  /* (a number or table is not false) */
+  if (!c && GET_OPCODE(i) != OP_EQK) return 0;
+  if (ISVT(v)) ty = TY_TAB;
+  if (c ? !ty && factof(R, s, LY_IS) == MAXFACTS && !luaJ_mutated("t2.way.test") :
+      (!ty && !luaJ_mutated("t2.way.eq")) || (ty != TY_TAB &&
+      ttisnumber(&KT(R, pc)[GETARG_B(i)]) && !luaJ_mutated("t2.way.num"))) return 0;
+  t = wayof(R, pc, c);
+  return (no && (t == pc + 2) == (no == 2)) ? 0 : t;
+}
+
 /* 'type(x) == "name"', the call at 'pc' and the test after it, whose result
    nobody else uses: one test of x's tag, or none when its type is known */
 static int lowtype (TR *R, int pc) {
@@ -873,13 +888,9 @@ static int lowvirt (TR *R, int pc) {
   }
   if (R->retto[pc] >= 0 || op == OP_MOVE || R->inl[pc] || ISVARG(R, pc)) return -1;
   if (R->nv == 0) return -1;
-  if ((op == OP_SETFIELD || op == OP_SETI || op == OP_SETLIST || op == OP_TEST)
-      && ISVT(R->cur[a])) {
+  if ((op == OP_SETFIELD || op == OP_SETI || op == OP_SETLIST) &&
+      ISVT(R->cur[a])) {
     VObj *o = &R->vo[k = SRC(R->cur[a])];
-    if (op == OP_TEST) {
-      j = wayof(R, pc, 1);
-      return j > pc ? fall(R, j) : -1;
-    }
     if (findfb(R, pc, a, 3) != NULL) return -1;
     if (op == OP_SETLIST) {
       int n = (int)GETARG_vB(i);
