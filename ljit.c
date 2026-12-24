@@ -91,6 +91,7 @@ JIT_FINGERPRINT(JIT_FPCHK)
 typedef struct JitState {
   JitHint hint;     /* first (ljit.h) */
   JitLibEntry libtab[JIT_LIBTAB + JIT_LIBPAD];  /* second: luaJ_libtab */
+  JitMethod methods[JIT_METHODS];  /* third: luaJ_method */
   int on;           /* 0: code cannot be made executable any more */
   int threshold, t2region, t2guard;  /* LUA_JIT_THRESHOLD */
   int stress;       /* LUA_JIT_STRESS=exit */

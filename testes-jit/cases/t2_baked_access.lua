@@ -1,5 +1,5 @@
 -- Accesses by a string key in regions, compiled for the place where the key was
--- (ljit_s_tm.c, 'bGETFIELD' to 'bSELF'), and what may be there later: another
+-- (ljit_s_tm.c, 'bGETFIELD' and 'bSETFIELD'), and what may be there later: another
 -- table size, another key, no value, another kind of value.  The tables are in
 -- slots that no register has.
 
@@ -124,8 +124,8 @@ for i = 0, 63 do                     -- (keys in all orders)
 end
 
 -- the method of a class, called and not inlined, is found where the last one
--- was (bSELF): the metatable has another key at the place of '__index' (point
--- t2.self.indexkey; one node: every key is at the same place)
+-- was: the metatable has another key at the place of '__index' (one node: every
+-- key is at the same place)
 do
   local function new (C, k) return setmetatable({v = 1}, {[k] = C}) end
   local function class (n)
