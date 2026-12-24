@@ -3188,6 +3188,17 @@ static Ref leavenode (TR *R, int pc) {
   return newguard(R, pc, findfb(R, pc, GETARG_A(R->code[pc]), 4) != NULL ? 3 : 4);
 }
 
+/* the slow path of a store.  In a loop over 'pairs' it may be taken in every
+   turn, by new items of a copy, and tier 1's step of 'pairs' calls C: when it
+   is taken again and again the next version has the bridge ('kind') */
+static Ref leaveset (TR *R, int pc) {
+  int h = R->loop[pc];
+  if (GET_OPCODE(R->code[pc]) != OP_SETTABLE || h < 0 ||
+      R->ipair[R->lhead[h]] != 2 || luaJ_mutated("t2.set.leave"))
+    return newslow(R, pc, 0);
+  return newguard(R, pc, 3);
+}
+
 /*
 ** The edges of an instruction that keeps tier 1's continuations (memory
 ** operations, bridges); 'it': its item, 'w': its slow path.
@@ -3466,7 +3477,7 @@ static int memop (TR *R, int pc) {
   if (!killslots(R, lo, hi)) return 0;
   if (op == OP_SETUPVAL && !killcopies(R, R->nr)) return 0;
   if (R->mode == M_EMIT) {
-    w = newslow(R, pc, 0);
+    w = leaveset(R, pc);
     if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK)) &&
         !luaJ_mutated("t2.tabup.ok") &&
         !exititem(R, upvitem(R, JIT_ST_tr_upok, v), w)) return 0;
@@ -4301,7 +4312,7 @@ static int lowset (TR *R, int pc) {
     int pre = el < 0 ? (known ? 'k' : t < 0 ? "ah"[hs] : 'p') : t < 0 ? 'r' : 'x';
     if (!keyname(R, ks, &b, t)) return 0;
     w = (el >= 0 || known) ? ref(K_NEXT, 0) : (isval && !hs) ?
-        newguard(R, pc, 5) : newslow(R, pc, 0);
+        newguard(R, pc, 5) : leaveset(R, pc);
     if (isreg && v.ty == TY_FLT && (pre == 'a' || pre == 'h')) {
       if (!movereg(R, TY_FLT, 7, v.reg)) return 0;
       v.reg = 7;
