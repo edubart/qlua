@@ -57,7 +57,7 @@
 #include "lstate.h"
 
 /* region states */
-#define T2S_NEW		0	/* not compiled yet: when the probe runs */
+#define T2S_NEW		0	/* not compiled yet */
 #define T2S_ON		1	/* compiled and enabled */
 #define T2S_OFF		2	/* rejected or disabled */
 
@@ -85,7 +85,7 @@ typedef struct JitT2Ref {
   int state;              /* T2S_* */
   int head, end;          /* first and last pc (loops: the back-edge) */
   int fun;                /* a function body, entered from its prologue */
-  uint32_t nhot;          /* times the probe ran without code */
+  uint32_t nhot;          /* the probe counts it down to 0, then compiles */
   uint32_t nentry;        /* entries (counted by the region code) */
   uint32_t ndeopt;        /* type checks that failed */
   struct JitT2Proto *owner;
