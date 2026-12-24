@@ -1,8 +1,8 @@
 -- tier 2: a region gets no more versions once they have T2_MAXCODE bytes of
 -- code (point t2.ver.cap); then a check that fails goes to tier 1.  Each of
--- 54 parameters fails a check of its own.  (Pinned: 20 to 29 regions, as
+-- 54 parameters fails a check of its own.  (Pinned: 30 to 39 regions, as
 -- the size of the code depends on the build; without the limit it is 74.)
--- decide: , compiled 2
+-- decide: , compiled 3
 local N, p, b = 54, {}, {}
 for k = 1, N do p[k] = "a" .. k; b[k] = "s = s + a" .. k .. " * i" end
 local f = load("return function (n, " .. table.concat(p, ", ") .. [[)
