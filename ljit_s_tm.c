@@ -520,7 +520,8 @@ JIT_STENCIL(pnext) {
 #define BK_OVER(h,tg,rw)  \
   (T_PLAIN(tg, 0) ||  \
    (novariant(tg) == LUA_TNIL ? JIT_MUTATED("t2.bk." rw "nil") :  \
-    !(t_cold(h)->flags & WATCHED) || JIT_MUTATED("t2.bk." rw "fn")))
+    !(t_cold(h)->flags & WATCHED) || JIT_MUTATED("t2.bk." rw "fn") ||  \
+    T_CHANGED(h)))
 /* check type and key of the node, then 'more'.  (The 'asm': or GCC computes the
    node's address, instead of three uses with the offset in them) */
 #define BK_AT(p)	((Node *)((p) + JIT_U32(B)))
@@ -743,67 +744,86 @@ JIT_STENCIL(bGETTABUP) {
 #define BS_IS(n,k,vt,mut)  \
   ((jit_likely(keyval(n).gc == (GCObject *)(k)) || JIT_MUTATED(mut "key")) &&  \
    (jit_likely(jit_kvtags(n) == TM_KVR(vt)) || JIT_MUTATED(mut "tag")))
-/* a method: along the metatables whose way is known ('JitMethod').  The value
-   for 'key' that 'mt' leads to, 'v', or 'break' */
-#define TM_WAY(t,k,v)  \
-  { const JitMethod *m_ = luaJ_method(L, t, k);  \
-    if ((jit_unlikely(m_->mt != t) && !JIT_MUTATED("t2.method.mt")) ||  \
-        (jit_unlikely(m_->key != k) && !JIT_MUTATED("t2.method.key")) ||  \
-        (jit_unlikely(m_->seen != luaJ_changes) &&  \
-         !JIT_MUTATED("t2.method.seen"))) break;  \
-    v = m_->v; }
-/* the method 'key' of table 'h', its own or that of its class; or 'v' is something
-   else, or 0 */
-#define TM_METHOD(h,key,v)  \
+/* what table 'h' itself has for 'key' goes to R[A]; if it has nothing, all goes on */
+#define TM_OWN(h,key)  \
   { const Node *n = MAINPOS(h, JIT_S32(KC_HASH));  \
-    v = 0;  \
-    while (jit_likely(keyval(n).gc != obj2gco(key))) {  \
-      int nx = gnext(n);  \
-      if (jit_unlikely(nx != 0)) { n += nx; continue; }  \
-      h = h->metatable;  \
-      TM_WAY(h, key, v)  \
-      if (jit_unlikely(v & 3)) break;  \
-      s2v(ra)->value_.p = (void *)v; settt_(s2v(ra), ctb(LUA_VLCL));  \
-      JIT_NEXT();  \
-    }  \
-    T_COLDREGS();  \
-    if (keyval(n).gc == obj2gco(key) && keyisshrstr(n) && !isempty(gval(n))) {  \
-      setobj(L, s2v(ra), gval(n)); JIT_NEXT(); } }
+    for (;;) {  \
+      int nx;  \
+      if (jit_unlikely(keyval(n).gc == obj2gco(key))) {  \
+        T_COLDREGS();  \
+        if (!isempty(gval(n)) && keyisshrstr(n)) {  \
+          setobj(L, s2v(ra), gval(n)); JIT_NEXT(); }  \
+      }  \
+      nx = gnext(n);  \
+      if (jit_likely(nx == 0)) break;  \
+      n += nx;  \
+    } }
+/* what the metatable 'mt' leads to for 'key', if that is known, or 3 */
+#define TM_WAY(m,mt,key)  \
+  ((jit_likely((m)->mt == mt) || JIT_MUTATED("t2.method.mt")) &&  \
+   (jit_likely((m)->key == key) || JIT_MUTATED("t2.method.key")) &&  \
+   (jit_likely((m)->seen == luaJ_changes) ||  \
+    JIT_MUTATED("t2.method.seen")) ? (m)->v : 3)
+/* the method K[C] of an object: its own, or along the metatables whose way is
+   known ('JitMethod'), else looked for and noted */
 JIT_STENCIL(SELF) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
   Value o = rb->value_;
   lu_byte tt = rawtt(rb);
   const TString *key = tsvalue(JIT_KC);
+  Table *mt;
+  JitMethod *m;
   uintptr_t v;
+  int k;
   s2v(ra + 1)->value_ = o; settt_(s2v(ra + 1), tt);
   if (jit_likely(tt == ctb(LUA_VTABLE))) {
     const Table *h = gco2t(o.gc);
-    TM_METHOD(h, key, v)
-    for (int n_ = 0; (v & 1) && n_ < 100; n_++) {  /* (it may be a circle) */
-      h = (const Table *)(v - 1);
-      key = tsvalue(JIT_KC);
-      TM_METHOD(h, key, v)
-    }
+    TM_OWN(h, key)
+    mt = h->metatable;
   }
-  else if (jit_likely(novariant(tt) == LUA_TSTRING) ||
-           tt == ctb(LUA_VUSERDATA)) do {
-    const Table *mt = novariant(tt) == LUA_TSTRING ? G(L)->mt[LUA_TSTRING]
-                                                   : gco2u(o.gc)->metatable;
-    if (jit_unlikely(mt == NULL)) break;
-    TM_WAY(mt, key, v)
-    if ((v & 3) != 2) break;
-    s2v(ra)->value_.p = (void *)(v - 2); settt_(s2v(ra), LUA_VLCF);
+  else if (novariant(tt) == LUA_TSTRING) mt = G(L)->mt[LUA_TSTRING];
+  else if (tt == ctb(LUA_VUSERDATA)) mt = gco2u(o.gc)->metatable;
+  else JIT_GOTO(X0);
+  m = luaJ_method(L, mt, JIT_S32(KC_HASH));
+  v = TM_WAY(m, mt, key);
+  if (jit_likely((v & 3) == 0)) {
+    s2v(ra)->value_.p = (void *)v; settt_(s2v(ra), ctb(LUA_VLCL));
     JIT_NEXT();
-  } while (0);
+  }
+  T_COLDREGS();
+  for (k = 0; k < 100; k++) {  /* (it may be a circle) */
+    const Table *h;
+    if (v == 3) {
+      const TValue *f;
+      if (mt == NULL) {
+        if (rawtt(s2v(ra + 1)) != ctb(LUA_VTABLE)) break;  /* an error */
+        setnilvalue(s2v(ra)); JIT_NEXT();
+      }
+      f = t_hgetstr(mt, G(L)->tmname[TM_INDEX]);
+      if (f == NULL || !ttistable(f)) break;
+      h = hvalue(f);
+      f = t_hgetstr(h, key);
+      if (f == NULL || isempty(f)) v = (uintptr_t)h + 1;
+      else if (ttisLclosure(f)) v = (uintptr_t)gcvalue(f);
+      else if (ttislcf(f) && !((uintptr_t)fvalue(f) & 3))
+        v = (uintptr_t)fvalue(f) + 2;
+      else { setobj(L, s2v(ra), f); JIT_NEXT(); }
+      mt->flags |= WATCHED; ((Table *)(uintptr_t)h)->flags |= WATCHED;
+      m->mt = mt; m->key = key; m->seen = luaJ_changes; m->v = v;
+    }
+    if (!(v & 1)) {
+      s2v(ra)->value_.p = (void *)(v & ~(uintptr_t)2);
+      settt_(s2v(ra), v & 2 ? LUA_VLCF : ctb(LUA_VLCL));
+      JIT_NEXT();
+    }
+    h = (const Table *)(v - 1);
+    TM_OWN(h, key)
+    mt = h->metatable;
+    m = luaJ_method(L, mt, JIT_S32(KC_HASH));
+    v = TM_WAY(m, mt, key);
+  }
   JIT_GOTO(X0);
-}
-/* when that failed, all in the slots: the method PC0 by C.  The region goes on */
-JIT_STENCIL(findmethod) {
-  int done;
-  T2_KEEP(done = luaJ_h_method(L, JIT_RA, (TString *)JIT_U64(PC0)))
-  if (jit_likely(done)) JIT_GOTO(TARGET);
-  JIT_NEXT();
 }
 /* R[A] := the string key PC0 of the table in the upvalue UVB of the inlined
    callee, the Lua closure in slot RB */

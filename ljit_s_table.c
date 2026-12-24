@@ -221,18 +221,23 @@ Table *t_cold (Table *h) {
 }
 
 /*
-** May the value with tag 'tg' of a string key in 'h' be replaced?  Not nil, nor
-** what the methods of a watched table are found by: a function, or the table at
-** '__index'.  The usual ones first: neither, nor of a type in 'more'.
+** May the value with tag 'tg' of a string key in 'h' be replaced?  Not nil.  If
+** methods of a watched table may be found by it (a function, or the table at
+** '__index'), that is a change, unless it is known to be 'none'.  The usual
+** ones first: neither, nor of a type in 'more'.
 */
 #define T_BIT(t)	(1u << ((t) & 31))
 #define T_PLAIN(tg,more)  \
 	jit_likely(~(T_BIT(LUA_VNIL) | T_BIT(LUA_VEMPTY) | T_BIT(LUA_VLCL) |  \
 	             T_BIT(LUA_VLCF) | (more)) >> ((tg) & 31) & 1)
-#define T_OVER(h,tg,nilpoint)  \
+#define T_CHANGED(h)  /* 'luaJ_changed' */  \
+	((h)->flags &= cast_byte(~WATCHED),  \
+	 __atomic_fetch_add(&luaJ_changes, 1, __ATOMIC_RELAXED), 1)
+#define T_OVER(h,tg,none,nilpoint)  \
 	(T_PLAIN(tg, T_BIT(LUA_VTABLE)) ||  \
 	 ((novariant(tg) != LUA_TNIL || JIT_MUTATED(nilpoint)) &&  \
-	  (!(t_cold(h)->flags & WATCHED) || JIT_MUTATED("t1.class.watch"))))
+	  (!(t_cold(h)->flags & WATCHED) || (none) ||  \
+	   JIT_MUTATED("t1.class.watch") || T_CHANGED(h))))
 
 /* the per-site cache slots of this pc */
 #define T_CACHE0	(&JIT_DATA(NCACHE)[0])
@@ -797,9 +802,12 @@ JIT_STENCIL(LEN) {
       lu_byte vt_ = rawtt(rc_);  \
       Value vv_ = rc_->value_;  \
       lu_byte tg_ = rawtt(slot_);  \
-      if (T_OVER(h_, tg_, "t1.setstr.nonnil") ||  \
-          /* ('self.__index = self' in each call) */  \
-          (!ttisnil(slot_) && tg_ == vt_ && slot_->value_.gc == vv_.gc)) {  \
+      if (T_OVER(h_, tg_,  \
+                 /* ('self.__index = self' in each call) */  \
+                 (tg_ == vt_ && slot_->value_.gc == vv_.gc) ||  \
+                 (tg_ == ctb(LUA_VTABLE) &&  \
+                  tsvalue(JIT_KB) != G(L)->tmname[TM_INDEX]),  \
+                 "t1.setstr.nonnil")) {  \
         slot_->value_ = vv_; jit_setkvtags(slot_, vt_);  \
         T_BARRIERNEXT(h_, vt_, vv_)  \
       }  \
@@ -881,7 +889,7 @@ T_SETTABUP(SETTABUP__k, 1)
   { Table *h_ = hvalue(s2v(ra));  \
     TValue *slot_ = get;  \
     if (jit_likely(slot_ != NULL) &&  \
-        T_OVER(h_, rawtt(slot_), "t1.settable.nonnil")) {  \
+        T_OVER(h_, rawtt(slot_), 0, "t1.settable.nonnil")) {  \
       lu_byte vt_ = rawtt(rc);  \
       Value vv_ = rc->value_;  \
       slot_->value_ = vv_; settt_(slot_, vt_);  \
