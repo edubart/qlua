@@ -325,7 +325,11 @@ int luaJ_h_method (lua_State *L, StkId ra, TString *key) {
       mt = hvalue(o)->metatable;
       if (mt == NULL) { setnilvalue(s2v(ra)); return 1; }
     }
-    else if (!ttisstring(o) || (mt = G(L)->mt[LUA_TSTRING]) == NULL) return 0;
+    else {
+      mt = ttisstring(o) ? G(L)->mt[LUA_TSTRING] :
+           ttisfulluserdata(o) ? uvalue(o)->metatable : NULL;
+      if (mt == NULL) return 0;
+    }
     o = luaH_Hgetshortstr(mt, index);
     if (isempty(o)) return 0;
     if (ttistable(o)) {

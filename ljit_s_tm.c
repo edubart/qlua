@@ -778,8 +778,11 @@ JIT_STENCIL(SELF) {
       TM_METHOD(h, key, v)
     }
   }
-  else if (novariant(tt) == LUA_TSTRING) do {
-    const Table *mt = G(L)->mt[LUA_TSTRING];
+  else if (jit_likely(novariant(tt) == LUA_TSTRING) ||
+           tt == ctb(LUA_VUSERDATA)) do {
+    const Table *mt = novariant(tt) == LUA_TSTRING ? G(L)->mt[LUA_TSTRING]
+                                                   : gco2u(o.gc)->metatable;
+    if (jit_unlikely(mt == NULL)) break;
     TM_WAY(mt, key, v)
     if ((v & 3) != 2) break;
     s2v(ra)->value_.p = (void *)(v - 2); settt_(s2v(ra), LUA_VLCF);
