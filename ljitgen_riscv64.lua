@@ -131,14 +131,14 @@ function M.classify (ins, code)
     ins.br, ins.dst = "jmp", s + joffset(i)
   elseif op == 0x67 then  -- jalr
     if rd == 1 then ins.call = true
-    elseif i == 0x8067 then ins.ret, ins.term = true, true
+    elseif i == 0x8067 then ins.slow, ins.term = true, true
     elseif rd == 0 then ins.term = true
     else return false
     end
   elseif i == 0x100073 then ins.term = true  -- ebreak
   elseif i & 3 ~= 3 then return false  -- a compressed instruction
   end
-  ins.slow = ins.call or ins.ret or
+  ins.slow = ins.slow or ins.call or
              i & 0x800fffff == 0x80010113  -- addi sp, sp, -n
   return true
 end

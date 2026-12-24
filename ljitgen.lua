@@ -53,14 +53,11 @@ for i, h in ipairs(HOLES) do HOLEIDX[h[1]] = { id = i - 1, cls = h[2] } end
 
 -- external symbols stencils may reference:
 -- the JIT's own helpers, Lua core internals ('luaX_' with an upper-case
--- letter: never the 'lua_'/'luaL_' API, invariant I16), and a few libc
--- functions GCC or the core macros may use.
+-- letter: never the 'lua_'/'luaL_' API, invariant I16), the libc functions
+-- that GCC may call on its own, and those of libm of the math library's
+-- inline builtins (ljit_s_intr.c).
 local LIBC = {
   memcpy = true, memmove = true, memset = true, memcmp = true,
-  fmod = true, pow = true, floor = true, ceil = true, ldexp = true,
-  frexp = true, sqrt = true, strcoll = true, strlen = true, strcmp = true,
-  abort = true,
-  -- libm functions of the math library's inline builtins (ljit_s_intr.c)
   sin = true, cos = true, asin = true,
   atan2 = true, exp = true, log = true,
 }
@@ -143,8 +140,8 @@ end
 --  * blocks are re-laid out: the hot trace (from the entry, following
 --    GCC's fall-through and unconditional jumps) forms the stencil's
 --    main part, so that it ends in its final 'jmp HOLE' (strippable by
---    the emitter); every other block (warm or slow) goes to the cold
---    part, which the emitter places after the function's hot code;
+--    the emitter); every other block goes to the cold part, which the
+--    emitter places after the function's hot code;
 --  * local branches are re-encoded (short when they fit), cross-part
 --    branches use JIT_T_LOCAL relocations (offset in the virtual image
 --    main..cold, 'id' = PC bias).
@@ -230,8 +227,7 @@ local function relayout (st, insns, tailed)
     add(b.fall)
     for _, ins in ipairs(b.body) do add(ins.dstb) end
   end
-  -- slow blocks: calls, stack frames, exits; warm: reachable from the
-  -- entry without entering a slow block
+  -- slow blocks: calls, stack frames, exits
   local EXITS = { JIT_HOLE_X0 = true, JIT_HOLE_X1 = true, JIT_HOLE_X2 = true,
                   JIT_HOLE_XT = true }
   local slow = {}
@@ -243,46 +239,9 @@ local function relayout (st, insns, tailed)
       end
     end
   end
-  local warm = { [1] = true }
-  stack = { 1 }
-  while #stack > 0 do
-    local b = blocks[table.remove(stack)]
-    local function add (t)
-      if t and not warm[t] and not slow[t] then warm[t] = true; stack[#stack + 1] = t end
-    end
-    add(b.fall)
-    for _, ins in ipairs(b.body) do add(ins.dstb) end
-  end
-  -- a warm block that can only end in slow blocks is cold too: keep
-  -- warm only the blocks that reach a fast exit (a hole other than X*)
-  -- through warm blocks
-  local fastend = {}
-  for bi, b in ipairs(blocks) do
-    for _, ins in ipairs(b.body) do
-      if (ins.hole and not EXITS[ins.hole.id]) or
-         (ins.term and not ins.ret) then
-        fastend[bi] = true
-      end
-    end
-  end
-  local useful, grew = {}, true
-  while grew do
-    grew = false
-    for bi, b in ipairs(blocks) do
-      if warm[bi] and not useful[bi] then
-        local ok = fastend[bi] or (b.fall and useful[b.fall])
-        for _, ins in ipairs(b.body) do
-          if ins.dstb and useful[ins.dstb] then ok = true end
-        end
-        if ok then useful[bi] = true; grew = true end
-      end
-    end
-  end
-  -- layout: the hot trace, then the cold part: every other chain (
-  -- warm chains placed after the hot trace kept its final 'jmp CONT'
-  -- from being stripped, a taken jump per execution, e.g. GETTABLE's
-  -- integer-key path; in the cold part they take the same two jumps as
-  -- before).
+  -- layout: the hot trace, then the cold part: every other chain (one
+  -- right after the hot trace would keep its final 'jmp CONT' from
+  -- being stripped, a taken jump per execution)
   local placed, hot, cold = {}, {}, {}
   local function chain (bi, list)
     while bi and not placed[bi] do
@@ -415,24 +374,23 @@ local function extract (elf, set)
   local scratch  -- the register that only tier-2 stencils named so may use
   for i = 0, #secs do
     local s = secs[i]
+    local function notes ()  -- the strings of a section (JIT_NOTE)
+      return data:sub(s.offset + 1, s.offset + s.size):gmatch("%Z+")
+    end
     if s.name:match("^%.gnu%.lto") then fail("%s: LTO object (use -fno-lto)", path) end
     if s.name == ".ljit.mut" then  -- mutation point names (JIT_MUTATED)
-      for name in data:sub(s.offset + 1, s.offset + s.size):gmatch("%Z+") do
+      for name in notes() do
         if not name:match("^[a-z0-9_.]+$") or #name > 47 then
           fail("%s: bad mutation point name '%s'", path, name)
         end
         set.mut[name] = true
       end
     elseif s.name == ".ljit.straight" then
-      for name in data:sub(s.offset + 1, s.offset + s.size):gmatch("%Z+") do
-        straight[name] = true
-      end
+      for name in notes() do straight[name] = true end
     elseif s.name == ".ljit.scratch" then  -- tier 2's scratch register
-      scratch = data:sub(s.offset + 1, s.offset + s.size):match("%Z+")
+      scratch = notes()()
     elseif s.name == ".ljit.tail" then
-      for name in data:sub(s.offset + 1, s.offset + s.size):gmatch("%Z+") do
-        tailed["JIT_HELPER_" .. name] = true
-      end
+      for name in notes() do tailed["JIT_HELPER_" .. name] = true end
     elseif s.name == ".ljit.fp" then
       local p, e = s.offset + 1, s.offset + s.size
       while p <= e do
@@ -446,7 +404,7 @@ local function extract (elf, set)
         fail("%s: writable section '%s' (stencils must not have static data)", path, s.name)
       elseif s.flags & SHF_EXEC ~= 0 then
         if s.name:match("^%.text%.unlikely%.") or s.name:match("^%.text%.cold") then
-          fail("%s: cold fragment '%s' (stencils are single-fragment for now: "
+          fail("%s: cold fragment '%s' (a stencil is one fragment: "
                .. "-fno-reorder-blocks-and-partition)", path, s.name)
         elseif not s.name:match("^%.text%.") then
           fail("%s: code in section '%s' (missing -ffunction-sections?)", path, s.name)

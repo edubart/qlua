@@ -28,7 +28,6 @@
 **      term   control never goes to the next instruction
 **      tail   jump to a helper (copied as it is)
 **      call   a call
-**      ret    a return
 **      slow   part of a slow path (calls, stack frames, returns)
 **   invert(ins)  invert the condition of a "jcc"
 **   size(ins, long)  size of branch 'ins' in its short or long form
@@ -181,8 +180,8 @@ function M.classify (ins, code)
     return #ins.rel == 1 and r.offset == s + at and
            r.target == "HELPER" and ins.len == at + 4
   end
-  ins.call, ins.ret = bmn:match("^call"), bmn:match("^ret")
-  ins.slow = ins.call or ins.ret or bmn:match("^push") or
+  ins.call = bmn:match("^call")
+  ins.slow = ins.call or bmn:match("^ret") or bmn:match("^push") or
              bmn:match("^sub%s+%S+,%%rsp$")
   if b0 == 0xe9 and ins.len == 5 and helperrel(1) then
     ins.term, ins.tail = true, true  -- copied as is, with its relocation

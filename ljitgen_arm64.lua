@@ -112,7 +112,7 @@ function M.classify (ins, code)
     ins.br, ins.op, ins.dst = "jcc", i & ~TBR, s + offset(5, 14)
   elseif i & 0xfffffc1f == 0xd61f0000 then ins.term = true  -- br
   elseif i & 0xfffffc1f == 0xd63f0000 then ins.call = true  -- blr
-  elseif i == 0xd65f03c0 then ins.ret, ins.term = true, true
+  elseif i == 0xd65f03c0 then ins.slow, ins.term = true, true
   elseif i & 0xffe0001f == 0xd4200000 then ins.term = true  -- brk
   elseif i & 0x1c000000 == 0x14000000 and i & 0xff000000 ~= 0xd5000000 then
     return false  -- another branch or exception (msr, mrs, hints pass)
@@ -120,7 +120,7 @@ function M.classify (ins, code)
                     i & 0x3b000000 == 0x18000000) then  -- ldr (literal)
     return false  -- a local label: stale once moved
   end
-  ins.slow = ins.call or ins.ret or
+  ins.slow = ins.slow or ins.call or
              i & 0xff8003ff == 0xd10003ff or  -- sub sp, sp, #n
              i & 0xffc003e0 == 0xa98003e0 or  -- stp x, x, [sp, #n]!
              i & 0xffe00fe0 == 0xf8000fe0     -- str x, [sp, #n]!
@@ -136,7 +136,8 @@ end
 
 
 -- cbz and b.<cond> reach 1 MB (a function with more code does not get
--- patched and stays in the interpreter), tbz only 32 KB: its long form is the inverted test and a 'b'
+-- patched and stays in the interpreter), tbz only 32 KB: its long form is the
+-- inverted test and a 'b'
 function M.size (ins, long)
   return (long and ins.br == "jcc" and isbit(ins)) and 8 or 4
 end
