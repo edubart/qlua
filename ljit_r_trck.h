@@ -43,6 +43,7 @@ typedef struct CkSt {
   int t1call;  /* this CALL ran in a stencil of tier 1 */
   int mix;  /* math.min or max of numbers of two types: in memory */
   int top;  /* the slot of L->top after a builtin that was open, or 0 */
+  int two;  /* 2: this division did the call of math.floor too ('lowdivfl') */
   Fact f[512];
 } CkSt;
 
@@ -308,7 +309,12 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
   const State *d = IN(R, m);
   int s, i;
   if (in)
-    for (s = 0; s < ROOM(R); s++) L[s] = vnew(-1, s);
+    for (s = 0; s < ROOM(R); s++) {
+      L[s] = vnew(-1, s);
+      for (i = 0; i < R->nlayout; i++)
+        if ((R->nodes[m].facts[s] >> i & 1) && R->layout[i].ty == LY_INT)
+          L[s] = vint((lua_Integer)(uintptr_t)R->layout[i].key);
+    }
   for (i = 0; i < R->nlayout; i++)
     if (R->nodes[m].facts[ROOM(R)] >> i & 1) {
       if (in) know(K, S, V_ROOM, 0, FNLAYOUT + (uintptr_t)i);
@@ -378,7 +384,10 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
     }
    facts:
     for (i = 0; i < R->nlayout; i++)
-      if (R->nodes[m].facts[s] >> i & 1) {
+      if (R->layout[i].ty == LY_INT && (R->nodes[m].facts[s] >> i & 1))
+        ck(L[s] == vint((lua_Integer)(uintptr_t)R->layout[i].key),
+           "not the integer", s);
+      else if (R->nodes[m].facts[s] >> i & 1) {
         if (in && !knownfn(S, L[s], cklay(R, i, L)))
           know(K, S, L[s], 0, cklay(R, i, L));
         ck(knownfn(S, L[s], cklay(R, i, L)), "layout not checked", s);
@@ -443,7 +452,7 @@ static void cknext (Ck *K, CkSt *S, int m) {
     ck(n != MO_ASSERT || vtype(S, B[1]) || knownfn(S, B[1], FNTRUE),
        "assert of what may be false", 0);
   }
-  n = succs(R, K->pc, t);
+  n = succs(R, K->pc + S->two, t);
   if (S->skip) t[0] = K->pc + 1;
   for (k = 0; k < n && t[k] != to; ) k++;
   ck(k < n, "goes to another pc", to);
@@ -720,14 +729,30 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
                      arithval('>', x, vint(nm[6] == 'l' ? -n : n)), l, 0);
   }
   else if (IS("t2_idivk_") || IS("t2_imodk_") ||
-           (IS("t2_fop_mul") && *p == 'k' && op == OP_DIVK) ||
-           (IS("t2_iop_band") && *p == 'k' && op == OP_MODK)) {
+           (IS("t2_fop_mul") && *p == 'k' && (op == OP_DIVK || op == OP_DIV)) ||
+           (IS("t2_iop_band") && *p == 'k' && (op == OP_MODK || op == OP_MOD))) {
     y = ckdivisor(nm, &R->pool[t->kc]);
     ck(y != 0, "divides by another constant", 0);
     if (*p != 'k') q = d = p;
     x = ckopnd(K, S, t, l, q);
     REG(l, d) = know(K, S, arithval(l == TY_FLT ? '/' :  /* (or mod) */
                       nm[4] == 'm' || nm[7] == 'b' ? '%' : 'i', x, y), l, 0);
+  }
+  else if (IS("t2_ifdiv") || IS("t2_iop_fdiv")) {
+    y = nm[4] == 'o' ? ckopnd(K, S, t, l, p) : nm[8] == 'p' ?
+        vint((lua_Integer)1 << t->a) : ckdivisor("", &R->pool[t->kc]);
+    x = ckopnd(K, S, t, l, nm[4] == 'o' ? q : p);
+    ck(R->open[K->pc] && !S->two && y != 0, "divides for no call", 0);
+    a--;  /* the function, the quotient, what the function pushes */
+    ck(knownfn(S, B[a], FNLAYOUT + (uintptr_t)layoutof(R, 0,
+         (void *)(uintptr_t)R->fns[MO_FLOOR], 0)), "function not checked", MO_FLOOR);
+    ckbiroom(K, S, CALLTOP(R, K->pc + 2));
+    ck(arithval('/', x, y) == S->L[1][a + 1] ||
+       arithval('/', x | 1, y | 1) == S->L[1][a + 1], "divides other values", 0);
+    x = know(K, S, vop(MO_FLOOR, S->L[1][a + 1], 0), l, 0);
+    REG(l, nm[4] == 'o' ? q : p) = x;
+    for (s = a; s < a + 3 && s < R->nr; s++) S->L[1][s] = x;
+    S->two = 2;
   }
   else if (IS("t2_iop_") || IS("t2_fop_")) {
     y = ckopnd(K, S, t, l, p); x = ckopnd(K, S, t, l, q);
@@ -1070,7 +1095,8 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
     /* (the scratch register: within one instruction, and lost by a jump) */
     if (it == first || t->srcpc != R->items[it - 1].srcpc) S.reg[ISCR] = V_STALE;
     K->it = it;
-    if (t->role == 0 && (it > first || t->srcpc != K->pc))
+    if (t->role == 0 && (it > first || (t->srcpc != K->pc &&
+        !(t->srcpc == K->pc + 2 && R->open[K->pc]))))  /* ('lowdivfl') */
       for (k = 0; k < R->nnodes; k++)
         if (R->nodes[k].reach && R->nodes[k].item == it && k != K->n) {
           TNode *N = K->n < 0 ? NULL : &R->nodes[K->n];

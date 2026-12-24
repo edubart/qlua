@@ -173,6 +173,7 @@ static int maxregs (int n) {
 #define W_TAB	2
 #define W_FUN	4	/* called */
 #define W_ARI	8	/* (with W_NUM) not only as the key of an array */
+#define W_DIV	16	/* as a divisor */
 #define WANTS(a,ty)	((a) & ((ty) == TY_TAB ? W_TAB : W_NUM))
 
 /* code references */
@@ -221,7 +222,7 @@ typedef struct Stub { Snap from; int node, poll, tpc, item, pop; } Stub;
    where 'key' has the C function 'cl' (with 'key2': or a table where that has
    it), or, if 'nc' is not 0, a closure whose upvalue 'nc' - 1 has such a table;
    with LY_TPL, a table copied from the template 'key' (JitTpl), not seen by any
-   other code yet; LY_ROOM: see 'builtinroom' */
+   other code yet; LY_INT: the integer 'key' > 0; LY_ROOM: see 'builtinroom' */
 typedef uint64_t Facts;
 #define MAXFACTS	64
 #define FACT(i)		((i) < MAXFACTS ? (Facts)1 << (i) : 0)
@@ -230,7 +231,8 @@ typedef uint64_t Facts;
 #define LY_GLOBAL	7
 #define LY_TPL		8
 #define LY_CLASS	9
-#define LY_ROOM		10	/* (and the next ones: + depth) */
+#define LY_INT		10
+#define LY_ROOM		11	/* (and the next ones: + depth) */
 typedef struct Layout {
   uint32_t nc; int ty; const void *key, *key2; const LClosure *cl;
 } Layout;
@@ -355,6 +357,7 @@ typedef struct TR {
   Facts itemf;                    /* those with LY_ITEM */
   int sums;                       /* is there any ST_SUM? */
   int isint;                      /* ('def') the slot has an integer's tag */
+  int isdiv;                      /* the fact LY_INT of what it defines, or -1 */
   Facts selff;                    /* of what this SELF, GETTABUP or NEWTABLE
                                      gives */
   size_t ncells;                  /* size of the next three: 2 * nodes * ns */
@@ -1194,6 +1197,20 @@ static void fuselib (TR *R, int pc) {
   v = specdef(R, pc + 1, 0, &ty);
   R->open[pc] = (v != NULL && ttislcf(v) && !luaJ_mutated("t2.lib.fuse"));
 }
+
+/*
+** 'math.floor(x / y)' of integers: the division does the call too, without
+** floats ('lowdivfl'), and goes on after it.  'pc': the call.
+*/
+static void fusediv (TR *R, int pc) {
+  Instruction i = R->code[pc - 2], j = R->code[pc];
+  Opnd x, y;
+  if ((GET_OPCODE(i) != OP_DIV && GET_OPCODE(i) != OP_DIVK) ||
+      GET_OPCODE(j) != OP_CALL || GETARG_A(i) != GETARG_A(j) + 1 ||
+      builtin(R, pc, 0) != MO_FLOOR) return;
+  operands(R, pc - 2, &x, &y);
+  R->open[pc - 2] = !y.isk || (y.ty == TY_INT && y.i > 0);
+}
 #define ISFUSED(R,pc)	((R)->open[pc] && GET_OPCODE((R)->code[pc]) == OP_GETTABUP)
 
 static int plan (TR *R, int pc) {
@@ -1364,6 +1381,8 @@ static void ant (TR *R) {
       k = numuses(R, pc, u);
       for (j = 0; j < k; j++)
         ADDW(n[u[j]], (pl == P_GET || (pl == P_SET && (GETARG_k(i) || j > 0))) ? W_NUM : W_NUM | W_ARI)
+      if (op == OP_DIV || op == OP_IDIV || op == OP_MOD)
+        ADDW(n[GETARG_C(i)], W_DIV)
       if (pl == P_INLINE || pl == P_MATH || pl == P_ASSERT || pl == P_IPCALL ||
           pl == P_MIXMM)
         ADDW(n[a], W_FUN)
@@ -1700,6 +1719,7 @@ static void factsafter (TR *R) {
   if (f) R->facts[a + (op == OP_SELF)] = f;
   if (op == OP_SELF || op == OP_GETTABUP || op == OP_NEWTABLE)
     R->facts[a] = R->selff;
+  if (R->isdiv >= 0) R->facts[a] |= FACT(R->isdiv);
   if (op == OP_FORPREP && !luaJ_mutated("t2.fact.loop")) noitems(R, a);
 }
 
@@ -2329,7 +2349,8 @@ static int shiftk (TR *R, const char *op, int d, lua_Integer n) {
 }
 
 /*
-** Id = Id % c or Id // c ('mod'), for a constant c > 0: a mask or a shift
+** Id = Id % c, Id // c or floor(Id / c) ('mod': the first letter of the
+** operation), for a constant c > 0: a mask or a shift
 ** when it is a power of 2, else a product (t2_imodk).  With 2^s < c < 2^(s+1)
 ** and m = floor(2^(64+s) / c) + 1, floor(n / c) is floor(n * m / 2^(64+s)) for
 ** all n < 2^63: m*c exceeds 2^(64+s) by c at most, so the product is too large
@@ -2338,22 +2359,23 @@ static int shiftk (TR *R, const char *op, int d, lua_Integer n) {
 static int idivk (TR *R, int mod, int d, lua_Integer c) {
   int s = 63 - __builtin_clzll((unsigned long long)c);
   if ((c & (c - 1)) == 0)
-    return mod ? kitem(R, stidx("t2_iop_band_%d_k", d), pooli(R, c - 1))
-               : shiftk(R, "sar", d, s);
+    return mod == 'm' ? kitem(R, stidx("t2_iop_band_%d_k", d), pooli(R, c - 1))
+                      : shiftk(R, mod == 'f' ? "fdivp" : "sar", d, s);
   else {
     uint64_t k[3];
     k[0] = (uint64_t)(((unsigned __int128)1 << (64 + s)) / (uint64_t)c) +
            !luaJ_mutated("t2.idivk.round");
     k[1] = (uint64_t)s; k[2] = (uint64_t)c;
-    return kitem(R, stidx(mod ? "t2_imodk_%d" : "t2_idivk_%d", d),
-                 poolk(R, k, 3));
+    return kitem(R, stidx(mod == 'm' ? "t2_imodk_%d" : mod == 'f' ?
+                          "t2_ifdivk_%d" : "t2_idivk_%d", d), poolk(R, k, 3));
   }
 }
 
 static int iop (TR *R, const char *op, int d, const Opnd *o) {
   int s;
-  if (o->isk && o->i > 0 && (strcmp(op, "mod") == 0 || strcmp(op, "idiv") == 0))
-    return idivk(R, *op == 'm', d, o->i);
+  if (o->isk && o->i > 0 && (strcmp(op, "mod") == 0 || strcmp(op, "idiv") == 0 ||
+                             *op == 'f'))
+    return idivk(R, *op, d, o->i);
   if (o->isk && strcmp(op, "shr") == 0)  /* (OP_SHRI) */
     return o->i < 0 ? shiftk(R, "shl", d, -o->i) : shiftk(R, op, d, o->i);
   if (o->isk) return kitem(R, stidx("t2_iop_%s_%d_k", op, d), pooli(R, o->i));
@@ -2559,7 +2581,7 @@ static void keyset (TR *R, const void *k, int had) {
       !luaJ_mutated("t2.fact.mmname")) k = NULL;
   for (i = 0; i < R->nlayout; i++) {
     const Layout *y = &R->layout[i];
-    if (y->ty == LY_TPL) keep |= FACT(i);  /* (not that table) */
+    if (y->ty == LY_TPL || y->ty == LY_INT) keep |= FACT(i);  /* (not that table) */
     if (k == NULL) continue;
     if ((y->ty == LY_GLOBAL || y->ty == LY_CLASS ||
          (y->ty == LY_METHOD && y->nc == 0)) && ((y->key != k && y->key2 != k) ||
@@ -2656,6 +2678,17 @@ static int toint (TR *R, int pc, Opnd *f) {
   return 1;
 }
 
+/* Id = b op c, integers ('comm': or c op b) */
+static int iarith (TR *R, const char *op, int comm, int d, const Opnd *b,
+                   const Opnd *c) {
+  if (c->isk || c->mem || c->reg != d || (!b->isk && !b->mem && b->reg == d))
+    return iload(R, d, b) && iop(R, op, d, c);
+  if (comm) return iop(R, op, d, b);
+  if (strcmp(op, "sub") == 0)  /* b - d == -d + b */
+    return newitem(R, stidx("t2_ineg_%d", d)) >= 0 && iop(R, "add", d, b);
+  return iload(R, ISCR, b) && iop(R, op, ISCR, c) && movereg(R, TY_INT, d, ISCR);
+}
+
 static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
   const char *name;
   int comm = 0, rt, d;
@@ -2677,7 +2710,7 @@ static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
   }
   if (op == OP_DIV || op == OP_DIVK) rt = TY_FLT;
   else rt = (b->ty == TY_INT && c->ty == TY_INT) ? TY_INT : TY_FLT;
-  if ((op == OP_MOD || op == OP_IDIV) && R->mode == M_EMIT) {
+  if ((op == OP_MOD || op == OP_IDIV) && !c->isk && R->mode == M_EMIT) {
     int s = iopnd(R, c);
     if (s < 0 || !exititem(R, newitem(R, stidx("t2_idivchk_%d", s)),
                            newexit(R, EX_T1, pc, 0, 0, 0))) return 0;
@@ -2685,17 +2718,7 @@ static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
   if (!def(R, a, rt, &d)) return 0;
   if (R->mode == M_EMIT) {
     int ok;
-    if (rt == TY_INT) {
-      if (!b->isk && !b->mem && b->reg == d) ok = iop(R, name, d, c);
-      else if (!c->isk && !c->mem && c->reg == d) {
-        if (comm) ok = iop(R, name, d, b);
-        else if (op == OP_SUB)  /* b - d == -d + b */
-          ok = newitem(R, stidx("t2_ineg_%d", d)) >= 0 && iop(R, "add", d, b);
-        else ok = iload(R, ISCR, b) && iop(R, name, ISCR, c) &&
-                  movereg(R, TY_INT, d, ISCR);
-      }
-      else ok = iload(R, d, b) && iop(R, name, d, c);
-    }
+    if (rt == TY_INT) ok = iarith(R, name, comm, d, b, c);
     else {
       if (comm && b->isk) { Opnd *t = b; b = c; c = t; }
       ok = fop(R, name, d, freg(R, !c->isk && !c->mem && c->ty == TY_FLT &&
@@ -3839,6 +3862,34 @@ static int lowassert (TR *R, int pc) {
   return fall(R, pc + 1);
 }
 
+/* x / y of integers and the call of math.floor two instructions later (see
+   'fusediv').  The slot of the quotient, which nothing reads, gets the result
+   as the one above it does: what was there may be an object */
+static int lowdivfl (TR *R, int pc, Opnd *x, Opnd *y) {
+  int q = pc + 2, a = GETARG_A(R->code[q]), s, it, d;
+  Ref w;
+  for (s = a + 1; s <= a + 2 && s < R->nr; s++)
+    if (!killcopies(R, s)) return 0;
+  if ((!x->isk && !opreg(R, x, x->slot, a + 1)) ||
+      (!y->isk && !opreg(R, y, y->slot, a + 1))) return 0;
+  w = newslow(R, pc, 0);
+  if (!chkcfn(R, a, R->fns[MO_FLOOR], w) ||
+      !builtinroom(R, q, CALLTOP(R, q), w)) return 0;
+  R->pc = q;
+  for (s = a + 1; s <= a + 2 && s < R->nr; s++) R->cur[s] = 0;
+  if (!def(R, a, TY_INT, &d)) return 0;
+  if (R->mode == M_MARK) R->gain += R->w;  /* (two results) */
+  if (R->mode == M_EMIT) {
+    it = R->nitems;
+    if (!iarith(R, "fdiv", 0, d, x, y)) return 0;
+    for (; it < R->nitems; it++) R->items[it].x0 = w;
+    if (!stdef(R, a, TY_INT, d) || !storeslot(R, TY_INT, d, a + 1) ||
+        !storeslot(R, TY_INT, d, a + 2) ||
+        (R->open[q] && slotitem(R, JIT_ST_tr_settop, a + 1) < 0)) return 0;
+  }
+  return fall(R, q + 1);
+}
+
 static int lowmath (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), d, i, rt;
   Ref w = ref(K_NEXT, 0);
@@ -3991,6 +4042,18 @@ static int leave (TR *R, int pc) {
   return R->mode != M_EMIT || jump(R, x);
 }
 
+/* a divisor known to be some integer > 0 */
+static void divisor (TR *R, int pc, Opnd *y) {
+  OpCode op = GET_OPCODE(R->code[pc]);
+  int k;
+  if (op != OP_DIV && op != OP_IDIV && op != OP_MOD) return;
+  for (k = 0; k < R->nlayout; k++)
+    if (R->layout[k].ty == LY_INT && hasfact(R, srcof(R, y->slot), k)) {
+      opimm(y, (lua_Integer)(uintptr_t)R->layout[k].key);
+      return;
+    }
+}
+
 /* one instruction: from the state R->cur; 0 on failure */
 static int lower (TR *R, int n) {
   int pc = R->nodes[n].pc;
@@ -3998,7 +4061,7 @@ static int lower (TR *R, int n) {
   OpCode op = GET_OPCODE(i);
   int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), d;
   Opnd x, y;
-  R->n = n; R->pc = pc; R->pop = 0; R->selff = 0; R->upt = -1;
+  R->n = n; R->pc = pc; R->pop = 0; R->selff = 0; R->upt = -1; R->isdiv = -1;
   R->nodes[n].nsucc = 0;
   if (R->mode == M_MARK)
     for (d = 0; d < MAXFNS; d++) R->nodes[n].succ[d] = -1;  /* no edge yet */
@@ -4024,6 +4087,11 @@ static int lower (TR *R, int n) {
       Opnd *m, *o;
       int s;
       operands(R, pc, &x, &y);
+      divisor(R, pc, &y);
+      if (R->open[pc] && R->plan[pc + 2] == P_MATH &&
+          (x.isk ? x.ty : peekn(R, pc, x.slot)) == TY_INT &&
+          (y.isk ? y.ty : peekn(R, pc, y.slot)) == TY_INT)
+        return lowdivfl(R, pc, &x, &y);
       s = x.isk ? a : srcof(R, x.slot);
       if (op == OP_ADDI && peekn(R, pc, x.slot) == TY_INT && s != a && s < R->nr &&
           (AOUT(R, pc)[a] & (W_NUM | W_ARI)) == W_NUM && y.i != 0)
@@ -4071,6 +4139,8 @@ static int lower (TR *R, int n) {
       if (op == OP_LOADK) opk(&x, &KT(R, pc)[GETARG_Bx(i)]);
       else { opimm(&x, GETARG_sBx(i)); if (op == OP_LOADF) x.ty = TY_FLT; }
       if (!def(R, a, x.ty, &d)) return 0;
+      if ((AOUT(R, pc)[a] & W_DIV) && x.ty == TY_INT && x.i > 0)
+        R->isdiv = layoutof(R, 0, (const void *)(uintptr_t)x.i, LY_INT);
       if (R->mode == M_EMIT &&
           (!(x.ty == TY_INT ? iload(R, d, &x) : floadf(R, d, &x)) ||
            !stdef(R, a, x.ty, d))) return 0;
@@ -4698,6 +4768,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   memset(R->open + X->start, 0, (size_t)q->sizecode + 2);
   for (k = 0; k < q->sizecode; k++) {
     closeopen(R, X->start + k); fuselib(R, X->start + k);
+    if (k > 1) fusediv(R, X->start + k);
   }
   /* returns */
   for (k = 0; k < q->sizecode; k++) {
@@ -4997,7 +5068,10 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   memset(R->retto, -1, (size_t)R->maxvn * sizeof(int));
   R->vn = p->sizecode + 2;
   for (pc = R->h; pc <= R->e; pc++) R->cold[pc] = (unsigned char)never(R, pc);
-  for (pc = R->h; pc <= R->e; pc++) { closeopen(R, pc); fuselib(R, pc); }
+  for (pc = R->h; pc <= R->e; pc++) {
+    closeopen(R, pc); fuselib(R, pc);
+    if (pc > R->h + 1) fusediv(R, pc);
+  }
   for (pc = R->h; pc <= R->e; pc++)
     if (GET_OPCODE(R->code[pc]) == OP_TFORCALL && !R->cold[pc])
       R->ipair[pc] = (unsigned char)isipairs(R, pc);
