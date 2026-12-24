@@ -193,7 +193,7 @@ static int maxregs (int n) {
 
 /* code references */
 enum { K_NEXT, K_NODE, K_STUB, K_EXIT, K_ITEM, K_ABS };
-typedef struct Ref { int kind; int v; const void *abs; } Ref;
+typedef struct Ref { int kind; int v; } Ref;
 
 /* where a closure has its upvalue 'n' */
 /* values of holes: a pointer, a number of slots, upvalue 'n' of a closure */
@@ -1925,7 +1925,7 @@ static void ant (TR *R) {
 */
 
 static Ref ref (int kind, int v) {
-  Ref r; r.kind = kind; r.v = v; r.abs = NULL; return r;
+  Ref r; r.kind = kind; r.v = v; return r;
 }
 
 static int newitem (TR *R, int st) {
@@ -3701,7 +3701,7 @@ static int cmpjump (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
   int yconv = isflt && !y->isk && y->ty == TY_INT;
   int sc = -1;
   Ref rj, w = ref(K_NEXT, 0);
-  char ax[8], ay[8];
+  char ax[2] = "k", ay[2] = "k";
   if (R->mode == M_EMIT) {
     if (xconv || yconv) w = newslow(R, pc, 0);
     if (isflt) {  /* the first operand in F7 */
@@ -3715,11 +3715,9 @@ static int cmpjump (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
     }
     else if ((x->mem || y->mem) &&
              !ldslot(R, TY_INT, sc = ISCR, x->mem ? x->slot : y->slot)) return 0;
-    if (x->isk && !isflt) strcpy(ax, "k");
-    else snprintf(ax, sizeof(ax), "%d", x->mem || isflt ? sc : x->reg);
-    if (y->isk) strcpy(ay, "k");
-    else if (y->mem && (x->mem || isflt)) strcpy(ay, "m");
-    else snprintf(ay, sizeof(ay), "%d", y->mem ? sc : y->reg);
+    if (!x->isk || isflt) ax[0] = (char)('0' + (x->mem || isflt ? sc : x->reg));
+    if (y->mem && (x->mem || isflt)) ay[0] = 'm';
+    else if (!y->isk) ay[0] = (char)('0' + (y->mem ? sc : y->reg));
   }
   if (!branch(R, J, J <= pc, &rj)) return 0;
   if (R->mode == M_EMIT) {
@@ -6092,7 +6090,7 @@ static int emitexit (TR *R, Exit *x) {
   }
   if (!(t = item(R, JIT_ST_t2_jmp))) return 0;
   t->target.kind = K_ABS;
-  t->target.abs = luaJ_pcaddr(c->p, x->tpc - c->start);
+  t->pc0 = ADDR(luaJ_pcaddr(c->p, x->tpc - c->start));
   return 1;
 }
 
@@ -6262,7 +6260,7 @@ static unsigned char *finish (TR *R) {
       if (rel->target == JIT_T_HOLE) {
         Ref *rr = holeref(item, rel->id);
         if (rr != NULL) {
-          if (rr->kind == K_ABS) hv = ADDR(rr->abs);
+          if (rr->kind == K_ABS) hv = item->pc0;
           else {
             int t = resolveitem(R, it, *rr);
             if (t < 0 || t >= R->nitems) { R->why = "unresolved"; goto bad; }
