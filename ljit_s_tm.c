@@ -632,18 +632,20 @@ JIT_STENCIL(how##look##p##_##t) {  \
                    lu_byte vt_ = rawtt(rc); Value vv_ = (rc)->value_;  \
                    gval(BK_AT(p_))->value_ = vv_;  \
                    jit_setkvtags(gval(BK_AT(p_)), vt_); T_BARRIERNEXT(h, vt_, vv_))
-/* a number of either type: read as a float (y: 'NUMTOF'), written with its tag */
-#define BKNUM(t)  \
-JIT_STENCIL(ygetn_7_##t) {  \
+/* a number of either type: read as a float ('NUMTOF'), or as what it is
+   ('INTORF'), written with its tag (y) */
+#define BKNH(how,t)  \
+JIT_STENCIL(how##getn_7_##t) {  \
   Table *h = PH(t);  \
-  BK_ANYH(HOW_b, h, BK_NONNIL(tg_, "get"), if (jit_likely(ISNUM(tg_))) {  \
+  BK_ANYH(HOW_##how, h, BK_NONNIL(tg_, "get"), if (jit_likely(ISNUM(tg_))) {  \
                      NUMTOF(tg_, &gval(BK_AT(p_))->value_) JIT_NEXT(); })  \
-  JIT_GOTO(X0); }
-#define BKQ(t)  \
-JIT_STENCIL(ygetq_5_##t) {  \
+  JIT_GOTO(X0); }  \
+JIT_STENCIL(how##getq_5_##t) {  \
   Table *h = PH(t);  \
-  BK_ANYH(HOW_b, h, BK_NONNIL(tg_, "get"), INTORF(tg_, &gval(BK_AT(p_))->value_))  \
+  BK_ANYH(HOW_##how, h, BK_NONNIL(tg_, "get"),  \
+          INTORF(tg_, &gval(BK_AT(p_))->value_))  \
   JIT_GOTO(X0); }
+#define BKNUM(t)	BKNH(b, t) BKNH(s, t) BKNH(q, t)
 #define BKPUT(nm,t,ASSIGN,tag)  \
 JIT_STENCIL(nm##_##t) {  \
   Table *h = PH(t);  \
@@ -878,7 +880,7 @@ BK_LIB(blibe, JIT_UPVAL(), 0)
 EACHI(PF_T)
 #define BK_T(t)  \
   T2_FD(BKF,t) BKF(t,7) T2_IR(BKI,t) BKG(t,5) BKM(t)  \
-  BKNUM(t) BKQ(t) T2_FD(BKPUTF,t) BKPUTF(t,7) T2_IR(BKPUTI,t)
+  BKNUM(t) T2_FD(BKPUTF,t) BKPUTF(t,7) T2_IR(BKPUTI,t)
 EACHI(BK_T)
 
 /* a field of tables of several layouts: at the nodes of the site's inline cache

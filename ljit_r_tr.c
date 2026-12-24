@@ -152,6 +152,7 @@ typedef struct TRFb {
 
 /* one compiled version of a region */
 #define MAXSEEN	32	/* (more methods: tr_leadsto) */
+#define MAXMIXED	31	/* slots with integers and floats: 'ways' */
 typedef struct TRVer {
   struct TRVer *next;
   unsigned char *code; size_t size;
@@ -161,6 +162,8 @@ typedef struct TRVer {
   struct VTpl *tpls;
   int nfb;
   int noidea;          /* the type of operands of which nothing is known */
+  int nmixed, vn;      /* the 'mixed' slots of its code, which had this length */
+  short mixed[MAXMIXED];
   TRFb fb[1];          /* [nfb]: its facts */
 } TRVer;
 
@@ -300,7 +303,6 @@ typedef struct Layout {
 #define ISTYPED(y)	((y)->key != NULL && (y)->ty != 0 && (y)->ty < LY_METHOD)
 #define HASNODE(y)	(ISTYPED(y) || (y)->ty == LY_KEY)
 
-#define MAXMIXED	31	/* slots with integers and floats: 'ways' */
 #define ANYWAY		(~(uint64_t)0)
 
 typedef struct TNode {
@@ -2643,9 +2645,10 @@ static void waysmeet (TR *R, int h, int tpc, int n) {
 */
 static uint64_t waykey (TR *R, int tpc, const State *s) {
   uint64_t key = 0;
-  int i;
+  int i, j;
   for (i = 0; i < R->nmixed; i++) {
-    int k = R->mixed[i], v = settled(s, k), ty = ISCVT(v) ? 0 : TYPE(v), j;
+    int k = R->mixed[i], v = settled(s, k), ty = ISCVT(v) ? 0 : TYPE(v);
+    if (ty == 0) continue;
     if (k < R->nf ? BIT(LV(R, tpc), k) : !leftkept(R, k, tpc)) j = 0;
     else  /* (or a copy of it) */
       for (j = 0; j < R->nf && !((s[j] & PENDING) && SRC(s[j]) == k &&
@@ -4759,7 +4762,7 @@ static int numload (TR *R, int pc, int a) {
   return o->slot != a && s != a && ISFLT(R->cur[s]);
 }
 
-/* ... from the array or the field (y) of the table in register 't' */
+/* ... from the array (p) or a field ('nodeknown') of the table in register 't' */
 static int lownum (TR *R, int pc, int a, int pre, const char *key, const Opnd *c) {
   Ref w = newslow(R, pc, 1);
   int d, it;
@@ -5476,7 +5479,7 @@ static int fieldopnd (TR *R, int pc, int a, int dst, int *t) {
 
 static int lowgetfield (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), ty, t, it = 0, how, way;
+  int a = GETARG_A(i), ty, t, it = 0, how, num, way;
   uint32_t nc = R->isk ? R->isnc : fieldsite(R, pc);
   int pre = nc == MANYNODES ? 'f' : 'b';
   Item *it2;
@@ -5486,19 +5489,24 @@ static int lowgetfield (TR *R, int pc) {
   if (t < 0) return memop(R, pc);
   ty = (pre == 'o' || (R->isk && findfb(R, pc, a, 0) != NULL)) ? 0 : desttype(R, pc, a);
   snprintf(ks, sizeof(ks), "_%d", t);
-  if (pre == 'b' && numload(R, pc, a)) return lownum(R, pc, a, 'y', ks, NULL);
-  way = !R->isk && !numload(R, pc, a) && isway(R, pc, a);
-  if (way && pre == 'b' && R->mode == M_EMIT) {
-    if (!killcopies(R, a) ||
-        (it = t1item(R, stidx("tm_ygetq_5%s", ks), pc, newslow(R, pc, 1))) < 0) return 0;
-    bake(&R->items[it], bakedsite(R, pc), KEYOF(R, pc));
-    return lowway(R, pc, a, it);
-  }
-  if (ty != 0) return typedload(R, pc, a, ty, pre, ks, NULL, -1);
+  num = numload(R, pc, a);
+  way = !R->isk && !num && isway(R, pc, a);
+  if (!num && !way && ty != 0) return typedload(R, pc, a, ty, pre, ks, NULL, -1);
   if (pre == 'b') {
     int s = srcof(R, fieldtab(R, i));
     pre = nodeknown(R, s, nc, KEYOF(R, pc));
     newfact(R, s, layoutof(R, nc, KEYOF(R, pc), LY_KEY));
+    if (num) return lownum(R, pc, a, pre, ks, NULL);
+    if (way) {
+      if (!killcopies(R, a)) return 0;
+      it = -1;
+      if (R->mode == M_EMIT) {
+        it = t1item(R, stidx("tm_%cgetq_5%s", pre, ks), pc, newslow(R, pc, 1));
+        if (it < 0) return 0;
+        bake(&R->items[it], nc, KEYOF(R, pc));
+      }
+      return lowway(R, pc, a, it);
+    }
   }
   if (!killcopies(R, a)) return 0;
   how = !way && strchr("bsq", pre) != NULL && GET_OPCODE(i) == OP_GETFIELD ?
@@ -8017,8 +8025,6 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
     OpCode op = GET_OPCODE(g->p->code[g->pc]);
     if (g->ty != 0 && ty == g->ty && (op == OP_GETTABLE || op == OP_GETI))
       ty = findfact(v, g->p, g->pc, g->slot, 5) ? TY_ANY : FB_HASH;
-    else if ((op == OP_GETTABLE || op == OP_GETI) && g->ty + ty == TY_INT + TY_FLT)
-      ty = TY_NUM;  /* (fields often start as 0 and are floats from then on) */
     f = &v->fb[v->nfb++];
     f->p = g->p; f->pc = g->pc; f->slot = (short)g->slot; f->ty = (short)ty;
     if (f->slot >= 1 << 10 &&  /* an operand: what 'guessn_' takes the next for */
@@ -8063,7 +8069,9 @@ static int plans (TR *R) {
   size_t nb = (size_t)R->nb;
   int pc, lo, hi;
   short (*wr)[2];
-  R->nmixed = 0;
+  for (pc = lo = 0; pc < R->nmixed; pc++)  /* (kept ones get new places) */
+    if (R->mixed[pc] < R->nf) R->mixed[lo++] = R->mixed[pc];
+  R->nmixed = lo;
   R->nlayout = R->narr = R->cend = R->nkept = R->ngiven = 0; R->itemf = 0;
   R->alias = aliases(R);
   R->nr -= R->nroom; R->nroom = 0;
@@ -8207,6 +8215,10 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   PERPC(plan, 1); PERPC(same, 1); PERPC(lw, 4); PERPC(loop, 1); PERPC(lend, 1);
   PERPC(lback, 1); PERPC(lhead, 1); PERPC(want, 1); PERPC(gone, 1);
   if (R->why != NULL) goto done;
+  if (g != NULL && g->v->vn == R->vn) {  /* found again only by starting anew */
+    R->nmixed = g->v->nmixed;
+    memcpy(R->mixed, g->v->mixed, sizeof(R->mixed));
+  }
 again:
   do {  /* (again without the virtual tables that did not pay) */
     if (!plans(R)) goto done;
@@ -8253,6 +8265,8 @@ again:
     freever(G(L)->jit, R->v);
   }
   else {
+    R->v->nmixed = R->nmixed; R->v->vn = R->vn;
+    memcpy(R->v->mixed, R->mixed, sizeof(R->mixed));
     R->v->next = r->ver; r->ver = R->v; r->nver++; r->size += R->v->size;
     costadd(2, R->v->size);
     luaJ_t2_stats(G(L)->jit)->ncompiled++;

@@ -6,7 +6,7 @@
 -- t2.ver.any: the region would fail
 -- for ever).  (3) The first item of each array is of another type than the
 -- others.
--- decide: compiled 37, rejected 0; entries 94;
+-- decide: compiled 48, rejected 0; entries 118;
 local function one(a, b, c, n)
   local s = 0.5
   for i = 1, n do s = s + a[i] * 2 - b[i] * i + c[i] end
@@ -37,4 +37,14 @@ for r = 1, 3 do
   local a, b, c = fill(20, zero), fill(20, zero), fill(20, zero)
   c[2] = 0.5
   for k = 1, 4 do print(three(a, b, c, 20)) end
+end
+-- (4) a field that has learned its other type, and then is at another place
+local function four(o, n)
+  local s = 0.5
+  for i = 1, n do s = s + o.x * o.y end
+  return s
+end
+for r = 1, 12 do
+  print(four(r < 5 and {x = r, y = 2} or r < 9 and {x = r + 0.5, y = 2} or
+             {a = 1, b = 2, c = 3, x = r + 0.5, y = 2}, 20))
 end
