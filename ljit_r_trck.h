@@ -1104,7 +1104,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("tr_true")) know(K, S, S->mem[ra], 0, FNTRUE);
   else if (IS("t2_setup")) {
     s = CT(R, K->pc)->off - 1; l = ckty(nm[8]);
-    ck(S->mem[rb] == B[s] && (int)t->a == b, "closure", s);
+    ck(S->mem[rb] == B[s] && t->uvb == UPVOFF(b), "closure", s);
     ck((l ? ckopnd(K, S, t, l, p) : S->mem[ra]) == B[a], "stores another value", a);
     for (s = R->nr; s < ROOM(R); s++) S->mem[s] = S->L[1][s];
     cknomm(K, S);
@@ -1114,7 +1114,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(S->mem[rb] == B[s], "closure", s);
     if (nm[5] == 'm') S->mem[ra] = S->L[1][a];
     else if (nm[5] == 't') {
-      ck((int)t->a == (SETSFIELD(i) ? a : b), "another upvalue", b);
+      ck(t->uvb == UPVOFF(SETSFIELD(i) ? a : b), "another upvalue", b);
       REG(l, p) = know(K, S, B[cktabof(K)], l, 0);
     }
     else if (l) REG(l, p) = know(K, S, S->L[1][a], l, 0);
@@ -1209,7 +1209,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
       int h = jit_strel(st)[k].id, b = h;
       Ref *r = jit_strel(st)[k].target == JIT_T_HOLE ? holeref(t, h) : NULL;
       if (h == JIT_HOLE_FSIZE && jit_strel(st)[k].target == JIT_T_HOLE &&
-          nm[0] == 't') {  /* writes the slot at ci->top */
+          nm[0] == 't' && t->t1pc >= 0) {  /* writes the slot at ci->top */
         int s = (int)(t1hole(R, t, h) / sizeof(StackValue));
         if (s < R->nr) {
           P.mem[s] = P.L[0][s] = vnew(K->pc, s + 256);

@@ -487,14 +487,14 @@ FORLOOPM(m, s2v(JIT_RB + 1)->value_.i)
 ** Upvalue alias guards (X0).  Lua's nesting does not bound where an open
 ** upvalue points: lua_upvaluejoin can re-target one at any local of any
 ** live frame, the running one included, whose slots a region keeps in
-** registers.  T2_INFRAME: 'v' is in this thread's stack at or above
-** 'base' (the running frame: no frame is above it while a region runs;
-** a closed upvalue, or one into another thread's stack, is never there).
+** registers.  T2_INFRAME: 'v' is one of the FSIZE bytes of slots that the
+** region has at 'base' (a closed upvalue, or one into another thread's stack,
+** is never there).
 **   tr_upok: an upvalue of the running closure does not point there.
 */
-#define T2_INFRAME(v)	((char *)(v) >= (char *)s2v(base) +  \
-                                       (JIT_MUTATED("t2.upv.base") ? 1 : 0) &&  \
-                         (char *)(v) < (char *)s2v(L->stack_last.p + EXTRA_STACK))
+#define T2_INFRAME(v)  \
+	((uintptr_t)(v) - (uintptr_t)s2v(base) -  \
+	 (JIT_MUTATED("t2.upv.base") ? 1 : 0) < JIT_U32(FSIZE))
 T2_STENCIL(tr_upok) {
   if (jit_unlikely(T2_INFRAME(JIT_UPVAL()->v.p)) && !JIT_MUTATED("t2.upv.ok"))
     T2_GOTO(X0);
@@ -502,7 +502,8 @@ T2_STENCIL(tr_upok) {
 T2_STENCIL(tr_movup) { setobj(L, JIT_vRA, JIT_UPVAL()->v.p); T2_NEXT(); }
 
 /* upvalue B of the inlined callee, the Lua closure in slot RB */
-#define T2_UPVC	(clLvalue(JIT_vRB)->upvals[JIT_U32(B)]->v.p)
+#define T2_UPVCL	(*(UpVal **)JIT_PLUS(clLvalue(JIT_vRB), UVB))
+#define T2_UPVC	(T2_UPVCL->v.p)
 #define T2_UPVOK(v,mut)  \
   if (jit_unlikely(T2_INFRAME(v)) && !JIT_MUTATED(mut)) T2_GOTO(X0);
 T2_STENCIL(t2_upm_c) {
@@ -525,7 +526,7 @@ T2_FD(UPFC_D, x)
 
 /* that upvalue := slot RA (when it needs a barrier tier 1 stores), or Id, Fd */
 T2_STENCIL(t2_setupm) {
-  UpVal *uv = clLvalue(JIT_vRB)->upvals[JIT_U32(B)];
+  UpVal *uv = T2_UPVCL;
   TValue *v = uv->v.p, *ra = JIT_vRA;
   T2_UPVOK(v, "t2.upv.csetm")
   if (iscollectable(ra) && isblack(uv) && iswhite(gcvalue(ra)) &&
