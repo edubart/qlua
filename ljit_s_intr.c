@@ -76,8 +76,9 @@
 #define MATH_GUARD_(name,top)  \
   (JIT_CALLSOK && ttislcf(f) &&  \
    (fvalue(f) == (lua_CFunction)JIT_U64(CFN) ||  \
-    JIT_MUTATED("t1.im." name ".id")) &&  \
-   (L->hookmask == 0 || JIT_MUTATED("t1.im.hook")) &&  \
+    JIT_MUTATED("t1.im." name ".id")) && MATH_ROOM(top))
+#define MATH_ROOM(top)  \
+  ((L->hookmask == 0 || JIT_MUTATED("t1.im.hook")) &&  \
    (JIT_CI->next != NULL || JIT_MUTATED("t1.im.ci")) &&  \
    (L->stack_last.p - (top) > LUA_MINSTACK || JIT_MUTATED("t1.im.stack")))
 
@@ -377,6 +378,68 @@ JIT_STENCIL(CALL__mabs) {
       MATH_RETF(__builtin_fabs(fltvalue(x)))
   MATH_END
 }
+
+#if !defined(LUA_RAND32)
+/*
+** 'math.random' without arguments, with an upper limit and with both limits
+** (integers; not 'random(0)'): xoshiro256** as in lmathlib.c, on the state in
+** the C closure's upvalue.  An empty interval takes the real call, before the
+** state has changed.
+*/
+LUAI_FUNC int luaJ_random (lua_State *L);
+
+static inline __attribute__((always_inline))
+lua_Unsigned nextrand (lua_Unsigned *s) {
+  lua_Unsigned s0 = s[0], s1 = s[1], s2 = s[2] ^ s0, s3 = s[3] ^ s1;
+  lua_Unsigned r = s1 * 5;
+  s[0] = s0 ^ s3; s[1] = s1 ^ s2; s[2] = s2 ^ (s1 << 17);
+  s[3] = (s3 << 45) | (s3 >> 19);
+  return ((r << 7) | (r >> 57)) * 9;
+}
+
+#define RANDOM(st,isint,result)  \
+JIT_STENCIL(st) {  \
+  INTR_PRE  \
+  if (jit_likely(JIT_CALLSOK && ttisCclosure(f) &&  \
+      (clCvalue(f)->f == (lua_CFunction)JIT_FNADDR(luaJ_random) ||  \
+       JIT_MUTATED("t1.im.random.id")) && MATH_ROOM(top))) {  \
+    const TValue *u = &clCvalue(f)->upvalue[0];  \
+    if (jit_likely(isint) && jit_likely(ttisfulluserdata(u))) {  \
+      lua_Unsigned *s = (lua_Unsigned *)(void *)getudatamem(uvalue(u));  \
+      result  \
+      setobj(L, s2v(top), f);  /* the library's push */  \
+      L->top.p = ra + 1;  \
+      JIT_NEXT();  \
+    }  \
+  }  \
+ slow: ;  \
+  INTR_SLOW  \
+}
+
+/* 'I2d': the 53 highest bits */
+RANDOM(CALL__mrand0, 1,
+  setfltvalue(f, (lua_Number)(lua_Integer)(nextrand(s) >> 11) * 0x1p-53);
+  if (0) goto slow;)
+
+/* 'project' into [0, hi - lo] */
+#define RANDINT(lo,hi)  \
+  lua_Integer lo_ = (lo), hi_ = (hi);  \
+  lua_Unsigned n = l_castS2U(hi_) - l_castS2U(lo_), r;  \
+  if (jit_unlikely(lo_ > hi_) && !JIT_MUTATED("t1.rand.empty")) goto slow;  \
+  /* (the same draws: 'lim' is 0 for one value) */  \
+  do r = nextrand(s) & (~(lua_Unsigned)0 >> __builtin_clzll(n | 1)) &  \
+         ((n != 0) | JIT_MUTATED("t1.rand.one") ? ~(lua_Unsigned)0 : 0);  \
+  while (r > n);  \
+  setivalue(f, l_castU2S(r + l_castS2U(lo_)));
+
+RANDOM(CALL__mrand1,
+  ttisinteger(s2v(ra + 1)) || JIT_MUTATED("t1.rand.int"),
+  RANDINT(1, ivalue(s2v(ra + 1))))
+RANDOM(CALL__mrand2,
+  (ttisinteger(s2v(ra + 1)) || JIT_MUTATED("t1.rand.int1")) &&
+  (ttisinteger(s2v(ra + 2)) || JIT_MUTATED("t1.rand.int2")),
+  RANDINT(ivalue(s2v(ra + 1)), ivalue(s2v(ra + 2))))
+#endif
 
 /* functions of a float: 'lua_pushnumber(L, l_mathop(fn)(luaL_checknumber(L,
    1)))'; math.atan(y) is atan2(y, 1), math.log(x) is log(x) */

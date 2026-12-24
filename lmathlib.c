@@ -748,6 +748,7 @@ static const luaL_Reg mathlib[] = {
 #if defined(LUA_USE_JIT)  /* the JIT computes some of these inline */
 LUAI_DDEC(const luaL_Reg *const luaJ_mathlib;)
 LUAI_DDEF const luaL_Reg *const luaJ_mathlib = mathlib;
+LUAI_FUNC int luaJ_random (lua_State *L) __attribute__((alias("math_random")));
 #endif
 
 /*

@@ -185,6 +185,11 @@ int luaJ_select_intr (JitCtx *J, int pc) {
   name = calleename(J, pc, GETARG_A(i), &self);
   if (name == NULL)
     return JIT_ST_NONE;
+#if !defined(LUA_RAND32)
+  if (!self && b >= 1 && b <= 3 && strcmp(name, "random") == 0)
+    return (b == 1) ? JIT_ST_CALL__mrand0
+         : (b == 2) ? JIT_ST_CALL__mrand1 : JIT_ST_CALL__mrand2;
+#endif
   if (!self && b == 2) {  /* (no method is a math function) */
     int k;
     for (k = 0; k < NMATHINTR; k++)
