@@ -4197,7 +4197,7 @@ static int lowret (TR *R, int pc) {
   int n = GET_OPCODE(i) == OP_JMP ? 0 : wanted(R, pc);
   if (R->open[q] && R->mode == M_EMIT && !luaJ_mutated("t2.open.rettop") &&
       slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
-  if (!copies(R, a, b, have, n) || !tohome(R, a)) return 0;
+  if (!copies(R, a, b, have, n) || (n > 0 && !tohome(R, a))) return 0;
   if (CT(R, pc)->mm && GET_OPCODE(R->code[q]) == OP_SELF &&
       !foundmethod(R, q)) return 0;
   return fall(R, R->retto[pc]);
