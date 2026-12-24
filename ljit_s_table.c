@@ -425,6 +425,26 @@ TValue *t_hgetint (const Table *h, lua_Integer key) {
   }
 }
 
+/*
+** The same for an object that is no string (a table, a function, ...), with the
+** main position of 'hashpointer'.
+*/
+#define T_ISOBJKEY(k)	(iscollectable(k) &&  \
+	(!ttisstring(k) || JIT_MUTATED("t1.objkey.long")))
+#define T_OBJPOS(h,key)  \
+	gnode(h, point2uint(gcvalue(key)) % ((sizenode(h) - 1u) | 1u))
+static inline __attribute__((always_inline))
+TValue *t_hgetobj (const Table *h, const TValue *key) {
+  Node *n = T_OBJPOS(h, key);
+  while (keyval(n).gc != gcvalue(key) ||
+         (keytt(n) != rawtt(key) && !JIT_MUTATED("t1.objkey.tag"))) {
+    int nx = gnext(n);
+    if (nx == 0) return NULL;
+    n += nx;
+  }
+  return gval(n);
+}
+
 /* the C index 'u' of key 'k'.  The values grow down from 'array': value u
    is array[~u], and '~u' is one 'not' of the register the bounds check has;
    GCC would turn it into '-k' (a copy and a 'neg') if it saw the origin */
@@ -559,19 +579,23 @@ JIT_STENCIL_STRAIGHT(GETTABLE) {
       (ttisfloat(rc) && jit_ftoi(fltvalue(rc), &k))) {
     T_ARRGET(rb, k, s2v(ra))
   }
-  else if (jit_likely(ttisshrstring(rc)) && jit_likely(ttistable(rb))) {
-    /* luaH_getshortstr inline; absent and no metatable: nil */
-    Table *h = hvalue(rb);
-    const TValue *slot = t_hgetstr(h, tsvalue(rc));
-    if (jit_likely(slot != NULL && !isempty(slot))) {
-      setobj2s(L, ra, slot);
-      JIT_NEXT();
-    }
-    if (h->metatable == NULL) {
-      setnilvalue(s2v(ra));
-      JIT_NEXT();
-    }
+#define T_HASHGET(get)  \
+  {  /* absent and no metatable: nil */  \
+    Table *h = hvalue(rb);  \
+    const TValue *slot = get;  \
+    if (jit_likely(slot != NULL && !isempty(slot))) {  \
+      setobj2s(L, ra, slot);  \
+      JIT_NEXT();  \
+    }  \
+    if (h->metatable == NULL) {  \
+      setnilvalue(s2v(ra));  \
+      JIT_NEXT();  \
+    }  \
   }
+  else if (jit_likely(ttisshrstring(rc)) && jit_likely(ttistable(rb)))
+    T_HASHGET(t_hgetstr(h, tsvalue(rc)))
+  else if (T_ISOBJKEY(rc) && jit_likely(ttistable(rb)))
+    T_HASHGET(t_hgetobj(h, rc))
   T_SLOW()
 }
 
@@ -766,7 +790,8 @@ JIT_STENCIL(LEN) {
       }  \
     }  \
     else  \
-      T_NEWKEY(h_, tsvalue(JIT_KB), (unsigned)JIT_S32(KB_HASH), rc)  \
+      T_NEWKEY(h_, MAINPOS(h_, (unsigned)JIT_S32(KB_HASH)),  \
+               tsvalue(JIT_KB), ctb(LUA_VSHRSTR), rc)  \
   }
 
 /*
@@ -786,8 +811,8 @@ JIT_STENCIL(LEN) {
 #else
 #define T_NEWKEYON	1
 #endif
-#define T_NEWKEY(h,key,hash,rc)  \
-  { Node *mp_ = MAINPOS(h, hash);  \
+#define T_NEWKEY(h,mp,key,tt,rc)  \
+  { Node *mp_ = mp;  \
     Table *mt_ = (h)->metatable;  \
     const TValue *v_ = (rc);  \
     lu_byte nt_ = rawtt(v_);  \
@@ -800,7 +825,7 @@ JIT_STENCIL(LEN) {
         (jit_likely(mt_ == NULL) || (mt_->flags & (1u << TM_NEWINDEX)) ||  \
          JIT_MUTATED("t1.newkey.newindex"))) {  \
       mp_->u.key_val.gc = obj2gco(key);  /* setnodekey */  \
-      mp_->u.key_tt = ctb(LUA_VSHRSTR);  \
+      mp_->u.key_tt = tt;  \
       gval(mp_)->value_ = nv_; settt_(gval(mp_), nt_);  \
       invalidateTMcache(h);  \
       JIT_NEXT();  \
@@ -819,6 +844,19 @@ T_SETTABUP(SETTABUP, 0)
 T_SETTABUP(SETTABUP__k, 1)
 
 
+/* first case of luaH_psetshortstr: the key has a value */
+#define T_HASHSET(get,mp)  \
+  { Table *h_ = hvalue(s2v(ra));  \
+    TValue *slot_ = get;  \
+    if (jit_likely(slot_ != NULL && !ttisnil(slot_))) {  \
+      lu_byte vt_ = rawtt(rc);  \
+      Value vv_ = rc->value_;  \
+      slot_->value_ = vv_; settt_(slot_, vt_);  \
+      T_BARRIERNEXT(h_, vt_, vv_)  \
+    }  \
+    if (slot_ == NULL)  \
+      T_NEWKEY(h_, mp, gcvalue(rb), rawtt(rb), rc)  \
+  }
 #define T_SETTABLE(name,isk)  \
 JIT_STENCIL_STRAIGHT(name) {  \
   StkId ra = JIT_RA;  \
@@ -829,17 +867,10 @@ JIT_STENCIL_STRAIGHT(name) {  \
       (ttisfloat(rb) && jit_ftoi(fltvalue(rb), &k))) {  \
     T_ARRSET(s2v(ra), k, rc)  \
   }  \
-  else if (jit_likely(ttisshrstring(rb)) && jit_likely(ttistable(s2v(ra)))) {  \
-    /* first case of luaH_psetshortstr: the key has a value */  \
-    Table *h_ = hvalue(s2v(ra));  \
-    TValue *slot_ = t_hgetstr(h_, tsvalue(rb));  \
-    if (jit_likely(slot_ != NULL && !ttisnil(slot_))) {  \
-      lu_byte vt_ = rawtt(rc);  \
-      Value vv_ = rc->value_;  \
-      slot_->value_ = vv_; settt_(slot_, vt_);  \
-      T_BARRIERNEXT(h_, vt_, vv_)  \
-    }  \
-  }  \
+  else if (jit_likely(ttisshrstring(rb)) && jit_likely(ttistable(s2v(ra))))  \
+    T_HASHSET(t_hgetstr(h_, tsvalue(rb)), MAINPOS(h_, tsvalue(rb)->hash))  \
+  else if (T_ISOBJKEY(rb) && jit_likely(ttistable(s2v(ra))))  \
+    T_HASHSET(t_hgetobj(h_, rb), T_OBJPOS(h_, rb))  \
   T_SLOW()  \
 }
 
