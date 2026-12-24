@@ -116,3 +116,13 @@ local s, n = {}, 0
 for i = 1, 30000 do s[i % 50] = "k" .. (i % 97) .. "_" .. "v"; if s[(i * 7) % 50] then n = n + #s[(i * 7) % 50] end end
 print("gc", n)
 collectgarbage("incremental")
+
+-- many long numbers: the text of each has to be followed by the check of the
+-- length, as the next one is written behind it (point t1.concat.numlen)
+do
+  local function cat (a, b) return a .. b .. a .. b .. a .. b .. a .. b .. a .. b .. a .. b .. a .. b .. a .. b end
+  for i = 1, 100 do
+    local s = cat(i / 7 + 1e-7, -i / 3e100)
+    if i % 33 == 0 then print(#s, s) end
+  end
+end
