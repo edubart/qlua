@@ -949,6 +949,13 @@ T2_OPER(tr_oper,
   mt = hvalue(o)->metatable;
   if (jit_unlikely(mt == NULL) && !JIT_MUTATED("t2.op.nomt")) T2_GOTO(X0);)
 T2_OPER(tr_operv, mt = hvalue(o);)
+/* '==': two tables; the same one is equal without a call */
+T2_STENCIL(tr_same) {
+  const TValue *o = JIT_vRA, *o2 = JIT_vRB;
+  if (jit_unlikely(!ttistable(o) || !ttistable(o2)) &&
+      !JIT_MUTATED("t2.op.eqtab")) T2_GOTO(X0);
+  if (hvalue(o) == hvalue(o2) && !JIT_MUTATED("t2.op.same")) T2_GOTO(TARGET);
+  T2_NEXT(); }
 /* numbers have no metatable (isnum: and slot RA is one) */
 #define T2_NUMMT  \
   if (jit_unlikely(G(L)->mt[LUA_TNUMBER] != NULL) && !JIT_MUTATED("t2.op.nummt"))  \

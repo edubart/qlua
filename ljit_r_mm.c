@@ -16,8 +16,7 @@
 **   runs what is left: the C frames are lost and the count starts again.
 **   Then these frames become CIST_FRESH, as the others are, for 'unroll' to
 **   finish ('luaJ_mmunwind').
-** Whatever is not that simple is left to C (also comparisons, whose jump would
-** be to do): 'mmframe' returns NULL.
+** Whatever is not that simple is left to C: 'mmframe' returns NULL.
 */
 
 #define ljit_r_mm_c
@@ -98,6 +97,9 @@ CallInfo *luaJ_h_tforframe (lua_State *L, CallInfo *ci, StkId func,
 }
 
 
+/* comparisons: the metamethod's result decides about the JMP after them */
+#define ISCMP(i)	(GET_OPCODE(i) >= OP_EQ && GET_OPCODE(i) <= OP_LE)
+
 /* the metamethod called for the current instruction of L->ci returned */
 static void mmfinish (lua_State *L) {
   CallInfo *ci = L->ci;
@@ -113,9 +115,12 @@ static void mmfinish (lua_State *L) {
 /* the same in compiled code */
 uintptr_t luaJ_h_mmpost (lua_State *L, CallInfo *ci, StkId base) {
   JitCont k;
+  const Instruction *pc = ci->u.l.savedpc - 1;
   UNUSED(base);
   mmfinish(L);
   k = (JitCont)((char *)ci_func(ci)->p->jit_entry + ci->u2.nres);
+  if (ISCMP(*pc) && !luaJ_mutated("t1.mm.cmppost"))  /* its jump, or not */
+    k = (JitCont)luaJ_pcaddr(ci_func(ci)->p, pcRel(ci->u.l.savedpc, ci_func(ci)->p) + 1);
   __attribute__((musttail)) return k(L, ci, ci->func.p + 1);
 }
 
@@ -130,6 +135,8 @@ void luaJ_mmreturned (lua_State *L, CallInfo *ci) {
       /* do the TFORLOOP too, which no hook sees after a TFORCALL */
       ci->u.l.savedpc = pc + 1 - (ttisnil(s2v(ci->func.p + 4 + GETARG_A(*pc)))
                                   ? 0 : GETARG_Bx(*pc));
+    if (ISCMP(pc[-1]) && ci->u.l.savedpc == pc && !luaJ_mutated("t1.mm.cmpjump"))
+      ci->u.l.savedpc = pc + 1 + GETARG_sJ(*pc);  /* (nor the JMP of these) */
   }
 }
 
