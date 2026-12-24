@@ -276,6 +276,23 @@ LUAI_FUNC void luaJ_mmunwind (lua_State *L);
 	{ if (l_unlikely(GETARG_sJ(ni) < 0)) goto jit_condback; }
 #define luaJ_interpcall(ci)	((ci)->u.l.jitret = NULL)
 
+/*
+** A table where compiled code found a method (or the table with it, at
+** '__index') is WATCHED: when a string key there gets another value, or the
+** table's nodes are freed, 'luaJ_changes' counts it, and what leads to
+** methods is looked at again ('tr_leadsto1', ljit_s_t2.c).  One count for
+** all states, which may run in different threads.
+*/
+#define WATCHED		(1 << 7)  /* in 'Table.flags' */
+extern JIT_HIDDEN unsigned long luaJ_changes;
+LUAI_FUNC void luaJ_changed (Table *t);
+#define luaJ_ifwatched(t,c)  \
+	{ if (l_unlikely((t)->flags & WATCHED) && (c)) luaJ_changed(t); }
+
+#else
+
+#define luaJ_ifwatched(t,c)	{}
+
 #endif
 
 #endif

@@ -45,6 +45,7 @@
 /* 'ci->top' of the instruction's function, which may be inlined ('ci' is
    the region's) */
 #define T_CITOP	((StkId)((char *)base + JIT_U32(FSIZE)))
+#define T_WATCH(t)	{}
 /* ('luaC_barrierback_' in line: no exit, and no registers lost) */
 #define T_BARRIERNEXT(h,vt,vv)	JIT_BARRIERNEXT(h, vt, vv, "t2.table.barrier")
 #else
@@ -53,6 +54,9 @@
 #define T_COLDREGS()	{}
 #define T_INTKEY(k)	jit_likely(ttisinteger(k))
 #define T_STRFIRST(k)	0
+/* the class of a method that is called: its changes are to be seen */
+#define T_WATCH(t)  \
+  if (isself) ((Table *)(uintptr_t)(t))->flags |= WATCHED;
 /* leave for the generic path (the fast attempts had no side effects) */
 #define T_SLOW()  \
   { JIT_SAVESTATE();  \
@@ -208,6 +212,28 @@ TValue *t_hgetabsent (const Table *h, const TString *key, int hk,
 /* 'jit_kvtags' of a short-string key with a value of type 'vt' */
 #define T_KV(vt)	((ctb(LUA_VSHRSTR) << 8) | ctb(vt))
 
+/* the table again, in another register if need be (cold, as above: where
+   registers are short, the usual path would make the copies) */
+static inline __attribute__((always_inline))
+Table *t_cold (Table *h) {
+  __asm__("" : "+r"(h));
+  return h;
+}
+
+/*
+** May the value with tag 'tg' of a string key in 'h' be replaced?  Not nil, nor
+** what the methods of a watched table are found by: a function, or the table at
+** '__index'.  The usual ones first: neither, nor of a type in 'more'.
+*/
+#define T_BIT(t)	(1u << ((t) & 31))
+#define T_PLAIN(tg,more)  \
+	jit_likely(~(T_BIT(LUA_VNIL) | T_BIT(LUA_VEMPTY) | T_BIT(LUA_VLCL) |  \
+	             T_BIT(LUA_VLCF) | (more)) >> ((tg) & 31) & 1)
+#define T_OVER(h,tg,nilpoint)  \
+	(T_PLAIN(tg, T_BIT(LUA_VTABLE)) ||  \
+	 ((novariant(tg) != LUA_TNIL || JIT_MUTATED(nilpoint)) &&  \
+	  (!(t_cold(h)->flags & WATCHED) || JIT_MUTATED("t1.class.watch"))))
+
 /* the per-site cache slots of this pc */
 #define T_CACHE0	(&JIT_DATA(NCACHE)[0])
 #define T_CACHE1	(&JIT_DATA(NCACHE)[1])
@@ -276,7 +302,9 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
         c = hvalue(gval(n1));  /* cached '__index' node holding a table
                                   (the flags only cache absence) */
       else {
-        const TValue *tm = (mt->flags & (1u << TM_INDEX)) ? NULL :
+        const TValue *tm;
+        T_WATCH(mt)
+        tm = (mt->flags & (1u << TM_INDEX)) ? NULL :
                            t_hgetshortstr(mt, ename, T_HK_STR, T_CACHE1);
         if (tm == NULL || isempty(tm)) {  /* no __index? */
           setnilvalue(res);
@@ -289,8 +317,13 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
            usually an absent field (nil in the instance), so cache the
            key's main position there, which makes the absence proof one
            node long in the common case */
-        if (isself)
-          slot = t_hgetshortstr2(c, key, hk, T_CACHE2, T_CACHE3, 1);
+        if (isself) {
+          slot = t_cached(c, key, T_CACHE2);
+          if (jit_unlikely(slot == NULL)) {
+            T_WATCH(c)
+            slot = t_uncached(c, key, hk, T_CACHE2, T_CACHE3, 1);
+          }
+        }
         else
           slot = t_hgetabsent(c, key, hk, T_CACHE2);
         if (jit_likely(slot != NULL && !isempty(slot))) {
@@ -467,14 +500,6 @@ static inline __attribute__((always_inline))
 lua_Integer t_arrkey (lua_Unsigned u) {
   __asm__("" : "+r"(u));
   return l_castU2S(u + 1u);
-}
-
-/* the table again, in another register if need be (cold, as above: where
-   registers are short, the usual path would make the copies) */
-static inline __attribute__((always_inline))
-Table *t_cold (Table *h) {
-  __asm__("" : "+r"(h));
-  return h;
 }
 
 #define T_ARRGET(t,key,res)  \
@@ -767,12 +792,15 @@ JIT_STENCIL(LEN) {
       const TValue *rc_ = (rc);  \
       lu_byte vt_ = rawtt(rc_);  \
       Value vv_ = rc_->value_;  \
-      if (jit_likely(!ttisnil(slot_) || JIT_MUTATED("t1.setstr.nonnil"))) {  \
+      lu_byte tg_ = rawtt(slot_);  \
+      if (T_OVER(h_, tg_, "t1.setstr.nonnil") ||  \
+          /* ('self.__index = self' in each call) */  \
+          (!ttisnil(slot_) && tg_ == vt_ && slot_->value_.gc == vv_.gc)) {  \
         slot_->value_ = vv_; jit_setkvtags(slot_, vt_);  \
         T_BARRIERNEXT(h_, vt_, vv_)  \
       }  \
-      else if (h_->metatable == NULL ||  \
-               (h_->metatable->flags & (1u << TM_NEWINDEX))) {  \
+      else if (ttisnil(slot_) && (h_->metatable == NULL ||  \
+               (h_->metatable->flags & (1u << TM_NEWINDEX)))) {  \
         /* key present with no value and no __newindex: a nil value  \
            is luaH_psetshortstr's "nothing to do"; any other the  \
            luaH_finishset path of luaV_finishset, which anchors 't'  \
@@ -850,7 +878,8 @@ T_SETTABUP(SETTABUP__k, 1)
 #define T_HASHSET(get,mp)  \
   { Table *h_ = hvalue(s2v(ra));  \
     TValue *slot_ = get;  \
-    if (jit_likely(slot_ != NULL && !ttisnil(slot_))) {  \
+    if (jit_likely(slot_ != NULL) &&  \
+        T_OVER(h_, rawtt(slot_), "t1.settable.nonnil")) {  \
       lu_byte vt_ = rawtt(rc);  \
       Value vv_ = rc->value_;  \
       slot_->value_ = vv_; settt_(slot_, vt_);  \
