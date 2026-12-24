@@ -77,6 +77,9 @@ LUAI_FUNC int luaJ_type (lua_State *L);
 #define TY_FLT	2
 #define TY_ANY	3	/* guess: do not treat as a number */
 #define TY_TAB	3	/* state: a table (its pointer when in a register) */
+#define ISADDMUL(op)  ((op) == OP_ADD || (op) == OP_SUB || (op) == OP_MUL ||  \
+	(op) == OP_DIV || (op) == OP_ADDK || (op) == OP_SUBK ||  \
+	(op) == OP_MULK || (op) == OP_DIVK)
 #define TY_NUM	4	/* guess: a number, sometimes INT and sometimes FLT */
 #define ST_REG	4
 #define ST_DIRTY	8
@@ -348,6 +351,7 @@ typedef struct TRSpec { TValue v; Table *mixed; } TRSpec;
 typedef struct VObj {
   int pc;              /* of its NEWTABLE */
   int f;               /* first slot of its fields; 0: it is created */
+  int home;            /* see 'newhome': the variable whose table it is, or 0 */
   int n, na, nh;       /* number of keys; sizes for 'luaH_resize' */
   const TString *key[VMAXKEYS];  /* NULL: the integer 'ikey' */
   lua_Integer ikey[VMAXKEYS];
@@ -1008,6 +1012,8 @@ static int guessn_ (TR *R, int pc, int s) {
 }
 static int guessn (TR *R, int pc, int s) { return memo(R, guessn_, 0, pc, s); }
 
+static int homefield (TR *R, int s);
+static int tohome (TR *R, int a);
 /* the type an operand has or would be guessed to have */
 static int peekn (TR *R, int pc, int s) {
   int ty = TYPE(R->cur[srcof(R, s)]);
@@ -1016,6 +1022,16 @@ static int peekn (TR *R, int pc, int s) {
 static int peek (TR *R, int s) {
   int ty = peekn(R, R->pc, s);
   return ty == TY_NUM ? TY_ANY : ty;
+}
+
+/* does operand 'o' have an integer or a float, and 'x' a float?  A field of a
+   variable's virtual table ('newhome') often starts as 0 */
+static int isnum (TR *R, int pc, const Opnd *o, const Opnd *x) {
+  int s = o->isk ? 0 : srcof(R, o->slot), ty = o->isk ? 0 : peekn(R, pc, o->slot);
+  if ((ty != TY_FLT && ty != TY_INT) || TYPE(R->cur[s]) != TY_UNK ||
+      !homefield(R, s) || !ISADDMUL(GET_OPCODE(R->code[pc])))
+    return ty == TY_NUM;
+  return (x->isk ? x->ty : TYPE(R->cur[srcof(R, x->slot)])) == TY_FLT;
 }
 
 /* expected type of the value the instruction at 'pc' puts in slot 'a'. */
@@ -1190,9 +1206,6 @@ static int builtin (TR *R, int pc, int depth) {  /* (deeper: may give up) */
 }
 
 /* arithmetic with a float result when one operand is a float */
-#define ISADDMUL(op)  ((op) == OP_ADD || (op) == OP_SUB || (op) == OP_MUL ||  \
-	(op) == OP_DIV || (op) == OP_ADDK || (op) == OP_SUBK ||  \
-	(op) == OP_MULK || (op) == OP_DIVK)
 
 #define ISMOD(op)	((op) == OP_MOD || (op) == OP_MODK)
 
@@ -3340,7 +3353,8 @@ static int addkey (TR *R, int pc, int a, int b) {
    the slot is needed */
 static int lowmove (TR *R, int pc, int a, int b) {
   if (R->mode == M_MARK && srcof(R, b) != a && inreg(R, b)) R->gain += R->w;
-  return copyslot(R, a, b) && fall(R, tgt(R, pc, JIT_HOLE_CONT));
+  return copyslot(R, a, b) && tohome(R, a) &&
+         fall(R, tgt(R, pc, JIT_HOLE_CONT));
 }
 
 /* the number of a layout, or MAXFACTS */
@@ -4130,7 +4144,7 @@ static int lowret (TR *R, int pc) {
   int n = GET_OPCODE(i) == OP_JMP ? 0 : wanted(R, pc);
   if (R->open[q] && R->mode == M_EMIT && !luaJ_mutated("t2.open.rettop") &&
       slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
-  if (!copies(R, a, b, have, n)) return 0;
+  if (!copies(R, a, b, have, n) || !tohome(R, a)) return 0;
   if (CT(R, pc)->mm && GET_OPCODE(R->code[q]) == OP_SELF &&
       !foundmethod(R, q)) return 0;
   return fall(R, R->retto[pc]);
@@ -5232,9 +5246,9 @@ static int lower (TR *R, int n) {
       if (op == OP_ADDI && peekn(R, pc, x.slot) == TY_INT && s != a && s < R->nr &&
           (AOUT(R, pc)[a] & (W_NUM | W_ARI)) == W_NUM && y.i != 0)
         return addkey(R, pc, a, b);
-      m = (!x.isk && peekn(R, pc, x.slot) == TY_NUM) ? &x : &y;
+      m = isnum(R, pc, &x, &y) ? &x : &y;
       o = (m == &x) ? &y : &x;
-      if (!m->isk && peekn(R, pc, m->slot) == TY_NUM) {
+      if (isnum(R, pc, m, o)) {
         /* INT or FLT with a float: converted when loaded, float result */
         if (!o->isk && !opreg(R, o, o->slot, a)) return 0;
         if ((s = memof(R, m->slot)) < 0) return 0;
