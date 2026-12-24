@@ -542,6 +542,12 @@ T2_STENCIL(t2_setup##t##_##d) {  \
 T2_ID(SUPIC_D, x)
 T2_FD(SUPFC_D, x)
 
+/* the integer in slot RA is the constant KC, or X0 */
+T2_STENCIL(t2_step) {
+  if (jit_unlikely(ivalue(JIT_vRA) != T2_KI) && !JIT_MUTATED("t2.carry.step"))
+    T2_GOTO(X0);
+  T2_NEXT(); }
+
 /*
 ** Builtins.  t2_chkfn: the light C function in slot RA is the one at PC0.
 ** t2_room_<d> holds when the real call, by a callee inlined 'd' - 1 deep, would

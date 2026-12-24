@@ -134,6 +134,8 @@ line prints its rerun command.
 
   The zero generator (`fuzzgen_zero.lua`) has arrays with items at 0 and below and moves items between the array part and the hash part.  About one seed in 400 is RARE: stock chooses the border of a table with holes by its string-hash seed.
 
+  The carry generator (`fuzzgen_carry.lua`) writes loops that read the item stored one turn before, with other stores, conditions and jumps in between and steps other than 1.
+
   The open generator (`fuzzgen_open.lua`) is about calls of builtins whose results are all taken (`f(x, g(y))`, `return g(y)`, `{g(y)}`) and float `%`: the builtin is reached by many ways, and replaced late by functions with any number of results, that yield, raise, set a hook or show the frames around them.  Every fifth seed dumps the dead slots too.
   The dead generator (`fuzzgen_dead.lua`) shows, from a hook set late, what such calls leave in dead slots.
   The temps generator (`fuzzgen_temps.lua`) keeps temporaries alive over what ends a register: lists with `...` and calls, closures, `<close>`, metamethods that yield.
