@@ -1712,6 +1712,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
       int h = jit_strel(st)[k].id, b = h;
       Ref *r = jit_strel(st)[k].target == JIT_T_HOLE ? holeref(t, h) : NULL;
       if (h == JIT_HOLE_FSIZE && jit_strel(st)[k].target == JIT_T_HOLE &&
+          jit_strel(st)[k].addend == 8 &&  /* (a tag; 'T2_INFRAME' has 0) */
           nm[0] == 't' && t->t1pc >= 0) {  /* writes the slot at ci->top */
         int s = (int)(t1hole(R, t, h) / sizeof(StackValue));
         if (s < R->nr) {
