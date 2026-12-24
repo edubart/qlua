@@ -291,6 +291,8 @@ enum { MO_NONE, MO_FLOOR, MO_CEIL, MO_SQRT, MO_ABS, MO_MIN, MO_MAX, MO_ASSERT,
 /* an array's value, and whether others there are of other classes */
 typedef struct TRSpec { TValue v; Table *mixed; } TRSpec;
 
+typedef struct TRChunk { struct TRChunk *next; size_t size; } TRChunk;
+
 typedef struct TR {
   lua_State *L;
   TValue globals;
@@ -317,7 +319,8 @@ typedef struct TR {
   int nr, ns;          /* frame slots; and with the upvalues after them */
   StkId base; LClosure *cl;
   TRSpec specbuf[8];              /* of 'specdef' */
-  unsigned char *antin, *antout;  /* [nb][ns] */
+  unsigned char *antin, *antout;  /* [nb][nant] */
+  int nant;                       /* 'ns', rounded up for 'addall' */
   unsigned char *plan;            /* [nb] */
   unsigned *weight;               /* [nb] */
   int *loop;                      /* [vn] head of the innermost loop around
@@ -352,7 +355,7 @@ typedef struct TR {
   int next;                       /* node to lay out next, or -1 */
   int role;                       /* of the items emitted now */
   unsigned long gain, bridges, total;
-  void *mem;                      /* chunks to free, linked */
+  TRChunk *mem;                   /* chunks to free, the largest first */
   char *top; size_t left;         /* free space of the last one */
   State *insave;                  /* the in-states before 'spill' */
   int weak;                       /* 'fixup' made one of them weaker */
@@ -368,24 +371,30 @@ typedef struct TR {
 #define CT(R,pc)	(&(R)->ctx[(R)->ctxof[pc]])
 #define KT(R,pc)	(CT(R,pc)->p->k)
 #define PI(R,pc)	(&CT(R,pc)->pi[(pc) - CT(R,pc)->start])
-#define AIN(R,pc)	((R)->antin + (size_t)((pc) - (R)->h) * (size_t)(R)->ns)
-#define AOUT(R,pc)	((R)->antout + (size_t)((pc) - (R)->h) * (size_t)(R)->ns)
+#define AIN(R,pc)	((R)->antin + (size_t)((pc) - (R)->h) * (size_t)(R)->nant)
+#define AOUT(R,pc)	((R)->antout + (size_t)((pc) - (R)->h) * (size_t)(R)->nant)
 #define IN(R,n)		((R)->nodes[n].in)
 #define OUT(R,n)	((R)->nodes[n].out)
 #define FORCED(R,n)	((R)->nodes[n].forced)
 
 #define TR_CHUNK	((size_t)16 << 10)
+#define TR_KEEP		((size_t)1 << 20)
 
-/* memory that lives as long as the compilation; 'tmem': zeroed */
+/* memory that lives as long as the compilation; 'tmem': zeroed.  In chunks,
+   each larger than those before; one of up to TR_KEEP bytes stays for the next
+   compilation (new pages from the system cost more than what is done there) */
 static void *tmemraw (TR *R, size_t n) {
   char *m;
   n = (n + 16) & ~(size_t)15;  /* (never 0) */
   if (n > R->left) {
-    size_t k = n > TR_CHUNK ? n : TR_CHUNK;
-    void **c = (void **)malloc(16 + k);
-    if (c == NULL) { R->why = "out of memory"; return NULL; }
-    *c = R->mem; R->mem = c;
-    R->top = (char *)c + 16; R->left = k;
+    TRChunk *c;
+    size_t k = R->mem ? 2 * R->mem->size : TR_CHUNK;
+    if (k < n) k = n;
+    if ((c = (TRChunk *)malloc(sizeof(TRChunk) + k)) == NULL) {
+      R->why = "out of memory"; return NULL;
+    }
+    c->next = R->mem; c->size = k; R->mem = c;
+    R->top = (char *)(c + 1); R->left = k;
   }
   m = R->top;
   R->top += n; R->left -= n;
@@ -1223,17 +1232,15 @@ static int tabuse (TR *R, int pc) {
 
 #define ADDW(x,w)	{ int w_ = (w); if (w_ & ~(x)) { (x) |= (unsigned char)w_; changed = 1; } }
 
-/* add the bits of n bytes 's' to 'd'; are there new ones? */
+/* add the bits of n bytes 's' (a multiple of 8) to 'd'; are there new ones? */
 static int addall (unsigned char *d, const unsigned char *s, int n) {
   uint64_t x, y, more = 0;
-  int changed = 0;
-  for (; n >= 8; n -= 8, d += 8, s += 8) {
+  for (; n > 0; n -= 8, d += 8, s += 8) {
     memcpy(&x, d, 8); memcpy(&y, s, 8);
     more |= y & ~x; x |= y;
     memcpy(d, &x, 8);
   }
-  for (; n > 0; n--, d++, s++) ADDW(*d, *s)
-  return changed | (more != 0);
+  return more != 0;
 }
 
 static void ant (TR *R) {
@@ -1248,7 +1255,7 @@ static void ant (TR *R) {
       if (!inr(R, pc)) continue;
       k = succs(R, pc, t);
       for (j = 0; j < k; j++)
-        if (inr(R, t[j])) changed |= addall(o, AIN(R, t[j]), R->ns);
+        if (inr(R, t[j])) changed |= addall(o, AIN(R, t[j]), R->nant);
       if (pl == P_INLINE && R->ctx[R->inl[pc]].mm) {  /* defines slots */
         int f = R->ctx[R->inl[pc]].off, a1 = (op == OP_SELF) ? a + 1 : f;
         for (j = 0; j < R->ns; j++)
@@ -1264,10 +1271,14 @@ static void ant (TR *R) {
         continue;
       }
       if (pl != P_BRIDGE) {
+        unsigned char w[256];  /* what is asked for of the slots written */
         wrslots(R, pc, &lo, &hi);
         if (op == OP_FORLOOP || pl == P_INLINE) lo = hi = 0;
-        changed |= addall(n, o, lo);
-        if (hi < R->ns) changed |= addall(n + hi, o + hi, R->ns - hi);
+        if (hi > R->ns) hi = R->ns;
+        memcpy(w, o + lo, (size_t)(hi - lo));
+        memset(o + lo, 0, (size_t)(hi - lo));
+        changed |= addall(n, o, R->nant);
+        memcpy(o + lo, w, (size_t)(hi - lo));
       }
       if (op == OP_MOVE) {
         for (j = 0; j < (R->retto[pc] < 0 ? 1 : GETARG_C(i)); j++)
@@ -1533,6 +1544,7 @@ static void merge (TR *R, int m, const State *s) {
     if (s[k] & PENDING) A[SRC(s[k])] |= AIN(R, N->pc)[k];
   for (k = R->ns - 1; k >= 0; k--) {  /* (sources that are upvalues first) */
     int v = s[k], o = d[k], n, up = (k >= R->nr && k != ROOM(R));
+    if (v == o && N->dirty != 0 && !(v & (ST_REG | PENDING))) continue;
     if ((v & (ST_REG | ST_DIRTY)) == ST_REG && !WANTS(A[k], TYPE(v)))
       v = noreg(R, k, TYPE(v));
     if (N->dirty == 0) n = ((v & ST_REG) && nohoist(R, N->pc, k)) ? 0 : v;
@@ -1841,6 +1853,7 @@ static int fixup (TR *R, int m) {
   }
   for (s = 0; s < R->ns; s++) {
     int f = R->cur[s], t = d[s];
+    if (f == t && !(t & ST_REG)) continue;
     if (t == 0) { R->cur[s] = 0; continue; }
     if (t == ST_OK) {
       if (!(f & (ST_REG | ST_OK)) &&
@@ -2880,6 +2893,7 @@ static int lowset (TR *R, int pc) {
     if (!flush1(R, a)) return 0;
     t = -1;
   }
+  v.ty = TY_UNK; v.reg = 0;
   if (isreg && !regopnd(R, &v, c)) return 0;
   if (fk && !toint(R, pc, &b)) return 0;
   item = (el < 0 && (!hs || luaJ_mutated("t2.hash.set"))) ? itemkey(R, &b)
@@ -3860,27 +3874,20 @@ static int color (TR *R) {
   first = (int *)tmem(R, cells * sizeof(int));
   next = (int *)tmemraw(R, cells * sizeof(int));
   busy = (int *)tmem(R, (size_t)R->nnodes * sizeof(int));
-  if (!first || !next || !busy) return 0;
+  w = (Web *)tmemraw(R, cells * sizeof(Web));
+  if (!first || !next || !busy || !w) return 0;
   for (n = 0; n < R->nnodes; n++)
     for (s = 0; s < R->ns; s++)
       for (i = 0; i < 2; i++, x++) {
-        int r;
-        if (!((i ? OUT(R, n) : IN(R, n))[s] & ST_REG) || !R->nodes[n].reach)
-          continue;
-        r = webfind(R, x);
-        nw += (first[r] == 0);
+        int r, v = (i ? OUT(R, n) : IN(R, n))[s];
+        if (!(v & ST_REG) || !R->nodes[n].reach) continue;
+        R->web[x] = r = webfind(R, x);
+        if (first[r] == 0) {
+          w[nw].root = r; w[nw].wt = R->wwt[r];
+          w[nw++].isf = (TYPE(v) == TY_FLT);
+        }
         next[x] = first[r]; first[r] = x + 1;
       }
-  w = (Web *)tmem(R, (size_t)nw * sizeof(Web));
-  if (w == NULL) return 0;
-  for (i = 0, n = 0; i < nw; n++)
-    if (first[n] != 0) {
-      x = first[n] - 1;
-      s = x / 2 % R->ns; x = (x & 1) ? OUT(R, x / (2 * R->ns))[s]
-                                     : IN(R, x / (2 * R->ns))[s];
-      w[i].root = n; w[i].wt = R->wwt[n];
-      w[i++].isf = (TYPE(x) == TY_FLT);
-    }
   qsort(w, (size_t)nw, sizeof(Web), cmpweb);
   memset(R->wcol, -1, cells);
   for (i = 0; i < nw; i++) {
@@ -4604,12 +4611,17 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   TR R_, *R = &R_;
   int pc, tries, first;
   unsigned char *code = NULL;
-  void *to = NULL;
+  void *to = NULL, **kept;
   size_t nb, ns;
   State *save;
   memset(R, 0, sizeof(*R));
-  R->L = L; R->p = p; R->r = r;
   if ((R->v = newver(L, g, ty)) == NULL) return NULL;
+  R->L = L; R->p = p; R->r = r;
+  kept = &luaJ_t2_stats(G(L)->jit)->mem;
+  if ((R->mem = (TRChunk *)*kept) != NULL) {
+    R->mem->next = NULL; *kept = NULL;
+    R->top = (char *)(R->mem + 1); R->left = R->mem->size;
+  }
   /* is it where the region is entered from now on?  A load that gave another
      type may do so again, and one more function takes none away.  The type of a slot is a matter of this entry: the
      new version is one more choice, entered where its check fails, unless
@@ -4675,8 +4687,9 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   ns = (size_t)R->ns;
   R->maxnodes = R->nb * TR_PCNODES;
   if (R->maxnodes > TR_MAXNODES) R->maxnodes = TR_MAXNODES;
-  R->antin = (unsigned char *)tmem(R, nb * ns);
-  R->antout = (unsigned char *)tmem(R, nb * ns);
+  R->nant = (R->ns + 7) & ~7;
+  R->antin = (unsigned char *)tmem(R, nb * (size_t)R->nant);
+  R->antout = (unsigned char *)tmem(R, nb * (size_t)R->nant);
   R->nodeof = (int *)tmem(R, nb * TR_PCNODES * sizeof(int));
   R->nodes = (TNode *)tmemraw(R, (size_t)R->maxnodes * sizeof(TNode));
   R->cur = (State *)tmem(R, ns * sizeof(State));
@@ -4742,7 +4755,12 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
     to = R->xn > 0 ? code + R->items[R->xitem].off : R->at < 0 && g ? NULL : code;
     if (first) r->entry = code;
   }
-  while (R->mem != NULL) { void *m = R->mem; R->mem = *(void **)m; free(m); }
+  while (R->mem != NULL) {
+    TRChunk *c = R->mem;
+    R->mem = c->next;
+    if (*kept == NULL && c->size <= TR_KEEP) *kept = c;
+    else free(c);
+  }
   free(R->items); free(R->exits); free(R->stubs);
   free(R->pool);
   return to;

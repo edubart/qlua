@@ -108,6 +108,7 @@ typedef struct JitProto {
   unsigned char *data;
   JitPcInfo *pi;                /* [sizecode] selected stencils */
   uint32_t *pcmap;              /* [sizecode] offsets into 'code' */
+  uint32_t start;               /* a call from C: pc 0, or its probe */
   uint32_t *postmap;            /* [sizecode] of the CALLs' return points */
   unsigned long nexits;
   void *t2;                     /* tier-2 regions (ljit_r_t2.c) or NULL */
@@ -134,17 +135,23 @@ static int jit_default[NUM_OPCODES];
 
 #define jit_stname(i)	(jit_stencil_nblob + jit_stencil_noff[i])
 
-/* (ljitgen writes the names in strcmp order) */
+/* names to stencils: a hash table (process-wide, like 'jit_default') of their
+   numbers + 1; a stencil that finds its place taken goes to the next free one */
+static uint16_t jit_byname[1 << 13];
+
+/* the place of 'name', or the free one where it would be */
+static uint16_t *stplace (const char *name) {
+  const char *s;
+  uint32_t h = 0;
+  for (s = name; *s != '\0'; s++) h = h * 31 + (unsigned char)*s;
+  for (h = h * 2654435761u >> 19; jit_byname[h] != 0; h = (h + 1) & 0x1fff)
+    if (strcmp(jit_stname(jit_byname[h] - 1), name) == 0) break;
+  return &jit_byname[h];
+}
+
 int luaJ_findstencil (const char *name) {
-  int lo = 0, hi = JIT_NSTENCILS - 1;
-  while (lo <= hi) {
-    int mid = (lo + hi) / 2;
-    int c = strcmp(jit_stname(mid), name);
-    if (c == 0) return mid;
-    else if (c < 0) lo = mid + 1;
-    else hi = mid - 1;
-  }
-  return JIT_ST_NONE;
+  int i = *stplace(name);
+  return i > 0 ? i - 1 : JIT_ST_NONE;
 }
 
 
@@ -163,7 +170,7 @@ static void expandstencils (void) {
     s->nrel = r->nrel;
     s->tail_hole = r->tail_hole;
     s->csize = r->csize;
-    lua_assert(i == 0 || strcmp(jit_stname(i - 1), jit_stname(i)) < 0);
+    *stplace(jit_stname(i)) = (uint16_t)(i + 1);
   }
 }
 
@@ -236,6 +243,7 @@ void luaJ_closestate (lua_State *L) {
     jit_os_unmap(js->arena, ARENA_SIZE);
     __atomic_add_fetch(&arenasfreed, 1, __ATOMIC_RELAXED);
   }
+  free(js->t2.mem);
   free(js);
   G(L)->jit = NULL;
 }
@@ -1014,7 +1022,11 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
         C.items[it].st == C.J.pcinfo[q].post)
       jp->postmap[q] = C.items[it].off;
   }
-  if (C.probe != NULL) t2probed(&C, jp);
+  jp->start = jp->pcmap[0];
+  if (C.probe != NULL) {
+    t2probed(&C, jp);
+    if (C.probe[n - 1] >= 0) jp->start = C.items[C.probe[n - 1]].off;
+  }
   if (js->dump) dumpcode(&C, jp, coldend);
   p->jit = jp;
   p->jit_entry = jp->code + C.items[entryit].off;
@@ -1121,7 +1133,9 @@ uintptr_t luaJ_run (lua_State *L, CallInfo *ci) {
   ptrdiff_t pc = ci->u.l.savedpc - p->code;
   lua_assert(jp != NULL);  /* (a signal may just have set a hook) */
   lua_assert(0 <= pc && pc < p->sizecode);
-  return luaJ_enter_asm(L, ci, ci->func.p + 1, jp->code + jp->pcmap[pc]);
+  return luaJ_enter_asm(L, ci, ci->func.p + 1, jp->code +
+           ((pc == 0 && (ci->callstatus & CIST_FRESH)) ? jp->start
+                                                       : jp->pcmap[pc]));
 }
 
 
