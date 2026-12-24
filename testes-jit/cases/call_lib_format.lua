@@ -109,7 +109,7 @@ do
     function (i) local s = fmt("%s%d", b, i) return s end,
     function (i) local s = fmt("%s%s%d", b, b, i) return s end,
     function (i) local s = fmt("%.3f %d", i / 8, i) return s end,
-    function (i) local s = fmt("%d %.3f", i, i / 8) return s end,  -- a box
+    function (i) local s = fmt("%d %.3e", i, i / 8) return s end,  -- a box
     function (i) local s = fmt("%d %x", i, i) return s end,
   }
   for _, f in ipairs(fs) do for i = 100, 200 do deep(8) f(i) end end

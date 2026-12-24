@@ -339,6 +339,7 @@ typedef struct JitLibEntry { lua_CFunction cf; JitLibFn f; } JitLibEntry;
 #define luaJ_libtab(L)	((const JitLibEntry *)(void *)G(L)->jit)
 /* where the search for function 'f' starts in the table */
 #define luaJ_libslot(f)	((unsigned)((size_t)(f) >> 4) & (JIT_LIBTAB - 1))
+LUAJ_FUNC unsigned luaJ_num2str (const TValue *o, char *buff);
 LUAJ_FUNC void luaJ_libinit (JitLibEntry *tab);
 LUAJ_FUNC lua_CFunction luaJ_libfn (char lib, const char *name);
 LUAJ_FUNC int luaJ_append (lua_State *L, const TValue *o, lua_Integer key,

@@ -24,6 +24,8 @@
 #include "lprefix.h"
 
 #include <ctype.h>
+#include <locale.h>
+#include <math.h>
 #include <string.h>
 
 #include "lua.h"
@@ -39,8 +41,116 @@
 #include "lstate.h"
 #include "lstring.h"
 #include "ltable.h"
+#include "lvm.h"
 
 #include "ljit_emit.h"
+
+
+#define REFUSE		(-1)
+
+/* guard 'c' unless mutation point 't1.lib.<p>' drops it */
+#define ok(p,c)		((c) || luaJ_mutated("t1.lib." p))
+
+
+/*
+** {======================================================
+** Numbers to text
+** =======================================================
+*/
+
+/* the first byte of the locale's decimal point ('localeconv' copies a lot) */
+#if defined(LUA_USE_POSIX)
+#include <langinfo.h>
+#define decimalpoint()	(*nl_langinfo(RADIXCHAR))
+#else
+#define decimalpoint()	lua_getlocaledecpoint()
+#endif
+
+static const lua_Number p10[] = {1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9};
+#define NP10	cast_int(sizeof(p10) / sizeof(p10[0]))
+
+/* the decimal digits of 'u' end at 'e'; returns where they start */
+static char *digits (char *e, lua_Unsigned u) {
+  do { *--e = cast_char('0' + u % 10); } while ((u /= 10) != 0);
+  return e;
+}
+
+/* the same with a point (if not 0) before the last 'k' */
+static char *pointdigits (char *e, lua_Unsigned u, int k, int point) {
+  char *b = e;
+  for (; k > 0; k--, u /= 10) *--b = cast_char('0' + u % 10);
+  if (point) *--b = cast_char(point);
+  return digits(b, u);
+}
+
+/*
+** 'luaO_tostringbuff' (lobject.c), without 'sprintf' for integers and floats
+** that are 'u' / 10^k, 'u' under 10^15.  Then this decimal is the one that
+** '%.15g' finds: it has 15 digits at most, and no other such decimal is
+** read as the same float (DBL_DIG).  The division is of two exact numbers,
+** so it gives what reading the decimal gives.
+*/
+unsigned luaJ_num2str (const TValue *o, char *buff) {
+  char num[LUA_N2SBUFFSZ], *const e = num + sizeof(num), *b;
+  int neg;
+  if (ttisinteger(o)) {
+    neg = (ivalue(o) < 0);
+    b = digits(e, neg ? 0u - l_castS2U(ivalue(o)) : l_castS2U(ivalue(o)));
+  }
+  else {
+    const lua_Number n = fltvalue(o), a = l_mathop(fabs)(n);
+        lua_Unsigned u = 0;
+    int k = 0;
+    neg = (signbit(n) != 0);
+    if (a != 0) {
+      if (!ok("num.small", a >= 1e-4))  /* (or a NaN) */
+        return luaO_tostringbuff(o, buff);
+      for (;; k++) {
+        if (k == NP10 || !(a * p10[k] < 1e15))
+          return luaO_tostringbuff(o, buff);
+        u = (lua_Unsigned)(a * p10[k] + 0.5);
+        if (cast_num(u) / p10[k] == a) break;
+      }
+    }
+    if (decimalpoint() != '.')  /* (no mutation point: needs a locale) */
+      return luaO_tostringbuff(o, buff);
+    b = (k == 0) ? pointdigits(e, u * 10, 1, '.') : pointdigits(e, u, k, '.');
+  }
+  if (neg) *--b = '-';
+  memcpy(buff, b, cast_sizet(e - b));
+  return cast_uint(e - b);
+}
+
+/*
+** What '%.<k>f' writes for 'n' (without its sign), ending at 'e': the exact
+** value m * 2^x, times 10^k, rounded to the nearest integer, a tie to the even
+** one.  NULL when that is too large (or 'n' no number).
+*/
+static char *fixed (char *e, lua_Number n, int k) {
+  lua_Unsigned m;
+  int x;
+  unsigned __int128 v;
+  if (!ok("fixed.range", l_mathop(fabs)(n) * p10[k] < 9e18)) return NULL;
+  memcpy(&m, &n, sizeof(m));
+  x = cast_int(m >> 52) & 0x7ff;  /* exponent, biased */
+  m &= ((lua_Unsigned)1 << 52) - 1;
+  if (x > 0) m |= (lua_Unsigned)1 << 52;  /* (else a tiny one or 0) */
+  v = (unsigned __int128)m * (lua_Unsigned)p10[k];  /* < 2^83 */
+  x = 1075 - x;  /* the value is v / 2^x */
+  if (x <= 0) v <<= -x;
+  else if (x >= 100) v = 0;
+  else {
+    const unsigned __int128 half = (unsigned __int128)1 << (x - 1);
+    const unsigned __int128 rest = v & (2 * half - 1);
+    v >>= x;
+    if (rest > half || (rest == half &&
+                        ((v & 1) || luaJ_mutated("t1.lib.fixed.even"))))
+      v++;
+  }
+  return pointdigits(e, (lua_Unsigned)v, k, k > 0 ? '.' : 0);
+}
+
+/* }====================================================== */
 
 
 /* registration arrays of the libraries (their functions' addresses) */
@@ -51,11 +161,7 @@ LUAI_FUNC int luaJ_setmetatable (lua_State *L);  /* lbaselib.c */
 LUAI_FUNC int luaJ_assert (lua_State *L);
 LUAI_FUNC int luaJ_ipairs (lua_State *L);
 LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
-
-#define REFUSE		(-1)
-
-/* guard 'c' unless mutation point 't1.lib.<p>' drops it */
-#define ok(p,c)		((c) || luaJ_mutated("t1.lib." p))
+LUAI_FUNC int luaJ_tostring (lua_State *L);
 
 /* 'res' = integer argument 'i' (from 0), or 'def' if absent */
 #define optint(p,i,def,res)  \
@@ -69,9 +175,7 @@ LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
 
 
 /*
-** Push the string 'luaL_pushresult' pushes from a buffer that never
-** left its initial area (l <= LUAL_BUFFERSIZE), with the buffer's
-** placeholder above it.  Refuse when 'luaC_checkGC' would act after
+** Push a string.  Refuse when 'luaC_checkGC' would act after
 ** it: before creating a long string (the real call will create it),
 ** after creating a short one (it will be found interned).
 */
@@ -88,9 +192,17 @@ static int pushstr (lua_State *L, const char *s, size_t l) {
   if (isshort && !ok("str.short", G(L)->GCdebt > 0))
     return REFUSE;
   setsvalue2s(L, L->top.p, ts);
-  if (!luaJ_mutated("t1.lib.dead.box")) setpvalue(s2v(L->top.p + 1), (void *)L);
   L->top.p++;
   return 1;
+}
+
+/* the same as 'luaL_pushresult' leaves it for a buffer that never left its
+   initial area (l <= LUAL_BUFFERSIZE): the buffer's placeholder is above it */
+static int pushresult (lua_State *L, const char *s, size_t l) {
+  int n = pushstr(L, s, l);
+  if (n != REFUSE && !luaJ_mutated("t1.lib.dead.box"))
+    setpvalue(s2v(L->top.p), (void *)L);
+  return n;
 }
 
 
@@ -103,7 +215,7 @@ static Table *rawtable (StkId a, int n) {
 }
 
 
-/* table.concat (t [, sep]): strings in the array part */
+/* table.concat (t [, sep]): strings and numbers in the array part */
 static int f_concat (lua_State *L, StkId a, int n) {
   char buf[LUAL_BUFFERSIZE];
   const char *sep = "";
@@ -121,14 +233,20 @@ static int f_concat (lua_State *L, StkId a, int n) {
   for (i = 0; i < len; i++) {
     const char *s;
     size_t ls;
-    if (!ok("concat.elem", novariant(*getArrTag(t, i)) == LUA_TSTRING))
-      return REFUSE;
-    s = getlstr(gco2ts(getArrVal(t, i)->gc), ls);
+    char num[LUA_N2SBUFFSZ];
+    if (novariant(*getArrTag(t, i)) == LUA_TNUMBER) {
+      TValue v;
+      arr2obj(t, i, &v);
+      ls = luaJ_num2str(&v, num); s = num;
+    }
+    else if (ok("concat.elem", novariant(*getArrTag(t, i)) == LUA_TSTRING))
+      s = getlstr(gco2ts(getArrVal(t, i)->gc), ls);
+    else return REFUSE;
     if (!ok("concat.buf", ls + lsep <= sizeof(buf) - l)) return REFUSE;
     memcpy(buf + l, s, ls); l += ls;
     if (i + 1 < len) { memcpy(buf + l, sep, lsep); l += lsep; }
   }
-  return pushstr(L, buf, l);
+  return pushresult(L, buf, l);
 }
 
 
@@ -315,7 +433,7 @@ static int mapcase (lua_State *L, StkId a, int n, int (*f) (int)) {
   if (s == NULL || !ok("case.buf", l <= sizeof(buf))) return REFUSE;
   for (i = 0; i < l; i++)
     buf[i] = cast_char(f(cast_uchar(s[i])));
-  return pushstr(L, buf, l);
+  return pushresult(L, buf, l);
 }
 
 static int f_lower (lua_State *L, StkId a, int n) {
@@ -337,9 +455,10 @@ static int plainstrings (lua_State *L) {
 
 
 /*
-** string.format (f, ...): '%%', '%s' of a string and '%[-|0][width]d' of
-** an integer.  Not '%f': the library asks for a whole buffer for it, so
-** that it makes a box, except at the start of the result.
+** string.format (f, ...): '%%'; '%[-][width]s' of a string or a number;
+** '%[-|0][width]' and 'd' or 'x' of an integer, '[.digit]f' of a number.
+** The library makes a string of a number for '%s', and a box for '%f' but
+** at the start of the result (it asks for a whole buffer); this does not.
 */
 static int f_format (lua_State *L, StkId a, int n) {
   char buf[LUAL_BUFFERSIZE];
@@ -350,44 +469,88 @@ static int f_format (lua_State *L, StkId a, int n) {
   const char *f = strarg(a, n, &l), *fe;
   if (f == NULL) return REFUSE;
   for (fe = f + l; f < fe; f++) {
-    char num[32], *p = num + sizeof(num);  /* digits, written backwards */
-    int left, zero, neg, width = 0, i;
+    char num[LUA_N2SBUFFSZ], *const e = num + sizeof(num);
+    const char *s;  /* the item without sign and padding */
+    int left, zero, neg = 0, width = 0, i;
     const TValue *o;
-    lua_Unsigned u;
     if (!ok("fmt.buf", be - b >= 120)) return REFUSE;  /* its MAX_ITEM */
     if (*f != '%' || *++f == '%') { *b++ = *f; continue; }
     if (!ok("fmt.arg", ++arg < n)) return REFUSE;
     o = s2v(a + arg);
-    if (*f == 's') {
-      const char *s;
-      if (!ok("fmt.s", ttisstring(o))) return REFUSE;
-      if (strs++ == 0 && !ok("fmt.meta", plainstrings(L))) return REFUSE;
-      s = getlstr(tsvalue(o), l);
-      if (!ok("fmt.sbuf", l <= cast_sizet(be - b))) return REFUSE;
-      memcpy(b, s, l); b += l;
-      continue;
-    }
     left = (*f == '-');
     zero = (*f == '0');
     f += left + zero;
     if (*f != '0')  /* (another flag) */
       for (i = 0; i < 2 && lisdigit(cast_uchar(*f)); i++)
         width = width * 10 + (*f++ - '0');
-    if (*f != 'd' || !ok("fmt.d", ttisinteger(o))) return REFUSE;
-    neg = (ivalue(o) < 0);
-    u = neg ? 0u - l_castS2U(ivalue(o)) : l_castS2U(ivalue(o));
-    do { *--p = cast_char('0' + u % 10); } while ((u /= 10) != 0);
-    l = cast_sizet(num + sizeof(num) - p);
+    if (*f == 's') {
+      if (ttisnumber(o) && ok("fmt.nmeta", G(L)->mt[LUA_TNUMBER] == NULL))
+        { l = luaJ_num2str(o, num); s = num; }
+      else {
+        if (!ok("fmt.s", ttisstring(o))) return REFUSE;
+        if (strs++ == 0 && !ok("fmt.meta", plainstrings(L))) return REFUSE;
+        s = getlstr(tsvalue(o), l);
+      }
+      if (!ok("fmt.sbuf", l <= cast_sizet(be - b)) ||
+          !ok("fmt.szero", !zero) ||  /* (an error) */
+          (left + width > 0 &&  /* idem */
+           !ok("fmt.snul", memchr(s, '\0', l) == NULL)))
+        return REFUSE;
+    }
+    else {
+      if (*f == 'd' || *f == 'x') {
+        lua_Unsigned u;
+        char *p = e;
+        if (!ok("fmt.d", ttisinteger(o))) return REFUSE;
+        u = l_castS2U(ivalue(o));
+        if (*f == 'x')
+          do { *--p = "0123456789abcdef"[u & 15]; } while ((u >>= 4) != 0);
+        else {
+          neg = (ivalue(o) < 0);
+          p = digits(p, neg ? 0u - u : u);
+        }
+        s = p;
+      }
+      else {
+        int k = 6;  /* digits after the point */
+        lua_Number x;
+        if (*f == '.')
+          k = lisdigit(cast_uchar(*++f)) ? *f++ - '0' : 0;
+        if (*f != 'f' || !ok("fmt.f", tonumberns(o, x)) ||
+            decimalpoint() != '.' ||  /* (no mutation point, as above) */
+            (s = fixed(e, x, k)) == NULL)
+          return REFUSE;
+        neg = (signbit(x) != 0);
+      }
+      l = cast_sizet(e - s);
+    }
     width -= cast_int(l) + neg;  /* padding */
     if (!left && !zero) for (; width > 0; width--) *b++ = ' ';
     if (neg) *b++ = '-';
     if (zero) for (; width > 0; width--) *b++ = '0';
-    memcpy(b, p, l); b += l;
+    memcpy(b, s, l); b += l;
     for (; width > 0; width--) *b++ = ' ';
   }
   if (strs && !luaJ_mutated("t1.lib.dead.meta"))
     setnilvalue(s2v(L->top.p + 2));  /* as the search for '__tostring' */
-  return pushstr(L, buf, cast_sizet(b - buf));
+  return pushresult(L, buf, cast_sizet(b - buf));
+}
+
+
+/* tostring (v), a string or a number without '__tostring' */
+static int f_tostring (lua_State *L, StkId a, int n) {
+  if (!ok("tostr.n", n >= 1)) return REFUSE;
+  if (ttisnumber(s2v(a)) && ok("tostr.nmeta", G(L)->mt[LUA_TNUMBER] == NULL)) {
+    char buf[LUA_N2SBUFFSZ];
+    return pushstr(L, buf, luaJ_num2str(s2v(a), buf));
+  }
+  if (!ok("tostr.s", ttisstring(s2v(a))) ||
+      !ok("tostr.smeta", plainstrings(L)))
+    return REFUSE;
+  setobjs2s(L, L->top.p, a);
+  if (!luaJ_mutated("t1.lib.dead.tostr")) setnilvalue(s2v(L->top.p + 1));
+  L->top.p++;
+  return 1;
 }
 
 
@@ -399,6 +562,7 @@ static const struct { char lib; const char *name; JitLibFn f; } fasts[] = {
   {'s', "lower", f_lower}, {'s', "upper", f_upper},
   {'s', "format", f_format},
   {'b', "setmetatable", f_setmetatable}, {'b', "ipairs", f_ipairs},
+  {'b', "tostring", f_tostring},
 };
 
 
@@ -407,7 +571,9 @@ lua_CFunction luaJ_libfn (char lib, const char *name) {
   const luaL_Reg *r = (lib == 't') ? luaJ_tablib
                     : (lib == 's') ? luaJ_strlib : luaJ_mathlib;
   if (lib == 'b') return (*name == 'i') ? luaJ_ipairs :
-                         (*name == 'a') ? luaJ_assert : luaJ_setmetatable;
+                         (*name == 'a') ? luaJ_assert :
+                         (*name == 's') ? luaJ_setmetatable :
+                         luaJ_tostring;
   while (strcmp(r->name, name) != 0) r++;  /* (it is there) */
   return r->func;
 }

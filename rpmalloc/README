@@ -45,5 +45,9 @@ Tuning (single-threaded use, measured on the 44 Lua benchmarks of ../bench):
   "always": 64 is 0.4% faster but uses about 2 MiB (geomean +38%) more
   resident memory; without THP the two are the same.  To prefer speed:
   'rm -f lrpalloc.o; make LOCAL=-DDEFAULT_SPAN_MAP_COUNT=64'.
+- Once 16 MiB are mapped (HUGE_PAGES_FROM), mappings are of 4 MiB and ask
+  for huge pages, which systems with THP "madvise" (the usual setting) then
+  give.  Programs with heaps of 80 to 100 MiB take 7-14% fewer cycles and 3-4%
+  more memory; nothing changes for small ones.
 
 Test: ../testes-jit/rpalloctest.c (run by ../testes-jit/gate.sh).

@@ -308,6 +308,9 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 	    else JIT_GOTO(xh); } }
 
 /* (optional, of the backend) */
+#if !defined(JIT_EQ8)
+#define JIT_EQ8(m,h)	((m) == JIT_U32(h))
+#endif
 #if !defined(JIT_SHIFTK)
 #define JIT_SHIFTK(ins,o,x,h)	((x) o JIT_U32(h))
 #endif
@@ -385,14 +388,17 @@ lua_Integer jit_mod (lua_Integer m, lua_Integer n) {
 }
 
 
-/* is 'n' an integer '*i' ('luaV_flttointns' with F2Ieq)?  Out of range, the
-   second test finds what amd64's conversion gives, but not what those of arm64
-   and riscv64 do (port.sh, 'guards') */
+/* is 'n' an integer '*i' ('luaV_flttointns' with F2Ieq)?  (JIT_F2I gives an
+   integer that is not 'n' when it is out of range) */
 static inline __attribute__((always_inline))
 int jit_ftoi (lua_Number n, lua_Integer *i) {
+#if defined(JIT_F2I)
+  *i = JIT_F2I(n);
+#else
   if (!(n >= (lua_Number)LUA_MININTEGER && n < -(lua_Number)LUA_MININTEGER) &&
       !JIT_MUTATED("t2.ftoi.range")) return 0;
   *i = (lua_Integer)n;
+#endif
   return cast_num(*i) == n || JIT_MUTATED("t2.ftoi.frac");
 }
 

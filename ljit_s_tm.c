@@ -306,14 +306,16 @@ EACHI(IPNEXT)
 ** layout or type is the slow path.
 */
 #define BK_NODE(h)	((Node *)((char *)(h)->node + JIT_U32(B)))
-#define BK_SIZE(h)  \
-  (jit_likely((h)->lsizenode == JIT_U32(C)) || JIT_MUTATED("t2.bk.size"))
-#define BK_OK(h,n)	Node *n = BK_NODE(h); if (BK_SIZE(h))
+#define BK_SIZEIS(h,o)  \
+  (jit_likely(JIT_EQ8((h)->lsizenode, o)) || JIT_MUTATED("t2.bk.size"))
+#define BK_SIZE(h)	BK_SIZEIS(h, C)
 #define BK_KEY(n)	(keyval(n).gc == (GCObject *)JIT_U64(PC0) ||  \
 			 JIT_MUTATED("t2.bk.key"))
 #define BK_TAG(n,tagv,rw)	(T_KVTAGS(n) == TM_KVR(tagv) ||  \
 				 JIT_MUTATED("t2.bk." rw "tag"))
-#define BK_NONNIL(n,rw)	(!ttisnil(gval(n)) || JIT_MUTATED("t2.bk." rw "nil"))
+/* (the value's tag 'tg', loaded once) */
+#define BK_NONNIL(tg,rw)  \
+  (jit_likely(novariant(tg) != LUA_TNIL) || JIT_MUTATED("t2.bk." rw "nil"))
 /* check type and key of the node, then 'more'.  (The 'asm': or GCC computes the
    node's address, instead of three uses with the offset in them) */
 #define BK_AT(p)	((Node *)((p) + JIT_U32(B)))
@@ -356,23 +358,32 @@ JIT_STENCIL(nm##_##d##_##t) {  \
   BKA(d, t, bgeti, I(d) = ivalue(v))  \
   BKA(d, t, bgett, I(d) = (lua_Integer)(uintptr_t)gcvalue(v))
 #define BKI(d,t)	BKG(d, t) BKA(d, t, bseti, v->value_.i = I(d))
+/* any value of the node, or whatever comes next */
+#define BK_ANY(h,rw,more)  \
+  if (BK_SIZE(h)) {  \
+    char *p_ = (char *)(h)->node;  \
+    if (jit_likely(BK_KEY(BK_AT(p_)))) {  \
+      __asm__("" : "+r"(p_));  \
+      if (jit_likely(keyisshrstr(BK_AT(p_)))) {  \
+        lu_byte tg_ = rawtt(gval(BK_AT(p_)));  \
+        __asm__("" : "+r"(tg_));  \
+        if (BK_NONNIL(tg_, rw)) { more; } } } }
+#define BK_GET(h,res)  \
+  BK_ANY(h, "get", Value v_ = gval(BK_AT(p_))->value_;  \
+                   (res)->value_ = v_; settt_(res, tg_); JIT_NEXT())
+#define BK_SET(h,rc)  \
+  BK_ANY(h, "set", lu_byte vt_ = rawtt(rc); Value vv_ = (rc)->value_;  \
+                   gval(BK_AT(p_))->value_ = vv_;  \
+                   settt_(gval(BK_AT(p_)), vt_); T_BARRIERNEXT(h, vt_, vv_))
 #define BKM(t)  \
 JIT_STENCIL(bgetm_##t) {  \
   Table *h = PH(t);  \
-  BK_OK(h, n) {  \
-    if (jit_likely(BK_KEY(n)) && jit_likely(keyisshrstr(n)) &&  \
-        jit_likely(BK_NONNIL(n, "get"))) {  \
-      setobj(L, JIT_vRA, gval(n)); JIT_NEXT(); } }  \
+  BK_GET(h, JIT_vRA)  \
   JIT_GOTO(X0); }  \
 JIT_STENCIL(bsetm_##t) {  \
   Table *h = PH(t);  \
-  BK_OK(h, n) {  \
-    if (jit_likely(BK_KEY(n)) && jit_likely(keyisshrstr(n)) &&  \
-        jit_likely(BK_NONNIL(n, "set"))) {  \
-      const TValue *rc = JIT_vRC; lu_byte vt = rawtt(rc);  \
-      Value vv = rc->value_;  \
-      gval(n)->value_ = vv; settt_(gval(n), vt);  \
-      T_BARRIERNEXT(h, vt, vv) } }  \
+  const TValue *rc = JIT_vRC;  \
+  BK_SET(h, rc)  \
   JIT_GOTO(X0); }
 
 /*
@@ -424,6 +435,77 @@ JIT_STENCIL(SETLIST) {
     i++;
   }
   JIT_NEXT();
+}
+
+/* tier 1's accesses, first where the site's cache says: what is not there goes
+   the general way (BK_ELSE: with no value of the first in a register) */
+#define BK_ELSE()	__asm__ volatile ("" : : : "memory")
+JIT_STENCIL(bGETFIELD) {
+  StkId ra = JIT_RA;
+  TValue *rb = JIT_vRB;
+  if (jit_likely(ttistable(rb))) { BK_GET(hvalue(rb), s2v(ra)) }
+  BK_ELSE();
+  T_GETSTR(rb, 0)
+}
+#define T_BSETFIELD(name,isk)  \
+JIT_STENCIL(name) {  \
+  StkId ra = JIT_RA;  \
+  const TValue *rc = T_RKC(isk);  \
+  if (jit_likely(ttistable(s2v(ra)))) { BK_SET(hvalue(s2v(ra)), rc) }  \
+  BK_ELSE();  \
+  T_SETSTR_FAST(s2v(ra), rc, 0)  \
+  T_SLOW()  \
+}
+T_BSETFIELD(bSETFIELD, 0)
+T_BSETFIELD(bSETFIELD__k, 1)
+JIT_STENCIL(bGETTABUP) {
+  StkId ra = JIT_RA;
+  TValue *upval = JIT_UPVAL()->v.p;
+  if (jit_likely(ttistable(upval))) { BK_GET(hvalue(upval), s2v(ra)) }
+  BK_ELSE();
+  T_GETSTR(upval, 0)
+}
+/* a method, a Lua function in the table that is '__index' of the metatable.  The
+   node of '__index' (PC1): holes A and K; that of the method: BX and AX */
+#define BS_NODE(h,o)	((Node *)((char *)(h)->node + JIT_U32(o)))
+#define BS_IS(n,k,vt,mut)  \
+  ((jit_likely(keyval(n).gc == (GCObject *)(k)) ||  \
+    JIT_MUTATED("t2.self." mut "key")) &&  \
+   (jit_likely(T_KVTAGS(n) == T_KV(vt)) || JIT_MUTATED("t2.self." mut "tag")))
+JIT_STENCIL(bSELF) {
+  StkId ra = JIT_RA;
+  TValue *rb = JIT_vRB;
+  Value v = rb->value_;
+  lu_byte tt = rawtt(rb);
+  s2v(ra + 1)->value_ = v; settt_(s2v(ra + 1), tt);
+  if (jit_likely(tt == ctb(LUA_VTABLE))) {
+    Table *h = gco2t(v.gc), *mt, *c;
+    if (BK_SIZE(h)) {
+      GCObject *key = (GCObject *)JIT_U64(PC0);
+      Node *n = BK_NODE(h);
+      while (jit_likely(keyval(n).gc != key)) {
+        int nx = gnext(n);
+        if (jit_unlikely(nx != 0)) { n += nx; continue; }
+        mt = h->metatable;
+        if (jit_unlikely(mt == NULL) || !BK_SIZEIS(mt, K)) break;
+        n = BS_NODE(mt, A);
+        if (!BS_IS(n, JIT_U64(PC1), LUA_VTABLE, "index")) break;
+        c = hvalue(gval(n));
+        if (!BK_SIZEIS(c, AX)) break;
+        n = BS_NODE(c, BX);
+        if (!BS_IS(n, key, LUA_VLCL, "method")) break;
+        setclLvalue(L, s2v(ra), clLvalue(gval(n)));
+        JIT_NEXT();
+      }
+    }
+    BK_ELSE();
+    if (jit_likely(t_getstr(L, h, tsvalue(JIT_KC), T_HK_KC, s2v(ra), 1)))
+      JIT_NEXT();
+  }
+  else if (novariant(tt) == LUA_TSTRING &&
+           t_selfstr(L, tsvalue(JIT_KC), T_HK_KC, s2v(ra)))
+    JIT_NEXT();
+  T_SLOW()
 }
 
 /* table 't' in a register, key 'k' in another or constant; an integer is

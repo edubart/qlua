@@ -32,7 +32,9 @@
 **     JIT_V64(h): any 64-bit value; JIT_DECJNZ(c,l); JIT_I2D(i): (optional)
 **     an integer as a double; JIT_SHIFTK(ins,o,x,h): (optional) 'x o h' for a
 **     shift 'o' (instruction 'ins') by a hole in [0, 63]; JIT_PLUSIDX(i,h):
-**     (optional) integer 'i' plus a value in [0, 255] minus 128
+**     (optional) integer 'i' plus a value in [0, 255] minus 128;
+**     JIT_F2I(f), JIT_F2IOK(i): (optional) a double truncated, LUA_MININTEGER
+**     if that is no integer; is it another one?
 **
 ** to ljit.c
 **   JIT_R_*: relocation kinds (ljitgen writes these names)
@@ -120,6 +122,18 @@ char *jit_plus (const void *p, const void *s) {
 	__asm__("leaq 1(%2), %0\n\t.reloc .-1, R_X86_64_8, %c1-128"  \
 	        : "=r"(v_) : "i"(_JIT_##h), "r"((int64_t)(i))); v_; })
 #endif
+/* is the byte 'm' in memory the value of hole 'h', at most 127? */
+#if !defined(_WIN64) && !defined(__clang__)
+#define JIT_EQ8(m,h)	({ int f_;  \
+	__asm__("cmpb $1, %1\n\t.reloc .-1, R_X86_64_8, %c2"  \
+	        : "=@cce"(f_) : "m"(m), "i"(_JIT_##h)); f_; })
+#endif
+/* 'cvttsd2si': LUA_MININTEGER for NaN and what is out of range */
+#define JIT_F2I(f)	({ int64_t i_;  \
+	__asm__("cvttsd2siq %1, %0" : "=r"(i_) : "x"((double)(f))); i_; })
+/* is 'i' not LUA_MININTEGER? */
+#define JIT_F2IOK(i)	({ int f_;  \
+	__asm__("cmpq $1, %1" : "=@ccno"(f_) : "r"((int64_t)(i))); f_; })
 /* s32: any int32; 'movq $imm32' is sign-extending (R_X86_64_32S only) */
 #define JIT_S32(h)	({ int64_t v_;  \
 	__asm__("movq $%c1, %0" : "=r"(v_) : "i"(_JIT_##h)); v_; })
