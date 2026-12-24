@@ -653,7 +653,7 @@ static int real (TR *R, int k) {
         ISARR(R, SRC(R->cur[s])) && !luaJ_mutated("t2.virt.keptcopy") &&
         !endcopy(R, s)) return 0;
   for (s = 0; s < R->ns; s++)
-    if (R->cur[s] & ST_REG) R->cur[s] = (State)noreg(R, s, TYPE(R->cur[s]));
+    if (R->cur[s] & ST_REG) R->cur[s] = (State)noreg(R, s, R->cur[s]);
   if (R->mode == M_EMIT) {
     VTpl *d = vtpl(R, k, n, (st & VT_META) != 0);
     if (d == NULL || (it = slotitem(R, JIT_ST_tr_real, first)) < 0) return 0;
