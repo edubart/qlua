@@ -98,8 +98,6 @@ CMP_DEFINE(LT, BODY_LT)
 CMP_DEFINE(LE, BODY_LE)
 
 
-#if !defined(JIT_T2MODE)  /* regions compare numbers in registers; the
-                             rest, metamethods, is the bridge */
 /* OP_LTI/LEI/GTI/GEI: 'op_orderI' of lvm.c */
 #define CMP_ORDERI(opi,opf,inv,tm,K) {  \
 	lua_Integer im = JIT_S32(SB);  \
@@ -121,7 +119,6 @@ CMP_DEFINE(LTI, BODY_LTI)
 CMP_DEFINE(LEI, BODY_LEI)
 CMP_DEFINE(GTI, BODY_GTI)
 CMP_DEFINE(GEI, BODY_GEI)
-#endif
 
 
 #if defined(JIT_T2MODE)
@@ -151,7 +148,8 @@ CMP_DEFINE(GEI, BODY_GEI)
 	    cond = 1;  \
 	  else JIT_GOTO(X0);  \
 	}  \
-	else if (novariant(ta_) != novariant(tb_)) cond = 0;  \
+	else if (novariant(ta_) != novariant(tb_) ||  \
+	         novariant(ta_) == LUA_TBOOLEAN) cond = 0;  \
 	else if (cmp_flt(a_, &na) && cmp_flt(b_, &nb)) cond = luai_numeq(na, nb);  \
 	else JIT_GOTO(X0);  \
 	CMP_JUMP(cond, K); }
