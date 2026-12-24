@@ -285,7 +285,8 @@ static void newhome (TR *R, const VObj *o, int pc, int s) {
 static int homefor (TR *R, State v, int s, const State *d) {
   int p = homeof(R, s), k = SRC(v), j;
   const VObj *o = &R->vo[k], *h = &R->vo[p < 0 ? 0 : p];
-  if (p < 0 || !ISVT(v) || o->home || VTCOUNT(v) != o->n || o->n != h->n)
+  if (p < 0 || !ISVT(v) || o->home || VTCOUNT(v) != o->n || o->n != h->n ||
+      o->na != h->na || o->nh != h->nh)
     return -1;
   for (j = 0; j < o->n; j++)
     if (o->key[j] != h->key[j] || (o->key[j] == NULL && o->ikey[j] != h->ikey[j]))

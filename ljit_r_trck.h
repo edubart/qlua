@@ -297,18 +297,20 @@ static void ckhome (Ck *K, Val *A) {
   TR *R = K->R;
   Instruction i = R->code[K->pc];
   int a = GETARG_A(i), ret = R->retto[K->pc] >= 0, k, p, s;
-  State d[256];
+  State d[256], m;
   Val v = A[a];
   if (K->n < 0 || GET_OPCODE(i) != OP_MOVE || (k = ckvt(R, v)) < 0 ||
       (ret && wanted(R, K->pc) < 1)) return;
   memcpy(d, IN(R, K->n), (size_t)R->nr * sizeof(State));
-  p = homefor(R, VT(k) | (State)A[CNT(k)] << 16, a, d);
+  m = VT(k) | (State)A[CNT(k)] << 16;
+  p = homefor(R, m, a, d);
   if (p < 0) return;
   for (s = 0; s < R->nr; s++) {
     if (s != a && ckvt(R, A[s]) == p) A[s] = vnew(K->pc, s);
     if (A[s] == v) A[s] = VTAB(p);
   }
-  for (s = 0; s <= R->vo[k].n; s++) A[R->vo[p].f + s] = A[R->vo[k].f + s];
+  for (s = 0; s < R->vo[k].n + ((m & VT_META) != 0); s++)
+    A[R->vo[p].f + s] = A[R->vo[k].f + s];
   A[CNT(p)] = A[CNT(k)];
 }
 
