@@ -215,7 +215,7 @@ LUAI_FUNC int luaJ_random (lua_State *L);  /* lmathlib.c */
 ** collection that would follow sees neither the registers of a region nor what
 ** it keeps above L->top.
 */
-static TString *newlstr (lua_State *L, const char *s, size_t l) {
+TString *luaJ_newlstr (lua_State *L, const char *s, size_t l) {
   global_State *g = G(L);
   stringtable *tb = &g->strt;
   size_t sz;
@@ -262,7 +262,7 @@ static int pushstr (lua_State *L, const char *s, size_t l) {
   if (!isshort &&
       !ok("str.long", G(L)->GCdebt > (l_mem)luaS_sizelngstr(l, LSTRREG)))
     return REFUSE;
-  ts = luaJ_mutated("t1.lib.str.memory") ? luaS_newlstr(L, s, l) : newlstr(L, s, l);
+  ts = luaJ_mutated("t1.lib.str.memory") ? luaS_newlstr(L, s, l) : luaJ_newlstr(L, s, l);
   if (ts == NULL) return REFUSE;
 #if defined(HARDMEMTESTS)
   if (gcrunning(G(L))) return REFUSE;  /* 'condchangemem' would run a GC */

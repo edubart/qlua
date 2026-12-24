@@ -1519,6 +1519,9 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
       return !findfb(R, pc, GETARG_A(i), 3) ? P_SETFIELD :
              invctor(R, pc) ? P_TM : P_BRIDGE;
     case OP_LOADTRUE: return R->open[pc] ? P_ASSERT : P_TM;
+    case OP_CONCAT:
+      return (findfb(R, pc, GETARG_A(i), 3) != NULL &&
+              !luaJ_mutated("t2.concat.leave")) ? P_BRIDGE : P_TM;
     case OP_GETUPVAL: return P_GETUPV;
     case OP_SETUPVAL: return P_SETUPV;
     case OP_FORLOOP: return P_FORLOOP;
@@ -3534,6 +3537,8 @@ static int memop (TR *R, int pc) {
   else if ((m & 1) && !testAMode(op) && !flush1(R, a)) return 0;
   for (s = 1; op == OP_SETLIST && s <= GETARG_vB(i); s++)
     if (!flush1(R, a + s)) return 0;
+  for (s = 0; op == OP_CONCAT && s < GETARG_B(i) && !luaJ_mutated("t2.concat.args"); s++)
+    if (!flush1(R, a + s)) return 0;
   if (!luaJ_mutated("t2.rw.get") &&
       (((m & 2) && !flush1(R, GETARG_B(i))) ||
        ((m & 4) && !flush1(R, GETARG_C(i))))) return 0;
@@ -3549,7 +3554,7 @@ static int memop (TR *R, int pc) {
   if (op == OP_CALL && R->ctxof[pc] > 0 && !builtinroom(R, pc, CALLTOP(R, pc))) return 0;
   if (R->mode == M_EMIT) {
     if ((it = t1item(R, st, pc, w)) < 0) return 0;
-    if (st == JIT_ST_tm_CALL__lib)
+    if (st == JIT_ST_tm_CALL__lib || op == OP_CONCAT)
       R->items[it].x1 = newexit(R, EX_GUARD, pc, pc, a, 3);
     bakemem(R, it, pc);
   }
@@ -6715,9 +6720,10 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   for (k = 0; k < q->sizecode; k++) {
     OpCode op = GET_OPCODE(q->code[k]);
     hasloop |= (op == OP_TFORLOOP) ? 2 : (op == OP_FORLOOP);
-    /* a long one with loops: its time goes there, and not to the call */
-    if (q->sizecode > 70 && !luaJ_mutated("t2.inl.loops") &&
-        (hasloop || (op == OP_JMP && GETARG_sJ(q->code[k]) < 0))) goto no;
+    /* a longer one that has a loop or makes a string: its time goes there, and
+       not to the call */
+    if (((q->sizecode > 70 && (hasloop || (op == OP_JMP && GETARG_sJ(q->code[k]) < 0))) ||
+         (q->sizecode > 30 && op == OP_CONCAT)) && !luaJ_mutated("t2.inl.loops")) goto no;
   }
   /* the code that is reached: no bridges, which would make the frame real, and
      no new tables beside loops, where the call costs little.  Of

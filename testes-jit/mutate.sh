@@ -66,7 +66,7 @@ t2.virt.merge a table made on the edge does the same, one pass of the analysis l
 # Decision mutants: points whose mutant changes what the JIT decides, not
 # how a program behaves; caught when decide.sh's pinned decisions change, or a
 # loop does not come back to its regions (recover.sh).
-DECIDE="t2.inl.loops t2.room.more t2.lib.newer t2.lib.first t2.lib.node2 t2.lib.fuse t2.ver.entry t2.ver.cap t2.ver.first t2.ver.num t2.ver.any t2.ver.pay t2.room.link t2.room.head t2.peek.type t2.fb.nohoist t2.meet.type t2.edge.fact t2.work t2.cold.runs t2.field.leave t2.key.leave t2.set.leave t2.node.moved t2.upv.learn t2.ver.giveup"
+DECIDE="t2.inl.loops t2.concat.leave t2.room.more t2.lib.newer t2.lib.first t2.lib.node2 t2.lib.fuse t2.ver.entry t2.ver.cap t2.ver.first t2.ver.num t2.ver.any t2.ver.pay t2.room.link t2.room.head t2.peek.type t2.fb.nohoist t2.meet.type t2.edge.fact t2.work t2.cold.runs t2.field.leave t2.key.leave t2.set.leave t2.node.moved t2.upv.learn t2.ver.giveup"
 T0=$(date +%s%N)
 case ${CC:-gcc} in   # (as in check.sh, which exports it and builds the second)
   gcc) STOCK=${STOCK:-$SRC/bench/.build/lua-stock} ;;

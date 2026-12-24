@@ -1,7 +1,7 @@
 -- tier 2: loops over 'pairs' that store a new item in every turn.  The region
 -- would be left each time; a version of it gives the store to the code of tier
 -- 1 and goes on (point t2.set.leave).  Numbers from LUA_JIT_THRESHOLD=0.
--- decide: rejected 6;
+-- decide: rejected 5; entries 2844;
 local function copy (t)
   local r, n = {}, 0
   for k, v in pairs(t) do r[k] = v; n = n + 1 end

@@ -2,7 +2,7 @@
 -- the compilation: the nodes in the code are wrong from then on.  The next
 -- version has the new ones (point t2.node.moved: tier 1's code, and the
 -- '__index' function is not inlined any more).  With LUA_JIT_THRESHOLD=0:
--- decide: compiled 14, rejected 6; entries 1035; deopts 10; inlined: compiled 4,
+-- decide: deopts 13; inlined: compiled 4,
 local function f (x) assert(x); return x * 2.0 + 1.0 end
 local function glob (...t)         -- (all compiled after their first iteration)
   local n, s = t[1], t[2]
