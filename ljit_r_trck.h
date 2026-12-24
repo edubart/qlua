@@ -359,6 +359,7 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
   unsigned char *wr = K->wr[j];
   memcpy(A, B, NVAL * sizeof(Val)); memset(wr, 0, 256);
 #define SET(s,v)	(A[s] = (v), wr[s] = 1)
+  if (assertat(R, K->pc) != K->pc) return;  /* (no slot changes) */
   if (testAMode(op) && op != OP_FORPREP && op != OP_FORLOOP &&
       op != OP_TFORLOOP && op != OP_TESTSET && !R->inl[K->pc] &&
       !ISVARG(R, K->pc))
@@ -660,6 +661,7 @@ static int ckbuiltin (Ck *K, CkSt *S) {
   int c = getarg(i, POS_C, SIZE_C), s, m, ty;
   const Val *B = &S->L[0][a + 1];
   Val *A = &S->L[1][a], x = B[0];
+  if (K->n >= 0 && assertat(R, K->pc) != K->pc) return MO_ASSERT;
   if (K->n < 0 || GET_OPCODE(i) != OP_CALL || S->t1call || R->inl[K->pc] ||
       (m = builtin(R, K->pc, 0)) == MO_NONE) return MO_NONE;
   if (m == MO_TYPE) {  /* (nobody reads its result: 'ckway') */
@@ -716,12 +718,13 @@ static void ckway (Ck *K, const CkSt *S, int to) {
 /* what the call of builtin 'n' needs was checked */
 static void ckbicall (Ck *K, CkSt *S, int n) {
   TR *R = K->R;
-  const Val *B = &S->L[0][GETARG_A(R->code[K->pc])];
+  int q = assertat(R, K->pc);
+  const Val *B = &S->L[0][GETARG_A(R->code[q])];
   if (S->setmt) return;  /* (before 'tr_setmt') */
-  ckbiroom(K, S, CALLTOP(R, K->pc));
+  ckbiroom(K, S, CALLTOP(R, q));
   ck(knownfn(S, B[0], FNLAYOUT + (uintptr_t)layoutof(R, 0,
        (void *)(uintptr_t)R->fns[n], 0)), "function not checked", n);
-  ck(n != MO_ASSERT || vtype(S, B[1]) || knownfn(S, B[1], FNTRUE),
+  ck(n != MO_ASSERT || q != K->pc || vtype(S, B[1]) || knownfn(S, B[1], FNTRUE),
      "assert of what may be false", 0);
   ck(n != MO_SETMT || ckvt(R, B[1]) < 0 || knownfn(S, B[2], FNMT),
      "metatable not checked", 0);
@@ -1651,7 +1654,8 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
     if (it == first || t->srcpc != R->items[it - 1].srcpc) S.reg[ISCR] = V_STALE;
     K->it = it;
     if (t->role == 0 && (it > first || (t->srcpc != K->pc &&
-        !(t->srcpc == K->pc + 2 && R->open[K->pc]))))  /* ('lowdivfl') */
+        !(t->srcpc == K->pc + 2 && R->open[K->pc] &&  /* ('lowdivfl') */
+          assertat(R, K->pc) == K->pc))))
       for (k = 0; k < R->nnodes; k++)
         if (R->nodes[k].reach && R->nodes[k].item == it && k != K->n) {
           TNode *N = K->n < 0 ? NULL : &R->nodes[K->n];
