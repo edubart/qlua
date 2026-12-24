@@ -322,39 +322,45 @@ static int tohome (TR *R, int a) {
   return 1;
 }
 
-/* where the virtual table 'o' goes from its constructor, before any branch, a table
-   for its home: 'newhome' */
-static void homes (TR *R, const VObj *o) {
+/* does the virtual table 'o' surely escape: is its first use after the constructor,
+   before any branch, one that needs a table?  ('vlosers' finds these too, but after
+   the whole analysis.)  'home': a table for its home on the way ('newhome') */
+static int escapes (TR *R, const VObj *o, int home) {
   int s = GETARG_A(R->code[o->pc]), q = o->pc + 2, n, s0 = s;
   for (n = 0; n < 60 && inr(R, q); n++) {
     Instruction i = R->code[q];
     OpCode op = GET_OPCODE(i);
     int a = GETARG_A(i), lo, hi, m, next = tgt(R, q, JIT_HOLE_CONT), was = s;
     if (R->retto[q] >= 0) {
-      if (op != OP_MOVE || s != GETARG_B(i)) return;
-      newhome(R, o, CT(R, q)->callpc, a);
+      if (op != OP_MOVE || s != GETARG_B(i)) return 0;
+      if (home) newhome(R, o, CT(R, q)->callpc, a);
       s = a; q = R->retto[q]; continue;
     }
-    if (R->cold[q]) return;
+    if (R->cold[q]) return 0;
     m = reads(R, q, &lo, &hi);
     if (op == OP_CALL && builtin(R, q, 0) == MO_SETMT && s == a + 1)
       s = GETARG_C(i) == 1 ? s0 : a;
     else if (op == OP_CALL && builtin(R, q, 0) == MO_TYPE) ;
     else if (op == OP_SETLIST && s == a) ;  /* (its own) */
     else if (op == OP_MOVE && GETARG_B(i) == s) {  /* (goes on in that one) */
-      newhome(R, o, q, a);
+      if (home) newhome(R, o, q, a);
       s0 = s; s = a;
     }
     else if (m < 0 ? (s >= lo && s < hi) : ((m & 4) && GETARG_C(i) == s) ||
-             ((m & 1) && a == s && op != OP_SETFIELD && op != OP_SETI)) return;
+             ((m & 1) && a == s && op != OP_SETFIELD && op != OP_SETI))
+      return op == OP_SETFIELD || op == OP_SETI || op == OP_SETLIST ? !invctor(R, q) :
+             op == OP_CALL || op == OP_TAILCALL ? !R->inl[q] :
+             op == OP_RETURN || op == OP_RETURN1 ||
+             op == OP_SETTABLE || op == OP_SETTABUP || op == OP_SETUPVAL;
     if (op == OP_JMP) next = tgt(R, q, JIT_HOLE_TARGET);
     else if (testTMode(op) || op == OP_FORLOOP || op == OP_FORPREP ||
              op == OP_TFORPREP || op == OP_TFORCALL || op == OP_TFORLOOP ||
-             op == OP_LFALSESKIP) return;
+             op == OP_LFALSESKIP) return 0;
     wrslots(R, q, &lo, &hi);
-    if (next <= q || (s == was && s >= lo && s < hi)) return;  /* (or it is gone) */
+    if (next <= q || (s == was && s >= lo && s < hi)) return 0;  /* (or it is gone) */
     q = next;
   }
+  return 0;
 }
 
 /* (MARK) virtual tables that get real on an edge to 'pc' with the state 'd' */
@@ -420,13 +426,13 @@ static void vslots (TR *R) {
   R->nr += NTOP;
   for (k = 0; k < R->nv; k++) {
     VObj *o = &R->vo[k];
-    if (R->nr + o->n + 1 > 200 || o->n == 0 || (!virtall() &&
-        (R->r->created & vbit(R, k)) != 0)) { o->f = 0; continue; }
+    if (R->nr + o->n + 1 > 200 || o->n == 0 || (!virtall() && (escapes(R, o, 0) ||
+        (R->r->created & vbit(R, k)) != 0))) { o->f = 0; continue; }
     o->f = R->nr; R->nr += o->n + 1; any = 1;
   }
   R->nguess = n = R->nv;
   for (k = 0; k < n; k++)
-    if (R->vo[k].f != 0) homes(R, &R->vo[k]);
+    if (R->vo[k].f != 0) (void)escapes(R, &R->vo[k], 1);
   if (!any) { R->nv = 0; R->nr = R->nf; }
 }
 
