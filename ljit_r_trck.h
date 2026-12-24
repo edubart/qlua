@@ -844,12 +844,14 @@ static uintptr_t cknonew (TR *R) {
 static void ckparams (Ck *K, CkSt *S, int pc) {
   TR *R = K->R;
   Instruction i = R->code[K->pc];
-  int k = R->inl[K->pc], s = GETARG_B(i) - 1, off;
+  int k = R->inl[K->pc], s;
+  Val *L = S->L[S->w ? S->w : 1];
   while (k != 0 && k != R->ctxof[pc]) k = R->ctx[k].alt;
   if (k == 0 || (GET_OPCODE(i) != OP_CALL && GET_OPCODE(i) != OP_TAILCALL)) return;
-  for (off = R->ctx[k].off; off + s < R->nf; s++)
-    if (s < R->ctx[k].p->numparams || S->mem[off + s] == V_NIL)
-      S->L[S->w ? S->w : 1][off + s] = V_NIL;
+  for (s = GETARG_B(i) - 1; s < R->ctx[k].p->numparams; s++)
+    L[R->ctx[k].off + s] = V_NIL;
+  for (s = GETARG_A(i) + GETARG_B(i); R->ctx[k].at == R->ctx[k].callpc && s < R->nf; s++)
+    if (S->mem[s] == V_NIL) L[s] = V_NIL;
 }
 
 /* node 'm' comes after this one: does its pc? */
