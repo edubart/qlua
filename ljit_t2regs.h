@@ -91,3 +91,14 @@ extern JIT_PN uintptr_t t2h_X1 (T2_PARAMS) __asm__("_JIT_X1");
 extern JIT_PN uintptr_t t2h_XT (T2_PARAMS) __asm__("_JIT_XT");
 #define T2_NEXT()	JIT_MUSTTAIL return t2h_CONT(T2_ARGS)
 #define T2_GOTO(h)	JIT_MUSTTAIL return t2h_##h(T2_ARGS)
+/* a check: when 'c' is true, the code leaves through X0 (or X1), unless the
+   mutant 'mut' is on */
+#define T2_LEAVEIF(h,c,mut)	{ if (jit_unlikely(c) && !JIT_MUTATED(mut)) T2_GOTO(h); }
+#define T2_X0IF(c,mut)	T2_LEAVEIF(X0, c, mut)
+#define T2_X1IF(c,mut)	T2_LEAVEIF(X1, c, mut)
+/* what FCALLK leaves in the float registers from 'k' on: nothing */
+#define FDEAD(k,n)	if ((n) >= (k)) __asm__("# F" #n : "=" JIT_FREG(gf##n));
+#define FDEADS(k)  \
+	FDEAD(k,0) FDEAD(k,1) FDEAD(k,2) FDEAD(k,3) FDEAD(k,4) FDEAD(k,5) FDEAD(k,6)
+#define F(n)	gf##n
+#define I(n)	gi##n
