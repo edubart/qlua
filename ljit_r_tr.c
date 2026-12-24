@@ -247,7 +247,7 @@ typedef struct Snap { State *st; signed char *reg; } Snap;
 
 typedef struct Exit {
   int kind, tpc, gpc, slot, hoist, pushed, item;
-  int back;  /* of a SELF, or a store to an array: the item after it; or -1 or 0 */
+  int back;  /* of a store to an array: the item after it, or -1; else 0 */
   int room;  /* for a lack of CallInfos or stack slots, maybe (NEEDROOM) */
   Snap s;
 } Exit;
@@ -3924,7 +3924,6 @@ static int memop (TR *R, int pc) {
     if ((it = t1item(R, st, pc, w)) < 0) return 0;
     if (st == JIT_ST_tm_CALL__lib || op == OP_CONCAT)
       R->items[it].x1 = newexit(R, EX_GUARD, pc, pc, a, 3);
-    if (op == OP_SELF) R->exits[w.v].back = R->nitems;
     bakemem(R, it, pc);
   }
   if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK))) R->cur[v] = ST_OK;
@@ -7046,12 +7045,7 @@ static int emitexit (TR *R, Exit *x) {
                            : luaJ_mutated("t2.exit.flush")) break;
     if ((R->cur[s] & ST_DIRTY) && !ISKEPT(R, s) && !flush1(R, s)) return 0;
   }
-  if (x->back > 0 && !R->made && GET_OPCODE(R->code[x->tpc]) == OP_SELF) {
-    if (!(t = put(R, JIT_ST_tm_findmethod, GETARG_A(R->code[x->tpc])))) return 0;
-    t->pc0 = ADDR(KEYOF(R, x->tpc));
-    t->target = ref(K_ITEM, x->back);
-  }
-  else if (x->back > 0 && !R->made) {
+  if (x->back > 0 && !R->made) {
     Instruction i = R->code[x->tpc];
     int k = GETARG_B(i);
     if (!(t = put(R, GET_OPCODE(i) == OP_SETI ? JIT_ST_tm_grow_k : JIT_ST_tm_grow_m,

@@ -361,11 +361,13 @@ typedef struct JitLibEntry { lua_CFunction cf; JitLibFn f; } JitLibEntry;
 typedef struct JitMethod {
   const Table *mt; const TString *key; unsigned long seen; uintptr_t v;
 } JitMethod;
-#define JIT_METHODS	256
-#define luaJ_method(L,mt,key)  \
+#define JIT_METHODS	1024
+/* its place.  (A sum of two addresses would be the same for many pairs) */
+#define luaJ_method(L,mt,hash)  \
 	((JitMethod *)(void *)((char *)(size_t)  \
 	  (luaJ_libtab(L) + JIT_LIBTAB + JIT_LIBPAD) +  \
-	  ((((size_t)(mt) << 1) ^ (size_t)(key)) & (JIT_METHODS - 1) * sizeof(JitMethod))))
+	  ((((unsigned)(size_t)(mt) * 0x9E3779B1u >> 17) ^ (unsigned)(hash) << 5) &  \
+	   (JIT_METHODS - 1) * sizeof(JitMethod))))
 LUAJ_FUNC unsigned luaJ_num2str (const TValue *o, char *buff);
 extern double luaJ_strtod (const char *s, char **end);
 LUAJ_FUNC void luaJ_libinit (JitLibEntry *tab);
@@ -462,7 +464,6 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci,
 LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
                                   unsigned na);
 LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, JitTpl *tpl);
-LUAJ_HELPER int luaJ_h_method (lua_State *L, StkId ra, TString *key);
 LUAJ_HELPER void luaJ_h_growlist (lua_State *L, Table *t, unsigned na);
 /* t2, and tr (trdeopt) */
 struct JitT2Ref; struct TRGuard;

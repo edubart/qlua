@@ -1467,12 +1467,6 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ckstored(K, S, 1);
     memcpy(J->L[2], S->L[1], sizeof(S->L[1]));  /* (it goes on elsewhere) */
   }
-  else if (IS("tm_findmethod")) {
-    ck(op == OP_SELF && t->pc0 == SELFKEY, "another key", ra);
-    USE(b);
-    memcpy(J->L[2], S->L[1], sizeof(S->L[1]));  /* (it goes on elsewhere) */
-    J->mem[a] = S->L[1][a]; J->mem[a + 1] = S->L[1][a + 1];
-  }
   else if (IS("t2_ishl_") || IS("t2_ishr_") || IS("t2_isar_")) {
     lua_Integer n = (lua_Integer)t->a;
     x = ckopnd(K, S, t, l, p);
