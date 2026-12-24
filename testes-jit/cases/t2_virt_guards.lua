@@ -60,3 +60,18 @@ end
 collectgarbage()
 local kb, x, s = late(200000)
 print(kb < 3000, x, s)
+-- numbers get a metatable: 2 * v is no longer the operator of v
+do
+  local M = {__mul = function(a, b) return a * b.x end}
+  local v = setmetatable({x = 3}, M)
+  local function mul(k, n)
+    local s = 0
+    for i = 1, n do s = s + 2 * v + k * v end
+    return s
+  end
+  print(mul(1.5, 300), mul(1.5, 300))
+  debug.setmetatable(0, {__mul = function() return 1000 end})
+  print(mul(1.5, 300))
+  debug.setmetatable(0, nil)
+  print(mul(1.5, 300))
+end
