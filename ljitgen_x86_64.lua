@@ -92,7 +92,8 @@ end
 -- which destroys it: they do not use it from there on, but for tm_newt, which
 -- puts its result there.  (Failed assertions do not return)
 local callers = { "^t2_fcall[12]_", "^tm_ipnext_", "^tm_newt_5_", "^tr_deopt$",
-                  "^t2_probe$" }
+                  "^t2_probe$", "^tr_real$", "^tr_gcstep$",
+                  "^tr_moreroom$" }
 local function hasi5 (name)
   name = name:gsub("^t2_fcvt_%d", "")
   if not name:find("_5") or name:find("^t2_[ls][dmt]f_") or
