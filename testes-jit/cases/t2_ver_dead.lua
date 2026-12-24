@@ -31,10 +31,10 @@ end]]
 local function mk (k)
   return load("return function (x) return x * 2 + " .. k .. " end")()
 end
-local function big (...) return 1 end
+local function big (...t) return t.n end  -- (such functions are not inlined)
 local function small (i) if i == 6 then return 1.5 end return 1 end
-local function wait (i, ...)
-  if i ~= 4 then return 1 end
+local function wait (i, ...t)
+  if i ~= 4 then return 1 + t.n end
   coroutine.yield()
   return 1.5
 end

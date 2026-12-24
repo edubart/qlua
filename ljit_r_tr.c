@@ -293,6 +293,8 @@ typedef struct Ctx {
   int ret, pure;       /* where it returns, or -1; of one: see 'puremm' */
   int skip;            /* of an operator: 1 if a MMBIN* follows it */
   int second;          /* of one: its second operand has the metamethod */
+  int va;              /* of a function with '...': its frame is that far above
+                          the one that the call made */
   int nups;            /* upvalues that are slots of the region's function: */
   struct { short b, slot; } ups[MAXUPS];  /* ('upslots') */
 } Ctx;
@@ -525,6 +527,33 @@ static const TValue *frameval (TR *R, int s) {
   return s2v(R->base + s);
 }
 
+/* An inlined function with '...' gets its frame as 'luaT_adjustvarargs' makes
+   it, after the extra arguments: its OP_VARARGPREP copies the function and the
+   parameters there, and OP_VARARG copies the extra arguments, whose number is
+   known ('*n' slots from '*to' on; the result is where they come from, and
+   'EXTRA' says how many there are) */
+#define ISVARG(R,pc)	((GET_OPCODE((R)->code[pc]) == OP_VARARG ||  \
+			  GET_OPCODE((R)->code[pc]) == OP_VARARGPREP) &&  \
+			 (R)->ctxof[pc] > 0)
+#define FUN0(c)		((c)->off - 1 - (c)->va)  /* where the call has it */
+#define EXTRA(c)	((c)->va - 1 - (c)->p->numparams)
+static int vargs (TR *R, int pc, int *to, int *n) {
+  const Ctx *c = CT(R, pc);
+  if (GET_OPCODE(R->code[pc]) == OP_VARARG) {
+    *to = GETARG_A(R->code[pc]); *n = GETARG_C(R->code[pc]) - 1;
+    if (R->ctxof[pc] == 0) *n = 256;  /* (all from A) */
+    return c->off - 1 - EXTRA(c);
+  }
+  *to = c->off - 1; *n = 2 + c->p->numparams;  /* (and nil as the vararg table) */
+  return FUN0(c);
+}
+/* those of them that have a value: the others get nil */
+static int hasvargs (TR *R, int pc) {
+  int n = CT(R, pc)->off - 1, to, k, b = vargs(R, pc, &to, &k);
+  if (GET_OPCODE(R->code[pc]) == OP_VARARGPREP) return 1 + CT(R, pc)->p->numparams;
+  return k < n - b ? k : n - b;
+}
+
 /* the slots the instruction at pc writes: 'lo' to 'hi' - 1 */
 static int wanted (TR *R, int pc);
 static void wrslots (TR *R, int pc, int *lo, int *hi) {
@@ -533,7 +562,8 @@ static void wrslots (TR *R, int pc, int *lo, int *hi) {
   int a = GETARG_A(i), n = (testAMode(op) != 0), lim;
   if (R->retto[pc] >= 0) n = (op == OP_JMP) ? 0 : wanted(R, pc);
   else switch (op) {
-    case OP_CALL: case OP_VARARG: n = 256;  /* all from A */
+    case OP_VARARG: case OP_VARARGPREP: vargs(R, pc, &a, &n); break;
+    case OP_CALL: n = 256;  /* all from A */
       if (R->ipair[pc]) { a += 2; n = 2; }  /* ('lowipcall' writes A too) */
       break;
     case OP_TFORCALL: a += 3; n = R->ipair[pc] ? 2 : 256; break;
@@ -634,6 +664,9 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
     wrslots(R, q, &lo, &hi);
     if (s >= lo && s < hi) {
       const TValue *v;
+      if (ISVARG(R, q))
+        return s - lo >= hasvargs(R, q) ? NULL :
+               specval(R, q, vargs(R, q, &lo, &hi) + s - lo, depth, ty);
       if (op == OP_FORPREP) {  /* the loop's type: that of its start */
         v = specval(R, q, GETARG_A(R->code[q]), depth + 1, ty);
         if (*ty == TY_UNK) *ty = tagtype(v);
@@ -686,7 +719,7 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
   }
   if (R->ctxof[pc] > 0) {  /* a parameter: the caller's argument */
     Ctx *c = CT(R, pc);
-    if (s < c->off - 1) return specval(R, c->at, s, depth, ty);
+    if (s < FUN0(c)) return specval(R, c->at, s, depth, ty);
     if (s >= c->off + c->p->numparams) return NULL;
     if (ISMM(c) && !c->skip && GET_OPCODE(MMCALL(R, c)) != OP_UNM) {
       Instruction i = MMCALL(R, c);
@@ -695,7 +728,7 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
       s = (s == c->off) ? MMOBJ(i) : GETARG_C(i);
     }
     else if (c->at != c->callpc)
-      return specval(R, c->at, s - c->off + 1 + GETARG_A(R->code[c->at]),
+      return specval(R, c->at, s - FUN0(c) + GETARG_A(R->code[c->at]),
                      depth + 1, ty);
     else if (c->mm) {  /* an operator: its other operand may be a constant */
       Instruction i = MMCALL(R, c), mm = R->code[c->callpc + 1];
@@ -968,7 +1001,7 @@ enum { P_BRIDGE, P_TM, P_ARITH, P_UNM, P_CMP, P_MOVE, P_LOADN, P_GET, P_SET,
        P_GETFIELD, P_SETFIELD, P_GETUPV, P_SETUPV, P_FORLOOP, P_MATH,
        P_JMP, P_INLINE, P_RET, P_COLD, P_ASSERT, P_GETGLOB,
        P_MIXMM, P_IPAIRS, P_IPCALL, P_CLOSE, P_NEWT, P_FORPREP, P_PAIRS,
-       P_NEW, P_SETMT, P_TYPE };
+       P_NEW, P_SETMT, P_TYPE, P_VARG };
 
 /* the stencil of a name, by a format with %c, %s and %d (of -9 to 99) only:
    'vsnprintf' took a tenth of the time to compile a region */
@@ -1258,6 +1291,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
       xt = type(R, pc, GETARG_B(i));
       return (xt == TY_INT || xt == TY_FLT) ? P_UNM : P_TM;
     case OP_MOVE: return P_MOVE;
+    case OP_VARARG: case OP_VARARGPREP: return ISVARG(R, pc) ? P_VARG : P_BRIDGE;
     case OP_LOADI: case OP_LOADF: return P_LOADN;
     case OP_LOADK: return tagtype(&KT(R, pc)[GETARG_Bx(i)]) ? P_LOADN : P_TM;
     case OP_JMP: return P_JMP;
@@ -1546,7 +1580,7 @@ static void ant (TR *R) {
         continue;
       }
       if (pl == P_INLINE && op == OP_TAILCALL) {  /* function, arguments */
-        int f = R->ctx[R->inl[pc]].off - 1, m = GETARG_B(i);
+        int f = FUN0(&R->ctx[R->inl[pc]]), m = GETARG_B(i);
         for (j = 0; j < R->ns; j++)
           ADDW(n[j >= f && j < f + m ? a + j - f : j], o[j])
         ADDW(n[a], W_FUN)
@@ -1565,6 +1599,10 @@ static void ant (TR *R) {
       if (op == OP_MOVE) {
         for (j = 0; j < (R->retto[pc] < 0 ? 1 : GETARG_C(i)); j++)
           ADDW(n[GETARG_B(i) + j], o[a + j])
+      }
+      else if (pl == P_VARG) {
+        int to, m, from = vargs(R, pc, &to, &m);
+        for (j = hasvargs(R, pc) - 1; j >= 0; j--) ADDW(n[from + j], o[to + j])
       }
       else if (op == OP_GETUPVAL && !R->ctxof[pc])
         ADDW(n[R->nr + GETARG_B(i)], o[a])
@@ -1911,15 +1949,6 @@ static void merge (TR *R, int m, const State *s) {
 ** until that changes ('newvalues').
 */
 #define nofacts(R)	memset((R)->facts, 0, (size_t)(R)->ns * sizeof(Facts))
-/* but for functions what they are */
-static void onlyfns (TR *R) {
-  Facts keep = 0;
-  int i;
-  for (i = 0; i < R->nlayout; i++)
-    if (R->layout[i].ty == LY_UPS || (R->layout[i].ty == 0 && R->layout[i].key))
-      keep |= FACT(i);
-  for (i = 0; i < R->ns; i++) R->facts[i] &= keep;
-}
 
 /* forget the facts 'f' about any slot */
 static void forget (TR *R, Facts f) {
@@ -1962,7 +1991,8 @@ static void factsafter (TR *R) {
   int lo, hi, b = getarg(R->code[pc], POS_B, SIZE_B);
   Facts f = (op == OP_MOVE || op == OP_SELF) ? R->facts[b] :
             (op == OP_GETUPVAL && !R->ctxof[pc]) ? R->facts[R->nr + b] : 0;
-  if (R->inl[pc] || R->retto[pc] >= 0 || luaJ_mutated("t2.fact.slot")) return;
+  if (R->inl[pc] || R->retto[pc] >= 0 || ISVARG(R, pc) ||
+      luaJ_mutated("t2.fact.slot")) return;
   wrslots(R, pc, &lo, &hi);
   f &= ~newvalues(R, lo, hi);
   if (f) R->facts[a + (op == OP_SELF)] = f;
@@ -2384,7 +2414,8 @@ static int pushframes (TR *R, int c) {
   if (!pushframes(R, x->parent)) return 0;
   y = &R->ctx[x->parent];
   cpc = x->callpc - y->start + x->skip;
-  if ((it = newitem(R, !x->mm ? JIT_ST_tr_push : JIT_ST_tr_pushmm)) < 0)
+  if ((it = newitem(R, x->va ? JIT_ST_tr_pushva : !x->mm ? JIT_ST_tr_push :
+                       JIT_ST_tr_pushmm)) < 0)
     return 0;
   R->items[it].rb = (uint32_t)(x->off - y->off) * sizeof(StackValue);
   R->items[it].a = (uint32_t)x->p->maxstacksize * sizeof(StackValue);
@@ -2395,7 +2426,8 @@ static int pushframes (TR *R, int c) {
   k = x->mm ? 1 + wanted(R, x->start) : (int)R->items[it].cs;
   if (x->at != x->callpc && !luaJ_mutated("t2.tail.status")) k |= CIST_TAIL;
   if (!x->mm) R->items[it].cs = (uint32_t)k;
-  else { R->items[it].baked = 1; R->items[it].noff = (uint32_t)k; }
+  if (x->va) { R->items[it].baked = 1; R->items[it].noff = (uint32_t)EXTRA(x); }
+  if (x->mm) { R->items[it].baked = 1; R->items[it].noff = (uint32_t)k; }
   R->items[it].pc0 = (uint64_t)(uintptr_t)(y->p->code + cpc + 1);
   R->items[it].pc1 = x->mm ? (uint64_t)(uintptr_t)luaJ_h_mmpost
                            : (uint64_t)(uintptr_t)luaJ_postaddr(y->p, cpc);
@@ -3653,13 +3685,8 @@ static int lowoper (TR *R, int pc) {
 
 /* the return of an inlined function: the results are above their places, so
    each is taken before it may be overwritten */
-static int lowret (TR *R, int pc) {
-  Instruction i = R->code[pc];
-  int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), k, q = CT(R, pc)->callpc;
-  int have = GET_OPCODE(i) == OP_MOVE ? GETARG_C(i) : 0;
-  int n = GET_OPCODE(i) == OP_JMP ? 0 : wanted(R, pc);
-  if (R->open[q] && R->mode == M_EMIT && !luaJ_mutated("t2.open.rettop") &&
-      slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
+static int copies (TR *R, int a, int b, int have, int n) {
+  int k;
   for (k = 0; k < n; k++) {
     if (k < have) {
       if (R->mode == M_MARK && srcof(R, b + k) != a + k && inreg(R, b + k))
@@ -3672,6 +3699,26 @@ static int lowret (TR *R, int pc) {
       newvalues(R, a + k, a + k + 1);
     }
   }
+  return 1;
+}
+
+static int lowvarg (TR *R, int pc) {
+  int to, n, from = vargs(R, pc, &to, &n), have = hasvargs(R, pc);
+  if (!copies(R, to, from, have, n)) return 0;
+  if (GET_OPCODE(R->code[pc]) == OP_VARARGPREP && !luaJ_mutated("t2.varg.erase") &&
+      !copies(R, from + 1, 0, 0, have - 1)) return 0;  /* (no object lives by them) */
+  return (R->mode != M_EMIT || !R->open[pc] || luaJ_mutated("t2.varg.top") ||
+          slotitem(R, JIT_ST_tr_settop, to + n) >= 0) && fall(R, pc + 1);
+}
+
+static int lowret (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), q = CT(R, pc)->callpc;
+  int have = GET_OPCODE(i) == OP_MOVE ? GETARG_C(i) : 0;
+  int n = GET_OPCODE(i) == OP_JMP ? 0 : wanted(R, pc);
+  if (R->open[q] && R->mode == M_EMIT && !luaJ_mutated("t2.open.rettop") &&
+      slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
+  if (!copies(R, a, b, have, n)) return 0;
   if (CT(R, pc)->mm && GET_OPCODE(R->code[q]) == OP_SELF &&
       !foundmethod(R, q)) return 0;
   return fall(R, R->retto[pc]);
@@ -4115,6 +4162,8 @@ static int room (TR *R, int mut) {
     Ctx *y = &R->ctx[k];
     int n = (y->mm && y->at == y->callpc ? y->off + 2 : CALLTOP(R, y->at)) +
             y->p->maxstacksize;
+    if (y->va)
+      n = y->off + y->p->maxstacksize + y->va;  /* (for '...': see OP_VARARG) */
     if (n > size) size = n;
     if (y->depth > dep) dep = y->depth;
     mm |= y->mm;
@@ -4178,7 +4227,7 @@ static int lowinline (TR *R, int pc) {
   }
   if (c->at != c->callpc)  /* a tail call: down to where the frame is */
     for (i = 0; i < GETARG_B(R->code[pc]); i++)
-      if (!copyslot(R, c->off - 1 + i, a + i)) return 0;
+      if (!copyslot(R, FUN0(c) + i, a + i)) return 0;
   return fall(R, c->start);
 }
 
@@ -4704,7 +4753,7 @@ static int lower (TR *R, int n) {
         R->nodes[R->nodes[n].succ[0]].pc != tgt(R, pc, JIT_HOLE_TARGET))
       return fail(R, "type forgotten");  /* (as in 'lowself') */
     d = kind(R, pc, peekn);
-    if (R->nv > 0 && !(op == OP_MOVE || R->inl[pc] || d == P_RET || d == P_SETMT || d == P_TYPE)
+    if (R->nv > 0 && !(op == OP_MOVE || R->inl[pc] || d == P_RET || d == P_SETMT || d == P_TYPE || d == P_VARG)
         && !realargs(R, pc)) return 0;
   }
   switch (kind(R, pc, peekn)) {
@@ -4762,6 +4811,7 @@ static int lower (TR *R, int n) {
              fall(R, pc + 2);
     }
     case P_MOVE: return lowmove(R, pc, a, b);
+    case P_VARG: return lowvarg(R, pc);
     case P_LOADN: {
       if (!(AOUT(R, pc)[a] & W_NUM)) return memop(R, pc);
       if (op == OP_LOADK) opk(&x, &KT(R, pc)[GETARG_Bx(i)]);
@@ -5428,20 +5478,23 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   int mm = (cop != OP_CALL), nret = 0, hasloop = 0, snv = R->nv;
   int skip = (cop >= OP_ADDI && cop <= OP_SHR);
   int index = mm && !skip && cop != OP_UNM;  /* ('__newindex' too) */
-  int set = mm && ISMMSET(R->code[call]), top = off + q->maxstacksize;
+  int set = mm && ISMMSET(R->code[call]), top;
+  int va = isvararg(q) ? GETARG_B(R->code[pc]) : 0;
   const TValue *v;
   Ctx *X;
   unsigned char *reach;
+  off += va; top = off + q->maxstacksize + va;  /* ('...' may go beyond) */
   if (set && top < off + 3) top = off + 3;  /* (the arguments) */
   c = mm ? 2 - set : GETARG_C(R->code[call]);
-  if (depth > 3 || R->nctx >= TR_MAXCTX || isvararg(q) || q->sizecode > 70 ||
+  if (depth > 3 || R->nctx >= TR_MAXCTX || (va && (mm || ((q->flag & PF_VATAB) && !luaJ_mutated("t2.varg.table")))) ||
+      q->sizecode > 70 ||
       q->numparams > (mm && !tail ? 2 + set : GETARG_B(R->code[pc]) - 1) ||
       top > 200 || R->vn + q->sizecode + 2 > R->maxvn)
     return 0;
   for (k = m; ; k = R->ctxof[R->ctx[k].at]) {
     if (R->ctx[k].p == q) self++;
     if (k == 0) break;
-    lim = R->ctx[k].off - 1;
+    lim = FUN0(&R->ctx[k]);
   }
   if (self > 1) return 0;
   if (luaJ_t2_depsof(R->L, q) == NULL) return 0;  /* (compiles it) */
@@ -5452,7 +5505,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   X->depth = R->ctx[m].depth + !tail;
   X->alt = X->loops = X->warm = 0;
   X->mm = mm; X->mmnode = mmnode; X->ret = -1; X->pure = X->nups = 0;
-  X->skip = skip; X->second = 0;
+  X->skip = skip; X->second = 0; X->va = va;
   X->pi = luaJ_t1select(q);
   reach = (unsigned char *)calloc((size_t)q->sizecode + 2, 1);
   if (reach == NULL) goto no;
@@ -5470,6 +5523,16 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   R->vn += q->sizecode + 2;
   memset(R->open + X->start, 0, (size_t)q->sizecode + 2);
   R->inl[pc] = (short)x;  /* (for what is guessed of its code) */
+  for (k = 0; k < q->sizecode; k++) {  /* all of '...': so many */
+    int vp = X->start + k, n = va - 1 - q->numparams;
+    Instruction *i = &R->code[vp];
+    if (GET_OPCODE(*i) != OP_VARARG || GETARG_C(*i) != 0) continue;
+    if (GET_OPCODE(i[1]) != OP_CALL && GET_OPCODE(i[1]) != OP_TAILCALL &&
+        GET_OPCODE(i[1]) != OP_RETURN) goto no;
+    SETARG_C(*i, n + 1); R->open[vp] = 1;
+    SETARG_B(i[1], GETARG_A(*i) + n - GETARG_A(i[1]) +
+                   (GET_OPCODE(i[1]) == OP_RETURN));
+  }
   for (k = 0; k < q->sizecode; k++) {
     if (GET_OPCODE(q->code[k]) == OP_NEWTABLE) newsite(R, X->start + k);
     closeopen(R, X->start + k); fuselib(R, X->start + k);
@@ -5482,7 +5545,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
     OpCode op = GET_OPCODE(o);
     if (op == OP_RETURN0) nr = 0;
     else if (op == OP_RETURN1) nr = 1;
-    else if (op == OP_RETURN && !GETARG_k(o) && GETARG_C(o) == 0 &&
+    else if (op == OP_RETURN && !GETARG_k(o) && (GETARG_C(o) == 0 || va) &&
              GETARG_B(o) != 0) nr = GETARG_B(o) - 1;
     else continue;
     R->retto[vp] = call + 1 + skip;
@@ -5611,7 +5674,7 @@ static void trytail (TR *R, int pc, int depth) {
       findfb(R, pc, a, 0) != NULL) return;
   v = specval(R, pc, a, 0, &ty);
   if (v != NULL && ttisLclosure(v))
-    inlinefn(R, pc, depth, clLvalue(v)->p, clLvalue(v), c->off, 0);
+    inlinefn(R, pc, depth, clLvalue(v)->p, clLvalue(v), c->off - c->va, 0);
 }
 
 /* the '__index' function of the object the SELF or GETFIELD at 'pc' has, or

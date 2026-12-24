@@ -150,6 +150,8 @@ static void locals (TR *R, uint64_t *b, int c, int pc) {
     if (luaJ_mutated("t2.virt.local")) return;
     for (i = 0; i < p->sizelocvars && p->locvars[i].startpc <= pc - x->start; i++)
       if (pc - x->start < p->locvars[i].endpc) { SETBIT(b, x->off + n); n++; }
+    for (i = 2; i <= x->va - p->numparams && !luaJ_mutated("t2.varg.live"); i++)
+      SETBIT(b, x->off - i);  /* its extra arguments */
     if (c == 0) return;
     pc = x->callpc; c = x->parent;
   }
@@ -179,6 +181,11 @@ static int reads (TR *R, int pc, int *lo, int *hi) {
   if (R->retto[pc] >= 0) {
     if (op != OP_MOVE) return 0;
     *lo = GETARG_B(i); *hi = *lo + GETARG_C(i);
+    return -1;
+  }
+  if (ISVARG(R, pc)) {
+    int to, n;
+    *lo = vargs(R, pc, &to, &n); *hi = *lo + hasvargs(R, pc);
     return -1;
   }
   switch (op) {
@@ -362,8 +369,8 @@ static int liveness (TR *R) {
       }
       if (R->retto[pc] < 0 && pc - CT(R, pc)->start < CT(R, pc)->n && !isret)
         locals(R, b, R->ctxof[pc], pc);
-      for (j = CT(R, pc)->off + CT(R, pc)->p->maxstacksize; j < R->nf; j++)
-        CLRBIT(b, j);  /* (above its frame) */
+      for (j = CT(R, pc)->off + CT(R, pc)->p->maxstacksize + CT(R, pc)->va;
+           j < R->nf; j++) CLRBIT(b, j);  /* (above its frame) */
       if (capof != R->ctxof[pc]) {
         memset(cap, 0, sizeof(cap));
         captured(R, cap, capof = R->ctxof[pc]);
@@ -498,7 +505,7 @@ static int real (TR *R, int k) {
       R->cur[s] = (State)(s == first ? TY_TAB : COPYOF(first));
       R->facts[s] = 0;
     }
-  onlyfns(R);  /* (no other code ran) */
+  keyset(R, NULL, 0);  /* (no other code ran) */
   R->cur[ROOM(R)] = 0;
   return 1;
 }
@@ -723,7 +730,7 @@ static int lowvirt (TR *R, int pc) {
     R->cur[a] = VT(k);
     return fall(R, pc + 2);
   }
-  if (R->retto[pc] >= 0 || op == OP_MOVE || R->inl[pc]) return -1;
+  if (R->retto[pc] >= 0 || op == OP_MOVE || R->inl[pc] || ISVARG(R, pc)) return -1;
   if (R->nv == 0) return -1;
   if ((op == OP_SETFIELD || op == OP_SETI || op == OP_SETLIST || op == OP_TEST)
       && ISVT(R->cur[a])) {
