@@ -31,7 +31,8 @@
 ** Passes: ANT (backward, per pc: slots used as a number before the next
 ** bridge or definition), ANALYZE (forward to a fixpoint), MARK (final
 ** routes, webs of (node, slot) sharing a register, weights), coloring
-** by weight, short webs first, EMIT (chains of nodes, then edge stubs and exits).
+** by weight, short webs first, EMIT (chains of nodes, then edge stubs and
+** exits; a value without a register borrows one that is free: 'lend').
 ** The same function 'lower' runs in the last three.
 */
 
@@ -269,6 +270,9 @@ typedef struct Layout {
 
 typedef struct TNode {
   int pc, dirty, nsucc, reach;
+  int npred;           /* edges to it, and entries */
+  int reuse;           /* 1 + the slot of its result, if that may get the register
+                          of an operand that nobody needs any more; or 0 */
   int succ[MAXFNS];
   int item;            /* first item, or -1 */
   int steady;          /* of an inner loop after its first iteration */
@@ -441,7 +445,7 @@ typedef struct TR {
   int *web;                       /* union-find */
   unsigned *wwt; signed char *wcol;
   int fscr, needf;
-  int *busy;                      /* [nodes] registers taken there ('color') */
+  int *busy;                      /* [2 * nodes] registers taken there ('color') */
   Item *items; int nitems, maxitems;
   Exit *exits; int nexits, maxexits;
   Stub *stubs; int nstubs, maxstubs;
@@ -2291,12 +2295,94 @@ static void webjoin (TR *R, int a, int b) {
 #define WIN(R,n,s)	(2 * ((n) * (R)->ns + (s)))
 #define WOUT(R,n,s)	(WIN(R,n,s) + 1)
 
+/* the registers with values before and after a node, and the bit of one there */
+#define BUSYIN(R,n)	((R)->busy[2 * (n)])
+#define BUSYOUT(R,n)	((R)->busy[2 * (n) + 1])
+#define REGBIT(c,isf)	(1 << ((isf) ? 16 + (c) : (c) - ((c) > ISCR)))
+
+/* would slot 's' have a register at the start of node 'n' if there were enough? */
+#define WANTREG(R,n,s)	\
+	((R)->insave[(size_t)(n) * (size_t)(R)->ns + (size_t)(s)] & ST_REG)
+
+/* can the register with the bit 'b' be lent at node 'n'?  Of the floats one
+   stays free, for 'scr' */
+static int canlend (TR *R, int n, int b, int isdef) {
+  int fl = ((1 << (NFREG - (R->fscr >= 0))) - 1) << 16, u = BUSYOUT(R, n);
+  if (!isdef) u |= BUSYIN(R, n);
+  if ((u & b) && !luaJ_mutated("t2.lend.busy")) return 0;
+  return !(b & fl) || R->fscr >= 0 || (fl & ~(u | b)) != 0;
+}
+
+/* the node after 'n' in line if no other way leads to it, or -1 */
+static int onlynext (TR *R, int n) {
+  int k = MAXFNS;
+  while (--k >= 0 && R->nodes[n].succ[k] < 0) ;
+  if (k < 0) return -1;
+  n = R->nodes[n].succ[k];
+  return (R->nodes[n].npred == 1 && R->nodes[n].item < 0) ? n : -1;
+}
+
+static int reads (TR *R, int pc, int *lo, int *hi);
+
+/* can the instruction of node 'n' take slot 's' from a register? */
+static int usedat (TR *R, int n, int s) {
+  int u[256], pc = R->nodes[n].pc, k = numuses(R, pc, u), lo, hi, m = reads(R, pc, &lo, &hi);
+  Instruction i = R->code[pc];
+  if (m < 0) m = 0;  /* (most of them want their slots in memory) */
+  if ((m & 1) || R->plan[pc] == P_IPAIRS) u[k++] = GETARG_A(i) + !(m & 1);
+  if (m & 2) u[k++] = GETARG_B(i);
+  if (m & 4) u[k++] = GETARG_C(i);
+  while (--k >= 0 && u[k] != s) ;
+  return k >= 0;
+}
+
+/*
+** A value that has no register of its own borrows one, up to its last use on the
+** straight way from here on which nothing else wants the register; it keeps it
+** for as long as that is so ('keeplent').
+*/
+static int lend (TR *R, int s, int isf, int dirty) {
+  int isdef = dirty && R->nodes[R->n].reuse == s + 1;
+  int c, best = -1, len = dirty ? 0 : -1;  /* (one that is loaded is used here) */
+  int nr = maxregs(isf ? NFREG - (R->fscr >= 0) : NIREG);
+  for (c = 0; c < nr; c++) {
+    int k = 0, r = isf ? c : c + (c >= ISCR), n = R->n;
+    if (!canlend(R, n, REGBIT(r, isf), isdef)) continue;
+    if (len < 0) { len = 0; best = r; }
+    while (k < 32 && (n = onlynext(R, n)) >= 0 && WANTREG(R, n, s) &&
+           canlend(R, n, REGBIT(r, isf), 0))
+      if (k++, usedat(R, n, s) && k > len) { len = k; best = r; }
+  }
+  if (best >= 0) {
+    R->wcol[WOUT(R, R->n, s)] = (signed char)best;
+    BUSYOUT(R, R->n) |= REGBIT(best, isf);
+    if (!isdef) BUSYIN(R, R->n) |= REGBIT(best, isf);
+  }
+  return best;
+}
+
+/* the next node 'm', with one way to it, gets the borrowed registers */
+static void keeplent (TR *R, int m) {
+  int s;
+  if (R->nodes[m].npred != 1 || R->nodes[m].item >= 0) return;
+  for (s = 0; s < R->nr; s++) {
+    int v = R->cur[s], t = IN(R, m)[s], b;
+    if (!(v & ST_REG) || (t & ST_REG) || TYPE(t) != TYPE(v) || !WANTREG(R, m, s))
+      continue;
+    b = REGBIT(R->creg[s], TYPE(v) == TY_FLT);
+    if (!canlend(R, m, b, 0)) continue;
+    BUSYIN(R, m) |= b; BUSYOUT(R, m) |= b;
+    R->wcol[WIN(R, m, s)] = R->creg[s];
+    IN(R, m)[s] = (State)v;
+  }
+}
+
 /* (EMIT) the register planned for 's', of type 'ty', after this node; or -1
    (also when it was planned with another type: its number is a register of
    the other class, which may be in use) */
 static int outreg (TR *R, int s, int ty) {
   if (TYPE(OUT(R, R->n)[s]) != ty && !luaJ_mutated("t2.out.type")) return -1;
-  return R->wcol[webfind(R, WOUT(R, R->n, s))];
+  return R->wcol[WOUT(R, R->n, s)];
 }
 
 /* give 's' the state "in a register" as the out-state of this node;
@@ -2304,6 +2390,9 @@ static int outreg (TR *R, int s, int ty) {
 static int setreg (TR *R, int s, int ty, int dirty) {
   if (R->mode == M_EMIT) {
     int c = outreg(R, s, ty);
+    if (c < 0 && (s < R->nr || luaJ_mutated("t2.lend.arr")) &&
+        OUT(R, R->n)[s] == (OUT(R, R->n)[s] | ty | ST_REG))
+      c = lend(R, s, ty == TY_FLT, dirty);
     if (c < 0) {
       R->cur[s] = (State)noreg(R, s, ty);
       return -1;
@@ -2374,7 +2463,7 @@ static int killcopies (TR *R, int b) {
              TYPE(OUT(R, R->n)[k]) == TYPE(f) &&  /* (else it is planned for
                        the value that 'k' gets now, or a check could leave in
                        the middle of several moves) */
-             (c = R->wcol[webfind(R, WOUT(R, R->n, k))]) >= 0) {
+             (c = R->wcol[WOUT(R, R->n, k)]) >= 0) {
       int ty = TYPE(f);
       if (f & ST_REG) {
         if (!movereg(R, ty, c, R->creg[SRC(v)])) return 0;
@@ -2439,6 +2528,15 @@ static int defmem (TR *R, int a) {
   return 1;
 }
 
+/* (MARK) the register of 's' is needed until after the node */
+static void lasts (TR *R, int s) {
+  int in = IN(R, R->n)[s];
+  if (R->mode != M_MARK || !(R->cur[s] & ST_REG)) return;
+  OUT(R, R->n)[s] = R->cur[s];
+  if ((in & ST_REG) && TYPE(in) == TYPE(R->cur[s]))
+    webjoin(R, WIN(R, R->n, s), WOUT(R, R->n, s));
+}
+
 /* does a pending copy 'f' go to a register on an edge to state 't'? */
 #define edgereg(R,f,t)	(((f) & PENDING) && ((t) & ST_REG) &&  \
 	((R)->cur[SRC(f)] & ST_REG) && TYPE((R)->cur[SRC(f)]) == TYPE(t))
@@ -2477,7 +2575,7 @@ static int fixup (TR *R, int m, unsigned need) {
       R->cur[s] = (State)t;
     }
     else if (edgereg(R, f, t)) {
-      int c = R->wcol[webfind(R, WIN(R, m, s))];
+      int c = R->wcol[WIN(R, m, s)];
       if (!movereg(R, TYPE(t), c, R->creg[SRC(f)]) || !addsum(R, c, f)) return 0;
       R->creg[s] = (signed char)c;
       R->cur[s] = (State)(TYPE(t) | ST_REG | (f & ST_DIRTY));
@@ -2527,12 +2625,12 @@ static int fixup (TR *R, int m, unsigned need) {
         p[s] = d[s];
         R->weak = 1;
       }
-      else if ((t & ST_REG) && R->creg[s] != R->wcol[webfind(R, WIN(R, m, s))])
+      else if ((t & ST_REG) && R->creg[s] != R->wcol[WIN(R, m, s)])
         return fail(R, "web");
       continue;
     }
     if (t & ST_REG) {
-      int c = R->wcol[webfind(R, WIN(R, m, s))];
+      int c = R->wcol[WIN(R, m, s)];
       if ((f & ST_REG) && TYPE(f) == TYPE(t)) {
         if (R->creg[s] != c) return fail(R, "web");
         R->cur[s] = (State)t;
@@ -2690,11 +2788,12 @@ static int edgenode (TR *R, int tpc) {
   if (R->mode == M_ANALYZE) merge(R, m, R->cur);
   else {  /* MARK */
     const State *in = IN(R, R->n), *d = IN(R, m);
-    N->succ[N->nsucc++] = m;
+    N->succ[N->nsucc++] = m; R->nodes[m].npred++;
     vedge(R, d, tpc);
     if (!R->nodes[m].reach) R->nodes[m].reach = 1;
     for (s = 0; s < R->ns; s++) {
       int c = R->cur[s];
+      if (c & PENDING) lasts(R, SRC(c));
       if (edgereg(R, c, d[s]) && c != d[s]) c = d[s];
       if (!(c & ST_REG)) continue;
       OUT(R, R->n)[s] = (State)c;  /* (union over the edges) */
@@ -2726,6 +2825,7 @@ static int branch_ (TR *R, int tpc, int poll, Ref *rr) {
   *rr = ref(K_NEXT, 0);
   if (m == -2) return fail(R, "too many nodes");
   if (R->mode != M_EMIT) return 1;
+  if (m >= 0) keeplent(R, m);
   if (m == -1 && !poll && !R->pop) { *rr = newexit(R, EX_T1, tpc, 0, 0, 0); return 1; }
   GROW(R, R->stubs, R->nstubs, R->maxstubs, Stub, 0)
   b = &R->stubs[R->nstubs];
@@ -2786,6 +2886,7 @@ static int fall (TR *R, int tpc) {
     if (!popframes(R, c)) return 0;
   }
   if (m == -1) return jump(R, newexit(R, EX_T1, tpc, 0, 0, 0));
+  keeplent(R, m);
   if (!fixup(R, m, R->need)) return 0;
   if (R->nodes[m].item >= 0) return jump(R, ref(K_NODE, m));
   R->next = m;  /* laid out right here */
@@ -2913,7 +3014,7 @@ static int scr (TR *R, int ty) {
   int c;
   if (ty != TY_FLT) return ISCR;
   for (c = NFREG - 1; c >= 0; c--)  /* one that nothing has at this node */
-    if (!(R->busy[R->n] >> (16 + c) & 1) || luaJ_mutated("t2.scr.busy")) return c;
+    if (!((BUSYIN(R, R->n) | BUSYOUT(R, R->n)) >> (16 + c) & 1) || luaJ_mutated("t2.scr.busy")) return c;
   if (R->fscr < 0) { R->needf = 1; R->why = "scratch"; }
   return R->fscr;
 }
@@ -2928,6 +3029,12 @@ static int def (TR *R, int a, int ty, int *d) {
   if (!killcopies(R, a)) return 0;
   R->isint = (c | ST_REG) == (TY_INT | ST_REG) || luaJ_mutated("t2.store.tag");
   r = setreg(R, a, ty, 1);
+  for (c = 0; r >= 0 && R->mode == M_EMIT && c < R->ns; c++)
+    if (c != a && (R->cur[c] & ST_REG) && R->creg[c] == r &&
+        (TYPE(R->cur[c]) == TY_FLT) == (ty == TY_FLT)) {
+      if (!killcopies(R, c)) return 0;  /* ('reuse': it was dead after this node) */
+      R->cur[c] = (State)noreg(R, c, TYPE(R->cur[c]));
+    }
   if (R->mode == M_MARK) R->wwt[webfind(R, WOUT(R, R->n, a))] += 2 * R->w;
   if (R->mode != M_EMIT) { *d = 0; return 1; }
   *d = (r >= 0) ? r : scr(R, ty);
@@ -3436,6 +3543,7 @@ static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
     if (s < 0 || !exititem(R, newitem(R, stidx("t2_idivchk_%d", s)),
                            newexit(R, EX_T1, pc, 0, 0, 0))) return 0;
   }
+  if (rt == TY_INT && !comm && !c->isk && !c->mem) lasts(R, c->slot);
   if (!def(R, a, rt, &d)) return 0;
   if (R->mode == M_EMIT) {
     int ok;
@@ -5527,7 +5635,7 @@ static int lower (TR *R, int n) {
   Opnd x, y;
   R->n = n; R->pc = pc; R->pop = 0; R->selff = 0; R->upt = -1; R->isdiv = -1;
   R->skipto = -1;
-  R->nodes[n].nsucc = 0;
+  R->nodes[n].nsucc = R->nodes[n].reuse = 0;
   if (R->mode == M_MARK)
     for (d = 0; d < MAXFNS; d++) R->nodes[n].succ[d] = -1;  /* no edge yet */
   R->w = R->weight[pc - R->h];
@@ -5542,7 +5650,7 @@ static int lower (TR *R, int n) {
     int s;
     for (s = 0; s < R->ns; s++)
       if (R->cur[s] & ST_REG)
-        R->creg[s] = R->wcol[webfind(R, WIN(R, n, s))];
+        R->creg[s] = R->wcol[WIN(R, n, s)];
   }
   if (R->mode == M_MARK) R->total += R->w;
   if (R->cend && (op == OP_SETTABLE || op == OP_SETI || op == OP_SETLIST) &&
@@ -5570,6 +5678,8 @@ static int lower (TR *R, int n) {
         && !realargs(R, pc)) return 0;
   }
   d = kind(R, pc, peekn);
+  if (d == P_ARITH || d == P_UNM || d == P_GET || d == P_GETFIELD)
+    R->nodes[n].reuse = a + 1;
   if ((op == OP_SETTABLE || op == OP_SETI) && d != P_SET && !nokept(R)) return 0;
   switch (d) {
     case P_BRIDGE: return bridge(R, pc);
@@ -5713,7 +5823,7 @@ static int mark (TR *R) {
   R->mode = M_MARK;
   R->gain = R->bridges = R->total = 0;
   for (n = 0; n < R->nnodes; n++) {
-    R->nodes[n].reach = 0;
+    R->nodes[n].reach = R->nodes[n].npred = 0;
     memset(OUT(R, n), 0, (size_t)R->ns * sizeof(State));
   }
   if (cells > R->ncells) {
@@ -5726,6 +5836,7 @@ static int mark (TR *R) {
   memset(R->wwt, 0, cells * sizeof(unsigned));
   for (k = 0; k < (int)cells; k++) R->web[k] = k;
   R->nodes[0].reach = R->nodes[R->xn].reach = 1;
+  R->nodes[0].npred = R->nodes[R->xn].npred = 1;
   do {
     changed = 0;
     for (n = 0; n < R->nnodes; n++) {
@@ -5738,6 +5849,13 @@ static int mark (TR *R) {
   return 1;
 }
 
+/* the sides of its node on which a value at the place 'x' (WIN, WOUT) needs its
+   register for itself: before (1), after (2) */
+static int sides (TR *R, int x) {
+  int n = x / (2 * R->ns), a = R->nodes[n].reuse;
+  return a == 0 ? 3 : !(x & 1) ? 1 : x == WOUT(R, n, a - 1) ? 2 : 3;
+}
+
 typedef struct Web { int root, isf; uint64_t wt; } Web;
 static int cmpweb (const void *a, const void *b) {
   const Web *x = (const Web *)a, *y = (const Web *)b;
@@ -5747,7 +5865,7 @@ static int cmpweb (const void *a, const void *b) {
 
 /* registers by decreasing weight; a web that finds none lives in memory */
 static int color (TR *R) {
-  int x = 0, nw = 0, n, s, i;
+  int x = 0, nw = 0, n, s, i, k;
   size_t cells = 2 * (size_t)R->nnodes * (size_t)R->ns;
   int *busy;  /* (integer bits 0.., float 16..) */
   int *first, *next;  /* per web, its places (+ 1), linked */
@@ -5756,7 +5874,7 @@ static int color (TR *R) {
   R->usesci = 0;
   first = (int *)tmem(R, cells * sizeof(int));
   next = (int *)tmemraw(R, cells * sizeof(int));
-  R->busy = busy = (int *)tmem(R, (size_t)R->nnodes * sizeof(int));
+  R->busy = busy = (int *)tmem(R, 2 * (size_t)R->nnodes * sizeof(int));
   w = (Web *)tmemraw(R, cells * sizeof(Web));
   if (!first || !next || !busy || !w) return 0;
   for (n = 0; n < R->nnodes; n++)
@@ -5783,14 +5901,17 @@ static int color (TR *R) {
     int nr = maxregs(isf ? NFREG - (R->fscr >= 0) : NIREG +
                      luaJ_mutated("t2.scr.value"));
     for (x = first[w[i].root]; x > 0; x = next[x - 1])
-      used |= busy[(x - 1) / (2 * R->ns)];
+      for (n = (x - 1) / (2 * R->ns), k = 0; k < 2; k++)
+        if (sides(R, x - 1) >> k & 1) used |= busy[2 * n + k];
     if (isf) used >>= 16;
     for (c = 0; c < nr && (used & (1 << c)); c++) ;
+    if (!isf && c >= 5 && !luaJ_mutated("t2.ci.used")) R->usesci = 1;  /* (or 'lend') */
     if (c == nr) continue;  /* spilled */
-    if (!isf && c == 5 && !luaJ_mutated("t2.ci.used")) R->usesci = 1;
-    R->wcol[w[i].root] = (signed char)(isf ? c : c == NIREG ? ISCR : c + (c >= ISCR));
-    for (x = first[w[i].root]; x > 0; x = next[x - 1])
-      busy[(x - 1) / (2 * R->ns)] |= 1 << (c + (isf ? 16 : 0));
+    for (x = first[w[i].root]; x > 0; x = next[x - 1]) {
+      R->wcol[x - 1] = (signed char)(isf ? c : c == NIREG ? ISCR : c + (c >= ISCR));
+      for (n = (x - 1) / (2 * R->ns), k = 0; k < 2; k++)
+        if (sides(R, x - 1) >> k & 1) busy[2 * n + k] |= 1 << (c + (isf ? 16 : 0));
+    }
   }
   return 1;
 }
@@ -5809,7 +5930,7 @@ static void spill (TR *R) {
   int n, s;
   for (n = 0; n < R->nnodes; n++)
     for (s = 0; s < R->ns; s++)
-      if ((IN(R, n)[s] & ST_REG) && R->wcol[webfind(R, WIN(R, n, s))] < 0)
+      if ((IN(R, n)[s] & ST_REG) && R->wcol[WIN(R, n, s)] < 0)
         IN(R, n)[s] = (State)noreg(R, s, TYPE(IN(R, n)[s]));
 }
 
