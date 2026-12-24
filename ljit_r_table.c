@@ -365,13 +365,8 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
   base = ci->func.p + 1;  /* 'Protect' */
   /* only after luaV_finishget/finishset, as lvm.c: a hit of the fast
      path there does not refresh the interpreter's trap */
-  if (l_unlikely(ci->u.l.trap) &&
-      (prot || luaJ_mutated("t1.tabslow.protonly"))) {
-    if (L->hookmask == 0)
-      ci->u.l.trap = 0;
-    else  /* exit before pc+1 (X1): savedpc already points there */
-      return (uintptr_t)ci | J_INTERP;
-  }
+  if ((prot || luaJ_mutated("t1.tabslow.protonly")) && luaJ_trapped(L, ci))
+    return (uintptr_t)ci | J_INTERP;  /* before pc+1 (X1), as savedpc is */
   { JIT_CONTINUE((JitCont)cont, luaJ_h_tabslow, ci, base, NULL); }
 }
 
