@@ -396,7 +396,7 @@ JIT_STENCIL(ipnext##nm) {  \
     IFHASH }  \
   JIT_GOTO(X0); }
 #define IP_SLOT  \
-  const TValue *rb = JIT_vRB; Table *h = hvalue(rb);  \
+  const TValue *rb = JIT_vRB; Table *h = (Table *)rb->value_.gc;  \
   if (jit_likely(ttistable(rb)) || JIT_MUTATED("t2.ip.table"))
 #define IP_ITEM(tagv,ASSIGN)  \
   if (jit_likely(tg == (tagv)) || JIT_MUTATED("t2.ip.tag")) {  \
