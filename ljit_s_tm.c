@@ -495,6 +495,12 @@ JIT_STENCIL(pnext) {
 /* (the value's tag 'tg', loaded once) */
 #define BK_NONNIL(tg,rw)  \
   (jit_likely(novariant(tg) != LUA_TNIL) || JIT_MUTATED("t2.bk." rw "nil"))
+/* may this value be replaced?  Not nil, nor a function, which may be a method
+   ('T_OVER'; '__index' never comes here: 'kind', ljit_r_tr.c) */
+#define BK_OVER(tg,rw)  \
+  (T_PLAIN(tg, 0) ||  \
+   (novariant(tg) == LUA_TNIL ? JIT_MUTATED("t2.bk." rw "nil") :  \
+                                JIT_MUTATED("t2.bk." rw "fn")))
 /* check type and key of the node, then 'more'.  (The 'asm': or GCC computes the
    node's address, instead of three uses with the offset in them) */
 #define BK_AT(p)	((Node *)((p) + JIT_U32(B)))
@@ -546,7 +552,7 @@ JIT_STENCIL(nm##_##d##_##t) {  \
 #define HOW_b	0
 #define HOW_s	1
 #define HOW_q	2
-#define BK_ANYH(how,h,rw,...)  \
+#define BK_ANYH(how,h,OK,...)  \
   if (how >= HOW_s || BK_SIZE(h)) {  \
     char *p_ = (char *)(h)->node;  \
     if (how == HOW_q || jit_likely(BK_KEY(BK_AT(p_)))) {  \
@@ -554,26 +560,26 @@ JIT_STENCIL(nm##_##d##_##t) {  \
       if (how == HOW_q || jit_likely(keyisshrstr(BK_AT(p_)))) {  \
         lu_byte tg_ = rawtt(gval(BK_AT(p_)));  \
         __asm__("" : "+r"(tg_));  \
-        if (BK_NONNIL(tg_, rw)) { __VA_ARGS__; } } } }
-#define BK_ANY(h,rw,more)	BK_ANYH(HOW_b, h, rw, more)
+        if (OK) { __VA_ARGS__; } } } }
 #define BK_GET(how,h,res)  \
-  BK_ANYH(how, h, "get", Value v_ = gval(BK_AT(p_))->value_;  \
+  BK_ANYH(how, h, BK_NONNIL(tg_, "get"), Value v_ = gval(BK_AT(p_))->value_;  \
                    (res)->value_ = v_; settt_(res, tg_); JIT_NEXT())
 #define BK_SET(how,h,rc)  \
-  BK_ANYH(how, h, "set", lu_byte vt_ = rawtt(rc); Value vv_ = (rc)->value_;  \
+  BK_ANYH(how, h, BK_OVER(tg_, "set"),  \
+                   lu_byte vt_ = rawtt(rc); Value vv_ = (rc)->value_;  \
                    gval(BK_AT(p_))->value_ = vv_;  \
                    jit_setkvtags(gval(BK_AT(p_)), vt_); T_BARRIERNEXT(h, vt_, vv_))
 /* a number of either type: read as a float (y: 'NUMTOF'), written with its tag */
 #define BKNUM(t)  \
 JIT_STENCIL(ygetn_7_##t) {  \
   Table *h = PH(t);  \
-  BK_ANY(h, "get", if (jit_likely(ISNUM(tg_))) {  \
+  BK_ANYH(HOW_b, h, BK_NONNIL(tg_, "get"), if (jit_likely(ISNUM(tg_))) {  \
                      NUMTOF(tg_, &gval(BK_AT(p_))->value_) JIT_NEXT(); })  \
   JIT_GOTO(X0); }
 #define BKPUT(nm,t,ASSIGN,tag)  \
 JIT_STENCIL(nm##_##t) {  \
   Table *h = PH(t);  \
-  BK_ANY(h, "set", gval(BK_AT(p_))->value_.ASSIGN;  \
+  BK_ANYH(HOW_b, h, BK_OVER(tg_, "set"), gval(BK_AT(p_))->value_.ASSIGN;  \
                    settt_(gval(BK_AT(p_)), tag); JIT_NEXT())  \
   JIT_GOTO(X0); }
 #define BKPUTF(t,d)	BKPUT(ysetf_##d, t, n = F(d), LUA_VNUMFLT)
@@ -792,19 +798,20 @@ JIT_STENCIL(nm##_##t) {  \
   JIT_GOTO(X0); }
 #define FG_ANY	(keyisshrstr(n) && BK_NONNIL(rawtt(gval(n)), "g"))
 #define FG_TYPE(tagv)	BK_TAG(n, tagv, "g")
+#define FG_OVER	(keyisshrstr(n) && BK_OVER(rawtt(gval(n)), "gset"))
 #define FG_SET(tag,ASSIGN)	{ TValue *v = gval(n); ASSIGN; settt_(v, tag); }
 #define FGI(t,d)  \
-  FG(fseti_##d, t, T_CACHE1, FG_ANY, FG_SET(LUA_VNUMINT, v->value_.i = I(d)))  \
+  FG(fseti_##d, t, T_CACHE1, FG_OVER, FG_SET(LUA_VNUMINT, v->value_.i = I(d)))  \
   FG(fgeti_##d, t, T_CACHE3, FG_TYPE(LUA_VNUMINT), I(d) = ivalue(gval(n)))  \
   FG(fgett_##d, t, T_CACHE3, FG_TYPE(ctb(LUA_VTABLE)),  \
      I(d) = (lua_Integer)(uintptr_t)gcvalue(gval(n)))
 #define FGF(t,d)  \
   FG(fgetf_##d, t, T_CACHE3, FG_TYPE(LUA_VNUMFLT), F(d) = fltvalue(gval(n)))  \
-  FG(fsetf_##d, t, T_CACHE1, FG_ANY, FG_SET(LUA_VNUMFLT, v->value_.n = F(d)))
+  FG(fsetf_##d, t, T_CACHE1, FG_OVER, FG_SET(LUA_VNUMFLT, v->value_.n = F(d)))
 #define FG_T(t)  \
   T2_IS(FGI,t) T2_FD(FGF,t) FGF(t,7)  \
   FG(fgetm, t, T_CACHE3, FG_ANY, setobj(L, JIT_vRA, gval(n)))  \
-  FG(fsetm, t, T_CACHE1, FG_ANY, const TValue *rc = JIT_vRC; Value vv = rc->value_;  \
+  FG(fsetm, t, T_CACHE1, FG_OVER, const TValue *rc = JIT_vRC; Value vv = rc->value_;  \
      lu_byte vt = rawtt(rc); gval(n)->value_ = vv; jit_setkvtags(gval(n), vt);  \
      T_BARRIERNEXT(h, vt, vv))
 EACHI(FG_T)

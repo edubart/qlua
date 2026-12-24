@@ -760,20 +760,37 @@ TR_OBJOF(tr_objof_u, JIT_UPVAL()->v.p)  /* (_u: in an upvalue) */
 #define TR_ISM(v)	((uint64_t)(uintptr_t)gcvalue(v) == JIT_U64(PC1) &&  \
 	(clLvalue(v)->p == (Proto *)TR_K(0) ||  \
 	 JIT_MUTATED("t2.class.proto")))
-#define TR_LEADSTO(nm,parent)  \
+/* (1) 'luaJ_changes' when all this was seen last, of tables that are watched */
+#define TR_SEEN	(*(unsigned long *)TR_K(3))
+#if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
+/* test builds look all the same: did any store forget 'luaJ_ifwatched'? */
+#define TR_CKSEEN  \
+  TR_FIND(n, t, index)  \
+  if (n != NULL && ttistable(gval(n))) {  \
+    t = hvalue(gval(n));  \
+    TR_FIND(n, t, key)  \
+  }  \
+  if (n == NULL || !ttisLclosure(gval(n)) || !TR_ISM(gval(n)))  \
+    luaJ_h_assertfail(__LINE__);
+#else
+#define TR_CKSEEN
+#endif
+#define TR_LEADSTO(nm,WATCH,parent)  \
 T2_STENCIL(nm) {  \
   GCObject *key = (GCObject *)JIT_U64(PC0);  \
   GCObject *index = (GCObject *)TR_K(1);  \
-  const Table *t = (const Table *)TR_K(2);  \
+  const Table *t = (const Table *)TR_K(2), *mt = t;  \
   const Node *n;  \
+  if (WATCH && jit_likely(TR_SEEN == luaJ_changes)) { TR_CKSEEN  T2_NEXT(); }  \
   TR_AT(n, t, A, K, index, ctb(LUA_VTABLE))  \
   t = hvalue(gval(n));  \
   parent  \
   TR_AT(n, t, BX, AX, key, ctb(LUA_VLCL))  \
   T2_X0IF(!TR_ISM(gval(n)), "t2.class.method")  \
+  if (WATCH && (mt->flags & t->flags & WATCHED)) TR_SEEN = luaJ_changes;  \
   T2_NEXT(); }
-TR_LEADSTO(tr_leadsto1, )
-TR_LEADSTO(tr_leadsto2,
+TR_LEADSTO(tr_leadsto1, 1, )
+TR_LEADSTO(tr_leadsto2, 0,
   TR_FIND(n, t, key)
   T2_X0IF(n != NULL, "t2.class.lacks")
   t = t->metatable;

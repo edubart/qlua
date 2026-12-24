@@ -139,10 +139,13 @@ typedef struct TRFb {
 } TRFb;
 
 /* one compiled version of a region */
+#define MAXSEEN	32	/* (more methods: tr_leadsto) */
 typedef struct TRVer {
   struct TRVer *next;
   unsigned char *code; size_t size;
   struct TRGuard *guards;
+  unsigned long seen[MAXSEEN];  /* 'luaJ_changes' when all that leads to a
+                                   method was looked at (tr_leadsto1) */
   struct VTpl *tpls;
   int nfb;
   TRFb fb[1];          /* [nfb]: its facts */
@@ -487,7 +490,7 @@ typedef struct TR {
   Item *items; int nitems, maxitems;
   Exit *exits; int nexits, maxexits;
   Stub *stubs; int nstubs, maxstubs;
-  uint64_t *pool; int npool, maxpool;
+  uint64_t *pool; int npool, maxpool, nseen;
   uint64_t fnk[TR_MAXFNK]; short fnkst[TR_MAXFNK]; int nfnk;  /* functions known
                                    and the stencils that store them */
   int next;                       /* node to lay out next, or -1 */
@@ -1572,7 +1575,8 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     case OP_SETTABUP:
     case OP_SETFIELD:
       if (tplof(R, pc) == NULL)
-        return !GETARG_k(i) || op == OP_SETFIELD ? P_SETFIELD : P_TM;
+        return KEYOF(R, pc) == G(R->L)->tmname[TM_INDEX] ? P_TM :  /* ('T_OVER') */
+               !GETARG_k(i) || op == OP_SETFIELD ? P_SETFIELD : P_TM;
       return !findfb(R, pc, GETARG_A(i), 3) ? P_SETFIELD :
              invctor(R, pc) ? P_TM : P_BRIDGE;
     case OP_LOADTRUE: return R->open[pc] ? P_ASSERT : P_TM;
@@ -3595,7 +3599,8 @@ static void bakemem (TR *R, int it, int pc) {
     if (nc[1] == 0 || nc[2] == 0 || (nc[3] != 0 && nc[3] != nc[2])) return;
   }
   else if ((op != OP_GETFIELD && op != OP_GETTABUP && op != OP_SETFIELD) ||
-           PI(R, pc)->tpl != NULL || (n = bakedsite(R, pc)) == 0) return;
+           PI(R, pc)->tpl != NULL || (n = bakedsite(R, pc)) == 0 ||
+           KEYOF(R, pc) == G(R->L)->tmname[TM_INDEX]) return;
   t->st = stidx("tm_b%s", luaJ_stencilname(t->st) + 3);
   bake(t, n, fieldkey(c->p, i));
   if (op == OP_SELF) {
@@ -5050,7 +5055,7 @@ static int chkclass (TR *R, int pc, int m, const LClosure *cl, const Table *mt,
   const void *key = KEYOF(R, pc);
   const TValue *v = NULL;
   uint32_t n[3] = {0, 0, 0};
-  uint64_t k[3] = {ADDR(cl->p), ADDR(G(R->L)->tmname[TM_INDEX]), ADDR(mt)};
+  uint64_t k[4] = {ADDR(cl->p), ADDR(G(R->L)->tmname[TM_INDEX]), ADDR(mt), 0};
   int d = 0, up = m >= R->nr;  /* d: tables up to the method, 1 or 2, where the
                                   names are now */
   Item *t = chk(R, up ? JIT_ST_tr_objof_u : JIT_ST_tr_objof, m, x);
@@ -5061,12 +5066,13 @@ static int chkclass (TR *R, int pc, int m, const LClosure *cl, const Table *mt,
          (v = nodeof(mt, G(R->L)->tmname[TM_INDEX], &n[d])) && ttistable(v)) {
     d++; mt = hvalue(v)->metatable; v = nodeof(hvalue(v), key, &n[2]);
   }
-  if (v == NULL || !ttisLclosure(v)) d = 0;
+  if (v == NULL || !ttisLclosure(v) || (d == 1 && R->nseen == MAXSEEN)) d = 0;
+  if (d == 1) k[3] = ADDR(&R->v->seen[R->nseen++]);
   if (!(t = chk(R, up ? JIT_ST_tr_leadsto_u : d == 1 ? JIT_ST_tr_leadsto1 :
                 d == 2 ? JIT_ST_tr_leadsto2 : JIT_ST_tr_leadsto, m, x))) return 0;
   if (d > 0) { bakenode(t, 1, n[0]); bakenode(t, 0, n[1]); bakenode(t, 2, n[2]); }
   t->pc0 = ADDR(key); t->pc1 = ADDR(cl);
-  return (t->kc = poolk(R, k, 3)) >= 0;
+  return (t->kc = poolk(R, k, 4)) >= 0;
 }
 
 /* that check before a SELF.  What the metatable leads to is a fact of its own,
@@ -6636,7 +6642,7 @@ static int emit (TR *R) {
   int n, it, ns, nx;
   R->mode = M_EMIT;
   R->role = R->weak = R->inexit = 0;
-  R->nitems = R->nexits = R->nstubs = R->npool = 0;
+  R->nitems = R->nexits = R->nstubs = R->npool = R->nseen = 0;
   for (n = 0; n < R->nnodes; n++) R->nodes[n].item = -1;
   if ((it = newitem(R, JIT_ST_t2_count)) < 0) return 0;
   R->items[it].pc1 = ADDR(&R->r->nentry);

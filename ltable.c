@@ -38,6 +38,7 @@
 #include "lstring.h"
 #include "ltable.h"
 #include "lvm.h"
+#include "ljit.h"
 
 
 /*
@@ -392,6 +393,7 @@ static size_t sizehash (Table *t) {
 
 static void freehash (lua_State *L, Table *t) {
   if (!isdummy(t)) {
+    luaJ_ifwatched(t, 1);
     /* get pointer to the beginning of Node array */
     char *arr = cast_charp(t->node) - extraLastfree(t);
     luaM_freearray(L, arr, sizehash(t));
@@ -1088,6 +1090,7 @@ static int psetint (Table *t, lua_Integer key, TValue *val) {
 int luaH_psetshortstr (Table *t, TString *key, TValue *val) {
   const TValue *slot = luaH_Hgetshortstr(t, key);
   if (!ttisnil(slot)) {  /* key already has a value? (all too common) */
+    luaJ_ifwatched(t, !luaV_rawequalobj(slot, val));
     setobj(((lua_State*)NULL), cast(TValue*, slot), val);  /* update it */
     return HOK;  /* done */
   }
