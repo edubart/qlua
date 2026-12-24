@@ -592,8 +592,8 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
   else if (testAMode(op) || op == OP_SETTABUP) hi = -1;
   for (s = a; s <= hi; s++) USE(s);
   for (s = 0; s < st->nrel && op != OP_CALL; s++) {  /* the slots B and C */
-    int h = st->rel[s].id, x;
-    if (st->rel[s].target != JIT_T_HOLE ||
+    int h = jit_strel(st)[s].id, x;
+    if (jit_strel(st)[s].target != JIT_T_HOLE ||
         (h != JIT_HOLE_RB && h != JIT_HOLE_RC)) continue;
     x = (int)(t1hole(K->R, t, h) / sizeof(StackValue));
     USE(x);
@@ -957,9 +957,9 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
     ckitem(K, &S, &J);
     if (!strcmp(nm, "exit")) { ckleave(K, &S, S.ex, S.L[S.w]); return; }
     for (k = 0; k < st->nrel; k++) {
-      int h = st->rel[k].id, b = h;
-      Ref *r = st->rel[k].target == JIT_T_HOLE ? holeref(t, h) : NULL;
-      if (h == JIT_HOLE_FSIZE && st->rel[k].target == JIT_T_HOLE &&
+      int h = jit_strel(st)[k].id, b = h;
+      Ref *r = jit_strel(st)[k].target == JIT_T_HOLE ? holeref(t, h) : NULL;
+      if (h == JIT_HOLE_FSIZE && jit_strel(st)[k].target == JIT_T_HOLE &&
           nm[0] == 't') {  /* writes the slot at ci->top */
         int s = (int)(t1hole(R, t, h) / sizeof(StackValue));
         if (s < R->nr) {

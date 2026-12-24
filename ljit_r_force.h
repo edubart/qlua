@@ -73,9 +73,9 @@ static Ref *forceable (TR *R, Item *t, int *st) {
   Ref *r, *res = NULL;
   int k;
   for (k = 0; k < s->nrel; k++) {
-    int h = s->rel[k].id;
+    int h = jit_strel(s)[k].id;
     const Exit *x;
-    if (s->rel[k].target != JIT_T_HOLE || (r = holeref(t, h)) == NULL ||
+    if (jit_strel(s)[k].target != JIT_T_HOLE || (r = holeref(t, h)) == NULL ||
         r->kind != K_EXIT) continue;
     x = &R->exits[r->v];
     if (x->kind == EX_INTERP) { if (!res) { res = r; *st = JIT_ST_tr_hook; } }

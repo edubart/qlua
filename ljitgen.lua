@@ -596,6 +596,23 @@ do
     w("  %s,\n", table.concat(offs, ",", i, math.min(i + 11, #offs)))
   end
   w("};\n\n")
+  -- names to stencils: a hash table at most half full ('luaJ_findstencil')
+  local bits, tab = 1, {}
+  while 1 << bits < 2 * #names do bits = bits + 1 end
+  for i = 0, (1 << bits) - 1 do tab[i] = 0 end
+  for i, n in ipairs(names) do
+    local h = 0
+    for j = 1, #n do h = h * 31 + n:byte(j) & 0xffffffff end
+    h = (h * 2654435761 & 0xffffffff) >> (32 - bits)
+    while tab[h] ~= 0 do h = h + 1 & (1 << bits) - 1 end
+    tab[h] = i
+  end
+  if #names > 0xffff then fail("too many stencils") end
+  w("#define JIT_NAMEBITS\t%d\nstatic const uint16_t jit_byname[] = {\n", bits)
+  for i = 0, #tab, 16 do
+    w("  %s,\n", table.concat(tab, ",", i, math.min(i + 15, #tab)))
+  end
+  w("};\n\n")
 end
 -- fingerprint (all objects agree)
 w("/* layout fingerprint of the stencil objects: X(name, value) */\n#define JIT_FP_LIST(X)")
@@ -603,8 +620,7 @@ for _, e in ipairs(set.fp) do w(" \\\n  X(%s, %d)", e[1], e[2]) end
 w("\n\n")
 -- one code blob and one relocation array, each shared between
 -- stencils with identical contents (the tier-2 variants repeat a lot),
--- and a packed stencil table of offsets into them (ljit.c expands it to
--- JitStencil once, at startup)
+-- and a table of offsets into them
 local total, nrel = 0, 0
 local cblob, coff, clen = {}, {}, 0
 local rlist, roff, rlen = {}, {}, 0
@@ -639,11 +655,11 @@ for _, n in ipairs(names) do
     chk(#st.code - st.hsize, 0, 0xffff, "cold size", n), chk(#st.relocs, 0, 0xff, "nrel", n),
     st.tail or "-1", n)
 end
-w("static const unsigned char jit_code[%d] = {\n%s\n};\n", clen, bytes(table.concat(cblob)))
-w("static const JitReloc jit_rel[%d] = {\n", rlen)
+w("const unsigned char luaJ_stcode[%d] = {\n%s\n};\n", clen, bytes(table.concat(cblob)))
+w("const JitReloc luaJ_strel[%d] = {\n", rlen)
 for i = 1, #rlist, 4 do w("  %s,\n", table.concat(rlist, ",", i, math.min(i + 3, #rlist))) end
 w("};\n")
-w("static const JitStencilRec jit_rec[JIT_NSTENCILS] = {\n")
+w("static const JitStencil jit_stencils[JIT_NSTENCILS] = {\n")
 for _, l in ipairs(recs) do w("%s", l) end
 w("};\n")
 w("static const unsigned char jit_rodata[%d] = {\n%s\n};\n\n", math.max(#set.rodata, 1), bytes(set.rodata))

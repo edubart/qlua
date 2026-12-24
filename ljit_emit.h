@@ -210,26 +210,22 @@ typedef struct JitReloc {
   int16_t addend;    /* ELF addend, or offset into SELF/RODATA */
 } JitReloc;
 
-/* a stencil as the emitters see it (expanded from JitStencilRec) */
+/* a stencil: offsets into the code and the relocations of all of them (those
+   with identical contents share them; no pointers, so a PIE relocates none) */
 typedef struct JitStencil {
-  const unsigned char *code;
-  const JitReloc *rel;
-  uint32_t size;
-  uint16_t nrel;
-  int16_t tail_hole;   /* code hole of a final jump (JIT_ARCH_JUMPSIZE), or -1 */
-  uint32_t csize;      /* cold part: 'csize' bytes after the main 'size' ones,
-                          placed after the function's hot code */
+  uint32_t code;     /* offset in luaJ_stcode */
+  uint16_t rel;      /* index of the first relocation in luaJ_strel */
+  uint16_t size;
+  uint16_t csize;    /* cold part: 'csize' bytes after the main 'size' ones,
+                        placed after the function's hot code */
+  uint8_t nrel;
+  int8_t tail_hole;  /* code hole of a final jump (JIT_ARCH_JUMPSIZE), or -1 */
 } JitStencil;
 
-/* generated (packed) form: offsets into the shared code blob and
-   relocation array (stencils with identical contents share them) */
-typedef struct JitStencilRec {
-  uint32_t code;       /* offset in the code blob */
-  uint16_t rel;        /* index of the first relocation */
-  uint16_t size, csize;
-  uint8_t nrel;
-  int8_t tail_hole;
-} JitStencilRec;
+LUAI_DDEC(const unsigned char luaJ_stcode[];)
+LUAI_DDEC(const JitReloc luaJ_strel[];)
+#define jit_stcode(s)	(luaJ_stcode + (s)->code)
+#define jit_strel(s)	(luaJ_strel + (s)->rel)
 
 /*
 ** Compilation context passed to selectors and hole functions.
