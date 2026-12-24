@@ -149,7 +149,7 @@ LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
        JIT_MUTATED("t1.iter.ident")) &&  \
       (L->hookmask == 0 || JIT_MUTATED("t1.iter.hook")) &&  \
       (getCcalls(L) + 1 < LUAI_MAXCCALLS || JIT_MUTATED("t1.iter.ccalls")) &&  \
-      (ci->next != NULL || JIT_MUTATED("t1.iter.ci")) &&  \
+      (JIT_CI->next != NULL || JIT_MUTATED("t1.iter.ci")) &&  \
       (L->stack_last.p - (ra + 6) > LUA_MINSTACK ||  \
        JIT_MUTATED("t1.iter.stack"))) {  \
     TValue *tv = s2v(ra + 1), *cv = s2v(ra + 3);  \

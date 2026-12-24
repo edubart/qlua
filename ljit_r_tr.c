@@ -99,7 +99,11 @@ typedef int State;
 				   loop after its first iteration ('steady') */
 #define TR_MINGAIN	30	/* cost rule: percent of the executed instructions
 				   that must hit a register */
-#define NIREG	5
+#if defined(__x86_64__) && !defined(__clang__)
+#define NIREG	7	/* I0 to I7, without the scratch register */
+#else
+#define NIREG	6
+#endif
 #define ISCR	5	/* the scratch register: for the items of one instruction, up to
 			   a call (t2_fcall, tm_ipnext) */
 #define NFREG	7
@@ -2377,7 +2381,7 @@ static int bridge (TR *R, int pc) {
   if (!luaJ_mutated("t2.fact.bridge")) nofacts(R);
   if (R->mode == M_MARK) R->bridges += R->w;
   if (R->mode == M_EMIT) {
-    if (!pushframes(R, R->ctxof[pc])) return 0;
+    if (newitem(R, JIT_ST_tr_ci) < 0 || !pushframes(R, R->ctxof[pc])) return 0;
     R->pop = R->ctxof[pc];
     it = newitem(R, PI(R, pc)->st);
     if (it < 0) return 0;
@@ -2661,8 +2665,6 @@ static int compare (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
     if (y->isk) strcpy(ay, "k");
     else if (y->mem && (x->mem || isflt)) strcpy(ay, "m");
     else snprintf(ay, sizeof(ay), "%d", y->mem ? sc : y->reg);
-    if (*cond == 'e' && !isflt && *ay >= '0' && *ay < *ax)  /* the lower one first */
-      { char c = *ax; *ax = *ay; *ay = c; }
   }
   if (!branch(R, J, J <= pc, &rj)) return 0;
   if (R->mode == M_EMIT) {
@@ -3925,7 +3927,7 @@ static int cmpweb (const void *a, const void *b) {
 static int color (TR *R) {
   int x = 0, nw = 0, n, s, i;
   size_t cells = 2 * (size_t)R->nnodes * (size_t)R->ns;
-  int *busy;  /* per node: registers taken (integer bits 0.., float 8..) */
+  int *busy;  /* per node: registers taken (integer bits 0.., float 16..) */
   int *first, *next;  /* per web, its places (+ 1), linked */
   Web *w;
   R->fscr = R->needf ? NFREG - 1 : -1;
@@ -3955,12 +3957,12 @@ static int color (TR *R) {
                      luaJ_mutated("t2.scr.value"));
     for (x = first[w[i].root]; x > 0; x = next[x - 1])
       used |= busy[(x - 1) / (2 * R->ns)];
-    if (isf) used >>= 8;
+    if (isf) used >>= 16;
     for (c = 0; c < nr && (used & (1 << c)); c++) ;
     if (c == nr) continue;  /* spilled */
-    R->wcol[w[i].root] = (signed char)c;
+    R->wcol[w[i].root] = (signed char)(isf ? c : c == NIREG ? ISCR : c + (c >= ISCR));
     for (x = first[w[i].root]; x > 0; x = next[x - 1])
-      busy[(x - 1) / (2 * R->ns)] |= 1 << (c + (isf ? 8 : 0));
+      busy[(x - 1) / (2 * R->ns)] |= 1 << (c + (isf ? 16 : 0));
   }
   return 1;
 }
@@ -3999,6 +4001,7 @@ static int emitexit (TR *R, Exit *x) {
                            : luaJ_mutated("t2.exit.flush")) break;
     if (!flush1(R, s)) return 0;
   }
+  if (newitem(R, JIT_ST_tr_ci) < 0) return 0;
   if (x->kind == EX_GUARD || x->kind == EX_LOAD) {
     Ctx *gc = CT(R, x->gpc);
     int in = R->inl[x->gpc], op = GET_OPCODE(R->code[x->gpc]);

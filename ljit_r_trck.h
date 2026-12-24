@@ -32,8 +32,10 @@ typedef struct Fact { Val v; int ty; uintptr_t fn; } Fact;
 #define FNLAYOUT	1000	/* 'fn' of layout i: this + i */
 #define FNTRUE	1	/* 'fn' of a value that is not false */
 
+#define RF0	16	/* the index of F0 in 'reg' */
+
 typedef struct CkSt {
-  Val mem[256], reg[16];  /* (F0 is reg[8]) */
+  Val mem[256], reg[RF0 + 8];
   Val L[3][256];  /* before the instruction, after it, after its jump */
   unsigned char out[256];  /* upvalue known to be no slot of the frame */
   int w, nf, base, room, ex, dead;
@@ -331,8 +333,8 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
     }
     if (v & ST_REG) {
       c = R->wcol[webfind(R, WIN(R, m, s))];
-      ck(c >= 0 && c < (ty == TY_FLT ? NFREG : NIREG), "no register", s);
-      c += (ty == TY_FLT) ? 8 : 0;
+      ck(c >= 0 && c < (ty == TY_FLT ? NFREG : RF0), "no register", s);
+      c += (ty == TY_FLT) ? RF0 : 0;
       if (in) { ck(!S->reg[c], "register of two values", s); S->reg[c] = L[s]; }
       ck(S->reg[c] == L[s], "not in its register", s);
     }
@@ -426,7 +428,7 @@ static void ckleave (Ck *K, CkSt *S, int pc, const Val *L) {
 static int ckty (int c) {
   return c == 'i' ? TY_INT : c == 'f' ? TY_FLT : c == 't' ? TY_TAB : 0;
 }
-#define REG(ty,p)	(S->reg[atoi(p) + ((ty) == TY_FLT ? 8 : 0)])
+#define REG(ty,p)	(S->reg[atoi(p) + ((ty) == TY_FLT ? RF0 : 0)])
 static Val ckopnd (Ck *K, CkSt *S, const Item *t, int ty, const char *p) {
   Val v;
   if (*p == 'k') {
@@ -497,7 +499,7 @@ static void cknolayouts (Ck *K, CkSt *S) {
   Instruction in = K->R->code[K->pc];
   int i, r;
   for (i = 0; i < 256; i++)
-    for (r = 0; r < NIREG; r++)
+    for (r = 0; r < RF0; r++)
       if (S->reg[r] == ckarr(S->L[0][i])) S->reg[r] = V_STALE;
   for (i = 0; i < S->nf; i++) {
     uintptr_t k = S->f[i].fn - FNLAYOUT;
@@ -666,6 +668,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   if (IS("tm_") && nm[s] >= 'A' && nm[s] <= 'Z') cktm(K, S, J, t);
   else if (IS("tr_push")) S->base += rb;
   else if (IS("tr_pop")) S->base -= rb;
+  else if (IS("tr_ci")) S->reg[6] = V_STALE;
   else if (IS("exit") || IS("t2_jmp") || IS("t2_count") || IS("t2_poll") ||
            IS("tr_deopt") || IS("tm_newkey") || IS("tr_force") ||
            IS("tr_hook") || IS("tr_exit")) ;
@@ -720,9 +723,9 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
          (uint32_t)(t->a / sizeof(StackValue)) - LUA_MINSTACK, R,
          LY_ROOM + nm[8] - '1'));
   else if (IS("t2_fcall")) {  /* of F7 and F6; it leaves F7 and those below k */
-    x = S->reg[8 + 7]; y = nm[8] == '2' ? S->reg[8 + 6] : 0;
+    x = S->reg[RF0 + 7]; y = nm[8] == '2' ? S->reg[RF0 + 6] : 0;
     ck(vtype(S, x) == TY_FLT && (!y || vtype(S, y) == TY_FLT), "operand", 7);
-    memset(&S->reg[8 + atoi(p)], 0, (size_t)(8 - atoi(p)) * sizeof(Val));
+    memset(&S->reg[RF0 + atoi(p)], 0, (size_t)(8 - atoi(p)) * sizeof(Val));
     if (op == OP_CALL) {
       s = builtin(R, K->pc, 0);
       ck((uintptr_t)builtins[s].f == t->pc0, "another function", s);
@@ -734,7 +737,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
          "another function", s);
       x = arithval(s, x, y);
     }
-    S->reg[8 + 7] = know(K, S, x, TY_FLT, 0);
+    S->reg[RF0 + 7] = know(K, S, x, TY_FLT, 0);
   }
   else if (IS("t2_icmp") || IS("t2_fcmp")) {
     x = ckopnd(K, S, t, l, q) & ~(Val)3;  /* (t2_fcmpi: with an integer) */
@@ -775,7 +778,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   }
   else if (IS("t2_chk") && nm[7] == '\0')
     know(K, S, S->mem[ra], ckty(nm[6]), 0);
-  else if (IS("t2_ldn")) S->reg[8 + 7] = S->mem[ra] | 1;
+  else if (IS("t2_ldn")) S->reg[RF0 + 7] = S->mem[ra] | 1;
   else if (IS("t2_ld") || IS("t2_lm")) {
     l = ckty(nm[5]);  /* (ld: tests the type, lm: knows it) */
     if (nm[4] == 'd') know(K, S, S->mem[ra], l, 0);
@@ -929,7 +932,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     know(K, S, x, 0, cklayout(K, t, ckty(nm[6])));
     if (nm[4] == 'l') {  /* and loads the field into F7 */
       ck(x == B[fieldtab(R, i)], "table", b);
-      S->reg[8 + 7] = know(K, S, S->L[1][a], TY_FLT, 0);
+      S->reg[RF0 + 7] = know(K, S, S->L[1][a], TY_FLT, 0);
     }
   }
   else if (IS("tm_newt_")) {  /* (it leaves the floats below k) */
