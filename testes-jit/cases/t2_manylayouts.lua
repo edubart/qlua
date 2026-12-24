@@ -59,3 +59,25 @@ end
 local function two () return setmetatable(mk(1.5), mt), setmetatable(mk(2.5, "a", "b", "c", "d", "e"), mt) end
 for _ = 1, 100 do local t, u = two(); any(20, t, u) end
 for gone = 17, 20 do local t, u = two(); print(any(20, t, u, gone)); print(t.s, u.s, rawget(t, "s"), rawget(u, "s"), log) end
+
+-- the nodes last found lie in larger hash parts than that of the table at hand:
+-- there they can be nodes of a table next to it in memory
+local function fill (t, k, x, n)
+  t[k] = x
+  for i = 1, n do t["f" .. i] = 0.5 end
+  return t
+end
+collectgarbage("stop")
+for i = 1, 60 do
+  local k = "k" .. i
+  local get = load("return function (ts, n) local s = 0.0; for i = 1, n do s = s + ts[i]." ..
+                   k .. " * 2.0 end return s end")()
+  local ts, small = {}, {}
+  local big, bigger = fill({}, k, 1.5, 20), fill({}, k, 2.5, 40)
+  for j = 1, 40 do ts[j] = j % 2 == 0 and big or bigger end
+  for _ = 1, 60 do get(ts, 40) end
+  for j = 1, 40 do small[j] = {} end
+  for j = 1, 40 do fill(small[j], k, j + 0.5, 2) end  -- one after the other
+  ts[41] = small[20]; print(k, get(ts, 41))
+end
+collectgarbage("restart")
