@@ -400,8 +400,9 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
     case OP_SHRI: A[a] = arithval('>', B[b], vint(GETARG_sC(i))); break;
     case OP_SHLI: A[a] = arithval('<', vint(GETARG_sC(i)), B[b]); break;
     case OP_FORPREP: for (s = a; s < a + 3 && !j; s++) SET(s, vnew(K->pc, s));
-      if (!j && stepone(R, K->pc)) {
-        SET(a, arithval('-', B[a + 1], B[a])); SET(a + 1, vint(1));
+      if (!j && (c = stepone(R, K->pc)) != 0) {
+        SET(a, c < 0 ? arithval('-', B[a], B[a + 1]) : arithval('-', B[a + 1], B[a]));
+        SET(a + 1, vint(c));
         SET(a + 2, B[a]);
       }
       break;
@@ -1226,7 +1227,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("t2_icmp") || IS("t2_fcmp")) {
     x = ckopnd(K, S, t, l, q) & ~(Val)3;  /* (t2_fcmpi: with an integer) */
     y = ckopnd(K, S, t, nm[7] == 'i' ? TY_INT : l, p) & ~(Val)3;
-    s = (op == OP_GTI || op == OP_GEI);
+    s = (op == OP_GTI || op == OP_GEI || (op == OP_FORPREP && stepone(R, K->pc) < 0));
     e[s] = B[a] & ~(Val)3;
     e[!s] = (op == OP_FORPREP ? B[a + 1] :
              op == OP_EQ || op == OP_LT || op == OP_LE ? B[b] : op == OP_EQK
