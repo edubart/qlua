@@ -184,6 +184,14 @@
 */
 #define LUAI_GENMINORMUL         20
 
+/*
+** With that default, a minor collection waits for at least this many new
+** bytes. (In small heaps, the fixed cost of each collection would weigh
+** more than the memory; so much still fits in the L2 cache.) Once an
+** object with a finalizer is created, the collection does not wait.
+*/
+#define LUAI_GENMINSIZE		(512 * 1024)
+
 
 /* incremental */
 

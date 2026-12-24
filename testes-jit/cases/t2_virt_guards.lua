@@ -1,5 +1,6 @@
 -- tier 2, virtual tables and operators ('t2_virt'): guards that only a class or a table of the same size, but with other keys,
 -- gets past: in tables of one node each key is in the same place
+collectgarbage("incremental")  -- (its pace decides how often each loop runs in a region)
 do
   local function adds(k) return function(a, b) return a.x + b.x + k end end
   local V, W = {__add = adds(0)}, {__bogus = adds(1000)}

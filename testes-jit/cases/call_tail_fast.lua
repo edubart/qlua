@@ -2,6 +2,7 @@
 -- protocol: argument adjustment, vararg callers, upvalue closing, C and
 -- __call callees, stack growth, tracebacks, wanted results, hooks set by
 -- a callee; run by run.sh
+collectgarbage("incremental")  -- (a collection makes the stack small again)
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local function three(a, b, c) return tostring(a) .. tostring(b) .. tostring(c) end
