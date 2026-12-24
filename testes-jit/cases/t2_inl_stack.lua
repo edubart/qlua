@@ -18,7 +18,7 @@ local BIG = [[
 
 -- 1. a fresh coroutine: the loop's first call allocates the coroutine's
 -- first CallInfo above the function's
-collectgarbage("stop")
+collectgarbage(); collectgarbage("stop")  -- (the stack shrinks in a GC)
 do
   local f = assert(load(BIG .. [[
     return function (n)
