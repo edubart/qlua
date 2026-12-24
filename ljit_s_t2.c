@@ -716,9 +716,10 @@ T2_STENCIL(tr_objof) {
   TR_FIND(n, hvalue(o), key)
   if (jit_unlikely(n != NULL) && !JIT_MUTATED("t2.class.own")) T2_GOTO(X0);
   T2_NEXT(); }
-/* its metatable leads to the closure PC1 for this key: at once, with '__index'
-   in the node A, K of the metatable and the key in the node BX, AX of that
-   table; or over several tables */
+/* its metatable leads to the closure PC1 for this key: with '__index' in the
+   node A, K of the metatable and the key in the node BX, AX of that table (1);
+   over one more table, whose metatable has '__index' in the node B, C (2); or
+   over any number of them */
 typedef uint16_t __attribute__((may_alias)) tr_u16a;
 #define TR_AT(n,t,o,sz,k,vt)  \
   if (jit_unlikely(!JIT_EQ8((t)->lsizenode, sz)) &&  \
@@ -729,15 +730,27 @@ typedef uint16_t __attribute__((may_alias)) tr_u16a;
   if (jit_unlikely(*(const tr_u16a *)(const void *)&(n)->u.tt_ !=  \
       ((ctb(LUA_VSHRSTR) << 8) | ctb(vt))) && !JIT_MUTATED("t2.class.tag"))  \
     T2_GOTO(X0);
-T2_STENCIL(tr_leadsto1) {
-  const Table *t = hvalue(JIT_vRA)->metatable;
-  const Node *n;
-  TR_AT(n, t, A, K, obj2gco(G(L)->tmname[TM_INDEX]), LUA_VTABLE)
-  t = hvalue(gval(n));
-  TR_AT(n, t, BX, AX, (GCObject *)JIT_U64(PC0), LUA_VLCL)
-  if (jit_unlikely((uint64_t)(uintptr_t)gcvalue(gval(n)) != JIT_U64(PC1)) &&
-      !JIT_MUTATED("t2.class.method")) T2_GOTO(X0);
+#define TR_LEADSTO(nm,parent)  \
+T2_STENCIL(nm) {  \
+  GCObject *key = (GCObject *)JIT_U64(PC0);  \
+  GCObject *index = obj2gco(G(L)->tmname[TM_INDEX]);  \
+  const Table *t = hvalue(JIT_vRA)->metatable;  \
+  const Node *n;  \
+  TR_AT(n, t, A, K, index, LUA_VTABLE)  \
+  t = hvalue(gval(n));  \
+  parent  \
+  TR_AT(n, t, BX, AX, key, LUA_VLCL)  \
+  if (jit_unlikely((uint64_t)(uintptr_t)gcvalue(gval(n)) != JIT_U64(PC1)) &&  \
+      !JIT_MUTATED("t2.class.method")) T2_GOTO(X0);  \
   T2_NEXT(); }
+TR_LEADSTO(tr_leadsto1, )
+TR_LEADSTO(tr_leadsto2,
+  TR_FIND(n, t, key)
+  if (jit_unlikely(n != NULL) && !JIT_MUTATED("t2.class.lacks")) T2_GOTO(X0);
+  t = t->metatable;
+  if (jit_unlikely(t == NULL) && !JIT_MUTATED("t2.class.nomt")) T2_GOTO(X0);
+  TR_AT(n, t, B, C, index, LUA_VTABLE)
+  t = hvalue(gval(n));)
 T2_STENCIL(tr_leadsto) {
   GCObject *key = (GCObject *)JIT_U64(PC0);
   GCObject *index = obj2gco(G(L)->tmname[TM_INDEX]);

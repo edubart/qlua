@@ -990,6 +990,15 @@ static const void *fieldkey (const Proto *p, Instruction i) {
   return gcvalue(&p->k[SETSFIELD(i) ? GETARG_B(i) : GETARG_C(i)]);
 }
 
+/* the value of the string 'k' in 't', or NULL; '*nc': its node, as in the
+   inline caches */
+static const TValue *nodeof (Table *t, const void *k, uint32_t *nc) {
+  const TValue *v = luaH_Hgetshortstr(t, (TString *)k);
+  if (isempty(v)) return NULL;
+  *nc = (uint32_t)((char *)v - (char *)t->node) << 8 | t->lsizenode;
+  return v;
+}
+
 /*
 ** The node the site's inline cache names, when it has seen one layout only:
 ** immediates for the b* stencils; or 0: it gets the code of tier 1.  When the
@@ -999,24 +1008,35 @@ static const void *fieldkey (const Proto *p, Instruction i) {
 ** node, else each would cost a version.  (Not so for a field of a global, as in
 ** 'math.floor': there may be another library by now, and the last one counts)
 */
+static int fieldtab (TR *R, Instruction i);
 static uint32_t bakedsite (TR *R, int pc) {
   Ctx *c = CT(R, pc);
   const uint32_t *nc = (const uint32_t *)(uintptr_t)
     luaJ_t1hole(R->L, c->p, pc - c->start, JIT_HOLE_NCACHE);
-  uint32_t old = nc[SETSFIELD(R->code[pc]) ? 1 : 3];
-  int k, ok = (old == 0 || old == nc[0]) ||
+  uint32_t old = nc[SETSFIELD(R->code[pc]) ? 1 : 3], now = nc[0];
+  int k, live = 0, ok = (old == 0 || old == nc[0]) ||
               (GET_OPCODE(R->code[pc]) == OP_GETFIELD && pc > c->start &&
                GET_OPCODE(R->code[pc - 1]) == OP_GETTABUP &&
                !luaJ_mutated("t2.lib.newer"));
   if (findfb(R, pc, GETARG_A(R->code[pc]), 3) != NULL) return 0;
+  if (!ok && R->ctxof[pc] && (SETSFIELD(R->code[pc]) ||
+                              GET_OPCODE(R->code[pc]) == OP_GETFIELD)) {
+    /* an inlined function sees objects of several layouts, but here perhaps
+       those of one: that of the object there now */
+    const TValue *t = specval(R, pc, fieldtab(R, R->code[pc]), 0, &k);
+    if (t != NULL && ttistable(t) &&
+        nodeof(hvalue(t), fieldkey(c->p, R->code[pc]), &now) != NULL)
+      ok = live = 1;
+  }
   for (k = 0; k < R->v->nfb; k++) {
     const TRFb *f = &R->v->fb[k];
-    if (f->nc == nc[0] && f->key == fieldkey(c->p, R->code[pc]) &&
+    if ((live ? f->nc != 0 && (lu_byte)f->nc == (lu_byte)now :
+         f->nc == now && f->key == fieldkey(c->p, R->code[pc])) &&
         (f->ty == TY_ANY || f->ty >= FB_RUNS)) return 0;
     if (f->nc != 0 && (lu_byte)f->nc == (lu_byte)old &&
         (lu_byte)old != (lu_byte)nc[0] && !luaJ_mutated("t2.node.moved")) ok = 1;
   }
-  return ok ? nc[0] : 0;
+  return ok ? now : 0;
 }
 
 /* the kind of code for the instruction at 'pc', its operands having the
@@ -3131,18 +3151,25 @@ static int classchk (TR *R, int pc, int b, const LClosure *cl) {
     R->items[it].pc0 = (uint64_t)(uintptr_t)gcvalue(key);
     R->items[it].pc1 = (uint64_t)(uintptr_t)hvalue(o)->metatable;
     if (!hasfact(R, ROOM(R), k)) {
-      Table *mt = hvalue(o)->metatable;
-      const TValue *x1 = luaH_Hgetshortstr(mt, G(R->L)->tmname[TM_INDEX]), *x2;
-      int one = ttistable(x1) &&
-          !isempty(x2 = luaH_Hgetshortstr(hvalue(x1), tsvalue(key)));
-      it = slotitem(R, one ? JIT_ST_tr_leadsto1 : JIT_ST_tr_leadsto, m);
+      const TValue *v = NULL;
+      Table *t = hvalue(o);
+      uint32_t n[3] = {0, 0, 0};
+      int d = 0;  /* tables up to the method, 1 or 2, where the names are now */
+      while (v == NULL && d < 2 && t->metatable != NULL &&
+             (v = nodeof(t->metatable, G(R->L)->tmname[TM_INDEX], &n[d])) &&
+             ttistable(v)) {
+        d++; v = nodeof(t = hvalue(v), gcvalue(key), &n[2]);
+      }
+      if (v == NULL || !ttisLclosure(v)) d = 0;
+      it = slotitem(R, d == 1 ? JIT_ST_tr_leadsto1 : d == 2 ?
+                       JIT_ST_tr_leadsto2 : JIT_ST_tr_leadsto, m);
       if (!exititem(R, it, x)) return 0;
-      if (one) {
-        uint32_t *b = R->items[it].bn;
-        R->items[it].baked = 2;
-        b[0] = (uint32_t)((char *)x1 - (char *)mt->node); b[1] = mt->lsizenode;
-        b[2] = (uint32_t)((char *)x2 - (char *)hvalue(x1)->node);
-        b[3] = hvalue(x1)->lsizenode;
+      if (d > 0) {
+        Item *i = &R->items[it];
+        i->baked = 2;
+        i->bn[0] = n[0] >> 8; i->bn[1] = n[0] & 0xff;
+        i->noff = n[1] >> 8; i->nlsz = n[1] & 0xff;
+        i->bn[2] = n[2] >> 8; i->bn[3] = n[2] & 0xff;
       }
       R->items[it].pc0 = (uint64_t)(uintptr_t)gcvalue(key);
       R->items[it].pc1 = (uint64_t)(uintptr_t)cl;

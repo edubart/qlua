@@ -167,13 +167,14 @@ local function once (name, depth, change)
   local run, m, other = fresh()
   local C = {m = m}                 -- (a node for each: names can take it over)
   local mt, top = {__index = C}, C
-  if depth > 1 then top = {n = 1}; setmetatable(top, {__index = C}); mt.__index = top end
+  for d = 2, depth do top = setmetatable({n = d}, {__index = top}) end
+  mt.__index = top
   local l = {}
   for i = 1, 40 do l[i] = setmetatable({v = i, w = 1}, mt) end
   for i = 1, 120 do run(l) end
   print(name, depth, pcall(run, l, function () change(C, mt, m, other, top) end))
 end
-for depth = 1, 2 do
+for depth = 1, 3 do
   once("method", depth, function (C, mt, m, o) C.m = o end)
   once("no method", depth, function (C) C.m = nil end)
   once("other name", depth, function (C, mt, m) C.m = nil; C.k = m end)
@@ -189,10 +190,12 @@ once("collected", 1, function (C, mt, m)  -- (the value goes, the node stays)
   C.m = nil; setmetatable(C, weak)
   C.m = load"return function () return 1 end"(); collectgarbage()
 end)
-once("no parent", 2, function (C, mt, m, o, top) setmetatable(top, nil) end)
-once("parent without index", 2, function (C, mt, m, o, top) getmetatable(top).__index = nil end)
-once("parent's function", 2, function (C, mt, m, o, top)
-  getmetatable(top).__index = function () return o end end)
+for depth = 2, 3 do
+  once("no parent", depth, function (C, mt, m, o, top) setmetatable(top, nil) end)
+  once("parent without index", depth, function (C, mt, m, o, top) getmetatable(top).__index = nil end)
+  once("parent's function", depth, function (C, mt, m, o, top)
+    getmetatable(top).__index = function () return o end end)
+end
 
 -- stores that the loop makes in every turn, now and then of something else;
 -- one by another name changes nothing
