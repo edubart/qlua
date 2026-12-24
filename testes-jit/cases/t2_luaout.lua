@@ -7,7 +7,7 @@
 -- pcall).
 -- Every value is printed.
 -- decide: inlined: compiled 3,
--- decide: compiled 15, 
+-- decide: compiled 1
 collectgarbage("stop")  -- (when the collector runs changes how much is compiled)
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
