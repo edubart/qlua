@@ -3840,6 +3840,15 @@ static int arrreg (TR *R, int s) {
   return R->mode == M_EMIT ? R->creg[k] : 0;
 }
 
+/* did the loop with its count in slot 'l' have two or three turns when it last
+   ran, as over the coordinates of a point?  (Its slots may be dead, but mostly
+   nothing has overwritten them; a region may have left the index at 1) */
+static int shortloop (TR *R, int l) {
+  const TValue *o = (l + 2 < R->nr) ? frameval(R, l + 2) : NULL;
+  return o != NULL && ttisinteger(o) && ttisinteger(o - 2) && ttisinteger(o - 1) &&
+         ivalue(o - 1) == 1 && l_castS2U(ivalue(o)) + l_castS2U(ivalue(o - 2)) - 2u <= 1u;
+}
+
 /*
 ** Floats by the index of a loop: 'for i = lo, hi do ... a[i] ... end'.  Its
 ** first iteration checks all of them at once; the others read and store them
@@ -3857,7 +3866,7 @@ static int items (TR *R, int pc, int b, int c, int check) {
   i = layoutof(R, (uint32_t)l, NULL, TY_FLT);
   if (!hasfact(R, s, i)) {
     int st = R->cur[s], used = (R->mode == M_ANALYZE);
-    if (!check || i == MAXFACTS || R->nodes[R->n].steady ||
+    if (!check || i == MAXFACTS || R->nodes[R->n].steady || shortloop(R, l) ||
         (!R->r->fun && h == R->h) || findfb(R, pc, b, 2) != NULL ||
         (TYPE(st) != TY_TAB && (TYPE(st) || !guesstab(R, pc, b)))) return -1;
     k = R->nodeof[(h - R->h) * TR_PCNODES + 1];  /* do the others use it? */
