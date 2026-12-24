@@ -62,7 +62,7 @@ They spend 66% of their cycles in Lua's C functions, 20% in code of tier 1, 13% 
   - What is known about a table (layout, field types, floats in an array) or a function is checked once per path.
   - A check that keeps failing compiles another version of the region with the type seen, and goes on there. Only the place that failed gets less typed. Nothing is recompiled or thrown away.
 - **Generator** (`ljitgen.lua`): turns GCC's object files into tables at build time and lays each stencil out again, hot path first.
-- **Allocator**: the `lua` executable uses srpmalloc (`rpmalloc/`), single-threaded. `liblua.a` keeps the C library's. `make RPMALLOC=0` builds without it.
+- **Allocator**: the `lua` executable has its own (`lrpalloc.c`), single-threaded, written for Lua after rpmalloc. `liblua.a` keeps the C library's. `make RPMALLOC=0` builds without it.
 - `make JIT=0` builds the plain interpreter.
 - **CPUs**: on amd64 the default build (GCC, clang, Windows) needs x86-64-v3: AVX2, BMI1/2, LZCNT and MOVBE, as in Haswell (2013), Zen (2017) and newer. `make MARCH=x86-64` builds for every amd64. On an older CPU `lua` says so and stops; programs that link `liblua.a`, and builds with `RPMALLOC=0`, die of an illegal instruction there.
   - For the C code it gains nothing on an i9-14900K (+0.27% cycles on the 32 programs). The stencils of tier 2 use it: float arithmetic is `Fd = Fa op Fs`, the second operand a register, constant or slot, and typed loads go straight to their register. That took the stencils from 3,200 to 10,600 and the executable from 1.8 to 2.3 MB; the generator makes their tables, so the start of `lua` got no slower.

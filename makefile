@@ -97,8 +97,8 @@ RM= rm -f
 # (onelua.c) with the JIT is not supported.
 JIT= 1
 
-# The 'lua' executable allocates with srpmalloc (rpmalloc/, single-threaded
-# rpmalloc, vendored with fixes; lrpalloc.c); liblua.a keeps the C
+# The 'lua' executable has its own allocator (lrpalloc.c, single-threaded,
+# written for Lua after rpmalloc); liblua.a keeps the C
 # library's allocator.
 # 'make RPMALLOC=0' builds without it.  Builds with TESTS (test library,
 # sanitizers) never use it.
@@ -293,13 +293,13 @@ $(LUA_T): $(LUA_O) $(CORE_T)
 	$(CC) -o $@ $(LTO_LDFLAGS) $(PGO_CFLAGS) $(MYLDFLAGS) $(LUA_O) $(CORE_T) $(LIBS) $(MYLIBS) $(DL)
 
 # lua.c gets lrpalloc.h through lua.h (LUA_USER_H), which redirects
-# 'luaL_newstate'; lrpalloc.c includes rpmalloc/srpmalloc.c and has its
+# 'luaL_newstate'; lrpalloc.c has its
 # own flags
 ifneq ($(RPMALLOC_O),)
 lua.o: override CFLAGS+= -DLUA_USER_H='"lrpalloc.h"'
 lua.o: lrpalloc.h
 endif
-lrpalloc.o: lrpalloc.c lrpalloc.h rpmalloc/srpmalloc.c rpmalloc/srpmalloc.h \
+lrpalloc.o: lrpalloc.c lrpalloc.h \
   lua.h luaconf.h lauxlib.h llimits.h
 	$(CC) -std=gnu99 -O2 -Wall $(LTO_CFLAGS) $(PGO_CFLAGS) $(filter -m% -D% -U% -I%,$(CFLAGS)) \
 	  -c lrpalloc.c -o $@
@@ -349,8 +349,8 @@ pgo:
 	$(if $(CLANG),$(error 'make pgo' needs GCC))
 	$(RM) -r pgo
 	mkdir -p pgo/train
-	cp -r *.c *.h *.lua makefile rpmalloc pgo/train
-	cp -r *.c *.h *.lua makefile rpmalloc pgo
+	cp -r *.c *.h *.lua makefile pgo/train
+	cp -r *.c *.h *.lua makefile pgo
 	$(PGO_MAKE) -C pgo/train PGO_CFLAGS=-fprofile-generate
 	testes-jit/train.sh pgo/train/lua
 	cp pgo/train/*.gcda pgo

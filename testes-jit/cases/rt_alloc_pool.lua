@@ -1,4 +1,4 @@
--- runtime: the allocator (srpmalloc in the 'lua' executable). Blocks are
+-- runtime: the allocator (lrpalloc.c in the 'lua' executable). Blocks are
 -- reused by size class and resized across classes and from small to large
 -- sizes and back; contents must survive every move.
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
