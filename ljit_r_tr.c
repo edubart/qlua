@@ -4197,10 +4197,10 @@ static unsigned char *finish (TR *R) {
     const JitStencil *st = luaJ_stencil(item->st);
     unsigned char *P = code + item->off, *cold = code + item->coff - st->size;
     int k;
-    memcpy(P, st->code, item->size);
-    if (st->csize) memcpy(cold + st->size, st->code + st->size, st->csize);
+    memcpy(P, jit_stcode(st), item->size);
+    if (st->csize) memcpy(cold + st->size, jit_stcode(st) + st->size, st->csize);
     for (k = 0; k < st->nrel; k++) {
-      const JitReloc *rel = &st->rel[k];
+      const JitReloc *rel = &jit_strel(st)[k];
       uint64_t hv = 0;
       if (rel->offset >= item->size && rel->offset < st->size) continue;
       if (rel->target == JIT_T_HOLE) {

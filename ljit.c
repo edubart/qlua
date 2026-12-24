@@ -135,45 +135,19 @@ static int jit_default[NUM_OPCODES];
 
 #define jit_stname(i)	(jit_stencil_nblob + jit_stencil_noff[i])
 
-/* names to stencils: a hash table (process-wide, like 'jit_default') of their
-   numbers + 1; a stencil that finds its place taken goes to the next free one */
-static uint16_t jit_byname[1 << 15];
-_Static_assert(JIT_NSTENCILS < 1 << 14, "names");
-
-/* the place of 'name', or the free one where it would be */
-static uint16_t *stplace (const char *name) {
+/* the stencil of a name, by the generated hash table 'jit_byname' (numbers + 1;
+   one that finds its place taken is in the next free one) */
+int luaJ_findstencil (const char *name) {
   const char *s;
   uint32_t h = 0;
-  for (s = name; *s != '\0'; s++) h = h * 31 + (unsigned char)*s;
-  for (h = h * 2654435761u >> 17; jit_byname[h] != 0; h = (h + 1) & 0x7fff)
-    if (strcmp(jit_stname(jit_byname[h] - 1), name) == 0) break;
-  return &jit_byname[h];
-}
-
-int luaJ_findstencil (const char *name) {
-  int i = *stplace(name);
-  return i > 0 ? i - 1 : JIT_ST_NONE;
-}
-
-
-/* the stencils, expanded from the packed generated tables (process-wide,
-   like 'jit_default') */
-static JitStencil jit_stencils[JIT_NSTENCILS];
-
-static void expandstencils (void) {
   int i;
-  for (i = 0; i < JIT_NSTENCILS; i++) {
-    const JitStencilRec *r = &jit_rec[i];
-    JitStencil *s = &jit_stencils[i];
-    s->code = jit_code + r->code;
-    s->rel = jit_rel + r->rel;
-    s->size = r->size;
-    s->nrel = r->nrel;
-    s->tail_hole = r->tail_hole;
-    s->csize = r->csize;
-    *stplace(jit_stname(i)) = (uint16_t)(i + 1);
-  }
+  for (s = name; *s != '\0'; s++) h = h * 31 + (unsigned char)*s;
+  for (h = h * 2654435761u >> (32 - JIT_NAMEBITS); (i = jit_byname[h]) != 0;
+       h = (h + 1) & ((1u << JIT_NAMEBITS) - 1))
+    if (strcmp(jit_stname(i - 1), name) == 0) return i - 1;
+  return JIT_ST_NONE;
 }
+
 
 /* fill the process-wide tables, once: the first states of two threads may
    come here together */
@@ -183,7 +157,6 @@ static void inittables (void) {
   if (__atomic_load_n(&once, __ATOMIC_ACQUIRE) == 2) return;
   if (__atomic_compare_exchange_n(&once, &none, 1, 0, __ATOMIC_ACQUIRE,
                                   __ATOMIC_ACQUIRE)) {
-    expandstencils();
     for (op = 0; op < NUM_OPCODES; op++)
       jit_default[op] = luaJ_findstencil(opnames[op]);
     __atomic_store_n(&once, 2, __ATOMIC_RELEASE);
@@ -622,7 +595,7 @@ static int needstubs (Comp *C, int from, int to) {
     const JitStencil *s = &jit_stencils[C->items[it].st];
     int r;
     for (r = 0; r < s->nrel; r++) {
-      const JitReloc *R = &s->rel[r];
+      const JitReloc *R = &jit_strel(s)[r];
       int kind, t;
       if (R->target != JIT_T_HOLE || !iscodehole(R->id))
         continue;
@@ -767,10 +740,10 @@ static int patchitem (Comp *C, JitProto *jp, int it) {
   unsigned char *code = jp->code + item->off;
   unsigned char *cold = jp->code + item->coff - s->size;  /* image-based */
   int r;
-  memcpy(code, s->code, item->size);
-  if (s->csize) memcpy(cold + s->size, s->code + s->size, s->csize);
+  memcpy(code, jit_stcode(s), item->size);
+  if (s->csize) memcpy(cold + s->size, jit_stcode(s) + s->size, s->csize);
   for (r = 0; r < s->nrel; r++) {
-    const JitReloc *R = &s->rel[r];
+    const JitReloc *R = &jit_strel(s)[r];
     uint64_t v = 0;
     if (R->offset >= item->size && R->offset < s->size)
       continue;  /* in the stripped tail jump */
@@ -1215,7 +1188,7 @@ void luaJ_t2_unprobe (JitT2Ref *r) {
   for (k = 0; k < 2; k++) {  /* 0: extent; 1: patch */
     int i;
     for (i = 0; i < s->nrel; i++) {
-      const JitReloc *R = &s->rel[i];
+      const JitReloc *R = &jit_strel(s)[i];
       unsigned char *P;
       if (R->target != JIT_T_HOLE || R->id != pr->hole ||
           (R->offset >= pr->size && R->offset < s->size))
