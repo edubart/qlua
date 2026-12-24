@@ -1158,6 +1158,7 @@ static int tmst (TR *R, int pc) {
     return -1;  /* (they use the running closure) */
   if (op == OP_CALL && GETARG_B(R->code[pc]) == 0) return -1;
   if (op == OP_CALL && R->open[pc] == 2) return JIT_ST_tm_CALL__tremove;
+  if (op == OP_GETTABLE && R->open[pc]) return JIT_ST_tm_GETTABLE__chain;
   if (op == OP_SETLIST && GETARG_vB(R->code[pc]) == 0) return -1;
   return stidx("tm_%s", luaJ_stencilname(PI(R, pc)->st));
 }
@@ -1431,6 +1432,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     case OP_GETTABLE: case OP_SETTABLE:
       if (findfb(R, pc, GETARG_A(i), 3) != NULL && !luaJ_mutated("t2.key.leave"))
         return P_BRIDGE;
+      if (R->open[pc]) return P_TM;  /* (see 'trymm') */
       xt = type(R, pc, op == OP_GETTABLE ? GETARG_C(i) : GETARG_B(i));
       return (xt != TY_INT && xt != TY_FLT) ? P_TM : op == OP_GETTABLE ? P_GET : P_SET;
     case OP_SETLIST:  /* (of a table that is not created: 'lowvirt') */
@@ -6673,10 +6675,11 @@ static void trytail (TR *R, int pc, int depth) {
 
 /* the '__index' function of the object the SELF, GETFIELD or GETTABLE at 'pc'
    has, or '__newindex' of that of the SETFIELD or SETTABLE.  A key in a slot
-   that nothing is known of: probably not there if the table has no array */
+   that nothing is known of: probably not there if the table has no array.
+   'open' of a GETTABLE: its metatable has none, or a table ('tm_GETTABLE__chain') */
 static void trymm (TR *R, int pc, int depth) {
   Instruction i = R->code[pc];
-  int ty, reg = MMREGK(i);
+  int ty, reg = MMREGK(i), str, there;
   TValue res;
   const TValue *key = reg ? specval(R, pc, MMKEY(i), 0, &ty) : &KT(R, pc)[MMKEY(i)];
   const TValue *v = specval(R, pc, MMOBJ(i), 0, &ty);
@@ -6687,11 +6690,14 @@ static void trymm (TR *R, int pc, int depth) {
   if (findfb(R, pc, GETARG_A(i), 3) != NULL || (reg && f != NULL) ||
       v == NULL || !ttistable(v) || (mt = hvalue(v)->metatable) == NULL ||
       vguess(R, v) != NULL ||
-      (key == NULL ? hvalue(v)->asize != 0
-                   : !(ttisshrstring(key) || (reg && ttisinteger(key))) ||
-                     !tagisempty(luaH_get(hvalue(v), key, &res)))) return;
+      (key != NULL && !ttisshrstring(key) && !(reg && ttisinteger(key)))) return;
+  str = key != NULL && ttisshrstring(key);
+  there = key == NULL ? hvalue(v)->asize != 0
+                      : !tagisempty(luaH_get(hvalue(v), key, &res));
   v = luaH_Hgetshortstr(mt, G(R->L)->tmname[ISMMSET(i) ? TM_NEWINDEX : TM_INDEX]);
-  if (!ttisLclosure(v)) return;
+  if (GET_OPCODE(i) == OP_GETTABLE)
+    R->open[pc] = (!there && isempty(v)) || ((!there || str) && ttistable(v));
+  if (there || !ttisLclosure(v)) return;
   off = (size_t)((const char *)v - (const char *)mt->node);
   if (off >= (1u << 23)) return;  /* (a node starts with its value) */
   nc = MM_NODE | (uint32_t)off << 8 | mt->lsizenode;

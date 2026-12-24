@@ -603,6 +603,40 @@ JIT_STENCIL_STRAIGHT(GETTABLE) {
 }
 
 
+#if defined(JIT_T2MODE)
+/* 't[k]' of a key that is hardly ever in the table itself, which has a
+   metatable without an '__index' function: 'k' is looked for in its parents */
+JIT_STENCIL(GETTABLE__chain) {
+  StkId ra = JIT_RA;
+  const TValue *o = JIT_vRB, *rc = JIT_vRC;
+  int n;
+  for (n = 0; n < 100 && ttistable(o); n++) {  /* (more: a cycle) */
+    const Table *h = hvalue(o);
+    if (ttisinteger(rc)) {
+      lua_Unsigned u = l_castS2U(ivalue(rc)) - 1u;
+      if (u < h->asize) {
+        lu_byte tag = *getArrTag(h, u);
+        if (!tagisempty(tag) && !JIT_MUTATED("t2.chain.item")) {
+          s2v(ra)->value_ = *getArrVal(h, u); settt_(s2v(ra), tag);
+          JIT_NEXT();
+        }
+        o = NULL;
+      }
+      else o = (h->lsizenode == 0 && isempty(gval(h->node))) ? NULL
+               : t_hgetint(h, ivalue(rc));
+    }
+    else if (ttisshrstring(rc)) o = t_hgetstr(h, tsvalue(rc));
+    else break;
+    if (o != NULL && !isempty(o)) { setobj2s(L, ra, o); JIT_NEXT(); }
+    o = (h->metatable == NULL) ? NULL
+        : t_hgetstr(h->metatable, G(L)->tmname[TM_INDEX]);
+    if (o == NULL || isempty(o)) { setnilvalue(s2v(ra)); JIT_NEXT(); }
+  }
+  T_SLOW()
+}
+#endif
+
+
 #if !defined(JIT_T2MODE)
 JIT_STENCIL_STRAIGHT(GETI) {
   StkId ra = JIT_RA;

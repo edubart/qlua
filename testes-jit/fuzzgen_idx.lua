@@ -1,6 +1,6 @@
 -- testes-jit/fuzzgen_idx.lua SEED > prog.lua
 -- '__index' and '__newindex' functions reached with keys in variables: proxies,
--- defaults, caches that fill themselves, matrix views, read-only and counting
+-- parent tables, defaults, caches that fill themselves, matrix views, read-only and counting
 -- tables; keys that are integers (small, large, negative), floats, short and
 -- long strings, booleans and nil; keys that get there or go away, tables with an
 -- array, a hash or nothing, metatables and functions replaced in the loop,
@@ -39,7 +39,9 @@ local sets = {
   "set(t, k, v); cnt = cnt + 1", "local d = get(t, 'data') or data; d[k] = v", "if k ~= nil then data[k] = v end",
 }
 for i = 1, 3 do
-  w("local M" .. i .. " = {__index = function (t, k) " .. pick(gets) .. " end,")
+  w("local M" .. i .. " = {__index = " .. (chance(60) and "function (t, k) " .. pick(gets) .. " end," or
+    pick{"data", "other", "setmetatable({e = 6, [7] = 1}, {__index = data})", "nil", "'str'", "false",
+         "setmetatable({}, {__index = setmetatable({c = 1}, {__index = function (t, k) return num(k) end})})"} .. ","))
   w("  __newindex = " .. (chance(85) and "function (t, k, v) " .. pick(sets) .. " end" or pick{"nil", "data"}) .. "}")
   if chance(25) then w("M" .. i .. ".__call = print; M" .. i .. ".__len = function () return " .. R(9) .. " end; M" .. i .. ".q = 1") end
 end
