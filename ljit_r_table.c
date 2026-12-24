@@ -36,16 +36,6 @@
 #include "ljit_stencils.h"
 
 
-LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
-                                  unsigned na);
-LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl);
-LUAJ_HELPER void luaJ_h_growlist (lua_State *L, Table *t, unsigned na);
-LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabslow (
-    lua_State *L, CallInfo *ci, StkId base, void *cont) LUAJ_COLD;
-LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (
-    lua_State *L, CallInfo *ci, StkId base, Table *h, void *cont);
-
-
 /* guard 'c' unless mutation point 't1.append.<p>' drops it */
 #define ok(p,c)		((c) || luaJ_mutated("t1.append." p))
 

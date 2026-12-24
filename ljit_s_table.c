@@ -37,15 +37,6 @@
 ** (savedpc[-1]) as lvm.c, with its 'Protect' tail, and continues at
 ** CONT; 'luaJ_h_tabbarrier' is the GC barrier of a fast set.
 */
-LUAJ_HELPER void luaJ_h_growlist (lua_State *L, Table *t, unsigned na);
-LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci,
-                                             StkId base, void *cont)
-                                             LUAJ_COLD;
-LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci,
-                                                StkId base, Table *h,
-                                                void *cont);
-LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmslow (lua_State *L, CallInfo *ci,
-                                            StkId base, void *cont);
 
 #if defined(JIT_T2MODE)  /* register-preserving copies (ljit_s_tm.c) */
 #define T_SLOW()	JIT_GOTO(X0);
@@ -612,7 +603,6 @@ JIT_STENCIL_STRAIGHT(GETTABLE) {
 }
 
 
-
 #if !defined(JIT_T2MODE)
 JIT_STENCIL_STRAIGHT(GETI) {
   StkId ra = JIT_RA;
@@ -890,10 +880,7 @@ T_SETI(SETI__k, 1)
 ** set before the allocation too (the interpreter leaves it stale there:
 ** memory errors do not report positions, so this changes nothing).
 */
-LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
-                                  unsigned na);
 
-LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl);
 
 #define T_NEWTABLE(nh,na)  \
   { StkId ra = JIT_RA;  \

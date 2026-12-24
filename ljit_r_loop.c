@@ -23,9 +23,6 @@
 #include "ljit_emit.h"
 
 
-LUAJ_HELPER int luaJ_h_forprep (lua_State *L, StkId ra) LUAJ_COLD;
-
-
 /* 'forlimit' of lvm.c (static there) */
 static int forlimit (lua_State *L, lua_Integer init, const TValue *lim,
                                    lua_Integer *p, lua_Integer step) {

@@ -34,24 +34,6 @@
 #include "ljit_stencils.h"
 
 
-LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tailslow (
-    lua_State *L, CallInfo *ci, StkId base, StkId ra, int b, int ck);
-LUAJ_HELPER void luaJ_h_return (lua_State *L, CallInfo *ci, StkId ra,
-                                int n, int nparams1, int k);
-LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
-LUAJ_HELPER JIT_PN uintptr_t luaJ_h_rethook (
-    lua_State *L, CallInfo *ci, StkId base, StkId ra, int n,
-    int nparams1) LUAJ_COLD;
-LUAJ_FUNC int luaJ_select_intr (JitCtx *J, int pc);  /* ljit_r_intr.c */
-LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (
-    lua_State *L, CallInfo *ci, StkId base, StkId ra, int nresults,
-    void *post);
-
-
-LUAI_FUNC int luaJ_yield (lua_State *L);  /* coroutine.yield (lcorolib.c) */
-LUAI_FUNC int luaJ_next (lua_State *L);  /* lbaselib.c */
-LUAJ_HELPER void luaJ_h_tforcall (lua_State *L, StkId func, int nresults);
-
 /* guard 'c' unless mutation point 't1.<p>' drops it */
 #define ok(p,c)		((c) || luaJ_mutated("t1." p))
 
