@@ -63,9 +63,10 @@ static int funcand (const JitCtx *J) {
 }
 
 
-static JitT2Ref *addcand (JitT2Proto *tp, int head, int end) {
+static JitT2Ref *addcand (const JitCtx *J, JitT2Proto *tp, int head, int end) {
   JitT2Ref *r = &tp->r[tp->n++];
   r->head = head; r->end = end;
+  if ((r->nhot = luaJ_threshold(J->L, 0)) == 0) r->nhot = 1;
   r->owner = tp; r->state = T2S_NEW;
   luaJ_t2_stats(tp->js)->ncand++;
   return r;
@@ -82,9 +83,9 @@ void *luaJ_t2_select (JitCtx *J) {
   if (tp == NULL) return NULL;
   tp->p = J->p;
   tp->js = J->js;
-  if (fun) addcand(tp, 0, J->sizecode - 1)->fun = 1;
+  if (fun) addcand(J, tp, 0, J->sizecode - 1)->fun = 1;
   for (pc = 0; pc < J->sizecode; pc++)
-    if ((h = loopat(J, pc)) >= 0) addcand(tp, h, pc);
+    if ((h = loopat(J, pc)) >= 0) addcand(J, tp, h, pc);
   return tp;
 }
 
@@ -166,7 +167,6 @@ static void freedeps (JitT2Ref *r) {
 ** frame.  Never throws, allocates no Lua memory, runs no Lua code.
 */
 void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r) {
-  if (++r->nhot < luaJ_threshold(L, 0)) return NULL;
   r->state = T2S_OFF;
   if (luaJ_t2_stats(G(L)->jit)->off ||
       costof(2, luaJ_tr_compile(L, ci, r, NULL, 0)) == NULL) {

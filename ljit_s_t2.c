@@ -749,7 +749,7 @@ JIT_STENCIL(t2_probe) {
   JitT2Ref *r = (JitT2Ref *)JIT_U64(T2REF);
   void *e = r->entry;
   if (jit_likely(e != NULL)) JIT_JUMP(e);
-  if (r->state == T2S_NEW) {
+  if (r->nhot != 0 && --r->nhot == 0) {
     e = luaJ_h_t2enter(L, ci, r);
     if (e != NULL) JIT_JUMP(e);
   }
