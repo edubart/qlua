@@ -2953,7 +2953,8 @@ static int edgenode (TR *R, int tpc) {
       if (R->nodes[m].facts[s] & ~R->facts[s] &&
           !luaJ_mutated("t2.fact.meet")) {  /* (not checked: the table
                                     found no register; as in 'fixup') */
-        R->nodes[m].facts[s] &= R->facts[s]; R->weak = 1;
+        R->nodes[m].facts[s] &= R->facts[s];
+        R->weak |= R->nodes[m].item >= 0;  /* (else nothing relies on it) */
       }
     return m;
   }
