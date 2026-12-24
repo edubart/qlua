@@ -5049,7 +5049,7 @@ static int anyload (TR *R, int pc, int t, int pre, const char *ks, const Opnd *c
 static int lowget (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), isk = GET_OPCODE(i) == OP_GETI;
-  int ty, t = -1, el = -1, fk;  /* (fk: a float key) */
+  int ty, t = -1, el = -1, fk, num;  /* (fk: a float key) */
   int hs = findfb(R, pc, a, 5) != NULL;
   Opnd c;
   char ks[24];
@@ -5072,11 +5072,12 @@ static int lowget (TR *R, int pc) {
   if (isk) opimm(&c, GETARG_C(i));
   else if (!keyopnd(R, &c, GETARG_C(i), a)) return 0;
   if (fk && !toint(R, pc, &c)) return 0;
+  num = el < 0 && t >= 0 && !hs &&  /* ('tabscr' only EMITs, 'spill' may end 'carry') */
+        !(R->cend && pc == R->cget) && numload(R, pc, a);
   if (el >= 0) t = arrreg(R, el);
   else if (t < 0 && !fk && !hs) t = tabscr(R, b, &c);
   if (R->mode == M_EMIT && !keyname(R, ks, &c, t)) return 0;
-  if (el < 0 && t >= 0 && !hs && numload(R, pc, a))
-    return lownum(R, pc, a, 'p', ks, &c);
+  if (num) return lownum(R, pc, a, 'p', ks, &c);
   if (el < 0 && !hs && isway(R, pc, a)) {
     int it = -1;
     newfact(R, srcof(R, b), itemkey(R, &c));  /* (has a value) */
