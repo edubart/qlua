@@ -342,19 +342,18 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
 }
 
 /*
-** SELF with a string receiver ('s:sub(i, j)'): luaV_finishget's first
-** iteration for a non-table, i.e. 'luaT_gettmbyobj(L, s, TM_INDEX)' (the
-** string metatable G(L)->mt[LUA_TSTRING], probed for "__index" with
-** luaH_getshortstr), when that __index is a plain table (the string
-** library): then 'luaV_fastget' on it.  Nothing is cached but node
+** SELF with a string or a full userdata as receiver ('s:sub(i, j)',
+** 'file:write(s)'): luaV_finishget's first iteration for a non-table, i.e.
+** 'luaT_gettmbyobj(L, o, TM_INDEX)' (its metatable 'mt', probed for
+** "__index" with luaH_getshortstr), when that __index is a plain table (the
+** library's methods): then 'luaV_fastget' on it.  Nothing is cached but node
 ** positions, each verified on use (size, key pointer and tags): a
 ** replaced or changed metatable, a replaced __index or a removed method
 ** fails a check and the caller takes the generic path, which redoes
 ** everything.  Returns 1 with the method in 'res', or 0.
 */
 static inline __attribute__((always_inline))
-int t_selfstr (lua_State *L, const TString *key, int hk, TValue *res) {
-  Table *mt = G(L)->mt[LUA_TSTRING];
+int t_selfmt (lua_State *L, Table *mt, const TString *key, int hk, TValue *res) {
   TString *ename = G(L)->tmname[TM_INDEX];
   Table *c;
   const TValue *slot;
@@ -416,9 +415,11 @@ int t_selfstr (lua_State *L, const TString *key, int hk, TValue *res) {
                                          T_CACHE0), s2v(ra), 1)))  \
       JIT_NEXT();  \
   }  \
-  else if ((novariant(tt) == LUA_TSTRING ||  \
-            JIT_MUTATED("t1.strself.isstr")) &&  \
-           t_selfstr(L, tsvalue(JIT_KC), T_HK_KC, s2v(ra)))  \
+  else if (t_selfmt(L, jit_likely(novariant(tt) == LUA_TSTRING ||  \
+                                  JIT_MUTATED("t1.strself.isstr"))  \
+                         ? G(L)->mt[LUA_TSTRING] :  \
+                       (tt) == ctb(LUA_VUSERDATA) ? gco2u(o)->metatable : NULL,  \
+                    tsvalue(JIT_KC), T_HK_KC, s2v(ra)))  \
     JIT_NEXT();  \
   T_SLOW()
 

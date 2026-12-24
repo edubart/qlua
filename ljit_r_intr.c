@@ -79,7 +79,8 @@ TString *luaJ_h_findname (lua_State *L, int nm) {
 
 
 /* builtins with hole CFN: library ('luaJ_libfn'; functions of 's' can be
-   methods), name, number of arguments, C of the CALL (0: 2 or 0), stencil.
+   methods), name, number of arguments, C of the CALL (0: 2 or 0; 3: any),
+   stencil.
    (Others are compiled in regions only: ljit_r_tr.c) */
 static const struct { char lib; const char *name; int n, c, st; } cfnintr[] = {
   {'m', "floor", 1, 0, JIT_ST_CALL__mfloor}, {'m', "ceil", 1, 0, JIT_ST_CALL__mceil},
@@ -106,6 +107,7 @@ static const struct { char lib; const char *name; int n, c, st; } cfnintr[] = {
   {'b', "rawset", 3, 1, JIT_ST_CALL__rawset0},
   {'s', "sub", 2, 0, JIT_ST_CALL__sub}, {'s', "sub", 3, 0, JIT_ST_CALL__sub},
   {'s', "len", 1, 0, JIT_ST_CALL__len}, {'s', "byte", 1, 2, JIT_ST_CALL__byte1},
+  {'s', "byte", 3, 3, JIT_ST_CALL__bytes},
   {'t', "unpack", 1, 3, JIT_ST_CALL__unpack1},
   {'t', "unpack", 3, 3, JIT_ST_CALL__unpack3},
   {'t', "insert", 2, 1, JIT_ST_CALL__tinsert},
@@ -125,6 +127,12 @@ lua_CFunction luaJ_intr_cfn (int st) {
     if (cfnintr[k].st == st)
       return luaJ_libfn(cfnintr[k].lib, cfnintr[k].name);
   return NULL;
+}
+
+/* does it give any number of results? */
+int luaJ_intr_many (int st) {
+  return st == JIT_ST_CALL__bytes || st == JIT_ST_CALL__unpack1 ||
+         st == JIT_ST_CALL__unpack3;
 }
 
 /* does row 'k' fit the CALL or TAILCALL 'i'? */

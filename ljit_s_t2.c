@@ -947,12 +947,13 @@ TR_MMINDEX(tr_mmindexk, k->value_.gc, MM_ANY)
 T2_STENCIL(tr_setk) {
   const TValue *k = (const TValue *)JIT_U64(PC0);
   setobj(L, JIT_vRA, k); T2_NEXT(); }
-/* is the value in slot RA of type A?  TARGET if it is not, or if it is */
+/* is the value in slot RA of type A, or has it this tag (KO: what counts of its
+   tag)?  TARGET if it is not, or if it is */
 T2_STENCIL(tr_typeis) {
-  if (ttype(JIT_vRA) != (int)JIT_U32(A)) T2_GOTO(TARGET);
+  if ((rawtt(JIT_vRA) & (int)JIT_U32(KO)) != (int)JIT_U32(A)) T2_GOTO(TARGET);
   T2_NEXT(); }
 T2_STENCIL(tr_typeisnt) {
-  if (ttype(JIT_vRA) == (int)JIT_U32(A)) T2_GOTO(TARGET);
+  if ((rawtt(JIT_vRA) & (int)JIT_U32(KO)) == (int)JIT_U32(A)) T2_GOTO(TARGET);
   T2_NEXT(); }
 T2_STENCIL(tr_istrue) { setbtvalue(JIT_vRA); T2_NEXT(); }
 T2_STENCIL(tr_nil) { setnilvalue(JIT_vRA); T2_NEXT(); }

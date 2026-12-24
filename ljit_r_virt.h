@@ -66,18 +66,24 @@ static int islocal (TR *R, int pc, int s) {
   return 0;
 }
 
-/* is the call at 'pc' one of 'type', tested by the next instruction for the
-   name of a type?  1 + the type if it is, else 0 */
+/* is the call at 'pc' one of 'type' or 'math.type', tested by the next
+   instruction for the name of a type?  1 + the type if it is ('math.type':
+   ISMTYPE plus the tag), else 0 */
+#define ISMTYPE	64
 static int typesite (TR *R, int pc) {
   Instruction i = R->code[pc], j = R->code[pc + 1];
   const TValue *k;
-  int ty;
+  int ty, m;
   if (GET_OPCODE(j) != OP_EQK || GETARG_A(j) != GETARG_A(i) || R->open[pc] ||
       CT(R, pc)->p->sizelocvars == 0 ||  /* (its result may be in use) */
       GETARG_C(i) != 2 || islocal(R, pc + 2, GETARG_A(i)) ||
       findfb(R, pc, GETARG_A(i), 3) != NULL ||
-      !ttisshrstring(k = &KT(R, pc)[GETARG_B(j)]) || builtin(R, pc, 0) != MO_TYPE)
+      !ttisshrstring(k = &KT(R, pc)[GETARG_B(j)]) ||
+      !ISTYPEF(m = builtin(R, pc, 0)))
     return 0;
+  if (m == MO_MTYPE)
+    return strcmp(getstr(tsvalue(k)), "integer") == 0 ? 1 + ISMTYPE + LUA_VNUMINT :
+           strcmp(getstr(tsvalue(k)), "float") == 0 ? 1 + ISMTYPE + LUA_VNUMFLT : 0;
   for (ty = LUA_TTHREAD; ty >= 0; ty--)  /* (there are two "userdata") */
     if (strcmp(getstr(tsvalue(k)), ttypename(ty)) == 0) break;
   return (ty == LUA_TUSERDATA) ? 0 : ty + 1;
@@ -339,7 +345,7 @@ static void homes (TR *R, const VObj *o) {
     m = reads(R, q, &lo, &hi);
     if (op == OP_CALL && builtin(R, q, 0) == MO_SETMT && s == a + 1)
       s = GETARG_C(i) == 1 ? s0 : a;
-    else if (op == OP_CALL && builtin(R, q, 0) == MO_TYPE) ;
+    else if (op == OP_CALL && ISTYPEF(builtin(R, q, 0))) ;
     else if (op == OP_SETLIST && s == a) ;  /* (its own) */
     else if (op == OP_MOVE && GETARG_B(i) == s) {  /* (goes on in that one) */
       newhome(R, o, q, a);
@@ -860,22 +866,27 @@ static int onlyway (TR *R, int pc) {
   return (no && (t == pc + 2) == (no == 2)) ? 0 : t;
 }
 
-/* 'type(x) == "name"', the call at 'pc' and the test after it, whose result
-   nobody else uses: one test of x's tag, or none when its type is known */
+/* 'type(x) == "name"' or 'math.type(x) == "name"', the call at 'pc' and the
+   test after it, whose result nobody else uses: one test of x's tag, or none
+   when its type is known */
 static int lowtype (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), v = R->cur[srcof(R, a + 1)], is = -1, m, k;
   int ty = typesite(R, pc) - 1, cut = R->pred[pc + 1], to[2];
   Ref w, rr;
   Item *t;
+  int mt = ty >= ISMTYPE;
   if (ISVT(v)) is = (ty == LUA_TTABLE);
-  else if (v & ST_SUM) is = (ty == LUA_TNUMBER);
+  else if (v & ST_SUM) is = (ty == LUA_TNUMBER || ty == ISMTYPE + LUA_VNUMINT);
+  else if (mt && TYPE(v))
+    is = (ty == ISMTYPE + (TYPE(v) == TY_FLT ? LUA_VNUMFLT : LUA_VNUMINT) &&
+          TYPE(v) != TY_TAB);
   else if (TYPE(v)) is = (ty == (TYPE(v) == TY_TAB ? LUA_TTABLE : LUA_TNUMBER));
   to[0] = wayof(R, pc + 1, 0); to[1] = wayof(R, pc + 1, 1);
   if (cut) cut = (to[1] == pc + 3) == (cut == 1) ? 1 : 2;  /* (way 0, way 1) */
   for (k = 0; k < 2; k++)
     if (inr(R, to[k]) && BIT(LV(R, to[k]), a) && !luaJ_mutated("t2.type.use"))
       return fail(R, "type in use");
-  if (!chkcall(R, pc, pc, R->fns[MO_TYPE], &w) || (m = memof(R, a + 1)) < 0 ||
+  if (!chkcall(R, pc, pc, R->fns[mt ? MO_MTYPE : MO_TYPE], &w) || (m = memof(R, a + 1)) < 0 ||
       !defmem(R, a)) return 0;
   newvalues(R, a, a + 1);
   if (is < 0) {  /* TARGET: the way that is cut off, or that of no */
@@ -883,7 +894,7 @@ static int lowtype (TR *R, int pc) {
     if (cut) rr = newexit(R, EX_GUARD, to[k], pc, a, 4);
     else if (!branch(R, to[0], to[0] <= pc, &rr)) return 0;
     if (!(t = put(R, k ? JIT_ST_tr_typeisnt : JIT_ST_tr_typeis, m))) return 0;
-    t->a = (uint32_t)ty;
+    t->a = (uint32_t)(ty & (ISMTYPE - 1)); t->ko = mt ? 0x3f : 0x0f;
     t->target = rr;
     t->cont = ref(K_ITEM, R->nitems);
     is = !k;

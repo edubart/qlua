@@ -331,7 +331,7 @@ static int f_unpack (lua_State *L, StkId a, int n) {
   optint("unpack.i", 1, 1, i);
   optint("unpack.j", 2, len, e);
   if (i <= e && !ok("unpack.stack", l_castS2U(e) - l_castS2U(i) <
-                    (lua_Unsigned)(L->stack_last.p - p) - LUA_MINSTACK))
+                    (lua_Unsigned)(L->stack_last.p - p) - 1))
     return REFUSE;  /* needs more stack */
   deadlen(len);
   if (i > e) return 0;
@@ -414,6 +414,32 @@ FAST(f_insert, insertat, 1)
 FAST(f_insertin, insertat, 0)  /* for a table that has room for it */
 
 
+/* table.move (a1, f, e, t [, a2]) inside of the array parts */
+static int f_move (lua_State *L, StkId a, int n) {
+  Table *from = rawtable(a, n), *to = from;
+  lua_Integer f, e;
+  lua_Unsigned p, m;  /* C index in 'to', number of values */
+  if (from == NULL || !ok("move.n", n == 4 || n == 5) ||
+      (n == 5 && (to = rawtable(a + 4, 1)) == NULL) ||
+      !ok("move.int", ttisinteger(s2v(a + 1)) && ttisinteger(s2v(a + 2)) &&
+                      ttisinteger(s2v(a + 3)))) return REFUSE;
+  f = ivalue(s2v(a + 1)); e = ivalue(s2v(a + 2));
+  p = l_castS2U(ivalue(s2v(a + 3))) - 1u;
+  if (e >= f) {
+    m = l_castS2U(e) - l_castS2U(f) + 1u;
+    if (!ok("move.from", f >= 1 && e <= (lua_Integer)from->asize) ||
+        !ok("move.to", p < to->asize && m <= to->asize - p)) return REFUSE;
+    memmove(getArrTag(to, p), getArrTag(from, f - 1), m);
+    memmove(getArrVal(to, p + m - 1), getArrVal(from, e - 1), m * sizeof(Value));
+    if (isblack(to) && !luaJ_mutated("t1.lib.move.barrier"))
+      luaC_barrierback_(L, obj2gco(to));
+  }
+  setobjs2s(L, L->top.p, n == 5 ? a + 4 : a);
+  L->top.p++;
+  return 1;
+}
+
+
 /* math.min, math.max (...): all integers or all floats */
 static int minmax (lua_State *L, StkId a, int n, int max) {
   StkId m = a;
@@ -484,8 +510,8 @@ l_sinline lua_Integer endpos (lua_Integer j, lua_Integer l) {
   return (j > l) ? l : (j >= 0) ? j : (j < -l) ? 0 : l + j + 1;
 }
 
-/* string.byte (s [, i [, j]]), 'most' values at most */
-static int bytes (lua_State *L, StkId a, int n, int most) {
+/* string.byte (s [, i [, j]]) */
+static int f_byte (lua_State *L, StkId a, int n) {
   lua_Integer i, j;
   size_t l;
   const char *s = strarg(a, n, &l);
@@ -495,15 +521,12 @@ static int bytes (lua_State *L, StkId a, int n, int most) {
   i = startpos(i, (lua_Integer)l);
   j = endpos(j, (lua_Integer)l);
   if (i > j) return 0;
-  if (!ok("byte.many", j - i < most)) return REFUSE;
+  if (!ok("byte.many", j - i < LUA_MINSTACK)) return REFUSE;
   n = cast_int(j - i) + 1;
   for (; i <= j; i++, L->top.p++)
     setivalue(s2v(L->top.p), cast_uchar(s[i - 1]));
   return n;
 }
-
-FAST(f_byte, bytes, LUA_MINSTACK)
-FAST(f_bytefew, bytes, 4)  /* for regions */
 
 /* string.char (...) */
 static int f_char (lua_State *L, StkId a, int n) {
@@ -732,6 +755,8 @@ static int f_tostring (lua_State *L, StkId a, int n) {
     char buf[LUA_N2SBUFFSZ];
     return pushstr(L, buf, luaJ_num2str(s2v(a), buf));
   }
+  if (ttisboolean(s2v(a)) && ok("tostr.bmeta", G(L)->mt[LUA_TBOOLEAN] == NULL))
+    return ttistrue(s2v(a)) ? pushstr(L, "true", 4) : pushstr(L, "false", 5);
   if (!ok("tostr.s", ttisstring(s2v(a))) ||
       !ok("tostr.smeta", plainstrings(L)))
     return REFUSE;
@@ -746,9 +771,9 @@ static int f_tostring (lua_State *L, StkId a, int n) {
 static const struct { char lib; const char *name; JitLibFn f; int kind; }
 fasts[] = {
   {'t', "unpack", f_unpack, 0}, {'t', "remove", f_remove, 3},
-  {'t', "insert", f_insert, 2},
+  {'t', "insert", f_insert, 2}, {'t', "move", f_move, 3},
   {'m', "min", f_min, 1}, {'m', "max", f_max, 1},
-  {'s', "byte", f_byte, 4}, {'s', "char", f_char, 1},
+  {'s', "byte", f_byte, 0}, {'s', "char", f_char, 1},
   {'s', "find", f_find, 12}, {'s', "rep", f_rep, 1},
   {'s', "reverse", f_reverse, 1},
   {'s', "lower", f_lower, 1}, {'s', "upper", f_upper, 1},
@@ -779,7 +804,7 @@ JitLibFn luaJ_libkeep (lua_CFunction cf, int *kind) {
   for (i = 0; i < sizeof(fasts) / sizeof(fasts[0]); i++)
     if (fasts[i].kind && luaJ_libfn(fasts[i].lib, fasts[i].name) == cf) {
       *kind = fasts[i].kind;
-      return *kind == 2 ? f_insertin : fasts[i].f == f_byte ? f_bytefew : fasts[i].f;
+      return *kind == 2 ? f_insertin : fasts[i].f;
     }
   *kind = 0;
   return NULL;

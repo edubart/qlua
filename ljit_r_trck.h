@@ -770,7 +770,7 @@ static int ckbuiltin (Ck *K, CkSt *S) {
   if (K->n >= 0 && assertat(R, K->pc) != K->pc) return MO_ASSERT;
   if (K->n < 0 || GET_OPCODE(i) != OP_CALL || S->t1call || R->inl[K->pc] ||
       (m = builtin(R, K->pc, 0)) == MO_NONE) return MO_NONE;
-  if (m == MO_TYPE) {  /* (nobody reads its result: 'ckway') */
+  if (ISTYPEF(m)) {  /* (nobody reads its result: 'ckway') */
     if (typesite(R, K->pc)) A[0] = S->L[2][a] = S->mem[a];
     return m;
   }
@@ -833,7 +833,10 @@ static void ckway (Ck *K, const CkSt *S, int to) {
   if (is == 0) {
     int t = ckvt(R, x) >= 0 ? TY_TAB : vtype(S, x);
     ck(t != TY_UNK, "type not known", a + 1);
-    is = (t == TY_TAB ? LUA_TTABLE : LUA_TNUMBER) == ty - 1 ? 1 : 2;
+    ck(t != TY_NUM || ty <= ISMTYPE, "type not known", a + 1);
+    is = (ty > ISMTYPE ? t != TY_TAB && ty - 1 - ISMTYPE ==
+                           (t == TY_INT ? LUA_VNUMINT : LUA_VNUMFLT)
+                       : (t == TY_TAB ? LUA_TTABLE : LUA_TNUMBER) == ty - 1) ? 1 : 2;
   }
   ck(to == wayof(R, K->pc + 1, is == 1), "goes the other way", to);
   ck(!inr(R, to) || !BIT(LV(R, to), a), "what is only tested is read", a);
@@ -1285,55 +1288,58 @@ static void ckop (Ck *K, CkSt *S, const Item *t, int ra, int rb, int virt) {
 
 /* a copy of a tier-1 stencil: operands and results in the slots */
 static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
-  Instruction i = K->R->code[K->pc];
+  TR *R = K->R;
+  Instruction i = R->code[K->pc];
   OpCode op = GET_OPCODE(i);
   int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), s, hi = a;
   const Val *B = S->L[0];
   const JitStencil *st = luaJ_stencil(t->st);
 #define USE(x)	ck(S->mem[x] == B[x], "operand not in its slot", x)
-  if (op == OP_CALL && K->R->ctxof[K->pc]) ckbiroom(K, S, CALLTOP(K->R, K->pc));
+  lua_CFunction cf = op == OP_CALL ? tmcfn(R, K->pc, t->st) : NULL;
+  if (op == OP_CALL && (R->ctxof[K->pc] || luaJ_intr_cfn(CST(R, K->pc)) != NULL))
+    ckbiroom(K, S, CALLTOP(R, K->pc));
+  if (cf != NULL)
+    ck(knownfn(S, B[a], LAYOF((uint64_t)(uintptr_t)cf, 0)), "function not checked", a);
   S->t1call = J->t1call = 1;
   if (op == OP_CALL)  /* (and what the C function's frame may leave) */
-    hi = a + b + 1 < K->R->nr - K->R->nroom ? a + b + 1 : K->R->nr - K->R->nroom - 1;
+    hi = a + b + 1 < R->nr - R->nroom ? a + b + 1 : R->nr - R->nroom - 1;
   else if (op == OP_FORPREP || op == OP_FORLOOP) hi = a + 2;
   else if (op == OP_SETLIST) hi = a + GETARG_vB(i);
   else if (op == OP_CONCAT) hi = a + b - 1;
   else if (testAMode(op) || op == OP_SETTABUP) hi = -1;
-  for (s = a; s <= hi; s++) USE(s);
+  for (s = a + (cf != NULL && GETARG_C(i) > 1); s <= hi; s++) USE(s);
   for (s = 0; s < st->nrel && op != OP_CALL; s++) {  /* the slots B and C */
     int h = jit_strel(st)[s].id, x;
     if (jit_strel(st)[s].target == JIT_T_HOLE && h == JIT_HOLE_RA)
-      ck(t1hole(K->R, t, h) / sizeof(StackValue) == (size_t)a, "another slot", a);
+      ck(t1hole(R, t, h) / sizeof(StackValue) == (size_t)a, "another slot", a);
     if (jit_strel(st)[s].target != JIT_T_HOLE ||
         (h != JIT_HOLE_RB && h != JIT_HOLE_RC)) continue;
-    x = (int)(t1hole(K->R, t, h) / sizeof(StackValue));
+    x = (int)(t1hole(R, t, h) / sizeof(StackValue));
     USE(x);
   }
-  if (op == OP_GETUPVAL) USE(K->R->nr + b);
-  if (op == OP_GETUPVAL || op == OP_SETUPVAL) S->out[K->R->nr + b] = 1;
+  if (op == OP_GETUPVAL) USE(R->nr + b);
+  if (op == OP_GETUPVAL || op == OP_SETUPVAL) S->out[R->nr + b] = 1;
   if (op == OP_GETTABUP || op == OP_SETTABUP)
-    ck(S->out[K->R->nr + (op == OP_GETTABUP ? b : a)] || !K->R->alias, "upvalue may be a slot", b);
-  for (s = 0; s < ROOM(K->R); s++) {
+    ck(S->out[R->nr + (op == OP_GETTABUP ? b : a)] || !R->alias,
+       "upvalue may be a slot", b);
+  for (s = 0; s < ROOM(R); s++) {
     if (K->wr[0][s]) S->mem[s] = S->L[1][s];
     if (K->wr[1][s]) J->mem[s] = S->L[2][s];
   }
-  if (op >= OP_SETTABUP && op <= OP_SETFIELD && !K->R->inl[K->pc])
+  if (op >= OP_SETTABUP && op <= OP_SETFIELD && !R->inl[K->pc])
     cknolayouts(K, S, 0);
   a = GETARG_A(i);
   if (op == OP_CALL)  /* a builtin: the C function's frame was above */
-    for (s = a + b; s < a + b + NTOP && s < K->R->nr; s++) {
+    for (s = a + b; s < a + b + NTOP && s < R->nr; s++) {
       S->mem[s] = vnew(K->pc, s);
-      if (!ISKEPT(K->R, s)) S->L[1][s] = S->mem[s];
+      if (!ISKEPT(R, s)) S->L[1][s] = S->mem[s];
     }
   if (op == OP_LOADK && ttisshrstring(&KT(K->R, K->pc)[GETARG_Bx(i)]))
     know(K, S, S->L[1][a], 0, LAY(layoutof(K->R, 0,
                               gcvalue(&KT(K->R, K->pc)[GETARG_Bx(i)]), LY_IS)));
   if (op == OP_FORPREP) cknoitems(K, S, a);
   if (op == OP_SETUPVAL) cknomm(K, S);
-  if (op == OP_LEN || op == OP_LOADI) know(K, S, S->L[1][a], TY_INT, 0);
-  if (op == OP_LOADF) know(K, S, S->L[1][a], TY_FLT, 0);
-  if (op == OP_LOADK && (s = tagtype(&KT(K->R, K->pc)[GETARG_Bx(i)])) != 0)
-    know(K, S, S->L[1][a], s, 0);
+  if ((s = tmtype(R, K->pc, t->st)) != 0) know(K, S, S->L[1][a], s, 0);
   if (op == OP_FORPREP)
     for (s = a; s < a + 3; s++) {
       know(K, S, S->L[1][s], TY_INT, 0); know(K, S, B[s], TY_INT, 0);
@@ -1587,7 +1593,8 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     S->mem[a] = S->L[1][a];
   }
   else if (IS("tr_typeis")) {
-    ck(S->mem[ra] == B[a + 1] && (int)t->a == typesite(R, K->pc) - 1, "type", ra);
+    ck(S->mem[ra] == B[a + 1] && (int)t->a +
+       (t->ko == 0x3f ? ISMTYPE : 0) == typesite(R, K->pc) - 1, "type", ra);
     S->is = nm[9] == 'n' ? 2 : 1; J->is = 3 - S->is;
   }
   else if (IS("tr_oper")) ckop(K, S, t, ra, rb, nm[7] == 'v');
