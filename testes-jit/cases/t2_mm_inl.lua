@@ -1,6 +1,6 @@
 -- Regions: an '__index' function is inlined although its other branch (which
 -- has a call and a loop) runs too, for other keys.
--- decide: deopts 1; inlined: compiled 2, entries 30
+-- decide: deopts 0; inlined: compiled 2, entries 30
 local methods = {}
 function methods.get (o, i) return o.v[i] end
 local MT = {__index = function (o, k)
