@@ -646,6 +646,7 @@ static int builtin (TR *R, int pc, int depth);
 /* the return of an inlined function ('retto'): a MOVE of B to A and the C - 1
    values after them, and nil for the others that are wanted ('n' in all); a
    LOADNIL of all of them; or a JMP */
+#define ISBOOL(op)	((op) >= OP_LOADFALSE && (op) <= OP_LOADTRUE)
 static int wanted (TR *R, int pc) {
   Ctx *c = CT(R, pc);
   if (ISITER(MMCALL(R, c))) return GETARG_C(MMCALL(R, c));
@@ -2156,7 +2157,7 @@ static void factsafter (TR *R) {
   int lo, hi, b = getarg(R->code[pc], POS_B, SIZE_B);
   Facts f = (op == OP_MOVE || op == OP_SELF) ? R->facts[b] :
             (op == OP_GETUPVAL && !R->ctxof[pc]) ? R->facts[R->nr + b] : 0;
-  if (R->inl[pc] || R->retto[pc] >= 0 || ISVARG(R, pc) ||
+  if (R->inl[pc] || (R->retto[pc] >= 0 && !ISBOOL(op)) || ISVARG(R, pc) ||
       luaJ_mutated("t2.fact.slot")) return;
   if (R->skipto >= 0) return;  /* ('copyslot' did it) */
   wrslots(R, pc, &lo, &hi);
@@ -3044,7 +3045,8 @@ static int t1edges (TR *R, int pc, int it, Ref w, int bridge) {
     case OP_FORPREP: case OP_FORLOOP: case OP_TFORLOOP:
       if (!branch(R, tt, 0, &target)) return 0;
       break;
-    case OP_LFALSESKIP: next = pc + 2; break;
+    case OP_LFALSESKIP:
+      next = R->retto[pc] >= 0 ? R->retto[pc] : pc + 2; break;
     default:
       if (iscmp) {
         next = pc + 2;
@@ -4325,6 +4327,7 @@ static int lowret (TR *R, int pc) {
   int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), q = CT(R, pc)->callpc;
   int have = GET_OPCODE(i) == OP_MOVE ? GETARG_C(i) : 0;
   int n = GET_OPCODE(i) == OP_JMP ? 0 : wanted(R, pc);
+  if (ISBOOL(GET_OPCODE(i))) return memop(R, pc);  /* (see 'knowntest') */
   if (R->open[q] && R->mode == M_EMIT && !luaJ_mutated("t2.open.rettop") &&
       slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
   if (!copies(R, a, b, have, n) || (n > 0 && !tohome(R, a))) return 0;
@@ -5933,7 +5936,7 @@ static uint64_t t1hole (TR *R, Item *it, int h) {
   Ctx *c = CT(R, it->t1pc);
   int pc = it->t1pc - c->start;
   uint64_t v = luaJ_t1hole(R->L, c->p, pc, h);
-  if (wasupv(R, it->t1pc)) {
+  if (wasupv(R, it->t1pc) || R->retto[it->t1pc] >= 0) {
     Instruction i = R->code[it->t1pc];
     if (h == JIT_HOLE_RA) return (uint64_t)GETARG_A(i) * sizeof(StackValue);
     if (h == JIT_HOLE_RB) return (uint64_t)GETARG_B(i) * sizeof(StackValue);
@@ -6255,6 +6258,31 @@ static int pureop (Instruction i, int lim) {
          (op >= OP_EQ && op <= OP_TEST);
 }
 
+/* The instruction at 'pc' of an inlined function gives it true, false or nil as
+   its only result, which a TEST at 'to' looks at first: it goes on where that
+   would go, with the result in the caller's slot */
+static void knowntest (TR *R, int pc, int to) {
+  Instruction i = R->code[pc], t = R->code[to], m;
+  OpCode op = GET_OPCODE(i);
+  int next = pc + 1 + (op == OP_LFALSESKIP), k = GETARG_k(t), a = GETARG_A(t);
+  if (GET_OPCODE(t) != OP_TEST || R->retto[to] >= 0 || R->inl[to] ||
+      R->cold[to] || R->pred[to] || R->cold[pc]) return;
+  if (k == (op == OP_LOADTRUE || luaJ_mutated("t2.ret.known"))) k = tgt(R, to, JIT_HOLE_TARGET);
+  else k = to + 2;
+  if (k <= to) return;  /* (a loop's end polls) */
+  if (R->retto[pc] >= 0) {
+    if (op != OP_LOADNIL || GETARG_A(i) != a) return;
+  }
+  else {
+    if (op != OP_LFALSESKIP && op != OP_LOADTRUE && op != OP_LOADFALSE) return;
+    m = R->code[next];
+    if (R->retto[next] < 0 || GET_OPCODE(m) != OP_MOVE ||
+        GETARG_B(m) != GETARG_A(i) || GETARG_A(m) != a) return;
+    SETARG_A(R->code[pc], a);
+  }
+  R->retto[pc] = k;
+}
+
 /* the code of 'q', called at 'pc' (by an '__index': 'mmnode' is where the
    metatable has it, else 0): its R[0] is slot 'off'.  'cl': a closure of 'q',
    or NULL.  'part': only the ways to a return that have no effect (as in a
@@ -6364,6 +6392,8 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
     else R->code[vp] = CREATE_ABCk(OP_MOVE, a, GETARG_A(o),
                                    nr < c - 1 ? nr : c - 1, 0);
   }
+  for (k = 0; c == 2 && cop == OP_CALL && !R->open[call] && k < q->sizecode; k++)
+    knowntest(R, X->start + k, call + 1);
   R->inl[pc] = (short)x;
   if (R->nr < top) R->nr = top;
   for (k = 0; k < q->sizecode; k++)
@@ -6409,7 +6439,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
       if (R->retto[vp] >= 0) {
         int y = x;
         nret++;
-        if (iter && op != OP_MOVE) continue;
+        if ((iter && op != OP_MOVE) || ISBOOL(op)) continue;
         X->ret = vp;
         for (; R->ctx[y].at != call; R->ctx[y].ret = vp) y = R->ctxof[R->ctx[y].at];
         if (R->open[call] && op == OP_LOADNIL && !luaJ_mutated("t2.open.none"))

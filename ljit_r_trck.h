@@ -384,7 +384,8 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
       SET(R->ctx[R->inl[K->pc]].off + s, V_NIL);
   if (R->retto[K->pc] >= 0) {
     for (s = 0; op != OP_JMP && s < wanted(R, K->pc); s++)
-      SET(a + s, op == OP_MOVE && s < c ? B[b + s] : V_NIL);
+      SET(a + s, ISBOOL(op) ? vnew(K->pc, a) :
+                 op == OP_MOVE && s < c ? B[b + s] : V_NIL);
     return;
   }
   switch (op) {
@@ -1090,6 +1091,8 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
   for (s = a; s <= hi; s++) USE(s);
   for (s = 0; s < st->nrel && op != OP_CALL; s++) {  /* the slots B and C */
     int h = jit_strel(st)[s].id, x;
+    if (jit_strel(st)[s].target == JIT_T_HOLE && h == JIT_HOLE_RA)
+      ck(t1hole(K->R, t, h) / sizeof(StackValue) == (size_t)a, "another slot", a);
     if (jit_strel(st)[s].target != JIT_T_HOLE ||
         (h != JIT_HOLE_RB && h != JIT_HOLE_RC)) continue;
     x = (int)(t1hole(K->R, t, h) / sizeof(StackValue));
