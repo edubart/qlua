@@ -4566,7 +4566,7 @@ static int chkclass (TR *R, int pc, int m, const LClosure *cl, const Table *mt,
   const void *key = KEYOF(R, pc);
   const TValue *v = NULL;
   uint32_t n[3] = {0, 0, 0};
-  uint64_t proto = ADDR(cl->p);
+  uint64_t k[3] = {ADDR(cl->p), ADDR(G(R->L)->tmname[TM_INDEX]), ADDR(mt)};
   int d = 0, up = m >= R->nr;  /* d: tables up to the method, 1 or 2, where the
                                   names are now */
   Item *t = chk(R, up ? JIT_ST_tr_objof_u : JIT_ST_tr_objof, m, x);
@@ -4582,7 +4582,7 @@ static int chkclass (TR *R, int pc, int m, const LClosure *cl, const Table *mt,
                 d == 2 ? JIT_ST_tr_leadsto2 : JIT_ST_tr_leadsto, m, x))) return 0;
   if (d > 0) { bakenode(t, 1, n[0]); bakenode(t, 0, n[1]); bakenode(t, 2, n[2]); }
   t->pc0 = ADDR(key); t->pc1 = ADDR(cl);
-  return (t->kc = poolk(R, &proto, 1)) >= 0;
+  return (t->kc = poolk(R, k, 3)) >= 0;
 }
 
 /* that check before a SELF.  What the metatable leads to is a fact of its own,

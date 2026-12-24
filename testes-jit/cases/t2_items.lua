@@ -72,6 +72,10 @@ for _, at in ipairs{16, 33, 48, 64, 65, 97} do   -- the same in a long array
   rep("long, odd item " .. at, function (a)
     a = floats(100); if late then a[at] = at end; return sum(a, 1, #a, 0.0) end, floats)
 end
+for _, at in ipairs{1, 8, 9, 12, 13, 20} do   -- between 8 and 32 of them
+  rep("short, odd item " .. at, function (a)
+    a = floats(20); if late then a[at] = at end; return sum(a, 1, #a, 0.0) end, floats)
+end
 
 -- stores in the loop
 local function setsame (a) local s = 0.0; for i = 1, #a do s = s + a[i]; a[i] = s end return s, a[N] end
