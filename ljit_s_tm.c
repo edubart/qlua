@@ -341,6 +341,66 @@ JIT_STENCIL(ipnext_##k) {  \
 EACHI(IPNEXT)
 
 /*
+** 'luaH_next' of the table in slot RB and the key in slot RA, to slot RA and the
+** next one; at the end both are nil, and the loop ends.  A key of the hash part
+** is mostly the one of the node that PC0 remembers (its index); else a short
+** string is looked up, and for others X1.
+*/
+JIT_STENCIL(pnext) {
+  uint32_t *last = (uint32_t *)JIT_U64(PC0);
+  TValue *c = JIT_vRA;
+  const TValue *rb = JIT_vRB;
+  const Table *h;
+  const Node *n;
+  unsigned i, asize, tt;
+  if (jit_unlikely(!ttistable(rb)) && !JIT_MUTATED("t2.next.table"))
+    JIT_GOTO(X0);
+  h = hvalue(rb); asize = h->asize; tt = rawtt(c);
+  if (tt == LUA_VNUMINT && l_castS2U(ivalue(c)) - 1u < asize)
+    i = (unsigned)ivalue(c);
+  else if (ttisnil(c)) i = 0;
+  else {
+    i = *last;
+    if (jit_unlikely(i >= sizenode(h)) && !JIT_MUTATED("t2.next.size")) i = 0;
+    n = gnode(h, i);
+    if (jit_unlikely((keytt(n) != tt && !JIT_MUTATED("t2.next.tag")) ||
+                     (keyval(n).i != c->value_.i &&
+                      !JIT_MUTATED("t2.next.key")))) {
+      if (tt != ctb(LUA_VSHRSTR)) JIT_GOTO(X1);
+      n = gnode(h, lmod(tsvalue(c)->hash, sizenode(h)));
+      while (keyval(n).gc != c->value_.gc || !keyisshrstr(n)) {
+        if (gnext(n) == 0) JIT_GOTO(X1);
+        n += gnext(n);
+      }
+      i = (unsigned)(n - gnode(h, 0));
+    }
+    i++;
+    goto hash;
+  }
+  for (; i < asize; i++) {
+    lu_byte tag = *getArrTag(h, i);
+    if (jit_likely(!tagisempty(tag))) {
+      setivalue(c, i + 1);
+      farr2val(h, i, tag, c + 1);
+      JIT_NEXT();
+    }
+  }
+  i = 0;
+ hash:
+  for (; i < sizenode(h); i++) {
+    n = gnode(h, i);
+    if (!isempty(gval(n))) {
+      c->value_ = keyval(n); settt_(c, keytt(n));
+      setobj(L, c + 1, gval(n));
+      *last = i;
+      JIT_NEXT();
+    }
+  }
+  setnilvalue(c); setnilvalue(c + 1);
+  JIT_GOTO(TARGET);
+}
+
+/*
 ** Baked field access: the node offset, the table size and the key are
 ** immediates that the region compiler takes from the site's warm inline
 ** cache (holes B, C, PC0).  The checks are those of the cache; any other

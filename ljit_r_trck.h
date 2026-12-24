@@ -271,6 +271,11 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
       break;
     case OP_TFORCALL:  /* (over ipairs; when it jumps the loop ends) */
       if (!R->ipair[K->pc]) break;
+      if (R->ipair[K->pc] == 2) {
+        SET(a + 3, j ? V_NIL : vnew(K->pc, a + 3));
+        SET(a + 4, j ? V_NIL : vnew(K->pc, a + 4));
+        break;
+      }
       SET(a + 3, j ? V_NIL : arithval('+', B[a + 3], vint(1)));
       if (j || GETARG_C(i) == 2) SET(a + 4, j ? V_NIL : vnew(K->pc, a + 4));
       break;
@@ -1060,7 +1065,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     know(K, S, S->mem[a] = S->L[1][a], 0, ckfn(R, t));
   }
   else if (IS("tm_ipnext_")) {
-    ck(R->ipair[K->pc] && ra == a + 3, "no ipairs", ra);
+    ck(R->ipair[K->pc] == 1 && ra == a + 3, "no ipairs", ra);
     ck(ckopnd(K, S, t, TY_INT, p) == B[a + 3] && S->mem[rb] == B[a + 1],
        "index or table", rb);
     ck(knownfn(S, B[a], FNLAYOUT + (uintptr_t)layoutof(R, 0,
@@ -1069,6 +1074,18 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(knownfn(S, V_ROOM, FNLAYOUT + (uintptr_t)layoutof(R, 0, R, LY_CCALLS)),
        "no C calls checked", 0);
     J->mem[a + 3] = J->mem[a + 4] = V_NIL;
+  }
+  else if (IS("tm_pnext")) {
+    ck(R->ipair[K->pc] == 2 && ra == a + 3 && S->mem[ra] == B[ra] &&
+       S->mem[rb] == B[a + 1], "key or table", ra);
+    ck(knownfn(S, B[a], FNLAYOUT + (uintptr_t)layoutof(R, 0,
+         (void *)(uintptr_t)luaJ_next, 0)), "function not checked", a);
+    ckbiroom(K, S, a + 6);
+    ck(knownfn(S, V_ROOM, FNLAYOUT + (uintptr_t)layoutof(R, 0, R, LY_CCALLS)),
+       "no C calls checked", 0);
+    for (s = a + 3; s <= a + 4; s++) {
+      S->mem[s] = S->L[1][s]; J->mem[s] = V_NIL;
+    }
   }
   else if (IS("tr_mixm")) {
     ck(ra == a && builtin(R, K->pc, 0) == (nm[7] == 'i' ? MO_MIN : MO_MAX),
