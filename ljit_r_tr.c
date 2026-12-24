@@ -5862,8 +5862,8 @@ static int color (TR *R) {
   for (i = 0; i < nw; i++) {  /* floats that live in few places come first: they
                     take little from the others (integers only lose by this) */
     if (!w[i].isf) continue;
-    for (n = 0, x = first[w[i].root]; x > 0 && n < 16; x = next[x - 1]) n++;
-    w[i].wt = w[i].wt * 16 / (unsigned)n;
+    for (n = 0, x = first[w[i].root]; x > 0 && n < 8; x = at[x - 1].next) n++;
+    w[i].wt = w[i].wt * 8 / (unsigned)n;
   }
   qsort(w, (size_t)nw, sizeof(Web), cmpweb);
   memset(R->wcol, -1, cells);
