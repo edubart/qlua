@@ -378,7 +378,7 @@ typedef struct TR {
 #define OUT(R,n)	((R)->nodes[n].out)
 #define FORCED(R,n)	((R)->nodes[n].forced)
 
-#define TR_CHUNK	((size_t)16 << 10)
+#define TR_CHUNK	((size_t)64 << 10)
 #define TR_KEEP		((size_t)1 << 20)
 
 /* memory that lives as long as the compilation; 'tmem': zeroed.  In chunks,

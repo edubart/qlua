@@ -1175,7 +1175,7 @@ _rpmalloc_heap_extract_new_span(heap_t* heap, heap_size_class_t* heap_size_class
 
 static void
 _rpmalloc_heap_initialize(heap_t* heap) {
-    memset(heap, 0, sizeof(heap_t));
+    // (all zero: its memory is new from the system)
     //Get a new heap ID
     _memory_heap_id += 1;
     heap->id = _memory_heap_id + 1;

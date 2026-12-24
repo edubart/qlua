@@ -31,7 +31,8 @@ Fixes:
   freed can be reused for another size after an out-of-memory error.
 
 Tuning (single-threaded use, measured on the 44 Lua benchmarks of ../bench):
-- One heap is mapped instead of 16 (each about 56 KiB, all zeroed).
+- One heap is mapped instead of 16 (each about 56 KiB), and not zeroed: its
+  memory is new from the system.
 - Free lists of medium spans (blocks of half a page or more) are linked
   one page at a time like the small ones, so unused blocks stay untouched.
 - Each span starts handing out blocks at a page picked by its address
