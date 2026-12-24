@@ -303,7 +303,8 @@ typedef struct TR {
   int nr, ns;          /* frame slots; and with the upvalues after them */
   StkId base; LClosure *cl;
   TRSpec specbuf[8];              /* of 'specdef' */
-  unsigned char *antin, *antout;  /* [nb][ns] */
+  unsigned char *antin, *antout;  /* [nb][nant] */
+  int nant;                       /* 'ns', rounded up for 'addall' */
   unsigned char *plan;            /* [nb] */
   unsigned *weight;               /* [nb] */
   int *loop;                      /* [vn] head of the innermost loop around
@@ -354,8 +355,8 @@ typedef struct TR {
 #define CT(R,pc)	(&(R)->ctx[(R)->ctxof[pc]])
 #define KT(R,pc)	(CT(R,pc)->p->k)
 #define PI(R,pc)	(&CT(R,pc)->pi[(pc) - CT(R,pc)->start])
-#define AIN(R,pc)	((R)->antin + (size_t)((pc) - (R)->h) * (size_t)(R)->ns)
-#define AOUT(R,pc)	((R)->antout + (size_t)((pc) - (R)->h) * (size_t)(R)->ns)
+#define AIN(R,pc)	((R)->antin + (size_t)((pc) - (R)->h) * (size_t)(R)->nant)
+#define AOUT(R,pc)	((R)->antout + (size_t)((pc) - (R)->h) * (size_t)(R)->nant)
 #define IN(R,n)		((R)->nodes[n].in)
 #define OUT(R,n)	((R)->nodes[n].out)
 #define FORCED(R,n)	((R)->nodes[n].forced)
@@ -1136,17 +1137,15 @@ static int tabuse (TR *R, int pc) {
 
 #define ADDW(x,w)	{ int w_ = (w); if (w_ & ~(x)) { (x) |= (unsigned char)w_; changed = 1; } }
 
-/* add the bits of n bytes 's' to 'd'; are there new ones? */
+/* add the bits of n bytes 's' (a multiple of 8) to 'd'; are there new ones? */
 static int addall (unsigned char *d, const unsigned char *s, int n) {
   uint64_t x, y, more = 0;
-  int changed = 0;
-  for (; n >= 8; n -= 8, d += 8, s += 8) {
+  for (; n > 0; n -= 8, d += 8, s += 8) {
     memcpy(&x, d, 8); memcpy(&y, s, 8);
     more |= y & ~x; x |= y;
     memcpy(d, &x, 8);
   }
-  for (; n > 0; n--, d++, s++) ADDW(*d, *s)
-  return changed | (more != 0);
+  return more != 0;
 }
 
 static void ant (TR *R) {
@@ -1161,7 +1160,7 @@ static void ant (TR *R) {
       if (!inr(R, pc)) continue;
       k = succs(R, pc, t);
       for (j = 0; j < k; j++)
-        if (inr(R, t[j])) changed |= addall(o, AIN(R, t[j]), R->ns);
+        if (inr(R, t[j])) changed |= addall(o, AIN(R, t[j]), R->nant);
       if (pl == P_INLINE && R->ctx[R->inl[pc]].mm) {  /* defines slots */
         int f = R->ctx[R->inl[pc]].off, a1 = (op == OP_SELF) ? a + 1 : f;
         for (j = 0; j < R->ns; j++)
@@ -1170,10 +1169,14 @@ static void ant (TR *R) {
         continue;
       }
       if (pl != P_BRIDGE) {
+        unsigned char w[256];  /* what is asked for of the slots written */
         wrslots(R, pc, &lo, &hi);
         if (op == OP_FORLOOP || pl == P_INLINE) lo = hi = 0;
-        changed |= addall(n, o, lo);
-        if (hi < R->ns) changed |= addall(n + hi, o + hi, R->ns - hi);
+        if (hi > R->ns) hi = R->ns;
+        memcpy(w, o + lo, (size_t)(hi - lo));
+        memset(o + lo, 0, (size_t)(hi - lo));
+        changed |= addall(n, o, R->nant);
+        memcpy(o + lo, w, (size_t)(hi - lo));
       }
       if (op == OP_MOVE) ADDW(n[GETARG_B(i)], o[a])
       else if (op == OP_GETUPVAL && !R->ctxof[pc])
@@ -1436,6 +1439,7 @@ static void merge (TR *R, int m, const State *s) {
     if (s[k] & PENDING) A[SRC(s[k])] |= AIN(R, N->pc)[k];
   for (k = R->ns - 1; k >= 0; k--) {  /* (sources that are upvalues first) */
     int v = s[k], o = d[k], n, up = (k >= R->nr && k != ROOM(R));
+    if (v == o && N->dirty != 0 && !(v & (ST_REG | PENDING))) continue;
     if ((v & (ST_REG | ST_DIRTY)) == ST_REG && !WANTS(A[k], TYPE(v)))
       v = noreg(R, k, TYPE(v));
     if (N->dirty == 0) n = ((v & ST_REG) && nohoist(R, N->pc, k)) ? 0 : v;
@@ -1743,6 +1747,7 @@ static int fixup (TR *R, int m) {
   }
   for (s = 0; s < R->ns; s++) {
     int f = R->cur[s], t = d[s];
+    if (f == t && !(t & ST_REG)) continue;
     if (t == 0) { R->cur[s] = 0; continue; }
     if (t == ST_OK) {
       if (!(f & (ST_REG | ST_OK)) &&
@@ -3634,27 +3639,20 @@ static int color (TR *R) {
   first = (int *)tmem(R, cells * sizeof(int));
   next = (int *)tmemraw(R, cells * sizeof(int));
   busy = (int *)tmem(R, (size_t)R->nnodes * sizeof(int));
-  if (!first || !next || !busy) return 0;
+  w = (Web *)tmemraw(R, cells * sizeof(Web));
+  if (!first || !next || !busy || !w) return 0;
   for (n = 0; n < R->nnodes; n++)
     for (s = 0; s < R->ns; s++)
       for (i = 0; i < 2; i++, x++) {
-        int r;
-        if (!((i ? OUT(R, n) : IN(R, n))[s] & ST_REG) || !R->nodes[n].reach)
-          continue;
-        r = webfind(R, x);
-        nw += (first[r] == 0);
+        int r, v = (i ? OUT(R, n) : IN(R, n))[s];
+        if (!(v & ST_REG) || !R->nodes[n].reach) continue;
+        R->web[x] = r = webfind(R, x);
+        if (first[r] == 0) {
+          w[nw].root = r; w[nw].wt = R->wwt[r];
+          w[nw++].isf = (TYPE(v) == TY_FLT);
+        }
         next[x] = first[r]; first[r] = x + 1;
       }
-  w = (Web *)tmem(R, (size_t)nw * sizeof(Web));
-  if (w == NULL) return 0;
-  for (i = 0, n = 0; i < nw; n++)
-    if (first[n] != 0) {
-      x = first[n] - 1;
-      s = x / 2 % R->ns; x = (x & 1) ? OUT(R, x / (2 * R->ns))[s]
-                                     : IN(R, x / (2 * R->ns))[s];
-      w[i].root = n; w[i].wt = R->wwt[n];
-      w[i++].isf = (TYPE(x) == TY_FLT);
-    }
   qsort(w, (size_t)nw, sizeof(Web), cmpweb);
   memset(R->wcol, -1, cells);
   for (i = 0; i < nw; i++) {
@@ -4372,8 +4370,9 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   ns = (size_t)R->ns;
   R->maxnodes = R->nb * TR_PCNODES;
   if (R->maxnodes > TR_MAXNODES) R->maxnodes = TR_MAXNODES;
-  R->antin = (unsigned char *)tmem(R, nb * ns);
-  R->antout = (unsigned char *)tmem(R, nb * ns);
+  R->nant = (R->ns + 7) & ~7;
+  R->antin = (unsigned char *)tmem(R, nb * (size_t)R->nant);
+  R->antout = (unsigned char *)tmem(R, nb * (size_t)R->nant);
   R->nodeof = (int *)tmem(R, nb * TR_PCNODES * sizeof(int));
   R->nodes = (TNode *)tmemraw(R, (size_t)R->maxnodes * sizeof(TNode));
   R->cur = (State *)tmem(R, ns * sizeof(State));

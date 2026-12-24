@@ -133,17 +133,23 @@ static int jit_default[NUM_OPCODES];
 
 #define jit_stname(i)	(jit_stencil_nblob + jit_stencil_noff[i])
 
-/* (ljitgen writes the names in strcmp order) */
+/* names to stencils: a hash table (process-wide, like 'jit_default') of their
+   numbers + 1; a stencil that finds its place taken goes to the next free one */
+static uint16_t jit_byname[1 << 13];
+
+/* the place of 'name', or the free one where it would be */
+static uint16_t *stplace (const char *name) {
+  const char *s;
+  uint32_t h = 0;
+  for (s = name; *s != '\0'; s++) h = h * 31 + (unsigned char)*s;
+  for (h = h * 2654435761u >> 19; jit_byname[h] != 0; h = (h + 1) & 0x1fff)
+    if (strcmp(jit_stname(jit_byname[h] - 1), name) == 0) break;
+  return &jit_byname[h];
+}
+
 int luaJ_findstencil (const char *name) {
-  int lo = 0, hi = JIT_NSTENCILS - 1;
-  while (lo <= hi) {
-    int mid = (lo + hi) / 2;
-    int c = strcmp(jit_stname(mid), name);
-    if (c == 0) return mid;
-    else if (c < 0) lo = mid + 1;
-    else hi = mid - 1;
-  }
-  return JIT_ST_NONE;
+  int i = *stplace(name);
+  return i > 0 ? i - 1 : JIT_ST_NONE;
 }
 
 
@@ -162,7 +168,7 @@ static void expandstencils (void) {
     s->nrel = r->nrel;
     s->tail_hole = r->tail_hole;
     s->csize = r->csize;
-    lua_assert(i == 0 || strcmp(jit_stname(i - 1), jit_stname(i)) < 0);
+    *stplace(jit_stname(i)) = (uint16_t)(i + 1);
   }
 }
 
