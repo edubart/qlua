@@ -1,6 +1,6 @@
 -- tier 2: a function whose callee is inlined gets others at times, too many of them, then
 -- always.
--- decide: deopts 533;
+-- decide: deopts 1063;
 local function one (x) return x * 2 + 1 end
 local function two (x) return x - 3 end
 local function three (x) return x // 2, 7 end
