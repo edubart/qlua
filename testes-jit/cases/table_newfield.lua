@@ -34,6 +34,9 @@ local function fill (n, del, int, bool, mt)
   end
   return same(a, b)
 end
+-- (a collection between the two stores marks a removed key as dead in one table
+-- before the other, which moves later keys)
+collectgarbage("stop")
 local big = 1 << 30
 local sum = 0
 for i = 1, 300 do
@@ -44,6 +47,7 @@ for i = 1, 300 do
   sum = sum + fill(i % 20, 9, big, big, {})
 end
 print(sum, fill(3000, big, big, big) > 2000, fill(3000, 5, 9, 9) > 500)
+collectgarbage("restart")
 
 -- constants as keys, with a template or without
 local function object (i)
