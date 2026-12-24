@@ -2413,12 +2413,13 @@ static int issource (TR *R, const State *d, int s) {
   return 0;
 }
 
-static int checkgiven (TR *R, int m, const Given *g);
+static int checkgiven (TR *R, int m, const Given *g, unsigned all);
 
 /* load or check the slots so that the state R->cur becomes the in-state
    of node m (EMIT), and the facts of 'given' in 'need'; guards leave to tier 1
    at m's pc */
 static int fixup (TR *R, int m, unsigned need) {
+  unsigned all;
   State *d = IN(R, m);
   int s, tpc = R->nodes[m].pc;
   R->vpc = tpc;
@@ -2426,8 +2427,8 @@ static int fixup (TR *R, int m, unsigned need) {
     vfree(R, &R->insave[(size_t)m * (size_t)R->ns], R->nodes[m].facts);
     R->weak = 1;
   }
-  for (; need; need &= need - 1)
-    if (!checkgiven(R, m, &R->given[__builtin_ctz(need)])) return 0;
+  for (all = need; need; need &= need - 1)
+    if (!checkgiven(R, m, &R->given[__builtin_ctz(need)], all)) return 0;
   for (s = 0; s < R->nr; s++)
     if (ISVT(R->cur[s]) && d[s] != R->cur[s] && !flush1(R, s)) return 0;
   for (s = 0; s < R->nr; s++) {  /* copies that do not stay pending */
@@ -2541,42 +2542,63 @@ static int turns (TR *R, int tpc) {
 /* (ANALYZE) at the end of a turn: what to give to node 'm' from now on */
 static void giveto (TR *R, int m) {
   int s, k, p, w0, w1, pc = R->nodes[m].pc, lo = pc, end = outerpc(R, R->pc);
+  int first = 1;
+  char wr[256];  /* written in the loop: another value in each turn */
   Facts f;
   for (k = 0; k < R->ngiven; k++) {
     Given *g = &R->given[k];
-    if (g->pc != pc || !g->on || (hasfact(R, g->s, g->f) &&
+    if (g->pc != pc || g->on == 0 || (hasfact(R, g->s, g->f) &&
                                   (g->c == g->f || hasfact(R, ROOM(R), g->c)))) continue;
-    g->on = hasfact(R, g->s, g->f);  /* the loop takes it away */
-    g->c = g->f; R->again = 1;  /* (or only the fact of its class) */
+    if (g->on > 0) R->again = 1;
+    g->on = hasfact(R, g->s, g->f) ? g->on : 0;  /* the loop takes it away */
+    g->c = g->f;  /* (or only the fact of its class) */
     memset(R->want, 0, (size_t)R->maxvn * sizeof(Facts));  /* (see 'lacks') */
   }
   if (GET_OPCODE(R->code[pc]) == OP_TFORCALL)
     lo = tgt(R, end = pc + 1, JIT_HOLE_TARGET);
-  for (s = 0; s < ROOM(R); s++) {
-    for (f = R->facts[s] & ~R->nodes[m].facts[s]; f; f &= f - 1) {
+  for (s = 0; s < R->nr + R->p->sizeupvalues; s++) {
+    if ((f = R->facts[s] & ~R->nodes[m].facts[s]) == 0) continue;
+    for (; first; first = 0) {
+      memset(wr, 0, sizeof(wr));
+      for (p = R->h; p < R->vn; p++) {
+        int o = inr(R, p) ? outerpc(R, p) : -1;
+        if (o < lo || o > end) continue;
+        wrslots(R, p, &w0, &w1);
+        for (; w0 < w1 && w0 < 256; w0++) wr[w0 & 255] = 1;
+      }
+    }
+    if (s < R->nr && (s > 255 || wr[s])) continue;
+    for (; f; f &= f - 1) {
       int i = __builtin_ctzll(f);
       const Layout *y = &R->layout[i];
       const Table *mt = NULL;
-      if (y->nc != 0 || !(y->ty == LY_GLOBAL ? y->key2 != NULL : y->ty == LY_METHOD) ||
+      if (!(y->ty == LY_GLOBAL ? y->nc == 0 && y->key2 != NULL : y->ty == LY_METHOD ?
+            y->nc == 0 : ISTYPED(y) && y->pc >= 0 && s < R->nr) ||
           findfb(R, y->pc, GETARG_A(R->code[y->pc]), 8) != NULL ||
           (y->ty == LY_METHOD &&
            (mt = classof(R, y->pc, GETARG_B(R->code[y->pc]))) == NULL)) continue;
       for (k = 0; k < R->ngiven; k++)
         if (R->given[k].pc == pc && R->given[k].s == s && R->given[k].f == i) break;
-      for (p = R->h; p < R->vn && k == R->ngiven && s < R->nr; p++) {
-        int o = inr(R, p) ? outerpc(R, p) : -1;
-        if (o < lo || o > end) continue;
-        wrslots(R, p, &w0, &w1);
-        if (s >= w0 && s < w1) k = MAXGIVEN;  /* (another value in each turn) */
-      }
       if (k == R->ngiven && k < MAXGIVEN) {
         Given *g = &R->given[R->ngiven++];
-        g->pc = pc; g->lo = lo; g->end = end; g->s = s; g->f = i; g->on = 1;
+        g->pc = pc; g->lo = lo; g->end = end; g->s = s; g->f = i; g->on = -1;
         g->c = mt ? layoutcl(R, 0, y->key, mt, LY_CLASS, y->cl) : i;
-        R->again = 1;
       }
     }
   }
+}
+
+/* at the end of an analysis: is there more to give?  Places of fields alone have
+   to be some for the size of the region: the analysis takes time */
+static void moregiven (TR *R) {
+  int k, n = 0;
+  for (k = 0; k < R->ngiven; k++)
+    if (R->given[k].on < 0)
+      n += ISTYPED(&R->layout[R->given[k].f]) ? 32 : TR_MAXNODES;
+  if (n == 0 || (n < R->nnodes && !R->again)) return;
+  for (k = 0; k < R->ngiven; k++)
+    if (R->given[k].on < 0) R->given[k].on = 1;
+  R->again = 1;
 }
 
 /* an edge into a loop at node 'm', or an entry: the facts that it is given, but
@@ -2587,7 +2609,7 @@ static unsigned given (TR *R, int m, Facts *facts, int entry) {
   for (k = 0; k < R->ngiven; k++) {
     const Given *g = &R->given[k];
     int cs = g->c == g->f ? g->s : ROOM(R);  /* the fact of a class */
-    if (!g->on || (g->pc != pc && !(entry && m > 0 && g->lo <= pc && pc <= g->end)) ||
+    if (g->on <= 0 || (g->pc != pc && !(entry && m > 0 && g->lo <= pc && pc <= g->end)) ||
         ((facts[g->s] & FACT(g->f)) && (facts[cs] & FACT(g->c)))) continue;
     need |= 1u << k;
     facts[g->s] |= FACT(g->f); facts[cs] |= FACT(g->c);
@@ -3545,6 +3567,7 @@ static int layoutchk (TR *R, int pc, int a, int t, uint32_t nc,
                       const TValue *key, int ty, Ref w, int *how) {
   int it, sized, s = srcof(R, a);
   int i = layoutof(R, nc, gcvalue(key), ty);
+  if (i < MAXFACTS) lookedup(R, i, pc);
   if (hasfact(R, s, i)) return 1;
   sized = nodeknown(R, s, nc, key) != 'b';
   if (how != NULL) *how = "ck"[sized];
@@ -4746,7 +4769,7 @@ static int bakelib (TR *R, int it, int pc, const TValue *v) {
 }
 
 /* the check of what 'g' gives to node 'm', on an edge to it (EMIT) */
-static int checkgiven (TR *R, int m, const Given *g) {
+static int checkgiven (TR *R, int m, const Given *g, unsigned all) {
   const Layout *y = &R->layout[g->f];
   int s = srcof(R, g->s), pc = y->pc, it;
   Facts *f = R->nodes[m].facts;
@@ -4763,6 +4786,22 @@ static int checkgiven (TR *R, int m, const Given *g) {
     TValue v;
     setfvalue(&v, (lua_CFunction)(uintptr_t)y->cl);
     return exititem(R, it = newitem(R, JIT_ST_tm_blibe), x) && bakelib(R, it, pc, &v);
+  }
+  if (ISTYPED(y)) {
+    int k, sized = 0, st = R->cur[s], t = ISCR;
+    Instruction i = R->code[pc];
+    for (k = 0; k < g - R->given; k++)
+      sized |= (all >> k & 1) && R->given[k].s == g->s && (f[g->s] & FACT(R->given[k].f))
+               && ISTYPED(&R->layout[R->given[k].f]) &&
+               (R->layout[R->given[k].f].nc & 0xff) == (y->nc & 0xff);
+    if ((st & ST_REG) && TYPE(st) == TY_TAB) t = R->creg[s];
+    else if (TYPE(st) == TY_TAB) { if (!ldslot(R, TY_TAB, ISCR, s)) return 0; }
+    else if (!flush1(R, s) || (it = loaditem(R, s, TY_TAB, 0, ISCR)) < 0 ||
+             !exititem(R, it, x)) return 0;
+    it = newitem(R, stidx("tm_bk%c%c_%d", "ck"[sized], TYC(y->ty), t));
+    if (!exititem(R, it, x)) return 0;
+    bake(R, it, y->nc, &KT(R, pc)[SETSFIELD(i) ? GETARG_B(i) : GETARG_C(i)]);
+    return 1;
   }
   if (s >= R->nr) {
     if (!R->cur[s] && !exititem(R, upvitem(R, JIT_ST_tr_upok, s), x)) return 0;
@@ -6767,6 +6806,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
     if (!plans(R)) goto done;
     do {
       if (!firstnodes(R) || !analyze(R)) goto done;
+      moregiven(R);
     } while (R->again);
     if (!mark(R)) goto done;
   } while (vlosers(R));

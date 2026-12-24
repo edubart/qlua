@@ -1,5 +1,5 @@
--- fuzzgen_given.lua SEED: random loops with loops inside that call methods and
--- functions of libraries in every turn, while the objects, their classes, the
+-- fuzzgen_given.lua SEED: random loops with loops inside that call methods,
+-- functions of libraries and read fields in every turn, while the objects, their classes, the
 -- methods and the tables of the functions change now and then ('given' in
 -- ljit_r_tr.c)
 local seed = tonumber(arg and arg[1]) or 1
@@ -40,28 +40,33 @@ local acts = {
   function (o) for i = 1, 9 do o["n" .. i] = i end end,
   function (o) B.__index = A end, function (o) B.__index = B end,
   function (o) collectgarbage("step") end,
+  function (o) o.v = o.v + 0.5 end, function (o) u1 = setmetatable({x = 1, z = 2, v = 4}, A) end,
+  function (o) o.x, o.v = nil, 5 end,
 }
 local list = {1, 2, 3, 4, 5, 6, 7}
 ]]
 local OBJ = {"o", "p", "u1", "u2", "(i % 3 == 0 and o or u1)", "(i > 4 and u2 or p)"}
 local n = 0
 local function value ()
-  local k = R(7)
+  local k = R(10)
   if k == 1 then return ("LIB.f(i + 0.5)")
   elseif k == 2 then return ("LIB.g(s * 0.5)")
   elseif k == 3 then return ("LIB.h(s, i)")
   elseif k == 4 then return ("math.floor(s / 3)")
+  elseif k == 8 then return pick(OBJ) .. ".v"
+  elseif k == 9 then return ("o.v + p.v * o.k")
+  elseif k == 10 then return pick{"o.x", "u1.k + u1.v", "A.k"}
   elseif k == 5 then return pick(OBJ) .. ":two(i, " .. R(9) .. ")"
   else return pick(OBJ) .. ":" .. pick{"get", "get", "put"} .. "(i)" end
 end
 local DIRECT = {"u1 = u2", "u2 = p", "o = u1", "p = o", "A.get = get9", "o.get = get9",
                 "LIB.f = ceil", "LIB.g = floor", "LIB.x = i", "o.v = 3", "A.k = 4",
-                "o.x = 'a'", "C.get = A.get", "LIB = {f = floor, g = ceil, h = max, x = 2}"}
+                "o.x = 'a'", "o.v = o.v + 0.5", "o = setmetatable({k = 2, v = 6}, B)", "p.k = 1.5", "C.get = A.get", "LIB = {f = floor, g = ceil, h = max, x = 2}"}
 local block
 local function stat (depth)
   local k = R(12)
   if k <= 5 then P("s = (s * 2 + %s) %% 100003", value())
-  elseif k == 6 then P("if i == %d and on then acts[%d](%s) end", R(7), R(18), pick{"o", "p", "u1"})
+  elseif k == 6 then P("if i == %d and on then acts[%d](%s) end", R(7), R(21), pick{"o", "p", "u1"})
   elseif k == 7 then P("if i == %d and on then %s end", R(7), pick(DIRECT))
   elseif k == 8 then P("if i %% %d == 0 then", R(4)); block(depth + 1, 2); P("end")
   elseif k == 9 then P("t[i] = %s", value())
