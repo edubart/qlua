@@ -242,6 +242,7 @@ void luaJ_closestate (lua_State *L) {
     jit_os_unmap(js->arena, ARENA_SIZE);
     __atomic_add_fetch(&arenasfreed, 1, __ATOMIC_RELAXED);
   }
+  free(js->t2.mem);
   free(js);
   G(L)->jit = NULL;
 }

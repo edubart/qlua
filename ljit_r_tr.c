@@ -280,6 +280,8 @@ enum { MO_NONE, MO_FLOOR, MO_CEIL, MO_SQRT, MO_ABS, MO_MIN, MO_MAX, MO_ASSERT,
 /* an array's value, and whether others there are of other classes */
 typedef struct TRSpec { TValue v; int mixed; } TRSpec;
 
+typedef struct TRChunk { struct TRChunk *next; size_t size; } TRChunk;
+
 typedef struct TR {
   lua_State *L;
   Proto *p;
@@ -339,7 +341,7 @@ typedef struct TR {
   int next;                       /* node to lay out next, or -1 */
   int role;                       /* of the items emitted now */
   unsigned long gain, bridges, total;
-  void *mem;                      /* chunks to free, linked */
+  TRChunk *mem;                   /* chunks to free, the largest first */
   char *top; size_t left;         /* free space of the last one */
   State *insave;                  /* the in-states before 'spill' */
   int weak;                       /* 'fixup' made one of them weaker */
@@ -362,17 +364,23 @@ typedef struct TR {
 #define FORCED(R,n)	((R)->nodes[n].forced)
 
 #define TR_CHUNK	((size_t)16 << 10)
+#define TR_KEEP		((size_t)1 << 20)
 
-/* memory that lives as long as the compilation; 'tmem': zeroed */
+/* memory that lives as long as the compilation; 'tmem': zeroed.  In chunks,
+   each larger than those before; one of up to TR_KEEP bytes stays for the next
+   compilation (new pages from the system cost more than what is done there) */
 static void *tmemraw (TR *R, size_t n) {
   char *m;
   n = (n + 16) & ~(size_t)15;  /* (never 0) */
   if (n > R->left) {
-    size_t k = n > TR_CHUNK ? n : TR_CHUNK;
-    void **c = (void **)malloc(16 + k);
-    if (c == NULL) { R->why = "out of memory"; return NULL; }
-    *c = R->mem; R->mem = c;
-    R->top = (char *)c + 16; R->left = k;
+    TRChunk *c;
+    size_t k = R->mem ? 2 * R->mem->size : TR_CHUNK;
+    if (k < n) k = n;
+    if ((c = (TRChunk *)malloc(sizeof(TRChunk) + k)) == NULL) {
+      R->why = "out of memory"; return NULL;
+    }
+    c->next = R->mem; c->size = k; R->mem = c;
+    R->top = (char *)(c + 1); R->left = k;
   }
   m = R->top;
   R->top += n; R->left -= n;
@@ -2775,6 +2783,7 @@ static int lowset (TR *R, int pc) {
     if (!flush1(R, a)) return 0;
     t = -1;
   }
+  v.ty = TY_UNK; v.reg = 0;
   if (isreg && !regopnd(R, &v, c)) return 0;
   if (fk && !toint(R, pc, &b)) return 0;
   item = (el < 0 && (!hs || luaJ_mutated("t2.hash.set"))) ? itemkey(R, &b)
@@ -4301,12 +4310,17 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   TR R_, *R = &R_;
   int pc, tries, first;
   unsigned char *code = NULL;
-  void *to = NULL;
+  void *to = NULL, **kept;
   size_t nb, ns;
   State *save;
   memset(R, 0, sizeof(*R));
-  R->L = L; R->p = p; R->r = r;
   if ((R->v = newver(L, g, ty)) == NULL) return NULL;
+  R->L = L; R->p = p; R->r = r;
+  kept = &luaJ_t2_stats(G(L)->jit)->mem;
+  if ((R->mem = (TRChunk *)*kept) != NULL) {
+    R->mem->next = NULL; *kept = NULL;
+    R->top = (char *)(R->mem + 1); R->left = R->mem->size;
+  }
   /* is it where the region is entered from now on?  A load that gave another
      type may do so again.  The type of a slot is a matter of this entry: the
      new version is one more choice, entered where its check fails, unless
@@ -4438,7 +4452,12 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
     to = R->xn > 0 ? code + R->items[R->xitem].off : R->at < 0 && g ? NULL : code;
     if (first) r->entry = code;
   }
-  while (R->mem != NULL) { void *m = R->mem; R->mem = *(void **)m; free(m); }
+  while (R->mem != NULL) {
+    TRChunk *c = R->mem;
+    R->mem = c->next;
+    if (*kept == NULL && c->size <= TR_KEEP) *kept = c;
+    else free(c);
+  }
   free(R->items); free(R->exits); free(R->stubs);
   free(R->pool);
   return to;
