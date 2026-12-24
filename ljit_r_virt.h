@@ -205,7 +205,7 @@ static int escapes (TR *R, int pc) {
   for (n = 0; n < 60 && inr(R, q); n++) {
     Instruction i = R->code[q];
     OpCode op = GET_OPCODE(i);
-    int a = GETARG_A(i), lo, hi, m, next = q + 1;
+    int a = GETARG_A(i), lo, hi, m, next = q + 1, was = s;
     if (R->retto[q] >= 0) {
       if (op != OP_MOVE || s != GETARG_B(i)) return 0;
       s = a; q = R->retto[q]; continue;
@@ -229,7 +229,8 @@ static int escapes (TR *R, int pc) {
     else if (testTMode(op) || op == OP_FORLOOP || op == OP_FORPREP ||
              op == OP_TFORPREP || op == OP_TFORCALL || op == OP_TFORLOOP ||
              op == OP_LFALSESKIP) return 0;
-    if (next <= q) return 0;
+    wrslots(R, q, &lo, &hi);
+    if (next <= q || (s == was && s >= lo && s < hi)) return 0;  /* (or it is gone) */
     q = next;
   }
   return 0;
