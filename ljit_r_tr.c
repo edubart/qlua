@@ -6964,7 +6964,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   c = iter ? GETARG_C(R->code[call]) + 1 : mm ? 2 - set : GETARG_C(R->code[call]);
   if (depth > 3 || R->nctx + part >= TR_MAXCTX ||
       (isvararg(q) && (mm || part || ((q->flag & PF_VATAB) && !luaJ_mutated("t2.varg.table")))) ||
-      q->sizecode > 70 ||
+      q->sizecode > 250 ||
       (depth > 1 && q->sizecode * depth * depth > 70 && !infor(R, pc)) ||
       (mm && !tail ? q->numparams > 2 + set : GETARG_B(R->code[pc]) == 0 ||
        ((isvararg(q) || part) && q->numparams > GETARG_B(R->code[pc]) - 1)) ||
@@ -7058,9 +7058,13 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
                                    nr < c - 1 ? nr : c - 1, 0);
   }
   R->inl[pc] = (short)x;
-  for (k = 0; k < q->sizecode; k++)
-    hasloop |= GET_OPCODE(q->code[k]) == OP_TFORLOOP ? 2 :
-               GET_OPCODE(q->code[k]) == OP_FORLOOP;
+  for (k = 0; k < q->sizecode; k++) {
+    OpCode op = GET_OPCODE(q->code[k]);
+    hasloop |= (op == OP_TFORLOOP) ? 2 : (op == OP_FORLOOP);
+    /* a long one with loops: its time goes there, and not to the call */
+    if (q->sizecode > 70 && !luaJ_mutated("t2.inl.loops") &&
+        (hasloop || (op == OP_JMP && GETARG_sJ(q->code[k]) < 0))) goto no;
+  }
   /* the code that is reached: no bridges, which would make the frame real, and
      no new tables beside loops, where the call costs little.  Of
      the ways of an '__index' function only that of the object at hand is
