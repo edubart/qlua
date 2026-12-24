@@ -649,7 +649,7 @@ static void ckbicall (Ck *K, CkSt *S, int n) {
 /* that a closure's upvalues are where those of context 'x' were */
 static uintptr_t ckups (Ck *K, int x) {
   TR *R = K->R;
-  return FNLAYOUT + (uintptr_t)layoutof(R, 0, R->ctx[x].cl, LY_UPS);
+  return FNLAYOUT + (uintptr_t)layoutof(R, 0, UPSKEY(&R->ctx[x]), LY_UPS);
 }
 
 /* node 'm' comes after this one: does its pc? */
