@@ -429,12 +429,6 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
     SET(f, vnew(K->pc, f)); SET(CMSLOT(R, K->pc), A[f]);
     for (s = 1; s < b; s++) SET(f + s, B[a + s - 1]);
   }
-  if (op == OP_CALL || op == OP_TAILCALL) {
-    int x;
-    for (x = R->inl[K->pc]; x != 0; x = R->ctx[x].alt)  /* (one of these) */
-      for (s = b - 1; s < R->ctx[x].p->numparams; s++)
-        SET(R->ctx[x].off + s, V_NIL);
-  }
   if (R->retto[K->pc] >= 0) {
     for (s = 0; op != OP_JMP && s < wanted(R, K->pc); s++)
       SET(a + s, ISBOOL(op) ? vnew(K->pc, a) :
@@ -833,6 +827,19 @@ static uintptr_t cknonew (TR *R) {
   return LAYOF(G(R->L)->tmname[TM_NEWINDEX], LY_NONEW);
 }
 
+/* a call goes on at 'pc' in the code of an inlined function: its missing
+   arguments are nil.  So may be slots that others have as parameters */
+static void ckparams (Ck *K, CkSt *S, int pc) {
+  TR *R = K->R;
+  Instruction i = R->code[K->pc];
+  int k = R->inl[K->pc], s = GETARG_B(i) - 1, off;
+  while (k != 0 && k != R->ctxof[pc]) k = R->ctx[k].alt;
+  if (k == 0 || (GET_OPCODE(i) != OP_CALL && GET_OPCODE(i) != OP_TAILCALL)) return;
+  for (off = R->ctx[k].off; off + s < R->nf; s++)
+    if (s < R->ctx[k].p->numparams || S->mem[off + s] == V_NIL)
+      S->L[S->w ? S->w : 1][off + s] = V_NIL;
+}
+
 /* node 'm' comes after this one: does its pc? */
 static void cknext (Ck *K, CkSt *S, int m) {
   TR *R = K->R;
@@ -844,6 +851,7 @@ static void cknext (Ck *K, CkSt *S, int m) {
   for (k = R->inl[K->pc]; k != 0 && R->ctx[k].start != to; ) k = R->ctx[k].alt;
   ck(k == 0 || R->ctx[k].nups == 0 || knownfn(S, ckcallee(K, S, k), ckups(K, k)),
      "upvalues not checked", k);
+  ckparams(K, S, to);
   if (GET_OPCODE(R->code[K->pc]) == OP_SETFIELD && !R->inl[K->pc] &&
       (k = ckvt(R, S->L[0][GETARG_A(R->code[K->pc])])) >= 0)  /* a new key? */
     ck(S->L[0][CNT(k)] <= 0xff || S->L[0][CNT(k)] == S->L[1][CNT(k)] ||
@@ -863,6 +871,7 @@ static void ckleave (Ck *K, CkSt *S, int pc, const Val *L) {
   TR *R = K->R;
   const Ctx *c = CT(R, pc);
   int s;
+  if (S->w) ckparams(K, S, pc);
   for (s = 0; s < R->nf && s < c->off + c->p->maxstacksize; s++)
     ck(S->mem[s] == L[s] || !cklive(K, L, pc, s, 0), "not stored at an exit", s);
   for (; c != R->ctx; c = &R->ctx[c->parent])  /* (whatever 'cklive' says) */
