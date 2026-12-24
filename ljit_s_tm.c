@@ -290,15 +290,16 @@ JIT_STENCIL(natm_##ks##_##t) {  \
     JIT_GOTO(X0);  \
   JIT_NEXT(); }
 
-/* any value in memory; (b) a boolean, whose value is not read either */
+/* any value in memory; (b) if it is a boolean, its value is not read */
 #define PMM(ks,K,t)  \
 JIT_STENCIL(pgetb_##ks##_##t) {  \
   Table *h = PH(t);  \
   T_ARRIDX(i_, K)  \
   if (jit_likely(i_ < h->asize) || JIT_MUTATED("t2.getb.bound")) {  \
     lu_byte tg_ = *(cast(lu_byte*, h->array) + sizeof(unsigned) + i_);  \
-    if (jit_likely(novariant(tg_) == LUA_TBOOLEAN) ||  \
-        JIT_MUTATED("t2.getb.tag")) {  \
+    if (jit_likely(!tagisempty(tg_)) || JIT_MUTATED("t2.getb.empty")) {  \
+      if (novariant(tg_) != LUA_TBOOLEAN && !JIT_MUTATED("t2.getb.tag"))  \
+        JIT_vRA->value_ = h->array[(lua_Integer)~i_];  \
       settt_(JIT_vRA, tg_); JIT_NEXT(); }  \
   }  \
   T_COLDREGS();  \
@@ -378,17 +379,17 @@ EACHI(RNG)
 /*
 ** ipairs: has the table in slot RB an item after index k, in the array part?  If
 ** it has none at all, the two variables (slot RA) are nil, and the loop ends; X1:
-** '__index' may give one.
+** '__index' may give one; X2: the hash part has one.  The table in
+** register t: the item to its slot (m) or, if it has that type, a scratch register.
 */
-#define IPNEXT(k)  \
-JIT_STENCIL(ipnext_##k) {  \
-  const TValue *rb = JIT_vRB;  \
-  if (jit_likely(ttistable(rb)) || JIT_MUTATED("t2.ip.table")) {  \
-    Table *h = hvalue(rb);  \
+#define IPNEXT(nm,k,TAB,ITEM,IFHASH)  \
+JIT_STENCIL(ipnext##nm) {  \
+  TAB {  \
     lua_Unsigned u = l_castS2U(I(k));  \
     const TValue *v = NULL;  \
     if (jit_likely(u < h->asize)) {  \
-      if (jit_likely(!tagisempty(*getArrTag(h, u)))) JIT_NEXT();  \
+      lu_byte tg = *getArrTag(h, u);  \
+      ITEM  \
     }  \
     else if (!isdummy(h)) {  \
       T_COLDREGS();  \
@@ -400,9 +401,32 @@ JIT_STENCIL(ipnext_##k) {  \
       if (h->metatable != NULL && !(h->metatable->flags & (1u << TM_INDEX)) &&  \
           !JIT_MUTATED("t2.ip.meta")) JIT_GOTO(X1);  \
       setnilvalue(s2v(ra)); setnilvalue(s2v(ra + 1));  \
-      JIT_GOTO(TARGET); } }  \
+      JIT_GOTO(TARGET); }  \
+    IFHASH }  \
   JIT_GOTO(X0); }
-EACHI(IPNEXT)
+#define IP_SLOT  \
+  const TValue *rb = JIT_vRB; Table *h = hvalue(rb);  \
+  if (jit_likely(ttistable(rb)) || JIT_MUTATED("t2.ip.table"))
+#define IP_ITEM(tagv,ASSIGN)  \
+  if (jit_likely(tg == (tagv)) || JIT_MUTATED("t2.ip.tag")) {  \
+    ASSIGN; JIT_NEXT(); }  \
+  if (!tagisempty(tg)) JIT_GOTO(X0);
+#define IP_1(k)	IPNEXT(_##k, k, IP_SLOT,  \
+  if (jit_likely(!tagisempty(tg))) JIT_NEXT();, )
+#define IP_2(t,k)  \
+  IPNEXT(m_5_##k##_##t, k, Table *h = PH(t);,  \
+    if (jit_likely(!tagisempty(tg))) {  \
+      TValue *r = s2v(JIT_RA + 1);  \
+      r->value_ = h->array[(lua_Integer)~u]; settt_(r, tg); JIT_NEXT(); }, JIT_GOTO(X2);)  \
+  IPNEXT(i_5_##k##_##t, k, Table *h = PH(t);,  \
+    IP_ITEM(LUA_VNUMINT, I(5) = h->array[(lua_Integer)~u].i), JIT_GOTO(X2);)  \
+  IPNEXT(t_5_##k##_##t, k, Table *h = PH(t);,  \
+    IP_ITEM(ctb(LUA_VTABLE), I(5) = h->array[(lua_Integer)~u].i), JIT_GOTO(X2);)  \
+  IPNEXT(f_7_##k##_##t, k, Table *h = PH(t);,  \
+    IP_ITEM(LUA_VNUMFLT, F(7) = h->array[(lua_Integer)~u].n), JIT_GOTO(X2);)
+EACHI(IP_1)
+#define IP_T(t)	T2_ID(IP_2,t)
+EACHR(IP_T)
 
 /*
 ** 'luaH_next' of the table in slot RB and the key in slot RA, to slot RA and the
