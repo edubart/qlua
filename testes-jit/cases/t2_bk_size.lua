@@ -32,7 +32,7 @@ for i = 4, N - 1, 4 do
 end
 print("wrong sums", wrong)
 
--- the same for a global of an inlined callee (tr_getglob, point t2.glob.size)
+-- the same for a global of an inlined callee (tm_bglobal, point t2.bk.size)
 wrong = 0
 for i = 4, N - 1, 4 do
   local key = keys[i + 1]
