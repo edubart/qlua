@@ -1,4 +1,4 @@
--- tier 2: functions of libraries and methods that a loop with others inside looks
+-- tier 2: functions of libraries, methods and places of fields that a loop with others inside looks
 -- up in every turn are checked on the edges into it ('given'; points
 -- t2.given.check, t2.upv.what)
 local floor, ceil = math.floor, math.ceil
@@ -160,4 +160,57 @@ do
   for _ = 1, 40 do lib(a, 40); get(a, 40) end
   env.M.f = ceil
   print(lib(a, 40), get(b, 40), get(a, 40))
+end
+
+-- fields: another layout or type between two entries, in a turn or an inner loop
+do
+  local function run (o, p, n, at, how)
+    local s = 0
+    for i = 1, n do
+      s = s + o.a * 2 + o.b + p.a + p.c
+      for j = 1, 2 do
+        s = s + j
+        if i == at and j == 1 then
+          if how == 1 then o.a = 0.5 elseif how == 2 then o.b = 7.25
+          elseif how == 3 then for k = 1, 9 do o["n" .. k] = k end
+          elseif how == 4 then rawset(p, "c", "3")
+          elseif how == 5 then o.a, o.z, o.a = nil, 1, 9
+          elseif how == 6 then o = {b = 5, a = 6, e = 1, f = 2, g = 3}
+          elseif how == 7 then o = p elseif how == 8 then p.a = nil end
+        end
+      end
+      s = s + o.a - p.c * 3
+    end
+    return s
+  end
+  local function objs ()
+    return {a = 1, b = 2, c = 3}, {c = 1.5, a = 2.5, b = 1, d = 8}
+  end
+  local o, p = objs()
+  for _ = 1, 40 do run(o, p, 40, 0, 0) end
+  for how = 0, 8 do
+    o, p = objs()
+    print(how, pcall(run, o, p, 40, 11, how))
+    print(how, pcall(run, o, p, 40, 0, 0))
+    o, p = objs()
+    print(how, pcall(run, p, o, 40, 0, 0))
+    print(how, pcall(run, o, p, 40, 0, 0))
+  end
+  print(pcall(run, "x", p, 40, 0, 0))
+  print(pcall(run, o, nil, 40, 0, 0))
+  print(run({a = 1, b = 2, c = 3, x = 1}, {a = 1, b = 2, c = 3}, 40, 0, 0))
+  local function sum (o, p, n)
+    local s = 0
+    for i = 1, n do
+      s = s + o.a * 2 + o.b
+      for j = 1, 2 do s = s + j end
+      s = s - p.a * 3 + p.b
+    end
+    return s
+  end
+  o, p = {a = 1, b = 2}, {a = 1.5, b = 2}
+  for _ = 1, 40 do sum(o, p, 40) end
+  print(sum({b = 7, a = 1}, p, 40), sum({a = 1, b = 7}, p, 40), sum(o, {b = 4.5, a = 1.5}, 40))
+  print(sum({x = 1, a = 3, b = 7}, p, 40), sum({a = 1.5, b = 2}, p, 40), sum(o, o, 40))
+  print(sum(o, {a = "2", b = "7"}, 40), pcall(sum, o, {b = 2}, 40), pcall(sum, o, "p", 40))
 end
