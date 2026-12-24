@@ -15,7 +15,7 @@ local calls = {
   "FL(2.5)", "SQ(4)", "AB(-3)",
   -- called without a C frame (ljit_r_lib.c)
   "math.min(1, 2, 3)", "table.unpack(T)", "table.concat(T)",
-  "string.format('%s:%d %.1f', 'a', 5, 0.5)", "string.format('%s:%d', 'a', 5)",
+  "string.format('%s:%d %.1e', 'a', 5, 0.5)", "string.format('%s:%d', 'a', 5)",
   "select(3, ipairs(T))",
   -- yields without a longjmp (ljit_r_call.c)
   "coroutine.yield()",

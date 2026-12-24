@@ -118,6 +118,28 @@ static int shortconcat (lua_State *L, StkId ra, unsigned int n) {
 
 
 /*
+** Make strings of the numbers among the 'n' operands at 'ra', as 'luaV_concat'
+** would: the last one first, and only if all are strings or numbers (else a
+** metamethod may get the number).  Returns whether there was one.
+*/
+static int numbers (lua_State *L, StkId ra, unsigned int n) {
+  unsigned int i, some = 0;
+  for (i = 0; i < n; i++) {
+    if (!ok("num", ttisstring(s2v(ra + i)) || ttisnumber(s2v(ra + i)))) return 0;
+    some |= ttisnumber(s2v(ra + i));
+  }
+  for (i = n; some && i-- > 0; ) {
+    if (ttisnumber(s2v(ra + i))) {
+      char b[LUA_N2SBUFFSZ];
+      size_t l = luaJ_num2str(s2v(ra + i), b);
+      setsvalue2s(L, ra + i, luaS_newlstr(L, b, l));
+    }
+  }
+  return cast_int(some);
+}
+
+
+/*
 ** OP_CONCAT: 'L->top = ra + n; ProtectNT(luaV_concat(L, n));
 ** checkGC(L, L->top)'.  A yield inside a __concat metamethod is
 ** completed by 'luaV_finishOp' (savedpc - 1 is this CONCAT).
@@ -125,8 +147,10 @@ static int shortconcat (lua_State *L, StkId ra, unsigned int n) {
 void luaJ_h_concat (lua_State *L, CallInfo *ci, StkId ra, unsigned int n) {
   (void)ci;
   L->top.p = ra + n;  /* mark the end of concat operands */
-  if (!shortconcat(L, ra, n))
-    luaV_concat(L, cast_int(n));
+  if (!shortconcat(L, ra, n)) {
+    if (!numbers(L, ra, n) || !shortconcat(L, ra, n))
+      luaV_concat(L, cast_int(n));
+  }
   luaC_condGC(L, (void)0, (void)0);  /* 'luaV_concat' ensures correct top */
   luai_threadyield(L);
 }

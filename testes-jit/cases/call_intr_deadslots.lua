@@ -53,6 +53,10 @@ local calls = {
   ult = "math.ult(1, 2)",
   byteo = "string.byte(x, 9)",
   -- called without a C frame (ljit_r_lib.c)
+  tostrs = "tostring(x)",
+  tostri = "tostring(17)",
+  tostrf = "tostring(1.5)",
+  fmtn = "string.format('%s %5s', 17, x)",
   concat = "table.concat({'p', 'q'})",
   concats = "table.concat({'p', 'q'}, '-')",
   remove = "table.remove({5, 6, 7})",
