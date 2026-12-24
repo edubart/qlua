@@ -52,6 +52,7 @@ typedef struct CkSt {
   int t1call;  /* this CALL ran in a stencil of tier 1 */
   int mix;  /* math.min or max of numbers of two types: in memory */
   int top;  /* the slot of L->top after a builtin that was open, or 0 */
+  int setmt;  /* setmetatable ran */
   int leaves;  /* this is an exit */
   int is;  /* the test of a type: 1: succeeded, 2: failed */
   int num;  /* the first operand is a number, and these have no metatable */
@@ -541,21 +542,26 @@ static void ckway (Ck *K, const CkSt *S, int to) {
   ck(!inr(R, to) || !BIT(LV(R, to), a), "result of type is read", a);
 }
 
+/* what the call of builtin 'n' needs was checked */
+static void ckbicall (Ck *K, CkSt *S, int n) {
+  TR *R = K->R;
+  const Val *B = &S->L[0][GETARG_A(R->code[K->pc])];
+  if (S->setmt) return;  /* (before 'tr_setmt') */
+  ckbiroom(K, S, CALLTOP(R, K->pc));
+  ck(knownfn(S, B[0], FNLAYOUT + (uintptr_t)layoutof(R, 0,
+       (void *)(uintptr_t)R->fns[n], 0)), "function not checked", n);
+  ck(n != MO_ASSERT || vtype(S, B[1]) || knownfn(S, B[1], FNTRUE),
+     "assert of what may be false", 0);
+  ck(n != MO_SETMT || ckvt(R, B[1]) < 0 || knownfn(S, B[2], FNMT),
+     "metatable not checked", 0);
+}
+
 /* node 'm' comes after this one: does its pc? */
 static void cknext (Ck *K, CkSt *S, int m) {
   TR *R = K->R;
   int t[2], n, to = R->nodes[m].pc;
   if (K->n < 0) return;  /* (an entry) */
-  if ((n = ckbuiltin(K, S)) != MO_NONE) {
-    const Val *B = &S->L[0][GETARG_A(R->code[K->pc])];
-    ckbiroom(K, S, CALLTOP(K->R, K->pc));
-    ck(knownfn(S, B[0], FNLAYOUT + (uintptr_t)layoutof(R, 0,
-         (void *)(uintptr_t)R->fns[n], 0)), "function not checked", n);
-    ck(n != MO_ASSERT || vtype(S, B[1]) || knownfn(S, B[1], FNTRUE),
-       "assert of what may be false", 0);
-    ck(n != MO_SETMT || ckvt(R, B[1]) < 0 || knownfn(S, B[2], FNMT),
-       "metatable not checked", 0);
-  }
+  if ((n = ckbuiltin(K, S)) != MO_NONE) ckbicall(K, S, n);
   ck(!S->store, "field not stored", 0);
   ckway(K, S, to);
   n = succs(R, K->pc, t);
@@ -994,6 +1000,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("tr_setmt")) {
     ck(ra == a && builtin(R, K->pc, 0) == MO_SETMT, "another function", ra);
     ck(S->mem[a + 1] == B[a + 1] && S->mem[a + 2] == B[a + 2], "operand", a);
+    ckbicall(K, S, MO_SETMT); S->setmt = 1;
     S->mem[a] = S->L[1][a]; cknolayouts(K, S);
   }
   else if (IS("tr_vmethod")) {

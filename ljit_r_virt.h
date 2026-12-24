@@ -390,10 +390,19 @@ static Ref vleave (TR *R, int pc) {
   return newexit(R, EX_GUARD, pc, pc, GETARG_A(R->code[pc]), 3);
 }
 
-/* field 'j' of table 'k' := slot 'c', or the constant 'v'.  -1: not possible */
-static int vset (TR *R, int pc, int k, int j, int c, const TValue *v) {
+/* a check that slot 'c', to be a field, is not nil */
+static int notnil (TR *R, int pc, int c) {
+  int m;
+  if (ISVT(R->cur[srcof(R, c)]) || TYPE(R->cur[srcof(R, c)])) return 1;
+  return (m = memof(R, c)) >= 0 && (R->mode != M_EMIT ||
+         exititem(R, slotitem(R, JIT_ST_tr_notnil, m), vleave(R, pc)));
+}
+
+/* field 'j' of table 'k' := slot 'c' ('notnil'), or the constant 'v'.  -1: not
+   possible */
+static int vset (TR *R, int k, int j, int c, const TValue *v) {
   const VObj *o = &R->vo[k];
-  int s, m, n = 0;
+  int s, n = 0;
   for (s = 0; s < R->nr; s++)
     if (ISVTOF(R->cur[s], k)) { n = R->cur[s]; break; }
   if (j < 0 || j > VTCOUNT(n) || (j == VTCOUNT(n) && (n & VT_META)) ||
@@ -401,12 +410,7 @@ static int vset (TR *R, int pc, int k, int j, int c, const TValue *v) {
   if (v != NULL) { if (!setconst(R, o->f + j, v)) return 0; }
   else {
     s = srcof(R, c);
-    if (ISVT(R->cur[s])) { if (vhas(R, SRC(R->cur[s]), k)) return -1; }
-    else if (!TYPE(R->cur[s])) {
-      if ((m = memof(R, c)) < 0) return 0;
-      if (R->mode == M_EMIT &&
-          !exititem(R, slotitem(R, JIT_ST_tr_notnil, m), vleave(R, pc))) return 0;
-    }
+    if (ISVT(R->cur[s]) && vhas(R, SRC(R->cur[s]), k)) return -1;
     if (!copyslot(R, o->f + j, c)) return 0;
   }
   if (j == VTCOUNT(n))
@@ -434,14 +438,16 @@ static int vself (TR *R, int pc, int k) {
   int a = GETARG_A(i), m, it;
   const TValue *v;
   uint32_t n1, n2;
+  Ref w;
   if (mt == NULL || findfb(R, pc, a, 3) != NULL ||
       (n1 = nodeof(mt, G(R->L)->tmname[TM_INDEX], &v)) == 0 || !ttistable(v) ||
       (n2 = nodeof(hvalue(v), key, &v)) == 0) return -1;
   if (R->mode == M_MARK) R->gain += 2 * R->w;
   if ((m = memof(R, VMETA(o))) < 0) return 0;
+  w = leavenode(R, pc);
   if (!copyslot(R, a + 1, GETARG_B(i)) || !killcopies(R, a)) return 0;
   if (R->mode == M_EMIT) {
-    if (!exititem(R, it = slotitem(R, JIT_ST_tr_vmethod, a), leavenode(R, pc)))
+    if (!exititem(R, it = slotitem(R, JIT_ST_tr_vmethod, a), w))
       return 0;
     R->items[it].rb = (uint32_t)m * sizeof(StackValue);
     R->items[it].baked = 1;
@@ -575,13 +581,15 @@ static int lowvirt (TR *R, int pc) {
         int s = srcof(R, a + j);
         if (ISVT(R->cur[s]) ? vhas(R, SRC(R->cur[s]), k) : 0) return -1;
       }
+      for (j = 1; j <= n; j++) if (!notnil(R, pc, a + j)) return 0;
       for (j = 1; j <= n; j++)
-        if (vset(R, pc, k, vfield(o, NULL, j), a + j, NULL) != 1) return 0;
+        if (vset(R, k, vfield(o, NULL, j), a + j, NULL) != 1) return 0;
     }
     else {
       j = op == OP_SETI ? vfield(o, NULL, b)
                         : vfield(o, tsvalue(&KT(R, pc)[b]), 0);
-      r = vset(R, pc, k, j, c, GETARG_k(i) ? &KT(R, pc)[c] : NULL);
+      if (!GETARG_k(i) && !notnil(R, pc, c)) return 0;
+      r = vset(R, k, j, c, GETARG_k(i) ? &KT(R, pc)[c] : NULL);
       if (r != 1) return r;
     }
     if (R->mode == M_MARK) R->gain += 2 * R->w;
