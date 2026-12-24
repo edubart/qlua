@@ -133,9 +133,9 @@ JIT_STENCIL(TFORPREP) {
 ** 'lua_geti' is luaV_fastgeti; an absent key reads nil only when no
 ** '__index' can answer (luaV_finishget: the metatable's cached absence
 ** flag), else the real call, as for tables with a hash part at the end of
-** their array.  The C function's pushes (i at ra + 6, the value at ra + 7)
-** stay where the real call leaves them, the results are adjusted to C values
-** as 'moveresults' does and L->top = ra + 3 + C as after the call.
+** their array.  The temporaries above the results keep what they had (not
+** what the C function pushes), the results are adjusted to C values as
+** 'moveresults' does and L->top = ra + 3 + C as after the call.
 ** ipairsaux has no GC point and cannot yield.
 */
 
@@ -163,16 +163,12 @@ JIT_STENCIL(TFORPREP) {
       if (jit_unlikely(tagisempty(tag)) && mt != NULL &&  \
           !(mt->flags & (1u << TM_INDEX)) && !JIT_MUTATED("t1.iter.mt"))  \
         goto slow;  /* (luaV_finishget: '__index') */  \
-      setobjs2s(L, ra + 5, ra + 3);  /* copies that the results leave */  \
-      setivalue(s2v(ra + 6), k);  /* lua_pushinteger */  \
       if (jit_likely(!tagisempty(tag))) {  /* two results: k, v */  \
         Value v = arr[(lua_Integer)~u];  \
-        s2v(ra + 7)->value_ = v; settt_(s2v(ra + 7), tag);  \
         setivalue(s2v(ra + 3), k);  \
         s2v(ra + 4)->value_ = v; settt_(s2v(ra + 4), tag);  \
       }  \
       else {  /* one result: nil */  \
-        setnilvalue(s2v(ra + 7));  \
         setnilvalue(s2v(ra + 3));  \
         setnilvalue(s2v(ra + 4));  \
       }  \
