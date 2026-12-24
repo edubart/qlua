@@ -2,10 +2,6 @@
 ** $Id: ljit_r_table.c $
 ** Copy-and-patch JIT: TABLE family selector and helpers (normal ABI)
 ** See Copyright Notice in lua.h
-**
-** Owns: GETTABUP, GETTABLE, GETI, GETFIELD, SETTABUP, SETTABLE,
-** SETI, SETFIELD, SELF, LEN, NEWTABLE (EXTRAARG: CONT = pc+2), SETLIST
-** (EXTRAARG when k: CONT = pc+2; vB=0 reads L->top).
 */
 
 #define ljit_r_table_c
