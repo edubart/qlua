@@ -1867,14 +1867,20 @@ static int news (TR *R, const unsigned char *chg, int n, const int *t, int k) {
 
 static int isbridge (TR *R, int pc);
 /* which of the successors 't' (1, 2) of the end of a 'for' loop leaves it?  0:
-   another instruction, or the loop has no bridge.  With one, what is used after
-   the loop would be checked again in every turn */
+   another instruction, or not every turn takes a bridge (no jump goes past it,
+   as far as 'skip').  With one, what is used after the loop would be checked
+   again in every turn */
 static int wayout (TR *R, int pc, const int *t) {
   OpCode op = GET_OPCODE(R->code[pc]);
-  int q = pc, ip = (op == OP_TFORCALL && R->ipair[pc]);
+  int ip = (op == OP_TFORCALL && R->ipair[pc]), skip = 0, q, j, u[MAXFNS];
   if (op != OP_FORLOOP && op != OP_TFORLOOP && !ip) return 0;
-  while (--q >= t[!ip])
-    if (isbridge(R, q)) return 1 + ip;
+  for (q = t[!ip]; q < pc; q++) {
+    if (q >= skip && isbridge(R, q)) return 1 + ip;
+    op = GET_OPCODE(R->code[q]);
+    if (op == OP_FORPREP || op == OP_TFORPREP) continue;
+    for (j = succs(R, q, u); j-- > 0; )
+      if (u[j] > q + 1 && u[j] > skip) skip = u[j];
+  }
   return 0;
 }
 
@@ -2459,39 +2465,55 @@ static int knowsmore (TR *R, const State *s, int n) {
   return 0;
 }
 
-/* checks of methods and classes in 'f', of what stays in slot 's' in loop 'h' */
-static Facts lasting (TR *R, int h, int s, Facts f) {
-  int i, pc, lo, hi;
+/* the facts that are checks of methods, or of what is of type 'ty' */
+static Facts ofmeth (TR *R, int ty) {
+  Facts f = 0;
+  int i;
   for (i = 0; i < R->nlayout; i++)
-    if (R->layout[i].ty != LY_METHOD && R->layout[i].ty != LY_CLASS) f &= ~FACT(i);
-  for (pc = R->h; pc < R->vn && f != 0; pc++) {
-    if (!inr(R, pc) || R->loop[pc] != h) continue;
-    wrslots(R, pc, &lo, &hi);
-    if (s >= lo && s < hi) f = 0;
-  }
+    if (R->layout[i].ty == LY_METHOD || R->layout[i].ty == ty) f |= FACT(i);
   return f;
 }
 
+/* does what is in slot 's' stay there in loop 'h'? */
+static int lasting (TR *R, int h, int s) {
+  return s < R->nf ? !BIT(&R->lw[h * 4], s) : !(R->lw[h * 4 + 3] >> 63);
+}
+
 /* An iteration of loop 'h' that is not a steady one ends: does it lack the check
-   of a method, of an object that stays in its slot, that others made ('want')?
+   of a method or class, of an object that stays in its slot, that others made ('want')?
    Then the next one is not steady either, so that a method called behind a
    condition is looked up once.  What is wanted has to be known from the start:
    when it grows, and the steady node 'm' exists, the analysis begins again */
 static int lacks (TR *R, int h, int m) {
-  Facts all = 0, f;
+  Facts all = 0, f, of = ofmeth(R, LY_CLASS);
   int s;
   for (s = 0; s < R->ns; s++) all |= R->facts[s];
   for (s = 0; s < R->ns && R->mode == M_ANALYZE; s++)
-    if ((f = lasting(R, h, s, R->facts[s] & ~R->want[h])) != 0) {
+    if ((f = R->facts[s] & of & ~R->want[h]) != 0 && lasting(R, h, s)) {
       if (m >= 0) R->again = 1;
       R->want[h] |= f;
     }
   return (R->want[h] & ~all) != 0;
 }
 
+/* The ways through a counted loop meet at its FORLOOP, at node 'n': when some
+   lack such a check, they have to be told apart there, not after it */
+static void waysmeet (TR *R, int h, int tpc, int n) {
+  Facts of;
+  int s;
+  if (GET_OPCODE(R->code[tpc]) != OP_FORLOOP || R->mode != M_ANALYZE || n < 0) return;
+  for (s = 0, of = ofmeth(R, LY_METHOD); s < R->ns; s++)
+    if (((R->facts[s] ^ R->nodes[n].facts[s]) & of) && lasting(R, h, s)) {
+      R->lhead[h] = tpc; R->again = 1;
+      return;
+    }
+}
+
 /* the node of 'tpc' for state 's' */
 static int route (TR *R, int tpc, const State *s) {
   int *v = &R->nodeof[(tpc - R->h) * TR_PCNODES], h = R->loop[tpc];
+  if (h >= 0 && h == R->loop[R->nodes[R->n].pc] && tpc != R->lhead[h])
+    waysmeet(R, h, tpc, v[R->nodes[R->n].steady]);
   if (h >= 0 && h == R->loop[R->nodes[R->n].pc] &&
       (R->nodes[R->n].steady || (tpc == R->lhead[h] && !lacks(R, h, v[1])))) {
       /* (only its end jumps there) */

@@ -74,10 +74,22 @@ static const lua_Number p10[] = {1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9,
   1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
 #define NP10	10  /* those that 'luaJ_num2str' tries */
 
-/* the decimal digits of 'u' end at 'e'; returns where they start */
+/*
+** The decimal digits of 'u' end at 'e'; returns where they start (writes up to
+** 7 bytes before).
+*/
 static char *digits (char *e, lua_Unsigned u) {
-  do { *--e = cast_char('0' + u % 10); } while ((u /= 10) != 0);
-  return e;
+  unsigned long long w;
+  char *b;
+  for (; u >= 100000000; u /= 100000000) {
+    w = jit_8digits(cast_uint(u % 100000000)) | JIT_ASCII0;
+    memcpy(e -= 8, &w, 8);
+  }
+  w = jit_8digits(cast_uint(u));
+  b = e - jit_ndigits(w);
+  w |= JIT_ASCII0;
+  memcpy(e - 8, &w, 8);
+  return b;
 }
 
 /* the same with a point (if not 0) before the last 'k' */
@@ -100,12 +112,15 @@ unsigned luaJ_num2str (const TValue *o, char *buff) {
   char num[2 * MAXNUM], *const e = num + MAXNUM, *b;
   int neg;
   if (ttisinteger(o)) {
+    unsigned long long w;
+    unsigned int l = jit_int2word(ivalue(o), &w);
+    if (l > 0) { memcpy(buff, &w, 8); return l; }
     neg = (ivalue(o) < 0);
     b = digits(e, neg ? 0u - l_castS2U(ivalue(o)) : l_castS2U(ivalue(o)));
   }
   else {
     const lua_Number n = fltvalue(o), a = l_mathop(fabs)(n);
-        lua_Unsigned u = 0;
+    lua_Unsigned u = 0;
     int k = 0;
     neg = (signbit(n) != 0);
     if (a != 0) {
@@ -734,6 +749,11 @@ static int f_format (lua_State *L, StkId a, int n) {
         if (*f == 'x')
           do { *--p = "0123456789abcdef"[u & 15]; } while ((u >>= 4) != 0);
         else {
+          unsigned long long w;
+          if (width == 0 && (l = jit_int2word(ivalue(o), &w)) > 0) {
+            memcpy(b, &w, 8); b += l;
+            continue;
+          }
           neg = (ivalue(o) < 0);
           p = digits(p, neg ? 0u - u : u);
         }

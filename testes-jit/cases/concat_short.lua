@@ -1,5 +1,6 @@
 -- concatenation in one step (shortconcat, ljit_r_load.c; points t1.concat.*):
--- results around 40 and 240 bytes, empty strings, numbers, long strings, metamethods, dead slots, the memory it takes
+-- results around 40 and 240 bytes, empty strings, numbers, long strings,
+-- metamethods, dead slots, the memory it takes
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 local rep = string.rep
 local abc = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -49,7 +50,8 @@ case("long", function ()              -- 236 to 244 bytes in all
   end
   local l = rep("l", 100)             -- the same object, not a copy
   local p = string.format("%p", l)
-  return bad, sum, string.format("%p", c2(l, "")) == p, string.format("%p", c2("", l)) == p, c3(l, "", l) == l .. l
+  return bad, sum, string.format("%p", c2(l, "")) == p, string.format("%p", c2("", l)) == p, c3(l, "", l) == l .. l,
+         c5(rep("m", 220), rep("n", 230), rep("o", 240), rep("p", 210), rep("q", 200))
 end)
 case("numbers", function ()
   local o = {}
@@ -91,7 +93,7 @@ case("dead", function ()
          dump(g, "", "b"), dump(g, "a", ""), dump(g, "a", 5)
 end)
 -- numbers, which are written straight into the result: around 40 bytes
--- (t1.concat.numlen), with empty strings, and before what has a metamethod
+-- (t1.concat.len), with empty strings, and before what has a metamethod
 case("numbers", function ()
   local bad, n = 0, 0
   local nums = {0, -1, 7, 1234567, math.mininteger, math.maxinteger, 0.5, -0.0, 1e15, 1e100,
@@ -132,7 +134,7 @@ print("gc", n)
 collectgarbage("incremental")
 
 -- many long numbers: the text of each has to be followed by the check of the
--- length, as the next one is written behind it (point t1.concat.numlen)
+-- length, as the next one is written behind it (point t1.concat.len)
 do
   local function cat (a, b) return a .. b .. a .. b .. a .. b .. a .. b .. a .. b .. a .. b .. a .. b .. a .. b end
   for i = 1, 100 do
