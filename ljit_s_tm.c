@@ -362,15 +362,19 @@ JIT_STENCIL(psetm_##ks##_##t) {  \
 ** next slot), are floats in the array part.  rget, rset: one of them.  arr: the
 ** address of the array, for xget and xset (below): the same, by it.
 */
-#define RITEM(k)	(hvalue(JIT_vRB)->array[-l_castU2S(KEY(k))].n)
-#define XITEM(k,t)	(((Value *)(uintptr_t)I(t))[-l_castU2S(KEY(k))].n)
+#define RITEM(k)	(hvalue(JIT_vRB)->array[-l_castU2S(KEY(k))])
+#define XITEM(k,t)	(((Value *)(uintptr_t)I(t))[-l_castU2S(KEY(k))])
 #define ARR(t)  \
 JIT_STENCIL(arr_##t) {  \
   I(t) = (lua_Integer)(uintptr_t)hvalue(JIT_vRB)->array; JIT_NEXT(); }
 EACHR(ARR)
 #define RGS(k,d)  \
-JIT_STENCIL(rgetf_##d##_##k) { F(d) = RITEM(k); JIT_NEXT(); }  \
-JIT_STENCIL(rsetf_##d##_##k) { RITEM(k) = F(d); JIT_NEXT(); }
+JIT_STENCIL(rgetf_##d##_##k) { F(d) = RITEM(k).n; JIT_NEXT(); }  \
+JIT_STENCIL(rsetf_##d##_##k) { RITEM(k).n = F(d); JIT_NEXT(); }
+#define RGI(k,d)  \
+JIT_STENCIL(rgeti_##d##_##k) { I(d) = RITEM(k).i; JIT_NEXT(); }
+#define RSI(k,d)  \
+JIT_STENCIL(rseti_##d##_##k) { RITEM(k).i = I(d); JIT_NEXT(); }
 #if defined(__SSE4_1__)
 typedef long long T2Tags __attribute__((vector_size(16), aligned(1)));
 /* the tags from p on, 32 at a time, while more than 32 are left before 'e' */
@@ -387,11 +391,11 @@ typedef long long T2Tags __attribute__((vector_size(16), aligned(1)));
 #else
 #define T2_TAGS32(p,e,x)
 #endif
-#define RNG(k)  \
-JIT_STENCIL(rchk_##k) {  \
+#define RCHK(nm,k,tag)  \
+JIT_STENCIL(rchk##nm##_##k) {  \
   const Table *h = hvalue(JIT_vRB);  \
   lua_Unsigned u = KEY(k) - 1u, n = l_castS2U(ivalue(JIT_vRA));  \
-  uint64_t w, x = LUA_VNUMFLT * (uint64_t)0x0101010101010101u;  \
+  uint64_t w, x = tag * (uint64_t)0x0101010101010101u;  \
   const lu_byte *p, *e;  \
   __asm__("" : "+r"(x));  \
   if (jit_unlikely((ivalue(s2v(JIT_RA + 1)) != 1 &&  \
@@ -413,8 +417,10 @@ JIT_STENCIL(rchk_##k) {  \
       T2_X0IF(w != x, "t2.items.tags")  \
     }  \
   }  \
-  JIT_NEXT(); }  \
-T2_FD(RGS,k)
+  JIT_NEXT(); }
+#define RNG(k)  \
+RCHK(f, k, LUA_VNUMFLT) RCHK(i, k, LUA_VNUMINT)  \
+T2_FD(RGS,k) T2_IS(RGI,k) T2_IR(RSI,k)
 EACHI(RNG)
 
 /*
@@ -870,12 +876,16 @@ BK_LIB(blibe, JIT_UPVAL(), 0)
 #define PF_SET(k,K,t,d)	PSI(d,k,K,t)
 #define PF_KSET(k,t,d)	KSI(d,k,t)
 #define PF_X(k,t,d)  \
-  JIT_STENCIL(xgetf_##d##_##k##_##t) { F(d) = XITEM(k, t); JIT_NEXT(); }  \
-  JIT_STENCIL(xsetf_##d##_##k##_##t) { XITEM(k, t) = F(d); JIT_NEXT(); }  \
+  JIT_STENCIL(xgetf_##d##_##k##_##t) { F(d) = XITEM(k, t).n; JIT_NEXT(); }  \
+  JIT_STENCIL(xsetf_##d##_##k##_##t) { XITEM(k, t).n = F(d); JIT_NEXT(); }  \
   KSF(d,k,t)
 #define KSF(d,k,t)	KSET(ksetf_##d, k, t, LUA_VNUMFLT, n = F(d))
+#define PF_XGI(k,t,d)  \
+  JIT_STENCIL(xgeti_##d##_##k##_##t) { I(d) = XITEM(k, t).i; JIT_NEXT(); }
+#define PF_XSI(k,t,d)  \
+  JIT_STENCIL(xseti_##d##_##k##_##t) { XITEM(k, t).i = I(d); JIT_NEXT(); }
 #define PF_KR(t,k)  \
-  T2_FE(PF_X,k,t) KSF(7,k,t) PF_KT(k,KEY(k),t) T2_IR(PF_KSET,k,t)
+  T2_IS(PF_XGI,k,t) T2_IR(PF_XSI,k,t) T2_FE(PF_X,k,t) KSF(7,k,t) PF_KT(k,KEY(k),t) T2_IR(PF_KSET,k,t)
 #define PF_T(t)	T2_ID(PF_KR,t) PF_KT(k,TM_KKEY,t)
 EACHI(PF_T)
 #define BK_T(t)  \

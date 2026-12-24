@@ -131,7 +131,7 @@ typedef int State;
 
 /* a fact: what a failed guard saw */
 #define FB_NOHOIST	5	/* do not load the slot on edges into pc */
-/* (6: the check of 'items' failed: 'hoist' 2) */
+/* (6, 15: the check of 'items' failed, floats, integers: 'hoist' 2, 11) */
 #define FB_RUNS		7	/* what the region left out at pc does run */
 /* (8: the node in the code at pc is not the key's: 'hoist' 4) */
 #define FB_HASH		9	/* the item at pc is in the hash part at times: 5 */
@@ -2550,13 +2550,13 @@ static Facts newvalues (TR *R, int lo, int hi) {
   return f;
 }
 
-/* forget the items of loop 'l', or of all (-1) */
-static void noitems (TR *R, int l) {
+/* forget the items of loop 'l', or of all (-1), but those of type 'ty' */
+static void noitems (TR *R, int l, int ty) {
   Facts f = 0;
   int i;
   for (i = 0; i < R->nlayout; i++) {
     const Layout *y = &R->layout[i];
-    if (y->key == NULL && (l < 0 || (int)(y->nc & 0xff) == l)) f |= (Facts)1 << i;
+    if (y->key == NULL && y->ty != ty && (l < 0 || (int)(y->nc & 0xff) == l)) f |= (Facts)1 << i;
   }
   forget(R, f & ~R->itemf);
 }
@@ -2591,7 +2591,7 @@ static void factsafter (TR *R) {
   if (f) R->facts[a + (op == OP_SELF)] = f;
   if (R->selff) R->facts[a] = R->selff;
   if (R->isdiv >= 0) R->facts[a] |= FACT(R->isdiv);
-  if (op == OP_FORPREP && !luaJ_mutated("t2.fact.loop")) noitems(R, a);
+  if (op == OP_FORPREP && !luaJ_mutated("t2.fact.loop")) noitems(R, a, 0);
   if (op == OP_FORLOOP) noindex(R);  /* (there is no other way out: 'lend') */
 }
 
@@ -3898,7 +3898,7 @@ static int memop (TR *R, int pc) {
   if (op == OP_SETUPVAL) { forgetupv(R); R->upfn |= (R->mode == M_ANALYZE); }
   if (op == OP_CALL && setsitem(R, pc) &&
       !luaJ_mutated("t2.tab.items")) {  /* another item, or none */
-    noitems(R, -1); forget(R, R->itemf);
+    noitems(R, -1, 0); forget(R, R->itemf);
     if (R->cend) R->cur[CARRY(R)] = R->cur[CARRY(R) + 1] = 0;
     if (!nokept(R)) return 0;
   }
@@ -4217,7 +4217,7 @@ static int shortloop (TR *R, int h, int l) {
       (GET_OPCODE(j[0]) == OP_LOADI && GET_OPCODE(j[1]) == OP_LOADI &&
        GETARG_sBx(j[1]) - GETARG_sBx(j[0]) <= 2)) return 1;
   return o != NULL && ttisinteger(o) && ttisinteger(o - 2) && ttisinteger(o - 1) &&
-         ivalue(o - 1) == 1 && l_castS2U(ivalue(o)) + l_castS2U(ivalue(o - 2)) - 2u <= 1u;
+         ivalue(o - 1) == 1 && l_castS2U(ivalue(o)) + l_castS2U(ivalue(o - 2)) - 2u <= 6u;
 }
 
 /* is the integer in slot 'c' the index of the counted loop around 'pc', or that
@@ -4266,17 +4266,17 @@ static int indexsum (TR *R, int pc, int x, int y, int sub) {
 ** a copy: it might be written for this only, each time), or the pseudo-slot of
 ** one that the loop keeps ('keptslot'); -1: no; -2: error.
 */
-static int items (TR *R, int pc, int b, int c, int check) {
+static int items (TR *R, int pc, int b, int c, int ty, int check) {
   int i, k, it, s = srcof(R, b), h = R->loop[pc], l;
   uint32_t nc;
   const void *from;
   if (s >= R->nr || !byindex(R, pc, c, &nc, &from)) return -1;
   l = (int)(nc & 0xff);
-  i = layoutcl(R, nc, NULL, from, TY_FLT, NULL);
+  i = layoutcl(R, nc, NULL, from, ty, NULL);
   if (!hasfact(R, s, i)) {
     int st = R->cur[s], used = (R->mode == M_ANALYZE);
     if (!check || i == MAXFACTS || R->nodes[R->n].steady || shortloop(R, h, l) ||
-        (!R->r->fun && h == R->h) || findfb(R, pc, b, 2) != NULL ||
+        (!R->r->fun && h == R->h) || findfb(R, pc, b, ty == TY_FLT ? 2 : 11) != NULL ||
         (TYPE(st) != TY_TAB && (TYPE(st) || !guesstab(R, pc, b)))) return -1;
     k = R->nodeof[(h - R->h) * TR_PCNODES + 1];  /* do the others use it? */
     if (!used && (k < 0 || !(R->nodes[k].facts[s] >> i & 1))) return -1;
@@ -4286,8 +4286,8 @@ static int items (TR *R, int pc, int b, int c, int check) {
       int r;
       if ((TYPE(st) != TY_TAB && !typeditem(R, s, TY_TAB, 0, -1, pc, s, 0)) ||
           !keyopnd(R, &x, c, -1) || (r = iopnd(R, &x)) < 0) return -2;
-      it = slotitem(R, stidx("tm_rchk_%d", r), l);
-      if (!guarditem(R, it, pc, b, 2)) return -2;
+      it = slotitem(R, stidx("tm_rchk%c_%d", TYC(ty), r), l);
+      if (!guarditem(R, it, pc, b, ty == TY_FLT ? 2 : 11)) return -2;
       R->items[it].rb = SLOTS(s); R->items[it].ko = luaJ_mutated("t2.index.key") ? 127 : x.off;
       R->items[it].bn[0].off = (uint32_t)i;  /* (for the check) */
     }
@@ -4949,8 +4949,9 @@ static int lowget (TR *R, int pc) {
   ty = desttype(R, pc, a);
   fk = !isk && peekn(R, pc, GETARG_C(i)) == TY_FLT;
   if (ty == 0) hs = 0;
-  if (!hs && !isk && !fk && ty == TY_FLT &&
-      (el = items(R, pc, b, GETARG_C(i), 1)) < -1) return 0;
+  if (!hs && !isk && !fk && (ty == TY_FLT ||
+        (ty == TY_INT && !numload(R, pc, a) && !isway(R, pc, a))) &&
+      (el = items(R, pc, b, GETARG_C(i), ty, 1)) < -1) return 0;
   if (hs ? !flush1(R, b) : el < 0 && !tabopnd(R, b, a, &t)) return 0;
   if (isk) opimm(&c, GETARG_C(i));
   else if (!keyopnd(R, &c, GETARG_C(i), a)) return 0;
@@ -5009,11 +5010,9 @@ static int lowset (TR *R, int pc) {
   fk = !isk && peekn(R, pc, GETARG_B(i)) == TY_FLT;
   if ((vk ? ttisnil(&KT(R, pc)[c]) : vty == TY_UNK) && !luaJ_mutated("t2.item.nil"))
     forget(R, R->itemf);
-  if (vty != TY_FLT) {
-    if (!luaJ_mutated("t2.fact.store")) noitems(R, -1);
-  }
-  else if (!hs && !isk && !fk && !vk && inreg(R, c) &&
-           (el = items(R, pc, a, GETARG_B(i), 0)) < -1) return 0;
+  if (!luaJ_mutated("t2.fact.store")) noitems(R, -1, vty);
+  if ((vty == TY_FLT || vty == TY_INT) && !hs && !isk && !fk && !vk && inreg(R, c) &&
+      (el = items(R, pc, a, GETARG_B(i), vty, 0)) < -1) return 0;
   hs = hs && !vk && inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB;
   if (hs ? !flush1(R, a) : el < 0 && !tabopnd(R, a, -1, &t)) return 0;
   if (isk) opimm(&b, GETARG_B(i));
@@ -7073,7 +7072,7 @@ static int emitexit (TR *R, Exit *x) {
       const LClosure *cl = methodof(R, x->gpc, &m);
       if (cl != NULL) g->fn = cl->p;
     }
-    if ((x->hoist < 3 || x->hoist == 9) && x->kind != EX_LOAD) ;
+    if ((x->hoist < 3 || x->hoist == 9 || x->hoist == 11) && x->kind != EX_LOAD) ;
     else if (in) g->nc = MMREGK(R->code[x->gpc]) ? 0 : R->ctx[in].mmnode;
     else if (op == OP_GETTABUP || op == OP_GETFIELD || SETSFIELD(R->code[x->gpc]))
       g->nc = bakedsite(R, x->gpc);
