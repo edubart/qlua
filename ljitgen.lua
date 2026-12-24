@@ -59,7 +59,7 @@ for i, h in ipairs(HOLES) do HOLEIDX[h[1]] = { id = i - 1, cls = h[2] } end
 -- inline builtins (ljit_s_intr.c).
 local LIBC = {
   memcpy = true, memmove = true, memset = true, memcmp = true,
-  sin = true, cos = true, asin = true,
+  sin = true, cos = true, tan = true, asin = true, acos = true,
   atan2 = true, exp = true, log = true,
 }
 local function helperok (name)

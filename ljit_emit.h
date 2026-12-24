@@ -299,6 +299,7 @@ typedef struct JitCtx {
 LUAJ_FUNC int luaJ_select_call (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_cmp (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_table (JitCtx *J, int pc);
+LUAJ_FUNC int luaJ_intr_of (lua_CFunction cf, Instruction i);
 LUAJ_FUNC int luaJ_select_intr (JitCtx *J, int pc);  /* (OP_CALL) */
 LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);  /* ljit_r_intr.c */
 
@@ -397,6 +398,8 @@ LUAJ_HELPER TString *luaJ_h_intrstr (lua_State *L, const char *s, size_t l);
 LUAJ_HELPER TString *luaJ_h_intrchar (lua_State *L, int c);
 LUAJ_HELPER TString *luaJ_h_intrtype (lua_State *L, int t);
 LUAJ_HELPER TString *luaJ_h_intrmtype (lua_State *L, int isint);
+LUAJ_HELPER TString *luaJ_h_findname (lua_State *L, int nm);
+LUAJ_FUNC void luaJ_inithashes (lua_State *L, unsigned *hash);
 /* load */
 LUAJ_HELPER int luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
                                 unsigned int bx);

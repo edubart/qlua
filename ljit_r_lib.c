@@ -190,9 +190,11 @@ static char *fixed (char *e, lua_Number n, int k) {
 
 
 /* registration arrays of the libraries (their functions' addresses) */
+LUAI_DDEC(const luaL_Reg *const luaJ_baselib;)
 LUAI_DDEC(const luaL_Reg *const luaJ_mathlib;)
 LUAI_DDEC(const luaL_Reg *const luaJ_strlib;)
 LUAI_DDEC(const luaL_Reg *const luaJ_tablib;)
+LUAI_FUNC int luaJ_random (lua_State *L);  /* lmathlib.c */
 
 /* 'res' = integer argument 'i' (from 0), or 'def' if absent */
 #define optint(p,i,def,res)  \
@@ -600,11 +602,9 @@ static const struct { char lib; const char *name; JitLibFn f; } fasts[] = {
 /* the C function registered as 'name' in library 'lib' */
 lua_CFunction luaJ_libfn (char lib, const char *name) {
   const luaL_Reg *r = (lib == 't') ? luaJ_tablib
-                    : (lib == 's') ? luaJ_strlib : luaJ_mathlib;
-  if (lib == 'b') return (*name == 'i') ? luaJ_ipairs :
-                         (*name == 'a') ? luaJ_assert :
-                         (*name == 's') ? luaJ_setmetatable :
-                         (name[1] == 'y') ? luaJ_type : luaJ_tostring;
+                    : (lib == 's') ? luaJ_strlib
+                    : (lib == 'b') ? luaJ_baselib : luaJ_mathlib;
+  if (lib == 'r') return luaJ_random;  /* (needs its state) */
   while (strcmp(r->name, name) != 0) r++;  /* (it is there) */
   return r->func;
 }
