@@ -3386,6 +3386,11 @@ static int lowinline (TR *R, int pc) {
   if (!R->cur[ROOM(R)] && !room(R, luaJ_mutated("t2.call.valid"))) return 0;
   for (i = x; i != 0 && !hasfact(R, s, layoutof(R, 0, R->ctx[i].p, 0)); )
     i = R->ctx[i].alt;
+  if (i == 0 && R->mode == M_EMIT && R->nodes[R->n].succ[1] == 0 &&
+      !luaJ_mutated("t2.call.edge"))  /* MARK knew which one, and has only this
+                                         edge, but the fact did not last */
+    for (i = x; R->ctx[i].start != R->nodes[R->nodes[R->n].succ[0]].pc; )
+      i = R->ctx[i].alt;
   if (i != 0) x = i;
   for (c = &R->ctx[x]; i == 0 && c->alt != 0; c = &R->ctx[c->alt]) {
     int k = memof(R, a);  /* one of several functions */
