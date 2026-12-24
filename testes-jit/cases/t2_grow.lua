@@ -73,11 +73,12 @@ for n = 1, 9 do
   print(add(t, t, n, n), #t, t[#t])
 end
 
--- the named part of an object is put in again when its list grows: as the library
--- does it (the order of 'next')
-local function order (t)
+-- the named part of an object stays when its list grows; with other keys it is put
+-- in again, as the library does it (the order of 'next')
+local function order (t, names)
   local s = {}
   for k in next, t do if type(k) ~= "number" or k ~= k // 1 or k < 1 then s[#s + 1] = tostring(k) end end
+  if names then table.sort(s) end  -- (their order depends on the hash seed)
   return table.concat(s, " ")
 end
 local function fill (o, n) for i = 1, n do o[i] = i end end
@@ -97,14 +98,14 @@ for r = 1, 300 do
   local four, four2 = {[a] = 1, [b] = 2, [c] = 3, [d] = 4}, {[a] = 1, [b] = 2, [c] = 3, [d] = 4}
   fill(two, r % 17 + 1); table.move(src, 1, r % 17 + 1, 1, two2)
   fill(four, r % 17 + 1); table.move(src, 1, r % 17 + 1, 1, four2)
-  if order(two) ~= order(two2) or order(four) ~= order(four2) then bad = bad + 1 end
+  if order(two, true) ~= order(two2, true) or order(four) ~= order(four2) then bad = bad + 1 end
   total = total + sums({x = r, y = 1}, 9) + sums({y = r, x = 1}, 9) +
           sums({x = r, y = 1, [a] = 0, [b] = 1}, 5) + four[a] + four[b] * 2 + four[c] + two[a]
 end
 print(bad, total)
 
 -- the same where a loop knows the place of a field, of 'p', and 'o' is that table
--- (point t2.grow.node; as many pairs of names as it takes for some to collide)
+-- (as many pairs of names as it takes for some to collide)
 local w = 0
 for i = 1, 40 do
   local new, f = load(([[

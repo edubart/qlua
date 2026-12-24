@@ -142,8 +142,8 @@ do
   print("hash", t[5], t[7])
 end
 
--- a small hash part without room stays as it is: the same keys, order and
--- memory as with 'rawset', which goes to 'rehash'
+-- a small hash part without room stays as it is: the same keys, order (but that
+-- of names, which depends on the hash seed) and memory as with 'rawset', which goes to 'rehash'
 do
   local function put (t) t[#t + 1] = #t end
   local names = {}
@@ -161,8 +161,6 @@ do
     function () return {a = 1, b = 2, c = 3, d = 4, e = 5, f = 6} end,
     function () local t = {a = 1}; t.a = nil; return t end,
     function () local t = {a = 1, b = 2}; t.b = nil; return t end,
-    -- the keys may change places when they are put in again ("place"): one
-    -- pair in four, whatever the hash seed
     function (i) return {[names[i]] = 1, [names[-i]] = 2} end,
     function (i)
       return {[names[i]] = 1, [names[-i]] = 2, a = 3, i = 4}
@@ -171,9 +169,12 @@ do
     function () return setmetatable({n = 1}, {__newindex = function () end}) end,
   }
   local function keys (t)
-    local r = {}
-    for k in next, t do r[#r + 1] = tostring(k) end
-    return table.concat(r, " ")
+    local r, names = {}, {}
+    for k in next, t do
+      if type(k) == "string" then names[#names + 1] = k else r[#r + 1] = k end
+    end
+    table.sort(names)
+    return table.concat(r, " ") .. ":" .. table.concat(names, " ")
   end
   for i, mk in ipairs(mks) do
     local ok = true
