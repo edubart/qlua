@@ -63,10 +63,11 @@ JIT_FINGERPRINT(JIT_FPCHK)
 */
 
 /* tier 2 waits longer for a region: compiling one costs far more, which runs
-   of a few milliseconds do not get back; not so long for a failing guard,
-   whose region is hot already */
+   of a few milliseconds do not get back.  A failing guard waits this often
+   for each 2 KB of code and version of its region: what a new one costs
+   (both measured on 109 programs and on short runs of 50 of them) */
 #define JIT_DEF_THRESHOLD	64
-#define JIT_DEF_T2REGION	2048
+#define JIT_DEF_T2REGION	1024
 #define JIT_DEF_T2GUARD		256
 
 /* one arena per state, all of them near the executable: the largest
