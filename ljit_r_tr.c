@@ -563,9 +563,19 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
   if (R->ctxof[pc] > 0) {  /* a parameter: the caller's argument */
     Ctx *c = CT(R, pc);
     if (s >= c->off + c->p->numparams) return NULL;
-    if (c->mm && s == c->off + 1)
-      return &KT(R, c->callpc)[GETARG_C(MMCALL(R, c))];
-    if (c->mm) s = GETARG_B(MMCALL(R, c));
+    if (c->mm && !c->skip && GET_OPCODE(MMCALL(R, c)) != OP_UNM) {
+      if (s == c->off + 1) return &KT(R, c->callpc)[GETARG_C(MMCALL(R, c))];
+      s = GETARG_B(MMCALL(R, c));
+    }
+    else if (c->mm) {  /* an operator: its other operand may be a constant */
+      Instruction i = MMCALL(R, c), mm = R->code[c->callpc + 1];
+      int isk = c->skip && GET_OPCODE(mm) != OP_MMBIN;
+      if (isk && (s == c->off) == GETARG_k(mm)) {
+        if (GET_OPCODE(mm) == OP_MMBINK) return &KT(R, c->callpc)[GETARG_B(mm)];
+        *ty = TY_INT; return NULL;
+      }
+      s = (isk || !c->skip || s == c->off) ? GETARG_B(i) : GETARG_C(i);
+    }
     return specval(R, c->callpc, s, depth + 1, ty);
   }
   return frameval(R, s);
@@ -3090,8 +3100,8 @@ static int lowoper (TR *R, int pc) {
   if (s2 >= 0 || op == OP_UNM) { if (!copyslot(R, n, s2 >= 0 ? s2 : b)) return 0; }
   else {
     Opnd x; int d;
-    if (op == OP_ADDI) opimm(&x, GETARG_sB(mm));  /* (as the MMBINI has it) */
-    else opk(&x, &KT(R, pc)[GETARG_C(i)]);
+    if (GET_OPCODE(mm) == OP_MMBINI) opimm(&x, GETARG_sB(mm));
+    else opk(&x, &KT(R, pc)[GETARG_B(mm)]);
     k = x.ty;
     if (!def(R, n, k, &d) || (R->mode == M_EMIT &&
         (!(k == TY_INT ? iload(R, d, &x) : floadf(R, d, &x)) ||
