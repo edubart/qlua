@@ -68,6 +68,10 @@ for _, at in ipairs{1, 2, 3, 8, 9, 10, 17, N - 1, N} do   -- one item differs
   rep("odd string " .. at, function (a) if late then a[at] = "8" end; return sum(a, 1, #a, 0.0) end, floats)
   rep("hole " .. at, function (a) if late then a[at] = nil end; return (pcall(call, a, 1, N, 0.0)) end, floats)
 end
+for _, at in ipairs{16, 33, 48, 64, 65, 97} do   -- the same in a long array
+  rep("long, odd item " .. at, function (a)
+    a = floats(100); if late then a[at] = at end; return sum(a, 1, #a, 0.0) end, floats)
+end
 
 -- stores in the loop
 local function setsame (a) local s = 0.0; for i = 1, #a do s = s + a[i]; a[i] = s end return s, a[N] end
