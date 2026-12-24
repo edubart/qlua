@@ -324,16 +324,16 @@ typedef struct Ctx {
    A slot that gets another table may get what is known of that one too: the
    address is forgotten ('newvalues').  And after those: the table, in a
    register, that upvalue 'upvof' has of the closure in slot 'arrof' (see
-   'lowgetglob').  Then two of an item of that table, see 'carry', and tables that
-   stay the same in a loop: see 'keeps' */
+   'lowgetglob').  Then two of an item of that table, see 'carry' */
 #define NARR	2
 #define NUPT	4
 #define NCARRY	2
-#define NKEPT	4
+#define NKEPT	8
 #define NPSEUDO	(NARR + NUPT + NCARRY)
 #define CARRY(R)	(ARRS(R) + NARR + NUPT)
-#define KEPT(R)	(ARRS(R) + NPSEUDO)
-#define ISKEPT(R,s)	((R)->nkept && (s) >= KEPT(R) && (s) < ROOM(R))
+/* the last slots of a region: values that stay the same in a loop, see 'fixed' */
+#define KEPT(R)	((R)->nr - (R)->nroom + 1)  /* (the slot before: see 'memop') */
+#define ISKEPT(R,s)	((s) < (R)->nr && (s) >= KEPT(R))
 #define ARRS(R)	(ROOM(R) - (R)->narr)
 #define ISARR(R,s)	((s) >= ARRS(R) && (s) < ROOM(R))
 /* the last pseudo-slot: ST_ROOM when the checks that hold until the next
@@ -367,6 +367,9 @@ typedef struct VObj {
   Table t; Node node; TValue tv;  /* a guess: what it could be */
   unsigned long gain, loss;  /* (MARK) by it, and where it gets real */
 } VObj;
+
+/* a value that stays the same in the loop at 'h' ('kept') */
+typedef struct Kept { int h, op, ty; uint32_t b, c; const void *key; } Kept;
 
 typedef struct TRChunk { struct TRChunk *next; size_t size; } TRChunk;
 
@@ -409,16 +412,16 @@ typedef struct TR {
   int *loop;                      /* [vn] head of the innermost loop around
                                      the pc if no other is in it, or -1 */
   int narr;                       /* NPSEUDO, NARR, or 0: no use for them */
-  int skipto;                     /* the last pc of the chain that is a copy
-                                     here ('keeps'), or -1 */
   int upt;                        /* the pseudo-slot for this GETTABUP, or -1 */
-  short arrof[NPSEUDO + NKEPT];   /* a slot, or -1 */
-  unsigned char upvof[NPSEUDO + NKEPT];
+  short arrof[NPSEUDO];           /* a slot, or -1 */
+  unsigned char upvof[NPSEUDO];
   int cget, cset, cend;           /* see 'carry'; cend 0: there is none */
   int bitop, bidep;               /* see 'builtinroom' */
-  int nkept, kept[NKEPT];         /* the first pc of each: see 'keeps' */
-  unsigned char *keep, *keepend;  /* [vn] 1 + its number, at such a pc, and at
-                                     the last one */
+  int nkept, nroom;               /* values that stay in a loop, slots for them */
+  Kept kept[NKEPT];
+  int into;                       /* the one that this instruction gives, or -1 */
+  int iscopy;                     /* it gives a copy ('copyslot' did the facts) */
+  uint64_t *lw;                   /* [vn][4] of a loop's start: slots it writes */
   int *lend;                      /* of a loop's start: see 'loops' */
   Facts *want;                    /* of it: see 'lacks' */
   int again;
@@ -2090,6 +2093,13 @@ static int selfupv (TR *R, int s) {
   return R->r->fun && !isvararg(R->p) && ttisLclosure(v) && clLvalue(v) == R->cl;
 }
 
+/* is slot 's' a value that only another loop than that of 'pc' keeps?  (The
+   way back to its loop may change it) */
+static int leftkept (TR *R, int s, int pc) {
+  return R->nkept && ISKEPT(R, s) && R->kept[s - KEPT(R)].h != R->loop[pc] &&
+         !luaJ_mutated("t2.keep.leave");
+}
+
 /* the state 's' as the target sees it: a clean register that no one uses
    before the next bridge is dropped */
 static void merge (TR *R, int m, const State *s) {
@@ -2103,12 +2113,14 @@ static void merge (TR *R, int m, const State *s) {
     if (s[k] & PENDING) A[SRC(s[k])] |= AIN(R, N->pc)[k];
   for (k = R->ns - 1; k >= 0; k--) {  /* (sources that are upvalues first) */
     int v = s[k], o = d[k], n, up = (k >= R->nr && k != ROOM(R));
+    if (v != 0 && leftkept(R, (v & PENDING) ? SRC(v) : k, N->pc))
+      v = (v & PENDING) ? settled(s, k) : 0;
     if (v == o && (v == 0 || (N->dirty != 0 && !(v & (ST_REG | PENDING))))) continue;
     if ((v & (ST_REG | ST_DIRTY)) == ST_REG && !WANTS(A[k], TYPE(v)))
       v = noreg(R, k, TYPE(v));
     if (N->dirty == 0) n = ((v & ST_REG) && nohoist(R, N->pc, k)) ? 0 : v;
     else if (v == o) n = o;
-    else if (ISARR(R, k) || ISVT(v | o) ||
+    else if (ISARR(R, k) || ISVT(v | o) || (ISKEPT(R, k) && (!v || !o)) ||
              (k < R->nf && !BIT(LV(R, N->pc), k))) n = 0;
     else if (SAMECOPY(v, o)) n = v | o;
     else if (up && ((v && o) || selfupv(R, k))) n = (v && o) ? ST_OK : 0;
@@ -2194,7 +2206,7 @@ static void factsafter (TR *R) {
             (op == OP_GETUPVAL && !R->ctxof[pc]) ? R->facts[R->nr + b] : 0;
   if (R->inl[pc] || (R->retto[pc] >= 0 && !ISBOOL(op)) || ISVARG(R, pc) ||
       luaJ_mutated("t2.fact.slot")) return;
-  if (R->skipto >= 0) return;  /* ('copyslot' did it) */
+  if (R->iscopy) return;
   wrslots(R, pc, &lo, &hi);
   f &= ~newvalues(R, lo, hi);
   if (op == OP_GETUPVAL && !R->ctxof[pc] && GET_OPCODE(R->code[pc + 1]) == OP_SELF)
@@ -2216,12 +2228,12 @@ static int knowsmore (TR *R, const State *s, int n) {
     int x = TYPE(settled(d, k)), y = TYPE(settled(s, k));
     if (((s[k] & ST_DIRTY) && !(d[k] & ST_DIRTY)) ||
         ((A[k] & W_NUM) && x && y && x != y) ||
-        (R->facts[k] & ~R->nodes[n].facts[k])) return 1;
+        (R->facts[k] & ~R->nodes[n].facts[k]) ||
+        (ISKEPT(R, k) && s[k] && !d[k] && !leftkept(R, k, R->nodes[n].pc))) return 1;
   }
   for (; k < R->ns; k++)  /* (globals) */
     if ((R->facts[k] & ~R->nodes[n].facts[k]) ||
-        (((R->cend && k == CARRY(R) + 1) || (R->nkept && k >= KEPT(R) &&
-          k != ROOM(R))) && s[k] && !d[k])) return 1;
+        (R->cend && k == CARRY(R) + 1 && s[k] && !d[k])) return 1;
   return 0;
 }
 
@@ -2615,7 +2627,7 @@ static int fixup (TR *R, int m, unsigned need) {
       R->cur[s] = 0; R->weak = 1;
       continue;
     }
-    if ((t & (PENDING | ST_VIRT)) || s >= ARRS(R)) {
+    if ((t & (PENDING | ST_VIRT)) || s >= ARRS(R) || (f == 0 && ISKEPT(R, s))) {
       if (f != t) {  /* 'spill' made this node take another route than in
                         MARK, which does not give m this: m does without,
                         and all is emitted again.  (A copy keeps the type it
@@ -3286,7 +3298,7 @@ static int bridge (TR *R, int pc) {
     }
   }
   for (s = 0; s < R->ns && !luaJ_mutated("t2.bridge.flush"); s++)
-    if (!flush1(R, s)) return 0;
+    if (!ISKEPT(R, s) && !flush1(R, s)) return 0;
   memset(R->cur, 0, (size_t)R->ns * sizeof(State));
   if (!luaJ_mutated("t2.fact.bridge")) nofacts(R);
   if (q != NULL) newfact(R, ROOM(R), layoutof(R, 0, NULL, LY_CI));
@@ -3767,13 +3779,13 @@ static int arrreg (TR *R, int s) {
 ** check all again.)  Is it known that item R[c] of the table R[b] is a float?
 ** If so, returns the slot that has the table in memory (not 'b' when that is
 ** a copy: it might be written for this only, each time), or the pseudo-slot of
-** one that the loop keeps ('keeps'); -1: no; -2: error.
+** one that the loop keeps ('keptslot'); -1: no; -2: error.
 */
 static int items (TR *R, int pc, int b, int c, int check) {
   int i, k, it, s = srcof(R, b), l = srcof(R, c) - 2;
   int h = R->loop[pc], e = h < 0 ? 0 : R->lend[h];
   int m = s < R->nr ? s : b;  /* (a table that the loop keeps: a copy of it) */
-  if (e == 0 || GETARG_A(R->code[e]) != l || (s >= R->nr && !ISKEPT(R, s))) return -1;
+  if (e == 0 || GETARG_A(R->code[e]) != l || s >= R->nr) return -1;
   i = layoutof(R, (uint32_t)l, NULL, TY_FLT);
   if (!hasfact(R, s, i)) {
     int st = R->cur[s], used = (R->mode == M_ANALYZE);
@@ -3883,38 +3895,29 @@ static int nextcarry (TR *R, int pc, int v) {
 }
 
 /*
-** Tables that stay the same in a loop: 'for i = .. do .. self.rows[j][i] ..'.
-** A chain of loads, each from the table that the one before gave, in the same
-** slot, whose first table and keys are not set in the loop.  The first turn
-** leaves the last table of the chain in a register, as a pseudo-slot; the others
-** copy it, without the loads and their checks.  There are no bridges in such
-** loops, so that only stores could change one of the places it was loaded from:
-** those to fields have other names, and those of numbers to items go to a place
-** that has no table, which is checked ('lowset'); all others end it ('nokept').
+** Values that stay the same in a loop: 'for i = .. do .. self.rows[j][i] ..'.
+** The first turn leaves what such a load gives in a slot of its own, after
+** those of the frames; the others copy it from there, without the load and its
+** checks.  What it loads from is a slot that the loop does not write or another
+** such value ('fixed'), also by a copy, as the arguments of an inlined call are.
+** There are no bridges in such loops, so that only stores could change one of
+** these places: those to fields have other names, and those of numbers to items
+** go to a place that has no table, which is checked ('lowset'); all others end
+** it ('nokept').
 */
 
-/* the last pc of the chain that starts at 'pc', whose slots are not in 'wr' */
-static int chain (TR *R, int pc, const unsigned char *wr) {
-  int s, ty, last = -1;
-  const TValue *v;
-  for (s = pc; ; s++) {
-    Instruction i = R->code[s];
-    OpCode op = GET_OPCODE(i);
-    int a = GETARG_A(i), up = (op == OP_GETUPVAL || op == OP_GETTABUP);
-    if (!inr(R, s) || R->loop[s] != R->loop[pc] || R->inl[s] || R->open[s] ||
-        R->retto[s] >= 0 || (up && (R->ctxof[s] || s > pc)) ||
-        !(up || op == OP_GETFIELD || R->plan[s] == P_GET) ||
-        (!up && (s > pc ? GETARG_B(i) != GETARG_A(R->code[pc])
-                        : wr[GETARG_B(i)])) ||
-        (op == OP_GETTABLE && wr[GETARG_C(i)] && !luaJ_mutated("t2.keep.key")))
-      return last;
-    if (a != GETARG_A(R->code[pc]) && !luaJ_mutated("t2.keep.slot")) return last;
-    if (op != OP_GETUPVAL) {
-      if (findfb(R, s, a, 0) != NULL || (v = specdef(R, s, 0, &ty)) == NULL ||
-          !ttistable(v)) return last;
-      last = s;
-    }
-  }
+static int numload (TR *R, int pc, int a);
+
+/* the value of slot 's' as an operand that loop 'h' does not change, or 0 */
+static uint32_t fixed (TR *R, int h, int s) {
+  int v = R->cur[s];
+  uint32_t off = (v & ST_SUM) ? OFF(v) : 127;
+  if (ISVT(v)) return 0;
+  if (v & PENDING) s = SRC(v);
+  if (s < R->nf ? BIT(&R->lw[h * 4], s) :
+      s < R->nr ? (!ISKEPT(R, s) || R->kept[s - KEPT(R)].h != h || !R->cur[s]) :
+      (ISARR(R, s) || s == ROOM(R) || R->lw[h * 4 + 3] >> 63)) return 0;
+  return (uint32_t)s + 1 + (off << 8);
 }
 
 /* may a store to field 'set' change what a load of field 'get' gives, which
@@ -3924,29 +3927,21 @@ static int newfield (TR *R, const void *set, const void *get) {
                         !luaJ_mutated("t2.keep.index"));
 }
 
-/* may a store of the loop change what the chain gives?  (Not: that of a number
-   to an item.)  Or does a jump go into it? */
-static int unkept (TR *R, int s, int e) {
-  int pc, k, t[MAXFNS];
+/* may a store of the loop change what 'v' is loaded from?  (Not that of a
+   number, where a table is.) */
+static int unkept (TR *R, const Kept *v) {
+  int pc;
   for (pc = R->h; pc < R->vn; pc++) {
     Instruction i = R->code[pc];
-    if (!inr(R, pc) || R->loop[pc] != R->loop[s]) continue;
-    for (k = succs(R, pc, t) - 1; k >= 0; k--)
-      if (t[k] > s && t[k] <= e && t[k] != pc + 1 && !luaJ_mutated("t2.keep.jump"))
-        return 1;
-    if (R->retto[pc] >= 0 || R->inl[pc]) continue;
+    if (!inr(R, pc) || R->loop[pc] != v->h || R->retto[pc] >= 0 || R->cold[pc]) continue;
     switch (GET_OPCODE(i)) {
-      case OP_SETUPVAL: case OP_SETLIST: return 1;
-      case OP_SETTABLE: case OP_SETI: if (R->plan[pc] != P_SET) return 1;
+      case OP_SETLIST: return 1;
+      case OP_SETTABLE: case OP_SETI:
+        if (R->plan[pc] != P_SET || (v->key == NULL && v->ty != TY_TAB)) return 1;
         break;
       case OP_SETTABUP: case OP_SETFIELD:
-        for (k = s; k <= e; k++) {
-          OpCode op = GET_OPCODE(R->code[k]);
-          if ((op == OP_GETFIELD || op == OP_GETTABUP) &&
-              newfield(R, fieldkey(CT(R, pc)->p, i),
-                       fieldkey(CT(R, k)->p, R->code[k])) &&
-              !luaJ_mutated("t2.keep.field")) return 1;
-        }
+        if (v->key != NULL && !luaJ_mutated("t2.keep.field") &&
+            newfield(R, fieldkey(CT(R, pc)->p, i), v->key)) return 1;
         break;
       default: break;
     }
@@ -3954,93 +3949,98 @@ static int unkept (TR *R, int s, int e) {
   return 0;
 }
 
-static void keeps (TR *R) {
-  int pc, q, k, e, h = -1, lo, hi;
-  unsigned char wr[512];
-  for (pc = R->h; pc < R->vn; pc++) {
-    if (!inr(R, pc) || R->loop[pc] < 0) continue;
-    if (R->loop[pc] != h) {
-      h = R->loop[pc];
-      memset(wr, 0, sizeof(wr));
-      for (q = R->h; q < R->vn; q++)
-        if (inr(R, q) && R->loop[q] == h) {
-          wrslots(R, q, &lo, &hi);
-          memset(wr + lo, 1, (size_t)(hi - lo));
-          for (k = luaJ_mutated("t2.keep.frame") ? 0 : R->inl[q]; k; k = R->ctx[k].alt)
-            memset(wr + R->ctx[k].off - 1, 1, (size_t)(R->nr - R->ctx[k].off + 1));
-        }
+/* does every turn of the loop come to 'pc'?  (Else the end of the turn does not
+   know what a load there gave.) */
+static int everyturn (TR *R, int pc) {
+  int q, k, t[MAXFNS];
+  for (;;) {
+    const Ctx *c = CT(R, pc);
+    for (q = c->start; q < pc; q++) {
+      if (!inr(R, q) || R->loop[q] != R->loop[pc]) continue;
+      if (R->retto[q] >= 0) return 0;
+      if (R->inl[q]) continue;
+      for (k = succs(R, q, t) - 1; k >= 0; k--)
+        if (t[k] > pc && R->loop[t[k]] == R->loop[pc]) return 0;
     }
-    if ((e = chain(R, pc, wr)) < 0) continue;
-    for (k = 0; k < R->nkept; k++) {  /* the same one as before? */
-      for (q = 0; q <= e - pc; q++) {
-        Instruction i = R->code[pc + q], j = R->code[R->kept[k] + q];
-        SETARG_A(j, GETARG_A(i));
-        if (q > 0) SETARG_B(j, GETARG_B(i));
-        if (i != j) break;
-      }
-      if (q > e - pc && R->loop[R->kept[k]] == h &&
-          R->ctxof[pc] == R->ctxof[R->kept[k]] &&
-          R->keepend[R->kept[k] + e - pc] == k + 1) break;
-    }
-    if (k == R->nkept) {
-      if (k == NKEPT || unkept(R, pc, e)) { pc = e; continue; }
-      R->kept[R->nkept++] = pc;
-    }
-    R->keep[pc] = R->keepend[e] = (unsigned char)(k + 1);
-    pc = e;
+    if (R->ctxof[pc] == 0) return 1;
+    if (c->alt || R->inl[c->callpc] != R->ctxof[pc]) return 0;
+    if (R->loop[c->callpc] != R->loop[pc]) return 1;
+    pc = c->callpc;
   }
-  if (R->nkept) R->narr = NPSEUDO + R->nkept;
 }
 
-static void antkept (TR *R) {
-  int pc, k;
+/* the slot for the value that the instruction at 'pc' gives in every turn of
+   its loop, or -1 */
+static int keptslot (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  OpCode op = GET_OPCODE(i);
+  Kept v;
+  int k;
+  if (R->nroom == 0 || (v.h = R->loop[pc]) < 0 || R->inl[pc] || R->open[pc] ||
+      R->retto[pc] >= 0) return -1;
+  memset(&v.op, 0, sizeof(v) - offsetof(Kept, op));
+  switch (op) {
+    case OP_GETTABUP: case OP_GETFIELD:
+      if (R->ctxof[pc] && op == OP_GETTABUP) return -1;
+      v.key = fieldkey(CT(R, pc)->p, i);
+      break;
+    case OP_GETTABLE:
+      if (R->plan[pc] != P_GET || peekn(R, pc, GETARG_C(i)) != TY_INT ||
+          (v.c = fixed(R, v.h, GETARG_C(i))) == 0) return -1;
+      break;
+    case OP_GETI: v.op = 1; v.c = (uint32_t)GETARG_C(i); break;
+    default: return -1;
+  }
+  if ((v.b = fixed(R, v.h, fieldtab(R, i))) == 0 || v.b >> 8 != 127 ||
+      (v.ty = desttype(R, pc, GETARG_A(i))) == 0) return -1;
   for (k = 0; k < R->nkept; k++)
-    for (pc = R->h; pc < R->vn; pc++)
-      if (inr(R, pc) && R->loop[pc] == R->loop[R->kept[k]])
-        AIN(R, pc)[KEPT(R) + k] = AOUT(R, pc)[KEPT(R) + k] = W_TAB;
+    if (memcmp(&R->kept[k], &v, sizeof(v)) == 0) return KEPT(R) + k;
+  if (k == R->nroom - 1 || R->mode != M_ANALYZE || numload(R, pc, GETARG_A(i)) ||
+      !everyturn(R, pc) || unkept(R, &v)) return -1;
+  memcpy(&R->kept[R->nkept++], &v, sizeof(v));
+  for (pc = R->h; pc < R->vn; pc++)
+    if (inr(R, pc) && R->loop[pc] == v.h)
+      AIN(R, pc)[KEPT(R) + k] = AOUT(R, pc)[KEPT(R) + k] = W_NUM | W_TAB;
+  return KEPT(R) + k;
 }
 
-/* the pseudo-slot of the chain that starts at 'pc' if a register has it */
-static int keptat (TR *R, int pc, const State *st) {
-  int k = KEPT(R) + R->keep[pc] - 1;
-  return (R->keep[pc] && (st[k] & ST_REG)) ? k : -1;
-}
-
-static int keptend (TR *R, int pc) {
-  int e = pc;
-  while (R->keepend[e] != R->keep[pc]) e++;
-  return e;
-}
-
-/* the chain that ends at 'pc' gave the table in register 'reg' */
-static int setkept (TR *R, int pc, int reg) {
-  int d, k = KEPT(R) + R->keepend[pc] - 1;
-  if (!R->keepend[pc] || (R->cur[k] & ST_REG)) return 1;
-  newvalues(R, k, k + 1);
-  d = setreg(R, k, TY_TAB, 0);
-  return d < 0 || ((R->mode != M_EMIT || movereg(R, TY_TAB, d, reg)) &&
-                   copyslot(R, GETARG_A(R->code[pc]), k));
-}
-
-/* does a register have one that came from an item? */
+/* does a table that is kept come from an item? */
 static int keptitem (TR *R) {
-  int k, s;
+  int k;
   for (k = 0; k < R->nkept; k++)
-    for (s = R->kept[k]; R->cur[KEPT(R) + k] & ST_REG; s++) {
-      if (R->plan[s] == P_GET) return 1;
-      if (R->keepend[s] == k + 1) break;
-    }
+    if (R->cur[KEPT(R) + k] && R->kept[k].key == NULL) return 1;
   return 0;
 }
 
-/* a store may change what any of them gives */
+/* a store may change what any of them is */
 static int nokept (TR *R) {
-  int k;
-  if (!R->nkept) return 1;
-  if (!killcopies(R, KEPT(R))) return 0;
-  for (k = KEPT(R); k < ROOM(R); k++) R->cur[k] = 0;
-  newvalues(R, KEPT(R), ROOM(R));
+  int s;
+  for (s = KEPT(R); s < KEPT(R) + R->nkept; s++) {
+    if (!R->cur[s]) continue;
+    if (!killcopies(R, s)) return 0;
+    R->cur[s] = 0; R->facts[s] = 0;
+  }
   return 1;
+}
+
+/* what loops write, and how many values they may keep */
+static void loopsets (TR *R) {
+  int pc, lo, hi, k, x, n = 0;
+  for (pc = R->h; pc < R->vn; pc++) {
+    int h = R->loop[pc];
+    OpCode op = GET_OPCODE(R->code[pc]);
+    if (!inr(R, pc) || h < 0) continue;
+    if (pc == h) memset(&R->lw[h * 4], 0, 4 * sizeof(uint64_t));
+    n += (op >= OP_GETTABUP && op <= OP_GETFIELD && everyturn(R, pc));
+    if (op == OP_SETUPVAL && R->retto[pc] < 0) { R->lw[h * 4 + 3] |= (uint64_t)1 << 63; continue; }
+    wrslots(R, pc, &lo, &hi);
+    for (; lo < hi && lo < R->nf; lo++) SETBIT(&R->lw[h * 4], lo);
+    for (x = luaJ_mutated("t2.keep.frame") ? 0 : R->inl[pc]; x; x = R->ctx[x].alt)
+      for (k = R->ctx[x].off - 1; k < R->nf; k++) SETBIT(&R->lw[h * 4], k);
+  }
+  R->nroom = n == 0 ? 0 : (n < NKEPT ? n : NKEPT) + 1;
+  if (R->nr + R->nroom > 200) R->nroom = 0;
+  R->nr += R->nroom;
 }
 
 /* the item of an array with key 'o' as a fact, or MAXFACTS */
@@ -4084,6 +4084,7 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
                  &how)) return 0;
   if (c != NULL && el < 0 && (!hash || luaJ_mutated("t2.hash.get")))
     newfact(R, srcof(R, GETARG_B(R->code[pc])), itemkey(R, c));
+  if (R->into >= 0) a = R->into;
   if (!def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
     int it, via7 = (ty == TY_FLT && (pre == 'a' || pre == 'h'));
@@ -4097,7 +4098,11 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
       bake(R, it, bakedsite(R, pc), &KT(R, pc)[GETARG_C(R->code[pc])]);
     if (!stdef(R, a, ty, d)) return 0;
   }
-  if (ty == TY_TAB && !setkept(R, pc, d)) return 0;
+  if (R->into >= 0) {
+    newvalues(R, a, a + 1);
+    if (!copyslot(R, GETARG_A(R->code[pc]), a)) return 0;
+    R->iscopy = 1;
+  }
   return fall(R, pc + 1);
 }
 
@@ -4229,7 +4234,7 @@ static int lowset (TR *R, int pc) {
   if (isval && !isreg) { v.ty = TY_FLT; v.reg = 7; }
   if (fk && !toint(R, pc, &b)) return 0;
   if (R->nkept && el < 0) {
-    if (!(t >= 0 && (isval || (vk && knum))) || findfb(R, pc, a, 7)) {
+    if (t < 0 || (vk && !knum) || findfb(R, pc, a, 7)) {
       if (!luaJ_mutated("t2.keep.store") && !nokept(R)) return 0;
     }
     else if (R->mode == M_EMIT && keptitem(R)) {
@@ -5049,7 +5054,7 @@ static int room (TR *R, int mut) {
     mm |= y->mm;
     other |= (y->p != R->p);
   }
-  if (R->nv > 0 && size < R->nr) size = R->nr;
+  if ((R->nv > 0 || R->nroom > 0) && size < R->nr) size = R->nr;
   if (luaJ_mutated("t2.room.alive")) other = 0;
   if (mm) kind = "c";
   else if (!other)  /* (its own Proto is alive) */
@@ -5061,7 +5066,7 @@ static int room (TR *R, int mut) {
                                                : &R->r->entry);
   R->items[it].x1 = x;
   if (x.v >= 0) R->exits[x.v].room = NEEDROOM(size, dep);
-  if (R->nv > 0) R->r->nlack = T2_LACKS;  /* (tier 1 never makes it) */
+  if (R->nv > 0 || R->nroom > 0) R->r->nlack = T2_LACKS;  /* (tier 1 never makes it) */
   return 1;
 }
 
@@ -5634,7 +5639,7 @@ static int lower (TR *R, int n) {
   int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), d;
   Opnd x, y;
   R->n = n; R->pc = pc; R->pop = 0; R->selff = 0; R->upt = -1; R->isdiv = -1;
-  R->skipto = -1;
+  R->into = -1; R->iscopy = 0;
   R->nodes[n].nsucc = R->nodes[n].reuse = 0;
   if (R->mode == M_MARK)
     for (d = 0; d < MAXFNS; d++) R->nodes[n].succ[d] = -1;  /* no edge yet */
@@ -5657,14 +5662,14 @@ static int lower (TR *R, int n) {
       !luaJ_mutated("t2.carry.set"))
     R->cur[CARRY(R)] = R->cur[CARRY(R) + 1] = 0;
   R->vpc = pc;
-  if ((d = keptat(R, pc, R->cur)) >= 0) {
-    int e = R->skipto = keptend(R, pc);
-    countuse(R, d);
-    if (R->mode == M_MARK) {
-      R->gain += (unsigned)(e - pc) * R->w;
-      R->wwt[webfind(R, WIN(R, n, d))] += 4 * (unsigned)(e - pc + 1) * R->w;
+  if ((d = keptslot(R, pc)) >= 0) {
+    if (R->cur[d]) {
+      if (R->mode == M_MARK) R->gain += R->w;
+      R->iscopy = 1;
+      return copyslot(R, a, d) && fall(R, pc + 1);
     }
-    return copyslot(R, a, d) && fall(R, e + 1);
+    if (!R->cur[ROOM(R)] && !room(R, 0)) return 0;
+    R->into = d;
   }
   if (R->anyvirt) {
     d = lowvirt(R, pc);
@@ -5951,7 +5956,7 @@ static int emitexit (TR *R, Exit *x) {
   for (s = 0; s < R->ns; s++) {
     if (x->kind >= EX_SLOW ? luaJ_mutated("t2.slow.flush")
                            : luaJ_mutated("t2.exit.flush")) break;
-    if (!flush1(R, s)) return 0;
+    if (!ISKEPT(R, s) && !flush1(R, s)) return 0;
   }
   if (R->usesci && newitem(R, JIT_ST_tr_ci) < 0) return 0;
   if (x->kind == EX_GUARD || x->kind == EX_LOAD) {
@@ -6042,7 +6047,7 @@ static int emitentry (TR *R, int n) {
   R->pc = R->nodes[n].pc; R->pop = 0;
   memset(R->cur, 0, (size_t)R->ns * sizeof(State));
   nofacts(R);
-  if ((R->nctx > 1 || R->nv > 0) && !room(R, n == 0 ? luaJ_mutated("t2.room.head")
+  if ((R->nctx > 1 || R->nv > 0 || R->nroom > 0) && !room(R, n == 0 ? luaJ_mutated("t2.room.head")
                                      : luaJ_mutated("t2.room.link"))) return 0;
   return fixup(R, n, given(R, n, R->facts, 1));
 }
@@ -6941,7 +6946,7 @@ static int plans (TR *R) {
   int pc, lo, hi;
   short (*wr)[2];
   R->nlayout = R->narr = R->cend = R->nkept = R->ngiven = 0; R->itemf = 0;
-  memset(R->keep, 0, (size_t)R->maxvn); memset(R->keepend, 0, (size_t)R->maxvn);
+  R->nr -= R->nroom; R->nroom = 0;
   memset(R->want, 0, (size_t)R->maxvn * sizeof(Facts));
   R->weight = (unsigned *)tmem(R, nb * sizeof(unsigned));
   if (R->weight == NULL) return 0;
@@ -6975,7 +6980,7 @@ static int plans (TR *R) {
   }
   memset(R->arrof, -1, sizeof(R->arrof)); R->upt = -1;
   carry(R);
-  keeps(R);
+  loopsets(R);
   R->ns = R->nr + R->p->sizeupvalues + R->narr + 1;
   if (R->ns > 250) { R->why = "too large"; return 0; }
   R->maxnodes = R->nb * TR_PCNODES;
@@ -6992,7 +6997,6 @@ static int plans (TR *R) {
   if (R->why != NULL) return 0;
   ant(R);
   antcarry(R);
-  antkept(R);
   return liveness(R);
 }
 
@@ -7008,7 +7012,7 @@ static int firstnodes (TR *R) {
     R->nodes[R->xn].dirty = 2;
     given(R, R->xn, R->nodes[R->xn].facts, 1);
   }
-  if (R->nctx > 1 || R->nv > 0) IN(R, 0)[ROOM(R)] = IN(R, R->xn)[ROOM(R)] = ST_ROOM;
+  if (R->nctx > 1 || R->nv > 0 || R->nroom > 0) IN(R, 0)[ROOM(R)] = IN(R, R->xn)[ROOM(R)] = ST_ROOM;
   return 1;
 }
 
@@ -7063,8 +7067,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->ipair = (unsigned char *)tmem(R, (size_t)R->maxvn);
   R->pred = (unsigned char *)tmem(R, (size_t)R->maxvn);
   R->plan = (unsigned char *)tmem(R, (size_t)R->maxvn);
-  R->keep = (unsigned char *)tmem(R, (size_t)R->maxvn);
-  R->keepend = (unsigned char *)tmem(R, (size_t)R->maxvn);
+  R->lw = (uint64_t *)tmem(R, (size_t)R->maxvn * 4 * sizeof(uint64_t));
   R->loop = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
   R->lend = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
   R->lhead = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
