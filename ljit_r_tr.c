@@ -561,6 +561,7 @@ static const TValue *frameval (TR *R, int s) {
 #define ISVARG(R,pc)	((GET_OPCODE((R)->code[pc]) == OP_VARARG ||  \
 			  GET_OPCODE((R)->code[pc]) == OP_VARARGPREP) &&  \
 			 (R)->ctxof[pc] > 0)
+#define PREVA(R,pc)	(ISVARG(R, pc) && GET_OPCODE((R)->code[pc]) == OP_VARARGPREP)
 #define FUN0(c)		((c)->off - 1 - (c)->va)  /* where the call has it */
 #define EXTRA(c)	((c)->va - 1 - (c)->p->numparams)
 static int vargs (TR *R, int pc, int *to, int *n) {
@@ -2496,18 +2497,18 @@ static int branch_ (TR *R, int tpc, int poll, Ref *rr) {
 }
 
 /* make the frames of context 'c' real / leave them (all registers are in
-   their slots) */
-static int pushframes (TR *R, int c) {
+   their slots).  'va': before its OP_VARARGPREP, which moves the frame so far */
+static int pushframes (TR *R, int c, int va) {
   Ctx *x = &R->ctx[c], *y;
   int it, cpc, k;
   if (c == 0) return 1;
-  if (!pushframes(R, x->parent)) return 0;
+  if (!pushframes(R, x->parent, 0)) return 0;
   y = &R->ctx[x->parent];
   cpc = x->callpc - y->start + x->skip;
-  if ((it = newitem(R, x->va ? JIT_ST_tr_pushva : !x->mm ? JIT_ST_tr_push :
+  if ((it = newitem(R, x->va > va ? JIT_ST_tr_pushva : !x->mm ? JIT_ST_tr_push :
                        JIT_ST_tr_pushmm)) < 0)
     return 0;
-  R->items[it].rb = (uint32_t)(x->off - y->off) * sizeof(StackValue);
+  R->items[it].rb = (uint32_t)(x->off - va - y->off) * sizeof(StackValue);
   R->items[it].a = (uint32_t)x->p->maxstacksize * sizeof(StackValue);
   R->items[it].cs = x->mm ? (uint32_t)((const char *)luaJ_pcaddr(y->p, cpc + 1)
                                        - (const char *)y->p->jit_entry)
@@ -2516,7 +2517,7 @@ static int pushframes (TR *R, int c) {
   k = x->mm ? 1 + wanted(R, x->start) : (int)R->items[it].cs;
   if (x->at != x->callpc && !luaJ_mutated("t2.tail.status")) k |= (int)CIST_TAIL;
   if (!x->mm) R->items[it].cs = (uint32_t)k;
-  if (x->va) { R->items[it].baked = 1; R->items[it].noff = (uint32_t)EXTRA(x); }
+  if (x->va > va) { R->items[it].baked = 1; R->items[it].noff = (uint32_t)EXTRA(x); }
   if (x->mm) { R->items[it].baked = 1; R->items[it].noff = (uint32_t)k; }
   R->items[it].pc0 = (uint64_t)(uintptr_t)(y->p->code + cpc + 1);
   R->items[it].pc1 = x->mm ? (uint64_t)(uintptr_t)luaJ_h_mmpost
@@ -2938,7 +2939,7 @@ static int bridge (TR *R, int pc) {
   if (!luaJ_mutated("t2.fact.bridge")) nofacts(R);
   if (R->mode == M_MARK) R->bridges += R->w;
   if (R->mode == M_EMIT) {
-    if (newitem(R, JIT_ST_tr_ci) < 0 || !pushframes(R, R->ctxof[pc])) return 0;
+    if (newitem(R, JIT_ST_tr_ci) < 0 || !pushframes(R, R->ctxof[pc], 0)) return 0;
     R->pop = R->ctxof[pc];
     it = newitem(R, PI(R, pc)->st);
     if (it < 0) return 0;
@@ -5363,6 +5364,7 @@ static void useSnap (TR *R, const Snap *s) {
 static int emitexit (TR *R, Exit *x) {
   int s, it, cx = R->ctxof[x->tpc];
   Ctx *c = &R->ctx[cx];
+  int va = PREVA(R, x->tpc) && !luaJ_mutated("t2.varg.exit") ? c->va : 0;
   x->item = R->nitems;
   R->pop = 0; R->pc = x->tpc;
   useSnap(R, &x->s);
@@ -5415,14 +5417,15 @@ static int emitexit (TR *R, Exit *x) {
     R->items[it].pc1 = (uint64_t)(uintptr_t)g;
     R->items[it].target = ref(K_ITEM, R->nitems);
   }
-  if (!x->pushed && !pushframes(R, cx)) return 0;
+  if (va && slotitem(R, JIT_ST_tr_settop, c->off - 1) < 0) return 0;
+  if (!x->pushed && !pushframes(R, cx, va)) return 0;
   if (R->made || (x->room && !luaJ_mutated("t2.room.more"))) {
     /* a collection may be due; make room, which tier 1 may not need */
     const Instruction *u = c->p->code + (x->tpc - c->start);
     if ((it = newitem(R, x->room ? JIT_ST_tr_moreroom : JIT_ST_tr_gcstep)) < 0) return 0;
     R->items[it].pc0 = (uint64_t)(uintptr_t)(u + 1);
     R->items[it].a = (uint32_t)luaP_isIT(*u);
-    R->items[it].cs = (uint32_t)(x->room - 2 * c->off);
+    R->items[it].cs = (uint32_t)(x->room - 2 * (c->off - va));
     R->items[it].x0 = ref(K_ITEM, it + 1);
     R->items[it].cont = ref(K_ITEM, it + 1);
     if (x->kind != EX_INTERP) {
