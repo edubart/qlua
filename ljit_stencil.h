@@ -175,6 +175,13 @@ typedef JIT_PN uintptr_t (*JitFn) (JIT_PARAMS);
 /* leave compiled code: return to the driver with a J_* tag (ljit.h) */
 #define JIT_EXIT(tag)	return ((uintptr_t)ci | (uintptr_t)(tag))
 
+/* would 'luaC_checkGC' act? */
+#if defined(HARDMEMTESTS)
+#define JIT_GCDUE(g)	(gcrunning(g) || (g)->GCdebt <= 0)
+#else
+#define JIT_GCDUE(g)	((g)->GCdebt <= 0)
+#endif
+
 #define jit_likely(x)	__builtin_expect(!!(x), 1)
 #define jit_unlikely(x)	__builtin_expect(!!(x), 0)
 

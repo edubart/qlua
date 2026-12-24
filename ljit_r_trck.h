@@ -1113,7 +1113,7 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
     cknolayouts(K, S, 0);
   a = GETARG_A(i);
   if (op == OP_CALL)  /* a builtin: the C function's frame was above */
-    for (s = a + b; s < a + b + 2 && s < K->R->nr; s++)
+    for (s = a + b; s < a + b + 3 && s < K->R->nr; s++)
       S->mem[s] = S->L[1][s] = vnew(K->pc, s);
   if (op == OP_FORPREP) cknoitems(K, S, a);
   if (op == OP_SETUPVAL) cknomm(K, S);
@@ -1356,7 +1356,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
        vtype(S, x) == TY_FLT, "number", GETARG_B(i));
     S->num = 1;
   }
-  else if (IS("tr_settop")) S->top = ra;
+  else if (IS("tr_settop")) S->top = (int)(t->ra / sizeof(StackValue));
   else if (IS("tr_mmindex")) {
     ck(S->room, "room not checked", ra);
     ck(R->inl[K->pc] && ra == R->ctx[R->inl[K->pc]].off - 1, "frame", ra);
@@ -1685,7 +1685,7 @@ static void ckitem (Ck *K, CkSt *S, CkSt *J) {
     K->pc = pc;
   }
   if (K->R->items[K->it].t1pc >= 0) S->store = 0;
-  if (IS("t2_fcall") || IS("tm_LEN"))  /* (calls) */
+  if (IS("t2_fcall") || IS("tm_LEN") || IS("tm_CALL"))  /* (calls) */
     S->reg[ISCR] = V_STALE;
   memcpy(J->f, S->f, sizeof(S->f)); J->nf = S->nf; J->dead = S->dead;
 }

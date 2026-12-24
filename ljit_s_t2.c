@@ -831,11 +831,6 @@ T2_ID(SBYTE_D, x)
 /* R[A] = the string of the character at position Is of the string in slot RB,
    found where 'internshrstr' (lstring.c) would, without a step of the collector
    that is due; CALLST: the seed of the hashes */
-#if defined(HARDMEMTESTS)
-#define SC_GCDUE(g)	(gcrunning(g) || (g)->GCdebt <= 0)
-#else
-#define SC_GCDUE(g)	((g)->GCdebt <= 0)
-#endif
 #define SCHAR(x,i)  \
 T2_STENCIL(tr_schar_##i) {  \
   const TString *s = tsvalue(JIT_vRB);  \
@@ -855,7 +850,7 @@ T2_STENCIL(tr_schar_##i) {  \
         (c->shrlen == 1 || JIT_MUTATED("t2.char.len"))) break;  \
   }  \
   if (jit_unlikely(isdead(g, c)) && !JIT_MUTATED("t2.char.dead")) T2_GOTO(X0);  \
-  if (jit_unlikely(SC_GCDUE(g)) && !JIT_MUTATED("t2.char.gc")) T2_GOTO(X0);  \
+  if (jit_unlikely(JIT_GCDUE(g)) && !JIT_MUTATED("t2.char.gc")) T2_GOTO(X0);  \
   JIT_vRA->value_.gc = obj2gco(c); settt_(JIT_vRA, ctb(LUA_VSHRSTR));  \
   T2_NEXT(); }
 T2_IS(SCHAR, x)
