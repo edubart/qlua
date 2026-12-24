@@ -211,6 +211,17 @@ LUAI_FUNC void luaJ_mmunwind (lua_State *L);
 
 
 /*
+** Protected calls (ldo.c) without the C library: only the stack and the frame
+** pointer are saved, and the function that has the 'try' keeps the registers.
+*/
+#if defined(__GNUC__) && !defined(__clang__) && !defined(LUAI_THROW)
+#define LUAI_THROW(L,c)		__builtin_longjmp((void **)(void *)(c)->b, 1)
+#define LUAI_TRY(L,c,f,ud)  \
+	if (__builtin_setjmp((void **)(void *)(c)->b) == 0) ((f)(L, ud))
+#endif
+
+
+/*
 ** luaV_execute for ldo.c: compiled code runs without it, unless it stops
 ** before it is done: then luaV_execute goes on from its tagged result.
 */

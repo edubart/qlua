@@ -113,6 +113,37 @@ void luaJ_h_tforcall (lua_State *L, StkId func, int nresults) {
 
 
 /*
+** 'pcall' (lbaselib.c) in its frame, without the C API; in a coroutine it
+** takes the usual way, which needs no handler.
+*/
+static void callfirst (lua_State *L, void *ud) {
+  luaD_callnoyield(L, L->ci->func.p + 2, LUA_MULTRET);
+  UNUSED(ud);
+}
+
+static int fastpcall (lua_State *L) {
+  StkId func = L->ci->func.p + 1, o = L->top.p;
+  if (!ok("pcall.ny", !yieldable(L)) || !ok("pcall.arg", o > func))
+    return luaJ_pcall(L);
+  lua_lock(L);
+  for (L->top.p++; o > func; o--) setobjs2s(L, o, o - 1);
+  setbtvalue(s2v(func));  /* first result if no errors */
+  if (l_unlikely(luaD_pcall(L, callfirst, NULL, savestack(L, func + 1), 0)
+                 != LUA_OK)) {
+    setbfvalue(s2v(L->top.p));  /* false and the message, as 'finishpcall' */
+    setobjs2s(L, L->top.p + 1, L->top.p - 1);
+    func = (L->top.p += 2) - 3;  /* (two results) */
+  }
+  else {
+    func = L->ci->func.p;
+    adjustresults(L, LUA_MULTRET);
+  }
+  lua_unlock(L);
+  return cast_int(L->top.p - (func + 1));
+}
+
+
+/*
 ** Slow path of OP_CALL (C functions, __call, uncompiled callees, stack
 ** or CallInfo growth), TAIL-called by the CALL stencils with their own
 ** signature (JIT_PN: L, ci, base in registers), so that the
@@ -135,7 +166,7 @@ uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
     if (f != NULL && (nci = cframe(L, ra, nresults)) != NULL) {
       int n;
       lua_unlock(L);
-      n = (*f)(L);
+      n = (f == luaJ_pcall) ? fastpcall(L) : (*f)(L);
       lua_lock(L);
       api_checknelems(L, n);
       if (!ok("ccall.hook", L->hookmask == 0) ||

@@ -21,6 +21,8 @@ local function use (v, w)
   return w
 end
 local function id (...) return ... end
+local function at (n, ...) local v = select(n, ...) return v end
+local function count (...) local n = select("#", ...) return n end
 local a, b, c, d, f, g = 1, 2.5, "10", t, u, "x"
 local rnd = math.random; math.randomseed(42)]]
 local F1 = {"tonumber", "getmetatable", "type", "math.type", "math.tointeger", "rawlen", "string.len", "string.byte",
@@ -58,7 +60,9 @@ local good = {  -- calls that mostly succeed, and what a program does with them
   "next({})", "next({z = i})", "next(t)", "type(a)", "type(d)", "math.ult(i, 20)", "math.fmod(i, 7)", "math.tointeger(i * 0.5)", "math.type(a)",
   "rnd()", "math.random(10)", "rnd(2, 5)", "select('#', a, b)", "select(2, a, b, c)", "rawset(e, i % 5, i)", "rawset(e, 'k', b)",
   "rawset(u, 'x', a)", "rawset(u, i % 6 + 1, b)", "rawset(mt, '__index', i % 3 == 0 and t or nil)", "tostring(u.y)", "rawset(e, c, {i})",
-  "table.unpack(t)", "table.unpack(d)", "table.unpack(t, 1, 2)"}
+  "table.unpack(t)", "table.unpack(d)", "table.unpack(t, 1, 2)", "('abcdef'):sub(i % 9 - 3)", "('abcdef'):sub(i % 9 - 3, i % 5)",
+  "string.sub(c, 2)", "select(i % 3 + 1, a, b, c, d)", "select(-1, a, b, i)", "at(i % 3 + 1, a, b, c)", "count(a, b, i)", "at(-1, a, i)",
+  "pcall(id, a)", "select(2, pcall(id, i))", "select(2, pcall(string.sub, c, i))", "pcall(error, i)"}
 for k = 1, #good do
   for f, l in pairs(alias) do
     if R(2) == 1 then

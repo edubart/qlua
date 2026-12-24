@@ -154,6 +154,7 @@ static const struct { char lib; const char *name; int n, c, st; } cfnintr[] = {
   {'b', "rawget", 2, 0, JIT_ST_CALL__rawget}, {'b', "next", 1, 2, JIT_ST_CALL__next1},
   {'b', "rawset", 3, 0, JIT_ST_CALL__rawset},
   {'b', "rawset", 3, 1, JIT_ST_CALL__rawset0},
+  {'s', "sub", 2, 0, JIT_ST_CALL__sub}, {'s', "sub", 3, 0, JIT_ST_CALL__sub},
   {'s', "len", 1, 0, JIT_ST_CALL__len}, {'s', "byte", 1, 2, JIT_ST_CALL__byte1},
   {'t', "unpack", 1, 3, JIT_ST_CALL__unpack1},
   {'t', "unpack", 3, 3, JIT_ST_CALL__unpack3},
@@ -274,11 +275,7 @@ int luaJ_select_intr (JitCtx *J, int pc) {
     return JIT_ST_NONE;
   if (strcmp(name, "byte") == 0 && b == 3 && c == 2)
     return JIT_ST_CALL__ibyte;
-  if (strcmp(name, "sub") == 0) {
-    if (b == 3) return JIT_ST_CALL__isub2;
-    if (b == 4) return JIT_ST_CALL__isub3;
-  }
-  else if (strcmp(name, "char") == 0 && b == 2)
+  if (strcmp(name, "char") == 0 && b == 2)
     return JIT_ST_CALL__ichar;
   if (strcmp(name, "select") == 0 && c == 2) {
     if (b == 0) return JIT_ST_CALL__isel0;
