@@ -1,8 +1,9 @@
--- tier 2: '..' of strings and numbers with a short result stays in the region,
--- also in small functions, which are inlined.  A long result, an
--- empty string between others, an object with '__concat' and an error go to
--- tier 1, and a loop that has them often gets a version that does so at once.
--- decide: compiled 13, rejected 3;
+-- tier 2: '..' of strings and numbers with a result of at most 240 characters
+-- stays in the region, also in small functions, which are inlined.  A longer
+-- result, an empty string between others, an object with '__concat' and an
+-- error go to tier 1, and a loop that has them often gets a version that does
+-- so at once.
+-- decide: compiled 19, rejected 0;
 local function key (x, y) return x .. "," .. y end
 -- (more than 30 instructions: called)
 local function long (x, y)
@@ -26,7 +27,7 @@ local obj = setmetatable({}, {__concat = function (a, b)
 end})
 local r = make()
 print(r(key, {1, 2.5, "a", -0.0, 1e100, "bcdefgh", 1 << 62, 0/0 ~= 0/0 and "n"}, 200))
-print(r(key, {"", ("x"):rep(38), ("x"):rep(50), 3}, 100))
+print(r(key, {"", ("x"):rep(38), ("x"):rep(50), ("x"):rep(236), ("x"):rep(240), 3}, 100))
 print(r(key, {1, obj, "a"}, 100))
 print(pcall(r, key, {1, 2, true}, 100))
 print(pcall(r, key, {1, 2, print and {}}, 100))

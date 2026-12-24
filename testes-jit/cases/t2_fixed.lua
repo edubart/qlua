@@ -209,6 +209,14 @@ function F.itemskey (o, p, n)  -- the key of an item is an item
   for i = 1, n do r[1] = r[1] % 4 + 1; s = s * 0.5 + r[r[1]]; r[r[1]] = r[r[1]] + 1; r[1] = r[1] % 4 end
   return s, r[1], r[2], r[3]
 end
+function F.crowded (o, p, n)  -- too many numbers for the registers
+  local a, b, c, d, e, r = 1, 2, 3, 4, 5, p.r
+  for i = 1, n do
+    a = a + b ~ i; b = b ~ c; c = c + d; d = d ~ e; e = e + a
+    o.n = o.n + a; r[1] = r[1] + e
+  end
+  return a, b, c, d, e, o.n, r[1]
+end
 
 local names = {}
 for k in pairs(F) do names[#names + 1] = k end

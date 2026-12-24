@@ -248,7 +248,7 @@ JIT_STENCIL(grow_##nm) {  \
   T_COLDREGS();  \
   v = (const TValue *)JIT_U64(PC0);  \
   if (v == NULL) v = JIT_vRB;  \
-  T2_KEEP(done = luaJ_append(L, JIT_vRA, key, v, 1))  \
+  T2_KEEP(done = luaJ_append(L, JIT_vRA, key, v, (int)JIT_U32(CALLST)))  \
   if (done) JIT_GOTO(TARGET);  \
   JIT_NEXT(); }
 #define GROWKEY	((const TValue *)JIT_PLUS(base, A))
@@ -547,7 +547,7 @@ JIT_STENCIL(nm##_##d##_##t) {  \
 #define BK_SET(how,h,rc)  \
   BK_ANYH(how, h, "set", lu_byte vt_ = rawtt(rc); Value vv_ = (rc)->value_;  \
                    gval(BK_AT(p_))->value_ = vv_;  \
-                   settt_(gval(BK_AT(p_)), vt_); T_BARRIERNEXT(h, vt_, vv_))
+                   jit_setkvtags(gval(BK_AT(p_)), vt_); T_BARRIERNEXT(h, vt_, vv_))
 /* a number of either type: read as a float (y: 'NUMTOF'), written with its tag */
 #define BKNUM(t)  \
 JIT_STENCIL(ygetn_7_##t) {  \
@@ -593,6 +593,18 @@ JIT_STENCIL(newt_5_##k) {  \
   if (jit_unlikely(t == NULL)) JIT_GOTO(X0);  \
   I(5) = (lua_Integer)(uintptr_t)t; JIT_NEXT(); }
 EACHF(NEWT) NEWT(7)
+/* sub_5_<k>: slot RA = string.sub of the string in slot A, from I5 to the integer
+   in slot RB or, if PC0 is -1, to the end; it preserves what newt does */
+#define SUBSTR(k)  \
+JIT_STENCIL(sub_5_##k) {  \
+  lua_Integer j = JIT_vRB->value_.i | (lua_Integer)JIT_U64(PC0);  \
+  TString *s;  \
+  T2_KEEP(s = luaJ_h_substr(L, tsvalue((TValue *)JIT_PLUS(base, A)), I(5), j))  \
+  FDEADS(k) FDEAD(k,7)  \
+  if (jit_unlikely(s == NULL)) JIT_GOTO(X0);  \
+  setsvalue2s(L, JIT_RA, s);  \
+  JIT_NEXT(); }
+EACHF(SUBSTR) SUBSTR(7)
 #define NSET(name,t,val,tag)  \
 JIT_STENCIL(name##_##t) {  \
   TValue *v = gval(BK_NODE(PH(t)));  \
@@ -778,7 +790,7 @@ JIT_STENCIL(nm##_##t) {  \
   T2_IS(FGI,t) T2_FD(FGF,t) FGF(t,7)  \
   FG(fgetm, t, T_CACHE3, FG_ANY, setobj(L, JIT_vRA, gval(n)))  \
   FG(fsetm, t, T_CACHE1, FG_ANY, const TValue *rc = JIT_vRC; Value vv = rc->value_;  \
-     lu_byte vt = rawtt(rc); gval(n)->value_ = vv; settt_(gval(n), vt);  \
+     lu_byte vt = rawtt(rc); gval(n)->value_ = vv; jit_setkvtags(gval(n), vt);  \
      T_BARRIERNEXT(h, vt, vv))
 EACHI(FG_T)
 /* any field, also one without a value: tier 1's code for a table in a register */

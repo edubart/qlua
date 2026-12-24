@@ -32,6 +32,7 @@
 */
 #define LUAJ_HELPER	JIT_HIDDEN extern
 #define LUAJ_COLD	__attribute__((cold))
+#define MATH_PI		3.141592653589793238462643383279502884  /* lmathlib.c */
 
 #if defined(LUAI_ASSERT)
 /* failed 'lua_assert' inside a stencil (ljit_stencil.h) */
@@ -360,6 +361,7 @@ LUAJ_FUNC int luaJ_append (lua_State *L, const TValue *o, lua_Integer key,
 LUAJ_FUNC TString *luaJ_newlstr (lua_State *L, const char *s, size_t l);
 LUAJ_HELPER int luaJ_h_join (lua_State *L, StkId ra, unsigned int n);
 LUAJ_FUNC JitLibFn luaJ_libkeep (lua_CFunction cf, int *kind);
+LUAJ_FUNC int luaJ_istext (const TString *ts);
 LUAJ_HELPER int luaJ_libfast (lua_State *L, CallInfo *ci, StkId func,
                               int wanted, JitLibFn f);
 
@@ -412,10 +414,8 @@ LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
 LUAJ_HELPER void luaJ_h_tforcall (lua_State *L, StkId func, int nresults);
 /* intr */
 LUAJ_HELPER int luaJ_h_sub (lua_State *L, StkId func, StkId top);
-LUAJ_HELPER TString *luaJ_h_intrstr (lua_State *L, const char *s, size_t l);
-LUAJ_HELPER TString *luaJ_h_intrchar (lua_State *L, int c);
-LUAJ_HELPER TString *luaJ_h_intrtype (lua_State *L, int t);
-LUAJ_HELPER TString *luaJ_h_intrmtype (lua_State *L, int isint);
+LUAJ_HELPER TString *luaJ_h_substr (lua_State *L, const TString *str,
+                                    lua_Integer i, lua_Integer j);
 LUAJ_HELPER TString *luaJ_h_findname (lua_State *L, int nm);
 LUAJ_FUNC void luaJ_inithashes (lua_State *L, unsigned *hash);
 /* load */
@@ -463,7 +463,7 @@ LUAJ_HELPER void luaJ_h_moreroom (lua_State *L, CallInfo *ci,
 JIT_LIBFN(setmetatable) JIT_LIBFN(type) JIT_LIBFN(assert) JIT_LIBFN(select)
 JIT_LIBFN(ipairs) JIT_LIBFN(ipairsaux) JIT_LIBFN(pairs) JIT_LIBFN(next)
 JIT_LIBFN(tostring) JIT_LIBFN(pcall)  /* (up to here: lbaselib.c; then lstrlib.c, lcorolib.c) */
-JIT_LIBFN(str_byte) JIT_LIBFN(str_char) JIT_LIBFN(yield)
+JIT_LIBFN(str_byte) JIT_LIBFN(yield)
 
 /* }====================================================== */
 

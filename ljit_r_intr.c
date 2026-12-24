@@ -39,60 +39,8 @@
 #include "ltm.h"
 
 #include "ljit_emit.h"
+#include "ljit_inline.h"
 #include "ljit_stencils.h"
-
-
-/* 'ts', or NULL if 'luaC_checkGC' would act */
-static TString *ifnotdue (lua_State *L, TString *ts, int mutated) {
-#if defined(HARDMEMTESTS)
-  if (gcrunning(G(L)) && !mutated)
-    return NULL;  /* 'condchangemem' would run a full GC */
-#endif
-  return (G(L)->GCdebt <= 0 && !mutated) ? NULL : ts;
-}
-
-
-/*
-** Result string of an intrinsic (ljit_s_intr.c): the string that
-** 'lua_pushlstring' would push, or NULL when its 'luaC_checkGC' would
-** act (the intrinsic then takes the real call, which finds the short
-** string interned and runs the GC step inside the C function's frame).
-** 'l' <= LUAI_MAXSHORTLEN.  Can raise only memory errors.
-*/
-TString *luaJ_h_intrstr (lua_State *L, const char *s, size_t l) {
-  TString *ts = (l == 1) ? luaS_newlstr(L, s, 1)  /* (compiled for it alone) */
-                         : luaS_newlstr(L, s, l);
-  return ifnotdue(L, ts, luaJ_mutated("t1.intrs.gc"));
-}
-
-
-/* 'string.char(c)' result, 0 <= c <= UCHAR_MAX (see 'luaJ_h_intrstr') */
-TString *luaJ_h_intrchar (lua_State *L, int c) {
-  char ch = cast_char(cast_uchar(c));
-  return luaJ_h_intrstr(L, &ch, 1);
-}
-
-
-/*
-** 'type(v)' result for type tag 't': 'lua_pushstring(L, lua_typename(L,
-** t))', through the API string cache as there; NULL when its GC check
-** would act (see 'luaJ_h_intrstr': the real call then finds the string
-** in the cache).
-*/
-TString *luaJ_h_intrtype (lua_State *L, int t) {
-  return ifnotdue(L, luaS_new(L, ttypename(t)), luaJ_mutated("t1.intrs.type.gc"));
-}
-
-
-/*
-** 'math.type(x)' result for a number: the string 'lua_pushstring' pushes
-** ("integer" or "float").  luaS_newlstr, not the API string cache, which is
-** keyed by the address of the library's own literal.
-*/
-TString *luaJ_h_intrmtype (lua_State *L, int isint) {
-  return isint ? luaJ_h_intrstr(L, "integer", 7)
-               : luaJ_h_intrstr(L, "float", 5);
-}
 
 
 /* strings that builtins look for: the names of types, ... */
@@ -119,10 +67,12 @@ void luaJ_inithashes (lua_State *L, unsigned *hash) {
    (or a dead one).  It allocates nothing, so no collection falls due here */
 TString *luaJ_h_findname (lua_State *L, int nm) {
   global_State *g = G(L);
+  const char *s = name(nm);
+  size_t l = strlen(s);
   unsigned h = ((JitHint *)(void *)g->jit)->hash[nm];
   TString *ts = g->strt.hash[lmod(h, g->strt.size)];
-  while (ts != NULL && (ts->hash != h || strcmp(getshrstr(ts), name(nm)) != 0 ||
-                        (size_t)ts->shrlen != strlen(name(nm))))
+  while (ts != NULL && (ts->hash != h || (size_t)ts->shrlen != l ||
+                        differ(getshrstr(ts), s, l)))
     ts = ts->u.hnext;
   return (ts == NULL || isdead(g, ts)) ? NULL : ts;
 }
@@ -275,8 +225,6 @@ int luaJ_select_intr (JitCtx *J, int pc) {
     return JIT_ST_NONE;
   if (strcmp(name, "byte") == 0 && b == 3 && c == 2)
     return JIT_ST_CALL__ibyte;
-  if (strcmp(name, "char") == 0 && b == 2)
-    return JIT_ST_CALL__ichar;
   if (strcmp(name, "select") == 0 && c == 2) {
     if (b == 0) return JIT_ST_CALL__isel0;
     if (b >= 2) return JIT_ST_CALL__isel;

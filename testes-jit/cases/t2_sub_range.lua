@@ -1,5 +1,4 @@
--- string.sub with two different positions is no reason to give the loop up:
--- only sub(s, i, i) has code of its own in regions
+-- string.sub with two different positions is no reason to give the loop up
 -- decide: compiled 1, rejected 0;
 local sub = string.sub
 local x, c, s = 0, 0, ("abcab"):rep(60)

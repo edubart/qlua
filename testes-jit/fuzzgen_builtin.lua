@@ -62,6 +62,8 @@ local good = {  -- calls that mostly succeed, and what a program does with them
   "rawset(u, 'x', a)", "rawset(u, i % 6 + 1, b)", "rawset(mt, '__index', i % 3 == 0 and t or nil)", "tostring(u.y)", "rawset(e, c, {i})",
   "table.unpack(t)", "table.unpack(d)", "table.unpack(t, 1, 2)", "('abcdef'):sub(i % 9 - 3)", "('abcdef'):sub(i % 9 - 3, i % 5)",
   "string.sub(c, 2)", "select(i % 3 + 1, a, b, c, d)", "select(-1, a, b, i)", "at(i % 3 + 1, a, b, c)", "count(a, b, i)", "at(-1, a, i)",
+  "('abcabc'):find('ca')", "string.find(c, 'e', i % 3)", "('a.b'):find('.', 1, true)", "('abc'):find('b', -2)", "string.char(65 + i % 9)",
+  "string.char(i % 256, 66, 67)", "('ab'):rep(i % 5)", "string.rep(c, 3)", "('abc'):reverse()", "('abcdef'):byte(i % 4, 4)", "string.byte(c, 1, 2)",
   "pcall(id, a)", "select(2, pcall(id, i))", "select(2, pcall(string.sub, c, i))", "pcall(error, i)"}
 for k = 1, #good do
   for f, l in pairs(alias) do

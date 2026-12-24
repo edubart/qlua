@@ -1,7 +1,7 @@
 -- objects of a class that is made again for each call: regions want to know that
 -- its metatable has no '__mode', and 'setmetatable' of tier 1 notes that
 -- ('f_setmetatable'); without it the region is given up
--- decide: entries 118; deopts 1;
+-- decide: entries 119; deopts 1;
 collectgarbage("stop")  -- (a collection would note it too)
 local function f (n)
   local A = {}

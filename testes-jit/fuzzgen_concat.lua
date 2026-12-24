@@ -3,7 +3,7 @@
 -- late, results as keys, tables that need not be created
 math.randomseed(tonumber(arg[1])); local R = math.random
 local function pick (t) return t[R(#t)] end
-local vals = {"1", "2.5", "-0.0", "1e15", "1e100", "1 << 62", "-7", "0/0", "1/0", "'a'", "''", "'10'", "('x'):rep(39)", "('y'):rep(41)", "'bcdefghi'", "('z'):rep(20)", "math.mininteger", "0.1"}
+local vals = {"1", "2.5", "-0.0", "1e15", "1e100", "1 << 62", "-7", "0/0", "1/0", "'a'", "''", "'10'", "('x'):rep(39)", "('y'):rep(41)", "'bcdefghi'", "('z'):rep(20)", "('u'):rep(119)", "('v'):rep(238)", "math.mininteger", "0.1"}
 local bad = {"obj", "true", "{}", "nil", "print", "obj2"}
 local function opnd () return pick{"a", "b", "i", "x", "s", "t[i % #t + 1]", "'-'", "','", "i % 5", "i * 0.5", "o.x", "o.s", pick(vals)} end
 local function cat (n) local r = {}; for i = 1, n or R(2, 5) do r[i] = "(" .. opnd() .. ")" end; return table.concat(r, " .. ") end
@@ -22,7 +22,7 @@ local function stat ()
 end
 print("local function run (a, b, t, m, q, late)\n  local x, s, n, seen, o = 0.5, 'st', 0, {}, {x = 1, s = 'q'}\n  for i = 1, m do")
 for _ = 1, R(2, 6) do print("    " .. stat()) end
-print("    if len(s) > 200 then s = 'cut' end\n    if len(o.s) > 200 then o = {x = 2, s = 'cut'} end\n    if len(b) > 200 then b = 'cut' end\n    if i == q then " .. pick{"a = late", "t[1] = late", "o = {x = late, s = late}", "s = late"} .. " end")
+print("    if len(s) > 300 then s = 'cut' end\n    if len(o.s) > 300 then o = {x = 2, s = 'cut'} end\n    if len(b) > 300 then b = 'cut' end\n    if i == q then " .. pick{"a = late", "t[1] = late", "o = {x = late, s = late}", "s = late"} .. " end")
 print("  end\n  local c = 0; for k, v in pairs(seen) do c = c + len(k) * v end\n  return n, x, c, s, a, b\nend")
 print(("local late = {%s, %s, %s}"):format(pick(vals), pick(bad), pick(vals)))
 print([[

@@ -89,6 +89,25 @@ static int hashstays (const Table *t) {
   return 1;
 }
 
+/* put them in again */
+static __attribute__((noinline)) void reinsert (lua_State *L, Table *t) {
+  Node old[4];  /* ('hashfull') */
+  unsigned j, size = sizenode(t);
+  memcpy(old, t->node, size * sizeof(Node));
+  if (size == 2 && keyisshrstr(old) && (keystrval(old)->hash & 1)) {
+    /* its place is that of the other, which gets what is left */
+    t->node[0] = old[1]; gnext(t->node) = 0;
+    t->node[1] = old[0]; gnext(t->node + 1) = -1;
+    return;
+  }
+  clearnodes(t, 0);
+  for (j = 0; j < size; j++) {
+    TValue k;
+    getnodekey(L, &k, &old[j]);
+    luaH_set(L, t, &k, gval(&old[j]));
+  }
+}
+
 /* do all 'n' tags stand for values?  (Eight at a time: with the lower half
    of each byte, one that is 0 borrows from the bit at its top.  Alone, since
    the vectors that GCC makes of it need a frame.) */
@@ -113,8 +132,8 @@ static __attribute__((noinline, hot)) int manyfull (const lu_byte *tag,
 ** smallest power of 2 that holds them, and a hash part of the size it has
 ** ('hashfull').  Allocates and frees as 'luaH_resize' (ltable.c) does,
 ** but for a new hash part that would be equal to the old one ('hashstays').
-** Returns 0, having done nothing, in any other case.  With 'region', also
-** where it would raise an error or need 'L->top'.
+** Returns 0, having done nothing, in any other case.  'region': 0 in
+** tier 1; 1 if no node may move, else 2.
 */
 __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
     const TValue *o, lua_Integer key, const TValue *v, int region) {
@@ -139,11 +158,8 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
   else for (i = 0; i < n; i++)
     if (!ok("hole", !tagisempty(*getArrTag(t, i)))) return 0;
   size = (n == 0) ? 1u : 2u << (31 - __builtin_clz(n));  /* > n */
-  if (sizenode(t) > 1 && !hashstays(t)) {
-    if (region) return 0;
-    luaH_resize(L, t, size, sizenode(t));
-    goto store;
-  }
+  if (region == 1 && sizenode(t) > 1 && !hashstays(t) &&
+      !luaJ_mutated("t2.grow.node")) return 0;
   /* a region has fewer GC points: tier 1 goes on when one is due */
   if (region && G(L)->GCdebt <= (l_mem)ARRBYTES(size) &&
       !luaJ_mutated("t2.grow.gc")) return 0;
@@ -171,7 +187,7 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
   }
   *lenhint(t) = size / 2u;
   if (n > 0) luaM_freemem(L, old - n, ARRBYTES(n));
-store:
+  if (sizenode(t) > 1 && !hashstays(t)) reinsert(L, t);
   obj2arr(t, n, v);
   if (!luaJ_mutated("t1.append.barrier"))
     luaC_barrierback(L, obj2gco(t), v);

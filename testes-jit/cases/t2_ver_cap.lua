@@ -4,7 +4,7 @@
 -- the size of the code depends on the build; without the limit it is 121.)
 -- decide: , compiled 4
 local N, p, b = 96, {}, {}
-for k = 1, N do p[k] = "a" .. k; b[k] = "s = s + a" .. k .. " * i" end
+for k = 1, N do p[k] = "a" .. k; b[k] = "s = s + a" .. k .. " * i + 1" end
 local f = load("return function (n, " .. table.concat(p, ", ") .. [[)
   local s = 0
   for i = 1, n do ]] .. table.concat(b, "; ") .. " end return s end")()
