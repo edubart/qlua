@@ -78,11 +78,11 @@ int luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
 #define MAXJOIN		240
 
 /* may 'n' operands at 'ra', the first one a long string, fit into 'room'?  (So
-   that little is copied or made text in vain; numbers are guessed) */
+   that little is copied or made text in vain; a number has one at least) */
 static int mayfit (StkId ra, unsigned int n, size_t room) {
   for (; n > 0; n--, ra++) {
     const TValue *o = s2v(ra);
-    size_t k = ttisfloat(o) ? 17 : 8;
+    size_t k = 1;
     if (ttisstring(o) && (k = tsslen(tsvalue(o))) == 0) return 0;
     if (k > room) return 0;
     room -= k;
@@ -109,7 +109,7 @@ static inline int shortjoin (StkId ra, unsigned int n, char *b) {
     }
     else {
       if (!ok("str", ttisstring(o)) || (k = tsvalue(o)->u.lnglen) > MAXJOIN ||
-          (!fits && !(fits = mayfit(ra + i, n - i, MAXJOIN - l)))) return -1;
+          (!fits && l + k > MAXJOIN / 2 && !(fits = mayfit(ra + i, n - i, MAXJOIN - l)))) return -1;
       memcpy(b + l, getlngstr(tsvalue(o)), k);
     }
     l += k;

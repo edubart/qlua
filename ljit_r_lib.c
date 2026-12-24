@@ -162,7 +162,7 @@ static int shortest (lua_Number a, int p, lua_Unsigned *u) {
 */
 #define MAXNUM	24  /* an integer has 20 characters at most, such a float 23 */
 unsigned luaJ_num2str (const TValue *o, char *buff) {
-  char num[2 * MAXNUM], *const e = num + MAXNUM, *b;
+  char num[2 * MAXNUM + 8], *const e = num + MAXNUM + 8, *b;  /* ('digits') */
   int neg;
   if (ttisinteger(o)) {
     unsigned long long w;
@@ -177,6 +177,12 @@ unsigned luaJ_num2str (const TValue *o, char *buff) {
     int k = 0;
     neg = (signbit(n) != 0);
     if (a < 1e15 && a == cast_num((lua_Unsigned)a)) u = (lua_Unsigned)a;
+    else if (a < 1e12) {  /* most have few decimals */
+      do u = (lua_Unsigned)(a * p10[++k] + 0.5);
+      while (cast_num(u) / p10[k] != a && k < 3);
+      if (cast_num(u) / p10[k] != a) k = 0;
+    }
+    if (k > 0 || a == cast_num(u)) ;
     else if ((k = shortest(a, 15, &u)) < 0 ||
              (!ok("num.exact", cast_num(u) / p10[k] == a) &&
               (k = shortest(a, 17, &u)) < 0))

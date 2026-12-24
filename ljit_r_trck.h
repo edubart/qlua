@@ -685,7 +685,7 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       ck(knownfn(S, V_ROOM, LAY(i)), "no room for a builtin", i);
     }
   for (s = 0; s < R->nkept && in; s++) ckkeptis(R, L, d, s);
-  for (s = 0; s < KEPT(R) && in; s++)
+  for (s = 0; s < KEPT(R) && s < R->nr && in; s++)
     for (i = 0; i < R->nlayout; i++)
       if ((R->nodes[m].facts[s] >> i & 1) && R->layout[i].ty == LY_INDEX)
         L[(d[s] & ST_COPY) ? (int)SRC(d[s]) : s] = L[s] = ckindex(L, &R->layout[i]);
