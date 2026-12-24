@@ -414,32 +414,14 @@ void luaJ_h_growlist (lua_State *L, Table *t, unsigned na) {
 }
 
 /*
-** OP_NEWTABLE: 'luaH_new', the table in 'ra', then what 'luaH_resize'
-** does for an empty table: the same blocks in the same order (array,
-** then hash), without its copy of the old parts.  Hash parts with a
-** 'lastfree' field (8 nodes or more, ltable.c) go to luaH_resize.
-** Layout of the parts: ltable.h.
+** OP_NEWTABLE: 'luaH_new', the table in 'ra', then 'luaH_resize'.  (An
+** array part alone is made directly: most others have a template.)
 */
 void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh, unsigned na) {
   Table *t = luaH_new(L);  /* memory allocation */
   sethvalue2s(L, ra, t);
-  if (nh >= 8 && !luaJ_mutated("t1.newtable.lastfree")) {
-    luaH_resize(L, t, na, nh);  /* idem */
-    return;
-  }
-  if (na > 0) newarray(L, t, na);
-  if (nh > 0) {
-    unsigned i;
-    Node *n = cast(Node *, luaM_malloc_(L, nh * sizeof(Node), 0));
-    for (i = 0; i < nh; i++) {
-      gnext(&n[i]) = 0;
-      setnilkey(&n[i]);
-      setempty(gval(&n[i]));
-    }
-    t->node = n;
-    t->lsizenode = cast_byte(nh >> 1);  /* log2 of 1, 2, 4 */
-    setnodummy(t);
-  }
+  if (nh > 0) luaH_resize(L, t, na, nh);  /* idem */
+  else if (na > 0) newarray(L, t, na);
 }
 
 

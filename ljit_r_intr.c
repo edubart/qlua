@@ -105,15 +105,12 @@ TString *luaJ_h_intrmtype (lua_State *L, int isint) {
 }
 
 
-/* the math builtins: library name, number of arguments, stencil */
-static const struct { const char *name; int nargs; int st; } mathintr[] = {
-  {"floor", 1, JIT_ST_CALL__mfloor}, {"ceil", 1, JIT_ST_CALL__mceil},
-  {"abs", 1, JIT_ST_CALL__mabs}, {"sqrt", 1, JIT_ST_CALL__msqrt},
-  {"type", 1, JIT_ST_CALL__itype},
-  {"sin", 1, JIT_ST_CALL__msin}, {"cos", 1, JIT_ST_CALL__mcos},
-  {"asin", 1, JIT_ST_CALL__masin}, {"atan", 1, JIT_ST_CALL__matan},
-  {"exp", 1, JIT_ST_CALL__mexp}, {"log", 1, JIT_ST_CALL__mlog},
-  {"min", 2, JIT_ST_CALL__mmin}, {"max", 2, JIT_ST_CALL__mmax},
+/* the math builtins, all of one argument: library name, stencil.  (Others are
+   compiled in regions only: ljit_r_tr.c) */
+static const struct { const char *name; int st; } mathintr[] = {
+  {"floor", JIT_ST_CALL__mfloor}, {"ceil", JIT_ST_CALL__mceil},
+  {"abs", JIT_ST_CALL__mabs}, {"sqrt", JIT_ST_CALL__msqrt},
+  {"type", JIT_ST_CALL__itype},
 };
 #define NMATHINTR	(int)(sizeof(mathintr) / sizeof(mathintr[0]))
 
@@ -195,12 +192,10 @@ int luaJ_select_intr (JitCtx *J, int pc) {
   name = calleename(J, pc, GETARG_A(i), &self);
   if (name == NULL)
     return JIT_ST_NONE;
-  if (!self) {  /* (no method is a math function) */
+  if (!self && b == 2) {  /* (no method is a math function) */
     int k;
-    for (k = 0; k < NMATHINTR; k++) {
-      if (b == mathintr[k].nargs + 1 && strcmp(name, mathintr[k].name) == 0)
-        return mathintr[k].st;
-    }
+    for (k = 0; k < NMATHINTR; k++)
+      if (strcmp(name, mathintr[k].name) == 0) return mathintr[k].st;
   }
   if (strcmp(name, "byte") == 0 && b == 3 && !multi)
     return JIT_ST_CALL__ibyte;
