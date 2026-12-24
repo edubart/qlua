@@ -189,15 +189,18 @@
 ** node there while it looks for the string.  The memory may be gone by
 ** then: it is prefetched, never read.  First field of JitState.
 */
+struct TString;
 typedef struct JitHint {
   const Node *node; unsigned mask;
-  unsigned hash[13];  /* of the names of types, then: */
+  TString *name[15];  /* those of types, then: */
   const Table *last; struct JitTpl *tpl;  /* the last copy of a template: 'latekey' */
 } JitHint;
-enum { NM_INTEGER = 9, NM_FLOAT, NM_META, NM_TOSTRING };  /* 'name', ljit_r_intr.c */
+enum { NM_INTEGER = 9, NM_FLOAT, NM_META, NM_TOSTRING, NM_FALSE, NM_TRUE, NM_ALL };
+#define luaJ_name(L,nm)	(((const JitHint *)(const void *)G(L)->jit)->name[nm])
 #define JIT_HINTSIZE	8	/* log2 of the smallest size */
 
 LUAI_FUNC void luaJ_initstate (lua_State *L);
+LUAI_FUNC void luaJ_initnames (lua_State *L);
 LUAI_FUNC void luaJ_closestate (lua_State *L);
 LUAI_FUNC void luaJ_initproto (lua_State *L, Proto *p);
 LUAI_FUNC void luaJ_freeproto_ (lua_State *L, Proto *p);

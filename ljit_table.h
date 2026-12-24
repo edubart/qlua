@@ -58,6 +58,17 @@ l_sinline int strless (const TString *a, const TString *b) {
 }
 
 
+/* 'x < y' of strings (for compiled code) */
+static __attribute__((noinline)) int collless (lua_State *L, const TValue *x,
+                                               const TValue *y) {
+  return luaV_lessthan(L, x, y);
+}
+LUAI_FUNC int luaJ_h_strless (lua_State *L, const TValue *x, const TValue *y);
+int luaJ_h_strless (lua_State *L, const TValue *x, const TValue *y) {
+  return bytesorder() ? strless(tsvalue(x), tsvalue(y)) : collless(L, x, y);
+}
+
+
 l_sinline int isless (lua_State *L, Value x, Value y, int type) {
   if (type == S_INT) return x.i < y.i;
   else if (type == S_FLT) return luai_numlt(x.n, y.n);

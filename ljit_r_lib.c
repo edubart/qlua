@@ -655,9 +655,8 @@ FAST(f_reverse, mapcase, 2)
 /* does '%s' (luaL_tolstring) use the string itself? */
 static int plainstrings (lua_State *L) {
   Table *mt = G(L)->mt[LUA_TSTRING];
-  TString *k = luaJ_h_findname(L, NM_TOSTRING);  /* (or no table has it) */
   TValue v;
-  return mt != NULL && (k == NULL || tagisempty(luaH_getshortstr(mt, k, &v)));
+  return mt != NULL && tagisempty(luaH_getshortstr(mt, luaJ_name(L, NM_TOSTRING), &v));
 }
 
 
