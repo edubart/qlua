@@ -115,6 +115,17 @@ strip() {      # SEEDS MODES GEN...: the same without debug information
   for g in "${@:3}"; do fuzz "$g" "$1" "$2" --strip --out "$HERE/.build/fuzz-strip-$g" || rc=1; done
   return $rc
 }
+force() {      # NAME SEEDS MODES [OPTION]: every generator, with checks of regions
+               # that fail on purpose (LUA_JIT_FORCE; mode 'force': a new seed)
+  local g d=$HERE/.build/$1 rc=0 p=; rm -rf "$d"; mkdir -p "$d"
+  for g in $(cd "$HERE" && ls fuzzgen*.lua | sed 's/^fuzzgen_*//; s/\.lua$//; s/^$/general/'); do
+    FUZZ_NOTEMPS=1 fuzz "$g" "$2" "$3" --out "$d/$g" "${@:4}" > "$d/$g.log" 2>&1 & p="$p $!"
+  done
+  for p in $p; do wait "$p" || rc=1; done
+  cat "$d"/*.log
+  awk '/^fuzz: seeds/ { n++; ok += $4; f += $(NF - 2) } END { print n " generators: " ok " ok, " f " FAILED" }' "$d"/*.log
+  return $rc
+}
 
 corohost() {   # SEEDS: the programs of fuzzgen_coro.lua in a host (corohost.c), whose
                # C functions they call; the reference is LUA_JIT=0
@@ -128,7 +139,7 @@ BASE=${FUZZ_BASE:-$((RANDOM * 32768 + RANDOM + 100000))}
 [ $FULL = 0 ] || export FUZZ_NOTEMPS=1
 from() { echo "$BASE..$((BASE + $1 - 1))"; }  # N: that many seeds, --full
 
-export -f corohost rpalloc asynchook dump1 dumpcheck fuzz strip runjobs
+export -f corohost rpalloc asynchook dump1 dumpcheck fuzz strip force runjobs
 export SRC HERE REL STOCK CPUS NCPU
 
 # the builds; if one fails, the gate step reports it
@@ -198,6 +209,14 @@ else
     step fuzz-dead fuzz dead $(from 1000)
     step fuzz-temps fuzz temps $(from 1000) def,thr0,exit,r0,r1
     step strip strip $(from 1000) thr0,exit,r1 t2 temps reg slot live open mix
+    DIFF_TIMEOUT=100 step force "$HERE/run.sh" --stock "$STOCK" --mode force,force --lua "$HERE/.build/check/lua" --out "$HERE/.build/force"
+    # (a hook changes when the finalizers of that case run)
+    for g in ltests asan; do
+      [ -x "$HERE/.build/$g/lua" ] && DIFF_TIMEOUT=100 step "force-$g" "$HERE/run.sh" --self --mode force --lua "$HERE/.build/$g/lua" \
+        --out "$HERE/.build/force-$g" $(ls "$HERE"/cases/[!_]*.lua | grep -v gc_finalizer_changes)
+    done
+    step fuzz-force force fuzz-force $(from 150) force,force
+    step strip-force force strip-force $(from 50) force --strip
     step mutate "$HERE/mutate.sh"
   elif [ $LIGHT = 0 ]; then
     for g in general t2 call table items arr alias gc hook open; do step "fuzz-$g" fuzz "$g" 1..500; done
@@ -222,6 +241,9 @@ else
     step fuzz-temps fuzz temps 1..500 def,thr0,exit,r0,r1
     step strip strip 1..150 thr0,r1 t2 temps reg slot live open mix
     step strip-cases "$HERE/run.sh" --strip --stock "$STOCK" --mode thr0 --lua "$HERE/.build/check/lua" --out "$HERE/.build/strip-cases" "$HERE/cases"
+    step force "$HERE/run.sh" --stock "$STOCK" --mode force --lua "$HERE/.build/check/lua" --out "$HERE/.build/force" \
+      $(ls "$HERE"/cases/[!_]*.lua | grep -v _audit_)  # (these compile a lot: --full)
+    step fuzz-force force fuzz-force $(from 10) force
   fi
 fi
 wait

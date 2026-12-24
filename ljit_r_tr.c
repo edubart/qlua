@@ -4237,8 +4237,10 @@ static void inlineat (TR *R, int pc, int depth) {
 
 #if defined(TR_CHECK)
 #include "ljit_r_trck.h"
+#include "ljit_r_force.h"
 #else
 #define ckregion(R)	((void)0)
+#define force(R)	1
 #endif
 
 static void freever (struct JitState *js, TRVer *v) {
@@ -4403,7 +4405,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
     if (!color(R)) goto done;
     spill(R);
     R->why = NULL;
-    if (emit(R)) { ckregion(R); code = finish(R); break; }
+    if (emit(R) && force(R)) { ckregion(R); code = finish(R); break; }
     if (R->why == NULL || (strcmp(R->why, "scratch") != 0 &&
                            (strcmp(R->why, "state") != 0 ||
                             luaJ_mutated("t2.edge.fact")))) break;

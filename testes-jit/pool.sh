@@ -7,6 +7,9 @@ cpulock tests "$CPUS"
 # alltests: the files of the Lua tests (run.sh), one per line
 alltests() { ls "$HERE"/cases/[!_]*.lua "$HERE"/suite/[!_]*/[!_]*.lua; }
 
+# forceseeds MODE...: the modes, with a new seed for each 'force' (fN: LUA_JIT_FORCE=N)
+forceseeds() { local m; for m; do [ "$m" != force ] || m=f$((RANDOM * 32768 + RANDOM + 1)); echo "$m"; done; }
+
 # pooljob CMD...: run CMD when a CPU is free.  Under check.sh all steps share
 # POOLFD, a pipe holding one byte per CPU of GATE_CPUS: a job takes a byte and
 # puts it back when it ends.  Waiting jobs are served in order of arrival.

@@ -1,7 +1,8 @@
 #!/usr/bin/env bash
 # testes-jit/fuzz.sh -- differential fuzzing with fuzzgen.lua programs.
 #   fuzz.sh [--seeds A..B] [--n NSTMTS] [--lua BIN] [--mode thr0,exit,t7] [--gen t2]
-#   (modes: off def thr0 exit; tN = threshold N; rN, see modeenv)
+#   (modes: off def thr0 exit; tN = threshold N; rN, fN, see modeenv; force: fN
+#    with a new N)
 #   (--gen t2: fuzzgen_t2.lua, numeric-loop programs aimed at tier 2;
 #    --gen str: fuzzgen_str.lua, string runtime, best with --stock)
 #   --stock [BIN]: the reference run uses stock Lua (default
@@ -60,6 +61,7 @@ RECHECK=${FUZZ_RECHECK:-4000}
 [ -x "$LUA" ] || { echo "fuzz: no binary $LUA (run testes-jit/check.sh first, or --lua BIN)"; exit 2; }
 [ -z "$REF" ] || [ -x "$REF" ] || { echo "fuzz: no stock binary $REF (run bench/build-engines.sh)"; exit 2; }
 [ -n "$MODES" ] || { [ -n "$REF" ] && MODES="off def thr0 exit" || MODES="thr0 exit"; }
+MODES=$(forceseeds $MODES)
 A=${SEEDS%..*}; B=${SEEDS#*..}
 OUT=${OUTDIR:-$HERE/.build/fuzz${GENARG:+-$GENARG}}; rm -rf "$OUT"; mkdir -p "$OUT"
 modeenv() {
@@ -72,6 +74,8 @@ modeenv() {
     # r0, r1, r2: thr0 with at most N tier-2 registers per class (spilling;
     # only builds with lua_assert or LUAJ_T2CHECK)
     r[0-9]*) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_T2REGS=${1#r}" ;;
+    # fN: checks of regions fail on purpose, by the seed N (the same builds)
+    f[0-9]*) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_FORCE=${1#f}" ;;
     *) return 1 ;;
   esac
 }

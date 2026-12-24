@@ -68,6 +68,9 @@ for _, f in ipairs(srcs) do
   end
 end
 
+-- (test builds only: ljit_r_force.h)
+reach.tr_force, reach.tr_hook, reach.tr_exit = true, true, true
+
 local dead = {}
 for _, n in ipairs(names) do
   local ok = reach[n] or (n:sub(1, 3) == "tm_" and reach[n:sub(4)])

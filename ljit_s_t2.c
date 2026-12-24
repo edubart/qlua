@@ -706,6 +706,26 @@ T2_STENCIL(tr_mmindex) {
   T2_NEXT(); }
 T2_STENCIL(tr_nil) { setnilvalue(JIT_vRA); T2_NEXT(); }
 
+#if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
+/* a check that fails on purpose, a poll that finds a hook, and the count of an
+   exit (ljit_r_force.h; PC1: its Force: down from [0], again from [1], hits [2],
+   the hook's count [3]; PC0: the hook) */
+#define T2_FORCE(nm,c,...)  \
+T2_STENCIL(nm) {  \
+  uint32_t *f = (uint32_t *)JIT_U64(PC1);  \
+  if (jit_unlikely(c)) { f[2]++; __VA_ARGS__ }  \
+  T2_NEXT(); }
+T2_FORCE(tr_force, --f[0] == 0, f[0] = f[1]; T2_GOTO(X0);)
+T2_FORCE(tr_hook, --f[0] == 0, {
+  CallInfo *c;
+  f[0] = f[1];
+  L->hook = (lua_Hook)JIT_U64(PC0);
+  L->basehookcount = L->hookcount = (int)f[3];
+  L->hookmask = LUA_MASKCOUNT;
+  for (c = ci; c != NULL; c = c->previous) if (isLua(c)) c->u.l.trap = 1; })
+T2_FORCE(tr_exit, 1, )
+#endif
+
 /* }====================================================== */
 
 
