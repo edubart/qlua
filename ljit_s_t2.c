@@ -599,19 +599,26 @@ int t2_lttie (const TValue *a, const TValue *b, lua_Number n) {
   if ((!ia && !ib) || (n == 0x1p63 && !(ia && ib))) return ia && !ib;
   return (ia ? ivalue(a) : (lua_Integer)n) < (ib ? ivalue(b) : (lua_Integer)n);
 }
-#define T2_MIXMM(name,a,b,x,y)  \
+/* 'last': the slot after the operands, which gets the result too */
+#define T2_MIXMM(name,last,a,b,x,y)  \
 T2_STENCIL(name) {  \
-  StkId ra = JIT_RA;  \
-  const TValue *v = s2v(ra + 1), *w = s2v(ra + 2);  \
+  StkId ra = JIT_RA, p, e = last;  \
+  const TValue *v = s2v(ra + 1), *w;  \
   lua_Number nv, nw;  \
   T2_MIXNUM(nv, v)  \
-  T2_MIXNUM(nw, w)  \
-  if (luai_numlt(x, y) || (jit_unlikely(nv == nw) && t2_lttie(a, b, nv))) v = w;  \
+  for (p = ra + 2; p < e; p++) {  \
+    w = s2v(p);  \
+    T2_MIXNUM(nw, w)  \
+    if (luai_numlt(x, y) || (jit_unlikely(nv == nw) && t2_lttie(a, b, nv)))  \
+      { v = w; nv = nw; }  \
+  }  \
   setobj(L, s2v(ra), v);  \
-  setobj(L, s2v(ra + 3), v);  \
+  setobj(L, s2v(e), v);  \
   T2_NEXT(); }
-T2_MIXMM(tr_mixmin, w, v, nw, nv)
-T2_MIXMM(tr_mixmax, v, w, nv, nw)
+T2_MIXMM(tr_mixmin, ra + 3, w, v, nw, nv)
+T2_MIXMM(tr_mixmax, ra + 3, v, w, nv, nw)
+T2_MIXMM(tr_mixminn, JIT_RB, w, v, nw, nv)
+T2_MIXMM(tr_mixmaxn, JIT_RB, v, w, nv, nw)
 /* the top after an open call: the slot after its only result */
 T2_STENCIL(tr_settop) { L->top.p = JIT_RA; T2_NEXT(); }
 /* R[A] := the C function PC0 */

@@ -1,4 +1,4 @@
--- regions: math.min and math.max with 2 or 3 arguments of one type, and
+-- regions: math.min and math.max with 2 to 5 arguments, and
 -- math.ceil, in registers: NaNs, the zeros, equal values, operands and results
 -- in one register or in slots, other types, and the dead slots the C functions
 -- leave ('collectgarbage("stop")': these are cleared when it runs)
@@ -140,3 +140,41 @@ local function cl (n)
   return s, t
 end
 for r = 1, 8 do P(cl(40 + r)) end
+
+-- more arguments, of one type and of both: the same for all orders of the
+-- values, and 2^53 with its neighbours, which are equal as floats only
+local function four (a, b, c, d, n)
+  local r, s
+  for i = 1, n do r = min(a, b, c, d); s = max(a, b, c, d) end
+  return r, s
+end
+local function five (a, b, c, d, e, n)
+  local r, s
+  for i = 1, n do r = max(a, b, c, d, e); s = min(e, d, c, b, a) end
+  return r, s
+end
+local function all (vals, a1, b1)
+  local h, k = 0, 0
+  for r = 1, 8 do four(a1, b1, a1, b1, 40); five(b1, a1, a1, b1, a1, 40) end
+  for _, a in ipairs(vals) do for _, b in ipairs(vals) do
+    for _, c in ipairs(vals) do for _, d in ipairs(vals) do
+      local r, s = four(a, b, c, d, 2)
+      local t, u = five(d, b, a, c, b, 2)
+      for _, x in ipairs{r, s, t, u} do
+        local f = fmt(x)
+        for j = 1, #f do h = (h * 31 + f:byte(j)) % 1000000007 end
+      end
+      k = k + 1
+      if k % 97 == 0 then P(a, b, c, d, r, s, t, u) end
+    end end
+  end end
+  print(k, h)
+end
+for r = 1, 2 do
+  all({0.0, -0.0, nan, -nan, 1.5, inf}, 0.5, 1.5)
+  all({0, 3, -4, MX, MN, 5}, 1, 2)
+  all({2^53, 2^53 + 1 | 0, 2^53 | 0, nan, -0.0, 0, MX, 2^63}, 1, 2.5)
+  four = load(string.dump(four)); debug.setupvalue(four, 1, min); debug.setupvalue(four, 2, max)
+  five = load(string.dump(five)); debug.setupvalue(five, 1, max); debug.setupvalue(five, 2, min)
+end
+print(pcall(four, 1, 2.5, 3, {}, 3)); print(pcall(five, 1, 2.5, "x", 3, 4, 3))
