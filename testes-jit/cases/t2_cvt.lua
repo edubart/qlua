@@ -110,3 +110,41 @@ end
 for r = 1, 30 do both(40) end
 local l, acc = both(43)
 show(l, table.unpack(acc))
+
+-- an integer item and a sum that is still one give an integer: neither is
+-- converted because of the other
+do
+  local seed = 40
+  local function R(n) seed = (seed * 1103515245 + 12345) % 2147483648; return (seed >> 16) % n + 1 end
+  local function both(a, n, lim)
+    local s, i = 0, 1
+    while i <= n do
+      a[1] = a[1] + s
+      if a[2] > lim then s = s + a[2] end
+      i = i + 1
+    end
+    return s
+  end
+  for r = 1, 40 do
+    local a = {R(2) == 1 and r or r + 0.5, R(3) == 1 and r or r + 0.5}
+    local s = both(a, R(4), R(2) == 1 and 0.0 or 1000.0)
+    show(s, a[1])
+  end
+end
+
+-- a copy of a number that is converted: an exit stores it as it was
+do
+  local function copied(d, o, t)
+    local p, q, b = 0.5, d
+    for i = 1, 3 do
+      b = ((o.g % 0.5) ~= t[i] and ((o.g + p) - (3 & (p // 1))) or (q - t[2]))
+      d = d / 1e10
+    end
+    return q, d, b
+  end
+  local t = {0.5, 1.5, 2.5}
+  for r = 1, 60 do
+    local q, d, b = copied(r, {g = r % 3 == 0 and r or r + 0.5}, t)
+    if r > 55 then show(q, d, b) end
+  end
+end
