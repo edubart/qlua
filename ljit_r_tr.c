@@ -1169,6 +1169,7 @@ static int tmst (TR *R, int pc) {
                            op == OP_GETTABUP || op == OP_SETTABUP))
     return -1;  /* (they use the running closure) */
   if (op == OP_CALL && GETARG_B(R->code[pc]) == 0) return -1;
+  if (op == OP_GETTABLE && R->open[pc]) return JIT_ST_tm_GETTABLE__chain;
   if (op == OP_SETLIST && GETARG_vB(R->code[pc]) == 0) return -1;
   if (R->cst[pc] == JIT_ST_tm_CALL__lib) return R->cst[pc];
   return stidx("tm_%s", luaJ_stencilname(CST(R, pc)));
@@ -1468,6 +1469,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     case OP_GETTABLE: case OP_SETTABLE:
       if (findfb(R, pc, GETARG_A(i), 3) != NULL && !luaJ_mutated("t2.key.leave"))
         return P_BRIDGE;
+      if (R->open[pc]) return P_TM;  /* (see 'trymm') */
       xt = type(R, pc, op == OP_GETTABLE ? GETARG_C(i) : GETARG_B(i));
       return (xt != TY_INT && xt != TY_FLT) ? P_TM : op == OP_GETTABLE ? P_GET : P_SET;
     case OP_SETLIST:  /* (of a table that is not created: 'lowvirt') */
@@ -6741,19 +6743,26 @@ static void trytail (TR *R, int pc, int depth) {
 
 /* the '__index' function of the object the SELF, GETFIELD or GETTABLE at 'pc'
    has, or '__newindex' of that of the SETFIELD or SETTABLE.  A key in a slot
-   that nothing is known of: probably not there if the table has no array */
+   that nothing is known of: probably not there if the table has no array.
+   'open' of a GETTABLE: its metatable has none, or a table ('tm_GETTABLE__chain') */
 static void trymm (TR *R, int pc, int depth) {
   Instruction i = R->code[pc];
   int ty, reg = MMREGK(i);
   TValue res;
   const TValue *key = reg ? specval(R, pc, MMKEY(i), 0, &ty) : &KT(R, pc)[MMKEY(i)];
   const TValue *v = specval(R, pc, MMOBJ(i), 0, &ty);
-  if (v != NULL && ttistable(v) && vguess(R, v) == NULL &&
-      !(reg && findfb(R, pc, GETARG_A(i), 4) != NULL) &&
-      (key == NULL ? hvalue(v)->asize == 0
-                   : (ttisshrstring(key) || (reg && ttisinteger(key))) &&
-                     tagisempty(luaH_get(hvalue(v), key, &res))))
-    inlinemm(R, pc, depth, v, ISMMSET(i) ? TM_NEWINDEX : TM_INDEX, 0);
+  int str = key != NULL && ttisshrstring(key), there;
+  if (v == NULL || !ttistable(v) || hvalue(v)->metatable == NULL ||
+      vguess(R, v) != NULL || (key != NULL && !str && !(reg && ttisinteger(key))) ||
+      (reg && (findfb(R, pc, GETARG_A(i), 4) != NULL ||
+               findfb(R, pc, GETARG_A(i), 3) != NULL))) return;
+  there = (key == NULL) ? hvalue(v)->asize != 0
+                        : !tagisempty(luaH_get(hvalue(v), key, &res));
+  if (GET_OPCODE(i) == OP_GETTABLE) {
+    const TValue *x = luaH_Hgetshortstr(hvalue(v)->metatable, G(R->L)->tmname[TM_INDEX]);
+    R->open[pc] = (!there && isempty(x)) || ((!there || str) && ttistable(x));
+  }
+  if (!there) inlinemm(R, pc, depth, v, ISMMSET(i) ? TM_NEWINDEX : TM_INDEX, 0);
 }
 
 /* the metamethod of the arithmetic, or comparison, at 'pc' */
