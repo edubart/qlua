@@ -82,3 +82,36 @@ local function both(o, m)
 end
 for i = 1, 30 do both(new(4), 80) end
 print(both(new(4), 80), both(new(11), 95), both(new(1 << 20), 95))
+
+-- the ways through a counted loop: some look a method up, some do not, and the
+-- one that has looked it up goes on without (they meet at the loop's end)
+do
+  local P = {} P.__index = P
+  function P:up (n) return self.v + n end
+  local C = setmetatable({}, P) C.__index = C
+  local function run (o, l, n, f)
+    local s = 0
+    for i = 1, n do
+      local x = l[i]
+      if x > 0 then
+        s = s + o:up(x)
+        if s > 1e6 then return s, i end
+      elseif x < 0 then
+        s = s - 1
+      else
+        f(o, i)
+      end
+      if x == 7 then s = s + o:up(1) end
+    end
+    return s
+  end
+  local l = {}
+  for i = 1, 60 do l[i] = i % 5 - 2 + (i % 11 == 0 and 7 or 0) end
+  local z = {}
+  for i = 1, 60 do z[i] = l[i] == 0 and 1 or l[i] end
+  local o = setmetatable({v = 3, w = 1}, C)
+  for i = 1, 100 do run(o, z, 60) end
+  print(run(o, z, 60))
+  for i = 1, 60 do print(i, run(o, l, 60, function (o, k) if k == i then C.up = function (s, n) return s.v * n end else C.up = nil end end)); C.up = nil end
+  for i = 1, 60 do print(i, run(o, l, 60, function (o, k) if k == i then o.up = function (s, n) return s.v * n * 2 end end end)); o.up = nil end
+end
