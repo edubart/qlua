@@ -60,6 +60,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmslow (lua_State *L, CallInfo *ci,
 #else
 #define T2_KEEP(call)	call;
 #define T_CITOP	(ci->top.p)
+#define T_COLDREGS()	{}
 /* leave for the generic path (the fast attempts had no side effects) */
 #define T_SLOW()  \
   { JIT_SAVESTATE();  \
@@ -117,18 +118,25 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmslow (lua_State *L, CallInfo *ci,
 	((hk) == T_HK_KC ? (unsigned)JIT_S32(KC_HASH) :  \
 	 (hk) == T_HK_KB ? (unsigned)JIT_S32(KB_HASH) : (key)->hash)
 
+/* the value of 'key', if it is where the slot says, or NULL */
 static inline __attribute__((always_inline))
-TValue *t_hgetshortstr2 (const Table *h, const TString *key, int hk,
-                         uint32_t *cache, uint32_t *cache2, int way2) {
-  Node *node = h->node;
+TValue *t_cached (const Table *h, const TString *key, const uint32_t *cache) {
   uint32_t c = *cache;
-  Node *n;
   if (jit_likely(T_CVALID(h, c) || JIT_MUTATED("t1.ncache.size"))) {
-    n = T_CNODE(h, c);
+    Node *n = T_CNODE(h, c);
     if (jit_likely(JIT_MUTATED("t1.ncache.key") ||
                    (keyisshrstr(n) && keyval(n).gc == obj2gco(key))))
       return gval(n);
   }
+  return NULL;
+}
+
+/* else, when it is somewhere else (all of the above but the first try) */
+static inline __attribute__((always_inline))
+TValue *t_uncached (const Table *h, const TString *key, int hk,
+                    uint32_t *cache, uint32_t *cache2, int way2) {
+  Node *node = h->node;
+  Node *n;
   if (way2) {
     uint32_t c2 = *cache2;
     if (T_CVALID(h, c2)) {
@@ -155,6 +163,14 @@ TValue *t_hgetshortstr2 (const Table *h, const TString *key, int hk,
       n += nx;
     }
   }
+}
+
+static inline __attribute__((always_inline))
+TValue *t_hgetshortstr2 (const Table *h, const TString *key, int hk,
+                         uint32_t *cache, uint32_t *cache2, int way2) {
+  TValue *v = t_cached(h, key, cache);
+  return jit_likely(v != NULL) ? v :
+                                 t_uncached(h, key, hk, cache, cache2, way2);
 }
 
 /* t_hgetshortstr without a cache (key known only at run time) */
@@ -259,14 +275,11 @@ int t_parents (lua_State *L, const Table *c, const TString *key,
 ** and its metatable's __index is a plain table, that table (the class
 ** idiom, as the first iteration of luaV_finishget; then its parents).  Returns
 ** 1 on success; 0 means "do the generic luaV_finishget from scratch"
-** (these lookups have no side effects).
+** (these lookups have no side effects).  'slot' is what 't' has.
 */
 static inline __attribute__((always_inline))
 int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
-              TValue *res, int isself) {
-  const TValue *slot = isself ? t_hgetabsent(h, key, hk, T_CACHE0)
-                              : t_hgetshortstr2(h, key, hk, T_CACHE0,
-                                                T_CACHE3, 1);
+              const TValue *slot, TValue *res, int isself) {
   /* (hints: SELF expects the class path, the others the instance) */
   if (isself ? jit_unlikely(slot != NULL && !isempty(slot))
              : jit_likely(slot != NULL && (!isempty(slot) ||
@@ -384,11 +397,36 @@ int t_selfstr (lua_State *L, const TString *key, int hk, TValue *res) {
   return 0;
 }
 
-/* GETTABUP/GETFIELD/SELF body: R[A] := t[K[C]] */
-#define T_GETSTR(t,isself)  \
-  if (jit_likely(ttistable(t)) &&  \
-      jit_likely(t_getstr(L, hvalue(t), tsvalue(JIT_KC),  \
-                          T_HK_KC, s2v(ra), isself)))  \
+/* GETTABUP/GETFIELD body: R[A] := t[K[C]].  (The usual case apart, so that the
+   rest takes no register of it: T_COLDREGS) */
+#define T_GETSTR(t)  \
+  if (jit_likely(ttistable(t))) {  \
+    const TValue *v_ = t_cached(hvalue(t), tsvalue(JIT_KC), T_CACHE0);  \
+    if (jit_likely(v_ != NULL && !isempty(v_))) {  \
+      setobj(L, s2v(ra), v_);  \
+      JIT_NEXT();  \
+    }  \
+    T_COLDREGS();  \
+    if (v_ == NULL)  \
+      v_ = t_uncached(hvalue(t), tsvalue(JIT_KC), T_HK_KC,  \
+                      T_CACHE0, T_CACHE3, 1);  \
+    if (t_getstr(L, hvalue(t), tsvalue(JIT_KC), T_HK_KC, v_, s2v(ra), 0))  \
+      JIT_NEXT();  \
+  }  \
+  T_SLOW()
+
+/* SELF body: R[A] := the method K[C] of the object 'o' with tag 'tt' */
+#define T_GETMETHOD(o,tt)  \
+  if (jit_likely((tt) == ctb(LUA_VTABLE))) {  \
+    Table *h_ = gco2t(o);  \
+    if (jit_likely(t_getstr(L, h_, tsvalue(JIT_KC), T_HK_KC,  \
+                            t_hgetabsent(h_, tsvalue(JIT_KC), T_HK_KC,  \
+                                         T_CACHE0), s2v(ra), 1)))  \
+      JIT_NEXT();  \
+  }  \
+  else if ((novariant(tt) == LUA_TSTRING ||  \
+            JIT_MUTATED("t1.strself.isstr")) &&  \
+           t_selfstr(L, tsvalue(JIT_KC), T_HK_KC, s2v(ra)))  \
     JIT_NEXT();  \
   T_SLOW()
 
@@ -552,7 +590,7 @@ Table *t_cold (Table *h) {
 JIT_STENCIL_STRAIGHT(GETTABUP) {
   StkId ra = JIT_RA;
   TValue *upval = JIT_UPVAL()->v.p;  /* upvals[B] (hole UVB) */
-  T_GETSTR(upval, 0)
+  T_GETSTR(upval)
 }
 
 JIT_STENCIL_STRAIGHT(GETTABLE) {
@@ -596,7 +634,7 @@ JIT_STENCIL_STRAIGHT(GETI) {
 JIT_STENCIL_STRAIGHT(GETFIELD) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
-  T_GETSTR(rb, 0)
+  T_GETSTR(rb)
 }
 
 
@@ -606,16 +644,7 @@ JIT_STENCIL_STRAIGHT(SELF) {
   Value v = rb->value_;  /* (loaded once: the tag store aliases it) */
   lu_byte tt = rawtt(rb);
   s2v(ra + 1)->value_ = v; settt_(s2v(ra + 1), tt);  /* R[A+1] := R[B] */
-  if (jit_likely(tt == ctb(LUA_VTABLE))) {
-    if (jit_likely(t_getstr(L, gco2t(v.gc), tsvalue(JIT_KC), T_HK_KC,
-                            s2v(ra), 1)))
-      JIT_NEXT();
-  }
-  else if ((novariant(tt) == LUA_TSTRING ||
-            JIT_MUTATED("t1.strself.isstr")) &&
-           t_selfstr(L, tsvalue(JIT_KC), T_HK_KC, s2v(ra)))
-    JIT_NEXT();
-  T_SLOW()
+  T_GETMETHOD(v.gc, tt)
 }
 
 

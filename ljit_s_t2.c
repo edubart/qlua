@@ -638,7 +638,7 @@ T2_STENCIL(name##_##d) {  \
 #define TR_ROOM(d)  \
   TR_ROOM_(tr_room, d, )  \
   TR_ROOM_(tr_roomc, d,  \
-    if (jit_unlikely(getCcalls(L) + 4 >= LUAI_MAXCCALLS) &&  \
+    if (jit_unlikely(getCcalls(L) >= LUAI_MAXCCALLS - 4) &&  \
         !JIT_MUTATED("t2.room.ccalls")) T2_GOTO(X1);)
 TR_ROOM(1) TR_ROOM(2) TR_ROOM(3)
 #define T2_ROOM(d)  \

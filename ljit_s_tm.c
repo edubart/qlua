@@ -28,6 +28,17 @@
 #define JIT_NEXT()	T2_NEXT()
 #define JIT_GOTO(h)	T2_GOTO(h)
 
+/* what follows is rare: it, not the usual path, moves the arguments whose
+   registers it needs, and has no value of that path in a register */
+#if defined(JIT_T2_I7)
+#define T2_MOVED(r)  \
+	{ lua_Integer m_; __asm__ ("movq %1, %0" : "=rm"(m_) : "r"(r)); r = m_; }
+#else
+#define T2_MOVED(r)
+#endif
+#define T_COLDREGS()  \
+	{ __asm__ volatile ("" : : : "memory"); T2_MOVED(gi1) T2_MOVED(gi2) }
+
 #include "ljit_s_table.c"
 #include "ljit_s_load.c"
 #include "ljit_s_cmp.c"
@@ -449,21 +460,20 @@ JIT_STENCIL(SETLIST) {
 }
 
 /* tier 1's accesses, first where the site's cache says: what is not there goes
-   the general way (BK_ELSE: with no value of the first in a register) */
-#define BK_ELSE()	__asm__ volatile ("" : : : "memory")
+   the general way (T_COLDREGS) */
 JIT_STENCIL(bGETFIELD) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
   if (jit_likely(ttistable(rb))) { BK_GET(hvalue(rb), s2v(ra)) }
-  BK_ELSE();
-  T_GETSTR(rb, 0)
+  T_COLDREGS();
+  T_GETSTR(rb)
 }
 #define T_BSETFIELD(name,isk)  \
 JIT_STENCIL(name) {  \
   StkId ra = JIT_RA;  \
   const TValue *rc = T_RKC(isk);  \
   if (jit_likely(ttistable(s2v(ra)))) { BK_SET(hvalue(s2v(ra)), rc) }  \
-  BK_ELSE();  \
+  T_COLDREGS();  \
   T_SETSTR_FAST(s2v(ra), rc, 0)  \
   T_SLOW()  \
 }
@@ -473,8 +483,8 @@ JIT_STENCIL(bGETTABUP) {
   StkId ra = JIT_RA;
   TValue *upval = JIT_UPVAL()->v.p;
   if (jit_likely(ttistable(upval))) { BK_GET(hvalue(upval), s2v(ra)) }
-  BK_ELSE();
-  T_GETSTR(upval, 0)
+  T_COLDREGS();
+  T_GETSTR(upval)
 }
 /* a method, a Lua function in the table that is '__index' of the metatable.  The
    node of '__index' (PC1): holes A and K; that of the method: BX and AX */
@@ -508,14 +518,9 @@ JIT_STENCIL(bSELF) {
         JIT_NEXT();
       }
     }
-    BK_ELSE();
-    if (jit_likely(t_getstr(L, h, tsvalue(JIT_KC), T_HK_KC, s2v(ra), 1)))
-      JIT_NEXT();
   }
-  else if (novariant(tt) == LUA_TSTRING &&
-           t_selfstr(L, tsvalue(JIT_KC), T_HK_KC, s2v(ra)))
-    JIT_NEXT();
-  T_SLOW()
+  T_COLDREGS();
+  T_GETMETHOD(gcvalue(s2v(ra + 1)), rawtt(s2v(ra + 1)))
 }
 /* R[A] := the string key PC0 of the table in the upvalue UVB of the inlined
    callee, the Lua closure in slot RB */
