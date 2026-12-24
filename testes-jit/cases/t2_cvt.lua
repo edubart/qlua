@@ -1,6 +1,6 @@
 -- sums that start as an integer and go on as floats: the loop has a copy for
 -- each type
--- decide: entries 1903; deopts 123;
+-- decide: entries 1910; deopts 136;
 local function show(...)
   local t = table.pack(...)
   for i = 1, t.n do t[i] = tostring(t[i]) .. ":" .. tostring(math.type(t[i])) end
