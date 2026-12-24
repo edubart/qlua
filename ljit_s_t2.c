@@ -614,7 +614,7 @@ FCALLK(t2_fcall1, 7, , ((T2Fn1)JIT_U64(PC0))(F(7)))
 T2_STENCIL(tr_noclose) {
   StkId ra = JIT_RA;
   T2_X0IF(L->tbclist.p >= ra, "t2.close.tbc")
-  T2_X0IF(L->openupval != NULL && uplevel(L->openupval) >= ra, "t2.close.upval")
+  T2_X0IF(jit_likely(L->openupval != NULL) && uplevel(L->openupval) >= ra, "t2.close.upval")
   T2_NEXT(); }
 /* math.min and math.max of an integer and a float, in the slots after RA: the
    one it is to RA, and to the slot after them, as the C function pushes it.
@@ -798,7 +798,7 @@ T2_STENCIL(tr_isstr) {
 T2_STENCIL(t2_sbyte_##d##_##nm) {  \
   const TString *s = tsvalue(JIT_vRB);  \
   lua_Integer p = (i);  \
-  size_t len = tsslen(s), k = (p >= 0) ? (size_t)p : len + (size_t)p + 1;  \
+  size_t len = tsslen(s), k = jit_likely(p >= 0) ? (size_t)p : len + (size_t)p + 1;  \
   T2_X0IF(k - 1 >= len, "t2.str.range")  \
   I(d) = cast_uchar(getstr(s)[k - 1]); T2_NEXT(); }
 #define SBYTE_S(d,s)	SBYTE(d, s, I(s))
