@@ -1634,7 +1634,7 @@ static int addall (unsigned char *d, const unsigned char *s, int n) {
 }
 
 static void ant (TR *R) {
-  int pc, k, j, lo, hi, changed, t[MAXFNS], u[4];
+  int pc, k, j, lo, hi, changed, t[MAXFNS], u[6];
   do {
     changed = 0;
     for (pc = R->vn - 1; pc >= R->h; pc--) {

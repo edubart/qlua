@@ -838,7 +838,7 @@ static void cknolayouts (Ck *K, CkSt *S, int had) {
       const void *key = fieldkey(CT(K->R, K->pc)->p, in);
       if ((y->ty == LY_GLOBAL || y->ty == LY_CLASS ||
            (y->ty == LY_METHOD && y->nc == 0)) && y->key != key && y->key2 != key &&
-          memcmp(getstr((const TString *)key), "__", 2) != 0) continue;
+          strncmp(getstr((const TString *)key), "__", 2) != 0) continue;
       if (had && ISTYPED(y) && y->key != key) continue;
     }
     if (k <= MAXFACTS || (S->f[i].fn & CKITEM)) S->f[i].fn = 0;
