@@ -674,6 +674,12 @@ static uintptr_t ckups (Ck *K, int x) {
   return FNLAYOUT + (uintptr_t)layoutof(R, 0, UPSKEY(&R->ctx[x]), LY_UPS);
 }
 
+/* the function of context 'x', called at this pc */
+static Val ckcallee (Ck *K, const CkSt *S, int x) {
+  const Ctx *c = &K->R->ctx[x];
+  return c->mm ? S->L[1][c->off - 1] : S->L[0][GETARG_A(K->R->code[K->pc])];
+}
+
 /* node 'm' comes after this one: does its pc? */
 static void cknext (Ck *K, CkSt *S, int m) {
   TR *R = K->R;
@@ -683,8 +689,8 @@ static void cknext (Ck *K, CkSt *S, int m) {
   ck(!S->store, "field not stored", 0);
   ckway(K, S, to);
   for (k = R->inl[K->pc]; k != 0 && R->ctx[k].start != to; ) k = R->ctx[k].alt;
-  ck(k == 0 || R->ctx[k].nups == 0 || knownfn(S, S->L[0][GETARG_A(
-     R->code[K->pc])], ckups(K, k)), "upvalues not checked", k);
+  ck(k == 0 || R->ctx[k].nups == 0 || knownfn(S, ckcallee(K, S, k), ckups(K, k)),
+     "upvalues not checked", k);
   k = R->ctxof[K->pc];  /* (still, after this instruction) */
   ck(R->ctxof[to] != k || R->ctx[k].nups == 0 ||
      knownfn(S, S->L[0][GET_OPCODE(R->code[K->pc]) == OP_VARARGPREP ?
@@ -697,11 +703,12 @@ static void cknext (Ck *K, CkSt *S, int m) {
 
 /* the code leaves for 'pc' ('L': the slots there) */
 static void ckleave (Ck *K, CkSt *S, int pc, const Val *L) {
+  const Ctx *c = CT(K->R, pc);
   int s;
-  for (s = 0; s < K->R->nf; s++)
+  for (s = 0; s < K->R->nf && s < c->off + c->p->maxstacksize; s++)
     ck(S->mem[s] == L[s] || !cklive(K, L, pc, s, 0), "not stored at an exit", s);
   if (pc != K->pc) ckway(K, S, pc);
-  ck(S->base == CT(K->R, pc)->off, "frames at an exit", S->base);
+  ck(S->base == c->off, "frames at an exit", S->base);
   cktop(K, S, pc);
 }
 
@@ -1265,9 +1272,10 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     for (s = 0; s < c->nups && (c->ups[s].b != (int)t->a ||
          c->ups[s].slot != (int)(t->rb / sizeof(StackValue))); ) s++;
     for (t--; IS_(t, "tr_force"); ) t--;
-    ck(s < c->nups && S->mem[ra] == B[a] && (s == 0 || IS_(t, "tr_chkup")),
+    x = ckcallee(K, S, R->inl[K->pc]);
+    ck(s < c->nups && S->mem[ra] == x && (s == 0 || IS_(t, "tr_chkup")),
        "upvalue", ra);
-    if (s == c->nups - 1) know(K, S, B[a], 0, ckups(K, R->inl[K->pc]));
+    if (s == c->nups - 1) know(K, S, x, 0, ckups(K, R->inl[K->pc]));
   }
   else if (IS("tr_chkfn")) {
     ck(S->room, "room not checked", ra);
