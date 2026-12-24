@@ -40,17 +40,18 @@ once: LUA_JIT_THRESHOLD is also what tier 2 counts to before it compiles a regio
 failing guard makes it compile one again), `tier1` thr0+LUA_JIT_TIER=1 (no regions), `rN` thr0+LUA_JIT_T2REGS=N
 (at most N registers per class; builds with lua_assert and the config `check` only),
 `exit` thr0+LUA_JIT_STRESS=exit, `tN` LUA_JIT_THRESHOLD=N, `fN` thr0+LUA_JIT_FORCE=N (checks of regions
-that fail on purpose, below; the same builds as `rN`), `force` `fN` with a new N, which a failure prints.
+that fail on purpose, below; the same builds as `rN`), `virt` thr0+LUA_JIT_VIRTUAL=1 (every table that can stay
+uncreated does, also where it does not pay; the configs `check` and `mutate`), `force` `fN` with a new N, which a failure prints.
 
 Steps (quick / `--full`):
 
 | step | what |
 |---|---|
 | gate | `gate.sh`: builds the configs release and ltests (`--full` adds asan and hardstack). Runs each upstream `testes/*.lua` file in its own process (`suite.lua`, the same environment as all.lua) in modes off, thr0 and exit. Runs `stencilcheck.lua` on every config and `stencilrefs.lua` once. |
-| rpalloc | `rpalloctest.c`: stress test of srpmalloc and `lrp_alloc`, the allocator of the `lua` executable, on its own (seeds 1 and 2; `--full` adds rpalloc-san: seed 3 under ASan+UBSan with sweep stride 8) |
+| rpalloc | `rpalloctest.c`: stress test of `lrpalloc.c`, the allocator of the `lua` executable, on its own (seeds 1 and 2; `--full` adds rpalloc-san: seed 3 under ASan+UBSan) |
 | asynchook | `asynchook.c`, a host linked against the release build, runs `asynchook.lua` in modes off, def, thr0 and exit; the outputs must agree. It sets hooks as a signal handler does: from inside an allocation of compiled code and from SIGALRM, so that they arrive between two polls. It also yields from hooks. No synchronous hook reaches these checks. The same host opens many states, more than have room for compiled code, and runs `hookstate.lua`: signals at random moments of compiled loops, where every hook must see a state between two instructions. |
 | dumpcheck | runs the release build on every program of `bench/programs` and `suite/programs` with `LUA_JIT_DUMP`, then `dumpcheck.lua` on the dump |
-| suite, cases | `run.sh`: the Lua tests (below) under stock Lua against the release binary: `suite/` in modes off, tier1, thr0 and dflt (`--full`: def and exit too), `cases/` in all six |
+| suite, cases | `run.sh`: the Lua tests (below) under stock Lua against the release binary: `suite/` in modes off, tier1, thr0 and dflt (`--full`: def and exit too), `cases/` in all six, and in mode virt with the `check` build |
 | run-ltests | `run.sh --self`: the same files under the ltests build (lua_assert and the self-check of regions on, the test library T: external strings, and a `luai_userstateyield` that checks where it is called), whose limits are not stock's: def, thr0 and exit against its own LUA_JIT=0 (`--full` adds run-asan: the same under the asan build) |
 | decide | `decide.sh`: JIT decisions pinned by cases. Each `-- decide: TEXT` line of a case must be a substring of its tier-2 statistics line under `LUA_JIT_THRESHOLD=0 LUA_JIT_STATS=1` (e.g. `t2_luaout`: its loops get regions with their calls inlined). mutate.sh runs it for the decision mutants listed in its `DECIDE` (mutants that change what is compiled and not what it does, such as `t2.ver.cap`: how much code the versions of a region may have) |
 | recover | `recover.sh`: for each kind of thing a region assumes (a global, a library function, a field, a method, a type, ...; `recover.lua`), a loop that relies on it is changed once, long after it was compiled, for good or for a while.  Is the loop in its regions again, long after?  Counted in region entries and, where `perf` works, in instructions per turn.  What does not come back today is listed in the script (KNOWN, SLOW).  `-v` prints both numbers.  mutate.sh runs it for the decision mutants, after decide.sh |
@@ -93,7 +94,7 @@ line prints its rerun command.
 
 - `gate.sh [--full] [--config c1,c2] [--mode m1,m2] [--file f1.lua,...] [--timeout S] [--src DIR] [--build] [-v]`.
   `--build` only builds.
-  It snapshots `*.c *.h *.lua makefile testes/*.lua rpmalloc/` into `.build/<cfg>/` and rebuilds only when their hash changes.
+  It snapshots `*.c *.h *.lua makefile testes/*.lua` into `.build/<cfg>/` and rebuilds only when their hash changes.
   Each file runs in portable mode, with stdin a pipe, `ulimit -S -s 1100` and `timeout 60`.
   Logs go to `.build/logs/`. SKIP_TABLE in gate.sh lists hardstack api/coroutine/cstack/errors (>60 s) and hardstack memerr (fails upstream).
   Stencil objects must stay uninstrumented: the makefile compiles them with STENCIL_CFLAGS plus only the `-D/-U/-I` flags of CFLAGS.
@@ -170,7 +171,7 @@ line prints its rerun command.
 
   `FUZZ_DUMP=1` makes the table generator dump every slot of a frame (cases/table_deadslot_anchor.lua is the bug it found). Stock's dead slots depend on its hash seed: use binaries with a fixed `luai_makeseed` under `setarch -R`, and compare the modes with `off`.
 
-- `rpalloctest.c` tests srpmalloc and `lrp_alloc` alone: random operations over every size class with checked contents, impossible sizes, injected mapping failures, and that everything is given back at the end.
+- `rpalloctest.c` tests `lrpalloc.c` alone: random operations over every size class with checked contents, impossible sizes, injected mapping failures, its bookkeeping, and that everything is given back at the end.
 
 ## The Lua tests (run.sh, suite/, cases/)
 

@@ -32,6 +32,7 @@ case("results", function ()
     local h = unpack({}); local i, j = unpack({}); x = S.x
     return a, b, c, d, e, g, h, i, j, select("#", find(s, "(b)")), (find(s, "(b)"))
   end
+  collectgarbage()  -- (clears dead slots: else they depend on when the collector last ran)
   local r = table.pack(f("abc", nil))
   for i = 1, r.n do o[#o + 1] = tostring(r[i]) end
   return table.concat(o, " ")

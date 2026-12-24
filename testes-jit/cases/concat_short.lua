@@ -98,7 +98,7 @@ case("numbers", function ()
 end)
 -- memory: the same objects are made
 collectgarbage()
-for r = 1, 3 do
+for r = 0, 3 do  -- (round 0 lets the table of strings grow)
   local t = {}
   for i = 1, 100 do t[i] = "s" .. tostring(r) .. "_" .. tostring(i) end
   local u = {}
@@ -107,7 +107,7 @@ for r = 1, 3 do
   for i = 1, 100 do u[i] = t[i] .. "x" end
   for i = 1, 100 do u[i] = t[i] .. "x" end
   for i = 2, 100 do u[i] = t[i] .. t[i - 1] .. "y" end
-  print("memory", (collectgarbage("count") - b) * 1024)
+  if r > 0 then print("memory", (collectgarbage("count") - b) * 1024) end
 end
 collectgarbage("restart")
 -- collections in the middle

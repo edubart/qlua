@@ -3,6 +3,7 @@
 -- a row, several ways to return, tail calls, one inside another, loops that end
 -- with the call, and hooks and errors behind it.
 
+collectgarbage("stop")  -- (when the collector runs changes how much is compiled)
 local N = 3000
 
 local function near (a, b, r) local d = a - b return d * d < r end
@@ -92,4 +93,4 @@ do
   print(lines, k)
 end
 print("conditions", conds(N))
--- decide: entries 7947; deopts 12;
+-- decide: entries 7945; deopts 11;

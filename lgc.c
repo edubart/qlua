@@ -1086,6 +1086,11 @@ void luaC_checkfinalizer (lua_State *L, GCObject *o, Table *mt) {
     o->next = g->finobj;  /* link it in 'finobj' list */
     g->finobj = o;
     l_setbit(o->marked, FINALIZEDBIT);  /* mark it as such */
+    if (g->gckind == KGC_GENMINOR) {  /* no LUAI_GENMINSIZE for this one? */
+      l_mem debt = applygcparam(g, MINORMUL, g->GCmajorminor);
+      if (g->GCdebt > debt)  /* (it may hold a file or such) */
+        luaE_setdebt(g, debt);
+    }
   }
 }
 
@@ -1412,10 +1417,15 @@ static void atomic2gen (lua_State *L, global_State *g) {
 ** Set debt for the next minor collection, which will happen when
 ** total number of bytes grows 'genminormul'% in relation to
 ** the base, GCmajorminor, which is the number of bytes being used
-** after the last major collection.
+** after the last major collection. With the default parameter, it is at
+** least LUAI_GENMINSIZE.
 */
 static void setminordebt (global_State *g) {
-  luaE_setdebt(g, applygcparam(g, MINORMUL, g->GCmajorminor));
+  l_mem debt = applygcparam(g, MINORMUL, g->GCmajorminor);
+  if (debt < LUAI_GENMINSIZE && g->gckind == KGC_GENMINOR &&
+      g->gcparams[LUA_GCPMINORMUL] == luaO_codeparam(LUAI_GENMINORMUL))
+    debt = LUAI_GENMINSIZE;
+  luaE_setdebt(g, debt);
 }
 
 

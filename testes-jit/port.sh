@@ -105,9 +105,9 @@ if [ ! -x "$OUT/stock/$T" ]; then
   build "$OUT/stock" ${STOCKARGS[@]+"${STOCKARGS[@]}"} lua
 fi
 for d in jit check mutate; do  # (make rebuilds what changed)
-  mkdir -p "$OUT/$d/testes" "$OUT/$d/rpmalloc"
+  mkdir -p "$OUT/$d/testes"
   cp -pu "$SRC"/*.c "$SRC"/*.h "$SRC"/*.lua "$SRC/makefile" "$OUT/$d/"
-  cp -pu "$SRC"/testes/*.lua "$OUT/$d/testes/"; cp -pu "$SRC"/rpmalloc/* "$OUT/$d/rpmalloc/"
+  cp -pu "$SRC"/testes/*.lua "$OUT/$d/testes/"
 done
 build "$OUT/jit" $T; build "$OUT/check" TESTS=-DLUAJ_T2CHECK $T
 [ $ARCH = windows ] || [ $QUICK = 1 ] || build "$OUT/mutate" TESTS=-DLUAJ_MUTATE $T

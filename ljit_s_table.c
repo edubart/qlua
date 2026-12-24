@@ -127,14 +127,13 @@ TValue *t_cached (const Table *h, const TString *key, const uint32_t *cache) {
   return NULL;
 }
 
-/* else, when it is somewhere else (all of the above but the first try, and
-   with 'way2' 2 without that of 'cache2', which has failed) */
+/* else, when it is somewhere else (all of the above but the first try) */
 static inline __attribute__((always_inline))
 TValue *t_uncached (const Table *h, const TString *key, int hk,
                     uint32_t *cache, uint32_t *cache2, int way2) {
   Node *node = h->node;
   Node *n;
-  if (way2 == 1) {
+  if (way2) {
     uint32_t c2 = *cache2;
     if (T_CVALID(h, c2)) {
       n = T_CNODE(h, c2);
@@ -390,14 +389,13 @@ int t_selfstr (lua_State *L, const TString *key, int hk, TValue *res) {
   T_SLOW()
 #define T_GETSTRH(h)  \
     const TValue *v_ = t_cached(h, tsvalue(JIT_KC), T_CACHE0);  \
-    if (v_ == NULL) v_ = t_cached(h, tsvalue(JIT_KC), T_CACHE3);  \
     if (jit_likely(v_ != NULL && !isempty(v_))) {  \
       setobj(L, s2v(ra), v_);  \
       JIT_NEXT();  \
     }  \
     T_COLDREGS();  \
     if (v_ == NULL)  \
-      v_ = t_uncached(h, tsvalue(JIT_KC), T_HK_KC, T_CACHE0, T_CACHE3, 2);  \
+      v_ = t_uncached(h, tsvalue(JIT_KC), T_HK_KC, T_CACHE0, T_CACHE3, 1);  \
     if (t_getstr(L, h, tsvalue(JIT_KC), T_HK_KC, v_, s2v(ra), 0))  \
       JIT_NEXT();
 

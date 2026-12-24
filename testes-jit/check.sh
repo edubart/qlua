@@ -64,12 +64,12 @@ step() {
 }
 N=0
 
-rpalloc() {    # NAME SEEDS STRIDE CFLAGS...: build testes-jit/rpalloctest.c (srpmalloc
-  local b=$HERE/.build/rpalloctest-$1 seeds=$2 st=$3 s p rc=0 pids=; shift 3  # on its own)
+rpalloc() {    # NAME SEEDS CFLAGS...: build testes-jit/rpalloctest.c (lrpalloc.c on its own)
+  local b=$HERE/.build/rpalloctest-$1 seeds=$2 s p rc=0 pids=; shift 2
   timeout 60 $CC -std=gnu99 -Wall -Wno-alloc-size-larger-than -g -I"$SRC" "$@" \
     -o "$b" "$HERE/rpalloctest.c" "$REL/liblua.a" -lm -ldl || return 1
   for s in $seeds; do  # 3 s per seed, in parallel
-    pooljob taskset -c "$GATE_CPUS" timeout -k 5 60 "$b" "$s" 3 "$st" > "$b.$s.log" 2>&1 & pids="$pids $!"
+    pooljob taskset -c "$GATE_CPUS" timeout -k 5 60 "$b" "$s" 3 > "$b.$s.log" 2>&1 & pids="$pids $!"
   done
   for p in $pids; do wait "$p" || rc=1; done
   for s in $seeds; do echo "== seed $s"; cat "$b.$s.log"; done
@@ -163,18 +163,19 @@ else
     step decide pooljob "$HERE/decide.sh" --lua "$REL/lua"
     for g in general t2 reg items ipairs; do step "fuzz-$g" fuzz "$g" 1..100 thr0,r1; done
   else
-  step rpalloc rpalloc plain "1 2" 1 -O2
+  step rpalloc rpalloc plain "1 2" -O2
   step asynchook pooljob asynchook
   step dumpcheck dumpcheck
   step suite "$HERE/run.sh" --stock "$STOCK" --mode "$([ $FULL = 1 ] && echo off,dflt,def,tier1,thr0,exit || echo off,dflt,tier1,thr0)" "$HERE/suite"
   step cases "$HERE/run.sh" --stock "$STOCK" --mode off,dflt,def,tier1,thr0,exit --out "$HERE/.build/cases" "$HERE/cases"
+  step virt "$HERE/run.sh" --stock "$STOCK" --mode virt --lua "$HERE/.build/check/lua" --out "$HERE/.build/virt" "$HERE/cases"
   [ -x "$HERE/.build/ltests/lua" ] &&   # lua_assert on; T (external strings, ...)
     step run-ltests "$HERE/run.sh" --self --mode def,thr0,exit --lua "$HERE/.build/ltests/lua" --out "$HERE/.build/run-ltests"
   step decide pooljob "$HERE/decide.sh" --lua "$REL/lua"
   step recover pooljob "$HERE/recover.sh" --lua "$REL/lua"
   fi
   if [ $FULL = 1 ]; then
-    ASAN_OPTIONS=detect_leaks=0 step rpalloc-san rpalloc san 3 8 -O1 \
+    ASAN_OPTIONS=detect_leaks=0 step rpalloc-san rpalloc san 3 -O1 \
       -fno-omit-frame-pointer -fsanitize=address,undefined -fno-sanitize-recover=undefined
     [ -x "$HERE/.build/asan/lua" ] &&
       DIFF_TIMEOUT=60 \
@@ -206,7 +207,7 @@ else
     step fuzz-ipairs fuzz ipairs $(from 1000) def,thr0,exit,r1
     step fuzz-hof fuzz hof $(from 1000) def,thr0,exit,r1
     step fuzz-iter fuzz iter $(from 1000) def,thr0,exit,r1
-    step fuzz-all fuzz all $(from 1000) def,thr0,t7,exit
+    step fuzz-all fuzz all $(from 1000) def,thr0,t7,exit,virt
     step fuzz-zero fuzz zero $(from 1000) def,thr0,exit,r1
     step fuzz-carry fuzz carry $(from 1000) def,thr0,exit,r1
     step fuzz-keep fuzz keep $(from 1000) def,thr0,exit,r1
@@ -242,7 +243,7 @@ else
     step fuzz-ipairs fuzz ipairs 1..400
     step fuzz-hof fuzz hof 1..400
     step fuzz-iter fuzz iter 1..400
-    step fuzz-all fuzz all 1..200
+    step fuzz-all fuzz all 1..200 thr0,def,virt
     step fuzz-zero fuzz zero 1..400
     step fuzz-carry fuzz carry 1..400
     step fuzz-keep fuzz keep 1..400
