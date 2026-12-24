@@ -673,6 +673,10 @@ T2_STENCIL(tr_chkfnu) {  /* (which is no slot of the running frame) */
   if (jit_unlikely(!T2_ISCL(JIT_UPVAL()->v.p)) && !JIT_MUTATED("t2.call.fnu"))
     T2_GOTO(X0);
   T2_NEXT(); }
+/* upvalue B of the Lua closure in slot RB is slot RA */
+T2_STENCIL(tr_upvslot) {
+  if (jit_unlikely(T2_UPVC != JIT_vRA) && !JIT_MUTATED("t2.upv.slot")) T2_GOTO(X0);
+  T2_NEXT(); }
 /* R[A] is the closure PC1, of the Proto PC0 (its address may be another's by
    now); := that closure */
 T2_STENCIL(tr_chkcl) {

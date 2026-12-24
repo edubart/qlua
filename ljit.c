@@ -971,7 +971,8 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   if (p->sizek > 0)  /* p->k may be NULL */
     memcpy(jp->data, p->k, (size_t)p->sizek * sizeof(TValue));
   setnilvalue((TValue *)jp->data + p->sizek);
-  memset(jp->data + ksize, 0, (size_t)n * JIT_NCACHE_N * sizeof(uint32_t));
+  for (it = 0; it < n * JIT_NCACHE_N; it++)
+    ((uint32_t *)(void *)(jp->data + ksize))[it] = JIT_NONODE;
   /* pass 2: copy and patch */
   if (!setprot(js, jp->codeoff, codesize, JIT_OS_RW))
     goto done;

@@ -42,6 +42,7 @@ typedef struct CkSt {
   int w, nf, base, room, ex, dead;
   int skip;  /* the inlined '__index' function does not run: method known */
   int t1call;  /* this CALL ran in a stencil of tier 1 */
+  int upv;  /* the upvalue that this has as a slot is that one ('slotofup') */
   int mix;  /* math.min or max of numbers of two types: in memory */
   int top;  /* the slot of L->top after a builtin that was open, or 0 */
   int two;  /* 2: this division did the call of math.floor too ('lowdivfl') */
@@ -477,6 +478,7 @@ static void cknext (Ck *K, CkSt *S, int m) {
   TR *R = K->R;
   int t[MAXFNS], n, k, to = R->nodes[m].pc;
   if (K->n < 0) return;  /* (an entry) */
+  ck(S->upv || R->plan[K->pc] == P_BRIDGE, "may be another upvalue", K->pc);
   if ((n = ckbuiltin(K, S)) != MO_NONE) {
     const Val *B = &S->L[0][GETARG_A(R->code[K->pc])];
     ckbiroom(K, S, CALLTOP(K->R, K->pc));
@@ -493,8 +495,9 @@ static void cknext (Ck *K, CkSt *S, int m) {
 
 /* the code leaves for 'pc' ('L': the slots there) */
 static void ckleave (Ck *K, CkSt *S, int pc, const Val *L) {
+  const Ctx *c = CT(K->R, pc);
   int s;
-  for (s = 0; s < K->R->nr; s++)
+  for (s = 0; s < c->off + c->p->maxstacksize; s++)  /* (its frame) */
     ck(S->mem[s] == L[s], "not stored at an exit", s);
   ck(S->base == CT(K->R, pc)->off, "frames at an exit", S->base);
   cktop(K, S, pc);
@@ -533,7 +536,7 @@ static uintptr_t cklayout (Ck *K, const Item *t, int ty) {
   int i;
   for (i = 0; i < K->R->nlayout; i++) {
     Layout *y = &K->R->layout[i];
-    if (y->nc == (t->noff << 8 | t->nlsz) && y->ty == ty &&
+    if (BARE(y->nc) == (t->noff << 8 | t->nlsz) && y->ty == ty &&
         y->key == (GCObject *)(uintptr_t)t->pc0) break;
   }
   return FNLAYOUT + (uintptr_t)i;
@@ -586,7 +589,8 @@ static void cknolayouts (Ck *K, CkSt *S, int had) {
       if (S->reg[r] == ckarr(S->L[0][i])) S->reg[r] = V_STALE;
   for (i = 0; i < S->nf; i++) {
     uintptr_t k = S->f[i].fn - FNLAYOUT;
-    if (k < (uintptr_t)K->R->nlayout && K->R->layout[k].ty == LY_TPL) continue;
+    if (k < (uintptr_t)K->R->nlayout &&
+        (K->R->layout[k].ty == LY_TPL || ISFN(&K->R->layout[k]))) continue;
     if (SETSFIELD(in) && k < (uintptr_t)K->R->nlayout) {
       const Layout *y = &K->R->layout[k];
       const void *key = fieldkey(CT(K->R, K->pc)->p, in);
@@ -947,6 +951,14 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(S->room, "room not checked", ra);
     know(K, S, S->mem[ra], 0, ckfn(R, t));
   }
+  else if (IS("tr_upvslot")) {
+    int k, s1 = slotofup(R, K->pc, &k);
+    ck(s1 == ra && k == (int)t->a &&
+       S->mem[rb] == S->L[0][CT(R, K->pc)->off - 1], "another upvalue", ra);
+    know(K, S, S->mem[rb], 0, FNLAYOUT + (uintptr_t)
+         slotfact(R, CT(R, K->pc)->p, k, ra));
+    S->upv = 1;
+  }
   else if (IS("tr_chkcl")) {
     ck(ckselfpc(K) >= 0 && S->mem[ra] == S->L[1][a], "method", ra);
     know(K, S, S->mem[ra], 0, ckfn(R, t));
@@ -1038,7 +1050,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(S->mem[rb] == B[s], "closure", s);
     ck(up - R->nr == GETARG_B(i) && (void *)(uintptr_t)t->pc0 ==
        fieldkey(CT(R, K->pc)->p, i), "another global", up);
-    ck((t->noff << 8 | t->nlsz) == bakedsite(R, K->pc), "another node", a);
+    ck((t->noff << 8 | t->nlsz) == BARE(bakedsite(R, K->pc)), "another node", a);
     S->mem[ra] = S->L[1][a];
   }
   else if (IS("tm_blib")) {  /* two lookups at once ('fuselib') */
@@ -1050,8 +1062,8 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(nm[7] != 'c' || S->mem[rb] == B[s], "closure", s);
     ck(up - R->nr == GETARG_B(i) && k[0] == (uintptr_t)fieldkey(q, i) &&
        k[1] == (uintptr_t)fieldkey(q, R->code[K->pc + 1]), "another global", up);
-    ck((t->noff << 8 | t->nlsz) == bakedsite(R, K->pc) &&
-       (t->bn[0] << 8 | t->bn[1]) == bakedsite(R, K->pc + 1), "another node", a);
+    ck((t->noff << 8 | t->nlsz) == BARE(bakedsite(R, K->pc)) &&
+       (t->bn[0] << 8 | t->bn[1]) == BARE(bakedsite(R, K->pc + 1)), "another node", a);
     if (nm[7] != 'c') S->out[up] = 1;
     know(K, S, B[s], 0, ckglob(K, t));
     know(K, S, S->mem[ra] = S->L[1][a], 0, ckfn(R, t));
@@ -1275,7 +1287,12 @@ static void ckregion (TR *R) {
                                      and what follows were bridges) */
     }
     else {
+      int s, k;
       ckclaims(K, &S, n, S.L[0], 1);
+      s = slotofup(R, K->pc, &k);
+      S.upv = s < 0 || R->cold[K->pc] ||
+              knownfn(&S, S.L[0][CT(R, K->pc)->off - 1], FNLAYOUT + (uintptr_t)
+                      slotfact(R, CT(R, K->pc)->p, k, s));
       ckstep(K, S.L[0], S.L[1], 0); ckstep(K, S.L[0], S.L[2], 1);
     }
     ckwalk(K, &S, K->it);
