@@ -505,8 +505,8 @@ static int liveness (TR *R) {
       if (op == OP_CALL && !luaJ_mutated("t2.live.call"))
         for (j = CT(R, pc)->off; j < a; j++) SETBIT(b, j);  /* (a collection there
                                       marks them, as in 'local q = 1, r, f()') */
-      if (R->retto[pc] < 0 && pc - CT(R, pc)->start < CT(R, pc)->n && !isret)
-        locals(R, b, R->ctxof[pc], pc);
+      if (turn == 1 && R->retto[pc] < 0 && !isret &&  /* (they stay in 'o') */
+          pc - CT(R, pc)->start < CT(R, pc)->n) locals(R, b, R->ctxof[pc], pc);
       functions(R, b, R->ctxof[pc]);
       for (j = CT(R, pc)->off + CT(R, pc)->p->maxstacksize + CT(R, pc)->va;
            j < R->nf; j++) CLRBIT(b, j);  /* (above its frame) */
