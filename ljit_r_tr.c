@@ -2410,23 +2410,9 @@ static int lacks (TR *R, int h, int m) {
   return (R->want[h] & ~all) != 0;
 }
 
-/* The ways through a counted loop meet at its FORLOOP, at node 'n': when some
-   lack such a check, they have to be told apart there, not after it */
-static void waysmeet (TR *R, int h, int tpc, int n) {
-  int s;
-  if (GET_OPCODE(R->code[tpc]) != OP_FORLOOP || R->mode != M_ANALYZE || n < 0) return;
-  for (s = 0; s < R->ns; s++)
-    if (lasting(R, h, s, R->facts[s] ^ R->nodes[n].facts[s])) {
-      R->lhead[h] = tpc; R->again = 1;
-      return;
-    }
-}
-
 /* the node of 'tpc' for state 's' */
 static int route (TR *R, int tpc, const State *s) {
   int *v = &R->nodeof[(tpc - R->h) * TR_PCNODES], h = R->loop[tpc];
-  if (h >= 0 && h == R->loop[R->nodes[R->n].pc] && tpc != R->lhead[h])
-    waysmeet(R, h, tpc, v[R->nodes[R->n].steady]);
   if (h >= 0 && h == R->loop[R->nodes[R->n].pc] &&
       (R->nodes[R->n].steady || (tpc == R->lhead[h] && !lacks(R, h, v[1])))) {
       /* (only its end jumps there) */
