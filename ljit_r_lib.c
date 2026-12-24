@@ -467,6 +467,8 @@ static int f_setmetatable (lua_State *L, StkId a, int n) {
     luaC_objbarrier(L, obj2gco(t), mt);
   if (!luaJ_mutated("t1.lib.setmt.fin"))
     luaC_checkfinalizer(L, obj2gco(t), mt);
+  if (!luaJ_mutated("t1.lib.setmt.mode"))
+    (void)fasttm(L, mt, TM_MODE);  /* notes that it has none, for 'T2_PLAINMT' */
   L->top.p--;  /* the result is the first argument */
   return 1;
 }
