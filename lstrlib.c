@@ -181,6 +181,13 @@ static int str_byte (lua_State *L) {
 }
 
 
+#if defined(LUA_USE_JIT)  /* the JIT computes it inline (ljit_s_call.c) */
+LUAI_FUNC int luaJ_str_byte (lua_State *L) __attribute__((alias("str_byte")));
+LUAI_FUNC int luaJ_str_sub (lua_State *L) __attribute__((alias("str_sub")));
+LUAI_FUNC int luaJ_str_char (lua_State *L) __attribute__((alias("str_char")));
+#endif
+
+
 static int str_char (lua_State *L) {
   int n = lua_gettop(L);  /* number of arguments */
   int i;
@@ -1865,6 +1872,11 @@ static const luaL_Reg strlib[] = {
   {"unpack", str_unpack},
   {NULL, NULL}
 };
+
+#if defined(LUA_USE_JIT)  /* the JIT computes some of these (ljit_r_lib.c) */
+LUAI_DDEC(const luaL_Reg *const luaJ_strlib;)
+LUAI_DDEF const luaL_Reg *const luaJ_strlib = strlib;
+#endif
 
 
 static void createmetatable (lua_State *L) {

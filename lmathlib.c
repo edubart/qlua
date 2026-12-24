@@ -745,6 +745,10 @@ static const luaL_Reg mathlib[] = {
   {NULL, NULL}
 };
 
+#if defined(LUA_USE_JIT)  /* the JIT computes some of these inline */
+LUAI_DDEC(const luaL_Reg *const luaJ_mathlib;)
+LUAI_DDEF const luaL_Reg *const luaJ_mathlib = mathlib;
+#endif
 
 /*
 ** Open math library

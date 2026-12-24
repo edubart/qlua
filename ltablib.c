@@ -421,6 +421,11 @@ static const luaL_Reg tab_funcs[] = {
   {NULL, NULL}
 };
 
+#if defined(LUA_USE_JIT)  /* the JIT computes some of these (ljit_r_lib.c) */
+LUAI_DDEC(const luaL_Reg *const luaJ_tablib;)
+LUAI_DDEF const luaL_Reg *const luaJ_tablib = tab_funcs;
+#endif
+
 
 LUAMOD_API int luaopen_table (lua_State *L) {
   luaL_newlib(L, tab_funcs);

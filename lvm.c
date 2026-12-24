@@ -31,6 +31,10 @@
 #include "ltm.h"
 #include "lvm.h"
 
+#if defined(LUA_USE_JIT)
+#include "ljit.h"
+#endif
+
 
 /*
 ** By default, use jump tables in the main interpreter loop on gcc
@@ -1136,6 +1140,10 @@ void luaV_finishOp (lua_State *L) {
 
 /* for test instructions, execute the jump instruction that follows it */
 #define donextjump(ci)	{ Instruction ni = *pc; dojump(ci, ni, 1); }
+#if defined(LUA_USE_JIT)  /* a backward conditional jump is a back edge */
+#undef donextjump
+#define donextjump(ci)	{ Instruction ni = *pc; dojump(ci, ni, 1); luaJ_condbackedge(ni); }
+#endif
 
 /*
 ** do a conditional jump: skip next instruction if 'cond' is not what
@@ -1202,6 +1210,22 @@ void luaV_finishOp (lua_State *L) {
 #define vmbreak		break
 
 
+/*
+** With computed gotos, GCC's cross-jumping and global CSE merge the
+** per-opcode dispatch jumps back into a few shared indirect jumps (3
+** instead of one per opcode at -O2), which defeats threaded dispatch.
+** Turn both off for the interpreter loop only.
+*/
+#if !defined(l_execattr)
+#if LUA_USE_JUMPTABLE && defined(__GNUC__) && !defined(__clang__)
+#define l_execattr  __attribute__((optimize("no-crossjumping,no-gcse")))
+#else
+#define l_execattr  /* empty */
+#endif
+#endif
+
+
+l_execattr
 void luaV_execute (lua_State *L, CallInfo *ci) {
   LClosure *cl;
   TValue *k;
@@ -1219,6 +1243,11 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
   pc = ci->u.l.savedpc;
   if (l_unlikely(trap))
     trap = luaG_tracecall(L);
+#if defined(LUA_USE_JIT)
+  else if (luaJ_vmentry())  /* compiled, or hot? (see ljit.h) */
+    goto jit_enter;  /* run compiled code */
+ interpret:
+#endif
   base = ci->func.p + 1;
   /* main loop of interpreter */
   for (;;) {
@@ -1652,6 +1681,9 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
       }
       vmcase(OP_JMP) {
         dojump(ci, i, 0);
+#if defined(LUA_USE_JIT)
+        if (GETARG_sJ(i) < 0 && luaJ_vmbackedge()) goto jit_enter;
+#endif
         vmbreak;
       }
       vmcase(OP_EQ) {
@@ -1733,6 +1765,9 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
           L->top.p = ra + b;  /* top signals number of arguments */
         /* else previous instruction set top */
         savepc(ci);  /* in case of errors */
+#if defined(LUA_USE_JIT)
+        luaJ_interpcall(ci);  /* callee returns into the interpreter */
+#endif
         if ((newci = luaD_precall(L, ra, nresults)) == NULL)
           updatetrap(ci);  /* C call; nothing else to be done */
         else {  /* Lua call: run function in this same C frame */
@@ -1832,6 +1867,10 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
           return;  /* end this frame */
         else {
           ci = ci->previous;
+#if defined(LUA_USE_JIT)
+          if (ci->u.l.jitret == NULL) goto returned;  /* interpreted call */
+          luaJ_mmreturned(L, ci);  /* (a metamethod?) */
+#endif
           goto returning;  /* continue running caller in this frame */
         }
       }
@@ -1850,6 +1889,9 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
         }
         else if (floatforloop(L, ra))  /* float loop */
           pc -= GETARG_Bx(i);  /* jump back */
+#if defined(LUA_USE_JIT)
+        if (luaJ_jumpedback(i) && luaJ_vmbackedge()) goto jit_enter;
+#endif
         updatetrap(ci);  /* allows a signal to break the loop */
         vmbreak;
       }
@@ -1903,6 +1945,9 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
         StkId ra = RA(i);
         if (!ttisnil(s2v(ra + 3)))  /* continue loop? */
           pc -= GETARG_Bx(i);  /* jump back */
+#if defined(LUA_USE_JIT)
+        if (luaJ_jumpedback(i) && luaJ_vmbackedge()) goto jit_enter;
+#endif
         vmbreak;
       }}
       vmcase(OP_SETLIST) {
@@ -1974,6 +2019,43 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
       }
     }
   }
+#if defined(LUA_USE_JIT)
+ returned: {  /* as 'returning', without the entry test (see ljit.h) */
+    cl = ci_func(ci);
+    k = cl->p->k;
+    pc = ci->u.l.savedpc;
+    if (l_unlikely(trap))
+      trap = luaG_tracecall(L);
+    goto interpret;
+  }
+ jit_condback:  /* a backward conditional jump (see ljit.h) */
+  if (luaJ_vmbackedge()) goto jit_enter;
+  goto interpret;
+ jit_enter: {  /* run compiled code of 'ci' from its 'savedpc' */
+    uintptr_t r = luaJ_run(L, ci);
+    ci = cast(CallInfo *, r & ~J_TAGMASK);
+    switch (r & J_TAGMASK) {
+      case J_DONE:  /* the fresh frame of this driver returned */
+        return;
+      case J_CALL:  /* 'ci' is a prepared Lua callee */
+        goto startfunc;
+      case J_CONT:  /* stopped at an instruction boundary of 'ci' */
+        if (L->hookmask == 0) {
+          trap = 0;
+          goto returning;  /* may re-enter compiled code */
+        }
+        break;
+      default:  /* J_INTERP: interpret at least the current instruction */
+        luaJ_interp(L, ci);
+        break;
+    }
+    cl = ci_func(ci);
+    k = cl->p->k;
+    pc = ci->u.l.savedpc;
+    trap = 1;  /* interpreter checks hooks and stack before next opcode */
+    goto interpret;
+  }
+#endif
 }
 
 /* }================================================================== */

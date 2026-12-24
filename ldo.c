@@ -33,6 +33,10 @@
 #include "lvm.h"
 #include "lzio.h"
 
+#if defined(LUA_USE_JIT)
+#include "ljit.h"
+#endif
+
 
 
 #define errorstatus(s)	((s) > LUA_YIELD)
@@ -114,6 +118,9 @@ void luaD_seterrorobj (lua_State *L, TStatus errcode, StkId oldtop) {
 
 l_noret luaD_throw (lua_State *L, TStatus errcode) {
   if (L->errorJmp) {  /* thread has an error handler? */
+#if defined(LUA_USE_JIT)
+    if (errcode == LUA_YIELD) luaJ_mmunwind(L);
+#endif
     L->errorJmp->status = errcode;  /* set status */
     LUAI_THROW(L, L->errorJmp);  /* jump to it */
   }
@@ -856,6 +863,7 @@ static void unroll (lua_State *L, void *ud) {
     else {  /* Lua function */
       luaV_finishOp(L);  /* finish interrupted instruction */
       luaV_execute(L, ci);  /* execute down to higher C 'boundary' */
+      if (L->status == LUA_YIELD) return;  /* see 'coyield', ljit_r_call.c */
     }
   }
 }
@@ -913,6 +921,7 @@ static void resume (lua_State *L, void *ud) {
       ci->u.l.savedpc--;
       L->top.p = firstArg;  /* discard arguments */
       luaV_execute(L, ci);  /* just continue running Lua code */
+      if (L->status == LUA_YIELD) return;  /* as in 'unroll' */
     }
     else {  /* 'common' yield */
       if (ci->u.c.k != NULL) {  /* does it have a continuation function? */
@@ -940,6 +949,9 @@ static TStatus precover (lua_State *L, TStatus status) {
   CallInfo *ci;
   while (errorstatus(status) && (ci = findpcall(L)) != NULL) {
     L->ci = ci;  /* go down to recovery functions */
+#if defined(LUA_USE_JIT)
+    luaJ_mmunwind(L);
+#endif
     setcistrecst(ci, status);  /* status to finish 'pcall' */
     status = luaD_rawrunprotected(L, unroll, NULL);
   }
@@ -965,9 +977,11 @@ LUA_API int lua_resume (lua_State *L, lua_State *from, int nargs,
   L->nCcalls++;
   luai_userstateresume(L, nargs);
   api_checkpop(L, (L->status == LUA_OK) ? nargs + 1 : nargs);
+  L->base_ci.u2.nres = cast_int(getCcalls(L));  /* for 'coyield' */
   status = luaD_rawrunprotected(L, resume, &nargs);
    /* continue running after recoverable errors */
   status = precover(L, status);
+  if (status == LUA_OK) status = L->status;  /* 'coyield' returns here */
   if (l_likely(!errorstatus(status)))
     lua_assert(status == L->status);  /* normal end or yield */
   else {  /* unrecoverable error */
