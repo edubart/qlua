@@ -3928,11 +3928,13 @@ static void negkeys (TR *R) {
   int it, k, key = 0;  /* (its digit) */
   unsigned char *join = (unsigned char *)tmem(R, (size_t)R->nitems + 1);
   if (join == NULL) return;
+  if (R->xn > 0) join[R->xitem] = 1;
   for (it = 0; it < R->nitems; it++) {
     const JitStencil *st = luaJ_stencil(R->items[it].st);
     int falls = 0;
     for (k = 0; k < st->nrel; k++) {
-      Ref *r = st->rel[k].target == JIT_T_HOLE ? holeref(&R->items[it], st->rel[k].id) : NULL;
+      Ref *r = jit_strel(st)[k].target == JIT_T_HOLE ?
+               holeref(&R->items[it], jit_strel(st)[k].id) : NULL;
       int t = (r != NULL) ? resolveitem(R, it, *r) : -1;
       if (t == it + 1) falls = 1;
       else if (t >= 0) join[t] = !luaJ_mutated("t2.neg.join");
