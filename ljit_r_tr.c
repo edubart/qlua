@@ -2053,9 +2053,8 @@ static int wantout (TR *R, int s, int dst) {
 /* the slot whose memory has the value of 's' (its own for an upvalue) */
 static int memof (TR *R, int s) {
   int b = srcof(R, s);
-  if (b < R->nr) return flush1(R, b) ? b : -1;
-  if (R->mode == M_EMIT && !copymem(R, s, b)) return -1;
-  return s;
+  if (b >= R->nr) b = s;  /* (it stays a copy) */
+  return flush1(R, b) ? b : -1;
 }
 
 /* slot 's', for this instruction its operand 'a', expected to have type 'ty',
