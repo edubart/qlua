@@ -4059,6 +4059,43 @@ static int newkept (TR *R, const Kept *v) {
   return KEPT(R) + k;
 }
 
+/* the value of slot 's' now, as an operand in 'kept', or 0; 'st' is 3 if loop
+   'h' changes it */
+static uint32_t operand (TR *R, int h, int s, int *st) {
+  int o = R->cur[s];
+  if (!fixed(R, h, s)) *st = 3;
+  if (o & PENDING) s = SRC(o);
+  if (s >= R->nr || s == GETARG_A(R->code[R->pc]) ||  /* (x = x + y, o = o.next:
+         copies of x get their value first) */
+      (s >= R->nf && (!ISKEPT(R, s) || R->kept[s - KEPT(R)].st))) return 0;
+  return (uint32_t)s + 1 + ((o & ST_SUM ? OFF(o) : 127u) << 8);
+}
+
+/* the slot for 'v', which 'pc' gives and the loop changes ('st' 3), or -1.  It
+   gets one when the analysis finds that it comes a second time in a turn */
+static int again (TR *R, int pc, const Kept *v) {
+  int k;
+  if (R->nost) return -1;
+  for (k = 0; k < R->nkept; k++)
+    if (memcmp(&R->kept[k], v, sizeof(*v)) == 0) return KEPT(R) + k;
+  if (R->mode != M_ANALYZE) return -1;
+  if (R->same[pc] == 4) return newkept(R, v);
+  if (R->same[pc] != 5) return -1;
+  for (k = 0; k < NSEEN; k++)
+    if (R->seen[k].pc != pc && R->same[R->seen[k].pc] != 4 &&
+        memcmp(&R->seen[k].v, v, sizeof(*v)) == 0) {
+      if (R->nsums < NKEPT) {
+        R->same[R->rep[R->nsums++] = R->seen[k].pc] = 4;
+        R->more = R->nkept < R->nroom - NTOP ? 1 : 2;
+      }
+      R->seen[k].v.st = 0;
+      return -1;
+    }
+  k = R->iseen++ % NSEEN;
+  R->seen[k].v = *v; R->seen[k].pc = pc;
+  return -1;
+}
+
 /*
 ** Integer products and sums are kept too, mostly for the keys of arrays, as
 ** (y - 1) * w + x: a product of values that the loop does not change ('st' 0),
@@ -4068,7 +4105,7 @@ static int newkept (TR *R, const Kept *v) {
 */
 static int keptsum (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int k, o, h = R->loop[pc];
+  int k, h = R->loop[pc];
   uint32_t s[2];
   Kept v;
   if (h < 0 || R->plan[pc] != P_ARITH) return -1;
@@ -4076,35 +4113,32 @@ static int keptsum (TR *R, int pc) {
   v.h = h; v.op = GET_OPCODE(i); v.ty = TY_INT;
   for (k = 0; k < 2; k++) {
     int x = k ? GETARG_C(i) : GETARG_B(i);
-    if (peekn(R, pc, x) != TY_INT) return -1;
-    if (!fixed(R, h, x)) v.st = 3;
-    o = R->cur[x];
-    if (o & PENDING) x = SRC(o);
-    if (x == GETARG_A(i) ||  /* (x = x + y: copies of x get their value first) */
-        (x >= R->nf && x < R->nr && (!ISKEPT(R, x) || R->kept[x - KEPT(R)].st))) return -1;
-    s[k] = (uint32_t)x + 1 + ((o & ST_SUM ? OFF(o) : 127u) << 8);
+    if (peekn(R, pc, x) != TY_INT || (s[k] = operand(R, h, x, &v.st)) == 0) return -1;
   }
-  if (v.st && R->nost) return -1;
   k = s[0] > s[1];  /* (in any order) */
   v.b = s[k]; v.c = s[!k];
+  if (v.st) return (R->same[pc] == 5 && (AOUT(R, pc)[GETARG_A(i)] &
+                    (W_NUM | W_ARI)) != W_NUM) ? -1 : again(R, pc, &v);
   for (k = 0; k < R->nkept; k++)
     if (memcmp(&R->kept[k], &v, sizeof(v)) == 0) return KEPT(R) + k;
-  if (R->mode != M_ANALYZE) return -1;
-  if (v.st == 0 ? R->same[pc] == 2 : R->same[pc] == 4) return newkept(R, &v);
-  if (R->same[pc] != 5 || (AOUT(R, pc)[GETARG_A(i)] & (W_NUM | W_ARI)) != W_NUM) return -1;
-  for (k = 0; k < NSEEN; k++)
-    if (R->seen[k].pc != pc && R->same[R->seen[k].pc] != 4 &&
-        memcmp(&R->seen[k].v, &v, sizeof(v)) == 0) {
-      if (R->nsums < NKEPT) {
-        R->same[R->rep[R->nsums++] = R->seen[k].pc] = 4;
-        R->more = R->nkept < R->nroom - NTOP ? 1 : 2;
-      }
-      R->seen[k].v.st = 0;
-      return -1;
-    }
-  k = R->iseen++ % NSEEN;
-  R->seen[k].v = v; R->seen[k].pc = pc;
-  return -1;
+  return R->same[pc] == 2 ? newkept(R, &v) : -1;
+}
+
+/* the same for a table in a place that is another one in every turn:
+   'o.pos.x = o.pos.x + ..', 't[i].x = t[i].x + ..'.  A store to a field of this
+   name ends it */
+static int kepttab (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  Kept v;
+  memset(&v, 0, sizeof(v));
+  v.h = R->loop[pc]; v.ty = TY_TAB;
+  if (v.h < 0 || desttype(R, pc, GETARG_A(i)) != TY_TAB ||
+      (v.b = operand(R, v.h, GETARG_B(i), &v.st)) == 0) return -1;
+  if (GET_OPCODE(i) == OP_GETFIELD) v.key = fieldkey(CT(R, pc)->p, i);
+  else if (peekn(R, pc, GETARG_C(i)) != TY_INT ||
+           (v.c = operand(R, v.h, GETARG_C(i), &v.st)) == 0) return -1;
+  if (v.st == 0) return -1;
+  return again(R, pc, &v);
 }
 
 #define INSLOTS(x,lo,hi)	((int)((x) & 0xff) > (lo) && (int)((x) & 0xff) <= (hi))
@@ -4113,6 +4147,9 @@ static int keptsum (TR *R, int pc) {
 /* the instruction at 'pc' changes slots: sums of them end */
 static int endsums (TR *R, int pc) {
   int k, x, lo, hi;
+  if (SETSFIELD(R->code[pc]))
+    for (k = 0; k < NSEEN; k++)
+      if (R->seen[k].v.key == (void *)fieldkey(CT(R, pc)->p, R->code[pc])) R->seen[k].v.st = 0;
   wrslots(R, pc, &lo, &hi);
   for (x = luaJ_mutated("t2.keep.sumfr") ? 0 : R->inl[pc]; x; x = R->ctx[x].alt) {  /* its frame */
     if (lo == hi || R->ctx[x].off - 1 < lo) lo = R->ctx[x].off - 1;
@@ -4137,7 +4174,8 @@ static int keptslot (TR *R, int pc) {
   Kept v;
   int k, m = -1;
   if (GET_OPCODE(i) == OP_MUL || GET_OPCODE(i) == OP_ADD) return keptsum(R, pc);
-  if (R->same[pc] == 0 || R->same[pc] > 2) return -1;
+  if (R->same[pc] > 2) return kepttab(R, pc);
+  if (R->same[pc] == 0) return -1;
   v = place(R, R->loop[pc], pc);
   if (v.b == 0 || v.b >> 8 != 127 || (v.ty = desttype(R, pc, GETARG_A(i))) == 0) return -1;
   for (k = 0; k < R->nkept; k++) {  /* (one that is there: of any type) */
@@ -4182,8 +4220,10 @@ static int stkept (TR *R, int pc) {
   for (k = 0; k < R->nkept; k++) {
     const Kept *v = &R->kept[k];
     int s = KEPT(R) + k;
-    if (v->st != 2 || !R->cur[s] || v->key != w.key) continue;
-    if (v->h == w.h && v->b == w.b && v->c == w.c && v->op == w.op) m = s;
+    if (!v->st || ISSUM(v) || !R->cur[s] || v->key != w.key ||
+        (v->st == 3 && (v->key == NULL || luaJ_mutated("t2.keep.tabst"))))
+      continue;  /* (no key: see 'lowset') */
+    if (v->st == 2 && v->h == w.h && v->b == w.b && v->c == w.c && v->op == w.op) m = s;
     else if (luaJ_mutated("t2.keep.other")) continue;
     if (!killcopies(R, s)) return -2;
     newvalues(R, s, s + 1);  /* (also as the key of an item) */
@@ -4235,6 +4275,8 @@ static int sameloads (TR *R, int pc, int end, int h, uint64_t *fx, int each,
               (op != OP_GETTABLE || (R->plan[pc] == P_GET && BIT(fx, GETARG_C(i))));
         R->same[pc] = (unsigned char)(fix ? 1 + (pc >= far) : 0);
         n += R->same[pc] >> 1;
+        if ((op == OP_GETFIELD || (op == OP_GETTABLE && R->plan[pc] == P_GET)) &&
+            !fix && pc >= far) R->same[pc] = 5;
         break;
       case OP_ADD:
         if (pc + 2 >= far) R->same[pc] = 5;
