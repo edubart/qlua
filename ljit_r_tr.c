@@ -3178,10 +3178,7 @@ static int lowctor (TR *R, int pc) {
   if (R->mode == M_EMIT) {
     if (GETARG_k(i)) it = stidx("tm_nsetk_%d", t);
     else if (reg < 0) it = stidx("tm_nsetm_%d", t);
-    else {
-      if (ty == TY_FLT && !movereg(R, TY_FLT, 7, reg)) return 0;
-      it = stidx("tm_nset%c_%d_%d", TYC(ty), ty == TY_FLT ? 7 : reg, t);
-    }
+    else it = stidx("tm_nset%c_%d_%d", TYC(ty), reg, t);
     it = t1item(R, it, pc, newexit(R, EX_GUARD, pc, pc, a, 3));
     if (it < 0) return 0;
     bake(R, it, nc, key);
