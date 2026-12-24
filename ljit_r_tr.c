@@ -317,6 +317,7 @@ typedef struct VObj {
   int at[VMAXKEYS];    /* the pc that first sets it, ... */
   short from[VMAXKEYS];  /* ... from this slot, or constant -1 - 'from' */
   Table t; Node node; TValue tv;  /* a guess: what it could be */
+  unsigned long gain, loss;  /* (MARK) by it, and where it gets real */
 } VObj;
 
 typedef struct TRChunk { struct TRChunk *next; size_t size; } TRChunk;
@@ -382,7 +383,7 @@ typedef struct TR {
   uint64_t *pool; int npool, maxpool;
   int next;                       /* node to lay out next, or -1 */
   int role;                       /* of the items emitted now */
-  unsigned long gain, loss, bridges, total;
+  unsigned long gain, bridges, total;
   TRChunk *mem;                   /* chunks to free, the largest first */
   char *top; size_t left;         /* free space of the last one */
   State *insave;                  /* the in-states before 'spill' */
@@ -390,7 +391,9 @@ typedef struct TR {
   struct TRMemo *memo;            /* [MEMO], or NULL: the code may change */
   const char *why;
   lua_CFunction fns[NBUILTIN];    /* of 'builtins' */
-  VObj vo[VMAX]; int nv;          /* see ljit_r_virt.h */
+  VObj vo[VMAX]; int nv;          /* see ljit_r_virt.h; 'nv' is 0 when none is */
+  int nguess;                     /* virtual, but they still are guesses */
+#define NGUESS(R)	((R)->nguess ? (R)->nguess : (R)->nv)
   int nf;                         /* the slots of all frames */
   uint64_t *live;                 /* [nb][4] slots that are read later */
   State *vsave;                   /* [ns] */
@@ -747,7 +750,7 @@ static const TValue *specdef (TR *R, int pc, int depth, int *ty) {
         return vfieldval(R, o, vfield(o, NULL, GETARG_C(i)), depth, ty);
       return arrval(t, GETARG_C(i), &R->specbuf[depth]);
     case OP_NEWTABLE:
-      for (d = 0; d < R->nv; d++) if (R->vo[d].pc == pc) return &R->vo[d].tv;
+      for (d = 0; d < NGUESS(R); d++) if (R->vo[d].pc == pc) return &R->vo[d].tv;
       return NULL;
     case OP_GETTABLE:
       t = specval(R, pc, GETARG_B(i), depth, &d);
@@ -1625,6 +1628,7 @@ static int meet (TR *R, TNode *N, int k, int v, int o, int w,
 #define CLRBIT(b,s)	((b)[(s) >> 6] &= ~((uint64_t)1 << ((s) & 63)))
 
 static void vdrop (TR *R, int pc);
+static void vedge (TR *R, const State *d, int pc);
 static int vfree (TR *R, State *d, Facts *facts);
 static void vmerge (TR *R, int m, const State *s, const State *old);
 #define VMETA(o)	((o)->f + (o)->n)  /* slot of the metatable */
@@ -2039,6 +2043,7 @@ static int edgenode (TR *R, int tpc) {
   else {  /* MARK */
     const State *in = IN(R, R->n), *d = IN(R, m);
     N->succ[N->nsucc++] = m;
+    vedge(R, d, tpc);
     if (!R->nodes[m].reach) R->nodes[m].reach = 1;
     for (s = 0; s < R->ns; s++) {
       int c = R->cur[s];
@@ -4063,7 +4068,7 @@ static int mark (TR *R) {
   int n, k, changed;
   size_t cells = 2 * (size_t)R->nnodes * (size_t)R->ns;
   R->mode = M_MARK;
-  R->gain = R->loss = R->bridges = R->total = 0;
+  R->gain = R->bridges = R->total = 0;
   for (n = 0; n < R->nnodes; n++) {
     R->nodes[n].reach = 0;
     memset(OUT(R, n), 0, (size_t)R->ns * sizeof(State));
@@ -4943,6 +4948,49 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
   return v;
 }
 
+/* what each instruction is; and the first nodes */
+static int plans (TR *R) {
+  size_t nb = (size_t)R->nb;
+  int pc;
+  R->nnodes = R->nlayout = R->narr = 0; R->itemf = 0;
+  R->weight = (unsigned *)tmem(R, nb * sizeof(unsigned));
+  if (R->weight == NULL) return 0;
+  R->memo = (TRMemo *)tmem(R, MEMO * sizeof(TRMemo));  /* (the code is complete) */
+  for (pc = R->h; pc < R->vn; pc++)
+    if (inr(R, pc)) R->plan[pc] = (unsigned char)plan(R, pc);
+  weights(R);
+  loops(R);
+  for (pc = R->h; pc < R->vn; pc++)  /* (see 'items') */
+    if (inr(R, pc) && GET_OPCODE(R->code[pc]) == OP_GETTABLE && R->loop[pc] >= 0 &&
+        R->lend[R->loop[pc]] != 0 && (R->r->fun || R->loop[pc] != R->h)) R->narr = NARR;
+  R->ns = R->nr + R->p->sizeupvalues + R->narr + 1;
+  memset(R->arrof, -1, sizeof(R->arrof));
+  if (R->ns > 250) { R->why = "too large"; return 0; }
+  R->maxnodes = R->nb * TR_PCNODES;
+  if (R->maxnodes > TR_MAXNODES) R->maxnodes = TR_MAXNODES;
+  R->nant = (R->ns + 7) & ~7;
+  R->antin = (unsigned char *)tmem(R, nb * (size_t)R->nant);
+  R->antout = (unsigned char *)tmem(R, nb * (size_t)R->nant);
+  R->nodeof = (int *)tmem(R, nb * TR_PCNODES * sizeof(int));
+  R->nodes = (TNode *)tmemraw(R, (size_t)R->maxnodes * sizeof(TNode));
+  R->cur = (State *)tmem(R, (size_t)R->ns * sizeof(State));
+  R->tmpw = (unsigned char *)tmem(R, (size_t)R->ns);
+  R->facts = (Facts *)tmem(R, (size_t)R->ns * sizeof(Facts));
+  R->creg = (signed char *)tmem(R, (size_t)R->ns);
+  if (R->why != NULL) return 0;
+  memset(R->nodeof, -1, nb * TR_PCNODES * sizeof(int));
+  ant(R);
+  if (!liveness(R)) return 0;
+  if (newnode(R, R->h, 0) < 0) return 0;
+  R->nodes[0].dirty = 2;  /* all in memory, unknown */
+  if (R->at > R->h) {
+    if ((R->xn = newnode(R, R->at, 0)) < 0) return 0;
+    R->nodes[R->xn].dirty = 2;
+  }
+  if (R->nctx > 1 || R->nv > 0) IN(R, 0)[ROOM(R)] = IN(R, R->xn)[ROOM(R)] = ST_ROOM;
+  return 1;
+}
+
 /* compile region 'r' for the live frame 'ci', whose registers are in their
    slots: the first version ('g' NULL), or one for the guard 'g' that saw
    'ty'.  Where to go on in it, or NULL: in tier 1 */
@@ -4953,7 +5001,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   int pc, tries, first;
   unsigned char *code = NULL;
   void *to = NULL, **kept;
-  size_t nb, ns;
+  size_t ns;
   State *save;
   memset(R, 0, sizeof(*R));
   if ((R->v = newver(L, g, ty)) == NULL) return NULL;
@@ -5015,45 +5063,10 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   for (pc = R->h; pc <= R->e; pc++) inlineat(R, pc, 1);
   vslots(R);
   R->nb = R->vn - R->h;
-  nb = (size_t)R->nb;
-  R->weight = (unsigned *)tmem(R, nb * sizeof(unsigned));
-  if (R->weight == NULL) goto done;
-  R->memo = (TRMemo *)tmem(R, MEMO * sizeof(TRMemo));  /* (the code is complete) */
-  for (pc = R->h; pc < R->vn; pc++)
-    if (inr(R, pc)) R->plan[pc] = (unsigned char)plan(R, pc);
-  weights(R);
-  loops(R);
-  for (pc = R->h; pc < R->vn; pc++)  /* (see 'items') */
-    if (inr(R, pc) && GET_OPCODE(R->code[pc]) == OP_GETTABLE && R->loop[pc] >= 0 &&
-        R->lend[R->loop[pc]] != 0 && (r->fun || R->loop[pc] != R->h)) R->narr = NARR;
-  R->ns = R->nr + p->sizeupvalues + R->narr + 1;
-  memset(R->arrof, -1, sizeof(R->arrof));
-  if (R->ns > 250) { R->why = "too large"; goto done; }
+  do {  /* (again without the virtual tables that did not pay) */
+    if (!plans(R) || !analyze(R) || !mark(R)) goto done;
+  } while (vlosers(R));
   ns = (size_t)R->ns;
-  R->maxnodes = R->nb * TR_PCNODES;
-  if (R->maxnodes > TR_MAXNODES) R->maxnodes = TR_MAXNODES;
-  R->nant = (R->ns + 7) & ~7;
-  R->antin = (unsigned char *)tmem(R, nb * (size_t)R->nant);
-  R->antout = (unsigned char *)tmem(R, nb * (size_t)R->nant);
-  R->nodeof = (int *)tmem(R, nb * TR_PCNODES * sizeof(int));
-  R->nodes = (TNode *)tmemraw(R, (size_t)R->maxnodes * sizeof(TNode));
-  R->cur = (State *)tmem(R, ns * sizeof(State));
-  R->tmpw = (unsigned char *)tmem(R, ns);
-  R->facts = (Facts *)tmem(R, ns * sizeof(Facts));
-  R->creg = (signed char *)tmem(R, ns);
-  if (R->why != NULL) goto done;
-  memset(R->nodeof, -1, nb * TR_PCNODES * sizeof(int));
-  ant(R);
-  if (!liveness(R)) goto done;
-  if (newnode(R, R->h, 0) < 0) goto done;
-  R->nodes[0].dirty = 2;  /* all in memory, unknown */
-  if (R->at > R->h) {
-    if ((R->xn = newnode(R, R->at, 0)) < 0) goto done;
-    R->nodes[R->xn].dirty = 2;
-  }
-  if (R->nctx > 1 || R->nv > 0) IN(R, 0)[ROOM(R)] = IN(R, R->xn)[ROOM(R)] = ST_ROOM;
-  if (!analyze(R) || !mark(R)) goto done;
-  R->gain -= R->loss < R->gain ? R->loss : R->gain;
   if ((uint64_t)R->gain * 100 < (uint64_t)R->total * TR_MINGAIN ||
       R->gain == 0) {
     R->why = R->gain ? "too little in registers" : "nothing in registers";
@@ -5158,7 +5171,8 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
       4 * (uint64_t)g->n > r->nentry - g->n0 && !luaJ_mutated("t2.ver.giveup"))
     luaJ_t2_unprobe(r);
   if (g->tried ||
-      ++g->n < luaJ_threshold(L, 1) * (uint32_t)(r->nver * r->nver) ||
+      ++g->n < luaJ_threshold(L, 1) * ((uint32_t)(r->nver * r->nver) +
+                                       (uint32_t)(g->v->size / 800)) ||
       g->n * 32 < r->nentry ||
       r->state != T2S_ON || (r->size >= T2_MAXCODE &&
                              !luaJ_mutated("t2.ver.cap"))) return NULL;

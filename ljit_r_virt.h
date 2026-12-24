@@ -29,6 +29,13 @@ static int vsite (TR *R, int pc) {
   return (k < R->nv && R->vo[k].f != 0) ? k : -1;
 }
 
+#define VGAIN(k,n)  \
+  if (R->mode == M_MARK) R->vo[k].gain += (unsigned)(n) * R->w;
+
+/* and what is lost when one with the state 'v' gets real */
+#define VLOSS(v)  \
+  ((unsigned)(10 + 2 * VTCOUNT(v) + (((v) & VT_META) ? 6 : 0)))
+
 /* does the SETFIELD or SETLIST at 'pc' belong to a constructor with a virtual
    table? */
 static int invctor (TR *R, int pc) {
@@ -68,7 +75,7 @@ static int typesite (TR *R, int pc) {
 /* the one of which 'v' is the guess ('newsite'), or NULL */
 static VObj *vguess (TR *R, const TValue *v) {
   int k;
-  for (k = 0; k < R->nv; k++) if (v == &R->vo[k].tv) return &R->vo[k];
+  for (k = 0; k < NGUESS(R); k++) if (v == &R->vo[k].tv) return &R->vo[k];
   return NULL;
 }
 
@@ -126,19 +133,6 @@ static void newsite (TR *R, int pc) {
   R->nv++;
 }
 
-/* the slots of their fields, behind those of all frames (and a few more: a C
-   function's result, 'lowmath') */
-static void vslots (TR *R) {
-  int k;
-  R->nf = R->nr;
-  if (R->nv == 0) return;
-  R->nr += 4;
-  for (k = 0; k < R->nv; k++) {
-    VObj *o = &R->vo[k];
-    if (R->nr + o->n + 1 > 200) { o->f = 0; continue; }
-    o->f = R->nr; R->nr += o->n + 1;
-  }
-}
 /* all local variables that are active at 'pc' of context 'c', and those of its
    callers at their calls: the debug library can see them */
 static void locals (TR *R, uint64_t *b, int c, int pc) {
@@ -178,6 +172,95 @@ static int reads (TR *R, int pc, int *lo, int *hi) {
     case OP_RETURN0: return 0;
     default: return regargs(i) & ~(testAMode(op) ? 1 : 0);
   }
+}
+
+/* does the virtual table made at 'pc' surely escape: is the first use of it, after
+   its constructor and before any branch, one that needs a table? */
+static int escapes (TR *R, int pc) {
+  int s = GETARG_A(R->code[pc]), q = pc + 2, n;
+  for (n = 0; n < 60 && inr(R, q); n++) {
+    Instruction i = R->code[q];
+    OpCode op = GET_OPCODE(i);
+    int a = GETARG_A(i), lo, hi, m, next = q + 1;
+    if (R->retto[q] >= 0) {
+      if (op != OP_MOVE || s != GETARG_B(i)) return 0;
+      s = a; q = R->retto[q]; continue;
+    }
+    if (R->inl[q] || R->cold[q]) return 0;
+    m = reads(R, q, &lo, &hi);
+    if (op == OP_CALL && builtin(R, q, 0) == MO_SETMT && s == a + 1) s = a;
+    else if (op == OP_CALL && builtin(R, q, 0) == MO_TYPE) ;
+    else if (op == OP_MOVE && GETARG_B(i) == s) s = a;  /* (goes on in that one) */
+    else if (m < 0 ? (s >= lo && s < hi) : ((m & 4) && GETARG_C(i) == s)) {
+      if (op == OP_SETFIELD || op == OP_SETI || op == OP_SETLIST)
+        return !invctor(R, q);
+      return op == OP_CALL || op == OP_RETURN || op == OP_TAILCALL ||
+             op == OP_SETTABLE || op == OP_SETTABUP;
+    }
+    else if (m >= 0 && (m & 1) && a == s)
+      if (op != OP_SETFIELD && op != OP_SETI) return op == OP_RETURN1 || op == OP_SETUPVAL;
+    if (op == OP_JMP) next = tgt(R, q, JIT_HOLE_TARGET);
+    else if (testTMode(op) || op == OP_FORLOOP || op == OP_FORPREP ||
+             op == OP_TFORPREP || op == OP_TFORCALL || op == OP_TFORLOOP ||
+             op == OP_LFALSESKIP) return 0;
+    if (next <= q) return 0;
+    q = next;
+  }
+  return 0;
+}
+
+/* (MARK) virtual tables that get real on an edge to 'pc' with the state 'd' */
+static void vedge (TR *R, const State *d, int pc) {
+  unsigned w = R->weight[pc - R->h];
+  uint32_t seen = 0;
+  int s;
+  if (w > R->w) w = R->w;
+  for (s = 0; s < R->nr; s++) {
+    int v = R->cur[s];
+    if (!ISVT(v) || ISVTOF(d[s], SRC(v)) || (seen >> SRC(v) & 1)) continue;
+    seen |= 1u << SRC(v);
+    R->vo[SRC(v)].loss += VLOSS(v) * w;
+  }
+}
+
+/* the bit for table 'k' in JitT2Ref.created */
+static uint64_t vbit (TR *R, int k) {
+  const Ctx *c = CT(R, R->vo[k].pc);
+  int at = c->callpc;  /* (its callers in the order of their code) */
+  return (uint64_t)1 << ((R->vo[k].pc - c->start + 7 * c->p->linedefined +
+                          (c->parent ? 0 : 13 * at)) & 63);
+}
+
+/* (after MARK) are there virtual tables that get real for the most part?  These
+   are created, also in the versions to come */
+static int vlosers (TR *R) {
+  int k, any = 0, left = 0;
+  for (k = 0; k < R->nv; k++) {
+    VObj *o = &R->vo[k];
+    if (o->f == 0) continue;
+    if (4 * o->gain < 5 * o->loss) { o->f = 0; any = 1; if (o->gain <= o->loss) R->r->created |= vbit(R, k); }
+    else { R->gain += o->gain - o->loss; left = 1; }
+  }
+  if (any) for (k = 0; k < R->nv; k++) R->vo[k].gain = R->vo[k].loss = 0;
+  if (!left) { R->nv = 0; R->nr = R->nf; }
+  return any;
+}
+
+/* the slots of their fields, behind those of all frames (and a few more: a C
+   function's result, 'lowmath') */
+static void vslots (TR *R) {
+  int k, any = 0;
+  R->nf = R->nr;
+  if (R->nv == 0) return;
+  R->nr += 4;
+  for (k = 0; k < R->nv; k++) {
+    VObj *o = &R->vo[k];
+    if (R->nr + o->n + 1 > 200 || escapes(R, o->pc) ||
+        (R->r->created & vbit(R, k))) { o->f = 0; continue; }
+    o->f = R->nr; R->nr += o->n + 1; any = 1;
+  }
+  R->nguess = R->nv;
+  if (!any) { R->nv = 0; R->nr = R->nf; }
 }
 
 /* liveness of slots ('live'), backward on pcs: also in code that the region
@@ -323,7 +406,7 @@ static int real (TR *R, int k) {
   if (first < 0) return 1;
   n = VTCOUNT(st);
   if (R->mode == M_MARK)  /* (nothing gained by it: 'lowvirt', 'lowsetmt') */
-    R->loss += (unsigned)(10 + 2 * n + ((st & VT_META) ? 6 : 0)) * R->w;
+    R->vo[k].loss += VLOSS(st) * R->w;
   for (j = o->f; j < o->f + n; j++)
     if (ISVT(R->cur[j]) && !real(R, SRC(R->cur[j]))) return 0;
   if (R->mode == M_EMIT && !R->inexit) {  /* (before anything changes) */
@@ -451,7 +534,7 @@ static int vself (TR *R, int pc, int k) {
   if (mt == NULL || findfb(R, pc, a, 3) != NULL ||
       (n1 = nodeof(mt, G(R->L)->tmname[TM_INDEX], &v)) == 0 || !ttistable(v) ||
       (n2 = nodeof(hvalue(v), key, &v)) == 0) return -1;
-  if (R->mode == M_MARK) R->gain += 2 * R->w;
+  VGAIN(k, 2)
   if ((m = memof(R, VMETA(o))) < 0) return 0;
   w = leavenode(R, pc);
   if (!copyslot(R, a + 1, GETARG_B(i)) || !killcopies(R, a)) return 0;
@@ -489,7 +572,7 @@ static int lowsetmt (TR *R, int pc) {
              gfasttm(G(R->L), hvalue(mt), TM_MODE));
     if (R->mode == M_EMIT &&
         !exititem(R, slotitem(R, JIT_ST_tr_mtok, m), w)) return 0;
-    if (R->mode == M_MARK) R->gain += 6 * R->w;
+    VGAIN(k, 6)
     if (!copyslot(R, VMETA(&R->vo[k]), a + 2)) return 0;
     for (s = 0; s < R->nr; s++)
       if (ISVTOF(R->cur[s], k)) R->cur[s] |= VT_META;
@@ -563,7 +646,7 @@ static int lowvirt (TR *R, int pc) {
     const VObj *o = &R->vo[k];
     if (!real(R, k)) return 0;  /* (that of the last turn is in use still) */
     if (!R->cur[ROOM(R)] && !room(R, 0)) return 0;
-    if (R->mode == M_MARK) R->gain += 10 * R->w;
+    VGAIN(k, 10)
     if (!killslots(R, o->f, VMETA(o) + 1) || !defmem(R, a)) return 0;
     newvalues(R, o->f, VMETA(o) + 1); newvalues(R, a, a + 1);
     for (j = o->f; j <= VMETA(o); j++) R->cur[j] = 0;
@@ -601,7 +684,7 @@ static int lowvirt (TR *R, int pc) {
       r = vset(R, k, j, c, GETARG_k(i) ? &KT(R, pc)[c] : NULL);
       if (r != 1) return r;
     }
-    if (R->mode == M_MARK) R->gain += 2 * R->w;
+    VGAIN(k, 2)
     return fall(R, pc + 1);
   }
   if ((op == OP_GETFIELD || op == OP_GETI || op == OP_SELF) && ISVT(R->cur[b])) {
@@ -612,7 +695,7 @@ static int lowvirt (TR *R, int pc) {
     if (j >= VTCOUNT(v)) j = -1;
     if (op == OP_SELF) return (j < 0 && (v & VT_META)) ? vself(R, pc, k) : -1;
     if (j < 0) return -1;
-    if (R->mode == M_MARK) R->gain += 2 * R->w;
+    VGAIN(k, 2)
     return lowmove(R, pc, a, R->vo[k].f + j);
   }
   return -1;
