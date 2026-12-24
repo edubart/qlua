@@ -93,15 +93,6 @@
 #define SAMECOPY(v,o)	(((v) & PENDING) && ((v) | ST_DIRTY) == ((o) | ST_DIRTY))
 #define TYPE(x)	((x) & 3)
 typedef int State;
-/* (with TY_FLT and ST_REG, never dirty) a number, as an equal float in the
-   register; the slot has it as it is.  For sums that start as 0: only a compare
-   and an operation with a float read the register ('readcvt') */
-#define ST_CVT		(1 << 26)
-#define CVT		(TY_FLT | ST_REG | ST_CVT)
-#define ISCVT(x)	(((x) & CVT) == CVT)
-#define MTYPE(x)	(ISCVT(x) ? 0 : TYPE(x))  /* what its slot has */
-/* a float itself, not one made of an integer? */
-#define ISFLT(x)	(TYPE(x) == TY_FLT && (!ISCVT(x) || luaJ_mutated("t2.cvt.other")))
 /* the state of a slot: function 'SRC' of 'fnk', not in memory (always dirty) */
 #define ST_FNK		(1 << 25)
 #define FNK(k)		(ST_FNK | ST_DIRTY | (k) << 8)
@@ -138,7 +129,6 @@ typedef int State;
 #define FB_FN		10	/* the call at pc is of the Proto 'key' at times: 6 */
 /* (11: the store at pc replaces tables at times: 'hoist' 7) */
 #define FB_GIVEN	12	/* not 'given': what is looked up at pc: 8 */
-#define FB_NOCVT	13	/* no number, on edges into pc: 9 */
 #define FB_NOKEY	14	/* no short string at pc at times (or an absent key): 10 */
 /* (15: the metatable at pc is another one: 'hoist' 11) */
 #define MAXGIVEN	16
@@ -211,7 +201,6 @@ static int maxregs (int n) {
 #define W_ARI	8	/* (with W_NUM) not only as the key of an array */
 #define W_DIV	16	/* as a divisor */
 #define W_FLT	32	/* (with W_NUM) in an operation that makes it a float */
-#define W_SUM	64	/* (with W_FLT) that goes to the same slot */
 #define WANTS(a,ty)	((a) & ((ty) == TY_TAB ? W_TAB : W_NUM))
 
 /* code references */
@@ -475,6 +464,8 @@ typedef struct TR {
   int upsrc;                      /* 'upslot1': its closure's slot */
   int upfn;                       /* may an upvalue get another function?  (set in ANALYZE) */
   int via7;                       /* see 'lowway', or -1 */
+  char both[256];                 /* slots that turns of a loop left as integers
+                                     and as floats: no edge checks their type */
   int cget, cset, cend;           /* see 'carry'; cend 0: there is none */
   int bitop, bidep;               /* see 'builtinroom' */
   int nkept, nroom;               /* values that stay in a loop, slots for them */
@@ -1192,7 +1183,7 @@ static int isnum (TR *R, int pc, const Opnd *o, const Opnd *x) {
       !(homefield(R, s) || (ty == TY_INT && issum(R, pc, o->slot))) ||
       !ISADDMUL(GET_OPCODE(R->code[pc])))
     return ty == TY_NUM;
-  return x->isk ? x->ty == TY_FLT : ISFLT(R->cur[srcof(R, x->slot)]);
+  return x->isk ? x->ty == TY_FLT : TYPE(R->cur[srcof(R, x->slot)]) == TY_FLT;
 }
 
 /* expected type of the value the instruction at 'pc' puts in slot 'a'. */
@@ -2086,7 +2077,7 @@ static void ant (TR *R) {
       }
       if (op == OP_MOVE) {
         for (j = 0; j < (R->retto[pc] < 0 ? 1 : GETARG_C(i)); j++)
-          ADDW(n[GETARG_B(i) + j], o[a + j] & ~(W_FLT | W_SUM))
+          ADDW(n[GETARG_B(i) + j], o[a + j] & ~W_FLT)
       }
       else if (pl == P_VARG) {
         int to, m, from = vargs(R, pc, &to, &m);
@@ -2108,8 +2099,7 @@ static void ant (TR *R) {
           const Opnd *q = j ? &y : &x, *z = j ? &x : &y;
           if (!q->isk && (op == OP_DIV || op == OP_DIVK ||
                           (z->isk ? z->ty : guessn(R, pc, z->slot)) == TY_FLT))
-            ADDW(n[q->slot], (pl == P_ARITH && issum(R, pc, q->slot)) ?
-                             W_FLT | W_SUM : W_FLT)
+            ADDW(n[q->slot], W_FLT)
         }
       }
       if (pl == P_INLINE || pl == P_MATH || pl == P_ASSERT || pl == P_IPCALL ||
@@ -2306,7 +2296,7 @@ static int loaditem (TR *R, int s, int ty, int known, int reg) {
 /* (EMIT) the value of 'b', a slot or upvalue, into the memory of slot 'k' */
 static int copymem (TR *R, int k, int b) {
   Item *t;
-  if ((R->cur[b] & ST_REG) && !ISCVT(R->cur[b]))  /* (that may be an integer) */
+  if (R->cur[b] & ST_REG)
     return storeslot(R, TYPE(R->cur[b]), R->creg[b], k);
   if (!(t = item(R, b >= R->nr ? JIT_ST_tr_movup : JIT_ST_t2_movemem))) return 0;
   t->ra = SLOTS(k);
@@ -2337,8 +2327,8 @@ static int flush1 (TR *R, int s) {
   if (R->cur[s] & ST_COPY) return copymem(R, s, SRC(R->cur[s]));
   if (R->cur[s] & ST_SUM) {
     int b = SRC(R->cur[s]);
-    Item *t = put(R, (R->cur[b] & ST_REG) && !ISCVT(R->cur[b]) ? stidx("t2_sts_%d", R->creg[b])
-                                          : JIT_ST_t2_sts_m, s);
+    Item *t = put(R, (R->cur[b] & ST_REG) ? stidx("t2_sts_%d", R->creg[b])
+                                                : JIT_ST_t2_sts_m, s);
     if (t == NULL) return 0;
     t->rb = SLOTS(b);
     t->ko = OFF(R->cur[s]);
@@ -2400,7 +2390,7 @@ static int settled (const State *s, int k) {
   int v = s[k];
   if (v & PENDING) {
     int f = s[SRC(v)];
-    return ISCVT(f) ? 0 : (f & ST_REG) ? (TYPE(f) | ST_REG | (v & ST_DIRTY))
+    return (f & ST_REG) ? (TYPE(f) | ST_REG | (v & ST_DIRTY))
                         : (v & ST_SUM) ? TY_INT : TYPE(f);
   }
   return v;
@@ -2408,28 +2398,28 @@ static int settled (const State *s, int k) {
 
 /* the state of 's', with the state 'v', without a register */
 static int noreg (TR *R, int s, int v) {
-  return s < R->nr ? MTYPE(v) : ISARR(R, s) ? 0 : ST_OK;
+  return s < R->nr ? TYPE(v) : ISARR(R, s) ? 0 : ST_OK;
 }
 
+static int addmixed (TR *R, int s);
 /* the state at the start of 'N' of a slot that has the states 'v' on an
    edge and 'o' on the others; 'w': what the code after N asks for */
 static int meet (TR *R, TNode *N, int k, int v, int o, int w,
                  unsigned char *forced) {
   int both = TYPE(v) && TYPE(o);
   if (*forced || v == o) return o;
-  /* integers and floats, or a number whose type was wrong here */
-  if ((w & W_FLT) && k < R->nf && TYPE(v) != TY_TAB && TYPE(o) != TY_TAB &&
-      (ISCVT(v) || ISCVT(o) || (both && TYPE(v) != TYPE(o)) ||
-       (!both && TYPE(v | o) == TY_INT && (w & W_SUM)) ||
-       (!both && TYPE(v | o) == TY_FLT &&
-        nohoist(R, N->pc, (w & W_SUM) ? -1 : k, FB_NOHOIST))) &&
-      !nohoist(R, N->pc, k, FB_NOCVT)) return CVT;
-  if (ISCVT(v) || ISCVT(o)) { *forced = 1; return 0; }
-  if (TYPE(v) && TYPE(o) && TYPE(v) != TYPE(o)) {
+  if (both && TYPE(v) != TYPE(o)) {
+    int turn = R->pc >= N->pc;
+    if (k < R->nf && turn) R->both[k] = 1;
+    if ((w & W_FLT) && k < R->nf && TYPE(v) + TYPE(o) == TY_INT + TY_FLT &&
+        (turn || R->loop[N->pc] >= 0)) (void)addmixed(R, k);  /* (a sum from 0 on) */
     *forced = 1;
     return luaJ_mutated("t2.meet.type") ? o : 0;
   }
   if ((v & ST_REG) && (o & ST_REG)) return o | v;
+  if (!both && k < R->nf && R->both[k] && TYPE(v | o) != TY_TAB) {
+    *forced = 1; return 0;
+  }
   if ((v | o) & ST_REG) {
     int rg = (v & ST_REG) ? v : o, mm = (v & ST_REG) ? o : v;
     if (WANTS(w, TYPE(rg)) && !nohoist(R, N->pc, k, FB_NOHOIST)) return rg;
@@ -2493,7 +2483,7 @@ static void merge (TR *R, int m, const State *s) {
   if (virt) memcpy(R->vsave, d, (size_t)R->ns * sizeof(State));
   memcpy(A, AIN(R, N->pc), (size_t)R->ns);
   for (k = 0; k < R->nr; k++)  /* a use of a copy is one of its source */
-    if (s[k] & PENDING) A[SRC(s[k])] |= AIN(R, N->pc)[k] & ~(W_FLT | W_SUM);
+    if (s[k] & PENDING) A[SRC(s[k])] |= AIN(R, N->pc)[k] & ~W_FLT;
   for (k = R->ns - 1; k >= 0; k--) {  /* (sources that are upvalues first) */
     int v = s[k], o = d[k], n, up;
     if (v == o && (v == 0 || (N->dirty != 0 && !(v & (ST_REG | PENDING))))) continue;
@@ -2501,7 +2491,7 @@ static void merge (TR *R, int m, const State *s) {
     if (v != 0 && leftkept(R, (v & PENDING) ? SRC(v) : k, N->pc))
       v = (v & PENDING) ? settled(s, k) : 0;
     if ((v & (ST_REG | ST_DIRTY)) == ST_REG &&
-        !(ISCVT(v) ? A[k] & W_FLT : WANTS(A[k], TYPE(v))))
+        !WANTS(A[k], TYPE(v)))
       v = noreg(R, k, v);
     if (N->dirty == 0) n = ((v & ST_REG) && nohoist(R, N->pc, k, FB_NOHOIST)) ?
                             (N->key ? noreg(R, k, v) : 0) : v;
@@ -2695,7 +2685,7 @@ static uint64_t waykey (TR *R, int tpc, const State *s) {
   uint64_t key = 0;
   int i, j;
   for (i = 0; i < R->nmixed; i++) {
-    int k = R->mixed[i], v = settled(s, k), ty = ISCVT(v) ? 0 : TYPE(v);
+    int k = R->mixed[i], v = settled(s, k), ty = TYPE(v);
     if (ty == 0) continue;
     if (k < R->nf ? BIT(LV(R, tpc), k) : !leftkept(R, k, tpc)) j = 0;
     else  /* (or a copy of it) */
@@ -2917,7 +2907,7 @@ static int defmem (TR *R, int a) {
 
 /* does a pending copy 'f' go to a register on an edge to state 't'? */
 #define edgereg(R,f,t)	(((f) & PENDING) && ((t) & ST_REG) &&  \
-	((R)->cur[SRC(f)] & ST_REG) && MTYPE((R)->cur[SRC(f)]) == TYPE(t))
+	((R)->cur[SRC(f)] & ST_REG) && TYPE((R)->cur[SRC(f)]) == TYPE(t))
 
 /* is slot 's' the source of a pending copy in the state 'd'? */
 static int issource (TR *R, const State *d, int s) {
@@ -2966,8 +2956,7 @@ static int fixup (TR *R, int m, unsigned need) {
   for (s = 0; s < ROOM(R); s++) {  /* registers that do not stay: a load
                                   below may take them, and a guard fail */
     int f = R->cur[s];
-    if ((f & ST_REG) && !((d[s] & ST_REG) && TYPE(d[s]) == TYPE(f) &&
-                          ISCVT(d[s]) >= ISCVT(f)) &&
+    if ((f & ST_REG) && !((d[s] & ST_REG) && TYPE(d[s]) == TYPE(f)) &&
         !luaJ_mutated("t2.edge.drop"))
       R->cur[s] = (State)noreg(R, s, f);
   }
@@ -2992,7 +2981,7 @@ static int fixup (TR *R, int m, unsigned need) {
                         and all is emitted again.  (A copy keeps the type it
                         was planned with) */
         State *p = &R->insave[(size_t)m * (size_t)R->ns];
-        d[s] = (State)((t & ST_COPY) ? MTYPE(p[SRC(t)]) : (t & ST_SUM) ? TY_INT : 0);
+        d[s] = (State)((t & ST_COPY) ? TYPE(p[SRC(t)]) : (t & ST_SUM) ? TY_INT : 0);
         p[s] = d[s];
         R->weak = 1;
       }
@@ -3011,9 +3000,7 @@ static int fixup (TR *R, int m, unsigned need) {
         R->cur[s] = (State)t;
         continue;
       }
-      if (ISCVT(t) ? !guarditem(R, slotitem(R, stidx("t2_ldx_%d", c), s), tpc, s, 9) :
-                     !typeditem(R, s, TYPE(t), TYPE(f) == TYPE(t), c, tpc, s, 1))
-        return 0;
+      if (!typeditem(R, s, TYPE(t), TYPE(f) == TYPE(t), c, tpc, s, 1)) return 0;
       R->creg[s] = (signed char)c;
       R->cur[s] = (State)(t & ~ST_DIRTY);
     }
@@ -6623,35 +6610,6 @@ static void divisor (TR *R, int pc, Opnd *y) {
 
 #include "ljit_r_virt.h"
 
-/* numbers whose register has them as a float: 'pc' reads the slot, unless it
-   makes them one too */
-static void readcvt (TR *R, int pc) {
-  Instruction i = R->code[pc];
-  OpCode op = GET_OPCODE(i);
-  int s, j, lo, hi, m = 0;
-  for (s = 0; s < R->nf; s++) m |= R->cur[s];
-  if (!(m & ST_CVT)) return;
-  m = reads(R, pc, &lo, &hi);
-  for (s = 0; s < R->nf; s++) {
-    if (!ISCVT(R->cur[s])) continue;
-    j = m < 0 ? s >= lo && s < hi :
-        ((m & 1) && s == lo) || ((m & 2) && s == getarg(i, POS_B, SIZE_B)) ||
-        ((m & 4) && s == getarg(i, POS_C, SIZE_C));
-    if (j && op >= OP_EQ && op <= OP_GEI && !R->inl[pc])
-      j = kind(R, pc, peekn) != P_CMP;
-    else if (j && ISADDMUL(op) && !R->inl[pc]) {
-      Opnd x, y, *o = &y;
-      operands(R, pc, &x, &y);
-      if (x.isk || x.slot != s) o = &x;
-      j = op != OP_DIV && op != OP_DIVK &&
-          (o->isk ? o->ty : peekn(R, pc, o->slot)) != TY_FLT;
-      if (!o->isk && ISCVT(R->cur[srcof(R, o->slot)])) j = 1;
-    }
-    if ((j && !luaJ_mutated("t2.cvt.read")) || (R->inl[pc] && s >= GETARG_A(i)) ||
-        issource(R, R->cur, s)) R->cur[s] = 0;
-  }
-}
-
 /* does the instruction at 'pc' use a slot as a number that has integers at times
    and floats at others?  Then this node only asks which it is, and goes on at the
    same pc in one of two others: 1, or -1 for an error; else 0 */
@@ -6708,7 +6666,6 @@ static int lower (TR *R, int n) {
       if (R->cur[s] & ST_REG)
         R->creg[s] = R->wcol[webfind(R, WIN(R, n, s))];
   }
-  readcvt(R, pc);
   if (R->cend && (op == OP_SETTABLE || op == OP_SETI || op == OP_SETLIST) &&
       !luaJ_mutated("t2.carry.set"))
     R->cur[CARRY(R)] = R->cur[CARRY(R) + 1] = 0;
@@ -7088,7 +7045,7 @@ static int emitexit (TR *R, Exit *x) {
       const LClosure *cl = methodof(R, x->gpc, &m);
       if (cl != NULL) g->fn = cl->p;
     }
-    if ((x->hoist < 3 || x->hoist == 9) && x->kind != EX_LOAD) ;
+    if (x->hoist < 3 && x->kind != EX_LOAD) ;
     else if (in) g->nc = MMREGK(R->code[x->gpc]) ? 0 : R->ctx[in].mmnode;
     else if (op == OP_GETTABUP || op == OP_GETFIELD || SETSFIELD(R->code[x->gpc]))
       g->nc = bakedsite(R, x->gpc);
