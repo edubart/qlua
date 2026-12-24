@@ -56,6 +56,7 @@ collectgarbage("incremental"); collectgarbage("param", "pause", 0)
 collectgarbage("param", "stepmul", 0); collectgarbage("param", "stepsize", 0)
 collectgarbage(); collectgarbage("stop")
 local getinfo, getlocal, setlocal = debug.getinfo, debug.getlocal, debug.setlocal
+local STRIPPED = getinfo(1, "l").currentline < 0  -- (without names all are "(temporary)", and right)
 local sethook, gethook, traceback = debug.sethook, debug.gethook, debug.traceback
 local sbyte, ssub, floor, max, sqrt = string.byte, string.sub, math.floor, math.max, math.sqrt
 local select, type, rawget, ipairs, pairs = select, type, rawget, ipairs, pairs
@@ -107,7 +108,7 @@ local function dump(lv, co)       -- the locals of a frame
     local n, v
     if co then n, v = getlocal(co, lv, k) else n, v = getlocal(lv + 1, k) end
     if not n then break end
-    if TEMPS or ssub(n, 1, 1) ~= "(" then s[#s + 1] = n .. "=" .. canon(v) end
+    if TEMPS and (n ~= "(temporary)" or STRIPPED) or ssub(n, 1, 1) ~= "(" then s[#s + 1] = n .. "=" .. canon(v) end
   end
   for k = -1, -9, -1 do
     local n, v

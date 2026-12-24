@@ -4,6 +4,9 @@
 -- runs (an upvalue's type changes between calls of the loop function, the
 -- region being entered at the first back-edge), so that the way out is taken
 -- from inside the inlined body.
+-- dead temporaries only show in a run without debug information, where a region
+-- stores them (no slot has a name there)
+local STRIPPED = debug.getinfo(1, "l").currentline < 0
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 local function S(...)
   local t = table.pack(...)
@@ -85,7 +88,7 @@ local tbl = setmetatable({}, {__mul = function (a, b)
   local o = {}
   for k = 1, 4 do  -- (the callee's slots within the caller's frame)
     local nm, v = debug.getlocal(2, k)
-    if nm then o[#o + 1] = S(v) end
+    if nm and (nm ~= "(temporary)" or STRIPPED) then o[#o + 1] = S(v) end
   end
   seen = table.concat(o, " ")
   return 0

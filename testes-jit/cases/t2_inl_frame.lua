@@ -1,4 +1,4 @@
--- decide: rejected 18;
+-- decide: rejected 15;
 -- inlined functions with upvalues that are locals of the running function: in
 -- regions these are its slots, which may be in registers
 

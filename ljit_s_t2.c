@@ -60,6 +60,11 @@
 	  n = (lua_Integer)(v); }
 #define JIT_I2DT(i)	cast_num(i)
 #endif
+#if defined(JIT_F2I)
+#define T2_F2I(n,v,l)	((n) = JIT_F2I(v))
+#else
+#define T2_F2I(n,v,l)	JIT_F2IGO(n, v, l)
+#endif
 
 #define F(n)	gf##n
 #define I(n)	gi##n
@@ -282,7 +287,7 @@ FDIV(iop_fdiv_5_m, 5, ivalue(JIT_vRA), FDIVX(x_) && FDIVY(y_), FDIV_QUICK)
 /* I5 = F7 as an integer (X0 when it is none) */
 T2_STENCIL(ftoi_5_7) {
   lua_Integer n_;
-  JIT_F2IGO(n_, F(7), out);
+  T2_F2I(n_, F(7), out);  /* (what is out of range differs below) */
   if (jit_unlikely(JIT_I2DT(n_) != F(7)) && !JIT_MUTATED("t2.ftoi.frac")) goto out;
   I(5) = n_; T2_NEXT();
  out: ;
@@ -504,6 +509,12 @@ T2_STENCIL(tr_upok) {
   if (jit_unlikely(T2_INFRAME(JIT_UPVAL()->v.p)) && !JIT_MUTATED("t2.upv.ok"))
     T2_GOTO(X0);
   T2_NEXT(); }
+T2_STENCIL(tr_upself) {  /* and it is the running closure */
+  const TValue *v = JIT_UPVAL()->v.p;
+  if (jit_unlikely(T2_INFRAME(v)) && !JIT_MUTATED("t2.self.frame")) T2_GOTO(X0);
+  if (jit_unlikely(!ttisLclosure(v) || gcvalue(v) != gcvalue(s2v(base - 1))) &&
+      !JIT_MUTATED("t2.self.fn")) T2_GOTO(X0);
+  T2_NEXT(); }
 T2_STENCIL(tr_movup) { setobj(L, JIT_vRA, JIT_UPVAL()->v.p); T2_NEXT(); }
 
 /* upvalue B of the inlined callee, the Lua closure in slot RB */
@@ -648,18 +659,27 @@ T2_STENCIL(tr_true) {
 #define T2_NOCI4	(T2_NOCI3 || JIT_CI->next->next->next->next == NULL)
 #define TR_ROOM_(name,d,more)  \
 T2_STENCIL(name##_##d) {  \
-  if (jit_unlikely(*(void *const *)JIT_U64(PC1) == NULL)) T2_GOTO(X1);  \
+  T2_ROOMOK(d)  \
+  more T2_NEXT(); }
+#define T2_ALIVE	if (jit_unlikely(*(void *const *)JIT_U64(PC1) == NULL)) T2_GOTO(X1);
+#define T2_ROOMOK(d)  \
   if (jit_unlikely(T2_NOCI##d) && !JIT_MUTATED("t2.room.ci")) T2_GOTO(X1);  \
   if (jit_unlikely((char *)base + JIT_U32(B) >= (char *)L->stack_last.p) &&  \
-      !JIT_MUTATED("t2.room.stack")) T2_GOTO(X1);  \
-  more T2_NEXT(); }
+      !JIT_MUTATED("t2.room.stack")) T2_GOTO(X1);
 /* tr_roomc_<d>: and the C calls that 'd' metamethods count as */
 #define TR_ROOM(d)  \
-  TR_ROOM_(tr_room, d, )  \
-  TR_ROOM_(tr_roomc, d,  \
+  TR_ROOM_(tr_room, d, T2_ALIVE)  \
+  TR_ROOM_(tr_rooms, d, )  \
+  TR_ROOM_(tr_roomc, d, T2_ALIVE  \
     if (jit_unlikely(getCcalls(L) >= LUAI_MAXCCALLS - 4) &&  \
         !JIT_MUTATED("t2.room.ccalls")) T2_GOTO(X1);)
 TR_ROOM(1) TR_ROOM(2) TR_ROOM(3)
+/* after a call: its CallInfo is still there ('luaE_shrinkCI' keeps the first
+   free one), but a collection in it may have shrunk the stack */
+T2_STENCIL(tr_roomn_1) {
+  if (jit_unlikely((char *)base + JIT_U32(B) >= (char *)L->stack_last.p) &&
+      !JIT_MUTATED("t2.room.shrink")) T2_GOTO(X1);
+  T2_NEXT(); }
 #define T2_ROOM(d)  \
 T2_STENCIL(t2_room_##d) {  \
   if (jit_unlikely(T2_NOCI##d) && !JIT_MUTATED("t2.bi.ci")) T2_GOTO(X0);  \
@@ -924,6 +944,10 @@ T2_STENCIL(tr_notnil) {
       (~hvalue(v)->flags & (1u << TM_GC | 1u << TM_MODE)) != 0) &&  \
       !JIT_MUTATED("t2.virt.mt")) T2_GOTO(X0);
 T2_STENCIL(tr_mtok) { const TValue *v = JIT_vRA; T2_PLAINMT(v) T2_NEXT(); }
+/* and may get no '__newindex' with a new key of a table that has it */
+T2_STENCIL(tr_nonew) {
+  if (jit_unlikely(!(hvalue(JIT_vRA)->flags & (1u << TM_NEWINDEX)))) T2_GOTO(X0);
+  T2_NEXT(); }
 /* RA := setmetatable(RA+1, RA+2), of a table that has none */
 T2_STENCIL(tr_setmt) {
   StkId ra = JIT_RA;
@@ -1083,6 +1107,27 @@ JIT_STENCIL(tr_pushmm) {
   TR_PUSH(JIT_U32(B))
   JIT_NEXT();
 }
+/* CALL of a known, compiled function, where there is room (T2_ROOMOK), at R[A]:
+   to its entry PC1; tr_callself: to the running closure, at TARGET, which does
+   not look at L->top.  A: the callee's frame, RB: L->top from R[A] */
+#define TR_CALL(name,before,go)  \
+JIT_STENCIL(name) {  \
+  CallInfo *nci = ci->next;  \
+  StkId ra = JIT_RA;  \
+  before;  \
+  ci->u.l.savedpc = (const Instruction *)JIT_U64(PC0);  \
+  ci->u.l.jitret = JIT_ADDR(POST);  \
+  nci->func.p = ra;  \
+  nci->callstatus = (l_uint32)JIT_U32(CALLST);  \
+  nci->top.p = (StkId)((char *)(ra + 1) + JIT_U32(A));  \
+  L->ci = nci; ci = nci; base = ra + 1;  \
+  go; }
+TR_CALL(tr_call,
+  if (!JIT_MUTATED("t2.call.top")) L->top.p = (StkId)((char *)ra + JIT_U32(RB)),
+  JIT_JUMP((void *)JIT_U64(PC1)))
+TR_CALL(tr_callself,
+  s2v(ra)->value_ = s2v(base - 1)->value_; settt_(s2v(ra), ctb(LUA_VLCL)),
+  JIT_GOTO(TARGET))
 JIT_STENCIL(tr_pop) {
   ci = ci->previous; L->ci = ci;
   base = (StkId)((char *)base - JIT_U32(RB));

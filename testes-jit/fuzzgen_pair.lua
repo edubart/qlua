@@ -48,7 +48,7 @@ local function frame(level)
   while true do
     local n, v = debug.getlocal(level, i)
     if not n then break end
-    s[i] = n .. "=" .. show(v); i = i + 1
+    s[i] = n .. "=" .. (n == "(temporary)" and debug.getinfo(level, "l").currentline >= 0 and "?" or show(v)); i = i + 1
   end
   return table.concat(s, ",")
 end
