@@ -485,7 +485,9 @@ Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl) {
     n = (char *)tplalloc(g, NULL, 0, tpl->nbytes);
     if (l_unlikely(n == NULL)) goto nomem;
     t->node = (Node *)(n + tpl->nhead);
-    memcpy(t->node, tpl->t.node, tpl->nbytes - tpl->nhead);
+    if (sizenode(t) == 2) memcpy(t->node, tpl->t.node, 2 * sizeof(Node));
+    else if (sizenode(t) == 4) memcpy(t->node, tpl->t.node, 4 * sizeof(Node));
+    else memcpy(t->node, tpl->t.node, tpl->nbytes - tpl->nhead);
     if (tpl->nhead > 0)
       LASTFREE(t->node) = t->node + (LASTFREE(tpl->t.node) - tpl->t.node);
   }
