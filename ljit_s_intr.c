@@ -95,7 +95,7 @@
 */
 
 #define INTR_RESULT(ts)  \
-  if ((ts) == NULL) goto slow;  \
+  if (jit_unlikely((ts) == NULL)) goto slow;  \
   setsvalue2s(L, top, ts);  \
   setsvalue2s(L, ra, ts);  \
   L->top.p = ra + 1;  \
@@ -168,14 +168,14 @@ JIT_STENCIL(CALL__ibyte) {
   INTR_PRE
   if (INTR_GUARD(luaJ_str_byte, top)) {
     TValue *sv = s2v(ra + 1), *iv = s2v(ra + 2);
-    if ((ttisstring(sv) || JIT_MUTATED("t1.intr.byte.strtype")) &&
-        (ttisinteger(iv) || JIT_MUTATED("t1.intr.byte.inttype"))) {
+    if (jit_likely(ttisstring(sv) || JIT_MUTATED("t1.intr.byte.strtype")) &&
+        jit_likely(ttisinteger(iv) || JIT_MUTATED("t1.intr.byte.inttype"))) {
       TString *ts = tsvalue(sv);
       size_t len = tsslen(ts);
       lua_Integer pi = ivalue(iv);
       /* 'posrelatI' and 'getendpos' agree on one position or none */
-      size_t k = (pi >= 0) ? (size_t)pi : len + (size_t)pi + 1;
-      if (k - 1 < len) {  /* one value, pushed at 'top' */
+      size_t k = jit_likely(pi >= 0) ? (size_t)pi : len + (size_t)pi + 1;
+      if (jit_likely(k - 1 < len)) {  /* one value, pushed at 'top' */
         setivalue(s2v(top), cast_uchar(getstr(ts)[k - 1]));
         setobj(L, f, s2v(top));
       }

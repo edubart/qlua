@@ -40,6 +40,7 @@
 
 #if defined(JIT_T2MODE)  /* register-preserving copies (ljit_s_tm.c) */
 #define T_SLOW()	JIT_GOTO(X0);
+#define T_INTKEY(k)	jit_unlikely(ttisinteger(k))  /* (others are typed) */
 /* 'ci->top' of the instruction's function, which may be inlined ('ci' is
    the region's) */
 #define T_CITOP	((StkId)((char *)base + JIT_U32(FSIZE)))
@@ -49,6 +50,7 @@
 #define T2_KEEP(call)	call;
 #define T_CITOP	(ci->top.p)
 #define T_COLDREGS()	{}
+#define T_INTKEY(k)	jit_likely(ttisinteger(k))
 /* leave for the generic path (the fast attempts had no side effects) */
 #define T_SLOW()  \
   { JIT_SAVESTATE();  \
@@ -127,15 +129,15 @@ TValue *t_uncached (const Table *h, const TString *key, int hk,
   Node *n;
   if (way2 > 0) {
     uint32_t c2 = *cache2;
-    if (T_CVALID(h, c2)) {
+    if (jit_likely(T_CVALID(h, c2))) {
       n = T_CNODE(h, c2);
-      if (keyisshrstr(n) && keyval(n).gc == obj2gco(key))
+      if (jit_likely(keyisshrstr(n) && keyval(n).gc == obj2gco(key)))
         return gval(n);
     }
   }
   n = MAINPOS(h, T_HASH(hk, key));
   for (;;) {
-    if (keyisshrstr(n) && keyval(n).gc == obj2gco(key)) {
+    if (jit_likely(keyisshrstr(n) && keyval(n).gc == obj2gco(key))) {
       size_t off = (size_t)((char *)n - (char *)node);
       if (way2 >= 0 && off < T_CMAXOFF) {
         if (way2 > 0)
@@ -406,7 +408,7 @@ static inline __attribute__((always_inline))
 TValue *t_hgetint (const Table *h, lua_Integer key) {
   lua_Unsigned ui = l_castS2U(key);
   Node *n;
-  if (ui <= cast_uint(INT_MAX))  /* 'hashint' */
+  if (jit_likely(ui <= cast_uint(INT_MAX)))  /* 'hashint' */
     n = gnode(h, cast_int(ui) % cast_int((sizenode(h)-1) | 1));
   else
     n = gnode(h, ui % ((sizenode(h)-1u) | 1u));
@@ -553,11 +555,11 @@ JIT_STENCIL_STRAIGHT(GETTABLE) {
   TValue *rb = JIT_vRB;
   TValue *rc = JIT_vRC;
   lua_Integer k = rc->value_.i;  /* (if it is one) */
-  if (jit_likely(ttisinteger(rc)) ||
+  if (T_INTKEY(rc) ||
       (ttisfloat(rc) && jit_ftoi(fltvalue(rc), &k))) {
     T_ARRGET(rb, k, s2v(ra))
   }
-  else if (ttisshrstring(rc) && jit_likely(ttistable(rb))) {
+  else if (jit_likely(ttisshrstring(rc)) && jit_likely(ttistable(rb))) {
     /* luaH_getshortstr inline; absent and no metatable: nil */
     Table *h = hvalue(rb);
     const TValue *slot = t_hgetstr(h, tsvalue(rc));
@@ -665,7 +667,7 @@ JIT_STENCIL(LEN) {
             goto done;
           k++;
           if (jit_likely(k < asize)) {
-            if (tagisempty(tags[k + 1]) || JIT_MUTATED("t1.len.next2")) goto hint;
+            if (jit_likely(tagisempty(tags[k + 1])) || JIT_MUTATED("t1.len.next2")) goto hint;
             goto slow;
           }
           *lenhint(h) = (unsigned)k;
@@ -823,11 +825,11 @@ JIT_STENCIL_STRAIGHT(name) {  \
   TValue *rb = JIT_vRB;  /* key (table is in 'ra') */  \
   TValue *rc = T_RKC(isk);  /* value */  \
   lua_Integer k = rb->value_.i;  /* (if it is one) */  \
-  if (jit_likely(ttisinteger(rb)) ||  \
+  if (T_INTKEY(rb) ||  \
       (ttisfloat(rb) && jit_ftoi(fltvalue(rb), &k))) {  \
     T_ARRSET(s2v(ra), k, rc)  \
   }  \
-  else if (ttisshrstring(rb) && jit_likely(ttistable(s2v(ra)))) {  \
+  else if (jit_likely(ttisshrstring(rb)) && jit_likely(ttistable(s2v(ra)))) {  \
     /* first case of luaH_psetshortstr: the key has a value */  \
     Table *h_ = hvalue(s2v(ra));  \
     TValue *slot_ = t_hgetstr(h_, tsvalue(rb));  \

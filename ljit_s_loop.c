@@ -141,17 +141,17 @@ JIT_STENCIL(TFORPREP) {
 */
 
 #define TFORCALL_IPAIRS  \
-  if (JIT_CALLSOK && ttislcf(s2v(ra)) &&  \
+  if (jit_likely(JIT_CALLSOK && ttislcf(s2v(ra)) &&  \
       (fvalue(s2v(ra)) == (lua_CFunction)JIT_FNADDR(luaJ_ipairsaux) ||  \
        JIT_MUTATED("t1.iter.ident")) &&  \
       (L->hookmask == 0 || JIT_MUTATED("t1.iter.hook")) &&  \
       (getCcalls(L) < LUAI_MAXCCALLS - 1 || JIT_MUTATED("t1.iter.ccalls")) &&  \
       (JIT_CI->next != NULL || JIT_MUTATED("t1.iter.ci")) &&  \
       (L->stack_last.p - (ra + 6) > LUA_MINSTACK ||  \
-       JIT_MUTATED("t1.iter.stack"))) {  \
+       JIT_MUTATED("t1.iter.stack")))) {  \
     TValue *tv = s2v(ra + 1), *cv = s2v(ra + 3);  \
-    if ((ttistable(tv) || JIT_MUTATED("t1.iter.tab")) &&  \
-        (ttisinteger(cv) || JIT_MUTATED("t1.iter.int"))) {  \
+    if (jit_likely(ttistable(tv) || JIT_MUTATED("t1.iter.tab")) &&  \
+        jit_likely(ttisinteger(cv) || JIT_MUTATED("t1.iter.int"))) {  \
       lua_Integer k = intop(+, ivalue(cv), 1);  \
       lua_Unsigned u = l_castS2U(k) - 1u;  \
       Table *tab = hvalue(tv), *mt = tab->metatable;  \
