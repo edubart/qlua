@@ -9,6 +9,22 @@
 #define YES	static inline __attribute__((always_inline))
 #define NO	static __attribute__((noinline))
 
+#if defined(INLINE_lstring) || defined(ljit_r_lib_c)
+/* strings are only compared for equality, mostly short ones */
+#include <string.h>
+#define LOAD(T,p)	({ T v_; __builtin_memcpy(&v_, (p), sizeof(T)); v_; })
+#define DIFF(T,i)	(LOAD(T, a + (i)) != LOAD(T, b + (i)))
+YES int differ (const char *a, const char *b, __SIZE_TYPE__ l) {
+  __SIZE_TYPE__ i;
+  if (l < 4)
+    return l > 0 && (DIFF(char, 0) || DIFF(char, l / 2) || DIFF(char, l - 1));
+  if (l < 8) return DIFF(int, 0) || DIFF(int, l - 4);
+  for (i = 0; i < l - 8; i += 8)
+    if (DIFF(long, i)) return 1;
+  return DIFF(long, l - 8);
+}
+#endif
+
 #if defined(INLINE_lstrlib)
 
 struct MatchState;
@@ -43,19 +59,6 @@ struct lua_State;
 YES struct TString *internshrstr (struct lua_State *L, const char *str,
                                   __SIZE_TYPE__ l);
 
-/* strings are only compared for equality, mostly short ones */
-#include <string.h>
-#define LOAD(T,p)	({ T v_; __builtin_memcpy(&v_, (p), sizeof(T)); v_; })
-#define DIFF(T,i)	(LOAD(T, a + (i)) != LOAD(T, b + (i)))
-YES int differ (const char *a, const char *b, __SIZE_TYPE__ l) {
-  __SIZE_TYPE__ i;
-  if (l < 4)
-    return l > 0 && (DIFF(char, 0) || DIFF(char, l / 2) || DIFF(char, l - 1));
-  if (l < 8) return DIFF(int, 0) || DIFF(int, l - 4);
-  for (i = 0; i < l - 8; i += 8)
-    if (DIFF(long, i)) return 1;
-  return DIFF(long, l - 8);
-}
 #define memcmp	differ
 
 /* the hash of a string is known long before its place in memory: its node in
