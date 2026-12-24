@@ -219,13 +219,17 @@ T2_ID(IDIVCHK_S, x)
    result is no integer: out of range or NaN, as 'lua_numbertointeger');
    Id = math.abs(Id); Fd = math.sqrt(Fd), math.abs(Fd); math.min and max:
    see below */
+#if defined(JIT_F2I)  /* (-2^63 does not pass) */
+#define F2I(n,f)	(n = JIT_F2I(f), JIT_F2IOK(n))
+#else
+#define F2I(n,f)	((f) >= (lua_Number)LUA_MININTEGER &&  \
+	(f) < -(lua_Number)LUA_MININTEGER ? (n = (lua_Integer)(f), 1) : (n = 0))
+#endif
 #define FROUND(nm,x,d,off,step)  \
 T2_STENCIL(f##nm##_##d##_7) {  \
   lua_Number v_ = F(7); lua_Integer n_;  \
-  if (jit_unlikely(!(v_ >= (lua_Number)LUA_MININTEGER &&  \
-                     v_ < -(lua_Number)LUA_MININTEGER)) &&  \
+  if (jit_unlikely(!F2I(n_, v_)) &&  \
       !JIT_MUTATED("t2.bi." #nm "range")) T2_GOTO(X0);  \
-  n_ = (lua_Integer)v_;  /* truncation */  \
   /* on the wrong side; a branch, so that the usual case does not wait for  \
      the conversion back */  \
   if (jit_unlikely(cast_num(n_) off v_)) { __asm__("" : "+r"(n_)); n_ step; }  \
