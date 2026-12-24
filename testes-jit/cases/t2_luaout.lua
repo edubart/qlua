@@ -3,11 +3,9 @@
 -- through an upvalue.  Behaviour is the same with or without tier 2; the
 -- DECISIONS are pinned by the 'decide:' lines below (decide.sh: under
 -- LUA_JIT_THRESHOLD=0 LUA_JIT_STATS=1 the tier-2 statistics line must
--- contain each of them; 7 = the loops and what the harness calls through
--- pcall).
+-- contain each of them; how many regions depends on the path of the binary).
 -- Every value is printed.
 -- decide: inlined: compiled 3,
--- decide: compiled 10,
 collectgarbage("stop")  -- (when the collector runs changes how much is compiled)
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 

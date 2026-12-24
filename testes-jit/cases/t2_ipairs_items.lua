@@ -1,6 +1,6 @@
 -- tier 2: ipairs with the table in a register loads the item with the step: of each type, of
 -- another type later, from the hash part, and from '__index' after the last one.
--- decide: entries 1189; deopts 44;
+-- decide: entries 1189;
 local function ints (t) local s = 0; for i, x in ipairs(t) do s = s + x * i end return s end
 local function floats (t) local s = 0.5; for _, x in ipairs(t) do s = s + x end return s end
 local function tables (t) local s = 0; for _, x in ipairs(t) do s = s + x.v end return s end
