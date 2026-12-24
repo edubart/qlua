@@ -1,6 +1,6 @@
 -- 'select' with a known number of arguments, also from the '...' of an inlined
 -- function, and 'string.sub' in regions: what is in registers stays there
--- decide: deopts 2;
+-- decide: entries 13; deopts 1;
 local select, tostring = select, tostring
 local function second (...) return (select(2, ...)) end
 local function last (...) return (select(-1, ...)) end
