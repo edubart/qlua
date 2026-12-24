@@ -19,6 +19,6 @@ d=$1 reg=$2; shift 2
     else if (called) bad("uses the register after a call") }
   $2 ~ /^(call|bl|blr|jal|jalr)$/ && $0 !~ /jalr?[ \t]+zero/ {
     called = 1
-    if (name !~ /^(t2_fcall[12]_|tm_ipnext_|tr_deopt$|t2_probe$)/) bad("calls") }
+    if (name !~ /^(t2_fcall[12]_|tm_ipnext_|tm_LEN$|tr_deopt$|t2_probe$)/) bad("calls") }
   END { printf "scratchcheck: %d stencils, %d uses, %d errors\n", n, used, nbad + (used == 0)
         exit nbad || !used }'

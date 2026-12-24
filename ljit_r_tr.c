@@ -105,7 +105,7 @@ typedef int State;
 #define NIREG	6
 #endif
 #define ISCR	5	/* the scratch register: for the items of one instruction, up to
-			   a call (t2_fcall, tm_ipnext) */
+			   a call (t2_fcall, tm_ipnext, tm_LEN) */
 #define NFREG	7
 
 /* a fact: what a failed guard saw */
@@ -356,6 +356,7 @@ typedef struct TR {
   int *web;                       /* union-find */
   unsigned *wwt; signed char *wcol;
   int fscr, needf;
+  int *busy;                      /* [nodes] registers taken there ('color') */
   Item *items; int nitems, maxitems;
   Exit *exits; int nexits, maxexits;
   Stub *stubs; int nstubs, maxstubs;
@@ -864,8 +865,6 @@ static int tmst (TR *R, int pc) {
     return -1;  /* (they use the running closure) */
   if (op == OP_CALL && GETARG_B(R->code[pc]) == 0) return -1;
   if (op == OP_SETLIST && GETARG_vB(R->code[pc]) == 0) return -1;
-  if (op == OP_LEN && R->loop[pc] < 0)
-    return -1;  /* (outside inner loops: the bridge leaves these the registers) */
   return stidx("tm_%s", luaJ_stencilname(PI(R, pc)->st));
 }
 
@@ -2211,7 +2210,10 @@ static int tabopnd (TR *R, int a, int dst, int *t) {
 
 /* (EMIT) a register for a value of type 'ty' that has none */
 static int scr (TR *R, int ty) {
+  int c;
   if (ty != TY_FLT) return ISCR;
+  for (c = NFREG - 1; c >= 0; c--)  /* one that nothing has at this node */
+    if (!(R->busy[R->n] >> (16 + c) & 1) || luaJ_mutated("t2.scr.busy")) return c;
   if (R->fscr < 0) { R->needf = 1; R->why = "scratch"; }
   return R->fscr;
 }
@@ -2586,6 +2588,7 @@ static int memop (TR *R, int pc) {
   if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK))) R->cur[v] = ST_OK;
   for (s = lo; s < hi && s < R->nr; s++) R->cur[s] = 0;
   if (op == OP_SETUPVAL) forgetupv(R);
+  if (op == OP_LEN) R->cur[a] = TY_INT;
   if (ints)
     R->cur[a] = R->cur[a + 1] = R->cur[a + 2] = TY_INT;
   if (op == OP_SELF && !foundmethod(R, pc)) return 0;
@@ -2681,6 +2684,10 @@ static int floatsused (TR *R) {
    saves the integers and as many floats as are in use; it computes in F7 */
 static int callflt (TR *R, FltFn f, int d, const Opnd *x, const Opnd *y) {
   int it, n = (y != NULL) ? scr(R, TY_FLT) : 0;
+  if (y != NULL && n != NFREG - 1) {  /* (not saved, so the last one) */
+    R->needf = 1;
+    return fail(R, "scratch");
+  }
   if (n < 0 || !floadf(R, 7, x) || (y != NULL && !floadf(R, n, y))) return 0;
   it = newitem(R, stidx("t2_fcall%d_%d", 1 + (y != NULL), floatsused(R)));
   if (it < 0) return 0;
@@ -4042,13 +4049,13 @@ static int cmpweb (const void *a, const void *b) {
 static int color (TR *R) {
   int x = 0, nw = 0, n, s, i;
   size_t cells = 2 * (size_t)R->nnodes * (size_t)R->ns;
-  int *busy;  /* per node: registers taken (integer bits 0.., float 16..) */
+  int *busy;  /* (integer bits 0.., float 16..) */
   int *first, *next;  /* per web, its places (+ 1), linked */
   Web *w;
   R->fscr = R->needf ? NFREG - 1 : -1;
   first = (int *)tmem(R, cells * sizeof(int));
   next = (int *)tmemraw(R, cells * sizeof(int));
-  busy = (int *)tmem(R, (size_t)R->nnodes * sizeof(int));
+  R->busy = busy = (int *)tmem(R, (size_t)R->nnodes * sizeof(int));
   w = (Web *)tmemraw(R, cells * sizeof(Web));
   if (!first || !next || !busy || !w) return 0;
   for (n = 0; n < R->nnodes; n++)

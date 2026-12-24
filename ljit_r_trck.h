@@ -626,6 +626,7 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
       S->mem[s] = S->L[1][s] = vnew(K->pc, s);
   if (op == OP_FORPREP) cknoitems(K, S, a);
   if (op == OP_SETUPVAL) cknomm(K, S);
+  if (op == OP_LEN) know(K, S, S->L[1][a], TY_INT, 0);
   if (op == OP_FORPREP)
     for (s = a; s < a + 3; s++) {
       know(K, S, S->L[1][s], TY_INT, 0); know(K, S, B[s], TY_INT, 0);
@@ -1007,7 +1008,8 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
 static void ckitem (Ck *K, CkSt *S, CkSt *J) {
   const char *nm = luaJ_stencilname(K->R->items[K->it].st);
   ckitem1(K, S, J);
-  if (IS("t2_fcall") || IS("tm_ipnext")) S->reg[ISCR] = V_STALE;  /* (calls) */
+  if (IS("t2_fcall") || IS("tm_ipnext") || IS("tm_LEN"))  /* (calls) */
+    S->reg[ISCR] = V_STALE;
   memcpy(J->f, S->f, sizeof(S->f)); J->nf = S->nf; J->dead = S->dead;
 }
 
