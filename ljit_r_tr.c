@@ -4317,6 +4317,15 @@ static int indexsum (TR *R, int pc, int x, int y, int sub) {
   return k < MAXFACTS ? k : -1;
 }
 
+/* how many instructions of loop 'h' load the upvalue with the pseudo-slot 's' */
+static int loadsup (TR *R, int h, int s) {
+  int pc, n = 0;
+  for (pc = h; s >= R->nr && pc < R->vn; pc++)
+    n += inr(R, pc) && R->loop[pc] == h && !R->ctxof[pc] && R->nr + GETARG_B(R->code[pc])
+         == s && GET_OPCODE(R->code[pc]) == OP_GETUPVAL;
+  return n;
+}
+
 /* loop 'h' is to keep the table that each turn loads into slot 'b' before 'pc', from
    an upvalue of the region's function */
 static int keepup (TR *R, int pc, int h, int b) {
@@ -5068,6 +5077,8 @@ static int lowget (TR *R, int pc) {
   if (ty == 0) hs = 0;
   if (!hs && !isk && !fk && ty == TY_FLT &&
       (el = items(R, pc, b, GETARG_C(i), 1)) < -1) return 0;
+  if (ty == TY_TAB && R->loop[pc] >= 0 && loadsup(R, R->loop[pc], srcof(R, b)) > 1)
+    (void)keepup(R, pc, R->loop[pc], b);  /* (its items are also looked up once) */
   if (hs ? !flush1(R, b) : el < 0 && !tabopnd(R, b, a, &t)) return 0;
   if (isk) opimm(&c, GETARG_C(i));
   else if (!keyopnd(R, &c, GETARG_C(i), a)) return 0;
