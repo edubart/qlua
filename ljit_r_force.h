@@ -114,7 +114,7 @@ static int force (TR *R) {
     if (x >= 0 && forceitem(R, JIT_ST_tr_exit, &R->exits[x], t, h) < 0) break;
     /* (half of the checks, and fewer in later versions: they lead to more) */
     if (r != NULL && seed != 0 && (hooks || st != JIT_ST_tr_hook) &&
-        (h >> 60) < (R->r->nver > 2 ? 1 : 8 >> R->r->nver)) {
+        (h >> 60) < (R->r->nver > 2 ? 1u : 8u >> R->r->nver)) {
       if ((k = forceitem(R, st, &R->exits[r->v], t, h)) < 0) break;
       R->items[k].x0 = *r;
     }
