@@ -1765,12 +1765,18 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     know(K, S, S->L[1][a], 0, ckfn(R, t));
     know(K, S, S->L[1][a], 0, (uintptr_t)t->pc0);
   }
-  else if (IS("tm_ipnext_")) {
+  else if (IS("tm_ipnext")) {
+    int ty = ckty(nm[9]);
+    p = nm + (nm[9] == '_' ? 10 : 13);
     ck(R->ipair[K->pc] == 1 && ra == a + 3, "no ipairs", ra);
-    ck(ckopnd(K, S, t, TY_INT, p) == B[a + 3] && S->mem[rb] == B[a + 1],
+    ck(ckopnd(K, S, t, TY_INT, p) == B[a + 3] &&
+       (nm[9] == '_' ? S->mem[rb] : ckopnd(K, S, t, TY_TAB, p + 2)) == B[a + 1],
        "index or table", rb);
     ckiter(K, S, luaJ_ipairsaux);
     J->mem[a + 3] = J->mem[a + 4] = V_NIL;
+    if (nm[9] == 'm') S->mem[a + 4] = S->L[1][a + 4];
+    else if (ty)
+      S->reg[ty == TY_FLT ? RF0 + 7 : ISCR] = know(K, S, S->L[1][a + 4], ty, 0);
   }
   else if (IS("tm_pnext")) {
     ck(R->ipair[K->pc] == 2 && ra == a + 3 && S->mem[ra] == B[ra] &&

@@ -88,6 +88,7 @@ extern JIT_PN uintptr_t t2h_SKIP (T2_PARAMS) __asm__("_JIT_SKIP");
 extern JIT_PN uintptr_t t2h_TARGET (T2_PARAMS) __asm__("_JIT_TARGET");
 extern JIT_PN uintptr_t t2h_X0 (T2_PARAMS) __asm__("_JIT_X0");
 extern JIT_PN uintptr_t t2h_X1 (T2_PARAMS) __asm__("_JIT_X1");
+extern JIT_PN uintptr_t t2h_X2 (T2_PARAMS) __asm__("_JIT_X2");
 extern JIT_PN uintptr_t t2h_XT (T2_PARAMS) __asm__("_JIT_XT");
 #define T2_NEXT()	JIT_MUSTTAIL return t2h_CONT(T2_ARGS)
 #define T2_GOTO(h)	JIT_MUSTTAIL return t2h_##h(T2_ARGS)
