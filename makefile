@@ -216,7 +216,8 @@ INLINE_O= lapi.o lauxlib.o lbaselib.o ldo.o lfunc.o lgc.o lmem.o lobject.o \
 	arith.o call.o intr.o lib.o load.o loop.o mm.o table.o)
 $(INLINE_O): override CFLAGS+= --param=max-inline-insns-auto=100 \
 	--param=max-inline-insns-single=600 --param=inline-min-speedup=5 \
-	--param=large-function-growth=400 --param=large-stack-frame-growth=5000
+	--param=large-function-growth=400 --param=large-stack-frame-growth=5000 \
+	--param=max-jump-thread-duplication-stmts=60
 lstring.o lstrlib.o ltable.o: override CFLAGS+= -include ljit_inline.h \
 	-DINLINE_$(*F)
 endif
