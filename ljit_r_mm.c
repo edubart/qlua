@@ -17,7 +17,7 @@
 **   Then these frames become CIST_FRESH, as the others are, for 'unroll' to
 **   finish ('luaJ_mmunwind').
 ** Whatever is not that simple is left to C (also comparisons, whose jump would
-** be to do, and '__newindex': no program gained): 'mmframe' returns NULL.
+** be to do): 'mmframe' returns NULL.
 */
 
 #define ljit_r_mm_c
@@ -53,11 +53,13 @@ LUAJ_HELPER CallInfo *luaJ_h_tforframe (lua_State *L, CallInfo *ci,
 
 
 /*
-** Push the frame of a call f(p1, p2), with one result, for the current
+** Push the frame of a call f(p1, p2), with one result, or f(p1, p2, p3), with
+** none ('p3' not NULL), for the current
 ** instruction of 'ci' ('savestate' done), whose code goes on at 'cont'.
 */
 CallInfo *luaJ_mmframe (lua_State *L, CallInfo *ci, const TValue *f,
-                        const TValue *p1, const TValue *p2, void *cont) {
+                        const TValue *p1, const TValue *p2, const TValue *p3,
+                        void *cont) {
   StkId func = L->top.p;
   CallInfo *nci = ci->next;
   Proto *p;
@@ -68,18 +70,19 @@ CallInfo *luaJ_mmframe (lua_State *L, CallInfo *ci, const TValue *f,
 #endif
   if (p->jit_entry == NULL || nci == NULL ||
       !ok("ccalls", getCcalls(L) + 1 < LUAI_MAXCCALLS) ||
-      !ok("stack", L->stack_last.p - func > p->maxstacksize + 3))
+      !ok("stack", L->stack_last.p - func > p->maxstacksize + 4))
     return NULL;
   setobj2s(L, func, f);
   setobj2s(L, func + 1, p1);
   setobj2s(L, func + 2, p2);
-  L->top.p = func + 3;
+  if (p3 != NULL) setobj2s(L, func + 3, p3);
+  L->top.p = func + 3 + (p3 != NULL);
   if (!luaJ_mutated("t1.mm.count")) L->nCcalls++;
   ci->u.l.jitret = (void *)luaJ_h_mmpost;
   /* ('nres' is for a frame that is closing variables: this one is not) */
   ci->u2.nres = cast_int((char *)cont - (char *)ci_func(ci)->p->jit_entry);
   nci->func.p = func;
-  nci->callstatus = 1 + 1;  /* nresults + 1 */
+  nci->callstatus = 1 + (p3 == NULL);  /* nresults + 1 */
   nci->top.p = func + 1 + p->maxstacksize;
   L->ci = nci;
   return nci;
@@ -92,7 +95,7 @@ CallInfo *luaJ_h_tforframe (lua_State *L, CallInfo *ci, StkId func,
                             int nresults, void *cont) {
   CallInfo *nci;
   L->top.p = func;
-  nci = luaJ_mmframe(L, ci, s2v(func), s2v(func + 1), s2v(func + 2), cont);
+  nci = luaJ_mmframe(L, ci, s2v(func), s2v(func + 1), s2v(func + 2), NULL, cont);
   if (nci != NULL) nci->callstatus = cast_uint(nresults + 1);
   L->top.p = func + 3;
   return nci;
@@ -162,7 +165,7 @@ CallInfo *luaJ_mmget (lua_State *L, CallInfo *ci, const TValue *t,
                      : fasttm(L, hvalue(t)->metatable, TM_INDEX);
     if (tm == NULL) { setnilvalue(s2v(val)); return NULL; }
     if (!ttistable(tm)) {
-      CallInfo *nci = luaJ_mmframe(L, ci, tm, t, key, cont);
+      CallInfo *nci = luaJ_mmframe(L, ci, tm, t, key, NULL, cont);
       if (nci == NULL) luaV_finishget(L, t, key, val, tag);  /* (ends there) */
       return nci;
     }
@@ -171,6 +174,14 @@ CallInfo *luaJ_mmget (lua_State *L, CallInfo *ci, const TValue *t,
     if (!tagisempty(tag)) return NULL;
   }
   luaG_runerror(L, "'__index' chain too long; possible loop");
+}
+
+/* the frame of the '__newindex' function for t[key] = val, 't' a table with a
+   metatable and without 'key'; NULL if 'luaV_finishset' has to do it */
+CallInfo *luaJ_mmset (lua_State *L, CallInfo *ci, const TValue *t,
+                      const TValue *key, const TValue *val, void *cont) {
+  const TValue *tm = fasttm(L, hvalue(t)->metatable, TM_NEWINDEX);
+  return (tm == NULL) ? NULL : luaJ_mmframe(L, ci, tm, t, key, val, cont);
 }
 
 
@@ -202,7 +213,7 @@ static CallInfo *docall (lua_State *L, CallInfo *ci, void *cont) {
   }
   tm = luaT_gettmbyobj(L, p1, ev);
   if (ttisnil(tm)) tm = luaT_gettmbyobj(L, p2, ev);
-  nci = luaJ_mmframe(L, ci, tm, p1, p2, cont);
+  nci = luaJ_mmframe(L, ci, tm, p1, p2, NULL, cont);
   if (nci == NULL) {
     if (op == OP_LEN) luaV_objlen(L, res, p1);
     else luaT_trybinTM(L, p1, p2, res, ev);

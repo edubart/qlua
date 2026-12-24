@@ -221,6 +221,15 @@ static void untpl (lua_State *L, const Proto *p, JitTpl *tpl, int pc,
 }
 
 
+/* 'luaV_finishset' for 'luaJ_h_tabslow', or the frame of the '__newindex'
+   function */
+#define finishset(o,key,val)  \
+  { if (hres == HNOTATABLE || hvalue(o)->metatable == NULL ||  \
+        (nci = luaJ_mmset(L, ci, o, key, val, cont)) == NULL)  \
+      luaV_finishset(L, o, key, val, hres);  \
+    prot = 1; }
+
+
 /*
 ** Slow path of every table get/set stencil (GETTABUP, GETTABLE, GETI,
 ** GETFIELD, SELF, SETTABUP, SETTABLE, SETI, SETFIELD), TAIL-called with
@@ -301,7 +310,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       if (hres == HOK)
         luaV_finishfastset(L, upval, rc);
       else
-        { luaV_finishset(L, upval, rb, rc, hres); prot = 1; }
+        finishset(upval, rb, rc);
       break;
     }
     case OP_SETTABLE: {
@@ -318,7 +327,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       if (hres == HOK)
         luaV_finishfastset(L, s2v(ra), rc);
       else
-        { luaV_finishset(L, s2v(ra), rb, rc, hres); prot = 1; }
+        finishset(s2v(ra), rb, rc);
       break;
     }
     case OP_SETI: {
@@ -332,7 +341,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       else {
         TValue key;
         setivalue(&key, b);
-        { luaV_finishset(L, s2v(ra), &key, rc, hres); prot = 1; }
+        finishset(s2v(ra), &key, rc);
       }
       break;
     }
@@ -354,7 +363,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       if (hres == HOK)
         luaV_finishfastset(L, s2v(ra), rc);
       else
-        { luaV_finishset(L, s2v(ra), rb, rc, hres); prot = 1; }
+        finishset(s2v(ra), rb, rc);
       break;
     }
     default: lua_assert(0);

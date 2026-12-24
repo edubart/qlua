@@ -194,9 +194,10 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
   if (testAMode(op) && op != OP_FORPREP && op != OP_FORLOOP &&
       op != OP_TFORLOOP && op != OP_TESTSET && !R->inl[K->pc])
     SET(a, vnew(K->pc, a));
-  if (R->inl[K->pc] && R->ctx[R->inl[K->pc]].mm) {  /* function, object, key */
+  if (R->inl[K->pc] && ISMM(&R->ctx[R->inl[K->pc]])) {  /* function, object, key */
     s = R->ctx[R->inl[K->pc]].off;
-    SET(s - 1, vnew(K->pc, s - 1)); SET(s, B[b]); SET(s + 1, vnew(K->pc, s + 1));
+    SET(s - 1, vnew(K->pc, s - 1)); SET(s, B[MMOBJ(i)]); SET(s + 1, vnew(K->pc, s + 1));
+    if (ISMMSET(i)) SET(s + 2, GETARG_k(i) ? vnew(K->pc, s + 2) : B[c]);
   }
   if (R->retto[K->pc] >= 0) {
     for (s = 0; op != OP_JMP && s < wanted(R, K->pc); s++)
@@ -670,7 +671,8 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
     if (K->wr[0][s]) S->mem[s] = S->L[1][s];
     if (K->wr[1][s]) J->mem[s] = S->L[2][s];
   }
-  if (op >= OP_SETTABUP && op <= OP_SETFIELD) cknolayouts(K, S, 0);
+  if (op >= OP_SETTABUP && op <= OP_SETFIELD && !K->R->inl[K->pc])
+    cknolayouts(K, S, 0);
   a = GETARG_A(i);
   if (op == OP_CALL)  /* a builtin: the C function's frame was above */
     for (s = a + b; s < a + b + 2 && s < K->R->nr; s++)
@@ -846,9 +848,13 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("tr_mmindex")) {
     ck(S->room, "room not checked", ra);
     ck(R->inl[K->pc] && ra == R->ctx[R->inl[K->pc]].off - 1, "frame", ra);
-    ck(S->mem[rb] == B[b], "object", rb);
-    know(K, S, B[b], TY_TAB, 0);
+    ck(S->mem[rb] == B[MMOBJ(i)], "object", rb);
+    know(K, S, B[MMOBJ(i)], TY_TAB, 0);
     S->mem[ra] = S->L[1][ra]; S->mem[ra + 2] = S->L[1][ra + 2];
+  }
+  else if (IS("tr_setk")) {
+    ck(t->pc0 == (uintptr_t)&KT(R, K->pc)[GETARG_C(i)], "constant", ra);
+    S->mem[ra] = S->L[1][ra];
   }
   else if (IS("t2_chk") && nm[7] == '\0')
     know(K, S, S->mem[ra], ckty(nm[6]), 0);
