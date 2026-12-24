@@ -55,8 +55,8 @@ static int forceitem (TR *R, int st, const Exit *x, const Item *t, uint64_t h) {
   f->n = forcenum(h);
   f->period = (h >> 32 & 3) || st == JIT_ST_tr_hook ? 0 : forcenum(h >> 40);
   f->count = forcenum(h >> 20) / 8 + 1;
-#if defined(LUAI_ASSERT)  /* (the interpreter checks L->top before the next
-     instruction, but only a hook corrects what VARARGPREP__hid left there) */
+#if defined(LUAI_ASSERT)  /* (with larger counts the interpreter's assertion
+     about L->top fails after such a hook; not understood yet) */
   f->count = 1;
 #endif
   f->what = luaJ_stencilname(st == JIT_ST_tr_exit ? st : t->st);
