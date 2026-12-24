@@ -108,6 +108,7 @@ typedef struct JitProto {
   unsigned char *data;
   JitPcInfo *pi;                /* [sizecode] selected stencils */
   uint32_t *pcmap;              /* [sizecode] offsets into 'code' */
+  uint32_t start;               /* a call from C: pc 0, or its probe */
   uint32_t *postmap;            /* [sizecode] of the CALLs' return points */
   unsigned long nexits;
   void *t2;                     /* tier-2 regions (ljit_r_t2.c) or NULL */
@@ -1007,7 +1008,11 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
         C.items[it].st == C.J.pcinfo[q].post)
       jp->postmap[q] = C.items[it].off;
   }
-  if (C.probe != NULL) t2probed(&C, jp);
+  jp->start = jp->pcmap[0];
+  if (C.probe != NULL) {
+    t2probed(&C, jp);
+    if (C.probe[n - 1] >= 0) jp->start = C.items[C.probe[n - 1]].off;
+  }
   if (js->dump) dumpcode(&C, jp, coldend);
   p->jit = jp;
   p->jit_entry = jp->code + C.items[entryit].off;
@@ -1114,7 +1119,9 @@ uintptr_t luaJ_run (lua_State *L, CallInfo *ci) {
   ptrdiff_t pc = ci->u.l.savedpc - p->code;
   lua_assert(jp != NULL);  /* (a signal may just have set a hook) */
   lua_assert(0 <= pc && pc < p->sizecode);
-  return luaJ_enter_asm(L, ci, ci->func.p + 1, jp->code + jp->pcmap[pc]);
+  return luaJ_enter_asm(L, ci, ci->func.p + 1, jp->code +
+           ((pc == 0 && (ci->callstatus & CIST_FRESH)) ? jp->start
+                                                       : jp->pcmap[pc]));
 }
 
 
