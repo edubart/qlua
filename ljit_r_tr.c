@@ -422,6 +422,7 @@ typedef struct TR {
   int into;                       /* the one that this instruction gives, or -1 */
   int iscopy;                     /* it gives a copy ('copyslot' did the facts) */
   uint64_t *lw;                   /* [vn][4] of a loop's start: slots it writes */
+  unsigned char *same;            /* a load that may be kept: see 'sameloads' */
   int *lend;                      /* of a loop's start: see 'loops' */
   Facts *want;                    /* of it: see 'lacks' */
   int again;
@@ -3971,26 +3972,6 @@ static int unkept (TR *R, const Kept *v) {
   return 0;
 }
 
-/* does every turn of the loop come to 'pc'?  (Else the end of the turn does not
-   know what a load there gave.) */
-static int everyturn (TR *R, int pc) {
-  int q, k, t[MAXFNS];
-  for (;;) {
-    const Ctx *c = CT(R, pc);
-    for (q = c->start; q < pc; q++) {
-      if (!inr(R, q) || R->loop[q] != R->loop[pc]) continue;
-      if (R->retto[q] >= 0) return 0;
-      if (R->inl[q]) continue;
-      for (k = succs(R, q, t) - 1; k >= 0; k--)
-        if (t[k] > pc && R->loop[t[k]] == R->loop[pc]) return 0;
-    }
-    if (R->ctxof[pc] == 0) return 1;
-    if (c->alt || R->inl[c->callpc] != R->ctxof[pc]) return 0;
-    if (R->loop[c->callpc] != R->loop[pc]) return 1;
-    pc = c->callpc;
-  }
-}
-
 /* the slot for the value that the instruction at 'pc' gives in every turn of
    its loop, or -1 */
 static int keptslot (TR *R, int pc) {
@@ -3998,16 +3979,15 @@ static int keptslot (TR *R, int pc) {
   OpCode op = GET_OPCODE(i);
   Kept v;
   int k;
-  if (R->nroom == 0 || (v.h = R->loop[pc]) < 0 || R->inl[pc] || R->open[pc] ||
-      R->retto[pc] >= 0) return -1;
-  memset(&v.op, 0, sizeof(v) - offsetof(Kept, op));
+  if (!R->same[pc]) return -1;
+  memset(&v, 0, sizeof(v));
+  v.h = R->loop[pc];
   switch (op) {
     case OP_GETTABUP: case OP_GETFIELD:
-      if (R->ctxof[pc] && op == OP_GETTABUP) return -1;
       v.key = fieldkey(CT(R, pc)->p, i);
       break;
     case OP_GETTABLE:
-      if (R->plan[pc] != P_GET || peekn(R, pc, GETARG_C(i)) != TY_INT ||
+      if (peekn(R, pc, GETARG_C(i)) != TY_INT ||
           (v.c = fixed(R, v.h, GETARG_C(i))) == 0) return -1;
       break;
     case OP_GETI: v.op = 1; v.c = (uint32_t)GETARG_C(i); break;
@@ -4017,8 +3997,8 @@ static int keptslot (TR *R, int pc) {
       (v.ty = desttype(R, pc, GETARG_A(i))) == 0) return -1;
   for (k = 0; k < R->nkept; k++)
     if (memcmp(&R->kept[k], &v, sizeof(v)) == 0) return KEPT(R) + k;
-  if (k == R->nroom - 1 || R->mode != M_ANALYZE || numload(R, pc, GETARG_A(i)) ||
-      !everyturn(R, pc) || unkept(R, &v)) return -1;
+  if (k >= R->nroom - 1 || R->same[pc] != 2 || R->mode != M_ANALYZE || numload(R, pc, GETARG_A(i)) ||
+      unkept(R, &v)) return -1;
   memcpy(&R->kept[R->nkept++], &v, sizeof(v));
   for (pc = R->h; pc < R->vn; pc++)
     if (inr(R, pc) && R->loop[pc] == v.h)
@@ -4045,21 +4025,72 @@ static int nokept (TR *R) {
   return 1;
 }
 
+/* the loads from 'pc' on, up to 'end', that may give the same in every turn of
+   loop 'h' ('same'); the number of those that each turn comes to (2, 'each'):
+   what others give is not known at the end of the turn, but they may give the
+   same as one of these.  'fx': slots that now have a value that the loop does
+   not change.  'res': does the function return one? */
+static int sameloads (TR *R, int pc, int end, int h, uint64_t *fx, int each,
+                      int *res) {
+  int n = 0, far = each ? pc : end, k, lo, hi, t[MAXFNS];
+  for (; pc < end; pc++) {
+    Instruction i = R->code[pc];
+    OpCode op = GET_OPCODE(i);
+    int a = GETARG_A(i), b = GETARG_B(i), x = R->inl[pc], fix = 0, obj;
+    if (!inr(R, pc) || R->loop[pc] != h) continue;
+    obj = (op == OP_SELF && BIT(fx, b));
+    if (R->retto[pc] >= 0) {
+      if (op == OP_MOVE) *res = BIT(fx, b);
+      far = end;
+      continue;
+    }
+    for (k = x ? 0 : succs(R, pc, t); k-- > 0; )
+      if (t[k] > far && t[k] > pc + 1 && R->loop[t[k]] == h) far = t[k];
+    if (x && R->ctx[x].alt == 0)
+      n += sameloads(R, R->ctx[x].start, R->ctx[x].start + R->ctx[x].n, h, fx,
+                     pc >= far, &fix);
+    else if (x || R->cold[pc] || R->open[pc]) ;
+    else switch (op) {
+      case OP_MOVE: case OP_ADDI: fix = BIT(fx, b); break;
+      case OP_GETUPVAL: fix = !R->ctxof[pc]; break;
+      case OP_GETTABLE: case OP_GETI: case OP_GETTABUP: case OP_GETFIELD:
+        fix = (op != OP_GETTABUP ? BIT(fx, b) : !R->ctxof[pc]) &&
+              (op != OP_GETTABLE || (R->plan[pc] == P_GET && BIT(fx, GETARG_C(i))));
+        R->same[pc] = (unsigned char)(fix ? 1 + (pc >= far) : 0);
+        n += R->same[pc] >> 1;
+        break;
+      default: break;
+    }
+    wrslots(R, pc, &lo, &hi);
+    for (; lo < hi && lo < R->nf; lo++) CLRBIT(fx, lo);
+    if (fix) SETBIT(fx, a);
+    if (obj) SETBIT(fx, a + 1);
+  }
+  return n;
+}
+
 /* what loops write, and how many values they may keep */
 static void loopsets (TR *R) {
   int pc, lo, hi, k, x, n = 0;
   for (pc = R->h; pc < R->vn; pc++) {
     int h = R->loop[pc];
-    OpCode op = GET_OPCODE(R->code[pc]);
+    R->same[pc] = 0;
     if (!inr(R, pc) || h < 0) continue;
     if (pc == h) memset(&R->lw[h * 4], 0, 4 * sizeof(uint64_t));
-    n += (op >= OP_GETTABUP && op <= OP_GETFIELD && everyturn(R, pc));
-    if (op == OP_SETUPVAL && R->retto[pc] < 0) { R->lw[h * 4 + 3] |= (uint64_t)1 << 63; continue; }
+    if (GET_OPCODE(R->code[pc]) == OP_SETUPVAL && R->retto[pc] < 0) {
+      R->lw[h * 4 + 3] |= (uint64_t)1 << 63; continue;
+    }
     wrslots(R, pc, &lo, &hi);
     for (; lo < hi && lo < R->nf; lo++) SETBIT(&R->lw[h * 4], lo);
     for (x = luaJ_mutated("t2.keep.frame") ? 0 : R->inl[pc]; x; x = R->ctx[x].alt)
       for (k = R->ctx[x].off - 1; k < R->nf; k++) SETBIT(&R->lw[h * 4], k);
   }
+  for (pc = R->h; pc < R->vn; pc++)
+    if (inr(R, pc) && R->loop[pc] == pc) {
+      uint64_t fx[4];
+      for (k = 0; k < 4; k++) fx[k] = ~R->lw[pc * 4 + k];
+      n += sameloads(R, pc, CT(R, pc)->start + CT(R, pc)->n, pc, fx, 1, &x);
+    }
   R->nroom = n == 0 ? 0 : (n < NKEPT ? n : NKEPT) + 1;
   if (R->nr + R->nroom > 200) R->nroom = 0;
   R->nr += R->nroom;
@@ -7089,6 +7120,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->ipair = (unsigned char *)tmem(R, (size_t)R->maxvn);
   R->pred = (unsigned char *)tmem(R, (size_t)R->maxvn);
   R->plan = (unsigned char *)tmem(R, (size_t)R->maxvn);
+  R->same = (unsigned char *)tmem(R, (size_t)R->maxvn);
   R->lw = (uint64_t *)tmem(R, (size_t)R->maxvn * 4 * sizeof(uint64_t));
   R->loop = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
   R->lend = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
