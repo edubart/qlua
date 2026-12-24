@@ -225,7 +225,8 @@ typedef uint64_t Facts;
 #define LY_ITEM		6
 #define LY_GLOBAL	7
 #define LY_TPL		8
-#define LY_ROOM		9	/* (and the next ones: + depth) */
+#define LY_CLASS	9
+#define LY_ROOM		10	/* (and the next ones: + depth) */
 typedef struct Layout {
   uint32_t nc; int ty; const void *key, *key2; const LClosure *cl;
 } Layout;
@@ -1672,12 +1673,13 @@ static int knowsmore (TR *R, const State *s, int n) {
 static int lacks (TR *R, int h, int m) {
   Facts all = 0, f = 0;
   int s, i, pc, lo, hi;
-  for (s = 0; s < R->nr; s++) all |= R->facts[s];
+  for (s = 0; s < R->ns; s++) all |= R->facts[s];
   for (i = 0; i < R->nlayout; i++)
-    if (R->layout[i].ty == LY_METHOD) f |= FACT(i);
+    if (R->layout[i].ty == LY_METHOD || R->layout[i].ty == LY_CLASS)
+      f |= FACT(i);
   f &= all & ~R->want[h];
   if (R->mode == M_ANALYZE && f != 0) {
-    for (s = 0; s < R->nr; s++) {
+    for (s = 0; s < R->ns; s++) {
       Facts x = R->facts[s] & f;
       for (pc = R->h; pc < R->vn && x != 0; pc++) {
         if (!inr(R, pc) || R->loop[pc] != h) continue;
@@ -2477,7 +2479,8 @@ static void keyset (TR *R, const void *k) {
   for (i = 0; i < R->nlayout; i++) {
     const Layout *y = &R->layout[i];
     if (y->ty == LY_TPL) keep |= FACT(i);  /* (not that table) */
-    if (k != NULL && y->ty == LY_GLOBAL && ((y->key != k && y->key2 != k) ||
+    if (k != NULL && (y->ty == LY_GLOBAL || y->ty == LY_CLASS ||
+                      (y->ty == LY_METHOD && y->nc == 0)) && ((y->key != k && y->key2 != k) ||
                                luaJ_mutated("t2.fact.name"))) keep |= FACT(i);
   }
   for (i = 0; i < R->ns; i++) R->facts[i] &= keep;
@@ -3108,10 +3111,56 @@ static int lowret (TR *R, int pc) {
   return fall(R, R->retto[pc]);
 }
 
+/* The check of a method in two parts: slot 'b' has an object without the key,
+   whose metatable is that of the object seen; and this metatable leads to the
+   closure 'cl', which is a fact of its own, for all objects.  Returns -1 for
+   the usual way: objects of several classes */
+static int classchk (TR *R, int pc, int b, const LClosure *cl) {
+  const TValue *key = &KT(R, pc)[GETARG_C(R->code[pc])], *o;
+  int a = GETARG_A(R->code[pc]), ty, k, m, it;
+  if (findfb(R, pc, a, 4) != NULL ||
+      (o = specval(R, pc, b, 0, &ty)) == NULL || !ttistable(o) ||
+      hvalue(o)->metatable == NULL ||
+      !isempty(luaH_Hgetshortstr(hvalue(o), tsvalue(key)))) return -1;
+  k = layoutcl(R, 0, gcvalue(key), hvalue(o)->metatable, LY_CLASS, cl);
+  if (k >= MAXFACTS) return -1;
+  if ((m = memof(R, b)) < 0) return 0;
+  if (R->mode == M_EMIT) {
+    Ref x = newexit(R, EX_GUARD, pc, pc, a, 4);
+    if (!exititem(R, it = slotitem(R, JIT_ST_tr_objof, m), x)) return 0;
+    R->items[it].pc0 = (uint64_t)(uintptr_t)gcvalue(key);
+    R->items[it].pc1 = (uint64_t)(uintptr_t)hvalue(o)->metatable;
+    if (!hasfact(R, ROOM(R), k)) {
+      Table *mt = hvalue(o)->metatable;
+      const TValue *x1 = luaH_Hgetshortstr(mt, G(R->L)->tmname[TM_INDEX]), *x2;
+      int one = ttistable(x1) &&
+          !isempty(x2 = luaH_Hgetshortstr(hvalue(x1), tsvalue(key)));
+      it = slotitem(R, one ? JIT_ST_tr_leadsto1 : JIT_ST_tr_leadsto, m);
+      if (!exititem(R, it, x)) return 0;
+      if (one) {
+        uint32_t *b = R->items[it].bn;
+        R->items[it].baked = 2;
+        b[0] = (uint32_t)((char *)x1 - (char *)mt->node); b[1] = mt->lsizenode;
+        b[2] = (uint32_t)((char *)x2 - (char *)hvalue(x1)->node);
+        b[3] = hvalue(x1)->lsizenode;
+      }
+      R->items[it].pc0 = (uint64_t)(uintptr_t)gcvalue(key);
+      R->items[it].pc1 = (uint64_t)(uintptr_t)cl;
+    }
+  }
+  if (R->cur[srcof(R, b)] == 0) R->cur[srcof(R, b)] = TY_TAB;
+  newfact(R, ROOM(R), k);
+  return 1;
+}
+
 static int lowself (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), b = GETARG_B(i), m;
+  int a = GETARG_A(i), b = GETARG_B(i), m, k = -1;
   const LClosure *cl = methodof(R, pc, &m);
+  if (cl != NULL && R->inl[pc] == 0 && !hasfact(R, srcof(R, b), m)) {
+    if ((k = classchk(R, pc, b, cl)) == 0) return 0;
+    if (k > 0) newfact(R, srcof(R, b), m);
+  }
   if (cl == NULL || !hasfact(R, srcof(R, b), m)) {
     if (R->inl[pc] == 0) return memop(R, pc);
     if (R->mode == M_EMIT && !luaJ_mutated("t2.mm.route") &&
