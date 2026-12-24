@@ -449,6 +449,7 @@ typedef struct TR {
   State *insave;                  /* the in-states before 'spill' */
   int weak;                       /* 'fixup' made one of them weaker */
   struct TRMemo *memo;            /* [MEMO], or NULL: the code may change */
+  short (*wr)[2];                 /* 'wrslots' of each pc, or NULL: likewise */
   const char *why;
   lua_CFunction fns[NBUILTIN];    /* of 'builtins' */
   VObj vo[VMAX]; int nv;          /* see ljit_r_virt.h; 'nv' is 0 when none is */
@@ -600,7 +601,7 @@ static int hasvargs (TR *R, int pc) {
 
 /* the slots the instruction at pc writes: 'lo' to 'hi' - 1 */
 static int wanted (TR *R, int pc);
-static void wrslots (TR *R, int pc, int *lo, int *hi) {
+static void wrslots_ (TR *R, int pc, int *lo, int *hi) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
   int a = GETARG_A(i), n = (testAMode(op) != 0), lim;
@@ -623,6 +624,10 @@ static void wrslots (TR *R, int pc, int *lo, int *hi) {
   if (n == 0) a = 0;  /* (A may be no slot) */
   lim = R->nf ? R->nf : R->nr;
   *lo = a; *hi = (a < lim && a + n > lim) ? lim : a + n;
+}
+static void wrslots (TR *R, int pc, int *lo, int *hi) {
+  if (R->wr == NULL) wrslots_(R, pc, lo, hi);
+  else { *lo = R->wr[pc][0]; *hi = R->wr[pc][1]; }
 }
 
 static const TValue *specdef (TR *R, int pc, int depth, int *ty);
@@ -701,9 +706,9 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
   if (f != NULL && f->slot >= 1 << 10) { *ty = f->ty; return NULL; }
   for (q = pc - 1; q >= (R->ctxof[pc] ? CT(R, pc)->start : R->h); q--) {
     OpCode op = GET_OPCODE(R->code[q]);
+    wrslots(R, q, &lo, &hi);
+    if ((s < lo || s >= hi) && op != OP_TFORPREP) continue;
     if (R->ctxof[q] != R->ctxof[pc] || R->cold[q] || R->retto[q] >= 0) continue;
-    if (op == OP_EXTRAARG || op == OP_MMBIN || op == OP_MMBINI ||
-        op == OP_MMBINK) continue;
     if (op == OP_TFORPREP && (lo = tgt(R, q, JIT_HOLE_TARGET), R->ipair[lo])) {
       hi = GETARG_A(R->code[q]) + 3;  /* the variables of a loop over 'ipairs' */
       if (R->ipair[lo] == 2 && (s == hi || s == hi + 1))
@@ -2061,7 +2066,7 @@ static void merge (TR *R, int m, const State *s) {
     if (s[k] & PENDING) A[SRC(s[k])] |= AIN(R, N->pc)[k];
   for (k = R->ns - 1; k >= 0; k--) {  /* (sources that are upvalues first) */
     int v = s[k], o = d[k], n, up = (k >= R->nr && k != ROOM(R));
-    if (v == o && N->dirty != 0 && !(v & (ST_REG | PENDING))) continue;
+    if (v == o && (v == 0 || (N->dirty != 0 && !(v & (ST_REG | PENDING))))) continue;
     if ((v & (ST_REG | ST_DIRTY)) == ST_REG && !WANTS(A[k], TYPE(v)))
       v = noreg(R, k, TYPE(v));
     if (N->dirty == 0) n = ((v & ST_REG) && nohoist(R, N->pc, k)) ? 0 : v;
@@ -6635,13 +6640,20 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
 /* what each instruction is, and what it needs */
 static int plans (TR *R) {
   size_t nb = (size_t)R->nb;
-  int pc;
+  int pc, lo, hi;
+  short (*wr)[2];
   R->nlayout = R->narr = R->cend = R->nkept = R->ngiven = 0; R->itemf = 0;
   memset(R->keep, 0, (size_t)R->maxvn); memset(R->keepend, 0, (size_t)R->maxvn);
   memset(R->want, 0, (size_t)R->maxvn * sizeof(Facts));
   R->weight = (unsigned *)tmem(R, nb * sizeof(unsigned));
   if (R->weight == NULL) return 0;
   R->memo = (TRMemo *)tmem(R, MEMO * sizeof(TRMemo));  /* (the code is complete) */
+  if ((wr = (short (*)[2])tmem(R, (size_t)R->maxvn * sizeof(*wr))) == NULL) return 0;
+  for (pc = R->h; pc < R->vn; pc++)
+    if (inr(R, pc)) {
+      wrslots_(R, pc, &lo, &hi); wr[pc][0] = (short)lo; wr[pc][1] = (short)hi;
+    }
+  R->wr = wr;
   for (pc = R->h; pc < R->vn; pc++)
     if (inr(R, pc)) R->plan[pc] = (unsigned char)plan(R, pc);
   weights(R);
