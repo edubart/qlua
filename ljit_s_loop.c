@@ -148,7 +148,7 @@ LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
       (fvalue(s2v(ra)) == (lua_CFunction)JIT_FNADDR(luaJ_ipairsaux) ||  \
        JIT_MUTATED("t1.iter.ident")) &&  \
       (L->hookmask == 0 || JIT_MUTATED("t1.iter.hook")) &&  \
-      (getCcalls(L) + 1 < LUAI_MAXCCALLS || JIT_MUTATED("t1.iter.ccalls")) &&  \
+      (getCcalls(L) < LUAI_MAXCCALLS - 1 || JIT_MUTATED("t1.iter.ccalls")) &&  \
       (JIT_CI->next != NULL || JIT_MUTATED("t1.iter.ci")) &&  \
       (L->stack_last.p - (ra + 6) > LUA_MINSTACK ||  \
        JIT_MUTATED("t1.iter.stack"))) {  \
