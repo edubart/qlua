@@ -272,7 +272,7 @@ scenario("count-loop-idiv", dloop, "", 7, false, true)
 -- arming SETLIST, then a short loop; count hooks of several periods and
 -- a line hook (each event logs its line) must give the interpreter's
 -- sequence.
---  ret0/ret1/retv: RETURN0/RETURN1/RETURN do luaD_poscall with the hook
+--  ret0/ret1/ret2/retv: RETURN0/RETURN1/RETURN do luaD_poscall with the hook
 --    and do not trace the RETURN itself;
 --  clos/ntab: CLOSURE/NEWTABLE refresh the trap only when a GC step ran;
 --  tfor*: TFORCALL refreshes it, then runs TFORLOOP without tracing it;
@@ -281,6 +281,7 @@ scenario("count-loop-idiv", dloop, "", 7, false, true)
 --  vaall/vafix: VARARG ('Protect') refreshes it.
 local function r0 () local t = {many()} end
 local function r1 () return {many()} end
+local function r2 () local t = {many()}; return t, 1 end
 local function rv (...) local t = {...}; return t, 1 end
 local function itl (s, c) if c < 3 then return c + 1 end end
 local BK = {[true] = 5}
@@ -289,6 +290,8 @@ local SH = {
   {"ret0", function (...) r0(); local x = 0
      for i = 1, 5 do x = x + i end; return x end},
   {"ret1", function (...) local t = r1(); local x = #t
+     for i = 1, 5 do x = x + i end; return x end},
+  {"ret2", function (...) local t, a = r2(); local x = a
      for i = 1, 5 do x = x + i end; return x end},
   {"retv", function (...) local t, a = rv(...); local x = a
      for i = 1, 5 do x = x + i end; return x end},

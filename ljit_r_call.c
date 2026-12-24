@@ -316,7 +316,11 @@ int luaJ_select_call (JitCtx *J, int pc) {
     case OP_VARARG: return GETARG_k(i) ? JIT_ST_NONE : JIT_ST_VARARG__hid;
     case OP_TAILCALL:
       return (GETARG_B(i) == 0) ? JIT_ST_TAILCALL__b0 : JIT_ST_TAILCALL;
-    case OP_RETURN: return GETARG_k(i) ? JIT_ST_NONE : JIT_ST_RETURN__simple;
+    case OP_RETURN:
+      if (GETARG_k(i)) return JIT_ST_NONE;
+      return (GETARG_C(i) != 0) ? JIT_ST_RETURN__simple :
+             (GETARG_B(i) == 2 + 1) ? JIT_ST_RETURN__2 :
+             (GETARG_B(i) == 3 + 1) ? JIT_ST_RETURN__3 : JIT_ST_RETURN__simple;
     default:
       return JIT_ST_NONE;
   }

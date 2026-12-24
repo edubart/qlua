@@ -1,9 +1,10 @@
--- RETURN with no upvalues to close (RETURN__simple): every number of
+-- RETURN with no upvalues to close (RETURN__simple, __2, __3): every number of
 -- results against every number wanted, of functions with fixed and with
 -- variable arguments, open results, results that overlap their target,
 -- calls from C, from a metamethod, in a coroutine, and with a return hook.
 local function P (...) print(select("#", ...), ...) end
 local two = function (a, b) return b, a end
+local three = function (a, b) return b, a, "z" end
 local five = function (a) return a, nil, a + 1, "x", a end
 local va = function (...) return ... end
 local va2 = function (a, ...) return a, ... end
@@ -11,7 +12,7 @@ local vfix = function (...) return 1, 2, (...) end
 local open = function (...) return 0, va(...) end
 local none = function (...) if ... then return 1, 2 end return end
 for i = 1, 3 do
-  for _, f in ipairs{two, five, va, va2, vfix, open, none} do
+  for _, f in ipairs{two, three, five, va, va2, vfix, open, none} do
     f(i, 7)
     local a = f(i, 7); P(a)
     local a, b = f(i, 7); P(a, b)

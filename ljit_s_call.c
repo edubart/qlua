@@ -242,27 +242,47 @@ JIT_STENCIL(RETURN) {
 }
 
 
-/* OP_RETURN without them: the results move as in 'genmoveresults' (ldo.c) */
-JIT_STENCIL(RETURN__simple) {
-  StkId ra = JIT_RA, res = base - 1;
-  l_uint32 cs = ci->callstatus;
-  CallInfo *pci = ci->previous;
-  int nparams1 = (int)JIT_U32(C);
-  int n = JIT_U32(B) ? (int)JIT_U32(B) - 1 : (int)(L->top.p - ra);
-  int i, wanted = get_nresults(cs);
-  if (jit_unlikely(L->hookmask) && !JIT_MUTATED("t1.retn.hook"))
-    RET_WITHHOOK(n, nparams1);
-  if (nparams1 && !JIT_MUTATED("t1.retn.vararg"))
-    res -= ci->u.l.nextraargs + nparams1;
-  if (wanted < 0) wanted = n;
-  for (i = 0; i < wanted && i < n; i++)
-    setobjs2s(L, res + i, ra + i);
-  for (; i < wanted && !JIT_MUTATED("t1.retn.nilfill"); i++)
-    setnilvalue2s(res + i);
-  L->ci = pci;  /* back to caller */
-  L->top.p = res + wanted;
+/* OP_RETURN without them: the results move as in 'genmoveresults' (ldo.c).
+   The usual ones: 'r' of them, as many as wanted, from a frame without
+   hidden arguments to a compiled caller */
+#define RETURN_FEW(r)  \
+  void *to = pci->u.l.jitret;  \
+  if (jit_likely(((cs & (CIST_NRESULTS | CIST_FRESH)) == (r) + 1 ||  \
+                  JIT_MUTATED("t1.ret2.wanted")) && to != NULL &&  \
+                 (!L->hookmask || JIT_MUTATED("t1.ret2.hook")))) {  \
+    setobjs2s(L, res, ra);  \
+    setobjs2s(L, res + 1, ra + 1);  \
+    if ((r) > 2) setobjs2s(L, res + 2, ra + 2);  \
+    L->ci = ci = pci;  \
+    L->top.p = res + (r);  \
+    base = res + 1;  \
+    JIT_JUMP(to);  \
+  }
+
+#define RETURN_BODY(FEW)  \
+  StkId ra = JIT_RA, res = base - 1;  \
+  l_uint32 cs = ci->callstatus;  \
+  CallInfo *pci = ci->previous;  \
+  FEW  \
+  int nparams1 = (int)JIT_U32(C);  \
+  int n = JIT_U32(B) ? (int)JIT_U32(B) - 1 : (int)(L->top.p - ra);  \
+  int i, wanted = get_nresults(cs);  \
+  if (jit_unlikely(L->hookmask) && !JIT_MUTATED("t1.retn.hook"))  \
+    RET_WITHHOOK(n, nparams1);  \
+  if (nparams1 && !JIT_MUTATED("t1.retn.vararg"))  \
+    res -= ci->u.l.nextraargs + nparams1;  \
+  if (wanted < 0) wanted = n;  \
+  for (i = 0; i < wanted && i < n; i++)  \
+    setobjs2s(L, res + i, ra + i);  \
+  for (; i < wanted && !JIT_MUTATED("t1.retn.nilfill"); i++)  \
+    setnilvalue2s(res + i);  \
+  L->ci = pci;  /* back to caller */  \
+  L->top.p = res + wanted;  \
   JIT_RETURNTO(cs, pci, res + 1);
-}
+
+JIT_STENCIL(RETURN__simple) { RETURN_BODY() }
+JIT_STENCIL(RETURN__2) { RETURN_BODY(RETURN_FEW(2)) }
+JIT_STENCIL(RETURN__3) { RETURN_BODY(RETURN_FEW(3)) }
 
 
 JIT_STENCIL(RETURN0) {
