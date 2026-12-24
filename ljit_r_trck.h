@@ -399,14 +399,15 @@ static Val ckupvof (Ck *K, const CkSt *S) {
    GETUPVAL loads: one name for it */
 static void cksameup (Ck *K, CkSt *S) {
   TR *R = K->R;
-  int i, s;
+  int i, n, s;
   Val v, x;
   if (GET_OPCODE(R->code[K->pc]) != OP_GETUPVAL || !R->ctxof[K->pc] || !R->nkept ||
       isself(R, K->pc, IN(R, K->n), R->nodes[K->n].facts) ||
       (s = ckupslot(K, GETARG_B(R->code[K->pc]))) == 0) return;
   v = S->L[0][s]; x = ckupvof(K, S);
   if (v == x) return;
-  if ((i = vtype(S, v)) != TY_UNK) know(K, S, x, i, 0);
+  for (i = 0, n = S->nf; i < n; i++)  /* (types and layouts) */
+    if (S->f[i].v == v) know(K, S, x, S->f[i].ty, S->f[i].fn);
   for (i = 0; i < NVAL; i++) if (S->L[0][i] == v) S->L[0][i] = x;
   for (i = 0; i < 256; i++) if (S->mem[i] == v) S->mem[i] = x;
   for (i = 0; i < RF0 + 8; i++) if (S->reg[i] == v) S->reg[i] = x;
