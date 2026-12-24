@@ -267,6 +267,23 @@ EACHR(ARR)
 #define RGS(k,d)  \
 JIT_STENCIL(rgetf_##d##_##k) { F(d) = RITEM(k); JIT_NEXT(); }  \
 JIT_STENCIL(rsetf_##d##_##k) { RITEM(k) = F(d); JIT_NEXT(); }
+#if defined(__SSE4_1__)
+typedef long long T2Tags __attribute__((vector_size(16), aligned(1)));
+/* the tags from p on, 32 at a time, while more than 32 are left before 'e' */
+#define T2_TAGS32(p,e,x)  \
+  if (p < e - 32) {  \
+    const T2Tags y_ = (T2Tags){0} + (long long)x;  \
+    do {  \
+      const T2Tags *t_ = (const T2Tags *)(const void *)p;  \
+      T2Tags d_ = (t_[0] ^ y_) | (t_[1] ^ y_);  \
+      if (jit_unlikely(!__builtin_ia32_ptestz128(d_, d_)) &&  \
+          !JIT_MUTATED("t2.items.tags32")) JIT_GOTO(X0);  \
+      p += 32;  \
+    } while (p < e - 32);  \
+  }
+#else
+#define T2_TAGS32(p,e,x)
+#endif
 #define RNG(k)  \
 JIT_STENCIL(rchk_##k) {  \
   const Table *h = hvalue(JIT_vRB);  \
@@ -280,9 +297,12 @@ JIT_STENCIL(rchk_##k) {  \
                    (n >= h->asize - u && !JIT_MUTATED("t2.items.last"))))  \
     JIT_GOTO(X0);  \
   p = getArrTag(h, u); e = p + n + 1;  \
-  for (; e - p > 8; p += 8) {  \
-    __builtin_memcpy(&w, p, 8);  \
-    if (jit_unlikely(w != x) && !JIT_MUTATED("t2.items.tags")) JIT_GOTO(X0);  \
+  if (p < e - 8) {  \
+    T2_TAGS32(p, e, x)  \
+    for (; p < e - 8; p += 8) {  \
+      __builtin_memcpy(&w, p, 8);  \
+      if (jit_unlikely(w != x) && !JIT_MUTATED("t2.items.tags")) JIT_GOTO(X0);  \
+    }  \
   }  \
   __builtin_memcpy(&w, e - 8, 8);  /* (values and size are before the tags) */  \
   if (jit_unlikely((w ^ x) >> (64 - 8 * (e - p)) != 0) &&  \
