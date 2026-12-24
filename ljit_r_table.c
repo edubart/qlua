@@ -230,20 +230,68 @@ static int newfield (lua_State *L, Table *t, const TValue *key, const TValue *v)
 }
 
 
-/* put the keys of 'tpl' before 'pc' into 't' in their order, with the values
-   that they have in 'from' (or, if NULL, some) */
-static void tplkeys (lua_State *L, const Proto *p, const JitTpl *tpl, int pc,
-                     Table *t, Table *from) {
-  int q;
-  for (q = tpl->pc + 1; q < pc; q++) {
-    if (luaJ_t1select(p)[q].tpl == tpl) {
-      const TValue *key = &p->k[GETARG_B(p->code[q])];
-      TValue v;
-      setivalue(&v, 1);
-      if (!from || !tagisempty(luaH_getshortstr(from, tsvalue(key), &v)))
-        luaH_set(L, t, key, &v);  /* (there is room) */
-    }
+/* 'tpl' has room for 'nh' > 0 nodes: they get free, and its sizes */
+static void tplsizes (JitTpl *tpl, unsigned nh) {
+  tpl->abytes = (tpl->t.asize > 0) ? (unsigned)ARRBYTES(tpl->t.asize) : 0;
+  if (nh > 0) {
+    tpl->t.node = (Node *)(tpl + 1) + 1;  /* (one for 'lastfree') */
+    tpl->t.lsizenode = cast_byte(luaO_ceillog2(nh));
+    setnodummy(&tpl->t);
+    tpl->nbytes = (unsigned)(luaH_size(&tpl->t) - sizeof(Table)) - tpl->abytes;
+    tpl->nhead = tpl->nbytes - nh * (unsigned)sizeof(Node);
+    clearnodes(&tpl->t, tpl->nhead);
   }
+  tpl->total = (unsigned)sizeof(Table) + tpl->abytes + tpl->nbytes;
+}
+
+/*
+** Table 't', the last that was copied from template 'tpl', gets the new key
+** 'key', which its constructor does not have.  When most of them do, the
+** next copies have all keys that 't' gets while it is the last, without values
+** and at the places that the stock functions gave them: they need not grow
+** then, and have their fields at the same places.  That happens once per
+** template.  (The string of such a key may be freed one day, and 't' may be
+** another table at the address of the last copy: only 'base' and 't' are read.)
+*/
+static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
+                                               const Table *t, const TValue *key) {
+  JitTpl *base = tpl->base, *c;
+  Table st;
+  TValue one;
+  unsigned k, n = isdummy(t) ? 0 : sizenode(t);
+  if (tpl != base ? tpl->made > 0 : base->more != NULL ||
+      ++tpl->late < 8 || tpl->late < tpl->made / 2)
+    return;
+  if ((t->asize | base->t.asize) > 0 || n > MAXTPLNODES / 2 ||  /* (no lists) */
+      !isabstkey(luaH_Hgetshortstr(cast(Table *, t), tsvalue(key)))) return;
+  for (k = 0; k < n; k++)  /* only names */
+    if (!keyisnil(gnode(t, k)) && !keyisshrstr(gnode(t, k))) return;
+  for (k = 0; !isdummy(&base->t) && k < sizenode(&base->t); k++) {
+    const Node *o = gnode(&base->t, k);  /* (all those of the constructor?) */
+    if (!keyisnil(o) && !luaJ_mutated("t1.latekey.all") &&
+        isabstkey(luaH_Hgetshortstr(cast(Table *, t), keystrval(o)))) return;
+  }
+  st = tpl->t;
+  setdummy(&st);  /* (its nodes have no values) */
+  setivalue(&one, 1);
+  luaH_resize(L, &st, 0, n);
+  if (n > 0) memcpy(st.node, t->node, n * sizeof(Node));
+  for (k = 0; k < n; k++)
+    if (!keyisnil(gnode(&st, k))) setobj(L, gval(gnode(&st, k)), &one);
+  if (n >= 8) LASTFREE(st.node) = st.node + (LASTFREE(t->node) - t->node);
+  luaH_set(L, &st, key, &one);
+  n = sizenode(&st);
+  for (k = 0; k < n; k++) setempty(gval(gnode(&st, k)));
+  c = (JitTpl *)calloc(1, sizeof(JitTpl) + (n + 1) * sizeof(Node));
+  if (c != NULL) {
+    c->t = tpl->t; c->base = base;
+    tplsizes(c, n);
+    memcpy(c->t.node, st.node, n * sizeof(Node));
+    if (n >= 8) LASTFREE(c->t.node) = c->t.node + (LASTFREE(st.node) - st.node);
+    c->next = base->next; base->next = c; base->more = c;
+    ((JitHint *)(void *)G(L)->jit)->tpl = c;
+  }
+  luaH_resize(L, &st, 0, 0);
 }
 
 
@@ -295,43 +343,19 @@ int luaJ_h_method (lua_State *L, StkId ra, TString *key) {
 }
 
 
-/*
-** Before the generic way of a SETFIELD of 'tpl' at 'pc', which is a
-** copy of the template: take the keys that have no value yet out of 't', so that its nodes are as the
-** stock functions make them: with the keys so far, in their order.  This is
-** for a nil value; or the collector saw 't', half made, and a key without a
-** value is dead since.  When it 'isnil', later copies end before 'pc'.
-*/
-static __attribute__((noinline)) void untpl (lua_State *L, const Proto *p,
-                          JitTpl *tpl, int pc, Table *t, int isnil) {
-  Node old[MAXTPLNODES];
-  Table ot;
-  unsigned k, n = sizenode(t);
-  if (luaJ_mutated("t1.untpl")) return;
-  memcpy(old, t->node, n * sizeof(Node));
-  ot = *t; ot.node = old;
-  clearnodes(t, tpl->nhead);
-  tplkeys(L, p, tpl, pc, t, &ot);
-  for (k = 0; k < n; k++) {  /* others (from the debug library) */
-    TValue key, v;
-    if (isempty(gval(&old[k]))) continue;
-    getnodekey(L, &key, &old[k]);
-    if (tagisempty(luaH_get(t, &key, &v))) {
-      setobj(L, &v, gval(&old[k]));
-      luaH_set(L, t, &key, &v);
+/* The collector makes a key without a value dead, also in a table that its
+   constructor still fills.  When 'key' comes (back), it gets its old node, so
+   that tables from one place keep their fields at the same places. */
+static void revive (lua_State *L, Table *t, const TValue *key) {
+  Node *n = gnode(t, lmod(tsvalue(key)->hash, sizenode(t)));
+  for (;; n += gnext(n)) {
+    if (keyisdead(n) && n->u.key_val.gc == gcvalue(key) &&
+        !luaJ_mutated("t1.revive")) {
+      setnodekey(n, key);
+      luaC_barrierback(L, obj2gco(t), key);
+      return;
     }
-  }
-  if (isnil && pc < (tpl->cut ? tpl->cut : tpl)->end) {  /* without them then */
-    size_t sz = sizeof(JitTpl) + (n + 1) * sizeof(Node);
-    JitTpl *c = (JitTpl *)malloc(sz);
-    if (c == NULL) return;
-    memcpy(c, tpl, sz);
-    c->t.node = (Node *)(c + 1) + 1;
-    c->cut = NULL; c->end = pc;
-    clearnodes(&c->t, c->nhead);
-    tplkeys(L, p, tpl, pc, &c->t, NULL);
-    for (k = 0; k < n; k++) setempty(gval(gnode(&c->t, k)));
-    tpl->next = c; tpl->cut = c;
+    if (gnext(n) == 0) return;
   }
 }
 
@@ -471,16 +495,10 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
     case OP_SETFIELD: {
       TValue *rb = k + GETARG_B(i);
       TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
-      int pc = pcRel(ci->u.l.savedpc, cl->p);
-      JitTpl *tpl = luaJ_t1select(cl->p)[pc].tpl;
-      if (tpl != NULL && ttistable(s2v(ra))) {
-        Table *t = hvalue(s2v(ra));
-        const Node *n = t->node + ((const Node *)  /* where the copy has it */
-          luaH_Hgetshortstr(&tpl->t, tsvalue(rb)) - tpl->t.node);
-        if (t->lsizenode == tpl->t.lsizenode && !isdummy(t) &&
-            !keyisnil(n) && isempty(gval(n)))  /* (maybe dead by now) */
-          untpl(L, cl->p, tpl, pc, t, ttisnil(rc));
-        else if (ttisnil(rc) && t->metatable == NULL) break;  /* no copy */
+      if (ttistable(s2v(ra)) && !ttisnil(rc)) {
+        const JitHint *h = (const JitHint *)(void *)G(L)->jit;
+        revive(L, hvalue(s2v(ra)), rb);
+        if (h->last == hvalue(s2v(ra))) latekey(L, h->tpl, h->last, rb);
       }
       luaV_fastset(s2v(ra), tsvalue(rb), rc, hres, luaH_psetshortstr);
       if (hres == HOK)
@@ -560,7 +578,7 @@ void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh, unsigned na) {
 ** due ('luaC_condGC' after OP_NEWTABLE) or memory that is short are for
 ** the stock way (NULL, and nothing has happened).
 */
-Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl) {
+Table *luaJ_h_newtpl (lua_State *L, JitTpl *tpl) {
 #if defined(HARDMEMTESTS) || defined(EMERGENCYGCTESTS)
   UNUSED(L); UNUSED(tpl);
   return NULL;  /* (these collect at every allocation) */
@@ -600,6 +618,11 @@ Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl) {
   t->marked = luaC_white(g);  /* 'luaC_newobj' */
   t->next = g->allgc;
   g->allgc = obj2gco(t);
+  if (tpl->made < 256) {  /* 'latekey' may still learn from it */
+    JitHint *h = (JitHint *)(void *)g->jit;
+    h->last = t; h->tpl = tpl;
+    tpl->made++;
+  }
   return t;
  nomem:
   if (a != NULL) tplalloc(g, a, tpl->abytes, 0);
@@ -615,13 +638,14 @@ Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl) {
 ** a later instruction, and neither changes 'r' nor lets the table out.
 ** Knows what the values of a constructor usually need.
 */
-static int tplskips (Instruction i, int r) {
-  int a = GETARG_A(i);
+static int tplskips (const Proto *p, Instruction i, int r) {
+  int a = GETARG_A(i), k;
   switch (GET_OPCODE(i)) {
     case OP_JMP: return GETARG_sJ(i) >= 0;
     case OP_LOADI: case OP_LOADF: case OP_LOADK: case OP_LOADFALSE:
     case OP_LFALSESKIP: case OP_LOADTRUE: case OP_GETUPVAL: case OP_GETTABUP:
     case OP_NEWTABLE: case OP_EXTRAARG: case OP_TEST:
+    case OP_MMBINI: case OP_MMBINK:  /* (B is no register) */
       return a != r || GET_OPCODE(i) == OP_EXTRAARG;
     case OP_LOADNIL: return a > r || a + GETARG_B(i) < r;
     case OP_GETTABLE: case OP_ADD: case OP_SUB: case OP_MUL: case OP_MOD:
@@ -631,7 +655,7 @@ static int tplskips (Instruction i, int r) {
     case OP_MOVE: case OP_GETI: case OP_GETFIELD: case OP_ADDI: case OP_ADDK:
     case OP_SUBK: case OP_MULK: case OP_MODK: case OP_POWK: case OP_DIVK:
     case OP_IDIVK: case OP_BANDK: case OP_BORK: case OP_BXORK: case OP_SHLI:
-    case OP_SHRI: case OP_MMBINI: case OP_MMBINK: case OP_UNM: case OP_BNOT:
+    case OP_SHRI: case OP_UNM: case OP_BNOT:
     case OP_NOT: case OP_LEN: case OP_EQ: case OP_LT: case OP_LE: case OP_EQK:
     case OP_EQI: case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
     case OP_TESTSET:
@@ -641,6 +665,11 @@ static int tplskips (Instruction i, int r) {
     case OP_SELF:
       return a != r && a + 1 != r && GETARG_B(i) != r;
     case OP_CALL: case OP_CONCAT: case OP_VARARG: return a > r;
+    case OP_CLOSURE:
+      p = p->p[GETARG_Bx(i)];
+      for (k = 0; k < p->sizeupvalues; k++)
+        if (p->upvalues[k].instack && p->upvalues[k].idx == r) return 0;
+      return a != r;
     case OP_SETLIST:  /* (B == 0: may resize) */
       return a > r || (a == r && GETARG_vB(i) != 0);
     default: return 0;
@@ -659,39 +688,27 @@ static void newtpl (JitCtx *J, int pc) {
   Instruction i = luaJ_instr(J, pc);
   int r = GETARG_A(i), q, end = 0;
   unsigned nh = cast_uint(GETARG_vB(i)), na = cast_uint(GETARG_vC(i)), nn = 0, k;
-  size_t nodes;
   JitTpl *tpl;
   if (nh > 0) nh = 1u << (nh - 1);
   if (TESTARG_k(i) || nh > MAXTPLNODES || na > MAXTPLARRAY) return;
-  nodes = nh * sizeof(Node);
-  tpl = (JitTpl *)calloc(1, sizeof(JitTpl) + sizeof(Node) + nodes);
+  tpl = (JitTpl *)calloc(1, sizeof(JitTpl) + (nh + 1) * sizeof(Node));
   if (tpl == NULL) return;
-  tpl->pc = pc; tpl->end = J->sizecode;
+  tpl->base = tpl;
   tpl->next = J->tpls; J->tpls = tpl;
   tpl->t.tt = LUA_VTABLE;
   setdummy(&tpl->t);
   tpl->t.node = (Node *)(tpl + 1);  /* (no value) */
   luaH_resize(J->L, &tpl->t, 0, 0);  /* just sets the dummy node */
-  if (nh > 0) {
-    tpl->t.node = (Node *)(tpl + 1) + 1;  /* (one for 'lastfree') */
-    tpl->t.lsizenode = cast_byte(luaO_ceillog2(nh));
-    setnodummy(&tpl->t);
-    tpl->nbytes = (unsigned)(luaH_size(&tpl->t) - sizeof(Table));
-    tpl->nhead = tpl->nbytes - (unsigned)nodes;
-    clearnodes(&tpl->t, tpl->nhead);
-  }
   tpl->t.asize = na;
-  tpl->abytes = (na > 0) ? (unsigned)ARRBYTES(na) : 0;
-  tpl->total = (unsigned)sizeof(Table) + tpl->abytes + tpl->nbytes;
+  tplsizes(tpl, nh);
   J->pcinfo[pc].tpl = tpl;
   for (q = pc + 2; nn < nh && q < J->sizecode && J->from[q] >= pc; q++) {
     i = luaJ_instr(J, q);
     if (GET_OPCODE(i) == OP_SETFIELD && GETARG_A(i) == r) {
       const TValue *key = luaJ_k(J, GETARG_B(i));
-      const TValue *v = luaJ_k(J, GETARG_C(i));
       TValue one;
       setivalue(&one, 1);
-      if (q < end || (TESTARG_k(i) ? ttisnil(v) : GETARG_C(i) == r) ||
+      if (q < end || (!TESTARG_k(i) && GETARG_C(i) == r) ||
           strncmp(getshrstr(tsvalue(key)), "__", 2) == 0 ||
           !tagisempty(luaH_getshortstr(&tpl->t, tsvalue(key), &one)))
         break;
@@ -700,7 +717,7 @@ static void newtpl (JitCtx *J, int pc) {
       J->pcinfo[q].tpl = tpl;
       nn++;
     }
-    else if (!tplskips(i, r)) break;
+    else if (!tplskips(J->p, i, r)) break;
     else if (GET_OPCODE(i) == OP_JMP && q + 1 + GETARG_sJ(i) > end)
       end = q + 1 + GETARG_sJ(i);
     else if (GET_OPCODE(i) == OP_LFALSESKIP && q + 2 > end)

@@ -259,17 +259,18 @@ typedef struct JitPcInfo {
 ** with constant keys that surely follow it ('luaJ_newtpl', ljit_r_table.c)
 ** make, with these keys in the nodes where the stock functions put them,
 ** but without values.  NEWTABLE copies it.  A key without a value is as
-** good as none, except for the place of keys that come later, so a
-** SETFIELD of a nil value takes such keys out again ('untpl').  Then there is
-** a second template, 'cut', which has only the keys before that one.
+** good as none, but for the places of others, and so for the order of
+** 'next', which depends on the hash seed anyway.  A second template, 'more',
+** also has the keys that most tables get later ('latekey').
 */
 typedef struct JitTpl {
   struct JitTpl *next;  /* others of the same prototype */
-  struct JitTpl *cut;   /* NULL, or the one to use instead */
-  int pc, end;          /* of the NEWTABLE; where the keys end */
+  struct JitTpl *more;  /* NULL, or the one to use instead */
+  struct JitTpl *base;  /* the one that has this as 'more', or itself */
   unsigned nbytes, abytes;  /* sizes of the blocks for nodes and array */
   unsigned total;       /* of all blocks */
   unsigned nhead;       /* bytes before the nodes ('lastfree', ltable.c) */
+  unsigned made, late;  /* copies; those that got a new key: 'latekey' */
   Table t;              /* (no object: not known to the collector) */
 } JitTpl;
 
@@ -459,7 +460,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci,
                                 StkId base, Table *h, void *cont);
 LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
                                   unsigned na);
-LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl);
+LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, JitTpl *tpl);
 LUAJ_HELPER int luaJ_h_method (lua_State *L, StkId ra, TString *key);
 LUAJ_HELPER void luaJ_h_growlist (lua_State *L, Table *t, unsigned na);
 /* t2, and tr (trdeopt) */
