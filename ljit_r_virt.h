@@ -206,6 +206,9 @@ static int reads (TR *R, int pc, int *lo, int *hi) {
     case OP_SETLIST:
       if (GETARG_vB(i) != 0) *hi = a + 1 + (int)GETARG_vB(i);
       return -1;
+    case OP_LOADTRUE:  /* 'assert': its function */
+      if (R->open[pc]) { *lo = a - 1; *hi = a; return -1; }
+      return 0;
     case OP_CLOSE: return 0;  /* (tier 1 made what is to be closed, in memory;
                                  for upvalues see 'captured') */
     case OP_TBC: return -1;
