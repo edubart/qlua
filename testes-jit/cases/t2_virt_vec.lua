@@ -1,7 +1,6 @@
 -- Variables of a loop that get a new object in each turn, from operators and
 -- methods with arithmetic, calls and other objects in the constructor: their
 -- fields stay in slots, and what leaves the loop has to be the right object.
--- decide: deopts 0;
 collectgarbage("incremental")
 local V = {}; V.__index = V
 local function new (x, y) return setmetatable({x = x, y = y}, V) end
