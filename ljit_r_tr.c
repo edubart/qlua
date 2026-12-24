@@ -5494,6 +5494,20 @@ static int upslots (TR *R, int x, int lim) {
   return 1;
 }
 
+/* is 'pc' (or the call that led to it) in a 'for' loop of the running function,
+   or the region a loop?  Elsewhere functions called by inlined ones have to be
+   small: compiling larger ones costs more than their calls */
+static int infor (TR *R, int pc) {
+  int q;
+  while (R->ctxof[pc] > 0) pc = CT(R, pc)->callpc;
+  for (q = pc + 1; R->r->fun && q <= R->e; q++) {
+    OpCode op = GET_OPCODE(R->code[q]);
+    if ((op == OP_FORLOOP || op == OP_TFORLOOP) &&
+        tgt(R, q, JIT_HOLE_TARGET) <= pc) return 1;
+  }
+  return !R->r->fun;
+}
+
 /* the code of 'q', called at 'pc' (by an '__index': 'mmnode' is where the
    metatable has it, else 0): its R[0] is slot 'off'.  'cl': a closure of 'q',
    or NULL */
@@ -5514,6 +5528,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   if (set && top < off + 3) top = off + 3;  /* (the arguments) */
   c = mm ? 2 - set : GETARG_C(R->code[call]);
   if (depth > 3 || R->nctx >= TR_MAXCTX || isvararg(q) || q->sizecode > 70 ||
+      (depth > 1 && q->sizecode * depth * depth > 70 && !infor(R, pc)) ||
       q->numparams > (mm && !tail ? 2 + set : GETARG_B(R->code[pc]) - 1) ||
       top > 200 || R->vn + q->sizecode + 2 > R->maxvn)
     return 0;
