@@ -71,7 +71,8 @@ for _, mode in ipairs{"incremental", "generational"} do
       n = n + 1
     until ok or n > 300 or not T
     if not T then ok, r = pcall(run, f, 2) end
-    print(mode, name, ok, r, T and n)
+    -- (a region need not create the table of 'array': fewer allocations)
+    print(mode, name, ok, r, T and name ~= "array" and n)
     failnext = T and T.allocfailnext or failnext
   end
 end

@@ -134,7 +134,8 @@ line prints its rerun command.
   The fixed generator (`fuzzgen_fixed.lua`) writes loops over fields and items that stay the same in every turn, and changes some of them late: by a store to a field of the same name, to an item, in a call or through a metatable.
   The store generator (`fuzzgen_store.lua`) writes loops that store to a field or an item and load it again in the next turn, with second names, parents, `__index` and `__newindex` that lead to different tables, changes from outside, errors and yields.
   `fuzzgen_stpress.lua` has more such places than registers, and `fuzzgen_parents.lua` looks fields up through long or cyclic chains of parents that change.
-  `fuzzgen_long.lua` calls functions of 60 to 260 instructions without loops, which are inlined, with returns, types and functions that change late.
+  `fuzzgen_long.lua` calls functions of 60 to 260 instructions without loops, which are inlined, with returns, types and functions that change late;
+  `fuzzgen_concat.lua` joins strings and numbers of all kinds with `..`, also in small functions, as keys and in fields of tables that need not be created.
 
   The pair generator (`fuzzgen_pair.lua`) has the two lookups of `M.f` in all places of an expression, with jumps to the second one, closures of one function with several environments, stores of numbers beside the functions, late hooks that show the slots between the lookups, and errors that name them.
 
@@ -145,6 +146,7 @@ line prints its rerun command.
   The zero generator (`fuzzgen_zero.lua`) has arrays with items at 0 and below and moves items between the array part and the hash part.  About one seed in 400 is RARE: stock chooses the border of a table with holes by its string-hash seed.
 
   The carry generator (`fuzzgen_carry.lua`) writes loops that read the item stored one turn before, with other stores, conditions and jumps in between and steps other than 1.
+  The sum generator (`fuzzgen_sum.lua`) writes loops whose sums start as integers and go on as floats on some ways only, or are too large or nil.
 
   The hof generator (`fuzzgen_hof.lua`) writes helpers with loops that call functions made at the call, kept or joined to other variables.  The iter generator (`fuzzgen_iter.lua`) writes `for ... in` loops over iterators written in Lua: closures with state, functions of state and control, with several results, errors and yields.
   The keep generator (`fuzzgen_keep.lua`) writes loops that look up the same tables in every turn (`o.rows[j][i]`), with stores that may replace one of them: by other names, by inlined functions, by keys in variables, of numbers, nil and tables.
@@ -166,6 +168,7 @@ line prints its rerun command.
   The slot generator (`fuzzgen_slot.lua`) asks which type a slot has in memory: more live integers than registers, variables that turn from integers to floats and back, slots that blocks, loops and calls use in turn, locals written from outside, loops without a turn.  Live variables are dumped, temporaries are not.
 
   The builtin generator (`fuzzgen_builtin.lua`) calls the small library functions of `ljit_s_intr.c` in loops and small functions: by name, by other names, as arguments and in tail calls, with arguments whose types change and functions that are replaced.  The rand generator (`fuzzgen_rand.lua`) does it for `math.random`.
+  The pcall generator (`fuzzgen_pcall.lua`) calls small functions by `pcall` in loops; at some turns an operand has another type, and its metamethods show the frames, count C calls, raise errors, yield, set hooks or change values.
 
   The gc generator (`fuzzgen_gc.lua`) mixes barriers, upvalues, weak tables, finalizers, loaded functions and collections in hot loops. Odd seeds print finalizer order and weak tables (collector stopped, full collections only), even seeds let it run. With the test library, and with `GCFUZZ_HARD=1` in a build with `-DHARDMEMTESTS`, it reaches far more: see its header.
   The coro generator (`fuzzgen_coro.lua`) writes nests of functions, loops, pcall/xpcall, coroutines, `<close>` variables, closures and errors that print every event with an order number.  What happens (a yield, an error, a break, what a `__close` does) is drawn at run time, so that paths change after compilation.

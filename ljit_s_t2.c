@@ -426,6 +426,17 @@ T2_STENCIL(ldn_7) {
   F(7) = cast_num(ivalue(v_)); T2_NEXT();
 }
 
+/* the same into F<d>, if it is exact (ST_CVT) */
+#define LDX_D(x,d)  \
+T2_STENCIL(ldx_##d) {  \
+  TValue *v_ = JIT_vRA;  \
+  if (ttisinteger(v_)) {  \
+    T2_X0IF(!T2_FITSF(ivalue(v_)), "t2.ldx.fit")  \
+    F(d) = cast_num(ivalue(v_)); T2_NEXT(); }  \
+  T2_X0IF(!ttisfloat(v_), "t2.ldx.tag")  \
+  F(d) = fltvalue(v_); T2_NEXT(); }
+T2_FD(LDX_D, x)
+
 
 /* back-edge trap poll (I5): with hooks, leave through X0 (write-back,
    then the interpreter at the loop head) */
@@ -686,7 +697,7 @@ T2_STENCIL(name##_##d) {  \
   TR_ROOM_(tr_rooms, d, )  \
   TR_ROOM_(tr_roomc, d, T2_ALIVE  \
     T2_X1IF(getCcalls(L) >= LUAI_MAXCCALLS - 4, "t2.room.ccalls"))
-TR_ROOM(1) TR_ROOM(2) TR_ROOM(3)
+TR_ROOM(1) TR_ROOM(2) TR_ROOM(3) TR_ROOM(4)
 /* after a call: its CallInfo is still there ('luaE_shrinkCI' keeps the first
    free one), but a collection in it may have shrunk the stack */
 T2_STENCIL(tr_roomn_1) {
@@ -760,20 +771,37 @@ TR_OBJOF(tr_objof_u, JIT_UPVAL()->v.p)  /* (_u: in an upvalue) */
 #define TR_ISM(v)	((uint64_t)(uintptr_t)gcvalue(v) == JIT_U64(PC1) &&  \
 	(clLvalue(v)->p == (Proto *)TR_K(0) ||  \
 	 JIT_MUTATED("t2.class.proto")))
-#define TR_LEADSTO(nm,parent)  \
+/* (1) 'luaJ_changes' when all this was seen last, of tables that are watched */
+#define TR_SEEN	(*(unsigned long *)TR_K(3))
+#if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
+/* test builds look all the same: did any store forget 'luaJ_ifwatched'? */
+#define TR_CKSEEN  \
+  TR_FIND(n, t, index)  \
+  if (n != NULL && ttistable(gval(n))) {  \
+    t = hvalue(gval(n));  \
+    TR_FIND(n, t, key)  \
+  }  \
+  if (n == NULL || !ttisLclosure(gval(n)) || !TR_ISM(gval(n)))  \
+    luaJ_h_assertfail(__LINE__);
+#else
+#define TR_CKSEEN
+#endif
+#define TR_LEADSTO(nm,WATCH,parent)  \
 T2_STENCIL(nm) {  \
   GCObject *key = (GCObject *)JIT_U64(PC0);  \
   GCObject *index = (GCObject *)TR_K(1);  \
-  const Table *t = (const Table *)TR_K(2);  \
+  const Table *t = (const Table *)TR_K(2), *mt = t;  \
   const Node *n;  \
+  if (WATCH && jit_likely(TR_SEEN == luaJ_changes)) { TR_CKSEEN  T2_NEXT(); }  \
   TR_AT(n, t, A, K, index, ctb(LUA_VTABLE))  \
   t = hvalue(gval(n));  \
   parent  \
   TR_AT(n, t, BX, AX, key, ctb(LUA_VLCL))  \
   T2_X0IF(!TR_ISM(gval(n)), "t2.class.method")  \
+  if (WATCH && (mt->flags & t->flags & WATCHED)) TR_SEEN = luaJ_changes;  \
   T2_NEXT(); }
-TR_LEADSTO(tr_leadsto1, )
-TR_LEADSTO(tr_leadsto2,
+TR_LEADSTO(tr_leadsto1, 1, )
+TR_LEADSTO(tr_leadsto2, 0,
   TR_FIND(n, t, key)
   T2_X0IF(n != NULL, "t2.class.lacks")
   t = t->metatable;
@@ -919,6 +947,7 @@ T2_STENCIL(tr_typeis) {
 T2_STENCIL(tr_typeisnt) {
   if (ttype(JIT_vRA) == (int)JIT_U32(A)) T2_GOTO(TARGET);
   T2_NEXT(); }
+T2_STENCIL(tr_istrue) { setbtvalue(JIT_vRA); T2_NEXT(); }
 T2_STENCIL(tr_nil) { setnilvalue(JIT_vRA); T2_NEXT(); }
 
 /* 'n': the node of table 'h' at the offset in hole 'off', if the table has the
@@ -1125,6 +1154,22 @@ JIT_STENCIL(tr_pushmm) {
   if (!JIT_MUTATED("t2.mm.count")) L->nCcalls++;
   TR_PUSH(B)
   JIT_NEXT();
+}
+/* 'pcall' and the function that it calls: what this has moves up by one (C: twice
+   the slots, + 1 after a tail call), since 'true' goes below it.  A, B: as above */
+JIT_STENCIL(tr_pushpc) {
+  luaJ_h_pushpcall(L, ci, (StkId)((char *)base + JIT_U32(RB)), (int)JIT_U32(C),
+                   JIT_U32(A));
+  JIT_SETU32(ci->next->callstatus, CALLST);
+  ci->u.l.savedpc = (const Instruction *)JIT_U64(PC0);
+  ci->u.l.jitret = (void *)JIT_U64(PC1);
+  ci = L->ci; base = ci->func.p + 1;
+  JIT_NEXT();
+}
+/* an exit inside of it, to PC0 */
+JIT_STENCIL(tr_pcrest) {
+  ci->u.l.savedpc = (const Instruction *)JIT_U64(PC0);
+  JIT_TAILHELPER(luaJ_h_pcallrest)(L, ci, base, NULL, 0, NULL);
 }
 /* CALL of a known, compiled function, where there is room (T2_ROOMOK), at R[A]:
    to its entry PC1; tr_callself: to the running closure, at TARGET, which does

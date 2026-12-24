@@ -280,6 +280,13 @@ static void tplkeys (lua_State *L, const Proto *p, const JitTpl *tpl, int pc,
 }
 
 
+unsigned long luaJ_changes = 1;
+void luaJ_changed (Table *t) {
+  t->flags &= cast_byte(~WATCHED);
+  __atomic_fetch_add(&luaJ_changes, 1, __ATOMIC_RELAXED);
+}
+
+
 /*
 ** Before the generic way of a SETFIELD of 'tpl' at 'pc', which is a
 ** copy of the template: take the keys that have no value yet out of 't', so that its nodes are as the

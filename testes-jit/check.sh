@@ -208,6 +208,7 @@ else
     step fuzz-stpress fuzz stpress $(from 500) thr0,r1,r2,r3
     step fuzz-parents fuzz parents $(from 500) thr0,r1
     step fuzz-long fuzz long $(from 500) thr0,r1
+    step fuzz-concat fuzz concat $(from 500) thr0,r1
     step fuzz-pair fuzz pair $(from 1000) def,thr0,exit,r1
     step fuzz-ipairs fuzz ipairs $(from 1000) def,thr0,exit,r1
     step fuzz-hof fuzz hof $(from 1000) def,thr0,exit,r1
@@ -215,6 +216,7 @@ else
     step fuzz-all fuzz all $(from 1000) def,thr0,t7,exit,virt
     step fuzz-zero fuzz zero $(from 1000) def,thr0,exit,r1
     step fuzz-carry fuzz carry $(from 1000) def,thr0,exit,r1
+    step fuzz-sum fuzz sum $(from 1000) def,thr0,exit,r1
     step fuzz-keep fuzz keep $(from 1000) def,thr0,exit,r1
     step fuzz-live fuzz live $(from 1000) def,thr0,exit,r1
     step fuzz-open fuzz open $(from 1000)
@@ -249,6 +251,7 @@ else
     step fuzz-stpress fuzz stpress 1..200 thr0,r1,r2,r3
     step fuzz-parents fuzz parents 1..200 thr0,r1
     step fuzz-long fuzz long 1..200 thr0,r1
+    step fuzz-concat fuzz concat 1..200 thr0,r1
     step fuzz-pair fuzz pair 1..300
     step fuzz-ipairs fuzz ipairs 1..400
     step fuzz-hof fuzz hof 1..400
@@ -256,6 +259,7 @@ else
     step fuzz-all fuzz all 1..200 thr0,def,virt
     step fuzz-zero fuzz zero 1..400
     step fuzz-carry fuzz carry 1..400
+    step fuzz-sum fuzz sum 1..400
     step fuzz-keep fuzz keep 1..400
     step fuzz-live fuzz live 1..300
     step fuzz-dead fuzz dead 1..200

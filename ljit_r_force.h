@@ -122,7 +122,7 @@ static int force (TR *R) {
       if ((k = forceitem(R, st, &R->exits[r->v], t, h)) < 0) break;
       R->items[k].x0 = *r;
     }
-    if ((k = newitem(R, t->st)) < 0) break;
+    if ((k = newitem_(R, t->st)) < 0) break;
     R->items[k] = *t;
   }
   free(old);

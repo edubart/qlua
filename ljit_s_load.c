@@ -88,6 +88,21 @@ JIT_STENCIL(NOT) {
 }
 
 
+#if defined(JIT_T2MODE)
+/* strings and numbers, with a short result.  When a collection is due tier 1
+   does it this time; otherwise the site may be better off without */
+JIT_STENCIL(CONCAT) {
+  if (jit_likely(G(L)->GCdebt > 0)) {
+    int ok;
+    T2_KEEP(ok = luaJ_h_join(L, JIT_RA, (unsigned int)JIT_U32(B)))
+    if (jit_likely(ok)) JIT_NEXT();
+    if (G(L)->GCdebt > 0) JIT_GOTO(X1);
+  }
+  JIT_GOTO(X0);
+}
+#endif
+
+
 #if !defined(JIT_T2MODE)
 JIT_STENCIL(GETUPVAL) {
   setobj2s(L, JIT_RA, JIT_UPVAL()->v.p);

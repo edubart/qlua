@@ -34,7 +34,7 @@
 #define LUAJ_COLD	__attribute__((cold))
 #define MATH_PI		3.141592653589793238462643383279502884  /* lmathlib.c */
 
-#if defined(LUAI_ASSERT)
+#if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
 /* failed 'lua_assert' inside a stencil (ljit_stencil.h) */
 LUAJ_HELPER l_noret luaJ_h_assertfail (int line) LUAJ_COLD;
 #endif
@@ -358,6 +358,8 @@ LUAJ_FUNC void luaJ_libinit (JitLibEntry *tab);
 LUAJ_FUNC lua_CFunction luaJ_libfn (char lib, const char *name);
 LUAJ_FUNC int luaJ_append (lua_State *L, const TValue *o, lua_Integer key,
                            const TValue *v, int region);
+LUAJ_FUNC TString *luaJ_newlstr (lua_State *L, const char *s, size_t l);
+LUAJ_HELPER int luaJ_h_join (lua_State *L, StkId ra, unsigned int n);
 LUAJ_FUNC JitLibFn luaJ_libkeep (lua_CFunction cf, int *kind);
 LUAJ_FUNC int luaJ_istext (const TString *ts);
 LUAJ_HELPER int luaJ_libfast (lua_State *L, CallInfo *ci, StkId func,
@@ -400,6 +402,10 @@ LUAJ_HELPER lua_Number luaJ_h_numidiv (lua_State *L, lua_Number a, lua_Number b)
 LUAJ_HELPER lua_Number luaJ_h_nummod (lua_Number a, lua_Number b);
 LUAJ_HELPER JitI2 luaJ_h_flt2int (lua_Number n);
 /* call */
+LUAJ_HELPER void luaJ_h_pushpcall (lua_State *L, CallInfo *ci, StkId base, int n,
+                                   l_uint32 fsize);
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_pcallrest (lua_State *L, CallInfo *ci,
+                                StkId base, StkId ra, int n, void *post);
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
                         StkId base, StkId ra, int nresults, void *post);
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci,
@@ -458,9 +464,11 @@ LUAJ_HELPER void luaJ_h_moreroom (lua_State *L, CallInfo *ci,
 
 /* functions of the libraries whose address compiled code compares */
 #define JIT_LIBFN(n)	LUAI_FUNC int luaJ_##n (lua_State *L);
+LUAI_FUNC int luaJ_finishpcall (lua_State *L, int status, lua_KContext extra);
 JIT_LIBFN(setmetatable) JIT_LIBFN(type) JIT_LIBFN(assert) JIT_LIBFN(select)
 JIT_LIBFN(ipairs) JIT_LIBFN(ipairsaux) JIT_LIBFN(pairs) JIT_LIBFN(next)
-JIT_LIBFN(tostring) JIT_LIBFN(pcall)  /* (up to here: lbaselib.c; then lstrlib.c, lcorolib.c) */
+JIT_LIBFN(tostring) JIT_LIBFN(pcall) JIT_LIBFN(error)
+/* (up to here: lbaselib.c; then lstrlib.c, lcorolib.c) */
 JIT_LIBFN(str_byte) JIT_LIBFN(yield)
 
 /* }====================================================== */
