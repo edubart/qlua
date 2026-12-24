@@ -73,7 +73,8 @@ static Ref *forceable (TR *R, Item *t, int *st) {
   const JitStencil *s;
   Ref *r, *res = NULL;
   int k;
-  if (t->st == JIT_ST_t2_jmp) return NULL;
+  if (t->st == JIT_ST_t2_jmp || t->st == JIT_ST_tm_SELF) return NULL;  /* (SELF:
+                               its exit reads what it has set before it fails) */
   if (t->st == JIT_ST_t2_pollj) t++;  /* (its exit is that jump) */
   s = luaJ_stencil(t->st);
   for (k = 0; k < s->nrel; k++) {
