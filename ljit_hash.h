@@ -20,6 +20,11 @@ static inline unsigned load4 (const char *p) {
   memcpy(&w, p, 4);
   return w;
 }
+static inline unsigned long long load8 (const char *p) {
+  unsigned long long w;
+  memcpy(&w, p, 8);
+  return w;
+}
 
 /*
 ** Each step folds a product of 128 bits. Reads nothing outside the string
@@ -29,16 +34,17 @@ static inline unsigned load4 (const char *p) {
 static inline __attribute__((always_inline))
 unsigned luaS_hash (const char *str, size_t l, unsigned seed) {
   unsigned long long h = seed ^ l * HASHMUL;
-  const char *end = str + l, *last = (l >= 8) ? end - 8 : str;
+  const char *end = str + l;
   __extension__ unsigned __int128 p;
   if (l == 1) return luaS_hashchar(seed, cast_byte(*str));
   for (; end - str > 8; str += 8) {
-    p = h ^ load4(str) ^ (unsigned long long)load4(str + 4) << 32;
+    p = h ^ load8(str);
     p *= HASHMUL;
     h = (unsigned long long)p ^ (unsigned long long)(p >> 64);
   }
-  if (l >= 4)
-    h ^= load4(last) ^ (unsigned long long)load4(end - 4) << 32;
+  if (l >= 8) h ^= load8(end - 8);
+  else if (l >= 4)
+    h ^= load4(str) ^ (unsigned long long)load4(end - 4) << 32;
   else if (l > 0)
     h ^= cast_byte(str[0]) | cast_uint(cast_byte(str[1])) << 8 |
          cast_uint(cast_byte(end[-1])) << 16;
