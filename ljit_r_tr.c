@@ -5816,7 +5816,7 @@ static int mark (TR *R) {
   return 1;
 }
 
-typedef struct Web { int root, isf; unsigned wt; } Web;
+typedef struct Web { int root, isf; uint64_t wt; } Web;
 static int cmpweb (const void *a, const void *b) {
   const Web *x = (const Web *)a, *y = (const Web *)b;
   if (x->wt != y->wt) return x->wt > y->wt ? -1 : 1;
@@ -5849,6 +5849,12 @@ static int color (TR *R) {
         }
         next[x] = first[r]; first[r] = x + 1;
       }
+  for (i = 0; i < nw; i++) {  /* floats that live in few places come first: they
+                    take little from the others (integers only lose by this) */
+    if (!w[i].isf) continue;
+    for (n = 0, x = first[w[i].root]; x > 0 && n < 16; x = next[x - 1]) n++;
+    w[i].wt = w[i].wt * 16 / (unsigned)n;
+  }
   qsort(w, (size_t)nw, sizeof(Web), cmpweb);
   memset(R->wcol, -1, cells);
   for (i = 0; i < nw; i++) {
