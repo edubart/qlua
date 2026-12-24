@@ -140,7 +140,8 @@ do
       local b = count("count")
       r = r + h1(i)
       d = d + (count("count") - b)
-      for k = 1, 3 do r = r * 3 % 1000003 + h1(k + i) * k - (r & 7) end
+      r = r * 3 % 1000003 + h1(1 + i) - (r & 7)  -- (no loop: it would keep h2)
+      r = r * 3 % 1000003 + h1(2 + i) * 2 - (r & 7)
     end
     return r, d * 1024
   end
