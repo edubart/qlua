@@ -653,6 +653,9 @@ T2_MIXMM(tr_mixminn, JIT_RB, w, v, nw, nv)
 T2_MIXMM(tr_mixmaxn, JIT_RB, v, w, nv, nw)
 /* the top after an open call: the slot after its only result */
 T2_STENCIL(tr_settop) { L->top.p = JIT_RA; T2_NEXT(); }
+/* no code: the instruction gives slot RA the function PC0, for which the
+   template A is.  (For the self-check: maybe nobody stores it) */
+T2_STENCIL(tr_isknown) { T2_NEXT(); }
 /* R[A] := the C function PC0 */
 T2_STENCIL(tr_setfn) {
   TValue *v = JIT_vRA;
