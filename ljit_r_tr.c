@@ -540,6 +540,7 @@ static int tgt (TR *R, int pc, int h) {
   Ctx *c = CT(R, pc);
   if (R->retto[pc] >= 0) return R->retto[pc];
   if (pc - c->start >= c->n) return pc;  /* (padding) */
+  if (h == JIT_HOLE_CONT && R->open[pc] == 3) h = JIT_HOLE_SKIP;  /* ('fusesel') */
   return c->start + luaJ_t1target(c->p, pc - c->start, h);
 }
 
@@ -1164,7 +1165,7 @@ static int tmst (TR *R, int pc) {
 }
 /* does it have one for the library function called at 'pc'? */
 static int tmintr (TR *R, int pc) {
-  return R->open[pc] == 2 ||
+  return R->open[pc] >= 2 ||
          (luaJ_intr_cfn(PI(R, pc)->st) != NULL && tmst(R, pc) >= 0);
 }
 
@@ -1538,6 +1539,13 @@ static void closeopen (TR *R, int pc) {
     SETARG_B(*q, GETARG_A(*i) - GETARG_A(*q) + 2);
 }
 
+/* 'select(n, ...)' of the region's function: its VARARG does the CALL ('open' 3) */
+static void fusesel (TR *R, int pc) {
+  int a = GETARG_A(R->code[pc]);
+  if (PI(R, pc)->st != JIT_ST_VARARG__sel) return;
+  R->code[pc] = CREATE_ABCk(OP_CALL, a - 2, 2, 2, 0); R->open[pc] = 3;
+}
+
 /*
 ** 'math.floor': a GETTABUP and a GETFIELD of what it gives, in one slot.  When
 ** that is a C function, the first pc does both (what jumps to the second finds
@@ -1632,7 +1640,7 @@ static int succs (TR *R, int pc, int *t) {
       t[0] = tgt(R, pc, JIT_HOLE_TARGET); return 1;
     case OP_CALL: case OP_TFORCALL:  /* (ipairs: with the next instruction) */
       if (op == OP_CALL && typesite(R, pc)) return succs(R, pc + 1, t);
-      t[0] = pc + 1;
+      t[0] = pc + 1 + (R->open[pc] == 3);
       if (R->ipair[pc]) t[0] = tgt(R, pc + 1, JIT_HOLE_TARGET);
       t[1] = pc + 2; return 1 + (op == OP_TFORCALL && R->ipair[pc]);
     case OP_TFORLOOP:
@@ -6965,7 +6973,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   for (pc = R->h; pc <= R->e; pc++) R->cold[pc] = (unsigned char)never(R, pc);
   for (pc = R->h; pc <= R->e; pc++) {
     if (GET_OPCODE(R->code[pc]) == OP_NEWTABLE) newsite(R, pc);
-    closeopen(R, pc); fuselib(R, pc);
+    fusesel(R, pc); closeopen(R, pc); fuselib(R, pc);
     if (pc > R->h + 1) { fusediv(R, pc); fuseassert(R, pc); }
   }
   for (pc = R->h; pc <= R->e; pc++)

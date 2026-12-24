@@ -318,6 +318,43 @@ JIT_STENCIL(CALL__isel0) {
 
 #endif
 /*
+** The '...' of 'select(n, ...)' with one result, and the CALL after it: only
+** the argument asked for is copied, from where the extra arguments are.
+*/
+JIT_STENCIL(VARARG__sel) {
+  StkId ra = JIT_RA;
+  TValue *f = s2v(ra - 2);
+  const TValue *sel = s2v(ra - 1);
+  CallInfo *c = JIT_CI;
+  int nx = c->u.l.nextraargs;
+  if (INTR_GUARD(luaJ_select, ra + nx)) {
+    if (ttisinteger(sel)) {
+      lua_Integer i = ivalue(sel);
+      if (i < 0) i += nx + 1;
+      if (i >= 1 || JIT_MUTATED("t1.vararg.selrange")) {
+        if (i <= nx) { setobj(L, f, s2v(c->func.p - nx + (i - 1))); }
+        else { setnilvalue(f); }
+        JIT_GOTO(SKIP);
+      }
+    }
+    else if (ttisstring(sel) && getstr(tsvalue(sel))[0] == '#') {
+      setivalue(f, nx);
+      JIT_GOTO(SKIP);
+    }
+  }
+#if defined(JIT_T2MODE)
+  JIT_GOTO(X0);
+#else
+  JIT_SAVESTATE();
+  luaT_getvarargs(L, ci, ra, -1, -1);
+  JIT_RELOADBASE();
+  JIT_POLL(X1);
+  JIT_NEXT();
+#endif
+}
+
+
+/*
 ** 'table.insert(t, v)' and 'table.remove(t)' (ltablib.c) of a table without
 ** a metatable, when the end of its list is found in the array part next to
 ** the hint, as 'luaH_getn' finds it (same border, same new hint), and an
