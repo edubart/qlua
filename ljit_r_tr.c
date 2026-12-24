@@ -1208,6 +1208,11 @@ static int builtin (TR *R, int pc, int depth) {  /* (deeper: may give up) */
 /* arithmetic with a float result when one operand is a float */
 
 #define ISMOD(op)	((op) == OP_MOD || (op) == OP_MODK)
+#if defined(__FP_FAST_FMA)  /* '//' of floats has stencils */
+#define ISFLOORF(op)	((op) == OP_IDIV || (op) == OP_IDIVK)
+#else
+#define ISFLOORF(op)	0
+#endif
 
 /* bitwise operations: a float operand is converted to an integer */
 #define ISBITOP(op)  (((op) >= OP_BANDK && (op) <= OP_SHRI) ||  \
@@ -1464,7 +1469,8 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     return (yt == TY_FLT && (xt == TY_FLT || op == OP_SHLI || op >= OP_SHL))
            ? P_TM : P_ARITH;
   if (xt == TY_FLT || yt == TY_FLT)
-    return (ISADDMUL(op) || op == OP_ADDI || ISMOD(op)) ? P_ARITH : P_TM;
+    return (ISADDMUL(op) || op == OP_ADDI || ISMOD(op) || ISFLOORF(op))
+           ? P_ARITH : P_TM;
   if ((op == OP_MODK || op == OP_IDIVK) && l_castS2U(y.i) + 1u <= 1u)
     return P_TM;
   return P_ARITH;
@@ -3309,21 +3315,35 @@ static int callflt (TR *R, FltFn f, int d, const Opnd *x, const Opnd *y) {
     return fail(R, "scratch");
   }
   if (n < 0 || !floadf(R, 7, x) || (y != NULL && !floadf(R, n, y))) return 0;
-  it = newitem(R, stidx("t2_fcall%d_%d", 1 + (y != NULL), floatsused(R)));
+  it = newitem(R, stidx("t2_fcall%s_%d", y == NULL ? "1" :
+                        f == FN(luaJ_h_nummod) ? "m" : "2", floatsused(R)));
   if (it < 0) return 0;
   R->items[it].pc0 = (uint64_t)(uintptr_t)f;
   return movereg(R, TY_FLT, d, 7);
 }
 
-/* '^', and '%' of floats */
+/* (EMIT) Fd := x // y */
+static int lowfloor (TR *R, int d, const Opnd *x, Opnd y) {
+  if (!y.isk && y.ty == TY_INT) {  /* (F7 has the other one) */
+    int n = scr(R, TY_FLT);
+    if (n < 0 || !floadf(R, n, &y)) return 0;
+    y.ty = TY_FLT; y.mem = 0; y.reg = n;
+  }
+  return floadf(R, 7, x) && fop(R, "idiv", 7, 7, &y) && movereg(R, TY_FLT, d, 7);
+}
+
+/* '^', and '%' and '//' of floats */
 static int lowpow (TR *R, int pc, int a, const Opnd *x, const Opnd *y) {
-  int d, s, mod = ISMOD(GET_OPCODE(R->code[pc]));
+  OpCode op = GET_OPCODE(R->code[pc]);
+  int d, s;
   if (!def(R, a, TY_FLT, &d)) return 0;
   if (R->mode == M_EMIT &&
-      (!(!mod && y->isk && y->n == 2  /* (as 'luai_numpow') */
+      (!(op != OP_POW && op != OP_POWK && !ISMOD(op)
+         ? lowfloor(R, d, x, *y)
+         : !ISMOD(op) && y->isk && y->n == 2  /* (as 'luai_numpow') */
          ? (s = freg(R, d, x)) >= 0 &&
            newitem(R, stidx("t2_fop_mul_%d_%d_%d", d, s, s)) >= 0
-         : callflt(R, mod ? FN(luaJ_h_nummod) : FN(fpow), d, x, y)) ||
+         : callflt(R, ISMOD(op) ? FN(luaJ_h_nummod) : FN(fpow), d, x, y)) ||
        !stdef(R, a, TY_FLT, d))) return 0;
   return fall(R, pc + 2);
 }
@@ -5300,8 +5320,9 @@ static int lower (TR *R, int n) {
       else if ((!x.isk && !opreg(R, &x, x.slot, a)) ||
                (!y.isk && !opreg(R, &y, y.slot, a))) return 0;
       return (op == OP_POW || op == OP_POWK ||
-              (ISMOD(op) && (x.ty == TY_FLT || y.ty == TY_FLT))) ? lowpow(R, pc, a, &x, &y)
-                                             : arith(R, pc, op, a, &x, &y);
+              ((ISMOD(op) || ISFLOORF(op)) &&
+               (x.ty == TY_FLT || y.ty == TY_FLT)))
+             ? lowpow(R, pc, a, &x, &y) : arith(R, pc, op, a, &x, &y);
     }
     case P_UNM: {
       if (!opreg(R, &x, b, a) || !def(R, a, x.ty, &d)) return 0;
