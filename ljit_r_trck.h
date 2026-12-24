@@ -472,6 +472,12 @@ static int ckbuiltin (Ck *K, CkSt *S) {
   return m;
 }
 
+/* that a closure's upvalues are where those of context 'x' were */
+static uintptr_t ckups (Ck *K, int x) {
+  TR *R = K->R;
+  return FNLAYOUT + (uintptr_t)layoutof(R, 0, R->ctx[x].cl, LY_UPS);
+}
+
 /* node 'm' comes after this one: does its pc? */
 static void cknext (Ck *K, CkSt *S, int m) {
   TR *R = K->R;
@@ -485,6 +491,12 @@ static void cknext (Ck *K, CkSt *S, int m) {
     ck(n != MO_ASSERT || vtype(S, B[1]) || knownfn(S, B[1], FNTRUE),
        "assert of what may be false", 0);
   }
+  for (k = R->inl[K->pc]; k != 0 && R->ctx[k].start != to; ) k = R->ctx[k].alt;
+  ck(k == 0 || R->ctx[k].nups == 0 || knownfn(S, S->L[0][GETARG_A(
+     R->code[K->pc])], ckups(K, k)), "upvalues not checked", k);
+  k = R->ctxof[K->pc];  /* (still, after this instruction) */
+  ck(R->ctxof[to] != k || R->ctx[k].nups == 0 ||
+     knownfn(S, S->L[0][R->ctx[k].off - 1], ckups(K, k)), "upvalues forgotten", k);
   n = succs(R, K->pc + S->two, t);
   if (S->skip) t[0] = K->pc + 1;
   for (k = 0; k < n && t[k] != to; ) k++;
@@ -586,7 +598,11 @@ static void cknolayouts (Ck *K, CkSt *S, int had) {
       if (S->reg[r] == ckarr(S->L[0][i])) S->reg[r] = V_STALE;
   for (i = 0; i < S->nf; i++) {
     uintptr_t k = S->f[i].fn - FNLAYOUT;
-    if (k < (uintptr_t)K->R->nlayout && K->R->layout[k].ty == LY_TPL) continue;
+    if (k < (uintptr_t)K->R->nlayout) {
+      const Layout *y = &K->R->layout[k];
+      if (y->ty == LY_TPL || y->ty == LY_UPS || (y->ty == 0 && y->key != NULL))
+        continue;
+    }
     if (SETSFIELD(in) && k < (uintptr_t)K->R->nlayout) {
       const Layout *y = &K->R->layout[k];
       const void *key = fieldkey(CT(K->R, K->pc)->p, in);
@@ -942,6 +958,14 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
       x = R->ctx[x].alt;
     ck(x != 0 && n >= 0 && R->nodes[n].pc == R->ctx[x].start,
        "another function", n);
+  }
+  else if (IS("tr_chkup")) {  /* (one of them; the last one makes the fact) */
+    const Ctx *c = &R->ctx[R->inl[K->pc]];
+    for (s = 0; s < c->nups && (c->ups[s].b != (int)t->a ||
+         c->ups[s].slot != (int)(t->rb / sizeof(StackValue))); ) s++;
+    ck(s < c->nups && S->mem[ra] == B[a] && (s == 0 || !strcmp(
+       luaJ_stencilname(t[-1].st), "tr_chkup")), "upvalue", ra);
+    if (s == c->nups - 1) know(K, S, B[a], 0, ckups(K, R->inl[K->pc]));
   }
   else if (IS("tr_chkfn")) {
     ck(S->room, "room not checked", ra);
