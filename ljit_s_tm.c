@@ -258,13 +258,29 @@ JIT_STENCIL(newkey_##nm) {  \
 NEWKEY(m, ttisinteger(JIT_vRB), ivalue(JIT_vRB))
 NEWKEY(k, 1, (lua_Integer)JIT_U32(A))
 
-/* a constant that is no object: its value is PC0, its tag B */
+/* a constant that is no object: its value is PC0, its tag B; (b) nil, false or
+   true, which are tags without a value: the lines of the values stay out of the
+   cache */
 #define PSK(ks,K,t)  \
 JIT_STENCIL(psetk_##ks##_##t) {  \
-  PSET(PH(t), K, (lu_byte)JIT_U32(B), v->i = (lua_Integer)JIT_V64(PC0), ) }
+  PSET(PH(t), K, (lu_byte)JIT_U32(B), v->i = (lua_Integer)JIT_V64(PC0), ) }  \
+JIT_STENCIL(psetb_##ks##_##t) {  \
+  PSET(PH(t), K, (lu_byte)JIT_U32(B), (void)v, ) }
 
-/* any value in memory */
+/* any value in memory; (b) a boolean, whose value is not read either */
 #define PMM(ks,K,t)  \
+JIT_STENCIL(pgetb_##ks##_##t) {  \
+  Table *h = PH(t);  \
+  T_ARRIDX(i_, K)  \
+  if (jit_likely(i_ < h->asize) || JIT_MUTATED("t2.getb.bound")) {  \
+    lu_byte tg_ = *(cast(lu_byte*, h->array) + sizeof(unsigned) + i_);  \
+    if (jit_likely(novariant(tg_) == LUA_TBOOLEAN) ||  \
+        JIT_MUTATED("t2.getb.tag")) {  \
+      settt_(JIT_vRA, tg_); JIT_NEXT(); }  \
+  }  \
+  T_COLDREGS();  \
+  { TM_TV(tv, t) T_ARRGET(&tv, t_arrkey(i_), JIT_vRA) }  \
+  T_SLOW() }  \
 JIT_STENCIL(pgetm_##ks##_##t) {  \
   StkId ra = JIT_RA;  \
   TM_TV(tv, t)  \

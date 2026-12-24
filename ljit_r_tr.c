@@ -3514,7 +3514,9 @@ static int lowget (TR *R, int pc) {
   if (R->mode == M_EMIT) {
     int it;
     if (!killcopies(R, a)) return 0;
-    it = t1item(R, stidx("tm_%cgetm%s", t >= 0 ? 'p' : 'a', ks), pc,
+    it = t1item(R, stidx("tm_%cget%c%s", t >= 0 ? 'p' : 'a', t >= 0 &&
+                GET_OPCODE(R->code[pc + 1]) == OP_TEST &&
+                GETARG_A(R->code[pc + 1]) == a ? 'b' : 'm', ks), pc,
                 newslow(R, pc, 0));
     if (it < 0) return 0;
     setkey(R, it, &c, -1);
@@ -3572,7 +3574,8 @@ static int lowset (TR *R, int pc) {
       v.reg = 7;
     }
     it = isreg ? stidx("tm_%cset%c_%d%s", pre, TYC(v.ty), v.reg, ks)
-               : stidx("tm_%cset%c%s", pre, "mk"[vk], ks);
+               : stidx("tm_%cset%c%s", pre, !vk ? 'm' : knum && t >= 0 &&
+                       !ttisnumber(&KT(R, pc)[c]) ? 'b' : 'k', ks);
     if ((it = t1item(R, it, pc, w)) < 0) return 0;
     setkey(R, it, &b, el);
     if (vk && knum && t >= 0) {
