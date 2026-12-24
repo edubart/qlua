@@ -4751,16 +4751,15 @@ static int itemkey (TR *R, const Opnd *o) {
 /* (EMIT) item 'it' has key 'o', in a register ('keyname'); 'el': see 'items' */
 static void setkey (TR *R, int it, const Opnd *o, int el) {
   Item *t = &R->items[it];
-  t->kc = o->isk ? o->reg : -1;
-  t->ko = o->off;
+  t->ko = o->isk ? (uint32_t)o->i - 1 : o->off;
   if (el >= 0) { t->t1pc = -1; t->rb = SLOTS(el); }
 }
 
 /* (EMIT) the end of the name of an array access: the register of the key 'o',
-   or a constant (then its pool index), and the table's register, if any */
+   or a constant, and the table's register, if any */
 static int keyname (TR *R, char *ks, Opnd *o, int t) {
   int s = 0;
-  if (o->isk) { strcpy(ks, "_k"); if ((o->reg = pooli(R, o->i)) < 0) return 0; }
+  if (o->isk) strcpy(ks, "_k");
   else {
     if ((s = iopnd(R, o)) < 0) return 0;
     sprintf(ks, "_%d", s);
@@ -7337,6 +7336,9 @@ static unsigned char *finish (TR *R) {
         else if (item->st == JIT_ST_tm_CALL__lib && rel->id == JIT_HOLE_PC1)
           hv = ADDR(luaJ_libkeep(R->cfn[item->srcpc], &(int){0}));
         else if (rel->id == JIT_HOLE_KO) hv = item->ko;
+        else if (rel->id == JIT_HOLE_KI) hv = (uint64_t)(int32_t)item->ko;
+        else if (rel->id == JIT_HOLE_KV)
+          hv = ~(uint64_t)(int32_t)item->ko * sizeof(Value);
         else if (item->baked && rel->id == JIT_HOLE_B) hv = item->bn[0].off;
         else if (item->baked && rel->id == JIT_HOLE_C) hv = item->bn[0].lsz;
         else if (item->baked == 2 && rel->id == JIT_HOLE_A) hv = item->bn[1].off;

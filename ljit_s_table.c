@@ -486,15 +486,17 @@ TValue *t_hgetobj (const Table *h, const TValue *key) {
    GCC would turn it into '-k' (a copy and a 'neg') if it saw the origin */
 #define T_ARRIDX(u,k)  \
   lua_Unsigned u = l_castS2U(k) - 1u; __asm__("" : "+r"(u));
+/* its tag and value, and the key again on a cold path */
+#define T_ARRTAG(arr,u)	(*(cast(lu_byte*, arr) + sizeof(unsigned) + (u)))
+#define T_ARRVAL(arr,u)	((arr)[(lua_Integer)~(u)])
+#define T_ARRKEY(u)	t_arrkey(u)
 
 /* may value 'u' of 'h', which has a metatable, be assigned without
    '__newindex'?  (cold: shares no address with the usual path) */
-static inline __attribute__((always_inline))
-int t_arrsetok (const Table *h, Value *arr, lua_Unsigned u) {
-  __asm__("" : "+r"(u));
-  return !tagisempty(*(cast(lu_byte*, arr) + sizeof(unsigned) + u)) ||
-         (h->metatable->flags & (1u << TM_NEWINDEX));
-}
+#define T_ARRSETOK(h,arr,u)  ({  \
+  Value *a_ = (arr);  \
+  __asm__("" : "+r"(a_));  \
+  !tagisempty(T_ARRTAG(a_, u)) || (h->metatable->flags & (1u << TM_NEWINDEX)); })
 
 /* the key again (cold, as above) */
 static inline __attribute__((always_inline))
@@ -509,8 +511,8 @@ lua_Integer t_arrkey (lua_Unsigned u) {
     T_ARRIDX(u_, key)  \
     if (jit_likely(u_ < h_->asize || JIT_MUTATED("t1.arrget.bound"))) {  \
       Value *arr_ = h_->array;  \
-      lu_byte tag_ = *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_);  \
-      Value v_ = arr_[(lua_Integer)~u_];  \
+      lu_byte tag_ = T_ARRTAG(arr_, u_);  \
+      Value v_ = T_ARRVAL(arr_, u_);  \
       TValue *res_ = (res);  \
       if (jit_likely(!tagisempty(tag_) || JIT_MUTATED("t1.arrget.empty"))) {  \
         res_->value_ = v_; settt_(res_, tag_);  \
@@ -531,7 +533,7 @@ lua_Integer t_arrkey (lua_Unsigned u) {
     }  \
     else {  /* the hash part: getintfromhash */  \
       const Table *g_ = t_cold(h_);  \
-      const TValue *hs_ = t_hgetint(g_, t_arrkey(u_));  \
+      const TValue *hs_ = t_hgetint(g_, T_ARRKEY(u_));  \
       TValue *res_ = (res);  \
       if (jit_likely(hs_ != NULL) && (jit_likely(!isempty(hs_)) ||  \
                                       JIT_MUTATED("t1.hashint.nonempty"))) {  \
@@ -558,8 +560,8 @@ lua_Integer t_arrkey (lua_Unsigned u) {
          write that misses the cache does not wait for it) */  \
       if (jit_likely(!JIT_ISNZ(h_->metatable)) ||  \
           JIT_MUTATED("t1.arrset.newindex") ||  \
-          t_arrsetok(h_, arr_, u_)) {  \
-        *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_) = vt_; arr_[(lua_Integer)~u_] = vv_;  \
+          T_ARRSETOK(h_, arr_, u_)) {  \
+        T_ARRTAG(arr_, u_) = vt_; T_ARRVAL(arr_, u_) = vv_;  \
         T_BARRIERNEXT(h_, vt_, vv_)  \
       }  \
     }  \
@@ -569,7 +571,7 @@ lua_Integer t_arrkey (lua_Unsigned u) {
          consults '__newindex'); an empty or absent slot goes to the  \
          generic path (__newindex, a new key, a rehash) */  \
       Table *g_ = t_cold(h_);  \
-      TValue *hs_ = t_hgetint(g_, t_arrkey(u_));  \
+      TValue *hs_ = t_hgetint(g_, T_ARRKEY(u_));  \
       if (hs_ != NULL && (jit_likely(!isempty(hs_)) ||  \
                           JIT_MUTATED("t1.hashint.setnonempty"))) {  \
         const TValue *val_ = (val);  \

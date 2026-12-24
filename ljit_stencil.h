@@ -220,6 +220,8 @@ JIT_DECL_HOLE(BX); JIT_DECL_HOLE(AX); JIT_DECL_HOLE(K);
 JIT_DECL_HOLE(CALLST); JIT_DECL_HOLE(NPARAMS); JIT_DECL_HOLE(FSIZE);
 /* tier 2: what is added to an integer key: a number in [0, 255] plus 127 */
 JIT_DECL_HOLE(KO);
+/* tier 2: a constant key: its index in an array, and the offset of its value */
+JIT_DECL_HOLE(KI); JIT_DECL_HOLE(KV);
 /* signed operands */
 JIT_DECL_HOLE(SB); JIT_DECL_HOLE(SC); JIT_DECL_HOLE(SBX);
 /* constant-derived values (0 when K[B] is not an integer fitting in 32
@@ -324,6 +326,9 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 #endif
 #if !defined(JIT_EQ8)
 #define JIT_EQ8(m,h)	((m) == JIT_U32(h))
+#endif
+#if !defined(JIT_DISP)  /* JIT_S32 that becomes part of an instruction */
+#define JIT_DISP(h)	JIT_S32(h)
 #endif
 #if !defined(JIT_PLUSS32)
 #define JIT_PLUSS32(i,h)	intop(+, i, (int64_t)JIT_S32(h))
