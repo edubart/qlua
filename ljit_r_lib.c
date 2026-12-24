@@ -338,7 +338,7 @@ static int f_remove (lua_State *L, StkId a, int n) {
 }
 
 
-static int f_insert (lua_State *L, StkId a, int n) {
+static int insertat (lua_State *L, StkId a, int n, int grow) {
   lua_Unsigned e, pos;  /* C indices */
   TValue *v = s2v(a + n - 1);
   Table *t = rawtable(a, n);
@@ -346,7 +346,7 @@ static int f_insert (lua_State *L, StkId a, int n) {
   pos = e = luaH_getn(L, t);  /* first empty element */
   /* a full array grows (the table is left in the dead slot) */
   if (e == t->asize && ok("insert.append", n == 2))
-    return luaJ_append(L, s2v(a), l_castU2S(e) + 1, v) ? 0 : REFUSE;
+    return (grow && luaJ_append(L, s2v(a), l_castU2S(e) + 1, v)) ? 0 : REFUSE;
   if (!ok("insert.room", e < t->asize)) return REFUSE;
   if (n == 3) {
     lua_Integer p;
@@ -368,6 +368,15 @@ static int f_insert (lua_State *L, StkId a, int n) {
   if (!luaJ_mutated("t1.lib.insert.barrier"))
     luaC_barrierback(L, obj2gco(t), v);
   return 0;
+}
+
+static int f_insert (lua_State *L, StkId a, int n) {
+  return insertat(L, a, n, 1);
+}
+
+/* the same for a table that has room for it */
+static int f_insertin (lua_State *L, StkId a, int n) {
+  return insertat(L, a, n, 0);
 }
 
 
@@ -585,15 +594,17 @@ static int f_tostring (lua_State *L, StkId a, int n) {
 }
 
 
-static const struct { char lib; const char *name; JitLibFn f; } fasts[] = {
-  {'t', "concat", f_concat}, {'t', "unpack", f_unpack},
-  {'t', "remove", f_remove}, {'t', "insert", f_insert},
-  {'m', "min", f_min}, {'m', "max", f_max},
-  {'s', "byte", f_byte},
-  {'s', "lower", f_lower}, {'s', "upper", f_upper},
-  {'s', "format", f_format},
-  {'b', "setmetatable", f_setmetatable}, {'b', "ipairs", f_ipairs},
-  {'b', "tostring", f_tostring},
+/* 'kind': see 'luaJ_libkeep' */
+static const struct { char lib; const char *name; JitLibFn f; int kind; }
+fasts[] = {
+  {'t', "concat", f_concat, 1}, {'t', "unpack", f_unpack, 0},
+  {'t', "remove", f_remove, 3}, {'t', "insert", f_insert, 2},
+  {'m', "min", f_min, 1}, {'m', "max", f_max, 1},
+  {'s', "byte", f_byte, 0},
+  {'s', "lower", f_lower, 1}, {'s', "upper", f_upper, 1},
+  {'s', "format", f_format, 1},
+  {'b', "setmetatable", f_setmetatable, 0}, {'b', "ipairs", f_ipairs, 0},
+  {'b', "tostring", f_tostring, 1},
 };
 
 
@@ -607,6 +618,22 @@ lua_CFunction luaJ_libfn (char lib, const char *name) {
                          (name[1] == 'y') ? luaJ_type : luaJ_tostring;
   while (strcmp(r->name, name) != 0) r++;  /* (it is there) */
   return r->func;
+}
+
+
+/* the fast version of 'cf' for regions, which go on with what they know of
+   tables: it resizes none, changes no metatable, and pushes four values at most
+   ('vslots'); or there is none.  '*kind': bit 0: it has one result, always (else
+   none); bit 1: it changes items */
+JitLibFn luaJ_libkeep (lua_CFunction cf, int *kind) {
+  size_t i;
+  for (i = 0; i < sizeof(fasts) / sizeof(fasts[0]); i++)
+    if (fasts[i].kind && luaJ_libfn(fasts[i].lib, fasts[i].name) == cf) {
+      *kind = fasts[i].kind;
+      return *kind == 2 ? f_insertin : fasts[i].f;
+    }
+  *kind = 0;
+  return NULL;
 }
 
 

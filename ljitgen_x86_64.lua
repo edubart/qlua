@@ -93,7 +93,7 @@ end
 -- puts its result there.  They keep I7 (T2_KEEP, ljit_t2regs.h), but for those
 -- that leave the region or have all registers in their slots.  (Failed
 -- assertions do not return)
-local callers = { "^t2_fcall[12m]_", "^tm_LEN$", "^tm_newt_5_",
+local callers = { "^t2_fcall[12m]_", "^tm_LEN$", "^tm_CALL__lib$", "^tm_newt_5_",
                   "^tr_deopt$", "^t2_probe$", "^tr_real$", "^tr_gcstep$",
                   "^tr_moreroom$" }
 local function hasi5 (name)

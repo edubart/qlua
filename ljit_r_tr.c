@@ -378,8 +378,7 @@ typedef struct TR {
   short *ctxof;            /* [vn] */
   int *retto;              /* [vn] where an inlined return goes, or -1 */
   short *inl;              /* [vn] context a CALL is inlined as, or 0 */
-  unsigned char *open;     /* [vn] a builtin's call that was open: 'closeopen'
-                              (2: of table.remove, by its tier-1 template);
+  unsigned char *open;     /* [vn] a builtin's call that was open: 'closeopen';
                               a GETTABUP: 'fuselib' */
   unsigned char *ipair;    /* [vn] the TFORCALL of a loop over 'ipairs', and the
                               call of 'ipairs' before it: 'isipairs' */
@@ -1134,9 +1133,31 @@ static int wasupv (TR *R, int pc) {
          op != GET_OPCODE(c->p->code[pc - c->start]);
 }
 
+/* the library function called at 'pc' if it has a fast version for regions, which
+   has not refused again and again; its 'kind' ('luaJ_libkeep') */
+static const TValue *specval (TR *R, int pc, int s, int depth, int *ty);
+static int memo (TR *R, int (*f) (TR *R, int pc, int s), uint32_t what,
+                 int pc, int s);
+static lua_CFunction libfn (TR *R, int pc) {
+  int ty;
+  const TValue *v = specval(R, pc, GETARG_A(R->code[pc]), 0, &ty);
+  return (v != NULL && ttislcf(v)) ? fvalue(v) : NULL;
+}
+static int libkind_ (TR *R, int pc, int s) {
+  Instruction i = R->code[pc];
+  int kind = 0;
+  UNUSED(s);
+  if (GET_OPCODE(i) == OP_CALL && GETARG_B(i) != 0 && GETARG_C(i) != 0 &&
+      R->inl[pc] == 0 && findfb(R, pc, GETARG_A(i), 3) == NULL)
+    luaJ_libkeep(libfn(R, pc), &kind);
+  return kind;
+}
+static int libkind (TR *R, int pc) { return memo(R, libkind_, 3, pc, 1); }
+
 /* the register-preserving copy of the tier-1 stencil of 'pc', or -1 */
 static int tmst (TR *R, int pc) {
   OpCode op = GET_OPCODE(R->code[pc]);
+  int st;
   if (wasupv(R, pc))
     return stidx(op == OP_GETFIELD ? "tm_GETFIELD" : GETARG_k(R->code[pc]) ?
                  "tm_SETFIELD__k" : "tm_SETFIELD");
@@ -1144,13 +1165,13 @@ static int tmst (TR *R, int pc) {
                            op == OP_GETTABUP || op == OP_SETTABUP))
     return -1;  /* (they use the running closure) */
   if (op == OP_CALL && GETARG_B(R->code[pc]) == 0) return -1;
-  if (op == OP_CALL && R->open[pc] == 2) return JIT_ST_tm_CALL__tremove;
   if (op == OP_SETLIST && GETARG_vB(R->code[pc]) == 0) return -1;
-  return stidx("tm_%s", luaJ_stencilname(PI(R, pc)->st));
+  st = stidx("tm_%s", luaJ_stencilname(PI(R, pc)->st));
+  return (st < 0 && libkind(R, pc)) ? JIT_ST_tm_CALL__lib : st;
 }
 /* does it have one for the library function called at 'pc'? */
 static int tmintr (TR *R, int pc) {
-  return R->open[pc] == 2 ||
+  return libkind(R, pc) ||
          (luaJ_intr_cfn(PI(R, pc)->st) != NULL && tmst(R, pc) >= 0);
 }
 
@@ -1508,14 +1529,11 @@ static void closeopen (TR *R, int pc) {
   SET_OPCODE(*i, OP_CALL); SETARG_C(*i, 2);
   m = builtin(R, pc, 0);  /* (it may go by the name alone) */
   v = specval(R, pc, GETARG_A(old), 0, &ty);
-  if (GETARG_B(old) == 2 && v != NULL && ttislcf(v) &&
-      fvalue(v) == luaJ_intr_cfn(JIT_ST_CALL__tremove)) m = 2;
-  else if (m == MO_NONE || m == MO_ASSERT ||
+  if (!(libkind(R, pc) & 1) && (m == MO_NONE || m == MO_ASSERT ||
       ((ty = kind(R, pc, guessn)) != P_MATH && ty != P_MIXMM && ty != P_SETMT &&
        !tmintr(R, pc)) ||
-      (v != NULL && !(ttislcf(v) && fvalue(v) == R->fns[m]))) { *i = old; return; }
-  else m = 1;
-  R->open[pc] = cast_uchar(m);
+      (v != NULL && !(ttislcf(v) && fvalue(v) == R->fns[m])))) { *i = old; return; }
+  R->open[pc] = 1;
   op = GET_OPCODE(*q);
   if (op == OP_CALL || op == OP_TAILCALL)
     SETARG_B(*q, GETARG_A(*i) - GETARG_A(*q) + 1);
@@ -3315,13 +3333,16 @@ static int memop (TR *R, int pc) {
   if (op == OP_CALL && R->ctxof[pc] > 0 && !builtinroom(R, pc, CALLTOP(R, pc))) return 0;
   if (R->mode == M_EMIT) {
     if ((it = t1item(R, st, pc, w)) < 0) return 0;
+    if (st == JIT_ST_tm_CALL__lib)
+      R->items[it].x1 = newexit(R, EX_GUARD, pc, pc, a, 3);
     bakemem(R, it, pc);
   }
   if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK))) R->cur[v] = ST_OK;
   for (s = lo; s < hi && s < R->nr; s++) R->cur[s] = 0;
   if (op == OP_SETUPVAL) forgetupv(R);
   if (op == OP_CALL && (st == JIT_ST_tm_CALL__tinsert ||
-       st == JIT_ST_tm_CALL__tremove || st == JIT_ST_tm_CALL__tremove0) &&
+       st == JIT_ST_tm_CALL__tremove || st == JIT_ST_tm_CALL__tremove0 ||
+       (st == JIT_ST_tm_CALL__lib && libkind(R, pc) >= 2)) &&
       !luaJ_mutated("t2.tab.items")) {  /* another item, or none */
     noitems(R, -1); forget(R, R->itemf);
     if (R->cend) R->cur[CARRY(R)] = R->cur[CARRY(R) + 1] = 0;
@@ -6013,8 +6034,15 @@ static unsigned char *finish (TR *R) {
         else if (rel->id == JIT_HOLE_ENTRY)
           hv = (uint64_t)(uintptr_t)CT(R, item->t1pc)->p->jit_entry;
         else if (rel->id == JIT_HOLE_PC0 && (item->pc0 != 0 || item->baked)) hv = item->pc0;
-        else if (rel->id == JIT_HOLE_CFN && R->open[item->srcpc] == 2)
-          hv = (uint64_t)(uintptr_t)luaJ_intr_cfn(JIT_ST_CALL__tremove);
+        else if (item->st == JIT_ST_tm_CALL__lib && (rel->id == JIT_HOLE_CFN ||
+                 rel->id == JIT_HOLE_PC1 || rel->id == JIT_HOLE_RB || rel->id == JIT_HOLE_C)) {
+          int kind, q = item->srcpc;  /* (it may have been open) */
+          lua_CFunction fn = libfn(R, q);
+          hv = rel->id == JIT_HOLE_C ? (uint64_t)GETARG_C(R->code[q]) :
+               rel->id == JIT_HOLE_RB ? GETARG_B(R->code[q]) * sizeof(StackValue) :
+               rel->id == JIT_HOLE_CFN ? (uint64_t)(uintptr_t)fn :
+               (uint64_t)(uintptr_t)luaJ_libkeep(fn, &kind);
+        }
         else if (rel->id == JIT_HOLE_KO) hv = item->ko;
         else if (item->baked && rel->id == JIT_HOLE_B) hv = item->noff;
         else if (item->baked && rel->id == JIT_HOLE_C) hv = item->nlsz;

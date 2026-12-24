@@ -393,6 +393,29 @@ TREMOVE(CALL__tremove, 1)
 TREMOVE(CALL__tremove0, 0)
 
 
+#if defined(JIT_T2MODE)
+/*
+** Any library function with a fast version (PC1: 'luaJ_libkeep'), for a fixed
+** number of arguments and results.  When it refuses for the collector's sake
+** tier 1 does the call this time; otherwise the site may be better off without.
+*/
+JIT_STENCIL(CALL__lib) {
+  INTR_PRE
+  if (jit_likely(JIT_CALLSOK && ttislcf(f)) &&  /* ('|': one call below) */
+      jit_likely((fvalue(f) == (lua_CFunction)JIT_U64(CFN)) |
+                 JIT_MUTATED("t2.lib.id"))) {
+    int ok;
+    L->top.p = top;
+    T2_KEEP(ok = luaJ_libfast(L, JIT_CI, ra, (int)JIT_U32(C) - 1,
+                              (JitLibFn)JIT_U64(PC1)))
+    if (jit_likely(ok)) JIT_NEXT();
+    if (G(L)->GCdebt <= 0) JIT_GOTO(X0);
+  }
+  JIT_GOTO(X1);
+}
+#endif
+
+
 /*
 ** {======================================================
 ** The math library (lmathlib.c): functions of one number.  Each computes
