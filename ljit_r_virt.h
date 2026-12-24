@@ -17,6 +17,10 @@
 ** that have it, so it stays one table.  So do exits, and edges to nodes where
 ** other paths do not have it as such; but not for slots that nobody reads any
 ** more, not even as a local variable ('live').
+**   A table that a variable takes into the next turn of a loop ('acc = acc +
+** d') would be another one at the loop's head on each way there, and so get
+** real.  Such a variable has a virtual table of its own (its HOME, 'homefor'),
+** and what is assigned to it moves there with all fields ('tohome').
 **   Nothing of this runs a collection.  When one is due where a region makes
 ** a table it leaves; and every exit that made one looks, with all frames in
 ** place (tr_gcstep).
@@ -26,7 +30,7 @@
 static int vsite (TR *R, int pc) {
   int k;
   for (k = 0; k < R->nv && R->vo[k].pc != pc; k++) ;
-  return (k < R->nv && R->vo[k].f != 0 && R->vo[k].n > 0) ? k : -1;
+  return (k < R->nv && R->vo[k].f != 0 && R->vo[k].n > 0 && !R->vo[k].home) ? k : -1;
 }
 
 /* (MARK) an instruction worth 'n' is saved; in loops behind the constructor it
@@ -233,23 +237,95 @@ static int reads (TR *R, int pc, int *lo, int *hi) {
     case OP_SETLIST:
       if (GETARG_vB(i) != 0) *hi = a + 1 + (int)GETARG_vB(i);
       return -1;
-    case OP_CLOSE: case OP_TBC: return -1;
+    case OP_CLOSE: return 0;  /* (tier 1 made what is to be closed, in memory;
+                                 for upvalues see 'captured') */
+    case OP_TBC: return -1;
     case OP_CLOSURE: case OP_GETVARG: case OP_VARARG: *lo = 0; return -1;
     case OP_RETURN0: return 0;
     default: return regargs(i) & ~(testAMode(op) ? 1 : 0);
   }
 }
 
+/* A virtual table that lives into the next turn of a loop, as in
+   'sum = sum + v * k': while its constructor makes the next one it is in use
+   still.  So the variable 's', which has it at the head of the loop, gets a
+   virtual table of its own, and where the one of 'o' is assigned to it at 'pc'
+   that one takes over all fields ('tohome').  All ways to the head of the loop
+   then have the same virtual table there */
+static int homeof (TR *R, int s) {
+  int k;
+  for (k = 0; k < R->nv && R->vo[k].home != s; k++) ;
+  return (k < R->nv && R->vo[k].f != 0) ? k : -1;
+}
+
+static void newhome (TR *R, const VObj *o, int pc, int s) {
+  const Ctx *c = CT(R, pc);
+  int q, t, end = c->start + c->n;
+  if (R->nv == VMAX || homeof(R, s) >= 0 || R->nr + o->n + 1 > 200) return;
+  for (q = pc; q < end; q++) {
+    OpCode op = GET_OPCODE(R->code[q]);
+    if (!inr(R, q) || R->retto[q] >= 0 ||
+        (op != OP_JMP && op != OP_FORLOOP && op != OP_TFORLOOP)) continue;
+    t = tgt(R, q, JIT_HOLE_TARGET);
+    if (t <= pc && inr(R, t) && islocal(R, t, s)) {
+      VObj *h = &R->vo[R->nv++];
+      *h = *o;
+      h->home = s; h->f = R->nr; R->nr += o->n + 1;
+      return;
+    }
+  }
+}
+
+/* may the table 'v' of a constructor become the one of variable 's'?  It must be
+   complete, with the same keys; and nobody else may have the last one.  'd': the
+   state before.  Returns its number, or -1 */
+static int homefor (TR *R, State v, int s, const State *d) {
+  int p = homeof(R, s), k = SRC(v), j;
+  const VObj *o = &R->vo[k], *h = &R->vo[p < 0 ? 0 : p];
+  if (p < 0 || !ISVT(v) || o->home || VTCOUNT(v) != o->n || o->n != h->n)
+    return -1;
+  for (j = 0; j < o->n; j++)
+    if (o->key[j] != h->key[j] || (o->key[j] == NULL && o->ikey[j] != h->ikey[j]))
+      return -1;
+  for (j = 0; j < R->nr; j++)
+    if (j != s && ISVTOF(d[j], p) && !luaJ_mutated("t2.home.used")) return -1;
+  return p;
+}
+
+/* is slot 's' a field of such a table? */
+static int homefield (TR *R, int s) {
+  int k;
+  for (k = 0; s >= R->nf && k < R->nv; k++)
+    if (R->vo[k].home && s >= R->vo[k].f && s < VMETA(&R->vo[k])) return 1;
+  return 0;
+}
+
+/* slot 'a' got a value */
+static int tohome (TR *R, int a) {
+  State v = R->cur[a];
+  int p = R->nv > 0 ? homefor(R, v, a, R->cur) : -1, k = SRC(v), j, s;
+  if (p < 0) return 1;
+  j = R->vo[p].f; s = R->vo[k].f;
+  if (!killslots(R, j, j + R->vo[k].n + 1)) return 0;
+  for (; s < VMETA(&R->vo[k]) + ((v & VT_META) != 0); s++, j++)
+    if (!copyslot(R, j, s)) return 0;
+  for (s = 0; s < R->nr; s++)
+    if (ISVTOF(R->cur[s], k)) R->cur[s] = (v & ~VT(0xff)) | VT(p);
+  return 1;
+}
+
 /* does the virtual table made at 'pc' surely escape: is the first use of it, after
-   its constructor and before any branch, one that needs a table? */
-static int escapes (TR *R, int pc, const VObj *o) {
-  int s = GETARG_A(R->code[pc]), q = pc + 2, n, s0 = s;
+   its constructor and before any branch, one that needs a table?  With 'home',
+   its 'newhome' */
+static int escapes (TR *R, const VObj *o, int home) {
+  int s = GETARG_A(R->code[o->pc]), q = o->pc + 2, n, s0 = s;
   for (n = 0; n < 60 && inr(R, q); n++) {
     Instruction i = R->code[q];
     OpCode op = GET_OPCODE(i);
     int a = GETARG_A(i), lo, hi, m, next = q + 1, was = s;
     if (R->retto[q] >= 0) {
       if (op != OP_MOVE || s != GETARG_B(i)) return 0;
+      if (home) newhome(R, o, CT(R, q)->callpc, a);
       s = a; q = R->retto[q]; continue;
     }
     if (R->inl[q] || R->cold[q]) return 0;
@@ -258,7 +334,10 @@ static int escapes (TR *R, int pc, const VObj *o) {
       s = GETARG_C(i) == 1 ? s0 : a;
     else if (op == OP_CALL && builtin(R, q, 0) == MO_TYPE) ;
     else if (op == OP_SETLIST && s == a) ;  /* (its own) */
-    else if (op == OP_MOVE && GETARG_B(i) == s) { s0 = s; s = a; }  /* (goes on in that one) */
+    else if (op == OP_MOVE && GETARG_B(i) == s) {  /* (goes on in that one) */
+      if (home) newhome(R, o, q, a);
+      s0 = s; s = a;
+    }
     else if (m < 0 ? (s >= lo && s < hi) : ((m & 4) && GETARG_C(i) == s)) {
       if (op == OP_SETFIELD || op == OP_SETI || op == OP_SETLIST)
         return !invctor(R, q);
@@ -323,7 +402,7 @@ static int vlosers (TR *R) {
     if (o->f == 0) continue;
     if (2 * o->gain < 3 * o->loss && !virtall()) {
       o->f = 0; any = 1;
-      R->r->created |= vbit(R, k);
+      if (!o->home) R->r->created |= vbit(R, k);
     }
     else {
       if (o->gain > o->loss) R->gain += o->gain - o->loss;
@@ -338,17 +417,19 @@ static int vlosers (TR *R) {
 /* the slots of their fields, behind those of all frames (and a few more: a C
    function's result, 'lowmath') */
 static void vslots (TR *R) {
-  int k, any = 0;
+  int k, n, any = 0;
   R->nf = R->nr;
   if (R->nv == 0) return;
   R->nr += 4;
   for (k = 0; k < R->nv; k++) {
     VObj *o = &R->vo[k];
-    if (R->nr + o->n + 1 > 200 || o->n == 0 || (!virtall() && (escapes(R, o->pc, o) ||
+    if (R->nr + o->n + 1 > 200 || o->n == 0 || (!virtall() && (escapes(R, o, 0) ||
         (R->r->created & vbit(R, k)) != 0))) { o->f = 0; continue; }
     o->f = R->nr; R->nr += o->n + 1; any = 1;
   }
-  R->nguess = R->nv;
+  R->nguess = n = R->nv;
+  for (k = 0; k < n; k++)
+    if (R->vo[k].f != 0) (void)escapes(R, &R->vo[k], 1);
   if (!any) { R->nv = 0; R->nr = R->nf; }
 }
 

@@ -132,7 +132,7 @@ do
   local keep = function (s, n) return s.v + n + #up end
   Weak.__index = Leaf; Weak.add = keep
   local o = setmetatable({v = 1, w = 2}, setmetatable({__index = Weak}, nil))
-  local function loop (o, n) local s, t = 0 for i = 1, n do s = s + o:add(1) t = {s} end return s end
+  local function loop (o, n) local s = 0 for i = 1, n do s = s + o:add(1) Made = {s} end return s end
   for i = 1, 60 do loop(o, 50) end
   keep = nil
   print(pcall(loop, o, 0)); collectgarbage()
