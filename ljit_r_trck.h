@@ -57,7 +57,8 @@ typedef struct CkSt {
   int mix;  /* math.min or max of numbers of two types: in memory */
   int top;  /* the slot of L->top after a builtin that was open, or 0 */
   int two;  /* 2: this division did the call of math.floor too ('lowdivfl');
-               1: this GETUPVAL the GETTABLE after it ('lowgetupval_c') */
+               1: this GETUPVAL the GETTABLE after it ('lowgetupval_c'), or
+               this load the test after it ('looks') */
   int setmt;  /* setmetatable ran */
   int leaves;  /* this is an exit */
   int is;  /* the test of a type: 1: succeeded, 2: failed; 3: a comparison */
@@ -793,15 +794,15 @@ static void ckway (Ck *K, const CkSt *S, int to) {
        ty && !ttisnumber(&KT(R, K->pc)[GETARG_B(i)])), "test left out", a);
     ck(to == wayof(R, K->pc, t), "goes the other way", to);
   }
-  if (GET_OPCODE(i) != OP_CALL || R->inl[K->pc] || S->t1call ||
-      !(ty = typesite(R, K->pc))) return;
+  if (!(is && S->two) && (GET_OPCODE(i) != OP_CALL || R->inl[K->pc] || S->t1call ||
+      !(ty = typesite(R, K->pc)))) return;
   if (is == 0) {
     int t = ckvt(R, x) >= 0 ? TY_TAB : vtype(S, x);
     ck(t != TY_UNK, "type not known", a + 1);
     is = (t == TY_TAB ? LUA_TTABLE : LUA_TNUMBER) == ty - 1 ? 1 : 2;
   }
   ck(to == wayof(R, K->pc + 1, is == 1), "goes the other way", to);
-  ck(!inr(R, to) || !BIT(LV(R, to), a), "result of type is read", a);
+  ck(!inr(R, to) || !BIT(LV(R, to), a), "what is only tested is read", a);
 }
 
 /* what the call of builtin 'n' needs was checked */
@@ -1052,18 +1053,19 @@ static void ckstored (Ck *K, CkSt *S, int has) {
   if (ty != TY_FLT) cknoitems(K, S, -1);
 }
 /* a table access: <..get|set><type or m><_register>_<key>_<table> */
-static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
+static void cktab (Ck *K, CkSt *S, CkSt *J, const Item *t, const char *nm) {
   Instruction i = K->R->code[K->pc];
   const Val *B = S->L[0];
   int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), c = getarg(i, POS_C, SIZE_C);
   int op = GET_OPCODE(i);
-  int get = strstr(nm, "get") != NULL;
+  int look = strncmp(nm + 1, "look", 4) == 0;
+  int get = look || strstr(nm, "get") != NULL;
   int tab = (SETSFIELD(i) || op == OP_GETTABUP) ? cktabof(K) : get ? b : a;
   int key = get ? c : b, ip = (op == OP_TFORCALL);
   const Val *Bk = B;
   Val next[256];
   const char *p = strchr(nm, '_') + 1, *v = p;
-  int m = p[-2], ty = ckty(m), fld = strchr("bfysqo", nm[0]) != NULL;
+  int m = look ? 'm' : p[-2], ty = ckty(m), fld = strchr("bfysqo", nm[0]) != NULL;
   if (ip) {  /* ipairs: the item after the index */
     ck(K->R->ipair[K->pc] && get, "no ipairs", a);
     tab = a + 1; a += 4; key = 0; next[0] = arithval('+', B[tab + 2], vint(1));
@@ -1130,6 +1132,17 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
     REG(TY_FLT, v) = S->L[1][a] = S->L[1][a] | 1;
   }
   else if (get && ty) REG(ty, v) = know(K, S, S->L[1][a], ty, 0);
+  else if (look) {  /* the test after it, too */
+    const Instruction j = K->R->code[K->pc + 1];
+    const TValue *kb = &KT(K->R, K->pc)[GETARG_B(j)];
+    ck(GETARG_A(j) == a && !K->R->pred[K->pc + 1] && (p = strchr(nm, '_')) &&
+       (p[-1] == 'v' ? GET_OPCODE(j) == OP_TEST : GET_OPCODE(j) == OP_EQK &&
+        (p[-1] == 'n' ? ttisnil(kb) : ttisshrstring(kb) &&
+         t->baked == 2 &&
+         t->pc1 == (uint64_t)(uintptr_t)tsvalue(kb))), "another test", a);
+    S->two = J->two = 1;
+    S->is = p[-1] == 'n' ? 2 : 1; J->is = 3 - S->is;
+  }
   else if (get) S->mem[a] = S->L[1][a];
   else if (ty) ck(ckopnd(K, S, t, ty, v) == B[c], "value", c);
   else if (m == 'm') ck(S->mem[c] == B[c], "value", c);
@@ -1880,7 +1893,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     REG(TY_INT, p) = ckarr(S->mem[rb]);
   }
   else if (t->t1pc >= 0 || op == OP_TFORCALL || IS("tm_rget") || IS("tm_rset") || IS("tm_xget") ||
-           IS("tm_xset") || IS("tm_natm")) cktab(K, S, t, nm + 3);
+           IS("tm_xset") || IS("tm_natm")) cktab(K, S, J, t, nm + 3);
   else ckfail(K, "unknown stencil", 0);
 }
 static void ckitem (Ck *K, CkSt *S, CkSt *J) {

@@ -4562,6 +4562,46 @@ static int tabscr (TR *R, int s, const Opnd *o) {
   return ldslot(R, TY_TAB, ISCR, s) ? ISCR : -1;
 }
 
+static int wayof (TR *R, int pc, int c);
+/*
+** Does the instruction after the load at 'pc' test its value, which nobody else
+** uses?  Then the load does it, and stores nothing: v: is it true?  n: is it not
+** nil?  s: is it this short string?  't': the table's register, or -1
+*/
+static int looks (TR *R, int pc, int t) {
+  Instruction i = R->code[pc + 1];
+  int k, a = GETARG_A(R->code[pc]), m = R->nodes[R->n].succ[0];
+  int isk = GET_OPCODE(i) == OP_EQK;
+  const TValue *kb = isk ? &KT(R, pc)[GETARG_B(i)] : NULL;
+  if (R->mode == M_EMIT ? m < 0 || R->nodes[m].pc == pc + 1
+                        : t < 0 && TYPE(R->cur[srcof(R, GETARG_B(R->code[pc]))]) != TY_TAB)
+    return 0;  /* (else it is known now where the ways go) */
+  if (!inr(R, pc + 1) || GETARG_A(i) != a || R->pred[pc + 1] || R->retto[pc] >= 0 ||
+      !(isk ? ttisnil(kb) || ttisshrstring(kb) : GET_OPCODE(i) == OP_TEST)) return 0;
+  for (k = 0; k < 2; k++) {
+    int to = wayof(R, pc + 1, k);
+    if (!inr(R, to) || (BIT(LV(R, to), a) && !luaJ_mutated("t2.look.use"))) return 0;
+  }
+  return !isk ? 'v' : ttisnil(kb) ? 'n' : 's';
+}
+
+/* ... its item 'it' and the two ways */
+static int looked (TR *R, int pc, int how, int it) {
+  int yes = wayof(R, pc + 1, how != 'n'), no = wayof(R, pc + 1, how == 'n');
+  Ref r;
+  if (it < 0 || !defmem(R, GETARG_A(R->code[pc])) ||
+      !branch(R, no, no <= pc, &r)) return 0;
+  if (R->mode == M_EMIT) {
+    R->items[it].target = r;
+    R->items[it].cont = ref(K_ITEM, it + 1);
+    if (how == 's') {
+      R->items[it].baked = 2;  /* ('pc1' is not the one of tier 1) */
+      R->items[it].pc1 = ADDR(tsvalue(&KT(R, pc)[GETARG_B(R->code[pc + 1])]));
+    }
+  }
+  return yes <= pc ? jumpback(R, yes) : fall(R, yes);
+}
+
 static int lowget (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), isk = GET_OPCODE(i) == OP_GETI;
@@ -4596,16 +4636,18 @@ static int lowget (TR *R, int pc) {
   if (ty != 0)
     return typedload(R, pc, a, ty, el < 0 ? (t < 0 ? "ah"[hs] : 'p') : t < 0 ? 'r' : 'x',
                      ks, &c, el);
+  if ((fk = looks(R, pc, t)) == 's') fk = 0;
   if (R->mode == M_EMIT) {
-    int it;
     if (!killcopies(R, a)) return 0;
-    it = t1item(R, stidx("tm_%cget%c%s", t >= 0 ? 'p' : 'a', t >= 0 &&
+    el = t1item(R, fk ? stidx("tm_%clook%c%s", t >= 0 ? 'p' : 'a', fk, ks) :
+                stidx("tm_%cget%c%s", t >= 0 ? 'p' : 'a', t >= 0 &&
                 GET_OPCODE(R->code[pc + 1]) == OP_TEST &&
                 GETARG_A(R->code[pc + 1]) == a ? 'b' : 'm', ks), pc,
                 newslow(R, pc, 0));
-    if (it < 0) return 0;
-    setkey(R, it, &c, -1);
+    if (el < 0) return 0;
+    setkey(R, el, &c, -1);
   }
+  if (fk) return looked(R, pc, fk, el < 0 ? 0 : el);
   if (!defmem(R, a)) return 0;
   return fall(R, pc + 1);
 }
@@ -5161,7 +5203,7 @@ static int fieldopnd (TR *R, int pc, int a, int dst, int *t) {
 
 static int lowgetfield (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), ty, t, it;
+  int a = GETARG_A(i), ty, t, it = 0, how;
   uint32_t nc = fieldsite(R, pc);
   int pre = nc == MANYNODES ? 'f' : 'b';
   char ks[24];
@@ -5179,13 +5221,16 @@ static int lowgetfield (TR *R, int pc) {
     newfact(R, s, layoutof(R, nc, gcvalue(key), LY_KEY));
   }
   if (!killcopies(R, a)) return 0;
+  how = strchr("bsq", pre) != NULL && GET_OPCODE(i) == OP_GETFIELD ? looks(R, pc, t) : 0;
   if (R->mode == M_EMIT) {
-    it = t1item(R, stidx("tm_%cgetm_%d", pre, t), pc,
+    it = t1item(R, how ? stidx("tm_%clook%c_%d", pre, how, t) :
+                stidx("tm_%cgetm_%d", pre, t), pc,
                 pre == 'o' ? newslow(R, pc, 0) :
                 pre == 'f' ? newguard(R, pc, 3) : leavenode(R, pc));
     if (it < 0) return 0;
     if (pre != 'o') bake(&R->items[it], nc, KEYOF(R, pc));
   }
+  if (how) return looked(R, pc, how, it);
   if (!defmem(R, a)) return 0;
   return fall(R, pc + 1);
 }
