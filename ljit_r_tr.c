@@ -5564,7 +5564,6 @@ static int lowsub (TR *R, int pc) {
   Item *t;
   Opnd o, j;
   if (three && ischar(R, pc)) return lowchar(R, pc);
-  if (R->mode == M_MARK) R->gain += 4 * R->w;
   if (!chkstr(R, a + 1, newexit(R, EX_GUARD, pc, pc, a + 1, 4)) ||
       !opreg(R, &o, a + 2, a) || (three && !opreg(R, &j, a + 3, a))) return 0;
   if (!chkcall(R, pc, pc, R->fns[MO_SUB], &w) || (s = memof(R, a + 1)) < 0 ||
