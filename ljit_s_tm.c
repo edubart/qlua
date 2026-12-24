@@ -38,8 +38,12 @@
 #define F(n)	gf##n
 #define I(n)	gi##n
 #define EACHF(M)	M(0) M(1) M(2) M(3) M(4) M(5) M(6)
-#define EACHI(M)	M(0) M(1) M(2) M(3) M(4) M(5)
-#define EACHR(M)	M(0) M(1) M(2) M(3) M(4)  /* (without the scratch) */
+#if defined(JIT_T2_I7)
+#define EACHR(M)	M(0) M(1) M(2) M(3) M(4) M(6) M(7)
+#else
+#define EACHR(M)	M(0) M(1) M(2) M(3) M(4) M(6)
+#endif
+#define EACHI(M)	EACHR(M) M(5)  /* (the scratch too) */
 
 
 /* upvalues: one that points into the running frame (lua_upvaluejoin)
@@ -195,14 +199,13 @@ JIT_STENCIL(asetk_##ks) {  \
   T_SLOW() }
 #define AGETI(d,ks,K)  \
   AGET(i, I, d, i, LUA_VNUMINT, ks, K) AGET(t, I, d, i, ctb(LUA_VTABLE), ks, K)
-#define ACC(d,ks,K)	AGETI(d, ks, K) ASET(i, I, d, i, LUA_VNUMINT, ks, K)
+#define ACC(ks,K,d)	AGETI(d, ks, K) ASET(i, I, d, i, LUA_VNUMINT, ks, K)
 #define ACCS(ks,K)  \
   AGET(f, F, 7, n, LUA_VNUMFLT, ks, K) ASET(f, F, 7, n, LUA_VNUMFLT, ks, K)  \
   AMEM(ks, K)  \
-  ACC(0, ks, K) ACC(1, ks, K) ACC(2, ks, K) ACC(3, ks, K) ACC(4, ks, K)  \
-  AGETI(5, ks, K)
-ACCS(0, KEY(0)) ACCS(1, KEY(1)) ACCS(2, KEY(2)) ACCS(3, KEY(3)) ACCS(4, KEY(4))
-ACCS(5, KEY(5))
+  T2_IR(ACC, ks, K) AGETI(5, ks, K)
+#define ACCSR(k)	ACCS(k, KEY(k))
+EACHI(ACCSR)
 ACCS(k, TM_KKEY)
 
 /* after a store that missed, all in the slots: go on only if the hash part has
@@ -287,9 +290,11 @@ JIT_STENCIL(ipnext_##k) {  \
     Table *h = hvalue(rb);  \
     lua_Unsigned u = l_castS2U(I(k));  \
     TValue v;  \
+    lu_byte tag;  \
     if (jit_likely(u < h->asize) && jit_likely(!tagisempty(*getArrTag(h, u))))  \
       JIT_NEXT();  \
-    if (tagisempty(luaH_getint(h, l_castU2S(u + 1u), &v)) ||  \
+    T2_KEEP(tag = luaH_getint(h, l_castU2S(u + 1u), &v))  \
+    if (tagisempty(tag) ||  \
         JIT_MUTATED("t2.ip.hash")) {  \
       StkId ra = JIT_RA;  \
       if (h->metatable != NULL && !(h->metatable->flags & (1u << TM_INDEX)) &&  \
@@ -354,10 +359,10 @@ JIT_STENCIL(nm##_##d##_##t) {  \
   TValue *v = gval(BK_NODE(PH(t))); ASSIGN; JIT_NEXT(); }
 #define BKF(d,t)  \
   BKA(d, t, bgetf, F(d) = fltvalue(v)) BKA(d, t, bsetf, v->value_.n = F(d))
-#define BKG(d,t)  \
+#define BKG(t,d)  \
   BKA(d, t, bgeti, I(d) = ivalue(v))  \
   BKA(d, t, bgett, I(d) = (lua_Integer)(uintptr_t)gcvalue(v))
-#define BKI(d,t)	BKG(d, t) BKA(d, t, bseti, v->value_.i = I(d))
+#define BKI(t,d)	BKG(t, d) BKA(d, t, bseti, v->value_.i = I(d))
 /* any value of the node, or whatever comes next */
 #define BK_ANY(h,rw,more)  \
   if (BK_SIZE(h)) {  \
@@ -457,55 +462,23 @@ JIT_STENCIL(bSELF) {
   T_SLOW()
 }
 
-/* table 't' in a register, key 'k' in another or constant; an integer is
-   loaded or stored through a third one, or loaded into the key's; floats
-   through F7 */
+/* table 't' in a register, key 'k' in another or constant; an integer or a table
+   through a third one, or loaded into one of the two; floats through F7.  The
+   scratch register: of a store, for one of the two */
 #define PF_KT(k,K,t)	\
   PGF(7,k,K,t) PSF(7,k,K,t) PSK(k,K,t) PMM(k,K,t)
-#define PF_I(k,K,t,a,b,c)  \
-  PGI(a,k,K,t) PGI(b,k,K,t) PGI(c,k,K,t)  \
-  PSI(a,k,K,t) PSI(b,k,K,t) PSI(c,k,K,t)
-#define PF_KR(k,t,a,b,c)  \
+#define PF_GET(k,K,t,d)	PGI(d,k,K,t) PGT(d,k,K,t)
+#define PF_SET(k,K,t,d)	PSI(d,k,K,t)
+#define PF_KSET(k,t,d)	KSI(d,k,t)
+#define PF_KR(t,k)  \
   JIT_STENCIL(xgetf_7_##k##_##t) { F(7) = XITEM(k, t); JIT_NEXT(); }  \
   JIT_STENCIL(xsetf_7_##k##_##t) { XITEM(k, t) = F(7); JIT_NEXT(); }  \
-  KSET(ksetf_7, k, t, LUA_VNUMFLT, n = F(7))  \
-  KSI(a,k,t) KSI(b,k,t) KSI(c,k,t) KSI(k,k,t)  \
-  PF_KT(k,KEY(k),t) PF_I(k,KEY(k),t,a,b,c) PGI(k,k,KEY(k),t) PSI(k,k,KEY(k),t)  \
-  PGT(t,k,KEY(k),t) PGT(a,k,KEY(k),t) PGT(b,k,KEY(k),t) PGT(c,k,KEY(k),t)
-#define PF_KC(t,a,b,c,d)  \
-  PF_KT(k,TM_KKEY,t) PF_I(k,TM_KKEY,t,a,b,c) PGI(d,k,TM_KKEY,t)  \
-  PSI(d,k,TM_KKEY,t)
-PF_KR(0,1,2,3,4) PF_KR(0,2,1,3,4) PF_KR(0,3,1,2,4) PF_KR(0,4,1,2,3)
-PF_KR(1,0,2,3,4) PF_KR(1,2,0,3,4) PF_KR(1,3,0,2,4) PF_KR(1,4,0,2,3)
-PF_KR(2,0,1,3,4) PF_KR(2,1,0,3,4) PF_KR(2,3,0,1,4) PF_KR(2,4,0,1,3)
-PF_KR(3,0,1,2,4) PF_KR(3,1,0,2,4) PF_KR(3,2,0,1,4) PF_KR(3,4,0,1,2)
-PF_KR(4,0,1,2,3) PF_KR(4,1,0,2,3) PF_KR(4,2,0,1,3) PF_KR(4,3,0,1,2)
-PF_KC(0,1,2,3,4) PF_KC(1,0,2,3,4) PF_KC(2,0,1,3,4) PF_KC(3,0,1,2,4)
-PF_KC(4,0,1,2,3)
-/* the same with the scratch register (5) as the value of a load, the key or
-   the table; it may be two of them for a load */
-#define PF_V5(k,t)	PGI(5,k,KEY(k),t) PGT(5,k,KEY(k),t)
-#define PF_K5(v,t)	PGI(v,5,KEY(5),t) PSI(v,5,KEY(5),t) KSI(v,5,t)
-#define PF_T5(v,k)	PF_I5(v,k,KEY(k)) PGT(v,k,KEY(k),5) KSI(v,k,5)
-#define PF_I5(v,k,K)	PGI(v,k,K,5) PSI(v,k,K,5)
-#define PF_5(r,a,b,c,d)  \
-  PF_V5(a,r) PF_V5(b,r) PF_V5(c,r) PF_V5(d,r)  \
-  PGI(5,k,TM_KKEY,r)  \
-  JIT_STENCIL(xgetf_7_5_##r) { F(7) = XITEM(5, r); JIT_NEXT(); }  \
-  JIT_STENCIL(xsetf_7_5_##r) { XITEM(5, r) = F(7); JIT_NEXT(); }  \
-  KSET(ksetf_7, 5, r, LUA_VNUMFLT, n = F(7)) PF_KT(5,KEY(5),r)  \
-  PF_K5(a,r) PF_K5(b,r) PF_K5(c,r) PF_K5(d,r) PGI(5,5,KEY(5),r)  \
-  PGT(a,5,KEY(5),r) PGT(b,5,KEY(5),r) PGT(c,5,KEY(5),r) PGT(d,5,KEY(5),r)  \
-  PGT(r,5,KEY(5),r) PGT(5,5,KEY(5),r)  \
-  KSET(ksetf_7, r, 5, LUA_VNUMFLT, n = F(7)) PF_KT(r,KEY(r),5)  \
-  PF_T5(a,r) PF_T5(b,r) PF_T5(c,r) PF_T5(d,r) PF_T5(r,r)  \
-  PGI(5,r,KEY(r),5) PGT(5,r,KEY(r),5) PF_I5(r,k,TM_KKEY)
-PF_5(0,1,2,3,4) PF_5(1,0,2,3,4) PF_5(2,0,1,3,4) PF_5(3,0,1,2,4) PF_5(4,0,1,2,3)
-PF_KT(k,TM_KKEY,5) PGI(5,k,TM_KKEY,5)
-#define PGT_KC(t)  \
-  PGT(0,k,TM_KKEY,t) PGT(1,k,TM_KKEY,t) PGT(2,k,TM_KKEY,t)  \
-  PGT(3,k,TM_KKEY,t) PGT(4,k,TM_KKEY,t) PGT(5,k,TM_KKEY,t)
-EACHI(PGT_KC)
+  KSET(ksetf_7, k, t, LUA_VNUMFLT, n = F(7)) PF_KT(k,KEY(k),t)  \
+  T2_IS(PF_GET,k,KEY(k),t) T2_IR(PF_SET,k,KEY(k),t) T2_IR(PF_KSET,k,t)
+#define PF_T(t)  \
+  T2_ID(PF_KR,t)  \
+  PF_KT(k,TM_KKEY,t) T2_IS(PF_GET,k,TM_KKEY,t) T2_IR(PF_SET,k,TM_KKEY,t)
+EACHI(PF_T)
 #define BK_T(t)  \
-  BKF(7,t) BKI(0,t) BKI(1,t) BKI(2,t) BKI(3,t) BKI(4,t) BKG(5,t) BKM(t)
+  BKF(7,t) T2_IR(BKI,t) BKG(t,5) BKM(t)
 EACHR(BK_T)

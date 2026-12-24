@@ -47,7 +47,7 @@ LUAI_FUNC int luaJ_select (lua_State *L);
    (fvalue(f) == (lua_CFunction)JIT_FNADDR(fn) ||  \
     JIT_MUTATED("t1.intrs.ident")) &&  \
    (L->hookmask == 0 || JIT_MUTATED("t1.intrs.hook")) &&  \
-   (ci->next != NULL || JIT_MUTATED("t1.intrs.ci")) &&  \
+   (JIT_CI->next != NULL || JIT_MUTATED("t1.intrs.ci")) &&  \
    (L->stack_last.p - (top) > LUA_MINSTACK || JIT_MUTATED("t1.intrs.stack")))
 
 /* the CALL's state (savedpc for memory errors; L->top covers the
@@ -88,7 +88,7 @@ LUAI_FUNC int luaJ_select (lua_State *L);
    (fvalue(f) == (lua_CFunction)JIT_U64(CFN) ||  \
     JIT_MUTATED("t1.im." name ".id")) &&  \
    (L->hookmask == 0 || JIT_MUTATED("t1.im.hook")) &&  \
-   (ci->next != NULL || JIT_MUTATED("t1.im.ci")) &&  \
+   (JIT_CI->next != NULL || JIT_MUTATED("t1.im.ci")) &&  \
    (L->stack_last.p - (top) > LUA_MINSTACK || JIT_MUTATED("t1.im.stack")))
 
 /*
@@ -180,7 +180,7 @@ JIT_STENCIL(CALL__ibyte) {
       (L->hookmask == 0 || JIT_MUTATED("t1.intr.byte.hook")) &&
       (fvalue(f) == (lua_CFunction)JIT_FNADDR(luaJ_str_byte) ||
        JIT_MUTATED("t1.intr.byte.ident")) &&
-      (ci->next != NULL || JIT_MUTATED("t1.intr.byte.ci")) &&
+      (JIT_CI->next != NULL || JIT_MUTATED("t1.intr.byte.ci")) &&
       (L->stack_last.p - top > LUA_MINSTACK ||
        JIT_MUTATED("t1.intr.byte.stack")))) {
     TValue *sv = s2v(ra + 1), *iv = s2v(ra + 2);

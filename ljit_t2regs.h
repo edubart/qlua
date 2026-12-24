@@ -4,12 +4,14 @@
 ** ljit_s_tm.c) and their signature
 ** See Copyright Notice in lua.h
 **
-** The integers gi0 to gi2 and the floats gf0 to gf7 are arguments.  gi3, gi4
-** and gi5 are global register variables (JIT_T2_I3, JIT_T2_I4 and JIT_SCRATCH
-** of the backend's header) or, without JIT_T2_I3, arguments too.  gi5 is the
-** scratch, which calls destroy: it has a value only between the items of one
+** The integers gi0 to gi2 and gi6, and the floats gf0 to gf7, are arguments; gi6
+** has the register of 'ci', which stencils of tier 2 take from L (tr_ci puts it
+** back before code of tier 1).  The other integers are global register variables
+** (named in the backend's header) or, without JIT_T2_I3, arguments too.  gi5 is
+** the scratch, which calls destroy: it has a value only between the items of one
 ** instruction (ljitgen and testes-jit/scratchcheck.sh refuse a stencil that
-** uses it and has no 5 in its name, or after a call).
+** uses it and has no 5 in its name, or after a call).  gi7 (JIT_T2_I7: x86-64
+** with GCC) calls destroy too: T2_KEEP.
 */
 
 /* (GCC warns that calls destroy the scratch register, and has no option against
@@ -21,6 +23,11 @@ register lua_Integer gi3 __asm__(JIT_T2_I3);
 register lua_Integer gi4 __asm__(JIT_T2_I4);
 register lua_Integer gi5 __asm__(JIT_SCRATCH);
 JIT_NOTE(".ljit.scratch", jit_scratch_, JIT_SCRATCH);
+#if defined(JIT_T2_I7)
+register lua_Integer gi7 __asm__(JIT_T2_I7);
+/* the statement 'call', which calls a function */
+#define T2_KEEP(call)	{ lua_Integer i7_ = gi7; call; if (!JIT_MUTATED("t2.keep")) gi7 = i7_; }
+#endif
 #define T2_PARAMS35
 #define T2_ARGS35
 #else
@@ -28,11 +35,44 @@ JIT_NOTE(".ljit.scratch", jit_scratch_, JIT_SCRATCH);
 #define T2_ARGS35	gi3, gi4, gi5,
 #endif
 
-#define T2_PARAMS	lua_State *L, CallInfo *ci, StkId base,  \
+#if !defined(T2_KEEP)
+#define T2_KEEP(call)	call;
+#endif
+#if !defined(JIT_ADDTO)
+#define JIT_ADDTO(c,m)	c = intop(+, c, m)
+#endif
+
+#undef JIT_CI
+#define JIT_CI	(L->ci)
+
+/* iterators over the numbers of the integer registers: those for values (T2_IR),
+   and the scratch too (two, for one in the other) */
+#if defined(JIT_T2_I7)
+#define T2_IR7_(M,...)	M(__VA_ARGS__,7)
+#define T2_ID7_(M,...)	M(__VA_ARGS__,7)
+#define T2_IS7_(M,...)	M(__VA_ARGS__,7)
+#else
+#define T2_IR7_(M,...)
+#define T2_ID7_(M,...)
+#define T2_IS7_(M,...)
+#endif
+#define T2_IR(M,...)	M(__VA_ARGS__,0) M(__VA_ARGS__,1) M(__VA_ARGS__,2)  \
+	M(__VA_ARGS__,3) M(__VA_ARGS__,4) M(__VA_ARGS__,6) T2_IR7_(M,__VA_ARGS__)
+#define T2_ID(M,...)	M(__VA_ARGS__,0) M(__VA_ARGS__,1) M(__VA_ARGS__,2)  \
+	M(__VA_ARGS__,3) M(__VA_ARGS__,4) M(__VA_ARGS__,5) M(__VA_ARGS__,6)  \
+	T2_ID7_(M,__VA_ARGS__)
+#define T2_IS(M,...)	M(__VA_ARGS__,0) M(__VA_ARGS__,1) M(__VA_ARGS__,2)  \
+	M(__VA_ARGS__,3) M(__VA_ARGS__,4) M(__VA_ARGS__,5) M(__VA_ARGS__,6)  \
+	T2_IS7_(M,__VA_ARGS__)
+
+/* poll for hooks: instead of the trap of 'ci', which is set with them */
+#define T2_HOOKED	JIT_ISNZ(L->hookmask)
+
+#define T2_PARAMS	lua_State *L, lua_Integer gi6, StkId base,  \
 	lua_Integer gi0, lua_Integer gi1, lua_Integer gi2, T2_PARAMS35  \
 	lua_Number gf0, lua_Number gf1, lua_Number gf2, lua_Number gf3,  \
 	lua_Number gf4, lua_Number gf5, lua_Number gf6, lua_Number gf7
-#define T2_ARGS	L, ci, base, gi0, gi1, gi2, T2_ARGS35  \
+#define T2_ARGS	L, gi6, base, gi0, gi1, gi2, T2_ARGS35  \
 	gf0, gf1, gf2, gf3, gf4, gf5, gf6, gf7
 
 /* the code holes, seen with this signature */
