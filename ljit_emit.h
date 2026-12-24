@@ -210,7 +210,7 @@ typedef struct JitReloc {
   int16_t addend;    /* ELF addend, or offset into SELF/RODATA */
 } JitReloc;
 
-/* a stencil as the emitters see it (expanded from JitStencilRec) */
+/* a stencil (those with identical contents share code and relocations) */
 typedef struct JitStencil {
   const unsigned char *code;
   const JitReloc *rel;
@@ -220,16 +220,6 @@ typedef struct JitStencil {
   uint32_t csize;      /* cold part: 'csize' bytes after the main 'size' ones,
                           placed after the function's hot code */
 } JitStencil;
-
-/* generated (packed) form: offsets into the shared code blob and
-   relocation array (stencils with identical contents share them) */
-typedef struct JitStencilRec {
-  uint32_t code;       /* offset in the code blob */
-  uint16_t rel;        /* index of the first relocation */
-  uint16_t size, csize;
-  uint8_t nrel;
-  int8_t tail_hole;
-} JitStencilRec;
 
 /*
 ** Compilation context passed to selectors and hole functions.

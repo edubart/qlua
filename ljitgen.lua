@@ -597,6 +597,21 @@ do
     w("  %s,\n", table.concat(offs, ",", i, math.min(i + 11, #offs)))
   end
   w("};\n\n")
+  -- name to number + 1, as 'luaJ_findstencil' looks it up
+  local size = 1 << 13
+  local tab = {}
+  if #names > size // 2 then fail("too many stencils for jit_byname") end
+  for i = 1, size do tab[i] = 0 end
+  for i, n in ipairs(names) do
+    local h = 0
+    for j = 1, #n do h = h * 31 + n:byte(j) & 0xffffffff end
+    h = (h * 2654435761 & 0xffffffff) >> 19
+    while tab[h + 1] ~= 0 do h = h + 1 & size - 1 end
+    tab[h + 1] = i
+  end
+  w("static const uint16_t jit_byname[%d] = {\n", size)
+  for i = 1, size, 16 do w("  %s,\n", table.concat(tab, ",", i, i + 15)) end
+  w("};\n\n")
 end
 -- fingerprint (all objects agree)
 w("/* layout fingerprint of the stencil objects: X(name, value) */\n#define JIT_FP_LIST(X)")
@@ -604,8 +619,7 @@ for _, e in ipairs(set.fp) do w(" \\\n  X(%s, %d)", e[1], e[2]) end
 w("\n\n")
 -- one code blob and one relocation array, each shared between
 -- stencils with identical contents (the tier-2 variants repeat a lot),
--- and a packed stencil table of offsets into them (ljit.c expands it to
--- JitStencil once, at startup)
+-- and the stencil table with places in them
 local total, nrel = 0, 0
 local cblob, coff, clen = {}, {}, 0
 local rlist, roff, rlen = {}, {}, 0
@@ -635,16 +649,15 @@ for _, n in ipairs(names) do
     for _, e in ipairs(rk) do rlist[#rlist + 1] = e end
     rlen = rlen + #rk
   end
-  recs[#recs + 1] = string.format("  { %d, %d, %d, %d, %d, %s },  /* %s */\n",
-    co, chk(ro, 0, 0xffff, "reloc index", n), chk(st.hsize, 0, 0xffff, "size", n),
-    chk(#st.code - st.hsize, 0, 0xffff, "cold size", n), chk(#st.relocs, 0, 0xff, "nrel", n),
-    st.tail or "-1", n)
+  recs[#recs + 1] = string.format("  { jit_code + %d, jit_rel + %d, %d, %d, %s, %d },  /* %s */\n",
+    co, ro, st.hsize, chk(#st.relocs, 0, 0xffff, "nrel", n), st.tail or "-1",
+    #st.code - st.hsize, n)
 end
 w("static const unsigned char jit_code[%d] = {\n%s\n};\n", clen, bytes(table.concat(cblob)))
 w("static const JitReloc jit_rel[%d] = {\n", rlen)
 for i = 1, #rlist, 4 do w("  %s,\n", table.concat(rlist, ",", i, math.min(i + 3, #rlist))) end
 w("};\n")
-w("static const JitStencilRec jit_rec[JIT_NSTENCILS] = {\n")
+w("static const JitStencil jit_stencils[JIT_NSTENCILS] = {\n")
 for _, l in ipairs(recs) do w("%s", l) end
 w("};\n")
 w("static const unsigned char jit_rodata[%d] = {\n%s\n};\n\n", math.max(#set.rodata, 1), bytes(set.rodata))

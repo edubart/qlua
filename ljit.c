@@ -130,64 +130,20 @@ static int envint (const char *name, int def) {
 }
 
 
-/* default stencil of each opcode ('jit_st_<OPNAME>'), or JIT_ST_NONE */
-static int jit_default[NUM_OPCODES];
-
 #define jit_stname(i)	(jit_stencil_nblob + jit_stencil_noff[i])
 
-/* names to stencils: a hash table (process-wide, like 'jit_default') of their
-   numbers + 1; a stencil that finds its place taken goes to the next free one */
-static uint16_t jit_byname[1 << 13];
-
-/* the place of 'name', or the free one where it would be */
-static uint16_t *stplace (const char *name) {
+/* the number of the stencil 'name': a lookup in the generated hash table
+   'jit_byname' (numbers + 1; a stencil that finds its place taken goes to
+   the next free one) */
+int luaJ_findstencil (const char *name) {
   const char *s;
   uint32_t h = 0;
   for (s = name; *s != '\0'; s++) h = h * 31 + (unsigned char)*s;
-  for (h = h * 2654435761u >> 19; jit_byname[h] != 0; h = (h + 1) & 0x1fff)
-    if (strcmp(jit_stname(jit_byname[h] - 1), name) == 0) break;
-  return &jit_byname[h];
-}
-
-int luaJ_findstencil (const char *name) {
-  int i = *stplace(name);
-  return i > 0 ? i - 1 : JIT_ST_NONE;
-}
-
-
-/* the stencils, expanded from the packed generated tables (process-wide,
-   like 'jit_default') */
-static JitStencil jit_stencils[JIT_NSTENCILS];
-
-static void expandstencils (void) {
-  int i;
-  for (i = 0; i < JIT_NSTENCILS; i++) {
-    const JitStencilRec *r = &jit_rec[i];
-    JitStencil *s = &jit_stencils[i];
-    s->code = jit_code + r->code;
-    s->rel = jit_rel + r->rel;
-    s->size = r->size;
-    s->nrel = r->nrel;
-    s->tail_hole = r->tail_hole;
-    s->csize = r->csize;
-    *stplace(jit_stname(i)) = (uint16_t)(i + 1);
+  for (h = h * 2654435761u >> 19; jit_byname[h] != 0; h = (h + 1) & 0x1fff) {
+    int i = jit_byname[h] - 1;
+    if (strcmp(jit_stname(i), name) == 0) return i;
   }
-}
-
-/* fill the process-wide tables, once: the first states of two threads may
-   come here together */
-static void inittables (void) {
-  static int once = 0;  /* 1: being filled, 2: filled */
-  int op, none = 0;
-  if (__atomic_load_n(&once, __ATOMIC_ACQUIRE) == 2) return;
-  if (__atomic_compare_exchange_n(&once, &none, 1, 0, __ATOMIC_ACQUIRE,
-                                  __ATOMIC_ACQUIRE)) {
-    expandstencils();
-    for (op = 0; op < NUM_OPCODES; op++)
-      jit_default[op] = luaJ_findstencil(opnames[op]);
-    __atomic_store_n(&once, 2, __ATOMIC_RELEASE);
-  }
-  else while (__atomic_load_n(&once, __ATOMIC_ACQUIRE) != 2) ;
+  return JIT_ST_NONE;
 }
 
 
@@ -227,7 +183,6 @@ void luaJ_initstate (lua_State *L) {
   js->stats = envint("LUA_JIT_STATS", 0);
   js->dump = getenv("LUA_JIT_DUMP");
   if (js->dump != NULL && *js->dump == '\0') js->dump = NULL;
-  inittables();
   g->jit = js;
 }
 
@@ -484,7 +439,7 @@ static int selectst (Comp *C, int pc) {
     st = (sj < 0) ? JIT_ST_JMP__back : JIT_ST_JMP;
   }
   if (st == JIT_ST_NONE)
-    st = jit_default[op];
+    st = luaJ_findstencil(opnames[op]);
   if (st == JIT_ST_NONE)
     st = JIT_ST_exit;
   return st;

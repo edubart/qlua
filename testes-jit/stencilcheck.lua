@@ -98,9 +98,9 @@ do
       s.rel[#s.rel + 1] = r
     end
     s.rec = {}
-    local cbody = src:match("static const JitStencilRec jit_rec%[JIT_NSTENCILS%] = {\n(.-)\n};")
-    for co, ro, sz, cs, nr, tail, name in
-        cbody:gmatch("{ (%d+), (%d+), (%d+), (%d+), (%d+), ([%w_%-]+) },  /%* ([%w_]+) %*/") do
+    local cbody = src:match("static const JitStencil jit_stencils%[JIT_NSTENCILS%] = {\n(.-)\n};")
+    for co, ro, sz, nr, tail, cs, name in
+        cbody:gmatch("{ jit_code %+ (%d+), jit_rel %+ (%d+), (%d+), (%d+), ([%w_%-]+), (%d+) },  /%* ([%w_]+) %*/") do
       local t = false
       if tail ~= "-1" then t = tail:match("^JIT_HOLE_(.*)$") or die("bad tail %s", tail) end
       s.rec[#s.rec + 1] = { code = tonumber(co), rel = tonumber(ro), size = tonumber(sz),
