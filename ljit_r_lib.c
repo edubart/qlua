@@ -215,30 +215,20 @@ LUAI_FUNC int luaJ_random (lua_State *L);  /* lmathlib.c */
 ** collection that would follow sees neither the registers of a region nor what
 ** it keeps above L->top.
 */
-static TString *newlstr (lua_State *L, const char *s, size_t l) {
+static __attribute__((noinline))  /* (finding one needs no frame) */
+TString *makestr (lua_State *L, const char *s, size_t l, unsigned h) {
   global_State *g = G(L);
   stringtable *tb = &g->strt;
-  size_t sz;
-  TString *ts = NULL, **list = NULL;
-  unsigned h = g->seed;
-  if (l <= LUAI_MAXSHORTLEN) {
-    h = luaS_hash(s, l, h);
-    list = &tb->hash[lmod(h, tb->size)];
-    for (ts = *list; ts != NULL; ts = ts->u.hnext)
-      if (l == cast_uint(ts->shrlen) && !differ(s, getshrstr(ts), l)) {
-        if (isdead(g, ts)) changewhite(ts);
-        return ts;
-      }
-    if (tb->nuse >= tb->size) return NULL;  /* (it has to grow) */
-    sz = sizestrshr(l);
-  }
-  else sz = luaS_sizelngstr(l, LSTRREG);
+  TString *ts, **list = &tb->hash[lmod(h, tb->size)];
+  int isshort = (l <= LUAI_MAXSHORTLEN);
+  size_t sz = isshort ? sizestrshr(l) : luaS_sizelngstr(l, LSTRREG);
+  if (isshort && tb->nuse >= tb->size) return NULL;  /* (it has to grow) */
   ts = (TString *)(*g->frealloc)(g->ud, NULL, LUA_TSTRING, sz);
   if (l_unlikely(ts == NULL)) return NULL;
   g->GCdebt -= (l_mem)sz;
   ts->marked = luaC_white(g); ts->next = g->allgc; g->allgc = obj2gco(ts);
   ts->hash = h; ts->extra = 0;
-  if (list != NULL) {
+  if (isshort) {
     ts->tt = LUA_VSHRSTR; ts->shrlen = cast(ls_byte, l);
     ts->u.hnext = *list; *list = ts; tb->nuse++;
     memcpy(getshrstr(ts), s, l); getshrstr(ts)[l] = '\0';
@@ -251,24 +241,43 @@ static TString *newlstr (lua_State *L, const char *s, size_t l) {
   return ts;
 }
 
+static inline TString *newlstr (lua_State *L, const char *s, size_t l) {
+  global_State *g = G(L);
+  unsigned h = g->seed;
+  if (l <= LUAI_MAXSHORTLEN) {
+    TString *ts;
+    h = luaS_hash(s, l, h);
+    for (ts = g->strt.hash[lmod(h, g->strt.size)]; ts != NULL; ts = ts->u.hnext)
+      if (l == cast_uint(ts->shrlen) && !differ(s, getshrstr(ts), l)) {
+        if (isdead(g, ts)) changewhite(ts);
+        return ts;
+      }
+  }
+  return makestr(L, s, l, h);
+}
+
 /*
-** Push a string.  Refuse when 'luaC_checkGC' would act after
+** The string, or NULL when 'luaC_checkGC' would act after
 ** it: before creating a long string (the real call will create it),
 ** after creating a short one (it will be found interned).
 */
-static int pushstr (lua_State *L, const char *s, size_t l) {
+static inline TString *newstr (lua_State *L, const char *s, size_t l) {
   int isshort = (l <= LUAI_MAXSHORTLEN);
   TString *ts;
   if (!isshort &&
       !ok("str.long", G(L)->GCdebt > (l_mem)luaS_sizelngstr(l, LSTRREG)))
-    return REFUSE;
+    return NULL;
   ts = luaJ_mutated("t1.lib.str.memory") ? luaS_newlstr(L, s, l) : newlstr(L, s, l);
-  if (ts == NULL) return REFUSE;
+  if (ts == NULL) return NULL;
 #if defined(HARDMEMTESTS)
-  if (gcrunning(G(L))) return REFUSE;  /* 'condchangemem' would run a GC */
+  if (gcrunning(G(L))) return NULL;  /* 'condchangemem' would run a GC */
 #endif
-  if (isshort && !ok("str.short", G(L)->GCdebt > 0))
-    return REFUSE;
+  return (isshort && !ok("str.short", G(L)->GCdebt > 0)) ? NULL : ts;
+}
+
+static int pushstr (lua_State *L, const char *s, size_t l) {
+  TString *ts = newstr(L, s, l);
+  if (ts == NULL) return REFUSE;
   setsvalue2s(L, L->top.p, ts);
   L->top.p++;
   return 1;
@@ -514,26 +523,33 @@ static int f_byte (lua_State *L, StkId a, int n) {
 }
 
 
-/* string.sub (s, i [, j]) of a string, called at 'func' ('CALL__sub'); 0: not
-   done, for the collector's sake or an error */
-__attribute__((flatten))  /* ('pushstr' too, twice) */
-int luaJ_h_sub (lua_State *L, StkId func, StkId top) {
-  lua_Integer i, j = -1, l;
-  const char *s;
-  if (!ok("sub.str", ttisstring(s2v(func + 1)))) return 0;
-  s = getstr(tsvalue(s2v(func + 1)));
-  l = (lua_Integer)tsslen(tsvalue(s2v(func + 1)));
-  if (!tointeger(s2v(func + 2), &i) ||
-      (top - func > 3 && !tointeger(s2v(func + 3), &j)))
-    return 0;
+/* string.sub (s, i, j), or NULL as 'newstr' */
+__attribute__((flatten))  /* ('newstr' too, twice) */
+TString *luaJ_h_substr (lua_State *L, const TString *str, lua_Integer i,
+                        lua_Integer j) {
+  const char *s = getstr(str);
+  lua_Integer l = (lua_Integer)tsslen(str);
   if (i < 0) i = (i < -l) ? 1 : l + i + 1;  /* 'posrelatI' */
   else if (i == 0) i = 1;
   if (j > l) j = l;  /* 'getendpos' */
   else if (j < 0) j = (j < -l) ? 0 : l + j + 1;
-  L->top.p = top;
   if (i > j) s = "", i = 1, j = 0;
-  if ((i == j ? pushstr(L, s + i - 1, 1)  /* (compiled for it alone) */
-              : pushstr(L, s + i - 1, (size_t)(j - i) + 1)) == REFUSE) return 0;
+  return i == j ? newstr(L, s + i - 1, 1)  /* (compiled for it alone) */
+                : newstr(L, s + i - 1, (size_t)(j - i) + 1);
+}
+
+/* string.sub (s, i [, j]) of a string, called at 'func' ('CALL__sub'); 0: not
+   done, for the collector's sake or an error */
+int luaJ_h_sub (lua_State *L, StkId func, StkId top) {
+  lua_Integer i, j = -1;
+  TString *ts;
+  if (!ok("sub.str", ttisstring(s2v(func + 1)))) return 0;
+  if (!tointeger(s2v(func + 2), &i) ||
+      (top - func > 3 && !tointeger(s2v(func + 3), &j)))
+    return 0;
+  L->top.p = top;
+  if ((ts = luaJ_h_substr(L, tsvalue(s2v(func + 1)), i, j)) == NULL) return 0;
+  setsvalue2s(L, top, ts);
   setobjs2s(L, func, top);
   L->top.p = func + 1;
   return 1;

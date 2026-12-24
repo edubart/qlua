@@ -1244,7 +1244,7 @@ builtins[NBUILTIN] = {
   {'m', "sqrt", 1, 1, NULL}, {'m', "abs", 1, 1, NULL},
   {'m', "min", 2, 6, NULL}, {'m', "max", 2, 6, NULL},
   {'b', "assert", 1, 255, NULL}, {'s', "byte", 2, 2, NULL},
-  {'s', "sub", 3, 3, NULL},
+  {'s', "sub", 2, 3, NULL},
   {'b', "setmetatable", 2, 2, NULL}, {'b', "type", 1, 1, NULL},
   {'m', "exp", 1, 1, FN(exp)},  /* (not fmod: stock has GCC's inline code,
                                    which gives other NaNs than libm's) */
@@ -1258,7 +1258,7 @@ builtins[NBUILTIN] = {
 /* 'm' is a product with this */
 #define FACTOR(m)	((m) == MO_DEG ? 180.0 / MATH_PI : MATH_PI / 180.0)
 
-/* does the call at 'pc' end in the arguments 'i, i'?  (Another value for the
+/* does the call at 'pc' of string.sub end in 'i, i'?  (Another value for the
    first could only come over a jump) */
 static int ischar (TR *R, int pc) {
   const Instruction *i = &R->code[pc];
@@ -1275,11 +1275,11 @@ static int builtin_ (TR *R, int pc, int depth) {
   int st = PI(R, pc)->st, n = GETARG_B(i) - 1, ty, m;
   const TValue *v = NULL;
   lua_CFunction fn;
-  if (st == JIT_ST_CALL__ibyte || (st == JIT_ST_CALL__sub && ischar(R, pc)))
+  if (st == JIT_ST_CALL__ibyte || st == JIT_ST_CALL__sub)
     /* (many things have a method 'byte') */
     return (findfb(R, pc, GETARG_A(i) + 1, 4) == NULL && GETARG_C(i) == 2 &&
             (v = specval(R, pc, GETARG_A(i) + 1, depth, &ty)) != NULL &&
-            ttisstring(v)) ? (n == 2 ? MO_BYTE : MO_SUB) : MO_NONE;
+            ttisstring(v)) ? (st == JIT_ST_CALL__sub ? MO_SUB : MO_BYTE) : MO_NONE;
   fn = (st == JIT_ST_CALL__itype) ? NULL  /* (of any function named 'type') */
                                   : luaJ_intr_cfn(st);
   if (fn == NULL && (v = specval(R, pc, GETARG_A(i), depth, &ty)) != NULL &&
@@ -1288,7 +1288,7 @@ static int builtin_ (TR *R, int pc, int depth) {
     if (fn == R->fns[m] && n >= builtins[m].lo && n <= builtins[m].hi &&
         (m == MO_ASSERT ? GETARG_C(i) != 0 : GETARG_C(i) == 2 ||
          (m == MO_SETMT && GETARG_C(i) == 1)))
-      return (m == MO_SUB && !ischar(R, pc)) ? MO_NONE : m;
+      return m;
   return MO_NONE;
 }
 static int builtin (TR *R, int pc, int depth) {  /* (deeper: may give up) */
@@ -1541,7 +1541,9 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
       if (m == MO_TYPE && typesite(R, pc)) return P_TYPE;
       if (m == MO_NONE || m == MO_ASSERT || m == MO_SETMT || m == MO_TYPE) return no;
       if (m == MO_BYTE || m == MO_SUB)
-        return type(R, pc, GETARG_A(i) + 2) == TY_INT ? P_MATH : no;
+        return type(R, pc, GETARG_A(i) + 2) == TY_INT &&
+               (GETARG_B(i) != 4 || type(R, pc, GETARG_A(i) + 3) == TY_INT)
+               ? P_MATH : no;
       xt = type(R, pc, GETARG_A(i) + 1);
       for (k = 2; k < GETARG_B(i); k++) {
         if ((yt = type(R, pc, GETARG_A(i) + k)) == TY_ANY) return no;
@@ -1771,7 +1773,7 @@ static int numuses (TR *R, int pc, int *u) {
     case P_FORPREP: u[0] = a; u[1] = a + 1; return 2;
     case P_MATH:
       n = builtin(R, pc, 0);
-      if (n == MO_BYTE || n == MO_SUB) { u[0] = a + 2; return 1; }
+      if (n == MO_BYTE || n == MO_SUB) { u[0] = a + 2; u[1] = a + 3; return b - 2; }
       n = 0;
       while (++n < b) u[n - 1] = a + n;
       return b - 1;
@@ -5555,12 +5557,32 @@ static int lowchar (TR *R, int pc) {
   return settop(R, pc, a + 1) && fall(R, pc + 1);
 }
 
+/* string.sub(s, i [, j]) */
+static int lowsub (TR *R, int pc) {
+  int a = GETARG_A(R->code[pc]), s, e = a, three = GETARG_B(R->code[pc]) == 4;
+  Ref w;
+  Item *t;
+  Opnd o, j;
+  if (three && ischar(R, pc)) return lowchar(R, pc);
+  if (R->mode == M_MARK) R->gain += 4 * R->w;
+  if (!chkstr(R, a + 1, newexit(R, EX_GUARD, pc, pc, a + 1, 4)) ||
+      !opreg(R, &o, a + 2, a) || (three && !opreg(R, &j, a + 3, a))) return 0;
+  if (!chkcall(R, pc, pc, R->fns[MO_SUB], &w) || (s = memof(R, a + 1)) < 0 ||
+      (three && (e = memof(R, a + 3)) < 0) || !defmem(R, a)) return 0;
+  if (R->mode == M_EMIT) {
+    if (!iload(R, ISCR, &o) ||
+        !(t = chk(R, stidx("tm_sub_5_%d", floatsused(R)), a, w))) return 0;
+    t->a = SLOTS(s); t->rb = SLOTS(e); t->pc0 = three ? 0 : ~(uint64_t)0;
+  }
+  return settop(R, pc, a + 1) && fall(R, pc + 1);
+}
+
 static int lowmath (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), d, i, rt, s = 0;
   Ref w = ref(K_NEXT, 0);
   int m = builtin(R, pc, 0), n = GETARG_B(R->code[pc]) - 1;
   Opnd o[6], *b = &o[0];
-  if (m == MO_SUB) return lowchar(R, pc);
+  if (m == MO_SUB) return lowsub(R, pc);
   if (m == MO_BYTE && !chkstr(R, a + 1, newexit(R, EX_GUARD, pc, pc, a + 1, 4)))
     return 0;
   for (i = (m == MO_BYTE); i < n; i++)

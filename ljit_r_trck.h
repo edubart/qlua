@@ -40,6 +40,7 @@ typedef struct Fact { Val v; int ty; uintptr_t fn; } Fact;
 #define NVAL	(256 + VMAX)
 #define VTAB(k)	vop('v', (Val)((k) + 1) << 2, 0)
 #define VNEW(k)	vop('w', (Val)((k) + 1) << 2, 0)
+#define VSUB(i,j)	vop('s', i, j)  /* the positions of string.sub */
 #define VMADE(k,v)	vop('r', (Val)((k) + 1) << 2, v)  /* that table made */
 #define FNNOTNIL	3	/* 'fn' of a value that is not nil */
 #define FNMT	4	/* of a metatable without '__gc' and '__mode' */
@@ -764,7 +765,7 @@ static int ckbuiltin (Ck *K, CkSt *S) {
   }
   else if ((m != MO_FLOOR && m != MO_CEIL) || ty != TY_INT)
     x = m >= MO_DEG ? arithval('*', x, vflt(FACTOR(m)))
-                    : vop(m, x, n > 1 ? B[1] : 0);
+        : vop(m, x, m == MO_SUB ? VSUB(B[1], n > 2 ? B[2] : 0) : n > 1 ? B[1] : 0);
   A[0] = x;
   if (S->mix && a + 1 + n < R->nr) A[1 + n] = S->mem[a + 1 + n];
   return m;
@@ -1584,7 +1585,17 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
        knownfn(S, B[a + 1], FNSTR), "string", rb);
     x = ckopnd(K, S, t, TY_INT, p);
     ck(x == B[a + 2] && x == B[a + 3], "position", a);
-    S->mem[a] = vop(MO_SUB, B[a + 1], x);
+    S->mem[a] = vop(MO_SUB, B[a + 1], VSUB(x, x));
+  }
+  else if (IS("tm_sub")) {
+    ck(op == OP_CALL && ra == a && S->mem[t->a / SLOTS(1)] == B[a + 1] &&
+       knownfn(S, B[a + 1], FNSTR), "string", ra);
+    x = S->reg[ISCR]; y = t->pc0 ? 0 : S->mem[rb];
+    ck(x == B[a + 2] && vtype(S, x) == TY_INT && (t->pc0 != 0) == (GETARG_B(i) == 3) &&
+       (t->pc0 || (y == B[a + 3] && vtype(S, y) == TY_INT)), "position", a);
+    memset(&S->reg[RF0 + atoi(p)], 0, (size_t)(8 - atoi(p)) * sizeof(Val));
+    S->mem[a] = vop(MO_SUB, B[a + 1], VSUB(x, y));
+    S->reg[ISCR] = V_STALE;
   }
   else if (IS("tr_setfn") && op == OP_SELF) {  /* of a string */
     ck(ra == a && knownfn(S, B[b], FNSTR) && knownfn(S, V_ROOM,
