@@ -310,7 +310,6 @@ JIT_STENCIL(nm) {  \
 XLOOK(alookv_##ks, hvalue(JIT_vRB), v, K) XLOOK(alookn_##ks, hvalue(JIT_vRB), n, K)
 #define ALOOKR(k)	ALOOK(k, KEY(k))
 EACHI(ALOOKR)
-ALOOK(k, TM_KKEY)
 /* any value in memory */
 #define PMM(ks,K,t)  \
 XLOOK(plookv_##ks##_##t, PH(t), v, K) XLOOK(plookn_##ks##_##t, PH(t), n, K)  \
