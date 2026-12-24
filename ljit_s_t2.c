@@ -1055,6 +1055,16 @@ JIT_STENCIL(tr_moreroom) {
 /* 'ci' again in its register, for code of tier 1 */
 JIT_STENCIL(tr_ci) { ci = L->ci; JIT_NEXT(); }
 JIT_STENCIL(tr_push) { TR_PUSH(JIT_U32(CALLST)) JIT_NEXT(); }
+/* and that of a function with '...' (B: how many there are), as 'OP_VARARGPREP'
+   leaves it */
+JIT_STENCIL(tr_pushva) {
+  TR_PUSH(JIT_U32(CALLST))
+  if (!JIT_MUTATED("t2.varg.count")) ci->u.l.nextraargs = (int)JIT_U32(B);
+  if (ci_func(ci)->p->linedefined != 0 || JIT_MUTATED("t2.varg.main"))
+    if (!JIT_MUTATED("t2.varg.param"))  /* (a chunk has no such local) */
+      setnilvalue(s2v(base + ci_func(ci)->p->numparams));
+  JIT_NEXT();
+}
 /* that of an '__index' or '__newindex' function, as 'luaJ_mmframe' makes it (PC1:
    its 'jitret', B: callstatus); the caller goes on in tier 1, at CALLST from its 'jit_entry' */
 JIT_STENCIL(tr_pushmm) {
