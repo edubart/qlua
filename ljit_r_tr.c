@@ -1921,7 +1921,7 @@ static int edgenode (TR *R, int tpc) {
   if (!inr(R, tpc)) return -1;
   if (R->mode == M_EMIT) {
     m = N->succ[N->nsucc++];
-    if (R->nodes[m].pc != tpc && !luaJ_mutated("t2.mm.route")) {
+    if ((m < 0 || R->nodes[m].pc != tpc) && !luaJ_mutated("t2.mm.route")) {
       R->why = "another edge";  /* MARK believed in a fact that did not last */
       return -2;
     }
@@ -3751,6 +3751,8 @@ static int lower (TR *R, int n) {
   Opnd x, y;
   R->n = n; R->pc = pc; R->pop = 0; R->selff = 0;
   R->nodes[n].nsucc = 0;
+  if (R->mode == M_MARK)
+    for (d = 0; d < MAXFNS; d++) R->nodes[n].succ[d] = -1;  /* no edge yet */
   R->w = R->weight[pc - R->h];
   if (!R->nodes[n].steady && R->nodeof[(pc - R->h) * TR_PCNODES + 1] >= 0)
     R->w = (R->w + 7) / 8;  /* first iteration only */
