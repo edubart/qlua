@@ -489,7 +489,9 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
     if (ISVT(v)) { if (in) S->mem[s] = V_JUNK; continue; }
     if (v == 0 && !cklive(K, L, R->nodes[m].pc, s, held)) {
       if (in) S->mem[s] = L[s];
-      continue;
+      if (R->nodes[m].facts[s] == 0) continue;
+      ck(S->mem[s] == L[s], "not in its slot", s);
+      goto facts;  /* (a copy that is not made yet needs them) */
     }
     if (ISARR(R, s) && s >= ARRS(R) + NARR) {  /* (its slot is a register) */
       if (v & ST_REG) {
