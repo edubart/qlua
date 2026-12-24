@@ -168,6 +168,7 @@ else
   step dumpcheck dumpcheck
   step suite "$HERE/run.sh" --stock "$STOCK" --mode "$([ $FULL = 1 ] && echo off,dflt,def,tier1,thr0,exit || echo off,dflt,tier1,thr0)" "$HERE/suite"
   step cases "$HERE/run.sh" --stock "$STOCK" --mode off,dflt,def,tier1,thr0,exit --out "$HERE/.build/cases" "$HERE/cases"
+  step virt "$HERE/run.sh" --stock "$STOCK" --mode virt --lua "$HERE/.build/check/lua" --out "$HERE/.build/virt" "$HERE/cases"
   [ -x "$HERE/.build/ltests/lua" ] &&   # lua_assert on; T (external strings, ...)
     step run-ltests "$HERE/run.sh" --self --mode def,thr0,exit --lua "$HERE/.build/ltests/lua" --out "$HERE/.build/run-ltests"
   step decide pooljob "$HERE/decide.sh" --lua "$REL/lua"
@@ -203,11 +204,12 @@ else
     step fuzz-lib fuzz lib $(from 500) def,thr0,exit,r1
     step fuzz-given fuzz given $(from 500) thr0,force
     step fuzz-fixed fuzz fixed $(from 500) thr0,force
+    step fuzz-store fuzz store $(from 500) thr0,r0,r1,virt
     step fuzz-pair fuzz pair $(from 1000) def,thr0,exit,r1
     step fuzz-ipairs fuzz ipairs $(from 1000) def,thr0,exit,r1
     step fuzz-hof fuzz hof $(from 1000) def,thr0,exit,r1
     step fuzz-iter fuzz iter $(from 1000) def,thr0,exit,r1
-    step fuzz-all fuzz all $(from 1000) def,thr0,t7,exit
+    step fuzz-all fuzz all $(from 1000) def,thr0,t7,exit,virt
     step fuzz-zero fuzz zero $(from 1000) def,thr0,exit,r1
     step fuzz-carry fuzz carry $(from 1000) def,thr0,exit,r1
     step fuzz-keep fuzz keep $(from 1000) def,thr0,exit,r1
@@ -240,11 +242,12 @@ else
     step fuzz-lib fuzz lib 1..150
     step fuzz-given fuzz given 1..200
     step fuzz-fixed fuzz fixed 1..200
+    step fuzz-store fuzz store 1..300 thr0,r0,r1,virt
     step fuzz-pair fuzz pair 1..300
     step fuzz-ipairs fuzz ipairs 1..400
     step fuzz-hof fuzz hof 1..400
     step fuzz-iter fuzz iter 1..400
-    step fuzz-all fuzz all 1..200
+    step fuzz-all fuzz all 1..200 thr0,def,virt
     step fuzz-zero fuzz zero 1..400
     step fuzz-carry fuzz carry 1..400
     step fuzz-keep fuzz keep 1..400
