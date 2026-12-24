@@ -73,6 +73,18 @@ LUAI_FUNC int luaJ_select (lua_State *L);
                         (int)JIT_U32(C) - 1, JIT_ADDR(POST));
 #endif
 
+/* 'luaC_barrierback(L, h, v)' of a value with tag 'vt', in line */
+#define INTR_BARRIERNEXT(h,vt,vv)  \
+  { if (((vt) & BIT_ISCOLLECTABLE) && jit_unlikely(isblack(h)) &&  \
+        jit_unlikely(iswhite((vv).gc)) && !JIT_MUTATED("t1.tab.barrier")) {  \
+      if (getage(h) != G_TOUCHED2) {  /* not in a gray list? */  \
+        (h)->gclist = G(L)->grayagain; G(L)->grayagain = obj2gco(h);  \
+      }  \
+      resetbits((h)->marked, bitmask(BLACKBIT) | WHITEBITS);  \
+      if (isold(h)) setage(h, G_TOUCHED1);  \
+    }  \
+    JIT_NEXT(); }
+
 /*
 ** (Both guards are 'likely': the builtin's path is the stencil's hot
 ** part, the real call its cold part.)
@@ -319,6 +331,82 @@ JIT_STENCIL(CALL__isel0) {
 
 
 #endif
+/*
+** 'table.insert(t, v)' and 'table.remove(t)' (ltablib.c) of a table without
+** a metatable, when the end of its list is found in the array part next to
+** the hint, as 'luaH_getn' finds it (same border, same new hint), and an
+** insertion has room there.  'e': the length.  No GC point.
+*/
+#define TAB_BEGIN(name)  \
+  INTR_PRE  \
+  if (MATH_GUARD(name, top) && jit_likely(ttistable(s2v(ra + 1)))) {  \
+    Table *h = hvalue(s2v(ra + 1));  \
+    unsigned asize = h->asize, k, e;  \
+    /* tag of array key i (1 <= i <= asize) is tags[i] */  \
+    lu_byte *tags = cast(lu_byte*, h->array) + sizeof(unsigned) - 1;  \
+    if (jit_unlikely(h->metatable != NULL) && !JIT_MUTATED("t1.tab.mt"))  \
+      goto slow;  \
+    if (jit_unlikely(asize == 0)) goto slow;  \
+    k = *lenhint(h);  \
+    if (k == 0) k = 1;  \
+    if (tagisempty(tags[k])) {  \
+      if (k > 1 && tagisempty(tags[k - 1]) && !JIT_MUTATED("t1.tab.prev"))  \
+        goto slow;  \
+      e = k - 1;  \
+    }
+
+#define TAB_END  \
+  }  \
+  goto slow;  \
+ slow: ;  \
+  INTR_SLOW
+
+#define TAB_NEXT(i)	(k + (i) <= asize && tagisempty(tags[k + (i)]))
+
+JIT_STENCIL(CALL__tinsert) {
+  TAB_BEGIN("insert")
+    else if (jit_likely(TAB_NEXT(1))) e = k;
+    else if (TAB_NEXT(2)) e = k + 1;
+    else goto slow;
+    {
+      const TValue *v = s2v(ra + 2);
+      lu_byte tt = rawtt(v);
+      Value vv = v->value_;
+      *lenhint(h) = e;
+      tags[e + 1] = tt; h->array[-1 - (lua_Integer)e] = vv;
+      if (!JIT_MUTATED("t1.lib.dead.len"))
+        setivalue(s2v(top), (lua_Integer)e);
+      L->top.p = ra;
+      INTR_BARRIERNEXT(h, tt, vv)
+    }
+  TAB_END
+}
+
+#define TREMOVE(name,res)  \
+JIT_STENCIL(name) {  \
+  TAB_BEGIN("remove")  \
+    else if (TAB_NEXT(1)) e = k;  \
+    else if (TAB_NEXT(2)) e = k + 1;  \
+    else if (k == asize && (isdummy(h) || JIT_MUTATED("t1.tab.hash"))) e = k;  \
+    else goto slow;  \
+    if (jit_unlikely(e == 0)) goto slow;  /* (it is t[0]) */  \
+    {  \
+      Value vv = h->array[-(lua_Integer)e];  \
+      lu_byte tt = tags[e];  \
+      *lenhint(h) = e;  \
+      tags[e] = LUA_VNIL;  \
+      s2v(top)->value_ = vv; settt_(s2v(top), tt);  \
+      if (!JIT_MUTATED("t1.lib.dead.nil")) setnilvalue(s2v(top + 1));  \
+      if (res) { f->value_ = vv; settt_(f, tt); }  \
+      L->top.p = ra + (res);  \
+      JIT_NEXT();  \
+    }  \
+  TAB_END  \
+}
+TREMOVE(CALL__tremove, 1)
+TREMOVE(CALL__tremove0, 0)
+
+
 /*
 ** {======================================================
 ** The math library (lmathlib.c): functions of one number.  Each computes

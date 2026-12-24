@@ -375,7 +375,8 @@ typedef struct TR {
   short *ctxof;            /* [vn] */
   int *retto;              /* [vn] where an inlined return goes, or -1 */
   short *inl;              /* [vn] context a CALL is inlined as, or 0 */
-  unsigned char *open;     /* [vn] a builtin's call that was open: 'closeopen';
+  unsigned char *open;     /* [vn] a builtin's call that was open: 'closeopen'
+                              (2: of table.remove, by its tier-1 template);
                               a GETTABUP: 'fuselib' */
   unsigned char *ipair;    /* [vn] the TFORCALL of a loop over 'ipairs', and the
                               call of 'ipairs' before it: 'isipairs' */
@@ -1132,12 +1133,14 @@ static int tmst (TR *R, int pc) {
                            op == OP_GETTABUP || op == OP_SETTABUP))
     return -1;  /* (they use the running closure) */
   if (op == OP_CALL && GETARG_B(R->code[pc]) == 0) return -1;
+  if (op == OP_CALL && R->open[pc] == 2) return JIT_ST_tm_CALL__tremove;
   if (op == OP_SETLIST && GETARG_vB(R->code[pc]) == 0) return -1;
   return stidx("tm_%s", luaJ_stencilname(PI(R, pc)->st));
 }
 /* does it have one for the library function called at 'pc'? */
 static int tmintr (TR *R, int pc) {
-  return luaJ_intr_cfn(PI(R, pc)->st) != NULL && tmst(R, pc) >= 0;
+  return R->open[pc] == 2 ||
+         (luaJ_intr_cfn(PI(R, pc)->st) != NULL && tmst(R, pc) >= 0);
 }
 
 LUAJ_HELPER lua_Number luaJ_h_nummod (lua_Number a, lua_Number b);
@@ -1487,12 +1490,15 @@ static void closeopen (TR *R, int pc) {
       findfb(R, pc, CT(R, pc)->off, 3) != NULL) return;
   SET_OPCODE(*i, OP_CALL); SETARG_C(*i, 2);
   m = builtin(R, pc, 0);  /* (it may go by the name alone) */
-  if (m == MO_NONE || m == MO_ASSERT ||
+  v = specval(R, pc, GETARG_A(old), 0, &ty);
+  if (GETARG_B(old) == 2 && v != NULL && ttislcf(v) &&
+      fvalue(v) == luaJ_intr_cfn(JIT_ST_CALL__tremove)) m = 2;
+  else if (m == MO_NONE || m == MO_ASSERT ||
       ((ty = kind(R, pc, guessn)) != P_MATH && ty != P_MIXMM && ty != P_SETMT &&
        !tmintr(R, pc)) ||
-      ((v = specval(R, pc, GETARG_A(old), 0, &ty)) != NULL &&
-       !(ttislcf(v) && fvalue(v) == R->fns[m]))) { *i = old; return; }
-  R->open[pc] = 1;
+      (v != NULL && !(ttislcf(v) && fvalue(v) == R->fns[m]))) { *i = old; return; }
+  else m = 1;
+  R->open[pc] = cast_uchar(m);
   op = GET_OPCODE(*q);
   if (op == OP_CALL || op == OP_TAILCALL)
     SETARG_B(*q, GETARG_A(*i) - GETARG_A(*q) + 1);
@@ -5770,6 +5776,8 @@ static unsigned char *finish (TR *R) {
         else if (rel->id == JIT_HOLE_ENTRY)
           hv = (uint64_t)(uintptr_t)CT(R, item->t1pc)->p->jit_entry;
         else if (rel->id == JIT_HOLE_PC0 && (item->pc0 != 0 || item->baked)) hv = item->pc0;
+        else if (rel->id == JIT_HOLE_CFN && R->open[item->srcpc] == 2)
+          hv = (uint64_t)(uintptr_t)luaJ_intr_cfn(JIT_ST_CALL__tremove);
         else if (rel->id == JIT_HOLE_KO) hv = item->ko;
         else if (item->baked && rel->id == JIT_HOLE_B) hv = item->noff;
         else if (item->baked && rel->id == JIT_HOLE_C) hv = item->nlsz;
