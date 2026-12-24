@@ -502,6 +502,7 @@ static int wanted (TR *R, int pc) {
 /* one more function for the call that 'trycall' is at */
 static void addfn (TR *R, Proto *p, LClosure *cl) {
   int k;
+  if (R->nfn > MAXFNS) return;
   for (k = 0; k < R->nfn; k++) if (R->fn[k].p == p) return;
   if (k < MAXFNS) { R->fn[k].p = p; R->fn[k].cl = cl; }
   R->nfn = k + 1;  /* (more than MAXFNS: too many) */
