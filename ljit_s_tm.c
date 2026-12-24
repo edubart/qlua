@@ -597,7 +597,7 @@ EACHF(NEWT) NEWT(7)
    in slot RB or, if PC0 is -1, to the end; it preserves what newt does */
 #define SUBSTR(k)  \
 JIT_STENCIL(sub_5_##k) {  \
-  lua_Integer j = ivalue(JIT_vRB) | (lua_Integer)JIT_U64(PC0);  \
+  lua_Integer j = JIT_vRB->value_.i | (lua_Integer)JIT_U64(PC0);  \
   TString *s;  \
   T2_KEEP(s = luaJ_h_substr(L, tsvalue((TValue *)JIT_PLUS(base, A)), I(5), j))  \
   FDEADS(k) FDEAD(k,7)  \

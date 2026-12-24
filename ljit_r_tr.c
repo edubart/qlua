@@ -6276,12 +6276,13 @@ static int lostreg (TR *R, int n, int s) {
 static int nostreg (TR *R) {
   int n, k;
   for (n = 0; R->nkept && n < R->nnodes; n++) {
-    int pc = R->nodes[n].pc, s = GETARG_C(R->code[pc]), v = IN(R, n)[s];
+    int pc = R->nodes[n].pc, s = 0, v;
     OpCode op = GET_OPCODE(R->code[pc]);
     Kept w;
-    int set = op >= OP_SETTABUP && op <= OP_SETFIELD && !GETARG_k(R->code[pc]) &&
-              lostreg(R, n, (v & PENDING) ? SRC(v) : s);
-    if (set) {
+    int set = op >= OP_SETTABUP && op <= OP_SETFIELD && !GETARG_k(R->code[pc]);
+    if (set) s = GETARG_C(R->code[pc]);
+    v = IN(R, n)[s];
+    if (set && (set = lostreg(R, n, (v & PENDING) ? SRC(v) : s)) != 0) {
       memcpy(R->cur, IN(R, n), (size_t)R->ns * sizeof(State));
       w = place(R, R->loop[pc], pc);
     }
