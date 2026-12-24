@@ -3,7 +3,7 @@
 -- that failed does without (TRGuard.nc2; recover.sh counts the entries).  With
 -- 'math.floor' looked up in two steps the leaves are too little for a region, and
 -- the loop has a third version.
--- decide: compiled 11, rejected 2
+-- decide: compiled 14, rejected 2
 local function f1 (x) return math.floor(x * 0.5) end
 local function f2 (x) return math.abs(x - 3) end
 local function f3 (x) return math.max(x, 1.5) end

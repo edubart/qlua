@@ -513,21 +513,26 @@ JIT_STENCIL(nm##_##d##_##t) {  \
   BKA(d, t, bgeti, I(d) = ivalue(v))  \
   BKA(d, t, bgett, I(d) = (lua_Integer)(uintptr_t)gcvalue(v))
 #define BKI(t,d)	BKG(t, d) BKA(d, t, bseti, v->value_.i = I(d))
-/* any value of the node, or whatever comes next */
-#define BK_ANY(h,rw,more)  \
-  if (BK_SIZE(h)) {  \
+/* any value of the node, or whatever comes next.  'how' (see 'nodeknown'): b: the
+   size and the key are to be checked, s: the key, q: nothing */
+#define HOW_b	0
+#define HOW_s	1
+#define HOW_q	2
+#define BK_ANYH(how,h,rw,...)  \
+  if (how >= HOW_s || BK_SIZE(h)) {  \
     char *p_ = (char *)(h)->node;  \
-    if (jit_likely(BK_KEY(BK_AT(p_)))) {  \
+    if (how == HOW_q || jit_likely(BK_KEY(BK_AT(p_)))) {  \
       __asm__("" : "+r"(p_));  \
-      if (jit_likely(keyisshrstr(BK_AT(p_)))) {  \
+      if (how == HOW_q || jit_likely(keyisshrstr(BK_AT(p_)))) {  \
         lu_byte tg_ = rawtt(gval(BK_AT(p_)));  \
         __asm__("" : "+r"(tg_));  \
-        if (BK_NONNIL(tg_, rw)) { more; } } } }
-#define BK_GET(h,res)  \
-  BK_ANY(h, "get", Value v_ = gval(BK_AT(p_))->value_;  \
+        if (BK_NONNIL(tg_, rw)) { __VA_ARGS__; } } } }
+#define BK_ANY(h,rw,more)	BK_ANYH(HOW_b, h, rw, more)
+#define BK_GET(how,h,res)  \
+  BK_ANYH(how, h, "get", Value v_ = gval(BK_AT(p_))->value_;  \
                    (res)->value_ = v_; settt_(res, tg_); JIT_NEXT())
-#define BK_SET(h,rc)  \
-  BK_ANY(h, "set", lu_byte vt_ = rawtt(rc); Value vv_ = (rc)->value_;  \
+#define BK_SET(how,h,rc)  \
+  BK_ANYH(how, h, "set", lu_byte vt_ = rawtt(rc); Value vv_ = (rc)->value_;  \
                    gval(BK_AT(p_))->value_ = vv_;  \
                    settt_(gval(BK_AT(p_)), vt_); T_BARRIERNEXT(h, vt_, vv_))
 /* a number of either type: read as a float (y: 'NUMTOF'), written with its tag */
@@ -545,16 +550,22 @@ JIT_STENCIL(nm##_##t) {  \
   JIT_GOTO(X0); }
 #define BKPUTF(t,d)	BKPUT(ysetf_##d, t, n = F(d), LUA_VNUMFLT)
 #define BKPUTI(t,d)	BKPUT(yseti_##d, t, i = I(d), LUA_VNUMINT)
-#define BKM(t)  \
-JIT_STENCIL(bgetm_##t) {  \
+#define BKMH(how,t)  \
+JIT_STENCIL(how##getm_##t) {  \
   Table *h = PH(t);  \
-  BK_GET(h, JIT_vRA)  \
+  BK_GET(HOW_##how, h, JIT_vRA)  \
   JIT_GOTO(X0); }  \
-JIT_STENCIL(bsetm_##t) {  \
+JIT_STENCIL(how##setm_##t) {  \
   Table *h = PH(t);  \
   const TValue *rc = JIT_vRC;  \
-  BK_SET(h, rc)  \
+  BK_SET(HOW_##how, h, rc)  \
+  JIT_GOTO(X0); }  \
+JIT_STENCIL(how##setk_##t) {  \
+  Table *h = PH(t);  \
+  const TValue *rc = JIT_KC;  \
+  BK_SET(HOW_##how, h, rc)  \
   JIT_GOTO(X0); }
+#define BKM(t)	BKMH(b, t) BKMH(s, t) BKMH(q, t)
 
 /*
 ** Constructors.  newt_5_<k>: the copy of template PC1 in the scratch register, or X0;
@@ -616,7 +627,7 @@ JIT_STENCIL(SETLIST) {
 JIT_STENCIL(bGETFIELD) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
-  if (jit_likely(ttistable(rb))) { BK_GET(hvalue(rb), s2v(ra)) }
+  if (jit_likely(ttistable(rb))) { BK_GET(HOW_b, hvalue(rb), s2v(ra)) }
   T_COLDREGS();
   T_GETSTR(rb)
 }
@@ -624,7 +635,7 @@ JIT_STENCIL(bGETFIELD) {
 JIT_STENCIL(name) {  \
   StkId ra = JIT_RA;  \
   const TValue *rc = T_RKC(isk);  \
-  if (jit_likely(ttistable(s2v(ra)))) { BK_SET(hvalue(s2v(ra)), rc) }  \
+  if (jit_likely(ttistable(s2v(ra)))) { BK_SET(HOW_b, hvalue(s2v(ra)), rc) }  \
   T_COLDREGS();  \
   T_SETSTR_FAST(s2v(ra), rc, 0)  \
   T_SLOW()  \
@@ -634,7 +645,7 @@ T_BSETFIELD(bSETFIELD__k, 1)
 JIT_STENCIL(bGETTABUP) {
   StkId ra = JIT_RA;
   TValue *upval = JIT_UPVAL()->v.p;
-  if (jit_likely(ttistable(upval))) { BK_GET(hvalue(upval), s2v(ra)) }
+  if (jit_likely(ttistable(upval))) { BK_GET(HOW_b, hvalue(upval), s2v(ra)) }
   T_COLDREGS();
   T_GETSTR(upval)
 }
@@ -681,7 +692,7 @@ JIT_STENCIL(bSELF) {
 JIT_STENCIL(bglobal) {
   const TValue *v = BK_UPVC->v.p;
   if (!TM_INFRAME(v, "glob") && BK_ISTAB(v))
-    { BK_GET(hvalue(v), JIT_vRA) }
+    { BK_GET(HOW_b, hvalue(v), JIT_vRA) }
   JIT_GOTO(X0);
 }
 /* R[A] := the C function PC0, if that is what the key K[1] has in the table that
@@ -759,3 +770,11 @@ JIT_STENCIL(nm##_##t) {  \
      lu_byte vt = rawtt(rc); gval(n)->value_ = vv; settt_(gval(n), vt);  \
      T_BARRIERNEXT(h, vt, vv))
 EACHI(FG_T)
+/* any field, also one without a value: tier 1's code for a table in a register */
+#define OGET(t)  \
+JIT_STENCIL(ogetm_##t) {  \
+  StkId ra = JIT_RA;  \
+  Table *h = PH(t);  \
+  T_GETSTRH(h)  \
+  JIT_GOTO(X0); }
+EACHI(OGET)

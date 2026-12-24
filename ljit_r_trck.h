@@ -890,7 +890,7 @@ static void cknolayouts (Ck *K, CkSt *S, int had) {
       if ((y->ty == LY_GLOBAL || y->ty == LY_CLASS ||
            (y->ty == LY_METHOD && y->nc == 0)) && y->key != key && y->key2 != key &&
           strncmp(getstr((const TString *)key), "__", 2) != 0) continue;
-      if (had && ISTYPED(y) && y->key != key) continue;
+      if (had && (y->ty == LY_KEY || (ISTYPED(y) && y->key != key))) continue;
     }
     if (k <= MAXFACTS || (S->f[i].fn & CKITEM)) S->f[i].fn = 0;
   }
@@ -907,7 +907,7 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   const Val *Bk = B;
   Val next[256];
   const char *p = strchr(nm, '_') + 1, *v = p;
-  int m = p[-2], ty = ckty(m), fld = (nm[0] == 'b' || nm[0] == 'f' || nm[0] == 'y');
+  int m = p[-2], ty = ckty(m), fld = strchr("bfysqo", nm[0]) != NULL;
   if (ip) {  /* ipairs: the item after the index */
     ck(K->R->ipair[K->pc] && get, "no ipairs", a);
     tab = a + 1; a += 4; key = 0; next[0] = arithval('+', B[tab + 2], vint(1));
@@ -926,7 +926,22 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
      "table", tab);
   if (nm[0] == 'b' && ty)
     ck(knownfn(S, B[tab], cklayout(K, t, ty)), "layout not checked", tab);
-  else if (fld && !get) cknolayouts(K, S, 1);
+  else {
+    int l, known = 0;  /* (1: the size, 2: the key) */
+    for (l = 0; fld && l < K->R->nlayout; l++) {
+      const Layout *y = &K->R->layout[l];
+      if (HASNODE(y) && (y->nc & 0xff) == t->nlsz &&
+          knownfn(S, B[tab], FNLAYOUT + (uintptr_t)l))
+        known |= (y->key == (void *)(uintptr_t)t->pc0 &&
+                  BARE(y->nc) >> 8 == t->noff) ? 3 : 1;
+    }
+    ck((nm[0] != 's' || known) && (nm[0] != 'q' || known == 3), "key not checked", tab);
+    if (fld && !get) cknolayouts(K, S, 1);
+    if (m == 'k' && tagtype(&KT(K->R, K->pc)[c]))
+      know(K, S, B[tab], 0, cklayout(K, t, tagtype(&KT(K->R, K->pc)[c])));
+    else if (fld && strchr("fo", nm[0]) == NULL)
+      know(K, S, B[tab], 0, cklayout(K, t, LY_KEY));
+  }
   if (nm[0] == 'r' || nm[0] == 'x') {  /* by the index of a loop whose items were checked */
     int l, ok = 0;
     for (l = 0; l < K->R->nlayout; l++) {
@@ -1583,7 +1598,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("tm_bkc") || IS("tm_bkk") || IS("tm_blc") || IS("tm_blk")) {
     x = ckopnd(K, S, t, TY_TAB, p);
     for (s = 0; s < R->nlayout; s++)
-      if ((R->layout[s].nc & 0xff) == t->nlsz && ISTYPED(&R->layout[s]) &&
+      if ((R->layout[s].nc & 0xff) == t->nlsz && HASNODE(&R->layout[s]) &&
           knownfn(S, x, FNLAYOUT + (uintptr_t)s)) break;
     ck(nm[5] == 'c' || s < R->nlayout, "size not checked", b);
     know(K, S, x, 0, cklayout(K, t, ckty(nm[6])));

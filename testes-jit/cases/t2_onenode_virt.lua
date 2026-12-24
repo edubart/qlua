@@ -1,6 +1,6 @@
 -- metatables and classes with one node: operators and methods on tables that are
 -- not created find it at once (the wrong place only costs exits)
--- decide: entries 2; deopts 0;
+-- decide: entries 3; deopts 0;
 local M = {}
 M.__add = function (a, b) return a.x + b.x end
 local s = 0
