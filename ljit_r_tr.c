@@ -4322,8 +4322,6 @@ static int nextcarry (TR *R, int pc, int v) {
 ** 's.n = s.n + x' does not wait for the store of the turn before.
 */
 
-static int numload (TR *R, int pc, int a);
-
 /* the value of slot 's' as an operand that loop 'h' does not change, or 0 */
 static uint32_t fixed (TR *R, int h, int s) {
   int v = R->cur[s];
@@ -4534,7 +4532,7 @@ static int keptslot (TR *R, int pc) {
     }
   }
   if (m >= 0) return m;
-  if (R->same[pc] != 2 || R->mode != M_ANALYZE || numload(R, pc, a) ||
+  if (R->same[pc] != 2 || R->mode != M_ANALYZE ||
       (v.st = unkept(R, &v)) == 1) return -1;
   return newkept(R, &v);
 }
@@ -4744,39 +4742,6 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
 }
 
 /*
-** Is the load at 'pc' of a number that is sometimes an integer, and the next
-** instruction adds a float to it and puts the sum in the same slot?  Then the
-** load can convert it: nobody sees the integer.
-*/
-static int numload (TR *R, int pc, int a) {
-  int s;
-  Opnd x, y, *o;
-  if (!inr(R, pc + 1) || !ISADDMUL(GET_OPCODE(R->code[pc + 1])) ||
-      GETARG_A(R->code[pc + 1]) != a || R->plan[pc + 1] != P_ARITH ||
-      guessdef(R, pc, a) != TY_NUM) return 0;
-  operands(R, pc + 1, &x, &y);
-  o = (x.slot == a) ? &y : &x;
-  if (x.isk || (o == &x && y.slot != a)) return 0;
-  if (o->isk) return o->ty == TY_FLT;
-  s = srcof(R, o->slot);
-  return o->slot != a && s != a && ISFLT(R->cur[s]);
-}
-
-/* ... from the array (p) or a field ('nodeknown') of the table in register 't' */
-static int lownum (TR *R, int pc, int a, int pre, const char *key, const Opnd *c) {
-  Ref w = newslow(R, pc, 1);
-  int d, it;
-  if (!def(R, a, TY_FLT, &d)) return 0;
-  if (R->mode == M_EMIT) {
-    if ((it = t1item(R, stidx("tm_%cgetn_7%s", pre, key), pc, w)) < 0) return 0;
-    if (c != NULL) setkey(R, it, c, -1);
-    else bake(&R->items[it], bakedsite(R, pc), KEYOF(R, pc));
-    if (!movereg(R, TY_FLT, d, 7) || !stdef(R, a, TY_FLT, d)) return 0;
-  }
-  return fall(R, pc + 1);
-}
-
-/*
 ** The load at 'pc' gives an integer or a float: the ways part at once ('waykey').
 ** 'it' (EMIT): its item, which has the integer in the scratch register or goes to
 ** TARGET with the float in register 7, which only that edge knows; or -1: the
@@ -4863,7 +4828,7 @@ static int lowget (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), isk = GET_OPCODE(i) == OP_GETI;
   int ty, t = -1, el = -1, fk;  /* (fk: a float key) */
-  int hs = findfb(R, pc, a, 5) != NULL, way;
+  int hs = findfb(R, pc, a, 5) != NULL;
   Opnd c;
   char ks[24];
   if (R->cend && pc == R->cget && (R->cur[CARRY(R) + 1] & ST_REG)) {
@@ -4888,10 +4853,7 @@ static int lowget (TR *R, int pc) {
   if (el >= 0) t = arrreg(R, el);
   else if (t < 0 && !fk && !hs) t = tabscr(R, b, &c);
   if (R->mode == M_EMIT && !keyname(R, ks, &c, t)) return 0;
-  if (el < 0 && t >= 0 && !hs && numload(R, pc, a))
-    return lownum(R, pc, a, 'p', ks, &c);
-  way = (el < 0 && !hs && !numload(R, pc, a) && isway(R, pc, a));
-  if (way) {
+  if (el < 0 && !hs && isway(R, pc, a)) {
     int it = -1;
     newfact(R, srcof(R, b), itemkey(R, &c));  /* (has a value) */
     if (!killcopies(R, a) || (R->mode == M_EMIT &&
@@ -5479,7 +5441,7 @@ static int fieldopnd (TR *R, int pc, int a, int dst, int *t) {
 
 static int lowgetfield (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), ty, t, it = 0, how, num, way;
+  int a = GETARG_A(i), ty, t, it = 0, how, way;
   uint32_t nc = R->isk ? R->isnc : fieldsite(R, pc);
   int pre = nc == MANYNODES ? 'f' : 'b';
   Item *it2;
@@ -5489,14 +5451,12 @@ static int lowgetfield (TR *R, int pc) {
   if (t < 0) return memop(R, pc);
   ty = (pre == 'o' || (R->isk && findfb(R, pc, a, 0) != NULL)) ? 0 : desttype(R, pc, a);
   snprintf(ks, sizeof(ks), "_%d", t);
-  num = numload(R, pc, a);
-  way = !R->isk && !num && isway(R, pc, a);
-  if (!num && !way && ty != 0) return typedload(R, pc, a, ty, pre, ks, NULL, -1);
+  way = !R->isk && isway(R, pc, a);
+  if (!way && ty != 0) return typedload(R, pc, a, ty, pre, ks, NULL, -1);
   if (pre == 'b') {
     int s = srcof(R, fieldtab(R, i));
     pre = nodeknown(R, s, nc, KEYOF(R, pc));
     newfact(R, s, layoutof(R, nc, KEYOF(R, pc), LY_KEY));
-    if (num) return lownum(R, pc, a, pre, ks, NULL);
     if (way) {
       if (!killcopies(R, a)) return 0;
       it = -1;

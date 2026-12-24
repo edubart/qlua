@@ -153,29 +153,6 @@ JIT_STENCIL(pgett_##d##_##ks##_##t) { PGET(PH(t), K, ctb(LUA_VTABLE),  \
   }  \
   ELSE  \
   JIT_GOTO(X0);
-static inline lua_Integer luaJ_fbits (lua_Number n) {
-  lua_Integer i; __builtin_memcpy(&i, &n, sizeof(i)); return i;
-}
-static inline lua_Number luaJ_bitsf (lua_Integer i) {
-  lua_Number n; __builtin_memcpy(&n, &i, sizeof(n)); return n;
-}
-/* an integer or a float, as a float: 'v', with tag 'tg' (no branch on which:
-   there may be no pattern) */
-#define NUMTOF(tg,v)  {  \
-  lua_Integer i_ = (v)->i, f_ = luaJ_fbits(cast_num(i_));  \
-  __asm__("testb $0x10, %b2\n\tcmovz %1, %0" : "+r"(i_) : "r"(f_), "q"(tg) : "cc");  \
-  F(7) = luaJ_bitsf(i_); }
-#define ISNUM(tg)	(novariant(tg) == LUA_TNUMBER || JIT_MUTATED("t2.num.tag"))
-#define PGN(ks,K,t)  \
-JIT_STENCIL(pgetn_7_##ks##_##t) {  \
-  Table *h_ = PH(t);  \
-  T_ARRIDX(u_, K)  \
-  if (jit_likely(u_ < h_->asize) || JIT_MUTATED("t2.num.bound")) {  \
-    Value *arr_ = h_->array;  \
-    lu_byte tg_ = *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_);  \
-    if (jit_likely(ISNUM(tg_))) {  \
-      NUMTOF(tg_, &arr_[(lua_Integer)~u_]) JIT_NEXT(); } }  \
-  JIT_GOTO(X0); }
 #define PGQ(ks,K,t)  \
 JIT_STENCIL(pgetq_5_##ks##_##t) { QGET(PH(t), K) }
 #define PSF(d,ks,K,t)  \
@@ -632,14 +609,8 @@ JIT_STENCIL(how##look##p##_##t) {  \
                    lu_byte vt_ = rawtt(rc); Value vv_ = (rc)->value_;  \
                    gval(BK_AT(p_))->value_ = vv_;  \
                    jit_setkvtags(gval(BK_AT(p_)), vt_); T_BARRIERNEXT(h, vt_, vv_))
-/* a number of either type: read as a float ('NUMTOF'), or as what it is
-   ('INTORF'), written with its tag (y) */
+/* a number of either type: read as what it is, written with its tag (y) */
 #define BKNH(how,t)  \
-JIT_STENCIL(how##getn_7_##t) {  \
-  Table *h = PH(t);  \
-  BK_ANYH(HOW_##how, h, BK_NONNIL(tg_, "get"), if (jit_likely(ISNUM(tg_))) {  \
-                     NUMTOF(tg_, &gval(BK_AT(p_))->value_) JIT_NEXT(); })  \
-  JIT_GOTO(X0); }  \
 JIT_STENCIL(how##getq_5_##t) {  \
   Table *h = PH(t);  \
   BK_ANYH(HOW_##how, h, BK_NONNIL(tg_, "get"),  \
@@ -862,7 +833,7 @@ BK_LIB(blibe, JIT_UPVAL(), 0)
    one, or loaded into one of the two.  The scratch register: of a store, for one
    of the two */
 #define PF_KT(k,K,t)  \
-  PGN(k,K,t) PGQ(k,K,t) NAT(k,K,t)  \
+  PGQ(k,K,t) NAT(k,K,t)  \
   T2_FD(PF_F,k,K,t) T2_IS(PF_GET,k,K,t) T2_IR(PF_SET,k,K,t)  \
   PSK(k,K,t) PMM(k,K,t) PSF(7,k,K,t)
 #define PF_F(k,K,t,d)	PGF(d,k,K,t) PSF(d,k,K,t)
