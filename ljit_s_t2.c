@@ -500,6 +500,25 @@ T2_STENCIL(t2_up##t##_c_##d) {  \
 T2_ID(UPIC_D, x)
 T2_FD(UPFC_D, x)
 
+/* that upvalue := slot RA (when it needs a barrier tier 1 stores), or Id, Fd */
+T2_STENCIL(t2_setupm) {
+  UpVal *uv = clLvalue(JIT_vRB)->upvals[JIT_U32(B)];
+  TValue *v = uv->v.p, *ra = JIT_vRA;
+  T2_UPVOK(v, "t2.upv.csetm")
+  if (iscollectable(ra) && isblack(uv) && iswhite(gcvalue(ra)) &&
+      !JIT_MUTATED("t2.upv.cbarrier")) T2_GOTO(X0);
+  setobj(L, v, ra); T2_NEXT(); }
+#define SUPC_D(t,R,d,fld,tag)  \
+T2_STENCIL(t2_setup##t##_##d) {  \
+  TValue *v = T2_UPVC;  \
+  T2_UPVOK(v, "t2.upv.cset")  \
+  v->value_.fld = R(d); settt_(v, tag); T2_NEXT(); }
+#define SUPFC_D(x,d)	SUPC_D(f, F, d, n, LUA_VNUMFLT)
+#define SUPIC_D(x,d)	SUPC_D(i, I, d, i, LUA_VNUMINT)
+
+T2_ID(SUPIC_D, x)
+T2_FD(SUPFC_D, x)
+
 /*
 ** Builtins.  t2_chkfn: the light C function in slot RA is the one at PC0.
 ** t2_room_<d> holds when the real call, by a callee inlined 'd' - 1 deep, would

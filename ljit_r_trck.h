@@ -215,9 +215,9 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
       break;
     case OP_GETUPVAL: if (up) A[a] = B[R->nr + b]; break;
     case OP_SETUPVAL:  /* (two upvalues may be one variable) */
-      if (!up) break;
       for (s = R->nr; s < ROOM(R); s++) SET(s, vnew(K->pc, s));
-      SET(R->nr + b, B[a]); break;
+      if (up) SET(R->nr + b, B[a]);
+      break;
     case OP_SELF: SET(a + 1, B[b]); break;
     case OP_UNM: A[a] = VNEG(B[b]); break;
     case OP_ADDI: A[a] = arithval('+', B[b], vint(GETARG_sC(i))); break;
@@ -896,6 +896,13 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     know(K, S, S->mem[a] = S->L[1][a], 0, ckfn(R, t));
   }
   else if (IS("tr_true")) know(K, S, S->mem[ra], 0, FNTRUE);
+  else if (IS("t2_setup")) {
+    s = CT(R, K->pc)->off - 1; l = ckty(nm[8]);
+    ck(S->mem[rb] == B[s] && (int)t->a == b, "closure", s);
+    ck((l ? ckopnd(K, S, t, l, p) : S->mem[ra]) == B[a], "stores another value", a);
+    for (s = R->nr; s < ROOM(R); s++) S->mem[s] = S->L[1][s];
+    cknomm(K, S);
+  }
   else if (IS("t2_up")) {  /* the upvalue of an inlined closure */
     s = CT(R, K->pc)->off - 1; l = ckty(nm[5]);
     ck(S->mem[rb] == B[s], "closure", s);

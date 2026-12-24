@@ -86,7 +86,9 @@
 ** I14. (Tier 2) Only a bridge can raise, allocate, call out or yield: the
 **   registers are written back to their slots (value and tag) before it,
 **   and nothing is known after it.  Any other instruction that would,
-**   leaves the region before it has an effect.  Every way out writes the
+**   leaves the region before it has an effect.  (The copy of a constructor's
+**   template allocates, but only when that neither collects nor fails.)
+**   Every way out writes the
 **   registers back and continues at an instruction boundary in tier-1
 **   code or the interpreter.
 ** I15. Never burn L, ci, base or stack addresses into code.  Proto- and
