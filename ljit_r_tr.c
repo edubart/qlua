@@ -282,9 +282,12 @@ typedef struct Ctx {
    A slot that gets another table may get what is known of that one too: the
    address is forgotten ('newvalues').  And after those: the table, in a
    register, that upvalue 'upvof' has of the closure in slot 'arrof' (see
-   'lowgetglob') */
+   'lowgetglob').  The last two: an item of that table, see 'carry' */
 #define NARR	2
 #define NUPT	4
+#define NCARRY	2
+#define NPSEUDO	(NARR + NUPT + NCARRY)
+#define CARRY(R)	(ROOM(R) - NCARRY)
 #define ARRS(R)	(ROOM(R) - (R)->narr)
 #define ISARR(R,s)	((s) >= ARRS(R) && (s) < ROOM(R))
 /* the last pseudo-slot: ST_ROOM when the checks that hold until the next
@@ -338,10 +341,11 @@ typedef struct TR {
   unsigned *weight;               /* [nb] */
   int *loop;                      /* [vn] head of the innermost loop around
                                      the pc if no other is in it, or -1 */
-  int narr;                       /* NARR + NUPT, NARR, or 0: no use for them */
+  int narr;                       /* NPSEUDO, NARR, or 0: no use for them */
   int upt;                        /* the pseudo-slot for this GETTABUP, or -1 */
-  short arrof[NARR + NUPT];       /* a slot, or -1 */
-  unsigned char upvof[NARR + NUPT];
+  short arrof[NPSEUDO];           /* a slot, or -1 */
+  unsigned char upvof[NPSEUDO];
+  int cget, cset, cend;           /* see 'carry'; cend 0: there is none */
   int *lend;                      /* of a loop's start: see 'loops' */
   Facts *want;                    /* of it: see 'lacks' */
   int again;
@@ -1746,7 +1750,8 @@ static int knowsmore (TR *R, const State *s, int n) {
         (R->facts[k] & ~R->nodes[n].facts[k])) return 1;
   }
   for (; k < R->ns; k++)  /* (globals) */
-    if (R->facts[k] & ~R->nodes[n].facts[k]) return 1;
+    if ((R->facts[k] & ~R->nodes[n].facts[k]) ||
+        (R->cend && k == CARRY(R) + 1 && s[k] && !d[k])) return 1;
   return 0;
 }
 
@@ -2953,6 +2958,75 @@ static int items (TR *R, int pc, int b, int c, int check) {
   return flush1(R, s) ? s : -2;
 }
 
+/*
+** Items from one turn of a loop to the next: 'for i = .. do t[i] = f(t[i-1])'.
+** The number stored in t[i] (at 'cset') stays in a register, as the first of
+** two pseudo-slots.  At the end of the turn ('cend') it is the second one, the
+** item t[i-1] of the next turn, if the step is what the key of the load (at
+** 'cget') needs.  Any other store that may be to t[i] forgets both, and another
+** table in the slot of 't' ('newvalues'); there is no bridge in such loops.
+** The store and the load are in different parts of a turn, so that both
+** pseudo-slots can have the same register.
+*/
+static void carry (TR *R) {
+  int e, g, s, h, d, pc, step;
+  for (s = R->h + 1; s < R->vn && !R->cend; s++) {
+    Instruction i = R->code[s], j;
+    if (!inr(R, s) || GET_OPCODE(i) != OP_SETTABLE || GETARG_k(i) ||
+        (h = R->loop[s]) < 0 || (e = R->lend[h]) == 0 || R->ctxof[s] != R->ctxof[e] ||
+        GETARG_B(i) != GETARG_A(R->code[e]) + 2) continue;
+    j = R->code[h - 2];  /* before the FORPREP; a guess: 't2_step' checks it */
+    step = GET_OPCODE(j) == OP_LOADI ? GETARG_sBx(j) : 1;
+    for (g = h + 2; g < s && !R->cend; g++) {
+      j = R->code[g - 2]; d = GETARG_sC(j);
+      if (GET_OPCODE(R->code[g]) == OP_GETTABLE && R->loop[g] == h &&
+          GETARG_B(R->code[g]) == GETARG_A(i) && GET_OPCODE(j) == OP_ADDI &&
+          GETARG_A(j) == GETARG_C(R->code[g]) && GETARG_B(j) == GETARG_B(i) &&
+          (d == 1 || d == -1) && d == -step &&
+          findfb(R, e, GETARG_A(R->code[e]) + 1, 0) == NULL) {
+        R->cget = g; R->cset = s; R->cend = e;
+      }
+    }
+  }
+  if (!R->cend) return;
+  R->narr = NPSEUDO;
+  for (pc = 0; pc < NCARRY; pc++)
+    R->arrof[NARR + NUPT + pc] = (short)GETARG_A(R->code[R->cset]);
+}
+
+/* what 'ant' says of the pseudo-slots of 'carry' */
+static void antcarry (TR *R) {
+  int pc, k = CARRY(R), h = R->cend ? R->loop[R->cend] : 0;
+  for (pc = R->h; R->cend && pc < R->vn; pc++) {
+    int at = pc;
+    if (!inr(R, pc) || R->loop[pc] != h) continue;
+    while (R->ctxof[at] != R->ctxof[h]) at = CT(R, at)->callpc;
+    if (at > R->cset) AIN(R, pc)[k] = W_NUM;
+    if (at >= R->cset && at < R->cend) AOUT(R, pc)[k] = W_NUM;
+    if (at <= R->cget) AIN(R, pc)[k + 1] = W_NUM;
+    if (at < R->cget || at == R->cend) AOUT(R, pc)[k + 1] = W_NUM;
+  }
+}
+
+/* number 'c' of those two has the value of type 'ty' in register 'reg' now */
+static int setcarry (TR *R, int c, int ty, int reg) {
+  int d = setreg(R, CARRY(R) + c, ty, 0);
+  if (R->mode == M_MARK) R->wwt[webfind(R, WOUT(R, R->n, CARRY(R) + c))] += R->w;
+  return R->mode != M_EMIT || d < 0 || movereg(R, ty, d, reg);
+}
+
+/* the end of a turn; 'v': the state of the first one */
+static int nextcarry (TR *R, int pc, int v) {
+  int it, k = CARRY(R), s = GETARG_A(R->code[pc]) + 1;
+  if (R->mode == M_EMIT) {  /* the step */
+    if ((it = slotitem(R, JIT_ST_t2_step, s)) < 0) return 0;
+    R->items[it].kc = pooli(R, -(lua_Integer)GETARG_sC(R->code[R->cget - 2]));
+    if (!guarditem(R, it, pc, s, 0)) return 0;
+  }
+  if (R->mode == M_MARK) webjoin(R, WIN(R, R->n, k), WOUT(R, R->n, k + 1));
+  return setcarry(R, 1, TYPE(v), R->creg[k]);
+}
+
 /* the item of an array with key 'o' as a fact, or MAXFACTS */
 static int itemkey (TR *R, const Opnd *o) {
   return (o->isk || o->slot < 0 || o->slot >= R->nr) ? MAXFACTS :
@@ -3026,6 +3100,16 @@ static int lowget (TR *R, int pc) {
   int hs = findfb(R, pc, a, 5) != NULL;
   Opnd c;
   char ks[24];
+  if (R->cend && pc == R->cget && (R->cur[CARRY(R) + 1] & ST_REG)) {
+    int k = CARRY(R) + 1, key = R->cur[GETARG_C(i)];
+    if ((key & ST_SUM) && SRC(key) == GETARG_A(R->code[R->cend]) + 2 &&
+        (int)OFF(key) == GETARG_sC(R->code[pc - 2]) + 127) {
+      countuse(R, k);
+      ty = TYPE(R->cur[k]); t = R->creg[k];
+      return def(R, a, ty, &el) && (R->mode != M_EMIT || (movereg(R, ty, el, t) &&
+             stdef(R, a, ty, el))) && fall(R, pc + 1);
+    }
+  }
   ty = desttype(R, pc, a);
   fk = !isk && peekn(R, pc, GETARG_C(i)) == TY_FLT;
   if (ty == 0) hs = 0;
@@ -3111,6 +3195,8 @@ static int lowset (TR *R, int pc) {
     }
     else if (vk) R->items[it].pc0 = (uint64_t)(uintptr_t)&KT(R, pc)[c];
   }
+  if (R->cend && pc == R->cset && isreg &&
+      !setcarry(R, 0, v.ty, R->creg[srcof(R, c)])) return 0;
   return fall(R, pc + 1);
 }
 
@@ -3580,9 +3666,9 @@ static int uptslot (TR *R, int pc) {
   int f = CT(R, pc)->off - 1, s = srcof(R, f), k, d, it;
   int b = SETSFIELD(i) ? GETARG_A(i) : GETARG_B(i);
   if (R->narr <= NARR || bakedsite(R, pc) == 0) return -1;
-  for (k = NARR; k < R->narr && R->arrof[k] >= 0; k++)
+  for (k = NARR; k < NARR + NUPT && R->arrof[k] >= 0; k++)
     if (R->arrof[k] == s && R->upvof[k] == b) break;
-  if (k == R->narr) return -1;
+  if (k == NARR + NUPT) return -1;
   if (R->arrof[k] < 0) {
     if (R->mode != M_ANALYZE) return -1;
     R->arrof[k] = (short)s; R->upvof[k] = (unsigned char)b;
@@ -3760,8 +3846,10 @@ static int lowsetupval_c (TR *R, int pc) {
 static int lowforloop (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), h = tgt(R, pc, JIT_HOLE_TARGET);
   int ty = TYPE(R->cur[a + 1]), it = -1, d;
+  int cv = (R->cend == pc) ? R->cur[CARRY(R)] : 0;
   Ref rb;
   Opnd c, v;
+  if (cv) R->cur[CARRY(R)] = 0;
   if (ty == TY_UNK) ty = peek(R, a + 1);
   if (ty != TY_INT) return memop(R, pc);
   if (!killcopies(R, a + 2)) return 0;
@@ -3774,6 +3862,7 @@ static int lowforloop (TR *R, int pc) {
           !typeditem(R, a + 1, TY_INT, 0, -1, pc, a + 1, 0)) return 0;
       R->cur[a + 1] = TY_INT;
     }
+    if ((cv & ST_REG) && !nextcarry(R, pc, cv)) return 0;
     if (!opreg(R, &c, a, a) || !opreg(R, &v, a + 2, a + 2)) return 0;
     /* without registers for both the count stays in its slot, and maybe the
        index */
@@ -4159,6 +4248,8 @@ static int lower (TR *R, int n) {
         R->creg[s] = R->wcol[webfind(R, WIN(R, n, s))];
   }
   if (R->mode == M_MARK) R->total += R->w;
+  if (R->cend && (op == OP_SETTABLE || op == OP_SETI) && !luaJ_mutated("t2.carry.set"))
+    R->cur[CARRY(R)] = R->cur[CARRY(R) + 1] = 0;
   switch (kind(R, pc, peekn)) {
     case P_BRIDGE: return bridge(R, pc);
     case P_COLD: return leave(R, pc);
@@ -5170,9 +5261,10 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   for (pc = R->h; pc < R->vn; pc++)
     if (inr(R, pc) && R->ctxof[pc] && (GET_OPCODE(R->code[pc]) == OP_SETTABUP ||
         (R->plan[pc] == P_GETGLOB && !R->open[pc])))
-      R->narr = NARR + NUPT;
-  R->ns = R->nr + p->sizeupvalues + R->narr + 1;
+      R->narr = NPSEUDO;
   memset(R->arrof, -1, sizeof(R->arrof)); R->upt = -1;
+  carry(R);
+  R->ns = R->nr + p->sizeupvalues + R->narr + 1;
   if (R->ns > 250) { R->why = "too large"; goto done; }
   ns = (size_t)R->ns;
   R->maxnodes = R->nb * TR_PCNODES;
@@ -5188,6 +5280,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->creg = (signed char *)tmem(R, ns);
   if (R->why != NULL) goto done;
   ant(R);
+  antcarry(R);
  again:
   memset(R->nodeof, -1, nb * TR_PCNODES * sizeof(int));
   R->nnodes = R->again = 0;

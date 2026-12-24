@@ -31,6 +31,7 @@ typedef uint64_t Val;
 typedef struct Fact { Val v; int ty; uintptr_t fn; } Fact;
 #define FNLAYOUT	1000	/* 'fn' of layout i: this + i */
 #define FNTRUE	1	/* 'fn' of a value that is not false */
+#define FNSTEP	2	/* of the step that 'carry' needs */
 
 #define RF0	16	/* the index of F0 in 'reg' */
 
@@ -179,6 +180,33 @@ static Val ckdivisor (const char *nm, const uint64_t *k) {
   }
 }
 
+/* 'x' plus hole KO of an array's key or a sum */
+static Val ckoff (Val x, uint32_t ko) {
+  return ko == 127 ? x : arithval('+', x, vint((lua_Integer)ko - 127));
+}
+
+/* the pseudo-slots of 'carry': the items t[i] and t[i-1], as far as the stores
+   of this loop give them */
+static void ckcarry (Ck *K, const Val *B, Val *A, int j) {
+  TR *R = K->R;
+  Instruction i = R->code[K->pc], st = R->code[R->cset];
+  OpCode op = GET_OPCODE(i);
+  int k = CARRY(R), t = GETARG_A(st), x = GETARG_B(st);
+  if (op == OP_SETTABLE || op == OP_SETI || op == OP_SETLIST || op == OP_FORPREP ||
+      R->plan[K->pc] == P_BRIDGE) {  /* (library calls of tier 1 write no table) */
+    A[k] = vnew(K->pc, k); A[k + 1] = vnew(K->pc, k + 1);
+    if (op == OP_SETTABLE && !GETARG_k(i) && GETARG_A(i) == t && B[GETARG_B(i)] == B[x])
+      A[k] = B[GETARG_C(i)];
+  }
+  else if (op == OP_GETTABLE && GETARG_B(i) == t && B[GETARG_C(i)] ==
+           ckoff(B[x], (uint32_t)(GETARG_sC(R->code[R->cget - 2]) + 127)))
+    A[GETARG_A(i)] = B[k + 1];
+  else if (op == OP_FORLOOP) {
+    if (j && K->pc == R->cend) A[k + 1] = B[k];
+    A[k] = vnew(K->pc, k);
+  }
+}
+
 /* what the instruction does to the Lua state ('j': when it jumps) */
 static void ckstep (Ck *K, const Val *B, Val *A, int j) {
   static const char ar[] = "+-*%p/i&|^<>";  /* OP_ADD ... */
@@ -253,9 +281,10 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
       else if (op >= OP_ADD && op <= OP_SHR)
         A[a] = arithval(ar[op - OP_ADD], B[b], B[c]);
   }
-  for (s = NARR; s < R->narr; s++)  /* (another closure) */
+  for (s = NARR; s < R->narr; s++)  /* (another closure, or table) */
     if (R->arrof[s] >= 0 && wr[R->arrof[s]])
       SET(ARRS(R) + s, vnew(K->pc, ARRS(R) + s));
+  if (R->cend) ckcarry(K, B, A, j);
 }
 
 /* the slot with the table of an access by a string key; with an upvalue of an
@@ -267,16 +296,11 @@ static int cktabof (Ck *K) {
   if (!(set || GET_OPCODE(i) == OP_GETTABUP) || !R->ctxof[K->pc]) return fieldtab(R, i);
   s = CT(R, K->pc)->off - 1;
   if (IN(R, K->n)[s] & ST_COPY) s = SRC(IN(R, K->n)[s]);
-  for (k = NARR; k < R->narr; k++)
+  for (k = NARR; k < NARR + NUPT; k++)
     if (R->arrof[k] == s && R->upvof[k] == (set ? GETARG_A(i) : GETARG_B(i)))
       return ARRS(R) + k;
   ck(0, "no such upvalue", 0);
   return 0;
-}
-
-/* 'x' plus hole KO of an array's key or a sum */
-static Val ckoff (Val x, uint32_t ko) {
-  return ko == 127 ? x : arithval('+', x, vint((lua_Integer)ko - 127));
 }
 
 /* an array item with key 'k', as a fact; layout 'i' as one ('L': the slots) */
@@ -324,12 +348,15 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
     int v = d[s], ty = TYPE(v), c;
     if (ISARR(R, s) && s >= ARRS(R) + NARR) {  /* (its slot is a register) */
       if (v & ST_REG) {
-        c = R->wcol[webfind(R, WIN(R, m, s))];
+        c = R->wcol[webfind(R, WIN(R, m, s))] + (ty == TY_FLT ? RF0 : 0);
         if (in) {
           ck(!S->reg[c], "register of two values", s);
-          S->reg[c] = know(K, S, L[s], TY_TAB, 0);
+          S->reg[c] = know(K, S, L[s], ty, 0);
         }
-        ck(S->reg[c] == L[s], "not the upvalue", s);
+        ck(S->reg[c] == L[s], "not the upvalue or item", s);
+        ck(vtype(S, L[s]) == ty, "not of the type", s);
+        ck(in || s <= CARRY(R) || K->pc != R->cend || R->narr != NPSEUDO ||
+           knownfn(S, S->L[0][GETARG_A(R->code[K->pc]) + 1], FNSTEP), "step", s);
       }
     }
     else if (ISARR(R, s)) {
@@ -849,6 +876,12 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(S->mem[rb] == B[b], "object", rb);
     know(K, S, B[b], TY_TAB, 0);
     S->mem[ra] = S->L[1][ra]; S->mem[ra + 2] = S->L[1][ra + 2];
+  }
+  else if (IS("t2_step")) {
+    b = (int)(t->ra / sizeof(StackValue));
+    ck(R->pool[t->kc] == (uint64_t)-(lua_Integer)GETARG_sC(R->code[R->cget - 2]),
+       "step", b);
+    know(K, S, S->mem[b], 0, FNSTEP);
   }
   else if (IS("t2_chk") && nm[7] == '\0')
     know(K, S, S->mem[ra], ckty(nm[6]), 0);
