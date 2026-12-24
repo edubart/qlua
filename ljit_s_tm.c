@@ -263,6 +263,17 @@ NEWKEY(k, 1, (lua_Integer)JIT_U32(A))
 JIT_STENCIL(psetk_##ks##_##t) {  \
   PSET(PH(t), K, (lu_byte)JIT_U32(B), v->i = (lua_Integer)JIT_V64(PC0), ) }
 
+/* the item with this key is no table */
+#define NAT(ks,K,t)  \
+JIT_STENCIL(natm_##ks##_##t) {  \
+  Table *h_ = PH(t);  \
+  T_ARRIDX(u_, K)  \
+  if (jit_likely(u_ < h_->asize) &&  \
+      jit_unlikely(*(cast(lu_byte*, h_->array) + sizeof(unsigned) + u_)  \
+                   == ctb(LUA_VTABLE)) && !JIT_MUTATED("t2.keep.tab"))  \
+    JIT_GOTO(X0);  \
+  JIT_NEXT(); }
+
 /* any value in memory */
 #define PMM(ks,K,t)  \
 JIT_STENCIL(pgetm_##ks##_##t) {  \
@@ -678,7 +689,7 @@ BK_LIB(blibc, BK_UPVC)
    one, or loaded into one of the two.  The scratch register: of a store, for one
    of the two */
 #define PF_KT(k,K,t)  \
-  PGN(k,K,t)  \
+  PGN(k,K,t) NAT(k,K,t)  \
   T2_FD(PF_F,k,K,t) T2_IS(PF_GET,k,K,t) T2_IR(PF_SET,k,K,t)  \
   PSK(k,K,t) PMM(k,K,t)
 #define PF_F(k,K,t,d)	PGF(d,k,K,t) PSF(d,k,K,t)

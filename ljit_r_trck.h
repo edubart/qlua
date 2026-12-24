@@ -292,6 +292,34 @@ static void ckvirt (Ck *K, const Val *B, Val *A) {
                 ckvset(K, A, k, vfield(&R->vo[k], NULL, j), B[a + j]); j++) ;
 }
 
+/* the tables that stay in loops: what each chain of loads would give */
+static void ckkept (Ck *K, const Val *B, Val *A, int j) {
+  TR *R = K->R;
+  Instruction i = R->code[K->pc];
+  OpCode op = GET_OPCODE(i);
+  const unsigned char *wr = K->wr[j];
+  int k, q, a = GETARG_A(i), st = !R->inl[K->pc] && R->retto[K->pc] < 0;
+  for (k = 0; k < R->nkept; k++) {
+    int s = R->kept[k], e = keptend(R, s), lost = (R->plan[K->pc] == P_BRIDGE ||
+      (st && R->plan[K->pc] != P_SET &&
+       (op == OP_SETTABLE || op == OP_SETI || op == OP_SETLIST)));
+    for (q = s; q <= e; q++) {
+      Instruction c = R->code[q];
+      OpCode o = GET_OPCODE(c);
+      if (o == OP_GETUPVAL || o == OP_GETTABUP) lost |= wr[R->nr + GETARG_B(c)];
+      else if (q == s) lost |= wr[GETARG_B(c)];
+      if (o == OP_GETTABLE) lost |= wr[GETARG_C(c)];
+      if (R->plan[q] == P_GET)
+        lost |= st && (op == OP_SETTABLE || op == OP_SETI);
+      else if (st && SETSFIELD(i) && (o == OP_GETFIELD || o == OP_GETTABUP))
+        lost |= fieldkey(CT(R, q)->p, c) == fieldkey(CT(R, K->pc)->p, i);
+    }
+    if (lost) A[KEPT(R) + k] = vnew(K->pc, KEPT(R) + k);
+  }
+  if ((k = K->n < 0 ? -1 : keptat(R, K->pc, IN(R, K->n))) >= 0) A[a] = B[k];
+  else if (R->keepend[K->pc]) A[KEPT(R) + R->keepend[K->pc] - 1] = A[a];
+}
+
 /* what the instruction does to the Lua state ('j': when it jumps) */
 static void ckstep (Ck *K, const Val *B, Val *A, int j) {
   static const char ar[] = "+-*%p/i&|^<>";  /* OP_ADD ... */
@@ -480,7 +508,7 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
         }
         ck(S->reg[c] == L[s], "not the upvalue or item", s);
         ck(vtype(S, L[s]) == ty, "not of the type", s);
-        ck(in || s <= CARRY(R) || K->pc != R->cend || R->narr != NPSEUDO ||
+        ck(in || !R->cend || s != CARRY(R) + 1 || K->pc != R->cend ||
            knownfn(S, S->L[0][GETARG_A(R->code[K->pc]) + 1], FNSTEP), "step", s);
       }
     }
@@ -668,6 +696,7 @@ static void cknext (Ck *K, CkSt *S, int m) {
      knownfn(S, S->L[0][R->ctx[k].off - 1], ckups(K, k)), "upvalues forgotten", k);
   n = succs(R, K->pc + S->two, t);
   if (S->skip) t[0] = K->pc + 1;
+  if (keptat(R, K->pc, IN(R, K->n)) >= 0) t[0] = keptend(R, K->pc) + 1;
   for (k = 0; k < n && t[k] != to; ) k++;
   ck(k < n, "goes to another pc", to);
 }
@@ -825,6 +854,13 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
              knownfn(S, B[tab], FNLAYOUT + (uintptr_t)l));
     }
     ck(ok, "items not checked", tab);
+  }
+  if (nm[0] == 'n' || (!get && (nm[0] == 'x' || nm[0] == 'r'))) {
+    /* there is no table: none that a loop keeps comes from there */
+    int k;
+    for (k = 0; k < K->R->nkept; k++)
+      S->L[1][KEPT(K->R) + k] = B[KEPT(K->R) + k];
+    if (nm[0] == 'n') return;
   }
   if (nm[0] == 'k')
     ck(knownfn(S, B[tab], ckitemkey(B[key])), "item not checked", tab);
@@ -1473,7 +1509,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     REG(TY_INT, p) = ckarr(S->mem[rb]);
   }
   else if (t->t1pc >= 0 || op == OP_TFORCALL || IS("tm_rget") || IS("tm_rset") || IS("tm_xget") ||
-           IS("tm_xset")) cktab(K, S, t, nm + 3);
+           IS("tm_xset") || IS("tm_natm")) cktab(K, S, t, nm + 3);
   else ckfail(K, "unknown stencil", 0);
 }
 static void ckitem (Ck *K, CkSt *S, CkSt *J) {
@@ -1565,7 +1601,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
 
 static void ckregion (TR *R) {
   Ck *K = (Ck *)calloc(1, sizeof(Ck));
-  int n;
+  int n, s;
   if (K == NULL) return;
   K->R = R;
   for (n = R->xn > 0 ? -2 : -1; n < R->nnodes; n++) {  /* (< 0: an entry) */
@@ -1575,7 +1611,6 @@ static void ckregion (TR *R) {
     K->n = n; K->pc = R->nodes[n >= 0 ? n : n == -1 ? 0 : R->xn].pc;
     K->it = n >= 0 ? R->nodes[n].item : n == -1 ? 0 : R->xitem;
     if (n < 0) {
-      int s;
       for (s = 0; s < ROOM(R); s++)
         S.mem[s] = S.L[0][s] = S.L[1][s] = S.L[2][s] = vnew(-1, s);
       S.top = cktopat(R, K->pc);  /* (a guard there leads here: the builtin ran
@@ -1584,7 +1619,9 @@ static void ckregion (TR *R) {
     }
     else {
       ckclaims(K, &S, n, S.L[0], 1);
-      ckstep(K, S.L[0], S.L[1], 0); ckstep(K, S.L[0], S.L[2], 1);
+      for (s = 0; s < 2; s++) {
+        ckstep(K, S.L[0], S.L[s + 1], s); ckkept(K, S.L[0], S.L[s + 1], s);
+      }
     }
     ckwalk(K, &S, K->it);
   }
