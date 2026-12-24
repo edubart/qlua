@@ -3874,8 +3874,8 @@ static int strself (TR *R, int pc) {
       if (!exititem(R, it = newitem(R, JIT_ST_tr_strlib), x)) return 0;
       t = &R->items[it];
       t->baked = 2;
-      t->bn[0] = n0 >> 8; t->bn[1] = n0 & 0xff;
-      t->bn[2] = n1 >> 8; t->bn[3] = n1 & 0xff;
+      t->bn[0] = BARE(n0) >> 8; t->bn[1] = n0 & 0xff;
+      t->bn[2] = BARE(n1) >> 8; t->bn[3] = n1 & 0xff;
       t->pc0 = (uint64_t)(uintptr_t)key; t->pc1 = fn;
     }
     newfact(R, ROOM(R), k);
