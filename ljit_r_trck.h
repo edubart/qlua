@@ -668,11 +668,11 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
     if (ISARR(R, s)) goto facts;
     if (in) {
       S->mem[s] = (v & ST_DIRTY) ? V_JUNK : L[s];
-      if (ty) know(K, S, L[s], ty, 0);
+      if (ty && !ISCVT(v)) know(K, S, L[s], ty, 0);
     }
     if (!(v & ST_DIRTY))
       ck(S->mem[s] == L[s], "not in its slot", s);
-    if (ty) {
+    if (ty && !ISCVT(v)) {
       int t = vtype(S, L[s]);
       ck(t == ty, "not of the type", s);
     }
@@ -680,8 +680,12 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       c = R->wcol[webfind(R, WIN(R, m, s))];
       ck(c >= 0 && c < (ty == TY_FLT ? NFREG : RF0), "no register", s);
       c += (ty == TY_FLT) ? RF0 : 0;
-      if (in) { ck(!S->reg[c], "register of two values", s); S->reg[c] = L[s]; }
-      ck(S->reg[c] == L[s], "not in its register", s);
+      if (in) {
+        ck(!S->reg[c], "register of two values", s);
+        S->reg[c] = ISCVT(v) ? L[s] | 1 : L[s];
+      }
+      ck(S->reg[c] == L[s] ? !ISCVT(v) || vtype(S, L[s]) == TY_FLT :
+         ISCVT(v) && S->reg[c] == (L[s] | 1), "not in its register", s);
     }
     if (s >= R->nr && (v & (ST_REG | ST_OK))) {
       if (in) S->out[s] = 1;
@@ -1532,6 +1536,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   }
   else if (IS("t2_chk") && nm[7] == '\0')
     know(K, S, S->mem[ra], ckty(nm[6]), 0);
+  else if (IS("t2_ldx")) REG(TY_FLT, p) = S->mem[ra] | 1;
   else if (IS("t2_ldn")) S->reg[RF0 + 7] = S->mem[ra] | 1;
   else if (IS("t2_ld") || IS("t2_lm")) {
     l = ckty(nm[5]);  /* (ld: tests the type, lm: knows it) */
