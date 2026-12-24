@@ -439,56 +439,67 @@ EACHR(IP_T)
 ** is mostly the one of the node that PC0 remembers (its index); else a short
 ** string is looked up, and for others X1.
 */
+#define NEXTLAST	(*(uint32_t *)JIT_U64(PC0))
+#define NEXTITEM(c,h)  /* the key is an index of the array part */  \
+  (rawtt(c) == LUA_VNUMINT && l_castS2U(ivalue(c)) - 1u < (h)->asize)
+/* the first item from node 'n', which has index 'i', on */
+#define NEXTNODE  \
+  for (; i < size; i++, n++) {  \
+    if (jit_likely(!isempty(gval(n)))) {  \
+      const Node *n_ = n;  \
+      NEXTLAST = (uint32_t)i;  \
+      T_OWN(n_)  \
+      setobj(L, JIT_vRA + 1, gval(n_));  \
+      JIT_vRA->value_ = keyval(n_); settt_(JIT_vRA, keytt(n_));  \
+      JIT_NEXT();  \
+    }  \
+  }
 JIT_STENCIL(pnext) {
-  uint32_t *last = (uint32_t *)JIT_U64(PC0);
-  TValue *c = JIT_vRA;
-  const TValue *rb = JIT_vRB;
-  const Table *h;
-  const Node *n;
-  unsigned i, asize, tt;
-  T2_X0IF(!ttistable(rb), "t2.next.table")
-  h = hvalue(rb); asize = h->asize; tt = rawtt(c);
-  if (tt == LUA_VNUMINT && l_castS2U(ivalue(c)) - 1u < asize)
-    i = (unsigned)ivalue(c);
-  else if (ttisnil(c)) i = 0;
-  else {
-    i = *last;
-    if (jit_unlikely(i >= sizenode(h)) && !JIT_MUTATED("t2.next.size")) i = 0;
-    n = gnode(h, i);
-    if (jit_unlikely((keytt(n) != tt && !JIT_MUTATED("t2.next.tag")) ||
-                     (keyval(n).i != c->value_.i &&
-                      !JIT_MUTATED("t2.next.key")))) {
-      if (tt != ctb(LUA_VSHRSTR)) JIT_GOTO(X1);
+  T2_X0IF(!ttistable(JIT_vRB), "t2.next.table")
+  if (!NEXTITEM(JIT_vRA, hvalue(JIT_vRB)) && jit_likely(!ttisnil(JIT_vRA))) {
+    const Table *h = hvalue(JIT_vRB);
+    size_t i = NEXTLAST, size = sizenode(h);
+    if (jit_likely(i < size) || JIT_MUTATED("t2.next.size")) {
+      const Node *n = gnode(h, i);
+      if (jit_likely(keytt(n) == rawtt(JIT_vRA) || JIT_MUTATED("t2.next.tag")) &&
+          jit_likely(keyval(n).i == JIT_vRA->value_.i || JIT_MUTATED("t2.next.key"))) {
+        i++; n++;
+        NEXTNODE
+        goto end;
+      }
+    }
+  }
+  __asm__ volatile ("" : : : "memory");  /* (no values shared with that way) */
+  { TValue *c = JIT_vRA;
+    const Table *h = hvalue(JIT_vRB);
+    const Node *n;
+    size_t i = 0, size;
+    if (NEXTITEM(c, h)) i = (size_t)ivalue(c);
+    else if (!ttisnil(c)) {
+      if (!ttisshrstring(c)) JIT_GOTO(X1);
       n = MAINPOS(h, tsvalue(c)->hash);
       while (keyval(n).gc != c->value_.gc || !keyisshrstr(n)) {
         if (gnext(n) == 0) JIT_GOTO(X1);
         n += gnext(n);
       }
-      i = (unsigned)(n - gnode(h, 0));
+      i = (size_t)(n - gnode(h, 0)) + 1; n++;
+      goto hash;
     }
-    i++;
-    goto hash;
-  }
-  for (; i < asize; i++) {
-    lu_byte tag = *getArrTag(h, i);
-    if (jit_likely(!tagisempty(tag))) {
-      setivalue(c, i + 1);
-      farr2val(h, i, tag, c + 1);
-      JIT_NEXT();
+    for (; i < h->asize; i++) {
+      lu_byte tag = *getArrTag(h, i);
+      if (jit_likely(!tagisempty(tag))) {
+        setivalue(c, (lua_Integer)i + 1);
+        farr2val(h, i, tag, c + 1);
+        JIT_NEXT();
+      }
     }
+    i = 0; n = gnode(h, 0);
+   hash:
+    size = sizenode(h);
+    NEXTNODE
   }
-  i = 0;
- hash:
-  for (; i < sizenode(h); i++) {
-    n = gnode(h, i);
-    if (!isempty(gval(n))) {
-      c->value_ = keyval(n); settt_(c, keytt(n));
-      setobj(L, c + 1, gval(n));
-      *last = i;
-      JIT_NEXT();
-    }
-  }
-  setnilvalue(c); setnilvalue(c + 1);
+ end:
+  setnilvalue(JIT_vRA); setnilvalue(JIT_vRA + 1);
   JIT_GOTO(TARGET);
 }
 
