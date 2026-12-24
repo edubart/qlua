@@ -394,20 +394,19 @@ int t_selfstr (lua_State *L, const TString *key, int hk, TValue *res) {
 /* GETTABUP/GETFIELD body: R[A] := t[K[C]].  (The usual case apart, so that the
    rest takes no register of it: T_COLDREGS) */
 #define T_GETSTR(t)  \
-  if (jit_likely(ttistable(t))) {  \
-    const TValue *v_ = t_cached(hvalue(t), tsvalue(JIT_KC), T_CACHE0);  \
+  if (jit_likely(ttistable(t))) { T_GETSTRH(hvalue(t)) }  \
+  T_SLOW()
+#define T_GETSTRH(h)  \
+    const TValue *v_ = t_cached(h, tsvalue(JIT_KC), T_CACHE0);  \
     if (jit_likely(v_ != NULL && !isempty(v_))) {  \
       setobj(L, s2v(ra), v_);  \
       JIT_NEXT();  \
     }  \
     T_COLDREGS();  \
     if (v_ == NULL)  \
-      v_ = t_uncached(hvalue(t), tsvalue(JIT_KC), T_HK_KC,  \
-                      T_CACHE0, T_CACHE3, 1);  \
-    if (t_getstr(L, hvalue(t), tsvalue(JIT_KC), T_HK_KC, v_, s2v(ra), 0))  \
-      JIT_NEXT();  \
-  }  \
-  T_SLOW()
+      v_ = t_uncached(h, tsvalue(JIT_KC), T_HK_KC, T_CACHE0, T_CACHE3, 1);  \
+    if (t_getstr(L, h, tsvalue(JIT_KC), T_HK_KC, v_, s2v(ra), 0))  \
+      JIT_NEXT();
 
 /* SELF body: R[A] := the method K[C] of the object 'o' with tag 'tt' */
 #define T_GETMETHOD(o,tt)  \

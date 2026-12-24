@@ -58,6 +58,23 @@ YES int differ (const char *a, const char *b, __SIZE_TYPE__ l) {
 }
 #define memcmp	differ
 
+/* the hash of a string is known long before its place in memory: its node in
+   the table that it is probably a key of can come meanwhile (ljit.h) */
+#if defined(LUA_USE_JIT)
+#define LUA_CORE
+#include "lprefix.h"
+#include "lstate.h"
+#include "ljit.h"
+YES void prefetchnode (const JitHint *t, unsigned h) {
+  if (t != NULL) __builtin_prefetch(t->node + (h & t->mask));
+}
+#undef lmod
+#define lmod(s,size)	((void)HINT_##s, cast_uint(s) & cast_uint((size) - 1))
+#define HINT_h	prefetchnode((const JitHint *)(const void *)g->jit, h)
+#define HINT_p	p
+#define HINT_ts	ts
+#endif
+
 #elif defined(INLINE_ltable)
 
 struct Table; struct TValue;

@@ -284,8 +284,10 @@ static void newhome (TR *R, const VObj *o, int pc, int s) {
    state before.  Returns its number, or -1 */
 static int homefor (TR *R, State v, int s, const State *d) {
   int p = homeof(R, s), k = SRC(v), j;
-  const VObj *o = &R->vo[k], *h = &R->vo[p < 0 ? 0 : p];
-  if (p < 0 || !ISVT(v) || o->home || VTCOUNT(v) != o->n || o->n != h->n ||
+  const VObj *o, *h;
+  if (p < 0 || !ISVT(v)) return -1;
+  o = &R->vo[k]; h = &R->vo[p];
+  if (o->home || VTCOUNT(v) != o->n || o->n != h->n ||
       o->na != h->na || o->nh != h->nh)
     return -1;
   for (j = 0; j < o->n; j++)
@@ -391,10 +393,12 @@ static int virtall (void) {
 
 /* the bit for table 'k' in JitT2Ref.created */
 static uint64_t vbit (TR *R, int k) {
-  const Ctx *c = CT(R, R->vo[k].pc);
-  int at = c->callpc;  /* (its callers in the order of their code) */
-  return (uint64_t)1 << ((R->vo[k].pc - c->start + 7 * c->p->linedefined +
-                          (c->parent ? 0 : 13 * at)) & 63);
+  int x = R->ctxof[R->vo[k].pc];
+  unsigned h = (unsigned)(R->vo[k].pc - R->ctx[x].start);
+  for (; x != 0; x = R->ctx[x].parent)  /* the function, and where it is called */
+    h = 31 * h + (unsigned)(7 * R->ctx[x].p->linedefined + R->ctx[x].callpc -
+                            R->ctx[R->ctx[x].parent].start);
+  return (uint64_t)1 << (h % 61);
 }
 
 /* (after MARK) are there virtual tables that get real for the most part?  These

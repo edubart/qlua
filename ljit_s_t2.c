@@ -94,6 +94,10 @@ T2_FD(FOP_D, add) FOP_D(add, 7)
 T2_FD(FOP_D, sub) FOP_D(sub, 7)
 T2_FD(FOP_D, mul) FOP_D(mul, 7)
 T2_FD(FOP_D, div) FOP_D(div, 7)
+#if defined(__FP_FAST_FMA)  /* (and 'floor' is an instruction) */
+#define FX_idiv(a,b)	__builtin_floor(luai_numdiv(L, a, b))
+FOP_A(idiv, 7, 7)
+#endif
 #define FMOV_DS(x,d,s)  \
 T2_STENCIL(fmov_##d##_##s) { F(d) = F(s); T2_NEXT(); }
 #define FMOV_S7(x,d)	FMOV_DS(x, d, 7)
@@ -583,16 +587,32 @@ T2_STENCIL(t2_chkfn) {
 typedef lua_Number (*T2Fn1) (lua_Number);
 typedef lua_Number (*T2Fn2) (lua_Number, lua_Number);
 #define FDEAD(k,n)	if ((n) >= (k)) __asm__("# F" #n : "=" JIT_FREG(F(n)));
-#define FCALLK(name,k,call)  \
+#define FCALLK(name,k,pre,call)  \
 T2_STENCIL(name##_##k) {  \
+  pre  \
   T2_KEEP(F(7) = call)  \
   FDEAD(k,0) FDEAD(k,1) FDEAD(k,2) FDEAD(k,3) FDEAD(k,4) FDEAD(k,5) FDEAD(k,6)  \
   T2_NEXT(); }
+/* t2_fcallm_<k>: the same for '%'.  Let r = a - q*b, exactly, with an integer q.
+   If 0 <= r < b, q is floor(a / b) also where a / b was rounded; if a < 0, r is
+   rounded once, as in 'luai_nummod'.  (The function returns -0 for a multiple
+   of b when a is negative or -0.) */
+#if defined(__FP_FAST_FMA)  /* (and 'floor' is an instruction) */
+#define T2_FMOD(a,b)  \
+  lua_Number r_ = __builtin_fma(-__builtin_floor((a) / (b)), b, a);  \
+  if (((r_ < (b) || JIT_MUTATED("t2.fmod.below")) &&  \
+       ((a) > 0 || JIT_MUTATED("t2.fmod.zero") ? r_ >= 0 : r_ > 0)) ||  \
+      JIT_MUTATED("t2.fmod.up")) {  \
+    a = r_; T2_NEXT(); }
+#else
+#define T2_FMOD(a,b)	/* empty */
+#endif
 #define FCALL(x,k)  \
-  FCALLK(t2_fcall1, k, ((T2Fn1)JIT_U64(PC0))(F(7)))  \
-  FCALLK(t2_fcall2, k, ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))
+  FCALLK(t2_fcallm, k, T2_FMOD(F(7), F(6)), ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))  \
+  FCALLK(t2_fcall1, k, , ((T2Fn1)JIT_U64(PC0))(F(7)))  \
+  FCALLK(t2_fcall2, k, , ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))
 T2_FD(FCALL, x)
-FCALLK(t2_fcall1, 7, ((T2Fn1)JIT_U64(PC0))(F(7)))
+FCALLK(t2_fcall1, 7, , ((T2Fn1)JIT_U64(PC0))(F(7)))
 /* OP_CLOSE of slot RA with nothing to close */
 T2_STENCIL(tr_noclose) {
   StkId ra = JIT_RA;
@@ -729,16 +749,19 @@ T2_STENCIL(tr_setcl) {
        !(keyval(n).gc == (k) && keyisshrstr(n));  \
        n += gnext(n)) if (gnext(n) == 0) { n = NULL; break; }
 /* R[A] is a table with metatable PC1 that has no string PC0 */
-T2_STENCIL(tr_objof) {
-  const TValue *o = JIT_vRA;
-  GCObject *key = (GCObject *)JIT_U64(PC0);
-  const Node *n;
-  if (jit_unlikely(!ttistable(o)) && !JIT_MUTATED("t2.class.table")) T2_GOTO(X0);
-  if (jit_unlikely((uint64_t)(uintptr_t)hvalue(o)->metatable != JIT_U64(PC1)) &&
-      !JIT_MUTATED("t2.class.other")) T2_GOTO(X0);
-  TR_FIND(n, hvalue(o), key)
-  if (jit_unlikely(n != NULL) && !JIT_MUTATED("t2.class.own")) T2_GOTO(X0);
+#define TR_OBJOF(nm,obj)  \
+T2_STENCIL(nm) {  \
+  const TValue *o = obj;  \
+  GCObject *key = (GCObject *)JIT_U64(PC0);  \
+  const Node *n;  \
+  if (jit_unlikely(!ttistable(o)) && !JIT_MUTATED("t2.class.table")) T2_GOTO(X0);  \
+  if (jit_unlikely((uint64_t)(uintptr_t)hvalue(o)->metatable != JIT_U64(PC1)) &&  \
+      !JIT_MUTATED("t2.class.other")) T2_GOTO(X0);  \
+  TR_FIND(n, hvalue(o), key)  \
+  if (jit_unlikely(n != NULL) && !JIT_MUTATED("t2.class.own")) T2_GOTO(X0);  \
   T2_NEXT(); }
+TR_OBJOF(tr_objof, JIT_vRA)
+TR_OBJOF(tr_objof_u, JIT_UPVAL()->v.p)  /* (_u: in an upvalue) */
 /* its metatable leads to the closure PC1 for this key: with '__index' in the
    node A, K of the metatable and the key in the node BX, AX of that table (1);
    over one more table, whose metatable has '__index' in the node B, C (2); or
@@ -835,28 +858,32 @@ T2_STENCIL(tr_schar_##i) {  \
   setsvalue(L, JIT_vRA, c); setsvalue(L, JIT_vRA + 4, c);  \
   T2_NEXT(); }
 T2_IS(SCHAR, x)
-T2_STENCIL(tr_leadsto) {
-  GCObject *key = (GCObject *)JIT_U64(PC0);
-  GCObject *index = obj2gco(G(L)->tmname[TM_INDEX]);
-  const Table *t = hvalue(JIT_vRA);
-  int turns;
-  for (turns = 0; turns < 16 || JIT_MUTATED("t2.class.cycle"); turns++) {
-    const Node *n;
-    t = t->metatable;
-    if (jit_unlikely(t == NULL) && !JIT_MUTATED("t2.class.end")) T2_GOTO(X0);
-    TR_FIND(n, t, index)
-    if ((jit_unlikely(n == NULL) || jit_unlikely(!ttistable(gval(n)))) &&
-        !JIT_MUTATED("t2.class.index")) T2_GOTO(X0);
-    t = hvalue(gval(n));
-    TR_FIND(n, t, key)
-    if (n != NULL) {
-      if (jit_unlikely(!ttisLclosure(gval(n)) || !TR_ISM(gval(n))) &&
-          !JIT_MUTATED("t2.class.far")) T2_GOTO(X0);
-      T2_NEXT();
-    }
-  }
-  T2_GOTO(X0);  /* the classes form a cycle, maybe: that is an error in Lua */
+/* (after 16 the classes form a cycle, maybe: that is an error in Lua) */
+#define TR_LEADSANY(nm,obj)  \
+T2_STENCIL(nm) {  \
+  GCObject *key = (GCObject *)JIT_U64(PC0);  \
+  GCObject *index = obj2gco(G(L)->tmname[TM_INDEX]);  \
+  const Table *t = hvalue(obj);  \
+  int turns;  \
+  for (turns = 0; turns < 16 || JIT_MUTATED("t2.class.cycle"); turns++) {  \
+    const Node *n;  \
+    t = t->metatable;  \
+    if (jit_unlikely(t == NULL) && !JIT_MUTATED("t2.class.end")) T2_GOTO(X0);  \
+    TR_FIND(n, t, index)  \
+    if ((jit_unlikely(n == NULL) || jit_unlikely(!ttistable(gval(n)))) &&  \
+        !JIT_MUTATED("t2.class.index")) T2_GOTO(X0);  \
+    t = hvalue(gval(n));  \
+    TR_FIND(n, t, key)  \
+    if (n != NULL) {  \
+      if (jit_unlikely(!ttisLclosure(gval(n)) || !TR_ISM(gval(n))) &&  \
+          !JIT_MUTATED("t2.class.far")) T2_GOTO(X0);  \
+      T2_NEXT();  \
+    }  \
+  }  \
+  T2_GOTO(X0);  \
 }
+TR_LEADSANY(tr_leadsto, JIT_vRA)
+TR_LEADSANY(tr_leadsto_u, JIT_UPVAL()->v.p)
 /* the '__index' function, of Proto PC0, of the table in slot RB, which does not
    have the string PC1; B, C: the node of '__index' in the metatable, as in
    the baked accesses (ljit_s_tm.c).  To slot RA, and the key two slots on */

@@ -334,13 +334,14 @@ LUAJ_FUNC CallInfo *luaJ_mmset (lua_State *L, CallInfo *ci, const TValue *t,
 
 /*
 ** Library functions called without a C frame (ljit_r_lib.c).  'libtab'
-** is the first field of JitState: function address -> fast version.
+** comes after 'hint' in JitState: function address -> fast version.
 */
 typedef int (*JitLibFn) (lua_State *L, StkId a, int n);
 typedef struct JitLibEntry { lua_CFunction cf; JitLibFn f; } JitLibEntry;
 #define JIT_LIBTAB	64
 #define JIT_LIBPAD	16
-#define luaJ_libtab(L)	((const JitLibEntry *)(void *)G(L)->jit)
+#define luaJ_libtab(L)	\
+	((const JitLibEntry *)(void *)((const JitHint *)(void *)G(L)->jit + 1))
 /* where the search for function 'f' starts in the table */
 #define luaJ_libslot(f)	((unsigned)((size_t)(f) >> 4) & (JIT_LIBTAB - 1))
 LUAJ_FUNC unsigned luaJ_num2str (const TValue *o, char *buff);
