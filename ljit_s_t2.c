@@ -885,35 +885,56 @@ T2_STENCIL(nm) {  \
 TR_LEADSANY(tr_leadsto, JIT_vRA)
 TR_LEADSANY(tr_leadsto_u, JIT_UPVAL()->v.p)
 /* the '__index' function, of Proto PC0, of the table in slot RB, which does not
-   have the string PC1; B, C: the node of '__index' in the metatable, as in
-   the baked accesses (ljit_s_tm.c).  To slot RA, and the key two slots on */
-T2_STENCIL(tr_mmindex) {
-  const TValue *o = JIT_vRB;
-  GCObject *key = (GCObject *)JIT_U64(PC1);
-  const Table *mt;
-  const Node *n;
-  StkId ra = JIT_RA;
-  if (jit_unlikely(!ttistable(o)) && !JIT_MUTATED("t2.mm.table")) T2_GOTO(X0);
-  n = gnode(hvalue(o), lmod(gco2ts(key)->hash, sizenode(hvalue(o))));
-  for (;;) {
-    int nx = gnext(n);
-    if (jit_unlikely(keyval(n).gc == key) && keyisshrstr(n) &&
-        !isempty(gval(n)) && !JIT_MUTATED("t2.mm.key")) T2_GOTO(X0);
-    if (nx == 0) break;
-    n += nx;
-  }
-  mt = hvalue(o)->metatable;
-  if (jit_unlikely(mt == NULL) && !JIT_MUTATED("t2.mm.nomt")) T2_GOTO(X0);
-  if (jit_unlikely(mt->lsizenode != JIT_U32(C)) && !JIT_MUTATED("t2.mm.size"))
-    T2_GOTO(X0);
-  n = (const Node *)((char *)mt->node + JIT_U32(B));
-  if (jit_unlikely(keyval(n).gc != obj2gco(G(L)->tmname[JIT_U32(A)])) &&
-      !JIT_MUTATED("t2.mm.event")) T2_GOTO(X0);
-  o = gval(n);
-  if (jit_unlikely(!T2_ISCL(o)) && !JIT_MUTATED("t2.mm.fn")) T2_GOTO(X0);
-  s2v(ra)->value_.gc = o->value_.gc; settt_(s2v(ra), ctb(LUA_VLCL));
-  s2v(ra + 2)->value_.gc = key; settt_(s2v(ra + 2), ctb(LUA_VSHRSTR));
+   have the key: the string PC1, or an integer or string in the slot PC1; B, C:
+   the node of '__index' in the metatable, as in the baked accesses
+   (ljit_s_tm.c).  To slot RA, and the key two slots on */
+#define TR_MMINDEX(name,KEY,PLACE)  \
+T2_STENCIL(name) {  \
+  const TValue *o = JIT_vRB;  \
+  const TValue *k = (const TValue *)((char *)base + JIT_U64(PC1));  \
+  const Table *h, *mt;  \
+  const Node *n;  \
+  GCObject *key = KEY;  \
+  StkId ra = JIT_RA;  \
+  int tt = ctb(LUA_VSHRSTR);  \
+  if (jit_unlikely(!ttistable(o)) && !JIT_MUTATED("t2.mm.table")) T2_GOTO(X0);  \
+  h = hvalue(o);  \
+  PLACE  \
+  for (;;) {  \
+    int nx = gnext(n);  \
+    if (jit_unlikely(keyval(n).gc == key) && keytt(n) == tt &&  \
+        !isempty(gval(n)) && !JIT_MUTATED("t2.mm.key")) T2_GOTO(X0);  \
+    if (nx == 0) break;  \
+    n += nx;  \
+  }  \
+  mt = h->metatable;  \
+  if (jit_unlikely(mt == NULL) && !JIT_MUTATED("t2.mm.nomt")) T2_GOTO(X0);  \
+  if (jit_unlikely(mt->lsizenode != JIT_U32(C)) && !JIT_MUTATED("t2.mm.size"))  \
+    T2_GOTO(X0);  \
+  n = (const Node *)((char *)mt->node + JIT_U32(B));  \
+  if (jit_unlikely(keyval(n).gc != obj2gco(G(L)->tmname[JIT_U32(A)])) &&  \
+      !JIT_MUTATED("t2.mm.event")) T2_GOTO(X0);  \
+  o = gval(n);  \
+  if (jit_unlikely(!T2_ISCL(o)) && !JIT_MUTATED("t2.mm.fn")) T2_GOTO(X0);  \
+  s2v(ra)->value_.gc = o->value_.gc; settt_(s2v(ra), ctb(LUA_VLCL));  \
+  s2v(ra + 2)->value_.gc = key; settt_(s2v(ra + 2), cast_byte(tt));  \
   T2_NEXT(); }
+#define MM_STR	n = gnode(h, lmod(gco2ts(key)->hash, sizenode(h)));
+/* (that of an integer: 'hashint') */
+#define MM_ANY  \
+  tt = rawtt(k);  \
+  if (tt == LUA_VNUMINT) {  \
+    lua_Unsigned u = l_castS2U(ivalue(k));  \
+    if (u - 1u < h->asize && !tagisempty(*getArrTag(h, u - 1u)) &&  \
+        !JIT_MUTATED("t2.mm.item")) T2_GOTO(X0);  \
+    n = (h->lsizenode == 0) ? gnode(h, 0) : u <= cast_uint(INT_MAX)  \
+      ? gnode(h, cast_int(u) % cast_int((sizenode(h)-1) | 1))  \
+      : gnode(h, u % ((sizenode(h)-1u) | 1u));  \
+  }  \
+  else if (tt == ctb(LUA_VSHRSTR) || JIT_MUTATED("t2.mm.keytype")) { MM_STR }  \
+  else T2_GOTO(X0);
+TR_MMINDEX(tr_mmindex, (UNUSED(k), (GCObject *)JIT_U64(PC1)), MM_STR)
+TR_MMINDEX(tr_mmindexk, k->value_.gc, MM_ANY)
 T2_STENCIL(tr_setk) {
   const TValue *k = (const TValue *)JIT_U64(PC0);
   setobj(L, JIT_vRA, k); T2_NEXT(); }
