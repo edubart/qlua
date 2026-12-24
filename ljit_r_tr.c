@@ -448,6 +448,7 @@ typedef struct TR {
   struct { Kept v; int pc; } seen[NSEEN]; int iseen;  /* the last ones */
   Kept kept[NKEPT];
   int into;                       /* the one that this instruction gives, or -1 */
+  int grows;                      /* the next exit goes back ('back'): not shared */
   int iscopy;                     /* it gives a copy ('copyslot' did the facts) */
   uint64_t *lw;                   /* [vn][4] of a loop's start: slots it writes */
   unsigned char *same;            /* a load that may be kept: see 'sameloads' */
@@ -2101,7 +2102,7 @@ static Ref newexit (TR *R, int kind, int tpc, int gpc, int slot, int hoist) {
     x = &R->exits[i];
     if (x->kind != kind || x->tpc != tpc || x->slot != slot ||
         x->gpc != gpc || x->hoist != hoist || x->pushed != R->pop ||
-        x->back) continue;
+        x->back || R->grows) continue;
     for (s = 0; s < R->ns; s++) {
       int v = x->s.st[s], c = R->cur[s];
       if (!((v | c) & ST_DIRTY)) continue;
@@ -4698,8 +4699,10 @@ static int lowset (TR *R, int pc) {
   if (R->mode == M_EMIT) {
     int pre = el < 0 ? (known ? 'k' : t < 0 ? "ah"[hs] : 'p') : t < 0 ? 'r' : 'x';
     if (!keyname(R, ks, &b, t)) return 0;
+    R->grows = 1;
     w = (el >= 0 || known) ? ref(K_NEXT, 0) : (isval && !hs) ?
         newguard(R, pc, 5) : leaveset(R, pc);
+    R->grows = 0;
     if (isreg && v.ty == TY_FLT && (pre == 'a' || pre == 'h')) {
       if (!movereg(R, TY_FLT, 7, v.reg)) return 0;
       v.reg = 7;
