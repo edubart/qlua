@@ -815,6 +815,23 @@ TR_LEADSTO(tr_leadsto2, 0,
   T2_X0IF(t == NULL, "t2.class.nomt")
   TR_AT(n, t, B, C, index, ctb(LUA_VTABLE))
   t = hvalue(gval(n));)
+TR_LEADSTO(tr_mtleads1, 0, )
+/* the metatable itself has the closure, in the node A, K */
+T2_STENCIL(tr_mtleads0) {
+  const Table *t = (const Table *)TR_K(2);
+  const Node *n;
+  TR_AT(n, t, A, K, (GCObject *)JIT_U64(PC0), ctb(LUA_VLCL))
+  T2_X0IF(!TR_ISM(gval(n)), "t2.class.method")
+  T2_NEXT(); }
+/* R[A] is a table with the metatable PC1; is the table PC1 */
+T2_STENCIL(tr_hasmt) {
+  const TValue *o = JIT_vRA;
+  T2_X0IF(!ttistable(o), "t2.class.table")
+  T2_X0IF((uint64_t)(uintptr_t)hvalue(o)->metatable != JIT_U64(PC1), "t2.class.other")
+  T2_NEXT(); }
+T2_STENCIL(tr_ismt) {
+  T2_X0IF((uint64_t)(uintptr_t)gcvalue(JIT_vRA) != JIT_U64(PC1), "t2.class.mt")
+  T2_NEXT(); }
 /* the same for strings, to the C function PC1 */
 T2_STENCIL(tr_strlib) {
   const Table *t = G(L)->mt[LUA_TSTRING];
