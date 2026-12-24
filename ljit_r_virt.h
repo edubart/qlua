@@ -383,27 +383,14 @@ static int virtall (void) {
 #define virtall()	0
 #endif
 
-/* the bit for table 'k' in JitT2Ref.created */
-static uint64_t vbit (TR *R, int k) {
-  int x = R->ctxof[R->vo[k].pc];
-  unsigned h = (unsigned)(R->vo[k].pc - R->ctx[x].start);
-  for (; x != 0; x = R->ctx[x].parent)  /* the function, and where it is called */
-    h = 31 * h + (unsigned)(7 * R->ctx[x].p->linedefined + R->ctx[x].callpc -
-                            R->ctx[R->ctx[x].parent].start);
-  return (uint64_t)1 << (h % 61);
-}
-
 /* (after MARK) are there virtual tables that get real for the most part?  These
-   are created, also in the versions to come */
+   are created */
 static int vlosers (TR *R) {
   int k, any = 0, left = 0;
   for (k = 0; k < R->nv; k++) {
     VObj *o = &R->vo[k];
     if (o->f == 0) continue;
-    if (2 * o->gain < 3 * o->loss && !virtall()) {
-      o->f = 0; any = 1;
-      if (!o->home) R->r->created |= vbit(R, k);
-    }
+    if (2 * o->gain < 3 * o->loss && !virtall()) { o->f = 0; any = 1; }
     else left = 1;
   }
   if (any) for (k = 0; k < R->nv; k++) R->vo[k].gain = R->vo[k].loss = 0;
@@ -420,8 +407,7 @@ static void vslots (TR *R) {
   R->nr += NTOP;
   for (k = 0; k < R->nv; k++) {
     VObj *o = &R->vo[k];
-    if (R->nr + o->n + 1 > 200 || o->n == 0 || (!virtall() &&
-        (R->r->created & vbit(R, k)) != 0)) { o->f = 0; continue; }
+    if (R->nr + o->n + 1 > 200 || o->n == 0) { o->f = 0; continue; }
     o->f = R->nr; R->nr += o->n + 1; any = 1;
   }
   R->nguess = n = R->nv;
