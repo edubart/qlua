@@ -116,10 +116,10 @@ LTO= 1
 # What the JIT needs to know of each machine; the rest is in ljit_<machine>.h
 # and ljitgen_<machine>.lua.
 # PROBE: the macro of the compiler and the attribute of the stencils;
-# SFLAGS: flags of the stencils (for any x86_64: with x86-64-v3 they pass all
-# checks too, but programs take the same cycles, 0.1% more on average)
+# SFLAGS: flags of the stencils (of x86-64-v3 only BMI: shifts by any register)
 JIT_PROBE_x86_64= __x86_64__ __attribute__((preserve_none))
-JIT_SFLAGS_x86_64= -mcmodel=small -fcf-protection=none -march=x86-64
+JIT_SFLAGS_x86_64= -mcmodel=small -fcf-protection=none -march=x86-64 \
+	$(if $(filter x86-64 x86-64-v2,$(MARCH)),,-mbmi -mbmi2)
 JIT_SFLAGS_clang_x86_64= $(JIT_SFLAGS_x86_64)
 JIT_SFLAGS_windows_x86_64= $(JIT_SFLAGS_x86_64) -mno-red-zone -fno-ident
 JIT_PROBE_aarch64= __aarch64__ __attribute__((preserve_none))
@@ -241,6 +241,7 @@ STENCIL_CFLAGS= -std=gnu99 -O2 -fno-pic -fno-pie \
 	-falign-loops=1 -mtune=generic $(STENCIL_CFLAGS_$(if $(CLANG),clang,gcc)) \
 	-Wall -Wextra -Wno-unused-parameter -Wno-array-bounds -Werror=attributes
 STENCIL_CFLAGS_gcc= -fno-ipa-icf -falign-jumps=1 -falign-labels=1 \
+	-flive-range-shrinkage -fno-crossjumping \
 	-fno-reorder-blocks-and-partition
 # (a mutant may read through NULL: clang would drop the guard's test)
 STENCIL_CFLAGS_clang= -fno-slp-vectorize -fno-unroll-loops \
