@@ -787,7 +787,7 @@ JIT_STENCIL(SELF) {
   if (jit_likely(tt == ctb(LUA_VTABLE))) {
     const Table *h = gco2t(o.gc);
     TM_METHOD(h, key, v)
-    while (v & 1) {
+    for (int n_ = 0; (v & 1) && n_ < 100; n_++) {  /* (it may be a circle) */
       h = (const Table *)(v - 1);
       key = tsvalue(JIT_KC);
       TM_METHOD(h, key, v)
