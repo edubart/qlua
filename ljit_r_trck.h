@@ -380,6 +380,11 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
     SET(s - 1, vnew(K->pc, s - 1)); SET(s, B[MMOBJ(i)]); SET(s + 1, vnew(K->pc, s + 1));
     if (ISMMSET(i)) SET(s + 2, GETARG_k(i) ? vconst(&k[c]) : B[c]);
   }
+  if (R->inl[K->pc] && R->ctx[R->inl[K->pc]].cm) {  /* '__call' */
+    int f = FUN0(&R->ctx[R->inl[K->pc]]);
+    SET(f, vnew(K->pc, f)); SET(CMSLOT(R, K->pc), A[f]);
+    for (s = 1; s < b; s++) SET(f + s, B[a + s - 1]);
+  }
   if (R->inl[K->pc] && (op == OP_CALL || op == OP_TAILCALL))
     for (s = b - 1; s < R->ctx[R->inl[K->pc]].p->numparams; s++)
       SET(R->ctx[R->inl[K->pc]].off + s, V_NIL);
@@ -391,7 +396,7 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
   }
   switch (op) {
     case OP_TAILCALL:  /* (inlined) function and arguments */
-      for (s = 0; R->inl[K->pc] && s < b; s++)
+      for (s = 0; R->inl[K->pc] && !R->ctx[R->inl[K->pc]].cm && s < b; s++)
         SET(FUN0(&R->ctx[R->inl[K->pc]]) + s, B[a + s]);
       break;
     case OP_VARARG: case OP_VARARGPREP: if (!up) {
@@ -750,7 +755,7 @@ static uintptr_t ckups (Ck *K, int x) {
 /* the function of context 'x', called at this pc */
 static Val ckcallee (Ck *K, const CkSt *S, int x) {
   const Ctx *c = &K->R->ctx[x];
-  return c->mm ? S->L[1][c->off - 1] : S->L[0][GETARG_A(K->R->code[K->pc])];
+  return c->mm || c->cm ? S->L[1][FUN0(c)] : S->L[0][GETARG_A(K->R->code[K->pc])];
 }
 
 /* that a table has no '__newindex' */
@@ -1054,11 +1059,11 @@ static void ckop (Ck *K, CkSt *S, const Item *t, int ra, int rb, int virt) {
   const Ctx *c = &R->ctx[R->inl[K->pc]];
   Instruction i = R->code[K->pc], mm = R->code[K->pc + 1];
   const Val *B = S->L[0];
-  int un = GET_OPCODE(i) == OP_UNM || ISCMP(i), k;
-  int obj = c->second ? GETARG_C(i) : ISCMP(i) ? GETARG_A(i) : GETARG_B(i);
-  ck(R->inl[K->pc] && c->mm && ra == c->off - 1 && S->room, "frame", ra);
+  int un = GET_OPCODE(i) == OP_UNM || ISCMP(i) || c->cm, k;
+  int obj = c->second ? GETARG_C(i) : ISCMP(i) || c->cm ? GETARG_A(i) : GETARG_B(i);
+  ck(R->inl[K->pc] && (c->cm ? ra == CMSLOT(R, K->pc) : c->mm && ra == c->off - 1) && S->room, "frame", ra);
   ck((void *)(uintptr_t)t->pc1 ==
-     G(R->L)->tmname[ISCMP(i) ? CMPTM(GET_OPCODE(i)) :
+     G(R->L)->tmname[c->cm ? TM_CALL : ISCMP(i) ? CMPTM(GET_OPCODE(i)) :
                             un ? TM_UNM : GETARG_C(mm)] &&
      t->pc0 == (uintptr_t)c->p, "another operator", ra);
   ck(S->num || !(c->second || (!un && GET_OPCODE(mm) != OP_MMBIN && GETARG_k(mm)) ||
@@ -1073,7 +1078,7 @@ static void ckop (Ck *K, CkSt *S, const Item *t, int ra, int rb, int virt) {
     ck(S->mem[rb] == B[obj], "object", obj);
     know(K, S, B[obj], TY_TAB, 0);
   }
-  S->mem[ra] = S->L[1][ra];
+  S->mem[ra] = S->L[1][c->cm ? FUN0(c) : ra];
 }
 
 /* a copy of a tier-1 stencil: operands and results in the slots */

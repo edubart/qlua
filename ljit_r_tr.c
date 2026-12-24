@@ -303,6 +303,8 @@ typedef struct Ctx {
   uint32_t mmnode;     /* of one: the node of its metatable that has it, as in
                           an inline cache; and MM_NODE */
   int ret, pure;       /* where it returns, or -1; of one: see 'puremm' */
+  int cm;              /* 1: the '__call' of the table called, which gets that
+                          table before the arguments (the CALL has its B) */
   int skip;            /* of an operator: 1 if a MMBIN* follows it */
   int second;          /* of one: its second operand has the metamethod */
   int va;              /* of a function with '...': its frame is that far above
@@ -370,7 +372,7 @@ typedef struct TR {
   lua_State *L;
   TValue globals;
   struct { Proto *p; LClosure *cl; int here; } fn[MAXFNS];  /* [nfn] see 'addfn' */
-  int nfn, fnhere;  /* the function for 'inlinefn' is made by the region */
+  int nfn, cmhere, fnhere;  /* the function for 'inlinefn' is made by the region */
   Proto *p;
   Instruction *code;       /* [vn] */
   int usesci;              /* a value is in the register of 'ci' */
@@ -643,6 +645,8 @@ static int builtin (TR *R, int pc, int depth);
 /* arguments that the CALL at 'pc' gives the inlined 'c'; it gets nil for others */
 #define NARGS(R,c)	((c)->mm && (c)->at == (c)->callpc ? 255 : \
 			 GETARG_B((R)->code[(c)->at]) - 1)
+/* the slot for the '__call' function that the CALL at 'pc' finds */
+#define CMSLOT(R,pc)	(GETARG_A((R)->code[pc]) + GETARG_B((R)->code[pc]) + 1)
 #define ISMMSET(i)	(GET_OPCODE(i) == OP_SETFIELD)
 #define ISCMP(i)	(GET_OPCODE(i) >= OP_EQ && GET_OPCODE(i) <= OP_LE)
 #define ISITER(i)	(GET_OPCODE(i) == OP_TFORCALL)  /* (an iterator's: 'mm' too) */
@@ -793,8 +797,9 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
   if (R->ctxof[pc] > 0) {  /* a parameter: the caller's argument */
     Ctx *c = CT(R, pc);
     if (s < FUN0(c)) return specval(R, c->at, s, depth, ty);
-    if (s >= c->off + c->p->numparams) return NULL;
-    if (s - c->off >= NARGS(R, c)) return &G(R->L)->nilvalue;
+    if (c->cm && s-- == FUN0(c)) return NULL;
+    if (s + c->cm >= c->off + c->p->numparams) return NULL;
+    if (s + c->cm - c->off >= NARGS(R, c)) return &G(R->L)->nilvalue;
     if (ISMM(c) && ISITER(MMCALL(R, c)))
       s = GETARG_A(MMCALL(R, c)) + (s == c->off ? 1 : 3);
     else if (ISMM(c) && !c->skip && GET_OPCODE(MMCALL(R, c)) != OP_UNM &&
@@ -1746,11 +1751,13 @@ static void ant (TR *R) {
         if (ISMMSET(i) && !GETARG_k(i)) ADDW(n[GETARG_C(i)], o[f + 2])
         continue;
       }
-      if (pl == P_INLINE && op == OP_TAILCALL) {  /* function, arguments */
-        int f = FUN0(&R->ctx[R->inl[pc]]), m = GETARG_B(i);
+      if (pl == P_INLINE && (op == OP_TAILCALL || R->ctx[R->inl[pc]].cm)) {
+        const Ctx *x = &R->ctx[R->inl[pc]];  /* function, arguments */
+        int f = FUN0(x), m = GETARG_B(i);
         for (j = 0; j < R->ns; j++)
-          ADDW(n[j >= f && j < f + m ? a + j - f : j], o[j])
-        ADDW(n[a], W_FUN)
+          if (!x->cm || j < f || j >= x->off + x->p->numparams || (j > f && j < f + m))
+            ADDW(n[j >= f && j < f + m ? a + j - f - x->cm : j], o[j])
+        ADDW(n[a], x->cm ? W_TAB : W_FUN)
         continue;
       }
       if (pl != P_BRIDGE) {
@@ -2742,6 +2749,7 @@ static int pushframes (TR *R, int c, int va) {
                           : (uint32_t)GETARG_C(R->code[x->callpc]);
   k = x->mm ? 1 + wanted(R, x->start) : (int)R->items[it].cs;
   if (x->at != x->callpc && !luaJ_mutated("t2.tail.status")) k |= (int)CIST_TAIL;
+  if (!luaJ_mutated("t2.cm.status")) k |= x->cm << CIST_CCMT;
   if (!x->mm) R->items[it].cs = (uint32_t)k;
   if (x->va > va) { R->items[it].baked = 1; R->items[it].noff = (uint32_t)EXTRA(x); }
   if (x->mm) { R->items[it].baked = 1; R->items[it].noff = (uint32_t)k; }
@@ -4261,6 +4269,23 @@ static int lowmm (TR *R, int pc) {
   return fall(R, c->start);
 }
 
+/* the check of node 'nc' of the metatable of the object in slot 'm' (its
+   metatable, if 'virt'): it has the function of 'p' for 'ev'.  That goes to 'f' */
+static int chkoper (TR *R, int pc, int f, int m, int virt, uint32_t nc,
+                    const Proto *p, TMS ev) {
+  int it;
+  if (R->mode != M_EMIT) return 1;
+  it = slotitem(R, virt ? JIT_ST_tr_operv : JIT_ST_tr_oper, f);
+  if (!exititem(R, it, leavenode(R, pc))) return 0;
+  R->items[it].rb = (uint32_t)m * sizeof(StackValue);
+  R->items[it].baked = 1;
+  R->items[it].noff = (nc & ~MM_NODE) >> 8;
+  R->items[it].nlsz = nc & 0xff;
+  R->items[it].pc0 = (uint64_t)(uintptr_t)p;
+  R->items[it].pc1 = (uint64_t)(uintptr_t)G(R->L)->tmname[ev];
+  return 1;
+}
+
 /*
 ** Operators: arithmetic on a table whose metatable has a Lua function for it, or
 ** its comparison (the
@@ -4305,16 +4330,7 @@ static int lowoper (TR *R, int pc) {
         !exititem(R, slotitem(R, ty == TY_INT || ty == TY_FLT ? JIT_ST_tr_nummt
                                  : JIT_ST_tr_isnum, t), leavenode(R, pc))) return 0;
   }
-  if (R->mode == M_EMIT) {
-    it = slotitem(R, virt ? JIT_ST_tr_operv : JIT_ST_tr_oper, f);
-    if (!exititem(R, it, leavenode(R, pc))) return 0;
-    R->items[it].rb = (uint32_t)m * sizeof(StackValue);
-    R->items[it].baked = 1;
-    R->items[it].noff = (c->mmnode & ~MM_NODE) >> 8;
-    R->items[it].nlsz = c->mmnode & 0xff;
-    R->items[it].pc0 = (uint64_t)(uintptr_t)c->p;
-    R->items[it].pc1 = (uint64_t)(uintptr_t)G(R->L)->tmname[ev];
-  }
+  if (!chkoper(R, pc, f, m, virt, c->mmnode, c->p, ev)) return 0;
   if (!virt && s < R->nr && R->cur[s] == 0) R->cur[s] = TY_TAB;
   R->cur[f] = 0;
   newvalues(R, f, f + 3);
@@ -4936,6 +4952,23 @@ static int room (TR *R, int mut) {
 
 static int leave (TR *R, int pc);
 
+/* a call of a table with a '__call' function: that one goes to a slot above the
+   arguments first, for all checks come before slots change */
+static int lowcallmm (TR *R, int pc, const Ctx *c) {
+  int a = GETARG_A(R->code[pc]), n = GETARG_B(R->code[pc]), f = CMSLOT(R, pc), m, i, k;
+  if (!flush1(R, srcof(R, a)) || !killslots(R, f, f + 1) || (m = memof(R, a)) < 0 ||
+      !chkoper(R, pc, f, m, 0, c->mmnode, c->p, TM_CALL)) return 0;
+  if ((i = srcof(R, a)) < R->nr && R->cur[i] == 0) R->cur[i] = TY_TAB;
+  R->cur[f] = 0;
+  newvalues(R, f, f + 1);
+  if (!chkups(R, pc, c, f, f)) return 0;
+  for (k = 1; k < n; k++) {  /* a tail call goes down, another one up */
+    i = (c->at != c->callpc) ? k : n - k;
+    if (!copyslot(R, FUN0(c) + i, a + i - !luaJ_mutated("t2.cm.arg"))) return 0;
+  }
+  return copyslot(R, FUN0(c), f);
+}
+
 /* a Lua call that continues in the callee's code: R[A] still is a closure
    of the same function.  This does not change before the next bridge or a
    store to the slot */
@@ -4945,6 +4978,7 @@ static int lowinline (TR *R, int pc) {
   if (ISVT(R->cur[a])) return leave(R, pc);  /* (a new table is no function) */
   if (R->mode == M_MARK) R->gain += 6 * R->w;
   if (!R->cur[ROOM(R)] && !room(R, luaJ_mutated("t2.call.valid"))) return 0;
+  if (R->ctx[x].cm) { if (!lowcallmm(R, pc, c = &R->ctx[x])) return 0; goto nils; }
   for (i = x; i != 0 && !hasfact(R, s, layoutof(R, 0, R->ctx[i].p, 0)); )
     i = R->ctx[i].alt;
   if (i != 0) x = i;
@@ -4979,6 +5013,7 @@ static int lowinline (TR *R, int pc) {
   if (c->at != c->callpc)  /* a tail call: down to where the frame is */
     for (i = 0; i < GETARG_B(R->code[pc]); i++)
       if (!copyslot(R, FUN0(c) + i, a + i)) return 0;
+nils:
   for (i = NARGS(R, c); i < c->p->numparams && !luaJ_mutated("t2.inl.nil"); i++) {
     if (!defmem(R, c->off + i) || (R->mode == M_EMIT &&
         slotitem(R, JIT_ST_tr_nil, c->off + i) < 0)) return 0;
@@ -6344,11 +6379,11 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   int index = mm && !skip && cop != OP_UNM && !iter && !cmp;  /* ('__newindex' too) */
   int set = mm && ISMMSET(R->code[call]), top;
   int va = isvararg(q) ? GETARG_B(R->code[pc]) : 0;
-  int dup = 0;
+  int dup = 0, cm = R->cmhere;
   const TValue *v;
   Ctx *X;
   unsigned char *reach;
-  R->fnhere = 0;
+  R->fnhere = R->cmhere = 0;
   off += va; top = off + q->maxstacksize + va;  /* ('...' may go beyond) */
   if (set && top < off + 3) top = off + 3;  /* (the arguments) */
   c = iter ? GETARG_C(R->code[call]) + 1 : mm ? 2 - set : GETARG_C(R->code[call]);
@@ -6374,6 +6409,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   X->depth = R->ctx[m].depth + !tail;
   X->alt = X->loops = X->warm = 0;
   X->mm = mm; X->mmnode = mmnode; X->ret = -1; X->pure = X->nups = X->dup = 0;
+  X->cm = cm; if (cm && top < CMSLOT(R, pc) + 1) top = CMSLOT(R, pc) + 1;
   X->skip = skip; X->second = 0; X->va = va;
   X->pi = luaJ_t1select(q);
   reach = (unsigned char *)calloc((size_t)q->sizecode + 2, 1);
@@ -6539,6 +6575,23 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   return 0;
 }
 
+/* a call of the table 'v' that has a '__call' function.  In the code the CALL
+   counts the argument more that it gives this one */
+static int inlinecm (TR *R, int pc, int depth, const TValue *v, int off) {
+  Instruction *i = &R->code[pc];
+  int a = GETARG_A(*i), b = GETARG_B(*i);
+  const TRFb *f = findfb(R, pc, a, 4);
+  uint32_t nc;
+  if (hvalue(v)->metatable == NULL || vguess(R, v) != NULL ||
+      findfb(R, pc, a, 3) != NULL || findfb(R, pc, a, 0) != NULL) return 0;
+  nc = mmnodeof(hvalue(v)->metatable, G(R->L)->tmname[TM_CALL], &v);
+  if (nc == 0 || !ttisLclosure(v) || (f != NULL && f->nc == nc)) return 0;
+  SETARG_B(*i, b + 1); R->cmhere = 1;
+  if (inlinefn(R, pc, depth, clLvalue(v)->p, clLvalue(v), off, nc, 0)) return 1;
+  SETARG_B(R->code[pc], b); R->cmhere = 0;
+  return 0;
+}
+
 /* the functions that the CALL at 'pc' probably calls: what its value now is,
    those of the objects of several classes in an array, and those that were
    there when a guard failed.  All are inlined, or none */
@@ -6557,7 +6610,8 @@ static int inlinefns (TR *R, int pc, int depth) {
   v = specval(R, pc, a, 0, &ty);
   if (R->nfn == 0) {
     if (v != NULL && ttisLclosure(v)) addfn(R, clLvalue(v)->p, clLvalue(v));
-    else if (v != NULL) return 0;
+    else if (v != NULL)
+      return ttistable(v) && off == a + 1 && inlinecm(R, pc, depth, v, off);
   }
   seenfns(R, pc);
   if ((ty = R->nfn) > (off == a + 1 || luaJ_mutated("t2.iter.one") ? MAXFNS : 1))
@@ -6615,6 +6669,7 @@ static void trytail (TR *R, int pc, int depth) {
   v = specval(R, pc, a, 0, &ty);
   if (v != NULL && ttisLclosure(v))
     inlinefn(R, pc, depth, clLvalue(v)->p, clLvalue(v), c->off - c->va, 0, 0);
+  else if (v != NULL && ttistable(v)) inlinecm(R, pc, depth, v, c->off - c->va);
 }
 
 /* the '__index' function of the object the SELF or GETFIELD at 'pc' has, or
