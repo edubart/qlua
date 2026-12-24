@@ -1,5 +1,5 @@
 -- tier 2: 'M.f(x)' of a C function, looked up at once and only once per path
--- ('fuselib' in ljit_r_tr.c, tr_lib and tr_libc in ljit_s_t2.c; points t2.lib.*)
+-- ('fuselib' in ljit_r_tr.c, tm_blib and tm_blibc in ljit_s_tm.c; points t2.lib.*)
 -- (Tables have two keys or more: one with one node is in no inline cache.)
 local floor, ceil = math.floor, math.ceil
 
@@ -15,7 +15,7 @@ local function make (src, key, fun)
   return load((src:gsub("KEY", key):gsub("FUN", fun)), "=f")()
 end
 
--- sizes (t2.lib.size, fsize), as in t2_bk_size.lua: the place learned from a big
+-- sizes (t2.bk.size), as in t2_bk_size.lua: the place learned from a big
 -- table must not be used on a small one, behind which others like it lie
 local N = 64
 local fl, ce = {f = floor, x = 1}, {f = ceil, x = 1}
@@ -66,10 +66,11 @@ end
 print("wrong keys", wrong)
 
 -- values: another function, no function, no table, no value; also between two
--- calls on one path, by several names (t2.lib.fn, table, table2, t2.fact.set)
+-- calls on one path, by several names (t2.lib.fn, ftag, tag, table, t2.fact.set)
 local function mine (x) return x * 4 end
+local same = tonumber(("%p"):format(floor))  -- an integer with the bits of 'floor'
 for n, src in ipairs{MAIN, LEAF} do
-  for k, f in ipairs{ceil, mine, 7, false, setmetatable({}, {__call = function (_, x) return x end})} do
+  for k, f in ipairs{ceil, mine, same, 7, false, setmetatable({}, {__call = function (_, x) return x end})} do
     local set, run = make(src, "M", "f")
     local E = {M = {f = floor, x = 1}, x = 1}
     set(E)
@@ -117,7 +118,7 @@ for how = 1, 7 do
   end
 end
 
--- the upvalue is a slot of the function that runs (t2.lib.frame)
+-- the upvalue is a slot of the function that runs (t2.upv.framelib)
 local JOIN = [[
 local floor, ceil = ...
 local A, B = {M = {f = floor, x = 1}, x = 1}, {M = {f = ceil, x = 1}, x = 1}

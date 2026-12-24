@@ -469,9 +469,8 @@ JIT_STENCIL(bGETTABUP) {
    node of '__index' (PC1): holes A and K; that of the method: BX and AX */
 #define BS_NODE(h,o)	((Node *)((char *)(h)->node + JIT_U32(o)))
 #define BS_IS(n,k,vt,mut)  \
-  ((jit_likely(keyval(n).gc == (GCObject *)(k)) ||  \
-    JIT_MUTATED("t2.self." mut "key")) &&  \
-   (jit_likely(T_KVTAGS(n) == T_KV(vt)) || JIT_MUTATED("t2.self." mut "tag")))
+  ((jit_likely(keyval(n).gc == (GCObject *)(k)) || JIT_MUTATED(mut "key")) &&  \
+   (jit_likely(T_KVTAGS(n) == TM_KVR(vt)) || JIT_MUTATED(mut "tag")))
 JIT_STENCIL(bSELF) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
@@ -489,11 +488,11 @@ JIT_STENCIL(bSELF) {
         mt = h->metatable;
         if (jit_unlikely(mt == NULL) || !BK_SIZEIS(mt, K)) break;
         n = BS_NODE(mt, A);
-        if (!BS_IS(n, JIT_U64(PC1), LUA_VTABLE, "index")) break;
+        if (!BS_IS(n, JIT_U64(PC1), ctb(LUA_VTABLE), "t2.self.index")) break;
         c = hvalue(gval(n));
         if (!BK_SIZEIS(c, AX)) break;
         n = BS_NODE(c, BX);
-        if (!BS_IS(n, key, LUA_VLCL, "method")) break;
+        if (!BS_IS(n, key, ctb(LUA_VLCL), "t2.self.method")) break;
         setclLvalue(L, s2v(ra), clLvalue(gval(n)));
         JIT_NEXT();
       }
@@ -507,6 +506,36 @@ JIT_STENCIL(bSELF) {
     JIT_NEXT();
   T_SLOW()
 }
+/* R[A] := the string key PC0 of the table in the upvalue UVB of the inlined
+   callee, the Lua closure in slot RB */
+#define BK_ISTAB(v)	(jit_likely(ttistable(v)) || JIT_MUTATED("t2.lib.table"))
+#define BK_UPVC	(*(UpVal **)JIT_PLUS(clLvalue(JIT_vRB), UVB))
+JIT_STENCIL(bglobal) {
+  const TValue *v = BK_UPVC->v.p;
+  if (!TM_INFRAME(v, "glob") && BK_ISTAB(v))
+    { BK_GET(hvalue(v), JIT_vRA) }
+  JIT_GOTO(X0);
+}
+/* R[A] := the C function PC0, if that is what the key K[1] has in the table that
+   the key K[0] has in the table in upvalue UVB; the node of the second: holes A
+   and K.  (blibc: the upvalue is one of the inlined callee, as above) */
+#define BK_LIB(name,up)  \
+JIT_STENCIL(name) {  \
+  const TValue *v = (up)->v.p;  \
+  void *const *k = (void *const *)(const void *)&JIT_DATA(KC);  \
+  if (!TM_INFRAME(v, "lib") && BK_ISTAB(v) && BK_SIZE(hvalue(v))) {  \
+    const Node *n = BK_NODE(hvalue(v));  \
+    if (BS_IS(n, k[0], ctb(LUA_VTABLE), "t2.lib.") &&  \
+        BK_SIZEIS(hvalue(gval(n)), K)) {  \
+      void *f = (void *)JIT_U64(PC0);  \
+      n = BS_NODE(hvalue(gval(n)), A);  \
+      if (BS_IS(n, k[1], LUA_VLCF, "t2.lib.f") &&  \
+          jit_likely(gval(n)->value_.p == f || JIT_MUTATED("t2.lib.fn"))) {  \
+        JIT_vRA->value_.p = f; settt_(JIT_vRA, LUA_VLCF);  \
+        JIT_NEXT(); } } }  \
+  JIT_GOTO(X0); }
+BK_LIB(blib, JIT_UPVAL())
+BK_LIB(blibc, BK_UPVC)
 
 /* table 't' in a register, key 'k' in another or constant; an integer is
    loaded or stored through a third one, or loaded into the key's; floats

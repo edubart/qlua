@@ -1,5 +1,5 @@
 -- tier 2: 'assert' of a true value is no call, and globals of inlined callees
--- (tr_true, tr_getglob, tr_setfn; facts LY_GLOBAL)
+-- (tr_true, tm_bglobal, tr_setfn; facts LY_GLOBAL)
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 local function where (e)
   return tostring(e):gsub("0x%x+", "PTR")

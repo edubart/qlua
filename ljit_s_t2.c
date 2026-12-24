@@ -594,51 +594,6 @@ T2_STENCIL(tr_true) {
   if (jit_unlikely(l_isfalse(JIT_vRA)) && !JIT_MUTATED("t2.bi.true"))
     T2_GOTO(X0);
   T2_NEXT(); }
-/* R[A] := the string key PC0 of the table in the upvalue UVB of the inlined
-   callee, the Lua closure in slot RB; B, C: its node, as in the baked accesses
-   (ljit_s_tm.c) */
-T2_STENCIL(tr_getglob) {
-  const TValue *v = (*(UpVal **)JIT_PLUS(clLvalue(JIT_vRB), UVB))->v.p;
-  const Node *n;
-  T2_UPVOK(v, "t2.glob.cframe")
-  if (jit_unlikely(!ttistable(v)) && !JIT_MUTATED("t2.glob.table")) T2_GOTO(X0);
-  if (jit_unlikely(hvalue(v)->lsizenode != JIT_U32(C)) &&
-      !JIT_MUTATED("t2.glob.size")) T2_GOTO(X0);
-  n = (const Node *)((char *)hvalue(v)->node + JIT_U32(B));
-  if (jit_unlikely(keyval(n).gc != (GCObject *)JIT_U64(PC0) || !keyisshrstr(n)) &&
-      !JIT_MUTATED("t2.glob.key")) T2_GOTO(X0);
-  if (jit_unlikely(isempty(gval(n))) && !JIT_MUTATED("t2.glob.nil")) T2_GOTO(X0);
-  setobj2s(L, JIT_RA, gval(n));
-  T2_NEXT(); }
-/* R[A] := the C function PC0, if that is what the key K[1] has in the table that
-   the key K[0] has in the table in upvalue UVB; B, C: the node of the first key,
-   A, CALLST: of the second.  (libc: the upvalue is one of the inlined callee, the
-   Lua closure in slot RB) */
-#define T2_LIBNODE(n,t,size,off,key,mut)  \
-  if (jit_unlikely((t)->lsizenode != (size)) && !JIT_MUTATED(mut "size"))  \
-    T2_GOTO(X0);  \
-  n = (const Node *)((char *)(t)->node + (off));  \
-  if (jit_unlikely(keyval(n).gc != (key) || !keyisshrstr(n)) &&  \
-      !JIT_MUTATED(mut "key")) T2_GOTO(X0);
-#define T2_LIBFN(name,up)  \
-T2_STENCIL(name) {  \
-  const TValue *v = (up)->v.p;  \
-  GCObject *const *k = (GCObject *const *)(const void *)&JIT_DATA(KC);  \
-  const Node *n;  \
-  TValue *ra = JIT_vRA;  \
-  T2_UPVOK(v, "t2.lib.frame")  \
-  if (jit_unlikely(!ttistable(v)) && !JIT_MUTATED("t2.lib.table")) T2_GOTO(X0);  \
-  T2_LIBNODE(n, hvalue(v), JIT_U32(C), JIT_U32(B), k[0], "t2.lib.")  \
-  if (jit_unlikely(!ttistable(gval(n))) && !JIT_MUTATED("t2.lib.table2"))  \
-    T2_GOTO(X0);  \
-  T2_LIBNODE(n, hvalue(gval(n)), JIT_U32(CALLST), JIT_U32(A), k[1], "t2.lib.f")  \
-  if (jit_unlikely(!ttislcf(gval(n)) ||  \
-                   fvalue(gval(n)) != (lua_CFunction)JIT_U64(PC0)) &&  \
-      !JIT_MUTATED("t2.lib.fn")) T2_GOTO(X0);  \
-  ra->value_.f = (lua_CFunction)JIT_U64(PC0); settt_(ra, LUA_VLCF);  \
-  T2_NEXT(); }
-T2_LIBFN(tr_lib, JIT_UPVAL())
-T2_LIBFN(tr_libc, *(UpVal **)JIT_PLUS(clLvalue(JIT_vRB), UVB))
 /*
 ** Inlined calls.  tr_room_<d>: the region is still valid (PC1: its 'entry',
 ** cleared when a Proto it inlined is freed; the address may be another

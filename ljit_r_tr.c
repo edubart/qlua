@@ -186,7 +186,7 @@ typedef struct Item {
   int t1pc;            /* value holes are those of tier 1 at this pc, or -1 */
   uint64_t pc0, pc1;
   int baked; uint32_t noff, nlsz;  /* holes B and C: a baked node */
-  uint32_t bn[4];      /* two more of a SELF ('baked' 2): A and K, BX and AX */
+  uint32_t bn[4];      /* more nodes ('baked' 2): A and K, BX and AX */
   uint32_t off, size, coff;
   int srcpc, role;     /* (ljit_r_trck.h) pc lowered; 0 in line, 1 edge
                           stub, 2 exit */
@@ -3331,8 +3331,8 @@ static int lowgetglob (TR *R, int pc) {
   if (!killcopies(R, a) || (in && (f = memof(R, f)) < 0)) return 0;
   if (R->mode == M_EMIT) {
     Ref w = leavenode(R, pc);
-    it = slotitem(R, !two ? JIT_ST_tr_getglob : in ? JIT_ST_tr_libc
-                                                   : JIT_ST_tr_lib, a);
+    it = slotitem(R, !two ? JIT_ST_tm_bglobal : in ? JIT_ST_tm_blibc
+                                                   : JIT_ST_tm_blib, a);
     if (!exititem(R, it, w)) return 0;
     if (in) R->items[it].rb = (uint32_t)f * sizeof(StackValue);
     R->items[it].uvb = (uint32_t)(offsetof(LClosure, upvals) +
@@ -3343,7 +3343,8 @@ static int lowgetglob (TR *R, int pc) {
       uint64_t c[2];
       c[0] = R->items[it].pc0;
       c[1] = (uint64_t)(uintptr_t)fieldkey(CT(R, pc)->p, R->code[pc + 1]);
-      R->items[it].a = nc >> 8; R->items[it].cs = nc & 0xff;
+      R->items[it].bn[0] = nc >> 8; R->items[it].bn[1] = nc & 0xff;
+      R->items[it].baked = 2;
       R->items[it].pc0 = (uint64_t)(uintptr_t)fvalue(v);
       if ((R->items[it].kc = poolk(R, c, 2)) < 0) return 0;
     }
