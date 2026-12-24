@@ -93,7 +93,7 @@ end
 -- not return)
 local callers = { "^t2_fcall[12]_", "^tm_ipnext_", "^tr_deopt$", "^t2_probe$" }
 local function hasi5 (name)
-  name = name:gsub("^t2_fcvt_%d", "")
+  name = name:gsub("^t2_fcvt_%d", ""):gsub("^(tm_%a[gs]etf)_%d", "%1")
   if not name:find("_5") or name:find("^t2_[ls][dmt]f_") or
      name:find("^tm_[gs]etupf_") then return false end
   local op = name:match("^t2_(f%a+)")  -- floats, but for these

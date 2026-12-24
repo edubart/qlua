@@ -253,6 +253,9 @@ JIT_STENCIL(psetm_##ks##_##t) {  \
 JIT_STENCIL(arr_##t) {  \
   I(t) = (lua_Integer)(uintptr_t)hvalue(JIT_vRB)->array; JIT_NEXT(); }
 EACHR(ARR)
+#define RGS(k,d)  \
+JIT_STENCIL(rgetf_##d##_##k) { F(d) = RITEM(k); JIT_NEXT(); }  \
+JIT_STENCIL(rsetf_##d##_##k) { RITEM(k) = F(d); JIT_NEXT(); }
 #define RNG(k)  \
 JIT_STENCIL(rchk_##k) {  \
   const Table *h = hvalue(JIT_vRB);  \
@@ -274,8 +277,7 @@ JIT_STENCIL(rchk_##k) {  \
   if (jit_unlikely((w ^ x) >> (64 - 8 * (e - p)) != 0) &&  \
       !JIT_MUTATED("t2.items.tail")) JIT_GOTO(X0);  \
   JIT_NEXT(); }  \
-JIT_STENCIL(rgetf_7_##k) { F(7) = RITEM(k); JIT_NEXT(); }  \
-JIT_STENCIL(rsetf_7_##k) { RITEM(k) = F(7); JIT_NEXT(); }
+T2_FD(RGS,k)
 EACHI(RNG)
 
 /*
@@ -357,7 +359,7 @@ EACHR(BLF)
 #define BKA(d,t,nm,ASSIGN)  \
 JIT_STENCIL(nm##_##d##_##t) {  \
   TValue *v = gval(BK_NODE(PH(t))); ASSIGN; JIT_NEXT(); }
-#define BKF(d,t)  \
+#define BKF(t,d)  \
   BKA(d, t, bgetf, F(d) = fltvalue(v)) BKA(d, t, bsetf, v->value_.n = F(d))
 #define BKG(t,d)  \
   BKA(d, t, bgeti, I(d) = ivalue(v))  \
@@ -462,23 +464,24 @@ JIT_STENCIL(bSELF) {
   T_SLOW()
 }
 
-/* table 't' in a register, key 'k' in another or constant; an integer or a table
-   through a third one, or loaded into one of the two; floats through F7.  The
-   scratch register: of a store, for one of the two */
-#define PF_KT(k,K,t)	\
-  PGF(7,k,K,t) PSF(7,k,K,t) PSK(k,K,t) PMM(k,K,t)
+/* table 't' in a register, key 'k' in another or constant; the value in a third
+   one, or loaded into one of the two.  The scratch register: of a store, for one
+   of the two */
+#define PF_KT(k,K,t)  \
+  T2_FD(PF_F,k,K,t) T2_IS(PF_GET,k,K,t) T2_IR(PF_SET,k,K,t)  \
+  PSK(k,K,t) PMM(k,K,t)
+#define PF_F(k,K,t,d)	PGF(d,k,K,t) PSF(d,k,K,t)
 #define PF_GET(k,K,t,d)	PGI(d,k,K,t) PGT(d,k,K,t)
 #define PF_SET(k,K,t,d)	PSI(d,k,K,t)
 #define PF_KSET(k,t,d)	KSI(d,k,t)
+#define PF_X(k,t,d)  \
+  JIT_STENCIL(xgetf_##d##_##k##_##t) { F(d) = XITEM(k, t); JIT_NEXT(); }  \
+  JIT_STENCIL(xsetf_##d##_##k##_##t) { XITEM(k, t) = F(d); JIT_NEXT(); }  \
+  KSET(ksetf_##d, k, t, LUA_VNUMFLT, n = F(d))
 #define PF_KR(t,k)  \
-  JIT_STENCIL(xgetf_7_##k##_##t) { F(7) = XITEM(k, t); JIT_NEXT(); }  \
-  JIT_STENCIL(xsetf_7_##k##_##t) { XITEM(k, t) = F(7); JIT_NEXT(); }  \
-  KSET(ksetf_7, k, t, LUA_VNUMFLT, n = F(7)) PF_KT(k,KEY(k),t)  \
-  T2_IS(PF_GET,k,KEY(k),t) T2_IR(PF_SET,k,KEY(k),t) T2_IR(PF_KSET,k,t)
-#define PF_T(t)  \
-  T2_ID(PF_KR,t)  \
-  PF_KT(k,TM_KKEY,t) T2_IS(PF_GET,k,TM_KKEY,t) T2_IR(PF_SET,k,TM_KKEY,t)
+  T2_FE(PF_X,k,t) PF_KT(k,KEY(k),t) T2_IR(PF_KSET,k,t)
+#define PF_T(t)	T2_ID(PF_KR,t) PF_KT(k,TM_KKEY,t)
 EACHI(PF_T)
 #define BK_T(t)  \
-  BKF(7,t) T2_IR(BKI,t) BKG(t,5) BKM(t)
+  T2_FD(BKF,t) BKF(t,7) T2_IR(BKI,t) BKG(t,5) BKM(t)
 EACHR(BK_T)

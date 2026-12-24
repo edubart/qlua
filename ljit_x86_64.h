@@ -29,7 +29,7 @@
 **     then they are arguments (clang: 9 integers and 8 floats);
 **     JIT_SCRATCH: with them, the name of a third register, that no stencil
 **     has for an argument; C functions may destroy it; JIT_T2_I7: (optional)
-**     one more like it, for values; JIT_ADDTO(c,m): (optional) c += m;
+**     one more like it, for values; JIT_ADDTO(c,m), JIT_F2I(n,v,l), JIT_I2DT(i): (optional, see there)
 **     JIT_V64(h): any 64-bit value; JIT_DECJNZ(c,l); JIT_I2D(i): (optional)
 **     an integer as a double; JIT_SHIFTK(ins,o,x,h): (optional) 'x o h' for a
 **     shift 'o' (instruction 'ins') by a hole in [0, 63]; JIT_PLUSIDX(i,h):
@@ -183,6 +183,15 @@ char *jit_plus (const void *p, const void *s) {
 /* 'if (c-- != 0) goto l' for an integer register */
 #define JIT_DECJNZ(c,l)  \
 	__asm__ goto("subq $1, %0; jnc %l[" #l "]" : "+r"(c) : : "cc" : l)
+/* n = the integer part of the float 'v', or 'goto l' (out of range, NaN, and
+   for the least integer) */
+#define JIT_F2I(n,v,l)  \
+	__asm__ goto("cvttsd2siq %1, %0; cmpq $1, %0; jo %l[" #l "]"  \
+	             : "=r"(n) : JIT_FREG(v) : "cc" : l)
+/* JIT_I2D in a register that no argument has (GCC would take one of theirs and
+   save it) */
+#define JIT_I2DT(i)	({ register double d_ __asm__("xmm8");  \
+	__asm__("pxor %0, %0; cvtsi2sdq %1, %0" : "=x"(d_) : "r"((int64_t)(i))); d_; })
 /* c += the integer 'm' in memory (GCC often adds in another register) */
 #define JIT_ADDTO(c,m)	__asm__ ("addq %1, %0" : "+r"(c) : "m"(m) : "cc")
 

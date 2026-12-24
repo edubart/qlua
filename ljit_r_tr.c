@@ -2088,21 +2088,23 @@ static int ispow2f (lua_Number x) {
   return (b & (((uint64_t)1 << 52) - 1)) == 0 || luaJ_mutated("t2.div.pow2");
 }
 
-static int fop (TR *R, const char *op, int d, const Opnd *o) {
+/* the register of a float, or 'd' after loading or converting it there */
+static int freg (TR *R, int d, const Opnd *o) {
+  if (!o->isk && !o->mem && o->ty == TY_FLT) return o->reg;
+  return floadf(R, d, o) ? d : -1;
+}
+
+/* Fd = Fa op 'o' */
+static int fop (TR *R, const char *op, int d, int a, const Opnd *o) {
+  if (a < 0) return 0;
   if (o->isk && strcmp(op, "mul") == 0 && o->n == 2)
-    return newitem(R, stidx("t2_fop_add_%d_%d", d, d)) >= 0;
+    return newitem(R, stidx("t2_fop_add_%d_%d_%d", d, a, a)) >= 0;
   if (o->isk && strcmp(op, "div") == 0 && ispow2f(o->n))
-    return kitem(R, stidx("t2_fop_mul_%d_k", d), poolf(R, 1 / o->n));
-  if (o->isk) return kitem(R, stidx("t2_fop_%s_%d_k", op, d), poolf(R, o->n));
-  if (o->ty == TY_INT) {
-    int s = iopnd(R, o);
-    return s >= 0 && newitem(R, stidx("t2_fcvt_7_%d", s)) >= 0 &&
-           newitem(R, stidx("t2_fop_%s_%d_7", op, d)) >= 0;
-  }
-  if (o->mem)
-    return ldslot(R, TY_FLT, 7, o->slot) &&
-           newitem(R, stidx("t2_fop_%s_%d_7", op, d)) >= 0;
-  return newitem(R, stidx("t2_fop_%s_%d_%d", op, d, o->reg)) >= 0;
+    return kitem(R, stidx("t2_fop_mul_%d_%d_k", d, a), poolf(R, 1 / o->n));
+  if (o->isk) return kitem(R, stidx("t2_fop_%s_%d_%d_k", op, d, a), poolf(R, o->n));
+  if (o->ty == TY_FLT && o->mem)
+    return slotitem(R, stidx("t2_fop_%s_%d_%d_m", op, d, a), o->slot) >= 0;
+  return newitem(R, stidx("t2_fop_%s_%d_%d_%d", op, d, a, freg(R, 7, o))) >= 0;
 }
 
 static int iload (TR *R, int d, const Opnd *o) {
@@ -2478,16 +2480,9 @@ static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
       else ok = iload(R, d, b) && iop(R, name, d, c);
     }
     else {
-      if (!b->isk && b->ty == TY_FLT && !b->mem && b->reg == d)
-        ok = fop(R, name, d, c);
-      else if (!c->isk && c->ty == TY_FLT &&
-               !c->mem && c->reg == d)
-        /* (two NaNs: the result is the first operand, so no exchange) */
-        ok = (comm && (b->isk || b->ty == TY_INT || luaJ_mutated("t2.arith.nan")))
-             ? fop(R, name, d, b) :
-             floadf(R, 7, b) && fop(R, name, 7, c) &&
-             movereg(R, TY_FLT, d, 7);
-      else ok = floadf(R, d, b) && fop(R, name, d, c);
+      if (comm && b->isk) { Opnd *t = b; b = c; c = t; }
+      ok = fop(R, name, d, freg(R, !c->isk && !c->mem && c->ty == TY_FLT &&
+                                   c->reg == d ? 7 : d, b), c);
     }
     if (!ok || !stdef(R, a, rt, d)) return 0;
   }
@@ -2510,11 +2505,12 @@ static int callflt (TR *R, FltFn f, int d, const Opnd *x, const Opnd *y) {
 
 /* '^', and '%' of floats */
 static int lowpow (TR *R, int pc, int a, const Opnd *x, const Opnd *y) {
-  int d, mod = ISMOD(GET_OPCODE(R->code[pc]));
+  int d, s, mod = ISMOD(GET_OPCODE(R->code[pc]));
   if (!def(R, a, TY_FLT, &d)) return 0;
   if (R->mode == M_EMIT &&
       (!(!mod && y->isk && y->n == 2  /* (as 'luai_numpow') */
-         ? floadf(R, d, x) && newitem(R, stidx("t2_fop_mul_%d_%d", d, d)) >= 0
+         ? (s = freg(R, d, x)) >= 0 &&
+           newitem(R, stidx("t2_fop_mul_%d_%d_%d", d, s, s)) >= 0
          : callflt(R, mod ? FN(luaJ_h_nummod) : FN(fpow), d, x, y)) ||
        !stdef(R, a, TY_FLT, d))) return 0;
   return fall(R, pc + 2);
@@ -2739,7 +2735,7 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
     newfact(R, srcof(R, GETARG_B(R->code[pc])), itemkey(R, c));
   if (!def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
-    int it, via7 = (ty == TY_FLT);
+    int it, via7 = (ty == TY_FLT && (how || pre == 'a' || pre == 'h'));
     it = t1item(R, how ? stidx("tm_bl%cf_7%s", how, key) :
                 stidx("tm_%cget%c_%d%s", pre, TYC(ty), via7 ? 7 : d, key),
                 pc, w);
@@ -2840,7 +2836,7 @@ static int lowset (TR *R, int pc) {
     if (!keyname(R, ks, &b, t)) return 0;
     w = (el >= 0 || known) ? ref(K_NEXT, 0) : (isreg && !hs) ?
         newexit(R, EX_GUARD, pc, pc, a, 5) : newslow(R, pc, 0);
-    if (isreg && v.ty == TY_FLT) {
+    if (isreg && v.ty == TY_FLT && (pre == 'a' || pre == 'h')) {
       if (!movereg(R, TY_FLT, 7, v.reg)) return 0;
       v.reg = 7;
     }
@@ -3021,11 +3017,7 @@ static int lowsetfield (TR *R, int pc) {
   }
   else if (!luaJ_mutated("t2.fact.set")) keyset(R, fieldkey(CT(R, pc)->p, i));
   if (R->mode == M_EMIT) {
-    if (v.ty == TY_FLT) {
-      if (!(v.reg < 0 ? ldslot(R, TY_FLT, 7, c)
-                      : movereg(R, TY_FLT, 7, v.reg))) return 0;
-      v.reg = 7;
-    }
+    if (v.ty == TY_FLT && v.reg < 0 && !ldslot(R, TY_FLT, v.reg = 7, c)) return 0;
     if (v.reg < 0) st = stidx("tm_bsetm_%d", t);
     else st = stidx("tm_bset%c_%d_%d", TYC(v.ty), v.reg, t);
     if ((st = t1item(R, st, pc, w)) < 0) return 0;
@@ -3449,13 +3441,14 @@ static int lowipairs (TR *R, int pc) {
     if (ty != 0) w = newexit(R, EX_LOAD, pc, pc, v, 0);
     if (ty != 0 ? !def(R, v, ty, &d) : !defmem(R, v)) return 0;
     if (R->mode == M_EMIT) {
+      int f = (ty == TY_FLT && t < 0) ? 7 : d;
       c.off = 128;  /* the next index */
       if (!keyname(R, ks, &c, t)) return 0;
       it = ty == 0 ? stidx("tm_%cgetm%s", "pa"[t < 0], ks) :
-           stidx("tm_%cget%c_%d%s", "pa"[t < 0], TYC(ty), ty == TY_FLT ? 7 : d, ks);
+           stidx("tm_%cget%c_%d%s", "pa"[t < 0], TYC(ty), f, ks);
       if (!exititem(R, it = slotitem(R, it, v), w)) return 0;
       R->items[it].ko = 128; R->items[it].rb = (uint32_t)s * sizeof(StackValue);
-      if (ty == TY_FLT && !movereg(R, TY_FLT, d, 7)) return 0;
+      if (ty == TY_FLT && !movereg(R, TY_FLT, d, f)) return 0;
       if (ty != 0 && !stdef(R, v, ty, d)) return 0;
     }
   }
