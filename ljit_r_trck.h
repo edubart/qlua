@@ -86,6 +86,7 @@ static void cklist (TR *R) {
       else if (v & ST_COPY) fprintf(stderr, " %d=%d", s, SRC(v));
       else if (v & ST_SUM)
         fprintf(stderr, " %d=%d%+d", s, SRC(v), (int)OFF(v) - 127);
+      else if (v & ST_FNK) fprintf(stderr, " %d:fn%d", s, SRC(v));
       else if (v == ST_OK) fprintf(stderr, " %d:ok", s);
       else if (v) fprintf(stderr, " %d:%c%s%d", s, "?ift"[TYPE(v)],
                      (v & ST_DIRTY) ? "*" : (v & ST_REG) ? "" : "m",
@@ -641,6 +642,10 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       if (in) L[s] = L[SRC(v)];
       ck(L[s] == L[SRC(v)], "not a copy", s);
       ty = 0;
+    }
+    if (v & ST_FNK) {
+      if (in) know(K, S, L[s], 0, (uintptr_t)R->fnk[SRC(v)]);
+      ck(knownfn(S, L[s], (uintptr_t)R->fnk[SRC(v)]), "not this function", s);
     }
     if (v & ST_SUM) {
       ck(!(d[SRC(v)] & PENDING), "sum of a pending one", s);
@@ -1210,6 +1215,14 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   const Val *B = S->L[!gv ? 0 : S->w ? S->w : 1];
   Val x, y, e[2];
   if (ra >= R->nr) ra = 255;  /* (above the frames: no slot) */
+  if (!strcmp(nm, "tr_setfn") || !strcmp(nm, "tr_setcl")) {
+    x = S->L[S->w][ra];  /* (what it had, or what this instruction gives) */
+    if (!knownfn(S, x, (uintptr_t)t->pc0)) x = S->L[1][ra];
+    ck(knownfn(S, x, (uintptr_t)t->pc0), "not this function", ra);
+    S->mem[ra] = x;
+    return;
+  }
+  if (!strcmp(nm, "tr_isknown")) nm = luaJ_stencilname((int)t->a);
 #define CKROOM()	ck(S->room, "room not checked", ra)
 #define RES(ty,p,x)	(REG(ty, p) = know(K, S, x, ty, 0))
 #define SELFKEY	((uintptr_t)gcvalue(&KT(R, K->pc)[GETARG_C(i)]))
@@ -1564,7 +1577,8 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("tr_setfn") && op == OP_SELF) {  /* of a string */
     ck(ra == a && knownfn(S, B[b], FNSTR) && knownfn(S, V_ROOM,
          ckstrlib(R, SELFKEY, t->pc0)), "method not checked", ra);
-    know(K, S, S->mem[a] = S->L[1][a], 0, ckfn(R, t));
+    know(K, S, S->L[1][a], 0, ckfn(R, t));
+    know(K, S, S->L[1][a], 0, (uintptr_t)t->pc0);
   }
   else if (IS("tr_setcl")) {
     int j;
@@ -1573,7 +1587,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     for (j = 0; j < R->nlayout; j++) {  /* its class leads to the method */
       const Layout *y = &R->layout[j];
       if (y->ty == LY_CLASS && y->key == gcvalue(&KT(R, K->pc)[GETARG_C(i)]) &&
-          y->cl == (void *)(uintptr_t)t->pc1 &&
+          y->cl == (void *)(uintptr_t)t->pc0 &&
           knownfn(S, B[b], (uintptr_t)y->key2) &&
           knownfn(S, V_ROOM, LAY(j)))
         know(K, S, B[b], 0, ckmethod(K, t));
@@ -1592,8 +1606,8 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
         if (R->arrof[j] >= s && R->arrof[j] < s + 3)
           S->L[1][ARRS(R) + j] = S->L[0][ARRS(R) + j];
     }
-    S->mem[a] = S->L[1][a];
-    know(K, S, S->mem[a], 0, LAYOF(((const LClosure *)(uintptr_t)t->pc1)->p, 0));
+    know(K, S, S->L[1][a], 0, LAYOF(((const LClosure *)(uintptr_t)t->pc0)->p, 0));
+    know(K, S, S->L[1][a], 0, (uintptr_t)t->pc0);
   }
   else if (IS("t2_chkfn")) {
     know(K, S, S->mem[ra], 0, ckfn(R, t));
@@ -1631,7 +1645,8 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
        "iterator", ra);
     ckisfn(B[a], luaJ_ipairs, a);
     ckbiroom(K, S, GETARG_A(i) + GETARG_B(i));
-    know(K, S, S->mem[a] = S->L[1][a], 0, ckfn(R, t));
+    know(K, S, S->L[1][a], 0, ckfn(R, t));
+    know(K, S, S->L[1][a], 0, (uintptr_t)t->pc0);
   }
   else if (IS("tm_ipnext_")) {
     ck(R->ipair[K->pc] == 1 && ra == a + 3, "no ipairs", ra);
@@ -1662,7 +1677,8 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("tr_setfn")) {
     ck(knownfn(S, B[ckglobslot(K)], ckglob(K, t)), "global not checked", b);
     ck(ra == a, "global", ra);
-    know(K, S, S->mem[a] = S->L[1][a], 0, ckfn(R, t));
+    know(K, S, S->L[1][a], 0, ckfn(R, t));
+    know(K, S, S->L[1][a], 0, (uintptr_t)t->pc0);
   }
   else if (IS("tr_true")) know(K, S, S->mem[ra], 0, FNTRUE);
   else if (IS("t2_setup")) {
