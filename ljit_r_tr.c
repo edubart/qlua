@@ -2085,7 +2085,7 @@ static int hashole (int st, int h) {
    frame, its check ('upvchecks' completes it) */
 static int newitem (TR *R, int st) {
   if (R->alias && st >= 0 && hashole(st, JIT_HOLE_UVB) &&
-      st != JIT_ST_tr_upok && st != JIT_ST_tr_movup &&
+      st != JIT_ST_tr_upok && st != JIT_ST_tr_movup && st != JIT_ST_tr_chkfnu &&
       newitem_(R, hashole(st, JIT_HOLE_RB) ? JIT_ST_tr_upokc : JIT_ST_tr_upok) < 0)
     return -1;
   return newitem_(R, st);
@@ -3643,7 +3643,7 @@ static int tabup (TR *R, int pc) {
 
 /* item with tier-1 value holes of 'pc' and the slow path 'w' */
 static int t1item (TR *R, int st, int pc, Ref w) {
-  int it = newitem(R, st);
+  int it = tabup(R, pc) < 0 ? newitem(R, st) : newitem_(R, st);  /* (checked) */
   if (it < 0) return -1;
   R->items[it].t1pc = pc;
   R->items[it].x0 = w;

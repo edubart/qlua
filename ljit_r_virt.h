@@ -841,9 +841,10 @@ static int wayof (TR *R, int pc, int c) {
    what is known of the slot; 0: not known, or the way that is cut off */
 static int onlyway (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int s = srcof(R, GETARG_A(i)), v = R->cur[s], ty = TYPE(v), no = R->pred[pc];
-  int c = GET_OPCODE(i) == OP_TEST, t;  /* (a number or table is not false) */
+  int s, v, ty, t, no = R->pred[pc];
+  int c = GET_OPCODE(i) == OP_TEST;  /* (a number or table is not false) */
   if (!c && GET_OPCODE(i) != OP_EQK) return 0;
+  s = srcof(R, GETARG_A(i)); v = R->cur[s]; ty = TYPE(v);
   if (ISVT(v)) ty = TY_TAB;
   if (c ? !ty && factof(R, s, LY_IS) == MAXFACTS && !luaJ_mutated("t2.way.test") :
       (!ty && !luaJ_mutated("t2.way.eq")) || (ty != TY_TAB &&
