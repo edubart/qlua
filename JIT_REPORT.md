@@ -236,7 +236,7 @@ Written for somebody who starts fresh. The goal is at least 1.0x LuaJIT on numer
 
 **Smaller, or only for predictable behaviour:** loops that do not come back (table below), closure iterators in generic `for` (287 instructions per item), exact number formatting (8 to 10 times faster `tostring` of floats, but beside Lua's `lobject.c`: the owner decides), runs on real arm64 and riscv64 machines (`testes-jit/hw.sh`), macOS (branch `port/macos`, never run).
 
-**Not to be proposed again** without a new reason: a pattern matcher or table code of our own (owner's decision: Lua's algorithms and files stay; the string hash is the one exception, allowed on 2026-12-24: `luaS_hash` reads 8 bytes at a time (`ljit_hash.h`, 4 lines in `lstring.c`), since the letter-by-letter hash made lookups by string wait), and the table "What was tried and left out".
+**Not to be proposed again** without a new reason: a pattern matcher or table code of our own (owner's decision: Lua's algorithms and files stay; exceptions: the string hash, allowed on 2026-12-24: `luaS_hash` reads 8 bytes at a time (`ljit_hash.h`, 4 lines in `lstring.c`), since the letter-by-letter hash made lookups by string wait; allowed on 2026-12-24 too: a full table whose keys are all short strings grows by code of the JIT, `newfield` in `ljit_r_table.c`, which leaves the nodes as `rehash` does), and the table "What was tried and left out".
 
 ### What is known about the gap
 

@@ -194,7 +194,73 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
   return 1;
 }
 
-#undef ok
+
+
+/* a node for the short string 'k', which is not there, among 'mask' + 1 nodes of
+   which those from 'top' on are taken.  As 'insertkey' (ltable.c) */
+static inline Node *newnode (Node *node, unsigned mask, TString *k, Node **top) {
+  Node *mp = node + (k->hash & mask);
+  if (!keyisnil(mp)) {
+    Node *f = *top, *o = node + (keystrval(mp)->hash & mask);
+    while (!keyisnil(--f)) ;
+    *top = f;
+    if (o != mp) {  /* 'mp' is not in its main position: it moves */
+      while (o + gnext(o) != mp) o += gnext(o);
+      gnext(o) = cast_int(f - o);
+      *f = *mp;
+      if (gnext(mp) != 0) { gnext(f) += cast_int(mp - f); gnext(mp) = 0; }
+    }
+    else {
+      if (gnext(mp) != 0) gnext(f) = cast_int(mp + gnext(mp) - f);
+      gnext(mp) = cast_int(f - mp);
+      mp = f;
+    }
+  }
+  mp->u.key_tt = ctb(LUA_VSHRSTR);
+  keyval(mp).gc = obj2gco(k);
+  return mp;
+}
+
+/*
+** t[key] = v, 'key' a short string that 'luaH_pset' has neither found in 't' nor
+** put there.  When there is no '__newindex' it found no free node, and if all have
+** strings as keys and a value, 'rehash' (ltable.c) takes twice as many and puts
+** them in one after the other: so does this, without counting them.  Returns 0,
+** having done nothing, in any other case.
+*/
+#define NODEHEAD(l)	((l) >= 3 ? sizeof(Node *) : 0)  /* 'Limbox' */
+#define NODEBYTES(l)	(sizeof(Node) * twoto(l) + NODEHEAD(l))
+static int newfield (lua_State *L, Table *t, const TValue *key, const TValue *v) {
+  Node *n, *top, *old = t->node;
+  int l = isdummy(t) ? 0 : t->lsizenode + 1;
+  unsigned i, size = twoto(l) / 2;
+  char *b;
+  if (l > 24 || !ok("smt", t->metatable == NULL ||
+                       (t->metatable->flags & (1u << TM_NEWINDEX)))) return 0;
+  for (i = 0; i < size; i++)
+    if (!ok("sfull", !isempty(gval(old + i))) ||
+        !ok("sall", keyisshrstr(old + i))) return 0;
+  b = (char *)tplalloc(G(L), NULL, 0, NODEBYTES(l));
+  if (b == NULL) return 0;  /* ('rehash' collects, or raises an error) */
+  G(L)->GCdebt -= (l_mem)NODEBYTES(l);
+  t->node = (Node *)(b + NODEHEAD(l));
+  t->lsizenode = cast_byte(l);
+  setnodummy(t);
+  clearnodes(t, 0);
+  top = t->node + twoto(l);
+  for (i = 0; i < size; i++) {
+    n = newnode(t->node, twoto(l) - 1, keystrval(old + i), &top);
+    setobj(L, gval(n), gval(old + i));
+  }
+  if (size > 0) luaM_freemem(L, (char *)old - NODEHEAD(l - 1), NODEBYTES(l - 1));
+  n = newnode(t->node, twoto(l) - 1, tsvalue(key), &top);
+  if (l >= 3) LASTFREE(t->node) = top;
+  setobj(L, gval(n), v);
+  invalidateTMcache(t);
+  luaC_barrierback(L, obj2gco(t), key);
+  if (!luaJ_mutated("t1.append.sbarrier")) luaC_barrierback(L, obj2gco(t), v);
+  return 1;
+}
 
 
 /* put the keys of 'tpl' before 'pc' into 't' in their order, with the values
@@ -258,7 +324,9 @@ static __attribute__((noinline)) void untpl (lua_State *L, const Proto *p,
 /* 'luaV_finishset' for 'luaJ_h_tabslow', or the frame of the '__newindex'
    function */
 #define finishset(o,key,val)  \
-  { if (hres == HNOTATABLE || hvalue(o)->metatable == NULL ||  \
+  { if (hres == HNOTFOUND && ok("skey", ttisshrstring(key)) &&  \
+        newfield(L, hvalue(o), key, val)) ;  \
+    else if (hres == HNOTATABLE || hvalue(o)->metatable == NULL ||  \
         (nci = luaJ_mmset(L, ci, o, key, val, cont)) == NULL)  \
       luaV_finishset(L, o, key, val, hres);  \
     prot = 1; }
@@ -419,6 +487,9 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
     return (uintptr_t)ci | J_INTERP;  /* before pc+1 (X1), as savedpc is */
   { JIT_CONTINUE((JitCont)cont, luaJ_h_tabslow, ci, base, NULL); }
 }
+
+
+#undef ok
 
 
 /*

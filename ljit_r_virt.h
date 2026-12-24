@@ -505,8 +505,8 @@ static int liveness (TR *R) {
       if (op == OP_CALL && !luaJ_mutated("t2.live.call"))
         for (j = CT(R, pc)->off; j < a; j++) SETBIT(b, j);  /* (a collection there
                                       marks them, as in 'local q = 1, r, f()') */
-      if (R->retto[pc] < 0 && pc - CT(R, pc)->start < CT(R, pc)->n && !isret)
-        locals(R, b, R->ctxof[pc], pc);
+      if (turn == 1 && R->retto[pc] < 0 && !isret &&  /* (they stay in 'o') */
+          pc - CT(R, pc)->start < CT(R, pc)->n) locals(R, b, R->ctxof[pc], pc);
       functions(R, b, R->ctxof[pc]);
       for (j = CT(R, pc)->off + CT(R, pc)->p->maxstacksize + CT(R, pc)->va;
            j < R->nf; j++) CLRBIT(b, j);  /* (above its frame) */
@@ -819,6 +819,21 @@ static int wayof (TR *R, int pc, int c) {
   return c == GETARG_k(R->code[pc]) ? tgt(R, pc, JIT_HOLE_TARGET) : pc + 2;
 }
 
+/* where the TEST at 'pc', or the EQK with a constant of another type, goes by
+   what is known of the slot; 0: not known, or the way that is cut off */
+static int onlyway (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  int s = srcof(R, GETARG_A(i)), v = R->cur[s], ty = TYPE(v), no = R->pred[pc];
+  int c = GET_OPCODE(i) == OP_TEST, t;  /* (a number or table is not false) */
+  if (!c && GET_OPCODE(i) != OP_EQK) return 0;
+  if (ISVT(v)) ty = TY_TAB;
+  if (c ? !ty && factof(R, s, LY_IS) == MAXFACTS && !luaJ_mutated("t2.way.test") :
+      (!ty && !luaJ_mutated("t2.way.eq")) || (ty != TY_TAB &&
+      ttisnumber(&KT(R, pc)[GETARG_B(i)]) && !luaJ_mutated("t2.way.num"))) return 0;
+  t = wayof(R, pc, c);
+  return (no && (t == pc + 2) == (no == 2)) ? 0 : t;
+}
+
 /* 'type(x) == "name"', the call at 'pc' and the test after it, whose result
    nobody else uses: one test of x's tag, or none when its type is known */
 static int lowtype (TR *R, int pc) {
@@ -873,13 +888,9 @@ static int lowvirt (TR *R, int pc) {
   }
   if (R->retto[pc] >= 0 || op == OP_MOVE || R->inl[pc] || ISVARG(R, pc)) return -1;
   if (R->nv == 0) return -1;
-  if ((op == OP_SETFIELD || op == OP_SETI || op == OP_SETLIST || op == OP_TEST)
-      && ISVT(R->cur[a])) {
+  if ((op == OP_SETFIELD || op == OP_SETI || op == OP_SETLIST) &&
+      ISVT(R->cur[a])) {
     VObj *o = &R->vo[k = SRC(R->cur[a])];
-    if (op == OP_TEST) {
-      j = wayof(R, pc, 1);
-      return j > pc ? fall(R, j) : -1;
-    }
     if (findfb(R, pc, a, 3) != NULL) return -1;
     if (op == OP_SETLIST) {
       int n = (int)GETARG_vB(i);
@@ -915,8 +926,9 @@ static int lowvirt (TR *R, int pc) {
                       : vfield(&R->vo[k], tsvalue(&KT(R, pc)[c]), 0);
     if (j >= VTCOUNT(v)) j = -1;
     if (op == OP_SELF) return (j < 0 && (v & VT_META)) ? vself(R, pc, k) : -1;
-    if (j < 0) return -1;
+    if (j < 0 && ((v & VT_META) != 0) != luaJ_mutated("t2.virt.absent")) return -1;
     VGAIN(k, 2)
+    if (j < 0) return setnil(R, a) && fall(R, pc + 1);  /* (it has no such key) */
     return lowmove(R, pc, a, R->vo[k].f + j);
   }
   return -1;

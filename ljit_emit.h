@@ -402,6 +402,10 @@ LUAJ_HELPER lua_Number luaJ_h_numidiv (lua_State *L, lua_Number a, lua_Number b)
 LUAJ_HELPER lua_Number luaJ_h_nummod (lua_Number a, lua_Number b);
 LUAJ_HELPER JitI2 luaJ_h_flt2int (lua_Number n);
 /* call */
+LUAJ_HELPER void luaJ_h_pushpcall (lua_State *L, CallInfo *ci, StkId base, int n,
+                                   l_uint32 fsize);
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_pcallrest (lua_State *L, CallInfo *ci,
+                                StkId base, StkId ra, int n, void *post);
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
                         StkId base, StkId ra, int nresults, void *post);
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci,
@@ -460,9 +464,11 @@ LUAJ_HELPER void luaJ_h_moreroom (lua_State *L, CallInfo *ci,
 
 /* functions of the libraries whose address compiled code compares */
 #define JIT_LIBFN(n)	LUAI_FUNC int luaJ_##n (lua_State *L);
+LUAI_FUNC int luaJ_finishpcall (lua_State *L, int status, lua_KContext extra);
 JIT_LIBFN(setmetatable) JIT_LIBFN(type) JIT_LIBFN(assert) JIT_LIBFN(select)
 JIT_LIBFN(ipairs) JIT_LIBFN(ipairsaux) JIT_LIBFN(pairs) JIT_LIBFN(next)
-JIT_LIBFN(tostring) JIT_LIBFN(pcall)  /* (up to here: lbaselib.c; then lstrlib.c, lcorolib.c) */
+JIT_LIBFN(tostring) JIT_LIBFN(pcall) JIT_LIBFN(error)
+/* (up to here: lbaselib.c; then lstrlib.c, lcorolib.c) */
 JIT_LIBFN(str_byte) JIT_LIBFN(yield)
 
 /* }====================================================== */

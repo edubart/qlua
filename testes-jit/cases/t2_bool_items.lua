@@ -1,5 +1,5 @@
 -- tier 2: items of arrays that are nil, false or true: stores write only the
--- tag, and a load before a test reads only the tag (points t2.getb.*).  The
+-- tag, and a load before a test reads only the tag of a boolean (points t2.getb.*).  The
 -- values left there are old ones: nothing may see them
 local function mark (t, a, b)
   for i = a, b do t[i] = true end

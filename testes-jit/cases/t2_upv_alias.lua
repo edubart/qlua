@@ -4,7 +4,7 @@
 -- re-target an open upvalue at any live local, including a local of the
 -- loop that the region keeps in a register (its stack slot stale).  The
 -- region checks it at run time: the loop closure's own upvalues at the
--- first read (points t2.upv.ok, t2.upv.frameget), an inlined callee's at
+-- first read (points t2.upv.ok, t2.upv.alias), an inlined callee's at
 -- each (point t2.upv.cframe).  Shapes: the loop's own upvalue read as a value, as
 -- an inlined callee (hoisted Proto guard), as a builtin (hoisted
 -- identity guard); an inlined callee's upvalue, not nested in the loop
@@ -264,7 +264,7 @@ end
 for r = 1, 3 do print("slot0", r, slot0(0, 60)) end
 
 -- (13) the loop's own upvalue, joined to its local x, written: x must have
--- the value when the loop reads it (point t2.upv.frameset)
+-- the value when the loop reads it (point t2.upv.alias)
 local W = 0
 local wjoin
 wjoin = function(n, joinit, k)

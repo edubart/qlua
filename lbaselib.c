@@ -460,6 +460,9 @@ LUAI_FUNC int luaJ_ipairs (lua_State *L) __attribute__((alias("luaB_ipairs")));
 LUAI_FUNC int luaJ_pairs (lua_State *L) __attribute__((alias("luaB_pairs")));
 LUAI_FUNC int luaJ_next (lua_State *L) __attribute__((alias("luaB_next")));
 LUAI_FUNC int luaJ_pcall (lua_State *L) __attribute__((alias("luaB_pcall")));
+LUAI_FUNC int luaJ_error (lua_State *L) __attribute__((alias("luaB_error")));
+LUAI_FUNC int luaJ_finishpcall (lua_State *L, int status, lua_KContext extra)
+  __attribute__((alias("finishpcall")));
 LUAI_FUNC int luaJ_type (lua_State *L) __attribute__((alias("luaB_type")));
 LUAI_FUNC int luaJ_select (lua_State *L) __attribute__((alias("luaB_select")));
 #endif
