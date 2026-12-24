@@ -431,15 +431,19 @@ EACHI(NSETS)
 /* items of a constructor, B of them after its table: only into an array part
    that has the room (tier 1 resizes it) and without a barrier */
 JIT_STENCIL(SETLIST) {
-  const TValue *v = JIT_vRA;
+  const TValue *v = JIT_vRA, *e = v + JIT_U32(B);
   Table *h = hvalue(v);
-  unsigned n = JIT_U32(B), i = JIT_U32(C);
-  if (jit_unlikely(n + i > h->asize) || jit_unlikely(isblack(h))) JIT_GOTO(X0);
+  unsigned i = JIT_U32(C);
+  Value *val;  /* (it goes down) */
+  lu_byte *tag;
+  __asm__("" : "+r"(i));  /* (a number, no address) */
+  val = getArrVal(h, i); tag = getArrTag(h, i);
+  if (jit_unlikely(JIT_U32(B) + i > h->asize) || jit_unlikely(isblack(h)))
+    JIT_GOTO(X0);
   _Pragma("GCC unroll 1") _Pragma("GCC novector")
-  for (; n > 0; n--) {
-    v = s2v((StkId)(uintptr_t)v + 1);
-    obj2arr(h, i, v);
-    i++;
+  while (v != e) {
+    v++;
+    *tag++ = rawtt(v); *val-- = v->value_;
   }
   JIT_NEXT();
 }
