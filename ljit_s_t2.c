@@ -424,13 +424,19 @@ T2_STENCIL(ldn_7) {
   T2_X0IF(!ttisinteger(v_), "t2.ldn.tag")
   F(7) = cast_num(ivalue(v_)); T2_NEXT();
 }
-/* a slot that has an integer (into the scratch register, and on) or a float
-   (into register 7, and on at TARGET) */
+/* a slot that has an integer or a float: the one goes on, in the scratch register
+   or register 7, the other one to TARGET */
 T2_STENCIL(num_5) {
   TValue *v_ = JIT_vRA;
   if (ttisinteger(v_)) { I(5) = ivalue(v_); T2_NEXT(); }
   T2_X0IF(!ttisfloat(v_), "t2.way.ask")
-  F(7) = fltvalue(v_); T2_GOTO(TARGET);
+  T2_GOTO(TARGET);
+}
+T2_STENCIL(num_7) {
+  TValue *v_ = JIT_vRA;
+  if (jit_likely(ttisfloat(v_))) { F(7) = fltvalue(v_); T2_NEXT(); }
+  T2_X0IF(!ttisinteger(v_), "t2.way.ask")
+  T2_GOTO(TARGET);
 }
 
 /* the same into F<d>, if it is exact (ST_CVT) */
