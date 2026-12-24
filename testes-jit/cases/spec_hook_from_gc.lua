@@ -1,7 +1,7 @@
 -- A hook installed by a finalizer that runs inside a GC step of compiled
 -- code (NEWTABLE's checkGC, no poll afterwards): the very next call, to a
 -- compiled Lua function or to an intrinsic C function (math.floor), must
--- raise its call event (mutants t1.entry.hook, t1.intr.hook).  Prints
+-- raise its call event (mutants t1.entry.hook, t1.im.hook).  Prints
 -- only timing-independent facts: calls made with the hook on whose call
 -- event was missed (must be 0), and whether the hook ever fired.
 local hooked, seenf, seenfl, missf, missfl, nhook = false, false, false, 0, 0, 0

@@ -467,7 +467,6 @@ local function expr(d)
   return "PX.z"
 end
 local block
-local KIND
 local depth, inloop = 0, 0
 local ST = {}
 local function st(weight, f) for _ = 1, weight do ST[#ST + 1] = f end end
@@ -525,15 +524,13 @@ st(1, function(I) if depth > 2 then return end
 st(1, function(I) if depth > 2 then return end
   w(I .. "CO(function(x)"); nest(I, R(4)); w(I .. "  return x"); w(I .. "end)") end)
 function block(I, n)
-  local save = #num
   for _ = 1, n do pick(ST)(I) end
 end
 local NF = R(3)
-local va = {}
 for f = 1, NF do
   num, ro = {"a", "b", "x", "n"}, {}
   local I = "  "
-  local v = R(4) == 1; va[f] = v
+  local v = R(4) == 1
   w("local function f" .. f .. "(a, b" .. (v and ", ..." or "") .. ")")
   w("  local x, n, s, o, o2, i = 0.5, 1, 'str', OBJ, OBJ2, 1")
   w("  local t, t2 = {1, 2.5, 3, 4}, {}")

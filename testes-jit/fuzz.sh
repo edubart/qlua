@@ -51,7 +51,7 @@ while [ $# -gt 0 ]; do
     --stock) if [ $# -gt 1 ] && [ -x "$2" ] && [ ! -d "$2" ]; then REF=$(realpath "$2"); shift; else REF=$STOCKDEF; fi ;;
     --mode|-m) MODES=${2//,/ }; shift ;;
     --strip) STRIP=$HERE/strip.lua ;;
-    -h|--help) sed -n 2,20p "$0"; exit 0 ;;
+    -h|--help) sed -n 2,28p "$0"; exit 0 ;;
     *) echo "fuzz: unknown option $1" >&2; exit 2 ;;
   esac
   shift

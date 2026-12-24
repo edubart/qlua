@@ -12,7 +12,6 @@ K["global"] = function ()
     {grow = function () grow(_G) end, back = {function () G1 = "2" end, function () G1 = 1.5 end}}
 end
 K["library function"] = function ()
-  local real = math
   return function (n) local s = 0 for i = 1, n do s = s + math.floor(i + 0.5) end return s end,
     {grow = function () grow(math) end,
      other = function () local m = {} for k, v in pairs(math) do m[k] = v end m.x = 1 math = m end,

@@ -90,7 +90,7 @@ local A = {}; for i = 1, 40 do A[i] = i % 7 == 0 and i + 0.5 or i end
 local FA = {}; for i = 1, 40 do FA[i] = i / 2 end
 ]]
 
-local vars, nv = {}, 0        -- {name, t}: t: "i" stays an integer, "n" int or float
+local vars = {}               -- {name, t}: t: "i" stays an integer, "n" int or float
 local function names(t)
   local r = {}
   for _, v in ipairs(vars) do if t == nil or v.t == t or (t == "n" and v.t ~= "x") then r[#r + 1] = v.name end end

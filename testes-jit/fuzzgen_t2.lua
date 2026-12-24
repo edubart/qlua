@@ -544,7 +544,6 @@ for f = 1, NF do
       (JN and "UJ1(" .. JT .. ", \"" .. JN .. "\", jc)" or "UJ(" .. JT .. ", jc)") .. " end")
   end
   local hdr, IX = R(3)
-  local body = {}
   if hdr == 1 then
     IX = "n"
     w("  n = 1")

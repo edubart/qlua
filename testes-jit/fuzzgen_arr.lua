@@ -87,7 +87,7 @@ local function common ()
   if r == 15 then return "k = k + 1" end
   return "s = s + rec2(" .. pick(T) .. ", i, x)"
 end
-local function loop (lvl)
+local function loop ()
   local out = {}
   local n = 1 + R(5)
   danger = R(3) - 1; pure = R(4) > 1; clean = pure and R(3) > 1

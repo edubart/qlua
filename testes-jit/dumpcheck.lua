@@ -2,7 +2,7 @@
 ** testes-jit/dumpcheck.lua -- checks the final machine code of compiled
 ** functions dumped with LUA_JIT_DUMP=dir (ljit.c 'dumpcode')
 **
-** usage: lua dumpcheck.lua [-v | -arm64 | -riscv64] DIR
+** usage: lua dumpcheck.lua [-MACHINE] DIR      (-arm64, -riscv64; else x86-64)
 **
 ** For every dumped function: decodes its code (x86-64: with objdump, binary
 ** mode) and checks, mechanically:
@@ -16,14 +16,14 @@
 **    when its final jump was stripped), at the start of an item (a code
 **    hole), on a helper or on a veneer of the arena's first page; never
 **    in the middle of an instruction;
-**  * every RIP-relative operand (arm64: adrp, its page; riscv64: auipc) points into the function's data block,
-**    its own code, the arena's first page (rodata) or a helper/core
-**    symbol.
+**  * every RIP-relative operand (arm64: adrp, its page; riscv64: auipc)
+**    points into the function's data block, its own code, the arena's first
+**    page (rodata) or a helper/core symbol.
 --]]
 
 local ARM, RV = arg[1] == "-arm64", arg[1] == "-riscv64"
 local dir = arg[2] or arg[1]
-if not dir then io.stderr:write("usage: lua dumpcheck.lua [-v] DIR\n"); os.exit(2) end
+if not dir then io.stderr:write("usage: lua dumpcheck.lua [-MACHINE] DIR\n"); os.exit(2) end
 
 local nerr, nfun, nins, nbr = 0, 0, 0, 0
 local function err (fn, fmt, ...)
@@ -48,8 +48,8 @@ for _, base in ipairs(files) do
   local code = bf:read("a"); bf:close()
   nfun = nfun + 1
   do
-    local src, caddr, csz, daddr, dsz, arena, page =
-      txt:match("^(.-) code 0x(%x+) size (%d+) data 0x(%x+) size (%d+) arena 0x(%x+) page (%d+)\n")
+    local src, caddr, daddr, dsz, arena, page =
+      txt:match("^(.-) code 0x(%x+) size %d+ data 0x(%x+) size (%d+) arena 0x(%x+) page (%d+)\n")
     if not caddr then err(fn, "bad header"); goto continue end
     fn = base .. " (" .. src .. ")"
     caddr, daddr, arena = tonumber(caddr, 16), tonumber(daddr, 16), tonumber(arena, 16)

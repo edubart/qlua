@@ -77,7 +77,7 @@ for r = 1, 3 do
 end
 
 -- t2.bk.getnil, t2.bk.setnil: a field of any type whose node is there with
--- no value goes to the metamethods; t2.bk.settag: a number stored over one of
+-- no value goes to the metamethods; and a number stored over one of
 -- the other type
 local mt = {__index = function (_, k) return "index " .. k end,
             __newindex = function (t, k, v) rawset(t, k, "newindex " .. tostring(v)) end}

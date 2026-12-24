@@ -92,7 +92,6 @@ w("local MN = {'abs', 'floor', 'ceil', 'sqrt', 'sin', 'cos', 'exp', 'log', 'atan
 w("local function reset() for _, k in ipairs(MN) do G[k] = math[k] end; G.count = count; G.id = id; G.assert = assert; G.select = select end")
 w("reset()")
 
-local depthleft
 local LEAFS = {}
 -- a name for builtin 'b' by one of the ways to reach it
 local LOC = {abs = 1, sin = 1, max = 1, floor = 1, sqrt = 1, fmod = 1, min = 1}

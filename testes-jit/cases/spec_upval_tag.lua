@@ -3,7 +3,7 @@
 -- float, string, nil), so a region compiled with one type must deopt
 -- on the next; every result of every call is printed.  Also tail calls
 -- with fewer arguments than parameters into frames whose slots hold
--- stale values (mutant t1.tailcall.nilfill).
+-- stale values (mutant t1.entry.nilfill).
 local u, w = 1, 0.5
 local function f(n)
   local s, t = 0.0, 0.0

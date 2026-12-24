@@ -3,7 +3,7 @@ local log = 0
 getmetatable("").__newindex = function (_, k) log = log + k end
 -- a constant stored into a table that is in its slot may go to the hash part:
 -- the next store of a number there is no store into a known item of the array
--- (mutation point t2.item.hash)
+-- (in the code: "a constant may go to the hash part")
 local function hash (h, n, m)
   local s, t = 0, h
   for i = 100, n, 100 do

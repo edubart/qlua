@@ -35,8 +35,6 @@ local CATS = {
   { "libc", "libc outside malloc (memcpy, strtod, printf, ...)" },
   { "other", "everything else (rest of lvm.c, ltm.c, lobject.c, ld.so, ...)" },
 }
-local CATIDX = {}
-for i, c in ipairs(CATS) do CATIDX[c[1]] = i end
 
 local function die(msg)
   io.stderr:write("profile.lua: ", msg, "\n")
@@ -74,8 +72,14 @@ local FILECAT = {
   ["liolib.c"] = "libs", ["loslib.c"] = "libs", ["lutf8lib.c"] = "libs",
   ["lcorolib.c"] = "libs", ["ldblib.c"] = "libs", ["loadlib.c"] = "libs",
 }
+-- functions of the compiler's files that run with the program, and files whose
+-- functions all do, but for the selectors
 local RUNTIME = { luaJ_run = true, luaJ_interp = true, luaJ_backedge = true,
-  luaJ_hotentry = true, luaJ_libfast = true, luaJ_pcaddr = true, luaJ_t2_unprobe = true }
+  luaJ_hotentry = true, luaJ_enter_asm = true, luaJ_append = true, backoff = true,
+  loadtype = true }
+local RUNFILES = { ["ljit_r_arith.c"] = true, ["ljit_r_call.c"] = true,
+  ["ljit_r_lib.c"] = true, ["ljit_r_load.c"] = true, ["ljit_r_loop.c"] = true,
+  ["ljit_r_mm.c"] = true, ["ljit_r_table.c"] = true }
 
 -- symbol name -> source file, from definitions at column 0 in SRCDIR/*.c
 local function symfiles(srcdir)
@@ -100,16 +104,12 @@ local function symcat(sym, files)
   local base = sym:gsub("%.[%w_.]+$", "") -- .isra.0, .part.0, .constprop.0, .cold
   base = base:gsub("@plt$", "")
   if base == "luaV_execute" then return "interp" end
-  if base:match("^luaJ_h_") or RUNTIME[base] or base:match("^luaJ_math_") or
-      base:match("^luaJ_str_") then return "helpers" end
+  if base:match("^luaJ_h_") or RUNTIME[base] then return "helpers" end
   if base == "l_alloc" then return "alloc" end
   local file = files[base]
   if file then
-    if file:match("^ljit") then
-      if base:match("exit") or base:match("deopt") or base:match("enter") or
-          base:match("materiali") then return "helpers" end
-      return "compiler"
-    end
+    if RUNFILES[file] and not base:match("^luaJ_select_") then return "helpers" end
+    if file:match("^ljit") then return "compiler" end
     if FILECAT[file] then return FILECAT[file] end
     return "other"
   end
@@ -118,7 +118,8 @@ local function symcat(sym, files)
   if base:match("^luaS_") then return "string" end
   if base:match("^luaM_") then return "alloc" end
   if base:match("^luaD_") or base:match("^lua_") or base:match("^luaL_") then return "ccall" end
-  if base:match("^luaJ_") then return "compiler" end
+  if base:match("^luaJ_str_") then return "strlib" end  -- (second names of
+  if base:match("^luaJ_") then return "libs" end        -- library functions)
   return "other"
 end
 
@@ -152,8 +153,8 @@ local function jitranges(dump)
   local rf = io.open(dump .. "/regions.txt")
   if rf then
     for l in rf:lines() do
-      local kind, addr, size = l:match("^(%S+) 0x(%x+) (%d+)")
-      if kind then
+      local addr, size = l:match("^t2 0x(%x+) (%d+)")
+      if addr then
         local a = tonumber(addr, 16)
         items[#items + 1] = { a, a + tonumber(size), "t2" }
       end

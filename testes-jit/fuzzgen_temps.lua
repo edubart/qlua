@@ -37,7 +37,6 @@ local function S (v) v = num(v); if type(v) == "table" then return "table" end
   if math.type(v) == "float" then return string.format("%.10g", v) end return tostring(v) end
 ]]
 local vars = {"a", "b", "c", "i"}
-local depth = 0
 local function E (d)
   d = d or 2
   local k = d <= 0 and R(6) or R(24)

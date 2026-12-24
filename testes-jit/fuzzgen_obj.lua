@@ -29,7 +29,6 @@ local function acc (s, v)
 end]]
 -- methods: objects first (names o1..), then numbers (g1..)
 local NO, NG = R(3, 6), R(3, 6)
-local names = {}
 local function pad () local t = {} for i = 1, R(0, 3) do t[i] = ("local l%d = %s "):format(i, pick{"b", "a", "i", "nil", "1"}) end return table.concat(t) end
 local function objexp (v, rank, d)  -- expression that gives an object
   local r = R(10)

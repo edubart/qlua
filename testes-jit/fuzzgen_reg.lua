@@ -256,7 +256,6 @@ local function genleaf(k, flt)
 end
 local NL = R(3) + 1
 for k = 1, NL do genleaf(k, seed % 2 == 0) end
-local METH = {}
 local function genmeth(c, m, flt)
   FLT = flt
   local r = R(7)
@@ -276,7 +275,7 @@ w("C1.dflt = 1; C2.dflt = 2")
 w("local function rec(n, x) if n <= 0 then return x end return rec(n - 1, x + n) + 1 end")
 
 -- the current function: numeric names in scope, loop variables, labels
-local NUM, IDX, nlab, SELF, budget, inloop
+local NUM, IDX, nlab, budget, inloop
 local function lv() return pick(NUM.w) end           -- a local to assign
 local function any() return pick(chance(3) and #IDX > 0 and IDX or NUM.r) end
 local function idx() return #IDX > 0 and chance(2) and pick(IDX) or pick{"1", "2", "3"} end
@@ -402,7 +401,7 @@ local function loop(depth, ind)
   local kind = R(12)
   nlab = nlab + 1
   local lab = "c" .. nlab
-  local pre, post, extra = nil, "end", ""
+  local pre, post = nil, "end"
   local isidx = true
   if kind <= 7 then
     pre = "for " .. v .. " = " .. pick{"1, 4", "1, 6", "1, n", "1, 3", "n, 1, -1", "2, 1", "1, " .. any() .. " & 7", "3, 1, -2"}

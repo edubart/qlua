@@ -70,7 +70,6 @@ local o = setmetatable({spare = 1, n = 2, x = 1.5}, {__index = {opt = 2}})
 
 local num = FLT and function() return pick{"0.5", "1.25", "2.0", "0.0", "-1.5"} end
                  or function() return pick{"1", "2", "3", "0", "-1", "7"} end
-local FN = {"exp", "sin", "fmod", "math.exp", "math.sin", "math.fmod", "math.atan", "math.log"}
 local function call(a, b)      -- a C function or an assert as an expression
   local f = R(18)
   if f > 14 then               -- open calls: all their results are arguments

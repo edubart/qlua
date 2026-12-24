@@ -98,7 +98,7 @@ end
 
 -- the same from a function that the loop calls in every iteration: the region
 -- goes on after it, with the count and the step in memory (points
--- t2.for.step, t2.for.idx).  h's frame: 1 lim, 2 at, 3 set, 4 s, 5 n, 6 count,
+-- t2.entry.itag, t2.for.index).  h's frame: 1 lim, 2 at, 3 set, 4 s, 5 n, 6 count,
 -- 7 step, 8 i
 local function change(now, set)
   if now then
