@@ -209,12 +209,12 @@ static int liveness (TR *R) {
   return 1;
 }
 
-/* forget the virtual tables in slots that nobody reads from 'pc' on, and the
+/* forget the virtual tables in slots that nobody reads from 'pc' on (-1: none), and the
    fields of those that no slot has any more */
 static void vdrop (TR *R, int pc) {
   int s, k, j, again;
   if (R->nv == 0) return;
-  if (inr(R, pc) && pc - CT(R, pc)->start < CT(R, pc)->n)
+  if (pc >= 0 && inr(R, pc) && pc - CT(R, pc)->start < CT(R, pc)->n)
     for (s = 0; s < R->nf; s++)
       if (ISVT(R->cur[s]) && !BIT(LV(R, pc), s)) { R->cur[s] = 0; R->facts[s] = 0; }
   do {
