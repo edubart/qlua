@@ -293,3 +293,18 @@ do
   end
   show("events", s, log.n, h.sum, last.x, last.y, last.id, getmetatable(last) == P)
 end
+
+-- 6. metamethods with '...', of an object in the first register
+do
+  local class = {sum = function (o, i) return i end, z = 5}
+  local function id (v) return v end
+  local mt = {__index = function (o, k, ...) return id(class[k]) end}
+  local function f1 (o, n) local s = 0 for i = 1, n do s = s + o:sum(i) end return s end
+  local function f2 (o, n) local s = 0 for i = 1, n do s = s + o.z end return s end
+  local r1, r2
+  for i = 1, 60 do
+    local o = setmetatable({}, mt)
+    r1, r2 = f1(o, 40), f2(o, 40)
+  end
+  show("metamethods", r1, r2)
+end
