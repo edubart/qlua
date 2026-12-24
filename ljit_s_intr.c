@@ -166,13 +166,7 @@ JIT_STENCIL(CALL__isub3) {
 */
 JIT_STENCIL(CALL__ibyte) {
   INTR_PRE
-  if (jit_likely(JIT_CALLSOK && ttislcf(f) &&
-      (L->hookmask == 0 || JIT_MUTATED("t1.intr.byte.hook")) &&
-      (fvalue(f) == (lua_CFunction)JIT_FNADDR(luaJ_str_byte) ||
-       JIT_MUTATED("t1.intr.byte.ident")) &&
-      (JIT_CI->next != NULL || JIT_MUTATED("t1.intr.byte.ci")) &&
-      (L->stack_last.p - top > LUA_MINSTACK ||
-       JIT_MUTATED("t1.intr.byte.stack")))) {
+  if (INTR_GUARD(luaJ_str_byte, top)) {
     TValue *sv = s2v(ra + 1), *iv = s2v(ra + 2);
     if ((ttisstring(sv) || JIT_MUTATED("t1.intr.byte.strtype")) &&
         (ttisinteger(iv) || JIT_MUTATED("t1.intr.byte.inttype"))) {
