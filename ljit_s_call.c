@@ -73,25 +73,7 @@
      nothing is left to poll; after a C function luaJ_h_callslow polls */  \
   ci->u.l.jitret = JIT_ADDR(POST);  \
   if (JIT_CALLSOK && jit_likely(ttisLclosure(f))) {  \
-    Proto *p;  \
-    if (!(b0) && clLvalue(f) == clLvalue(s2v(base - 1))) {  \
-      /* self call (the function value is the running closure): the callee  \
-         is this very prototype (compiled, this code), so its frame size is  \
-         FSIZE and its prologue is ENTRY; nothing is read from the Proto */  \
-      CallInfo *nci = ci->next;  \
-      if (jit_likely(nci != NULL &&  \
-          (JIT_PLUS(top, FSIZE) < (char *)L->stack_last.p ||  \
-           JIT_MUTATED("t1.call.stackself")))) {  \
-        nci->func.p = ra;  \
-        nci->callstatus = (l_uint32)JIT_U32(CALLST);  /* nresults + 1 */  \
-        nci->top.p = (StkId)JIT_PLUS(ra + 1, FSIZE);  \
-        L->ci = nci;  \
-        ci = nci;  \
-        base = ra + 1;  \
-        JIT_GOTO(ENTRY);  \
-      }  \
-    }  \
-    p = clLvalue(f)->p;  \
+    Proto *p = clLvalue(f)->p;  \
     void *entry = p->jit_entry;  \
     CallInfo *nci = ci->next;  \
     StkId ntop = ra + 1 + p->maxstacksize;  \
@@ -304,82 +286,38 @@ JIT_STENCIL(RETURN__simple) {
 }
 
 
-/* the same with 'n' results, all of them wanted, in the usual case */
-#define RETURNN(n)  \
-JIT_STENCIL(RETURN__##n) {  \
-  if (jit_likely((ci->callstatus & (CIST_NRESULTS | CIST_FRESH)) == n + 1 &&  \
-                 JIT_U32(C) == 0) &&  \
-      (jit_likely(L->hookmask == 0) || JIT_MUTATED("t1.retn.hook"))) {  \
-    void *r_;  \
-    setobjs2s(L, base - 1, JIT_RA);  \
-    setobjs2s(L, base, JIT_RA + 1);  \
+/* the same with 'n' results in the usual cases: no hooks, and all of them
+   wanted, whether the caller asked for 'n' or for any number (0 in
+   CIST_NRESULTS; one test for both where n + 1 is one bit) */
+#define RET_ANY(n)	(((n) + 1) & (n) ? 0 : (n) + 1)
+#define RET_USUAL(n,fresh)  \
+  ((ci->callstatus & (CIST_NRESULTS | fresh) & ~(l_uint32)RET_ANY(n)) ==  \
+     (RET_ANY(n) ? 0 : n + 1) && (n < 2 || JIT_U32(C) == 0) &&  \
+   (jit_likely(!JIT_ISNZ(L->hookmask)) || JIT_MUTATED("t1.retn.hook")))
+#define RET_MOVE(n)  \
+  { if (n > 0) setobjs2s(L, base - 1, JIT_RA);  \
+    if (n > 1) setobjs2s(L, base, JIT_RA + 1);  \
     if (n > 2) setobjs2s(L, base + 1, JIT_RA + 2);  \
     L->top.p = base - 1 + n;  \
-    L->ci = ci = ci->previous;  \
+    L->ci = ci = ci->previous; }
+#define RETURNN(name,n)  \
+JIT_STENCIL(name) {  \
+  if (jit_likely(RET_USUAL(n, CIST_FRESH))) {  \
+    void *r_;  \
+    RET_MOVE(n)  \
     r_ = ci->u.l.jitret;  \
     if (jit_likely(r_ != NULL))  \
-      JIT_JUMP(r_);  \
+      JIT_JUMP(r_);  /* compiled caller: right after its CALL */  \
     JIT_EXIT(J_CONT);  \
+  }  \
+  __asm__("" : "+r"(base), "+r"(ci));  /* (nothing from here goes above) */  \
+  if (RET_USUAL(n, 0)) {  /* called from C */  \
+    RET_MOVE(n)  \
+    JIT_EXIT(J_DONE);  \
   }  \
   RETURN_SIMPLE() }
 
-RETURNN(2) RETURNN(3)
-
-
-JIT_STENCIL(RETURN0) {
-  l_uint32 cs;
-  CallInfo *pci;
-  int nres;
-  if (jit_unlikely(L->hookmask) && !JIT_MUTATED("t1.ret0.hook"))
-    RET_WITHHOOK(0, 0);
-  cs = ci->callstatus;
-  pci = ci->previous;
-  nres = get_nresults(cs);
-  L->ci = pci;  /* back to caller */
-  L->top.p = base - 1;
-  for (; jit_unlikely(nres > 0); nres--)
-    setnilvalue(s2v(L->top.p++));  /* all results are nil */
-  JIT_RETURNTO(cs, pci, base);
-}
-
-
-JIT_STENCIL(RETURN1) {
-  l_uint32 cs;
-  CallInfo *pci;
-  int nres;
-  if (jit_unlikely(L->hookmask) && !JIT_MUTATED("t1.ret1.hook"))
-    RET_WITHHOOK(1, 0);
-  cs = ci->callstatus;
-  pci = ci->previous;
-  L->ci = pci;  /* back to caller */
-  /* common case in one test: one result wanted, not a fresh frame */
-  if (jit_likely((cs & (CIST_NRESULTS | CIST_FRESH)) == 1 + 1)) {
-    void *r_;
-    setobjs2s(L, base - 1, JIT_RA);
-    L->top.p = base;
-    ci = pci;  /* ('base' is what POST takes) */
-    r_ = ci->u.l.jitret;
-    if (jit_likely(r_ != NULL))
-      JIT_JUMP(r_);  /* compiled caller: right after its CALL */
-    JIT_EXIT(J_CONT);  /* interpreted caller */
-  }
-  nres = get_nresults(cs);
-  if (nres == 1) {
-    setobjs2s(L, base - 1, JIT_RA);
-    L->top.p = base;
-  }
-  else if (nres == 0)
-    L->top.p = base - 1;  /* asked for no results */
-  else {
-    StkId t;
-    setobjs2s(L, base - 1, JIT_RA);  /* at least this result */
-    t = base;
-    for (; nres > 1; nres--)
-      setnilvalue(s2v(t++));  /* complete missing results (or MULTRET) */
-    L->top.p = t;
-  }
-  JIT_RETURNTO(cs, pci, base);
-}
+RETURNN(RETURN0, 0) RETURNN(RETURN1, 1) RETURNN(RETURN__2, 2) RETURNN(RETURN__3, 3)
 
 
 /*
