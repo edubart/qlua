@@ -396,7 +396,7 @@ static int ckbuiltin (Ck *K, CkSt *S) {
 /* node 'm' comes after this one: does its pc? */
 static void cknext (Ck *K, CkSt *S, int m) {
   TR *R = K->R;
-  int t[2], n, to = R->nodes[m].pc;
+  int t[MAXFNS], n, k, to = R->nodes[m].pc;
   if (K->n < 0) return;  /* (an entry) */
   if ((n = ckbuiltin(K, S)) != MO_NONE) {
     const Val *B = &S->L[0][GETARG_A(R->code[K->pc])];
@@ -408,7 +408,8 @@ static void cknext (Ck *K, CkSt *S, int m) {
   }
   n = succs(R, K->pc, t);
   if (S->skip) t[0] = K->pc + 1;
-  ck((n > 0 && t[0] == to) || (n > 1 && t[1] == to), "goes to another pc", to);
+  for (k = 0; k < n && t[k] != to; ) k++;
+  ck(k < n, "goes to another pc", to);
 }
 
 /* the code leaves for 'pc' ('L': the slots there) */
@@ -811,6 +812,16 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
       ck(!R->ctx[s].mm || nm[7] == 'c', "C calls not checked", s);
     S->room = 1;
   }
+  else if (IS("tr_isfn")) {  /* (jumps to the code of one of several) */
+    int n = t->target.v, x = R->inl[K->pc];
+    if (t->target.kind == K_STUB) n = R->stubs[n].node;
+    ck(S->room, "room not checked", ra);
+    ck(S->mem[ra] == B[a], "function", ra);
+    for (; x != 0 && R->ctx[x].p != (Proto *)(uintptr_t)t->pc0; )
+      x = R->ctx[x].alt;
+    ck(x != 0 && n >= 0 && R->nodes[n].pc == R->ctx[x].start,
+       "another function", n);
+  }
   else if (IS("tr_chkfn")) {
     ck(S->room, "room not checked", ra);
     know(K, S, S->mem[ra], 0, ckfn(R, t));
@@ -923,6 +934,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   }
   else if (IS("tm_newt_")) {  /* (it leaves the floats below k) */
     memset(&S->reg[8 + atoi(p)], 0, (size_t)(8 - atoi(p)) * sizeof(Val));
+    ck(t->pc1 == (uint64_t)(uintptr_t)tplof(R, K->pc), "template", a);
     S->reg[ISCR] = know(K, S, S->L[1][a], TY_TAB, FNLAYOUT + (uintptr_t)
                         layoutof(R, 0, tplof(R, K->pc), LY_TPL));
   }
