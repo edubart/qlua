@@ -201,9 +201,6 @@ LUAJ_FUNC void luaJ_mutate_init (void);
    part); 'addend' is its offset in the stencil image, 'id' the bias */
 enum { JIT_T_HOLE, JIT_T_HELPER, JIT_T_SELF, JIT_T_RODATA, JIT_T_LOCAL };
 
-/* hole classes */
-enum { JIT_HC_CODE, JIT_HC_U32, JIT_HC_S32, JIT_HC_U64, JIT_HC_DATA };
-
 /* 8 bytes; ljitgen checks that every value fits */
 typedef struct JitReloc {
   uint16_t offset;   /* within the stencil's code */

@@ -398,6 +398,9 @@ static int setprot (JitState *js, uint32_t off, size_t size, int prot) {
 #define PF_CONSUMED	1	/* fused into pc-1: out-of-line standalone */
 #define PF_DEAD		2	/* EXTRAARG: never entered */
 
+/* (the first ones in ljitgen.lua) */
+#define iscodehole(h)	((h) <= JIT_HOLE_ENTRY)
+
 /* code references (what a code hole points to) */
 enum { R_PC, R_XSTUB, R_XCSTUB, R_POST, R_PROBE, R_ENTRY };
 
@@ -517,10 +520,10 @@ static int branchtarget (const Proto *p, int pc) {
 /* the pc that code hole 'h' of the instruction at 'pc' leads to (-1: none) */
 int luaJ_t1target (const Proto *p, int pc, int h) {
   Instruction i = p->code[pc];
-  int ext = usesextra(i) ? 1 : 0;
   switch (h) {
-    case JIT_HOLE_CONT: return isarith(GET_OPCODE(i)) ? pc + 2 : pc + 1 + ext;
-    case JIT_HOLE_SKIP: return pc + 2 + ext;
+    case JIT_HOLE_CONT:
+      return isarith(GET_OPCODE(i)) ? pc + 2 : pc + 1 + usesextra(i);
+    case JIT_HOLE_SKIP: return pc + 2 + usesextra(i);
     case JIT_HOLE_TARGET: case JIT_HOLE_XT: return branchtarget(p, pc);
     case JIT_HOLE_X0: return pc;
     case JIT_HOLE_X1: return pc + 1;
@@ -607,7 +610,7 @@ static int needstubs (Comp *C, int from, int to) {
     for (r = 0; r < s->nrel; r++) {
       const JitReloc *R = &s->rel[r];
       int kind, t;
-      if (R->target != JIT_T_HOLE || jit_hole_class[R->id] != JIT_HC_CODE)
+      if (R->target != JIT_T_HOLE || !iscodehole(R->id))
         continue;
       kind = coderef(C, &C->items[it], R->id, &t);
       if (kind == R_XSTUB || kind == R_POST) {
@@ -648,7 +651,7 @@ static int64_t khash (const Proto *p, int idx) {
 
 
 /* value of value/data hole 'h' for the instruction at 'pc' */
-static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
+static inline uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
   const Proto *p = C->J.p;
   Instruction i = p->code[pc];
   int n = p->sizecode;
@@ -657,7 +660,6 @@ static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
   int c = ivabc ? getarg(i, POS_vC, SIZE_vC) : getarg(i, POS_C, SIZE_C);
   int bx = getarg(i, POS_Bx, SIZE_Bx);
   int ax = (pc + 1 < n) ? getarg(p->code[pc + 1], POS_Ax, SIZE_Ax) : 0;
-  int ext = usesextra(i) ? 1 : 0;
   switch (h) {
     case JIT_HOLE_RA: return (uint64_t)GETARG_A(i) * sizeof(StackValue);
     case JIT_HOLE_RB: return (uint64_t)b * sizeof(StackValue);
@@ -680,7 +682,8 @@ static uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
     case JIT_HOLE_KB_HASH: return (uint64_t)khash(p, b);
     case JIT_HOLE_KC_HASH: return (uint64_t)khash(p, c);
     case JIT_HOLE_PC0: return (uint64_t)(uintptr_t)(p->code + pc);
-    case JIT_HOLE_PC1: return (uint64_t)(uintptr_t)(p->code + pc + 1 + ext);
+    case JIT_HOLE_PC1: return (uint64_t)(uintptr_t)(p->code + pc + 1 +
+                                                       usesextra(i));
     case JIT_HOLE_KB: return (uint64_t)(uintptr_t)kslot(jp, p, b);
     case JIT_HOLE_KC: return (uint64_t)(uintptr_t)kslot(jp, p, c);
     case JIT_HOLE_KBX: return (uint64_t)(uintptr_t)kslot(jp, p, bx);
@@ -714,9 +717,9 @@ static int strippable (Comp *C, int it) {
 /* patch relocation 'R' of stencil 's', whose main part was copied at
    'code' and whose cold part (if any) at 'cold' + s->size (image-based
    offsets); 'hv' is the value of its hole (when R is a hole reference) */
-int luaJ_patchreloc (lua_State *L, const JitStencil *s, unsigned char *code,
-                     unsigned char *cold, const JitReloc *R, uint64_t hv) {
-  JitState *js = G(L)->jit;
+static inline __attribute__((always_inline))
+int patchreloc (const JitState *js, const JitStencil *s, unsigned char *code,
+                unsigned char *cold, const JitReloc *R, uint64_t hv) {
   unsigned char *P = (R->offset < s->size ? code : cold) + R->offset;
   uint64_t v;
   switch (R->target) {
@@ -737,6 +740,11 @@ int luaJ_patchreloc (lua_State *L, const JitStencil *s, unsigned char *code,
   return jit_arch_patch(P, R->kind, v);
 }
 
+int luaJ_patchreloc (lua_State *L, const JitStencil *s, unsigned char *code,
+                     unsigned char *cold, const JitReloc *R, uint64_t hv) {
+  return patchreloc(G(L)->jit, s, code, cold, R, hv);
+}
+
 
 static int patchitem (Comp *C, JitProto *jp, int it) {
   Item *item = &C->items[it];
@@ -752,7 +760,7 @@ static int patchitem (Comp *C, JitProto *jp, int it) {
     if (R->offset >= item->size && R->offset < s->size)
       continue;  /* in the stripped tail jump */
     if (R->target == JIT_T_HOLE) {
-      if (jit_hole_class[R->id] == JIT_HC_CODE) {
+      if (iscodehole(R->id)) {
         int t, kind = coderef(C, item, R->id, &t);
         int ti = resolve(C, kind, t);
         lua_assert(ti >= 0 && ti < C->nitems);
@@ -761,7 +769,7 @@ static int patchitem (Comp *C, JitProto *jp, int it) {
       else
         v = holevalue(C, jp, item->pc, R->id);
     }
-    if (!luaJ_patchreloc(C->J.L, s, code, cold, R, v))
+    if (!patchreloc(C->js, s, code, cold, R, v))
       return 0;
   }
   return 1;
