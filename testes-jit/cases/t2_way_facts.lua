@@ -1,4 +1,4 @@
--- decide: compiled 81, rejected 0; entries 955;
+-- decide: compiled 66, rejected 0; entries 878;
 -- tier 2: a field that is an integer in one object and a float in the next is
 -- loaded without a second look at the table's size or key, where another load
 -- has looked ('getq', 'getn' with s and q, ljit_s_tm.c); then objects of other
