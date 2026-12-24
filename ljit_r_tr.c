@@ -31,7 +31,7 @@
 ** Passes: ANT (backward, per pc: slots used as a number before the next
 ** bridge or definition), ANALYZE (forward to a fixpoint), MARK (final
 ** routes, webs of (node, slot) sharing a register, weights), coloring
-** by weight, EMIT (chains of nodes, then edge stubs and exits).
+** by weight, short webs first, EMIT (chains of nodes, then edge stubs and exits).
 ** The same function 'lower' runs in the last three.
 */
 
@@ -5231,7 +5231,8 @@ static int lowmath (TR *R, int pc) {
                newitem(R, stidx(m == MO_SQRT ? "t2_fsqrt_%d" : "t2_fabs_%d", d)) >= 0;
     }
     if (!ok || !stdef(R, a, rt, d)) return 0;
-    if (!same && !luaJ_mutated("t2.bi.dead") && !storeslot(R, rt, d, top)) return 0;
+    if (!same && (R->stripped || top >= R->nf || BIT(LV(R, pc + 1), top)) &&
+        !luaJ_mutated("t2.bi.dead") && !storeslot(R, rt, d, top)) return 0;
     if (R->open[pc] && !luaJ_mutated("t2.open.top") &&
         slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
   }
@@ -5623,7 +5624,7 @@ static int mark (TR *R) {
   return 1;
 }
 
-typedef struct Web { int root, isf; unsigned wt; } Web;
+typedef struct Web { int root, isf; uint64_t wt; } Web;
 static int cmpweb (const void *a, const void *b) {
   const Web *x = (const Web *)a, *y = (const Web *)b;
   if (x->wt != y->wt) return x->wt > y->wt ? -1 : 1;
@@ -5656,6 +5657,10 @@ static int color (TR *R) {
         }
         next[x] = first[r]; first[r] = x + 1;
       }
+  for (i = 0; i < nw; i++) {  /* (a short one takes little from the others) */
+    for (n = 0, x = first[w[i].root]; x > 0 && n < 16; x = next[x - 1]) n++;
+    w[i].wt = w[i].wt * 16 / (unsigned)n;
+  }
   qsort(w, (size_t)nw, sizeof(Web), cmpweb);
   memset(R->wcol, -1, cells);
   for (i = 0; i < nw; i++) {
