@@ -220,6 +220,9 @@ static void f_luaopen (lua_State *L, void *ud) {
   luaS_init(L);
   luaT_init(L);
   luaX_init(L);
+#if defined(LUA_USE_JIT)
+  luaJ_initnames(L);
+#endif
   init_registry(L, g);
   g->gcstp = 0;  /* allow gc */
   setnilvalue(&g->nilvalue);  /* now state is complete */
