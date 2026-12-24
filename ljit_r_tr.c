@@ -5513,9 +5513,9 @@ static int lowinline (TR *R, int pc) {
     if (!nils(R, &R->ctx[k])) return 0;
   s = srcof(R, a);
   for (c = &R->ctx[x]; i == 0 && c->alt != 0; c = &R->ctx[c->alt]) {
-    int k = memof(R, a);  /* one of several functions */
     Facts known[256];
     Ref to;
+    k = memof(R, a);  /* one of several functions */
     memcpy(known, R->facts, (size_t)R->ns * sizeof(Facts));
     if (k < 0 || !(t = put(R, JIT_ST_tr_isfn, k))) return 0;
     t->pc0 = ADDR(c->p);
@@ -5531,7 +5531,7 @@ static int lowinline (TR *R, int pc) {
   }
   i = layoutof(R, 0, c->p, 0);
   if (!hasfact(R, s, i)) {
-    int k = (s >= R->nr) ? s : memof(R, a);
+    k = (s >= R->nr) ? s : memof(R, a);
     if (k < 0 || !(t = chk(R, s >= R->nr ? JIT_ST_tr_chkfnu : JIT_ST_tr_chkfn, k,
                            newguard(R, pc, 0)))) return 0;
     t->pc0 = ADDR(c->p);
