@@ -248,6 +248,17 @@ static void tplsizes (JitTpl *tpl, unsigned nh) {
   tpl->total = (unsigned)sizeof(Table) + tpl->abytes + tpl->nbytes;
 }
 
+/* 't' gets the key 1: if it is the last copy of a template with late keys, their
+   place makes lists, too, which these keys only slow down */
+static void unlate (lua_State *L, const TValue *t) {
+  const JitHint *h = (const JitHint *)(const void *)G(L)->jit;
+  if (ttistable(t) && h->last == hvalue(t) && h->tpl->base != h->tpl &&
+      !luaJ_mutated("t1.unlate")) {
+    h->tpl->base->more = NULL;
+    h->tpl->base->made = MAXLATE;  /* (for good) */
+  }
+}
+
 /*
 ** Table 't', the last that was copied from template 'tpl', gets the new key
 ** 'key', which its constructor does not have.  When most of them do, the
@@ -264,9 +275,9 @@ static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
   Table st;
   TValue one;
   unsigned k, n = isdummy(t) ? 0 : sizenode(t);
-  if (tpl != base ? tpl->made > 0 : base->more != NULL ||
-      ++tpl->late < 8 || tpl->late < tpl->made / 2)
-    return;
+  if (tpl != base ? tpl->made > 0 : base->more != NULL || tpl->seen == tpl->made ||
+      (tpl->seen = tpl->made, ++tpl->late < 8) || tpl->late < tpl->made / 2)
+    return;  /* (only the first late key of a table counts) */
   if ((t->asize | base->t.asize) > 0 || n > MAXTPLNODES / 2 ||  /* (no lists) */
       !isabstkey(luaH_Hgetshortstr(cast(Table *, t), tsvalue(key)))) return;
   for (k = 0; k < n; k++)  /* only names */
@@ -476,6 +487,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       if (ttisinteger(rb)) {
         if (luaJ_append(L, s2v(ra), ivalue(rb), rc, 0))
           { prot = !luaJ_mutated("t1.append.poll"); break; }
+        if (ivalue(rb) == 1) unlate(L, s2v(ra));
         luaV_fastseti(s2v(ra), ivalue(rb), rc, hres);
       }
       else {
@@ -499,6 +511,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
       if (luaJ_append(L, s2v(ra), b, rc, 0))
         { prot = !luaJ_mutated("t1.append.poll"); break; }
+      if (b == 1) unlate(L, s2v(ra));
       luaV_fastseti(s2v(ra), b, rc, hres);
       if (hres == HOK)
         luaV_finishfastset(L, s2v(ra), rc);
@@ -636,10 +649,10 @@ Table *luaJ_h_newtpl (lua_State *L, JitTpl *tpl) {
   t->marked = luaC_white(g);  /* 'luaC_newobj' */
   t->next = g->allgc;
   g->allgc = obj2gco(t);
-  if (tpl->made < 256) {  /* 'latekey' may still learn from it */
+  if (tpl->made < MAXLATE) {  /* 'latekey' or 'unlate' may still learn from it */
     JitHint *h = (JitHint *)(void *)g->jit;
     h->last = t; h->tpl = tpl;
-    tpl->made++;
+    tpl->made += (tpl->base == tpl || tpl->made == 0);
   }
   return t;
  nomem:
