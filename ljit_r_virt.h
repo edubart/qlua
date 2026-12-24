@@ -435,8 +435,9 @@ static void vdrop (TR *R, int pc) {
     for (k = 0; k < 4; k++) {
       uint64_t m = luaJ_mutated("t2.virt.live") ? ~(uint64_t)0 : ~used[k];
       for (s = k * 64; m != 0 && s < R->nf; s++, m >>= 1)
-        if ((m & 1) && (ISVT(R->cur[s]) || !R->stripped)) {
-          R->cur[s] = 0; R->facts[s] = 0;
+        if (m & 1) {
+          if (ISVT(R->cur[s]) || !R->stripped) R->cur[s] = 0;
+          R->facts[s] = 0;
         }
     }
   }

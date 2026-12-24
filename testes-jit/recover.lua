@@ -30,7 +30,7 @@ K["library table"] = function ()             -- another one now and then, at a p
   return function (n)
     local s = 0
     for i = 1, n do
-      if i % 20 == 0 then P1 = two s = s + P1.f(i * 0.5) P1 = one end
+      if i % 19 == 0 then P1 = two s = s + P1.f(i * 0.5) P1 = one end
       s = s + P1.f(i * 0.5) + P1.g(i * 0.25)
     end
     return s end,
