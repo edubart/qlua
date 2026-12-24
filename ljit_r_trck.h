@@ -1156,7 +1156,7 @@ static void cktab (Ck *K, CkSt *S, CkSt *J, const Item *t, const char *nm) {
   if (!fld) {
     if (nm[0] == 'd')  /* a string, in its slot */
       ck(op == OP_GETTABLE && S->mem[c] == B[c], "key", c);
-    else ck(*p == 'k' ? K->R->pool[t->kc] == (uint64_t)key
+    else ck(*p == 'k' ? t->ko + 1 == (uint32_t)key
                  : (ckoff(ckopnd(K, S, t, TY_INT, p), t->ko) | 2) == (Bk[key] | 2),
        "key", key);
     if (nm[0] != 'd') p += (p[1] == '_') ? 2 : 1;

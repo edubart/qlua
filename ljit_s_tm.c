@@ -101,7 +101,7 @@ UPV_D(t, I, 5, i, ctb(LUA_VTABLE))
 #define TM_TV(nm,t)  \
   TValue nm; nm.value_.gc = (GCObject *)(uintptr_t)I(t);  \
   settt_(&nm, ctb(LUA_VTABLE));
-#define TM_KKEY	(*(const lua_Integer *)&JIT_DATA(KC))
+#define TM_KKEY	(JIT_S32(KI) + 1)
 /* a key in a register: plus a constant ('ST_SUM', ljit_r_tr.c) */
 #define KEY(k)	JIT_KEYPLUS(I(k))
 
@@ -111,9 +111,9 @@ UPV_D(t, I, 5, i, ctb(LUA_VTABLE))
   T_ARRIDX(u_, k)  \
   if (jit_likely(u_ < h_->asize) || JIT_MUTATED("t2.arr.bound")) {  \
     Value *arr_ = h_->array;  \
-    if (jit_likely(*(cast(lu_byte*, arr_) + sizeof(unsigned) + u_)  \
+    if (jit_likely(T_ARRTAG(arr_, u_)  \
                    == (tagv)) || JIT_MUTATED("t2.arr.tag")) {  \
-      const Value *v = &arr_[(lua_Integer)~u_]; ASSIGN; JIT_NEXT(); }  \
+      const Value *v = &T_ARRVAL(arr_, u_); ASSIGN; JIT_NEXT(); }  \
   }  \
   ELSE  \
   JIT_GOTO(X0);
@@ -130,8 +130,8 @@ UPV_D(t, I, 5, i, ctb(LUA_VTABLE))
   T_ARRIDX(u_, K)  \
   if (jit_likely(u_ < h_->asize) || JIT_MUTATED("t2.way.bound")) {  \
     Value *arr_ = h_->array;  \
-    lu_byte tg_ = *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_);  \
-    INTORF(tg_, &arr_[(lua_Integer)~u_]) }  \
+    lu_byte tg_ = T_ARRTAG(arr_, u_);  \
+    INTORF(tg_, &T_ARRVAL(arr_, u_)) }  \
   JIT_GOTO(X0);
 #define PGF(d,ks,K,t)  \
 JIT_STENCIL(pgetf_##d##_##ks##_##t) { PGET(PH(t), K, LUA_VNUMFLT, F(d) = v->n, ) }
@@ -145,10 +145,10 @@ JIT_STENCIL(pgett_##d##_##ks##_##t) { PGET(PH(t), K, ctb(LUA_VTABLE),  \
   T_ARRIDX(u_, k)  \
   if (jit_likely(u_ < h_->asize) || JIT_MUTATED("t2.arr.setbound")) {  \
     Value *arr_ = h_->array;  \
-    if (jit_likely(!JIT_ISNZ(h_->metatable)) || t_arrsetok(h_, arr_, u_) ||  \
+    if (jit_likely(!JIT_ISNZ(h_->metatable)) || T_ARRSETOK(h_, arr_, u_) ||  \
         JIT_MUTATED("t2.arr.newindex")) {  \
-      Value *v = &arr_[(lua_Integer)~u_];  \
-      *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_) = (tagv);  \
+      Value *v = &T_ARRVAL(arr_, u_);  \
+      T_ARRTAG(arr_, u_) = (tagv);  \
       ASSIGN; JIT_NEXT(); }  \
   }  \
   ELSE  \
@@ -166,15 +166,15 @@ JIT_STENCIL(pseti_##d##_##ks##_##t) { PSET(PH(t), K, LUA_VNUMINT, v->i = I(d), )
 JIT_STENCIL(nm##_##k##_##t) {  \
   Value *arr_ = PH(t)->array;  \
   T_ARRIDX(u_, KEY(k))  \
-  *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_) = (tagv);  \
-  arr_[(lua_Integer)~u_].ASSIGN; JIT_NEXT(); }
+  T_ARRTAG(arr_, u_) = (tagv);  \
+  T_ARRVAL(arr_, u_).ASSIGN; JIT_NEXT(); }
 #define KSI(d,k,t)	KSET(kseti_##d, k, t, LUA_VNUMINT, i = I(d))
 
 /* the same with the table in its slot: RB (gets) or RA (sets); hget and hset look
    into the hash part too, as for t[0] (apart: the others get no jump over it) */
 #define HITEM(h,test,...)  \
   if (u_ >= (h)->asize && !isdummy(h)) {  \
-    TValue *hs_ = t_hgetint(h, t_arrkey(u_));  \
+    TValue *hs_ = t_hgetint(h, T_ARRKEY(u_));  \
     if (hs_ != NULL && (test)) { Value *v = &hs_->value_; __VA_ARGS__; JIT_NEXT(); } }
 #define ATAB(tv)  \
   T2_X0IF(!ttistable(tv), "t2.arr.table")
@@ -223,7 +223,6 @@ JIT_STENCIL(asetk_##ks) {  \
   T2_IR(ACC, ks, K) AGETI(5, ks, K)
 #define ACCSR(k)	ACCS(k, KEY(k))
 EACHI(ACCSR)
-ACCS(k, TM_KKEY)
 
 /* after a store that missed, all in the slots: the item after the last of a full
    array.  The region goes on.  PC0: a constant value, or 0 */
@@ -273,7 +272,7 @@ JIT_STENCIL(natm_##ks##_##t) {  \
   Table *h_ = PH(t);  \
   T_ARRIDX(u_, K)  \
   if (jit_likely(u_ < h_->asize) &&  \
-      jit_unlikely(*(cast(lu_byte*, h_->array) + sizeof(unsigned) + u_)  \
+      jit_unlikely(T_ARRTAG(h_->array, u_)  \
                    == ctb(LUA_VTABLE)) && !JIT_MUTATED("t2.keep.tab"))  \
     JIT_GOTO(X0);  \
   JIT_NEXT(); }
@@ -294,11 +293,11 @@ JIT_STENCIL(nm) {  \
   Table *h = H;  \
   T_ARRIDX(i_, K)  \
   if (jit_likely(i_ < h->asize) || JIT_MUTATED("t2.getb.bound")) {  \
-    lu_byte tg_ = *(cast(lu_byte*, h->array) + sizeof(unsigned) + i_);  \
+    lu_byte tg_ = T_ARRTAG(h->array, i_);  \
     LOOK(how, h, tg_, 0) }  \
   else {  \
     Table *g_ = t_cold(h);  \
-    const TValue *hs_ = t_hgetint(g_, t_arrkey(i_));  \
+    const TValue *hs_ = t_hgetint(g_, T_ARRKEY(i_));  \
     lu_byte tg_ = hs_ != NULL ? rawtt(hs_) : LUA_VNIL;  \
     LOOK(how, g_, tg_, 0) }  \
   JIT_GOTO(X0); }
@@ -841,8 +840,19 @@ BK_LIB(blibe, JIT_UPVAL(), 0)
 #define KSF(d,k,t)	KSET(ksetf_##d, k, t, LUA_VNUMFLT, n = F(d))
 #define PF_KR(t,k)  \
   T2_FE(PF_X,k,t) KSF(7,k,t) PF_KT(k,KEY(k),t) T2_IR(PF_KSET,k,t)
-#define PF_T(t)	T2_ID(PF_KR,t) PF_KT(k,TM_KKEY,t)
+#define PF_T(t)	T2_ID(PF_KR,t)
 EACHI(PF_T)
+/* the same with a constant key: its index is in the code */
+#undef T_ARRIDX
+#undef T_ARRVAL
+#undef T_ARRKEY
+#define T_ARRIDX(u,k)	lua_Unsigned u = JIT_DISP(KI);
+#define T_ARRVAL(arr,u)	(*(Value *)((char *)(arr) + JIT_DISP(KV)))
+#define T_ARRKEY(u)	TM_KKEY
+#define PF_TK(t)	PF_KT(k,TM_KKEY,t)
+EACHI(PF_TK)
+ACCS(k, TM_KKEY)
+ALOOK(k, TM_KKEY)
 #define BK_T(t)  \
   T2_FD(BKF,t) BKF(t,7) T2_IR(BKI,t) BKG(t,5) BKM(t)  \
   BKNUM(t) T2_FD(BKPUTF,t) BKPUTF(t,7) T2_IR(BKPUTI,t)
