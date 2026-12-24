@@ -620,7 +620,7 @@ static int hasvargs (TR *R, int pc) {
 
 /* the slots the instruction at pc writes: 'lo' to 'hi' - 1 */
 static int wanted (TR *R, int pc);
-static void wrslots_ (TR *R, int pc, int *lo, int *hi) {
+static inline void wrslots_ (TR *R, int pc, int *lo, int *hi) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
   int a = GETARG_A(i), n = (testAMode(op) != 0), lim;
@@ -1679,7 +1679,7 @@ static int regargs (Instruction i);
 static int cmpto (TR *R, int pc, int is) {
   return GETARG_k(R->code[pc]) == is ? tgt(R, pc, JIT_HOLE_TARGET) : pc + 2;
 }
-static int succs (TR *R, int pc, int *t) {
+static inline int succs (TR *R, int pc, int *t) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
   int n = 0;
@@ -2172,7 +2172,7 @@ static int meet (TR *R, TNode *N, int k, int v, int o, int w,
 #define SETBIT(b,s)	((b)[(s) >> 6] |= (uint64_t)1 << ((s) & 63))
 #define CLRBIT(b,s)	((b)[(s) >> 6] &= ~((uint64_t)1 << ((s) & 63)))
 
-static void vdrop (TR *R, int pc);
+static inline void vdrop (TR *R, int pc);
 static void vedge (TR *R, const State *d, int pc);
 static int vfree (TR *R, State *d, Facts *facts);
 static void vmerge (TR *R, int m, const State *s, const State *old);
