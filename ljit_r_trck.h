@@ -258,9 +258,9 @@ static void ckoper (Ck *K, const Val *B, Val *A, unsigned char *wr) {
   TR *R = K->R;
   Instruction i = R->code[K->pc], mm = R->code[K->pc + 1];
   const Ctx *c = &R->ctx[R->inl[K->pc]];
-  Val x = B[ISCMP(i) ? GETARG_A(i) : GETARG_B(i)], y = B[GETARG_B(i)];
+  Val x = B[OPER1(i)], y = c->skip ? 0 : B[OPER2(i)];
   int s = c->off, flip = 0;
-  if (GET_OPCODE(i) != OP_UNM && !ISCMP(i)) {
+  if (c->skip) {
     OpCode op = GET_OPCODE(mm);
     flip = op != OP_MMBIN && GETARG_k(mm);
     y = op == OP_MMBIN ? B[GETARG_C(i)] : op == OP_MMBINI ? vint(GETARG_sB(mm)) :
@@ -1116,12 +1116,11 @@ static void ckop (Ck *K, CkSt *S, const Item *t, int ra, int rb, int virt) {
   const Ctx *c = &R->ctx[R->inl[K->pc]];
   Instruction i = R->code[K->pc], mm = R->code[K->pc + 1];
   const Val *B = S->L[0];
-  int un = GET_OPCODE(i) == OP_UNM || ISCMP(i) || c->cm, k;
-  int obj = c->second ? GETARG_C(i) : ISCMP(i) || c->cm ? GETARG_A(i) : GETARG_B(i);
+  int un = !c->skip, k;
+  int obj = c->second ? OPER2(i) : c->cm ? GETARG_A(i) : OPER1(i);
   ck(R->inl[K->pc] && (c->cm ? ra == CMSLOT(R, K->pc) : c->mm && ra == c->off - 1) && S->room, "frame", ra);
   ck((void *)(uintptr_t)t->pc1 ==
-     G(R->L)->tmname[c->cm ? TM_CALL : ISCMP(i) ? CMPTM(GET_OPCODE(i)) :
-                            un ? TM_UNM : GETARG_C(mm)] &&
+     G(R->L)->tmname[c->cm ? TM_CALL : operev(i, mm)] &&
      t->pc0 == (uintptr_t)c->p, "another operator", ra);
   ck(S->num || !(c->second || (!un && GET_OPCODE(mm) != OP_MMBIN && GETARG_k(mm)) ||
                  GET_OPCODE(i) == OP_EQ),
@@ -1425,9 +1424,9 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   }
   else if (IS("tr_isnum") || IS("tr_nummt")) {
     ck(R->inl[K->pc] > 0, "no operator", 0);
-    x = R->ctx[R->inl[K->pc]].second ? B[GETARG_B(i)] : 0;  /* (or a constant) */
+    x = R->ctx[R->inl[K->pc]].second ? B[OPER1(i)] : 0;  /* (or a constant) */
     ck(nm[3] == 'i' ? S->mem[ra] == x : !x || vtype(S, x) == TY_INT ||
-       vtype(S, x) == TY_FLT, "number", GETARG_B(i));
+       vtype(S, x) == TY_FLT, "number", OPER1(i));
     S->num = 1;
   }
   else if (IS("tr_settop")) S->top = (int)(t->ra / sizeof(StackValue));
