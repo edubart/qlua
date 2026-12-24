@@ -325,7 +325,8 @@ typedef struct Ctx {
 #define NPSEUDO	(NARR + NUPT + NCARRY)
 #define CARRY(R)	(ARRS(R) + NARR + NUPT)
 /* the last slots of a region: values that stay the same in a loop, see 'fixed' */
-#define KEPT(R)	((R)->nr - (R)->nroom + 1)  /* (the slot before: see 'memop') */
+#define KEPT(R)	((R)->nr - (R)->nroom + 2)  /* (the two before: builtins may
+                                               write there, see also 'memop') */
 #define ISKEPT(R,s)	((s) < (R)->nr && (s) >= KEPT(R))
 #define ARRS(R)	(ROOM(R) - (R)->narr)
 #define ISARR(R,s)	((s) >= ARRS(R) && (s) < ROOM(R))
@@ -3675,7 +3676,7 @@ static int keptslot (TR *R, int pc) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
   Kept v;
-  int k;
+  int k, m = -1;
   if (!R->same[pc]) return -1;
   memset(&v, 0, sizeof(v));
   v.h = R->loop[pc];
@@ -3692,9 +3693,16 @@ static int keptslot (TR *R, int pc) {
   }
   if ((v.b = fixed(R, v.h, fieldtab(R, i))) == 0 || v.b >> 8 != 127 ||
       (v.ty = desttype(R, pc, GETARG_A(i))) == 0) return -1;
-  for (k = 0; k < R->nkept; k++)
-    if (memcmp(&R->kept[k], &v, sizeof(v)) == 0) return KEPT(R) + k;
-  if (k >= R->nroom - 1 || R->same[pc] != 2 || R->mode != M_ANALYZE || numload(R, pc, GETARG_A(i)) ||
+  for (k = 0; k < R->nkept; k++) {  /* (one that is there: of any type) */
+    Kept w = v;
+    if (R->cur[KEPT(R) + k]) w.ty = R->kept[k].ty;
+    if (memcmp(&R->kept[k], &w, sizeof(w)) == 0) {
+      m = KEPT(R) + k;
+      if (R->cur[m]) break;
+    }
+  }
+  if (m >= 0) return m;
+  if (k >= R->nroom - 2 || R->same[pc] != 2 || R->mode != M_ANALYZE || numload(R, pc, GETARG_A(i)) ||
       unkept(R, &v)) return -1;
   memcpy(&R->kept[R->nkept++], &v, sizeof(v));
   for (pc = R->h; pc < R->vn; pc++)
@@ -3733,7 +3741,7 @@ static int sameloads (TR *R, int pc, int end, int h, uint64_t *fx, int each,
   for (; pc < end; pc++) {
     Instruction i = R->code[pc];
     OpCode op = GET_OPCODE(i);
-    int a = GETARG_A(i), b = GETARG_B(i), x = R->inl[pc], fix = 0, obj;
+    int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), x = R->inl[pc], fix = 0, obj;
     if (!inr(R, pc) || R->loop[pc] != h) continue;
     obj = (op == OP_SELF && BIT(fx, b));
     if (R->retto[pc] >= 0) {
@@ -3789,7 +3797,7 @@ static void loopsets (TR *R) {
       for (k = 0; k < 4; k++) fx[k] = ~R->wr[pc * 4 + k];
       n += sameloads(R, pc, CT(R, pc)->start + CT(R, pc)->n, pc, fx, 1, &x);
     }
-  R->nroom = n == 0 ? 0 : (n < NKEPT ? n : NKEPT) + 1;
+  R->nroom = n == 0 ? 0 : (n < NKEPT ? n : NKEPT) + 2;
   if (R->nr + R->nroom > 200) R->nroom = 0;
   R->nr += R->nroom;
 }
