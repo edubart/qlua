@@ -4399,7 +4399,7 @@ static int lowmm (TR *R, int pc) {
     if (!(t = put(R, JIT_ST_tr_setk, f + 3))) return 0;
     t->pc0 = ADDR(&KT(R, pc)[GETARG_C(i)]);
   }
-  if (!copyslot(R, f + 1, b) || (key == NULL && !copyslot(R, f + 2, MMKEY(i))) ||
+  if (!copyslot(R, f + 1, b) || (reg && !copyslot(R, f + 2, MMKEY(i))) ||
       (set && !GETARG_k(i) && !copyslot(R, f + 3, GETARG_C(i))) ||
       (GET_OPCODE(i) == OP_SELF && !copyslot(R, a + 1, b))) return 0;
   return fall(R, c->start);
