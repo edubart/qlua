@@ -487,19 +487,23 @@ JIT_STENCIL(bkk##ty##_##t) {  \
   BKTK(PH(t), tagv, #ty, )  \
   JIT_GOTO(X0); }
 /* the same and the load */
-#define BLF(t)  \
-JIT_STENCIL(blcf_7_##t) {  \
+#define BL(ty,R,t,d,tagv,fld)  \
+JIT_STENCIL(blc##ty##_##d##_##t) {  \
   Table *h = PH(t);  \
   if (BK_SIZE(h))  \
-    BKTK(h, LUA_VNUMFLT, "f", F(7) = fltvalue(gval(BK_AT(p_))))  \
+    BKTK(h, tagv, #ty, R(d) = (__typeof__(R(d)))gval(BK_AT(p_))->value_.fld)  \
   JIT_GOTO(X0); }  \
-JIT_STENCIL(blkf_7_##t) {  \
-  BKTK(PH(t), LUA_VNUMFLT, "f", F(7) = fltvalue(gval(BK_AT(p_))))  \
+JIT_STENCIL(blk##ty##_##d##_##t) {  \
+  BKTK(PH(t), tagv, #ty, R(d) = (__typeof__(R(d)))gval(BK_AT(p_))->value_.fld)  \
   JIT_GOTO(X0); }
+#define BLF(h,d)	BL(f, F, h, d, LUA_VNUMFLT, n)
+#define BLI(h,d)  \
+  BL(i, I, h, d, LUA_VNUMINT, i) BL(t, I, h, d, ctb(LUA_VTABLE), i)
 #define BKCS(r)  \
   BKC(f, r, LUA_VNUMFLT) BKC(i, r, LUA_VNUMINT) BKC(t, r, ctb(LUA_VTABLE))
 EACHI(BKCS)
-EACHI(BLF)
+#define BL_T(t)	T2_FD(BLF,t) BLF(t,7) T2_ID(BLI,t)
+EACHI(BL_T)
 #define BKA(d,t,nm,ASSIGN)  \
 JIT_STENCIL(nm##_##d##_##t) {  \
   TValue *v = gval(BK_NODE(PH(t))); ASSIGN; JIT_NEXT(); }
