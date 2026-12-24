@@ -376,6 +376,11 @@ ICMPM(lt) ICMPM(le) ICMPM(eq) ICMPM(nlt) ICMPM(nle) ICMPM(neq)
 
 /* OP_MOVE of a slot kept in memory */
 T2_STENCIL(movemem) { setobjs2s(L, JIT_RA, JIT_RB); T2_NEXT(); }
+/* movemem_<type>: of a known type */
+#define MOVEMEM(t,tag)  \
+T2_STENCIL(movemem_##t) {  \
+  TValue *v_ = JIT_vRA; v_->value_ = JIT_vRB->value_; settt_(v_, tag); T2_NEXT(); }
+MOVEMEM(i, LUA_VNUMINT) MOVEMEM(f, LUA_VNUMFLT) MOVEMEM(t, ctb(LUA_VTABLE))
 
 /* }====================================================== */
 
