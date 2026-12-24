@@ -2,10 +2,6 @@
 ** $Id: ljit_r_call.c $
 ** Copy-and-patch JIT: CALL family selector and helpers (normal ABI)
 ** See Copyright Notice in lua.h
-**
-** Owns: CALL (POST companion CALL__post, jitret), TAILCALL, RETURN, RETURN0,
-** RETURN1, VARARGPREP, VARARG, GETVARG (5.5 vararg opcodes).  JMP and
-** EXTRAARG stay with the core (ljit_s_core.c / ljit.c).
 */
 
 #define ljit_r_call_c
