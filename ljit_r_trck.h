@@ -89,7 +89,7 @@ static void cklist (TR *R) {
       else if (v == ST_OK) fprintf(stderr, " %d:ok", s);
       else if (v) fprintf(stderr, " %d:%c%s%d", s, "?ift"[TYPE(v)],
                      (v & ST_DIRTY) ? "*" : (v & ST_REG) ? "" : "m",
-                     (v & ST_REG) ? R->wcol[webfind(R, WIN(R, n, s))] : 0);
+                     (v & ST_REG) ? R->wcol[WIN(R, n, s)] : 0);
     }
     fprintf(stderr, " ->");
     for (s = 0; s < N->nsucc; s++) fprintf(stderr, " n%d", N->succ[s]);
@@ -564,7 +564,7 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
     }
     if (ISARR(R, s) && s >= ARRS(R) + NARR) {  /* (its slot is a register) */
       if (v & ST_REG) {
-        c = R->wcol[webfind(R, WIN(R, m, s))] + (ty == TY_FLT ? RF0 : 0);
+        c = R->wcol[WIN(R, m, s)] + (ty == TY_FLT ? RF0 : 0);
         if (in) {
           ck(!S->reg[c], "register of two values", s);
           S->reg[c] = know(K, S, L[s], ty, 0);
@@ -578,7 +578,7 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
     else if (ISARR(R, s)) {
       int o = R->arrof[s - ARRS(R)], items = 0;
       if (!(v & ST_REG)) continue;
-      c = R->wcol[webfind(R, WIN(R, m, s))];
+      c = R->wcol[WIN(R, m, s)];
       for (i = 0; i < R->nlayout; i++)
         items |= (R->nodes[m].facts[o] >> i & 1) && R->layout[i].key == NULL &&
                  R->layout[i].ty == TY_FLT;
@@ -615,7 +615,7 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       ck(t == ty, "not of the type", s);
     }
     if (v & ST_REG) {
-      c = R->wcol[webfind(R, WIN(R, m, s))];
+      c = R->wcol[WIN(R, m, s)];
       ck(c >= 0 && c < (ty == TY_FLT ? NFREG : RF0), "no register", s);
       c += (ty == TY_FLT) ? RF0 : 0;
       if (in) { ck(!S->reg[c], "register of two values", s); S->reg[c] = L[s]; }
