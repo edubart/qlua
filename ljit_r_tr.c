@@ -300,6 +300,7 @@ typedef struct Ctx {
   int nups;            /* upvalues that are slots of the region's function: */
   struct { short b, slot; } ups[MAXUPS];  /* ('upslots') */
 } Ctx;
+#define UPSKEY(c)	((c)->cl ? (const void *)(c)->cl : (c)->p)
 /* pseudo-slots before the last: the address, in a register, of the array of the
    table in slot 'arrof'.  Only for its known items ('items'): what makes them
    known loads it again, and an array that may be resized has none ('Facts').
@@ -350,8 +351,8 @@ typedef struct TRChunk { struct TRChunk *next; size_t size; } TRChunk;
 typedef struct TR {
   lua_State *L;
   TValue globals;
-  struct { Proto *p; LClosure *cl; } fn[MAXFNS];  /* [nfn] see 'addfn' */
-  int nfn;
+  struct { Proto *p; LClosure *cl; int here; } fn[MAXFNS];  /* [nfn] see 'addfn' */
+  int nfn, fnhere;  /* the function for 'inlinefn' is made by the region */
   Proto *p;
   Instruction *code;       /* [vn] */
   short *ctxof;            /* [vn] */
@@ -592,7 +593,7 @@ static void addfn (TR *R, Proto *p, LClosure *cl) {
   int k;
   if (R->nfn > MAXFNS) return;
   for (k = 0; k < R->nfn; k++) if (R->fn[k].p == p) return;
-  if (k < MAXFNS) { R->fn[k].p = p; R->fn[k].cl = cl; }
+  if (k < MAXFNS) { R->fn[k].p = p; R->fn[k].cl = cl; R->fn[k].here = 0; }
   R->nfn = k + 1;  /* (more than MAXFNS: too many) */
 }
 
@@ -646,6 +647,7 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
         return firstof(specval(R, q, hi - 2, depth + 1, ty), s == hi,
                        &R->specbuf[depth]);
       if (s == hi) { *ty = TY_INT; return NULL; }
+      if (s == hi - 2) continue;  /* (as 'ipairs' gave it) */
       if (s == hi + 1) { q = lo; op = OP_TFORCALL; }
     }
     wrslots(R, q, &lo, &hi);
@@ -665,6 +667,8 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
       }
       if (op == OP_CALL) {  /* of what a builtin gives */
         int m = builtin(R, q, depth + 1), a = GETARG_A(R->code[q]) + 1;
+        if (R->ipair[q] && s == a)  /* its state: the argument */
+          return specval(R, q, s, depth + 1, ty);
         if (m == MO_ASSERT) return specval(R, q, s + 1, depth + 1, ty);
         if (m == MO_TYPE) { *ty = TY_ANY; return NULL; }
         if (m == MO_SETMT) {
@@ -697,7 +701,7 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
         seenfns(R, q);
         return NULL;
       }
-      if (v != NULL || *ty != TY_UNK) return v;
+      if (v != NULL || *ty != TY_UNK || op == OP_CLOSURE) return v;
       break;
     }
   }
@@ -824,6 +828,10 @@ static const TValue *specdef (TR *R, int pc, int depth, int *ty) {
   }
   switch (GET_OPCODE(i)) {
     case OP_MOVE: return specval(R, pc, GETARG_B(i), depth, ty);
+    case OP_CLOSURE:  /* (made here, for a call: 'upslots') */
+      addfn(R, CT(R, pc)->p->p[GETARG_Bx(i)], NULL);
+      if (R->nfn == 1) R->fn[0].here = (R->ctxof[pc] == 0);
+      return NULL;
     case OP_GETUPVAL: return upval(R, pc);
     case OP_GETTABUP: return tabget(R, upval(R, pc), &KT(R, pc)[GETARG_C(i)]);
     case OP_SELF: case OP_GETFIELD:
@@ -4241,7 +4249,7 @@ static int lowinline (TR *R, int pc) {
     }
     newfact(R, s, i);
   }
-  if (c->nups && !hasfact(R, s, i = layoutof(R, 0, c->cl, LY_UPS))) {
+  if (c->nups && !hasfact(R, s, i = layoutof(R, 0, UPSKEY(c), LY_UPS))) {
     int j, k = memof(R, a);
     if (k < 0) return 0;
     for (j = 0; j < c->nups && R->mode == M_EMIT; j++) {
@@ -5474,10 +5482,16 @@ static int upslots (TR *R, int x, int lim) {
     if (op != OP_GETUPVAL && op != OP_SETUPVAL && op != OP_GETTABUP && !set)
       continue;
     b = set ? GETARG_A(i) : GETARG_B(i);
-    if (X->cl->upvals[b] == NULL) return 0;
-    v = X->cl->upvals[b]->v.p;
-    if (v < s2v(R->base) || v >= s2v(R->L->stack_last.p + EXTRA_STACK)) continue;
-    s = (int)((const StackValue *)v - R->base);
+    if (X->cl == NULL) {  /* made by the region's function */
+      if (!X->p->upvalues[b].instack) continue;
+      s = X->p->upvalues[b].idx;
+    }
+    else {
+      if (X->cl->upvals[b] == NULL) return 0;
+      v = X->cl->upvals[b]->v.p;
+      if (v < s2v(R->base) || v >= s2v(R->L->stack_last.p + EXTRA_STACK)) continue;
+      s = (int)((const StackValue *)v - R->base);
+    }
     for (j = 0; j < X->nups && X->ups[j].b != b; ) j++;
     if (X->mm || s >= lim || j == MAXUPS) return 0;
     X->ups[j].b = (short)b; X->ups[j].slot = (short)s;
@@ -5518,13 +5532,14 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   int a = GETARG_A(R->code[call]), c, k, x, d;
   int svn = R->vn, sctx = R->nctx, snr = R->nr, self = 0;
   OpCode cop = GET_OPCODE(R->code[call]);
-  int mm = (cop != OP_CALL), nret = 0, hasloop = 0, snv = R->nv;
+  int mm = (cop != OP_CALL), nret = 0, hasloop = 0, here = R->fnhere, snv = R->nv;
   int skip = (cop >= OP_ADDI && cop <= OP_SHR);
   int index = mm && !skip && cop != OP_UNM;  /* ('__newindex' too) */
   int set = mm && ISMMSET(R->code[call]), top = off + q->maxstacksize;
   const TValue *v;
   Ctx *X;
   unsigned char *reach;
+  R->fnhere = 0;
   if (set && top < off + 3) top = off + 3;  /* (the arguments) */
   c = mm ? 2 - set : GETARG_C(R->code[call]);
   if (depth > 3 || R->nctx >= TR_MAXCTX || isvararg(q) || q->sizecode > 70 ||
@@ -5556,9 +5571,9 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
     R->code[vp] = k < q->sizecode ? renumber(q->code[k], off)
                                   : CREATE_sJ(OP_JMP, OFFSET_sJ, 0);
     R->ctxof[vp] = (short)x; R->retto[vp] = -1; R->inl[vp] = 0;
-    R->pred[vp] = 0;
+    R->pred[vp] = R->ipair[vp] = 0;
   }
-  if (cl != NULL && !upslots(R, x, lim)) goto no;
+  if ((cl != NULL || here) && !upslots(R, x, lim)) goto no;
   for (k = 0; k < q->sizecode; k++) 
     R->cold[X->start + k] = (unsigned char)never(R, X->start + k);
   R->vn += q->sizecode + 2;
@@ -5576,7 +5591,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
     OpCode op = GET_OPCODE(o);
     if (op == OP_RETURN0) nr = 0;
     else if (op == OP_RETURN1) nr = 1;
-    else if (op == OP_RETURN && !GETARG_k(o) && GETARG_C(o) == 0 &&
+    else if (op == OP_RETURN && GETARG_C(o) == 0 &&  /* ('k': nothing to close) */
              GETARG_B(o) != 0) nr = GETARG_B(o) - 1;
     else continue;
     R->retto[vp] = call + 1 + skip;
@@ -5588,8 +5603,11 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   R->inl[pc] = (short)x;
   if (R->nr < top) R->nr = top;
   for (k = 0; k < q->sizecode; k++)
-    hasloop |= GET_OPCODE(q->code[k]) == OP_FORLOOP ||
-               GET_OPCODE(q->code[k]) == OP_TFORLOOP;
+    hasloop |= GET_OPCODE(q->code[k]) == OP_TFORLOOP ? 2 :
+               GET_OPCODE(q->code[k]) == OP_FORLOOP;
+  for (k = 0; k < q->sizecode; k++)
+    if (GET_OPCODE(q->code[k]) == OP_TFORCALL && !R->cold[X->start + k])
+      R->ipair[X->start + k] = (unsigned char)isipairs(R, X->start + k);
   /* the code that is reached: no bridges, which would make the frame real, and
      no new tables beside loops, where the call costs little.  Of
      the ways of an '__index' function only that of the object at hand is
@@ -5604,7 +5622,8 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
       reach[k] = 2; d = 1;
       if (R->cold[vp]) continue;
       if (ISFUSED(R, vp)) reach[k + 1] |= 1;
-      if (op == OP_CALL && typesite(R, vp)) reach[k + 1] |= 2;
+      if (R->ipair[vp] || (op == OP_CALL && typesite(R, vp)))
+        reach[k + 1] |= 2;
       if (R->retto[vp] < 0) inlineat(R, vp, depth + 1);
       if (op == OP_RETURN || (op == OP_TAILCALL && !R->inl[vp] &&
                               GET_OPCODE(R->code[vp]) == op) ||
@@ -5634,6 +5653,9 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   } while (d);
   for (k = 0; k < q->sizecode; k++)  /* (also its loops do not count) */
     if (!reach[k]) R->cold[X->start + k] = 1;
+  /* a loop with much code inlined gains little from this, and large regions
+     get few versions */
+  if ((hasloop & 2) && R->vn - X->start > 70) goto no;
   X->pure = nret == 1 && GET_OPCODE(R->code[X->ret]) == OP_MOVE &&
             puremm(R, x);
   free(reach);
@@ -5652,7 +5674,7 @@ static int inlinefns (TR *R, int pc, int depth) {
   int a = GETARG_A(R->code[pc]), ty, k, svn = R->vn, sctx = R->nctx, snr = R->nr;
   int snv = R->nv;
   const TValue *v;
-  struct { Proto *p; LClosure *cl; } f[MAXFNS];
+  struct { Proto *p; LClosure *cl; int here; } f[MAXFNS];
   if (findfb(R, pc, a, 0) != NULL) return 0;
   R->nfn = 0;
   v = specval(R, pc, a, 0, &ty);
@@ -5665,6 +5687,7 @@ static int inlinefns (TR *R, int pc, int depth) {
   memcpy(f, R->fn, sizeof(f));
   for (k = 0; k < ty; k++) {
     int alt = R->inl[pc];
+    R->fnhere = f[k].here;
     if (!inlinefn(R, pc, depth, f[k].p, f[k].cl, a + 1, 0) ||
         (ty > 1 && R->ctx[R->inl[pc]].nups)) {
       R->inl[pc] = 0; R->nctx = sctx; R->vn = svn; R->nr = snr; R->nv = snv;
@@ -5677,7 +5700,7 @@ static int inlinefns (TR *R, int pc, int depth) {
 
 static void trycall (TR *R, int pc, int depth) {
   Instruction i = R->code[pc], next = R->code[pc + 1];
-  if (GETARG_B(i) == 0) return;
+  if (GETARG_B(i) == 0 || R->open[pc]) return;  /* (open: a builtin's) */
   if (GETARG_C(i) == 0 &&
       (GET_OPCODE(next) == OP_CALL || GET_OPCODE(next) == OP_TAILCALL) &&
       GETARG_B(next) == 0) {
