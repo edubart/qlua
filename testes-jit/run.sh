@@ -71,6 +71,7 @@ modeenv() {
   esac
 }
 MODES=$(forceseeds $MODES)
+[[ "$MODES" != *f[0-9]* ]] || TMO=${DIFF_TIMEOUT:-100}  # (more versions to compile)
 for m in $MODES; do modeenv "$m" > /dev/null || exit 2; done
 outname() { local n=${1#"$HERE"/}; n=${n#cases/}; n=${n%.lua}; echo "${n//\//.}"; }
 run1() {       # MODE FILE -> $OUT/<name>.<mode>
