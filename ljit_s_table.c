@@ -780,10 +780,8 @@ JIT_STENCIL(LEN) {
            debug.getlocal shows from a later frame over it  \
            (cases/table_deadslot_anchor.lua) */  \
         if (jit_unlikely(novariant(vt_) == LUA_TNIL) &&  \
-            !JIT_MUTATED("t1.setstr.nilval")) {  \
-          if (istpl) T_SLOW()  /* (key of a template: 'untpl') */  \
+            !JIT_MUTATED("t1.setstr.nilval"))  \
           JIT_NEXT();  \
-        }  \
         if (!istpl || (isblack(h_) && iswhite(tsvalue(JIT_KB))))  \
           sethvalue2s(L, T_CITOP, h_);  /* (else as a key not there: below) */  \
         slot_->value_ = vv_; settt_(slot_, vt_);  \
@@ -949,8 +947,8 @@ JIT_STENCIL(NEWTABLE__k)
 
 /* copy a template, when that is possible without a collection */
 JIT_STENCIL(NEWTABLE__t) {
-  const JitTpl *tpl = (const JitTpl *)JIT_U64(TPL);
-  Table *t = luaJ_h_newtpl(L, jit_unlikely(tpl->cut != NULL) ? tpl->cut : tpl);
+  JitTpl *tpl = (JitTpl *)JIT_U64(TPL);
+  Table *t = luaJ_h_newtpl(L, jit_unlikely(tpl->more != NULL) ? tpl->more : tpl);
   if (jit_likely(t != NULL)) {
     sethvalue2s(L, JIT_RA, t);
     JIT_NEXT();

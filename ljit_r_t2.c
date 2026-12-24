@@ -239,7 +239,7 @@ void luaJ_costprint (void) {  /* pieces, bytes, ns of tier 1, then tier 2 */
 void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl) {
   VTpl *d = (VTpl *)tpl;
   StkId top = L->top.p;
-  Table *t = d->tpl ? luaJ_h_newtpl(L, d->tpl) : NULL;
+  Table *t = d->tpl ? luaJ_h_newtpl(L, (JitTpl *)(uintptr_t)d->tpl) : NULL;
   int k, copy = (t != NULL);
   if (d->whole && copy) {  /* (no key begins with "__": 'newtpl'; and nothing
                                can be collected meanwhile) */

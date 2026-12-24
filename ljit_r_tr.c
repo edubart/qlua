@@ -562,8 +562,7 @@ static void *tmem (TR *R, size_t n) {
 /* the template for the NEWTABLE or SETFIELD at 'pc', or NULL */
 static const JitTpl *tplof (TR *R, int pc) {
   const JitTpl *t = PI(R, pc)->tpl;
-  if (t == NULL || t->cut == NULL) return t;
-  return pc - CT(R, pc)->start < t->cut->end ? t->cut : NULL;
+  return (t != NULL && t->more != NULL) ? t->more : t;
 }
 
 static int tagtype (const TValue *v) {
@@ -5164,8 +5163,7 @@ static int lownewt (TR *R, int pc) {
 /*
 ** One of its fields.  When the table still is as the template, but for the
 ** fields before this one, the store needs no check.  It is new to the other
-** code: what is known of tables stays.  No nil: tier 1 stores that ('untpl'),
-** and when there are more of them the next version has the bridge ('kind').
+** code: what is known of tables stays.  (After a nil it is as good as none.)
 */
 static int lowctor (TR *R, int pc) {
   Instruction i = R->code[pc];
