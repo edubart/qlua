@@ -4616,7 +4616,8 @@ static int keptslot (TR *R, int pc) {
   v = place(R, R->loop[pc], pc);
   if (v.b == 0 || v.b >> 8 < (v.op == KUPVAL ? 126 : 127)) return -1;
   v.ty = desttype(R, pc, a);
-  if (v.ty == 0) {
+  if (v.op == KUPVAL && v.key == NULL && (v.ty == TY_INT || v.ty == TY_FLT)) return -1;
+  if (v.ty == 0) {  /* ('upslot' does numbers) */
     const TValue *f = (AOUT(R, pc)[a] & W_FUN) && findfb(R, pc, a, 0) == NULL &&
                       (v.key != NULL || v.op == KUPVAL) ? specdef(R, pc, 0, &k) : NULL;
     if (f == NULL || !ttisLclosure(f)) return -1;
@@ -6064,7 +6065,7 @@ static int lowgetglob (TR *R, int pc) {
 /* the checks that hold for every inlined call of the region until the next
    bridge: it is valid, and has the stack slots and CallInfos these may need */
 static int room (TR *R, int mut) {
-  int c, k, size = R->selftop, dep = 1, mm = 0, other = 0;
+  int c, k, size = R->selftop, dep = 1, mm = 0, other = 0, level = 0;
   const char *kind = "";
   Item *t;
   Ref x = newexit(R, EX_T1, R->pc, 0, 0, 0);
@@ -6084,6 +6085,7 @@ static int room (TR *R, int mut) {
     if (c > dep) dep = c;
     mm |= y->mm | y->pcall;
     other |= (y->p != R->p);
+    level |= y->level;
   }
   if ((R->nv > 0 || R->nroom > 0) && size < R->nr) size = R->nr;
   if (luaJ_mutated("t2.room.alive")) other = 0;
@@ -6096,7 +6098,8 @@ static int room (TR *R, int mut) {
   t->pc1 = mut ? ADDR(&R->r->owner) : ADDR(&R->r->entry);
   t->x1 = x;
   if (x.v >= 0) R->exits[x.v].room = NEEDROOM(size, dep);
-  if (R->nv > 0 || R->nroom > 0) R->r->nlack = T2_LACKS;  /* (tier 1 never makes it) */
+  if (R->nv > 0 || R->nroom > 0 ||  /* (tier 1 never makes it) */
+      level) R->r->nlack = T2_LACKS;  /* (the last call of a recursion lacks it) */
   return 1;
 }
 
@@ -6683,7 +6686,8 @@ static int askway (TR *R, int pc) {
   else { x.isk = 0; x.slot = GETARG_B(R->code[pc]); y.isk = 1; }
   for (k = 0; k < 2; k++, o = &y) {
     if (o->isk || (s = srcof(R, o->slot)) >= R->nr ||
-        TYPE(R->cur[s]) != TY_UNK || peekn(R, pc, o->slot) != TY_NUM ||
+        TYPE(R->cur[s]) != TY_UNK || (R->cur[s] & (ST_VIRT | ST_FNK)) ||
+        peekn(R, pc, o->slot) != TY_NUM ||  /* (those two are not in the slot) */
         (w = addmixed(R, s)) < 0 || (R->nodes[R->n].key >> 2 * w & 3)) continue;
     R->asks = 1;
     R->cur[s] = TY_FLT;
@@ -7743,7 +7747,8 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
       R->pred[k] = R->cold[k] = R->open[k] = R->ipair[k] = 0;
     }
     R->code[dup] = R->code[pc];
-    R->code[dup + 1] = CREATE_sJ(OP_JMP, OFFSET_sJ, 0); R->retto[dup + 1] = pc + 1;
+    R->code[dup + 1] = R->code[dup + 2] = CREATE_sJ(OP_JMP, OFFSET_sJ, 0);
+    R->retto[dup + 1] = R->retto[dup + 2] = pc + 1;
   }
   R->cold[X->start + q->sizecode] = R->cold[X->start + q->sizecode + 1] = 0;
   for (k = 0; k < q->sizecode + 2; k++) {
