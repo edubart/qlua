@@ -274,6 +274,7 @@ typedef struct Ctx {
 #define TR_MAXCTX	40
 #define TR_MAXINL	900
 #define TR_MAXTRIES	20
+#define MAXWANTED	8	/* results of an inlined call */
 
 /* C functions with code in regions: 'builtins' */
 enum { MO_NONE, MO_FLOOR, MO_CEIL, MO_SQRT, MO_ABS, MO_MIN, MO_MAX, MO_ASSERT,
@@ -433,11 +434,13 @@ static const TValue *frameval (TR *R, int s) {
 }
 
 /* the slots the instruction at pc writes: 'lo' to 'hi' - 1 */
+static int wanted (TR *R, int pc);
 static void wrslots (TR *R, int pc, int *lo, int *hi) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
   int a = GETARG_A(i), n = (testAMode(op) != 0);
-  switch (op) {
+  if (R->retto[pc] >= 0) n = (op == OP_JMP) ? 0 : wanted(R, pc);
+  else switch (op) {
     case OP_CALL: case OP_VARARG: n = 256;  /* all from A */
       if (R->ipair[pc]) { a += 2; n = 2; }  /* ('lowipcall' writes A too) */
       break;
@@ -458,6 +461,14 @@ static void wrslots (TR *R, int pc, int *lo, int *hi) {
 static const TValue *specdef (TR *R, int pc, int depth, int *ty);
 static int builtin (TR *R, int pc, int depth);
 
+/* the return of an inlined function ('retto'): a MOVE of B to A and the C - 1
+   values after them, and nil for the others that are wanted ('n' in all); a
+   LOADNIL of all of them; or a JMP */
+static int wanted (TR *R, int pc) {
+  Ctx *c = CT(R, pc);
+  return c->mm ? 1 : GETARG_C(R->code[c->callpc]) - 1;
+}
+
 /* the instruction that calls the '__index' function 'c' */
 #define MMCALL(R,c)	((R)->code[(c)->callpc])
 
@@ -469,7 +480,7 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
   if (depth > 6) return NULL;
   for (q = pc - 1; q >= (R->ctxof[pc] ? CT(R, pc)->start : R->h); q--) {
     OpCode op = GET_OPCODE(R->code[q]);
-    if (R->ctxof[q] != R->ctxof[pc] || R->cold[q]) continue;
+    if (R->ctxof[q] != R->ctxof[pc] || R->cold[q] || R->retto[q] >= 0) continue;
     if (op == OP_EXTRAARG || op == OP_MMBIN || op == OP_MMBINI ||
         op == OP_MMBINK) continue;
     if (op == OP_TFORPREP && (lo = tgt(R, q, JIT_HOLE_TARGET), R->ipair[lo])) {
@@ -729,7 +740,7 @@ static int desttype (TR *R, int pc, int a) {
 
 enum { P_BRIDGE, P_TM, P_ARITH, P_UNM, P_CMP, P_MOVE, P_LOADN, P_GET, P_SET,
        P_GETFIELD, P_SETFIELD, P_GETUPV, P_SETUPV, P_FORLOOP, P_MATH,
-       P_JMP, P_INLINE, P_RETJ, P_NIL, P_COLD, P_ASSERT, P_GETGLOB,
+       P_JMP, P_INLINE, P_RET, P_COLD, P_ASSERT, P_GETGLOB,
        P_MIXMM, P_IPAIRS, P_IPCALL, P_CLOSE, P_NEWT };
 
 /* the stencil of a name, by a format with %c, %s and %d (of -9 to 99) only:
@@ -936,8 +947,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
   int xt, yt;
   Opnd x, y;
   if (pc - CT(R, pc)->start >= CT(R, pc)->n) return P_BRIDGE;  /* padding */
-  if (R->retto[pc] >= 0)
-    return op == OP_MOVE ? P_MOVE : op == OP_JMP ? P_RETJ : P_NIL;
+  if (R->retto[pc] >= 0) return P_RET;
   if (R->inl[pc]) return P_INLINE;
   if (R->cold[pc]) return P_COLD;
   if (R->ipair[pc]) return op == OP_CALL ? P_IPCALL : P_IPAIRS;
@@ -1181,7 +1191,10 @@ static void ant (TR *R) {
         changed |= addall(n, o, lo);
         if (hi < R->ns) changed |= addall(n + hi, o + hi, R->ns - hi);
       }
-      if (op == OP_MOVE) ADDW(n[GETARG_B(i)], o[a])
+      if (op == OP_MOVE) {
+        for (j = 0; j < (R->retto[pc] < 0 ? 1 : GETARG_C(i)); j++)
+          ADDW(n[GETARG_B(i) + j], o[a + j])
+      }
       else if (op == OP_GETUPVAL && !R->ctxof[pc])
         ADDW(n[R->nr + GETARG_B(i)], o[a])
       else if (op == OP_SETUPVAL)
@@ -1517,7 +1530,7 @@ static void factsafter (TR *R) {
   int lo, hi, b = getarg(R->code[pc], POS_B, SIZE_B);
   Facts f = (op == OP_MOVE || op == OP_SELF) ? R->facts[b] :
             (op == OP_GETUPVAL && !R->ctxof[pc]) ? R->facts[R->nr + b] : 0;
-  if (R->inl[pc] || luaJ_mutated("t2.fact.slot")) return;
+  if (R->inl[pc] || R->retto[pc] >= 0 || luaJ_mutated("t2.fact.slot")) return;
   wrslots(R, pc, &lo, &hi);
   f &= ~newvalues(R, lo, hi);
   if (f) R->facts[a + (op == OP_SELF)] = f;
@@ -2900,14 +2913,30 @@ static int lowmm (TR *R, int pc) {
   return fall(R, c->start);
 }
 
-/* the return of an inlined function: R[a] := R[b] */
-static int lowret (TR *R, int pc, int a, int b) {
-  Ctx *c = CT(R, pc);
-  int q = c->callpc;
+/* the return of an inlined function: the results are above their places, so
+   each is taken before it may be overwritten */
+static int lowret (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  int a = GETARG_A(i), b = GETARG_B(i), k, n = wanted(R, pc);
+  int have = GET_OPCODE(i) == OP_MOVE ? GETARG_C(i) : 0, q = CT(R, pc)->callpc;
+  if (GET_OPCODE(i) == OP_JMP) n = 0;
   if (R->open[q] && R->mode == M_EMIT && !luaJ_mutated("t2.open.rettop") &&
       slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
-  if (!c->mm || GET_OPCODE(R->code[q]) != OP_SELF) return lowmove(R, pc, a, b);
-  return copyslot(R, a, b) && foundmethod(R, q) && fall(R, R->retto[pc]);
+  for (k = 0; k < n; k++) {
+    if (k < have) {
+      if (R->mode == M_MARK && srcof(R, b + k) != a + k && inreg(R, b + k))
+        R->gain += R->w;
+      if (!copyslot(R, a + k, b + k)) return 0;
+    }
+    else {
+      if (!defmem(R, a + k)) return 0;
+      if (R->mode == M_EMIT && slotitem(R, JIT_ST_tr_nil, a + k) < 0) return 0;
+      newvalues(R, a + k, a + k + 1);
+    }
+  }
+  if (CT(R, pc)->mm && GET_OPCODE(R->code[q]) == OP_SELF &&
+      !foundmethod(R, q)) return 0;
+  return fall(R, R->retto[pc]);
 }
 
 static int lowself (TR *R, int pc) {
@@ -3593,8 +3622,7 @@ static int lower (TR *R, int n) {
           (!y.isk && !opreg(R, &y, y.slot, -1))) return 0;
       return compare(R, pc, cd, ge ? &y : &x, ge ? &x : &y, k, J);
     }
-    case P_MOVE: return R->retto[pc] >= 0 ? lowret(R, pc, a, b)
-                                          : lowmove(R, pc, a, b);
+    case P_MOVE: return lowmove(R, pc, a, b);
     case P_LOADN: {
       if (!(AOUT(R, pc)[a] & W_NUM)) return memop(R, pc);
       if (op == OP_LOADK) opk(&x, &KT(R, pc)[GETARG_Bx(i)]);
@@ -3621,11 +3649,7 @@ static int lower (TR *R, int n) {
                                        : lowgetupval(R, pc);
     case P_INLINE: return op == OP_CALL ? lowinline(R, pc) :
                           op == OP_SELF ? lowself(R, pc) : lowmm(R, pc);
-    case P_RETJ: return fall(R, R->retto[pc]);
-    case P_NIL:
-      if (!defmem(R, a)) return 0;
-      if (R->mode == M_EMIT && slotitem(R, JIT_ST_tr_nil, a) < 0) return 0;
-      return fall(R, R->retto[pc]);
+    case P_RET: return lowret(R, pc);
     case P_SETUPV: return lowsetupval(R, pc);
     case P_FORLOOP: return lowforloop(R, pc);
     case P_MATH: return lowmath(R, pc);
@@ -4207,12 +4231,13 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
     if (op == OP_RETURN0) nr = 0;
     else if (op == OP_RETURN1) nr = 1;
     else if (op == OP_RETURN && !GETARG_k(o) && GETARG_C(o) == 0 &&
-             (GETARG_B(o) == 1 || GETARG_B(o) == 2)) nr = GETARG_B(o) - 1;
+             GETARG_B(o) != 0) nr = GETARG_B(o) - 1;
     else continue;
     R->retto[vp] = pc + 1;
     if (c == 1) R->code[vp] = CREATE_sJ(OP_JMP, OFFSET_sJ, 0);
     else if (nr == 0) R->code[vp] = CREATE_ABCk(OP_LOADNIL, a, 0, 0, 0);
-    else R->code[vp] = CREATE_ABCk(OP_MOVE, a, GETARG_A(o), 0, 0);
+    else R->code[vp] = CREATE_ABCk(OP_MOVE, a, GETARG_A(o),
+                                   nr < c - 1 ? nr : c - 1, 0);
   }
   R->inl[pc] = (short)x;
   if (R->nr < off + q->maxstacksize) R->nr = off + q->maxstacksize;
@@ -4284,7 +4309,7 @@ static void trycall (TR *R, int pc, int depth) {
     }
     return;
   }
-  if (GETARG_B(i) == 0 || (GETARG_C(i) != 1 && GETARG_C(i) != 2) ||
+  if (GETARG_B(i) == 0 || GETARG_C(i) == 0 || GETARG_C(i) > MAXWANTED + 1 ||
       findfb(R, pc, a, 0) != NULL) return;
   v = specval(R, pc, a, 0, &ty);
   if (v != NULL && ttisLclosure(v))
