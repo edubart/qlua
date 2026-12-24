@@ -2894,18 +2894,18 @@ static int vbridge (TR *R, int pc) {
 static int bridge (TR *R, int pc) {
   int s, it = -1;
   for (s = R->ctxof[pc]; s != 0; s = R->ctx[s].parent) {
-    if (R->ctx[s].nups && !luaJ_mutated("t2.call.upbridge")) {
-      /* it may give the closure other upvalues ('upslots'): the same */
-      int q = R->ctx[s].at;
-      Ref x = newexit(R, EX_GUARD, pc, q, GETARG_A(R->code[q]), 0);
-      return R->mode != M_EMIT || jump(R, x);
-    }
     if (R->ctx[s].mm && !luaJ_mutated("t2.mm.bridge")) {
       /* what the bridge calls may yield, which makes the frame of the
          '__index' function CIST_FRESH: its code must not come back here.
          Leave, and do not inline it again */
       int q = R->ctx[s].callpc;
       Ref x = newexit(R, EX_GUARD, pc, q, GETARG_A(R->code[q]), 3);
+      return R->mode != M_EMIT || jump(R, x);
+    }
+    if (R->ctx[s].nups && !luaJ_mutated("t2.call.upbridge")) {
+      /* it may give the closure other upvalues ('upslots'): the same */
+      int q = R->ctx[s].at;
+      Ref x = newexit(R, EX_GUARD, pc, q, GETARG_A(R->code[q]), 0);
       return R->mode != M_EMIT || jump(R, x);
     }
   }
@@ -3686,6 +3686,24 @@ static int foundmethod (TR *R, int pc) {
   return 1;
 }
 
+/* the function of context 'c' in slot 's' (in memory: in 'a') has its upvalues
+   where 'upslots' saw them */
+static int chkups (TR *R, int pc, const Ctx *c, int s, int a) {
+  int i, j, k, it;
+  if (c->nups == 0 || hasfact(R, s, i = layoutof(R, 0, UPSKEY(c), LY_UPS)))
+    return 1;
+  if ((k = memof(R, a)) < 0) return 0;
+  for (j = 0; j < c->nups && R->mode == M_EMIT; j++) {
+    it = slotitem(R, JIT_ST_tr_chkup, k);
+    if (!(c->mm ? exititem(R, it, leavenode(R, pc)) : guarditem(R, it, pc, a, 0)))
+      return 0;
+    R->items[it].a = (uint32_t)c->ups[j].b;
+    R->items[it].rb = (uint32_t)c->ups[j].slot * (uint32_t)sizeof(StackValue);
+  }
+  newfact(R, s, i);
+  return 1;
+}
+
 static int room (TR *R, int mut);
 
 /*
@@ -3719,6 +3737,7 @@ static int lowmm (TR *R, int pc) {
   if (s < R->nr && R->cur[s] == 0) R->cur[s] = TY_TAB;
   R->cur[f] = R->cur[f + 2] = 0;
   newvalues(R, f, f + 3 + set);
+  if (!chkups(R, pc, c, f, f)) return 0;
   if (set && GETARG_k(i)) {
     R->cur[f + 3] = 0;
     if (R->mode == M_EMIT) {
@@ -3774,6 +3793,7 @@ static int lowoper (TR *R, int pc) {
   if (!virt && s < R->nr && R->cur[s] == 0) R->cur[s] = TY_TAB;
   R->cur[f] = 0;
   newvalues(R, f, f + 3);
+  if (!chkups(R, pc, c, f, f)) return 0;
   /* its arguments */
   if (!copyslot(R, n + flip, b)) return 0;
   n += !flip;
@@ -4321,17 +4341,7 @@ static int lowinline (TR *R, int pc) {
     }
     newfact(R, s, i);
   }
-  if (c->nups && !hasfact(R, s, i = layoutof(R, 0, UPSKEY(c), LY_UPS))) {
-    int j, k = memof(R, a);
-    if (k < 0) return 0;
-    for (j = 0; j < c->nups && R->mode == M_EMIT; j++) {
-      it = slotitem(R, JIT_ST_tr_chkup, k);
-      if (!guarditem(R, it, pc, a, 0)) return 0;
-      R->items[it].a = (uint32_t)c->ups[j].b;
-      R->items[it].rb = (uint32_t)c->ups[j].slot * (uint32_t)sizeof(StackValue);
-    }
-    newfact(R, s, i);
-  }
+  if (!chkups(R, pc, c, s, a)) return 0;
   if (GET_OPCODE(R->code[pc]) == OP_TFORCALL) {
     if (!copyslot(R, a + 5, a + 3) || !copyslot(R, a + 4, a + 1) ||
         !copyslot(R, a + 3, a)) return 0;
@@ -5591,7 +5601,7 @@ static int upslots (TR *R, int x, int lim) {
       s = (int)((const StackValue *)v - R->base);
     }
     for (j = 0; j < X->nups && X->ups[j].b != b; ) j++;
-    if (X->mm || s >= lim || j == MAXUPS) return 0;
+    if (s >= lim || j == MAXUPS) return 0;
     X->ups[j].b = (short)b; X->ups[j].slot = (short)s;
     if (j == X->nups) X->nups++;
     if (op == OP_GETUPVAL)
@@ -5769,7 +5779,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   /* a loop with much code inlined gains little from this, and large regions
      get few versions */
   if ((hasloop & 2) && R->vn - X->start > 70) goto no;
-  X->pure = nret == 1 && GET_OPCODE(R->code[X->ret]) == OP_MOVE &&
+  X->pure = nret == 1 && X->nups == 0 && GET_OPCODE(R->code[X->ret]) == OP_MOVE &&
             puremm(R, x);
   free(reach);
   return 1;
