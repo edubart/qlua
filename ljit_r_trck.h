@@ -345,7 +345,8 @@ static void ckkeptis (TR *R, Val *L, const State *d, int k) {
       v->op ? vint((lua_Integer)v->c) : ckfixed(L, d, v->c));
 }
 
-/* 'notab': the place of this store to an item had no table */
+/* 'notab': the place of this store to an item had no table.  (SETLIST fills a
+   table that is as young as this turn: none of theirs) */
 static void ckkept (Ck *K, const Val *B, Val *A, int notab) {
   TR *R = K->R;
   Instruction i = R->code[K->pc];
@@ -363,8 +364,9 @@ static void ckkept (Ck *K, const Val *B, Val *A, int notab) {
   for (k = 0; k < R->nkept; k++) {
     const Kept *v = &R->kept[k];
     ckkeptis(R, A, NULL, k);
-    if (plan == P_BRIDGE || (plain && (op == OP_SETLIST || (set && plan != P_SET) ||
+    if (plan == P_BRIDGE || (plain && ((set && plan != P_SET) ||
         (set && v->key == NULL && !(notab && v->ty == TY_TAB)) ||
+        (op == OP_CALL && v->key == NULL && setsitem(tmst(R, K->pc))) ||
         (SETSFIELD(i) && key == v->key))))  /* (in the table itself) */
       A[KEPT(R) + k] = vnew(K->pc, KEPT(R) + k);
   }
