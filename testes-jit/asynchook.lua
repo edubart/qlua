@@ -138,6 +138,11 @@ scenario("return", function (...)
   local a, b = inner(...)
   return a + b
 end, "r", 0, false)
+scenario("return2", function (...)
+  local function inner (x) local t = {x}; return #t, t[1] end
+  local a, b = inner(...)
+  return a + b
+end, "r", 0, false)
 
 -- CALL intrinsics: with hooks the C function must be called (call hook)
 scenario("sqrt", function (...)

@@ -68,6 +68,7 @@ local function dump (f, ...)
   end}), ...)
   return table.concat(o, "|")
 end
+collectgarbage(); collectgarbage("stop")  -- (a collection clears dead slots)
 case("dead", function ()
   local function f (t, a, b, c, d) local r = a .. b .. c .. d; local x = t.x; return r end
   local function g (t, a, b) local r = a .. b; local x = t.x; return r end
@@ -76,7 +77,7 @@ case("dead", function ()
          dump(g, "", "b"), dump(g, "a", ""), dump(g, "a", 5)
 end)
 -- memory: the same objects are made
-collectgarbage(); collectgarbage("stop")
+collectgarbage()
 for r = 1, 3 do
   local t = {}
   for i = 1, 100 do t[i] = "s" .. r .. "_" .. i end

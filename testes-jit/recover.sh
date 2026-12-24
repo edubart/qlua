@@ -14,8 +14,8 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 LUA=$HERE/.build/release/lua V=
 while [ $# -gt 0 ]; do case "$1" in --lua) LUA=$(realpath "$2"); shift ;; -v) V=1 ;; *) sed -n 2,13p "$0"; exit 2 ;; esac; shift; done
 [ -x "$LUA" ] || { echo "recover: no $LUA"; exit 2; }
-KNOWN="|assert: back|global: back|__index function: back|library function in callees: back|library function in callees: own|Lua function: back|Lua function: other|method: back|method: other|"
-SLOW="|ipairs: back|argument: back|field load: back|field store: back|upvalue: back|"
+KNOWN="|assert: back|global: back|__index function: back|Lua function: back|Lua function: other|method: back|method: other|"
+SLOW="|library function in callees: back|library function in callees: own|ipairs: back|argument: back|field load: back|field store: back|upvalue: back|"
 entries() { LUA_JIT_STATS=1 timeout 60 "$LUA" "$HERE/recover.lua" "$@" 2>&1 | sed -n 's/.*; entries \([0-9]*\);.*/\1/p'; }
 # (on the CPU where it is just now: perf counts wrong when a process changes
 # between CPUs of two kinds)

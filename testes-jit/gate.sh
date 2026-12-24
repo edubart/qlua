@@ -127,7 +127,7 @@ done
 TB=$(date +%s.%N)
 
 # ---------------------------------------------------------------- jobs
-ALLFILES=$(cd "$BUILD/${OKCFG# }" 2>/dev/null && cd testes && timeout 10 ../lua "$HERE/suite.lua") ||
+ALLFILES=$(set -- $OKCFG; cd "$BUILD/$1/testes" 2>/dev/null && timeout 10 ../lua "$HERE/suite.lua") ||
   ALLFILES=$(cd "$SRC/testes" && timeout 10 lua "$HERE/suite.lua" 2>/dev/null)
 [ -n "$FILES" ] || FILES=$ALLFILES
 RES="$BUILD/logs/results.$$"; : > "$RES"; trap 'rm -f "$RES"' EXIT

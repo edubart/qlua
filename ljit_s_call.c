@@ -47,8 +47,8 @@ LUAJ_HELPER void luaJ_h_return (lua_State *L, CallInfo *ci, StkId ra,
                                 int n, int nparams1, int k);
 LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_rethook (lua_State *L, CallInfo *ci,
-                                             StkId base, StkId ra, int n)
-                                             LUAJ_COLD;
+                                             StkId base, StkId ra, int n,
+                                             int nparams1) LUAJ_COLD;
 
 
 /*
@@ -216,21 +216,20 @@ JIT_STENCIL(TAILCALL__b0) {
 ** with the trap set.  RET_HOOKED: luaD_poscall done; continue as lvm.c's
 ** label 'ret' does: leave the driver (fresh frame) or let the
 ** interpreter go on in the caller (J_CONT with hooks on: trap = 1).
-** RET_WITHHOOK(n): lvm.c's RETURN0/RETURN1 hook path ('n' results; never
-** a vararg frame or open upvalues: those return through OP_RETURN),
-** TAIL-called (luaJ_h_rethook, ljit_r_call.c) so that RETURN0/RETURN1
+** RET_WITHHOOK(n,nparams1): the hook path of the others ('n' results; never
+** open upvalues), TAIL-called (luaJ_h_rethook, ljit_r_call.c) so that they
 ** need no stack frame on their hot path.
 */
 #define RET_HOOKED()  \
-  JIT_TAILHELPER(luaJ_h_rethook)(L, ci, base, NULL, -1)
-#define RET_WITHHOOK(n)  \
+  JIT_TAILHELPER(luaJ_h_rethook)(L, ci, base, NULL, -1, 0)
+#define RET_WITHHOOK(n,nparams1)  \
   { JIT_SAVEPC();  \
-    JIT_TAILHELPER(luaJ_h_rethook)(L, ci, base, JIT_RA, (n)); }
+    JIT_TAILHELPER(luaJ_h_rethook)(L, ci, base, JIT_RA, (n), (nparams1)); }
 
 
 /*
-** OP_RETURN (general case): 'luaJ_h_return' does everything up to and
-** including 'luaD_poscall'.
+** OP_RETURN with upvalues or variables to close: 'luaJ_h_return' does
+** everything up to and including 'luaD_poscall'.
 */
 JIT_STENCIL(RETURN) {
   JIT_SAVEPC();
@@ -243,12 +242,35 @@ JIT_STENCIL(RETURN) {
 }
 
 
+/* OP_RETURN without them: the results move as in 'genmoveresults' (ldo.c) */
+JIT_STENCIL(RETURN__simple) {
+  StkId ra = JIT_RA, res = base - 1;
+  l_uint32 cs = ci->callstatus;
+  CallInfo *pci = ci->previous;
+  int nparams1 = (int)JIT_U32(C);
+  int n = JIT_U32(B) ? (int)JIT_U32(B) - 1 : (int)(L->top.p - ra);
+  int i, wanted = get_nresults(cs);
+  if (jit_unlikely(L->hookmask) && !JIT_MUTATED("t1.retn.hook"))
+    RET_WITHHOOK(n, nparams1);
+  if (nparams1 && !JIT_MUTATED("t1.retn.vararg"))
+    res -= ci->u.l.nextraargs + nparams1;
+  if (wanted < 0) wanted = n;
+  for (i = 0; i < wanted && i < n; i++)
+    setobjs2s(L, res + i, ra + i);
+  for (; i < wanted && !JIT_MUTATED("t1.retn.nilfill"); i++)
+    setnilvalue2s(res + i);
+  L->ci = pci;  /* back to caller */
+  L->top.p = res + wanted;
+  JIT_RETURNTO(cs, pci, res + 1);
+}
+
+
 JIT_STENCIL(RETURN0) {
   l_uint32 cs;
   CallInfo *pci;
   int nres;
   if (jit_unlikely(L->hookmask) && !JIT_MUTATED("t1.ret0.hook"))
-    RET_WITHHOOK(0);
+    RET_WITHHOOK(0, 0);
   cs = ci->callstatus;
   pci = ci->previous;
   nres = get_nresults(cs);
@@ -265,7 +287,7 @@ JIT_STENCIL(RETURN1) {
   CallInfo *pci;
   int nres;
   if (jit_unlikely(L->hookmask) && !JIT_MUTATED("t1.ret1.hook"))
-    RET_WITHHOOK(1);
+    RET_WITHHOOK(1, 0);
   cs = ci->callstatus;
   pci = ci->previous;
   L->ci = pci;  /* back to caller */

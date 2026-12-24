@@ -3,7 +3,7 @@
 -- already checked, or a copy done late, is forgotten on the way to code
 -- planned with it: that code is compiled without it (point t2.edge.fact).
 -- It was refused for good; pinned below: nothing is refused for "state".
--- decide: inlined: compiled 5,
+-- decide: inlined: compiled 8,
 local U1 = 0
 local C = {}
 C.__index = C

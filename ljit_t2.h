@@ -119,6 +119,7 @@ typedef struct JitT2Stats {
   unsigned long ninlcomp, ninlent;  /* regions with an inlined body: compiled,
                                        entries */
   int off;  /* LUA_JIT_TIER=1: no region is compiled */
+  void *mem;  /* kept from one compilation to the next (ljit_r_tr.c), or NULL */
 } JitT2Stats;
 
 /* how a virtual table (ljit_r_virt.h) gets real */
