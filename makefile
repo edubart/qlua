@@ -199,8 +199,7 @@ ifeq ($(JIT_ARCH),riscv64)
 ljit.o: override CFLAGS+= -fcf-protection=none
 endif
 ifeq ($(LTO)/$(TESTS),1/)
-# (more inlining than by default: 1% fewer cycles for 106 KB)
-LTO_INLINE= --param=inline-unit-growth=80
+LTO_INLINE= --param=inline-unit-growth=400
 LTO_CFLAGS= -O3 -flto=auto -ffat-lto-objects $(LTO_INLINE)
 LTO_LDFLAGS= -flto=auto $(LTO_INLINE)
 ifneq ($(CLANG),)  # (only ELF objects are of both kinds, and lld links them)
@@ -208,6 +207,18 @@ LTO_LDFLAGS= $(if $(and $(findstring linux,$(MACHINE)), \
 	$(findstring /,$(shell $(CC) -print-prog-name=ld.lld))), \
 	-flto=thin -ffat-lto-objects -fuse-ld=lld)
 LTO_CFLAGS= -O3 $(filter -flto% -ffat%,$(LTO_LDFLAGS))
+endif
+ifeq ($(CLANG),)
+# What runs with the program is inlined more than by default, and as
+# ljit_inline.h says: 5% fewer instructions in everyday programs for 500 KB.
+INLINE_O= lapi.o lauxlib.o lbaselib.o ldo.o lfunc.o lgc.o lmem.o lobject.o \
+	lstring.o lstrlib.o ltable.o ltablib.o ltm.o lvm.o $(addprefix ljit_r_, \
+	arith.o call.o intr.o lib.o load.o loop.o mm.o table.o)
+$(INLINE_O): override CFLAGS+= --param=max-inline-insns-auto=100 \
+	--param=max-inline-insns-single=600 --param=inline-min-speedup=5 \
+	--param=large-function-growth=400 --param=large-stack-frame-growth=5000
+lstring.o lstrlib.o ltable.o: override CFLAGS+= -include ljit_inline.h \
+	-DINLINE_$(*F)
 endif
 # ljit.c declares the functions that stencils call as data under their
 # assembler names, which LTO rejects as conflicting declarations.
