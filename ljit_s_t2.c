@@ -861,31 +861,11 @@ T2_STENCIL(t2_sbyte_##d##_##nm) {  \
 #define SBYTE_S(d,s)	SBYTE(d, s, I(s))
 #define SBYTE_D(x,d)  T2_IR(SBYTE_S, d) SBYTE(d, m, ivalue(JIT_vRA))
 T2_ID(SBYTE_D, x)
-/* R[A] = the string of the character at position Is of the string in slot RB,
-   in Lua's cache of strings, else found where 'internshrstr' (lstring.c) would,
-   without a step of the collector that is due; CALLST: the seed of the hashes */
+/* R[A] = the string of the character at position Is of the string in slot RB */
 #define SCHAR(x,i)  \
 T2_STENCIL(tr_schar_##i) {  \
-  const TString *s = tsvalue(JIT_vRB);  \
-  global_State *g = G(L);  \
-  TString *c, **known;  \
-  size_t k = (size_t)I(i);  /* (not one from the end) */  \
-  unsigned b;  \
-  T2_X0IF(k - 1 >= tsslen(s), "t2.char.range")  \
-  b = cast_uchar(getstr(s)[k - 1]);  \
-  known = &g->strcache[0][0] + b % (STRCACHE_N * STRCACHE_M);  \
-  c = *known;  \
-  if ((jit_unlikely(c->shrlen != 1) && !JIT_MUTATED("t2.char.len")) ||  \
-      jit_unlikely(cast_uchar(getshrstr(c)[0]) != b)) {  \
-    unsigned h = luaS_hashchar(JIT_U32(CALLST), b);  \
-    for (c = g->strt.hash[lmod(h, g->strt.size)]; ; c = c->u.hnext) {  \
-      if (jit_unlikely(c == NULL)) T2_GOTO(X0);  \
-      if (cast_uchar(getshrstr(c)[0]) == b && c->shrlen == 1) break;  \
-    }  \
-    T2_X0IF(isdead(g, c), "t2.char.dead")  \
-    *known = c;  \
-  }  \
-  T2_X0IF(JIT_GCDUE(g), "t2.char.gc")  \
+  TString *c = jit_charstr(G(L), tsvalue(JIT_vRB), I(i));  \
+  if (jit_unlikely(c == NULL)) T2_GOTO(X0);  \
   JIT_vRA->value_.gc = obj2gco(c); settt_(JIT_vRA, ctb(LUA_VSHRSTR));  \
   T2_NEXT(); }
 T2_IS(SCHAR, x)
