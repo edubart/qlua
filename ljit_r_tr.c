@@ -3816,7 +3816,6 @@ static const Table *vclass (TR *R, int k);
 static int foundmethod (TR *R, int pc);
 static int foundglob (TR *R, int pc);
 static int factof (TR *R, int s, int ty);
-static int getter (TR *R, int pc, int is, const LClosure **g);
 static int setconst (TR *R, int a, const TValue *v);
 static int getfact (TR *R, int pc, uint32_t b, const void *cl, const LClosure **g);
 static int isclosure (TR *R, int s, const LClosure *cl, Ref w);
@@ -4567,7 +4566,6 @@ static int endsums (TR *R, int pc) {
 static int keptslot (TR *R, int pc) {
   Instruction i = R->code[pc];
   Kept v;
-  const LClosure *g;
   int k, m = -1, a = GETARG_A(i);
   if (GET_OPCODE(i) == OP_MUL || GET_OPCODE(i) == OP_ADD) return keptsum(R, pc);
   if (R->same[pc] > 2) return kepttab(R, pc);
@@ -4576,8 +4574,6 @@ static int keptslot (TR *R, int pc) {
   if (v.b == 0 || v.b >> 8 < (v.op == KUPVAL ? 126 : 127)) return -1;
   v.ty = desttype(R, pc, a);
   if (v.op == KUPVAL && v.key == NULL && (v.ty == TY_INT || v.ty == TY_FLT)) return -1;
-  if (v.op == KUPVAL && v.key == NULL && v.b >> 8 == KCLOSURE >> 8 &&  /* (not needed) */
-      getter(R, pc, (int)(v.b & 0xff) - 1, &g) < MAXFACTS) return -1;
   if (v.ty == 0) {  /* ('upslot' does numbers) */
     const TValue *f = (AOUT(R, pc)[a] & W_FUN) && findfb(R, pc, a, 0) == NULL &&
                       (v.key != NULL || v.op == KUPVAL) ? specdef(R, pc, 0, &k) : NULL;
@@ -5176,17 +5172,6 @@ static int getfact (TR *R, int pc, uint32_t b, const void *cl, const LClosure **
       (v = specdef(R, pc, 0, &ty)) == NULL || !ttisLclosure(v)) return MAXFACTS;
   *g = clLvalue(v);
   return layoutcl(R, b, R->layout[k].key, cl, LY_GET, *g);
-}
-
-/* ... if the GETUPVAL at 'pc', of the closure of layout 'is', gets the table for such
-   a GETTABLE that follows */
-static int getter (TR *R, int pc, int is, const LClosure **g) {
-  Instruction i = R->code[pc], j = R->code[pc + 1];
-  int a = GETARG_A(i);
-  return GET_OPCODE(j) == OP_GETTABLE && (R->plan[pc + 1] == P_TM ||
-         R->plan[pc + 1] == P_GETKEY) && GETARG_A(j) == a && GETARG_B(j) == a &&
-         GETARG_C(j) != a ? getfact(R, pc + 1, (uint32_t)GETARG_B(i),
-                                    R->layout[is].key, g) : MAXFACTS;
 }
 
 /*
@@ -5853,12 +5838,17 @@ static int lowgetupval_c (TR *R, int pc) {
   const LClosure *g;
   int is = factof(R, f, LY_IS);
   if (is < MAXFACTS) {
-    if (hasfact(R, ROOM(R), getter(R, pc, is, &g))) {
+    const void *cl = R->layout[is].key;
+    Instruction j = R->code[pc + 1];
+    if (GET_OPCODE(j) == OP_GETTABLE && (R->plan[pc + 1] == P_TM ||
+        R->plan[pc + 1] == P_GETKEY) && GETARG_A(j) == a &&
+        GETARG_B(j) == a && GETARG_C(j) != a &&
+        hasfact(R, ROOM(R), getfact(R, pc + 1, (uint32_t)GETARG_B(i), cl, &g))) {
       if (!setclosure(R, a, g)) return 0;
       R->selff = R->facts[a];
       return fall(R, pc + 2);
     }
-    is = layoutof(R, (uint32_t)GETARG_B(i), R->layout[is].key, LY_FROM);
+    is = layoutof(R, (uint32_t)GETARG_B(i), cl, LY_FROM);
   }
   if (ty == TY_TAB && to == a) ty = 0;
   if (ty != 0 && to == a) k = upslot(R, pc, GETARG_B(i), W_NUM, R->loop[pc]);
