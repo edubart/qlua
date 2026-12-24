@@ -384,7 +384,7 @@ JIT_STENCIL(CALL__mabs) {
 /*
 ** 'type(v)' (luaB_type of lbaselib.c) and 'math.type(x)' (math_type of
 ** lmathlib.c), the same name, with one argument: the string that is pushed, if
-** it exists (the real call creates it) and 'lua_pushstring' would collect nothing.
+** 'lua_pushstring' would collect nothing.
 */
 JIT_STENCIL(CALL__itype) {
   INTR_PRE
@@ -400,8 +400,7 @@ JIT_STENCIL(CALL__itype) {
       if (!ttisnumber(x)) MATH_RETNIL()
       nm = ttisinteger(x) ? NM_INTEGER : NM_FLOAT;
     }
-    T2_KEEP(r = luaJ_h_findname(L, nm))
-    if (jit_unlikely(r == NULL)) goto slow;
+    r = luaJ_name(L, nm);
     setsvalue2s(L, top, r);  /* (the library's push: debug.getlocal sees it) */
     setsvalue2s(L, ra, r);
     goto done;
@@ -575,7 +574,7 @@ JIT_STENCIL(CALL__next1) {
   MATH_END
 }
 
-/* getmetatable(x), if no key of the metatable has the hash of "__metatable".
+/* getmetatable(x), if the metatable has no "__metatable".
    The library looks for that string: a GC point */
 JIT_STENCIL(CALL__getmt) {
   MATH_BEGIN("getmetatable")
@@ -584,9 +583,9 @@ JIT_STENCIL(CALL__getmt) {
                       G(L)->mt[ttype(x)];
     if (mt == NULL) MATH_RETNIL()
     if (!JIT_GCDUE(G(L)) || JIT_MUTATED("t1.im.getmetatable.gc")) {
-      unsigned h = ((const JitHint *)(const void *)G(L)->jit)->hash[NM_META];
-      const Node *n = MAINPOS(mt, h);
-      while (!keyisshrstr(n) || keystrval(n)->hash != h ||
+      const TString *k = luaJ_name(L, NM_META);
+      const Node *n = MAINPOS(mt, k->hash);
+      while (!keyisshrstr(n) || keystrval(n) != k ||
              JIT_MUTATED("t1.im.getmetatable.field")) {
         if (jit_likely(gnext(n) == 0)) {
           PUSHED(sethvalue(L, s2v(top + 1), mt); setnilvalue(s2v(top + 2));
