@@ -3,7 +3,8 @@
 -- 'small' and box.f, and so checks at its entry what holds for all its
 -- calls.  'swap', called by the first version, frees the function of box.f,
 -- puts another at (now and then) its address and gives a float: the link
--- must not lead to the old body.
+-- must not lead to the old body.  (No collection while new functions are made:
+-- else none of them gets the address.)
 local function mk (k)
   return load("return function (x) return x * 2 + " .. k .. " end")()
 end
@@ -14,12 +15,12 @@ local function swap (i, ...)
   if i ~= 5 then return 1 end
   box.f = nil
   collectgarbage(); collectgarbage()
-  local keep = {}
+  local keep = {}; collectgarbage("stop")
   for k = 1, nth do box.f = mk(1000); keep[k] = box.f end
-  return 1.5
+  collectgarbage("restart"); return 1.5
 end
 for i = 1, 2000 do swap(1) end        -- (compiled: it returns into the region)
-for t = 1, 24 do
+for t = 1, 60 do
   nth = t
   local F = load[[
     return function (n, g, box, ...)
