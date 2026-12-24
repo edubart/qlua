@@ -269,6 +269,13 @@ static unsigned char *mapnear (const void *anchor) {
 }
 
 
+/* 2^64 / (2^k - 1), rounded up; 0 when the divisor is 1 (see 'jit_hashmod') */
+#define MODK(k)	((k) < 2 ? 0 : UINT64_MAX / (((uint64_t)1 << (k)) - ((k) > 1)) + 1)
+#define MODK4(k)	MODK(k), MODK(k + 1), MODK(k + 2), MODK(k + 3)
+const uint64_t luaJ_modk[32] = { MODK4(0), MODK4(4), MODK4(8), MODK4(12),
+  MODK4(16), MODK4(20), MODK4(24), MODK4(28) };
+
+
 /* does a call from anywhere in the arena reach 'p'? */
 static int reachable (JitState *js, const void *p) {
   int64_t d1 = (int64_t)((uintptr_t)p - (uintptr_t)js->arena);

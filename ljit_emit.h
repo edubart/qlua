@@ -480,6 +480,9 @@ LUAJ_HELPER void luaJ_h_moreroom (lua_State *L, CallInfo *ci,
                                   const Instruction *pc, int top, int need,
                                   struct JitT2Ref *r);
 
+/* for the main position of integers and objects: 'jit_hashmod' */
+LUAI_DDEC(const uint64_t luaJ_modk[32];)
+
 /* functions of the libraries whose address compiled code compares */
 #define JIT_LIBFN(n)	LUAI_FUNC int luaJ_##n (lua_State *L);
 LUAI_FUNC int luaJ_finishpcall (lua_State *L, int status, lua_KContext extra);
