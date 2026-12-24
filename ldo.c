@@ -35,6 +35,7 @@
 
 #if defined(LUA_USE_JIT)
 #include "ljit.h"
+#define luaV_execute(L,ci)	luaJ_execute(L,ci)
 #endif
 
 

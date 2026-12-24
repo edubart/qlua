@@ -194,6 +194,17 @@ LUAI_FUNC void luaJ_mmunwind (lua_State *L);
 
 
 /*
+** luaV_execute for ldo.c: compiled code runs without it, unless it stops
+** before it is done: then luaV_execute goes on from its tagged result.
+*/
+#define luaJ_execute(L,ci)  \
+	{ uintptr_t r_ = cast(uintptr_t, ci);  \
+	  if ((L)->hookmask != 0 || ci_func(ci)->p->jit_entry == NULL ||  \
+	      ((r_ = luaJ_run(L, ci)) & J_TAGMASK) != J_DONE)  \
+	    (luaV_execute)(L, cast(CallInfo *, r_)); }
+
+
+/*
 ** Hooks in luaV_execute (lvm.c); like lvm.c's own macros they use its
 ** locals (L, ci, cl, pc).
 **

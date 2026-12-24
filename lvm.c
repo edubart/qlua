@@ -1235,6 +1235,10 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
 #if LUA_USE_JUMPTABLE
 #include "ljumptab.h"
 #endif
+#if defined(LUA_USE_JIT)
+  uintptr_t r = cast(uintptr_t, ci);
+  if (r & J_TAGMASK) goto jit_result;  /* (from luaJ_execute, ljit.h) */
+#endif
  startfunc:
   trap = cast_int(L->hookmask);
  returning:  /* trap already set */
@@ -2031,8 +2035,9 @@ void luaV_execute (lua_State *L, CallInfo *ci) {
  jit_condback:  /* a backward conditional jump (see ljit.h) */
   if (luaJ_vmbackedge()) goto jit_enter;
   goto interpret;
- jit_enter: {  /* run compiled code of 'ci' from its 'savedpc' */
-    uintptr_t r = luaJ_run(L, ci);
+ jit_enter:  /* run compiled code of 'ci' from its 'savedpc' */
+  r = luaJ_run(L, ci);
+ jit_result: {
     ci = cast(CallInfo *, r & ~J_TAGMASK);
     switch (r & J_TAGMASK) {
       case J_DONE:  /* the fresh frame of this driver returned */
