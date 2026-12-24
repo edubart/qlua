@@ -1,6 +1,6 @@
 -- tier 2: a global of an inlined callee whose '_ENV' is a local of the function
 -- that runs the region (debug.upvaluejoin), kept as a copy or in a register: the
--- slot is out of date (tr_getglob, point t2.glob.cframe).
+-- slot is out of date (tm_bglobal, point t2.upv.frameglob).
 local real = assert
 local src = [[
 local real = ...
