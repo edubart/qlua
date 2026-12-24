@@ -42,6 +42,16 @@
 #include "ljit_stencils.h"
 
 
+/* 'ts', or NULL if 'luaC_checkGC' would act */
+static TString *ifnotdue (lua_State *L, TString *ts, int mutated) {
+#if defined(HARDMEMTESTS)
+  if (gcrunning(G(L)) && !mutated)
+    return NULL;  /* 'condchangemem' would run a full GC */
+#endif
+  return (G(L)->GCdebt <= 0 && !mutated) ? NULL : ts;
+}
+
+
 /*
 ** Result string of an intrinsic (ljit_s_intr.c): the string that
 ** 'lua_pushlstring' would push, or NULL when its 'luaC_checkGC' would
@@ -52,13 +62,7 @@
 TString *luaJ_h_intrstr (lua_State *L, const char *s, size_t l) {
   TString *ts = (l == 1) ? luaS_newlstr(L, s, 1)  /* (compiled for it alone) */
                          : luaS_newlstr(L, s, l);
-#if defined(HARDMEMTESTS)
-  if (gcrunning(G(L)) && !luaJ_mutated("t1.intrs.gc"))
-    return NULL;  /* 'condchangemem' would run a full GC */
-#endif
-  if (G(L)->GCdebt <= 0 && !luaJ_mutated("t1.intrs.gc"))
-    return NULL;
-  return ts;
+  return ifnotdue(L, ts, luaJ_mutated("t1.intrs.gc"));
 }
 
 
@@ -76,14 +80,7 @@ TString *luaJ_h_intrchar (lua_State *L, int c) {
 ** in the cache).
 */
 TString *luaJ_h_intrtype (lua_State *L, int t) {
-  TString *ts = luaS_new(L, ttypename(t));
-#if defined(HARDMEMTESTS)
-  if (gcrunning(G(L)) && !luaJ_mutated("t1.intrs.type.gc"))
-    return NULL;  /* 'condchangemem' would run a full GC */
-#endif
-  if (G(L)->GCdebt <= 0 && !luaJ_mutated("t1.intrs.type.gc"))
-    return NULL;
-  return ts;
+  return ifnotdue(L, luaS_new(L, ttypename(t)), luaJ_mutated("t1.intrs.type.gc"));
 }
 
 
