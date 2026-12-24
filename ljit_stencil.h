@@ -368,6 +368,22 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 #endif
 
 
+/*
+** Value tag (low byte) and key tag of a node in one load, for one compare.
+** The load goes to a register (the 'asm'): a compare of memory with a 16-bit
+** constant stops the decoders of Intel CPUs for 3 cycles.
+*/
+_Static_assert(offsetof(struct NodeKey, key_tt) ==
+               offsetof(struct NodeKey, tt_) + 1, "Node tag layout");
+static inline __attribute__((always_inline))
+uint32_t jit_kvtags (const Node *n) {
+  typedef uint16_t __attribute__((may_alias)) u16a;
+  uint32_t x = *(const u16a *)(const void *)&n->u.tt_;
+  __asm__("" : "+r"(x));
+  return x;
+}
+
+
 /* copies of luaV_shiftl, luaV_idiv and luaV_mod (lvm.c), so that they inline;
    the last two for divisors other than 0 and -1.  (A division of 32 bits is
    faster, on older CPUs several times) */
