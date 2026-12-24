@@ -143,7 +143,7 @@ typedef struct TRFb {
 } TRFb;
 
 /* one compiled version of a region */
-#define MAXSEEN	32	/* (more methods: tr_leadsto) */
+#define MAXSEEN	32	/* (the last one is for all others: NEVERSEEN) */
 #define MAXMIXED	31	/* slots with integers and floats: 'ways' */
 typedef struct TRVer {
   struct TRVer *next;
@@ -1631,6 +1631,8 @@ static int isshr (TR *R, int pc, int s) {
 /* the kind of code for the instruction at 'pc', its operands having the
    types that 'type' tells: 'guessn', or 'peekn' when the state is known.
    P_TM: in the slots ('memop') */
+/* (the count of a watched table has to change with it: 'T_OVER') */
+#define ISTABLENAME(R,pc)	TABLENAME(G((R)->L), (const TString *)KEYOF(R, pc))
 static int vsite (TR *R, int pc);
 static int invctor (TR *R, int pc);
 static int typesite (TR *R, int pc);
@@ -1676,7 +1678,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     case OP_SETTABUP:
     case OP_SETFIELD:
       if (tplof(R, pc) == NULL)
-        return KEYOF(R, pc) == G(R->L)->tmname[TM_INDEX] ? P_TM :  /* ('T_OVER') */
+        return ISTABLENAME(R, pc) && !luaJ_mutated("t2.lib.name") ? P_TM :
                !GETARG_k(i) || op == OP_SETFIELD ? P_SETFIELD : P_TM;
       return !findfb(R, pc, GETARG_A(i), 3) ? P_SETFIELD :
              invctor(R, pc) ? P_TM : P_BRIDGE;
@@ -3823,14 +3825,14 @@ static void bakemem (TR *R, int it, int pc) {
   uint32_t n;
   if ((op != OP_GETFIELD && op != OP_GETTABUP && op != OP_SETFIELD) ||
            PI(R, pc)->tpl != NULL || (n = bakedsite(R, pc)) == 0 ||
-           KEYOF(R, pc) == G(R->L)->tmname[TM_INDEX]) return;
+           (op == OP_SETFIELD && ISTABLENAME(R, pc))) return;
   t->st = stidx("tm_b%s", luaJ_stencilname(t->st) + 3);
   bake(t, n, fieldkey(c->p, i));
 }
 
 static const Table *vclass (TR *R, int k);
 static int foundmethod (TR *R, int pc);
-static int foundglob (TR *R, int pc);
+static int foundglob (TR *R, int pc, int fn);
 static int factof (TR *R, int s, int ty);
 static int setconst (TR *R, int a, const TValue *v);
 static int getfact (TR *R, int pc, uint32_t b, const void *cl, const LClosure **g);
@@ -3958,7 +3960,7 @@ static int memop (TR *R, int pc) {
       !luaJ_mutated("t2.open.top") &&
       slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
   if (op == OP_SELF && !foundmethod(R, pc)) return 0;
-  if (op == OP_GETTABUP && !foundglob(R, pc)) return 0;
+  if (op == OP_GETTABUP && !foundglob(R, pc, R->open[pc])) return 0;
   if (op == OP_LOADK && isarg(R, pc))
     R->selff = FACT(layoutof(R, 0, gcvalue(&KT(R, pc)[GETARG_Bx(i)]), LY_IS));
   if (get < MAXFACTS) {
@@ -5339,12 +5341,19 @@ static int chkoper (TR *R, int pc, int f, int m, int virt, uint32_t nc,
   return 1;
 }
 
+/* a new place for 'luaJ_changes' */
+static uint64_t seenat (TR *R) {
+  if (R->nseen < MAXSEEN - 1) R->nseen++;
+  else R->v->seen[R->nseen] = NEVERSEEN;
+  return ADDR(&R->v->seen[R->nseen]);
+}
+
 /* The function of the metatable 'mt' by the name 'key', in two parts as in 'classchk':
    slot 'o' has 'mt' itself, or a table with this metatable ('of'); and 'mt' leads to the closure 'cl', in its own node 'n1', or in 'n2'
    of its '__index' if that is not 0 */
 static int mtleads (TR *R, int pc, int o, int of, const Table *mt,
                     const void *key, const LClosure *cl, uint32_t n1, uint32_t n2) {
-  uint64_t k[3] = {ADDR(cl->p), ADDR(G(R->L)->tmname[TM_INDEX]), ADDR(mt)};
+  uint64_t k[4] = {ADDR(cl->p), ADDR(G(R->L)->tmname[TM_INDEX]), ADDR(mt), 0};
   int m, s = srcof(R, o), is = layoutof(R, 0, mt, of ? LY_OF : LY_IS);
   int to = layoutcl(R, n2 == 0, key, mt, LY_CLASS, cl);
   Ref x;
@@ -5363,7 +5372,8 @@ static int mtleads (TR *R, int pc, int o, int of, const Table *mt,
   bakenode(t, 1, n1); bakenode(t, 2, n2);
   t->pc0 = ADDR(key); t->pc1 = ADDR(cl);
   newfact(R, ROOM(R), to);
-  return (t->kc = poolk(R, k, 3)) >= 0;
+  k[3] = seenat(R);
+  return (t->kc = poolk(R, k, 4)) >= 0;
 }
 
 /*
@@ -5516,8 +5526,8 @@ static int chkclass (TR *R, int pc, int m, const LClosure *cl, const Table *mt,
          (v = nodeof(mt, G(R->L)->tmname[TM_INDEX], &n[d])) && ttistable(v)) {
     d++; mt = hvalue(v)->metatable; v = nodeof(hvalue(v), key, &n[2]);
   }
-  if (v == NULL || !ttisLclosure(v) || (d == 1 && R->nseen == MAXSEEN)) d = 0;
-  if (d == 1) k[3] = ADDR(&R->v->seen[R->nseen++]);
+  if (v == NULL || !ttisLclosure(v)) d = 0;
+  k[3] = seenat(R);
   if (!(t = chk(R, up ? JIT_ST_tr_leadsto_u : d == 1 ? JIT_ST_tr_leadsto1 :
                 d == 2 ? JIT_ST_tr_leadsto2 : JIT_ST_tr_leadsto, m, x))) return 0;
   if (d > 0) { bakenode(t, 1, n[0]); bakenode(t, 0, n[1]); bakenode(t, 2, n[2]); }
@@ -6016,14 +6026,15 @@ static int globfact (TR *R, int pc, int *s, const TValue **v) {
   return k;
 }
 
-/* after the GETTABUP at 'pc': its value is in slot A */
-static int foundglob (TR *R, int pc) {
+/* after the GETTABUP at 'pc': its value is in slot A, the function ('fn') or not
+   yet compared with it */
+static int foundglob (TR *R, int pc, int fn) {
   int a = GETARG_A(R->code[pc]), s;
   const TValue *v;
   Item *t;
   int i = globfact(R, pc, &s, &v);
-  if (i == MAXFACTS && !R->open[pc]) return 1;
-  if (!R->open[pc]) {
+  if (i == MAXFACTS && !fn) return 1;
+  if (!fn) {
     if (!(t = chk(R, JIT_ST_t2_chkfn, a, newexit(R, EX_GUARD, pc + 1, pc, a, 0))))
       return 0;
     t->pc0 = ADDR(fvalue(v));
@@ -6054,14 +6065,21 @@ static int uptslot (TR *R, int pc) {
   return k;
 }
 
-/* the holes of a check of both lookups at 'pc', whose function is 'fn' */
+/* the holes of a check of the one or two lookups at 'pc', whose function is 'fn' */
 static int bakelib (TR *R, Item *t, int pc, lua_CFunction fn) {
-  uint64_t c[2];
-  c[0] = ADDR(KEYOF(R, pc)); c[1] = ADDR(KEYOF(R, pc + 1));
+  const TValue *env = upval(R, pc);
+  uint64_t c[4] = {ADDR(KEYOF(R, pc)), 0, 0, 0};
+  if (R->mode != M_EMIT) return 1;
   bake(t, bakedsite(R, pc), fn);
-  bakenode(t, 1, bakedsite(R, pc + 1));
+  if (R->open[pc]) {
+    c[1] = ADDR(KEYOF(R, pc + 1));
+    bakenode(t, 1, bakedsite(R, pc + 1));
+  }
+  if (env != NULL && ttistable(env) && (!R->open[pc] || ISTABLENAME(R, pc)))
+    c[2] = ADDR(hvalue(env));
+  c[3] = seenat(R);
   t->uvb = UPVOFF(GETARG_B(R->code[pc]));
-  return (t->kc = poolk(R, c, 2)) >= 0;
+  return (t->kc = poolk(R, c, 4)) >= 0;
 }
 
 /* the check of what 'g' gives to node 'm', on an edge to it (EMIT) */
@@ -6113,25 +6131,27 @@ static int lowgetglob (TR *R, int pc) {
   const TValue *v;
   Item *t;
   int k = globfact(R, pc, &s, &v), fun = (AOUT(R, pc)[a] & W_FUN) && R->into < 0;
+  int fn = two || (k < MAXFACTS && R->into < 0 && bakedsite(R, pc) != 0 &&
+                   findfb(R, pc, a, 4) == NULL);  /* (its node is known) */
   if (hasfact(R, s, k)) return setfn(R, a, fvalue(v)) && fall(R, next);
-  if (!in && !two)
+  if (!in && !fn)
     return fun ? memop(R, pc) : lowgetfield(R, pc);
   if (!two && !fun && (R->upt = uptslot(R, pc)) != -1)
     return R->upt >= 0 && lowgetfield(R, pc);
   /* of an inlined callee: where its cache says, or tier 1 goes on */
   if (!killcopies(R, a) || (in && (f = memof(R, f)) < 0)) return 0;
-  if (!(t = chk(R, !two ? JIT_ST_tm_bglobal : in ? JIT_ST_tm_blibc
-                                                 : JIT_ST_tm_blib, a,
-                leavenode(R, pc)))) return 0;
+  if (!(t = chk(R, !fn ? JIT_ST_tm_bglobal : in ? stidx("tm_blib%c", "gc"[two])
+                                                : stidx("tm_blib%s", two ? "" : "f"),
+                a, leavenode(R, pc)))) return 0;
   t->rb = in ? SLOTS(f) : 0;
-  if (two) { if (R->mode == M_EMIT && !bakelib(R, t, pc, fvalue(v))) return 0; }
+  if (fn) { if (!bakelib(R, t, pc, fvalue(v))) return 0; }
   else {
     bake(t, bakedsite(R, pc), KEYOF(R, pc));
     t->uvb = UPVOFF(GETARG_B(i));
   }
   if (!in && !R->cur[s]) R->cur[s] = ST_OK;
   R->cur[a] = 0;
-  return foundglob(R, pc) && fall(R, next);
+  return foundglob(R, pc, fn) && fall(R, next);
 }
 
 /* the checks that hold for every inlined call of the region until the next

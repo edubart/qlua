@@ -789,8 +789,13 @@ TR_OBJOF(tr_objof_u, JIT_UPVAL()->v.p)  /* (_u: in an upvalue) */
   }  \
   if (n == NULL || !ttisLclosure(gval(n)) || !TR_ISM(gval(n)))  \
     luaJ_h_assertfail(__LINE__);
+#define TR_CKOWN  \
+  n = NULL; TR_FIND(n, t, (GCObject *)JIT_U64(PC0))  \
+  if (n == NULL || !ttisLclosure(gval(n)) || !TR_ISM(gval(n)))  \
+    luaJ_h_assertfail(__LINE__);
 #else
 #define TR_CKSEEN
+#define TR_CKOWN
 #endif
 #define TR_LEADSTO(nm,WATCH,parent)  \
 T2_STENCIL(nm) {  \
@@ -804,7 +809,8 @@ T2_STENCIL(nm) {  \
   parent  \
   TR_AT(n, t, BX, AX, key, ctb(LUA_VLCL))  \
   T2_X0IF(!TR_ISM(gval(n)), "t2.class.method")  \
-  if (WATCH && (mt->flags & t->flags & WATCHED)) TR_SEEN = luaJ_changes;  \
+  if (WATCH && (mt->flags & t->flags & WATCHED) && TR_SEEN != NEVERSEEN)  \
+    TR_SEEN = luaJ_changes;  \
   T2_NEXT(); }
 TR_LEADSTO(tr_leadsto1, 1, )
 TR_LEADSTO(tr_leadsto2, 0,
@@ -814,13 +820,16 @@ TR_LEADSTO(tr_leadsto2, 0,
   T2_X0IF(t == NULL, "t2.class.nomt")
   TR_AT(n, t, B, C, index, ctb(LUA_VTABLE))
   t = hvalue(gval(n));)
-TR_LEADSTO(tr_mtleads1, 0, )
+TR_LEADSTO(tr_mtleads1, 1, )
 /* the metatable itself has the closure, in the node A, K */
 T2_STENCIL(tr_mtleads0) {
-  const Table *t = (const Table *)TR_K(2);
+  Table *t = (Table *)TR_K(2);
   const Node *n;
+  if (jit_likely(TR_SEEN == luaJ_changes || JIT_MUTATED("t2.class.seen"))) {
+    TR_CKOWN  T2_NEXT(); }
   TR_AT(n, t, A, K, (GCObject *)JIT_U64(PC0), ctb(LUA_VLCL))
   T2_X0IF(!TR_ISM(gval(n)), "t2.class.method")
+  if (TR_SEEN != NEVERSEEN) { t->flags |= WATCHED; TR_SEEN = luaJ_changes; }
   T2_NEXT(); }
 /* R[A] is a table with the metatable PC1; is the table PC1 */
 T2_STENCIL(tr_hasmt) {

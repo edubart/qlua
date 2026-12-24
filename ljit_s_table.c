@@ -806,7 +806,7 @@ JIT_STENCIL(LEN) {
                  /* ('self.__index = self' in each call) */  \
                  (tg_ == vt_ && slot_->value_.gc == vv_.gc) ||  \
                  (tg_ == ctb(LUA_VTABLE) &&  \
-                  tsvalue(JIT_KB) != G(L)->tmname[TM_INDEX]),  \
+                  !TABLENAME(G(L), tsvalue(JIT_KB))),  \
                  "t1.setstr.nonnil")) {  \
         slot_->value_ = vv_; jit_setkvtags(slot_, vt_);  \
         T_BARRIERNEXT(h_, vt_, vv_)  \
