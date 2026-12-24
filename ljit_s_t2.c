@@ -729,16 +729,19 @@ T2_STENCIL(tr_setcl) {
        !(keyval(n).gc == (k) && keyisshrstr(n));  \
        n += gnext(n)) if (gnext(n) == 0) { n = NULL; break; }
 /* R[A] is a table with metatable PC1 that has no string PC0 */
-T2_STENCIL(tr_objof) {
-  const TValue *o = JIT_vRA;
-  GCObject *key = (GCObject *)JIT_U64(PC0);
-  const Node *n;
-  if (jit_unlikely(!ttistable(o)) && !JIT_MUTATED("t2.class.table")) T2_GOTO(X0);
-  if (jit_unlikely((uint64_t)(uintptr_t)hvalue(o)->metatable != JIT_U64(PC1)) &&
-      !JIT_MUTATED("t2.class.other")) T2_GOTO(X0);
-  TR_FIND(n, hvalue(o), key)
-  if (jit_unlikely(n != NULL) && !JIT_MUTATED("t2.class.own")) T2_GOTO(X0);
+#define TR_OBJOF(nm,obj)  \
+T2_STENCIL(nm) {  \
+  const TValue *o = obj;  \
+  GCObject *key = (GCObject *)JIT_U64(PC0);  \
+  const Node *n;  \
+  if (jit_unlikely(!ttistable(o)) && !JIT_MUTATED("t2.class.table")) T2_GOTO(X0);  \
+  if (jit_unlikely((uint64_t)(uintptr_t)hvalue(o)->metatable != JIT_U64(PC1)) &&  \
+      !JIT_MUTATED("t2.class.other")) T2_GOTO(X0);  \
+  TR_FIND(n, hvalue(o), key)  \
+  if (jit_unlikely(n != NULL) && !JIT_MUTATED("t2.class.own")) T2_GOTO(X0);  \
   T2_NEXT(); }
+TR_OBJOF(tr_objof, JIT_vRA)
+TR_OBJOF(tr_objof_u, JIT_UPVAL()->v.p)  /* (_u: in an upvalue) */
 /* its metatable leads to the closure PC1 for this key: with '__index' in the
    node A, K of the metatable and the key in the node BX, AX of that table (1);
    over one more table, whose metatable has '__index' in the node B, C (2); or
@@ -835,28 +838,32 @@ T2_STENCIL(tr_schar_##i) {  \
   setsvalue(L, JIT_vRA, c); setsvalue(L, JIT_vRA + 4, c);  \
   T2_NEXT(); }
 T2_IS(SCHAR, x)
-T2_STENCIL(tr_leadsto) {
-  GCObject *key = (GCObject *)JIT_U64(PC0);
-  GCObject *index = obj2gco(G(L)->tmname[TM_INDEX]);
-  const Table *t = hvalue(JIT_vRA);
-  int turns;
-  for (turns = 0; turns < 16 || JIT_MUTATED("t2.class.cycle"); turns++) {
-    const Node *n;
-    t = t->metatable;
-    if (jit_unlikely(t == NULL) && !JIT_MUTATED("t2.class.end")) T2_GOTO(X0);
-    TR_FIND(n, t, index)
-    if ((jit_unlikely(n == NULL) || jit_unlikely(!ttistable(gval(n)))) &&
-        !JIT_MUTATED("t2.class.index")) T2_GOTO(X0);
-    t = hvalue(gval(n));
-    TR_FIND(n, t, key)
-    if (n != NULL) {
-      if (jit_unlikely(!ttisLclosure(gval(n)) || !TR_ISM(gval(n))) &&
-          !JIT_MUTATED("t2.class.far")) T2_GOTO(X0);
-      T2_NEXT();
-    }
-  }
-  T2_GOTO(X0);  /* the classes form a cycle, maybe: that is an error in Lua */
+/* (after 16 the classes form a cycle, maybe: that is an error in Lua) */
+#define TR_LEADSANY(nm,obj)  \
+T2_STENCIL(nm) {  \
+  GCObject *key = (GCObject *)JIT_U64(PC0);  \
+  GCObject *index = obj2gco(G(L)->tmname[TM_INDEX]);  \
+  const Table *t = hvalue(obj);  \
+  int turns;  \
+  for (turns = 0; turns < 16 || JIT_MUTATED("t2.class.cycle"); turns++) {  \
+    const Node *n;  \
+    t = t->metatable;  \
+    if (jit_unlikely(t == NULL) && !JIT_MUTATED("t2.class.end")) T2_GOTO(X0);  \
+    TR_FIND(n, t, index)  \
+    if ((jit_unlikely(n == NULL) || jit_unlikely(!ttistable(gval(n)))) &&  \
+        !JIT_MUTATED("t2.class.index")) T2_GOTO(X0);  \
+    t = hvalue(gval(n));  \
+    TR_FIND(n, t, key)  \
+    if (n != NULL) {  \
+      if (jit_unlikely(!ttisLclosure(gval(n)) || !TR_ISM(gval(n))) &&  \
+          !JIT_MUTATED("t2.class.far")) T2_GOTO(X0);  \
+      T2_NEXT();  \
+    }  \
+  }  \
+  T2_GOTO(X0);  \
 }
+TR_LEADSANY(tr_leadsto, JIT_vRA)
+TR_LEADSANY(tr_leadsto_u, JIT_UPVAL()->v.p)
 /* the '__index' function, of Proto PC0, of the table in slot RB, which does not
    have the string PC1; B, C: the node of '__index' in the metatable, as in
    the baked accesses (ljit_s_tm.c).  To slot RA, and the key two slots on */

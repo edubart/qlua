@@ -127,6 +127,8 @@ typedef int State;
 #define FB_HASH		9	/* the item at pc is in the hash part at times: 5 */
 #define FB_FN		10	/* the call at pc is of the Proto 'key' at times: 6 */
 /* (11: the store at pc replaces tables at times: 'hoist' 7) */
+#define FB_GIVEN	12	/* not 'given': what is looked up at pc: 8 */
+#define MAXGIVEN	16
 #define MAXFNS		4	/* functions that are inlined at one call */
 typedef struct TRFb {
   const Proto *p;      /* (only compared) */
@@ -226,7 +228,7 @@ enum { EX_T1, EX_INTERP, EX_GUARD,
        EX_SLOW, EX_LOAD };  /* slow path of an instruction: tier 1 runs it;
                                LOAD: of a typed load, whose type is counted */
 
-typedef struct Stub { Snap from; int node, poll, tpc, item, pop; } Stub;
+typedef struct Stub { Snap from; int node, poll, tpc, item, pop; unsigned need; } Stub;
 
 /* facts about the value of a slot: bit i (layout i): a table with node size and
    offset 'nc' (an inline cache) of the key 'key', its value of type 'ty'; or,
@@ -242,7 +244,8 @@ typedef struct Stub { Snap from; int node, poll, tpc, item, pop; } Stub;
    with LY_TPL, a table copied from the template 'key' (JitTpl), not seen by any
    other code yet; LY_INT: the integer 'key' > 0; LY_ROOM: see 'builtinroom';
    LY_CCALLS: a C function may be called from C, as TFORCALL does; LY_UPS: a
-   closure with its upvalues in the slots where the closure 'key' had them ('ups') */
+   closure with its upvalues in the slots where the closure 'key' had them ('ups');
+   LY_UPVAL: what upvalue 'nc' of the running function has */
 typedef uint64_t Facts;
 #define MAXFACTS	64
 #define FACT(i)		((i) < MAXFACTS ? (Facts)1 << (i) : 0)
@@ -257,9 +260,11 @@ typedef uint64_t Facts;
 #define LY_SELF		13	/* the running closure */
 #define LY_CI		14	/* (of ROOM) a call was made: see 'room' */
 #define LY_NONEW	15	/* a metatable without '__newindex' */
-#define LY_ROOM		16	/* (and the next ones: + depth) */
+#define LY_UPVAL	16
+#define LY_ROOM		17	/* (and the next ones: + depth) */
 typedef struct Layout {
   uint32_t nc; int ty; const void *key, *key2; const LClosure *cl;
+  int pc;              /* LY_GLOBAL, LY_METHOD: where it was looked up first */
 } Layout;
 #define ISTYPED(y)	((y)->key != NULL && (y)->ty != 0 && (y)->ty < LY_METHOD)
 
@@ -359,6 +364,8 @@ typedef struct VObj {
 
 typedef struct TRChunk { struct TRChunk *next; size_t size; } TRChunk;
 
+typedef struct Given { int pc, lo, end, s, f, c, on; } Given;  /* see 'given' */
+
 typedef struct TR {
   lua_State *L;
   TValue globals;
@@ -418,6 +425,8 @@ typedef struct TR {
   Facts *facts;                   /* [ns] now */
   Layout layout[MAXFACTS]; int nlayout;
   Facts itemf;                    /* those with LY_ITEM */
+  Given given[MAXGIVEN]; int ngiven;
+  unsigned need;                  /* of them, for the current edge */
   int sums;                       /* is there any ST_SUM? */
   int isint;                      /* ('def') the slot has an integer's tag */
   int isdiv;                      /* the fact LY_INT of what it defines, or -1 */
@@ -1288,8 +1297,8 @@ static uint32_t nodenc (const Table *t, const TValue *v) {
 
 /* the value of the string 'k' in 't', or NULL; '*nc': its node, as in the
    inline caches */
-static const TValue *nodeof (Table *t, const void *k, uint32_t *nc) {
-  const TValue *v = luaH_Hgetshortstr(t, (TString *)k);
+static const TValue *nodeof (const Table *t, const void *k, uint32_t *nc) {
+  const TValue *v = luaH_Hgetshortstr((Table *)t, (TString *)k);
   if (isempty(v)) return NULL;
   *nc = nodenc(t, v);
   return v;
@@ -2091,6 +2100,11 @@ static void noitems (TR *R, int l) {
   forget(R, f & ~R->itemf);
 }
 
+static int layoutcl (TR *R, uint32_t nc, const void *key, const void *key2,
+                     int ty, const LClosure *cl);
+#define layoutof(R,nc,key,ty)	layoutcl(R, nc, key, NULL, ty, NULL)
+#define hasfact(R,s,i)	((i) < MAXFACTS && ((R)->facts[s] >> (i) & 1))
+
 /* from those before the current instruction to those after it */
 static void factsafter (TR *R) {
   int pc = R->pc, op = GET_OPCODE(R->code[pc]), a = GETARG_A(R->code[pc]);
@@ -2102,6 +2116,8 @@ static void factsafter (TR *R) {
   if (R->skipto >= 0) return;  /* ('copyslot' did it) */
   wrslots(R, pc, &lo, &hi);
   f &= ~newvalues(R, lo, hi);
+  if (op == OP_GETUPVAL && !R->ctxof[pc] && GET_OPCODE(R->code[pc + 1]) == OP_SELF)
+    f |= FACT(layoutof(R, (uint32_t)b, R->p, LY_UPVAL));  /* ('lowself') */
   if (f) R->facts[a + (op == OP_SELF)] = f;
   if (op == OP_SELF || op == OP_GETTABUP || op == OP_NEWTABLE)
     R->facts[a] = R->selff;
@@ -2330,7 +2346,8 @@ static void forgetupv (TR *R) {
   Facts f = 0;
   int s;
   for (s = 0; s < R->nlayout; s++)  /* (what is known through one) */
-    if ((R->layout[s].ty == LY_METHOD ||
+    if (R->layout[s].ty == LY_UPVAL && !luaJ_mutated("t2.upv.what")) f |= FACT(s);
+    else if ((R->layout[s].ty == LY_METHOD ||
          (R->layout[s].ty == LY_GLOBAL && !luaJ_mutated("t2.glob.upv"))) &&
         R->layout[s].nc != 0) f |= FACT(s);
   if (!luaJ_mutated("t2.mm.upv")) forget(R, f);
@@ -2357,9 +2374,12 @@ static int issource (TR *R, const State *d, int s) {
   return 0;
 }
 
+static int checkgiven (TR *R, int m, const Given *g);
+
 /* load or check the slots so that the state R->cur becomes the in-state
-   of node m (EMIT); guards leave to tier 1 at m's pc */
-static int fixup (TR *R, int m) {
+   of node m (EMIT), and the facts of 'given' in 'need'; guards leave to tier 1
+   at m's pc */
+static int fixup (TR *R, int m, unsigned need) {
   State *d = IN(R, m);
   int s, tpc = R->nodes[m].pc;
   R->vpc = tpc;
@@ -2367,6 +2387,8 @@ static int fixup (TR *R, int m) {
     vfree(R, &R->insave[(size_t)m * (size_t)R->ns], R->nodes[m].facts);
     R->weak = 1;
   }
+  for (; need; need &= need - 1)
+    if (!checkgiven(R, m, &R->given[__builtin_ctz(need)])) return 0;
   for (s = 0; s < R->nr; s++)
     if (ISVT(R->cur[s]) && d[s] != R->cur[s] && !flush1(R, s)) return 0;
   for (s = 0; s < R->nr; s++) {  /* copies that do not stay pending */
@@ -2450,6 +2472,90 @@ static int fixup (TR *R, int m) {
   return 1;
 }
 
+static const Table *classof (TR *R, int pc, int b);
+
+/*
+** What a loop looks up again in every turn: functions of libraries, and methods
+** of an object that stays in its slot.  A loop without another one inside has
+** a first iteration for that ('route').  For the others the facts that hold at
+** the end of a turn, but not when the loop begins, are given to its head, and
+** the analysis starts again.  When they still hold at the end of a turn, they
+** are checked on the edges into the loop ('fixup').
+*/
+
+/* where the running function is at 'pc' */
+static int outerpc (TR *R, int pc) {
+  while (R->ctxof[pc] > 0) pc = CT(R, pc)->callpc;
+  return pc;
+}
+
+/* does the edge from the current instruction to the loop at 'tpc' begin a turn
+   that is not the first? */
+static int turns (TR *R, int tpc) {
+  int pc = outerpc(R, R->pc);
+  if (R->ctxof[tpc] > 0 || R->loop[tpc] >= 0) return 0;
+  return GET_OPCODE(R->code[tpc]) == OP_TFORCALL
+         ? GET_OPCODE(R->code[pc]) != OP_TFORPREP && (R->r->fun ||
+           tgt(R, tpc + 1, JIT_HOLE_TARGET) != R->h) : tpc <= pc;
+}
+
+/* (ANALYZE) at the end of a turn: what to give to node 'm' from now on */
+static void giveto (TR *R, int m) {
+  int s, k, p, w0, w1, pc = R->nodes[m].pc, lo = pc, end = outerpc(R, R->pc);
+  Facts f;
+  for (k = 0; k < R->ngiven; k++) {
+    Given *g = &R->given[k];
+    if (g->pc != pc || !g->on || (hasfact(R, g->s, g->f) &&
+                                  (g->c == g->f || hasfact(R, ROOM(R), g->c)))) continue;
+    g->on = hasfact(R, g->s, g->f);  /* the loop takes it away */
+    g->c = g->f; R->again = 1;  /* (or only the fact of its class) */
+    memset(R->want, 0, (size_t)R->maxvn * sizeof(Facts));  /* (see 'lacks') */
+  }
+  if (GET_OPCODE(R->code[pc]) == OP_TFORCALL)
+    lo = tgt(R, end = pc + 1, JIT_HOLE_TARGET);
+  for (s = 0; s < ROOM(R); s++) {
+    for (f = R->facts[s] & ~R->nodes[m].facts[s]; f; f &= f - 1) {
+      int i = __builtin_ctzll(f);
+      const Layout *y = &R->layout[i];
+      const Table *mt = NULL;
+      if (y->nc != 0 || !(y->ty == LY_GLOBAL ? y->key2 != NULL : y->ty == LY_METHOD) ||
+          findfb(R, y->pc, GETARG_A(R->code[y->pc]), 8) != NULL ||
+          (y->ty == LY_METHOD &&
+           (mt = classof(R, y->pc, GETARG_B(R->code[y->pc]))) == NULL)) continue;
+      for (k = 0; k < R->ngiven; k++)
+        if (R->given[k].pc == pc && R->given[k].s == s && R->given[k].f == i) break;
+      for (p = R->h; p < R->vn && k == R->ngiven && s < R->nr; p++) {
+        int o = inr(R, p) ? outerpc(R, p) : -1;
+        if (o < lo || o > end) continue;
+        wrslots(R, p, &w0, &w1);
+        if (s >= w0 && s < w1) k = MAXGIVEN;  /* (another value in each turn) */
+      }
+      if (k == R->ngiven && k < MAXGIVEN) {
+        Given *g = &R->given[R->ngiven++];
+        g->pc = pc; g->lo = lo; g->end = end; g->s = s; g->f = i; g->on = 1;
+        g->c = mt ? layoutcl(R, 0, y->key, mt, LY_CLASS, y->cl) : i;
+        R->again = 1;
+      }
+    }
+  }
+}
+
+/* an edge into a loop at node 'm', or an entry: the facts that it is given, but
+   that are not in 'facts', which gets them */
+static unsigned given (TR *R, int m, Facts *facts, int entry) {
+  int k, pc = R->nodes[m].pc;
+  unsigned need = 0;
+  for (k = 0; k < R->ngiven; k++) {
+    const Given *g = &R->given[k];
+    int cs = g->c == g->f ? g->s : ROOM(R);  /* the fact of a class */
+    if (!g->on || (g->pc != pc && !(entry && m > 0 && g->lo <= pc && pc <= g->end)) ||
+        ((facts[g->s] & FACT(g->f)) && (facts[cs] & FACT(g->c)))) continue;
+    need |= 1u << k;
+    facts[g->s] |= FACT(g->f); facts[cs] |= FACT(g->c);
+  }
+  return need;
+}
+
 /* the edge number 'k' of the current node, to 'tpc'; the node it goes to,
    -1: out of the region, -2: error */
 static int edgenode (TR *R, int tpc) {
@@ -2457,6 +2563,7 @@ static int edgenode (TR *R, int tpc) {
   int m, s;
   factsafter(R);
   vdrop(R, tpc);
+  R->need = 0;
   if (!inr(R, tpc)) return -1;
   if (R->mode == M_EMIT) {
     m = N->succ[N->nsucc];
@@ -2468,6 +2575,7 @@ static int edgenode (TR *R, int tpc) {
       return -2;
     }
     N->nsucc++;
+    if (!turns(R, tpc)) R->need = given(R, m, R->facts, 0);
     for (s = 0; s < R->ns; s++)
       if (R->nodes[m].facts[s] & ~R->facts[s] &&
           !luaJ_mutated("t2.fact.meet")) {  /* (not checked: the table
@@ -2478,6 +2586,8 @@ static int edgenode (TR *R, int tpc) {
   }
   if ((m = route(R, tpc, R->cur)) < 0) return -2;
   N = &R->nodes[R->n];
+  if (!turns(R, tpc)) given(R, m, R->facts, 0);
+  else if (R->mode == M_ANALYZE) giveto(R, m);
   if (R->mode == M_ANALYZE) merge(R, m, R->cur);
   else {  /* MARK */
     const State *in = IN(R, R->n), *d = IN(R, m);
@@ -2521,7 +2631,7 @@ static int branch_ (TR *R, int tpc, int poll, Ref *rr) {
   GROW(R, R->stubs, R->nstubs, R->maxstubs, Stub, 0)
   b = &R->stubs[R->nstubs];
   b->from = snap(R); b->node = m; b->poll = poll; b->tpc = tpc; b->item = -1;
-  b->pop = R->pop;
+  b->pop = R->pop; b->need = R->need;
   if (b->from.st == NULL) return 0;
   *rr = ref(K_STUB, R->nstubs++);
   return 1;
@@ -2576,7 +2686,7 @@ static int fall (TR *R, int tpc) {
     if (!popframes(R, c)) return 0;
   }
   if (m == -1) return jump(R, newexit(R, EX_T1, tpc, 0, 0, 0));
-  if (!fixup(R, m)) return 0;
+  if (!fixup(R, m, R->need)) return 0;
   if (R->nodes[m].item >= 0) return jump(R, ref(K_NODE, m));
   R->next = m;  /* laid out right here */
   return 1;
@@ -2945,10 +3055,6 @@ static int vbridge (TR *R, int pc) {
 }
 
 /* after a bridge: canonical memory, nothing known */
-static int layoutcl (TR *R, uint32_t nc, const void *key, const void *key2,
-                     int ty, const LClosure *cl);
-#define layoutof(R,nc,key,ty)	layoutcl(R, nc, key, NULL, ty, NULL)
-#define hasfact(R,s,i)	((i) < MAXFACTS && ((R)->facts[s] >> (i) & 1))
 #define CALLTOP(R,pc)	(GETARG_A((R)->code[pc]) + GETARG_B((R)->code[pc]))
 static void newfact (TR *R, int s, int i);
 static int room (TR *R, int mut);
@@ -3367,11 +3473,13 @@ static int layoutcl (TR *R, uint32_t nc, const void *key, const void *key2,
   /* (items are many: they leave some for the others) */
   if (i >= MAXFACTS - (ty == LY_ITEM ? 16 : 0)) return MAXFACTS;
   R->layout[i].nc = nc; R->layout[i].key = key; R->layout[i].ty = ty;
-  R->layout[i].key2 = key2; R->layout[i].cl = cl;
+  R->layout[i].key2 = key2; R->layout[i].cl = cl; R->layout[i].pc = -1;
   R->nlayout++;
   if (ty == LY_ITEM) R->itemf |= FACT(i);
   return i;
 }
+#define lookedup(R,i,at)  \
+	((void)((R)->layout[i].pc < 0 && ((R)->layout[i].pc = (at))))
 
 /* fact 'i' was checked for the value of slot 's' (and its copies) */
 static void newfact (TR *R, int s, int i) {
@@ -3956,7 +4064,7 @@ static const LClosure *methodof (TR *R, int pc, int *m) {
       (v = specdef(R, pc, 0, &ty)) == NULL || !ttisLclosure(v)) return NULL;
   *m = layoutcl(R, mm ? R->ctx[mm].mmnode : 0,
                 gcvalue(&KT(R, pc)[GETARG_C(i)]), NULL, LY_METHOD, clLvalue(v));
-  return (*m < MAXFACTS) ? clLvalue(v) : NULL;
+  return (*m < MAXFACTS) ? lookedup(R, *m, pc), clLvalue(v) : NULL;
 }
 
 /* after the SELF at 'pc': the method is in slot A, the object in the next */
@@ -4148,53 +4256,64 @@ static int lowret (TR *R, int pc) {
   return fall(R, R->retto[pc]);
 }
 
-/* The check of a method in two parts: slot 'b' has an object without the key,
-   whose metatable is that of the object seen; and this metatable leads to the
-   closure 'cl', which is a fact of its own, for all objects.  Returns -1 for
-   the usual way: objects of several classes */
-static int classchk (TR *R, int pc, int b, const LClosure *cl) {
-  const TValue *key = &KT(R, pc)[GETARG_C(R->code[pc])], *o;
-  int a = GETARG_A(R->code[pc]), ty, k, m, it;
-  if (findfb(R, pc, a, 4) != NULL ||
+/* the metatable of the object seen in slot 'b' before the SELF at 'pc', without
+   the key itself; or NULL */
+static const Table *classof (TR *R, int pc, int b) {
+  int ty;
+  const TValue *o;
+  if (findfb(R, pc, GETARG_A(R->code[pc]), 4) != NULL ||
       (o = specval(R, pc, b, 0, &ty)) == NULL || !ttistable(o) ||
-      hvalue(o)->metatable == NULL ||
-      !isempty(luaH_Hgetshortstr(hvalue(o), tsvalue(key)))) return -1;
-  k = layoutcl(R, 0, gcvalue(key), hvalue(o)->metatable, LY_CLASS, cl);
+      hvalue(o)->metatable == NULL || !isempty(luaH_Hgetshortstr(hvalue(o),
+        tsvalue(&KT(R, pc)[GETARG_C(R->code[pc])])))) return NULL;
+  return hvalue(o)->metatable;
+}
+
+/* The check of a method in two parts: slot 'm' (or an upvalue) has an object
+   without the key of the SELF at 'pc', whose metatable is 'mt'; and, if not
+   'known', this metatable leads to the closure 'cl' */
+static int chkclass (TR *R, int pc, int m, const LClosure *cl, const Table *mt,
+                     int known, Ref x) {
+  const TValue *key = &KT(R, pc)[GETARG_C(R->code[pc])], *v = NULL;
+  uint32_t n[3] = {0, 0, 0};
+  uint64_t proto = (uint64_t)(uintptr_t)cl->p;
+  int d = 0, up = m >= R->nr;  /* d: tables up to the method, 1 or 2, where the
+                                  names are now */
+  int it = up ? upvitem(R, JIT_ST_tr_objof_u, m) : slotitem(R, JIT_ST_tr_objof, m);
+  if (!exititem(R, it, x)) return 0;
+  R->items[it].pc0 = (uint64_t)(uintptr_t)gcvalue(key);
+  R->items[it].pc1 = (uint64_t)(uintptr_t)mt;
+  if (known) return 1;
+  while (v == NULL && d < 2 && mt != NULL && !up &&
+         (v = nodeof(mt, G(R->L)->tmname[TM_INDEX], &n[d])) && ttistable(v)) {
+    d++; mt = hvalue(v)->metatable; v = nodeof(hvalue(v), gcvalue(key), &n[2]);
+  }
+  if (v == NULL || !ttisLclosure(v)) d = 0;
+  it = up ? upvitem(R, JIT_ST_tr_leadsto_u, m) : slotitem(R, d == 1 ?
+       JIT_ST_tr_leadsto1 : d == 2 ? JIT_ST_tr_leadsto2 : JIT_ST_tr_leadsto, m);
+  if (!exititem(R, it, x)) return 0;
+  if (d > 0) {
+    Item *i = &R->items[it];
+    i->baked = 2;
+    i->bn[0] = BARE(n[0]) >> 8; i->bn[1] = n[0] & 0xff;
+    i->noff = BARE(n[1]) >> 8; i->nlsz = n[1] & 0xff;
+    i->bn[2] = BARE(n[2]) >> 8; i->bn[3] = n[2] & 0xff;
+  }
+  R->items[it].pc0 = (uint64_t)(uintptr_t)gcvalue(key);
+  R->items[it].pc1 = (uint64_t)(uintptr_t)cl;
+  return (R->items[it].kc = poolk(R, &proto, 1)) >= 0;
+}
+
+/* that check before a SELF.  What the metatable leads to is a fact of its own,
+   for all objects.  Returns -1 for the usual way: objects of several classes */
+static int classchk (TR *R, int pc, int b, const LClosure *cl) {
+  const TValue *key = &KT(R, pc)[GETARG_C(R->code[pc])];
+  const Table *mt = classof(R, pc, b);
+  int k = mt ? layoutcl(R, 0, gcvalue(key), mt, LY_CLASS, cl) : MAXFACTS, m;
   if (k >= MAXFACTS) return -1;
   if ((m = memof(R, b)) < 0) return 0;
-  if (R->mode == M_EMIT) {
-    Ref x = newexit(R, EX_GUARD, pc, pc, a, 4);
-    if (!exititem(R, it = slotitem(R, JIT_ST_tr_objof, m), x)) return 0;
-    R->items[it].pc0 = (uint64_t)(uintptr_t)gcvalue(key);
-    R->items[it].pc1 = (uint64_t)(uintptr_t)hvalue(o)->metatable;
-    if (!hasfact(R, ROOM(R), k)) {
-      const TValue *v = NULL;
-      Table *t = hvalue(o);
-      uint32_t n[3] = {0, 0, 0};
-      uint64_t proto;
-      int d = 0;  /* tables up to the method, 1 or 2, where the names are now */
-      while (v == NULL && d < 2 && t->metatable != NULL &&
-             (v = nodeof(t->metatable, G(R->L)->tmname[TM_INDEX], &n[d])) &&
-             ttistable(v)) {
-        d++; v = nodeof(t = hvalue(v), gcvalue(key), &n[2]);
-      }
-      if (v == NULL || !ttisLclosure(v)) d = 0;
-      it = slotitem(R, d == 1 ? JIT_ST_tr_leadsto1 : d == 2 ?
-                       JIT_ST_tr_leadsto2 : JIT_ST_tr_leadsto, m);
-      if (!exititem(R, it, x)) return 0;
-      if (d > 0) {
-        Item *i = &R->items[it];
-        i->baked = 2;
-        i->bn[0] = BARE(n[0]) >> 8; i->bn[1] = n[0] & 0xff;
-        i->noff = BARE(n[1]) >> 8; i->nlsz = n[1] & 0xff;
-        i->bn[2] = BARE(n[2]) >> 8; i->bn[3] = n[2] & 0xff;
-      }
-      R->items[it].pc0 = (uint64_t)(uintptr_t)gcvalue(key);
-      R->items[it].pc1 = (uint64_t)(uintptr_t)cl;
-      proto = (uint64_t)(uintptr_t)cl->p;
-      if ((R->items[it].kc = poolk(R, &proto, 1)) < 0) return 0;
-    }
-  }
+  if (R->mode == M_EMIT &&
+      !chkclass(R, pc, m, cl, mt, hasfact(R, ROOM(R), k),
+                newexit(R, EX_GUARD, pc, pc, GETARG_A(R->code[pc]), 4))) return 0;
   if (R->cur[srcof(R, b)] == 0) R->cur[srcof(R, b)] = TY_TAB;
   newfact(R, ROOM(R), k);
   return 1;
@@ -4260,7 +4379,14 @@ static int lowself (TR *R, int pc) {
   const LClosure *cl = methodof(R, pc, &m);
   if (cl != NULL && R->inl[pc] == 0 && !hasfact(R, srcof(R, b), m)) {
     if ((k = classchk(R, pc, b, cl)) == 0) return 0;
-    if (k > 0) newfact(R, srcof(R, b), m);
+    if (k > 0) {
+      Facts f = R->facts[srcof(R, b)];
+      newfact(R, srcof(R, b), m);
+      for (; f; f &= f - 1) {  /* what the upvalue has too, for the next turn */
+        const Layout *y = &R->layout[__builtin_ctzll(f)];
+        if (y->ty == LY_UPVAL) newfact(R, R->nr + (int)y->nc, m);
+      }
+    }
   }
   if (cl == NULL || !hasfact(R, srcof(R, b), m)) {
     if (R->inl[pc] != 0) return lowmm(R, pc);
@@ -4480,13 +4606,15 @@ static int lowgetupval_c (TR *R, int pc) {
 static int globfact (TR *R, int pc, int *s, const TValue **v) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), in = R->ctxof[pc] > 0, ty;
-  int two = R->open[pc];
+  int two = R->open[pc], k;
   *s = in ? srcof(R, CT(R, pc)->off - 1) : R->nr + b;
   if ((!two && !(AOUT(R, pc)[a] & W_FUN)) || findfb(R, pc, a, 0) != NULL ||
       (*v = specdef(R, pc + two, 0, &ty)) == NULL || !ttislcf(*v)) return MAXFACTS;
-  return layoutcl(R, in ? (uint32_t)b + 1 : 0, fieldkey(CT(R, pc)->p, i),
-                  two ? fieldkey(CT(R, pc)->p, R->code[pc + 1]) : NULL,
-                  LY_GLOBAL, (const LClosure *)(uintptr_t)fvalue(*v));
+  k = layoutcl(R, in ? (uint32_t)b + 1 : 0, fieldkey(CT(R, pc)->p, i),
+               two ? fieldkey(CT(R, pc)->p, R->code[pc + 1]) : NULL,
+               LY_GLOBAL, (const LClosure *)(uintptr_t)fvalue(*v));
+  if (k < MAXFACTS) lookedup(R, k, pc);
+  return k;
 }
 
 /* after the GETTABUP at 'pc': its value is in slot A */
@@ -4536,6 +4664,48 @@ static int uptslot (TR *R, int pc) {
   return k;
 }
 
+/* the holes of a check of both lookups at 'pc', whose function is 'v' */
+static int bakelib (TR *R, int it, int pc, const TValue *v) {
+  Instruction i = R->code[pc];
+  uint32_t nc = bakedsite(R, pc + 1);
+  uint64_t c[2];
+  R->items[it].uvb = UPVOFF(GETARG_B(i));
+  bake(R, it, bakedsite(R, pc), &KT(R, pc)[GETARG_C(i)]);
+  c[0] = R->items[it].pc0;
+  c[1] = (uint64_t)(uintptr_t)fieldkey(CT(R, pc)->p, R->code[pc + 1]);
+  R->items[it].bn[0] = BARE(nc) >> 8; R->items[it].bn[1] = nc & 0xff;
+  R->items[it].baked = 2;
+  R->items[it].pc0 = (uint64_t)(uintptr_t)fvalue(v);
+  return (R->items[it].kc = poolk(R, c, 2)) >= 0;
+}
+
+/* the check of what 'g' gives to node 'm', on an edge to it (EMIT) */
+static int checkgiven (TR *R, int m, const Given *g) {
+  const Layout *y = &R->layout[g->f];
+  int s = srcof(R, g->s), pc = y->pc, it;
+  Facts *f = R->nodes[m].facts;
+  Ref x;
+  if (!(f[g->s] & FACT(g->f)) && (g->c == g->f || !(f[ROOM(R)] & FACT(g->c))))
+    return 1;  /* (the loop takes it away) */
+  if (luaJ_mutated("t2.given.check")) return 1;
+  if (ISVT(R->cur[s])) {
+    f[g->s] &= ~FACT(g->f); f[ROOM(R)] &= ~FACT(g->c);
+    return R->weak = 1;
+  }
+  x = newexit(R, EX_GUARD, R->nodes[m].pc, pc, GETARG_A(R->code[pc]), 8);
+  if (y->ty == LY_GLOBAL) {
+    TValue v;
+    setfvalue(&v, (lua_CFunction)(uintptr_t)y->cl);
+    return exititem(R, it = newitem(R, JIT_ST_tm_blibe), x) && bakelib(R, it, pc, &v);
+  }
+  if (s >= R->nr) {
+    if (!R->cur[s] && !exititem(R, upvitem(R, JIT_ST_tr_upok, s), x)) return 0;
+    R->cur[s] = R->cur[s] ? R->cur[s] : ST_OK;
+  }
+  else if ((s = memof(R, s)) < 0) return 0;
+  return chkclass(R, pc, s, y->cl, classof(R, pc, GETARG_B(R->code[pc])), 0, x);
+}
+
 static int lowgetglob (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), f = CT(R, pc)->off - 1, s, it, in = R->ctxof[pc] > 0;
@@ -4560,23 +4730,13 @@ static int lowgetglob (TR *R, int pc) {
   /* of an inlined callee: where its cache says, or tier 1 goes on */
   if (!killcopies(R, a) || (in && (f = memof(R, f)) < 0)) return 0;
   if (R->mode == M_EMIT) {
-    Ref w = leavenode(R, pc);
     it = slotitem(R, !two ? JIT_ST_tm_bglobal : in ? JIT_ST_tm_blibc
                                                    : JIT_ST_tm_blib, a);
-    if (!exititem(R, it, w)) return 0;
+    if (!exititem(R, it, leavenode(R, pc))) return 0;
     if (in) R->items[it].rb = (uint32_t)f * sizeof(StackValue);
-    R->items[it].uvb = UPVOFF(GETARG_B(i));
-    bake(R, it, bakedsite(R, pc), &KT(R, pc)[GETARG_C(i)]);
-    if (two) {
-      uint32_t nc = bakedsite(R, pc + 1);
-      uint64_t c[2];
-      c[0] = R->items[it].pc0;
-      c[1] = (uint64_t)(uintptr_t)fieldkey(CT(R, pc)->p, R->code[pc + 1]);
-      R->items[it].bn[0] = BARE(nc) >> 8; R->items[it].bn[1] = nc & 0xff;
-      R->items[it].baked = 2;
-      R->items[it].pc0 = (uint64_t)(uintptr_t)fvalue(v);
-      if ((R->items[it].kc = poolk(R, c, 2)) < 0) return 0;
-    }
+    if (!two) R->items[it].uvb = UPVOFF(GETARG_B(i));
+    if (two) { if (!bakelib(R, it, pc, v)) return 0; }
+    else bake(R, it, bakedsite(R, pc), &KT(R, pc)[GETARG_C(i)]);
   }
   if (!in && !R->cur[s]) R->cur[s] = ST_OK;
   R->cur[a] = 0;
@@ -5574,7 +5734,7 @@ static int emitentry (TR *R, int n) {
   nofacts(R);
   if ((R->nctx > 1 || R->nv > 0) && !room(R, n == 0 ? luaJ_mutated("t2.room.head")
                                      : luaJ_mutated("t2.room.link"))) return 0;
-  return fixup(R, n);
+  return fixup(R, n, given(R, n, R->facts, 1));
 }
 
 static int emit (TR *R) {
@@ -5617,7 +5777,7 @@ static int emit (TR *R) {
         if (!jump(R, newexit(R, EX_T1, b.tpc, 0, 0, 0))) return 0;
       }
       else {
-        if (!fixup(R, b.node)) return 0;
+        if (!fixup(R, b.node, b.need)) return 0;
         if (R->nitems == R->stubs[ns - 1].item)  /* nothing to do there */
           R->stubs[ns - 1].item = R->nodes[b.node].item;
         else if (!jump(R, ref(K_NODE, b.node))) return 0;
@@ -6407,7 +6567,7 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
 static int plans (TR *R) {
   size_t nb = (size_t)R->nb;
   int pc;
-  R->nlayout = R->narr = R->cend = R->nkept = 0; R->itemf = 0;
+  R->nlayout = R->narr = R->cend = R->nkept = R->ngiven = 0; R->itemf = 0;
   memset(R->keep, 0, (size_t)R->maxvn); memset(R->keepend, 0, (size_t)R->maxvn);
   memset(R->want, 0, (size_t)R->maxvn * sizeof(Facts));
   R->weight = (unsigned *)tmem(R, nb * sizeof(unsigned));
@@ -6453,9 +6613,11 @@ static int firstnodes (TR *R) {
   R->nnodes = R->again = 0;
   if (newnode(R, R->h, 0) < 0) return 0;
   R->nodes[0].dirty = 2;  /* all in memory, unknown */
+  given(R, 0, R->nodes[0].facts, 1);
   if (R->at > R->h) {
     if ((R->xn = newnode(R, R->at, 0)) < 0) return 0;
     R->nodes[R->xn].dirty = 2;
+    given(R, R->xn, R->nodes[R->xn].facts, 1);
   }
   if (R->nctx > 1 || R->nv > 0) IN(R, 0)[ROOM(R)] = IN(R, R->xn)[ROOM(R)] = ST_ROOM;
   return 1;

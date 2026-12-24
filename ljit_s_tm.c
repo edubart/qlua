@@ -686,8 +686,9 @@ JIT_STENCIL(bglobal) {
 }
 /* R[A] := the C function PC0, if that is what the key K[1] has in the table that
    the key K[0] has in the table in upvalue UVB; the node of the second: holes A
-   and K.  (blibc: the upvalue is one of the inlined callee, as above) */
-#define BK_LIB(name,up)  \
+   and K.  (blibc: the upvalue is one of the inlined callee, as above; blibe: only
+   the check, where the region is entered) */
+#define BK_LIB(name,up,set)  \
 JIT_STENCIL(name) {  \
   const TValue *v = (up)->v.p;  \
   void *const *k = (void *const *)(const void *)&JIT_DATA(KC);  \
@@ -699,11 +700,12 @@ JIT_STENCIL(name) {  \
       n = BS_NODE(hvalue(gval(n)), A);  \
       if (BS_IS(n, k[1], LUA_VLCF, "t2.lib.f") &&  \
           jit_likely(gval(n)->value_.p == f || JIT_MUTATED("t2.lib.fn"))) {  \
-        JIT_vRA->value_.p = f; settt_(JIT_vRA, LUA_VLCF);  \
+        if (set) { JIT_vRA->value_.p = f; settt_(JIT_vRA, LUA_VLCF); }  \
         JIT_NEXT(); } } }  \
   JIT_GOTO(X0); }
-BK_LIB(blib, JIT_UPVAL())
-BK_LIB(blibc, BK_UPVC)
+BK_LIB(blib, JIT_UPVAL(), 1)
+BK_LIB(blibc, BK_UPVC, 1)
+BK_LIB(blibe, JIT_UPVAL(), 0)
 
 /* table 't' in a register, key 'k' in another or constant; the value in a third
    one, or loaded into one of the two.  The scratch register: of a store, for one

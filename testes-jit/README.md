@@ -129,6 +129,7 @@ line prints its rerun command.
   The glob generator (`fuzzgen_glob.lua`) changes what globals, C functions (also as the last argument of another call and in tail calls) and `assert` give between two uses in a hot loop: by any name of the table, by `_ENV`, by the debug library, in callees with an `_ENV` of their own.
 
   The lib generator (`fuzzgen_lib.lua`) calls functions of a table in a global or an upvalue (`math.floor`, `M.max`), on some paths only, and lets the table or the function become something else between two calls: by any name, any key, a metatable, a number, `_ENV`, the debug library, a finalizer.
+  The given generator (`fuzzgen_given.lua`) nests loops that call methods and library functions in every turn, on objects in locals, upvalues or either, and changes an object, its class, a method or the functions' table in some turn, directly or in a call.
 
   The pair generator (`fuzzgen_pair.lua`) has the two lookups of `M.f` in all places of an expression, with jumps to the second one, closures of one function with several environments, stores of numbers beside the functions, late hooks that show the slots between the lookups, and errors that name them.
 
