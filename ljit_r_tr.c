@@ -546,7 +546,7 @@ static int isipairs (TR *R, int pc) {
 /* t[k], 'k' a short string, through tables in '__index' */
 static const TValue *tabget (TR *R, const TValue *t, const TValue *k) {
   int lvl;
-  for (lvl = 0; lvl < 3 && t != NULL && ttistable(t); lvl++) {
+  for (lvl = 0; lvl < 10 && t != NULL && ttistable(t); lvl++) {
     Table *mt = hvalue(t)->metatable;
     const TValue *v = luaH_Hgetshortstr(hvalue(t), tsvalue(k));
     if (!isempty(v)) return v;

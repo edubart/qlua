@@ -17,7 +17,7 @@
 ** by a base reload and a trap poll.
 ** In front of them: constant short-string keys probe the node chain
 ** inline with the hash known at compile time (t_hgetshortstr), gets
-** resolve the one-level class idiom (__index = plain table) inline, sets
+** resolve the class idiom (__index = plain table) inline, sets
 ** handle live and dead keys inline, and integer keys hit the array part
 ** through T_ARRGET/T_ARRSET.  A miss in any of them falls into the
 ** unchanged generic path, which redoes the access from scratch.
@@ -226,10 +226,36 @@ _Static_assert(offsetof(struct NodeKey, key_tt) ==
 #define T_CACHE3	(&JIT_DATA(NCACHE)[3])
 
 /*
+** The same for a key that class 'c', which has a metatable, lacks: further
+** tables by '__index' (parent classes).
+*/
+static inline __attribute__((always_inline))
+int t_parents (lua_State *L, const Table *c, const TString *key,
+               const TString *ename, TValue *res) {
+  int n;
+  for (n = 0; n < 100; n++) {  /* (more, or a cycle: the generic path) */
+    const TValue *v = t_hgetstr(c->metatable, ename);
+    if (v != NULL && !isempty(v)) {
+      if (!ttistable(v) && !JIT_MUTATED("t1.class.parenttab")) return 0;
+      c = hvalue(v);
+      v = t_hgetstr(c, key);
+      if (v != NULL && !isempty(v)) {
+        setobj(L, res, v);
+        return 1;
+      }
+      if (c->metatable != NULL) continue;
+    }
+    setnilvalue(res);
+    return 1;
+  }
+  return 0;
+}
+
+/*
 ** Get 't[key]' (key a short string with hash 'hash') into 'res', where
 ** 't' is a table: the instance itself, or, when the key is absent there
 ** and its metatable's __index is a plain table, that table (the class
-** idiom; one level, as the first iteration of luaV_finishget).  Returns
+** idiom, as the first iteration of luaV_finishget; then its parents).  Returns
 ** 1 on success; 0 means "do the generic luaV_finishget from scratch"
 ** (these lookups have no side effects).
 */
@@ -263,11 +289,14 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
           jit_likely(keyval(n1).gc == obj2gco(ename)))
         c = hvalue(gval(n1));  /* cached '__index' node holding a table
                                   (the flags only cache absence) */
-      else if (mt->flags & (1u << TM_INDEX))  /* no __index? */
-        return 0;
       else {
-        const TValue *tm = t_hgetshortstr(mt, ename, T_HK_STR, T_CACHE1);
-        c = (tm != NULL && ttistable(tm)) ? hvalue(tm) : NULL;
+        const TValue *tm = (mt->flags & (1u << TM_INDEX)) ? NULL :
+                           t_hgetshortstr(mt, ename, T_HK_STR, T_CACHE1);
+        if (tm == NULL || isempty(tm)) {  /* no __index? */
+          setnilvalue(res);
+          return 1;
+        }
+        c = ttistable(tm) ? hvalue(tm) : NULL;
       }
       if (jit_likely(c != NULL)) {  /* __index a table? */
         /* SELF: the method is there, cache its node (2 ways); others:
@@ -297,6 +326,7 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
           setnilvalue(res);
           return 1;
         }
+        return t_parents(L, c, key, ename, res);
       }
     }
     return 0;
