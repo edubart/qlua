@@ -17,6 +17,20 @@
 
 
 /*
+** 'n' / 'd': the turns of a loop after the first one.  A division of 64 bits
+** takes up to 90 cycles, more than the rest of a loop with few turns; steps are
+** mostly powers of 2 (also -1), or small.
+*/
+static inline __attribute__((always_inline))
+lua_Unsigned t_turns (lua_Unsigned n, lua_Unsigned d) {
+  if (jit_likely((d & (d - 1u)) == 0) || JIT_MUTATED("t1.forprep.pow2"))
+    return n >> __builtin_ctzll(d);
+  if (JIT_FITS32(n, d) || JIT_MUTATED("t1.forprep.fits"))
+    return (uint32_t)n / (uint32_t)d;
+  return n / d;
+}
+
+/*
 ** OP_FORPREP: inline integer loop with an integer limit (the 'forprep'
 ** and 'forlimit' of lvm.c specialized); anything else (float loops,
 ** coercions, errors, zero step) in the helper, after 'savestate'.
@@ -37,19 +51,14 @@ JIT_STENCIL(FORPREP) {
       if (init > limit)
         JIT_GOTO(TARGET);  /* skip the loop */
       count = l_castS2U(limit) - l_castS2U(init);
-      if (step != 1) {  /* avoid division in the too common case */
-        /* (keep GCC from turning this into an unconditional 'div') */
-        lua_Unsigned d = l_castS2U(step);
-        __asm__("" : "+r"(d));
-        count /= d;
-      }
+      if (step != 1) count = t_turns(count, l_castS2U(step));
     }
     else if (step < 0) {  /* descending loop */
       if (init < limit)
         JIT_GOTO(TARGET);  /* skip the loop */
       count = l_castS2U(init) - l_castS2U(limit);
       /* 'step+1' avoids negating 'mininteger' */
-      count /= l_castS2U(-(step + 1)) + 1u;
+      count = t_turns(count, l_castS2U(-(step + 1)) + 1u);
     }
     else
       goto slow;  /* step zero: error raised by the helper */
