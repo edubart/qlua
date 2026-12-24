@@ -458,7 +458,6 @@ JIT_STENCIL(CALL__lib) {
   { lua_Number r_ = (v);  \
     setfltvalue(s2v(top), r_); setfltvalue(f, r_); goto done; }
 
-#define MATH_PI		3.141592653589793238462643383279502884  /* lmathlib.c */
 
 /* 'lua_numbertointeger' range: [-2^63, 2^63) (false for NaN) */
 #define MATH_FITS(d)  \
