@@ -217,7 +217,7 @@ typedef struct Snap { State *st; signed char *reg; } Snap;
 
 typedef struct Exit {
   int kind, tpc, gpc, slot, hoist, pushed, item;
-  int room;  /* for a lack of a CallInfo or stack slots, maybe */
+  int room;  /* for a lack of CallInfos or stack slots, maybe (NEEDROOM) */
   Snap s;
 } Exit;
 enum { EX_T1, EX_INTERP, EX_GUARD,
@@ -408,6 +408,7 @@ typedef struct TR {
   short arrof[NPSEUDO + NKEPT];   /* a slot, or -1 */
   unsigned char upvof[NPSEUDO + NKEPT];
   int cget, cset, cend;           /* see 'carry'; cend 0: there is none */
+  int bitop, bidep;               /* see 'builtinroom' */
   int nkept, kept[NKEPT];         /* the first pc of each: see 'keeps' */
   unsigned char *keep, *keepend;  /* [vn] 1 + its number, at such a pc, and at
                                      the last one */
@@ -4901,8 +4902,8 @@ static int room (TR *R, int mut) {
   R->items[it].pc1 = (uint64_t)(uintptr_t)(mut ? (void **)&R->r->owner
                                                : &R->r->entry);
   R->items[it].x1 = x;
-  if (x.v >= 0 && R->nv > 0)  /* (more than tier 1 will ask for) */
-    R->exits[x.v].room = 2 * size | 1;
+  if (x.v >= 0) R->exits[x.v].room = NEEDROOM(size, dep);
+  if (R->nv > 0) R->r->nlack = T2_LACKS;  /* (tier 1 never makes it) */
   return 1;
 }
 
@@ -5127,34 +5128,25 @@ static int minmax (TR *R, int m, int ty, int d, const Opnd *o, int n) {
 }
 
 /* a builtin at 'pc': its real call would neither allocate a CallInfo (after
-   those of the callees around it) nor grow the stack ('precallC').  Holds until
-   the next bridge, for all that need no more: a fact of the pseudo-slot ROOM.
-   What the next ones need too, up to the first branch, is checked with it.
-   (Not for all of the region at once: what one that never runs would need
-   might be missing for ever) */
+   those of the callees around it) nor grow the stack ('precallC').  Checked for
+   all calls of the region that stay calls (up to 'bitop', and 'bidep' callees
+   deep) at once: a fact of the pseudo-slot ROOM until the next bridge.  What is
+   missing is made at the exit, or it might be missing for ever */
 static int builtinroom (TR *R, int pc, int top) {
+  int it, d = CT(R, pc)->depth;
+  int k = layoutof(R, (uint32_t)R->bitop, R, LY_ROOM + R->bidep);
   Ref w;
-  int d = CT(R, pc)->depth;
-  int k, it, n, t[MAXFNS], pc0 = pc;
-  for (k = 0; k < R->nlayout; k++)
-    if (hasfact(R, ROOM(R), k) && ((R->layout[k].ty >= LY_ROOM + d &&
-        (int)R->layout[k].nc >= top) || luaJ_mutated("t2.bi.room"))) return 1;
-  for (n = 0; n < 200 && succs(R, pc, t) == 1 && inr(R, t[0]); n++) {
-    pc = t[0]; k = R->plan[pc];
-    if (k == P_BRIDGE || k == P_COLD) break;
-    if (k != P_MATH && k != P_MIXMM && k != P_ASSERT && k != P_SETMT &&
-        k != P_TYPE) continue;
-    pc = assertat(R, pc);
-    if (CALLTOP(R, pc) > top) top = CALLTOP(R, pc);
-    if (CT(R, pc)->depth > d) d = CT(R, pc)->depth;
-  }
-  newfact(R, ROOM(R), layoutof(R, (uint32_t)top, R, LY_ROOM + d));
+  if (hasfact(R, ROOM(R), k)) return 1;
+  if ((top > R->bitop || d > R->bidep) && !luaJ_mutated("t2.bi.room"))
+    return fail(R, "room");
+  newfact(R, ROOM(R), k);
   if (R->mode != M_EMIT) return 1;
-  w = newslow(R, pc0, 0);
-  it = newitem(R, stidx("t2_room_%d", d + 1));
+  w = newslow(R, pc, 0);
+  it = newitem(R, stidx("t2_room_%d", R->bidep + 1));
   if (!exititem(R, it, w)) return 0;
-  if (w.v >= 0) R->exits[w.v].room = 2 * (top + LUA_MINSTACK) + 1;
-  R->items[it].a = (uint32_t)(top + LUA_MINSTACK) * sizeof(StackValue);
+  if (w.v >= 0)
+    R->exits[w.v].room = NEEDROOM(R->bitop + LUA_MINSTACK, R->bidep - d + 1);
+  R->items[it].a = (uint32_t)(R->bitop + LUA_MINSTACK) * sizeof(StackValue);
   return 1;
 }
 
@@ -5816,8 +5808,9 @@ static int emitexit (TR *R, Exit *x) {
     const Instruction *u = c->p->code + (x->tpc - c->start);
     if ((it = newitem(R, x->room ? JIT_ST_tr_moreroom : JIT_ST_tr_gcstep)) < 0) return 0;
     R->items[it].pc0 = (uint64_t)(uintptr_t)(u + 1);
-    R->items[it].a = (uint32_t)luaP_isIT(*u);
-    R->items[it].cs = (uint32_t)(x->room - 2 * (c->off - va));
+    R->items[it].a = (uint32_t)(luaP_isIT(*u) + (x->room && R->made ? 2 : 0));
+    R->items[it].pc1 = (uint64_t)(uintptr_t)R->r;
+    R->items[it].cs = (uint32_t)(x->room - NEEDROOM(c->off - va, 0));
     R->items[it].x0 = ref(K_ITEM, it + 1);
     R->items[it].cont = ref(K_ITEM, it + 1);
     if (x->kind != EX_INTERP) {
@@ -6739,10 +6732,20 @@ static int plans (TR *R) {
   for (pc = R->h; pc < R->vn; pc++)  /* (see 'items') */
     if (inr(R, pc) && GET_OPCODE(R->code[pc]) == OP_GETTABLE && R->loop[pc] >= 0 &&
         R->lend[R->loop[pc]] != 0 && (R->r->fun || R->loop[pc] != R->h)) R->narr = NARR;
-  for (pc = R->h; pc < R->vn; pc++)
-    if (inr(R, pc) && R->ctxof[pc] && (GET_OPCODE(R->code[pc]) == OP_SETTABUP ||
-        (R->plan[pc] == P_GETGLOB && !R->open[pc])))
+  R->bitop = R->bidep = 0;
+  for (pc = R->h; pc < R->vn; pc++) {
+    OpCode op = GET_OPCODE(R->code[pc]);
+    if (!inr(R, pc)) continue;
+    if (R->ctxof[pc] && (op == OP_SETTABUP ||
+                         (R->plan[pc] == P_GETGLOB && !R->open[pc])))
       R->narr = NPSEUDO;
+    if (!R->inl[pc] && !luaJ_mutated("t2.bi.room") &&
+        (op == OP_CALL || op == OP_TAILCALL || op == OP_TFORCALL)) {
+      int top = op == OP_TFORCALL ? GETARG_A(R->code[pc]) + 6 : CALLTOP(R, pc);
+      if (top > R->bitop) R->bitop = top;
+      if (CT(R, pc)->depth > R->bidep) R->bidep = CT(R, pc)->depth;
+    }
+  }
   memset(R->arrof, -1, sizeof(R->arrof)); R->upt = -1;
   carry(R);
   keeps(R);

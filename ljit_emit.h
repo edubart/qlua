@@ -434,7 +434,8 @@ LUAJ_HELPER void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl);
 LUAJ_HELPER void luaJ_h_gcstep (lua_State *L, CallInfo *ci,
                                 const Instruction *pc, int top);
 LUAJ_HELPER void luaJ_h_moreroom (lua_State *L, CallInfo *ci,
-                                  const Instruction *pc, int top, int need);
+                                  const Instruction *pc, int top, int need,
+                                  struct JitT2Ref *r);
 
 /* functions of the libraries whose address compiled code compares */
 #define JIT_LIBFN(n)	LUAI_FUNC int luaJ_##n (lua_State *L);

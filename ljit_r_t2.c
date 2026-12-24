@@ -288,22 +288,32 @@ void luaJ_h_gcstep (lua_State *L, CallInfo *ci, const Instruction *pc, int top) 
   L->top.p = restorestack(L, old);
 }
 
-/* and before it, room for what a region needs: need / 2 stack slots from the
-   base of 'ci' on (far below LUAI_MAXSTACK; 'room'), and with bit 0 the
-   CallInfo of a builtin, which stock Lua would make now, and tier 1 may not
-   ('builtinroom') */
+/* and before it, room for what region 'r' needs ('need': NEEDROOM): stack slots
+   from the base of 'ci' on (far below LUAI_MAXSTACK; 'room'), and CallInfos.
+   'top' + 2: the exit made objects (else no collection: here the whole frame
+   counts as alive, and more would survive than in tier 1) */
 void luaJ_h_moreroom (lua_State *L, CallInfo *ci, const Instruction *pc,
-                      int top, int need) {
+                      int top, int need, JitT2Ref *r) {
   ptrdiff_t old = savestack(L, L->top.p);
+  CallInfo *c;
+  int n, made = top & 2;
+  top &= 1;
+  if (r->nlack < T2_LACKS) {
+    need = 0;
+    if (++r->nlack == T2_LACKS && r->nentry - r->lackat > T2_LACKS / 4 * 5) {
+      r->nlack = 0; r->lackat = r->nentry;
+    }
+  }
   ci->u.l.savedpc = pc;
   if (!top) L->top.p = ci->top.p;  /* (an emergency collection) */
-  if ((need & 1) && ci->next == NULL) luaE_extendCI(L, 0);
-  if (L->stack_last.p - (ci->func.p + 1) <= need / 2 && stacksize(L) < 30000) {
-    int n = need / 2 - (int)(L->top.p - (ci->func.p + 1));
+  for (n = need & 7, c = ci->next; n > 0 && c != NULL; c = c->next) n--;
+  while (n-- > 0 && luaE_extendCI(L, 0) != NULL) ;
+  if (L->stack_last.p - (ci->func.p + 1) <= need / 8 && stacksize(L) < 30000) {
+    n = need / 8 - (int)(L->top.p - (ci->func.p + 1));
     luaD_growstack(L, n > 0 ? n : 1, 0);
   }
   L->top.p = restorestack(L, old);
-  if (G(L)->GCdebt <= 0) luaJ_h_gcstep(L, ci, pc, top);
+  if (made && G(L)->GCdebt <= 0) luaJ_h_gcstep(L, ci, pc, top);
 }
 
 #endif
