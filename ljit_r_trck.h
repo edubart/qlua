@@ -1169,7 +1169,7 @@ static void cknolayouts (Ck *K, CkSt *S, int had) {
       if ((y->ty == LY_GLOBAL || y->ty == LY_CLASS || y->ty == LY_MM ||
            y->ty == LY_GET || (y->ty == LY_METHOD && y->nc == 0)) && y->key != key && y->key2 != key &&
           strncmp(getstr((const TString *)key), "__", 2) != 0) continue;
-      if (had && (y->ty == LY_KEY || (ISTYPED(y) && y->key != key))) continue;
+      if (had && (y->ty == LY_KEY || y->ty == LY_LID || (ISTYPED(y) && y->key != key))) continue;
     }
     if (k <= MAXFACTS || (S->f[i].fn & CKITEM)) S->f[i].fn = 0;
   }
@@ -1185,6 +1185,22 @@ static void ckstored (Ck *K, CkSt *S, int has) {
     know(K, S, S->L[0][GETARG_A(i)], 0,
          ckitemkey(GET_OPCODE(i) == OP_SETI ? vint(b) : S->L[0][b]));
   if (ty != TY_FLT) cknoitems(K, S, -1);
+}
+/* what is known of table 'x' for the node baked into item 't': 1: the size, 2: the key */
+static int cknode (Ck *K, const CkSt *S, const Item *t, Val x) {
+  TR *R = K->R;
+  int l, known = 0;
+  for (l = 0; l < R->nlayout; l++) {
+    const Layout *y = &R->layout[l];
+    if (!knownfn(S, x, LAY(l))) continue;
+    if (y->ty == LY_LID)
+      known |= luaJ_lidhas(R->L, (int)y->nc, t->bn[0].off, t->bn[0].lsz,
+                           (void *)(uintptr_t)t->pc0) ? 3 : 0;
+    else if (HASNODE(y) && (y->nc & 0xff) == t->bn[0].lsz)
+      known |= (y->key == (void *)(uintptr_t)t->pc0 &&
+                BARE(y->nc) >> 8 == t->bn[0].off) ? 3 : 1;
+  }
+  return known;
 }
 /* a table access: <..get|set><type or m><_register>_<key>_<table> */
 static void cktab (Ck *K, CkSt *S, CkSt *J, const Item *t, const char *nm) {
@@ -1224,14 +1240,7 @@ static void cktab (Ck *K, CkSt *S, CkSt *J, const Item *t, const char *nm) {
   if (nm[0] == 'b' && ty)
     ck(knownfn(S, B[tab], cklayout(K, t, ty)), "layout not checked", tab);
   else {
-    int l, known = 0;  /* (1: the size, 2: the key) */
-    for (l = 0; fld && l < K->R->nlayout; l++) {
-      const Layout *y = &K->R->layout[l];
-      if (HASNODE(y) && (y->nc & 0xff) == t->bn[0].lsz &&
-          knownfn(S, B[tab], LAY(l)))
-        known |= (y->key == (void *)(uintptr_t)t->pc0 &&
-                  BARE(y->nc) >> 8 == t->bn[0].off) ? 3 : 1;
-    }
+    int known = fld ? cknode(K, S, t, B[tab]) : 0;
     ck((nm[0] != 's' || known) && (nm[0] != 'q' || known == 3), "key not checked", tab);
     if (fld && !get) cknolayouts(K, S, 1);
     if (m == 'k' && tagtype(&KT(K->R, K->pc)[c]))
@@ -2040,12 +2049,12 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     }
     else if (l) RES(l, p, S->L[1][a]);
   }
-  else if (IS("tm_bkc") || IS("tm_bkk") || IS("tm_blc") || IS("tm_blk")) {
+  else if (IS("tm_lid_"))
+    know(K, S, ckopnd(K, S, t, TY_TAB, p), 0, LAY(layoutof(R, t->a, NULL, LY_LID)));
+  else if (IS("tm_bk") || IS("tm_blc") || IS("tm_blk") || IS("tm_blq")) {
     x = ckopnd(K, S, t, TY_TAB, p);
-    for (s = 0; s < R->nlayout; s++)
-      if ((R->layout[s].nc & 0xff) == t->bn[0].lsz && HASNODE(&R->layout[s]) &&
-          knownfn(S, x, LAY(s))) break;
-    ck(nm[5] == 'c' || s < R->nlayout, "size not checked", b);
+    s = cknode(K, S, t, x);
+    ck(s >= (nm[5] == 'c' ? 0 : nm[5] == 'k' ? 1 : 3), "size or key not checked", b);
     know(K, S, x, 0, cklayout(K, t, ckty(nm[6])));
     if (nm[4] == 'l') {  /* and loads the field */
       ck(op != OP_GETTABLE || knownfn(S, B[GETARG_C(i)], LAYOF(t->pc0, LY_IS)),

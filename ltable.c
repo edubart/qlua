@@ -130,7 +130,7 @@ typedef union {
 */
 static const Node dummynode_ = {
   {{NULL}, LUA_VEMPTY,  /* value's value and type */
-   LUA_TDEADKEY, 0, {NULL}}  /* key type, next, and key value */
+   LUA_TDEADKEY, 0, 0, {NULL}}  /* key type, next, and key value */
 };
 
 
@@ -881,6 +881,7 @@ static int insertkey (Table *t, const TValue *key, TValue *value) {
     }
   }
   setnodekey(mp, key);
+  gnode(t, 0)->u.lid = 0;  /* another layout */
   lua_assert(isempty(gval(mp)));
   setobj2t(cast(lua_State *, 0), gval(mp), value);
   return 1;

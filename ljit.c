@@ -220,6 +220,7 @@ void luaJ_closestate (lua_State *L) {
     __atomic_add_fetch(&arenasfreed, 1, __ATOMIC_RELAXED);
   }
   free(js->t2.mem);
+  free(js->hint.lids);
   free(js);
   G(L)->jit = NULL;
 }
