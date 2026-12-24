@@ -706,54 +706,51 @@ JIT_STENCIL_STRAIGHT(SELF) {
 #define T_NOLEN(h)  \
   (jit_likely((h)->metatable == NULL ||  \
               ((h)->metatable->flags & (1u << TM_LEN)) || JIT_MUTATED("t1.len.mt")))
-/* the length to 'k', or 'slow' */
-#define T_LENGTH(h,k,slow)  \
-  { k = 0;  \
+/* 'use' of the length 'k', or 'slow'; both leave the stencil.  (A 'use' for each
+   way, and values that ways don't share: so GCC needs no copies) */
+#define T_LENGTH(h,k,use,slow)  \
+  { size_t k = 0;  \
     if (jit_likely(JIT_ISNZ((h)->asize))) {  \
       /* tag[0] is that of array key k (1 <= k <= asize); a hint of 0 has  \
          its own byte 0 there, an empty tag */  \
       const lu_byte *tag = cast(lu_byte*, (h)->array);  \
       k = *(const unsigned *)tag;  \
-      __asm__ ("" : "+r" (k));  /* (one register) */  \
-      tag += k;  \
-      if (jit_likely(!tagisempty(tag[TAG0])) || k == 0 ||  \
-          JIT_MUTATED("t1.len.present")) {  \
-        if (k == (h)->asize) goto full_;  \
-        if (jit_likely(tagisempty(tag[TAG0 + 1])) || JIT_MUTATED("t1.len.next")) goto done;  \
-        T_RELOAD  \
-        if (++k < (h)->asize && !tagisempty(tag[TAG0 + 2]) &&  \
-            !JIT_MUTATED("t1.len.next2")) goto slow_;  \
-        *lenhint(h) = (unsigned)k;  \
-        if (k == (h)->asize) goto full_;  \
+      if (jit_likely(!tagisempty(tag[k + TAG0])) || JIT_MUTATED("t1.len.present")) {  \
+        if (jit_unlikely(k == (h)->asize)) goto full_;  \
+       next_:  \
+        if (jit_likely(tagisempty(tag[k + TAG0 + 1])) || JIT_MUTATED("t1.len.next"))  \
+          use  \
+        { size_t m_ = k + 1; T_OWN(m_)  \
+          if (jit_unlikely(m_ == (h)->asize)) {  \
+            if (!isdummy(h) && !JIT_MUTATED("t1.len.hash")) goto slow_; }  \
+          else if (!tagisempty(tag[m_ + TAG0 + 1]) && !JIT_MUTATED("t1.len.next2"))  \
+            goto slow_;  \
+          *lenhint(h) = (unsigned)m_;  \
+          { size_t k = m_; use } }  \
       }  \
-      else {  \
-        T_RELOAD  \
-        if (--k > 0 && tagisempty(tag[TAG0 - 1]) && !JIT_MUTATED("t1.len.prev"))  \
+      if (k == 0) goto next_;  \
+      { size_t m_ = k - 1; T_OWN(m_)  \
+        if (m_ > 0 && tagisempty(tag[m_ + TAG0]) && !JIT_MUTATED("t1.len.prev"))  \
           goto slow_;  \
-        *lenhint(h) = (unsigned)k;  \
-      }  \
-      goto done;  \
+        *lenhint(h) = (unsigned)m_;  \
+        { size_t k = m_; use } }  \
     }  \
    full_:  /* no array part, or no empty item there */  \
-    if (jit_likely(isdummy(h)) || JIT_MUTATED("t1.len.hash")) goto done;  \
+    if (jit_likely(isdummy(h)) || JIT_MUTATED("t1.len.hash")) use  \
    slow_: slow }
 #define TAG0	((int)sizeof(unsigned) - 1)
-/* rare: nothing that was loaded stays in a register */
-#define T_RELOAD	__asm__ volatile ("" : : : "memory");
+#define T_OWN(n)	__asm__ ("" : "+r" (n));
 
 JIT_STENCIL(LEN) {
   TValue *rb = JIT_vRB;
   if (jit_likely(ttistable(rb))) {
     Table *h = hvalue(rb);
     if (T_NOLEN(h)) {
-      size_t k;
-      T_LENGTH(h, k, { T_COLDREGS();
+      T_LENGTH(h, k, { setivalue(JIT_vRA, (lua_Integer)k); JIT_NEXT(); },
+                     { T_COLDREGS();
                        T2_KEEP(setivalue(JIT_vRA,
                          l_castU2S(luaH_getn(L, hvalue(JIT_vRB)))))
                        JIT_NEXT(); })
-     done:
-      setivalue(JIT_vRA, (lua_Integer)k);
-      JIT_NEXT();
     }
   }
   else if (ttisshrstring(rb)) {
