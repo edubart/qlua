@@ -388,6 +388,7 @@ typedef struct TR {
   short *inl;              /* [vn] context a CALL is inlined as, or 0 */
   short *cst;              /* [vn] tier 1's stencil for a call, by the function
                               that was seen: 'closeopen' */
+  lua_CFunction *cfn;      /* [vn] that function, where 'cst' is set */
   unsigned char *open;     /* [vn] a builtin's call that was open: 'closeopen';
                               a GETTABUP: 'fuselib' */
   unsigned char *ipair;    /* [vn] the TFORCALL of a loop over 'ipairs', and the
@@ -1191,7 +1192,7 @@ static int setsitem (TR *R, int pc) {
   int st = tmst(R, pc), kind;
   return st == JIT_ST_tm_CALL__tinsert || st == JIT_ST_tm_CALL__tremove ||
          st == JIT_ST_tm_CALL__tremove0 || (st == JIT_ST_tm_CALL__lib &&
-         luaJ_libkeep(calledc(R, pc), &kind) != NULL && (kind & 2));
+         luaJ_libkeep(R->cfn[pc], &kind) != NULL && (kind & 2));
 }
 
 /* a C function of floats and nothing else, which gives a float */
@@ -1562,7 +1563,7 @@ static void closeopen (TR *R, int pc) {
   if ((op != OP_CALL && op != OP_TAILCALL) ||
       findfb(R, pc, CT(R, pc)->off, 3) != NULL) return;
   v = specval(R, pc, GETARG_A(old), 0, &ty);
-  cf = calledc(R, pc);
+  cf = R->cfn[pc] = calledc(R, pc);  /* (later the answer may be another) */
   if (cf != NULL && (op == OP_TAILCALL || PI(R, pc)->st == JIT_ST_CALL)) {
     R->cst[pc] = (short)luaJ_intr_of(cf, old);
     if (R->cst[pc] == JIT_ST_NONE && GETARG_B(old) != 0 &&
@@ -6137,10 +6138,10 @@ static unsigned char *finish (TR *R) {
           hv = (uint64_t)(uintptr_t)CT(R, item->t1pc)->p->jit_entry;
         else if (rel->id == JIT_HOLE_PC0 && (item->pc0 != 0 || item->baked)) hv = item->pc0;
         else if (rel->id == JIT_HOLE_CFN && R->cst[item->srcpc] != JIT_ST_NONE)
-          hv = ADDR(R->cst[item->srcpc] == JIT_ST_tm_CALL__lib ? calledc(R, item->srcpc)
+          hv = ADDR(R->cst[item->srcpc] == JIT_ST_tm_CALL__lib ? R->cfn[item->srcpc]
                     : luaJ_intr_cfn(R->cst[item->srcpc]));
         else if (item->st == JIT_ST_tm_CALL__lib && rel->id == JIT_HOLE_PC1)
-          hv = ADDR(luaJ_libkeep(calledc(R, item->srcpc), &(int){0}));
+          hv = ADDR(luaJ_libkeep(R->cfn[item->srcpc], &(int){0}));
         else if (item->st == JIT_ST_tm_CALL__lib && rel->id == JIT_HOLE_RB)
           hv = GETARG_B(R->code[item->srcpc]) * sizeof(StackValue);
         else if (item->st == JIT_ST_tm_CALL__lib && rel->id == JIT_HOLE_C)
@@ -7006,7 +7007,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   r->owner->work += (uint32_t)p->sizecode;
   R->maxvn = p->sizecode + 2 + TR_MAXINL;
   PERPC(code, 1); PERPC(ctxof, 1); PERPC(retto, 1); PERPC(inl, 1); PERPC(cst, 1);
-  PERPC(open, 1); PERPC(cold, 1); PERPC(ipair, 1); PERPC(pred, 1); PERPC(plan, 1);
+  PERPC(cfn, 1); PERPC(open, 1); PERPC(cold, 1); PERPC(ipair, 1); PERPC(pred, 1); PERPC(plan, 1);
   PERPC(same, 1); PERPC(lw, 4); PERPC(loop, 1); PERPC(lend, 1); PERPC(lhead, 1);
   PERPC(want, 1); PERPC(gone, 1);
   for (pc = 1; pc < NBUILTIN; pc++)
