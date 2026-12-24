@@ -253,7 +253,8 @@ typedef uint64_t Facts;
 #define LY_INT		10
 #define LY_CCALLS	11
 #define LY_UPS		12
-#define LY_ROOM		13	/* (and the next ones: + depth) */
+#define LY_NONEW	13	/* a metatable without '__newindex' */
+#define LY_ROOM		14	/* (and the next ones: + depth) */
 typedef struct Layout {
   uint32_t nc; int ty; const void *key, *key2; const LClosure *cl;
 } Layout;
@@ -2977,6 +2978,7 @@ static void keyset (TR *R, const void *k, int had) {
     if (y->ty == LY_TPL || y->ty == LY_INT ||  /* (not that table) */
         y->ty == LY_UPS || (y->ty == 0 && y->key != NULL)) keep |= FACT(i);
     if (k == NULL) continue;
+    if (y->ty == LY_NONEW) keep |= FACT(i);  /* (a metamethod: NULL) */
     if ((y->ty == LY_GLOBAL || y->ty == LY_CLASS ||
          (y->ty == LY_METHOD && y->nc == 0)) && ((y->key != k && y->key2 != k) ||
                                luaJ_mutated("t2.fact.name"))) keep |= FACT(i);
@@ -5694,6 +5696,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
       if (op == OP_RETURN || (op == OP_TAILCALL && !R->inl[vp] &&
                               GET_OPCODE(R->code[vp]) == op) ||
           (d = plan(R, vp)) == P_BRIDGE || (hasloop && d == P_NEWT)) goto no;
+      latekey(R, vp);
       d = 1; op = GET_OPCODE(R->code[vp]);
       j = GETARG_A(R->code[vp]);
       if (op == OP_CALL && !R->inl[vp] && plan(R, vp) == P_TYPE &&
@@ -5729,7 +5732,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
  no:
   free(reach);
   R->inl[pc] = 0;
-  R->nctx = sctx; R->vn = svn; R->nr = snr; R->nv = snv;
+  R->nctx = sctx; R->vn = svn; R->nr = snr; vundo(R, snv, svn);
   return 0;
 }
 
@@ -5756,7 +5759,8 @@ static int inlinefns (TR *R, int pc, int depth) {
     R->fnhere = f[k].here;
     if (!inlinefn(R, pc, depth, f[k].p, f[k].cl, a + 1, 0) ||
         (ty > 1 && R->ctx[R->inl[pc]].nups)) {
-      R->inl[pc] = 0; R->nctx = sctx; R->vn = svn; R->nr = snr; R->nv = snv;
+      R->inl[pc] = 0; R->nctx = sctx; R->vn = svn; R->nr = snr;
+      vundo(R, snv, svn);
       return 0;
     }
     R->ctx[R->inl[pc]].alt = alt;
@@ -6062,7 +6066,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   for (pc = R->h; pc <= R->e; pc++)
     if (GET_OPCODE(R->code[pc]) == OP_TFORCALL && !R->cold[pc])
       R->ipair[pc] = (unsigned char)isipairs(R, pc);
-  for (pc = R->h; pc <= R->e; pc++) inlineat(R, pc, 1);
+  for (pc = R->h; pc <= R->e; pc++) { inlineat(R, pc, 1); latekey(R, pc); }
   vslots(R);
   R->nb = R->vn - R->h;
   do {  /* (again without the virtual tables that did not pay) */

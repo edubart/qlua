@@ -912,6 +912,10 @@ T2_STENCIL(tr_notnil) {
       (~hvalue(v)->flags & (1u << TM_GC | 1u << TM_MODE)) != 0) &&  \
       !JIT_MUTATED("t2.virt.mt")) T2_GOTO(X0);
 T2_STENCIL(tr_mtok) { const TValue *v = JIT_vRA; T2_PLAINMT(v) T2_NEXT(); }
+/* and may get no '__newindex' with a new key of a table that has it */
+T2_STENCIL(tr_nonew) {
+  if (jit_unlikely(!(hvalue(JIT_vRA)->flags & (1u << TM_NEWINDEX)))) T2_GOTO(X0);
+  T2_NEXT(); }
 /* RA := setmetatable(RA+1, RA+2), of a table that has none */
 T2_STENCIL(tr_setmt) {
   StkId ra = JIT_RA;
