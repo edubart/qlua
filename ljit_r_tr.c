@@ -1424,7 +1424,7 @@ static void fuselib (TR *R, int pc) {
   const TValue *v;
   if (GET_OPCODE(i) != OP_GETTABUP || GET_OPCODE(j) != OP_GETFIELD ||
       GETARG_A(j) != a || GETARG_B(j) != a || !bakedsite(R, pc) ||
-      !bakedsite(R, pc + 1)) return;
+      !bakedsite(R, pc + 1) || findfb(R, pc, a, 0) != NULL) return;
   v = specdef(R, pc + 1, 0, &ty);
   R->open[pc] = (v != NULL && ttislcf(v) && !luaJ_mutated("t2.lib.fuse"));
 }
