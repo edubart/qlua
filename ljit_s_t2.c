@@ -7,7 +7,7 @@
 ** Tier-2 stencils pass the registers I0..I7 and F0..F7 along the chain
 ** (ljit_t2regs.h).  The emitter allocates all but the scratch registers: F7,
 ** live only within one instruction, and I5, the same, but that calls of C
-** functions destroy it (t2_fcall, tm_ipnext, tm_LEN).  L and base stay in their
+** functions destroy it (t2_fcall, tm_LEN).  L and base stay in their
 ** registers, and tr_ci puts 'ci' back into its own, so that tier-1 code can
 ** follow (the extra registers are then dead); a tier-1 stencil can jump to a
 ** region entry (which loads the registers).

@@ -105,7 +105,7 @@ typedef int State;
 #define NIREG	6
 #endif
 #define ISCR	5	/* the scratch register: for the items of one instruction, up to
-			   a call (t2_fcall, tm_ipnext, tm_LEN) */
+			   a call (t2_fcall, tm_LEN) */
 #define NFREG	7
 
 /* a fact: what a failed guard saw */
