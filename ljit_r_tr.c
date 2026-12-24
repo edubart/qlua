@@ -4322,9 +4322,9 @@ static int indexsum (TR *R, int pc, int x, int y, int sub) {
 static int keepup (TR *R, int pc, int h, int b, int u) {
   Kept v;
   int k;
-  while (--pc > h && (GET_OPCODE(R->code[pc]) != OP_GETUPVAL || R->ctxof[pc] ||
-                      GETARG_A(R->code[pc]) != b)) ;
-  if (R->same[pc] != 2 || GETARG_B(R->code[pc]) != u || R->loop[pc] != h) return -1;
+  while (--pc >= h && (GET_OPCODE(R->code[pc]) != OP_GETUPVAL || R->ctxof[pc] ||
+                       GETARG_A(R->code[pc]) != b)) ;
+  if (pc < h || R->same[pc] != 2 || GETARG_B(R->code[pc]) != u || R->loop[pc] != h) return -1;
   v = place(R, h, pc);
   if (v.b == 0 || R->mode != M_ANALYZE || BIT(&R->lw[h * 4], LW_BRIDGE)) return -1;
   v.ty = TY_TAB;
