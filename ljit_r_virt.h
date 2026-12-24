@@ -915,8 +915,9 @@ static int lowvirt (TR *R, int pc) {
                       : vfield(&R->vo[k], tsvalue(&KT(R, pc)[c]), 0);
     if (j >= VTCOUNT(v)) j = -1;
     if (op == OP_SELF) return (j < 0 && (v & VT_META)) ? vself(R, pc, k) : -1;
-    if (j < 0) return -1;
+    if (j < 0 && ((v & VT_META) != 0) != luaJ_mutated("t2.virt.absent")) return -1;
     VGAIN(k, 2)
+    if (j < 0) return setnil(R, a) && fall(R, pc + 1);  /* (it has no such key) */
     return lowmove(R, pc, a, R->vo[k].f + j);
   }
   return -1;
