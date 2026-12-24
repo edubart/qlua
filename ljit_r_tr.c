@@ -606,6 +606,9 @@ static int builtin (TR *R, int pc, int depth);
    the slot of the object there */
 #define ISMM(c)	((c)->mm && (c)->at == (c)->callpc)  /* (not by its tail call) */
 #define MMCALL(R,c)	((R)->code[(c)->callpc])
+/* arguments that the CALL at 'pc' gives the inlined 'c'; it gets nil for others */
+#define NARGS(R,c)	((c)->mm && (c)->at == (c)->callpc ? 255 : \
+			 GETARG_B((R)->code[(c)->at]) - 1)
 #define ISMMSET(i)	(GET_OPCODE(i) == OP_SETFIELD)
 #define ISITER(i)	(GET_OPCODE(i) == OP_TFORCALL)  /* (an iterator's: 'mm' too) */
 #define MMOBJ(i)	(ISMMSET(i) ? GETARG_A(i) : GETARG_B(i))
@@ -755,6 +758,7 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
     Ctx *c = CT(R, pc);
     if (s < FUN0(c)) return specval(R, c->at, s, depth, ty);
     if (s >= c->off + c->p->numparams) return NULL;
+    if (s - c->off >= NARGS(R, c)) return &G(R->L)->nilvalue;
     if (ISMM(c) && ISITER(MMCALL(R, c)))
       s = GETARG_A(MMCALL(R, c)) + (s == c->off ? 1 : 3);
     else if (ISMM(c) && !c->skip && GET_OPCODE(MMCALL(R, c)) != OP_UNM) {
@@ -1659,6 +1663,11 @@ static void ant (TR *R) {
         unsigned char w[256];  /* what is asked for of the slots written */
         wrslots(R, pc, &lo, &hi);
         if (op == OP_FORLOOP || pl == P_INLINE) lo = hi = 0;
+        if (op == OP_CALL && pl == P_INLINE &&
+            GETARG_B(i) - 1 < R->ctx[R->inl[pc]].p->numparams) {  /* nil */
+          lo = R->ctx[R->inl[pc]].off + GETARG_B(i) - 1;
+          hi = R->ctx[R->inl[pc]].off + R->ctx[R->inl[pc]].p->numparams;
+        }
         if (hi > R->ns) hi = R->ns;
         memcpy(w, o + lo, (size_t)(hi - lo));
         memset(o + lo, 0, (size_t)(hi - lo));
@@ -4339,6 +4348,11 @@ static int lowinline (TR *R, int pc) {
   if (c->at != c->callpc)  /* a tail call: down to where the frame is */
     for (i = 0; i < GETARG_B(R->code[pc]); i++)
       if (!copyslot(R, FUN0(c) + i, a + i)) return 0;
+  for (i = NARGS(R, c); i < c->p->numparams && !luaJ_mutated("t2.inl.nil"); i++) {
+    if (!defmem(R, c->off + i) || (R->mode == M_EMIT &&
+        slotitem(R, JIT_ST_tr_nil, c->off + i) < 0)) return 0;
+    newvalues(R, c->off + i, c->off + i + 1);
+  }
   return fall(R, c->start);
 }
 
@@ -5645,7 +5659,8 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   if (depth > 3 || R->nctx >= TR_MAXCTX || (isvararg(q) && (mm || ((q->flag & PF_VATAB) && !luaJ_mutated("t2.varg.table")))) ||
       q->sizecode > 70 ||
       (depth > 1 && q->sizecode * depth * depth > 70 && !infor(R, pc)) ||
-      q->numparams > (mm && !tail ? 2 + set : GETARG_B(R->code[pc]) - 1) ||
+      (mm && !tail ? q->numparams > 2 + set : GETARG_B(R->code[pc]) == 0 ||
+       (isvararg(q) && q->numparams > GETARG_B(R->code[pc]) - 1)) ||
       top > 200 || R->vn + q->sizecode + 2 > R->maxvn)
     return 0;
   for (k = m; ; k = R->ctxof[R->ctx[k].at]) {
@@ -5808,7 +5823,8 @@ static int inlinefns (TR *R, int pc, int depth) {
     int alt = R->inl[pc];
     R->fnhere = f[k].here;
     if (!inlinefn(R, pc, depth, f[k].p, f[k].cl, off, 0) ||
-        (ty > 1 && R->ctx[R->inl[pc]].nups)) {
+        (ty > 1 && (R->ctx[R->inl[pc]].nups ||
+                    f[k].p->numparams > NARGS(R, &R->ctx[R->inl[pc]])))) {
       R->inl[pc] = 0; R->nctx = sctx; R->vn = svn; R->nr = snr; R->nv = snv;
       return 0;
     }

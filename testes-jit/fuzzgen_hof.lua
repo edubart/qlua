@@ -52,7 +52,7 @@ for h = 1, NH do
   kinds[h] = k
   local ret = pick { "", "if s > 50 then return s, i end", "if i == 3 then return i end",
                      "if v == nil then break end" }
-  local use = pick { "s = cut(s + f(v, i))", "f(v, i)", "if i % 2 == 0 then s = cut(s - f(i, v)) end",
+  local use = pick { "s = cut(s + f(v, i))", "s = cut(s + f(v))", "f(v, i)", "if i % 2 == 0 then s = cut(s - f(i, v)) end",
                      "local r = f(v, i); if r and r > s then s = r end" }
   local loop = k <= 3 and "for i, v in ipairs(t) do" or k == 4 and "for i, v in pairs(t) do" or
                "for i = 1, #t do local v = t[i]"
