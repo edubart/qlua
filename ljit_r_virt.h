@@ -144,22 +144,13 @@ static void newsite (TR *R, int pc) {
 }
 
 /* the SETFIELD at 'pc': may it be a key more for one of them, set after its
-   constructor?  Or a call of 'setmetatable' without a result: its class */
+   constructor? */
 static void latekey (TR *R, int pc) {
   Instruction i = R->code[pc];
   const TString *key;
   VObj *o;
-  OpCode op = GET_OPCODE(i);
-  int ty, c;
-  if (op != OP_SETFIELD && op != OP_CALL) return;
-  c = GETARG_C(i);
-  if (op == OP_CALL && c == 1 && !R->inl[pc] && R->nv > 0 &&
-      builtin(R, pc, 1) == MO_SETMT &&
-      (o = vguess(R, specval(R, pc, GETARG_A(i) + 1, 0, &ty))) != NULL) {
-    const TValue *mt = specval(R, pc, GETARG_A(i) + 2, 0, &ty);
-    o->t.metatable = (mt && ttistable(mt)) ? hvalue(mt) : NULL;
-  }
-  if (op == OP_CALL || R->inl[pc] || R->cold[pc] ||
+  int ty, c = GETARG_C(i);
+  if (GET_OPCODE(i) != OP_SETFIELD || R->inl[pc] || R->cold[pc] ||
       R->nv == 0 || (GETARG_k(i) && ttisnil(&KT(R, pc)[c]))) return;
   key = tsvalue(&KT(R, pc)[GETARG_B(i)]);
   if (strncmp(getshrstr(key), "__", 2) != 0 &&
@@ -328,13 +319,13 @@ static int escapes (TR *R, const VObj *o, int home) {
   for (n = 0; n < 60 && inr(R, q); n++) {
     Instruction i = R->code[q];
     OpCode op = GET_OPCODE(i);
-    int a = GETARG_A(i), lo, hi, m, next = q + 1, was = s;
+    int a = GETARG_A(i), lo, hi, m, next = tgt(R, q, JIT_HOLE_CONT), was = s;
     if (R->retto[q] >= 0) {
       if (op != OP_MOVE || s != GETARG_B(i)) return 0;
       if (home) newhome(R, o, CT(R, q)->callpc, a);
       s = a; q = R->retto[q]; continue;
     }
-    if (R->inl[q] || R->cold[q]) return 0;
+    if (R->cold[q]) return 0;
     m = reads(R, q, &lo, &hi);
     if (op == OP_CALL && builtin(R, q, 0) == MO_SETMT && s == a + 1)
       s = GETARG_C(i) == 1 ? s0 : a;
@@ -347,8 +338,8 @@ static int escapes (TR *R, const VObj *o, int home) {
     else if (m < 0 ? (s >= lo && s < hi) : ((m & 4) && GETARG_C(i) == s)) {
       if (op == OP_SETFIELD || op == OP_SETI || op == OP_SETLIST)
         return !invctor(R, q);
-      return op == OP_CALL || op == OP_RETURN || op == OP_TAILCALL ||
-             op == OP_SETTABLE || op == OP_SETTABUP;
+      return !R->inl[q] && (op == OP_CALL || op == OP_RETURN ||
+             op == OP_TAILCALL || op == OP_SETTABLE || op == OP_SETTABUP);
     }
     else if (m >= 0 && (m & 1) && a == s)
       if (op == OP_SETFIELD && vfield(o, tsvalue(&KT(R, q)[GETARG_B(i)]), 0) >= 0) ;
@@ -761,11 +752,13 @@ static int vself (TR *R, int pc, int k) {
   Instruction i = R->code[pc];
   const TString *key = tsvalue(&KT(R, pc)[GETARG_C(i)]);
   const VObj *o = &R->vo[k];
-  Table *mt = o->t.metatable;
-  int a = GETARG_A(i), m, it;
+  Table *mt;
+  int a = GETARG_A(i), m = 0, it;
   const TValue *v;
   uint32_t n1, n2;
   Ref w;
+  while (R->vo[m].pc != o->pc) m++;  /* (a variable's: that of its values) */
+  mt = R->vo[m].t.metatable;
   if (mt == NULL || findfb(R, pc, a, 3) != NULL ||
       (n1 = mmnodeof(mt, G(R->L)->tmname[TM_INDEX], &v)) == 0 || !ttistable(v) ||
       (n2 = mmnodeof(hvalue(v), key, &v)) == 0) return -1;
@@ -802,10 +795,13 @@ static int lowsetmt (TR *R, int pc) {
   if (virt) {
     int ty;
     const TValue *mt = specval(R, pc, a + 2, 0, &ty);
-    if (mt != NULL && ttistable(mt))  /* (sets the bits that tr_mtok wants) */
+    if (mt != NULL && ttistable(mt)) {
+      R->vo[k].t.metatable = hvalue(mt);  /* (for 'vself') */
+      /* (sets the bits that tr_mtok wants) */
       (void)(gfasttm(G(R->L), hvalue(mt), TM_GC) ||
              gfasttm(G(R->L), hvalue(mt), TM_MODE) ||
              gfasttm(G(R->L), hvalue(mt), TM_NEWINDEX));
+    }
     if (R->mode == M_EMIT &&
         !exititem(R, slotitem(R, JIT_ST_tr_mtok, m), w)) return 0;
     VGAIN(k, 6)
