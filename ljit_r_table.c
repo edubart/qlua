@@ -349,8 +349,8 @@ int luaJ_h_method (lua_State *L, StkId ra, TString *key) {
 static void revive (lua_State *L, Table *t, const TValue *key) {
   Node *n = gnode(t, lmod(tsvalue(key)->hash, sizenode(t)));
   for (;; n += gnext(n)) {
-    if (keyisdead(n) && n->u.key_val.gc == gcvalue(key) &&
-        !luaJ_mutated("t1.revive")) {
+    if (n->u.key_val.gc == gcvalue(key)) {  /* (alive: a dead one may follow) */
+      if (!keyisdead(n) || luaJ_mutated("t1.revive")) return;
       setnodekey(n, key);
       luaC_barrierback(L, obj2gco(t), key);
       return;
