@@ -45,6 +45,14 @@ local function func (f)  -- a function of 'x' and 'y'
   elseif k == 10 and f > 1 then body = ("return x + f%d(%s, 1)"):format(R(f - 1), expr{"y"})
   elseif k == 11 then body = "local z = " .. expr{"x"} .. "; return z, " .. expr{"y"}
   else body = ("local s = 0; for j = 1, 2 do s = s + %s end; return s"):format(expr{"x", "j"}) end
+  k = R(12)  -- (some have '...')
+  if k == 1 then return ("function (...) local x, y = ...; %s end"):format(body)
+  elseif k == 2 then return ("function (x, ...) local y = ...; %s end"):format(body)
+  elseif k == 3 then return ("function (x, y, ...) %s end"):format(body)
+  elseif k == 4 and f > 1 then return ("function (...) return f%d(...) end"):format(R(f - 1))
+  elseif k == 5 and f > 1 then
+    return ("function (x, ...) local r = f%d(x, ...); return r + %s end"):format(R(f - 1), expr{"x"})
+  end
   return ("function (x, y) %s end"):format(body)
 end
 for p = 1, NP do
@@ -63,7 +71,7 @@ for p = 1, NP do
   w("  for i = 1, n do")
   for _ = 1, R(2, 5) do
     local r = R(9)
-    if r <= 5 then w("    s = s + f%d(%s, %s)", R(NF), num(), pick{num(), var()})
+    if r <= 5 then w("    s = s + f%d(%s, %s%s)", R(NF), num(), pick{num(), var()}, pick{"", "", "", ", i, 0.5", ", nil"})
     elseif r == 6 then w("    %s = %s", var(), pick{"i", "s % 10", "i * 0.5", ("f%d(i, 1) %% 100"):format(R(NF))})
     elseif r == 7 then w("    %s = %s", field(), pick{"i", "s % 10", "0.5"})
     elseif r == 8 then w("    if i %% %d == 0 then %s = {a = i} end", R(5, 30), tab())

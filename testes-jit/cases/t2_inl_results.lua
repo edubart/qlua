@@ -52,7 +52,7 @@ print(gcd(1071, 462), gcd(2.0 ^ 40, 48))
 -- tail calls
 local function inc (x) return x + 1 end
 local function twice (f, x) return f(f(x)) end
-local function dec (x, ...) return x - 1 end   -- (vararg)
+local function dec (x, ...t) return x - 1 + t.n end   -- (not inlined)
 local function pass (x, y) return swap(y, x) end
 local function deep (x) return pass(x, x * 2) end
 local function pick (x)
