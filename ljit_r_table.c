@@ -251,7 +251,8 @@ static void tplsizes (JitTpl *tpl, unsigned nh) {
 ** and at the places that the stock functions gave them: they need not grow
 ** then, and have their fields at the same places.  That happens once per
 ** template.  (The string of such a key may be freed one day, and 't' may be
-** another table at the address of the last copy: only 'base' and 't' are read.)
+** another table at the address of the last copy: only 'base' and 't' are read,
+** and of 't' no key without a value.)
 */
 static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
                                                const Table *t, const TValue *key) {
@@ -265,7 +266,8 @@ static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
   if ((t->asize | base->t.asize) > 0 || n > MAXTPLNODES / 2 ||  /* (no lists) */
       !isabstkey(luaH_Hgetshortstr(cast(Table *, t), tsvalue(key)))) return;
   for (k = 0; k < n; k++)  /* only names */
-    if (!keyisnil(gnode(t, k)) && !keyisshrstr(gnode(t, k))) return;
+    if (!keyisnil(gnode(t, k)) &&
+        (!keyisshrstr(gnode(t, k)) || isempty(gval(gnode(t, k))))) return;
   for (k = 0; !isdummy(&base->t) && k < sizenode(&base->t); k++) {
     const Node *o = gnode(&base->t, k);  /* (all those of the constructor?) */
     if (!keyisnil(o) && !luaJ_mutated("t1.latekey.all") &&
