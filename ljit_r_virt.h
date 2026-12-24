@@ -435,7 +435,7 @@ static int lowsetmt (TR *R, int pc) {
     v = R->cur[srcof(R, a + 1)]; virt = ISVT(v) != 0; w = vleave(R, pc);
   }
   if (!chkcfn(R, a, R->fns[MO_SETMT], w) ||
-      !builtinroom(R, pc, CALLTOP(R, pc), w) || (m = memof(R, a + 2)) < 0) return 0;
+      !builtinroom(R, pc, CALLTOP(R, pc)) || (m = memof(R, a + 2)) < 0) return 0;
   if (virt) {
     int ty;
     const TValue *mt = specval(R, pc, a + 2, 0, &ty);
@@ -482,7 +482,7 @@ static int lowtype (TR *R, int pc) {
     if (cut != k + 1 && is != !k && inr(R, to[k]) &&
         (R->live == NULL || BIT(LV(R, to[k]), a))) return fail(R, "type in use");
   if (!chkcfn(R, a, R->fns[MO_TYPE], w) ||
-      !builtinroom(R, pc, CALLTOP(R, pc), w) || (m = memof(R, a + 1)) < 0 ||
+      !builtinroom(R, pc, CALLTOP(R, pc)) || (m = memof(R, a + 1)) < 0 ||
       !defmem(R, a)) return 0;
   newvalues(R, a, a + 1);
   if (R->mode == M_MARK) R->gain += 4 * R->w;

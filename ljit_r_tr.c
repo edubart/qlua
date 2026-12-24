@@ -147,7 +147,8 @@ typedef struct TRGuard {
   int at;              /* where the region goes on, or -1: in inlined code */
   uint32_t nc;         /* see TRFb */
   uint32_t nc2;        /* of 'fuselib': the node of the second key */
-  int tried, ty;       /* (of a load: the type expected) */
+  int tried, ty;       /* the type expected, or 0 */
+  int seen;            /* what it saw first */
   int skip;            /* (of a store: see tm_newkey) */
   uint32_t n, n0;      /* failures; entries of the region at the first one */
 } TRGuard;
@@ -200,7 +201,8 @@ typedef struct Snap { State *st; signed char *reg; } Snap;
 
 typedef struct Exit {
   int kind, tpc, gpc, slot, hoist, pushed, item;
-  int ci;  /* for a lack of CallInfos, maybe */
+  int ty;  /* (of a check of a type: the one expected) */
+  int room;  /* for a lack of CallInfos or stack slots, maybe */
   Snap s;
 } Exit;
 enum { EX_T1, EX_INTERP, EX_GUARD,
@@ -725,6 +727,9 @@ static int guessn_ (TR *R, int pc, int s) {
   ty = tagtype(v);
   if (ty != TY_UNK) return ty;
   if (v != NULL && ttisstring(v)) return TY_ANY;
+  if (!luaJ_mutated("t2.guess.near"))
+    for (f = R->v->fb + R->v->nfb; f-- > R->v->fb; )  /* as elsewhere in it */
+      if (f->p == CT(R, pc)->p && (f->ty == TY_INT || f->ty == TY_FLT)) return f->ty;
   switch (GET_OPCODE(R->code[pc])) {  /* no idea: wrong at most once */
     case OP_DIV: case OP_DIVK: return TY_FLT;
     case OP_EQ: case OP_EQK: case OP_EQI: return TY_ANY;
@@ -1369,7 +1374,7 @@ static Ref newexit (TR *R, int kind, int tpc, int gpc, int slot, int hoist) {
   GROW(R, R->exits, R->nexits, R->maxexits, Exit, ref(K_EXIT, -1))
   x = &R->exits[R->nexits];
   x->kind = kind; x->tpc = tpc; x->gpc = gpc; x->slot = slot;
-  x->hoist = hoist; x->item = -1; x->pushed = R->pop; x->ci = 0;
+  x->hoist = hoist; x->item = -1; x->pushed = R->pop; x->room = x->ty = 0;
   x->s = snap(R);
   if (x->s.st == NULL) return ref(K_EXIT, -1);
   return ref(K_EXIT, R->nexits++);
@@ -1701,7 +1706,10 @@ static int typeditem (TR *R, int s, int ty, int known, int reg, int pc,
                       int slot, int hoist) {
   int it = (reg < 0) ? slotitem(R, stidx("t2_chk%c", TYC(ty)), s)
                      : loaditem(R, s, ty, known, reg);
-  return known ? it >= 0 : guarditem(R, it, pc, slot, hoist);
+  if (known) return it >= 0;
+  if (!guarditem(R, it, pc, slot, hoist)) return 0;
+  if (R->items[it].x0.v >= 0) R->exits[R->items[it].x0.v].ty = ty;
+  return 1;
 }
 
 /* (EMIT) register 'd' := register 's', of type 'ty' */
@@ -2431,7 +2439,7 @@ static int t1item (TR *R, int st, int pc, Ref w) {
 
 static int foundmethod (TR *R, int pc);
 static int foundglob (TR *R, int pc);
-static int builtinroom (TR *R, int pc, int top, Ref w);
+static int builtinroom (TR *R, int pc, int top);
 #define CALLTOP(R,pc)	(GETARG_A((R)->code[pc]) + GETARG_B((R)->code[pc]))
 
 /* some table gets any value at the string key 'k' (NULL: at some key): only
@@ -2494,7 +2502,7 @@ static int memop (TR *R, int pc) {
         !exititem(R, upvitem(R, JIT_ST_tr_upok, v), w)) return 0;
   }
   /* (the stencil looks at the first free CallInfo: that of the callee) */
-  if (op == OP_CALL && R->ctxof[pc] > 0 && !builtinroom(R, pc, CALLTOP(R, pc), w)) return 0;
+  if (op == OP_CALL && R->ctxof[pc] > 0 && !builtinroom(R, pc, CALLTOP(R, pc))) return 0;
   if (R->mode == M_EMIT && (it = t1item(R, st, pc, w)) < 0) return 0;
   if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK))) R->cur[v] = ST_OK;
   for (s = lo; s < hi && s < R->nr; s++) R->cur[s] = 0;
@@ -3330,7 +3338,7 @@ static int room (TR *R, int mut) {
   R->items[it].pc1 = (uint64_t)(uintptr_t)(mut ? (void **)&R->r->owner
                                                : &R->r->entry);
   R->items[it].x1 = x;
-  if (x.v >= 0) R->exits[x.v].ci = 1;
+  if (x.v >= 0) R->exits[x.v].room = 1;
   return 1;
 }
 
@@ -3453,7 +3461,8 @@ static int minmax (TR *R, int m, int ty, int d, const Opnd *o, int n) {
    the next bridge, for all that need no more: a fact of the pseudo-slot ROOM.
    (Not for all of the region at once: what one that never runs would need
    might be missing for ever) */
-static int builtinroom (TR *R, int pc, int top, Ref w) {
+static int builtinroom (TR *R, int pc, int top) {
+  Ref w;
   int d = CT(R, pc)->depth;
   int k, it;
   for (k = 0; k < R->nlayout; k++)
@@ -3461,9 +3470,10 @@ static int builtinroom (TR *R, int pc, int top, Ref w) {
         (int)R->layout[k].nc >= top) || luaJ_mutated("t2.bi.room"))) return 1;
   newfact(R, ROOM(R), layoutof(R, (uint32_t)top, R, LY_ROOM + d));
   if (R->mode != M_EMIT) return 1;
+  w = newslow(R, pc, 0);
   it = newitem(R, stidx("t2_room_%d", d + 1));
   if (!exititem(R, it, w)) return 0;
-  if (w.v >= 0) R->exits[w.v].ci = 1;
+  if (w.v >= 0) R->exits[w.v].room = 1;
   R->items[it].a = (uint32_t)(top + LUA_MINSTACK) * sizeof(StackValue);
   return 1;
 }
@@ -3487,7 +3497,7 @@ static int lowassert (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), c = GETARG_C(i), k, it;
   Ref w = newslow(R, pc, 0);
-  if (!chkcfn(R, a, R->fns[MO_ASSERT], w) || !builtinroom(R, pc, CALLTOP(R, pc), w)) return 0;
+  if (!chkcfn(R, a, R->fns[MO_ASSERT], w) || !builtinroom(R, pc, CALLTOP(R, pc))) return 0;
   if (TYPE(R->cur[srcof(R, a + 1)]) == TY_UNK) {  /* (else it is true) */
     if ((k = memof(R, a + 1)) < 0) return 0;
     if (R->mode == M_EMIT) {
@@ -3514,7 +3524,7 @@ static int lowmath (TR *R, int pc) {
   for (i = 0; i < n; i++)
     if (!opreg(R, &o[i], a + 1 + i, a)) return 0;
   w = newslow(R, pc, 0);
-  if (!chkcfn(R, a, R->fns[m], w) || !builtinroom(R, pc, CALLTOP(R, pc), w)) return 0;
+  if (!chkcfn(R, a, R->fns[m], w) || !builtinroom(R, pc, CALLTOP(R, pc))) return 0;
   rt = (m == MO_FLOOR || m == MO_CEIL) ? TY_INT :
        (m == MO_SQRT || m >= MO_EXP) ? TY_FLT : b->ty;
   if (top < R->nr) R->cur[top] = 0;
@@ -3558,7 +3568,7 @@ static int lowipcall (TR *R, int pc) {
   Opnd z;
   opimm(&z, 0);
   if (!chkcfn(R, a, luaJ_ipairs, w) ||
-      !builtinroom(R, pc, CALLTOP(R, pc), w) || !defmem(R, a) ||
+      !builtinroom(R, pc, CALLTOP(R, pc)) || !defmem(R, a) ||
       !defmem(R, a + 2)) return 0;
   newvalues(R, a, a + 1);
   if (R->mode == M_EMIT) {
@@ -3579,7 +3589,7 @@ static int lowipairs (TR *R, int pc) {
   State sk, sv;
   Opnd c, one;
   char ks[24];
-  if (!chkcfn(R, a, luaJ_ipairsaux, w) || !builtinroom(R, pc, a + 6, w) ||
+  if (!chkcfn(R, a, luaJ_ipairsaux, w) || !builtinroom(R, pc, a + 6) ||
       ((R->cur[v] & PENDING) && !endcopy(R, v)) ||
       !killslots(R, k, v + 1) || (s = memof(R, a + 1)) < 0 ||
       !opreg(R, &c, k, k)) return 0;
@@ -3638,7 +3648,7 @@ static int lowmixmm (TR *R, int pc) {
     if (!flush1(R, s) || !killcopies(R, s)) return 0;
   w = newslow(R, pc, 0);
   if (!chkcfn(R, a, R->fns[m], w) ||
-      !builtinroom(R, pc, CALLTOP(R, pc), w)) return 0;
+      !builtinroom(R, pc, CALLTOP(R, pc))) return 0;
   if (R->mode == M_EMIT) {
     it = slotitem(R, m == MO_MIN ? JIT_ST_tr_mixmin : JIT_ST_tr_mixmax, a);
     if (!exititem(R, it, w)) return 0;
@@ -3947,7 +3957,7 @@ static int emitexit (TR *R, Exit *x) {
     if (g == NULL) return fail(R, "out of memory");
     g->r = R->r; g->v = R->v; g->next = R->v->guards; R->v->guards = g;
     g->p = gc->p; g->pc = x->gpc - gc->start; g->slot = x->slot - gc->off;
-    g->ty = (x->kind == EX_LOAD) ? desttype(R, x->gpc, x->slot) : 0;
+    g->ty = (x->kind == EX_LOAD) ? desttype(R, x->gpc, x->slot) : x->ty;
     g->hoist = x->hoist; g->fslot = x->slot; g->nr = R->nr;
     g->off = (x->kind == EX_LOAD) ? gc->off : -1;
     g->at = (cx == 0) ? x->tpc : -1;
@@ -3972,11 +3982,10 @@ static int emitexit (TR *R, Exit *x) {
     R->items[it].target = ref(K_ITEM, R->nitems);
   }
   if (!x->pushed && !pushframes(R, cx)) return 0;
-  if (x->ci && !luaJ_mutated("t2.room.more") && newitem(R, JIT_ST_tr_moreci) < 0)
-    return 0;
-  if (R->made) {  /* a collection may be due */
+  if (R->made || (x->room && !luaJ_mutated("t2.room.more"))) {
+    /* a collection may be due; make room, which tier 1 may not need */
     const Instruction *u = c->p->code + (x->tpc - c->start);
-    if ((it = newitem(R, JIT_ST_tr_gcstep)) < 0) return 0;
+    if ((it = newitem(R, x->room ? JIT_ST_tr_moreroom : JIT_ST_tr_gcstep)) < 0) return 0;
     R->items[it].pc0 = (uint64_t)(uintptr_t)(u + 1);
     R->items[it].a = (uint32_t)luaP_isIT(*u);
     R->items[it].x0 = ref(K_ITEM, it + 1);
@@ -4564,23 +4573,24 @@ static void freever (struct JitState *js, TRVer *v) {
   free(v);
 }
 
-/* a version of region 'r' to be: with the facts of the one the guard 'g'
-   is in, and what 'g' saw ('ty').  Only the place that failed gets less
+/* is 'g' about a type of a place, not of the slots at the entry? */
+#define HERE(g)	((g)->hoist == 0 && ((g)->off >= 0 || (g)->at < 0))
+
+/* 'v' learns that the guard 'g' saw 'ty'.  Only the place that failed gets less
    typed: one type, then any number; or any value, if it saw what it expected
    (an item that is not in the array part).  So it fails a few times at most.
-   NULL: nothing new */
-static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
-  int n = g ? g->v->nfb : 0;
-  TRVer *v = (TRVer *)calloc(1, sizeof(TRVer) + (size_t)n * sizeof(TRFb));
-  TRFb *f;
-  if (v == NULL || g == NULL) return v;
-  memcpy(v->fb, g->v->fb, (size_t)n * sizeof(TRFb));
-  v->nfb = n;
-  f = findfact(v, g->p, g->pc, g->slot, g->hoist);
+   0: nothing new */
+static int learn (lua_State *L, TRVer *v, const TRGuard *g, int ty) {
+  int n = g->pc;
+  TRFb *f = findfact(v, g->p, g->pc, g->slot, g->hoist);
   if (f == NULL) {
     OpCode op = GET_OPCODE(g->p->code[g->pc]);
     if (g->ty != 0 && ty == g->ty && (op == OP_GETTABLE || op == OP_GETI))
       ty = findfact(v, g->p, g->pc, g->slot, 5) ? TY_ANY : FB_HASH;
+    else if (HERE(g) && (ty == TY_INT || ty == TY_FLT) && ty + g->ty == TY_NUM &&
+             2 * (uint64_t)g->n < g->r->nentry - g->n0 &&
+             !luaJ_mutated("t2.ver.both"))
+      ty = TY_NUM;  /* (what it expected comes as often) */
     f = &v->fb[v->nfb++];
     f->p = g->p; f->pc = g->pc; f->slot = (short)g->slot; f->ty = (short)ty;
   }
@@ -4590,17 +4600,49 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
     else if (f->ty != ty)
       ty = (ty == TY_ANY || f->ty == TY_ANY || luaJ_mutated("t2.ver.num"))
            ? TY_ANY : TY_NUM;
-    if (f->ty == ty) { free(v); return NULL; }
+    if (f->ty == ty) return 0;
     f->ty = (short)ty;
   }
   f->nc = g->nc;
-  n = g->pc;
   if (g->nc2 != 0 && g->nc == *(const uint32_t *)(uintptr_t)
                                 luaJ_t1hole(L, g->p, n, JIT_HOLE_NCACHE)) {
     f->nc = g->nc2; n++;  /* the first key is where it was: about the second */
   }
   f->key = (f->nc && GET_OPCODE(g->p->code[n]) <= OP_SELF)
            ? fieldkey(g->p, g->p->code[n]) : NULL;  /* (no operator) */
+  return 1;
+}
+
+/* a version of a region to be: with the facts of the one the guard 'g' is in,
+   what 'g' saw ('ty'), and what others of it saw more than now and then: they would ask for the next versions.  NULL: nothing new */
+static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
+  int n = g ? g->v->nfb + 1 : 0;
+  const TRGuard *o;
+  TRVer *v;
+#define MISSES(o)  ((o) != g && !(o)->tried && HERE(o) && (o)->n >= 16 &&  \
+	(o)->n * 32 >= (o)->r->nentry && !luaJ_mutated("t2.ver.others"))
+/* (another field of the same object probably has the same type) */
+#define SIBLING(o)  ((o) != g && HERE(o) && HERE(g) && (o)->p == g->p &&  \
+	(o)->pc != g->pc && (o)->ty == g->ty && (ty == TY_INT || ty == TY_FLT || ty == TY_NUM) &&  \
+	GET_OPCODE(g->p->code[g->pc]) == OP_GETFIELD &&  \
+	GET_OPCODE(g->p->code[(o)->pc]) == OP_GETFIELD &&  \
+	GETARG_B(g->p->code[g->pc]) == GETARG_B(g->p->code[(o)->pc]) &&  \
+	!luaJ_mutated("t2.ver.sibling"))
+  for (o = g ? g->v->guards : NULL; o != NULL; o = o->next)
+    n += MISSES(o) || SIBLING(o);
+  v = (TRVer *)calloc(1, sizeof(TRVer) + (size_t)n * sizeof(TRFb));
+  if (v == NULL || g == NULL) return v;
+  v->nfb = g->v->nfb;
+  memcpy(v->fb, g->v->fb, (size_t)v->nfb * sizeof(TRFb));
+  if (!learn(L, v, g, ty)) { free(v); return NULL; }
+  ty = findfact(v, g->p, g->pc, g->slot, g->hoist)->ty;
+  for (o = g->v->guards; o != NULL; o = o->next)
+    if (MISSES(o) || SIBLING(o)) {
+      const TRFb *f = findfact(v, o->p, o->pc, o->slot, o->hoist);
+      const TRFb *old = findfact(g->v, o->p, o->pc, o->slot, o->hoist);
+      if ((f ? f->ty : 0) == (old ? old->ty : 0))  /* (not yet) */
+        learn(L, v, o, MISSES(o) ? o->seen : ty);
+    }
   return v;
 }
 
@@ -4783,13 +4825,22 @@ static int loadtype (CallInfo *ci, const TRGuard *g) {
   return tagtype(&v);
 }
 
+static int sawtype (CallInfo *ci, const TRGuard *g) {
+  return g->off >= 0 ? loadtype(ci, g) :
+       tagtype(g->fslot < g->nr ? s2v(ci->func.p + 1 + g->fslot)
+               : clLvalue(s2v(ci->func.p))->upvals[g->fslot - g->nr]->v.p);
+}
+
 /* a type guard failed (all registers are in their slots; what was inlined
    has no frame yet): when it keeps failing, make a version for what it saw */
 void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   JitT2Ref *r = g->r;
   int ty;
   r->ndeopt++;
-  if (g->n == 0) g->n0 = r->nentry;
+  if (g->n == 0) {
+    g->n0 = r->nentry;
+    if (HERE(g)) g->seen = (ty = sawtype(ci, g)) ? ty : TY_ANY;
+  }
   /* no version is worth having for what it saw, and by now a quarter of the
      entries end here: tier 1 does better without the region */
   if (g->tried && r->state == T2S_ON && ++g->n % 1024 == 0 &&
@@ -4802,9 +4853,7 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
                              !luaJ_mutated("t2.ver.cap"))) return NULL;
   g->tried = 1;
   ty = (g->hoist && !luaJ_mutated("t2.fb.nohoist")) ? FB_NOHOIST - 1 + g->hoist :
-       g->off >= 0 ? loadtype(ci, g) :
-       tagtype(g->fslot < g->nr ? s2v(ci->func.p + 1 + g->fslot)
-               : clLvalue(s2v(ci->func.p))->upvals[g->fslot - g->nr]->v.p);
+       sawtype(ci, g);
   g->to = costof(2, luaJ_tr_compile(L, ci, r, g, ty ? ty : TY_ANY));
   return g->to;
 }

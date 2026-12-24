@@ -869,6 +869,8 @@ JIT_STENCIL(tr_real) {
    X0: a hook is set by now */
 LUAJ_HELPER void luaJ_h_gcstep (lua_State *L, CallInfo *ci,
                                 const Instruction *pc, int top);
+LUAJ_HELPER void luaJ_h_moreroom (lua_State *L, CallInfo *ci,
+                                  const Instruction *pc, int top);
 JIT_STENCIL(tr_gcstep) {
   if (jit_unlikely(G(L)->GCdebt <= 0)) {
     luaJ_h_gcstep(L, ci, (const Instruction *)JIT_U64(PC0), (int)JIT_U32(A));
@@ -878,10 +880,14 @@ JIT_STENCIL(tr_gcstep) {
   JIT_NEXT();
 }
 
-/* an exit for a lack of CallInfos: tier 1, whose code makes none for some
-   calls, would come back as it is */
-LUAJ_HELPER void luaJ_h_moreci (lua_State *L);
-JIT_STENCIL(tr_moreci) { luaJ_h_moreci(L); JIT_NEXT(); }
+/* the same at an exit for a lack of CallInfos or stack slots, which tier 1 may
+   not need: it would come back as it is */
+JIT_STENCIL(tr_moreroom) {
+  luaJ_h_moreroom(L, ci, (const Instruction *)JIT_U64(PC0), (int)JIT_U32(A));
+  JIT_RELOADBASE();
+  JIT_POLL(X0);
+  JIT_NEXT();
+}
 
 /* frames of inlined calls, made real for a bridge or an exit in the
    callee: RB: its R[0] from the caller's (bytes), A: its frame size in

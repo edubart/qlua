@@ -265,14 +265,6 @@ void luaJ_h_real (lua_State *L, StkId base, const uint64_t *d) {
   L->top.p = top;
 }
 
-LUAJ_HELPER void luaJ_h_moreci (lua_State *L);
-void luaJ_h_moreci (lua_State *L) {
-  int n = 0;
-  const CallInfo *ci;
-  for (ci = L->ci->next; ci != NULL && n < 4; ci = ci->next) n++;
-  while (n++ < 4 && luaE_extendCI(L, 0) != NULL) ;
-}
-
 /* a collection step before the instruction at 'pc' - 1 of 'ci' */
 LUAJ_HELPER void luaJ_h_gcstep (lua_State *L, CallInfo *ci,
                                 const Instruction *pc, int top);
@@ -282,6 +274,26 @@ void luaJ_h_gcstep (lua_State *L, CallInfo *ci, const Instruction *pc, int top) 
   if (!top) L->top.p = ci->top.p;
   luaC_step(L);
   L->top.p = restorestack(L, old);
+}
+
+/* and before it, room for what a region needs ('room', 'builtinroom'): a few
+   CallInfos (a collection frees half of those not in use) and stack slots
+   (far below LUAI_MAXSTACK) */
+#define MOREROOM	300
+LUAJ_HELPER void luaJ_h_moreroom (lua_State *L, CallInfo *ci,
+                                  const Instruction *pc, int top);
+void luaJ_h_moreroom (lua_State *L, CallInfo *ci, const Instruction *pc, int top) {
+  ptrdiff_t old = savestack(L, L->top.p);
+  const CallInfo *c;
+  int n = 0;
+  ci->u.l.savedpc = pc;
+  if (!top) L->top.p = ci->top.p;  /* (an emergency collection) */
+  for (c = ci->next; c != NULL && n < 4; c = c->next) n++;
+  while (n++ < 4 && luaE_extendCI(L, 0) != NULL) ;
+  if (L->stack_last.p - L->top.p <= MOREROOM && stacksize(L) < 30000)
+    luaD_growstack(L, MOREROOM, 0);
+  L->top.p = restorestack(L, old);
+  if (G(L)->GCdebt <= 0) luaJ_h_gcstep(L, ci, pc, top);
 }
 
 #endif
