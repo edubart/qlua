@@ -369,7 +369,9 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 
 
 /* copies of luaV_shiftl, luaV_idiv and luaV_mod (lvm.c), so that they inline;
-   the last two for divisors other than 0 and -1 */
+   the last two for divisors other than 0 and -1.  (A division of 32 bits is
+   faster, on older CPUs several times) */
+#define JIT_FITS32(m,n)	jit_likely((l_castS2U((m) | (n)) >> 32) == 0)
 static inline __attribute__((always_inline))
 lua_Integer jit_shiftl (lua_Integer x, lua_Integer y) {
   if (y < 0) {  /* shift right? */
@@ -384,7 +386,9 @@ lua_Integer jit_shiftl (lua_Integer x, lua_Integer y) {
 
 static inline __attribute__((always_inline))
 lua_Integer jit_idiv (lua_Integer m, lua_Integer n) {
-  lua_Integer q = m / n;
+  lua_Integer q;
+  if (JIT_FITS32(m, n)) return (lua_Integer)((uint32_t)m / (uint32_t)n);
+  q = m / n;
   if ((m ^ n) < 0 && m % n != 0)
     q -= 1;
   return q;
@@ -392,7 +396,9 @@ lua_Integer jit_idiv (lua_Integer m, lua_Integer n) {
 
 static inline __attribute__((always_inline))
 lua_Integer jit_mod (lua_Integer m, lua_Integer n) {
-  lua_Integer r = m % n;
+  lua_Integer r;
+  if (JIT_FITS32(m, n)) return (lua_Integer)((uint32_t)m % (uint32_t)n);
+  r = m % n;
   if (r != 0 && (r ^ n) < 0)
     r += n;
   return r;

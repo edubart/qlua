@@ -270,9 +270,8 @@ T2_STENCIL(nm) {  \
   I(d) = n_; T2_NEXT();  \
  out: ;  \
   T2_GOTO(X0); }
-/* (a division of 32 bits is faster on older CPUs) */
 #define FDIV_QUICK  \
-  if (jit_likely((l_castS2U(x_ | y_) >> 32) == 0))  \
+  if (JIT_FITS32(x_, y_))  \
     n_ = (lua_Integer)((uint32_t)x_ / (uint32_t)y_);  \
   else if (jit_likely(x_ >= 0) || JIT_MUTATED("t2.fdiv.neg")) n_ = x_ / y_;  \
   else n_ = ~(~x_ / y_);  /* (the remainder comes later than the quotient) */
