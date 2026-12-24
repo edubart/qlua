@@ -766,7 +766,7 @@ JIT_STENCIL(LEN) {
       lu_byte vt_ = rawtt(rc_);  \
       Value vv_ = rc_->value_;  \
       if (jit_likely(!ttisnil(slot_) || JIT_MUTATED("t1.setstr.nonnil"))) {  \
-        slot_->value_ = vv_; settt_(slot_, vt_);  \
+        slot_->value_ = vv_; jit_setkvtags(slot_, vt_);  \
         T_BARRIERNEXT(h_, vt_, vv_)  \
       }  \
       else if (h_->metatable == NULL ||  \

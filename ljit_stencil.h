@@ -388,6 +388,16 @@ uint32_t jit_kvtags (const Node *n) {
   __asm__("" : "+r"(x));
   return x;
 }
+/* tag 'tt' for the value 'v' of a node whose key is a short string: stored
+   together with the key's, or the next 'jit_kvtags' waits until the store is in
+   the cache (CPUs do not forward a store to a wider load) */
+static inline __attribute__((always_inline))
+void jit_setkvtags (TValue *v, uint32_t tt) {
+  typedef uint16_t __attribute__((may_alias)) u16a;
+  tt += ctb(LUA_VSHRSTR) << 8;
+  __asm__("" : "+r"(tt));
+  *(u16a *)(void *)&v->tt_ = (uint16_t)tt;
+}
 
 
 /* copies of luaV_shiftl, luaV_idiv and luaV_mod (lvm.c), so that they inline;
