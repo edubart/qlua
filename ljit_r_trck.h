@@ -491,7 +491,7 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
     case OP_TESTSET: if (j) SET(a, B[b]);
       break;
     case OP_CALL:  /* of ipairs, with the TFORPREP: function, nil, 0 */
-      if (R->ipair[K->pc]) { SET(a + 2, V_NIL); SET(a + 3, vint(0)); }
+      if (R->ipair[K->pc]) { SET(a + 2, V_NIL); SET(a + 3, R->ipair[K->pc] == 2 ? V_NIL : vint(0)); }
       break;
     case OP_TFORCALL:  /* (over ipairs; when it jumps the loop ends) */
       if (!R->ipair[K->pc]) break;
@@ -1757,10 +1757,13 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     know(K, S, B[s], 0, ckglob(K, t));
     if (nm[7] != 'e') know(K, S, S->mem[ra] = S->L[1][a], 0, ckfn(R, t));
   }
+  else if (IS("tr_nomt"))
+    ck(R->ipair[K->pc] == 2 && op == OP_CALL && S->mem[ra] == B[a + 1], "table", ra);
   else if (IS("tr_setfn") && op == OP_CALL) {  /* of ipairs */
-    ck(R->ipair[K->pc] && ra == a && t->pc0 == (uintptr_t)luaJ_ipairsaux,
-       "iterator", ra);
-    ckisfn(B[a], luaJ_ipairs, a);
+    int next = R->ipair[K->pc] == 2;
+    ck(R->ipair[K->pc] && ra == a && t->pc0 ==
+       (next ? (uintptr_t)luaJ_next : (uintptr_t)luaJ_ipairsaux), "iterator", ra);
+    ckisfn(B[a], next ? luaJ_pairs : luaJ_ipairs, a);
     ckbiroom(K, S, GETARG_A(i) + GETARG_B(i));
     know(K, S, S->L[1][a], 0, ckfn(R, t));
     know(K, S, S->L[1][a], 0, (uintptr_t)t->pc0);

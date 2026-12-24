@@ -974,6 +974,12 @@ T2_STENCIL(tr_mtok) { const TValue *v = JIT_vRA; T2_PLAINMT(v) T2_NEXT(); }
 T2_STENCIL(tr_nonew) {
   if (jit_unlikely(!(hvalue(JIT_vRA)->flags & (1u << TM_NEWINDEX)))) T2_GOTO(X0);
   T2_NEXT(); }
+/* 'pairs' of slot RA is 'next' with it */
+T2_STENCIL(tr_nomt) {
+  T2_X0IF(!ttistable(JIT_vRA), "t2.pairs.table")
+  T2_X0IF(hvalue(JIT_vRA)->metatable != NULL, "t2.pairs.mt")
+  T2_NEXT(); }
+
 /* RA := setmetatable(RA+1, RA+2), of a table that has none */
 T2_STENCIL(tr_setmt) {
   StkId ra = JIT_RA;
