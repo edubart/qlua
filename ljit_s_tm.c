@@ -799,11 +799,12 @@ JIT_STENCIL(SELF) {
   lu_byte tt = rawtt(rb);
   const TString *key = tsvalue(JIT_KC);
   uintptr_t v;
+  int n;
   s2v(ra + 1)->value_ = o; settt_(s2v(ra + 1), tt);
   if (jit_likely(tt == ctb(LUA_VTABLE))) {
     const Table *h = gco2t(o.gc);
     TM_METHOD(h, key, v)
-    while (v & 1) {
+    for (n = 0; (v & 1) && n < 100; n++) {  /* (the parents may be a ring) */
       h = (const Table *)(v - 1);
       key = tsvalue(JIT_KC);
       TM_METHOD(h, key, v)

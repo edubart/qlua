@@ -114,3 +114,14 @@ do
   for i = 1, 60 do r[i] = f(t) end
   print(r[1], r[30], r[60])
 end
+
+-- classes that are their own parents: an error, not a loop without end
+do
+  local A, B = {}, {}
+  A.__index = B; B.__index = A
+  setmetatable(A, A); setmetatable(B, B)
+  local ring = {setmetatable({}, A), setmetatable({}, B)}
+  local function get (o) return o:get() end
+  for i = 1, 600 do get(objs[i % 4 + 1]) end
+  for i = 1, 6 do print(pcall(get, ring[i % 2 + 1])); get(objs[i % 4 + 1]) end
+end
