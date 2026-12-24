@@ -91,6 +91,7 @@ JIT_STENCIL(setup##t##_##d) {  \
 EACHF(UPV_F)
 EACHR(UPV_I)
 UPV_D(t, I, 5, i, ctb(LUA_VTABLE))
+UPV_D(i, I, 5, i, LUA_VNUMINT)
 
 
 /* key tag and value tag of a node, 'vt' the full tag (T_KV sets the
