@@ -74,8 +74,7 @@ for n = 1, 9 do
 end
 
 -- the named part of an object is put in again when its list grows: as the library
--- does it (the order of 'next'), and the fields known before the store are found
--- after it (point t2.grow.node)
+-- does it (the order of 'next')
 local function order (t)
   local s = {}
   for k in next, t do if type(k) ~= "number" or k ~= k // 1 or k < 1 then s[#s + 1] = tostring(k) end end
@@ -103,11 +102,21 @@ for r = 1, 300 do
           sums({x = r, y = 1, [a] = 0, [b] = 1}, 5) + four[a] + four[b] * 2 + four[c] + two[a]
 end
 print(bad, total)
--- (as many pairs of names as it takes for both ways to lie)
+
+-- the same where a loop knows the place of a field, of 'p', and 'o' is that table
+-- (point t2.grow.node; as many pairs of names as it takes for some to collide)
+local w = 0
 for i = 1, 40 do
-  local o = load("return function (n) local o = {f" .. i .. " = 1, g" .. i * 3 .. " = 2} local s = 0 for j = 1, n do s = s + o.f" ..
-                 i .. " o[j] = j s = s + o.g" .. i * 3 .. " * 5 end return s end")()
-  local s = 0
-  for r = 1, 40 do s = s + o(r % 9 + 1) end
-  if s ~= 11 * 194 then print("wrong", i, s) end
+  local new, f = load(([[
+  local function new (...) return {f = 1, g = 2, ...} end
+  local function f (o, p, n)
+    local s = 0
+    for j = 1, n do s = s + o.f + o.g * 3; o[j] = j; p.f = j; p.g = j + 1; s = s + o.g * 5 + o.f * 7 end
+    return s
+  end
+  return new, f]]):gsub("%f[%w][fg]%f[%W]", {f = "f" .. i, g = "g" .. i * 3}))()
+  for r = 1, 100 do f(new(0, 0, 0, 0), new(), 4) f(new(), new(), 3) end
+  local x = new()
+  if f(x, x, 9) ~= 760 or x["f" .. i] ~= 9 or x["g" .. i * 3] ~= 10 then w = w + 1 end
 end
+print(w)
