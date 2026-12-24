@@ -176,6 +176,7 @@ typedef struct TRGuard {
   Proto *fn, *seen;    /* (of a call, or a method: a function there, and what
                           was there instead) */
   int here, seenhere;  /* ('madehere' of them) */
+  int num;             /* did it see a number of the other type? */
   uint32_t n, n0;      /* failures; entries of the region at the first one */
 } TRGuard;
 
@@ -8240,15 +8241,52 @@ static int byturns (const TRGuard *g) {
 }
 
 
+/* (the version 'v' to be) what the guard 'g' saw: 'ty'.  0: nothing new */
+static int learn (lua_State *L, TRVer *v, const TRGuard *g, int ty) {
+  int n = g->pc;
+  TRFb *f = findfact(v, g->p, g->pc, g->slot, g->hoist);
+  if (f == NULL) {
+    OpCode op = GET_OPCODE(g->p->code[g->pc]);
+    if (g->ty != 0 && ty == g->ty && (op == OP_GETTABLE || op == OP_GETI))
+      ty = findfact(v, g->p, g->pc, g->slot, 5) ? TY_ANY : FB_HASH;
+    f = &v->fb[v->nfb++];
+    f->p = g->p; f->pc = g->pc; f->slot = (short)g->slot; f->ty = (short)ty;
+    if (f->slot >= 1 << 10 &&  /* an operand: what 'guessn_' takes the next for */
+        (ty == TY_FLT || ty == TY_NUM || (ty == TY_INT && v->noidea)))
+      v->noidea = (ty == TY_FLT && v->noidea == 0) ? TY_FLT : TY_NUM;
+  }
+  else {
+    if (f->ty == ty && ty < FB_NOHOIST && !luaJ_mutated("t2.ver.any"))
+      ty = TY_ANY;
+    else if (f->ty != ty)
+      ty = (ty == TY_ANY || f->ty == TY_ANY || luaJ_mutated("t2.ver.num"))
+           ? TY_ANY : TY_NUM;
+    if (f->ty == ty) return 0;
+    f->ty = (short)ty;
+  }
+  if (ty == TY_NUM) f->here = (g->ty == TY_FLT);  /* (that lasted longer) */
+  f->nc = g->nc;
+  if (g->nc2 != 0 && g->nc == sitecache(L, g->p, n, 0)) {
+    f->nc = g->nc2; n++;  /* the first key is where it was: about the second */
+  }
+  f->key = (f->nc && GET_OPCODE(g->p->code[n]) <= OP_SELF)
+           ? fieldkey(g->p, g->p->code[n]) : NULL;  /* (no operator) */
+  return 1;
+}
+
 /* a version of region 'r' to be: with the facts of the one the guard 'g'
    is in, and what 'g' saw ('ty').  Only the place that failed gets less
    typed: one type, then any number; or any value, if it saw what it expected
    (an item that is not in the array part).  So it fails a few times at most.
+   (When that is any number, others that saw both types are any number, too.)
    NULL: nothing new */
 static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
-  int n = g ? g->v->nfb : 0;
-  TRVer *v = (TRVer *)calloc(1, sizeof(TRVer) + (size_t)(n + 1) * sizeof(TRFb));
+  int n = g ? g->v->nfb : 0, m = n + 1;
+  const TRGuard *h;
+  TRVer *v;
   TRFb *f;
+  for (h = g ? g->v->guards : NULL; h != NULL; h = h->next) m += h->num;
+  v = (TRVer *)calloc(1, sizeof(TRVer) + (size_t)m * sizeof(TRFb));
   if (v == NULL || g == NULL) return v;
   memcpy(v->fb, g->v->fb, (size_t)n * sizeof(TRFb));
   v->nfb = n; v->noidea = g->v->noidea;
@@ -8270,34 +8308,11 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
     }
     ty = TY_ANY;
   }
-  f = findfact(v, g->p, g->pc, g->slot, g->hoist);
-  if (f == NULL) {
-    OpCode op = GET_OPCODE(g->p->code[g->pc]);
-    if (g->ty != 0 && ty == g->ty && (op == OP_GETTABLE || op == OP_GETI))
-      ty = findfact(v, g->p, g->pc, g->slot, 5) ? TY_ANY : FB_HASH;
-    f = &v->fb[v->nfb++];
-    f->p = g->p; f->pc = g->pc; f->slot = (short)g->slot; f->ty = (short)ty;
-    if (f->slot >= 1 << 10 &&  /* an operand: what 'guessn_' takes the next for */
-        (ty == TY_FLT || ty == TY_NUM || (ty == TY_INT && v->noidea)))
-      v->noidea = (ty == TY_FLT && v->noidea == 0) ? TY_FLT : TY_NUM;
-  }
-  else {
-    if (f->ty == ty && ty < FB_NOHOIST && !luaJ_mutated("t2.ver.any"))
-      ty = TY_ANY;
-    else if (f->ty != ty)
-      ty = (ty == TY_ANY || f->ty == TY_ANY || luaJ_mutated("t2.ver.num"))
-           ? TY_ANY : TY_NUM;
-    if (f->ty == ty) { free(v); return NULL; }
-    f->ty = (short)ty;
-  }
-  if (ty == TY_NUM) f->here = (g->ty == TY_FLT);  /* (that lasted longer) */
-  f->nc = g->nc;
-  n = g->pc;
-  if (g->nc2 != 0 && g->nc == sitecache(L, g->p, n, 0)) {
-    f->nc = g->nc2; n++;  /* the first key is where it was: about the second */
-  }
-  f->key = (f->nc && GET_OPCODE(g->p->code[n]) <= OP_SELF)
-           ? fieldkey(g->p, g->p->code[n]) : NULL;  /* (no operator) */
+  if (!learn(L, v, g, ty)) { free(v); return NULL; }
+  for (h = (ty == TY_NUM) ? g->v->guards : NULL; h != NULL; h = h->next)
+    if (h->num && h->n * 32 >= h->r->nentry && byturns(h) &&
+        findfact(v, h->p, h->pc, h->slot, 0) == NULL)
+      (void)learn(L, v, h, TY_NUM);
   return v;
 }
 
@@ -8584,6 +8599,13 @@ static int madehere (StkId base, const LClosure *cl) {
   return n;
 }
 
+/* the type of the value that 'g' failed on */
+static int seentype (CallInfo *ci, const TRGuard *g) {
+  return g->off >= 0 ? loadtype(ci, g) :
+         tagtype(g->fslot < g->nr ? s2v(ci->func.p + 1 + g->fslot)
+                 : clLvalue(s2v(ci->func.p))->upvals[g->fslot - g->nr]->v.p);
+}
+
 /* a type guard failed (all registers are in their slots; what was inlined
    has no frame yet): when it keeps failing, make a version for what it saw */
 void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
@@ -8591,16 +8613,18 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   int ty;
   r->ndeopt++;
   if (g->n == 0) g->n0 = r->nentry;
-  if (g->tried ||
-      ++g->n < luaJ_threshold(L, 1) * (uint64_t)r->nver * g->v->size / 2048 ||
+  if (g->tried) return NULL;
+  if (g->n++ == luaJ_threshold(L, 1) && g->hoist == 0) {
+    ty = seentype(ci, g);
+    g->num = ((ty == TY_INT || ty == TY_FLT) && ty != g->ty);
+  }
+  if (g->n < luaJ_threshold(L, 1) * (uint64_t)r->nver * g->v->size / 2048 ||
       g->n * 32 < r->nentry ||
       r->state != T2S_ON || (r->size >= T2_MAXCODE &&
                              !luaJ_mutated("t2.ver.cap"))) return NULL;
   g->tried = 1;
   ty = (g->hoist && !luaJ_mutated("t2.fb.nohoist")) ? FB_NOHOIST - 1 + g->hoist :
-       g->off >= 0 ? loadtype(ci, g) :
-       tagtype(g->fslot < g->nr ? s2v(ci->func.p + 1 + g->fslot)
-               : clLvalue(s2v(ci->func.p))->upvals[g->fslot - g->nr]->v.p);
+       seentype(ci, g);
   if ((g->hoist == 4 && numthere(ci, g)) ||
       ((ty == TY_INT || ty == TY_FLT) && ty != g->ty && byturns(g))) ty = TY_NUM;
   if (g->fn != NULL) {
