@@ -1509,6 +1509,11 @@ static int never (TR *R, int pc) {
   Instruction i = R->code[pc];
   const TValue *t;
   int k;
+  if (c->cl != NULL && GET_OPCODE(c->p->code[pc - c->start]) == OP_GETUPVAL) {
+    t = c->cl->upvals[GETARG_B(c->p->code[pc - c->start])]->v.p;
+    return ttislcf(t) && fvalue(t) == luaJ_error &&  /* 'local error = error' */
+           called(c->p, pc - c->start) ? 2 : 0;
+  }
   if (GET_OPCODE(i) != OP_GETTABUP) return 0;
   t = upval(R, pc);
   if (!ttistable(t)) return 0;
@@ -8028,10 +8033,10 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   for (k = 0; k < q->sizecode; k++) {
     OpCode op = GET_OPCODE(q->code[k]);
     hasloop |= (op == OP_TFORLOOP) ? 2 : (op == OP_FORLOOP);
-    /* a longer one that has a loop or makes a string: its time goes there, and
-       not to the call */
-    if (((q->sizecode > 70 && (hasloop || (op == OP_JMP && GETARG_sJ(q->code[k]) < 0))) ||
-         (q->sizecode > 30 && op == OP_CONCAT)) && !luaJ_mutated("t2.inl.loops")) goto no;
+    /* a longer one that has a loop, or (below) makes a string, if not only for
+       'error': its time goes there, and not to the call */
+    if (q->sizecode > 70 && (hasloop || (op == OP_JMP && GETARG_sJ(q->code[k]) < 0)) &&
+        !luaJ_mutated("t2.inl.loops")) goto no;
   }
   /* the code that is reached: no bridges, which would make the frame real, and
      no new tables beside loops, where the call costs little.  Of
@@ -8046,6 +8051,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
       if (reach[k] != 1) continue;
       reach[k] = 2; d = 1;
       if (R->cold[vp]) continue;
+      if (op == OP_CONCAT && q->sizecode > 30 && !luaJ_mutated("t2.inl.loops")) goto no;
       if (ISFUSED(R, vp)) reach[k + 1] |= 1;
       if (part && R->retto[vp] < 0 && !pureop(R->code[vp], off + q->numparams) &&
           !(op == OP_CALL && plan(R, vp) == P_TYPE)) {
