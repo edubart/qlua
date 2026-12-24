@@ -767,15 +767,13 @@ TR_OBJOF(tr_objof_u, JIT_UPVAL()->v.p)  /* (_u: in an upvalue) */
    node A, K of the metatable and the key in the node BX, AX of that table (1);
    over one more table, whose metatable has '__index' in the node B, C (2); or
    over any number of them */
-typedef uint16_t __attribute__((may_alias)) tr_u16a;
 #define TR_AT(n,t,o,sz,k,vt)  \
   if (jit_unlikely(!JIT_EQ8((t)->lsizenode, sz)) &&  \
       !JIT_MUTATED("t2.class.size")) T2_GOTO(X0);  \
   n = (const Node *)((char *)(t)->node + JIT_U32(o));  \
   if (jit_unlikely(keyval(n).gc != (k)) && !JIT_MUTATED("t2.class.key"))  \
     T2_GOTO(X0);  \
-  if (jit_unlikely(*(const tr_u16a *)(const void *)&(n)->u.tt_ !=  \
-      ((ctb(LUA_VSHRSTR) << 8) | (vt))) && !JIT_MUTATED("t2.class.tag"))  \
+  if (jit_unlikely(jit_kvtags(n) != ((ctb(LUA_VSHRSTR) << 8) | (vt))) && !JIT_MUTATED("t2.class.tag"))  \
     T2_GOTO(X0);
 /* the closure expected, of the Proto K (its address may be another's by now) */
 #define TR_ISM(v)	((uint64_t)(uintptr_t)gcvalue(v) == JIT_U64(PC1) &&  \

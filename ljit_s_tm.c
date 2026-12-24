@@ -105,7 +105,7 @@ EACHR(UPV_I)
 
 /* key tag and value tag of a node, 'vt' the full tag (T_KV sets the
    collectable bit, which no number has) */
-#define TM_KVR(vt)	((uint16_t)((ctb(LUA_VSHRSTR) << 8) | (vt)))
+#define TM_KVR(vt)	((ctb(LUA_VSHRSTR) << 8) | (vt))
 
 /* a TValue of the table in a register that GCC folds away */
 #define TM_TV(nm,t)  \
@@ -460,7 +460,7 @@ JIT_STENCIL(pnext) {
 #define BK_SIZE(h)	BK_SIZEIS(h, C)
 #define BK_KEY(n)	(keyval(n).gc == (GCObject *)JIT_U64(PC0) ||  \
 			 JIT_MUTATED("t2.bk.key"))
-#define BK_TAG(n,tagv,rw)	(T_KVTAGS(n) == TM_KVR(tagv) ||  \
+#define BK_TAG(n,tagv,rw)	(jit_kvtags(n) == TM_KVR(tagv) ||  \
 				 JIT_MUTATED("t2.bk." rw "tag"))
 /* (the value's tag 'tg', loaded once) */
 #define BK_NONNIL(tg,rw)  \
@@ -651,7 +651,7 @@ JIT_STENCIL(bGETTABUP) {
 #define BS_NODE(h,o)	((Node *)((char *)(h)->node + JIT_U32(o)))
 #define BS_IS(n,k,vt,mut)  \
   ((jit_likely(keyval(n).gc == (GCObject *)(k)) || JIT_MUTATED(mut "key")) &&  \
-   (jit_likely(T_KVTAGS(n) == TM_KVR(vt)) || JIT_MUTATED(mut "tag")))
+   (jit_likely(jit_kvtags(n) == TM_KVR(vt)) || JIT_MUTATED(mut "tag")))
 JIT_STENCIL(bSELF) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;

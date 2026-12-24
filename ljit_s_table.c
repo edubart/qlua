@@ -222,16 +222,8 @@ TValue *t_hgetabsent (const Table *h, const TString *key, int hk,
   }
 }
 
-/*
-** The value tag and the key tag of node 'n' in one 16-bit load (they are
-** adjacent: value tag in the low byte, key tag in the high byte), to test
-** "short-string key with a value of type V" in a single compare.
-*/
-typedef uint16_t __attribute__((may_alias)) t_u16a;
-_Static_assert(offsetof(struct NodeKey, key_tt) ==
-               offsetof(struct NodeKey, tt_) + 1, "Node tag layout");
-#define T_KVTAGS(n)	(*(const t_u16a *)(const void *)&(n)->u.tt_)
-#define T_KV(vt)	((uint16_t)((ctb(LUA_VSHRSTR) << 8) | ctb(vt)))
+/* 'jit_kvtags' of a short-string key with a value of type 'vt' */
+#define T_KV(vt)	((ctb(LUA_VSHRSTR) << 8) | ctb(vt))
 
 /* the per-site cache slots of this pc */
 #define T_CACHE0	(&JIT_DATA(NCACHE)[0])
@@ -295,7 +287,7 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
       uint32_t c1 = *T_CACHE1;
       Node *n1 = T_CNODE(mt, c1);
       if (jit_likely(T_CVALID(mt, c1)) &&
-          jit_likely(T_KVTAGS(n1) == T_KV(LUA_VTABLE) ||
+          jit_likely(jit_kvtags(n1) == T_KV(LUA_VTABLE) ||
                      JIT_MUTATED("t1.class.idxtag")) &&
           jit_likely(keyval(n1).gc == obj2gco(ename)))
         c = hvalue(gval(n1));  /* cached '__index' node holding a table
@@ -357,7 +349,7 @@ int t_selfstr (lua_State *L, const TString *key, int hk, TValue *res) {
   c1 = *T_CACHE1;
   n1 = T_CNODE(mt, c1);
   if (jit_likely(T_CVALID(mt, c1)) &&
-      jit_likely(T_KVTAGS(n1) == T_KV(LUA_VTABLE) ||
+      jit_likely(jit_kvtags(n1) == T_KV(LUA_VTABLE) ||
                  JIT_MUTATED("t1.strself.idxtag")) &&
       jit_likely(keyval(n1).gc == obj2gco(ename) ||
                  JIT_MUTATED("t1.strself.idxkey")))
