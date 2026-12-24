@@ -1931,19 +1931,20 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(CKBN(t, 0) == BARE(bakedsite(R, K->pc)), "another node", a);
     S->mem[ra] = S->L[1][a];
   }
-  else if (IS("tm_blib")) {  /* two lookups at once ('fuselib') */
+  else if (IS("tm_blib")) {  /* one lookup, or two at once ('fuselib') */
     const Proto *q = CT(R, K->pc)->p;
     const uint64_t *k = &R->pool[t->kc];
+    int one = nm[7] == 'f' || nm[7] == 'g', in = nm[7] == 'c' || nm[7] == 'g';
     if (nm[7] == 'e') ra = a;  /* (no slot) */
     s = ckglobslot(K);
-    ck(op == OP_GETTABUP && R->open[K->pc] && ra == a, "no two lookups", a);
-    ck((nm[7] == 'c') == (R->ctxof[K->pc] > 0), "whose upvalue", s);
-    ck(nm[7] != 'c' || S->mem[rb] == B[s], "closure", s);
+    ck(op == OP_GETTABUP && one == !R->open[K->pc] && ra == a, "how many lookups", a);
+    ck(in == (R->ctxof[K->pc] > 0), "whose upvalue", s);
+    ck(!in || S->mem[rb] == B[s], "closure", s);
     ck(up - R->nr == GETARG_B(i) && k[0] == (uintptr_t)fieldkey(q, i) &&
-       k[1] == (uintptr_t)fieldkey(q, R->code[K->pc + 1]), "another global", up);
+       (one || k[1] == (uintptr_t)fieldkey(q, R->code[K->pc + 1])), "another global", up);
     ck(CKBN(t, 0) == BARE(bakedsite(R, K->pc)) &&
-       CKBN(t, 1) == BARE(bakedsite(R, K->pc + 1)), "another node", a);
-    if (nm[7] != 'c') S->out[up] = 1;
+       (one || CKBN(t, 1) == BARE(bakedsite(R, K->pc + 1))), "another node", a);
+    if (!in) S->out[up] = 1;
     know(K, S, B[s], 0, ckglob(K, t));
     if (nm[7] != 'e') know(K, S, S->mem[ra] = S->L[1][a], 0, ckfn(R, t));
   }

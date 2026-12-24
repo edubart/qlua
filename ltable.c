@@ -1090,7 +1090,7 @@ static int psetint (Table *t, lua_Integer key, TValue *val) {
 int luaH_psetshortstr (Table *t, TString *key, TValue *val) {
   const TValue *slot = luaH_Hgetshortstr(t, key);
   if (!ttisnil(slot)) {  /* key already has a value? (all too common) */
-    luaJ_ifwatched(t, !luaV_rawequalobj(slot, val));
+    luaJ_ifwatched(t, ttype(slot) >= LUA_TTABLE && !luaV_rawequalobj(slot, val));
     setobj(((lua_State*)NULL), cast(TValue*, slot), val);  /* update it */
     return HOK;  /* done */
   }

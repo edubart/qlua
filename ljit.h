@@ -285,6 +285,7 @@ LUAI_FUNC void luaJ_mmunwind (lua_State *L);
 ** all states, which may run in different threads.
 */
 #define WATCHED		(1 << 7)  /* in 'Table.flags' */
+#define NEVERSEEN	(~0ul)    /* in place of a count: there is no room for one */
 extern JIT_HIDDEN unsigned long luaJ_changes;
 LUAI_FUNC void luaJ_changed (Table *t);
 #define luaJ_ifwatched(t,c)  \

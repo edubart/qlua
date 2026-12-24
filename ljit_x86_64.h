@@ -139,8 +139,11 @@ char *jit_plus (const void *p, const void *s) {
 /* s32: any int32; 'movq $imm32' is sign-extending (R_X86_64_32S only) */
 #define JIT_S32(h)	({ int64_t v_;  \
 	__asm__("movq $%c1, %0" : "=r"(v_) : "i"(_JIT_##h)); v_; })
-/* the same as an immediate or a displacement */
+/* the same as an immediate or a displacement (not in the code of test builds
+   that GCC would load into a register, as an unsigned number) */
+#if !defined(LUAJ_MUTATE)
 #define JIT_DISP(h)	JIT_U32(h)
+#endif
 /* u64: any 64-bit value (movabs, R_X86_64_64) */
 #define JIT_U64(h)	({ uint64_t v_;  \
 	__asm__("movabs $%c1, %0" : "=r"(v_) : "i"(_JIT_##h)); v_; })
