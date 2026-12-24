@@ -197,7 +197,7 @@ The optimization round is closed; no optimization is half done in `jit`. The goa
 
 **Not done, first things to do:**
 
-1. The merge of `force` went in while its last `check.sh`, clang and port checks were still running. Run `check.sh`, then `check.sh --full` (never run on this round's code), the full ports, and clang in full.
+1. The final code passed `check.sh` (42 steps), `CC=clang check.sh --light` and `port.sh --quick` for arm64, riscv64 and Windows. Never run on this round's code: `check.sh --full`, the full ports, clang in full.
 2. Deep adversarial reviews of the whole engine, one area each. Suggested by the last reviewer: links between versions together with inlined functions (`TRGuard.to`, `tr_room`, freed Protos; they rest on an argument in the comment of `emitentry`); `luaJ_libcall` (`ljit_r_lib.c`), which copies library functions by hand; a refused change of page protection in `luaJ_t2_unprobe`; the scratch register rule on arm64 and riscv64, which only `scratchcheck.sh` checks.
 3. A stress mode that gives regions up at random: real give-ups take 1024 failures, so tests seldom reach them. All cases passed once in such a build.
 4. `soak.sh` with new seeds on idle CPUs, also `--strip` and mode `force`.
