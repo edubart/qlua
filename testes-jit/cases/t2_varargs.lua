@@ -331,3 +331,23 @@ do
     return fs[1]() + fs[2]() + fs[3]() + fs[4](), fs[1]() end
   for r = 1, 5 do show("callback", caps(200)) end
 end
+
+-- 8. an argument whose type is known on one way only: its check fails at the
+-- first instruction of the inlined function (t2.varg.exit)
+do
+  local C = {}; C.__index = C
+  local function f (a, b) return b end
+  C.n = function (...) return f(...) end
+  C.m = function (self, ...) return (select('#', ...)) end
+  local function va (...) local a = ...; return a end
+  local function vb (x, ...) local a, b = ...; return a + x end
+  local o = setmetatable({f = 1, g = 2}, C)
+  local function r1 (n, a) local s = 0 for i = 1, n do s = s + o:n((-1 < a and -1 or a)) end return s end
+  local function r2 (n, a) local s = 0 for i = 1, n do s = s + va((i < a and i or a)) end return s end
+  local function r3 (n, a) local s = 0 for i = 1, n do s = s + vb(1, (i < a and i or a), 2) end return s end
+  local function r4 (n, a) local s, k = 0, 1 for i = 1, n do k = o:n((-1 < a and -1 or a)); s = s + o:m(k, a) + (k == a and 1 or 2) end return s end
+  local vals = {1, 2.5, -7, -3.5, "20", 3}
+  for j = 1, 24 do local v = vals[j % #vals + 1]
+    for q, r in ipairs{r1, r2, r3, r4} do show("argument", j, q, pcall(r, 40, v)) end
+  end
+end
