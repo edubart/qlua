@@ -3236,10 +3236,11 @@ static Ref leavenode (TR *R, int pc) {
 
 /* the slow path of a store.  In a loop over 'pairs' it may be taken in every
    turn, by new items of a copy, and tier 1's step of 'pairs' calls C: when it
-   is taken again and again the next version has the bridge ('kind') */
+   is taken again and again the next version has the bridge ('kind').  Not that
+   of an inlined function: with a bridge it would be inlined nowhere */
 static Ref leaveset (TR *R, int pc) {
   int h = R->loop[pc];
-  if (GET_OPCODE(R->code[pc]) != OP_SETTABLE || h < 0 ||
+  if (GET_OPCODE(R->code[pc]) != OP_SETTABLE || h < 0 || R->ctxof[pc] > 0 ||
       R->ipair[R->lhead[h]] != 2 || luaJ_mutated("t2.set.leave"))
     return newslow(R, pc, 0);
   return newguard(R, pc, 3);
