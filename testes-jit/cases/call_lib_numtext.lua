@@ -1,4 +1,4 @@
--- Numbers made text without 'sprintf' (luaJ_num2str, 'fixed', ljit_r_lib.c):
+-- Numbers made text without 'sprintf' (luaJ_num2str, 'scaled', 'shortest', ljit_r_lib.c):
 -- tostring, '..', table.concat, and '%s', '%d', '%x', '%.<k>f' of string.format,
 -- against forms that are left to the library ('%+.2f', '%.15g', ...); and their
 -- guards (points t1.lib.num.*, fixed.*, tostr.*, fmt.*, t1.concat.num).
@@ -97,4 +97,25 @@ do
     collectgarbage()
     print("gc", where)
   end
+end
+
+-- floats of 16 and 17 digits, '%g', and reading them back
+do
+  local fmts = {"%g", "%.14g", "%.15g", "%.16g", "%.17g", "%.1g", "%.0g", "%.18g", "%.19g", "%.12f", "%.19f", "%.20f", "%09.4g", "%-9.3g|"}
+  local function f (x)
+    local s = tostring(x)
+    io.write(s, " ", tonumber(s) == x and "=" or "~", " ", x .. "", " ")
+    for i = 1, #fmts do io.write((fmts[i]:format(x)), " ") end
+    print()
+  end
+  for _, x in ipairs{1/3, -2/3, 0.1 + 0.2, 1/7e3, 1/7e4, 1/9e4, 0.001, 0.01, 0.0009999999999999999, 0.00099999, 0.0001, 0.00012345678901234567,
+      99999.95, 999999.5, 999999.4, 9.5, 0.95, 2.5, 3.5, 123456789012345.6, 999999999999999.9, 1e15, 1234567890123456.7, 1e17, 1e22,
+      0.5, 100.0, 1e8 / 3, 4503599627370497.5, 2^-20, 5e-324, 1/0, -1/0, 0.0, -0.0} do f(x) end
+  print(pcall(string.format, "%.005f", 1.5)) print(pcall(string.format, "%.100g", 1.5))
+  local function r (s) local v = tonumber(s) return v and ("%a"):format(v) end
+  for _, s in ipairs{"0.3333333333333333", "0.33333333333333331", "0.14285714285714285", "9007199254740993.0", "9007199254740995.0",
+      "9007199254740993.5", "900719925474099.35", "9999999999999999999e1", "9999999999999999999e19", "9999999999999999999e20", "9007199254740993e3",
+      "9999999999999999999e-19", "9007199254740993e-19", "9007199254740993e-20", "0.9007199254740993", "1.0000000000000001110", "1.000000000000000111",
+      "4503599627370496.5", "4503599627370497.5", "18014398509481985e-1", "18014398509481987e-1", "-0.12345678901234567", "2040963552996198499e-19"} do io.write(tostring(r(s)), " ") end
+  print()
 end
