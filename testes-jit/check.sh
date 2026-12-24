@@ -203,6 +203,7 @@ else
     step fuzz-glob fuzz glob $(from 1000)
     step fuzz-lib fuzz lib $(from 500) def,thr0,exit,r1
     step fuzz-given fuzz given $(from 500) thr0,force
+    step fuzz-fixed fuzz fixed $(from 500) thr0,force
     step fuzz-pair fuzz pair $(from 1000) def,thr0,exit,r1
     step fuzz-ipairs fuzz ipairs $(from 1000) def,thr0,exit,r1
     step fuzz-hof fuzz hof $(from 1000) def,thr0,exit,r1
@@ -239,6 +240,7 @@ else
     step fuzz-glob fuzz glob 1..500
     step fuzz-lib fuzz lib 1..150
     step fuzz-given fuzz given 1..200
+    step fuzz-fixed fuzz fixed 1..200
     step fuzz-pair fuzz pair 1..300
     step fuzz-ipairs fuzz ipairs 1..400
     step fuzz-hof fuzz hof 1..400

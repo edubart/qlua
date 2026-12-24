@@ -166,6 +166,9 @@ typedef JIT_PN uintptr_t (*JitFn) (JIT_PARAMS);
 	JIT_NOTE(".ljit.straight", jit_straight_##name, #name);  \
 	JIT_STENCIL(name)
 
+/* 'gnode(t, lmod(h, sizenode(t)))' without an extension of the index */
+#define MAINPOS(t,h)	(gnode(t, (size_t)(h) & (((size_t)1 << (t)->lsizenode) - 1)))
+
 /* continue at the next instruction (CONT) / at code hole 'h' */
 #define JIT_NEXT()	JIT_MUSTTAIL return _JIT_CONT(JIT_ARGS)
 #define JIT_GOTO(h)	JIT_MUSTTAIL return _JIT_##h(JIT_ARGS)
@@ -174,6 +177,13 @@ typedef JIT_PN uintptr_t (*JitFn) (JIT_PARAMS);
 
 /* leave compiled code: return to the driver with a J_* tag (ljit.h) */
 #define JIT_EXIT(tag)	return ((uintptr_t)ci | (uintptr_t)(tag))
+
+/* would 'luaC_checkGC' act? */
+#if defined(HARDMEMTESTS)
+#define JIT_GCDUE(g)	(gcrunning(g) || (g)->GCdebt <= 0)
+#else
+#define JIT_GCDUE(g)	((g)->GCdebt <= 0)
+#endif
 
 #define jit_likely(x)	__builtin_expect(!!(x), 1)
 #define jit_unlikely(x)	__builtin_expect(!!(x), 0)
@@ -361,8 +371,26 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 #endif
 
 
+/*
+** Value tag (low byte) and key tag of a node in one load, for one compare.
+** The load goes to a register (the 'asm'): a compare of memory with a 16-bit
+** constant stops the decoders of Intel CPUs for 3 cycles.
+*/
+_Static_assert(offsetof(struct NodeKey, key_tt) ==
+               offsetof(struct NodeKey, tt_) + 1, "Node tag layout");
+static inline __attribute__((always_inline))
+uint32_t jit_kvtags (const Node *n) {
+  typedef uint16_t __attribute__((may_alias)) u16a;
+  uint32_t x = *(const u16a *)(const void *)&n->u.tt_;
+  __asm__("" : "+r"(x));
+  return x;
+}
+
+
 /* copies of luaV_shiftl, luaV_idiv and luaV_mod (lvm.c), so that they inline;
-   the last two for divisors other than 0 and -1 */
+   the last two for divisors other than 0 and -1.  (A division of 32 bits is
+   faster, on older CPUs several times) */
+#define JIT_FITS32(m,n)	jit_likely((l_castS2U((m) | (n)) >> 32) == 0)
 static inline __attribute__((always_inline))
 lua_Integer jit_shiftl (lua_Integer x, lua_Integer y) {
   if (y < 0) {  /* shift right? */
@@ -377,7 +405,9 @@ lua_Integer jit_shiftl (lua_Integer x, lua_Integer y) {
 
 static inline __attribute__((always_inline))
 lua_Integer jit_idiv (lua_Integer m, lua_Integer n) {
-  lua_Integer q = m / n;
+  lua_Integer q;
+  if (JIT_FITS32(m, n)) return (lua_Integer)((uint32_t)m / (uint32_t)n);
+  q = m / n;
   if ((m ^ n) < 0 && m % n != 0)
     q -= 1;
   return q;
@@ -385,7 +415,9 @@ lua_Integer jit_idiv (lua_Integer m, lua_Integer n) {
 
 static inline __attribute__((always_inline))
 lua_Integer jit_mod (lua_Integer m, lua_Integer n) {
-  lua_Integer r = m % n;
+  lua_Integer r;
+  if (JIT_FITS32(m, n)) return (lua_Integer)((uint32_t)m % (uint32_t)n);
+  r = m % n;
   if (r != 0 && (r ^ n) < 0)
     r += n;
   return r;
@@ -416,5 +448,17 @@ static const struct __attribute__((packed)) {
 } jit_fingerprint_ __attribute__((used, section(".ljit.fp"))) = {
   JIT_FINGERPRINT(JIT_FP_VALUE)
 };
+
+/* 'luaC_barrierback(L, h, v)' of a value with tag 'vt', in line, and on */
+#define JIT_BARRIERNEXT(h,vt,vv,mut)  \
+  { if (((vt) & BIT_ISCOLLECTABLE) && jit_unlikely(isblack(h)) &&  \
+        jit_unlikely(iswhite((vv).gc)) && !JIT_MUTATED(mut)) {  \
+      if (getage(h) != G_TOUCHED2) {  /* not in a gray list? */  \
+        (h)->gclist = G(L)->grayagain; G(L)->grayagain = obj2gco(h);  \
+      }  \
+      resetbits((h)->marked, bitmask(BLACKBIT) | WHITEBITS);  \
+      if (isold(h)) setage(h, G_TOUCHED1);  \
+    }  \
+    JIT_NEXT(); }
 
 #endif

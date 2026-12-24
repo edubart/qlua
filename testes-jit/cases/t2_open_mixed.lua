@@ -1,4 +1,4 @@
--- decide: inlined: compiled 13
+-- decide: inlined: compiled 19
 -- 'f(x, g(y))' of a library function g that has code in tier 1, with arguments
 -- of types that vary: a call for one result, and L->top for what follows, which
 -- may be run by tier 1 (t2.open.top in 'memop')

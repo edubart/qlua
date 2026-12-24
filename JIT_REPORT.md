@@ -60,6 +60,7 @@ They spend 66% of their cycles in Lua's C functions, 20% in code of tier 1, 13% 
   - Tables of constructors that nothing needs as tables are not created (`ljit_r_virt.h`): their fields are slots of the region, also through inlined functions, methods and operators. Exits create those that are still in use. A constructor whose tables get real for the most part creates them at once.
   - Code that never ran (a global whose cache is empty) leaves the region.
   - What is known about a table (layout, field types, floats in an array) or a function is checked once per path.
+  - The first turn of an innermost loop without calls is compiled on its own, so that the others start with what it found out. Fields, globals and items that the loop does not change are loaded in that turn only, also in inlined functions; the others have them in a register or in a stack slot of the region.
   - A check that keeps failing compiles another version of the region with the type seen, and goes on there. Only the place that failed gets less typed. Nothing is recompiled or thrown away.
 - **Generator** (`ljitgen.lua`): turns GCC's object files into tables at build time and lays each stencil out again, hot path first.
 - **Allocator**: the `lua` executable has its own (`lrpalloc.c`), single-threaded, written for Lua after rpmalloc. `liblua.a` keeps the C library's. `make RPMALLOC=0` builds without it.
@@ -191,7 +192,7 @@ Not done: direct tests of the allocator at the borders of its size classes.
 
 What each remaining mechanism is worth, in % more cycles over 42 programs without it: versions by type 18, class lookup 7, table pointers in registers 6, caches for string keys 6, field access in regions 4, inlining 3, function bodies 3, inline `FORPREP` 3, loop nests 2, upvalues in registers 2; the others below 2.
 
-Small mechanisms that matter to one program each, kept for now: second cache way (eventsim 8-10%), inline varargs (closures 10%), inline tail call (scriptlang 6%), self-call path (fib 3%), upvalues of inlined closures (sunclock 10%).
+Small mechanisms that matter to one program each, kept for now: second cache way (eventsim 8-10%), inline varargs (closures 10%), inline tail call (scriptlang 6%), upvalues of inlined closures (sunclock 10%).
 
 ## Handover (2026-12-23)
 

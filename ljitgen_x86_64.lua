@@ -93,7 +93,7 @@ end
 -- puts its result there.  They keep I7 (T2_KEEP, ljit_t2regs.h), but for those
 -- that leave the region or have all registers in their slots.  (Failed
 -- assertions do not return)
-local callers = { "^t2_fcall[12m]_", "^tm_LEN$", "^tm_newt_5_",
+local callers = { "^t2_fcall[12m]_", "^tm_LEN$", "^tm_newt_5_", "^tm_CALL__",
                   "^tr_deopt$", "^t2_probe$", "^tr_real$", "^tr_gcstep$",
                   "^tr_moreroom$" }
 local function hasi5 (name)
@@ -105,9 +105,12 @@ local function hasi5 (name)
          op == "ffloor" or op == "fceil" or op:find("^forloop")
 end
 function M.badscratch (ins, reg, name, relocs)
-  local called, asserts, lost = false, {}, false
+  local called, asserts, lost, back = false, {}, false, {}
   for _, r in ipairs(relocs) do
     if r.id == "JIT_HELPER_luaJ_h_assertfail" then asserts[r.offset] = true end
+  end
+  for _, i in ipairs(ins) do  -- where I7 is given back
+    if i.mn:find(",%r9", 1, true) or i.mn:find("pop +%%r9") then back[i.off] = true end
   end
   for _, i in ipairs(ins) do
     if i.mn:find("%" .. reg, 1, true) then
@@ -120,7 +123,7 @@ function M.badscratch (ins, reg, name, relocs)
       for _, p in ipairs(callers) do ok = ok or name:find(p) end
       called, lost = true, not (ok and (name:find("^tr_") or name == "t2_probe"))
       if not ok then return "makes a call (see 'callers', ljitgen_x86_64.lua)" end
-    elseif i.mn:find(",%r9", 1, true) or i.mn:find("pop +%%r9") then lost = false end
+    elseif back[i.off] or back[tonumber(i.mn:match("^jmp +0x(%x+)") or "", 16)] then lost = false end
   end
   if lost then return "loses I7 in a call (T2_KEEP)" end
 end

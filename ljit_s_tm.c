@@ -46,8 +46,6 @@
 #include "ljit_s_loop.c"
 #include "ljit_s_intr.c"
 
-#define F(n)	gf##n
-#define I(n)	gi##n
 #define EACHF(M)	M(0) M(1) M(2) M(3) M(4) M(5) M(6)
 #if defined(JIT_T2_I7)
 #define EACHR(M)	M(0) M(1) M(2) M(3) M(4) M(6) M(7)
@@ -105,7 +103,7 @@ EACHR(UPV_I)
 
 /* key tag and value tag of a node, 'vt' the full tag (T_KV sets the
    collectable bit, which no number has) */
-#define TM_KVR(vt)	((uint16_t)((ctb(LUA_VSHRSTR) << 8) | (vt)))
+#define TM_KVR(vt)	((ctb(LUA_VSHRSTR) << 8) | (vt))
 
 /* a TValue of the table in a register that GCC folds away */
 #define TM_TV(nm,t)  \
@@ -194,8 +192,7 @@ JIT_STENCIL(nm##_##k##_##t) {  \
     TValue *hs_ = t_hgetint(h, t_arrkey(u_));  \
     if (hs_ != NULL && (test)) { Value *v = &hs_->value_; __VA_ARGS__; JIT_NEXT(); } }
 #define ATAB(tv)  \
-  if (jit_unlikely(!ttistable(tv)) && !JIT_MUTATED("t2.arr.table"))  \
-    JIT_GOTO(X0);
+  T2_X0IF(!ttistable(tv), "t2.arr.table")
 #define AGET(t,R,d,fld,tag,ks,K)  \
 JIT_STENCIL(aget##t##_##d##_##ks) {  \
   TValue *rb = JIT_vRB;  \
@@ -324,8 +321,7 @@ typedef long long T2Tags __attribute__((vector_size(16), aligned(1)));
     do {  \
       const T2Tags *t_ = (const T2Tags *)(const void *)p;  \
       T2Tags d_ = (t_[0] ^ y_) | (t_[1] ^ y_);  \
-      if (jit_unlikely(!__builtin_ia32_ptestz128(d_, d_)) &&  \
-          !JIT_MUTATED("t2.items.tags32")) JIT_GOTO(X0);  \
+      T2_X0IF(!__builtin_ia32_ptestz128(d_, d_), "t2.items.tags32")  \
       p += 32;  \
     } while (p < e - 32);  \
   }
@@ -344,17 +340,20 @@ JIT_STENCIL(rchk_##k) {  \
                    (u >= h->asize && !JIT_MUTATED("t2.items.first")) ||  \
                    (n >= h->asize - u && !JIT_MUTATED("t2.items.last"))))  \
     JIT_GOTO(X0);  \
-  p = getArrTag(h, u); e = p + n + 1;  \
-  if (p < e - 8) {  \
+  p = getArrTag(h, u);  \
+  /* the last 8 (of fewer, those before the first: values and size are there) */  \
+  __builtin_memcpy(&w, p + n - 7, 8);  \
+  w ^= x;  \
+  if (jit_likely(n < 8)) w >>= (n ^ 7) * 8;  \
+  T2_X0IF(w != 0, "t2.items.tail")  \
+  if (jit_unlikely(n >= 8)) {  \
+    e = p + n + 1;  \
     T2_TAGS32(p, e, x)  \
     for (; p < e - 8; p += 8) {  \
       __builtin_memcpy(&w, p, 8);  \
-      if (jit_unlikely(w != x) && !JIT_MUTATED("t2.items.tags")) JIT_GOTO(X0);  \
+      T2_X0IF(w != x, "t2.items.tags")  \
     }  \
   }  \
-  __builtin_memcpy(&w, e - 8, 8);  /* (values and size are before the tags) */  \
-  if (jit_unlikely((w ^ x) >> (64 - 8 * (e - p)) != 0) &&  \
-      !JIT_MUTATED("t2.items.tail")) JIT_GOTO(X0);  \
   JIT_NEXT(); }  \
 T2_FD(RGS,k)
 EACHI(RNG)
@@ -401,8 +400,7 @@ JIT_STENCIL(pnext) {
   const Table *h;
   const Node *n;
   unsigned i, asize, tt;
-  if (jit_unlikely(!ttistable(rb)) && !JIT_MUTATED("t2.next.table"))
-    JIT_GOTO(X0);
+  T2_X0IF(!ttistable(rb), "t2.next.table")
   h = hvalue(rb); asize = h->asize; tt = rawtt(c);
   if (tt == LUA_VNUMINT && l_castS2U(ivalue(c)) - 1u < asize)
     i = (unsigned)ivalue(c);
@@ -415,7 +413,7 @@ JIT_STENCIL(pnext) {
                      (keyval(n).i != c->value_.i &&
                       !JIT_MUTATED("t2.next.key")))) {
       if (tt != ctb(LUA_VSHRSTR)) JIT_GOTO(X1);
-      n = gnode(h, lmod(tsvalue(c)->hash, sizenode(h)));
+      n = MAINPOS(h, tsvalue(c)->hash);
       while (keyval(n).gc != c->value_.gc || !keyisshrstr(n)) {
         if (gnext(n) == 0) JIT_GOTO(X1);
         n += gnext(n);
@@ -460,7 +458,7 @@ JIT_STENCIL(pnext) {
 #define BK_SIZE(h)	BK_SIZEIS(h, C)
 #define BK_KEY(n)	(keyval(n).gc == (GCObject *)JIT_U64(PC0) ||  \
 			 JIT_MUTATED("t2.bk.key"))
-#define BK_TAG(n,tagv,rw)	(T_KVTAGS(n) == TM_KVR(tagv) ||  \
+#define BK_TAG(n,tagv,rw)	(jit_kvtags(n) == TM_KVR(tagv) ||  \
 				 JIT_MUTATED("t2.bk." rw "tag"))
 /* (the value's tag 'tg', loaded once) */
 #define BK_NONNIL(tg,rw)  \
@@ -571,13 +569,10 @@ JIT_STENCIL(how##setk_##t) {  \
 ** nset: a field of such a table, which has the key at the node of hole B, no
 ** metatable, and needs no barrier: it is new, and no collection runs in between.
 */
-#define TM_FDEAD(k,n)  \
-	if ((n) >= (k)) __asm__("# F" #n : "=" JIT_FREG(F(n)));
 #define NEWT(k)  \
 JIT_STENCIL(newt_5_##k) {  \
   Table *t; T2_KEEP(t = luaJ_h_newtpl(L, (const JitTpl *)JIT_U64(PC1)))  \
-  TM_FDEAD(k,0) TM_FDEAD(k,1) TM_FDEAD(k,2) TM_FDEAD(k,3) TM_FDEAD(k,4)  \
-  TM_FDEAD(k,5) TM_FDEAD(k,6) TM_FDEAD(k,7)  \
+  FDEADS(k) FDEAD(k,7)  \
   if (jit_unlikely(t == NULL)) JIT_GOTO(X0);  \
   I(5) = (lua_Integer)(uintptr_t)t; JIT_NEXT(); }
 EACHF(NEWT) NEWT(7)
@@ -595,7 +590,7 @@ JIT_STENCIL(nsetk_##t) {  \
   setobj(L, gval(BK_NODE(PH(t))), JIT_KC); JIT_NEXT(); }  \
 JIT_STENCIL(nsetm_##t) {  \
   const TValue *rc = JIT_vRC;  \
-  if (jit_unlikely(ttisnil(rc)) && !JIT_MUTATED("t2.nset.nil")) JIT_GOTO(X0);  \
+  T2_X0IF(ttisnil(rc), "t2.nset.nil")  \
   setobj(L, gval(BK_NODE(PH(t))), rc); JIT_NEXT(); }
 EACHI(NSETS)
 
@@ -651,7 +646,7 @@ JIT_STENCIL(bGETTABUP) {
 #define BS_NODE(h,o)	((Node *)((char *)(h)->node + JIT_U32(o)))
 #define BS_IS(n,k,vt,mut)  \
   ((jit_likely(keyval(n).gc == (GCObject *)(k)) || JIT_MUTATED(mut "key")) &&  \
-   (jit_likely(T_KVTAGS(n) == TM_KVR(vt)) || JIT_MUTATED(mut "tag")))
+   (jit_likely(jit_kvtags(n) == TM_KVR(vt)) || JIT_MUTATED(mut "tag")))
 JIT_STENCIL(bSELF) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;

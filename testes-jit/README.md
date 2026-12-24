@@ -131,6 +131,7 @@ line prints its rerun command.
 
   The lib generator (`fuzzgen_lib.lua`) calls functions of a table in a global or an upvalue (`math.floor`, `M.max`), on some paths only, and lets the table or the function become something else between two calls: by any name, any key, a metatable, a number, `_ENV`, the debug library, a finalizer.
   The given generator (`fuzzgen_given.lua`) nests loops that call methods and library functions in every turn, on objects in locals, upvalues or either, and changes an object, its class, a method or the functions' table in some turn, directly or in a call.
+  The fixed generator (`fuzzgen_fixed.lua`) writes loops over fields and items that stay the same in every turn, and changes some of them late: by a store to a field of the same name, to an item, in a call or through a metatable.
 
   The pair generator (`fuzzgen_pair.lua`) has the two lookups of `M.f` in all places of an expression, with jumps to the second one, closures of one function with several environments, stores of numbers beside the functions, late hooks that show the slots between the lookups, and errors that name them.
 
@@ -161,6 +162,8 @@ line prints its rerun command.
   Many more loops become regions in a private build with `TR_MINGAIN 0` (ljit_r_tr.c); reproduce what it finds there with a normal build.
 
   The slot generator (`fuzzgen_slot.lua`) asks which type a slot has in memory: more live integers than registers, variables that turn from integers to floats and back, slots that blocks, loops and calls use in turn, locals written from outside, loops without a turn.  Live variables are dumped, temporaries are not.
+
+  The builtin generator (`fuzzgen_builtin.lua`) calls the small library functions of `ljit_s_intr.c` in loops and small functions: by name, by other names, as arguments and in tail calls, with arguments whose types change and functions that are replaced.  The rand generator (`fuzzgen_rand.lua`) does it for `math.random`.
 
   The gc generator (`fuzzgen_gc.lua`) mixes barriers, upvalues, weak tables, finalizers, loaded functions and collections in hot loops. Odd seeds print finalizer order and weak tables (collector stopped, full collections only), even seeds let it run. With the test library, and with `GCFUZZ_HARD=1` in a build with `-DHARDMEMTESTS`, it reaches far more: see its header.
   The coro generator (`fuzzgen_coro.lua`) writes nests of functions, loops, pcall/xpcall, coroutines, `<close>` variables, closures and errors that print every event with an order number.  What happens (a yield, an error, a break, what a `__close` does) is drawn at run time, so that paths change after compilation.

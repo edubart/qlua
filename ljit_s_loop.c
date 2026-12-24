@@ -132,10 +132,12 @@ JIT_STENCIL(TFORPREP) {
 ** variable an integer (else luaL_checkinteger coerces or raises).  Then
 ** 'lua_geti' is luaV_fastgeti; an absent key reads nil only when no
 ** '__index' can answer (luaV_finishget: the metatable's cached absence
-** flag), else the real call.  The C function's pushes (i at ra + 6, the
-** value at ra + 7) stay where the real call leaves them, the results
-** are adjusted to C values as 'moveresults' does and L->top = ra + 3 + C
-** as after the call.  ipairsaux has no GC point and cannot yield.
+** flag), else the real call, as for tables with a hash part at the end of
+** their array, and loops with more than two variables.  The C function's
+** pushes (i at ra + 6, the value at ra + 7) stay where the real call
+** leaves them, the results are adjusted to C values as 'moveresults' does
+** and L->top = ra + 3 + C as after the call.  ipairsaux has no GC point
+** and cannot yield.
 */
 
 #define TFORCALL_IPAIRS  \
@@ -151,31 +153,39 @@ JIT_STENCIL(TFORPREP) {
     if ((ttistable(tv) || JIT_MUTATED("t1.iter.tab")) &&  \
         (ttisinteger(cv) || JIT_MUTATED("t1.iter.int"))) {  \
       lua_Integer k = intop(+, ivalue(cv), 1);  \
-      Table *tab = hvalue(tv);  \
-      Table *mt;  \
-      lu_byte tag;  \
-      unsigned nres = (unsigned)JIT_U32(C), j;  \
+      lua_Unsigned u = l_castS2U(k) - 1u;  \
+      Table *tab = hvalue(tv), *mt = tab->metatable;  \
+      unsigned nres = (unsigned)JIT_U32(C);  \
+      lu_byte tag = LUA_VEMPTY;  \
       __asm__("" : "+r"(nres));  /* (a plain value: no PC-relative use) */  \
+      if (nres > 2 && !JIT_MUTATED("t1.iter.nres")) goto slow;  \
+      if (jit_likely(u < tab->asize)) tag = *getArrTag(tab, u);  \
+      else if (!isdummy(tab) && !JIT_MUTATED("t1.iter.hash")) goto slow;  \
+      if (jit_unlikely(tagisempty(tag)) && mt != NULL &&  \
+          !(mt->flags & (1u << TM_INDEX)) && !JIT_MUTATED("t1.iter.mt"))  \
+        goto slow;  /* (luaV_finishget: '__index') */  \
       setobjs2s(L, ra + 5, ra + 3);  /* copies that the results leave */  \
       setivalue(s2v(ra + 6), k);  /* lua_pushinteger */  \
-      luaH_fastgeti(tab, k, s2v(ra + 7), tag);  \
-      mt = tab->metatable;  \
-      if (!tagisempty(tag)) {  /* two results: k, v */  \
+      if (jit_likely(!tagisempty(tag))) {  /* two results: k, v */  \
+        farr2val(tab, u, tag, s2v(ra + 7));  \
         setivalue(s2v(ra + 3), k);  \
-        setobjs2s(L, ra + 4, (nres >= 2) ? ra + 7 : ra + 1);  \
-        j = 2;  \
+        if (jit_likely(nres == 2)) {  \
+          setobjs2s(L, ra + 4, ra + 7);  \
+          L->top.p = ra + 5;  \
+          JIT_NEXT();  \
+        }  \
       }  \
-      else if (mt == NULL || (mt->flags & (1u << TM_INDEX)) ||  \
-               JIT_MUTATED("t1.iter.mt")) {  \
-        setnilvalue(s2v(ra + 7));  /* luaV_finishget: no '__index' */  \
-        setnilvalue(s2v(ra + 3));  /* one result: nil */  \
-        setobjs2s(L, ra + 4, ra + 1);  \
-        j = 1;  \
+      else {  /* one result: nil */  \
+        setnilvalue(s2v(ra + 7));  \
+        setnilvalue(s2v(ra + 3));  \
+        if (nres == 2) {  \
+          setnilvalue(s2v(ra + 4));  \
+          L->top.p = ra + 5;  \
+          JIT_NEXT();  \
+        }  \
       }  \
-      else goto slow;  \
-      for (; j < nres; j++)  /* complete missing results with nil */  \
-        setnilvalue(s2v(ra + 3 + j));  \
-      L->top.p = ra + 3 + nres;  \
+      setobjs2s(L, ra + 4, ra + 1);  /* (the copy of the state) */  \
+      L->top.p = ra + 4;  \
       JIT_NEXT();  \
     }  \
   }  \

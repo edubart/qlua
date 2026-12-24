@@ -95,32 +95,102 @@ TString *luaJ_h_intrmtype (lua_State *L, int isint) {
 }
 
 
-/* the math builtins, all of one argument: library name, stencil.  (Others are
-   compiled in regions only: ljit_r_tr.c) */
-static const struct { const char *name; int st; } mathintr[] = {
-  {"floor", JIT_ST_CALL__mfloor}, {"ceil", JIT_ST_CALL__mceil},
-  {"abs", JIT_ST_CALL__mabs}, {"sqrt", JIT_ST_CALL__msqrt},
-  {"type", JIT_ST_CALL__itype},
-  {"sin", JIT_ST_CALL__msin}, {"cos", JIT_ST_CALL__mcos},
-  {"asin", JIT_ST_CALL__masin}, {"atan", JIT_ST_CALL__matan},
-  {"exp", JIT_ST_CALL__mexp}, {"log", JIT_ST_CALL__mlog},
+/* strings that builtins look for: the names of types, ... */
+static const char *name (int nm) {
+  return nm < LUA_NUMTYPES ? ttypename(nm) : nm == NM_INTEGER ? "integer" :
+         nm == NM_FLOAT ? "float" : nm == NM_META ? "__metatable" : "__tostring";
+}
+
+/* their hashes (those of short and long strings are the same function) */
+void luaJ_inithashes (lua_State *L, unsigned *hash) {
+  int nm;
+  for (nm = 0; nm <= NM_TOSTRING; nm++) {
+    TString s;
+    memset(&s, 0, sizeof(s));
+    s.tt = LUA_VLNGSTR; s.shrlen = LSTRREG;
+    s.contents = (char *)(size_t)name(nm);
+    s.u.lnglen = strlen(name(nm));
+    s.hash = G(L)->seed;
+    hash[nm] = luaS_hashlongstr(&s);
+  }
+}
+
+/* the string if there is one, found as 'internshrstr' (lstring.c) does, or NULL
+   (or a dead one).  It allocates nothing, so no collection falls due here */
+TString *luaJ_h_findname (lua_State *L, int nm) {
+  global_State *g = G(L);
+  unsigned h = ((JitHint *)(void *)g->jit)->hash[nm];
+  TString *ts = g->strt.hash[lmod(h, g->strt.size)];
+  while (ts != NULL && (ts->hash != h || strcmp(getshrstr(ts), name(nm)) != 0 ||
+                        (size_t)ts->shrlen != strlen(name(nm))))
+    ts = ts->u.hnext;
+  return (ts == NULL || isdead(g, ts)) ? NULL : ts;
+}
+
+
+/* builtins with hole CFN: library ('luaJ_libfn'; functions of 's' can be
+   methods), name, number of arguments, C of the CALL (0: 2 or 0), stencil.
+   (Others are compiled in regions only: ljit_r_tr.c) */
+static const struct { char lib; const char *name; int n, c, st; } cfnintr[] = {
+  {'m', "floor", 1, 0, JIT_ST_CALL__mfloor}, {'m', "ceil", 1, 0, JIT_ST_CALL__mceil},
+  {'m', "abs", 1, 0, JIT_ST_CALL__mabs}, {'m', "sqrt", 1, 0, JIT_ST_CALL__msqrt},
+  {'m', "type", 1, 0, JIT_ST_CALL__itype}, {'m', "sin", 1, 0, JIT_ST_CALL__msin},
+  {'m', "cos", 1, 0, JIT_ST_CALL__mcos}, {'m', "tan", 1, 0, JIT_ST_CALL__mtan},
+  {'m', "asin", 1, 0, JIT_ST_CALL__masin}, {'m', "acos", 1, 0, JIT_ST_CALL__macos},
+  {'m', "atan", 1, 0, JIT_ST_CALL__matan}, {'m', "exp", 1, 0, JIT_ST_CALL__mexp},
+  {'m', "log", 1, 0, JIT_ST_CALL__mlog}, {'m', "deg", 1, 0, JIT_ST_CALL__mdeg},
+  {'m', "rad", 1, 0, JIT_ST_CALL__mrad}, {'m', "ult", 2, 0, JIT_ST_CALL__ult},
+  {'m', "fmod", 2, 0, JIT_ST_CALL__fmod},
+  {'m', "tointeger", 1, 0, JIT_ST_CALL__tointeger},
+#if !defined(LUA_RAND32)  /* (its state is another one then) */
+  {'r', "random", 0, 0, JIT_ST_CALL__random0},
+  {'r', "random", 1, 0, JIT_ST_CALL__random1},
+  {'r', "random", 2, 0, JIT_ST_CALL__random2},
+#endif
+  {'b', "tonumber", 1, 0, JIT_ST_CALL__tonumber},
+  {'b', "getmetatable", 1, 0, JIT_ST_CALL__getmt},
+  {'b', "rawlen", 1, 0, JIT_ST_CALL__rawlen},
+  {'b', "rawequal", 2, 0, JIT_ST_CALL__rawequal},
+  {'b', "rawget", 2, 0, JIT_ST_CALL__rawget}, {'b', "next", 1, 2, JIT_ST_CALL__next1},
+  {'b', "rawset", 3, 0, JIT_ST_CALL__rawset},
+  {'b', "rawset", 3, 1, JIT_ST_CALL__rawset0},
+  {'s', "len", 1, 0, JIT_ST_CALL__len}, {'s', "byte", 1, 2, JIT_ST_CALL__byte1},
+  {'t', "unpack", 1, 3, JIT_ST_CALL__unpack1},
+  {'t', "unpack", 3, 3, JIT_ST_CALL__unpack3},
+  {'t', "insert", 2, 1, JIT_ST_CALL__tinsert},
+  {'t', "remove", 1, 0, JIT_ST_CALL__tremove},
+  {'t', "remove", 1, 1, JIT_ST_CALL__tremove0},
 };
-#define NMATHINTR	(int)(sizeof(mathintr) / sizeof(mathintr[0]))
+#define NCFNINTR	(int)(sizeof(cfnintr) / sizeof(cfnintr[0]))
 
 
 /*
-** Value of hole CFN in stencil 'st': the library function a math builtin
-** computes, or NULL (no stencil with the hole is selected then).
+** Value of hole CFN in stencil 'st': the library function that it computes, or
+** NULL (no stencil with the hole is selected then).
 */
 lua_CFunction luaJ_intr_cfn (int st) {
   int k;
-  for (k = 0; k < NMATHINTR; k++)
-    if (mathintr[k].st == st)
-      return luaJ_libfn('m', mathintr[k].name);
-  if (st == JIT_ST_CALL__tinsert) return luaJ_libfn('t', "insert");
-  if (st == JIT_ST_CALL__tremove || st == JIT_ST_CALL__tremove0)
-    return luaJ_libfn('t', "remove");
+  for (k = 0; k < NCFNINTR; k++)
+    if (cfnintr[k].st == st)
+      return luaJ_libfn(cfnintr[k].lib, cfnintr[k].name);
   return NULL;
+}
+
+/* does row 'k' fit the CALL or TAILCALL 'i'? */
+static int fits (int k, Instruction i) {
+  int c = GETARG_C(i);
+  return GETARG_B(i) == cfnintr[k].n + 1 &&
+         (GET_OPCODE(i) == OP_TAILCALL ? cfnintr[k].c == 0 :
+          cfnintr[k].c == 3 ? 1 : cfnintr[k].c ? c == cfnintr[k].c : (c == 2 || c == 0));
+}
+
+/* the stencil with hole CFN for a call 'i' of 'cf', or JIT_ST_NONE */
+int luaJ_intr_of (lua_CFunction cf, Instruction i) {
+  int k;
+  for (k = 0; k < NCFNINTR; k++)
+    if (fits(k, i) && luaJ_libfn(cfnintr[k].lib, cfnintr[k].name) == cf)
+      return cfnintr[k].st;
+  return JIT_ST_NONE;
 }
 
 
@@ -176,6 +246,9 @@ static int endsin (const char *name, const char *e) {
   size_t l = strlen(name), m = strlen(e);
   return l >= m && strcmp(name + l - m, e) == 0;
 }
+static int same (const char *name, const char *e) {
+  return strcmp(name, e) == 0;
+}
 
 
 /*
@@ -184,28 +257,22 @@ static int endsin (const char *name, const char *e) {
 int luaJ_select_intr (JitCtx *J, int pc) {
   Instruction i = luaJ_instr(J, pc);
   int b = GETARG_B(i), c = GETARG_C(i);
-  int self, multi = (c == 0);
+  int k, self;
   const char *name;
   /* one result (C == 2), or all results (C == 0) of a function that
      always returns exactly one value: the same, L->top = R[A] + 1 as
-     luaD_poscall leaves it (not string.byte and select, which can
-     return none) */
-  if (c > 2 || (c == 1 && b != 2 && b != 3))
-    return JIT_ST_NONE;
+     luaD_poscall leaves it (not string.byte, select and next, which can
+     return none or two) */
   name = calleename(J, pc, GETARG_A(i), &self);
   if (name == NULL)
     return JIT_ST_NONE;
-  if (!self && b == 2 && endsin(name, "remove"))
-    return (c == 1) ? JIT_ST_CALL__tremove0 : JIT_ST_CALL__tremove;
-  if (c == 1)
-    return (!self && b == 3 && endsin(name, "insert")) ? JIT_ST_CALL__tinsert
-                                                       : JIT_ST_NONE;
-  if (!self && b == 2) {  /* (no method is a math function) */
-    int k;
-    for (k = 0; k < NMATHINTR; k++)
-      if (strcmp(name, mathintr[k].name) == 0) return mathintr[k].st;
-  }
-  if (strcmp(name, "byte") == 0 && b == 3 && !multi)
+  for (k = 0; k < NCFNINTR; k++)
+    if (fits(k, i) && (!self || cfnintr[k].lib == 's') &&
+        (cfnintr[k].lib == 't' ? endsin : same)(name, cfnintr[k].name))
+      return cfnintr[k].st;
+  if (c == 1 || c > 2)
+    return JIT_ST_NONE;
+  if (strcmp(name, "byte") == 0 && b == 3 && c == 2)
     return JIT_ST_CALL__ibyte;
   if (strcmp(name, "sub") == 0) {
     if (b == 3) return JIT_ST_CALL__isub2;
@@ -213,9 +280,7 @@ int luaJ_select_intr (JitCtx *J, int pc) {
   }
   else if (strcmp(name, "char") == 0 && b == 2)
     return JIT_ST_CALL__ichar;
-  if (strcmp(name, "type") == 0 && b == 2)
-    return JIT_ST_CALL__itype;
-  else if (strcmp(name, "select") == 0 && !multi) {
+  if (strcmp(name, "select") == 0 && c == 2) {
     if (b == 0) return JIT_ST_CALL__isel0;
     if (b >= 2) return JIT_ST_CALL__isel;
   }

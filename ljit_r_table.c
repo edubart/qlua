@@ -37,7 +37,6 @@
 
 /* bytes of an array part ('concretesize', ltable.c) */
 #define ARRBYTES(n)	((n) * (sizeof(Value) + 1) + sizeof(unsigned))
-#define SMALLARR	8  /* copied item by item */
 #define NOVECTOR	_Pragma("GCC novector")
 
 #define MAXTPLNODES	32  /* limits of templates */
@@ -76,23 +75,51 @@ static int hashfull (const Table *t) {
   return 1;
 }
 
+/* would the strings of a full hash part, put in again one after the other
+   ('reinserthash', ltable.c), come to the nodes they have?  (All but the last
+   are at their main positions, and the last gets what is left.) */
+static int hashstays (const Table *t) {
+  int i;
+  for (i = 0; i < (int)sizenode(t) - 1; i++) {
+    const Node *n = gnode(t, i);
+    if (!keyisshrstr(n) ||
+        !ok("place", lmod(keystrval(n)->hash, sizenode(t)) == (unsigned)i))
+      return 0;
+  }
+  return 1;
+}
+
+/* do all 'n' tags stand for values?  (Eight at a time: with the lower half
+   of each byte, one that is 0 borrows from the bit at its top.  Alone, since
+   the vectors that GCC makes of it need a frame.) */
+static __attribute__((noinline, hot)) int manyfull (const lu_byte *tag,
+                                                    unsigned n) {
+  unsigned long long w, bad = 0;
+  unsigned i;
+  for (i = 0; i < n / 8; i++) {
+    memcpy(&w, tag + 8 * i, 8);
+    bad |= (w & 0x0f0f0f0f0f0f0f0f) - 0x0101010101010101;
+  }
+  for (i = n & ~7u; i < n; i++)
+    if (tagisempty(tag[i])) return 0;
+  return (bad & 0x8080808080808080) == 0;
+}
+
 /*
 ** t[n + 1] = v, 'n' the size of the array part, when all its items have
 ** a value and 't' has neither a '__newindex' nor place in its hash part:
 ** does what 'luaV_finishset' does, without 'rehash' (ltable.c) counting the
 ** keys.  Keys 1 to n + 1 being all there, 'computesizes' would choose the
 ** smallest power of 2 that holds them, and a hash part of the size it has
-** ('hashfull').  Allocates and frees as 'luaH_resize' (ltable.c) does; a
-** new hash part of one node would be equal to the old one.  Returns 0,
-** having done nothing, in any other case.  (A hot function of its own:
-** GCC does not vectorize the loop inside its cold caller.)
+** ('hashfull').  Allocates and frees as 'luaH_resize' (ltable.c) does,
+** but for a new hash part that would be equal to the old one ('hashstays').
+** Returns 0, having done nothing, in any other case.
 */
 __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
                     const TValue *o, lua_Integer key, const TValue *v) {
   Table *t;
   unsigned i, n, size;
   Value *arr, *old;
-  lu_byte hole = 0;  /* (as wide as a tag, for the vectorizer) */
   if (!ok("table", ttistable(o))) return 0;
   t = hvalue(o);
   n = t->asize;
@@ -107,18 +134,14 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
     return 0;
   /* with holes (t[n] ~= nil does not exclude them) 'computesizes' may
      choose a smaller array and put the key in a hash part */
-  if (n <= SMALLARR) {
-    NOVECTOR for (i = 0; i < n; i++)
-      hole |= tagisempty(*getArrTag(t, i));
-  }
+  if (n > 4) { if (!ok("hole", manyfull(getArrTag(t, 0), n))) return 0; }
   else for (i = 0; i < n; i++)
-    hole |= tagisempty(*getArrTag(t, i));
-  if (!ok("hole", !hole)) return 0;
+    if (!ok("hole", !tagisempty(*getArrTag(t, i)))) return 0;
   if (!luaJ_mutated("t1.append.dead"))
     sethvalue2s(L, L->top.p, t);  /* as luaV_finishset ('t' is in 'ra' too) */
   L->top.p++;
   size = (n == 0) ? 1u : 2u << (31 - __builtin_clz(n));  /* > n */
-  if (sizenode(t) > 1) {
+  if (sizenode(t) > 1 && !hashstays(t)) {
     luaH_resize(L, t, size, sizenode(t));
     L->top.p--;
     goto store;
@@ -127,12 +150,17 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
   L->top.p--;
   old = t->array;
   t->array = arr; t->asize = size;
-  if (n <= SMALLARR) {
+  if (n <= 4) {  /* without calls */
+    lu_byte *tag = getArrTag(t, 0);
+    const lu_byte *oldtag = cast(lu_byte *, old) + sizeof(unsigned);
+    if (size < 4) tag[0] = tag[size - 1] = LUA_VEMPTY;
+    else {  /* 4 or 8 */
+      memset(tag, LUA_VEMPTY, 4); memset(tag + size - 4, LUA_VEMPTY, 4);
+    }
     NOVECTOR for (i = 0; i < n; i++) {
       arr[-1 - (int)i] = old[-1 - (int)i];
-      *getArrTag(t, i) = (cast(lu_byte *, old) + sizeof(unsigned))[i];
+      tag[i] = oldtag[i];
     }
-    NOVECTOR for (; i < size; i++) *getArrTag(t, i) = LUA_VEMPTY;
   }
   else {
     memcpy(arr - n, old - n, ARRBYTES(n));
@@ -174,8 +202,8 @@ static void tplkeys (lua_State *L, const Proto *p, const JitTpl *tpl, int pc,
 ** for a nil value; or the collector saw 't', half made, and a key without a
 ** value is dead since.  When it 'isnil', later copies end before 'pc'.
 */
-static void untpl (lua_State *L, const Proto *p, JitTpl *tpl, int pc,
-                   Table *t, int isnil) {
+static __attribute__((noinline)) void untpl (lua_State *L, const Proto *p,
+                          JitTpl *tpl, int pc, Table *t, int isnil) {
   Node old[MAXTPLNODES];
   Table ot;
   unsigned k, n = sizenode(t);
@@ -433,11 +461,12 @@ Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl) {
   return NULL;  /* (these collect at every allocation) */
 #else
   global_State *g = G(L);
-  size_t total = sizeof(Table) + tpl->abytes + tpl->nbytes;
+  l_mem total = tpl->total;
   Table *t;
   char *a = NULL, *n = NULL;
+  lu_byte *tag;
   unsigned i;
-  if (l_unlikely(g->GCdebt <= (l_mem)total &&
+  if (l_unlikely(g->GCdebt <= total &&
                  !luaJ_mutated("t1.newtpl.gcdue")))
     return NULL;
   t = (Table *)tplalloc(g, NULL, LUA_TTABLE, sizeof(Table));
@@ -448,18 +477,21 @@ Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl) {
     if (l_unlikely(a == NULL)) goto nomem;
     t->array = (Value *)a + t->asize;  /* between values and tags */
     *lenhint(t) = t->asize / 2u;
+    tag = getArrTag(t, 0);
     NOVECTOR _Pragma("GCC unroll 1")
-    for (i = 0; i < t->asize; i++) *getArrTag(t, i) = LUA_VEMPTY;
+    for (i = 0; i < tpl->t.asize; i++) tag[i] = LUA_VEMPTY;
   }
   if (tpl->nbytes > 0) {
     n = (char *)tplalloc(g, NULL, 0, tpl->nbytes);
     if (l_unlikely(n == NULL)) goto nomem;
     t->node = (Node *)(n + tpl->nhead);
-    memcpy(t->node, tpl->t.node, tpl->nbytes - tpl->nhead);
+    if (sizenode(t) == 2) memcpy(t->node, tpl->t.node, 2 * sizeof(Node));
+    else if (sizenode(t) == 4) memcpy(t->node, tpl->t.node, 4 * sizeof(Node));
+    else memcpy(t->node, tpl->t.node, tpl->nbytes - tpl->nhead);
     if (tpl->nhead > 0)
       LASTFREE(t->node) = t->node + (LASTFREE(tpl->t.node) - tpl->t.node);
   }
-  g->GCdebt -= (l_mem)total;
+  g->GCdebt -= total;
   t->marked = luaC_white(g);  /* 'luaC_newobj' */
   t->next = g->allgc;
   g->allgc = obj2gco(t);
@@ -545,6 +577,7 @@ static void newtpl (JitCtx *J, int pc) {
   }
   tpl->t.asize = na;
   tpl->abytes = (na > 0) ? (unsigned)ARRBYTES(na) : 0;
+  tpl->total = (unsigned)sizeof(Table) + tpl->abytes + tpl->nbytes;
   J->pcinfo[pc].tpl = tpl;
   for (q = pc + 2; nn < nh && q < J->sizecode && J->from[q] >= pc; q++) {
     i = luaJ_instr(J, q);

@@ -17,6 +17,7 @@ case("holes", function ()
   local h = {}
   for i = 9, 1, -1 do h[i] = i * i end  -- keys in the hash part
   for i, v in ipairs(h) do o[#o + 1] = i .. ":" .. v end
+  for i, v in ipairs({1, 2, [3] = 3, [4] = 4}) do o[#o + 1] = i .. "+" .. v end
   for i in ipairs({"a", "b"}) do o[#o + 1] = i end
   for i, v, x in ipairs({"a", "b"}) do o[#o + 1] = i .. v .. tostring(x) end
   for i, v in ipairs({}) do o[#o + 1] = "never" end

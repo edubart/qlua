@@ -58,22 +58,12 @@
   JIT_SAVEPC();  \
   ci->u.l.jitret = JIT_ADDR(POST);
 
+#define T2_KEEP(call)	call;
+
 #define INTR_SLOW  \
   JIT_TAILHELPER(luaJ_h_callslow)(L, ci, base, ra,  \
                         (int)JIT_U32(C) - 1, JIT_ADDR(POST));
 #endif
-
-/* 'luaC_barrierback(L, h, v)' of a value with tag 'vt', in line */
-#define INTR_BARRIERNEXT(h,vt,vv)  \
-  { if (((vt) & BIT_ISCOLLECTABLE) && jit_unlikely(isblack(h)) &&  \
-        jit_unlikely(iswhite((vv).gc)) && !JIT_MUTATED("t1.tab.barrier")) {  \
-      if (getage(h) != G_TOUCHED2) {  /* not in a gray list? */  \
-        (h)->gclist = G(L)->grayagain; G(L)->grayagain = obj2gco(h);  \
-      }  \
-      resetbits((h)->marked, bitmask(BLACKBIT) | WHITEBITS);  \
-      if (isold(h)) setage(h, G_TOUCHED1);  \
-    }  \
-    JIT_NEXT(); }
 
 /*
 ** (Both guards are 'likely': the builtin's path is the stencil's hot
@@ -85,9 +75,10 @@
 ** function's identity, shared ones for the others.
 */
 #define MATH_GUARD(name,top)  jit_likely(MATH_GUARD_(name,top))
-#define MATH_GUARD_(name,top)  \
-  (JIT_CALLSOK && ttislcf(f) &&  \
-   (fvalue(f) == (lua_CFunction)JIT_U64(CFN) ||  \
+#define MATH_GUARD_(name,top)	GUARD_(name, ttislcf(f), fvalue(f), top)
+#define GUARD_(name,istype,fn,top)  \
+  (JIT_CALLSOK && (istype) &&  \
+   ((fn) == (lua_CFunction)JIT_U64(CFN) ||  \
     JIT_MUTATED("t1.im." name ".id")) &&  \
    (L->hookmask == 0 || JIT_MUTATED("t1.im.hook")) &&  \
    (JIT_CI->next != NULL || JIT_MUTATED("t1.im.ci")) &&  \
@@ -175,13 +166,7 @@ JIT_STENCIL(CALL__isub3) {
 */
 JIT_STENCIL(CALL__ibyte) {
   INTR_PRE
-  if (jit_likely(JIT_CALLSOK && ttislcf(f) &&
-      (L->hookmask == 0 || JIT_MUTATED("t1.intr.byte.hook")) &&
-      (fvalue(f) == (lua_CFunction)JIT_FNADDR(luaJ_str_byte) ||
-       JIT_MUTATED("t1.intr.byte.ident")) &&
-      (JIT_CI->next != NULL || JIT_MUTATED("t1.intr.byte.ci")) &&
-      (L->stack_last.p - top > LUA_MINSTACK ||
-       JIT_MUTATED("t1.intr.byte.stack")))) {
+  if (INTR_GUARD(luaJ_str_byte, top)) {
     TValue *sv = s2v(ra + 1), *iv = s2v(ra + 2);
     if ((ttisstring(sv) || JIT_MUTATED("t1.intr.byte.strtype")) &&
         (ttisinteger(iv) || JIT_MUTATED("t1.intr.byte.inttype"))) {
@@ -258,6 +243,31 @@ JIT_STENCIL(CALL__itype) {
 }
 
 
+#else  /* in a region no string is created: one that exists is taken */
+JIT_STENCIL(CALL__itype) {
+  INTR_PRE
+  const TValue *x = s2v(ra + 1);
+  int nm = ttype(x);
+  int isty = val_(f).f == (lua_CFunction)JIT_FNADDR(luaJ_type);  /* (if it is one) */
+  TString *r;
+  if (!GUARD_("type", ttislcf(f),
+              isty ? (lua_CFunction)JIT_U64(CFN) : val_(f).f, top)) goto slow;
+  if (!isty) {  /* 'math.type' */
+    if (!ttisnumber(x)) {
+      setnilvalue(s2v(top)); setnilvalue(f);
+      JIT_NEXT();
+    }
+    nm = ttisinteger(x) ? NM_INTEGER : NM_FLOAT;
+  }
+  T2_KEEP(r = luaJ_h_findname(L, nm))
+  INTR_RESULT(r)
+ slow: ;
+  INTR_SLOW
+}
+#endif
+
+
+#if !defined(JIT_T2MODE)
 /*
 ** 'select(n, ...)' (luaB_select of lbaselib.c) with one result: a string
 ** first argument starting with '#' gives the number of the other
@@ -363,7 +373,7 @@ JIT_STENCIL(CALL__tinsert) {
       if (!JIT_MUTATED("t1.lib.dead.len"))
         setivalue(s2v(top), (lua_Integer)e);
       L->top.p = ra;
-      INTR_BARRIERNEXT(h, tt, vv)
+      JIT_BARRIERNEXT(h, tt, vv, "t1.tab.barrier")
     }
   TAB_END
 }
@@ -373,7 +383,8 @@ JIT_STENCIL(name) {  \
   TAB_BEGIN("remove")  \
     else if (TAB_NEXT(1)) e = k;  \
     else if (TAB_NEXT(2)) e = k + 1;  \
-    else if (k == asize && (isdummy(h) || JIT_MUTATED("t1.tab.hash"))) e = k;  \
+    else if (k + 1 >= asize && (isdummy(h) || JIT_MUTATED("t1.tab.hash")))  \
+      e = asize;  /* (t[k + 1] is there) */  \
     else goto slow;  \
     if (jit_unlikely(e == 0)) goto slow;  /* (it is t[0]) */  \
     {  \
@@ -393,9 +404,32 @@ TREMOVE(CALL__tremove, 1)
 TREMOVE(CALL__tremove0, 0)
 
 
+#if defined(JIT_T2MODE)
+/*
+** Any library function with a fast version (PC1: 'luaJ_libkeep'), for a fixed
+** number of arguments and results.  When it refuses for the collector's sake
+** tier 1 does the call this time; otherwise the site may be better off without.
+*/
+JIT_STENCIL(CALL__lib) {
+  INTR_PRE
+  if (jit_likely(JIT_CALLSOK && ttislcf(f)) &&  /* ('|': one call below) */
+      jit_likely((fvalue(f) == (lua_CFunction)JIT_U64(CFN)) |
+                 JIT_MUTATED("t2.lib.id"))) {
+    int ok;
+    L->top.p = top;
+    T2_KEEP(ok = luaJ_libfast(L, JIT_CI, ra, (int)JIT_U32(C) - 1,
+                              (JitLibFn)JIT_U64(PC1)))
+    if (jit_likely(ok)) JIT_NEXT();
+    if (G(L)->GCdebt <= 0) JIT_GOTO(X0);
+  }
+  JIT_GOTO(X1);
+}
+#endif
+
+
 /*
 ** {======================================================
-** The math library (lmathlib.c): functions of one number.  Each computes
+** The math library (lmathlib.c), and what is like it.  Each computes
 ** exactly what the C function computes, stores what that pushed in the
 ** dead slot 'top' (= R[A] + B), and takes the real call for anything else
 ** (strings, other types: the library's coercions and errors).  No GC point
@@ -413,6 +447,8 @@ TREMOVE(CALL__tremove0, 0)
 
 #define MATH_END  \
   }  \
+  MATH_TAIL
+#define MATH_TAIL  \
   goto slow;  /* (no warning when no test jumps there) */  \
  slow: ;  \
   INTR_SLOW  \
@@ -427,6 +463,8 @@ TREMOVE(CALL__tremove0, 0)
 #define MATH_RETF(v)  \
   { lua_Number r_ = (v);  \
     setfltvalue(s2v(top), r_); setfltvalue(f, r_); goto done; }
+
+#define MATH_PI		3.141592653589793238462643383279502884  /* lmathlib.c */
 
 /* 'lua_numbertointeger' range: [-2^63, 2^63) (false for NaN) */
 #define MATH_FITS(d)  \
@@ -466,6 +504,219 @@ JIT_STENCIL(CALL__mabs) {
   MATH_END
 }
 
+/*
+** Other functions with one result that need no memory (lbaselib.c, lmathlib.c,
+** lstrlib.c); 'y' is the second argument.  What the core computes without
+** side effects is a call of the core.
+*/
+#define y	s2v(ra + 2)
+
+/* the result 'o' (any value), or nil */
+#define MATH_RET(o)  \
+  { const TValue *o_ = (o);  \
+    setobj(L, s2v(top), o_); setobj(L, f, o_); goto done; }
+#define MATH_RETNIL()  \
+  { setnilvalue(s2v(top)); setnilvalue(f); goto done; }
+#define MATH_RETB(c)  \
+  { int t_ = (c) ? LUA_VTRUE : LUA_VFALSE;  \
+    settt_(s2v(top), t_); settt_(f, t_); goto done; }
+
+/* tonumber(x): a number itself (lua_settop: no push) */
+JIT_STENCIL(CALL__tonumber) {
+  MATH_BEGIN("tonumber")
+    if (jit_likely(ttisnumber(x))) { setobj(L, f, x); goto done; }
+    if (ttisstring(x)) {
+      TString *ts = tsvalue(x);
+      size_t n;
+      T2_KEEP(n = luaO_str2num(getstr(ts), s2v(top)))
+      if (n == tsslen(ts) + 1 || JIT_MUTATED("t1.im.tonumber.len")) {
+        setobj(L, f, s2v(top)); goto done;
+      }
+    }
+    MATH_RETNIL()
+  MATH_END
+}
+
+/* math.tointeger(x); a string may be a numeral: real call */
+JIT_STENCIL(CALL__tointeger) {
+  MATH_BEGIN("tointeger")
+    if (ttisinteger(x)) MATH_RETI(ivalue(x))
+    if (ttisfloat(x)) {
+      lua_Number d = fltvalue(x);
+      if (MATH_FITS(d) &&
+          ((lua_Number)(lua_Integer)d == d ||
+           JIT_MUTATED("t1.im.tointeger.frac")))
+        MATH_RETI((lua_Integer)d)
+    }
+    else if (ttisstring(x) && !JIT_MUTATED("t1.im.tointeger.str")) goto slow;
+    MATH_RETNIL()
+  MATH_END
+}
+
+JIT_STENCIL(CALL__ult) {
+  MATH_BEGIN("ult")
+    if ((ttisinteger(x) || JIT_MUTATED("t1.im.ult.x")) &&
+        (ttisinteger(y) || JIT_MUTATED("t1.im.ult.y")))
+      MATH_RETB(l_castS2U(ivalue(x)) < l_castS2U(ivalue(y)))
+  MATH_END
+}
+
+/* math.fmod(x, y) of integers; 0 is an error, -1 may overflow */
+JIT_STENCIL(CALL__fmod) {
+  MATH_BEGIN("fmod")
+    if ((ttisinteger(x) || JIT_MUTATED("t1.im.fmod.x")) &&
+        (ttisinteger(y) || JIT_MUTATED("t1.im.fmod.y")) &&
+        (l_castS2U(ivalue(y)) + 1u > 1u || JIT_MUTATED("t1.im.fmod.zero")))
+      MATH_RETI(ivalue(x) % ivalue(y))
+  MATH_END
+}
+
+/* rawequal(x, y): 'luaV_rawequalobj', here for two values of one variant that
+   are equal when their bits are */
+JIT_STENCIL(CALL__rawequal) {
+  MATH_BEGIN("rawequal")
+    int r;
+    if (rawtt(x) == rawtt(y) && !ttisfloat(x) && !ttislngstring(x))
+      r = (ttisnil(x) || ttisboolean(x) || val_(x).i == val_(y).i ||
+           JIT_MUTATED("t1.im.rawequal.val"));
+    else T2_KEEP(r = luaV_rawequalobj(x, y))
+    MATH_RETB(r)
+  MATH_END
+}
+
+/* rawlen(x), and string.len(x) of a string */
+JIT_STENCIL(CALL__rawlen) {
+  MATH_BEGIN("rawlen")
+    if (ttistable(x)) {
+      lua_Unsigned n;
+      T2_KEEP(n = luaH_getn(L, hvalue(x)))
+      MATH_RETI(l_castU2S(n))
+    }
+    if (ttisstring(x) || JIT_MUTATED("t1.im.rawlen.str"))
+      MATH_RETI(cast_st2S(tsslen(tsvalue(x))))
+  MATH_END
+}
+
+JIT_STENCIL(CALL__len) {
+  MATH_BEGIN("len")
+    if (ttisstring(x) || JIT_MUTATED("t1.im.len.str"))
+      MATH_RETI(cast_st2S(tsslen(tsvalue(x))))
+  MATH_END
+}
+
+/* string.byte(x): the first one, or no value */
+JIT_STENCIL(CALL__byte1) {
+  MATH_BEGIN("byte")
+    if (ttisstring(x) || JIT_MUTATED("t1.im.byte.str")) {
+      TString *ts = tsvalue(x);
+      if (tsslen(ts) > 0 || JIT_MUTATED("t1.im.byte.empty"))
+        MATH_RETI(cast_uchar(getstr(ts)[0]))
+      setnilvalue(f); goto done;
+    }
+  MATH_END
+}
+
+/* rawget(x, y): the value replaces the key */
+JIT_STENCIL(CALL__rawget) {
+  MATH_BEGIN("rawget")
+    if (ttistable(x) || JIT_MUTATED("t1.im.rawget.table")) {
+      const Table *h = hvalue(x);
+      lu_byte tag;
+      if (ttisshrstring(y)) {
+        const Node *n = MAINPOS(h, tsvalue(y)->hash);
+        while (!keyisshrstr(n) || keyval(n).gc != val_(y).gc) {
+          if (gnext(n) == 0) { setnilvalue(y); goto got; }
+          n += gnext(n);
+        }
+        setobj(L, y, gval(n));
+        if (isempty(gval(n))) setnilvalue(y);
+      }
+      else {
+        T2_KEEP(tag = luaH_get(hvalue(x), y, y))
+        if (tagisempty(tag)) setnilvalue(y);
+      }
+     got:
+      setobj(L, f, y);
+      goto done;
+    }
+  MATH_END
+}
+
+/* next(x): the first key, or nil */
+JIT_STENCIL(CALL__next1) {
+  MATH_BEGIN("next")
+    if (ttistable(x) || JIT_MUTATED("t1.im.next.table")) {
+      int more;
+      setnilvalue(y);
+      T2_KEEP(more = luaH_next(L, hvalue(x), ra + 2))
+      if (!more) setnilvalue(y);
+      setobj(L, f, y);
+      goto done;
+    }
+  MATH_END
+}
+
+/* getmetatable(x), if no key of the metatable has the hash of "__metatable".
+   The library looks for that string: a GC point */
+JIT_STENCIL(CALL__getmt) {
+  MATH_BEGIN("getmetatable")
+    Table *mt = ttistable(x) ? hvalue(x)->metatable :
+                      ttisfulluserdata(x) ? uvalue(x)->metatable :
+                      G(L)->mt[ttype(x)];
+    if (mt == NULL) MATH_RETNIL()
+    if (!JIT_GCDUE(G(L)) || JIT_MUTATED("t1.im.getmetatable.gc")) {
+      unsigned h = ((const JitHint *)(const void *)G(L)->jit)->hash[NM_META];
+      const Node *n = MAINPOS(mt, h);
+      while (!keyisshrstr(n) || keystrval(n)->hash != h ||
+             JIT_MUTATED("t1.im.getmetatable.field")) {
+        if (gnext(n) == 0) {  /* (what the search leaves) */
+          sethvalue(L, s2v(top + 1), mt); setnilvalue(s2v(top + 2));
+          sethvalue(L, s2v(top), mt); sethvalue(L, f, mt); goto done;
+        }
+        n += gnext(n);
+      }
+    }
+  MATH_END
+}
+
+/*
+** math.random() and math.random([m,] n), 'nextrand' and 'project' of
+** lmathlib.c: a C closure, whose upvalue is the generator's state.
+*/
+#define ROTL(v,n)	(((v) << (n)) | ((v) >> (64 - (n))))
+static inline __attribute__((always_inline)) uint64_t nextrand (uint64_t *s) {
+  uint64_t s0 = s[0], s1 = s[1], s2 = s[2] ^ s0, s3 = s[3] ^ s1;
+  s[0] = s0 ^ s3; s[1] = s1 ^ s2; s[2] = s2 ^ (s1 << 17); s[3] = ROTL(s3, 45);
+  return ROTL(s1 * 5, 7) * 9;
+}
+
+/* 'low', 'up': the limits, checked before the state changes */
+#define RANDOM(nargs,low,up)  \
+JIT_STENCIL(CALL__random##nargs) {  \
+  INTR_PRE  \
+  if (jit_likely(GUARD_("random", ttisCclosure(f), clCvalue(f)->f, top))) {  \
+    uint64_t *s = (uint64_t *)getudatamem(uvalue(&clCvalue(f)->upvalue[0]));  \
+    const TValue *x = s2v(ra + 1);  \
+    if ((nargs) == 0)  \
+      MATH_RETF((lua_Number)(int64_t)(nextrand(s) >> 11) * 0x1p-53)  \
+    if (((nargs) < 1 || ttisinteger(x) || JIT_MUTATED("t1.im.random.x")) &&  \
+        ((nargs) < 2 || ttisinteger(y) || JIT_MUTATED("t1.im.random.y")) &&  \
+        ((low) <= (up) || JIT_MUTATED("t1.im.random.empty"))) {  \
+      uint64_t n = l_castS2U(up) - l_castS2U(low), r;  \
+      uint64_t lim = n ? ~(uint64_t)0 >> __builtin_clzll(n) : 0;  \
+      do r = nextrand(s) & lim; while (r > n);  \
+      MATH_RETI(l_castU2S(r + l_castS2U(low)))  \
+    }  \
+    goto slow;  \
+  }  \
+  MATH_TAIL  \
+}
+RANDOM(0, 0, 0)
+RANDOM(1, 1, ivalue(x))
+RANDOM(2, ivalue(x), ivalue(y))
+
+#undef y
+
 /* functions of a float: 'lua_pushnumber(L, l_mathop(fn)(luaL_checknumber(L,
    1)))'; math.atan(y) is atan2(y, 1), math.log(x) is log(x) */
 #define MATH_FLT1(st,name,expr)  \
@@ -481,10 +732,78 @@ JIT_STENCIL(st) {  \
 }
 
 MATH_FLT1(CALL__msqrt, "sqrt", __builtin_sqrt(d))
+MATH_FLT1(CALL__mdeg, "deg", d * (180.0 / MATH_PI))
+MATH_FLT1(CALL__mrad, "rad", d * (MATH_PI / 180.0))
 #if !defined(JIT_T2MODE)
+/* rawset(x, y, z) of a key that is there, or whose place is free ('luaH_pset',
+   which sees to the cache of absent metamethods); a region calls it as any
+   function that writes tables */
+#define RAWSET(name,res)  \
+JIT_STENCIL(name) {  \
+  MATH_BEGIN("rawset")  \
+    if ((ttistable(x) || JIT_MUTATED("t1.im.rawset.table")) &&  \
+        luaH_pset(hvalue(x), y, z) == HOK) {  \
+      Table *h = hvalue(x);  \
+      lu_byte tt = rawtt(z);  \
+      Value vv = z->value_;  \
+      if (res) setobj(L, f, x);  \
+      L->top.p = ra + (res);  \
+      JIT_BARRIERNEXT(h, tt, vv, "t1.tab.barrier")  \
+    }  \
+  }  \
+  goto slow;  \
+ slow: ;  \
+  INTR_SLOW  \
+}
+#define y	s2v(ra + 2)
+#define z	s2v(ra + 3)
+RAWSET(CALL__rawset, 1)
+RAWSET(CALL__rawset0, 0)
+
+/* table.unpack(x [, y, z]): up to 200 items of the array part, for a call with
+   any number of results; without a metatable a hole is nil */
+#define UNPACK(name,from,to,left)  \
+JIT_STENCIL(name) {  \
+  MATH_BEGIN("unpack")  \
+    if ((ttistable(x) || JIT_MUTATED("t1.im.unpack.table")) &&  \
+        (hvalue(x)->metatable == NULL || JIT_MUTATED("t1.im.unpack.mt"))) {  \
+      const Table *h = hvalue(x);  \
+      lua_Integer i = from, e = to, k;  \
+      lua_Integer n = i > e ? 0 : intop(+, intop(-, e, i), 1);  \
+      if (((i >= 1 && e <= (lua_Integer)h->asize) ||  \
+           JIT_MUTATED("t1.im.unpack.range")) &&  \
+          ((n >= 0 && n <= 200 && L->stack_last.p - top > n + LUA_MINSTACK) ||  \
+           JIT_MUTATED("t1.im.unpack.room"))) {  \
+        lua_Integer c = (lua_Integer)JIT_U32(C);  /* results wanted + 1 */  \
+        if (c == 0) c = n + 1;  \
+        left;  \
+        for (k = 1; k < c; k++) {  \
+          TValue *r = s2v(ra + k - 1);  \
+          setnilvalue(r);  \
+          if (k <= n && !tagisempty(*getArrTag(h, i + k - 2)))  \
+            farr2val(h, i + k - 2, *getArrTag(h, i + k - 2), r);  \
+        }  \
+        L->top.p = ra + c - 1;  \
+        JIT_NEXT();  \
+      }  \
+    }  \
+  }  \
+  goto slow;  \
+ slow: ;  \
+  INTR_SLOW  \
+}
+#define UNPACKI(o,no)	(jit_likely(ttisinteger(o)) ? ivalue(o) : (no))
+UNPACK(CALL__unpack1, 1, l_castU2S(luaH_getn(L, hvalue(x))),
+       if (n == 0) setivalue(s2v(top), 0))  /* (what 'luaL_len' leaves) */
+UNPACK(CALL__unpack3, UNPACKI(y, 0), UNPACKI(z, LUA_MAXINTEGER), (void)0)
+#undef y
+#undef z
+
 MATH_FLT1(CALL__msin, "sin", sin(d))
 MATH_FLT1(CALL__mcos, "cos", cos(d))
+MATH_FLT1(CALL__mtan, "tan", tan(d))
 MATH_FLT1(CALL__masin, "asin", asin(d))
+MATH_FLT1(CALL__macos, "acos", acos(d))
 MATH_FLT1(CALL__matan, "atan", atan2(d, 1))
 MATH_FLT1(CALL__mexp, "exp", exp(d))
 MATH_FLT1(CALL__mlog, "log", log(d))
