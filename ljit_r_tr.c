@@ -3836,7 +3836,7 @@ static int keptslot (TR *R, int pc) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
   Kept v;
-  int k;
+  int k, m = -1;
   if (!R->same[pc]) return -1;
   memset(&v, 0, sizeof(v));
   v.h = R->loop[pc];
@@ -3853,8 +3853,15 @@ static int keptslot (TR *R, int pc) {
   }
   if ((v.b = fixed(R, v.h, fieldtab(R, i))) == 0 || v.b >> 8 != 127 ||
       (v.ty = desttype(R, pc, GETARG_A(i))) == 0) return -1;
-  for (k = 0; k < R->nkept; k++)
-    if (memcmp(&R->kept[k], &v, sizeof(v)) == 0) return KEPT(R) + k;
+  for (k = 0; k < R->nkept; k++) {  /* (one that is there: of any type) */
+    Kept w = v;
+    if (R->cur[KEPT(R) + k]) w.ty = R->kept[k].ty;
+    if (memcmp(&R->kept[k], &w, sizeof(w)) == 0) {
+      m = KEPT(R) + k;
+      if (R->cur[m]) break;
+    }
+  }
+  if (m >= 0) return m;
   if (k >= R->nroom - 1 || R->same[pc] != 2 || R->mode != M_ANALYZE || numload(R, pc, GETARG_A(i)) ||
       unkept(R, &v)) return -1;
   memcpy(&R->kept[R->nkept++], &v, sizeof(v));
