@@ -355,7 +355,7 @@ extern double luaJ_strtod (const char *s, char **end);
 LUAJ_FUNC void luaJ_libinit (JitLibEntry *tab);
 LUAJ_FUNC lua_CFunction luaJ_libfn (char lib, const char *name);
 LUAJ_FUNC int luaJ_append (lua_State *L, const TValue *o, lua_Integer key,
-                           const TValue *v);
+                           const TValue *v, int region);
 LUAJ_FUNC JitLibFn luaJ_libkeep (lua_CFunction cf, int *kind);
 LUAJ_HELPER int luaJ_libfast (lua_State *L, CallInfo *ci, StkId func,
                               int wanted, JitLibFn f);

@@ -237,31 +237,6 @@ do
   collectgarbage("incremental")
 end
 
--- the table stays in the dead slot where luaV_finishset anchors it (see
--- table_deadslot_anchor.lua), and nothing for nil
-do
-  local trig = setmetatable({}, {__index = function ()
-    local r = {}
-    for i = 1, 14 do
-      local n, v = debug.getlocal(2, i)
-      if not n then break end
-      r[#r + 1] = (type(v) == "string" or type(v) == "number") and v or type(v)
-    end
-    return table.concat(r, " ")
-  end})
-  local function f (n, v)
-    local t = {1, 2, 3, 4}
-    do local a, b, c, d, e, f, g, h = "S1", "S2", "S3", "S4", "S5", "S6",
-                                      "S7", "S8" end
-    set(t, n, v)
-    local s = trig.x
-    return s
-  end
-  collectgarbage("stop")  -- (it clears dead slots)
-  for i = 1, 3 do print("dead", f(5, 1), f(5, nil)) end
-  collectgarbage("restart")
-end
-
 -- memory errors, and emergency collections, in the resize (test library)
 if T then
   collectgarbage()
