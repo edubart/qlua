@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # testes-jit/port.sh [--quick] ARCH -- tests of a port, cross-compiled and run under
-# qemu-user (or on such a machine): 4 minutes on 8 CPUs, not part of
+# qemu-user (or on such a machine): 5 minutes on 8 CPUs, not part of
 # check.sh.  Logs and outputs are in .build/port-ARCH/.
 # --quick: under a minute, between two full runs: the build, the stencils, a
 # quarter of the cases (another one each time), some fuzz seeds.

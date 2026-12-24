@@ -1,7 +1,7 @@
 -- Small loops in ordinary styles, mostly numeric, one per idiom: a number in a
 -- register next to '#t', a global, a library call, a bit operation, a value of
 -- two types...  A removal in tier 2 is judged on these as well (README.md,
--- "Small loops").  bench/loops.sh runs each chunk ('--@ NAME') as a program.
+-- "Use").  bench/loops.sh runs each chunk ('--@ NAME') as a program.
 
 --@ babs
 -- error norms with abs and sqrt, called through the library table

@@ -101,7 +101,7 @@ Rules for changes in tier 2:
 
 ## Difference from stock Lua
 
-`git diff master` over Lua's own files: about +270 / -5 lines in 14 files. The largest are `makefile` (+100) and `lvm.c` (+81: entry, return and back-edge hooks). With `LUA_USE_JIT` undefined the `.c` files give the same tokens as stock, except for one GCC attribute on `luaV_execute`.
+`git diff master` over Lua's own files: +172 lines in 12 C files and headers, none removed or changed; the most in `lvm.c` (+82: entry, return and back-edge hooks). And `makefile` (+239 / -9) and `.gitignore`. With `LUA_USE_JIT` undefined the `.c` files give the same tokens as stock, except for one GCC attribute on `luaV_execute` and four statements in `ldo.c` for `coyield` (`ljit_r_call.c`), which do nothing then.
 
 Known differences in behaviour. All are harmless for ordinary programs; every new one must be added here.
 
@@ -139,12 +139,12 @@ Bugs of stock Lua 5.5 are the same here: they are reported upstream, not fixed i
 
 ## Correctness
 
-`testes-jit/check.sh` (about 3 minutes) and `check.sh --full` (10 to 15). The full check has:
+`testes-jit/check.sh` (about 3 minutes on 16 CPUs) and `check.sh --full` (10 to 15). The full check has:
 
 - the upstream suite with everything compiled, with an exit after every instruction and with the JIT off, also with assertions, sanitizers and a stack that moves at every chance;
-- 377 Lua programs compared with stock Lua (`testes-jit/run.sh`: 325 cases of the JIT, and a suite of 52 files with 15 libraries of other authors), without the JIT, with tier 1 only and with both tiers; the suite and the cases of that time ran 96% of the lines of stock's C code;
-- about 60,000 generated programs from twenty-seven generators;
-- mutation testing: each of the 354 guards and decisions is removed once, and a test must notice (four are known: they cannot matter on amd64, or only the self-check sees them);
+- 388 Lua programs compared with stock Lua (`testes-jit/run.sh`: 336 cases of the JIT, and a suite of 52 files with 15 libraries of other authors), without the JIT, with tier 1 only and with both tiers; the suite and the cases of that time ran 96% of the lines of stock's C code;
+- about 38,000 generated programs from twenty-eight generators, 8,000 of them without debug information;
+- mutation testing: each of the 374 guards and decisions is removed once, and a test must notice (four are known: they cannot matter on amd64, or only the self-check sees them);
 - a self-check of the region compiler against a second model of registers and slots;
 - a verifier of the machine code against what GCC produced.
 

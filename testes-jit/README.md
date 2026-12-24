@@ -4,14 +4,15 @@ One entry point:
 
 | command | what | wall time |
 |---|---|---|
-| `testes-jit/check.sh` | quick check, run after every change | 53 s on 8 CPUs, less on 16 (cold build: +10 s) |
-| `testes-jit/check.sh --full` | at a milestone; its fuzz seeds are new in every run (`FUZZ_BASE=N` repeats one) | 6 min on 8 CPUs, less on 16 |
+| `testes-jit/check.sh` | quick check, run after every change | 3 min on 16 CPUs |
+| `testes-jit/check.sh --full` | at a milestone; its fuzz seeds are new in every run (`FUZZ_BASE=N` repeats one) | 10 to 15 min on 16 CPUs |
 | `testes-jit/port.sh ARCH` | a port (arm64, riscv64), cross-compiled, under qemu-user: the Lua tests (but for `late*.lua`, too slow there), pinned decisions, upstream files, hooks, 100 fuzz seeds per generator, the code verifiers, against stock Lua; its header says what it leaves out | 5 min on 8 CPUs |
 | `testes-jit/port.sh windows` | 64-bit Windows: built by MinGW GCC, run by wine, all Lua tests and the rest against stock Lua for Windows; its header says what it leaves out | 1 min; the first time 2 |
 | `CC=clang testes-jit/check.sh [--full]` | the same checks with clang on amd64, against stock Lua built by clang (`.build/stock-clang`): the order in which C evaluates arguments shows in a few error messages.  `CC=clang testes-jit/port.sh arm64`: the port. On riscv64 clang has no `preserve_none`, and builds the interpreter | as above |
 | `testes-jit/port.sh --quick ARCH` | between two full runs of a port: the build, the stencils, a quarter of the cases (another one each time), some fuzz seeds | under 1 min |
 | `CC=clang testes-jit/check.sh --light` | the same for clang | under 1 min |
 | `testes-jit/soak.sh [MINUTES]` | generated programs with new seeds, on CPU time that nobody else wants; failures in `.build/soak/FAILED` | runs beside the work |
+| `testes-jit/hw.sh` | first run on a real arm64 or riscv64 machine (see below) | a few min |
 
 What to run when, so that nobody waits for a test that will not tell them anything:
 
@@ -20,8 +21,7 @@ What to run when, so that nobody waits for a test that will not tell them anythi
 - **All the time**: `soak.sh` on the newest version.
 - **At a milestone** (end of a round of work, or when asked): `check.sh --full`, all ports, clang, timing of everything.
 
-Why: of 349 removed guards the cases notice 271, `asynchook` and `decide` 43, all 24 generators together 38 (2026-12-23). What the tests did not notice was found by somebody else reading the code, or by a new generator made for the change.
-| `testes-jit/hw.sh` | first run on a real arm64 or riscv64 machine (see below) | a few min |
+Why: of 370 removed guards the cases notice 286, `asynchook` and `decide` 45, the generators 40 (`mutate.last`; some are noticed by two). What the tests did not notice was found by somebody else reading the code, or by a new generator made for the change.
 
 check.sh prints one PASS/FAIL line per step and exits non-zero if any step failed.
 Logs are in `.build/check/<step>.log`; every failing step names its log and the
@@ -53,7 +53,9 @@ Steps (quick / `--full`):
 | run-ltests | `run.sh --self`: the same files under the ltests build (lua_assert and the self-check of regions on, the test library T: external strings, and a `luai_userstateyield` that checks where it is called), whose limits are not stock's: def, thr0 and exit against its own LUA_JIT=0 (`--full` adds run-asan: the same under the asan build) |
 | decide | `decide.sh`: JIT decisions pinned by cases. Each `-- decide: TEXT` line of a case must be a substring of its tier-2 statistics line under `LUA_JIT_THRESHOLD=0 LUA_JIT_STATS=1` (e.g. `t2_luaout`: its loops get regions with their calls inlined). mutate.sh runs it for the decision mutants listed in its `DECIDE` (mutants that change what is compiled and not what it does, such as `t2.ver.cap`: how much code the versions of a region may have) |
 | recover | `recover.sh`: for each kind of thing a region assumes (a global, a library function, a field, a method, a type, ...; `recover.lua`), a loop that relies on it is changed once, long after it was compiled, for good or for a while.  Is the loop in its regions again, long after?  Counted in region entries and, where `perf` works, in instructions per turn.  What does not come back today is listed in the script (KNOWN, SLOW).  `-v` prints both numbers.  mutate.sh runs it for the decision mutants, after decide.sh |
-| fuzz-* | `fuzz.sh --stock`: generated programs under stock Lua against the `check` build (release with the self-check of regions, below) in modes off, def, thr0 and exit; the stock reference runs three times and a seed whose reference outputs differ is judged as fuzz.sh says below. Generators: general (`fuzzgen.lua`), t2, reg, call, table, items, alias, str, spec, gc, coro, hook, mm, obj, chain, fact, slot, mix, glob, lib, pair, ipairs and zero (`fuzzgen_<gen>.lua`). Quick runs 500 seeds per generator (300 for reg and mix, 200 for str, 100 for coro). `--full` runs 1000-5000 per generator, and adds modes t1, t7 and r0, r1, r2 for t2 (`rN`: thr0 with LUA_JIT_T2REGS=N, at most N tier-2 registers per class, so that regions keep most values typed in their slots). |
+| fuzz-* | `fuzz.sh --stock`: generated programs under stock Lua against the `check` build (release with the self-check of regions, below) in modes off, def, thr0 and exit; the stock reference runs three times and a seed whose reference outputs differ is judged as fuzz.sh says below. Generators: general (`fuzzgen.lua`) and 27 others (`fuzzgen_<gen>.lua`, described below or in its first lines). Quick runs 100 to 500 seeds per generator, `--full` 350 to 1700; check.sh says which modes (`rN`: thr0 with LUA_JIT_T2REGS=N, at most N tier-2 registers per class, so that regions keep most values typed in their slots). |
+| corohost | the programs of the coro generator in a C host (`corohost.c`, below) |
+| strip, strip-cases | programs of eight generators, and the cases, without debug information |
 | mutate | `--full` only: `mutate.sh`, mutation testing of the guards (below) |
 
 Self-check of regions (`ljit_r_trck.h`; builds with lua_assert, and the config `check`,
@@ -188,19 +190,18 @@ catches).  If they miss, or there are none, the quick set follows.  A
 remembered check should catch its mutant on every string-hash seed (a new one
 per process): if it misses now and then, write a case that builds the layout
 it needs, as `cases/table_newkey_free.lua` and `cases/table_ncache_size.lua`
-do, instead of saving more lucky catches.  Every `t2.*` point
-is caught by a case, a pinned decision or asynchook.lua, none by a fuzz seed.
+do, instead of saving more lucky catches.
 Do not edit a case while mutate.sh runs: it compares with an output of stock
 taken at the start, so that every later mutant would look caught.  All these checks must first pass
 without a mutant.  `--since COMMIT` runs only the points whose source file
 changed since COMMIT: for development, since a change elsewhere can also make
 a guard untested; `check.sh --full` runs all points.  Quick set per
-mutant, stopping at the first catch: fuzz programs of every generator (40
+mutant, stopping at the first catch: fuzz programs of eight generators (40
 seeds) in thr0, every Lua test in thr0 and exit, then `asynchook.lua` (asynchook.c linked against the mutate build) in thr0,
 exit and def against its LUA_JIT=0 output; a hook point (name with hook,
 poll, gconly or protonly) runs asynchook first, its usual catcher.
-Survivors escalate to the full set in parallel chunks: 400 seeds per
-generator in thr0/exit/def, every case in def, and
+Survivors escalate to the full set in parallel chunks: 400 seeds of these
+generators in thr0/exit/def, every case in def, and
 the upstream testes files in thr0 and exit.  A point whose mutant is
 equivalent (provably no behaviour change, e.g. a check subsumed by another)
 is not a point: remove it and say why in a comment.

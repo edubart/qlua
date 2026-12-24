@@ -73,7 +73,7 @@ bench/run.sh fib nbody:1000            # some programs, one with its own size
 bench/run.sh --small                   # short runs (stock takes 1 to 20 ms): does compiling pay off so soon?
 bench/run.sh --label current           # keep the results: bench/results/current.{tsv,md}
 bench/quick.sh A B                     # two lua binaries: instructions and cycles, 20 s
-bench/loops.sh A B                     # the same on 58 small loops
+bench/loops.sh A B                     # the same on 59 small loops
 bench/profile.sh                       # where the cycles go, by category and opcode
 ```
 
@@ -88,7 +88,7 @@ A run has six engines:
 | `jit` | our release build as it is |
 | `cost` | a build with `-DLUAJ_STATS`, which counts what compiling costs; its time is not shown |
 
-- Each program has its own P-core, and the engines take turns on it, `--runs` times (3). The report takes the fastest run of each. A run fails if a program prints something else on one engine.
+- Each program has its own P-core, and the engines take turns on it, `--runs` times (5). The report takes the median of the rounds (see "Noise"). A run fails if a program prints something else on one engine.
 - **Compare engines by wall time**; cycles are user mode only, and LuaJIT spends much of `sieve` in the kernel. **Compare two of our builds by cycles** (`quick.sh`): other load hardly disturbs them.
 - Any removal in tier 2 must pass `loops.sh` too: pieces that made no difference on the large programs were worth a factor of two there.
 - Peak memory is the largest resident size of the process. Compare with the row of the empty script: executables and allocators differ.

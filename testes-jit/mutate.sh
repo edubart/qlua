@@ -14,7 +14,7 @@
 #          hooks set the way a signal handler does) in thr0, exit and def
 #          against its LUA_JIT=0 output -- first for the hook points
 #          (names with hook/poll/gconly/protonly), last for the others --;
-#          fuzz programs (every generator, few seeds) in mode thr0,
+#          fuzz programs (GENS below, few seeds) in mode thr0,
 #          then every Lua test (cases/ and suite/) in thr0 and exit
 #          (decision mutants, DECIDE below: decide.sh before all of these)
 #   full (survivors of quick, or every mutant with --full), in parallel
