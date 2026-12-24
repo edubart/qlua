@@ -2,6 +2,7 @@
 -- inlined functions, upvalues), at a GC point that is no call: a table, a
 -- closure or a string made in the loop (test library, or a build with
 -- HARDMEMTESTS).  Without the test library it runs inside a call.
+-- no hooks
 local T = rawget(_G, "T")
 local function hot(name, body, setup)
   local src = "local fa, objs, cls, leaf, arm, R = ...; " .. (setup or "") .. " return function(n) local s = 0.0; for i = 1, n do " .. body .. " end return s end"

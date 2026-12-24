@@ -24,6 +24,8 @@
 **   LUA_JIT_STRESS=exit   leave to the driver before every instruction
 **                         (re-enter through the pcmap; with a hook set
 **                         since the last poll, go on): tests only
+**   LUA_JIT_FORCE=seed    checks of regions fail on purpose (test builds
+**                         only: ljit_r_force.h)
 **   LUA_JIT_STATS=1       tier 2: a line per region, a summary at exit
 **   LUA_JIT_DUMP=dir      write the code of every compiled function
 **                         (testes-jit/dumpcheck.lua, bench/profile.sh)

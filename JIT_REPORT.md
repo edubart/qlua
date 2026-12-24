@@ -146,6 +146,7 @@ Bugs of stock Lua 5.5 are the same here: they are reported upstream, not fixed i
 - about 38,000 generated programs from twenty-eight generators, 8,000 of them without debug information;
 - mutation testing: each of the 374 guards and decisions is removed once, and a test must notice (four are known: they cannot matter on amd64, or only the self-check sees them);
 - a self-check of the region compiler against a second model of registers and slots;
+- checks of regions that fail on purpose (`LUA_JIT_FORCE`, test builds only), so that exits are taken which a program hardly ever takes;
 - a verifier of the machine code against what GCC produced.
 
 Independent reviewers found what these checks had passed, each time after a large change: six bugs in the region compiler, a crash after a hook had yielded, a call into a freed function, a loop counter changed to a float by `debug.setlocal`. All are fixed and have a case. **A large change needs such a review.**

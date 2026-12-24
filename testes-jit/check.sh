@@ -210,10 +210,8 @@ else
     step fuzz-temps fuzz temps $(from 1000) def,thr0,exit,r0,r1
     step strip strip $(from 1000) thr0,exit,r1 t2 temps reg slot live open mix
     DIFF_TIMEOUT=100 step force "$HERE/run.sh" --stock "$STOCK" --mode force,force --lua "$HERE/.build/check/lua" --out "$HERE/.build/force"
-    # (a hook changes when the finalizers of that case run)
     for g in ltests asan; do
-      [ -x "$HERE/.build/$g/lua" ] && DIFF_TIMEOUT=100 step "force-$g" "$HERE/run.sh" --self --mode force --lua "$HERE/.build/$g/lua" \
-        --out "$HERE/.build/force-$g" $(ls "$HERE"/cases/[!_]*.lua | grep -v gc_finalizer_changes)
+      [ -x "$HERE/.build/$g/lua" ] && DIFF_TIMEOUT=100 step "force-$g" "$HERE/run.sh" --self --mode force --lua "$HERE/.build/$g/lua" --out "$HERE/.build/force-$g" "$HERE/cases"
     done
     step fuzz-force force fuzz-force $(from 150) force,force
     step strip-force force strip-force $(from 50) force --strip

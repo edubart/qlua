@@ -5,6 +5,7 @@
 -- call_intr_stackovf.lua to loops whose first iterations make no call, so
 -- that the region (entered at the first back-edge) makes the first one.
 -- Run by run.sh; not with the harness: memory counts
+-- no hooks
 
 -- 1. a fresh coroutine: the loop's first builtin call allocates the
 -- coroutine's first CallInfo above the function's

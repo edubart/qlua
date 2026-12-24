@@ -66,6 +66,7 @@ modeenv() {
     exit) echo "LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit" ;;
     r[0-9]*) echo "LUA_JIT_THRESHOLD=0 LUA_JIT_T2REGS=${1#r}" ;;
     f[0-9]*) echo "LUA_JIT_THRESHOLD=0 LUA_JIT_FORCE=${1#f}" ;;
+    nf[0-9]*) echo "LUA_JIT_THRESHOLD=0 LUA_JIT_FORCE=${1#nf}-" ;;  # (no hooks)
     *) echo "run: unknown mode $1" >&2; return 1 ;;
   esac
 }
@@ -73,10 +74,11 @@ MODES=$(forceseeds $MODES)
 for m in $MODES; do modeenv "$m" > /dev/null || exit 2; done
 outname() { local n=${1#"$HERE"/}; n=${n#cases/}; n=${n%.lua}; echo "${n//\//.}"; }
 run1() {       # MODE FILE -> $OUT/<name>.<mode>
-  local dir=$OUT/jit o; o=$OUT/$(outname "$2").$1
+  local dir=$OUT/jit o e=$1; o=$OUT/$(outname "$2").$1
+  [[ $1 != f* ]] || ! grep -q '^-- no hooks' "$2" || e=n$1
   [ "$1" = ref ] && dir=$OUT/ref
   { cd "$(dirname "$2")" && ulimit -S -s 1100 && ulimit -S -t "$TMO" && : | env -i PATH="$dir:$PATH" LC_ALL=C \
-     ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 $(modeenv "$1") \
+     ASAN_OPTIONS=detect_leaks=0:allocator_may_return_null=1 $(modeenv "$e") \
      timeout -k 2 $((10 * TMO)) lua $STRIP "$(basename "$2")" > "$o" 2>&1
     printf '\nexit=%d\n' $? >> "$o"; } 2> /dev/null
   [ "$SELF" = 0 ] || sed -i 's/^==[0-9]*==/==PID==/' "$o"   # (asan reports)

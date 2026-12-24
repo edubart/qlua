@@ -39,7 +39,8 @@ Modes: `off` LUA_JIT=0, `def` LUA_JIT_THRESHOLD=64 (both tiers wait 64 times), `
 once: LUA_JIT_THRESHOLD is also what tier 2 counts to before it compiles a region, and before a
 failing guard makes it compile one again), `tier1` thr0+LUA_JIT_TIER=1 (no regions), `rN` thr0+LUA_JIT_T2REGS=N
 (at most N registers per class; builds with lua_assert and the config `check` only),
-`exit` thr0+LUA_JIT_STRESS=exit, `tN` LUA_JIT_THRESHOLD=N.
+`exit` thr0+LUA_JIT_STRESS=exit, `tN` LUA_JIT_THRESHOLD=N, `fN` thr0+LUA_JIT_FORCE=N (checks of regions
+that fail on purpose, below; the same builds as `rN`), `force` `fN` with a new N, which a failure prints.
 
 Steps (quick / `--full`):
 
@@ -56,6 +57,7 @@ Steps (quick / `--full`):
 | fuzz-* | `fuzz.sh --stock`: generated programs under stock Lua against the `check` build (release with the self-check of regions, below) in modes off, def, thr0 and exit; the stock reference runs three times and a seed whose reference outputs differ is judged as fuzz.sh says below. Generators: general (`fuzzgen.lua`) and 27 others (`fuzzgen_<gen>.lua`, described below or in its first lines). Quick runs 100 to 500 seeds per generator, `--full` 350 to 1700; check.sh says which modes (`rN`: thr0 with LUA_JIT_T2REGS=N, at most N tier-2 registers per class, so that regions keep most values typed in their slots). |
 | corohost | the programs of the coro generator in a C host (`corohost.c`, below) |
 | strip, strip-cases | programs of eight generators, and the cases, without debug information |
+| force, fuzz-force | mode `force`: the cases, and 10 new programs of every generator. `--full`: all Lua tests twice, 150 programs per generator twice, 50 without debug information (strip-force), and the cases in the ltests and asan builds |
 | mutate | `--full` only: `mutate.sh`, mutation testing of the guards (below) |
 
 Self-check of regions (`ljit_r_trck.h`; builds with lua_assert, and the config `check`,
@@ -68,6 +70,23 @@ be caught.  It cannot see what is decided when the code runs (tests inside
 stencils, the values an upvalue or a table has), the order of the operands of
 a commutative float operation (NaNs), a rejected or badly chosen region, or
 an error in its own table of what stencils read and write.
+
+Checks that fail on purpose (`ljit_r_force.h`; the builds with the self-check): most exits of regions
+are hardly ever taken, because the program would have to break the check there. With `LUA_JIT_FORCE=N`
+half of the checks of a region (fewer in its later versions) get an item in front that counts down, from 1 to
+1023, small numbers as likely as large ones, and leaves through the exit of the check although it holds; a quarter of
+them do so again and again. In front of a poll the item sets a count hook instead, as a signal handler
+could, which removes itself. The output must still be stock's. The choice depends on N and the place in the
+program only; what stays random is Lua's string-hash seed. The self-check runs after the items are in, so it
+also proves that each forced exit gets the state it expects. With `LUA_JIT_STATS=1` every exit (`tr_exit`)
+and every chosen check prints how often it was taken: kind (T: tier 1, I: interpreter, G: guard, S: slow path,
+L: load) with what it learns (`hoist`), then body, call or index (in an inlined function or `__index`
+function), and the version; `LUA_JIT_FORCE=0` only counts the exits.
+Not forced: the way of a test that was not compiled, and the jump of a bridge's arithmetic to its MMBIN (there the
+condition is part of the state: a MMBIN of two numbers raises an error), the second and later checks inside
+one stencil (the first stands for them), what tier 1 checks. A hook wants room in the stack, so it
+changes how many bytes are in use and when collections run: a case that prints that has a line `-- no hooks`, and
+only its checks fail.
 
 To rerun a failure narrowly, call the worker scripts directly. Each failure
 line prints its rerun command.
@@ -162,7 +181,7 @@ the same bytes. **To add a test, drop a `.lua` file into a folder**; to run some
   Check a new test for this against stock itself:
   `run.sh --lua ../bench/.build/lua-stock --mode off,def,tier1,thr0,exit FILE`.
 - `run.sh` limits the CPU time of a process (30 s, `DIFF_TIMEOUT`), so that a busy machine fails no test.
-- Lines a file may have: `-- may crash` (stock dies of it too), `-- release only` (not with `--self`).
+- Lines a file may have: `-- no hooks` (mode `force`), `-- may crash` (stock dies of it too), `-- release only` (not with `--self`).
 - The whole must stay under a minute in stock Lua (the last line of `run.sh` says how long it was; on a busy machine more).
 
 `coverage.sh` shows what the tests cover of stock's C code. What they miss (3% of the lines) needs the C API, a failed

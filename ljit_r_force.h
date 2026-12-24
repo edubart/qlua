@@ -13,7 +13,8 @@
 ** - tr_hook: for a poll, which has nothing to fail: it sets a count hook, as
 **   a signal handler could just then, that removes itself when it is called.
 ** With LUA_JIT_STATS=1 a line for each check and each exit says how often it
-** was taken; SEED 0 only counts the exits.
+** was taken; SEED 0 only counts the exits.  SEED-: no hooks (a hook wants
+** room in the stack, which programs that count bytes see).
 */
 
 typedef struct Force {
@@ -87,13 +88,15 @@ static Ref *forceable (TR *R, Item *t, int *st) {
 }
 
 static int force (TR *R) {
-  static int on = -1;
+  static int on = -1, hooks;
   static uint64_t seed;
   int it, k, n = R->nitems, *map;
   Item *old = R->items;
   if (on < 0) {
     const char *s = getenv("LUA_JIT_FORCE");
-    on = (s != NULL); seed = on ? strtoull(s, NULL, 10) : 0;
+    char *e = NULL;
+    on = (s != NULL); seed = on ? strtoull(s, &e, 10) : 0;
+    hooks = (on && *e != '-');
   }
   if (!on) return 1;
   if ((map = (int *)tmem(R, (size_t)(n + 1) * sizeof(int))) == NULL) return 0;
@@ -110,7 +113,8 @@ static int force (TR *R) {
     map[it] = R->nitems;
     if (x >= 0 && forceitem(R, JIT_ST_tr_exit, &R->exits[x], t, h) < 0) break;
     /* (half of the checks, and fewer in later versions: they lead to more) */
-    if (r != NULL && seed != 0 && (h >> 60) < (R->r->nver > 2 ? 1 : 8 >> R->r->nver)) {
+    if (r != NULL && seed != 0 && (hooks || st != JIT_ST_tr_hook) &&
+        (h >> 60) < (R->r->nver > 2 ? 1 : 8 >> R->r->nver)) {
       if ((k = forceitem(R, st, &R->exits[r->v], t, h)) < 0) break;
       R->items[k].x0 = *r;
     }
