@@ -4561,8 +4561,7 @@ static int keptslot (TR *R, int pc) {
   v = place(R, R->loop[pc], pc);
   if (v.b == 0 || v.b >> 8 < (v.op == KUPVAL ? 126 : 127)) return -1;
   v.ty = desttype(R, pc, a);
-  if (v.op == KUPVAL && v.key == NULL && (v.ty == TY_INT || v.ty == TY_FLT)) return -1;
-  if (v.ty == 0) {  /* ('upslot' does numbers) */
+  if (v.ty == 0) {
     const TValue *f = (AOUT(R, pc)[a] & W_FUN) && findfb(R, pc, a, 0) == NULL &&
                       (v.key != NULL || v.op == KUPVAL) ? specdef(R, pc, 0, &k) : NULL;
     if (f == NULL || !ttisLclosure(f)) return -1;
