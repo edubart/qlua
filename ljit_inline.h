@@ -32,7 +32,8 @@ YES void copy (void *d, const void *s, __SIZE_TYPE__ l) {
 #undef memcpy
 #define memcpy	copy
 
-#if defined(INLINE_lstring) || defined(ljit_r_lib_c)
+#if defined(INLINE_lstring) || defined(ljit_r_lib_c) ||  \
+    defined(ljit_r_intr_c)
 /* strings are only compared for equality, mostly short ones */
 #define DIFF(T,i)	(LOAD(T, a + (i)) != LOAD(T, b + (i)))
 YES int differ (const char *a, const char *b, __SIZE_TYPE__ l) {

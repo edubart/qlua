@@ -83,23 +83,6 @@
    (JIT_CI->next != NULL || JIT_MUTATED("t1.im.ci")) &&  \
    (L->stack_last.p - (top) > LUA_MINSTACK || JIT_MUTATED("t1.im.stack")))
 
-/*
-** The result string, created by 'luaJ_h_intrstr' (ljit_r_intr.c): NULL
-** when the GC would run now; then the real call does it all again (a
-** short string is found interned: no allocation, so the debt is the
-** same) and runs the step in its own frame.  Otherwise one result,
-** L->top = ra + 1 as after a C call, and the library's push also left in
-** the dead slot 'top' (= ra + B), where debug.getlocal sees it as a
-** "(temporary)" from a later callee (cases/call_intr_deadslots.lua).
-*/
-
-#define INTR_RESULT(ts)  \
-  if (jit_unlikely((ts) == NULL)) goto slow;  \
-  setsvalue2s(L, top, ts);  \
-  setsvalue2s(L, ra, ts);  \
-  L->top.p = ra + 1;  \
-  JIT_POLL(X1);  \
-  JIT_NEXT();
 
 
 /* 'string.sub(s, i [, j])' (str_sub of lstrlib.c) */
@@ -144,62 +127,11 @@ JIT_STENCIL(CALL__ibyte) {
 }
 
 
-#if !defined(JIT_T2MODE)
 /*
-** 'string.char(c)' (str_char of lstrlib.c) with one integer in [0, 255]
-** (anything else raises in the library: real call).
+** 'type(v)' (luaB_type of lbaselib.c) and 'math.type(x)' (math_type of
+** lmathlib.c), the same name, with one argument: the string that is pushed, if
+** it exists (the real call creates it) and 'lua_pushstring' would collect nothing.
 */
-JIT_STENCIL(CALL__ichar) {
-  INTR_PRE
-  if (INTR_GUARD(luaJ_str_char, top)) {
-    TValue *cv = s2v(ra + 1);
-    if ((ttisinteger(cv) || JIT_MUTATED("t1.intrs.char.int")) &&
-        ((lua_Unsigned)ivalue(cv) <= (lua_Unsigned)UCHAR_MAX ||
-         JIT_MUTATED("t1.intrs.char.range"))) {
-      TString *r = luaJ_h_intrchar(L, (int)ivalue(cv));
-      /* the library's buffer placeholder (a light userdata) stays
-         above its result (luaL_buffinit, luaL_pushresult) */
-      if (r != NULL) { setpvalue(s2v(top + 1), (void *)L); }
-      INTR_RESULT(r)
-    }
-  }
- slow: ;
-  INTR_SLOW
-}
-
-
-/*
-** 'type(v)' (luaB_type of lbaselib.c) with one argument: the type name
-** that 'lua_pushstring(L, lua_typename(L, t))' pushes, through the same
-** string cache ('luaJ_h_intrtype'; NULL when its GC check would act).
-*/
-
-JIT_STENCIL(CALL__itype) {
-  INTR_PRE
-  if (INTR_GUARD(luaJ_type, top)) {
-    TString *r = luaJ_h_intrtype(L, ttype(s2v(ra + 1)));
-    INTR_RESULT(r)
-  }
-  /* 'math.type(x)' (math_type of lmathlib.c), the same name: a number
-     gives "integer" or "float" ('lua_pushstring', a GC point:
-     'luaJ_h_intrmtype'), any other value fail (nil, no GC point) */
-  if (MATH_GUARD("type", top)) {
-    TValue *x = s2v(ra + 1);
-    if (ttisnumber(x) || JIT_MUTATED("t1.im.type.num")) {
-      TString *r = luaJ_h_intrmtype(L, ttisinteger(x));
-      INTR_RESULT(r)
-    }
-    setnilvalue(s2v(top));  /* luaL_pushfail */
-    setnilvalue(f);
-    L->top.p = ra + 1;
-    JIT_NEXT();
-  }
- slow: ;
-  INTR_SLOW
-}
-
-
-#else  /* in a region no string is created: one that exists is taken */
 JIT_STENCIL(CALL__itype) {
   INTR_PRE
   const TValue *x = s2v(ra + 1);
@@ -212,16 +144,21 @@ JIT_STENCIL(CALL__itype) {
   if (!isty) {  /* 'math.type' */
     if (!ttisnumber(x)) {
       setnilvalue(s2v(top)); setnilvalue(f);
+      L->top.p = ra + 1;
       JIT_NEXT();
     }
     nm = ttisinteger(x) ? NM_INTEGER : NM_FLOAT;
   }
+  if (jit_unlikely(JIT_GCDUE(G(L))) && !JIT_MUTATED("t1.intrs.type.gc")) goto slow;
   T2_KEEP(r = luaJ_h_findname(L, nm))
-  INTR_RESULT(r)
+  if (jit_unlikely(r == NULL)) goto slow;
+  setsvalue2s(L, top, r);  /* (the library's push: debug.getlocal sees it) */
+  setsvalue2s(L, ra, r);
+  L->top.p = ra + 1;
+  JIT_NEXT();
  slow: ;
   INTR_SLOW
 }
-#endif
 
 
 /*

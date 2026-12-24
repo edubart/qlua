@@ -503,23 +503,113 @@ static const char *strarg (StkId a, int n, size_t *l) {
 }
 
 
-/* string.byte (s [, i [, j]]), 'i' >= 1 */
-static int f_byte (lua_State *L, StkId a, int n) {
-  lua_Integer pi, pe;
-  size_t l, i, e;
+/* 'posrelatI' and 'getendpos' of lstrlib.c, for a string of length 'l' */
+l_sinline lua_Integer startpos (lua_Integer i, lua_Integer l) {
+  return (i > 0) ? i : (i == 0 || i < -l) ? 1 : l + i + 1;
+}
+l_sinline lua_Integer endpos (lua_Integer j, lua_Integer l) {
+  return (j > l) ? l : (j >= 0) ? j : (j < -l) ? 0 : l + j + 1;
+}
+
+/* string.byte (s [, i [, j]]), 'most' values at most */
+static int bytes (lua_State *L, StkId a, int n, int most) {
+  lua_Integer i, j;
+  size_t l;
   const char *s = strarg(a, n, &l);
   if (s == NULL) return REFUSE;
-  optint("byte.i", 1, 1, pi);
-  optint("byte.j", 2, pi, pe);
-  if (!ok("byte.neg", pi >= 1 && pe >= 0)) return REFUSE;
-  e = (l_castS2U(pe) > l) ? l : cast_sizet(pe);
-  if (l_castS2U(pi) > e) return 0;
-  i = cast_sizet(pi) - 1;
-  if (!ok("byte.many", e - i <= LUA_MINSTACK)) return REFUSE;
-  n = cast_int(e - i);
-  for (; i < e; i++, L->top.p++)
-    setivalue(s2v(L->top.p), cast_uchar(s[i]));
+  optint("byte.i", 1, 1, i);
+  optint("byte.j", 2, i, j);
+  i = startpos(i, (lua_Integer)l);
+  j = endpos(j, (lua_Integer)l);
+  if (i > j) return 0;
+  if (!ok("byte.many", j - i < most)) return REFUSE;
+  n = cast_int(j - i) + 1;
+  for (; i <= j; i++, L->top.p++)
+    setivalue(s2v(L->top.p), cast_uchar(s[i - 1]));
   return n;
+}
+
+static int f_byte (lua_State *L, StkId a, int n) {
+  return bytes(L, a, n, LUA_MINSTACK);
+}
+
+/* the same for regions */
+static int f_bytefew (lua_State *L, StkId a, int n) {
+  return bytes(L, a, n, 4);
+}
+
+/* string.char (...) */
+static int f_char (lua_State *L, StkId a, int n) {
+  char buf[LUAI_MAXSHORTLEN];
+  int i;
+  if (!ok("char.n", n <= LUAI_MAXSHORTLEN)) return REFUSE;
+  for (i = 0; i < n; i++) {
+    const TValue *o = s2v(a + i);
+    if (!ok("char.int", ttisinteger(o)) ||
+        !ok("char.range", l_castS2U(ivalue(o)) <= UCHAR_MAX)) return REFUSE;
+    buf[i] = cast_char(cast_uchar(ivalue(o)));
+  }
+  return (n == 1) ? pushresult(L, buf, 1) : pushresult(L, buf, cast_sizet(n));
+}
+
+/* string.rep (s, n) */
+static int f_rep (lua_State *L, StkId a, int n) {
+  char buf[LUAL_BUFFERSIZE];
+  size_t l, i, all;
+  const char *s = strarg(a, n, &l);
+  lua_Integer k;
+  if (s == NULL || !ok("rep.n", n == 2 && ttisinteger(s2v(a + 1)))) return REFUSE;
+  k = ivalue(s2v(a + 1));
+  if (k <= 0 || l == 0) return pushstr(L, "", 0);
+  if (!ok("rep.buf", l <= sizeof(buf) && k <= (lua_Integer)(sizeof(buf) / l)))
+    return REFUSE;
+  all = l * cast_sizet(k);
+  if (l == 1) memset(buf, *s, all);
+  else for (i = 0; i < all; i += l) memcpy(buf + i, s, l);
+  return pushresult(L, buf, all);
+}
+
+/* has 's' none of the characters "^$*+?.([%-"? */
+int luaJ_istext (const TString *ts) {
+  size_t l, i;
+  const char *s = getlstr(ts, l);
+#define SPECIAL(c)	((lua_Unsigned)1 << ((c) - '$'))
+  for (i = 0; i < l; i++) {
+    unsigned c = cast_uchar(s[i]) - '$';
+    if (c < 64 && ((SPECIAL('$') | SPECIAL('%') | SPECIAL('(') | SPECIAL('*') |
+        SPECIAL('+') | SPECIAL('-') | SPECIAL('.') | SPECIAL('?') | SPECIAL('[') |
+        SPECIAL('^')) >> c & 1)) return 0;
+  }
+  return 1;
+}
+
+/* string.find (s, p [, i [, plain]]) without special characters in 'p' */
+static int f_find (lua_State *L, StkId a, int n) {
+  size_t l, lp, i;
+  lua_Integer from;
+  const char *s = strarg(a, n, &l), *p, *q;
+  if (s == NULL || !ok("find.p", n >= 2 && ttisstring(s2v(a + 1)))) return REFUSE;
+  p = getlstr(tsvalue(s2v(a + 1)), lp);
+  optint("find.i", 2, 1, from);
+  if (!ok("find.text", (n >= 4 && !l_isfalse(s2v(a + 3))) ||
+                       luaJ_istext(tsvalue(s2v(a + 1))))) return REFUSE;
+  from = startpos(from, (lua_Integer)l) - 1;
+  if (ok("find.end", from <= (lua_Integer)l && lp <= l - cast_sizet(from))) {
+    const char *end = s + (l - lp) + 1;  /* it cannot start there */
+    for (q = s + from; ; q++) {
+      if (lp > 0 && (q = (const char *)memchr(q, *p, cast_sizet(end - q))) == NULL)
+        break;
+      if (memcmp(q, p, lp) == 0) {
+        setivalue(s2v(L->top.p), q - s + 1);
+        setivalue(s2v(L->top.p + 1), (q - s) + (lua_Integer)lp);
+        L->top.p += 2;
+        return 2;
+      }
+    }
+  }
+  setnilvalue(s2v(L->top.p));
+  L->top.p++;
+  return 1;
 }
 
 
@@ -529,10 +619,8 @@ TString *luaJ_h_substr (lua_State *L, const TString *str, lua_Integer i,
                         lua_Integer j) {
   const char *s = getstr(str);
   lua_Integer l = (lua_Integer)tsslen(str);
-  if (i < 0) i = (i < -l) ? 1 : l + i + 1;  /* 'posrelatI' */
-  else if (i == 0) i = 1;
-  if (j > l) j = l;  /* 'getendpos' */
-  else if (j < 0) j = (j < -l) ? 0 : l + j + 1;
+  i = startpos(i, l);
+  j = endpos(j, l);
   if (i > j) s = "", i = 1, j = 0;
   return i == j ? newstr(L, s + i - 1, 1)  /* (compiled for it alone) */
                 : newstr(L, s + i - 1, (size_t)(j - i) + 1);
@@ -557,22 +645,27 @@ int luaJ_h_sub (lua_State *L, StkId func, StkId top) {
 
 
 /* string.lower, string.upper (s) */
-static int mapcase (lua_State *L, StkId a, int n, int (*f) (int)) {
+l_sinline int mapcase (lua_State *L, StkId a, int n, int how) {
   char buf[LUAL_BUFFERSIZE];
   size_t l, i;
   const char *s = strarg(a, n, &l);
   if (s == NULL || !ok("case.buf", l <= sizeof(buf))) return REFUSE;
   for (i = 0; i < l; i++)
-    buf[i] = cast_char(f(cast_uchar(s[i])));
+    buf[i] = (how == 2) ? s[l - 1 - i] :
+             cast_char(how ? toupper(cast_uchar(s[i])) : tolower(cast_uchar(s[i])));
   return pushresult(L, buf, l);
 }
 
 static int f_lower (lua_State *L, StkId a, int n) {
-  return mapcase(L, a, n, tolower);
+  return mapcase(L, a, n, 0);
 }
 
 static int f_upper (lua_State *L, StkId a, int n) {
-  return mapcase(L, a, n, toupper);
+  return mapcase(L, a, n, 1);
+}
+
+static int f_reverse (lua_State *L, StkId a, int n) {
+  return mapcase(L, a, n, 2);
 }
 
 
@@ -691,7 +784,9 @@ fasts[] = {
   {'t', "concat", f_concat, 1}, {'t', "unpack", f_unpack, 0},
   {'t', "remove", f_remove, 3}, {'t', "insert", f_insert, 2},
   {'m', "min", f_min, 1}, {'m', "max", f_max, 1},
-  {'s', "byte", f_byte, 0},
+  {'s', "byte", f_byte, 4}, {'s', "char", f_char, 1},
+  {'s', "find", f_find, 12}, {'s', "rep", f_rep, 1},
+  {'s', "reverse", f_reverse, 1},
   {'s', "lower", f_lower, 1}, {'s', "upper", f_upper, 1},
   {'s', "format", f_format, 1},
   {'b', "setmetatable", f_setmetatable, 0}, {'b', "ipairs", f_ipairs, 0},
@@ -713,13 +808,14 @@ lua_CFunction luaJ_libfn (char lib, const char *name) {
 /* the fast version of 'cf' for regions, which go on with what they know of
    tables: it resizes none, changes no metatable, and pushes four values at most
    ('vslots'); or there is none.  '*kind': bit 0: it has one result, always (else
-   none); bit 1: it changes items */
+   none); bit 1: it changes items; bit 2: other counts of results; bit 3: only for
+   regions, which know if it is worth a try */
 JitLibFn luaJ_libkeep (lua_CFunction cf, int *kind) {
   size_t i;
   for (i = 0; i < sizeof(fasts) / sizeof(fasts[0]); i++)
     if (fasts[i].kind && luaJ_libfn(fasts[i].lib, fasts[i].name) == cf) {
       *kind = fasts[i].kind;
-      return *kind == 2 ? f_insertin : fasts[i].f;
+      return *kind == 2 ? f_insertin : fasts[i].f == f_byte ? f_bytefew : fasts[i].f;
     }
   *kind = 0;
   return NULL;
@@ -733,6 +829,7 @@ void luaJ_libinit (JitLibEntry *tab) {
   for (i = 0; i < sizeof(fasts) / sizeof(fasts[0]); i++) {
     lua_CFunction cf = luaJ_libfn(fasts[i].lib, fasts[i].name);
     JitLibEntry *e = tab + luaJ_libslot(cf);
+    if (fasts[i].kind & 8) continue;
     while (e->cf != NULL) e++;
     e->cf = cf;
     e->f = fasts[i].f;
@@ -758,7 +855,11 @@ int luaJ_libfast (lua_State *L, CallInfo *ci, StkId func, int wanted,
     return 0;
   n = f(L, func + 1, cast_int(L->top.p - func) - 1);
   if (n == REFUSE) return 0;
-  luaJ_moveres(L, func, n, wanted);
+  if (l_likely(n == 1 && wanted == 1)) {
+    setobjs2s(L, func, L->top.p - 1);
+    L->top.p = func + 1;
+  }
+  else luaJ_moveres(L, func, n, wanted);
   return 1;
 }
 

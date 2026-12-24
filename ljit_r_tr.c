@@ -1232,6 +1232,15 @@ static lua_CFunction calledc (TR *R, int pc) {
   return v == NULL ? NULL : ttislcf(v) ? fvalue(v) :
          ttisCclosure(v) ? clCvalue(v)->f : NULL;
 }
+
+/* does the 'string.find' at 'pc' look for a text, not for a pattern? */
+static int findstext (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  int ty;
+  const TValue *v = GETARG_B(i) < 3 ? NULL : specval(R, pc, GETARG_A(i) + 2, 0, &ty);
+  return (GETARG_B(i) == 5 && GET_OPCODE(R->code[pc - 1]) == OP_LOADTRUE) ||
+         (v != NULL && ttisstring(v) && luaJ_istext(tsvalue(v)));
+}
 /* does the call at 'pc' change items, with its copy? */
 static int setsitem (TR *R, int pc) {
   int st = tmst(R, pc), kind;
@@ -1619,7 +1628,7 @@ static void closeopen (TR *R, int pc) {
     R->cst[pc] = (short)luaJ_intr_of(cf, old);
     if (R->cst[pc] == JIT_ST_NONE && GETARG_B(old) != 0 &&
         findfb(R, pc, GETARG_A(old), 3) == NULL &&
-        luaJ_libkeep(cf, &kd) != NULL &&
+        luaJ_libkeep(cf, &kd) != NULL && (!(kd & 8) || findstext(R, pc)) &&
         ((kd & 1) || (op == OP_CALL && GETARG_C(old) != 0)))
       R->cst[pc] = JIT_ST_tm_CALL__lib;
   }
