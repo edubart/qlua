@@ -13,3 +13,13 @@ testes/libs/all
 
 temp
 lua
+ljit_stencils.h
+lua_boot
+luac.out
+compiler.stamp
+pgo/
+testes-jit/.build
+bench/.build/
+*.d
+bench/results/*
+!bench/results/current*.md

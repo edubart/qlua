@@ -81,29 +81,185 @@ MYLIBS= -ldl
 
 
 CC= gcc
-# (Optionally we can use -march=native -mno-avx512f.)
-CFLAGS= -Wall -O2 $(MYCFLAGS) -fno-stack-protector -fno-common
+# x86_64 only: the CPUs that the build runs on.  x86-64-v3 is Haswell (2013),
+# Zen (2017) and newer; 'make MARCH=x86-64' is for all of them.  An -march in
+# MYCFLAGS wins.
+MARCH= x86-64-v3
+CFLAGS= -Wall -O2 $(LTO_CFLAGS) $(MARCH_CFLAGS) $(PGO_CFLAGS) $(MYCFLAGS) -fno-stack-protector -fno-common $(JIT_CFLAGS)
 AR= ar rc
 RANLIB= ranlib
 RM= rm -f
+
+# Copy-and-patch JIT (ljit*.c).  With JIT=1 (default) it is built when
+# the toolchain probe below passes (Linux: GCC on x86_64, arm64 or riscv64,
+# clang on the first two; Windows: MinGW GCC on x86_64); otherwise, and with
+# 'make JIT=0', the build is the plain interpreter.  A single-file build
+# (onelua.c) with the JIT is not supported.
+JIT= 1
+
+# The 'lua' executable allocates with srpmalloc (rpmalloc/, single-threaded
+# rpmalloc, vendored with fixes; lrpalloc.c); liblua.a keeps the C
+# library's allocator.
+# 'make RPMALLOC=0' builds without it.  Builds with TESTS (test library,
+# sanitizers) never use it.
+RPMALLOC= 1
+
+# Link-time optimization at -O3 when the JIT is built (an -O or -fno-lto
+# in MYCFLAGS wins); not for TESTS builds.  The objects also hold normal
+# code, so liblua.a links without LTO too.  'make LTO=0' is without both.
+LTO= 1
 
 
 
 # == END OF USER SETTINGS. NO NEED TO CHANGE ANYTHING BELOW THIS LINE =========
 
+# What the JIT needs to know of each machine; the rest is in ljit_<machine>.h
+# and ljitgen_<machine>.lua.
+# PROBE: the macro of the compiler and the attribute of the stencils;
+# SFLAGS: flags of the stencils (for any x86_64: with x86-64-v3 they pass all
+# checks too, but programs take the same cycles, 0.1% more on average)
+JIT_PROBE_x86_64= __x86_64__ __attribute__((preserve_none))
+JIT_SFLAGS_x86_64= -mcmodel=small -fcf-protection=none -march=x86-64
+JIT_SFLAGS_clang_x86_64= $(JIT_SFLAGS_x86_64)
+JIT_SFLAGS_windows_x86_64= $(JIT_SFLAGS_x86_64) -mno-red-zone -fno-ident
+JIT_PROBE_aarch64= __aarch64__ __attribute__((preserve_none))
+# (cse-follow-jumps forwards the three argument registers only to a part of
+# the uses, and the rest gets copies of them, which stay to the end; x18
+# belongs to some systems; the other erratum is in ljitgen_arm64.lua)
+JIT_SFLAGS_aarch64= -mcmodel=small -mbranch-protection=none -march=armv8-a \
+	-fno-cse-follow-jumps -ffixed-x18 -mfix-cortex-a53-835769
+JIT_SFLAGS_clang_aarch64= $(filter-out -fno-cse%,$(JIT_SFLAGS_aarch64))
+
+# (without explicit-relocs both halves of an address stay together)
+JIT_PROBE_riscv64= __riscv_float_abi_double
+JIT_SFLAGS_riscv64= -mcmodel=medany -march=rv64g -mabi=lp64d -mno-relax \
+	-mno-explicit-relocs -msmall-data-limit=0 -fno-cse-follow-jumps
+
+# toolchain probe: GCC or clang for a system and a machine we know, 64-bit
+# and little-endian, with musttail; not Intel's clang, which was never tried
+# and has fast arithmetic by default (ljit.h checks the rest: C, longjmp errors)
+JIT_PROBE_SRC= \#if !defined(__GNUC__) || defined(__INTEL_LLVM_COMPILER) || \
+	!defined($(word 1,$(JIT_PROBE))) || \
+	!(defined(__linux__) || defined(_WIN64)) || \
+	__SIZEOF_POINTER__ != 8 || __BYTE_ORDER__ != __ORDER_LITTLE_ENDIAN__\n\#error\n\#endif\n \
+	$(word 2,$(JIT_PROBE)) int f_(int); \
+	$(word 2,$(JIT_PROBE)) int g_(int x) \
+	{ __attribute__((musttail)) return f_(x); }
+
+ifneq ($(findstring __clang__,$(shell $(CC) -dM -E -x c /dev/null 2>/dev/null)),)
+CLANG= clang_
+CWARNGCC=
+endif
+
+MACHINE:= $(shell $(CC) -dumpmachine 2>/dev/null)
+ifneq ($(findstring mingw,$(MACHINE)),)
+JIT_CC= $(CLANG)windows_
+MYCFLAGS= $(LOCAL) -std=gnu99
+MYLDFLAGS=
+MYLIBS=
+LUA_T= lua.exe
+else
+JIT_CC= $(CLANG)
+LUA_T= lua
+ifneq ($(findstring apple,$(MACHINE)),)  # (macOS: the interpreter)
+MYCFLAGS= $(LOCAL) -std=gnu99 -DLUA_USE_POSIX -DLUA_USE_DLOPEN
+MYLDFLAGS=
+MYLIBS=
+endif
+endif
+
+ifneq ($(filter x86_64-%,$(MACHINE)),)
+# (results must stay those of a CPU without fused multiply-add)
+MARCH_CFLAGS= $(addprefix -march=,$(MARCH)) -ffp-contract=off
+endif
+
+ifeq ($(JIT),1)
+JIT_ARCH:= $(firstword $(subst -, ,$(MACHINE)))
+JIT_PROBE= $(JIT_PROBE_$(JIT_ARCH))
+endif
+ifneq ($(and $(JIT_PROBE),$(JIT_SFLAGS_$(JIT_CC)$(JIT_ARCH))),)
+JIT_OK:= $(shell printf '$(JIT_PROBE_SRC)' | $(CC) -x c -c \
+	-Werror=attributes -o /dev/null - >/dev/null 2>&1 && echo 1)
+endif
+
+ifeq ($(JIT_OK),1)
+# (stock Lua is C99, where GCC forms no fused multiply-add)
+JIT_CFLAGS= -DLUA_USE_JIT -ffp-contract=off
+ifneq ($(findstring mingw,$(MACHINE)),)
+# longjmp must not unwind the stack: compiled code has no tables for that.
+# The stencil objects become ELF files.
+JIT_CFLAGS+= -D__USE_MINGW_SETJMP_NON_SEH -mno-red-zone
+STENCIL_ELF= $(shell $(CC) -print-prog-name=objcopy) -O elf64-x86-64 \
+	--rename-section .rdata=.rodata $@ && ./lua_boot ljitgen_pe.lua $@
+endif
+JIT_O:= ljit.o $(patsubst %.c,%.o,$(wildcard ljit_r_*.c))
+JIT_S_O:= $(patsubst %.c,%.o,$(sort $(wildcard ljit_s_*.c)))
+ifeq ($(JIT_ARCH),riscv64)
+# compiled code has no landing pads: no object may say that all has them
+ljit.o: override CFLAGS+= -fcf-protection=none
+endif
+ifeq ($(LTO)/$(TESTS),1/)
+# (more inlining than by default: 1% fewer cycles for 106 KB)
+LTO_INLINE= --param=inline-unit-growth=80
+LTO_CFLAGS= -O3 -flto=auto -ffat-lto-objects $(LTO_INLINE)
+LTO_LDFLAGS= -flto=auto $(LTO_INLINE)
+ifneq ($(CLANG),)  # (only ELF objects are of both kinds, and lld links them)
+LTO_LDFLAGS= $(if $(and $(findstring linux,$(MACHINE)), \
+	$(findstring /,$(shell $(CC) -print-prog-name=ld.lld))), \
+	-flto=thin -ffat-lto-objects -fuse-ld=lld)
+LTO_CFLAGS= -O3 $(filter -flto% -ffat%,$(LTO_LDFLAGS))
+endif
+# ljit.c declares the functions that stencils call as data under their
+# assembler names, which LTO rejects as conflicting declarations.
+ljit.o: override CFLAGS+= -fno-lto
+# The tier-2 compiler runs once per region: small rather than fast.
+ljit_r_tr.o: override CFLAGS+= -Os
+endif
+endif
+
+# Stencils (ljit_s_*.c) never inherit user CFLAGS: they are compiled with
+# these fixed flags (always -O2, even in test builds) plus the -D/-U/-I
+# flags of the core, so they see the same structure layouts.
+# (no-array-bounds: tier 2's constants are up to three words behind a hole
+# declared as a TValue)
+STENCIL_CFLAGS= -std=gnu99 -O2 -fno-pic -fno-pie \
+	$(JIT_SFLAGS_$(JIT_CC)$(JIT_ARCH)) -ffunction-sections -fno-lto \
+	-fno-asynchronous-unwind-tables -fno-unwind-tables \
+	-fno-stack-protector -fno-stack-clash-protection \
+	-fomit-frame-pointer -fno-jump-tables -ffp-contract=off \
+	-fno-semantic-interposition -fno-exceptions -fno-strict-aliasing \
+	-fno-tree-vectorize -fno-math-errno -falign-functions=1 \
+	-falign-loops=1 -mtune=generic $(STENCIL_CFLAGS_$(if $(CLANG),clang,gcc)) \
+	-Wall -Wextra -Wno-unused-parameter -Wno-array-bounds -Werror=attributes
+STENCIL_CFLAGS_gcc= -fno-ipa-icf -falign-jumps=1 -falign-labels=1 \
+	-fno-reorder-blocks-and-partition
+# (a mutant may read through NULL: clang would drop the guard's test)
+STENCIL_CFLAGS_clang= -fno-slp-vectorize -fno-unroll-loops \
+	$(if $(findstring LUAJ_MUTATE,$(TESTS)),-fno-delete-null-pointer-checks)
+
 
 LIBS = -lm
+
+# (a profile would change which NaN 'fmod' gives: see lfmod.c)
+ifneq ($(PGO_CFLAGS),)
+FMOD_O= lfmod.o
+override CFLAGS+= -Dfmod=luai_fmod
+lfmod.o: override CFLAGS+= -Ufmod -fno-lto -fno-profile-generate \
+	-fno-profile-use -fno-branch-probabilities
+endif
 
 CORE_T=	liblua.a
 CORE_O=	lapi.o lcode.o lctype.o ldebug.o ldo.o ldump.o lfunc.o lgc.o llex.o \
 	lmem.o lobject.o lopcodes.o lparser.o lstate.o lstring.o ltable.o \
-	ltm.o lundump.o lvm.o lzio.o ltests.o
+	ltm.o lundump.o lvm.o lzio.o ltests.o $(JIT_O) $(FMOD_O)
 AUX_O=	lauxlib.o
 LIB_O=	lbaselib.o ldblib.o liolib.o lmathlib.o loslib.o ltablib.o lstrlib.o \
 	lutf8lib.o loadlib.o lcorolib.o linit.o
 
-LUA_T=	lua
-LUA_O=	lua.o
+ifeq ($(RPMALLOC)/$(TESTS),1/)
+RPMALLOC_O= lrpalloc.o
+endif
+LUA_O=	lua.o $(RPMALLOC_O)
 
 
 ALL_T= $(CORE_T) $(LUA_T)
@@ -122,11 +278,78 @@ $(CORE_T): $(CORE_O) $(AUX_O) $(LIB_O)
 	$(RANLIB) $@
 
 $(LUA_T): $(LUA_O) $(CORE_T)
-	$(CC) -o $@ $(MYLDFLAGS) $(LUA_O) $(CORE_T) $(LIBS) $(MYLIBS) $(DL)
+	$(CC) -o $@ $(LTO_LDFLAGS) $(PGO_CFLAGS) $(MYLDFLAGS) $(LUA_O) $(CORE_T) $(LIBS) $(MYLIBS) $(DL)
 
+# lua.c gets lrpalloc.h through lua.h (LUA_USER_H), which redirects
+# 'luaL_newstate'; lrpalloc.c includes rpmalloc/srpmalloc.c and has its
+# own flags
+ifneq ($(RPMALLOC_O),)
+lua.o: override CFLAGS+= -DLUA_USER_H='"lrpalloc.h"'
+lua.o: lrpalloc.h
+endif
+lrpalloc.o: lrpalloc.c lrpalloc.h rpmalloc/srpmalloc.c rpmalloc/srpmalloc.h \
+  lua.h luaconf.h lauxlib.h llimits.h
+	$(CC) -std=gnu99 -O2 -Wall $(LTO_CFLAGS) $(PGO_CFLAGS) $(filter -m% -D% -U% -I%,$(CFLAGS)) \
+	  -c lrpalloc.c -o $@
+
+# JIT: a bootstrap interpreter (no JIT) runs ljitgen.lua, which
+# turns the stencil objects into ljit_stencils.h
+# (cross builds: 'make CC=<machine>-linux-gnu-gcc HOSTCC=gcc')
+HOSTCC= $(CC)
+HOSTFLAGS= $(if $(findstring mingw,$(shell $(HOSTCC) -dumpmachine)),, \
+	-DLUA_USE_LINUX -ldl)
+lua_boot: onelua.c
+	$(HOSTCC) -std=gnu99 -O1 $(HOSTFLAGS) -w -o $@ onelua.c -lm
+
+$(JIT_S_O): %.o: %.c makefile
+	$(CC) $(STENCIL_CFLAGS) $(filter -D% -U% -I%,$(CFLAGS)) -MMD -MP \
+	  -c $< -o $@
+	$(STENCIL_ELF)
+
+ifneq ($(STENCIL_ELF),)
+$(JIT_S_O): ljitgen_pe.lua | lua_boot
+endif
+
+ljit_stencils.h: lua_boot $(wildcard ljitgen*.lua) $(JIT_S_O)
+	./lua_boot ljitgen.lua $@ $(JIT_S_O)
+
+$(JIT_O): ljit_stencils.h
+
+# header dependencies of the JIT files and of the JIT hooks in the core
+override CFLAGS+= -MMD -MP
+-include $(wildcard *.d)
+
+# 'make pgo' (GCC only) builds lua and liblua.a in pgo/, optimized by a profile
+# of the programs that testes-jit/train.sh runs.  Cycles: -11% in everyday
+# programs (strings, tables, objects), -2% in numeric ones, -6% without the JIT.
+# 'make pgo MARCH=native' is for this machine alone; it was no faster.
+# Always from scratch, so that no object or profile is of another build.  Some
+# functions end by longjmp: their counts need correction.  Code that did not
+# run while training is compiled as usual, not for size.  The stencils are the
+# same as in every build.
+# (with JIT=0 the sign of 'nan + nan' may be another one than stock's)
+PGO_USE= -fprofile-use -fprofile-correction -fprofile-partial-training \
+	-Werror=missing-profile
+PGO_MAKE= $(MAKE) $(if $(findstring jobserver,$(MAKEFLAGS)),,-j$(shell nproc)) \
+	MARCH=$(MARCH)
+.PHONY: pgo
+pgo:
+	$(if $(CLANG),$(error 'make pgo' needs GCC))
+	$(RM) -r pgo
+	mkdir -p pgo/train
+	cp -r *.c *.h *.lua makefile rpmalloc pgo/train
+	cp -r *.c *.h *.lua makefile rpmalloc pgo
+	$(PGO_MAKE) -C pgo/train PGO_CFLAGS=-fprofile-generate
+	testes-jit/train.sh pgo/train/lua
+	cp pgo/train/*.gcda pgo
+	$(PGO_MAKE) -C pgo PGO_CFLAGS="$(PGO_USE)"
+	@echo "Built pgo/lua and pgo/liblua.a (-march=$(MARCH), profiled)$(if \
+	  $(filter native,$(MARCH)),: for this machine only)."
 
 clean:
-	$(RM) $(ALL_T) $(ALL_O)
+	$(RM) -r pgo
+	$(RM) $(ALL_T) lua.exe $(ALL_O) lrpalloc.o lua_boot ljit_stencils.h compiler.stamp \
+	  ljit*.o *.d
 
 depend:
 	@$(CC) $(CFLAGS) -MM *.c
@@ -142,7 +365,15 @@ echo:
 	@echo "MYLIBS = $(MYLIBS)"
 	@echo "DL = $(DL)"
 
-$(ALL_O): makefile ltests.h
+$(ALL_O): makefile ltests.h compiler.stamp
+
+# another compiler (or version, or target) or machine flag, JIT or RPMALLOC:
+# everything again
+STAMP= { $(CC) --version; echo $(filter -m%,$(CFLAGS)) $(JIT_OK) $(RPMALLOC_O); } 2>&1
+$(JIT_S_O): compiler.stamp
+compiler.stamp: FORCE
+	@$(STAMP) | cmp -s - $@ || $(STAMP) > $@
+FORCE:
 
 # DO NOT EDIT
 # automatically made with 'gcc -MM l*.c'
