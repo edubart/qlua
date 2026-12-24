@@ -3507,12 +3507,12 @@ static int chain (TR *R, int pc, const unsigned char *wr) {
                         : wr[GETARG_B(i)])) ||
         (op == OP_GETTABLE && wr[GETARG_C(i)] && !luaJ_mutated("t2.keep.key")))
       return last;
+    if (a != GETARG_A(R->code[pc]) && !luaJ_mutated("t2.keep.slot")) return last;
     if (op != OP_GETUPVAL) {
       if (findfb(R, s, a, 0) != NULL || (v = specdef(R, s, 0, &ty)) == NULL ||
           !ttistable(v)) return last;
       last = s;
     }
-    if (a != GETARG_A(R->code[pc])) return last;
   }
 }
 
