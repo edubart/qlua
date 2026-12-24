@@ -116,7 +116,7 @@ static int shortconcat (lua_State *L, StkId ra, unsigned int n) {
 ** would: the last one first, and only if all are strings or numbers (else a
 ** metamethod may get the number).  Returns whether there was one.
 */
-static int numbers (lua_State *L, StkId ra, unsigned int n) {
+static __attribute__((noinline)) int numbers (lua_State *L, StkId ra, unsigned int n) {
   unsigned int i, some = 0;
   for (i = 0; i < n; i++) {
     if (!ok("num", ttisstring(s2v(ra + i)) || ttisnumber(s2v(ra + i)))) return 0;

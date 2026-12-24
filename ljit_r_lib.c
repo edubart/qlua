@@ -93,8 +93,9 @@ static char *pointdigits (char *e, lua_Unsigned u, int k, int point) {
 ** read as the same float (DBL_DIG).  The division is of two exact numbers,
 ** so it gives what reading the decimal gives.
 */
+#define MAXNUM	24  /* an integer has 20 characters at most, such a float 18 */
 unsigned luaJ_num2str (const TValue *o, char *buff) {
-  char num[LUA_N2SBUFFSZ], *const e = num + sizeof(num), *b;
+  char num[2 * MAXNUM], *const e = num + MAXNUM, *b;
   int neg;
   if (ttisinteger(o)) {
     neg = (ivalue(o) < 0);
@@ -120,7 +121,7 @@ unsigned luaJ_num2str (const TValue *o, char *buff) {
     b = (k == 0) ? pointdigits(e, u * 10, 1, '.') : pointdigits(e, u, k, '.');
   }
   if (neg) *--b = '-';
-  memcpy(buff, b, cast_sizet(e - b));
+  memcpy(buff, b, MAXNUM);  /* (a constant size needs no call) */
   return cast_uint(e - b);
 }
 

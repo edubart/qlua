@@ -266,6 +266,7 @@ typedef struct JitTpl {
   struct JitTpl *cut;   /* NULL, or the one to use instead */
   int pc, end;          /* of the NEWTABLE; where the keys end */
   unsigned nbytes, abytes;  /* sizes of the blocks for nodes and array */
+  unsigned total;       /* of all blocks */
   unsigned nhead;       /* bytes before the nodes ('lastfree', ltable.c) */
   Table t;              /* (no object: not known to the collector) */
 } JitTpl;

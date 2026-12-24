@@ -219,6 +219,8 @@ $(INLINE_O): override CFLAGS+= --param=max-inline-insns-auto=100 \
 	--param=max-inline-insns-single=600 --param=inline-min-speedup=5 \
 	--param=large-function-growth=400 --param=large-stack-frame-growth=5000 \
 	--param=max-jump-thread-duplication-stmts=60
+# (their loops are short)
+ljit_r_call.o ljit_r_load.o: override CFLAGS+= -fno-tree-loop-vectorize
 lstring.o lstrlib.o ltable.o: override CFLAGS+= -include ljit_inline.h \
 	-DINLINE_$(*F)
 endif
