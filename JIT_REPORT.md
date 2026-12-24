@@ -192,7 +192,7 @@ Not done: direct tests of the allocator at the borders of its size classes.
 
 What each remaining mechanism is worth, in % more cycles over 42 programs without it: versions by type 18, class lookup 7, table pointers in registers 6, caches for string keys 6, field access in regions 4, inlining 3, function bodies 3, inline `FORPREP` 3, loop nests 2, upvalues in registers 2; the others below 2.
 
-Small mechanisms that matter to one program each, kept for now: second cache way (eventsim 8-10%), inline varargs (closures 10%), inline tail call (scriptlang 6%), self-call path (fib 3%), upvalues of inlined closures (sunclock 10%).
+Small mechanisms that matter to one program each, kept for now: second cache way (eventsim 8-10%), inline varargs (closures 10%), inline tail call (scriptlang 6%), upvalues of inlined closures (sunclock 10%).
 
 ## Handover (2026-12-23)
 
