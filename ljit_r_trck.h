@@ -1622,7 +1622,10 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     know(K, S, B[a + 1], TY_INT, 0); know(K, S, B[a + 2], TY_INT, 0);
     J->reg[atoi(p)] = know(K, S, S->L[2][a + 2], TY_INT, 0);
   }
-  else if (IS("t2_movemem")) S->mem[ra] = S->mem[rb];
+  else if (IS("t2_movemem")) {
+    ck(nm[10] == '\0' || vtype(S, S->mem[rb]) == ckty(nm[11]), "type not known", rb);
+    S->mem[ra] = S->mem[rb];
+  }
   else if (IS("tr_nil")) S->mem[ra] = V_NIL;
   else if (IS("tr_real")) ckreal(K, S, t, ra);
   else if (IS("tr_setk")) {

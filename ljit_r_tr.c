@@ -2301,9 +2301,10 @@ static int loaditem (TR *R, int s, int ty, int known, int reg) {
 /* (EMIT) the value of 'b', a slot or upvalue, into the memory of slot 'k' */
 static int copymem (TR *R, int k, int b) {
   Item *t;
-  if (R->cur[b] & ST_REG)
-    return storeslot(R, TYPE(R->cur[b]), R->creg[b], k);
-  if (!(t = item(R, b >= R->nr ? JIT_ST_tr_movup : JIT_ST_t2_movemem))) return 0;
+  int ty = TYPE(R->cur[b]);
+  if (ty != 0 && (R->cur[b] & ST_REG)) return storeslot(R, ty, R->creg[b], k);
+  if (!(t = item(R, b >= R->nr ? JIT_ST_tr_movup : ty == 0 ? JIT_ST_t2_movemem :
+                                 stidx("t2_movemem_%c", TYC(ty))))) return 0;
   t->ra = SLOTS(k);
   if (b >= R->nr) t->uvb = UPVOFF(b - R->nr);
   else t->rb = SLOTS(b);
