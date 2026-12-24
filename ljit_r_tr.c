@@ -8571,8 +8571,9 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   int ty;
   r->ndeopt++;
   if (g->n == 0) g->n0 = r->nentry;
-  if (g->tried ||
-      ++g->n < luaJ_threshold(L, 1) * (uint64_t)r->nver * g->v->size / 2048 ||
+  if (g->tried ||  /* (3: loops with many facts to learn get there sooner) */
+      ++g->n < luaJ_threshold(L, 1) * (uint64_t)(r->nver < 3 ? r->nver : 3) *
+               g->v->size / 2048 ||
       g->n * 32 < r->nentry ||
       r->state != T2S_ON || (r->size >= T2_MAXCODE &&
                              !luaJ_mutated("t2.ver.cap"))) return NULL;
