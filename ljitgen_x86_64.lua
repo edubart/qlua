@@ -89,9 +89,10 @@ end
 -- What tier 2 relies on (ISCR, ljit_r_tr.c; 'ckitem', ljit_r_trck.h): a stencil
 -- uses the scratch register 'reg' as I5 only, so its name says 5 for an integer
 -- (t2_fop_add_5_3 has F5); and only the stencils named here call a function,
--- which destroys it: they do not use it from there on.  (Failed assertions do
--- not return)
-local callers = { "^t2_fcall[12]_", "^tm_ipnext_", "^tr_deopt$", "^t2_probe$" }
+-- which destroys it: they do not use it from there on, but for tm_newt, which
+-- puts its result there.  (Failed assertions do not return)
+local callers = { "^t2_fcall[12]_", "^tm_ipnext_", "^tm_newt_5_", "^tr_deopt$",
+                  "^t2_probe$" }
 local function hasi5 (name)
   name = name:gsub("^t2_fcvt_%d", "")
   if not name:find("_5") or name:find("^t2_[ls][dmt]f_") or
@@ -108,7 +109,7 @@ function M.badscratch (ins, reg, name, relocs)
   for _, i in ipairs(ins) do
     if i.mn:find("%" .. reg, 1, true) then
       if not hasi5(name) then return "uses the scratch register" end
-      if called then return "uses the scratch register after a call" end
+      if called and not name:find("^tm_newt_5_") then return "uses the scratch register after a call" end
     elseif (i.mn:find("^call") or i.mn:find("%scall")) and
            not asserts[i.off + 1] then
       called = true

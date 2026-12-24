@@ -114,6 +114,7 @@ typedef struct JitProto {
   void *t2;                     /* tier-2 regions (ljit_r_t2.c) or NULL */
   void *t2deps;                 /* tier-2 regions that inlined this Proto
                                    (ljit_r_tr.c) or NULL */
+  JitTpl *tpls;                 /* templates of its constructors */
 } JitProto;
 
 /* arenas unmapped so far in this process: a state that found no room for
@@ -702,6 +703,7 @@ static inline uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
     case JIT_HOLE_KAX: return (uint64_t)(uintptr_t)kslot(jp, p, ax);
     case JIT_HOLE_T2REF:
       return (uint64_t)(uintptr_t)luaJ_t2_ref(C->J.t2, pc);
+    case JIT_HOLE_TPL: return (uint64_t)(uintptr_t)C->J.pcinfo[pc].tpl;
     case JIT_HOLE_MUT: return luaJ_muthole;
     case JIT_HOLE_CFN:
       return (uint64_t)(uintptr_t)luaJ_intr_cfn(C->J.pcinfo[pc].st);
@@ -881,6 +883,11 @@ static void freejp (JitState *js, JitProto *jp) {
   if (jp->codesize) heapfree(js, jp->codeoff, jp->codesize);
   if (jp->datasize) heapfree(js, jp->dataoff, jp->datasize);
   luaJ_t2_free(js, jp->t2);
+  while (jp->tpls != NULL) {
+    JitTpl *next = jp->tpls->next;
+    free(jp->tpls);
+    jp->tpls = next;
+  }
   free(jp->pi);
   free(jp->pcmap);
   free(jp->postmap);
@@ -891,6 +898,7 @@ static void freejp (JitState *js, JitProto *jp) {
 static int compile (lua_State *L, JitState *js, Proto *p) {
   int n = p->sizecode;
   int pc, it, entryit, ok = 0;
+  int *from;
   size_t codesize, hotend, coldend, datasize, ksize;
   JitProto *jp = NULL;
   Comp C;
@@ -902,7 +910,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   C.J.js = js;
   C.maxitems = 5 * n + 4;  /* (stencil, POST, two stubs, tier-2 probe) */
   C.items = (Item *)calloc((size_t)C.maxitems, sizeof(Item));
-  C.first = (int *)malloc(sizeof(int) * 4 * (size_t)n);
+  C.first = (int *)malloc(sizeof(int) * 5 * (size_t)n);
   jp = (JitProto *)calloc(1, sizeof(JitProto));
   if (!C.items || !C.first || !jp) goto done;
   C.J.pcinfo = jp->pi = (JitPcInfo *)calloc((size_t)n, sizeof(JitPcInfo));
@@ -910,8 +918,12 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   C.postit = C.first + n; C.xstub = C.first + 2 * n; C.xcstub = C.first + 3 * n;
   for (pc = 0; pc < 4 * n; pc++) C.first[pc] = -1;
   /* selection */
+  C.J.from = from = C.first + 4 * n;
+  for (pc = 0; pc < n; pc++) from[pc] = n;
   for (pc = 0; pc < n; pc++) {
+    int t = branchtarget(p, pc);
     C.J.pcinfo[pc].post = JIT_ST_NONE;
+    if (t >= 0 && (t <= pc || from[t] > pc)) from[t] = (t > pc) ? pc : -1;
     if (usesextra(p->code[pc])) C.J.pcinfo[pc + 1].flags |= PF_DEAD;
   }
   for (pc = 0; pc < n; pc++) {
@@ -921,6 +933,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
     if ((isarith(op) || iscmp(op)) && C.J.pcinfo[pc].st != JIT_ST_exit)
       C.J.pcinfo[pc + 1].flags |= PF_CONSUMED;  /* MMBIN*, JMP */
   }
+  jp->tpls = C.J.tpls;
   jp->t2 = C.J.t2 = luaJ_t2_select(&C.J);  /* tier-2 back-edges */
   /* layout: prologue, hot stream, out-of-line stream, stubs */
   entryit = additem(&C, JIT_ST_entry, 0, I_ENTRY);

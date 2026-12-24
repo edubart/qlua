@@ -211,14 +211,16 @@ typedef struct Stub { Snap from; int node, poll, tpc, item, pop; } Stub;
    'slot + constant' that 'nc' says ('itemkey'); or, with LY_GLOBAL, a table
    where 'key' has the C function 'cl' (with 'key2': or a table where that has
    it), or, if 'nc' is not 0, a closure whose upvalue 'nc' - 1 has such a table;
-   LY_ROOM: see 'builtinroom' */
+   with LY_TPL, a table copied from the template 'key' (JitTpl), not seen by any
+   other code yet; LY_ROOM: see 'builtinroom' */
 typedef uint64_t Facts;
 #define MAXFACTS	64
 #define FACT(i)		((i) < MAXFACTS ? (Facts)1 << (i) : 0)
 #define LY_METHOD	5
 #define LY_ITEM		6
 #define LY_GLOBAL	7
-#define LY_ROOM		8	/* (and the next ones: + depth) */
+#define LY_TPL		8
+#define LY_ROOM		9	/* (and the next ones: + depth) */
 typedef struct Layout {
   uint32_t nc; int ty; const void *key, *key2; const LClosure *cl;
 } Layout;
@@ -329,8 +331,8 @@ typedef struct TR {
   Facts itemf;                    /* those with LY_ITEM */
   int sums;                       /* is there any ST_SUM? */
   int isint;                      /* ('def') the slot has an integer's tag */
-  Facts selff;                    /* of the function that this SELF, or
-                                     GETTABUP, gives */
+  Facts selff;                    /* of what this SELF, GETTABUP or NEWTABLE
+                                     gives */
   size_t ncells;                  /* size of the next three: 2 * nodes * ns */
   int *web;                       /* union-find */
   unsigned *wwt; signed char *wcol;
@@ -406,6 +408,13 @@ static void *tmem (TR *R, size_t n) {
 ** Speculation: values and types in the live frame (compile time)
 ** =======================================================
 */
+
+/* the template for the NEWTABLE or SETFIELD at 'pc', or NULL */
+static const JitTpl *tplof (TR *R, int pc) {
+  const JitTpl *t = PI(R, pc)->tpl;
+  if (t == NULL || t->cut == NULL) return t;
+  return pc - CT(R, pc)->start < t->cut->end ? t->cut : NULL;
+}
 
 static int tagtype (const TValue *v) {
   if (v == NULL) return TY_UNK;
@@ -738,7 +747,7 @@ static int desttype (TR *R, int pc, int a) {
 enum { P_BRIDGE, P_TM, P_ARITH, P_UNM, P_CMP, P_MOVE, P_LOADN, P_GET, P_SET,
        P_GETFIELD, P_SETFIELD, P_GETUPV, P_SETUPV, P_FORLOOP, P_MATH,
        P_JMP, P_INLINE, P_RETJ, P_NIL, P_COLD, P_ASSERT, P_GETGLOB,
-       P_MIXMM, P_IPAIRS, P_IPCALL, P_CLOSE };
+       P_MIXMM, P_IPAIRS, P_IPCALL, P_CLOSE, P_NEWT };
 
 /* the stencil of a name, by a format with %c, %s and %d (of -9 to 99) only:
    'vsnprintf' took a tenth of the time to compile a region */
@@ -775,6 +784,7 @@ static int tmst (TR *R, int pc) {
                            op == OP_GETTABUP || op == OP_SETTABUP))
     return -1;  /* (they use the running closure) */
   if (op == OP_CALL && GETARG_B(R->code[pc]) == 0) return -1;
+  if (op == OP_SETLIST && GETARG_vB(R->code[pc]) == 0) return -1;
   if (op == OP_LEN && R->loop[pc] < 0)
     return -1;  /* (outside inner loops: the bridge leaves these the registers) */
   return stidx("tm_%s", luaJ_stencilname(PI(R, pc)->st));
@@ -965,9 +975,12 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     case OP_GETI: return P_GET;
     case OP_SETI: return P_SET;
     case OP_GETFIELD: return P_GETFIELD;
+    case OP_NEWTABLE: return tplof(R, pc) != NULL ? P_NEWT : P_BRIDGE;
     case OP_SETTABUP: if (R->ctxof[pc]) return P_TM;
       /* FALLTHROUGH */
-    case OP_SETFIELD: return !GETARG_k(i) ? P_SETFIELD : P_TM;
+    case OP_SETFIELD:
+      if (tplof(R, pc) == NULL) return !GETARG_k(i) ? P_SETFIELD : P_TM;
+      return findfb(R, pc, GETARG_A(i), 3) ? P_BRIDGE : P_SETFIELD;
     case OP_GETUPVAL: return P_GETUPV;
     case OP_SETUPVAL: return R->ctxof[pc] ? P_TM : P_SETUPV;
     case OP_FORLOOP: return P_FORLOOP;
@@ -1542,7 +1555,8 @@ static void factsafter (TR *R) {
   wrslots(R, pc, &lo, &hi);
   f &= ~newvalues(R, lo, hi);
   if (f) R->facts[a + (op == OP_SELF)] = f;
-  if (op == OP_SELF || op == OP_GETTABUP) R->facts[a] = R->selff;
+  if (op == OP_SELF || op == OP_GETTABUP || op == OP_NEWTABLE)
+    R->facts[a] = R->selff;
   if (op == OP_FORPREP && !luaJ_mutated("t2.fact.loop")) noitems(R, a);
 }
 
@@ -2318,7 +2332,7 @@ static void bakemem (TR *R, int it, int pc) {
     if (nc[1] == 0 || nc[2] == 0 || (nc[3] != 0 && nc[3] != nc[2])) return;
   }
   else if ((op != OP_GETFIELD && op != OP_GETTABUP && op != OP_SETFIELD) ||
-           (n = bakedsite(R, pc)) == 0) return;
+           PI(R, pc)->tpl != NULL || (n = bakedsite(R, pc)) == 0) return;
   t->st = stidx("tm_b%s", luaJ_stencilname(t->st) + 3);
   bake(R, it, n, &KT(R, pc)[SETSFIELD(i) ? GETARG_B(i) : GETARG_C(i)]);
   if (op == OP_SELF) {
@@ -2342,9 +2356,10 @@ static void keyset (TR *R, const void *k) {
   int i;
   if (k != NULL && strncmp(getshrstr((const TString *)k), "__", 2) == 0 &&
       !luaJ_mutated("t2.fact.mmname")) k = NULL;
-  for (i = 0; k != NULL && i < R->nlayout; i++) {
+  for (i = 0; i < R->nlayout; i++) {
     const Layout *y = &R->layout[i];
-    if (y->ty == LY_GLOBAL && ((y->key != k && y->key2 != k) ||
+    if (y->ty == LY_TPL) keep |= FACT(i);  /* (not that table) */
+    if (k != NULL && y->ty == LY_GLOBAL && ((y->key != k && y->key2 != k) ||
                                luaJ_mutated("t2.fact.name"))) keep |= FACT(i);
   }
   for (i = 0; i < R->ns; i++) R->facts[i] &= keep;
@@ -2382,6 +2397,8 @@ static int memop (TR *R, int pc) {
       if (!flush1(R, s)) return 0;
   }
   else if ((m & 1) && !testAMode(op) && !flush1(R, a)) return 0;
+  for (s = 1; op == OP_SETLIST && s <= GETARG_vB(i); s++)
+    if (!flush1(R, a + s)) return 0;
   if (!luaJ_mutated("t2.rw.get") &&
       (((m & 2) && !flush1(R, GETARG_B(i))) ||
        ((m & 4) && !flush1(R, GETARG_C(i))))) return 0;
@@ -2490,16 +2507,23 @@ static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
   return fall(R, pc + 2);
 }
 
-/* (EMIT) register 'd' := f(x) or, unless 'y' is NULL, f(x, y).  The stencil
-   saves the integers and as many floats as are in use; it computes in F7 */
-static int callflt (TR *R, FltFn f, int d, const Opnd *x, const Opnd *y) {
-  int s, it, k = 0, n = (y != NULL) ? scr(R, TY_FLT) : 0;
-  if (n < 0 || !floadf(R, 7, x) || (y != NULL && !floadf(R, n, y))) return 0;
+/* (EMIT) the float registers that a stencil with a call has to preserve: those
+   below the result */
+static int floatsused (TR *R) {
+  int s, k = 0;
   for (s = 0; s < R->ns; s++)
     if ((R->cur[s] & ST_REG) && TYPE(R->cur[s]) == TY_FLT && R->creg[s] >= k &&
         !luaJ_mutated("t2.call.saves")) k = R->creg[s] + 1;
-  if ((it = newitem(R, stidx("t2_fcall%d_%d", 1 + (y != NULL), k))) < 0)
-    return 0;
+  return k;
+}
+
+/* (EMIT) register 'd' := f(x) or, unless 'y' is NULL, f(x, y).  The stencil
+   saves the integers and as many floats as are in use; it computes in F7 */
+static int callflt (TR *R, FltFn f, int d, const Opnd *x, const Opnd *y) {
+  int it, n = (y != NULL) ? scr(R, TY_FLT) : 0;
+  if (n < 0 || !floadf(R, 7, x) || (y != NULL && !floadf(R, n, y))) return 0;
+  it = newitem(R, stidx("t2_fcall%d_%d", 1 + (y != NULL), floatsused(R)));
+  if (it < 0) return 0;
   R->items[it].pc0 = (uint64_t)(uintptr_t)f;
   return movereg(R, TY_FLT, d, 7);
 }
@@ -2996,12 +3020,79 @@ static int lowgetfield (TR *R, int pc) {
   return fall(R, pc + 1);
 }
 
+/* a constructor's table: the copy of a template (JitTpl) */
+static int lownewt (TR *R, int pc) {
+  int d, a = GETARG_A(R->code[pc]), n = floatsused(R);  /* (for the exit) */
+  Ref w = newslow(R, pc, 0);
+  if (R->mode == M_MARK) R->gain += 4 * R->w;
+  if (!def(R, a, TY_TAB, &d)) return 0;
+  if (R->mode == M_EMIT) {
+    int it, m = floatsused(R);  /* ('def' may move one) */
+    if (n < m) n = m;
+    it = newitem(R, stidx("tm_newt_5_%d", n));
+    if (!exititem(R, it, w)) return 0;
+    R->items[it].pc1 = (uint64_t)(uintptr_t)tplof(R, pc);
+    if ((d != ISCR && !movereg(R, TY_TAB, d, ISCR)) ||
+        !stdef(R, a, TY_TAB, d)) return 0;
+  }
+  R->selff = FACT(layoutof(R, 0, tplof(R, pc), LY_TPL));
+  return fall(R, tgt(R, pc, JIT_HOLE_CONT));
+}
+
+/*
+** One of its fields.  When the table still is as the template, but for the
+** fields before this one, the store needs no check.  It is new to the other
+** code: what is known of tables stays.  No nil: tier 1 stores that ('untpl'),
+** and when there are more of them the next version has the bridge ('kind').
+*/
+static int lowctor (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  const JitTpl *tpl = tplof(R, pc);
+  const TValue *key = &KT(R, pc)[GETARG_B(i)], *k = &KT(R, pc)[GETARG_C(i)];
+  int a = GETARG_A(i), c = GETARG_C(i), s = srcof(R, a), t, ty, reg = -1, it;
+  uint32_t nc = (uint32_t)((const char *)luaH_Hgetshortstr((Table *)(uintptr_t)
+                  &tpl->t, tsvalue(key)) - (const char *)tpl->t.node) << 8 |
+                tpl->t.lsizenode;
+  if (!hasfact(R, s, layoutof(R, 0, tpl, LY_TPL)) || TYPE(R->cur[s]) != TY_TAB)
+    return memop(R, pc);
+  if (!tabopnd(R, a, -1, &t)) return 0;
+  if (t < 0) {  /* no register: through the scratch one */
+    t = ISCR;
+    if (R->mode == M_EMIT && !ldslot(R, TY_TAB, t, a)) return 0;
+  }
+  if (R->mode == M_MARK) R->gain += 2 * R->w;
+  if (GETARG_k(i)) ty = tagtype(k);
+  else {
+    if (inreg(R, c)) {
+      Opnd v;
+      if (!regopnd(R, &v, c)) return 0;
+      reg = v.reg;
+    }
+    else if (!flush1(R, c)) return 0;
+    ty = TYPE(R->cur[srcof(R, c)]);
+  }
+  if (R->mode == M_EMIT) {
+    if (GETARG_k(i)) it = stidx("tm_nsetk_%d", t);
+    else if (reg < 0) it = stidx("tm_nsetm_%d", t);
+    else {
+      if (ty == TY_FLT && !movereg(R, TY_FLT, 7, reg)) return 0;
+      it = stidx("tm_nset%c_%d_%d", TYC(ty), ty == TY_FLT ? 7 : reg, t);
+    }
+    it = t1item(R, it, pc, newexit(R, EX_GUARD, pc, pc, a, 3));
+    if (it < 0) return 0;
+    bake(R, it, nc, key);
+  }
+  if (ty != 0) newfact(R, s, layoutof(R, nc, gcvalue(key), ty));
+  return fall(R, pc + 1);
+}
+
 static int lowsetfield (TR *R, int pc) {
   Instruction i = R->code[pc];
   int c = GETARG_C(i), h = fieldtab(R, i), t, st;
   Ref w;
   uint32_t nc = bakedsite(R, pc);
   Opnd v;
+  if (tplof(R, pc) != NULL) return lowctor(R, pc);
   if (nc == 0) return memop(R, pc);
   if (!tabopnd(R, h, -1, &t)) return 0;
   if (t < 0) return memop(R, pc);
@@ -3621,6 +3712,7 @@ static int lower (TR *R, int n) {
     case P_IPCALL: return lowipcall(R, pc);
     case P_CLOSE: return lowclose(R, pc);
     case P_GETGLOB: return lowgetglob(R, pc);
+    case P_NEWT: return lownewt(R, pc);
     default: return op == OP_SELF ? lowself(R, pc) : memop(R, pc);
   }
 }
@@ -4062,7 +4154,7 @@ static void loops (TR *R) {
         int t = k[j], inner = 0;
         if (t > pc || t < lo) continue;
         for (q = t; q <= pc; q++)
-          inner |= isbridge(R, q) ||
+          inner |= isbridge(R, q) || R->plan[q] == P_NEWT ||
                    (R->loop[q] >= 0 && R->loop[q] != t) ||
                    (R->inl[q] && R->ctx[R->inl[q]].loops);
         for (q = t; q <= pc && !inner; q++) R->loop[q] = t;
@@ -4070,8 +4162,10 @@ static void loops (TR *R) {
         R->ctx[c].loops = 1;
       }
     }
-    for (pc = lo; pc <= hi; pc++)
-      if (R->inl[pc]) R->ctx[c].loops |= R->ctx[R->inl[pc]].loops;
+    for (pc = lo; pc <= hi; pc++)  /* (a new table costs more than what a
+                                       first iteration saves) */
+      R->ctx[c].loops |= R->plan[pc] == P_NEWT ||
+                         (R->inl[pc] && R->ctx[R->inl[pc]].loops);
   }
   for (c = 1; c < R->nctx; c++)
     for (q = 0; q < R->ctx[c].n + 2; q++)
@@ -4138,7 +4232,7 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
                      uint32_t mmnode) {
   int a = GETARG_A(R->code[pc]), c, k, x, d;
   int svn = R->vn, sctx = R->nctx, snr = R->nr, self = 0;
-  int mm = (GET_OPCODE(R->code[pc]) != OP_CALL), nret = 0;
+  int mm = (GET_OPCODE(R->code[pc]) != OP_CALL), nret = 0, hasloop = 0;
   Proto *q = cl->p;
   const TValue *v;
   Ctx *X;
@@ -4197,7 +4291,11 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
   }
   R->inl[pc] = (short)x;
   if (R->nr < off + q->maxstacksize) R->nr = off + q->maxstacksize;
-  /* the code that is reached: no bridges, which would make the frame real.  Of
+  for (k = 0; k < q->sizecode; k++)
+    hasloop |= GET_OPCODE(q->code[k]) == OP_FORLOOP ||
+               GET_OPCODE(q->code[k]) == OP_TFORLOOP;
+  /* the code that is reached: no bridges, which would make the frame real, and
+     no new tables beside loops, where the call costs little.  Of
      the ways of an '__index' function only that of the object at hand is
      compiled ('pred'); the other leaves (until 'findfb': it was taken) */
   reach[0] = 1;
@@ -4212,7 +4310,8 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
       if (ISFUSED(R, vp)) reach[k + 1] |= 1;
       if (R->retto[vp] < 0) inlineat(R, vp, depth + 1);
       if (op == OP_RETURN || op == OP_TAILCALL ||
-          plan(R, vp) == P_BRIDGE) goto no;
+          (d = plan(R, vp)) == P_BRIDGE || (hasloop && d == P_NEWT)) goto no;
+      d = 1;
       j = GETARG_A(R->code[vp]);
       if (mm && op == OP_TEST && findfb(R, vp, j, 3) == NULL &&
           (v = specval(R, vp, j, 0, &n)) != NULL)
