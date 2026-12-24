@@ -144,14 +144,17 @@ static void newsite (TR *R, int pc) {
 }
 
 /* the SETFIELD at 'pc': may it be a key more for one of them, set after its
-   constructor? */
+   constructor?  Or a call of 'setmetatable' without a result: its class */
 static void latekey (TR *R, int pc) {
   Instruction i = R->code[pc];
   const TString *key;
   VObj *o;
   int ty, c;
-  if (GET_OPCODE(i) != OP_SETFIELD || R->inl[pc] || R->cold[pc] ||
-      R->nv == 0) return;
+  if (R->inl[pc] || R->cold[pc] || R->nv == 0) return;
+  if (GET_OPCODE(i) == OP_CALL && GETARG_C(i) == 1 &&
+      builtin(R, pc, 1) == MO_SETMT)
+    (void)specval(R, pc + 1, GETARG_A(i), 0, &ty);  /* (notes it) */
+  if (GET_OPCODE(i) != OP_SETFIELD) return;
   c = GETARG_C(i);
   if (GETARG_k(i) && ttisnil(&KT(R, pc)[c])) return;
   key = tsvalue(&KT(R, pc)[GETARG_B(i)]);
