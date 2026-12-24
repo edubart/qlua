@@ -119,7 +119,7 @@ typedef int State;
 #define TR_MAXNODES	3000
 #define TR_PCNODES	2	/* nodes per pc: the usual one, and that of an inner
 				   loop after its first iteration ('steady') */
-#define MAXWAYS		6	/* (of those: by the types of numbers) */
+#define MAXWAYS		10	/* (of those: by the types of numbers) */
 #if defined(__x86_64__) && !defined(__clang__)
 #define NIREG	7	/* I0 to I7, without the scratch register */
 #else
@@ -2457,6 +2457,11 @@ static int leftkept (TR *R, int s, int pc) {
 
 /* the state 's' as the target sees it: a clean register that no one uses
    before the next bridge is dropped */
+static int ismixed (const TR *R, int s) {
+  int i;
+  for (i = 0; i < R->nmixed && R->mixed[i] != s; i++) ;
+  return i < R->nmixed;
+}
 static void merge (TR *R, int m, const State *s) {
   TNode *N = &R->nodes[m];
   State *d = IN(R, m);
@@ -2483,6 +2488,8 @@ static void merge (TR *R, int m, const State *s) {
     else if (ISARR(R, k) || ((v | o) & (ST_VIRT | ST_FNK)) ||
              (ISKEPT(R, k) && (!v || !o)) ||
              (k < R->nf && !BIT(LV(R, N->pc), k))) n = 0;
+    else if (!TYPE(settled(s, k)) != !TYPE(settled(d, k)) && ismixed(R, k))
+      n = 0;  /* (a check on the edge would fail by turns) */
     else if (SAMECOPY(v, o)) n = v | o;
     else if (up && ((v && o) || selfupv(R, k))) n = (v && o) ? ST_OK : 0;
     else
