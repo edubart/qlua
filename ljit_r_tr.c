@@ -1842,8 +1842,8 @@ static int assertat (const TR *R, int pc) {
 #define ISFUSED(R,pc)	((R)->open[pc] && GET_OPCODE((R)->code[pc]) == OP_GETTABUP)
 
 /* an instruction before which 'askway' may ask for types */
-#define ISWAY(op)	((op) == OP_UNM || ((op) >= OP_ADDI && (op) <= OP_SHR &&  \
-	!ISBITOP(op)) || ((op) >= OP_EQ && (op) <= OP_GEI))
+#define ISWAY(op)	((op) == OP_UNM || ((op) >= OP_ADDI && (op) <= OP_SHR) ||  \
+			 ((op) >= OP_EQ && (op) <= OP_GEI))
 static int guessway (TR *R, int pc, int s) {
   int ty = guessn(R, pc, s);
   return ty == TY_NUM ? TY_INT : ty;
