@@ -331,7 +331,7 @@ typedef struct Ctx {
 #define NPSEUDO	(NARR + NUPT + NCARRY)
 #define CARRY(R)	(ARRS(R) + NARR + NUPT)
 /* the last slots of a region: values that stay the same in a loop, see 'fixed' */
-#define NTOP	3  /* slots before them: builtins write as many above their arguments */
+#define NTOP	4  /* slots before them: builtins write as many above their arguments */
 #define KEPT(R)	((R)->nr - (R)->nroom + NTOP)
 #define ISKEPT(R,s)	((s) < (R)->nr && (s) >= KEPT(R))
 #define ARRS(R)	(ROOM(R) - (R)->narr)
@@ -1170,16 +1170,27 @@ static int tmst (TR *R, int pc) {
     return -1;  /* (they use the running closure) */
   if (op == OP_CALL && GETARG_B(R->code[pc]) == 0) return -1;
   if (op == OP_SETLIST && GETARG_vB(R->code[pc]) == 0) return -1;
+  if (R->cst[pc] == JIT_ST_tm_CALL__lib) return R->cst[pc];
   return stidx("tm_%s", luaJ_stencilname(CST(R, pc)));
-}
-/* does this one of a call change items? */
-static int setsitem (int st) {
-  return st == JIT_ST_tm_CALL__tinsert || st == JIT_ST_tm_CALL__tremove ||
-         st == JIT_ST_tm_CALL__tremove0;
 }
 /* does it have one for the library function called at 'pc'? */
 static int tmintr (TR *R, int pc) {
-  return luaJ_intr_cfn(CST(R, pc)) != NULL && tmst(R, pc) >= 0;
+  return R->cst[pc] == JIT_ST_tm_CALL__lib ||
+         (luaJ_intr_cfn(CST(R, pc)) != NULL && tmst(R, pc) >= 0);
+}
+/* the C function that the call at 'pc' is expected to have */
+static lua_CFunction calledc (TR *R, int pc) {
+  int ty;
+  const TValue *v = specval(R, pc, GETARG_A(R->code[pc]), 0, &ty);
+  return v == NULL ? NULL : ttislcf(v) ? fvalue(v) :
+         ttisCclosure(v) ? clCvalue(v)->f : NULL;
+}
+/* does the call at 'pc' change items, with its copy? */
+static int setsitem (TR *R, int pc) {
+  int st = tmst(R, pc), kind;
+  return st == JIT_ST_tm_CALL__tinsert || st == JIT_ST_tm_CALL__tremove ||
+         st == JIT_ST_tm_CALL__tremove0 || (st == JIT_ST_tm_CALL__lib &&
+         luaJ_libkeep(calledc(R, pc), &kind) != NULL && (kind & 2));
 }
 
 /* a C function of floats and nothing else, which gives a float */
@@ -1544,21 +1555,27 @@ static void closeopen (TR *R, int pc) {
   OpCode op = GET_OPCODE(old);
   const TValue *v;
   lua_CFunction cf;
-  int m, ty;
+  int m, ty, kd;
   R->cst[pc] = JIT_ST_NONE;
   if ((op != OP_CALL && op != OP_TAILCALL) ||
       findfb(R, pc, CT(R, pc)->off, 3) != NULL) return;
   v = specval(R, pc, GETARG_A(old), 0, &ty);
-  cf = v == NULL ? NULL : ttislcf(v) ? fvalue(v) :
-       ttisCclosure(v) ? clCvalue(v)->f : NULL;
-  if (cf != NULL && (op == OP_TAILCALL || PI(R, pc)->st == JIT_ST_CALL))
+  cf = calledc(R, pc);
+  if (cf != NULL && (op == OP_TAILCALL || PI(R, pc)->st == JIT_ST_CALL)) {
     R->cst[pc] = (short)luaJ_intr_of(cf, old);
+    if (R->cst[pc] == JIT_ST_NONE && GETARG_B(old) != 0 &&
+        findfb(R, pc, GETARG_A(old), 3) == NULL &&
+        luaJ_libkeep(cf, &kd) != NULL &&
+        ((kd & 1) || (op == OP_CALL && GETARG_C(old) != 0)))
+      R->cst[pc] = JIT_ST_tm_CALL__lib;
+  }
   if (op == OP_CALL && GETARG_C(old) != 0) return;
   SET_OPCODE(*i, OP_CALL); SETARG_C(*i, 2);
   m = builtin(R, pc, 0);  /* (it may go by the name alone) */
   if ((!tmintr(R, pc) && (m == MO_NONE || m == MO_ASSERT ||
        ((ty = kind(R, pc, guessn)) != P_MATH && ty != P_MIXMM && ty != P_SETMT))) ||
       (v != NULL && (cf == NULL || (cf != R->fns[m] &&
+        R->cst[pc] != JIT_ST_tm_CALL__lib &&
         cf != luaJ_intr_cfn(CST(R, pc)))))) { *i = old; return; }
   R->open[pc] = 1;
   op = GET_OPCODE(*q);
@@ -3454,12 +3471,14 @@ static int memop (TR *R, int pc) {
   if (op == OP_CALL && R->ctxof[pc] > 0 && !builtinroom(R, pc, CALLTOP(R, pc))) return 0;
   if (R->mode == M_EMIT) {
     if ((it = t1item(R, st, pc, w)) < 0) return 0;
+    if (st == JIT_ST_tm_CALL__lib)
+      R->items[it].x1 = newexit(R, EX_GUARD, pc, pc, a, 3);
     bakemem(R, it, pc);
   }
   if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK))) R->cur[v] = ST_OK;
   for (s = lo; s < hi && s < R->nr; s++) R->cur[s] = 0;
   if (op == OP_SETUPVAL) forgetupv(R);
-  if (op == OP_CALL && setsitem(st) &&
+  if (op == OP_CALL && setsitem(R, pc) &&
       !luaJ_mutated("t2.tab.items")) {  /* another item, or none */
     noitems(R, -1); forget(R, R->itemf);
     if (R->cend) R->cur[CARRY(R)] = R->cur[CARRY(R) + 1] = 0;
@@ -3928,7 +3947,7 @@ static int unkept (TR *R, const Kept *v) {
         if (v->key == fieldkey(CT(R, pc)->p, i) &&
             !luaJ_mutated("t2.keep.field")) return 1;
         break;
-      case OP_CALL: if (!R->inl[pc] && setsitem(tmst(R, pc))) return 1; break;
+      case OP_CALL: if (!R->inl[pc] && setsitem(R, pc)) return 1; break;
       default: break;
     }
   }
@@ -6104,7 +6123,13 @@ static unsigned char *finish (TR *R) {
           hv = (uint64_t)(uintptr_t)CT(R, item->t1pc)->p->jit_entry;
         else if (rel->id == JIT_HOLE_PC0 && (item->pc0 != 0 || item->baked)) hv = item->pc0;
         else if (rel->id == JIT_HOLE_CFN && R->cst[item->srcpc] != JIT_ST_NONE)
-          hv = ADDR(luaJ_intr_cfn(R->cst[item->srcpc]));
+          hv = ADDR(calledc(R, item->srcpc));
+        else if (item->st == JIT_ST_tm_CALL__lib && rel->id == JIT_HOLE_PC1)
+          hv = ADDR(luaJ_libkeep(calledc(R, item->srcpc), &(int){0}));
+        else if (item->st == JIT_ST_tm_CALL__lib && rel->id == JIT_HOLE_RB)
+          hv = GETARG_B(R->code[item->srcpc]) * sizeof(StackValue);
+        else if (item->st == JIT_ST_tm_CALL__lib && rel->id == JIT_HOLE_C)
+          hv = (uint64_t)GETARG_C(R->code[item->srcpc]);  /* (it may have been open) */
         else if (rel->id == JIT_HOLE_KO) hv = item->ko;
         else if (item->baked && rel->id == JIT_HOLE_B) hv = item->bn[0].off;
         else if (item->baked && rel->id == JIT_HOLE_C) hv = item->bn[0].lsz;

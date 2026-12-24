@@ -191,9 +191,9 @@
 */
 typedef struct JitHint {
   const Node *node; unsigned mask;
-  unsigned hash[12];  /* of the names of types, then: */
+  unsigned hash[13];  /* of the names of types, then: */
 } JitHint;
-enum { NM_INTEGER = 9, NM_FLOAT, NM_META };  /* 'name', ljit_r_intr.c */
+enum { NM_INTEGER = 9, NM_FLOAT, NM_META, NM_TOSTRING };  /* 'name', ljit_r_intr.c */
 #define JIT_HINTSIZE	8	/* log2 of the smallest size */
 
 LUAI_FUNC void luaJ_initstate (lua_State *L);
