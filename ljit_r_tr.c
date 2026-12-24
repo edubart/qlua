@@ -192,12 +192,16 @@ static int maxregs (int n) {
 enum { K_NEXT, K_NODE, K_STUB, K_EXIT, K_ITEM, K_ABS };
 typedef struct Ref { int kind; int v; const void *abs; } Ref;
 
+/* where a closure has its upvalue 'n' */
+#define UPVOFF(n)  \
+  ((uint32_t)(offsetof(LClosure, upvals) + (size_t)(n) * sizeof(UpVal *)))
+
 typedef struct Item {
   int st;
   Ref cont, target, x0, skip, xt, post, x1, x2;
   uint32_t ra, rb, a;
   int kc;              /* pool index or -1 */
-  uint32_t uvb, cs;
+  uint32_t uvb, cs;    /* uvb: UPVOFF */
   uint32_t ko;         /* hole KO */
   int pushed;          /* 'base' is that of the inlined callee */
   int t1pc;            /* value holes are those of tier 1 at this pc, or -1 */
@@ -1707,8 +1711,7 @@ static int storeslot (TR *R, int ty, int reg, int slot) {
 static int upvitem (TR *R, int st, int s) {
   int it = newitem(R, st);
   if (it >= 0)
-    R->items[it].uvb = (uint32_t)(offsetof(LClosure, upvals) +
-                                  (size_t)(s - R->nr) * sizeof(UpVal *));
+    R->items[it].uvb = UPVOFF(s - R->nr);
   return it;
 }
 
@@ -3946,7 +3949,7 @@ static int lowgetupval_c (TR *R, int pc) {
                  : newitem(R, stidx("t2_up%c_c_%d", TYC(ty), d));
     if (!exititem(R, it, w)) return 0;
     R->items[it].rb = (uint32_t)f * sizeof(StackValue);
-    R->items[it].a = (uint32_t)GETARG_B(i);
+    R->items[it].uvb = UPVOFF(GETARG_B(i));
     if (ty != 0 && !stdef(R, a, ty, d)) return 0;
   }
   if (ty == 0) R->cur[a] = 0;
@@ -4016,7 +4019,7 @@ static int uptslot (TR *R, int pc) {
     it = slotitem(R, stidx("t2_upt_c_%d", d), 0);
     if (!exititem(R, it, newslow(R, pc, 0))) return -2;
     R->items[it].rb = (uint32_t)f * sizeof(StackValue);
-    R->items[it].a = (uint32_t)b;
+    R->items[it].uvb = UPVOFF(b);
     setreg(R, k, TY_TAB, 0);
   }
   return k;
@@ -4051,8 +4054,7 @@ static int lowgetglob (TR *R, int pc) {
                                                    : JIT_ST_tm_blib, a);
     if (!exititem(R, it, w)) return 0;
     if (in) R->items[it].rb = (uint32_t)f * sizeof(StackValue);
-    R->items[it].uvb = (uint32_t)(offsetof(LClosure, upvals) +
-                                  (size_t)GETARG_B(i) * sizeof(UpVal *));
+    R->items[it].uvb = UPVOFF(GETARG_B(i));
     bake(R, it, bakedsite(R, pc), &KT(R, pc)[GETARG_C(i)]);
     if (two) {
       uint32_t nc = bakedsite(R, pc + 1);
@@ -4173,7 +4175,7 @@ static int lowsetupval_c (TR *R, int pc) {
              : slotitem(R, JIT_ST_t2_setupm, a);
     if (!exititem(R, it, w)) return 0;
     R->items[it].rb = (uint32_t)f * sizeof(StackValue);
-    R->items[it].a = (uint32_t)GETARG_B(i);
+    R->items[it].uvb = UPVOFF(GETARG_B(i));
   }
   forgetupv(R);
   return fall(R, pc + 1);
@@ -5164,6 +5166,7 @@ static unsigned char *finish (TR *R) {
           case JIT_HOLE_RB: hv = item->rb; break;
           case JIT_HOLE_A: case JIT_HOLE_B: hv = item->a; break;
           case JIT_HOLE_UVB: hv = item->uvb; break;
+          case JIT_HOLE_FSIZE: hv = (uint64_t)R->nr * sizeof(StackValue); break;
           case JIT_HOLE_CALLST: hv = item->cs; break;
           case JIT_HOLE_PC0: hv = item->pc0; break;
           case JIT_HOLE_PC1: hv = item->pc1; break;
