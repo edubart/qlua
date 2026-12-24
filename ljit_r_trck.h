@@ -841,7 +841,9 @@ static void cknolayouts (Ck *K, CkSt *S, int had) {
     uintptr_t k = S->f[i].fn - FNLAYOUT;
     if (k < (uintptr_t)K->R->nlayout) {
       const Layout *y = &K->R->layout[k];
-      if (y->ty == LY_TPL || y->ty == LY_UPS || (y->ty == 0 && y->key != NULL))
+      if (y->ty == LY_TPL || y->ty == LY_UPS || y->ty == LY_SELF ||
+          y->ty == LY_CI ||
+          (y->ty == 0 && y->key != NULL))
         continue;
     }
     if (SETSFIELD(in) && k < (uintptr_t)K->R->nlayout) {
@@ -1075,9 +1077,21 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   if (t->t1pc >= 0) ck(S->base == (t->pushed ? CT(R, t->t1pc)->off : 0), "base", 0);
   ckbuiltin(K, S);
   if (t->t1pc >= 0 && !S->t1call) cktop(K, S, t->t1pc);
-  if (t->t1pc >= 0 && (nm[0] != 't' || nm[2] != '_')) {  /* tier 1's: any effect */
+  if (IS("tr_call")) {  /* (or tr_callself) */
+    Proto *p = nm[7] ? R->p : R->ctx[R->ctxof[K->pc] - 1].p;
+    ck(S->room, "room not checked", ra);
+    ck(b - 1 >= p->numparams, "missing arguments", b);
+    ck(knownfn(S, B[a], FNLAYOUT + (uintptr_t)
+         layoutof(R, 0, p, nm[7] ? LY_SELF : 0)), "function not checked", ra);
+    if (nm[7]) S->mem[a] = B[a];  /* (stores it) */
+  }
+  l = IS("tr_call") || (IS("CALL__post") &&
+        knownfn(S, V_ROOM, FNLAYOUT + (uintptr_t)layoutof(R, 0, NULL, LY_CI)));
+  if (IS("tr_call") ||
+      (t->t1pc >= 0 && (nm[0] != 't' || nm[2] != '_'))) {  /* tier 1's: any effect */
     int isret = op == OP_RETURN1 ? a + 1 : op == OP_RETURN && GETARG_B(i) &&
                 !GETARG_k(i) ? a + GETARG_B(i) - 1 : op == OP_RETURN0 ? a : 0;
+    ck(S->reg[6] == 0 || S->reg[6] == V_STALE, "ci is not in its register", 0);
     for (s = 0; s < R->nf; s++)
       ck(S->mem[s] == B[s] || !cklive(K, B, K->pc, s, 0) ||
          ((s < a || s >= isret) && (isret || op == OP_RETURN0) && ckwas(R, B[s])),
@@ -1085,7 +1099,9 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     for (s = 0; s < ROOM(R); s++)
       S->mem[s] = S->L[0][s] = S->L[1][s] = S->L[2][s] = vnew(K->pc, 256 + s);
     memset(S->reg, 0, sizeof(S->reg)); memset(S->out, 0, sizeof(S->out));
-    S->nf = S->room = S->top = 0; S->t1call = 1; *J = *S; return;
+    S->nf = S->room = S->top = 0; S->t1call = 1;
+    if (l) know(K, S, V_ROOM, 0, FNLAYOUT + (uintptr_t)layoutof(R, 0, NULL, LY_CI));
+    *J = *S; return;
   }
   p = strrchr(nm, '_');  /* the last register, and the one before it */
   p = (p != NULL) ? p + 1 : nm;
@@ -1293,6 +1309,11 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     cknomm(K, S);
   }
   else if (IS("tr_upok")) S->out[up] = 1;
+  else if (IS("tr_upself")) {
+    S->out[up] = 1;
+    know(K, S, S->mem[up], 0, FNLAYOUT + (uintptr_t)layoutof(R, 0, R->p, 0));
+    know(K, S, S->mem[up], 0, FNLAYOUT + (uintptr_t)layoutof(R, 0, R->p, LY_SELF));
+  }
   else if (IS("tr_movup") || IS("tr_chkfnu")) {
     ck(S->out[up], "upvalue may be a slot", up);
     ck(S->room || nm[3] == 'm', "room not checked", up);
@@ -1300,7 +1321,11 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     else know(K, S, S->mem[up], 0, ckfn(R, t));
   }
   else if (IS("tr_room")) {
+    for (s = 1; s < R->nctx; s++)
+      ck((nm[7] != 's' && nm[7] != 'n') || R->ctx[s].p == R->p, "Protos not checked", s);
     ck(t->pc1 == (uintptr_t)&R->r->entry, "Protos not checked", 0);
+    ck(nm[7] != 'n' || knownfn(S, V_ROOM, FNLAYOUT + (uintptr_t)
+         layoutof(R, 0, NULL, LY_CI)), "no CallInfo checked", 0);
     for (s = 1; s < R->nctx; s++)
       ck(!R->ctx[s].mm || nm[7] == 'c', "C calls not checked", s);
     S->room = 1;
@@ -1611,7 +1636,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
     for (k = 0; k < 32; k++) {
       Ref *r = (seen & 1u << k) ? holeref(t, k) : NULL;
       CkSt *N; int d, slow, m;
-      if (r == NULL) continue;
+      if (r == NULL || (k == JIT_HOLE_TARGET && !strcmp(nm, "tr_callself"))) continue;
       slow = r->kind == K_EXIT && r->v >= 0 && (R->exits[r->v].kind >= EX_SLOW ||
              (R->exits[r->v].kind == EX_GUARD && R->exits[r->v].tpc == K->pc &&
               R->exits[r->v].hoist != 1));
