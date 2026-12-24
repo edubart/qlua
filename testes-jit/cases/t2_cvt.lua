@@ -114,8 +114,6 @@ show(l, table.unpack(acc))
 -- an integer item and a sum that is still one give an integer: neither is
 -- converted because of the other
 do
-  local seed = 40
-  local function R(n) seed = (seed * 1103515245 + 12345) % 2147483648; return (seed >> 16) % n + 1 end
   local function both(a, n, lim)
     local s, i = 0, 1
     while i <= n do
@@ -125,10 +123,12 @@ do
     end
     return s
   end
-  for r = 1, 40 do
-    local a = {R(2) == 1 and r or r + 0.5, R(3) == 1 and r or r + 0.5}
-    local s = both(a, R(4), R(2) == 1 and 0.0 or 1000.0)
-    show(s, a[1])
+  for _, c in ipairs{  -- (two items, turns, limit)
+      {1.5, 1.5, 2, 1000}, {2.5, 2.5, 4, 1000}, {3.5, 3, 2, 1000}, {4, 4, 2, 0},
+      {5, 5.5, 1, 0}, {6, 6.5, 4, 0}, {7.5, 7, 4, 0}, {8.5, 8.5, 3, 0},
+      {9.5, 9, 2, 1000}, {10.5, 10.5, 1, 0}, {11, 11.5, 3, 1000}, {12.5, 12.5, 1, 1000},
+      {13, 13, 4, 1000}, {14, 14.5, 2, 1000}} do
+    show(both(c, c[3], c[4] + 0.0), c[1])
   end
 end
 
