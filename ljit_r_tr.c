@@ -266,7 +266,13 @@ typedef uint64_t Facts;
 #define LY_NONEW	15	/* a metatable without '__newindex' */
 #define LY_KEY		16
 #define LY_UPVAL	17
-#define LY_ROOM		18	/* (and the next ones: + depth) */
+#define LY_IS		18	/* the string, or the closure, 'key' itself */
+#define LY_MM		19	/* an object without 'key', and the function 'cl'
+				   of its metatable for the event 'nc' */
+#define LY_GET		20	/* (of ROOM) upvalue 'nc' of the closure 'key2'
+				   is a table where 'key' has the closure 'cl' */
+#define LY_FROM		21	/* what upvalue 'nc' of the closure 'key' has */
+#define LY_ROOM		22	/* (and the next ones: + depth) */
 typedef struct Layout {
   uint32_t nc; int ty; const void *key, *key2; const LClosure *cl;
   int pc;              /* LY_GLOBAL, LY_METHOD: where it was looked up first */
@@ -2406,8 +2412,7 @@ static void factsafter (TR *R) {
   if (op == OP_GETUPVAL && !R->ctxof[pc] && GET_OPCODE(R->code[pc + 1]) == OP_SELF)
     f |= FACT(layoutof(R, (uint32_t)b, R->p, LY_UPVAL));  /* ('lowself') */
   if (f) R->facts[a + (op == OP_SELF)] = f;
-  if (op == OP_SELF || op == OP_GETTABUP || op == OP_NEWTABLE)
-    R->facts[a] = R->selff;
+  if (R->selff) R->facts[a] = R->selff;
   if (R->isdiv >= 0) R->facts[a] |= FACT(R->isdiv);
   if (op == OP_FORPREP && !luaJ_mutated("t2.fact.loop")) noitems(R, a);
 }
@@ -2622,7 +2627,9 @@ static void forgetupv (TR *R) {
   Facts f = 0;
   int s;
   for (s = 0; s < R->nlayout; s++)  /* (what is known through one) */
-    if (R->layout[s].ty == LY_UPVAL && !luaJ_mutated("t2.upv.what")) f |= FACT(s);
+    if ((R->layout[s].ty == LY_UPVAL && !luaJ_mutated("t2.upv.what")) ||
+        (R->layout[s].ty == LY_FROM && !luaJ_mutated("t2.get.upv")))
+      f |= FACT(s);  /* (those of ROOM, as LY_GET, go in 'wrslots') */
     else if ((R->layout[s].ty == LY_METHOD ||
          (R->layout[s].ty == LY_GLOBAL && !luaJ_mutated("t2.glob.upv"))) &&
         R->layout[s].nc != 0) f |= FACT(s);
@@ -3500,7 +3507,12 @@ static void bakemem (TR *R, int it, int pc) {
 
 static int foundmethod (TR *R, int pc);
 static int foundglob (TR *R, int pc);
+static int factof (TR *R, int s, int ty);
+static int setconst (TR *R, int a, const TValue *v);
+static int getfact (TR *R, int pc, uint32_t b, const void *cl, const LClosure **g);
+static int isclosure (TR *R, int s, const LClosure *cl, Ref w);
 static int builtinroom (TR *R, int pc, int top);
+static int deffn (TR *R, int a, uint64_t fn, int st);
 
 /* some table, no new copy of a template, gets any value at the string key 'k'
    (NULL: at some key): only globals with other names stay known, and other
@@ -3515,12 +3527,13 @@ static void keyset (TR *R, const void *k, int had) {
     const Layout *y = &R->layout[i];
     if (y->ty == LY_TPL || y->ty == LY_INT ||  /* (not that table) */
         y->ty == LY_UPS || y->ty == LY_SELF || y->ty == LY_CI ||
+        y->ty == LY_IS || y->ty == LY_FROM ||
         (y->ty == 0 && y->key != NULL)) keep |= FACT(i);
     if (k == NULL) continue;
     if (y->ty == LY_NONEW) keep |= FACT(i);  /* (a metamethod: NULL) */
-    if ((y->ty == LY_GLOBAL || y->ty == LY_CLASS ||
-         (y->ty == LY_METHOD && y->nc == 0)) && ((y->key != k && y->key2 != k) ||
-                               luaJ_mutated("t2.fact.name"))) keep |= FACT(i);
+    if ((y->ty == LY_GLOBAL || y->ty == LY_CLASS || y->ty == LY_MM ||
+         y->ty == LY_GET || (y->ty == LY_METHOD && y->nc == 0)) &&
+        ((y->key != k && y->key2 != k) || luaJ_mutated("t2.fact.name"))) keep |= FACT(i);
     if (y->ty == LY_KEY && (had || luaJ_mutated("t2.fact.new"))) keep |= FACT(i);
     if (had && ISTYPED(y) && (y->key != k || luaJ_mutated("t2.fact.field")))
       keep |= FACT(i);
@@ -3545,6 +3558,10 @@ static int memop (TR *R, int pc) {
               TYPE(R->cur[a + 1]) == TY_INT &&
               (TYPE(R->cur[a + 2]) == TY_INT || luaJ_mutated("t2.for.index")));
   Ref w = ref(K_NEXT, 0);
+  const LClosure *g;
+  int get = op == OP_GETTABLE ? factof(R, GETARG_B(i), LY_FROM) : MAXFACTS;
+  if (get < MAXFACTS)
+    get = getfact(R, pc, R->layout[get].nc, R->layout[get].key, &g);
   if (st < 0) return bridge(R, pc);
   if (op >= OP_SETTABUP && op <= OP_SETFIELD && !luaJ_mutated("t2.fact.tmset"))
     keyset(R, SETSFIELD(i) ? fieldkey(CT(R, pc)->p, i) : NULL, 0);
@@ -3599,6 +3616,12 @@ static int memop (TR *R, int pc) {
       slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
   if (op == OP_SELF && !foundmethod(R, pc)) return 0;
   if (op == OP_GETTABUP && !foundglob(R, pc)) return 0;
+  if (get < MAXFACTS) {
+    R->facts[a] = 0;  /* (it was the table) */
+    if (!isclosure(R, a, g, newexit(R, EX_GUARD, pc + 1, pc, a, 0))) return 0;
+    R->selff = R->facts[a];
+    newfact(R, ROOM(R), get);
+  }
   return t1edges(R, pc, it, w, 0);
 }
 
@@ -4636,6 +4659,68 @@ static int foundmm (TR *R, int pc, const Ctx *c, int s, int f, int n) {
   return chkups(R, pc, c, f, f);
 }
 
+/* slot 's' gets the closure 'cl' */
+static int setclosure (TR *R, int s, const LClosure *cl) {
+  if (!deffn(R, s, ADDR(cl), JIT_ST_tr_setcl)) return 0;
+  newfact(R, s, layoutof(R, 0, cl->p, 0));
+  newfact(R, s, layoutof(R, 0, cl, LY_IS));
+  return 1;
+}
+
+/* the function in slot 's' (in memory) is the closure 'cl' */
+static int isclosure (TR *R, int s, const LClosure *cl, Ref w) {
+  Item *t;
+  if (!luaJ_mutated("t2.get.fn")) {
+    if (!(t = chk(R, JIT_ST_tr_chkcl, s, w))) return 0;
+    t->pc0 = ADDR(cl->p); t->pc1 = ADDR(cl);
+  }
+  newfact(R, s, layoutof(R, 0, cl->p, 0));
+  newfact(R, s, layoutof(R, 0, cl, LY_IS));
+  return 1;
+}
+
+/* the closure that the access at 'pc', of a constant key that is not in the object, is
+   expected to call ('c'), or NULL; that as a fact about the object in '*is' */
+#define MMKT(R,pc)	(&KT(R, pc)[ISMMSET((R)->code[pc]) ?  \
+			 GETARG_B((R)->code[pc]) : GETARG_C((R)->code[pc])])
+static const LClosure *mmclosure (TR *R, int pc, const Ctx *c, int *is) {
+  Instruction i = R->code[pc];
+  int ty, set = ISMMSET(i);
+  const TValue *v = specval(R, pc, MMOBJ(i), 0, &ty);
+  if (v == NULL || !ttistable(v) || hvalue(v)->metatable == NULL ||
+      findfb(R, pc, c->off - 1, 0) != NULL ||
+      mmnodeof(hvalue(v)->metatable,
+               G(R->L)->tmname[set ? TM_NEWINDEX : TM_INDEX], &v) == 0 ||
+      !ttisLclosure(v) || clLvalue(v)->p != c->p) return NULL;
+  *is = layoutcl(R, (uint32_t)set, gcvalue(MMKT(R, pc)), NULL, LY_MM, clLvalue(v));
+  return (*is < MAXFACTS) ? clLvalue(v) : NULL;
+}
+
+/*
+** Tables of functions in upvalues, as getters are kept: 'local g = getters[k]',
+** where 'k' is known to be a constant.  What it gives is compared with the closure
+** expected, and from then on is a fact about the running, inlined closure.
+*/
+
+/* the fact of kind 'ty' about slot 's', or MAXFACTS */
+static int factof (TR *R, int s, int ty) {
+  Facts f;
+  for (f = R->facts[srcof(R, s)]; f; f &= f - 1)
+    if (R->layout[__builtin_ctzll(f)].ty == ty) return __builtin_ctzll(f);
+  return MAXFACTS;
+}
+
+/* that fact for the GETTABLE at 'pc' of what upvalue 'b' of the closure 'cl' has,
+   or MAXFACTS; the closure in '*g' */
+static int getfact (TR *R, int pc, uint32_t b, const void *cl, const LClosure **g) {
+  int a = GETARG_A(R->code[pc]), k = factof(R, GETARG_C(R->code[pc]), LY_IS), ty;
+  const TValue *v;
+  if (k == MAXFACTS || findfb(R, pc, a, 0) != NULL ||
+      (v = specdef(R, pc, 0, &ty)) == NULL || !ttisLclosure(v)) return MAXFACTS;
+  *g = clLvalue(v);
+  return layoutcl(R, b, R->layout[k].key, cl, LY_GET, *g);
+}
+
 /*
 ** '__index' functions.  A SELF or GETFIELD of a key that is not in the object,
 ** whose metatable has a Lua function as '__index', continues in the code of
@@ -4648,11 +4733,17 @@ static int lowmm (TR *R, int pc) {
   Instruction i = R->code[pc];
   Ctx *c = &R->ctx[R->inl[pc]];
   int a = GETARG_A(i), b = MMOBJ(i), f = c->off - 1, m, k = 0, set = ISMMSET(i);
-  int reg = MMREGK(i);  /* is the key in a slot? */
+  int reg = MMREGK(i), is = MAXFACTS;  /* is the key in a slot? */
+  const LClosure *cl = reg ? NULL : mmclosure(R, pc, c, &is);
   Item *t;
   if (!R->cur[ROOM(R)] && !room(R, luaJ_mutated("t2.call.valid"))) return 0;
   /* first (the object may be in one of them: a dead frame was there) */
   if (!luaJ_mutated("t2.mm.frame") && !killslots(R, f, f + 3 + set)) return 0;
+  if (cl != NULL && hasfact(R, srcof(R, b), is)) {
+    if (!setclosure(R, f, cl) || !setconst(R, f + 2, MMKT(R, pc)) ||
+        !chkups(R, pc, c, f, f)) return 0;
+    goto found;
+  }
   if ((m = memof(R, b)) < 0 || (reg && (k = memof(R, MMKEY(i))) < 0) ||
       !(t = chk(R, reg ? JIT_ST_tr_mmindexk : JIT_ST_tr_mmindex, f,
                 leavenode(R, pc)))) return 0;
@@ -4662,11 +4753,14 @@ static int lowmm (TR *R, int pc) {
   t->pc1 = reg ? SLOTS(k) : ADDR(KEYOF(R, pc));
   R->cur[f + 2] = 0;
   if (!foundmm(R, pc, c, srcof(R, b), f, 3 + set)) return 0;
-  if (set && GETARG_k(i)) {
-    R->cur[f + 3] = 0;
-    if (!(t = put(R, JIT_ST_tr_setk, f + 3))) return 0;
-    t->pc0 = ADDR(&KT(R, pc)[GETARG_C(i)]);
+  if (cl != NULL) {
+    if (!isclosure(R, f, cl, newexit(R, EX_GUARD, pc, pc, f, 0))) return 0;
+    newfact(R, srcof(R, b), is);
   }
+ found:
+  if (cl != NULL)
+    newfact(R, f + 2, layoutof(R, 0, gcvalue(MMKT(R, pc)), LY_IS));
+  if (set && GETARG_k(i) && !setconst(R, f + 3, &KT(R, pc)[GETARG_C(i)])) return 0;
   if (!copyslot(R, f + 1, b) || (reg && !copyslot(R, f + 2, MMKEY(i))) ||
       (set && !GETARG_k(i) && !copyslot(R, f + 3, GETARG_C(i))) ||
       (GET_OPCODE(i) == OP_SELF && !copyslot(R, a + 1, b))) return 0;
@@ -5145,6 +5239,20 @@ static int lowgetupval_c (TR *R, int pc) {
   Item *t;
   Ref w;
   int ty = desttype(R, pc, a), k = -1, r;
+  const LClosure *g;
+  int is = factof(R, f, LY_IS);
+  if (is < MAXFACTS) {
+    const void *cl = R->layout[is].key;
+    Instruction j = R->code[pc + 1];
+    if (GET_OPCODE(j) == OP_GETTABLE && R->plan[pc + 1] == P_TM && GETARG_A(j) == a &&
+        GETARG_B(j) == a && GETARG_C(j) != a &&
+        hasfact(R, ROOM(R), getfact(R, pc + 1, (uint32_t)GETARG_B(i), cl, &g))) {
+      if (!setclosure(R, a, g)) return 0;
+      R->selff = R->facts[a];
+      return fall(R, pc + 2);
+    }
+    is = layoutof(R, (uint32_t)GETARG_B(i), cl, LY_FROM);
+  }
   if (ty == TY_TAB) ty = 0;
   if (ty != 0) k = upslot(R, pc, GETARG_B(i), W_NUM, R->loop[pc]);
   if (k >= 0 && (R->cur[k] & ST_REG) && TYPE(R->cur[k]) == ty) {
@@ -5162,7 +5270,7 @@ static int lowgetupval_c (TR *R, int pc) {
   if (k >= 0 && (r = setreg(R, k, ty, 0)) >= 0 && R->mode == M_EMIT &&
       !movereg(R, ty, r, d)) return 0;
   if (R->mode == M_EMIT && ty != 0 && !stdef(R, a, ty, d)) return 0;
-  if (ty == 0) R->cur[a] = 0;
+  if (ty == 0) { R->cur[a] = 0; R->selff = FACT(is); }
   return fall(R, pc + 1);
 }
 
@@ -6028,7 +6136,12 @@ static int lower (TR *R, int n) {
     case P_CLOSE: return lowclose(R, pc);
     case P_GETGLOB: return lowgetglob(R, pc);
     case P_NEWT: return lownewt(R, pc);
-    default: return op == OP_SELF ? lowself(R, pc) : memop(R, pc);
+    default:
+      if (op == OP_TEST && factof(R, a, LY_IS) < MAXFACTS) {  /* (it is not false) */
+        int t = wayof(R, pc, 1);
+        return t > pc ? fall(R, t) : jumpback(R, t);
+      }
+      return op == OP_SELF ? lowself(R, pc) : memop(R, pc);
   }
 }
 
