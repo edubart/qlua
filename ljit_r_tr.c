@@ -898,7 +898,7 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
 /* is the TFORCALL at 'pc' of a loop over 'ipairs'?  (And the call before it,
    if it is here, that of 'ipairs' with one argument.)  2: with 'next' */
 static int isipairs (TR *R, int pc) {
-  int q, a = GETARG_A(R->code[pc]), ty;
+  int q, a = GETARG_A(R->code[pc]), ty, d;
   const TValue *v;
   if (GETARG_C(R->code[pc]) > 2 || findfb(R, pc, a, 3) != NULL) return 0;
   for (q = pc - 1; q > R->h; q--)
@@ -906,10 +906,14 @@ static int isipairs (TR *R, int pc) {
         tgt(R, q, JIT_HOLE_TARGET) == pc) {
       Instruction i = R->code[--q];
       if (GET_OPCODE(i) != OP_CALL || GETARG_A(i) != a || GETARG_B(i) != 2 ||
-          (v = specval(R, q, a, 0, &ty)) == NULL || !ttislcf(v) ||
-          findfb(R, q, a, 3) != NULL) return 0;
-      if (fvalue(v) == luaJ_pairs) return 2 * (R->ctxof[pc] == 0);
-      return R->ipair[q] = (fvalue(v) == luaJ_ipairs);
+          (v = specval(R, q, a, 0, &ty)) == NULL || !ttislcf(v)) return 0;
+      ty = (fvalue(v) == luaJ_ipairs) ? 1 :
+           2 * (fvalue(v) == luaJ_pairs && R->ctxof[pc] == 0);
+      v = (ty == 2) ? specval(R, q, a + 1, 0, &d) : NULL;
+      if (v != NULL && ttistable(v) && hvalue(v)->metatable != NULL) return ty;
+      if (findfb(R, q, a, 3) == NULL) R->ipair[q] = (unsigned char)ty;
+      else if (ty == 1) return 0;  /* ('pairs' may just find a metatable) */
+      return ty;
     }
   v = frameval(R, a);
   return v == NULL || !ttislcf(v) ? 0 : fvalue(v) == luaJ_ipairsaux ? 1 :
@@ -5981,20 +5985,24 @@ static int lowmath (TR *R, int pc) {
 
 
 /*
-** Loops over 'ipairs'.  The call of 'ipairs' with the TFORPREP, and TFORCALL with
+** Loops over 'ipairs'.  The call of 'ipairs' (or of 'pairs', with a table that
+** has no metatable) with the TFORPREP, and TFORCALL with
 ** TFORLOOP, are one instruction each.  The item after the index is loaded as by a
 ** GETTABLE; when there is none, and no metatable, the loop ends (tm_ipnext).
 ** Until the index is stepped tier 1 can do all of it again.
 */
 
 static int lowipcall (TR *R, int pc) {
-  int a = GETARG_A(R->code[pc]);
+  int a = GETARG_A(R->code[pc]), k, next = R->ipair[pc] == 2;
   Ref w;
   Opnd z;
   opimm(&z, 0);
-  if (!chkcall(R, pc, pc, luaJ_ipairs, &w) || !setfn(R, a, luaJ_ipairsaux)) return 0;
+  if (!chkcall(R, pc, pc, next ? luaJ_pairs : luaJ_ipairs, &w)) return 0;
+  if (next && ((k = memof(R, a + 1)) < 0 ||
+               !chk(R, JIT_ST_tr_nomt, k, newguard(R, pc, 3)))) return 0;
+  if (!setfn(R, a, next ? luaJ_next : luaJ_ipairsaux)) return 0;
   R->facts[a] = R->selff;
-  return setnil(R, a + 2) && setnum(R, a + 3, &z) &&
+  return setnil(R, a + 2) && (next ? setnil(R, a + 3) : setnum(R, a + 3, &z)) &&
          fall(R, tgt(R, pc + 1, JIT_HOLE_TARGET));
 }
 
