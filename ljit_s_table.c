@@ -51,10 +51,16 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmslow (lua_State *L, CallInfo *ci,
 /* 'ci->top' of the instruction's function, which may be inlined ('ci' is
    the region's) */
 #define T_CITOP	((StkId)((char *)base + JIT_U32(FSIZE)))
-/* (the store is idempotent: tier 1 does it again, with the barrier) */
+/* ('luaC_barrierback_' in line: no exit, and no registers lost) */
 #define T_BARRIERNEXT(h,vt,vv)  \
-  { if (((vt) & BIT_ISCOLLECTABLE) && isblack(h) && iswhite((vv).gc))  \
-      JIT_GOTO(X0);  \
+  { if (((vt) & BIT_ISCOLLECTABLE) && jit_unlikely(isblack(h)) &&  \
+        jit_unlikely(iswhite((vv).gc)) && !JIT_MUTATED("t2.table.barrier")) {  \
+      if (getage(h) != G_TOUCHED2) {  /* not in a gray list? */  \
+        (h)->gclist = G(L)->grayagain; G(L)->grayagain = obj2gco(h);  \
+      }  \
+      resetbits((h)->marked, bitmask(BLACKBIT) | WHITEBITS);  \
+      if (isold(h)) setage(h, G_TOUCHED1);  \
+    }  \
     JIT_NEXT(); }
 #else
 #define T_CITOP	(ci->top.p)
