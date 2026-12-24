@@ -76,16 +76,30 @@ static int hashfull (const Table *t) {
   return 1;
 }
 
+/* would the strings of a full hash part, put in again one after the other
+   ('reinserthash', ltable.c), come to the nodes they have?  (All but the last
+   are at their main positions, and the last gets what is left.) */
+static int hashstays (const Table *t) {
+  int i;
+  for (i = 0; i < (int)sizenode(t) - 1; i++) {
+    const Node *n = gnode(t, i);
+    if (!keyisshrstr(n) ||
+        !ok("place", lmod(keystrval(n)->hash, sizenode(t)) == (unsigned)i))
+      return 0;
+  }
+  return 1;
+}
+
 /*
 ** t[n + 1] = v, 'n' the size of the array part, when all its items have
 ** a value and 't' has neither a '__newindex' nor place in its hash part:
 ** does what 'luaV_finishset' does, without 'rehash' (ltable.c) counting the
 ** keys.  Keys 1 to n + 1 being all there, 'computesizes' would choose the
 ** smallest power of 2 that holds them, and a hash part of the size it has
-** ('hashfull').  Allocates and frees as 'luaH_resize' (ltable.c) does; a
-** new hash part of one node would be equal to the old one.  Returns 0,
-** having done nothing, in any other case.  (A hot function of its own:
-** GCC does not vectorize the loop inside its cold caller.)
+** ('hashfull').  Allocates and frees as 'luaH_resize' (ltable.c) does,
+** but for a new hash part that would be equal to the old one ('hashstays').
+** Returns 0, having done nothing, in any other case.  (A hot function of its
+** own: GCC does not vectorize the loop inside its cold caller.)
 */
 __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
                     const TValue *o, lua_Integer key, const TValue *v) {
@@ -118,7 +132,7 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
     sethvalue2s(L, L->top.p, t);  /* as luaV_finishset ('t' is in 'ra' too) */
   L->top.p++;
   size = (n == 0) ? 1u : 2u << (31 - __builtin_clz(n));  /* > n */
-  if (sizenode(t) > 1) {
+  if (sizenode(t) > 1 && !hashstays(t)) {
     luaH_resize(L, t, size, sizenode(t));
     L->top.p--;
     goto store;
