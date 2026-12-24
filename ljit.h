@@ -211,6 +211,11 @@ LUAI_FUNC void luaJ_interp (lua_State *L, CallInfo *ci);
 LUAI_FUNC void luaJ_mmreturned (lua_State *L, CallInfo *ci);
 LUAI_FUNC void luaJ_mmunwind (lua_State *L);
 
+/* a new state makes the names after the reserved words */
+#if defined(lstate_c)
+#define luaX_init(L)	(luaX_init(L), luaJ_initnames(L))
+#endif
+
 #define luaJ_freeproto(L,p)  { if ((p)->jit) luaJ_freeproto_(L, p); }
 
 
