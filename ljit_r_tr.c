@@ -1474,7 +1474,7 @@ static int upvitem (TR *R, int st, int s) {
 /* load slot (or upvalue) 's' into 'reg'; 'known': its tag is known */
 static int loaditem (TR *R, int s, int ty, int known, int reg) {
   if (s >= R->nr) return upvitem(R, stidx("tm_getup%c_%d", TYC(ty), reg), s);
-  return slotitem(R, stidx("t2_l%c%c_%d", "dm"[known], TYC(ty), reg), s);
+  return slotitem(R, stidx("t2_l%c%c_%d", "dm"[known != 0], TYC(ty), reg), s);
 }
 
 /* (EMIT) the value of 'b', a slot or upvalue, into the memory of slot 'k' */
@@ -3234,13 +3234,29 @@ static int lowself (TR *R, int pc) {
   return fall(R, pc + 1);
 }
 
+/* 'tabopnd' for a field: a table without a register, or what may be one,
+   goes through the scratch register */
+static int fieldopnd (TR *R, int pc, int a, int dst, int *t) {
+  int s, ty, it;
+  if (!tabopnd(R, a, dst, t)) return 0;
+  s = srcof(R, a); ty = TYPE(R->cur[s]);
+  if (*t >= 0 || s >= R->nr || (R->cur[s] & ST_REG) || (ty && ty != TY_TAB))
+    return 1;
+  if (R->mode == M_EMIT &&
+      ((it = loaditem(R, s, TY_TAB, ty, ISCR)) < 0 ||
+       (!ty && !exititem(R, it, newslow(R, pc, 0))))) return 0;
+  R->cur[s] = TY_TAB;
+  *t = ISCR;
+  return 1;
+}
+
 static int lowgetfield (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), ty, t, it;
   uint32_t nc = bakedsite(R, pc);
   char ks[24];
   if (nc == 0) return memop(R, pc);
-  if (!tabopnd(R, fieldtab(R, i), a, &t)) return 0;
+  if (!fieldopnd(R, pc, fieldtab(R, i), a, &t)) return 0;
   if (t < 0) return memop(R, pc);
   ty = desttype(R, pc, a);
   snprintf(ks, sizeof(ks), "_%d", t);
@@ -3326,7 +3342,7 @@ static int lowsetfield (TR *R, int pc) {
   Opnd v;
   if (tplof(R, pc) != NULL) return lowctor(R, pc);
   if (nc == 0) return memop(R, pc);
-  if (!tabopnd(R, h, -1, &t)) return 0;
+  if (!fieldopnd(R, pc, h, -1, &t)) return 0;
   if (t < 0) return memop(R, pc);
   v.reg = -1; v.ty = 0;
   if (inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB) {

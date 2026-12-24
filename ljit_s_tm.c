@@ -354,8 +354,8 @@ JIT_STENCIL(blkf_7_##t) {  \
   JIT_GOTO(X0); }
 #define BKCS(r)  \
   BKC(f, r, LUA_VNUMFLT) BKC(i, r, LUA_VNUMINT) BKC(t, r, ctb(LUA_VTABLE))
-EACHR(BKCS)
-EACHR(BLF)
+EACHI(BKCS)
+EACHI(BLF)
 #define BKA(d,t,nm,ASSIGN)  \
 JIT_STENCIL(nm##_##d##_##t) {  \
   TValue *v = gval(BK_NODE(PH(t))); ASSIGN; JIT_NEXT(); }
@@ -568,4 +568,4 @@ BK_LIB(blibc, BK_UPVC)
 EACHI(PF_T)
 #define BK_T(t)  \
   T2_FD(BKF,t) BKF(t,7) T2_IR(BKI,t) BKG(t,5) BKM(t)
-EACHR(BK_T)
+EACHI(BK_T)
