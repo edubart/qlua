@@ -2978,6 +2978,8 @@ static int bridge (TR *R, int pc) {
       int top = CALLTOP(R, pc) + R->p->maxstacksize;
       if (top > R->selftop && !luaJ_mutated("t2.self.room")) R->selftop = top;
       if (!R->cur[ROOM(R)] && !room(R, 0)) return 0;
+      for (top = 0; top < R->nf; top++)  /* (while the function is */
+        if (ISVT(R->cur[top]) && !flush1(R, top)) return 0;  /* still there) */
       self = 1; R->cur[s] = 0;  /* (the stencil stores the function) */
       q = R->p;
     }
