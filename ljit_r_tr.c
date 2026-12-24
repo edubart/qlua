@@ -6116,7 +6116,8 @@ static unsigned char *finish (TR *R) {
           hv = (uint64_t)(uintptr_t)CT(R, item->t1pc)->p->jit_entry;
         else if (rel->id == JIT_HOLE_PC0 && (item->pc0 != 0 || item->baked)) hv = item->pc0;
         else if (rel->id == JIT_HOLE_CFN && R->cst[item->srcpc] != JIT_ST_NONE)
-          hv = ADDR(calledc(R, item->srcpc));
+          hv = ADDR(R->cst[item->srcpc] == JIT_ST_tm_CALL__lib ? calledc(R, item->srcpc)
+                    : luaJ_intr_cfn(R->cst[item->srcpc]));
         else if (item->st == JIT_ST_tm_CALL__lib && rel->id == JIT_HOLE_PC1)
           hv = ADDR(luaJ_libkeep(calledc(R, item->srcpc), &(int){0}));
         else if (item->st == JIT_ST_tm_CALL__lib && rel->id == JIT_HOLE_RB)
