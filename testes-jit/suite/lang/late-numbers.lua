@@ -1,0 +1,9 @@
+-- Numbers in registers, variables that closures share with the loop, and calls,
+-- in hot loops where one of them changes late.
+local events, setup = dofile "_late.lua"
+local late = dofile "../_late.lua"
+late({
+  "if s < i then s = s + 1.5 end if n < 2^53 then n = n + 1 end r[#r + 1] = s; r[#r + 1] = n", "if s <= n then s = s + 0.5 else n = n + 1 end r[#r + 1] = s - n", "if n == s then n = n + 1 elseif n > s then s = s + 1 end r[#r + 1] = n; r[#r + 1] = s", "if s > 9007199254740992 or s >= 3 then n = n + 1 end r[#r + 1] = n", "s = s * 0.5 + i; n = n * 3 & 0xffff @ n = n + 1 r[#r + 1] = s + n", "s = (s + i) % 17 // 1 @ r[#r + 1] = s", "s = s - i * up @ r[#r + 1] = s; if s < -1e6 then s = 0.0 end", "n = n + (i // step) @ r[#r + 1] = n % step", "s = -s + up ^ 2 @ r[#r + 1] = s", "s = math.floor(s) + 0.5; n = math.max(n, i, 3) @ r[#r + 1] = s; r[#r + 1] = n",
+  "local acc = 0.5; local function add(a) acc = acc + a end for k = 1, 5 do add(k * 0.5) @ acc = acc * 1.5 end r[#r + 1] = acc", "local a, b = 1.0, 2.0; local function sw() a, b = b, a end for k = 1, 3 do sw() s = s + a - b * 0.5 end r[#r + 1] = s", "local w = {} for k = 1, 3 do w[k] = function() s = s + k; return s end end @ r[#r + 1] = w[1]() + w[3]()", "local c = coroutine.wrap(function(a) while true do s = s + a; a = coroutine.yield(s) end end); c(1); s = s * 0.5 @ r[#r + 1] = c(2)",
+  "while n < i do n = n + 1; s = s + leaf(n) end r[#r + 1] = s", "repeat n = n + 2; local z = n * 0.5 until z > i or n > 200 or n < 0 r[#r + 1] = n", "for k = 1, 4 do if k == j then goto c end s = s + k * up ::c:: end r[#r + 1] = s", "for k = 1, 3 do s = s + o:get() + leaf(k) @ end r[#r + 1] = s", "for k = 1, 3 do local w = o + k; s = s + w end r[#r + 1] = s", "for k = 1, 3 do o.v = o.v + 0.5; s = s + p.v + q:get() end @ r[#r + 1] = s",
+}, events, setup)
