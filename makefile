@@ -116,9 +116,10 @@ LTO= 1
 # What the JIT needs to know of each machine; the rest is in ljit_<machine>.h
 # and ljitgen_<machine>.lua.
 # PROBE: the macro of the compiler and the attribute of the stencils;
-# SFLAGS: flags of the stencils
+# SFLAGS: flags of the stencils (GCC would align short loops, which the copies are not)
 JIT_PROBE_x86_64= __x86_64__ __attribute__((preserve_none))
-JIT_SFLAGS_x86_64= -mcmodel=small -fcf-protection=none -march=$(MARCH)
+JIT_SFLAGS_x86_64= -mcmodel=small -fcf-protection=none -march=$(MARCH) \
+	$(if $(CLANG),,-mtune-ctrl=^align_tight_loops)
 JIT_SFLAGS_clang_x86_64= $(JIT_SFLAGS_x86_64)
 JIT_SFLAGS_windows_x86_64= $(JIT_SFLAGS_x86_64) -mno-red-zone -fno-ident
 JIT_PROBE_aarch64= __aarch64__ __attribute__((preserve_none))
