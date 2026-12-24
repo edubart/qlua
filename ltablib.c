@@ -409,6 +409,9 @@ static int sort (lua_State *L) {
 /* }====================================================== */
 
 
+#include "ljit_table.h"  /* the JIT sorts arrays in place */
+
+
 static const luaL_Reg tab_funcs[] = {
   {"concat", tconcat},
   {"create", tcreate},

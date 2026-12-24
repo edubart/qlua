@@ -119,6 +119,20 @@ UPV_D(t, I, 5, i, ctb(LUA_VTABLE))
   JIT_GOTO(X0);
 #define PH(t)	((Table *)(uintptr_t)I(t))
 
+/* an integer into the scratch register, or a float into register 7 and on at
+   TARGET: 'v' with tag 'tg' */
+#define INTORF(tg,v)  {  \
+  if (jit_likely((tg) == LUA_VNUMINT)) { I(5) = (v)->i; JIT_NEXT(); }  \
+  if (jit_likely((tg) == LUA_VNUMFLT) || JIT_MUTATED("t2.way.tag")) {  \
+    F(7) = (v)->n; JIT_GOTO(TARGET); } }
+#define QGET(h,K)  \
+  Table *h_ = (h);  \
+  T_ARRIDX(u_, K)  \
+  if (jit_likely(u_ < h_->asize) || JIT_MUTATED("t2.way.bound")) {  \
+    Value *arr_ = h_->array;  \
+    lu_byte tg_ = *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_);  \
+    INTORF(tg_, &arr_[(lua_Integer)~u_]) }  \
+  JIT_GOTO(X0);
 #define PGF(d,ks,K,t)  \
 JIT_STENCIL(pgetf_##d##_##ks##_##t) { PGET(PH(t), K, LUA_VNUMFLT, F(d) = v->n, ) }
 #define PGI(d,ks,K,t)  \
@@ -162,6 +176,8 @@ JIT_STENCIL(pgetn_7_##ks##_##t) {  \
     if (jit_likely(ISNUM(tg_))) {  \
       NUMTOF(tg_, &arr_[(lua_Integer)~u_]) JIT_NEXT(); } }  \
   JIT_GOTO(X0); }
+#define PGQ(ks,K,t)  \
+JIT_STENCIL(pgetq_5_##ks##_##t) { QGET(PH(t), K) }
 #define PSF(d,ks,K,t)  \
 JIT_STENCIL(psetf_##d##_##ks##_##t) { PSET(PH(t), K, LUA_VNUMFLT, v->n = F(d), ) }
 #define PSI(d,ks,K,t)  \
@@ -210,6 +226,9 @@ JIT_STENCIL(agetm_##ks) {  \
   TValue *rb = JIT_vRB;  \
   T_ARRGET(rb, K, s2v(ra))  \
   T_SLOW() }  \
+JIT_STENCIL(agetq_5_##ks) {  \
+  TValue *rb = JIT_vRB;  \
+  ATAB(rb) { QGET(hvalue(rb), K) } }  \
 JIT_STENCIL(asetm_##ks) {  \
   StkId ra = JIT_RA;  \
   T_ARRSET(s2v(ra), K, JIT_vRC)  \
@@ -282,8 +301,38 @@ JIT_STENCIL(natm_##ks##_##t) {  \
     JIT_GOTO(X0);  \
   JIT_NEXT(); }
 
+/* the value with tag 'tg' of table 'h' is only looked at: TARGET if it is false
+   (v), nil (n), or not the string PC1 (s) */
+#define LOOK_v(tg,v)	((tg) != LUA_VFALSE || JIT_MUTATED("t2.look.false"))
+#define LOOK_n(tg,v)	1
+#define LOOK_s(tg,v)	(((tg) == ctb(LUA_VSHRSTR) || JIT_MUTATED("t2.look.tag")) &&  \
+			 (v).gc == (GCObject *)JIT_U64(PC1))
+#define LOOK(how,h,tg,v)  \
+  if (jit_likely(novariant(tg) != LUA_TNIL)) {  \
+    if (LOOK_##how(tg, v)) JIT_NEXT();  \
+    JIT_GOTO(TARGET); }  \
+  if ((h)->metatable == NULL || JIT_MUTATED("t2.look.meta")) JIT_GOTO(TARGET);
+#define XLOOK(nm,H,how,K)  \
+JIT_STENCIL(nm) {  \
+  Table *h = H;  \
+  T_ARRIDX(i_, K)  \
+  if (jit_likely(i_ < h->asize) || JIT_MUTATED("t2.getb.bound")) {  \
+    lu_byte tg_ = *(cast(lu_byte*, h->array) + sizeof(unsigned) + i_);  \
+    LOOK(how, h, tg_, 0) }  \
+  else {  \
+    Table *g_ = t_cold(h);  \
+    const TValue *hs_ = t_hgetint(g_, t_arrkey(i_));  \
+    lu_byte tg_ = hs_ != NULL ? rawtt(hs_) : LUA_VNIL;  \
+    LOOK(how, g_, tg_, 0) }  \
+  JIT_GOTO(X0); }
+#define ALOOK(ks,K)  /* (the table in its slot) */  \
+XLOOK(alookv_##ks, hvalue(JIT_vRB), v, K) XLOOK(alookn_##ks, hvalue(JIT_vRB), n, K)
+#define ALOOKR(k)	ALOOK(k, KEY(k))
+EACHI(ALOOKR)
+ALOOK(k, TM_KKEY)
 /* any value in memory; (b) if it is a boolean, its value is not read */
 #define PMM(ks,K,t)  \
+XLOOK(plookv_##ks##_##t, PH(t), v, K) XLOOK(plookn_##ks##_##t, PH(t), n, K)  \
 JIT_STENCIL(pgetb_##ks##_##t) {  \
   Table *h = PH(t);  \
   T_ARRIDX(i_, K)  \
@@ -562,6 +611,18 @@ JIT_STENCIL(nm##_##d##_##t) {  \
         lu_byte tg_ = rawtt(gval(BK_AT(p_)));  \
         __asm__("" : "+r"(tg_));  \
         if (OK) { __VA_ARGS__; } } } }
+#define BLOOK(how,p,t)  \
+JIT_STENCIL(how##look##p##_##t) {  \
+  Table *h = PH(t);  \
+  if (HOW_##how >= HOW_s || BK_SIZE(h)) {  \
+    char *p_ = (char *)(h)->node;  \
+    if (HOW_##how == HOW_q || jit_likely(BK_KEY(BK_AT(p_)))) {  \
+      __asm__("" : "+r"(p_));  \
+      if (HOW_##how == HOW_q || jit_likely(keyisshrstr(BK_AT(p_)))) {  \
+        lu_byte tg_ = rawtt(gval(BK_AT(p_)));  \
+        LOOK(p, h, tg_, gval(BK_AT(p_))->value_) } } }  \
+  JIT_GOTO(X0); }
+#define BLOOKS(how,t)	BLOOK(how,v,t) BLOOK(how,n,t) BLOOK(how,s,t)
 #define BK_GET(how,h,res)  \
   BK_ANYH(how, h, BK_NONNIL(tg_, "get"), Value v_ = gval(BK_AT(p_))->value_;  \
                    (res)->value_ = v_; settt_(res, tg_); JIT_NEXT())
@@ -576,6 +637,11 @@ JIT_STENCIL(ygetn_7_##t) {  \
   Table *h = PH(t);  \
   BK_ANYH(HOW_b, h, BK_NONNIL(tg_, "get"), if (jit_likely(ISNUM(tg_))) {  \
                      NUMTOF(tg_, &gval(BK_AT(p_))->value_) JIT_NEXT(); })  \
+  JIT_GOTO(X0); }
+#define BKQ(t)  \
+JIT_STENCIL(ygetq_5_##t) {  \
+  Table *h = PH(t);  \
+  BK_ANYH(HOW_b, h, BK_NONNIL(tg_, "get"), INTORF(tg_, &gval(BK_AT(p_))->value_))  \
   JIT_GOTO(X0); }
 #define BKPUT(nm,t,ASSIGN,tag)  \
 JIT_STENCIL(nm##_##t) {  \
@@ -600,7 +666,8 @@ JIT_STENCIL(how##setk_##t) {  \
   const TValue *rc = JIT_KC;  \
   BK_SET(HOW_##how, h, rc)  \
   JIT_GOTO(X0); }
-#define BKM(t)	BKMH(b, t) BKMH(s, t) BKMH(q, t)
+#define BKM(t)	BKMH(b, t) BKMH(s, t) BKMH(q, t)  \
+  BLOOKS(b, t) BLOOKS(s, t) BLOOKS(q, t)
 
 /*
 ** Constructors.  newt_5_<k>: the copy of template PC1 in the scratch register, or X0;
@@ -778,7 +845,7 @@ BK_LIB(blibe, JIT_UPVAL(), 0)
    one, or loaded into one of the two.  The scratch register: of a store, for one
    of the two */
 #define PF_KT(k,K,t)  \
-  PGN(k,K,t) NAT(k,K,t)  \
+  PGN(k,K,t) PGQ(k,K,t) NAT(k,K,t)  \
   T2_FD(PF_F,k,K,t) T2_IS(PF_GET,k,K,t) T2_IR(PF_SET,k,K,t)  \
   PSK(k,K,t) PMM(k,K,t) PSF(7,k,K,t)
 #define PF_F(k,K,t,d)	PGF(d,k,K,t) PSF(d,k,K,t)
@@ -796,7 +863,7 @@ BK_LIB(blibe, JIT_UPVAL(), 0)
 EACHI(PF_T)
 #define BK_T(t)  \
   T2_FD(BKF,t) BKF(t,7) T2_IR(BKI,t) BKG(t,5) BKM(t)  \
-  BKNUM(t) T2_FD(BKPUTF,t) BKPUTF(t,7) T2_IR(BKPUTI,t)
+  BKNUM(t) BKQ(t) T2_FD(BKPUTF,t) BKPUTF(t,7) T2_IR(BKPUTI,t)
 EACHI(BK_T)
 
 /* a field of tables of several layouts: at the nodes of the site's inline cache

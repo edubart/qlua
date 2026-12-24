@@ -837,18 +837,25 @@ static int wayof (TR *R, int pc, int c) {
   return c == GETARG_k(R->code[pc]) ? tgt(R, pc, JIT_HOLE_TARGET) : pc + 2;
 }
 
-/* where the TEST at 'pc', or the EQK with a constant of another type, goes by
-   what is known of the slot; 0: not known, or the way that is cut off */
+/* where the TEST at 'pc', or the EQK with a constant of another type or with a
+   known string, goes by what is known of the slot; 0: not known, or the way that
+   is cut off */
 static int onlyway (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int s, v, ty, t, no = R->pred[pc];
+  int s, v, ty, is, t, no = R->pred[pc];
   int c = GET_OPCODE(i) == OP_TEST;  /* (a number or table is not false) */
+  const TValue *k;
   if (!c && GET_OPCODE(i) != OP_EQK) return 0;
   s = srcof(R, GETARG_A(i)); v = R->cur[s]; ty = TYPE(v);
+  k = c ? NULL : &KT(R, pc)[GETARG_B(i)];
   if (ISVT(v)) ty = TY_TAB;
-  if (c ? !ty && factof(R, s, LY_IS) == MAXFACTS && !luaJ_mutated("t2.way.test") :
-      (!ty && !luaJ_mutated("t2.way.eq")) || (ty != TY_TAB &&
-      ttisnumber(&KT(R, pc)[GETARG_B(i)]) && !luaJ_mutated("t2.way.num"))) return 0;
+  is = factof(R, s, LY_IS);
+  if (is < MAXFACTS)
+    c = c || (iscollectable(k) && gcvalue(k) == (const GCObject *)R->layout[is].key &&
+              !luaJ_mutated("t2.way.str"));
+  else if (c ? !ty && !luaJ_mutated("t2.way.test") :
+      (!ty && !luaJ_mutated("t2.way.eq")) || (ty != TY_TAB && ttisnumber(k) &&
+      !luaJ_mutated("t2.way.num"))) return 0;
   t = wayof(R, pc, c);
   return (no && (t == pc + 2) == (no == 2)) ? 0 : t;
 }

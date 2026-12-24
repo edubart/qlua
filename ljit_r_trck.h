@@ -56,11 +56,14 @@ typedef struct CkSt {
   int mix;  /* math.min or max of numbers of two types: in memory */
   int top;  /* the slot of L->top after a builtin that was open, or 0 */
   int two;  /* 2: this division did the call of math.floor too ('lowdivfl');
-               1: this GETUPVAL the GETTABLE after it ('lowgetupval_c') */
+               1: this GETUPVAL the GETTABLE after it ('lowgetupval_c'), or
+               this load the test after it ('looks') */
   int setmt;  /* setmetatable ran */
   int leaves;  /* this is an exit */
   int is;  /* the test of a type: 1: succeeded, 2: failed; 3: a comparison */
   int num;  /* the first operand is a number, and these have no metatable */
+  Val way;  /* this value is an integer here, a float after the jump */
+  int asks;  /* the node only asks for a type ('askway') */
   int store;  /* a virtual table was made: its field is still to be stored */
   Fact f[768];
 } CkSt;
@@ -813,20 +816,22 @@ static void ckway (Ck *K, const CkSt *S, int to) {
   if (K->n < 0) return;
   if ((GET_OPCODE(i) == OP_TEST || GET_OPCODE(i) == OP_EQK) && !S->t1call && !is) {
     int t = GET_OPCODE(i) == OP_TEST;  /* (no code tests it) */
+    const TValue *k = &KT(R, K->pc)[GETARG_B(i)];
+    const Layout *y = ckhas(K, S, S->L[0][a], LY_IS);
     ty = ckvt(R, S->L[0][a]) >= 0 ? TY_TAB : vtype(S, S->L[0][a]);
-    ck(ty == TY_TAB || (t ? ty || ckhas(K, S, S->L[0][a], LY_IS) :
-       ty && !ttisnumber(&KT(R, K->pc)[GETARG_B(i)])), "test left out", a);
+    ck(ty == TY_TAB || y || (ty && (t || !ttisnumber(k))), "test left out", a);
+    if (!t) t = y && iscollectable(k) && y->key == (void *)gcvalue(k);
     ck(to == wayof(R, K->pc, t), "goes the other way", to);
   }
-  if (GET_OPCODE(i) != OP_CALL || R->inl[K->pc] || S->t1call ||
-      !(ty = typesite(R, K->pc))) return;
+  if (!(is && S->two) && (GET_OPCODE(i) != OP_CALL || R->inl[K->pc] || S->t1call ||
+      !(ty = typesite(R, K->pc)))) return;
   if (is == 0) {
     int t = ckvt(R, x) >= 0 ? TY_TAB : vtype(S, x);
     ck(t != TY_UNK, "type not known", a + 1);
     is = (t == TY_TAB ? LUA_TTABLE : LUA_TNUMBER) == ty - 1 ? 1 : 2;
   }
   ck(to == wayof(R, K->pc + 1, is == 1), "goes the other way", to);
-  ck(!inr(R, to) || !BIT(LV(R, to), a), "result of type is read", a);
+  ck(!inr(R, to) || !BIT(LV(R, to), a), "what is only tested is read", a);
 }
 
 /* what the call of builtin 'n' needs was checked */
@@ -889,6 +894,7 @@ static void cknext (Ck *K, CkSt *S, int m) {
   TR *R = K->R;
   int t[MAXFNS], n, k, to = R->nodes[m].pc;
   if (K->n < 0) return;  /* (an entry) */
+  if (S->asks) { ck(to == K->pc, "goes to another pc", to); return; }
   if ((n = ckbuiltin(K, S)) != MO_NONE) ckbicall(K, S, n);
   ck(!S->store, "field not stored", 0);
   ckway(K, S, to);
@@ -1090,24 +1096,28 @@ static void ckstored (Ck *K, CkSt *S, int has) {
   if (ty != TY_FLT) cknoitems(K, S, -1);
 }
 /* a table access: <..get|set><type or m><_register>_<key>_<table> */
-static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
+static void cktab (Ck *K, CkSt *S, CkSt *J, const Item *t, const char *nm) {
   Instruction i = K->R->code[K->pc];
   const Val *B = S->L[0];
   int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), c = getarg(i, POS_C, SIZE_C);
   int op = GET_OPCODE(i);
-  int get = strstr(nm, "get") != NULL;
+  int look = strncmp(nm + 1, "look", 4) == 0;
+  int get = look || strstr(nm, "get") != NULL;
   int tab = (SETSFIELD(i) || op == OP_GETTABUP) ? cktabof(K) : get ? b : a;
   int key = get ? c : b, ip = (op == OP_TFORCALL);
   const Val *Bk = B;
   Val next[256];
   const char *p = strchr(nm, '_') + 1, *v = p;
-  int m = p[-2], ty = ckty(m), fld = strchr("bfysqo", nm[0]) != NULL;
+  int m = look ? 'm' : p[-2], ty = ckty(m), fld = strchr("bfysqo", nm[0]) != NULL;
+  if (fld && op == OP_GETTABLE)
+    ck(knownfn(S, B[c], LAY(layoutof(K->R, 0, (void *)(uintptr_t)t->pc0, LY_IS))),
+       "key not known", c);
   if (ip) {  /* ipairs: the item after the index */
     ck(K->R->ipair[K->pc] && get, "no ipairs", a);
     tab = a + 1; a += 4; key = 0; next[0] = arithval('+', B[tab + 2], vint(1));
     Bk = next;
   }
-  if (ty || m == 'n') p = strchr(p, '_') + 1;
+  if (ty || m == 'n' || m == 'q') p = strchr(p, '_') + 1;
   if (!fld) {
     ck(*p == 'k' ? K->R->pool[t->kc] == (uint64_t)key
                  : (ckoff(ckopnd(K, S, t, TY_INT, p), t->ko) | 2) == (Bk[key] | 2),
@@ -1155,7 +1165,7 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
     ck(knownfn(S, B[tab], ckitemkey(B[key])), "item not checked", tab);
   if (!get && !fld)
     ckstored(K, S, (nm[0] == 'p' || nm[0] == 'a') && ty);
-  else if ((nm[0] == 'p' || nm[0] == 'a') && ty)
+  else if ((nm[0] == 'p' || nm[0] == 'a') && (ty || m == 'q'))
     know(K, S, B[tab], 0, ckitemkey(op == OP_GETI ? vint(key) : Bk[key]));
   if (m == 'n') {  /* converted: only for a sum with a float, in the same slot */
     Opnd x, y;
@@ -1167,7 +1177,19 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
        "converts an integer", a);
     REG(TY_FLT, v) = S->L[1][a] = S->L[1][a] | 1;
   }
+  else if (m == 'q') S->way = S->L[1][a];
   else if (get && ty) REG(ty, v) = know(K, S, S->L[1][a], ty, 0);
+  else if (look) {  /* the test after it, too */
+    const Instruction j = K->R->code[K->pc + 1];
+    const TValue *kb = &KT(K->R, K->pc)[GETARG_B(j)];
+    ck(GETARG_A(j) == a && !K->R->pred[K->pc + 1] && (p = strchr(nm, '_')) &&
+       (p[-1] == 'v' ? GET_OPCODE(j) == OP_TEST : GET_OPCODE(j) == OP_EQK &&
+        (p[-1] == 'n' ? ttisnil(kb) : ttisshrstring(kb) &&
+         t->baked == 2 &&
+         t->pc1 == (uint64_t)(uintptr_t)tsvalue(kb))), "another test", a);
+    S->two = J->two = 1;
+    S->is = p[-1] == 'n' ? 2 : 1; J->is = 3 - S->is;
+  }
   else if (get) S->mem[a] = S->L[1][a];
   else if (ty) ck(ckopnd(K, S, t, ty, v) == B[c], "value", c);
   else if (m == 'm') ck(S->mem[c] == B[c], "value", c);
@@ -1295,6 +1317,9 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
       S->mem[s] = vnew(K->pc, s);
       if (!ISKEPT(K->R, s)) S->L[1][s] = S->mem[s];
     }
+  if (op == OP_LOADK && ttisshrstring(&KT(K->R, K->pc)[GETARG_Bx(i)]))
+    know(K, S, S->L[1][a], 0, LAY(layoutof(K->R, 0,
+                              gcvalue(&KT(K->R, K->pc)[GETARG_Bx(i)]), LY_IS)));
   if (op == OP_FORPREP) cknoitems(K, S, a);
   if (op == OP_SETUPVAL) cknomm(K, S);
   if (op == OP_LEN || op == OP_LOADI) know(K, S, S->L[1][a], TY_INT, 0);
@@ -1586,6 +1611,10 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("t2_chk") && nm[7] == '\0')
     know(K, S, S->mem[ra], ckty(nm[6]), 0);
   else if (IS("t2_ldx")) REG(TY_FLT, p) = S->mem[ra] | 1;
+  else if (IS("t2_num")) {
+    S->way = S->mem[ra];
+    S->asks = ISWAY(op);  /* (else what the instruction loaded) */
+  }
   else if (IS("t2_ldn")) S->reg[RF0 + 7] = S->mem[ra] | 1;
   else if (IS("t2_ld") || IS("t2_lm")) {
     l = ckty(nm[5]);  /* (ld: tests the type, lm: knows it) */
@@ -1639,8 +1668,9 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     for (; in != 0 && R->ctx[in].p != (Proto *)(uintptr_t)t->pc0; )
       in = R->ctx[in].alt;
     if (in != 0 && R->ctx[in].nups) {  /* its upvalues first, then a jump */
-      for (n += R->ctx[in].nups; IS_(&R->items[n], "tr_force") ||
-                                 IS_(&R->items[n], "tr_chkup"); ) n++;
+      if (!IS_(&R->items[n], "t2_jmp")) n += R->ctx[in].nups;  /* (or known) */
+      for (; IS_(&R->items[n], "tr_force") ||
+             IS_(&R->items[n], "tr_chkup"); ) n++;
       n = R->items[n].target.kind == K_STUB
             ? R->stubs[R->items[n].target.v].node : R->items[n].target.v;
     }
@@ -1901,6 +1931,8 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(nm[5] == 'c' || s < R->nlayout, "size not checked", b);
     know(K, S, x, 0, cklayout(K, t, ckty(nm[6])));
     if (nm[4] == 'l') {  /* and loads the field */
+      ck(op != OP_GETTABLE || knownfn(S, B[GETARG_C(i)], LAYOF(t->pc0, LY_IS)),
+         "key not known", b);
       ck(x == B[cktabof(K)], "table", b);
       l = ckty(nm[6]);
       RES(l, q, S->L[1][a]);
@@ -1944,7 +1976,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     REG(TY_INT, p) = ckarr(S->mem[rb]);
   }
   else if (t->t1pc >= 0 || op == OP_TFORCALL || IS("tm_rget") || IS("tm_rset") || IS("tm_xget") ||
-           IS("tm_xset") || IS("tm_natm")) cktab(K, S, t, nm + 3);
+           IS("tm_xset") || IS("tm_natm")) cktab(K, S, J, t, nm + 3);
   else ckfail(K, "unknown stencil", 0);
 }
 static void ckitem (Ck *K, CkSt *S, CkSt *J) {
@@ -1960,6 +1992,12 @@ static void ckitem (Ck *K, CkSt *S, CkSt *J) {
   if (IS("t2_fcall") || IS("tm_LEN") || IS("tm_CALL"))  /* (calls) */
     S->reg[ISCR] = V_STALE;
   memcpy(J->f, S->f, sizeof(S->f)); J->nf = S->nf; J->dead = S->dead;
+  if (S->way) {  /* an integer goes on, a float jumps */
+    S->reg[ISCR] = know(K, S, S->way, TY_INT, 0);
+    J->reg[RF0 + 7] = know(K, J, S->way, TY_FLT, 0);
+    S->way = J->way = 0;
+    if ((J->asks = S->asks) != 0) J->w = 0;  /* (nothing ran) */
+  }
 }
 
 /* follow the items from 'it' on, to all their ends */
@@ -1987,7 +2025,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
           k = N ? N->succ[N->nsucc - 1] : 0;  /* (the fall-through) */
           ck(R->nodes[k].item == it, "falls into another node", k);
           cknext(K, &S, k);
-          ckclaims(K, &S, k, S.L[1], 0); return;
+          ckclaims(K, &S, k, S.L[!S.asks], 0); return;
         }
     P = J = S; J.w = 2;
     ckitem(K, &S, &J);
@@ -2023,7 +2061,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
       m = (r->kind == K_NODE) ? r->v : (r->kind == K_STUB) ? R->stubs[r->v].node : -1;
       if (m >= 0 && R->nodes[m].item == d) {  /* (or a stub without code) */
         cknext(K, N, m);
-        ckclaims(K, N, m, N->L[N->w ? N->w : 1], 0);
+        ckclaims(K, N, m, N->L[N->w ? N->w : !N->asks], 0);
       }
       else if (r->kind == K_ABS) ckleave(K, N, N->ex, N->L[N->w]);
       else if (d == it + 1 && r->kind != K_EXIT &&
@@ -2033,7 +2071,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
         if (r->kind == K_EXIT) {
           Exit *x = &R->exits[r->v];
           D.ex = x->tpc; D.leaves = 1;
-          if (!D.w && (x->tpc != K->pc || x->hoist == 1 ||
+          if (!D.w && !D.asks && (x->tpc != K->pc || x->hoist == 1 ||
                        IS_(t, "t2_poll") || (jmp && IS_(t - 1, "t2_pollj"))))
             D.w = 1;  /* (an empty body) */
         }
