@@ -35,7 +35,7 @@ for _, c in ipairs(calls) do
   for i = 1, 3 do assert(coroutine.resume(coroutine.create(f))) end
   for k = 0, 36, 3 do
     local locs = {}
-    for i = 1, k do locs[#locs + 1] = "local a" .. i .. " = " .. i end
+    for i = 1, k do locs[#locs + 1] = "local a" .. tostring(i) .. " = " .. tostring(i) end
     local f = assert(load(("local g = ... return function () g() %s local x = %s return x end")
                           :format(table.concat(locs, " "), c)))(g)
     local b = collectgarbage("count")
