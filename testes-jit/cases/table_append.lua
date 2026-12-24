@@ -142,6 +142,52 @@ do
   print("hash", t[5], t[7])
 end
 
+-- a small hash part without room stays as it is: the same keys, order and
+-- memory as with 'rawset', which goes to 'rehash'
+do
+  local function put (t) t[#t + 1] = #t end
+  local function ref (t) rawset(t, #t + 1, #t) end
+  local mks = {
+    function () return {[0] = 5} end,
+    function () return {n = 1} end,
+    function () return {[-1] = 1, [2.5] = 3} end,
+    function () return {[3] = 1} end,  -- moves to the array
+    function () return {[4] = 1, x = 1} end,
+    function () return {a = 1, b = 2} end,
+    function () return {a = 1, b = 2, c = 3} end,  -- room for one
+    function () return {a = 1, b = 2, c = 3, d = 4} end,
+    function () return {a = 1, b = 2, c = 3, d = 4, e = 5, f = 6} end,
+    function () local t = {a = 1}; t.a = nil; return t end,
+    function () local t = {a = 1, b = 2}; t.b = nil; return t end,
+    function () return setmetatable({n = 1}, {__index = {}}) end,
+    function () return setmetatable({n = 1}, {__newindex = function () end}) end,
+  }
+  local function keys (t)
+    local r = {}
+    for k in next, t do r[#r + 1] = tostring(k) end
+    return table.concat(r, " ")
+  end
+  for i, mk in ipairs(mks) do
+    local ok = true
+    for n = 1, 40 do
+      collectgarbage(); collectgarbage("stop")
+      local m0 = collectgarbage("count")
+      local t = mk()
+      for _ = 1, n do put(t) end
+      local m1 = collectgarbage("count")
+      local u = mk()
+      for _ = 1, i == #mks and 0 or n do ref(u) end
+      local m2 = collectgarbage("count")
+      collectgarbage("restart")
+      ok = ok and keys(t) == keys(u) and m1 - m0 == m2 - m1 and t[n] == u[n]
+      t.new, u.new = 1, 1
+      t[-7], u[-7] = 1, 1
+      ok = ok and keys(t) == keys(u)
+    end
+    print("fullhash", i, ok)
+  end
+end
+
 -- metatables: __newindex (a function, a table) runs and 't' stays; without
 -- it the item is set
 for i = 1, 3 do
