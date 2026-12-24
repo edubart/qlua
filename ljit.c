@@ -74,6 +74,7 @@ JIT_FINGERPRINT(JIT_FPCHK)
 #define ARENA_CODE	((size_t)24 << 20)	/* code part (RX) */
 #define ARENA_DATA	((size_t)8 << 20)	/* data part (RW) */
 #define ARENA_SIZE	(ARENA_CODE + ARENA_DATA)
+#define ARENA_SHIFT	((size_t)4 << 20)	/* see 'mapnear' */
 #define ARENA_PAGE	jit_os_pagesize()
 /* Allocation unit of both parts.  64 bytes (a cache line, and the
    fetch and decoded-instruction windows of current x86 cores): every
@@ -261,8 +262,11 @@ void luaJ_initproto (lua_State *L, Proto *p) {
 ** =======================================================
 */
 
+/* Not a multiple of 16 MB from the text: Intel's branch predictor knows a
+   branch by the low 24 bits of its address, so jumps of compiled code and of
+   the C functions it calls threw each other out (up to 20% of the time). */
 static unsigned char *mapnear (const void *anchor) {
-  uintptr_t a = (uintptr_t)anchor & ~(((uintptr_t)2 << 20) - 1);
+  uintptr_t a = ((uintptr_t)anchor & ~(((uintptr_t)2 << 20) - 1)) + ARENA_SHIFT;
   uintptr_t reach = JIT_ARCH_NEAR - ((uintptr_t)16 << 20);
   uintptr_t d;
   int above;
