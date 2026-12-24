@@ -192,7 +192,6 @@ void luaJ_initstate (lua_State *L) {
     return;  /* JIT off */
   js->on = 1;
   luaJ_libinit(js->libtab);
-  luaJ_inithashes(L, js->hint.hash);
   js->threshold = threshold(JIT_DEF_THRESHOLD);
   js->t2region = threshold(JIT_DEF_T2REGION);
   js->t2guard = threshold(JIT_DEF_T2GUARD);

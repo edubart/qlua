@@ -43,38 +43,20 @@
 #include "ljit_stencils.h"
 
 
-/* strings that builtins look for: the names of types, ... */
-static const char *name (int nm) {
-  return nm < LUA_NUMTYPES ? ttypename(nm) : nm == NM_INTEGER ? "integer" :
-         nm == NM_FLOAT ? "float" : nm == NM_META ? "__metatable" : "__tostring";
-}
-
-/* their hashes (those of short and long strings are the same function) */
-void luaJ_inithashes (lua_State *L, unsigned *hash) {
+/* strings that builtins give or look for ('NM_...'): they stay, so that nobody
+   has to search for them.  Those that were there before are fixed.  (Without
+   the JIT too: the collector shall not run at other times then) */
+void luaJ_initnames (lua_State *L) {
+  static const char *const more[] = {"integer", "float", "__metatable",
+                                     "__tostring", "false", "true"};
+  JitHint *js = (JitHint *)(void *)G(L)->jit;
   int nm;
-  for (nm = 0; nm <= NM_TOSTRING; nm++) {
-    TString s;
-    memset(&s, 0, sizeof(s));
-    s.tt = LUA_VLNGSTR; s.shrlen = LSTRREG;
-    s.contents = (char *)(size_t)name(nm);
-    s.u.lnglen = strlen(name(nm));
-    s.hash = G(L)->seed;
-    hash[nm] = luaS_hashlongstr(&s);
+  for (nm = 0; nm < NM_ALL; nm++) {
+    TString *ts = luaS_new(L, nm < LUA_NUMTYPES ? ttypename(nm)
+                                               : more[nm - LUA_NUMTYPES]);
+    if (G(L)->allgc == obj2gco(ts)) luaC_fix(L, obj2gco(ts));
+    if (js != NULL) js->name[nm] = ts;
   }
-}
-
-/* the string if there is one, found as 'internshrstr' (lstring.c) does, or NULL
-   (or a dead one).  It allocates nothing, so no collection falls due here */
-TString *luaJ_h_findname (lua_State *L, int nm) {
-  global_State *g = G(L);
-  const char *s = name(nm);
-  size_t l = strlen(s);
-  unsigned h = ((JitHint *)(void *)g->jit)->hash[nm];
-  TString *ts = g->strt.hash[lmod(h, g->strt.size)];
-  while (ts != NULL && (ts->hash != h || (size_t)ts->shrlen != l ||
-                        differ(getshrstr(ts), s, l)))
-    ts = ts->u.hnext;
-  return (ts == NULL || isdead(g, ts)) ? NULL : ts;
 }
 
 
