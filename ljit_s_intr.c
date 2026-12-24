@@ -345,37 +345,25 @@ JIT_STENCIL(CALL__isel0) {
   ((d) >= (lua_Number)LUA_MININTEGER && (d) < -(lua_Number)LUA_MININTEGER)
 
 
-/* math.floor(x): an integer is its own floor (lua_settop: no push);
-   a float 'pushnumint(floor(x))': out of the integer range (or NaN) the
-   result is a float (real call) */
-JIT_STENCIL(CALL__mfloor) {
-  MATH_BEGIN("floor")
-    if (ttisinteger(x)) { setivalue(f, ivalue(x)); goto done; }
-    if (ttisfloat(x) || JIT_MUTATED("t1.im.floor.num")) {
-      lua_Number d = fltvalue(x);
-      if (MATH_FITS(d) || JIT_MUTATED("t1.im.floor.range")) {
-        lua_Integer n = (lua_Integer)d;  /* truncation */
-        if ((lua_Number)n > d) n--;  /* negative non-integral */
-        MATH_RETI(n)
-      }
-    }
-  MATH_END
+/* math.floor(x), math.ceil(x): an integer is its own floor (lua_settop: no
+   push); a float 'pushnumint(floor(x))': out of the integer range (or NaN) the
+   result is a float (real call).  'adjust' corrects the truncated 'n' */
+#define MATH_ROUND(name,adjust)  \
+JIT_STENCIL(CALL__m##name) {  \
+  MATH_BEGIN(#name)  \
+    if (ttisinteger(x)) { setivalue(f, ivalue(x)); goto done; }  \
+    if (ttisfloat(x) || JIT_MUTATED("t1.im." #name ".num")) {  \
+      lua_Number d = fltvalue(x);  \
+      if (MATH_FITS(d) || JIT_MUTATED("t1.im." #name ".range")) {  \
+        lua_Integer n = (lua_Integer)d;  \
+        adjust;  \
+        MATH_RETI(n)  \
+      }  \
+    }  \
+  MATH_END  \
 }
-
-/* math.ceil(x), the same with 'ceil' */
-JIT_STENCIL(CALL__mceil) {
-  MATH_BEGIN("ceil")
-    if (ttisinteger(x)) { setivalue(f, ivalue(x)); goto done; }
-    if (ttisfloat(x) || JIT_MUTATED("t1.im.ceil.num")) {
-      lua_Number d = fltvalue(x);
-      if (MATH_FITS(d) || JIT_MUTATED("t1.im.ceil.range")) {
-        lua_Integer n = (lua_Integer)d;  /* truncation */
-        if ((lua_Number)n < d) n++;  /* positive non-integral */
-        MATH_RETI(n)
-      }
-    }
-  MATH_END
-}
+MATH_ROUND(floor, if ((lua_Number)n > d) n--)  /* negative non-integral */
+MATH_ROUND(ceil, if ((lua_Number)n < d) n++)  /* positive non-integral */
 
 /* math.abs(x): wrapping negation of an integer; fabs of a float */
 JIT_STENCIL(CALL__mabs) {
