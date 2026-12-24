@@ -31,9 +31,8 @@
 ** them the place of a "stack overflow" error and the memory count
 ** differ from stock: cases/call_intr_stackci.lua).
 */
-#define INTR_GUARD(fn,top)  jit_likely(INTR_GUARD_(fn,top))
-#define INTR_GUARD_(fn,top)  \
-  (JIT_CALLSOK && ttislcf(f) &&  \
+#define INTR_GUARD(fn,top)  jit_likely(  \
+  JIT_CALLSOK && ttislcf(f) &&  \
    (fvalue(f) == (lua_CFunction)JIT_FNADDR(fn) ||  \
     JIT_MUTATED("t1.intrs.ident")) &&  \
    (L->hookmask == 0 || JIT_MUTATED("t1.intrs.hook")) &&  \
@@ -103,61 +102,18 @@
   JIT_NEXT();
 
 
-#if !defined(JIT_T2MODE)
-/*
-** 'string.sub(s, i [, j])' (str_sub of lstrlib.c) with a string and
-** integer positions, when the result is a short string.  'nargs' is 2
-** or 3 (B - 1).  (INTR_GUARD_, without 'likely': its work ends in a call,
-** which ljitgen puts in the cold part anyway, and the hint made GCC
-** compute start - 1 apart, two more instructions on every call.)
-*/
-#define SUB_BODY(nargs)  \
-  INTR_PRE  \
-  if (INTR_GUARD_(luaJ_str_sub, top)) {  \
-    TValue *sv = s2v(ra + 1), *iv = s2v(ra + 2), *jv = s2v(ra + 3);  \
-    if ((ttisstring(sv) || JIT_MUTATED("t1.intrs.sub.str")) &&  \
-        (ttisinteger(iv) || JIT_MUTATED("t1.intrs.sub.i")) &&  \
-        ((nargs) == 2 || ttisinteger(jv) ||  \
-         JIT_MUTATED("t1.intrs.sub.j"))) {  \
-      TString *ts = tsvalue(sv);  \
-      size_t l = tsslen(ts);  \
-      lua_Integer pos = ivalue(iv);  \
-      lua_Integer epos = ((nargs) == 2) ? -1 : ivalue(jv);  \
-      size_t start, end;  \
-      /* 'posrelatI' */  \
-      if (pos > 0) start = (size_t)pos;  \
-      else if (pos == 0) start = 1;  \
-      else if (pos < -(lua_Integer)l) start = 1;  \
-      else start = l + (size_t)pos + 1;  \
-      /* 'getendpos' */  \
-      if (epos > (lua_Integer)l) end = l;  \
-      else if (epos >= 0) end = (size_t)epos;  \
-      else if (epos < -(lua_Integer)l) end = 0;  \
-      else end = l + (size_t)epos + 1;  \
-      if (start > end)  /* 'lua_pushliteral(L, "")': the same string */  \
-        start = 1, end = 0;  \
-      /* (long results: luaJ_h_intrstr's fallback would allocate twice;  \
-         no mutation point: only memory accounting would change) */  \
-      if ((end - start) + 1 <= LUAI_MAXSHORTLEN) {  \
-        TString *r = luaJ_h_intrstr(L, getstr(ts) + start - 1,  \
-                                    (end - start) + 1);  \
-        INTR_RESULT(r)  \
-      }  \
-    }  \
-  }  \
- slow: ;  \
+/* 'string.sub(s, i [, j])' (str_sub of lstrlib.c) */
+JIT_STENCIL(CALL__sub) {
+  INTR_PRE
+  if (MATH_GUARD("sub", top)) {
+    int done;
+    T2_KEEP(done = luaJ_h_sub(L, ra, top))
+    if (jit_likely(done)) JIT_NEXT();
+  }
   INTR_SLOW
-
-JIT_STENCIL(CALL__isub2) {
-  SUB_BODY(2)
-}
-
-JIT_STENCIL(CALL__isub3) {
-  SUB_BODY(3)
 }
 
 
-#endif
 /*
 ** 'string.byte(s, i)' (str_byte of lstrlib.c) with a string and an
 ** integer: the byte at position i (negative: from the end), pushed at
@@ -267,7 +223,6 @@ JIT_STENCIL(CALL__itype) {
 #endif
 
 
-#if !defined(JIT_T2MODE)
 /*
 ** 'select(n, ...)' (luaB_select of lbaselib.c) with one result: a string
 ** first argument starting with '#' gives the number of the other
@@ -278,12 +233,6 @@ JIT_STENCIL(CALL__itype) {
 ** arguments end at L->top (set by the VARARG or call before, I3).
 */
 #define SELECT_BODY(b0)  \
-  StkId ra = JIT_RA;  \
-  TValue *f = s2v(ra);  \
-  StkId top = (b0) ? L->top.p : (StkId)JIT_PLUS(ra, RB);  \
-  if (!(b0)) L->top.p = top;  \
-  JIT_SAVEPC();  \
-  ci->u.l.jitret = JIT_ADDR(POST);  \
   if (INTR_GUARD(luaJ_select, top)) {  \
     lua_Integer n;  /* number of arguments */  \
     if (b0) n = top - (ra + 1);  \
@@ -318,15 +267,22 @@ JIT_STENCIL(CALL__itype) {
   INTR_SLOW
 
 JIT_STENCIL(CALL__isel) {
+  INTR_PRE
   SELECT_BODY(0)
 }
 
+#if !defined(JIT_T2MODE)
 JIT_STENCIL(CALL__isel0) {
+  StkId ra = JIT_RA;
+  TValue *f = s2v(ra);
+  StkId top = L->top.p;
+  JIT_SAVEPC();
+  ci->u.l.jitret = JIT_ADDR(POST);
   SELECT_BODY(1)
 }
-
-
 #endif
+
+
 /*
 ** The '...' of 'select(n, ...)' with one result, and the CALL after it: only
 ** the argument asked for is copied, from where the extra arguments are.

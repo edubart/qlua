@@ -409,6 +409,7 @@ LUAJ_HELPER void luaJ_h_return (lua_State *L, CallInfo *ci, StkId ra, int n,
 LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
 LUAJ_HELPER void luaJ_h_tforcall (lua_State *L, StkId func, int nresults);
 /* intr */
+LUAJ_HELPER int luaJ_h_sub (lua_State *L, StkId func, StkId top);
 LUAJ_HELPER TString *luaJ_h_intrstr (lua_State *L, const char *s, size_t l);
 LUAJ_HELPER TString *luaJ_h_intrchar (lua_State *L, int c);
 LUAJ_HELPER TString *luaJ_h_intrtype (lua_State *L, int t);
@@ -459,8 +460,8 @@ LUAJ_HELPER void luaJ_h_moreroom (lua_State *L, CallInfo *ci,
 #define JIT_LIBFN(n)	LUAI_FUNC int luaJ_##n (lua_State *L);
 JIT_LIBFN(setmetatable) JIT_LIBFN(type) JIT_LIBFN(assert) JIT_LIBFN(select)
 JIT_LIBFN(ipairs) JIT_LIBFN(ipairsaux) JIT_LIBFN(pairs) JIT_LIBFN(next)
-JIT_LIBFN(tostring)  /* (up to here: lbaselib.c; then lstrlib.c, lcorolib.c) */
-JIT_LIBFN(str_byte) JIT_LIBFN(str_sub) JIT_LIBFN(str_char) JIT_LIBFN(yield)
+JIT_LIBFN(tostring) JIT_LIBFN(pcall)  /* (up to here: lbaselib.c; then lstrlib.c, lcorolib.c) */
+JIT_LIBFN(str_byte) JIT_LIBFN(str_char) JIT_LIBFN(yield)
 
 /* }====================================================== */
 

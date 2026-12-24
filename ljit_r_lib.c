@@ -46,6 +46,7 @@
 
 #include "ljit_emit.h"
 #include "ljit_hash.h"
+#include "ljit_inline.h"
 
 
 #define REFUSE		(-1)
@@ -224,7 +225,7 @@ static TString *newlstr (lua_State *L, const char *s, size_t l) {
     h = luaS_hash(s, l, h);
     list = &tb->hash[lmod(h, tb->size)];
     for (ts = *list; ts != NULL; ts = ts->u.hnext)
-      if (l == cast_uint(ts->shrlen) && memcmp(s, getshrstr(ts), l) == 0) {
+      if (l == cast_uint(ts->shrlen) && !differ(s, getshrstr(ts), l)) {
         if (isdead(g, ts)) changewhite(ts);
         return ts;
       }
@@ -510,6 +511,32 @@ static int f_byte (lua_State *L, StkId a, int n) {
   for (; i < e; i++, L->top.p++)
     setivalue(s2v(L->top.p), cast_uchar(s[i]));
   return n;
+}
+
+
+/* string.sub (s, i [, j]) of a string, called at 'func' ('CALL__sub'); 0: not
+   done, for the collector's sake or an error */
+__attribute__((flatten))  /* ('pushstr' too, twice) */
+int luaJ_h_sub (lua_State *L, StkId func, StkId top) {
+  lua_Integer i, j = -1, l;
+  const char *s;
+  if (!ok("sub.str", ttisstring(s2v(func + 1)))) return 0;
+  s = getstr(tsvalue(s2v(func + 1)));
+  l = (lua_Integer)tsslen(tsvalue(s2v(func + 1)));
+  if (!tointeger(s2v(func + 2), &i) ||
+      (top - func > 3 && !tointeger(s2v(func + 3), &j)))
+    return 0;
+  if (i < 0) i = (i < -l) ? 1 : l + i + 1;  /* 'posrelatI' */
+  else if (i == 0) i = 1;
+  if (j > l) j = l;  /* 'getendpos' */
+  else if (j < 0) j = (j < -l) ? 0 : l + j + 1;
+  L->top.p = top;
+  if (i > j) s = "", i = 1, j = 0;
+  if ((i == j ? pushstr(L, s + i - 1, 1)  /* (compiled for it alone) */
+              : pushstr(L, s + i - 1, (size_t)(j - i) + 1)) == REFUSE) return 0;
+  setobjs2s(L, func, top);
+  L->top.p = func + 1;
+  return 1;
 }
 
 
