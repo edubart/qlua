@@ -152,7 +152,7 @@ LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
       (ci->next != NULL || JIT_MUTATED("t1.iter.ci")) &&  \
       (L->stack_last.p - (ra + 6) > LUA_MINSTACK ||  \
        JIT_MUTATED("t1.iter.stack"))) {  \
-    TValue *tv = s2v(ra + 1), *cv = s2v(ra + 5);  \
+    TValue *tv = s2v(ra + 1), *cv = s2v(ra + 3);  \
     if ((ttistable(tv) || JIT_MUTATED("t1.iter.tab")) &&  \
         (ttisinteger(cv) || JIT_MUTATED("t1.iter.int"))) {  \
       lua_Integer k = intop(+, ivalue(cv), 1);  \
@@ -161,18 +161,20 @@ LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
       lu_byte tag;  \
       unsigned nres = (unsigned)JIT_U32(C), j;  \
       __asm__("" : "+r"(nres));  /* (a plain value: no PC-relative use) */  \
+      setobjs2s(L, ra + 5, ra + 3);  /* copies that the results leave */  \
       setivalue(s2v(ra + 6), k);  /* lua_pushinteger */  \
       luaH_fastgeti(tab, k, s2v(ra + 7), tag);  \
       mt = tab->metatable;  \
       if (!tagisempty(tag)) {  /* two results: k, v */  \
         setivalue(s2v(ra + 3), k);  \
-        if (nres >= 2) { setobjs2s(L, ra + 4, ra + 7); }  \
+        setobjs2s(L, ra + 4, (nres >= 2) ? ra + 7 : ra + 1);  \
         j = 2;  \
       }  \
       else if (mt == NULL || (mt->flags & (1u << TM_INDEX)) ||  \
                JIT_MUTATED("t1.iter.mt")) {  \
         setnilvalue(s2v(ra + 7));  /* luaV_finishget: no '__index' */  \
         setnilvalue(s2v(ra + 3));  /* one result: nil */  \
+        setobjs2s(L, ra + 4, ra + 1);  \
         j = 1;  \
       }  \
       else goto slow;  \
@@ -199,10 +201,10 @@ LUAJ_HELPER CallInfo *luaJ_h_tforframe (lua_State *L, CallInfo *ci,
 */
 JIT_STENCIL(TFORCALL) {
   StkId ra = JIT_RA;
+  TFORCALL_IPAIRS
   setobjs2s(L, ra + 5, ra + 3);  /* copy the control variable */
   setobjs2s(L, ra + 4, ra + 1);  /* copy state */
   setobjs2s(L, ra + 3, ra);  /* copy function */
-  TFORCALL_IPAIRS
   L->top.p = ra + 3 + 3;
   JIT_SAVEPC();
   if (ttisLclosure(s2v(ra))) {
