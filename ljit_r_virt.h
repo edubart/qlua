@@ -493,8 +493,6 @@ static int liveness (TR *R) {
         if (op == OP_CALL) hi = lo + GETARG_C(i) - 1;
         for (j = lo; j < hi && j < R->nf; j++) CLRBIT(b, j);
       }
-      if (op == OP_CALL && R->inl[pc] && !R->ctx[R->inl[pc]].cm)
-        for (j = a + GETARG_B(i); j < R->nf; j++) CLRBIT(b, j);  /* (they get nil) */
       m = reads(R, pc, &lo, &hi);
       if (m < 0) {
         for (j = lo; j < hi && j < R->nf; j++) SETBIT(b, j);
@@ -516,8 +514,10 @@ static int liveness (TR *R) {
         memset(cap, 0, sizeof(cap));
         captured(R, cap, capof = R->ctxof[pc]);
       }
-      for (w = 0; w < 4; w++)
-        if ((b[w] | cap[w]) & ~o[w]) { o[w] |= b[w] | cap[w]; CHANGED(); }
+      for (w = 0; w < 4; w++) b[w] |= cap[w];
+      if (op == OP_CALL && R->inl[pc] && !R->ctx[R->inl[pc]].cm)
+        for (j = a + GETARG_B(i); j < R->nf; j++) CLRBIT(b, j);  /* (they get nil) */
+      for (w = 0; w < 4; w++) if (b[w] & ~o[w]) { o[w] |= b[w]; CHANGED(); }
     }
   } while (changed);
   for (pc = R->h; pc < R->vn; pc++)  /* (nobody asks for a type of others) */
