@@ -1086,7 +1086,7 @@ JIT_STENCIL(tr_gcstep) {
    not need: it would come back as it is */
 JIT_STENCIL(tr_moreroom) {
   luaJ_h_moreroom(L, ci, (const Instruction *)JIT_U64(PC0), (int)JIT_U32(A),
-                  (int)JIT_U32(CALLST));
+                  (int)JIT_U32(CALLST), (JitT2Ref *)JIT_U64(PC1));
   JIT_RELOADBASE();
   JIT_POLL(X0);
   JIT_NEXT();
