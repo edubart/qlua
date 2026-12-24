@@ -464,6 +464,7 @@ Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl) {
   l_mem total = tpl->total;
   Table *t;
   char *a = NULL, *n = NULL;
+  lu_byte *tag;
   unsigned i;
   if (l_unlikely(g->GCdebt <= total &&
                  !luaJ_mutated("t1.newtpl.gcdue")))
@@ -476,9 +477,9 @@ Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl) {
     if (l_unlikely(a == NULL)) goto nomem;
     t->array = (Value *)a + t->asize;  /* between values and tags */
     *lenhint(t) = t->asize / 2u;
-    a = (char *)getArrTag(t, 0);
+    tag = getArrTag(t, 0);
     NOVECTOR _Pragma("GCC unroll 1")
-    for (i = 0; i < tpl->t.asize; i++) a[i] = LUA_VEMPTY;
+    for (i = 0; i < tpl->t.asize; i++) tag[i] = LUA_VEMPTY;
   }
   if (tpl->nbytes > 0) {
     n = (char *)tplalloc(g, NULL, 0, tpl->nbytes);
