@@ -288,7 +288,9 @@ typedef uint64_t Facts;
 				   is a table where 'key' has the closure 'cl' */
 #define LY_FROM		21	/* what upvalue 'nc' of the closure 'key' has */
 #define LY_OF		22	/* a table with the metatable 'key' */
-#define LY_ROOM		23	/* (and the next ones: + depth) */
+#define LY_INDEX	23	/* the index of the counted loop in slot 'nc' (now) plus,
+				   or minus, a value that it does not change: 'byindex' */
+#define LY_ROOM		24	/* (and the next ones: + depth) */
 typedef struct Layout {
   uint32_t nc; int ty; const void *key, *key2; const LClosure *cl;
   int pc;              /* LY_GLOBAL, LY_METHOD: where it was looked up first */
@@ -2576,15 +2578,24 @@ static void noitems (TR *R, int l) {
   int i;
   for (i = 0; i < R->nlayout; i++) {
     const Layout *y = &R->layout[i];
-    if (y->key == NULL && (l < 0 || (int)y->nc == l)) f |= (Facts)1 << i;
+    if (y->key == NULL && (l < 0 || (int)(y->nc & 0xff) == l)) f |= (Facts)1 << i;
   }
   forget(R, f & ~R->itemf);
 }
 
 static int layoutcl (TR *R, uint32_t nc, const void *key, const void *key2,
                      int ty, const LClosure *cl);
+static uint32_t fixed (TR *R, int h, int s);
 #define layoutof(R,nc,key,ty)	layoutcl(R, nc, key, NULL, ty, NULL)
 #define hasfact(R,s,i)	((i) < MAXFACTS && ((R)->facts[s] >> (i) & 1))
+
+/* the index of a loop, or what may be added, changes: no slot has a sum of them */
+static void noindex (TR *R) {
+  Facts f = 0;
+  int i;
+  for (i = 0; i < R->nlayout; i++) if (R->layout[i].ty == LY_INDEX) f |= FACT(i);
+  forget(R, f);
+}
 
 /* from those before the current instruction to those after it */
 static void factsafter (TR *R) {
@@ -2603,6 +2614,7 @@ static void factsafter (TR *R) {
   if (R->selff) R->facts[a] = R->selff;
   if (R->isdiv >= 0) R->facts[a] |= FACT(R->isdiv);
   if (op == OP_FORPREP && !luaJ_mutated("t2.fact.loop")) noitems(R, a);
+  if (op == OP_FORLOOP) noindex(R);  /* (there is no other way out: 'lend') */
 }
 
 /* does the state 's' at a back-edge know more than node 'n', the loop's
@@ -3821,7 +3833,7 @@ static void keyset (TR *R, const void *k, int had) {
     const Layout *y = &R->layout[i];
     if (y->ty == LY_TPL || y->ty == LY_INT ||  /* (not that table) */
         y->ty == LY_UPS || y->ty == LY_SELF || y->ty == LY_CI ||
-        y->ty == LY_IS || y->ty == LY_FROM ||
+        y->ty == LY_IS || y->ty == LY_FROM || y->ty == LY_INDEX ||
         (y->ty == 0 && y->key != NULL)) keep |= FACT(i);
     if (k == NULL) continue;
     if (y->ty == LY_NONEW || y->ty == LY_OF) keep |= FACT(i);  /* (a metamethod: NULL) */
@@ -4149,7 +4161,7 @@ static int layoutcl (TR *R, uint32_t nc, const void *key, const void *key2,
         R->layout[i].ty == ty &&
         R->layout[i].cl == cl) return i;
   /* (items are many: they leave some for the others) */
-  if (i >= MAXFACTS - (ty == LY_ITEM ? 16 : 0)) return MAXFACTS;
+  if (i >= MAXFACTS - (ty == LY_ITEM || ty == LY_INDEX ? 16 : 0)) return MAXFACTS;
   R->layout[i].nc = nc; R->layout[i].key = key; R->layout[i].ty = ty;
   R->layout[i].key2 = key2; R->layout[i].cl = cl; R->layout[i].pc = -1;
   R->nlayout++;
@@ -4225,11 +4237,52 @@ static int arrreg (TR *R, int s) {
 
 /* did the loop with its count in slot 'l' have two or three turns when it last
    ran, as over the coordinates of a point?  (Its slots may be dead, but mostly
-   nothing has overwritten them; a region may have left the index at 1) */
-static int shortloop (TR *R, int l) {
+   nothing has overwritten them; a region may have left the index at 1.)  Or
+   does it always, 'for d = -1, 1', or have a step that is not the constant 1? */
+static int shortloop (TR *R, int h, int l) {
+  const Instruction *j = &R->code[h - 4];  /* the start and the limit */
   const TValue *o = (l + 2 < R->nr) ? frameval(R, l + 2) : NULL;
+  if (stepone(R, h - 1) != 1 ||
+      (GET_OPCODE(j[0]) == OP_LOADI && GET_OPCODE(j[1]) == OP_LOADI &&
+       GETARG_sBx(j[1]) - GETARG_sBx(j[0]) <= 2)) return 1;
   return o != NULL && ttisinteger(o) && ttisinteger(o - 2) && ttisinteger(o - 1) &&
          ivalue(o - 1) == 1 && l_castS2U(ivalue(o)) + l_castS2U(ivalue(o - 2)) - 2u <= 1u;
+}
+
+/* is the integer in slot 'c' the index of the counted loop around 'pc', or that
+   and values that the loop does not change ('*from': the fact that says so),
+   plus a constant?  Then '*nc' has the slot of the loop and the constant */
+static int byindex (TR *R, int pc, int c, uint32_t *nc, const void **from) {
+  int h = R->loop[pc], e = h < 0 ? 0 : R->lend[h], l = e ? GETARG_A(R->code[e]) : 0;
+  int s = srcof(R, c);
+  State v = R->cur[s];
+  Facts f;
+  *from = NULL;
+  *nc = (uint32_t)l | 127u << 8;
+  if ((v & ST_SUM) && !luaJ_mutated("t2.index.off")) *nc = (uint32_t)l | OFF(v) << 8;
+  if (v & ST_SUM) s = SRC(v);
+  if (e == 0 || s == l + 2) return e;
+  for (f = R->facts[s]; f; f &= f - 1) {
+    const Layout *y = &R->layout[__builtin_ctzll(f)];
+    if (y->ty != LY_INDEX) continue;
+    if (!luaJ_mutated("t2.index.from")) *from = y;
+    return 1;
+  }
+  return 0;
+}
+
+/* the fact LY_INDEX about the sum of slots 'x' and 'y' ('sub': x - y), or -1 */
+static int indexsum (TR *R, int pc, int x, int y, int sub) {
+  int k, h = R->loop[pc];
+  uint32_t nc, o;
+  const void *from;
+  if (h < 0 || peekn(R, pc, x) != TY_INT || peekn(R, pc, y) != TY_INT) return -1;
+  if (!sub && !byindex(R, pc, x, &nc, &from)) { k = x; x = y; y = k; }
+  o = luaJ_mutated("t2.index.fixed") ? (uint32_t)srcof(R, y) + 1 + (127u << 8) : fixed(R, h, y);
+  if (o == 0 || !byindex(R, pc, x, &nc, &from)) return -1;
+  if (sub && !luaJ_mutated("t2.index.sub")) o |= 1u << 24;
+  k = layoutcl(R, nc, (void *)(uintptr_t)o, from, LY_INDEX, NULL);
+  return k < MAXFACTS ? k : -1;
 }
 
 /*
@@ -4243,13 +4296,15 @@ static int shortloop (TR *R, int l) {
 ** one that the loop keeps ('keptslot'); -1: no; -2: error.
 */
 static int items (TR *R, int pc, int b, int c, int check) {
-  int i, k, it, s = srcof(R, b), l = srcof(R, c) - 2;
-  int h = R->loop[pc], e = h < 0 ? 0 : R->lend[h];
-  if (e == 0 || GETARG_A(R->code[e]) != l || s >= R->nr) return -1;
-  i = layoutof(R, (uint32_t)l, NULL, TY_FLT);
+  int i, k, it, s = srcof(R, b), h = R->loop[pc], l;
+  uint32_t nc;
+  const void *from;
+  if (s >= R->nr || !byindex(R, pc, c, &nc, &from)) return -1;
+  l = (int)(nc & 0xff);
+  i = layoutcl(R, nc, NULL, from, TY_FLT, NULL);
   if (!hasfact(R, s, i)) {
     int st = R->cur[s], used = (R->mode == M_ANALYZE);
-    if (!check || i == MAXFACTS || R->nodes[R->n].steady || shortloop(R, l) ||
+    if (!check || i == MAXFACTS || R->nodes[R->n].steady || shortloop(R, h, l) ||
         (!R->r->fun && h == R->h) || findfb(R, pc, b, 2) != NULL ||
         (TYPE(st) != TY_TAB && (TYPE(st) || !guesstab(R, pc, b)))) return -1;
     k = R->nodeof[(h - R->h) * TR_PCNODES + 1];  /* do the others use it? */
@@ -4259,10 +4314,11 @@ static int items (TR *R, int pc, int b, int c, int check) {
       Opnd x;
       int r;
       if ((TYPE(st) != TY_TAB && !typeditem(R, s, TY_TAB, 0, -1, pc, s, 0)) ||
-          !opreg(R, &x, c, -1) || (r = iopnd(R, &x)) < 0) return -2;
+          !keyopnd(R, &x, c, -1) || (r = iopnd(R, &x)) < 0) return -2;
       it = slotitem(R, stidx("tm_rchk_%d", r), l);
       if (!guarditem(R, it, pc, b, 2)) return -2;
-      R->items[it].rb = SLOTS(s);
+      R->items[it].rb = SLOTS(s); R->items[it].ko = luaJ_mutated("t2.index.key") ? 127 : x.off;
+      R->items[it].bn[0].off = (uint32_t)i;  /* (for the check) */
     }
     newfact(R, s, i);
     if ((k = arrslot(R, s, h)) >= 0 && (k = setreg(R, k, TY_INT, 0)) >= 0 &&
@@ -4594,6 +4650,7 @@ static int nokept (TR *R) {
     if (!R->cur[s]) continue;
     if (!killcopies(R, s)) return 0;
     R->cur[s] = 0; R->facts[s] = 0;
+    noindex(R);
   }
   return 1;
 }
@@ -4757,6 +4814,7 @@ static int copyinto (TR *R, int pc) {
   if (R->into < 0) return 1;
   newvalues(R, R->into, R->into + 1);
   R->iscopy = 1;
+  if (R->isdiv >= 0) newfact(R, R->into, R->isdiv);
   return copyslot(R, GETARG_A(R->code[pc]), R->into);
 }
 
@@ -6707,6 +6765,8 @@ static int lower (TR *R, int n) {
       int s;
       operands(R, pc, &x, &y);
       divisor(R, pc, &y);
+      if (op == OP_ADD || op == OP_SUB)
+        R->isdiv = indexsum(R, pc, b, GETARG_C(i), op == OP_SUB);
       if (R->into >= 0) a = R->into;
       if (R->open[pc] && R->plan[pc + 2] == P_MATH &&
           (x.isk ? x.ty : peekn(R, pc, x.slot)) == TY_INT &&
