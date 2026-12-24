@@ -57,7 +57,8 @@ end
 local function lib()  -- functions of the library that regions run
   return pick{"math.floor(" .. fixed() .. ")", "floor(x)", "math.abs(" .. fixed() .. " - 3)", "math.sqrt(i)", "math.max(" .. fixed() .. ", " .. fixed() .. ")",
     "math.min(x, 3, " .. fixed() .. ")", "S:byte(" .. pick{"i", "j"} .. ")", "#S:sub(j, i)", "string.byte(S, j)", "#" .. T(), "(math.type(" .. fixed() .. ") == 'float' and 1 or 2)",
-    "(type(" .. fixed() .. ") == 'number' and 3 or 1)", "math.floor(i / 2)", "select('#', x, y)"}
+    "(type(" .. fixed() .. ") == 'number' and 3 or 1)", "math.floor(i / 2)", "select('#', x, y)",
+    "(rawequal(" .. fixed() .. ", " .. fixed() .. ") and 1 or 2)", "tonumber(" .. fixed() .. ")", "(getmetatable(" .. O() .. ") == A and 1 or 2)"}
 end
 local function num() return pick{lib(), fixed(), fixed(), fixed(), "x", "y", "i", "0.5", "2", T() .. "[" .. I() .. "]"} end
 local function expr() return pick{num() .. " + " .. num(), num() .. " * " .. num(), num() .. " - " .. num(), num(),
