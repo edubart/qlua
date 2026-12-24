@@ -93,4 +93,4 @@ do
   print(lines, k)
 end
 print("conditions", conds(N))
--- decide: entries 7946; deopts 10;
+-- decide: entries 7946; deopts 9;
