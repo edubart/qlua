@@ -1336,16 +1336,17 @@ static uint32_t bakedsite (TR *R, int pc) {
   return nc == MANYNODES ? 0 : nc;
 }
 
-/* is the step of the loop that 'pc' prepares the constant 1? */
+/* the step of the loop that 'pc' prepares, when it is the constant 1 or -1; or 0 */
 static int stepone (TR *R, int pc) {
   Ctx *c = CT(R, pc);
-  int q = c->start;
-  if (pc == q || R->code[pc - 1] !=
-      CREATE_ABx(OP_LOADI, GETARG_A(R->code[pc]) + 2, 1 + OFFSET_sBx)) return 0;
+  int q = c->start, s;
+  if (pc == q || GET_OPCODE(R->code[pc - 1]) != OP_LOADI ||
+      GETARG_A(R->code[pc - 1]) != GETARG_A(R->code[pc]) + 2 ||
+      ((s = GETARG_sBx(R->code[pc - 1])) != 1 && s != -1)) return 0;
   for (; q < c->start + c->n; q++)  /* and not one of two: 'x or 1' */
     if (GET_OPCODE(R->code[q]) == OP_JMP && !luaJ_mutated("t2.for.step") &&
         tgt(R, q, JIT_HOLE_TARGET) == pc) return 0;
-  return 1;
+  return s;
 }
 
 /* the kind of code for the instruction at 'pc', its operands having the
@@ -1619,6 +1620,7 @@ static int tabuse (TR *R, int pc) {
     case P_GET: return GETARG_B(i);
     case P_SET: return GETARG_A(i);
     case P_IPAIRS: return GETARG_A(i) + 1;
+    case P_TM: return GET_OPCODE(i) == OP_LEN ? GETARG_B(i) : -1;
     default: return -1;
   }
 }
@@ -4693,28 +4695,29 @@ static int lowforloop (TR *R, int pc) {
   return memop(R, pc);
 }
 
-/* the start of a loop over integers with step 1 */
+/* the start of a loop over integers with step 1 or -1 */
 static int lowforprep (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), d, di;
   int it, k;
   State s[2];
-  Opnd x, y, one;
+  int down = stepone(R, pc) < 0;
+  Opnd x, y, step, *lo = down ? &y : &x, *hi = down ? &x : &y;
   if (!opreg(R, &x, a, a) || !opreg(R, &y, a + 1, a + 1)) return 0;
   memcpy(s, R->cur + a, sizeof(s));
   for (k = a; k < a + 2 && R->mode != M_EMIT; k++)  /* no turn: to the slots */
     if (R->cur[k] & ST_REG) R->cur[k] = (State)TYPE(R->cur[k]);
-  if (!cmpjump(R, pc, "le", &x, &y, 0, tgt(R, pc, JIT_HOLE_TARGET))) return 0;
+  if (!cmpjump(R, pc, "le", lo, hi, 0, tgt(R, pc, JIT_HOLE_TARGET))) return 0;
   memcpy(R->cur + a, s, sizeof(s));
   if (!killslots(R, a, a + 3)) return 0;
   if (R->mode == M_EMIT) {  /* the count, in the scratch register */
-    if (!iload(R, ISCR, &y)) return 0;
-    if (x.mem ? slotitem(R, JIT_ST_t2_iop_sub_5_m, x.slot) < 0 :
-                newitem(R, stidx("t2_iop_sub_5_%d", x.reg)) < 0) return 0;
+    if (!iload(R, ISCR, hi)) return 0;
+    if (lo->mem ? slotitem(R, JIT_ST_t2_iop_sub_5_m, lo->slot) < 0 :
+                  newitem(R, stidx("t2_iop_sub_5_%d", lo->reg)) < 0) return 0;
   }
   if (!def(R, a + 2, TY_INT, &di) || !def(R, a, TY_INT, &d)) return 0;
   R->cur[a + 1] = TY_INT;
   if (R->mode == M_EMIT) {
-    opimm(&one, 1);
+    opimm(&step, down ? -1 : 1);
     if (R->cur[a + 2] & ST_REG) { if (!iload(R, di, &x)) return 0; }
     else if (!x.mem) { if (!storeslot(R, TY_INT, x.reg, a + 2)) return 0; }
     else {
@@ -4723,7 +4726,7 @@ static int lowforprep (TR *R, int pc) {
     }
     if (!((R->cur[a] & ST_REG) ? movereg(R, TY_INT, d, ISCR) :
                                  storeslot(R, TY_INT, ISCR, a)) ||
-        !iload(R, ISCR, &one) || !storeslot(R, TY_INT, ISCR, a + 1)) return 0;
+        !iload(R, ISCR, &step) || !storeslot(R, TY_INT, ISCR, a + 1)) return 0;
   }
   return fall(R, pc + 1);
 }
