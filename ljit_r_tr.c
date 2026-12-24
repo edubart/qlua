@@ -900,9 +900,9 @@ static int builtin_ (TR *R, int pc, int depth) {
   int st = PI(R, pc)->st, n = GETARG_B(i) - 1, ty, m;
   const TValue *v = NULL;
   lua_CFunction fn;
-  if (st == JIT_ST_CALL || st == JIT_ST_CALL__b0 || st == JIT_ST_TAILCALL ||
-      st == JIT_ST_TAILCALL__b0) v = specval(R, pc, GETARG_A(i), depth, &ty);
-  fn = (v != NULL && ttislcf(v)) ? fvalue(v) : luaJ_intr_cfn(st);
+  fn = luaJ_intr_cfn(st);
+  if (fn == NULL && (v = specval(R, pc, GETARG_A(i), depth, &ty)) != NULL &&
+      ttislcf(v)) fn = fvalue(v);
   for (m = NBUILTIN - 1; m > MO_NONE; m--)
     if (fn == R->fns[m] && n >= builtins[m].lo && n <= builtins[m].hi &&
         (m == MO_ASSERT ? GETARG_C(i) != 0 : GETARG_C(i) == 2)) return m;

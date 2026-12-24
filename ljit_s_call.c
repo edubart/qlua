@@ -208,6 +208,37 @@ JIT_STENCIL(TAILCALL__b0) {
 
 
 /*
+** The same with B = 'n', where nothing is to be closed and the caller has
+** no variable arguments ('func' and 'base' stay): the usual cases.  The
+** prologue completes missing arguments, as after a CALL.
+*/
+#define TAILCALLN(n)  \
+JIT_STENCIL(TAILCALL__##n) {  \
+  StkId ra = JIT_RA, func = base - 1;  \
+  if (JIT_CALLSOK && jit_likely(ttisLclosure(s2v(ra)))) {  \
+    Proto *p = clLvalue(s2v(ra))->p;  \
+    void *entry = p->jit_entry;  \
+    if (jit_likely(entry != NULL &&  \
+                   (ra + n + p->maxstacksize < L->stack_last.p ||  \
+                    JIT_MUTATED("t1.tailn.stack")))) {  \
+      setobjs2s(L, func, ra);  \
+      if (n > 1) setobjs2s(L, func + 1, ra + 1);  \
+      if (n > 2) setobjs2s(L, func + 2, ra + 2);  \
+      if (n > 3) setobjs2s(L, func + 3, ra + 3);  \
+      ci->top.p = base + p->maxstacksize;  \
+      ci->callstatus = (ci->callstatus & ~MAX_CCMT) | CIST_TAIL;  \
+      L->top.p = func + n;  \
+      JIT_JUMP(entry);  \
+    }  \
+  }  \
+  L->top.p = ra + n;  \
+  JIT_SAVEPC();  \
+  JIT_TAILHELPER(luaJ_h_tailslow)(L, ci, base, ra, n, 0); }
+
+TAILCALLN(1) TAILCALLN(2) TAILCALLN(3) TAILCALLN(4)
+
+
+/*
 ** Hooks at a return (I6).  Compiled code runs only with hooks off, so a
 ** hook seen here was installed asynchronously (a signal) since the last
 ** poll, or by a __close handler: the interpreter's 'trap' would still be

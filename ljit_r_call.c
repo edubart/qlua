@@ -225,6 +225,17 @@ uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
     return (uintptr_t)ci | J_CALL;
   }
   ci->func.p -= delta;  /* restore 'func' (if vararg) */
+  if (n == 1 && !L->hookmask &&  /* the usual case of the rest, inline */
+      (ci->callstatus & (CIST_NRESULTS | CIST_FRESH)) == 1 + 1) {
+    JitCont r = (JitCont)ci->previous->u.l.jitret;
+    res = ci->func.p;
+    setobjs2s(L, res, L->top.p - 1);
+    L->top.p = base = res + 1;
+    L->ci = ci = ci->previous;
+    if (r != NULL)
+      { JIT_CONTINUE(r, luaJ_h_tailslow, ci, base, NULL, 0, 0); }
+    return (uintptr_t)ci | J_CONT;
+  }
   luaD_poscall(L, ci, n);  /* finish caller */
   res = ci->func.p;  /* where its results went */
   if (ci->callstatus & CIST_FRESH)
@@ -315,7 +326,14 @@ int luaJ_select_call (JitCtx *J, int pc) {
       return (J->p->flag & PF_VATAB) ? JIT_ST_NONE : JIT_ST_VARARGPREP__hid;
     case OP_VARARG: return GETARG_k(i) ? JIT_ST_NONE : JIT_ST_VARARG__hid;
     case OP_TAILCALL:
-      return (GETARG_B(i) == 0) ? JIT_ST_TAILCALL__b0 : JIT_ST_TAILCALL;
+      if (GETARG_B(i) == 0) return JIT_ST_TAILCALL__b0;
+      switch (GETARG_C(i) || GETARG_k(i) ? 0 : GETARG_B(i)) {
+        case 1: return JIT_ST_TAILCALL__1;
+        case 2: return JIT_ST_TAILCALL__2;
+        case 3: return JIT_ST_TAILCALL__3;
+        case 4: return JIT_ST_TAILCALL__4;
+        default: return JIT_ST_TAILCALL;
+      }
     case OP_RETURN: return GETARG_k(i) ? JIT_ST_NONE : JIT_ST_RETURN__simple;
     default:
       return JIT_ST_NONE;
