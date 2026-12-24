@@ -365,8 +365,7 @@ static void ckkept (Ck *K, const Val *B, Val *A, int notab) {
     ckkeptis(R, A, NULL, k);
     if (plan == P_BRIDGE || (plain && (op == OP_SETLIST || (set && plan != P_SET) ||
         (set && v->key == NULL && !(notab && v->ty == TY_TAB)) ||
-        (SETSFIELD(i) && v->key != NULL &&
-         (key == v->key || key == G(R->L)->tmname[TM_INDEX])))))
+        (SETSFIELD(i) && key == v->key))))  /* (in the table itself) */
       A[KEPT(R) + k] = vnew(K->pc, KEPT(R) + k);
   }
 }
