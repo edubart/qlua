@@ -3494,9 +3494,9 @@ static int chain (TR *R, int pc, const unsigned char *wr) {
     if (op != OP_GETUPVAL) {
       if (findfb(R, s, a, 0) != NULL || (v = specdef(R, s, 0, &ty)) == NULL ||
           !ttistable(v)) return last;
-      last = s;
     }
-    if (a != GETARG_A(R->code[pc])) return last;
+    if (a != GETARG_A(R->code[pc]) && !luaJ_mutated("t2.keep.slot")) return last;
+    if (op != OP_GETUPVAL) last = s;
   }
 }
 

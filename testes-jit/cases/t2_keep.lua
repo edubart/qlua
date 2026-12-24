@@ -193,4 +193,31 @@ do
     P(g(setmetatable({}, M), M, k * 2, 100))
   end
 end
+-- a table that goes to a variable that is there already, whose value before it
+-- is still in another one, and one on the way that is used later
+do
+  local m
+  local function get (d, n)
+    local s, a = 0.5, d
+    for i = 3, n do
+      a = d; a[i] = s * 0.5
+      a = m[1]; s = s * 0.5 + a[i]
+    end
+    return s
+  end
+  local function way (o, n)
+    local s, a, b = 0
+    for i = 1, n do
+      a = o.x; b = a.y; s = s * 0.5 + b[i] + a[i]
+      a = o; b = a.x; b = b.y; s = s * 0.5 + b[i]; if a ~= o then s = -1 end
+    end
+    return s
+  end
+  local function num (k) local t = {}; for i = 1, 20 do t[i] = i * k end return t end
+  for k = 1, 60 do
+    m = {num(0.5), num(k + 0.25)}
+    local x = num(1.5); x.y = num(-k * 0.5)
+    P(get(num(2.5), 14)); P(way({x = x}, 14))
+  end
+end
 print(table.concat(out, "\n"))
