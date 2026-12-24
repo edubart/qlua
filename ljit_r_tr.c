@@ -1947,6 +1947,15 @@ static void merge (TR *R, int m, const State *s) {
 ** until that changes ('newvalues').
 */
 #define nofacts(R)	memset((R)->facts, 0, (size_t)(R)->ns * sizeof(Facts))
+/* but for functions what they are */
+static void onlyfns (TR *R) {
+  Facts keep = 0;
+  int i;
+  for (i = 0; i < R->nlayout; i++)
+    if (R->layout[i].ty == LY_UPS || (R->layout[i].ty == 0 && R->layout[i].key))
+      keep |= FACT(i);
+  for (i = 0; i < R->ns; i++) R->facts[i] &= keep;
+}
 
 /* forget the facts 'f' about any slot */
 static void forget (TR *R, Facts f) {
