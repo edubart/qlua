@@ -7403,6 +7403,15 @@ static void freever (struct JitState *js, TRVer *v) {
   free(v);
 }
 
+/* did a load see integers and floats by turns?  (Where nearly every entry
+   failed, the type may have changed for good, as in fields that begin with
+   0; where few did, there is no new version at all) */
+static int byturns (const TRGuard *g) {
+  uint64_t n = g->n, e = g->r->nentry - g->n0;
+  return (g->ty == TY_INT || g->ty == TY_FLT) && 3 * n < 2 * e;
+}
+
+
 /* a version of region 'r' to be: with the facts of the one the guard 'g'
    is in, and what 'g' saw ('ty').  Only the place that failed gets less
    typed: one type, then any number; or any value, if it saw what it expected
@@ -7733,7 +7742,8 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
        g->off >= 0 ? loadtype(ci, g) :
        tagtype(g->fslot < g->nr ? s2v(ci->func.p + 1 + g->fslot)
                : clLvalue(s2v(ci->func.p))->upvals[g->fslot - g->nr]->v.p);
-  if (g->hoist == 4 && numthere(ci, g)) ty = TY_NUM;
+  if ((g->hoist == 4 && numthere(ci, g)) ||
+      (ty + g->ty == TY_INT + TY_FLT && byturns(g))) ty = TY_NUM;
   if (g->fn != NULL) {
     const TValue *v = s2v(ci->func.p + 1 + g->fslot);
     if (ttisLclosure(v)) {
