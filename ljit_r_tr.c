@@ -1478,18 +1478,20 @@ static void forget (TR *R, Facts f) {
 }
 
 /* the slots 'lo' to 'hi' - 1 get other values: forget what is known of the old
-   ones, and the items that have them as keys */
-static void newvalues (TR *R, int lo, int hi) {
+   ones, and the items that have them as keys (returned) */
+static Facts newvalues (TR *R, int lo, int hi) {
   Facts f = 0, m;
   int s;
   for (m = R->itemf; m; m &= m - 1) {
     int k = (int)(R->layout[__builtin_ctzll(m)].nc & 0xff);
     if (k >= lo && k < hi) f |= m & -m;
   }
-  if (!luaJ_mutated("t2.item.key")) forget(R, f);
+  if (luaJ_mutated("t2.item.key")) f = 0;
+  forget(R, f);
   for (s = 0; s < NARR && !luaJ_mutated("t2.arr.slot"); s++)
     if (R->arrof[s] >= lo && R->arrof[s] < hi) R->cur[ARRS(R) + s] = 0;
   for (s = lo; s < hi && s < R->ns; s++) R->facts[s] = 0;
+  return f;
 }
 
 /* forget the items of loop 'l', or of all (-1) */
@@ -1511,7 +1513,7 @@ static void factsafter (TR *R) {
             (op == OP_GETUPVAL && !R->ctxof[pc]) ? R->facts[R->nr + b] : 0;
   if (R->inl[pc] || luaJ_mutated("t2.fact.slot")) return;
   wrslots(R, pc, &lo, &hi);
-  newvalues(R, lo, hi);
+  f &= ~newvalues(R, lo, hi);
   if (f) R->facts[a + (op == OP_SELF)] = f;
   if (op == OP_SELF || op == OP_GETTABUP) R->facts[a] = R->selff;
   if (op == OP_FORPREP && !luaJ_mutated("t2.fact.loop")) noitems(R, a);
