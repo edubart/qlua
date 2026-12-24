@@ -61,7 +61,7 @@
 #define T2S_OFF		2	/* rejected or disabled */
 
 /* a region whose versions have so many bytes of code gets no more */
-#define T2_MAXCODE	(384 * 1024)
+#define T2_MAXCODE	(768 * 1024)
 /* compiling a region costs time in proportion to its whole function: when
    the instructions looked at add up to this (0.1 s), a function with
    thousands of loops gets no more regions */
