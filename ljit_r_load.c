@@ -92,16 +92,15 @@ static int shortconcat (lua_State *L, StkId ra, unsigned int n) {
     s = getshrstr(tsvalue(o));
     if (!ok("len", k <= LUAI_MAXSHORTLEN - l) || !ok("empty", k > 0 || n == 2)) return 0;
     if (k >= 8) {  /* (without a call; the ends overlap) */
-      size_t j;
-      for (j = 0; j + 8 < k; j += 8) memcpy(b + l + j, s + j, 8);
+      size_t j = 0;
+      do memcpy(b + l + j, s + j, 8); while ((j += 8) + 8 < k);
       memcpy(b + l + k - 8, s + k - 8, 8);
     }
     else if (k >= 4) {
       memcpy(b + l, s, 4); memcpy(b + l + k - 4, s + k - 4, 4);
     }
-    else {
-      size_t j;
-      for (j = 0; j < k; j++) b[l + j] = s[j];
+    else if (k > 0) {
+      b[l] = s[0]; b[l + k / 2] = s[k / 2]; b[l + k - 1] = s[k - 1];
     }
     l += k;
   }
