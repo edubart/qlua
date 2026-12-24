@@ -147,6 +147,8 @@ static void locals (TR *R, uint64_t *b, int c, int pc) {
     const Ctx *x = &R->ctx[c];
     const Proto *p = x->p;
     int i, n = 0;
+    if (c != 0 && !luaJ_mutated("t2.live.func"))
+      SETBIT(b, x->off - 1);  /* (its function) */
     if (luaJ_mutated("t2.virt.local")) return;
     for (i = 0; i < p->sizelocvars && p->locvars[i].startpc <= pc - x->start; i++)
       if (pc - x->start < p->locvars[i].endpc) { SETBIT(b, x->off + n); n++; }
@@ -316,7 +318,9 @@ static int liveness (TR *R) {
   for (pc = R->h; pc < R->vn && !any; pc++)
     any = inr(R, pc) && GET_OPCODE(R->code[pc]) == OP_CALL && !R->inl[pc] &&
           typesite(R, pc);
-  if (!any) return 1;
+  R->anyvirt = any;
+  for (R->stripped = 0, j = 0; j < R->nctx; j++)
+    R->stripped |= R->ctx[j].p->sizelineinfo == 0 && !luaJ_mutated("t2.live.strip");
   R->live = (uint64_t *)tmem(R, (size_t)R->nb * 4 * sizeof(uint64_t));
   R->vsave = (State *)tmem(R, 256 * sizeof(State));
   if (!R->live || !R->vsave) return 0;
@@ -360,6 +364,9 @@ static int liveness (TR *R) {
         if (m & 2) SETBIT(b, getarg(i, POS_B, SIZE_B));
         if (m & 4) SETBIT(b, getarg(i, POS_C, SIZE_C));
       }
+      if (op == OP_CALL && !luaJ_mutated("t2.live.call"))
+        for (j = CT(R, pc)->off; j < a; j++) SETBIT(b, j);  /* (a collection there
+                                      marks them, as in 'local q = 1, r, f()') */
       if (R->retto[pc] < 0 && pc - CT(R, pc)->start < CT(R, pc)->n && !isret)
         locals(R, b, R->ctxof[pc], pc);
       for (j = CT(R, pc)->off + CT(R, pc)->p->maxstacksize; j < R->nf; j++)
@@ -404,17 +411,28 @@ static int vfree (TR *R, State *d, Facts *facts) {
   return any;
 }
 
-/* and the tables in slots that nobody reads from 'pc' on (-1: any may be) */
+/* and what is in slots that nobody reads from 'pc' on (-1: any may be), if it is
+   not in memory yet: it need not get there */
 static void vdrop (TR *R, int pc) {
-  int s;
-  if (!hasvirt(R, R->cur)) return;
-  if (pc >= 0 && inr(R, pc) && pc - CT(R, pc)->start < CT(R, pc)->n)
-    for (s = 0; s < R->nf; s++)
-      if (ISVT(R->cur[s]) &&
-          (!BIT(LV(R, pc), s) || luaJ_mutated("t2.virt.live"))) {
-        R->cur[s] = 0; R->facts[s] = 0;
-      }
-  vfree(R, R->cur, R->facts);
+  int s, k;
+  if (pc >= 0 && inr(R, pc) && pc - CT(R, pc)->start < CT(R, pc)->n) {
+    const uint64_t *lv = LV(R, pc);
+    uint64_t used[4];
+    memcpy(used, lv, sizeof(used));
+    for (s = 0; s < R->nr; s++)  /* (copies need their sources) */
+      if ((R->cur[s] & PENDING) && !ISVT(R->cur[s]) &&
+          (R->stripped || s >= R->nf || BIT(lv, s)) &&
+          !luaJ_mutated("t2.live.copy"))
+        SETBIT(used, SRC(R->cur[s]));
+    for (k = 0; k < 4; k++) {
+      uint64_t m = luaJ_mutated("t2.virt.live") ? ~(uint64_t)0 : ~used[k];
+      for (s = k * 64; m != 0 && s < R->nf; s++, m >>= 1)
+        if ((m & 1) && (ISVT(R->cur[s]) || !R->stripped)) {
+          R->cur[s] = 0; R->facts[s] = 0;
+        }
+    }
+  }
+  if (hasvirt(R, R->cur)) vfree(R, R->cur, R->facts);
 }
 
 /* (ANALYZE) 'merge' for virtual tables: node 'm' had the in-state 'old', and

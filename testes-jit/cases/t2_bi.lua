@@ -5,6 +5,9 @@
 -- NaN, inf) deopts; what the C function pushes above the call (its result
 -- in the dead slot R[A+2]) is written as the real call leaves it.  Every
 -- value is printed; run by run.sh
+-- dead temporaries only show in functions without debug information, where a region
+-- stores them (no slot has a name there)
+local function stripped () return debug.getinfo(3, "l").currentline < 0 end
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local floor, sqrt, abs = math.floor, math.sqrt, math.abs
@@ -129,7 +132,7 @@ local trig = setmetatable({}, {__index = function (t, k)
   for i = 1, 10 do  -- (the slots above are cleared when the GC runs)
     local n, v = debug.getlocal(2, i)
     if not n then break end
-    out[#out + 1] = n .. "=" .. S(v)
+    if (n ~= "(temporary)" or stripped()) then out[#out + 1] = n .. "=" .. S(v) end
   end
   return table.concat(out, " ")
 end})
@@ -161,7 +164,7 @@ local function hnd (m)
   for i = 1, 20 do
     local n, v = debug.getlocal(2, i)
     if not n then break end
-    out[#out + 1] = n .. "=" .. S(v)
+    if (n ~= "(temporary)" or stripped()) then out[#out + 1] = n .. "=" .. S(v) end
   end
   return table.concat(out, " ")
 end

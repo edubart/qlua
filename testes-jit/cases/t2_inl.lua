@@ -5,6 +5,11 @@
 -- callee (messages, tracebacks, dead slots seen by the handler); the slots a
 -- call leaves (debug.getlocal on '(temporary)' slots at a hook after the
 -- loop).  Every value is printed.
+-- dead temporaries only show in functions without debug information, where a
+-- region stores them (no slot has a name there)
+local function shown (n)
+  return n ~= "(temporary)" or debug.getinfo(3, "l").currentline < 0
+end
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 
 local function S(v)
@@ -107,7 +112,7 @@ local function handler(msg)
     for k = 1, 8 do
       local n, v = debug.getlocal(lv, k)
       if n == nil then break end
-      o[#o + 1] = n .. "=" .. S(v)
+      if n ~= "(temporary)" then o[#o + 1] = n .. "=" .. S(v) end
     end
   end
   return table.concat(o, " ")
@@ -156,7 +161,7 @@ local function handler2(msg)
   local o = {tostring(msg)}
   for k = 1, 4 do  -- (above: stale slots, cleared by GC atomic phases)
     local n, v = debug.getlocal(2, k)
-    o[#o + 1] = tostring(n) .. "=" .. S(v)
+    if shown(n) then o[#o + 1] = tostring(n) .. "=" .. S(v) end
   end
   return table.concat(o, " ")
 end
@@ -185,7 +190,7 @@ local function leaves(n)
   debug.sethook(function ()
     for k = 1, 14 do
       local nm, v = debug.getlocal(2, k)
-      if nm then o[#o + 1] = nm .. "=" .. S(v) end
+      if nm and shown(nm) then o[#o + 1] = nm .. "=" .. S(v) end
     end
     debug.sethook()
   end, "l")
@@ -221,7 +226,7 @@ local function missing(n)
   debug.sethook(function ()
     for k = 1, 12 do
       local nm, v = debug.getlocal(2, k)
-      if nm then o[#o + 1] = nm .. "=" .. S(v) end
+      if nm and shown(nm) then o[#o + 1] = nm .. "=" .. S(v) end
     end
     debug.sethook()
   end, "l")

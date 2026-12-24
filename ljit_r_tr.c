@@ -429,6 +429,8 @@ typedef struct TR {
 #define NGUESS(R)	((R)->nguess ? (R)->nguess : (R)->nv)
   int nf;                         /* the slots of all frames */
   uint64_t *live;                 /* [nb][4] slots that are read later */
+  int stripped;                   /* nobody knows which locals are active */
+  int anyvirt;                    /* virtual tables, or calls of 'type' for them */
   State *vsave;                   /* [ns] */
   int vpc;                        /* where an exit goes on ('real') */
   int inexit, made;
@@ -1924,7 +1926,7 @@ static void merge (TR *R, int m, const State *s) {
     if (N->dirty == 0) n = ((v & ST_REG) && nohoist(R, N->pc, k)) ? 0 : v;
     else if (v == o) n = o;
     else if (ISARR(R, k) || ISVT(v | o) ||
-             (R->live != NULL && k < R->nf && !BIT(LV(R, N->pc), k))) n = 0;
+             (k < R->nf && !BIT(LV(R, N->pc), k))) n = 0;
     else if (SAMECOPY(v, o)) n = v | o;
     else if (up && v && o) n = ST_OK;
     else
@@ -2259,6 +2261,14 @@ static int defmem (TR *R, int a) {
 #define edgereg(R,f,t)	(((f) & PENDING) && ((t) & ST_REG) &&  \
 	((R)->cur[SRC(f)] & ST_REG) && TYPE((R)->cur[SRC(f)]) == TYPE(t))
 
+/* is slot 's' the source of a pending copy in the state 'd'? */
+static int issource (TR *R, const State *d, int s) {
+  int k;
+  for (k = 0; k < R->nr; k++)
+    if ((d[k] & PENDING) && SRC(d[k]) == s) return 1;
+  return 0;
+}
+
 /* load or check the slots so that the state R->cur becomes the in-state
    of node m (EMIT); guards leave to tier 1 at m's pc */
 static int fixup (TR *R, int m) {
@@ -2301,6 +2311,11 @@ static int fixup (TR *R, int m) {
     int f = R->cur[s], t = d[s];
     if (f == t && !(t & ST_REG)) continue;
     if (t == 0) { R->cur[s] = 0; continue; }
+    if (f == 0 && s < R->nf && !BIT(LV(R, tpc), s) && !issource(R, d, s)) {
+      d[s] = R->insave[(size_t)m * (size_t)R->ns + (size_t)s] = 0;
+      R->weak = 1;  /* (as below; nobody reads it: no load, no check) */
+      continue;
+    }
     if (t == ST_OK) {
       if (!(f & (ST_REG | ST_OK)) &&
           !guarditem(R, upvitem(R, JIT_ST_tr_upok, s), tpc, s, 1)) return 0;
@@ -2399,12 +2414,13 @@ static int edgenode (TR *R, int tpc) {
 static int branch_ (TR *R, int tpc, int poll, Ref *rr);
 static int branch (TR *R, int tpc, int poll, Ref *rr) {
   int ok;
-  State *save;
-  if (!hasvirt(R, R->cur)) return branch_(R, tpc, poll, rr);
-  if ((save = (State *)tmemraw(R, (size_t)R->ns * sizeof(State))) == NULL) return 0;
-  memcpy(save, R->cur, (size_t)R->ns * sizeof(State));
+  State cur[256];
+  Facts facts[256];
+  memcpy(cur, R->cur, (size_t)R->ns * sizeof(State));
+  memcpy(facts, R->facts, (size_t)R->ns * sizeof(Facts));
   ok = branch_(R, tpc, poll, rr);  /* (it drops what is dead on this way) */
-  memcpy(R->cur, save, (size_t)R->ns * sizeof(State));
+  memcpy(R->cur, cur, (size_t)R->ns * sizeof(State));
+  memcpy(R->facts, facts, (size_t)R->ns * sizeof(Facts));
   return ok;
 }
 static int branch_ (TR *R, int tpc, int poll, Ref *rr) {
@@ -3526,7 +3542,7 @@ static int lowget (TR *R, int pc) {
 static int lowset (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), isk = GET_OPCODE(i) == OP_SETI, c = GETARG_C(i);
-  int vk = GETARG_k(i), it, t = -1, isreg, el = -1, fk, item, known;
+  int vk = GETARG_k(i), it, t = -1, isreg, isval, el = -1, fk, item, known;
   int vty = vk ? tagtype(&KT(R, pc)[c]) : TYPE(R->cur[srcof(R, c)]);
   Ref w;
   int knum = vk && !iscollectable(&KT(R, pc)[c]);
@@ -3547,6 +3563,7 @@ static int lowset (TR *R, int pc) {
   else if (!keyopnd(R, &b, GETARG_B(i), -1)) return 0;
   isreg = !vk && inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB;
   if (!vk && !isreg && !flush1(R, c)) return 0;
+  isval = isreg || (!vk && vty == TY_FLT);  /* (from its slot: through register 7) */
   if (el >= 0) t = arrreg(R, el);
   else if (t < 0 && !hs && !fk)
     t = tabscr(R, a, &b);
@@ -3556,22 +3573,24 @@ static int lowset (TR *R, int pc) {
   }
   v.ty = TY_UNK; v.reg = 0;
   if (isreg && !regopnd(R, &v, c)) return 0;
+  if (isval && !isreg) { v.ty = TY_FLT; v.reg = 7; }
   if (fk && !toint(R, pc, &b)) return 0;
   item = (el < 0 && (!hs || luaJ_mutated("t2.hash.set"))) ? itemkey(R, &b)
                                                           : MAXFACTS;
-  known = isreg && t >= 0 && hasfact(R, srcof(R, a), item);
-  if (isreg)  /* (a constant may go to the hash part) */
+  known = isval && t >= 0 && hasfact(R, srcof(R, a), item);
+  if (isval)  /* (a constant may go to the hash part) */
     newfact(R, srcof(R, a), item);
   if (R->mode == M_EMIT) {
     int pre = el < 0 ? (known ? 'k' : t < 0 ? "ah"[hs] : 'p') : t < 0 ? 'r' : 'x';
     if (!keyname(R, ks, &b, t)) return 0;
-    w = (el >= 0 || known) ? ref(K_NEXT, 0) : (isreg && !hs) ?
+    w = (el >= 0 || known) ? ref(K_NEXT, 0) : (isval && !hs) ?
         newexit(R, EX_GUARD, pc, pc, a, 5) : newslow(R, pc, 0);
     if (isreg && v.ty == TY_FLT && (pre == 'a' || pre == 'h')) {
       if (!movereg(R, TY_FLT, 7, v.reg)) return 0;
       v.reg = 7;
     }
-    it = isreg ? stidx("tm_%cset%c_%d%s", pre, TYC(v.ty), v.reg, ks)
+    if (isval && !isreg && !ldslot(R, TY_FLT, 7, c)) return 0;
+    it = isval ? stidx("tm_%cset%c_%d%s", pre, TYC(v.ty), v.reg, ks)
                : stidx("tm_%cset%c%s", pre, "mk"[vk], ks);
     if ((it = t1item(R, it, pc, w)) < 0) return 0;
     setkey(R, it, &b, el);
@@ -4783,7 +4802,7 @@ static int lower (TR *R, int n) {
       !luaJ_mutated("t2.carry.set"))
     R->cur[CARRY(R)] = R->cur[CARRY(R) + 1] = 0;
   R->vpc = pc;
-  if (R->live != NULL) {
+  if (R->anyvirt) {
     d = lowvirt(R, pc);
     if (d >= 0) return d;
     if (R->mode == M_EMIT && !R->pred[pc] &&
