@@ -2940,7 +2940,8 @@ static const LClosure *methodof (TR *R, int pc, int *m) {
   const TValue *v;
   if (mm && (!R->ctx[mm].pure || (end = R->ctx[mm].ret) < 0)) return NULL;
   if (!(AOUT(R, end)[a] & W_FUN) || findfb(R, pc, a, 0) != NULL ||
-      findfb(R, pc, a, 6) != NULL || (v = specdef(R, pc, 0, &ty)) == NULL || !ttisLclosure(v)) return NULL;
+      findfb(R, pc, a, 6) != NULL ||
+      (v = specdef(R, pc, 0, &ty)) == NULL || !ttisLclosure(v)) return NULL;
   *m = layoutcl(R, mm ? R->ctx[mm].mmnode : 0,
                 gcvalue(&KT(R, pc)[GETARG_C(i)]), NULL, LY_METHOD, clLvalue(v));
   return (*m < MAXFACTS) ? clLvalue(v) : NULL;
@@ -4317,9 +4318,9 @@ static int puremm (TR *R, int x) {
   return GETARG_B(R->code[X->ret]) >= X->off + 2;
 }
 
-/* the code of 'cl', called at 'pc' (by an '__index': 'mmnode' is where the
-   metatable has it, else 0): its R[0] is slot 'off' */
-/* 'cl': a closure of 'q', or NULL */
+/* the code of 'q', called at 'pc' (by an '__index': 'mmnode' is where the
+   metatable has it, else 0): its R[0] is slot 'off'.  'cl': a closure of 'q',
+   or NULL */
 static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
                      uint32_t mmnode) {
   int m = R->ctxof[pc], tail = (GET_OPCODE(R->code[pc]) == OP_TAILCALL);
@@ -4623,10 +4624,11 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
     R->top = (char *)(R->mem + 1); R->left = R->mem->size;
   }
   /* is it where the region is entered from now on?  A load that gave another
-     type may do so again, and one more function takes none away.  The type of a slot is a matter of this entry: the
-     new version is one more choice, entered where its check fails, unless
-     most entries end in it (and there were some).  Never that of a library, which
-     may be another one just now: from tier 1 its other functions learn nothing */
+     type may do so again, and one more function takes none away.  The type of
+     a slot is a matter of this entry: the new version is one more choice,
+     entered where its check fails, unless most entries end in it (and there
+     were some).  Never that of a library, which may be another one just now:
+     from tier 1 its other functions learn nothing */
   first = (g == NULL || g->at < 0 || g->off >= 0 || luaJ_mutated("t2.ver.first") ||
            (R->v->nfb > g->v->nfb && R->v->fb[R->v->nfb - 1].ty == FB_FN) ||
            ((g->nc2 == 0 || luaJ_mutated("t2.lib.first")) &&
