@@ -322,6 +322,12 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
         luaV_fastseti(s2v(ra), ivalue(rb), rc, hres);
       }
       else {
+        if (ttisshrstring(rb) && ttistable(s2v(ra)) &&
+            hvalue(s2v(ra))->lsizenode >= JIT_HINTSIZE) {
+          JitHint *h = (JitHint *)(void *)G(L)->jit;
+          h->node = hvalue(s2v(ra))->node;
+          h->mask = sizenode(hvalue(s2v(ra))) - 1u;
+        }
         luaV_fastset(s2v(ra), rb, rc, hres, luaH_pset);
       }
       if (hres == HOK)
