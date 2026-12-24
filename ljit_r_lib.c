@@ -514,6 +514,30 @@ static int f_byte (lua_State *L, StkId a, int n) {
 }
 
 
+/* the same for regions, which have room for 'NTOP' results */
+static int f_byte4 (lua_State *L, StkId a, int n) {
+  if (!ok("byte.room", n < 3 || (ttisinteger(s2v(a + 1)) &&
+          ttisinteger(s2v(a + 2)) && l_castS2U(ivalue(s2v(a + 2))) -
+          l_castS2U(ivalue(s2v(a + 1))) < 4))) return REFUSE;
+  return f_byte(L, a, n);
+}
+
+
+/* string.char (...) */
+static int f_char (lua_State *L, StkId a, int n) {
+  char buf[16];
+  int i;
+  if (!ok("char.n", n >= 1 && n <= (int)sizeof(buf))) return REFUSE;
+  for (i = 0; i < n; i++) {
+    const TValue *o = s2v(a + i);
+    if (!ok("char.type", ttisinteger(o)) ||
+        !ok("char.range", l_castS2U(ivalue(o)) <= UCHAR_MAX)) return REFUSE;
+    buf[i] = cast_char(ivalue(o));
+  }
+  return pushresult(L, buf, cast_sizet(n));
+}
+
+
 /* string.sub (s, i [, j]) of a string, called at 'func' ('CALL__sub'); 0: not
    done, for the collector's sake or an error */
 __attribute__((flatten))  /* ('pushstr' too, twice) */
@@ -675,7 +699,7 @@ fasts[] = {
   {'t', "concat", f_concat, 1}, {'t', "unpack", f_unpack, 0},
   {'t', "remove", f_remove, 3}, {'t', "insert", f_insert, 2},
   {'m', "min", f_min, 1}, {'m', "max", f_max, 1},
-  {'s', "byte", f_byte, 0},
+  {'s', "byte", f_byte, 4}, {'s', "char", f_char, 1},
   {'s', "lower", f_lower, 1}, {'s', "upper", f_upper, 1},
   {'s', "format", f_format, 1},
   {'b', "setmetatable", f_setmetatable, 0}, {'b', "ipairs", f_ipairs, 0},
@@ -696,14 +720,14 @@ lua_CFunction luaJ_libfn (char lib, const char *name) {
 
 /* the fast version of 'cf' for regions, which go on with what they know of
    tables: it resizes none, changes no metatable, and pushes four values at most
-   ('vslots'); or there is none.  '*kind': bit 0: it has one result, always (else
-   none); bit 1: it changes items */
+   ('vslots'); or there is none.  '*kind': bit 0: it has one result, always;
+   bit 1: it changes items (and has none) */
 JitLibFn luaJ_libkeep (lua_CFunction cf, int *kind) {
   size_t i;
   for (i = 0; i < sizeof(fasts) / sizeof(fasts[0]); i++)
     if (fasts[i].kind && luaJ_libfn(fasts[i].lib, fasts[i].name) == cf) {
       *kind = fasts[i].kind;
-      return *kind == 2 ? f_insertin : fasts[i].f;
+      return *kind == 2 ? f_insertin : *kind == 4 ? f_byte4 : fasts[i].f;
     }
   *kind = 0;
   return NULL;

@@ -1571,10 +1571,14 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     RES(TY_INT, q, vop(MO_BYTE, B[a + 1], x));
   }
   else if (IS("tr_schar")) {
+    Instruction j;
     ck(op == OP_CALL && ra == a && S->mem[rb] == B[a + 1] &&
        knownfn(S, B[a + 1], FNSTR), "string", rb);
     x = ckopnd(K, S, t, TY_INT, p);
-    ck(x == B[a + 2] && x == B[a + 3], "position", a);
+    j = R->code[K->pc - 2];
+    ck(x == B[a + 2] && (x == B[a + 3] ||  /* or both 'i + k' */
+       (ischar(R, K->pc) && GET_OPCODE(j) == OP_ADDI &&
+        vtype(S, B[GETARG_B(j)]) == TY_INT)), "position", a);
     S->mem[a] = vop(MO_SUB, B[a + 1], x);
   }
   else if (IS("tr_setfn") && op == OP_SELF) {  /* of a string */

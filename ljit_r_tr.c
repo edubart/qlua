@@ -1253,15 +1253,15 @@ builtins[NBUILTIN] = {
   {'m', "atan", 1, 1, FN(fatan)}, {'m', "atan", 2, 2, FN(atan2)}
 };
 
-/* does the call at 'pc' end in the arguments 'i, i'?  (Another value for the
-   first could only come over a jump) */
+/* does the call at 'pc' end in the arguments 'i, i' or 'i + k, i + k'?  (Another
+   value for the first could only come over a jump) */
 static int ischar (TR *R, int pc) {
   const Instruction *i = &R->code[pc];
-  int a = GETARG_A(*i);
-  return pc - CT(R, pc)->start >= 3 && GET_OPCODE(i[-1]) == OP_MOVE &&
-         GET_OPCODE(i[-2]) == OP_MOVE && GET_OPCODE(i[-3]) != OP_JMP &&
-         GETARG_A(i[-1]) == a + 3 && GETARG_A(i[-2]) == a + 2 &&
-         GETARG_B(i[-1]) == GETARG_B(i[-2]);
+  int a = GETARG_A(*i), n = 1, room = pc - CT(R, pc)->start;
+  if (room >= 5 && GET_OPCODE(i[-1]) == OP_MMBINI) i--, n = 2;
+  return room >= 2 * n + 1 && GET_OPCODE(i[-1]) == (n == 1 ? OP_MOVE : OP_ADDI) &&
+         GET_OPCODE(i[-2 - n]) != OP_JMP && GETARG_A(i[-1]) == a + 3 &&
+         i[-1 - n] == i[-1] - ((Instruction)1 << POS_A);  /* (but for A) */
 }
 
 /* the one that 'pc' calls, or MO_NONE */
@@ -5514,7 +5514,12 @@ static int lowchar (TR *R, int pc) {
   Item *t;
   Opnd o;
   if (R->mode == M_MARK) R->gain += 4 * R->w;
-  if (srcof(R, a + 2) != srcof(R, a + 3)) return fail(R, "two positions");
+  if (srcof(R, a + 2) != srcof(R, a + 3)) {  /* 'i + k' twice, no '__add'? */
+    int b = GETARG_B(R->code[pc - 2]);
+    if (GET_OPCODE(R->code[pc - 2]) != OP_ADDI ||
+        (TYPE(R->cur[srcof(R, b)]) != TY_INT && !luaJ_mutated("t2.char.sum")))
+      return memop(R, pc);
+  }
   if (!chkstr(R, a + 1, newexit(R, EX_GUARD, pc, pc, a + 1, 4)) ||
       !opreg(R, &o, a + 2, a)) return 0;
   if (!chkcall(R, pc, pc, R->fns[MO_SUB], &w) ||
