@@ -7059,7 +7059,7 @@ static int plans (TR *R) {
   R->nant = (R->ns + 7) & ~7;
   R->antin = (unsigned char *)tmem(R, nb * (size_t)R->nant);
   R->antout = (unsigned char *)tmem(R, nb * (size_t)R->nant);
-  R->nodeof = (int *)tmem(R, nb * TR_PCNODES * sizeof(int));
+  R->nodeof = (int *)tmemraw(R, nb * TR_PCNODES * sizeof(int));
   R->nodes = (TNode *)tmemraw(R, (size_t)R->maxnodes * sizeof(TNode));
   R->cur = (State *)tmem(R, (size_t)R->nant * sizeof(State));
   R->tmpw = (unsigned char *)tmem(R, (size_t)R->ns);
@@ -7133,9 +7133,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   r->owner->work += (uint32_t)p->sizecode;
   R->maxvn = p->sizecode + 2 + TR_MAXINL;
   PERPC(code, 1); PERPC(ctxof, 1); PERPC(retto, 1); PERPC(inl, 1); PERPC(cst, 1);
-  PERPC(cfn, 1); PERPC(open, 1); PERPC(cold, 1); PERPC(ipair, 1); PERPC(pred, 1); PERPC(plan, 1);
-  PERPC(same, 1); PERPC(lw, 4); PERPC(loop, 1); PERPC(lend, 1); PERPC(lhead, 1);
-  PERPC(want, 1); PERPC(gone, 1);
+  PERPC(cfn, 1); PERPC(open, 1); PERPC(cold, 1); PERPC(ipair, 1); PERPC(pred, 1);
   for (pc = 1; pc < NBUILTIN; pc++)
     R->fns[pc] = luaJ_libfn(builtins[pc].lib, builtins[pc].name);
   R->nctx = 1;
@@ -7151,7 +7149,10 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   prepare(R, R->h, R->e + 1, 0);
   for (pc = R->h; pc <= R->e; pc++) { inlineat(R, pc, 1); latekey(R, pc); }
   vslots(R);
-  R->nb = R->vn - R->h;
+  R->maxvn = R->vn; R->nb = R->vn - R->h;  /* (the code is complete) */
+  PERPC(plan, 1); PERPC(same, 1); PERPC(lw, 4); PERPC(loop, 1); PERPC(lend, 1);
+  PERPC(lhead, 1); PERPC(want, 1); PERPC(gone, 1);
+  if (R->why != NULL) goto done;
 again:
   do {  /* (again without the virtual tables that did not pay) */
     if (!plans(R)) goto done;
