@@ -130,8 +130,8 @@ typedef int State;
 /* (11: the store at pc replaces tables at times: 'hoist' 7) */
 #define FB_GIVEN	12	/* not 'given': what is looked up at pc: 8 */
 #define FB_NOKEY	14	/* no short string at pc at times (or an absent key): 10 */
-/* (15: the divisor at pc is not always the same: 'hoist' 11) */
 /* (15: the metatable at pc is another one: 'hoist' 11) */
+/* (16: the divisor at pc is not always the same: 'hoist' 12) */
 #define MAXGIVEN	16
 #define MAXFNS		8	/* functions that are inlined at one call */
 typedef struct TRFb {
@@ -4033,13 +4033,13 @@ static int samediv (TR *R, int pc, Opnd *y) {
   operands(R, pc, &b, &c);
   s = srcof(R, c.slot);
   if ((s < R->nr && (!ISKEPT(R, s) || R->kept[s - KEPT(R)].op != KUPVAL)) ||
-      findfb(R, pc, c.slot, 11) != NULL ||
+      findfb(R, pc, c.slot, 12) != NULL ||
       (o = specval(R, pc, c.slot, 0, &ty)) == NULL || !ttisinteger(o) ||
       ivalue(o) <= 0) return 1;
   if (R->mode == M_EMIT) {
     int it, r = iopnd(R, y);
     if (r < 0 || (it = newitem(R, stidx("t2_isk_%d", r))) < 0 ||
-        !guarditem(R, it, pc, c.slot, 11)) return 0;
+        !guarditem(R, it, pc, c.slot, 12)) return 0;
     R->items[it].kc = pooli(R, ivalue(o));
   }
   opimm(y, ivalue(o));
@@ -7325,7 +7325,7 @@ static int emitexit (TR *R, Exit *x) {
       const LClosure *cl = methodof(R, x->gpc, &m);
       if (cl != NULL) g->fn = cl->p;
     }
-    if ((x->hoist < 3 || x->hoist == 11) && x->kind != EX_LOAD) ;
+    if ((x->hoist < 3 || x->hoist == 12) && x->kind != EX_LOAD) ;
     else if (in) g->nc = MMREGK(R->code[x->gpc]) ? 0 : R->ctx[in].mmnode;
     else if (op == OP_GETTABUP || op == OP_GETFIELD || SETSFIELD(R->code[x->gpc]))
       g->nc = bakedsite(R, x->gpc);
