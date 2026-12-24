@@ -39,6 +39,11 @@
 //  a large heap then misses the TLB less, and a page of 2 MiB more or less no longer counts
 #define HUGE_PAGES_FROM           ((size_t)16 << 20)
 #endif
+#ifndef HUGE_CACHE_SIZE
+//! Bytes of freed huge blocks (above LARGE_SIZE_LIMIT) kept for the next ones: a program that makes such
+//  tables again and again does not get each page of them anew from the system, which has to clear it
+#define HUGE_CACHE_SIZE           ((size_t)16 << 20)
+#endif
 #ifndef GLOBAL_CACHE_MULTIPLIER
 //! Multiplier for global cache
 #define GLOBAL_CACHE_MULTIPLIER   8
@@ -345,6 +350,9 @@ static size_t _memory_map_granularity;
 static size_t _memory_span_map_count;
 //! Number of spans to keep reserved in each heap
 static size_t _memory_heap_reserve_count;
+//! Freed huge blocks that are kept, the last one first; there may be empty places, and the last place is empty
+#define HUGE_CACHE_COUNT 5
+static span_t* _memory_huge_cache[HUGE_CACHE_COUNT];
 //! Bytes mapped now
 static size_t _memory_mapped;
 //! Global size classes
@@ -418,6 +426,32 @@ _rpmalloc_unmap(void* address, size_t size, size_t offset, size_t release) {
         rpmalloc_assert(!(release % _memory_page_size), "Invalid unmap size");
     }
     _memory_config.memory_unmap(address, size, offset, release);
+}
+
+//! Keep the freed huge block 'span', if any, and unmap the blocks (the older ones first) that are more than
+//  'limit' bytes together; returns whether any was unmapped
+static int
+_rpmalloc_huge_cache_insert(span_t* span, size_t limit) {
+    size_t size = 0;
+    int released = 0;
+    for (int i = 0; i < HUGE_CACHE_COUNT; ++i) {
+        span_t* kept = _memory_huge_cache[i];
+        if (span) {  //Up to the first empty place all move by one
+            _memory_huge_cache[i] = span;
+            span = kept;
+            kept = _memory_huge_cache[i];
+        }
+        if (!kept)
+            continue;
+        size_t kept_size = kept->span_count * _memory_page_size;  //(The page count is stored in span_count)
+        size += kept_size;
+        if ((size > limit) || (i == HUGE_CACHE_COUNT - 1)) {
+            _memory_huge_cache[i] = 0;
+            _rpmalloc_unmap(kept, kept_size, kept->align_offset, kept_size);
+            released = 1;
+        }
+    }
+    return released;
 }
 
 //! Default implementation to map new pages to virtual memory
@@ -1295,7 +1329,7 @@ _rpmalloc_heap_release_raw(void* heapptr, int release_cache) {
 //  use. Called when mapping memory fails. Returns non-zero if anything was unmapped
 static int
 _rpmalloc_heap_release_unused(heap_t* heap) {
-    int released = 0;
+    int released = _rpmalloc_huge_cache_insert(0, 0);
     if (heap->spans_reserved) {
         span_t* span = _rpmalloc_span_map_from_reserve(heap, heap->spans_reserved);
         _rpmalloc_span_unmap(span);
@@ -1531,6 +1565,15 @@ _rpmalloc_allocate_huge(heap_t* heap, size_t size) {
         errno = ENOMEM;
         return 0;
     }
+    //A kept block, if at most a quarter larger
+    for (int i = 0; i < HUGE_CACHE_COUNT; ++i) {
+        span_t* kept = _memory_huge_cache[i];
+        if (kept && (kept->span_count >= num_pages) && (kept->span_count - num_pages <= num_pages / 4)) {
+            _memory_huge_cache[i] = 0;
+            ++heap->full_span_count;
+            return pointer_offset(kept, SPAN_HEADER_SIZE);
+        }
+    }
     size_t align_offset = 0;
     span_t* span = (span_t*)_rpmalloc_mmap(num_pages * _memory_page_size, &align_offset);
     if (!span)
@@ -1744,9 +1787,7 @@ _rpmalloc_deallocate_huge(span_t* span) {
     rpmalloc_assert(span->heap->full_span_count, "Heap span counter corrupted");
     --span->heap->full_span_count;
 
-    //Oversized allocation, page count is stored in span_count
-    size_t num_pages = span->span_count;
-    _rpmalloc_unmap(span, num_pages * _memory_page_size, span->align_offset, num_pages * _memory_page_size);
+    _rpmalloc_huge_cache_insert(span, HUGE_CACHE_SIZE);
 }
 
 //! Deallocate the given block
@@ -2033,6 +2074,7 @@ rpmalloc_initialize_config(const rpmalloc_config_t* config) {
 void
 rpmalloc_finalize(void) {
     rpmalloc_thread_finalize(1);
+    _rpmalloc_huge_cache_insert(0, 0);
 
     if (_memory_global_reserve) {
         //Unmap the reserved spans (not just drop their count from the master), so that the
