@@ -635,6 +635,15 @@ static TRFb *findfb (TR *R, int pc, int slot, int hoist) {
   return findfact(R->v, c->p, pc - c->start, slot - c->off, hoist);
 }
 
+/* may the operator at 'pc' with result 'a' be bound to one metatable?  Not when two
+   were already: classes with copies of the same operators would cost a version
+   for each place */
+static int onemt (TR *R, int pc, int a) {
+  int i, n = 0;
+  for (i = 0; i < R->v->nfb; i++) n += (R->v->fb[i].ty == FB_NOHOIST + 10);
+  return n < 2 && findfb(R, pc, a, 11) == NULL;
+}
+
 /* What was seen in slot 's' as an operand of instruction 'i', which may put its
    result there too ('t[i][j]', 'x = x + y'): a slot of its own */
 static int opndslot (Instruction i, int s) {
@@ -4716,7 +4725,7 @@ static int sameloads (TR *R, int pc, int end, int h, uint64_t *fx, int each,
     for (k = x ? 0 : succs(R, pc, t); k-- > 0; )
       if (t[k] > far && t[k] > pc + 1 && R->loop[t[k]] == h) far = t[k];
     if (x && ((op == OP_TAILCALL && BIT(fx, a)) ||
-              (R->ctx[x].skip && findfb(R, pc, a, 11) == NULL)))
+              (R->ctx[x].skip && onemt(R, pc, a))))
       SETBIT(fx, FUN0(&R->ctx[x]));
     if (x && R->ctx[x].alt == 0)
       n += sameloads(R, R->ctx[x].start, R->ctx[x].start + R->ctx[x].n, h, fx,
@@ -5295,7 +5304,7 @@ static int mtleads (TR *R, int pc, int o, int of, const Table *mt,
                     const void *key, const LClosure *cl, uint32_t n1, uint32_t n2) {
   uint64_t k[3] = {ADDR(cl->p), ADDR(G(R->L)->tmname[TM_INDEX]), ADDR(mt)};
   int m, s = srcof(R, o), is = layoutof(R, 0, mt, of ? LY_OF : LY_IS);
-  int to = layoutcl(R, 0, key, mt, LY_CLASS, cl);
+  int to = layoutcl(R, n2 == 0, key, mt, LY_CLASS, cl);
   Ref x;
   Item *t;
   if (hasfact(R, s, is) && hasfact(R, ROOM(R), to)) return 1;
@@ -5369,7 +5378,7 @@ static int lowoper (TR *R, int pc) {
   }
   mt = virt ? vclass(R, SRC(R->cur[s])) : (v = specval(R, pc, obj, 0, &ty)) == NULL ||
        !ttistable(v) ? NULL : hvalue(v)->metatable;
-  if (mt != NULL && findfb(R, pc, GETARG_A(i), 11) == NULL &&
+  if (mt != NULL && onemt(R, pc, GETARG_A(i)) &&
       mmnodeof(mt, G(R->L)->tmname[ev], &v) == c->mmnode && ttisLclosure(v) &&
       clLvalue(v)->p == c->p) {
     if (!mtleads(R, pc, o, !virt, mt, G(R->L)->tmname[ev], clLvalue(v), c->mmnode, 0))

@@ -1089,6 +1089,7 @@ static int ckleads (Ck *K, const CkSt *S, const void *cl) {
   for (j = 0; j < R->nlayout; j++) {
     const Layout *y = &R->layout[j];
     if (y->ty == LY_CLASS && y->key == key && y->cl == cl &&
+        y->nc == (GET_OPCODE(R->code[K->pc]) != OP_SELF) &&
         knownfn(S, x, LAYOF(y->key2, ty)) && knownfn(S, V_ROOM, LAY(j))) return 1;
   }
   return 0;
@@ -1790,7 +1791,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     if (of) { know(K, S, x, TY_TAB, 0); know(K, S, x, 0, (uintptr_t)t->pc1); }
     for (j = 0; !of && j < R->nlayout; j++) {
       const Layout *y = &R->layout[j];
-      if (y->ty == LY_CLASS && y->key == (void *)(uintptr_t)t->pc0 &&
+      if (y->ty == LY_CLASS && y->nc == 0 && y->key == (void *)(uintptr_t)t->pc0 &&
           y->cl == (void *)(uintptr_t)t->pc1 &&
           knownfn(S, x, (uintptr_t)y->key2)) {
         know(K, S, V_ROOM, 0, LAY(j));
@@ -1884,7 +1885,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
       ck((void *)(uintptr_t)t->pc0 == key && (nm[10] == '1') == (op == OP_SELF),
          "another key", ra);
       ck(knownfn(S, x, LAYOF(mt, ty)), "metatable not checked", ra);
-      know(K, S, V_ROOM, 0, LAY(layoutcl(R, 0, key, mt, LY_CLASS,
+      know(K, S, V_ROOM, 0, LAY(layoutcl(R, op != OP_SELF, key, mt, LY_CLASS,
                                          (const LClosure *)(uintptr_t)t->pc1)));
     }
   }
@@ -1894,7 +1895,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(op == OP_SELF, "method", ra);
     for (j = 0; j < R->nlayout; j++) {  /* its class leads to the method */
       const Layout *y = &R->layout[j];
-      if (y->ty == LY_CLASS && y->key == gcvalue(&KT(R, K->pc)[GETARG_C(i)]) &&
+      if (y->ty == LY_CLASS && y->nc == 0 && y->key == gcvalue(&KT(R, K->pc)[GETARG_C(i)]) &&
           y->cl == (void *)(uintptr_t)t->pc0 &&
           knownfn(S, B[b], (uintptr_t)y->key2) &&
           knownfn(S, V_ROOM, LAY(j)))
