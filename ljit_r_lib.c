@@ -54,6 +54,10 @@
 /* guard 'c' unless mutation point 't1.lib.<p>' drops it */
 #define ok(p,c)		((c) || luaJ_mutated("t1.lib." p))
 
+/* the function 'f' of a library: 'g' with 'x' */
+#define FAST(f,g,x)  \
+static int f (lua_State *L, StkId a, int n) { return g(L, a, n, x); }
+
 
 /*
 ** {======================================================
@@ -441,14 +445,8 @@ static int insertat (lua_State *L, StkId a, int n, int grow) {
   return 0;
 }
 
-static int f_insert (lua_State *L, StkId a, int n) {
-  return insertat(L, a, n, 1);
-}
-
-/* the same for a table that has room for it */
-static int f_insertin (lua_State *L, StkId a, int n) {
-  return insertat(L, a, n, 0);
-}
+FAST(f_insert, insertat, 1)
+FAST(f_insertin, insertat, 0)  /* for a table that has room for it */
 
 
 /* math.min, math.max (...): all integers or all floats */
@@ -471,13 +469,8 @@ static int minmax (lua_State *L, StkId a, int n, int max) {
   return 1;
 }
 
-static int f_min (lua_State *L, StkId a, int n) {
-  return minmax(L, a, n, 0);
-}
-
-static int f_max (lua_State *L, StkId a, int n) {
-  return minmax(L, a, n, 1);
-}
+FAST(f_min, minmax, 0)
+FAST(f_max, minmax, 1)
 
 
 /* setmetatable (t, mt), 't' without a metatable, 'mt' a table */
@@ -544,14 +537,8 @@ static int bytes (lua_State *L, StkId a, int n, int most) {
   return n;
 }
 
-static int f_byte (lua_State *L, StkId a, int n) {
-  return bytes(L, a, n, LUA_MINSTACK);
-}
-
-/* the same for regions */
-static int f_bytefew (lua_State *L, StkId a, int n) {
-  return bytes(L, a, n, 4);
-}
+FAST(f_byte, bytes, LUA_MINSTACK)
+FAST(f_bytefew, bytes, 4)  /* for regions */
 
 /* string.char (...) */
 static int f_char (lua_State *L, StkId a, int n) {
@@ -671,17 +658,9 @@ l_sinline int mapcase (lua_State *L, StkId a, int n, int how) {
   return pushresult(L, buf, l);
 }
 
-static int f_lower (lua_State *L, StkId a, int n) {
-  return mapcase(L, a, n, 0);
-}
-
-static int f_upper (lua_State *L, StkId a, int n) {
-  return mapcase(L, a, n, 1);
-}
-
-static int f_reverse (lua_State *L, StkId a, int n) {
-  return mapcase(L, a, n, 2);
-}
+FAST(f_lower, mapcase, 0)
+FAST(f_upper, mapcase, 1)
+FAST(f_reverse, mapcase, 2)
 
 
 /* does '%s' (luaL_tolstring) use the string itself? */
