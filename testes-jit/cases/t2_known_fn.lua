@@ -6,6 +6,7 @@ local sqrt, max = math.sqrt, math.max
 root, most = sqrt, max  -- (globals: a second lookup in a turn is not made)
 local C = {}; C.__index = C
 function C.get (o, k) return o.x + k end
+function C.push (o, k) o[#o + 1] = k; return o.x + k end
 function C.fail (o, k) if k > 390 then return o.x + o.y end return o.x end
 function C.who (o, k)  -- (the frame is made real: its function is asked for)
   if k % 97 == 0 then return debug.getinfo(1, "f").func == C.who end
@@ -115,6 +116,16 @@ run("collected", function (o, n)
   end
   return s
 end, new(3), 400)
+run("grows", function (n)  -- (the region goes on after its array has grown)
+  local s = 0
+  for i = 1, n do
+    local o = i % 40 == 1 and new(i) or last
+    last = o
+    s = s + o:push(i)
+    if i % 100 == 0 then last.x = i + 0.5 end
+  end
+  return s, #last, last[#last]
+end, 400)
 
 -- in the fields of a table that is only made when it has to be
 run("field", function (n)
