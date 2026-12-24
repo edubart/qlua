@@ -34,6 +34,11 @@
 //  on Lua benchmarks) but adds about 2 MiB to its resident memory (+38% for a typical Lua benchmark)
 #define DEFAULT_SPAN_MAP_COUNT    16
 #endif
+#ifndef HUGE_PAGES_FROM
+//! Bytes mapped from which on mappings are of 4 MiB and ask for transparent huge pages: random access in
+//  a large heap then misses the TLB less, and a page of 2 MiB more or less no longer counts
+#define HUGE_PAGES_FROM           ((size_t)16 << 20)
+#endif
 #ifndef GLOBAL_CACHE_MULTIPLIER
 //! Multiplier for global cache
 #define GLOBAL_CACHE_MULTIPLIER   8
@@ -340,6 +345,8 @@ static size_t _memory_map_granularity;
 static size_t _memory_span_map_count;
 //! Number of spans to keep reserved in each heap
 static size_t _memory_heap_reserve_count;
+//! Bytes mapped now
+static size_t _memory_mapped;
 //! Global size classes
 static size_class_t _memory_size_class[SIZE_CLASS_COUNT];
 //! Run-time size limit of medium blocks
@@ -449,6 +456,15 @@ _rpmalloc_mmap_os(size_t size, size_t* offset) {
         return 0;
     }
 #endif
+    _memory_mapped += size;
+#ifdef MADV_HUGEPAGE
+    if (_memory_mapped >= HUGE_PAGES_FROM) {
+        if (_memory_span_map_count < 64)
+            _memory_span_map_count = 64;
+        if (size >= ((size_t)4 << 20))
+            (void)madvise(ptr, size + padding, MADV_HUGEPAGE);
+    }
+#endif
     if (padding) {
         size_t final_padding = padding - ((uintptr_t)ptr & ~_memory_span_mask);
         rpmalloc_assert(final_padding <= _memory_span_size, "Internal failure in padding");
@@ -467,6 +483,7 @@ _rpmalloc_unmap_os(void* address, size_t size, size_t offset, size_t release) {
     rpmalloc_assert(release || (offset == 0), "Invalid unmap size");
     rpmalloc_assert(!release || (release >= _memory_page_size), "Invalid unmap size");
     rpmalloc_assert(size >= _memory_page_size, "Invalid unmap size");
+    _memory_mapped -= release;
     if (release && offset) {
         offset <<= 3;
         address = pointer_offset(address, -(int32_t)offset);
