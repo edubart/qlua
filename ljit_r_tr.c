@@ -5459,10 +5459,11 @@ static int upslots (TR *R, int x, int lim) {
   for (k = 0; k < X->n; k++) {
     Instruction i = X->p->code[k], *to = &R->code[X->start + k];
     OpCode op = GET_OPCODE(i);
-    int set = (op == OP_SETTABUP), b = set ? GETARG_A(i) : GETARG_B(i), s;
+    int set = (op == OP_SETTABUP), b, s;
     const TValue *v;
     if (op != OP_GETUPVAL && op != OP_SETUPVAL && op != OP_GETTABUP && !set)
       continue;
+    b = set ? GETARG_A(i) : GETARG_B(i);
     if (X->cl->upvals[b] == NULL) return 0;
     v = X->cl->upvals[b]->v.p;
     if (v < s2v(R->base) || v >= s2v(R->L->stack_last.p + EXTRA_STACK)) continue;
