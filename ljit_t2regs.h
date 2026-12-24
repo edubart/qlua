@@ -90,8 +90,9 @@ extern JIT_PN uintptr_t t2h_X0 (T2_PARAMS) __asm__("_JIT_X0");
 extern JIT_PN uintptr_t t2h_X1 (T2_PARAMS) __asm__("_JIT_X1");
 extern JIT_PN uintptr_t t2h_X2 (T2_PARAMS) __asm__("_JIT_X2");
 extern JIT_PN uintptr_t t2h_XT (T2_PARAMS) __asm__("_JIT_XT");
-#define T2_NEXT()	JIT_MUSTTAIL return t2h_CONT(T2_ARGS)
+#define T2_NEXT()	{ T2_PIN JIT_MUSTTAIL return t2h_CONT(T2_ARGS); }
 #define T2_GOTO(h)	JIT_MUSTTAIL return t2h_##h(T2_ARGS)
+#define T2_PIN	__asm__ ("" : : "D"(gi1), "S"(gi2));
 /* a check: when 'c' is true, the code leaves through X0 (or X1), unless the
    mutant 'mut' is on */
 #define T2_LEAVEIF(h,c,mut)	{ if (jit_unlikely(c) && !JIT_MUTATED(mut)) T2_GOTO(h); }
