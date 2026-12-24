@@ -6011,14 +6011,33 @@ static int color (TR *R) {
   return 1;
 }
 
-/* has a value that the loop keeps and stores no register?  (Then it costs a
-   second store in every turn.) */
+/* does 'color' leave the value in slot 's' at node 'n' without a register? */
+static int lostreg (TR *R, int n, int s) {
+  return (IN(R, n)[s] & ST_REG) && R->wcol[webfind(R, WIN(R, n, s))] < 0;
+}
+
+/* has a value that the loop keeps and stores no register, or what is stored to
+   its place none?  (Then it costs a second store, or is loaded, in every
+   turn.) */
 static int nostreg (TR *R) {
   int n, k;
-  for (n = 0; n < R->nnodes; n++)
-    for (k = 0; k < R->nkept; k++)
-      if (R->kept[k].st && (IN(R, n)[KEPT(R) + k] & ST_REG) &&
-          R->wcol[webfind(R, WIN(R, n, KEPT(R) + k))] < 0) return 1;
+  for (n = 0; R->nkept && n < R->nnodes; n++) {
+    int pc = R->nodes[n].pc, s = GETARG_C(R->code[pc]), v = IN(R, n)[s];
+    OpCode op = GET_OPCODE(R->code[pc]);
+    Kept w;
+    int set = op >= OP_SETTABUP && op <= OP_SETFIELD && !GETARG_k(R->code[pc]) &&
+              lostreg(R, n, (v & PENDING) ? SRC(v) : s);
+    if (set) {
+      memcpy(R->cur, IN(R, n), (size_t)R->ns * sizeof(State));
+      w = place(R, R->loop[pc], pc);
+    }
+    for (k = 0; k < R->nkept; k++) {
+      const Kept *u = &R->kept[k];
+      if (u->st && (lostreg(R, n, KEPT(R) + k) ||
+                    (set && IN(R, n)[KEPT(R) + k] && u->h == w.h && u->b == w.b &&
+                     u->c == w.c && u->op == w.op && u->key == w.key))) return 1;
+    }
+  }
   return 0;
 }
 
