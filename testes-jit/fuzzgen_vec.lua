@@ -16,11 +16,12 @@ local V, W = {}, {}; V.__index = V; W.__index = W
 local keep, log, sw, cnt, co = {}, {}, true, 0, false
 local function half (x) return x * 0.5 end
 local function hit () cnt = cnt + 1; return cnt end
-local function show (v)
+local function show (v, d)
   if type(v) ~= "table" then return math.type(v) == "float" and ("%.10g"):format(v) or tostring(v) end
-  local m = getmetatable(v)
-  return (m == V and "V" or m == W and "W" or "-") .. "(" .. show(rawget(v, "x")) .. "," ..
-         show(rawget(v, "y")) .. "," .. show(rawget(v, "z")) .. ")"
+  local m = getmetatable(v); d = (d or 0) + 1
+  if d > 4 then return "..." end
+  return (m == V and "V" or m == W and "W" or "-") .. "(" .. show(rawget(v, "x"), d) .. "," ..
+         show(rawget(v, "y"), d) .. "," .. show(rawget(v, "z"), d) .. ")"
 end]]
 local nums = {"0", "1", "2", "0.5", "-1", "3.0", "1e3"}
 local function num (d)
