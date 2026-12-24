@@ -2318,8 +2318,9 @@ static void merge (TR *R, int m, const State *s) {
   for (k = 0; k < R->nr; k++)  /* a use of a copy is one of its source */
     if (s[k] & PENDING) A[SRC(s[k])] |= AIN(R, N->pc)[k];
   for (k = R->ns - 1; k >= 0; k--) {  /* (sources that are upvalues first) */
-    int v = s[k], o = d[k], n, up = (k >= R->nr && k != ROOM(R));
+    int v = s[k], o = d[k], n, up;
     if (v == o && (v == 0 || (N->dirty != 0 && !(v & (ST_REG | PENDING))))) continue;
+    up = (k >= R->nr && k != ROOM(R));
     if (v != 0 && leftkept(R, (v & PENDING) ? SRC(v) : k, N->pc))
       v = (v & PENDING) ? settled(s, k) : 0;
     if ((v & (ST_REG | ST_DIRTY)) == ST_REG && !WANTS(A[k], TYPE(v)))
@@ -3065,8 +3066,7 @@ static int wantout (TR *R, int s, int dst) {
   int k, w = A[s];
   if (s == dst) return 0;
   for (k = 0; k < R->nr; k++)
-    if (k != dst && (ISCOPY(R->cur[k], s) ||
-                     ((R->cur[k] & ST_SUM) && SRC(R->cur[k]) == s))) w |= A[k];
+    if ((R->cur[k] & PENDING) && SRC(R->cur[k]) == s && k != dst) w |= A[k];
   return w;
 }
 
@@ -3461,7 +3461,7 @@ static int bridge (TR *R, int pc) {
     }
   }
   for (s = 0; s < R->ns && !luaJ_mutated("t2.bridge.flush"); s++)
-    if (!ISKEPT(R, s) && !flush1(R, s)) return 0;
+    if ((R->cur[s] & ST_DIRTY) && !ISKEPT(R, s) && !flush1(R, s)) return 0;
   memset(R->cur, 0, (size_t)R->ns * sizeof(State));
   if (!luaJ_mutated("t2.fact.bridge")) nofacts(R);
   if (GET_OPCODE(i) < OP_RETURN || GET_OPCODE(i) > OP_RETURN1)
@@ -3890,7 +3890,7 @@ static void newfact (TR *R, int s, int i) {
   int k;
   if (R->mode == M_ANALYZE) R->looked[s] |= FACT(i);
   for (k = 0; k < R->ns && i < MAXFACTS; k++)
-    if (srcof(R, k) == s) R->facts[k] |= (Facts)1 << i;
+    R->facts[k] |= (srcof(R, k) == s) ? FACT(i) : 0;
 }
 
 /* what is known of the table in slot 's' for an access with cache 'nc' to 'key',
@@ -6440,7 +6440,7 @@ static int emitexit (TR *R, Exit *x) {
   for (s = 0; s < R->ns; s++) {
     if (x->kind >= EX_SLOW ? luaJ_mutated("t2.slow.flush")
                            : luaJ_mutated("t2.exit.flush")) break;
-    if (!ISKEPT(R, s) && !flush1(R, s)) return 0;
+    if ((R->cur[s] & ST_DIRTY) && !ISKEPT(R, s) && !flush1(R, s)) return 0;
   }
   if (x->back > 0 && !R->made) {
     Instruction i = R->code[x->tpc];
