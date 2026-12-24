@@ -2115,11 +2115,10 @@ static int selfupv (TR *R, int s) {
   return R->r->fun && !isvararg(R->p) && ttisLclosure(v) && clLvalue(v) == R->cl;
 }
 
-/* is slot 's' a value that only another loop than that of 'pc' keeps?  (The
-   way back to its loop may change it) */
+/* is slot 's' a value that only another loop than that of 'pc' keeps?  (It
+   needs no register there) */
 static int leftkept (TR *R, int s, int pc) {
-  return R->nkept && ISKEPT(R, s) && R->kept[s - KEPT(R)].h != R->loop[pc] &&
-         !luaJ_mutated("t2.keep.leave");
+  return R->nkept && ISKEPT(R, s) && R->kept[s - KEPT(R)].h != R->loop[pc];
 }
 
 /* the state 's' as the target sees it: a clean register that no one uses
@@ -3923,6 +3922,7 @@ static int nextcarry (TR *R, int pc, int v) {
 ** those of the frames; the others copy it from there, without the load and its
 ** checks.  What it loads from is a slot that the loop does not write or another
 ** such value ('fixed'), also by a copy, as the arguments of an inlined call are.
+** Typed loads find it in that table itself: what '__index' leads to is not kept.
 ** There are no bridges in such loops, so that only stores could change one of
 ** these places: those to fields have other names, and those of numbers to items
 ** go to a place that has no table, which is checked ('lowset'); all others end
@@ -3943,13 +3943,6 @@ static uint32_t fixed (TR *R, int h, int s) {
   return (uint32_t)s + 1 + (off << 8);
 }
 
-/* may a store to field 'set' change what a load of field 'get' gives, which
-   may come from another table, through '__index'? */
-static int newfield (TR *R, const void *set, const void *get) {
-  return set == get || (set == G(R->L)->tmname[TM_INDEX] &&
-                        !luaJ_mutated("t2.keep.index"));
-}
-
 /* may a store of the loop change what 'v' is loaded from?  (Not that of a
    number, where a table is.) */
 static int unkept (TR *R, const Kept *v) {
@@ -3958,13 +3951,13 @@ static int unkept (TR *R, const Kept *v) {
     Instruction i = R->code[pc];
     if (!inr(R, pc) || R->loop[pc] != v->h || R->retto[pc] >= 0 || R->cold[pc]) continue;
     switch (GET_OPCODE(i)) {
-      case OP_SETLIST: return 1;
       case OP_SETTABLE: case OP_SETI:
-        if (R->plan[pc] != P_SET || (v->key == NULL && v->ty != TY_TAB)) return 1;
+        if (R->plan[pc] != P_SET || (v->key == NULL && v->ty != TY_TAB &&
+                                     !luaJ_mutated("t2.keep.item"))) return 1;
         break;
       case OP_SETTABUP: case OP_SETFIELD:
-        if (v->key != NULL && !luaJ_mutated("t2.keep.field") &&
-            newfield(R, fieldkey(CT(R, pc)->p, i), v->key)) return 1;
+        if (v->key == fieldkey(CT(R, pc)->p, i) &&
+            !luaJ_mutated("t2.keep.field")) return 1;
         break;
       default: break;
     }
@@ -4078,7 +4071,8 @@ static void loopsets (TR *R) {
     if (!inr(R, pc) || h < 0) continue;
     if (pc == h) memset(&R->lw[h * 4], 0, 4 * sizeof(uint64_t));
     if (GET_OPCODE(R->code[pc]) == OP_SETUPVAL && R->retto[pc] < 0) {
-      R->lw[h * 4 + 3] |= (uint64_t)1 << 63; continue;
+      if (!luaJ_mutated("t2.keep.upval")) R->lw[h * 4 + 3] |= (uint64_t)1 << 63;
+      continue;
     }
     wrslots(R, pc, &lo, &hi);
     for (; lo < hi && lo < R->nf; lo++) SETBIT(&R->lw[h * 4], lo);
