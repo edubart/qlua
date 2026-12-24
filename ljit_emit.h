@@ -240,7 +240,24 @@ typedef struct JitPcInfo {
   short st;      /* selected stencil (JIT_ST_*), or JIT_ST_NONE */
   short post;    /* POST companion stencil, or JIT_ST_NONE */
   short flags;   /* PF_* (internal to ljit.c) */
+  struct JitTpl *tpl;  /* of a NEWTABLE and the SETFIELDs of its keys */
 } JitPcInfo;
+
+/*
+** Template of a constructor: the table that a NEWTABLE and the SETFIELDs
+** with constant keys that surely follow it ('luaJ_newtpl', ljit_r_table.c)
+** make, with these keys in the nodes where the stock functions put them,
+** but without values.  NEWTABLE copies it.  A key without a value is as
+** good as none, except for the place of keys that come later, so a
+** SETFIELD of a nil value takes such keys out again ('untpl').
+*/
+typedef struct JitTpl {
+  struct JitTpl *next;  /* others of the same prototype */
+  int pc;               /* of the NEWTABLE */
+  unsigned nbytes, abytes;  /* sizes of the blocks for nodes and array */
+  unsigned nhead;       /* bytes before the nodes ('lastfree', ltable.c) */
+  Table t;              /* (no object: not known to the collector) */
+} JitTpl;
 
 typedef struct JitCtx {
   lua_State *L;
@@ -250,6 +267,9 @@ typedef struct JitCtx {
   JitPcInfo *pcinfo;     /* [sizecode] */
   struct JitState *js;
   void *t2;              /* tier-2 regions (ljit_t2.h) or NULL */
+  const int *from;       /* [sizecode] first pc that jumps to a pc; -1 if
+                            a later one does */
+  JitTpl *tpls;          /* templates of constructors */
 } JitCtx;
 
 
@@ -261,8 +281,9 @@ typedef struct JitCtx {
 ** Selectors: 'luaJ_select_<fam>(J, pc)' returns the JIT_ST_* stencil for
 ** the instruction at 'pc' (an opcode its family owns), or JIT_ST_NONE to
 ** let the emitter use the default 'jit_st_<OPNAME>' (or the exit stub if
-** there is none).  It may also set J->pcinfo[pc].post.  It must not
-** allocate, throw or run Lua code.
+** there is none).  It may also set J->pcinfo[pc].post, and 'tpl' of this
+** and later instructions.  It must not allocate in the Lua state, throw
+** or run Lua code.
 */
 LUAJ_FUNC int luaJ_select_call (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_cmp (JitCtx *J, int pc);

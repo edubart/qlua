@@ -491,6 +491,7 @@ static void cknolayouts (Ck *K, CkSt *S) {
       if (S->reg[r] == ckarr(S->L[0][i])) S->reg[r] = V_STALE;
   for (i = 0; i < S->nf; i++) {
     uintptr_t k = S->f[i].fn - FNLAYOUT;
+    if (k < (uintptr_t)K->R->nlayout && K->R->layout[k].ty == LY_TPL) continue;
     if (SETSFIELD(in) && k < (uintptr_t)K->R->nlayout) {
       const Layout *y = &K->R->layout[k];
       const void *key = fieldkey(CT(K->R, K->pc)->p, in);
@@ -586,6 +587,7 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
   if (op == OP_CALL)  /* (and what the C function's frame may leave) */
     hi = a + b + 1 < K->R->nr ? a + b + 1 : K->R->nr - 1;
   else if (op == OP_FORPREP || op == OP_FORLOOP) hi = a + 2;
+  else if (op == OP_SETLIST) hi = a + GETARG_vB(i);
   else if (testAMode(op) || op == OP_SETTABUP) hi = -1;
   for (s = a; s <= hi; s++) USE(s);
   for (s = 0; s < st->nrel && op != OP_CALL; s++) {  /* the slots B and C */
@@ -900,6 +902,28 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
       ck(x == B[b], "table", b);
       S->reg[8 + 7] = know(K, S, S->L[1][a], TY_FLT, 0);
     }
+  }
+  else if (IS("tm_newt_")) {  /* (it leaves the floats below k) */
+    memset(&S->reg[8 + atoi(p)], 0, (size_t)(8 - atoi(p)) * sizeof(Val));
+    S->reg[ISCR] = know(K, S, S->L[1][a], TY_TAB, FNLAYOUT + (uintptr_t)
+                        layoutof(R, 0, PI(R, K->pc)->tpl, LY_TPL));
+  }
+  else if (IS("tm_nset")) {  /* a field of the copy of a template */
+    const JitTpl *tpl = PI(R, K->pc)->tpl;
+    const TValue *key = &KT(R, K->pc)[b];
+    int c = getarg(i, POS_C, SIZE_C), ty = ckty(nm[7]);
+    ck(op == OP_SETFIELD && ckopnd(K, S, t, TY_TAB, p) == B[a], "table", a);
+    ck(knownfn(S, B[a], FNLAYOUT + (uintptr_t)layoutof(R, 0, tpl, LY_TPL)),
+       "not a new table", a);
+    ck((const char *)tpl->t.node + t->noff == (const char *)
+       luaH_Hgetshortstr((Table *)(uintptr_t)&tpl->t, tsvalue(key)), "node", b);
+    ck((nm[7] == 'k') == GETARG_k(i), "constant", c);
+    if (nm[7] == 'k') ty = tagtype(&KT(R, K->pc)[c]);
+    else {
+      ck((ty ? ckopnd(K, S, t, ty, q) : S->mem[c]) == B[c], "value", c);
+      if (!ty) ty = vtype(S, B[c]);
+    }
+    if (ty) know(K, S, B[a], 0, cklayout(K, t, ty));
   }
   else if (IS("tm_rchk_")) {  /* the loop with its count, step and index here */
     ck(ckopnd(K, S, t, TY_INT, p) == B[ra + 2] && S->mem[ra] == B[ra] &&

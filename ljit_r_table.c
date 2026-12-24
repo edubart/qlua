@@ -13,6 +13,7 @@
 
 #include "lprefix.h"
 
+#include <stdlib.h>
 #include <string.h>
 
 #include "lua.h"
@@ -37,6 +38,7 @@
 
 LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
                                   unsigned na);
+LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl);
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabslow (
     lua_State *L, CallInfo *ci, StkId base, void *cont) LUAJ_COLD;
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (
@@ -50,6 +52,29 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (
 #define ARRBYTES(n)	((n) * (sizeof(Value) + 1) + sizeof(unsigned))
 #define SMALLARR	8  /* copied item by item */
 #define NOVECTOR	_Pragma("GCC novector")
+
+#define MAXTPLNODES	32  /* limits of templates */
+#define MAXTPLARRAY	64
+
+/* the field 'lastfree' of large hash parts ('getlastfree', ltable.c) */
+#define LASTFREE(n)	(((Node **)(n))[-1])
+
+/* the executable's allocator, inlined as in lmem.c */
+void *lrp_alloc (void *ud, void *ptr, size_t osize, size_t nsize)
+                __attribute__((weak));
+#define tplalloc(g,b,os,ns)  (l_likely((g)->frealloc == lrp_alloc)  \
+	? lrp_alloc((g)->ud, b, os, ns) : (*(g)->frealloc)((g)->ud, b, os, ns))
+
+/* make all nodes free ('allochash', ltable.c) */
+static void clearnodes (Table *t, unsigned head) {
+  unsigned i, n = sizenode(t);
+  for (i = 0; i < n; i++) {
+    gnext(gnode(t, i)) = 0;
+    setnilkey(gnode(t, i));
+    setempty(gval(gnode(t, i)));
+  }
+  if (head > 0) LASTFREE(t->node) = gnode(t, n);
+}
 
 /*
 ** t[n + 1] = v, 'n' the size of the array part, when all its items have
@@ -116,6 +141,42 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
 }
 
 #undef ok
+
+
+/*
+** Before the generic way of a SETFIELD of 'tpl' at 'pc': take the keys
+** that have no value yet out of table 't', so that its nodes are as the
+** stock functions make them: with the keys so far, in their order.
+*/
+static void untpl (lua_State *L, const Proto *p, const JitTpl *tpl, int pc,
+                   Table *t) {
+  Node old[MAXTPLNODES];
+  Table ot;
+  int q;
+  unsigned k, n = sizenode(t);
+  if (isdummy(t) || t->lsizenode != tpl->t.lsizenode ||
+      luaJ_mutated("t1.untpl")) return;
+  memcpy(old, t->node, n * sizeof(Node));
+  ot = *t; ot.node = old;
+  clearnodes(t, tpl->nhead);
+  for (q = tpl->pc + 1; q < pc; q++) {  /* the keys so far */
+    if (luaJ_t1select(p)[q].tpl == tpl) {
+      const TValue *key = &p->k[GETARG_B(p->code[q])];
+      TValue v;
+      if (!tagisempty(luaH_getshortstr(&ot, tsvalue(key), &v)))
+        luaH_set(L, t, key, &v);
+    }
+  }
+  for (k = 0; k < n; k++) {  /* others (from the debug library) */
+    TValue key, v;
+    if (isempty(gval(&old[k]))) continue;
+    getnodekey(L, &key, &old[k]);
+    if (tagisempty(luaH_get(t, &key, &v))) {
+      setobj(L, &v, gval(&old[k]));
+      luaH_set(L, t, &key, &v);
+    }
+  }
+}
 
 
 /*
@@ -236,6 +297,10 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
     case OP_SETFIELD: {
       TValue *rb = k + GETARG_B(i);
       TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
+      int pc = pcRel(ci->u.l.savedpc, cl->p);
+      const JitTpl *tpl = luaJ_t1select(cl->p)[pc].tpl;
+      if (tpl != NULL && ttistable(s2v(ra)))
+        untpl(L, cl->p, tpl, pc, hvalue(s2v(ra)));
       luaV_fastset(s2v(ra), tsvalue(rb), rc, hres, luaH_psetshortstr);
       if (hres == HOK)
         luaV_finishfastset(L, s2v(ra), rc);
@@ -313,12 +378,170 @@ void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh, unsigned na) {
 
 
 /*
+** The table of 'tpl', if it can be made without a collection: one that is
+** due ('luaC_condGC' after OP_NEWTABLE) or memory that is short are for
+** the stock way (NULL, and nothing has happened).
+*/
+Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl) {
+#if defined(HARDMEMTESTS) || defined(EMERGENCYGCTESTS)
+  UNUSED(L); UNUSED(tpl);
+  return NULL;  /* (these collect at every allocation) */
+#else
+  global_State *g = G(L);
+  size_t total = sizeof(Table) + tpl->abytes + tpl->nbytes;
+  Table *t;
+  char *a = NULL, *n = NULL;
+  unsigned i;
+  if (l_unlikely(g->GCdebt <= (l_mem)total &&
+                 !luaJ_mutated("t1.newtpl.gcdue")))
+    return NULL;
+  t = (Table *)tplalloc(g, NULL, LUA_TTABLE, sizeof(Table));
+  if (l_unlikely(t == NULL)) return NULL;
+  *t = tpl->t;
+  if (tpl->abytes > 0) {
+    a = (char *)tplalloc(g, NULL, 0, tpl->abytes);
+    if (l_unlikely(a == NULL)) goto nomem;
+    t->array = (Value *)a + t->asize;  /* between values and tags */
+    *lenhint(t) = t->asize / 2u;
+    NOVECTOR _Pragma("GCC unroll 1")
+    for (i = 0; i < t->asize; i++) *getArrTag(t, i) = LUA_VEMPTY;
+  }
+  if (tpl->nbytes > 0) {
+    n = (char *)tplalloc(g, NULL, 0, tpl->nbytes);
+    if (l_unlikely(n == NULL)) goto nomem;
+    t->node = (Node *)(n + tpl->nhead);
+    memcpy(t->node, tpl->t.node, tpl->nbytes - tpl->nhead);
+    if (tpl->nhead > 0)
+      LASTFREE(t->node) = t->node + (LASTFREE(tpl->t.node) - tpl->t.node);
+  }
+  g->GCdebt -= (l_mem)total;
+  t->marked = luaC_white(g);  /* 'luaC_newobj' */
+  t->next = g->allgc;
+  g->allgc = obj2gco(t);
+  return t;
+ nomem:
+  if (a != NULL) tplalloc(g, a, tpl->abytes, 0);
+  tplalloc(g, t, sizeof(Table), 0);
+  return NULL;
+#endif
+}
+
+
+/*
+** May instruction 'i' run between a NEWTABLE for register 'r' and the
+** SETFIELD of one of its keys?  Only if it surely goes on after it or to
+** a later instruction, and neither changes 'r' nor lets the table out.
+** Knows what the values of a constructor usually need.
+*/
+static int tplskips (Instruction i, int r) {
+  int a = GETARG_A(i);
+  switch (GET_OPCODE(i)) {
+    case OP_JMP: return GETARG_sJ(i) >= 0;
+    case OP_LOADI: case OP_LOADF: case OP_LOADK: case OP_LOADFALSE:
+    case OP_LFALSESKIP: case OP_LOADTRUE: case OP_GETUPVAL: case OP_GETTABUP:
+    case OP_NEWTABLE: case OP_EXTRAARG: case OP_TEST:
+      return a != r || GET_OPCODE(i) == OP_EXTRAARG;
+    case OP_LOADNIL: return a > r || a + GETARG_B(i) < r;
+    case OP_GETTABLE: case OP_ADD: case OP_SUB: case OP_MUL: case OP_MOD:
+    case OP_POW: case OP_DIV: case OP_IDIV: case OP_BAND: case OP_BOR:
+    case OP_BXOR: case OP_SHL: case OP_SHR: case OP_MMBIN: case OP_SETTABLE:
+      if (GETARG_C(i) == r) return 0;  /* else: */  /* FALLTHROUGH */
+    case OP_MOVE: case OP_GETI: case OP_GETFIELD: case OP_ADDI: case OP_ADDK:
+    case OP_SUBK: case OP_MULK: case OP_MODK: case OP_POWK: case OP_DIVK:
+    case OP_IDIVK: case OP_BANDK: case OP_BORK: case OP_BXORK: case OP_SHLI:
+    case OP_SHRI: case OP_MMBINI: case OP_MMBINK: case OP_UNM: case OP_BNOT:
+    case OP_NOT: case OP_LEN: case OP_EQ: case OP_LT: case OP_LE: case OP_EQK:
+    case OP_EQI: case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
+    case OP_TESTSET:
+      return a != r && GETARG_B(i) != r;
+    case OP_SETFIELD: case OP_SETI:
+      return a != r && GETARG_C(i) != r;
+    case OP_SELF:
+      return a != r && a + 1 != r && GETARG_B(i) != r;
+    case OP_CALL: case OP_CONCAT: case OP_VARARG: return a > r;
+    case OP_SETLIST:  /* (B == 0: may resize) */
+      return a > r || (a == r && GETARG_vB(i) != 0);
+    default: return 0;
+  }
+}
+
+
+/*
+** Make the template of the NEWTABLE at 'pc', if it is small, and note it
+** for the instruction and for the SETFIELDs of its keys.  These run once
+** for each table, in this order, before anything else can see the table:
+** no jump leads past one of them or into them.
+*/
+static void newtpl (JitCtx *J, int pc) {
+#if !defined(HARDMEMTESTS) && !defined(EMERGENCYGCTESTS)
+  Instruction i = luaJ_instr(J, pc);
+  int r = GETARG_A(i), q, end = 0;
+  unsigned nh = cast_uint(GETARG_vB(i)), na = cast_uint(GETARG_vC(i)), nn = 0, k;
+  size_t nodes;
+  JitTpl *tpl;
+  if (nh > 0) nh = 1u << (nh - 1);
+  if (TESTARG_k(i) || nh > MAXTPLNODES || na > MAXTPLARRAY) return;
+  nodes = nh * sizeof(Node);
+  tpl = (JitTpl *)calloc(1, sizeof(JitTpl) + sizeof(Node) + nodes);
+  if (tpl == NULL) return;
+  tpl->pc = pc;
+  tpl->next = J->tpls; J->tpls = tpl;
+  tpl->t.tt = LUA_VTABLE;
+  setdummy(&tpl->t);
+  tpl->t.node = (Node *)(tpl + 1);  /* (no value) */
+  luaH_resize(J->L, &tpl->t, 0, 0);  /* just sets the dummy node */
+  if (nh > 0) {
+    tpl->t.node = (Node *)(tpl + 1) + 1;  /* (one for 'lastfree') */
+    tpl->t.lsizenode = cast_byte(luaO_ceillog2(nh));
+    setnodummy(&tpl->t);
+    tpl->nbytes = (unsigned)(luaH_size(&tpl->t) - sizeof(Table));
+    tpl->nhead = tpl->nbytes - (unsigned)nodes;
+    clearnodes(&tpl->t, tpl->nhead);
+  }
+  tpl->t.asize = na;
+  tpl->abytes = (na > 0) ? (unsigned)ARRBYTES(na) : 0;
+  J->pcinfo[pc].tpl = tpl;
+  for (q = pc + 2; nn < nh && q < J->sizecode && J->from[q] >= pc; q++) {
+    i = luaJ_instr(J, q);
+    if (GET_OPCODE(i) == OP_SETFIELD && GETARG_A(i) == r) {
+      const TValue *key = luaJ_k(J, GETARG_B(i));
+      const TValue *v = luaJ_k(J, GETARG_C(i));
+      TValue one;
+      setivalue(&one, 1);
+      if (q < end || (TESTARG_k(i) ? ttisnil(v) : GETARG_C(i) == r) ||
+          strncmp(getshrstr(tsvalue(key)), "__", 2) == 0 ||
+          !tagisempty(luaH_getshortstr(&tpl->t, tsvalue(key), &one)))
+        break;
+      setivalue(&one, 1);
+      luaH_set(J->L, &tpl->t, key, &one);  /* (there is room) */
+      J->pcinfo[q].tpl = tpl;
+      nn++;
+    }
+    else if (!tplskips(i, r)) break;
+    else if (GET_OPCODE(i) == OP_JMP && q + 1 + GETARG_sJ(i) > end)
+      end = q + 1 + GETARG_sJ(i);
+    else if (GET_OPCODE(i) == OP_LFALSESKIP && q + 2 > end)
+      end = q + 2;
+  }
+  tpl->t.flags |= maskflags;  /* 'luaH_new' */
+  for (k = 0; k < nh; k++) setempty(gval(gnode(&tpl->t, k)));
+#else
+  UNUSED(J); UNUSED(pc);
+#endif
+}
+
+
+/*
 ** Stencil for the instruction at 'pc' (an opcode this family owns), or
 ** JIT_ST_NONE for the default 'jit_st_<OPNAME>' (or the exit stub).
 */
 int luaJ_select_table (JitCtx *J, int pc) {
   Instruction i = luaJ_instr(J, pc);
   int k = (int)getarg(i, POS_k, 1);  /* RKC is a constant? EXTRAARG? */
+  if (GET_OPCODE(i) == OP_NEWTABLE) newtpl(J, pc);
+  if (J->pcinfo[pc].tpl != NULL && !(k && GET_OPCODE(i) == OP_SETFIELD))
+    return GET_OPCODE(i) == OP_NEWTABLE ? JIT_ST_NEWTABLE__t
+                                        : JIT_ST_SETFIELD__t;
   switch (GET_OPCODE(i)) {
     case OP_SETTABUP: return k ? JIT_ST_SETTABUP__k : JIT_ST_SETTABUP;
     case OP_SETTABLE: return k ? JIT_ST_SETTABLE__k : JIT_ST_SETTABLE;

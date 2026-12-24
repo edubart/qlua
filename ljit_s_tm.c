@@ -375,6 +375,57 @@ JIT_STENCIL(bsetm_##t) {  \
       T_BARRIERNEXT(h, vt, vv) } }  \
   JIT_GOTO(X0); }
 
+/*
+** Constructors.  newt_5_<k>: the copy of a template in the scratch register, or X0;
+** F0 to F<k-1> and the integers are preserved (as in t2_fcall, ljit_s_t2.c).
+** nset: a field of such a table, which has the key at the node of hole B, no
+** metatable, and needs no barrier: it is new, and no collection runs in between.
+*/
+LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl);
+#define TM_FDEAD(k,n)  \
+	if ((n) >= (k)) __asm__("# F" #n : "=" JIT_FREG(F(n)));
+#define NEWT(k)  \
+JIT_STENCIL(newt_5_##k) {  \
+  Table *t = luaJ_h_newtpl(L, (const JitTpl *)JIT_U64(TPL));  \
+  TM_FDEAD(k,0) TM_FDEAD(k,1) TM_FDEAD(k,2) TM_FDEAD(k,3) TM_FDEAD(k,4)  \
+  TM_FDEAD(k,5) TM_FDEAD(k,6) TM_FDEAD(k,7)  \
+  if (jit_unlikely(t == NULL)) JIT_GOTO(X0);  \
+  I(5) = (lua_Integer)(uintptr_t)t; JIT_NEXT(); }
+EACHF(NEWT) NEWT(7)
+#define NSET(name,t,val,tag)  \
+JIT_STENCIL(name##_##t) {  \
+  TValue *v = gval(BK_NODE(PH(t)));  \
+  v->value_.val; settt_(v, tag); JIT_NEXT(); }
+#define NSETR(d,t)  \
+  NSET(nseti_##d, t, i = I(d), LUA_VNUMINT)  \
+  NSET(nsett_##d, t, gc = (GCObject *)(uintptr_t)I(d), ctb(LUA_VTABLE))
+#define NSETS(t)  \
+  NSETR(0, t) NSETR(1, t) NSETR(2, t) NSETR(3, t) NSETR(4, t)  \
+  NSET(nsetf_7, t, n = F(7), LUA_VNUMFLT)  \
+JIT_STENCIL(nsetk_##t) {  \
+  setobj(L, gval(BK_NODE(PH(t))), JIT_KC); JIT_NEXT(); }  \
+JIT_STENCIL(nsetm_##t) {  \
+  const TValue *rc = JIT_vRC;  \
+  if (jit_unlikely(ttisnil(rc)) && !JIT_MUTATED("t2.nset.nil")) JIT_GOTO(X0);  \
+  setobj(L, gval(BK_NODE(PH(t))), rc); JIT_NEXT(); }
+EACHI(NSETS)
+
+/* items of a constructor, B of them after its table: only into an array part
+   that has the room (tier 1 resizes it) and without a barrier */
+JIT_STENCIL(SETLIST) {
+  const TValue *v = JIT_vRA;
+  Table *h = hvalue(v);
+  unsigned n = JIT_U32(B), i = JIT_U32(C);
+  if (jit_unlikely(n + i > h->asize) || jit_unlikely(isblack(h))) JIT_GOTO(X0);
+  _Pragma("GCC unroll 1") _Pragma("GCC novector")
+  for (; n > 0; n--) {
+    v = s2v((StkId)(uintptr_t)v + 1);
+    obj2arr(h, i, v);
+    i++;
+  }
+  JIT_NEXT();
+}
+
 /* table 't' in a register, key 'k' in another or constant; an integer is
    loaded or stored through a third one, or loaded into the key's; floats
    through F7 */
