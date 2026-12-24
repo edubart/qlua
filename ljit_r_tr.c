@@ -251,6 +251,8 @@ typedef struct Ctx {
   int off;             /* its R[0] in the region's frame */
   int start, n;        /* its pcs in 'code' */
   int parent, callpc, depth;
+  int at;              /* 'callpc', or the TAILCALL that enters it: then it has
+                          the frame of the function that ends with that */
   int loops;           /* has any */
   int warm;            /* see 'never' */
   int mm;              /* an '__index' function, called by a SELF or GETFIELD */
@@ -532,6 +534,9 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
     if (c->mm && s == c->off + 1)
       return &KT(R, c->callpc)[GETARG_C(MMCALL(R, c))];
     if (c->mm) s = GETARG_B(MMCALL(R, c));
+    else if (c->at != c->callpc)
+      return specval(R, c->at, s - c->off + 1 + GETARG_A(R->code[c->at]),
+                     depth + 1, ty);
     return specval(R, c->callpc, s, depth + 1, ty);
   }
   return frameval(R, s);
@@ -1183,6 +1188,13 @@ static void ant (TR *R) {
         for (j = 0; j < R->ns; j++)
           if ((j < f - 1 || j > f + 1) && j != a1) ADDW(n[j], o[j])
         ADDW(n[GETARG_B(i)], o[f] | o[a1] | W_TAB)
+        continue;
+      }
+      if (pl == P_INLINE && op == OP_TAILCALL) {  /* function, arguments */
+        int f = R->ctx[R->inl[pc]].off - 1, m = GETARG_B(i);
+        for (j = 0; j < R->ns; j++)
+          ADDW(n[j >= f && j < f + m ? a + j - f : j], o[j])
+        ADDW(n[a], W_FUN)
         continue;
       }
       if (pl != P_BRIDGE) {
@@ -1874,6 +1886,8 @@ static int pushframes (TR *R, int c) {
                                        - (const char *)y->p->jit_entry)
                           : R->open[x->callpc] && !luaJ_mutated("t2.open.nres") ? 0
                           : (uint32_t)GETARG_C(R->code[x->callpc]);
+  if (x->at != x->callpc && !luaJ_mutated("t2.tail.status"))
+    R->items[it].cs |= CIST_TAIL;
   R->items[it].pc0 = (uint64_t)(uintptr_t)(y->p->code + cpc + 1);
   R->items[it].pc1 = x->mm ? (uint64_t)(uintptr_t)luaJ_h_mmpost
                            : (uint64_t)(uintptr_t)luaJ_postaddr(y->p, cpc);
@@ -3216,7 +3230,7 @@ static int room (TR *R, int mut) {
   if (R->mode != M_EMIT) return 1;
   for (k = 1; k < R->nctx; k++) {
     Ctx *y = &R->ctx[k];
-    int n = y->off + (y->mm ? 2 : GETARG_B(R->code[y->callpc]) - 1) +
+    int n = y->off + (y->mm ? 2 : GETARG_B(R->code[y->at]) - 1) +
             y->p->maxstacksize;
     if (n > size) size = n;
     if (y->depth > dep) dep = y->depth;
@@ -3251,6 +3265,9 @@ static int lowinline (TR *R, int pc) {
     }
     newfact(R, s, i);
   }
+  if (c->at != c->callpc)  /* a tail call: down to where the frame is */
+    for (i = 0; i < GETARG_B(R->code[pc]); i++)
+      if (!copyslot(R, c->off - 1 + i, a + i)) return 0;
   return fall(R, c->start);
 }
 
@@ -3647,7 +3664,7 @@ static int lower (TR *R, int n) {
     case P_SETFIELD: return lowsetfield(R, pc);
     case P_GETUPV: return R->ctxof[pc] ? lowgetupval_c(R, pc)
                                        : lowgetupval(R, pc);
-    case P_INLINE: return op == OP_CALL ? lowinline(R, pc) :
+    case P_INLINE: return op == OP_CALL || op == OP_TAILCALL ? lowinline(R, pc) :
                           op == OP_SELF ? lowself(R, pc) : lowmm(R, pc);
     case P_RET: return lowret(R, pc);
     case P_SETUPV: return lowsetupval(R, pc);
@@ -4069,7 +4086,7 @@ static void weights (TR *R) {
     int lo = c ? R->ctx[c].start : R->h;
     int hi = c ? lo + R->ctx[c].n - 1 : R->e;
     for (pc = lo; pc <= hi; pc++)
-      R->weight[pc - R->h] = c ? R->weight[R->ctx[c].callpc - R->h] : 1;
+      R->weight[pc - R->h] = c ? R->weight[R->ctx[c].at - R->h] : 1;
     for (pc = lo; pc <= hi; pc++) {
       int t, k[2], j, n = R->retto[pc] >= 0 || R->inl[pc] ? 0 : succs(R, pc, k);
       if (c == 0 && pc == hi) break;
@@ -4179,19 +4196,21 @@ static int puremm (TR *R, int x) {
    metatable has it, else 0): its R[0] is slot 'off' */
 static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
                      uint32_t mmnode) {
-  int a = GETARG_A(R->code[pc]), c, k, x, d;
+  int m = R->ctxof[pc], tail = (GET_OPCODE(R->code[pc]) == OP_TAILCALL);
+  int call = tail ? R->ctx[m].callpc : pc;  /* where it returns to */
+  int a = GETARG_A(R->code[call]), c, k, x, d;
   int svn = R->vn, sctx = R->nctx, snr = R->nr, self = 0;
-  int mm = (GET_OPCODE(R->code[pc]) != OP_CALL), nret = 0, hasloop = 0;
+  int mm = (GET_OPCODE(R->code[call]) != OP_CALL), nret = 0, hasloop = 0;
   Proto *q = cl->p;
   const TValue *v;
   Ctx *X;
   unsigned char *reach;
-  c = mm ? 2 : GETARG_C(R->code[pc]);
+  c = mm ? 2 : GETARG_C(R->code[call]);
   if (depth > 3 || R->nctx >= TR_MAXCTX || isvararg(q) || q->sizecode > 70 ||
       q->numparams > (mm ? 2 : GETARG_B(R->code[pc]) - 1) ||
       off + q->maxstacksize > 200 || R->vn + q->sizecode + 2 > R->maxvn)
     return 0;
-  for (k = R->ctxof[pc]; ; k = R->ctx[k].parent) {
+  for (k = m; ; k = R->ctxof[R->ctx[k].at]) {
     if (R->ctx[k].p == q) self++;
     if (k == 0) break;
   }
@@ -4204,7 +4223,8 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
   x = R->nctx++;
   X = &R->ctx[x];
   X->p = q; X->cl = cl; X->off = off; X->start = R->vn; X->n = q->sizecode;
-  X->parent = R->ctxof[pc]; X->callpc = pc; X->depth = depth;
+  X->parent = tail ? R->ctx[m].parent : m; X->callpc = call; X->at = pc;
+  X->depth = R->ctx[m].depth + !tail;
   X->loops = X->warm = 0;
   X->mm = mm; X->mmnode = mmnode; X->ret = -1; X->pure = 0;
   X->pi = luaJ_t1select(q);
@@ -4233,9 +4253,9 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
     else if (op == OP_RETURN && !GETARG_k(o) && GETARG_C(o) == 0 &&
              GETARG_B(o) != 0) nr = GETARG_B(o) - 1;
     else continue;
-    R->retto[vp] = pc + 1;
+    R->retto[vp] = call + 1;
     if (c == 1) R->code[vp] = CREATE_sJ(OP_JMP, OFFSET_sJ, 0);
-    else if (nr == 0) R->code[vp] = CREATE_ABCk(OP_LOADNIL, a, 0, 0, 0);
+    else if (nr == 0 || (R->open[call] && nr > 1)) R->code[vp] = CREATE_ABCk(OP_LOADNIL, a, 0, 0, 0);
     else R->code[vp] = CREATE_ABCk(OP_MOVE, a, GETARG_A(o),
                                    nr < c - 1 ? nr : c - 1, 0);
   }
@@ -4259,7 +4279,7 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
       if (R->cold[vp]) continue;
       if (ISFUSED(R, vp)) reach[k + 1] |= 1;
       if (R->retto[vp] < 0) inlineat(R, vp, depth + 1);
-      if (op == OP_RETURN || op == OP_TAILCALL ||
+      if (op == OP_RETURN || (op == OP_TAILCALL && !R->inl[vp]) ||
           (d = plan(R, vp)) == P_BRIDGE || (hasloop && d == P_NEWT)) goto no;
       d = 1;
       j = GETARG_A(R->code[vp]);
@@ -4268,11 +4288,11 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
         R->pred[vp] = (l_isfalse(v) != GETARG_k(R->code[vp])) ? 2 : 1;
       if (R->retto[vp] >= 0) {
         if (mm) { nret++; X->ret = vp; }
-        else if (R->open[pc] && op == OP_LOADNIL && !luaJ_mutated("t2.open.none"))
-          goto no;  /* (an open call gets no value here) */
+        else if (R->open[call] && op == OP_LOADNIL && !luaJ_mutated("t2.open.none"))
+          goto no;  /* (an open call gets no value here, or several) */
         continue;
       }
-      if (R->inl[vp]) { t[0] = vp + 1; n = 1; }
+      if (R->inl[vp]) { t[0] = vp + 1; n = (op != OP_TAILCALL); }
       else n = succs(R, vp, t);
       for (j = 0; j < n; j++)
         if (t[j] >= X->start && t[j] < X->start + q->sizecode &&
@@ -4316,6 +4336,20 @@ static void trycall (TR *R, int pc, int depth) {
     inlinefn(R, pc, depth, clLvalue(v), a + 1, 0);
 }
 
+/* 'return f(x)' of an inlined function: the code of 'f', in its frame, goes on
+   where that one was called */
+static void trytail (TR *R, int pc, int depth) {
+  Instruction i = R->code[pc];
+  int a = GETARG_A(i), ty;
+  Ctx *c = CT(R, pc);
+  const TValue *v;
+  if (R->ctxof[pc] == 0 || c->mm || GETARG_B(i) == 0 || GETARG_k(i) ||
+      findfb(R, pc, a, 0) != NULL) return;
+  v = specval(R, pc, a, 0, &ty);
+  if (v != NULL && ttisLclosure(v))
+    inlinefn(R, pc, depth, clLvalue(v), c->off, 0);
+}
+
 /* the '__index' function of the object the SELF or GETFIELD at 'pc' has */
 static void trymm (TR *R, int pc, int depth) {
   Instruction i = R->code[pc];
@@ -4344,6 +4378,7 @@ static void inlineat (TR *R, int pc, int depth) {
   OpCode op = GET_OPCODE(R->code[pc]);
   if (R->cold[pc]) return;
   if (op == OP_CALL) trycall(R, pc, depth);
+  else if (op == OP_TAILCALL) trytail(R, pc, depth);
   else if (op == OP_SELF || op == OP_GETFIELD) trymm(R, pc, depth);
 }
 
