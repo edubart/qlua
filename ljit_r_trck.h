@@ -816,9 +816,11 @@ static void ckway (Ck *K, const CkSt *S, int to) {
   if (K->n < 0) return;
   if ((GET_OPCODE(i) == OP_TEST || GET_OPCODE(i) == OP_EQK) && !S->t1call && !is) {
     int t = GET_OPCODE(i) == OP_TEST;  /* (no code tests it) */
+    const TValue *k = &KT(R, K->pc)[GETARG_B(i)];
+    const Layout *y = ckhas(K, S, S->L[0][a], LY_IS);
     ty = ckvt(R, S->L[0][a]) >= 0 ? TY_TAB : vtype(S, S->L[0][a]);
-    ck(ty == TY_TAB || (t ? ty || ckhas(K, S, S->L[0][a], LY_IS) :
-       ty && !ttisnumber(&KT(R, K->pc)[GETARG_B(i)])), "test left out", a);
+    ck(ty == TY_TAB || y || (ty && (t || !ttisnumber(k))), "test left out", a);
+    if (!t) t = y && iscollectable(k) && y->key == (void *)gcvalue(k);
     ck(to == wayof(R, K->pc, t), "goes the other way", to);
   }
   if (!(is && S->two) && (GET_OPCODE(i) != OP_CALL || R->inl[K->pc] || S->t1call ||
@@ -1107,6 +1109,9 @@ static void cktab (Ck *K, CkSt *S, CkSt *J, const Item *t, const char *nm) {
   Val next[256];
   const char *p = strchr(nm, '_') + 1, *v = p;
   int m = look ? 'm' : p[-2], ty = ckty(m), fld = strchr("bfysqo", nm[0]) != NULL;
+  if (fld && op == OP_GETTABLE)
+    ck(knownfn(S, B[c], LAY(layoutof(K->R, 0, (void *)(uintptr_t)t->pc0, LY_IS))),
+       "key not known", c);
   if (ip) {  /* ipairs: the item after the index */
     ck(K->R->ipair[K->pc] && get, "no ipairs", a);
     tab = a + 1; a += 4; key = 0; next[0] = arithval('+', B[tab + 2], vint(1));
@@ -1312,6 +1317,9 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
       S->mem[s] = vnew(K->pc, s);
       if (!ISKEPT(K->R, s)) S->L[1][s] = S->mem[s];
     }
+  if (op == OP_LOADK && ttisshrstring(&KT(K->R, K->pc)[GETARG_Bx(i)]))
+    know(K, S, S->L[1][a], 0, LAY(layoutof(K->R, 0,
+                              gcvalue(&KT(K->R, K->pc)[GETARG_Bx(i)]), LY_IS)));
   if (op == OP_FORPREP) cknoitems(K, S, a);
   if (op == OP_SETUPVAL) cknomm(K, S);
   if (op == OP_LEN || op == OP_LOADI) know(K, S, S->L[1][a], TY_INT, 0);
@@ -1923,6 +1931,8 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(nm[5] == 'c' || s < R->nlayout, "size not checked", b);
     know(K, S, x, 0, cklayout(K, t, ckty(nm[6])));
     if (nm[4] == 'l') {  /* and loads the field */
+      ck(op != OP_GETTABLE || knownfn(S, B[GETARG_C(i)], LAYOF(t->pc0, LY_IS)),
+         "key not known", b);
       ck(x == B[cktabof(K)], "table", b);
       l = ckty(nm[6]);
       RES(l, q, S->L[1][a]);
