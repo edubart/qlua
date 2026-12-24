@@ -1,8 +1,6 @@
 -- tier 2: a function whose callee is inlined gets others at times, too many of them, then
--- always.  Without the callee's code a region would have nothing in registers:
--- there is no other version, and the one that leaves at each call is given up
--- (point t2.ver.giveup: it is entered 14000 times more)
--- decide: entries 6007; deopts 1363;
+-- always.
+-- decide: entries 27637; deopts 533;
 local function one (x) return x * 2 + 1 end
 local function two (x) return x - 3 end
 local function three (x) return x // 2, 7 end

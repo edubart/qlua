@@ -29,15 +29,14 @@
 ** itself; T2_MAXCODE limits its memory and the time to compile it.  There
 ** are two cases:
 ** - a load gave another type: the new version is where the region is
-**   entered from now on; until then this run goes on in tier 1.  If it has
-**   too little in registers, the region is given up;
+**   entered from now on; until then this run goes on in tier 1;
 ** - a slot had another type: the new version is one more choice.  It has a
 **   second entry, from the Lua slots, where the check failed, and the check
 **   goes there by itself from now on (TRGuard.to).
 ** Versions share no code, no registers and no belief about a value: what one
 ** expects of a slot it checks at its entries.  A check only leads to
 ** versions younger than its own, so no two can send control back and forth.
-** A candidate that would gain nothing loses its probe for good
+** A candidate that cannot become a region loses its probe for good
 ** (luaJ_t2_unprobe).
 **
 ** Calls of Lua functions are inlined when the callee is known (the value

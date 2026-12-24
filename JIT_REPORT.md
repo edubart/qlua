@@ -163,7 +163,7 @@ Four reviewers looked at the final code, three of them only at mixtures of subsy
 Final verification on amd64 (2026-12-22), no fault of the JIT found:
 
 - 400,000 programs of eight generators against stock Lua.
-- 101,500 of eleven generators with the cost rule off (`TR_MINGAIN 0`), so that nearly every loop becomes a region.
+- 101,500 of eleven generators with the cost rule of that time off, so that nearly every loop became a region.
 - 21,700 under the address sanitizer with assertions.
 - 8,750 with a stack that moves at every chance, against the same build with the JIT off.
 

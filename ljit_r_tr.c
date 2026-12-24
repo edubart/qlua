@@ -109,8 +109,6 @@ typedef int State;
 #define TR_MAXNODES	3000
 #define TR_PCNODES	2	/* nodes per pc: the usual one, and that of an inner
 				   loop after its first iteration ('steady') */
-#define TR_MINGAIN	30	/* cost rule: percent of the executed instructions
-				   that must hit a register */
 #if defined(__x86_64__) && !defined(__clang__)
 #define NIREG	7	/* I0 to I7, without the scratch register */
 #else
@@ -467,7 +465,6 @@ typedef struct TR {
                                    and the stencils that store them */
   int next;                       /* node to lay out next, or -1 */
   int role;                       /* of the items emitted now */
-  unsigned long gain, bridges, total;
   TRChunk *mem;                   /* chunks to free, the largest first */
   char *top; size_t left;         /* free space of the last one */
   State *insave;                  /* the in-states before 'spill' */
@@ -2977,7 +2974,6 @@ static void countuse (TR *R, int s) {
                     : WOUT(R, R->n, s))] +=
     (ISKEPT(R, s) && R->kept[s - KEPT(R)].ty == TY_FLT ? 1 :
      s >= R->nr && !ISARR(R, s) ? 4 : 2) * R->w;
-  R->gain += R->w;
 }
 
 /* what the code after this instruction, which defines slot 'dst' (or -1),
@@ -3389,7 +3385,6 @@ static int bridge (TR *R, int pc) {
   if (GET_OPCODE(i) < OP_RETURN || GET_OPCODE(i) > OP_RETURN1)
     R->gone[pc] = ~(Facts)0;  /* (a loop does not go on after a return) */
   if (q != NULL) newfact(R, ROOM(R), layoutof(R, 0, NULL, LY_CI));
-  if (R->mode == M_MARK) R->bridges += R->w;
   if (R->mode == M_EMIT) {
     if ((R->usesci && newitem(R, JIT_ST_tr_ci) < 0) ||
         !pushframes(R, R->ctxof[pc], 0)) return 0;
@@ -3767,7 +3762,6 @@ static int addkey (TR *R, int pc, int a, int b) {
 /* R[a] := R[b] ('b' may be an upvalue): done when one of them changes or
    the slot is needed */
 static int lowmove (TR *R, int pc, int a, int b) {
-  if (R->mode == M_MARK && srcof(R, b) != a && inreg(R, b)) R->gain += R->w;
   return copyslot(R, a, b) &&
          (GET_OPCODE(R->code[pc]) != OP_MOVE || tohome(R, a)) &&
          fall(R, tgt(R, pc, JIT_HOLE_CONT));
@@ -4274,7 +4268,6 @@ static int numload (TR *R, int pc, int a) {
 static int lownum (TR *R, int pc, int a, int pre, const char *key, const Opnd *c) {
   Ref w = newslow(R, pc, 1);
   int d, it;
-  if (R->mode == M_MARK) R->gain += R->w;
   if (!def(R, a, TY_FLT, &d)) return 0;
   if (R->mode == M_EMIT) {
     if ((it = t1item(R, stidx("tm_%cgetn_7%s", pre, key), pc, w)) < 0) return 0;
@@ -4518,7 +4511,6 @@ static int lowmm (TR *R, int pc) {
   int a = GETARG_A(i), b = MMOBJ(i), f = c->off - 1, m, k = 0, set = ISMMSET(i);
   int reg = MMREGK(i);  /* is the key in a slot? */
   Item *t;
-  if (R->mode == M_MARK) R->gain += 6 * R->w;
   if (!R->cur[ROOM(R)] && !room(R, luaJ_mutated("t2.call.valid"))) return 0;
   /* first (the object may be in one of them: a dead frame was there) */
   if (!luaJ_mutated("t2.mm.frame") && !killslots(R, f, f + 3 + set)) return 0;
@@ -4579,7 +4571,6 @@ static int lowoper (TR *R, int pc) {
   int obj = c->second ? s2 : b, n = f + 1, s;
   int flip = c->skip && GET_OPCODE(mm) != OP_MMBIN && GETARG_k(mm);
   TMS ev = operev(i, mm);
-  if (R->mode == M_MARK) R->gain += 6 * R->w;
   if (op == OP_EQ) {
     Ref same;
     Item *t;
@@ -4635,8 +4626,6 @@ static int copies (TR *R, int a, int b, int have, int n) {
   int k;
   for (k = 0; k < n; k++) {
     if (k < have) {
-      if (R->mode == M_MARK && srcof(R, b + k) != a + k && inreg(R, b + k))
-        R->gain += R->w;
       if (!copyslot(R, a + k, b + k)) return 0;
     }
     else if (!setnil(R, a + k)) return 0;
@@ -4768,7 +4757,6 @@ static int strself (TR *R, int pc) {
       !ttislcf(v)) return -1;
   k = layoutcl(R, 0, key, R->fns, LY_CLASS, (LClosure *)(uintptr_t)fvalue(v));
   x = newguard(R, pc, 4);
-  if (R->mode == M_MARK) R->gain += 2 * R->w;
   if (!chkstr(R, b, x)) return 0;
   if (!hasfact(R, ROOM(R), k)) {
     if (!(t = chk(R, JIT_ST_tr_strlib, 0, x))) return 0;
@@ -4783,7 +4771,6 @@ static int lowself (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), m, k = -1;
   const LClosure *cl = methodof(R, pc, &m);
-  Item *t;
   if (cl != NULL && R->inl[pc] == 0 && !hasfact(R, srcof(R, b), m)) {
     if ((k = classchk(R, pc, b, cl)) == 0) return 0;
     if (k > 0) {
@@ -4800,7 +4787,6 @@ static int lowself (TR *R, int pc) {
     k = strself(R, pc);
     return k < 0 ? memop(R, pc) : k;
   }
-  if (R->mode == M_MARK) R->gain += 2 * R->w;
   if (!copyslot(R, a + 1, b) || !deffn(R, a, ADDR(cl), JIT_ST_tr_setcl)) return 0;
   R->selff = FACT(layoutof(R, 0, cl->p, 0));
   if (R->inl[pc] && !luaJ_mutated("t2.method.slot"))  /* (else 'factsafter') */
@@ -4837,7 +4823,6 @@ static int lowgetfield (TR *R, int pc) {
   snprintf(ks, sizeof(ks), "_%d", t);
   if (pre == 'b' && numload(R, pc, a)) return lownum(R, pc, a, 'y', ks, NULL);
   if (ty != 0) return typedload(R, pc, a, ty, pre, ks, NULL, -1);
-  if (R->mode == M_MARK) R->gain += R->w;
   if (pre == 'b') {
     int s = srcof(R, fieldtab(R, i));
     const TValue *key = &KT(R, pc)[GETARG_C(i)];
@@ -4860,7 +4845,6 @@ static int lowgetfield (TR *R, int pc) {
 static int lownewt (TR *R, int pc) {
   int d, a = GETARG_A(R->code[pc]), n = floatsused(R);  /* (for the exit) */
   Ref w = newslow(R, pc, 0);
-  if (R->mode == M_MARK) R->gain += 4 * R->w;
   if (!def(R, a, TY_TAB, &d)) return 0;
   if (R->mode == M_EMIT) {
     Item *t;
@@ -4895,7 +4879,6 @@ static int lowctor (TR *R, int pc) {
     t = ISCR;
     if (R->mode == M_EMIT && !ldslot(R, TY_TAB, t, a)) return 0;
   }
-  if (R->mode == M_MARK) R->gain += 2 * R->w;
   if (GETARG_k(i)) ty = tagtype(k);
   else {
     if (inreg(R, c)) {
@@ -4947,7 +4930,6 @@ static int lowsetfield (TR *R, int pc) {
   }
   else {
     s = srcof(R, h);
-    if (R->mode == M_MARK) R->gain += R->w;
     if (pre == 'b') pre = nodeknown(R, s, nc, key);
     if (!luaJ_mutated("t2.fact.set")) keyset(R, gcvalue(key), 1);
     if (pre != 'f') newfact(R, s, layoutof(R, nc, gcvalue(key), kty ? kty : LY_KEY));
@@ -5140,15 +5122,11 @@ static int lowgetglob (TR *R, int pc) {
   const TValue *v;
   Item *t;
   int k = globfact(R, pc, &s, &v);
-  if (hasfact(R, s, k)) {
-    if (R->mode == M_MARK) R->gain += 2 * R->w * (unsigned)(1 + two);
-    return setfn(R, a, fvalue(v)) && fall(R, next);
-  }
+  if (hasfact(R, s, k)) return setfn(R, a, fvalue(v)) && fall(R, next);
   if (!in && !two)
     return (AOUT(R, pc)[a] & W_FUN) ? memop(R, pc) : lowgetfield(R, pc);
   if (!two && !(AOUT(R, pc)[a] & W_FUN) && (R->upt = uptslot(R, pc)) != -1)
     return R->upt >= 0 && lowgetfield(R, pc);
-  if (R->mode == M_MARK && two) R->gain += R->w;
   /* of an inlined callee: where its cache says, or tier 1 goes on */
   if (!killcopies(R, a) || (in && (f = memof(R, f)) < 0)) return 0;
   if (!(t = chk(R, !two ? JIT_ST_tm_bglobal : in ? JIT_ST_tm_blibc
@@ -5225,7 +5203,6 @@ static int lowinline (TR *R, int pc) {
   Ctx *c;
   Item *t;
   if (ISVT(R->cur[a])) return leave(R, pc);  /* (a new table is no function) */
-  if (R->mode == M_MARK) R->gain += 6 * R->w;
   if (!R->cur[ROOM(R)] && !room(R, luaJ_mutated("t2.call.valid"))) return 0;
   if (R->ctx[x].cm) { if (!lowcallmm(R, pc, c = &R->ctx[x])) return 0; goto nils; }
   for (i = x; i != 0 && !hasfact(R, s, layoutof(R, 0, R->ctx[i].p, 0)); )
@@ -5497,7 +5474,6 @@ static int lowdivfl (TR *R, int pc, Opnd *x, Opnd *y) {
   R->pc = q;
   for (s = a + 1; s <= a + 2 && s < R->nr; s++) R->cur[s] = 0;
   if (!def(R, a, TY_INT, &d)) return 0;
-  if (R->mode == M_MARK) R->gain += R->w;  /* (two results) */
   if (R->mode == M_EMIT) {
     it = R->nitems;
     if (!iarith(R, "fdiv", 0, d, x, y)) return 0;
@@ -5513,7 +5489,6 @@ static int lowchar (TR *R, int pc) {
   Ref w;
   Item *t;
   Opnd o;
-  if (R->mode == M_MARK) R->gain += 4 * R->w;
   if (srcof(R, a + 2) != srcof(R, a + 3)) return fail(R, "two positions");
   if (!chkstr(R, a + 1, newexit(R, EX_GUARD, pc, pc, a + 1, 4)) ||
       !opreg(R, &o, a + 2, a)) return 0;
@@ -5645,7 +5620,6 @@ static int lowpairs (TR *R, int pc) {
   int body = tgt(R, pc + 1, JIT_HOLE_TARGET);
   Ref w = newguard(R, pc, 3), x1, re;
   Item *t;
-  if (R->mode == M_MARK) R->gain += 4 * R->w;
   if (!chkiter(R, pc, luaJ_next, w) ||
       !flush1(R, k) || !killslots(R, k, k + 2) || (s = memof(R, a + 1)) < 0)
     return 0;
@@ -5731,14 +5705,12 @@ static int lower (TR *R, int n) {
       if (R->cur[s] & ST_REG)
         R->creg[s] = R->wcol[webfind(R, WIN(R, n, s))];
   }
-  if (R->mode == M_MARK) R->total += R->w;
   if (R->cend && (op == OP_SETTABLE || op == OP_SETI || op == OP_SETLIST) &&
       !luaJ_mutated("t2.carry.set"))
     R->cur[CARRY(R)] = R->cur[CARRY(R) + 1] = 0;
   R->vpc = pc;
   if ((d = keptslot(R, pc)) >= 0) {
     if (R->cur[d]) {
-      if (R->mode == M_MARK) R->gain += R->w;
       R->iscopy = 1;
       return copyslot(R, a, d) && fall(R, pc + 1);
     }
@@ -5786,7 +5758,6 @@ static int lower (TR *R, int n) {
         if (R->mode == M_EMIT &&
             !guarditem(R, slotitem(R, JIT_ST_t2_ldn_7, s), pc, m->slot, 0))
           return 0;
-        if (R->mode == M_MARK) R->gain += R->w;
         m->mem = 0; m->ty = TY_FLT; m->reg = 7;
       }
       else if ((!x.isk && !opreg(R, &x, x.slot, a)) ||
@@ -5892,7 +5863,6 @@ static int mark (TR *R) {
   int n, k, changed;
   size_t cells = 2 * (size_t)R->nnodes * (size_t)R->ns;
   R->mode = M_MARK;
-  R->gain = R->bridges = R->total = 0;
   for (n = 0; n < R->nnodes; n++) {
     R->nodes[n].reach = 0;
     memset(OUT(R, n), 0, (size_t)R->ns * sizeof(State));
@@ -7186,13 +7156,6 @@ again:
     if (!mark(R)) goto done;
   } while (vlosers(R));
   ns = (size_t)R->ns;
-  if ((uint64_t)R->gain * 100 < (uint64_t)R->total * TR_MINGAIN ||
-      R->gain == 0) {
-    R->why = R->gain ? "too little in registers" : "nothing in registers";
-    if (g != NULL && first && !luaJ_mutated("t2.ver.pay"))
-      luaJ_t2_unprobe(r);  /* (it paid only while the checks held) */
-    goto done;
-  }
   save = (State *)tmemraw(R, (size_t)R->nnodes * ns * sizeof(State));
   if (save == NULL) goto done;
   savein(R, save, 0);
@@ -7217,10 +7180,9 @@ again:
               k, r->head + 1, line, R->why ? R->why : "?");
     else
       fprintf(stderr, "[jit] tier2: compiled %s at pc %d-%d (line %d): "
-              "%d bytes, %d nodes, weights: %lu in registers, %lu bridges, "
-              "%lu all; %d inlined, version %d\n", k, r->head + 1,
-              r->end + 1, line, (int)R->v->size, R->nnodes, R->gain,
-              R->bridges, R->total, R->nctx - 1, r->nver + 1);
+              "%d bytes, %d nodes, %d inlined, version %d\n", k, r->head + 1,
+              r->end + 1, line, (int)R->v->size, R->nnodes, R->nctx - 1,
+              r->nver + 1);
   }
   for (pc = 1; code != NULL && pc < R->nctx; pc++)
     if (!luaJ_t2_adddep(L, r, R->ctx[pc].p)) code = NULL;
@@ -7288,11 +7250,6 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   int ty;
   r->ndeopt++;
   if (g->n == 0) g->n0 = r->nentry;
-  /* no version is worth having for what it saw, and by now a quarter of the
-     entries end here: tier 1 does better without the region */
-  if (g->tried && r->state == T2S_ON && ++g->n % 1024 == 0 &&
-      4 * (uint64_t)g->n > r->nentry - g->n0 && !luaJ_mutated("t2.ver.giveup"))
-    luaJ_t2_unprobe(r);
   if (g->tried ||
       ++g->n < luaJ_threshold(L, 1) * (uint64_t)r->nver * g->v->size / 2048 ||
       g->n * 32 < r->nentry ||

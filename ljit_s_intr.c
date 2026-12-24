@@ -207,7 +207,8 @@ JIT_STENCIL(CALL__itype) {
   int isty = val_(f).f == (lua_CFunction)JIT_FNADDR(luaJ_type);  /* (if it is one) */
   TString *r;
   if (!GUARD_("type", ttislcf(f),
-              isty ? (lua_CFunction)JIT_U64(CFN) : val_(f).f, top)) goto slow;
+              isty ? (lua_CFunction)JIT_U64(CFN) : val_(f).f, top) ||
+      JIT_GCDUE(G(L))) goto slow;  /* (a GC point, as in stock Lua) */
   if (!isty) {  /* 'math.type' */
     if (!ttisnumber(x)) {
       setnilvalue(s2v(top)); setnilvalue(f);
