@@ -60,6 +60,7 @@ They spend 66% of their cycles in Lua's C functions, 20% in code of tier 1, 13% 
   - Tables of constructors that nothing needs as tables are not created (`ljit_r_virt.h`): their fields are slots of the region, also through inlined functions, methods and operators. Exits create those that are still in use. A constructor whose tables get real for the most part creates them at once.
   - Code that never ran (a global whose cache is empty) leaves the region.
   - What is known about a table (layout, field types, floats in an array) or a function is checked once per path.
+  - The first turn of an innermost loop without calls is compiled on its own, so that the others start with what it found out. Fields, globals and items that the loop does not change are loaded in that turn only, also in inlined functions; the others have them in a register or in a stack slot of the region.
   - A check that keeps failing compiles another version of the region with the type seen, and goes on there. Only the place that failed gets less typed. Nothing is recompiled or thrown away.
 - **Generator** (`ljitgen.lua`): turns GCC's object files into tables at build time and lays each stencil out again, hot path first.
 - **Allocator**: the `lua` executable has its own (`lrpalloc.c`), single-threaded, written for Lua after rpmalloc. `liblua.a` keeps the C library's. `make RPMALLOC=0` builds without it.

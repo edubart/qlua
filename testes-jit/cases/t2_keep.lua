@@ -149,6 +149,57 @@ F("many tables", function (o, j)
   end
   return s
 end)
+F("numbers in fields, by a constant and by a kept key", function (o, j)
+  local s, d = 0.5, o.deep
+  for i = 1, N do s = s + o.n * o.rows[j][3] + d.rows[o.n][o.n]; d.rows[j][i] = s % 7 end
+  return s
+end)
+F("a number that a store by another name changes", function (o, j)
+  local s, r, d = 0.5, o.rows[j], o.deep
+  for i = 1, N do s = s + o.rows[j][3]; r[i] = i * 1.5 end
+  for i = 1, N do s = s + o.n; o.n = o.n % 3 + 1 end
+  for i = 1, N do s = s + d.rows[1][2]; d.rows[1][i] = i end
+  return s
+end)
+do
+  local U = nil
+  F("fields of another upvalue", function (o, j)
+    local s = 0.5
+    local p, q = {n = 3}, {n = 4}
+    U = p
+    for i = 1, N do s = s * 0.5 + U.n; if i % 3 == 0 then U = q else U = p end end
+    return s
+  end)
+end
+F("the loop again over a goto", function (o, j)
+  local s, x, k = 0, 0, 0
+  ::again::
+  for i = 1, 6 do
+    s = s + x
+    if i > 3 then s = s - x % 3 end
+    x = o.n
+    s = s + x
+  end
+  k = k + 1
+  if k < 9 then o.n = k * 7; goto again end
+  o.n = 1
+  return s + x
+end)
+F("a table after the loop, and the loop again", function (o, j)
+  local s, k = 0, 0
+  local x, y = o.rows, o.cols
+  ::again::
+  repeat
+    if s % 5 > 3 then y = x end
+    s = s + y[j][2] % 7
+    x = o.rows
+    s = s + x[j][1] + 1
+    k = k + 1
+  until k % 5 == 0
+  s = s + x[1][1]
+  if k < 40 then o.rows = k % 2 == 0 and o.cols or o.deep.rows; goto again end
+  return s
+end)
 
 for n, f in ipairs(fs) do
   local s = 0
