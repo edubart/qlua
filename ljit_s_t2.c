@@ -676,6 +676,9 @@ T2_ROOM(1) T2_ROOM(2) T2_ROOM(3) T2_ROOM(4)
 T2_STENCIL(tr_chkfn) {
   if (jit_unlikely(!T2_ISCL(JIT_vRA)) && !JIT_MUTATED("t2.call.fn")) T2_GOTO(X0);
   T2_NEXT(); }
+T2_STENCIL(tr_isfn) {  /* (one of several: to its code) */
+  if (T2_ISCL(JIT_vRA) || JIT_MUTATED("t2.call.isfn")) T2_GOTO(TARGET);
+  T2_NEXT(); }
 T2_STENCIL(tr_chkfnu) {  /* (which is no slot of the running frame) */
   if (jit_unlikely(!T2_ISCL(JIT_UPVAL()->v.p)) && !JIT_MUTATED("t2.call.fnu"))
     T2_GOTO(X0);
