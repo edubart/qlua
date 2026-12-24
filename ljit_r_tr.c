@@ -154,7 +154,7 @@ typedef struct TRGuard {
   int tried, ty;       /* the type expected, or 0 */
   int saw;             /* the type it saw first */
   int skip;            /* (of a store: see tm_newkey) */
-  Proto *fn, *seen;    /* (of a call that is inlined: a function there, and what
+  Proto *fn, *seen;    /* (of a call, or a method: a function there, and what
                           was there instead) */
   uint32_t n, n0;      /* failures; entries of the region at the first one */
 } TRGuard;
@@ -539,6 +539,23 @@ static int wanted (TR *R, int pc) {
 /* the instruction that calls the '__index' function 'c' */
 #define MMCALL(R,c)	((R)->code[(c)->callpc])
 
+/* one more function for the call that 'trycall' is at */
+static void addfn (TR *R, Proto *p, LClosure *cl) {
+  int k;
+  if (R->nfn > MAXFNS) return;
+  for (k = 0; k < R->nfn; k++) if (R->fn[k].p == p) return;
+  if (k < MAXFNS) { R->fn[k].p = p; R->fn[k].cl = cl; }
+  R->nfn = k + 1;  /* (more than MAXFNS: too many) */
+}
+
+/* those that failed guards of the CALL or SELF at 'pc' saw */
+static void seenfns (TR *R, int pc) {
+  const TRFb *b;
+  for (b = R->v->fb; b < R->v->fb + R->v->nfb; b++)
+    if (b->ty == FB_FN && b->p == CT(R, pc)->p && b->pc == pc - CT(R, pc)->start)
+      addfn(R, (Proto *)(uintptr_t)b->key, NULL);
+}
+
 /* the value slot 's' probably has when 'pc' runs, or NULL ('*ty': its
    type when only that is known) */
 static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
@@ -598,6 +615,11 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
         }
       }
       v = specdef(R, q, depth + 1, ty);
+      if (findfb(R, q, s, 6) != NULL) {  /* several methods */
+        if (v != NULL && ttisLclosure(v)) addfn(R, clLvalue(v)->p, clLvalue(v));
+        seenfns(R, q);
+        return NULL;
+      }
       if (v != NULL || *ty != TY_UNK) return v;
       break;
     }
@@ -679,14 +701,6 @@ static const TValue *vfieldval (TR *R, const VObj *o, int j, int depth, int *ty)
   if (j < 0) return NULL;
   return o->from[j] < 0 ? &KT(R, o->at[j])[-1 - o->from[j]]
                         : specval(R, o->at[j], o->from[j], depth + 1, ty);
-}
-
-/* one more function for the call that 'trycall' is at */
-static void addfn (TR *R, Proto *p, LClosure *cl) {
-  int k;
-  for (k = 0; k < R->nfn; k++) if (R->fn[k].p == p) return;
-  if (k < MAXFNS) { R->fn[k].p = p; R->fn[k].cl = cl; }
-  R->nfn = k + 1;  /* (more than MAXFNS: too many) */
 }
 
 /* the upvalue B, or what it may be: of an inlined function only the Proto may
@@ -3112,7 +3126,7 @@ static const LClosure *methodof (TR *R, int pc, int *m) {
   const TValue *v;
   if (mm && (!R->ctx[mm].pure || (end = R->ctx[mm].ret) < 0)) return NULL;
   if (!(AOUT(R, end)[a] & W_FUN) || findfb(R, pc, a, 0) != NULL ||
-      (v = specdef(R, pc, 0, &ty)) == NULL || !ttisLclosure(v)) return NULL;
+      findfb(R, pc, a, 6) != NULL || (v = specdef(R, pc, 0, &ty)) == NULL || !ttisLclosure(v)) return NULL;
   *m = layoutcl(R, mm ? R->ctx[mm].mmnode : 0,
                 gcvalue(&KT(R, pc)[GETARG_C(i)]), NULL, LY_METHOD, clLvalue(v));
   return (*m < MAXFACTS) ? clLvalue(v) : NULL;
@@ -4208,8 +4222,13 @@ static int emitexit (TR *R, Exit *x) {
     g->hoist = x->hoist; g->fslot = x->slot; g->nr = R->nr;
     g->off = (x->kind == EX_LOAD) ? gc->off : -1;
     g->at = (cx == 0) ? x->tpc : -1;
-    if (in && x->hoist == 0 && (op == OP_CALL || op == OP_TAILCALL))
+    if (x->hoist == 0 && in && (op == OP_CALL || op == OP_TAILCALL))
       g->fn = R->ctx[in].p;
+    else if (x->hoist == 0 && op == OP_SELF) {
+      int m;
+      const LClosure *cl = methodof(R, x->gpc, &m);
+      if (cl != NULL) g->fn = cl->p;
+    }
     if (x->hoist < 3 && x->kind != EX_LOAD) ;
     else if (in) g->nc = R->ctx[in].mmnode;
     else if (op == OP_GETTABUP || op == OP_GETFIELD || SETSFIELD(R->code[x->gpc]))
@@ -4740,17 +4759,13 @@ static int inlinefns (TR *R, int pc, int depth) {
     if (v != NULL && ttisLclosure(v)) addfn(R, clLvalue(v)->p, clLvalue(v));
     else if (v != NULL) return 0;
   }
-  for (k = 0; k < R->v->nfb; k++) {
-    const TRFb *b = &R->v->fb[k];
-    if (b->ty == FB_FN && b->p == CT(R, pc)->p && b->pc == pc - CT(R, pc)->start)
-      addfn(R, (Proto *)(uintptr_t)b->key, NULL);
-  }
+  seenfns(R, pc);
   if ((ty = R->nfn) > MAXFNS) return 0;
   memcpy(f, R->fn, sizeof(f));
   for (k = 0; k < ty; k++) {
     int alt = R->inl[pc];
     if (!inlinefn(R, pc, depth, f[k].p, f[k].cl, a + 1, 0)) {
-      R->nctx = sctx; R->vn = svn; R->nr = snr; R->nv = snv;
+      R->inl[pc] = 0; R->nctx = sctx; R->vn = svn; R->nr = snr; R->nv = snv;
       return 0;
     }
     R->ctx[R->inl[pc]].alt = alt;
@@ -5188,8 +5203,7 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
       4 * (uint64_t)g->n > r->nentry - g->n0 && !luaJ_mutated("t2.ver.giveup"))
     luaJ_t2_unprobe(r);
   if (g->tried ||
-      ++g->n < luaJ_threshold(L, 1) * ((uint32_t)(r->nver * r->nver) +
-                                       (uint32_t)(g->v->size / 800)) ||
+      ++g->n < luaJ_threshold(L, 1) * (uint32_t)(r->nver * r->nver) ||
       g->n * 32 < r->nentry ||
       r->state != T2S_ON || (r->size >= T2_MAXCODE &&
                              !luaJ_mutated("t2.ver.cap"))) return NULL;
