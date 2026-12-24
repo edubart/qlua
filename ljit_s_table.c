@@ -37,6 +37,7 @@
 ** (savedpc[-1]) as lvm.c, with its 'Protect' tail, and continues at
 ** CONT; 'luaJ_h_tabbarrier' is the GC barrier of a fast set.
 */
+LUAJ_HELPER void luaJ_h_growlist (lua_State *L, Table *t, unsigned na);
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci,
                                              StkId base, void *cont)
                                              LUAJ_COLD;
@@ -915,7 +916,7 @@ JIT_STENCIL(name) {  \
     last += (unsigned)JIT_U32(AX) * (MAXARG_vC + 1);  \
   if (jit_unlikely(last > h->asize)) {  /* needs more space? */  \
     JIT_SAVEPC();  \
-    luaH_resizearray(L, h, last);  /* preallocate it at once */  \
+    luaJ_h_growlist(L, h, last);  /* preallocate it at once */  \
   }  \
   for (; n > 0; n--) {  \
     TValue *val = s2v(ra + n);  \

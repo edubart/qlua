@@ -39,6 +39,7 @@
 LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
                                   unsigned na);
 LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl);
+LUAJ_HELPER void luaJ_h_growlist (lua_State *L, Table *t, unsigned na);
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabslow (
     lua_State *L, CallInfo *ci, StkId base, void *cont) LUAJ_COLD;
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (
@@ -369,6 +370,29 @@ uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci, StkId base,
 }
 
 
+/* an array part for 't', which has none */
+static void newarray (lua_State *L, Table *t, unsigned na) {
+  Value *a = cast(Value *, luaM_malloc_(L, ARRBYTES(na), 0));
+  t->array = a + na;  /* between values and tags */
+  *lenhint(t) = na / 2u;
+  memset(getArrTag(t, 0), LUA_VEMPTY, na);
+  t->asize = na;
+}
+
+/*
+** SETLIST needs 'na' items in the array part ('luaH_resizearray').  A hash
+** part of one node stays: it would get the same key again, unless that goes
+** to the array.
+*/
+void luaJ_h_growlist (lua_State *L, Table *t, unsigned na) {
+  /* (no "table overflow": all items were on the stack) */
+  if ((t->asize == 0 || luaJ_mutated("t1.list.size")) &&
+      (t->lsizenode == 0 || luaJ_mutated("t1.list.hash")) &&
+      (!keyisinteger(gnode(t, 0)) || luaJ_mutated("t1.list.int")))
+    newarray(L, t, na);
+  else luaH_resizearray(L, t, na);
+}
+
 /*
 ** OP_NEWTABLE: 'luaH_new', the table in 'ra', then what 'luaH_resize'
 ** does for an empty table: the same blocks in the same order (array,
@@ -383,13 +407,7 @@ void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh, unsigned na) {
     luaH_resize(L, t, na, nh);  /* idem */
     return;
   }
-  if (na > 0) {
-    Value *a = cast(Value *, luaM_malloc_(L, ARRBYTES(na), 0));
-    t->array = a + na;  /* between values and tags */
-    *lenhint(t) = na / 2u;
-    memset(getArrTag(t, 0), LUA_VEMPTY, na);
-    t->asize = na;
-  }
+  if (na > 0) newarray(L, t, na);
   if (nh > 0) {
     unsigned i;
     Node *n = cast(Node *, luaM_malloc_(L, nh * sizeof(Node), 0));
