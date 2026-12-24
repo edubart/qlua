@@ -120,6 +120,12 @@ char *jit_plus (const void *p, const void *s) {
 	__asm__("leaq 1(%2), %0\n\t.reloc .-1, R_X86_64_8, %c1-128"  \
 	        : "=r"(v_) : "i"(_JIT_##h), "r"((int64_t)(i))); v_; })
 #endif
+/* is the byte 'm' in memory the value of hole 'h', at most 127? */
+#if !defined(_WIN64) && !defined(__clang__)
+#define JIT_EQ8(m,h)	({ int f_;  \
+	__asm__("cmpb $1, %1\n\t.reloc .-1, R_X86_64_8, %c2"  \
+	        : "=@cce"(f_) : "m"(m), "i"(_JIT_##h)); f_; })
+#endif
 /* s32: any int32; 'movq $imm32' is sign-extending (R_X86_64_32S only) */
 #define JIT_S32(h)	({ int64_t v_;  \
 	__asm__("movq $%c1, %0" : "=r"(v_) : "i"(_JIT_##h)); v_; })

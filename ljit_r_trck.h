@@ -649,7 +649,8 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   p = (p != NULL) ? p + 1 : nm;
   for (q = p - 1; q > nm && q[-1] != '_'; q--) ;
   l = ckty(nm[3]);  /* (of t2_i.., t2_f..) */
-  if (IS("tm_") && nm[3] >= 'A' && nm[3] <= 'Z') cktm(K, S, J, t);
+  s = nm[3] == 'b' ? 4 : 3;  /* ('b': looks at the known place first) */
+  if (IS("tm_") && nm[s] >= 'A' && nm[s] <= 'Z') cktm(K, S, J, t);
   else if (IS("tr_push")) S->base += rb;
   else if (IS("tr_pop")) S->base -= rb;
   else if (IS("exit") || IS("t2_jmp") || IS("t2_count") || IS("t2_poll") ||
