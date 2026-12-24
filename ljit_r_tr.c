@@ -348,7 +348,8 @@ typedef struct Ctx {
 
 /* C functions with code in regions: 'builtins' */
 enum { MO_NONE, MO_FLOOR, MO_CEIL, MO_SQRT, MO_ABS, MO_MIN, MO_MAX, MO_ASSERT,
-       MO_BYTE, MO_SUB, MO_SETMT, MO_TYPE, MO_EXP, NBUILTIN = MO_EXP + 9 };
+       MO_BYTE, MO_SUB, MO_SETMT, MO_TYPE, MO_EXP,
+       MO_DEG = MO_EXP + 9, MO_RAD, NBUILTIN };
 
 /* an array's value, and whether others there are of other classes */
 typedef struct TRSpec { TValue v; Table *mixed; } TRSpec;
@@ -1228,8 +1229,12 @@ builtins[NBUILTIN] = {
   {'m', "log", 1, 1, FN(log)}, {'m', "sin", 1, 1, FN(sin)},
   {'m', "cos", 1, 1, FN(cos)}, {'m', "tan", 1, 1, FN(tan)},
   {'m', "asin", 1, 1, FN(asin)}, {'m', "acos", 1, 1, FN(acos)},
-  {'m', "atan", 1, 1, FN(fatan)}, {'m', "atan", 2, 2, FN(atan2)}
+  {'m', "atan", 1, 1, FN(fatan)}, {'m', "atan", 2, 2, FN(atan2)},
+  {'m', "deg", 1, 1, NULL}, {'m', "rad", 1, 1, NULL}  /* (products) */
 };
+
+/* 'm' is a product with this */
+#define FACTOR(m)	((m) == MO_DEG ? 180.0 / MATH_PI : MATH_PI / 180.0)
 
 /* does the call at 'pc' end in the arguments 'i, i'?  (Another value for the
    first could only come over a jump) */
@@ -5513,7 +5518,13 @@ static int lowmath (TR *R, int pc) {
   if (!def(R, a, rt, &d)) return 0;
   if (R->mode == M_EMIT) {
     int ok, same = 0;  /* (an integer has no floor to push) */
-    if (m >= MO_EXP) ok = callflt(R, builtins[m].f, d, b, n > 1 ? &o[1] : NULL);
+    if (m >= MO_DEG) {
+      TValue k;
+      setfltvalue(&k, FACTOR(m));
+      opk(&o[1], &k);
+      ok = fop(R, "mul", d, freg(R, d, b), &o[1]);
+    }
+    else if (m >= MO_EXP) ok = callflt(R, builtins[m].f, d, b, n > 1 ? &o[1] : NULL);
     else switch (m) {
       case MO_FLOOR: case MO_CEIL:
         same = (b->ty == TY_INT);

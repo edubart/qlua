@@ -746,7 +746,8 @@ static int ckbuiltin (Ck *K, CkSt *S) {
     for (s = 1; s < n; s++) x = minmaxval(m, ty, x, B[s]);
   }
   else if ((m != MO_FLOOR && m != MO_CEIL) || ty != TY_INT)
-    x = vop(m, x, n > 1 ? B[1] : 0);
+    x = m >= MO_DEG ? arithval('*', x, vflt(FACTOR(m)))
+                    : vop(m, x, n > 1 ? B[1] : 0);
   A[0] = x;
   if (S->mix && a + 1 + n < R->nr) A[1 + n] = S->mem[a + 1 + n];
   return m;
