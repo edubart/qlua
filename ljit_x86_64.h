@@ -29,7 +29,9 @@
 **     then they are arguments (clang: 9 integers and 8 floats);
 **     JIT_SCRATCH: with them, the name of a third register, that no stencil
 **     has for an argument; C functions may destroy it; JIT_T2_I7: (optional)
-**     one more like it, for values; JIT_ADDTO(c,m), JIT_F2I(n,v,l), JIT_I2DT(i): (optional, see there)
+**     one more like it, for values; JIT_T2_PINNED(i1,i2): (optional) I1 and I2
+**     are in their registers here (else GCC moves them aside and back in
+**     stencils with several ends); JIT_ADDTO(c,m), JIT_F2I(n,v,l), JIT_I2DT(i): (optional, see there)
 **     JIT_V64(h): any 64-bit value; JIT_DECJNZ(c,l); JIT_I2D(i): (optional)
 **     an integer as a double; JIT_SHIFTK(ins,o,x,h): (optional) 'x o h' for a
 **     shift 'o' (instruction 'ins') by a hole in [0, 63]; JIT_PLUSIDX(i,h):
@@ -184,6 +186,7 @@ char *jit_plus (const void *p, const void *s) {
 #define JIT_T2_I4	"rbp"
 #define JIT_SCRATCH	"r11"
 #define JIT_T2_I7	"r9"
+#define JIT_T2_PINNED(i1,i2)	__asm__ ("" : : "D"(i1), "S"(i2));
 #endif
 #define JIT_V64(h)	JIT_U64(h)
 #if !defined(_WIN64)	/* (COFF has no 8-bit relocation) */
