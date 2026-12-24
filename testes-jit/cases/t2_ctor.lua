@@ -2,7 +2,7 @@
 -- (JitTpl, ljit_emit.h).  Keys without a value must not show: where the later keys
 -- go (the order of 'pairs') is that of the same table made by '[k] = v', which has
 -- no template.  And what a region knows of such a table is right.
--- decide: rejected 11;
+-- decide: rejected 10;
 
 local ka, kb, kc, kd, ke, kf, kg, kh, ki =
   "alpha", "beta", "gamma", "delta", "eps", "zeta", "eta", "theta", "iota"
