@@ -901,7 +901,7 @@ static void cknext (Ck *K, CkSt *S, int m) {
     ck(S->L[0][CNT(k)] <= 0xff || S->L[0][CNT(k)] == S->L[1][CNT(k)] ||
        knownfn(S, S->L[0][VMETA(&R->vo[k])], cknonew(R)), "'__newindex'", k);
   k = R->ctxof[K->pc];  /* (still, after this instruction) */
-  ck(R->ctxof[to] != k || R->ctx[k].nups == 0 ||
+  ck(R->ctxof[to] != k || R->ctx[k].nups == 0 || ckups(K, k) == LAY(MAXFACTS) ||  /* (no room) */
      knownfn(S, S->L[0][GET_OPCODE(R->code[K->pc]) == OP_VARARGPREP ?
        FUN0(&R->ctx[k]) : R->ctx[k].off - 1], ckups(K, k)), "upvalues forgotten", k);
   n = succs(R, K->pc + S->two, t);

@@ -1,6 +1,6 @@
 -- tables that grow by string keys ('newfield' in ljit_r_table.c): the nodes have
 -- to be where 'rehash' puts them, so 'next' gives the keys in the same order as in
--- a table filled by 'rawset', which does not come there
+-- a table filled by 'rawset', which does not come there (as long as it is all names)
 local x = 7
 local function random (n) x = x * 16807 % 2147483647; return x % n + 1 end
 
@@ -17,9 +17,27 @@ local function same (a, b)
   return n - 1
 end
 
+-- the same when names may come in another order: their nodes stay when a list grows
+-- ('luaJ_append'), and templates have the keys that most tables get later
+local function alike (a, b)
+  local n, names, k = 0, 0, nil
+  for j, w in next, b do
+    if a[j] ~= w then return false end
+    n = n + 1
+    if type(j) ~= "string" then
+      repeat k = next(a, k) until type(k) ~= "string"
+      if k ~= j then return false end
+    else names = names + 1 end
+  end
+  for j in next, a do if type(j) == "string" then names = names - 1 end end
+  return names == 0 and n
+end
+
+local big = 1 << 30
 -- 'del', 'int', 'bool': one of so many keys is removed, or no string
 local function fill (n, del, int, bool, mt)
   local a, b = setmetatable({}, mt), setmetatable({}, mt)
+  local same = int == big and bool == big and same or alike
   local names = {}
   for i = 1, n do
     local k = "k" .. random(100000)
@@ -37,7 +55,6 @@ end
 -- (a collection between the two stores marks a removed key as dead in one table
 -- before the other, which moves later keys)
 collectgarbage("stop")
-local big = 1 << 30
 local sum = 0
 for i = 1, 300 do
   sum = sum + fill(i % 40, big, big, big)
@@ -62,7 +79,7 @@ local n = 0
 for i = 1, 600 do
   local o, r = object(i), setmetatable({}, {})
   for k in ("abcdefghi"):gmatch(".") do if o[k] then rawset(r, k, i) end end
-  n = n + same(o, r)
+  n = n + alike(o, r)
 end
 print(n)
 
