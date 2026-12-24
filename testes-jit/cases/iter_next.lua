@@ -103,6 +103,7 @@ local function slots (o)
   end})
 end
 case("dead", function ()
+  collectgarbage("stop")  -- (a collection clears the slots above the top)
   local o = {}
   local function f (t, n, S)
     local x
@@ -114,6 +115,7 @@ case("dead", function ()
     x = S.end4
   end
   f({10, 20, 30}, 2, slots(o))
+  collectgarbage("restart")
   return table.concat(o, " ")
 end)
 
