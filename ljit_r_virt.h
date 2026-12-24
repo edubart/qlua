@@ -343,10 +343,8 @@ static int escapes (TR *R, const VObj *o, int home) {
       return !R->inl[q] && (op == OP_CALL || op == OP_RETURN ||
              op == OP_TAILCALL || op == OP_SETTABLE || op == OP_SETTABUP);
     }
-    else if (m >= 0 && (m & 1) && a == s)
-      if (op == OP_SETFIELD && vfield(o, tsvalue(&KT(R, q)[GETARG_B(i)]), 0) >= 0) ;
-      else if (op != OP_SETFIELD && op != OP_SETI)
-        return op == OP_RETURN1 || op == OP_SETUPVAL;
+    else if (m >= 0 && (m & 1) && a == s && op != OP_SETFIELD && op != OP_SETI)
+      return op == OP_RETURN1 || op == OP_SETUPVAL;
     if (op == OP_JMP) next = tgt(R, q, JIT_HOLE_TARGET);
     else if (testTMode(op) || op == OP_FORLOOP || op == OP_FORPREP ||
              op == OP_TFORPREP || op == OP_TFORCALL || op == OP_TFORLOOP ||
@@ -626,10 +624,8 @@ static int real (TR *R, int k) {
     R->vo[k].loss += VLOSS(st) * R->w;
   for (j = o->f; j < o->f + n; j++)
     if (ISVT(R->cur[j]) && !real(R, SRC(R->cur[j]))) return 0;
-  if (R->mode == M_EMIT && !R->inexit) {  /* (before anything changes) */
-    if (!exititem(R, newitem(R, JIT_ST_tr_gcdue),
-                  newexit(R, EX_T1, R->vpc, 0, 0, 0))) return 0;
-  }
+  if (!R->inexit &&  /* (before anything changes) */
+      !chk(R, JIT_ST_tr_gcdue, 0, newexit(R, EX_T1, R->vpc, 0, 0, 0))) return 0;
   for (s = 0; s < R->ns; s++) {
     if (ISVT(R->cur[s])) continue;
     if (!flush1(R, s)) return 0;
@@ -643,7 +639,7 @@ static int real (TR *R, int k) {
   if (R->mode == M_EMIT) {
     VTpl *d = vtpl(R, k, n, (st & VT_META) != 0);
     if (d == NULL || (it = slotitem(R, JIT_ST_tr_real, first)) < 0) return 0;
-    R->items[it].pc0 = (uint64_t)(uintptr_t)d;
+    R->items[it].pc0 = ADDR(d);
     R->made = 1;
   }
   for (s = 0; s < R->nr; s++)
@@ -682,35 +678,24 @@ static int vhas (TR *R, int k, int x) {
 
 /* the constant 'v' to slot 'a' */
 static int setconst (TR *R, int a, const TValue *v) {
-  int d, it, ty = tagtype(v);
   Opnd x;
-  if (ty) {
-    opk(&x, v);
-    if (!def(R, a, ty, &d)) return 0;
-    newvalues(R, a, a + 1);
-    return R->mode != M_EMIT ||
-      ((ty == TY_INT ? iload(R, d, &x) : floadf(R, d, &x)) && stdef(R, a, ty, d));
-  }
-  if (!defmem(R, a)) return 0;
+  Item *t;
   newvalues(R, a, a + 1);
-  if (R->mode != M_EMIT) return 1;
-  if ((it = slotitem(R, JIT_ST_tr_setk, a)) < 0) return 0;
-  R->items[it].pc0 = (uint64_t)(uintptr_t)v;
+  if (tagtype(v)) { opk(&x, v); return setnum(R, a, &x); }
+  if (!defmem(R, a) || !(t = put(R, JIT_ST_tr_setk, a))) return 0;
+  t->pc0 = ADDR(v);
   return 1;
 }
 
 /* the exit when a virtual table at 'pc' is not what was expected: again and
    again, and the next version makes it */
-static Ref vleave (TR *R, int pc) {
-  return newexit(R, EX_GUARD, pc, pc, GETARG_A(R->code[pc]), 3);
-}
+#define vleave(R,pc)	newguard(R, pc, 3)
 
 /* a check that slot 'c', to be a field, is not nil */
 static int notnil (TR *R, int pc, int c) {
   int m;
   if (ISVT(R->cur[srcof(R, c)]) || TYPE(R->cur[srcof(R, c)])) return 1;
-  return (m = memof(R, c)) >= 0 && (R->mode != M_EMIT ||
-         exititem(R, slotitem(R, JIT_ST_tr_notnil, m), vleave(R, pc)));
+  return (m = memof(R, c)) >= 0 && chk(R, JIT_ST_tr_notnil, m, vleave(R, pc));
 }
 
 /* a new key in table 'k', which has a metatable: without '__newindex'? */
@@ -718,9 +703,7 @@ static int nonewindex (TR *R, int pc, int k) {
   int m, s = VMETA(&R->vo[k]);
   int f = layoutof(R, 0, G(R->L)->tmname[TM_NEWINDEX], LY_NONEW);
   if (hasfact(R, srcof(R, s), f)) return 1;
-  if ((m = memof(R, s)) < 0) return 0;
-  if (R->mode == M_EMIT &&
-      !exititem(R, slotitem(R, JIT_ST_tr_nonew, m), vleave(R, pc))) return 0;
+  if ((m = memof(R, s)) < 0 || !chk(R, JIT_ST_tr_nonew, m, vleave(R, pc))) return 0;
   newfact(R, srcof(R, s), f);
   return 1;
 }
@@ -746,23 +729,16 @@ static int vset (TR *R, int k, int j, int c, const TValue *v) {
   return 1;
 }
 
-/* node of the short string 'k' in 't' as 'mmnode' in Ctx, or 0; '*v': its value */
-static uint32_t mmnodeof (Table *t, const TString *k, const TValue **v) {
-  uint32_t nc;
-  *v = nodeof(t, k, &nc);
-  return (*v != NULL && t->lsizenode < 18) ? MM_NODE | BARE(nc) : 0;
-}
-#define NODEOFF(nc)	(((nc) & ~MM_NODE) >> 8)
-
 /* a method of virtual table 'k': the key is in the '__index' of its metatable */
 static int vself (TR *R, int pc, int k) {
   Instruction i = R->code[pc];
   const TString *key = tsvalue(&KT(R, pc)[GETARG_C(i)]);
   const VObj *o = &R->vo[k];
   Table *mt;
-  int a = GETARG_A(i), m = 0, it;
+  int a = GETARG_A(i), m = 0;
   const TValue *v;
   uint32_t n1, n2;
+  Item *t;
   Ref w;
   while (R->vo[m].pc != o->pc) m++;  /* (a variable's: that of its values) */
   mt = R->vo[m].t.metatable;
@@ -773,15 +749,10 @@ static int vself (TR *R, int pc, int k) {
   if ((m = memof(R, VMETA(o))) < 0) return 0;
   w = leavenode(R, pc);
   if (!copyslot(R, a + 1, GETARG_B(i)) || !killcopies(R, a)) return 0;
-  if (R->mode == M_EMIT) {
-    if (!exititem(R, it = slotitem(R, JIT_ST_tr_vmethod, a), w))
-      return 0;
-    R->items[it].rb = (uint32_t)m * sizeof(StackValue);
-    R->items[it].baked = 1;
-    R->items[it].noff = NODEOFF(n1); R->items[it].nlsz = n1 & 0xff;
-    R->items[it].a = NODEOFF(n2); R->items[it].cs = n2 & 0xff;
-    R->items[it].pc0 = (uint64_t)(uintptr_t)key;
-  }
+  if (!(t = chk(R, JIT_ST_tr_vmethod, a, w))) return 0;
+  t->rb = SLOTS(m);
+  bake(t, n1, key);
+  t->a = BARE(n2) >> 8; t->cs = n2 & 0xff;
   R->cur[a] = 0;
   return fall(R, pc + 1);
 }
@@ -789,7 +760,7 @@ static int vself (TR *R, int pc, int k) {
 /* setmetatable(t, mt) of a table without one */
 static int lowsetmt (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), v = R->cur[srcof(R, a + 1)], k = SRC(v), m, s, it;
+  int a = GETARG_A(i), v = R->cur[srcof(R, a + 1)], k = SRC(v), m, s;
   Ref w = vleave(R, pc);
   int virt = ISVT(v) && !(v & VT_META);
   if (!virt && ISVT(v)) { if (!real(R, k)) return 0; w = vleave(R, pc); }
@@ -809,8 +780,7 @@ static int lowsetmt (TR *R, int pc) {
              gfasttm(G(R->L), hvalue(mt), TM_MODE) ||
              gfasttm(G(R->L), hvalue(mt), TM_NEWINDEX));
     }
-    if (R->mode == M_EMIT &&
-        !exititem(R, slotitem(R, JIT_ST_tr_mtok, m), w)) return 0;
+    if (!chk(R, JIT_ST_tr_mtok, m, w)) return 0;
     VGAIN(k, 6)
     if (!copyslot(R, VMETA(&R->vo[k]), a + 2)) return 0;
     for (s = 0; s < R->nr; s++)
@@ -818,15 +788,12 @@ static int lowsetmt (TR *R, int pc) {
     if (GETARG_C(i) == 2 && !copyslot(R, a, a + 1)) return 0;
   }
   else {
-    if (!flush1(R, a + 1) || !flush1(R, a + 2) || !killcopies(R, a)) return 0;
-    if (R->mode == M_EMIT && (it = slotitem(R, JIT_ST_tr_setmt, a),
-                              !exititem(R, it, w))) return 0;
+    if (!flush1(R, a + 1) || !flush1(R, a + 2) || !killcopies(R, a) ||
+        !chk(R, JIT_ST_tr_setmt, a, w)) return 0;
     keyset(R, NULL, 0);
     R->cur[a] = 0;
   }
-  if (R->open[pc] && R->mode == M_EMIT &&
-      slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
-  return fall(R, pc + 1);
+  return settop(R, pc, a + 1) && fall(R, pc + 1);
 }
 
 /* the way that a test at 'pc' goes when its condition is 'c' */
@@ -837,9 +804,10 @@ static int wayof (TR *R, int pc, int c) {
 /* 'type(x) == "name"', the call at 'pc' and the test after it, whose result
    nobody else uses: one test of x's tag, or none when its type is known */
 static int lowtype (TR *R, int pc) {
-  int a = GETARG_A(R->code[pc]), v = R->cur[srcof(R, a + 1)], is = -1, m, k, it;
+  int a = GETARG_A(R->code[pc]), v = R->cur[srcof(R, a + 1)], is = -1, m, k;
   int ty = typesite(R, pc) - 1, cut = R->pred[pc + 1], to[2];
-  Ref w = newslow(R, pc, 0), rr;
+  Ref w, rr;
+  Item *t;
   if (ISVT(v)) is = (ty == LUA_TTABLE);
   else if (v & ST_SUM) is = (ty == LUA_TNUMBER);
   else if (TYPE(v)) is = (ty == (TYPE(v) == TY_TAB ? LUA_TTABLE : LUA_TNUMBER));
@@ -848,8 +816,7 @@ static int lowtype (TR *R, int pc) {
   for (k = 0; k < 2; k++)
     if (inr(R, to[k]) && BIT(LV(R, to[k]), a) && !luaJ_mutated("t2.type.use"))
       return fail(R, "type in use");
-  if (!chkcfn(R, a, R->fns[MO_TYPE], w) ||
-      !builtinroom(R, pc, CALLTOP(R, pc)) || (m = memof(R, a + 1)) < 0 ||
+  if (!chkcall(R, pc, pc, R->fns[MO_TYPE], &w) || (m = memof(R, a + 1)) < 0 ||
       !defmem(R, a)) return 0;
   newvalues(R, a, a + 1);
   if (R->mode == M_MARK) R->gain += 4 * R->w;
@@ -857,22 +824,16 @@ static int lowtype (TR *R, int pc) {
     k = (cut == 2);
     if (cut) rr = newexit(R, EX_GUARD, to[k], pc, a, 4);
     else if (!branch(R, to[0], to[0] <= pc, &rr)) return 0;
-    if (R->mode == M_EMIT) {
-      if ((it = slotitem(R, k ? JIT_ST_tr_typeisnt : JIT_ST_tr_typeis, m)) < 0) return 0;
-      R->items[it].a = (uint32_t)ty;
-      R->items[it].target = rr;
-      R->items[it].cont = ref(K_ITEM, it + 1);
-    }
+    if (!(t = put(R, k ? JIT_ST_tr_typeisnt : JIT_ST_tr_typeis, m))) return 0;
+    t->a = (uint32_t)ty;
+    t->target = rr;
+    t->cont = ref(K_ITEM, R->nitems);
     is = !k;
   }
   else if (cut == is + 1)
     return R->mode != M_EMIT ||
            jump(R, newexit(R, EX_GUARD, to[is], pc, a, 4));
-  if (to[is] <= pc) {
-    return (R->mode != M_EMIT || poll(R, to[is])) && branch(R, to[is], 0, &rr) &&
-           (R->mode != M_EMIT || jump(R, rr));
-  }
-  return fall(R, to[is]);
+  return to[is] <= pc ? jumpback(R, to[is]) : fall(R, to[is]);
 }
 
 /* 'pc' with a virtual table; -1: nothing of that kind */
