@@ -327,6 +327,10 @@ T2_ID(IABS_D, x)
 #define CX_lt(a,b)	((a) < (b))
 #define CX_le(a,b)	((a) <= (b))
 #define CX_eq(a,b)	((a) == (b))
+#define CX_gt(a,b)	((a) > (b))
+#define CX_ge(a,b)	((a) >= (b))
+#define CX_ngt(a,b)	(!((a) > (b)))
+#define CX_nge(a,b)	(!((a) >= (b)))
 #define CX_nlt(a,b)	(!((a) < (b)))
 #define CX_nle(a,b)	(!((a) <= (b)))
 #define CX_neq(a,b)	(!((a) == (b)))
@@ -342,6 +346,7 @@ T2_ID(IABS_D, x)
 #define FCMP(c)  T2_FS(FCMP_AB, c, 7) FCMP_K(c, 7)  \
   T2_STENCIL(fcmp_##c##_7_m) CMP_BODY(c, F(7), fltvalue(JIT_vRA))
 FCMP(lt) FCMP(le) FCMP(eq) FCMP(nlt) FCMP(nle) FCMP(neq)
+FCMP(gt) FCMP(ge) FCMP(ngt) FCMP(nge)
 
 /* the float F7 with an integer (X0: see t2_fcvtx) */
 #define FCMPI_BODY(c,i)  {  \
@@ -352,6 +357,7 @@ FCMP(lt) FCMP(le) FCMP(eq) FCMP(nlt) FCMP(nle) FCMP(neq)
 #define FCMPI(c)  T2_IR(FCMPI_B, c)  \
   T2_STENCIL(fcmpi_##c##_7_m) FCMPI_BODY(c, ivalue(JIT_vRA))
 FCMPI(lt) FCMPI(le) FCMPI(eq) FCMPI(nlt) FCMPI(nle) FCMPI(neq)
+FCMPI(gt) FCMPI(ge) FCMPI(ngt) FCMPI(nge)
 
 #define ICMP_AB(c,a,b)	T2_STENCIL(icmp_##c##_##a##_##b) CMP_BODY(c, I(a), I(b))
 #define ICMP_K(c,a)  \
@@ -413,13 +419,16 @@ T2_STENCIL(chk##t) {  \
   T2_NEXT(); }
 CHK(f, LUA_VNUMFLT) CHK(i, LUA_VNUMINT) CHK(t, ctb(LUA_VTABLE))
 
-/* a slot that has an integer or a float, as a float operand */
-T2_STENCIL(ldn_7) {
-  TValue *v_ = JIT_vRA;
-  if (jit_likely(ttisfloat(v_))) { F(7) = fltvalue(v_); T2_NEXT(); }
-  if (jit_unlikely(!ttisinteger(v_)) && !JIT_MUTATED("t2.ldn.tag")) T2_GOTO(X0);
-  F(7) = cast_num(ivalue(v_)); T2_NEXT();
-}
+/* a slot that has an integer or a float, as a float operand; 'ldnx' to compare
+   it: X0 also when that is not exact */
+#define LDN(n,ok)  \
+T2_STENCIL(n##_7) {  \
+  TValue *v_ = JIT_vRA;  \
+  if (jit_likely(ttisfloat(v_))) { F(7) = fltvalue(v_); T2_NEXT(); }  \
+  if (jit_unlikely(!ttisinteger(v_)) && !JIT_MUTATED("t2.ldn.tag")) T2_GOTO(X0);  \
+  if (jit_unlikely(!(ok))) T2_GOTO(X0);  \
+  F(7) = cast_num(ivalue(v_)); T2_NEXT(); }
+LDN(ldn, 1) LDN(ldnx, T2_FITSF(ivalue(v_)))
 
 
 /* back-edge trap poll (I5): with hooks, leave through X0 (write-back,

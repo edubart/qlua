@@ -342,6 +342,7 @@ typedef struct Ctx {
 /* C functions with code in regions: 'builtins' */
 enum { MO_NONE, MO_FLOOR, MO_CEIL, MO_SQRT, MO_ABS, MO_MIN, MO_MAX, MO_ASSERT,
        MO_BYTE, MO_SUB, MO_SETMT, MO_TYPE, MO_EXP, NBUILTIN = MO_EXP + 9 };
+#define ISFLTFN(m)	((m) == MO_SQRT || (m) >= MO_EXP)  /* a float for any number */
 
 /* an array's value, and whether others there are of other classes */
 typedef struct TRSpec { TValue v; Table *mixed; } TRSpec;
@@ -1457,7 +1458,8 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
         if ((yt = type(R, pc, GETARG_A(i) + k)) == TY_ANY) return no;
         if (yt != xt && xt != TY_ANY) xt = TY_NUM;
       }
-      return (xt == TY_INT || xt == TY_FLT) ? P_MATH :
+      return (xt == TY_INT || xt == TY_FLT ||
+              (xt == TY_NUM && GETARG_B(i) == 2 && ISFLTFN(m))) ? P_MATH :
              (xt == TY_NUM && (m == MO_MIN || m == MO_MAX)) ? P_MIXMM : no;
     }
     default:
@@ -1468,7 +1470,8 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
   yt = !y.isk ? type(R, pc, y.slot) : op > OP_EQK ? xt : y.ty;
   if (xt == TY_ANY || yt == TY_ANY) return P_TM;
   if (op >= OP_EQ) {
-    if (xt == TY_NUM || yt == TY_NUM) return P_TM;
+    if (xt == TY_NUM || yt == TY_NUM)  /* one of them: see 'cmpnum' */
+      return (y.isk ? y.ty == TY_INT && !fitsf(y.i) : xt == yt) ? P_TM : P_CMP;
     /* a float with an integer constant: the compiler converts it */
     return (y.isk && xt == TY_FLT && yt == TY_INT && !fitsf(y.i)) ? P_TM : P_CMP;
   }
@@ -2693,6 +2696,16 @@ static int opreg (TR *R, Opnd *o, int a, int dst) {
   return 1;
 }
 
+/* slot 'a', INT or FLT, as a float for this instruction ('st': t2_ldn or t2_ldnx) */
+static int loadnum (TR *R, Opnd *o, int a, int st) {
+  int s = memof(R, a);
+  if (s < 0 || (R->mode == M_EMIT &&
+      !guarditem(R, slotitem(R, st, s), R->pc, a, 0))) return 0;
+  if (R->mode == M_MARK) R->gain += R->w;
+  o->isk = 0; o->slot = a; o->mem = 0; o->ty = TY_FLT; o->reg = 7;
+  return 1;
+}
+
 /* the integer key in slot 'a', maybe plus a constant */
 static int keyopnd (TR *R, Opnd *o, int a, int dst) {
   State v = R->cur[srcof(R, a)];
@@ -3338,6 +3351,14 @@ static int cmpjump (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
     }
   }
   return 1;
+}
+
+/* the same for 'x', INT or FLT, with a 'y' of a known type */
+static int cmpnum (TR *R, int pc, const char *cond, Opnd *x, Opnd *y, int k,
+                   int J) {
+  return (y->isk || opreg(R, y, y->slot, -1)) &&
+         loadnum(R, x, x->slot, JIT_ST_t2_ldnx_7) &&
+         cmpjump(R, pc, cond, x, y, k, J) && fall(R, pc + 2);
 }
 
 /* R[a] := R[b] + (C - 127), the key of arrays only: added there */
@@ -4972,12 +4993,14 @@ static int lowmath (TR *R, int pc) {
   if (m == MO_BYTE && !chkstr(R, a + 1, newexit(R, EX_GUARD, pc, pc, a + 1, 4)))
     return 0;
   for (i = (m == MO_BYTE); i < n; i++)
-    if (!opreg(R, &o[i], a + 1 + i, a)) return 0;
+    if (ISFLTFN(m) && peekn(R, pc, a + 1 + i) == TY_NUM
+        ? !loadnum(R, &o[i], a + 1 + i, JIT_ST_t2_ldn_7)
+        : !opreg(R, &o[i], a + 1 + i, a)) return 0;
   w = newslow(R, pc, 0);
   if (!chkcfn(R, a, R->fns[m], w) || !builtinroom(R, pc, CALLTOP(R, pc))) return 0;
   if (m == MO_BYTE && (s = memof(R, a + 1)) < 0) return 0;
   rt = (m == MO_FLOOR || m == MO_CEIL || m == MO_BYTE) ? TY_INT :
-       (m == MO_SQRT || m >= MO_EXP) ? TY_FLT : b->ty;
+       ISFLTFN(m) ? TY_FLT : b->ty;
   if (top < R->nr) R->cur[top] = 0;
   if (!def(R, a, rt, &d)) return 0;
   if (R->mode == M_EMIT) {
@@ -5251,12 +5274,7 @@ static int lower (TR *R, int n) {
       if (!m->isk && peekn(R, pc, m->slot) == TY_NUM) {
         /* INT or FLT with a float: converted when loaded, float result */
         if (!o->isk && !opreg(R, o, o->slot, a)) return 0;
-        if ((s = memof(R, m->slot)) < 0) return 0;
-        if (R->mode == M_EMIT &&
-            !guarditem(R, slotitem(R, JIT_ST_t2_ldn_7, s), pc, m->slot, 0))
-          return 0;
-        if (R->mode == M_MARK) R->gain += R->w;
-        m->mem = 0; m->ty = TY_FLT; m->reg = 7;
+        if (!loadnum(R, m, m->slot, JIT_ST_t2_ldn_7)) return 0;
       }
       else if ((!x.isk && !opreg(R, &x, x.slot, a)) ||
                (!y.isk && !opreg(R, &y, y.slot, a))) return 0;
@@ -5278,6 +5296,11 @@ static int lower (TR *R, int n) {
       const char *cd = (op == OP_LT || op == OP_LTI || op == OP_GTI) ? "lt" :
                        (op == OP_LE || op == OP_LEI || op == OP_GEI) ? "le" : "eq";
       operands(R, pc, &x, &y);
+      if (peekn(R, pc, x.slot) == TY_NUM)
+        return cmpnum(R, pc, ge ? cd[1] == 't' ? "gt" : "ge" : cd, &x, &y, k, J);
+      if (!y.isk && peekn(R, pc, y.slot) == TY_NUM)
+        return cmpnum(R, pc, cd[0] == 'e' ? cd : cd[1] == 't' ? "gt" : "ge",
+                      &y, &x, k, J);
       if (!opreg(R, &x, x.slot, -1) ||
           (!y.isk && !opreg(R, &y, y.slot, -1))) return 0;
       return cmpjump(R, pc, cd, ge ? &y : &x, ge ? &x : &y, k, J) &&

@@ -1220,7 +1220,8 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("t2_icmp") || IS("t2_fcmp")) {
     x = ckopnd(K, S, t, l, q) & ~(Val)3;  /* (t2_fcmpi: with an integer) */
     y = ckopnd(K, S, t, nm[7] == 'i' ? TY_INT : l, p) & ~(Val)3;
-    s = (op == OP_GTI || op == OP_GEI);
+    s = (op == OP_GTI || op == OP_GEI) ^
+        (strstr(nm, "gt_") != NULL || strstr(nm, "ge_") != NULL);
     e[s] = B[a] & ~(Val)3;
     e[!s] = (op == OP_FORPREP ? B[a + 1] :
              op == OP_EQ || op == OP_LT || op == OP_LE ? B[b] : op == OP_EQK
