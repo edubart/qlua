@@ -3678,11 +3678,16 @@ static int lowforloop (TR *R, int pc) {
 /* the start of a loop over integers with step 1 */
 static int lowforprep (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), d, di;
-  int it;
+  int it, k;
+  State s[2];
   Opnd x, y, one;
-  if (!opreg(R, &x, a, a) || !opreg(R, &y, a + 1, a + 1) ||
-      !cmpjump(R, pc, "le", &x, &y, 0, tgt(R, pc, JIT_HOLE_TARGET)) ||
-      !killslots(R, a, a + 3)) return 0;
+  if (!opreg(R, &x, a, a) || !opreg(R, &y, a + 1, a + 1)) return 0;
+  memcpy(s, R->cur + a, sizeof(s));
+  for (k = a; k < a + 2 && R->mode != M_EMIT; k++)  /* no turn: to the slots */
+    if (R->cur[k] & ST_REG) R->cur[k] = (State)TYPE(R->cur[k]);
+  if (!cmpjump(R, pc, "le", &x, &y, 0, tgt(R, pc, JIT_HOLE_TARGET))) return 0;
+  memcpy(R->cur + a, s, sizeof(s));
+  if (!killslots(R, a, a + 3)) return 0;
   if (R->mode == M_EMIT) {  /* the count, in the scratch register */
     if (!iload(R, ISCR, &y)) return 0;
     if (x.mem ? slotitem(R, JIT_ST_t2_iop_sub_5_m, x.slot) < 0 :
