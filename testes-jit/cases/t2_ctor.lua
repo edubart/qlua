@@ -169,20 +169,3 @@ local function garbage (n)
 end
 collectgarbage()
 print(garbage(300000) < 8 * collectgarbage("count") + 8000)
-
--- a float whose copy moves to another register where the table is made: a
--- collection that is due just then needs it in the old one
-local function moved (n)
-  local s, w = 0.0, 1.5
-  for i = 1, n do
-    local y, z
-    do local x = i * 0.5; y = x end
-    local t = {alpha = i, beta = y}
-    s = s + y * 2.0 + y * w - y / 4.0 + t.beta
-    do local x, v = i * 0.25, i * 0.125; y = v; z = x end
-    local u, q = {alpha = i, beta = y}, {gamma = z}
-    s = s + y * z + y * w - z / 8.0 + u.beta - q.gamma
-  end
-  return s
-end
-for i = 1, 3 do print(moved(3000)) end

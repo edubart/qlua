@@ -3106,7 +3106,7 @@ static int lownewt (TR *R, int pc) {
   if (!def(R, a, TY_TAB, &d)) return 0;
   if (R->mode == M_EMIT) {
     int it, m = floatsused(R);  /* ('def' may move one) */
-    if (n < m || luaJ_mutated("t2.newt.exit")) n = m;
+    if (n < m) n = m;
     it = newitem(R, stidx("tm_newt_5_%d", n));
     if (!exititem(R, it, w)) return 0;
     R->items[it].pc1 = (uint64_t)(uintptr_t)tplof(R, pc);
