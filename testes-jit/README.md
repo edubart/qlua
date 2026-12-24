@@ -145,6 +145,7 @@ line prints its rerun command.
   The zero generator (`fuzzgen_zero.lua`) has arrays with items at 0 and below and moves items between the array part and the hash part.  About one seed in 400 is RARE: stock chooses the border of a table with holes by its string-hash seed.
 
   The carry generator (`fuzzgen_carry.lua`) writes loops that read the item stored one turn before, with other stores, conditions and jumps in between and steps other than 1.
+  The sum generator (`fuzzgen_sum.lua`) writes loops whose sums start as integers and go on as floats on some ways only, or are too large or nil.
 
   The hof generator (`fuzzgen_hof.lua`) writes helpers with loops that call functions made at the call, kept or joined to other variables.  The iter generator (`fuzzgen_iter.lua`) writes `for ... in` loops over iterators written in Lua: closures with state, functions of state and control, with several results, errors and yields.
   The keep generator (`fuzzgen_keep.lua`) writes loops that look up the same tables in every turn (`o.rows[j][i]`), with stores that may replace one of them: by other names, by inlined functions, by keys in variables, of numbers, nil and tables.
