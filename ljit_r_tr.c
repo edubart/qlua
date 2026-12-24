@@ -400,6 +400,7 @@ typedef struct TR {
   Instruction *code;       /* [vn] */
   int usesci;              /* a value is in the register of 'ci' */
   int alias;               /* may upvalues be slots of the frame? ('aliases') */
+  int lost;                /* a value found no register (color) */
   int selftop;             /* the slots that a call of itself needs, or 0 */
   short *ctxof;            /* [vn] */
   int *retto;              /* [vn] where an inlined return goes, or -1 */
@@ -2622,8 +2623,10 @@ static int endcopy (TR *R, int k) {
    copies get their value.  The first one, in a register if 'b' is in one,
    is the source of the others from now on */
 static int killcopies (TR *R, int b) {
-  int k;
-  if (!anycopy(R)) return 1;
+  int k, last = b < R->nr ? b : R->ns, any = 0;
+  for (k = 0; k < R->nr; k++)  /* (without jumps: vectors) */
+    any |= (R->cur[k] & PENDING) && SRC(R->cur[k]) >= b && SRC(R->cur[k]) <= last;
+  if (!any) return 1;
   if (b < R->nr ? luaJ_mutated("t2.copy.kill") : luaJ_mutated("t2.copy.killup"))
     return 1;
   for (k = 0; k < R->nr; k++) {
@@ -2731,6 +2734,7 @@ static int fixup (TR *R, int m, unsigned need) {
   State *d = IN(R, m);
   int s, tpc = R->nodes[m].pc;
   R->vpc = tpc;
+  if (!need && memcmp(R->cur, d, (size_t)R->ns * sizeof(State)) == 0) return 1;
   for (all = need; need; need &= need - 1)
     if (!checkgiven(R, m, &R->given[__builtin_ctz(need)], all)) return 0;
   for (s = R->nv ? 0 : R->nr; s < R->nr; s++)
@@ -6342,24 +6346,26 @@ typedef struct Place { int next, node; } Place;
 
 /* registers by decreasing weight; a web that finds none lives in memory */
 static int color (TR *R) {
-  int x = 0, nw = 0, np = 0, n, s, i;
+  int x, nw = 0, np = 0, n, s, i;
   size_t cells = 2 * (size_t)R->nnodes * (size_t)R->ns;
   int *busy;  /* (integer bits 0.., float 16..) */
   int *first;  /* per web, its first place (+ 1) */
   Place *at;
   Web *w;
   R->fscr = R->needf ? NFREG - 1 : -1;
-  R->usesci = 0;
+  R->usesci = R->lost = 0;
   first = (int *)tmem(R, cells * sizeof(int));
   at = (Place *)tmemraw(R, cells * sizeof(Place));
   R->busy = busy = (int *)tmem(R, (size_t)R->nnodes * sizeof(int));
   w = (Web *)tmemraw(R, cells * sizeof(Web));
   if (!first || !at || !busy || !w) return 0;
-  for (n = 0; n < R->nnodes; n++)
-    for (s = 0; s < R->ns; s++)
-      for (i = 0; i < 2; i++, x++) {
-        int r, v = (i ? OUT(R, n) : IN(R, n))[s];
-        if (!(v & ST_REG) || !R->nodes[n].reach) continue;
+  for (n = 0; n < R->nnodes; n++) {
+    const State *in = IN(R, n), *out = OUT(R, n);
+    for (s = R->nodes[n].reach ? 0 : R->ns; s < R->ns; s++)
+      for (i = (in[s] | out[s]) & ST_REG ? 0 : 2; i < 2; i++) {
+        int r, v = (i ? out : in)[s];
+        if (!(v & ST_REG)) continue;
+        x = WIN(R, n, s) + i;
         R->web[x] = r = webfind(R, x);
         if (first[r] == 0) {
           w[nw].root = r; w[nw].wt = R->wwt[r];
@@ -6368,6 +6374,7 @@ static int color (TR *R) {
         else if (at[first[r] - 1].node == n) continue;
         at[np].next = first[r]; at[np].node = n; first[r] = ++np;
       }
+  }
   for (i = 0; i < nw; i++) {  /* floats that live in few places come first: they
                     take little from the others (integers only lose by this) */
     if (!w[i].isf) continue;
@@ -6385,7 +6392,7 @@ static int color (TR *R) {
       used |= busy[at[x - 1].node];
     if (isf) used >>= 16;
     for (c = 0; c < nr && (used & (1 << c)); c++) ;
-    if (c == nr) continue;  /* spilled */
+    if (c == nr) { R->lost = 1; continue; }  /* spilled */
     if (!isf && c == 5 && !luaJ_mutated("t2.ci.used")) R->usesci = 1;
     R->wcol[w[i].root] = (signed char)(isf ? c : c == NIREG ? ISCR : c + (c >= ISCR));
     for (x = first[w[i].root]; x > 0; x = at[x - 1].next)
@@ -6437,7 +6444,8 @@ static void savein (TR *R, State *save, int back) {
 /* states of the webs without a register: typed, in their slots */
 static void spill (TR *R) {
   int n, s;
-  for (n = 0; n < R->nnodes; n++)  /* (the roots are those 'color' left) */
+  for (n = R->lost ? 0 : R->nnodes; n < R->nnodes; n++)  /* (the roots are
+                                                        those 'color' left) */
     for (s = 0; s < R->ns; s++)
       if ((IN(R, n)[s] & ST_REG) && R->wcol[R->web[WIN(R, n, s)]] < 0)
         IN(R, n)[s] = (State)noreg(R, s, TYPE(IN(R, n)[s]));
