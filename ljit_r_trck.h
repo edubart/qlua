@@ -1198,7 +1198,7 @@ static void cktab (Ck *K, CkSt *S, CkSt *J, const Item *t, const char *nm) {
   const Val *Bk = B;
   Val next[256];
   const char *p = strchr(nm, '_') + 1, *v = p;
-  int m = look ? 'm' : p[-2], ty = ckty(m), fld = strchr("bfysqo", nm[0]) != NULL;
+  int m = look ? 'm' : p[-2], ty = ckty(m), fld = strchr("bfyswqo", nm[0]) != NULL;
   if (fld && op == OP_GETTABLE)
     ck(knownfn(S, B[c], LAY(layoutof(K->R, 0, (void *)(uintptr_t)t->pc0, LY_IS))),
        "key not known", c);
@@ -1231,7 +1231,7 @@ static void cktab (Ck *K, CkSt *S, CkSt *J, const Item *t, const char *nm) {
         known |= (y->key == (void *)(uintptr_t)t->pc0 &&
                   BARE(y->nc) >> 8 == t->bn[0].off) ? 3 : 1;
     }
-    ck((nm[0] != 's' || known) && (nm[0] != 'q' || known == 3), "key not checked", tab);
+    ck((nm[0] != 's' || known) && (!strchr("qw", nm[0]) || known == 3), "key not checked", tab);
     if (fld && !get) cknolayouts(K, S, 1);
     if (m == 'k' && tagtype(&KT(K->R, K->pc)[c]))
       know(K, S, B[tab], 0, cklayout(K, t, tagtype(&KT(K->R, K->pc)[c])));
