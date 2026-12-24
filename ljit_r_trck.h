@@ -316,7 +316,14 @@ static void ckkept (Ck *K, const Val *B, Val *A, int j) {
     }
     if (lost) A[KEPT(R) + k] = vnew(K->pc, KEPT(R) + k);
   }
-  if ((k = K->n < 0 ? -1 : keptat(R, K->pc, IN(R, K->n))) >= 0) A[a] = B[k];
+  if ((k = K->n < 0 ? -1 : keptat(R, K->pc, IN(R, K->n))) >= 0) {
+    for (q = K->pc; ; q++) {  /* (what the loads before the last one give: anything) */
+      a = GETARG_A(R->code[q]);
+      if (q == keptend(R, K->pc)) break;
+      A[a] = vnew(q, a); K->wr[j][a] = 1;
+    }
+    A[a] = B[k]; K->wr[j][a] = 1;
+  }
   else if (R->keepend[K->pc]) A[KEPT(R) + R->keepend[K->pc] - 1] = A[a];
 }
 

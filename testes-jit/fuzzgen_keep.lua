@@ -92,7 +92,7 @@ local function bad()  -- a store that may end what is kept
     "setmetatable(" .. row() .. ", {__newindex = function (t, x, y) rawset(t, x, 1.5) end})"}
 end
 local function stat(n)
-  local r = R(16)
+  local r = R(18)
   if r <= 5 then return "s = cut(s + " .. expr() .. ")"
   elseif r <= 8 then return row() .. "[" .. I() .. "] = " .. pick{expr(), expr(), "true", "nil"}:gsub("^nil$", R(3) == 1 and "nil" or "0")
   elseif r == 9 then return "o:set(" .. J() .. ", " .. I() .. ", " .. num() .. ")"
@@ -101,13 +101,18 @@ local function stat(n)
     return "if " .. pick{"i % 3 == 0", "s > 2", "i == at"} .. " then " .. stat(n - 1) .. pick{"", " else " .. stat(n - 1)} .. " end"
   elseif r == 12 then return pick{obj() .. ".x = " .. num(), "o.n = 3", "p.x = " .. row(), "x[i] = " .. num(), "x[#x + 1] = s"}
   elseif r == 13 then return "local q = " .. mat() .. "[" .. J() .. "] s = cut(s + q[" .. I() .. "])"
+  elseif r == 17 then  -- into variables that are there already
+    return pick{"a", "b"} .. " = " .. pick{mat() .. "[" .. J() .. "]", row(), "b", "a"} ..
+           " s = cut(s + a[" .. I() .. "]) " .. pick{"", "a[" .. I() .. "] = " .. num()}
+  elseif r == 18 then
+    return "b = " .. mat() .. " a = b[" .. J() .. "] s = cut(s + a[" .. I() .. "]) b = b[" .. J() .. "] s = cut(s + b[" .. I() .. "])"
   elseif r == 14 then return "if " .. pick{"i == at", "i % 3 == 0", "true"} .. " then " .. bad() .. " end"
   else return "if late and i == at then " .. bad() .. " end"
   end
 end
 for f = 1, 3 do
   w("local function f" .. f .. "(o, p, at, name)")
-  w("  local s, m, v, k, h, x = " .. pick{"0", "0.5", "1"} .. ", o.rows, o.flat, 2, 4, {}")
+  w("  local s, m, v, k, h, x, a, b = " .. pick{"0", "0.5", "1"} .. ", o.rows, o.flat, 2, 4, {}, o.flat, p.flat")
   w("  for n = 1, 3 do")
   w("    for jj = 1, 4 do local j = jj")
   for _ = 1, R(2) do
