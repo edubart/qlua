@@ -1499,7 +1499,8 @@ static int called (const Proto *p, int pc) {
 ** it costs the other paths nothing (a bridge makes them forget what they
 ** know, and keeps a function from being inlined).  When it does run, again
 ** and again, the exit makes a version that has it (FB_RUNS).  Seen by a read
-** of a global: its inline cache is empty, and others of the function are not.
+** of a global or a module's field: its inline cache is empty, though the
+** function has been running (see 'luaJ_t2_ran'), or others of it are not.
 ** (2: of 'error' to call it, which ends the region anyway: that exit is no
 ** failure)
 ** The global must be there: the cache of one that is nil stays empty.
@@ -1508,14 +1509,19 @@ static int never (TR *R, int pc) {
   Ctx *c = CT(R, pc);
   Instruction i = R->code[pc];
   const TValue *t;
+  Instruction i0;
   int k;
   if (c->cl != NULL && GET_OPCODE(c->p->code[pc - c->start]) == OP_GETUPVAL) {
     t = c->cl->upvals[GETARG_B(c->p->code[pc - c->start])]->v.p;
     return ttislcf(t) && fvalue(t) == luaJ_error &&  /* 'local error = error' */
            called(c->p, pc - c->start) ? 2 : 0;
   }
-  if (GET_OPCODE(i) != OP_GETTABUP) return 0;
-  t = upval(R, pc);
+  if (GET_OPCODE(i) == OP_GETFIELD && c->cl != NULL && pc > c->start &&
+      GET_OPCODE(i0 = c->p->code[pc - c->start - 1]) == OP_GETUPVAL &&
+      GETARG_A(i0) == GETARG_B(c->p->code[pc - c->start]))
+    t = c->cl->upvals[GETARG_B(i0)]->v.p;  /* (of a module) */
+  else if (GET_OPCODE(i) != OP_GETTABUP) return 0;
+  else t = upval(R, pc);
   if (!ttistable(t)) return 0;
   t = luaH_Hgetshortstr(hvalue(t), tsvalue(&c->p->k[GETARG_C(i)]));
   if (isempty(t)) return 0;
@@ -1526,6 +1532,7 @@ static int never (TR *R, int pc) {
   if (sitecache(R->L, c->p, pc - c->start, 0) != 0 ||
       (findfb(R, pc, c->off, 3) != NULL && !luaJ_mutated("t2.cold.runs")))
     return 0;
+  if (c->start == 0 || luaJ_t2_ran(R->L, c->p)) c->warm = 1;
   for (k = 0; c->warm == 0 && k < c->p->sizecode; k++) {
     OpCode op = GET_OPCODE(c->p->code[k]);
     if ((op == OP_GETTABUP || op == OP_GETFIELD || op == OP_SELF) &&
