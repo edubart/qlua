@@ -400,7 +400,7 @@ T2_STENCIL(st##t##_##d) {  \
 #define SLOTF_D(x,d)	SLOT_D(f, F, d, n, LUA_VNUMFLT)
 #define SLOTI_D(x,d)  \
   SLOT_D(i, I, d, i, LUA_VNUMINT) SLOT_D(t, I, d, i, ctb(LUA_VTABLE))
-T2_FD(SLOTF_D, x)
+T2_FD(SLOTF_D, x) SLOTF_D(x, 7)
 T2_ID(SLOTI_D, x)
 T2_STENCIL(smi_5) { JIT_vRA->value_.i = I(5); T2_NEXT(); }
 #define STSUM(x,d,i)  \
@@ -409,7 +409,6 @@ T2_STENCIL(sts_##d) {  \
   setivalue(v_, i_); T2_NEXT(); }
 #define STSUM_D(x,d)	STSUM(x, d, I(d))
 T2_IR(STSUM_D, x) STSUM(x, m, ivalue(JIT_vRB))
-T2_STENCIL(lmf_7) { F(7) = fltvalue(JIT_vRA); T2_NEXT(); }
 
 /* only check the type of a slot */
 #define CHK(t,tag)  \
@@ -424,6 +423,14 @@ T2_STENCIL(ldn_7) {
   if (jit_likely(ttisfloat(v_))) { F(7) = fltvalue(v_); T2_NEXT(); }
   T2_X0IF(!ttisinteger(v_), "t2.ldn.tag")
   F(7) = cast_num(ivalue(v_)); T2_NEXT();
+}
+/* a slot that has an integer (into the scratch register, and on) or a float
+   (into register 7, and on at TARGET) */
+T2_STENCIL(num_5) {
+  TValue *v_ = JIT_vRA;
+  if (ttisinteger(v_)) { I(5) = ivalue(v_); T2_NEXT(); }
+  T2_X0IF(!ttisfloat(v_), "t2.way.ask")
+  F(7) = fltvalue(v_); T2_GOTO(TARGET);
 }
 
 /* the same into F<d>, if it is exact (ST_CVT) */

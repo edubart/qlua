@@ -115,6 +115,7 @@ typedef int State;
 #define TR_MAXNODES	3000
 #define TR_PCNODES	2	/* nodes per pc: the usual one, and that of an inner
 				   loop after its first iteration ('steady') */
+#define MAXWAYS		6	/* (of those: by the types of numbers) */
 #if defined(__x86_64__) && !defined(__clang__)
 #define NIREG	7	/* I0 to I7, without the scratch register */
 #else
@@ -242,7 +243,7 @@ enum { EX_T1, EX_INTERP, EX_GUARD,
        EX_SLOW, EX_LOAD };  /* slow path of an instruction: tier 1 runs it;
                                LOAD: of a typed load, whose type is counted */
 
-typedef struct Stub { Snap from; int node, poll, tpc, item, pop; unsigned need; } Stub;
+typedef struct Stub { Snap from; int node, poll, tpc, item, pop, via7; unsigned need; } Stub;
 
 /* facts about the value of a slot: bit i (layout i): a table with node size and
    offset 'nc' (an inline cache) of the key 'key', its value of type 'ty'; or,
@@ -291,11 +292,16 @@ typedef struct Layout {
 #define ISTYPED(y)	((y)->key != NULL && (y)->ty != 0 && (y)->ty < LY_METHOD)
 #define HASNODE(y)	(ISTYPED(y) || (y)->ty == LY_KEY)
 
+#define MAXMIXED	31	/* slots with integers and floats: 'ways' */
+#define ANYWAY		(~(uint64_t)0)
+
 typedef struct TNode {
   int pc, dirty, nsucc, reach;
   int succ[MAXFNS];
   int item;            /* first item, or -1 */
   int steady;          /* of an inner loop after its first iteration */
+  int next;            /* another node for the same pc ('ways'), or -1 */
+  uint64_t key;        /* the types that tell it from those */
   State *in, *out;     /* what is known of each slot before and after it */
   unsigned char *forced;
   Facts *facts;        /* before it */
@@ -448,6 +454,7 @@ typedef struct TR {
   unsigned char upvof[NPSEUDO];
   int upsrc;                      /* 'upslot1': its closure's slot */
   int upfn;                       /* may an upvalue get another function?  (set in ANALYZE) */
+  int via7;                       /* see 'lowway', or -1 */
   int cget, cset, cend;           /* see 'carry'; cend 0: there is none */
   int bitop, bidep;               /* see 'builtinroom' */
   int nkept, nroom;               /* values that stay in a loop, slots for them */
@@ -458,6 +465,7 @@ typedef struct TR {
   Kept kept[NKEPT];
   int into;                       /* the one that this instruction gives, or -1 */
   int grows;                      /* the next exit goes back ('back'): not shared */
+  int asks;                       /* the node only asks for a type: 'askway' */
   int iscopy;                     /* it gives a copy ('copyslot' did the facts) */
   uint64_t *lw;                   /* [vn][4] of a loop's start: slots it writes */
   unsigned char *same;            /* a load that may be kept: see 'sameloads' */
@@ -471,6 +479,8 @@ typedef struct TR {
                                      'ipairs' the TFORCALL */
   unsigned w;                     /* (MARK) weight of the current node */
   int *nodeof;                    /* [nb][TR_PCNODES] node or -1 */
+  int nmore;                      /* nodes besides the first one of each */
+  short mixed[MAXMIXED]; int nmixed;  /* slots, see 'ways' */
   TNode *nodes; int nnodes, maxnodes;
   unsigned char *tmpw;            /* [ns] ('merge') */
   int mode, n, pc;                /* current node and its pc */
@@ -1759,8 +1769,21 @@ static int assertat (const TR *R, int pc) {
 }
 #define ISFUSED(R,pc)	((R)->open[pc] && GET_OPCODE((R)->code[pc]) == OP_GETTABUP)
 
+/* an instruction before which 'askway' may ask for types */
+#define ISWAY(op)	((op) == OP_UNM || ((op) >= OP_ADDI && (op) <= OP_SHR &&  \
+	!ISBITOP(op)) || ((op) >= OP_EQ && (op) <= OP_GEI))
+static int guessway (TR *R, int pc, int s) {
+  int ty = guessn(R, pc, s);
+  return ty == TY_NUM ? TY_INT : ty;
+}
+static int peekway (TR *R, int pc, int s) {
+  int ty = peekn(R, pc, s);
+  return ty == TY_NUM ? TY_INT : ty;
+}
+
 static int plan (TR *R, int pc) {
   int k = kind(R, pc, guessn);
+  if (k == P_TM && ISWAY(GET_OPCODE(R->code[pc]))) k = kind(R, pc, guessway);
   return (k == P_TM && tmst(R, pc) < 0) ? P_BRIDGE : k;
 }
 
@@ -2210,7 +2233,7 @@ static int loaditem (TR *R, int s, int ty, int known, int reg) {
 /* (EMIT) the value of 'b', a slot or upvalue, into the memory of slot 'k' */
 static int copymem (TR *R, int k, int b) {
   Item *t;
-  if (R->cur[b] & ST_REG)
+  if ((R->cur[b] & ST_REG) && !ISCVT(R->cur[b]))
     return storeslot(R, TYPE(R->cur[b]), R->creg[b], k);
   if (!(t = item(R, b >= R->nr ? JIT_ST_tr_movup : JIT_ST_t2_movemem))) return 0;
   t->ra = SLOTS(k);
@@ -2241,8 +2264,8 @@ static int flush1 (TR *R, int s) {
   if (R->cur[s] & ST_COPY) return copymem(R, s, SRC(R->cur[s]));
   if (R->cur[s] & ST_SUM) {
     int b = SRC(R->cur[s]);
-    Item *t = put(R, (R->cur[b] & ST_REG) ? stidx("t2_sts_%d", R->creg[b])
-                                          : JIT_ST_t2_sts_m, s);
+    Item *t = put(R, (R->cur[b] & ST_REG) && !ISCVT(R->cur[b]) ?
+                     stidx("t2_sts_%d", R->creg[b]) : JIT_ST_t2_sts_m, s);
     if (t == NULL) return 0;
     t->rb = SLOTS(b);
     t->ko = OFF(R->cur[s]);
@@ -2260,19 +2283,22 @@ static int flush1 (TR *R, int s) {
 ** =======================================================
 */
 
-static int newnode (TR *R, int pc, int ver) {
+static int newnode (TR *R, int pc, int ver, uint64_t key) {
   TNode *n;
+  int *at = &R->nodeof[(pc - R->h) * TR_PCNODES + ver];
   if (R->nnodes >= R->maxnodes) return -1;
   n = &R->nodes[R->nnodes];
   memset(n, 0, sizeof(*n));
-  n->pc = pc; n->item = -1;
+  n->pc = pc; n->item = -1; n->steady = ver; n->next = -1; n->key = key;
   n->in = (State *)tmem(R, (size_t)R->ns * (2 * sizeof(State) + 1));
   if (n->in == NULL) return -1;
   n->out = n->in + R->ns;
   n->forced = (unsigned char *)(n->out + R->ns);
   n->facts = (Facts *)tmem(R, (size_t)R->ns * sizeof(Facts));
   if (n->facts == NULL) return -1;
-  R->nodeof[(pc - R->h) * TR_PCNODES + ver] = R->nnodes;
+  if (*at >= 0) R->nmore++;
+  while (*at >= 0) at = &R->nodes[*at].next;
+  *at = R->nnodes;
   return R->nnodes++;
 }
 
@@ -2301,6 +2327,7 @@ static int settled (const State *s, int k) {
   int v = s[k];
   if (v & PENDING) {
     int f = s[SRC(v)];
+    if (ISCVT(f)) return 0;
     return (f & ST_REG) ? (TYPE(f) | ST_REG | (v & ST_DIRTY))
                         : (v & ST_SUM) ? TY_INT : TYPE(f);
   }
@@ -2404,7 +2431,8 @@ static void merge (TR *R, int m, const State *s) {
     if ((v & (ST_REG | ST_DIRTY)) == ST_REG &&
         !(ISCVT(v) ? A[k] & W_FLT : WANTS(A[k], TYPE(v))))
       v = noreg(R, k, v);
-    if (N->dirty == 0) n = ((v & ST_REG) && nohoist(R, N->pc, k, FB_NOHOIST)) ? 0 : v;
+    if (N->dirty == 0) n = ((v & ST_REG) && nohoist(R, N->pc, k, FB_NOHOIST)) ?
+                            (N->key ? noreg(R, k, v) : 0) : v;
     else if (v == o) n = o;
     else if (ISARR(R, k) || ((v | o) & (ST_VIRT | ST_FNK)) ||
              (ISKEPT(R, k) && (!v || !o)) ||
@@ -2513,7 +2541,7 @@ static void factsafter (TR *R) {
             (op == OP_GETUPVAL && !R->ctxof[pc]) ? R->facts[R->nr + b] : 0;
   if (R->inl[pc] || (R->retto[pc] >= 0 && !ISBOOL(op)) || ISVARG(R, pc) ||
       luaJ_mutated("t2.fact.slot")) return;
-  if (R->iscopy) return;
+  if (R->iscopy || R->asks) return;
   wrslots(R, pc, &lo, &hi);
   f &= ~newvalues(R, lo, hi);
   if (op == OP_GETUPVAL && !R->ctxof[pc] && GET_OPCODE(R->code[pc + 1]) == OP_SELF)
@@ -2588,21 +2616,69 @@ static void waysmeet (TR *R, int h, int tpc, int n) {
     }
 }
 
+/*
+** Ways.  A slot that has integers at times and floats at others is asked for its
+** type where it is used first ('askway'); from there on the code for each type
+** is on its own, until the slot is dead or gets another value.  So there may be
+** several nodes for a pc, told apart by the types ('key') of the slots in
+** 'mixed' that are read later.
+*/
+static uint64_t waykey (TR *R, int tpc, const State *s) {
+  uint64_t key = 0;
+  int i;
+  for (i = 0; i < R->nmixed; i++) {
+    int k = R->mixed[i], v = settled(s, k), ty = ISCVT(v) ? 0 : TYPE(v), j;
+    if (k < R->nf ? BIT(LV(R, tpc), k) : !leftkept(R, k, tpc)) j = 0;
+    else  /* (or a copy of it) */
+      for (j = 0; j < R->nf && !((s[j] & PENDING) && SRC(s[j]) == k &&
+                                 BIT(LV(R, tpc), j)); j++) ;
+    if (j < R->nf) key |= (uint64_t)ty << 2 * i;
+  }
+  return key;
+}
+
+/* from now on slot 's' tells nodes apart: its number in 'mixed', or -1 */
+static int addmixed (TR *R, int s) {
+  int i;
+  for (i = 0; i < R->nmixed; i++) if (R->mixed[i] == s) return i;
+  if (i == MAXMIXED || R->mode != M_ANALYZE) return -1;
+  R->mixed[R->nmixed++] = (short)s;
+  R->again = 1;
+  return i;
+}
+
+/* the node of 'tpc', steady or not, for 'key', or -1; 'make': a new one, but
+   when there are many the one for all others */
+static int nodefor (TR *R, int tpc, int steady, uint64_t key, int make) {
+  int n, k = 0, any = -1, first = R->nodeof[(tpc - R->h) * TR_PCNODES + steady];
+  for (n = first; n >= 0; n = R->nodes[n].next, k++) {
+    if (R->nodes[n].key == key) return n;
+    if (R->nodes[n].key == ANYWAY) any = n;
+  }
+  if (!make || any >= 0) return any;
+  if (k >= MAXWAYS || (k > 0 && R->nmore >= R->nb)) key = ANYWAY;
+  return newnode(R, tpc, steady, key);
+}
+
 /* the node of 'tpc' for state 's' */
 static int route (TR *R, int tpc, const State *s) {
-  int *v = &R->nodeof[(tpc - R->h) * TR_PCNODES], h = R->loop[tpc];
+  int h = R->loop[tpc], steady = R->nodes[R->n].steady, v0, v1;
+  uint64_t key = R->nmixed ? waykey(R, tpc, s) : 0;
+  int make = R->mode == M_ANALYZE;
+  if (R->asks) return nodefor(R, tpc, steady, key, make);
   if (h >= 0 && h == R->loop[R->nodes[R->n].pc] && tpc != R->lhead[h])
-    waysmeet(R, h, tpc, v[R->nodes[R->n].steady]);
+    waysmeet(R, h, tpc, nodefor(R, tpc, steady, key, 0));
+  v0 = nodefor(R, tpc, 0, key, 0); v1 = nodefor(R, tpc, 1, key, 0);
   if (h >= 0 && h == R->loop[R->nodes[R->n].pc] &&
-      (R->nodes[R->n].steady || (tpc == R->lhead[h] && !lacks(R, h, v[1])))) {
+      (steady || (tpc == R->lhead[h] && !lacks(R, h, v1)))) {
       /* (only its end jumps there) */
-    if (v[1] < 0 && R->mode == M_ANALYZE &&
-        (tpc != R->lhead[h] || v[0] < 0 || knowsmore(R, s, v[0])) &&
-        newnode(R, tpc, 1) >= 0) R->nodes[v[1]].steady = 1;
-    if (v[1] >= 0) return v[1];
+    if (v1 < 0 && make &&
+        (tpc != R->lhead[h] || v0 < 0 || knowsmore(R, s, v0)))
+      v1 = nodefor(R, tpc, 1, key, 1);
+    if (v1 >= 0) return v1;
   }
-  return (v[0] >= 0 || v[1] >= 0 || R->mode != M_ANALYZE) ?
-         (v[0] >= 0 ? v[0] : v[1]) : newnode(R, tpc, 0);
+  return (v0 >= 0 || v1 >= 0 || !make) ? (v0 >= 0 ? v0 : v1)
+                                       : nodefor(R, tpc, 0, key, 1);
 }
 
 static int webfind (TR *R, int x) {
@@ -2792,7 +2868,8 @@ static int fixup (TR *R, int m, unsigned need) {
   State *d = IN(R, m);
   int s, tpc = R->nodes[m].pc;
   R->vpc = tpc;
-  if (!need && memcmp(R->cur, d, (size_t)R->ns * sizeof(State)) == 0) return 1;
+  if (!need && R->via7 < 0 &&
+      memcmp(R->cur, d, (size_t)R->ns * sizeof(State)) == 0) return 1;
   for (all = need; need; need &= need - 1)
     if (!checkgiven(R, m, &R->given[__builtin_ctz(need)], all)) return 0;
   for (s = R->nv ? 0 : R->nr; s < R->nr; s++)
@@ -2857,6 +2934,10 @@ static int fixup (TR *R, int m, unsigned need) {
     if (t & ST_REG) {
       int c = R->wcol[webfind(R, WIN(R, m, s))];
       if ((f & ST_REG) && TYPE(f) == TYPE(t)) {
+        if (R->creg[s] == 7 && TYPE(f) == TY_FLT) {  /* ('lowway') */
+          if (!movereg(R, TY_FLT, c, 7)) return 0;
+          R->creg[s] = (signed char)c;
+        }
         if (R->creg[s] != c) return fail(R, "web");
         R->cur[s] = (State)t;
         continue;
@@ -2896,6 +2977,7 @@ static int outerpc (TR *R, int pc) {
    that is not the first? */
 static int turns (TR *R, int tpc) {
   int pc = outerpc(R, R->pc);
+  if (R->asks) return 0;
   if (R->ctxof[tpc] > 0 || R->loop[tpc] >= 0) return 0;
   return GET_OPCODE(R->code[tpc]) == OP_TFORCALL
          ? GET_OPCODE(R->code[pc]) != OP_TFORPREP && (R->r->fun ||
@@ -3033,7 +3115,7 @@ static int edgenode (TR *R, int tpc) {
       int c = R->cur[s];
       if (c == 0) continue;
       if (edgereg(R, c, d[s]) && c != d[s]) c = d[s];
-      if (!(c & ST_REG)) continue;
+      if (!(c & ST_REG) || s == R->via7) continue;
       OUT(R, R->n)[s] = (State)c;  /* (union over the edges) */
       if ((in[s] & ST_REG) && TYPE(in[s]) == TYPE(c))
         webjoin(R, WIN(R, R->n, s), WOUT(R, R->n, s));
@@ -3067,7 +3149,7 @@ static int branch_ (TR *R, int tpc, int poll, Ref *rr) {
   GROW(R, R->stubs, R->nstubs, R->maxstubs, Stub, 0)
   b = &R->stubs[R->nstubs];
   b->from = snap(R); b->node = m; b->poll = poll; b->tpc = tpc; b->item = -1;
-  b->pop = R->pop; b->need = R->need;
+  b->pop = R->pop; b->need = R->need; b->via7 = R->via7;
   if (b->from.st == NULL) return 0;
   *rr = ref(K_STUB, R->nstubs++);
   return 1;
@@ -4607,7 +4689,7 @@ static int numload (TR *R, int pc, int a) {
   if (x.isk || (o == &x && y.slot != a)) return 0;
   if (o->isk) return o->ty == TY_FLT;
   s = srcof(R, o->slot);
-  return o->slot != a && s != a && TYPE(R->cur[s]) == TY_FLT;
+  return o->slot != a && s != a && TYPE(R->cur[s]) == TY_FLT && !ISCVT(R->cur[s]);
 }
 
 /* ... from the array or the field (y) of the table in register 't' */
@@ -4624,6 +4706,40 @@ static int lownum (TR *R, int pc, int a, int pre, const char *key, const Opnd *c
   return fall(R, pc + 1);
 }
 
+/*
+** The load at 'pc' gives an integer or a float: the ways part at once ('waykey').
+** 'it' (EMIT): its item, which has the integer in the scratch register or goes to
+** TARGET with the float in register 7, which only that edge knows; or -1: the
+** value is in slot 'a', where 't2_num' looks.
+*/
+static int lowway (TR *R, int pc, int a, int it) {
+  int d = R->creg[a], inslot = R->mode == M_EMIT && it < 0;
+  State old = R->cur[a], dirty = inslot ? 0 : ST_DIRTY;
+  Ref rj;
+  if (inslot) {
+    R->cur[a] = 0;
+    if ((it = slotitem(R, JIT_ST_t2_num_5, a)) < 0) return 0;
+    R->items[it].x0 = newexit(R, EX_GUARD, pc + 1, pc, a, 0);
+  }
+  R->cur[a] = TY_FLT | ST_REG | dirty; R->creg[a] = 7; R->via7 = a;
+  if (!branch(R, pc + 1, 0, &rj)) return 0;
+  R->cur[a] = old; R->creg[a] = (signed char)d; R->via7 = -1;
+  if (R->mode == M_EMIT) R->items[it].target = rj;
+  if (!def(R, a, TY_INT, &d)) return 0;
+  if (R->mode == M_EMIT) {
+    if ((R->cur[a] & ST_REG) ? !movereg(R, TY_INT, d, ISCR)
+                             : !inslot && !stdef(R, a, TY_INT, ISCR)) return 0;
+    if ((R->cur[a] & ST_REG) && inslot) R->cur[a] = TY_INT | ST_REG;
+  }
+  return fall(R, pc + 1);
+}
+
+/* does the load at 'pc' into slot 'a' give integers and floats, as numbers? */
+static int isway (TR *R, int pc, int a) {
+  return R->into < 0 && (AOUT(R, pc)[a] & W_NUM) && inr(R, pc + 1) &&
+         guessdef(R, pc, a) == TY_NUM && addmixed(R, a) >= 0;
+}
+
 /* a table that has no register but is known to be one: through the scratch
    register, unless the key ('o') has it */
 static int tabscr (TR *R, int s, const Opnd *o) {
@@ -4637,7 +4753,7 @@ static int lowget (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), isk = GET_OPCODE(i) == OP_GETI;
   int ty, t = -1, el = -1, fk;  /* (fk: a float key) */
-  int hs = findfb(R, pc, a, 5) != NULL;
+  int hs = findfb(R, pc, a, 5) != NULL, way;
   Opnd c;
   char ks[24];
   if (R->cend && pc == R->cget && (R->cur[CARRY(R) + 1] & ST_REG)) {
@@ -4664,6 +4780,16 @@ static int lowget (TR *R, int pc) {
   if (R->mode == M_EMIT && !keyname(R, ks, &c, t)) return 0;
   if (el < 0 && t >= 0 && !hs && numload(R, pc, a))
     return lownum(R, pc, a, 'p', ks, &c);
+  way = (el < 0 && !hs && !numload(R, pc, a) && isway(R, pc, a));
+  if (way) {
+    int it = -1;
+    newfact(R, srcof(R, b), itemkey(R, &c));  /* (has a value) */
+    if (!killcopies(R, a) || (R->mode == M_EMIT &&
+        (it = t1item(R, stidx("tm_%cgetq_5%s", "ap"[t >= 0], ks), pc,
+                     newslow(R, pc, 1))) < 0)) return 0;
+    if (it >= 0) setkey(R, it, &c, -1);
+    return lowway(R, pc, a, it);
+  }
   if (ty != 0)
     return typedload(R, pc, a, ty, el < 0 ? (t < 0 ? "ah"[hs] : 'p') : t < 0 ? 'r' : 'x',
                      ks, &c, el);
@@ -5234,7 +5360,7 @@ static int fieldopnd (TR *R, int pc, int a, int dst, int *t) {
 
 static int lowgetfield (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), ty, t, it;
+  int a = GETARG_A(i), ty, t, it, way;
   uint32_t nc = fieldsite(R, pc);
   int pre = nc == MANYNODES ? 'f' : 'b';
   char ks[24];
@@ -5244,6 +5370,13 @@ static int lowgetfield (TR *R, int pc) {
   ty = (pre == 'o') ? 0 : desttype(R, pc, a);
   snprintf(ks, sizeof(ks), "_%d", t);
   if (pre == 'b' && numload(R, pc, a)) return lownum(R, pc, a, 'y', ks, NULL);
+  way = !numload(R, pc, a) && isway(R, pc, a);
+  if (way && pre == 'b' && R->mode == M_EMIT) {
+    if (!killcopies(R, a) ||
+        (it = t1item(R, stidx("tm_ygetq_5%s", ks), pc, newslow(R, pc, 1))) < 0) return 0;
+    bake(&R->items[it], bakedsite(R, pc), KEYOF(R, pc));
+    return lowway(R, pc, a, it);
+  }
   if (ty != 0) return typedload(R, pc, a, ty, pre, ks, NULL, -1);
   if (pre == 'b') {
     int s = srcof(R, fieldtab(R, i));
@@ -5259,6 +5392,7 @@ static int lowgetfield (TR *R, int pc) {
     if (it < 0) return 0;
     if (pre != 'o') bake(&R->items[it], nc, KEYOF(R, pc));
   }
+  if (way) return lowway(R, pc, a, -1);
   if (!defmem(R, a)) return 0;
   return fall(R, pc + 1);
 }
@@ -6210,7 +6344,6 @@ static void divisor (TR *R, int pc, Opnd *y) {
 
 #include "ljit_r_virt.h"
 
-/* one instruction: from the state R->cur; 0 on failure */
 /* numbers whose register has them as a float: 'pc' reads the slot, unless it
    makes them one too */
 static void readcvt (TR *R, int pc) {
@@ -6240,6 +6373,37 @@ static void readcvt (TR *R, int pc) {
   }
 }
 
+/* does the instruction at 'pc' use a slot as a number that has integers at times
+   and floats at others?  Then this node only asks which it is, and goes on at the
+   same pc in one of two others: 1, or -1 for an error; else 0 */
+static int askway (TR *R, int pc) {
+  Opnd x, y, *o = &x;
+  int k, s, w, it;
+  Ref rj;
+  if (R->nodes[R->n].key == ANYWAY || !ISWAY(GET_OPCODE(R->code[pc])) ||
+      kind(R, pc, peekway) == P_TM) return 0;
+  if (GET_OPCODE(R->code[pc]) != OP_UNM) operands(R, pc, &x, &y);
+  else { x.isk = 0; x.slot = GETARG_B(R->code[pc]); y.isk = 1; }
+  for (k = 0; k < 2; k++, o = &y) {
+    if (o->isk || (s = srcof(R, o->slot)) >= R->nr ||
+        TYPE(R->cur[s]) != TY_UNK || peekn(R, pc, o->slot) != TY_NUM ||
+        (w = addmixed(R, s)) < 0 || (R->nodes[R->n].key >> 2 * w & 3)) continue;
+    R->asks = 1;
+    R->cur[s] = TY_FLT;
+    if (!branch(R, pc, 0, &rj)) return -1;
+    R->cur[s] = TY_UNK;
+    if (R->mode == M_EMIT) {
+      it = slotitem(R, JIT_ST_t2_num_5, s);
+      if (!guarditem(R, it, pc, o->slot, 0)) return -1;
+      R->items[it].target = rj;
+    }
+    R->cur[s] = TY_INT;
+    return fall(R, pc) ? 1 : -1;
+  }
+  return 0;
+}
+
+/* one instruction: from the state R->cur; 0 on failure */
 static int lower (TR *R, int n) {
   int pc = R->nodes[n].pc;
   Instruction i = R->code[pc];
@@ -6247,12 +6411,12 @@ static int lower (TR *R, int n) {
   int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), d;
   Opnd x, y;
   R->n = n; R->pc = pc; R->pop = 0; R->selff = 0; R->upt = -1; R->isdiv = -1;
-  R->into = -1; R->iscopy = 0;
+  R->into = R->via7 = -1; R->iscopy = R->asks = 0;
   R->nodes[n].nsucc = 0;
   if (R->mode == M_MARK)
     for (d = 0; d < MAXFNS; d++) R->nodes[n].succ[d] = -1;  /* no edge yet */
   R->w = R->weight[pc - R->h];
-  if (!R->nodes[n].steady && R->nodeof[(pc - R->h) * TR_PCNODES + 1] >= 0)
+  if (!R->nodes[n].steady && nodefor(R, pc, 1, R->nodes[n].key, 0) >= 0)
     R->w = (R->w + 7) / 8;  /* first iteration only */
   memcpy(R->cur, IN(R, n), (size_t)R->ns * sizeof(State));
   memcpy(R->facts, R->nodes[n].facts, (size_t)R->ns * sizeof(Facts));
@@ -6290,6 +6454,10 @@ static int lower (TR *R, int n) {
         && !realargs(R, pc)) return 0;
   }
   d = kind(R, pc, peekn);
+  if (d == P_TM) {
+    int asked = askway(R, pc);
+    if (asked) return asked > 0;
+  }
   if ((op == OP_SETTABLE || op == OP_SETI) && d != P_SET && !nokept(R)) return 0;
   switch (d) {
     case P_BRIDGE: return bridge(R, pc);
@@ -6740,7 +6908,7 @@ static int emit (TR *R) {
       R->role = 1;
       R->stubs[ns++].item = R->nitems;
       useSnap(R, &b.from);
-      R->pop = 0;
+      R->pop = 0; R->via7 = b.via7;
       if (b.pop && !popframes(R, b.pop)) return 0;
       if (b.poll && !poll(R, b.tpc)) return 0;
       if (b.node < 0) {
@@ -7664,6 +7832,8 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
     OpCode op = GET_OPCODE(g->p->code[g->pc]);
     if (g->ty != 0 && ty == g->ty && (op == OP_GETTABLE || op == OP_GETI))
       ty = findfact(v, g->p, g->pc, g->slot, 5) ? TY_ANY : FB_HASH;
+    else if ((op == OP_GETTABLE || op == OP_GETI) && g->ty + ty == TY_INT + TY_FLT)
+      ty = TY_NUM;  /* (fields often start as 0 and are floats from then on) */
     f = &v->fb[v->nfb++];
     f->p = g->p; f->pc = g->pc; f->slot = (short)g->slot; f->ty = (short)ty;
   }
@@ -7705,6 +7875,7 @@ static int plans (TR *R) {
   size_t nb = (size_t)R->nb;
   int pc, lo, hi;
   short (*wr)[2];
+  R->nmixed = 0;
   R->nlayout = R->narr = R->cend = R->nkept = R->ngiven = 0; R->itemf = 0;
   R->alias = aliases(R);
   R->nr -= R->nroom; R->nroom = 0;
@@ -7746,7 +7917,7 @@ static int plans (TR *R) {
   loopsets(R);
   R->ns = R->nr + R->p->sizeupvalues + R->narr + 1;
   if (R->ns > 250) { R->why = "too large"; return 0; }
-  R->maxnodes = R->nb * TR_PCNODES;
+  R->maxnodes = R->nb * (2 * TR_PCNODES + 1);
   if (R->maxnodes > TR_MAXNODES) R->maxnodes = TR_MAXNODES;
   R->nant = (R->ns + 7) & ~7;
   R->antin = (unsigned char *)tmem(R, nb * (size_t)R->nant);
@@ -7767,13 +7938,13 @@ static int plans (TR *R) {
 /* the first nodes */
 static int firstnodes (TR *R) {
   memset(R->nodeof, -1, (size_t)R->nb * TR_PCNODES * sizeof(int));
-  R->nnodes = R->again = 0;
+  R->nnodes = R->nmore = R->again = 0;
   memset(R->seen, 0, sizeof(R->seen));  /* ('st' 0: none) */
-  if (newnode(R, R->h, 0) < 0) return 0;
+  if (newnode(R, R->h, 0, 0) < 0) return 0;
   R->nodes[0].dirty = 2;  /* all in memory, unknown */
   given(R, 0, R->nodes[0].facts, 1);
   if (R->at > R->h) {
-    if ((R->xn = newnode(R, R->at, 0)) < 0) return 0;
+    if ((R->xn = newnode(R, R->at, 0, 0)) < 0) return 0;
     R->nodes[R->xn].dirty = 2;
     given(R, R->xn, R->nodes[R->xn].facts, 1);
   }
