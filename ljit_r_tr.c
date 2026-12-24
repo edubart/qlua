@@ -4292,10 +4292,22 @@ static int inlloops (TR *R, int pc) {
   return 0;
 }
 
+/* does the loop from 't' to 'end' go on after 'pc'?  Not where it is left, by
+   a 'return' or 'break' and what comes before that ('in': of the later pcs) */
+static int goeson (TR *R, int pc, int t, int end, const int *in) {
+  int k[MAXFNS], n = 1;
+  if (pc == end) return 1;
+  if (R->inl[pc]) k[0] = pc + 1;
+  else n = R->retto[pc] >= 0 ? 0 : succs(R, pc, k);
+  while (n-- > 0)
+    if (k[n] == t || (k[n] > pc && k[n] <= end && in[k[n]])) return 1;
+  return 0;
+}
+
 /* the innermost loops ('loop'); an inlined callee without loops belongs to
    the one of its call */
 static void loops (TR *R) {
-  int c, pc, q, j;
+  int c, pc, q, j, *in = R->lend;
   memset(R->loop, -1, (size_t)R->maxvn * sizeof(int));
   for (c = R->nctx - 1; c >= 0; c--) {  /* (callees first) */
     int lo = c ? R->ctx[c].start : R->h;
@@ -4305,11 +4317,12 @@ static void loops (TR *R) {
       for (j = 0; j < n; j++) {
         int t = k[j], inner = 0;
         if (t > pc || t < lo) continue;
-        for (q = t; q <= pc; q++)
-          inner |= isbridge(R, q) || R->plan[q] == P_NEWT ||
-                   (R->loop[q] >= 0 && R->loop[q] != t) ||
-                   inlloops(R, q);
-        for (q = t; q <= pc && !inner; q++) R->loop[q] = t;
+        for (q = pc; q >= t; q--)
+          if ((in[q] = goeson(R, q, t, pc, in)) != 0)
+            inner |= isbridge(R, q) || R->plan[q] == P_NEWT ||
+                     (R->loop[q] >= 0 && R->loop[q] != t) ||
+                     inlloops(R, q);
+        for (q = t; q <= pc && !inner; q++) if (in[q]) R->loop[q] = t;
         R->lhead[t] = R->ipair[pc] ? pc : t;
         R->ctx[c].loops = 1;
       }
