@@ -47,6 +47,7 @@ local function fill (n, del, int, bool, mt)
     local v = i
     if rawget(b, k) ~= nil and random(3) > 1 then v = nil end
     names[#names + 1] = k
+    if i % 3 == 0 then set(a, "no" .. i, nil) end  -- (nothing happens)
     set(a, k, v); rawset(b, k, v)
     if #names % 4 == 0 and not same(a, b) then return "differs at", i, k end
   end

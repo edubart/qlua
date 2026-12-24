@@ -189,39 +189,43 @@ static inline Node *newnode (Node *node, unsigned mask, TString *k, Node **top) 
 }
 
 /*
-** t[key] = v, 'key' a short string that 'luaH_pset' has neither found in 't' nor
-** put there.  When there is no '__newindex' it found no free node, and if all have
-** strings as keys and a value, 'rehash' (ltable.c) takes twice as many and puts
-** them in one after the other: so does this, without counting them.  Returns 0,
-** having done nothing, in any other case.
+** t[key] = v, 'key' a short string that is not in 't', if there is no '__newindex'
+** and all keys are short strings with a value.  In up to four nodes with a free one
+** as 'insertkey' (ltable.c); into full ones as 'rehash', which takes twice as many
+** and puts all in one after the other, but without counting them.  Returns 0, having
+** done nothing, in any other case.
 */
 #define NODEHEAD(l)	((l) >= 3 ? sizeof(Node *) : 0)  /* 'Limbox' */
 #define NODEBYTES(l)	(sizeof(Node) * twoto(l) + NODEHEAD(l))
 static int newfield (lua_State *L, Table *t, const TValue *key, const TValue *v) {
-  Node *n, *top, *old = t->node;
+  Node *n, *top = NULL, *old = t->node;
   int l = isdummy(t) ? 0 : t->lsizenode + 1;
   unsigned i, size = twoto(l) / 2;
   char *b;
   if (l > 24 || !ok("smt", t->metatable == NULL ||
                        (t->metatable->flags & (1u << TM_NEWINDEX)))) return 0;
   for (i = 0; i < size; i++)
-    if (!ok("sfull", !isempty(gval(old + i))) ||
-        !ok("sall", keyisshrstr(old + i))) return 0;
-  b = (char *)tplalloc(G(L), NULL, 0, NODEBYTES(l));
-  if (b == NULL) return 0;  /* ('rehash' collects, or raises an error) */
-  G(L)->GCdebt -= (l_mem)NODEBYTES(l);
-  t->node = (Node *)(b + NODEHEAD(l));
-  t->lsizenode = cast_byte(l);
-  setnodummy(t);
-  clearnodes(t, 0);
-  top = t->node + twoto(l);
-  for (i = 0; i < size; i++) {
-    n = newnode(t->node, twoto(l) - 1, keystrval(old + i), &top);
-    setobj(L, gval(n), gval(old + i));
+    if (keyisnil(old + i) && size <= 4) top = old + size;
+    else if (!ok("sfull", !isempty(gval(old + i))) ||
+             !ok("sall", keyisshrstr(old + i)) ||
+             !ok("sthere", keystrval(old + i) != tsvalue(key))) return 0;
+  if (top == NULL) {
+    b = (char *)tplalloc(G(L), NULL, 0, NODEBYTES(l));
+    if (b == NULL) return 0;  /* ('rehash' collects, or raises an error) */
+    G(L)->GCdebt -= (l_mem)NODEBYTES(l);
+    t->node = (Node *)(b + NODEHEAD(l));
+    t->lsizenode = cast_byte(l);
+    setnodummy(t);
+    clearnodes(t, 0);
+    top = t->node + twoto(l);
+    for (i = 0; i < size; i++) {
+      n = newnode(t->node, twoto(l) - 1, keystrval(old + i), &top);
+      setobj(L, gval(n), gval(old + i));
+    }
+    if (size > 0) luaM_freemem(L, (char *)old - NODEHEAD(l - 1), NODEBYTES(l - 1));
   }
-  if (size > 0) luaM_freemem(L, (char *)old - NODEHEAD(l - 1), NODEBYTES(l - 1));
-  n = newnode(t->node, twoto(l) - 1, tsvalue(key), &top);
-  if (l >= 3) LASTFREE(t->node) = top;
+  n = newnode(t->node, sizenode(t) - 1u, tsvalue(key), &top);
+  if (t->lsizenode >= 3) LASTFREE(t->node) = top;
   setobj(L, gval(n), v);
   invalidateTMcache(t);
   luaC_barrierback(L, obj2gco(t), key);
@@ -360,6 +364,12 @@ static void revive (lua_State *L, Table *t, const TValue *key) {
 }
 
 
+/* the templates mostly come here with a key that is not there: in a small table it
+   need not be looked for again */
+#define newsmall(o,key,val)  \
+	(ttistable(o) && hvalue(o)->lsizenode <= 2 &&  \
+	 ok("snil", !ttisnil(val)) && newfield(L, hvalue(o), key, val))
+
 /* 'luaV_finishset' for 'luaJ_h_tabslow', or the frame of the '__newindex'
    function */
 #define finishset(o,key,val)  \
@@ -469,6 +479,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
           h->node = hvalue(s2v(ra))->node;
           h->mask = sizenode(hvalue(s2v(ra))) - 1u;
         }
+        if (ttisshrstring(rb) && newsmall(s2v(ra), rb, rc)) { prot = 1; break; }
         luaV_fastset(s2v(ra), rb, rc, hres, luaH_pset);
       }
       if (hres == HOK)
@@ -500,6 +511,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
         revive(L, hvalue(s2v(ra)), rb);
         if (h->last == hvalue(s2v(ra))) latekey(L, h->tpl, h->last, rb);
       }
+      if (newsmall(s2v(ra), rb, rc)) { prot = 1; break; }
       luaV_fastset(s2v(ra), tsvalue(rb), rc, hres, luaH_psetshortstr);
       if (hres == HOK)
         luaV_finishfastset(L, s2v(ra), rc);
