@@ -9,7 +9,8 @@ local function pick (t) return t[R(#t)] end
 local out, ind = {}, ""
 local function w (...) out[#out + 1] = ind .. table.concat({...}) .. "\n" end
 w [[
-local setmetatable, select, type, rawset, rawget = setmetatable, select, type, rawset, rawget
+local select, type = select, type
+local insert, remove = table.insert, table.remove
 local yield, floor, min, max = coroutine.yield, math.floor, math.min, math.max
 local co, up, sub = false, 1, 2.5
 local function cut (x)
@@ -40,7 +41,7 @@ local function fresh ()
   for i = 1, 6 do g[i] = {}; for j = 1, 6 do g[i][j] = (i * j) % 5 + (i == 3 and 0.5 or 0) end end
   for i = 1, 6 do os[i] = vec(i, i / 2); os[i].w = g[i % 6 + 1]; os[i].n = 0 end
   for i = 1, 6 do os[i].next = os[i % 6 + 1] end
-  return g, os, {g = g, os = os, k = 1, v = vec(1, 2)}
+  return g, os, {g = g, os = os, k = 1, v = vec(1, 2), l = {1, 2.5}}
 end
 local G, OS, W = fresh()
 local fs, nop = {}, function () end
@@ -140,10 +141,19 @@ local changes = {
   "vec = function (x, y) return setmetatable({x = y, y = x}, V) end", "getmetatable(P).__index = {x = 2}",
   "h1 = function (...) return select('#', ...) end", "h2 = function (a, ...) return ... end", "h1, h2 = h2, h1", "it1 = it2", "it2 = function (t, n) return function (s, c) if c < 3 then return c + 1, 9 end end, t, 0 end",
   "up = 0.5; sub = 3", "up = nil; up = 2", "collectgarbage()", "collectgarbage(); collectgarbage()", "collectgarbage('step')",
+  "table.insert = function (t, v) rawset(t, #t + 1, 7) end", "table.remove = function (t) return 5 end", "insert, remove = function () end, function () return 1 end",
+  "if W.l then for i = 1, #W.l do W.l[i] = i end end", "W.l = setmetatable({1, 2}, {__index = function () return 4 end, __newindex = function (t, k, v) rawset(t, k, 2) end, __len = function () return 2 end})", "W.l = {1, 2.5, 3}", "V.__metatable = 'm'", "rawget = function () return 3 end", "rawset = function (t, k, v) t[k] = 1 end", "getmetatable = function () return V end", "next = function () return 2 end",
+  "math.type = function () return 'float' end", "tostring = function () return '12' end", "table.unpack = function (t, i) return i, 1 end", "setmetatable(row or {}, {__index = V, __len = function () return 3 end})", "for i = 1, 6 do G[i] = setmetatable({1, 2, 3, 4, 5, 6}, {__newindex = function () end}) end",
   "debug.sethook(function (e) log = e; debug.sethook() end, 'r')", "debug.sethook(function (e, l) log = look(2); debug.sethook() end, 'l')",
   "debug.sethook(function (e) log = look(2); debug.sethook() end, 'c')", "debug.sethook(function (e) log = look(2); debug.sethook() end, '', 7)",
   "log = look(3)", "if co then yield(1, 2) end"}
-local function change () return pick(changes) end
+local fits = {"[GW]", "[GW]", "h[12]", "it[12]", "V", "OS", "insert", "[rmut][a-z]*[wptm][a-z]*", "[OPV]"}
+local function change (theme)
+  local c
+  repeat c = pick(changes) until R(3) == 1 or c:find(fits[theme]) or (theme == 8 and c:find("metatable")) or (theme == 7 and c:find("W.l"))
+  return c
+end
+local themes = {}
 -- each body has a theme, from which two of three statements are
 local theme
 local tx = {
@@ -159,6 +169,20 @@ local tx = {
    "local t = setmetatable({y = a}, {__index = {x = b}}); c = t.x + t.y", "local t = vec(a, b); setmetatable(t, nil); b = t.x; c = #{t.y, t, a}", "local t = {x = a, y = vec(b, i)}; collectgarbage('step'); b = t.y.x + t.x",
    "local t = {vec(i, a), vec(b, 1)}; if i % 9 == 0 then keep = t[2] end; a = t[1].x + t[2].y", "keep = vec(a, i); b = keep.y; keep.x = b", "p = vec(p.y, q.x); q = i % 4 == 1 and p or q", "local t = {x = i}; for j = 1, 3 do t = {x = t.x + 1, p = t} end; b = t.x + t.p.x",
    "local t = {a, nil, b}; c = #t; t[2] = 1; b = t[2]", "local s, t = 0, {a, b, i}; for j, x in ipairs(t) do s = s + x end; b = s", "local t = {h1(a, b)}; b = t[1]; c = #t"} .. "; p.x = cut(p.x); p.y = cut(p.y); q.x = cut(q.x); a = cut(a); b = cut(b); c = cut(c)" end,
+ -- lists that grow and shrink without a call of C
+ function () return pick {"table.insert(l, a)", "table.insert(l, i)", "table.insert(l, 0.5)", "insert(l, b)", "insert(l, l[1])", "l[#l + 1] = c", "table.insert(l, 1, a)", "table.insert(l, (h1(a, b)))", "insert(l, 1); insert(l, 2.5)", "table.insert(row, i); row[#row] = nil",
+   "a = table.remove(l) or 1", "remove(l)", "b = remove(l) or b", "table.remove(l, 1)", "c = l[#l]", "for j = 1, #l do a = a + l[j] end", "for j = 1, #l do l[j] = l[j] + 0.5; if j == 3 then insert(l, i) end end", "for j = 1, #l do a = a + l[j]; if j == 2 then remove(l) end; if not l[j + 1] then break end end",
+   "for j = 1, #l - 1 do l[j] = l[j + 1] end",
+   "for j = 1, #l do a = a + l[j]; remove(l); insert(l, j) end", "for j = 1, #l do a = a + l[j]; remove(l); insert(l, j * 0.5) end", "for j = 1, #l do remove(l); insert(l, i); a = a + l[j] * 0.5 end", "for j = 1, 8 do a = a + (l[j] or 1); insert(l, j % 3 == 0 and j or 0.5) end",
+   "for j = 1, #l do local x = remove(l); insert(l, 1, x) end; c = l[1] or 0", "for j = 1, 9 do insert(l, j + 0.5) end; for j = 1, #l do a = a + l[j]; remove(l); table.insert(l, j) end", "for _, x in ipairs(l) do a = a + x end", "l = {a, b, 1.5}", "l = {}", "l = W.l", "W.l = l", "insert(W.l, a); b = #W.l", "insert(l, p.x); p.y = remove(l)", "local m = l; insert(m, i); a = l[#l]", "local m = {a}; insert(m, i); b = m[1] + m[2]; remove(m); c = #m"}
+   .. "; if #l > 30 then for j = 1, 25 do remove(l) end end; a = cut(a); b = cut(b); c = cut(c)" end,
+ -- other builtins, on tables a region keeps or does not create
+ function () return pick {"rawset(row, k, a)", "rawset(o, 'x', cut(b))", "local t = {x = a}; rawset(t, 'x', i); b = t.x", "local t = {x = a, y = 1}; b = rawget(t, 'x') + t.y", "local t = {x = a}; rawset(t, 'z', b); c = t.z", "a = rawget(row, k) or 1", "b = rawget(o, 'x') or rawget(o, 'zz') or 2",
+   "local t = {a, b}; rawset(t, 3, i); c = #t; b = t[3]", "local t = {x = a}; local k, v = next(t); b = v", "a = next(row) or 3", "local t = {}; c = next(t) == nil and 1 or 2", "if getmetatable(p) == V then a = i end", "local t = setmetatable({x = a}, V); if getmetatable(t) == V then b = t.x end", "local t = {a}; if getmetatable(t) then b = 9 end; c = t[1]",
+   "if rawequal(o, OS[1]) then a = 1 end", "local t = {a}; if rawequal(t, t) then b = t[1] end", "c = rawlen(row)", "local t = {a, 1}; c = rawlen(t)", "c = select('#', a, b, nil)", "a = select(2, i, b, c)", "a = tonumber(tostring(i))", "b = tonumber(b)", "a = math.tointeger(i * 1.0) or 0", "if math.type(a) == 'float' then b = 1 else b = 2.5 end",
+   "c = math.fmod(i, 7)", "c = math.ult(i, k) and 1 or 2", "b = math.fmod(b, 3.5)", "G[k][j] = rawget(G[j], k)", "rawset(G, k, row); a = G[k][j]", "rawset(W, 'g', G); a = W.g[k][j]", "a = #tostring(a)", "a = ('x' .. i):len() + ('abc'):byte(k % 3 + 1)", "a = #(i .. ',' .. b)", "if type(rawget(row, k)) == 'number' then a = row[k] end",
+   "rawset(V, 'n', i); a = o.n", "rawset(V, 'g', G); a = V.g[k][j]", "a = i // 0.5 % 7", "a, b, c = table.unpack(l); a = a or 1; b = b or 2; c = c or 3", "a = cut(h1(table.unpack(row)))", "a, b = h2(i, table.unpack(l))", "c = select('#', table.unpack(row, 2, k))", "local t = {table.unpack(row)}; a = #t; b = t[k]",
+   "a = select('#', table.unpack(l, 1, k)); b = (table.unpack(o.w, k, k))", "a, b = table.unpack({i, a, b}, 2)", "a = max(table.unpack(l, 1, 1), 2)", "local t = {x = a}; t[1] = b; a, b = table.unpack(t)", "a = #{table.unpack(l, -1, k)}", "a, b = table.unpack(p); a = i; b = c", "a = b % 3.5; b = i % 0.75"} .. "; a = cut(a); b = cut(b); c = cut(c)" end,
  function () return pick {"o.x = cut(o.x + 1)", "o.n = i", "o = o.next", "a = cut(o.next.x)", "a = cut(a + o:len())", "b = OS[i % 6 + 1].x", "a = cut(P.x)", "P.y = a", "a = cut(a + W.v.x)", "o.next.y = b"} .. "; b = cut(b)" end}
 local function rare () return "if i == " .. pick {"at", "at", "at + 1", "at - 3"} .. " then " end
 local function stat (d, inloop)
@@ -225,9 +249,9 @@ for b = 1, NB do
   ind = "  "
   w("local a, b, c, j, k = 1, 2, 0.5, 1, 2")
   w("local p, q, o, row = vec(1, 2), vec(0.5, 1), OS[1], G[1]")
-  w("local keep, keepf")
+  w("local keep, keepf, l = nil, nil, ", pick {"{}", "W.l", "{1, 2, 3}", "{0.5, 1.5}"})
   w(R(4) == 1 and "local i = 0; while i < N do i = i + 1" or "for i = 1, N do")
-  theme = R(#tx)
+  theme = R(#tx); themes[b] = theme
   w("  k = i % 6 + 1; row = G[k] or row")
   block(0, false, R(1, 3))
   w(R(2) == 1 and "  pcall(fs[i])" or "  pcall(fs[i], p, q, o, row)")
@@ -244,12 +268,13 @@ w("local function dump () local r = {}; for i = 1, 6 do for j = 1, 7 do r[#r + 1
 w("local V0 = {}; for k, v in pairs(V) do V0[k] = v end")
 w("local vec0, h10, h20, i10, i20, cut0 = vec, h1, h2, it1, it2, cut")
 w("local function msgh (m) return show(m) .. ' | ' .. tostring(log) end")
-w("local function reset () for k in pairs(V) do V[k] = nil end; for k, v in pairs(V0) do V[k] = v end; vec, h1, h2, it1, it2, cut = vec0, h10, h20, i10, i20, cut0; setmetatable(V, nil); debug.sethook(); getmetatable(P).__index = function (t, k) up = cut(up + 1); return k == 'x' and up or nil end; G, OS, W = fresh(); log = nil end")
+w("local LIB, insert0, remove0, mtype0, unpack0 = {rawget = rawget, rawset = rawset, getmetatable = getmetatable, setmetatable = setmetatable, next = next, tostring = tostring}, table.insert, table.remove, math.type, table.unpack")
+w("local function reset () for k in pairs(V) do V[k] = nil end; for k, v in pairs(V0) do V[k] = v end; vec, h1, h2, it1, it2, cut = vec0, h10, h20, i10, i20, cut0; V.__metatable = nil; setmetatable(V, nil); debug.sethook(); for k, v in pairs(LIB) do _G[k] = v end; table.unpack = unpack0; table.insert, table.remove, math.type, insert, remove = insert0, remove0, mtype0, insert0, remove0; getmetatable(P).__index = function (t, k) up = cut(up + 1); return k == 'x' and up or nil end; G, OS, W = fresh(); log = nil end")
 for b = 1, NB do
   w("for r = 1, 6 do")
   w("  reset(); up = r; co = false; for i = 1, 170 do fs[i] = nop end; ")
   for r = 2, 6 do  -- a run for each few changes
-    for _ = 1, R(2) do w("  if r == ", r, " then fs[", R(5, 90), "] = function (p, q, o, row) ", change(), " end end") end
+    for _ = 1, R(2) do w("  if r == ", r, " then fs[", R(5, 90), "] = function (p, q, o, row) ", change(themes[b]), " end end") end
   end
   w("  ", R(4) == 1 and "collectgarbage(r % 2 == 0 and 'generational' or 'incremental')" or "")
   w("  print(r, select(2, xpcall(body", b, ", function (m) return show(m) .. ' ' .. tostring(log) end, ", R(60, 160), ", r > 2 and ", R(20, 100), " or 0, 'x', r)))")
