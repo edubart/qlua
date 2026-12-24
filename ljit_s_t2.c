@@ -326,7 +326,8 @@ T2_ID(IABS_D, x)
 /*
 ** {======================================================
 ** Compare and branch: TARGET when the condition holds (lt le eq) or
-** when it does not (nlt nle neq); CONT otherwise
+** when it does not (nlt nle neq); CONT otherwise (not by 'T2_NEXT', which
+** would copy one of two equal registers into the other)
 ** =======================================================
 */
 
@@ -338,7 +339,7 @@ T2_ID(IABS_D, x)
 #define CX_neq(a,b)	(!((a) == (b)))
 
 #define CMP_BODY(c,x,y)  \
-  { if (CX_##c(x, y)) T2_GOTO(TARGET); T2_NEXT(); }
+  { if (CX_##c(x, y)) T2_GOTO(TARGET); T2_GOTO(CONT); }
 
 #define FCMP_AB(c,a,b)	T2_STENCIL(fcmp_##c##_##a##_##b) CMP_BODY(c, F(a), F(b))
 #define FCMP_K(c,a)  \
