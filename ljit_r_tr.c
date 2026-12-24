@@ -4726,16 +4726,14 @@ static int copyinto (TR *R, int pc) {
 /* a typed load of R[a]: stencil tm_<pre>get<type>_<d><key>; 'pre': the table
    is in its slot (a), in a register (p), and known to have such items (r; x: by
    the address of its array), the field (b; f: looked for in some places) or a
-   string as key (d); 'c': the key of an array; 'el':
-   see 'items' */
+   string as key (d); 'c': the key of an array; 'el': see 'items' */
 static int typedload (TR *R, int pc, int a, int ty, int pre,
                       const char *key, const Opnd *c, int el) {
   Ref w = (el < 0) ? newslow(R, pc, 1) : ref(K_NEXT, 0);
   int d, how = 0, hash = findfb(R, pc, a, 5) != NULL;
   if (pre == 'b' &&
       !layoutchk(R, pc, fieldtab(R, R->code[pc]), key[1] - '0', bakedsite(R, pc),
-                 KEYOF(R, pc), ty, w,
-                 &how)) return 0;
+                 KEYOF(R, pc), ty, w, &how)) return 0;
   if (c != NULL && el < 0 && (!hash || luaJ_mutated("t2.hash.get")))
     newfact(R, srcof(R, GETARG_B(R->code[pc])), itemkey(R, c));
   if (R->into >= 0) a = R->into;
@@ -4871,6 +4869,20 @@ static int looked (TR *R, int pc, int how, int it) {
   return yes <= pc ? jumpback(R, yes) : fall(R, yes);
 }
 
+/* the item at 'pc', of any type, by the stencils named 'pre' and 'ks' */
+static int anyload (TR *R, int pc, int t, int pre, const char *ks, const Opnd *c, Ref w) {
+  int how = looks(R, pc, t), a = GETARG_A(R->code[pc]), it = 0;
+  if (how == 's') how = 0;
+  if (!killcopies(R, a)) return 0;
+  if (R->mode == M_EMIT) {
+    it = t1item(R, how ? stidx("tm_%clook%c%s", pre, how, ks) :
+                stidx("tm_%cgetm%s", pre, ks), pc, w);
+    if (it < 0) return 0;
+    if (c != NULL) setkey(R, it, c, -1);
+  }
+  return how ? looked(R, pc, how, it) : defmem(R, a) && fall(R, pc + 1);
+}
+
 static int lowget (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), isk = GET_OPCODE(i) == OP_GETI;
@@ -4915,20 +4927,7 @@ static int lowget (TR *R, int pc) {
   if (ty != 0)
     return typedload(R, pc, a, ty, el < 0 ? (t < 0 ? "ah"[hs] : 'p') : t < 0 ? 'r' : 'x',
                      ks, &c, el);
-  if ((fk = looks(R, pc, t)) == 's') fk = 0;
-  if (R->mode == M_EMIT) {
-    if (!killcopies(R, a)) return 0;
-    el = t1item(R, fk ? stidx("tm_%clook%c%s", t >= 0 ? 'p' : 'a', fk, ks) :
-                stidx("tm_%cget%c%s", t >= 0 ? 'p' : 'a', t >= 0 &&
-                GET_OPCODE(R->code[pc + 1]) == OP_TEST &&
-                GETARG_A(R->code[pc + 1]) == a ? 'b' : 'm', ks), pc,
-                newslow(R, pc, 0));
-    if (el < 0) return 0;
-    setkey(R, el, &c, -1);
-  }
-  if (fk) return looked(R, pc, fk, el < 0 ? 0 : el);
-  if (!defmem(R, a)) return 0;
-  return fall(R, pc + 1);
+  return anyload(R, pc, t, "ap"[t >= 0], ks, &c, newslow(R, pc, 0));
 }
 
 /* is the address of an array in a register?  ('luaJ_append' moves them) */
@@ -5510,20 +5509,14 @@ static int fieldopnd (TR *R, int pc, int a, int dst, int *t) {
 /* 't[k]' where 'k' is a short string */
 static int lowgetkey (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), c = GETARG_C(i), ty, t, how, it = 0;
+  int a = GETARG_A(i), c = GETARG_C(i), ty, t;
   char ks[24];
   if ((AOUT(R, pc)[a] & W_FUN) || TYPE(R->cur[srcof(R, c)])) return memop(R, pc);
   if (!flush1(R, c) || !fieldopnd(R, pc, GETARG_B(i), a, &t)) return 0;
   if (t < 0) return memop(R, pc);
   snprintf(ks, sizeof(ks), "_%d", t);
   if ((ty = desttype(R, pc, a)) != 0) return typedload(R, pc, a, ty, 'd', ks, NULL, -1);
-  if (!killcopies(R, a)) return 0;
-  if ((how = looks(R, pc, t)) == 's') how = 0;
-  if (R->mode == M_EMIT &&
-      (it = t1item(R, how ? stidx("tm_dlook%c_%d", how, t) : stidx("tm_dgetm_%d", t), pc,
-             newguard(R, pc, 10))) < 0) return 0;
-  if (how) return looked(R, pc, how, it);
-  return defmem(R, a) && fall(R, pc + 1);
+  return anyload(R, pc, t, 'd', ks, NULL, newguard(R, pc, 10));
 }
 
 static int lowgetfield (TR *R, int pc) {

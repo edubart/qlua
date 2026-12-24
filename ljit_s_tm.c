@@ -330,22 +330,9 @@ XLOOK(alookv_##ks, hvalue(JIT_vRB), v, K) XLOOK(alookn_##ks, hvalue(JIT_vRB), n,
 #define ALOOKR(k)	ALOOK(k, KEY(k))
 EACHI(ALOOKR)
 ALOOK(k, TM_KKEY)
-/* any value in memory; (b) if it is a boolean, its value is not read */
+/* any value in memory */
 #define PMM(ks,K,t)  \
 XLOOK(plookv_##ks##_##t, PH(t), v, K) XLOOK(plookn_##ks##_##t, PH(t), n, K)  \
-JIT_STENCIL(pgetb_##ks##_##t) {  \
-  Table *h = PH(t);  \
-  T_ARRIDX(i_, K)  \
-  if (jit_likely(i_ < h->asize) || JIT_MUTATED("t2.getb.bound")) {  \
-    lu_byte tg_ = *(cast(lu_byte*, h->array) + sizeof(unsigned) + i_);  \
-    if (jit_likely(!tagisempty(tg_)) || JIT_MUTATED("t2.getb.empty")) {  \
-      if (novariant(tg_) != LUA_TBOOLEAN && !JIT_MUTATED("t2.getb.tag"))  \
-        JIT_vRA->value_ = h->array[(lua_Integer)~i_];  \
-      settt_(JIT_vRA, tg_); JIT_NEXT(); }  \
-  }  \
-  T_COLDREGS();  \
-  { TM_TV(tv, t) T_ARRGET(&tv, t_arrkey(i_), JIT_vRA) }  \
-  T_SLOW() }  \
 JIT_STENCIL(pgetm_##ks##_##t) {  \
   StkId ra = JIT_RA;  \
   TM_TV(tv, t)  \
@@ -615,13 +602,7 @@ JIT_STENCIL(nm##_##d##_##t) {  \
 #define BLOOK(how,p,t)  \
 JIT_STENCIL(how##look##p##_##t) {  \
   Table *h = PH(t);  \
-  if (HOW_##how >= HOW_s || BK_SIZE(h)) {  \
-    char *p_ = (char *)(h)->node;  \
-    if (HOW_##how == HOW_q || jit_likely(BK_KEY(BK_AT(p_)))) {  \
-      __asm__("" : "+r"(p_));  \
-      if (HOW_##how == HOW_q || jit_likely(keyisshrstr(BK_AT(p_)))) {  \
-        lu_byte tg_ = rawtt(gval(BK_AT(p_)));  \
-        LOOK(p, h, tg_, gval(BK_AT(p_))->value_) } } }  \
+  BK_ANYH(HOW_##how, h, 1, LOOK(p, h, tg_, gval(BK_AT(p_))->value_))  \
   JIT_GOTO(X0); }
 #define BLOOKS(how,t)	BLOOK(how,v,t) BLOOK(how,n,t) BLOOK(how,s,t)
 #define BK_GET(how,h,res)  \
