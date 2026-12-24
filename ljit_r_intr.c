@@ -142,9 +142,11 @@ static const struct { char lib; const char *name; int n, c, st; } cfnintr[] = {
   {'m', "rad", 1, 0, JIT_ST_CALL__mrad}, {'m', "ult", 2, 0, JIT_ST_CALL__ult},
   {'m', "fmod", 2, 0, JIT_ST_CALL__fmod},
   {'m', "tointeger", 1, 0, JIT_ST_CALL__tointeger},
+#if !defined(LUA_RAND32)  /* (its state is another one then) */
   {'r', "random", 0, 0, JIT_ST_CALL__random0},
   {'r', "random", 1, 0, JIT_ST_CALL__random1},
   {'r', "random", 2, 0, JIT_ST_CALL__random2},
+#endif
   {'b', "tonumber", 1, 0, JIT_ST_CALL__tonumber},
   {'b', "getmetatable", 1, 0, JIT_ST_CALL__getmt},
   {'b', "rawlen", 1, 0, JIT_ST_CALL__rawlen},
