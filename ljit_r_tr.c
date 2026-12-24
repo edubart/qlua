@@ -2212,7 +2212,8 @@ static int loaditem (TR *R, int s, int ty, int known, int reg) {
 /* (EMIT) the value of 'b', a slot or upvalue, into the memory of slot 'k' */
 static int copymem (TR *R, int k, int b) {
   Item *t;
-  if (R->cur[b] & ST_REG)
+  if ((R->cur[b] & ST_REG) &&  /* (one made a float may be an integer there) */
+      (!ISCVT(R->cur[b]) || luaJ_mutated("t2.cvt.source")))
     return storeslot(R, TYPE(R->cur[b]), R->creg[b], k);
   if (!(t = item(R, b >= R->nr ? JIT_ST_tr_movup : JIT_ST_t2_movemem))) return 0;
   t->ra = SLOTS(k);
@@ -2390,7 +2391,7 @@ static void merge (TR *R, int m, const State *s) {
   TNode *N = &R->nodes[m];
   State *d = IN(R, m);
   unsigned char *F = FORCED(R, m), *A = R->tmpw;
-  int k, changed = 0, cvt = 0, virt = hasvirt(R, s) || hasvirt(R, d);
+  int k, changed = 0, virt = hasvirt(R, s) || hasvirt(R, d);
   Facts first = N->dirty == 0 ? ~(Facts)0 : 0, diff = 0;
   Facts lax = !first && luaJ_mutated("t2.fact.meet") ? ~(Facts)0 : 0;
   if (virt) memcpy(R->vsave, d, (size_t)R->ns * sizeof(State));
@@ -2418,13 +2419,7 @@ static void merge (TR *R, int m, const State *s) {
     if (up && !(n & (ST_REG | ST_OK))) n = 0;
     if ((n & ST_COPY) && SRC(n) >= R->nr && d[SRC(n)] == 0) n = 0;
     if (n != o) { d[k] = (State)n; changed = 1; }
-    cvt |= ISCVT(n);
   }
-  for (k = 0; cvt && k < R->nr; k++)
-    if ((d[k] & PENDING) && ISCVT(d[SRC(d[k])])) {
-      d[SRC(d[k])] = 0;  /* (an exit would store the float in the copy) */
-      F[SRC(d[k])] = 1; changed = 1;
-    }
   for (k = 0; k < R->ns; k++) {  /* (a loop without jumps: vectors) */
     Facts f = (N->facts[k] | first) & (R->facts[k] | lax);
     diff |= f ^ N->facts[k];
