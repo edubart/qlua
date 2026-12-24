@@ -1,0 +1,309 @@
+/*
+** $Id: ljit_s_arith.c $
+** Copy-and-patch JIT: ARITH family stencils
+** See Copyright Notice in lua.h
+**
+** Owns: ADD, SUB, MUL, MOD, POW, DIV, IDIV, BAND, BOR, BXOR, SHL,
+** SHR; ADDI, SHLI, SHRI; ADDK, SUBK, MULK, MODK, POWK, DIVK, IDIVK, BANDK,
+** BORK, BXORK; MMBIN, MMBINI, MMBINK (out of line,
+** savedpc = PC1 of the MMBIN); UNM, BNOT.  Emitter rule for the binary
+** ops followed by MMBIN*: CONT = SKIP = pc+2 (fast path), TARGET = pc+1
+** (the out-of-line MMBIN* stencil, slow path).
+** Helpers live in ljit_r_arith.c; the family has no variants (no
+** selector).  See the family author guide at the top of ljit_stencil.h.
+**
+** Semantics follow the op_arith* / op_bitwise* macros of lvm.c exactly:
+** int+int -> integer op; otherwise both 'tonumberns' -> float op;
+** otherwise the MMBIN* at pc+1 (TARGET).
+*/
+
+#define ljit_s_arith_c
+
+#include "ljit_stencil.h"
+
+
+/* helpers (ljit_r_arith.c): libm through the core's own macros */
+LUAJ_HELPER lua_Number luaJ_h_numpow (lua_State *L, lua_Number a,
+                                      lua_Number b);
+LUAJ_HELPER lua_Number luaJ_h_numidiv (lua_State *L, lua_Number a,
+                                       lua_Number b);
+LUAJ_HELPER lua_Number luaJ_h_nummod (lua_Number a, lua_Number b);
+typedef struct JitI2 { lua_Integer v; lua_Integer ok; } JitI2;
+LUAJ_HELPER JitI2 luaJ_h_flt2int (lua_Number n);
+
+
+/* integer operations of lvm.c (l_addi, ...) */
+#define ji_add(a,b)	intop(+, a, b)
+#define ji_sub(a,b)	intop(-, a, b)
+#define ji_mul(a,b)	intop(*, a, b)
+#define ji_band(a,b)	intop(&, a, b)
+#define ji_bor(a,b)	intop(|, a, b)
+#define ji_bxor(a,b)	intop(^, a, b)
+#define ji_shl(a,b)	jit_shiftl(a, b)
+#define ji_shr(a,b)	jit_shiftl(a, intop(-, 0, b))  /* luaV_shiftr */
+
+#define ji_idiv(a,b)	ar_idiv(L, ci, a, b)
+#define ji_mod(a,b)	ar_mod(L, ci, a, b)
+
+/* float operations (luai_num* of llimits.h) */
+#define jf_add(a,b)	luai_numadd(L, a, b)
+#define jf_sub(a,b)	luai_numsub(L, a, b)
+#define jf_mul(a,b)	luai_nummul(L, a, b)
+#define jf_div(a,b)	luai_numdiv(L, a, b)
+#define jf_mod(a,b)	luaJ_h_nummod(a, b)
+#define jf_pow(a,b)	luaJ_h_numpow(L, a, b)
+#define jf_idiv(a,b)	luaJ_h_numidiv(L, a, b)
+
+
+/* luaV_idiv and luaV_mod (lvm.c), the special cases through the real ones */
+#define AR_DIVISION(name,mut)  \
+static inline __attribute__((always_inline))  \
+lua_Integer ar_##name (lua_State *L, CallInfo *ci, lua_Integer m,  \
+                                                   lua_Integer n) {  \
+  if (jit_unlikely(l_castS2U(n) + 1u <= 1u) && !JIT_MUTATED(mut)) {  /* -1 or 0 */  \
+    JIT_SAVESTATE();  /* in case of division by 0 */  \
+    return luaV_##name(L, m, n);  \
+  }  \
+  return jit_##name(m, n);  \
+}
+AR_DIVISION(idiv, "t1.arith.idivzero")
+AR_DIVISION(mod, "t1.arith.modzero")
+
+
+/*
+** {======================================================
+** Binary arithmetic (op_arith / op_arithf / op_arithK / op_arithfK)
+** =======================================================
+*/
+
+/* op_arith_aux: int+int -> iop; numbers -> fop; else MMBIN (TARGET) */
+#define ARITH_AUX(v1,v2,iop,fop) {  \
+  lua_Number n1_, n2_;  \
+  if (jit_likely((ttisinteger(v1) && ttisinteger(v2)) ||  \
+                 JIT_MUTATED("t1.arith.inttype"))) {  \
+    lua_Integer i1_ = ivalue(v1); lua_Integer i2_ = ivalue(v2);  \
+    setivalue(JIT_vRA, iop(i1_, i2_));  \
+    JIT_NEXT();  \
+  }  \
+  if (jit_likely((ttisfloat(v1) && ttisfloat(v2)) ||  \
+                 JIT_MUTATED("t1.arith.flttype"))) {  /* float path */  \
+    setfltvalue(JIT_vRA, fop(fltvalue(v1), fltvalue(v2)));  \
+    JIT_NEXT();  \
+  }  \
+  if (tonumberns(v1, n1_) && tonumberns(v2, n2_)) {  \
+    setfltvalue(JIT_vRA, fop(n1_, n2_));  \
+    JIT_NEXT();  \
+  }  \
+  JIT_GOTO(TARGET); }
+
+/* op_arithf_aux: numbers -> fop; else MMBIN (TARGET) */
+#define ARITHF_AUX(v1,v2,fop) {  \
+  lua_Number n1_, n2_;  \
+  if (jit_likely(ttisfloat(v1) && ttisfloat(v2))) {  \
+    setfltvalue(JIT_vRA, fop(fltvalue(v1), fltvalue(v2)));  \
+    JIT_NEXT();  \
+  }  \
+  if (tonumberns(v1, n1_) && tonumberns(v2, n2_)) {  \
+    setfltvalue(JIT_vRA, fop(n1_, n2_));  \
+    JIT_NEXT();  \
+  }  \
+  JIT_GOTO(TARGET); }
+
+#define ARITH_RR(OP,iop,fop)  \
+JIT_STENCIL(OP) { ARITH_AUX(JIT_vRB, JIT_vRC, iop, fop) }
+
+#define ARITHF_RR(OP,fop)  \
+JIT_STENCIL(OP) { ARITHF_AUX(JIT_vRB, JIT_vRC, fop) }
+
+#define ARITH_K(OP,iop,fop)  \
+JIT_STENCIL(OP) { ARITH_AUX(JIT_vRB, JIT_KC, iop, fop) }
+
+#define ARITHF_K(OP,fop)  \
+JIT_STENCIL(OP) { ARITHF_AUX(JIT_vRB, JIT_KC, fop) }
+
+
+ARITH_RR(ADD, ji_add, jf_add)
+ARITH_RR(SUB, ji_sub, jf_sub)
+ARITH_RR(MUL, ji_mul, jf_mul)
+#if !defined(JIT_T2MODE)
+ARITH_RR(MOD, ji_mod, jf_mod)
+ARITH_RR(IDIV, ji_idiv, jf_idiv)
+ARITHF_RR(POW, jf_pow)
+#endif
+ARITHF_RR(DIV, jf_div)
+
+ARITH_K(ADDK, ji_add, jf_add)
+ARITH_K(SUBK, ji_sub, jf_sub)
+ARITH_K(MULK, ji_mul, jf_mul)
+#if !defined(JIT_T2MODE)
+ARITH_K(MODK, ji_mod, jf_mod)
+ARITH_K(IDIVK, ji_idiv, jf_idiv)
+ARITHF_K(POWK, jf_pow)
+ARITHF_K(DIVK, jf_div)
+#endif
+
+
+/* op_arithI: R[B] + sC */
+JIT_STENCIL(ADDI) {
+  TValue *v1 = JIT_vRB;
+  lua_Integer imm = (lua_Integer)JIT_S32(SC);
+  if (jit_likely(ttisinteger(v1))) {
+    setivalue(JIT_vRA, ji_add(ivalue(v1), imm));
+    JIT_NEXT();
+  }
+  if (ttisfloat(v1)) {
+    setfltvalue(JIT_vRA, jf_add(fltvalue(v1), cast_num(imm)));
+    JIT_NEXT();
+  }
+  JIT_GOTO(TARGET);
+}
+
+/* }====================================================== */
+
+
+#if !defined(JIT_T2MODE)
+/*
+** {======================================================
+** Bitwise (op_bitwise / op_bitwiseK, SHLI, SHRI)
+** =======================================================
+*/
+
+/* float -> integer conversion of 'tointegerns' (returned in rax:rdx, so
+   that no local has its address taken across the tail call) */
+static inline __attribute__((always_inline))
+int jit_flt2int (lua_Number n, lua_Integer *i) {
+  JitI2 r = luaJ_h_flt2int(n);
+  *i = r.v;
+  return r.ok;
+}
+
+/* 'tointegerns': integers inline, floats through the core */
+#define TOINT(v,i)  \
+  (jit_likely(ttisinteger(v)) ? ((i) = ivalue(v), 1) :  \
+   (ttisfloat(v) && jit_flt2int(fltvalue(v), &(i))))
+
+#define BITWISE_RR(OP,op)  \
+JIT_STENCIL(OP) {  \
+  TValue *v1 = JIT_vRB;  \
+  TValue *v2 = JIT_vRC;  \
+  lua_Integer i1, i2;  \
+  if (jit_likely(ttisinteger(v1) && ttisinteger(v2))) {  \
+    setivalue(JIT_vRA, op(ivalue(v1), ivalue(v2)));  \
+    JIT_NEXT();  \
+  }  \
+  if (TOINT(v1, i1) && TOINT(v2, i2)) {  \
+    setivalue(JIT_vRA, op(i1, i2));  \
+    JIT_NEXT();  \
+  }  \
+  JIT_GOTO(TARGET);  \
+}
+
+/* K[C] is always an integer here (lvm.c reads ivalue(v2) directly) */
+#define BITWISE_K(OP,op)  \
+JIT_STENCIL(OP) {  \
+  TValue *v1 = JIT_vRB;  \
+  lua_Integer i1;  \
+  if (TOINT(v1, i1)) {  \
+    setivalue(JIT_vRA, op(i1, ivalue(JIT_KC)));  \
+    JIT_NEXT();  \
+  }  \
+  JIT_GOTO(TARGET);  \
+}
+
+BITWISE_RR(BAND, ji_band)
+BITWISE_RR(BOR, ji_bor)
+BITWISE_RR(BXOR, ji_bxor)
+BITWISE_RR(SHL, ji_shl)
+BITWISE_RR(SHR, ji_shr)
+
+BITWISE_K(BANDK, ji_band)
+BITWISE_K(BORK, ji_bor)
+BITWISE_K(BXORK, ji_bxor)
+
+
+/* sC << R[B] */
+JIT_STENCIL(SHLI) {
+  TValue *rb = JIT_vRB;
+  lua_Integer ib;
+  if (TOINT(rb, ib)) {
+    setivalue(JIT_vRA, jit_shiftl((lua_Integer)JIT_S32(SC), ib));
+    JIT_NEXT();
+  }
+  JIT_GOTO(TARGET);
+}
+
+/* R[B] >> sC */
+JIT_STENCIL(SHRI) {
+  TValue *rb = JIT_vRB;
+  lua_Integer ib;
+  if (TOINT(rb, ib)) {
+    setivalue(JIT_vRA, jit_shiftl(ib, -(lua_Integer)JIT_S32(SC)));
+    JIT_NEXT();
+  }
+  JIT_GOTO(TARGET);
+}
+
+/* }====================================================== */
+
+
+/*
+** {======================================================
+** Metamethod fallbacks (out of line, slow path of the op at pc-1)
+** =======================================================
+*/
+
+/* any operator that may call a metamethod (ljit_r_mm.c) */
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmslow (lua_State *L, CallInfo *ci,
+                                            StkId base, void *cont);
+#define AR_MM()  \
+  { JIT_SAVESTATE();  \
+    JIT_TAILHELPER(luaJ_h_mmslow)(L, ci, base, JIT_ADDR(CONT)); }
+
+JIT_STENCIL(MMBIN) { AR_MM() }
+JIT_STENCIL(MMBINI) { AR_MM() }
+JIT_STENCIL(MMBINK) { AR_MM() }
+
+/* }====================================================== */
+
+#endif
+
+
+/*
+** {======================================================
+** Unary
+** =======================================================
+*/
+
+#if defined(JIT_T2MODE)
+#define AR_MM()	JIT_GOTO(X0);
+#endif
+
+JIT_STENCIL(UNM) {
+  TValue *rb = JIT_vRB;
+  lua_Number nb;
+  if (jit_likely(ttisinteger(rb) || JIT_MUTATED("t1.unm.inttype"))) {
+    lua_Integer ib = ivalue(rb);
+    setivalue(JIT_vRA, intop(-, 0, ib));
+    JIT_NEXT();
+  }
+  if (tonumberns(rb, nb)) {
+    setfltvalue(JIT_vRA, luai_numunm(L, nb));
+    JIT_NEXT();
+  }
+  AR_MM()
+}
+
+#if !defined(JIT_T2MODE)
+JIT_STENCIL(BNOT) {
+  TValue *rb = JIT_vRB;
+  lua_Integer ib;
+  if (TOINT(rb, ib)) {
+    setivalue(JIT_vRA, intop(^, ~l_castS2U(0), ib));
+    JIT_NEXT();
+  }
+  AR_MM()
+}
+#endif
+
+/* }====================================================== */
+
