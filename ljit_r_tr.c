@@ -431,6 +431,7 @@ typedef struct TR {
   unsigned char *pred;     /* [vn] a test of which one way is compiled: 1 the
                               next pc, 2 the jump (0: both) */
   int vn, maxvn, nctx;
+  int full;                /* no room to inline some call */
   Ctx ctx[TR_MAXCTX];
   int pop;                 /* context whose frames are pushed now */
   JitT2Ref *r; TRVer *v;
@@ -7220,13 +7221,17 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   off += va; top = off + q->maxstacksize + va;  /* ('...' may go beyond) */
   if (set && top < off + 3) top = off + 3;  /* (the arguments) */
   c = iter ? GETARG_C(R->code[call]) + 1 : mm ? 2 - set : GETARG_C(R->code[call]);
-  if (depth > 3 || R->nctx + part >= TR_MAXCTX ||
+  if (R->nctx + part >= TR_MAXCTX || R->vn + q->sizecode + 5 > R->maxvn) {
+    R->full = 1;
+    return 0;
+  }
+  if (depth > 3 ||
       (isvararg(q) && (mm || part || ((q->flag & PF_VATAB) && !luaJ_mutated("t2.varg.table")))) ||
       q->sizecode > 250 ||
       (depth > 1 && q->sizecode * depth * depth > 70 && !infor(R, pc)) ||
       (mm && !tail ? q->numparams > 2 + set : GETARG_B(R->code[pc]) == 0 ||
        ((isvararg(q) || part) && q->numparams > GETARG_B(R->code[pc]) - 1)) ||
-      top > 200 || R->vn + q->sizecode + 5 > R->maxvn)
+      top > 200)
     return 0;
   for (k = m; ; k = R->ctxof[R->ctx[k].at]) {
     if (R->ctx[k].p == q) self++;
@@ -7601,25 +7606,27 @@ static void inlineat (TR *R, int pc, int depth) {
   else if (ISINDEX(R->code[pc])) trymm(R, pc, depth);
 }
 
-/* the calls of the inner loops first: there may be too many for all */
-static void inlineall (TR *R) {
+/* 'first': the calls of the inner loops come first, for there are too many for
+   all.  (Else those before, which may tell more about what is called) */
+static void inlineall (TR *R, int first) {
   int pc, q, t, k, most = 0;
   unsigned char *nest = (unsigned char *)tmem(R, (size_t)(R->e + 1));
+  R->full = 0;
   if (nest == NULL) return;
   for (q = R->h; q <= R->e; q++) {
     OpCode op = GET_OPCODE(R->code[q]);
     if (op != OP_FORLOOP && op != OP_TFORLOOP && op != OP_JMP) continue;
-    if ((t = tgt(R, q, JIT_HOLE_TARGET)) > q || t < R->h ||
-        luaJ_mutated("t2.inl.inner")) continue;
+    if ((t = tgt(R, q, JIT_HOLE_TARGET)) > q || t < R->h) continue;
     for (pc = t; pc <= q; pc++)
       if (++nest[pc] > most) most = nest[pc];
   }
-  for (k = most; k >= 0; k--)
+  for (k = first ? most : 0; k >= 0; k--)
     for (pc = R->h; pc <= R->e; pc++)
-      if (nest[pc] - (GET_OPCODE(R->code[pc]) == OP_TFORCALL) == k) {
+      if (!first || nest[pc] - (GET_OPCODE(R->code[pc]) == OP_TFORCALL) == k) {
         inlineat(R, pc, 1);  /* (an iterator: after the call that gave it) */
         latekey(R, pc);
       }
+  R->full = R->full && most > !R->r->fun && !first && !luaJ_mutated("t2.inl.inner");
 }
 
 /* }====================================================== */
@@ -7852,11 +7859,12 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   if (r->owner->work >= T2_MAXWORK && !luaJ_mutated("t2.work")) { R->why = "too many regions"; goto done; }
   r->owner->work += (uint32_t)p->sizecode;
   R->maxvn = p->sizecode + 2 + TR_MAXINL;
+ fresh:
   PERPC(code, 1); PERPC(ctxof, 1); PERPC(retto, 1); PERPC(inl, 1); PERPC(cst, 1);
   PERPC(cfn, 1); PERPC(open, 1); PERPC(cold, 1); PERPC(ipair, 1); PERPC(pred, 1);
   for (pc = 1; pc < NBUILTIN; pc++)
     R->fns[pc] = luaJ_libfn(builtins[pc].lib, builtins[pc].name);
-  R->nctx = 1;
+  R->nctx = 1; R->nr = p->maxstacksize; R->nv = 0;
   R->ctx[0].p = p; R->ctx[0].cl = R->cl; R->ctx[0].n = p->sizecode;
   R->ctx[0].pi = luaJ_t1select(p);
   if (R->why != NULL) goto done;
@@ -7867,7 +7875,8 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->vn = p->sizecode + 2;
   for (pc = R->h; pc <= R->e; pc++) R->cold[pc] = (unsigned char)never(R, pc);
   prepare(R, R->h, R->e + 1, 0);
-  inlineall(R);
+  inlineall(R, R->full);
+  if (R->full) goto fresh;
   vslots(R);
   R->maxvn = R->vn; R->nb = R->vn - R->h;  /* (the code is complete) */
   PERPC(plan, 1); PERPC(same, 1); PERPC(lw, 4); PERPC(loop, 1); PERPC(lend, 1);
