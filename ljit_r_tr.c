@@ -2907,12 +2907,14 @@ static int fall (TR *R, int tpc) {
 */
 
 /* (MARK) a use of the register of 's'; without one, an upvalue costs much more
-   than a slot: it is copied to one each time */
+   than a slot: it is copied to one each time.  A float that a loop keeps costs
+   less: it is an operand in memory then, and never stored again */
 static void countuse (TR *R, int s) {
   if (R->mode != M_MARK) return;
   R->wwt[webfind(R, (IN(R, R->n)[s] & ST_REG) ? WIN(R, R->n, s)
                     : WOUT(R, R->n, s))] +=
-    (s >= R->nr && !ISARR(R, s) ? 4 : 2) * R->w;
+    (ISKEPT(R, s) && R->kept[s - KEPT(R)].ty == TY_FLT ? 1 :
+     s >= R->nr && !ISARR(R, s) ? 4 : 2) * R->w;
   R->gain += R->w;
 }
 
