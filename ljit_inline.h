@@ -40,6 +40,7 @@ YES int differ (const char *a, const char *b, __SIZE_TYPE__ l) {
   if (l < 4)
     return l > 0 && (DIFF(char, 0) || DIFF(char, l / 2) || DIFF(char, l - 1));
   if (l < 8) return DIFF(int, 0) || DIFF(int, l - 4);
+  _Pragma("GCC novector") _Pragma("GCC unroll 1")
   for (i = 0; i < l - 8; i += 8)
     if (DIFF(long, i)) return 1;
   return DIFF(long, l - 8);
@@ -79,6 +80,11 @@ YES int islowerchar (int c) { return islower(c); }
 struct lua_State;
 YES struct TString *internshrstr (struct lua_State *L, const char *str,
                                   __SIZE_TYPE__ l);
+/* what makes a new string is apart, so that finding one needs no frame */
+NO struct TString *createstrobj (struct lua_State *L, __SIZE_TYPE__ totalsize,
+                                 unsigned char tag, unsigned h);
+struct stringtable;
+NO void growstrtab (struct lua_State *L, struct stringtable *tb);
 
 ALSO struct TString *luaS_newlstr (struct lua_State *L, const char *str,
                                    __SIZE_TYPE__ l);
