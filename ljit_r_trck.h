@@ -507,7 +507,8 @@ static void cknolayouts (Ck *K, CkSt *S) {
     if (SETSFIELD(in) && k < (uintptr_t)K->R->nlayout) {
       const Layout *y = &K->R->layout[k];
       const void *key = fieldkey(CT(K->R, K->pc)->p, in);
-      if (y->ty == LY_GLOBAL && y->key != key && y->key2 != key &&
+      if ((y->ty == LY_GLOBAL || y->ty == LY_CLASS ||
+           (y->ty == LY_METHOD && y->nc == 0)) && y->key != key && y->key2 != key &&
           memcmp(getstr((const TString *)key), "__", 2) != 0) continue;
     }
     if (k <= MAXFACTS || (S->f[i].fn & CKITEM)) S->f[i].fn = 0;
@@ -835,9 +836,38 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     know(K, S, S->mem[ra], 0, ckfn(R, t));
     know(K, S, S->L[1][a + 1], 0, ckmethod(K, t));
   }
+  else if (IS("tr_objof")) {  /* (the fact: its metatable) */
+    ck(op == OP_SELF && S->mem[ra] == B[b], "object", ra);
+    ck(t->pc0 == (uintptr_t)gcvalue(&KT(R, K->pc)[GETARG_C(i)]), "another key", ra);
+    know(K, S, B[b], TY_TAB, 0); know(K, S, B[b], 0, (uintptr_t)t->pc1);
+  }
+  else if (!strncmp(nm, "tr_leadsto", 10)) {
+    int j;
+    ck(op == OP_SELF && S->mem[ra] == B[b], "object", ra);
+    ck(t->pc0 == (uintptr_t)gcvalue(&KT(R, K->pc)[GETARG_C(i)]), "another key", ra);
+    for (j = 0; j < R->nlayout; j++) {
+      const Layout *y = &R->layout[j];
+      if (y->ty == LY_CLASS && y->key == (void *)(uintptr_t)t->pc0 &&
+          y->cl == (void *)(uintptr_t)t->pc1 &&
+          knownfn(S, B[b], (uintptr_t)y->key2))
+        know(K, S, V_ROOM, 0, FNLAYOUT + (uintptr_t)j);
+    }
+  }
   else if (IS("tr_setcl")) {
+    int j;
     s = R->inl[K->pc];
     ck(op == OP_SELF, "method", ra);
+    for (j = 0; j < R->nlayout; j++) {  /* its class leads to the method */
+      const Layout *y = &R->layout[j];
+      if (y->ty == LY_CLASS && y->key == gcvalue(&KT(R, K->pc)[GETARG_C(i)]) &&
+          y->cl == (void *)(uintptr_t)t->pc1 &&
+          knownfn(S, B[b], (uintptr_t)y->key2) &&
+          knownfn(S, V_ROOM, FNLAYOUT + (uintptr_t)j))
+        know(K, S, B[b], 0, ckmethod(K, t));
+    }
+    for (j = 0; j < S->nf; j++)  /* (it held for this name only) */
+      if (S->f[j].v == B[b] && S->f[j].fn > FNLAYOUT + MAXFACTS &&
+          !(S->f[j].fn & CKITEM)) S->f[j].fn = 0;
     ck(knownfn(S, B[b], ckmethod(K, t)), "method not checked", b);
     ck(ra == a, "method", ra);
     if (s) {  /* the function does not run: its slots keep what they have */

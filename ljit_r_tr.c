@@ -229,7 +229,8 @@ typedef uint64_t Facts;
 #define LY_ITEM		6
 #define LY_GLOBAL	7
 #define LY_TPL		8
-#define LY_ROOM		9	/* (and the next ones: + depth) */
+#define LY_CLASS	9
+#define LY_ROOM		10	/* (and the next ones: + depth) */
 typedef struct Layout {
   uint32_t nc; int ty; const void *key, *key2; const LClosure *cl;
 } Layout;
@@ -993,6 +994,15 @@ static const void *fieldkey (const Proto *p, Instruction i) {
   return gcvalue(&p->k[SETSFIELD(i) ? GETARG_B(i) : GETARG_C(i)]);
 }
 
+/* the value of the string 'k' in 't', or NULL; '*nc': its node, as in the
+   inline caches */
+static const TValue *nodeof (Table *t, const void *k, uint32_t *nc) {
+  const TValue *v = luaH_Hgetshortstr(t, (TString *)k);
+  if (isempty(v)) return NULL;
+  *nc = (uint32_t)((char *)v - (char *)t->node) << 8 | t->lsizenode;
+  return v;
+}
+
 /*
 ** The node the site's inline cache names, when it has seen one layout only:
 ** immediates for the b* stencils; or 0: it gets the code of tier 1.  When the
@@ -1002,24 +1012,35 @@ static const void *fieldkey (const Proto *p, Instruction i) {
 ** node, else each would cost a version.  (Not so for a field of a global, as in
 ** 'math.floor': there may be another library by now, and the last one counts)
 */
+static int fieldtab (TR *R, Instruction i);
 static uint32_t bakedsite (TR *R, int pc) {
   Ctx *c = CT(R, pc);
   const uint32_t *nc = (const uint32_t *)(uintptr_t)
     luaJ_t1hole(R->L, c->p, pc - c->start, JIT_HOLE_NCACHE);
-  uint32_t old = nc[SETSFIELD(R->code[pc]) ? 1 : 3];
-  int k, ok = (old == 0 || old == nc[0]) ||
+  uint32_t old = nc[SETSFIELD(R->code[pc]) ? 1 : 3], now = nc[0];
+  int k, live = 0, ok = (old == 0 || old == nc[0]) ||
               (GET_OPCODE(R->code[pc]) == OP_GETFIELD && pc > c->start &&
                GET_OPCODE(R->code[pc - 1]) == OP_GETTABUP &&
                !luaJ_mutated("t2.lib.newer"));
   if (findfb(R, pc, GETARG_A(R->code[pc]), 3) != NULL) return 0;
+  if (!ok && R->ctxof[pc] && (SETSFIELD(R->code[pc]) ||
+                              GET_OPCODE(R->code[pc]) == OP_GETFIELD)) {
+    /* an inlined function sees objects of several layouts, but here perhaps
+       those of one: that of the object there now */
+    const TValue *t = specval(R, pc, fieldtab(R, R->code[pc]), 0, &k);
+    if (t != NULL && ttistable(t) &&
+        nodeof(hvalue(t), fieldkey(c->p, R->code[pc]), &now) != NULL)
+      ok = live = 1;
+  }
   for (k = 0; k < R->v->nfb; k++) {
     const TRFb *f = &R->v->fb[k];
-    if (f->nc == nc[0] && f->key == fieldkey(c->p, R->code[pc]) &&
+    if ((live ? f->nc != 0 && (lu_byte)f->nc == (lu_byte)now :
+         f->nc == now && f->key == fieldkey(c->p, R->code[pc])) &&
         (f->ty == TY_ANY || f->ty >= FB_RUNS)) return 0;
     if (f->nc != 0 && (lu_byte)f->nc == (lu_byte)old &&
         (lu_byte)old != (lu_byte)nc[0] && !luaJ_mutated("t2.node.moved")) ok = 1;
   }
-  return ok ? nc[0] : 0;
+  return ok ? now : 0;
 }
 
 /* the kind of code for the instruction at 'pc', its operands having the
@@ -1668,36 +1689,53 @@ static int knowsmore (TR *R, const State *s, int n) {
   return 0;
 }
 
+/* checks of methods and classes in 'f', of what stays in slot 's' in loop 'h' */
+static Facts lasting (TR *R, int h, int s, Facts f) {
+  int i, pc, lo, hi;
+  for (i = 0; i < R->nlayout; i++)
+    if (R->layout[i].ty != LY_METHOD && R->layout[i].ty != LY_CLASS) f &= ~FACT(i);
+  for (pc = R->h; pc < R->vn && f != 0; pc++) {
+    if (!inr(R, pc) || R->loop[pc] != h) continue;
+    wrslots(R, pc, &lo, &hi);
+    if (s >= lo && s < hi) f = 0;
+  }
+  return f;
+}
+
 /* An iteration of loop 'h' that is not a steady one ends: does it lack the check
    of a method, of an object that stays in its slot, that others made ('want')?
    Then the next one is not steady either, so that a method called behind a
    condition is looked up once.  What is wanted has to be known from the start:
    when it grows, and the steady node 'm' exists, the analysis begins again */
 static int lacks (TR *R, int h, int m) {
-  Facts all = 0, f = 0;
-  int s, i, pc, lo, hi;
-  for (s = 0; s < R->nr; s++) all |= R->facts[s];
-  for (i = 0; i < R->nlayout; i++)
-    if (R->layout[i].ty == LY_METHOD) f |= FACT(i);
-  f &= all & ~R->want[h];
-  if (R->mode == M_ANALYZE && f != 0) {
-    for (s = 0; s < R->nr; s++) {
-      Facts x = R->facts[s] & f;
-      for (pc = R->h; pc < R->vn && x != 0; pc++) {
-        if (!inr(R, pc) || R->loop[pc] != h) continue;
-        wrslots(R, pc, &lo, &hi);
-        if (s >= lo && s < hi) x = 0;
-      }
-      if (x != 0 && m >= 0) R->again = 1;
-      R->want[h] |= x;
+  Facts all = 0, f;
+  int s;
+  for (s = 0; s < R->ns; s++) all |= R->facts[s];
+  for (s = 0; s < R->ns && R->mode == M_ANALYZE; s++)
+    if ((f = lasting(R, h, s, R->facts[s] & ~R->want[h])) != 0) {
+      if (m >= 0) R->again = 1;
+      R->want[h] |= f;
     }
-  }
   return (R->want[h] & ~all) != 0;
+}
+
+/* The ways through a counted loop meet at its FORLOOP, at node 'n': when some
+   lack such a check, they have to be told apart there, not after it */
+static void waysmeet (TR *R, int h, int tpc, int n) {
+  int s;
+  if (GET_OPCODE(R->code[tpc]) != OP_FORLOOP || R->mode != M_ANALYZE || n < 0) return;
+  for (s = 0; s < R->ns; s++)
+    if (lasting(R, h, s, R->facts[s] ^ R->nodes[n].facts[s])) {
+      R->lhead[h] = tpc; R->again = 1;
+      return;
+    }
 }
 
 /* the node of 'tpc' for state 's' */
 static int route (TR *R, int tpc, const State *s) {
   int *v = &R->nodeof[(tpc - R->h) * TR_PCNODES], h = R->loop[tpc];
+  if (h >= 0 && h == R->loop[R->nodes[R->n].pc] && tpc != R->lhead[h])
+    waysmeet(R, h, tpc, v[R->nodes[R->n].steady]);
   if (h >= 0 && h == R->loop[R->nodes[R->n].pc] &&
       (R->nodes[R->n].steady || (tpc == R->lhead[h] && !lacks(R, h, v[1])))) {
       /* (only its end jumps there) */
@@ -2487,7 +2525,8 @@ static void keyset (TR *R, const void *k) {
   for (i = 0; i < R->nlayout; i++) {
     const Layout *y = &R->layout[i];
     if (y->ty == LY_TPL) keep |= FACT(i);  /* (not that table) */
-    if (k != NULL && y->ty == LY_GLOBAL && ((y->key != k && y->key2 != k) ||
+    if (k != NULL && (y->ty == LY_GLOBAL || y->ty == LY_CLASS ||
+                      (y->ty == LY_METHOD && y->nc == 0)) && ((y->key != k && y->key2 != k) ||
                                luaJ_mutated("t2.fact.name"))) keep |= FACT(i);
   }
   for (i = 0; i < R->ns; i++) R->facts[i] &= keep;
@@ -3110,10 +3149,66 @@ static int lowret (TR *R, int pc) {
   return fall(R, R->retto[pc]);
 }
 
+/* The check of a method in two parts: slot 'b' has an object without the key,
+   whose metatable is that of the object seen; and this metatable leads to the
+   closure 'cl', which is a fact of its own, for all objects.  Returns -1 for
+   the usual way: objects of several classes */
+static int classchk (TR *R, int pc, int b, const LClosure *cl) {
+  const TValue *key = &KT(R, pc)[GETARG_C(R->code[pc])], *o;
+  int a = GETARG_A(R->code[pc]), ty, k, m, it;
+  if (findfb(R, pc, a, 4) != NULL ||
+      (o = specval(R, pc, b, 0, &ty)) == NULL || !ttistable(o) ||
+      hvalue(o)->metatable == NULL ||
+      !isempty(luaH_Hgetshortstr(hvalue(o), tsvalue(key)))) return -1;
+  k = layoutcl(R, 0, gcvalue(key), hvalue(o)->metatable, LY_CLASS, cl);
+  if (k >= MAXFACTS) return -1;
+  if ((m = memof(R, b)) < 0) return 0;
+  if (R->mode == M_EMIT) {
+    Ref x = newexit(R, EX_GUARD, pc, pc, a, 4);
+    if (!exititem(R, it = slotitem(R, JIT_ST_tr_objof, m), x)) return 0;
+    R->items[it].pc0 = (uint64_t)(uintptr_t)gcvalue(key);
+    R->items[it].pc1 = (uint64_t)(uintptr_t)hvalue(o)->metatable;
+    if (!hasfact(R, ROOM(R), k)) {
+      const TValue *v = NULL;
+      Table *t = hvalue(o);
+      uint32_t n[3] = {0, 0, 0};
+      uint64_t proto;
+      int d = 0;  /* tables up to the method, 1 or 2, where the names are now */
+      while (v == NULL && d < 2 && t->metatable != NULL &&
+             (v = nodeof(t->metatable, G(R->L)->tmname[TM_INDEX], &n[d])) &&
+             ttistable(v)) {
+        d++; v = nodeof(t = hvalue(v), gcvalue(key), &n[2]);
+      }
+      if (v == NULL || !ttisLclosure(v)) d = 0;
+      it = slotitem(R, d == 1 ? JIT_ST_tr_leadsto1 : d == 2 ?
+                       JIT_ST_tr_leadsto2 : JIT_ST_tr_leadsto, m);
+      if (!exititem(R, it, x)) return 0;
+      if (d > 0) {
+        Item *i = &R->items[it];
+        i->baked = 2;
+        i->bn[0] = n[0] >> 8; i->bn[1] = n[0] & 0xff;
+        i->noff = n[1] >> 8; i->nlsz = n[1] & 0xff;
+        i->bn[2] = n[2] >> 8; i->bn[3] = n[2] & 0xff;
+      }
+      R->items[it].pc0 = (uint64_t)(uintptr_t)gcvalue(key);
+      R->items[it].pc1 = (uint64_t)(uintptr_t)cl;
+      proto = (uint64_t)(uintptr_t)cl->p;
+      if ((R->items[it].kc = poolk(R, &proto, 1)) < 0) return 0;
+    }
+  }
+  if (R->cur[srcof(R, b)] == 0) R->cur[srcof(R, b)] = TY_TAB;
+  newfact(R, ROOM(R), k);
+  return 1;
+}
+
 static int lowself (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), b = GETARG_B(i), m;
+  int a = GETARG_A(i), b = GETARG_B(i), m, k = -1;
   const LClosure *cl = methodof(R, pc, &m);
+  if (cl != NULL && R->inl[pc] == 0 && !hasfact(R, srcof(R, b), m)) {
+    if ((k = classchk(R, pc, b, cl)) == 0) return 0;
+    if (k > 0) newfact(R, srcof(R, b), m);
+  }
   if (cl == NULL || !hasfact(R, srcof(R, b), m)) {
     if (R->inl[pc] == 0) return memop(R, pc);
     return lowmm(R, pc);

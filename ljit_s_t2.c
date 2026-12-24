@@ -633,6 +633,81 @@ T2_STENCIL(tr_setcl) {
   TValue *v = JIT_vRA;
   v->value_.gc = (GCObject *)JIT_U64(PC1); settt_(v, ctb(LUA_VLCL));
   T2_NEXT(); }
+/* the node of string 'k' in table 't', or NULL */
+#define TR_FIND(n,t,k)  \
+  for (n = gnode(t, lmod(gco2ts(k)->hash, sizenode(t)));  \
+       !(keyval(n).gc == (k) && keyisshrstr(n));  \
+       n += gnext(n)) if (gnext(n) == 0) { n = NULL; break; }
+/* R[A] is a table with metatable PC1 that has no string PC0 */
+T2_STENCIL(tr_objof) {
+  const TValue *o = JIT_vRA;
+  GCObject *key = (GCObject *)JIT_U64(PC0);
+  const Node *n;
+  if (jit_unlikely(!ttistable(o)) && !JIT_MUTATED("t2.class.table")) T2_GOTO(X0);
+  if (jit_unlikely((uint64_t)(uintptr_t)hvalue(o)->metatable != JIT_U64(PC1)) &&
+      !JIT_MUTATED("t2.class.other")) T2_GOTO(X0);
+  TR_FIND(n, hvalue(o), key)
+  if (jit_unlikely(n != NULL) && !JIT_MUTATED("t2.class.own")) T2_GOTO(X0);
+  T2_NEXT(); }
+/* its metatable leads to the closure PC1 for this key: with '__index' in the
+   node A, K of the metatable and the key in the node BX, AX of that table (1);
+   over one more table, whose metatable has '__index' in the node B, C (2); or
+   over any number of them */
+typedef uint16_t __attribute__((may_alias)) tr_u16a;
+#define TR_AT(n,t,o,sz,k,vt)  \
+  if (jit_unlikely(!JIT_EQ8((t)->lsizenode, sz)) &&  \
+      !JIT_MUTATED("t2.class.size")) T2_GOTO(X0);  \
+  n = (const Node *)((char *)(t)->node + JIT_U32(o));  \
+  if (jit_unlikely(keyval(n).gc != (k)) && !JIT_MUTATED("t2.class.key"))  \
+    T2_GOTO(X0);  \
+  if (jit_unlikely(*(const tr_u16a *)(const void *)&(n)->u.tt_ !=  \
+      ((ctb(LUA_VSHRSTR) << 8) | ctb(vt))) && !JIT_MUTATED("t2.class.tag"))  \
+    T2_GOTO(X0);
+/* the closure expected, of the Proto K (its address may be another's by now) */
+#define TR_ISM(v)	((uint64_t)(uintptr_t)gcvalue(v) == JIT_U64(PC1) &&  \
+	(clLvalue(v)->p == *(Proto *const *)(const void *)&JIT_DATA(KC) ||  \
+	 JIT_MUTATED("t2.class.proto")))
+#define TR_LEADSTO(nm,parent)  \
+T2_STENCIL(nm) {  \
+  GCObject *key = (GCObject *)JIT_U64(PC0);  \
+  GCObject *index = obj2gco(G(L)->tmname[TM_INDEX]);  \
+  const Table *t = hvalue(JIT_vRA)->metatable;  \
+  const Node *n;  \
+  TR_AT(n, t, A, K, index, LUA_VTABLE)  \
+  t = hvalue(gval(n));  \
+  parent  \
+  TR_AT(n, t, BX, AX, key, LUA_VLCL)  \
+  if (jit_unlikely(!TR_ISM(gval(n))) && !JIT_MUTATED("t2.class.method"))  \
+    T2_GOTO(X0);  \
+  T2_NEXT(); }
+TR_LEADSTO(tr_leadsto1, )
+TR_LEADSTO(tr_leadsto2,
+  TR_FIND(n, t, key)
+  if (jit_unlikely(n != NULL) && !JIT_MUTATED("t2.class.lacks")) T2_GOTO(X0);
+  t = t->metatable;
+  if (jit_unlikely(t == NULL) && !JIT_MUTATED("t2.class.nomt")) T2_GOTO(X0);
+  TR_AT(n, t, B, C, index, LUA_VTABLE)
+  t = hvalue(gval(n));)
+T2_STENCIL(tr_leadsto) {
+  GCObject *key = (GCObject *)JIT_U64(PC0);
+  GCObject *index = obj2gco(G(L)->tmname[TM_INDEX]);
+  const Table *t = hvalue(JIT_vRA);
+  for (;;) {
+    const Node *n;
+    t = t->metatable;
+    if (jit_unlikely(t == NULL) && !JIT_MUTATED("t2.class.end")) T2_GOTO(X0);
+    TR_FIND(n, t, index)
+    if ((jit_unlikely(n == NULL) || jit_unlikely(!ttistable(gval(n)))) &&
+        !JIT_MUTATED("t2.class.index")) T2_GOTO(X0);
+    t = hvalue(gval(n));
+    TR_FIND(n, t, key)
+    if (n != NULL) {
+      if (jit_unlikely(!ttisLclosure(gval(n)) || !TR_ISM(gval(n))) &&
+          !JIT_MUTATED("t2.class.far")) T2_GOTO(X0);
+      T2_NEXT();
+    }
+  }
+}
 /* the '__index' function, of Proto PC0, of the table in slot RB, which does not
    have the string PC1; B, C: the node of '__index' in the metatable, as in
    the baked accesses (ljit_s_tm.c).  To slot RA, and the key two slots on */
