@@ -363,7 +363,7 @@ typedef struct Ctx {
    address is forgotten ('newvalues').  And after those: the table, in a
    register, that upvalue 'upvof' has of the closure in slot 'arrof' (see
    'lowgetglob').  Then two of an item of that table, see 'carry' */
-#define NARR	2
+#define NARR	6
 #define NUPT	4
 #define NCARRY	2
 #define NKEPT	8
