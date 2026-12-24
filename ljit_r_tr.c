@@ -4980,7 +4980,8 @@ static int inlinefns (TR *R, int pc, int depth) {
 static void trycall (TR *R, int pc, int depth) {
   Instruction i = R->code[pc], next = R->code[pc + 1];
   if (GETARG_B(i) == 0) return;
-  if (GETARG_C(i) == 0 && GET_OPCODE(next) == OP_CALL && GETARG_B(next) == 0) {
+  if (GETARG_C(i) == 0 && GETARG_B(next) == 0 &&
+      (GET_OPCODE(next) == OP_CALL || GET_OPCODE(next) == OP_TAILCALL)) {
     /* 'f(x, g(y))': as in 'closeopen', a call for one result, when that is what
        the function gives on every way ('inlinefn') */
     SETARG_C(R->code[pc], 2);
