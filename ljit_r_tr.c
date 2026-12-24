@@ -6553,6 +6553,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   /* a loop with much code inlined gains little from this, and large regions
      get few versions */
   if (!part && (hasloop & 2) && R->vn - X->start > 70) goto no;
+  if (hasloop && mm && MMREGK(R->code[call])) goto no;
   do {  /* give up as soon as no way returns any more */
     d = 0;
     for (k = q->sizecode - 1; part && k >= 0; k--) {
