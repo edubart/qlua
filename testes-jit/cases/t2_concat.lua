@@ -2,7 +2,7 @@
 -- also in small functions, which are inlined.  A long result, an
 -- empty string between others, an object with '__concat' and an error go to
 -- tier 1, and a loop that has them often gets a version that does so at once.
--- decide: compiled 19, rejected 0;
+-- decide: compiled 18, rejected 0;
 local function key (x, y) return x .. "," .. y end
 -- (more than 30 instructions: called)
 local function long (x, y)
