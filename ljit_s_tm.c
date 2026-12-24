@@ -248,7 +248,7 @@ JIT_STENCIL(grow_##nm) {  \
   T_COLDREGS();  \
   v = (const TValue *)JIT_U64(PC0);  \
   if (v == NULL) v = JIT_vRB;  \
-  T2_KEEP(done = luaJ_append(L, JIT_vRA, key, v, (int)JIT_U32(CALLST)))  \
+  T2_KEEP(done = luaJ_append(L, JIT_vRA, key, v, 1))  \
   if (done) JIT_GOTO(TARGET);  \
   JIT_NEXT(); }
 #define GROWKEY	((const TValue *)JIT_PLUS(base, A))
