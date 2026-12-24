@@ -814,6 +814,10 @@ static void ckway (Ck *K, const CkSt *S, int to) {
   int a = GETARG_A(i), ty, is = S->is;
   Val x = S->L[0][a + 1];
   if (K->n < 0) return;
+  if (GET_OPCODE(i) == OP_EQK && (is == 1 || is == 2)) {  /* ('tr_eqshr') */
+    ck(to == wayof(R, K->pc, is == 1), "goes the other way", to);
+    return;
+  }
   if ((GET_OPCODE(i) == OP_TEST || GET_OPCODE(i) == OP_EQK) && !S->t1call && !is) {
     int t = GET_OPCODE(i) == OP_TEST;  /* (no code tests it) */
     const TValue *k = &KT(R, K->pc)[GETARG_B(i)];
@@ -1120,10 +1124,12 @@ static void cktab (Ck *K, CkSt *S, CkSt *J, const Item *t, const char *nm) {
   }
   if (ty || m == 'n' || m == 'q') p = strchr(p, '_') + 1;
   if (!fld) {
-    ck(*p == 'k' ? K->R->pool[t->kc] == (uint64_t)key
+    if (nm[0] == 'd')  /* a string, in its slot */
+      ck(op == OP_GETTABLE && S->mem[c] == B[c], "key", c);
+    else ck(*p == 'k' ? K->R->pool[t->kc] == (uint64_t)key
                  : (ckoff(ckopnd(K, S, t, TY_INT, p), t->ko) | 2) == (Bk[key] | 2),
        "key", key);
-    p += (p[1] == '_') ? 2 : 1;
+    if (nm[0] != 'd') p += (p[1] == '_') ? 2 : 1;
   }
   if (nm[0] == 'x') ck(REG(TY_INT, p) == ckarr(B[tab]), "array", tab);
   else ck((*p ? ckopnd(K, S, t, TY_TAB, p) :
@@ -1743,6 +1749,15 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck((op == OP_SELF && S->mem[ra] == B[b]) ||
        (op == OP_CALL && S->mem[ra] == B[a + 1]), "string", ra);
     know(K, S, S->mem[ra], 0, FNSTR);
+  }
+  else if (IS("tr_isshr")) {
+    ck(op == OP_EQK && S->mem[ra] == B[a], "string", ra);
+    know(K, S, S->mem[ra], 0, LAYOF(R, 0));
+  }
+  else if (IS("tr_eqshr")) {
+    ck(op == OP_EQK && S->mem[ra] == B[a] && knownfn(S, S->mem[ra], LAYOF(R, 0)) &&
+       t->pc0 == (uint64_t)(uintptr_t)tsvalue(&KT(R, K->pc)[b]), "string", ra);
+    S->is = 1; J->is = 2;
   }
   else if (IS("tr_strlib")) {
     ck(op == OP_SELF && t->pc0 == SELFKEY, "another key", ra);

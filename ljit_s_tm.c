@@ -882,6 +882,34 @@ EACHI(PF_T)
   BKNUM(t) BKQ(t) T2_FD(BKPUTF,t) BKPUTF(t,7) T2_IR(BKPUTI,t)
 EACHI(BK_T)
 
+/* the value of the string in slot RC, of any type or a typed one */
+#define DGET(nm,t,use)  \
+JIT_STENCIL(nm##_##t) {  \
+  Table *h = PH(t);  \
+  const TValue *rc = JIT_vRC;  \
+  if (jit_likely(ttisshrstring(rc)) || JIT_MUTATED("t2.dget.str")) {  \
+    const TValue *v = t_hgetstr(h, tsvalue(rc));  \
+    use }  \
+  JIT_GOTO(X0); }
+#define DGETM  \
+  if (jit_likely(v != NULL && !isempty(v))) { setobj(L, JIT_vRA, v); JIT_NEXT(); }  \
+  if (h->metatable == NULL || JIT_MUTATED("t2.dget.meta")) {  \
+    setnilvalue(JIT_vRA); JIT_NEXT(); }
+#define DTYPE(tag,ASSIGN)  \
+  if (jit_likely(v != NULL) && (jit_likely(rawtt(v) == (tag)) ||  \
+      JIT_MUTATED("t2.dget.tag"))) { ASSIGN; JIT_NEXT(); }
+#define DLOOK(how)  \
+  if (v != NULL) { LOOK(how, h, rawtt(v), 0) }  \
+  else if (h->metatable == NULL || JIT_MUTATED("t2.dget.meta")) JIT_GOTO(TARGET);
+#define DGI(t,d)  \
+  DGET(dgeti_##d, t, DTYPE(LUA_VNUMINT, I(d) = ivalue(v)))  \
+  DGET(dgett_##d, t, DTYPE(ctb(LUA_VTABLE), I(d) = (lua_Integer)(uintptr_t)gcvalue(v)))
+#define DG_T(t)  \
+  DGET(dgetm, t, DGETM) DGET(dlookv, t, DLOOK(v)) DGET(dlookn, t, DLOOK(n))  \
+  DGET(dgetf_7, t, DTYPE(LUA_VNUMFLT, F(7) = fltvalue(v)))  \
+  T2_IR(DGI,t)
+EACHI(DG_T)
+
 /* a field of tables of several layouts: at the nodes of the site's inline cache
    (tier 1's), where there must be a value; of type 'tagv', if typed */
 #define FG_WAY(c,ok,use)  \
