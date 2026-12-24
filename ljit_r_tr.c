@@ -3297,14 +3297,22 @@ static int minmax (TR *R, int m, int ty, int d, const Opnd *o, int n) {
 /* a builtin at 'pc': its real call would neither allocate a CallInfo (after
    those of the callees around it) nor grow the stack ('precallC').  Holds until
    the next bridge, for all that need no more: a fact of the pseudo-slot ROOM.
+   What the next ones need too, up to the first branch, is checked with it.
    (Not for all of the region at once: what one that never runs would need
    might be missing for ever) */
 static int builtinroom (TR *R, int pc, int top, Ref w) {
   int d = CT(R, pc)->depth;
-  int k, it;
+  int k, it, n, t[2];
   for (k = 0; k < R->nlayout; k++)
     if (hasfact(R, ROOM(R), k) && ((R->layout[k].ty >= LY_ROOM + d &&
         (int)R->layout[k].nc >= top) || luaJ_mutated("t2.bi.room"))) return 1;
+  for (n = 0; n < 200 && succs(R, pc, t) == 1 && inr(R, t[0]); n++) {
+    pc = t[0]; k = R->plan[pc];
+    if (k == P_BRIDGE || k == P_COLD) break;
+    if (k != P_MATH && k != P_MIXMM && k != P_ASSERT) continue;
+    if (CALLTOP(R, pc) > top) top = CALLTOP(R, pc);
+    if (CT(R, pc)->depth > d) d = CT(R, pc)->depth;
+  }
   newfact(R, ROOM(R), layoutof(R, (uint32_t)top, R, LY_ROOM + d));
   if (R->mode != M_EMIT) return 1;
   it = newitem(R, stidx("t2_room_%d", d + 1));
