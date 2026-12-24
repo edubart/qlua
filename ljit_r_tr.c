@@ -318,6 +318,7 @@ typedef struct Ctx {
   int va;              /* of a function with '...': its frame is that far above
                           the one that the call made */
   int dup;             /* the caller again, for the real call ('inlinefn') */
+  int src;             /* the slot (+ 1) that its closure is copied from, or -1 */
   int nups;            /* upvalues that are slots of the region's function: */
   struct { short b, slot; } ups[MAXUPS];  /* ('upslots') */
 } Ctx;
@@ -420,6 +421,8 @@ typedef struct TR {
   int upt;                        /* the pseudo-slot for this GETTABUP, or -1 */
   short arrof[NPSEUDO];           /* a slot, or -1 */
   unsigned char upvof[NPSEUDO];
+  int upsrc;                      /* 'upslot1': its closure's slot */
+  int upfn;                       /* may an upvalue get another function? */
   int cget, cset, cend;           /* see 'carry'; cend 0: there is none */
   int bitop, bidep;               /* see 'builtinroom' */
   int nkept, nroom;               /* values that stay in a loop, slots for them */
@@ -2341,8 +2344,10 @@ static Facts newvalues (TR *R, int lo, int hi) {
   if (luaJ_mutated("t2.item.key")) f = 0;
   forget(R, f);
   for (s = 0; s < R->narr && !luaJ_mutated("t2.arr.slot"); s++)
-    if (R->arrof[s] >= lo && R->arrof[s] < hi)
-      R->cur[ARRS(R) + s] = 0, R->facts[ARRS(R) + s] = 0;
+    if (R->arrof[s] >= lo && R->arrof[s] < hi) {
+      if (R->arrof[s] < R->nr) R->cur[ARRS(R) + s] = 0;  /* (else 'forgetupv') */
+      R->facts[ARRS(R) + s] = 0;
+    }
   for (s = lo; s < hi && s < R->ns; s++) R->facts[s] = 0;
   return f;
 }
@@ -2398,7 +2403,8 @@ static int knowsmore (TR *R, const State *s, int n) {
   }
   for (; k < R->ns; k++)  /* (globals) */
     if ((R->facts[k] & ~R->nodes[n].facts[k]) ||
-        (R->cend && k == CARRY(R) + 1 && s[k] && !d[k])) return 1;
+        (((R->cend && k == CARRY(R) + 1) ||
+          (ISARR(R, k) && (A[k] & W_NUM) && k < CARRY(R))) && s[k] && !d[k])) return 1;
   return 0;
 }
 
@@ -3349,6 +3355,7 @@ static int bridge (TR *R, int pc) {
   Instruction i = R->code[pc];
   int s, it = -1, self = 0;
   Proto *q = NULL;  /* the function called, if it is known */
+  if (R->ctxof[pc]) R->upfn = 1;
   for (s = R->ctxof[pc]; s != 0; s = R->ctx[s].parent) {
     if (R->ctx[s].mm && !luaJ_mutated("t2.mm.bridge")) {
       /* what the bridge calls may yield, which makes the frame of the
@@ -3555,7 +3562,7 @@ static int memop (TR *R, int pc) {
   }
   if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK))) R->cur[v] = ST_OK;
   for (s = lo; s < hi && s < R->nr; s++) R->cur[s] = 0;
-  if (op == OP_SETUPVAL) forgetupv(R);
+  if (op == OP_SETUPVAL) { forgetupv(R); R->upfn = 1; }
   if (op == OP_CALL && setsitem(R, pc) &&
       !luaJ_mutated("t2.tab.items")) {  /* another item, or none */
     noitems(R, -1); forget(R, R->itemf);
@@ -4345,7 +4352,7 @@ static int lowget (TR *R, int pc) {
 /* is the address of an array in a register?  ('luaJ_append' moves them) */
 static int keepsarr (TR *R) {
   int k, n = 0;
-  for (k = 0; k < R->narr; k++) n |= R->cur[ARRS(R) + k] & ST_REG;
+  for (k = 0; k < R->narr && k < NARR; k++) n |= R->cur[ARRS(R) + k] & ST_REG;
   return n && !luaJ_mutated("t2.grow.arr");
 }
 
@@ -4989,15 +4996,48 @@ static int lowgetupval (TR *R, int pc) {
   return lowmove(R, pc, a, v);
 }
 
+/* the pseudo-slot for upvalue 'b' of the inlined closure that runs at 'pc', in slot
+   's' or a copy of that where the call got it from ('src': a number stored to an
+   upvalue does not make that another function); or -1 */
+static int upslot1 (TR *R, int pc, int s, int b) {
+  int k, src = CT(R, pc)->src - 1;
+  if (src >= 0 && (src < R->nr || !R->upfn || luaJ_mutated("t2.upv.newfn"))) s = src;
+  R->upsrc = s;
+  for (k = NARR; k < R->narr && k < NARR + NUPT && R->arrof[k] >= 0; k++)
+    if (R->arrof[k] == s && R->upvof[k] == b) return ARRS(R) + k;
+  return -k;
+}
+/* the same, or a new one, which loop 'h' (-2: all) wants for 'want' */
+static int upslot (TR *R, int pc, int b, int want, int h) {
+  int k;
+  if (R->narr <= NARR) return -1;
+  k = upslot1(R, pc, srcof(R, CT(R, pc)->off - 1), b);
+  if (k >= 0) return k;
+  if (-k == NARR + NUPT || !want || R->mode != M_ANALYZE) return -1;
+  k = -k;
+  R->arrof[k] = (short)R->upsrc; R->upvof[k] = (unsigned char)b;
+  for (pc = R->h; pc < R->vn; pc++)
+    if (inr(R, pc) && (h == -2 || R->loop[pc] == h))
+      AIN(R, pc)[ARRS(R) + k] = AOUT(R, pc)[ARRS(R) + k] = (unsigned char)want;
+  return ARRS(R) + k;
+}
+
 /* GETUPVAL of an inlined callee: its closure is in the slot before its
-   frame; when the upvalue is a slot of the region's frames, tier 1 goes on */
+   frame; when the upvalue is a slot of the region's frames, tier 1 goes on.  A
+   number stays in a register for the next turns of the loop */
 static int lowgetupval_c (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), f = CT(R, pc)->off - 1, d = 0;
   Item *t;
   Ref w;
-  int ty = desttype(R, pc, a);
+  int ty = desttype(R, pc, a), k = -1, r;
   if (ty == TY_TAB) ty = 0;
+  if (ty != 0) k = upslot(R, pc, GETARG_B(i), W_NUM, R->loop[pc]);
+  if (k >= 0 && (R->cur[k] & ST_REG) && TYPE(R->cur[k]) == ty) {
+    countuse(R, k);
+    return def(R, a, ty, &d) && (R->mode != M_EMIT ||
+           (movereg(R, ty, d, R->creg[k]) && stdef(R, a, ty, d))) && fall(R, pc + 1);
+  }
   if (!killcopies(R, a) || (f = memof(R, f)) < 0) return 0;
   w = newslow(R, pc, ty != 0 && !luaJ_mutated("t2.upv.learn"));
   if (ty != 0 && !def(R, a, ty, &d)) return 0;
@@ -5005,6 +5045,8 @@ static int lowgetupval_c (TR *R, int pc) {
     return 0;
   t->rb = SLOTS(f);
   t->uvb = UPVOFF(GETARG_B(i));
+  if (k >= 0 && (r = setreg(R, k, ty, 0)) >= 0 && R->mode == M_EMIT &&
+      !movereg(R, ty, r, d)) return 0;
   if (R->mode == M_EMIT && ty != 0 && !stdef(R, a, ty, d)) return 0;
   if (ty == 0) R->cur[a] = 0;
   return fall(R, pc + 1);
@@ -5055,21 +5097,11 @@ static int foundglob (TR *R, int pc) {
    of an inlined closure, in a register from now on; or -1; -2: error */
 static int uptslot (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int f = CT(R, pc)->off - 1, s = srcof(R, f), k, d;
+  int f = CT(R, pc)->off - 1, k, d;
   Item *t;
   int b = SETSFIELD(i) ? GETARG_A(i) : GETARG_B(i);
-  if (R->narr <= NARR || bakedsite(R, pc) == 0) return -1;
-  for (k = NARR; k < NARR + NUPT && R->arrof[k] >= 0; k++)
-    if (R->arrof[k] == s && R->upvof[k] == b) break;
-  if (k == NARR + NUPT) return -1;
-  if (R->arrof[k] < 0) {
-    if (R->mode != M_ANALYZE) return -1;
-    R->arrof[k] = (short)s; R->upvof[k] = (unsigned char)b;
-    for (d = R->h; d < R->vn; d++)
-      if (inr(R, d)) AIN(R, d)[ARRS(R) + k] = AOUT(R, d)[ARRS(R) + k] = W_TAB;
-  }
-  k += ARRS(R);
-  if (R->cur[k] & ST_REG) return k;
+  if (bakedsite(R, pc) == 0 || (k = upslot(R, pc, b, W_TAB, -2)) < 0) return -1;
+  if ((R->cur[k] & ST_REG) && TYPE(R->cur[k]) == TY_TAB) return k;
   if ((f = memof(R, f)) < 0) return -2;
   if ((d = setreg(R, k, TY_TAB, 0)) < 0) return -1;
   if (R->mode == M_EMIT) {
@@ -5248,6 +5280,7 @@ static int lowinline (TR *R, int pc) {
     t->pc0 = ADDR(c->p);
     newfact(R, s, i);
   }
+  if (R->mode == M_ANALYZE) c->src = (c->src == 0 || c->src == s + 1) ? s + 1 : -1;
   if (!chkups(R, pc, c, s, a)) return 0;
   if (GET_OPCODE(R->code[pc]) == OP_TFORCALL) {
     if (!copyslot(R, a + 5, a + 3) || !copyslot(R, a + 4, a + 1) ||
@@ -5297,18 +5330,23 @@ static int lowsetupval (TR *R, int pc) {
 /* SETUPVAL of an inlined callee */
 static int lowsetupval_c (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int a = GETARG_A(i), f = CT(R, pc)->off - 1, reg;
+  int a = GETARG_A(i), f = CT(R, pc)->off - 1, reg, d;
+  int k = upslot(R, pc, GETARG_B(i), 0, 0);
   Item *t;
   Opnd x;
   if (!killcopies(R, R->nr) || (f = memof(R, f)) < 0) return 0;
   reg = inreg(R, a) && TYPE(R->cur[srcof(R, a)]) != TY_TAB;
   if (!reg && !flush1(R, a)) return 0;
   if (reg) regopnd(R, &x, a);
+  else R->upfn = 1;
   if (!(t = chk(R, reg ? stidx("t2_setup%c_%d", TYC(x.ty), x.reg) : JIT_ST_t2_setupm,
                 a, newslow(R, pc, 0)))) return 0;
   t->rb = SLOTS(f);
   t->uvb = UPVOFF(GETARG_B(i));
   forgetupv(R);
+  if (k >= 0 && reg && WANTS(AOUT(R, pc)[k], x.ty) &&
+      (d = setreg(R, k, x.ty, 0)) >= 0 && R->mode == M_EMIT &&
+      !nload(R, x.ty, d, &x)) return 0;
   return fall(R, pc + 1);
 }
 
@@ -7063,6 +7101,7 @@ static int plans (TR *R) {
     OpCode op = GET_OPCODE(R->code[pc]);
     if (!inr(R, pc)) continue;
     if (R->ctxof[pc] && (op == OP_SETTABUP ||
+                         op == OP_GETUPVAL ||
                          (R->plan[pc] == P_GETGLOB && !R->open[pc])))
       R->narr = NPSEUDO;
     if (!R->inl[pc] && !luaJ_mutated("t2.bi.room") &&

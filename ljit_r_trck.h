@@ -232,6 +232,15 @@ static Val ckoff (Val x, uint32_t ko) {
   return ko == 127 ? x : arithval('+', x, vint((lua_Integer)ko - 127));
 }
 
+/* the pseudo-slot for upvalue 'b' of the inlined closure ('upslot'), or 0 */
+static int ckupslot (Ck *K, int b) {
+  TR *R = K->R;
+  int s = CT(R, K->pc)->off - 1;
+  if (IN(R, K->n)[s] & ST_COPY) s = SRC(IN(R, K->n)[s]);
+  s = upslot1(R, K->pc, s, b);
+  return s < 0 ? 0 : s;
+}
+
 /* the pseudo-slots of 'carry': the items t[i] and t[i-1], as far as the stores
    of this loop give them */
 static void ckcarry (Ck *K, const Val *B, Val *A, int j) {
@@ -454,10 +463,13 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
       break;
     case OP_LOADNIL: for (s = a; s <= a + b; s++) SET(s, V_NIL);
       break;
-    case OP_GETUPVAL: if (up) A[a] = B[R->nr + b]; break;
+    case OP_GETUPVAL:
+      if (up) A[a] = B[R->nr + b];
+      else if ((s = ckupslot(K, b)) != 0) A[a] = B[s];
+      break;
     case OP_SETUPVAL:  /* (two upvalues may be one variable) */
       for (s = R->nr; s < ROOM(R); s++) SET(s, vnew(K->pc, s));
-      if (up) SET(R->nr + b, B[a]);
+      if ((s = up ? R->nr + b : ckupslot(K, b)) != 0) SET(s, B[a]);
       break;
     case OP_SELF: SET(a + 1, B[b]); break;
     case OP_UNM: A[a] = VNEG(B[b]); break;
@@ -499,7 +511,7 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
       else if (!R->inl[K->pc]) ckvirt(K, B, A);
   }
   for (s = NARR; s < R->narr; s++)  /* (another closure, or table) */
-    if (R->arrof[s] >= 0 && wr[R->arrof[s]])
+    if (R->arrof[s] >= 0 && wr[R->arrof[s]] && op != OP_SETUPVAL)
       SET(ARRS(R) + s, vnew(K->pc, ARRS(R) + s));
   if (R->cend) ckcarry(K, B, A, j);
 }
@@ -509,15 +521,11 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
 static int cktabof (Ck *K) {
   TR *R = K->R;
   Instruction i = R->code[K->pc];
-  int k, s, set = GET_OPCODE(i) == OP_SETTABUP;
+  int k, set = GET_OPCODE(i) == OP_SETTABUP;
   if (!(set || GET_OPCODE(i) == OP_GETTABUP) || !R->ctxof[K->pc]) return fieldtab(R, i);
-  s = CT(R, K->pc)->off - 1;
-  if (IN(R, K->n)[s] & ST_COPY) s = SRC(IN(R, K->n)[s]);
-  for (k = NARR; k < NARR + NUPT; k++)
-    if (R->arrof[k] == s && R->upvof[k] == (set ? GETARG_A(i) : GETARG_B(i)))
-      return ARRS(R) + k;
-  ck(0, "no such upvalue", 0);
-  return 0;
+  k = ckupslot(K, set ? GETARG_A(i) : GETARG_B(i));
+  ck(k != 0, "no such upvalue", 0);
+  return k;
 }
 
 /* an array item with key 'k', as a fact; layout 'i' as one ('L': the slots) */
