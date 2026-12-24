@@ -81,6 +81,12 @@ struct Table; struct TValue;
 YES union Node *mainpositionTV (const struct Table *t,
                                 const struct TValue *key);
 
+#elif defined(INLINE_lobject)
+
+#include <stdlib.h>
+extern double luaJ_strtod (const char *s, char **end);
+#define strtod	luaJ_strtod
+
 #endif
 
 #undef YES
