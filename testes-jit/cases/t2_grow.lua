@@ -72,3 +72,42 @@ for n = 1, 9 do
   local t = {} for i = 1, n do t[i] = i + 0.5 end
   print(add(t, t, n, n), #t, t[#t])
 end
+
+-- the named part of an object is put in again when its list grows: as the library
+-- does it (the order of 'next'), and the fields known before the store are found
+-- after it (point t2.grow.node)
+local function order (t)
+  local s = {}
+  for k in next, t do if type(k) ~= "number" or k ~= k // 1 or k < 1 then s[#s + 1] = tostring(k) end end
+  return table.concat(s, " ")
+end
+local function fill (o, n) for i = 1, n do o[i] = i end end
+local function sums (o, n)
+  local s = 0
+  for i = 1, n do s = s + o.x; o[i] = i; s = s + o.y * 3 + o.x end
+  return s
+end
+local names, bad, total = {}, 0, 0
+for i = 1, 24 do names[i] = "key" .. i * i end
+local src = {}
+for i = 1, 17 do src[i] = i end
+for r = 1, 300 do
+  local a, b, c, d = names[r % 24 + 1], names[r * 7 % 23 + 1], r * 0.5 + 0.25, -r
+  if a == b then b = true end
+  local two, two2 = {[a] = 1, [b] = 2}, {[a] = 1, [b] = 2}
+  local four, four2 = {[a] = 1, [b] = 2, [c] = 3, [d] = 4}, {[a] = 1, [b] = 2, [c] = 3, [d] = 4}
+  fill(two, r % 17 + 1); table.move(src, 1, r % 17 + 1, 1, two2)
+  fill(four, r % 17 + 1); table.move(src, 1, r % 17 + 1, 1, four2)
+  if order(two) ~= order(two2) or order(four) ~= order(four2) then bad = bad + 1 end
+  total = total + sums({x = r, y = 1}, 9) + sums({y = r, x = 1}, 9) +
+          sums({x = r, y = 1, [a] = 0, [b] = 1}, 5) + four[a] + four[b] * 2 + four[c] + two[a]
+end
+print(bad, total)
+-- (as many pairs of names as it takes for both ways to lie)
+for i = 1, 40 do
+  local o = load("return function (n) local o = {f" .. i .. " = 1, g" .. i * 3 .. " = 2} local s = 0 for j = 1, n do s = s + o.f" ..
+                 i .. " o[j] = j s = s + o.g" .. i * 3 .. " * 5 end return s end")()
+  local s = 0
+  for r = 1, 40 do s = s + o(r % 9 + 1) end
+  if s ~= 11 * 194 then print("wrong", i, s) end
+end

@@ -223,6 +223,7 @@ typedef struct Snap { State *st; signed char *reg; } Snap;
 typedef struct Exit {
   int kind, tpc, gpc, slot, hoist, pushed, item;
   int back;  /* of a store to an array: the item after it, or -1; else 0 */
+  int nodes;           /* (of such a store) is the place of one known? */
   int room;  /* for a lack of CallInfos or stack slots, maybe (NEEDROOM) */
   Snap s;
 } Exit;
@@ -2046,7 +2047,7 @@ static Ref newexit (TR *R, int kind, int tpc, int gpc, int slot, int hoist) {
   GROW(R, R->exits, R->nexits, R->maxexits, Exit, ref(K_EXIT, -1))
   x = &R->exits[R->nexits];
   x->kind = kind; x->tpc = tpc; x->gpc = gpc; x->slot = slot;
-  x->hoist = hoist; x->item = -1; x->pushed = R->pop; x->room = x->back = 0;
+  x->hoist = hoist; x->item = -1; x->pushed = R->pop; x->room = x->back = x->nodes = 0;
   x->s = snap(R);
   if (x->s.st == NULL) return ref(K_EXIT, -1);
   return ref(K_EXIT, R->nexits++);
@@ -2377,6 +2378,18 @@ static void noitems (TR *R, int l) {
 static int layoutcl (TR *R, uint32_t nc, const void *key, const void *key2,
                      int ty, const LClosure *cl);
 #define layoutof(R,nc,key,ty)	layoutcl(R, nc, key, NULL, ty, NULL)
+/* is the place of a node known, but of new tables other than that in slot 'a'? */
+static int nodeskn (TR *R, int a) {
+  int s, i, n = 0;
+  for (i = 0; i < R->nlayout; i++) {
+    const Layout *y = &R->layout[i];
+    if (y->ty == LY_ITEM || y->ty >= LY_INT && y->ty <= LY_CI || y->ty == LY_ROOM ||
+        (y->ty == 0)) continue;
+    for (s = 0; s < R->ns; s++)
+      n |= (R->facts[s] >> i & 1) && (y->ty != LY_TPL || s == a);
+  }
+  return n;
+}
 #define hasfact(R,s,i)	((i) < MAXFACTS && ((R)->facts[s] >> (i) & 1))
 
 /* from those before the current instruction to those after it */
@@ -4534,8 +4547,10 @@ static int lowset (TR *R, int pc) {
                        !ttisnumber(&KT(R, pc)[c]) ? 'b' : 'k', ks);
     if ((it = t1item(R, it, pc, w)) < 0) return 0;
     setkey(R, it, &b, el);
-    if (w.kind == K_EXIT && w.v >= 0)
+    if (w.kind == K_EXIT && w.v >= 0) {
       R->exits[w.v].back = keepsarr(R) ? -1 : R->nitems;
+      R->exits[w.v].nodes = nodeskn(R, srcof(R, a));
+    }
     if (vk && knum && t >= 0) {
       R->items[it].baked = 1; R->items[it].bn[0].off = rawtt(&KT(R, pc)[c]);
       memcpy(&R->items[it].pc0, &KT(R, pc)[c].value_, sizeof(uint64_t));
@@ -6213,6 +6228,7 @@ static int emitexit (TR *R, Exit *x) {
     t->a = (GET_OPCODE(i) == OP_SETI) ? (uint32_t)k : SLOTS(k);
     t->rb = SLOTS(GETARG_C(i));
     if (GETARG_k(i)) t->pc0 = ADDR(&KT(R, x->tpc)[GETARG_C(i)]);
+    t->cs = 2 - (uint32_t)x->nodes;  /* (may nodes move?) */
     t->target = ref(K_ITEM, x->back);
   }
   if (R->usesci && newitem(R, JIT_ST_tr_ci) < 0) return 0;
