@@ -24,16 +24,6 @@
 #include "ljit_stencil.h"
 
 
-LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
-                                              StkId base, StkId ra,
-                                              int nresults, void *post);
-
-LUAI_FUNC int luaJ_str_byte (lua_State *L);
-LUAI_FUNC int luaJ_str_sub (lua_State *L);
-LUAI_FUNC int luaJ_str_char (lua_State *L);
-LUAI_FUNC int luaJ_type (lua_State *L);
-LUAI_FUNC int luaJ_select (lua_State *L);
-
 /*
 ** Guards common to every intrinsic: 'fn' is the callee, 'top' the
 ** call's L->top (ra + B).  precallC: 'checkstackp(L, LUA_MINSTACK)'
@@ -100,9 +90,6 @@ LUAI_FUNC int luaJ_select (lua_State *L);
 ** the dead slot 'top' (= ra + B), where debug.getlocal sees it as a
 ** "(temporary)" from a later callee (cases/call_intr_deadslots.lua).
 */
-LUAJ_HELPER TString *luaJ_h_intrstr (lua_State *L, const char *s, size_t l);
-LUAJ_HELPER TString *luaJ_h_intrchar (lua_State *L, int c);
-LUAJ_HELPER TString *luaJ_h_intrtype (lua_State *L, int t);
 
 #define INTR_RESULT(ts)  \
   if ((ts) == NULL) goto slow;  \
@@ -233,7 +220,6 @@ JIT_STENCIL(CALL__ichar) {
 ** that 'lua_pushstring(L, lua_typename(L, t))' pushes, through the same
 ** string cache ('luaJ_h_intrtype'; NULL when its GC check would act).
 */
-LUAJ_HELPER TString *luaJ_h_intrmtype (lua_State *L, int isint);
 
 JIT_STENCIL(CALL__itype) {
   INTR_PRE

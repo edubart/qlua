@@ -43,10 +43,6 @@
 
 #include "ljit_emit.h"
 
-LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmslow (lua_State *L, CallInfo *ci,
-                                            StkId base, void *cont);
-LUAJ_HELPER CallInfo *luaJ_h_tforframe (lua_State *L, CallInfo *ci,
-                                        StkId func, int nresults, void *cont);
 
 /* guard 'c' unless mutation point 't1.mm.<p>' drops it */
 #define ok(p,c)		((c) || luaJ_mutated("t1.mm." p))

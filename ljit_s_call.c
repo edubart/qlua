@@ -40,15 +40,6 @@
 ** the caller's next instruction.  C functions (luaJ_h_callslow) poll
 ** the trap themselves and enter POST the same way.
 */
-LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci,
-                                              StkId base, StkId ra, int b,
-                                              int ck);
-LUAJ_HELPER void luaJ_h_return (lua_State *L, CallInfo *ci, StkId ra,
-                                int n, int nparams1, int k);
-LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
-LUAJ_HELPER JIT_PN uintptr_t luaJ_h_rethook (lua_State *L, CallInfo *ci,
-                                             StkId base, StkId ra, int n,
-                                             int nparams1) LUAJ_COLD;
 
 
 /*
@@ -66,11 +57,6 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_rethook (lua_State *L, CallInfo *ci,
     if (jit_likely(r_ != NULL))  \
       JIT_JUMP(r_);  /* compiled caller: right after its CALL */  \
     JIT_EXIT(J_CONT); }  /* interpreted caller */
-
-
-LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
-                                              StkId base, StkId ra,
-                                              int nresults, void *post);
 
 
 /*

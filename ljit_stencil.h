@@ -30,7 +30,7 @@
 ** Every generated stencil must be selectable: gate.sh runs
 ** testes-jit/stencilrefs.lua.
 ** Helper: 'LUAJ_HELPER void luaJ_h_foo (...) [LUAJ_COLD];' declared in
-** the stencil file, defined in ljit_r_<fam>.c.  Stencils may call only
+** ljit_emit.h, defined in ljit_r_<fam>.c.  Stencils may call only
 ** luaJ_h_* and Lua core internals 'luaX_*' (luaV_finishget, luaD_precall,
 ** luaH_*, ...), never the lua_* API; ljitgen fails the build otherwise,
 ** and on any unknown relocation or '_JIT_' symbol.

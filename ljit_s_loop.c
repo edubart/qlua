@@ -16,10 +16,6 @@
 #include "ljit_stencil.h"
 
 
-/* full 'forprep' of lvm.c (any types, errors); 1 = skip the loop */
-LUAJ_HELPER int luaJ_h_forprep (lua_State *L, StkId ra) LUAJ_COLD;
-
-
 /*
 ** OP_FORPREP: inline integer loop with an integer limit (the 'forprep'
 ** and 'forlimit' of lvm.c specialized); anything else (float loops,
@@ -141,7 +137,6 @@ JIT_STENCIL(TFORPREP) {
 ** are adjusted to C values as 'moveresults' does and L->top = ra + 3 + C
 ** as after the call.  ipairsaux has no GC point and cannot yield.
 */
-LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
 
 #define TFORCALL_IPAIRS  \
   if (JIT_CALLSOK && ttislcf(s2v(ra)) &&  \
@@ -186,9 +181,6 @@ LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
   }  \
  slow:
 
-LUAJ_HELPER void luaJ_h_tforcall (lua_State *L, StkId func, int nresults);
-LUAJ_HELPER CallInfo *luaJ_h_tforframe (lua_State *L, CallInfo *ci,
-                                        StkId func, int nresults, void *cont);
 
 /*
 ** OP_TFORCALL: call the iterator as luaD_call does (ProtectNT); it can

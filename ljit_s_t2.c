@@ -1039,8 +1039,6 @@ T2_FORCE(tr_exit, 1, )
 ** =======================================================
 */
 
-LUAJ_HELPER void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r)
-                                  LUAJ_COLD;
 /* out-of-line probe of a region candidate: the TARGET holes of its
    tier-1 back-edge (JMP__back, FORLOOP, ...: after their trap poll) come
    here until the loop is rejected for good (luaJ_t2_unprobe).  Enter the
@@ -1059,9 +1057,6 @@ JIT_STENCIL(t2_probe) {
 /* a type guard failed (PC1: its TRGuard, ljit_r_tr.c); all registers are
    already in their slots: on in the version made for it, if there is one (or
    is now), else in tier 1 */
-struct TRGuard;
-LUAJ_HELPER void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci,
-                                  struct TRGuard *g);
 JIT_STENCIL(tr_deopt) {
   void *e = *(void **)JIT_U64(PC1);  /* 'to' */
   if (jit_likely(e != NULL)) JIT_JUMP(e);
@@ -1072,17 +1067,12 @@ JIT_STENCIL(tr_deopt) {
 
 /* a virtual table is made in slot RA (PC0: its VTpl); all registers are in
    their slots */
-LUAJ_HELPER void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *d);
 JIT_STENCIL(tr_real) {
   luaJ_h_real(L, base, JIT_RA, (void *)JIT_U64(PC0));
   JIT_NEXT();
 }
 /* at an exit to the instruction before PC0, after that; A: it uses L->top.
    X0: a hook is set by now */
-LUAJ_HELPER void luaJ_h_gcstep (lua_State *L, CallInfo *ci,
-                                const Instruction *pc, int top);
-LUAJ_HELPER void luaJ_h_moreroom (lua_State *L, CallInfo *ci,
-                                  const Instruction *pc, int top, int need);
 JIT_STENCIL(tr_gcstep) {
   if (jit_unlikely(G(L)->GCdebt <= 0)) {
     luaJ_h_gcstep(L, ci, (const Instruction *)JIT_U64(PC0), (int)JIT_U32(A));

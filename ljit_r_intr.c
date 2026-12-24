@@ -42,13 +42,6 @@
 #include "ljit_stencils.h"
 
 
-LUAJ_FUNC int luaJ_select_intr (JitCtx *J, int pc);
-LUAJ_HELPER TString *luaJ_h_intrstr (lua_State *L, const char *s, size_t l);
-LUAJ_HELPER TString *luaJ_h_intrchar (lua_State *L, int c);
-LUAJ_HELPER TString *luaJ_h_intrtype (lua_State *L, int t);
-LUAJ_HELPER TString *luaJ_h_intrmtype (lua_State *L, int isint);
-
-
 /*
 ** Result string of an intrinsic (ljit_s_intr.c): the string that
 ** 'lua_pushlstring' would push, or NULL when its 'luaC_checkGC' would

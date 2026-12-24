@@ -294,6 +294,7 @@ typedef struct JitCtx {
 LUAJ_FUNC int luaJ_select_call (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_cmp (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_table (JitCtx *J, int pc);
+LUAJ_FUNC int luaJ_select_intr (JitCtx *J, int pc);  /* (OP_CALL) */
 LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);  /* ljit_r_intr.c */
 
 /* tier-2 emitter support (ljit.c, for ljit_r_tr.c) */
@@ -322,8 +323,6 @@ LUAJ_FUNC const void *luaJ_postaddr (const Proto *p, int pc);
 
 
 /* metamethods that are Lua functions, called without C (ljit_r_mm.c) */
-LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmpost (lua_State *L, CallInfo *ci,
-                                            StkId base);
 LUAJ_FUNC CallInfo *luaJ_mmframe (lua_State *L, CallInfo *ci, const TValue *f,
     const TValue *p1, const TValue *p2, const TValue *p3, void *cont);
 LUAJ_FUNC CallInfo *luaJ_mmget (lua_State *L, CallInfo *ci, const TValue *t,
@@ -363,5 +362,81 @@ l_sinline int luaJ_libcall (lua_State *L, CallInfo *ci, StkId func,
   }
   return 0;
 }
+
+/*
+** {======================================================
+** The helpers of the stencils, by the file that has them: ljit_r_<fam>.c
+** =======================================================
+*/
+
+/* arith */
+typedef struct JitI2 { lua_Integer v; lua_Integer ok; } JitI2;
+LUAJ_HELPER lua_Number luaJ_h_numpow (lua_State *L, lua_Number a, lua_Number b);
+LUAJ_HELPER lua_Number luaJ_h_numidiv (lua_State *L, lua_Number a, lua_Number b);
+LUAJ_HELPER lua_Number luaJ_h_nummod (lua_Number a, lua_Number b);
+LUAJ_HELPER JitI2 luaJ_h_flt2int (lua_Number n);
+/* call */
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
+                        StkId base, StkId ra, int nresults, void *post);
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci,
+                        StkId base, StkId ra, int b, int ck);
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_rethook (lua_State *L, CallInfo *ci,
+                        StkId base, StkId ra, int n, int nparams1) LUAJ_COLD;
+LUAJ_HELPER void luaJ_h_return (lua_State *L, CallInfo *ci, StkId ra, int n,
+                                int nparams1, int k);
+LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
+LUAJ_HELPER void luaJ_h_tforcall (lua_State *L, StkId func, int nresults);
+/* intr */
+LUAJ_HELPER TString *luaJ_h_intrstr (lua_State *L, const char *s, size_t l);
+LUAJ_HELPER TString *luaJ_h_intrchar (lua_State *L, int c);
+LUAJ_HELPER TString *luaJ_h_intrtype (lua_State *L, int t);
+LUAJ_HELPER TString *luaJ_h_intrmtype (lua_State *L, int isint);
+/* load */
+LUAJ_HELPER int luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
+                                unsigned int bx);
+LUAJ_HELPER void luaJ_h_concat (lua_State *L, CallInfo *ci, StkId ra,
+                                unsigned int n);
+LUAJ_HELPER void luaJ_h_close (lua_State *L, CallInfo *ci, StkId ra);
+LUAJ_HELPER void luaJ_h_tbc (lua_State *L, CallInfo *ci, StkId ra);
+LUAJ_HELPER l_noret luaJ_h_errnnil (lua_State *L, CallInfo *ci,
+                                    unsigned int bx) LUAJ_COLD;
+/* loop */
+LUAJ_HELPER int luaJ_h_forprep (lua_State *L, StkId ra) LUAJ_COLD;
+/* mm */
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmpost (lua_State *L, CallInfo *ci,
+                                            StkId base);
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmslow (lua_State *L, CallInfo *ci,
+                                            StkId base, void *cont);
+LUAJ_HELPER CallInfo *luaJ_h_tforframe (lua_State *L, CallInfo *ci, StkId func,
+                                        int nresults, void *cont);
+/* table */
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci,
+                                StkId base, void *cont) LUAJ_COLD;
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci,
+                                StkId base, Table *h, void *cont);
+LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
+                                  unsigned na);
+LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl);
+LUAJ_HELPER void luaJ_h_growlist (lua_State *L, Table *t, unsigned na);
+/* t2, and tr (trdeopt) */
+struct JitT2Ref; struct TRGuard;
+LUAJ_HELPER void *luaJ_h_t2enter (lua_State *L, CallInfo *ci,
+                                  struct JitT2Ref *r) LUAJ_COLD;
+LUAJ_HELPER void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci,
+                                  struct TRGuard *g);
+LUAJ_HELPER void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl);
+LUAJ_HELPER void luaJ_h_gcstep (lua_State *L, CallInfo *ci,
+                                const Instruction *pc, int top);
+LUAJ_HELPER void luaJ_h_moreroom (lua_State *L, CallInfo *ci,
+                                  const Instruction *pc, int top, int need);
+
+/* functions of the libraries whose address compiled code compares */
+#define JIT_LIBFN(n)	LUAI_FUNC int luaJ_##n (lua_State *L);
+JIT_LIBFN(setmetatable) JIT_LIBFN(type) JIT_LIBFN(assert) JIT_LIBFN(select)
+JIT_LIBFN(ipairs) JIT_LIBFN(ipairsaux) JIT_LIBFN(pairs) JIT_LIBFN(next)
+JIT_LIBFN(tostring)  /* (up to here: lbaselib.c; then lstrlib.c, lcorolib.c) */
+JIT_LIBFN(str_byte) JIT_LIBFN(str_sub) JIT_LIBFN(str_char) JIT_LIBFN(yield)
+
+/* }====================================================== */
 
 #endif

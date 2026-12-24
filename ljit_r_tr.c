@@ -65,12 +65,6 @@
 #include "ljit_stencils.h"
 #include "ljit_t2.h"
 
-LUAI_FUNC int luaJ_ipairs (lua_State *L);  /* lbaselib.c */
-LUAI_FUNC int luaJ_pairs (lua_State *L);
-LUAI_FUNC int luaJ_next (lua_State *L);
-LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
-LUAI_FUNC int luaJ_type (lua_State *L);
-
 
 #define TY_UNK	0
 #define TY_INT	1
@@ -170,7 +164,6 @@ typedef struct TRGuard {
   uint32_t n, n0;      /* failures; entries of the region at the first one */
 } TRGuard;
 
-LUAJ_HELPER void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g);
 
 /* checked builds: ljit_r_trck.h, and LUA_JIT_T2REGS=N: at most N registers
    per class */
@@ -1152,7 +1145,6 @@ static int tmintr (TR *R, int pc) {
   return luaJ_intr_cfn(PI(R, pc)->st) != NULL && tmst(R, pc) >= 0;
 }
 
-LUAJ_HELPER lua_Number luaJ_h_nummod (lua_Number a, lua_Number b);
 /* a C function of floats and nothing else, which gives a float */
 typedef void (*FltFn) (void);  /* (of one or two arguments) */
 static lua_Number fatan (lua_Number x) { return l_mathop(atan2)(x, 1); }
