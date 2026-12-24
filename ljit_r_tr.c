@@ -764,8 +764,6 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
       }
       if (op == OP_CALL) {  /* of what a builtin gives */
         int m = builtin(R, q, depth + 1), a = GETARG_A(R->code[q]) + 1;
-        if (R->ipair[q] && s == a)  /* its state: the argument */
-          return specval(R, q, s, depth + 1, ty);
         if (m == MO_ASSERT) return specval(R, q, s + 1, depth + 1, ty);
         if (m == MO_TYPE) { *ty = TY_ANY; return NULL; }
         if (m == MO_SETMT) {
@@ -2562,10 +2560,6 @@ static int fixup (TR *R, int m, unsigned need) {
   State *d = IN(R, m);
   int s, tpc = R->nodes[m].pc;
   R->vpc = tpc;
-  if (R->nv > 0 && vfree(R, d, R->nodes[m].facts)) {  /* (see below) */
-    vfree(R, &R->insave[(size_t)m * (size_t)R->ns], R->nodes[m].facts);
-    R->weak = 1;
-  }
   for (all = need; need; need &= need - 1)
     if (!checkgiven(R, m, &R->given[__builtin_ctz(need)], all)) return 0;
   for (s = 0; s < R->nr; s++)
@@ -2610,14 +2604,7 @@ static int fixup (TR *R, int m, unsigned need) {
           !guarditem(R, upvitem(R, JIT_ST_tr_upok, s), tpc, s, 1)) return 0;
       R->cur[s] = (State)t; continue;
     }
-    if (ISVT(t) && f != t) {  /* (as below; for all that have it) */
-      int x, k = SRC(t);
-      for (x = 0; x < R->nr; x++)
-        if (ISVTOF(d[x], k))
-          d[x] = R->insave[(size_t)m * (size_t)R->ns + (size_t)x] = 0;
-      R->cur[s] = 0; R->weak = 1;
-      continue;
-    }
+    if (ISVT(t) && f != t) return fail(R, "virtual");
     if ((t & (PENDING | ST_VIRT)) || s >= ARRS(R) || (f == 0 && ISKEPT(R, s))) {
       if (f != t) {  /* 'spill' made this node take another route than in
                         MARK, which does not give m this: m does without,
@@ -3798,7 +3785,6 @@ static int arrreg (TR *R, int s) {
 static int items (TR *R, int pc, int b, int c, int check) {
   int i, k, it, s = srcof(R, b), l = srcof(R, c) - 2;
   int h = R->loop[pc], e = h < 0 ? 0 : R->lend[h];
-  int m = s < R->nr ? s : b;  /* (a table that the loop keeps: a copy of it) */
   if (e == 0 || GETARG_A(R->code[e]) != l || s >= R->nr) return -1;
   i = layoutof(R, (uint32_t)l, NULL, TY_FLT);
   if (!hasfact(R, s, i)) {
@@ -3808,7 +3794,7 @@ static int items (TR *R, int pc, int b, int c, int check) {
         (TYPE(st) != TY_TAB && (TYPE(st) || !guesstab(R, pc, b)))) return -1;
     k = R->nodeof[(h - R->h) * TR_PCNODES + 1];  /* do the others use it? */
     if (!used && (k < 0 || !(R->nodes[k].facts[s] >> i & 1))) return -1;
-    if (!flush1(R, m) || !flush1(R, l) || !flush1(R, l + 1)) return -2;
+    if (!flush1(R, s) || !flush1(R, l) || !flush1(R, l + 1)) return -2;
     if (R->mode == M_EMIT) {
       Opnd x;
       int r;
@@ -3816,27 +3802,16 @@ static int items (TR *R, int pc, int b, int c, int check) {
           !opreg(R, &x, c, -1) || (r = iopnd(R, &x)) < 0) return -2;
       it = slotitem(R, stidx("tm_rchk_%d", r), l);
       if (!guarditem(R, it, pc, b, 2)) return -2;
-      R->items[it].rb = SLOTS(m);
+      R->items[it].rb = SLOTS(s);
     }
     newfact(R, s, i);
     if ((k = arrslot(R, s, h)) >= 0 && (k = setreg(R, k, TY_INT, 0)) >= 0 &&
         R->mode == M_EMIT) {
       if ((it = newitem(R, stidx("tm_arr_%d", k))) < 0) return -2;
-      R->items[it].rb = SLOTS(m);
+      R->items[it].rb = SLOTS(s);
     }
   }
-  return (s != m || flush1(R, s)) ? s : -2;
-}
-
-/* the register with the address of the array of 'el' ('items'), or -1: then
-   '*el' is a slot that has the table in memory; that is R[b], or a copy */
-static int itemsreg (TR *R, int *el, int b) {
-  int t = arrreg(R, *el);
-  if (*el >= R->nr) {
-    if (t < 0 && !flush1(R, b)) return -2;
-    *el = b;
-  }
-  return t;
+  return flush1(R, s) ? s : -2;
 }
 
 /*
@@ -4223,7 +4198,7 @@ static int lowget (TR *R, int pc) {
   if (isk) opimm(&c, GETARG_C(i));
   else if (!keyopnd(R, &c, GETARG_C(i), a)) return 0;
   if (fk && !toint(R, pc, &c)) return 0;
-  if (el >= 0) { if ((t = itemsreg(R, &el, b)) < -1) return 0; }
+  if (el >= 0) t = arrreg(R, el);
   else if (t < 0 && !fk && !hs) t = tabscr(R, b, &c);
   if (R->mode == M_EMIT && !keyname(R, ks, &c, t)) return 0;
   if (el < 0 && t >= 0 && !hs && numload(R, pc, a))
@@ -4270,7 +4245,7 @@ static int lowset (TR *R, int pc) {
   isreg = !vk && inreg(R, c) && TYPE(R->cur[srcof(R, c)]) != TY_TAB;
   if (!vk && !isreg && !flush1(R, c)) return 0;
   isval = isreg || (!vk && vty == TY_FLT);  /* (from its slot: through register 7) */
-  if (el >= 0) { if ((t = itemsreg(R, &el, a)) < -1) return 0; }
+  if (el >= 0) t = arrreg(R, el);
   else if (t < 0 && !hs && !fk)
     t = tabscr(R, a, &b);
   if (t >= 0 && vk && !knum && R->mode == M_EMIT) {  /* (an object) */
