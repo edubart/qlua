@@ -1,13 +1,13 @@
--- Functions that only C calls enter their region: pcall, comparators of
--- sort, gsub callbacks, coroutines, metamethods.  With missing and extra
--- arguments, errors in the region, other types later, a loop at pc 0, and
--- a hook set by the function.
+-- Functions that only C calls enter their region: xpcall (pcall is inlined),
+-- comparators of sort, gsub callbacks, coroutines, metamethods.  With missing
+-- and extra arguments, errors in the region, other types later, a loop at pc 0,
+-- and a hook set by the function.
 -- decide: compiled 14,
 local function sum3 (a, b, c) return a * 2 + b * 3 + (c or 1) end
 local s = 0
 for i = 1, 300 do
-  local _, v = pcall(sum3, i, 2)
-  local _, w = pcall(sum3, i, 2, 3, 4, 5)
+  local _, v = xpcall(sum3, print, i, 2)
+  local _, w = xpcall(sum3, print, i, 2, 3, 4, 5)
   s = s + v + w
 end
 print(s)
@@ -38,7 +38,7 @@ end)), n)
 -- the loop's head is the first instruction
 local up = 0
 local function spin () while up % 10 ~= 0 do up = up + 1 end up = up + 1 end
-for i = 1, 100 do pcall(spin) end
+for i = 1, 100 do xpcall(spin, print) end
 print(up)
 
 -- a coroutine per call, which yields in the function

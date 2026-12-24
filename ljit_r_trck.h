@@ -434,6 +434,8 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
     SET(f, vnew(K->pc, f)); SET(CMSLOT(R, K->pc), A[f]);
     for (s = 1; s < b; s++) SET(f + s, B[a + s - 1]);
   }
+  if (R->inl[K->pc] && op == OP_CALL && R->ctx[R->inl[K->pc]].pcall)
+    SET(a - 1, vnew(K->pc, a - 1));
   if (R->retto[K->pc] >= 0) {
     for (s = 0; op != OP_JMP && s < wanted(R, K->pc); s++)
       SET(a + s, ISBOOL(op) ? vnew(K->pc, a) :
@@ -1335,13 +1337,18 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   l = ckty(nm[3]);  /* (of t2_i.., t2_f..) */
   s = nm[3] == 'b' ? 4 : 3;  /* ('b': looks at the known place first) */
   if (IS("tm_") && nm[s] >= 'A' && nm[s] <= 'Z') cktm(K, S, J, t);
+  else if (IS("tr_istrue")) {  /* 'pcall' was there */
+    ck(R->inl[K->pc] && R->ctx[R->inl[K->pc]].pcall && ra == a - 1, "no pcall", ra);
+    ckisfn(S->L[0][ra], (void *)luaJ_pcall, ra);
+    S->mem[ra] = S->L[1][ra];
+  }
   else if (IS("tr_push")) S->base += rb;
   else if (IS("tr_pop")) S->base -= rb;
   else if (IS("tr_ci")) S->reg[6] = V_STALE;
   else if (IS("exit") || IS("t2_jmp") || IS("t2_count") || IS("t2_poll") ||
            IS("tr_deopt") || IS("tm_newkey") || IS("tr_force") ||
            IS("tr_hook") || IS("tr_gcstep") || IS("tr_moreroom") ||
-           IS("tr_gcdue") || IS("tr_exit")) ;
+           IS("tr_gcdue") || IS("tr_exit") || IS("tr_pcrest")) ;
   else if (IS("tm_grow")) {  /* the store, by C */
     for (s = 0; s < RF0; s++)  /* (the array of any table may be elsewhere) */
       for (l = 0; l < 256; l++)
@@ -1579,7 +1586,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(t->pc1 == (uintptr_t)&R->r->entry, "Protos not checked", 0);
     ck(nm[7] != 'n' || knownfn(S, V_ROOM, LAYOF(NULL, LY_CI)), "no CallInfo checked", 0);
     for (s = 1; s < R->nctx; s++)
-      ck(!R->ctx[s].mm || nm[7] == 'c', "C calls not checked", s);
+      ck(!(R->ctx[s].mm || R->ctx[s].pcall) || nm[7] == 'c', "C calls not checked", s);
     S->room = 1;
   }
   else if (IS("tr_isfn")) {  /* (jumps to the code of one of several) */
@@ -1984,7 +1991,7 @@ static void ckregion (TR *R) {
   Ck *K = (Ck *)calloc(1, sizeof(Ck));
   int n, s;
   if (K == NULL) return;
-  K->R = R;
+  K->R = R; R->upt = -1;  /* (that of the last node lowered) */
   for (n = R->xn > 0 ? -2 : -1; n < R->nnodes; n++) {  /* (< 0: an entry) */
     CkSt S;
     if (n >= 0 && !R->nodes[n].reach) continue;

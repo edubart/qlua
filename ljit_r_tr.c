@@ -324,6 +324,8 @@ typedef struct Ctx {
   int second;          /* of one: its second operand has the metamethod */
   int va;              /* of a function with '...': its frame is that far above
                           the one that the call made */
+  int pcall;           /* 0, or C of the CALL of 'pcall', which calls it: see
+                          'trypcall' */
   int dup;             /* the caller again, for the real call ('inlinefn') */
   int src;             /* the slot (+ 1) that its closure is copied from, or -1 */
   int nups;            /* upvalues that are slots of the region's function: */
@@ -395,7 +397,8 @@ typedef struct TR {
   lua_State *L;
   TValue globals;
   struct { Proto *p; LClosure *cl; int here; } fn[MAXFNS];  /* [nfn] see 'addfn' */
-  int nfn, cmhere, fnhere;  /* the function for 'inlinefn' is made by the region */
+  int nfn, cmhere, pchere, fnhere;  /* for 'inlinefn': a '__call' function, C of the
+                              CALL of 'pcall', a function made by the region */
   Proto *p;
   Instruction *code;       /* [vn] */
   int usesci;              /* a value is in the register of 'ci' */
@@ -770,6 +773,8 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
   if (f != NULL && f->slot >= 1 << 10) { *ty = f->ty; return NULL; }
   for (q = pc - 1; q >= first; q--) {
     OpCode op = GET_OPCODE(R->code[q]);
+    if (s == GETARG_A(R->code[q]) - 1 && R->inl[q] && R->ctx[R->inl[q]].pcall &&
+        !R->cold[q]) { *ty = TY_ANY; return NULL; }  /* ('true') */
     if (s < GETARG_A(R->code[q]) && op != OP_TFORPREP && op != OP_VARARG &&
         op != OP_VARARGPREP) continue;  /* (what the others write is from A on) */
     wrslots(R, q, &lo, &hi);
@@ -1399,6 +1404,7 @@ static uint32_t sitecache (lua_State *L, const Proto *p, int pc, int way) {
 ** know, and keeps a function from being inlined).  When it does run, again
 ** and again, the exit makes a version that has it (FB_RUNS).  Seen by a read
 ** of a global: its inline cache is empty, and others of the function are not.
+** (2: of 'error', whose call ends the region anyway: that exit is no failure)
 ** The global must be there: the cache of one that is nil stays empty.
 */
 static int never (TR *R, int pc) {
@@ -1406,12 +1412,17 @@ static int never (TR *R, int pc) {
   Instruction i = R->code[pc];
   const TValue *t;
   int k;
-  if (GET_OPCODE(i) != OP_GETTABUP || sitecache(R->L, c->p, pc - c->start, 0) != 0 ||
-      (findfb(R, pc, c->off, 3) != NULL && !luaJ_mutated("t2.cold.runs")))
-    return 0;
+  if (GET_OPCODE(i) != OP_GETTABUP) return 0;
   t = upval(R, pc);
-  if (!ttistable(t) ||
-      isempty(luaH_Hgetshortstr(hvalue(t), tsvalue(&c->p->k[GETARG_C(i)]))))
+  if (!ttistable(t)) return 0;
+  t = luaH_Hgetshortstr(hvalue(t), tsvalue(&c->p->k[GETARG_C(i)]));
+  if (isempty(t)) return 0;
+  if (ttislcf(t) && fvalue(t) == luaJ_error) {
+    if (c->cl != NULL) return 2;  /* (else it may be a field of another table) */
+    c->warm = 1;
+  }
+  if (sitecache(R->L, c->p, pc - c->start, 0) != 0 ||
+      (findfb(R, pc, c->off, 3) != NULL && !luaJ_mutated("t2.cold.runs")))
     return 0;
   for (k = 0; c->warm == 0 && k < c->p->sizecode; k++) {
     OpCode op = GET_OPCODE(c->p->code[k]);
@@ -3017,17 +3028,18 @@ static int branch_ (TR *R, int tpc, int poll, Ref *rr) {
 }
 
 /* make the frames of context 'c' real / leave them (all registers are in
-   their slots).  'va': before its OP_VARARGPREP, which moves the frame so far */
-static int pushframes (TR *R, int c, int va) {
+   their slots).  'va': before its OP_VARARGPREP, which moves the frame so far;
+   'to': the innermost one */
+static int pushfr (TR *R, int c, int va, const Ctx *to) {
   Ctx *x = &R->ctx[c], *y;
   Item *t;
   int cpc, k;
   if (c == 0 || x->dup) return 1;
-  if (!pushframes(R, x->parent, 0)) return 0;
+  if (!pushfr(R, x->parent, 0, to)) return 0;
   y = &R->ctx[x->parent];
   cpc = x->callpc - y->start + x->skip;
-  if (!(t = item(R, x->va > va ? JIT_ST_tr_pushva : !x->mm ? JIT_ST_tr_push :
-                    JIT_ST_tr_pushmm))) return 0;
+  if (!(t = item(R, x->pcall ? JIT_ST_tr_pushpc : x->va > va ? JIT_ST_tr_pushva :
+                    !x->mm ? JIT_ST_tr_push : JIT_ST_tr_pushmm))) return 0;
   t->rb = SLOTS(x->off - va - y->off);
   t->a = SLOTS(x->p->maxstacksize);
   t->cs = x->mm ? (uint32_t)((const char *)luaJ_pcaddr(y->p, cpc + 1) -
@@ -3037,12 +3049,25 @@ static int pushframes (TR *R, int c, int va) {
   k = x->mm ? 1 + wanted(R, x->start) : (int)t->cs;
   if (x->at != x->callpc && !luaJ_mutated("t2.tail.status")) k |= (int)CIST_TAIL;
   if (!luaJ_mutated("t2.cm.status")) k |= x->cm << CIST_CCMT;
+  if (x->pcall) {  /* (the status is that of 'pcall') */
+    t->bn[0].lsz = (uint32_t)(2 * (to->off - x->off + to->p->maxstacksize + 1) +
+                              ((k & (int)CIST_TAIL) != 0));
+    k = x->pcall | (int)CIST_C;
+  }
   if (!x->mm) t->cs = (uint32_t)k;
-  t->baked = (x->va > va || x->mm);
+  t->baked = (x->va > va || x->mm || x->pcall);
   t->bn[0].off = (uint32_t)(x->mm ? k : EXTRA(x));
   t->pc0 = ADDR(y->p->code + cpc + 1);
   t->pc1 = x->mm ? ADDR(luaJ_h_mmpost) : ADDR(luaJ_postaddr(y->p, cpc));
   return 1;
+}
+static int pushframes (TR *R, int c, int va) {
+  return pushfr(R, c, va, &R->ctx[c]);
+}
+/* the function that an inlined 'pcall' calls, around context 'c', or 0 */
+static int inpcall (const TR *R, int c) {
+  while (c != 0 && !R->ctx[c].pcall) c = R->ctx[c].dup ? 0 : R->ctx[c].parent;
+  return c;
 }
 static int popframes (TR *R, int c) {
   for (; c != 0 && !R->ctx[c].dup; c = R->ctx[c].parent) {
@@ -3460,7 +3485,7 @@ static int bridge (TR *R, int pc) {
   Proto *q = NULL;  /* the function called, if it is known */
   if (R->ctxof[pc]) R->upfn |= (R->mode == M_ANALYZE);
   for (s = R->ctxof[pc]; s != 0; s = R->ctx[s].parent) {
-    if (R->ctx[s].mm && !luaJ_mutated("t2.mm.bridge")) {
+    if ((R->ctx[s].mm || R->ctx[s].pcall) && !luaJ_mutated("t2.mm.bridge")) {
       /* what the bridge calls may yield, which makes the frame of the
          '__index' function CIST_FRESH: its code must not come back here.
          Leave, and do not inline it again */
@@ -5547,9 +5572,11 @@ static int room (TR *R, int mut) {
     if (y->dup) continue;
     if (y->va)
       n = y->off + y->p->maxstacksize + y->va;  /* (for '...': see OP_VARARG) */
+    if (y->pcall && n < y->off + 1 + LUA_MINSTACK)
+      n = y->off + 1 + LUA_MINSTACK;  /* (the C frame of 'pcall') */
     if (n > size) size = n;
     if (y->depth > dep) dep = y->depth;
-    mm |= y->mm;
+    mm |= y->mm | y->pcall;
     other |= (y->p != R->p);
   }
   if ((R->nv > 0 || R->nroom > 0) && size < R->nr) size = R->nr;
@@ -5568,6 +5595,7 @@ static int room (TR *R, int mut) {
 }
 
 static int leave (TR *R, int pc);
+static int chkcfn (TR *R, int a, lua_CFunction fn, Ref w);
 
 /* a call of a table with a '__call' function: that one goes to a slot above the
    arguments first, for all checks come before slots change */
@@ -5600,6 +5628,9 @@ static int lowinline (TR *R, int pc) {
   Ctx *c = &R->ctx[x];
   Item *t;
   if (ISVT(R->cur[a])) return leave(R, pc);  /* (a new table is no function) */
+  if (R->ctx[x].pcall && R->ctx[x].callpc == pc &&
+      !chkcfn(R, a - 1, luaJ_pcall,
+        newexit(R, EX_GUARD, pc, pc, a - 1, 0))) return 0;
   if (!R->cur[ROOM(R)] && !room(R, luaJ_mutated("t2.call.valid"))) return 0;
   if (R->ctx[x].cm) { if (!lowcallmm(R, pc, c = &R->ctx[x])) return 0; goto nils; }
   for (i = x; i != 0 && !hasfact(R, s, layoutof(R, 0, R->ctx[i].p, 0)); )
@@ -5643,6 +5674,10 @@ static int lowinline (TR *R, int pc) {
     for (i = 0; i < GETARG_B(R->code[pc]); i++)
       if (!copyslot(R, FUN0(c) + i, a + i)) return 0;
 nils:
+  if (c->pcall && c->at == c->callpc) {
+    newvalues(R, a - 1, a);
+    if (!defmem(R, a - 1) || !put(R, JIT_ST_tr_istrue, a - 1)) return 0;
+  }
   return nils(R, c) && fall(R, c->start);
 }
 
@@ -6108,7 +6143,8 @@ static int lowmixmm (TR *R, int pc) {
 
 /* what was left out at 'pc' (or its bridge) is to run: in tier 1 */
 static int leave (TR *R, int pc) {
-  Ref x = newexit(R, EX_GUARD, pc, pc, CT(R, pc)->off, 3);
+  Ref x = newexit(R, R->cold[pc] == 2 ? EX_SLOW : EX_GUARD, pc, pc,
+                  CT(R, pc)->off, 3);
   return R->mode != M_EMIT || jump(R, x);
 }
 
@@ -6539,6 +6575,11 @@ static int emitexit (TR *R, Exit *x) {
   }
   if (va && slotitem(R, JIT_ST_tr_settop, c->off - 1) < 0) return 0;
   if (!x->pushed && !pushframes(R, cx, va)) return 0;
+  if (inpcall(R, cx)) {
+    if (!(t = item(R, JIT_ST_tr_pcrest))) return 0;
+    t->pc0 = ADDR(c->p->code + (x->tpc - c->start));
+    return 1;
+  }
   if (R->made || (x->room && !luaJ_mutated("t2.room.more"))) {
     /* a collection may be due; make room, which tier 1 may not need */
     const Instruction *u = c->p->code + (x->tpc - c->start);
@@ -7042,6 +7083,17 @@ static int knowntest (TR *R, int call, int val) {
   return k > call + !ISCMP(i) ? k : 0;
 }
 
+/* where a TEST after the inlined 'pcall' at 'call' goes, whose first result is
+   true where the function returns; or 0 */
+static int oktest (TR *R, int call) {
+  int k = call + 1;
+  Instruction t = R->code[k];
+  if (GET_OPCODE(t) != OP_TEST || GETARG_A(t) != GETARG_A(R->code[call]) - 1 ||
+      R->inl[k] || R->retto[k] >= 0 || R->cold[k] || R->pred[k]) return 0;
+  k = GETARG_k(t) ? tgt(R, k, JIT_HOLE_TARGET) : k + 2;
+  return k > call ? k : 0;
+}
+
 /* the code from 'from' to 'to', before anything is inlined in it.  'part': of
    an inlined beginning, without tables and loops */
 static void prepare (TR *R, int from, int to, int part) {
@@ -7079,7 +7131,8 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   const TValue *v;
   Ctx *X;
   unsigned char *reach;
-  R->fnhere = R->cmhere = 0;
+  const int pch = R->pchere;
+  R->fnhere = R->cmhere = R->pchere = 0;
   off += va; top = off + q->maxstacksize + va;  /* ('...' may go beyond) */
   if (set && top < off + 3) top = off + 3;  /* (the arguments) */
   c = iter ? GETARG_C(R->code[call]) + 1 : mm ? 2 - set : GETARG_C(R->code[call]);
@@ -7107,9 +7160,11 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   X->mm = mm; X->mmnode = mmnode; X->ret = -1; X->pure = X->nups = X->dup = 0;
   X->cm = cm; if (cm && top < CMSLOT(R, pc) + 1) top = CMSLOT(R, pc) + 1;
   X->skip = skip; X->second = 0; X->va = va;
+  X->pcall = tail ? R->ctx[m].pcall : pch; X->depth += (pch != 0);
   X->pi = luaJ_t1select(q);
   reach = (unsigned char *)calloc((size_t)q->sizecode + 2, 1);
-  if (reach == NULL) goto no;
+  if (reach == NULL || X->depth > 4 ||
+      (X->pcall && (va || part || inpcall(R, X->parent)))) goto no;
   if (part) {  /* the CALL again, and a JMP to what follows it */
     dup = X->start + q->sizecode + 2;
     X[1] = R->ctx[0]; X[1].dup = 1; X[1].start = dup - pc;
@@ -7178,6 +7233,9 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
     else R->code[vp] = CREATE_ABCk(OP_MOVE, a, GETARG_A(o),
                                    nr < c - 1 ? nr : c - 1, 0);
   }
+  if (X->pcall && (d = oktest(R, call)) != 0)
+    for (k = 0; k < q->sizecode; k++)
+      if (R->retto[X->start + k] == call + 1) R->retto[X->start + k] = d;
   R->inl[pc] = (short)x;
   for (k = 0; k < q->sizecode; k++) {
     OpCode op = GET_OPCODE(q->code[k]);
@@ -7305,13 +7363,14 @@ static int inlinefns (TR *R, int pc, int depth) {
   const Undo u = {R->vn, R->nctx, R->nr, R->nv};
   const TValue *v;
   struct { Proto *p; LClosure *cl; int here; } f[MAXFNS];
+  const int pch = R->pchere;
   int off = a + 1;
   if (findfb(R, pc, a, 0) != NULL) return 0;
   if (ISITER(R->code[pc])) {
     if (findfb(R, pc, a, 3) != NULL) return 0;  /* (it had a bridge) */
     off = a + 4;
   }
-  R->nfn = 0;
+  R->nfn = R->pchere = 0;
   v = specval(R, pc, a, 0, &ty);
   if (R->nfn == 0) {
     if (v != NULL && ttisLclosure(v)) {
@@ -7323,24 +7382,26 @@ static int inlinefns (TR *R, int pc, int depth) {
       addfn(R, clLvalue(v)->p, clLvalue(v), 0);
     }
     else if (v != NULL)
-      return ttistable(v) && off == a + 1 && inlinecm(R, pc, depth, v, off);
+      return ttistable(v) && off == a + 1 && !pch && inlinecm(R, pc, depth, v, off);
   }
   seenfns(R, pc);
-  if (R->nfn == 0 && ty == TY_UNK && R->ctxof[pc] != 0 && off == a + 1 &&
+  if (R->nfn == 0 && ty == TY_UNK && R->ctxof[pc] != 0 && off == a + 1 && !pch &&
       findfb(R, pc, a, 3) == NULL) {  /* 't[i]()', and no such 't' or item? */
     int q = pc, lo, hi;
     do wrslots(R, --q, &lo, &hi); while (q > CT(R, pc)->start && (a < lo || a >= hi));
     R->cold[pc] = (GET_OPCODE(R->code[q]) == OP_GETTABLE);  /* (may never run) */
   }
-  if ((ty = R->nfn) > (off == a + 1 || luaJ_mutated("t2.iter.one") ? MAXFNS : 1))
-    return 0;  /* (one iterator only: 'lowinline' copies after the checks) */
+  if ((ty = R->nfn) > ((off == a + 1 && !pch) ||
+                       luaJ_mutated("t2.iter.one") ? MAXFNS : 1))
+    return 0;  /* (one only: 'lowinline' has more to do after the checks) */
   memcpy(f, R->fn, sizeof(f));
   for (k = 0; k < ty; k++) {
     int alt = R->inl[pc];
     int ok;
-    R->fnhere = f[k].here;
+    R->fnhere = f[k].here; R->pchere = pch;
     ok = inlinefn(R, pc, depth, f[k].p, f[k].cl, off, 0, 0);
-    if (!ok && R->ctxof[pc] == 0 && !R->open[pc] && ty == 1 && off == a + 1) {
+    if (!ok && R->ctxof[pc] == 0 && !R->open[pc] && ty == 1 && off == a + 1 &&
+        !pch) {
       R->fnhere = f[k].here;
       ok = inlinefn(R, pc, depth, f[k].p, f[k].cl, off, 0, 1);
     }
@@ -7350,9 +7411,30 @@ static int inlinefns (TR *R, int pc, int depth) {
   return ty > 0;
 }
 
+/*
+** 'pcall(f, ...)', for a fixed number of results, of a Lua function.  The code
+** calls 'f' where it is, for the results after the first one: R[A] becomes 'true'
+** when all checks are made ('lowinline').  No instruction of regions raises an
+** error, they leave for it; an exit from inside of 'f' makes the frame of 'pcall'
+** and runs what is left in C, with its handler ('luaJ_h_pcallrest').
+*/
+static int trypcall (TR *R, int pc, int depth) {
+  Instruction i = R->code[pc];
+  int a = GETARG_A(i), c = GETARG_C(i);
+  if (GETARG_B(i) < 2 || c == 0 || c > MAXWANTED + 2 ||
+      calledc(R, pc) != luaJ_pcall ||
+      findfb(R, pc, a, 0) != NULL || findfb(R, pc, a + 1, 3) != NULL) return 0;
+  R->code[pc] = CREATE_ABCk(OP_CALL, a + 1, GETARG_B(i) - 1, c > 1 ? c - 1 : 1, 0);
+  R->pchere = c;
+  if (!inlinefns(R, pc, depth)) R->code[pc] = i;
+  R->pchere = 0;
+  return 1;
+}
+
 static void trycall (TR *R, int pc, int depth) {
   Instruction i = R->code[pc], next = R->code[pc + 1];
-  if (GETARG_B(i) == 0 || R->open[pc]) return;  /* (open: a builtin's) */
+  if (GETARG_B(i) == 0 || R->open[pc] ||  /* (open: a builtin's) */
+      trypcall(R, pc, depth)) return;
   if (GETARG_C(i) == 0 &&
       (GET_OPCODE(next) == OP_CALL || GET_OPCODE(next) == OP_TAILCALL) &&
       GETARG_B(next) == 0) {

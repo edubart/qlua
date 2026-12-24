@@ -686,7 +686,7 @@ T2_STENCIL(name##_##d) {  \
   TR_ROOM_(tr_rooms, d, )  \
   TR_ROOM_(tr_roomc, d, T2_ALIVE  \
     T2_X1IF(getCcalls(L) >= LUAI_MAXCCALLS - 4, "t2.room.ccalls"))
-TR_ROOM(1) TR_ROOM(2) TR_ROOM(3)
+TR_ROOM(1) TR_ROOM(2) TR_ROOM(3) TR_ROOM(4)
 /* after a call: its CallInfo is still there ('luaE_shrinkCI' keeps the first
    free one), but a collection in it may have shrunk the stack */
 T2_STENCIL(tr_roomn_1) {
@@ -913,6 +913,7 @@ T2_STENCIL(tr_typeis) {
 T2_STENCIL(tr_typeisnt) {
   if (ttype(JIT_vRA) == (int)JIT_U32(A)) T2_GOTO(TARGET);
   T2_NEXT(); }
+T2_STENCIL(tr_istrue) { setbtvalue(JIT_vRA); T2_NEXT(); }
 T2_STENCIL(tr_nil) { setnilvalue(JIT_vRA); T2_NEXT(); }
 
 /* 'n': the node of table 'h' at the offset in hole 'off', if the table has the
@@ -1119,6 +1120,22 @@ JIT_STENCIL(tr_pushmm) {
   if (!JIT_MUTATED("t2.mm.count")) L->nCcalls++;
   TR_PUSH(B)
   JIT_NEXT();
+}
+/* 'pcall' and the function that it calls: what this has moves up by one (C: twice
+   the slots, + 1 after a tail call), since 'true' goes below it.  A, B: as above */
+JIT_STENCIL(tr_pushpc) {
+  luaJ_h_pushpcall(L, ci, (StkId)((char *)base + JIT_U32(RB)), (int)JIT_U32(C),
+                   JIT_U32(A));
+  JIT_SETU32(ci->next->callstatus, CALLST);
+  ci->u.l.savedpc = (const Instruction *)JIT_U64(PC0);
+  ci->u.l.jitret = (void *)JIT_U64(PC1);
+  ci = L->ci; base = ci->func.p + 1;
+  JIT_NEXT();
+}
+/* an exit inside of it, to PC0 */
+JIT_STENCIL(tr_pcrest) {
+  ci->u.l.savedpc = (const Instruction *)JIT_U64(PC0);
+  JIT_TAILHELPER(luaJ_h_pcallrest)(L, ci, base, NULL, 0, NULL);
 }
 /* CALL of a known, compiled function, where there is room (T2_ROOMOK), at R[A]:
    to its entry PC1; tr_callself: to the running closure, at TARGET, which does
