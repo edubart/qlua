@@ -230,6 +230,21 @@ T2_STENCIL(f##nm##_##d##_7) {  \
   T2_GOTO(X0); }
 #define FROUND_D(x,d)	FROUND(floor, x, d, >, --) FROUND(ceil, x, d, <, ++)
 T2_ID(FROUND_D, x)
+/* Id = math.floor(F7), F7 the quotient of the integer I5 and a constant ('divmul'
+   at KC): without waiting for it when I5 is exact as a float */
+#define IDIVF_D(x,d)  \
+T2_STENCIL(idivf_##d##_5) {  \
+  lua_Integer n_ = I(5);  \
+  if (jit_unlikely((l_castS2U(n_) + ((lua_Unsigned)1 << 53)) >> 54) &&  \
+      !JIT_MUTATED("t2.idivf.range")) {  \
+    __asm__("" : "+x"(F(7)));  \
+    JIT_F2IGO(n_, F(7), out);  \
+    if (JIT_I2DT(n_) > F(7)) n_--;  \
+    I(d) = n_; T2_NEXT();  \
+  }  \
+  I(d) = l_castU2S(t2_idivk(n_, T2_KP)); T2_NEXT();  \
+ out: ; T2_GOTO(X0); }
+T2_ID(IDIVF_D, x)
 
 /* I5 = F7 as an integer (X0 when it is none) */
 T2_STENCIL(ftoi_5_7) {

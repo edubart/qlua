@@ -171,10 +171,10 @@ static Val ckdivisor (const char *nm, const uint64_t *k) {
   }
   if (strncmp(nm, "t2_iop_band", 11) == 0)
     return *k & (*k + 1) ? 0 : vint((lua_Integer)(*k + 1));
-  else {  /* (see 'idivk') */
+  else {  /* (see 'divmul') */
     unsigned __int128 e = (unsigned __int128)k[0] * k[2];
     if (k[1] > 62 || e >> 64 != (uint64_t)1 << k[1]) return 0;
-    return ((uint64_t)e - 1) >> k[1] > 1 ? 0 : vint((lua_Integer)k[2]);
+    return (uint64_t)e != 0 && ((uint64_t)e - 1) >> k[1] > 1 ? 0 : vint((lua_Integer)k[2]);
   }
 }
 
@@ -285,7 +285,12 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
   const State *d = IN(R, m);
   int s, i;
   if (in)
-    for (s = 0; s < ROOM(R); s++) L[s] = vnew(-1, s);
+    for (s = 0; s < ROOM(R); s++) {
+      L[s] = vnew(-1, s);
+      for (i = 0; i < R->nlayout; i++)
+        if ((R->nodes[m].facts[s] >> i & 1) && R->layout[i].ty == LY_INT)
+          L[s] = vint((lua_Integer)(uintptr_t)R->layout[i].key);
+    }
   for (i = 0; i < R->nlayout; i++)
     if (R->nodes[m].facts[ROOM(R)] >> i & 1) {
       if (in) know(K, S, V_ROOM, 0, FNLAYOUT + (uintptr_t)i);
@@ -343,7 +348,9 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       ck(S->out[s], "upvalue may be a slot", s);
     }
     for (i = 0; i < R->nlayout; i++)
-      if (R->nodes[m].facts[s] >> i & 1) {
+      if (R->layout[i].ty == LY_INT && (R->nodes[m].facts[s] >> i & 1))
+        ck(L[s] == vint((lua_Integer)(uintptr_t)R->layout[i].key), "not the integer", s);
+      else if (R->nodes[m].facts[s] >> i & 1) {
         if (in && !knownfn(S, L[s], cklay(R, i, L)))
           know(K, S, L[s], 0, cklay(R, i, L));
         ck(knownfn(S, L[s], cklay(R, i, L)), "layout not checked", s);
@@ -702,6 +709,13 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("t2_fsqrt") || IS("t2_fabs") || IS("t2_iabs"))
     REG(l, p) = know(K, S, vop(nm[4] == 's' ? MO_SQRT : MO_ABS,
                                ckopnd(K, S, t, l, p), 0), l, 0);
+  else if (IS("t2_idivf_")) {  /* (of a quotient) */
+    y = ckdivisor(nm, &R->pool[t->kc]);
+    x = REG(TY_FLT, "7");
+    ck(y != 0 && x == know(K, S, arithval('/', S->reg[ISCR], y), TY_FLT, 0),
+       "another quotient", 0);
+    REG(TY_INT, q) = know(K, S, vop(MO_FLOOR, x, 0), TY_INT, 0);
+  }
   else if (IS("t2_ffloor") || IS("t2_fceil"))
     REG(TY_INT, q) = know(K, S, vop(nm[4] == 'f' ? MO_FLOOR : MO_CEIL,
                                     ckopnd(K, S, t, TY_FLT, p), 0), TY_INT, 0);
@@ -994,7 +1008,8 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
     int jmp = !strcmp(nm, "t2_jmp") || !strcmp(nm, "tr_deopt"), on = 0;
     unsigned seen = 0;
     /* (the scratch register: within one instruction, and lost by a jump) */
-    if (it == first || t->srcpc != R->items[it - 1].srcpc) S.reg[ISCR] = V_STALE;
+    if (it == first || (t->srcpc != R->items[it - 1].srcpc && t->role != 0))
+      S.reg[ISCR] = V_STALE;
     K->it = it;
     if (t->role == 0 && (it > first || t->srcpc != K->pc))
       for (k = 0; k < R->nnodes; k++)
@@ -1005,6 +1020,13 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
           cknext(K, &S, k);
           ckclaims(K, &S, k, S.L[1], 0); return;
         }
+    if (t->role == 0 && t->srcpc != K->pc && K->n >= 0) {
+      OpCode op = GET_OPCODE(R->code[K->pc]);  /* two in one: 'isfloordiv' */
+      ck((op == OP_DIV || op == OP_DIVK) && t->srcpc == K->pc + 2, "falls", 0);
+      K->pc = t->srcpc;
+      memcpy(S.L[0], S.L[1], sizeof(S.L[0]));
+      ckstep(K, S.L[0], S.L[1], 0); ckstep(K, S.L[0], S.L[2], 1);
+    }
     P = J = S; J.w = 2;
     ckitem(K, &S, &J);
     if (!strcmp(nm, "exit")) { ckleave(K, &S, S.ex, S.L[S.w]); return; }
