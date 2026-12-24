@@ -26,7 +26,7 @@
 static int vsite (TR *R, int pc) {
   int k;
   for (k = 0; k < R->nv && R->vo[k].pc != pc; k++) ;
-  return (k < R->nv && R->vo[k].f != 0) ? k : -1;
+  return (k < R->nv && R->vo[k].f != 0 && R->vo[k].n > 0) ? k : -1;
 }
 
 /* (MARK) an instruction worth 'n' is saved; in loops behind the constructor it
@@ -133,11 +133,42 @@ static void newsite (TR *R, int pc) {
       if ((a >= lo && a < hi) || (op >= OP_TAILCALL && op <= OP_RETURN1)) break;
     }
   }
-  if (o->n == 0) return;
   setnilkey(&o->node); setempty(gval(&o->node));
   o->t.tt = LUA_VTABLE; o->t.node = &o->node;
   o->tv.value_.gc = obj2gco(&o->t); settt_(&o->tv, ctb(LUA_VTABLE));
   R->nv++;
+}
+
+/* the SETFIELD at 'pc': may it be a key more for one of them, set after its
+   constructor?  Or a call of 'setmetatable' without a result: its class */
+static void latekey (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  const TString *key;
+  VObj *o;
+  OpCode op = GET_OPCODE(i);
+  int ty, c;
+  if (op != OP_SETFIELD && op != OP_CALL) return;
+  c = GETARG_C(i);
+  if (op == OP_CALL && c == 1 && !R->inl[pc] && R->nv > 0 &&
+      builtin(R, pc, 1) == MO_SETMT &&
+      (o = vguess(R, specval(R, pc, GETARG_A(i) + 1, 0, &ty))) != NULL) {
+    const TValue *mt = specval(R, pc, GETARG_A(i) + 2, 0, &ty);
+    o->t.metatable = (mt && ttistable(mt)) ? hvalue(mt) : NULL;
+  }
+  if (op == OP_CALL || R->inl[pc] || R->cold[pc] ||
+      R->nv == 0 || (GETARG_k(i) && ttisnil(&KT(R, pc)[c]))) return;
+  key = tsvalue(&KT(R, pc)[GETARG_B(i)]);
+  if (strncmp(getshrstr(key), "__", 2) != 0 &&
+      (o = vguess(R, specval(R, pc, GETARG_A(i), 0, &ty))) != NULL)
+    (void)newkey(o, key, 0, pc, GETARG_k(i) ? -1 - c : c);
+}
+
+/* forget the objects from 'nv' on, and the keys that the code from 'vn' on sets */
+static void vundo (TR *R, int nv, int vn) {
+  int k;
+  R->nv = nv;
+  for (k = 0; k < nv; k++)
+    while (R->vo[k].n > 0 && R->vo[k].at[R->vo[k].n - 1] >= vn) R->vo[k].n--;
 }
 
 /* all local variables that are active at 'pc' of context 'c', and those of its
@@ -211,8 +242,8 @@ static int reads (TR *R, int pc, int *lo, int *hi) {
 
 /* does the virtual table made at 'pc' surely escape: is the first use of it, after
    its constructor and before any branch, one that needs a table? */
-static int escapes (TR *R, int pc) {
-  int s = GETARG_A(R->code[pc]), q = pc + 2, n;
+static int escapes (TR *R, int pc, const VObj *o) {
+  int s = GETARG_A(R->code[pc]), q = pc + 2, n, s0 = s;
   for (n = 0; n < 60 && inr(R, q); n++) {
     Instruction i = R->code[q];
     OpCode op = GET_OPCODE(i);
@@ -223,10 +254,11 @@ static int escapes (TR *R, int pc) {
     }
     if (R->inl[q] || R->cold[q]) return 0;
     m = reads(R, q, &lo, &hi);
-    if (op == OP_CALL && builtin(R, q, 0) == MO_SETMT && s == a + 1) s = a;
+    if (op == OP_CALL && builtin(R, q, 0) == MO_SETMT && s == a + 1)
+      s = GETARG_C(i) == 1 ? s0 : a;
     else if (op == OP_CALL && builtin(R, q, 0) == MO_TYPE) ;
     else if (op == OP_SETLIST && s == a) ;  /* (its own) */
-    else if (op == OP_MOVE && GETARG_B(i) == s) s = a;  /* (goes on in that one) */
+    else if (op == OP_MOVE && GETARG_B(i) == s) { s0 = s; s = a; }  /* (goes on in that one) */
     else if (m < 0 ? (s >= lo && s < hi) : ((m & 4) && GETARG_C(i) == s)) {
       if (op == OP_SETFIELD || op == OP_SETI || op == OP_SETLIST)
         return !invctor(R, q);
@@ -234,7 +266,8 @@ static int escapes (TR *R, int pc) {
              op == OP_SETTABLE || op == OP_SETTABUP;
     }
     else if (m >= 0 && (m & 1) && a == s)
-      if (op != OP_SETFIELD && op != OP_SETI)
+      if (op == OP_SETFIELD && vfield(o, tsvalue(&KT(R, q)[GETARG_B(i)]), 0) >= 0) ;
+      else if (op != OP_SETFIELD && op != OP_SETI)
         return op == OP_RETURN1 || op == OP_SETUPVAL;
     if (op == OP_JMP) next = tgt(R, q, JIT_HOLE_TARGET);
     else if (testTMode(op) || op == OP_FORLOOP || op == OP_FORPREP ||
@@ -311,7 +344,7 @@ static void vslots (TR *R) {
   R->nr += 4;
   for (k = 0; k < R->nv; k++) {
     VObj *o = &R->vo[k];
-    if (R->nr + o->n + 1 > 200 || (!virtall() && (escapes(R, o->pc) ||
+    if (R->nr + o->n + 1 > 200 || o->n == 0 || (!virtall() && (escapes(R, o->pc, o) ||
         (R->r->created & vbit(R, k)) != 0))) { o->f = 0; continue; }
     o->f = R->nr; R->nr += o->n + 1; any = 1;
   }
@@ -589,6 +622,18 @@ static int notnil (TR *R, int pc, int c) {
          exititem(R, slotitem(R, JIT_ST_tr_notnil, m), vleave(R, pc)));
 }
 
+/* a new key in table 'k', which has a metatable: without '__newindex'? */
+static int nonewindex (TR *R, int pc, int k) {
+  int m, s = VMETA(&R->vo[k]);
+  int f = layoutof(R, 0, G(R->L)->tmname[TM_NEWINDEX], LY_NONEW);
+  if (hasfact(R, srcof(R, s), f)) return 1;
+  if ((m = memof(R, s)) < 0) return 0;
+  if (R->mode == M_EMIT &&
+      !exititem(R, slotitem(R, JIT_ST_tr_nonew, m), vleave(R, pc))) return 0;
+  newfact(R, srcof(R, s), f);
+  return 1;
+}
+
 /* field 'j' of table 'k' := slot 'c' ('notnil'), or the constant 'v'.  -1: not
    possible */
 static int vset (TR *R, int k, int j, int c, const TValue *v) {
@@ -596,8 +641,7 @@ static int vset (TR *R, int k, int j, int c, const TValue *v) {
   int s, n = 0;
   for (s = 0; s < R->nr; s++)
     if (ISVTOF(R->cur[s], k)) { n = R->cur[s]; break; }
-  if (j < 0 || j > VTCOUNT(n) || (j == VTCOUNT(n) && (n & VT_META)) ||
-      (v != NULL && ttisnil(v))) return -1;
+  if (j < 0 || j > VTCOUNT(n) || (v != NULL && ttisnil(v))) return -1;
   if (v != NULL) { if (!setconst(R, o->f + j, v)) return 0; }
   else {
     s = srcof(R, c);
@@ -667,7 +711,8 @@ static int lowsetmt (TR *R, int pc) {
     const TValue *mt = specval(R, pc, a + 2, 0, &ty);
     if (mt != NULL && ttistable(mt))  /* (sets the bits that tr_mtok wants) */
       (void)(gfasttm(G(R->L), hvalue(mt), TM_GC) ||
-             gfasttm(G(R->L), hvalue(mt), TM_MODE));
+             gfasttm(G(R->L), hvalue(mt), TM_MODE) ||
+             gfasttm(G(R->L), hvalue(mt), TM_NEWINDEX));
     if (R->mode == M_EMIT &&
         !exititem(R, slotitem(R, JIT_ST_tr_mtok, m), w)) return 0;
     VGAIN(k, 6)
@@ -779,7 +824,10 @@ static int lowvirt (TR *R, int pc) {
     else {
       j = op == OP_SETI ? vfield(o, NULL, b)
                         : vfield(o, tsvalue(&KT(R, pc)[b]), 0);
+      if (j < 0 || j > VTCOUNT(R->cur[a])) return -1;
       if (!GETARG_k(i) && !notnil(R, pc, c)) return 0;
+      if (j == VTCOUNT(R->cur[a]) && (R->cur[a] & VT_META) &&
+          !luaJ_mutated("t2.virt.newindex") && !nonewindex(R, pc, k)) return 0;
       r = vset(R, k, j, c, GETARG_k(i) ? &KT(R, pc)[c] : NULL);
       if (r != 1) return r;
     }

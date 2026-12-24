@@ -260,9 +260,9 @@ static void ckoper (Ck *K, const Val *B, Val *A, unsigned char *wr) {
 /* field 'j' of virtual table 'k' := 'v' (-1: it is made before) */
 static int ckvset (Ck *K, Val *A, int k, int j, Val v) {
   int n = (int)A[CNT(k)];
-  if (j < 0 || j > (n & 0xff) || (j == (n & 0xff) && n != j)) return 0;
+  if (j < 0 || j > (n & 0xff)) return 0;
   A[K->R->vo[k].f + j] = v;
-  A[CNT(k)] += (j == n);
+  A[CNT(k)] += (j == (n & 0xff));
   return 1;
 }
 /* what 'pc' does with a virtual table */
@@ -711,6 +711,12 @@ static Val ckcallee (Ck *K, const CkSt *S, int x) {
   return c->mm ? S->L[1][c->off - 1] : S->L[0][GETARG_A(K->R->code[K->pc])];
 }
 
+/* that a table has no '__newindex' */
+static uintptr_t cknonew (TR *R) {
+  return FNLAYOUT + (uintptr_t)layoutof(R, 0, G(R->L)->tmname[TM_NEWINDEX],
+                                        LY_NONEW);
+}
+
 /* node 'm' comes after this one: does its pc? */
 static void cknext (Ck *K, CkSt *S, int m) {
   TR *R = K->R;
@@ -722,6 +728,10 @@ static void cknext (Ck *K, CkSt *S, int m) {
   for (k = R->inl[K->pc]; k != 0 && R->ctx[k].start != to; ) k = R->ctx[k].alt;
   ck(k == 0 || R->ctx[k].nups == 0 || knownfn(S, ckcallee(K, S, k), ckups(K, k)),
      "upvalues not checked", k);
+  if (GET_OPCODE(R->code[K->pc]) == OP_SETFIELD && !R->inl[K->pc] &&
+      (k = ckvt(R, S->L[0][GETARG_A(R->code[K->pc])])) >= 0)  /* a new key? */
+    ck(S->L[0][CNT(k)] <= 0xff || S->L[0][CNT(k)] == S->L[1][CNT(k)] ||
+       knownfn(S, S->L[0][VMETA(&R->vo[k])], cknonew(R)), "'__newindex'", k);
   k = R->ctxof[K->pc];  /* (still, after this instruction) */
   ck(R->ctxof[to] != k || R->ctx[k].nups == 0 ||
      knownfn(S, S->L[0][GET_OPCODE(R->code[K->pc]) == OP_VARARGPREP ?
@@ -840,6 +850,8 @@ static void cknolayouts (Ck *K, CkSt *S, int had) {
     if (SETSFIELD(in) && k < (uintptr_t)K->R->nlayout) {
       const Layout *y = &K->R->layout[k];
       const void *key = fieldkey(CT(K->R, K->pc)->p, in);
+      if (y->ty == LY_NONEW && strncmp(getstr((const TString *)key), "__", 2) != 0)
+        continue;
       if ((y->ty == LY_GLOBAL || y->ty == LY_CLASS ||
            (y->ty == LY_METHOD && y->nc == 0)) && y->key != key && y->key2 != key &&
           strncmp(getstr((const TString *)key), "__", 2) != 0) continue;
@@ -941,6 +953,12 @@ static uintptr_t ckglob (Ck *K, const Item *t) {
 
 /* a virtual table is made: with the fields it has before this instruction or
    after it?  From now on it is a value like others */
+static int ckfields (Ck *K, CkSt *S, const VTpl *d, int ra, const Val *L) {
+  int k = d->id >> 8, j, f = K->R->vo[k].f, meta = d->mt != 0;
+  if (ckvt(K->R, L[ra]) != k || L[CNT(k)] != (Val)(d->n | meta << 8)) return 0;
+  for (j = 0; j < d->n && S->mem[f + j] == L[f + j]; j++) ;
+  return j == d->n && (!meta || S->mem[d->mt] == L[d->mt]);
+}
 static void ckreal (Ck *K, CkSt *S, const Item *t, int ra) {
   TR *R = K->R;
   const VTpl *d = (const VTpl *)(uintptr_t)t->pc0;
@@ -954,15 +972,12 @@ static void ckreal (Ck *K, CkSt *S, const Item *t, int ra) {
   for (j = 0; j < d->n; j++)
     ck(d->f[j].key == o->key[j] && d->f[j].i == o->ikey[j] &&
        d->f[j].slot == o->f + j, "another field", j);
-  for (w = any ? S->w : 0; w <= (any ? S->w : 1); w++) {
-    const Val *L = S->L[w];
-    if (ckvt(R, L[ra]) != k || L[CNT(k)] != (Val)(d->n | meta << 8)) continue;
-    for (j = 0; j < d->n && S->mem[o->f + j] == L[o->f + j]; j++) ;
-    if (j == d->n && (!meta || S->mem[d->mt] == L[d->mt])) break;
-  }
+  for (w = any ? S->w : 0; w <= (any ? S->w : 1); w++)
+    if (ckfields(K, S, d, ra, S->L[w])) break;
   ck(w <= (any ? S->w : 1), "fields of a virtual table", k);
   old = S->L[w][ra];
-  if (w == 0 && !any && ckvt(R, S->L[0][GETARG_A(R->code[K->pc])]) == k)
+  if (w == 0 && !any && ckvt(R, S->L[0][GETARG_A(R->code[K->pc])]) == k &&
+      !ckfields(K, S, d, ra, S->L[1]))  /* (else that value was there before) */
     S->store = (op == OP_SETFIELD || op == OP_SETI || op == OP_SETLIST);
   x = VMADE(k, old);
   for (j = 0; j < 3; j++) {
@@ -1218,6 +1233,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   }
   else if (IS("tr_notnil")) know(K, S, S->mem[ra], 0, FNNOTNIL);
   else if (IS("tr_mtok")) know(K, S, S->mem[ra], 0, FNMT);
+  else if (IS("tr_nonew")) know(K, S, S->mem[ra], 0, cknonew(R));
   else if (IS("tr_setmt")) {
     ck(ra == a && builtin(R, K->pc, 0) == MO_SETMT, "another function", ra);
     ck(S->mem[a + 1] == B[a + 1] && S->mem[a + 2] == B[a + 2], "operand", a);
