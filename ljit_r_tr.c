@@ -1767,12 +1767,15 @@ static int killcopies (TR *R, int b) {
         R->wwt[webfind(R, WOUT(R, R->n, k))] += R->w;
     }
     else if ((OUT(R, R->n)[k] & ST_REG) &&
+             TYPE(OUT(R, R->n)[k]) == TYPE(f) &&  /* (else it is planned for
+                       the value that 'k' gets now, or a check could leave in
+                       the middle of several moves) */
              (c = R->wcol[webfind(R, WOUT(R, R->n, k))]) >= 0) {
-      int ty = TYPE(OUT(R, R->n)[k]);
-      if ((f & ST_REG) && TYPE(f) == ty) {
+      int ty = TYPE(f);
+      if (f & ST_REG) {
         if (!movereg(R, ty, c, R->creg[SRC(v)])) return 0;
       }
-      else if (!typeditem(R, SRC(v), ty, TYPE(f) == ty, c, R->pc, k, 0))
+      else if (!typeditem(R, SRC(v), ty, 1, c, R->pc, k, 0))
         return 0;  /* (the source found no register) */
       if (!addsum(R, c, v)) return 0;
       setreg(R, k, ty, v & ST_DIRTY);
@@ -3331,8 +3334,7 @@ static int room (TR *R, int mut) {
   if (R->mode != M_EMIT) return 1;
   for (k = 1; k < R->nctx; k++) {
     Ctx *y = &R->ctx[k];
-    int n = y->off + (y->mm ? 2 : GETARG_B(R->code[y->at]) - 1) +
-            y->p->maxstacksize;
+    int n = (y->mm ? y->off + 2 : CALLTOP(R, y->at)) + y->p->maxstacksize;
     if (n > size) size = n;
     if (y->depth > dep) dep = y->depth;
     mm |= y->mm;

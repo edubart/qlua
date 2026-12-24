@@ -923,7 +923,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   for (pc = 0; pc < n; pc++) {
     int t = branchtarget(p, pc);
     C.J.pcinfo[pc].post = JIT_ST_NONE;
-    if (t >= 0 && from[t] > pc) from[t] = (t > pc) ? pc : -1;
+    if (t >= 0 && (t <= pc || from[t] > pc)) from[t] = (t > pc) ? pc : -1;
     if (usesextra(p->code[pc])) C.J.pcinfo[pc + 1].flags |= PF_DEAD;
   }
   for (pc = 0; pc < n; pc++) {
