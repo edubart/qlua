@@ -29,6 +29,16 @@ static int vsite (TR *R, int pc) {
   return (k < R->nv && R->vo[k].f != 0) ? k : -1;
 }
 
+/* does the SETFIELD or SETLIST at 'pc' belong to a constructor with a virtual
+   table? */
+static int invctor (TR *R, int pc) {
+  int q, a = GETARG_A(R->code[pc]);
+  for (q = pc - 1; R->nv > 0 && q >= CT(R, pc)->start; q--)
+    if (GET_OPCODE(R->code[q]) == OP_NEWTABLE && GETARG_A(R->code[q]) == a)
+      return vsite(R, q) >= 0;
+  return 0;
+}
+
 /* is slot 's' of the function that 'pc' is in a local variable there? */
 static int islocal (TR *R, int pc, int s) {
   const Ctx *c = CT(R, pc);
@@ -149,7 +159,10 @@ static int reads (TR *R, int pc, int *lo, int *hi) {
   OpCode op = GET_OPCODE(i);
   int a = GETARG_A(i);
   *lo = a; *hi = R->nf;
-  if (R->retto[pc] >= 0) return op == OP_MOVE ? 2 : 0;
+  if (R->retto[pc] >= 0) {
+    *lo = GETARG_B(i); *hi = *lo + GETARG_C(i);
+    return op == OP_MOVE ? -1 : 0;
+  }
   switch (op) {
     case OP_CALL: case OP_TAILCALL: case OP_RETURN: case OP_CONCAT:
       if (op == OP_CONCAT || GETARG_B(i) != 0)
@@ -170,7 +183,7 @@ static int reads (TR *R, int pc, int *lo, int *hi) {
 /* liveness of slots ('live'), backward on pcs: also in code that the region
    leaves before.  Where it may be left for good all are */
 static int liveness (TR *R) {
-  int pc, j, k, w, changed, t[2], any = (R->nv > 0);
+  int pc, j, k, w, changed, t[MAXFNS], any = (R->nv > 0);
   uint64_t all[4] = {0, 0, 0, 0};
   for (pc = R->h; pc < R->vn && !any; pc++)
     any = inr(R, pc) && GET_OPCODE(R->code[pc]) == OP_CALL && !R->inl[pc] &&
@@ -221,36 +234,44 @@ static int liveness (TR *R) {
         if (b[w] & ~o[w]) { o[w] |= b[w]; changed = 1; }
     }
   } while (changed);
+  for (pc = R->h; pc < R->vn; pc++)  /* (nobody asks for a type of others) */
+    for (j = 0; inr(R, pc) && j < R->nf; j++)
+      if (!BIT(LV(R, pc), j)) AIN(R, pc)[j] = 0;
   return 1;
 }
 
-/* forget the virtual tables in slots that nobody reads from 'pc' on (-1: none), and the
-   fields of those that no slot has any more */
-static void vdrop (TR *R, int pc) {
-  int s, k, j, again;
-  if (R->nv == 0) return;
-  if (pc >= 0 && inr(R, pc) && pc - CT(R, pc)->start < CT(R, pc)->n)
-    for (s = 0; s < R->nf; s++)
-      if (ISVT(R->cur[s]) && !BIT(LV(R, pc), s)) { R->cur[s] = 0; R->facts[s] = 0; }
+/* forget the fields of virtual tables that no slot has, by the states 'd' */
+static int vfree (TR *R, State *d, Facts *facts) {
+  int s, k, j, again, any = 0;
   do {
     uint32_t held = 0;
     uint64_t used[4] = {0, 0, 0, 0};
     again = 0;
     for (s = 0; s < R->nr; s++) {
-      int v = R->cur[s];
-      if (ISVT(v)) held |= 1u << SRC(v);
-      else if (v & PENDING) SETBIT(used, SRC(v));
+      if (ISVT(d[s])) held |= 1u << SRC(d[s]);
+      else if (d[s] & PENDING) SETBIT(used, SRC(d[s]));
     }
     for (k = 0; k < R->nv; k++) {
       const VObj *o = &R->vo[k];
       if (o->f == 0 || (held >> k & 1)) continue;
       for (j = o->f; j <= VMETA(o); j++) {
-        if (R->cur[j] == 0 || BIT(used, j)) continue;
-        again |= (R->cur[j] & (ST_VIRT | PENDING)) != 0;
-        R->cur[j] = 0; R->facts[j] = 0;
+        if (d[j] == 0 || BIT(used, j)) continue;
+        again |= (d[j] & (ST_VIRT | PENDING)) != 0;
+        d[j] = 0; facts[j] = 0; any = 1;
       }
     }
   } while (again);
+  return any;
+}
+
+/* and the tables in slots that nobody reads from 'pc' on (-1: any may be) */
+static void vdrop (TR *R, int pc) {
+  int s;
+  if (R->nv == 0) return;
+  if (pc >= 0 && inr(R, pc) && pc - CT(R, pc)->start < CT(R, pc)->n)
+    for (s = 0; s < R->nf; s++)
+      if (ISVT(R->cur[s]) && !BIT(LV(R, pc), s)) { R->cur[s] = 0; R->facts[s] = 0; }
+  vfree(R, R->cur, R->facts);
 }
 
 /* (ANALYZE) 'merge' for virtual tables: node 'm' had the in-state 'old', and
@@ -258,29 +279,17 @@ static void vdrop (TR *R, int pc) {
    not virtual its slots are nothing */
 static void vmerge (TR *R, int m, const State *s, const State *old) {
   State *d = IN(R, m);
-  int k, j, x, again;
+  int x, again;
   do {
-    uint32_t held = 0, bad = 0;
-    uint64_t used[4] = {0, 0, 0, 0};
-    again = 0;
+    uint32_t bad = 0;
     for (x = 0; x < R->nr; x++) {
-      if (ISVT(d[x])) held |= 1u << SRC(d[x]);
-      else if (d[x] & PENDING) SETBIT(used, SRC(d[x]));
-      if (s[x] == d[x] && old[x] == d[x]) continue;
       if (ISVT(s[x]) && !ISVTOF(d[x], SRC(s[x]))) bad |= 1u << SRC(s[x]);
       if (ISVT(old[x]) && !ISVTOF(d[x], SRC(old[x]))) bad |= 1u << SRC(old[x]);
     }
-    for (k = 0; k < R->nv; k++) {
-      const VObj *o = &R->vo[k];
-      if (o->f == 0 || ((held & ~bad) >> k & 1)) continue;
-      for (x = 0; (held >> k & 1) && x < R->nr; x++)
-        if (ISVTOF(d[x], k)) { d[x] = 0; again = 1; }
-      for (j = o->f; j <= VMETA(o); j++) {
-        if (d[j] == 0 || BIT(used, j)) continue;
-        again |= (d[j] & (ST_VIRT | PENDING)) != 0;
-        d[j] = 0; R->nodes[m].facts[j] = 0;
-      }
-    }
+    again = 0;
+    for (x = 0; bad != 0 && x < R->nr; x++)
+      if (ISVT(d[x]) && (bad >> SRC(d[x]) & 1)) { d[x] = 0; again = 1; }
+    again |= vfree(R, d, R->nodes[m].facts);
   } while (again);
 }
 

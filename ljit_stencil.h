@@ -47,6 +47,7 @@
 **   JIT_S32(SB|SC|SBX|KB_I|KB_HASH|KC_HASH)   signed 32 bits
 **   JIT_U64(PC0|PC1)                &code[pc], &code[pc+1]
 **   JIT_U64(T2REF)                  tier-2 region of a back-edge (ljit_t2.h)
+**   JIT_U64(TPL)                    template of a constructor (ljit_emit.h)
 **   JIT_U64(CFN)                    C function of an inline builtin (ljit_r_intr.c)
 **   JIT_MUTATED("name")             mutation point (MUT hole, ljit_emit.h)
 **   JIT_KB/KC/KBX/KAX               &K[B], &K[C], &K[Bx], &K[Ax of next]
@@ -223,6 +224,7 @@ JIT_DECL_DATA(KBX, TValue); JIT_DECL_DATA(KAX, TValue);
 JIT_DECL_HOLE(UVB);
 /* tier 2: the JitT2Ref of the region a back-edge enters (ljit_t2.h) */
 JIT_DECL_HOLE(T2REF);
+JIT_DECL_HOLE(TPL);
 /* -DLUAJ_MUTATE builds: JIT_MUTHASH of the active mutant, or 0 */
 JIT_DECL_HOLE(MUT);
 /* the library C function an inline builtin computes (ljit_s_intr.c) */

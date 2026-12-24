@@ -496,6 +496,25 @@ T2_STENCIL(t2_up##t##_c_##d) {  \
 T2_ID(UPIC_D, x)
 T2_FD(UPFC_D, x)
 
+/* that upvalue := slot RA (when it needs a barrier tier 1 stores), or Id, Fd */
+T2_STENCIL(t2_setupm) {
+  UpVal *uv = clLvalue(JIT_vRB)->upvals[JIT_U32(B)];
+  TValue *v = uv->v.p, *ra = JIT_vRA;
+  T2_UPVOK(v, "t2.upv.csetm")
+  if (iscollectable(ra) && isblack(uv) && iswhite(gcvalue(ra)) &&
+      !JIT_MUTATED("t2.upv.cbarrier")) T2_GOTO(X0);
+  setobj(L, v, ra); T2_NEXT(); }
+#define SUPC_D(t,R,d,fld,tag)  \
+T2_STENCIL(t2_setup##t##_##d) {  \
+  TValue *v = T2_UPVC;  \
+  T2_UPVOK(v, "t2.upv.cset")  \
+  v->value_.fld = R(d); settt_(v, tag); T2_NEXT(); }
+#define SUPFC_D(x,d)	SUPC_D(f, F, d, n, LUA_VNUMFLT)
+#define SUPIC_D(x,d)	SUPC_D(i, I, d, i, LUA_VNUMINT)
+
+T2_ID(SUPIC_D, x)
+T2_FD(SUPFC_D, x)
+
 /*
 ** Builtins.  t2_chkfn: the light C function in slot RA is the one at PC0.
 ** t2_room_<d> holds when the real call, by a callee inlined 'd' - 1 deep, would
@@ -656,6 +675,9 @@ T2_ROOM(1) T2_ROOM(2) T2_ROOM(3) T2_ROOM(4)
 	(uint64_t)(uintptr_t)clLvalue(v)->p == JIT_U64(PC0))
 T2_STENCIL(tr_chkfn) {
   if (jit_unlikely(!T2_ISCL(JIT_vRA)) && !JIT_MUTATED("t2.call.fn")) T2_GOTO(X0);
+  T2_NEXT(); }
+T2_STENCIL(tr_isfn) {  /* (one of several: to its code) */
+  if (T2_ISCL(JIT_vRA) || JIT_MUTATED("t2.call.isfn")) T2_GOTO(TARGET);
   T2_NEXT(); }
 T2_STENCIL(tr_chkfnu) {  /* (which is no slot of the running frame) */
   if (jit_unlikely(!T2_ISCL(JIT_UPVAL()->v.p)) && !JIT_MUTATED("t2.call.fnu"))
@@ -907,27 +929,15 @@ JIT_STENCIL(tr_moreroom) {
 JIT_STENCIL(tr_push) { TR_PUSH(JIT_U32(CALLST)) JIT_NEXT(); }
 /* that of an '__index' function, as 'luaJ_mmframe' makes it (PC1: its 'jitret';
    one result); the caller goes on in tier 1, at CALLST from its 'jit_entry' */
-JIT_STENCIL(tr_pushmm) {
-  ci->u2.nres = (int)JIT_U32(CALLST);
-  if (!JIT_MUTATED("t2.mm.count")) L->nCcalls++;
-  TR_PUSH(1 + 1)
-  JIT_NEXT();
+#define TR_PUSHMM(name,st)  \
+JIT_STENCIL(name) {  \
+  ci->u2.nres = (int)JIT_U32(CALLST);  \
+  if (!JIT_MUTATED("t2.mm.count")) L->nCcalls++;  \
+  TR_PUSH(st)  \
+  JIT_NEXT();  \
 }
-/* the callee of a tail call: the frame made last becomes its frame, as in
-   'luaD_pretailcall' (RB, A as above) */
-JIT_STENCIL(tr_pushtail) {
-  size_t d = JIT_U32(RB), k, n = JIT_U32(A) + sizeof(StackValue);
-  char *to = (char *)(base - 1);
-  for (k = 0; k < n; k += sizeof(StackValue)) {
-    StkId o = (StkId)(to + k);
-    setobjs2s(L, o, (StkId)(to + k + d));
-  }
-  if ((char *)L->top.p >= (char *)base + d)
-    L->top.p = (StkId)((char *)L->top.p - d);
-  ci->top.p = (StkId)((char *)base + JIT_U32(A));
-  ci->callstatus |= CIST_TAIL;
-  JIT_NEXT();
-}
+TR_PUSHMM(tr_pushmm, 1 + 1)
+TR_PUSHMM(tr_pushmt, (1 + 1) | CIST_TAIL)  /* (after a tail call) */
 JIT_STENCIL(tr_pop) {
   ci = ci->previous; L->ci = ci;
   base = (StkId)((char *)base - JIT_U32(RB));

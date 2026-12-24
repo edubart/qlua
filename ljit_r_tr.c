@@ -119,9 +119,12 @@ typedef int State;
 #define FB_RUNS		7	/* what the region left out at pc does run */
 /* (8: the node in the code at pc is not the key's: 'hoist' 4) */
 #define FB_HASH		9	/* the item at pc is in the hash part at times: 5 */
+#define FB_FN		10	/* the call at pc is of the Proto 'key' at times: 6 */
+#define MAXFNS		4	/* functions that are inlined at one call */
 typedef struct TRFb {
   const Proto *p;      /* (only compared) */
-  const void *key;     /* (as well) of the field, if 'nc' */
+  const void *key;     /* (as well) of the field, if 'nc'; FB_FN: the Proto (it
+                          lives as long as the region: 'luaJ_t2_adddep') */
   uint32_t nc;         /* the node in the code there (an inline cache), or 0 */
   int pc; short slot; short ty;
 } TRFb;
@@ -149,8 +152,10 @@ typedef struct TRGuard {
   uint32_t nc;         /* see TRFb */
   uint32_t nc2;        /* of 'fuselib': the node of the second key */
   int tried, ty;       /* the type expected, or 0 */
-  int seen;            /* what it saw first */
+  int saw;             /* the type it saw first */
   int skip;            /* (of a store: see tm_newkey) */
+  Proto *fn, *seen;    /* (of a call that is inlined: a function there, and what
+                          was there instead) */
   uint32_t n, n0;      /* failures; entries of the region at the first one */
 } TRGuard;
 
@@ -223,14 +228,16 @@ typedef struct Stub { Snap from; int node, poll, tpc, item, pop; } Stub;
    'slot + constant' that 'nc' says ('itemkey'); or, with LY_GLOBAL, a table
    where 'key' has the C function 'cl' (with 'key2': or a table where that has
    it), or, if 'nc' is not 0, a closure whose upvalue 'nc' - 1 has such a table;
-   LY_ROOM: see 'builtinroom' */
+   with LY_TPL, a table copied from the template 'key' (JitTpl), not seen by any
+   other code yet; LY_ROOM: see 'builtinroom' */
 typedef uint64_t Facts;
 #define MAXFACTS	64
 #define FACT(i)		((i) < MAXFACTS ? (Facts)1 << (i) : 0)
 #define LY_METHOD	5
 #define LY_ITEM		6
 #define LY_GLOBAL	7
-#define LY_ROOM		8	/* (and the next ones: + depth) */
+#define LY_TPL		8
+#define LY_ROOM		9	/* (and the next ones: + depth) */
 typedef struct Layout {
   uint32_t nc; int ty; const void *key, *key2; const LClosure *cl;
 } Layout;
@@ -238,7 +245,7 @@ typedef struct Layout {
 
 typedef struct TNode {
   int pc, dirty, nsucc, reach;
-  int succ[3];
+  int succ[MAXFNS];
   int item;            /* first item, or -1 */
   int steady;          /* of an inner loop after its first iteration */
   State *in, *out;     /* what is known of each slot before and after it */
@@ -262,6 +269,9 @@ typedef struct Ctx {
   int off;             /* its R[0] in the region's frame */
   int start, n;        /* its pcs in 'code' */
   int parent, callpc, depth;
+  int at;              /* 'callpc', or the TAILCALL that enters it: then it has
+                          the frame of the function that ends with that */
+  int alt;             /* another function that is called there, or 0 */
   int loops;           /* has any */
   int warm;            /* see 'never' */
   int mm;              /* an '__index' function, called by a SELF or GETFIELD */
@@ -270,7 +280,6 @@ typedef struct Ctx {
   int ret, pure;       /* where it returns, or -1; of one: see 'puremm' */
   int skip;            /* of an operator: 1 if a MMBIN* follows it */
   int second;          /* of one: its second operand has the metamethod */
-  int tail;            /* called by a TAILCALL: has its caller's frame */
 } Ctx;
 /* pseudo-slots before the last: the address, in a register, of the array of the
    table in slot 'arrof'.  Only for its known items ('items'): what makes them
@@ -288,13 +297,14 @@ typedef struct Ctx {
 #define TR_MAXCTX	40
 #define TR_MAXINL	900
 #define TR_MAXTRIES	20
+#define MAXWANTED	8	/* results of an inlined call */
 
 /* C functions with code in regions: 'builtins' */
 enum { MO_NONE, MO_FLOOR, MO_CEIL, MO_SQRT, MO_ABS, MO_MIN, MO_MAX, MO_ASSERT,
        MO_SETMT, MO_TYPE, MO_EXP, NBUILTIN = MO_EXP + 9 };
 
 /* an array's value, and whether others there are of other classes */
-typedef struct TRSpec { TValue v; int mixed; } TRSpec;
+typedef struct TRSpec { TValue v; Table *mixed; } TRSpec;
 
 /* a table that is not created (ljit_r_virt.h) */
 #define VMAX		24
@@ -313,6 +323,9 @@ typedef struct TRChunk { struct TRChunk *next; size_t size; } TRChunk;
 
 typedef struct TR {
   lua_State *L;
+  TValue globals;
+  struct { Proto *p; LClosure *cl; } fn[MAXFNS];  /* [nfn] see 'addfn' */
+  int nfn;
   Proto *p;
   Instruction *code;       /* [vn] */
   short *ctxof;            /* [vn] */
@@ -357,8 +370,8 @@ typedef struct TR {
   Facts itemf;                    /* those with LY_ITEM */
   int sums;                       /* is there any ST_SUM? */
   int isint;                      /* ('def') the slot has an integer's tag */
-  Facts selff;                    /* of the function that this SELF, or
-                                     GETTABUP, gives */
+  Facts selff;                    /* of what this SELF, GETTABUP or NEWTABLE
+                                     gives */
   size_t ncells;                  /* size of the next three: 2 * nodes * ns */
   int *web;                       /* union-find */
   unsigned *wwt; signed char *wcol;
@@ -441,6 +454,13 @@ static void *tmem (TR *R, size_t n) {
 ** =======================================================
 */
 
+/* the template for the NEWTABLE or SETFIELD at 'pc', or NULL */
+static const JitTpl *tplof (TR *R, int pc) {
+  const JitTpl *t = PI(R, pc)->tpl;
+  if (t == NULL || t->cut == NULL) return t;
+  return pc - CT(R, pc)->start < t->cut->end ? t->cut : NULL;
+}
+
 static int tagtype (const TValue *v) {
   if (v == NULL) return TY_UNK;
   return ttisinteger(v) ? TY_INT : ttisfloat(v) ? TY_FLT : TY_UNK;
@@ -475,11 +495,13 @@ static const TValue *frameval (TR *R, int s) {
 }
 
 /* the slots the instruction at pc writes: 'lo' to 'hi' - 1 */
+static int wanted (TR *R, int pc);
 static void wrslots (TR *R, int pc, int *lo, int *hi) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
   int a = GETARG_A(i), n = (testAMode(op) != 0), lim;
-  switch (op) {
+  if (R->retto[pc] >= 0) n = (op == OP_JMP) ? 0 : wanted(R, pc);
+  else switch (op) {
     case OP_CALL: case OP_VARARG: n = 256;  /* all from A */
       if (R->ipair[pc]) { a += 2; n = 2; }  /* ('lowipcall' writes A too) */
       break;
@@ -503,6 +525,14 @@ static VObj *vguess (TR *R, const TValue *v);
 static int vfield (const VObj *o, const TString *k, lua_Integer i);
 static int builtin (TR *R, int pc, int depth);
 
+/* the return of an inlined function ('retto'): a MOVE of B to A and the C - 1
+   values after them, and nil for the others that are wanted ('n' in all); a
+   LOADNIL of all of them; or a JMP */
+static int wanted (TR *R, int pc) {
+  Ctx *c = CT(R, pc);
+  return c->mm ? 1 : GETARG_C(R->code[c->callpc]) - 1;
+}
+
 /* the instruction that calls the '__index' function 'c' */
 #define MMCALL(R,c)	((R)->code[(c)->callpc])
 
@@ -514,7 +544,7 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
   if (depth > 6) return NULL;
   for (q = pc - 1; q >= (R->ctxof[pc] ? CT(R, pc)->start : R->h); q--) {
     OpCode op = GET_OPCODE(R->code[q]);
-    if (R->ctxof[q] != R->ctxof[pc] || R->cold[q]) continue;
+    if (R->ctxof[q] != R->ctxof[pc] || R->cold[q] || R->retto[q] >= 0) continue;
     if (op == OP_EXTRAARG || op == OP_MMBIN || op == OP_MMBINI ||
         op == OP_MMBINK) continue;
     if (op == OP_TFORPREP && (lo = tgt(R, q, JIT_HOLE_TARGET), R->ipair[lo])) {
@@ -572,6 +602,9 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
   if (R->ctxof[pc] > 0) {  /* a parameter: the caller's argument */
     Ctx *c = CT(R, pc);
     if (s >= c->off + c->p->numparams) return NULL;
+    if (c->at != c->callpc)
+      return specval(R, c->at, s - c->off + 1 + GETARG_A(R->code[c->at]),
+                     depth + 1, ty);
     if (c->mm && !c->skip && GET_OPCODE(MMCALL(R, c)) != OP_UNM) {
       if (s == c->off + 1) return &KT(R, c->callpc)[GETARG_C(MMCALL(R, c))];
       s = GETARG_B(MMCALL(R, c));
@@ -630,10 +663,11 @@ static const TValue *arrval (const TValue *t, lua_Integer k, TRSpec *buf) {
   if (l_castS2U(k) - 1u >= h->asize) k = 1;
   if (h->asize == 0 || tagisempty(*getArrTag(h, k - 1))) return NULL;
   farr2val(h, k - 1, *getArrTag(h, k - 1), &buf->v);
-  buf->mixed = 0;
+  buf->mixed = NULL;
   for (i = 0; ttistable(&buf->v) && i < 4 && i < h->asize; i++)
-    buf->mixed |= *getArrTag(h, i) == ctb(LUA_VTABLE) &&
-      gco2t(getArrVal(h, i)->gc)->metatable != hvalue(&buf->v)->metatable;
+    if (*getArrTag(h, i) == ctb(LUA_VTABLE) &&
+        gco2t(getArrVal(h, i)->gc)->metatable != hvalue(&buf->v)->metatable)
+      buf->mixed = h;
   return &buf->v;
 }
 
@@ -642,6 +676,36 @@ static const TValue *vfieldval (TR *R, const VObj *o, int j, int depth, int *ty)
   if (j < 0) return NULL;
   return o->from[j] < 0 ? &KT(R, o->at[j])[-1 - o->from[j]]
                         : specval(R, o->at[j], o->from[j], depth + 1, ty);
+}
+
+/* one more function for the call that 'trycall' is at */
+static void addfn (TR *R, Proto *p, LClosure *cl) {
+  int k;
+  for (k = 0; k < R->nfn; k++) if (R->fn[k].p == p) return;
+  if (k < MAXFNS) { R->fn[k].p = p; R->fn[k].cl = cl; }
+  R->nfn = k + 1;  /* (more than MAXFNS: too many) */
+}
+
+/* the upvalue B, or what it may be: of an inlined function only the Proto may
+   be known, and of its upvalues that most are the table of globals */
+static const TValue *upval (TR *R, int pc) {
+  const LClosure *cl = CT(R, pc)->cl;
+  if (cl != NULL) return cl->upvals[GETARG_B(R->code[pc])]->v.p;
+  return GET_OPCODE(R->code[pc]) == OP_GETUPVAL ? NULL :
+         &R->globals;
+}
+
+/* the methods 'k' that the first objects in the array of 'h' have ('trycall') */
+static void methods (TR *R, Table *h, const TValue *k) {
+  unsigned i;
+  for (i = 0; i < 2 * MAXFNS && i < h->asize; i++) {
+    const TValue *v;
+    TValue t;
+    if (*getArrTag(h, i) != ctb(LUA_VTABLE)) continue;
+    farr2val(h, i, *getArrTag(h, i), &t);
+    if ((v = tabget(R, &t, k)) != NULL && ttisLclosure(v))
+      addfn(R, clLvalue(v)->p, clLvalue(v));
+  }
 }
 
 /* the value the instruction at 'pc' probably defines (its R[A]) */
@@ -659,9 +723,8 @@ static const TValue *specdef (TR *R, int pc, int depth, int *ty) {
   }
   switch (GET_OPCODE(i)) {
     case OP_MOVE: return specval(R, pc, GETARG_B(i), depth, ty);
-    case OP_GETUPVAL: return CT(R, pc)->cl->upvals[GETARG_B(i)]->v.p;
-    case OP_GETTABUP:
-      return tabget(R, CT(R, pc)->cl->upvals[GETARG_B(i)]->v.p, &KT(R, pc)[GETARG_C(i)]);
+    case OP_GETUPVAL: return upval(R, pc);
+    case OP_GETTABUP: return tabget(R, upval(R, pc), &KT(R, pc)[GETARG_C(i)]);
     case OP_SELF: case OP_GETFIELD:
       if (R->inl[pc]) {  /* what the '__index' function gives */
         d = R->ctx[R->inl[pc]].ret;
@@ -670,7 +733,10 @@ static const TValue *specdef (TR *R, int pc, int depth, int *ty) {
       }
       t = specval(R, pc, GETARG_B(i), depth, &d);
       for (d = 0; d < 8 && GET_OPCODE(i) == OP_SELF; d++)  /* (any method) */
-        if (t == &R->specbuf[d].v && R->specbuf[d].mixed) return NULL;
+        if (t == &R->specbuf[d].v && R->specbuf[d].mixed != NULL) {
+          methods(R, R->specbuf[d].mixed, &KT(R, pc)[GETARG_C(i)]);
+          return NULL;
+        }
       if ((o = vguess(R, t)) != NULL &&
           (d = vfield(o, tsvalue(&KT(R, pc)[GETARG_C(i)]), 0)) >= 0)
         return vfieldval(R, o, d, depth, ty);
@@ -817,8 +883,8 @@ static int desttype (TR *R, int pc, int a) {
 
 enum { P_BRIDGE, P_TM, P_ARITH, P_UNM, P_CMP, P_MOVE, P_LOADN, P_GET, P_SET,
        P_GETFIELD, P_SETFIELD, P_GETUPV, P_SETUPV, P_FORLOOP, P_MATH,
-       P_JMP, P_INLINE, P_RETJ, P_NIL, P_COLD, P_ASSERT, P_GETGLOB,
-       P_MIXMM, P_IPAIRS, P_IPCALL, P_CLOSE, P_NEW, P_SETMT, P_TYPE };
+       P_JMP, P_INLINE, P_RET, P_COLD, P_ASSERT, P_GETGLOB,
+       P_MIXMM, P_IPAIRS, P_IPCALL, P_CLOSE, P_NEWT, P_NEW, P_SETMT, P_TYPE };
 
 /* the stencil of a name, by a format with %c, %s and %d (of -9 to 99) only:
    'vsnprintf' took a tenth of the time to compile a region */
@@ -855,6 +921,7 @@ static int tmst (TR *R, int pc) {
                            op == OP_GETTABUP || op == OP_SETTABUP))
     return -1;  /* (they use the running closure) */
   if (op == OP_CALL && GETARG_B(R->code[pc]) == 0) return -1;
+  if (op == OP_SETLIST && GETARG_vB(R->code[pc]) == 0) return -1;
   if (op == OP_LEN && R->loop[pc] < 0)
     return -1;  /* (outside inner loops: the bridge leaves these the registers) */
   return stidx("tm_%s", luaJ_stencilname(PI(R, pc)->st));
@@ -969,7 +1036,7 @@ static int never (TR *R, int pc) {
   if (GET_OPCODE(i) != OP_GETTABUP || SITECACHE(pc - c->start) != 0 ||
       (findfb(R, pc, c->off, 3) != NULL && !luaJ_mutated("t2.cold.runs")))
     return 0;
-  t = c->cl->upvals[GETARG_B(i)]->v.p;
+  t = upval(R, pc);
   if (!ttistable(t) ||
       isempty(luaH_Hgetshortstr(hvalue(t), tsvalue(&c->p->k[GETARG_C(i)]))))
     return 0;
@@ -1020,6 +1087,7 @@ static uint32_t bakedsite (TR *R, int pc) {
    types that 'type' tells: 'guessn', or 'peekn' when the state is known.
    P_TM: in the slots ('memop') */
 static int vsite (TR *R, int pc);
+static int invctor (TR *R, int pc);
 static int typesite (TR *R, int pc);
 static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
   Instruction i = R->code[pc];
@@ -1027,8 +1095,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
   int xt, yt;
   Opnd x, y;
   if (pc - CT(R, pc)->start >= CT(R, pc)->n) return P_BRIDGE;  /* padding */
-  if (R->retto[pc] >= 0)
-    return op == OP_MOVE ? P_MOVE : op == OP_JMP ? P_RETJ : P_NIL;
+  if (R->retto[pc] >= 0) return P_RET;
   if (R->inl[pc]) return P_INLINE;
   if (R->cold[pc]) return P_COLD;
   if (R->ipair[pc]) return op == OP_CALL ? P_IPCALL : P_IPAIRS;
@@ -1046,21 +1113,20 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
         return P_BRIDGE;
       xt = type(R, pc, op == OP_GETTABLE ? GETARG_C(i) : GETARG_B(i));
       return (xt != TY_INT && xt != TY_FLT) ? P_TM : op == OP_GETTABLE ? P_GET : P_SET;
-    case OP_NEWTABLE: return vsite(R, pc) >= 0 ? P_NEW : P_TM;
     case OP_SETLIST:  /* (of a table that is not created: 'lowvirt') */
-      if (R->nv > 0 && findfb(R, pc, GETARG_A(i), 3) == NULL) {
-        for (xt = pc - 1; xt >= 0 && GET_OPCODE(R->code[xt]) != OP_SETLIST; xt--)
-          if (GET_OPCODE(R->code[xt]) == OP_NEWTABLE &&
-              GETARG_A(R->code[xt]) == GETARG_A(i))
-            return vsite(R, xt) >= 0 ? P_NEW : P_TM;
-      }
-      return P_TM;
+      return (invctor(R, pc) && findfb(R, pc, GETARG_A(i), 3) == NULL) ? P_NEW
+                                                                       : P_TM;
     case OP_GETI: return P_GET;
     case OP_SETI: return P_SET;
     case OP_GETFIELD: return P_GETFIELD;
-    case OP_SETFIELD: return !GETARG_k(i) ? P_SETFIELD : P_TM;
+    case OP_NEWTABLE:
+      return vsite(R, pc) >= 0 ? P_NEW : tplof(R, pc) != NULL ? P_NEWT : P_BRIDGE;
+    case OP_SETFIELD:
+      if (tplof(R, pc) == NULL) return !GETARG_k(i) ? P_SETFIELD : P_TM;
+      return !findfb(R, pc, GETARG_A(i), 3) ? P_SETFIELD :
+             invctor(R, pc) ? P_TM : P_BRIDGE;
     case OP_GETUPVAL: return P_GETUPV;
-    case OP_SETUPVAL: return R->ctxof[pc] ? P_TM : P_SETUPV;
+    case OP_SETUPVAL: return P_SETUPV;
     case OP_FORLOOP: return P_FORLOOP;
     case OP_GETTABUP:
       return (!R->ctxof[pc] || bakedsite(R, pc)) ? P_GETGLOB : P_TM;
@@ -1171,13 +1237,17 @@ static int plan (TR *R, int pc) {
 
 static int regargs (Instruction i);
 
-/* successors of 'pc' inside or outside the region */
+/* successors of 'pc' inside or outside the region (at most MAXFNS) */
 static int succs (TR *R, int pc, int *t) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
   int n = 0;
   if (R->retto[pc] >= 0) { t[0] = R->retto[pc]; return 1; }
-  if (R->inl[pc]) { t[0] = R->ctx[R->inl[pc]].start; return 1; }
+  if (R->inl[pc]) {
+    int x;
+    for (x = R->inl[pc]; x; x = R->ctx[x].alt) t[n++] = R->ctx[x].start;
+    return n;
+  }
   if (R->cold[pc]) return 0;
   switch (op) {
     case OP_RETURN: case OP_RETURN0: case OP_RETURN1: case OP_TAILCALL:
@@ -1257,7 +1327,7 @@ static int addall (unsigned char *d, const unsigned char *s, int n) {
 }
 
 static void ant (TR *R) {
-  int pc, k, j, lo, hi, changed, t[2], u[4];
+  int pc, k, j, lo, hi, changed, t[MAXFNS], u[4];
   do {
     changed = 0;
     for (pc = R->vn - 1; pc >= R->h; pc--) {
@@ -1278,6 +1348,13 @@ static void ant (TR *R) {
         ADDW(n[GETARG_B(i)], o[f] | o[a1] | W_TAB)
         continue;
       }
+      if (pl == P_INLINE && op == OP_TAILCALL) {  /* function, arguments */
+        int f = R->ctx[R->inl[pc]].off - 1, m = GETARG_B(i);
+        for (j = 0; j < R->ns; j++)
+          ADDW(n[j >= f && j < f + m ? a + j - f : j], o[j])
+        ADDW(n[a], W_FUN)
+        continue;
+      }
       if (pl != P_BRIDGE) {
         unsigned char w[256];  /* what is asked for of the slots written */
         wrslots(R, pc, &lo, &hi);
@@ -1288,7 +1365,10 @@ static void ant (TR *R) {
         changed |= addall(n, o, R->nant);
         memcpy(o + lo, w, (size_t)(hi - lo));
       }
-      if (op == OP_MOVE) ADDW(n[GETARG_B(i)], o[a])
+      if (op == OP_MOVE) {
+        for (j = 0; j < (R->retto[pc] < 0 ? 1 : GETARG_C(i)); j++)
+          ADDW(n[GETARG_B(i) + j], o[a + j])
+      }
       else if (op == OP_GETUPVAL && !R->ctxof[pc])
         ADDW(n[R->nr + GETARG_B(i)], o[a])
       else if (op == OP_SETUPVAL)
@@ -1545,6 +1625,7 @@ static int meet (TR *R, TNode *N, int k, int v, int o, int w,
 #define CLRBIT(b,s)	((b)[(s) >> 6] &= ~((uint64_t)1 << ((s) & 63)))
 
 static void vdrop (TR *R, int pc);
+static int vfree (TR *R, State *d, Facts *facts);
 static void vmerge (TR *R, int m, const State *s, const State *old);
 #define VMETA(o)	((o)->f + (o)->n)  /* slot of the metatable */
 
@@ -1566,7 +1647,8 @@ static void merge (TR *R, int m, const State *s) {
       v = noreg(R, k, TYPE(v));
     if (N->dirty == 0) n = ((v & ST_REG) && nohoist(R, N->pc, k)) ? 0 : v;
     else if (v == o) n = o;
-    else if (ISARR(R, k) || ISVT(v | o)) n = 0;
+    else if (ISARR(R, k) || ISVT(v | o) ||
+             (R->live != NULL && k < R->nf && !BIT(LV(R, N->pc), k))) n = 0;
     else if (SAMECOPY(v, o)) n = v | o;
     else if (up && v && o) n = ST_OK;
     else
@@ -1642,11 +1724,12 @@ static void factsafter (TR *R) {
   int lo, hi, b = getarg(R->code[pc], POS_B, SIZE_B);
   Facts f = (op == OP_MOVE || op == OP_SELF) ? R->facts[b] :
             (op == OP_GETUPVAL && !R->ctxof[pc]) ? R->facts[R->nr + b] : 0;
-  if (R->inl[pc] || luaJ_mutated("t2.fact.slot")) return;
+  if (R->inl[pc] || R->retto[pc] >= 0 || luaJ_mutated("t2.fact.slot")) return;
   wrslots(R, pc, &lo, &hi);
   f &= ~newvalues(R, lo, hi);
   if (f) R->facts[a + (op == OP_SELF)] = f;
-  if (op == OP_SELF || op == OP_GETTABUP) R->facts[a] = R->selff;
+  if (op == OP_SELF || op == OP_GETTABUP || op == OP_NEWTABLE)
+    R->facts[a] = R->selff;
   if (op == OP_FORPREP && !luaJ_mutated("t2.fact.loop")) noitems(R, a);
 }
 
@@ -1850,6 +1933,10 @@ static int fixup (TR *R, int m) {
   State *d = IN(R, m);
   int s, tpc = R->nodes[m].pc;
   R->vpc = tpc;
+  if (R->nv > 0 && vfree(R, d, R->nodes[m].facts)) {  /* (see below) */
+    vfree(R, &R->insave[(size_t)m * (size_t)R->ns], R->nodes[m].facts);
+    R->weak = 1;
+  }
   for (s = 0; s < R->nr; s++)
     if (ISVT(R->cur[s]) && d[s] != R->cur[s] && !flush1(R, s)) return 0;
   for (s = 0; s < R->nr; s++) {  /* copies that do not stay pending */
@@ -1999,18 +2086,13 @@ static int branch_ (TR *R, int tpc, int poll, Ref *rr) {
    their slots) */
 static int pushframes (TR *R, int c) {
   Ctx *x = &R->ctx[c], *y;
-  int it, cpc;
+  int it, cpc, tail = (x->at != x->callpc && !luaJ_mutated("t2.tail.status"));
   if (c == 0) return 1;
   if (!pushframes(R, x->parent)) return 0;
   y = &R->ctx[x->parent];
-  if (x->tail) {
-    if ((it = newitem(R, JIT_ST_tr_pushtail)) < 0) return 0;
-    R->items[it].rb = (uint32_t)(x->off - y->off) * sizeof(StackValue);
-    R->items[it].a = (uint32_t)x->p->maxstacksize * sizeof(StackValue);
-    return 1;
-  }
   cpc = x->callpc - y->start + x->skip;
-  if ((it = newitem(R, x->mm ? JIT_ST_tr_pushmm : JIT_ST_tr_push)) < 0)
+  if ((it = newitem(R, !x->mm ? JIT_ST_tr_push : tail ? JIT_ST_tr_pushmt
+                                       : JIT_ST_tr_pushmm)) < 0)
     return 0;
   R->items[it].rb = (uint32_t)(x->off - y->off) * sizeof(StackValue);
   R->items[it].a = (uint32_t)x->p->maxstacksize * sizeof(StackValue);
@@ -2018,6 +2100,7 @@ static int pushframes (TR *R, int c) {
                                        - (const char *)y->p->jit_entry)
                           : R->open[x->callpc] && !luaJ_mutated("t2.open.nres") ? 0
                           : (uint32_t)GETARG_C(R->code[x->callpc]);
+  if (tail && !x->mm) R->items[it].cs |= CIST_TAIL;
   R->items[it].pc0 = (uint64_t)(uintptr_t)(y->p->code + cpc + 1);
   R->items[it].pc1 = x->mm ? (uint64_t)(uintptr_t)luaJ_h_mmpost
                            : (uint64_t)(uintptr_t)luaJ_postaddr(y->p, cpc);
@@ -2410,7 +2493,7 @@ static int vbridge (TR *R, int pc) {
 static int bridge (TR *R, int pc) {
   int s, it = -1;
   for (s = R->ctxof[pc]; s != 0; s = R->ctx[s].parent)
-    if (R->ctx[s].tail || (R->ctx[s].mm && !luaJ_mutated("t2.mm.bridge"))) {
+    if (R->ctx[s].mm && !luaJ_mutated("t2.mm.bridge")) {
       /* what the bridge calls may yield, which makes the frame of the
          '__index' function CIST_FRESH: its code must not come back here.
          Leave, and do not inline it again */
@@ -2473,9 +2556,10 @@ static void keyset (TR *R, const void *k) {
   int i;
   if (k != NULL && strncmp(getshrstr((const TString *)k), "__", 2) == 0 &&
       !luaJ_mutated("t2.fact.mmname")) k = NULL;
-  for (i = 0; k != NULL && i < R->nlayout; i++) {
+  for (i = 0; i < R->nlayout; i++) {
     const Layout *y = &R->layout[i];
-    if (y->ty == LY_GLOBAL && ((y->key != k && y->key2 != k) ||
+    if (y->ty == LY_TPL) keep |= FACT(i);  /* (not that table) */
+    if (k != NULL && y->ty == LY_GLOBAL && ((y->key != k && y->key2 != k) ||
                                luaJ_mutated("t2.fact.name"))) keep |= FACT(i);
   }
   for (i = 0; i < R->ns; i++) R->facts[i] &= keep;
@@ -2513,6 +2597,8 @@ static int memop (TR *R, int pc) {
       if (!flush1(R, s)) return 0;
   }
   else if ((m & 1) && !testAMode(op) && !flush1(R, a)) return 0;
+  for (s = 1; op == OP_SETLIST && s <= GETARG_vB(i); s++)
+    if (!flush1(R, a + s)) return 0;
   if (!luaJ_mutated("t2.rw.get") &&
       (((m & 2) && !flush1(R, GETARG_B(i))) ||
        ((m & 4) && !flush1(R, GETARG_C(i))))) return 0;
@@ -2618,16 +2704,23 @@ static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
   return fall(R, pc + 2);
 }
 
-/* (EMIT) register 'd' := f(x) or, unless 'y' is NULL, f(x, y).  The stencil
-   saves the integers and as many floats as are in use; it computes in F7 */
-static int callflt (TR *R, FltFn f, int d, const Opnd *x, const Opnd *y) {
-  int s, it, k = 0, n = (y != NULL) ? scr(R, TY_FLT) : 0;
-  if (n < 0 || !floadf(R, 7, x) || (y != NULL && !floadf(R, n, y))) return 0;
+/* (EMIT) the float registers that a stencil with a call has to preserve: those
+   below the result */
+static int floatsused (TR *R) {
+  int s, k = 0;
   for (s = 0; s < R->ns; s++)
     if ((R->cur[s] & ST_REG) && TYPE(R->cur[s]) == TY_FLT && R->creg[s] >= k &&
         !luaJ_mutated("t2.call.saves")) k = R->creg[s] + 1;
-  if ((it = newitem(R, stidx("t2_fcall%d_%d", 1 + (y != NULL), k))) < 0)
-    return 0;
+  return k;
+}
+
+/* (EMIT) register 'd' := f(x) or, unless 'y' is NULL, f(x, y).  The stencil
+   saves the integers and as many floats as are in use; it computes in F7 */
+static int callflt (TR *R, FltFn f, int d, const Opnd *x, const Opnd *y) {
+  int it, n = (y != NULL) ? scr(R, TY_FLT) : 0;
+  if (n < 0 || !floadf(R, 7, x) || (y != NULL && !floadf(R, n, y))) return 0;
+  it = newitem(R, stidx("t2_fcall%d_%d", 1 + (y != NULL), floatsused(R)));
+  if (it < 0) return 0;
   R->items[it].pc0 = (uint64_t)(uintptr_t)f;
   return movereg(R, TY_FLT, d, 7);
 }
@@ -3124,14 +3217,30 @@ static int lowoper (TR *R, int pc) {
   return fall(R, c->start);
 }
 
-/* the return of an inlined function: R[a] := R[b] */
-static int lowret (TR *R, int pc, int a, int b) {
-  Ctx *c = CT(R, pc);
-  int q = c->callpc;
+/* the return of an inlined function: the results are above their places, so
+   each is taken before it may be overwritten */
+static int lowret (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), k, q = CT(R, pc)->callpc;
+  int have = GET_OPCODE(i) == OP_MOVE ? GETARG_C(i) : 0;
+  int n = GET_OPCODE(i) == OP_JMP ? 0 : wanted(R, pc);
   if (R->open[q] && R->mode == M_EMIT && !luaJ_mutated("t2.open.rettop") &&
       slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
-  if (!c->mm || GET_OPCODE(R->code[q]) != OP_SELF) return lowmove(R, pc, a, b);
-  return copyslot(R, a, b) && foundmethod(R, q) && fall(R, R->retto[pc]);
+  for (k = 0; k < n; k++) {
+    if (k < have) {
+      if (R->mode == M_MARK && srcof(R, b + k) != a + k && inreg(R, b + k))
+        R->gain += R->w;
+      if (!copyslot(R, a + k, b + k)) return 0;
+    }
+    else {
+      if (!defmem(R, a + k)) return 0;
+      if (R->mode == M_EMIT && slotitem(R, JIT_ST_tr_nil, a + k) < 0) return 0;
+      newvalues(R, a + k, a + k + 1);
+    }
+  }
+  if (CT(R, pc)->mm && GET_OPCODE(R->code[q]) == OP_SELF &&
+      !foundmethod(R, q)) return 0;
+  return fall(R, R->retto[pc]);
 }
 
 static int lowself (TR *R, int pc) {
@@ -3181,12 +3290,77 @@ static int lowgetfield (TR *R, int pc) {
   return fall(R, pc + 1);
 }
 
+/* a constructor's table: the copy of a template (JitTpl) */
+static int lownewt (TR *R, int pc) {
+  int d, a = GETARG_A(R->code[pc]);
+  Ref w = newslow(R, pc, 0);
+  if (R->mode == M_MARK) R->gain += 4 * R->w;
+  if (!def(R, a, TY_TAB, &d)) return 0;
+  if (R->mode == M_EMIT) {
+    int it = newitem(R, stidx("tm_newt_5_%d", floatsused(R)));
+    if (!exititem(R, it, w)) return 0;
+    R->items[it].pc1 = (uint64_t)(uintptr_t)tplof(R, pc);
+    if ((d != ISCR && !movereg(R, TY_TAB, d, ISCR)) ||
+        !stdef(R, a, TY_TAB, d)) return 0;
+  }
+  R->selff = FACT(layoutof(R, 0, tplof(R, pc), LY_TPL));
+  return fall(R, tgt(R, pc, JIT_HOLE_CONT));
+}
+
+/*
+** One of its fields.  When the table still is as the template, but for the
+** fields before this one, the store needs no check.  It is new to the other
+** code: what is known of tables stays.  No nil: tier 1 stores that ('untpl'),
+** and when there are more of them the next version has the bridge ('kind').
+*/
+static int lowctor (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  const JitTpl *tpl = tplof(R, pc);
+  const TValue *key = &KT(R, pc)[GETARG_B(i)], *k = &KT(R, pc)[GETARG_C(i)];
+  int a = GETARG_A(i), c = GETARG_C(i), s = srcof(R, a), t, ty, reg = -1, it;
+  uint32_t nc = (uint32_t)((const char *)luaH_Hgetshortstr((Table *)(uintptr_t)
+                  &tpl->t, tsvalue(key)) - (const char *)tpl->t.node) << 8 |
+                tpl->t.lsizenode;
+  if (!hasfact(R, s, layoutof(R, 0, tpl, LY_TPL)) || TYPE(R->cur[s]) != TY_TAB)
+    return memop(R, pc);
+  if (!tabopnd(R, a, -1, &t)) return 0;
+  if (t < 0) {  /* no register: through the scratch one */
+    t = ISCR;
+    if (R->mode == M_EMIT && !ldslot(R, TY_TAB, t, a)) return 0;
+  }
+  if (R->mode == M_MARK) R->gain += 2 * R->w;
+  if (GETARG_k(i)) ty = tagtype(k);
+  else {
+    if (inreg(R, c)) {
+      Opnd v;
+      if (!regopnd(R, &v, c)) return 0;
+      reg = v.reg;
+    }
+    else if (!flush1(R, c)) return 0;
+    ty = TYPE(R->cur[srcof(R, c)]);
+  }
+  if (R->mode == M_EMIT) {
+    if (GETARG_k(i)) it = stidx("tm_nsetk_%d", t);
+    else if (reg < 0) it = stidx("tm_nsetm_%d", t);
+    else {
+      if (ty == TY_FLT && !movereg(R, TY_FLT, 7, reg)) return 0;
+      it = stidx("tm_nset%c_%d_%d", TYC(ty), ty == TY_FLT ? 7 : reg, t);
+    }
+    it = t1item(R, it, pc, newexit(R, EX_GUARD, pc, pc, a, 3));
+    if (it < 0) return 0;
+    bake(R, it, nc, key);
+  }
+  if (ty != 0) newfact(R, s, layoutof(R, nc, gcvalue(key), ty));
+  return fall(R, pc + 1);
+}
+
 static int lowsetfield (TR *R, int pc) {
   Instruction i = R->code[pc];
   int c = GETARG_C(i), t, st;
   Ref w;
   uint32_t nc = bakedsite(R, pc);
   Opnd v;
+  if (tplof(R, pc) != NULL) return lowctor(R, pc);
   if (nc == 0) return memop(R, pc);
   if (!tabopnd(R, GETARG_A(i), -1, &t)) return 0;
   if (t < 0) return memop(R, pc);
@@ -3349,7 +3523,7 @@ static int room (TR *R, int mut) {
   if (R->mode != M_EMIT) return 1;
   for (k = 1; k < R->nctx; k++) {
     Ctx *y = &R->ctx[k];
-    int n = y->off + (y->mm ? 2 : GETARG_B(R->code[y->callpc]) - 1) +
+    int n = y->off + (y->mm && y->at == y->callpc ? 2 : GETARG_B(R->code[y->at]) - 1) +
             y->p->maxstacksize;
     if (n > size) size = n;
     if (y->depth > dep) dep = y->depth;
@@ -3371,11 +3545,25 @@ static int room (TR *R, int mut) {
    of the same function.  This does not change before the next bridge or a
    store to the slot */
 static int lowinline (TR *R, int pc) {
-  int x = R->inl[pc], a = GETARG_A(R->code[pc]), it, s = srcof(R, a);
-  Ctx *c = &R->ctx[x];
-  int i = layoutof(R, 0, c->p, 0);
+  int x = R->inl[pc], a = GETARG_A(R->code[pc]), it, s = srcof(R, a), i;
+  Ctx *c;
   if (R->mode == M_MARK) R->gain += 6 * R->w;
   if (!R->cur[ROOM(R)] && !room(R, luaJ_mutated("t2.call.valid"))) return 0;
+  for (i = x; i != 0 && !hasfact(R, s, layoutof(R, 0, R->ctx[i].p, 0)); )
+    i = R->ctx[i].alt;
+  if (i != 0) x = i;
+  for (c = &R->ctx[x]; i == 0 && c->alt != 0; c = &R->ctx[c->alt]) {
+    int k = memof(R, a);  /* one of several functions */
+    Ref to;
+    if (k < 0 || !branch(R, c->start, 0, &to)) return 0;
+    if (R->mode == M_EMIT) {
+      if ((it = slotitem(R, JIT_ST_tr_isfn, k)) < 0) return 0;
+      R->items[it].pc0 = (uint64_t)(uintptr_t)c->p;
+      R->items[it].target = to;
+    }
+    s = srcof(R, a);
+  }
+  i = layoutof(R, 0, c->p, 0);
   if (!hasfact(R, s, i)) {
     int k = (s >= R->nr) ? a : memof(R, a);
     if (k < 0) return 0;
@@ -3387,6 +3575,9 @@ static int lowinline (TR *R, int pc) {
     }
     newfact(R, s, i);
   }
+  if (c->at != c->callpc)  /* a tail call: down to where the frame is */
+    for (i = 0; i < GETARG_B(R->code[pc]); i++)
+      if (!copyslot(R, c->off - 1 + i, a + i)) return 0;
   return fall(R, c->start);
 }
 
@@ -3408,6 +3599,27 @@ static int lowsetupval (TR *R, int pc) {
     if (R->mode == M_EMIT && d >= 0 &&
         !(ty == TY_INT ? iload(R, d, &x) : floadf(R, d, &x))) return 0;
   }
+  return fall(R, pc + 1);
+}
+
+/* SETUPVAL of an inlined callee */
+static int lowsetupval_c (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  int a = GETARG_A(i), f = CT(R, pc)->off - 1, it, reg;
+  Opnd x;
+  if (!killcopies(R, R->nr) || (f = memof(R, f)) < 0) return 0;
+  reg = inreg(R, a) && TYPE(R->cur[srcof(R, a)]) != TY_TAB;
+  if (!reg && !flush1(R, a)) return 0;
+  if (reg) regopnd(R, &x, a);
+  if (R->mode == M_EMIT) {
+    Ref w = newslow(R, pc, 0);
+    it = reg ? newitem(R, stidx("t2_setup%c_%d", TYC(x.ty), x.reg))
+             : slotitem(R, JIT_ST_t2_setupm, a);
+    if (!exititem(R, it, w)) return 0;
+    R->items[it].rb = (uint32_t)f * sizeof(StackValue);
+    R->items[it].a = (uint32_t)GETARG_B(i);
+  }
+  forgetupv(R);
   return fall(R, pc + 1);
 }
 
@@ -3725,7 +3937,7 @@ static int lower (TR *R, int n) {
         R->nodes[R->nodes[n].succ[0]].pc != tgt(R, pc, JIT_HOLE_TARGET))
       return fail(R, "type forgotten");  /* (as in 'lowself') */
     d = kind(R, pc, peekn);
-    if (R->nv > 0 && !(op == OP_MOVE || R->inl[pc] || d == P_SETMT || d == P_TYPE)
+    if (R->nv > 0 && !(op == OP_MOVE || R->inl[pc] || d == P_RET || d == P_SETMT || d == P_TYPE)
         && !realargs(R, pc)) return 0;
   }
   switch (kind(R, pc, peekn)) {
@@ -3776,8 +3988,7 @@ static int lower (TR *R, int n) {
           (!y.isk && !opreg(R, &y, y.slot, -1))) return 0;
       return compare(R, pc, cd, ge ? &y : &x, ge ? &x : &y, k, J);
     }
-    case P_MOVE: return R->retto[pc] >= 0 ? lowret(R, pc, a, b)
-                                          : lowmove(R, pc, a, b);
+    case P_MOVE: return lowmove(R, pc, a, b);
     case P_LOADN: {
       if (!(AOUT(R, pc)[a] & W_NUM)) return memop(R, pc);
       if (op == OP_LOADK) opk(&x, &KT(R, pc)[GETARG_Bx(i)]);
@@ -3802,17 +4013,14 @@ static int lower (TR *R, int n) {
     case P_SETFIELD: return lowsetfield(R, pc);
     case P_GETUPV: return R->ctxof[pc] ? lowgetupval_c(R, pc)
                                        : lowgetupval(R, pc);
-    case P_INLINE: return op == OP_CALL ? lowinline(R, pc) :
+    case P_INLINE: return op == OP_CALL || op == OP_TAILCALL ? lowinline(R, pc) :
                           op == OP_SELF ? lowself(R, pc) :
                           op == OP_GETFIELD ? lowmm(R, pc) : lowoper(R, pc);
     case P_SETMT: return lowsetmt(R, pc);
     case P_NEW: return bridge(R, pc);  /* (it is a table by now) */
-    case P_RETJ: return fall(R, R->retto[pc]);
-    case P_NIL:
-      if (!defmem(R, a)) return 0;
-      if (R->mode == M_EMIT && slotitem(R, JIT_ST_tr_nil, a) < 0) return 0;
-      return fall(R, R->retto[pc]);
-    case P_SETUPV: return lowsetupval(R, pc);
+    case P_RET: return lowret(R, pc);
+    case P_SETUPV: return R->ctxof[pc] ? lowsetupval_c(R, pc)
+                                      : lowsetupval(R, pc);
     case P_FORLOOP: return lowforloop(R, pc);
     case P_MATH: return lowmath(R, pc);
     case P_MIXMM: return lowmixmm(R, pc);
@@ -3821,6 +4029,7 @@ static int lower (TR *R, int n) {
     case P_IPCALL: return lowipcall(R, pc);
     case P_CLOSE: return lowclose(R, pc);
     case P_GETGLOB: return lowgetglob(R, pc);
+    case P_NEWT: return lownewt(R, pc);
     default: return op == OP_SELF ? lowself(R, pc) : memop(R, pc);
   }
 }
@@ -3979,6 +4188,8 @@ static int emitexit (TR *R, Exit *x) {
     g->hoist = x->hoist; g->fslot = x->slot; g->nr = R->nr;
     g->off = (x->kind == EX_LOAD) ? gc->off : -1;
     g->at = (cx == 0) ? x->tpc : -1;
+    if (in && x->hoist == 0 && (op == OP_CALL || op == OP_TAILCALL))
+      g->fn = R->ctx[in].p;
     if (x->hoist < 3 && x->kind != EX_LOAD) ;
     else if (in) g->nc = R->ctx[in].mmnode;
     else if (op == OP_GETTABUP || op == OP_GETFIELD || op == OP_SETFIELD)
@@ -4240,9 +4451,9 @@ static void weights (TR *R) {
     int lo = c ? R->ctx[c].start : R->h;
     int hi = c ? lo + R->ctx[c].n - 1 : R->e;
     for (pc = lo; pc <= hi; pc++)
-      R->weight[pc - R->h] = c ? R->weight[R->ctx[c].callpc - R->h] : 1;
+      R->weight[pc - R->h] = c ? R->weight[R->ctx[c].at - R->h] : 1;
     for (pc = lo; pc <= hi; pc++) {
-      int t, k[2], j, n = R->retto[pc] >= 0 || R->inl[pc] ? 0 : succs(R, pc, k);
+      int t, k[MAXFNS], j, n = R->retto[pc] >= 0 || R->inl[pc] ? 0 : succs(R, pc, k);
       if (c == 0 && pc == hi) break;
       for (j = 0; j < n; j++) {
         t = k[j];
@@ -4260,6 +4471,12 @@ static int isbridge (TR *R, int pc) {
          op != OP_MMBIN && op != OP_MMBINI && op != OP_MMBINK;
 }
 
+static int inlloops (TR *R, int pc) {
+  int x;
+  for (x = R->inl[pc]; x; x = R->ctx[x].alt) if (R->ctx[x].loops) return 1;
+  return 0;
+}
+
 /* the innermost loops ('loop'); an inlined callee without loops belongs to
    the one of its call */
 static void loops (TR *R) {
@@ -4269,21 +4486,23 @@ static void loops (TR *R) {
     int lo = c ? R->ctx[c].start : R->h;
     int hi = c ? lo + R->ctx[c].n - 1 : R->e;
     for (pc = lo; pc <= hi; pc++) {
-      int k[2], n = R->retto[pc] >= 0 || R->inl[pc] ? 0 : succs(R, pc, k);
+      int k[MAXFNS], n = R->retto[pc] >= 0 || R->inl[pc] ? 0 : succs(R, pc, k);
       for (j = 0; j < n; j++) {
         int t = k[j], inner = 0;
         if (t > pc || t < lo) continue;
         for (q = t; q <= pc; q++)
-          inner |= isbridge(R, q) ||
+          inner |= isbridge(R, q) || R->plan[q] == P_NEWT ||
                    (R->loop[q] >= 0 && R->loop[q] != t) ||
-                   (R->inl[q] && R->ctx[R->inl[q]].loops);
+                   inlloops(R, q);
         for (q = t; q <= pc && !inner; q++) R->loop[q] = t;
         R->lhead[t] = R->ipair[pc] ? pc : t;
         R->ctx[c].loops = 1;
       }
     }
-    for (pc = lo; pc <= hi; pc++)
-      if (R->inl[pc]) R->ctx[c].loops |= R->ctx[R->inl[pc]].loops;
+    for (pc = lo; pc <= hi; pc++)  /* (a new table costs more than what a
+                                       first iteration saves) */
+      R->ctx[c].loops |= R->plan[pc] == P_NEWT ||
+                         inlloops(R, pc);
   }
   for (c = 1; c < R->nctx; c++)
     for (q = 0; q < R->ctx[c].n + 2; q++)
@@ -4296,7 +4515,7 @@ static void loops (TR *R) {
     if (inr(R, pc) && R->loop[pc] >= 0 && !R->inl[pc] && R->retto[pc] < 0 &&
         GET_OPCODE(R->code[pc]) == OP_FORLOOP) R->lend[R->loop[pc]] = pc;
   for (pc = R->h; pc < R->vn; pc++) {
-    int h = R->loop[pc], k[2];
+    int h = R->loop[pc], k[MAXFNS];
     if (!inr(R, pc) || h < 0 || pc == R->lend[h]) continue;
     for (j = succs(R, pc, k) - 1; j >= 0; j--)
       if (!inr(R, k[j]) || R->loop[k[j]] != h) R->lend[h] = 0;
@@ -4355,28 +4574,31 @@ static int puremm (TR *R, int x) {
 
 /* the code of 'cl', called at 'pc' (by an '__index': 'mmnode' is where the
    metatable has it, else 0): its R[0] is slot 'off' */
-static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
+/* 'cl': a closure of 'q', or NULL */
+static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
                      uint32_t mmnode) {
-  int a = GETARG_A(R->code[pc]), c, k, x, d;
+  int m = R->ctxof[pc], tail = (GET_OPCODE(R->code[pc]) == OP_TAILCALL);
+  int call = tail ? R->ctx[m].callpc : pc;  /* where it returns to */
+  int a = GETARG_A(R->code[call]), c, k, x, d;
   int svn = R->vn, sctx = R->nctx, snr = R->nr, self = 0;
-  int mm = (GET_OPCODE(R->code[pc]) != OP_CALL), nret = 0, snv = R->nv;
-  int skip = (GET_OPCODE(R->code[pc]) >= OP_ADDI && GET_OPCODE(R->code[pc]) <= OP_SHR);
-  int index = (GET_OPCODE(R->code[pc]) == OP_SELF || GET_OPCODE(R->code[pc]) == OP_GETFIELD);
-  Proto *q = cl->p;
+  OpCode cop = GET_OPCODE(R->code[call]);
+  int mm = (cop != OP_CALL), nret = 0, hasloop = 0, snv = R->nv;
+  int skip = (cop >= OP_ADDI && cop <= OP_SHR);
+  int index = (cop == OP_SELF || cop == OP_GETFIELD);
   const TValue *v;
   Ctx *X;
   unsigned char *reach;
-  c = mm ? 2 : GETARG_C(R->code[pc]);
+  c = mm ? 2 : GETARG_C(R->code[call]);
   if (depth > 3 || R->nctx >= TR_MAXCTX || isvararg(q) || q->sizecode > 70 ||
-      q->numparams > (mm ? 2 : GETARG_B(R->code[pc]) - 1) ||
+      q->numparams > (mm && !tail ? 2 : GETARG_B(R->code[pc]) - 1) ||
       off + q->maxstacksize > 200 || R->vn + q->sizecode + 2 > R->maxvn)
     return 0;
-  for (k = R->ctxof[pc]; ; k = R->ctx[k].parent) {
+  for (k = m; ; k = R->ctxof[R->ctx[k].at]) {
     if (R->ctx[k].p == q) self++;
     if (k == 0) break;
   }
   if (self > 1) return 0;
-  for (k = 0; k < cl->nupvalues; k++)  /* (it would leave each time: T2_INFRAME) */
+  for (k = 0; cl != NULL && k < cl->nupvalues; k++)  /* (it would leave each time: T2_INFRAME) */
     if (cl->upvals[k] == NULL ||
         (cl->upvals[k]->v.p >= s2v(R->base) &&
          cl->upvals[k]->v.p < s2v(R->L->stack_last.p + EXTRA_STACK))) return 0;
@@ -4384,12 +4606,11 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
   x = R->nctx++;
   X = &R->ctx[x];
   X->p = q; X->cl = cl; X->off = off; X->start = R->vn; X->n = q->sizecode;
-  X->parent = R->ctxof[pc]; X->callpc = pc;
-  X->loops = X->warm = 0;
+  X->parent = tail ? R->ctx[m].parent : m; X->callpc = call; X->at = pc;
+  X->depth = R->ctx[m].depth + !tail;
+  X->alt = X->loops = X->warm = 0;
   X->mm = mm; X->mmnode = mmnode; X->ret = -1; X->pure = 0;
   X->skip = skip; X->second = 0;
-  X->tail = (GET_OPCODE(CT(R, pc)->p->code[pc - CT(R, pc)->start]) == OP_TAILCALL);
-  X->depth = R->ctx[X->parent].depth + !X->tail;  /* (frames) */
   X->pi = luaJ_t1select(q);
   reach = (unsigned char *)calloc((size_t)q->sizecode + 2, 1);
   if (reach == NULL) goto no;
@@ -4416,18 +4637,21 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
     if (op == OP_RETURN0) nr = 0;
     else if (op == OP_RETURN1) nr = 1;
     else if (op == OP_RETURN && !GETARG_k(o) && GETARG_C(o) == 0 &&
-             (GETARG_B(o) == 1 || GETARG_B(o) == 2)) nr = GETARG_B(o) - 1;
-    else if (op == OP_RETURN && !GETARG_k(o) && GETARG_C(o) == 0 && k > 0 &&
-             GET_OPCODE(R->code[vp - 1]) == OP_TAILCALL) nr = 1;  /* 'trytail' */
+             GETARG_B(o) != 0) nr = GETARG_B(o) - 1;
     else continue;
-    R->retto[vp] = pc + 1 + skip;
+    R->retto[vp] = call + 1 + skip;
     if (c == 1) R->code[vp] = CREATE_sJ(OP_JMP, OFFSET_sJ, 0);
-    else if (nr == 0) R->code[vp] = CREATE_ABCk(OP_LOADNIL, a, 0, 0, 0);
-    else R->code[vp] = CREATE_ABCk(OP_MOVE, a, GETARG_A(o), 0, 0);
+    else if (nr == 0 || (R->open[call] && nr > 1)) R->code[vp] = CREATE_ABCk(OP_LOADNIL, a, 0, 0, 0);
+    else R->code[vp] = CREATE_ABCk(OP_MOVE, a, GETARG_A(o),
+                                   nr < c - 1 ? nr : c - 1, 0);
   }
   R->inl[pc] = (short)x;
   if (R->nr < off + q->maxstacksize) R->nr = off + q->maxstacksize;
-  /* the code that is reached: no bridges, which would make the frame real.  Of
+  for (k = 0; k < q->sizecode; k++)
+    hasloop |= GET_OPCODE(q->code[k]) == OP_FORLOOP ||
+               GET_OPCODE(q->code[k]) == OP_TFORLOOP;
+  /* the code that is reached: no bridges, which would make the frame real, and
+     no new tables beside loops, where the call costs little.  Of
      the ways of an '__index' function only that of the object at hand is
      compiled ('pred'); the other leaves (until 'findfb': it was taken) */
   reach[0] = 1;
@@ -4441,9 +4665,11 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
       if (R->cold[vp]) continue;
       if (ISFUSED(R, vp)) reach[k + 1] |= 1;
       if (op == OP_CALL && typesite(R, vp)) reach[k + 1] |= 2;
-      if (R->retto[vp] < 0) { inlineat(R, vp, depth + 1); op = GET_OPCODE(R->code[vp]); }
-      if (op == OP_RETURN || op == OP_TAILCALL ||
-          plan(R, vp) == P_BRIDGE) goto no;
+      if (R->retto[vp] < 0) inlineat(R, vp, depth + 1);
+      if (op == OP_RETURN || (op == OP_TAILCALL && !R->inl[vp] &&
+                              GET_OPCODE(R->code[vp]) == op) ||
+          (d = plan(R, vp)) == P_BRIDGE || (hasloop && d == P_NEWT)) goto no;
+      d = 1; op = GET_OPCODE(R->code[vp]);
       j = GETARG_A(R->code[vp]);
       if (op == OP_CALL && !R->inl[vp] && plan(R, vp) == P_TYPE &&
           findfb(R, vp, j, 4) == NULL && (n = typetest(R, vp)) >= 0)
@@ -4452,12 +4678,14 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
           (v = specval(R, vp, j, 0, &n)) != NULL)
         R->pred[vp] = (l_isfalse(v) != GETARG_k(R->code[vp])) ? 2 : 1;
       if (R->retto[vp] >= 0) {
+        int y = x;
         nret++; X->ret = vp;
-        if (!mm && (R->open[pc] || X->tail) && op == OP_LOADNIL && !luaJ_mutated("t2.open.none"))
-          goto no;  /* (an open call gets no value here) */
+        for (; R->ctx[y].at != call; R->ctx[y].ret = vp) y = R->ctxof[R->ctx[y].at];
+        if (R->open[call] && op == OP_LOADNIL && !luaJ_mutated("t2.open.none"))
+          goto no;  /* (an open call gets no value here, or several) */
         continue;
       }
-      if (R->inl[vp]) { t[0] = vp + 1; n = 1; }
+      if (R->inl[vp]) { t[0] = vp + 1 + R->ctx[R->inl[vp]].skip; n = (op != OP_TAILCALL); }
       else n = succs(R, vp, t);
       for (j = 0; j < n; j++)
         if (t[j] >= X->start && t[j] < X->start + q->sizecode &&
@@ -4477,42 +4705,69 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
   return 0;
 }
 
-static void trycall (TR *R, int pc, int depth) {
-  Instruction i = R->code[pc], next = R->code[pc + 1];
-  int a = GETARG_A(i), ty;
+/* the functions that the CALL at 'pc' probably calls: what its value now is,
+   those of the objects of several classes in an array, and those that were
+   there when a guard failed.  All are inlined, or none */
+static int inlinefns (TR *R, int pc, int depth) {
+  int a = GETARG_A(R->code[pc]), ty, k, svn = R->vn, sctx = R->nctx, snr = R->nr;
+  int snv = R->nv;
   const TValue *v;
-  if (GETARG_C(i) == 0 && GET_OPCODE(next) == OP_CALL && GETARG_B(next) == 0 &&
-      findfb(R, pc, a, 0) == NULL) {
-    /* 'f(x, g(y))': as in 'closeopen', a call for one result, when that is what
-       the function gives on every way ('inlinefn') */
-    SETARG_C(R->code[pc], 2); SETARG_B(R->code[pc + 1], a - GETARG_A(next) + 1);
-    R->open[pc] = 1;
-    v = specval(R, pc, a, 0, &ty);
-    if (GETARG_B(i) == 0 || v == NULL || !ttisLclosure(v) ||
-        !inlinefn(R, pc, depth, clLvalue(v), a + 1, 0)) {
-      R->code[pc] = i; R->code[pc + 1] = next; R->open[pc] = 0;
-    }
-    return;
-  }
-  if (GETARG_B(i) == 0 || (GETARG_C(i) != 1 && GETARG_C(i) != 2) ||
-      findfb(R, pc, a, 0) != NULL) return;
+  struct { Proto *p; LClosure *cl; } f[MAXFNS];
+  if (findfb(R, pc, a, 0) != NULL) return 0;
+  R->nfn = 0;
   v = specval(R, pc, a, 0, &ty);
-  if (v != NULL && ttisLclosure(v))
-    inlinefn(R, pc, depth, clLvalue(v), a + 1, 0);
+  if (R->nfn == 0) {
+    if (v != NULL && ttisLclosure(v)) addfn(R, clLvalue(v)->p, clLvalue(v));
+    else if (v != NULL) return 0;
+  }
+  for (k = 0; k < R->v->nfb; k++) {
+    const TRFb *b = &R->v->fb[k];
+    if (b->ty == FB_FN && b->p == CT(R, pc)->p && b->pc == pc - CT(R, pc)->start)
+      addfn(R, (Proto *)(uintptr_t)b->key, NULL);
+  }
+  if ((ty = R->nfn) > MAXFNS) return 0;
+  memcpy(f, R->fn, sizeof(f));
+  for (k = 0; k < ty; k++) {
+    int alt = R->inl[pc];
+    if (!inlinefn(R, pc, depth, f[k].p, f[k].cl, a + 1, 0)) {
+      R->nctx = sctx; R->vn = svn; R->nr = snr; R->nv = snv;
+      return 0;
+    }
+    R->ctx[R->inl[pc]].alt = alt;
+  }
+  return ty > 0;
 }
 
-/* 'return f(x)' in an inlined function: a call for one result, if that is what
-   the function gives on every way */
+static void trycall (TR *R, int pc, int depth) {
+  Instruction i = R->code[pc], next = R->code[pc + 1];
+  if (GETARG_B(i) == 0) return;
+  if (GETARG_C(i) == 0 && GET_OPCODE(next) == OP_CALL && GETARG_B(next) == 0) {
+    /* 'f(x, g(y))': as in 'closeopen', a call for one result, when that is what
+       the function gives on every way ('inlinefn') */
+    SETARG_C(R->code[pc], 2);
+    SETARG_B(R->code[pc + 1], GETARG_A(i) - GETARG_A(next) + 1);
+    R->open[pc] = 1;
+    if (!inlinefns(R, pc, depth)) {
+      R->code[pc] = i; R->code[pc + 1] = next; R->open[pc] = 0;
+    }
+  }
+  else if (GETARG_C(i) != 0 && GETARG_C(i) <= MAXWANTED + 1)
+    inlinefns(R, pc, depth);
+}
+
+/* 'return f(x)' of an inlined function: the code of 'f', in its frame, goes on
+   where that one was called */
 static void trytail (TR *R, int pc, int depth) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), ty;
+  Ctx *c = CT(R, pc);
   const TValue *v;
-  if (R->ctxof[pc] == 0 || GETARG_k(i) || GETARG_B(i) == 0 ||
-      findfb(R, pc, a, 0) != NULL || findfb(R, pc, a, 3) != NULL) return;
+  OpCode call = GET_OPCODE(R->code[c->callpc]);
+  if (R->ctxof[pc] == 0 || call == OP_SELF || call == OP_GETFIELD || GETARG_B(i) == 0 || GETARG_k(i) ||
+      findfb(R, pc, a, 0) != NULL) return;
   v = specval(R, pc, a, 0, &ty);
-  if (v == NULL || !ttisLclosure(v)) return;
-  R->code[pc] = CREATE_ABCk(OP_CALL, a, GETARG_B(i), 2, 0);
-  if (!inlinefn(R, pc, depth, clLvalue(v), a + 1, 0)) R->code[pc] = i;
+  if (v != NULL && ttisLclosure(v))
+    inlinefn(R, pc, depth, clLvalue(v)->p, clLvalue(v), c->off, 0);
 }
 
 /* the '__index' function of the object the SELF or GETFIELD at 'pc' has */
@@ -4536,7 +4791,7 @@ static void trymm (TR *R, int pc, int depth) {
   if (off >= (1u << 23)) return;  /* (a node starts with its value) */
   nc = MM_NODE | (uint32_t)off << 8 | mt->lsizenode;
   if (f == NULL || (f->nc != nc && !luaJ_mutated("t2.node.moved")))
-    inlinefn(R, pc, depth, clLvalue(v),
+    inlinefn(R, pc, depth, clLvalue(v)->p, clLvalue(v),
              CT(R, pc)->off + CT(R, pc)->p->maxstacksize + 1, nc);
 }
 
@@ -4559,7 +4814,7 @@ static void tryoper (TR *R, int pc, int depth) {
   nc = nodeof(mt, G(R->L)->tmname[un ? TM_UNM : GETARG_C(mm)], &v);
   if (nc == 0 || !ttisLclosure(v)) return;
   if ((f == NULL || f->nc != nc) &&
-      inlinefn(R, pc, depth, clLvalue(v),
+      inlinefn(R, pc, depth, clLvalue(v)->p, clLvalue(v),
                CT(R, pc)->off + CT(R, pc)->p->maxstacksize + 1, nc))
     R->ctx[R->inl[pc]].second = second;
 }
@@ -4599,7 +4854,7 @@ static void freever (struct JitState *js, TRVer *v) {
 }
 
 /* is 'g' about a type of a place, not of the slots at the entry? */
-#define HERE(g)	((g)->hoist == 0 && ((g)->off >= 0 || (g)->at < 0))
+#define HERE(g)	((g)->hoist == 0 && (g)->fn == NULL && ((g)->off >= 0 || (g)->at < 0))
 
 /* 'v' learns that the guard 'g' saw 'ty'.  Only the place that failed gets less
    typed: one type, then any number; or any value, if it saw what it expected
@@ -4660,6 +4915,21 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
   if (v == NULL || g == NULL) return v;
   v->nfb = g->v->nfb;
   memcpy(v->fb, g->v->fb, (size_t)v->nfb * sizeof(TRFb));
+  if (ty == FB_FN) {  /* a call: one more function, unless that did not help */
+    int k = 0, j;
+    for (j = 0; j < v->nfb; j++)
+      if (v->fb[j].ty == FB_FN && v->fb[j].p == g->p && v->fb[j].pc == g->pc)
+        k = (v->fb[j].key == g->seen) ? MAXFNS : k + 1;
+    if (k < MAXFNS && luaJ_t2_adddep(L, g->r, g->seen)) {
+      for (k = (k == 0) ? 0 : 1; k < 2; k++) {
+        TRFb *b = &v->fb[v->nfb++];
+        b->p = g->p; b->pc = g->pc; b->slot = (short)g->slot; b->ty = FB_FN;
+        b->key = (k == 0) ? g->fn : g->seen;
+      }
+      return v;
+    }
+    ty = TY_ANY;
+  }
   if (!learn(L, v, g, ty)) { free(v); return NULL; }
   f = findfact(v, g->p, g->pc, g->slot, g->hoist);
   ty = f ? f->ty : TY_ANY;
@@ -4668,7 +4938,7 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
       const TRFb *old = findfact(g->v, o->p, o->pc, o->slot, o->hoist);
       f = findfact(v, o->p, o->pc, o->slot, o->hoist);
       if ((f ? f->ty : 0) == (old ? old->ty : 0))  /* (not yet) */
-        learn(L, v, o, MISSES(o) ? o->seen : ty);
+        learn(L, v, o, MISSES(o) ? o->saw : ty);
     }
   return v;
 }
@@ -4694,17 +4964,19 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
     R->top = (char *)(R->mem + 1); R->left = R->mem->size;
   }
   /* is it where the region is entered from now on?  A load that gave another
-     type may do so again.  The type of a slot is a matter of this entry: the
+     type may do so again, and one more function takes none away.  The type of a slot is a matter of this entry: the
      new version is one more choice, entered where its check fails, unless
      most entries end in it (and there were some).  Never that of a library, which
      may be another one just now: from tier 1 its other functions learn nothing */
   first = (g == NULL || g->at < 0 || g->off >= 0 || luaJ_mutated("t2.ver.first") ||
+           (R->v->nfb > g->v->nfb && R->v->fb[R->v->nfb - 1].ty == FB_FN) ||
            ((g->nc2 == 0 || luaJ_mutated("t2.lib.first")) &&
             4 * (uint64_t)g->n > 3 * (uint64_t)(r->nentry - g->n0) + 16));
   R->at = (first || luaJ_mutated("t2.ver.entry")) ? -1 : g->at;
   R->h = r->head; R->e = r->end;
   R->nr = p->maxstacksize;
   R->ns = R->nr;
+  luaH_getint(hvalue(&G(L)->l_registry), LUA_RIDX_GLOBALS, &R->globals);
   R->base = ci->func.p + 1; R->cl = clLvalue(s2v(ci->func.p));
   if (R->e - R->h + 1 > TR_MAXPC || R->ns < 1 || R->ns > 250) { R->why = "too large"; goto done; }
   if (r->owner->work >= T2_MAXWORK && !luaJ_mutated("t2.work")) { R->why = "too many regions"; goto done; }
@@ -4878,7 +5150,7 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   r->ndeopt++;
   if (g->n == 0) {
     g->n0 = r->nentry;
-    if (HERE(g)) g->seen = (ty = sawtype(ci, g)) ? ty : TY_ANY;
+    if (HERE(g)) g->saw = (ty = sawtype(ci, g)) ? ty : TY_ANY;
   }
   /* no version is worth having for what it saw, and by now a quarter of the
      entries end here: tier 1 does better without the region */
@@ -4893,6 +5165,10 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   g->tried = 1;
   ty = (g->hoist && !luaJ_mutated("t2.fb.nohoist")) ? FB_NOHOIST - 1 + g->hoist :
        sawtype(ci, g);
+  if (g->fn != NULL) {
+    const TValue *v = s2v(ci->func.p + 1 + g->fslot);
+    if (ttisLclosure(v)) { g->seen = clLvalue(v)->p; ty = FB_FN; }
+  }
   g->to = costof(2, luaJ_tr_compile(L, ci, r, g, ty ? ty : TY_ANY));
   return g->to;
 }

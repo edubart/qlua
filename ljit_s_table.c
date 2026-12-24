@@ -692,7 +692,7 @@ JIT_STENCIL(LEN) {
 ** a non-nil value (the first case of luaH_psetshortstr); then only the
 ** barrier of luaV_finishfastset remains.
 */
-#define T_SETSTR_FAST(t,rc)  \
+#define T_SETSTR_FAST(t,rc,istpl)  \
   if (jit_likely(ttistable(t))) {  \
     Table *h_ = hvalue(t);  \
     TValue *slot_ = t_hgetshortstr2(h_, tsvalue(JIT_KB),  \
@@ -715,9 +715,12 @@ JIT_STENCIL(LEN) {
            debug.getlocal shows from a later frame over it  \
            (cases/table_deadslot_anchor.lua) */  \
         if (jit_unlikely(novariant(vt_) == LUA_TNIL) &&  \
-            !JIT_MUTATED("t1.setstr.nilval"))  \
+            !JIT_MUTATED("t1.setstr.nilval")) {  \
+          if (istpl) T_SLOW()  /* (key of a template: 'untpl') */  \
           JIT_NEXT();  \
-        sethvalue2s(L, T_CITOP, h_);  \
+        }  \
+        if (!istpl || (isblack(h_) && iswhite(tsvalue(JIT_KB))))  \
+          sethvalue2s(L, T_CITOP, h_);  /* (else as a key not there: below) */  \
         slot_->value_ = vv_; settt_(slot_, vt_);  \
         invalidateTMcache(h_);  \
         T_BARRIERNEXT(h_, vt_, vv_)  \
@@ -769,7 +772,7 @@ JIT_STENCIL(LEN) {
 JIT_STENCIL(name) {  \
   TValue *upval = T_UPVAL(JIT_U32(A));  \
   TValue *rc = T_RKC(isk);  \
-  T_SETSTR_FAST(upval, rc)  \
+  T_SETSTR_FAST(upval, rc, 0)  \
   T_SLOW()  \
 }
 
@@ -805,16 +808,18 @@ T_SETTABLE(SETTABLE, 0)
 T_SETTABLE(SETTABLE__k, 1)
 
 
-#define T_SETFIELD(name,isk)  \
+#define T_SETFIELD(name,isk,istpl)  \
 JIT_STENCIL(name) {  \
   StkId ra = JIT_RA;  \
   TValue *rc = T_RKC(isk);  \
-  T_SETSTR_FAST(s2v(ra), rc)  \
+  T_SETSTR_FAST(s2v(ra), rc, istpl)  \
   T_SLOW()  \
 }
 
-T_SETFIELD(SETFIELD, 0)
-T_SETFIELD(SETFIELD__k, 1)
+T_SETFIELD(SETFIELD, 0, 0)
+T_SETFIELD(SETFIELD__k, 1, 0)
+T_SETFIELD(SETFIELD__t, 0, 1)
+T_SETFIELD(SETFIELD__tk, 1, 1)
 
 
 #if !defined(JIT_T2MODE)  /* (regions have their own GETI and SETI) */
@@ -849,28 +854,40 @@ T_SETI(SETI__k, 1)
 LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
                                   unsigned na);
 
-#define T_NEWTABLE(name,isk)  \
-JIT_STENCIL(name) {  \
-  StkId ra = JIT_RA;  \
-  unsigned b = (unsigned)JIT_U32(B);  /* log2(hash size) + 1 */  \
-  unsigned c = (unsigned)JIT_U32(C);  /* array size */  \
-  b = (unsigned)(((uint64_t)1 << b) >> 1);  /* 0 or 2^(b - 1) */  \
-  if (isk)  \
-    c += (unsigned)JIT_U32(AX) * (MAXARG_vC + 1);  \
-  JIT_SAVEPC();  \
-  L->top.p = ra + 1;  /* correct top in case of emergency GC */  \
-  luaJ_h_newtable(L, ra, b, c);  /* memory allocation */  \
-  { int gc_ = 0;  /* checkGC: 'updatetrap' only when a step ran */  \
+LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl);
+
+#define T_NEWTABLE(nh,na)  \
+  { StkId ra = JIT_RA;  \
+    int gc_ = 0;  /* checkGC: 'updatetrap' only when a step ran */  \
+    JIT_SAVEPC();  \
+    L->top.p = ra + 1;  /* correct top in case of emergency GC */  \
+    luaJ_h_newtable(L, ra, nh, na);  /* memory allocation */  \
     luaC_condGC(L, L->top.p = ra + 1, gc_ = 1);  \
     luai_threadyield(L);  \
     JIT_RELOADBASE();  \
     if (jit_unlikely(gc_) || JIT_MUTATED("t1.newtable.gconly"))  \
-      JIT_POLL(X2); }  \
-  JIT_NEXT();  \
-}
+      JIT_POLL(X2);  \
+    JIT_NEXT();  \
+  }
 
-T_NEWTABLE(NEWTABLE, 0)
-T_NEWTABLE(NEWTABLE__k, 1)
+#define T_NHASH  /* 0 or 2^(B - 1) */  \
+	((unsigned)(((uint64_t)1 << (unsigned)JIT_U32(B)) >> 1))
+
+JIT_STENCIL(NEWTABLE)  T_NEWTABLE(T_NHASH, (unsigned)JIT_U32(C))
+JIT_STENCIL(NEWTABLE__k)
+  T_NEWTABLE(T_NHASH, (unsigned)JIT_U32(C) +
+                      (unsigned)JIT_U32(AX) * (MAXARG_vC + 1))
+
+/* copy a template, when that is possible without a collection */
+JIT_STENCIL(NEWTABLE__t) {
+  const JitTpl *tpl = (const JitTpl *)JIT_U64(TPL);
+  Table *t = luaJ_h_newtpl(L, jit_unlikely(tpl->cut != NULL) ? tpl->cut : tpl);
+  if (jit_likely(t != NULL)) {
+    sethvalue2s(L, JIT_RA, t);
+    JIT_NEXT();
+  }
+  T_NEWTABLE(T_NHASH, (unsigned)JIT_U32(C))
+}
 
 
 /*
