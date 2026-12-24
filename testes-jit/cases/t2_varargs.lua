@@ -308,3 +308,26 @@ do
   end
   show("metamethods", r1, r2)
 end
+
+-- 7. callbacks with '...' made at the call
+do
+  local function each (f, n) local s = 0 for k = 1, n do s = s + f(k, k + 1, k * 2) end return s end
+  local function call (f, ...) return f(...) end
+  local function loop (n)
+    local sum, last = 0, nil
+    for i = 1, n do
+      local d = i % 3
+      sum = sum + call(function (...) local a, b = ...; return a + (b or 0) + d end, i, 2)
+      sum = sum + call(function (a, ...) last = select('#', ...); sum = sum + 1; return a end, i, 2, 3)
+      sum = sum + each(function (x, ...) local y, z = ...; return x * y - z + d end, 3)
+      call(function (...) local t = {...}; d = d + #t end, i, i)
+      sum = sum + d
+    end
+    return sum, last
+  end
+  for r = 1, 5 do show("callback", loop(100)) end
+  local function caps (n) local fs = {}
+    for i = 1, n do fs[i % 4 + 1] = call(function (...) local p = ...; return function () p = p + i; return p end end, i) end
+    return fs[1]() + fs[2]() + fs[3]() + fs[4](), fs[1]() end
+  for r = 1, 5 do show("callback", caps(200)) end
+end
