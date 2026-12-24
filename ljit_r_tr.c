@@ -2408,7 +2408,7 @@ static int nodeskn (TR *R, int a) {
   int s, i, n = 0;
   for (i = 0; i < R->nlayout; i++) {
     const Layout *y = &R->layout[i];
-    if (y->ty == LY_ITEM || y->ty >= LY_INT && y->ty <= LY_CI || y->ty == LY_ROOM ||
+    if (y->ty == LY_ITEM || (y->ty >= LY_INT && y->ty <= LY_CI) || y->ty == LY_ROOM ||
         (y->ty == 0)) continue;
     for (s = 0; s < R->ns; s++)
       n |= (R->facts[s] >> i & 1) && (y->ty != LY_TPL || s == a);

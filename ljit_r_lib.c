@@ -585,7 +585,7 @@ int luaJ_istext (const TString *ts) {
 
 /* string.find (s, p [, i [, plain]]) without special characters in 'p' */
 static int f_find (lua_State *L, StkId a, int n) {
-  size_t l, lp, i;
+  size_t l, lp;
   lua_Integer from;
   const char *s = strarg(a, n, &l), *p, *q;
   if (s == NULL || !ok("find.p", n >= 2 && ttisstring(s2v(a + 1)))) return REFUSE;
