@@ -111,7 +111,6 @@ typedef struct JitProto {
   uint32_t *pcmap;              /* [sizecode] offsets into 'code' */
   uint32_t start;               /* a call from C: pc 0, or its probe */
   uint32_t *postmap;            /* [sizecode] of the CALLs' return points */
-  unsigned long nexits;
   void *t2;                     /* tier-2 regions (ljit_r_t2.c) or NULL */
   void *t2deps;                 /* tier-2 regions that inlined this Proto
                                    (ljit_r_tr.c) or NULL */
@@ -1007,7 +1006,6 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
 ** GC, never allocates through lua_Alloc.  On failure the prototype is
 ** never tried again, unless there was only no room for an arena.
 */
-#define MAXBACKOFF	(1 << 14)
 static int compileproto (lua_State *L, Proto *p) {
   JitState *js = G(L)->jit;
   if (p->jit != NULL) return 1;
@@ -1016,7 +1014,7 @@ static int compileproto (lua_State *L, Proto *p) {
     int now = __atomic_load_n(&arenasfreed, __ATOMIC_RELAXED) + 1;
     if (js->noroom == now || !costof(1, arenainit(js))) {
       js->noroom = now;
-      p->jithot = MAXBACKOFF;  /* see again later */
+      p->jithot = 1 << 14;  /* see again later */
       return 0;
     }
   }
@@ -1070,21 +1068,13 @@ int luaJ_hotentry (lua_State *L, CallInfo *ci) {
 }
 
 
-/* back-off after exits, so that unsupported opcodes in hot loops do not
-   make the driver ping-pong forever */
-static int backoff (JitProto *jp) {
-  unsigned long e = jp->nexits;
-  return (e < 256) ? 0 : (e < (1ul << 18) ? (int)(e >> 4) : MAXBACKOFF);
-}
-
-
 /* back-edge counter underflow in the interpreter ('savedpc' is the jump
    target): compile if needed; can we enter compiled code there now? */
 int luaJ_backedge (lua_State *L, CallInfo *ci) {
   Proto *p = ci_func(ci)->p;
   if (p->jit == NULL && !compileproto(L, p))
     return 0;
-  p->jithot = backoff(p->jit);
+  p->jithot = 0;
   return (L->hookmask == 0 && ci->u.l.trap == 0);
 }
 
@@ -1104,12 +1094,8 @@ uintptr_t luaJ_run (lua_State *L, CallInfo *ci) {
 /* compiled code exited (J_INTERP) before the instruction at savedpc */
 void luaJ_interp (lua_State *L, CallInfo *ci) {
   Proto *p = ci_func(ci)->p;
-  JitProto *jp = p->jit;
   (void)L;
-  if (jp != NULL) {
-    jp->nexits++;
-    p->jithot = backoff(jp);
-  }
+  if (p->jit != NULL) p->jithot = 0;
 }
 
 
