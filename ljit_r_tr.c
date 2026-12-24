@@ -2603,6 +2603,8 @@ static void noitems (TR *R, int l) {
 static int layoutcl (TR *R, uint32_t nc, const void *key, const void *key2,
                      int ty, const LClosure *cl);
 static uint32_t fixed (TR *R, int h, int s);
+static Kept place (TR *R, int h, int pc);
+static int newkept (TR *R, const Kept *v);
 #define layoutof(R,nc,key,ty)	layoutcl(R, nc, key, NULL, ty, NULL)
 #define hasfact(R,s,i)	((i) < MAXFACTS && ((R)->facts[s] >> (i) & 1))
 
@@ -4316,6 +4318,22 @@ static int indexsum (TR *R, int pc, int x, int y, int sub) {
   return k < MAXFACTS ? k : -1;
 }
 
+/* loop 'h' is to keep the table in upvalue 'u' of the region's function, which
+   each turn loads into slot 'b' before 'pc' */
+static int keepup (TR *R, int pc, int h, int b, int u) {
+  Kept v;
+  int k;
+  while (--pc > h && (GET_OPCODE(R->code[pc]) != OP_GETUPVAL || R->ctxof[pc] ||
+                      GETARG_A(R->code[pc]) != b)) ;
+  if (R->same[pc] != 2 || GETARG_B(R->code[pc]) != u || R->loop[pc] != h) return -1;
+  v = place(R, h, pc);
+  if (v.b == 0 || R->mode != M_ANALYZE || BIT(&R->lw[h * 4], LW_BRIDGE)) return -1;
+  v.ty = TY_TAB;
+  for (k = 0; k < R->nkept; k++) if (memcmp(&R->kept[k], &v, sizeof(v)) == 0) return -1;
+  if (newkept(R, &v) >= 0) R->more = 1;
+  return -1;
+}
+
 /*
 ** Floats by the index of a loop: 'for i = lo, hi do ... a[i] ... end'.  Its
 ** first iteration checks all of them at once; the others read and store them
@@ -4327,19 +4345,24 @@ static int indexsum (TR *R, int pc, int x, int y, int sub) {
 ** one that the loop keeps ('keptslot'); -1: no; -2: error.
 */
 static int items (TR *R, int pc, int b, int c, int check) {
-  int i, k, it, s = srcof(R, b), h = R->loop[pc], l;
+  int i, k, it, s = srcof(R, b), h = R->loop[pc], l, up = -1;
   uint32_t nc;
   const void *from;
-  if (s >= R->nr || !byindex(R, pc, c, &nc, &from)) return -1;
+  if (!byindex(R, pc, c, &nc, &from)) return -1;
   l = (int)(nc & 0xff);
+  if (s >= R->nr) { up = s; s = b; }  /* an upvalue */
   i = layoutcl(R, nc, NULL, from, TY_FLT, NULL);
   if (!hasfact(R, s, i)) {
-    int st = R->cur[s], used = (R->mode == M_ANALYZE);
+    int st = R->cur[up < 0 ? s : up], used = (R->mode == M_ANALYZE);
     if (!check || i == MAXFACTS || R->nodes[R->n].steady || shortloop(R, h, l) ||
         (!R->r->fun && h == R->h) || findfb(R, pc, b, 2) != NULL ||
         (TYPE(st) != TY_TAB && (TYPE(st) || !guesstab(R, pc, b)))) return -1;
     k = R->nodeof[(h - R->h) * TR_PCNODES + 1];  /* do the others use it? */
     if (!used && (k < 0 || !(R->nodes[k].facts[s] >> i & 1))) return -1;
+    if (up >= 0) {
+      if (b >= R->nf || BIT(&R->lw[h * 4], b)) return keepup(R, pc, h, b, up - R->nr);
+      if (!endcopy(R, b)) return -2;  /* (the loop does not change the slot) */
+    }
     if (!flush1(R, s) || !flush1(R, l) || !flush1(R, l + 1)) return -2;
     if (R->mode == M_EMIT) {
       Opnd x;
@@ -4480,6 +4503,11 @@ static Kept place (TR *R, int h, int pc) {
       v.b = is < MAXFACTS ? (uint32_t)is + 1 + KCLOSURE
                           : fixed(R, h, CT(R, pc)->off - 1);
     }
+    return v;
+  }
+  if (op == OP_GETUPVAL) {  /* of the region's own function */
+    v.op = KUPVAL; v.c = (uint32_t)GETARG_B(i);
+    if (!(R->lw[h * 4 + 3] >> 63)) v.b = KCLOSURE;
     return v;
   }
   if (op != OP_SETTABUP || !R->ctxof[pc] || luaJ_mutated("t2.keep.othup"))
@@ -4642,7 +4670,9 @@ static int keptslot (TR *R, int pc) {
   int k, m = -1, a = GETARG_A(i);
   if (GET_OPCODE(i) == OP_MUL || GET_OPCODE(i) == OP_ADD) return keptsum(R, pc);
   if (R->same[pc] > 2) return kepttab(R, pc);
-  if (R->same[pc] == 0 || BIT(&R->lw[R->loop[pc] * 4], LW_BRIDGE)) return -1;
+  if (R->same[pc] == 0 || BIT(&R->lw[R->loop[pc] * 4], LW_BRIDGE) ||
+      (R->ctxof[pc] && GET_OPCODE(i) == OP_GETUPVAL &&
+       isself(R, pc, R->cur, R->facts))) return -1;
   v = place(R, R->loop[pc], pc);
   if (v.b == 0 || v.b >> 8 < (v.op == KUPVAL ? 126 : 127)) return -1;
   v.ty = desttype(R, pc, a);
@@ -4661,7 +4691,7 @@ static int keptslot (TR *R, int pc) {
       if (R->cur[m]) break;
     }
   }
-  if (m >= 0) return m;
+  if (m >= 0 || v.b == KCLOSURE) return m;  /* (own ones: 'keepup') */
   if (R->same[pc] < (v.op == KUPVAL ? 1 : 2) || R->mode != M_ANALYZE ||
       (v.st = unkept(R, &v)) == 1) return -1;
   return newkept(R, &v);
@@ -4751,17 +4781,16 @@ static int sameloads (TR *R, int pc, int end, int h, uint64_t *fx, int each,
         fix = !findfb(R, pc, a, 0) && !findfb(R, pc, a, 6) && !findfb(R, pc, a, 11);
         break;
       case OP_VARARGPREP: fix = R->ctxof[pc] && BIT(fx, FUN0(CT(R, pc))); break;
-      case OP_GETUPVAL: if (!R->ctxof[pc]) { fix = 1; break; }
-        /* FALLTHROUGH */
+      case OP_GETUPVAL: /* FALLTHROUGH */
       case OP_GETTABLE: case OP_GETI: case OP_GETTABUP: case OP_GETFIELD:
         fix = (op == OP_GETTABUP || op == OP_GETUPVAL ? up : (int)BIT(fx, b)) &&
               (op != OP_GETTABLE || (R->plan[pc] == P_GET && BIT(fx, GETARG_C(i))));
         R->same[pc] = (unsigned char)(fix ? 1 + (pc >= far) : 0);
-        n += R->same[pc] >> 1;
-        if (R->same[pc] == 1 && op == OP_GETUPVAL) {  /* (see 'lacks') */
+        if ((R->same[pc] == 1 || !R->ctxof[pc]) && op == OP_GETUPVAL) {  /* 'lacks' */
           const TValue *v = specdef(R, pc, 0, &k);
-          n += v != NULL && (ttistable(v) || ttisLclosure(v));
+          n += v != NULL && (ttistable(v) || (R->ctxof[pc] && ttisLclosure(v)));
         }
+        else n += R->same[pc] >> 1;
         if ((op == OP_GETFIELD || (op == OP_GETTABLE && R->plan[pc] == P_GET)) &&
             !fix && pc >= far) R->same[pc] = 5;
         break;
@@ -5859,6 +5888,13 @@ static int lowsetfield (TR *R, int pc) {
 static int lowgetupval (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), v = R->nr + GETARG_B(i), d, ty, it;
+  if (R->into >= 0 && !R->ctxof[pc]) {  /* a table that the loop keeps */
+    Ref w = newslow(R, pc, 1);
+    return def(R, R->into, TY_TAB, &d) &&
+           (R->mode != M_EMIT || (exititem(R, loaditem(R, v, TY_TAB, 0, d), w) &&
+                                  stdef(R, R->into, TY_TAB, d))) &&
+           copyinto(R, pc) && fall(R, pc + 1);
+  }
   if (!(R->cur[v] & (ST_REG | ST_OK))) {
     Ref w;
     if (selfupv(R, v) && findfb(R, pc, a, 0) == NULL) {
