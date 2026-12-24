@@ -7,7 +7,7 @@
 local function mk (k)
   return load("return function (x) return x * 2 + " .. k .. " end")()
 end
-local function big (...) return 1 end
+local big = load("local x = ... " .. ("x = x * 3 % 1000 "):rep(60) .. "return 1")
 local function small (i) if i == 11 then return 1.5 end return 1 end
 local box, nth = {}, 1
 local function swap (i, ...)
