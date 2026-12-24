@@ -4317,14 +4317,14 @@ static int indexsum (TR *R, int pc, int x, int y, int sub) {
   return k < MAXFACTS ? k : -1;
 }
 
-/* loop 'h' is to keep the table in upvalue 'u' of the region's function, which
-   each turn loads into slot 'b' before 'pc' */
-static int keepup (TR *R, int pc, int h, int b, int u) {
+/* loop 'h' is to keep the table that each turn loads into slot 'b' before 'pc', from
+   an upvalue of the region's function */
+static int keepup (TR *R, int pc, int h, int b) {
   Kept v;
   int k;
   while (--pc >= h && (GET_OPCODE(R->code[pc]) != OP_GETUPVAL || R->ctxof[pc] ||
                        GETARG_A(R->code[pc]) != b)) ;
-  if (pc < h || R->same[pc] != 2 || GETARG_B(R->code[pc]) != u || R->loop[pc] != h) return -1;
+  if (pc < h || R->same[pc] != 2 || R->loop[pc] != h || findfb(R, pc, b, 0) != NULL) return -1;
   v = place(R, h, pc);
   if (v.b == 0 || R->mode != M_ANALYZE || BIT(&R->lw[h * 4], LW_BRIDGE)) return -1;
   v.ty = TY_TAB;
@@ -4359,7 +4359,7 @@ static int items (TR *R, int pc, int b, int c, int check) {
     k = R->nodeof[(h - R->h) * TR_PCNODES + 1];  /* do the others use it? */
     if (!used && (k < 0 || !(R->nodes[k].facts[s] >> i & 1))) return -1;
     if (up >= 0) {
-      if (b >= R->nf || BIT(&R->lw[h * 4], b)) return keepup(R, pc, h, b, up - R->nr);
+      if (b >= R->nf || BIT(&R->lw[h * 4], b)) return keepup(R, pc, h, b);
       if (!endcopy(R, b)) return -2;  /* (the loop does not change the slot) */
     }
     if (!flush1(R, s) || !flush1(R, l) || !flush1(R, l + 1)) return -2;
@@ -4674,7 +4674,8 @@ static int keptslot (TR *R, int pc) {
        isself(R, pc, R->cur, R->facts))) return -1;
   v = place(R, R->loop[pc], pc);
   if (v.b == 0 || v.b >> 8 < (v.op == KUPVAL ? 126 : 127)) return -1;
-  v.ty = desttype(R, pc, a);
+  v.ty = v.b != KCLOSURE ? desttype(R, pc, a) :
+         findfb(R, pc, a, 0) == NULL ? TY_TAB : TY_ANY;  /* ('keepup') */
   if (v.ty == 0) {
     const TValue *f = (AOUT(R, pc)[a] & W_FUN) && findfb(R, pc, a, 0) == NULL &&
                       (v.key != NULL || v.op == KUPVAL) ? specdef(R, pc, 0, &k) : NULL;
@@ -5630,6 +5631,8 @@ static int lowself (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), m, k = -1;
   const LClosure *cl = methodof(R, pc, &m);
+  if (cl != NULL && R->loop[pc] >= 0 && !hasfact(R, srcof(R, b), m))
+    (void)keepup(R, pc, R->loop[pc], b);
   if (cl != NULL && R->inl[pc] == 0 && !hasfact(R, srcof(R, b), m)) {
     if ((k = classchk(R, pc, b, cl)) == 0) return 0;
     if (k > 0) {
