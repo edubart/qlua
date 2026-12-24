@@ -942,6 +942,14 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(x == B[a + 2], "position", a);
     REG(TY_INT, q) = know(K, S, vop(MO_BYTE, B[a + 1], x), TY_INT, 0);
   }
+  else if (IS("tr_schar")) {
+    ck(op == OP_CALL && ra == a && S->mem[rb] == B[a + 1] &&
+       knownfn(S, B[a + 1], FNSTR), "string", rb);
+    x = ckopnd(K, S, t, TY_INT, p);
+    ck(x == B[a + 2] && x == B[a + 3], "position", a);
+    S->mem[a] = vop(MO_SUB, B[a + 1], x);
+    if (a + 4 < R->nr) S->mem[a + 4] = S->mem[a];
+  }
   else if (IS("tr_setfn") && op == OP_SELF) {  /* of a string */
     ck(ra == a && knownfn(S, B[b], FNSTR) && knownfn(S, V_ROOM,
          ckstrlib(R, (uintptr_t)gcvalue(&KT(R, K->pc)[GETARG_C(i)]), t->pc0)),
