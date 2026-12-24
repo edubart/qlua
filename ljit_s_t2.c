@@ -476,12 +476,13 @@ T2_IR(FORLOOP_C, x)
    slot, the one after the step */
 #define FORLOOPM(nm,X)  \
 T2_STENCIL(forloopm_##nm) {  \
-  lua_Unsigned n_ = l_castS2U(ivalue(JIT_vRA));  \
-  if (jit_unlikely(n_ == 0)) T2_NEXT();  \
-  JIT_vRA->value_.i = l_castU2S(n_ - 1u);  \
+  lua_Unsigned n_;  \
+  if (jit_unlikely(__builtin_sub_overflow(l_castS2U(ivalue(JIT_vRA)),  \
+                                          (lua_Unsigned)1, &n_))) T2_NEXT();  \
+  JIT_vRA->value_.i = l_castU2S(n_);  \
   X = intop(+, X, ivalue(JIT_vRB));  \
-  if (jit_unlikely(T2_HOOKED) && !JIT_MUTATED("t2.form.poll")) T2_GOTO(X0);  \
-  T2_GOTO(TARGET); }
+  if (jit_likely(!T2_HOOKED) || JIT_MUTATED("t2.form.poll")) T2_GOTO(TARGET);  \
+  T2_GOTO(X0); }
 #define FORLOOPM_D(x,d)	FORLOOPM(d, I(d))
 T2_IR(FORLOOPM_D, x)
 FORLOOPM(m, s2v(JIT_RB + 1)->value_.i)
