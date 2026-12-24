@@ -1453,7 +1453,8 @@ static int called (const Proto *p, int pc) {
   int a = GETARG_A(p->code[pc]);
   OpCode op;
   do op = GET_OPCODE(p->code[++pc]);
-  while (op == OP_EXTRAARG || (op != OP_JMP && GETARG_A(p->code[pc]) > a));
+  while (pc < p->sizecode - 1 &&
+         (op == OP_EXTRAARG || (op != OP_JMP && GETARG_A(p->code[pc]) > a)));
   return (op == OP_CALL || op == OP_TAILCALL) && GETARG_A(p->code[pc]) == a;
 }
 
@@ -5582,14 +5583,15 @@ static int lowgetfield (TR *R, int pc) {
 }
 
 /* 't[k]' where 'k' is known to be one string, an argument of the inlined call: a
-   field, at the place where the table at hand has it.  -1: not known.  When it
-   fails the next version does not know the type, then not the place */
+   field, at the place where the table at hand has it.  -1: not known, or it
+   failed: there are other tables, or other types */
 static int lowgetis (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), k = factof(R, GETARG_C(i), LY_IS), ok;
   const TValue *v;
   if (k == MAXFACTS || factof(R, b, LY_FROM) < MAXFACTS ||
       findfb(R, pc, a, 4) != NULL || findfb(R, pc, a, 3) != NULL ||
+      findfb(R, pc, a, 5) != NULL ||  /* (FB_HASH: its type was right) */
       (v = specval(R, pc, b, 0, &ok)) == NULL || !ttistable(v) ||
       nodeof(hvalue(v), R->layout[k].key, &R->isnc) == NULL)  /* (nor a function:
                                             it looks for strings only) */

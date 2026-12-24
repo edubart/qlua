@@ -1,7 +1,7 @@
 -- What costs only where it is needed: 'error' that is read and not called, an
 -- inner loop without turns, a function stored over one in an ordinary object
 -- (in a class it is a change that all see).
--- decide: compiled 19, rejected 0;
+-- decide: compiled 21, rejected 0;
 local function run (f, i) return f == error and i or i + 1 end
 local function value (n)
   local s = 0
@@ -36,8 +36,11 @@ local function inner (n, m)
   return s
 end
 
-for k = 1, 60 do value(20); put(20); inner(20, 0) end
-print(value(300), put(300)); print(inner(300, 0), inner(30, 9))
+local function ends (x) local a, e = x, error end  -- the last thing it does
+local function reads (n) for i = 1, n do ends(i) end return n end
+
+for k = 1, 60 do value(20); put(20); inner(20, 0); reads(20) end
+print(value(300), put(300), reads(300)); print(inner(300, 0), inner(30, 9))
 
 local C = {}; C.__index = C
 function C.m (o) return 1 end
