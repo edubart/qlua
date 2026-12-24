@@ -3918,6 +3918,45 @@ static uint64_t t1hole (TR *R, Item *it, int h) {
   return v;
 }
 
+/*
+** Items of counted loops lie at -k from their array, and an access leaves that
+** in the scratch register: the next ones take it from there, as long as nothing
+** in between has a use for that register, changes Ik, or is jumped to.  (After
+** the self-check, which does not know of this.)
+*/
+static void negkeys (TR *R) {
+  int it, k, key = 0;  /* (its digit) */
+  unsigned char *join = (unsigned char *)tmem(R, (size_t)R->nitems + 1);
+  if (join == NULL) return;
+  for (it = 0; it < R->nitems; it++) {
+    const JitStencil *st = luaJ_stencil(R->items[it].st);
+    int falls = 0;
+    for (k = 0; k < st->nrel; k++) {
+      Ref *r = st->rel[k].target == JIT_T_HOLE ? holeref(&R->items[it], st->rel[k].id) : NULL;
+      int t = (r != NULL) ? resolveitem(R, it, *r) : -1;
+      if (t == it + 1) falls = 1;
+      else if (t >= 0) join[t] = !luaJ_mutated("t2.neg.join");
+    }
+    if (!falls) join[it + 1] = 1;
+  }
+  for (it = 0; it < R->nitems; it++) {
+    const char *nm = luaJ_stencilname(R->items[it].st), *p;
+    if (join[it]) key = 0;
+    if (strncmp(nm + 4, "getf_", 5) == 0 || strncmp(nm + 4, "setf_", 5) == 0) {
+      if ((nm[3] == 'x' && nm[13] != '5') || nm[3] == 'r') {
+        if (nm[11] == key)
+          R->items[it].st = stidx("tm_%c%cetf_%c_n%s", nm[3], nm[4], nm[9], nm + 12);
+        key = nm[11];
+        continue;
+      }
+    }
+    if (nm[0] != 't' || (nm[1] != '2' && nm[1] != 'm') ||
+        strncmp(nm, "t2_fcall", 8) == 0 || strncmp(nm, "tm_ipnext", 9) == 0) key = 0;
+    for (p = nm; *p != '\0' && !luaJ_mutated("t2.neg.key"); p++)
+      if (*p == '_' && (p[1] == '5' || p[1] == key)) key = 0;
+  }
+}
+
 /* the code; its address, or NULL */
 static unsigned char *finish (TR *R) {
   int it;
@@ -4464,7 +4503,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
     if (!color(R)) goto done;
     spill(R);
     R->why = NULL;
-    if (emit(R) && force(R)) { ckregion(R); code = finish(R); break; }
+    if (emit(R) && force(R)) { ckregion(R); negkeys(R); code = finish(R); break; }
     if (R->why == NULL || (strcmp(R->why, "scratch") != 0 &&
                            (strcmp(R->why, "state") != 0 ||
                             luaJ_mutated("t2.edge.fact")))) break;

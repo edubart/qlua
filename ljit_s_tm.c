@@ -247,15 +247,20 @@ JIT_STENCIL(psetm_##ks##_##t) {  \
 ** next slot), are floats in the array part.  rget, rset: one of them.  arr: the
 ** address of the array, for xget and xset (below): the same, by it.
 */
-#define RITEM(k)	(hvalue(JIT_vRB)->array[-I(k)].n)
-#define XITEM(k,t)	(((Value *)(uintptr_t)I(t))[-I(k)].n)
+/* They leave -Ik in I5, for those with key n ('negkeys', ljit_r_tr.c) */
+#define RITEM(i)	(hvalue(JIT_vRB)->array[i].n)
+#define XITEM(i,t)	(((Value *)(uintptr_t)I(t))[i].n)
 #define ARR(t)  \
 JIT_STENCIL(arr_##t) {  \
   I(t) = (lua_Integer)(uintptr_t)hvalue(JIT_vRB)->array; JIT_NEXT(); }
 EACHR(ARR)
 #define RGS(k,d)  \
-JIT_STENCIL(rgetf_##d##_##k) { F(d) = RITEM(k); JIT_NEXT(); }  \
-JIT_STENCIL(rsetf_##d##_##k) { RITEM(k) = F(d); JIT_NEXT(); }
+JIT_STENCIL(rgetf_##d##_##k) { I(5) = -I(k); F(d) = RITEM(I(5)); JIT_NEXT(); }  \
+JIT_STENCIL(rsetf_##d##_##k) { I(5) = -I(k); RITEM(I(5)) = F(d); JIT_NEXT(); }
+#define RGSN(x,d)  \
+JIT_STENCIL(rgetf_##d##_n) { F(d) = RITEM(I(5)); JIT_NEXT(); }  \
+JIT_STENCIL(rsetf_##d##_n) { RITEM(I(5)) = F(d); JIT_NEXT(); }
+T2_FD(RGSN,x)
 #define RNG(k)  \
 JIT_STENCIL(rchk_##k) {  \
   const Table *h = hvalue(JIT_vRB);  \
@@ -475,13 +480,20 @@ JIT_STENCIL(bSELF) {
 #define PF_SET(k,K,t,d)	PSI(d,k,K,t)
 #define PF_KSET(k,t,d)	KSI(d,k,t)
 #define PF_X(k,t,d)  \
-  JIT_STENCIL(xgetf_##d##_##k##_##t) { F(d) = XITEM(k, t); JIT_NEXT(); }  \
-  JIT_STENCIL(xsetf_##d##_##k##_##t) { XITEM(k, t) = F(d); JIT_NEXT(); }  \
+  JIT_STENCIL(xgetf_##d##_##k##_##t) {  \
+    lua_Integer n_ = -I(k); if (t != 5) I(5) = n_;  \
+    F(d) = XITEM(n_, t); JIT_NEXT(); }  \
+  JIT_STENCIL(xsetf_##d##_##k##_##t) {  \
+    lua_Integer n_ = -I(k); if (t != 5) I(5) = n_;  \
+    XITEM(n_, t) = F(d); JIT_NEXT(); }  \
   KSET(ksetf_##d, k, t, LUA_VNUMFLT, n = F(d))
+#define PF_XN(t,d)  \
+  JIT_STENCIL(xgetf_##d##_n_##t) { F(d) = XITEM(I(5), t); JIT_NEXT(); }  \
+  JIT_STENCIL(xsetf_##d##_n_##t) { XITEM(I(5), t) = F(d); JIT_NEXT(); }
 #define PF_KR(t,k)  \
   T2_FE(PF_X,k,t) PF_KT(k,KEY(k),t) T2_IR(PF_KSET,k,t)
 #define PF_T(t)	T2_ID(PF_KR,t) PF_KT(k,TM_KKEY,t)
 EACHI(PF_T)
 #define BK_T(t)  \
-  T2_FD(BKF,t) BKF(t,7) T2_IR(BKI,t) BKG(t,5) BKM(t)
+  T2_FD(PF_XN,t) T2_FD(BKF,t) BKF(t,7) T2_IR(BKI,t) BKG(t,5) BKM(t)
 EACHR(BK_T)

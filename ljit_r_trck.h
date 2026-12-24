@@ -925,7 +925,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
 static void ckitem (Ck *K, CkSt *S, CkSt *J) {
   const char *nm = luaJ_stencilname(K->R->items[K->it].st);
   ckitem1(K, S, J);
-  if (IS("t2_fcall") || IS("tm_ipnext")) S->reg[ISCR] = V_STALE;  /* (calls) */
+  if (IS("t2_fcall") || IS("tm_ipnext") || IS("tm_x") || IS("tm_r")) S->reg[ISCR] = V_STALE;  /* (calls) */
   memcpy(J->f, S->f, sizeof(S->f)); J->nf = S->nf; J->dead = S->dead;
 }
 

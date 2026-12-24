@@ -10,6 +10,7 @@ d=$1 reg=$2; shift 2
   function i5(s) {
     sub(/^t2_fcvt_[0-9]/, "", s)
     sub(/^tm_[a-z][gs]etf_[0-9]/, "", s)
+    if (s ~ /^tm_[rx][gs]etf/) return 1
     return s ~ /_5/ && s !~ /^t[2m]_([ls][dmt]|[gs]etup)f_/ &&
            (s !~ /^t2_f/ || s ~ /^t2_(fcvtx|fcmpi|ftoi|ffloor|fceil|forloop)/) }
   /^[0-9a-f]+ <.*>:/ { name = $2; gsub(/^<jit_st_|>:$/, "", name); called = 0; n++; next }
