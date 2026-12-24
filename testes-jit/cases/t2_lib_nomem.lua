@@ -9,6 +9,7 @@ for i = 1, 40 do ks[i] = "k" .. i end
 for _, op in ipairs{
   "tostring(i * 1000 + k)", "string.upper(ks[i])", "string.lower(ks[i])",
   "string.format('%d:%s', i, k)", "string.upper(long)", "table.concat(q)",
+  "(i .. ':' .. k)",
 } do
   local f = load("local ks, long = ...; return function (t, fail, q, k)" ..
     " local s, x = 0; for i = 1, #t do q[1] = i; q[2] = k;" ..

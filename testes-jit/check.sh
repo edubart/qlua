@@ -208,6 +208,7 @@ else
     step fuzz-stpress fuzz stpress $(from 500) thr0,r1,r2,r3
     step fuzz-parents fuzz parents $(from 500) thr0,r1
     step fuzz-long fuzz long $(from 500) thr0,r1
+    step fuzz-concat fuzz concat $(from 500) thr0,r1
     step fuzz-pair fuzz pair $(from 1000) def,thr0,exit,r1
     step fuzz-ipairs fuzz ipairs $(from 1000) def,thr0,exit,r1
     step fuzz-hof fuzz hof $(from 1000) def,thr0,exit,r1
@@ -250,6 +251,7 @@ else
     step fuzz-stpress fuzz stpress 1..200 thr0,r1,r2,r3
     step fuzz-parents fuzz parents 1..200 thr0,r1
     step fuzz-long fuzz long 1..200 thr0,r1
+    step fuzz-concat fuzz concat 1..200 thr0,r1
     step fuzz-pair fuzz pair 1..300
     step fuzz-ipairs fuzz ipairs 1..400
     step fuzz-hof fuzz hof 1..400

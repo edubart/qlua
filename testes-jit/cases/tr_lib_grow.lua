@@ -1,7 +1,7 @@
 -- tier 2: a library that grows, or whose function changes, after the loop was
 -- compiled: the next version looks where the functions are now, and only the place
 -- that failed does without (TRGuard.nc2; recover.sh counts the entries).
--- decide: compiled 15, rejected 0
+-- decide: compiled 16, rejected 0
 collectgarbage("stop")  -- (when the collector runs changes how much is compiled)
 local function f1 (x) return math.floor(x * 0.5) end
 local function f2 (x) return math.abs(x - 3) end

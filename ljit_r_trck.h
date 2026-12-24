@@ -1267,6 +1267,7 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
     hi = a + b + 1 < K->R->nr - K->R->nroom ? a + b + 1 : K->R->nr - K->R->nroom - 1;
   else if (op == OP_FORPREP || op == OP_FORLOOP) hi = a + 2;
   else if (op == OP_SETLIST) hi = a + GETARG_vB(i);
+  else if (op == OP_CONCAT) hi = a + b - 1;
   else if (testAMode(op) || op == OP_SETTABUP) hi = -1;
   for (s = a; s <= hi; s++) USE(s);
   for (s = 0; s < st->nrel && op != OP_CALL; s++) {  /* the slots B and C */
