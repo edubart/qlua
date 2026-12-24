@@ -293,7 +293,15 @@ int luaJ_select_call (JitCtx *J, int pc) {
     }
     case OP_VARARGPREP:  /* (hid: hidden varargs, no vararg table) */
       return (J->p->flag & PF_VATAB) ? JIT_ST_NONE : JIT_ST_VARARGPREP__hid;
-    case OP_VARARG: return GETARG_k(i) ? JIT_ST_NONE : JIT_ST_VARARG__hid;
+    case OP_VARARG: {
+      Instruction n = luaJ_instr(J, pc + 1);
+      if (GETARG_k(i)) return JIT_ST_NONE;
+      if (GETARG_C(i) == 0 && GET_OPCODE(n) == OP_CALL && GETARG_B(n) == 0 &&
+          GETARG_A(n) + 2 == GETARG_A(i) && GETARG_C(n) == 2 &&
+          luaJ_select_intr(J, pc + 1) == JIT_ST_CALL__isel0)
+        return JIT_ST_VARARG__sel;
+      return JIT_ST_VARARG__hid;
+    }
     case OP_TAILCALL:
       if (GETARG_B(i) == 0) return GETARG_C(i) || GETARG_k(i) ? JIT_ST_TAILCALL__b0
                                                             : JIT_ST_TAILCALL__v;
