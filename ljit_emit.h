@@ -53,6 +53,13 @@ typedef JIT_PN uintptr_t (*JitCont) (
 	__attribute__((musttail)) return (k)(L, ci, base)
 #endif
 
+/* 'updatetrap' (lvm.c): do hooks make the interpreter go on? */
+l_sinline int luaJ_trapped (const lua_State *L, CallInfo *ci) {
+  if (l_likely(!ci->u.l.trap)) return 0;
+  if (L->hookmask == 0) ci->u.l.trap = 0;
+  return L->hookmask != 0;
+}
+
 /* as in lvm.c */
 #if !defined(luai_threadyield)
 #define luai_threadyield(L)	{lua_unlock(L); lua_lock(L);}
