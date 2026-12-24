@@ -979,7 +979,8 @@ static int builtin_ (TR *R, int pc, int depth) {
       ttislcf(v)) fn = fvalue(v);
   for (m = NBUILTIN - 1; m > MO_NONE; m--)
     if (fn == R->fns[m] && n >= builtins[m].lo && n <= builtins[m].hi &&
-        (m == MO_ASSERT ? GETARG_C(i) != 0 : GETARG_C(i) == 2)) return m;
+        (m == MO_ASSERT ? GETARG_C(i) != 0 : GETARG_C(i) == 2))
+      return (m == MO_SUB && !ischar(R, pc)) ? MO_NONE : m;
   return MO_NONE;
 }
 static int builtin (TR *R, int pc, int depth) {  /* (deeper: may give up) */
