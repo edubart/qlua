@@ -332,8 +332,8 @@ typedef struct Ctx {
 #define NPSEUDO	(NARR + NUPT + NCARRY)
 #define CARRY(R)	(ARRS(R) + NARR + NUPT)
 /* the last slots of a region: values that stay the same in a loop, see 'fixed' */
-#define KEPT(R)	((R)->nr - (R)->nroom + 2)  /* (the two before: builtins may
-                                               write there, see also 'memop') */
+#define NTOP	3  /* slots before them: builtins write as many above their arguments */
+#define KEPT(R)	((R)->nr - (R)->nroom + NTOP)
 #define ISKEPT(R,s)	((s) < (R)->nr && (s) >= KEPT(R))
 #define ARRS(R)	(ROOM(R) - (R)->narr)
 #define ISARR(R,s)	((s) >= ARRS(R) && (s) < ROOM(R))
@@ -4015,7 +4015,7 @@ static int keptslot (TR *R, int pc) {
     }
   }
   if (m >= 0) return m;
-  if (k >= R->nroom - 2 || R->same[pc] != 2 || R->mode != M_ANALYZE || numload(R, pc, GETARG_A(i)) ||
+  if (k >= R->nroom - NTOP || R->same[pc] != 2 || R->mode != M_ANALYZE || numload(R, pc, GETARG_A(i)) ||
       unkept(R, &v)) return -1;
   memcpy(&R->kept[R->nkept++], &v, sizeof(v));
   for (pc = R->h; pc < R->vn; pc++)
@@ -4111,7 +4111,7 @@ static void loopsets (TR *R) {
       for (k = 0; k < 4; k++) fx[k] = ~R->lw[pc * 4 + k];
       n += sameloads(R, pc, CT(R, pc)->start + CT(R, pc)->n, pc, fx, 1, &x);
     }
-  R->nroom = n == 0 ? 0 : (n < NKEPT ? n : NKEPT) + 2;
+  R->nroom = n == 0 ? 0 : (n < NKEPT ? n : NKEPT) + NTOP;
   if (R->nr + R->nroom > 200) R->nroom = 0;
   R->nr += R->nroom;
 }
