@@ -755,7 +755,7 @@ RAWSET(CALL__rawset0, 0)
 
 /* table.unpack(x [, y, z]): up to 200 items of the array part, for a call with
    any number of results; without a metatable a hole is nil */
-#define UNPACK(name,from,to)  \
+#define UNPACK(name,from,to,left)  \
 JIT_STENCIL(name) {  \
   MATH_BEGIN("unpack")  \
     if ((ttistable(x) || JIT_MUTATED("t1.im.unpack.table")) &&  \
@@ -769,6 +769,7 @@ JIT_STENCIL(name) {  \
            JIT_MUTATED("t1.im.unpack.room"))) {  \
         lua_Integer c = (lua_Integer)JIT_U32(C);  /* results wanted + 1 */  \
         if (c == 0) c = n + 1;  \
+        left;  \
         for (k = 1; k < c; k++) {  \
           TValue *r = s2v(ra + k - 1);  \
           setnilvalue(r);  \
@@ -785,8 +786,9 @@ JIT_STENCIL(name) {  \
   INTR_SLOW  \
 }
 #define UNPACKI(o,no)	(jit_likely(ttisinteger(o)) ? ivalue(o) : (no))
-UNPACK(CALL__unpack1, 1, l_castU2S(luaH_getn(L, hvalue(x))))
-UNPACK(CALL__unpack3, UNPACKI(y, 0), UNPACKI(z, LUA_MAXINTEGER))
+UNPACK(CALL__unpack1, 1, l_castU2S(luaH_getn(L, hvalue(x))),
+       setivalue(s2v(top), n))  /* (what 'luaL_len' leaves) */
+UNPACK(CALL__unpack3, UNPACKI(y, 0), UNPACKI(z, LUA_MAXINTEGER), (void)0)
 #undef y
 #undef z
 
