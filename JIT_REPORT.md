@@ -102,7 +102,7 @@ Rules for changes in tier 2:
 
 ## Difference from stock Lua
 
-`git diff master` over Lua's own files: +172 lines in 12 C files and headers, none removed or changed; the most in `lvm.c` (+82: entry, return and back-edge hooks). And `makefile` (+239 / -9) and `.gitignore`. With `LUA_USE_JIT` undefined the `.c` files give the same tokens as stock, except for one GCC attribute on `luaV_execute` and four statements in `ldo.c` for `coyield` (`ljit_r_call.c`), which do nothing then.
+`git diff master` over Lua's own files: +185 lines in 13 C files and headers, none removed or changed; the most in `lvm.c` (+87: entry, return and back-edge hooks). And `makefile` (+239 / -9) and `.gitignore`. With `LUA_USE_JIT` undefined the `.c` files give the same tokens as stock, except for one GCC attribute on `luaV_execute` and four statements in `ldo.c` for `coyield` (`ljit_r_call.c`), which do nothing then.
 
 Known differences in behaviour. All are harmless for ordinary programs; every new one must be added here.
 
@@ -235,7 +235,7 @@ Written for somebody who starts fresh. The goal is at least 1.0x LuaJIT on numer
 
 **Smaller, or only for predictable behaviour:** loops that do not come back (table below), closure iterators in generic `for` (287 instructions per item), exact number formatting (8 to 10 times faster `tostring` of floats, but beside Lua's `lobject.c`: the owner decides), runs on real arm64 and riscv64 machines (`testes-jit/hw.sh`), macOS (branch `port/macos`, never run).
 
-**Not to be proposed again** without a new reason: a pattern matcher, string hash or table code of our own (owner's decision: Lua's algorithms and files stay), and the table "What was tried and left out".
+**Not to be proposed again** without a new reason: a pattern matcher or table code of our own (owner's decision: Lua's algorithms and files stay; the string hash is the one exception, allowed on 2026-12-24: `luaS_hash` reads 8 bytes at a time (`ljit_hash.h`, 4 lines in `lstring.c`), since the letter-by-letter hash made lookups by string wait), and the table "What was tried and left out".
 
 ### What is known about the gap
 

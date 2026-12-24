@@ -44,6 +44,7 @@
 
 #include "ljit_stencil.h"
 #include "ljit_t2.h"
+#include "ljit_hash.h"
 #include "ljit_t2regs.h"
 
 
@@ -829,7 +830,7 @@ T2_STENCIL(t2_sbyte_##d##_##nm) {  \
 T2_ID(SBYTE_D, x)
 /* R[A] = the string of the character at position Is of the string in slot RB,
    found where 'internshrstr' (lstring.c) would, without a step of the collector
-   that is due; CALLST: the start of its hash, A: what that adds */
+   that is due; CALLST: the seed of the hashes */
 #if defined(HARDMEMTESTS)
 #define SC_GCDUE(g)	(gcrunning(g) || (g)->GCdebt <= 0)
 #else
@@ -845,7 +846,7 @@ T2_STENCIL(tr_schar_##i) {  \
   if (jit_unlikely(k - 1 >= tsslen(s)) && !JIT_MUTATED("t2.char.range"))  \
     T2_GOTO(X0);  \
   b = cast_uchar(getstr(s)[k - 1]);  \
-  h = JIT_U32(CALLST) ^ (JIT_U32(A) + b);  \
+  h = luaS_hashchar(JIT_U32(CALLST), b);  \
   for (c = g->strt.hash[lmod(h, g->strt.size)]; ; c = c->u.hnext) {  \
     if (jit_unlikely(c == NULL)) T2_GOTO(X0);  \
     /* (no mutation point for the first: the hashes of single characters  \
