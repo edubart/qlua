@@ -901,25 +901,54 @@ JIT_STENCIL(bglobal) {
 /* R[A] := the C function PC0, if that is what the key K[1] has in the table that
    the key K[0] has in the table in upvalue UVB; the node of the second: holes A
    and K.  (blibc: the upvalue is one of the inlined callee, as above; blibe: only
-   the check, where the region is entered) */
-#define BK_LIB(name,up,set)  \
+   the check, where the region is entered; blibf, blibg: K[0] has the function.)
+   K[2] is the table that the upvalue had, and K[3] where 'luaJ_changes' is kept
+   when all this was seen last, of tables that are watched from then on; but not
+   in a program that changes such tables often */
+#define LIB_CHANGES	512
+#define BK_SEEN(k)	(*(unsigned long *)k[3])
+#if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
+#define BK_CKSEEN(h,TWO,k,f)  \
+  { const TValue *v_ = t_hgetstr(h, (TString *)k[0]);  \
+    if (TWO && v_ != NULL && ttistable(v_))  \
+      v_ = t_hgetstr(hvalue(v_), (TString *)k[1]);  \
+    if (v_ == NULL || !ttislcf(v_) || v_->value_.p != f)  \
+      luaJ_h_assertfail(__LINE__); }
+#else
+#define BK_CKSEEN(h,TWO,k,f)	{}
+#endif
+#define BK_LIB(name,up,TWO,set)  \
 JIT_STENCIL(name) {  \
   const TValue *v = (up)->v.p;  \
   void *const *k = (void *const *)(const void *)&JIT_DATA(KC);  \
-  if (BK_ISTAB(v) && BK_SIZE(hvalue(v))) {  \
-    const Node *n = BK_NODE(hvalue(v));  \
-    if (BS_IS(n, k[0], ctb(LUA_VTABLE), "t2.lib.") &&  \
-        BK_SIZEIS(hvalue(gval(n)), K)) {  \
-      void *f = (void *)JIT_U64(PC0);  \
-      n = BS_NODE(hvalue(gval(n)), A);  \
-      if (BS_IS(n, k[1], LUA_VLCF, "t2.lib.f") &&  \
-          jit_likely(gval(n)->value_.p == f || JIT_MUTATED("t2.lib.fn"))) {  \
-        if (set) { JIT_vRA->value_.p = f; settt_(JIT_vRA, LUA_VLCF); }  \
-        JIT_NEXT(); } } }  \
+  void *f = (void *)JIT_U64(PC0);  \
+  if (BK_ISTAB(v)) {  \
+    Table *h = hvalue(v), *t = h;  \
+    if ((jit_likely((void *)h == k[2]) || JIT_MUTATED("t2.lib.env")) &&  \
+        (jit_likely(BK_SEEN(k) == luaJ_changes) || JIT_MUTATED("t2.lib.seen")))  \
+      BK_CKSEEN(h, TWO, k, f)  \
+    else {  \
+      const Node *n = BK_NODE(h);  \
+      if (!BK_SIZE(h)) JIT_GOTO(X0);  \
+      if (TWO) {  \
+        if (!BS_IS(n, k[0], ctb(LUA_VTABLE), "t2.lib.")) JIT_GOTO(X0);  \
+        t = hvalue(gval(n)); n = BS_NODE(t, A);  \
+        if (!BK_SIZEIS(t, K)) JIT_GOTO(X0);  \
+      }  \
+      if (!BS_IS(n, k[TWO], LUA_VLCF, "t2.lib.f") ||  \
+          !(gval(n)->value_.p == f || JIT_MUTATED("t2.lib.fn"))) JIT_GOTO(X0);  \
+      if ((void *)h == k[2] && (BK_SEEN(k) | luaJ_changes) < LIB_CHANGES) {  \
+        h->flags |= WATCHED; t->flags |= WATCHED;  \
+        BK_SEEN(k) = luaJ_changes; }  \
+    }  \
+    if (set) { JIT_vRA->value_.p = f; settt_(JIT_vRA, LUA_VLCF); }  \
+    JIT_NEXT(); }  \
   JIT_GOTO(X0); }
-BK_LIB(blib, JIT_UPVAL(), 1)
-BK_LIB(blibc, BK_UPVC, 1)
-BK_LIB(blibe, JIT_UPVAL(), 0)
+BK_LIB(blib, JIT_UPVAL(), 1, 1)
+BK_LIB(blibc, BK_UPVC, 1, 1)
+BK_LIB(blibe, JIT_UPVAL(), 1, 0)
+BK_LIB(blibf, JIT_UPVAL(), 0, 1)
+BK_LIB(blibg, BK_UPVC, 0, 1)
 
 /* table 't' in a register, key 'k' in another or constant; the value in a third
    one, or loaded into one of the two.  The scratch register: of a store, for one
