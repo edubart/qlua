@@ -221,6 +221,9 @@ IOPM(shr) IOPM(mod) IOPM(idiv)
 
 /* divisor 0 or -1: deopt (the generic code raises or special-cases) */
 #define IDIVCHK_S(x,s)  \
+T2_STENCIL(isk_##s) {  \
+  T2_X0IF(I(s) != T2_KI, "t2.isk")  \
+  T2_NEXT(); }  \
 T2_STENCIL(idivchk_##s) {  \
   T2_X0IF(l_castS2U(I(s)) + 1u <= 1u, "t2.idiv.zero")  \
   T2_NEXT(); }

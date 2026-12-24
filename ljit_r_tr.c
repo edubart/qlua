@@ -130,6 +130,7 @@ typedef int State;
 /* (11: the store at pc replaces tables at times: 'hoist' 7) */
 #define FB_GIVEN	12	/* not 'given': what is looked up at pc: 8 */
 #define FB_NOKEY	14	/* no short string at pc at times (or an absent key): 10 */
+/* (15: the divisor at pc is not always the same: 'hoist' 11) */
 /* (15: the metatable at pc is another one: 'hoist' 11) */
 #define MAXGIVEN	16
 #define MAXFNS		8	/* functions that are inlined at one call */
@@ -4019,6 +4020,32 @@ static int iarith (TR *R, const char *op, int comm, int d, const Opnd *b,
   return iload(R, ISCR, b) && iop(R, op, ISCR, c) && movereg(R, TY_INT, d, ISCR);
 }
 
+/*
+** The divisor 'y' of the instruction at 'pc' is an upvalue, mostly one that never
+** changes ('local BASE = 1000' before the function).  Then it is compared with the
+** value that it has now, and becomes a constant.
+*/
+static int samediv (TR *R, int pc, Opnd *y) {
+  Opnd b, c;
+  const TValue *o;
+  int s, ty;
+  if (y->isk || y->ty != TY_INT) return 1;
+  operands(R, pc, &b, &c);
+  s = srcof(R, c.slot);
+  if ((s < R->nr && (!ISKEPT(R, s) || R->kept[s - KEPT(R)].op != KUPVAL)) ||
+      findfb(R, pc, c.slot, 11) != NULL ||
+      (o = specval(R, pc, c.slot, 0, &ty)) == NULL || !ttisinteger(o) ||
+      ivalue(o) <= 0) return 1;
+  if (R->mode == M_EMIT) {
+    int it, r = iopnd(R, y);
+    if (r < 0 || (it = newitem(R, stidx("t2_isk_%d", r))) < 0 ||
+        !guarditem(R, it, pc, c.slot, 11)) return 0;
+    R->items[it].kc = pooli(R, ivalue(o));
+  }
+  opimm(y, ivalue(o));
+  return 1;
+}
+
 static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
   const char *name;
   int comm = 0, rt, d;
@@ -4040,6 +4067,7 @@ static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
   }
   if (op == OP_DIV || op == OP_DIVK) rt = TY_FLT;
   else rt = (b->ty == TY_INT && c->ty == TY_INT) ? TY_INT : TY_FLT;
+  if ((op == OP_MOD || op == OP_IDIV) && rt == TY_INT && !samediv(R, pc, c)) return 0;
   if ((op == OP_MOD || op == OP_IDIV) && !c->isk && R->mode == M_EMIT) {
     int s = iopnd(R, c);
     if (s < 0 || !exititem(R, newitem(R, stidx("t2_idivchk_%d", s)),
@@ -6614,7 +6642,7 @@ static int lowdivfl (TR *R, int pc, Opnd *x, Opnd *y) {
   for (s = a + 1; s <= a + 2 && s < R->nr; s++)
     if (!killcopies(R, s)) return 0;
   if ((!x->isk && !opreg(R, x, x->slot, a + 1)) ||
-      (!y->isk && !opreg(R, y, y->slot, a + 1))) return 0;
+      (!y->isk && !opreg(R, y, y->slot, a + 1)) || !samediv(R, pc, y)) return 0;
   if (!chkcall(R, pc, q, R->fns[MO_FLOOR], &w)) return 0;
   R->pc = q;
   for (s = a + 1; s <= a + 2 && s < R->nr; s++) R->cur[s] = 0;
@@ -7297,7 +7325,7 @@ static int emitexit (TR *R, Exit *x) {
       const LClosure *cl = methodof(R, x->gpc, &m);
       if (cl != NULL) g->fn = cl->p;
     }
-    if (x->hoist < 3 && x->kind != EX_LOAD) ;
+    if ((x->hoist < 3 || x->hoist == 11) && x->kind != EX_LOAD) ;
     else if (in) g->nc = MMREGK(R->code[x->gpc]) ? 0 : R->ctx[in].mmnode;
     else if (op == OP_GETTABUP || op == OP_GETFIELD || SETSFIELD(R->code[x->gpc]))
       g->nc = bakedsite(R, x->gpc);
