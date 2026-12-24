@@ -150,7 +150,7 @@ line prints its rerun command.
   The temps generator (`fuzzgen_temps.lua`) keeps temporaries alive over what ends a register: lists with `...` and calls, closures, `<close>`, metamethods that yield.
   `--strip` (fuzz.sh, run.sh) runs the programs without debug information, on both sides: names of variables may hide a mistake in tier 2, and code from `string.dump(f, true)` or `luac -s` has none.  A case with a line `-- needs names` is left out, where stock itself prints something else each time.
 
-  The all generator (`fuzzgen_all.lua`) mixes in the same loops what regions do about tables looked up in every turn, values nobody reads, functions with `...`, iterators, tables that are not created and operators.  The changes that end what a region knows (other tables, metatables, functions, hooks, collections, yields) come through `pcall(fs[i])`, so that the region is not left before them.  Its count hooks run at other instructions in an `ltests` build: compare that with itself (`LUA_JIT=0`).
+  The all generator (`fuzzgen_all.lua`) mixes in the same loops what regions do about tables looked up in every turn, values nobody reads, functions with `...`, iterators, tables that are not created, operators, lists that grow and shrink, and builtins on all these tables.  The changes that end what a region knows (other tables, metatables, functions, hooks, collections, yields) come through `pcall(fs[i])`, so that the region is not left before them.  Its count hooks run at other instructions in an `ltests` build: compare that with itself (`LUA_JIT=0`).
 
   The mix generator (`fuzzgen_mix.lua`) takes the programs of gc, coro and hook by turns and makes their classes `__index` functions, so that these meet collections, yields, errors and hooks.
 
