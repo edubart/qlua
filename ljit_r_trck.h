@@ -95,6 +95,14 @@ static void cklist (TR *R) {
     for (s = 0; s < N->nsucc; s++) fprintf(stderr, " n%d", N->succ[s]);
     fputc('\n', stderr);
   }
+  for (n = 0; n < R->nkept; n++) {
+    const Kept *v = &R->kept[n];
+    fprintf(stderr, " slot %d keeps, in the loop at %d, %c of %d", KEPT(R) + n,
+            v->h + 1, "?ift"[v->ty], (int)(v->b & 0xff) - 1);
+    if (v->key) fprintf(stderr, ".%s\n", getstr(gco2ts((GCObject *)v->key)));
+    else if (v->op) fprintf(stderr, "[%d]\n", (int)v->c);
+    else fprintf(stderr, "[%d%+d]\n", (int)(v->c & 0xff) - 1, (int)(v->c >> 8) - 127);
+  }
   for (it = 0; it < R->nitems; it++) {
     Item *i = &R->items[it];
     fprintf(stderr, "  %d %s t1pc %d ra %d -> c%d t%d x%d\n", it,
@@ -314,39 +322,54 @@ static void ckhome (Ck *K, Val *A) {
   A[CNT(p)] = A[CNT(k)];
 }
 
-/* the tables that stay in loops: what each chain of loads would give */
-static void ckkept (Ck *K, const Val *B, Val *A, int j) {
+/* what a load gives from the table 'b': its field 'key', or its item 'c' */
+static Val ckload (const void *key, Val b, Val c) {
+  return key ? vop('f', b, (Val)(uintptr_t)key) : vop('i', b, c);
+}
+
+/* the value of slot 's' (+ 1, and the offset) of an operand in 'kept'; 'd': the
+   state of a node whose pending copies 'L' does not have yet, or NULL */
+static Val ckfixed (const Val *L, const State *d, uint32_t s) {
+  int k = (int)(s & 0xff) - 1, v = d ? d[k] : 0;
+  Val x = !(v & PENDING) ? L[k] : (v & ST_SUM) ? ckoff(L[SRC(v)], OFF(v)) : L[SRC(v)];
+  return ckoff(x, s >> 8);
+}
+
+/* Values that stay in loops ('fixed').  The slot of each one always has, by
+   definition, what its load would give now; that is a function of the table and
+   the key, and changes when a store may be to that place.  So a node that claims
+   to have it is right if the machine has that value */
+static void ckkeptis (TR *R, Val *L, const State *d, int k) {
+  const Kept *v = &R->kept[k];
+  L[KEPT(R) + k] = ckload(v->key, ckfixed(L, d, v->b), v->key ? 0 :
+      v->op ? vint((lua_Integer)v->c) : ckfixed(L, d, v->c));
+}
+
+/* 'notab': the place of this store to an item had no table */
+static void ckkept (Ck *K, const Val *B, Val *A, int notab) {
   TR *R = K->R;
   Instruction i = R->code[K->pc];
   OpCode op = GET_OPCODE(i);
-  const unsigned char *wr = K->wr[j];
-  int k, q, a = GETARG_A(i), st = !R->inl[K->pc] && R->retto[K->pc] < 0;
+  int k, a = GETARG_A(i), plain = !R->inl[K->pc] && R->retto[K->pc] < 0 &&
+          !((SETSFIELD(i) || op == OP_SETI || op == OP_SETTABLE ||
+             op == OP_SETLIST) && op != OP_SETTABUP && ckvt(R, B[a]) >= 0);
+  int plan = R->plan[K->pc], set = op == OP_SETTABLE || op == OP_SETI;
+  const void *key = (op == OP_GETFIELD || op == OP_GETTABUP || SETSFIELD(i))
+                    ? fieldkey(CT(R, K->pc)->p, i) : NULL;
+  if (R->nkept == 0) return;
+  if (plain && plan != P_BRIDGE && A[a] == vnew(K->pc, a) &&
+      (op == OP_GETFIELD || (op == OP_GETTABUP && !R->ctxof[K->pc]) ||
+       op == OP_GETI || (op == OP_GETTABLE && plan == P_GET)))
+    A[a] = ckload(key, B[(op == OP_GETTABUP ? R->nr : 0) + GETARG_B(i)],
+                  op == OP_GETI ? vint(GETARG_C(i)) : B[GETARG_C(i)]);
   for (k = 0; k < R->nkept; k++) {
-    int s = R->kept[k], e = keptend(R, s), lost = (R->plan[K->pc] == P_BRIDGE ||
-      (st && R->plan[K->pc] != P_SET &&
-       (op == OP_SETTABLE || op == OP_SETI || op == OP_SETLIST)));
-    for (q = s; q <= e; q++) {
-      Instruction c = R->code[q];
-      OpCode o = GET_OPCODE(c);
-      if (o == OP_GETUPVAL || o == OP_GETTABUP) lost |= wr[R->nr + GETARG_B(c)];
-      else if (q == s) lost |= wr[GETARG_B(c)];
-      if (o == OP_GETTABLE) lost |= wr[GETARG_C(c)];
-      if (R->plan[q] == P_GET)
-        lost |= st && (op == OP_SETTABLE || op == OP_SETI);
-      else if (st && SETSFIELD(i) && (o == OP_GETFIELD || o == OP_GETTABUP))
-        lost |= newfield(R, fieldkey(CT(R, K->pc)->p, i), fieldkey(CT(R, q)->p, c));
-    }
-    if (lost) A[KEPT(R) + k] = vnew(K->pc, KEPT(R) + k);
+    const Kept *v = &R->kept[k];
+    ckkeptis(R, A, NULL, k);
+    if (plan == P_BRIDGE || (plain && (op == OP_SETLIST || (set && plan != P_SET) ||
+        (set && v->key == NULL && !(notab && v->ty == TY_TAB)) ||
+        (SETSFIELD(i) && v->key == key))))  /* (found in the table itself) */
+      A[KEPT(R) + k] = vnew(K->pc, KEPT(R) + k);
   }
-  if ((k = K->n < 0 ? -1 : keptat(R, K->pc, IN(R, K->n))) >= 0) {
-    for (q = K->pc; ; q++) {  /* (what the loads before the last one give: anything) */
-      a = GETARG_A(R->code[q]);
-      if (q == keptend(R, K->pc)) break;
-      A[a] = vnew(q, a); K->wr[j][a] = 1;
-    }
-    A[a] = B[k]; K->wr[j][a] = 1;
-  }
-  else if (R->keepend[K->pc]) A[KEPT(R) + R->keepend[K->pc] - 1] = A[a];
 }
 
 /* what the instruction does to the Lua state ('j': when it jumps) */
@@ -546,8 +569,10 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       if (in) know(K, S, V_ROOM, 0, FNLAYOUT + (uintptr_t)i);
       ck(knownfn(S, V_ROOM, FNLAYOUT + (uintptr_t)i), "no room for a builtin", i);
     }
+  for (s = 0; s < R->nkept && in; s++) ckkeptis(R, L, d, s);
   for (s = 0; s < ROOM(R); s++) {
     int v = d[s], ty = TYPE(v);
+    if (v == 0 && ISKEPT(R, s)) { if (in) S->mem[s] = V_JUNK; continue; }
     if (ISVT(v)) { if (in) S->mem[s] = V_JUNK; continue; }
     if (v == 0 && !cklive(K, L, R->nodes[m].pc, s, held)) {
       if (in) S->mem[s] = L[s];
@@ -771,7 +796,6 @@ static void cknext (Ck *K, CkSt *S, int m) {
        FUN0(&R->ctx[k]) : R->ctx[k].off - 1], ckups(K, k)), "upvalues forgotten", k);
   n = succs(R, K->pc + S->two, t);
   if (S->skip) t[0] = K->pc + 1;
-  if (keptat(R, K->pc, IN(R, K->n)) >= 0) t[0] = keptend(R, K->pc) + 1;
   for (k = 0; k < n && t[k] != to; ) k++;
   ck(k < n, "goes to another pc", to);
 }
@@ -939,9 +963,7 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   }
   if (nm[0] == 'n' || (!get && (nm[0] == 'x' || nm[0] == 'r'))) {
     /* there is no table: none that a loop keeps comes from there */
-    int k;
-    for (k = 0; k < K->R->nkept; k++)
-      S->L[1][KEPT(K->R) + k] = B[KEPT(K->R) + k];
+    ckkept(K, B, S->L[1], 1);
     if (nm[0] == 'n') return;
   }
   if (nm[0] == 'k')
@@ -1061,7 +1083,7 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
   if (op == OP_CALL && K->R->ctxof[K->pc]) ckbiroom(K, S, CALLTOP(K->R, K->pc));
   S->t1call = 1;
   if (op == OP_CALL)  /* (and what the C function's frame may leave) */
-    hi = a + b + 1 < K->R->nr ? a + b + 1 : K->R->nr - 1;
+    hi = a + b + 1 < K->R->nr - K->R->nroom ? a + b + 1 : K->R->nr - K->R->nroom - 1;
   else if (op == OP_FORPREP || op == OP_FORLOOP) hi = a + 2;
   else if (op == OP_SETLIST) hi = a + GETARG_vB(i);
   else if (testAMode(op) || op == OP_SETTABUP) hi = -1;
@@ -1085,8 +1107,10 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
     cknolayouts(K, S, 0);
   a = GETARG_A(i);
   if (op == OP_CALL)  /* a builtin: the C function's frame was above */
-    for (s = a + b; s < a + b + 2 && s < K->R->nr; s++)
-      S->mem[s] = S->L[1][s] = vnew(K->pc, s);
+    for (s = a + b; s < a + b + 2 && s < K->R->nr; s++) {
+      S->mem[s] = vnew(K->pc, s);
+      if (!ISKEPT(K->R, s)) S->L[1][s] = S->mem[s];
+    }
   if (op == OP_FORPREP) cknoitems(K, S, a);
   if (op == OP_SETUPVAL) cknomm(K, S);
   if (op == OP_LEN) know(K, S, S->L[1][a], TY_INT, 0);
@@ -1740,7 +1764,7 @@ static void ckregion (TR *R) {
     else {
       ckclaims(K, &S, n, S.L[0], 1);
       for (s = 0; s < 2; s++) {
-        ckstep(K, S.L[0], S.L[s + 1], s); ckhome(K, S.L[s + 1]); ckkept(K, S.L[0], S.L[s + 1], s);
+        ckstep(K, S.L[0], S.L[s + 1], s); ckhome(K, S.L[s + 1]); ckkept(K, S.L[0], S.L[s + 1], 0);
       }
     }
     ckwalk(K, &S, K->it);
