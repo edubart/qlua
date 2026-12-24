@@ -226,6 +226,10 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
     case OP_SHRI: A[a] = arithval('>', B[b], vint(GETARG_sC(i))); break;
     case OP_SHLI: A[a] = arithval('<', vint(GETARG_sC(i)), B[b]); break;
     case OP_FORPREP: for (s = a; s < a + 3 && !j; s++) SET(s, vnew(K->pc, s));
+      if (!j && stepone(R, K->pc)) {
+        SET(a, arithval('-', B[a + 1], B[a])); SET(a + 1, vint(1));
+        SET(a + 2, B[a]);
+      }
       break;
     case OP_FORLOOP:
       if (j) { SET(a, vnew(K->pc, a)); SET(a + 2, vnew(K->pc, a + 2)); }
@@ -748,10 +752,12 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     y = ckopnd(K, S, t, nm[7] == 'i' ? TY_INT : l, p) & ~(Val)3;
     s = (op == OP_GTI || op == OP_GEI);
     e[s] = B[a] & ~(Val)3;
-    e[!s] = (op == OP_EQ || op == OP_LT || op == OP_LE ? B[b] : op == OP_EQK
+    e[!s] = (op == OP_FORPREP ? B[a + 1] :
+             op == OP_EQ || op == OP_LT || op == OP_LE ? B[b] : op == OP_EQK
              ? vk(&KT(R, K->pc)[b]) : vint(GETARG_sB(i))) & ~(Val)3;
     ck((x == e[0] && y == e[1]) || (strstr(nm, "eq_") != NULL && x == e[1] &&
         y == e[0]), "compares other values", a);
+    if (op == OP_FORPREP) ck(IS("t2_icmp_nle"), "other loop", a);
   }
   else if (IS("t2_forloopm")) {
     int m = *p == 'm';

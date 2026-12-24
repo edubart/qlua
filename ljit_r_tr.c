@@ -827,7 +827,7 @@ static int desttype (TR *R, int pc, int a) {
 enum { P_BRIDGE, P_TM, P_ARITH, P_UNM, P_CMP, P_MOVE, P_LOADN, P_GET, P_SET,
        P_GETFIELD, P_SETFIELD, P_GETUPV, P_SETUPV, P_FORLOOP, P_MATH,
        P_JMP, P_INLINE, P_RET, P_COLD, P_ASSERT, P_GETGLOB,
-       P_MIXMM, P_IPAIRS, P_IPCALL, P_CLOSE, P_NEWT };
+       P_MIXMM, P_IPAIRS, P_IPCALL, P_CLOSE, P_NEWT, P_FORPREP };
 
 /* the stencil of a name, by a format with %c, %s and %d (of -9 to 99) only:
    'vsnprintf' took a tenth of the time to compile a region */
@@ -1049,6 +1049,18 @@ static uint32_t bakedsite (TR *R, int pc) {
   return nc == MANYNODES ? 0 : nc;
 }
 
+/* is the step of the loop that 'pc' prepares the constant 1? */
+static int stepone (TR *R, int pc) {
+  Ctx *c = CT(R, pc);
+  int q = c->start;
+  if (pc == q || R->code[pc - 1] !=
+      CREATE_ABx(OP_LOADI, GETARG_A(R->code[pc]) + 2, 1 + OFFSET_sBx)) return 0;
+  for (; q < c->start + c->n; q++)  /* and not one of two: 'x or 1' */
+    if (GET_OPCODE(R->code[q]) == OP_JMP && !luaJ_mutated("t2.for.step") &&
+        tgt(R, q, JIT_HOLE_TARGET) == pc) return 0;
+  return 1;
+}
+
 /* the kind of code for the instruction at 'pc', its operands having the
    types that 'type' tells: 'guessn', or 'peekn' when the state is known.
    P_TM: in the slots ('memop') */
@@ -1088,6 +1100,9 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     case OP_GETUPVAL: return P_GETUPV;
     case OP_SETUPVAL: return P_SETUPV;
     case OP_FORLOOP: return P_FORLOOP;
+    case OP_FORPREP:
+      return (stepone(R, pc) && type(R, pc, GETARG_A(i)) == TY_INT &&
+              type(R, pc, GETARG_A(i) + 1) == TY_INT) ? P_FORPREP : P_TM;
     case OP_GETTABUP:
       return (!R->ctxof[pc] || bakedsite(R, pc)) ? P_GETGLOB : P_TM;
     case OP_CALL: {
@@ -1252,6 +1267,7 @@ static int numuses (TR *R, int pc, int *u) {
       return n;
     case P_IPAIRS: u[0] = a + 3; return 1;
     case P_FORLOOP: u[0] = a; u[1] = a + 2; u[2] = a + 1; return 3;
+    case P_FORPREP: u[0] = a; u[1] = a + 1; return 2;
     case P_MATH: while (++n < b) u[n - 1] = a + n;
       return b - 1;
     default: return 0;
@@ -2723,7 +2739,7 @@ static int lowpow (TR *R, int pc, int a, const Opnd *x, const Opnd *y) {
 
 /* (a float with an integer: that one is converted, and when it is too large
    for it, tier 1 compares) */
-static int compare (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
+static int cmpjump (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
                     int k, int J) {
   int isflt = (x->ty == TY_FLT || y->ty == TY_FLT), it;
   int xconv = isflt && !x->isk && x->ty == TY_INT;
@@ -2765,7 +2781,7 @@ static int compare (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
       R->items[it].kc = isflt ? poolf(R, o->n) : pooli(R, o->i);
     }
   }
-  return fall(R, pc + 2);
+  return 1;
 }
 
 /* R[a] := R[b] + (C - 127), the key of arrays only: added there */
@@ -3638,6 +3654,8 @@ static int lowforloop (TR *R, int pc) {
     if (cm ? !flush1(R, a) || !killcopies(R, a) : !def(R, a, TY_INT, &d))
       return 0;
     if (cm) R->cur[a] = TY_INT;
+    if (R->mode == M_MARK)  /* (it costs little there: 't2_forloopm') */
+      R->wwt[webfind(R, WOUT(R, R->n, a))] -= 2 * R->w;
     if (im ? !flush1(R, a + 2) : !def(R, a + 2, TY_INT, &di)) return 0;
     if (im) R->cur[a + 2] = TY_INT;
     if (R->mode == M_EMIT &&
@@ -3655,6 +3673,36 @@ static int lowforloop (TR *R, int pc) {
     return fall(R, pc + 1);
   }
   return memop(R, pc);
+}
+
+/* the start of a loop over integers with step 1 */
+static int lowforprep (TR *R, int pc) {
+  int a = GETARG_A(R->code[pc]), d, di;
+  int it;
+  Opnd x, y, one;
+  if (!opreg(R, &x, a, a) || !opreg(R, &y, a + 1, a + 1) ||
+      !cmpjump(R, pc, "le", &x, &y, 0, tgt(R, pc, JIT_HOLE_TARGET)) ||
+      !killslots(R, a, a + 3)) return 0;
+  if (R->mode == M_EMIT) {  /* the count, in the scratch register */
+    if (!iload(R, ISCR, &y)) return 0;
+    if (x.mem ? slotitem(R, JIT_ST_t2_iop_sub_5_m, x.slot) < 0 :
+                newitem(R, stidx("t2_iop_sub_5_%d", x.reg)) < 0) return 0;
+  }
+  if (!def(R, a + 2, TY_INT, &di) || !def(R, a, TY_INT, &d)) return 0;
+  R->cur[a + 1] = TY_INT;
+  if (R->mode == M_EMIT) {
+    opimm(&one, 1);
+    if (R->cur[a + 2] & ST_REG) { if (!iload(R, di, &x)) return 0; }
+    else if (!x.mem) { if (!storeslot(R, TY_INT, x.reg, a + 2)) return 0; }
+    else {
+      if ((it = slotitem(R, JIT_ST_t2_movemem, a + 2)) < 0) return 0;
+      R->items[it].rb = (uint32_t)x.slot * sizeof(StackValue);
+    }
+    if (!((R->cur[a] & ST_REG) ? movereg(R, TY_INT, d, ISCR) :
+                                 storeslot(R, TY_INT, ISCR, a)) ||
+        !iload(R, ISCR, &one) || !storeslot(R, TY_INT, ISCR, a + 1)) return 0;
+  }
+  return fall(R, pc + 1);
 }
 
 /* (EMIT) the least ('m': MO_MIN) or the greatest of the 'n' operands 'o', all
@@ -3969,7 +4017,8 @@ static int lower (TR *R, int n) {
       operands(R, pc, &x, &y);
       if (!opreg(R, &x, x.slot, -1) ||
           (!y.isk && !opreg(R, &y, y.slot, -1))) return 0;
-      return compare(R, pc, cd, ge ? &y : &x, ge ? &x : &y, k, J);
+      return cmpjump(R, pc, cd, ge ? &y : &x, ge ? &x : &y, k, J) &&
+             fall(R, pc + 2);
     }
     case P_MOVE: return lowmove(R, pc, a, b);
     case P_LOADN: {
@@ -4002,6 +4051,7 @@ static int lower (TR *R, int n) {
     case P_SETUPV: return R->ctxof[pc] ? lowsetupval_c(R, pc)
                                       : lowsetupval(R, pc);
     case P_FORLOOP: return lowforloop(R, pc);
+    case P_FORPREP: return lowforprep(R, pc);
     case P_MATH: return lowmath(R, pc);
     case P_MIXMM: return lowmixmm(R, pc);
     case P_ASSERT: return lowassert(R, pc);
