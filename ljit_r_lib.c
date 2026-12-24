@@ -190,6 +190,14 @@ unsigned luaJ_num2str (const TValue *o, char *buff) {
   return cast_uint(e - b);
 }
 
+/* 'luaO_tostring' (for lapi.c, see ljit_inline.h), which 'lua_tolstring'
+   seldom needs: with it in place, it would need a frame */
+__attribute__((noinline)) void luaJ_numtostr (lua_State *L, TValue *o) {
+  char buff[LUA_N2SBUFFSZ];
+  unsigned l = luaJ_num2str(o, buff);
+  setsvalue(L, o, luaS_newlstr(L, buff, l));
+}
+
 /*
 ** 'strtod' (for lobject.c, see ljit_inline.h).  Up to 2^53 the digits are an
 ** exact number 'u', and so is 10^k up to 22: 'u' * 10^k and 'u' / 10^k are

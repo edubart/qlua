@@ -1,6 +1,6 @@
--- concatenation of short strings in one step (shortconcat, ljit_r_load.c;
--- points t1.concat.*): results around 40 bytes, empty strings, numbers, long
--- strings, metamethods, dead slots, the memory it takes
+-- concatenation in one step (shortconcat, ljit_r_load.c; points t1.concat.*):
+-- results around 40 and 240 bytes, empty strings, numbers, long strings,
+-- metamethods, dead slots, the memory it takes
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 local rep = string.rep
 local abc = "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
@@ -36,6 +36,22 @@ case("three", function ()             -- 39 to 42 bytes in all
   return table.concat(o, " "), c5("a", "b", "c", "d", "e"), c5("", "", "", "", ""), c5("a", "", "c", "", "e"),
          c5(rep("x", 8), rep("y", 8), rep("z", 8), rep("w", 8), rep("v", 8)),
          c5(rep("x", 8), rep("y", 8), rep("z", 8), rep("w", 8), rep("v", 9)), c2("a\0b", "\0"), #c2("\0", "\0")
+end)
+case("long", function ()              -- 236 to 244 bytes in all
+  local bad, sum = 0, 0
+  for i = 0, 244, 4 do
+    for n = 236, 244 do
+      local a, b = abc:rep(5):sub(1, i), abc:rep(5):sub(-(n - i))
+      if i >= n then b = "" end
+      local r, q = c2(a, b), c3(a, 1234, b)
+      if r ~= table.concat{a, b} or q ~= table.concat{a, "1234", b} or c3(a, b, 0.5) ~= r .. "0.5" then bad = bad + 1 end
+      sum = sum + #r + #q
+    end
+  end
+  local l = rep("l", 100)             -- the same object, not a copy
+  local p = string.format("%p", l)
+  return bad, sum, string.format("%p", c2(l, "")) == p, string.format("%p", c2("", l)) == p, c3(l, "", l) == l .. l,
+         c5(rep("m", 220), rep("n", 230), rep("o", 240), rep("p", 210), rep("q", 200))
 end)
 case("numbers", function ()
   local o = {}

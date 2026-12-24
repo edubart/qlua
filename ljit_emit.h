@@ -367,6 +367,7 @@ typedef struct JitMethod {
 	  (luaJ_libtab(L) + JIT_LIBTAB + JIT_LIBPAD) +  \
 	  ((((size_t)(mt) << 1) ^ (size_t)(key)) & (JIT_METHODS - 1) * sizeof(JitMethod))))
 LUAJ_FUNC unsigned luaJ_num2str (const TValue *o, char *buff);
+LUAJ_FUNC void luaJ_numtostr (lua_State *L, TValue *o);
 extern double luaJ_strtod (const char *s, char **end);
 LUAJ_FUNC void luaJ_libinit (JitLibEntry *tab);
 LUAJ_FUNC lua_CFunction luaJ_libfn (char lib, const char *name);

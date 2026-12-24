@@ -153,29 +153,6 @@ JIT_STENCIL(pgett_##d##_##ks##_##t) { PGET(PH(t), K, ctb(LUA_VTABLE),  \
   }  \
   ELSE  \
   JIT_GOTO(X0);
-static inline lua_Integer luaJ_fbits (lua_Number n) {
-  lua_Integer i; __builtin_memcpy(&i, &n, sizeof(i)); return i;
-}
-static inline lua_Number luaJ_bitsf (lua_Integer i) {
-  lua_Number n; __builtin_memcpy(&n, &i, sizeof(n)); return n;
-}
-/* an integer or a float, as a float: 'v', with tag 'tg' (no branch on which:
-   there may be no pattern) */
-#define NUMTOF(tg,v)  {  \
-  lua_Integer i_ = (v)->i, f_ = luaJ_fbits(cast_num(i_));  \
-  __asm__("testb $0x10, %b2\n\tcmovz %1, %0" : "+r"(i_) : "r"(f_), "q"(tg) : "cc");  \
-  F(7) = luaJ_bitsf(i_); }
-#define ISNUM(tg)	(novariant(tg) == LUA_TNUMBER || JIT_MUTATED("t2.num.tag"))
-#define PGN(ks,K,t)  \
-JIT_STENCIL(pgetn_7_##ks##_##t) {  \
-  Table *h_ = PH(t);  \
-  T_ARRIDX(u_, K)  \
-  if (jit_likely(u_ < h_->asize) || JIT_MUTATED("t2.num.bound")) {  \
-    Value *arr_ = h_->array;  \
-    lu_byte tg_ = *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_);  \
-    if (jit_likely(ISNUM(tg_))) {  \
-      NUMTOF(tg_, &arr_[(lua_Integer)~u_]) JIT_NEXT(); } }  \
-  JIT_GOTO(X0); }
 #define PGQ(ks,K,t)  \
 JIT_STENCIL(pgetq_5_##ks##_##t) { QGET(PH(t), K) }
 #define PSF(d,ks,K,t)  \
@@ -330,22 +307,9 @@ XLOOK(alookv_##ks, hvalue(JIT_vRB), v, K) XLOOK(alookn_##ks, hvalue(JIT_vRB), n,
 #define ALOOKR(k)	ALOOK(k, KEY(k))
 EACHI(ALOOKR)
 ALOOK(k, TM_KKEY)
-/* any value in memory; (b) if it is a boolean, its value is not read */
+/* any value in memory */
 #define PMM(ks,K,t)  \
 XLOOK(plookv_##ks##_##t, PH(t), v, K) XLOOK(plookn_##ks##_##t, PH(t), n, K)  \
-JIT_STENCIL(pgetb_##ks##_##t) {  \
-  Table *h = PH(t);  \
-  T_ARRIDX(i_, K)  \
-  if (jit_likely(i_ < h->asize) || JIT_MUTATED("t2.getb.bound")) {  \
-    lu_byte tg_ = *(cast(lu_byte*, h->array) + sizeof(unsigned) + i_);  \
-    if (jit_likely(!tagisempty(tg_)) || JIT_MUTATED("t2.getb.empty")) {  \
-      if (novariant(tg_) != LUA_TBOOLEAN && !JIT_MUTATED("t2.getb.tag"))  \
-        JIT_vRA->value_ = h->array[(lua_Integer)~i_];  \
-      settt_(JIT_vRA, tg_); JIT_NEXT(); }  \
-  }  \
-  T_COLDREGS();  \
-  { TM_TV(tv, t) T_ARRGET(&tv, t_arrkey(i_), JIT_vRA) }  \
-  T_SLOW() }  \
 JIT_STENCIL(pgetm_##ks##_##t) {  \
   StkId ra = JIT_RA;  \
   TM_TV(tv, t)  \
@@ -615,13 +579,7 @@ JIT_STENCIL(nm##_##d##_##t) {  \
 #define BLOOK(how,p,t)  \
 JIT_STENCIL(how##look##p##_##t) {  \
   Table *h = PH(t);  \
-  if (HOW_##how >= HOW_s || BK_SIZE(h)) {  \
-    char *p_ = (char *)(h)->node;  \
-    if (HOW_##how == HOW_q || jit_likely(BK_KEY(BK_AT(p_)))) {  \
-      __asm__("" : "+r"(p_));  \
-      if (HOW_##how == HOW_q || jit_likely(keyisshrstr(BK_AT(p_)))) {  \
-        lu_byte tg_ = rawtt(gval(BK_AT(p_)));  \
-        LOOK(p, h, tg_, gval(BK_AT(p_))->value_) } } }  \
+  BK_ANYH(HOW_##how, h, 1, LOOK(p, h, tg_, gval(BK_AT(p_))->value_))  \
   JIT_GOTO(X0); }
 #define BLOOKS(how,t)	BLOOK(how,v,t) BLOOK(how,n,t) BLOOK(how,s,t)
 #define BK_GET(how,h,res)  \
@@ -632,14 +590,8 @@ JIT_STENCIL(how##look##p##_##t) {  \
                    lu_byte vt_ = rawtt(rc); Value vv_ = (rc)->value_;  \
                    gval(BK_AT(p_))->value_ = vv_;  \
                    jit_setkvtags(gval(BK_AT(p_)), vt_); T_BARRIERNEXT(h, vt_, vv_))
-/* a number of either type: read as a float ('NUMTOF'), or as what it is
-   ('INTORF'), written with its tag (y) */
+/* a number of either type: read as what it is, written with its tag (y) */
 #define BKNH(how,t)  \
-JIT_STENCIL(how##getn_7_##t) {  \
-  Table *h = PH(t);  \
-  BK_ANYH(HOW_##how, h, BK_NONNIL(tg_, "get"), if (jit_likely(ISNUM(tg_))) {  \
-                     NUMTOF(tg_, &gval(BK_AT(p_))->value_) JIT_NEXT(); })  \
-  JIT_GOTO(X0); }  \
 JIT_STENCIL(how##getq_5_##t) {  \
   Table *h = PH(t);  \
   BK_ANYH(HOW_##how, h, BK_NONNIL(tg_, "get"),  \
@@ -685,6 +637,19 @@ JIT_STENCIL(newt_5_##k) {  \
   if (jit_unlikely(t == NULL)) JIT_GOTO(X0);  \
   I(5) = (lua_Integer)(uintptr_t)t; JIT_NEXT(); }
 EACHF(NEWT) NEWT(7)
+/* len_5_<k>: the length of the table in I5, as OP_LEN gets it, to I5 (X0: it may
+   have a '__len'); it preserves what newt does */
+#define LENR(k)  \
+JIT_STENCIL(len_5_##k) {  \
+  Table *h = PH(5); size_t n;  \
+  if (jit_unlikely(!T_NOLEN(h))) JIT_GOTO(X0);  \
+  T_LENGTH(h, n, { T_COLDREGS(); T2_MOVED(I(5)) h = PH(5);  \
+                   T2_KEEP(I(5) = l_castU2S(luaH_getn(L, h)))  \
+                   FDEADS(k) FDEAD(k,7)  \
+                   JIT_NEXT(); })  \
+ done:  \
+  I(5) = (lua_Integer)n; JIT_NEXT(); }
+EACHF(LENR) LENR(7)
 /* sub_5_<k>: slot RA = string.sub of the string in slot A, from I5 to the integer
    in slot RB or, if PC0 is -1, to the end; it preserves what newt does */
 #define SUBSTR(k)  \
@@ -803,14 +768,17 @@ JIT_STENCIL(SELF) {
   if (jit_likely(tt == ctb(LUA_VTABLE))) {
     const Table *h = gco2t(o.gc);
     TM_METHOD(h, key, v)
-    while (v & 1) {
+    for (int n_ = 0; (v & 1) && n_ < 100; n_++) {  /* (it may be a circle) */
       h = (const Table *)(v - 1);
       key = tsvalue(JIT_KC);
       TM_METHOD(h, key, v)
     }
   }
-  else if (novariant(tt) == LUA_TSTRING) do {
-    const Table *mt = G(L)->mt[LUA_TSTRING];
+  else if (jit_likely(novariant(tt) == LUA_TSTRING) ||
+           tt == ctb(LUA_VUSERDATA)) do {
+    const Table *mt = novariant(tt) == LUA_TSTRING ? G(L)->mt[LUA_TSTRING]
+                                                   : gco2u(o.gc)->metatable;
+    if (jit_unlikely(mt == NULL)) break;
     TM_WAY(mt, key, v)
     if ((v & 3) != 2) break;
     s2v(ra)->value_.p = (void *)(v - 2); settt_(s2v(ra), LUA_VLCF);
@@ -862,7 +830,7 @@ BK_LIB(blibe, JIT_UPVAL(), 0)
    one, or loaded into one of the two.  The scratch register: of a store, for one
    of the two */
 #define PF_KT(k,K,t)  \
-  PGN(k,K,t) PGQ(k,K,t) NAT(k,K,t)  \
+  PGQ(k,K,t) NAT(k,K,t)  \
   T2_FD(PF_F,k,K,t) T2_IS(PF_GET,k,K,t) T2_IR(PF_SET,k,K,t)  \
   PSK(k,K,t) PMM(k,K,t) PSF(7,k,K,t)
 #define PF_F(k,K,t,d)	PGF(d,k,K,t) PSF(d,k,K,t)

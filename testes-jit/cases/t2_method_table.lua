@@ -114,3 +114,23 @@ do
   for i = 1, 60 do r[i] = f(t) end
   print(r[1], r[30], r[60])
 end
+
+-- full userdata: the metatable's table of methods, which changes, or is a function
+do
+  local u, w = io.tmpfile(), io.tmpfile()
+  local old = getmetatable(u)
+  local function g (o, n) local s = 0 for i = 1, n do s = s + (o[i % 2 + 1]:len2(i) or 7) end return s end
+  local M = {__index = {len2 = function (_, i) return i end}}
+  local function set (a, b) debug.setmetatable(u, a) debug.setmetatable(w, b) end
+  local P = {__index = {len2 = rawlen}}          -- a C function, which fails for these
+  local C = {__index = {len2 = io.type}}
+  local function h (o, n) local s for i = 1, n do s = o[i % 2 + 1]:len2() end return s end
+  set(old, old) old.__index.len2 = io.type print(h({u, w}, 100))
+  set(C, old) print(h({u, w}, 101), h({u, w}, 100))
+  set(M, M) print(g({u, w}, 100)) set(M, old) old.__index.len2 = function () return 1 end print(g({u, w}, 100))
+  C.__index.len2 = tostring set(C, C) print((h({u, w}, 100):gsub("0x%x+", "@")))
+  set(P, P) print(pcall(h, {u, w}, 3))
+  M.__index = function (_, k) return function () return #k end end set(M, M) print(g({u, w}, 100))
+  M.__index = nil print(pcall(g, {u, w}, 3)) set(nil, M) print(pcall(g, {w, u}, 3))
+  old.__index.len2 = nil set(old, old) print(pcall(g, {u, w}, 3), io.type(u))
+end

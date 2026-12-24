@@ -69,13 +69,15 @@ int luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
 #define ok(p,c)		((c) || luaJ_mutated("t1.concat." p))
 
 /*
-** Concatenation of 'n' short strings and numbers at 'ra' with a short result,
-** what 'luaV_concat' does with one 'luaS_newlstr': the operands stay above the
-** result (the numbers as they are).  Its length in 'b', or -1: not that.  An
-** empty operand of several is left to it, for it may write the next one over it.
+** Concatenation of 'n' strings and numbers at 'ra' with a result of at most
+** MAXJOIN characters, what 'luaV_concat' does with one 'luaS_newlstr': the
+** operands stay above the result (the numbers as they are).  Its length in 'b',
+** or -1: not that.  An empty operand is left to it where it may write the next
+** one over it, or where the result is the other one, a long string.
 */
+#define MAXJOIN		240
 __attribute__((no_sanitize("address")))
-static int shortjoin (StkId ra, unsigned int n, char *b) {
+static inline int shortjoin (StkId ra, unsigned int n, char *b) {
   size_t l = 0;
   unsigned int i;
   for (i = 0; i < n; i++) {
@@ -83,24 +85,25 @@ static int shortjoin (StkId ra, unsigned int n, char *b) {
     size_t k, j;
     if (ttisnumber(o))
       k = luaJ_num2str(o, b + l);
-    else {
-      const char *s;
-      if (!ok("str", ttisshrstring(o))) return -1;
+    else if (ttisshrstring(o)) {
+      const char *s = getshrstr(tsvalue(o));
       k = cast_sizet(tsvalue(o)->shrlen);
-      s = getshrstr(tsvalue(o));
-      if (!ok("empty", k > 0 || n == 2)) return -1;
+      if (!ok("empty", k > 0 || (n == 2 && !ttislngstring(s2v(ra + 1 - i))))) return -1;
       /* (what it reads past the end is in the last 8 bytes of the string) */
       for (j = 0; j < k; j += 8) memcpy(b + l + j, s + j, 8);
     }
+    else {
+      if (!ok("str", ttisstring(o)) || (k = tsvalue(o)->u.lnglen) > MAXJOIN) return -1;
+      memcpy(b + l, getlngstr(tsvalue(o)), k);
+    }
     l += k;
-    if (!ok("len", l <= LUAI_MAXSHORTLEN)) return -1;
+    if (!ok("len", l <= MAXJOIN)) return -1;
   }
   return cast_int(l);
 }
 
-#define JOINSZ	(LUAI_MAXSHORTLEN + LUA_N2SBUFFSZ)
 static int shortconcat (lua_State *L, StkId ra, unsigned int n) {
-  char b[JOINSZ];
+  char b[2 * MAXJOIN];
   int l = shortjoin(ra, n, b);
   if (l < 0) return 0;
   setsvalue2s(L, ra, luaS_newlstr(L, b, cast_sizet(l)));
@@ -111,7 +114,7 @@ static int shortconcat (lua_State *L, StkId ra, unsigned int n) {
 
 /* the same in a region, which keeps values where a collection does not look */
 int luaJ_h_join (lua_State *L, StkId ra, unsigned int n) {
-  char b[JOINSZ];
+  char b[2 * MAXJOIN];
   int l = shortjoin(ra, n, b);
   TString *ts = (l < 0) ? NULL : luaJ_newlstr(L, b, cast_sizet(l));
   if (ts == NULL) return 0;

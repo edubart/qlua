@@ -23,8 +23,10 @@
 #include "ltable.h"
 #include "lvm.h"
 
-/* the type of all items; S_COLL is for strings ordered by a locale */
-enum {S_INT = LUA_VNUMINT, S_FLT = LUA_VNUMFLT, S_STR = LUA_TSTRING, S_COLL};
+/* the type of all items; S_COLL is for strings ordered by a locale, S_CALL for
+   anything ordered by a function */
+enum {S_INT = LUA_VNUMINT, S_FLT = LUA_VNUMFLT, S_STR = LUA_TSTRING, S_COLL,
+      S_CALL};
 
 /* do strings have the order of their bytes? */
 #if defined(__GLIBC__)
@@ -34,8 +36,7 @@ enum {S_INT = LUA_VNUMINT, S_FLT = LUA_VNUMFLT, S_STR = LUA_TSTRING, S_COLL};
 #define bytesorder()	0
 #endif
 
-typedef void (*Sorter) (lua_State *L, Table *h, IdxT lo, IdxT up,
-                        unsigned rnd);
+typedef void (*Sorter) (lua_State *L, IdxT lo, IdxT up, unsigned rnd);
 
 #define item(i)		(*getArrVal(h, (i) - 1))
 #define itemtag(i)	(*getArrTag(h, (i) - 1))
@@ -67,72 +68,6 @@ l_sinline int isless (lua_State *L, Value x, Value y, int type) {
     setsvalue(L, &b, gco2ts(y.gc));
     return luaV_lessthan(L, &a, &b);
   }
-}
-
-
-l_sinline void swap (Table *h, IdxT i, IdxT j, int type) {
-  Value v = item(i);
-  item(i) = item(j); item(j) = v;
-  if (type == S_STR || type == S_COLL) {
-    lu_byte t = itemtag(i);
-    itemtag(i) = itemtag(j); itemtag(j) = t;
-  }
-}
-
-
-/* 'auxsort' and 'partition' */
-static inline __attribute__((always_inline)) void sortitems (lua_State *L,
-             Table *h, IdxT lo, IdxT up, unsigned rnd, int type, Sorter self) {
-  while (lo < up) {
-    IdxT i, j, p, n;
-    Value v;
-    if (isless(L, item(up), item(lo), type)) swap(h, lo, up, type);
-    if (up - lo == 1) return;
-    p = (up - lo < RANLIMIT || rnd == 0) ? (lo + up)/2
-                                         : choosePivot(lo, up, rnd);
-    if (isless(L, item(p), item(lo), type)) swap(h, p, lo, type);
-    else if (isless(L, item(up), item(p), type)) swap(h, p, up, type);
-    if (up - lo == 2) return;
-    v = item(p);
-    swap(h, p, up - 1, type);
-    for (i = lo, j = up - 1;;) {
-      while (isless(L, item(++i), v, type))
-        if (l_unlikely(i == up - 1))
-          luaL_error(L, "invalid order function for sorting");
-      while (isless(L, v, item(--j), type))
-        if (l_unlikely(j < i))
-          luaL_error(L, "invalid order function for sorting");
-      if (j < i) break;
-      swap(h, i, j, type);
-    }
-    swap(h, up - 1, i, type);
-    if (i - lo < up - i) {
-      self(L, h, lo, i - 1, rnd);
-      n = i - lo; lo = i + 1;
-    }
-    else {
-      self(L, h, i + 1, up, rnd);
-      n = up - i; up = i - 1;
-    }
-    if ((up - lo) / 128 > n) rnd = l_randomizePivot(L);
-  }
-}
-
-static void sortints (lua_State *L, Table *h, IdxT lo, IdxT up, unsigned rnd) {
-  sortitems(L, h, lo, up, rnd, S_INT, sortints);
-}
-
-static void sortflts (lua_State *L, Table *h, IdxT lo, IdxT up, unsigned rnd) {
-  sortitems(L, h, lo, up, rnd, S_FLT, sortflts);
-}
-
-static void sortstrs (lua_State *L, Table *h, IdxT lo, IdxT up, unsigned rnd) {
-  sortitems(L, h, lo, up, rnd, S_STR, sortstrs);
-}
-
-
-static void sortcoll (lua_State *L, Table *h, IdxT lo, IdxT up, unsigned rnd) {
-  sortitems(L, h, lo, up, rnd, S_COLL, sortcoll);
 }
 
 
@@ -205,46 +140,67 @@ l_sinline int ordered (lua_State *L, int x, int y) {
 }
 
 
+/* without one the values are in 'r', and 'h' is the table */
+#define GET(i,x)  \
+  (type == S_CALL ? get(L, i, x) : (void)(r[x].v = item(i), r[x].tag = itemtag(i)))
+#define PUT(i,x)  \
+  (type == S_CALL ? put(L, i, x) : (void)(item(i) = r[x].v,  \
+     (type == S_INT || type == S_FLT) ? 0 : (itemtag(i) = r[x].tag)))
+#define LESS(x,y)  \
+  (type == S_CALL ? ordered(L, x, y) : isless(L, r[x].v, r[y].v, type))
+
 /* 'auxsort' and 'partition' */
-static void sortcalls (lua_State *L, IdxT lo, IdxT up, unsigned rnd) {
+static inline __attribute__((always_inline)) void sortitems (lua_State *L,
+                IdxT lo, IdxT up, unsigned rnd, int type, Sorter self) {
+  Table *const h = (type == S_CALL) ? NULL : hvalue(s2v(slot(S_TABLE)));
+  struct { Value v; lu_byte tag; } r[S_Y + 1];
   while (lo < up) {
     IdxT i, j, p, n;
-    get(L, lo, S_X); get(L, up, S_Y);
-    if (ordered(L, S_Y, S_X)) { put(L, lo, S_Y); put(L, up, S_X); }
+    GET(lo, S_X); GET(up, S_Y);
+    if (LESS(S_Y, S_X)) { PUT(lo, S_Y); PUT(up, S_X); }
     if (up - lo == 1) return;
     p = (up - lo < RANLIMIT || rnd == 0) ? (lo + up)/2
                                          : choosePivot(lo, up, rnd);
-    get(L, p, S_X); get(L, lo, S_Y);
-    if (ordered(L, S_X, S_Y)) { put(L, p, S_Y); put(L, lo, S_X); }
+    GET(p, S_X); GET(lo, S_Y);
+    if (LESS(S_X, S_Y)) { PUT(p, S_Y); PUT(lo, S_X); }
     else {
-      get(L, up, S_Y);
-      if (ordered(L, S_Y, S_X)) { put(L, p, S_Y); put(L, up, S_X); }
+      GET(up, S_Y);
+      if (LESS(S_Y, S_X)) { PUT(p, S_Y); PUT(up, S_X); }
     }
     if (up - lo == 2) return;
-    get(L, p, S_PIVOT); get(L, up - 1, S_Y);
-    put(L, p, S_Y); put(L, up - 1, S_PIVOT);
+    GET(p, S_PIVOT); GET(up - 1, S_Y);
+    PUT(p, S_Y); PUT(up - 1, S_PIVOT);
     for (i = lo, j = up - 1;;) {
-      while (get(L, ++i, S_X), ordered(L, S_X, S_PIVOT))
+      while (i++, GET(i, S_X), LESS(S_X, S_PIVOT))
         if (l_unlikely(i == up - 1))
           luaL_error(L, "invalid order function for sorting");
-      while (get(L, --j, S_Y), ordered(L, S_PIVOT, S_Y))
+      while (j--, GET(j, S_Y), LESS(S_PIVOT, S_Y))
         if (l_unlikely(j < i))
           luaL_error(L, "invalid order function for sorting");
       if (j < i) break;
-      put(L, i, S_Y); put(L, j, S_X);
+      PUT(i, S_Y); PUT(j, S_X);
     }
-    put(L, up - 1, S_X); put(L, i, S_PIVOT);
+    PUT(up - 1, S_X); PUT(i, S_PIVOT);
     if (i - lo < up - i) {
-      sortcalls(L, lo, i - 1, rnd);
+      self(L, lo, i - 1, rnd);
       n = i - lo; lo = i + 1;
     }
     else {
-      sortcalls(L, i + 1, up, rnd);
+      self(L, i + 1, up, rnd);
       n = up - i; up = i - 1;
     }
     if ((up - lo) / 128 > n) rnd = l_randomizePivot(L);
   }
 }
+
+#define SORTER(name,type)  \
+static void name (lua_State *L, IdxT lo, IdxT up, unsigned rnd) {  \
+  sortitems(L, lo, up, rnd, type, name); }
+SORTER(sortints, S_INT)
+SORTER(sortflts, S_FLT)
+SORTER(sortstrs, S_STR)
+SORTER(sortcoll, S_COLL)
+SORTER(sortcalls, S_CALL)
 
 
 static int fast_sort (lua_State *L) {
@@ -259,11 +215,11 @@ static int fast_sort (lua_State *L) {
       for (i = 2; i <= n; i++)
         if (strs ? novariant(itemtag(i)) != LUA_TSTRING : itemtag(i) != type)
           return sort(L);
-      if (type == S_INT) sortints(L, h, 1, cast(IdxT, n), 0);
-      else if (type == S_FLT) sortflts(L, h, 1, cast(IdxT, n), 0);
+      if (type == S_INT) sortints(L, 1, cast(IdxT, n), 0);
+      else if (type == S_FLT) sortflts(L, 1, cast(IdxT, n), 0);
       else if (!strs) return sort(L);
-      else if (bytesorder()) sortstrs(L, h, 1, cast(IdxT, n), 0);
-      else sortcoll(L, h, 1, cast(IdxT, n), 0);
+      else if (bytesorder()) sortstrs(L, 1, cast(IdxT, n), 0);
+      else sortcoll(L, 1, cast(IdxT, n), 0);
       return 0;
     }
   }
