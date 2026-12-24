@@ -2009,8 +2009,14 @@ static Item *noitem (TR *R) { return &R->none; }
 
 static int jump (TR *R, Ref to) {
   Item *t = item(R, JIT_ST_t2_jmp);
-  if (t != NULL) t->target = to;
-  return t != NULL;
+  if (t == NULL) return 0;
+  if (t > R->items && t[-1].st == JIT_ST_t2_poll &&
+      R->nodes[R->n].item != R->nitems - 1) {
+    t[-1].st = JIT_ST_t2_pollj;  /* one branch: back, else to the exit */
+    t[-1].target = to; to = t[-1].x0;
+  }
+  t->target = to;
+  return 1;
 }
 /* before a jump back to 'pc': with hooks on, the interpreter goes on */
 static int poll (TR *R, int pc) {
