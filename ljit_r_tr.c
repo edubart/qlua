@@ -1414,6 +1414,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
       if (tplof(R, pc) == NULL) return !GETARG_k(i) ? P_SETFIELD : P_TM;
       return !findfb(R, pc, GETARG_A(i), 3) ? P_SETFIELD :
              invctor(R, pc) ? P_TM : P_BRIDGE;
+    case OP_LOADTRUE: return R->open[pc] ? P_ASSERT : P_TM;
     case OP_GETUPVAL: return P_GETUPV;
     case OP_SETUPVAL: return P_SETUPV;
     case OP_FORLOOP: return P_FORLOOP;
@@ -1527,6 +1528,28 @@ static void fusediv (TR *R, int pc) {
   operands(R, pc - 2, &x, &y);
   R->open[pc - 2] = !y.isk || (y.ty == TY_INT && y.i > 0);
 }
+
+/*
+** assert(x < y, "message"), whose results nobody wants: where the condition is
+** true, a LOADTRUE, the call is done too ('lowassert'), without the message.
+** 'pc': the call.
+*/
+static void fuseassert (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  int a = GETARG_A(i) + 1, q = pc - 1;
+  if (GET_OPCODE(i) != OP_CALL || GETARG_C(i) != 1) return;
+  while (q > CT(R, pc)->start && GET_OPCODE(R->code[q]) == OP_LOADK &&
+         GETARG_A(R->code[q]) > a) q--;
+  if (GET_OPCODE(R->code[q]) != OP_LOADTRUE || GETARG_A(R->code[q]) != a ||
+      GETARG_B(i) != pc - q + 1 || builtin(R, pc, 0) != MO_ASSERT) return;
+  R->open[q] = 1;
+}
+/* the call that the LOADTRUE at 'pc' does, or 'pc' */
+static int assertat (const TR *R, int pc) {
+  if (R->open[pc] && GET_OPCODE(R->code[pc]) == OP_LOADTRUE)
+    while (GET_OPCODE(R->code[pc]) != OP_CALL) pc++;
+  return pc;
+}
 #define ISFUSED(R,pc)	((R)->open[pc] && GET_OPCODE((R)->code[pc]) == OP_GETTABUP)
 
 static int plan (TR *R, int pc) {
@@ -1576,6 +1599,7 @@ static int succs (TR *R, int pc, int *t) {
       t[n++] = tgt(R, pc, JIT_HOLE_TARGET); return n;
     case OP_LFALSESKIP: t[0] = pc + 2; return 1;
     case OP_GETTABUP: t[0] = pc + 1 + R->open[pc]; return 1;
+    case OP_LOADTRUE: t[0] = assertat(R, pc) + 1; return 1;
     default:
       if (op >= OP_EQ && op <= OP_TESTSET) {
         t[0] = pc + 2; t[1] = tgt(R, pc, JIT_HOLE_TARGET);
@@ -1726,7 +1750,7 @@ static void ant (TR *R) {
         ADDW(n[GETARG_C(i)], W_DIV)
       if (pl == P_INLINE || pl == P_MATH || pl == P_ASSERT || pl == P_IPCALL ||
           pl == P_MIXMM)
-        ADDW(n[a], W_FUN)
+        ADDW(n[GETARG_A(R->code[assertat(R, pc)])], W_FUN)
       for (j = 1; pl == P_ASSERT && j < GETARG_B(i) && j < GETARG_C(i); j++)
         ADDW(n[a + j], o[a + j - 1])  /* its results */
       if ((j = tabuse(R, pc)) >= 0 && !(n[j] & W_TAB) && guesstab(R, pc, j))
@@ -4858,6 +4882,7 @@ static int builtinroom (TR *R, int pc, int top) {
     if (k == P_BRIDGE || k == P_COLD) break;
     if (k != P_MATH && k != P_MIXMM && k != P_ASSERT && k != P_SETMT &&
         k != P_TYPE) continue;
+    pc = assertat(R, pc);
     if (CALLTOP(R, pc) > top) top = CALLTOP(R, pc);
     if (CT(R, pc)->depth > d) d = CT(R, pc)->depth;
   }
@@ -4887,11 +4912,12 @@ static int chkcfn (TR *R, int a, lua_CFunction fn, Ref w) {
 
 /* assert(v, ...) of a true value: its arguments are its results */
 static int lowassert (TR *R, int pc) {
-  Instruction i = R->code[pc];
+  int q = assertat(R, pc);
+  Instruction i = R->code[q];
   int a = GETARG_A(i), b = GETARG_B(i), c = GETARG_C(i), k, it;
   Ref w = newslow(R, pc, 0);
-  if (!chkcfn(R, a, R->fns[MO_ASSERT], w) || !builtinroom(R, pc, CALLTOP(R, pc))) return 0;
-  if (TYPE(R->cur[srcof(R, a + 1)]) == TY_UNK) {  /* (else it is true) */
+  if (!chkcfn(R, a, R->fns[MO_ASSERT], w) || !builtinroom(R, pc, CALLTOP(R, q))) return 0;
+  if (q == pc && TYPE(R->cur[srcof(R, a + 1)]) == TY_UNK) {  /* (else it is true) */
     if ((k = memof(R, a + 1)) < 0) return 0;
     if (R->mode == M_EMIT) {
       it = slotitem(R, JIT_ST_tr_true, k);
@@ -4904,7 +4930,7 @@ static int lowassert (TR *R, int pc) {
              (R->mode == M_EMIT && slotitem(R, JIT_ST_tr_nil, a + k) < 0))
       return 0;
   }
-  return fall(R, pc + 1);
+  return fall(R, q + 1);
 }
 
 /* x / y of integers and the call of math.floor two instructions later (see
@@ -6076,7 +6102,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   for (k = 0; k < q->sizecode; k++) {
     if (GET_OPCODE(q->code[k]) == OP_NEWTABLE && !part) newsite(R, X->start + k);
     closeopen(R, X->start + k); fuselib(R, X->start + k);
-    if (k > 1) fusediv(R, X->start + k);
+    if (k > 1) { fusediv(R, X->start + k); fuseassert(R, X->start + k); }
   }
   /* returns */
   for (k = 0; k < q->sizecode; k++) {
@@ -6530,7 +6556,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   for (pc = R->h; pc <= R->e; pc++) {
     if (GET_OPCODE(R->code[pc]) == OP_NEWTABLE) newsite(R, pc);
     closeopen(R, pc); fuselib(R, pc);
-    if (pc > R->h + 1) fusediv(R, pc);
+    if (pc > R->h + 1) { fusediv(R, pc); fuseassert(R, pc); }
   }
   for (pc = R->h; pc <= R->e; pc++)
     if (GET_OPCODE(R->code[pc]) == OP_TFORCALL && !R->cold[pc])
