@@ -764,31 +764,18 @@ static const Table *vclass (TR *R, int k) {
 static int vself (TR *R, int pc, int k) {
   Instruction i = R->code[pc];
   const TString *key = tsvalue(&KT(R, pc)[GETARG_C(i)]);
-  const VObj *o = &R->vo[k];
   const Table *mt = vclass(R, k);
-  int a = GETARG_A(i), m;
+  int a = GETARG_A(i);
   const TValue *v;
   uint32_t n1, n2;
-  Item *t;
-  Ref w;
   if (mt == NULL || findfb(R, pc, a, 3) != NULL ||
       (n1 = mmnodeof(mt, G(R->L)->tmname[TM_INDEX], &v)) == 0 || !ttistable(v) ||
       (n2 = mmnodeof(hvalue(v), key, &v)) == 0) return -1;
+  if (!ttisLclosure(v) || !(AOUT(R, pc)[a] & W_FUN) || findfb(R, pc, a, 0) != NULL ||
+      findfb(R, pc, a, 6) != NULL || findfb(R, pc, a, 11) != NULL) return -1;
   VGAIN(k, 2)
-  if (ttisLclosure(v) && (AOUT(R, pc)[a] & W_FUN) &&
-      findfb(R, pc, a, 0) == NULL && findfb(R, pc, a, 6) == NULL &&
-      findfb(R, pc, a, 11) == NULL)
-    return mtleads(R, pc, VMETA(o), 0, mt, key, clLvalue(v), n1, n2) &&
-           setmethod(R, pc, clLvalue(v)) && fall(R, pc + 1);
-  if ((m = memof(R, VMETA(o))) < 0) return 0;
-  w = leavenode(R, pc);
-  if (!copyslot(R, a + 1, GETARG_B(i)) || !killcopies(R, a)) return 0;
-  if (!(t = chk(R, JIT_ST_tr_vmethod, a, w))) return 0;
-  t->rb = SLOTS(m);
-  bake(t, n1, key);
-  t->a = BARE(n2) >> 8; t->cs = n2 & 0xff;
-  R->cur[a] = 0;
-  return fall(R, pc + 1);
+  return mtleads(R, pc, VMETA(&R->vo[k]), 0, mt, key, clLvalue(v), n1, n2) &&
+         setmethod(R, pc, clLvalue(v)) && fall(R, pc + 1);
 }
 
 /* setmetatable(t, mt) of a table without one */

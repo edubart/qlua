@@ -4666,7 +4666,7 @@ static int sameloads (TR *R, int pc, int end, int h, uint64_t *fx, int each,
     for (k = x ? 0 : succs(R, pc, t); k-- > 0; )
       if (t[k] > far && t[k] > pc + 1 && R->loop[t[k]] == h) far = t[k];
     if (x && ((op == OP_TAILCALL && BIT(fx, a)) ||
-              (R->ctx[x].mm && findfb(R, pc, a, 11) == NULL)))
+              (R->ctx[x].skip && findfb(R, pc, a, 11) == NULL)))
       SETBIT(fx, FUN0(&R->ctx[x]));
     if (x && R->ctx[x].alt == 0)
       n += sameloads(R, R->ctx[x].start, R->ctx[x].start + R->ctx[x].n, h, fx,

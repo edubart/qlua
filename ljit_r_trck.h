@@ -1610,15 +1610,6 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ckbicall(K, S, MO_SETMT); S->setmt = 1;
     S->mem[a] = S->L[1][a]; cknolayouts(K, S, 0);
   }
-  else if (IS("tr_vmethod")) {
-    s = ckvt(R, B[b]);
-    ck(op == OP_SELF && s >= 0 && B[CNT(s)] > 0xff && ra == a &&
-       S->mem[rb] == B[VMETA(&R->vo[s])], "metatable", rb);
-    l = vfield(&R->vo[s], tsvalue(&KT(R, K->pc)[GETARG_C(i)]), 0);
-    ck(l < 0 || l >= (int)(B[CNT(s)] & 0xff), "it has the key", l);
-    ck(t->pc0 == SELFKEY, "another key", a);
-    S->mem[a] = S->L[1][a];
-  }
   else if (IS("tr_typeis")) {
     ck(S->mem[ra] == B[a + 1] && (int)t->a +
        (t->ko == 0x3f ? ISMTYPE : 0) == typesite(R, K->pc) - 1, "type", ra);

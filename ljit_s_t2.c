@@ -1049,19 +1049,6 @@ T2_STENCIL(tr_setmt) {
   h->metatable = hvalue(v);
   setobj(L, s2v(ra), s2v(ra + 1));
   T2_NEXT(); }
-/* slot RA := the string key PC0 of the '__index' table of the metatable in slot
-   RB.  B, C: the node of '__index'; A, CALLST: that of the key */
-T2_STENCIL(tr_vmethod) {
-  const Table *h = hvalue(JIT_vRB);
-  const Node *n;
-  TValue *ra = JIT_vRA;
-  T2_NODE(n, h, C, B, obj2gco(G(L)->tmname[TM_INDEX]), "virt")
-  T2_X0IF(!ttistable(gval(n)), "t2.virt.index")
-  h = hvalue(gval(n));
-  T2_NODE(n, h, CALLST, A, (GCObject *)JIT_U64(PC0), "virt")
-  T2_X0IF(isempty(gval(n)), "t2.virt.empty")
-  setobj(L, ra, gval(n));
-  T2_NEXT(); }
 T2_STENCIL(tr_gcdue) {
   T2_X0IF(G(L)->GCdebt <= 0, "t2.virt.gc")
   T2_NEXT(); }
