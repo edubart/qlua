@@ -938,6 +938,7 @@ static uintptr_t cklayout (Ck *K, const Item *t, int ty) {
   }
   return LAY(i);
 }
+#define SELFKEY	((uintptr_t)gcvalue(&KT(R, K->pc)[GETARG_C(i)]))
 /* the SELF at hand, or that whose '__index' function returns here, or -1 */
 static int ckselfpc (Ck *K) {
   TR *R = K->R;
@@ -1293,7 +1294,6 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   if (!strcmp(nm, "tr_isknown")) nm = luaJ_stencilname((int)t->a);
 #define CKROOM()	ck(S->room, "room not checked", ra)
 #define RES(ty,p,x)	(REG(ty, p) = know(K, S, x, ty, 0))
-#define SELFKEY	((uintptr_t)gcvalue(&KT(R, K->pc)[GETARG_C(i)]))
 #define IS(n)	(strncmp(nm, n, sizeof(n) - 1) == 0)
 #define IS_(t,n)	(strcmp(luaJ_stencilname((t)->st), n) == 0)
   if (t->t1pc >= 0) ck(S->base == (t->pushed ? CT(R, t->t1pc)->off : 0), "base", 0);
@@ -1347,6 +1347,12 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     if (!GETARG_k(i)) USE(GETARG_C(i));
     ckstored(K, S, 1);
     memcpy(J->L[2], S->L[1], sizeof(S->L[1]));  /* (it goes on elsewhere) */
+  }
+  else if (IS("tm_findmethod")) {
+    ck(op == OP_SELF && t->pc0 == SELFKEY, "another key", ra);
+    USE(b);
+    memcpy(J->L[2], S->L[1], sizeof(S->L[1]));  /* (it goes on elsewhere) */
+    J->mem[a] = S->L[1][a]; J->mem[a + 1] = S->L[1][a + 1];
   }
   else if (IS("t2_ishl_") || IS("t2_ishr_") || IS("t2_isar_")) {
     lua_Integer n = (lua_Integer)t->a;

@@ -679,6 +679,7 @@ JIT_STENCIL_STRAIGHT(GETFIELD) {
 }
 
 
+#if !defined(JIT_T2MODE)
 JIT_STENCIL_STRAIGHT(SELF) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
@@ -687,6 +688,7 @@ JIT_STENCIL_STRAIGHT(SELF) {
   s2v(ra + 1)->value_ = v; settt_(s2v(ra + 1), tt);  /* R[A+1] := R[B] */
   T_GETMETHOD(v.gc, tt)
 }
+#endif
 
 
 /*

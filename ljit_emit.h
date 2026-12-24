@@ -352,6 +352,18 @@ typedef struct JitLibEntry { lua_CFunction cf; JitLibFn f; } JitLibEntry;
 	((const JitLibEntry *)(void *)((const JitHint *)(void *)G(L)->jit + 1))
 /* where the search for function 'f' starts in the table */
 #define luaJ_libslot(f)	((unsigned)((size_t)(f) >> 4) & (JIT_LIBTAB - 1))
+/* where regions found methods, after 'libtab': the metatable 'mt' leads to 'v' for
+   'key', its closure, or (plus 1) the table in '__index', which had no such key
+   (regions look there again), or (plus 2) a C function;
+   both tables are watched, and nothing has changed since 'seen' */
+typedef struct JitMethod {
+  const Table *mt; const TString *key; unsigned long seen; uintptr_t v;
+} JitMethod;
+#define JIT_METHODS	256
+#define luaJ_method(L,mt,key)  \
+	((JitMethod *)(void *)((char *)(size_t)  \
+	  (luaJ_libtab(L) + JIT_LIBTAB + JIT_LIBPAD) +  \
+	  ((((size_t)(mt) << 1) ^ (size_t)(key)) & (JIT_METHODS - 1) * sizeof(JitMethod))))
 LUAJ_FUNC unsigned luaJ_num2str (const TValue *o, char *buff);
 extern double luaJ_strtod (const char *s, char **end);
 LUAJ_FUNC void luaJ_libinit (JitLibEntry *tab);
@@ -442,6 +454,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci,
 LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
                                   unsigned na);
 LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl);
+LUAJ_HELPER int luaJ_h_method (lua_State *L, StkId ra, TString *key);
 LUAJ_HELPER void luaJ_h_growlist (lua_State *L, Table *t, unsigned na);
 /* t2, and tr (trdeopt) */
 struct JitT2Ref; struct TRGuard;

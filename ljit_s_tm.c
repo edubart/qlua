@@ -697,35 +697,64 @@ JIT_STENCIL(bGETTABUP) {
 #define BS_IS(n,k,vt,mut)  \
   ((jit_likely(keyval(n).gc == (GCObject *)(k)) || JIT_MUTATED(mut "key")) &&  \
    (jit_likely(jit_kvtags(n) == TM_KVR(vt)) || JIT_MUTATED(mut "tag")))
-JIT_STENCIL(bSELF) {
+/* a method: along the metatables whose way is known ('JitMethod').  The value
+   for 'key' that 'mt' leads to, 'v', or 'break' */
+#define TM_WAY(t,k,v)  \
+  { const JitMethod *m_ = luaJ_method(L, t, k);  \
+    if ((jit_unlikely(m_->mt != t) && !JIT_MUTATED("t2.method.mt")) ||  \
+        (jit_unlikely(m_->key != k) && !JIT_MUTATED("t2.method.key")) ||  \
+        (jit_unlikely(m_->seen != luaJ_changes) &&  \
+         !JIT_MUTATED("t2.method.seen"))) break;  \
+    v = m_->v; }
+/* the method 'key' of table 'h', its own or that of its class; or 'v' is something
+   else, or 0 */
+#define TM_METHOD(h,key,v)  \
+  { const Node *n = MAINPOS(h, JIT_S32(KC_HASH));  \
+    v = 0;  \
+    while (jit_likely(keyval(n).gc != obj2gco(key))) {  \
+      int nx = gnext(n);  \
+      if (jit_unlikely(nx != 0)) { n += nx; continue; }  \
+      h = h->metatable;  \
+      TM_WAY(h, key, v)  \
+      if (jit_unlikely(v & 3)) break;  \
+      s2v(ra)->value_.p = (void *)v; settt_(s2v(ra), ctb(LUA_VLCL));  \
+      JIT_NEXT();  \
+    }  \
+    T_COLDREGS();  \
+    if (keyval(n).gc == obj2gco(key) && keyisshrstr(n) && !isempty(gval(n))) {  \
+      setobj(L, s2v(ra), gval(n)); JIT_NEXT(); } }
+JIT_STENCIL(SELF) {
   StkId ra = JIT_RA;
   TValue *rb = JIT_vRB;
-  Value v = rb->value_;
+  Value o = rb->value_;
   lu_byte tt = rawtt(rb);
-  s2v(ra + 1)->value_ = v; settt_(s2v(ra + 1), tt);
+  const TString *key = tsvalue(JIT_KC);
+  uintptr_t v;
+  s2v(ra + 1)->value_ = o; settt_(s2v(ra + 1), tt);
   if (jit_likely(tt == ctb(LUA_VTABLE))) {
-    Table *h = gco2t(v.gc), *mt, *c;
-    if (BK_SIZE(h)) {
-      GCObject *key = (GCObject *)JIT_U64(PC0);
-      Node *n = BK_NODE(h);
-      while (jit_likely(keyval(n).gc != key)) {
-        int nx = gnext(n);
-        if (jit_unlikely(nx != 0)) { n += nx; continue; }
-        mt = h->metatable;
-        if (jit_unlikely(mt == NULL) || !BK_SIZEIS(mt, K)) break;
-        n = BS_NODE(mt, A);
-        if (!BS_IS(n, JIT_U64(PC1), ctb(LUA_VTABLE), "t2.self.index")) break;
-        c = hvalue(gval(n));
-        if (!BK_SIZEIS(c, AX)) break;
-        n = BS_NODE(c, BX);
-        if (!BS_IS(n, key, ctb(LUA_VLCL), "t2.self.method")) break;
-        setclLvalue(L, s2v(ra), clLvalue(gval(n)));
-        JIT_NEXT();
-      }
+    const Table *h = gco2t(o.gc);
+    TM_METHOD(h, key, v)
+    while (v & 1) {
+      h = (const Table *)(v - 1);
+      key = tsvalue(JIT_KC);
+      TM_METHOD(h, key, v)
     }
   }
-  T_COLDREGS();
-  T_GETMETHOD(gcvalue(s2v(ra + 1)), rawtt(s2v(ra + 1)))
+  else if (novariant(tt) == LUA_TSTRING) do {
+    const Table *mt = G(L)->mt[LUA_TSTRING];
+    TM_WAY(mt, key, v)
+    if ((v & 3) != 2) break;
+    s2v(ra)->value_.p = (void *)(v - 2); settt_(s2v(ra), LUA_VLCF);
+    JIT_NEXT();
+  } while (0);
+  JIT_GOTO(X0);
+}
+/* when that failed, all in the slots: the method PC0 by C.  The region goes on */
+JIT_STENCIL(findmethod) {
+  int done;
+  T2_KEEP(done = luaJ_h_method(L, JIT_RA, (TString *)JIT_U64(PC0)))
+  if (jit_likely(done)) JIT_GOTO(TARGET);
+  JIT_NEXT();
 }
 /* R[A] := the string key PC0 of the table in the upvalue UVB of the inlined
    callee, the Lua closure in slot RB */

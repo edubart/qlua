@@ -227,7 +227,7 @@ typedef struct Snap { State *st; signed char *reg; } Snap;
 
 typedef struct Exit {
   int kind, tpc, gpc, slot, hoist, pushed, item;
-  int back;  /* of a store to an array: the item after it, or -1; else 0 */
+  int back;  /* of a SELF, or a store to an array: the item after it; or -1 or 0 */
   int nodes;           /* (of such a store) is the place of one known? */
   int room;  /* for a lack of CallInfos or stack slots, maybe (NEEDROOM) */
   Snap s;
@@ -3548,29 +3548,18 @@ static int t1item (TR *R, int st, int pc, Ref w) {
 }
 
 /* the item 'it' with tier 1's code of an access by a string key: first where
-   the site's caches say (a SELF: they may be of an object without methods) */
+   the site's cache says */
 static void bakemem (TR *R, int it, int pc) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
   Item *t = &R->items[it];
   Ctx *c = CT(R, pc);
-  uint32_t nc[JIT_NCACHE_N], n;
-  int k;
-  for (k = 0; k < JIT_NCACHE_N; k++)
-    nc[k] = sitecache(R->L, c->p, pc - c->start, k);
-  n = nc[0];
-  if (op == OP_SELF) {
-    if (nc[1] == 0 || nc[2] == 0 || (nc[3] != 0 && nc[3] != nc[2])) return;
-  }
-  else if ((op != OP_GETFIELD && op != OP_GETTABUP && op != OP_SETFIELD) ||
+  uint32_t n;
+  if ((op != OP_GETFIELD && op != OP_GETTABUP && op != OP_SETFIELD) ||
            PI(R, pc)->tpl != NULL || (n = bakedsite(R, pc)) == 0 ||
            KEYOF(R, pc) == G(R->L)->tmname[TM_INDEX]) return;
   t->st = stidx("tm_b%s", luaJ_stencilname(t->st) + 3);
   bake(t, n, fieldkey(c->p, i));
-  if (op == OP_SELF) {
-    bakenode(t, 1, nc[1]); bakenode(t, 2, nc[2]);
-    t->pc1 = ADDR(G(R->L)->tmname[TM_INDEX]);
-  }
 }
 
 static int foundmethod (TR *R, int pc);
@@ -3665,6 +3654,7 @@ static int memop (TR *R, int pc) {
     if ((it = t1item(R, st, pc, w)) < 0) return 0;
     if (st == JIT_ST_tm_CALL__lib)
       R->items[it].x1 = newexit(R, EX_GUARD, pc, pc, a, 3);
+    if (op == OP_SELF) R->exits[w.v].back = R->nitems;
     bakemem(R, it, pc);
   }
   if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK))) R->cur[v] = ST_OK;
@@ -6475,7 +6465,12 @@ static int emitexit (TR *R, Exit *x) {
                            : luaJ_mutated("t2.exit.flush")) break;
     if ((R->cur[s] & ST_DIRTY) && !ISKEPT(R, s) && !flush1(R, s)) return 0;
   }
-  if (x->back > 0 && !R->made) {
+  if (x->back > 0 && !R->made && GET_OPCODE(R->code[x->tpc]) == OP_SELF) {
+    if (!(t = put(R, JIT_ST_tm_findmethod, GETARG_A(R->code[x->tpc])))) return 0;
+    t->pc0 = ADDR(KEYOF(R, x->tpc));
+    t->target = ref(K_ITEM, x->back);
+  }
+  else if (x->back > 0 && !R->made) {
     Instruction i = R->code[x->tpc];
     int k = GETARG_B(i);
     if (!(t = put(R, GET_OPCODE(i) == OP_SETI ? JIT_ST_tm_grow_k : JIT_ST_tm_grow_m,

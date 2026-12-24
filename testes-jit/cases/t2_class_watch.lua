@@ -1,5 +1,5 @@
 -- Methods that compiled code relies on, of classes whose changes are watched
--- ('luaH_changed', ltable.c; 'tr_leadsto1', ljit_s_t2.c): every way to change
+-- ('luaJ_changed', ljit.h; 'tr_leadsto1', ljit_s_t2.c): every way to change
 -- one between two turns of a loop is seen by the next call.
 collectgarbage("incremental")
 
