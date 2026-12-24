@@ -319,6 +319,9 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 	    else JIT_GOTO(xh); } }
 
 /* (optional, of the backend) */
+#if !defined(JIT_SETU32)
+#define JIT_SETU32(m,h)	((m) = (l_uint32)JIT_U32(h))
+#endif
 #if !defined(JIT_EQ8)
 #define JIT_EQ8(m,h)	((m) == JIT_U32(h))
 #endif
