@@ -140,6 +140,7 @@ static void locals (TR *R, uint64_t *b, int c, int pc) {
     const Ctx *x = &R->ctx[c];
     const Proto *p = x->p;
     int i, n = 0;
+    if (luaJ_mutated("t2.virt.local")) return;
     for (i = 0; i < p->sizelocvars && p->locvars[i].startpc <= pc - x->start; i++)
       if (pc - x->start < p->locvars[i].endpc) { SETBIT(b, x->off + n); n++; }
     if (c == 0) return;
@@ -353,7 +354,7 @@ static void vdrop (TR *R, int pc) {
   if (R->nv == 0) return;
   if (pc >= 0 && inr(R, pc) && pc - CT(R, pc)->start < CT(R, pc)->n)
     for (s = 0; s < R->nf; s++)
-      if (ISVT(R->cur[s]) && !BIT(LV(R, pc), s)) { R->cur[s] = 0; R->facts[s] = 0; }
+      if (ISVT(R->cur[s]) && (!BIT(LV(R, pc), s) || luaJ_mutated("t2.virt.live"))) { R->cur[s] = 0; R->facts[s] = 0; }
   vfree(R, R->cur, R->facts);
 }
 
@@ -366,7 +367,8 @@ static void vmerge (TR *R, int m, const State *s, const State *old) {
   do {
     uint32_t bad = 0;
     for (x = 0; x < R->nr; x++) {
-      if (ISVT(s[x]) && !ISVTOF(d[x], SRC(s[x]))) bad |= 1u << SRC(s[x]);
+      if (ISVT(s[x]) && !ISVTOF(d[x], SRC(s[x])) &&
+          !luaJ_mutated("t2.virt.merge")) bad |= 1u << SRC(s[x]);
       if (ISVT(old[x]) && !ISVTOF(d[x], SRC(old[x]))) bad |= 1u << SRC(old[x]);
     }
     again = 0;
@@ -502,7 +504,8 @@ static int vset (TR *R, int k, int j, int c, const TValue *v) {
   if (v != NULL) { if (!setconst(R, o->f + j, v)) return 0; }
   else {
     s = srcof(R, c);
-    if (ISVT(R->cur[s]) && vhas(R, SRC(R->cur[s]), k)) return -1;
+    if (ISVT(R->cur[s]) && vhas(R, SRC(R->cur[s]), k) &&
+        !luaJ_mutated("t2.virt.cycle")) return -1;
     if (!copyslot(R, o->f + j, c)) return 0;
   }
   if (j == VTCOUNT(n))
@@ -608,7 +611,8 @@ static int lowtype (TR *R, int pc) {
   if (cut) cut = (to[1] == pc + 3) == (cut == 1) ? 1 : 2;  /* (way 0, way 1) */
   for (k = 0; k < 2; k++)
     if (inr(R, to[k]) ? BIT(LV(R, to[k]), a) : CT(R, pc)->p->sizelocvars == 0)
-      return fail(R, "type in use");  /* (not known without debug information) */
+      if (!luaJ_mutated("t2.type.use"))
+        return fail(R, "type in use");  /* (not known without debug information) */
   if (!chkcfn(R, a, R->fns[MO_TYPE], w) ||
       !builtinroom(R, pc, CALLTOP(R, pc)) || (m = memof(R, a + 1)) < 0 ||
       !defmem(R, a)) return 0;
@@ -644,7 +648,8 @@ static int lowvirt (TR *R, int pc) {
   int k, j, r = -1;
   if (op == OP_NEWTABLE && (k = vsite(R, pc)) >= 0) {
     const VObj *o = &R->vo[k];
-    if (!real(R, k)) return 0;  /* (that of the last turn is in use still) */
+    if (!luaJ_mutated("t2.virt.again") && !real(R, k))
+      return 0;  /* (that of the last turn is in use still) */
     if (!R->cur[ROOM(R)] && !room(R, 0)) return 0;
     VGAIN(k, 10)
     if (!killslots(R, o->f, VMETA(o) + 1) || !defmem(R, a)) return 0;

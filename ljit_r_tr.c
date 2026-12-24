@@ -3325,12 +3325,14 @@ static int lowgetfield (TR *R, int pc) {
 
 /* a constructor's table: the copy of a template (JitTpl) */
 static int lownewt (TR *R, int pc) {
-  int d, a = GETARG_A(R->code[pc]);
+  int d, a = GETARG_A(R->code[pc]), nf = floatsused(R);  /* (the exit's) */
   Ref w = newslow(R, pc, 0);
   if (R->mode == M_MARK) R->gain += 4 * R->w;
   if (!def(R, a, TY_TAB, &d)) return 0;
   if (R->mode == M_EMIT) {
-    int it = newitem(R, stidx("tm_newt_5_%d", floatsused(R)));
+    int it, n = floatsused(R);
+    if (n < nf && !luaJ_mutated("t2.newt.exit")) n = nf;
+    it = newitem(R, stidx("tm_newt_5_%d", n));
     if (!exititem(R, it, w)) return 0;
     R->items[it].pc1 = (uint64_t)(uintptr_t)tplof(R, pc);
     if ((d != ISCR && !movereg(R, TY_TAB, d, ISCR)) ||
