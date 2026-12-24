@@ -200,6 +200,7 @@ LUAJ_FUNC void luaJ_mutate_init (void);
 
 /* u32 slots per pc behind data hole NCACHE (per-site inline caches) */
 #define JIT_NCACHE_N	4
+#define JIT_NONODE	0xffu	/* of no table: 'lsizenode' */
 
 /* what a relocation refers to */
 /* JIT_T_LOCAL: a place in the stencil's own code (main part, then cold

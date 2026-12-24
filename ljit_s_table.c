@@ -90,9 +90,8 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmslow (lua_State *L, CallInfo *ci,
 ** of the table it was taken from.  A slot is used only when the table's
 ** lsizenode equals its low byte, so the node it names is always inside
 ** the node array; then the node address is one add away from 'h->node'
-** (no mask computed on the hit path).  The zeroed slot names node 0 of a
-** one-node table, which is in range too.  Offsets of 2^24 bytes or more
-** are not cached.
+** (no mask computed on the hit path).  A slot is JIT_NONODE at first.  Offsets
+** of 2^24 bytes or more are not cached.
 */
 #define T_CMAXOFF	(1u << 24)
 #define T_CENC(off,lsz)	(((uint32_t)(off) << 8) | (uint32_t)(lsz))
