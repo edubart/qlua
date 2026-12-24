@@ -4927,9 +4927,9 @@ static int inlloops (TR *R, int pc) {
    the one of its call */
 static void loops (TR *R) {
   int c, pc, q, j;
-  unsigned char *in = (unsigned char *)tmem(R, (size_t)R->maxvn);
+  unsigned char *in = (unsigned char *)tmem(R, (size_t)R->vn);
   if (in == NULL) return;
-  memset(R->loop, -1, (size_t)R->maxvn * sizeof(int));
+  memset(R->loop, -1, (size_t)R->vn * sizeof(int));
   for (c = R->nctx - 1; c >= 0; c--) {  /* (callees first) */
     int lo = c ? R->ctx[c].start : R->h;
     int hi = c ? lo + R->ctx[c].n - 1 : R->e;
@@ -4969,7 +4969,6 @@ static void loops (TR *R) {
         R->loop[R->ctx[c].start + q] = R->loop[R->ctx[c].callpc];
   /* 'lend': the FORLOOP that is the only way out (a loop that is left early
      may be too short to pay for a check of all its items) */
-  memset(R->lend, 0, (size_t)R->maxvn * sizeof(int));
   for (pc = R->h; pc < R->vn; pc++)
     if (inr(R, pc) && R->loop[pc] >= 0 && !R->inl[pc] && R->retto[pc] < 0 &&
         GET_OPCODE(R->code[pc]) == OP_FORLOOP) R->lend[R->loop[pc]] = pc;
@@ -5355,17 +5354,13 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->maxvn = p->sizecode + 2 + TR_MAXINL;
   R->code = (Instruction *)tmem(R, (size_t)R->maxvn * sizeof(Instruction));
   R->ctxof = (short *)tmem(R, (size_t)R->maxvn * sizeof(short));
-  R->retto = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
+  R->retto = (int *)tmemraw(R, (size_t)R->maxvn * sizeof(int));
   R->inl = (short *)tmem(R, (size_t)R->maxvn * sizeof(short));
   R->open = (unsigned char *)tmem(R, (size_t)R->maxvn);
   R->cold = (unsigned char *)tmem(R, (size_t)R->maxvn);
   R->ipair = (unsigned char *)tmem(R, (size_t)R->maxvn);
   R->pred = (unsigned char *)tmem(R, (size_t)R->maxvn);
   R->plan = (unsigned char *)tmem(R, (size_t)R->maxvn);
-  R->loop = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
-  R->lend = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
-  R->lhead = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
-  R->want = (Facts *)tmem(R, (size_t)R->maxvn * sizeof(Facts));
   for (pc = 1; pc < NBUILTIN; pc++)
     R->fns[pc] = luaJ_libfn(builtins[pc].lib, builtins[pc].name);
   R->nctx = 1;
@@ -5388,7 +5383,11 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->nb = R->vn - R->h;
   nb = (size_t)R->nb;
   R->weight = (unsigned *)tmem(R, nb * sizeof(unsigned));
-  if (R->weight == NULL) goto done;
+  R->loop = (int *)tmemraw(R, (size_t)R->vn * sizeof(int));
+  R->lend = (int *)tmem(R, (size_t)R->vn * sizeof(int));
+  R->lhead = (int *)tmem(R, (size_t)R->vn * sizeof(int));
+  R->want = (Facts *)tmem(R, (size_t)R->vn * sizeof(Facts));
+  if (R->why != NULL) goto done;
   R->memo = (TRMemo *)tmem(R, MEMO * sizeof(TRMemo));  /* (the code is complete) */
   for (pc = R->h; pc < R->vn; pc++)
     if (inr(R, pc)) R->plan[pc] = (unsigned char)plan(R, pc);
@@ -5411,7 +5410,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->nant = (R->ns + 7) & ~7;
   R->antin = (unsigned char *)tmem(R, nb * (size_t)R->nant);
   R->antout = (unsigned char *)tmem(R, nb * (size_t)R->nant);
-  R->nodeof = (int *)tmem(R, nb * TR_PCNODES * sizeof(int));
+  R->nodeof = (int *)tmemraw(R, nb * TR_PCNODES * sizeof(int));
   R->nodes = (TNode *)tmemraw(R, (size_t)R->maxnodes * sizeof(TNode));
   R->cur = (State *)tmem(R, ns * sizeof(State));
   R->tmpw = (unsigned char *)tmem(R, ns);
