@@ -394,7 +394,7 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
       !ISVARG(R, K->pc))
     SET(a, vnew(K->pc, a));
   if (R->inl[K->pc] && op != OP_SELF && op != OP_GETFIELD &&
-      op != OP_SETFIELD && op != OP_CALL && op != OP_TAILCALL && op != OP_TFORCALL) {
+      op != OP_GETTABLE && !ISMMSET(i) && op != OP_CALL && op != OP_TAILCALL && op != OP_TFORCALL) {
     if (!j) ckoper(K, B, A, wr);  /* (jumps: '==' of one table) */
     return;
   }
@@ -404,7 +404,8 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
   }
   if (R->inl[K->pc] && ISMM(&R->ctx[R->inl[K->pc]])) {  /* function, object, key */
     s = R->ctx[R->inl[K->pc]].off;
-    SET(s - 1, vnew(K->pc, s - 1)); SET(s, B[MMOBJ(i)]); SET(s + 1, vnew(K->pc, s + 1));
+    SET(s - 1, vnew(K->pc, s - 1)); SET(s, B[MMOBJ(i)]);
+    SET(s + 1, MMREGK(i) ? B[MMKEY(i)] : vnew(K->pc, s + 1));
     if (ISMMSET(i)) SET(s + 2, GETARG_k(i) ? vconst(&k[c]) : B[c]);
   }
   if (R->inl[K->pc] && R->ctx[R->inl[K->pc]].cm) {  /* '__call' */
@@ -1403,10 +1404,12 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     S->num = 1;
   }
   else if (IS("tr_settop")) S->top = (int)(t->ra / sizeof(StackValue));
-  else if (IS("tr_mmindex")) {
+  else if (IS("tr_mmindex")) {  /* (and tr_mmindexk) */
     CKROOM();
     ck(R->inl[K->pc] && ra == R->ctx[R->inl[K->pc]].off - 1, "frame", ra);
     ck(S->mem[rb] == B[MMOBJ(i)], "object", rb);
+    if (MMREGK(i))
+      ck(S->mem[t->pc1 / sizeof(StackValue)] == B[MMKEY(i)], "key", rb);
     know(K, S, B[MMOBJ(i)], TY_TAB, 0);
     S->mem[ra] = S->L[1][ra]; S->mem[ra + 2] = S->L[1][ra + 2];
   }

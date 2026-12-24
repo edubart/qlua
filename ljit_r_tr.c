@@ -659,11 +659,13 @@ static int builtin (TR *R, int pc, int depth);
 			 GETARG_B((R)->code[(c)->at]) - 1)
 /* the slot for the '__call' function that the CALL at 'pc' finds */
 #define CMSLOT(R,pc)	(GETARG_A((R)->code[pc]) + GETARG_B((R)->code[pc]) + 1)
-#define ISMMSET(i)	(GET_OPCODE(i) == OP_SETFIELD)
+#define ISMMSET(i)	(GET_OPCODE(i) == OP_SETFIELD || GET_OPCODE(i) == OP_SETTABLE)
 #define ISCMP(i)	(GET_OPCODE(i) >= OP_EQ && GET_OPCODE(i) <= OP_LE)
 #define ISITER(i)	(GET_OPCODE(i) == OP_TFORCALL)  /* (an iterator's: 'mm' too) */
 #define MMOBJ(i)	(ISMMSET(i) ? GETARG_A(i) : GETARG_B(i))
 #define MMKEY(i)	(ISMMSET(i) ? GETARG_B(i) : GETARG_C(i))
+/* is the key in a slot? */
+#define MMREGK(i)	(GET_OPCODE(i) == OP_GETTABLE || GET_OPCODE(i) == OP_SETTABLE)
 
 /* the return of an inlined function ('retto'): a MOVE of B to A and the C - 1
    values after them, and nil for the others that are wanted ('n' in all); a
@@ -817,6 +819,8 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
     else if (ISMM(c) && !c->skip && GET_OPCODE(MMCALL(R, c)) != OP_UNM &&
              !ISCMP(MMCALL(R, c))) {
       Instruction i = MMCALL(R, c);
+      if (s == c->off + 1 && MMREGK(i))
+        return specval(R, c->callpc, MMKEY(i), depth + 1, ty);
       if (s != c->off && (s == c->off + 1 || GETARG_k(i)))
         return &KT(R, c->callpc)[s == c->off + 1 ? MMKEY(i) : GETARG_C(i)];
       s = (s == c->off) ? MMOBJ(i) : GETARG_C(i);
@@ -1785,6 +1789,7 @@ static void ant (TR *R) {
       }
       if (pl == P_INLINE && ISMM(&R->ctx[R->inl[pc]])) {  /* defines slots */
         int f = R->ctx[R->inl[pc]].off, a1 = (op == OP_SELF) ? a + 1 : f;
+        if (op == OP_SETTABLE) ADDW(n[GETARG_B(i)], o[f + 1])
         if (op != OP_SELF && op != OP_GETFIELD && !ISMMSET(i) && (regargs(i) & 4))
           ADDW(n[GETARG_C(i)], o[f + 1])
         for (j = 0; j < R->ns; j++)
@@ -3825,14 +3830,14 @@ static void carry (TR *R) {
   int e, g, s, h, pc, step;
   for (s = R->h + 1; s < R->vn && !R->cend; s++) {
     Instruction i = R->code[s], j;
-    if (!inr(R, s) || GET_OPCODE(i) != OP_SETTABLE || GETARG_k(i) ||
+    if (!inr(R, s) || GET_OPCODE(i) != OP_SETTABLE || GETARG_k(i) || R->inl[s] ||
         (h = R->loop[s]) < 0 || (e = R->lend[h]) == 0 || R->ctxof[s] != R->ctxof[e] ||
         GETARG_B(i) != GETARG_A(R->code[e]) + 2) continue;
     j = R->code[h - 2];  /* before the FORPREP; a guess: 't2_step' checks it */
     step = GET_OPCODE(j) == OP_LOADI ? GETARG_sBx(j) : 1;
     for (g = h + 2; g < s && !R->cend; g++) {
       j = R->code[g - 2];
-      if (GET_OPCODE(R->code[g]) == OP_GETTABLE && R->loop[g] == h &&
+      if (GET_OPCODE(R->code[g]) == OP_GETTABLE && R->loop[g] == h && !R->inl[g] &&
           GETARG_B(R->code[g]) == GETARG_A(i) && GET_OPCODE(j) == OP_ADDI &&
           GETARG_A(j) == GETARG_C(R->code[g]) && GETARG_B(j) == GETARG_B(i) &&
           (step == 1 || step == -1) && GETARG_sC(j) == -step &&
@@ -4370,19 +4375,21 @@ static int chkups (TR *R, int pc, const Ctx *c, int s, int a) {
 static int lowmm (TR *R, int pc) {
   Instruction i = R->code[pc];
   Ctx *c = &R->ctx[R->inl[pc]];
-  int a = GETARG_A(i), b = MMOBJ(i), f = c->off - 1, s, m, set = ISMMSET(i);
+  int a = GETARG_A(i), b = MMOBJ(i), f = c->off - 1, s, m, k = 0, set = ISMMSET(i);
+  int reg = MMREGK(i);  /* is the key in a slot? */
   Item *t;
   if (R->mode == M_MARK) R->gain += 6 * R->w;
   if (!R->cur[ROOM(R)] && !room(R, luaJ_mutated("t2.call.valid"))) return 0;
   /* first (the object may be in one of them: a dead frame was there) */
   if (!luaJ_mutated("t2.mm.frame") && !killslots(R, f, f + 3 + set)) return 0;
-  if ((m = memof(R, b)) < 0 ||
-      !(t = chk(R, JIT_ST_tr_mmindex, f, leavenode(R, pc)))) return 0;
+  if ((m = memof(R, b)) < 0 || (reg && (k = memof(R, MMKEY(i))) < 0) ||
+      !(t = chk(R, reg ? JIT_ST_tr_mmindexk : JIT_ST_tr_mmindex, f,
+                leavenode(R, pc)))) return 0;
   s = srcof(R, b);
   t->rb = SLOTS(m);
   t->a = set ? TM_NEWINDEX : TM_INDEX;
   bake(t, c->mmnode, c->p);
-  t->pc1 = ADDR(KEYOF(R, pc));
+  t->pc1 = reg ? SLOTS(k) : ADDR(KEYOF(R, pc));
   if (s < R->nr && R->cur[s] == 0) R->cur[s] = TY_TAB;
   R->cur[f] = R->cur[f + 2] = 0;
   newvalues(R, f, f + 3 + set);
@@ -4392,7 +4399,7 @@ static int lowmm (TR *R, int pc) {
     if (!(t = put(R, JIT_ST_tr_setk, f + 3))) return 0;
     t->pc0 = ADDR(&KT(R, pc)[GETARG_C(i)]);
   }
-  if (!copyslot(R, f + 1, b) ||
+  if (!copyslot(R, f + 1, b) || (key == NULL && !copyslot(R, f + 2, MMKEY(i))) ||
       (set && !GETARG_k(i) && !copyslot(R, f + 3, GETARG_C(i))) ||
       (GET_OPCODE(i) == OP_SELF && !copyslot(R, a + 1, b))) return 0;
   return fall(R, c->start);
@@ -5683,7 +5690,7 @@ static int lower (TR *R, int n) {
     case P_INLINE: return op == OP_CALL || op == OP_TAILCALL ||
                           op == OP_TFORCALL ? lowinline(R, pc) :
                           op == OP_SELF ? lowself(R, pc) :
-                          op == OP_GETFIELD || op == OP_SETFIELD ? lowmm(R, pc) : lowoper(R, pc);
+                          op == OP_GETFIELD || ISMMSET(R->code[pc]) || op == OP_GETTABLE ? lowmm(R, pc) : lowoper(R, pc);
     case P_SETMT: return lowsetmt(R, pc);
     case P_NEW: return bridge(R, pc);  /* (it is a table by now) */
     case P_RET: return lowret(R, pc);
@@ -5874,7 +5881,7 @@ static int emitexit (TR *R, Exit *x) {
       if (cl != NULL) g->fn = cl->p;
     }
     if (x->hoist < 3 && x->kind != EX_LOAD) ;
-    else if (in) g->nc = R->ctx[in].mmnode;
+    else if (in) g->nc = MMREGK(R->code[x->gpc]) ? 0 : R->ctx[in].mmnode;
     else if (op == OP_GETTABUP || op == OP_GETFIELD || SETSFIELD(R->code[x->gpc]))
       g->nc = bakedsite(R, x->gpc);
     if (g->nc && ISFUSED(R, x->gpc) && !luaJ_mutated("t2.lib.node2"))
@@ -6706,16 +6713,20 @@ static void trytail (TR *R, int pc, int depth) {
   else if (v != NULL && ttistable(v)) inlinecm(R, pc, depth, v, c->off - c->va);
 }
 
-/* the '__index' function of the object the SELF or GETFIELD at 'pc' has, or
-   '__newindex' of that of the SETFIELD */
+/* the '__index' function of the object the SELF, GETFIELD or GETTABLE at 'pc'
+   has, or '__newindex' of that of the SETFIELD or SETTABLE.  A key in a slot
+   that nothing is known of: probably not there if the table has no array */
 static void trymm (TR *R, int pc, int depth) {
   Instruction i = R->code[pc];
-  const TValue *key = &KT(R, pc)[MMKEY(i)], *v;
-  int ty;
-  if (findfb(R, pc, GETARG_A(i), 3) != NULL) return;
-  v = specval(R, pc, MMOBJ(i), 0, &ty);
-  if (v != NULL && ttistable(v) && ttisshrstring(key) && vguess(R, v) == NULL &&
-      isempty(luaH_Hgetshortstr(hvalue(v), tsvalue(key))))
+  int ty, reg = MMREGK(i);
+  TValue res;
+  const TValue *key = reg ? specval(R, pc, MMKEY(i), 0, &ty) : &KT(R, pc)[MMKEY(i)];
+  const TValue *v = specval(R, pc, MMOBJ(i), 0, &ty);
+  if (v != NULL && ttistable(v) && vguess(R, v) == NULL &&
+      !(reg && findfb(R, pc, GETARG_A(i), 4) != NULL) &&
+      (key == NULL ? hvalue(v)->asize == 0
+                   : (ttisshrstring(key) || (reg && ttisinteger(key))) &&
+                     tagisempty(luaH_get(hvalue(v), key, &res))))
     inlinemm(R, pc, depth, v, ISMMSET(i) ? TM_NEWINDEX : TM_INDEX, 0);
 }
 
@@ -6742,7 +6753,7 @@ static void inlineat (TR *R, int pc, int depth) {
   if (op == OP_CALL) trycall(R, pc, depth);
   else if (op == OP_TFORCALL && !R->ipair[pc]) inlinefns(R, pc, depth);
   else if (op == OP_TAILCALL) trytail(R, pc, depth);
-  else if (op == OP_SELF || op == OP_GETFIELD || op == OP_SETFIELD) trymm(R, pc, depth);
+  else if (op == OP_SELF || op == OP_GETFIELD || op == OP_GETTABLE || ISMMSET(R->code[pc])) trymm(R, pc, depth);
 }
 
 /* }====================================================== */
