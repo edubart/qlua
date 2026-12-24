@@ -1985,12 +1985,13 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("t2_up")) {  /* the upvalue of an inlined closure */
     s = CT(R, K->pc)->off - 1; l = ckty(nm[5]);
     ck(S->mem[rb] == B[s], "closure", s);
-    if (nm[5] == 'm') {
+    if (op == OP_GETUPVAL) {
       const Layout *y = ckhas(K, S, B[s], LY_IS);
-      S->mem[ra] = S->L[1][a];
-      if (y) know(K, S, S->mem[ra], 0,
+      ck(t->uvb == UPVOFF(b), "another upvalue", b);
+      if (y) know(K, S, S->L[1][a], 0,
                   LAY(layoutof(R, (uint32_t)b, y->key, LY_FROM)));
     }
+    if (nm[5] == 'm') S->mem[ra] = S->L[1][a];
     else if (nm[5] == 't') {
       ck(t->uvb == UPVOFF(SETSFIELD(i) ? a : b), "another upvalue", b);
       RES(l, p, op == OP_GETUPVAL ? S->L[1][a] : B[cktabof(K)]);
