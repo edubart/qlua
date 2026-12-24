@@ -704,7 +704,99 @@ T2_STENCIL(tr_mmindex) {
   s2v(ra)->value_.gc = o->value_.gc; settt_(s2v(ra), ctb(LUA_VLCL));
   s2v(ra + 2)->value_.gc = key; settt_(s2v(ra + 2), ctb(LUA_VSHRSTR));
   T2_NEXT(); }
+/* is the value in slot RA of type A?  TARGET if it is not, or if it is */
+T2_STENCIL(tr_typeis) {
+  if (ttype(JIT_vRA) != (int)JIT_U32(A)) T2_GOTO(TARGET);
+  T2_NEXT(); }
+T2_STENCIL(tr_typeisnt) {
+  if (ttype(JIT_vRA) == (int)JIT_U32(A)) T2_GOTO(TARGET);
+  T2_NEXT(); }
 T2_STENCIL(tr_nil) { setnilvalue(JIT_vRA); T2_NEXT(); }
+
+/* operators: the metamethod named PC1, of Proto PC0, of the table in slot RB
+   (operv: RB has the metatable itself); B, C: its node, as above.  To slot RA */
+#define T2_OPER(name,get)  \
+T2_STENCIL(name) {  \
+  const TValue *o = JIT_vRB;  \
+  const Table *mt;  \
+  const Node *n;  \
+  TValue *ra = JIT_vRA;  \
+  get  \
+  if (jit_unlikely(mt->lsizenode != JIT_U32(C)) && !JIT_MUTATED("t2.op.size"))  \
+    T2_GOTO(X0);  \
+  n = (const Node *)((char *)mt->node + JIT_U32(B));  \
+  if (jit_unlikely(keyval(n).gc != (GCObject *)JIT_U64(PC1) ||  \
+                   !keyisshrstr(n)) && !JIT_MUTATED("t2.op.event")) T2_GOTO(X0);  \
+  o = gval(n);  \
+  if (jit_unlikely(!T2_ISCL(o)) && !JIT_MUTATED("t2.op.fn")) T2_GOTO(X0);  \
+  ra->value_.gc = o->value_.gc; settt_(ra, ctb(LUA_VLCL));  \
+  T2_NEXT(); }
+T2_OPER(tr_oper,
+  if (jit_unlikely(!ttistable(o)) && !JIT_MUTATED("t2.op.table")) T2_GOTO(X0);
+  mt = hvalue(o)->metatable;
+  if (jit_unlikely(mt == NULL) && !JIT_MUTATED("t2.op.nomt")) T2_GOTO(X0);)
+T2_OPER(tr_operv, mt = hvalue(o);)
+/* numbers have no metatable (isnum: and slot RA is one) */
+#define T2_NUMMT  \
+  if (jit_unlikely(G(L)->mt[LUA_TNUMBER] != NULL) && !JIT_MUTATED("t2.op.nummt"))  \
+    T2_GOTO(X0);
+T2_STENCIL(tr_nummt) { T2_NUMMT T2_NEXT(); }
+T2_STENCIL(tr_isnum) {
+  if (jit_unlikely(!ttisnumber(JIT_vRA)) && !JIT_MUTATED("t2.op.num")) T2_GOTO(X0);
+  T2_NUMMT T2_NEXT(); }
+
+/*
+** Virtual tables (ljit_r_virt.h).
+*/
+/* slot RA := the constant at PC0 */
+T2_STENCIL(tr_setk) {
+  TValue *v = JIT_vRA;
+  const TValue *k = (const TValue *)JIT_U64(PC0);
+  setobj(L, v, k); T2_NEXT(); }
+T2_STENCIL(tr_notnil) {
+  if (jit_unlikely(ttisnil(JIT_vRA)) && !JIT_MUTATED("t2.virt.nil")) T2_GOTO(X0);
+  T2_NEXT(); }
+/* a metatable that the collector does not care for: neither '__gc' nor '__mode'
+   (bits that luaT_gettm sets) */
+#define T2_PLAINMT(v)  \
+  if (jit_unlikely(!ttistable(v) ||  \
+      (~hvalue(v)->flags & (1u << TM_GC | 1u << TM_MODE)) != 0) &&  \
+      !JIT_MUTATED("t2.virt.mt")) T2_GOTO(X0);
+T2_STENCIL(tr_mtok) { const TValue *v = JIT_vRA; T2_PLAINMT(v) T2_NEXT(); }
+/* RA := setmetatable(RA+1, RA+2), of a table that has none */
+T2_STENCIL(tr_setmt) {
+  StkId ra = JIT_RA;
+  const TValue *v = s2v(ra + 2);
+  Table *h;
+  if (jit_unlikely(!ttistable(s2v(ra + 1)))) T2_GOTO(X0);
+  h = hvalue(s2v(ra + 1));
+  T2_PLAINMT(v)
+  if (jit_unlikely(h->metatable != NULL) || jit_unlikely(isblack(h))) T2_GOTO(X0);
+  h->metatable = hvalue(v);
+  setobj(L, s2v(ra), s2v(ra + 1));
+  T2_NEXT(); }
+/* slot RA := the string key PC0 of the '__index' table of the metatable in slot
+   RB.  B, C: the node of '__index'; A, CALLST: that of the key */
+#define T2_VNODE(n,h,sz,off,k)  \
+  if (jit_unlikely((h)->lsizenode != (sz)) && !JIT_MUTATED("t2.virt.size"))  \
+    T2_GOTO(X0);  \
+  n = (const Node *)((char *)(h)->node + (off));  \
+  if (jit_unlikely(keyval(n).gc != (k) || !keyisshrstr(n)) &&  \
+      !JIT_MUTATED("t2.virt.key")) T2_GOTO(X0);
+T2_STENCIL(tr_vmethod) {
+  const Table *h = hvalue(JIT_vRB);
+  const Node *n;
+  TValue *ra = JIT_vRA;
+  T2_VNODE(n, h, JIT_U32(C), JIT_U32(B), obj2gco(G(L)->tmname[TM_INDEX]))
+  if (jit_unlikely(!ttistable(gval(n))) && !JIT_MUTATED("t2.virt.index")) T2_GOTO(X0);
+  h = hvalue(gval(n));
+  T2_VNODE(n, h, JIT_U32(CALLST), JIT_U32(A), (GCObject *)JIT_U64(PC0))
+  if (jit_unlikely(isempty(gval(n))) && !JIT_MUTATED("t2.virt.empty")) T2_GOTO(X0);
+  setobj(L, ra, gval(n));
+  T2_NEXT(); }
+T2_STENCIL(tr_gcdue) {
+  if (jit_unlikely(G(L)->GCdebt <= 0) && !JIT_MUTATED("t2.virt.gc")) T2_GOTO(X0);
+  T2_NEXT(); }
 
 #if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
 /* a check that fails on purpose, a poll that finds a hook, and the count of an
@@ -766,6 +858,31 @@ JIT_STENCIL(tr_deopt) {
   JIT_GOTO(TARGET);
 }
 
+/* a virtual table is made (KC: how, see 'luaJ_h_real'); all registers are in
+   their slots */
+LUAJ_HELPER void luaJ_h_real (lua_State *L, StkId base, const uint64_t *d);
+JIT_STENCIL(tr_real) {
+  luaJ_h_real(L, base, (const uint64_t *)JIT_DADDR(KC));
+  JIT_NEXT();
+}
+/* at an exit to the instruction before PC0, after that; A: it uses L->top.
+   X0: a hook is set by now */
+LUAJ_HELPER void luaJ_h_gcstep (lua_State *L, CallInfo *ci,
+                                const Instruction *pc, int top);
+JIT_STENCIL(tr_gcstep) {
+  if (jit_unlikely(G(L)->GCdebt <= 0)) {
+    luaJ_h_gcstep(L, ci, (const Instruction *)JIT_U64(PC0), (int)JIT_U32(A));
+    JIT_RELOADBASE();
+    JIT_POLL(X0);
+  }
+  JIT_NEXT();
+}
+
+/* an exit for a lack of CallInfos: tier 1, whose code makes none for some
+   calls, would come back as it is */
+LUAJ_HELPER void luaJ_h_moreci (lua_State *L);
+JIT_STENCIL(tr_moreci) { luaJ_h_moreci(L); JIT_NEXT(); }
+
 /* frames of inlined calls, made real for a bridge or an exit in the
    callee: RB: its R[0] from the caller's (bytes), A: its frame size in
    bytes, CALLST: callstatus, PC0: the caller's savedpc, PC1: where the CALL
@@ -787,6 +904,21 @@ JIT_STENCIL(tr_pushmm) {
   ci->u2.nres = (int)JIT_U32(CALLST);
   if (!JIT_MUTATED("t2.mm.count")) L->nCcalls++;
   TR_PUSH(1 + 1)
+  JIT_NEXT();
+}
+/* the callee of a tail call: the frame made last becomes its frame, as in
+   'luaD_pretailcall' (RB, A as above) */
+JIT_STENCIL(tr_pushtail) {
+  size_t d = JIT_U32(RB), k, n = JIT_U32(A) + sizeof(StackValue);
+  char *to = (char *)(base - 1);
+  for (k = 0; k < n; k += sizeof(StackValue)) {
+    StkId o = (StkId)(to + k);
+    setobjs2s(L, o, (StkId)(to + k + d));
+  }
+  if ((char *)L->top.p >= (char *)base + d)
+    L->top.p = (StkId)((char *)L->top.p - d);
+  ci->top.p = (StkId)((char *)base + JIT_U32(A));
+  ci->callstatus |= CIST_TAIL;
   JIT_NEXT();
 }
 JIT_STENCIL(tr_pop) {

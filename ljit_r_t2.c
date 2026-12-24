@@ -19,9 +19,12 @@
 #include <stdio.h>
 #include <stdlib.h>
 
+#include "ldo.h"
+#include "lgc.h"
 #include "lobject.h"
 #include "lopcodes.h"
 #include "lstate.h"
+#include "ltable.h"
 
 #include "ljit_emit.h"
 #include "ljit_t2.h"
@@ -231,5 +234,54 @@ void luaJ_costprint (void) {  /* pieces, bytes, ns of tier 1, then tier 2 */
           cost[1].bytes, cost[1].ns, cost[2].n, cost[2].bytes, cost[2].ns);
 }
 #endif
+
+/* a virtual table (ljit_r_virt.h) gets real.  d: sizes of its parts; its slot,
+   and the end of those in use; slot of its metatable, or 0, and the number of
+   fields; for each of these the key, and its slot and whether it is a string.
+   As the constructor does it, for the order of the nodes */
+LUAJ_HELPER void luaJ_h_real (lua_State *L, StkId base, const uint64_t *d);
+void luaJ_h_real (lua_State *L, StkId base, const uint64_t *d) {
+  StkId top = L->top.p;
+  int k, n = (int)(d[2] >> 32);
+  Table *t;
+  L->top.p = base + (d[1] >> 32);  /* (an emergency collection) */
+  t = luaH_new(L);
+  sethvalue2s(L, base + (uint32_t)d[1], t);
+  if (d[0] != 0) luaH_resize(L, t, (uint32_t)d[0], (uint32_t)(d[0] >> 32));
+  for (k = 0; k < n; k++) {
+    TValue *v = s2v(base + (uint32_t)d[4 + 2 * k]);
+    if (d[4 + 2 * k] >> 32) {
+      TValue key;
+      setsvalue(L, &key, (TString *)(uintptr_t)d[3 + 2 * k]);
+      luaH_set(L, t, &key, v);
+    }
+    else luaH_setint(L, t, (lua_Integer)d[3 + 2 * k], v);
+    luaC_barrierback(L, obj2gco(t), v);
+  }
+  if ((uint32_t)d[2] != 0) {
+    t->metatable = hvalue(s2v(base + (uint32_t)d[2]));
+    luaC_objbarrier(L, t, t->metatable);
+  }
+  L->top.p = top;
+}
+
+LUAJ_HELPER void luaJ_h_moreci (lua_State *L);
+void luaJ_h_moreci (lua_State *L) {
+  int n = 0;
+  const CallInfo *ci;
+  for (ci = L->ci->next; ci != NULL && n < 4; ci = ci->next) n++;
+  while (n++ < 4 && luaE_extendCI(L, 0) != NULL) ;
+}
+
+/* a collection step before the instruction at 'pc' - 1 of 'ci' */
+LUAJ_HELPER void luaJ_h_gcstep (lua_State *L, CallInfo *ci,
+                                const Instruction *pc, int top);
+void luaJ_h_gcstep (lua_State *L, CallInfo *ci, const Instruction *pc, int top) {
+  ptrdiff_t old = savestack(L, L->top.p);
+  ci->u.l.savedpc = pc;
+  if (!top) L->top.p = ci->top.p;
+  luaC_step(L);
+  L->top.p = restorestack(L, old);
+}
 
 #endif

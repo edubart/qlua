@@ -1,0 +1,572 @@
+/*
+** $Id: ljit_r_virt.h $
+** Copy-and-patch JIT, tier 2: tables that are not created (included by
+** ljit_r_tr.c)
+** See Copyright Notice in lua.h
+**
+** The table of a constructor in a region, or in what is inlined there, is
+** VIRTUAL until something needs it: no table is made, and its fields are in
+** slots of their own behind all frames, one for each key that the constructor
+** has, and one for the metatable.  These are slots like others: a SETFIELD is
+** a MOVE into one, a GETFIELD a MOVE out of it, and types, registers and
+** copies need nothing new.  The state of a slot that has such a table (there
+** may be several) is VT(k), with the number of fields it has by now: they
+** come in the order of the constructor and are never nil ('vset'), so what a
+** field gives, or that there is none, is known without a check.
+**   Whatever is not in 'lowvirt' makes the table first ('real'), in all slots
+** that have it, so it stays one table.  So do exits, and edges to nodes where
+** other paths do not have it as such; but not for slots that nobody reads any
+** more, not even as a local variable ('live').
+**   Nothing of this runs a collection.  When one is due where a region makes
+** a table it leaves; and every exit that made one looks, with all frames in
+** place (tr_gcstep).
+*/
+
+/* the virtual table made at 'pc', or -1 */
+static int vsite (TR *R, int pc) {
+  int k;
+  for (k = 0; k < R->nv && R->vo[k].pc != pc; k++) ;
+  return (k < R->nv && R->vo[k].f != 0) ? k : -1;
+}
+
+/* is the call at 'pc' one of 'type', tested by the next instruction for the
+   name of a type?  1 + the type if it is, else 0 */
+static int typesite (TR *R, int pc) {
+  Instruction i = R->code[pc], j = R->code[pc + 1];
+  const TValue *k;
+  int ty;
+  if (GET_OPCODE(j) != OP_EQK || GETARG_A(j) != GETARG_A(i) || R->open[pc] ||
+      GETARG_C(i) != 2 || findfb(R, pc, GETARG_A(i), 3) != NULL ||
+      !ttisshrstring(k = &KT(R, pc)[GETARG_B(j)]) || builtin(R, pc, 0) != MO_TYPE)
+    return 0;
+  for (ty = LUA_TTHREAD; ty >= 0; ty--)  /* (there are two "userdata") */
+    if (strcmp(getstr(tsvalue(k)), ttypename(ty)) == 0 && ty != LUA_TUSERDATA)
+      break;
+  return ty + 1;
+}
+
+/* the one of which 'v' is the guess ('newsite'), or NULL */
+static VObj *vguess (TR *R, const TValue *v) {
+  int k;
+  for (k = 0; k < R->nv; k++) if (v == &R->vo[k].tv) return &R->vo[k];
+  return NULL;
+}
+
+/* index of the field with key 'k' (a short string) or 'i' (if 'k' is NULL),
+   or -1 */
+static int vfield (const VObj *o, const TString *k, lua_Integer i) {
+  int j;
+  for (j = 0; j < o->n; j++)
+    if (o->key[j] == k && (k != NULL || o->ikey[j] == i)) return j;
+  return -1;
+}
+
+static int newkey (VObj *o, const TString *k, lua_Integer i, int pc, int s) {
+  if (vfield(o, k, i) >= 0) return 1;
+  if (o->n == VMAXKEYS) return 0;
+  o->key[o->n] = k; o->ikey[o->n] = i;
+  o->at[o->n] = pc; o->from[o->n++] = (short)s;
+  return 1;
+}
+
+/* the NEWTABLE at 'pc': can its table be virtual?  Its keys are those of the
+   constructor.  For guesses there is a table without fields ('tv') */
+static void newsite (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  int a = GETARG_A(i), c = R->ctxof[pc], q, lo, hi;
+  int end = c ? R->ctx[c].start + R->ctx[c].n - 1 : R->e;
+  VObj *o = &R->vo[R->nv];
+  if (R->nv == VMAX || TESTARG_k(i) || GETARG_vC(i) > VMAXKEYS ||
+      GETARG_vB(i) > 4 || R->cold[pc] || findfb(R, pc, a, 3) != NULL) return;
+  memset(o, 0, sizeof(*o));
+  o->pc = pc; o->f = 1;  /* ('vslots') */
+  o->na = (int)GETARG_vC(i);
+  o->nh = GETARG_vB(i) ? 1 << (GETARG_vB(i) - 1) : 0;
+  for (q = pc + 2; q <= end; q++) {
+    Instruction j = R->code[q];
+    OpCode op = GET_OPCODE(j);
+    int v = GETARG_k(j) ? -1 - GETARG_C(j) : GETARG_C(j);
+    if (op == OP_SETFIELD && GETARG_A(j) == a) {
+      if (!newkey(o, tsvalue(&KT(R, q)[GETARG_B(j)]), 0, q, v)) return;
+    }
+    else if (op == OP_SETLIST && GETARG_A(j) == a) {
+      int n = (int)GETARG_vB(j), k;
+      if (n == 0 || GETARG_vC(j) != 0 || TESTARG_k(j)) return;
+      for (k = 1; k <= n; k++) if (!newkey(o, NULL, k, q, a + k)) return;
+    }
+    else {
+      wrslots(R, q, &lo, &hi);
+      if ((a >= lo && a < hi) || (op >= OP_TAILCALL && op <= OP_RETURN1)) break;
+    }
+  }
+  if (o->n == 0) return;
+  setnilkey(&o->node); setempty(gval(&o->node));
+  o->t.node = &o->node;
+  o->tv.value_.gc = obj2gco(&o->t); settt_(&o->tv, ctb(LUA_VTABLE));
+  R->nv++;
+}
+
+/* the slots of their fields, behind those of all frames (and a few more: a C
+   function's result, 'lowmath') */
+static void vslots (TR *R) {
+  int k;
+  R->nf = R->nr;
+  if (R->nv == 0) return;
+  R->nr += 4;
+  for (k = 0; k < R->nv; k++) {
+    VObj *o = &R->vo[k];
+    if (R->nr + o->n + 1 > 200) { o->f = 0; continue; }
+    o->f = R->nr; R->nr += o->n + 1;
+  }
+}
+/* all local variables that are active at 'pc' of context 'c', and those of its
+   callers at their calls: the debug library can see them */
+static void locals (TR *R, uint64_t *b, int c, int pc) {
+  for (;;) {
+    const Ctx *x = &R->ctx[c];
+    const Proto *p = x->p;
+    int i, n = 0;
+    for (i = 0; i < p->sizelocvars && p->locvars[i].startpc <= pc - x->start; i++)
+      if (pc - x->start < p->locvars[i].endpc) { SETBIT(b, x->off + n); n++; }
+    if (c == 0) return;
+    pc = x->callpc; c = x->parent;
+  }
+}
+
+/* the slots that 'pc' reads: which of A, B, C; or -1: from 'lo' to 'hi' */
+static int reads (TR *R, int pc, int *lo, int *hi) {
+  Instruction i = R->code[pc];
+  OpCode op = GET_OPCODE(i);
+  int a = GETARG_A(i);
+  *lo = a; *hi = R->nf;
+  if (R->retto[pc] >= 0) return op == OP_MOVE ? 2 : 0;
+  switch (op) {
+    case OP_CALL: case OP_TAILCALL: case OP_RETURN: case OP_CONCAT:
+      if (op == OP_CONCAT || GETARG_B(i) != 0)
+        *hi = a + GETARG_B(i) - (op == OP_RETURN);
+      return -1;
+    case OP_FORPREP: case OP_FORLOOP: *hi = a + 3; return -1;
+    case OP_TFORPREP: case OP_TFORCALL: case OP_TFORLOOP: *hi = a + 4; return -1;
+    case OP_SETLIST:
+      if (GETARG_vB(i) != 0) *hi = a + 1 + (int)GETARG_vB(i);
+      return -1;
+    case OP_CLOSE: case OP_TBC: return -1;
+    case OP_CLOSURE: case OP_GETVARG: case OP_VARARG: *lo = 0; return -1;
+    case OP_RETURN0: return 0;
+    default: return regargs(i) & ~(testAMode(op) ? 1 : 0);
+  }
+}
+
+/* liveness of slots ('live'), backward on pcs.  Where the region may be left
+   for good all are */
+static int liveness (TR *R) {
+  int pc, j, k, w, changed, t[2], any = (R->nv > 0);
+  uint64_t all[4] = {0, 0, 0, 0};
+  for (pc = R->h; pc < R->vn && !any; pc++)
+    any = inr(R, pc) && GET_OPCODE(R->code[pc]) == OP_CALL && !R->inl[pc] &&
+          typesite(R, pc);
+  if (!any) return 1;
+  R->live = (uint64_t *)tmem(R, (size_t)R->nb * 4 * sizeof(uint64_t));
+  R->vsave = (State *)tmem(R, 256 * sizeof(State));
+  if (!R->live || !R->vsave) return 0;
+  for (j = 0; j < R->nf; j++) SETBIT(all, j);
+  do {
+    changed = 0;
+    for (pc = R->vn - 1; pc >= R->h; pc--) {
+      uint64_t b[4] = {0, 0, 0, 0}, *o = LV(R, pc);
+      Instruction i = R->code[pc];
+      OpCode op = GET_OPCODE(i);
+      int a = GETARG_A(i), lo, hi, m, isret = (op >= OP_RETURN && op <= OP_RETURN1);
+      if (!inr(R, pc)) continue;
+      k = succs(R, pc, t);
+      if (k == 0 && !(isret && !R->cold[pc])) memcpy(b, all, sizeof(b));
+      for (j = 0; j < k; j++)
+        for (w = 0; w < 4; w++)
+          b[w] |= inr(R, t[j]) ? LV(R, t[j])[w] : all[w];
+      if (R->pred[pc]) memcpy(b, all, sizeof(b));
+      if (testAMode(op) && op != OP_TESTSET && op != OP_FORLOOP &&
+          op != OP_FORPREP && op != OP_TFORCALL && op != OP_TFORLOOP &&
+          !R->inl[pc] && !(op == OP_CALL && GETARG_C(i) <= 1)) {
+        wrslots(R, pc, &lo, &hi);
+        if (op == OP_CALL) hi = lo + GETARG_C(i) - 1;
+        for (j = lo; j < hi && j < R->nf; j++) CLRBIT(b, j);
+      }
+      m = reads(R, pc, &lo, &hi);
+      if (m < 0) {
+        for (j = lo; j < hi && j < R->nf; j++) SETBIT(b, j);
+      }
+      else {
+        if (m & 1) SETBIT(b, a);
+        if (m & 2) SETBIT(b, getarg(i, POS_B, SIZE_B));
+        if (m & 4) SETBIT(b, getarg(i, POS_C, SIZE_C));
+      }
+      if (R->retto[pc] < 0 && pc - CT(R, pc)->start < CT(R, pc)->n && !isret)
+        locals(R, b, R->ctxof[pc], pc);
+      for (w = 0; w < 4; w++)
+        if (b[w] & ~o[w]) { o[w] |= b[w]; changed = 1; }
+    }
+  } while (changed);
+  return 1;
+}
+
+/* forget the virtual tables in slots that nobody reads from 'pc' on, and the
+   fields of those that no slot has any more */
+static void vdrop (TR *R, int pc) {
+  int s, k, j, again;
+  if (R->nv == 0) return;
+  if (inr(R, pc) && pc - CT(R, pc)->start < CT(R, pc)->n)
+    for (s = 0; s < R->nf; s++)
+      if (ISVT(R->cur[s]) && !BIT(LV(R, pc), s)) { R->cur[s] = 0; R->facts[s] = 0; }
+  do {
+    uint32_t held = 0;
+    uint64_t used[4] = {0, 0, 0, 0};
+    again = 0;
+    for (s = 0; s < R->nr; s++) {
+      int v = R->cur[s];
+      if (ISVT(v)) held |= 1u << SRC(v);
+      else if (v & PENDING) SETBIT(used, SRC(v));
+    }
+    for (k = 0; k < R->nv; k++) {
+      const VObj *o = &R->vo[k];
+      if (o->f == 0 || (held >> k & 1)) continue;
+      for (j = o->f; j <= VMETA(o); j++) {
+        if (R->cur[j] == 0 || BIT(used, j)) continue;
+        again |= (R->cur[j] & (ST_VIRT | PENDING)) != 0;
+        R->cur[j] = 0; R->facts[j] = 0;
+      }
+    }
+  } while (again);
+}
+
+/* (ANALYZE) 'merge' for virtual tables: node 'm' had the in-state 'old', and
+   has 'd' now.  A table that got real in one slot does in all; and where one is
+   not virtual its slots are nothing */
+static void vmerge (TR *R, int m, const State *s, const State *old) {
+  State *d = IN(R, m);
+  int k, j, x, again;
+  do {
+    again = 0;
+    for (k = 0; k < R->nv; k++) {
+      const VObj *o = &R->vo[k];
+      int held = 0, bad = 0;
+      if (o->f == 0) continue;
+      for (x = 0; x < R->nr; x++) {
+        held |= ISVTOF(d[x], k);
+        bad |= (ISVTOF(s[x], k) || ISVTOF(old[x], k)) && !ISVTOF(d[x], k);
+      }
+      if (held && !bad) continue;
+      for (x = 0; held && x < R->nr; x++)
+        if (ISVTOF(d[x], k)) { d[x] = 0; again = 1; }
+      for (j = o->f; j <= VMETA(o); j++) {
+        for (x = 0; x < R->nr && !((d[x] & PENDING) && SRC(d[x]) == j); x++) ;
+        if (x < R->nr || d[j] == 0) continue;
+        again |= (d[j] & (ST_VIRT | PENDING)) != 0;
+        d[j] = 0; R->nodes[m].facts[j] = 0;
+      }
+    }
+  } while (again);
+}
+
+/* make virtual table 'k': all registers go to their slots */
+static int real (TR *R, int k) {
+  const VObj *o = &R->vo[k];
+  int s, j, n, it, st = 0, first = -1;
+  for (s = R->nr - 1; s >= 0; s--)
+    if (ISVTOF(R->cur[s], k)) { first = s; st = R->cur[s]; }
+  if (first < 0) return 1;
+  n = VTCOUNT(st);
+  for (j = o->f; j < o->f + n; j++)
+    if (ISVT(R->cur[j]) && !real(R, SRC(R->cur[j]))) return 0;
+  if (R->mode == M_EMIT && !R->inexit) {  /* (before anything changes) */
+    if (!exititem(R, newitem(R, JIT_ST_tr_gcdue),
+                  newexit(R, EX_T1, R->vpc, 0, 0, 0))) return 0;
+  }
+  for (s = 0; s < R->ns; s++) {
+    if (ISVT(R->cur[s])) continue;
+    if (!flush1(R, s)) return 0;
+  }
+  for (s = 0; s < R->ns; s++)
+    if (R->cur[s] & ST_REG) R->cur[s] = (State)noreg(R, s, TYPE(R->cur[s]));
+  if (R->mode == M_EMIT) {
+    uint64_t d[3 + 2 * VMAXKEYS];
+    d[0] = (uint64_t)(uint32_t)o->na | (uint64_t)(uint32_t)o->nh << 32;
+    d[1] = (uint64_t)(uint32_t)first | (uint64_t)(uint32_t)R->nr << 32;
+    d[2] = (uint64_t)(uint32_t)((st & VT_META) ? VMETA(o) : 0) |
+           (uint64_t)(uint32_t)n << 32;
+    for (j = 0; j < n; j++) {
+      d[3 + 2 * j] = o->key[j] ? (uint64_t)(uintptr_t)o->key[j]
+                               : (uint64_t)o->ikey[j];
+      d[4 + 2 * j] = (uint64_t)(uint32_t)(o->f + j) |
+                     (uint64_t)(o->key[j] != NULL) << 32;
+    }
+    if ((it = newitem(R, JIT_ST_tr_real)) < 0 ||
+        (R->items[it].kc = poolk(R, d, 3 + 2 * n)) < 0) return 0;
+    R->made = 1;
+  }
+  for (s = 0; s < R->nr; s++)
+    if (ISVTOF(R->cur[s], k)) {
+      R->cur[s] = (State)(s == first ? TY_TAB : COPYOF(first));
+      R->facts[s] = 0;
+    }
+  nofacts(R);
+  R->cur[ROOM(R)] = 0;
+  return 1;
+}
+
+/* make those that 'pc' reads */
+static int realargs (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  int s, lo, hi, m = reads(R, pc, &lo, &hi);
+#define REAL(s)  \
+  if (ISVT(R->cur[s]) && !real(R, SRC(R->cur[s]))) return 0;
+  if (m < 0) { for (s = lo; s < hi && s < R->nf; s++) REAL(s) }
+  else {
+    if (m & 1) REAL(lo)
+    if (m & 2) REAL(getarg(i, POS_B, SIZE_B))
+    if (m & 4) REAL(getarg(i, POS_C, SIZE_C))
+  }
+  return 1;
+}
+
+/* does table 'k' have table 'x' in a field, or is it that one? */
+static int vhas (TR *R, int k, int x) {
+  int j;
+  if (k == x) return 1;
+  for (j = R->vo[k].f; j < R->vo[k].f + R->vo[k].n; j++)
+    if (ISVT(R->cur[j]) && vhas(R, SRC(R->cur[j]), x)) return 1;
+  return 0;
+}
+
+/* the constant 'v' to slot 'a' */
+static int setconst (TR *R, int a, const TValue *v) {
+  int d, it, ty = tagtype(v);
+  Opnd x;
+  if (ty) {
+    opk(&x, v);
+    return def(R, a, ty, &d) && (R->mode != M_EMIT ||
+      ((ty == TY_INT ? iload(R, d, &x) : floadf(R, d, &x)) && stdef(R, a, ty, d)));
+  }
+  if (!defmem(R, a)) return 0;
+  newvalues(R, a, a + 1);
+  if (R->mode != M_EMIT) return 1;
+  if ((it = slotitem(R, JIT_ST_tr_setk, a)) < 0) return 0;
+  R->items[it].pc0 = (uint64_t)(uintptr_t)v;
+  return 1;
+}
+
+/* the exit when a virtual table at 'pc' is not what was expected: again and
+   again, and the next version makes it */
+static Ref vleave (TR *R, int pc) {
+  return newexit(R, EX_GUARD, pc, pc, GETARG_A(R->code[pc]), 3);
+}
+
+/* field 'j' of table 'k' := slot 'c', or the constant 'v'.  -1: not possible */
+static int vset (TR *R, int pc, int k, int j, int c, const TValue *v) {
+  const VObj *o = &R->vo[k];
+  int s, m, n = 0;
+  for (s = 0; s < R->nr; s++)
+    if (ISVTOF(R->cur[s], k)) { n = R->cur[s]; break; }
+  if (j < 0 || j > VTCOUNT(n) || (j == VTCOUNT(n) && (n & VT_META)) ||
+      (v != NULL && ttisnil(v))) return -1;
+  if (v != NULL) { if (!setconst(R, o->f + j, v)) return 0; }
+  else {
+    s = srcof(R, c);
+    if (ISVT(R->cur[s])) { if (vhas(R, SRC(R->cur[s]), k)) return -1; }
+    else if (!TYPE(R->cur[s])) {
+      if ((m = memof(R, c)) < 0) return 0;
+      if (R->mode == M_EMIT &&
+          !exititem(R, slotitem(R, JIT_ST_tr_notnil, m), vleave(R, pc))) return 0;
+    }
+    if (!copyslot(R, o->f + j, c)) return 0;
+  }
+  if (j == VTCOUNT(n))
+    for (s = 0; s < R->nr; s++)
+      if (ISVTOF(R->cur[s], k)) R->cur[s] += VT_ONE;
+  return 1;
+}
+
+/* node of the short string 'k' in 't' as an inline cache has it, or 0 */
+static uint32_t nodeof (const Table *t, const TString *k, const TValue **v) {
+  size_t off;
+  *v = luaH_Hgetshortstr(cast(Table *, t), cast(TString *, k));
+  if (isempty(*v)) return 0;
+  off = (size_t)((const char *)*v - (const char *)t->node);
+  return off < (1u << 23) ? MM_NODE | (uint32_t)off << 8 | t->lsizenode : 0;
+}
+#define NODEOFF(nc)	(((nc) & ~MM_NODE) >> 8)
+
+/* a method of virtual table 'k': the key is in the '__index' of its metatable */
+static int vself (TR *R, int pc, int k) {
+  Instruction i = R->code[pc];
+  const TString *key = tsvalue(&KT(R, pc)[GETARG_C(i)]);
+  const VObj *o = &R->vo[k];
+  const Table *mt = o->t.metatable;
+  int a = GETARG_A(i), m, it;
+  const TValue *v;
+  uint32_t n1, n2;
+  if (mt == NULL || findfb(R, pc, a, 3) != NULL ||
+      (n1 = nodeof(mt, G(R->L)->tmname[TM_INDEX], &v)) == 0 || !ttistable(v) ||
+      (n2 = nodeof(hvalue(v), key, &v)) == 0) return -1;
+  if (R->mode == M_MARK) R->gain += 2 * R->w;
+  if ((m = memof(R, VMETA(o))) < 0) return 0;
+  if (!copyslot(R, a + 1, GETARG_B(i)) || !killcopies(R, a)) return 0;
+  if (R->mode == M_EMIT) {
+    if (!exititem(R, it = slotitem(R, JIT_ST_tr_vmethod, a), leavenode(R, pc)))
+      return 0;
+    R->items[it].rb = (uint32_t)m * sizeof(StackValue);
+    R->items[it].baked = 1;
+    R->items[it].noff = NODEOFF(n1); R->items[it].nlsz = n1 & 0xff;
+    R->items[it].a = NODEOFF(n2); R->items[it].cs = n2 & 0xff;
+    R->items[it].pc0 = (uint64_t)(uintptr_t)key;
+  }
+  R->cur[a] = 0;
+  return fall(R, pc + 1);
+}
+
+/* setmetatable(t, mt) of a table without one */
+static int lowsetmt (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  int a = GETARG_A(i), v = R->cur[srcof(R, a + 1)], k = SRC(v), m, s, it;
+  Ref w = vleave(R, pc);
+  int virt = ISVT(v) && !(v & VT_META);
+  if (!virt && ISVT(v)) { if (!real(R, k)) return 0; w = vleave(R, pc); }
+  if (ISVT(R->cur[srcof(R, a + 2)])) {  /* (a table of its own as metatable) */
+    if (!real(R, SRC(R->cur[srcof(R, a + 2)]))) return 0;
+    v = R->cur[srcof(R, a + 1)]; virt = ISVT(v) != 0; w = vleave(R, pc);
+  }
+  if (!chkcfn(R, a, R->fns[MO_SETMT], w) ||
+      !builtinroom(R, pc, CALLTOP(R, pc), w) || (m = memof(R, a + 2)) < 0) return 0;
+  if (virt) {
+    int ty;
+    const TValue *mt = specval(R, pc, a + 2, 0, &ty);
+    if (mt != NULL && ttistable(mt))  /* (sets the bits that tr_mtok wants) */
+      (void)(gfasttm(G(R->L), hvalue(mt), TM_GC) ||
+             gfasttm(G(R->L), hvalue(mt), TM_MODE));
+    if (R->mode == M_EMIT &&
+        !exititem(R, slotitem(R, JIT_ST_tr_mtok, m), w)) return 0;
+    if (R->mode == M_MARK) R->gain += 6 * R->w;
+    if (!copyslot(R, VMETA(&R->vo[k]), a + 2)) return 0;
+    for (s = 0; s < R->nr; s++)
+      if (ISVTOF(R->cur[s], k)) R->cur[s] |= VT_META;
+    if (GETARG_C(i) == 2 && !copyslot(R, a, a + 1)) return 0;
+  }
+  else {
+    if (!flush1(R, a + 1) || !flush1(R, a + 2) || !killcopies(R, a)) return 0;
+    if (R->mode == M_EMIT && (it = slotitem(R, JIT_ST_tr_setmt, a),
+                              !exititem(R, it, w))) return 0;
+    keyset(R, NULL);
+    R->cur[a] = 0;
+  }
+  if (R->open[pc] && R->mode == M_EMIT &&
+      slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
+  return fall(R, pc + 1);
+}
+
+/* the way that a test at 'pc' goes when its condition is 'c' */
+static int wayof (TR *R, int pc, int c) {
+  return c == GETARG_k(R->code[pc]) ? tgt(R, pc, JIT_HOLE_TARGET) : pc + 2;
+}
+
+/* 'type(x) == "name"', the call at 'pc' and the test after it, whose result
+   nobody else uses: one test of x's tag, or none when its type is known */
+static int lowtype (TR *R, int pc) {
+  int a = GETARG_A(R->code[pc]), v = R->cur[srcof(R, a + 1)], is = -1, m, k, it;
+  int ty = typesite(R, pc) - 1, cut = R->pred[pc + 1], to[2];
+  Ref w = newslow(R, pc, 0), rr;
+  if (ISVT(v)) is = (ty == LUA_TTABLE);
+  else if (v & ST_SUM) is = (ty == LUA_TNUMBER);
+  else if (TYPE(v)) is = (ty == (TYPE(v) == TY_TAB ? LUA_TTABLE : LUA_TNUMBER));
+  to[0] = wayof(R, pc + 1, 0); to[1] = wayof(R, pc + 1, 1);
+  if (cut) cut = (to[1] == pc + 3) == (cut == 1) ? 1 : 2;  /* (way 0, way 1) */
+  for (k = 0; k < 2; k++)
+    if (cut != k + 1 && is != !k && inr(R, to[k]) &&
+        (R->live == NULL || BIT(LV(R, to[k]), a))) return fail(R, "type in use");
+  if (!chkcfn(R, a, R->fns[MO_TYPE], w) ||
+      !builtinroom(R, pc, CALLTOP(R, pc), w) || (m = memof(R, a + 1)) < 0 ||
+      !defmem(R, a)) return 0;
+  newvalues(R, a, a + 1);
+  if (R->mode == M_MARK) R->gain += 4 * R->w;
+  if (is < 0) {  /* TARGET: the way that is cut off, or that of no */
+    k = (cut == 2);
+    if (cut) rr = newexit(R, EX_GUARD, to[k], pc, a, 4);
+    else if (!branch(R, to[0], to[0] <= pc, &rr)) return 0;
+    if (R->mode == M_EMIT) {
+      if ((it = slotitem(R, k ? JIT_ST_tr_typeisnt : JIT_ST_tr_typeis, m)) < 0) return 0;
+      R->items[it].a = (uint32_t)ty;
+      R->items[it].target = rr;
+      R->items[it].cont = ref(K_ITEM, it + 1);
+    }
+    is = !k;
+  }
+  else if (cut == is + 1)
+    return R->mode != M_EMIT ||
+           jump(R, newexit(R, EX_GUARD, to[is], pc, a, 4));
+  if (to[is] <= pc) {
+    return (R->mode != M_EMIT || poll(R, to[is])) && branch(R, to[is], 0, &rr) &&
+           (R->mode != M_EMIT || jump(R, rr));
+  }
+  return fall(R, to[is]);
+}
+
+/* 'pc' with a virtual table; -1: nothing of that kind */
+static int lowvirt (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  OpCode op = GET_OPCODE(i);
+  int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), c = getarg(i, POS_C, SIZE_C);
+  int k, j, r = -1;
+  if (op == OP_NEWTABLE && (k = vsite(R, pc)) >= 0) {
+    const VObj *o = &R->vo[k];
+    if (!real(R, k)) return 0;  /* (that of the last turn is in use still) */
+    if (!R->cur[ROOM(R)] && !room(R, 0)) return 0;
+    if (R->mode == M_MARK) R->gain += 10 * R->w;
+    if (!killslots(R, o->f, VMETA(o) + 1) || !defmem(R, a)) return 0;
+    newvalues(R, o->f, VMETA(o) + 1); newvalues(R, a, a + 1);
+    for (j = o->f; j <= VMETA(o); j++) R->cur[j] = 0;
+    R->cur[a] = VT(k);
+    return fall(R, pc + 2);
+  }
+  if (R->retto[pc] >= 0 || op == OP_MOVE || R->inl[pc]) return -1;
+  if (R->nv == 0) return -1;
+  if ((op == OP_SETFIELD || op == OP_SETI || op == OP_SETLIST || op == OP_TEST)
+      && ISVT(R->cur[a])) {
+    VObj *o = &R->vo[k = SRC(R->cur[a])];
+    if (op == OP_TEST) {
+      j = wayof(R, pc, 1);
+      return j > pc ? fall(R, j) : -1;
+    }
+    if (findfb(R, pc, a, 3) != NULL) return -1;
+    if (op == OP_SETLIST) {
+      int n = (int)GETARG_vB(i);
+      if (n == 0 || GETARG_vC(i) != 0 || TESTARG_k(i)) return -1;
+      /* (all checks first: tier 1 starts again) */
+      for (j = 1; j <= n; j++)
+        if (vfield(o, NULL, j) != VTCOUNT(R->cur[a]) + j - 1) return -1;
+      for (j = 1; j <= n; j++) {
+        int s = srcof(R, a + j);
+        if (ISVT(R->cur[s]) ? vhas(R, SRC(R->cur[s]), k) : 0) return -1;
+      }
+      for (j = 1; j <= n; j++)
+        if (vset(R, pc, k, vfield(o, NULL, j), a + j, NULL) != 1) return 0;
+    }
+    else {
+      j = op == OP_SETI ? vfield(o, NULL, b)
+                        : vfield(o, tsvalue(&KT(R, pc)[b]), 0);
+      r = vset(R, pc, k, j, c, GETARG_k(i) ? &KT(R, pc)[c] : NULL);
+      if (r != 1) return r;
+    }
+    if (R->mode == M_MARK) R->gain += 2 * R->w;
+    return fall(R, pc + 1);
+  }
+  if ((op == OP_GETFIELD || op == OP_GETI || op == OP_SELF) && ISVT(R->cur[b])) {
+    int v = R->cur[b];
+    k = SRC(v);
+    j = op == OP_GETI ? vfield(&R->vo[k], NULL, c)
+                      : vfield(&R->vo[k], tsvalue(&KT(R, pc)[c]), 0);
+    if (j >= VTCOUNT(v)) j = -1;
+    if (op == OP_SELF) return (j < 0 && (v & VT_META)) ? vself(R, pc, k) : -1;
+    if (j < 0) return -1;
+    if (R->mode == M_MARK) R->gain += 2 * R->w;
+    return lowmove(R, pc, a, R->vo[k].f + j);
+  }
+  return -1;
+}
