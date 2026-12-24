@@ -793,6 +793,12 @@ T2_STENCIL(tr_strlib) {
 T2_STENCIL(tr_isstr) {
   T2_X0IF(!ttisstring(JIT_vRA), "t2.str.type")
   T2_NEXT(); }
+T2_STENCIL(tr_isshr) {
+  T2_X0IF(!ttisshrstring(JIT_vRA), "t2.eqs.type")
+  T2_NEXT(); }
+T2_STENCIL(tr_eqshr) {  /* the short string in slot RA is that at PC0 */
+  if ((uint64_t)(uintptr_t)JIT_vRA->value_.gc != JIT_U64(PC0)) T2_GOTO(TARGET);
+  T2_NEXT(); }
 /* Id = the byte of the string in slot RB at a position, if it has it */
 #define SBYTE(d,nm,i)  \
 T2_STENCIL(t2_sbyte_##d##_##nm) {  \

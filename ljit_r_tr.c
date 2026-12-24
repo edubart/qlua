@@ -127,6 +127,7 @@ typedef int State;
 #define FB_FN		10	/* the call at pc is of the Proto 'key' at times: 6 */
 /* (11: the store at pc replaces tables at times: 'hoist' 7) */
 #define FB_GIVEN	12	/* not 'given': what is looked up at pc: 8 */
+#define FB_NOKEY	13	/* no short string at pc at times (or an absent key): 9 */
 #define MAXGIVEN	16
 #define MAXFNS		8	/* functions that are inlined at one call */
 typedef struct TRFb {
@@ -1183,7 +1184,7 @@ enum { P_BRIDGE, P_TM, P_ARITH, P_UNM, P_CMP, P_MOVE, P_LOADN, P_GET, P_SET,
        P_GETFIELD, P_SETFIELD, P_GETUPV, P_SETUPV, P_FORLOOP, P_MATH,
        P_JMP, P_INLINE, P_RET, P_COLD, P_ASSERT, P_GETGLOB,
        P_MIXMM, P_TFORLOOP, P_IPAIRS, P_IPCALL, P_CLOSE, P_NEWT, P_FORPREP, P_PAIRS,
-       P_NEW, P_SETMT, P_TYPE, P_VARG };
+       P_NEW, P_SETMT, P_TYPE, P_VARG, P_GETKEY };
 
 /* the stencil of a name, by a format with %c, %s and %d (of -9 to 99) only:
    'vsnprintf' took a tenth of the time to compile a region */
@@ -1514,6 +1515,14 @@ static int stepone (TR *R, int pc) {
   return s;
 }
 
+/* is slot 's', of which no number is expected, a short string at 'pc'? */
+static int isshr (TR *R, int pc, int s) {
+  int ty;
+  const TValue *k = specval(R, pc, s, 0, &ty);
+  return (k == NULL || ttisshrstring(k)) &&
+         !findfb(R, pc, GETARG_A(R->code[pc]), 9);
+}
+
 /* the kind of code for the instruction at 'pc', its operands having the
    types that 'type' tells: 'guessn', or 'peekn' when the state is known.
    P_TM: in the slots ('memop') */
@@ -1548,7 +1557,9 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
         return P_BRIDGE;
       if (R->open[pc]) return P_TM;  /* (see 'trymm') */
       xt = type(R, pc, op == OP_GETTABLE ? GETARG_C(i) : GETARG_B(i));
-      return (xt != TY_INT && xt != TY_FLT) ? P_TM : op == OP_GETTABLE ? P_GET : P_SET;
+      if (xt != TY_INT && xt != TY_FLT)
+        return op == OP_GETTABLE && isshr(R, pc, GETARG_C(i)) ? P_GETKEY : P_TM;
+      return op == OP_GETTABLE ? P_GET : P_SET;
     case OP_SETLIST:  /* (of a table that is not created: 'lowvirt') */
       return (invctor(R, pc) && findfb(R, pc, GETARG_A(i), 3) == NULL) ? P_NEW
                                                                        : P_TM;
@@ -1839,7 +1850,7 @@ static int tabuse (TR *R, int pc) {
              ? -1 : fieldtab(R, i);
     case P_GETFIELD: case P_SETFIELD:  /* (inlined: see 'uptslot') */
       return R->ctxof[pc] && GET_OPCODE(i) == OP_SETTABUP ? -1 : fieldtab(R, i);
-    case P_GET: return GETARG_B(i);
+    case P_GET: case P_GETKEY: return GETARG_B(i);
     case P_SET: return GETARG_A(i);
     case P_IPAIRS: return GETARG_A(i) + 1;
     case P_TM: return GET_OPCODE(i) == OP_LEN ? GETARG_B(i) : -1;
@@ -4491,7 +4502,8 @@ static int copyinto (TR *R, int pc) {
 
 /* a typed load of R[a]: stencil tm_<pre>get<type>_<d><key>; 'pre': the table
    is in its slot (a), in a register (p), and known to have such items (r; x: by
-   the address of its array) or the field (b; f: looked for in some places); 'c': the key of an array; 'el':
+   the address of its array), the field (b; f: looked for in some places) or a
+   string as key (d); 'c': the key of an array; 'el':
    see 'items' */
 static int typedload (TR *R, int pc, int a, int ty, int pre,
                       const char *key, const Opnd *c, int el) {
@@ -4506,7 +4518,7 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
   if (R->into >= 0) a = R->into;
   if (!def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
-    int it, via7 = (ty == TY_FLT && (pre == 'a' || pre == 'h'));
+    int it, via7 = (ty == TY_FLT && strchr("ahd", pre) != NULL);
     it = t1item(R, how ? stidx("tm_bl%c%c_%d%s", how, TYC(ty), d, key) :
                 stidx("tm_%cget%c_%d%s", pre, TYC(ty), via7 ? 7 : d, key),
                 pc, w);
@@ -5107,6 +5119,24 @@ static int chkstr (TR *R, int a, Ref x) {
   return 1;
 }
 
+/* 'x == "name"': two pointers, once x is known to be a short string */
+static int loweqs (TR *R, int pc, const TValue *k) {
+  int a = GETARG_A(R->code[pc]), s = srcof(R, a), f = layoutof(R, 0, R, 0);
+  int m = memof(R, a), yes = wayof(R, pc, 1), no = wayof(R, pc, 0);
+  Item *t;
+  Ref r;
+  if (m < 0) return 0;
+  if (!hasfact(R, s, f)) {
+    if (!chk(R, JIT_ST_tr_isshr, m, newguard(R, pc, 9))) return 0;
+    newfact(R, s, f);
+  }
+  if (!branch(R, no, no <= pc, &r) || !(t = put(R, JIT_ST_tr_eqshr, m))) return 0;
+  t->pc0 = ADDR(tsvalue(k));
+  t->target = r;
+  t->cont = ref(K_ITEM, R->nitems);
+  return yes <= pc ? jumpback(R, yes) : fall(R, yes);
+}
+
 /* slot 'a' gets the function 'fn', in memory only when it has to */
 static int deffn (TR *R, int a, uint64_t fn, int st) {
   int k = 0;
@@ -5199,6 +5229,25 @@ static int fieldopnd (TR *R, int pc, int a, int dst, int *t) {
   R->cur[s] = TY_TAB;
   *t = ISCR;
   return 1;
+}
+
+/* 't[k]' where 'k' is a short string */
+static int lowgetkey (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  int a = GETARG_A(i), c = GETARG_C(i), ty, t, how, it = 0;
+  char ks[24];
+  if ((AOUT(R, pc)[a] & W_FUN) || TYPE(R->cur[srcof(R, c)])) return memop(R, pc);
+  if (!flush1(R, c) || !fieldopnd(R, pc, GETARG_B(i), a, &t)) return 0;
+  if (t < 0) return memop(R, pc);
+  snprintf(ks, sizeof(ks), "_%d", t);
+  if ((ty = desttype(R, pc, a)) != 0) return typedload(R, pc, a, ty, 'd', ks, NULL, -1);
+  if (!killcopies(R, a)) return 0;
+  if ((how = looks(R, pc, t)) == 's') how = 0;
+  if (R->mode == M_EMIT &&
+      (it = t1item(R, how ? stidx("tm_dlook%c_%d", how, t) : stidx("tm_dgetm_%d", t), pc,
+             newguard(R, pc, 9))) < 0) return 0;
+  if (how) return looked(R, pc, how, it);
+  return defmem(R, a) && fall(R, pc + 1);
 }
 
 static int lowgetfield (TR *R, int pc) {
@@ -5405,7 +5454,8 @@ static int lowgetupval_c (TR *R, int pc) {
   if (is < MAXFACTS) {
     const void *cl = R->layout[is].key;
     Instruction j = R->code[pc + 1];
-    if (GET_OPCODE(j) == OP_GETTABLE && R->plan[pc + 1] == P_TM && GETARG_A(j) == a &&
+    if (GET_OPCODE(j) == OP_GETTABLE && (R->plan[pc + 1] == P_TM ||
+        R->plan[pc + 1] == P_GETKEY) && GETARG_A(j) == a &&
         GETARG_B(j) == a && GETARG_C(j) != a &&
         hasfact(R, ROOM(R), getfact(R, pc + 1, (uint32_t)GETARG_B(i), cl, &g))) {
       if (!setclosure(R, a, g)) return 0;
@@ -6222,6 +6272,8 @@ static int lower (TR *R, int n) {
   }
   d = kind(R, pc, peekn);
   if ((op == OP_SETTABLE || op == OP_SETI) && d != P_SET && !nokept(R)) return 0;
+  if (d == P_TM && op == OP_EQK && !R->pred[pc] && ttisshrstring(&KT(R, pc)[b]) &&
+      isshr(R, pc, a)) return loweqs(R, pc, &KT(R, pc)[b]);
   switch (d) {
     case P_BRIDGE: return bridge(R, pc);
     case P_TYPE: return lowtype(R, pc);
@@ -6294,6 +6346,7 @@ static int lower (TR *R, int n) {
     }
     case P_GET: return lowget(R, pc);
     case P_SET: return lowset(R, pc);
+    case P_GETKEY: return lowgetkey(R, pc);
     case P_GETFIELD: return lowgetfield(R, pc);
     case P_SETFIELD:
       if (op == OP_SETTABUP && R->ctxof[pc] && (R->upt = uptslot(R, pc)) < 0)
