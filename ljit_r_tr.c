@@ -2432,7 +2432,8 @@ static int route (TR *R, int tpc, const State *s) {
 }
 
 static int webfind (TR *R, int x) {
-  while (R->web[x] != x) { R->web[x] = R->web[R->web[x]]; x = R->web[x]; }
+  int r;
+  while ((r = R->web[x]) != x) x = R->web[x] = R->web[r];
   return x;
 }
 static void webjoin (TR *R, int a, int b) {
@@ -2615,9 +2616,10 @@ static int fixup (TR *R, int m, unsigned need) {
   R->vpc = tpc;
   for (all = need; need; need &= need - 1)
     if (!checkgiven(R, m, &R->given[__builtin_ctz(need)], all)) return 0;
-  for (s = 0; s < R->nr; s++)
+  for (s = R->nv ? 0 : R->nr; s < R->nr; s++)
     if (ISVT(R->cur[s]) && d[s] != R->cur[s] && !flush1(R, s)) return 0;
-  for (s = 0; s < R->nr; s++) {  /* copies that do not stay pending */
+  /* copies that do not stay pending */
+  for (s = anycopy(R) ? 0 : R->nr; s < R->nr; s++) {
     int f = R->cur[s], t = d[s];
     if (!(f & PENDING)) continue;
     if (SAMECOPY(f, t)) {
@@ -5989,9 +5991,9 @@ static void savein (TR *R, State *save, int back) {
 /* states of the webs without a register: typed, in their slots */
 static void spill (TR *R) {
   int n, s;
-  for (n = 0; n < R->nnodes; n++)
+  for (n = 0; n < R->nnodes; n++)  /* (the roots are those 'color' left) */
     for (s = 0; s < R->ns; s++)
-      if ((IN(R, n)[s] & ST_REG) && R->wcol[webfind(R, WIN(R, n, s))] < 0)
+      if ((IN(R, n)[s] & ST_REG) && R->wcol[R->web[WIN(R, n, s)]] < 0)
         IN(R, n)[s] = (State)noreg(R, s, TYPE(IN(R, n)[s]));
 }
 
