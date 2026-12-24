@@ -140,11 +140,7 @@ void luaJ_t2_depsfree (void *deps) {
   T2Dep *d = (T2Dep *)deps, *next;
   for (; d != NULL; d = next) {
     next = d->pnext;
-    if (!luaJ_mutated("t2.inl.inval")) {
-      d->r->entry = NULL;
-      d->r->state = T2S_OFF;
-      luaJ_t2_unprobe(d->r);
-    }
+    if (!luaJ_mutated("t2.inl.inval")) luaJ_t2_unprobe(d->r);
     d->pnext = NULL; d->pprev = NULL;
   }
 }

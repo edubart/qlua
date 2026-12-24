@@ -1161,7 +1161,7 @@ void luaJ_dumpregion (lua_State *L, const void *code, size_t size,
   fclose(f);
 }
 
-/* tier 2 gave the candidate 'r' up: its back-edge goes to the loop head,
+/* tier 2 gives the candidate 'r' up: its back-edge goes to the loop head,
    its prologue to pc 0, directly from now on (see t2probes) */
 void luaJ_t2_unprobe (JitT2Ref *r) {
   JitState *js = r->owner->js;
@@ -1169,7 +1169,8 @@ void luaJ_t2_unprobe (JitT2Ref *r) {
   const JitStencil *s;
   unsigned char *lo = NULL, *hi = NULL;
   int k;
-  if (js == NULL || !js->on || pr->code == NULL) return;
+  r->entry = NULL; r->state = T2S_OFF;
+  if (!js->on || pr->code == NULL) return;
   s = &jit_stencils[pr->st];
   for (k = 0; k < 2; k++) {  /* 0: extent; 1: patch */
     int i;
@@ -1215,11 +1216,12 @@ const void *luaJ_postaddr (const Proto *p, int pc) {
 /* tier-1 items inside a region (see ljit_emit.h) */
 const JitPcInfo *luaJ_t1select (const Proto *p) { return p->jit->pi; }
 
-uint64_t luaJ_t1hole (lua_State *L, Proto *p, int pc, int h) {
+uint64_t luaJ_t1hole (lua_State *L, const Proto *p, int pc, int h) {
   Comp C;
   memset(&C, 0, sizeof(C));
   C.js = G(L)->jit;
-  C.J.L = L; C.J.p = p; C.J.code = p->code; C.J.sizecode = p->sizecode;
+  C.J.L = L; C.J.p = (Proto *)(uintptr_t)p;  /* (only read) */
+  C.J.code = p->code; C.J.sizecode = p->sizecode;
   C.J.js = C.js; C.J.pcinfo = p->jit->pi;
   C.ksize = ((size_t)p->sizek + 1) * sizeof(TValue);
   return holevalue(&C, p->jit, pc, h);

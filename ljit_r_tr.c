@@ -277,6 +277,9 @@ typedef struct Ctx {
 enum { MO_NONE, MO_FLOOR, MO_CEIL, MO_SQRT, MO_ABS, MO_MIN, MO_MAX, MO_ASSERT,
        MO_EXP, NBUILTIN = MO_EXP + 9 };
 
+/* an array's value, and whether others there are of other classes */
+typedef struct TRSpec { TValue v; int mixed; } TRSpec;
+
 typedef struct TR {
   lua_State *L;
   Proto *p;
@@ -299,9 +302,7 @@ typedef struct TR {
   int h, e, nb;
   int nr, ns;          /* frame slots; and with the upvalues after them */
   StkId base; LClosure *cl;
-  struct TRSpec { TValue v; int mixed; }
-    specbuf[8];                   /* 'specdef': an array's value, and whether
-                                     others there are of other classes */
+  TRSpec specbuf[8];              /* of 'specdef' */
   unsigned char *antin, *antout;  /* [nb][ns] */
   unsigned char *plan;            /* [nb] */
   unsigned *weight;               /* [nb] */
@@ -391,8 +392,10 @@ static void *tmem (TR *R, size_t n) {
 
 
 /*
-** {===============================================** Speculation: values and types in the live frame (compile time)
-** ================================================*/
+** {======================================================
+** Speculation: values and types in the live frame (compile time)
+** =======================================================
+*/
 
 static int tagtype (const TValue *v) {
   if (v == NULL) return TY_UNK;
@@ -553,8 +556,7 @@ static const TValue *tabget (TR *R, const TValue *t, const TValue *k) {
 }
 
 /* t[k], or the first value of the array */
-static const TValue *arrval (const TValue *t, lua_Integer k,
-                             struct TRSpec *buf) {
+static const TValue *arrval (const TValue *t, lua_Integer k, TRSpec *buf) {
   Table *h;
   unsigned i;
   if (t == NULL || !ttistable(t)) return NULL;
@@ -718,8 +720,10 @@ static int desttype (TR *R, int pc, int a) {
 
 
 /*
-** {===============================================** Plans: which kind of code an instruction gets (types permitting)
-** ================================================*/
+** {======================================================
+** Plans: which kind of code an instruction gets (types permitting)
+** =======================================================
+*/
 
 enum { P_BRIDGE, P_TM, P_ARITH, P_UNM, P_CMP, P_MOVE, P_LOADN, P_GET, P_SET,
        P_GETFIELD, P_SETFIELD, P_GETUPV, P_SETUPV, P_FORLOOP, P_MATH,
@@ -1053,9 +1057,11 @@ static int plan (TR *R, int pc) {
 
 
 /*
-** {===============================================** ANT: slots used as a number on some path before a bridge or a new
+** {======================================================
+** ANT: slots used as a number on some path before a bridge or a new
 ** value (backward, on pcs)
-** ================================================*/
+** =======================================================
+*/
 
 /* successors of 'pc' inside or outside the region */
 static int succs (TR *R, int pc, int *t) {
@@ -1192,8 +1198,10 @@ static void ant (TR *R) {
 
 
 /*
-** {===============================================** Items, exits, stubs (EMIT)
-** ================================================*/
+** {======================================================
+** Items, exits, stubs (EMIT)
+** =======================================================
+*/
 
 static Ref ref (int kind, int v) {
   Ref r; r.kind = kind; r.v = v; r.abs = NULL; return r;
@@ -1227,6 +1235,13 @@ static int poolf (TR *R, lua_Number x) {
 }
 static int pooli (TR *R, lua_Integer x) {
   uint64_t b = (uint64_t)x; return poolk(R, &b, 1);
+}
+
+/* an item with the constant 'k' of the pool; done? */
+static int kitem (TR *R, int st, int k) {
+  int it = newitem(R, st);
+  if (it >= 0) R->items[it].kc = k;
+  return it >= 0;
 }
 
 static int slotitem (TR *R, int st, int slot) {
@@ -1350,8 +1365,10 @@ static int flush1 (TR *R, int s) {
 
 
 /*
-** {===============================================** Nodes, routes and edges
-** ================================================*/
+** {======================================================
+** Nodes, routes and edges
+** =======================================================
+*/
 
 static int newnode (TR *R, int pc, int ver) {
   TNode *n;
@@ -1589,11 +1606,9 @@ static int movereg (TR *R, int ty, int d, int s) {
 
 /* (EMIT) register 'd', which has the source of the pending 'v', := its value */
 static int addsum (TR *R, int d, int v) {
-  int it;
   if (!(v & ST_SUM) || luaJ_mutated("t2.sum.add")) return 1;
-  if ((it = newitem(R, stidx("t2_iop_add_%d_k", d))) < 0) return 0;
-  R->items[it].kc = pooli(R, (lua_Integer)OFF(v) - 127);
-  return 1;
+  return kitem(R, stidx("t2_iop_add_%d_k", d),
+               pooli(R, (lua_Integer)OFF(v) - 127));
 }
 
 /* 'k' is no copy any more, but a value in memory */
@@ -1677,8 +1692,7 @@ static void forgetupv (TR *R) {
     if ((R->layout[s].ty == LY_METHOD ||
          (R->layout[s].ty == LY_GLOBAL && !luaJ_mutated("t2.glob.upv"))) &&
         R->layout[s].nc != 0) f |= FACT(s);
-  for (s = 0; f && s < R->ns && !luaJ_mutated("t2.mm.upv"); s++)
-    R->facts[s] &= ~f;
+  if (!luaJ_mutated("t2.mm.upv")) forget(R, f);
   if (luaJ_mutated("t2.upv.store")) return;
   for (s = R->nr; s < ROOM(R); s++) R->cur[s] = 0;
 }
@@ -1874,8 +1888,10 @@ static int fall (TR *R, int tpc) {
 
 
 /*
-** {===============================================** Operands
-** ================================================*/
+** {======================================================
+** Operands
+** =======================================================
+*/
 
 /* (MARK) a use of the register of 's'; without one, an upvalue costs much more
    than a slot: it is copied to one each time */
@@ -2022,17 +2038,11 @@ static int iopnd (TR *R, const Opnd *o) {
 }
 
 static int floadf (TR *R, int d, const Opnd *o) {
-  int it, s;
-  if (o->isk) {
-    if ((it = newitem(R, stidx("t2_fmov_%d_k", d))) < 0) return 0;
-    R->items[it].kc = poolf(R, o->n);
-    return 1;
-  }
-  if (o->ty == TY_FLT) {
-    if (o->mem) return ldslot(R, TY_FLT, d, o->slot);
-    if (o->reg == d) return 1;
-    return newitem(R, stidx("t2_fmov_%d_%d", d, o->reg)) >= 0;
-  }
+  int s;
+  if (o->isk) return kitem(R, stidx("t2_fmov_%d_k", d), poolf(R, o->n));
+  if (o->ty == TY_FLT)
+    return o->mem ? ldslot(R, TY_FLT, d, o->slot)
+                  : movereg(R, TY_FLT, d, o->reg);
   if ((s = iopnd(R, o)) < 0) return 0;
   return newitem(R, stidx("t2_fcvt_%d_%d", d, s)) >= 0;
 }
@@ -2045,19 +2055,11 @@ static int ispow2f (lua_Number x) {
 }
 
 static int fop (TR *R, const char *op, int d, const Opnd *o) {
-  int it;
   if (o->isk && strcmp(op, "mul") == 0 && o->n == 2)
     return newitem(R, stidx("t2_fop_add_%d_%d", d, d)) >= 0;
-  if (o->isk && strcmp(op, "div") == 0 && ispow2f(o->n)) {
-    if ((it = newitem(R, stidx("t2_fop_mul_%d_k", d))) < 0) return 0;
-    R->items[it].kc = poolf(R, 1 / o->n);
-    return 1;
-  }
-  if (o->isk) {
-    if ((it = newitem(R, stidx("t2_fop_%s_%d_k", op, d))) < 0) return 0;
-    R->items[it].kc = poolf(R, o->n);
-    return 1;
-  }
+  if (o->isk && strcmp(op, "div") == 0 && ispow2f(o->n))
+    return kitem(R, stidx("t2_fop_mul_%d_k", d), poolf(R, 1 / o->n));
+  if (o->isk) return kitem(R, stidx("t2_fop_%s_%d_k", op, d), poolf(R, o->n));
   if (o->ty == TY_INT) {
     int s = iopnd(R, o);
     return s >= 0 && newitem(R, stidx("t2_fcvt_7_%d", s)) >= 0 &&
@@ -2070,15 +2072,9 @@ static int fop (TR *R, const char *op, int d, const Opnd *o) {
 }
 
 static int iload (TR *R, int d, const Opnd *o) {
-  int it;
-  if (o->isk) {
-    if ((it = newitem(R, stidx("t2_imov_%d_k", d))) < 0) return 0;
-    R->items[it].kc = pooli(R, o->i);
-    return 1;
-  }
-  if (o->mem) return ldslot(R, TY_INT, d, o->slot);
-  if (o->reg == d) return 1;
-  return newitem(R, stidx("t2_imov_%d_%d", d, o->reg)) >= 0;
+  if (o->isk) return kitem(R, stidx("t2_imov_%d_k", d), pooli(R, o->i));
+  return o->mem ? ldslot(R, TY_INT, d, o->slot)
+                : movereg(R, TY_INT, d, o->reg);
 }
 
 /* shift Id by the constant 'n', 0 to 63 */
@@ -2096,49 +2092,41 @@ static int shiftk (TR *R, const char *op, int d, lua_Integer n) {
 ** by less than 1/c.  (And m < 2^64.)
 */
 static int idivk (TR *R, int mod, int d, lua_Integer c) {
-  int it, s = 63 - __builtin_clzll((unsigned long long)c);
-  if ((c & (c - 1)) == 0) {
-    if (!mod) return shiftk(R, "sar", d, s);
-    it = newitem(R, stidx("t2_iop_band_%d_k", d));
-    if (it >= 0) R->items[it].kc = pooli(R, c - 1);
-  }
+  int s = 63 - __builtin_clzll((unsigned long long)c);
+  if ((c & (c - 1)) == 0)
+    return mod ? kitem(R, stidx("t2_iop_band_%d_k", d), pooli(R, c - 1))
+               : shiftk(R, "sar", d, s);
   else {
     uint64_t k[3];
     k[0] = (uint64_t)(((unsigned __int128)1 << (64 + s)) / (uint64_t)c) +
            !luaJ_mutated("t2.idivk.round");
     k[1] = (uint64_t)s; k[2] = (uint64_t)c;
-    it = newitem(R, stidx(mod ? "t2_imodk_%d" : "t2_idivk_%d", d));
-    if (it >= 0) R->items[it].kc = poolk(R, k, 3);
+    return kitem(R, stidx(mod ? "t2_imodk_%d" : "t2_idivk_%d", d),
+                 poolk(R, k, 3));
   }
-  return it >= 0;
 }
 
 static int iop (TR *R, const char *op, int d, const Opnd *o) {
-  int it, s;
+  int s;
   if (o->isk && o->i > 0 && (strcmp(op, "mod") == 0 || strcmp(op, "idiv") == 0))
     return idivk(R, *op == 'm', d, o->i);
   if (o->isk && strcmp(op, "shr") == 0)  /* (OP_SHRI) */
     return o->i < 0 ? shiftk(R, "shl", d, -o->i) : shiftk(R, op, d, o->i);
-  if (o->isk) {
-    if ((it = newitem(R, stidx("t2_iop_%s_%d_k", op, d))) < 0) return 0;
-    R->items[it].kc = pooli(R, o->i);
-    return 1;
-  }
-  if (o->mem) {
-    if (d == ISCR)
-      return slotitem(R, stidx("t2_iop_%s_%d_m", op, d), o->slot) >= 0;
-    if ((s = iopnd(R, o)) < 0) return 0;
-    return newitem(R, stidx("t2_iop_%s_%d_%d", op, d, s)) >= 0;
-  }
-  return newitem(R, stidx("t2_iop_%s_%d_%d", op, d, o->reg)) >= 0;
+  if (o->isk) return kitem(R, stidx("t2_iop_%s_%d_k", op, d), pooli(R, o->i));
+  if (o->mem && d == ISCR)
+    return slotitem(R, stidx("t2_iop_%s_%d_m", op, d), o->slot) >= 0;
+  return (s = iopnd(R, o)) >= 0 &&
+         newitem(R, stidx("t2_iop_%s_%d_%d", op, d, s)) >= 0;
 }
 
 /* }====================================================== */
 
 
 /*
-** {===============================================** Memory operations and bridges
-** ================================================*/
+** {======================================================
+** Memory operations and bridges
+** =======================================================
+*/
 
 /* the slow path of the instruction at 'pc' from the current state (EMIT);
    'load': a load of a value of known type */
@@ -2278,6 +2266,15 @@ static int tabup (TR *R, int pc) {
          GET_OPCODE(i) == OP_SETTABUP ? R->nr + GETARG_A(i) : -1;
 }
 
+/* item with tier-1 value holes of 'pc' and the slow path 'w' */
+static int t1item (TR *R, int st, int pc, Ref w) {
+  int it = newitem(R, st);
+  if (it < 0) return -1;
+  R->items[it].t1pc = pc;
+  R->items[it].x0 = w;
+  return it;
+}
+
 static int foundmethod (TR *R, int pc);
 static int foundglob (TR *R, int pc);
 static int builtinroom (TR *R, int pc, int top, Ref w);
@@ -2344,11 +2341,7 @@ static int memop (TR *R, int pc) {
   }
   /* (the stencil looks at the first free CallInfo: that of the callee) */
   if (op == OP_CALL && R->ctxof[pc] > 0 && !builtinroom(R, pc, CALLTOP(R, pc), w)) return 0;
-  if (R->mode == M_EMIT) {
-    if ((it = newitem(R, st)) < 0) return 0;
-    R->items[it].t1pc = pc;
-    R->items[it].x0 = w;
-  }
+  if (R->mode == M_EMIT && (it = t1item(R, st, pc, w)) < 0) return 0;
   if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK))) R->cur[v] = ST_OK;
   for (s = lo; s < hi && s < R->nr; s++) R->cur[s] = 0;
   if (op == OP_SETUPVAL) forgetupv(R);
@@ -2363,8 +2356,10 @@ static int memop (TR *R, int pc) {
 
 
 /*
-** {===============================================** Register operations
-** ================================================*/
+** {======================================================
+** Register operations
+** =======================================================
+*/
 
 /* the float operand 'f' of the instruction at 'pc' as an integer, in the scratch
    register.  A key that has none again and again gets the bridge ('kind') */
@@ -2413,13 +2408,11 @@ static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
     if (rt == TY_INT) {
       if (!b->isk && !b->mem && b->reg == d) ok = iop(R, name, d, c);
       else if (!c->isk && !c->mem && c->reg == d) {
-        int t;
         if (comm) ok = iop(R, name, d, b);
         else if (op == OP_SUB)  /* b - d == -d + b */
           ok = newitem(R, stidx("t2_ineg_%d", d)) >= 0 && iop(R, "add", d, b);
-        else ok = (t = scr(R, TY_INT)) >= 0 && iload(R, t, b) &&
-                  iop(R, name, t, c) &&
-                  newitem(R, stidx("t2_imov_%d_%d", d, t)) >= 0;
+        else ok = iload(R, ISCR, b) && iop(R, name, ISCR, c) &&
+                  movereg(R, TY_INT, d, ISCR);
       }
       else ok = iload(R, d, b) && iop(R, name, d, c);
     }
@@ -2432,7 +2425,7 @@ static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
         ok = (comm && (b->isk || b->ty == TY_INT || luaJ_mutated("t2.arith.nan")))
              ? fop(R, name, d, b) :
              floadf(R, 7, b) && fop(R, name, 7, c) &&
-             newitem(R, stidx("t2_fmov_%d_7", d)) >= 0;
+             movereg(R, TY_FLT, d, 7);
       else ok = floadf(R, d, b) && fop(R, name, d, c);
     }
     if (!ok || !stdef(R, a, rt, d)) return 0;
@@ -2451,7 +2444,7 @@ static int callflt (TR *R, FltFn f, int d, const Opnd *x, const Opnd *y) {
   if ((it = newitem(R, stidx("t2_fcall%d_%d", 1 + (y != NULL), k))) < 0)
     return 0;
   R->items[it].pc0 = (uint64_t)(uintptr_t)f;
-  return newitem(R, stidx("t2_fmov_%d_7", d)) >= 0;
+  return movereg(R, TY_FLT, d, 7);
 }
 
 /* '^', and '%' of floats */
@@ -2488,8 +2481,7 @@ static int compare (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
       sc = 7;
     }
     else if ((x->mem || y->mem) &&
-             ((sc = scr(R, TY_INT)) < 0 ||
-              !ldslot(R, TY_INT, sc, x->mem ? x->slot : y->slot))) return 0;
+             !ldslot(R, TY_INT, sc = ISCR, x->mem ? x->slot : y->slot)) return 0;
     if (x->isk && !isflt) strcpy(ax, "k");
     else snprintf(ax, sizeof(ax), "%d", x->mem || isflt ? sc : x->reg);
     if (y->isk) strcpy(ay, "k");
@@ -2531,15 +2523,6 @@ static int addkey (TR *R, int pc, int a, int b) {
 static int lowmove (TR *R, int pc, int a, int b) {
   if (R->mode == M_MARK && srcof(R, b) != a && inreg(R, b)) R->gain += R->w;
   return copyslot(R, a, b) && fall(R, tgt(R, pc, JIT_HOLE_CONT));
-}
-
-/* item with tier-1 value holes of 'pc' and the slow path 'w' */
-static int t1item (TR *R, int st, int pc, Ref w) {
-  int it = newitem(R, st);
-  if (it < 0) return -1;
-  R->items[it].t1pc = pc;
-  R->items[it].x0 = w;
-  return it;
 }
 
 /* the number of a layout, or MAXFACTS */
@@ -2703,7 +2686,7 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
                 pc, w);
     if (it < 0) return 0;
     if (c != NULL) setkey(R, it, c, el);
-    if (via7 && d != 7 && newitem(R, stidx("t2_fmov_%d_7", d)) < 0) return 0;
+    if (via7 && !movereg(R, TY_FLT, d, 7)) return 0;
     if (pre == 'b')
       bake(R, it, bakedsite(R, pc), &KT(R, pc)[GETARG_C(R->code[pc])]);
     if (!stdef(R, a, ty, d)) return 0;
@@ -2797,8 +2780,8 @@ static int lowset (TR *R, int pc) {
     if (!keyname(R, ks, &b, t)) return 0;
     w = (el >= 0 || known) ? ref(K_NEXT, 0) : (isreg && !hs) ?
         newexit(R, EX_GUARD, pc, pc, a, 5) : newslow(R, pc, 0);
-    if (isreg && v.ty == TY_FLT && v.reg != 7) {
-      if (newitem(R, stidx("t2_fmov_7_%d", v.reg)) < 0) return 0;
+    if (isreg && v.ty == TY_FLT) {
+      if (!movereg(R, TY_FLT, 7, v.reg)) return 0;
       v.reg = 7;
     }
     it = isreg ? stidx("tm_%cset%c_%d%s", pre, TYC(v.ty), v.reg, ks)
@@ -2978,12 +2961,9 @@ static int lowsetfield (TR *R, int pc) {
   }
   else if (!luaJ_mutated("t2.fact.set")) keyset(R, fieldkey(CT(R, pc)->p, i));
   if (R->mode == M_EMIT) {
-    if (v.reg < 0 && v.ty == TY_FLT) {
-      v.reg = 7;  /* from its slot */
-      if (!ldslot(R, TY_FLT, 7, c)) return 0;
-    }
-    if (v.reg >= 0 && v.ty == TY_FLT && v.reg != 7) {
-      if (newitem(R, stidx("t2_fmov_7_%d", v.reg)) < 0) return 0;
+    if (v.ty == TY_FLT) {
+      if (!(v.reg < 0 ? ldslot(R, TY_FLT, 7, c)
+                      : movereg(R, TY_FLT, 7, v.reg))) return 0;
       v.reg = 7;
     }
     if (v.reg < 0) st = stidx("tm_bsetm_%d", t);
@@ -3252,7 +3232,7 @@ static int minmax (TR *R, int m, int ty, int d, const Opnd *o, int n) {
         return 0;
     }
   }
-  return ty == TY_INT || newitem(R, stidx("t2_fmov_%d_7", d)) >= 0;
+  return ty == TY_INT || movereg(R, TY_FLT, d, 7);
 }
 
 /* a builtin at 'pc': its real call would neither allocate a CallInfo (after
@@ -3414,7 +3394,7 @@ static int lowipairs (TR *R, int pc) {
            stidx("tm_%cget%c_%d%s", "pa"[t < 0], TYC(ty), ty == TY_FLT ? 7 : d, ks);
       if (!exititem(R, it = slotitem(R, it, v), w)) return 0;
       R->items[it].ko = 128; R->items[it].rb = (uint32_t)s * sizeof(StackValue);
-      if (ty == TY_FLT && newitem(R, stidx("t2_fmov_%d_7", d)) < 0) return 0;
+      if (ty == TY_FLT && !movereg(R, TY_FLT, d, 7)) return 0;
       if (ty != 0 && !stdef(R, v, ty, d)) return 0;
     }
   }
@@ -3582,8 +3562,10 @@ static int lower (TR *R, int n) {
 
 
 /*
-** {===============================================** Passes
-** ================================================*/
+** {======================================================
+** Passes
+** =======================================================
+*/
 
 static int analyze (TR *R) {
   int n, changed, steps = 0;
@@ -3801,8 +3783,7 @@ static int emit (TR *R) {
   if (!emitentry(R, 0)) return 0;
   R->next = 0;
   for (;;) {  /* chains of nodes */
-    int chain = (R->next >= 0);
-    if (!chain) {
+    if (R->next < 0) {
       int best = -1;
       for (n = 0; n < R->nnodes; n++)
         if (R->nodes[n].reach && R->nodes[n].item < 0 &&
@@ -4046,10 +4027,12 @@ static void loops (TR *R) {
 }
 
 /*
-** {===============================================** Inlining: the callee's bytecode, renumbered into the frame of the
+** {======================================================
+** Inlining: the callee's bytecode, renumbered into the frame of the
 ** region, is appended to 'code'; its returns become moves that continue
 ** after the call
-** ================================================*/
+** =======================================================
+*/
 
 static Instruction renumber (Instruction i, int off) {
   int m = regargs(i);
@@ -4407,11 +4390,8 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   if ((uint64_t)R->gain * 100 < (uint64_t)R->total * TR_MINGAIN ||
       R->gain == 0) {
     R->why = R->gain ? "too little in registers" : "nothing in registers";
-    if (g != NULL && first && !luaJ_mutated("t2.ver.pay")) {
-      /* (it paid only while the checks held) */
-      r->entry = NULL; r->state = T2S_OFF;
-      luaJ_t2_unprobe(r);
-    }
+    if (g != NULL && first && !luaJ_mutated("t2.ver.pay"))
+      luaJ_t2_unprobe(r);  /* (it paid only while the checks held) */
     goto done;
   }
   save = (State *)tmemraw(R, (size_t)R->nnodes * ns * sizeof(State));
@@ -4494,10 +4474,8 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   /* no version is worth having for what it saw, and by now a quarter of the
      entries end here: tier 1 does better without the region */
   if (g->tried && r->state == T2S_ON && ++g->n % 1024 == 0 &&
-      4 * (uint64_t)g->n > r->nentry - g->n0 && !luaJ_mutated("t2.ver.giveup")) {
-    r->entry = NULL; r->state = T2S_OFF;
+      4 * (uint64_t)g->n > r->nentry - g->n0 && !luaJ_mutated("t2.ver.giveup"))
     luaJ_t2_unprobe(r);
-  }
   if (g->tried ||
       ++g->n < luaJ_threshold(L, 1) * (uint32_t)(r->nver * r->nver) ||
       g->n * 32 < r->nentry ||

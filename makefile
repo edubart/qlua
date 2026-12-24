@@ -130,12 +130,10 @@ JIT_SFLAGS_aarch64= -mcmodel=small -mbranch-protection=none -march=armv8-a \
 	-fno-cse-follow-jumps -ffixed-x18 -mfix-cortex-a53-835769
 JIT_SFLAGS_clang_aarch64= $(filter-out -fno-cse%,$(JIT_SFLAGS_aarch64))
 
-# (without explicit-relocs both halves of an address stay together; tier 2's
-# constants are up to three words behind a hole declared as a TValue)
+# (without explicit-relocs both halves of an address stay together)
 JIT_PROBE_riscv64= __riscv_float_abi_double
 JIT_SFLAGS_riscv64= -mcmodel=medany -march=rv64g -mabi=lp64d -mno-relax \
-	-mno-explicit-relocs -msmall-data-limit=0 -fno-cse-follow-jumps \
-	-Wno-array-bounds
+	-mno-explicit-relocs -msmall-data-limit=0 -fno-cse-follow-jumps
 
 # toolchain probe: GCC or clang for a system and a machine we know, 64-bit
 # and little-endian, with musttail; not Intel's clang, which was never tried
@@ -222,6 +220,8 @@ endif
 # Stencils (ljit_s_*.c) never inherit user CFLAGS: they are compiled with
 # these fixed flags (always -O2, even in test builds) plus the -D/-U/-I
 # flags of the core, so they see the same structure layouts.
+# (no-array-bounds: tier 2's constants are up to three words behind a hole
+# declared as a TValue)
 STENCIL_CFLAGS= -std=gnu99 -O2 -fno-pic -fno-pie \
 	$(JIT_SFLAGS_$(JIT_CC)$(JIT_ARCH)) -ffunction-sections -fno-lto \
 	-fno-asynchronous-unwind-tables -fno-unwind-tables \
@@ -230,7 +230,7 @@ STENCIL_CFLAGS= -std=gnu99 -O2 -fno-pic -fno-pie \
 	-fno-semantic-interposition -fno-exceptions -fno-strict-aliasing \
 	-fno-tree-vectorize -fno-math-errno -falign-functions=1 \
 	-falign-loops=1 -mtune=generic $(STENCIL_CFLAGS_$(if $(CLANG),clang,gcc)) \
-	-Wall -Wextra -Wno-unused-parameter -Werror=attributes
+	-Wall -Wextra -Wno-unused-parameter -Wno-array-bounds -Werror=attributes
 STENCIL_CFLAGS_gcc= -fno-ipa-icf -falign-jumps=1 -falign-labels=1 \
 	-fno-reorder-blocks-and-partition
 # (a mutant may read through NULL: clang would drop the guard's test)
