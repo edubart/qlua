@@ -152,6 +152,8 @@ static void locals (TR *R, uint64_t *b, int c, int pc) {
     if (luaJ_mutated("t2.virt.local")) return;
     for (i = 0; i < p->sizelocvars && p->locvars[i].startpc <= pc - x->start; i++)
       if (pc - x->start < p->locvars[i].endpc) { SETBIT(b, x->off + n); n++; }
+    for (i = 2; i <= x->va - p->numparams && !luaJ_mutated("t2.varg.live"); i++)
+      SETBIT(b, x->off - i);  /* its extra arguments */
     if (c == 0) return;
     pc = x->callpc; c = x->parent;
   }
@@ -183,6 +185,11 @@ static int reads (TR *R, int pc, int *lo, int *hi) {
     *lo = GETARG_B(i); *hi = *lo + GETARG_C(i);
     return -1;
   }
+  if (ISVARG(R, pc)) {
+    int to, n;
+    *lo = vargs(R, pc, &to, &n); *hi = *lo + hasvargs(R, pc);
+    return -1;
+  }
   switch (op) {
     case OP_CALL: case OP_TAILCALL: case OP_RETURN: case OP_CONCAT:
       if (op == OP_CONCAT || GETARG_B(i) != 0)
@@ -207,7 +214,7 @@ static int escapes (TR *R, int pc) {
   for (n = 0; n < 60 && inr(R, q); n++) {
     Instruction i = R->code[q];
     OpCode op = GET_OPCODE(i);
-    int a = GETARG_A(i), lo, hi, m, next = q + 1;
+    int a = GETARG_A(i), lo, hi, m, next = q + 1, was = s;
     if (R->retto[q] >= 0) {
       if (op != OP_MOVE || s != GETARG_B(i)) return 0;
       s = a; q = R->retto[q]; continue;
@@ -231,7 +238,8 @@ static int escapes (TR *R, int pc) {
     else if (testTMode(op) || op == OP_FORLOOP || op == OP_FORPREP ||
              op == OP_TFORPREP || op == OP_TFORCALL || op == OP_TFORLOOP ||
              op == OP_LFALSESKIP) return 0;
-    if (next <= q) return 0;
+    wrslots(R, q, &lo, &hi);
+    if (next <= q || (s == was && s >= lo && s < hi)) return 0;  /* (or it is gone) */
     q = next;
   }
   return 0;
@@ -369,8 +377,8 @@ static int liveness (TR *R) {
                                       marks them, as in 'local q = 1, r, f()') */
       if (R->retto[pc] < 0 && pc - CT(R, pc)->start < CT(R, pc)->n && !isret)
         locals(R, b, R->ctxof[pc], pc);
-      for (j = CT(R, pc)->off + CT(R, pc)->p->maxstacksize; j < R->nf; j++)
-        CLRBIT(b, j);  /* (above its frame) */
+      for (j = CT(R, pc)->off + CT(R, pc)->p->maxstacksize + CT(R, pc)->va;
+           j < R->nf; j++) CLRBIT(b, j);  /* (above its frame) */
       if (capof != R->ctxof[pc]) {
         memset(cap, 0, sizeof(cap));
         captured(R, cap, capof = R->ctxof[pc]);
@@ -517,7 +525,7 @@ static int real (TR *R, int k) {
       R->cur[s] = (State)(s == first ? TY_TAB : COPYOF(first));
       R->facts[s] = 0;
     }
-  onlyfns(R);  /* (no other code ran) */
+  keyset(R, NULL, 0);  /* (no other code ran) */
   R->cur[ROOM(R)] = 0;
   return 1;
 }
@@ -742,7 +750,7 @@ static int lowvirt (TR *R, int pc) {
     R->cur[a] = VT(k);
     return fall(R, pc + 2);
   }
-  if (R->retto[pc] >= 0 || op == OP_MOVE || R->inl[pc]) return -1;
+  if (R->retto[pc] >= 0 || op == OP_MOVE || R->inl[pc] || ISVARG(R, pc)) return -1;
   if (R->nv == 0) return -1;
   if ((op == OP_SETFIELD || op == OP_SETI || op == OP_SETLIST || op == OP_TEST)
       && ISVT(R->cur[a])) {

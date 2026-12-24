@@ -305,11 +305,16 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
   memcpy(A, B, NVAL * sizeof(Val)); memset(wr, 0, 256);
 #define SET(s,v)	(A[s] = (v), wr[s] = 1)
   if (testAMode(op) && op != OP_FORPREP && op != OP_FORLOOP &&
-      op != OP_TFORLOOP && op != OP_TESTSET && !R->inl[K->pc])
+      op != OP_TFORLOOP && op != OP_TESTSET && !R->inl[K->pc] &&
+      !ISVARG(R, K->pc))
     SET(a, vnew(K->pc, a));
   if (R->inl[K->pc] && op != OP_SELF && op != OP_GETFIELD &&
-      op != OP_SETFIELD && op != OP_CALL && op != OP_TAILCALL) {
+      op != OP_SETFIELD && op != OP_CALL && op != OP_TAILCALL && op != OP_TFORCALL) {
     ckoper(K, B, A, wr); return;
+  }
+  if (R->inl[K->pc] && op == OP_TFORCALL) {  /* function, state, control */
+    SET(a + 3, B[a]); SET(a + 4, B[a + 1]); SET(a + 5, B[a + 3]);
+    return;
   }
   if (R->inl[K->pc] && ISMM(&R->ctx[R->inl[K->pc]])) {  /* function, object, key */
     s = R->ctx[R->inl[K->pc]].off;
@@ -324,8 +329,20 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
   switch (op) {
     case OP_TAILCALL:  /* (inlined) function and arguments */
       for (s = 0; R->inl[K->pc] && s < b; s++)
-        SET(R->ctx[R->inl[K->pc]].off - 1 + s, B[a + s]);
+        SET(FUN0(&R->ctx[R->inl[K->pc]]) + s, B[a + s]);
       break;
+    case OP_VARARG: case OP_VARARGPREP: if (!up) {
+      const Ctx *x = CT(R, K->pc);
+      int pre = (op == OP_VARARGPREP), n = pre ? x->p->numparams + 1 : c - 1;
+      int from = x->off - (pre ? x->va + 1 : x->va - x->p->numparams);
+      for (s = 0; s < n; s++)
+        SET((pre ? x->off - 1 : a) + s,
+            pre || s < x->va - 1 - x->p->numparams ? B[from + s] : V_NIL);
+      for (s = 1; pre && s < n; s++) SET(from + s, V_NIL);
+      if (pre) SET(x->off - 1 + n, V_NIL);
+      break;
+    }
+    /* FALLTHROUGH */
     case OP_MOVE: A[a] = B[b]; break;
     case OP_LOADI: A[a] = vint(GETARG_sBx(i)); break;
     case OP_LOADF: A[a] = vflt(cast_num(GETARG_sBx(i))); break;
@@ -411,6 +428,9 @@ static uintptr_t cklay (TR *R, int i, const Val *L) {
 /* the slot of L->top before 'pc', if this comes after a builtin whose call was
    open and takes all values up to there; else 0 */
 static int cktopat (TR *R, int pc) {
+  Instruction i = pc > R->h ? R->code[pc - 1] : 0;
+  if (pc > R->h && ISVARG(R, pc - 1))
+    return R->open[pc - 1] ? GETARG_A(i) + GETARG_C(i) - 1 : 0;
   return (pc > R->h && R->open[pc - 1] &&
           GET_OPCODE(R->code[pc - 1]) == OP_CALL) ? GETARG_A(R->code[pc - 1]) + 1 : 0;
 }
@@ -588,7 +608,7 @@ static int ckbuiltin (Ck *K, CkSt *S) {
   if (m == MO_SETMT) {
     int k = ckvt(R, x);
     if (c != 1) A[0] = x;
-    else A[0] = S->L[2][a] = S->mem[a];  /* (nor of this one) */
+    else A[0] = S->L[2][a] = k >= 0 ? B[-1] : S->mem[a];  /* (nor of this) */
     if (k >= 0 && S->L[0][CNT(k)] <= 0xff) {
       S->L[1][VMETA(&R->vo[k])] = B[1];
       S->L[1][CNT(k)] = S->L[0][CNT(k)] | 0x100;
@@ -665,7 +685,8 @@ static void cknext (Ck *K, CkSt *S, int m) {
      R->code[K->pc])], ckups(K, k)), "upvalues not checked", k);
   k = R->ctxof[K->pc];  /* (still, after this instruction) */
   ck(R->ctxof[to] != k || R->ctx[k].nups == 0 ||
-     knownfn(S, S->L[0][R->ctx[k].off - 1], ckups(K, k)), "upvalues forgotten", k);
+     knownfn(S, S->L[0][GET_OPCODE(R->code[K->pc]) == OP_VARARGPREP ?
+       FUN0(&R->ctx[k]) : R->ctx[k].off - 1], ckups(K, k)), "upvalues forgotten", k);
   n = succs(R, K->pc + S->two, t);
   if (S->skip) t[0] = K->pc + 1;
   for (k = 0; k < n && t[k] != to; ) k++;
@@ -1398,9 +1419,11 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(ra == a && builtin(R, K->pc, 0) == (nm[7] == 'i' ? MO_MIN : MO_MAX),
        "another function", ra);
     S->mix = 1; ckbuiltin(K, S);
-    ck(S->mem[a + 1] == B[a + 1] && S->mem[a + 2] == B[a + 2], "operand", a);
+    x = a + GETARG_B(R->code[K->pc]);
+    ck(nm[9] ? rb == (int)x : x == (Val)a + 3, "number of operands", a);
+    for (s = a + 1; s < (int)x; s++) ck(S->mem[s] == B[s], "operand", s);
     S->mem[a] = S->L[1][a];
-    if (a + 3 < R->nr) S->mem[a + 3] = S->L[1][a + 3];
+    if (s < R->nr) S->mem[s] = S->L[1][s];
   }
   else if (IS("tr_noclose")) ck(op == OP_CLOSE && ra == a, "closes", ra);
   else if (IS("tr_setfn")) {
