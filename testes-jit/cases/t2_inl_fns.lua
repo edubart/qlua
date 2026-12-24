@@ -1,4 +1,4 @@
--- decide: rejected 17;
+-- decide: rejected 16;
 -- tier 2: several functions at one call: all of them are inlined, each entered
 -- when the function is a closure of its Proto (point t2.call.isfn), learned from
 -- failed guards or from the classes of the objects in an array; and the
