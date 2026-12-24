@@ -64,3 +64,8 @@ local calls = 0
 debug.sethook(function () calls = calls + 1 end, "c") t = rnd(20) table.sort(t, less) debug.sethook() print(show(t), calls)
 t = rnd(20) local on = 0
 table.sort(t, function (a, b) on = on + 1 if on == 10 then debug.sethook(function () calls = calls + 1 end, "l") end return a < b end) debug.sethook() print(show(t), calls)
+-- nothing to sort: neither the order function nor the items matter
+for _, t in ipairs{{}, {{}}, setmetatable({}, {__len = function () return 1 end})} do
+  print(pcall(table.sort, t), pcall(table.sort, t, error), pcall(table.sort, t, nil, 1), pcall(table.sort, t, 5))
+end
+print(pcall(table.sort, {n = 1}, error), pcall(table.sort, {1, 2}, 5))

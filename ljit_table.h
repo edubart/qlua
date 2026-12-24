@@ -253,7 +253,8 @@ static int fast_sort (lua_State *L) {
       hvalue(t)->metatable == NULL) {
     Table *h = hvalue(t);
     lua_Unsigned n = luaH_getn(L, h), i;
-    if (n > 1 && n <= h->asize && n < cast_uint(INT_MAX)) {
+    if (n <= 1) return 0;
+    if (n <= h->asize && n < cast_uint(INT_MAX)) {
       int type = itemtag(1), strs = (novariant(type) == LUA_TSTRING);
       for (i = 2; i <= n; i++)
         if (strs ? novariant(itemtag(i)) != LUA_TSTRING : itemtag(i) != type)
@@ -267,10 +268,14 @@ static int fast_sort (lua_State *L) {
     }
   }
   else if (lua_isfunction(L, 2)) {
-    lua_Integer n = aux_getn(L, 1, TAB_RW);
-    luaL_argcheck(L, n < INT_MAX, 1, "array too big");
-    lua_settop(L, S_Y);
-    if (n > 1) sortcalls(L, 1, (IdxT)n, 0);
+    lua_Integer n = (ttistable(t) && hvalue(t)->metatable == NULL)
+                    ? l_castU2S(luaH_getn(L, hvalue(t)))
+                    : aux_getn(L, 1, TAB_RW);
+    if (n > 1) {
+      luaL_argcheck(L, n < INT_MAX, 1, "array too big");
+      lua_settop(L, S_Y);
+      sortcalls(L, 1, (IdxT)n, 0);
+    }
     return 0;
   }
   return sort(L);
