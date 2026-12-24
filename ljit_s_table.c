@@ -647,12 +647,11 @@ JIT_STENCIL_STRAIGHT(SELF) {
 /*
 ** OP_LEN.  Strings inline; a table without __len (no metatable, or the
 ** absence cached in its flags) inline when luaH_getn would answer from
-** the vicinity of its length hint: t[hint] present and t[hint+1] (or
-** t[hint+2], which moves the hint by one, as luaH_getn does) the first
-** empty array slot; or when the array is full (hint at its end) or has
-** size 0, and there is no hash part; or when t[hint] (t[1] for hint 0) is
-** empty and is t[1] or follows a present item, as after the last item of a
-** stack or queue was removed.  Everything else goes to luaV_objlen.
+** the vicinity of its length hint (1 for 0), and leaves the same hint: t[hint]
+** present and t[hint+1] or t[hint+2] the first empty array slot, or the end
+** of the array if there is no hash part; or t[hint] empty and t[1] or after a
+** present item, as after the last item of a stack or queue was removed.
+** Everything else goes to luaV_objlen.
 */
 JIT_STENCIL(LEN) {
   TValue *rb = JIT_vRB;
@@ -667,29 +666,33 @@ JIT_STENCIL(LEN) {
            its own byte 0 there, an empty tag */
         const lu_byte *tags = cast(lu_byte*, h->array) + sizeof(unsigned) - 1;
         k = *lenhint(h);
+       again:
         if (jit_likely(k < asize) &&
             jit_likely(!tagisempty(tags[k]) || JIT_MUTATED("t1.len.present"))) {
           if (jit_likely(tagisempty(tags[k + 1])) || JIT_MUTATED("t1.len.next"))
             goto done;
-          if (k + 1 < asize &&
-              (tagisempty(tags[k + 2]) || JIT_MUTATED("t1.len.next2")))
-            { k++; goto hint; }
-        }
-        else if (k == asize && (!tagisempty(tags[k]) ||
-                                JIT_MUTATED("t1.len.full"))) goto full;
-        else {
-          k += (k == 0);
-          if ((tagisempty(tags[k]) || JIT_MUTATED("t1.len.empty")) &&
-              (k == 1 || !tagisempty(tags[k - 1]) || JIT_MUTATED("t1.len.prev"))) {
-            k--;
-           hint:
-            *lenhint(h) = (unsigned)k;
-            goto done;
+          k++;
+          if (jit_likely(k < asize)) {
+            if (tagisempty(tags[k + 1]) || JIT_MUTATED("t1.len.next2")) goto hint;
+            goto slow;
           }
+          *lenhint(h) = (unsigned)k;
         }
-        goto slow;
+        else if (k < asize || (tagisempty(tags[k]) &&
+                               !JIT_MUTATED("t1.len.full"))) {
+          if (k == 0 && !tagisempty(tags[1])) {
+            *lenhint(h) = 1; k = 1;
+            goto again;
+          }
+          k -= (k > 0);
+          if (k > 0 && tagisempty(tags[k]) && !JIT_MUTATED("t1.len.prev"))
+            goto slow;
+         hint:
+          *lenhint(h) = (unsigned)k;
+          goto done;
+        }
       }
-     full:
+      /* full, or no array part */
       if (jit_unlikely(!isdummy(h)) && !JIT_MUTATED("t1.len.hash")) goto slow;
      done:
       setivalue(JIT_vRA, l_castU2S(k));

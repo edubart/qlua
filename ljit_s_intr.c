@@ -383,7 +383,8 @@ JIT_STENCIL(name) {  \
   TAB_BEGIN("remove")  \
     else if (TAB_NEXT(1)) e = k;  \
     else if (TAB_NEXT(2)) e = k + 1;  \
-    else if (k == asize && (isdummy(h) || JIT_MUTATED("t1.tab.hash"))) e = k;  \
+    else if (k + 1 >= asize && (isdummy(h) || JIT_MUTATED("t1.tab.hash")))  \
+      e = asize;  /* (t[k + 1] is there) */  \
     else goto slow;  \
     if (jit_unlikely(e == 0)) goto slow;  /* (it is t[0]) */  \
     {  \
