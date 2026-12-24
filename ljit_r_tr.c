@@ -3262,6 +3262,7 @@ static void keyset (TR *R, const void *k, int had) {
 
 /* a register-preserving copy of tier 1's code, or the bridge.  (An upvalue
    that is a slot of the running frame may be out of date: the bridge) */
+static int nokept (TR *R);
 static int memop (TR *R, int pc) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
@@ -3314,6 +3315,13 @@ static int memop (TR *R, int pc) {
   if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK))) R->cur[v] = ST_OK;
   for (s = lo; s < hi && s < R->nr; s++) R->cur[s] = 0;
   if (op == OP_SETUPVAL) forgetupv(R);
+  if (op == OP_CALL && (st == JIT_ST_tm_CALL__tinsert ||
+       st == JIT_ST_tm_CALL__tremove || st == JIT_ST_tm_CALL__tremove0) &&
+      !luaJ_mutated("t2.tab.items")) {  /* another item, or none */
+    noitems(R, -1); forget(R, R->itemf);
+    if (R->cend) R->cur[CARRY(R)] = R->cur[CARRY(R) + 1] = 0;
+    if (!nokept(R)) return 0;
+  }
   if (op == OP_LEN) R->cur[a] = TY_INT;
   if (ints)
     R->cur[a] = R->cur[a + 1] = R->cur[a + 2] = TY_INT;
