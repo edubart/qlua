@@ -333,6 +333,8 @@ typedef struct TR {
   int narr;                       /* NARR, or 0: no loop here can use them */
   short arrof[NARR];              /* a slot, or -1 */
   int *lend;                      /* of a loop's start: see 'loops' */
+  Facts *want;                    /* of it: see 'lacks' */
+  int again;
   int *lhead;                     /* of it: where an iteration starts, for
                                      'ipairs' the TFORCALL */
   unsigned w;                     /* (MARK) weight of the current node */
@@ -1666,12 +1668,39 @@ static int knowsmore (TR *R, const State *s, int n) {
   return 0;
 }
 
+/* An iteration of loop 'h' that is not a steady one ends: does it lack the check
+   of a method, of an object that stays in its slot, that others made ('want')?
+   Then the next one is not steady either, so that a method called behind a
+   condition is looked up once.  What is wanted has to be known from the start:
+   when it grows, and the steady node 'm' exists, the analysis begins again */
+static int lacks (TR *R, int h, int m) {
+  Facts all = 0, f = 0;
+  int s, i, pc, lo, hi;
+  for (s = 0; s < R->nr; s++) all |= R->facts[s];
+  for (i = 0; i < R->nlayout; i++)
+    if (R->layout[i].ty == LY_METHOD) f |= FACT(i);
+  f &= all & ~R->want[h];
+  if (R->mode == M_ANALYZE && f != 0) {
+    for (s = 0; s < R->nr; s++) {
+      Facts x = R->facts[s] & f;
+      for (pc = R->h; pc < R->vn && x != 0; pc++) {
+        if (!inr(R, pc) || R->loop[pc] != h) continue;
+        wrslots(R, pc, &lo, &hi);
+        if (s >= lo && s < hi) x = 0;
+      }
+      if (x != 0 && m >= 0) R->again = 1;
+      R->want[h] |= x;
+    }
+  }
+  return (R->want[h] & ~all) != 0;
+}
+
 /* the node of 'tpc' for state 's' */
 static int route (TR *R, int tpc, const State *s) {
   int *v = &R->nodeof[(tpc - R->h) * TR_PCNODES], h = R->loop[tpc];
   if (h >= 0 && h == R->loop[R->nodes[R->n].pc] &&
-      (tpc == R->lhead[h] || R->nodes[R->n].steady)) {  /* (only its end jumps
-                                                          there) */
+      (R->nodes[R->n].steady || (tpc == R->lhead[h] && !lacks(R, h, v[1])))) {
+      /* (only its end jumps there) */
     if (v[1] < 0 && R->mode == M_ANALYZE &&
         (tpc != R->lhead[h] || v[0] < 0 || knowsmore(R, s, v[0])) &&
         newnode(R, tpc, 1) >= 0) R->nodes[v[1]].steady = 1;
@@ -4291,6 +4320,8 @@ static int inlloops (TR *R, int pc) {
    the one of its call */
 static void loops (TR *R) {
   int c, pc, q, j;
+  unsigned char *in = (unsigned char *)tmem(R, (size_t)R->maxvn);
+  if (in == NULL) return;
   memset(R->loop, -1, (size_t)R->maxvn * sizeof(int));
   for (c = R->nctx - 1; c >= 0; c--) {  /* (callees first) */
     int lo = c ? R->ctx[c].start : R->h;
@@ -4300,11 +4331,22 @@ static void loops (TR *R) {
       for (j = 0; j < n; j++) {
         int t = k[j], inner = 0;
         if (t > pc || t < lo) continue;
-        for (q = t; q <= pc; q++)
-          inner |= isbridge(R, q) || R->plan[q] == P_NEWT ||
-                   (R->loop[q] >= 0 && R->loop[q] != t) ||
-                   inlloops(R, q);
-        for (q = t; q <= pc && !inner; q++) R->loop[q] = t;
+        in[pc] = 1;
+        for (q = pc; q >= t; q--) {
+          int l[2], m = 1;
+          if (q < pc) {  /* is there a way from here to 'pc'?  (Else the loop
+                            is left: what is there does not count) */
+            l[0] = q + 1;
+            if (!R->inl[q]) m = succs(R, q, l);
+            else if (GET_OPCODE(R->code[q]) == OP_TAILCALL) m = 0;
+            for (in[q] = 0; m > 0; m--)
+              in[q] |= l[m - 1] > q && l[m - 1] <= pc && in[l[m - 1]];
+          }
+          if (in[q]) inner |= isbridge(R, q) || R->plan[q] == P_NEWT ||
+                   (R->loop[q] >= 0 && R->loop[q] != t) || inlloops(R, q);
+        }
+        for (q = t; q <= pc && !inner; q++)
+          if (in[q]) R->loop[q] = t;
         R->lhead[t] = R->ipair[pc] ? pc : t;
         R->ctx[c].loops = 1;
       }
@@ -4710,6 +4752,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->loop = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
   R->lend = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
   R->lhead = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
+  R->want = (Facts *)tmem(R, (size_t)R->maxvn * sizeof(Facts));
   for (pc = 1; pc < NBUILTIN; pc++)
     R->fns[pc] = luaJ_libfn(builtins[pc].lib, builtins[pc].name);
   R->nctx = 1;
@@ -4754,8 +4797,10 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->facts = (Facts *)tmem(R, ns * sizeof(Facts));
   R->creg = (signed char *)tmem(R, ns);
   if (R->why != NULL) goto done;
-  memset(R->nodeof, -1, nb * TR_PCNODES * sizeof(int));
   ant(R);
+ again:
+  memset(R->nodeof, -1, nb * TR_PCNODES * sizeof(int));
+  R->nnodes = R->again = 0;
   if (newnode(R, R->h, 0) < 0) goto done;
   R->nodes[0].dirty = 2;  /* all in memory, unknown */
   if (R->at > R->h) {
@@ -4763,7 +4808,9 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
     R->nodes[R->xn].dirty = 2;
   }
   if (R->nctx > 1) IN(R, 0)[ROOM(R)] = IN(R, R->xn)[ROOM(R)] = ST_ROOM;
-  if (!analyze(R) || !mark(R)) goto done;
+  if (!analyze(R)) goto done;
+  if (R->again) goto again;
+  if (!mark(R)) goto done;
   if ((uint64_t)R->gain * 100 < (uint64_t)R->total * TR_MINGAIN ||
       R->gain == 0) {
     R->why = R->gain ? "too little in registers" : "nothing in registers";
