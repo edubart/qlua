@@ -3395,7 +3395,8 @@ static int addkey (TR *R, int pc, int a, int b) {
    the slot is needed */
 static int lowmove (TR *R, int pc, int a, int b) {
   if (R->mode == M_MARK && srcof(R, b) != a && inreg(R, b)) R->gain += R->w;
-  return copyslot(R, a, b) && tohome(R, a) &&
+  return copyslot(R, a, b) &&
+         (GET_OPCODE(R->code[pc]) != OP_MOVE || tohome(R, a)) &&
          fall(R, tgt(R, pc, JIT_HOLE_CONT));
 }
 
