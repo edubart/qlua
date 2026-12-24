@@ -145,6 +145,7 @@ typedef struct TRVer {
   struct TRGuard *guards;
   struct VTpl *tpls;
   int nfb;
+  int noidea;          /* the type of operands of which nothing is known */
   TRFb fb[1];          /* [nfb]: its facts */
 } TRVer;
 
@@ -1089,7 +1090,7 @@ static int guessn_ (TR *R, int pc, int s) {
   ty = tagtype(v);
   if (ty != TY_UNK) return ty;
   if (v != NULL && ttisstring(v)) return TY_ANY;
-  switch (GET_OPCODE(R->code[pc])) {  /* no idea: wrong at most once */
+  switch (GET_OPCODE(R->code[pc])) {  /* no idea ('newver' learns) */
     case OP_DIV: case OP_DIVK: return TY_FLT;
     case OP_EQ: case OP_EQK: case OP_EQI: return TY_ANY;
     case OP_GETTABLE:  /* (a table without an array part has other keys) */
@@ -1097,7 +1098,11 @@ static int guessn_ (TR *R, int pc, int s) {
       return (v != NULL && ttistable(v) && hvalue(v)->asize == 0 &&
               !isdummy(hvalue(v))) ? TY_ANY : TY_INT;
     case OP_ADDK: case OP_SUBK: case OP_MULK:
-      return ttisfloat(&KT(R, pc)[GETARG_C(R->code[pc])]) ? TY_FLT : TY_INT;
+      if (ttisfloat(&KT(R, pc)[GETARG_C(R->code[pc])])) return TY_FLT;
+      /* FALLTHROUGH */
+    case OP_ADDI: case OP_ADD: case OP_SUB: case OP_MUL: case OP_UNM:
+    case OP_LT: case OP_LE: case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
+      return R->v->noidea ? R->v->noidea : TY_INT;
     default: return TY_INT;
   }
 }
@@ -7403,12 +7408,11 @@ static void freever (struct JitState *js, TRVer *v) {
   free(v);
 }
 
-/* did a load see integers and floats by turns?  (Where nearly every entry
+/* did a check see integers and floats by turns?  (Where nearly every entry
    failed, the type may have changed for good, as in fields that begin with
    0; where few did, there is no new version at all) */
 static int byturns (const TRGuard *g) {
-  uint64_t n = g->n, e = g->r->nentry - g->n0;
-  return (g->ty == TY_INT || g->ty == TY_FLT) && 3 * n < 2 * e;
+  return 8 * (uint64_t)g->n < 7 * (uint64_t)(g->r->nentry - g->n0);
 }
 
 
@@ -7423,7 +7427,7 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
   TRFb *f;
   if (v == NULL || g == NULL) return v;
   memcpy(v->fb, g->v->fb, (size_t)n * sizeof(TRFb));
-  v->nfb = n;
+  v->nfb = n; v->noidea = g->v->noidea;
   if (ty == FB_FN) {  /* a call: one more function, unless that did not help */
     int k = 0;
     for (f = v->fb; f < v->fb + n; f++)
@@ -7449,6 +7453,9 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
       ty = findfact(v, g->p, g->pc, g->slot, 5) ? TY_ANY : FB_HASH;
     f = &v->fb[v->nfb++];
     f->p = g->p; f->pc = g->pc; f->slot = (short)g->slot; f->ty = (short)ty;
+    if (f->slot >= 1 << 10 &&  /* an operand: what 'guessn_' takes the next for */
+        (ty == TY_FLT || ty == TY_NUM || (ty == TY_INT && v->noidea)))
+      v->noidea = (ty == TY_FLT && v->noidea == 0) ? TY_FLT : TY_NUM;
   }
   else {
     if (f->ty == ty && ty < FB_NOHOIST && !luaJ_mutated("t2.ver.any"))
@@ -7743,7 +7750,7 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
        tagtype(g->fslot < g->nr ? s2v(ci->func.p + 1 + g->fslot)
                : clLvalue(s2v(ci->func.p))->upvals[g->fslot - g->nr]->v.p);
   if ((g->hoist == 4 && numthere(ci, g)) ||
-      (ty + g->ty == TY_INT + TY_FLT && byturns(g))) ty = TY_NUM;
+      ((ty == TY_INT || ty == TY_FLT) && ty != g->ty && byturns(g))) ty = TY_NUM;
   if (g->fn != NULL) {
     const TValue *v = s2v(ci->func.p + 1 + g->fslot);
     if (ttisLclosure(v)) {
