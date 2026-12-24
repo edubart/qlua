@@ -397,11 +397,15 @@ static void ckkept (Ck *K, const CkSt *S, const Val *B, Val *A, int notab) {
   const void *key = (op == OP_GETFIELD || op == OP_GETTABUP || SETSFIELD(i))
                     ? fieldkey(CT(R, K->pc)->p, i) : NULL;
   if (R->nkept == 0) return;
-  if (plain && up && (A[a] == vnew(K->pc, a) ||  /* (numbers: 'ckupslot') */
-      (op == OP_GETUPVAL && desttype(R, K->pc, a) % TY_TAB == 0))) {
+  if (plain && up && (op == OP_GETUPVAL || A[a] == vnew(K->pc, a))) {
     const Layout *y = ckhas(K, S, B[CT(R, K->pc)->off - 1], LY_IS);
     Val x = ckupv(y ? ckclosure(y->key) : B[CT(R, K->pc)->off - 1], (uint32_t)GETARG_B(i));
-    A[a] = (op == OP_GETUPVAL) ? x : ckload(key, x, 0);
+    int own = A[a] == vnew(K->pc, a) || desttype(R, K->pc, a) % TY_TAB == 0;
+    for (k = 0; k < R->nkept && !own; k++) {  /* (else a number of 'ckupslot') */
+      ckkeptis(R, A, NULL, k);
+      own = A[KEPT(R) + k] == x && R->kept[k].h == R->loop[K->pc] && R->same[K->pc];
+    }
+    if (own) A[a] = (op == OP_GETUPVAL) ? x : ckload(key, x, 0);
   }
   else if (plain && plan != P_BRIDGE && A[a] == vnew(K->pc, a) &&
       (op == OP_GETFIELD || (op == OP_GETTABUP && !R->ctxof[K->pc]) ||
