@@ -19,6 +19,8 @@
 **     I5 op= slot RA
 **   t2_ishl, t2_ishr, t2_isar _<d>  Id << A, Id >> A (sar: with the sign)
 **   t2_idivk, t2_imodk _<d>  Id // k, Id % k
+**   t2_iop_fdiv_<d>_<s|m>, t2_ifdivk_<d>, t2_ifdivp_<d>  math.floor(Id / s): by a
+**     register or slot, the constant k, 2^A (X0 when the result is no integer)
 **   t2_fmov, t2_imov _<d>_<s|k>, t2_fneg, t2_ineg _<d>, t2_fcvt_<d>_<i>
 **   t2_ftoi_5_7  I5 = F7, which has an integer value (else X0)
 **   t2_ffloor, t2_fceil _<d>_7  Id = the integer below or above F7
@@ -230,6 +232,47 @@ T2_STENCIL(f##nm##_##d##_7) {  \
   T2_GOTO(X0); }
 #define FROUND_D(x,d)	FROUND(floor, x, d, >, --) FROUND(ceil, x, d, <, ++)
 T2_ID(FROUND_D, x)
+
+/* math.floor(x / y) of two integers.  The integer quotient is the same as the
+   floor of the rounded one when 0 < y and -2^53 <= x < 2^53.  For y <= 2^53 both
+   are exact as floats, and if x/y is below an integer q it is so by 1/y or more,
+   while half a unit in the last place below q is q * 2^-54 at most, and
+   y * q <= x + y - 1 < 2^54 (q > 0; for q < 0, |q| * 2^-53, and y * |q| < |x|);
+   so no quotient is rounded to an integer above it.  For y > 2^53, which is at
+   least 2^53 as a float, both are 0 (x >= 0) or -1.  Else, with floats */
+#define FDIV_BITS	((lua_Unsigned)1 << 53)
+#define FDIVX(x)  \
+  jit_likely(l_castS2U(x) + FDIV_BITS < 2 * FDIV_BITS || JIT_MUTATED("t2.fdiv.x"))
+#define FDIVY(y)  \
+  jit_likely((y) > 0 || JIT_MUTATED("t2.fdiv.y"))
+#define FDIV(nm,d,y,test,quick)  \
+T2_STENCIL(nm) {  \
+  lua_Integer x_ = I(d), y_ = (y), n_;  \
+  if (test) { quick; }  \
+  else {  \
+    register lua_Number q_ __asm__("xmm8") = JIT_I2DT(x_);  \
+    q_ /= cast_num(y_);  \
+    JIT_F2IGO(n_, q_, out);  \
+    if (cast_num(n_) > q_) n_--;  \
+  }  \
+  I(d) = n_; T2_NEXT();  \
+ out: ;  \
+  T2_GOTO(X0); }
+/* (a division of 32 bits is faster on older CPUs) */
+#define FDIV_QUICK  \
+  if (jit_likely((l_castS2U(x_ | y_) >> 32) == 0))  \
+    n_ = (lua_Integer)((uint32_t)x_ / (uint32_t)y_);  \
+  else if (jit_likely(x_ >= 0) || JIT_MUTATED("t2.fdiv.neg")) n_ = x_ / y_;  \
+  else n_ = ~(~x_ / y_);  /* (the remainder comes later than the quotient) */
+#define FDIV_DS(x,d,s)  \
+FDIV(iop_fdiv_##d##_##s, d, I(s), FDIVX(x_) && FDIVY(y_), FDIV_QUICK)
+#define FDIV_D(x,d)  T2_IS(FDIV_DS, x, d)  \
+FDIV(ifdivk_##d, d, l_castU2S(T2_KP[2]), FDIVX(x_),  \
+     n_ = l_castU2S(t2_idivk(x_, T2_KP)))  \
+FDIV(ifdivp_##d, d, (lua_Integer)1 << (JIT_U32(A) & 63), FDIVX(x_),  \
+     n_ = JIT_SHIFTK(sar, >>, x_, A))
+T2_ID(FDIV_D, x)
+FDIV(iop_fdiv_5_m, 5, ivalue(JIT_vRA), FDIVX(x_) && FDIVY(y_), FDIV_QUICK)
 
 /* I5 = F7 as an integer (X0 when it is none) */
 T2_STENCIL(ftoi_5_7) {
