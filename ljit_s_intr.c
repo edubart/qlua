@@ -686,7 +686,8 @@ JIT_STENCIL(name) {  \
 #define UNPACKL		PUSHED(if (n == 0) setivalue(s2v(top), e))  /* ('luaL_len') */
 UNPACK(CALL__unpack1, 1, UNPACKN, UNPACKL)
 UNPACK(CALL__unpack2, UNPACKI(y, 0), UNPACKN, UNPACKL)
-UNPACK(CALL__unpack3, UNPACKI(y, 0), e = UNPACKI(z, LUA_MAXINTEGER);, )
+/* (the library asks for the length here too, which moves the hint) */
+UNPACK(CALL__unpack3, UNPACKI(y, 0), UNPACKN e = UNPACKI(z, LUA_MAXINTEGER);, )
 
 /* string.byte(x, y [, z]) */
 #define BYTES(name,last)  \
