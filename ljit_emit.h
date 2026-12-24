@@ -263,6 +263,7 @@ typedef struct JitPcInfo {
 ** 'next', which depends on the hash seed anyway.  A second template, 'more',
 ** also has the keys that most tables get later ('latekey').
 */
+#define MAXLATE	256	/* that many copies are looked at */
 typedef struct JitTpl {
   struct JitTpl *next;  /* others of the same prototype */
   struct JitTpl *more;  /* NULL, or the one to use instead */
@@ -271,6 +272,7 @@ typedef struct JitTpl {
   unsigned total;       /* of all blocks */
   unsigned nhead;       /* bytes before the nodes ('lastfree', ltable.c) */
   unsigned made, late;  /* copies; those that got a new key: 'latekey' */
+  unsigned seen;        /* 'made' at the last of these */
   Table t;              /* (no object: not known to the collector) */
 } JitTpl;
 
