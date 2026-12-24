@@ -101,8 +101,14 @@ CallInfo *luaJ_h_tforframe (lua_State *L, CallInfo *ci, StkId func,
 
 /* the metamethod called for the current instruction of L->ci returned */
 static void mmfinish (lua_State *L) {
+  CallInfo *ci = L->ci;
+  const Instruction *pc = ci->u.l.savedpc - 1;
   if (!luaJ_mutated("t1.mm.uncount")) L->nCcalls--;
-  luaV_finishOp(L);  /* (nothing for a TFORCALL) */
+  if (GET_OPCODE(*pc) == OP_MMBIN) {  /* the usual one, inline */
+    L->top.p--;
+    setobjs2s(L, ci->func.p + 1 + GETARG_A(pc[-1]), L->top.p);
+  }
+  else luaV_finishOp(L);  /* (nothing for a TFORCALL) */
 }
 
 /* the same in compiled code */
