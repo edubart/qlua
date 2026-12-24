@@ -1097,7 +1097,8 @@ static int builtin_ (TR *R, int pc, int depth) {
     return (findfb(R, pc, GETARG_A(i) + 1, 4) == NULL && GETARG_C(i) == 2 &&
             (v = specval(R, pc, GETARG_A(i) + 1, depth, &ty)) != NULL &&
             ttisstring(v)) ? (n == 2 ? MO_BYTE : MO_SUB) : MO_NONE;
-  fn = luaJ_intr_cfn(st);
+  fn = (st == JIT_ST_CALL__itype) ? NULL  /* (of any function named 'type') */
+                                  : luaJ_intr_cfn(st);
   if (fn == NULL && (v = specval(R, pc, GETARG_A(i), depth, &ty)) != NULL &&
       ttislcf(v)) fn = fvalue(v);
   for (m = NBUILTIN - 1; m > MO_NONE; m--)
