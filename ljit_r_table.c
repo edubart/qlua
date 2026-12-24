@@ -63,49 +63,20 @@ static void clearnodes (Table *t, unsigned head) {
 }
 
 /* has every node of a small hash part (without 'lastfree') a value, and
-   none a key that an array part could hold? */
+   none a key that an array part could hold?  Two or more have to be strings:
+   the order of others would be seen to differ from that of the stock functions,
+   which put all nodes in again; that of strings depends on the hash seed. */
 static int hashfull (const Table *t) {
   int i;
   if (t->lsizenode >= 3) return 0;  /* (not worth the time) */
   for (i = 0; i < (int)sizenode(t); i++) {
     const Node *n = gnode(t, i);
     if (!ok("free", !isempty(gval(n))) ||
-        !ok("intkey", !(keyisinteger(n) && keyival(n) > 0))) return 0;
-  }
-  return 1;
-}
-
-/* would the strings of a full hash part, put in again one after the other
-   ('reinserthash', ltable.c), come to the nodes they have?  (All but the last
-   are at their main positions, and the last gets what is left.) */
-static int hashstays (const Table *t) {
-  int i;
-  for (i = 0; i < (int)sizenode(t) - 1; i++) {
-    const Node *n = gnode(t, i);
-    if (!keyisshrstr(n) ||
-        !ok("place", lmod(keystrval(n)->hash, sizenode(t)) == (unsigned)i))
+        !ok("intkey", keyisshrstr(n) || (t->lsizenode == 0 &&
+                                         !(keyisinteger(n) && keyival(n) > 0))))
       return 0;
   }
   return 1;
-}
-
-/* put them in again */
-static __attribute__((noinline)) void reinsert (lua_State *L, Table *t) {
-  Node old[4];  /* ('hashfull') */
-  unsigned j, size = sizenode(t);
-  memcpy(old, t->node, size * sizeof(Node));
-  if (size == 2 && keyisshrstr(old) && (keystrval(old)->hash & 1)) {
-    /* its place is that of the other, which gets what is left */
-    t->node[0] = old[1]; gnext(t->node) = 0;
-    t->node[1] = old[0]; gnext(t->node + 1) = -1;
-    return;
-  }
-  clearnodes(t, 0);
-  for (j = 0; j < size; j++) {
-    TValue k;
-    getnodekey(L, &k, &old[j]);
-    luaH_set(L, t, &k, gval(&old[j]));
-  }
 }
 
 /* do all 'n' tags stand for values?  (Eight at a time: with the lower half
@@ -131,9 +102,8 @@ static __attribute__((noinline, hot)) int manyfull (const lu_byte *tag,
 ** keys.  Keys 1 to n + 1 being all there, 'computesizes' would choose the
 ** smallest power of 2 that holds them, and a hash part of the size it has
 ** ('hashfull').  Allocates and frees as 'luaH_resize' (ltable.c) does,
-** but for a new hash part that would be equal to the old one ('hashstays').
-** Returns 0, having done nothing, in any other case.  'region': 0 in
-** tier 1; 1 if no node may move, else 2.
+** but for a new hash part: the old one stays, with every node in its place.
+** Returns 0, having done nothing, in any other case.  'region': 0 in tier 1.
 */
 __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
     const TValue *o, lua_Integer key, const TValue *v, int region) {
@@ -158,8 +128,6 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
   else for (i = 0; i < n; i++)
     if (!ok("hole", !tagisempty(*getArrTag(t, i)))) return 0;
   size = (n == 0) ? 1u : 2u << (31 - __builtin_clz(n));  /* > n */
-  if (region == 1 && sizenode(t) > 1 && !hashstays(t) &&
-      !luaJ_mutated("t2.grow.node")) return 0;
   /* a region has fewer GC points: tier 1 goes on when one is due */
   if (region && G(L)->GCdebt <= (l_mem)ARRBYTES(size) &&
       !luaJ_mutated("t2.grow.gc")) return 0;
@@ -187,7 +155,6 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
   }
   *lenhint(t) = size / 2u;
   if (n > 0) luaM_freemem(L, old - n, ARRBYTES(n));
-  if (sizenode(t) > 1 && !hashstays(t)) reinsert(L, t);
   obj2arr(t, n, v);
   if (!luaJ_mutated("t1.append.barrier"))
     luaC_barrierback(L, obj2gco(t), v);
