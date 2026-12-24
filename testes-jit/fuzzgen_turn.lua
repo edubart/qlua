@@ -33,6 +33,9 @@ for c = 1, NC do
   for m = 1, 2 do
     p("function C%d:m%d (q) return %s %s %s end", c, m, pick(ex), pick{"+", "-", "*"}, R(3) == 1 and "q" or pick(ex))
   end
+  p("C%d.__add = function (a, b) return C%d.new(a.x + b.x, a.y %s b.y) end", c, c, pick{"+", "-"})
+  p("C%d.__mul = function (a, k) if k == nil then K = K + 1 end return C%d.new(a.x * %s, a.y) end",
+    c, R(4) == 1 and R(NC) or c, pick{"k", "K", "N.a"})
 end
 p "local alt = {function (self, q) return self.x - q end, function (self) return K end}"
 -- what may change, in the loop or between loops
@@ -46,6 +49,9 @@ local function change ()
     ("C%d.z = i"):format(c), ("C%d.__index = C%d"):format(c, R(NC)),
     ("C%d.__newindex = rawset"):format(c), ("C%d.__newindex = nil"):format(c),
     ("C%d.extra = i"):format(c),
+    ("C%d.__add, C%d.__mul = C%d.__mul, C%d.__add"):format(c, c, c, c),
+    ("C%d.__add, C%d.__add = C%d.__add, C%d.__add"):format(c, R(NC), R(NC), c),
+    ("setmetatable(o or t, C%d)"):format(c),
     ("setmetatable(C%d, nil)"):format(c), ("t[i %% 4 + 1] = {C%d.m1}"):format(c), "t[1] = i", "K = i % 5",
     ("pcall(function () C%d.m1 = alt[1] end)"):format(c),
     "pcall(function () K = K + 2 end)", "setmetatable, old = old or setmetatable, setmetatable",
@@ -56,13 +62,18 @@ local NF = R(2, 3)
 for f = 1, NF do
   local a, b = R(NC), R(NC)
   p("local function f%d (n, D, g)", f)
-  p "  local s, last = 0, nil"
+  p("  local s, last, acc = 0, nil, C%d.new(0, 1)", a)
+  p "  local o = acc"
   if R(3) == 1 then p "  for j = 1, 3 do" else p "  do" end
   p(pick{"  for i = 1, n do", "  local i = 0; while i < n do i = i + 1;"})
   p("    local o = %s", pick{("C%d.new(i, %s)"):format(a, pick{"2", "1.5", "i"}), "D.new(i, 2)",
     ("C%d.new(s %% 7, i)"):format(a)})
   for _ = 1, R(1, 3) do
-    p("    s = s + %s", pick{("o:m1(%d)"):format(R(9)), "o:m2(i)", "o.x * o.y", "o.z", "g(i)", "cur(i)", "N.f(i)",
+    if R(3) == 1 then
+      p("    %s", pick{"acc = acc + o", "acc = acc + o * 0.5", "if i % 3 > 0 then acc = o + acc end",
+        "acc = o * 2; s = s + acc:one()", "if o ~= last then acc = acc + o end; s = s % 1000 + acc.x"})
+    end
+    p("    s = s %% 1000003 + %s", pick{"(o + acc).y", "(o * i).x", ("o:m1(%d)"):format(R(9)), "o:m2(i)", "o.x * o.y", "o.z", "g(i)", "cur(i)", "N.f(i)",
       ("C%d.new(1, i):m1(2)"):format(b), "o:one()", "G2.h(i)", ("C%d.m2(o, 3)"):format(b)})
   end
   if R(3) == 1 then p("    if i %% %d == 0 then last = o end", R(2, 9)) end
@@ -70,15 +81,15 @@ for f = 1, NF do
   if R(5) == 1 then p("    %s", change()) end
   p "    s = s % 1000003"
   p "  end end"
-  p "  return s, last and last.x"
+  p "  return s, last and last.x, acc.x"
   p "end"
 end
 p "local fs = {inc, dec, function (x) return x + F end, function (x) return N.a * x end, G2.h}"
 p "for i = 1, 60 do"
 for f = 1, NF do
-  p("  local ok, a, b = pcall(f%d, %d, ({%s})[i %% %d + 1], fs[i // 13 %% #fs + 1])", f, R(5, 40),
+  p("  local ok, a, b, c = pcall(f%d, %d, ({%s})[i %% %d + 1], fs[i // 13 %% #fs + 1])", f, R(5, 40),
     table.concat({"C1", NC > 1 and "C2" or "C1"}, ", "), R(2))
-  p("  if i > 50 or i %% 9 == 0 then print(i, %d, ok, ok and a, ok and b) end", f)
+  p("  if i > 50 or i %% 9 == 0 then print(i, %d, ok, ok and a, ok and b, ok and c) end", f)
 end
 for _ = 1, R(1, 3) do p("  if i %% %d == 0 then %s end", R(5, 25), change()) end
 p "end"
