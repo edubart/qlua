@@ -182,6 +182,13 @@ static int knownfn (const CkSt *S, Val v, uintptr_t fn) {
 #define LAY(l)	(FNLAYOUT + (uintptr_t)(l))
 #define LAYOF(key,ty)	LAY(layoutof(R, 0, (void *)(uintptr_t)(key), ty))
 #define ckisfn(v,fn,s)	ck(knownfn(S, v, LAYOF(fn, 0)), "function not checked", s)
+/* the layout of kind 'ty' that is known of value 'v', or NULL */
+static const Layout *ckhas (Ck *K, const CkSt *S, Val v, int ty) {
+  int i;
+  for (i = 0; i < K->R->nlayout; i++)
+    if (K->R->layout[i].ty == ty && knownfn(S, v, LAY(i))) return &K->R->layout[i];
+  return NULL;
+}
 static Val know (Ck *K, CkSt *S, Val v, int ty, uintptr_t fn) {
   int t = ty ? vtype(S, v) : TY_UNK;
   if (t != TY_UNK && t == ty) return v;
@@ -343,6 +350,9 @@ static void ckhome (Ck *K, Val *A) {
   A[CNT(p)] = A[CNT(k)];
 }
 
+/* a closure that is known by its address */
+static Val ckclosure (const void *cl) { return vop('c', (Val)(uintptr_t)cl, 0); }
+
 /* what upvalue 'n' of the closure 'f' has */
 static Val ckupv (Val f, uint32_t n) { return vop('u', f, (Val)(n + 1) << 2); }
 
@@ -365,7 +375,8 @@ static Val ckfixed (const Val *L, const State *d, uint32_t s) {
    to have it is right if the machine has that value */
 static void ckkeptis (TR *R, Val *L, const State *d, int k) {
   const Kept *v = &R->kept[k];
-  Val b = ckfixed(L, d, v->b);
+  Val b = v->b >> 8 == KCLOSURE >> 8 && v->op == KUPVAL ?
+          ckclosure(R->layout[(v->b & 0xff) - 1].key) : ckfixed(L, d, v->b);
   if (v->op == KUPVAL) b = ckupv(b, v->c);
   L[KEPT(R) + k] = ISSUM(v) ? arithval(v->op == OP_MUL ? '*' : '+', b,
                                        ckfixed(L, d, v->c)) :
@@ -375,7 +386,7 @@ static void ckkeptis (TR *R, Val *L, const State *d, int k) {
 
 /* 'notab': the place of this store to an item had no table.  (SETLIST fills a
    table that is as young as this turn: none of theirs) */
-static void ckkept (Ck *K, const Val *B, Val *A, int notab) {
+static void ckkept (Ck *K, const CkSt *S, const Val *B, Val *A, int notab) {
   TR *R = K->R;
   Instruction i = R->code[K->pc];
   OpCode op = GET_OPCODE(i);
@@ -388,7 +399,8 @@ static void ckkept (Ck *K, const Val *B, Val *A, int notab) {
   if (R->nkept == 0) return;
   if (plain && up && (A[a] == vnew(K->pc, a) ||  /* (numbers: 'ckupslot') */
       (op == OP_GETUPVAL && desttype(R, K->pc, a) % TY_TAB == 0))) {
-    Val x = ckupv(B[CT(R, K->pc)->off - 1], (uint32_t)GETARG_B(i));
+    const Layout *y = ckhas(K, S, B[CT(R, K->pc)->off - 1], LY_IS);
+    Val x = ckupv(y ? ckclosure(y->key) : B[CT(R, K->pc)->off - 1], (uint32_t)GETARG_B(i));
     A[a] = (op == OP_GETUPVAL) ? x : ckload(key, x, 0);
   }
   else if (plain && plan != P_BRIDGE && A[a] == vnew(K->pc, a) &&
@@ -801,13 +813,6 @@ static int ckbuiltin (Ck *K, CkSt *S) {
   return m;
 }
 
-/* the layout of kind 'ty' that is known of value 'v', or NULL */
-static const Layout *ckhas (Ck *K, const CkSt *S, Val v, int ty) {
-  int i;
-  for (i = 0; i < K->R->nlayout; i++)
-    if (K->R->layout[i].ty == ty && knownfn(S, v, LAY(i))) return &K->R->layout[i];
-  return NULL;
-}
 /* a test of a type goes to 'to' */
 static void ckway (Ck *K, const CkSt *S, int to) {
   TR *R = K->R;
@@ -1023,18 +1028,40 @@ static uintptr_t ckget (Ck *K, CkSt *S, const Item *t, int c, uint32_t nc,
   return LAY(layoutcl(K->R, nc, k ? k->key : NULL, cl, LY_GET,
                       (const LClosure *)(uintptr_t)t->pc1));
 }
-/* ... and that the metatable of the virtual table in slot B leads to it; that
-   is a fact about '*x' */
-static uintptr_t ckvmethod (Ck *K, const Item *t, const Val *B, Val *x) {
+/* the value of kind 'ty' about which a check of the metatable 'mt' is, and the kind:
+   the object 'obj' (LY_OF), or, if it is virtual, its metatable (LY_IS) */
+static Val ckmeta (Ck *K, const Val *B, int obj, int *ty) {
+  int k = ckvt(K->R, B[obj]);
+  *ty = k < 0 ? LY_OF : LY_IS;
+  ck(k < 0 || B[CNT(k)] > 0xff, "no metatable", obj);
+  return k < 0 ? B[obj] : B[VMETA(&K->R->vo[k])];
+}
+/* the object whose metatable the instruction asks; the name it looks for */
+static int ckmmobj (Ck *K, const void **key) {
   TR *R = K->R;
   Instruction i = R->code[K->pc];
-  int s = ckvt(R, B[GETARG_B(i)]);
-  *x = B[VMETA(&R->vo[s])];
-  ck(B[CNT(s)] > 0xff && vfield(&R->vo[s], tsvalue(&KT(R, K->pc)[GETARG_C(i)]), 0) < 0,
-     "method of a virtual table", s);
-  return FNLAYOUT + (uintptr_t)layoutcl(R, 0, gcvalue(&KT(R, K->pc)[GETARG_C(i)]),
-                     G(R->L)->tmname[TM_INDEX], LY_METHOD,
-                     (const LClosure *)(uintptr_t)t->pc1);
+  const Ctx *c = &R->ctx[R->inl[K->pc]];
+  if (GET_OPCODE(i) == OP_SELF) {
+    *key = KEYOF(R, K->pc);
+    return GETARG_B(i);
+  }
+  ck(R->inl[K->pc] && c->mm, "no operator", 0);
+  *key = G(R->L)->tmname[operev(i, R->code[K->pc + 1])];
+  return c->second ? OPER2(i) : OPER1(i);
+}
+/* a metatable that it is known to have leads to the closure 'cl' */
+static int ckleads (Ck *K, const CkSt *S, const void *cl) {
+  TR *R = K->R;
+  const void *key;
+  int j, ty, obj = ckmmobj(K, &key);
+  Val x = ckmeta(K, S->L[0], obj, &ty);
+  if (R->nlayout == MAXFACTS) return 1;  /* (no room for the fact, maybe) */
+  for (j = 0; j < R->nlayout; j++) {
+    const Layout *y = &R->layout[j];
+    if (y->ty == LY_CLASS && y->key == key && y->cl == cl &&
+        knownfn(S, x, LAYOF(y->key2, ty)) && knownfn(S, V_ROOM, LAY(j))) return 1;
+  }
+  return 0;
 }
 /* forget the items of loop 'l', or of all (-1); or those known to have a value
    (-2) */
@@ -1079,7 +1106,7 @@ static void cknolayouts (Ck *K, CkSt *S, int had) {
     if (SETSFIELD(in) && k < (uintptr_t)K->R->nlayout) {
       const Layout *y = &K->R->layout[k];
       const void *key = fieldkey(CT(K->R, K->pc)->p, in);
-      if (y->ty == LY_NONEW && strncmp(getstr((const TString *)key), "__", 2) != 0)
+      if ((y->ty == LY_NONEW || y->ty == LY_OF) && strncmp(getstr((const TString *)key), "__", 2) != 0)
         continue;
       if ((y->ty == LY_GLOBAL || y->ty == LY_CLASS || y->ty == LY_MM ||
            y->ty == LY_GET || (y->ty == LY_METHOD && y->nc == 0)) && y->key != key && y->key2 != key &&
@@ -1166,7 +1193,7 @@ static void cktab (Ck *K, CkSt *S, CkSt *J, const Item *t, const char *nm) {
   }
   if (nm[0] == 'n' || (!get && (nm[0] == 'x' || nm[0] == 'r'))) {
     /* there is no table: none that a loop keeps comes from there */
-    ckkept(K, B, S->L[1], 1);
+    ckkept(K, S, B, S->L[1], 1);
     if (nm[0] == 'n') return;
   }
   if (nm[0] == 'k')
@@ -1577,15 +1604,6 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ckbicall(K, S, MO_SETMT); S->setmt = 1;
     S->mem[a] = S->L[1][a]; cknolayouts(K, S, 0);
   }
-  else if (IS("tr_vmethod")) {
-    s = ckvt(R, B[b]);
-    ck(op == OP_SELF && s >= 0 && B[CNT(s)] > 0xff && ra == a &&
-       S->mem[rb] == B[VMETA(&R->vo[s])], "metatable", rb);
-    l = vfield(&R->vo[s], tsvalue(&KT(R, K->pc)[GETARG_C(i)]), 0);
-    ck(l < 0 || l >= (int)(B[CNT(s)] & 0xff), "it has the key", l);
-    ck(t->pc0 == SELFKEY, "another key", a);
-    S->mem[a] = S->L[1][a];
-  }
   else if (IS("tr_typeis")) {
     ck(S->mem[ra] == B[a + 1] && (int)t->a == typesite(R, K->pc) - 1, "type", ra);
     S->is = nm[9] == 'n' ? 2 : 1; J->is = 3 - S->is;
@@ -1724,11 +1742,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("tr_chkcl")) {
     ck(ckselfpc(K) >= 0 && S->mem[ra] == S->L[1][a], "method", ra);
     know(K, S, S->mem[ra], 0, ckfn(R, t));
-    if (op == OP_SELF && ckvt(R, B[b]) >= 0) {
-      uintptr_t f = ckvmethod(K, t, B, &x);
-      know(K, S, x, 0, f);
-    }
-    else know(K, S, S->L[1][a + 1], 0, ckmethod(K, t));
+    know(K, S, S->L[1][a + 1], 0, ckmethod(K, t));
   }
   else if (IS("tr_objof") || IS("tr_leadsto")) {
     int j, of = nm[3] == 'o';  /* (its fact: the object's metatable) */
@@ -1810,10 +1824,31 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ckiscl(K, S, t, S->L[1][ra]);
   }
   else if (IS("tr_setcl") && op == OP_SELF && ckvt(R, B[b]) >= 0) {
-    uintptr_t f = ckvmethod(K, t, B, &x);
-    ck(ra == a && knownfn(S, x, f), "method not checked", b);
-    know(K, S, S->L[1][a], 0, LAYOF(((const LClosure *)(uintptr_t)t->pc0)->p, 0));
-    know(K, S, S->L[1][a], 0, (uintptr_t)t->pc0);
+    ck(ra == a && ckleads(K, S, (void *)(uintptr_t)t->pc0), "method not checked", b);
+    ckiscl(K, S, t, S->L[1][a]);
+  }
+  else if (IS("tr_setcl") && R->inl[K->pc] && op != OP_SELF) {  /* an operator */
+    ck(S->room && ra == R->ctx[R->inl[K->pc]].off - 1 &&
+       ckleads(K, S, (void *)(uintptr_t)t->pc0), "operator not checked", ra);
+    ckiscl(K, S, t, S->L[1][ra]);
+  }
+  else if (IS("tr_hasmt") || IS("tr_ismt") || IS("tr_mtleads")) {
+    const void *key, *mt = (void *)(uintptr_t)(nm[3] == 'm' ? R->pool[t->kc + 2] : t->pc1);
+    int ty, obj = ckmmobj(K, &key);
+    x = ckmeta(K, B, obj, &ty);
+    ck(S->mem[ra] == x, "metatable", ra);
+    if (nm[3] != 'm') {
+      ck((nm[3] == 'h') == (ty == LY_OF), "another check of a metatable", ra);
+      if (ty == LY_OF) know(K, S, x, TY_TAB, 0);
+      know(K, S, x, 0, LAYOF(mt, ty));
+    }
+    else {
+      ck((void *)(uintptr_t)t->pc0 == key && (nm[10] == '1') == (op == OP_SELF),
+         "another key", ra);
+      ck(knownfn(S, x, LAYOF(mt, ty)), "metatable not checked", ra);
+      know(K, S, V_ROOM, 0, LAY(layoutcl(R, 0, key, mt, LY_CLASS,
+                                         (const LClosure *)(uintptr_t)t->pc1)));
+    }
   }
   else if (IS("tr_setcl")) {
     int j;
@@ -1841,8 +1876,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
         if (R->arrof[j] >= s && R->arrof[j] < s + 3)
           S->L[1][ARRS(R) + j] = S->L[0][ARRS(R) + j];
     }
-    know(K, S, S->L[1][a], 0, LAYOF(((const LClosure *)(uintptr_t)t->pc0)->p, 0));
-    know(K, S, S->L[1][a], 0, (uintptr_t)t->pc0);
+    ckiscl(K, S, t, S->L[1][a]);
   }
   else if (IS("t2_chkfn")) {
     know(K, S, S->mem[ra], 0, ckfn(R, t));
@@ -2124,7 +2158,7 @@ static void ckregion (TR *R) {
       if (S.dead) continue;  /* one value (a slot's and its upvalue's) with two
                                 types: no way leads here ('know') */
       for (s = 0; s < 2; s++) {
-        ckstep(K, S.L[0], S.L[s + 1], s); ckhome(K, S.L[s + 1]); ckkept(K, S.L[0], S.L[s + 1], 0);
+        ckstep(K, S.L[0], S.L[s + 1], s); ckhome(K, S.L[s + 1]); ckkept(K, &S, S.L[0], S.L[s + 1], 0);
       }
     }
     ckwalk(K, &S, K->it);

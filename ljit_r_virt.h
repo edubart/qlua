@@ -747,46 +747,29 @@ static int vset (TR *R, int k, int j, int c, const TValue *v) {
   return 1;
 }
 
+/* the metatable that virtual table 'k' had when it was seen, or NULL */
+static const Table *vclass (TR *R, int k) {
+  int m = 0;
+  while (R->vo[m].pc != R->vo[k].pc) m++;  /* (a variable's: that of its values) */
+  return R->vo[m].t.metatable;
+}
+
 /* a method of virtual table 'k': the key is in the '__index' of its metatable */
 static int vself (TR *R, int pc, int k) {
   Instruction i = R->code[pc];
   const TString *key = tsvalue(&KT(R, pc)[GETARG_C(i)]);
-  const VObj *o = &R->vo[k];
-  Table *mt;
-  int a = GETARG_A(i), m = 0;
+  const Table *mt = vclass(R, k);
+  int a = GETARG_A(i);
   const TValue *v;
   uint32_t n1, n2;
-  int f = MAXFACTS;
-  Item *t;
-  Ref w;
-  while (R->vo[m].pc != o->pc) m++;  /* (a variable's: that of its values) */
-  mt = R->vo[m].t.metatable;
   if (mt == NULL || findfb(R, pc, a, 3) != NULL ||
       (n1 = mmnodeof(mt, G(R->L)->tmname[TM_INDEX], &v)) == 0 || !ttistable(v) ||
       (n2 = mmnodeof(hvalue(v), key, &v)) == 0) return -1;
+  if (!ttisLclosure(v) || !(AOUT(R, pc)[a] & W_FUN) || findfb(R, pc, a, 0) != NULL ||
+      findfb(R, pc, a, 6) != NULL || findfb(R, pc, a, 11) != NULL) return -1;
   VGAIN(k, 2)
-  /* (that the metatable leads to this closure is a fact about it) */
-  if (ttisLclosure(v) && (AOUT(R, pc)[a] & W_FUN) &&
-      findfb(R, pc, a, 0) == NULL && findfb(R, pc, a, 6) == NULL)
-    f = layoutcl(R, 0, key, G(R->L)->tmname[TM_INDEX], LY_METHOD, clLvalue(v));
-  if (hasfact(R, srcof(R, VMETA(o)), f))
-    return setmethod(R, pc, clLvalue(v)) && fall(R, pc + 1);
-  if ((m = memof(R, VMETA(o))) < 0) return 0;
-  w = leavenode(R, pc);
-  if (!copyslot(R, a + 1, GETARG_B(i)) || !killcopies(R, a)) return 0;
-  if (!(t = chk(R, JIT_ST_tr_vmethod, a, w))) return 0;
-  t->rb = SLOTS(m);
-  bake(t, n1, key);
-  t->a = BARE(n2) >> 8; t->cs = n2 & 0xff;
-  R->cur[a] = 0;
-  if (f < MAXFACTS) {
-    if (!(t = chk(R, JIT_ST_tr_chkcl, a, newexit(R, EX_GUARD, pc + 1, pc, a, 0))))
-      return 0;
-    t->pc0 = ADDR(clLvalue(v)->p); t->pc1 = ADDR(clLvalue(v));
-    newfact(R, srcof(R, VMETA(o)), f);
-    R->selff = FACT(layoutof(R, 0, clLvalue(v)->p, 0));
-  }
-  return fall(R, pc + 1);
+  return mtleads(R, pc, VMETA(&R->vo[k]), 0, mt, key, clLvalue(v), n1, n2) &&
+         setmethod(R, pc, clLvalue(v)) && fall(R, pc + 1);
 }
 
 /* setmetatable(t, mt) of a table without one */

@@ -815,6 +815,23 @@ TR_LEADSTO(tr_leadsto2, 0,
   T2_X0IF(t == NULL, "t2.class.nomt")
   TR_AT(n, t, B, C, index, ctb(LUA_VTABLE))
   t = hvalue(gval(n));)
+TR_LEADSTO(tr_mtleads1, 0, )
+/* the metatable itself has the closure, in the node A, K */
+T2_STENCIL(tr_mtleads0) {
+  const Table *t = (const Table *)TR_K(2);
+  const Node *n;
+  TR_AT(n, t, A, K, (GCObject *)JIT_U64(PC0), ctb(LUA_VLCL))
+  T2_X0IF(!TR_ISM(gval(n)), "t2.class.method")
+  T2_NEXT(); }
+/* R[A] is a table with the metatable PC1; is the table PC1 */
+T2_STENCIL(tr_hasmt) {
+  const TValue *o = JIT_vRA;
+  T2_X0IF(!ttistable(o), "t2.class.table")
+  T2_X0IF((uint64_t)(uintptr_t)hvalue(o)->metatable != JIT_U64(PC1), "t2.class.other")
+  T2_NEXT(); }
+T2_STENCIL(tr_ismt) {
+  T2_X0IF((uint64_t)(uintptr_t)gcvalue(JIT_vRA) != JIT_U64(PC1), "t2.class.mt")
+  T2_NEXT(); }
 /* the same for strings, to the C function PC1 */
 T2_STENCIL(tr_strlib) {
   const Table *t = G(L)->mt[LUA_TSTRING];
@@ -1030,19 +1047,6 @@ T2_STENCIL(tr_setmt) {
   if (jit_unlikely(h->metatable != NULL) || jit_unlikely(isblack(h))) T2_GOTO(X0);
   h->metatable = hvalue(v);
   setobj(L, s2v(ra), s2v(ra + 1));
-  T2_NEXT(); }
-/* slot RA := the string key PC0 of the '__index' table of the metatable in slot
-   RB.  B, C: the node of '__index'; A, CALLST: that of the key */
-T2_STENCIL(tr_vmethod) {
-  const Table *h = hvalue(JIT_vRB);
-  const Node *n;
-  TValue *ra = JIT_vRA;
-  T2_NODE(n, h, C, B, obj2gco(G(L)->tmname[TM_INDEX]), "virt")
-  T2_X0IF(!ttistable(gval(n)), "t2.virt.index")
-  h = hvalue(gval(n));
-  T2_NODE(n, h, CALLST, A, (GCObject *)JIT_U64(PC0), "virt")
-  T2_X0IF(isempty(gval(n)), "t2.virt.empty")
-  setobj(L, ra, gval(n));
   T2_NEXT(); }
 T2_STENCIL(tr_gcdue) {
   T2_X0IF(G(L)->GCdebt <= 0, "t2.virt.gc")
