@@ -246,9 +246,9 @@ static void ckoper (Ck *K, const Val *B, Val *A, unsigned char *wr) {
   TR *R = K->R;
   Instruction i = R->code[K->pc], mm = R->code[K->pc + 1];
   const Ctx *c = &R->ctx[R->inl[K->pc]];
-  Val x = B[GETARG_B(i)], y = x;
+  Val x = B[ISCMP(i) ? GETARG_A(i) : GETARG_B(i)], y = B[GETARG_B(i)];
   int s = c->off, flip = 0;
-  if (GET_OPCODE(i) != OP_UNM) {
+  if (GET_OPCODE(i) != OP_UNM && !ISCMP(i)) {
     OpCode op = GET_OPCODE(mm);
     flip = op != OP_MMBIN && GETARG_k(mm);
     y = op == OP_MMBIN ? B[GETARG_C(i)] : op == OP_MMBINI ? vint(GETARG_sB(mm)) :
@@ -368,7 +368,8 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
     SET(a, vnew(K->pc, a));
   if (R->inl[K->pc] && op != OP_SELF && op != OP_GETFIELD &&
       op != OP_SETFIELD && op != OP_CALL && op != OP_TAILCALL && op != OP_TFORCALL) {
-    ckoper(K, B, A, wr); return;
+    if (!j) ckoper(K, B, A, wr);  /* (jumps: '==' of one table) */
+    return;
   }
   if (R->inl[K->pc] && op == OP_TFORCALL) {  /* function, state, control */
     SET(a + 3, B[a]); SET(a + 4, B[a + 1]); SET(a + 5, B[a + 3]);
@@ -1053,13 +1054,15 @@ static void ckop (Ck *K, CkSt *S, const Item *t, int ra, int rb, int virt) {
   const Ctx *c = &R->ctx[R->inl[K->pc]];
   Instruction i = R->code[K->pc], mm = R->code[K->pc + 1];
   const Val *B = S->L[0];
-  int un = GET_OPCODE(i) == OP_UNM, k;
-  int obj = c->second ? GETARG_C(i) : GETARG_B(i);
+  int un = GET_OPCODE(i) == OP_UNM || ISCMP(i), k;
+  int obj = c->second ? GETARG_C(i) : ISCMP(i) ? GETARG_A(i) : GETARG_B(i);
   ck(R->inl[K->pc] && c->mm && ra == c->off - 1 && S->room, "frame", ra);
   ck((void *)(uintptr_t)t->pc1 ==
-     G(R->L)->tmname[un ? TM_UNM : GETARG_C(mm)] &&
+     G(R->L)->tmname[ISCMP(i) ? CMPTM(GET_OPCODE(i)) :
+                            un ? TM_UNM : GETARG_C(mm)] &&
      t->pc0 == (uintptr_t)c->p, "another operator", ra);
-  ck(S->num || !(c->second || (!un && GET_OPCODE(mm) != OP_MMBIN && GETARG_k(mm))),
+  ck(S->num || !(c->second || (!un && GET_OPCODE(mm) != OP_MMBIN && GETARG_k(mm)) ||
+                 GET_OPCODE(i) == OP_EQ),
      "first operand", GETARG_B(i));
   if (virt) {
     k = ckvt(R, B[obj]);
@@ -1339,6 +1342,13 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     S->is = nm[9] == 'n' ? 2 : 1; J->is = 3 - S->is;
   }
   else if (IS("tr_oper")) ckop(K, S, t, ra, rb, nm[7] == 'v');
+  else if (IS("tr_same")) {
+    ck(op == OP_EQ && R->inl[K->pc] && S->mem[ra] == B[a] &&
+       S->mem[rb] == B[GETARG_B(i)], "another '=='", ra);
+    know(K, S, B[a], TY_TAB, 0); know(K, S, B[GETARG_B(i)], TY_TAB, 0);
+    know(K, J, B[a], TY_TAB, 0); know(K, J, B[GETARG_B(i)], TY_TAB, 0);
+    S->num = 1;
+  }
   else if (IS("tr_isnum") || IS("tr_nummt")) {
     ck(R->inl[K->pc] > 0, "no operator", 0);
     x = R->ctx[R->inl[K->pc]].second ? B[GETARG_B(i)] : 0;  /* (or a constant) */
