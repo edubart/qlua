@@ -441,6 +441,15 @@ lua_Integer jit_mod (lua_Integer m, lua_Integer n) {
   return r;
 }
 
+/* 'u' % ((sizenode(h) - 1) | 1), without a division: a product with 2^64 / m
+   ('luaJ_modk') has the rest in its low half, as a fraction of 2^64 (Lemire,
+   Kaser and Kurz: exact for 32 bits) */
+static inline __attribute__((always_inline))
+unsigned jit_hashmod (const Table *h, unsigned u) {
+  uint64_t f = ((const uint64_t *)JIT_FNADDR(luaJ_modk))[h->lsizenode] * u;
+  return (unsigned)(((unsigned __int128)f * ((sizenode(h) - 1u) | 1u)) >> 64);
+}
+
 
 /* is 'n' an integer '*i' ('luaV_flttointns' with F2Ieq)?  (JIT_F2I gives an
    integer that is not 'n' when it is out of range) */

@@ -453,7 +453,7 @@ TValue *t_hgetint (const Table *h, lua_Integer key) {
   lua_Unsigned ui = l_castS2U(key);
   Node *n;
   if (jit_likely(ui <= cast_uint(INT_MAX)))  /* 'hashint' */
-    n = gnode(h, cast_int(ui) % cast_int((sizenode(h)-1) | 1));
+    n = gnode(h, jit_hashmod(h, (unsigned)ui));
   else
     n = gnode(h, ui % ((sizenode(h)-1u) | 1u));
   for (;;) {
@@ -476,7 +476,7 @@ TValue *t_hgetint (const Table *h, lua_Integer key) {
 #define T_ISOBJKEY(k)	(iscollectable(k) &&  \
 	(!ttisstring(k) || JIT_MUTATED("t1.objkey.long")))
 #define T_OBJPOS(h,key)  \
-	gnode(h, point2uint(gcvalue(key)) % ((sizenode(h) - 1u) | 1u))
+	gnode(h, jit_hashmod(h, point2uint(gcvalue(key))))
 static inline __attribute__((always_inline))
 TValue *t_hgetobj (const Table *h, const TValue *key) {
   Node *n = T_OBJPOS(h, key);

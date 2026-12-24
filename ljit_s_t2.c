@@ -936,7 +936,7 @@ T2_STENCIL(name) {  \
     if (u - 1u < h->asize && !tagisempty(*getArrTag(h, u - 1u)) &&  \
         !JIT_MUTATED("t2.mm.item")) T2_GOTO(X0);  \
     n = (h->lsizenode == 0) ? gnode(h, 0) : u <= cast_uint(INT_MAX)  \
-      ? gnode(h, cast_int(u) % cast_int((sizenode(h)-1) | 1))  \
+      ? gnode(h, jit_hashmod(h, (unsigned)u))  \
       : gnode(h, u % ((sizenode(h)-1u) | 1u));  \
   }  \
   else if (tt == ctb(LUA_VSHRSTR) || JIT_MUTATED("t2.mm.keytype")) { MM_STR }  \
