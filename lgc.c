@@ -72,6 +72,17 @@
 
 
 /*
+** Have the CPU load what will be visited soon.  (Any address may be
+** given: this never fails.)
+*/
+#if defined(__GNUC__)
+#define willvisit(p)	__builtin_prefetch(p)
+#else
+#define willvisit(p)	((void)0)
+#endif
+
+
+/*
 ** Access to collectable objects in array part of tables
 */
 #define gcvalarr(t,i)  \
@@ -581,6 +592,10 @@ static void traversestrongtable (global_State *g, Table *h) {
       clearkey(n);  /* clear its key */
     else {
       lua_assert(!keyisnil(n));
+      if (keyiscollectable(n) && limit - n > 12) {
+        willvisit(gckey(n + 12));
+        willvisit(gcvalueN(gval(n + 12)));
+      }
       markkey(g, n);
       markvalue(g, gval(n));
     }
@@ -728,6 +743,10 @@ static l_mem propagatemark (global_State *g) {
   GCObject *o = g->gray;
   nw2black(o);
   g->gray = *getgclist(o);  /* remove from 'gray' list */
+  if (g->gray != NULL && g->gray->tt == LUA_VTABLE) {  /* the next one? */
+    willvisit(gco2t(g->gray)->node);
+    willvisit(gco2t(g->gray)->array);
+  }
   switch (o->tt) {
     case LUA_VTABLE: return traversetable(g, gco2t(o));
     case LUA_VUSERDATA: return traverseudata(g, gco2u(o));
