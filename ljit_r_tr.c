@@ -6640,14 +6640,9 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
 /* what each instruction is, and what it needs */
 static int plans (TR *R) {
   size_t nb = (size_t)R->nb;
-<<<<<<< Updated upstream
-  int pc;
-  R->nlayout = R->narr = R->cend = R->nkept = R->ngiven = 0; R->itemf = 0;
-=======
   int pc, lo, hi;
   short (*wr)[2];
-  R->nlayout = R->narr = R->cend = R->nkept = 0; R->itemf = 0;
->>>>>>> Stashed changes
+  R->nlayout = R->narr = R->cend = R->nkept = R->ngiven = 0; R->itemf = 0;
   memset(R->keep, 0, (size_t)R->maxvn); memset(R->keepend, 0, (size_t)R->maxvn);
   memset(R->want, 0, (size_t)R->maxvn * sizeof(Facts));
   R->weight = (unsigned *)tmem(R, nb * sizeof(unsigned));
