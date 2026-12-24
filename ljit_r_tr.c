@@ -6020,9 +6020,9 @@ static int lowipcall (TR *R, int pc) {
 }
 
 static int lowipairs (TR *R, int pc) {
-  int a = GETARG_A(R->code[pc]), k = a + 3, v = a + 4, s, t, d = 0, it, ty = 0;
+  int a = GETARG_A(R->code[pc]), k = a + 3, v = a + 4, s, t = -1, d = 0, f, it, ty = 0;
   int body = tgt(R, pc + 1, JIT_HOLE_TARGET), two = GETARG_C(R->code[pc]) == 2;
-  Ref w = newguard(R, pc, 3), re;
+  Ref w = newguard(R, pc, 3), wv = w, re;
   State sk, sv;
   Item *n;
   Opnd c, one;
@@ -6032,31 +6032,37 @@ static int lowipairs (TR *R, int pc) {
       !killslots(R, k, v + 1) || (s = memof(R, a + 1)) < 0 ||
       !opreg(R, &c, k, k)) return 0;
   if (c.ty != TY_INT) return fail(R, "index");
+  if (two && !tabopnd(R, a + 1, -1, &t)) return 0;
   sk = R->cur[k]; sv = R->cur[v];  /* the loop ends: both are nil */
   R->cur[k] = R->cur[v] = 0;
   if (!branch(R, pc + 2, 0, &re)) return 0;
   R->cur[k] = sk; R->cur[v] = sv;
+  if (two && (ty = desttype(R, pc, v)) != 0)
+    wv = newexit(R, EX_LOAD, pc, pc, v, 0);
+  f = (ty == TY_FLT) ? 7 : ISCR;
   if ((R->mode == M_EMIT && (d = iopnd(R, &c)) < 0) ||
-      !(n = chk(R, stidx("tm_ipnext_%d", d), k, w))) return 0;
+      !(n = chk(R, t < 0 ? stidx("tm_ipnext_%d", d) :
+                stidx("tm_ipnext%c_%d_%d_%d", ty ? TYC(ty) : 'm', f, d, t),
+                k, t < 0 ? w : wv)))
+    return 0;
   n->rb = SLOTS(s);
   n->x1 = newslow(R, pc, 0);  /* (once a loop: nothing to learn) */
+  n->x2 = w;
   n->target = re;
   n->cont = ref(K_ITEM, R->nitems);
   if (two) {
-    ty = desttype(R, pc, v);
-    if (!tabopnd(R, a + 1, -1, &t)) return 0;
-    if (ty != 0) w = newexit(R, EX_LOAD, pc, pc, v, 0);
     if (ty != 0 ? !def(R, v, ty, &d) : !defmem(R, v)) return 0;
     if (R->mode == M_EMIT) {
-      int f = (ty == TY_FLT && t < 0) ? 7 : d;
-      c.off = 128;  /* the next index */
-      if (!keyname(R, ks, &c, t)) return 0;
-      it = ty == 0 ? stidx("tm_%cgetm%s", "pa"[t < 0], ks) :
-           stidx("tm_%cget%c_%d%s", "pa"[t < 0], TYC(ty), f, ks);
-      if (!(n = chk(R, it, v, w))) return 0;
-      n->ko = 128; n->rb = SLOTS(s);
-      if (ty == TY_FLT && !movereg(R, TY_FLT, d, f)) return 0;
-      if (ty != 0 && !stdef(R, v, ty, d)) return 0;
+      if (t < 0) {
+        if (ty != TY_FLT) f = d;
+        c.off = 128;  /* the next index */
+        if (!keyname(R, ks, &c, t)) return 0;
+        it = ty == 0 ? stidx("tm_agetm%s", ks) :
+             stidx("tm_aget%c_%d%s", TYC(ty), f, ks);
+        if (!(n = chk(R, it, v, wv))) return 0;
+        n->ko = 128; n->rb = SLOTS(s);
+      }
+      if (ty != 0 && (!movereg(R, ty, d, f) || !stdef(R, v, ty, d))) return 0;
     }
   }
   c.off = 127;
