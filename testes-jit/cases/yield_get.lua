@@ -1,0 +1,5 @@
+local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
+local _, O, runco = dofile((arg[0]:match(".*/") or "") .. "_yield.lua")
+case("yield.get", function() return runco(function()
+  local o = O(); local a = o.f; local b = o[1]; local c = o[{}] ~= nil; local d = o:m2()
+  return "DONE", a, b, c, d end) end)

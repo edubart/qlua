@@ -1,0 +1,5 @@
+local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
+case("call.__call_chain", function()
+  local c = setmetatable({}, {__call = setmetatable({}, {__call = function(...) return select("#", ...) end})})
+  return c(1, 2)
+end)
