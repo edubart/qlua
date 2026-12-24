@@ -1126,6 +1126,12 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     for (s = a; s < a + 3 && s < R->nr; s++) S->L[1][s] = x;
     S->two = 2;
   }
+  else if (IS("t2_iop_add_") && nm[14] == '_') {  /* plus an int32 */
+    lua_Integer n = (int32_t)t->a;
+    int sub = (op == OP_SUB || op == OP_SUBK);
+    x = arithval(sub ? '-' : '+', ckopnd(K, S, t, l, nm + 13), vint(sub ? -n : n));
+    REG(l, nm + 11) = know(K, S, x, l, 0);
+  }
   else if (IS("t2_iop_") || IS("t2_fop_")) {
     y = ckopnd(K, S, t, l, p); x = ckopnd(K, S, t, l, q);
     REG(l, d) = know(K, S, arithval(opletter(nm + 7), x, y), l, 0);
@@ -1503,11 +1509,12 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     for (s = 0; s < R->nlayout; s++)
       if ((R->layout[s].nc & 0xff) == t->nlsz && ISTYPED(&R->layout[s]) &&
           knownfn(S, x, FNLAYOUT + (uintptr_t)s)) break;
-    ck(nm[5] == 'c' || s < R->nlayout, "size not checked", atoi(p));
+    ck(nm[5] == 'c' || s < R->nlayout, "size not checked", b);
     know(K, S, x, 0, cklayout(K, t, ckty(nm[6])));
-    if (nm[4] == 'l') {  /* and loads the field into F7 */
+    if (nm[4] == 'l') {  /* and loads the field */
       ck(x == B[cktabof(K)], "table", b);
-      S->reg[RF0 + 7] = know(K, S, S->L[1][a], TY_FLT, 0);
+      l = ckty(nm[6]);
+      REG(l, q) = know(K, S, S->L[1][a], l, 0);
     }
   }
   else if (IS("tm_newt_")) {  /* (it leaves the floats below k) */

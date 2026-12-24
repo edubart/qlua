@@ -258,10 +258,14 @@ JIT_STENCIL(newkey_##nm) {  \
 NEWKEY(m, ttisinteger(JIT_vRB), ivalue(JIT_vRB))
 NEWKEY(k, 1, (lua_Integer)JIT_U32(A))
 
-/* a constant that is no object: its value is PC0, its tag B */
+/* a constant that is no object: its value is PC0, its tag B; (b) nil, false or
+   true, which are tags without a value: the lines of the values stay out of the
+   cache */
 #define PSK(ks,K,t)  \
 JIT_STENCIL(psetk_##ks##_##t) {  \
-  PSET(PH(t), K, (lu_byte)JIT_U32(B), v->i = (lua_Integer)JIT_V64(PC0), ) }
+  PSET(PH(t), K, (lu_byte)JIT_U32(B), v->i = (lua_Integer)JIT_V64(PC0), ) }  \
+JIT_STENCIL(psetb_##ks##_##t) {  \
+  PSET(PH(t), K, (lu_byte)JIT_U32(B), (void)v, ) }
 
 /* the item with this key is no table */
 #define NAT(ks,K,t)  \
@@ -274,8 +278,20 @@ JIT_STENCIL(natm_##ks##_##t) {  \
     JIT_GOTO(X0);  \
   JIT_NEXT(); }
 
-/* any value in memory */
+/* any value in memory; (b) a boolean, whose value is not read either */
 #define PMM(ks,K,t)  \
+JIT_STENCIL(pgetb_##ks##_##t) {  \
+  Table *h = PH(t);  \
+  T_ARRIDX(i_, K)  \
+  if (jit_likely(i_ < h->asize) || JIT_MUTATED("t2.getb.bound")) {  \
+    lu_byte tg_ = *(cast(lu_byte*, h->array) + sizeof(unsigned) + i_);  \
+    if (jit_likely(novariant(tg_) == LUA_TBOOLEAN) ||  \
+        JIT_MUTATED("t2.getb.tag")) {  \
+      settt_(JIT_vRA, tg_); JIT_NEXT(); }  \
+  }  \
+  T_COLDREGS();  \
+  { TM_TV(tv, t) T_ARRGET(&tv, t_arrkey(i_), JIT_vRA) }  \
+  T_SLOW() }  \
 JIT_STENCIL(pgetm_##ks##_##t) {  \
   StkId ra = JIT_RA;  \
   TM_TV(tv, t)  \
@@ -471,19 +487,23 @@ JIT_STENCIL(bkk##ty##_##t) {  \
   BKTK(PH(t), tagv, #ty, )  \
   JIT_GOTO(X0); }
 /* the same and the load */
-#define BLF(t)  \
-JIT_STENCIL(blcf_7_##t) {  \
+#define BL(ty,R,t,d,tagv,fld)  \
+JIT_STENCIL(blc##ty##_##d##_##t) {  \
   Table *h = PH(t);  \
   if (BK_SIZE(h))  \
-    BKTK(h, LUA_VNUMFLT, "f", F(7) = fltvalue(gval(BK_AT(p_))))  \
+    BKTK(h, tagv, #ty, R(d) = (__typeof__(R(d)))gval(BK_AT(p_))->value_.fld)  \
   JIT_GOTO(X0); }  \
-JIT_STENCIL(blkf_7_##t) {  \
-  BKTK(PH(t), LUA_VNUMFLT, "f", F(7) = fltvalue(gval(BK_AT(p_))))  \
+JIT_STENCIL(blk##ty##_##d##_##t) {  \
+  BKTK(PH(t), tagv, #ty, R(d) = (__typeof__(R(d)))gval(BK_AT(p_))->value_.fld)  \
   JIT_GOTO(X0); }
+#define BLF(h,d)	BL(f, F, h, d, LUA_VNUMFLT, n)
+#define BLI(h,d)  \
+  BL(i, I, h, d, LUA_VNUMINT, i) BL(t, I, h, d, ctb(LUA_VTABLE), i)
 #define BKCS(r)  \
   BKC(f, r, LUA_VNUMFLT) BKC(i, r, LUA_VNUMINT) BKC(t, r, ctb(LUA_VTABLE))
 EACHI(BKCS)
-EACHI(BLF)
+#define BL_T(t)	T2_FD(BLF,t) BLF(t,7) T2_ID(BLI,t)
+EACHI(BL_T)
 #define BKA(d,t,nm,ASSIGN)  \
 JIT_STENCIL(nm##_##d##_##t) {  \
   TValue *v = gval(BK_NODE(PH(t))); ASSIGN; JIT_NEXT(); }

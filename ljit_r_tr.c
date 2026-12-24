@@ -3121,6 +3121,16 @@ static int toint (TR *R, int pc, Opnd *f) {
 /* Id = b op c, integers ('comm': or c op b) */
 static int iarith (TR *R, const char *op, int comm, int d, const Opnd *b,
                    const Opnd *c) {
+  if (c->isk && !b->isk && (*op == 'a' || strcmp(op, "sub") == 0)) {
+    lua_Integer n = (*op == 'a') ? c->i : intop(-, 0, c->i);
+    if (n == (int32_t)n) {  /* plus an int32, from any register */
+      int it;
+      if (b->mem && !iload(R, d, b)) return 0;
+      it = newitem(R, stidx("t2_iop_add_%d_%d_k", d, b->mem ? d : b->reg));
+      if (it >= 0) R->items[it].a = (uint32_t)n;
+      return it >= 0;
+    }
+  }
   if (c->isk || c->mem || c->reg != d || (!b->isk && !b->mem && b->reg == d))
     return iload(R, d, b) && iop(R, op, d, c);
   if (comm) return iop(R, op, d, b);
@@ -3664,13 +3674,13 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
   if (pre == 'b' &&
       !layoutchk(R, pc, fieldtab(R, R->code[pc]), key[1] - '0', bakedsite(R, pc),
                  &KT(R, pc)[GETARG_C(R->code[pc])], ty, w,
-                 ty == TY_FLT ? &how : NULL)) return 0;
+                 &how)) return 0;
   if (c != NULL && el < 0 && (!hash || luaJ_mutated("t2.hash.get")))
     newfact(R, srcof(R, GETARG_B(R->code[pc])), itemkey(R, c));
   if (!def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
-    int it, via7 = (ty == TY_FLT && (how || pre == 'a' || pre == 'h'));
-    it = t1item(R, how ? stidx("tm_bl%cf_7%s", how, key) :
+    int it, via7 = (ty == TY_FLT && (pre == 'a' || pre == 'h'));
+    it = t1item(R, how ? stidx("tm_bl%c%c_%d%s", how, TYC(ty), d, key) :
                 stidx("tm_%cget%c_%d%s", pre, TYC(ty), via7 ? 7 : d, key),
                 pc, w);
     if (it < 0) return 0;
@@ -3764,7 +3774,9 @@ static int lowget (TR *R, int pc) {
   if (R->mode == M_EMIT) {
     int it;
     if (!killcopies(R, a)) return 0;
-    it = t1item(R, stidx("tm_%cgetm%s", t >= 0 ? 'p' : 'a', ks), pc,
+    it = t1item(R, stidx("tm_%cget%c%s", t >= 0 ? 'p' : 'a', t >= 0 &&
+                GET_OPCODE(R->code[pc + 1]) == OP_TEST &&
+                GETARG_A(R->code[pc + 1]) == a ? 'b' : 'm', ks), pc,
                 newslow(R, pc, 0));
     if (it < 0) return 0;
     setkey(R, it, &c, -1);
@@ -3833,7 +3845,8 @@ static int lowset (TR *R, int pc) {
       v.reg = 7;
     }
     it = isreg ? stidx("tm_%cset%c_%d%s", pre, TYC(v.ty), v.reg, ks)
-               : stidx("tm_%cset%c%s", pre, "mk"[vk], ks);
+               : stidx("tm_%cset%c%s", pre, !vk ? 'm' : knum && t >= 0 &&
+                       !ttisnumber(&KT(R, pc)[c]) ? 'b' : 'k', ks);
     if ((it = t1item(R, it, pc, w)) < 0) return 0;
     setkey(R, it, &b, el);
     if (vk && knum && t >= 0) {
@@ -5635,6 +5648,7 @@ static unsigned char *finish (TR *R) {
           case JIT_HOLE_RA: hv = item->ra; break;
           case JIT_HOLE_RB: hv = item->rb; break;
           case JIT_HOLE_A: case JIT_HOLE_B: hv = item->a; break;
+          case JIT_HOLE_SC: hv = (uint64_t)(int64_t)(int32_t)item->a; break;
           case JIT_HOLE_UVB: hv = item->uvb; break;
           case JIT_HOLE_FSIZE: hv = (uint64_t)R->nr * sizeof(StackValue); break;
           case JIT_HOLE_CALLST: hv = item->cs; break;
