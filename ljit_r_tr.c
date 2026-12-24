@@ -2604,7 +2604,13 @@ static int regargs (Instruction i) {
 /* after a bridge: canonical memory, nothing known */
 static int bridge (TR *R, int pc) {
   int s, it = -1;
-  for (s = R->ctxof[pc]; s != 0; s = R->ctx[s].parent)
+  for (s = R->ctxof[pc]; s != 0; s = R->ctx[s].parent) {
+    if (R->ctx[s].nups && !luaJ_mutated("t2.call.upbridge")) {
+      /* it may give the closure other upvalues ('upslots'): the same */
+      int q = R->ctx[s].at;
+      Ref x = newexit(R, EX_GUARD, pc, q, GETARG_A(R->code[q]), 0);
+      return R->mode != M_EMIT || jump(R, x);
+    }
     if (R->ctx[s].mm && !luaJ_mutated("t2.mm.bridge")) {
       /* what the bridge calls may yield, which makes the frame of the
          '__index' function CIST_FRESH: its code must not come back here.
@@ -2613,6 +2619,7 @@ static int bridge (TR *R, int pc) {
       Ref x = newexit(R, EX_GUARD, pc, q, GETARG_A(R->code[q]), 3);
       return R->mode != M_EMIT || jump(R, x);
     }
+  }
   for (s = 0; s < R->ns && !luaJ_mutated("t2.bridge.flush"); s++)
     if (!flush1(R, s)) return 0;
   memset(R->cur, 0, (size_t)R->ns * sizeof(State));
