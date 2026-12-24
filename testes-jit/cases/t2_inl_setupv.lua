@@ -1,4 +1,4 @@
--- decide: compiled 20, rejected 3; entries 1080; deopts 41;
+-- decide: compiled 22, rejected 3; entries 1181; deopts 41;
 -- tier 2: inlined functions that assign to an upvalue: numbers from registers,
 -- any value from its slot, with the barrier when the closure is old, the same
 -- variable seen by the loop and by two functions, and an upvalue joined to a
@@ -112,3 +112,18 @@ print("other", other(200))
 local function boom(v) seed = v; return v + 1 end
 local function run(n) local s = 0 for i = 1, n do s = s + boom(i < n and i or {}) end return s end
 print(pcall(run, 200)); print(type(seed))
+
+-- a value from memory, stored in a variable of the loop that is in a register
+local function aliasv(n, at, vals)
+  local x, s = 1, 0
+  local function cap() return x end
+  for i = 1, n do
+    if i == at then dbg.upvaluejoin(sety, 1, cap, 1) end
+    sety(vals[i & 1])
+    s = s + x
+    x = x + 1
+  end
+  return s
+end
+print("aliasv", aliasv(200, 0, {[0] = "4", "5"}))
+print(aliasv(200, 100, {[0] = "4", "5"}))

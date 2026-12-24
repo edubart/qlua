@@ -3,7 +3,7 @@
 -- wanted than there are; types change in the middle; the code leaves inside of the
 -- callee, and the frames are those of stock Lua: after a tail call the caller's is
 -- gone.
--- decide: compiled 49, rejected 23; entries 3296; deopts 38;
+-- decide: compiled 53, rejected 24; entries 3298; deopts 40;
 
 local function two (x) return x + 1, x * 0.5 end
 local function swap (x, y) return y, x end
@@ -122,3 +122,21 @@ local function via (x) return F(x) end
 local function chg (n) local s = 0
   for i = 1, n do s = s + via(i); if i == n // 2 then F = two end end return s end
 print(chg(300)); F = inc; print(chg(301))
+
+do  -- the frame of a tail call, seen by a metamethod after the region has left
+  local seen
+  local obj = setmetatable({}, {__add = function ()
+    local i = debug.getinfo(2, "Slt"); seen = i.currentline .. tostring(i.istailcall)
+    return 1
+  end})
+  local function arith (x, y) return x + y, x end
+  local function tarith (x, y) return arith(x, y) end
+  local function outer (n, v)
+    local s = 0
+    for i = 1, n do
+      local a, b = tarith(i, i == n and v or 1); s = s + a + b
+    end
+    return s
+  end
+  print(outer(300, 1), outer(300, obj), seen)
+end
