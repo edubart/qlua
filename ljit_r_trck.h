@@ -860,7 +860,7 @@ static uintptr_t cklayout (Ck *K, const Item *t, int ty) {
   int i;
   for (i = 0; i < K->R->nlayout; i++) {
     Layout *y = &K->R->layout[i];
-    if (BARE(y->nc) == (t->noff << 8 | t->nlsz) && y->ty == ty &&
+    if (BARE(y->nc) == (t->bn[0].off << 8 | t->bn[0].lsz) && y->ty == ty &&
         y->key == (GCObject *)(uintptr_t)t->pc0) break;
   }
   return FNLAYOUT + (uintptr_t)i;
@@ -968,10 +968,10 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
     int l, known = 0;  /* (1: the size, 2: the key) */
     for (l = 0; fld && l < K->R->nlayout; l++) {
       const Layout *y = &K->R->layout[l];
-      if (HASNODE(y) && (y->nc & 0xff) == t->nlsz &&
+      if (HASNODE(y) && (y->nc & 0xff) == t->bn[0].lsz &&
           knownfn(S, B[tab], FNLAYOUT + (uintptr_t)l))
         known |= (y->key == (void *)(uintptr_t)t->pc0 &&
-                  BARE(y->nc) >> 8 == t->noff) ? 3 : 1;
+                  BARE(y->nc) >> 8 == t->bn[0].off) ? 3 : 1;
     }
     ck((nm[0] != 's' || known) && (nm[0] != 'q' || known == 3), "key not checked", tab);
     if (fld && !get) cknolayouts(K, S, 1);
@@ -1569,7 +1569,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(S->mem[rb] == B[s], "closure", s);
     ck(up - R->nr == GETARG_B(i) && (void *)(uintptr_t)t->pc0 ==
        fieldkey(CT(R, K->pc)->p, i), "another global", up);
-    ck((t->noff << 8 | t->nlsz) == BARE(bakedsite(R, K->pc)), "another node", a);
+    ck((t->bn[0].off << 8 | t->bn[0].lsz) == BARE(bakedsite(R, K->pc)), "another node", a);
     S->mem[ra] = S->L[1][a];
   }
   else if (IS("tm_blib")) {  /* two lookups at once ('fuselib') */
@@ -1582,8 +1582,8 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(nm[7] != 'c' || S->mem[rb] == B[s], "closure", s);
     ck(up - R->nr == GETARG_B(i) && k[0] == (uintptr_t)fieldkey(q, i) &&
        k[1] == (uintptr_t)fieldkey(q, R->code[K->pc + 1]), "another global", up);
-    ck((t->noff << 8 | t->nlsz) == BARE(bakedsite(R, K->pc)) &&
-       (t->bn[0] << 8 | t->bn[1]) == BARE(bakedsite(R, K->pc + 1)), "another node", a);
+    ck((t->bn[0].off << 8 | t->bn[0].lsz) == BARE(bakedsite(R, K->pc)) &&
+       (t->bn[1].off << 8 | t->bn[1].lsz) == BARE(bakedsite(R, K->pc + 1)), "another node", a);
     if (nm[7] != 'c') S->out[up] = 1;
     know(K, S, B[s], 0, ckglob(K, t));
     if (nm[7] != 'e') know(K, S, S->mem[ra] = S->L[1][a], 0, ckfn(R, t));
@@ -1656,7 +1656,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("tm_bkc") || IS("tm_bkk") || IS("tm_blc") || IS("tm_blk")) {
     x = ckopnd(K, S, t, TY_TAB, p);
     for (s = 0; s < R->nlayout; s++)
-      if ((R->layout[s].nc & 0xff) == t->nlsz && HASNODE(&R->layout[s]) &&
+      if ((R->layout[s].nc & 0xff) == t->bn[0].lsz && HASNODE(&R->layout[s]) &&
           knownfn(S, x, FNLAYOUT + (uintptr_t)s)) break;
     ck(nm[5] == 'c' || s < R->nlayout, "size not checked", b);
     know(K, S, x, 0, cklayout(K, t, ckty(nm[6])));
@@ -1679,7 +1679,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(op == OP_SETFIELD && ckopnd(K, S, t, TY_TAB, p) == B[a], "table", a);
     ck(knownfn(S, B[a], FNLAYOUT + (uintptr_t)layoutof(R, 0, tpl, LY_TPL)),
        "not a new table", a);
-    ck((const char *)tpl->t.node + t->noff == (const char *)
+    ck((const char *)tpl->t.node + t->bn[0].off == (const char *)
        luaH_Hgetshortstr((Table *)(uintptr_t)&tpl->t, tsvalue(key)), "node", b);
     ck((nm[7] == 'k') == GETARG_k(i), "constant", c);
     if (nm[7] == 'k') ty = tagtype(&KT(R, K->pc)[c]);
