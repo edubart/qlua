@@ -2,7 +2,7 @@
 ** $Id: ljit_s_intr.c $
 ** Copy-and-patch JIT: CALL variants computing standard-library functions
 ** inline (string.sub, string.char, string.byte, type, select, and the
-** math library's floor, ceil, abs and sqrt)
+** math library's functions of one number)
 ** See Copyright Notice in lua.h
 **
 ** Selected by 'luaJ_select_intr' (ljit_r_intr.c) for CALLs whose callee
@@ -330,6 +330,8 @@ JIT_STENCIL(CALL__isel0) {
 */
 
 
+#include <math.h>
+
 #define MATH_BEGIN(name)  \
   INTR_PRE  \
   if (MATH_GUARD(name, top)) {  \
@@ -402,16 +404,29 @@ JIT_STENCIL(CALL__mabs) {
   MATH_END
 }
 
-/* math.sqrt(x) */
-JIT_STENCIL(CALL__msqrt) {
-  MATH_BEGIN("sqrt")
-    lua_Number d;
-    if (jit_likely(ttisfloat(x))) d = fltvalue(x);
-    else if (ttisinteger(x)) d = cast_num(ivalue(x));  /* luaL_checknumber */
-    else if (JIT_MUTATED("t1.im.sqrt.num")) d = fltvalue(x);
-    else goto slow;
-    MATH_RETF(__builtin_sqrt(d))
-  MATH_END
+/* functions of a float: 'lua_pushnumber(L, l_mathop(fn)(luaL_checknumber(L,
+   1)))'; math.atan(y) is atan2(y, 1), math.log(x) is log(x) */
+#define MATH_FLT1(st,name,expr)  \
+JIT_STENCIL(st) {  \
+  MATH_BEGIN(name)  \
+    lua_Number d;  \
+    if (jit_likely(ttisfloat(x))) d = fltvalue(x);  \
+    else if (ttisinteger(x)) d = cast_num(ivalue(x));  \
+    else if (JIT_MUTATED("t1.im." name ".num")) d = fltvalue(x);  \
+    else goto slow;  \
+    MATH_RETF(expr)  \
+  MATH_END  \
 }
+
+MATH_FLT1(CALL__msqrt, "sqrt", __builtin_sqrt(d))
+#if !defined(JIT_T2MODE)
+MATH_FLT1(CALL__msin, "sin", sin(d))
+MATH_FLT1(CALL__mcos, "cos", cos(d))
+MATH_FLT1(CALL__masin, "asin", asin(d))
+MATH_FLT1(CALL__matan, "atan", atan2(d, 1))
+MATH_FLT1(CALL__mexp, "exp", exp(d))
+MATH_FLT1(CALL__mlog, "log", log(d))
+#endif
+
 
 /* }====================================================== */
