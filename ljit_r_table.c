@@ -48,7 +48,6 @@
 #define MAXTPLARRAY	64
 
 /* the field 'lastfree' of large hash parts ('getlastfree', ltable.c) */
-#define MAXNILS		4  /* see 'cut' in JitTpl */
 #define LASTFREE(n)	(((Node **)(n))[-1])
 
 /* the executable's allocator, inlined as in lmem.c */
@@ -177,7 +176,7 @@ static void tplkeys (lua_State *L, const Proto *p, const JitTpl *tpl, int pc,
 ** copy of the template: take the keys that have no value yet out of 't', so that its nodes are as the
 ** stock functions make them: with the keys so far, in their order.  This is
 ** for a nil value; or the collector saw 't', half made, and a key without a
-** value is dead since.  When it 'isnil' often, later copies end before 'pc'.
+** value is dead since.  When it 'isnil', later copies end before 'pc'.
 */
 static void untpl (lua_State *L, const Proto *p, JitTpl *tpl, int pc,
                    Table *t, int isnil) {
@@ -198,7 +197,7 @@ static void untpl (lua_State *L, const Proto *p, JitTpl *tpl, int pc,
       luaH_set(L, t, &key, &v);
     }
   }
-  if (isnil && ++tpl->nils >= MAXNILS && pc < (tpl->cut ? tpl->cut : tpl)->end) {
+  if (isnil && pc < (tpl->cut ? tpl->cut : tpl)->end) {  /* without them then */
     size_t sz = sizeof(JitTpl) + (n + 1) * sizeof(Node);
     JitTpl *c = (JitTpl *)malloc(sz);
     if (c == NULL) return;
@@ -208,7 +207,7 @@ static void untpl (lua_State *L, const Proto *p, JitTpl *tpl, int pc,
     clearnodes(&c->t, c->nhead);
     tplkeys(L, p, tpl, pc, &c->t, NULL);
     for (k = 0; k < n; k++) setempty(gval(gnode(&c->t, k)));
-    tpl->next = c; tpl->cut = c; tpl->nils = 0;
+    tpl->next = c; tpl->cut = c;
   }
 }
 
