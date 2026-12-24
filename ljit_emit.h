@@ -86,14 +86,19 @@ typedef JIT_PN uintptr_t (*JitCont) (
 ** from section '.ljit.mut'; emitter points by the linker from section
 ** 'ljit_mutpts'.  Every point must be caught by testes-jit/mutate.sh.
 */
-/* FNV-1a over exactly 48 bytes (the name, then NULs), 31 bits, never 0:
-   a compile-time constant for a string literal 's' */
-#define JIT_MH_C(s,i)	((uint32_t)(unsigned char)(s)[(i) < sizeof(s) ? (i) : sizeof(s) - 1])
-#define JIT_MH_S(s,i,h)	((((uint32_t)(h)) ^ JIT_MH_C(s,i)) * 16777619u)
-#define JIT_MH_8(s,i,h)	JIT_MH_S(s,i+7,JIT_MH_S(s,i+6,JIT_MH_S(s,i+5,JIT_MH_S(s,i+4,  \
-	JIT_MH_S(s,i+3,JIT_MH_S(s,i+2,JIT_MH_S(s,i+1,JIT_MH_S(s,i,h))))))))
-#define JIT_MUTHASH(s)	((JIT_MH_8(s,40,JIT_MH_8(s,32,JIT_MH_8(s,24,JIT_MH_8(s,16,  \
-	JIT_MH_8(s,8,JIT_MH_8(s,0,2166136261u)))))) & 0x7fffffffu) | 1u)
+/* a hash of the 48 bytes of a name with NULs behind it, 31 bits, never 0: the
+   compiler folds it for a string literal (in few steps: thousands of stencils
+   have such points) */
+static inline __attribute__((always_inline)) uint32_t luaJ_muthash (const char *s) {
+  uint64_t h = 0, w;
+#define JIT_MH(i)  \
+  __builtin_memcpy(&w, s + (i), 8); h = (h ^ w) * 0x9e3779b97f4a7c15u; h ^= h >> 32;
+  JIT_MH(0) JIT_MH(8) JIT_MH(16) JIT_MH(24) JIT_MH(32) JIT_MH(40)
+#undef JIT_MH
+  return ((uint32_t)h & 0x7fffffffu) | 1u;
+}
+#define JIT_MUTPAD(s)	s "\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"  \
+	"\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0\0"
 #define JIT_MUTNAMEMAX	47
 
 #if defined(LUAJ_MUTATE)
@@ -104,7 +109,7 @@ typedef JIT_PN uintptr_t (*JitCont) (
 	_Static_assert(sizeof(name) <= JIT_MUTNAMEMAX + 1, "mutation point name too long");  \
 	luaJ_mutated_(mpn_); })
 LUAJ_FUNC int luaJ_mutated_ (const char *name);
-/* value of hole MUT: JIT_MUTHASH of the active mutant, or 0 */
+/* value of hole MUT: luaJ_muthash of the active mutant, or 0 */
 LUAJ_FUNC uint32_t luaJ_muthole;
 /* read LUA_JIT_MUTATE (once per process; 'list' prints and exits) */
 LUAJ_FUNC void luaJ_mutate_init (void);
