@@ -4105,6 +4105,20 @@ static int lowpow (TR *R, int pc, int a, const Opnd *x, const Opnd *y) {
   return fall(R, pc + 2);
 }
 
+/* the operands of a comparison.  An integer in an upvalue without a register is
+   loaded from there, when the other one needs no scratch register */
+static int cmpopnds (TR *R, int pc, Opnd *x, Opnd *y) {
+  Opnd *o = (!y->isk && srcof(R, y->slot) >= R->nr) ? y : x, *p = (o == y) ? x : y;
+  int a = o->slot, s = o->isk ? 0 : srcof(R, a);
+  if (!p->isk && !opreg(R, p, p->slot, -1)) return 0;
+  if (o->isk) return 1;
+  if (s < R->nr || (R->cur[s] & ST_REG) || p->mem || peekn(R, pc, a) != TY_INT)
+    return opreg(R, o, a, -1);
+  o->ty = TY_INT; o->reg = ISCR; o->mem = 0; o->slot = s;
+  return R->mode != M_EMIT ||
+         guarditem(R, loaditem(R, s, TY_INT, 0, ISCR), pc, a, 0);
+}
+
 /* (a float with an integer: that one is converted, and when it is too large
    for it, tier 1 compares) */
 static int cmpjump (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
@@ -6842,8 +6856,7 @@ static int lower (TR *R, int n) {
       const char *cd = (op == OP_LT || op == OP_LTI || op == OP_GTI) ? "lt" :
                        (op == OP_LE || op == OP_LEI || op == OP_GEI) ? "le" : "eq";
       operands(R, pc, &x, &y);
-      if (!opreg(R, &x, x.slot, -1) ||
-          (!y.isk && !opreg(R, &y, y.slot, -1))) return 0;
+      if (!cmpopnds(R, pc, &x, &y)) return 0;
       return cmpjump(R, pc, cd, ge ? &y : &x, ge ? &x : &y, k, J) &&
              fall(R, pc + 2);
     }
