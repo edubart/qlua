@@ -5659,7 +5659,9 @@ static int lowgetis (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), k = factof(R, GETARG_C(i), LY_IS), ok;
   const TValue *v;
-  if (k == MAXFACTS || factof(R, b, LY_FROM) < MAXFACTS ||
+  const LClosure *g;
+  if (k == MAXFACTS || ((ok = factof(R, b, LY_FROM)) < MAXFACTS &&
+       getfact(R, pc, R->layout[ok].nc, R->layout[ok].key, &g) < MAXFACTS) ||
       findfb(R, pc, a, 4) != NULL || findfb(R, pc, a, 3) != NULL ||
       findfb(R, pc, a, 5) != NULL ||  /* (FB_HASH: its type was right) */
       (v = specval(R, pc, b, 0, &ok)) == NULL || !ttistable(v) ||
@@ -5827,6 +5829,21 @@ static int upslot (TR *R, int pc, int b, int want, int h) {
   return ARRS(R) + k;
 }
 
+/* the closure that the GETUPVAL at 'pc' and the GETTABLE after it are known to give
+   ('getfact'), or NULL */
+static const LClosure *known2 (TR *R, int pc) {
+  Instruction i = R->code[pc], j = R->code[pc + 1];
+  int a = GETARG_A(i), is;
+  const LClosure *g;
+  return (GET_OPCODE(i) == OP_GETUPVAL && R->ctxof[pc] &&
+          GET_OPCODE(j) == OP_GETTABLE && (R->plan[pc + 1] == P_TM ||
+          R->plan[pc + 1] == P_GETKEY) && GETARG_A(j) == a &&
+          GETARG_B(j) == a && GETARG_C(j) != a &&
+          (is = factof(R, CT(R, pc)->off - 1, LY_IS)) < MAXFACTS &&
+          hasfact(R, ROOM(R), getfact(R, pc + 1, (uint32_t)GETARG_B(i),
+                                      R->layout[is].key, &g))) ? g : NULL;
+}
+
 /* GETUPVAL of an inlined callee: its closure is in the slot before its
    frame; when the upvalue is a slot of the region's frames, tier 1 goes on.  A
    number stays in a register for the next turns of the loop */
@@ -5836,21 +5853,9 @@ static int lowgetupval_c (TR *R, int pc) {
   Item *t;
   Ref w;
   int ty = desttype(R, pc, a), k = -1, r, to = (R->into >= 0) ? R->into : a;
-  const LClosure *g;
   int is = factof(R, f, LY_IS);
-  if (is < MAXFACTS) {
-    const void *cl = R->layout[is].key;
-    Instruction j = R->code[pc + 1];
-    if (GET_OPCODE(j) == OP_GETTABLE && (R->plan[pc + 1] == P_TM ||
-        R->plan[pc + 1] == P_GETKEY) && GETARG_A(j) == a &&
-        GETARG_B(j) == a && GETARG_C(j) != a &&
-        hasfact(R, ROOM(R), getfact(R, pc + 1, (uint32_t)GETARG_B(i), cl, &g))) {
-      if (!setclosure(R, a, g)) return 0;
-      R->selff = R->facts[a];
-      return fall(R, pc + 2);
-    }
-    is = layoutof(R, (uint32_t)GETARG_B(i), cl, LY_FROM);
-  }
+  if (is < MAXFACTS)
+    is = layoutof(R, (uint32_t)GETARG_B(i), R->layout[is].key, LY_FROM);
   if (ty == TY_TAB && to == a) ty = 0;
   if (ty != 0 && to == a) k = upslot(R, pc, GETARG_B(i), W_NUM, R->loop[pc]);
   if (k >= 0 && (R->cur[k] & ST_REG) && TYPE(R->cur[k]) == ty) {
@@ -5869,7 +5874,9 @@ static int lowgetupval_c (TR *R, int pc) {
       !movereg(R, ty, r, d)) return 0;
   if (R->mode == M_EMIT && ty != 0 && !stdef(R, to, ty, d)) return 0;
   if (ty == 0) { R->cur[to] = (to == a) ? 0 : ST_OK; R->selff = FACT(is); }
-  return copyinto(R, pc) && fall(R, pc + 1);
+  if (!copyinto(R, pc)) return 0;
+  if (to != a) newfact(R, srcof(R, a), is);  /* (of the kept value, too) */
+  return fall(R, pc + 1);
 }
 
 /*
@@ -6689,6 +6696,7 @@ static int lower (TR *R, int n) {
   OpCode op = GET_OPCODE(i);
   int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), d;
   Opnd x, y;
+  const LClosure *g;
   R->n = n; R->pc = pc; R->pop = 0; R->selff = 0; R->upt = -1; R->isdiv = -1;
   R->into = R->via7 = -1; R->iscopy = R->asks = 0;
   R->nodes[n].nsucc = 0;
@@ -6714,6 +6722,11 @@ static int lower (TR *R, int n) {
     R->cur[CARRY(R)] = R->cur[CARRY(R) + 1] = 0;
   R->vpc = pc;
   if (R->loop[pc] >= 0 && !endsums(R, pc)) return 0;
+  if ((g = known2(R, pc)) != NULL) {
+    if (!setclosure(R, a, g)) return 0;
+    R->selff = R->facts[a];
+    return fall(R, pc + 2);
+  }
   if ((d = keptslot(R, pc)) >= 0) {
     if (R->cur[d]) {
       R->iscopy = 1;
