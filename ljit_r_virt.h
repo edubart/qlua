@@ -586,7 +586,7 @@ static int vset (TR *R, int k, int j, int c, const TValue *v) {
 static uint32_t mmnodeof (Table *t, const TString *k, const TValue **v) {
   uint32_t nc;
   *v = nodeof(t, k, &nc);
-  return (*v != NULL && t->lsizenode < 18) ? MM_NODE | nc : 0;
+  return (*v != NULL && t->lsizenode < 18) ? MM_NODE | BARE(nc) : 0;
 }
 #define NODEOFF(nc)	(((nc) & ~MM_NODE) >> 8)
 
