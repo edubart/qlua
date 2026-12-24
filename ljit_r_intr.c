@@ -117,6 +117,9 @@ lua_CFunction luaJ_intr_cfn (int st) {
   for (k = 0; k < NMATHINTR; k++)
     if (mathintr[k].st == st)
       return luaJ_libfn('m', mathintr[k].name);
+  if (st == JIT_ST_CALL__tinsert) return luaJ_libfn('t', "insert");
+  if (st == JIT_ST_CALL__tremove || st == JIT_ST_CALL__tremove0)
+    return luaJ_libfn('t', "remove");
   return NULL;
 }
 
@@ -168,6 +171,13 @@ static const char *calleename (JitCtx *J, int pc, int a, int *self) {
 }
 
 
+/* is 'name' of a function (often 'tinsert' and the like) with the end 'e'? */
+static int endsin (const char *name, const char *e) {
+  size_t l = strlen(name), m = strlen(e);
+  return l >= m && strcmp(name + l - m, e) == 0;
+}
+
+
 /*
 ** Intrinsic variant for the OP_CALL at 'pc', or JIT_ST_NONE.
 */
@@ -180,11 +190,16 @@ int luaJ_select_intr (JitCtx *J, int pc) {
      always returns exactly one value: the same, L->top = R[A] + 1 as
      luaD_poscall leaves it (not string.byte and select, which can
      return none) */
-  if (c != 2 && c != 0)
+  if (c > 2 || (c == 1 && b != 2 && b != 3))
     return JIT_ST_NONE;
   name = calleename(J, pc, GETARG_A(i), &self);
   if (name == NULL)
     return JIT_ST_NONE;
+  if (!self && b == 2 && endsin(name, "remove"))
+    return (c == 1) ? JIT_ST_CALL__tremove0 : JIT_ST_CALL__tremove;
+  if (c == 1)
+    return (!self && b == 3 && endsin(name, "insert")) ? JIT_ST_CALL__tinsert
+                                                       : JIT_ST_NONE;
   if (!self && b == 2) {  /* (no method is a math function) */
     int k;
     for (k = 0; k < NMATHINTR; k++)
