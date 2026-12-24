@@ -445,6 +445,12 @@ static Val ckopnd (Ck *K, CkSt *S, const Item *t, int ty, const char *p) {
 static uintptr_t ckfn (TR *R, const Item *t) {
   return FNLAYOUT + (uintptr_t)layoutof(R, 0, (void *)(uintptr_t)t->pc0, 0);
 }
+#define FNSTR	(FNLAYOUT + (uintptr_t)layoutof(R, 0, R->fns, 0))
+/* that strings have the C function 'fn' at 'key' */
+static uintptr_t ckstrlib (TR *R, uint64_t key, uint64_t fn) {
+  return FNLAYOUT + (uintptr_t)layoutcl(R, 0, (void *)(uintptr_t)key, R->fns,
+                                        LY_CLASS, (LClosure *)(uintptr_t)fn);
+}
 /* the layout a baked item 't' of type 'ty' checks or needs, as a fact */
 static uintptr_t cklayout (Ck *K, const Item *t, int ty) {
   int i;
@@ -852,6 +858,29 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
           knownfn(S, B[b], (uintptr_t)y->key2))
         know(K, S, V_ROOM, 0, FNLAYOUT + (uintptr_t)j);
     }
+  }
+  else if (IS("tr_isstr")) {
+    ck((op == OP_SELF && S->mem[ra] == B[b]) ||
+       (op == OP_CALL && S->mem[ra] == B[a + 1]), "string", ra);
+    know(K, S, S->mem[ra], 0, FNSTR);
+  }
+  else if (IS("tr_strlib")) {
+    ck(op == OP_SELF && t->pc0 == (uintptr_t)gcvalue(&KT(R, K->pc)[GETARG_C(i)]),
+       "another key", ra);
+    know(K, S, V_ROOM, 0, ckstrlib(R, t->pc0, t->pc1));
+  }
+  else if (IS("t2_sbyte")) {
+    ck(op == OP_CALL && S->mem[rb] == B[a + 1] && knownfn(S, B[a + 1], FNSTR),
+       "string", rb);
+    x = ckopnd(K, S, t, TY_INT, p);
+    ck(x == B[a + 2], "position", a);
+    REG(TY_INT, q) = know(K, S, vop(MO_BYTE, B[a + 1], x), TY_INT, 0);
+  }
+  else if (IS("tr_setfn") && op == OP_SELF) {  /* of a string */
+    ck(ra == a && knownfn(S, B[b], FNSTR) && knownfn(S, V_ROOM,
+         ckstrlib(R, (uintptr_t)gcvalue(&KT(R, K->pc)[GETARG_C(i)]), t->pc0)),
+       "method not checked", ra);
+    know(K, S, S->mem[a] = S->L[1][a], 0, ckfn(R, t));
   }
   else if (IS("tr_setcl")) {
     int j;

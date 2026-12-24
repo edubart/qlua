@@ -292,7 +292,7 @@ typedef struct Ctx {
 
 /* C functions with code in regions: 'builtins' */
 enum { MO_NONE, MO_FLOOR, MO_CEIL, MO_SQRT, MO_ABS, MO_MIN, MO_MAX, MO_ASSERT,
-       MO_EXP, NBUILTIN = MO_EXP + 9 };
+       MO_BYTE, MO_EXP, NBUILTIN = MO_EXP + 9 };
 
 /* an array's value, and whether others there are of other classes */
 typedef struct TRSpec { TValue v; Table *mixed; } TRSpec;
@@ -558,7 +558,7 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
       if (op == OP_CALL) {  /* of what a builtin gives */
         int m = builtin(R, q, depth + 1), a = GETARG_A(R->code[q]) + 1;
         if (m == MO_ASSERT) return specval(R, q, s + 1, depth + 1, ty);
-        if (m == MO_FLOOR || m == MO_CEIL) { *ty = TY_INT; return NULL; }
+        if (m == MO_FLOOR || m == MO_CEIL || m == MO_BYTE) { *ty = TY_INT; return NULL; }
         if (m == MO_SQRT || m >= MO_EXP) { *ty = TY_FLT; return NULL; }
         if (m != MO_NONE) {  /* (as its first operand) */
           int t2;
@@ -886,7 +886,7 @@ builtins[NBUILTIN] = {
   {'m', "floor", 1, 1, NULL}, {'m', "ceil", 1, 1, NULL},
   {'m', "sqrt", 1, 1, NULL}, {'m', "abs", 1, 1, NULL},
   {'m', "min", 2, 3, NULL}, {'m', "max", 2, 3, NULL},
-  {'b', "assert", 1, 255, NULL},
+  {'b', "assert", 1, 255, NULL}, {'s', "byte", 2, 2, NULL},
   {'m', "exp", 1, 1, FN(exp)},  /* (not fmod: stock has GCC's inline code,
                                    which gives other NaNs than libm's) */
   {'m', "log", 1, 1, FN(log)}, {'m', "sin", 1, 1, FN(sin)},
@@ -901,6 +901,10 @@ static int builtin_ (TR *R, int pc, int depth) {
   int st = PI(R, pc)->st, n = GETARG_B(i) - 1, ty, m;
   const TValue *v = NULL;
   lua_CFunction fn;
+  if (st == JIT_ST_CALL__ibyte)  /* (many things have a method 'byte') */
+    return (findfb(R, pc, GETARG_A(i) + 1, 4) == NULL &&
+            (v = specval(R, pc, GETARG_A(i) + 1, depth, &ty)) != NULL &&
+            ttisstring(v)) ? MO_BYTE : MO_NONE;
   fn = luaJ_intr_cfn(st);
   if (fn == NULL && (v = specval(R, pc, GETARG_A(i), depth, &ty)) != NULL &&
       ttislcf(v)) fn = fvalue(v);
@@ -1089,6 +1093,8 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
       no = (R->open[pc] && !luaJ_mutated("t2.open.cold")) ? P_COLD : P_TM;
       if (m == MO_ASSERT && !R->open[pc]) return P_ASSERT;
       if (m == MO_NONE || m == MO_ASSERT) return no;
+      if (m == MO_BYTE)
+        return type(R, pc, GETARG_A(i) + 2) == TY_INT ? P_MATH : no;
       xt = type(R, pc, GETARG_A(i) + 1);
       if ((m == MO_MIN || m == MO_MAX) && GETARG_B(i) == 3 && xt != TY_ANY &&
           (yt = type(R, pc, GETARG_A(i) + 2)) != TY_ANY && (xt != yt || xt == TY_NUM))
@@ -1244,7 +1250,9 @@ static int numuses (TR *R, int pc, int *u) {
     case P_SET: u[0] = b; return op == OP_SETTABLE;
     case P_IPAIRS: u[0] = a + 3; return 1;
     case P_FORLOOP: u[0] = a; u[1] = a + 2; u[2] = a + 1; return 3;
-    case P_MATH: while (++n < b) u[n - 1] = a + n;
+    case P_MATH:
+      if (builtin(R, pc, 0) == MO_BYTE) { u[0] = a + 2; return 1; }
+      while (++n < b) u[n - 1] = a + n;
       return b - 1;
     default: return 0;
   }
@@ -3201,6 +3209,60 @@ static int classchk (TR *R, int pc, int b, const LClosure *cl) {
   return 1;
 }
 
+/* slot 'a' has a string.  'x': if not */
+static int chkstr (TR *R, int a, Ref x) {
+  int s = srcof(R, a), f = layoutof(R, 0, R->fns, 0), k;
+  if (hasfact(R, s, f)) return 1;
+  if ((k = memof(R, a)) < 0 || (R->mode == M_EMIT &&
+      !exititem(R, slotitem(R, JIT_ST_tr_isstr, k), x))) return 0;
+  newfact(R, s, f);
+  return 1;
+}
+
+/* the method of a string, a C function: R[B] is a string, and as a fact of
+   its own, for all strings, their metatable leads to the function.  Returns -1
+   for the usual way */
+static int strself (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  int a = GETARG_A(i), b = GETARG_B(i), ty, k, it;
+  const void *key = gcvalue(&KT(R, pc)[GETARG_C(i)]);
+  const TValue *v = specval(R, pc, b, 0, &ty);
+  Table *mt = G(R->L)->mt[LUA_TSTRING];
+  uint32_t n0, n1;
+  uint64_t fn;
+  Ref x;
+  if (v == NULL || !ttisstring(v) || mt == NULL ||
+      findfb(R, pc, a, 4) != NULL ||
+      (v = nodeof(mt, G(R->L)->tmname[TM_INDEX], &n0)) == NULL ||
+      !ttistable(v) || (v = nodeof(hvalue(v), key, &n1)) == NULL ||
+      !ttislcf(v)) return -1;
+  fn = (uint64_t)(uintptr_t)fvalue(v);
+  k = layoutcl(R, 0, key, R->fns, LY_CLASS, (LClosure *)(uintptr_t)fn);
+  x = newexit(R, EX_GUARD, pc, pc, a, 4);
+  if (R->mode == M_MARK) R->gain += 2 * R->w;
+  if (!chkstr(R, b, x)) return 0;
+  if (!hasfact(R, ROOM(R), k)) {
+    if (R->mode == M_EMIT) {
+      Item *t;
+      if (!exititem(R, it = newitem(R, JIT_ST_tr_strlib), x)) return 0;
+      t = &R->items[it];
+      t->baked = 2;
+      t->bn[0] = n0 >> 8; t->bn[1] = n0 & 0xff;
+      t->bn[2] = n1 >> 8; t->bn[3] = n1 & 0xff;
+      t->pc0 = (uint64_t)(uintptr_t)key; t->pc1 = fn;
+    }
+    newfact(R, ROOM(R), k);
+  }
+  if (!copyslot(R, a + 1, b) || !defmem(R, a)) return 0;
+  newvalues(R, a, a + 1);
+  if (R->mode == M_EMIT) {
+    if ((it = slotitem(R, JIT_ST_tr_setfn, a)) < 0) return 0;
+    R->items[it].pc0 = fn;
+  }
+  R->selff = FACT(layoutof(R, 0, (const void *)(uintptr_t)fn, 0));
+  return fall(R, pc + 1);  /* ('factsafter') */
+}
+
 static int lowself (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), m, k = -1;
@@ -3210,8 +3272,9 @@ static int lowself (TR *R, int pc) {
     if (k > 0) newfact(R, srcof(R, b), m);
   }
   if (cl == NULL || !hasfact(R, srcof(R, b), m)) {
-    if (R->inl[pc] == 0) return memop(R, pc);
-    return lowmm(R, pc);
+    if (R->inl[pc] != 0) return lowmm(R, pc);
+    k = strself(R, pc);
+    return k < 0 ? memop(R, pc) : k;
   }
   if (R->mode == M_MARK) R->gain += 2 * R->w;
   if (!copyslot(R, a + 1, b) || !defmem(R, a)) return 0;
@@ -3708,17 +3771,20 @@ static int lowassert (TR *R, int pc) {
 }
 
 static int lowmath (TR *R, int pc) {
-  int a = GETARG_A(R->code[pc]), d, i, rt;
+  int a = GETARG_A(R->code[pc]), d, i, rt, s = 0;
   Ref w = ref(K_NEXT, 0);
   int m = builtin(R, pc, 0), n = GETARG_B(R->code[pc]) - 1;
   int top = a + 1 + n;  /* the slot where the C function pushes its result */
   Opnd o[3], *b = &o[0];
   if (top < R->nr && (!flush1(R, top) || !killcopies(R, top))) return 0;
-  for (i = 0; i < n; i++)
+  if (m == MO_BYTE && !chkstr(R, a + 1, newexit(R, EX_GUARD, pc, pc, a + 1, 4)))
+    return 0;
+  for (i = (m == MO_BYTE); i < n; i++)
     if (!opreg(R, &o[i], a + 1 + i, a)) return 0;
   w = newslow(R, pc, 0);
   if (!chkcfn(R, a, R->fns[m], w) || !builtinroom(R, pc, CALLTOP(R, pc), w)) return 0;
-  rt = (m == MO_FLOOR || m == MO_CEIL) ? TY_INT :
+  if (m == MO_BYTE && (s = memof(R, a + 1)) < 0) return 0;
+  rt = (m == MO_FLOOR || m == MO_CEIL || m == MO_BYTE) ? TY_INT :
        (m == MO_SQRT || m >= MO_EXP) ? TY_FLT : b->ty;
   if (top < R->nr) R->cur[top] = 0;
   if (!def(R, a, rt, &d)) return 0;
@@ -3731,6 +3797,12 @@ static int lowmath (TR *R, int pc) {
         ok = same ? iload(R, d, b) : floadf(R, 7, b) &&
              exititem(R, newitem(R, stidx("t2_f%s_%d_7",
                                 m == MO_FLOOR ? "floor" : "ceil", d)), w);
+        break;
+      case MO_BYTE:
+        ok = exititem(R, i = o[1].mem
+                           ? slotitem(R, stidx("t2_sbyte_%d_m", d), o[1].slot)
+                           : newitem(R, stidx("t2_sbyte_%d_%d", d, o[1].reg)), w);
+        if (ok) R->items[i].rb = (uint32_t)s * sizeof(StackValue);
         break;
       case MO_MIN: case MO_MAX: ok = minmax(R, m, rt, d, o, n); break;
       default:
