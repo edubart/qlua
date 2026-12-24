@@ -80,7 +80,8 @@
 #define ST_COPY	32	/* state: has the value of slot (or upvalue) SRC; dirty:
 			   not copied yet */
 #define ST_OK	16	/* state of an upvalue in memory: it is no slot of the
-			   region's frame (nor is one in a register) */
+			   region's frame (nor is one in a register); of a kept
+			   slot: it has a value of any type */
 #define ST_SUM	64	/* state (with TY_INT): the integer in slot SRC plus OFF -
 				   127, in no register; dirty: not in memory either */
 #define SRC(x)	((x) >> 8 & 0xff)
@@ -265,7 +266,8 @@ typedef uint64_t Facts;
 #define LY_UPS		12
 #define LY_SELF		13	/* the running closure */
 #define LY_CI		14	/* (of ROOM) a call was made: see 'room' */
-#define LY_NONEW	15	/* a metatable without '__newindex' */
+#define LY_NONEW	15	/* a metatable without '__newindex'; with the name of '__gc':
+			   without that and '__mode' */
 #define LY_KEY		16
 #define LY_UPVAL	17
 #define LY_IS		18	/* the string, or the closure, 'key' itself */
@@ -384,8 +386,9 @@ typedef struct VObj {
 
 /* a value that stays the same in the loop at 'h' ('kept') */
 typedef struct Kept { int h, op, ty, st; uint32_t b, c; const void *key; } Kept;
+#define KUPVAL	2	/* 'op': upvalue 'c' of the closure 'b', or its field 'key' */
 
-#define ISSUM(v)	((v)->op > 1)  /* an operation, else a load */
+#define ISSUM(v)	((v)->op > KUPVAL)  /* an operation, else a load */
 
 typedef struct TRChunk { struct TRChunk *next; size_t size; } TRChunk;
 
@@ -1966,8 +1969,9 @@ static void ant (TR *R) {
       if (op == OP_DIV || op == OP_IDIV || op == OP_MOD)
         ADDW(n[GETARG_C(i)], W_DIV)
       if (pl == P_INLINE || pl == P_MATH || pl == P_ASSERT || pl == P_IPCALL ||
-          pl == P_MIXMM)
+          pl == P_MIXMM || pl == P_SETMT || pl == P_TYPE)
         ADDW(n[GETARG_A(R->code[assertat(R, pc)])], W_FUN)
+      if (pl == P_SETMT) ADDW(n[a + 2], W_TAB)
       for (j = 1; pl == P_ASSERT && j < GETARG_B(i) && j < GETARG_C(i); j++)
         ADDW(n[a + j], o[a + j - 1])  /* its results */
       if ((j = tabuse(R, pc)) >= 0 && !(n[j] & W_TAB) && guesstab(R, pc, j))
@@ -2748,8 +2752,8 @@ static int fixup (TR *R, int m, unsigned need) {
       R->weak = 1;  /* (as below; nobody reads it: no load, no check) */
       continue;
     }
-    if (t == ST_OK) {
-      if (!(f & (ST_REG | ST_OK)) &&
+    if (t == ST_OK && (s >= R->nr || f != 0)) {
+      if (s >= R->nr && !(f & (ST_REG | ST_OK)) &&
           !guarditem(R, upvitem(R, JIT_ST_tr_upok, s), tpc, s, 1)) return 0;
       R->cur[s] = (State)t; continue;
     }
@@ -3422,6 +3426,7 @@ static int regargs (Instruction i) {
 #define CALLTOP(R,pc)	(GETARG_A((R)->code[pc]) + GETARG_B((R)->code[pc]))
 static void newfact (TR *R, int s, int i);
 static int room (TR *R, int mut);
+#define LW_BRIDGE	254	/* (in 'lw') the loop keeps no values */
 static int bridge (TR *R, int pc) {
   Instruction i = R->code[pc];
   int s, it = -1, self = 0;
@@ -3462,6 +3467,11 @@ static int bridge (TR *R, int pc) {
   }
   for (s = 0; s < R->ns && !luaJ_mutated("t2.bridge.flush"); s++)
     if (!ISKEPT(R, s) && !flush1(R, s)) return 0;
+  if (R->mode == M_ANALYZE && R->loop[pc] >= 0 && R->nkept > 0 &&
+      !BIT(&R->lw[R->loop[pc] * 4], LW_BRIDGE)) {
+    SETBIT(&R->lw[R->loop[pc] * 4], LW_BRIDGE);
+    R->again = 1;
+  }
   memset(R->cur, 0, (size_t)R->ns * sizeof(State));
   if (!luaJ_mutated("t2.fact.bridge")) nofacts(R);
   if (GET_OPCODE(i) < OP_RETURN || GET_OPCODE(i) > OP_RETURN1)
@@ -3649,7 +3659,9 @@ static int memop (TR *R, int pc) {
     if (R->cend) R->cur[CARRY(R)] = R->cur[CARRY(R) + 1] = 0;
     if (!nokept(R)) return 0;
   }
-  if (op == OP_LEN) R->cur[a] = TY_INT;
+  if (op == OP_LEN || op == OP_LOADI) R->cur[a] = TY_INT;
+  if (op == OP_LOADF) R->cur[a] = TY_FLT;
+  if (op == OP_LOADK) R->cur[a] = (State)tagtype(&KT(R, pc)[GETARG_Bx(i)]);
   if (ints)
     R->cur[a] = R->cur[a + 1] = R->cur[a + 2] = TY_INT;
   if (op == OP_CALL && R->open[pc] && R->mode == M_EMIT &&
@@ -4076,7 +4088,10 @@ static int nextcarry (TR *R, int pc, int v) {
 ** checks.  What it loads from is a slot that the loop does not write or another
 ** such value ('fixed'), also by a copy, as the arguments of an inlined call are.
 ** Typed loads find it in that table itself: what '__index' leads to is not kept.
-** There are no bridges in such loops, so that only stores could change one of
+** So does what upvalues of inlined functions have, when the loop does not change
+** which function it is, and a function to be called ('ty' 0).
+** There are no bridges in such loops (one in a function that is inlined ends it
+** for all: 'LW_BRIDGE'), so that only stores could change one of
 ** these places: those to fields have other names, and those of numbers to items
 ** go to a place that has no table, which is checked ('lowset'); all others end
 ** it ('nokept').
@@ -4110,6 +4125,13 @@ static Kept place (TR *R, int h, int pc) {
   Kept v;
   memset(&v, 0, sizeof(v));
   v.h = h;
+  if (R->ctxof[pc] && (op == OP_GETUPVAL || op == OP_GETTABUP)) {
+    v.op = KUPVAL; v.c = (uint32_t)GETARG_B(i);
+    if (op == OP_GETTABUP) v.key = fieldkey(CT(R, pc)->p, i);
+    if (!(R->lw[h * 4 + 3] >> 63) || luaJ_mutated("t2.keep.setup"))
+      v.b = fixed(R, h, CT(R, pc)->off - 1);
+    return v;
+  }
   if (op != OP_SETTABUP || !R->ctxof[pc] || luaJ_mutated("t2.keep.othup"))
     v.b = fixed(R, h, fieldtab(R, i));
   if (op == OP_GETI || op == OP_SETI) { v.op = 1; v.c = (uint32_t)k; }
@@ -4122,6 +4144,7 @@ static Kept place (TR *R, int h, int pc) {
    number, where a table is.)  2: only what 'stkept' may keep up with */
 static int unkept (TR *R, const Kept *v) {
   int pc, st = 0;
+  if (v->op == KUPVAL && v->key == NULL) return 0;
   for (pc = R->h; pc < R->vn; pc++) {
     Instruction i = R->code[pc];
     OpCode op = GET_OPCODE(i);
@@ -4135,8 +4158,8 @@ static int unkept (TR *R, const Kept *v) {
     }
     else if (v->key != fieldkey(CT(R, pc)->p, i) || luaJ_mutated("t2.keep.field")) continue;
     w = place(R, v->h, pc);
-    if (v->ty == TY_TAB || GETARG_k(i) || (w.b && w.b != v->b) || w.c != v->c ||
-        w.op != v->op || R->nost) return 1;
+    if (v->ty == TY_TAB || v->ty == 0 || GETARG_k(i) || (w.b && w.b != v->b) ||
+        w.c != v->c || w.op != v->op || R->nost) return 1;
     st = 2;
   }
   return st;
@@ -4266,12 +4289,19 @@ static int endsums (TR *R, int pc) {
 static int keptslot (TR *R, int pc) {
   Instruction i = R->code[pc];
   Kept v;
-  int k, m = -1;
+  int k, m = -1, a = GETARG_A(i);
   if (GET_OPCODE(i) == OP_MUL || GET_OPCODE(i) == OP_ADD) return keptsum(R, pc);
   if (R->same[pc] > 2) return kepttab(R, pc);
-  if (R->same[pc] == 0) return -1;
+  if (R->same[pc] == 0 || BIT(&R->lw[R->loop[pc] * 4], LW_BRIDGE)) return -1;
   v = place(R, R->loop[pc], pc);
-  if (v.b == 0 || v.b >> 8 != 127 || (v.ty = desttype(R, pc, GETARG_A(i))) == 0) return -1;
+  if (v.b == 0 || v.b >> 8 != 127) return -1;
+  v.ty = desttype(R, pc, a);
+  if (v.op == KUPVAL && v.key == NULL && (v.ty == TY_INT || v.ty == TY_FLT)) return -1;
+  if (v.ty == 0) {  /* ('upslot' does numbers) */
+    const TValue *f = (AOUT(R, pc)[a] & W_FUN) && findfb(R, pc, a, 0) == NULL &&
+                      (v.key != NULL || v.op == KUPVAL) ? specdef(R, pc, 0, &k) : NULL;
+    if (f == NULL || !ttisLclosure(f)) return -1;
+  }
   for (k = 0; k < R->nkept; k++) {  /* (one that is there: of any type) */
     Kept w = v;
     w.st = R->kept[k].st;
@@ -4282,7 +4312,7 @@ static int keptslot (TR *R, int pc) {
     }
   }
   if (m >= 0) return m;
-  if (R->same[pc] != 2 || R->mode != M_ANALYZE || numload(R, pc, GETARG_A(i)) ||
+  if (R->same[pc] != 2 || R->mode != M_ANALYZE || numload(R, pc, a) ||
       (v.st = unkept(R, &v)) == 1) return -1;
   return newkept(R, &v);
 }
@@ -4291,7 +4321,7 @@ static int keptslot (TR *R, int pc) {
 static int keptitem (TR *R) {
   int k;
   for (k = 0; k < R->nkept; k++)
-    if (R->cur[KEPT(R) + k] && R->kept[k].key == NULL && !ISSUM(&R->kept[k])) return 1;
+    if (R->cur[KEPT(R) + k] && R->kept[k].key == NULL && R->kept[k].op <= 1) return 1;
   return 0;
 }
 
@@ -4347,7 +4377,7 @@ static int sameloads (TR *R, int pc, int end, int h, uint64_t *fx, int each,
     Instruction i = R->code[pc];
     OpCode op = GET_OPCODE(i);
     int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), x = R->inl[pc], fix = 0;
-    int obj;
+    int obj, up = !R->ctxof[pc] || (int)BIT(fx, CT(R, pc)->off - 1);
     if (!inr(R, pc) || R->loop[pc] != h) continue;
     obj = (op == OP_SELF && BIT(fx, b));
     if (R->retto[pc] >= 0) {
@@ -4357,15 +4387,18 @@ static int sameloads (TR *R, int pc, int end, int h, uint64_t *fx, int each,
     }
     for (k = x ? 0 : succs(R, pc, t); k-- > 0; )
       if (t[k] > far && t[k] > pc + 1 && R->loop[t[k]] == h) far = t[k];
+    if (x && op == OP_TAILCALL && BIT(fx, a)) SETBIT(fx, FUN0(&R->ctx[x]));
     if (x && R->ctx[x].alt == 0)
       n += sameloads(R, R->ctx[x].start, R->ctx[x].start + R->ctx[x].n, h, fx,
                      pc >= far, &fix);
     else if (x || R->cold[pc] || R->open[pc]) ;
     else switch (op) {
       case OP_MOVE: case OP_ADDI: fix = BIT(fx, b); break;
-      case OP_GETUPVAL: fix = !R->ctxof[pc]; break;
+      case OP_VARARGPREP: fix = R->ctxof[pc] && BIT(fx, FUN0(CT(R, pc))); break;
+      case OP_GETUPVAL: if (!R->ctxof[pc]) { fix = 1; break; }
+        /* FALLTHROUGH */
       case OP_GETTABLE: case OP_GETI: case OP_GETTABUP: case OP_GETFIELD:
-        fix = (op != OP_GETTABUP ? BIT(fx, b) : !R->ctxof[pc]) &&
+        fix = (op == OP_GETTABUP || op == OP_GETUPVAL ? up : (int)BIT(fx, b)) &&
               (op != OP_GETTABLE || (R->plan[pc] == P_GET && BIT(fx, GETARG_C(i))));
         R->same[pc] = (unsigned char)(fix ? 1 + (pc >= far) : 0);
         n += R->same[pc] >> 1;
@@ -4387,7 +4420,7 @@ static int sameloads (TR *R, int pc, int end, int h, uint64_t *fx, int each,
     }
     wrslots(R, pc, &lo, &hi);
     for (; lo < hi && lo < R->nf; lo++) CLRBIT(fx, lo);
-    if (fix) SETBIT(fx, a);
+    if (fix) SETBIT(fx, op == OP_VARARGPREP ? CT(R, pc)->off - 1 : a);
     if (obj) SETBIT(fx, a + 1);
   }
   return n;
@@ -5084,6 +5117,15 @@ static int strself (TR *R, int pc) {
   return copyslot(R, a + 1, b) && setfn(R, a, fvalue(v)) && fall(R, pc + 1);
 }
 
+/* the SELF at 'pc' is known to give the closure 'cl' */
+static int setmethod (TR *R, int pc, const LClosure *cl) {
+  int a = GETARG_A(R->code[pc]);
+  if (!copyslot(R, a + 1, GETARG_B(R->code[pc])) ||
+      !deffn(R, a, ADDR(cl), JIT_ST_tr_setcl)) return 0;
+  R->selff = FACT(layoutof(R, 0, cl->p, 0));
+  return 1;
+}
+
 static int lowself (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), m, k = -1;
@@ -5104,8 +5146,7 @@ static int lowself (TR *R, int pc) {
     k = strself(R, pc);
     return k < 0 ? memop(R, pc) : k;
   }
-  if (!copyslot(R, a + 1, b) || !deffn(R, a, ADDR(cl), JIT_ST_tr_setcl)) return 0;
-  R->selff = FACT(layoutof(R, 0, cl->p, 0));
+  if (!setmethod(R, pc, cl)) return 0;
   if (R->inl[pc] && !luaJ_mutated("t2.method.slot"))  /* (else 'factsafter') */
     R->facts[a] = R->selff;
   return fall(R, pc + 1);
@@ -5117,12 +5158,12 @@ static int fieldopnd (TR *R, int pc, int a, int dst, int *t) {
   int s, ty, it;
   if (!tabopnd(R, a, dst, t)) return 0;
   s = srcof(R, a); ty = TYPE(R->cur[s]);
-  if (*t >= 0 || s >= R->nr || (R->cur[s] & ST_REG) || (ty && ty != TY_TAB))
-    return 1;
+  if (*t >= 0 || (s >= R->nr && R->into < 0) || (R->cur[s] & ST_REG) ||
+      (ty && ty != TY_TAB)) return 1;
   if (R->mode == M_EMIT &&
       ((it = loaditem(R, s, TY_TAB, ty, ISCR)) < 0 ||
        (!ty && !exititem(R, it, newslow(R, pc, 0))))) return 0;
-  R->cur[s] = TY_TAB;
+  R->cur[s] = (State)noreg(R, s, TY_TAB);
   *t = ISCR;
   return 1;
 }
@@ -5132,6 +5173,7 @@ static int lowgetfield (TR *R, int pc) {
   int a = GETARG_A(i), ty, t, it;
   uint32_t nc = fieldsite(R, pc);
   int pre = nc == MANYNODES ? 'f' : 'b';
+  Item *it2;
   char ks[24];
   if (nc == 0 || (pre == 'f' && findfb(R, pc, a, 0) != NULL)) pre = 'o';
   if (!fieldopnd(R, pc, fieldtab(R, i), a, &t)) return 0;
@@ -5155,7 +5197,14 @@ static int lowgetfield (TR *R, int pc) {
     if (pre != 'o') bake(&R->items[it], nc, KEYOF(R, pc));
   }
   if (!defmem(R, a)) return 0;
-  return fall(R, pc + 1);
+  if (pre == 'o') R->into = -1;  /* (maybe by '__index') */
+  if (R->into >= 0) {
+    if (!killcopies(R, R->into)) return 0;
+    if (!(it2 = put(R, JIT_ST_t2_movemem, R->into))) return 0;
+    it2->rb = SLOTS(a);
+    R->cur[R->into] = ST_OK;
+  }
+  return copyinto(R, pc) && fall(R, pc + 1);
 }
 
 /* a constructor's table: the copy of a template (JitTpl) */
@@ -5322,7 +5371,7 @@ static int lowgetupval_c (TR *R, int pc) {
   int a = GETARG_A(i), f = CT(R, pc)->off - 1, d = 0;
   Item *t;
   Ref w;
-  int ty = desttype(R, pc, a), k = -1, r;
+  int ty = desttype(R, pc, a), k = -1, r, to = (R->into >= 0) ? R->into : a;
   const LClosure *g;
   int is = factof(R, f, LY_IS);
   if (is < MAXFACTS) {
@@ -5337,25 +5386,25 @@ static int lowgetupval_c (TR *R, int pc) {
     }
     is = layoutof(R, (uint32_t)GETARG_B(i), cl, LY_FROM);
   }
-  if (ty == TY_TAB) ty = 0;
-  if (ty != 0) k = upslot(R, pc, GETARG_B(i), W_NUM, R->loop[pc]);
+  if (ty == TY_TAB && to == a) ty = 0;
+  if (ty != 0 && to == a) k = upslot(R, pc, GETARG_B(i), W_NUM, R->loop[pc]);
   if (k >= 0 && (R->cur[k] & ST_REG) && TYPE(R->cur[k]) == ty) {
     countuse(R, k);
     return def(R, a, ty, &d) && (R->mode != M_EMIT ||
            (movereg(R, ty, d, R->creg[k]) && stdef(R, a, ty, d))) && fall(R, pc + 1);
   }
-  if (!killcopies(R, a) || (f = memof(R, f)) < 0) return 0;
+  if (!killcopies(R, to) || (f = memof(R, f)) < 0) return 0;
   w = newslow(R, pc, ty != 0 && !luaJ_mutated("t2.upv.learn"));
-  if (ty != 0 && !def(R, a, ty, &d)) return 0;
-  if (!(t = chk(R, ty == 0 ? JIT_ST_t2_upm_c : stidx("t2_up%c_c_%d", TYC(ty), d), a, w)))
+  if (ty != 0 && !def(R, to, ty, &d)) return 0;
+  if (!(t = chk(R, ty == 0 ? JIT_ST_t2_upm_c : stidx("t2_up%c_c_%d", TYC(ty), d), to, w)))
     return 0;
   t->rb = SLOTS(f);
   t->uvb = UPVOFF(GETARG_B(i));
   if (k >= 0 && (r = setreg(R, k, ty, 0)) >= 0 && R->mode == M_EMIT &&
       !movereg(R, ty, r, d)) return 0;
-  if (R->mode == M_EMIT && ty != 0 && !stdef(R, a, ty, d)) return 0;
-  if (ty == 0) { R->cur[a] = 0; R->selff = FACT(is); }
-  return fall(R, pc + 1);
+  if (R->mode == M_EMIT && ty != 0 && !stdef(R, to, ty, d)) return 0;
+  if (ty == 0) { R->cur[to] = (to == a) ? 0 : ST_OK; R->selff = FACT(is); }
+  return copyinto(R, pc) && fall(R, pc + 1);
 }
 
 /*
@@ -5477,11 +5526,11 @@ static int lowgetglob (TR *R, int pc) {
   int two = R->open[pc], next = pc + 1 + two;
   const TValue *v;
   Item *t;
-  int k = globfact(R, pc, &s, &v);
+  int k = globfact(R, pc, &s, &v), fun = (AOUT(R, pc)[a] & W_FUN) && R->into < 0;
   if (hasfact(R, s, k)) return setfn(R, a, fvalue(v)) && fall(R, next);
   if (!in && !two)
-    return (AOUT(R, pc)[a] & W_FUN) ? memop(R, pc) : lowgetfield(R, pc);
-  if (!two && !(AOUT(R, pc)[a] & W_FUN) && (R->upt = uptslot(R, pc)) != -1)
+    return fun ? memop(R, pc) : lowgetfield(R, pc);
+  if (!two && !fun && (R->upt = uptslot(R, pc)) != -1)
     return R->upt >= 0 && lowgetfield(R, pc);
   /* of an inlined callee: where its cache says, or tier 1 goes on */
   if (!killcopies(R, a) || (in && (f = memof(R, f)) < 0)) return 0;
