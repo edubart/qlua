@@ -142,6 +142,7 @@ typedef struct TRVer {
   unsigned char *code; size_t size;
   struct TRGuard *guards;
   struct VTpl *tpls;
+  int selves;          /* it has methods of objects of several classes */
   int nfb;
   TRFb fb[1];          /* [nfb]: its facts */
 } TRVer;
@@ -159,6 +160,7 @@ typedef struct TRGuard {
   uint32_t nc;         /* see TRFb */
   uint32_t nc2;        /* of 'fuselib': the node of the second key */
   int tried, ty;       /* (of a load: the type expected) */
+  int also;            /* the type of number it saw at last, or 0 */
   int skip;            /* (of a store: see tm_newkey) */
   Proto *fn, *seen;    /* (of a call, or a method: a function there, and what
                           was there instead) */
@@ -302,6 +304,7 @@ typedef struct Ctx {
                           the one that the call made */
   int nups;            /* upvalues that are slots of the region's function: */
   struct { short b, slot; } ups[MAXUPS];  /* ('upslots') */
+  TValue self[2];      /* see TRFn; or nil */
 } Ctx;
 #define UPSKEY(c)	((c)->cl ? (const void *)(c)->cl : (c)->p)
 /* pseudo-slots before the last: the address, in a register, of the array of the
@@ -355,11 +358,19 @@ typedef struct VObj {
 
 typedef struct TRChunk { struct TRChunk *next; size_t size; } TRChunk;
 
+typedef struct TRFn {
+  Proto *p; LClosure *cl;
+  int here;
+  Table *self[2];          /* a method: the first and last object that has it */
+} TRFn;
+
 typedef struct TR {
   lua_State *L;
   TValue globals;
-  struct { Proto *p; LClosure *cl; int here; } fn[MAXFNS];  /* [nfn] see 'addfn' */
-  int nfn, fnhere;  /* the function for 'inlinefn' is made by the region */
+  TRFn fn[MAXFNS];         /* [nfn] see 'addfn' */
+  int nfn, fnhere;         /* the function for 'inlinefn' is made by the region */
+  Table *self[2];          /* of the function that 'inlinefn' is to inline */
+  int second;              /* guess by the second of them: see 'bothkinds' */
   Proto *p;
   Instruction *code;       /* [vn] */
   short *ctxof;            /* [vn] */
@@ -634,11 +645,18 @@ static int wanted (TR *R, int pc) {
 }
 
 /* one more function for the call that 'trycall' is at */
-static void addfn (TR *R, Proto *p, LClosure *cl) {
+static void addfn (TR *R, Proto *p, LClosure *cl, Table *self) {
   int k;
   if (R->nfn > MAXFNS) return;
-  for (k = 0; k < R->nfn; k++) if (R->fn[k].p == p) return;
-  if (k < MAXFNS) { R->fn[k].p = p; R->fn[k].cl = cl; R->fn[k].here = 0; }
+  for (k = 0; k < R->nfn; k++)
+    if (R->fn[k].p == p) {
+      if (self != NULL) R->fn[k].self[1] = self;
+      return;
+    }
+  if (k < MAXFNS) {
+    R->fn[k].p = p; R->fn[k].cl = cl; R->fn[k].here = 0;
+    R->fn[k].self[0] = R->fn[k].self[1] = self;
+  }
   R->nfn = k + 1;  /* (more than MAXFNS: too many) */
 }
 
@@ -647,7 +665,7 @@ static void seenfns (TR *R, int pc) {
   const TRFb *b;
   for (b = R->v->fb; b < R->v->fb + R->v->nfb; b++)
     if (b->ty == FB_FN && b->p == CT(R, pc)->p && b->pc == pc - CT(R, pc)->start)
-      addfn(R, (Proto *)(uintptr_t)b->key, NULL);
+      addfn(R, (Proto *)(uintptr_t)b->key, NULL, NULL);
 }
 
 /* the first key or value that 'next' finds in table 't', or NULL */
@@ -756,7 +774,7 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
       }
       v = specdef(R, q, depth + 1, ty);
       if (findfb(R, q, s, 6) != NULL) {  /* several methods */
-        if (v != NULL && ttisLclosure(v)) addfn(R, clLvalue(v)->p, clLvalue(v));
+        if (v != NULL && ttisLclosure(v)) addfn(R, clLvalue(v)->p, clLvalue(v), NULL);
         seenfns(R, q);
         return NULL;
       }
@@ -769,6 +787,7 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
     if (s < FUN0(c)) return specval(R, c->at, s, depth, ty);
     if (s >= c->off + c->p->numparams) return NULL;
     if (s - c->off >= NARGS(R, c)) return &G(R->L)->nilvalue;
+    if (s == c->off && ttistable(&c->self[0])) return &c->self[R->second];
     if (ISMM(c) && ISITER(MMCALL(R, c)))
       s = GETARG_A(MMCALL(R, c)) + (s == c->off ? 1 : 3);
     else if (ISMM(c) && !c->skip && GET_OPCODE(MMCALL(R, c)) != OP_UNM) {
@@ -869,7 +888,7 @@ static void methods (TR *R, Table *h, const TValue *k) {
     if (*getArrTag(h, i) != ctb(LUA_VTABLE)) continue;
     farr2val(h, i, *getArrTag(h, i), &t);
     if ((v = tabget(R, &t, k)) != NULL && ttisLclosure(v))
-      addfn(R, clLvalue(v)->p, clLvalue(v));
+      addfn(R, clLvalue(v)->p, clLvalue(v), hvalue(&t));
   }
 }
 
@@ -891,7 +910,7 @@ static const TValue *specdef (TR *R, int pc, int depth, int *ty) {
   switch (GET_OPCODE(i)) {
     case OP_MOVE: return specval(R, pc, GETARG_B(i), depth, ty);
     case OP_CLOSURE:  /* (made here, for a call: 'upslots') */
-      addfn(R, CT(R, pc)->p->p[GETARG_Bx(i)], NULL);
+      addfn(R, CT(R, pc)->p->p[GETARG_Bx(i)], NULL, NULL);
       if (R->nfn == 1) R->fn[0].here = (R->ctxof[pc] == 0);
       return NULL;
     case OP_GETUPVAL: return upval(R, pc);
@@ -973,6 +992,19 @@ static int memo (TR *R, int (*f) (TR *R, int pc, int s), uint32_t what,
   return m->v;
 }
 
+/* 'ty', the guess for slot 's' (-1: what 'pc' defines) by the first object of
+   each class; or TY_NUM, if by the last one it is the other type of number */
+static int bothkinds (TR *R, int pc, int s, int ty) {
+  const TValue *v;
+  int t2;
+  if (!R->v->selves || (ty != TY_INT && ty != TY_FLT)) return ty;
+  R->second = 1;
+  v = (s < 0) ? specdef(R, pc, 0, &t2) : specval(R, pc, s, 0, &t2);
+  R->second = 0;
+  if (t2 == TY_UNK) t2 = tagtype(v);
+  return (t2 == TY_INT + TY_FLT - ty) ? TY_NUM : ty;
+}
+
 /* the type to expect in slot 's' (in memory) when 'pc' uses it as a
    number: INT or FLT, or ANY when it is no number or has several types */
 static int guessn_ (TR *R, int pc, int s) {
@@ -983,7 +1015,7 @@ static int guessn_ (TR *R, int pc, int s) {
   v = specval(R, pc, s, 0, &ty);
   if (ty != TY_UNK) return ty;
   ty = tagtype(v);
-  if (ty != TY_UNK) return ty;
+  if (ty != TY_UNK) return bothkinds(R, pc, s, ty);
   if (v != NULL && ttisstring(v)) return TY_ANY;
   switch (GET_OPCODE(R->code[pc])) {  /* no idea: wrong at most once */
     case OP_DIV: case OP_DIVK: return TY_FLT;
@@ -1018,6 +1050,7 @@ static int guessdef_ (TR *R, int pc, int a) {
   else {
     v = specdef(R, pc, 0, &ty);
     if (ty == TY_UNK) ty = tagtype(v);
+    ty = bothkinds(R, pc, -1, ty);
   }
   return ty == TY_UNK ? TY_ANY : ty;
 }
@@ -5899,6 +5932,12 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   X->alt = X->loops = X->warm = 0;
   X->mm = mm; X->mmnode = mmnode; X->ret = -1; X->pure = X->nups = 0;
   X->skip = skip; X->second = 0; X->va = va;
+  setnilvalue(&X->self[0]);
+  if (R->self[0] != NULL) {
+    sethvalue(R->L, &X->self[0], R->self[0]);
+    sethvalue(R->L, &X->self[1], R->self[1]);
+    R->self[0] = NULL; R->v->selves = 1;
+  }
   X->pi = luaJ_t1select(q);
   reach = (unsigned char *)calloc((size_t)q->sizecode + 2, 1);
   if (reach == NULL) goto no;
@@ -6023,7 +6062,7 @@ static int inlinefns (TR *R, int pc, int depth) {
   int a = GETARG_A(R->code[pc]), ty, k, svn = R->vn, sctx = R->nctx, snr = R->nr;
   int snv = R->nv;
   const TValue *v;
-  struct { Proto *p; LClosure *cl; int here; } f[MAXFNS];
+  TRFn f[MAXFNS];
   int off = a + 1;
   if (findfb(R, pc, a, 0) != NULL) return 0;
   if (ISITER(R->code[pc])) {
@@ -6033,7 +6072,7 @@ static int inlinefns (TR *R, int pc, int depth) {
   R->nfn = 0;
   v = specval(R, pc, a, 0, &ty);
   if (R->nfn == 0) {
-    if (v != NULL && ttisLclosure(v)) addfn(R, clLvalue(v)->p, clLvalue(v));
+    if (v != NULL && ttisLclosure(v)) addfn(R, clLvalue(v)->p, clLvalue(v), NULL);
     else if (v != NULL) return 0;
   }
   seenfns(R, pc);
@@ -6042,10 +6081,12 @@ static int inlinefns (TR *R, int pc, int depth) {
   memcpy(f, R->fn, sizeof(f));
   for (k = 0; k < ty; k++) {
     int alt = R->inl[pc];
+    R->self[0] = f[k].self[0]; R->self[1] = f[k].self[1];
     R->fnhere = f[k].here;
     if (!inlinefn(R, pc, depth, f[k].p, f[k].cl, off, 0) ||
         (ty > 1 && (R->ctx[R->inl[pc]].nups ||
                     f[k].p->numparams > NARGS(R, &R->ctx[R->inl[pc]])))) {
+      R->self[0] = NULL;
       R->inl[pc] = 0; R->nctx = sctx; R->vn = svn; R->nr = snr; R->nv = snv;
       return 0;
     }
@@ -6179,8 +6220,12 @@ static void freever (struct JitState *js, TRVer *v) {
    NULL: nothing new */
 static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
   int n = g ? g->v->nfb : 0;
-  TRVer *v = (TRVer *)calloc(1, sizeof(TRVer) + (size_t)(n + 1) * sizeof(TRFb));
+  int m = n + 1;
+  const TRGuard *x;
+  TRVer *v;
   TRFb *f;
+  for (x = g ? g->v->guards : NULL; x != NULL; x = x->next) m += (x->also != 0);
+  v = (TRVer *)calloc(1, sizeof(TRVer) + (size_t)m * sizeof(TRFb));
   if (v == NULL || g == NULL) return v;
   memcpy(v->fb, g->v->fb, (size_t)n * sizeof(TRFb));
   v->nfb = n;
@@ -6223,6 +6268,17 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
   }
   f->key = (f->nc && GET_OPCODE(g->p->code[n]) <= OP_SELF)
            ? fieldkey(g->p, g->p->code[n]) : NULL;  /* (no operator) */
+  /* in a method of objects of several classes many guesses are wrong, for the
+     types are those of a few objects: all that failed learn at once */
+  for (x = g->v->guards; x != NULL; x = x->next) {
+    if (x == g || x->also == 0) continue;
+    if ((f = findfact(v, x->p, x->pc, x->slot, 0)) == NULL) {
+      f = &v->fb[v->nfb++];
+      f->p = x->p; f->pc = x->pc; f->slot = (short)x->slot;
+      f->ty = (short)x->also; f->nc = x->nc;
+    }
+    else if (f->ty != TY_ANY && f->ty != x->also) f->ty = TY_NUM;
+  }
   return v;
 }
 
@@ -6463,12 +6519,23 @@ static int numthere (CallInfo *ci, const TRGuard *g) {
          nc == g->nc && tagtype(v);
 }
 
+/* the type of the value that failed 'g' */
+static int sawtype (CallInfo *ci, const TRGuard *g) {
+  return g->off >= 0 ? loadtype(ci, g) :
+         tagtype(g->fslot < g->nr ? s2v(ci->func.p + 1 + g->fslot)
+                 : clLvalue(s2v(ci->func.p))->upvals[g->fslot - g->nr]->v.p);
+}
+
 /* a type guard failed (all registers are in their slots; what was inlined
    has no frame yet): when it keeps failing, make a version for what it saw */
 void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   JitT2Ref *r = g->r;
   int ty;
   r->ndeopt++;
+  if (g->n % 16 == 15 && g->v->selves && !g->hoist && g->fn == NULL) {
+    ty = sawtype(ci, g);
+    if (ty == TY_INT || ty == TY_FLT) g->also = ty;
+  }
   if (g->n == 0) g->n0 = r->nentry;
   /* no version is worth having for what it saw, and by now a quarter of the
      entries end here: tier 1 does better without the region */
@@ -6482,9 +6549,7 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
                              !luaJ_mutated("t2.ver.cap"))) return NULL;
   g->tried = 1;
   ty = (g->hoist && !luaJ_mutated("t2.fb.nohoist")) ? FB_NOHOIST - 1 + g->hoist :
-       g->off >= 0 ? loadtype(ci, g) :
-       tagtype(g->fslot < g->nr ? s2v(ci->func.p + 1 + g->fslot)
-               : clLvalue(s2v(ci->func.p))->upvals[g->fslot - g->nr]->v.p);
+       sawtype(ci, g);
   if (g->hoist == 4 && numthere(ci, g)) ty = TY_NUM;
   if (g->fn != NULL) {
     const TValue *v = s2v(ci->func.p + 1 + g->fslot);
