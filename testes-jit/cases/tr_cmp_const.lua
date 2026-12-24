@@ -1,7 +1,7 @@
 -- comparisons that stay in the region: numbers of both kinds with a constant,
 -- also above 2^53, NaN and infinities, and booleans with booleans; other
 -- operands, with metamethods and errors, leave it
--- decide: entries 105;
+-- decide: entries 109;
 local vals = {0, -0.0, 1, 1.0, 1.5, -1, 7, 7.0, 6.5, 7.5, -3, -3.0, -3.5, (1 << 53) + 1, 2.0^53, math.maxinteger,
               math.mininteger, 2.0^63, -2.0^63, 1e308, 1/0, -1/0, 0/0}
 local function const (t, n)

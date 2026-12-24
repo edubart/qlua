@@ -412,10 +412,7 @@ static int vlosers (TR *R) {
       o->f = 0; any = 1;
       if (!o->home) R->r->created |= vbit(R, k);
     }
-    else {
-      if (o->gain > o->loss) R->gain += o->gain - o->loss;
-      left = 1;
-    }
+    else left = 1;
   }
   if (any) for (k = 0; k < R->nv; k++) R->vo[k].gain = R->vo[k].loss = 0;
   if (!left) { R->nv = 0; if (any) R->nr = R->nf + R->nroom; }
@@ -843,7 +840,6 @@ static int lowtype (TR *R, int pc) {
   if (!chkcall(R, pc, pc, R->fns[MO_TYPE], &w) || (m = memof(R, a + 1)) < 0 ||
       !defmem(R, a)) return 0;
   newvalues(R, a, a + 1);
-  if (R->mode == M_MARK) R->gain += 4 * R->w;
   if (is < 0) {  /* TARGET: the way that is cut off, or that of no */
     k = (cut == 2);
     if (cut) rr = newexit(R, EX_GUARD, to[k], pc, a, 4);

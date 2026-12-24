@@ -374,7 +374,7 @@ local function assign()
 end
 
 -- a run of plain arithmetic: two operands each, many live values and upvalue
--- moves (what makes the cost rule accept a region with bridges)
+-- moves
 local function run()
   local s = {}
   for k = 1, R(8) + 2 do
