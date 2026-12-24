@@ -547,7 +547,7 @@ JIT_STENCIL(nm##_##d##_##t) {  \
 #define BK_SET(how,h,rc)  \
   BK_ANYH(how, h, "set", lu_byte vt_ = rawtt(rc); Value vv_ = (rc)->value_;  \
                    gval(BK_AT(p_))->value_ = vv_;  \
-                   settt_(gval(BK_AT(p_)), vt_); T_BARRIERNEXT(h, vt_, vv_))
+                   jit_setkvtags(gval(BK_AT(p_)), vt_); T_BARRIERNEXT(h, vt_, vv_))
 /* a number of either type: read as a float (y: 'NUMTOF'), written with its tag */
 #define BKNUM(t)  \
 JIT_STENCIL(ygetn_7_##t) {  \
@@ -778,7 +778,7 @@ JIT_STENCIL(nm##_##t) {  \
   T2_IS(FGI,t) T2_FD(FGF,t) FGF(t,7)  \
   FG(fgetm, t, T_CACHE3, FG_ANY, setobj(L, JIT_vRA, gval(n)))  \
   FG(fsetm, t, T_CACHE1, FG_ANY, const TValue *rc = JIT_vRC; Value vv = rc->value_;  \
-     lu_byte vt = rawtt(rc); gval(n)->value_ = vv; settt_(gval(n), vt);  \
+     lu_byte vt = rawtt(rc); gval(n)->value_ = vv; jit_setkvtags(gval(n), vt);  \
      T_BARRIERNEXT(h, vt, vv))
 EACHI(FG_T)
 /* any field, also one without a value: tier 1's code for a table in a register */
