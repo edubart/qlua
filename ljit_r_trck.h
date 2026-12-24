@@ -507,7 +507,8 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), c = getarg(i, POS_C, SIZE_C);
   int op = GET_OPCODE(i);
   int get = strstr(nm, "get") != NULL;
-  int tab = get ? b : a, key = get ? c : b, ip = (op == OP_TFORCALL);
+  int tab = (SETSFIELD(i) || op == OP_GETTABUP) ? fieldtab(K->R, i) : get ? b : a;
+  int key = get ? c : b, ip = (op == OP_TFORCALL);
   const Val *Bk = B;
   Val next[256];
   const char *p = strchr(nm, '_') + 1, *v = p;
@@ -897,7 +898,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(nm[5] == 'c' || s < R->nlayout, "size not checked", atoi(p));
     know(K, S, x, 0, cklayout(K, t, ckty(nm[6])));
     if (nm[4] == 'l') {  /* and loads the field into F7 */
-      ck(x == B[b], "table", b);
+      ck(x == B[fieldtab(R, i)], "table", b);
       S->reg[8 + 7] = know(K, S, S->L[1][a], TY_FLT, 0);
     }
   }
