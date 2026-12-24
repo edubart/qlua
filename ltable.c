@@ -393,9 +393,9 @@ static size_t sizehash (Table *t) {
 
 static void freehash (lua_State *L, Table *t) {
   if (!isdummy(t)) {
-    luaJ_ifwatched(t, 1);
     /* get pointer to the beginning of Node array */
     char *arr = cast_charp(t->node) - extraLastfree(t);
+    luaJ_ifwatched(t, 1);
     luaM_freearray(L, arr, sizehash(t));
   }
 }

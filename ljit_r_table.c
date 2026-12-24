@@ -288,6 +288,47 @@ void luaJ_changed (Table *t) {
 
 
 /*
+** R[A] := the method 'key' of the object in R[A+1], as 'luaV_finishget', but 0,
+** having done nothing, if that takes more than tables.  Regions find it
+** themselves the next time ('luaJ_method').
+*/
+int luaJ_h_method (lua_State *L, StkId ra, TString *key) {
+  const TValue *o = s2v(ra + 1), *f;
+  TString *index = G(L)->tmname[TM_INDEX];
+  Table *mt;
+  int n;
+  for (n = 0; n < 100; n++) {
+    if (ttistable(o)) {
+      f = luaH_Hgetshortstr(hvalue(o), key);
+      if (!isempty(f)) goto found;
+      mt = hvalue(o)->metatable;
+      if (mt == NULL) { setnilvalue(s2v(ra)); return 1; }
+    }
+    else if (!ttisstring(o) || (mt = G(L)->mt[LUA_TSTRING]) == NULL) return 0;
+    o = luaH_Hgetshortstr(mt, index);
+    if (isempty(o)) return 0;
+    if (ttistable(o)) {
+      JitMethod *m = luaJ_method(L, mt, key);
+      uintptr_t v;
+      f = luaH_Hgetshortstr(hvalue(o), key);
+      v = isabstkey(f) ? (uintptr_t)hvalue(o) + 1 :
+                    ttisLclosure(f) ? (uintptr_t)gcvalue(f) :
+                    ttislcf(f) && !((uintptr_t)fvalue(f) & 3) ?
+                    (uintptr_t)fvalue(f) + 2 : 0;
+      if (v != 0) {
+        mt->flags |= WATCHED; hvalue(o)->flags |= WATCHED;
+        m->mt = mt; m->key = key; m->seen = luaJ_changes; m->v = v;
+      }
+    }
+  }
+  return 0;
+ found:
+  setobj2s(L, ra, f);
+  return 1;
+}
+
+
+/*
 ** Before the generic way of a SETFIELD of 'tpl' at 'pc', which is a
 ** copy of the template: take the keys that have no value yet out of 't', so that its nodes are as the
 ** stock functions make them: with the keys so far, in their order.  This is
