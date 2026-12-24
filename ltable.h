@@ -32,6 +32,9 @@
 #define NOTBITDUMMY		cast_byte(~BITDUMMY)
 #define isdummy(t)		((t)->flags & BITDUMMY)
 
+/* a table with methods that compiled code relies on: 'luaH_changed' */
+#define WATCHED			(1 << 7)
+
 #define setnodummy(t)		((t)->flags &= NOTBITDUMMY)
 #define setdummy(t)		((t)->flags |= BITDUMMY)
 
@@ -172,6 +175,8 @@ LUAI_FUNC void luaH_resize (lua_State *L, Table *t, unsigned nasize,
 LUAI_FUNC void luaH_resizearray (lua_State *L, Table *t, unsigned nasize);
 LUAI_FUNC lu_mem luaH_size (Table *t);
 LUAI_FUNC void luaH_free (lua_State *L, Table *t);
+LUAI_FUNC void luaH_changed (Table *t);
+LUAI_DDEC(unsigned long luaH_changes;)
 LUAI_FUNC int luaH_next (lua_State *L, Table *t, StkId key);
 LUAI_FUNC lua_Unsigned luaH_getn (lua_State *L, Table *t);
 

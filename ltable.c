@@ -392,6 +392,7 @@ static size_t sizehash (Table *t) {
 
 static void freehash (lua_State *L, Table *t) {
   if (!isdummy(t)) {
+    if (l_unlikely(t->flags & WATCHED)) luaH_changed(t);  /* ('luaH_free') */
     /* get pointer to the beginning of Node array */
     char *arr = cast_charp(t->node) - extraLastfree(t);
     luaM_freearray(L, arr, sizehash(t));
@@ -807,6 +808,22 @@ lu_mem luaH_size (Table *t) {
 
 
 /*
+** A string key of the watched table 't' gets another value, or the table is
+** freed: what compiled code knows of methods has to be checked again.  (One
+** count for all states, which may run in different threads.)
+*/
+unsigned long luaH_changes = 1;
+void luaH_changed (Table *t) {
+  t->flags &= cast_byte(~WATCHED);
+#if defined(__GNUC__)
+  __atomic_fetch_add(&luaH_changes, 1, __ATOMIC_RELAXED);
+#else
+  luaH_changes++;  /* (no compiled code there) */
+#endif
+}
+
+
+/*
 ** Frees a table.
 */
 void luaH_free (lua_State *L, Table *t) {
@@ -1088,6 +1105,8 @@ static int psetint (Table *t, lua_Integer key, TValue *val) {
 int luaH_psetshortstr (Table *t, TString *key, TValue *val) {
   const TValue *slot = luaH_Hgetshortstr(t, key);
   if (!ttisnil(slot)) {  /* key already has a value? (all too common) */
+    if (l_unlikely(t->flags & WATCHED) && !luaV_rawequalobj(slot, val))
+      luaH_changed(t);
     setobj(((lua_State*)NULL), cast(TValue*, slot), val);  /* update it */
     return HOK;  /* done */
   }
