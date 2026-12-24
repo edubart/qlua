@@ -429,9 +429,12 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
     SET(f, vnew(K->pc, f)); SET(CMSLOT(R, K->pc), A[f]);
     for (s = 1; s < b; s++) SET(f + s, B[a + s - 1]);
   }
-  if (R->inl[K->pc] && (op == OP_CALL || op == OP_TAILCALL))
-    for (s = b - 1; s < R->ctx[R->inl[K->pc]].p->numparams; s++)
-      SET(R->ctx[R->inl[K->pc]].off + s, V_NIL);
+  if (op == OP_CALL || op == OP_TAILCALL) {
+    int x;
+    for (x = R->inl[K->pc]; x != 0; x = R->ctx[x].alt)  /* (one of these) */
+      for (s = b - 1; s < R->ctx[x].p->numparams; s++)
+        SET(R->ctx[x].off + s, V_NIL);
+  }
   if (R->retto[K->pc] >= 0) {
     for (s = 0; op != OP_JMP && s < wanted(R, K->pc); s++)
       SET(a + s, ISBOOL(op) ? vnew(K->pc, a) :
@@ -1525,18 +1528,28 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(S->mem[ra] == B[a], "function", ra);
     for (; in != 0 && R->ctx[in].p != (Proto *)(uintptr_t)t->pc0; )
       in = R->ctx[in].alt;
+    if (in != 0 && R->ctx[in].nups) {  /* its upvalues first, then a jump */
+      for (n += R->ctx[in].nups; IS_(&R->items[n], "tr_force") ||
+                                 IS_(&R->items[n], "tr_chkup"); ) n++;
+      n = R->items[n].target.kind == K_STUB
+            ? R->stubs[R->items[n].target.v].node : R->items[n].target.v;
+    }
     ck(in != 0 && n >= 0 && R->nodes[n].pc == R->ctx[in].start,
        "another function", n);
   }
-  else if (IS("tr_chkup")) {  /* (one of them; the last one makes the fact) */
-    const Ctx *c = &R->ctx[R->inl[K->pc]];
-    for (s = 0; s < c->nups && (c->ups[s].b != (int)t->a ||
-         c->ups[s].slot != (int)(t->rb / sizeof(StackValue))); ) s++;
-    for (t--; IS_(t, "tr_force"); ) t--;
-    x = ckcallee(K, S, R->inl[K->pc]);
-    ck(s < c->nups && S->mem[ra] == x && (s == 0 || IS_(t, "tr_chkup")),
-       "upvalue", ra);
-    if (s == c->nups - 1) know(K, S, x, 0, ckups(K, R->inl[K->pc]));
+  else if (IS("tr_chkup")) {  /* (the last one of a function makes the fact) */
+    int in = R->inl[K->pc];
+    x = ckcallee(K, S, in);
+    ck(S->mem[ra] == x, "upvalue", ra);
+    for (; in != 0; in = R->ctx[in].alt) {
+      const Ctx *c = &R->ctx[in];
+      const Item *u = t;
+      for (s = c->nups; s > 0 && IS_(u, "tr_chkup") &&
+           c->ups[s - 1].b == (int)u->a &&
+           c->ups[s - 1].slot == (int)(u->rb / sizeof(StackValue)); s--)
+        do u--; while (IS_(u, "tr_force"));
+      if (s == 0 && c->nups) know(K, S, x, 0, ckups(K, in));
+    }
   }
   else if (IS("tr_chkfn")) {
     CKROOM();
