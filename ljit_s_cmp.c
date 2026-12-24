@@ -12,14 +12,18 @@
 ** JMP's own stencil, which polls the trap (I5; ljit.c, 'coderef').
 ** EQK has four sub-kinds by constant: i (integer fitting 32 bits),
 ** s (short string), t (nil/false/true: tag compare), g (generic).
-** Metamethods and string orders go through core functions with
-** savedpc = &cmp+1 (I1), so luaV_finishOp works after a yield.
+** Metamethods go through core functions with savedpc = &cmp+1 (I1), so
+** luaV_finishOp works after a yield.
 ** The selector lives in ljit_r_cmp.c.
 */
 
 #define ljit_s_cmp_c
 
 #include "ljit_stencil.h"
+
+#if !defined(JIT_T2MODE)
+#define T2_KEEP(call)	call;
+#endif
 
 
 /*
@@ -75,7 +79,7 @@ int cmp_flt (const TValue *o, lua_Number *n) {
   return 1;
 }
 
-#define CMP_ORDER(opi,opf,full,K) {  \
+#define CMP_ORDER(opi,opf,strs,full,K) {  \
 	int cond;  \
 	lua_Number na, nb;  \
 	if (jit_likely((ttisinteger(JIT_vRA) && ttisinteger(JIT_vRB)) ||  \
@@ -83,7 +87,10 @@ int cmp_flt (const TValue *o, lua_Number *n) {
 	  cond = opi(ivalue(JIT_vRA), ivalue(JIT_vRB));  \
 	else if (cmp_flt(SRA, &na) && cmp_flt(SRB, &nb))  \
 	  cond = opf(na, nb);  \
-	else  /* large integers with floats, strings, metamethods */  \
+	else if ((ttisstring(SRA) || JIT_MUTATED("t1.cmp.str")) &&  \
+	         ttisstring(SRB) && JIT_CALLSOK)  \
+	  T2_KEEP(cond = strs)  \
+	else  /* large integers with floats, metamethods */  \
 	  CMP_PROTECT(cond, full(L, SRA, SRB), K);  \
 	CMP_JUMP(cond, K); }
 
@@ -92,8 +99,10 @@ int cmp_flt (const TValue *o, lua_Number *n) {
 #define l_gti(a,b)	((a) > (b))
 #define l_gei(a,b)	((a) >= (b))
 
-#define BODY_LT(K)	CMP_ORDER(l_lti, luai_numlt, luaV_lessthan, K)
-#define BODY_LE(K)	CMP_ORDER(l_lei, luai_numle, luaV_lessequal, K)
+#define BODY_LT(K)	CMP_ORDER(l_lti, luai_numlt,  \
+	luaJ_h_strless(L, SRA, SRB), luaV_lessthan, K)
+#define BODY_LE(K)	CMP_ORDER(l_lei, luai_numle,  \
+	!luaJ_h_strless(L, SRB, SRA), luaV_lessequal, K)
 CMP_DEFINE(LT, BODY_LT)
 CMP_DEFINE(LE, BODY_LE)
 

@@ -437,6 +437,7 @@ LUAJ_HELPER TString *luaJ_h_substr (lua_State *L, const TString *str,
                                     lua_Integer i, lua_Integer j);
 LUAJ_HELPER TString *luaJ_h_findname (lua_State *L, int nm);
 LUAJ_FUNC void luaJ_inithashes (lua_State *L, unsigned *hash);
+LUAJ_HELPER int luaJ_h_strless (lua_State *L, const TValue *x, const TValue *y);
 /* load */
 LUAJ_HELPER int luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
                                 unsigned int bx);
