@@ -1,6 +1,6 @@
 -- tier 2: keys that a table which is not created does not have are nil without creating it,
 -- unless it has a metatable.
--- decide: entries 92; deopts 13;
+-- decide: entries 92; deopts 12;
 local function area (o)
   local w, h = o.w or 2, o.h or 3
   if o.round then w = w + 1 end
