@@ -55,14 +55,11 @@
 #define I(n)	gi##n
 
 
-/* iterators over the register numbers: the allocated ones (T2_IR) and I5 (F7:
-   see above) */
+/* iterators over the float registers, without F7 (see above); the integers:
+   ljit_t2regs.h */
 #define T2_FD(M,a)	M(a,0) M(a,1) M(a,2) M(a,3) M(a,4) M(a,5) M(a,6)
 #define T2_FS(M,a,d)	M(a,d,0) M(a,d,1) M(a,d,2) M(a,d,3) M(a,d,4)  \
 			M(a,d,5) M(a,d,6)
-#define T2_IR(M,a)	M(a,0) M(a,1) M(a,2) M(a,3) M(a,4)
-#define T2_ID(M,a)	M(a,0) M(a,1) M(a,2) M(a,3) M(a,4) M(a,5)
-#define T2_IS(M,a,d)	M(a,d,0) M(a,d,1) M(a,d,2) M(a,d,3) M(a,d,4) M(a,d,5)
 
 
 /*
@@ -316,15 +313,7 @@ FCMPI(lt) FCMPI(le) FCMPI(eq) FCMPI(nlt) FCMPI(nle) FCMPI(neq)
 
 #define CMPS(c)	T2_ID(ICMP_A, c)
 
-CMPS(lt) CMPS(le) CMPS(nlt) CMPS(nle)
-
-/* eq, neq: the constant or the higher register second */
-#define T2_PAIRS(M,c)  \
-  M(c,0,0) M(c,0,1) M(c,0,2) M(c,0,3) M(c,0,4) M(c,0,5) M(c,1,1) M(c,1,2)  \
-  M(c,1,3) M(c,1,4) M(c,1,5) M(c,2,2) M(c,2,3) M(c,2,4) M(c,2,5) M(c,3,3)  \
-  M(c,3,4) M(c,3,5) M(c,4,4) M(c,4,5)
-#define CMPE(c)	T2_ID(ICMP_K, c) T2_PAIRS(ICMP_AB, c)
-CMPE(eq) CMPE(neq)
+CMPS(lt) CMPS(le) CMPS(eq) CMPS(nlt) CMPS(nle) CMPS(neq)
 
 /* compares with an integer slot (the first operand is in the scratch I5) */
 #define ICMPM(c)  \
@@ -388,10 +377,7 @@ T2_STENCIL(ldn_7) {
 /* back-edge trap poll (I5): with hooks, leave through X0 (write-back,
    then the interpreter at the loop head) */
 T2_STENCIL(poll) {
-  if (jit_unlikely(JIT_ISNZ(ci->u.l.trap)) && !JIT_MUTATED("t2.jmp.poll")) {
-    if (jit_likely(L->hookmask == 0)) ci->u.l.trap = 0;
-    else T2_GOTO(X0);
-  }
+  if (jit_unlikely(T2_HOOKED) && !JIT_MUTATED("t2.jmp.poll")) T2_GOTO(X0);
   T2_NEXT();
 }
 
@@ -410,9 +396,8 @@ T2_STENCIL(count) {
    the count was 0 (the loop is over: both as before) */
 #define FORLOOP_CX(x,c,i)  \
 T2_STENCIL(forloop_##c##_##i) {  \
-  I(i) = intop(+, I(i), ivalue(JIT_vRB));  \
-  if (jit_unlikely(JIT_ISNZ(ci->u.l.trap)) &&  \
-      !JIT_MUTATED("t2.for.poll")) goto trap;  \
+  JIT_ADDTO(I(i), ivalue(JIT_vRB));  \
+  if (jit_unlikely(T2_HOOKED) && !JIT_MUTATED("t2.for.poll")) goto trap;  \
  count:  \
   JIT_DECJNZ(I(c), loop);  \
   I(i) = intop(-, I(i), ivalue(JIT_vRB));  \
@@ -423,14 +408,11 @@ T2_STENCIL(forloop_##c##_##i) {  \
  trap:  \
   __asm__ volatile ("");  /* (or GCC merges the two tests) */  \
   if (I(c) == 0) goto count;  \
-  if (jit_likely(L->hookmask == 0)) { ci->u.l.trap = 0; goto count; }  \
   I(c) = l_castU2S(l_castS2U(I(c)) - 1u);  \
   T2_GOTO(X0); }
-#define FORLOOP_C(M,c,a,b,d,e)	M(x,c,a) M(x,c,b) M(x,c,d) M(x,c,e)
-
-FORLOOP_C(FORLOOP_CX, 0, 1,2,3,4) FORLOOP_C(FORLOOP_CX, 1, 0,2,3,4)
-FORLOOP_C(FORLOOP_CX, 2, 0,1,3,4) FORLOOP_C(FORLOOP_CX, 3, 0,1,2,4)
-FORLOOP_C(FORLOOP_CX, 4, 0,1,2,3)
+/* (those with one register for both are never used) */
+#define FORLOOP_C(x,c)	T2_IS(FORLOOP_CX, x, c)
+T2_IR(FORLOOP_C, x)
 
 /* the same with the count in its slot RA, and the index in Ix or (m) in its
    slot, the one after the step */
@@ -440,11 +422,7 @@ T2_STENCIL(forloopm_##nm) {  \
   if (jit_unlikely(n_ == 0)) T2_NEXT();  \
   JIT_vRA->value_.i = l_castU2S(n_ - 1u);  \
   X = intop(+, X, ivalue(JIT_vRB));  \
-  if (jit_unlikely(JIT_ISNZ(ci->u.l.trap)) &&  \
-      !JIT_MUTATED("t2.form.poll")) {  \
-    if (jit_likely(L->hookmask == 0)) ci->u.l.trap = 0;  \
-    else T2_GOTO(X0);  \
-  }  \
+  if (jit_unlikely(T2_HOOKED) && !JIT_MUTATED("t2.form.poll")) T2_GOTO(X0);  \
   T2_GOTO(TARGET); }
 #define FORLOOPM_D(x,d)	FORLOOPM(d, I(d))
 T2_IR(FORLOOPM_D, x)
@@ -539,7 +517,7 @@ typedef lua_Number (*T2Fn2) (lua_Number, lua_Number);
 #define FDEAD(k,n)	if ((n) >= (k)) __asm__("# F" #n : "=" JIT_FREG(F(n)));
 #define FCALLK(name,k,call)  \
 T2_STENCIL(name##_##k) {  \
-  F(7) = call;  \
+  T2_KEEP(F(7) = call)  \
   FDEAD(k,0) FDEAD(k,1) FDEAD(k,2) FDEAD(k,3) FDEAD(k,4) FDEAD(k,5) FDEAD(k,6)  \
   T2_NEXT(); }
 #define FCALL(x,k)  \
@@ -645,10 +623,10 @@ T2_LIBFN(tr_libc, *(UpVal **)JIT_PLUS(clLvalue(JIT_vRB), UVB))
 ** Proto's by now), and real calls, 'd' deep, would neither allocate a CallInfo
 ** nor grow the stack (B: bytes).  It holds until the next bridge.
 */
-#define T2_NOCI1	(ci->next == NULL)
-#define T2_NOCI2	(T2_NOCI1 || ci->next->next == NULL)
-#define T2_NOCI3	(T2_NOCI2 || ci->next->next->next == NULL)
-#define T2_NOCI4	(T2_NOCI3 || ci->next->next->next->next == NULL)
+#define T2_NOCI1	(JIT_CI->next == NULL)
+#define T2_NOCI2	(T2_NOCI1 || JIT_CI->next->next == NULL)
+#define T2_NOCI3	(T2_NOCI2 || JIT_CI->next->next->next == NULL)
+#define T2_NOCI4	(T2_NOCI3 || JIT_CI->next->next->next->next == NULL)
 #define TR_ROOM_(name,d,more)  \
 T2_STENCIL(name##_##d) {  \
   if (jit_unlikely(*(void *const *)JIT_U64(PC1) == NULL)) T2_GOTO(X1);  \
@@ -748,7 +726,7 @@ T2_FORCE(tr_hook, --f[0] == 0, {
   L->hook = (lua_Hook)JIT_U64(PC0);
   L->basehookcount = L->hookcount = (int)f[3];
   L->hookmask = LUA_MASKCOUNT;
-  for (c = ci; c != NULL; c = c->previous) if (isLua(c)) c->u.l.trap = 1; })
+  for (c = JIT_CI; c != NULL; c = c->previous) if (isLua(c)) c->u.l.trap = 1; })
 T2_FORCE(tr_exit, 1, )
 #endif
 
@@ -806,6 +784,8 @@ JIT_STENCIL(tr_deopt) {
   nci->callstatus = (l_uint32)(st);  \
   nci->top.p = (StkId)((char *)base + JIT_U32(A));  \
   L->ci = nci; ci = nci;
+/* 'ci' again in its register, for code of tier 1 */
+JIT_STENCIL(tr_ci) { ci = L->ci; JIT_NEXT(); }
 JIT_STENCIL(tr_push) { TR_PUSH(JIT_U32(CALLST)) JIT_NEXT(); }
 /* that of an '__index' function, as 'luaJ_mmframe' makes it (PC1: its 'jitret';
    one result); the caller goes on in tier 1, at CALLST from its 'jit_entry' */

@@ -146,6 +146,7 @@
 /* tier 1: three registers (JIT_PN, of the backend) */
 #define JIT_PARAMS	lua_State *L, CallInfo *ci, StkId base
 #define JIT_ARGS	L, ci, base
+#define JIT_CI	ci	/* (tier 2 has a value in its register) */
 
 typedef JIT_PN uintptr_t (*JitFn) (JIT_PARAMS);
 
@@ -303,8 +304,8 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 ** that has not been started: X0 before any side effect, X1/X2/XT after).
 */
 #define JIT_POLL(xh)  \
-	{ if (jit_unlikely(JIT_ISNZ(ci->u.l.trap)) && !JIT_MUTATED("t1.trap.poll")) {  \
-	    if (jit_likely(L->hookmask == 0)) ci->u.l.trap = 0;  \
+	{ if (jit_unlikely(JIT_ISNZ(JIT_CI->u.l.trap)) && !JIT_MUTATED("t1.trap.poll")) {  \
+	    if (jit_likely(L->hookmask == 0)) JIT_CI->u.l.trap = 0;  \
 	    else JIT_GOTO(xh); } }
 
 /* (optional, of the backend) */

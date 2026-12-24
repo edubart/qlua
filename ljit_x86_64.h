@@ -28,7 +28,8 @@
 **     (preserve_none: up to 6 integers and 8 floats), or not defined:
 **     then they are arguments (clang: 9 integers and 8 floats);
 **     JIT_SCRATCH: with them, the name of a third register, that no stencil
-**     has for an argument; C functions may destroy it;
+**     has for an argument; C functions may destroy it; JIT_T2_I7: (optional)
+**     one more like it, for values; JIT_ADDTO(c,m): (optional) c += m;
 **     JIT_V64(h): any 64-bit value; JIT_DECJNZ(c,l); JIT_I2D(i): (optional)
 **     an integer as a double; JIT_SHIFTK(ins,o,x,h): (optional) 'x o h' for a
 **     shift 'o' (instruction 'ins') by a hole in [0, 63]; JIT_PLUSIDX(i,h):
@@ -179,6 +180,7 @@ char *jit_plus (const void *p, const void *s) {
 #define JIT_T2_I3	"rbx"
 #define JIT_T2_I4	"rbp"
 #define JIT_SCRATCH	"r11"
+#define JIT_T2_I7	"r9"
 #endif
 #define JIT_V64(h)	JIT_U64(h)
 #if !defined(_WIN64)	/* (COFF has no 8-bit relocation) */
@@ -189,6 +191,8 @@ char *jit_plus (const void *p, const void *s) {
 /* 'if (c-- != 0) goto l' for an integer register */
 #define JIT_DECJNZ(c,l)  \
 	__asm__ goto("subq $1, %0; jnc %l[" #l "]" : "+r"(c) : : "cc" : l)
+/* c += the integer 'm' in memory (GCC often adds in another register) */
+#define JIT_ADDTO(c,m)	__asm__ ("addq %1, %0" : "+r"(c) : "m"(m) : "cc")
 
 #endif				/* } */
 
