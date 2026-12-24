@@ -1955,6 +1955,7 @@ static int numuses (TR *R, int pc, int *u) {
       n = 0;
       while (++n < b) u[n - 1] = a + n;
       return b - 1;
+    case P_MIXMM: u[0] = a + 1; u[1] = a + 2; return b == 3 ? 2 : 0;
     default: return 0;
   }
 }
@@ -6863,7 +6864,8 @@ static int lowmixmm (TR *R, int pc) {
   t->rb = SLOTS(top);
   R->cur[a] = 0;
   if (top < R->nr) R->cur[top] = 0;
-  return settop(R, pc, a + 1) && fall(R, pc + 1);
+  if (!settop(R, pc, a + 1)) return 0;
+  return isway(R, pc, a) ? lowway(R, pc, a, -1) : fall(R, pc + 1);
 }
 
 /* what was left out at 'pc' (or its bridge) is to run: in tier 1 */
@@ -6892,16 +6894,22 @@ static void divisor (TR *R, int pc, Opnd *y) {
    same pc in one of two others: 1, or -1 for an error; else 0 */
 static int askway (TR *R, int pc) {
   Opnd x, y, *o = &x;
+  Instruction i = R->code[pc];
+  OpCode op = GET_OPCODE(i);
   int k, s, w, it;
   Ref rj;
-  if (R->nodes[R->n].key == ANYWAY || !ISWAY(GET_OPCODE(R->code[pc])) ||
+  if (R->nodes[R->n].key == ANYWAY || !(ISWAY(op) || (op == OP_CALL && GETARG_B(i) == 3)) ||
       kind(R, pc, peekway) == P_TM) return 0;
-  if (GET_OPCODE(R->code[pc]) != OP_UNM) operands(R, pc, &x, &y);
-  else { x.isk = 0; x.slot = GETARG_B(R->code[pc]); y.isk = 1; }
+  if (op == OP_CALL) {  /* math.min, math.max */
+    x.isk = y.isk = 0; x.slot = GETARG_A(i) + 1; y.slot = x.slot + 1;
+  }
+  else if (op != OP_UNM) operands(R, pc, &x, &y);
+  else { x.isk = 0; x.slot = GETARG_B(i); y.isk = 1; }
   for (k = 0; k < 2; k++, o = &y) {
     if (o->isk || (s = srcof(R, o->slot)) >= R->nr ||
         TYPE(R->cur[s]) != TY_UNK || (R->cur[s] & (ST_VIRT | ST_FNK)) ||
-        peekn(R, pc, o->slot) != TY_NUM ||  /* (those two are not in the slot) */
+        (op != OP_CALL && peekn(R, pc, o->slot) != TY_NUM) ||
+        /* (those two are not in the slot; 'math.min' may change the type itself) */
         (w = addmixed(R, s)) < 0 || (R->nodes[R->n].key >> 2 * w & 3)) continue;
     R->asks = 1;
     R->cur[s] = TY_FLT;
@@ -6974,7 +6982,7 @@ static int lower (TR *R, int n) {
         && !realargs(R, pc)) return 0;
   }
   d = kind(R, pc, peekn);
-  if (d == P_TM) {
+  if ((d == P_TM && op != OP_CALL) || d == P_MIXMM) {
     int asked = askway(R, pc);
     if (asked) return asked > 0;
   }

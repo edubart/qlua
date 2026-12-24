@@ -1723,7 +1723,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("t2_num")) {
     S->way = S->mem[ra];
     S->wayf = nm[7] == '7'; S->ways = ra;
-    S->asks = ISWAY(op);  /* (else what the instruction loaded) */
+    S->asks = ISWAY(op) || (op == OP_CALL && ra != a);  /* (else what the instruction gave) */
   }
   else if (IS("t2_ldn")) S->reg[RF0 + 7] = S->mem[ra] | 1;
   else if (IS("t2_ld") || IS("t2_lm")) {
