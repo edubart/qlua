@@ -97,7 +97,7 @@ NP=$(echo "$POINTS" | grep -c .)
 
 # ------------------------------------------------------------ references
 # fuzz programs (generated and run once by stock) and case outputs
-GENS="spec table call t2 mm obj general str"
+GENS="virt spec table call t2 mm obj general str"
 genref() {     # gen seed
   local g=$1 s=$2 f gf=fuzzgen_$1.lua; [ "$1" = general ] && gf=fuzzgen.lua
   f=$W/prog/$g-$s; [ ! -f "$f.ref" ] || return 0
