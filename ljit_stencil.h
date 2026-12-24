@@ -312,6 +312,9 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 #if !defined(JIT_EQ8)
 #define JIT_EQ8(m,h)	((m) == JIT_U32(h))
 #endif
+#if !defined(JIT_PLUSS32)
+#define JIT_PLUSS32(i,h)	intop(+, i, (int64_t)JIT_S32(h))
+#endif
 #if !defined(JIT_SHIFTK)
 #define JIT_SHIFTK(ins,o,x,h)	((x) o JIT_U32(h))
 #endif

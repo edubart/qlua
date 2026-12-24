@@ -1166,6 +1166,12 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     for (s = a; s < a + 3 && s < R->nr; s++) S->L[1][s] = x;
     S->two = 2;
   }
+  else if (IS("t2_iop_add_") && nm[14] == '_') {  /* plus an int32 */
+    lua_Integer n = (int32_t)t->a;
+    int sub = (op == OP_SUB || op == OP_SUBK);
+    x = arithval(sub ? '-' : '+', ckopnd(K, S, t, l, nm + 13), vint(sub ? -n : n));
+    REG(l, nm + 11) = know(K, S, x, l, 0);
+  }
   else if (IS("t2_iop_") || IS("t2_fop_")) {
     y = ckopnd(K, S, t, l, p); x = ckopnd(K, S, t, l, q);
     REG(l, d) = know(K, S, arithval(opletter(nm + 7), x, y), l, 0);
