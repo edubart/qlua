@@ -49,5 +49,8 @@ Tuning (single-threaded use, measured on the 44 Lua benchmarks of ../bench):
   for huge pages, which systems with THP "madvise" (the usual setting) then
   give.  Programs with heaps of 80 to 100 MiB take 7-14% fewer cycles and 3-4%
   more memory; nothing changes for small ones.
+- Freed huge blocks (above 4 MiB) are kept, up to 16 MiB together
+  (HUGE_CACHE_SIZE), instead of unmapped at once.  Programs that make such
+  tables again and again take 5-13% fewer cycles.
 
 Test: ../testes-jit/rpalloctest.c (run by ../testes-jit/gate.sh).
