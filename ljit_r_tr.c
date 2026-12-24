@@ -649,6 +649,7 @@ static void wrslots (TR *R, int pc, int *lo, int *hi) {
   else { *lo = R->wr[pc][0]; *hi = R->wr[pc][1]; }
 }
 
+#define CST(R,pc)	(R->cst[pc] != JIT_ST_NONE ? R->cst[pc] : PI(R, pc)->st)
 static const TValue *specdef (TR *R, int pc, int depth, int *ty);
 static VObj *vguess (TR *R, const TValue *v);
 static int vfield (const VObj *o, const TString *k, lua_Integer i);
@@ -791,6 +792,17 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
         if (m == MO_FLOOR || m == MO_CEIL || m == MO_BYTE) { *ty = TY_INT; return NULL; }
         if (m == MO_SQRT || m >= MO_EXP) { *ty = TY_FLT; return NULL; }
         if (m == MO_SUB) { *ty = TY_ANY; return NULL; }
+        if ((CST(R, q) == JIT_ST_CALL__isel || CST(R, q) == JIT_ST_CALL__isel0) &&
+            GETARG_B(R->code[q]) > 1) {  /* 'select': of the one it gives */
+          int n = GETARG_B(R->code[q]) - 2, k = q - 1;
+          Instruction i;
+          while (k > CT(R, q)->start && GETARG_A(R->code[k]) != a) k--;
+          i = R->code[k];
+          if (GET_OPCODE(i) == OP_LOADK) { *ty = TY_INT; return NULL; }
+          k = (GET_OPCODE(i) == OP_LOADI) ? GETARG_sBx(i) : 1;
+          if (k < 0) k += n + 1;
+          return (k < 1 || k > n) ? NULL : specval(R, q, a + k, depth + 1, ty);
+        }
         if (m != MO_NONE) {  /* (as its first operand) */
           int t2, k = GETARG_B(R->code[q]) - 1;
           v = specval(R, q, a, depth + 1, ty);
@@ -970,6 +982,9 @@ static const TValue *specdef (TR *R, int pc, int depth, int *ty) {
       if ((o = vguess(R, t)) != NULL &&
           (d = vfield(o, tsvalue(&KT(R, pc)[GETARG_C(i)]), 0)) >= 0)
         return vfieldval(R, o, d, depth, ty);
+      if (GET_OPCODE(i) == OP_SELF && t != NULL && ttisstring(t) &&
+          G(R->L)->mt[LUA_TSTRING] != NULL)
+        t = luaH_Hgetshortstr(G(R->L)->mt[LUA_TSTRING], G(R->L)->tmname[TM_INDEX]);
       return tabget(R, t, &KT(R, pc)[GETARG_C(i)]);
     case OP_GETI:
       t = specval(R, pc, GETARG_B(i), depth, &d);
@@ -1168,7 +1183,6 @@ static int wasupv (TR *R, int pc) {
          op != GET_OPCODE(c->p->code[pc - c->start]);
 }
 
-#define CST(R,pc)	(R->cst[pc] != JIT_ST_NONE ? R->cst[pc] : PI(R, pc)->st)
 /* the register-preserving copy of the tier-1 stencil of 'pc', or -1 */
 static int tmst (TR *R, int pc) {
   OpCode op = GET_OPCODE(R->code[pc]);
@@ -1182,6 +1196,8 @@ static int tmst (TR *R, int pc) {
   if (op == OP_GETTABLE && R->open[pc]) return JIT_ST_tm_GETTABLE__chain;
   if (op == OP_SETLIST && GETARG_vB(R->code[pc]) == 0) return -1;
   if (R->cst[pc] == JIT_ST_tm_CALL__lib) return R->cst[pc];
+  if (CST(R, pc) == JIT_ST_CALL__isel0) return JIT_ST_tm_CALL__isel;  /* ('...'
+                                          inlined: so many arguments) */
   return stidx("tm_%s", luaJ_stencilname(CST(R, pc)));
 }
 /* does it have one for the library function called at 'pc'? */
@@ -1248,7 +1264,7 @@ static int builtin_ (TR *R, int pc, int depth) {
   int st = PI(R, pc)->st, n = GETARG_B(i) - 1, ty, m;
   const TValue *v = NULL;
   lua_CFunction fn;
-  if (st == JIT_ST_CALL__ibyte || (st == JIT_ST_CALL__isub3 && ischar(R, pc)))
+  if (st == JIT_ST_CALL__ibyte || (st == JIT_ST_CALL__sub && ischar(R, pc)))
     /* (many things have a method 'byte') */
     return (findfb(R, pc, GETARG_A(i) + 1, 4) == NULL && GETARG_C(i) == 2 &&
             (v = specval(R, pc, GETARG_A(i) + 1, depth, &ty)) != NULL &&
@@ -6190,10 +6206,13 @@ static uint64_t t1hole (TR *R, Item *it, int h) {
   Ctx *c = CT(R, it->t1pc);
   int pc = it->t1pc - c->start;
   uint64_t v = luaJ_t1hole(R->L, c->p, pc, h);
-  if (wasupv(R, it->t1pc) || R->retto[it->t1pc] >= 0) {
-    Instruction i = R->code[it->t1pc];
-    if (h == JIT_HOLE_RA) return (uint64_t)GETARG_A(i) * sizeof(StackValue);
+  Instruction i = R->code[it->t1pc];
+  int call = GET_OPCODE(i) == OP_CALL;  /* (one that was open has other counts) */
+  if (wasupv(R, it->t1pc) || R->retto[it->t1pc] >= 0 || call) {
+    if (h == JIT_HOLE_RA && !call) return (uint64_t)GETARG_A(i) * sizeof(StackValue);
     if (h == JIT_HOLE_RB) return (uint64_t)GETARG_B(i) * sizeof(StackValue);
+    if (h == JIT_HOLE_B && call) return (uint64_t)GETARG_B(i);
+    if (h == JIT_HOLE_C && call) return (uint64_t)GETARG_C(i);
   }
   if (!it->pushed && c->off > 0) {  /* 'base' is the region's */
     int m = regargs(c->p->code[pc]);
@@ -6256,14 +6275,9 @@ static unsigned char *finish (TR *R) {
           hv = (uint64_t)(uintptr_t)CT(R, item->t1pc)->p->jit_entry;
         else if (rel->id == JIT_HOLE_PC0 && (item->pc0 != 0 || item->baked)) hv = item->pc0;
         else if (rel->id == JIT_HOLE_CFN && R->cst[item->srcpc] != JIT_ST_NONE)
-          hv = ADDR(R->cst[item->srcpc] == JIT_ST_tm_CALL__lib ? R->cfn[item->srcpc]
-                    : luaJ_intr_cfn(R->cst[item->srcpc]));
+          hv = ADDR(R->cfn[item->srcpc]);
         else if (item->st == JIT_ST_tm_CALL__lib && rel->id == JIT_HOLE_PC1)
           hv = ADDR(luaJ_libkeep(R->cfn[item->srcpc], &(int){0}));
-        else if (item->st == JIT_ST_tm_CALL__lib && rel->id == JIT_HOLE_RB)
-          hv = GETARG_B(R->code[item->srcpc]) * sizeof(StackValue);
-        else if (item->st == JIT_ST_tm_CALL__lib && rel->id == JIT_HOLE_C)
-          hv = (uint64_t)GETARG_C(R->code[item->srcpc]);  /* (it may have been open) */
         else if (rel->id == JIT_HOLE_KO) hv = item->ko;
         else if (item->baked && rel->id == JIT_HOLE_B) hv = item->bn[0].off;
         else if (item->baked && rel->id == JIT_HOLE_C) hv = item->bn[0].lsz;
