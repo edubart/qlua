@@ -1532,7 +1532,8 @@ static int never (TR *R, int pc) {
   if (sitecache(R->L, c->p, pc - c->start, 0) != 0 ||
       (findfb(R, pc, c->off, 3) != NULL && !luaJ_mutated("t2.cold.runs")))
     return 0;
-  if (c->start == 0 || luaJ_t2_ran(R->L, c->p)) c->warm = 1;
+  if (luaJ_threshold(R->L, 0) > 1 &&  /* (else after the first turn or call) */
+      (c->start == 0 || luaJ_t2_ran(R->L, c->p))) c->warm = 1;
   for (k = 0; c->warm == 0 && k < c->p->sizecode; k++) {
     OpCode op = GET_OPCODE(c->p->code[k]);
     if ((op == OP_GETTABUP || op == OP_GETFIELD || op == OP_SELF) &&
