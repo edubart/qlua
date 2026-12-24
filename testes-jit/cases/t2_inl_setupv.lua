@@ -1,4 +1,4 @@
--- decide: compiled 22, rejected 3; entries 1181; deopts 41;
+-- decide: compiled 23, rejected 3; entries 1066; deopts 2;
 -- tier 2: inlined functions that assign to an upvalue: numbers from registers,
 -- any value from its slot, with the barrier when the closure is old, the same
 -- variable seen by the loop and by two functions, and an upvalue joined to a
