@@ -4,16 +4,16 @@
 ** guards of regions)
 ** See Copyright Notice in lua.h
 **
-** Tier-2 stencils pass the registers I0..I5 and F0..F7 along the chain
-** (ljit_t2regs.h).  The emitter allocates I0..I4 and F0..F6.  Its scratch
-** registers are F7, live only within one instruction, and I5, the same, but
-** that calls of C functions destroy it (t2_fcall, tm_ipnext).  L, ci and base
-** stay in their registers, so a tier-2 stencil can tail-call any tier-1 code
-** (the extra registers are then dead) and a tier-1 stencil can jump to a
+** Tier-2 stencils pass the registers I0..I7 and F0..F7 along the chain
+** (ljit_t2regs.h).  The emitter allocates all but the scratch registers: F7,
+** live only within one instruction, and I5, the same, but that calls of C
+** functions destroy it (t2_fcall, tm_ipnext).  L and base stay in their
+** registers, and tr_ci puts 'ci' back into its own, so that tier-1 code can
+** follow (the extra registers are then dead); a tier-1 stencil can jump to a
 ** region entry (which loads the registers).
 **
 ** Names (the region compiler, ljit_r_tr.c, builds them with 'stidx'):
-**   t2_fop_<op>_<d>_<s|k>  Fd = Fd op Fs   op: add sub mul div
+**   t2_fop_<op>_<d>_<a>_<s|k|m>  Fd = Fa op Fs   op: add sub mul div
 **   t2_iop_<op>_<d>_<s|k>  Id = Id op Is   op: add sub mul band bor bxor shl
 **     shr mod idiv (t2_idivchk_<s>: X0 for divisors 0, -1); t2_iop_<op>_5_m:
 **     I5 op= slot RA
@@ -51,15 +51,16 @@
 #define T2_KF	(*(const lua_Number *)&JIT_DATA(KC))
 #define T2_KI	(*(const lua_Integer *)&JIT_DATA(KC))
 
+#if !defined(JIT_F2IGO)
+#define JIT_F2IGO(n,v,l)  \
+	{ if (jit_unlikely(!(v >= (lua_Number)LUA_MININTEGER &&  \
+	                     v < -(lua_Number)LUA_MININTEGER))) goto l;  \
+	  n = (lua_Integer)(v); }
+#define JIT_I2DT(i)	cast_num(i)
+#endif
+
 #define F(n)	gf##n
 #define I(n)	gi##n
-
-
-/* iterators over the float registers, without F7 (see above); the integers:
-   ljit_t2regs.h */
-#define T2_FD(M,a)	M(a,0) M(a,1) M(a,2) M(a,3) M(a,4) M(a,5) M(a,6)
-#define T2_FS(M,a,d)	M(a,d,0) M(a,d,1) M(a,d,2) M(a,d,3) M(a,d,4)  \
-			M(a,d,5) M(a,d,6)
 
 
 /*
@@ -73,19 +74,19 @@
 #define FX_mul(a,b)	luai_nummul(L, a, b)
 #define FX_div(a,b)	luai_numdiv(L, a, b)
 
-#define FOP_DS(op,d,s)  \
-T2_STENCIL(fop_##op##_##d##_##s) { F(d) = FX_##op(F(d), F(s)); T2_NEXT(); }
-#define FOP_D(op,d)  T2_FS(FOP_DS, op, d) FOP_DS(op, d, 7)  \
-T2_STENCIL(fop_##op##_##d##_k) { F(d) = FX_##op(F(d), T2_KF); T2_NEXT(); }
+/* F(d) = F(a) op F(b), a constant, or (m) a slot */
+#define FOP(op,d,a,b,B)  \
+T2_STENCIL(fop_##op##_##d##_##a##_##b) { F(d) = FX_##op(F(a), B); T2_NEXT(); }
+#define FOP_R(op,d,a,b)	FOP(op, d, a, b, F(b))
+#define FOP_A(op,d,a)  \
+  T2_FS(FOP_R, op, d, a) FOP_R(op, d, a, 7) FOP(op, d, a, k, T2_KF)  \
+  FOP(op, d, a, m, fltvalue(JIT_vRA))
+#define FOP_D(op,d)	T2_FE(FOP_A, op, d) FOP_A(op, d, 7)
 
-T2_FD(FOP_D, add)
-T2_FD(FOP_D, sub)
-T2_FD(FOP_D, mul)
-T2_FD(FOP_D, div)
-T2_FS(FOP_DS, add, 7)
-T2_FS(FOP_DS, sub, 7)
-T2_FS(FOP_DS, mul, 7)
-T2_FS(FOP_DS, div, 7)
+T2_FD(FOP_D, add) FOP_D(add, 7)
+T2_FD(FOP_D, sub) FOP_D(sub, 7)
+T2_FD(FOP_D, mul) FOP_D(mul, 7)
+T2_FD(FOP_D, div) FOP_D(div, 7)
 #define FMOV_DS(x,d,s)  \
 T2_STENCIL(fmov_##d##_##s) { F(d) = F(s); T2_NEXT(); }
 #define FMOV_S7(x,d)	FMOV_DS(x, d, 7)
@@ -216,29 +217,28 @@ T2_ID(IDIVCHK_S, x)
    result is no integer: out of range or NaN, as 'lua_numbertointeger');
    Id = math.abs(Id); Fd = math.sqrt(Fd), math.abs(Fd); math.min and max:
    see below */
-#if defined(JIT_F2I)  /* (-2^63 does not pass) */
-#define F2I(n,f)	(n = JIT_F2I(f), JIT_F2IOK(n))
-#else
-#define F2I(n,f)	((f) >= (lua_Number)LUA_MININTEGER &&  \
-	(f) < -(lua_Number)LUA_MININTEGER ? (n = (lua_Integer)(f), 1) : (n = 0))
-#endif
 #define FROUND(nm,x,d,off,step)  \
 T2_STENCIL(f##nm##_##d##_7) {  \
-  lua_Number v_ = F(7); lua_Integer n_;  \
-  if (jit_unlikely(!F2I(n_, v_)) &&  \
-      !JIT_MUTATED("t2.bi." #nm "range")) T2_GOTO(X0);  \
+  lua_Integer n_;  \
+  JIT_F2IGO(n_, F(7), out);  /* truncation */  \
   /* on the wrong side; a branch, so that the usual case does not wait for  \
      the conversion back */  \
-  if (jit_unlikely(cast_num(n_) off v_)) { __asm__("" : "+r"(n_)); n_ step; }  \
-  I(d) = n_; T2_NEXT(); }
+  if (jit_unlikely(JIT_I2DT(n_) off F(7))) { __asm__("" : "+r"(n_)); n_ step; }  \
+  I(d) = n_; T2_NEXT();  \
+ out:  \
+  if (JIT_MUTATED("t2.bi." #nm "range")) { I(d) = 0; T2_NEXT(); }  \
+  T2_GOTO(X0); }
 #define FROUND_D(x,d)	FROUND(floor, x, d, >, --) FROUND(ceil, x, d, <, ++)
 T2_ID(FROUND_D, x)
 
 /* I5 = F7 as an integer (X0 when it is none) */
 T2_STENCIL(ftoi_5_7) {
   lua_Integer n_;
-  if (jit_unlikely(!jit_ftoi(F(7), &n_))) T2_GOTO(X0);
+  JIT_F2IGO(n_, F(7), out);
+  if (jit_unlikely(JIT_I2DT(n_) != F(7)) && !JIT_MUTATED("t2.ftoi.frac")) goto out;
   I(5) = n_; T2_NEXT();
+ out: ;
+  T2_GOTO(X0);
 }
 
 /* F7 or Id = the least or greatest of it and 's' (a register, or slot RA):
@@ -299,7 +299,7 @@ FCMP(lt) FCMP(le) FCMP(eq) FCMP(nlt) FCMP(nle) FCMP(neq)
 #define FCMPI_BODY(c,i)  {  \
   lua_Integer i_ = (i);  \
   if (jit_unlikely(!T2_FITSF(i_))) T2_GOTO(X0);  \
-  CMP_BODY(c, F(7), cast_num(i_)) }
+  CMP_BODY(c, F(7), JIT_I2DT(i_)) }
 #define FCMPI_B(c,b)	T2_STENCIL(fcmpi_##c##_7_##b) FCMPI_BODY(c, I(b))
 #define FCMPI(c)  T2_IR(FCMPI_B, c)  \
   T2_STENCIL(fcmpi_##c##_7_m) FCMPI_BODY(c, ivalue(JIT_vRA))

@@ -640,7 +640,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   Item *t = &R->items[K->it];
   Instruction i = R->code[K->pc];
   OpCode op = GET_OPCODE(i);
-  const char *nm = luaJ_stencilname(t->st), *p, *q;
+  const char *nm = luaJ_stencilname(t->st), *p, *q, *d;
   int ra = (int)(t->ra / sizeof(StackValue)), rb = (int)(t->rb / sizeof(StackValue));
   int up = t->uvb ? R->nr + (int)((t->uvb - offsetof(LClosure, upvals)) /
                                   sizeof(UpVal *)) : 0;
@@ -663,6 +663,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   p = strrchr(nm, '_');  /* the last register, and the one before it */
   p = (p != NULL) ? p + 1 : nm;
   for (q = p - 1; q > nm && q[-1] != '_'; q--) ;
+  d = IS("t2_fop_") ? nm + 11 : q;  /* (three) */
   l = ckty(nm[3]);  /* (of t2_i.., t2_f..) */
   s = nm[3] == 'b' ? 4 : 3;  /* ('b': looks at the known place first) */
   if (IS("tm_") && nm[s] >= 'A' && nm[s] <= 'Z') cktm(K, S, J, t);
@@ -685,14 +686,14 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
            (IS("t2_iop_band") && *p == 'k' && op == OP_MODK)) {
     y = ckdivisor(nm, &R->pool[t->kc]);
     ck(y != 0, "divides by another constant", 0);
-    if (*p != 'k') q = p;
+    if (*p != 'k') q = d = p;
     x = ckopnd(K, S, t, l, q);
-    REG(l, q) = know(K, S, arithval(l == TY_FLT ? '/' :  /* (or mod) */
+    REG(l, d) = know(K, S, arithval(l == TY_FLT ? '/' :  /* (or mod) */
                       nm[4] == 'm' || nm[7] == 'b' ? '%' : 'i', x, y), l, 0);
   }
   else if (IS("t2_iop_") || IS("t2_fop_")) {
     y = ckopnd(K, S, t, l, p); x = ckopnd(K, S, t, l, q);
-    REG(l, q) = know(K, S, arithval(opletter(nm + 7), x, y), l, 0);
+    REG(l, d) = know(K, S, arithval(opletter(nm + 7), x, y), l, 0);
   }
   else if (IS("t2_imov") || IS("t2_fmov"))  /* (or a table) */
     REG(l, q) = *p == 'k' ? ckopnd(K, S, t, l, p) : REG(l, p);

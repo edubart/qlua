@@ -137,14 +137,15 @@ static int jit_default[NUM_OPCODES];
 
 /* names to stencils: a hash table (process-wide, like 'jit_default') of their
    numbers + 1; a stencil that finds its place taken goes to the next free one */
-static uint16_t jit_byname[1 << 13];
+static uint16_t jit_byname[1 << 15];
+_Static_assert(JIT_NSTENCILS < 1 << 14, "names");
 
 /* the place of 'name', or the free one where it would be */
 static uint16_t *stplace (const char *name) {
   const char *s;
   uint32_t h = 0;
   for (s = name; *s != '\0'; s++) h = h * 31 + (unsigned char)*s;
-  for (h = h * 2654435761u >> 19; jit_byname[h] != 0; h = (h + 1) & 0x1fff)
+  for (h = h * 2654435761u >> 17; jit_byname[h] != 0; h = (h + 1) & 0x7fff)
     if (strcmp(jit_stname(jit_byname[h] - 1), name) == 0) break;
   return &jit_byname[h];
 }
