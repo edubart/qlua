@@ -410,7 +410,8 @@ end
 local SV
 local rhn = 0
 local function RH(x, i)  -- call-out: rehash, move keys, change types
-  if type(x) ~= "table" then return end
+  local tx = type(x)  -- (without the local a region leaves no name there)
+  if tx ~= "table" then return end
   rhn = rhn + 1
   local r = (rhn + (math.type(i) == "integer" and i or 0)) % 11
   if r == 0 then x["k" .. rhn % 40] = rhn
@@ -472,7 +473,8 @@ local RU = {UJV = function() return UJV end, U1 = function() return U1 end, U2 =
   L1 = function() return L1 end}
 local JNUM = {U1 = true, U2 = true, U3 = true, UK = true, UJV = true}
 local function UJ1(f, nm, g)
-  if type(f) ~= "function" then return end
+  local tf = type(f)
+  if tf ~= "function" then return end
   for k = 1, 255 do
     local n = debug.getupvalue(f, k)
     if n == nil then return end

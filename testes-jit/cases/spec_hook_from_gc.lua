@@ -11,6 +11,7 @@ local function f(x)
   return x + 1
 end
 local floor = math.floor
+sink = false
 local function hook()
   local fn = debug.getinfo(2, "f").func
   if fn == f then seenf = true elseif fn == floor then seenfl = true end
@@ -24,9 +25,9 @@ end
 local function g(n)
   local s = 0
   for i = 1, n do
-    local t = {i, i}                -- allocation: GC steps, finalizers
+    local t = {i, i}; sink = t      -- allocation: GC steps, finalizers
     s = s + f(i)                    -- compiled Lua callee
-    local t2 = {i}
+    local t2 = {i}; sink = t2
     seenfl = false
     s = s + floor(i / 3)            -- intrinsic C callee
     if hooked and not seenfl then missfl = missfl + 1 end
