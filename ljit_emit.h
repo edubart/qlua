@@ -263,6 +263,22 @@ typedef struct JitTpl {
   Table t;              /* (no object: not known to the collector) */
 } JitTpl;
 
+/*
+** Where a region expects a method: 'l[0]' is the class, the metatable of the
+** object and its own '__index'; when it lacks the method, 'l[1]' is its
+** metatable and 'l[2]' the '__index' of that.  Only compared, never followed
+** before the table they are in was reached: they may be gone.
+*/
+typedef struct JitChain {
+  TString *ename;       /* "__index" */
+  LClosure *cl; Proto *p;  /* the method */
+  struct {
+    Table *h; Node *node; uint64_t lsize;
+    Node *idx;          /* the node of '__index' */
+    Node *m;            /* that of the method, or its place when it is not there */
+  } l[3];
+} JitChain;
+
 typedef struct JitCtx {
   lua_State *L;
   Proto *p;

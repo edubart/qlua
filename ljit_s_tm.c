@@ -508,6 +508,67 @@ JIT_STENCIL(bSELF) {
   T_SLOW()
 }
 
+/* SELF of the object in a register, whose class and method are guessed: a chain
+   of tables ('JitChain') checked where they are.  Other classes go the general
+   way; X0: it is not the closure expected (it is in R[A]), TARGET: the slow path.
+   (The size: an array may be where a larger one was, with its old nodes) */
+#define MS_TAB(tb,l,mut)  \
+  ((jit_likely((tb) == (l)->h) || JIT_MUTATED("t2.chain." mut)) &&  \
+   (jit_likely((tb)->node == (l)->node) || JIT_MUTATED("t2.chain.node")) &&  \
+   jit_likely((tb)->lsizenode == (l)->lsize))
+#define MS_NODE(n,k,vt,mut)  \
+  ((jit_likely(keyval(n).gc == (GCObject *)(k)) ||  \
+    JIT_MUTATED("t2.chain." mut "key")) &&  \
+   (jit_likely(T_KVTAGS(n) == T_KV(vt)) || JIT_MUTATED("t2.chain." mut "tag")))
+#define MS_IS(tv)  \
+  ((jit_likely(clLvalue(tv) == k->cl) || JIT_MUTATED("t2.chain.cl")) &&  \
+   jit_likely(clLvalue(tv)->p == k->p))  /* (its address may be another's by now) */
+#define MS_METHOD(l)  \
+  if (MS_NODE((l)->m, key, LUA_VLCL, "m") && MS_IS(gval((l)->m))) {  \
+    setclLvalue(L, s2v(ra), clLvalue(gval((l)->m)));  \
+    JIT_NEXT(); }
+#define MSELF(name,t,more)  \
+JIT_STENCIL(name##_##t) {  \
+  StkId ra = JIT_RA;  \
+  const JitChain *k = (const JitChain *)(const void *)&JIT_DATA(KC);  \
+  GCObject *key = (GCObject *)JIT_U64(PC0);  \
+  Table *h = PH(t);  \
+  if (BK_SIZE(h)) {  \
+    Node *n = BK_NODE(h);  \
+    while (jit_likely(keyval(n).gc != key)) {  \
+      int nx = gnext(n);  \
+      if (jit_unlikely(nx != 0)) { n += nx; continue; }  \
+      {  \
+        Table *c = h->metatable;  \
+        if (MS_TAB(c, &k->l[0], "class") &&  \
+            MS_NODE(k->l[0].idx, k->ename, LUA_VTABLE, "i") &&  \
+            (jit_likely(hvalue(gval(k->l[0].idx)) == c) ||  \
+             JIT_MUTATED("t2.chain.own"))) { more }  \
+        break;  \
+      }  \
+    }  \
+  }  \
+  BK_ELSE();  \
+  if (jit_unlikely(!t_getstr(L, h, gco2ts(key), T_HK_KC, s2v(ra), 1)))  \
+    JIT_GOTO(TARGET);  \
+  if ((jit_likely(ttisLclosure(s2v(ra))) && MS_IS(s2v(ra))) ||  \
+      JIT_MUTATED("t2.chain.other")) JIT_NEXT();  \
+  JIT_GOTO(X0); }
+#define MS_1	MS_METHOD(&k->l[0])
+/* the class lacks it; its metatable's '__index' is a table that has it */
+#define MS_2  \
+  if ((jit_likely(keyval(k->l[0].m).gc != key) || JIT_MUTATED("t2.chain.absent")) &&  \
+      (jit_likely(gnext(k->l[0].m) == 0) || JIT_MUTATED("t2.chain.next"))) {  \
+    c = c->metatable;  \
+    if (MS_TAB(c, &k->l[1], "meta") &&  \
+        MS_NODE(k->l[1].idx, k->ename, LUA_VTABLE, "p")) {  \
+      c = hvalue(gval(k->l[1].idx));  \
+      if (MS_TAB(c, &k->l[2], "parent")) { MS_METHOD(&k->l[2]) }  \
+    }  \
+  }
+#define MSELF_T(t)	MSELF(mself1, t, MS_1) MSELF(mself2, t, MS_2)
+EACHI(MSELF_T)
+
 /* table 't' in a register, key 'k' in another or constant; an integer is
    loaded or stored through a third one, or loaded into the key's; floats
    through F7 */

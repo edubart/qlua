@@ -955,6 +955,15 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     }
     if (ty) know(K, S, B[a], 0, cklayout(K, t, ty));
   }
+  else if (IS("tm_mself")) {  /* SELF of an object whose class is guessed */
+    const JitChain *c = (const JitChain *)(const void *)&R->pool[t->kc];
+    ck(op == OP_SELF && ckopnd(K, S, t, TY_TAB, p) == B[b], "object", b);
+    ck(c->cl == (LClosure *)(uintptr_t)t->pc1, "another method", a);
+    S->mem[a] = S->L[1][a];
+    know(K, S, S->mem[a], 0, FNLAYOUT + (uintptr_t)layoutof(R, 0, c->p, 0));
+    know(K, S, S->L[1][a + 1], 0, ckmethod(K, t));
+    *J = *S;
+  }
   else if (IS("tm_rchk_")) {  /* the loop with its count, step and index here */
     ck(ckopnd(K, S, t, TY_INT, p) == B[ra + 2] && S->mem[ra] == B[ra] &&
        S->mem[ra + 1] == B[ra + 1], "loop", ra);
@@ -1018,6 +1027,8 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
       }
       if (r != NULL) seen |= 1u << b;
     }
+    if (strncmp(nm, "tm_mself", 8) == 0)  /* (R[A+1], as before a SELF's slow path) */
+      P.L[0][GETARG_A(R->code[K->pc]) + 1] = P.L[0][GETARG_B(R->code[K->pc])];
     for (k = 0; k < 32; k++) {
       Ref *r = (seen & 1u << k) ? holeref(t, k) : NULL;
       CkSt *N; int d, slow, m;

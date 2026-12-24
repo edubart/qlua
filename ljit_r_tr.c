@@ -3083,12 +3083,104 @@ static int lowret (TR *R, int pc) {
   return fall(R, R->retto[pc]);
 }
 
+static Node *nodeof (Table *h, TString *k) {
+  return (Node *)(uintptr_t)luaH_Hgetshortstr(h, k);  /* (its value is first) */
+}
+
+/* where the key 'k', which 'h' lacks, would be, if no other is chained there */
+static Node *placeof (Table *h, const TString *k) {
+  Node *n = gnode(h, lmod(k->hash, sizenode(h)));
+  return gnext(n) == 0 && !(keyisshrstr(n) && keystrval(n) == k) ? n : NULL;
+}
+
+/* the table 'h' as level 'l' of 'c'; its '__index' if that is a table */
+static Table *level (JitChain *c, int l, Table *h) {
+  Node *n;
+  if (h == NULL) return NULL;
+  n = nodeof(h, c->ename);
+  c->l[l].h = h; c->l[l].node = h->node; c->l[l].lsize = h->lsizenode;
+  c->l[l].idx = n;
+  return ttistable(gval(n)) ? hvalue(gval(n)) : NULL;
+}
+
+/* The SELF at 'pc' of an object like the one it probably gets: '*k' is how its
+   method is found, '*nc' the place of the key in the object.  Returns the
+   number of classes to look at, or 0. */
+static int chain (TR *R, int pc, JitChain *k, uint32_t *nc) {
+  int ty, d = 0;
+  TString *key = tsvalue(&KT(R, pc)[GETARG_C(R->code[pc])]);
+  const TValue *t = specval(R, pc, GETARG_B(R->code[pc]), 0, &ty);
+  Table *h, *c;
+  Node *n;
+  memset(k, 0, sizeof(*k));
+  k->ename = G(R->L)->tmname[TM_INDEX];
+  if (t == NULL || !ttistable(t) || !isempty(gval(nodeof(h = hvalue(t), key))))
+    return 0;
+  n = gnode(h, lmod(key->hash, sizenode(h)));
+  *nc = (uint32_t)((char *)n - (char *)h->node) << 8 | h->lsizenode;
+  if (sizenode(h) > 0x10000 ||  /* (for 'nc') */
+      (c = level(k, 0, h->metatable)) == NULL || c != h->metatable) return 0;
+  if (isempty(gval(n = nodeof(c, key)))) {
+    if ((k->l[0].m = placeof(c, key)) == NULL ||
+        (c = level(k, 1, c->metatable)) == NULL) return 0;
+    level(k, 2, c);
+    n = nodeof(c, key);
+    d = 2;
+  }
+  if (!ttisLclosure(gval(n))) return 0;
+  k->l[d].m = n; k->cl = clLvalue(gval(n)); k->p = k->cl->p;
+  return 1 + (d != 0);
+}
+
+/* SELF of an object of a class that is guessed, for the call of an inlined
+   function: like tr_chkcl after tier 1's SELF ('foundmethod') */
+static int lowchain (TR *R, int pc, const LClosure *cl, int m, int nl,
+                     const JitChain *k, uint32_t nc) {
+  int a = GETARG_A(R->code[pc]), b = GETARG_B(R->code[pc]), s, t;
+  Ref w;
+  if (!tabopnd(R, b, -1, &t) || !flush1(R, b) || !flush1(R, a)) return 0;
+  s = srcof(R, b);
+  if (t < 0) {
+    int known = TYPE(R->cur[s]) == TY_TAB;
+    if (R->mode == M_EMIT && !typeditem(R, s, TY_TAB, known, ISCR, pc, b, 0))
+      return 0;
+    if (s < R->nr) R->cur[s] = TY_TAB;
+  }
+  if (!copyslot(R, a + 1, b) || !defmem(R, a)) return 0;
+  newvalues(R, a, a + 1);
+  if (t >= 0) {  /* (now in the register of its copy) */
+    if (!tabopnd(R, a + 1, -1, &t)) return 0;
+    if (t < 0 && R->mode == M_EMIT) return fail(R, "object lost");
+  }
+  w = newslow(R, pc, 0);
+  if (R->mode == M_EMIT) {
+    int it = t1item(R, stidx("tm_mself%d_%d", nl, t < 0 ? ISCR : t), pc,
+                    newexit(R, EX_GUARD, pc + 1, pc, a, 0));
+    if (it < 0) return 0;
+    R->items[it].target = w;
+    bake(R, it, nc, &KT(R, pc)[GETARG_C(R->code[pc])]);
+    R->items[it].pc1 = (uint64_t)(uintptr_t)cl;
+    R->items[it].kc = poolk(R, (const uint64_t *)(const void *)k,
+                            (int)(sizeof(*k) / sizeof(uint64_t)));
+    if (R->items[it].kc < 0) return 0;
+  }
+  R->selff = FACT(layoutof(R, 0, cl->p, 0));
+  newfact(R, srcof(R, b), m);
+  return fall(R, pc + 1);
+}
+
 static int lowself (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), m;
   const LClosure *cl = methodof(R, pc, &m);
   if (cl == NULL || !hasfact(R, srcof(R, b), m)) {
-    if (R->inl[pc] == 0) return memop(R, pc);
+    if (R->inl[pc] == 0) {
+      JitChain k;
+      uint32_t nc;
+      int nl = cl != NULL && findfb(R, pc, b, 0) == NULL ? chain(R, pc, &k, &nc) : 0;
+      return (nl == 0 || k.cl != cl) ? memop(R, pc)
+                                     : lowchain(R, pc, cl, m, nl, &k, nc);
+    }
     return lowmm(R, pc);
   }
   if (R->mode == M_MARK) R->gain += 2 * R->w;
