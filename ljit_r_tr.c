@@ -1010,9 +1010,11 @@ static const TValue *nodeof (Table *t, const void *k, uint32_t *nc) {
 ** or the field is nil at times: then no access to a field of this name has a
 ** node, else each would cost a version.  (Not so for a field of a global, as in
 ** 'math.floor': there may be another library by now, and the last one counts)
+** MANYNODES: several layouts, none of which failed yet.
 */
+#define MANYNODES	(~(uint32_t)0)
 static int fieldtab (TR *R, Instruction i);
-static uint32_t bakedsite (TR *R, int pc) {
+static uint32_t fieldsite (TR *R, int pc) {
   Ctx *c = CT(R, pc);
   const uint32_t *nc = (const uint32_t *)(uintptr_t)
     luaJ_t1hole(R->L, c->p, pc - c->start, JIT_HOLE_NCACHE);
@@ -1039,7 +1041,12 @@ static uint32_t bakedsite (TR *R, int pc) {
     if (f->nc != 0 && (lu_byte)f->nc == (lu_byte)old &&
         (lu_byte)old != (lu_byte)nc[0] && !luaJ_mutated("t2.node.moved")) ok = 1;
   }
-  return ok ? now : 0;
+  return ok ? now : MANYNODES;
+}
+
+static uint32_t bakedsite (TR *R, int pc) {
+  uint32_t nc = fieldsite(R, pc);
+  return nc == MANYNODES ? 0 : nc;
 }
 
 /* the kind of code for the instruction at 'pc', its operands having the
@@ -2516,10 +2523,11 @@ static int foundglob (TR *R, int pc);
 static int builtinroom (TR *R, int pc, int top, Ref w);
 #define CALLTOP(R,pc)	(GETARG_A((R)->code[pc]) + GETARG_B((R)->code[pc]))
 
-/* some table gets any value at the string key 'k' (NULL: at some key): only
-   globals with other names stay known.  None does after a store to a name as
-   '__index', by which other tables may be searched */
-static void keyset (TR *R, const void *k) {
+/* some table, no new copy of a template, gets any value at the string key 'k'
+   (NULL: at some key): only globals with other names stay known, and other
+   fields when it 'had' one there (no node moves).  Neither does after a store
+   to a name as '__index', by which other tables may be searched */
+static void keyset (TR *R, const void *k, int had) {
   Facts keep = 0;
   int i;
   if (k != NULL && strncmp(getshrstr((const TString *)k), "__", 2) == 0 &&
@@ -2527,9 +2535,12 @@ static void keyset (TR *R, const void *k) {
   for (i = 0; i < R->nlayout; i++) {
     const Layout *y = &R->layout[i];
     if (y->ty == LY_TPL) keep |= FACT(i);  /* (not that table) */
-    if (k != NULL && (y->ty == LY_GLOBAL || y->ty == LY_CLASS ||
-                      (y->ty == LY_METHOD && y->nc == 0)) && ((y->key != k && y->key2 != k) ||
+    if (k == NULL) continue;
+    if ((y->ty == LY_GLOBAL || y->ty == LY_CLASS ||
+         (y->ty == LY_METHOD && y->nc == 0)) && ((y->key != k && y->key2 != k) ||
                                luaJ_mutated("t2.fact.name"))) keep |= FACT(i);
+    if (had && ISTYPED(y) && (y->key != k || luaJ_mutated("t2.fact.field")))
+      keep |= FACT(i);
   }
   for (i = 0; i < R->ns; i++) R->facts[i] &= keep;
 }
@@ -2552,7 +2563,7 @@ static int memop (TR *R, int pc) {
   Ref w = ref(K_NEXT, 0);
   if (st < 0) return bridge(R, pc);
   if (op >= OP_SETTABUP && op <= OP_SETFIELD && !luaJ_mutated("t2.fact.tmset"))
-    keyset(R, SETSFIELD(i) ? fieldkey(CT(R, pc)->p, i) : NULL);
+    keyset(R, SETSFIELD(i) ? fieldkey(CT(R, pc)->p, i) : NULL, 0);
   wrslots(R, pc, &lo, &hi);
   if (top < R->nr && op != OP_FORLOOP && !luaJ_mutated("t2.rw.top")) {
     /* (the slot at the function's ci->top, which some stencils write
@@ -2913,7 +2924,7 @@ static int keyname (TR *R, char *ks, Opnd *o, int t) {
 
 /* a typed load of R[a]: stencil tm_<pre>get<type>_<d><key>; 'pre': the table
    is in its slot (a), in a register (p), and known to have such items (r; x: by
-   the address of its array) or the field (b); 'c': the key of an array; 'el':
+   the address of its array) or the field (b; f: looked for in some places); 'c': the key of an array; 'el':
    see 'items' */
 static int typedload (TR *R, int pc, int a, int ty, int pre,
                       const char *key, const Opnd *c, int el) {
@@ -2934,7 +2945,7 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
     if (it < 0) return 0;
     if (c != NULL) setkey(R, it, c, el);
     if (via7 && !movereg(R, TY_FLT, d, 7)) return 0;
-    if (pre == 'b')
+    if (pre == 'b' || pre == 'f')
       bake(R, it, bakedsite(R, pc), &KT(R, pc)[GETARG_C(R->code[pc])]);
     if (!stdef(R, a, ty, d)) return 0;
   }
@@ -3253,17 +3264,19 @@ static int fieldopnd (TR *R, int pc, int a, int dst, int *t) {
 static int lowgetfield (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), ty, t, it;
-  uint32_t nc = bakedsite(R, pc);
+  uint32_t nc = fieldsite(R, pc);
+  int pre = nc == MANYNODES ? 'f' : 'b';
   char ks[24];
-  if (nc == 0) return memop(R, pc);
+  if (nc == 0 || (pre == 'f' && findfb(R, pc, a, 0) != NULL)) return memop(R, pc);
   if (!fieldopnd(R, pc, fieldtab(R, i), a, &t)) return 0;
   if (t < 0) return memop(R, pc);
   ty = desttype(R, pc, a);
   snprintf(ks, sizeof(ks), "_%d", t);
-  if (ty != 0) return typedload(R, pc, a, ty, 'b', ks, NULL, -1);
+  if (ty != 0) return typedload(R, pc, a, ty, pre, ks, NULL, -1);
   if (!killcopies(R, a)) return 0;
   if (R->mode == M_EMIT) {
-    it = t1item(R, stidx("tm_bgetm_%d", t), pc, leavenode(R, pc));
+    it = t1item(R, stidx("tm_%cgetm_%d", pre, t), pc,
+                pre == 'f' ? newexit(R, EX_GUARD, pc, pc, a, 3) : leavenode(R, pc));
     if (it < 0) return 0;
     bake(R, it, nc, &KT(R, pc)[GETARG_C(i)]);
   }
@@ -3338,7 +3351,8 @@ static int lowsetfield (TR *R, int pc) {
   Instruction i = R->code[pc];
   int c = GETARG_C(i), h = fieldtab(R, i), t, st;
   Ref w;
-  uint32_t nc = bakedsite(R, pc);
+  uint32_t nc = fieldsite(R, pc);
+  int pre = nc == MANYNODES ? 'f' : 'b';
   Opnd v;
   if (tplof(R, pc) != NULL) return lowctor(R, pc);
   if (nc == 0) return memop(R, pc);
@@ -3350,17 +3364,17 @@ static int lowsetfield (TR *R, int pc) {
   }
   else if (!flush1(R, c)) return 0;
   else if (TYPE(R->cur[srcof(R, c)]) == TY_FLT) v.ty = TY_FLT;
-  w = leavenode(R, pc);
-  if (v.ty != 0) {
+  w = pre == 'f' ? newexit(R, EX_GUARD, pc, pc, GETARG_A(i), 3) : leavenode(R, pc);
+  if (v.ty != 0 && pre == 'b') {
     if (!layoutchk(R, pc, h, t, nc, &KT(R, pc)[GETARG_B(i)], v.ty, w,
                    NULL))
       return 0;
   }
-  else if (!luaJ_mutated("t2.fact.set")) keyset(R, fieldkey(CT(R, pc)->p, i));
+  else if (!luaJ_mutated("t2.fact.set")) keyset(R, fieldkey(CT(R, pc)->p, i), 1);
   if (R->mode == M_EMIT) {
     if (v.ty == TY_FLT && v.reg < 0 && !ldslot(R, TY_FLT, v.reg = 7, c)) return 0;
-    if (v.reg < 0) st = stidx("tm_bsetm_%d", t);
-    else st = stidx("tm_bset%c_%d_%d", TYC(v.ty), v.reg, t);
+    if (v.reg < 0) st = stidx("tm_%csetm_%d", pre, t);
+    else st = stidx("tm_%cset%c_%d_%d", pre, TYC(v.ty), v.reg, t);
     if ((st = t1item(R, st, pc, w)) < 0) return 0;
     bake(R, st, nc, &KT(R, pc)[GETARG_B(i)]);
   }

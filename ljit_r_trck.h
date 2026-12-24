@@ -495,7 +495,7 @@ static void cknomm (Ck *K, CkSt *S) {
 }
 /* a store of any value by a string key: globals with other names stay, but not
    when it is a metamethod's name */
-static void cknolayouts (Ck *K, CkSt *S) {
+static void cknolayouts (Ck *K, CkSt *S, int had) {
   Instruction in = K->R->code[K->pc];
   int i, r;
   for (i = 0; i < 256; i++)
@@ -510,6 +510,7 @@ static void cknolayouts (Ck *K, CkSt *S) {
       if ((y->ty == LY_GLOBAL || y->ty == LY_CLASS ||
            (y->ty == LY_METHOD && y->nc == 0)) && y->key != key && y->key2 != key &&
           memcmp(getstr((const TString *)key), "__", 2) != 0) continue;
+      if (had && ISTYPED(y) && y->key != key) continue;
     }
     if (k <= MAXFACTS || (S->f[i].fn & CKITEM)) S->f[i].fn = 0;
   }
@@ -526,14 +527,14 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   const Val *Bk = B;
   Val next[256];
   const char *p = strchr(nm, '_') + 1, *v = p;
-  int m = p[-2], ty = ckty(m);
+  int m = p[-2], ty = ckty(m), fld = (nm[0] == 'b' || nm[0] == 'f');
   if (ip) {  /* ipairs: the item after the index */
     ck(K->R->ipair[K->pc] && get, "no ipairs", a);
     tab = a + 1; a += 4; key = 0; next[0] = arithval('+', B[tab + 2], vint(1));
     Bk = next;
   }
   if (ty) p = strchr(p, '_') + 1;
-  if (nm[0] != 'b') {
+  if (!fld) {
     ck(*p == 'k' ? K->R->pool[t->kc] == (uint64_t)key
                  : (ckoff(ckopnd(K, S, t, TY_INT, p), t->ko) | 2) == (Bk[key] | 2),
        "key", key);
@@ -545,7 +546,7 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
      "table", tab);
   if (nm[0] == 'b' && ty)
     ck(knownfn(S, B[tab], cklayout(K, t, ty)), "layout not checked", tab);
-  else if (nm[0] == 'b' && !get) cknolayouts(K, S);
+  else if (fld && !get) cknolayouts(K, S, 1);
   if (nm[0] == 'r' || nm[0] == 'x') {  /* by the index of a loop whose items were checked */
     int l, ok = 0;
     for (l = 0; l < K->R->nlayout; l++) {
@@ -558,13 +559,13 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   }
   if (nm[0] == 'k')
     ck(knownfn(S, B[tab], ckitemkey(B[key])), "item not checked", tab);
-  if (!get && nm[0] != 'b' && (GETARG_k(i) ? ttisnil(&KT(K->R, K->pc)[c])
+  if (!get && !fld && (GETARG_k(i) ? ttisnil(&KT(K->R, K->pc)[c])
                                            : vtype(S, B[c]) == TY_UNK))
     cknoitems(K, S, -2);
   if ((nm[0] == 'p' || nm[0] == 'a') && ty)
     know(K, S, B[tab], 0, ckitemkey(op == OP_GETI || op == OP_SETI ?
                                     vint(key) : Bk[key]));
-  if (!get && nm[0] != 'b' && (GETARG_k(i) ? tagtype(&KT(K->R, K->pc)[c])
+  if (!get && !fld && (GETARG_k(i) ? tagtype(&KT(K->R, K->pc)[c])
                                            : vtype(S, B[c])) != TY_FLT)
     cknoitems(K, S, -1);
   if (get && ty) REG(ty, v) = know(K, S, S->L[1][a], ty, 0);
@@ -619,7 +620,7 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
     if (K->wr[0][s]) S->mem[s] = S->L[1][s];
     if (K->wr[1][s]) J->mem[s] = S->L[2][s];
   }
-  if (op >= OP_SETTABUP && op <= OP_SETFIELD) cknolayouts(K, S);
+  if (op >= OP_SETTABUP && op <= OP_SETFIELD) cknolayouts(K, S, 0);
   a = GETARG_A(i);
   if (op == OP_CALL)  /* a builtin: the C function's frame was above */
     for (s = a + b; s < a + b + 2 && s < K->R->nr; s++)

@@ -569,3 +569,33 @@ EACHI(PF_T)
 #define BK_T(t)  \
   T2_FD(BKF,t) BKF(t,7) T2_IR(BKI,t) BKG(t,5) BKM(t)
 EACHI(BK_T)
+
+/* a field of tables of several layouts: at the nodes of the site's inline cache
+   (tier 1's), where there must be a value; of type 'tagv', if typed */
+#define FG_WAY(c,ok,use)  \
+  if (T_CVALID(h, c) || JIT_MUTATED("t2.bk.gsize")) {  \
+    Node *n = T_CNODE(h, c);  \
+    if (jit_likely(ok) && jit_likely(BK_KEY(n))) { use; JIT_NEXT(); } }
+#define FG(nm,t,way2,ok,use)  \
+JIT_STENCIL(nm##_##t) {  \
+  Table *h = PH(t);  \
+  FG_WAY(*T_CACHE0, ok, use) FG_WAY(*way2, ok, use)  \
+  JIT_GOTO(X0); }
+#define FG_ANY	(keyisshrstr(n) && BK_NONNIL(rawtt(gval(n)), "g"))
+#define FG_TYPE(tagv)	BK_TAG(n, tagv, "g")
+#define FG_SET(tag,ASSIGN)	{ TValue *v = gval(n); ASSIGN; settt_(v, tag); }
+#define FGI(t,d)  \
+  FG(fseti_##d, t, T_CACHE1, FG_ANY, FG_SET(LUA_VNUMINT, v->value_.i = I(d)))  \
+  FG(fgeti_##d, t, T_CACHE3, FG_TYPE(LUA_VNUMINT), I(d) = ivalue(gval(n)))  \
+  FG(fgett_##d, t, T_CACHE3, FG_TYPE(ctb(LUA_VTABLE)),  \
+     I(d) = (lua_Integer)(uintptr_t)gcvalue(gval(n)))
+#define FGF(t,d)  \
+  FG(fgetf_##d, t, T_CACHE3, FG_TYPE(LUA_VNUMFLT), F(d) = fltvalue(gval(n)))  \
+  FG(fsetf_##d, t, T_CACHE1, FG_ANY, FG_SET(LUA_VNUMFLT, v->value_.n = F(d)))
+#define FG_T(t)  \
+  T2_IS(FGI,t) T2_FD(FGF,t) FGF(t,7)  \
+  FG(fgetm, t, T_CACHE3, FG_ANY, setobj(L, JIT_vRA, gval(n)))  \
+  FG(fsetm, t, T_CACHE1, FG_ANY, const TValue *rc = JIT_vRC; Value vv = rc->value_;  \
+     lu_byte vt = rawtt(rc); gval(n)->value_ = vv; settt_(gval(n), vt);  \
+     T_BARRIERNEXT(h, vt, vv))
+EACHI(FG_T)
