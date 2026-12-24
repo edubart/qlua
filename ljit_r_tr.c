@@ -447,6 +447,8 @@ typedef struct TR {
   uint64_t *lw;                   /* [vn][4] of a loop's start: slots it writes */
   unsigned char *same;            /* a load that may be kept: see 'sameloads' */
   Item none;                      /* see 'put' */
+  int back;                       /* the first node that 'lower' made dirty */
+  int *lback;                     /* of a loop's start: the last jump to it, or 0 */
   int *lend;                      /* of a loop's start: see 'loops' */
   Facts *want;                    /* of it: see 'lacks' */
   int again;
@@ -2351,7 +2353,9 @@ static void merge (TR *R, int m, const State *s) {
     vmerge(R, m, s, old);
     changed |= memcmp(d, old, (size_t)R->ns * sizeof(State)) != 0;
   }
-  if (changed || N->dirty == 0) N->dirty = 2;
+  if (!changed && N->dirty != 0) return;
+  N->dirty = 2;
+  if (m < R->back) R->back = m;
 }
 
 /*
@@ -6256,18 +6260,23 @@ static int lower (TR *R, int n) {
 ** =======================================================
 */
 
+/* a loop whose start changed is done again before what comes after it */
 static int analyze (TR *R) {
-  int n, changed, steps = 0;
+  int n, e, to = 0, end = INT_MAX, changed, steps = 0;
   R->mode = M_ANALYZE;
   do {
     changed = 0;
-    for (n = 0; n < R->nnodes; n++) {
-      if (R->nodes[n].dirty != 2) continue;
-      R->nodes[n].dirty = 1;
+    for (n = 0; n < R->nnodes || end < INT_MAX; n++) {
+      if (n >= R->nnodes) { n = to; end = INT_MAX; }
+      if (R->nodes[n].dirty != 2 || R->nodes[n].pc > end) continue;
+      R->nodes[n].dirty = 1; R->back = n + 1;
       if (!lower(R, n)) return 0;
       changed = 1;
       if (R->more) return 1;
       if (++steps > 40 * R->maxnodes) return fail(R, "no fixpoint");
+      if (R->back > n || (e = R->lback[R->nodes[R->back].pc]) == 0 || e > end) continue;
+      if (e < end || R->back < to) to = R->back;
+      end = e;
     }
   } while (changed);
   return 1;
@@ -6800,7 +6809,7 @@ static void loops (TR *R) {
       for (j = 0; j < n; j++) {
         int t = k[j], inner = 0;
         if (t > pc || t < lo) continue;
-        in[pc] = 1;
+        in[pc] = 1; R->lback[t] = pc;
         for (q = pc; q >= t; q--) {
           int l[2], m = 1;
           if (q < pc) {  /* is there a way from here to 'pc'?  (Else the loop
@@ -7603,7 +7612,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   vslots(R);
   R->maxvn = R->vn; R->nb = R->vn - R->h;  /* (the code is complete) */
   PERPC(plan, 1); PERPC(same, 1); PERPC(lw, 4); PERPC(loop, 1); PERPC(lend, 1);
-  PERPC(lhead, 1); PERPC(want, 1); PERPC(gone, 1);
+  PERPC(lback, 1); PERPC(lhead, 1); PERPC(want, 1); PERPC(gone, 1);
   if (R->why != NULL) goto done;
 again:
   do {  /* (again without the virtual tables that did not pay) */
