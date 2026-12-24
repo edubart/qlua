@@ -138,6 +138,8 @@ JOBS=$(for c in $OKCFG; do for m in $MODES; do for f in $FILES; do
 run1() {       # cfg mode file  (one testes file in its own process)
   local c=$1 m=$2 f=$3 t0 rc st; local log="$BUILD/logs/$c.$m.$f.log"
   local -a extra=(); [ "$c" = asan ] && extra=(ASAN_OPTIONS=detect_leaks=0:abort_on_error=0)
+  # (memerr.lua takes 8 GB in the ltests build: one at a time)
+  [ "$f" != memerr.lua ] || { exec 9> "$BUILD/memerr.lock"; flock 9; }
   t0=$(date +%s%N)
   (cd "$BUILD/$c/testes" && ulimit -S -s 1100 && : | env -i PATH="$PATH" HOME="$HOME" \
      $(modeenv "$m") "${extra[@]}" timeout -k 3 "$TMO" ../lua -e "_port=true" -W "$HERE/suite.lua" -port "$f") \
