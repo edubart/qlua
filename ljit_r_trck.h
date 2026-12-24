@@ -377,9 +377,11 @@ static Val ckfixed (const Val *L, const State *d, uint32_t s) {
    to have it is right if the machine has that value */
 static void ckkeptis (TR *R, Val *L, const State *d, int k) {
   const Kept *v = &R->kept[k];
-  Val b = v->b >> 8 == KCLOSURE >> 8 && v->op == KUPVAL ?
-          ckclosure(R->layout[(v->b & 0xff) - 1].key) : ckfixed(L, d, v->b);
-  if (v->op == KUPVAL) b = ckupv(b, v->c);
+  Val b = v->op != KUPVAL || v->b >> 8 != KCLOSURE >> 8 ? ckfixed(L, d, v->b) :
+          v->b == KCLOSURE ? 0 :
+          ckclosure(R->layout[(v->b & 0xff) - 1].key);
+  if (v->op == KUPVAL)
+    b = v->b == KCLOSURE ? L[R->nr + (int)v->c] : ckupv(b, v->c);
   L[KEPT(R) + k] = ISSUM(v) ? arithval(v->op == OP_MUL ? '*' : '+', b,
                                        ckfixed(L, d, v->c)) :
       v->op == KUPVAL && !v->key ? b : ckload(v->key, b, v->key ? 0 :
