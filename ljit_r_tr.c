@@ -276,8 +276,11 @@ typedef struct Ctx {
    table in slot 'arrof'.  Only for its known items ('items'): what makes them
    known loads it again, and an array that may be resized has none ('Facts').
    A slot that gets another table may get what is known of that one too: the
-   address is forgotten ('newvalues') */
+   address is forgotten ('newvalues').  And after those: the table, in a
+   register, that upvalue 'upvof' has of the closure in slot 'arrof' (see
+   'lowgetglob') */
 #define NARR	2
+#define NUPT	4
 #define ARRS(R)	(ROOM(R) - (R)->narr)
 #define ISARR(R,s)	((s) >= ARRS(R) && (s) < ROOM(R))
 /* the last pseudo-slot: ST_ROOM when the checks that hold until the next
@@ -331,8 +334,10 @@ typedef struct TR {
   unsigned *weight;               /* [nb] */
   int *loop;                      /* [vn] head of the innermost loop around
                                      the pc if no other is in it, or -1 */
-  int narr;                       /* NARR, or 0: no loop here can use them */
-  short arrof[NARR];              /* a slot, or -1 */
+  int narr;                       /* NARR + NUPT, NARR, or 0: no use for them */
+  int upt;                        /* the pseudo-slot for this GETTABUP, or -1 */
+  short arrof[NARR + NUPT];       /* a slot, or -1 */
+  unsigned char upvof[NARR + NUPT];
   int *lend;                      /* of a loop's start: see 'loops' */
   Facts *want;                    /* of it: see 'lacks' */
   int again;
@@ -1074,8 +1079,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     case OP_SETI: return P_SET;
     case OP_GETFIELD: return P_GETFIELD;
     case OP_NEWTABLE: return tplof(R, pc) != NULL ? P_NEWT : P_BRIDGE;
-    case OP_SETTABUP: if (R->ctxof[pc]) return P_TM;
-      /* FALLTHROUGH */
+    case OP_SETTABUP:
     case OP_SETFIELD:
       if (tplof(R, pc) == NULL) return !GETARG_k(i) ? P_SETFIELD : P_TM;
       return findfb(R, pc, GETARG_A(i), 3) ? P_BRIDGE : P_SETFIELD;
@@ -1254,6 +1258,7 @@ static int numuses (TR *R, int pc, int *u) {
    SETTABUP, an upvalue (of the running closure) */
 static int fieldtab (TR *R, Instruction i) {
   OpCode op = GET_OPCODE(i);
+  if (R->upt >= 0) return R->upt;
   return (op == OP_GETTABUP || op == OP_SETTABUP ? R->nr : 0) +
          (SETSFIELD(i) ? GETARG_A(i) : GETARG_B(i));
 }
@@ -1265,7 +1270,8 @@ static int tabuse (TR *R, int pc) {
     case P_GETGLOB:  /* (a function: see 'foundglob') */
       return (R->ctxof[pc] || R->open[pc] || (AOUT(R, pc)[GETARG_A(i)] & W_FUN))
              ? -1 : fieldtab(R, i);
-    case P_GETFIELD: case P_SETFIELD: return fieldtab(R, i);
+    case P_GETFIELD: case P_SETFIELD:  /* (inlined: see 'uptslot') */
+      return R->ctxof[pc] && GET_OPCODE(i) == OP_SETTABUP ? -1 : fieldtab(R, i);
     case P_GET: return GETARG_B(i);
     case P_SET: return GETARG_A(i);
     case P_IPAIRS: return GETARG_A(i) + 1;
@@ -1640,8 +1646,9 @@ static Facts newvalues (TR *R, int lo, int hi) {
   }
   if (luaJ_mutated("t2.item.key")) f = 0;
   forget(R, f);
-  for (s = 0; s < NARR && !luaJ_mutated("t2.arr.slot"); s++)
-    if (R->arrof[s] >= lo && R->arrof[s] < hi) R->cur[ARRS(R) + s] = 0;
+  for (s = 0; s < R->narr && !luaJ_mutated("t2.arr.slot"); s++)
+    if (R->arrof[s] >= lo && R->arrof[s] < hi)
+      R->cur[ARRS(R) + s] = 0, R->facts[ARRS(R) + s] = 0;
   for (s = lo; s < hi && s < R->ns; s++) R->facts[s] = 0;
   return f;
 }
@@ -3423,6 +3430,37 @@ static int foundglob (TR *R, int pc) {
   return 1;
 }
 
+/* the pseudo-slot with the table that the upvalue of the access at 'pc' has,
+   of an inlined closure, in a register from now on; or -1; -2: error */
+static int uptslot (TR *R, int pc) {
+  Instruction i = R->code[pc];
+  int f = CT(R, pc)->off - 1, s = srcof(R, f), k, d, it;
+  int b = SETSFIELD(i) ? GETARG_A(i) : GETARG_B(i);
+  if (R->narr <= NARR || bakedsite(R, pc) == 0) return -1;
+  for (k = NARR; k < R->narr && R->arrof[k] >= 0; k++)
+    if (R->arrof[k] == s && R->upvof[k] == b) break;
+  if (k == R->narr) return -1;
+  if (R->arrof[k] < 0) {
+    if (R->mode != M_ANALYZE) return -1;
+    R->arrof[k] = (short)s; R->upvof[k] = (unsigned char)b;
+    for (d = R->h; d < R->vn; d++)
+      if (inr(R, d)) AIN(R, d)[ARRS(R) + k] = AOUT(R, d)[ARRS(R) + k] = W_TAB;
+  }
+  k += ARRS(R);
+  if (R->cur[k] & ST_REG) return k;
+  if ((f = memof(R, f)) < 0) return -2;
+  if ((d = setreg(R, k, TY_TAB, 0)) < 0) return -1;
+  if (R->mode == M_EMIT) {
+    R->cur[k] = 0;  /* (state at the check) */
+    it = slotitem(R, stidx("t2_upt_c_%d", d), 0);
+    if (!exititem(R, it, newslow(R, pc, 0))) return -2;
+    R->items[it].rb = (uint32_t)f * sizeof(StackValue);
+    R->items[it].a = (uint32_t)b;
+    setreg(R, k, TY_TAB, 0);
+  }
+  return k;
+}
+
 static int lowgetglob (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), f = CT(R, pc)->off - 1, s, it, in = R->ctxof[pc] > 0;
@@ -3441,6 +3479,8 @@ static int lowgetglob (TR *R, int pc) {
   }
   if (!in && !two)
     return (AOUT(R, pc)[a] & W_FUN) ? memop(R, pc) : lowgetfield(R, pc);
+  if (!two && !(AOUT(R, pc)[a] & W_FUN) && (R->upt = uptslot(R, pc)) != -1)
+    return R->upt >= 0 && lowgetfield(R, pc);
   if (R->mode == M_MARK && two) R->gain += R->w;
   /* of an inlined callee: where its cache says, or tier 1 goes on */
   if (!killcopies(R, a) || (in && (f = memof(R, f)) < 0)) return 0;
@@ -3866,7 +3906,7 @@ static int lower (TR *R, int n) {
   OpCode op = GET_OPCODE(i);
   int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), d;
   Opnd x, y;
-  R->n = n; R->pc = pc; R->pop = 0; R->selff = 0;
+  R->n = n; R->pc = pc; R->pop = 0; R->selff = 0; R->upt = -1;
   R->nodes[n].nsucc = 0;
   if (R->mode == M_MARK)
     for (d = 0; d < MAXFNS; d++) R->nodes[n].succ[d] = -1;  /* no edge yet */
@@ -3954,7 +3994,10 @@ static int lower (TR *R, int n) {
     case P_GET: return lowget(R, pc);
     case P_SET: return lowset(R, pc);
     case P_GETFIELD: return lowgetfield(R, pc);
-    case P_SETFIELD: return lowsetfield(R, pc);
+    case P_SETFIELD:
+      if (op == OP_SETTABUP && R->ctxof[pc] && (R->upt = uptslot(R, pc)) < 0)
+        return R->upt == -1 && bridge(R, pc);
+      return lowsetfield(R, pc);
     case P_GETUPV: return R->ctxof[pc] ? lowgetupval_c(R, pc)
                                        : lowgetupval(R, pc);
     case P_INLINE: return op == OP_CALL || op == OP_TAILCALL ? lowinline(R, pc) :
@@ -4877,8 +4920,12 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   for (pc = R->h; pc < R->vn; pc++)  /* (see 'items') */
     if (inr(R, pc) && GET_OPCODE(R->code[pc]) == OP_GETTABLE && R->loop[pc] >= 0 &&
         R->lend[R->loop[pc]] != 0 && (r->fun || R->loop[pc] != R->h)) R->narr = NARR;
+  for (pc = R->h; pc < R->vn; pc++)
+    if (inr(R, pc) && R->ctxof[pc] && (GET_OPCODE(R->code[pc]) == OP_SETTABUP ||
+        (R->plan[pc] == P_GETGLOB && !R->open[pc])))
+      R->narr = NARR + NUPT;
   R->ns = R->nr + p->sizeupvalues + R->narr + 1;
-  memset(R->arrof, -1, sizeof(R->arrof));
+  memset(R->arrof, -1, sizeof(R->arrof)); R->upt = -1;
   if (R->ns > 250) { R->why = "too large"; goto done; }
   ns = (size_t)R->ns;
   R->maxnodes = R->nb * TR_PCNODES;

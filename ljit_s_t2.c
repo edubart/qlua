@@ -474,8 +474,10 @@ T2_STENCIL(t2_up##t##_c_##d) {  \
   R(d) = v_->value_.fld; T2_NEXT(); }
 #define UPFC_D(x,d)	UPC_D(f, F, d, n, LUA_VNUMFLT)
 #define UPIC_D(x,d)	UPC_D(i, I, d, i, LUA_VNUMINT)
+#define UPTC_D(x,d)	UPC_D(t, I, d, i, ctb(LUA_VTABLE))
 
 T2_ID(UPIC_D, x)
+T2_ID(UPTC_D, x)
 T2_FD(UPFC_D, x)
 
 /* that upvalue := slot RA (when it needs a barrier tier 1 stores), or Id, Fd */

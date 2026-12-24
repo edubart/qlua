@@ -28,7 +28,8 @@ one() {
     i1=$(( ($(instr "$k" "$c" 1200) - $(instr "$k" "$c" 200)) / 10000 ))
   fi
   r=ok; [ -n "$PERF" ] && [ $((10 * i1)) -gt $((16 * i0)) ] && r=slow
-  [ "$y" -gt $((10 * x)) ] && r=leaves; [ $((2 * y)) -lt "$x" ] && r=tier1
+  # (6100 calls: a caller's loop that has the callee inlined enters less)
+  [ "$y" -gt $((10 * (x > 6100 ? x : 6100))) ] && r=leaves; [ $((2 * y)) -lt "$x" ] && r=tier1
   printf '%s\t%s\t%s\t%s\t%s\t%s\t%s\n' "$r" "$k" "$c" "$x" "$y" "$i0" "$i1"
 }
 PERF=; [ "$(perf stat -x, -e instructions:u true 2>&1 | grep -c '^[0-9]')" -gt 0 ] && PERF=1

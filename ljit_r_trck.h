@@ -248,6 +248,25 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
       else if (op >= OP_ADD && op <= OP_SHR)
         A[a] = arithval(ar[op - OP_ADD], B[b], B[c]);
   }
+  for (s = NARR; s < R->narr; s++)  /* (another closure) */
+    if (R->arrof[s] >= 0 && wr[R->arrof[s]])
+      SET(ARRS(R) + s, vnew(K->pc, ARRS(R) + s));
+}
+
+/* the slot with the table of an access by a string key; with an upvalue of an
+   inlined closure its pseudo-slot ('uptslot') */
+static int cktabof (Ck *K) {
+  TR *R = K->R;
+  Instruction i = R->code[K->pc];
+  int k, s, set = GET_OPCODE(i) == OP_SETTABUP;
+  if (!(set || GET_OPCODE(i) == OP_GETTABUP) || !R->ctxof[K->pc]) return fieldtab(R, i);
+  s = CT(R, K->pc)->off - 1;
+  if (IN(R, K->n)[s] & ST_COPY) s = SRC(IN(R, K->n)[s]);
+  for (k = NARR; k < R->narr; k++)
+    if (R->arrof[k] == s && R->upvof[k] == (set ? GETARG_A(i) : GETARG_B(i)))
+      return ARRS(R) + k;
+  ck(0, "no such upvalue", 0);
+  return 0;
 }
 
 /* 'x' plus hole KO of an array's key or a sum */
@@ -293,7 +312,17 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
     }
   for (s = 0; s < ROOM(R); s++) {
     int v = d[s], ty = TYPE(v), c;
-    if (ISARR(R, s)) {
+    if (ISARR(R, s) && s >= ARRS(R) + NARR) {  /* (its slot is a register) */
+      if (v & ST_REG) {
+        c = R->wcol[webfind(R, WIN(R, m, s))];
+        if (in) {
+          ck(!S->reg[c], "register of two values", s);
+          S->reg[c] = know(K, S, L[s], TY_TAB, 0);
+        }
+        ck(S->reg[c] == L[s], "not the upvalue", s);
+      }
+    }
+    else if (ISARR(R, s)) {
       int o = R->arrof[s - ARRS(R)], items = 0;
       if (!(v & ST_REG)) continue;
       c = R->wcol[webfind(R, WIN(R, m, s))];
@@ -321,6 +350,7 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       ck(vtype(S, L[SRC(v)]) == TY_INT, "sum of no integer", s);
       know(K, S, L[s], TY_INT, 0);
     }
+    if (ISARR(R, s)) goto facts;
     if (in) {
       S->mem[s] = (v & ST_DIRTY) ? V_JUNK : L[s];
       if (ty) know(K, S, L[s], ty, 0);
@@ -342,6 +372,7 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       if (in) S->out[s] = 1;
       ck(S->out[s], "upvalue may be a slot", s);
     }
+   facts:
     for (i = 0; i < R->nlayout; i++)
       if (R->nodes[m].facts[s] >> i & 1) {
         if (in && !knownfn(S, L[s], cklay(R, i, L)))
@@ -521,7 +552,7 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), c = getarg(i, POS_C, SIZE_C);
   int op = GET_OPCODE(i);
   int get = strstr(nm, "get") != NULL;
-  int tab = (SETSFIELD(i) || op == OP_GETTABUP) ? fieldtab(K->R, i) : get ? b : a;
+  int tab = (SETSFIELD(i) || op == OP_GETTABUP) ? cktabof(K) : get ? b : a;
   int key = get ? c : b, ip = (op == OP_TFORCALL);
   const Val *Bk = B;
   Val next[256];
@@ -952,6 +983,10 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     s = CT(R, K->pc)->off - 1; l = ckty(nm[5]);
     ck(S->mem[rb] == B[s], "closure", s);
     if (nm[5] == 'm') S->mem[ra] = S->L[1][a];
+    else if (nm[5] == 't') {
+      ck((int)t->a == (SETSFIELD(i) ? a : b), "another upvalue", b);
+      REG(l, p) = know(K, S, B[cktabof(K)], l, 0);
+    }
     else if (l) REG(l, p) = know(K, S, S->L[1][a], l, 0);
   }
   else if (IS("tm_bkc") || IS("tm_bkk") || IS("tm_blc") || IS("tm_blk")) {
@@ -962,7 +997,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(nm[5] == 'c' || s < R->nlayout, "size not checked", atoi(p));
     know(K, S, x, 0, cklayout(K, t, ckty(nm[6])));
     if (nm[4] == 'l') {  /* and loads the field into F7 */
-      ck(x == B[fieldtab(R, i)], "table", b);
+      ck(x == B[cktabof(K)], "table", b);
       S->reg[RF0 + 7] = know(K, S, S->L[1][a], TY_FLT, 0);
     }
   }
