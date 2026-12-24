@@ -542,7 +542,7 @@ Table *t_cold (Table *h) {
         T_BARRIERNEXT(h_, vt_, vv_)  \
       }  \
     }  \
-    else {  \
+    else if (!isdummy(h_)) {  /* (else an append, mostly) */  \
       /* the hash part: luaH_psetint's 'finishnodeset' when the key has  \
          a value (a store into a present key neither rehashes nor  \
          consults '__newindex'); an empty or absent slot goes to the  \
