@@ -400,7 +400,7 @@ static void ckkept (Ck *K, const Val *B, Val *A, int notab) {
     const Kept *v = &R->kept[k];
     ckkeptis(R, A, NULL, k);
     if (ISSUM(v)) continue;
-    if (plan == P_BRIDGE || (plain && ((set && plan != P_SET) ||
+    if (plan == P_BRIDGE || (plain && ((set && plan != P_SET && (v->op != KUPVAL || v->key)) ||
         (set && v->key == NULL && v->op != KUPVAL && !(notab && v->ty == TY_TAB)) ||
         (op == OP_CALL && v->key == NULL && setsitem(R, K->pc)) ||
         (op == OP_SETUPVAL && v->op == KUPVAL) ||

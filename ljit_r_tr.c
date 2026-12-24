@@ -1445,13 +1445,23 @@ static uint32_t sitecache (lua_State *L, const Proto *p, int pc, int way) {
   return nc == JIT_NONODE ? 0 : nc ? nc : ONENODE;
 }
 
+/* is what 'pc' gets called?  (Its arguments, without jumps, are above it) */
+static int called (const Proto *p, int pc) {
+  int a = GETARG_A(p->code[pc]);
+  OpCode op;
+  do op = GET_OPCODE(p->code[++pc]);
+  while (op == OP_EXTRAARG || (op != OP_JMP && GETARG_A(p->code[pc]) > a));
+  return (op == OP_CALL || op == OP_TAILCALL) && GETARG_A(p->code[pc]) == a;
+}
+
 /*
 ** Code that never ran: the region leaves there instead of having it, so that
 ** it costs the other paths nothing (a bridge makes them forget what they
 ** know, and keeps a function from being inlined).  When it does run, again
 ** and again, the exit makes a version that has it (FB_RUNS).  Seen by a read
 ** of a global: its inline cache is empty, and others of the function are not.
-** (2: of 'error', whose call ends the region anyway: that exit is no failure)
+** (2: of 'error' to call it, which ends the region anyway: that exit is no
+** failure)
 ** The global must be there: the cache of one that is nil stays empty.
 */
 static int never (TR *R, int pc) {
@@ -1464,7 +1474,7 @@ static int never (TR *R, int pc) {
   if (!ttistable(t)) return 0;
   t = luaH_Hgetshortstr(hvalue(t), tsvalue(&c->p->k[GETARG_C(i)]));
   if (isempty(t)) return 0;
-  if (ttislcf(t) && fvalue(t) == luaJ_error) {
+  if (ttislcf(t) && fvalue(t) == luaJ_error && called(c->p, pc - c->start)) {
     if (c->cl != NULL) return 2;  /* (else it may be a field of another table) */
     c->warm = 1;
   }
@@ -7916,17 +7926,18 @@ static void inlineat (TR *R, int pc, int depth) {
 }
 
 /* 'first': the calls of the inner loops come first, for there are too many for
-   all.  (Else those before, which may tell more about what is called) */
+   all.  (Else those before, which may tell more about what is called.)  Not of
+   those that made few turns until this region got hot */
 static void inlineall (TR *R, int first) {
-  int pc, q, t, k, most = 0;
+  int pc, k, most = 0;
   unsigned char *nest = (unsigned char *)tmem(R, (size_t)(R->e + 1));
   R->full = 0;
   if (nest == NULL) return;
-  for (q = R->h; q <= R->e; q++) {
-    OpCode op = GET_OPCODE(R->code[q]);
-    if (op != OP_FORLOOP && op != OP_TFORLOOP && op != OP_JMP) continue;
-    if ((t = tgt(R, q, JIT_HOLE_TARGET)) > q || t < R->h) continue;
-    for (pc = t; pc <= q; pc++)
+  for (k = 0; k < R->r->owner->n; k++) {
+    const JitT2Ref *l = &R->r->owner->r[k];
+    if (l->fun || l->head < R->h || l->end > R->e ||
+        l->nhot > luaJ_threshold(R->L, 0) / 2 + 1) continue;
+    for (pc = l->head; pc <= l->end; pc++)
       if (++nest[pc] > most) most = nest[pc];
   }
   for (k = first ? most : 0; k >= 0; k--)
