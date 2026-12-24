@@ -62,7 +62,7 @@ t2.upv.store only the self-check sees it (cases tr_upval_join, tr_setupval_spill
 # Decision mutants: points whose mutant changes what the JIT decides, not
 # how a program behaves; caught when decide.sh's pinned decisions change, or a
 # loop does not come back to its regions (recover.sh).
-DECIDE="t2.lib.newer t2.lib.first t2.lib.node2 t2.lib.fuse t2.ver.entry t2.ver.cap t2.ver.first t2.ver.num t2.ver.any t2.ver.pay t2.room.link t2.room.head t2.peek.type t2.fb.nohoist t2.meet.type t2.edge.fact t2.work t2.cold.runs t2.field.leave t2.key.leave t2.node.moved t2.upv.learn t2.ver.giveup"
+DECIDE="t2.ver.others t2.ver.sibling t2.ver.both t2.guess.near t2.lib.newer t2.lib.first t2.lib.node2 t2.lib.fuse t2.ver.entry t2.ver.cap t2.ver.first t2.ver.num t2.ver.any t2.ver.pay t2.room.link t2.room.head t2.peek.type t2.fb.nohoist t2.meet.type t2.edge.fact t2.work t2.cold.runs t2.field.leave t2.key.leave t2.node.moved t2.upv.learn t2.ver.giveup"
 T0=$(date +%s%N)
 case ${CC:-gcc} in   # (as in check.sh, which exports it and builds the second)
   gcc) STOCK=${STOCK:-$SRC/bench/.build/lua-stock} ;;
@@ -98,7 +98,7 @@ NP=$(echo "$POINTS" | grep -c .)
 
 # ------------------------------------------------------------ references
 # fuzz programs (generated and run once by stock) and case outputs
-GENS="spec table call t2 mm obj general str"
+GENS="virt spec table call t2 mm obj general str"
 genref() {     # gen seed
   local g=$1 s=$2 f gf=fuzzgen_$1.lua; [ "$1" = general ] && gf=fuzzgen.lua
   f=$W/prog/$g-$s; [ ! -f "$f.ref" ] || return 0

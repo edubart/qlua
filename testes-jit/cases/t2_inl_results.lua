@@ -3,7 +3,7 @@
 -- wanted than there are; types change in the middle; the code leaves inside of the
 -- callee, and the frames are those of stock Lua: after a tail call the caller's is
 -- gone.
--- decide: compiled 49, rejected 23; entries 3296; deopts 38;
+-- decide: compiled 50, rejected 23; entries 3296; deopts 39;
 
 local function two (x) return x + 1, x * 0.5 end
 local function swap (x, y) return y, x end

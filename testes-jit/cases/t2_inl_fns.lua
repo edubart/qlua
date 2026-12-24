@@ -1,4 +1,4 @@
--- decide: compiled 155, rejected 25; entries 4552; deopts 2552;
+-- decide: compiled 163, rejected 26; entries 4478; deopts 2477;
 -- tier 2: several functions at one call: all of them are inlined, each entered
 -- when the function is a closure of its Proto (point t2.call.isfn), learned from
 -- failed guards or from the classes of the objects in an array; and the
