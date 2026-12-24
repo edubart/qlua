@@ -4802,8 +4802,8 @@ static int keptitem (TR *R) {
 static int nokept (TR *R) {
   int s;
   for (s = KEPT(R); s < KEPT(R) + R->nkept; s++) {
-    if (!R->cur[s]) continue;
     if (!killcopies(R, s)) return 0;
+    if (!R->cur[s]) continue;
     R->cur[s] = 0; R->facts[s] = 0;
     noindex(R);
   }
@@ -4818,12 +4818,14 @@ static int stkept (TR *R, int pc) {
   for (k = 0; k < R->nkept; k++) {
     const Kept *v = &R->kept[k];
     int s = KEPT(R) + k;
-    if (!v->st || ISSUM(v) || !R->cur[s] || v->key != w.key ||
+    if (!v->st || ISSUM(v) || v->key != w.key ||
         (v->st == 3 && (v->key == NULL || luaJ_mutated("t2.keep.tabst"))))
       continue;  /* (no key: see 'lowset') */
-    if (v->st == 2 && v->h == w.h && v->b == w.b && v->c == w.c && v->op == w.op) m = s;
+    if (v->st == 2 && v->h == w.h && v->b == w.b && v->c == w.c && v->op == w.op) {
+      if (R->cur[s]) m = s;
+    }
     else if (luaJ_mutated("t2.keep.other")) continue;
-    if (!killcopies(R, s)) return -2;
+    if (!killcopies(R, s)) return -2;  /* (also if it was forgotten itself) */
     newvalues(R, s, s + 1);  /* (also as the key of an item) */
     R->cur[s] = 0;
   }
