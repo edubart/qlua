@@ -44,16 +44,7 @@
    the region's) */
 #define T_CITOP	((StkId)((char *)base + JIT_U32(FSIZE)))
 /* ('luaC_barrierback_' in line: no exit, and no registers lost) */
-#define T_BARRIERNEXT(h,vt,vv)  \
-  { if (((vt) & BIT_ISCOLLECTABLE) && jit_unlikely(isblack(h)) &&  \
-        jit_unlikely(iswhite((vv).gc)) && !JIT_MUTATED("t2.table.barrier")) {  \
-      if (getage(h) != G_TOUCHED2) {  /* not in a gray list? */  \
-        (h)->gclist = G(L)->grayagain; G(L)->grayagain = obj2gco(h);  \
-      }  \
-      resetbits((h)->marked, bitmask(BLACKBIT) | WHITEBITS);  \
-      if (isold(h)) setage(h, G_TOUCHED1);  \
-    }  \
-    JIT_NEXT(); }
+#define T_BARRIERNEXT(h,vt,vv)	JIT_BARRIERNEXT(h, vt, vv, "t2.table.barrier")
 #else
 #define T2_KEEP(call)	call;
 #define T_CITOP	(ci->top.p)
@@ -127,13 +118,14 @@ TValue *t_cached (const Table *h, const TString *key, const uint32_t *cache) {
   return NULL;
 }
 
-/* else, when it is somewhere else (all of the above but the first try) */
+/* else, when it is somewhere else (all of the above but the first
+   try).  way2: 0 one slot, 1 two, -1 none */
 static inline __attribute__((always_inline))
 TValue *t_uncached (const Table *h, const TString *key, int hk,
                     uint32_t *cache, uint32_t *cache2, int way2) {
   Node *node = h->node;
   Node *n;
-  if (way2) {
+  if (way2 > 0) {
     uint32_t c2 = *cache2;
     if (T_CVALID(h, c2)) {
       n = T_CNODE(h, c2);
@@ -145,8 +137,8 @@ TValue *t_uncached (const Table *h, const TString *key, int hk,
   for (;;) {
     if (keyisshrstr(n) && keyval(n).gc == obj2gco(key)) {
       size_t off = (size_t)((char *)n - (char *)node);
-      if (off < T_CMAXOFF) {
-        if (way2)
+      if (way2 >= 0 && off < T_CMAXOFF) {
+        if (way2 > 0)
           *cache2 = *cache;  /* (reloaded: keeps c dead on the hit path) */
         *cache = T_CENC(off, h->lsizenode);
       }
@@ -170,20 +162,7 @@ TValue *t_hgetshortstr2 (const Table *h, const TString *key, int hk,
 }
 
 /* t_hgetshortstr without a cache (key known only at run time) */
-static inline __attribute__((always_inline))
-TValue *t_hgetstr (const Table *h, const TString *key) {
-  Node *n = h->node + lmod(key->hash, sizenode(h));
-  for (;;) {
-    if (keyisshrstr(n) && keyval(n).gc == obj2gco(key))
-      return gval(n);
-    else {
-      int nx = gnext(n);
-      if (nx == 0)
-        return NULL;
-      n += nx;
-    }
-  }
-}
+#define t_hgetstr(h,key)	t_uncached(h, key, T_HK_STR, NULL, NULL, -1)
 
 #define t_hgetshortstr(h,key,hk,cache)  \
 	t_hgetshortstr2(h, key, hk, cache, cache, 0)

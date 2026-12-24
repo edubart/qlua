@@ -430,4 +430,16 @@ static const struct __attribute__((packed)) {
   JIT_FINGERPRINT(JIT_FP_VALUE)
 };
 
+/* 'luaC_barrierback(L, h, v)' of a value with tag 'vt', in line, and on */
+#define JIT_BARRIERNEXT(h,vt,vv,mut)  \
+  { if (((vt) & BIT_ISCOLLECTABLE) && jit_unlikely(isblack(h)) &&  \
+        jit_unlikely(iswhite((vv).gc)) && !JIT_MUTATED(mut)) {  \
+      if (getage(h) != G_TOUCHED2) {  /* not in a gray list? */  \
+        (h)->gclist = G(L)->grayagain; G(L)->grayagain = obj2gco(h);  \
+      }  \
+      resetbits((h)->marked, bitmask(BLACKBIT) | WHITEBITS);  \
+      if (isold(h)) setage(h, G_TOUCHED1);  \
+    }  \
+    JIT_NEXT(); }
+
 #endif
