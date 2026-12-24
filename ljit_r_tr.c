@@ -659,9 +659,11 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
       }
       if (op == OP_SELF && s == GETARG_A(R->code[q]) + 1)
         return specval(R, q, GETARG_B(R->code[q]), depth + 1, ty);
-      if (findfb(R, q, s, 0) != NULL) {
-        *ty = findfb(R, q, s, 0)->ty;  /* seen */
-        return NULL;
+      if (findfb(R, q, s, 0) != NULL) {  /* seen: of several, it may be a table */
+        int seen = findfb(R, q, s, 0)->ty;
+        v = (seen == TY_ANY) ? specdef(R, q, depth + 1, ty) : NULL;
+        *ty = seen;
+        return (v != NULL && ttistable(v) && vguess(R, v) == NULL) ? v : NULL;
       }
       if (op == OP_CALL) {  /* of what a builtin gives */
         int m = builtin(R, q, depth + 1), a = GETARG_A(R->code[q]) + 1;
