@@ -44,6 +44,7 @@
 
 #include "ljit_stencil.h"
 #include "ljit_t2.h"
+#include "ljit_hash.h"
 #include "ljit_t2regs.h"
 
 
@@ -841,11 +842,11 @@ T2_STENCIL(tr_schar_##i) {  \
   global_State *g = G(L);  \
   TString *c;  \
   size_t k = (size_t)I(i);  /* (not one from the end) */  \
-  unsigned h = g->seed ^ 1u, b;  \
+  unsigned h, b;  \
   if (jit_unlikely(k - 1 >= tsslen(s)) && !JIT_MUTATED("t2.char.range"))  \
     T2_GOTO(X0);  \
   b = cast_uchar(getstr(s)[k - 1]);  \
-  h ^= (h << 5) + (h >> 2) + b;  \
+  h = luaS_hashchar(g->seed, b);  \
   for (c = g->strt.hash[lmod(h, g->strt.size)]; ; c = c->u.hnext) {  \
     if (jit_unlikely(c == NULL)) T2_GOTO(X0);  \
     /* (no mutation point for the first: the hashes of single characters  \
