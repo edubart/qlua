@@ -146,6 +146,8 @@ end
 -- memory as with 'rawset', which goes to 'rehash'
 do
   local function put (t) t[#t + 1] = #t end
+  local names = {}
+  for i = 1, 40 do names[i] = "k" .. i; names[-i] = "l" .. i * i end
   local function ref (t) rawset(t, #t + 1, #t) end
   local mks = {
     function () return {[0] = 5} end,
@@ -159,6 +161,12 @@ do
     function () return {a = 1, b = 2, c = 3, d = 4, e = 5, f = 6} end,
     function () local t = {a = 1}; t.a = nil; return t end,
     function () local t = {a = 1, b = 2}; t.b = nil; return t end,
+    -- the keys may change places when they are put in again ("place"): one
+    -- pair in four, whatever the hash seed
+    function (i) return {[names[i]] = 1, [names[-i]] = 2} end,
+    function (i)
+      return {[names[i]] = 1, [names[-i]] = 2, a = 3, i = 4}
+    end,
     function () return setmetatable({n = 1}, {__index = {}}) end,
     function () return setmetatable({n = 1}, {__newindex = function () end}) end,
   }
@@ -172,10 +180,10 @@ do
     for n = 1, 40 do
       collectgarbage(); collectgarbage("stop")
       local m0 = collectgarbage("count")
-      local t = mk()
+      local t = mk(n)
       for _ = 1, n do put(t) end
       local m1 = collectgarbage("count")
-      local u = mk()
+      local u = mk(n)
       for _ = 1, i == #mks and 0 or n do ref(u) end
       local m2 = collectgarbage("count")
       collectgarbage("restart")
