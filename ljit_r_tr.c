@@ -5163,6 +5163,23 @@ static int lowgetfield (TR *R, int pc) {
   return fall(R, pc + 1);
 }
 
+/* the length of what is a table in a register; else in the slots */
+static int lowlen (TR *R, int pc) {
+  int t, d, a = GETARG_A(R->code[pc]);
+  Ref w;
+  if (!tabopnd(R, GETARG_B(R->code[pc]), a, &t)) return 0;
+  if (t < 0) return memop(R, pc);
+  w = newslow(R, pc, 0);
+  if (!def(R, a, TY_INT, &d)) return 0;
+  if (R->mode == M_EMIT) {
+    Item *it = item(R, stidx("tm_len_5_%d", t));
+    if (it == NULL) return 0;
+    it->x0 = w;
+    if (!movereg(R, TY_INT, d, ISCR) || !stdef(R, a, TY_INT, d)) return 0;
+  }
+  return fall(R, pc + 1);
+}
+
 /* a constructor's table: the copy of a template (JitTpl) */
 static int lownewt (TR *R, int pc) {
   int d, a = GETARG_A(R->code[pc]), n = floatsused(R);  /* (for the exit) */

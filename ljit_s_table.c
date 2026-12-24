@@ -673,53 +673,60 @@ JIT_STENCIL_STRAIGHT(SELF) {
 ** present item, as after the last item of a stack or queue was removed.
 ** Everything else goes to luaV_objlen.
 */
+#define T_NOLEN(h)  \
+  (jit_likely((h)->metatable == NULL ||  \
+              ((h)->metatable->flags & (1u << TM_LEN)) || JIT_MUTATED("t1.len.mt")))
+/* the length to 'k', or 'slow' */
+#define T_LENGTH(h,k,slow)  \
+  { size_t asize = h->asize;  \
+    k = 0;  \
+    if (jit_likely(asize > 0)) {  \
+      /* tag of array key k (1 <= k <= asize) is tags[k]; a hint of 0 has  \
+         its own byte 0 there, an empty tag */  \
+      const lu_byte *tags = cast(lu_byte*, h->array) + sizeof(unsigned) - 1;  \
+      k = *lenhint(h);  \
+     again:  \
+      if (jit_likely(k < asize) &&  \
+          jit_likely(!tagisempty(tags[k]) || JIT_MUTATED("t1.len.present"))) {  \
+        if (jit_likely(tagisempty(tags[k + 1])) || JIT_MUTATED("t1.len.next"))  \
+          goto done;  \
+        k++;  \
+        if (jit_likely(k < asize)) {  \
+          if (jit_likely(tagisempty(tags[k + 1])) || JIT_MUTATED("t1.len.next2"))  \
+            goto hint;  \
+          goto slow_;  \
+        }  \
+        *lenhint(h) = (unsigned)k;  \
+      }  \
+      else if (k < asize || (tagisempty(tags[k]) &&  \
+                             !JIT_MUTATED("t1.len.full"))) {  \
+        if (k == 0 && !tagisempty(tags[1])) {  \
+          *lenhint(h) = 1; k = 1;  \
+          goto again;  \
+        }  \
+        k -= (k > 0);  \
+        if (k > 0 && tagisempty(tags[k]) && !JIT_MUTATED("t1.len.prev"))  \
+          goto slow_;  \
+       hint:  \
+        *lenhint(h) = (unsigned)k;  \
+        goto done;  \
+      }  \
+    }  \
+    /* full, or no array part */  \
+    if (jit_likely(isdummy(h)) || JIT_MUTATED("t1.len.hash")) goto done;  \
+   slow_: slow }
+
 JIT_STENCIL(LEN) {
   TValue *rb = JIT_vRB;
   if (jit_likely(ttistable(rb))) {
     Table *h = hvalue(rb);
-    Table *mt = h->metatable;
-    if (jit_likely(mt == NULL || (mt->flags & (1u << TM_LEN)) ||
-                   JIT_MUTATED("t1.len.mt"))) {
-      size_t k = 0, asize = h->asize;
-      if (jit_likely(asize > 0)) {
-        /* tag of array key k (1 <= k <= asize) is tags[k]; a hint of 0 has
-           its own byte 0 there, an empty tag */
-        const lu_byte *tags = cast(lu_byte*, h->array) + sizeof(unsigned) - 1;
-        k = *lenhint(h);
-       again:
-        if (jit_likely(k < asize) &&
-            jit_likely(!tagisempty(tags[k]) || JIT_MUTATED("t1.len.present"))) {
-          if (jit_likely(tagisempty(tags[k + 1])) || JIT_MUTATED("t1.len.next"))
-            goto done;
-          k++;
-          if (jit_likely(k < asize)) {
-            if (jit_likely(tagisempty(tags[k + 1])) || JIT_MUTATED("t1.len.next2")) goto hint;
-            goto slow;
-          }
-          *lenhint(h) = (unsigned)k;
-        }
-        else if (k < asize || (tagisempty(tags[k]) &&
-                               !JIT_MUTATED("t1.len.full"))) {
-          if (k == 0 && !tagisempty(tags[1])) {
-            *lenhint(h) = 1; k = 1;
-            goto again;
-          }
-          k -= (k > 0);
-          if (k > 0 && tagisempty(tags[k]) && !JIT_MUTATED("t1.len.prev"))
-            goto slow;
-         hint:
-          *lenhint(h) = (unsigned)k;
-          goto done;
-        }
-      }
-      /* full, or no array part */
-      if (jit_unlikely(!isdummy(h)) && !JIT_MUTATED("t1.len.hash")) goto slow;
+    if (T_NOLEN(h)) {
+      size_t k;
+      T_LENGTH(h, k, { T_COLDREGS();
+                       T2_KEEP(k = (size_t)luaH_getn(L, hvalue(JIT_vRB)))
+                       setivalue(JIT_vRA, l_castU2S(k));
+                       JIT_NEXT(); })
      done:
-      setivalue(JIT_vRA, l_castU2S(k));
-      JIT_NEXT();
-     slow:
-      T_COLDREGS();
-      T2_KEEP(k = (size_t)luaH_getn(L, hvalue(JIT_vRB)))
       setivalue(JIT_vRA, l_castU2S(k));
       JIT_NEXT();
     }
