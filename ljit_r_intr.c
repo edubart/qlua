@@ -57,7 +57,8 @@ LUAJ_HELPER TString *luaJ_h_intrmtype (lua_State *L, int isint);
 ** 'l' <= LUAI_MAXSHORTLEN.  Can raise only memory errors.
 */
 TString *luaJ_h_intrstr (lua_State *L, const char *s, size_t l) {
-  TString *ts = luaS_newlstr(L, s, l);
+  TString *ts = (l == 1) ? luaS_newlstr(L, s, 1)  /* (compiled for it alone) */
+                         : luaS_newlstr(L, s, l);
 #if defined(HARDMEMTESTS)
   if (gcrunning(G(L)) && !luaJ_mutated("t1.intrs.gc"))
     return NULL;  /* 'condchangemem' would run a full GC */
