@@ -118,7 +118,7 @@ for how = 1, 7 do
   end
 end
 
--- the upvalue is a slot of the function that runs (t2.upv.framelib)
+-- the upvalue is a slot of the function that runs (t2.upv.alias)
 local JOIN = [[
 local floor, ceil = ...
 local A, B = {M = {f = floor, x = 1}, x = 1}, {M = {f = ceil, x = 1}, x = 1}

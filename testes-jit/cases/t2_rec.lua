@@ -37,7 +37,7 @@ for i = 1, 200 do g(i % 4) end
 P(g(5), g(77), g(4))
 
 -- 4. the upvalue is a local of the running frame, whose slot still has the
--- function: the new value is only noted (t2.self.frame)
+-- function: the new value is only noted (t2.upv.alias)
 local function two5 (n) return 100 + n end
 local h, J
 h = function (n, j)
