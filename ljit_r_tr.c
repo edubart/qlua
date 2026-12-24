@@ -173,7 +173,8 @@ static int maxregs (int n) {
 #define W_TAB	2
 #define W_FUN	4	/* called */
 #define W_ARI	8	/* (with W_NUM) not only as the key of an array */
-#define WANTS(a,ty)	((a) & ((ty) == TY_TAB ? W_TAB : W_NUM))
+#define W_ITM	16	/* stored in a table: a register, if it seems to be a number */
+#define WANTS(a,ty)	((a) & ((ty) == TY_TAB ? W_TAB : W_NUM | W_ITM))
 
 /* code references */
 enum { K_NEXT, K_NODE, K_STUB, K_EXIT, K_ITEM, K_ABS };
@@ -809,7 +810,7 @@ static int guesstab (TR *R, int pc, int s) { return memo(R, guesstab_, 2, pc, s)
    FLT, TAB, or 0 for any value into the slot */
 static int desttype (TR *R, int pc, int a) {
   int w = AOUT(R, pc)[a], ty = TY_ANY;
-  if (w & W_NUM) ty = guessdef(R, pc, a);
+  if (w & (W_NUM | W_ITM)) ty = guessdef(R, pc, a);
   if (ty == TY_NUM) return 0;
   if (ty != TY_ANY) return ty;
   if ((w & W_TAB) && findfb(R, pc, a, 0) == NULL) {
@@ -1340,6 +1341,8 @@ static void ant (TR *R) {
       k = numuses(R, pc, u);
       for (j = 0; j < k; j++)
         ADDW(n[u[j]], (pl == P_GET || pl == P_SET) ? W_NUM : W_NUM | W_ARI)
+      if ((pl == P_SET || pl == P_SETFIELD) && !GETARG_k(i))
+        ADDW(n[GETARG_C(i)], W_ITM)
       if (pl == P_INLINE || pl == P_MATH || pl == P_ASSERT || pl == P_IPCALL ||
           pl == P_MIXMM)
         ADDW(n[a], W_FUN)
