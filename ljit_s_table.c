@@ -450,6 +450,14 @@ lua_Integer t_arrkey (lua_Unsigned u) {
   return l_castU2S(u + 1u);
 }
 
+/* the table again, in another register if need be (cold, as above: where
+   registers are short, the usual path would make the copies) */
+static inline __attribute__((always_inline))
+Table *t_cold (Table *h) {
+  __asm__("" : "+r"(h));
+  return h;
+}
+
 #define T_ARRGET(t,key,res)  \
   if (jit_likely(ttistable(t))) {  \
     Table *h_ = hvalue(t);  \
@@ -477,14 +485,15 @@ lua_Integer t_arrkey (lua_Unsigned u) {
       }  \
     }  \
     else {  /* the hash part: getintfromhash */  \
-      const TValue *hs_ = t_hgetint(h_, t_arrkey(u_));  \
+      const Table *g_ = t_cold(h_);  \
+      const TValue *hs_ = t_hgetint(g_, t_arrkey(u_));  \
       TValue *res_ = (res);  \
       if (jit_likely(hs_ != NULL) && (jit_likely(!isempty(hs_)) ||  \
                                       JIT_MUTATED("t1.hashint.nonempty"))) {  \
         setobj(L, res_, hs_);  \
         JIT_NEXT();  \
       }  \
-      if (h_->metatable == NULL || JIT_MUTATED("t1.hashint.nomt")) {  \
+      if (g_->metatable == NULL || JIT_MUTATED("t1.hashint.nomt")) {  \
         setnilvalue(res_);  /* absent, no metatable: nil */  \
         JIT_NEXT();  \
       }  \
@@ -514,14 +523,15 @@ lua_Integer t_arrkey (lua_Unsigned u) {
          a value (a store into a present key neither rehashes nor  \
          consults '__newindex'); an empty or absent slot goes to the  \
          generic path (__newindex, a new key, a rehash) */  \
-      TValue *hs_ = t_hgetint(h_, t_arrkey(u_));  \
+      Table *g_ = t_cold(h_);  \
+      TValue *hs_ = t_hgetint(g_, t_arrkey(u_));  \
       if (hs_ != NULL && (jit_likely(!isempty(hs_)) ||  \
                           JIT_MUTATED("t1.hashint.setnonempty"))) {  \
         const TValue *val_ = (val);  \
         lu_byte vt_ = rawtt(val_);  \
         Value vv_ = val_->value_;  \
         hs_->value_ = vv_; settt_(hs_, vt_);  \
-        T_BARRIERNEXT(h_, vt_, vv_)  \
+        T_BARRIERNEXT(g_, vt_, vv_)  \
       }  \
     }  \
   }
