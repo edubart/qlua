@@ -95,6 +95,8 @@ typedef struct JitT2Ref {
                              before the Proto: a frame may return into it */
   int nver;
   size_t size;            /* bytes of their code */
+  uint64_t created;       /* (a hash of) constructors whose tables did not pay
+                             as virtual ones ('vlosers') */
 } JitT2Ref;
 
 typedef struct JitT2Proto {
@@ -121,6 +123,22 @@ typedef struct JitT2Stats {
   int off;  /* LUA_JIT_TIER=1: no region is compiled */
   void *mem;  /* kept from one compilation to the next (ljit_r_tr.c), or NULL */
 } JitT2Stats;
+
+/* how a virtual table (ljit_r_virt.h) gets real */
+#define VMAXKEYS	8
+#define VNOTPL	(~0u)	/* (not in it) */
+typedef struct VTpl {
+  struct VTpl *next;    /* (all of a version) */
+  int id;               /* what it was made for */
+  unsigned na, nh;      /* sizes of its parts, as NEWTABLE has them */
+  int top;              /* end of the slots in use */
+  int mt;               /* slot of its metatable, or 0 */
+  int n;                /* its fields: */
+  struct { TString *key; lua_Integer i; int slot; unsigned at; } f[VMAXKEYS];
+  const struct JitTpl *tpl;  /* that of its constructor, or NULL; with the
+                                fields at offsets 'at' of its nodes: */
+  int whole;            /* all are there */
+} VTpl;
 
 /* ljit_r_tr.c, for ljit_r_t2.c */
 struct TRGuard;

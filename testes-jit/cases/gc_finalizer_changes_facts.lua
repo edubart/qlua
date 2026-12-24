@@ -9,10 +9,10 @@ local function hot(name, body, setup)
   return name, src
 end
 local progs = {
-  {hot("items", "for j = 1, 12 do s = s + fa[j]; if j == 6 then arm(i) end; local q = {j}; s = s + fa[j] end")},
-  {hot("field", "local o = objs[i % 4 + 1]; s = s + o.x; arm(i); local q = {i}; s = s + o.x; o.x = o.x + 1; local w = 'a' .. i; s = s + o.x")},
+  {hot("items", "for j = 1, 12 do s = s + fa[j]; if j == 6 then arm(i) end; Q = {j}; s = s + fa[j] end")},
+  {hot("field", "local o = objs[i % 4 + 1]; s = s + o.x; arm(i); Q = {i}; s = s + o.x; o.x = o.x + 1; local w = 'a' .. i; s = s + o.x")},
   {hot("meth", "local o = objs[i % 4 + 1]; s = s + o:m(i); arm(i); local f = function() return i end; s = s + o:m(i) + o.c")},
-  {hot("inl", "s = s + leaf(i); arm(i); local q = {}; s = s + leaf(i); local q = {i, i}; s = s + leaf(i)")},
+  {hot("inl", "s = s + leaf(i); arm(i); local q = {}; s = s + leaf(i); Q = {i, i}; s = s + leaf(i)")},
   {hot("up", "s = s + u; arm(i); local q = {}; s = s + u; u = u + 1; local q2 = {}; s = s + u", "local u = 1; R.set = function(v) u = v end;")},
   {hot("own", "local v = i; arm(i, function(x) v = x end); local q = {}; s = s + v; v = v + 1; local q2 = 'x' .. i; s = s + v")},
 }
