@@ -24,6 +24,8 @@
 **   LUA_JIT_STRESS=exit   leave to the driver before every instruction
 **                         (re-enter through the pcmap; with a hook set
 **                         since the last poll, go on): tests only
+**   LUA_JIT_VIRTUAL=1     tables are not created also where that does not
+**                         pay (test builds: LUAJ_T2CHECK, LUAJ_MUTATE)
 **   LUA_JIT_FORCE=seed    checks of regions fail on purpose (test builds
 **                         only: ljit_r_force.h)
 **   LUA_JIT_STATS=1       tier 2: a line per region, a summary at exit

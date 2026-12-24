@@ -16,12 +16,18 @@
 
 #if defined(LUA_USE_JIT)
 
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
+#include "ldo.h"
+#include "lgc.h"
+#include "lmem.h"
 #include "lobject.h"
 #include "lopcodes.h"
 #include "lstate.h"
+#include "ltable.h"
 
 #include "ljit_emit.h"
 #include "ljit_t2.h"
@@ -231,5 +237,85 @@ void luaJ_costprint (void) {  /* pieces, bytes, ns of tier 1, then tier 2 */
           cost[1].bytes, cost[1].ns, cost[2].n, cost[2].bytes, cost[2].ns);
 }
 #endif
+
+/* the virtual table 'd' gets real, in slot 'ra': as a copy of its constructor's
+   template, or step by step */
+LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
+                                  unsigned na);
+LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl);
+LUAJ_HELPER void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl);
+void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl) {
+  VTpl *d = (VTpl *)tpl;
+  StkId top = L->top.p;
+  Table *t = d->tpl ? luaJ_h_newtpl(L, d->tpl) : NULL;
+  int k, copy = (t != NULL);
+  if (d->whole && copy) {  /* (no key begins with "__": 'newtpl'; and nothing
+                               can be collected meanwhile) */
+    for (k = 0; k < d->n; k++) {
+      const TValue *v = s2v(base + d->f[k].slot);
+      TValue *o = (TValue *)((char *)t->node + d->f[k].at);
+      setobj(L, o, v);
+    }
+    sethvalue2s(L, ra, t);
+    if (d->mt != 0) t->metatable = hvalue(s2v(base + d->mt));
+    return;
+  }
+  L->top.p = base + d->top;  /* (an emergency collection) */
+  if (copy) { sethvalue2s(L, ra, t); }
+  else {
+    luaJ_h_newtable(L, ra, d->nh, d->na);
+    t = hvalue(s2v(ra));
+  }
+  for (k = 0; k < d->n; k++) {
+    TValue *v = s2v(base + d->f[k].slot);
+    TString *key = d->f[k].key;
+    if (key == NULL && d->f[k].i <= (lua_Integer)t->asize)
+      obj2arr(t, (unsigned)d->f[k].i - 1, v);
+    else if (key == NULL) luaH_setint(L, t, d->f[k].i, v);
+    else if (copy && d->f[k].at != VNOTPL) {
+      TValue *o = (TValue *)((char *)t->node + d->f[k].at);
+      setobj(L, o, v);
+    }
+    else { TValue ks; setsvalue(L, &ks, key); luaH_set(L, t, &ks, v); }
+  }
+  invalidateTMcache(t);
+  if (isblack(t)) luaC_barrierback_(L, obj2gco(t));  /* (after such a one) */
+  if (d->mt != 0) {
+    t->metatable = hvalue(s2v(base + d->mt));
+    luaC_objbarrier(L, t, t->metatable);
+  }
+  L->top.p = top;
+}
+
+/* a collection step before the instruction at 'pc' - 1 of 'ci' */
+LUAJ_HELPER void luaJ_h_gcstep (lua_State *L, CallInfo *ci,
+                                const Instruction *pc, int top);
+void luaJ_h_gcstep (lua_State *L, CallInfo *ci, const Instruction *pc, int top) {
+  ptrdiff_t old = savestack(L, L->top.p);
+  ci->u.l.savedpc = pc;
+  if (!top) L->top.p = ci->top.p;
+  luaC_step(L);
+  L->top.p = restorestack(L, old);
+}
+
+/* and before it, room for what a region needs: need / 2 stack slots from the
+   base of 'ci' on (far below LUAI_MAXSTACK; 'room'), and with bit 0 the
+   CallInfo of a builtin, which stock Lua would make now, and tier 1 may not
+   ('builtinroom') */
+LUAJ_HELPER void luaJ_h_moreroom (lua_State *L, CallInfo *ci,
+                                  const Instruction *pc, int top, int need);
+void luaJ_h_moreroom (lua_State *L, CallInfo *ci, const Instruction *pc,
+                      int top, int need) {
+  ptrdiff_t old = savestack(L, L->top.p);
+  ci->u.l.savedpc = pc;
+  if (!top) L->top.p = ci->top.p;  /* (an emergency collection) */
+  if ((need & 1) && ci->next == NULL) luaE_extendCI(L, 0);
+  if (L->stack_last.p - (ci->func.p + 1) <= need / 2 && stacksize(L) < 30000) {
+    int n = need / 2 - (int)(L->top.p - (ci->func.p + 1));
+    luaD_growstack(L, n > 0 ? n : 1, 0);
+  }
+  L->top.p = restorestack(L, old);
+  if (G(L)->GCdebt <= 0) luaJ_h_gcstep(L, ci, pc, top);
+}
 
 #endif
