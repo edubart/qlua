@@ -201,6 +201,10 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
     return;
   }
   switch (op) {
+    case OP_TAILCALL:  /* (inlined) function and arguments */
+      for (s = 0; R->inl[K->pc] && s < b; s++)
+        SET(R->ctx[R->inl[K->pc]].off - 1 + s, B[a + s]);
+      break;
     case OP_MOVE: A[a] = B[b]; break;
     case OP_LOADI: A[a] = vint(GETARG_sBx(i)); break;
     case OP_LOADF: A[a] = vflt(cast_num(GETARG_sBx(i))); break;
