@@ -66,6 +66,7 @@ typedef struct CkSt {
                and the other one after the jump */
   int wayf, ways;
   int asks;  /* the node only asks for a type ('askway') */
+  Val same, sameas; int samepc;  /* 't2_isk' at this pc: this value is that one */
   int store;  /* a virtual table was made: its field is still to be stored */
   Fact f[768];
 } CkSt;
@@ -241,6 +242,9 @@ static Val ckdivisor (const char *nm, const uint64_t *k) {
     return ((uint64_t)e - 1) >> k[1] > 1 ? 0 : vint((lua_Integer)k[2]);
   }
 }
+
+/* the constant 'k' (of a divisor), or the value that was compared with it */
+#define CKSAME(K,S,k)	((S)->samepc == (K)->pc && (S)->sameas == (k) ? (S)->same : (k))
 
 /* 'x' plus hole KO of an array's key or a sum */
 static Val ckoff (Val x, uint32_t ko) {
@@ -1507,7 +1511,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     x = ckopnd(K, S, t, l, p);
     ck(n < 64, "shift", (int)n);
     RES(l, p, nm[4] == 's' && nm[5] == 'a' ?
-                     arithval('i', x, vint(n < 63 ? (lua_Integer)1 << n : 0)) :
+                     arithval('i', x, CKSAME(K, S, vint(n < 63 ? (lua_Integer)1 << n : 0))) :
                      arithval('>', x, vint(nm[6] == 'l' ? -n : n)));
   }
   else if (IS("t2_idivk_") || IS("t2_imodk_") ||
@@ -1515,6 +1519,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
            (IS("t2_iop_band") && *p == 'k' && (op == OP_MODK || op == OP_MOD))) {
     y = ckdivisor(nm, &R->pool[t->kc]);
     ck(y != 0, "divides by another constant", 0);
+    y = CKSAME(K, S, y);
     if (*p != 'k') q = d = p;
     x = ckopnd(K, S, t, l, q);
     RES(l, d, arithval(l == TY_FLT ? '/' :  /* (or mod) */
@@ -1523,6 +1528,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("t2_ifdiv") || IS("t2_iop_fdiv")) {
     y = nm[4] == 'o' ? ckopnd(K, S, t, l, p) : nm[8] == 'p' ?
         vint((lua_Integer)1 << t->a) : ckdivisor("", &R->pool[t->kc]);
+    y = CKSAME(K, S, y);
     x = ckopnd(K, S, t, l, nm[4] == 'o' ? q : p);
     ck(R->open[K->pc] && !S->two && y != 0, "divides for no call", 0);
     a--;  /* the function, the quotient, what the function pushes */
@@ -1567,6 +1573,10 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("t2_ftoi")) {
     x = (ckopnd(K, S, t, TY_FLT, p) & ~(Val)3) | 2;
     RES(TY_INT, q, x);
+  }
+  else if (IS("t2_isk_")) {
+    S->same = ckopnd(K, S, t, TY_INT, p);
+    S->sameas = vint((lua_Integer)R->pool[t->kc]); S->samepc = K->pc;
   }
   else if (IS("t2_idivchk")) ckopnd(K, S, t, TY_INT, p);
   else if (IS("t2_room_"))
