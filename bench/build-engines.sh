@@ -46,11 +46,11 @@ else
 fi
 
 # (CWARNS: any other variable would replace flags of the release)
-hash="$(cd "$ROOT" && cat *.c *.h *.lua makefile rpmalloc/* | sha256sum)"
+hash="$(cd "$ROOT" && cat *.c *.h *.lua makefile | sha256sum)"
 if [[ ! -x "$BUILD/lua-stats" || "$(cat "$BUILD/lua-stats.hash" 2>/dev/null)" != "$hash" ]]; then
   echo "stats: building" >&2
   rm -rf "$BUILD/stats-src"; mkdir "$BUILD/stats-src"
-  (cd "$ROOT" && cp -pr *.c *.h *.lua makefile rpmalloc "$BUILD/stats-src/")
+  (cd "$ROOT" && cp -pr *.c *.h *.lua makefile "$BUILD/stats-src/")
   taskset -c "${GATE_CPUS:-16-31}" make -C "$BUILD/stats-src" -j16 CWARNS=-DLUAJ_STATS >"$BUILD/lua-stats.build.log" 2>&1 || {
     tail -n 30 "$BUILD/lua-stats.build.log" >&2
     exit 1

@@ -3,7 +3,7 @@
 ** Copy-and-patch JIT: what ljit.c needs from the operating system
 ** See Copyright Notice in lua.h
 **
-** (the 'lua' executable's allocator, rpmalloc/, has its own part for each)
+** (the 'lua' executable's allocator, lrpalloc.c, has its own part for each)
 **
 **   JIT_OS_RW, JIT_OS_RX: protections of memory
 **   jit_os_pagesize()  unit of protection: 4, 16 or 64 KB
