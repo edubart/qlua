@@ -115,10 +115,17 @@ static inline void freeblock (void *ptr) {
 
 
 #if defined(__AVX2__)
+/* glibc has asked the CPU already: each question takes a virtual machine
+   about 10 microseconds, and GCC's function asks ten */
+#if defined(__has_include) && __has_include(<sys/platform/x86.h>)
+#include <sys/platform/x86.h>
+#define hasavx2()	CPU_FEATURE_ACTIVE(AVX2)
+#else
+#define hasavx2()	(__builtin_cpu_init(), __builtin_cpu_supports("avx2"))
+#endif
 /* a message instead of an illegal instruction (see MARCH in the makefile) */
 static __attribute__((constructor)) void checkcpu (void) {
-  __builtin_cpu_init();
-  if (!__builtin_cpu_supports("avx2")) {
+  if (!hasavx2()) {
     fputs("lua: built for CPUs with AVX2; use 'make MARCH=x86-64'\n", stderr);
     exit(EXIT_FAILURE);
   }
