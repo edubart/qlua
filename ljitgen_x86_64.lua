@@ -95,7 +95,7 @@ end
 -- assertions do not return)
 local callers = { "^t2_fcall[12m]_", "^tm_LEN$", "^tm_newt_5_", "^tm_CALL__",
                   "^tr_deopt$", "^t2_probe$", "^tr_real$", "^tr_gcstep$",
-                  "^tr_moreroom$" }
+                  "^tr_moreroom$", "^tm_grow_" }
 local function hasi5 (name)
   name = name:gsub("^t2_fcvt_%d", ""):gsub("^(tm_%a[gs]etf)_%d", "%1")
   if not name:find("_5") or name:find("^t2_[ls][dmt]f_") or

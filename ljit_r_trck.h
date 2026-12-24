@@ -955,6 +955,18 @@ static void cknolayouts (Ck *K, CkSt *S, int had) {
     if (k <= MAXFACTS || (S->f[i].fn & CKITEM)) S->f[i].fn = 0;
   }
 }
+/* after a store by an integer key; 'has': the item has a value now */
+static void ckstored (Ck *K, CkSt *S, int has) {
+  Instruction i = K->R->code[K->pc];
+  int b = GETARG_B(i), k = GETARG_k(i);
+  const TValue *kc = &KT(K->R, K->pc)[k ? GETARG_C(i) : 0];
+  int ty = k ? tagtype(kc) : vtype(S, S->L[0][GETARG_C(i)]);
+  if (k ? ttisnil(kc) : ty == TY_UNK) cknoitems(K, S, -2);
+  if (has)
+    know(K, S, S->L[0][GETARG_A(i)], 0,
+         ckitemkey(GET_OPCODE(i) == OP_SETI ? vint(b) : S->L[0][b]));
+  if (ty != TY_FLT) cknoitems(K, S, -1);
+}
 /* a table access: <..get|set><type or m><_register>_<key>_<table> */
 static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   Instruction i = K->R->code[K->pc];
@@ -1019,15 +1031,10 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   }
   if (nm[0] == 'k')
     ck(knownfn(S, B[tab], ckitemkey(B[key])), "item not checked", tab);
-  if (!get && !fld && (GETARG_k(i) ? ttisnil(&KT(K->R, K->pc)[c])
-                                           : vtype(S, B[c]) == TY_UNK))
-    cknoitems(K, S, -2);
-  if ((nm[0] == 'p' || nm[0] == 'a') && ty)
-    know(K, S, B[tab], 0, ckitemkey(op == OP_GETI || op == OP_SETI ?
-                                    vint(key) : Bk[key]));
-  if (!get && !fld && (GETARG_k(i) ? tagtype(&KT(K->R, K->pc)[c])
-                                           : vtype(S, B[c])) != TY_FLT)
-    cknoitems(K, S, -1);
+  if (!get && !fld)
+    ckstored(K, S, (nm[0] == 'p' || nm[0] == 'a') && ty);
+  else if ((nm[0] == 'p' || nm[0] == 'a') && ty)
+    know(K, S, B[tab], 0, ckitemkey(op == OP_GETI ? vint(key) : Bk[key]));
   if (m == 'n') {  /* converted: only for a sum with a float, in the same slot */
     Opnd x, y;
     operands(K->R, K->pc + 1, &x, &y);
@@ -1244,6 +1251,16 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
            IS("tr_deopt") || IS("tm_newkey") || IS("tr_force") ||
            IS("tr_hook") || IS("tr_gcstep") || IS("tr_moreroom") ||
            IS("tr_gcdue") || IS("tr_exit")) ;
+  else if (IS("tm_grow")) {  /* the store, by C */
+    for (s = 0; s < RF0; s++)  /* (the array of any table may be elsewhere) */
+      for (l = 0; l < 256; l++)
+        if (S->reg[s] == ckarr(S->L[0][l])) S->reg[s] = V_STALE;
+    USE(a);
+    if (op == OP_SETTABLE) USE(b);
+    if (!GETARG_k(i)) USE(GETARG_C(i));
+    ckstored(K, S, 1);
+    memcpy(J->L[2], S->L[1], sizeof(S->L[1]));  /* (it goes on elsewhere) */
+  }
   else if (IS("t2_ishl_") || IS("t2_ishr_") || IS("t2_isar_")) {
     lua_Integer n = (lua_Integer)t->a;
     x = ckopnd(K, S, t, l, p);

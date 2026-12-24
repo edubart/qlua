@@ -113,10 +113,11 @@ static __attribute__((noinline, hot)) int manyfull (const lu_byte *tag,
 ** smallest power of 2 that holds them, and a hash part of the size it has
 ** ('hashfull').  Allocates and frees as 'luaH_resize' (ltable.c) does,
 ** but for a new hash part that would be equal to the old one ('hashstays').
-** Returns 0, having done nothing, in any other case.
+** Returns 0, having done nothing, in any other case.  With 'region', also
+** where it would raise an error or need 'L->top'.
 */
 __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
-                    const TValue *o, lua_Integer key, const TValue *v) {
+    const TValue *o, lua_Integer key, const TValue *v, int region) {
   Table *t;
   unsigned i, n, size;
   Value *arr, *old;
@@ -137,17 +138,19 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
   if (n > 4) { if (!ok("hole", manyfull(getArrTag(t, 0), n))) return 0; }
   else for (i = 0; i < n; i++)
     if (!ok("hole", !tagisempty(*getArrTag(t, i)))) return 0;
-  if (!luaJ_mutated("t1.append.dead"))
-    sethvalue2s(L, L->top.p, t);  /* as luaV_finishset ('t' is in 'ra' too) */
-  L->top.p++;
   size = (n == 0) ? 1u : 2u << (31 - __builtin_clz(n));  /* > n */
   if (sizenode(t) > 1 && !hashstays(t)) {
+    if (region) return 0;
     luaH_resize(L, t, size, sizenode(t));
-    L->top.p--;
     goto store;
   }
-  arr = cast(Value *, luaM_newblock(L, ARRBYTES(size))) + size;  /* may raise */
-  L->top.p--;
+  /* a region has fewer GC points: tier 1 goes on when one is due */
+  if (region && G(L)->GCdebt <= (l_mem)ARRBYTES(size) &&
+      !luaJ_mutated("t2.grow.gc")) return 0;
+  arr = cast(Value *, tplalloc(G(L), NULL, 0, ARRBYTES(size)));
+  if (arr == NULL) return 0;  /* ('rehash' collects, or raises an error) */
+  G(L)->GCdebt -= (l_mem)ARRBYTES(size);
+  arr += size;
   old = t->array;
   t->array = arr; t->asize = size;
   if (n <= 4) {  /* without calls */
@@ -332,7 +335,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       TValue *rb = s2v(base + GETARG_B(i));
       TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
       if (ttisinteger(rb)) {
-        if (luaJ_append(L, s2v(ra), ivalue(rb), rc))
+        if (luaJ_append(L, s2v(ra), ivalue(rb), rc, 0))
           { prot = !luaJ_mutated("t1.append.poll"); break; }
         luaV_fastseti(s2v(ra), ivalue(rb), rc, hres);
       }
@@ -354,7 +357,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
     case OP_SETI: {
       int b = GETARG_B(i);
       TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
-      if (luaJ_append(L, s2v(ra), b, rc))
+      if (luaJ_append(L, s2v(ra), b, rc, 0))
         { prot = !luaJ_mutated("t1.append.poll"); break; }
       luaV_fastseti(s2v(ra), b, rc, hres);
       if (hres == HOK)

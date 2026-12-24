@@ -220,6 +220,7 @@ typedef struct Snap { State *st; signed char *reg; } Snap;
 
 typedef struct Exit {
   int kind, tpc, gpc, slot, hoist, pushed, item;
+  int back;  /* of a store to an array: the item after it, or -1; else 0 */
   int room;  /* for a lack of CallInfos or stack slots, maybe (NEEDROOM) */
   Snap s;
 } Exit;
@@ -1970,7 +1971,8 @@ static Ref newexit (TR *R, int kind, int tpc, int gpc, int slot, int hoist) {
   for (i = 0; i < R->nexits; i++) {
     x = &R->exits[i];
     if (x->kind != kind || x->tpc != tpc || x->slot != slot ||
-        x->gpc != gpc || x->hoist != hoist || x->pushed != R->pop) continue;
+        x->gpc != gpc || x->hoist != hoist || x->pushed != R->pop ||
+        x->back) continue;
     for (s = 0; s < R->ns; s++) {
       int v = x->s.st[s], c = R->cur[s];
       if (!((v | c) & ST_DIRTY)) continue;
@@ -1983,7 +1985,7 @@ static Ref newexit (TR *R, int kind, int tpc, int gpc, int slot, int hoist) {
   GROW(R, R->exits, R->nexits, R->maxexits, Exit, ref(K_EXIT, -1))
   x = &R->exits[R->nexits];
   x->kind = kind; x->tpc = tpc; x->gpc = gpc; x->slot = slot;
-  x->hoist = hoist; x->item = -1; x->pushed = R->pop; x->room = 0;
+  x->hoist = hoist; x->item = -1; x->pushed = R->pop; x->room = x->back = 0;
   x->s = snap(R);
   if (x->s.st == NULL) return ref(K_EXIT, -1);
   return ref(K_EXIT, R->nexits++);
@@ -2237,8 +2239,9 @@ static void merge (TR *R, int m, const State *s) {
 }
 
 /*
-** Facts.  Between two bridges no table is resized, no collection runs and no
-** other code: what does that is a bridge, or a slow path, which leaves.  A
+** Facts.  Between two bridges no hash part is resized, no collection runs and no
+** other code: what does that is a bridge, or a slow path, which leaves ('back':
+** an array part may grow).  A
 ** node keeps its place, its key, and the type of its value, but for a store
 ** of any value to a string key ('nofacts'), which may change the type or put
 ** a new key in a node without a value.  Stores from number registers keep the
@@ -4265,6 +4268,13 @@ static int lowget (TR *R, int pc) {
   return fall(R, pc + 1);
 }
 
+/* is the address of an array in a register?  ('luaJ_append' moves them) */
+static int keepsarr (TR *R) {
+  int k, n = 0;
+  for (k = 0; k < R->narr; k++) n |= R->cur[ARRS(R) + k] & ST_REG;
+  return n && !luaJ_mutated("t2.grow.arr");
+}
+
 static int lowset (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), isk = GET_OPCODE(i) == OP_SETI, c = GETARG_C(i);
@@ -4332,6 +4342,8 @@ static int lowset (TR *R, int pc) {
                        !ttisnumber(&KT(R, pc)[c]) ? 'b' : 'k', ks);
     if ((it = t1item(R, it, pc, w)) < 0) return 0;
     setkey(R, it, &b, el);
+    if (w.kind == K_EXIT && w.v >= 0)
+      R->exits[w.v].back = keepsarr(R) ? -1 : R->nitems;
     if (vk && knum && t >= 0) {
       R->items[it].baked = 1; R->items[it].bn[0].off = rawtt(&KT(R, pc)[c]);
       memcpy(&R->items[it].pc0, &KT(R, pc)[c].value_, sizeof(uint64_t));
@@ -5910,6 +5922,16 @@ static int emitexit (TR *R, Exit *x) {
     if (x->kind >= EX_SLOW ? luaJ_mutated("t2.slow.flush")
                            : luaJ_mutated("t2.exit.flush")) break;
     if (!ISKEPT(R, s) && !flush1(R, s)) return 0;
+  }
+  if (x->back > 0 && !R->made) {
+    Instruction i = R->code[x->tpc];
+    int k = GETARG_B(i);
+    if (!(t = put(R, GET_OPCODE(i) == OP_SETI ? JIT_ST_tm_grow_k : JIT_ST_tm_grow_m,
+                  GETARG_A(i)))) return 0;
+    t->a = (GET_OPCODE(i) == OP_SETI) ? (uint32_t)k : SLOTS(k);
+    t->rb = SLOTS(GETARG_C(i));
+    if (GETARG_k(i)) t->pc0 = ADDR(&KT(R, x->tpc)[GETARG_C(i)]);
+    t->target = ref(K_ITEM, x->back);
   }
   if (R->usesci && newitem(R, JIT_ST_tr_ci) < 0) return 0;
   if (x->kind == EX_GUARD || x->kind == EX_LOAD) {

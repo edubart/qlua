@@ -392,7 +392,7 @@ static int insertat (lua_State *L, StkId a, int n, int grow) {
   pos = e = luaH_getn(L, t);  /* first empty element */
   /* a full array grows (the table is left in the dead slot) */
   if (e == t->asize && ok("insert.append", n == 2))
-    return (grow && luaJ_append(L, s2v(a), l_castU2S(e) + 1, v)) ? 0 : REFUSE;
+    return (grow && luaJ_append(L, s2v(a), l_castU2S(e) + 1, v, 0)) ? 0 : REFUSE;
   if (!ok("insert.room", e < t->asize)) return REFUSE;
   if (n == 3) {
     lua_Integer p;
