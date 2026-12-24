@@ -704,8 +704,7 @@ void luaJ_libinit (JitLibEntry *tab) {
 */
 int luaJ_libfast (lua_State *L, CallInfo *ci, StkId func, int wanted,
                   JitLibFn f) {
-  StkId from;
-  int i, n;
+  int n;
 #if defined(HARDSTACKTESTS)
   return 0;  /* precall moves the stack at every call */
 #endif
@@ -714,13 +713,7 @@ int luaJ_libfast (lua_State *L, CallInfo *ci, StkId func, int wanted,
     return 0;
   n = f(L, func + 1, cast_int(L->top.p - func) - 1);
   if (n == REFUSE) return 0;
-  from = L->top.p - n;
-  if (wanted == LUA_MULTRET) wanted = n;
-  for (i = 0; i < wanted; i++) {
-    if (i < n) { setobjs2s(L, func + i, from + i); }
-    else setnilvalue(s2v(func + i));
-  }
-  L->top.p = func + wanted;
+  luaJ_moveres(L, func, n, wanted);
   return 1;
 }
 

@@ -141,15 +141,8 @@ uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
       if (!ok("ccall.hook", L->hookmask == 0) ||
           !ok("ccall.tbc", !(nci->callstatus & CIST_TBC)))
         luaD_poscall(L, nci, n);
-      else {  /* the same */
-        int i, wanted = (nresults == LUA_MULTRET) ? n : nresults;
-        StkId from = L->top.p - n;
-        ra = nci->func.p;
-        for (i = 0; i < wanted; i++) {
-          if (i < n) { setobjs2s(L, ra + i, from + i); }
-          else setnilvalue(s2v(ra + i));
-        }
-        L->top.p = ra + wanted;
+      else {
+        luaJ_moveres(L, nci->func.p, n, nresults);
         L->ci = nci->previous;
       }
     }
