@@ -76,11 +76,31 @@ case("dead", function ()
          dump(f, "a", 1, 2.0, "d"), dump(f, rep("a", 30), "b", rep("c", 9), ""), dump(g, "a", "b"),
          dump(g, "", "b"), dump(g, "a", ""), dump(g, "a", 5)
 end)
+-- numbers, which are written straight into the result: around 40 bytes
+-- (t1.concat.numlen), with empty strings, and before what has a metamethod
+case("numbers", function ()
+  local bad, n = 0, 0
+  local nums = {0, -1, 7, 1234567, math.mininteger, math.maxinteger, 0.5, -0.0, 1e15, 1e100,
+                -1.7976931348623157e308, 2.2250738585072014e-308, 1 / 3, 1 / 0, -1 / 0, 3.0}
+  for i = 0, 41 do
+    local a = rep("x", i)
+    for j, v in ipairs(nums) do
+      local w, r = nums[j % #nums + 1], tostring(v)
+      if c2(a, v) ~= a .. r or c2(v, a) ~= r .. a or c3(v, a, w) ~= r .. a .. tostring(w)
+         or c3(a, v, "") ~= a .. r or c5(a, v, w, "-", v) ~= a .. r .. tostring(w) .. "-" .. r
+         then bad = bad + 1 end
+      n = (n * 31 + #c5(v, w, a, v, w) + #(v .. "")) % 1000003
+    end
+  end
+  local mt = setmetatable({}, {__concat = function (a, b)
+    return (type(a) == "table" and "T" or math.type(a) or a) .. "+" .. (type(b) == "table" and "T" or math.type(b) or b) end})
+  return bad, n, c3(1, 2, mt), c3(mt, 1, 2), c3(1, mt, 2.5), c5(1, 2.5, "a", mt, 3), pcall(c3, 1, 2, nil), pcall(c3, 1, {}, 2)
+end)
 -- memory: the same objects are made
 collectgarbage()
 for r = 1, 3 do
   local t = {}
-  for i = 1, 100 do t[i] = "s" .. r .. "_" .. i end
+  for i = 1, 100 do t[i] = "s" .. tostring(r) .. "_" .. tostring(i) end
   local u = {}
   for i = 1, 100 do u[i] = false end
   local b = collectgarbage("count")
