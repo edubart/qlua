@@ -65,18 +65,6 @@
                         (int)JIT_U32(C) - 1, JIT_ADDR(POST));
 #endif
 
-/* 'luaC_barrierback(L, h, v)' of a value with tag 'vt', in line */
-#define INTR_BARRIERNEXT(h,vt,vv)  \
-  { if (((vt) & BIT_ISCOLLECTABLE) && jit_unlikely(isblack(h)) &&  \
-        jit_unlikely(iswhite((vv).gc)) && !JIT_MUTATED("t1.tab.barrier")) {  \
-      if (getage(h) != G_TOUCHED2) {  /* not in a gray list? */  \
-        (h)->gclist = G(L)->grayagain; G(L)->grayagain = obj2gco(h);  \
-      }  \
-      resetbits((h)->marked, bitmask(BLACKBIT) | WHITEBITS);  \
-      if (isold(h)) setage(h, G_TOUCHED1);  \
-    }  \
-    JIT_NEXT(); }
-
 /*
 ** (Both guards are 'likely': the builtin's path is the stencil's hot
 ** part, the real call its cold part.)
@@ -391,7 +379,7 @@ JIT_STENCIL(CALL__tinsert) {
       if (!JIT_MUTATED("t1.lib.dead.len"))
         setivalue(s2v(top), (lua_Integer)e);
       L->top.p = ra;
-      INTR_BARRIERNEXT(h, tt, vv)
+      JIT_BARRIERNEXT(h, tt, vv, "t1.tab.barrier")
     }
   TAB_END
 }
@@ -742,7 +730,7 @@ JIT_STENCIL(name) {  \
       Value vv = z->value_;  \
       if (res) setobj(L, f, x);  \
       L->top.p = ra + (res);  \
-      INTR_BARRIERNEXT(h, tt, vv)  \
+      JIT_BARRIERNEXT(h, tt, vv, "t1.tab.barrier")  \
     }  \
   }  \
   goto slow;  \
