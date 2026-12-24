@@ -433,7 +433,7 @@ typedef struct TR {
   short arrof[NPSEUDO];           /* a slot, or -1 */
   unsigned char upvof[NPSEUDO];
   int upsrc;                      /* 'upslot1': its closure's slot */
-  int upfn;                       /* may an upvalue get another function? */
+  int upfn;                       /* may an upvalue get another function?  (set in ANALYZE) */
   int cget, cset, cend;           /* see 'carry'; cend 0: there is none */
   int bitop, bidep;               /* see 'builtinroom' */
   int nkept, nroom;               /* values that stay in a loop, slots for them */
@@ -3430,7 +3430,7 @@ static int bridge (TR *R, int pc) {
   Instruction i = R->code[pc];
   int s, it = -1, self = 0;
   Proto *q = NULL;  /* the function called, if it is known */
-  if (R->ctxof[pc]) R->upfn = 1;
+  if (R->ctxof[pc]) R->upfn |= (R->mode == M_ANALYZE);
   for (s = R->ctxof[pc]; s != 0; s = R->ctx[s].parent) {
     if (R->ctx[s].mm && !luaJ_mutated("t2.mm.bridge")) {
       /* what the bridge calls may yield, which makes the frame of the
@@ -3646,7 +3646,7 @@ static int memop (TR *R, int pc) {
   }
   if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK))) R->cur[v] = ST_OK;
   for (s = lo; s < hi && s < R->nr; s++) R->cur[s] = 0;
-  if (op == OP_SETUPVAL) { forgetupv(R); R->upfn = 1; }
+  if (op == OP_SETUPVAL) { forgetupv(R); R->upfn |= (R->mode == M_ANALYZE); }
   if (op == OP_CALL && setsitem(R, pc) &&
       !luaJ_mutated("t2.tab.items")) {  /* another item, or none */
     noitems(R, -1); forget(R, R->itemf);
@@ -5661,7 +5661,7 @@ static int lowsetupval_c (TR *R, int pc) {
   reg = inreg(R, a) && TYPE(R->cur[srcof(R, a)]) != TY_TAB;
   if (!reg && !flush1(R, a)) return 0;
   if (reg) regopnd(R, &x, a);
-  else R->upfn = 1;
+  else R->upfn |= (R->mode == M_ANALYZE);
   if (!(t = chk(R, reg ? stidx("t2_setup%c_%d", TYC(x.ty), x.reg) : JIT_ST_t2_setupm,
                 a, newslow(R, pc, 0)))) return 0;
   t->rb = SLOTS(f);
