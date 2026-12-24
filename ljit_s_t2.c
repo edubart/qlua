@@ -60,6 +60,11 @@
 	  n = (lua_Integer)(v); }
 #define JIT_I2DT(i)	cast_num(i)
 #endif
+#if defined(JIT_F2I)
+#define T2_F2I(n,v,l)	((n) = JIT_F2I(v))
+#else
+#define T2_F2I(n,v,l)	JIT_F2IGO(n, v, l)
+#endif
 
 #define F(n)	gf##n
 #define I(n)	gi##n
@@ -277,7 +282,7 @@ FDIV(iop_fdiv_5_m, 5, ivalue(JIT_vRA), FDIVX(x_) && FDIVY(y_), FDIV_QUICK)
 /* I5 = F7 as an integer (X0 when it is none) */
 T2_STENCIL(ftoi_5_7) {
   lua_Integer n_;
-  JIT_F2IGO(n_, F(7), out);
+  T2_F2I(n_, F(7), out);  /* (what is out of range differs below) */
   if (jit_unlikely(JIT_I2DT(n_) != F(7)) && !JIT_MUTATED("t2.ftoi.frac")) goto out;
   I(5) = n_; T2_NEXT();
  out: ;
