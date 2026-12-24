@@ -41,6 +41,7 @@ try("p, q, r = table.unpack(a, b, c)", {{T[1], 1, 3}, {T[2], 2, 3}},
   {{T[1], 3, 1}, {T[1], 2, 3}, {T[1], 0, 2}, {T[1], 2, 5}, {T[1], -1, 1}, {big, 1, 230}, {big, 20, 30}, {T[1], nil, nil},
    {T[1], 2}, {T[1], 1.0, 2.0}, {T[1], "1", 2}, {T[1], 1.5, 2}, {T[1], math.mininteger, math.maxinteger}, {mt, 1, 3},
    {T[1], math.maxinteger, math.maxinteger}, {hole, 1, 4}, {7, 1, 2}})
+try("p, q, r = table.unpack(a, b)", {{T[1], 1}, {T[2], 2}, {T[3], 1}}, {{{1, 2, 3}, 2}, {{1, 2}, 3}, {{1, 2}, 0}, {{}, 1}, {{1, 2}, "1"}, {mt, 1}, {hash, 1}})
 try("p = select('#', table.unpack(a))", tabs, {{{}}, {big}, {mt}, {hash}, {hole}})
 try("local t = {table.unpack(a)} p, q = #t, t[1]", tabs, {{{}}, {big}, {mt}})
 try("table.unpack(a) p = i", tabs, {{{}}, {big}, {mt}, {false}})
@@ -50,6 +51,8 @@ try("p, q = a:byte(b, c)", S, {{"abc", 2, 3}, {"abc", 3, 9}, {"abc", 0, 1}, {"ab
   {"", 1, 2}, {"abc", 4, 5}, {"abc", 1.0, 2}, {"abc", "1", 2}, {"abc", 1.5, 2}, {"abc", 1}, {("x"):rep(300), 1, 300},
   {("y"):rep(300), 299, 300}, {"abc", 2, math.maxinteger}, {"abc", math.mininteger, 2}, {12, 1, 2}, {{}, 1, 2}})
 try("p, q, r = string.byte(a, b, c)", S, {{"abc", 1, 3}, {"abc", 3, 3}, {65, 1, 2}, {nil, 1, 2}, {"abc", {}, 2}})
+try("p, q = a:byte(b)", S, {{"abc", 2}, {"abc", -1}, {"abc", 0}, {"abc", 4}, {"", 1}, {"abc", "2"}, {65, 1}})
+try("p = select('#', a:byte(b))", S, {{"abc", 1}, {"abc", 9}, {"abc", -9}})
 try("p = select('#', a:byte(b, c))", S, {{"abc", 1, 3}, {("x"):rep(300), 1, 250}, {"", 1, 1}})
 try("local t = {string.byte(a, 1, -1)} p, q = #t, t[#t]", S, {{"abc"}, {""}, {("x"):rep(300)}})
 

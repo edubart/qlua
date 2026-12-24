@@ -31,6 +31,8 @@ for _, C in ipairs{A, B, A1, A2} do objs[#objs + 1] = setmetatable({x = 1}, C) e
 objs[#objs + 1] = own; objs[#objs + 1] = cfn
 string.get = method("str")                         -- strings, too
 objs[#objs + 1] = "s"; objs[#objs + 1] = ("long"):rep(20)
+getmetatable(io.stdout).__index.get = method("file")        -- userdata
+objs[#objs + 1] = io.stdout
 -- a table with the metatable of strings
 objs[#objs + 1] = setmetatable({}, getmetatable(""))
 for _ = 1, 40 do call(objs, 60) end
@@ -48,7 +50,11 @@ local changes = {
   function () string.get = string.upper end,
   function () string.get = nil; string.get = method("str2") end,
   function () own.get = method("own2") end,
-  function () own.get = nil; setmetatable(own, A) end,
+  function () own.get = nil; setmetatable(own, A) end,  -- (its key stays)
+  function () own.get = method("own3") end,
+  function () own.get = nil end,
+  function () A1.get = method("A1") end,
+  function () A1.get = nil end,
   function () getmetatable(cfn).__index = B end,
   function () getmetatable(cfn).__index = function () return A.get end end,
   function () getmetatable(cfn).__index = A2 end,
@@ -96,13 +102,16 @@ getmetatable("").__index = string
 -- names and metatables whose places in that table are the same: many of both
 -- (points t2.method.mt and t2.method.key)
 do
-  local NAMES, CLASSES = 60, 200
-  local names, t, src = {}, {}, {"local t = ... local s = 0 for i = 1, #t do local o = t[i] "}
-  for i = 1, NAMES do
-    names[i] = "a_name_that_takes_some_memory_" .. i
-    src[#src + 1] = "s = (s * 3 + o:" .. names[i] .. "()) % 1000003 "
+  local NAMES, CLASSES = 240, 120
+  local names, t, f = {}, {}, {}
+  for i = 1, NAMES do names[i] = "a_name_that_takes_some_memory_" .. i end
+  for i = 1, NAMES, 40 do                -- (loops that are not too large)
+    local src = {"local t, s = ... for i = 1, #t do local o = t[i] "}
+    for j = i, i + 39 do
+      src[#src + 1] = "s = (s * 3 + o:" .. names[j] .. "()) % 1000003 "
+    end
+    f[#f + 1] = load(table.concat(src) .. "end return s")
   end
-  src[#src + 1] = "end return s"
   for i = 1, CLASSES do
     local C = {}; C.__index = C
     -- (functions of their own for each class, so that none is inlined)
@@ -110,7 +119,30 @@ do
     for j, n in ipairs(names) do C[n] = new(i * 100 + j) end
     t[i] = setmetatable({}, C)
   end
-  local f, r = load(table.concat(src)), {}
-  for i = 1, 60 do r[i] = f(t) end
-  print(r[1], r[30], r[60])
+  local r = {}
+  for i = 1, 40 do
+    r[i] = 0
+    for _, g in ipairs(f) do r[i] = g(t, r[i]) end
+  end
+  print(r[1], r[20], r[40])
+end
+
+-- full userdata: the metatable's table of methods, which changes, or is a function
+do
+  local u, w = io.tmpfile(), io.tmpfile()
+  local old = getmetatable(u)
+  local function g (o, n) local s = 0 for i = 1, n do s = s + (o[i % 2 + 1]:len2(i) or 7) end return s end
+  local M = {__index = {len2 = function (_, i) return i end}}
+  local function set (a, b) debug.setmetatable(u, a) debug.setmetatable(w, b) end
+  local P = {__index = {len2 = rawlen}}          -- a C function, which fails for these
+  local C = {__index = {len2 = io.type}}
+  local function h (o, n) local s for i = 1, n do s = o[i % 2 + 1]:len2() end return s end
+  set(old, old) old.__index.len2 = io.type print(h({u, w}, 100))
+  set(C, old) print(h({u, w}, 101), h({u, w}, 100))
+  set(M, M) print(g({u, w}, 100)) set(M, old) old.__index.len2 = function () return 1 end print(g({u, w}, 100))
+  C.__index.len2 = tostring set(C, C) print((h({u, w}, 100):gsub("0x%x+", "@")))
+  set(P, P) print(pcall(h, {u, w}, 3))
+  M.__index = function (_, k) return function () return #k end end set(M, M) print(g({u, w}, 100))
+  M.__index = nil print(pcall(g, {u, w}, 3)) set(nil, M) print(pcall(g, {w, u}, 3))
+  old.__index.len2 = nil set(old, old) print(pcall(g, {u, w}, 3), io.type(u))
 end

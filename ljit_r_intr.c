@@ -43,38 +43,20 @@
 #include "ljit_stencils.h"
 
 
-/* strings that builtins look for: the names of types, ... */
-static const char *name (int nm) {
-  return nm < LUA_NUMTYPES ? ttypename(nm) : nm == NM_INTEGER ? "integer" :
-         nm == NM_FLOAT ? "float" : nm == NM_META ? "__metatable" : "__tostring";
-}
-
-/* their hashes (those of short and long strings are the same function) */
-void luaJ_inithashes (lua_State *L, unsigned *hash) {
+/* strings that builtins give or look for ('NM_...'): they stay, so that nobody
+   has to search for them.  Those that were there before are fixed.  (Without
+   the JIT too: the collector shall not run at other times then) */
+void luaJ_initnames (lua_State *L) {
+  static const char *const more[] = {"integer", "float", "__metatable",
+                                     "__tostring", "false", "true"};
+  JitHint *js = (JitHint *)(void *)G(L)->jit;
   int nm;
-  for (nm = 0; nm <= NM_TOSTRING; nm++) {
-    TString s;
-    memset(&s, 0, sizeof(s));
-    s.tt = LUA_VLNGSTR; s.shrlen = LSTRREG;
-    s.contents = (char *)(size_t)name(nm);
-    s.u.lnglen = strlen(name(nm));
-    s.hash = G(L)->seed;
-    hash[nm] = luaS_hashlongstr(&s);
+  for (nm = 0; nm < NM_ALL; nm++) {
+    TString *ts = luaS_new(L, nm < LUA_NUMTYPES ? ttypename(nm)
+                                               : more[nm - LUA_NUMTYPES]);
+    if (G(L)->allgc == obj2gco(ts)) luaC_fix(L, obj2gco(ts));
+    if (js != NULL) js->name[nm] = ts;
   }
-}
-
-/* the string if there is one, found as 'internshrstr' (lstring.c) does, or NULL
-   (or a dead one).  It allocates nothing, so no collection falls due here */
-TString *luaJ_h_findname (lua_State *L, int nm) {
-  global_State *g = G(L);
-  const char *s = name(nm);
-  size_t l = strlen(s);
-  unsigned h = ((JitHint *)(void *)g->jit)->hash[nm];
-  TString *ts = g->strt.hash[lmod(h, g->strt.size)];
-  while (ts != NULL && (ts->hash != h || (size_t)ts->shrlen != l ||
-                        differ(getshrstr(ts), s, l)))
-    ts = ts->u.hnext;
-  return (ts == NULL || isdead(g, ts)) ? NULL : ts;
 }
 
 
@@ -103,12 +85,12 @@ static const struct { char lib; const char *name; int n, c, st; } cfnintr[] = {
   {'b', "rawlen", 1, 0, JIT_ST_CALL__rawlen},
   {'b', "rawequal", 2, 0, JIT_ST_CALL__rawequal},
   {'b', "rawget", 2, 0, JIT_ST_CALL__rawget}, {'b', "next", 1, 2, JIT_ST_CALL__next1},
-  {'b', "rawset", 3, 0, JIT_ST_CALL__rawset},
-  {'b', "rawset", 3, 1, JIT_ST_CALL__rawset0},
   {'s', "sub", 2, 0, JIT_ST_CALL__sub}, {'s', "sub", 3, 0, JIT_ST_CALL__sub},
   {'s', "len", 1, 0, JIT_ST_CALL__len}, {'s', "byte", 1, 2, JIT_ST_CALL__byte1},
+  {'s', "byte", 2, 2, JIT_ST_CALL__ibyte}, {'s', "byte", 2, 3, JIT_ST_CALL__bytes2},
   {'s', "byte", 3, 3, JIT_ST_CALL__bytes},
   {'t', "unpack", 1, 3, JIT_ST_CALL__unpack1},
+  {'t', "unpack", 2, 3, JIT_ST_CALL__unpack2},
   {'t', "unpack", 3, 3, JIT_ST_CALL__unpack3},
   {'t', "insert", 2, 1, JIT_ST_CALL__tinsert},
   {'t', "remove", 1, 0, JIT_ST_CALL__tremove},
@@ -117,22 +99,26 @@ static const struct { char lib; const char *name; int n, c, st; } cfnintr[] = {
 #define NCFNINTR	(int)(sizeof(cfnintr) / sizeof(cfnintr[0]))
 
 
+/* the row of stencil 'st', or NCFNINTR */
+static int rowof (int st) {
+  int k = 0;
+  while (k < NCFNINTR && cfnintr[k].st != st) k++;
+  return k;
+}
+
 /*
 ** Value of hole CFN in stencil 'st': the library function that it computes, or
 ** NULL (no stencil with the hole is selected then).
 */
 lua_CFunction luaJ_intr_cfn (int st) {
-  int k;
-  for (k = 0; k < NCFNINTR; k++)
-    if (cfnintr[k].st == st)
-      return luaJ_libfn(cfnintr[k].lib, cfnintr[k].name);
-  return NULL;
+  int k = rowof(st);
+  return k < NCFNINTR ? luaJ_libfn(cfnintr[k].lib, cfnintr[k].name) : NULL;
 }
 
 /* does it give any number of results? */
 int luaJ_intr_many (int st) {
-  return st == JIT_ST_CALL__bytes || st == JIT_ST_CALL__unpack1 ||
-         st == JIT_ST_CALL__unpack3;
+  int k = rowof(st);
+  return k < NCFNINTR && cfnintr[k].c == 3;
 }
 
 /* does row 'k' fit the CALL or TAILCALL 'i'? */
@@ -200,13 +186,12 @@ static const char *calleename (JitCtx *J, int pc, int a, int *self) {
 }
 
 
-/* is 'name' of a function (often 'tinsert' and the like) with the end 'e'? */
-static int endsin (const char *name, const char *e) {
-  size_t l = strlen(name), m = strlen(e);
-  return l >= m && strcmp(name + l - m, e) == 0;
-}
-static int same (const char *name, const char *e) {
-  return strcmp(name, e) == 0;
+/* is 'name' the one of row 'k', or of the library 'table' with this end (often
+   'tinsert' and the like)? */
+static int isname (const char *name, int k) {
+  size_t l = strlen(name), m = strlen(cfnintr[k].name);
+  return strcmp(name + (cfnintr[k].lib == 't' && l > m ? l - m : 0),
+                cfnintr[k].name) == 0;
 }
 
 
@@ -227,16 +212,10 @@ int luaJ_select_intr (JitCtx *J, int pc) {
     return JIT_ST_NONE;
   for (k = 0; k < NCFNINTR; k++)
     if (fits(k, i) && (!self || cfnintr[k].lib == 's') &&
-        (cfnintr[k].lib == 't' ? endsin : same)(name, cfnintr[k].name))
+        isname(name, k))
       return cfnintr[k].st;
-  if (c == 1 || c > 2)
-    return JIT_ST_NONE;
-  if (strcmp(name, "byte") == 0 && b == 3 && c == 2)
-    return JIT_ST_CALL__ibyte;
-  if (strcmp(name, "select") == 0 && c == 2) {
-    if (b == 0) return JIT_ST_CALL__isel0;
-    if (b >= 2) return JIT_ST_CALL__isel;
-  }
+  if (c == 2 && b != 1 && strcmp(name, "select") == 0)
+    return b == 0 ? JIT_ST_CALL__isel0 : JIT_ST_CALL__isel;
   return JIT_ST_NONE;
 }
 

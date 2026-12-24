@@ -1,5 +1,5 @@
 -- string.sub(s, i, i) in regions ('lowchar', tr_schar): the interned string of
--- one character.  Mutation points t2.char.*
+-- one character.  Mutation points t2.char.*, t2.sub.char
 -- dead temporaries only show in a run without debug information, where a region
 -- stores them (no slot has a name there)
 local STRIPPED = debug.getinfo(1, "l").currentline < 0
@@ -14,6 +14,7 @@ local function new (body)
               "for i = a, b do\n" .. body .. "\nend\nreturn n")
 end
 local bodies = {
+  "keep[s:sub(i + 1, i + 1)] = i",               -- by tm_sub
   "local c = s:sub(i, i); if c == '(' then n = n + i elseif c == ' ' then n = n + 1 end",
   "local c = sub(s, i, i); n = n * 3 + #c + (keep[c] or 0) & 0xffffff",
   "keep[s:sub(i, i)] = i",
@@ -54,7 +55,7 @@ do
     local t = {}
     for i = 1, n do
       local c = s:sub(i, i)
-      t[i] = c
+      t[i] = c == s:sub(i + 0, i + 0) and c  -- (tm_sub)
     end
     return t
   end

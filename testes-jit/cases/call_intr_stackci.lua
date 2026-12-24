@@ -21,6 +21,7 @@ local calls = {
   "coroutine.yield()",
 }
 T = {"a", "b"}
+NAMES = {type(1), math.type(1)}  -- (QLua always has these strings)
 FL, SQ, AB = math.floor, math.sqrt, math.abs
 collectgarbage("stop")
 local function g () return 1 end

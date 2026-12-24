@@ -221,18 +221,23 @@ Table *t_cold (Table *h) {
 }
 
 /*
-** May the value with tag 'tg' of a string key in 'h' be replaced?  Not nil, nor
-** what the methods of a watched table are found by: a function, or the table at
-** '__index'.  The usual ones first: neither, nor of a type in 'more'.
+** May the value with tag 'tg' of a string key in 'h' be replaced?  Not nil.  If
+** methods of a watched table may be found by it (a function, or the table at
+** '__index'), that is a change, unless it is known to be 'none'.  The usual
+** ones first: neither, nor of a type in 'more'.
 */
 #define T_BIT(t)	(1u << ((t) & 31))
 #define T_PLAIN(tg,more)  \
 	jit_likely(~(T_BIT(LUA_VNIL) | T_BIT(LUA_VEMPTY) | T_BIT(LUA_VLCL) |  \
 	             T_BIT(LUA_VLCF) | (more)) >> ((tg) & 31) & 1)
-#define T_OVER(h,tg,nilpoint)  \
+#define T_CHANGED(h)  /* 'luaJ_changed' */  \
+	((h)->flags &= cast_byte(~WATCHED),  \
+	 __atomic_fetch_add(&luaJ_changes, 1, __ATOMIC_RELAXED), 1)
+#define T_OVER(h,tg,none,nilpoint)  \
 	(T_PLAIN(tg, T_BIT(LUA_VTABLE)) ||  \
 	 ((novariant(tg) != LUA_TNIL || JIT_MUTATED(nilpoint)) &&  \
-	  (!(t_cold(h)->flags & WATCHED) || JIT_MUTATED("t1.class.watch"))))
+	  (!(t_cold(h)->flags & WATCHED) || (none) ||  \
+	   JIT_MUTATED("t1.class.watch") || T_CHANGED(h))))
 
 /* the per-site cache slots of this pc */
 #define T_CACHE0	(&JIT_DATA(NCACHE)[0])
@@ -343,7 +348,7 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
 
 /*
 ** SELF with a string or a full userdata as receiver ('s:sub(i, j)',
-** 'file:write(s)'): luaV_finishget's first iteration for a non-table, i.e.
+** 'object:f()'): luaV_finishget's first iteration for a non-table, i.e.
 ** 'luaT_gettmbyobj(L, o, TM_INDEX)' (its metatable 'mt', probed for
 ** "__index" with luaH_getshortstr), when that __index is a plain table (the
 ** library's methods): then 'luaV_fastget' on it.  Nothing is cached but node
@@ -486,15 +491,17 @@ TValue *t_hgetobj (const Table *h, const TValue *key) {
    GCC would turn it into '-k' (a copy and a 'neg') if it saw the origin */
 #define T_ARRIDX(u,k)  \
   lua_Unsigned u = l_castS2U(k) - 1u; __asm__("" : "+r"(u));
+/* its tag and value, and the key again on a cold path */
+#define T_ARRTAG(arr,u)	(*(cast(lu_byte*, arr) + sizeof(unsigned) + (u)))
+#define T_ARRVAL(arr,u)	((arr)[(lua_Integer)~(u)])
+#define T_ARRKEY(u)	t_arrkey(u)
 
 /* may value 'u' of 'h', which has a metatable, be assigned without
    '__newindex'?  (cold: shares no address with the usual path) */
-static inline __attribute__((always_inline))
-int t_arrsetok (const Table *h, Value *arr, lua_Unsigned u) {
-  __asm__("" : "+r"(u));
-  return !tagisempty(*(cast(lu_byte*, arr) + sizeof(unsigned) + u)) ||
-         (h->metatable->flags & (1u << TM_NEWINDEX));
-}
+#define T_ARRSETOK(h,arr,u)  ({  \
+  Value *a_ = (arr);  \
+  __asm__("" : "+r"(a_));  \
+  !tagisempty(T_ARRTAG(a_, u)) || (h->metatable->flags & (1u << TM_NEWINDEX)); })
 
 /* the key again (cold, as above) */
 static inline __attribute__((always_inline))
@@ -509,8 +516,8 @@ lua_Integer t_arrkey (lua_Unsigned u) {
     T_ARRIDX(u_, key)  \
     if (jit_likely(u_ < h_->asize || JIT_MUTATED("t1.arrget.bound"))) {  \
       Value *arr_ = h_->array;  \
-      lu_byte tag_ = *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_);  \
-      Value v_ = arr_[(lua_Integer)~u_];  \
+      lu_byte tag_ = T_ARRTAG(arr_, u_);  \
+      Value v_ = T_ARRVAL(arr_, u_);  \
       TValue *res_ = (res);  \
       if (jit_likely(!tagisempty(tag_) || JIT_MUTATED("t1.arrget.empty"))) {  \
         res_->value_ = v_; settt_(res_, tag_);  \
@@ -531,7 +538,7 @@ lua_Integer t_arrkey (lua_Unsigned u) {
     }  \
     else {  /* the hash part: getintfromhash */  \
       const Table *g_ = t_cold(h_);  \
-      const TValue *hs_ = t_hgetint(g_, t_arrkey(u_));  \
+      const TValue *hs_ = t_hgetint(g_, T_ARRKEY(u_));  \
       TValue *res_ = (res);  \
       if (jit_likely(hs_ != NULL) && (jit_likely(!isempty(hs_)) ||  \
                                       JIT_MUTATED("t1.hashint.nonempty"))) {  \
@@ -558,8 +565,8 @@ lua_Integer t_arrkey (lua_Unsigned u) {
          write that misses the cache does not wait for it) */  \
       if (jit_likely(!JIT_ISNZ(h_->metatable)) ||  \
           JIT_MUTATED("t1.arrset.newindex") ||  \
-          t_arrsetok(h_, arr_, u_)) {  \
-        *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_) = vt_; arr_[(lua_Integer)~u_] = vv_;  \
+          T_ARRSETOK(h_, arr_, u_)) {  \
+        T_ARRTAG(arr_, u_) = vt_; T_ARRVAL(arr_, u_) = vv_;  \
         T_BARRIERNEXT(h_, vt_, vv_)  \
       }  \
     }  \
@@ -569,7 +576,7 @@ lua_Integer t_arrkey (lua_Unsigned u) {
          consults '__newindex'); an empty or absent slot goes to the  \
          generic path (__newindex, a new key, a rehash) */  \
       Table *g_ = t_cold(h_);  \
-      TValue *hs_ = t_hgetint(g_, t_arrkey(u_));  \
+      TValue *hs_ = t_hgetint(g_, T_ARRKEY(u_));  \
       if (hs_ != NULL && (jit_likely(!isempty(hs_)) ||  \
                           JIT_MUTATED("t1.hashint.setnonempty"))) {  \
         const TValue *val_ = (val);  \
@@ -795,9 +802,12 @@ JIT_STENCIL(LEN) {
       lu_byte vt_ = rawtt(rc_);  \
       Value vv_ = rc_->value_;  \
       lu_byte tg_ = rawtt(slot_);  \
-      if (T_OVER(h_, tg_, "t1.setstr.nonnil") ||  \
-          /* ('self.__index = self' in each call) */  \
-          (!ttisnil(slot_) && tg_ == vt_ && slot_->value_.gc == vv_.gc)) {  \
+      if (T_OVER(h_, tg_,  \
+                 /* ('self.__index = self' in each call) */  \
+                 (tg_ == vt_ && slot_->value_.gc == vv_.gc) ||  \
+                 (tg_ == ctb(LUA_VTABLE) &&  \
+                  tsvalue(JIT_KB) != G(L)->tmname[TM_INDEX]),  \
+                 "t1.setstr.nonnil")) {  \
         slot_->value_ = vv_; jit_setkvtags(slot_, vt_);  \
         T_BARRIERNEXT(h_, vt_, vv_)  \
       }  \
@@ -879,7 +889,7 @@ T_SETTABUP(SETTABUP__k, 1)
   { Table *h_ = hvalue(s2v(ra));  \
     TValue *slot_ = get;  \
     if (jit_likely(slot_ != NULL) &&  \
-        T_OVER(h_, rawtt(slot_), "t1.settable.nonnil")) {  \
+        T_OVER(h_, rawtt(slot_), 0, "t1.settable.nonnil")) {  \
       lu_byte vt_ = rawtt(rc);  \
       Value vv_ = rc->value_;  \
       slot_->value_ = vv_; settt_(slot_, vt_);  \

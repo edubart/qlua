@@ -185,6 +185,11 @@ endif
 ifeq ($(JIT_OK),1)
 # (stock Lua is C99, where GCC forms no fused multiply-add)
 JIT_CFLAGS= -DLUA_USE_JIT -ffp-contract=off
+# (one place for each string of a single character, see tr_schar; ltests.h has
+# its own size)
+ifeq ($(findstring ltests,$(TESTS)),)
+JIT_CFLAGS+= -DSTRCACHE_N=128 -DSTRCACHE_M=2
+endif
 ifneq ($(findstring mingw,$(MACHINE)),)
 # longjmp must not unwind the stack: compiled code has no tables for that.
 # The stencil objects become ELF files.
@@ -194,7 +199,7 @@ STENCIL_ELF= $(shell $(CC) -print-prog-name=objcopy) -O elf64-x86-64 \
 endif
 JIT_O:= ljit.o $(patsubst %.c,%.o,$(wildcard ljit_r_*.c))
 JIT_S_O:= $(patsubst %.c,%.o,$(sort $(wildcard ljit_s_*.c)))
-lobject.o: override CFLAGS+= -include ljit_inline.h -DINLINE_lobject
+lapi.o lobject.o: override CFLAGS+= -include ljit_inline.h -DINLINE_$(*F)
 ifeq ($(JIT_ARCH),riscv64)
 # compiled code has no landing pads: no object may say that all has them
 ljit.o: override CFLAGS+= -fcf-protection=none

@@ -429,26 +429,20 @@ T2_STENCIL(ldn_7) {
   T2_X0IF(!ttisinteger(v_), "t2.ldn.tag")
   F(7) = cast_num(ivalue(v_)); T2_NEXT();
 }
-/* a slot that has an integer (into the scratch register, and on) or a float
-   (into register 7, and on at TARGET) */
+/* a slot that has an integer or a float: the one goes on, in the scratch register
+   or register 7, the other one to TARGET */
 T2_STENCIL(num_5) {
   TValue *v_ = JIT_vRA;
   if (ttisinteger(v_)) { I(5) = ivalue(v_); T2_NEXT(); }
   T2_X0IF(!ttisfloat(v_), "t2.way.ask")
-  F(7) = fltvalue(v_); T2_GOTO(TARGET);
+  T2_GOTO(TARGET);
 }
-
-/* the same into F<d>, if it is exact (ST_CVT) */
-#define LDX_D(x,d)  \
-T2_STENCIL(ldx_##d) {  \
-  TValue *v_ = JIT_vRA;  \
-  if (ttisinteger(v_)) {  \
-    T2_X0IF(!T2_FITSF(ivalue(v_)), "t2.ldx.fit")  \
-    F(d) = cast_num(ivalue(v_)); T2_NEXT(); }  \
-  T2_X0IF(!ttisfloat(v_), "t2.ldx.tag")  \
-  F(d) = fltvalue(v_); T2_NEXT(); }
-T2_FD(LDX_D, x)
-
+T2_STENCIL(num_7) {
+  TValue *v_ = JIT_vRA;
+  if (jit_likely(ttisfloat(v_))) { F(7) = fltvalue(v_); T2_NEXT(); }
+  T2_X0IF(!ttisinteger(v_), "t2.way.ask")
+  T2_GOTO(TARGET);
+}
 
 /* back-edge trap poll (I5): with hooks, leave through X0 (write-back,
    then the interpreter at the loop head) */
@@ -867,28 +861,11 @@ T2_STENCIL(t2_sbyte_##d##_##nm) {  \
 #define SBYTE_S(d,s)	SBYTE(d, s, I(s))
 #define SBYTE_D(x,d)  T2_IR(SBYTE_S, d) SBYTE(d, m, ivalue(JIT_vRA))
 T2_ID(SBYTE_D, x)
-/* R[A] = the string of the character at position Is of the string in slot RB,
-   found where 'internshrstr' (lstring.c) would, without a step of the collector
-   that is due; CALLST: the seed of the hashes */
+/* R[A] = the string of the character at position Is of the string in slot RB */
 #define SCHAR(x,i)  \
 T2_STENCIL(tr_schar_##i) {  \
-  const TString *s = tsvalue(JIT_vRB);  \
-  global_State *g = G(L);  \
-  TString *c;  \
-  size_t k = (size_t)I(i);  /* (not one from the end) */  \
-  unsigned h, b;  \
-  T2_X0IF(k - 1 >= tsslen(s), "t2.char.range")  \
-  b = cast_uchar(getstr(s)[k - 1]);  \
-  h = luaS_hashchar(JIT_U32(CALLST), b);  \
-  for (c = g->strt.hash[lmod(h, g->strt.size)]; ; c = c->u.hnext) {  \
-    if (jit_unlikely(c == NULL)) T2_GOTO(X0);  \
-    /* (no mutation point for the first: the hashes of single characters  \
-       differ in their last 8 bits, and there are more than 128 lists) */  \
-    if (cast_uchar(getshrstr(c)[0]) == b &&  \
-        (c->shrlen == 1 || JIT_MUTATED("t2.char.len"))) break;  \
-  }  \
-  T2_X0IF(isdead(g, c), "t2.char.dead")  \
-  T2_X0IF(JIT_GCDUE(g), "t2.char.gc")  \
+  TString *c = jit_charstr(G(L), tsvalue(JIT_vRB), I(i));  \
+  if (jit_unlikely(c == NULL)) T2_GOTO(X0);  \
   JIT_vRA->value_.gc = obj2gco(c); settt_(JIT_vRA, ctb(LUA_VSHRSTR));  \
   T2_NEXT(); }
 T2_IS(SCHAR, x)
@@ -1053,19 +1030,6 @@ T2_STENCIL(tr_setmt) {
   if (jit_unlikely(h->metatable != NULL) || jit_unlikely(isblack(h))) T2_GOTO(X0);
   h->metatable = hvalue(v);
   setobj(L, s2v(ra), s2v(ra + 1));
-  T2_NEXT(); }
-/* slot RA := the string key PC0 of the '__index' table of the metatable in slot
-   RB.  B, C: the node of '__index'; A, CALLST: that of the key */
-T2_STENCIL(tr_vmethod) {
-  const Table *h = hvalue(JIT_vRB);
-  const Node *n;
-  TValue *ra = JIT_vRA;
-  T2_NODE(n, h, C, B, obj2gco(G(L)->tmname[TM_INDEX]), "virt")
-  T2_X0IF(!ttistable(gval(n)), "t2.virt.index")
-  h = hvalue(gval(n));
-  T2_NODE(n, h, CALLST, A, (GCObject *)JIT_U64(PC0), "virt")
-  T2_X0IF(isempty(gval(n)), "t2.virt.empty")
-  setobj(L, ra, gval(n));
   T2_NEXT(); }
 T2_STENCIL(tr_gcdue) {
   T2_X0IF(G(L)->GCdebt <= 0, "t2.virt.gc")
