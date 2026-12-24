@@ -3415,13 +3415,13 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
   if (pre == 'b' &&
       !layoutchk(R, pc, fieldtab(R, R->code[pc]), key[1] - '0', bakedsite(R, pc),
                  &KT(R, pc)[GETARG_C(R->code[pc])], ty, w,
-                 ty == TY_FLT ? &how : NULL)) return 0;
+                 &how)) return 0;
   if (c != NULL && el < 0 && (!hash || luaJ_mutated("t2.hash.get")))
     newfact(R, srcof(R, GETARG_B(R->code[pc])), itemkey(R, c));
   if (!def(R, a, ty, &d)) return 0;
   if (R->mode == M_EMIT) {
-    int it, via7 = (ty == TY_FLT && (how || pre == 'a' || pre == 'h'));
-    it = t1item(R, how ? stidx("tm_bl%cf_7%s", how, key) :
+    int it, via7 = (ty == TY_FLT && (pre == 'a' || pre == 'h'));
+    it = t1item(R, how ? stidx("tm_bl%c%c_%d%s", how, TYC(ty), d, key) :
                 stidx("tm_%cget%c_%d%s", pre, TYC(ty), via7 ? 7 : d, key),
                 pc, w);
     if (it < 0) return 0;
