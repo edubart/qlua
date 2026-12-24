@@ -2,7 +2,7 @@
 -- Metamethods that are Lua functions, in numeric loops that become regions:
 -- '__index' functions of many shapes (inlined, with their results as facts),
 -- accessors behind them, operators and comparisons (frames pushed without C),
--- callable objects.  Most calls use the objects the regions are compiled for;
+-- callable objects, '__newindex' functions (setters, some behind a call).  Most calls use the objects the regions are compiled for;
 -- late ones bring others: shadowed and replaced methods, other metatables,
 -- upvalues and fields that the functions read, yields, errors, hooks, dead
 -- stack slots, the limit of C calls.  Every result is printed.
@@ -37,6 +37,7 @@ for j = 1, 2 do
   M.name = "m" .. j
   M.zero = 0
 end
+A.setters = {new = function (o, v) o.x = v end, other = function (o, v) o.y = v; count = count + 1 end}
 local cur, alt = A, B]], chance(33) and "true" or "false")
 
 -- shapes of '__index' functions ('K': the table with the methods)
@@ -59,12 +60,22 @@ local bodies = {
   "k = o.alias or k; return A[k]",
   "local t = {k}; return A[t[1]]",
 }
+local sets = {
+  "o.x = v", "rawset(o, k == 'new' and 'x' or 'y', v)", "count = count + 1; o.y = v", "o.v[1] = v",
+  "local s = cur['set_' .. k]; if s then return s(o, v) end; rawset(o, 'x', v)",
+  "local s = A.setters[k]; if s then s(o, v) else o.x = v end", "return A.setters[k](o, v)",
+  "o.x = maybe(v)", "if v == 7 then error('set') end; o.x = v", "scale = v",
+}
 local heads = {"function (o, k) %s end", "function (o, k) %s end", "function (o, k, z) %s end",
   "function (o, k, ...) %s end"}
 local NMT = R(2, 4)
 w("local MTs = {}")
 for i = 1, NMT do
   w("MTs[%d] = {__index = %s}", i, pick(heads):format(pick(bodies)))
+  if chance(70) then
+    w("MTs[%d].__newindex = %s", i, pick{"function (o, k, v) %s end", "function (o, k, v, z) %s end",
+      "function (o, k, v, ...) %s end"}:format(pick(sets)))
+  end
 end
 w([[
 MTs[%d] = {__index = A}
@@ -111,7 +122,10 @@ local function call ()
 end
 local function stmt ()
   local v, u = pick(vars), pick(vars)
-  local r = R(20)
+  local r = R(23)
+  if r > 20 then
+    return ("%s.%s = %s"):format(v, pick{"new", "new", "other"}, pick{"i", "7", "0.5", "s % 10", "i * 0.5", call()})
+  end
   if r <= 8 then return ("s = s %s %s"):format(pick{"+", "-", "* 0.5 +"}, call())
   elseif r <= 10 then return ("%s:set(i %% 8 + 1, %s)"):format(v, pick{"i", "s % 10", "i * 0.5", call()})
   elseif r == 11 then return ("if i == %d then %s end"):format(R(9), pick{"cur, alt = alt, cur", "flag = not flag",

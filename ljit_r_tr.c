@@ -505,16 +505,21 @@ static void wrslots (TR *R, int pc, int *lo, int *hi) {
 static const TValue *specdef (TR *R, int pc, int depth, int *ty);
 static int builtin (TR *R, int pc, int depth);
 
+/* the instruction that calls the '__index' or '__newindex' function 'c', and
+   the slot of the object there */
+#define ISMM(c)	((c)->mm && (c)->at == (c)->callpc)  /* (not by its tail call) */
+#define MMCALL(R,c)	((R)->code[(c)->callpc])
+#define ISMMSET(i)	(GET_OPCODE(i) == OP_SETFIELD)
+#define MMOBJ(i)	(ISMMSET(i) ? GETARG_A(i) : GETARG_B(i))
+#define MMKEY(i)	(ISMMSET(i) ? GETARG_B(i) : GETARG_C(i))
+
 /* the return of an inlined function ('retto'): a MOVE of B to A and the C - 1
    values after them, and nil for the others that are wanted ('n' in all); a
    LOADNIL of all of them; or a JMP */
 static int wanted (TR *R, int pc) {
   Ctx *c = CT(R, pc);
-  return c->mm ? 1 : GETARG_C(R->code[c->callpc]) - 1;
+  return c->mm ? !ISMMSET(MMCALL(R, c)) : GETARG_C(MMCALL(R, c)) - 1;
 }
-
-/* the instruction that calls the '__index' function 'c' */
-#define MMCALL(R,c)	((R)->code[(c)->callpc])
 
 /* one more function for the call that 'trycall' is at */
 static void addfn (TR *R, Proto *p, LClosure *cl) {
@@ -595,9 +600,12 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
   if (R->ctxof[pc] > 0) {  /* a parameter: the caller's argument */
     Ctx *c = CT(R, pc);
     if (s >= c->off + c->p->numparams) return NULL;
-    if (c->mm && s == c->off + 1)
-      return &KT(R, c->callpc)[GETARG_C(MMCALL(R, c))];
-    if (c->mm) s = GETARG_B(MMCALL(R, c));
+    if (ISMM(c)) {
+      Instruction i = MMCALL(R, c);
+      if (s != c->off && (s == c->off + 1 || GETARG_k(i)))
+        return &KT(R, c->callpc)[s == c->off + 1 ? MMKEY(i) : GETARG_C(i)];
+      s = (s == c->off) ? MMOBJ(i) : GETARG_C(i);
+    }
     else if (c->at != c->callpc)
       return specval(R, c->at, s - c->off + 1 + GETARG_A(R->code[c->at]),
                      depth + 1, ty);
@@ -1351,11 +1359,12 @@ static void ant (TR *R) {
       k = succs(R, pc, t);
       for (j = 0; j < k; j++)
         if (inr(R, t[j])) changed |= addall(o, AIN(R, t[j]), R->nant);
-      if (pl == P_INLINE && R->ctx[R->inl[pc]].mm) {  /* defines slots */
+      if (pl == P_INLINE && ISMM(&R->ctx[R->inl[pc]])) {  /* defines slots */
         int f = R->ctx[R->inl[pc]].off, a1 = (op == OP_SELF) ? a + 1 : f;
         for (j = 0; j < R->ns; j++)
-          if ((j < f - 1 || j > f + 1) && j != a1) ADDW(n[j], o[j])
-        ADDW(n[GETARG_B(i)], o[f] | o[a1] | W_TAB)
+          if ((j < f - 1 || j > f + 1 + ISMMSET(i)) && j != a1) ADDW(n[j], o[j])
+        ADDW(n[MMOBJ(i)], o[f] | o[a1] | W_TAB)
+        if (ISMMSET(i) && !GETARG_k(i)) ADDW(n[GETARG_C(i)], o[f + 2])
         continue;
       }
       if (pl == P_INLINE && op == OP_TAILCALL) {  /* function, arguments */
@@ -2102,7 +2111,7 @@ static int branch (TR *R, int tpc, int poll, Ref *rr) {
    their slots) */
 static int pushframes (TR *R, int c) {
   Ctx *x = &R->ctx[c], *y;
-  int it, cpc;
+  int it, cpc, k;
   if (c == 0) return 1;
   if (!pushframes(R, x->parent)) return 0;
   y = &R->ctx[x->parent];
@@ -2115,8 +2124,10 @@ static int pushframes (TR *R, int c) {
                                        - (const char *)y->p->jit_entry)
                           : R->open[x->callpc] && !luaJ_mutated("t2.open.nres") ? 0
                           : (uint32_t)GETARG_C(R->code[x->callpc]);
-  if (x->at != x->callpc && !luaJ_mutated("t2.tail.status"))
-    R->items[it].cs |= CIST_TAIL;
+  k = x->mm ? 1 + wanted(R, x->start) : (int)R->items[it].cs;
+  if (x->at != x->callpc && !luaJ_mutated("t2.tail.status")) k |= CIST_TAIL;
+  if (!x->mm) R->items[it].cs = (uint32_t)k;
+  else { R->items[it].baked = 1; R->items[it].noff = (uint32_t)k; }
   R->items[it].pc0 = (uint64_t)(uintptr_t)(y->p->code + cpc + 1);
   R->items[it].pc1 = x->mm ? (uint64_t)(uintptr_t)luaJ_h_mmpost
                            : (uint64_t)(uintptr_t)luaJ_postaddr(y->p, cpc);
@@ -3173,26 +3184,36 @@ static int room (TR *R, int mut);
 static int lowmm (TR *R, int pc) {
   Instruction i = R->code[pc];
   Ctx *c = &R->ctx[R->inl[pc]];
-  int a = GETARG_A(i), b = GETARG_B(i), f = c->off - 1, s, m;
-  const TValue *key = &KT(R, pc)[GETARG_C(i)];
+  int a = GETARG_A(i), b = MMOBJ(i), f = c->off - 1, s, m, set = ISMMSET(i);
+  const TValue *key = &KT(R, pc)[MMKEY(i)];
   if (R->mode == M_MARK) R->gain += 6 * R->w;
   if (!R->cur[ROOM(R)] && !room(R, luaJ_mutated("t2.call.valid"))) return 0;
   /* first (the object may be in one of them: a dead frame was there) */
-  if (!luaJ_mutated("t2.mm.frame") && !killslots(R, f, f + 3)) return 0;
+  if (!luaJ_mutated("t2.mm.frame") && !killslots(R, f, f + 3 + set)) return 0;
   if ((m = memof(R, b)) < 0) return 0;
   s = srcof(R, b);
   if (R->mode == M_EMIT) {
     int it = slotitem(R, JIT_ST_tr_mmindex, f);
     if (!exititem(R, it, leavenode(R, pc))) return 0;
     R->items[it].rb = (uint32_t)m * sizeof(StackValue);
+    R->items[it].a = set ? TM_NEWINDEX : TM_INDEX;
     bake(R, it, c->mmnode & ~MM_NODE, key);
     R->items[it].pc0 = (uint64_t)(uintptr_t)c->p;
     R->items[it].pc1 = (uint64_t)(uintptr_t)gcvalue(key);
   }
   if (s < R->nr && R->cur[s] == 0) R->cur[s] = TY_TAB;
   R->cur[f] = R->cur[f + 2] = 0;
-  newvalues(R, f, f + 3);
+  newvalues(R, f, f + 3 + set);
+  if (set && GETARG_k(i)) {
+    R->cur[f + 3] = 0;
+    if (R->mode == M_EMIT) {
+      int it = slotitem(R, JIT_ST_tr_setk, f + 3);
+      if (it < 0) return 0;
+      R->items[it].pc0 = (uint64_t)(uintptr_t)&KT(R, pc)[GETARG_C(i)];
+    }
+  }
   if (!copyslot(R, f + 1, b) ||
+      (set && !GETARG_k(i) && !copyslot(R, f + 3, GETARG_C(i))) ||
       (GET_OPCODE(i) == OP_SELF && !copyslot(R, a + 1, b))) return 0;
   return fall(R, c->start);
 }
@@ -4736,13 +4757,15 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   int a = GETARG_A(R->code[call]), c, k, x, d;
   int svn = R->vn, sctx = R->nctx, snr = R->nr, self = 0;
   int mm = (GET_OPCODE(R->code[call]) != OP_CALL), nret = 0, hasloop = 0;
+  int set = mm && ISMMSET(R->code[call]), top = off + q->maxstacksize;
   const TValue *v;
   Ctx *X;
   unsigned char *reach;
-  c = mm ? 2 : GETARG_C(R->code[call]);
+  if (set && top < off + 3) top = off + 3;  /* (the arguments) */
+  c = mm ? 2 - set : GETARG_C(R->code[call]);
   if (depth > 3 || R->nctx >= TR_MAXCTX || isvararg(q) || q->sizecode > 70 ||
-      q->numparams > (mm ? 2 : GETARG_B(R->code[pc]) - 1) ||
-      off + q->maxstacksize > 200 || R->vn + q->sizecode + 2 > R->maxvn)
+      q->numparams > (mm && !tail ? 2 + set : GETARG_B(R->code[pc]) - 1) ||
+      top > 200 || R->vn + q->sizecode + 2 > R->maxvn)
     return 0;
   for (k = m; ; k = R->ctxof[R->ctx[k].at]) {
     if (R->ctx[k].p == q) self++;
@@ -4795,7 +4818,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
                                    nr < c - 1 ? nr : c - 1, 0);
   }
   R->inl[pc] = (short)x;
-  if (R->nr < off + q->maxstacksize) R->nr = off + q->maxstacksize;
+  if (R->nr < top) R->nr = top;
   for (k = 0; k < q->sizecode; k++)
     hasloop |= GET_OPCODE(q->code[k]) == OP_FORLOOP ||
                GET_OPCODE(q->code[k]) == OP_TFORLOOP;
@@ -4899,28 +4922,29 @@ static void trytail (TR *R, int pc, int depth) {
   int a = GETARG_A(i), ty;
   Ctx *c = CT(R, pc);
   const TValue *v;
-  if (R->ctxof[pc] == 0 || c->mm || GETARG_B(i) == 0 || GETARG_k(i) ||
+  if (R->ctxof[pc] == 0 || GETARG_B(i) == 0 || GETARG_k(i) ||
       findfb(R, pc, a, 0) != NULL) return;
   v = specval(R, pc, a, 0, &ty);
   if (v != NULL && ttisLclosure(v))
     inlinefn(R, pc, depth, clLvalue(v)->p, clLvalue(v), c->off, 0);
 }
 
-/* the '__index' function of the object the SELF or GETFIELD at 'pc' has */
+/* the '__index' function of the object the SELF or GETFIELD at 'pc' has, or
+   '__newindex' of that of the SETFIELD */
 static void trymm (TR *R, int pc, int depth) {
   Instruction i = R->code[pc];
-  const TValue *key = &KT(R, pc)[GETARG_C(i)], *v;
+  const TValue *key = &KT(R, pc)[MMKEY(i)], *v;
   const TRFb *f = findfb(R, pc, GETARG_A(i), 4);
   Table *mt;
   size_t off;
   uint32_t nc;
   int ty;
   if (findfb(R, pc, GETARG_A(i), 3) != NULL) return;
-  v = specval(R, pc, GETARG_B(i), 0, &ty);
+  v = specval(R, pc, MMOBJ(i), 0, &ty);
   if (v == NULL || !ttistable(v) || !ttisshrstring(key) ||
       (mt = hvalue(v)->metatable) == NULL ||
       !isempty(luaH_Hgetshortstr(hvalue(v), tsvalue(key)))) return;
-  v = luaH_Hgetshortstr(mt, G(R->L)->tmname[TM_INDEX]);
+  v = luaH_Hgetshortstr(mt, G(R->L)->tmname[ISMMSET(i) ? TM_NEWINDEX : TM_INDEX]);
   if (!ttisLclosure(v)) return;
   off = (size_t)((const char *)v - (const char *)mt->node);
   if (off >= (1u << 23)) return;  /* (a node starts with its value) */
@@ -4935,7 +4959,7 @@ static void inlineat (TR *R, int pc, int depth) {
   if (R->cold[pc]) return;
   if (op == OP_CALL) trycall(R, pc, depth);
   else if (op == OP_TAILCALL) trytail(R, pc, depth);
-  else if (op == OP_SELF || op == OP_GETFIELD) trymm(R, pc, depth);
+  else if (op == OP_SELF || op == OP_GETFIELD || op == OP_SETFIELD) trymm(R, pc, depth);
 }
 
 /* }====================================================== */

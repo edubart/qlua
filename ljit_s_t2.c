@@ -778,13 +778,16 @@ T2_STENCIL(tr_mmindex) {
   if (jit_unlikely(mt->lsizenode != JIT_U32(C)) && !JIT_MUTATED("t2.mm.size"))
     T2_GOTO(X0);
   n = (const Node *)((char *)mt->node + JIT_U32(B));
-  if (jit_unlikely(keyval(n).gc != obj2gco(G(L)->tmname[TM_INDEX])) &&
+  if (jit_unlikely(keyval(n).gc != obj2gco(G(L)->tmname[JIT_U32(A)])) &&
       !JIT_MUTATED("t2.mm.event")) T2_GOTO(X0);
   o = gval(n);
   if (jit_unlikely(!T2_ISCL(o)) && !JIT_MUTATED("t2.mm.fn")) T2_GOTO(X0);
   s2v(ra)->value_.gc = o->value_.gc; settt_(s2v(ra), ctb(LUA_VLCL));
   s2v(ra + 2)->value_.gc = key; settt_(s2v(ra + 2), ctb(LUA_VSHRSTR));
   T2_NEXT(); }
+T2_STENCIL(tr_setk) {
+  const TValue *k = (const TValue *)JIT_U64(PC0);
+  setobj(L, JIT_vRA, k); T2_NEXT(); }
 T2_STENCIL(tr_nil) { setnilvalue(JIT_vRA); T2_NEXT(); }
 
 #if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
@@ -864,12 +867,12 @@ JIT_STENCIL(tr_deopt) {
 /* 'ci' again in its register, for code of tier 1 */
 JIT_STENCIL(tr_ci) { ci = L->ci; JIT_NEXT(); }
 JIT_STENCIL(tr_push) { TR_PUSH(JIT_U32(CALLST)) JIT_NEXT(); }
-/* that of an '__index' function, as 'luaJ_mmframe' makes it (PC1: its 'jitret';
-   one result); the caller goes on in tier 1, at CALLST from its 'jit_entry' */
+/* that of an '__index' or '__newindex' function, as 'luaJ_mmframe' makes it (PC1:
+   its 'jitret', B: callstatus); the caller goes on in tier 1, at CALLST from its 'jit_entry' */
 JIT_STENCIL(tr_pushmm) {
   ci->u2.nres = (int)JIT_U32(CALLST);
   if (!JIT_MUTATED("t2.mm.count")) L->nCcalls++;
-  TR_PUSH(1 + 1)
+  TR_PUSH(JIT_U32(B))
   JIT_NEXT();
 }
 JIT_STENCIL(tr_pop) {
