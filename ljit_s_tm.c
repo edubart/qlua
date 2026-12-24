@@ -322,12 +322,15 @@ JIT_STENCIL(ipnext_##k) {  \
   if (jit_likely(ttistable(rb)) || JIT_MUTATED("t2.ip.table")) {  \
     Table *h = hvalue(rb);  \
     lua_Unsigned u = l_castS2U(I(k));  \
-    TValue v;  \
-    lu_byte tag;  \
-    if (jit_likely(u < h->asize) && jit_likely(!tagisempty(*getArrTag(h, u))))  \
-      JIT_NEXT();  \
-    T2_KEEP(tag = luaH_getint(h, l_castU2S(u + 1u), &v))  \
-    if (tagisempty(tag) ||  \
+    const TValue *v = NULL;  \
+    if (jit_likely(u < h->asize)) {  \
+      if (jit_likely(!tagisempty(*getArrTag(h, u)))) JIT_NEXT();  \
+    }  \
+    else if (!isdummy(h)) {  \
+      T_COLDREGS();  \
+      v = t_hgetint(h, l_castU2S(u + 1u));  \
+    }  \
+    if (v == NULL || isempty(v) ||  \
         JIT_MUTATED("t2.ip.hash")) {  \
       StkId ra = JIT_RA;  \
       if (h->metatable != NULL && !(h->metatable->flags & (1u << TM_INDEX)) &&  \

@@ -92,7 +92,7 @@ end
 -- which destroys it: they do not use it from there on, but for tm_newt, which
 -- puts its result there.  They keep I7 (T2_KEEP, ljit_t2regs.h), but for the
 -- two that leave the region.  (Failed assertions do not return)
-local callers = { "^t2_fcall[12]_", "^tm_ipnext_", "^tm_LEN$", "^tm_newt_5_",
+local callers = { "^t2_fcall[12]_", "^tm_LEN$", "^tm_newt_5_",
                   "^tr_deopt$", "^t2_probe$" }
 local function hasi5 (name)
   name = name:gsub("^t2_fcvt_%d", ""):gsub("^(tm_%a[gs]etf)_%d", "%1")
