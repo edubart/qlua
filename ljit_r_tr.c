@@ -66,6 +66,8 @@
 #include "ljit_t2.h"
 
 LUAI_FUNC int luaJ_ipairs (lua_State *L);  /* lbaselib.c */
+LUAI_FUNC int luaJ_pairs (lua_State *L);
+LUAI_FUNC int luaJ_next (lua_State *L);
 LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
 
 
@@ -535,6 +537,29 @@ static void seenfns (TR *R, int pc) {
       addfn(R, (Proto *)(uintptr_t)b->key, NULL);
 }
 
+/* the first key or value that 'next' finds in table 't', or NULL */
+static const TValue *firstof (const TValue *t, int key, TRSpec *buf) {
+  Table *h;
+  unsigned i;
+  buf->mixed = NULL;
+  if (t == NULL || !ttistable(t)) return NULL;
+  h = hvalue(t);
+  for (i = 0; i < h->asize && tagisempty(*getArrTag(h, i)); ) i++;
+  if (i < h->asize) {
+    if (key) { setivalue(&buf->v, i + 1); }
+    else farr2val(h, i, *getArrTag(h, i), &buf->v);
+    return &buf->v;
+  }
+  for (i = 0; i < sizenode(h); i++) {
+    const Node *n = gnode(h, i);
+    if (isempty(gval(n))) continue;
+    if (!key) return gval(n);
+    buf->v.value_ = keyval(n); settt_(&buf->v, keytt(n));
+    return &buf->v;
+  }
+  return NULL;
+}
+
 /* the value slot 's' probably has when 'pc' runs, or NULL ('*ty': its
    type when only that is known) */
 static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
@@ -548,6 +573,9 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
         op == OP_MMBINK) continue;
     if (op == OP_TFORPREP && (lo = tgt(R, q, JIT_HOLE_TARGET), R->ipair[lo])) {
       hi = GETARG_A(R->code[q]) + 3;  /* the variables of a loop over 'ipairs' */
+      if (R->ipair[lo] == 2 && (s == hi || s == hi + 1))
+        return firstof(specval(R, q, hi - 2, depth + 1, ty), s == hi,
+                       &R->specbuf[depth]);
       if (s == hi) { *ty = TY_INT; return NULL; }
       if (s == hi + 1) { q = lo; op = OP_TFORCALL; }
     }
@@ -610,7 +638,7 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
 }
 
 /* is the TFORCALL at 'pc' of a loop over 'ipairs'?  (And the call before it,
-   if it is here, that of 'ipairs' with one argument) */
+   if it is here, that of 'ipairs' with one argument.)  2: with 'next' */
 static int isipairs (TR *R, int pc) {
   int q, a = GETARG_A(R->code[pc]), ty;
   const TValue *v;
@@ -621,11 +649,13 @@ static int isipairs (TR *R, int pc) {
       Instruction i = R->code[--q];
       if (GET_OPCODE(i) != OP_CALL || GETARG_A(i) != a || GETARG_B(i) != 2 ||
           (v = specval(R, q, a, 0, &ty)) == NULL || !ttislcf(v) ||
-          fvalue(v) != luaJ_ipairs || findfb(R, q, a, 3) != NULL) return 0;
-      return R->ipair[q] = 1;
+          findfb(R, q, a, 3) != NULL) return 0;
+      if (fvalue(v) == luaJ_pairs) return 2 * (R->ctxof[pc] == 0);
+      return R->ipair[q] = (fvalue(v) == luaJ_ipairs);
     }
   v = frameval(R, a);
-  return v != NULL && ttislcf(v) && fvalue(v) == luaJ_ipairsaux;
+  return v == NULL || !ttislcf(v) ? 0 : fvalue(v) == luaJ_ipairsaux ? 1 :
+         2 * (fvalue(v) == luaJ_next && R->ctxof[pc] == 0);
 }
 
 /* t[k], 'k' a short string, through tables in '__index' */
@@ -713,7 +743,7 @@ static const TValue *specdef (TR *R, int pc, int depth, int *ty) {
       return arrval(t, (k != NULL && ttisinteger(k)) ? ivalue(k) : 1,
                     &R->specbuf[depth]);
     case OP_TFORCALL:  /* (of 'ipairs': the second variable) */
-      t = R->ipair[pc] ? specval(R, pc, GETARG_A(i) + 1, depth, &d) : NULL;
+      t = R->ipair[pc] == 1 ? specval(R, pc, GETARG_A(i) + 1, depth, &d) : NULL;
       return arrval(t, 1, &R->specbuf[depth]);
     case OP_LOADI: case OP_LEN: *ty = TY_INT; return NULL;
     case OP_LOADF: *ty = TY_FLT; return NULL;
@@ -838,7 +868,7 @@ static int desttype (TR *R, int pc, int a) {
 enum { P_BRIDGE, P_TM, P_ARITH, P_UNM, P_CMP, P_MOVE, P_LOADN, P_GET, P_SET,
        P_GETFIELD, P_SETFIELD, P_GETUPV, P_SETUPV, P_FORLOOP, P_MATH,
        P_JMP, P_INLINE, P_RET, P_COLD, P_ASSERT, P_GETGLOB,
-       P_MIXMM, P_IPAIRS, P_IPCALL, P_CLOSE, P_NEWT, P_FORPREP };
+       P_MIXMM, P_IPAIRS, P_IPCALL, P_CLOSE, P_NEWT, P_FORPREP, P_PAIRS };
 
 /* the stencil of a name, by a format with %c, %s and %d (of -9 to 99) only:
    'vsnprintf' took a tenth of the time to compile a region */
@@ -1101,7 +1131,8 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
   if (R->retto[pc] >= 0) return P_RET;
   if (R->inl[pc]) return P_INLINE;
   if (R->cold[pc]) return P_COLD;
-  if (R->ipair[pc]) return op == OP_CALL ? P_IPCALL : P_IPAIRS;
+  if (R->ipair[pc])
+    return op == OP_CALL ? P_IPCALL : R->ipair[pc] == 2 ? P_PAIRS : P_IPAIRS;
   switch (op) {
     case OP_UNM:
       xt = type(R, pc, GETARG_B(i));
@@ -4130,6 +4161,36 @@ static int lowipairs (TR *R, int pc) {
   return R->mode != M_EMIT || jump(R, rb);
 }
 
+/* 'next' as the iterator: key and value go to the slots.  The last node is
+   remembered in the site's cache */
+static int lowpairs (TR *R, int pc) {
+  int a = GETARG_A(R->code[pc]), k = a + 3, s, t, it;
+  int body = tgt(R, pc + 1, JIT_HOLE_TARGET);
+  Ref w = newexit(R, EX_GUARD, pc, pc, a, 3), x1, re, rb;
+  if (R->mode == M_MARK) R->gain += 4 * R->w;
+  if (!chkcfn(R, a, luaJ_next, w) || !builtinroom(R, pc, a + 6, w) ||
+      !flush1(R, k) || !killslots(R, k, k + 2) || (s = memof(R, a + 1)) < 0)
+    return 0;
+  if (!hasfact(R, ROOM(R), t = layoutof(R, 0, R, LY_CCALLS))) {
+    if (R->mode == M_EMIT && !exititem(R, newitem(R, JIT_ST_tr_ccalls), w))
+      return 0;
+    newfact(R, ROOM(R), t);
+  }
+  x1 = newslow(R, pc, 0);
+  R->cur[k] = R->cur[k + 1] = 0;
+  if (!branch(R, pc + 2, 0, &re)) return 0;
+  if (R->mode == M_EMIT) {
+    if (!exititem(R, it = slotitem(R, JIT_ST_tm_pnext, k), w)) return 0;
+    R->items[it].rb = (uint32_t)s * sizeof(StackValue);
+    R->items[it].pc0 = luaJ_t1hole(R->L, CT(R, pc)->p, pc, JIT_HOLE_NCACHE);
+    R->items[it].x1 = x1;
+    R->items[it].target = re;
+    R->items[it].cont = ref(K_ITEM, it + 1);
+    if (!poll(R, body)) return 0;
+  }
+  return branch(R, body, 0, &rb) && (R->mode != M_EMIT || jump(R, rb));
+}
+
 /* CLOSE with nothing to close, as after a loop over 'ipairs' */
 static int lowclose (TR *R, int pc) {
   Ref w = newexit(R, EX_GUARD, pc, pc, CT(R, pc)->off, 3);
@@ -4296,6 +4357,7 @@ static int lower (TR *R, int n) {
     case P_MIXMM: return lowmixmm(R, pc);
     case P_ASSERT: return lowassert(R, pc);
     case P_IPAIRS: return lowipairs(R, pc);
+    case P_PAIRS: return lowpairs(R, pc);
     case P_IPCALL: return lowipcall(R, pc);
     case P_CLOSE: return lowclose(R, pc);
     case P_GETGLOB: return lowgetglob(R, pc);
