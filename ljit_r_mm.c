@@ -224,10 +224,7 @@ uintptr_t luaJ_h_mmslow (lua_State *L, CallInfo *ci, StkId base, void *cont) {
   if (nci != NULL)
     { JIT_CONTINUE((JitCont)ci_func(nci)->p->jit_entry, luaJ_h_mmslow,
                    nci, nci->func.p + 1, NULL); }
-  if (l_unlikely(ci->u.l.trap)) {  /* 'Protect' */
-    if (L->hookmask == 0) ci->u.l.trap = 0;
-    else return (uintptr_t)ci | J_INTERP;
-  }
+  if (luaJ_trapped(L, ci)) return (uintptr_t)ci | J_INTERP;  /* 'Protect' */
   { JIT_CONTINUE((JitCont)cont, luaJ_h_mmslow, ci, ci->func.p + 1, NULL); }
 }
 

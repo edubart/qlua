@@ -164,12 +164,8 @@ uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
   /* 'updatetrap' (lvm.c OP_CALL); with hooks, the interpreter goes on at
      the next instruction (savedpc, set by the CALL: J_INTERP as the exit
      stub X1 would do) */
-  if (l_unlikely(ci->u.l.trap) && !luaJ_mutated("t1.call.cpoll")) {
-    if (L->hookmask == 0)
-      ci->u.l.trap = 0;
-    else
-      return (uintptr_t)ci | J_INTERP;
-  }
+  if (!luaJ_mutated("t1.call.cpoll") && luaJ_trapped(L, ci))
+    return (uintptr_t)ci | J_INTERP;
   /* POST takes the callee's base: R[A] + 1 (see CALL__post) */
   base = restorestack(L, ra_) + 1;
   { JIT_CONTINUE(k, luaJ_h_callslow, ci, base, NULL, 0, NULL); }
@@ -191,6 +187,7 @@ uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
   int k = ck >> 8;  /* k */
   int n;
   StkId res;
+  JitCont r;
   /* delta is virtual 'func' - real 'func' (vararg functions) */
   int delta = (nparams1) ? ci->u.l.nextraargs + nparams1 : 0;
   if (k) {
@@ -209,32 +206,29 @@ uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
   ci->func.p -= delta;  /* restore 'func' (if vararg) */
   if (n == 1 && !L->hookmask &&  /* the usual case of the rest, inline */
       (ci->callstatus & (CIST_NRESULTS | CIST_FRESH)) == 1 + 1) {
-    JitCont r = (JitCont)ci->previous->u.l.jitret;
     res = ci->func.p;
     setobjs2s(L, res, L->top.p - 1);
-    L->top.p = base = res + 1;
-    L->ci = ci = ci->previous;
-    if (r != NULL)
-      { JIT_CONTINUE(r, luaJ_h_tailslow, ci, base, NULL, 0, 0); }
-    return (uintptr_t)ci | J_CONT;
+    L->top.p = res + 1;
+    L->ci = ci->previous;
   }
-  luaD_poscall(L, ci, n);  /* finish caller */
-  res = ci->func.p;  /* where its results went */
-  if (ci->callstatus & CIST_FRESH)
-    return (uintptr_t)ci | J_DONE;  /* end of this driver's frame */
+  else {
+    luaD_poscall(L, ci, n);  /* finish caller */
+    res = ci->func.p;  /* where its results went */
+    if (ci->callstatus & CIST_FRESH)
+      return (uintptr_t)ci | J_DONE;  /* end of this driver's frame */
+    if (l_unlikely(L->hookmask) &&  /* 'updatetrap': interpreter goes on */
+        !luaJ_mutated("t1.tail.hook")) {  /* cases/call_tail_hook.lua */
+      luaJ_mmreturned(L, ci->previous);
+      return (uintptr_t)ci->previous | J_CONT;
+    }
+  }
+  /* JIT_RETURNTO */
   ci = ci->previous;
-  if (l_unlikely(L->hookmask) &&  /* 'updatetrap': interpreter goes on */
-      !luaJ_mutated("t1.tail.hook")) {  /* cases/call_tail_hook.lua */
-    luaJ_mmreturned(L, ci);
-    return (uintptr_t)ci | J_CONT;
-  }
-  else {  /* JIT_RETURNTO */
-    JitCont r = (JitCont)ci->u.l.jitret;
-    base = res + 1;  /* POST takes the result slot + 1 (CALL__post) */
-    if (r != NULL)  /* compiled caller: after its CALL */
-      { JIT_CONTINUE(r, luaJ_h_tailslow, ci, base, NULL, 0, 0); }
-    return (uintptr_t)ci | J_CONT;  /* interpreted caller */
-  }
+  r = (JitCont)ci->u.l.jitret;
+  base = res + 1;  /* POST takes the result slot + 1 (CALL__post) */
+  if (r != NULL)  /* compiled caller: after its CALL */
+    { JIT_CONTINUE(r, luaJ_h_tailslow, ci, base, NULL, 0, 0); }
+  return (uintptr_t)ci | J_CONT;  /* interpreted caller */
 }
 
 
