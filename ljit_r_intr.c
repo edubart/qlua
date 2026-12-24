@@ -111,6 +111,9 @@ static const struct { const char *name; int st; } mathintr[] = {
   {"floor", JIT_ST_CALL__mfloor}, {"ceil", JIT_ST_CALL__mceil},
   {"abs", JIT_ST_CALL__mabs}, {"sqrt", JIT_ST_CALL__msqrt},
   {"type", JIT_ST_CALL__itype},
+  {"sin", JIT_ST_CALL__msin}, {"cos", JIT_ST_CALL__mcos},
+  {"asin", JIT_ST_CALL__masin}, {"atan", JIT_ST_CALL__matan},
+  {"exp", JIT_ST_CALL__mexp}, {"log", JIT_ST_CALL__mlog},
 };
 #define NMATHINTR	(int)(sizeof(mathintr) / sizeof(mathintr[0]))
 
