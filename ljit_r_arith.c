@@ -30,16 +30,6 @@
 #include "lvm.h"
 
 
-/* helpers called by the stencils (ljit_s_arith.c) */
-LUAJ_HELPER lua_Number luaJ_h_numpow (lua_State *L, lua_Number a,
-                                      lua_Number b);
-LUAJ_HELPER lua_Number luaJ_h_numidiv (lua_State *L, lua_Number a,
-                                       lua_Number b);
-LUAJ_HELPER lua_Number luaJ_h_nummod (lua_Number a, lua_Number b);
-typedef struct JitI2 { lua_Integer v; lua_Integer ok; } JitI2;
-LUAJ_HELPER JitI2 luaJ_h_flt2int (lua_Number n);
-
-
 /* float exponentiation, as the interpreter does it */
 lua_Number luaJ_h_numpow (lua_State *L, lua_Number a, lua_Number b) {
   return luai_numpow(L, a, b);

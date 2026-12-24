@@ -157,12 +157,6 @@ static char *fixed (char *e, lua_Number n, int k) {
 LUAI_DDEC(const luaL_Reg *const luaJ_mathlib;)
 LUAI_DDEC(const luaL_Reg *const luaJ_strlib;)
 LUAI_DDEC(const luaL_Reg *const luaJ_tablib;)
-LUAI_FUNC int luaJ_setmetatable (lua_State *L);  /* lbaselib.c */
-LUAI_FUNC int luaJ_type (lua_State *L);
-LUAI_FUNC int luaJ_assert (lua_State *L);
-LUAI_FUNC int luaJ_ipairs (lua_State *L);
-LUAI_FUNC int luaJ_ipairsaux (lua_State *L);
-LUAI_FUNC int luaJ_tostring (lua_State *L);
 
 /* 'res' = integer argument 'i' (from 0), or 'def' if absent */
 #define optint(p,i,def,res)  \

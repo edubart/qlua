@@ -562,7 +562,6 @@ JIT_STENCIL(bsetm_##t) {  \
 ** nset: a field of such a table, which has the key at the node of hole B, no
 ** metatable, and needs no barrier: it is new, and no collection runs in between.
 */
-LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl);
 #define TM_FDEAD(k,n)  \
 	if ((n) >= (k)) __asm__("# F" #n : "=" JIT_FREG(F(n)));
 #define NEWT(k)  \

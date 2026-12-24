@@ -33,10 +33,6 @@
 #include "ljit_t2.h"
 
 
-LUAJ_HELPER void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r)
-                                  LUAJ_COLD;
-
-
 /*
 ** {======================================================
 ** Candidates (tier-1 compile time)
@@ -240,10 +236,6 @@ void luaJ_costprint (void) {  /* pieces, bytes, ns of tier 1, then tier 2 */
 
 /* the virtual table 'd' gets real, in slot 'ra': as a copy of its constructor's
    template, or step by step */
-LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
-                                  unsigned na);
-LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl);
-LUAJ_HELPER void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl);
 void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl) {
   VTpl *d = (VTpl *)tpl;
   StkId top = L->top.p;
@@ -288,8 +280,6 @@ void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl) {
 }
 
 /* a collection step before the instruction at 'pc' - 1 of 'ci' */
-LUAJ_HELPER void luaJ_h_gcstep (lua_State *L, CallInfo *ci,
-                                const Instruction *pc, int top);
 void luaJ_h_gcstep (lua_State *L, CallInfo *ci, const Instruction *pc, int top) {
   ptrdiff_t old = savestack(L, L->top.p);
   ci->u.l.savedpc = pc;
@@ -302,8 +292,6 @@ void luaJ_h_gcstep (lua_State *L, CallInfo *ci, const Instruction *pc, int top) 
    base of 'ci' on (far below LUAI_MAXSTACK; 'room'), and with bit 0 the
    CallInfo of a builtin, which stock Lua would make now, and tier 1 may not
    ('builtinroom') */
-LUAJ_HELPER void luaJ_h_moreroom (lua_State *L, CallInfo *ci,
-                                  const Instruction *pc, int top, int need);
 void luaJ_h_moreroom (lua_State *L, CallInfo *ci, const Instruction *pc,
                       int top, int need) {
   ptrdiff_t old = savestack(L, L->top.p);

@@ -31,17 +31,6 @@
 #include "ljit_emit.h"
 
 
-/* prototypes of the helpers declared in ljit_s_load.c */
-LUAJ_HELPER int luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
-                                unsigned int bx);
-LUAJ_HELPER void luaJ_h_concat (lua_State *L, CallInfo *ci, StkId ra,
-                                unsigned int n);
-LUAJ_HELPER void luaJ_h_close (lua_State *L, CallInfo *ci, StkId ra);
-LUAJ_HELPER void luaJ_h_tbc (lua_State *L, CallInfo *ci, StkId ra);
-LUAJ_HELPER l_noret luaJ_h_errnnil (lua_State *L, CallInfo *ci,
-                                    unsigned int bx) LUAJ_COLD;
-
-
 /*
 ** OP_CLOSURE: 'halfProtect(pushclosure(...))' + 'checkGC(L, ra + 1)'
 ** (lvm.c).  The stencil already set savedpc; it reloads base and, when
