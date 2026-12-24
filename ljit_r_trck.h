@@ -386,6 +386,30 @@ static void ckkeptis (TR *R, Val *L, const State *d, int k) {
       v->op ? vint((lua_Integer)v->c) : ckfixed(L, d, v->c));
 }
 
+/* the upvalue that the instruction of an inlined function reads */
+static Val ckupvof (Ck *K, const CkSt *S) {
+  TR *R = K->R;
+  Val f = S->L[0][CT(R, K->pc)->off - 1];
+  const Layout *y = ckhas(K, S, f, LY_IS);
+  return ckupv(y ? ckclosure(y->key) : f, (uint32_t)GETARG_B(R->code[K->pc]));
+}
+/* a pseudo-slot ('ckupslot') and a kept slot may both have the number that this
+   GETUPVAL loads: one name for it */
+static void cksameup (Ck *K, CkSt *S) {
+  TR *R = K->R;
+  int i, s;
+  Val v, x;
+  if (GET_OPCODE(R->code[K->pc]) != OP_GETUPVAL || !R->ctxof[K->pc] || !R->nkept ||
+      isself(R, K->pc, IN(R, K->n), R->nodes[K->n].facts) ||
+      (s = ckupslot(K, GETARG_B(R->code[K->pc]))) == 0) return;
+  v = S->L[0][s]; x = ckupvof(K, S);
+  if (v == x) return;
+  if ((i = vtype(S, v)) != TY_UNK) know(K, S, x, i, 0);
+  for (i = 0; i < NVAL; i++) if (S->L[0][i] == v) S->L[0][i] = x;
+  for (i = 0; i < 256; i++) if (S->mem[i] == v) S->mem[i] = x;
+  for (i = 0; i < RF0 + 8; i++) if (S->reg[i] == v) S->reg[i] = x;
+}
+
 /* 'notab': the place of this store to an item had no table.  (SETLIST fills a
    table that is as young as this turn: none of theirs) */
 static void ckkept (Ck *K, const CkSt *S, const Val *B, Val *A, int notab) {
@@ -399,10 +423,8 @@ static void ckkept (Ck *K, const CkSt *S, const Val *B, Val *A, int notab) {
   const void *key = (op == OP_GETFIELD || op == OP_GETTABUP || SETSFIELD(i))
                     ? fieldkey(CT(R, K->pc)->p, i) : NULL;
   if (R->nkept == 0) return;
-  if (plain && up && (A[a] == vnew(K->pc, a) ||  /* (numbers: 'ckupslot') */
-      (op == OP_GETUPVAL && desttype(R, K->pc, a) % TY_TAB == 0))) {
-    const Layout *y = ckhas(K, S, B[CT(R, K->pc)->off - 1], LY_IS);
-    Val x = ckupv(y ? ckclosure(y->key) : B[CT(R, K->pc)->off - 1], (uint32_t)GETARG_B(i));
+  if (plain && up && (op == OP_GETUPVAL || A[a] == vnew(K->pc, a))) {
+    Val x = ckupvof(K, S);
     A[a] = (op == OP_GETUPVAL) ? x : ckload(key, x, 0);
   }
   else if (plain && plan != P_BRIDGE && A[a] == vnew(K->pc, a) &&
@@ -2203,6 +2225,7 @@ static void ckregion (TR *R) {
       ckclaims(K, &S, n, S.L[0], 1);
       if (S.dead) continue;  /* one value (a slot's and its upvalue's) with two
                                 types: no way leads here ('know') */
+      cksameup(K, &S);
       for (s = 0; s < 2; s++) {
         ckstep(K, S.L[0], S.L[s + 1], s); ckhome(K, S.L[s + 1]); ckkept(K, &S, S.L[0], S.L[s + 1], 0);
       }
