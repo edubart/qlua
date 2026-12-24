@@ -424,6 +424,8 @@ typedef struct TR {
   State *cur;                     /* [ns] */
   signed char *creg;              /* [ns] register of cur (EMIT) */
   Facts *facts;                   /* [ns] now */
+  Facts *looked;                  /* [ns] found out somewhere */
+  Facts *gone;                    /* [vn] taken away at the instruction */
   Layout layout[MAXFACTS]; int nlayout;
   Facts itemf;                    /* those with LY_ITEM */
   Given given[MAXGIVEN]; int ngiven;
@@ -2119,6 +2121,7 @@ static void merge (TR *R, int m, const State *s) {
 /* forget the facts 'f' about any slot */
 static void forget (TR *R, Facts f) {
   int s;
+  R->gone[R->pc] |= f;
   for (s = 0; f && s < R->ns; s++) R->facts[s] &= ~f;
 }
 
@@ -2554,38 +2557,43 @@ static int turns (TR *R, int tpc) {
 /* (ANALYZE) at the end of a turn: what to give to node 'm' from now on */
 static void giveto (TR *R, int m) {
   int s, k, p, w0, w1, pc = R->nodes[m].pc, lo = pc, end = outerpc(R, R->pc);
-  int first = 1;
   char wr[256];  /* written in the loop: another value in each turn */
-  Facts f;
-  for (k = 0; k < R->ngiven; k++) {
-    Given *g = &R->given[k];
-    if (g->pc != pc || g->on == 0 || (hasfact(R, g->s, g->f) &&
-                                  (g->c == g->f || hasfact(R, ROOM(R), g->c)))) continue;
-    if (g->on > 0) R->again = 1;
-    g->on = hasfact(R, g->s, g->f) ? g->on : 0;  /* the loop takes it away */
-    g->c = g->f;  /* (or only the fact of its class) */
-    memset(R->want, 0, (size_t)R->maxvn * sizeof(Facts));  /* (see 'lacks') */
-  }
+  Facts f, gone = 0;  /* what some instruction in it takes away */
+  Facts some = ~(Facts)0;  /* also what only some of its ways look up: until
+                              one check failed, for there may be many */
   if (GET_OPCODE(R->code[pc]) == OP_TFORCALL)
     lo = tgt(R, end = pc + 1, JIT_HOLE_TARGET);
-  for (s = 0; s < R->nr + R->p->sizeupvalues; s++) {
-    if ((f = R->facts[s] & ~R->nodes[m].facts[s]) == 0) continue;
-    for (; first; first = 0) {
-      memset(wr, 0, sizeof(wr));
-      for (p = R->h; p < R->vn; p++) {
-        int o = inr(R, p) ? outerpc(R, p) : -1;
-        if (o < lo || o > end) continue;
-        wrslots(R, p, &w0, &w1);
-        for (; w0 < w1 && w0 < 256; w0++) wr[w0 & 255] = 1;
-      }
+  memset(wr, 0, sizeof(wr));
+  for (p = R->h; p < R->vn; p++) {
+    int o = inr(R, p) ? outerpc(R, p) : -1;
+    if (o < lo || o > end) continue;
+    gone |= R->gone[p];
+    if (findfb(R, p, GETARG_A(R->code[p]), 8) != NULL) some = 0;
+    wrslots(R, p, &w0, &w1);
+    for (; w0 < w1 && w0 < 256; w0++) wr[w0 & 255] = 1;
+  }
+  for (k = 0; k < R->ngiven; k++) {
+    Given *g = &R->given[k];
+    int has = hasfact(R, g->s, g->f);
+    if (g->pc != pc || g->on == 0 || (g->on < 0 && !(FACT(g->f) & gone)) ||
+        (has && (g->c == g->f || hasfact(R, ROOM(R), g->c)))) continue;
+    if (g->on > 0) {
+      R->again = 1;
+      memset(R->want, 0, (size_t)R->maxvn * sizeof(Facts));  /* (see 'lacks') */
     }
+    if (!has) g->on = 0;  /* the loop takes it away */
+    g->c = g->f;  /* (or only the fact of its class) */
+  }
+  for (s = 0; s < R->nr + R->p->sizeupvalues; s++) {
     if (s < R->nr && (s > 255 || wr[s])) continue;
+    f = ((R->looked[s] & some & ~gone) | R->facts[s]) & ~R->nodes[m].facts[s];
     for (; f; f &= f - 1) {
       int i = __builtin_ctzll(f);
       const Layout *y = &R->layout[i];
       const Table *mt = NULL;
-      if (!(y->ty == LY_GLOBAL ? y->nc == 0 && y->key2 != NULL : y->ty == LY_METHOD ?
-            y->nc == 0 : ISTYPED(y) && y->pc >= 0 && s < R->nr) ||
+      int at = y->pc < 0 ? -1 : outerpc(R, y->pc);
+      if (at < lo || at > end || !(y->ty == LY_GLOBAL ? y->nc == 0 && y->key2 != NULL :
+            y->ty == LY_METHOD ? y->nc == 0 : ISTYPED(y) && s < R->nr) ||
           findfb(R, y->pc, GETARG_A(R->code[y->pc]), 8) != NULL ||
           (y->ty == LY_METHOD &&
            (mt = classof(R, y->pc, GETARG_B(R->code[y->pc]))) == NULL)) continue;
@@ -2595,6 +2603,7 @@ static void giveto (TR *R, int m) {
         Given *g = &R->given[R->ngiven++];
         g->pc = pc; g->lo = lo; g->end = end; g->s = s; g->f = i; g->on = -1;
         g->c = mt ? layoutcl(R, 0, y->key, mt, LY_CLASS, y->cl) : i;
+        if (FACT(g->c) & gone & ~R->facts[ROOM(R)] & ~FACT(i)) g->c = i;
       }
     }
   }
@@ -3155,6 +3164,8 @@ static int bridge (TR *R, int pc) {
     if (!flush1(R, s)) return 0;
   memset(R->cur, 0, (size_t)R->ns * sizeof(State));
   if (!luaJ_mutated("t2.fact.bridge")) nofacts(R);
+  if (GET_OPCODE(i) < OP_RETURN || GET_OPCODE(i) > OP_RETURN1)
+    R->gone[pc] = ~(Facts)0;  /* (a loop does not go on after a return) */
   if (q != NULL) newfact(R, ROOM(R), layoutof(R, 0, NULL, LY_CI));
   if (R->mode == M_MARK) R->bridges += R->w;
   if (R->mode == M_EMIT) {
@@ -3262,7 +3273,7 @@ static void keyset (TR *R, const void *k, int had) {
     if (had && ISTYPED(y) && (y->key != k || luaJ_mutated("t2.fact.field")))
       keep |= FACT(i);
   }
-  for (i = 0; i < R->ns; i++) R->facts[i] &= keep;
+  forget(R, (FACT(R->nlayout) - 1) & ~keep);
 }
 
 /* a register-preserving copy of tier 1's code, or the bridge.  (An upvalue
@@ -3564,6 +3575,7 @@ static int layoutcl (TR *R, uint32_t nc, const void *key, const void *key2,
 /* fact 'i' was checked for the value of slot 's' (and its copies) */
 static void newfact (TR *R, int s, int i) {
   int k;
+  if (R->mode == M_ANALYZE) R->looked[s] |= FACT(i);
   for (k = 0; k < R->ns && i < MAXFACTS; k++)
     if (srcof(R, k) == s) R->facts[k] |= (Facts)1 << i;
 }
@@ -6722,6 +6734,7 @@ static int plans (TR *R) {
   short (*wr)[2];
   R->nlayout = R->narr = R->cend = R->nkept = R->ngiven = 0; R->itemf = 0;
   memset(R->keep, 0, (size_t)R->maxvn); memset(R->keepend, 0, (size_t)R->maxvn);
+  memset(R->gone, 0, (size_t)R->maxvn * sizeof(Facts));
   memset(R->want, 0, (size_t)R->maxvn * sizeof(Facts));
   R->weight = (unsigned *)tmem(R, nb * sizeof(unsigned));
   if (R->weight == NULL) return 0;
@@ -6758,6 +6771,7 @@ static int plans (TR *R) {
   R->cur = (State *)tmem(R, (size_t)R->ns * sizeof(State));
   R->tmpw = (unsigned char *)tmem(R, (size_t)R->ns);
   R->facts = (Facts *)tmem(R, (size_t)R->ns * sizeof(Facts));
+  R->looked = (Facts *)tmem(R, (size_t)R->ns * sizeof(Facts));
   R->creg = (signed char *)tmem(R, (size_t)R->ns);
   if (R->why != NULL) return 0;
   ant(R);
@@ -6837,6 +6851,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->lend = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
   R->lhead = (int *)tmem(R, (size_t)R->maxvn * sizeof(int));
   R->want = (Facts *)tmem(R, (size_t)R->maxvn * sizeof(Facts));
+  R->gone = (Facts *)tmem(R, (size_t)R->maxvn * sizeof(Facts));
   for (pc = 1; pc < NBUILTIN; pc++)
     R->fns[pc] = luaJ_libfn(builtins[pc].lib, builtins[pc].name);
   R->nctx = 1;
