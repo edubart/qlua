@@ -224,10 +224,6 @@ LUAI_FUNC int luaJ_random (lua_State *L);  /* lmathlib.c */
     else if (ok(p, ttisinteger(s2v(a + (i))))) (res) = ivalue(s2v(a + (i)));  \
     else return REFUSE; }
 
-/* what 'luaL_len' leaves at the top */
-#define deadlen(len)  \
-  { if (!luaJ_mutated("t1.lib.dead.len")) setivalue(s2v(L->top.p), len); }
-
 
 /*
 ** 'luaS_newlstr', or NULL when there is no memory at once: the emergency
@@ -321,32 +317,6 @@ static Table *rawtable (StkId a, int n) {
 }
 
 
-/* table.unpack (t [, i [, j]]) */
-static int f_unpack (lua_State *L, StkId a, int n) {
-  lua_Integer i, e, len;
-  StkId p = L->top.p;
-  Table *t = rawtable(a, n);
-  if (t == NULL) return REFUSE;
-  len = l_castU2S(luaH_getn(L, t));
-  optint("unpack.i", 1, 1, i);
-  optint("unpack.j", 2, len, e);
-  if (i <= e && !ok("unpack.stack", l_castS2U(e) - l_castS2U(i) <
-                    (lua_Unsigned)(L->stack_last.p - p) - 1))
-    return REFUSE;  /* needs more stack */
-  deadlen(len);
-  if (i > e) return 0;
-  n = cast_int(e - i) + 1;
-  for (; p < L->top.p + n; p++) {
-    lu_byte tag;
-    luaH_fastgeti(t, i, s2v(p), tag);
-    if (tagisempty(tag)) setnilvalue(s2v(p));
-    i = l_castU2S(l_castS2U(i) + 1u);  /* 'j' may be the last integer */
-  }
-  L->top.p = p;
-  return n;
-}
-
-
 /*
 ** table.remove (t [, pos]) and table.insert (t, [pos,] v), sequences in
 ** the array part.  Moving values inside a table needs no barrier: it
@@ -394,7 +364,8 @@ static int insertat (lua_State *L, StkId a, int n, int grow) {
     pos = l_castS2U(p) - 1u;
     if (!ok("insert.range", pos <= e)) return REFUSE;
   }
-  deadlen(l_castU2S(e));
+  if (!luaJ_mutated("t1.lib.dead.len"))  /* (what 'luaL_len' leaves) */
+    setivalue(s2v(L->top.p), l_castU2S(e));
   if (pos < e) {
     if (!luaJ_mutated("t1.lib.dead.moved")) {  /* the last value moved */
       arr2obj(t, pos, s2v(L->top.p));
@@ -483,6 +454,18 @@ static int f_setmetatable (lua_State *L, StkId a, int n) {
 }
 
 
+/* rawset (t, k, v) of a key that is there, or whose place is free ('luaH_pset',
+   which sees to the cache of absent metamethods) */
+static int f_rawset (lua_State *L, StkId a, int n) {
+  if (!ok("rawset.n", n == 3) || !ok("rawset.table", ttistable(s2v(a))) ||
+      luaH_pset(hvalue(s2v(a)), s2v(a + 1), s2v(a + 2)) != HOK) return REFUSE;
+  if (!luaJ_mutated("t1.lib.rawset.barrier"))
+    luaC_barrierback(L, gcvalue(s2v(a)), s2v(a + 2));
+  L->top.p -= 2;  /* the result is the first argument */
+  return 1;
+}
+
+
 /* ipairs (x) */
 static int f_ipairs (lua_State *L, StkId a, int n) {
   if (!ok("ipairs.n", n >= 1)) return REFUSE;
@@ -508,24 +491,6 @@ l_sinline lua_Integer startpos (lua_Integer i, lua_Integer l) {
 }
 l_sinline lua_Integer endpos (lua_Integer j, lua_Integer l) {
   return (j > l) ? l : (j >= 0) ? j : (j < -l) ? 0 : l + j + 1;
-}
-
-/* string.byte (s [, i [, j]]) */
-static int f_byte (lua_State *L, StkId a, int n) {
-  lua_Integer i, j;
-  size_t l;
-  const char *s = strarg(a, n, &l);
-  if (s == NULL) return REFUSE;
-  optint("byte.i", 1, 1, i);
-  optint("byte.j", 2, i, j);
-  i = startpos(i, (lua_Integer)l);
-  j = endpos(j, (lua_Integer)l);
-  if (i > j) return 0;
-  if (!ok("byte.many", j - i < LUA_MINSTACK)) return REFUSE;
-  n = cast_int(j - i) + 1;
-  for (; i <= j; i++, L->top.p++)
-    setivalue(s2v(L->top.p), cast_uchar(s[i - 1]));
-  return n;
 }
 
 /* string.char (...) */
@@ -770,16 +735,16 @@ static int f_tostring (lua_State *L, StkId a, int n) {
 /* 'kind': see 'luaJ_libkeep' */
 static const struct { char lib; const char *name; JitLibFn f; int kind; }
 fasts[] = {
-  {'t', "unpack", f_unpack, 0}, {'t', "remove", f_remove, 3},
+  {'t', "remove", f_remove, 3},
   {'t', "insert", f_insert, 2}, {'t', "move", f_move, 3},
   {'m', "min", f_min, 1}, {'m', "max", f_max, 1},
-  {'s', "byte", f_byte, 0}, {'s', "char", f_char, 1},
+  {'s', "char", f_char, 1},
   {'s', "find", f_find, 12}, {'s', "rep", f_rep, 1},
   {'s', "reverse", f_reverse, 1},
   {'s', "lower", f_lower, 1}, {'s', "upper", f_upper, 1},
   {'s', "format", f_format, 1},
   {'b', "setmetatable", f_setmetatable, 0}, {'b', "ipairs", f_ipairs, 0},
-  {'b', "tostring", f_tostring, 1},
+  {'b', "rawset", f_rawset, 0}, {'b', "tostring", f_tostring, 1},
 };
 
 

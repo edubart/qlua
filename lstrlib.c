@@ -182,7 +182,6 @@ static int str_byte (lua_State *L) {
 
 
 #if defined(LUA_USE_JIT)  /* the JIT computes it inline (ljit_s_call.c) */
-LUAI_FUNC int luaJ_str_byte (lua_State *L) __attribute__((alias("str_byte")));
 #endif
 
 

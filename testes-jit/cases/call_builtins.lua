@@ -202,6 +202,7 @@ do
   print()
   print(pcall(f, 3, t, nil)) print(pcall(f, 3, t, 0/0)) print(pcall(f, 3, "s", 1)) print(pcall(f, 3, 7, 1))
   print(pcall(set, "s", "x", 1)) print(pcall(set, nil, 1, 1)) print(pcall(set, t, nil, 1))
+  print(rawset(t, "x", 1, 2) == t, t.x, pcall(function (...) rawset(t, 1, 1) rawset(t, ...) end, 1))
   -- '__index' comes and goes, after it was found absent
   local m, o, hits = {}, {}, 0
   setmetatable(o, m)
