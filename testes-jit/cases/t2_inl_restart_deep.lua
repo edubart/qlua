@@ -5,6 +5,9 @@
 -- The real call's metamethod dumps the real callee frame and the loop
 -- frame, '(temporary)' slots included; caller-side misses after both
 -- inlined calls dump the loop frame.  Every value is printed.
+-- dead temporaries only show in a run without debug information, where a region
+-- stores them (no slot has a name there)
+local STRIPPED = debug.getinfo(1, "l").currentline < 0
 collectgarbage("stop")
 local function show(v)
   local t = math.type(v)
@@ -16,7 +19,7 @@ local function dump(level, tag)
   for i = 1, 250 do
     local n, v = debug.getlocal(level, i)
     if not n then break end
-    out[#out+1] = n .. "=" .. show(v)
+    if (n ~= "(temporary)" or STRIPPED) then out[#out+1] = n .. "=" .. show(v) end
   end
   print(tag, table.concat(out, " "))
 end

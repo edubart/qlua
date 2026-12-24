@@ -691,7 +691,7 @@ BK_LIB(blibc, BK_UPVC)
 #define PF_KT(k,K,t)  \
   PGN(k,K,t) NAT(k,K,t)  \
   T2_FD(PF_F,k,K,t) T2_IS(PF_GET,k,K,t) T2_IR(PF_SET,k,K,t)  \
-  PSK(k,K,t) PMM(k,K,t)
+  PSK(k,K,t) PMM(k,K,t) PSF(7,k,K,t)
 #define PF_F(k,K,t,d)	PGF(d,k,K,t) PSF(d,k,K,t)
 #define PF_GET(k,K,t,d)	PGI(d,k,K,t) PGT(d,k,K,t)
 #define PF_SET(k,K,t,d)	PSI(d,k,K,t)
@@ -699,9 +699,10 @@ BK_LIB(blibc, BK_UPVC)
 #define PF_X(k,t,d)  \
   JIT_STENCIL(xgetf_##d##_##k##_##t) { F(d) = XITEM(k, t); JIT_NEXT(); }  \
   JIT_STENCIL(xsetf_##d##_##k##_##t) { XITEM(k, t) = F(d); JIT_NEXT(); }  \
-  KSET(ksetf_##d, k, t, LUA_VNUMFLT, n = F(d))
+  KSF(d,k,t)
+#define KSF(d,k,t)	KSET(ksetf_##d, k, t, LUA_VNUMFLT, n = F(d))
 #define PF_KR(t,k)  \
-  T2_FE(PF_X,k,t) PF_KT(k,KEY(k),t) T2_IR(PF_KSET,k,t)
+  T2_FE(PF_X,k,t) KSF(7,k,t) PF_KT(k,KEY(k),t) T2_IR(PF_KSET,k,t)
 #define PF_T(t)	T2_ID(PF_KR,t) PF_KT(k,TM_KKEY,t)
 EACHI(PF_T)
 #define BK_T(t)  \

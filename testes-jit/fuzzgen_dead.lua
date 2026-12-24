@@ -3,13 +3,14 @@
 local seed = tonumber(arg[1]); math.randomseed(seed); local R = math.random
 local function pick(t) return t[R(#t)] end
 print[[collectgarbage("stop")
+local STRIPPED = debug.getinfo(1, "l").currentline < 0  -- (without names all are "(temporary)", and right)
 local abs, sin, max, floor, sqrt, fmod, assert, ceil, min = math.abs, math.sin, math.max, math.floor, math.sqrt, math.fmod, assert, math.ceil, math.min
 local function count(...) return select("#", ...) end
 local function c(x) local t = math.type(x) return t == "float" and string.format("%a", x) or t and tostring(x) or type(x) == "function" and "fn" .. (debug.getinfo(x, "S").linedefined) or type(x) == "string" and x or type(x) end
 local n = 0
 local function hook(e, l) n = n + 1; if n > 4 then debug.sethook() return end
   local r = {e, tostring(l)}
-  for k = 1, 250 do local a, b = debug.getlocal(2, k); if not a then break end r[#r + 1] = a:sub(1, 5) .. "=" .. c(b) end
+  for k = 1, 250 do local a, b = debug.getlocal(2, k); if not a then break end if STRIPPED or a ~= "(temporary)" then r[#r + 1] = a:sub(1, 5) .. "=" .. c(b) end end
   print(table.concat(r, " ")) end
 local function p9(a, b, c, d, e, f, g, h, x) return x end
 local seth = debug.sethook]]

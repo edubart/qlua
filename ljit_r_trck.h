@@ -478,8 +478,8 @@ static Val ckarr (Val v) { return vop('a', v, 0); }
 static int cklive (Ck *K, const Val *L, int pc, int s, uint32_t held) {
   TR *R = K->R;
   int k;
-  if (s >= R->nr || R->live == NULL) return 1;
-  if (s < R->nf) return !ckwas(R, L[s]) || BIT(LV(R, pc), s);
+  if (s >= R->nr) return 1;
+  if (s < R->nf) return BIT(LV(R, pc), s) != 0;
   for (k = 0; k < R->nv; k++) {
     int j = s - R->vo[k].f, n = (int)L[CNT(k)];
     if (R->vo[k].f && j >= 0 && j <= R->vo[k].n && (held >> k & 1) &&

@@ -2,6 +2,9 @@
 -- math.ceil, in registers: NaNs, the zeros, equal values, operands and results
 -- in one register or in slots, other types, and the dead slots the C functions
 -- leave ('collectgarbage("stop")': these are cleared when it runs)
+-- dead temporaries only show in functions without debug information, where a region
+-- stores them (no slot has a name there)
+local function stripped () return debug.getinfo(3, "l").currentline < 0 end
 collectgarbage("stop")
 local min, max, ceil = math.min, math.max, math.ceil
 local nan, inf = 0/0, 1/0
@@ -114,7 +117,7 @@ local D = setmetatable({}, {__add = function ()
   for i = 1, 250 do
     local n, v = debug.getlocal(2, i)
     if n == nil then break end
-    if type(v) == "number" then s[#s + 1] = i .. "=" .. fmt(v) end
+    if type(v) == "number" and (n ~= "(temporary)" or stripped()) then s[#s + 1] = i .. "=" .. fmt(v) end
   end
   print(table.concat(s, " "))
   return 0

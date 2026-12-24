@@ -10,6 +10,9 @@
 -- capturing the loop's written local, sets a local to a float, sets the
 -- callee's upvalue to a float or switches the GC mode.  Every value is
 -- printed.
+-- dead temporaries only show in a run without debug information, where a region
+-- stores them (no slot has a name there)
+local STRIPPED = debug.getinfo(1, "l").currentline < 0
 local function sq(x) return x*x+1 end
 local which, newv
 local mt = {__index = function(t, k)
@@ -85,7 +88,7 @@ for mode = 1, 4 do
   print("yield1", ok, v)
   -- the loop frame is level 2 of co (level 1: the __index function)
   local names = {}
-  for j = 1, 20 do local nm, val = debug.getlocal(co, 2, j); if not nm then break end; names[#names+1] = nm.."="..(type(val)=="number" and tostring(val) or type(val)) end
+  for j = 1, 20 do local nm, val = debug.getlocal(co, 2, j); if not nm then break end; names[#names+1] = nm.."="..(nm == "(temporary)" and not STRIPPED and "?" or type(val)=="number" and tostring(val) or type(val)) end
   print(table.concat(names, " "))
   if mode == 1 then
     -- join inc's upvalue 'base' to cap's upvalue 's' (the running loop's local)

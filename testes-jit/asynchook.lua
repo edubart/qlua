@@ -412,7 +412,8 @@ do
       local name, v = debug.getlocal(lv + 1, k)
       if not name then return table.concat(out, " ", 1, #out - skip), i end
       if name == "i" then i = v end
-      out[k] = name .. "=" .. (math.type(v) or "") .. tostring(v)
+      out[k] = name .. "=" .. (name == "(temporary)" and "?" or  -- (may be older)
+                               (math.type(v) or "") .. tostring(v))
       k = k + 1
     end
   end
