@@ -1247,7 +1247,9 @@ static int numuses (TR *R, int pc, int *u) {
       return n;
     case P_UNM: u[0] = b; return 1;
     case P_GET: u[0] = c; return op == OP_GETTABLE;
-    case P_SET: u[0] = b; return op == OP_SETTABLE;
+    case P_SET: if (!GETARG_k(i)) u[n++] = c;
+      if (op == OP_SETTABLE) u[n++] = b;
+      return n;
     case P_IPAIRS: u[0] = a + 3; return 1;
     case P_FORLOOP: u[0] = a; u[1] = a + 2; u[2] = a + 1; return 3;
     case P_MATH: while (++n < b) u[n - 1] = a + n;
@@ -1339,7 +1341,7 @@ static void ant (TR *R) {
         ADDW(n[a], o[R->nr + GETARG_B(i)] & (W_NUM | W_ARI))
       k = numuses(R, pc, u);
       for (j = 0; j < k; j++)
-        ADDW(n[u[j]], (pl == P_GET || pl == P_SET) ? W_NUM : W_NUM | W_ARI)
+        ADDW(n[u[j]], (pl == P_GET || (pl == P_SET && (GETARG_k(i) || j > 0))) ? W_NUM : W_NUM | W_ARI)
       if (pl == P_INLINE || pl == P_MATH || pl == P_ASSERT || pl == P_IPCALL ||
           pl == P_MIXMM)
         ADDW(n[a], W_FUN)
