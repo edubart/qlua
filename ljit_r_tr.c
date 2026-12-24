@@ -5486,7 +5486,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   off += va; top = off + q->maxstacksize + va;  /* ('...' may go beyond) */
   if (set && top < off + 3) top = off + 3;  /* (the arguments) */
   c = mm ? 2 - set : GETARG_C(R->code[call]);
-  if (depth > 3 || R->nctx >= TR_MAXCTX || (va && (mm || ((q->flag & PF_VATAB) && !luaJ_mutated("t2.varg.table")))) ||
+  if (depth > 3 || R->nctx >= TR_MAXCTX || (isvararg(q) && (mm || ((q->flag & PF_VATAB) && !luaJ_mutated("t2.varg.table")))) ||
       q->sizecode > 70 ||
       q->numparams > (mm && !tail ? 2 + set : GETARG_B(R->code[pc]) - 1) ||
       top > 200 || R->vn + q->sizecode + 2 > R->maxvn)
