@@ -3035,7 +3035,7 @@ static int items (TR *R, int pc, int b, int c, int check) {
 ** pseudo-slots can have the same register.
 */
 static void carry (TR *R) {
-  int e, g, s, h, d, pc, step;
+  int e, g, s, h, pc, step;
   for (s = R->h + 1; s < R->vn && !R->cend; s++) {
     Instruction i = R->code[s], j;
     if (!inr(R, s) || GET_OPCODE(i) != OP_SETTABLE || GETARG_k(i) ||
@@ -3044,11 +3044,11 @@ static void carry (TR *R) {
     j = R->code[h - 2];  /* before the FORPREP; a guess: 't2_step' checks it */
     step = GET_OPCODE(j) == OP_LOADI ? GETARG_sBx(j) : 1;
     for (g = h + 2; g < s && !R->cend; g++) {
-      j = R->code[g - 2]; d = GETARG_sC(j);
+      j = R->code[g - 2];
       if (GET_OPCODE(R->code[g]) == OP_GETTABLE && R->loop[g] == h &&
           GETARG_B(R->code[g]) == GETARG_A(i) && GET_OPCODE(j) == OP_ADDI &&
           GETARG_A(j) == GETARG_C(R->code[g]) && GETARG_B(j) == GETARG_B(i) &&
-          (d == 1 || d == -1) && d == -step &&
+          (step == 1 || step == -1) && GETARG_sC(j) == -step &&
           findfb(R, e, GETARG_A(R->code[e]) + 1, 0) == NULL) {
         R->cget = g; R->cset = s; R->cend = e;
       }
