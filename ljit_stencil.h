@@ -166,6 +166,9 @@ typedef JIT_PN uintptr_t (*JitFn) (JIT_PARAMS);
 	JIT_NOTE(".ljit.straight", jit_straight_##name, #name);  \
 	JIT_STENCIL(name)
 
+/* 'gnode(t, lmod(h, sizenode(t)))' without an extension of the index */
+#define MAINPOS(t,h)	(gnode(t, (size_t)(h) & (((size_t)1 << (t)->lsizenode) - 1)))
+
 /* continue at the next instruction (CONT) / at code hole 'h' */
 #define JIT_NEXT()	JIT_MUSTTAIL return _JIT_CONT(JIT_ARGS)
 #define JIT_GOTO(h)	JIT_MUSTTAIL return _JIT_##h(JIT_ARGS)

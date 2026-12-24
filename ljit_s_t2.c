@@ -725,7 +725,7 @@ T2_STENCIL(tr_setcl) {
   T2_NEXT(); }
 /* the node of string 'k' in table 't', or NULL */
 #define TR_FIND(n,t,k)  \
-  for (n = gnode(t, lmod(gco2ts(k)->hash, sizenode(t)));  \
+  for (n = MAINPOS(t, gco2ts(k)->hash);  \
        !(keyval(n).gc == (k) && keyisshrstr(n));  \
        n += gnext(n)) if (gnext(n) == 0) { n = NULL; break; }
 /* R[A] is a table with metatable PC1 that has no string PC0 */
@@ -741,26 +741,27 @@ T2_STENCIL(nm) {  \
   T2_NEXT(); }
 TR_OBJOF(tr_objof, JIT_vRA)
 TR_OBJOF(tr_objof_u, JIT_UPVAL()->v.p)  /* (_u: in an upvalue) */
-/* its metatable leads to the closure PC1 for this key: with '__index' in the
-   node A, K of the metatable and the key in the node BX, AX of that table (1);
-   over one more table, whose metatable has '__index' in the node B, C (2); or
-   over any number of them */
+/* its metatable, K[2], leads to the closure PC1, of the Proto K[0], for this
+   key: with '__index' (K[1]) in the node A, K of the metatable and the key in
+   the node BX, AX of that table (1); over one more table, whose metatable has
+   '__index' in the node B, C (2); or over any number of them */
 typedef uint16_t __attribute__((may_alias)) tr_u16a;
+#define TR_K(n)	((void *const *)(const void *)&JIT_DATA(KC))[n]
 #define TR_AT(n,t,o,sz,k,vt)  \
   T2_X0IF(!JIT_EQ8((t)->lsizenode, sz), "t2.class.size")  \
   n = (const Node *)((char *)(t)->node + JIT_U32(o));  \
   T2_X0IF(keyval(n).gc != (k), "t2.class.key")  \
   T2_X0IF(*(const tr_u16a *)(const void *)&(n)->u.tt_ !=  \
           ((ctb(LUA_VSHRSTR) << 8) | (vt)), "t2.class.tag")
-/* the closure expected, of the Proto K (its address may be another's by now) */
+/* the closure expected, of the Proto K[0] (its address may be another's by now) */
 #define TR_ISM(v)	((uint64_t)(uintptr_t)gcvalue(v) == JIT_U64(PC1) &&  \
-	(clLvalue(v)->p == *(Proto *const *)(const void *)&JIT_DATA(KC) ||  \
+	(clLvalue(v)->p == (Proto *)TR_K(0) ||  \
 	 JIT_MUTATED("t2.class.proto")))
 #define TR_LEADSTO(nm,parent)  \
 T2_STENCIL(nm) {  \
   GCObject *key = (GCObject *)JIT_U64(PC0);  \
-  GCObject *index = obj2gco(G(L)->tmname[TM_INDEX]);  \
-  const Table *t = hvalue(JIT_vRA)->metatable;  \
+  GCObject *index = (GCObject *)TR_K(1);  \
+  const Table *t = (const Table *)TR_K(2);  \
   const Node *n;  \
   TR_AT(n, t, A, K, index, ctb(LUA_VTABLE))  \
   t = hvalue(gval(n));  \
@@ -860,7 +861,7 @@ T2_STENCIL(tr_mmindex) {
   const Node *n;
   StkId ra = JIT_RA;
   T2_X0IF(!ttistable(o), "t2.mm.table")
-  n = gnode(hvalue(o), lmod(gco2ts(key)->hash, sizenode(hvalue(o))));
+  n = MAINPOS(hvalue(o), gco2ts(key)->hash);
   for (;;) {
     int nx = gnext(n);
     if (jit_unlikely(keyval(n).gc == key) && keyisshrstr(n) &&

@@ -622,7 +622,7 @@ JIT_STENCIL(CALL__rawget) {
       const Table *h = hvalue(x);
       lu_byte tag;
       if (ttisshrstring(y)) {
-        const Node *n = gnode(h, lmod(tsvalue(y)->hash, sizenode(h)));
+        const Node *n = MAINPOS(h, tsvalue(y)->hash);
         while (!keyisshrstr(n) || keyval(n).gc != val_(y).gc) {
           if (gnext(n) == 0) { setnilvalue(y); goto got; }
           n += gnext(n);
@@ -665,7 +665,7 @@ JIT_STENCIL(CALL__getmt) {
     if (mt == NULL) MATH_RETNIL()
     if (!JIT_GCDUE(G(L)) || JIT_MUTATED("t1.im.getmetatable.gc")) {
       unsigned h = ((const JitHint *)(const void *)G(L)->jit)->hash[NM_META];
-      const Node *n = gnode(mt, lmod(h, sizenode(mt)));
+      const Node *n = MAINPOS(mt, h);
       while (!keyisshrstr(n) || keystrval(n)->hash != h ||
              JIT_MUTATED("t1.im.getmetatable.field")) {
         if (gnext(n) == 0) {  /* (what the search leaves) */

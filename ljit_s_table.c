@@ -133,7 +133,7 @@ TValue *t_uncached (const Table *h, const TString *key, int hk,
         return gval(n);
     }
   }
-  n = node + lmod(T_HASH(hk, key), sizenode(h));
+  n = MAINPOS(h, T_HASH(hk, key));
   for (;;) {
     if (keyisshrstr(n) && keyval(n).gc == obj2gco(key)) {
       size_t off = (size_t)((char *)n - (char *)node);
@@ -184,7 +184,7 @@ TValue *t_hgetabsent (const Table *h, const TString *key, int hk,
     n = T_CNODE(h, c);
   else {
     size_t off;
-    n = node + lmod(T_HASH(hk, key), sizenode(h));
+    n = MAINPOS(h, T_HASH(hk, key));
     off = (size_t)((char *)n - (char *)node);
     if (off < T_CMAXOFF)
       *cache = T_CENC(off, h->lsizenode);
@@ -756,7 +756,7 @@ JIT_STENCIL(LEN) {
 #define T_NEWKEYON	1
 #endif
 #define T_NEWKEY(h,key,hash,rc)  \
-  { Node *mp_ = gnode(h, lmod(hash, sizenode(h)));  \
+  { Node *mp_ = MAINPOS(h, hash);  \
     Table *mt_ = (h)->metatable;  \
     const TValue *v_ = (rc);  \
     lu_byte nt_ = rawtt(v_);  \

@@ -340,16 +340,20 @@ JIT_STENCIL(rchk_##k) {  \
                    (u >= h->asize && !JIT_MUTATED("t2.items.first")) ||  \
                    (n >= h->asize - u && !JIT_MUTATED("t2.items.last"))))  \
     JIT_GOTO(X0);  \
-  p = getArrTag(h, u); e = p + n + 1;  \
-  if (p < e - 8) {  \
+  p = getArrTag(h, u);  \
+  /* the last 8 (of fewer, those before the first: values and size are there) */  \
+  __builtin_memcpy(&w, p + n - 7, 8);  \
+  w ^= x;  \
+  if (jit_likely(n < 8)) w >>= (n ^ 7) * 8;  \
+  T2_X0IF(w != 0, "t2.items.tail")  \
+  if (jit_unlikely(n >= 8)) {  \
+    e = p + n + 1;  \
     T2_TAGS32(p, e, x)  \
     for (; p < e - 8; p += 8) {  \
       __builtin_memcpy(&w, p, 8);  \
       T2_X0IF(w != x, "t2.items.tags")  \
     }  \
   }  \
-  __builtin_memcpy(&w, e - 8, 8);  /* (values and size are before the tags) */  \
-  T2_X0IF((w ^ x) >> (64 - 8 * (e - p)) != 0, "t2.items.tail")  \
   JIT_NEXT(); }  \
 T2_FD(RGS,k)
 EACHI(RNG)
@@ -409,7 +413,7 @@ JIT_STENCIL(pnext) {
                      (keyval(n).i != c->value_.i &&
                       !JIT_MUTATED("t2.next.key")))) {
       if (tt != ctb(LUA_VSHRSTR)) JIT_GOTO(X1);
-      n = gnode(h, lmod(tsvalue(c)->hash, sizenode(h)));
+      n = MAINPOS(h, tsvalue(c)->hash);
       while (keyval(n).gc != c->value_.gc || !keyisshrstr(n)) {
         if (gnext(n) == 0) JIT_GOTO(X1);
         n += gnext(n);
