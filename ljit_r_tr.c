@@ -5235,12 +5235,11 @@ static int lowchar (TR *R, int pc) {
       !builtinroom(R, pc, CALLTOP(R, pc)) ||
       (s = memof(R, a + 1)) < 0 || !defmem(R, a)) return 0;
   if (R->mode == M_EMIT) {
-    unsigned h = G(R->L)->seed ^ 1u;
     if (o.mem && !iload(R, o.reg = 5, &o)) return 0;
     it = slotitem(R, stidx("tr_schar_%d", o.reg), a);
     if (!exititem(R, it, w)) return 0;
     R->items[it].rb = (uint32_t)s * sizeof(StackValue);
-    R->items[it].cs = h; R->items[it].a = (h << 5) + (h >> 2);
+    R->items[it].cs = G(R->L)->seed;
     if (R->open[pc] && !luaJ_mutated("t2.open.top") &&
         slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
   }
