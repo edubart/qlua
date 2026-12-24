@@ -71,19 +71,19 @@ do
   do
     local s = {}
     local function bytesof (tab)
-      local body = src:match("static const unsigned char jit_" .. tab
+      local body = src:match("const unsigned char " .. tab
                              .. "%[[^%]]*%][^{]*= {\n(.-)\n};")
       if not body then die("no %s table", tab) end
       local t = {}
       for x in body:gmatch("0x(%x%x)") do t[#t + 1] = string.char(tonumber(x, 16)) end
       return table.concat(t)
     end
-    s.code = bytesof("code")
-    s.rodata = bytesof("rodata")
-    local declared = tonumber(src:match("jit_code%[(%d+)%]"))
+    s.code = bytesof("luaJ_stcode")
+    s.rodata = bytesof("jit_rodata")
+    local declared = tonumber(src:match("luaJ_stcode%[(%d+)%]"))
     if declared ~= #s.code then die("code blob has %d bytes, declared %d", #s.code, declared) end
     s.rel = {}
-    local rbody = src:match("static const JitReloc jit_rel%[%d+%] = {\n(.-)\n};")
+    local rbody = src:match("const JitReloc luaJ_strel%[%d+%] = {\n(.-)\n};")
     for off, kind, tgt, id, add in rbody:gmatch("{(%d+),JIT_R_([%w_]+),JIT_T_(%w+),([%w_%-]+),(%-?%d+)}") do
       local r = { offset = tonumber(off), kind = kind, target = tgt, addend = tonumber(add) }
       if tgt == "HOLE" then
@@ -98,7 +98,7 @@ do
       s.rel[#s.rel + 1] = r
     end
     s.rec = {}
-    local cbody = src:match("static const JitStencilRec jit_rec%[JIT_NSTENCILS%] = {\n(.-)\n};")
+    local cbody = src:match("static const JitStencil jit_stencils%[JIT_NSTENCILS%] = {\n(.-)\n};")
     for co, ro, sz, cs, nr, tail, name in
         cbody:gmatch("{ (%d+), (%d+), (%d+), (%d+), (%d+), ([%w_%-]+) },  /%* ([%w_]+) %*/") do
       local t = false

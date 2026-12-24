@@ -224,7 +224,7 @@ JIT_DECL_DATA(KBX, TValue); JIT_DECL_DATA(KAX, TValue);
 JIT_DECL_HOLE(UVB);
 /* tier 2: the JitT2Ref of the region a back-edge enters (ljit_t2.h) */
 JIT_DECL_HOLE(T2REF);
-/* -DLUAJ_MUTATE builds: JIT_MUTHASH of the active mutant, or 0 */
+/* -DLUAJ_MUTATE builds: luaJ_muthash of the active mutant, or 0 */
 JIT_DECL_HOLE(MUT);
 /* the library C function an inline builtin computes (ljit_s_intr.c) */
 JIT_DECL_HOLE(CFN);
@@ -350,7 +350,7 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 #define JIT_MUTATED(name)  __extension__ ({  \
 	_Static_assert(sizeof(name) <= JIT_MUTNAMEMAX + 1, "mutation point name too long");  \
 	JIT_NOTE(".ljit.mut", mpn_, name);  \
-	(uint32_t)JIT_U32(MUT) == (uint32_t)JIT_MUTHASH(name); })
+	(uint32_t)JIT_U32(MUT) == luaJ_muthash(JIT_MUTPAD(name)); })
 #else
 #define JIT_MUTATED(name)	0
 #endif

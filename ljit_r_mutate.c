@@ -37,22 +37,6 @@ extern const char __stop_ljit_mutpts[] __attribute__((weak));
 static const char *const stpoints[] = {
   JIT_MUTATE_STENCIL_LIST(JIT_MUTSTR) NULL
 };
-/* the same hashes, computed by the compiler (checked against muthash) */
-#define JIT_MUTHC(n)	JIT_MUTHASH(n),
-static const uint32_t sthashes[] = {
-  JIT_MUTATE_STENCIL_LIST(JIT_MUTHC) 0
-};
-
-
-/* JIT_MUTHASH at run time */
-static uint32_t muthash (const char *s) {
-  size_t len = strlen(s), i;
-  uint32_t h = 2166136261u;
-  for (i = 0; i < JIT_MUTNAMEMAX + 1; i++)
-    h = (h ^ (uint32_t)(i < len ? (unsigned char)s[i] : 0)) * 16777619u;
-  return (h & 0x7fffffffu) | 1u;
-}
-
 
 /* call 'f(name, kind, ud)' for every point (emitter points may repeat) */
 static void foreach (void (*f) (const char *, const char *, void *),
@@ -93,15 +77,8 @@ static void findone (const char *name, const char *kind, void *ud) {
 
 void luaJ_mutate_init (void) {
   const char *s;
-  int i;
   if (mutinit) return;
   mutinit = 1;
-  for (i = 0; stpoints[i] != NULL; i++)  /* the two hashes agree */
-    if (sthashes[i] != muthash(stpoints[i])) {
-      fprintf(stderr, "[jit] LUA_JIT_MUTATE: hash mismatch for '%s'\n",
-              stpoints[i]);
-      abort();
-    }
   s = getenv("LUA_JIT_MUTATE");
   if (s == NULL || *s == '\0') return;
   if (strcmp(s, "list") == 0) {
@@ -119,7 +96,11 @@ void luaJ_mutate_init (void) {
       exit(2);
     }
     mutname = s;
-    if (F.stencil) luaJ_muthole = muthash(s);
+    if (F.stencil) {
+      char b[JIT_MUTNAMEMAX + 1] = "";
+      strncpy(b, s, JIT_MUTNAMEMAX);
+      luaJ_muthole = luaJ_muthash(b);
+    }
   }
 }
 
