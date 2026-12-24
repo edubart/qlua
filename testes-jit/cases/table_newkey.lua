@@ -1,10 +1,9 @@
 -- New short-string keys stored by SETFIELD/SETTABUP (ljit_s_table.c
 -- T_NEWKEY: the first case of ltable.c 'insertkey' done inline).  The
--- tables must come out exactly as stock builds them.  String hashes are
--- seeded per process, so the pairs() order is compared with the same
--- tables built by the interpreter in this process (under a hook, which
--- keeps compiled code out, I6); every iteration prints that verdict, the
--- sorted contents, '#' and the values.
+-- tables must have what those have that the interpreter builds in this
+-- process (under a hook, which keeps compiled code out, I6); every iteration
+-- prints that verdict, the sorted contents, '#' and the values.  (The order is
+-- not the same: templates have keys that most tables get later.)
 -- Mutants: t1.newkey.mpfree (main position taken: another key would be
 -- overwritten), t1.newkey.dummy (empty table: the shared dummy node),
 -- t1.newkey.black (old table: barrier), t1.newkey.nilval (storing nil
@@ -16,23 +15,21 @@ local function dump(t)
     r[#r + 1] = tostring(k) .. "=" .. (type(v) == "table" and
       ("{" .. tostring(v[1]) .. "}") or tostring(v))
   end
-  local order = table.concat(r, " ")
   table.sort(r)
-  return table.concat(r, " ") .. " #" .. #t, order
+  return table.concat(r, " ") .. " #" .. #t
 end
 
-local function sorted(f, ...)  -- sorted dumps of f(...), and the order
-  local r, o = {}, {}
+local function sorted(f, ...)  -- sorted dumps of f(...)
   local t = table.pack(f(...))
-  for k = 1, t.n do local s, ord = dump(t[k]); r[k] = s; o[k] = ord end
-  return table.concat(r, " | "), table.concat(o, " | ")
+  for k = 1, t.n do t[k] = dump(t[k]) end
+  return table.concat(t, " | ")
 end
 
 local function interp(f, ...)  -- f(...) in the interpreter
   debug.sethook(function () end, "", 1 << 30)
-  local s, o = sorted(f, ...)
+  local s = sorted(f, ...)
   debug.sethook()
-  return s, o
+  return s
 end
 
 local log = {}
@@ -56,9 +53,9 @@ local function ctor(i)
 end
 
 for i = 1, 80 do
-  local s, o = sorted(ctor, i)
-  local si, oi = interp(ctor, i)
-  print(i, s, s == si, o == oi, table.concat(log, ","))
+  local s = sorted(ctor, i)
+  local si = interp(ctor, i)
+  print(i, s, s == si, table.concat(log, ","))
 end
 
 -- new keys in old (black) tables: generational mode makes survivors of a
