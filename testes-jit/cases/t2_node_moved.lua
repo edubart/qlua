@@ -4,20 +4,20 @@
 -- '__index' function is not inlined any more).  With LUA_JIT_THRESHOLD=0:
 -- decide: compiled 12, rejected 6; entries 389; deopts 9; inlined: compiled 4,
 local function f (x) assert(x); return x * 2.0 + 1.0 end
-local function glob (...)          -- (all compiled after their first iteration)
-  local n, s = ...
+local function glob (...t)         -- (all compiled after their first iteration)
+  local n, s = t[1], t[2]
   for i = 1, n do s = s * 0.5 + f(i); s = s + i * 0.25 end
   return s
 end
-local function fields (...)
-  local n, s, o = ...
+local function fields (...t)
+  local n, s, o = t[1], t[2], t[3]
   for i = 1, n do s = s * 0.5 + o.num; o.sum = s; s = s + i * 0.25; if o.str == s then s = 0.0 end end
   return s, o.sum
 end
 local M = {get = function (self, i) return self.num + i end}
 local mt = {__index = function (t, k) return M[k] end}
-local function method (...)
-  local n, s, o = ...
+local function method (...t)
+  local n, s, o = t[1], t[2], t[3]
   for i = 1, n do s = s * 0.5 + o:get(i); s = s + i * 0.25 end
   return s
 end

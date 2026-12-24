@@ -10,7 +10,7 @@ local function four (x) return x + 4 end
 local function five (x) return x * 0.5 end
 local more = {[0] = two, three, four, five}  -- (too many: MAXFNS)
 local function apply (f, x) local y = f(x); return y end
-local function call (...) return (apply(...)) end  -- (vararg: no region, not inlined)
+local function call (...t) return (apply(t[1], t[2])) end  -- (vararg: no region, not inlined)
 local s = 0
 for i = 1, 3000 do s = s + call(one, i) end
 for i = 1, 1400 do s = s + call(i % 2 == 0 and one or more[i // 2 % 4], i) end

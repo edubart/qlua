@@ -4,8 +4,8 @@
 -- each time).  The numbers are from LUA_JIT_THRESHOLD=0.
 -- decide: entries 30; deopts 2;
 local C = {}; C.__index = C
-local function run (...)         -- (compiled after its first iteration)
-  local o, n = ...
+local function run (...t)        -- (compiled after its first iteration)
+  local o, n = t[1], t[2]
   local s = 0.0
   for i = 1, n do
     local v = o.spare
