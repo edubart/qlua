@@ -158,6 +158,25 @@ JIT_STENCIL(pgett_##d##_##ks##_##t) { PGET(PH(t), K, ctb(LUA_VTABLE),  \
   }  \
   ELSE  \
   JIT_GOTO(X0);
+/* an integer or a float, as a float: 'v', with tag 'tg' (both made and then one
+   chosen, without a branch: there may be no pattern in the types) */
+#define NUMTOF(tg,v)  {  \
+  Value n_ = *(v), f_;  \
+  f_.n = cast_num(n_.i);  \
+  __asm__("" : "+r"(f_.i));  \
+  if ((tg) == LUA_VNUMINT) n_.i = f_.i;  \
+  F(7) = n_.n; }
+#define ISNUM(tg)	(novariant(tg) == LUA_TNUMBER || JIT_MUTATED("t2.num.tag"))
+#define PGN(ks,K,t)  \
+JIT_STENCIL(pgetn_7_##ks##_##t) {  \
+  Table *h_ = PH(t);  \
+  T_ARRIDX(u_, K)  \
+  if (jit_likely(u_ < h_->asize) || JIT_MUTATED("t2.num.bound")) {  \
+    Value *arr_ = h_->array;  \
+    lu_byte tg_ = T_ARRTAG(arr_, u_);  \
+    if (jit_likely(ISNUM(tg_))) {  \
+      NUMTOF(tg_, &T_ARRVAL(arr_, u_)) JIT_NEXT(); } }  \
+  JIT_GOTO(X0); }
 #define PGQ(d,ks,K,t)  \
 JIT_STENCIL(pgetq_##d##_##ks##_##t) { QGET(d, PH(t), K) }
 #define PSF(d,ks,K,t)  \
@@ -596,14 +615,21 @@ JIT_STENCIL(how##look##p##_##t) {  \
                    lu_byte vt_ = rawtt(rc); Value vv_ = (rc)->value_;  \
                    gval(BK_AT(p_))->value_ = vv_;  \
                    jit_setkvtags(gval(BK_AT(p_)), vt_); T_BARRIERNEXT(h, vt_, vv_))
-/* a number of either type: read as what it is ('WAYS'), written with its tag (y) */
+/* a number of either type: read as a float ('NUMTOF'), or as what it is ('WAYS'),
+   written with its tag (y) */
+#define BKN(how,t)  \
+JIT_STENCIL(how##getn_7_##t) {  \
+  Table *h = PH(t);  \
+  BK_ANYH(HOW_##how, h, BK_NONNIL(tg_, "get"), if (jit_likely(ISNUM(tg_))) {  \
+                     NUMTOF(tg_, &gval(BK_AT(p_))->value_) JIT_NEXT(); })  \
+  JIT_GOTO(X0); }
 #define BKQ(how,d,t)  \
 JIT_STENCIL(how##getq_##d##_##t) {  \
   Table *h = PH(t);  \
   BK_ANYH(HOW_##how, h, BK_NONNIL(tg_, "get"),  \
           WAYS_##d(tg_, &gval(BK_AT(p_))->value_))  \
   JIT_GOTO(X0); }
-#define BKNH(how,t)	BKQ(how,5,t) BKQ(how,7,t)
+#define BKNH(how,t)	BKN(how,t) BKQ(how,5,t) BKQ(how,7,t)
 #define BKNUM(t)	BKNH(b, t) BKNH(s, t) BKNH(q, t)
 #define BKPUT(nm,t,ASSIGN,tag)  \
 JIT_STENCIL(nm##_##t) {  \
@@ -862,7 +888,7 @@ BK_LIB(blibe, JIT_UPVAL(), 0)
    one, or loaded into one of the two.  The scratch register: of a store, for one
    of the two */
 #define PF_KT(k,K,t)  \
-  PGQ(5,k,K,t) PGQ(7,k,K,t) NAT(k,K,t)  \
+  PGN(k,K,t) PGQ(5,k,K,t) PGQ(7,k,K,t) NAT(k,K,t)  \
   T2_FD(PF_F,k,K,t) T2_IS(PF_GET,k,K,t) T2_IR(PF_SET,k,K,t)  \
   PSK(k,K,t) PMM(k,K,t) PSF(7,k,K,t)
 #define PF_F(k,K,t,d)	PGF(d,k,K,t) PSF(d,k,K,t)
