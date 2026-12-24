@@ -19,7 +19,10 @@
 **  2. random run with about 2% of mapping requests failing, and bursts
 **     in which every request fails (like a process at its ulimit);
 **  3. random runs without failures, rotating the span map counts, until
-**     SECONDS have passed since the start.
+**     SECONDS have passed since the start;
+**  4. large structures of each kind of block made and dropped again and
+**     again: the allocator must learn to keep their memory, so that later
+**     rounds neither map nor give back any.
 ** Every block is filled with a pattern derived from its address and size
 ** and verified before each realloc and free; realloc must preserve the
 ** first min(old, new) bytes.  Sizes cover every small and medium class,
@@ -65,6 +68,7 @@ static int failures;
 static struct { void *p; size_t size; } maps[MAXMAPS];
 static size_t nmaps;
 static long map_calls;      /* mapping requests so far */
+static long unmap_calls;    /* memory given back so far (parts too) */
 static long fail_at = -1;   /* request number that fails */
 static unsigned fail_ppm;   /* random failures per million requests */
 static int fail_all;        /* every request fails */
@@ -88,6 +92,7 @@ static void *test_map (size_t size, size_t *offset) {
 
 static void test_unmap (void *address, size_t size, size_t offset,
                         size_t release) {
+  unmap_calls++;
   if (release) {
     size_t i;
     for (i = 0; i < nmaps; i++)
@@ -370,6 +375,28 @@ static double now (void) {
   return (double)ts.tv_sec + ts.tv_nsec * 1e-9;
 }
 
+/* 'total' bytes in blocks of 'size' (doubled for each next one if 'grow'),
+   freed together, 8 times */
+static void waves (size_t size, size_t total, int grow) {
+  int i;
+  start(0);
+  for (i = 0; i < 8; i++) {
+    void **list = NULL;
+    size_t n = size, sum;
+    long calls = map_calls + unmap_calls;
+    for (sum = 0; sum < total; sum += n, n <<= grow) {
+      void **b = (void **)rpmalloc(n);
+      if (b == NULL) { FAIL("waves: no block of %zu bytes", n); break; }
+      *b = list; list = b;
+    }
+    while (list != NULL) { void **b = list; list = (void **)*b; rpfree(b); }
+    if (i >= 4 && map_calls + unmap_calls != calls)
+      FAIL("waves of %zu bytes: round %d mapped or gave back memory", size, i);
+  }
+  finish("waves");
+  if (_memory_spans_kept != 0) FAIL("waves: %zu bytes still kept", _memory_spans_kept);
+}
+
 int main (int argc, char **argv) {
   uint64_t seed = argc > 1 ? strtoull(argv[1], NULL, 10) : 1;
   double seconds = argc > 2 ? atof(argv[2]) : 2.0, t0 = now();
@@ -431,6 +458,11 @@ int main (int argc, char **argv) {
     ops += n;
     finish("random");
   } while (now() - t0 < seconds);
+
+  /* phase 4: large structures dropped and made again */
+  waves(100, (size_t)96 << 20, 0);
+  waves((size_t)120 << 10, (size_t)96 << 20, 0);
+  waves((size_t)5 << 20, (size_t)35 << 20, 1);
 
   printf("rpalloctest seed %llu: %ld sweep runs, %ld ops, %ld NULLs from"
          " injected failures, %.1f s: %s\n", (unsigned long long)seed, nruns,
