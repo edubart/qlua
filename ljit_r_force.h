@@ -70,9 +70,12 @@ static int forceitem (TR *R, int st, const Exit *x, const Item *t, uint64_t h) {
 
 /* the exit that can be forced before item 't', or a poll's */
 static Ref *forceable (TR *R, Item *t, int *st) {
-  const JitStencil *s = luaJ_stencil(t->st);
+  const JitStencil *s;
   Ref *r, *res = NULL;
   int k;
+  if (t->st == JIT_ST_t2_jmp) return NULL;
+  if (t->st == JIT_ST_t2_pollj) t++;  /* (its exit is that jump) */
+  s = luaJ_stencil(t->st);
   for (k = 0; k < s->nrel; k++) {
     int h = jit_strel(s)[k].id;
     const Exit *x;

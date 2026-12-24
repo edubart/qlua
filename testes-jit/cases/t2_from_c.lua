@@ -58,7 +58,7 @@ local V = setmetatable({}, {__concat = function (a, b)
   for i = 1, 5 do r = r + i end
   return r + #b
 end})
-for i = 1, 100 do s = s + (V .. "abc") end
+for i = 1, 100 do s = s + (V .. "abc" .. "") end
 print(s)
 
 -- hooks: the call hook runs once per call

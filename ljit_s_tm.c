@@ -755,7 +755,7 @@ EACHI(BK_T)
 /* a field of tables of several layouts: at the nodes of the site's inline cache
    (tier 1's), where there must be a value; of type 'tagv', if typed */
 #define FG_WAY(c,ok,use)  \
-  if (T_CVALID(h, c) || JIT_MUTATED("t2.bk.gsize")) {  \
+  if (jit_likely(T_CVALID(h, c)) || JIT_MUTATED("t2.bk.gsize")) {  \
     Node *n = T_CNODE(h, c);  \
     if (jit_likely(ok) && jit_likely(BK_KEY(n))) { use; JIT_NEXT(); } }
 #define FG(nm,t,way2,ok,use)  \

@@ -183,7 +183,7 @@ static void functions (TR *R, uint64_t *b, int c) {
 
 /* all local variables that are active at 'pc' of context 'c', and those of its
    callers at their calls: the debug library can see them */
-static void locals (TR *R, uint64_t *b, int c, int pc) {
+static inline void locals (TR *R, uint64_t *b, int c, int pc) {
   for (;;) {
     const Ctx *x = &R->ctx[c];
     const Proto *p = x->p;
@@ -214,7 +214,7 @@ static void captured (TR *R, uint64_t *b, int c) {
 }
 
 /* the slots that 'pc' reads: which of A, B, C; or -1: from 'lo' to 'hi' */
-static int reads (TR *R, int pc, int *lo, int *hi) {
+static inline int reads (TR *R, int pc, int *lo, int *hi) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
   int a = GETARG_A(i);
@@ -565,7 +565,7 @@ static int vfree (TR *R, State *d, Facts *facts) {
 
 /* and what is in slots that nobody reads from 'pc' on (-1: any may be), if it is
    not in memory yet: it need not get there */
-static void vdrop (TR *R, int pc) {
+static inline void vdrop (TR *R, int pc) {
   int s, k;
   if (pc >= 0 && inr(R, pc) && pc - CT(R, pc)->start < CT(R, pc)->n) {
     const uint64_t *lv = LV(R, pc);

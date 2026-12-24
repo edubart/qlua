@@ -132,7 +132,7 @@ CMP_DEFINE(GEI, BODY_GEI)
 	const TValue *a_ = JIT_vRA, *b_ = JIT_vRB;  \
 	lua_Number na, nb;  \
 	lu_byte ta_ = rawtt(a_), tb_ = rawtt(b_);  \
-	if (ta_ == tb_) {  \
+	if (jit_likely(ta_ == tb_)) {  \
 	  if (ta_ == LUA_VNUMFLT)  \
 	    cond = luai_numeq(fltvalue(a_), fltvalue(b_));  \
 	  else if (ta_ == LUA_VNUMINT)  \

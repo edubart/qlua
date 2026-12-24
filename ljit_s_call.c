@@ -282,7 +282,7 @@ JIT_STENCIL(RETURN) {
 #define RET_ANY(n)	(((n) + 1) & (n) ? 0 : (n) + 1)
 #define RET_USUAL(n,fresh)  \
   ((ci->callstatus & (CIST_NRESULTS | fresh) & ~(l_uint32)RET_ANY(n)) ==  \
-     (RET_ANY(n) ? 0 : n + 1) && (n < 2 || JIT_U32(C) == 0) &&  \
+     (RET_ANY(n) ? 0 : n + 1) && np_ == 0 &&  \
    (jit_likely(!JIT_ISNZ(L->hookmask)) || JIT_MUTATED("t1.retn.hook")))
 #define RET_MOVE(n)  \
   { if (n > 0) setobjs2s(L, base - 1, JIT_RA);  \
@@ -292,6 +292,8 @@ JIT_STENCIL(RETURN) {
     L->ci = ci = ci->previous; }
 #define RETURNN(name,n)  \
 JIT_STENCIL(name) {  \
+  uintptr_t np_ = (n < 2) ? 0 : JIT_U32(C);  \
+  if (n >= 2) __asm__("" : "+r"(np_));  /* (as an address it would never be 0) */  \
   if (jit_likely(RET_USUAL(n, CIST_FRESH))) {  \
     void *r_;  \
     RET_MOVE(n)  \
@@ -340,7 +342,7 @@ JIT_STENCIL(VARARGPREP__hid) {
     /* nextra = totalargs - nfixparams */
     ci->u.l.nextraargs = cast_int(top - lim);
     setobjs2s(L, top, func);  /* function after the extra arguments */
-    for (p = func + 1; p < lim; p++) {  /* fixed parameters */
+    for (p = func + 1; jit_unlikely(p < lim); p++) {  /* fixed parameters */
       setobjs2s(L, top + (p - func), p);
       setnilvalue2s(p);  /* erase original parameter (for GC) */
     }
@@ -388,7 +390,7 @@ JIT_STENCIL(VARARG__hid) {
   int wanted = (int)JIT_U32(C) - 1;
   StkId src = ci->func.p - nargs;
   int i, touse;
-  if (wanted < 0) {
+  if (jit_likely(wanted < 0)) {
     if (!JIT_CALLSOK || jit_unlikely((char *)L->stack_last.p - (char *)ci->top.p <=
                      (ptrdiff_t)nargs * (ptrdiff_t)sizeof(StackValue))) {
       JIT_SAVESTATE();

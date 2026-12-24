@@ -92,6 +92,10 @@
 #define SAMECOPY(v,o)	(((v) & PENDING) && ((v) | ST_DIRTY) == ((o) | ST_DIRTY))
 #define TYPE(x)	((x) & 3)
 typedef int State;
+/* the state of a slot: function 'SRC' of 'fnk', not in memory (always dirty) */
+#define ST_FNK		(1 << 25)
+#define FNK(k)		(ST_FNK | ST_DIRTY | (k) << 8)
+#define TR_MAXFNK	32
 /* the state of a slot: virtual table 'k'.  (Always dirty: 'flush1' makes it) */
 #define ST_VIRT		128
 #define VT(k)		(ST_VIRT | ST_DIRTY | (k) << 8)
@@ -459,6 +463,8 @@ typedef struct TR {
   Exit *exits; int nexits, maxexits;
   Stub *stubs; int nstubs, maxstubs;
   uint64_t *pool; int npool, maxpool;
+  uint64_t fnk[TR_MAXFNK]; short fnkst[TR_MAXFNK]; int nfnk;  /* functions known
+                                   and the stencils that store them */
   int next;                       /* node to lay out next, or -1 */
   int role;                       /* of the items emitted now */
   unsigned long gain, bridges, total;
@@ -620,7 +626,7 @@ static int hasvargs (TR *R, int pc) {
 
 /* the slots the instruction at pc writes: 'lo' to 'hi' - 1 */
 static int wanted (TR *R, int pc);
-static void wrslots_ (TR *R, int pc, int *lo, int *hi) {
+static inline void wrslots_ (TR *R, int pc, int *lo, int *hi) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
   int a = GETARG_A(i), n = (testAMode(op) != 0), lim;
@@ -666,6 +672,14 @@ static int builtin (TR *R, int pc, int depth);
 #define ISMMSET(i)	(GET_OPCODE(i) == OP_SETFIELD || GET_OPCODE(i) == OP_SETTABLE)
 #define ISCMP(i)	(GET_OPCODE(i) >= OP_EQ && GET_OPCODE(i) <= OP_LE)
 #define ISITER(i)	(GET_OPCODE(i) == OP_TFORCALL)  /* (an iterator's: 'mm' too) */
+/* an operator: with one operand; its operands' slots (of a CONCAT: of two values) */
+#define ISUN(i)	(GET_OPCODE(i) == OP_UNM || GET_OPCODE(i) == OP_LEN)
+#define OPER1(i)	(ISCMP(i) || GET_OPCODE(i) == OP_CONCAT ? GETARG_A(i) : GETARG_B(i))
+#define OPER2(i)	(GET_OPCODE(i) == OP_CONCAT ? GETARG_A(i) + 1 : \
+			 ISCMP(i) || ISUN(i) ? GETARG_B(i) : GETARG_C(i))
+/* does it look for a key? */
+#define ISINDEX(i)	(GET_OPCODE(i) == OP_SELF || GET_OPCODE(i) == OP_GETFIELD || \
+			 GET_OPCODE(i) == OP_GETTABLE || ISMMSET(i))
 #define MMOBJ(i)	(ISMMSET(i) ? GETARG_A(i) : GETARG_B(i))
 #define MMKEY(i)	(ISMMSET(i) ? GETARG_B(i) : GETARG_C(i))
 /* is the key in a slot? */
@@ -820,8 +834,7 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
     if (s + c->cm - c->off >= NARGS(R, c)) return &G(R->L)->nilvalue;
     if (ISMM(c) && ISITER(MMCALL(R, c)))
       s = GETARG_A(MMCALL(R, c)) + (s == c->off ? 1 : 3);
-    else if (ISMM(c) && !c->skip && GET_OPCODE(MMCALL(R, c)) != OP_UNM &&
-             !ISCMP(MMCALL(R, c))) {
+    else if (ISMM(c) && ISINDEX(MMCALL(R, c))) {
       Instruction i = MMCALL(R, c);
       if (s == c->off + 1 && MMREGK(i))
         return specval(R, c->callpc, MMKEY(i), depth + 1, ty);
@@ -839,8 +852,7 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
         if (GET_OPCODE(mm) == OP_MMBINK) return &KT(R, c->callpc)[GETARG_B(mm)];
         *ty = TY_INT; return NULL;
       }
-      if (ISCMP(i)) s = (s == c->off) ? GETARG_A(i) : GETARG_B(i);
-      else s = (isk || !c->skip || s == c->off) ? GETARG_B(i) : GETARG_C(i);
+      s = (isk || s == c->off) ? OPER1(i) : OPER2(i);
     }
     return specval(R, c->callpc, s, depth + 1, ty);
   }
@@ -1673,7 +1685,7 @@ static int regargs (Instruction i);
 static int cmpto (TR *R, int pc, int is) {
   return GETARG_k(R->code[pc]) == is ? tgt(R, pc, JIT_HOLE_TARGET) : pc + 2;
 }
-static int succs (TR *R, int pc, int *t) {
+static inline int succs (TR *R, int pc, int *t) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
   int n = 0;
@@ -1820,12 +1832,13 @@ static void ant (TR *R) {
       if (pl == P_INLINE && ISMM(&R->ctx[R->inl[pc]])) {  /* defines slots */
         int f = R->ctx[R->inl[pc]].off, a1 = (op == OP_SELF) ? a + 1 : f;
         if (op == OP_SETTABLE) ADDW(n[GETARG_B(i)], o[f + 1])
-        if (op != OP_SELF && op != OP_GETFIELD && !ISMMSET(i) && (regargs(i) & 4))
-          ADDW(n[GETARG_C(i)], o[f + 1])
+        if (op == OP_GETTABLE) ADDW(n[GETARG_C(i)], o[f + 1])
         for (j = 0; j < R->ns; j++)
           if ((j < f - 1 || j > f + 1 + ISMMSET(i)) && j != a1) ADDW(n[j], o[j])
-        if (ISCMP(i)) {
-          ADDW(n[a], o[f] | W_TAB) ADDW(n[GETARG_B(i)], o[f + 1])
+        if (!ISINDEX(i)) {
+          ADDW(n[OPER1(i)], o[f] | W_TAB)
+          if (OPER2(i) < R->ns && (regargs(i) & 4 || !R->ctx[R->inl[pc]].skip))
+            ADDW(n[OPER2(i)], o[f + 1])
           continue;
         }
         ADDW(n[MMOBJ(i)], o[f] | o[a1] | W_TAB)
@@ -2021,8 +2034,14 @@ static Item *noitem (TR *R) { return &R->none; }
 
 static int jump (TR *R, Ref to) {
   Item *t = item(R, JIT_ST_t2_jmp);
-  if (t != NULL) t->target = to;
-  return t != NULL;
+  if (t == NULL) return 0;
+  if (t > R->items && t[-1].st == JIT_ST_t2_poll &&
+      R->nodes[R->n].item != R->nitems - 1) {
+    t[-1].st = JIT_ST_t2_pollj;  /* one branch: back, else to the exit */
+    t[-1].target = to; to = t[-1].x0;
+  }
+  t->target = to;
+  return 1;
 }
 /* before a jump back to 'pc': with hooks on, the interpreter goes on */
 static int poll (TR *R, int pc) {
@@ -2055,9 +2074,19 @@ static int copymem (TR *R, int k, int b) {
 /* bring the memory of slot 's' up to date; its register (or that it is a
    copy) stays valid */
 static int real (TR *R, int k);
+static int putfn (TR *R, int s, uint64_t fn, int st) {
+  Item *t = put(R, st, s);
+  if (t != NULL) t->pc0 = t->pc1 = fn;
+  return t != NULL;
+}
 static int flush1 (TR *R, int s) {
   if (ISVT(R->cur[s]) && !real(R, SRC(R->cur[s]))) return 0;
   if (!(R->cur[s] & ST_DIRTY)) return 1;
+  if (R->cur[s] & ST_FNK) {
+    int k = SRC(R->cur[s]);
+    R->cur[s] = 0;
+    return luaJ_mutated("t2.known.store") || putfn(R, s, R->fnk[k], R->fnkst[k]);
+  }
   R->cur[s] &= (State)~ST_DIRTY;
   if (R->mode != M_EMIT) return 1;
   if (R->cur[s] & ST_COPY) return copymem(R, s, SRC(R->cur[s]));
@@ -2159,7 +2188,7 @@ static int meet (TR *R, TNode *N, int k, int v, int o, int w,
 #define SETBIT(b,s)	((b)[(s) >> 6] |= (uint64_t)1 << ((s) & 63))
 #define CLRBIT(b,s)	((b)[(s) >> 6] &= ~((uint64_t)1 << ((s) & 63)))
 
-static void vdrop (TR *R, int pc);
+static inline void vdrop (TR *R, int pc);
 static void vedge (TR *R, const State *d, int pc);
 static int vfree (TR *R, State *d, Facts *facts);
 static void vmerge (TR *R, int m, const State *s, const State *old);
@@ -2215,7 +2244,8 @@ static void merge (TR *R, int m, const State *s) {
       v = noreg(R, k, TYPE(v));
     if (N->dirty == 0) n = ((v & ST_REG) && nohoist(R, N->pc, k)) ? 0 : v;
     else if (v == o) n = o;
-    else if (ISARR(R, k) || ISVT(v | o) || (ISKEPT(R, k) && (!v || !o)) ||
+    else if (ISARR(R, k) || ((v | o) & (ST_VIRT | ST_FNK)) ||
+             (ISKEPT(R, k) && (!v || !o)) ||
              (k < R->nf && !BIT(LV(R, N->pc), k))) n = 0;
     else if (SAMECOPY(v, o)) n = v | o;
     else if (up && ((v && o) || selfupv(R, k))) n = (v && o) ? ST_OK : 0;
@@ -2527,7 +2557,7 @@ static int copyslot (TR *R, int a, int b) {
     return 0;
   if (!killcopies(R, a)) return 0;
   newvalues(R, a, a + 1);
-  R->cur[a] = ISVT(R->cur[b]) ? R->cur[b] : (State)COPYOF(b);
+  R->cur[a] = (R->cur[b] & (ST_VIRT | ST_FNK)) ? R->cur[b] : (State)COPYOF(b);
   R->facts[a] = R->facts[b];
   return 1;
 }
@@ -2631,7 +2661,7 @@ static int fixup (TR *R, int m, unsigned need) {
       R->cur[s] = 0; R->weak = 1;
       continue;
     }
-    if ((t & (PENDING | ST_VIRT)) || s >= ARRS(R) || (f == 0 && ISKEPT(R, s))) {
+    if ((t & (PENDING | ST_VIRT | ST_FNK)) || s >= ARRS(R) || (f == 0 && ISKEPT(R, s))) {
       if (f != t) {  /* 'spill' made this node take another route than in
                         MARK, which does not give m this: m does without,
                         and all is emitted again.  (A copy keeps the type it
@@ -2969,7 +2999,7 @@ static int intoreg (TR *R, int s, int ty, int a) {
    'dst': the slot the instruction defines, or -1 */
 static int opreg (TR *R, Opnd *o, int a, int dst) {
   int s = srcof(R, a), c, ty;
-  if ((R->cur[s] & ST_SUM) && !endcopy(R, s)) return 0;
+  if ((R->cur[s] & (ST_SUM | ST_FNK)) && !endcopy(R, s)) return 0;
   c = R->cur[s]; ty = TYPE(c);
   o->isk = 0; o->slot = s; o->mem = 0; o->reg = 0;
   if (c & ST_REG) {
@@ -3014,7 +3044,7 @@ static int regopnd (TR *R, Opnd *o, int s) {
 static int tabopnd (TR *R, int a, int dst, int *t) {
   int s = srcof(R, a), c;
   Opnd o;
-  if ((R->cur[s] & ST_SUM) && !endcopy(R, s)) return 0;
+  if ((R->cur[s] & (ST_SUM | ST_FNK)) && !endcopy(R, s)) return 0;
   c = R->cur[s];
   *t = -1;
   if ((c & ST_REG) && TYPE(c) == TY_TAB) {
@@ -4523,16 +4553,26 @@ static int chkoper (TR *R, int pc, int f, int m, int virt, uint32_t nc,
 ** its comparison (the
 ** first operand that has one decides) goes on in its code in the same way.
 */
-#define CMPTM(op)	((op) == OP_EQ ? TM_EQ : (op) == OP_LT ? TM_LT : TM_LE)
+static TMS operev (Instruction i, Instruction mm) {
+  switch (GET_OPCODE(i)) {
+    case OP_EQ: return TM_EQ;
+    case OP_LT: return TM_LT;
+    case OP_LE: return TM_LE;
+    case OP_UNM: return TM_UNM;
+    case OP_LEN: return TM_LEN;
+    case OP_CONCAT: return TM_CONCAT;
+    default: return (TMS)GETARG_C(mm);
+  }
+}
 static int lowoper (TR *R, int pc) {
   Instruction i = R->code[pc], mm = R->code[pc + 1];
   Ctx *c = &R->ctx[R->inl[pc]];
   OpCode op = GET_OPCODE(i);
-  int cmp = ISCMP(i), b = cmp ? GETARG_A(i) : GETARG_B(i);
-  int f = c->off - 1, m, virt, s2 = cmp ? GETARG_B(i) : (regargs(i) & 4) ? GETARG_C(i) : -1;
+  int b = OPER1(i), f = c->off - 1, m, virt;
+  int s2 = (!c->skip || (regargs(i) & 4)) ? OPER2(i) : -1;
   int obj = c->second ? s2 : b, n = f + 1, s;
   int flip = c->skip && GET_OPCODE(mm) != OP_MMBIN && GETARG_k(mm);
-  TMS ev = c->skip ? (TMS)GETARG_C(mm) : cmp ? CMPTM(op) : TM_UNM;
+  TMS ev = operev(i, mm);
   if (R->mode == M_MARK) R->gain += 6 * R->w;
   if (op == OP_EQ) {
     Ref same;
@@ -4563,7 +4603,7 @@ static int lowoper (TR *R, int pc) {
       !foundmm(R, pc, c, virt ? -1 : s, f, 3) ||
       !copyslot(R, n + flip, b)) return 0;  /* (its arguments) */
   n += !flip;
-  if (s2 >= 0 || op == OP_UNM) { if (!copyslot(R, n, s2 >= 0 ? s2 : b)) return 0; }
+  if (s2 >= 0) { if (!copyslot(R, n, s2)) return 0; }
   else {
     Opnd x;
     if (GET_OPCODE(mm) == OP_MMBINI) opimm(&x, GETARG_sB(mm));
@@ -4681,12 +4721,24 @@ static int chkstr (TR *R, int a, Ref x) {
   return 1;
 }
 
+/* slot 'a' gets the function 'fn', in memory only when it has to */
+static int deffn (TR *R, int a, uint64_t fn, int st) {
+  int k = 0;
+  Item *t;
+  if (!defmem(R, a) || !(t = put(R, JIT_ST_tr_isknown, a))) return 0;
+  t->pc0 = t->pc1 = fn; t->a = (uint32_t)st;
+  newvalues(R, a, a + 1);
+  while (k < R->nfnk && (R->fnk[k] != fn || R->fnkst[k] != st)) k++;
+  if (k == TR_MAXFNK) return putfn(R, a, fn, st);
+  R->fnk[k] = fn; R->fnkst[k] = (short)st;
+  R->nfnk += (k == R->nfnk);
+  R->cur[a] = FNK(k);
+  return 1;
+}
+
 /* slot 'a' gets the C function 'fn' */
 static int setfn (TR *R, int a, lua_CFunction fn) {
-  Item *t;
-  if (!defmem(R, a) || !(t = put(R, JIT_ST_tr_setfn, a))) return 0;
-  t->pc0 = ADDR(fn);
-  newvalues(R, a, a + 1);
+  if (!deffn(R, a, ADDR(fn), JIT_ST_tr_setfn)) return 0;
   R->selff = FACT(layoutof(R, 0, (const void *)(uintptr_t)fn, 0));
   return 1;  /* (the fact: 'factsafter', for R[a] may be an operand) */
 }
@@ -4743,10 +4795,7 @@ static int lowself (TR *R, int pc) {
     return k < 0 ? memop(R, pc) : k;
   }
   if (R->mode == M_MARK) R->gain += 2 * R->w;
-  if (!copyslot(R, a + 1, b) || !defmem(R, a)) return 0;
-  newvalues(R, a, a + 1);
-  if (!(t = put(R, JIT_ST_tr_setcl, a))) return 0;
-  t->pc1 = ADDR(cl);
+  if (!copyslot(R, a + 1, b) || !deffn(R, a, ADDR(cl), JIT_ST_tr_setcl)) return 0;
   R->selff = FACT(layoutof(R, 0, cl->p, 0));
   if (R->inl[pc] && !luaJ_mutated("t2.method.slot"))  /* (else 'factsafter') */
     R->facts[a] = R->selff;
@@ -5787,7 +5836,7 @@ static int lower (TR *R, int n) {
     case P_INLINE: return op == OP_CALL || op == OP_TAILCALL ||
                           op == OP_TFORCALL ? lowinline(R, pc) :
                           op == OP_SELF ? lowself(R, pc) :
-                          op == OP_GETFIELD || ISMMSET(R->code[pc]) || op == OP_GETTABLE ? lowmm(R, pc) : lowoper(R, pc);
+                          ISINDEX(R->code[pc]) ? lowmm(R, pc) : lowoper(R, pc);
     case P_SETMT: return lowsetmt(R, pc);
     case P_NEW: return bridge(R, pc);  /* (it is a table by now) */
     case P_RET: return lowret(R, pc);
@@ -6552,7 +6601,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   OpCode cop = GET_OPCODE(R->code[call]);
   int cmp = ISCMP(R->code[call]), mm = (cop != OP_CALL), nret = 0, hasloop = 0, here = R->fnhere;
   int skip = (cop >= OP_ADDI && cop <= OP_SHR);
-  int index = mm && !skip && cop != OP_UNM && !iter && !cmp;  /* ('__newindex' too) */
+  int index = ISINDEX(R->code[call]);  /* ('__newindex' too) */
   int set = mm && ISMMSET(R->code[call]), top;
   int va = isvararg(q) ? GETARG_B(R->code[pc]) : 0;
   int dup = 0, cm = R->cmhere;
@@ -6877,27 +6926,28 @@ static void trymm (TR *R, int pc, int depth) {
 /* the metamethod of the arithmetic, or comparison, at 'pc' */
 static void tryoper (TR *R, int pc, int depth) {
   Instruction i = R->code[pc], mm = R->code[pc + 1];
-  int cmp = ISCMP(i), un = GET_OPCODE(i) == OP_UNM || cmp, ty, second = 0;
-  const TValue *v = specval(R, pc, cmp ? GETARG_A(i) : GETARG_B(i), 0, &ty);
+  int ty, second = 0, concat = GET_OPCODE(i) == OP_CONCAT;
+  const TValue *v = specval(R, pc, OPER1(i), 0, &ty);
   if (v != NULL && ttisnumber(v)) { ty = TY_FLT; v = NULL; }
   if (v == NULL) {  /* a number and an object? */
-    if (un || GET_OPCODE(mm) != OP_MMBIN || ty == TY_UNK || ty == TY_ANY) return;
-    v = specval(R, pc, GETARG_C(i), 0, &ty);
+    if (ISUN(i) || ISCMP(i) || (GET_OPCODE(mm) != OP_MMBIN && !concat) ||
+        ty == TY_UNK || ty == TY_ANY) return;
+    v = specval(R, pc, OPER2(i), 0, &ty);
     second = 1;
   }
-  if (inlinemm(R, pc, depth, v, cmp ? CMPTM(GET_OPCODE(i)) :
-                                un ? TM_UNM : (TMS)GETARG_C(mm), 0))
+  if (inlinemm(R, pc, depth, v, operev(i, mm), concat ? GETARG_A(i) + 3 : 0))
     R->ctx[R->inl[pc]].second = second;
 }
 
 static void inlineat (TR *R, int pc, int depth) {
   OpCode op = GET_OPCODE(R->code[pc]);
   if (R->cold[pc]) return;
-  if ((op >= OP_ADDI && op <= OP_SHR) || op == OP_UNM || ISCMP(R->code[pc])) tryoper(R, pc, depth);
+  if ((op >= OP_ADDI && op <= OP_SHR) || ISUN(R->code[pc]) || ISCMP(R->code[pc]) ||
+      (op == OP_CONCAT && GETARG_B(R->code[pc]) == 2)) tryoper(R, pc, depth);
   if (op == OP_CALL) trycall(R, pc, depth);
   else if (op == OP_TFORCALL && !R->ipair[pc]) inlinefns(R, pc, depth);
   else if (op == OP_TAILCALL) trytail(R, pc, depth);
-  else if (op == OP_SELF || op == OP_GETFIELD || op == OP_GETTABLE || ISMMSET(R->code[pc])) trymm(R, pc, depth);
+  else if (ISINDEX(R->code[pc])) trymm(R, pc, depth);
 }
 
 /* }====================================================== */
