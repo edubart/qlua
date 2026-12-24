@@ -1448,8 +1448,8 @@ static int copymem (TR *R, int k, int b) {
    copy) stays valid */
 static int real (TR *R, int k);
 static int flush1 (TR *R, int s) {
+  if (ISVT(R->cur[s]) && !real(R, SRC(R->cur[s]))) return 0;
   if (!(R->cur[s] & ST_DIRTY)) return 1;
-  if (ISVT(R->cur[s])) return real(R, SRC(R->cur[s]));
   R->cur[s] &= (State)~ST_DIRTY;
   if (R->mode != M_EMIT) return 1;
   if (R->cur[s] & ST_COPY) return copymem(R, s, SRC(R->cur[s]));
@@ -4433,6 +4433,7 @@ static int inlinefn (TR *R, int pc, int depth, LClosure *cl, int off,
       reach[k] = 2; d = 1;
       if (R->cold[vp]) continue;
       if (ISFUSED(R, vp)) reach[k + 1] |= 1;
+      if (op == OP_CALL && typesite(R, vp)) reach[k + 1] |= 2;
       if (R->retto[vp] < 0) { inlineat(R, vp, depth + 1); op = GET_OPCODE(R->code[vp]); }
       if (op == OP_RETURN || op == OP_TAILCALL ||
           plan(R, vp) == P_BRIDGE) goto no;

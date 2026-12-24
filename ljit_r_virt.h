@@ -29,6 +29,16 @@ static int vsite (TR *R, int pc) {
   return (k < R->nv && R->vo[k].f != 0) ? k : -1;
 }
 
+/* is slot 's' of the function that 'pc' is in a local variable there? */
+static int islocal (TR *R, int pc, int s) {
+  const Ctx *c = CT(R, pc);
+  int i, n = s - c->off + 1;
+  pc -= c->start;
+  for (i = 0; i < c->p->sizelocvars && c->p->locvars[i].startpc <= pc; i++)
+    if (pc < c->p->locvars[i].endpc && --n == 0) return 1;
+  return 0;
+}
+
 /* is the call at 'pc' one of 'type', tested by the next instruction for the
    name of a type?  1 + the type if it is, else 0 */
 static int typesite (TR *R, int pc) {
@@ -36,7 +46,7 @@ static int typesite (TR *R, int pc) {
   const TValue *k;
   int ty;
   if (GET_OPCODE(j) != OP_EQK || GETARG_A(j) != GETARG_A(i) || R->open[pc] ||
-      GETARG_C(i) != 2 || findfb(R, pc, GETARG_A(i), 3) != NULL ||
+      GETARG_C(i) != 2 || islocal(R, pc + 2, GETARG_A(i)) || findfb(R, pc, GETARG_A(i), 3) != NULL ||
       !ttisshrstring(k = &KT(R, pc)[GETARG_B(j)]) || builtin(R, pc, 0) != MO_TYPE)
     return 0;
   for (ty = LUA_TTHREAD; ty >= 0; ty--)  /* (there are two "userdata") */
@@ -157,8 +167,8 @@ static int reads (TR *R, int pc, int *lo, int *hi) {
   }
 }
 
-/* liveness of slots ('live'), backward on pcs.  Where the region may be left
-   for good all are */
+/* liveness of slots ('live'), backward on pcs: also in code that the region
+   leaves before.  Where it may be left for good all are */
 static int liveness (TR *R) {
   int pc, j, k, w, changed, t[2], any = (R->nv > 0);
   uint64_t all[4] = {0, 0, 0, 0};
@@ -177,13 +187,16 @@ static int liveness (TR *R) {
       Instruction i = R->code[pc];
       OpCode op = GET_OPCODE(i);
       int a = GETARG_A(i), lo, hi, m, isret = (op >= OP_RETURN && op <= OP_RETURN1);
+      unsigned char cold, pred;
       if (!inr(R, pc)) continue;
+      cold = R->cold[pc]; pred = R->pred[pc];
+      R->cold[pc] = R->pred[pc] = 0;
       k = succs(R, pc, t);
-      if (k == 0 && !(isret && !R->cold[pc])) memcpy(b, all, sizeof(b));
+      R->cold[pc] = cold; R->pred[pc] = pred;
+      if (k == 0 && !isret) memcpy(b, all, sizeof(b));
       for (j = 0; j < k; j++)
         for (w = 0; w < 4; w++)
           b[w] |= inr(R, t[j]) ? LV(R, t[j])[w] : all[w];
-      if (R->pred[pc]) memcpy(b, all, sizeof(b));
       if (testAMode(op) && op != OP_TESTSET && op != OP_FORLOOP &&
           op != OP_FORPREP && op != OP_TFORCALL && op != OP_TFORLOOP &&
           !R->inl[pc] && !(op == OP_CALL && GETARG_C(i) <= 1)) {
@@ -202,6 +215,8 @@ static int liveness (TR *R) {
       }
       if (R->retto[pc] < 0 && pc - CT(R, pc)->start < CT(R, pc)->n && !isret)
         locals(R, b, R->ctxof[pc], pc);
+      for (j = CT(R, pc)->off + CT(R, pc)->p->maxstacksize; j < R->nf; j++)
+        CLRBIT(b, j);  /* (above its frame) */
       for (w = 0; w < 4; w++)
         if (b[w] & ~o[w]) { o[w] |= b[w]; changed = 1; }
     }
@@ -494,8 +509,8 @@ static int lowtype (TR *R, int pc) {
   to[0] = wayof(R, pc + 1, 0); to[1] = wayof(R, pc + 1, 1);
   if (cut) cut = (to[1] == pc + 3) == (cut == 1) ? 1 : 2;  /* (way 0, way 1) */
   for (k = 0; k < 2; k++)
-    if (cut != k + 1 && is != !k && inr(R, to[k]) &&
-        (R->live == NULL || BIT(LV(R, to[k]), a))) return fail(R, "type in use");
+    if (inr(R, to[k]) ? BIT(LV(R, to[k]), a) : CT(R, pc)->p->sizelocvars == 0)
+      return fail(R, "type in use");  /* (not known without debug information) */
   if (!chkcfn(R, a, R->fns[MO_TYPE], w) ||
       !builtinroom(R, pc, CALLTOP(R, pc)) || (m = memof(R, a + 1)) < 0 ||
       !defmem(R, a)) return 0;
