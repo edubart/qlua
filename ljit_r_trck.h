@@ -308,8 +308,12 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
       op != OP_TFORLOOP && op != OP_TESTSET && !R->inl[K->pc])
     SET(a, vnew(K->pc, a));
   if (R->inl[K->pc] && op != OP_SELF && op != OP_GETFIELD &&
-      op != OP_SETFIELD && op != OP_CALL && op != OP_TAILCALL) {
+      op != OP_SETFIELD && op != OP_CALL && op != OP_TAILCALL && op != OP_TFORCALL) {
     ckoper(K, B, A, wr); return;
+  }
+  if (R->inl[K->pc] && op == OP_TFORCALL) {  /* function, state, control */
+    SET(a + 3, B[a]); SET(a + 4, B[a + 1]); SET(a + 5, B[a + 3]);
+    return;
   }
   if (R->inl[K->pc] && ISMM(&R->ctx[R->inl[K->pc]])) {  /* function, object, key */
     s = R->ctx[R->inl[K->pc]].off;

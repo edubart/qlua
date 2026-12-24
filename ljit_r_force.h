@@ -9,7 +9,8 @@
 ** - tr_force: to its exit.  Only where the state before the check is the one
 **   that the exit expects, which 'ckregion' verifies after this: not for the
 **   way of a branch that was not compiled (the condition is part of the
-**   state), nor to a MMBIN (which takes no numbers);
+**   state; tr_notnil is the end of a loop), nor to a MMBIN (which takes no
+**   numbers);
 ** - tr_hook: for a poll, which has nothing to fail: it sets a count hook, as
 **   a signal handler could just then, that removes itself when it is called.
 ** With LUA_JIT_STATS=1 a line for each check and each exit says how often it
@@ -76,7 +77,7 @@ static Ref *forceable (TR *R, Item *t, int *st) {
     int h = jit_strel(s)[k].id;
     const Exit *x;
     if (jit_strel(s)[k].target != JIT_T_HOLE || (r = holeref(t, h)) == NULL ||
-        r->kind != K_EXIT) continue;
+        r->kind != K_EXIT || t->st == JIT_ST_tr_notnil) continue;
     x = &R->exits[r->v];
     if (x->kind == EX_INTERP) { if (!res) { res = r; *st = JIT_ST_tr_hook; } }
     else if (x->kind >= EX_SLOW || ((h == JIT_HOLE_X0 || h == JIT_HOLE_X1) &&
