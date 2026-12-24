@@ -376,7 +376,7 @@ JIT_STENCIL(bsetm_##t) {  \
   JIT_GOTO(X0); }
 
 /*
-** Constructors.  newt_5_<k>: the copy of a template in the scratch register, or X0;
+** Constructors.  newt_5_<k>: the copy of template PC1 in the scratch register, or X0;
 ** F0 to F<k-1> and the integers are preserved (as in t2_fcall, ljit_s_t2.c).
 ** nset: a field of such a table, which has the key at the node of hole B, no
 ** metatable, and needs no barrier: it is new, and no collection runs in between.
@@ -386,7 +386,7 @@ LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl);
 	if ((n) >= (k)) __asm__("# F" #n : "=" JIT_FREG(F(n)));
 #define NEWT(k)  \
 JIT_STENCIL(newt_5_##k) {  \
-  Table *t = luaJ_h_newtpl(L, (const JitTpl *)JIT_U64(TPL));  \
+  Table *t = luaJ_h_newtpl(L, (const JitTpl *)JIT_U64(PC1));  \
   TM_FDEAD(k,0) TM_FDEAD(k,1) TM_FDEAD(k,2) TM_FDEAD(k,3) TM_FDEAD(k,4)  \
   TM_FDEAD(k,5) TM_FDEAD(k,6) TM_FDEAD(k,7)  \
   if (jit_unlikely(t == NULL)) JIT_GOTO(X0);  \

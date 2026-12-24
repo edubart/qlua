@@ -683,7 +683,8 @@ JIT_STENCIL(LEN) {
           if (istpl) T_SLOW()  /* (key of a template: 'untpl') */  \
           JIT_NEXT();  \
         }  \
-        sethvalue2s(L, T_CITOP, h_);  \
+        if (!istpl || (isblack(h_) && iswhite(tsvalue(JIT_KB))))  \
+          sethvalue2s(L, T_CITOP, h_);  /* (else as a key not there: below) */  \
         slot_->value_ = vv_; settt_(slot_, vt_);  \
         invalidateTMcache(h_);  \
         T_BARRIERNEXT(h_, vt_, vv_)  \
@@ -782,6 +783,7 @@ JIT_STENCIL(name) {  \
 T_SETFIELD(SETFIELD, 0, 0)
 T_SETFIELD(SETFIELD__k, 1, 0)
 T_SETFIELD(SETFIELD__t, 0, 1)
+T_SETFIELD(SETFIELD__tk, 1, 1)
 
 
 #if !defined(JIT_T2MODE)  /* (regions have their own GETI and SETI) */
@@ -842,7 +844,8 @@ JIT_STENCIL(NEWTABLE__k)
 
 /* copy a template, when that is possible without a collection */
 JIT_STENCIL(NEWTABLE__t) {
-  Table *t = luaJ_h_newtpl(L, (const JitTpl *)JIT_U64(TPL));
+  const JitTpl *tpl = (const JitTpl *)JIT_U64(TPL);
+  Table *t = luaJ_h_newtpl(L, jit_unlikely(tpl->cut != NULL) ? tpl->cut : tpl);
   if (jit_likely(t != NULL)) {
     sethvalue2s(L, JIT_RA, t);
     JIT_NEXT();

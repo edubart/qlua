@@ -57,6 +57,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (
 #define MAXTPLARRAY	64
 
 /* the field 'lastfree' of large hash parts ('getlastfree', ltable.c) */
+#define MAXNILS		4  /* see 'cut' in JitTpl */
 #define LASTFREE(n)	(((Node **)(n))[-1])
 
 /* the executable's allocator, inlined as in lmem.c */
@@ -143,30 +144,38 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
 #undef ok
 
 
-/*
-** Before the generic way of a SETFIELD of 'tpl' at 'pc': take the keys
-** that have no value yet out of table 't', so that its nodes are as the
-** stock functions make them: with the keys so far, in their order.
-*/
-static void untpl (lua_State *L, const Proto *p, const JitTpl *tpl, int pc,
-                   Table *t) {
-  Node old[MAXTPLNODES];
-  Table ot;
+/* put the keys of 'tpl' before 'pc' into 't' in their order, with the values
+   that they have in 'from' (or, if NULL, some) */
+static void tplkeys (lua_State *L, const Proto *p, const JitTpl *tpl, int pc,
+                     Table *t, Table *from) {
   int q;
-  unsigned k, n = sizenode(t);
-  if (isdummy(t) || t->lsizenode != tpl->t.lsizenode ||
-      luaJ_mutated("t1.untpl")) return;
-  memcpy(old, t->node, n * sizeof(Node));
-  ot = *t; ot.node = old;
-  clearnodes(t, tpl->nhead);
-  for (q = tpl->pc + 1; q < pc; q++) {  /* the keys so far */
+  for (q = tpl->pc + 1; q < pc; q++) {
     if (luaJ_t1select(p)[q].tpl == tpl) {
       const TValue *key = &p->k[GETARG_B(p->code[q])];
       TValue v;
-      if (!tagisempty(luaH_getshortstr(&ot, tsvalue(key), &v)))
-        luaH_set(L, t, key, &v);
+      setivalue(&v, 1);
+      if (!from || !tagisempty(luaH_getshortstr(from, tsvalue(key), &v)))
+        luaH_set(L, t, key, &v);  /* (there is room) */
     }
   }
+}
+
+
+/*
+** Before the generic way of a SETFIELD of 'tpl' at 'pc', which is a
+** copy of the template: take the keys that have no value yet out of 't', so that its nodes are as the
+** stock functions make them: with the keys so far, in their order.
+*/
+static void untpl (lua_State *L, const Proto *p, JitTpl *tpl, int pc,
+                   Table *t) {
+  Node old[MAXTPLNODES];
+  Table ot;
+  unsigned k, n = sizenode(t);
+  if (luaJ_mutated("t1.untpl")) return;
+  memcpy(old, t->node, n * sizeof(Node));
+  ot = *t; ot.node = old;
+  clearnodes(t, tpl->nhead);
+  tplkeys(L, p, tpl, pc, t, &ot);
   for (k = 0; k < n; k++) {  /* others (from the debug library) */
     TValue key, v;
     if (isempty(gval(&old[k]))) continue;
@@ -175,6 +184,18 @@ static void untpl (lua_State *L, const Proto *p, const JitTpl *tpl, int pc,
       setobj(L, &v, gval(&old[k]));
       luaH_set(L, t, &key, &v);
     }
+  }
+  if (++tpl->nils >= MAXNILS && pc < (tpl->cut ? tpl->cut : tpl)->end) {
+    size_t sz = sizeof(JitTpl) + (n + 1) * sizeof(Node);
+    JitTpl *c = (JitTpl *)malloc(sz);
+    if (c == NULL) return;
+    memcpy(c, tpl, sz);
+    c->t.node = (Node *)(c + 1) + 1;
+    c->cut = NULL; c->end = pc;
+    clearnodes(&c->t, c->nhead);
+    tplkeys(L, p, tpl, pc, &c->t, NULL);
+    for (k = 0; k < n; k++) setempty(gval(gnode(&c->t, k)));
+    tpl->next = c; tpl->cut = c; tpl->nils = 0;
   }
 }
 
@@ -298,9 +319,16 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       TValue *rb = k + GETARG_B(i);
       TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
       int pc = pcRel(ci->u.l.savedpc, cl->p);
-      const JitTpl *tpl = luaJ_t1select(cl->p)[pc].tpl;
-      if (tpl != NULL && ttistable(s2v(ra)))
-        untpl(L, cl->p, tpl, pc, hvalue(s2v(ra)));
+      JitTpl *tpl = luaJ_t1select(cl->p)[pc].tpl;
+      if (tpl != NULL && ttistable(s2v(ra))) {
+        Table *t = hvalue(s2v(ra));
+        const Node *n = t->node + ((const Node *)  /* where the copy has it */
+          luaH_Hgetshortstr(&tpl->t, tsvalue(rb)) - tpl->t.node);
+        if (t->lsizenode == tpl->t.lsizenode && !isdummy(t) &&
+            !keyisnil(n) && isempty(gval(n)))  /* (maybe dead by now) */
+          untpl(L, cl->p, tpl, pc, t);
+        else if (ttisnil(rc) && t->metatable == NULL) break;  /* no copy */
+      }
       luaV_fastset(s2v(ra), tsvalue(rb), rc, hres, luaH_psetshortstr);
       if (hres == HOK)
         luaV_finishfastset(L, s2v(ra), rc);
@@ -484,7 +512,7 @@ static void newtpl (JitCtx *J, int pc) {
   nodes = nh * sizeof(Node);
   tpl = (JitTpl *)calloc(1, sizeof(JitTpl) + sizeof(Node) + nodes);
   if (tpl == NULL) return;
-  tpl->pc = pc;
+  tpl->pc = pc; tpl->end = J->sizecode;
   tpl->next = J->tpls; J->tpls = tpl;
   tpl->t.tt = LUA_VTABLE;
   setdummy(&tpl->t);
@@ -539,9 +567,9 @@ int luaJ_select_table (JitCtx *J, int pc) {
   Instruction i = luaJ_instr(J, pc);
   int k = (int)getarg(i, POS_k, 1);  /* RKC is a constant? EXTRAARG? */
   if (GET_OPCODE(i) == OP_NEWTABLE) newtpl(J, pc);
-  if (J->pcinfo[pc].tpl != NULL && !(k && GET_OPCODE(i) == OP_SETFIELD))
-    return GET_OPCODE(i) == OP_NEWTABLE ? JIT_ST_NEWTABLE__t
-                                        : JIT_ST_SETFIELD__t;
+  if (J->pcinfo[pc].tpl != NULL)
+    return GET_OPCODE(i) == OP_NEWTABLE ? JIT_ST_NEWTABLE__t :
+           k ? JIT_ST_SETFIELD__tk : JIT_ST_SETFIELD__t;
   switch (GET_OPCODE(i)) {
     case OP_SETTABUP: return k ? JIT_ST_SETTABUP__k : JIT_ST_SETTABUP;
     case OP_SETTABLE: return k ? JIT_ST_SETTABLE__k : JIT_ST_SETTABLE;
