@@ -1,7 +1,7 @@
--- OP_NEWTABLE builds the parts of a small table itself (luaJ_h_newtable):
--- the memory of each shape (array items x fields) must be the one of stock
--- Lua, and the table must work as one from luaH_resize, also when it grows.
--- Mutation point t1.newtable.lastfree (8 fields or more)
+-- OP_NEWTABLE makes an array part itself (luaJ_h_newtable), and constructors
+-- have templates: the memory of each shape (array items x fields) must be the
+-- one of stock Lua, and the table must work as one from luaH_resize, also when
+-- it grows.
 local function shape (na, nh)
   local t = {}
   for i = 1, na do t[#t + 1] = tostring(i * 10) end

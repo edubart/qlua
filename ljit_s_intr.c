@@ -2,7 +2,7 @@
 ** $Id: ljit_s_intr.c $
 ** Copy-and-patch JIT: CALL variants computing standard-library functions
 ** inline (string.sub, string.char, string.byte, type, select, and the
-** math library's pure numeric functions)
+** math library's floor, ceil, abs and sqrt)
 ** See Copyright Notice in lua.h
 **
 ** Selected by 'luaJ_select_intr' (ljit_r_intr.c) for CALLs whose callee
@@ -321,26 +321,19 @@ JIT_STENCIL(CALL__isel0) {
 #endif
 /*
 ** {======================================================
-** The math library (lmathlib.c): functions whose result is a pure
-** function of numeric arguments, with the arity the selector checked.
-** Each computes exactly what the C function computes when every argument
-** is a number (an integer converted as 'luaL_checknumber' does, result
-** subtype as the library's push), stores what the C function pushed in
-** the dead slot 'top' (= R[A] + B), and takes the real call for anything
-** else (strings, other types: the library's coercions and errors).  No
-** GC point (pushed numbers, booleans and nil do not check the GC).
+** The math library (lmathlib.c): functions of one number.  Each computes
+** exactly what the C function computes, stores what that pushed in the
+** dead slot 'top' (= R[A] + B), and takes the real call for anything else
+** (strings, other types: the library's coercions and errors).  No GC point
+** (pushed numbers do not check the GC).
 ** =======================================================
 */
 
 
-#include <math.h>
-
 #define MATH_BEGIN(name)  \
   INTR_PRE  \
   if (MATH_GUARD(name, top)) {  \
-    TValue *x = s2v(ra + 1);  \
-    TValue *y = s2v(ra + 2);  \
-    (void)y;
+    TValue *x = s2v(ra + 1);
 
 #define MATH_END  \
   }  \
@@ -358,13 +351,6 @@ JIT_STENCIL(CALL__isel0) {
 #define MATH_RETF(v)  \
   { lua_Number r_ = (v);  \
     setfltvalue(s2v(top), r_); setfltvalue(f, r_); goto done; }
-
-/* 'luaL_checknumber' of a number 'v' into 'd'; others take the call */
-#define MATH_TONUM(v,d,m)  \
-  if (jit_likely(ttisfloat(v))) d = fltvalue(v);  \
-  else if (ttisinteger(v)) d = cast_num(ivalue(v));  \
-  else if (JIT_MUTATED(m)) d = fltvalue(v);  \
-  else goto slow;
 
 /* 'lua_numbertointeger' range: [-2^63, 2^63) (false for NaN) */
 #define MATH_FITS(d)  \
@@ -416,74 +402,16 @@ JIT_STENCIL(CALL__mabs) {
   MATH_END
 }
 
-/* one-argument functions of a float: 'lua_pushnumber(L, l_mathop(fn)(
-   luaL_checknumber(L, 1)))'; math.atan(y) is atan2(y, 1) (the default
-   of 'luaL_optnumber(L, 2, 1)'), math.log(x) is log(x) */
-#define MATH_FLT1(st,name,expr)  \
-JIT_STENCIL(st) {  \
-  MATH_BEGIN(name)  \
-    lua_Number d;  \
-    MATH_TONUM(x, d, "t1.im." name ".num")  \
-    MATH_RETF(expr)  \
-  MATH_END  \
+/* math.sqrt(x) */
+JIT_STENCIL(CALL__msqrt) {
+  MATH_BEGIN("sqrt")
+    lua_Number d;
+    if (jit_likely(ttisfloat(x))) d = fltvalue(x);
+    else if (ttisinteger(x)) d = cast_num(ivalue(x));  /* luaL_checknumber */
+    else if (JIT_MUTATED("t1.im.sqrt.num")) d = fltvalue(x);
+    else goto slow;
+    MATH_RETF(__builtin_sqrt(d))
+  MATH_END
 }
-
-MATH_FLT1(CALL__msqrt, "sqrt", __builtin_sqrt(d))
-#if !defined(JIT_T2MODE)
-MATH_FLT1(CALL__msin, "sin", sin(d))
-MATH_FLT1(CALL__mcos, "cos", cos(d))
-MATH_FLT1(CALL__masin, "asin", asin(d))
-MATH_FLT1(CALL__matan, "atan", atan2(d, 1))
-MATH_FLT1(CALL__mexp, "exp", exp(d))
-MATH_FLT1(CALL__mlog, "log", log(d))
-#endif
-
-
-/*
-** math.min(x, y) / math.max(x, y) (math_min / math_max with two
-** arguments): 'lua_compare(L, i, imin, LUA_OPLT)' resp. 'lua_compare(L,
-** imax, i, LUA_OPLT)', so the FIRST minimal (maximal) argument, NaN
-** never replacing nor replaced, and 'lua_pushvalue' of it with its own
-** subtype.  Mixed integer/float pairs through luaV_lessthan (LTnum, no
-** metamethods for numbers, cannot raise).  Not numbers: the real call
-** (strings compare there; others raise from the C function).
-*/
-#if defined(JIT_T2MODE)
-#define MATH_MIXEDLT(r,lt)	{ r = NULL; goto slow; }
-#else
-#define MATH_MIXEDLT(r,lt)	r = luaV_lessthan(L, lt##L, lt##R) ? lt##W : lt##K;
-#endif
-#define MATH_MINMAX(st,name,lt)  \
-JIT_STENCIL(st) {  \
-  MATH_BEGIN(name)  \
-    const TValue *a = x, *b = y, *r;  \
-    (void)a; (void)b;  \
-    if (ttisinteger(x) && ttisinteger(y))  \
-      r = (ivalue(lt##L) < ivalue(lt##R)) ? lt##W : lt##K;  \
-    else if (ttisfloat(x) && ttisfloat(y))  \
-      r = (fltvalue(lt##L) < fltvalue(lt##R)) ? lt##W : lt##K;  \
-    else if ((ttisnumber(x) && ttisnumber(y)) ||  \
-             JIT_MUTATED("t1.im." name ".num"))  \
-      MATH_MIXEDLT(r, lt)  \
-    else goto slow;  \
-    setobj(L, s2v(top), r);  \
-    setobj(L, f, r);  \
-    goto done;  \
-  MATH_END  \
-}
-
-/* min: y < x ? y : x;  max: x < y ? y : x */
-#define MIN_L	b
-#define MIN_R	a
-#define MIN_W	b
-#define MIN_K	a
-#define MAX_L	a
-#define MAX_R	b
-#define MAX_W	b
-#define MAX_K	a
-MATH_MINMAX(CALL__mmin, "min", MIN_)
-MATH_MINMAX(CALL__mmax, "max", MAX_)
-
-
 
 /* }====================================================== */
