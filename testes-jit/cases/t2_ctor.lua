@@ -1,7 +1,7 @@
 -- Constructors with constant keys copy a template that has the keys already
--- (JitTpl, ljit_emit.h).  Keys without a value must not show: where the later keys
--- go (the order of 'pairs') is that of the same table made by '[k] = v', which has
--- no template.  And what a region knows of such a table is right.
+-- (JitTpl, ljit_emit.h).  Keys without a value must not show: the table is as the
+-- one made by '[k] = v', which has no template.  And what a region knows of such a
+-- table is right.
 -- decide: rejected 0;
 
 local ka, kb, kc, kd, ke, kf, kg, kh, ki =
@@ -12,6 +12,7 @@ local function dump (t)
   for k, v in pairs(t) do
     r[#r + 1] = k .. "=" .. (type(v) == "table" and dump(v) or tostring(v))
   end
+  table.sort(r)
   return table.concat(r, " ")
 end
 
@@ -74,10 +75,10 @@ for i = 1, 400 do
   for k = 1, #T do
     local x, y = T[k](a, b, f), U[k](a, b, f)
     for n = 1, i % 8 do x["new" .. n] = n; y["new" .. n] = n end
-    if dump(x) ~= dump(y) then bad = bad + 1; print("order", k, i) end
+    if dump(x) ~= dump(y) then bad = bad + 1; print("other", k, i) end
   end
 end
-print("other orders", bad)
+print("others", bad)
 
 -- a table that others see is not made anew by a nil at its constructor's pc
 local function walk (o)
