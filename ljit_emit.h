@@ -34,7 +34,7 @@
 #define LUAJ_COLD	__attribute__((cold))
 #define MATH_PI		3.141592653589793238462643383279502884  /* lmathlib.c */
 
-#if defined(LUAI_ASSERT)
+#if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
 /* failed 'lua_assert' inside a stencil (ljit_stencil.h) */
 LUAJ_HELPER l_noret luaJ_h_assertfail (int line) LUAJ_COLD;
 #endif

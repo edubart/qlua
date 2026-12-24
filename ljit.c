@@ -1223,7 +1223,7 @@ int luaJ_statson (lua_State *L) {
 }
 
 
-#if defined(LUAI_ASSERT)
+#if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
 /* failed 'lua_assert' inside a stencil */
 l_noret luaJ_h_assertfail (int line) {
   fprintf(stderr, "lua: JIT stencil assertion failed (stencil line %d)\n",

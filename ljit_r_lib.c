@@ -256,7 +256,7 @@ TString *makestr (lua_State *L, const char *s, size_t l, unsigned h) {
   return ts;
 }
 
-static inline TString *newlstr (lua_State *L, const char *s, size_t l) {
+TString *luaJ_newlstr (lua_State *L, const char *s, size_t l) {
   global_State *g = G(L);
   unsigned h = g->seed;
   if (l <= LUAI_MAXSHORTLEN) {
@@ -286,7 +286,7 @@ static inline TString *newstr (lua_State *L, const char *s, size_t l) {
   if (!isshort &&
       !ok("str.long", G(L)->GCdebt > (l_mem)luaS_sizelngstr(l, LSTRREG)))
     return NULL;
-  ts = luaJ_mutated("t1.lib.str.memory") ? luaS_newlstr(L, s, l) : newlstr(L, s, l);
+  ts = luaJ_mutated("t1.lib.str.memory") ? luaS_newlstr(L, s, l) : luaJ_newlstr(L, s, l);
   if (ts == NULL) return NULL;
 #if defined(HARDMEMTESTS)
   if (gcrunning(G(L))) return NULL;  /* 'condchangemem' would run a GC */

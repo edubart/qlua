@@ -653,7 +653,7 @@ static int real (TR *R, int k) {
         ISARR(R, SRC(R->cur[s])) && !luaJ_mutated("t2.virt.keptcopy") &&
         !endcopy(R, s)) return 0;
   for (s = 0; s < R->ns; s++)
-    if (R->cur[s] & ST_REG) R->cur[s] = (State)noreg(R, s, TYPE(R->cur[s]));
+    if (R->cur[s] & ST_REG) R->cur[s] = (State)noreg(R, s, R->cur[s]);
   if (R->mode == M_EMIT) {
     VTpl *d = vtpl(R, k, n, (st & VT_META) != 0);
     if (d == NULL || (it = slotitem(R, JIT_ST_tr_real, first)) < 0) return 0;
@@ -756,6 +756,7 @@ static int vself (TR *R, int pc, int k) {
   int a = GETARG_A(i), m = 0;
   const TValue *v;
   uint32_t n1, n2;
+  int f = MAXFACTS;
   Item *t;
   Ref w;
   while (R->vo[m].pc != o->pc) m++;  /* (a variable's: that of its values) */
@@ -764,6 +765,12 @@ static int vself (TR *R, int pc, int k) {
       (n1 = mmnodeof(mt, G(R->L)->tmname[TM_INDEX], &v)) == 0 || !ttistable(v) ||
       (n2 = mmnodeof(hvalue(v), key, &v)) == 0) return -1;
   VGAIN(k, 2)
+  /* (that the metatable leads to this closure is a fact about it) */
+  if (ttisLclosure(v) && (AOUT(R, pc)[a] & W_FUN) &&
+      findfb(R, pc, a, 0) == NULL && findfb(R, pc, a, 6) == NULL)
+    f = layoutcl(R, 0, key, G(R->L)->tmname[TM_INDEX], LY_METHOD, clLvalue(v));
+  if (hasfact(R, srcof(R, VMETA(o)), f))
+    return setmethod(R, pc, clLvalue(v)) && fall(R, pc + 1);
   if ((m = memof(R, VMETA(o))) < 0) return 0;
   w = leavenode(R, pc);
   if (!copyslot(R, a + 1, GETARG_B(i)) || !killcopies(R, a)) return 0;
@@ -772,6 +779,13 @@ static int vself (TR *R, int pc, int k) {
   bake(t, n1, key);
   t->a = BARE(n2) >> 8; t->cs = n2 & 0xff;
   R->cur[a] = 0;
+  if (f < MAXFACTS) {
+    if (!(t = chk(R, JIT_ST_tr_chkcl, a, newexit(R, EX_GUARD, pc + 1, pc, a, 0))))
+      return 0;
+    t->pc0 = ADDR(clLvalue(v)->p); t->pc1 = ADDR(clLvalue(v));
+    newfact(R, srcof(R, VMETA(o)), f);
+    R->selff = FACT(layoutof(R, 0, clLvalue(v)->p, 0));
+  }
   return fall(R, pc + 1);
 }
 
@@ -798,7 +812,11 @@ static int lowsetmt (TR *R, int pc) {
              gfasttm(G(R->L), hvalue(mt), TM_MODE) ||
              gfasttm(G(R->L), hvalue(mt), TM_NEWINDEX));
     }
-    if (!chk(R, JIT_ST_tr_mtok, m, w)) return 0;
+    s = layoutof(R, 0, G(R->L)->tmname[TM_GC], LY_NONEW);
+    if (!hasfact(R, srcof(R, a + 2), s)) {
+      if (!chk(R, JIT_ST_tr_mtok, m, w)) return 0;
+      newfact(R, srcof(R, a + 2), s);
+    }
     VGAIN(k, 6)
     if (!copyslot(R, VMETA(&R->vo[k]), a + 2)) return 0;
     for (s = 0; s < R->nr; s++)
@@ -823,9 +841,10 @@ static int wayof (TR *R, int pc, int c) {
    what is known of the slot; 0: not known, or the way that is cut off */
 static int onlyway (TR *R, int pc) {
   Instruction i = R->code[pc];
-  int s = srcof(R, GETARG_A(i)), v = R->cur[s], ty = TYPE(v), no = R->pred[pc];
-  int c = GET_OPCODE(i) == OP_TEST, t;  /* (a number or table is not false) */
+  int s, v, ty, t, no = R->pred[pc];
+  int c = GET_OPCODE(i) == OP_TEST;  /* (a number or table is not false) */
   if (!c && GET_OPCODE(i) != OP_EQK) return 0;
+  s = srcof(R, GETARG_A(i)); v = R->cur[s]; ty = TYPE(v);
   if (ISVT(v)) ty = TY_TAB;
   if (c ? !ty && factof(R, s, LY_IS) == MAXFACTS && !luaJ_mutated("t2.way.test") :
       (!ty && !luaJ_mutated("t2.way.eq")) || (ty != TY_TAB &&
