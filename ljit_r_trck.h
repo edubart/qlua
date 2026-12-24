@@ -378,7 +378,8 @@ static void ckkept (Ck *K, const Val *B, Val *A, int notab) {
   OpCode op = GET_OPCODE(i);
   int k, a = GETARG_A(i), plain = !R->inl[K->pc] && R->retto[K->pc] < 0;
   int plan = R->plan[K->pc], set = op == OP_SETTABLE || op == OP_SETI;
-  int up = R->ctxof[K->pc] && (op == OP_GETUPVAL || op == OP_GETTABUP);
+  int up = R->ctxof[K->pc] && (op == OP_GETTABUP || (op == OP_GETUPVAL &&
+           !isself(R, K->pc, IN(R, K->n), R->nodes[K->n].facts)));
   const void *key = (op == OP_GETFIELD || op == OP_GETTABUP || SETSFIELD(i))
                     ? fieldkey(CT(R, K->pc)->p, i) : NULL;
   if (R->nkept == 0) return;
@@ -487,7 +488,7 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
     case OP_LOADNIL: for (s = a; s <= a + b; s++) SET(s, V_NIL);
       break;
     case OP_GETUPVAL:
-      if (up) A[a] = B[R->nr + b];
+      if (isself(R, K->pc, IN(R, K->n), R->nodes[K->n].facts)) A[a] = B[R->nr + b];
       else if ((s = ckupslot(K, b)) != 0) A[a] = B[s];
       break;
     case OP_SETUPVAL:  /* (two upvalues may be one variable) */
@@ -1348,9 +1349,11 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   if (IS("tr_call")) {  /* (or tr_callself) */
     Proto *p = nm[7] ? R->p : R->ctx[R->ctxof[K->pc] - 1].p;
     CKROOM();
-    ck(b - 1 >= p->numparams, "missing arguments", b);
+    ck(b - 1 >= (nm[7] ? p->numparams : 0), "missing arguments", b);
     ck(knownfn(S, B[a], LAYOF(p, nm[7] ? LY_SELF : 0)), "function not checked", ra);
     if (nm[7]) S->mem[a] = B[a];  /* (stores it) */
+    s = CT(R, K->pc)->off - 1;
+    ck(!nm[7] || s < 0 || knownfn(S, S->mem[s], LAYOF(p, LY_SELF)), "not the caller", ra);
   }
   l = IS("tr_call") || (IS("CALL__post") &&
         knownfn(S, V_ROOM, LAYOF(NULL, LY_CI)));

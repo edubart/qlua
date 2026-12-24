@@ -82,7 +82,7 @@ end
 -- before: the real call allocates one more CallInfo (and maybe grows the
 -- stack); count the bytes it allocates
 local function mkdeep (bi)
-  local function deep (n)
+  local function deep (n, ...)  -- (without '...' regions make room for two calls)
     if n == 0 then return bi(n) end
     return deep(n - 1) + 1
   end
