@@ -1350,6 +1350,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
            IS("tr_hook") || IS("tr_gcstep") || IS("tr_moreroom") ||
            IS("tr_gcdue") || IS("tr_exit") || IS("tr_pcrest")) ;
   else if (IS("tm_grow")) {  /* the store, by C */
+    S->store = J->store = 0;
     for (s = 0; s < RF0; s++)  /* (the array of any table may be elsewhere) */
       for (l = 0; l < 256; l++)
         if (S->reg[s] == ckarr(S->L[0][l])) S->reg[s] = V_STALE;
