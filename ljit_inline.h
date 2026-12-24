@@ -98,6 +98,7 @@ ALSO struct TString *luaS_newlstr (struct lua_State *L, const char *str,
 #define LUA_CORE
 #include "lstate.h"
 #include "ljit.h"
+NO void growstrtab (lua_State *L, stringtable *tb);
 YES void prefetchnode (const JitHint *t, unsigned h) {
   if (t != NULL) __builtin_prefetch(t->node + (h & t->mask));
 }
