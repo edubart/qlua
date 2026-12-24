@@ -98,24 +98,27 @@ print(pcall(calls, "a string", 1))
 -- one difference each, in code compiled anew: the same function in the place where
 -- the method was, but not found by the rules
 local first
-local get = function (s) return s.v end
+local get = function (s, ...) return s.v end  -- (its call is not inlined)
+local name                           -- (of the method; its place depends on it)
 local function anew (o)
-  local f = load("local t, r = ... for i = 1, 4 do r = t[i]:get() end return r")
-  local c = {get = get}; c.__index = c
+  local f = load("local t, r = ... local n = 0.5 " ..
+    "for i = 1, 4 do r = t[i]:" .. name .. "(); n = n * n + n * i + i * i end return r")
+  local c = {[name] = get}; c.__index = c
   local v = setmetatable({v = "v"}, c)
   for _ = 1, 100 do f({v, v, v, v}) end
-  return tostring((select(2, pcall(f, {v, v, v, o})))):match("[^:]*$")
+  return (tostring((select(2, pcall(f, {v, v, v, o})))):match("[^:]*$"):gsub(name, "get"))
 end
 for i = 0, 63 do                     -- (keys in all orders)
   local k, x, r = "k" .. i // 8, "x" .. i % 8, {}
+  name = "get" .. i * 7
   local function object (index, v)
     local M = {[k] = v}; M.__index = index
     r[#r + 1] = anew(setmetatable({v = #r}, M))
   end
-  r[1] = anew(setmetatable({v = 1}, {[k] = {get = get, [x] = 1}, [x] = get}))  -- no '__index'
+  r[1] = anew(setmetatable({v = 1}, {[k] = {[name] = get, [x] = 1}, [x] = get}))  -- no '__index'
   object({[k] = get, [x] = 1}, get)  -- no method
   object(12, get); object("s", get); object(math.abs, get)
-  object({get = "s", [x] = get}, get)
+  object({[name] = "s", [x] = get}, get)
   if i == 0 or table.concat(r) ~= table.concat(first) then print(table.unpack(r)) end
   first = first or r
 end

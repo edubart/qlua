@@ -692,7 +692,8 @@ T2_STENCIL(tr_leadsto) {
   GCObject *key = (GCObject *)JIT_U64(PC0);
   GCObject *index = obj2gco(G(L)->tmname[TM_INDEX]);
   const Table *t = hvalue(JIT_vRA);
-  for (;;) {
+  int turns;
+  for (turns = 0; turns < 16 || JIT_MUTATED("t2.class.cycle"); turns++) {
     const Node *n;
     t = t->metatable;
     if (jit_unlikely(t == NULL) && !JIT_MUTATED("t2.class.end")) T2_GOTO(X0);
@@ -707,6 +708,7 @@ T2_STENCIL(tr_leadsto) {
       T2_NEXT();
     }
   }
+  T2_GOTO(X0);  /* the classes form a cycle, maybe: that is an error in Lua */
 }
 /* the '__index' function, of Proto PC0, of the table in slot RB, which does not
    have the string PC1; B, C: the node of '__index' in the metatable, as in
