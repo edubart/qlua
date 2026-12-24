@@ -332,7 +332,7 @@ typedef struct Ctx {
 #define NPSEUDO	(NARR + NUPT + NCARRY)
 #define CARRY(R)	(ARRS(R) + NARR + NUPT)
 /* the last slots of a region: values that stay the same in a loop, see 'fixed' */
-#define KEPT(R)	((R)->nr - (R)->nroom + 2)  /* (the two before: builtins may
+#define KEPT(R)	((R)->nr - (R)->nroom + 3)  /* (the three before: builtins may
                                                write there, see also 'memop') */
 #define ISKEPT(R,s)	((s) < (R)->nr && (s) >= KEPT(R))
 #define ARRS(R)	(ROOM(R) - (R)->narr)
@@ -2952,12 +2952,14 @@ static int fall (TR *R, int tpc) {
 */
 
 /* (MARK) a use of the register of 's'; without one, an upvalue costs much more
-   than a slot: it is copied to one each time */
+   than a slot: it is copied to one each time.  A float that a loop keeps costs
+   less: it is an operand in memory then, and never stored again */
 static void countuse (TR *R, int s) {
   if (R->mode != M_MARK) return;
   R->wwt[webfind(R, (IN(R, R->n)[s] & ST_REG) ? WIN(R, R->n, s)
                     : WOUT(R, R->n, s))] +=
-    (s >= R->nr && !ISARR(R, s) ? 4 : 2) * R->w;
+    (ISKEPT(R, s) && R->kept[s - KEPT(R)].ty == TY_FLT ? 1 :
+     s >= R->nr && !ISARR(R, s) ? 4 : 2) * R->w;
   R->gain += R->w;
 }
 
@@ -4015,7 +4017,7 @@ static int keptslot (TR *R, int pc) {
     }
   }
   if (m >= 0) return m;
-  if (k >= R->nroom - 2 || R->same[pc] != 2 || R->mode != M_ANALYZE || numload(R, pc, GETARG_A(i)) ||
+  if (k >= R->nroom - 3 || R->same[pc] != 2 || R->mode != M_ANALYZE || numload(R, pc, GETARG_A(i)) ||
       unkept(R, &v)) return -1;
   memcpy(&R->kept[R->nkept++], &v, sizeof(v));
   for (pc = R->h; pc < R->vn; pc++)
@@ -4111,7 +4113,7 @@ static void loopsets (TR *R) {
       for (k = 0; k < 4; k++) fx[k] = ~R->lw[pc * 4 + k];
       n += sameloads(R, pc, CT(R, pc)->start + CT(R, pc)->n, pc, fx, 1, &x);
     }
-  R->nroom = n == 0 ? 0 : (n < NKEPT ? n : NKEPT) + 2;
+  R->nroom = n == 0 ? 0 : (n < NKEPT ? n : NKEPT) + 3;
   if (R->nr + R->nroom > 200) R->nroom = 0;
   R->nr += R->nroom;
 }
