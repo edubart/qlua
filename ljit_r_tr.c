@@ -1805,10 +1805,27 @@ static int news (TR *R, const unsigned char *chg, int n, const int *t, int k) {
   return n == 1;
 }
 
+static int isbridge (TR *R, int pc);
+/* which of the successors 't' (1, 2) of the end of a 'for' loop leaves it?  0:
+   another instruction, or the loop has no bridge.  With one, what is used after
+   the loop would be checked again in every turn */
+static int wayout (TR *R, int pc, const int *t) {
+  OpCode op = GET_OPCODE(R->code[pc]);
+  int q = pc, ip = (op == OP_TFORCALL && R->ipair[pc]);
+  if (op != OP_FORLOOP && op != OP_TFORLOOP && !ip) return 0;
+  while (--q >= t[!ip])
+    if (isbridge(R, q)) return 1 + ip;
+  return 0;
+}
+
 static void ant (TR *R) {
   int pc, k, j, lo, hi, changed, t[MAXFNS], u[6];
   unsigned char turn = 0, *chg = (unsigned char *)tmem(R, (size_t)R->nb);
-  if (chg == NULL) return;
+  unsigned char *way = (unsigned char *)tmem(R, (size_t)R->nb);
+  if (chg == NULL || way == NULL) return;
+  for (pc = R->h; pc < R->vn; pc++)
+    if (inr(R, pc) && succs(R, pc, t) == 2)
+      way[pc - R->h] = (unsigned char)wayout(R, pc, t);
   do {
     changed = 0; if (turn < 250) turn++;
     for (pc = R->vn - 1; pc >= R->h; pc--) {
@@ -1820,7 +1837,8 @@ static void ant (TR *R) {
       k = succs(R, pc, t);
       if (!news(R, chg, turn, t, k)) continue;
       for (j = 0; j < k; j++)
-        if (inr(R, t[j])) addall(o, AIN(R, t[j]), R->nant);
+        if (inr(R, t[j]) && way[pc - R->h] != j + 1)
+          addall(o, AIN(R, t[j]), R->nant);
       if (pl == P_INLINE && op == OP_TFORCALL) {  /* 'lowinline' copies them */
         for (j = 0; j < R->ns; j++)
           ADDW(n[j == a + 4 ? a + 1 : j == a + 5 ? a + 3 : j == a + 3 ? a : j], o[j])
