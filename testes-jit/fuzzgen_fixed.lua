@@ -22,6 +22,7 @@ function A.dt(o) return o.f * 0.5 end
 function A.get(o, k) return o.sub.r[k] + o.n end
 function A.set(o, i, v) o.r[i] = v end
 function A.setf(o, v) o.f = v end
+function A.addf(o, v) o.f = cut(o.f + v) end
 function A.setn(o, v) o.n = v end
 function A.grid(o, j, i) return o.m[j][i] end
 function A.new(o, t) o.sub = t end
@@ -64,12 +65,17 @@ local function expr() return pick{num() .. " + " .. num(), num() .. " * " .. num
                                   num() .. " * " .. num() .. " + " .. num()} end
 local function V() return pick{expr(), "cut(" .. expr() .. ")", "1", "2.5", "i", "x"} end
 local function tab() return pick{T(), "ints(2)", "p.q", "r", "B.tab"} end
+local function acc()  -- a field that each turn changes
+  local f = O() .. pick{".f", ".f", ".n"}
+  return f .. " = cut(" .. f .. " + " .. num() .. ")" .. maybe(3, " x = cut(x + " .. f .. ")")
+end
 local function store()
   return pick{O() .. ".f = " .. V(), O() .. ".n = " .. pick{"1", "2", "i", "3"}, T() .. "[" .. K() .. "] = " .. V(),
     T() .. "[" .. K() .. "] = " .. V(), T() .. "[" .. I() .. "] = " .. V(), "o:set(" .. K() .. ", " .. V() .. ")", "o:setf(" .. V() .. ")",
     "o:setn(" .. pick{"1", "4"} .. ")", "put(" .. T() .. ", " .. K() .. ", " .. V() .. ")", "putf(" .. O() .. ", " .. V() .. ")",
     "table.insert(" .. T() .. ", " .. V() .. ") table.remove(" .. T() .. ")",
     "UF = " .. V(), "UN = i % 4", "upf(" .. V() .. ")", "upn(i)", "GF = " .. V(), "GN = " .. V(),
+    acc(), acc(), acc(), "o:addf(" .. num() .. ")", "p:addf(1)",
     "local a, b = " .. fixed() .. ", " .. fixed() .. " " .. T() .. "[" .. K() .. "], " .. T() .. "[" .. K() .. "] = b, a"}
 end
 local function bad()  -- changes that are not of numbers
