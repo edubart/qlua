@@ -334,7 +334,9 @@ int luaJ_select_call (JitCtx *J, int pc) {
         case 4: return JIT_ST_TAILCALL__4;
         default: return JIT_ST_TAILCALL;
       }
-    case OP_RETURN: return GETARG_k(i) ? JIT_ST_NONE : JIT_ST_RETURN__simple;
+    case OP_RETURN:
+      return GETARG_k(i) ? JIT_ST_NONE : GETARG_B(i) == 3 ? JIT_ST_RETURN__2 :
+             GETARG_B(i) == 4 ? JIT_ST_RETURN__3 : JIT_ST_RETURN__simple;
     default:
       return JIT_ST_NONE;
   }

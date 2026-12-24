@@ -274,26 +274,51 @@ JIT_STENCIL(RETURN) {
 
 
 /* OP_RETURN without them: the results move as in 'genmoveresults' (ldo.c) */
-JIT_STENCIL(RETURN__simple) {
-  StkId ra = JIT_RA, res = base - 1;
-  l_uint32 cs = ci->callstatus;
-  CallInfo *pci = ci->previous;
-  int nparams1 = (int)JIT_U32(C);
-  int n = JIT_U32(B) ? (int)JIT_U32(B) - 1 : (int)(L->top.p - ra);
-  int i, wanted = get_nresults(cs);
-  if (jit_unlikely(L->hookmask) && !JIT_MUTATED("t1.retn.hook"))
-    RET_WITHHOOK(n, nparams1);
-  if (nparams1 && !JIT_MUTATED("t1.retn.vararg"))
-    res -= ci->u.l.nextraargs + nparams1;
-  if (wanted < 0) wanted = n;
-  for (i = 0; i < wanted && i < n; i++)
-    setobjs2s(L, res + i, ra + i);
-  for (; i < wanted && !JIT_MUTATED("t1.retn.nilfill"); i++)
-    setnilvalue2s(res + i);
-  L->ci = pci;  /* back to caller */
-  L->top.p = res + wanted;
+#define RETURN_SIMPLE()  \
+  StkId ra = JIT_RA, res = base - 1;  \
+  l_uint32 cs = ci->callstatus;  \
+  CallInfo *pci = ci->previous;  \
+  int nparams1 = (int)JIT_U32(C);  \
+  int n = JIT_U32(B) ? (int)JIT_U32(B) - 1 : (int)(L->top.p - ra);  \
+  int i, wanted = get_nresults(cs);  \
+  if (jit_unlikely(L->hookmask) && !JIT_MUTATED("t1.retn.hook"))  \
+    RET_WITHHOOK(n, nparams1);  \
+  if (nparams1 && !JIT_MUTATED("t1.retn.vararg"))  \
+    res -= ci->u.l.nextraargs + nparams1;  \
+  if (wanted < 0) wanted = n;  \
+  for (i = 0; i < wanted && i < n; i++)  \
+    setobjs2s(L, res + i, ra + i);  \
+  for (; i < wanted && !JIT_MUTATED("t1.retn.nilfill"); i++)  \
+    setnilvalue2s(res + i);  \
+  L->ci = pci;  /* back to caller */  \
+  L->top.p = res + wanted;  \
   JIT_RETURNTO(cs, pci, res + 1);
+
+JIT_STENCIL(RETURN__simple) {
+  RETURN_SIMPLE()
 }
+
+
+/* the same with 'n' results, all of them wanted, in the usual case */
+#define RETURNN(n)  \
+JIT_STENCIL(RETURN__##n) {  \
+  if (jit_likely((ci->callstatus & (CIST_NRESULTS | CIST_FRESH)) == n + 1 &&  \
+                 JIT_U32(C) == 0) &&  \
+      (jit_likely(L->hookmask == 0) || JIT_MUTATED("t1.retn.hook"))) {  \
+    void *r_;  \
+    setobjs2s(L, base - 1, JIT_RA);  \
+    setobjs2s(L, base, JIT_RA + 1);  \
+    if (n > 2) setobjs2s(L, base + 1, JIT_RA + 2);  \
+    L->top.p = base - 1 + n;  \
+    L->ci = ci = ci->previous;  \
+    r_ = ci->u.l.jitret;  \
+    if (jit_likely(r_ != NULL))  \
+      JIT_JUMP(r_);  \
+    JIT_EXIT(J_CONT);  \
+  }  \
+  RETURN_SIMPLE() }
+
+RETURNN(2) RETURNN(3)
 
 
 JIT_STENCIL(RETURN0) {
