@@ -788,7 +788,7 @@ JIT_STENCIL(name) {  \
 }
 #define UNPACKI(o,no)	(jit_likely(ttisinteger(o)) ? ivalue(o) : (no))
 UNPACK(CALL__unpack1, 1, l_castU2S(luaH_getn(L, hvalue(x))),
-       setivalue(s2v(top), n))  /* (what 'luaL_len' leaves) */
+       if (n == 0) setivalue(s2v(top), 0))  /* (what 'luaL_len' leaves) */
 UNPACK(CALL__unpack3, UNPACKI(y, 0), UNPACKI(z, LUA_MAXINTEGER), (void)0)
 #undef y
 #undef z
