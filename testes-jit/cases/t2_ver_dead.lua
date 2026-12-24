@@ -6,7 +6,7 @@
 -- Many activations wait inside of the region, in coroutines; then the
 -- function dies, as many others are made, and each activation goes on with
 -- another one of them.
--- decide: deopts 646;
+-- decide: deopts 644;
 local mid = [[
 return function (n, g, box)
   local z = 0

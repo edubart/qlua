@@ -151,6 +151,29 @@ JIT_STENCIL(pgett_##d##_##ks##_##t) { PGET(PH(t), K, ctb(LUA_VTABLE),  \
   }  \
   ELSE  \
   JIT_GOTO(X0);
+static inline lua_Integer luaJ_fbits (lua_Number n) {
+  lua_Integer i; __builtin_memcpy(&i, &n, sizeof(i)); return i;
+}
+static inline lua_Number luaJ_bitsf (lua_Integer i) {
+  lua_Number n; __builtin_memcpy(&n, &i, sizeof(n)); return n;
+}
+/* an integer or a float, as a float: 'v', with tag 'tg' (no branch on which:
+   there may be no pattern) */
+#define NUMTOF(tg,v)  {  \
+  lua_Integer i_ = (v)->i, f_ = luaJ_fbits(cast_num(i_));  \
+  __asm__("testb $0x10, %b2\n\tcmovz %1, %0" : "+r"(i_) : "r"(f_), "q"(tg) : "cc");  \
+  F(7) = luaJ_bitsf(i_); }
+#define ISNUM(tg)	(novariant(tg) == LUA_TNUMBER || JIT_MUTATED("t2.num.tag"))
+#define PGN(ks,K,t)  \
+JIT_STENCIL(pgetn_7_##ks##_##t) {  \
+  Table *h_ = PH(t);  \
+  T_ARRIDX(u_, K)  \
+  if (jit_likely(u_ < h_->asize) || JIT_MUTATED("t2.num.bound")) {  \
+    Value *arr_ = h_->array;  \
+    lu_byte tg_ = *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_);  \
+    if (jit_likely(ISNUM(tg_))) {  \
+      NUMTOF(tg_, &arr_[(lua_Integer)~u_]) JIT_NEXT(); } }  \
+  JIT_GOTO(X0); }
 #define PSF(d,ks,K,t)  \
 JIT_STENCIL(psetf_##d##_##ks##_##t) { PSET(PH(t), K, LUA_VNUMFLT, v->n = F(d), ) }
 #define PSI(d,ks,K,t)  \
@@ -476,6 +499,21 @@ JIT_STENCIL(nm##_##d##_##t) {  \
   BK_ANY(h, "set", lu_byte vt_ = rawtt(rc); Value vv_ = (rc)->value_;  \
                    gval(BK_AT(p_))->value_ = vv_;  \
                    settt_(gval(BK_AT(p_)), vt_); T_BARRIERNEXT(h, vt_, vv_))
+/* a number of either type: read as a float (y: 'NUMTOF'), written with its tag */
+#define BKNUM(t)  \
+JIT_STENCIL(ygetn_7_##t) {  \
+  Table *h = PH(t);  \
+  BK_ANY(h, "get", if (jit_likely(ISNUM(tg_))) {  \
+                     NUMTOF(tg_, &gval(BK_AT(p_))->value_) JIT_NEXT(); })  \
+  JIT_GOTO(X0); }
+#define BKPUT(nm,t,ASSIGN,tag)  \
+JIT_STENCIL(nm##_##t) {  \
+  Table *h = PH(t);  \
+  BK_ANY(h, "set", gval(BK_AT(p_))->value_.ASSIGN;  \
+                   settt_(gval(BK_AT(p_)), tag); JIT_NEXT())  \
+  JIT_GOTO(X0); }
+#define BKPUTF(t,d)	BKPUT(ysetf_##d, t, n = F(d), LUA_VNUMFLT)
+#define BKPUTI(t,d)	BKPUT(yseti_##d, t, i = I(d), LUA_VNUMINT)
 #define BKM(t)  \
 JIT_STENCIL(bgetm_##t) {  \
   Table *h = PH(t);  \
@@ -640,6 +678,7 @@ BK_LIB(blibc, BK_UPVC)
    one, or loaded into one of the two.  The scratch register: of a store, for one
    of the two */
 #define PF_KT(k,K,t)  \
+  PGN(k,K,t)  \
   T2_FD(PF_F,k,K,t) T2_IS(PF_GET,k,K,t) T2_IR(PF_SET,k,K,t)  \
   PSK(k,K,t) PMM(k,K,t)
 #define PF_F(k,K,t,d)	PGF(d,k,K,t) PSF(d,k,K,t)
@@ -655,7 +694,8 @@ BK_LIB(blibc, BK_UPVC)
 #define PF_T(t)	T2_ID(PF_KR,t) PF_KT(k,TM_KKEY,t)
 EACHI(PF_T)
 #define BK_T(t)  \
-  T2_FD(BKF,t) BKF(t,7) T2_IR(BKI,t) BKG(t,5) BKM(t)
+  T2_FD(BKF,t) BKF(t,7) T2_IR(BKI,t) BKG(t,5) BKM(t)  \
+  BKNUM(t) T2_FD(BKPUTF,t) BKPUTF(t,7) T2_IR(BKPUTI,t)
 EACHI(BK_T)
 
 /* a field of tables of several layouts: at the nodes of the site's inline cache

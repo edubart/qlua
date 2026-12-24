@@ -479,6 +479,17 @@ static TRFb *findfb (TR *R, int pc, int slot, int hoist) {
   return findfact(R->v, c->p, pc - c->start, slot - c->off, hoist);
 }
 
+/* What was seen in slot 's' as an operand of instruction 'i', which may put its
+   result there too ('t[i][j]', 'x = x + y'): a slot of its own */
+static int opndslot (Instruction i, int s) {
+  OpCode op = GET_OPCODE(i);
+  return s + ((op >= OP_GETTABLE && op <= OP_GETFIELD) ||
+              (op >= OP_ADDI && op <= OP_BNOT) ? 1 << 10 : 0);
+}
+static TRFb *findopnd (TR *R, int pc, int s) {
+  return findfb(R, pc, opndslot(R->code[pc], s), 0);
+}
+
 static const TValue *frameval (TR *R, int s) {
   if (s >= R->nr) return R->cl->upvals[s - R->nr]->v.p;
   if (R->base + s >= R->L->stack_last.p) return NULL;
@@ -573,8 +584,10 @@ static const TValue *firstof (const TValue *t, int key, TRSpec *buf) {
    type when only that is known) */
 static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
   int q, lo, hi;
+  const TRFb *f = findopnd(R, pc, s);
   *ty = TY_UNK;
   if (depth > 6) return NULL;
+  if (f != NULL && f->slot >= 1 << 10) { *ty = f->ty; return NULL; }
   for (q = pc - 1; q >= (R->ctxof[pc] ? CT(R, pc)->start : R->h); q--) {
     OpCode op = GET_OPCODE(R->code[q]);
     if (R->ctxof[q] != R->ctxof[pc] || R->cold[q] || R->retto[q] >= 0) continue;
@@ -802,7 +815,7 @@ static int memo (TR *R, int (*f) (TR *R, int pc, int s), uint32_t what,
 /* the type to expect in slot 's' (in memory) when 'pc' uses it as a
    number: INT or FLT, or ANY when it is no number or has several types */
 static int guessn_ (TR *R, int pc, int s) {
-  const TRFb *f = findfb(R, pc, s, 0);
+  const TRFb *f = findopnd(R, pc, s);
   const TValue *v;
   int ty;
   if (f != NULL) return f->ty;
@@ -814,6 +827,10 @@ static int guessn_ (TR *R, int pc, int s) {
   switch (GET_OPCODE(R->code[pc])) {  /* no idea: wrong at most once */
     case OP_DIV: case OP_DIVK: return TY_FLT;
     case OP_EQ: case OP_EQK: case OP_EQI: return TY_ANY;
+    case OP_GETTABLE:  /* (a table without an array part has other keys) */
+      v = specval(R, pc, GETARG_B(R->code[pc]), 0, &ty);
+      return (v != NULL && ttistable(v) && hvalue(v)->asize == 0 &&
+              !isdummy(hvalue(v))) ? TY_ANY : TY_INT;
     case OP_ADDK: case OP_SUBK: case OP_MULK:
       return ttisfloat(&KT(R, pc)[GETARG_C(R->code[pc])]) ? TY_FLT : TY_INT;
     default: return TY_INT;
@@ -848,7 +865,7 @@ static int guessdef (TR *R, int pc, int a) { return memo(R, guessdef_, 1, pc, a)
 static int guesstab_ (TR *R, int pc, int s) {
   const TValue *v;
   int ty;
-  if (findfb(R, pc, s, 0)) return 0;
+  if (findopnd(R, pc, s)) return 0;
   v = specval(R, pc, s, 0, &ty);
   return v != NULL && ttistable(v);
 }
@@ -3150,6 +3167,40 @@ static int typedload (TR *R, int pc, int a, int ty, int pre,
   return fall(R, pc + 1);
 }
 
+/*
+** Is the load at 'pc' of a number that is sometimes an integer, and the next
+** instruction adds a float to it and puts the sum in the same slot?  Then the
+** load can convert it: nobody sees the integer.
+*/
+static int numload (TR *R, int pc, int a) {
+  int s;
+  Opnd x, y, *o;
+  if (!inr(R, pc + 1) || !ISADDMUL(GET_OPCODE(R->code[pc + 1])) ||
+      GETARG_A(R->code[pc + 1]) != a || R->plan[pc + 1] != P_ARITH ||
+      guessdef(R, pc, a) != TY_NUM) return 0;
+  operands(R, pc + 1, &x, &y);
+  o = (x.slot == a) ? &y : &x;
+  if (x.isk || (o == &x && y.slot != a)) return 0;
+  if (o->isk) return o->ty == TY_FLT;
+  s = srcof(R, o->slot);
+  return o->slot != a && s != a && TYPE(R->cur[s]) == TY_FLT;
+}
+
+/* ... from the array or the field (y) of the table in register 't' */
+static int lownum (TR *R, int pc, int a, int pre, const char *key, const Opnd *c) {
+  Ref w = newslow(R, pc, 1);
+  int d, it;
+  if (R->mode == M_MARK) R->gain += R->w;
+  if (!def(R, a, TY_FLT, &d)) return 0;
+  if (R->mode == M_EMIT) {
+    if ((it = t1item(R, stidx("tm_%cgetn_7%s", pre, key), pc, w)) < 0) return 0;
+    if (c != NULL) setkey(R, it, c, -1);
+    else bake(R, it, bakedsite(R, pc), &KT(R, pc)[GETARG_C(R->code[pc])]);
+    if (!movereg(R, TY_FLT, d, 7) || !stdef(R, a, TY_FLT, d)) return 0;
+  }
+  return fall(R, pc + 1);
+}
+
 /* a table that has no register but is known to be one: through the scratch
    register, unless the key ('o') has it */
 static int tabscr (TR *R, int s, const Opnd *o) {
@@ -3188,6 +3239,8 @@ static int lowget (TR *R, int pc) {
   if (el >= 0) t = arrreg(R, el);
   else if (t < 0 && !fk && !hs) t = tabscr(R, b, &c);
   if (R->mode == M_EMIT && !keyname(R, ks, &c, t)) return 0;
+  if (el < 0 && t >= 0 && !hs && numload(R, pc, a))
+    return lownum(R, pc, a, 'p', ks, &c);
   if (ty != 0)
     return typedload(R, pc, a, ty, el < 0 ? (t < 0 ? "ah"[hs] : 'p') : t < 0 ? 'r' : 'x',
                      ks, &c, el);
@@ -3547,6 +3600,7 @@ static int lowgetfield (TR *R, int pc) {
   if (t < 0) return memop(R, pc);
   ty = desttype(R, pc, a);
   snprintf(ks, sizeof(ks), "_%d", t);
+  if (pre == 'b' && numload(R, pc, a)) return lownum(R, pc, a, 'y', ks, NULL);
   if (ty != 0) return typedload(R, pc, a, ty, pre, ks, NULL, -1);
   if (!killcopies(R, a)) return 0;
   if (R->mode == M_EMIT) {
@@ -3640,6 +3694,7 @@ static int lowsetfield (TR *R, int pc) {
   else if (!flush1(R, c)) return 0;
   else if (TYPE(R->cur[srcof(R, c)]) == TY_FLT) v.ty = TY_FLT;
   w = pre == 'f' ? newexit(R, EX_GUARD, pc, pc, GETARG_A(i), 3) : leavenode(R, pc);
+  if (pre == 'b' && findfb(R, pc, GETARG_A(i), 0) != NULL) pre = 'y';
   if (v.ty != 0 && pre == 'b') {
     if (!layoutchk(R, pc, h, t, nc, &KT(R, pc)[GETARG_B(i)], v.ty, w,
                    NULL))
@@ -3648,7 +3703,7 @@ static int lowsetfield (TR *R, int pc) {
   else if (!luaJ_mutated("t2.fact.set")) keyset(R, fieldkey(CT(R, pc)->p, i), 1);
   if (R->mode == M_EMIT) {
     if (v.ty == TY_FLT && v.reg < 0 && !ldslot(R, TY_FLT, v.reg = 7, c)) return 0;
-    if (v.reg < 0) st = stidx("tm_%csetm_%d", pre, t);
+    if (v.reg < 0) st = stidx("tm_%csetm_%d", pre == 'y' ? 'b' : pre, t);
     else st = stidx("tm_%cset%c_%d_%d", pre, TYC(v.ty), v.reg, t);
     if ((st = t1item(R, st, pc, w)) < 0) return 0;
     bake(R, st, nc, &KT(R, pc)[GETARG_B(i)]);
@@ -4635,6 +4690,8 @@ static int emitexit (TR *R, Exit *x) {
     if (g == NULL) return fail(R, "out of memory");
     g->r = R->r; g->v = R->v; g->next = R->v->guards; R->v->guards = g;
     g->p = gc->p; g->pc = x->gpc - gc->start; g->slot = x->slot - gc->off;
+    if (x->kind == EX_GUARD && x->hoist == 0 && x->tpc == x->gpc)
+      g->slot = opndslot(R->code[x->gpc], g->slot);
     g->ty = (x->kind == EX_LOAD) ? desttype(R, x->gpc, x->slot) : 0;
     g->hoist = x->hoist; g->fslot = x->slot; g->nr = R->nr;
     g->off = (x->kind == EX_LOAD) ? gc->off : -1;
@@ -5517,6 +5574,16 @@ static int loadtype (CallInfo *ci, const TRGuard *g) {
   return tagtype(&v);
 }
 
+/* does the table of the store of 'g' have the key at its node, with a number? */
+static int numthere (CallInfo *ci, const TRGuard *g) {
+  Instruction i = g->p->code[g->pc];
+  const TValue *t = s2v(ci->func.p + 1 + g->fslot), *v;
+  uint32_t nc;
+  return GET_OPCODE(i) == OP_SETFIELD && ttistable(t) &&
+         (v = nodeof(hvalue(t), gcvalue(&g->p->k[GETARG_B(i)]), &nc)) != NULL &&
+         nc == g->nc && tagtype(v);
+}
+
 /* a type guard failed (all registers are in their slots; what was inlined
    has no frame yet): when it keeps failing, make a version for what it saw */
 void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
@@ -5539,6 +5606,7 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
        g->off >= 0 ? loadtype(ci, g) :
        tagtype(g->fslot < g->nr ? s2v(ci->func.p + 1 + g->fslot)
                : clLvalue(s2v(ci->func.p))->upvals[g->fslot - g->nr]->v.p);
+  if (g->hoist == 4 && numthere(ci, g)) ty = TY_NUM;
   if (g->fn != NULL) {
     const TValue *v = s2v(ci->func.p + 1 + g->fslot);
     if (ttisLclosure(v)) { g->seen = clLvalue(v)->p; ty = FB_FN; }
