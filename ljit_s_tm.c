@@ -404,7 +404,7 @@ LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, const JitTpl *tpl);
 	if ((n) >= (k)) __asm__("# F" #n : "=" JIT_FREG(F(n)));
 #define NEWT(k)  \
 JIT_STENCIL(newt_5_##k) {  \
-  Table *t = luaJ_h_newtpl(L, (const JitTpl *)JIT_U64(PC1));  \
+  Table *t; T2_KEEP(t = luaJ_h_newtpl(L, (const JitTpl *)JIT_U64(PC1)))  \
   TM_FDEAD(k,0) TM_FDEAD(k,1) TM_FDEAD(k,2) TM_FDEAD(k,3) TM_FDEAD(k,4)  \
   TM_FDEAD(k,5) TM_FDEAD(k,6) TM_FDEAD(k,7)  \
   if (jit_unlikely(t == NULL)) JIT_GOTO(X0);  \
@@ -414,12 +414,12 @@ EACHF(NEWT) NEWT(7)
 JIT_STENCIL(name##_##t) {  \
   TValue *v = gval(BK_NODE(PH(t)));  \
   v->value_.val; settt_(v, tag); JIT_NEXT(); }
-#define NSETR(d,t)  \
+#define NSETR(t,d)  \
   NSET(nseti_##d, t, i = I(d), LUA_VNUMINT)  \
   NSET(nsett_##d, t, gc = (GCObject *)(uintptr_t)I(d), ctb(LUA_VTABLE))
+#define NSETF(t,d)	NSET(nsetf_##d, t, n = F(d), LUA_VNUMFLT)
 #define NSETS(t)  \
-  NSETR(0, t) NSETR(1, t) NSETR(2, t) NSETR(3, t) NSETR(4, t)  \
-  NSET(nsetf_7, t, n = F(7), LUA_VNUMFLT)  \
+  T2_IR(NSETR, t) T2_FD(NSETF, t)  \
 JIT_STENCIL(nsetk_##t) {  \
   setobj(L, gval(BK_NODE(PH(t))), JIT_KC); JIT_NEXT(); }  \
 JIT_STENCIL(nsetm_##t) {  \

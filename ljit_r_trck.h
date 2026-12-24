@@ -937,7 +937,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     }
   }
   else if (IS("tm_newt_")) {  /* (it leaves the floats below k) */
-    memset(&S->reg[8 + atoi(p)], 0, (size_t)(8 - atoi(p)) * sizeof(Val));
+    memset(&S->reg[RF0 + atoi(p)], 0, (size_t)(8 - atoi(p)) * sizeof(Val));
     ck(t->pc1 == (uint64_t)(uintptr_t)tplof(R, K->pc), "template", a);
     S->reg[ISCR] = know(K, S, S->L[1][a], TY_TAB, FNLAYOUT + (uintptr_t)
                         layoutof(R, 0, tplof(R, K->pc), LY_TPL));
