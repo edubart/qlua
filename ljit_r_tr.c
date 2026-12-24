@@ -181,6 +181,7 @@ typedef struct Item {
   int t1pc;            /* value holes are those of tier 1 at this pc, or -1 */
   uint64_t pc0, pc1;
   int baked; uint32_t noff, nlsz;  /* holes B and C: a baked node */
+  uint32_t bn[4];      /* two more of a SELF ('baked' 2): A and K, BX and AX */
   uint32_t off, size, coff;
   int srcpc, role;     /* (ljit_r_trck.h) pc lowered; 0 in line, 1 edge
                           stub, 2 exit */
@@ -2304,6 +2305,30 @@ static int t1item (TR *R, int st, int pc, Ref w) {
   return it;
 }
 
+/* the item 'it' with tier 1's code of an access by a string key: first where
+   the site's caches say (a SELF: they may be of an object without methods) */
+static void bakemem (TR *R, int it, int pc) {
+  Instruction i = R->code[pc];
+  OpCode op = GET_OPCODE(i);
+  Item *t = &R->items[it];
+  Ctx *c = CT(R, pc);
+  const uint32_t *nc = &SITECACHE(pc - c->start);
+  uint32_t n = nc[0];
+  if (op == OP_SELF) {
+    if (nc[1] == 0 || nc[2] == 0 || (nc[3] != 0 && nc[3] != nc[2])) return;
+  }
+  else if ((op != OP_GETFIELD && op != OP_GETTABUP && op != OP_SETFIELD) ||
+           (n = bakedsite(R, pc)) == 0) return;
+  t->st = stidx("tm_b%s", luaJ_stencilname(t->st) + 3);
+  bake(R, it, n, &KT(R, pc)[SETSFIELD(i) ? GETARG_B(i) : GETARG_C(i)]);
+  if (op == OP_SELF) {
+    t->baked = 2;
+    t->bn[0] = nc[1] >> 8; t->bn[1] = nc[1] & 0xff;
+    t->bn[2] = nc[2] >> 8; t->bn[3] = nc[2] & 0xff;
+    t->pc1 = (uint64_t)(uintptr_t)G(R->L)->tmname[TM_INDEX];
+  }
+}
+
 static int foundmethod (TR *R, int pc);
 static int foundglob (TR *R, int pc);
 static int builtinroom (TR *R, int pc, int top, Ref w);
@@ -2370,7 +2395,10 @@ static int memop (TR *R, int pc) {
   }
   /* (the stencil looks at the first free CallInfo: that of the callee) */
   if (op == OP_CALL && R->ctxof[pc] > 0 && !builtinroom(R, pc, CALLTOP(R, pc), w)) return 0;
-  if (R->mode == M_EMIT && (it = t1item(R, st, pc, w)) < 0) return 0;
+  if (R->mode == M_EMIT) {
+    if ((it = t1item(R, st, pc, w)) < 0) return 0;
+    bakemem(R, it, pc);
+  }
   if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK))) R->cur[v] = ST_OK;
   for (s = lo; s < hi && s < R->nr; s++) R->cur[s] = 0;
   if (op == OP_SETUPVAL) forgetupv(R);
@@ -3947,6 +3975,11 @@ static unsigned char *finish (TR *R) {
         else if (rel->id == JIT_HOLE_KO) hv = item->ko;
         else if (item->baked && rel->id == JIT_HOLE_B) hv = item->noff;
         else if (item->baked && rel->id == JIT_HOLE_C) hv = item->nlsz;
+        else if (item->baked == 2 && rel->id == JIT_HOLE_A) hv = item->bn[0];
+        else if (item->baked == 2 && rel->id == JIT_HOLE_K) hv = item->bn[1];
+        else if (item->baked == 2 && rel->id == JIT_HOLE_BX) hv = item->bn[2];
+        else if (item->baked == 2 && rel->id == JIT_HOLE_AX) hv = item->bn[3];
+        else if (item->baked == 2 && rel->id == JIT_HOLE_PC1) hv = item->pc1;
         else if (item->t1pc >= 0 && !(rel->id == JIT_HOLE_KC && item->kc >= 0))
           hv = t1hole(R, item, rel->id);
         else switch (rel->id) {
