@@ -1415,9 +1415,11 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(ra == a && builtin(R, K->pc, 0) == (nm[7] == 'i' ? MO_MIN : MO_MAX),
        "another function", ra);
     S->mix = 1; ckbuiltin(K, S);
-    ck(S->mem[a + 1] == B[a + 1] && S->mem[a + 2] == B[a + 2], "operand", a);
+    x = a + GETARG_B(R->code[K->pc]);
+    ck(nm[9] ? rb == (int)x : x == (Val)a + 3, "number of operands", a);
+    for (s = a + 1; s < (int)x; s++) ck(S->mem[s] == B[s], "operand", s);
     S->mem[a] = S->L[1][a];
-    if (a + 3 < R->nr) S->mem[a + 3] = S->L[1][a + 3];
+    if (s < R->nr) S->mem[s] = S->L[1][s];
   }
   else if (IS("tr_noclose")) ck(op == OP_CLOSE && ra == a, "closes", ra);
   else if (IS("tr_setfn")) {

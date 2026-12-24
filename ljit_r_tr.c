@@ -718,11 +718,11 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
         if (m == MO_SQRT || m >= MO_EXP) { *ty = TY_FLT; return NULL; }
         if (m == MO_SUB) { *ty = TY_ANY; return NULL; }
         if (m != MO_NONE) {  /* (as its first operand) */
-          int t2;
+          int t2, k = GETARG_B(R->code[q]) - 1;
           v = specval(R, q, a, depth + 1, ty);
           if (*ty == TY_UNK) *ty = tagtype(v);
-          if ((m == MO_MIN || m == MO_MAX) && GETARG_B(R->code[q]) == 3) {
-            v = specval(R, q, a + 1, depth + 1, &t2);
+          while ((m == MO_MIN || m == MO_MAX) && --k > 0) {
+            v = specval(R, q, a + k, depth + 1, &t2);
             if (t2 == TY_UNK) t2 = tagtype(v);
             if (*ty != TY_UNK && t2 != TY_UNK && t2 != *ty)
               *ty = (t2 == TY_ANY || *ty == TY_ANY) ? TY_ANY : TY_NUM;
@@ -1104,7 +1104,7 @@ builtins[NBUILTIN] = {
   {0, NULL, 0, 0, NULL},
   {'m', "floor", 1, 1, NULL}, {'m', "ceil", 1, 1, NULL},
   {'m', "sqrt", 1, 1, NULL}, {'m', "abs", 1, 1, NULL},
-  {'m', "min", 2, 3, NULL}, {'m', "max", 2, 3, NULL},
+  {'m', "min", 2, 6, NULL}, {'m', "max", 2, 6, NULL},
   {'b', "assert", 1, 255, NULL}, {'s', "byte", 2, 2, NULL},
   {'s', "sub", 3, 3, NULL},
   {'b', "setmetatable", 2, 2, NULL}, {'b', "type", 1, 1, NULL},
@@ -1372,7 +1372,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
     case OP_GETTABUP:
       return (!R->ctxof[pc] || bakedsite(R, pc)) ? P_GETGLOB : P_TM;
     case OP_CALL: {
-      int m = builtin(R, pc, 0), no;
+      int m = builtin(R, pc, 0), no, k;
       no = (R->open[pc] && !tmintr(R, pc) && !luaJ_mutated("t2.open.cold")) ? P_COLD : P_TM;
       if (m == MO_ASSERT && !R->open[pc]) return P_ASSERT;
       if (m == MO_SETMT && findfb(R, pc, GETARG_A(i), 3) == NULL &&
@@ -1382,12 +1382,12 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
       if (m == MO_BYTE || m == MO_SUB)
         return type(R, pc, GETARG_A(i) + 2) == TY_INT ? P_MATH : no;
       xt = type(R, pc, GETARG_A(i) + 1);
-      if ((m == MO_MIN || m == MO_MAX) && GETARG_B(i) == 3 && xt != TY_ANY &&
-          (yt = type(R, pc, GETARG_A(i) + 2)) != TY_ANY && (xt != yt || xt == TY_NUM))
-        return P_MIXMM;
-      for (yt = 2; yt < GETARG_B(i); yt++)  /* all of one type */
-        if (type(R, pc, GETARG_A(i) + yt) != xt) return no;
-      return (xt == TY_INT || xt == TY_FLT) ? P_MATH : no;
+      for (k = 2; k < GETARG_B(i); k++) {
+        if ((yt = type(R, pc, GETARG_A(i) + k)) == TY_ANY) return no;
+        if (yt != xt && xt != TY_ANY) xt = TY_NUM;
+      }
+      return (xt == TY_INT || xt == TY_FLT) ? P_MATH :
+             (xt == TY_NUM && (m == MO_MIN || m == MO_MAX)) ? P_MIXMM : no;
     }
     default:
       if ((op < OP_ADDI || op > OP_SHR) && (op < OP_EQ || op > OP_GEI)) return P_TM;
@@ -4596,7 +4596,7 @@ static int lowmath (TR *R, int pc) {
   Ref w = ref(K_NEXT, 0);
   int m = builtin(R, pc, 0), n = GETARG_B(R->code[pc]) - 1;
   int top = a + 1 + n;  /* the slot where the C function pushes its result */
-  Opnd o[3], *b = &o[0];
+  Opnd o[6], *b = &o[0];
   if (m == MO_SUB) return lowchar(R, pc);
   if (top < R->nr && (!flush1(R, top) || !killcopies(R, top))) return 0;
   if (m == MO_BYTE && !chkstr(R, a + 1, newexit(R, EX_GUARD, pc, pc, a + 1, 4)))
@@ -4766,19 +4766,23 @@ static int lowclose (TR *R, int pc) {
 /* math.min or math.max of an integer and a float: in the slots */
 static int lowmixmm (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), m = builtin(R, pc, 0), s, it;
+  int top = a + GETARG_B(R->code[pc]);  /* as in 'lowmath' */
   Ref w;
-  for (s = a; s <= a + 3 && s < R->nr; s++)
+  for (s = a; s <= top && s < R->nr; s++)
     if (!flush1(R, s) || !killcopies(R, s)) return 0;
   w = newslow(R, pc, 0);
   if (!chkcfn(R, a, R->fns[m], w) ||
       !builtinroom(R, pc, CALLTOP(R, pc))) return 0;
   if (R->mode == M_EMIT) {
-    it = slotitem(R, m == MO_MIN ? JIT_ST_tr_mixmin : JIT_ST_tr_mixmax, a);
+    it = slotitem(R, top == a + 3
+                     ? m == MO_MIN ? JIT_ST_tr_mixmin : JIT_ST_tr_mixmax
+                     : m == MO_MIN ? JIT_ST_tr_mixminn : JIT_ST_tr_mixmaxn, a);
     if (!exititem(R, it, w)) return 0;
+    R->items[it].rb = (uint32_t)top * sizeof(StackValue);
     if (R->open[pc] && slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
   }
   R->cur[a] = 0;
-  if (a + 3 < R->nr) R->cur[a + 3] = 0;
+  if (top < R->nr) R->cur[top] = 0;
   return fall(R, pc + 1);
 }
 
