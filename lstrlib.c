@@ -784,6 +784,13 @@ static void reprepstate (MatchState *ms) {
 }
 
 
+#if defined(LUA_USE_JIT)
+#include "ljit_match.h"
+#else
+#define nextplace(ms,s,p,skip)	(*(skip) = 0, s)
+#endif
+
+
 static int str_find_aux (lua_State *L, int find) {
   size_t ls, lp;
   const char *s = luaL_checklstring(L, 1, &ls);
@@ -806,7 +813,7 @@ static int str_find_aux (lua_State *L, int find) {
   else {
     MatchState ms;
     const char *s1 = s + init;
-    int anchor = (*p == '^');
+    int anchor = (*p == '^'), skip = 1;
     if (anchor) {
       p++; lp--;  /* skip anchor character */
     }
@@ -823,6 +830,8 @@ static int str_find_aux (lua_State *L, int find) {
         else
           return push_captures(&ms, s1, res);
       }
+      if (skip && s1 > s + init && s1 < ms.src_end)  /* second failure? */
+        s1 = nextplace(&ms, s1 + 1, p, &skip) - 1;
     } while (s1++ < ms.src_end && !anchor);
   }
   luaL_pushfail(L);  /* not found */
@@ -852,6 +861,7 @@ typedef struct GMatchState {
 static int gmatch_aux (lua_State *L) {
   GMatchState *gm = (GMatchState *)lua_touserdata(L, lua_upvalueindex(3));
   const char *src;
+  int skip = 1;
   gm->ms.L = L;
   for (src = gm->src; src <= gm->ms.src_end; src++) {
     const char *e;
@@ -860,6 +870,8 @@ static int gmatch_aux (lua_State *L) {
       gm->src = gm->lastmatch = e;
       return push_captures(&gm->ms, src, e);
     }
+    if (skip && src > gm->src && src < gm->ms.src_end)  /* idem */
+      src = nextplace(&gm->ms, src + 1, gm->p, &skip) - 1;
   }
   return 0;  /* not found */
 }
@@ -964,6 +976,7 @@ static int str_gsub (lua_State *L) {
   int anchor = (*p == '^');
   lua_Integer n = 0;  /* replacement count */
   int changed = 0;  /* change flag */
+  int skip = !anchor;  /* use 'nextplace' */
   MatchState ms;
   luaL_Buffer b;
   luaL_argexpected(L, tr == LUA_TNUMBER || tr == LUA_TSTRING ||
@@ -982,8 +995,14 @@ static int str_gsub (lua_State *L) {
       changed = add_value(&ms, &b, src, e, tr) || changed;
       src = lastmatch = e;
     }
-    else if (src < ms.src_end)  /* otherwise, skip one character */
+    else if (src < ms.src_end) {  /* otherwise, skip one character */
       luaL_addchar(&b, *src++);
+      if (skip && src - 1 != lastmatch &&  /* or more? */
+          (e = nextplace(&ms, src, p, &skip)) != src) {
+        luaL_addlstring(&b, src, ct_diff2sz(e - src));
+        src = e;
+      }
+    }
     else break;  /* end of subject */
     if (anchor) break;
   }
