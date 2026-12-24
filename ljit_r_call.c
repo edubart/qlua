@@ -40,7 +40,8 @@ LUAJ_HELPER void luaJ_h_return (lua_State *L, CallInfo *ci, StkId ra,
                                 int n, int nparams1, int k);
 LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_rethook (
-    lua_State *L, CallInfo *ci, StkId base, StkId ra, int n) LUAJ_COLD;
+    lua_State *L, CallInfo *ci, StkId base, StkId ra, int n,
+    int nparams1) LUAJ_COLD;
 LUAJ_FUNC int luaJ_select_intr (JitCtx *J, int pc);  /* ljit_r_intr.c */
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (
     lua_State *L, CallInfo *ci, StkId base, StkId ra, int nresults,
@@ -267,17 +268,17 @@ void luaJ_h_return (lua_State *L, CallInfo *ci, StkId ra, int n,
 
 
 /*
-** Hook path of RETURN0/RETURN1 (ljit_s_call.c, RET_WITHHOOK), TAIL-called
+** Hook path of the returns (ljit_s_call.c, RET_WITHHOOK), TAIL-called
 ** with the stencil signature, savedpc already set: lvm.c's 'luaD_poscall'
 ** with 'n' results (it runs the return hook), then its label 'ret':
 ** leave the driver for a fresh frame, else go on in the caller in the
-** interpreter (J_CONT with hooks on: trap = 1).  OP_RETURN comes here with
-** 'n' -1, its 'luaD_poscall' done.
+** interpreter (J_CONT with hooks on: trap = 1).  OP_RETURN with 'k'
+** comes here with 'n' -1, its 'luaD_poscall' done.
 */
 uintptr_t luaJ_h_rethook (lua_State *L, CallInfo *ci, StkId base, StkId ra,
-                          int n) {
+                          int n, int nparams1) {
   UNUSED(base);
-  if (n >= 0) luaJ_h_return(L, ci, ra, n, 0, 0);
+  if (n >= 0) luaJ_h_return(L, ci, ra, n, nparams1, 0);
   if (ci->callstatus & CIST_FRESH)
     return (uintptr_t)ci | (uintptr_t)J_DONE;
   luaJ_mmreturned(L, ci->previous);
@@ -315,6 +316,7 @@ int luaJ_select_call (JitCtx *J, int pc) {
     case OP_VARARG: return GETARG_k(i) ? JIT_ST_NONE : JIT_ST_VARARG__hid;
     case OP_TAILCALL:
       return (GETARG_B(i) == 0) ? JIT_ST_TAILCALL__b0 : JIT_ST_TAILCALL;
+    case OP_RETURN: return GETARG_k(i) ? JIT_ST_NONE : JIT_ST_RETURN__simple;
     default:
       return JIT_ST_NONE;
   }
