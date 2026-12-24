@@ -98,13 +98,13 @@ TString *luaJ_h_intrmtype (lua_State *L, int isint) {
 /* strings that builtins look for: the names of types, ... */
 static const char *name (int nm) {
   return nm < LUA_NUMTYPES ? ttypename(nm) : nm == NM_INTEGER ? "integer" :
-         nm == NM_FLOAT ? "float" : "__metatable";
+         nm == NM_FLOAT ? "float" : nm == NM_META ? "__metatable" : "__tostring";
 }
 
 /* their hashes (those of short and long strings are the same function) */
 void luaJ_inithashes (lua_State *L, unsigned *hash) {
   int nm;
-  for (nm = 0; nm <= NM_META; nm++) {
+  for (nm = 0; nm <= NM_TOSTRING; nm++) {
     TString s;
     memset(&s, 0, sizeof(s));
     s.tt = LUA_VLNGSTR; s.shrlen = LSTRREG;

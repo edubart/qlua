@@ -370,7 +370,7 @@ static void ckkept (Ck *K, const Val *B, Val *A, int notab) {
     ckkeptis(R, A, NULL, k);
     if (plan == P_BRIDGE || (plain && ((set && plan != P_SET) ||
         (set && v->key == NULL && !(notab && v->ty == TY_TAB)) ||
-        (op == OP_CALL && v->key == NULL && setsitem(tmst(R, K->pc))) ||
+        (op == OP_CALL && v->key == NULL && setsitem(R, K->pc)) ||
         (SETSFIELD(i) && key == v->key))))  /* (in the table itself) */
       A[KEPT(R) + k] = vnew(K->pc, KEPT(R) + k);
   }
@@ -1152,7 +1152,7 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
     cknolayouts(K, S, 0);
   a = GETARG_A(i);
   if (op == OP_CALL)  /* a builtin: the C function's frame was above */
-    for (s = a + b; s < a + b + 3 && s < K->R->nr; s++) {
+    for (s = a + b; s < a + b + NTOP && s < K->R->nr; s++) {
       S->mem[s] = vnew(K->pc, s);
       if (!ISKEPT(K->R, s)) S->L[1][s] = S->mem[s];
     }

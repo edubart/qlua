@@ -419,7 +419,7 @@ static void vslots (TR *R) {
   int k, n, any = 0;
   R->nf = R->nr;
   if (R->nv == 0) return;
-  R->nr += 4;
+  R->nr += NTOP;
   for (k = 0; k < R->nv; k++) {
     VObj *o = &R->vo[k];
     if (R->nr + o->n + 1 > 200 || o->n == 0 || (!virtall() && (escapes(R, o, 0) ||
