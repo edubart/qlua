@@ -858,11 +858,11 @@ JIT_STENCIL(tr_deopt) {
   JIT_GOTO(TARGET);
 }
 
-/* a virtual table is made (KC: how, see 'luaJ_h_real'); all registers are in
+/* a virtual table is made in slot RA (PC0: its VTpl); all registers are in
    their slots */
-LUAJ_HELPER void luaJ_h_real (lua_State *L, StkId base, const uint64_t *d);
+LUAJ_HELPER void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *d);
 JIT_STENCIL(tr_real) {
-  luaJ_h_real(L, base, (const uint64_t *)JIT_DADDR(KC));
+  luaJ_h_real(L, base, JIT_RA, (void *)JIT_U64(PC0));
   JIT_NEXT();
 }
 /* at an exit to the instruction before PC0, after that; A: it uses L->top.
@@ -870,7 +870,7 @@ JIT_STENCIL(tr_real) {
 LUAJ_HELPER void luaJ_h_gcstep (lua_State *L, CallInfo *ci,
                                 const Instruction *pc, int top);
 LUAJ_HELPER void luaJ_h_moreroom (lua_State *L, CallInfo *ci,
-                                  const Instruction *pc, int top);
+                                  const Instruction *pc, int top, int need);
 JIT_STENCIL(tr_gcstep) {
   if (jit_unlikely(G(L)->GCdebt <= 0)) {
     luaJ_h_gcstep(L, ci, (const Instruction *)JIT_U64(PC0), (int)JIT_U32(A));
@@ -883,7 +883,8 @@ JIT_STENCIL(tr_gcstep) {
 /* the same at an exit for a lack of CallInfos or stack slots, which tier 1 may
    not need: it would come back as it is */
 JIT_STENCIL(tr_moreroom) {
-  luaJ_h_moreroom(L, ci, (const Instruction *)JIT_U64(PC0), (int)JIT_U32(A));
+  luaJ_h_moreroom(L, ci, (const Instruction *)JIT_U64(PC0), (int)JIT_U32(A),
+                  (int)JIT_U32(CALLST));
   JIT_RELOADBASE();
   JIT_POLL(X0);
   JIT_NEXT();

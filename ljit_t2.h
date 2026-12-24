@@ -121,6 +121,23 @@ typedef struct JitT2Stats {
   int off;  /* LUA_JIT_TIER=1: no region is compiled */
 } JitT2Stats;
 
+/* how a virtual table (ljit_r_virt.h) gets real */
+#define VMAXKEYS	8
+typedef struct VTpl {
+  struct VTpl *next;    /* (all of a version) */
+  int id;               /* what it was made for */
+  unsigned na, nh;      /* sizes of its parts, as NEWTABLE has them */
+  int top;              /* end of the slots in use */
+  int mt;               /* slot of its metatable, or 0 */
+  int n;                /* its fields: */
+  int nseq;             /* (the first ones are 1, 2, ... in the array part) */
+  struct { TString *key; lua_Integer i; int slot; unsigned at; } f[VMAXKEYS];
+  Node *nodes;          /* its hash part after the first time, with offsets
+                           'at' of the fields; in a block of 'bytes' */
+  size_t bytes; ptrdiff_t lastfree;
+  lu_byte lsize;
+} VTpl;
+
 /* ljit_r_tr.c, for ljit_r_t2.c */
 struct TRGuard;
 T2_FUNC void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,

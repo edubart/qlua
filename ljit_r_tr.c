@@ -131,6 +131,7 @@ typedef struct TRVer {
   struct TRVer *next;
   unsigned char *code; size_t size;
   struct TRGuard *guards;
+  struct VTpl *tpls;
   int nfb;
   TRFb fb[1];          /* [nfb]: its facts */
 } TRVer;
@@ -202,7 +203,7 @@ typedef struct Snap { State *st; signed char *reg; } Snap;
 typedef struct Exit {
   int kind, tpc, gpc, slot, hoist, pushed, item;
   int ty;  /* (of a check of a type: the one expected) */
-  int room;  /* for a lack of CallInfos or stack slots, maybe */
+  int room;  /* for a lack of CallInfos or so many stack slots, maybe */
   Snap s;
 } Exit;
 enum { EX_T1, EX_INTERP, EX_GUARD,
@@ -297,7 +298,6 @@ typedef struct TRSpec { TValue v; int mixed; } TRSpec;
 
 /* a table that is not created (ljit_r_virt.h) */
 #define VMAX		24
-#define VMAXKEYS	8
 typedef struct VObj {
   int pc;              /* of its NEWTABLE */
   int f;               /* first slot of its fields; 0: it is created */
@@ -366,7 +366,7 @@ typedef struct TR {
   uint64_t *pool; int npool, maxpool;
   int next;                       /* node to lay out next, or -1 */
   int role;                       /* of the items emitted now */
-  unsigned long gain, bridges, total;
+  unsigned long gain, loss, bridges, total;
   void *mem;                      /* chunks to free, linked */
   char *top; size_t left;         /* free space of the last one */
   State *insave;                  /* the in-states before 'spill' */
@@ -3338,7 +3338,7 @@ static int room (TR *R, int mut) {
   R->items[it].pc1 = (uint64_t)(uintptr_t)(mut ? (void **)&R->r->owner
                                                : &R->r->entry);
   R->items[it].x1 = x;
-  if (x.v >= 0) R->exits[x.v].room = 1;
+  if (x.v >= 0) R->exits[x.v].room = size;
   return 1;
 }
 
@@ -3473,7 +3473,7 @@ static int builtinroom (TR *R, int pc, int top) {
   w = newslow(R, pc, 0);
   it = newitem(R, stidx("t2_room_%d", d + 1));
   if (!exititem(R, it, w)) return 0;
-  if (w.v >= 0) R->exits[w.v].room = 1;
+  if (w.v >= 0) R->exits[w.v].room = top + LUA_MINSTACK;
   R->items[it].a = (uint32_t)(top + LUA_MINSTACK) * sizeof(StackValue);
   return 1;
 }
@@ -3829,7 +3829,7 @@ static int mark (TR *R) {
   int n, k, changed;
   size_t cells = 2 * (size_t)R->nnodes * (size_t)R->ns;
   R->mode = M_MARK;
-  R->gain = R->bridges = R->total = 0;
+  R->gain = R->loss = R->bridges = R->total = 0;
   for (n = 0; n < R->nnodes; n++) {
     R->nodes[n].reach = 0;
     memset(OUT(R, n), 0, (size_t)R->ns * sizeof(State));
@@ -3988,6 +3988,7 @@ static int emitexit (TR *R, Exit *x) {
     if ((it = newitem(R, x->room ? JIT_ST_tr_moreroom : JIT_ST_tr_gcstep)) < 0) return 0;
     R->items[it].pc0 = (uint64_t)(uintptr_t)(u + 1);
     R->items[it].a = (uint32_t)luaP_isIT(*u);
+    R->items[it].cs = (uint32_t)x->room;
     R->items[it].x0 = ref(K_ITEM, it + 1);
     R->items[it].cont = ref(K_ITEM, it + 1);
     if (x->kind != EX_INTERP) {
@@ -4569,6 +4570,11 @@ static void freever (struct JitState *js, TRVer *v) {
     v->guards = g->next;
     free(g);
   }
+  while (v->tpls != NULL) {
+    VTpl *d = v->tpls;
+    v->tpls = d->next;
+    free(d->nodes); free(d);
+  }
   if (v->code) luaJ_codefree(js, v->code, v->size);
   free(v);
 }
@@ -4618,6 +4624,7 @@ static int learn (lua_State *L, TRVer *v, const TRGuard *g, int ty) {
 static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
   int n = g ? g->v->nfb + 1 : 0;
   const TRGuard *o;
+  const TRFb *f;
   TRVer *v;
 #define MISSES(o)  ((o) != g && !(o)->tried && HERE(o) && (o)->n >= 16 &&  \
 	(o)->n * 32 >= (o)->r->nentry && !luaJ_mutated("t2.ver.others"))
@@ -4635,11 +4642,12 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
   v->nfb = g->v->nfb;
   memcpy(v->fb, g->v->fb, (size_t)v->nfb * sizeof(TRFb));
   if (!learn(L, v, g, ty)) { free(v); return NULL; }
-  ty = findfact(v, g->p, g->pc, g->slot, g->hoist)->ty;
+  f = findfact(v, g->p, g->pc, g->slot, g->hoist);
+  ty = f ? f->ty : TY_ANY;
   for (o = g->v->guards; o != NULL; o = o->next)
     if (MISSES(o) || SIBLING(o)) {
-      const TRFb *f = findfact(v, o->p, o->pc, o->slot, o->hoist);
       const TRFb *old = findfact(g->v, o->p, o->pc, o->slot, o->hoist);
+      f = findfact(v, o->p, o->pc, o->slot, o->hoist);
       if ((f ? f->ty : 0) == (old ? old->ty : 0))  /* (not yet) */
         learn(L, v, o, MISSES(o) ? o->seen : ty);
     }
@@ -4748,6 +4756,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   }
   if (R->nctx > 1 || R->nv > 0) IN(R, 0)[ROOM(R)] = IN(R, R->xn)[ROOM(R)] = ST_ROOM;
   if (!analyze(R) || !mark(R)) goto done;
+  R->gain -= R->loss < R->gain ? R->loss : R->gain;
   if ((uint64_t)R->gain * 100 < (uint64_t)R->total * TR_MINGAIN ||
       R->gain == 0) {
     R->why = R->gain ? "too little in registers" : "nothing in registers";

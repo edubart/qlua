@@ -16,11 +16,14 @@
 
 #if defined(LUA_USE_JIT)
 
+#include <stddef.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <string.h>
 
 #include "ldo.h"
 #include "lgc.h"
+#include "lmem.h"
 #include "lobject.h"
 #include "lopcodes.h"
 #include "lstate.h"
@@ -235,31 +238,74 @@ void luaJ_costprint (void) {  /* pieces, bytes, ns of tier 1, then tier 2 */
 }
 #endif
 
-/* a virtual table (ljit_r_virt.h) gets real.  d: sizes of its parts; its slot,
-   and the end of those in use; slot of its metatable, or 0, and the number of
-   fields; for each of these the key, and its slot and whether it is a string.
-   As the constructor does it, for the order of the nodes */
-LUAJ_HELPER void luaJ_h_real (lua_State *L, StkId base, const uint64_t *d);
-void luaJ_h_real (lua_State *L, StkId base, const uint64_t *d) {
-  StkId top = L->top.p;
-  int k, n = (int)(d[2] >> 32);
-  Table *t;
-  L->top.p = base + (d[1] >> 32);  /* (an emergency collection) */
-  t = luaH_new(L);
-  sethvalue2s(L, base + (uint32_t)d[1], t);
-  if (d[0] != 0) luaH_resize(L, t, (uint32_t)d[0], (uint32_t)(d[0] >> 32));
-  for (k = 0; k < n; k++) {
-    TValue *v = s2v(base + (uint32_t)d[4 + 2 * k]);
-    if (d[4 + 2 * k] >> 32) {
-      TValue key;
-      setsvalue(L, &key, (TString *)(uintptr_t)d[3 + 2 * k]);
-      luaH_set(L, t, &key, v);
-    }
-    else luaH_setint(L, t, (lua_Integer)d[3 + 2 * k], v);
-    luaC_barrierback(L, obj2gco(t), v);
+/* The block of a hash part: ltable.c has it so, with 'lastfree' for sizes from
+   2^3 on only. */
+typedef struct { Node *lastfree; Node n; } NodeBlock;
+#define NODESAT(l)	((l) < 3 ? 0 : offsetof(NodeBlock, n))
+
+/* keep the hash part of 't', just made as 'd' says */
+static void savenodes (Table *t, VTpl *d) {
+  size_t n = sizenode(t), k;
+  if (isdummy(t) || t->asize != d->na) return;
+  for (k = 0; k < (size_t)d->n; k++) {
+    const TValue *v;
+    if (d->f[k].key == NULL) continue;
+    v = luaH_Hgetshortstr(t, d->f[k].key);
+    d->f[k].at = (unsigned)((const char *)v - (const char *)t->node);
   }
-  if ((uint32_t)d[2] != 0) {
-    t->metatable = hvalue(s2v(base + (uint32_t)d[2]));
+  if ((d->nodes = (Node *)malloc(n * sizeof(Node))) == NULL) return;
+  memcpy(d->nodes, t->node, n * sizeof(Node));
+  d->lsize = t->lsizenode;
+  d->bytes = n * sizeof(Node) + NODESAT(t->lsizenode);
+  if (NODESAT(t->lsizenode) != 0)
+    d->lastfree = *(Node **)((char *)t->node - offsetof(NodeBlock, n)) - t->node;
+}
+
+/* the virtual table 'd' gets real, in slot 'ra'; the first time as the
+   constructor does it, for the order of the nodes, then with a copy of them */
+LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
+                                  unsigned na);
+LUAJ_HELPER void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl);
+void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl) {
+  VTpl *d = (VTpl *)tpl;
+  StkId top = L->top.p;
+  Table *t;
+  int k;
+  L->top.p = base + d->top;  /* (an emergency collection) */
+  luaJ_h_newtable(L, ra, d->nodes ? 0 : d->nh, d->na);
+  t = hvalue(s2v(ra));
+  if (d->nodes != NULL) {
+    char *b = (char *)luaM_malloc_(L, d->bytes, 0) + NODESAT(d->lsize);
+    memcpy(b, d->nodes, d->bytes - NODESAT(d->lsize));
+    t->node = (Node *)b;
+    if (NODESAT(d->lsize) != 0)
+      *(Node **)(b - offsetof(NodeBlock, n)) = t->node + d->lastfree;
+    t->lsizenode = d->lsize;
+    setnodummy(t);
+  }
+  for (k = 0; k < d->nseq; k++) {
+    const TValue *v = s2v(base + d->f[0].slot + k);
+    obj2arr(t, (unsigned)k, v);
+  }
+  for (; k < d->n; k++) {
+    TValue *v = s2v(base + d->f[k].slot);
+    TString *key = d->f[k].key;
+    if (key == NULL) {
+      if (d->f[k].i <= (lua_Integer)t->asize)
+        obj2arr(t, (unsigned)d->f[k].i - 1, v);
+      else luaH_setint(L, t, d->f[k].i, v);
+    }
+    else if (d->nodes != NULL) {
+      TValue *o = (TValue *)((char *)t->node + d->f[k].at);
+      setobj(L, o, v);
+    }
+    else { TValue ks; setsvalue(L, &ks, key); luaH_set(L, t, &ks, v); }
+  }
+  if (d->nodes == NULL && d->nh != 0) savenodes(t, d);
+  invalidateTMcache(t);
+  if (isblack(t)) luaC_barrierback_(L, obj2gco(t));  /* (after such a one) */
+  if (d->mt != 0) {
+    t->metatable = hvalue(s2v(base + d->mt));
     luaC_objbarrier(L, t, t->metatable);
   }
   L->top.p = top;
@@ -279,10 +325,10 @@ void luaJ_h_gcstep (lua_State *L, CallInfo *ci, const Instruction *pc, int top) 
 /* and before it, room for what a region needs ('room', 'builtinroom'): a few
    CallInfos (a collection frees half of those not in use) and stack slots
    (far below LUAI_MAXSTACK) */
-#define MOREROOM	300
 LUAJ_HELPER void luaJ_h_moreroom (lua_State *L, CallInfo *ci,
-                                  const Instruction *pc, int top);
-void luaJ_h_moreroom (lua_State *L, CallInfo *ci, const Instruction *pc, int top) {
+                                  const Instruction *pc, int top, int need);
+void luaJ_h_moreroom (lua_State *L, CallInfo *ci, const Instruction *pc,
+                      int top, int need) {
   ptrdiff_t old = savestack(L, L->top.p);
   const CallInfo *c;
   int n = 0;
@@ -290,8 +336,8 @@ void luaJ_h_moreroom (lua_State *L, CallInfo *ci, const Instruction *pc, int top
   if (!top) L->top.p = ci->top.p;  /* (an emergency collection) */
   for (c = ci->next; c != NULL && n < 4; c = c->next) n++;
   while (n++ < 4 && luaE_extendCI(L, 0) != NULL) ;
-  if (L->stack_last.p - L->top.p <= MOREROOM && stacksize(L) < 30000)
-    luaD_growstack(L, MOREROOM, 0);
+  if (L->stack_last.p - L->top.p <= need && stacksize(L) < 30000)
+    luaD_growstack(L, need + 1, 0);
   L->top.p = restorestack(L, old);
   if (G(L)->GCdebt <= 0) luaJ_h_gcstep(L, ci, pc, top);
 }

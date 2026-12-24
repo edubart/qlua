@@ -245,26 +245,49 @@ static void vmerge (TR *R, int m, const State *s, const State *old) {
   State *d = IN(R, m);
   int k, j, x, again;
   do {
+    uint32_t held = 0, bad = 0;
+    uint64_t used[4] = {0, 0, 0, 0};
     again = 0;
+    for (x = 0; x < R->nr; x++) {
+      if (ISVT(d[x])) held |= 1u << SRC(d[x]);
+      else if (d[x] & PENDING) SETBIT(used, SRC(d[x]));
+      if (s[x] == d[x] && old[x] == d[x]) continue;
+      if (ISVT(s[x]) && !ISVTOF(d[x], SRC(s[x]))) bad |= 1u << SRC(s[x]);
+      if (ISVT(old[x]) && !ISVTOF(d[x], SRC(old[x]))) bad |= 1u << SRC(old[x]);
+    }
     for (k = 0; k < R->nv; k++) {
       const VObj *o = &R->vo[k];
-      int held = 0, bad = 0;
-      if (o->f == 0) continue;
-      for (x = 0; x < R->nr; x++) {
-        held |= ISVTOF(d[x], k);
-        bad |= (ISVTOF(s[x], k) || ISVTOF(old[x], k)) && !ISVTOF(d[x], k);
-      }
-      if (held && !bad) continue;
-      for (x = 0; held && x < R->nr; x++)
+      if (o->f == 0 || ((held & ~bad) >> k & 1)) continue;
+      for (x = 0; (held >> k & 1) && x < R->nr; x++)
         if (ISVTOF(d[x], k)) { d[x] = 0; again = 1; }
       for (j = o->f; j <= VMETA(o); j++) {
-        for (x = 0; x < R->nr && !((d[x] & PENDING) && SRC(d[x]) == j); x++) ;
-        if (x < R->nr || d[j] == 0) continue;
+        if (d[j] == 0 || BIT(used, j)) continue;
         again |= (d[j] & (ST_VIRT | PENDING)) != 0;
         d[j] = 0; R->nodes[m].facts[j] = 0;
       }
     }
   } while (again);
+}
+
+/* how to make table 'k' with 'n' fields */
+static VTpl *vtpl (TR *R, int k, int n, int meta) {
+  const VObj *o = &R->vo[k];
+  int j, id = k << 8 | n << 1 | meta;
+  VTpl *d;
+  for (d = R->v->tpls; d != NULL; d = d->next) if (d->id == id) return d;
+  if ((d = (VTpl *)calloc(1, sizeof(VTpl))) == NULL) {
+    (void)fail(R, "out of memory"); return NULL;
+  }
+  d->next = R->v->tpls; R->v->tpls = d;
+  d->id = id; d->na = (unsigned)o->na; d->nh = (unsigned)o->nh; d->n = n;
+  d->top = R->nr; d->mt = meta ? VMETA(o) : 0;
+  for (j = 0; j < n; j++) {
+    d->f[j].key = (TString *)(uintptr_t)o->key[j];
+    d->f[j].i = o->ikey[j]; d->f[j].slot = o->f + j;
+    if (d->nseq == j && o->key[j] == NULL && o->ikey[j] == j + 1 && j < o->na)
+      d->nseq++;
+  }
+  return d;
 }
 
 /* make virtual table 'k': all registers go to their slots */
@@ -275,6 +298,8 @@ static int real (TR *R, int k) {
     if (ISVTOF(R->cur[s], k)) { first = s; st = R->cur[s]; }
   if (first < 0) return 1;
   n = VTCOUNT(st);
+  if (R->mode == M_MARK)  /* (nothing gained by it: 'lowvirt', 'lowsetmt') */
+    R->loss += (unsigned)(10 + 2 * n + ((st & VT_META) ? 6 : 0)) * R->w;
   for (j = o->f; j < o->f + n; j++)
     if (ISVT(R->cur[j]) && !real(R, SRC(R->cur[j]))) return 0;
   if (R->mode == M_EMIT && !R->inexit) {  /* (before anything changes) */
@@ -288,19 +313,9 @@ static int real (TR *R, int k) {
   for (s = 0; s < R->ns; s++)
     if (R->cur[s] & ST_REG) R->cur[s] = (State)noreg(R, s, TYPE(R->cur[s]));
   if (R->mode == M_EMIT) {
-    uint64_t d[3 + 2 * VMAXKEYS];
-    d[0] = (uint64_t)(uint32_t)o->na | (uint64_t)(uint32_t)o->nh << 32;
-    d[1] = (uint64_t)(uint32_t)first | (uint64_t)(uint32_t)R->nr << 32;
-    d[2] = (uint64_t)(uint32_t)((st & VT_META) ? VMETA(o) : 0) |
-           (uint64_t)(uint32_t)n << 32;
-    for (j = 0; j < n; j++) {
-      d[3 + 2 * j] = o->key[j] ? (uint64_t)(uintptr_t)o->key[j]
-                               : (uint64_t)o->ikey[j];
-      d[4 + 2 * j] = (uint64_t)(uint32_t)(o->f + j) |
-                     (uint64_t)(o->key[j] != NULL) << 32;
-    }
-    if ((it = newitem(R, JIT_ST_tr_real)) < 0 ||
-        (R->items[it].kc = poolk(R, d, 3 + 2 * n)) < 0) return 0;
+    VTpl *d = vtpl(R, k, n, (st & VT_META) != 0);
+    if (d == NULL || (it = slotitem(R, JIT_ST_tr_real, first)) < 0) return 0;
+    R->items[it].pc0 = (uint64_t)(uintptr_t)d;
     R->made = 1;
   }
   for (s = 0; s < R->nr; s++)
