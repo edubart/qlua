@@ -36,6 +36,6 @@ local function g(n)
 end
 for round = 1, 6 do
   arm()
-  print(round, g(3000), "missed f", missf, "missed floor", missfl, "hooked", hooked, nhook > 0)
+  print(round, g(20000), "missed f", missf, "missed floor", missfl, "hooked", hooked, nhook > 0)
   debug.sethook(); hooked = false
 end

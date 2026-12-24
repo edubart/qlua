@@ -8,6 +8,7 @@
 -- each body fills its registers with sentinels first; run by run.sh
 -- dead temporaries only show in a run without debug information, where a region
 -- stores them (no slot has a name there)
+collectgarbage("incremental")  -- (when the collector runs changes dead slots)
 local STRIPPED = debug.getinfo(1, "l").currentline < 0
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 

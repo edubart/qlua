@@ -6,6 +6,7 @@
 -- ('luaE_extendCI', which allocates).  Here the builtin is the innermost
 -- call of a recursion: the error position (message, line, levels,
 -- traceback) and the memory the deepest call allocates must match stock.
+collectgarbage("incremental")  -- (when the collector runs changes the stack's size)
 local withtb = true  -- traceback only once: it walks 333k levels
 local function handler (msg)  -- lean: it runs at the overflow point
   local a, b = debug.getinfo(2, "nl"), debug.getinfo(3, "nl")
