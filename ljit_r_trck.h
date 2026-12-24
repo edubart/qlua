@@ -53,14 +53,14 @@ typedef struct CkSt {
   unsigned char out[256];  /* upvalue known to be no slot of the frame */
   int w, nf, base, room, ex, dead;
   int skip;  /* the inlined '__index' function does not run: method known */
-  int t1call;  /* this CALL ran in a stencil of tier 1 */
+  int t1call;  /* this instruction ran in a stencil of tier 1 */
   int mix;  /* math.min or max of numbers of two types: in memory */
   int top;  /* the slot of L->top after a builtin that was open, or 0 */
   int two;  /* 2: this division did the call of math.floor too ('lowdivfl');
                1: this GETUPVAL the GETTABLE after it ('lowgetupval_c') */
   int setmt;  /* setmetatable ran */
   int leaves;  /* this is an exit */
-  int is;  /* the test of a type: 1: succeeded, 2: failed */
+  int is;  /* the test of a type: 1: succeeded, 2: failed; 3: a comparison */
   int num;  /* the first operand is a number, and these have no metatable */
   int store;  /* a virtual table was made: its field is still to be stored */
   Fact f[768];
@@ -786,9 +786,13 @@ static void ckway (Ck *K, const CkSt *S, int to) {
   int a = GETARG_A(i), ty, is = S->is;
   Val x = S->L[0][a + 1];
   if (K->n < 0) return;
-  if (GET_OPCODE(i) == OP_TEST && (ckvt(R, S->L[0][a]) >= 0 ||
-                                   ckhas(K, S, S->L[0][a], LY_IS)))
-    ck(to == wayof(R, K->pc, 1), "goes the other way", to);
+  if ((GET_OPCODE(i) == OP_TEST || GET_OPCODE(i) == OP_EQK) && !S->t1call && !is) {
+    int t = GET_OPCODE(i) == OP_TEST;  /* (no code tests it) */
+    ty = ckvt(R, S->L[0][a]) >= 0 ? TY_TAB : vtype(S, S->L[0][a]);
+    ck(ty == TY_TAB || (t ? ty || ckhas(K, S, S->L[0][a], LY_IS) :
+       ty && !ttisnumber(&KT(R, K->pc)[GETARG_B(i)])), "test left out", a);
+    ck(to == wayof(R, K->pc, t), "goes the other way", to);
+  }
   if (GET_OPCODE(i) != OP_CALL || R->inl[K->pc] || S->t1call ||
       !(ty = typesite(R, K->pc))) return;
   if (is == 0) {
@@ -1220,7 +1224,7 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
   const JitStencil *st = luaJ_stencil(t->st);
 #define USE(x)	ck(S->mem[x] == B[x], "operand not in its slot", x)
   if (op == OP_CALL && K->R->ctxof[K->pc]) ckbiroom(K, S, CALLTOP(K->R, K->pc));
-  S->t1call = 1;
+  S->t1call = J->t1call = 1;
   if (op == OP_CALL)  /* (and what the C function's frame may leave) */
     hi = a + b + 1 < K->R->nr - K->R->nroom ? a + b + 1 : K->R->nr - K->R->nroom - 1;
   else if (op == OP_FORPREP || op == OP_FORLOOP) hi = a + 2;
@@ -1438,6 +1442,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     S->reg[RF0 + 7] = know(K, S, x, TY_FLT, 0);
   }
   else if (IS("t2_icmp") || IS("t2_fcmp")) {
+    S->is = J->is = 3;
     x = ckopnd(K, S, t, l, q) & ~(Val)3;  /* (t2_fcmpi: with an integer) */
     y = ckopnd(K, S, t, nm[7] == 'i' ? TY_INT : l, p) & ~(Val)3;
     s = (op == OP_GTI || op == OP_GEI || (op == OP_FORPREP && stepone(R, K->pc) < 0));
