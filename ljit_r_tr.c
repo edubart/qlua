@@ -7601,6 +7601,27 @@ static void inlineat (TR *R, int pc, int depth) {
   else if (ISINDEX(R->code[pc])) trymm(R, pc, depth);
 }
 
+/* the calls of the inner loops first: there may be too many for all */
+static void inlineall (TR *R) {
+  int pc, q, t, k, most = 0;
+  unsigned char *nest = (unsigned char *)tmem(R, (size_t)(R->e + 1));
+  if (nest == NULL) return;
+  for (q = R->h; q <= R->e; q++) {
+    OpCode op = GET_OPCODE(R->code[q]);
+    if (op != OP_FORLOOP && op != OP_TFORLOOP && op != OP_JMP) continue;
+    if ((t = tgt(R, q, JIT_HOLE_TARGET)) > q || t < R->h ||
+        luaJ_mutated("t2.inl.inner")) continue;
+    for (pc = t; pc <= q; pc++)
+      if (++nest[pc] > most) most = nest[pc];
+  }
+  for (k = most; k >= 0; k--)
+    for (pc = R->h; pc <= R->e; pc++)
+      if (nest[pc] - (GET_OPCODE(R->code[pc]) == OP_TFORCALL) == k) {
+        inlineat(R, pc, 1);  /* (an iterator: after the call that gave it) */
+        latekey(R, pc);
+      }
+}
+
 /* }====================================================== */
 
 #if defined(TR_CHECK)
@@ -7846,7 +7867,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->vn = p->sizecode + 2;
   for (pc = R->h; pc <= R->e; pc++) R->cold[pc] = (unsigned char)never(R, pc);
   prepare(R, R->h, R->e + 1, 0);
-  for (pc = R->h; pc <= R->e; pc++) { inlineat(R, pc, 1); latekey(R, pc); }
+  inlineall(R);
   vslots(R);
   R->maxvn = R->vn; R->nb = R->vn - R->h;  /* (the code is complete) */
   PERPC(plan, 1); PERPC(same, 1); PERPC(lw, 4); PERPC(loop, 1); PERPC(lend, 1);
