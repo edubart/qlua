@@ -58,12 +58,10 @@
 
 
 /* upvalues: one that points into the running frame (lua_upvaluejoin)
-   leaves the region, with every register in its slot */
-/* (first the usual case: an open upvalue of a function further down) */
-#define TM_INFRAME(v,rw)	(jit_unlikely((char *)(v) >= (char *)base) &&  \
-	(size_t)((char *)(v) - (char *)base) <  \
-	(size_t)((char *)L->stack_last.p - (char *)base) &&  \
-	!JIT_MUTATED("t2.upv.frame" rw))
+   leaves the region, with every register in its slot ('T2_INFRAME') */
+#define TM_INFRAME(v,rw)  \
+  (jit_unlikely((uintptr_t)(v) - (uintptr_t)s2v(base) < JIT_U32(FSIZE)) &&  \
+   !JIT_MUTATED("t2.upv.frame" rw))
 
 JIT_STENCIL(GETUPVAL) {
   TValue *v = JIT_UPVAL()->v.p;
