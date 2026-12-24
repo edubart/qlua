@@ -1081,23 +1081,23 @@ JIT_STENCIL(tr_moreroom) {
    callee: RB: its R[0] from the caller's (bytes), A: its frame size in
    bytes, CALLST: callstatus, PC0: the caller's savedpc, PC1: where the CALL
    returns to in tier 1 */
-#define TR_PUSH(st)  \
+#define TR_PUSH(h)  \
   CallInfo *nci = ci->next;  \
   lua_assert(nci != NULL);  /* (tr_room; frames in use are not freed) */  \
   ci->u.l.savedpc = (const Instruction *)JIT_U64(PC0);  \
   ci->u.l.jitret = (void *)JIT_U64(PC1);  \
   base = (StkId)((char *)base + JIT_U32(RB));  \
   nci->func.p = base - 1;  \
-  nci->callstatus = (l_uint32)(st);  \
+  JIT_SETU32(nci->callstatus, h);  \
   nci->top.p = (StkId)((char *)base + JIT_U32(A));  \
   L->ci = nci; ci = nci;
 /* 'ci' again in its register, for code of tier 1 */
 JIT_STENCIL(tr_ci) { ci = L->ci; JIT_NEXT(); }
-JIT_STENCIL(tr_push) { TR_PUSH(JIT_U32(CALLST)) JIT_NEXT(); }
+JIT_STENCIL(tr_push) { TR_PUSH(CALLST) JIT_NEXT(); }
 /* and that of a function with '...' (B: how many there are), as 'OP_VARARGPREP'
    leaves it */
 JIT_STENCIL(tr_pushva) {
-  TR_PUSH(JIT_U32(CALLST))
+  TR_PUSH(CALLST)
   if (!JIT_MUTATED("t2.varg.count")) ci->u.l.nextraargs = (int)JIT_U32(B);
   JIT_NEXT();
 }
@@ -1106,7 +1106,7 @@ JIT_STENCIL(tr_pushva) {
 JIT_STENCIL(tr_pushmm) {
   ci->u2.nres = (int)JIT_U32(CALLST);
   if (!JIT_MUTATED("t2.mm.count")) L->nCcalls++;
-  TR_PUSH(JIT_U32(B))
+  TR_PUSH(B)
   JIT_NEXT();
 }
 /* CALL of a known, compiled function, where there is room (T2_ROOMOK), at R[A]:
@@ -1120,7 +1120,7 @@ JIT_STENCIL(name) {  \
   ci->u.l.savedpc = (const Instruction *)JIT_U64(PC0);  \
   ci->u.l.jitret = JIT_ADDR(POST);  \
   nci->func.p = ra;  \
-  nci->callstatus = (l_uint32)JIT_U32(CALLST);  \
+  JIT_SETU32(nci->callstatus, CALLST);  \
   nci->top.p = (StkId)((char *)(ra + 1) + JIT_U32(A));  \
   L->ci = nci; ci = nci; base = ra + 1;  \
   go; }

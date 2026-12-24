@@ -12,6 +12,7 @@ local D = {base = 4.5, tab = {1, 2, 3}}; D.__index = D
 function C.at (o, i) return o.r[i] end
 function C.sum (o, i) return o.r[i] * o.f + o.sub.r[i + 1] end
 function C.setf (o, v) o.f = v end
+function C.add (o, v) o.f = o.f + v; o.n = o.n + 1 end
 local function row (k) local t = {}; for i = 1, 8 do t[i] = i * k + 0.5 end return t end
 local function obj (k)
   return setmetatable({f = k + 0.25, n = k, r = row(k), q = row(k + 1), m = {row(1), row(2)}, sub = {r = row(-k), n = 1}}, C)
@@ -120,6 +121,93 @@ function F.lib (o, p, n)  -- functions of the library that store
     if i % 6 == 0 then rawset(p, "f", i) elseif i % 6 == 3 then table.insert(p.r, 1, i); table.remove(p.r) end
   end
   return s
+end
+-- numbers that the loop stores, too: what is kept gets the new value
+function F.sums (o, p, n)
+  for i = 1, n do o.f = o.f + i * 0.5; o.n = o.n + i end
+  return o.f, o.n
+end
+function F.sums2 (o, p, n)  -- the same field of another table, or of the same
+  for i = 1, n do o.f = o.f + 0.5; p.f = p.f * 0.5 + 1; o.n = o.n + 1; p.n = p.n + 2 end
+  return o.f, p.f, o.n, p.n
+end
+function F.sumst (o, p, n)  -- the same, both through one temporary
+  for i = 1, n do o.sub.n = o.sub.n + 1; p.sub.n = p.sub.n + 2 end
+  return o.sub.n, p.sub.n
+end
+function F.sumsm (o, p, n)  -- in functions that are inlined
+  for i = 1, n do o:add(i); if i % 3 == 0 then p:add(0.5) end end
+  return o.f, o.n, p.f, p.n
+end
+function F.sumsif (o, p, n)  -- not in every turn; other kinds of values
+  for i = 1, n do
+    o.f = o.f + 1.5
+    if i % 3 == 0 then o.f = 1 elseif i % 7 == 0 then o.f = i end
+    if n > 20 and i == 25 then o.f = "7" end
+  end
+  return o.f
+end
+function F.sumsold (o, p, n)  -- the old value is still used after the store
+  local s, x = 0, 0
+  for i = 1, n do x = o.f; o.f = x + 1.5; s = s * 0.5 + x * o.f; o.n = i; s = s + o.n end
+  return s, x, o.f
+end
+function F.sumskey (o, p, n)  -- it is the key of an item
+  local s, r = 0, o.r; o.n = 0
+  for i = 1, n do o.n = o.n % 8 + 1; s = s * 0.5 + r[o.n] end
+  return s
+end
+function F.sumsnew (o, p, n)  -- inherited at first; gone; then '__newindex'
+  local s = 0
+  for i = 1, n do
+    o.base = o.base + 1; s = s * 0.5 + o.base
+    if n > 20 and i == 21 then o.base = nil end
+  end
+  return s, rawget(o, "base"), C.base
+end
+function F.sumsvar (o, p, n)  -- the table's variable changes
+  for i = 1, n do o.f = o.f + i; if i % 5 == 0 then o, p = p, o end end
+  return o.f, p.f
+end
+
+do
+  local T, U = {n = 1, r = {1, 2.5}}, {n = 2, r = {3, 4.5}}
+  local function inc () U.n = U.n + 2; U.r[2] = U.r[2] + 1 end
+  function F.sumsup (o, p, n)  -- upvalues with the same number, other tables
+    T.n = 1; U.n = 2; U.r[2] = 4.5
+    for i = 1, n do T.n = T.n + 1; inc(); T.r[1] = T.r[1] % 9 + T.n end
+    return T.n, U.n, T.r[1], U.r[2]
+  end
+end
+function F.itemst (o, p, n)  -- the same for items: fixed keys, constant or not
+  local r, q, j = o.r, p.r, 3
+  for i = 1, n do
+    r[2] = r[2] + 1.5; r[j] = r[j] * 0.5 + r[2]
+    if i % 5 == 0 then q[2] = q[2] - 1 elseif i % 7 == 0 then q[j] = i end
+  end
+  return r[2], r[3], q[2], q[3]
+end
+function F.itemsm (o, p, n)  -- a sum in a matrix; another item may be the same
+  local m, q, j = o.m, p.m, 4
+  for i = 1, n do
+    m[2][j] = m[2][j] + q[1][i % 8 + 1] * 0.5
+    if i % 6 == 0 then q[2][i % 8 + 1] = 1.5 end
+  end
+  return m[2][4], q[2][4], q[1][4]
+end
+function F.itemsk (o, p, n)  -- the key changes, or is a float; other kinds
+  local r, j = o.r, 1
+  for i = 1, n do
+    r[j] = r[j] + 1.5
+    if i % 4 == 0 then j = j % 8 + 1 end
+    if i % 9 == 0 then r[j] = i elseif n > 20 and i == 23 then j = 2.0 end
+  end
+  return r[1], r[2], r[3], r[8], j
+end
+function F.itemskey (o, p, n)  -- the key of an item is an item
+  local r, s = {1, 2, 3, 4}, 0
+  for i = 1, n do r[1] = r[1] % 4 + 1; s = s * 0.5 + r[r[1]]; r[r[1]] = r[r[1]] + 1; r[1] = r[1] % 4 end
+  return s, r[1], r[2], r[3]
 end
 
 local names = {}

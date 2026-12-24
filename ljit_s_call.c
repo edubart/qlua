@@ -85,7 +85,7 @@
          compiled code sets it, I1); the prologue completes missing  \
          parameters and tests the hooks */  \
       nci->func.p = ra;  \
-      nci->callstatus = (l_uint32)JIT_U32(CALLST);  /* nresults + 1 */  \
+      JIT_SETU32(nci->callstatus, CALLST);  /* nresults + 1 */  \
       nci->top.p = ntop;  \
       L->ci = nci;  \
       ci = nci;  \
@@ -230,22 +230,7 @@ TAILCALLN(v, top, top - ra, "t1.tailv.stack", func,
     JIT_TAILHELPER(luaJ_h_rethook)(L, ci, base, JIT_RA, (n), (nparams1)); }
 
 
-/*
-** OP_RETURN with upvalues or variables to close: 'luaJ_h_return' does
-** everything up to and including 'luaD_poscall'.
-*/
-JIT_STENCIL(RETURN) {
-  JIT_SAVEPC();
-  luaJ_h_return(L, ci, JIT_RA, (int)JIT_U32(B) - 1, (int)JIT_U32(C),
-                (int)JIT_U32(K));
-  if (jit_unlikely(L->hookmask) &&  /* hook ran in luaD_poscall, or set */
-      !JIT_MUTATED("t1.ret.closehook"))  /* by a __close (call_tail_hook) */
-    RET_HOOKED();
-  JIT_RETURNTO(ci->callstatus, ci->previous, ci->func.p + 1);
-}
-
-
-/* OP_RETURN without them: the results move as in 'genmoveresults' (ldo.c) */
+/* OP_RETURN with nothing to close: the results move as in 'genmoveresults' (ldo.c) */
 #define RETURN_SIMPLE()  \
   StkId ra = JIT_RA, res = base - 1;  \
   l_uint32 cs = ci->callstatus;  \
@@ -268,6 +253,26 @@ JIT_STENCIL(RETURN) {
 
 JIT_STENCIL(RETURN__simple) {
   RETURN_SIMPLE()
+}
+
+
+/*
+** OP_RETURN that may have upvalues or variables to close: if there are any,
+** 'luaJ_h_return' does everything up to and including 'luaD_poscall'.
+*/
+JIT_STENCIL(RETURN) {
+  if ((L->openupval == NULL || uplevel(L->openupval) < base ||
+       JIT_MUTATED("t1.ret.upval")) &&
+      (L->tbclist.p < base || JIT_MUTATED("t1.ret.tbc"))) {
+    RETURN_SIMPLE()
+  }
+  JIT_SAVEPC();
+  luaJ_h_return(L, ci, JIT_RA, (int)JIT_U32(B) - 1, (int)JIT_U32(C),
+                (int)JIT_U32(K));
+  if (jit_unlikely(L->hookmask) &&  /* hook ran in luaD_poscall, or set */
+      !JIT_MUTATED("t1.ret.closehook"))  /* by a __close (call_tail_hook) */
+    RET_HOOKED();
+  JIT_RETURNTO(ci->callstatus, ci->previous, ci->func.p + 1);
 }
 
 

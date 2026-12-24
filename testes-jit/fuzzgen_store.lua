@@ -9,6 +9,7 @@ local out = {}
 local function w (...) out[#out + 1] = string.format(...) end
 
 w("local function id (x) return x end")
+w("local h, run = %s", pick{"100", "-1", "2.0", "2", "1 << 40"})
 w("local G = {n = 1, m = 2.5, k = 3}")
 w("local A = {n = 5, m = 0.5, k = 2, [1] = 7, [2] = 1.5, [3] = 3}")
 -- objects: plain, inheriting, proxies
@@ -55,17 +56,21 @@ for _ = 1, R(0, 3) do
     "local mt = getmetatable(" .. ob() .. "); if mt then mt.__index = " .. pick{"G", "A", "function (t, k) return 4 end"} .. " end",
     "local mt = getmetatable(" .. ob() .. "); if mt then mt.__newindex = " .. pick{"G", "A", "nil"} .. " end",
     "G.n = 50", "A.m = 'x'", "error('out')", "collectgarbage()", "coroutine.yield(1)",
-    "rawset(" .. ob() .. ", 'n', 77)", "C.p = 2", "C.r = M[3]", "M[1] = M[3]", "M[1][2] = 'z'",
+    "rawset(" .. ob() .. ", 'n', 77)", "C.p = 2", "C.r = M[3]", ob() .. "[h] = " .. pick{"5", "nil", "0.5"}, "h = " .. pick{"100", "2", "1"},
+    "debug.upvaluejoin(run, " .. R(4) .. ", run, " .. R(4) .. ")", "debug.setupvalue(run, " .. R(4) .. ", A)", "M[1] = M[3]", "M[1][2] = 'z'",
     "for i = 1, 40 do M[1][i] = i end", "C.r.n = 5"})
 end
 local F = {"n", "n", "m", "k"}
+local INRUN
 local function place ()
   local o = ob()
+  if INRUN and R(3) == 1 then o = "lo" end
   return pick{o .. ".n", o .. ".n", o .. ".m", o .. ".k", o .. "[1]", o .. "[2]",
               o .. "[j]", o .. "[j]", "G.n", "A.n", "M[1][2]", "M[j][2]", "M[j][j]",
               "M[1].n", "C.r.n", "C.r[j]", "C.s.n", "C.s[1]", "M[1][C.p]", o .. "[C.p]",
-              o .. "[C.q]"}
+              o .. "[C.q]", o .. "[100]", o .. "[-1]", o .. "[2.0]", o .. "[h]", o .. "[h]"}
 end
+INRUN = true
 local P = {}
 for i = 1, R(2, 4) do P[i] = place() end
 local function pl () return R(5) == 1 and place() or pick(P) end
@@ -76,6 +81,7 @@ local function expr ()
   return pick{val() .. " + " .. val(), val() .. " - " .. val(), val() .. " * 0.5 + " .. val(),
               val() .. " + " .. val() .. " * 0.25", val(), "-" .. val()}
 end
+INRUN = false
 local ms = {}
 for i = 1, R(1, 3) do
   ms[i] = "me" .. i
@@ -89,6 +95,7 @@ for i = 1, R(1, 3) do
     "C.p = C.p % 3 + 1; return M[1][C.p]", "local z = M[2]; z[1] = z[1] + x; return M[1][1]",
     ("%s.%s = %s.%s + 1; return x"):format(obs[1], f, obs[#obs], f)})
 end
+INRUN = true
 local stat
 local function block (d, n)
   local t = {}
@@ -117,7 +124,16 @@ function stat (d)
   else return ("%s = %s"):format(pl(), pick{"i", "0.5", "nil", "x"}) end
 end
 local cg = R(3)
-w("local function run (turns, j, q)")
+if R(3) > 1 then
+  w("for _, o in ipairs{%s, G, A} do o[100] = 1; o[-1] = 2.5; o[1 << 40] = 3 end", table.concat(obs, ", "))
+end
+-- the variables of the loop change by the debug library
+if R(3) == 1 then
+  w("fs[%d] = function () for l = 2, 6 do local i = 1; while true do local ok, n = pcall(debug.getlocal, l, i); if not ok or not n then break end; if n == '%s' then debug.setlocal(l, i, %s) end; i = i + 1 end end end",
+    R(15, 50), pick{"lo", "lo", "x", "j", "c"}, pick{"o1", obs[#obs], "2", "G"})
+end
+w("function run (turns, j, q)")
+w("  local lo = %s", ob())
 w("  local x, c = %s, %s", pick{"0", "1", "0.5"}, pick{"0", "2", "1.5"})
 local ntop = R(2)
 for l = 1, ntop do
@@ -128,14 +144,14 @@ for l = 1, ntop do
   if R(2) == 1 then w("    if q then %s end", pick{"pcall(fs[i], i)", "pcall(fs[i], i)", "fs[i](i)"}) end
   if R(4) == 1 then w("    if q and i == %d then %s end", R(20, 50), pick{"break", "error('e' .. i)", "coroutine.yield(x)", "return x"}) end
   if R(2) == 1 then w("    %s", block(1, R(2))) end
-  w("  end%s", head:find("for y") and " end" or "")
+  if head:find("for y") then w("  end; %s; end", R(2) == 1 and block(1, 1) or "c = c + 1") else w("  end") end
 end
 w("  return x, c")
 w("end")
 w([[
-local function s (v)
+local type = type; local function s (v)
   if math.type(v) == "float" then return ("%%.12g"):format(v) .. "f" end
-  return tostring(v)
+  return type(v) == 'table' and 'table' or tostring(v)
 end
 local function show (...)
   local t = {...}
@@ -149,13 +165,13 @@ local function dump (h)
   for i = 1, #objs do
     local o = objs[i]
     r[#r + 1] = s(rawget(o, "n")) .. "," .. s(rawget(o, "m")) .. "," .. s(rawget(o, "k")) .. "," ..
-      s(rawget(o, 1)) .. "," .. s(rawget(o, 2)) .. "," .. s(rawget(o, 3)) .. "," .. s(rawget(o, 5))
+      s(rawget(o, 1)) .. "," .. s(rawget(o, 2)) .. "," .. s(rawget(o, 3)) .. "," .. s(rawget(o, 100)) .. "," .. s(rawget(o, -1)) .. "," .. s(rawget(o, 1 << 40))
   end
   print(h, table.concat(r, " | "))
 end
 local function reset ()
   for i = 1, #objs do local o = objs[i]
-    for _, k in ipairs{"n", "m", "k", 1, 2, 3} do
+    for _, k in ipairs{"n", "m", "k", 1, 2, 3, 100, -1, 1 << 40} do
       local v = rawget(o, k)
       if type(v) == "number" and not (v > -1e9 and v < 1e9) then rawset(o, k, math.type(v) == "float" and 1.5 or 1) end
     end

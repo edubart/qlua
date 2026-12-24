@@ -133,21 +133,20 @@ JIT_STENCIL(TFORPREP) {
 ** 'lua_geti' is luaV_fastgeti; an absent key reads nil only when no
 ** '__index' can answer (luaV_finishget: the metatable's cached absence
 ** flag), else the real call, as for tables with a hash part at the end of
-** their array, and loops with more than two variables.  The C function's
-** pushes (i at ra + 6, the value at ra + 7) stay where the real call
-** leaves them, the results are adjusted to C values as 'moveresults' does
-** and L->top = ra + 3 + C as after the call.  ipairsaux has no GC point
-** and cannot yield.
+** their array.  The C function's pushes (i at ra + 6, the value at ra + 7)
+** stay where the real call leaves them, the results are adjusted to C values
+** as 'moveresults' does and L->top = ra + 3 + C as after the call.
+** ipairsaux has no GC point and cannot yield.
 */
 
 #define TFORCALL_IPAIRS  \
-  if (JIT_CALLSOK && ttislcf(s2v(ra)) &&  \
+  if (JIT_CALLSOK && jit_likely(ttislcf(s2v(ra))) &&  \
       (fvalue(s2v(ra)) == (lua_CFunction)JIT_FNADDR(luaJ_ipairsaux) ||  \
        JIT_MUTATED("t1.iter.ident")) &&  \
-      (L->hookmask == 0 || JIT_MUTATED("t1.iter.hook")) &&  \
+      (!JIT_ISNZ(L->hookmask) || JIT_MUTATED("t1.iter.hook")) &&  \
       (getCcalls(L) < LUAI_MAXCCALLS - 1 || JIT_MUTATED("t1.iter.ccalls")) &&  \
       (JIT_CI->next != NULL || JIT_MUTATED("t1.iter.ci")) &&  \
-      (L->stack_last.p - (ra + 6) > LUA_MINSTACK ||  \
+      (ra + 6 + LUA_MINSTACK < L->stack_last.p ||  \
        JIT_MUTATED("t1.iter.stack"))) {  \
     TValue *tv = s2v(ra + 1), *cv = s2v(ra + 3);  \
     if ((ttistable(tv) || JIT_MUTATED("t1.iter.tab")) &&  \
@@ -155,11 +154,11 @@ JIT_STENCIL(TFORPREP) {
       lua_Integer k = intop(+, ivalue(cv), 1);  \
       lua_Unsigned u = l_castS2U(k) - 1u;  \
       Table *tab = hvalue(tv), *mt = tab->metatable;  \
-      unsigned nres = (unsigned)JIT_U32(C);  \
+      Value *arr = tab->array;  \
+      unsigned nres;  \
       lu_byte tag = LUA_VEMPTY;  \
-      __asm__("" : "+r"(nres));  /* (a plain value: no PC-relative use) */  \
-      if (nres > 2 && !JIT_MUTATED("t1.iter.nres")) goto slow;  \
-      if (jit_likely(u < tab->asize)) tag = *getArrTag(tab, u);  \
+      if (jit_likely(u < tab->asize))  \
+        tag = *(cast(lu_byte*, arr) + sizeof(unsigned) + u);  \
       else if (!isdummy(tab) && !JIT_MUTATED("t1.iter.hash")) goto slow;  \
       if (jit_unlikely(tagisempty(tag)) && mt != NULL &&  \
           !(mt->flags & (1u << TM_INDEX)) && !JIT_MUTATED("t1.iter.mt"))  \
@@ -167,29 +166,29 @@ JIT_STENCIL(TFORPREP) {
       setobjs2s(L, ra + 5, ra + 3);  /* copies that the results leave */  \
       setivalue(s2v(ra + 6), k);  /* lua_pushinteger */  \
       if (jit_likely(!tagisempty(tag))) {  /* two results: k, v */  \
-        farr2val(tab, u, tag, s2v(ra + 7));  \
+        Value v = arr[(lua_Integer)~u];  \
+        s2v(ra + 7)->value_ = v; settt_(s2v(ra + 7), tag);  \
         setivalue(s2v(ra + 3), k);  \
-        if (jit_likely(nres == 2)) {  \
-          setobjs2s(L, ra + 4, ra + 7);  \
-          L->top.p = ra + 5;  \
-          JIT_NEXT();  \
-        }  \
+        s2v(ra + 4)->value_ = v; settt_(s2v(ra + 4), tag);  \
       }  \
       else {  /* one result: nil */  \
         setnilvalue(s2v(ra + 7));  \
         setnilvalue(s2v(ra + 3));  \
-        if (nres == 2) {  \
-          setnilvalue(s2v(ra + 4));  \
-          L->top.p = ra + 5;  \
-          JIT_NEXT();  \
-        }  \
+        setnilvalue(s2v(ra + 4));  \
       }  \
-      setobjs2s(L, ra + 4, ra + 1);  /* (the copy of the state) */  \
-      L->top.p = ra + 4;  \
+      L->top.p = ra + 5;  \
+      nres = (unsigned)JIT_U32(C);  \
+      __asm__("" : "+r"(nres));  /* (a plain value: no PC-relative use) */  \
+      if (jit_likely(nres == 2)) JIT_NEXT();  \
+      if (nres < 2)  /* (the copy of the state) */  \
+        setobjs2s(L, ra + 4, ra + 1);  \
+      L->top.p = ra + 3 + nres;  \
+      for (; nres > 2; nres--) setnilvalue(s2v(ra + 2 + nres));  \
       JIT_NEXT();  \
     }  \
   }  \
- slow:
+ slow:  \
+  __asm__("" : "+r"(ra));  /* (nothing from here goes above) */
 
 
 /*

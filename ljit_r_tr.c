@@ -220,6 +220,7 @@ typedef struct Snap { State *st; signed char *reg; } Snap;
 
 typedef struct Exit {
   int kind, tpc, gpc, slot, hoist, pushed, item;
+  int back;  /* of a store to an array: the item after it, or -1; else 0 */
   int room;  /* for a lack of CallInfos or stack slots, maybe (NEEDROOM) */
   Snap s;
 } Exit;
@@ -368,7 +369,7 @@ typedef struct VObj {
 } VObj;
 
 /* a value that stays the same in the loop at 'h' ('kept') */
-typedef struct Kept { int h, op, ty; uint32_t b, c; const void *key; } Kept;
+typedef struct Kept { int h, op, ty, st; uint32_t b, c; const void *key; } Kept;
 
 typedef struct TRChunk { struct TRChunk *next; size_t size; } TRChunk;
 
@@ -388,6 +389,7 @@ typedef struct TR {
   short *inl;              /* [vn] context a CALL is inlined as, or 0 */
   short *cst;              /* [vn] tier 1's stencil for a call, by the function
                               that was seen: 'closeopen' */
+  lua_CFunction *cfn;      /* [vn] that function, where 'cst' is set */
   unsigned char *open;     /* [vn] a builtin's call that was open: 'closeopen';
                               a GETTABUP: 'fuselib' */
   unsigned char *ipair;    /* [vn] the TFORCALL of a loop over 'ipairs', and the
@@ -417,6 +419,7 @@ typedef struct TR {
   int cget, cset, cend;           /* see 'carry'; cend 0: there is none */
   int bitop, bidep;               /* see 'builtinroom' */
   int nkept, nroom;               /* values that stay in a loop, slots for them */
+  int nost;                       /* none that the loop stores, too */
   Kept kept[NKEPT];
   int into;                       /* the one that this instruction gives, or -1 */
   int iscopy;                     /* it gives a copy ('copyslot' did the facts) */
@@ -551,6 +554,7 @@ static int tgt (TR *R, int pc, int h) {
   Ctx *c = CT(R, pc);
   if (R->retto[pc] >= 0) return R->retto[pc];
   if (pc - c->start >= c->n) return pc;  /* (padding) */
+  if (h == JIT_HOLE_CONT && R->open[pc] == 3) h = JIT_HOLE_SKIP;  /* ('fusesel') */
   return c->start + luaJ_t1target(c->p, pc - c->start, h);
 }
 
@@ -1176,7 +1180,7 @@ static int tmst (TR *R, int pc) {
 }
 /* does it have one for the library function called at 'pc'? */
 static int tmintr (TR *R, int pc) {
-  return R->cst[pc] == JIT_ST_tm_CALL__lib ||
+  return R->open[pc] >= 2 || R->cst[pc] == JIT_ST_tm_CALL__lib ||
          (luaJ_intr_cfn(CST(R, pc)) != NULL && tmst(R, pc) >= 0);
 }
 /* the C function that the call at 'pc' is expected to have */
@@ -1191,7 +1195,7 @@ static int setsitem (TR *R, int pc) {
   int st = tmst(R, pc), kind;
   return st == JIT_ST_tm_CALL__tinsert || st == JIT_ST_tm_CALL__tremove ||
          st == JIT_ST_tm_CALL__tremove0 || (st == JIT_ST_tm_CALL__lib &&
-         luaJ_libkeep(calledc(R, pc), &kind) != NULL && (kind & 2));
+         luaJ_libkeep(R->cfn[pc], &kind) != NULL && (kind & 2));
 }
 
 /* a C function of floats and nothing else, which gives a float */
@@ -1562,7 +1566,7 @@ static void closeopen (TR *R, int pc) {
   if ((op != OP_CALL && op != OP_TAILCALL) ||
       findfb(R, pc, CT(R, pc)->off, 3) != NULL) return;
   v = specval(R, pc, GETARG_A(old), 0, &ty);
-  cf = calledc(R, pc);
+  cf = R->cfn[pc] = calledc(R, pc);  /* (later the answer may be another) */
   if (cf != NULL && (op == OP_TAILCALL || PI(R, pc)->st == JIT_ST_CALL)) {
     R->cst[pc] = (short)luaJ_intr_of(cf, old);
     if (R->cst[pc] == JIT_ST_NONE && GETARG_B(old) != 0 &&
@@ -1585,6 +1589,13 @@ static void closeopen (TR *R, int pc) {
     SETARG_B(*q, GETARG_A(*i) - GETARG_A(*q) + 1);
   else if (op == OP_RETURN && R->ctxof[pc] > 0)
     SETARG_B(*q, GETARG_A(*i) - GETARG_A(*q) + 2);
+}
+
+/* 'select(n, ...)' of the region's function: its VARARG does the CALL ('open' 3) */
+static void fusesel (TR *R, int pc) {
+  int a = GETARG_A(R->code[pc]);
+  if (R->ctxof[pc] || PI(R, pc)->st != JIT_ST_VARARG__sel) return;
+  R->code[pc] = CREATE_ABCk(OP_CALL, a - 2, 2, 2, 0); R->open[pc] = 3;
 }
 
 /*
@@ -1681,7 +1692,7 @@ static int succs (TR *R, int pc, int *t) {
       t[0] = tgt(R, pc, JIT_HOLE_TARGET); return 1;
     case OP_CALL: case OP_TFORCALL:  /* (ipairs: with the next instruction) */
       if (op == OP_CALL && typesite(R, pc)) return succs(R, pc + 1, t);
-      t[0] = pc + 1;
+      t[0] = pc + 1 + (R->open[pc] == 3);
       if (R->ipair[pc]) t[0] = tgt(R, pc + 1, JIT_HOLE_TARGET);
       t[1] = pc + 2; return 1 + (op == OP_TFORCALL && R->ipair[pc]);
     case OP_TFORLOOP:
@@ -1741,7 +1752,7 @@ static int fieldtab (TR *R, Instruction i) {
   OpCode op = GET_OPCODE(i);
   if (R->upt >= 0) return R->upt;
   return (op == OP_GETTABUP || op == OP_SETTABUP ? R->nr : 0) +
-         (SETSFIELD(i) ? GETARG_A(i) : GETARG_B(i));
+         (op >= OP_SETTABUP && op <= OP_SETFIELD ? GETARG_A(i) : GETARG_B(i));
 }
 
 /* the slot used as a table, or -1 */
@@ -1961,7 +1972,8 @@ static Ref newexit (TR *R, int kind, int tpc, int gpc, int slot, int hoist) {
   for (i = 0; i < R->nexits; i++) {
     x = &R->exits[i];
     if (x->kind != kind || x->tpc != tpc || x->slot != slot ||
-        x->gpc != gpc || x->hoist != hoist || x->pushed != R->pop) continue;
+        x->gpc != gpc || x->hoist != hoist || x->pushed != R->pop ||
+        x->back) continue;
     for (s = 0; s < R->ns; s++) {
       int v = x->s.st[s], c = R->cur[s];
       if (!((v | c) & ST_DIRTY)) continue;
@@ -1974,7 +1986,7 @@ static Ref newexit (TR *R, int kind, int tpc, int gpc, int slot, int hoist) {
   GROW(R, R->exits, R->nexits, R->maxexits, Exit, ref(K_EXIT, -1))
   x = &R->exits[R->nexits];
   x->kind = kind; x->tpc = tpc; x->gpc = gpc; x->slot = slot;
-  x->hoist = hoist; x->item = -1; x->pushed = R->pop; x->room = 0;
+  x->hoist = hoist; x->item = -1; x->pushed = R->pop; x->room = x->back = 0;
   x->s = snap(R);
   if (x->s.st == NULL) return ref(K_EXIT, -1);
   return ref(K_EXIT, R->nexits++);
@@ -2228,8 +2240,9 @@ static void merge (TR *R, int m, const State *s) {
 }
 
 /*
-** Facts.  Between two bridges no table is resized, no collection runs and no
-** other code: what does that is a bridge, or a slow path, which leaves.  A
+** Facts.  Between two bridges no hash part is resized, no collection runs and no
+** other code: what does that is a bridge, or a slow path, which leaves ('back':
+** an array part may grow).  A
 ** node keeps its place, its key, and the type of its value, but for a store
 ** of any value to a string key ('nofacts'), which may change the type or put
 ** a new key in a node without a value.  Stores from number registers keep the
@@ -3930,6 +3943,9 @@ static int nextcarry (TR *R, int pc, int v) {
 ** these places: those to fields have other names, and those of numbers to items
 ** go to a place that has no table, which is checked ('lowset'); all others end
 ** it ('nokept').
+** A number in a field may also be stored by the loop, always through the slot
+** it is loaded from ('st'): the slot gets the new value, too ('stkept'), so that
+** 's.n = s.n + x' does not wait for the store of the turn before.
 */
 
 static int numload (TR *R, int pc, int a);
@@ -3941,59 +3957,66 @@ static uint32_t fixed (TR *R, int h, int s) {
   if (ISVT(v)) return 0;
   if (v & PENDING) s = SRC(v);
   if (s < R->nf ? BIT(&R->lw[h * 4], s) :
-      s < R->nr ? (!ISKEPT(R, s) || R->kept[s - KEPT(R)].h != h || !R->cur[s]) :
+      s < R->nr ? (!ISKEPT(R, s) || R->kept[s - KEPT(R)].h != h ||
+                   (R->kept[s - KEPT(R)].st && !luaJ_mutated("t2.keep.stored")) ||
+                   !R->cur[s]) :
       (ISARR(R, s) || s == ROOM(R) || R->lw[h * 4 + 3] >> 63)) return 0;
   return (uint32_t)s + 1 + (off << 8);
 }
 
+/* the place that the instruction at 'pc' of loop 'h' loads from or stores to;
+   without 'b': not a fixed one */
+static Kept place (TR *R, int h, int pc) {
+  Instruction i = R->code[pc];
+  OpCode op = GET_OPCODE(i);
+  int k = op >= OP_SETTABUP ? GETARG_B(i) : GETARG_C(i);
+  Kept v;
+  memset(&v, 0, sizeof(v));
+  v.h = h;
+  if (op != OP_SETTABUP || !R->ctxof[pc] || luaJ_mutated("t2.keep.othup"))
+    v.b = fixed(R, h, fieldtab(R, i));
+  if (op == OP_GETI || op == OP_SETI) { v.op = 1; v.c = (uint32_t)k; }
+  else if (op != OP_GETTABLE && op != OP_SETTABLE) v.key = fieldkey(CT(R, pc)->p, i);
+  else if (peekn(R, pc, k) != TY_INT || (v.c = fixed(R, h, k)) == 0) v.b = 0;
+  return v;
+}
+
 /* may a store of the loop change what 'v' is loaded from?  (Not that of a
-   number, where a table is.) */
+   number, where a table is.)  2: only what 'stkept' may keep up with */
 static int unkept (TR *R, const Kept *v) {
-  int pc;
+  int pc, st = 0;
   for (pc = R->h; pc < R->vn; pc++) {
     Instruction i = R->code[pc];
+    OpCode op = GET_OPCODE(i);
+    Kept w;
     if (!inr(R, pc) || R->loop[pc] != v->h || R->retto[pc] >= 0 || R->cold[pc]) continue;
-    switch (GET_OPCODE(i)) {
-      case OP_SETTABLE: case OP_SETI:
-        if (R->plan[pc] != P_SET || (v->key == NULL && v->ty != TY_TAB &&
-                                     !luaJ_mutated("t2.keep.item"))) return 1;
-        break;
-      case OP_SETTABUP: case OP_SETFIELD:
-        if (v->key == fieldkey(CT(R, pc)->p, i) &&
-            !luaJ_mutated("t2.keep.field")) return 1;
-        break;
-      case OP_CALL: if (!R->inl[pc] && setsitem(R, pc)) return 1; break;
-      default: break;
+    if (op == OP_CALL && !R->inl[pc] && setsitem(R, pc)) return 1;
+    if (op < OP_SETTABUP || op > OP_SETFIELD) continue;
+    if (!SETSFIELD(i)) {
+      if (R->plan[pc] != P_SET) return 1;
+      if (v->key != NULL || v->ty == TY_TAB || luaJ_mutated("t2.keep.item")) continue;
     }
+    else if (v->key != fieldkey(CT(R, pc)->p, i) || luaJ_mutated("t2.keep.field")) continue;
+    w = place(R, v->h, pc);
+    if (v->ty == TY_TAB || GETARG_k(i) || (w.b && w.b != v->b) || w.c != v->c ||
+        w.op != v->op || R->nost) return 1;
+    st = 2;
   }
-  return 0;
+  return st;
 }
 
 /* the slot for the value that the instruction at 'pc' gives in every turn of
    its loop, or -1 */
 static int keptslot (TR *R, int pc) {
   Instruction i = R->code[pc];
-  OpCode op = GET_OPCODE(i);
   Kept v;
   int k, m = -1;
   if (!R->same[pc]) return -1;
-  memset(&v, 0, sizeof(v));
-  v.h = R->loop[pc];
-  switch (op) {
-    case OP_GETTABUP: case OP_GETFIELD:
-      v.key = fieldkey(CT(R, pc)->p, i);
-      break;
-    case OP_GETTABLE:
-      if (peekn(R, pc, GETARG_C(i)) != TY_INT ||
-          (v.c = fixed(R, v.h, GETARG_C(i))) == 0) return -1;
-      break;
-    case OP_GETI: v.op = 1; v.c = (uint32_t)GETARG_C(i); break;
-    default: return -1;
-  }
-  if ((v.b = fixed(R, v.h, fieldtab(R, i))) == 0 || v.b >> 8 != 127 ||
-      (v.ty = desttype(R, pc, GETARG_A(i))) == 0) return -1;
+  v = place(R, R->loop[pc], pc);
+  if (v.b == 0 || v.b >> 8 != 127 || (v.ty = desttype(R, pc, GETARG_A(i))) == 0) return -1;
   for (k = 0; k < R->nkept; k++) {  /* (one that is there: of any type) */
     Kept w = v;
+    w.st = R->kept[k].st;
     if (R->cur[KEPT(R) + k]) w.ty = R->kept[k].ty;
     if (memcmp(&R->kept[k], &w, sizeof(w)) == 0) {
       m = KEPT(R) + k;
@@ -4001,8 +4024,8 @@ static int keptslot (TR *R, int pc) {
     }
   }
   if (m >= 0) return m;
-  if (k >= R->nroom - NTOP || R->same[pc] != 2 || R->mode != M_ANALYZE || numload(R, pc, GETARG_A(i)) ||
-      unkept(R, &v)) return -1;
+  if (k >= R->nroom - NTOP || R->same[pc] != 2 || R->mode != M_ANALYZE ||
+      numload(R, pc, GETARG_A(i)) || (v.st = unkept(R, &v)) == 1) return -1;
   memcpy(&R->kept[R->nkept++], &v, sizeof(v));
   for (pc = R->h; pc < R->vn; pc++)
     if (inr(R, pc) && R->loop[pc] == v.h)
@@ -4027,6 +4050,33 @@ static int nokept (TR *R) {
     R->cur[s] = 0; R->facts[s] = 0;
   }
   return 1;
+}
+
+/* a store may be to the place of a value that is kept, which ends; the slot of
+   the one whose place it surely is, or -1 (-2: error) */
+static int stkept (TR *R, int pc) {
+  Kept w = place(R, R->loop[pc], pc);
+  int k, m = -1;
+  for (k = 0; k < R->nkept; k++) {
+    const Kept *v = &R->kept[k];
+    int s = KEPT(R) + k;
+    if (!v->st || !R->cur[s] || v->key != w.key) continue;
+    if (v->h == w.h && v->b == w.b && v->c == w.c && v->op == w.op) m = s;
+    else if (luaJ_mutated("t2.keep.other")) continue;
+    if (!killcopies(R, s)) return -2;
+    newvalues(R, s, s + 1);  /* (also as the key of an item) */
+    R->cur[s] = 0;
+  }
+  return m;
+}
+
+/* the value of type 'ty' in register 'r' is stored where that of slot R->into
+   comes from */
+static int keepst (TR *R, int ty, int r) {
+  int d;
+  if (R->into < 0 || ty != R->kept[R->into - KEPT(R)].ty) return 1;
+  return def(R, R->into, ty, &d) &&
+         (R->mode != M_EMIT || (movereg(R, ty, d, r) && stdef(R, R->into, ty, d)));
 }
 
 /* the loads from 'pc' on, up to 'end', that may give the same in every turn of
@@ -4256,6 +4306,13 @@ static int lowget (TR *R, int pc) {
   return fall(R, pc + 1);
 }
 
+/* is the address of an array in a register?  ('luaJ_append' moves them) */
+static int keepsarr (TR *R) {
+  int k, n = 0;
+  for (k = 0; k < R->narr; k++) n |= R->cur[ARRS(R) + k] & ST_REG;
+  return n && !luaJ_mutated("t2.grow.arr");
+}
+
 static int lowset (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), isk = GET_OPCODE(i) == OP_SETI, c = GETARG_C(i);
@@ -4295,6 +4352,7 @@ static int lowset (TR *R, int pc) {
   if (R->nkept && el < 0) {
     if (t < 0 || (vk && !knum) || findfb(R, pc, a, 7)) {
       if (!luaJ_mutated("t2.keep.store") && !nokept(R)) return 0;
+      R->into = -1;
     }
     else if (R->mode == M_EMIT && keptitem(R)) {
       if (!keyname(R, ks, &b, t)) return 0;
@@ -4323,6 +4381,8 @@ static int lowset (TR *R, int pc) {
                        !ttisnumber(&KT(R, pc)[c]) ? 'b' : 'k', ks);
     if ((it = t1item(R, it, pc, w)) < 0) return 0;
     setkey(R, it, &b, el);
+    if (w.kind == K_EXIT && w.v >= 0)
+      R->exits[w.v].back = keepsarr(R) ? -1 : R->nitems;
     if (vk && knum && t >= 0) {
       R->items[it].baked = 1; R->items[it].bn[0].off = rawtt(&KT(R, pc)[c]);
       memcpy(&R->items[it].pc0, &KT(R, pc)[c].value_, sizeof(uint64_t));
@@ -4331,6 +4391,7 @@ static int lowset (TR *R, int pc) {
   }
   if (R->cend && pc == R->cset && isreg &&
       !setcarry(R, 0, v.ty, R->creg[srcof(R, c)])) return 0;
+  if (isreg && !keepst(R, v.ty, v.reg)) return 0;
   return fall(R, pc + 1);
 }
 
@@ -4844,6 +4905,7 @@ static int lowsetfield (TR *R, int pc) {
     if ((st = t1item(R, st, pc, w)) < 0) return 0;
     bake(&R->items[st], nc, gcvalue(key));
   }
+  if (v.reg >= 0 && !keepst(R, v.ty, v.reg)) return 0;
   return fall(R, pc + 1);
 }
 
@@ -5628,6 +5690,8 @@ static int lower (TR *R, int n) {
     if (!R->cur[ROOM(R)] && !room(R, 0)) return 0;
     R->into = d;
   }
+  else if (R->nkept && op >= OP_SETTABUP && op <= OP_SETFIELD &&
+           (R->into = stkept(R, pc)) < -1) return 0;
   if (R->anyvirt) {
     d = lowvirt(R, pc);
     if (d >= 0) return d;
@@ -5800,27 +5864,31 @@ static int mark (TR *R) {
   return 1;
 }
 
-typedef struct Web { int root, isf; unsigned wt; } Web;
+typedef struct Web { int root, isf; uint64_t wt; } Web;
 static int cmpweb (const void *a, const void *b) {
   const Web *x = (const Web *)a, *y = (const Web *)b;
   if (x->wt != y->wt) return x->wt > y->wt ? -1 : 1;
   return x->root - y->root;
 }
 
+/* a node that a web is in, and the web's next one (+ 1) */
+typedef struct Place { int next, node; } Place;
+
 /* registers by decreasing weight; a web that finds none lives in memory */
 static int color (TR *R) {
-  int x = 0, nw = 0, n, s, i;
+  int x = 0, nw = 0, np = 0, n, s, i;
   size_t cells = 2 * (size_t)R->nnodes * (size_t)R->ns;
   int *busy;  /* (integer bits 0.., float 16..) */
-  int *first, *next;  /* per web, its places (+ 1), linked */
+  int *first;  /* per web, its first place (+ 1) */
+  Place *at;
   Web *w;
   R->fscr = R->needf ? NFREG - 1 : -1;
   R->usesci = 0;
   first = (int *)tmem(R, cells * sizeof(int));
-  next = (int *)tmemraw(R, cells * sizeof(int));
+  at = (Place *)tmemraw(R, cells * sizeof(Place));
   R->busy = busy = (int *)tmem(R, (size_t)R->nnodes * sizeof(int));
   w = (Web *)tmemraw(R, cells * sizeof(Web));
-  if (!first || !next || !busy || !w) return 0;
+  if (!first || !at || !busy || !w) return 0;
   for (n = 0; n < R->nnodes; n++)
     for (s = 0; s < R->ns; s++)
       for (i = 0; i < 2; i++, x++) {
@@ -5831,8 +5899,15 @@ static int color (TR *R) {
           w[nw].root = r; w[nw].wt = R->wwt[r];
           w[nw++].isf = (TYPE(v) == TY_FLT);
         }
-        next[x] = first[r]; first[r] = x + 1;
+        else if (at[first[r] - 1].node == n) continue;
+        at[np].next = first[r]; at[np].node = n; first[r] = ++np;
       }
+  for (i = 0; i < nw; i++) {  /* floats that live in few places come first: they
+                    take little from the others (integers only lose by this) */
+    if (!w[i].isf) continue;
+    for (n = 0, x = first[w[i].root]; x > 0 && n < 8; x = at[x - 1].next) n++;
+    w[i].wt = w[i].wt * 8 / (unsigned)n;
+  }
   qsort(w, (size_t)nw, sizeof(Web), cmpweb);
   memset(R->wcol, -1, cells);
   for (i = 0; i < nw; i++) {
@@ -5840,17 +5915,28 @@ static int color (TR *R) {
     /* (t2.scr.value: the scratch register too, for values that must last) */
     int nr = maxregs(isf ? NFREG - (R->fscr >= 0) : NIREG +
                      luaJ_mutated("t2.scr.value"));
-    for (x = first[w[i].root]; x > 0; x = next[x - 1])
-      used |= busy[(x - 1) / (2 * R->ns)];
+    for (x = first[w[i].root]; x > 0; x = at[x - 1].next)
+      used |= busy[at[x - 1].node];
     if (isf) used >>= 16;
     for (c = 0; c < nr && (used & (1 << c)); c++) ;
     if (c == nr) continue;  /* spilled */
     if (!isf && c == 5 && !luaJ_mutated("t2.ci.used")) R->usesci = 1;
     R->wcol[w[i].root] = (signed char)(isf ? c : c == NIREG ? ISCR : c + (c >= ISCR));
-    for (x = first[w[i].root]; x > 0; x = next[x - 1])
-      busy[(x - 1) / (2 * R->ns)] |= 1 << (c + (isf ? 16 : 0));
+    for (x = first[w[i].root]; x > 0; x = at[x - 1].next)
+      busy[at[x - 1].node] |= 1 << (c + (isf ? 16 : 0));
   }
   return 1;
+}
+
+/* has a value that the loop keeps and stores no register?  (Then it costs a
+   second store in every turn.) */
+static int nostreg (TR *R) {
+  int n, k;
+  for (n = 0; n < R->nnodes; n++)
+    for (k = 0; k < R->nkept; k++)
+      if (R->kept[k].st && (IN(R, n)[KEPT(R) + k] & ST_REG) &&
+          R->wcol[webfind(R, WIN(R, n, KEPT(R) + k))] < 0) return 1;
+  return 0;
 }
 
 /* the in-states before 'spill': kept in, or taken from, 'save' */
@@ -5890,6 +5976,16 @@ static int emitexit (TR *R, Exit *x) {
     if (x->kind >= EX_SLOW ? luaJ_mutated("t2.slow.flush")
                            : luaJ_mutated("t2.exit.flush")) break;
     if (!ISKEPT(R, s) && !flush1(R, s)) return 0;
+  }
+  if (x->back > 0 && !R->made) {
+    Instruction i = R->code[x->tpc];
+    int k = GETARG_B(i);
+    if (!(t = put(R, GET_OPCODE(i) == OP_SETI ? JIT_ST_tm_grow_k : JIT_ST_tm_grow_m,
+                  GETARG_A(i)))) return 0;
+    t->a = (GET_OPCODE(i) == OP_SETI) ? (uint32_t)k : SLOTS(k);
+    t->rb = SLOTS(GETARG_C(i));
+    if (GETARG_k(i)) t->pc0 = ADDR(&KT(R, x->tpc)[GETARG_C(i)]);
+    t->target = ref(K_ITEM, x->back);
   }
   if (R->usesci && newitem(R, JIT_ST_tr_ci) < 0) return 0;
   if (x->kind == EX_GUARD || x->kind == EX_LOAD) {
@@ -6137,10 +6233,10 @@ static unsigned char *finish (TR *R) {
           hv = (uint64_t)(uintptr_t)CT(R, item->t1pc)->p->jit_entry;
         else if (rel->id == JIT_HOLE_PC0 && (item->pc0 != 0 || item->baked)) hv = item->pc0;
         else if (rel->id == JIT_HOLE_CFN && R->cst[item->srcpc] != JIT_ST_NONE)
-          hv = ADDR(R->cst[item->srcpc] == JIT_ST_tm_CALL__lib ? calledc(R, item->srcpc)
+          hv = ADDR(R->cst[item->srcpc] == JIT_ST_tm_CALL__lib ? R->cfn[item->srcpc]
                     : luaJ_intr_cfn(R->cst[item->srcpc]));
         else if (item->st == JIT_ST_tm_CALL__lib && rel->id == JIT_HOLE_PC1)
-          hv = ADDR(luaJ_libkeep(calledc(R, item->srcpc), &(int){0}));
+          hv = ADDR(luaJ_libkeep(R->cfn[item->srcpc], &(int){0}));
         else if (item->st == JIT_ST_tm_CALL__lib && rel->id == JIT_HOLE_RB)
           hv = GETARG_B(R->code[item->srcpc]) * sizeof(StackValue);
         else if (item->st == JIT_ST_tm_CALL__lib && rel->id == JIT_HOLE_C)
@@ -6432,7 +6528,7 @@ static void prepare (TR *R, int from, int to, int part) {
   int pc;
   for (pc = from; pc < to; pc++) {
     if (GET_OPCODE(R->code[pc]) == OP_NEWTABLE && !part) newsite(R, pc);
-    closeopen(R, pc); fuselib(R, pc);
+    fusesel(R, pc); closeopen(R, pc); fuselib(R, pc);
     if (pc > from + 1) { fusediv(R, pc); fuseassert(R, pc); }
   }
   for (pc = from; pc < to && !part; pc++)
@@ -7006,7 +7102,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   r->owner->work += (uint32_t)p->sizecode;
   R->maxvn = p->sizecode + 2 + TR_MAXINL;
   PERPC(code, 1); PERPC(ctxof, 1); PERPC(retto, 1); PERPC(inl, 1); PERPC(cst, 1);
-  PERPC(open, 1); PERPC(cold, 1); PERPC(ipair, 1); PERPC(pred, 1); PERPC(plan, 1);
+  PERPC(cfn, 1); PERPC(open, 1); PERPC(cold, 1); PERPC(ipair, 1); PERPC(pred, 1); PERPC(plan, 1);
   PERPC(same, 1); PERPC(lw, 4); PERPC(loop, 1); PERPC(lend, 1); PERPC(lhead, 1);
   PERPC(want, 1); PERPC(gone, 1);
   for (pc = 1; pc < NBUILTIN; pc++)
@@ -7025,6 +7121,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   for (pc = R->h; pc <= R->e; pc++) { inlineat(R, pc, 1); latekey(R, pc); }
   vslots(R);
   R->nb = R->vn - R->h;
+again:
   do {  /* (again without the virtual tables that did not pay) */
     if (!plans(R)) goto done;
     do {
@@ -7048,6 +7145,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   for (tries = 0; tries < TR_MAXTRIES; tries++) {
     savein(R, save, 1);  /* (undo 'spill') */
     if (!color(R)) goto done;
+    if (nostreg(R)) { R->nost = 1; goto again; }
     spill(R);
     R->why = NULL;
     if (emit(R) && force(R)) { ckregion(R); code = finish(R); break; }

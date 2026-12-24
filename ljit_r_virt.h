@@ -144,14 +144,17 @@ static void newsite (TR *R, int pc) {
 }
 
 /* the SETFIELD at 'pc': may it be a key more for one of them, set after its
-   constructor? */
+   constructor?  Or a call of 'setmetatable' without a result: its class */
 static void latekey (TR *R, int pc) {
   Instruction i = R->code[pc];
   const TString *key;
   VObj *o;
   int ty, c;
-  if (GET_OPCODE(i) != OP_SETFIELD || R->inl[pc] || R->cold[pc] ||
-      R->nv == 0) return;
+  if (R->inl[pc] || R->cold[pc] || R->nv == 0) return;
+  if (GET_OPCODE(i) == OP_CALL && GETARG_C(i) == 1 &&
+      builtin(R, pc, 1) == MO_SETMT)
+    (void)specval(R, pc + 1, GETARG_A(i), 0, &ty);  /* (notes it) */
+  if (GET_OPCODE(i) != OP_SETFIELD) return;
   c = GETARG_C(i);
   if (GETARG_k(i) && ttisnil(&KT(R, pc)[c])) return;
   key = tsvalue(&KT(R, pc)[GETARG_B(i)]);
@@ -168,6 +171,16 @@ static void vundo (TR *R, int nv, int vn) {
     while (R->vo[k].n > 0 && R->vo[k].at[R->vo[k].n - 1] >= vn) R->vo[k].n--;
 }
 
+/* the functions of the frames that an exit in context 'c' makes, also one to a
+   'return': the slot below each, and with '...' the one below its extra arguments */
+static void functions (TR *R, uint64_t *b, int c) {
+  for (; c != 0 && !luaJ_mutated("t2.live.func"); c = R->ctx[c].parent)
+    if (!R->ctx[c].dup) {
+      SETBIT(b, R->ctx[c].off - 1);
+      SETBIT(b, FUN0(&R->ctx[c]));  /* (for a return hook) */
+    }
+}
+
 /* all local variables that are active at 'pc' of context 'c', and those of its
    callers at their calls: the debug library can see them */
 static void locals (TR *R, uint64_t *b, int c, int pc) {
@@ -175,10 +188,6 @@ static void locals (TR *R, uint64_t *b, int c, int pc) {
     const Ctx *x = &R->ctx[c];
     const Proto *p = x->p;
     int i, n = 0;
-    if (c != 0 && !x->dup && !luaJ_mutated("t2.live.func")) {
-      SETBIT(b, x->off - 1);  /* its function, and with '...' the one below */
-      SETBIT(b, FUN0(x));  /* (for a return hook) */
-    }
     if (luaJ_mutated("t2.virt.local")) return;
     for (i = 0; i < p->sizelocvars && p->locvars[i].startpc <= pc - x->start; i++)
       if (pc - x->start < p->locvars[i].endpc) { SETBIT(b, x->off + n); n++; }
@@ -507,11 +516,9 @@ static int liveness (TR *R) {
       if (op == OP_CALL && !luaJ_mutated("t2.live.call"))
         for (j = CT(R, pc)->off; j < a; j++) SETBIT(b, j);  /* (a collection there
                                       marks them, as in 'local q = 1, r, f()') */
-      isret |= R->retto[pc] >= 0;
-      if (pc - CT(R, pc)->start < CT(R, pc)->n &&
-          !(isret && luaJ_mutated("t2.live.ret")))
-        locals(R, b, R->ctxof[pc], isret ? -1 : pc);  /* (at a return: only the
-                                       functions and the callers' variables) */
+      if (R->retto[pc] < 0 && pc - CT(R, pc)->start < CT(R, pc)->n && !isret)
+        locals(R, b, R->ctxof[pc], pc);
+      functions(R, b, R->ctxof[pc]);
       for (j = CT(R, pc)->off + CT(R, pc)->p->maxstacksize + CT(R, pc)->va;
            j < R->nf; j++) CLRBIT(b, j);  /* (above its frame) */
       if (capof != R->ctxof[pc]) {

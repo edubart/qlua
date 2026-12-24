@@ -176,6 +176,8 @@ char *jit_plus (const void *p, const void *s) {
 #define JIT_ISNZ(m)	({ int f_;  \
 	__asm__("cmp%z1 $0, %1" : "=@ccne"(f_) : "m"(m)); f_; })
 #endif
+/* the 32-bit field 'm' in memory gets the value of hole 'h', not by a register */
+#define JIT_SETU32(m,h)	__asm__("movl %1, %0" : "=m"(m) : "i"(_JIT_##h))
 /* tier 2: I0-I2 in r15, rdi, rsi, F0-F7 in xmm0-xmm7 */
 #if !defined(__clang__)	/* (clang: arguments, in rdx, rcx and r8) */
 #define JIT_T2_I3	"rbx"

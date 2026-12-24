@@ -30,7 +30,7 @@ local calls = {
   char = "string.char(65)",
   selh = "select('#', x, x)",
   seln = "select(2, x, 7)",
-  selv = "select('#', ...)",
+  -- (not "select('#', ...)": its arguments are not copied to dead slots)
   sqrt = "math.sqrt(4)",
   floorf = "math.floor(2.5)",
   floori = "math.floor(3)",

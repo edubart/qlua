@@ -237,6 +237,23 @@ JIT_STENCIL(asetk_##ks) {  \
 EACHI(ACCSR)
 ACCS(k, TM_KKEY)
 
+/* after a store that missed, all in the slots: the item after the last of a full
+   array.  The region goes on.  PC0: a constant value, or 0 */
+#define GROW(nm,test,key)  \
+JIT_STENCIL(grow_##nm) {  \
+  const TValue *v;  \
+  int done;  \
+  if (!ttistable(JIT_vRA) || !(test) ||  \
+      l_castS2U(key) - 1u != hvalue(JIT_vRA)->asize) JIT_NEXT();  \
+  T_COLDREGS();  \
+  v = (const TValue *)JIT_U64(PC0);  \
+  if (v == NULL) v = JIT_vRB;  \
+  T2_KEEP(done = luaJ_append(L, JIT_vRA, key, v, 1))  \
+  if (done) JIT_GOTO(TARGET);  \
+  JIT_NEXT(); }
+#define GROWKEY	((const TValue *)JIT_PLUS(base, A))
+GROW(m, ttisinteger(GROWKEY), ivalue(GROWKEY))
+GROW(k, 1, (lua_Integer)JIT_U32(A))
 /* after a store that missed, all in the slots: go on only if the hash part has
    the item.  Else it is a new key: nothing to learn, and as the next ones are
    likely to be new too, 15 of them are not looked up (PC1: how many still).

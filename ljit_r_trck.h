@@ -371,8 +371,14 @@ static void ckkept (Ck *K, const Val *B, Val *A, int notab) {
     if (plan == P_BRIDGE || (plain && ((set && plan != P_SET) ||
         (set && v->key == NULL && !(notab && v->ty == TY_TAB)) ||
         (op == OP_CALL && v->key == NULL && setsitem(R, K->pc)) ||
-        (SETSFIELD(i) && key == v->key))))  /* (in the table itself) */
-      A[KEPT(R) + k] = vnew(K->pc, KEPT(R) + k);
+        (SETSFIELD(i) && key == v->key)))) {  /* (in the table itself) */
+      int same = v->st && !GETARG_k(i) && (set ? plan == P_SET : plan == P_SETFIELD) &&
+          (op == OP_SETTABUP ? B[R->nr + a] : B[a]) == ckfixed(B, NULL, v->b) &&
+          (op != OP_SETTABUP || !R->ctxof[K->pc]) &&
+          (!set || (op == OP_SETI ? vint(GETARG_B(i)) : B[GETARG_B(i)]) ==
+                   (v->op ? vint((int)v->c) : ckfixed(B, NULL, v->c)));
+      A[KEPT(R) + k] = same ? B[GETARG_C(i)] : vnew(K->pc, KEPT(R) + k);
+    }
   }
 }
 
@@ -673,6 +679,10 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
            "not the integer", s);
       else if ((R->nodes[m].facts[s] >> i & 1) && R->layout[i].ty == LY_UPVAL)
         ck(L[s] == L[R->nr + (int)R->layout[i].nc], "not the upvalue", s);
+      else if ((R->nodes[m].facts[s] >> i & 1) && R->layout[i].ty == LY_ITEM &&
+               ISKEPT(R, (int)(R->layout[i].nc & 0xff)) &&
+               IN(R, m)[R->layout[i].nc & 0xff] == 0)
+        continue;  /* (its key is in no slot now: 'newvalues' when it is) */
       else if (R->nodes[m].facts[s] >> i & 1) {
         if (in && !knownfn(S, L[s], cklay(R, i, L)))
           know(K, S, L[s], 0, cklay(R, i, L));
@@ -838,8 +848,10 @@ static void ckleave (Ck *K, CkSt *S, int pc, const Val *L) {
   int s;
   for (s = 0; s < R->nf && s < c->off + c->p->maxstacksize; s++)
     ck(S->mem[s] == L[s] || !cklive(K, L, pc, s, 0), "not stored at an exit", s);
-  for (s = R->ctxof[pc]; s != 0 && !R->ctx[s].dup; s = R->ctx[s].parent)
-    ck(S->mem[R->ctx[s].off - 1] == L[R->ctx[s].off - 1], "no function at an exit", s);
+  for (; c != R->ctx; c = &R->ctx[c->parent])  /* (whatever 'cklive' says) */
+    ck(c->dup || (S->mem[c->off - 1] == L[c->off - 1] &&
+                  S->mem[FUN0(c)] == L[FUN0(c)]), "no function of a frame", c->off);
+  c = CT(R, pc);
   if (pc != K->pc) ckway(K, S, pc);
   ck(S->base == c->off - (PREVA(R, pc) ? c->va : 0) &&
      (!PREVA(R, pc) || S->top == c->off - 1), "frames at an exit", S->base);
@@ -953,6 +965,18 @@ static void cknolayouts (Ck *K, CkSt *S, int had) {
     if (k <= MAXFACTS || (S->f[i].fn & CKITEM)) S->f[i].fn = 0;
   }
 }
+/* after a store by an integer key; 'has': the item has a value now */
+static void ckstored (Ck *K, CkSt *S, int has) {
+  Instruction i = K->R->code[K->pc];
+  int b = GETARG_B(i), k = GETARG_k(i);
+  const TValue *kc = &KT(K->R, K->pc)[k ? GETARG_C(i) : 0];
+  int ty = k ? tagtype(kc) : vtype(S, S->L[0][GETARG_C(i)]);
+  if (k ? ttisnil(kc) : ty == TY_UNK) cknoitems(K, S, -2);
+  if (has)
+    know(K, S, S->L[0][GETARG_A(i)], 0,
+         ckitemkey(GET_OPCODE(i) == OP_SETI ? vint(b) : S->L[0][b]));
+  if (ty != TY_FLT) cknoitems(K, S, -1);
+}
 /* a table access: <..get|set><type or m><_register>_<key>_<table> */
 static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   Instruction i = K->R->code[K->pc];
@@ -1017,15 +1041,10 @@ static void cktab (Ck *K, CkSt *S, const Item *t, const char *nm) {
   }
   if (nm[0] == 'k')
     ck(knownfn(S, B[tab], ckitemkey(B[key])), "item not checked", tab);
-  if (!get && !fld && (GETARG_k(i) ? ttisnil(&KT(K->R, K->pc)[c])
-                                           : vtype(S, B[c]) == TY_UNK))
-    cknoitems(K, S, -2);
-  if ((nm[0] == 'p' || nm[0] == 'a') && ty)
-    know(K, S, B[tab], 0, ckitemkey(op == OP_GETI || op == OP_SETI ?
-                                    vint(key) : Bk[key]));
-  if (!get && !fld && (GETARG_k(i) ? tagtype(&KT(K->R, K->pc)[c])
-                                           : vtype(S, B[c])) != TY_FLT)
-    cknoitems(K, S, -1);
+  if (!get && !fld)
+    ckstored(K, S, (nm[0] == 'p' || nm[0] == 'a') && ty);
+  else if ((nm[0] == 'p' || nm[0] == 'a') && ty)
+    know(K, S, B[tab], 0, ckitemkey(op == OP_GETI ? vint(key) : Bk[key]));
   if (m == 'n') {  /* converted: only for a sum with a float, in the same slot */
     Opnd x, y;
     operands(K->R, K->pc + 1, &x, &y);
@@ -1242,6 +1261,16 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
            IS("tr_deopt") || IS("tm_newkey") || IS("tr_force") ||
            IS("tr_hook") || IS("tr_gcstep") || IS("tr_moreroom") ||
            IS("tr_gcdue") || IS("tr_exit")) ;
+  else if (IS("tm_grow")) {  /* the store, by C */
+    for (s = 0; s < RF0; s++)  /* (the array of any table may be elsewhere) */
+      for (l = 0; l < 256; l++)
+        if (S->reg[s] == ckarr(S->L[0][l])) S->reg[s] = V_STALE;
+    USE(a);
+    if (op == OP_SETTABLE) USE(b);
+    if (!GETARG_k(i)) USE(GETARG_C(i));
+    ckstored(K, S, 1);
+    memcpy(J->L[2], S->L[1], sizeof(S->L[1]));  /* (it goes on elsewhere) */
+  }
   else if (IS("t2_ishl_") || IS("t2_ishr_") || IS("t2_isar_")) {
     lua_Integer n = (lua_Integer)t->a;
     x = ckopnd(K, S, t, l, p);

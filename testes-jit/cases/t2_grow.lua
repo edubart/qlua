@@ -54,3 +54,21 @@ end
 for r = 1, 3 do P(holes2(30, 1), holes2(30, 2), holes2(5, 7)) end
 
 print(table.concat(out, "\n"))
+
+-- the array of a table grows while a loop has its address in
+-- a register (t2.grow.arr):
+-- x and y are the same table
+local function add(x, y, n, k)
+  local s = 0
+  for i = 1, n do s = s + x[i] * 0.5; y[k + i] = s + 0.25; s = s + x[i] end
+  return s
+end
+for r = 1, 200 do
+  local t = {1.5, 2.5, 3.5, 4.5}
+  local u = {1.5, 2.5, 3.5, 4.5}
+  add(t, u, 4, 4); add(t, {}, 4, 0)
+end
+for n = 1, 9 do
+  local t = {} for i = 1, n do t[i] = i + 0.5 end
+  print(add(t, t, n, n), #t, t[#t])
+end

@@ -16,6 +16,7 @@
 #include <stdint.h>
 
 #include "ljit.h"
+#include "lgc.h"
 #include "lobject.h"
 #include "lopcodes.h"
 #include "lstate.h"
@@ -355,10 +356,22 @@ extern double luaJ_strtod (const char *s, char **end);
 LUAJ_FUNC void luaJ_libinit (JitLibEntry *tab);
 LUAJ_FUNC lua_CFunction luaJ_libfn (char lib, const char *name);
 LUAJ_FUNC int luaJ_append (lua_State *L, const TValue *o, lua_Integer key,
-                           const TValue *v);
+                           const TValue *v, int region);
 LUAJ_FUNC JitLibFn luaJ_libkeep (lua_CFunction cf, int *kind);
 LUAJ_HELPER int luaJ_libfast (lua_State *L, CallInfo *ci, StkId func,
                               int wanted, JitLibFn f);
+
+/* the 'n' results of a C function, below L->top, go to 'func' ('moveresults') */
+l_sinline void luaJ_moveres (lua_State *L, StkId func, int n, int wanted) {
+  StkId from = L->top.p - n;
+  int i;
+  if (wanted == LUA_MULTRET) wanted = n;
+  for (i = 0; i < wanted; i++) {
+    if (i < n) { setobjs2s(L, func + i, from + i); }
+    else setnilvalue(s2v(func + i));
+  }
+  L->top.p = func + wanted;
+}
 
 /* try the C function at 'func' ('luaJ_libfast' if it has a fast version) */
 l_sinline int luaJ_libcall (lua_State *L, CallInfo *ci, StkId func,
