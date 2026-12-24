@@ -371,8 +371,14 @@ static void ckkept (Ck *K, const Val *B, Val *A, int notab) {
     if (plan == P_BRIDGE || (plain && ((set && plan != P_SET) ||
         (set && v->key == NULL && !(notab && v->ty == TY_TAB)) ||
         (op == OP_CALL && v->key == NULL && setsitem(R, K->pc)) ||
-        (SETSFIELD(i) && key == v->key))))  /* (in the table itself) */
-      A[KEPT(R) + k] = vnew(K->pc, KEPT(R) + k);
+        (SETSFIELD(i) && key == v->key)))) {  /* (in the table itself) */
+      int same = v->st && !GETARG_k(i) && (set ? plan == P_SET : plan == P_SETFIELD) &&
+          (op == OP_SETTABUP ? B[R->nr + a] : B[a]) == ckfixed(B, NULL, v->b) &&
+          (op != OP_SETTABUP || !R->ctxof[K->pc]) &&
+          (!set || (op == OP_SETI ? vint(GETARG_B(i)) : B[GETARG_B(i)]) ==
+                   (v->op ? vint((int)v->c) : ckfixed(B, NULL, v->c)));
+      A[KEPT(R) + k] = same ? B[GETARG_C(i)] : vnew(K->pc, KEPT(R) + k);
+    }
   }
 }
 
