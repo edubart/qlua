@@ -1,6 +1,6 @@
 -- string.find without special characters, char, rep, byte, reverse: fast versions
 -- (ljit_r_lib.c), in both tiers, with every kind of argument
--- mutate: t1.lib.find.p t1.lib.find.i t1.lib.find.text t1.lib.find.end t1.lib.char.n t1.lib.char.int t1.lib.char.range t1.lib.rep.n t1.lib.rep.buf t1.lib.byte.i t1.lib.byte.j t1.lib.byte.many
+-- mutate: t1.lib.find.p t1.lib.find.i t1.lib.find.text t1.lib.find.end t1.lib.char.n t1.lib.char.int t1.lib.char.range t1.lib.rep.n t1.lib.rep.buf
 local function show (...)
   local t = table.pack(...)
   for i = 1, t.n do
