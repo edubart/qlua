@@ -90,10 +90,12 @@ end
 -- uses the scratch register 'reg' as I5 only, so its name says 5 for an integer
 -- (t2_fop_add_5_3 has F5); and only the stencils named here call a function,
 -- which destroys it: they do not use it from there on, but for tm_newt, which
--- puts its result there.  They keep I7 (T2_KEEP, ljit_t2regs.h), but for the
--- two that leave the region.  (Failed assertions do not return)
+-- puts its result there.  They keep I7 (T2_KEEP, ljit_t2regs.h), but for those
+-- that leave the region or have all registers in their slots.  (Failed
+-- assertions do not return)
 local callers = { "^t2_fcall[12]_", "^tm_ipnext_", "^tm_LEN$", "^tm_newt_5_",
-                  "^tr_deopt$", "^t2_probe$" }
+                  "^tr_deopt$", "^t2_probe$", "^tr_real$", "^tr_gcstep$",
+                  "^tr_moreroom$" }
 local function hasi5 (name)
   name = name:gsub("^t2_fcvt_%d", ""):gsub("^(tm_%a[gs]etf)_%d", "%1")
   if not name:find("_5") or name:find("^t2_[ls][dmt]f_") or
@@ -114,9 +116,9 @@ function M.badscratch (ins, reg, name, relocs)
     elseif (i.mn:find("^call") or i.mn:find("%scall")) and
            not asserts[i.off + 1] then
       if lost then break end
-      called, lost = true, not name:find("^tr_deopt$") and not name:find("^t2_probe$")
       local ok = false
       for _, p in ipairs(callers) do ok = ok or name:find(p) end
+      called, lost = true, not (ok and (name:find("^tr_") or name == "t2_probe"))
       if not ok then return "makes a call (see 'callers', ljitgen_x86_64.lua)" end
     elseif i.mn:find(",%r9", 1, true) or i.mn:find("pop +%%r9") then lost = false end
   end
