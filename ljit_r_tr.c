@@ -643,6 +643,18 @@ static TRFb *findfb (TR *R, int pc, int slot, int hoist) {
   return findfact(R->v, c->p, pc - c->start, slot - c->off, hoist);
 }
 
+/* did a region see integers and floats by turns at 'pc' of 'p', in 'slot'?  Then
+   other regions that inline this function expect both from the start ('set': one
+   did; a later one may take its place) */
+static int learned (lua_State *L, const Proto *p, int pc, int slot, int set) {
+  JitT2Stats *st = luaJ_t2_stats(G(L)->jit);
+  unsigned h = (unsigned)(p->linedefined * 31 + pc * 7 + slot) % 128;
+  if (set) { st->both[h].p = p; st->both[h].pc = pc; st->both[h].slot = slot; }
+  return st->both[h].p == p && st->both[h].pc == pc && st->both[h].slot == slot;
+}
+#define LEARNED(R,at,s)	((R)->ctxof[at] &&  \
+	learned((R)->L, CT(R, at)->p, (at) - CT(R, at)->start, (s) - CT(R, at)->off, 0))
+
 /* What was seen in slot 's' as an operand of instruction 'i', which may put its
    result there too ('t[i][j]', 'x = x + y'): a slot of its own */
 static int opndslot (Instruction i, int s) {
@@ -1138,6 +1150,7 @@ static int guessn_ (TR *R, int pc, int s) {
   const TValue *v;
   int ty;
   if (f != NULL) return f->ty;
+  if (LEARNED(R, pc, opndslot(R->code[pc], s))) return TY_NUM;
   v = specval(R, pc, s, 0, &ty);
   if (ty != TY_UNK) return ty;
   ty = tagtype(v);
@@ -1204,6 +1217,7 @@ static int guessdef_ (TR *R, int pc, int a) {
   else {
     v = specdef(R, pc, 0, &ty);
     if (ty == TY_UNK) ty = tagtype(v);
+    if ((ty == TY_INT || ty == TY_FLT) && LEARNED(R, pc, a)) ty = TY_NUM;
   }
   return ty == TY_UNK ? TY_ANY : ty;
 }
@@ -8171,6 +8185,7 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
            ? TY_ANY : TY_NUM;
     if (f->ty == ty) { free(v); return NULL; }
     f->ty = (short)ty;
+    if (ty == TY_NUM) learned(L, g->p, g->pc, g->slot, 1);
   }
   f->nc = g->nc;
   n = g->pc;

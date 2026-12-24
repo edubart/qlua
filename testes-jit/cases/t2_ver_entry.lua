@@ -2,7 +2,7 @@
 -- it, where it failed (point t2.ver.entry: else in tier 1 until the loop's
 -- next turn), and later failures of it go there directly.  The loops leave
 -- values that only registers had: all must be in the version that goes on.
--- decide: entries 60; deopts 58;
+-- decide: entries 53; deopts 56;
 local function f(a, n)
   local s, m, c = 0, 0, 0
   for i = 1, n do

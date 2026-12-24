@@ -130,6 +130,7 @@ typedef struct JitT2Stats {
                                        entries */
   int off;  /* LUA_JIT_TIER=1: no region is compiled */
   void *mem;  /* kept from one compilation to the next (ljit_r_tr.c), or NULL */
+  struct { const Proto *p; int pc, slot; } both[128];  /* see 'learned' */
 } JitT2Stats;
 
 /* how a virtual table (ljit_r_virt.h) gets real */
