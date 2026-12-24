@@ -758,6 +758,7 @@ typedef union Node {
   struct NodeKey {
     TValuefields;  /* fields for value */
     lu_byte key_tt;  /* key type */
+    unsigned short lid;  /* (of the first node) layout (ljit_r_table.c) or 0 */
     int next;  /* for chaining */
     Value key_val;  /* key value */
   } u;

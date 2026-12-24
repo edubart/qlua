@@ -59,6 +59,7 @@ static void clearnodes (Table *t, unsigned head) {
     setnilkey(gnode(t, i));
     setempty(gval(gnode(t, i)));
   }
+  gnode(t, 0)->u.lid = 0;
   if (head > 0) LASTFREE(t->node) = gnode(t, n);
 }
 
@@ -234,6 +235,88 @@ static int newfield (lua_State *L, Table *t, const TValue *key, const TValue *v)
 }
 
 
+/*
+** Layouts.  All tables with the same strings as keys at the same nodes can have
+** the same number, in their first node: one comparison then tells where the
+** fields of a table are.  A key that is put into a node takes the number away
+** ('insertkey', 'T_NEWKEY'), and copies of a template have that of the template.
+** (Nodes with other keys, or with dead ones, count as free: nothing is said of
+** them.  A string may die: then its number means whatever has its address, and
+** no table with that number has it as a key.)
+*/
+#define LIDBITS	4	/* log2 of the most nodes */
+#define MAXLIDS	1024
+#define MAXMISSES	100
+typedef struct JitLid {
+  unsigned short next;  /* with the same hash */
+  lu_byte lsize, misses;  /* tables that a region took to have it */
+  const void *key[1 << LIDBITS];
+} JitLid;
+
+/* the table 't' of a region has not the number 'want', has it? */
+int luaJ_h_haslid (lua_State *L, Table *t, int want) {
+  JitLid *y = &((JitHint *)(void *)G(L)->jit)->lids[want];
+  if (luaJ_givelid(L, t) == want) return 1;
+  if (y->misses < MAXMISSES) y->misses++;
+  return 0;
+}
+
+/* the number of the layout of 't', or 0 */
+int luaJ_givelid (lua_State *L, Table *t) {
+  JitHint *h = (JitHint *)(void *)G(L)->jit;
+  JitLid y;
+  unsigned k, id, n = sizenode(t), x = n;
+  if (isdummy(t) || t->lsizenode > LIDBITS) return 0;
+  if ((id = gnode(t, 0)->u.lid) != 0) return cast_int(id);
+  memset(&y, 0, sizeof(y));
+  y.lsize = t->lsizenode;
+  for (k = 0; k < n; k++) {
+    if (keyisshrstr(gnode(t, k))) y.key[k] = keystrval(gnode(t, k));
+    x = x * 31 + (unsigned)((uintptr_t)y.key[k] >> 4);
+  }
+  x = (x ^ x >> 8 ^ x >> 16) & 255;
+  for (id = h->lidof[x]; id != 0; id = h->lids[id].next)
+    if (h->lids[id].lsize == y.lsize &&
+        memcmp(h->lids[id].key, y.key, sizeof(y.key)) == 0) break;
+  if (id == 0) {
+    if (h->lids == NULL) h->lids = (JitLid *)calloc(MAXLIDS, sizeof(JitLid));
+    if (h->lids == NULL || h->nlids + 1 >= MAXLIDS) return 0;
+    y.next = h->lidof[x];
+    h->lids[id = ++h->nlids] = y;
+    h->lidof[x] = (unsigned short)id;
+  }
+  gnode(t, 0)->u.lid = (unsigned short)id;
+  return cast_int(id);
+}
+
+/* does layout 'id' have the string 'key' where the inline cache 'nc' says? */
+int luaJ_lidhas (lua_State *L, int id, uint32_t off, unsigned lsize, const void *key) {
+  const JitLid *y = &((JitHint *)(void *)G(L)->jit)->lids[id];
+  return y->lsize == lsize && y->key[off / sizeof(Node)] == key;
+}
+
+/* the layout with the string 'key' where the inline cache ('off', 'lsize') says, if
+   all others with it there only lack keys of that one (tables that still grow
+   into it); or 0 */
+int luaJ_lidof (lua_State *L, uint32_t off, unsigned lsize, const void *key) {
+  const JitHint *h = (JitHint *)(void *)G(L)->jit;
+  int id, k, best = 0;
+  for (id = cast_int(h->nlids); id > 0; id--) {
+    int more = 0, less = 0;
+    if (!luaJ_lidhas(L, id, off, lsize, key)) continue;
+    for (k = 0; best > 0 && k < 1 << LIDBITS; k++) {
+      const void *x = h->lids[id].key[k], *y = h->lids[best].key[k];
+      more |= x != y && x != NULL;
+      less |= x != y && y != NULL;
+    }
+    if (more && less) return 0;
+    if (more || best == 0) best = id;
+  }
+  return h->lids != NULL && h->lids[best].misses < MAXMISSES ? best : 0;
+}
+
+
+
 /* 'tpl' has room for 'nh' > 0 nodes: they get free, and its sizes */
 static void tplsizes (JitTpl *tpl, unsigned nh) {
   tpl->abytes = (tpl->t.asize > 0) ? (unsigned)ARRBYTES(tpl->t.asize) : 0;
@@ -308,6 +391,7 @@ static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
     c->next = base->next; base->next = c; base->more = c;
     ((JitHint *)(void *)G(L)->jit)->tpl = c;
   }
+  if (c != NULL) luaJ_givelid(L, &c->t);
   luaH_resize(L, &st, 0, 0);
 }
 
@@ -711,6 +795,7 @@ static void newtpl (JitCtx *J, int pc) {
   }
   tpl->t.flags |= maskflags;  /* 'luaH_new' */
   for (k = 0; k < nh; k++) setempty(gval(gnode(&tpl->t, k)));
+  luaJ_givelid(J->L, &tpl->t);
 #else
   UNUSED(J); UNUSED(pc);
 #endif

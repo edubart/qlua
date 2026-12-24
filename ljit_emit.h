@@ -466,6 +466,12 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci,
 LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
                                   unsigned na);
 LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, JitTpl *tpl);
+LUAJ_HELPER int luaJ_h_haslid (lua_State *L, Table *t, int want);
+LUAJ_FUNC int luaJ_givelid (lua_State *L, Table *t);
+LUAJ_FUNC int luaJ_lidhas (lua_State *L, int id, uint32_t off, unsigned lsize,
+                           const void *key);
+LUAJ_FUNC int luaJ_lidof (lua_State *L, uint32_t off, unsigned lsize,
+                           const void *key);
 LUAJ_HELPER void luaJ_h_growlist (lua_State *L, Table *t, unsigned na);
 /* t2, and tr (trdeopt) */
 struct JitT2Ref; struct TRGuard;

@@ -1,4 +1,4 @@
--- decide: inlined: compiled 74,
+-- decide: inlined: compiled 77,
 -- fields of tables with a hash part of one node, whose place is that of an inline
 -- cache that saw nothing but for a mark
 

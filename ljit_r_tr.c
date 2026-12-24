@@ -290,7 +290,8 @@ typedef uint64_t Facts;
 #define LY_OF		22	/* a table with the metatable 'key' */
 #define LY_INDEX	23	/* the index of the counted loop in slot 'nc' (now) plus,
 				   or minus, a value that it does not change: 'byindex' */
-#define LY_ROOM		24	/* (and the next ones: + depth) */
+#define LY_LID		24	/* a table with layout number 'nc' ('luaJ_givelid') */
+#define LY_ROOM		25	/* (and the next ones: + depth) */
 typedef struct Layout {
   uint32_t nc; int ty; const void *key, *key2; const LClosure *cl;
   int pc;              /* LY_GLOBAL, LY_METHOD: where it was looked up first */
@@ -1475,6 +1476,7 @@ static int fitsf (lua_Integer i) {
    'bakenode' takes off for the code */
 #define ONENODE	(1u << 8)
 #define BARE(nc)	((nc) & ~(7u << 8))
+#define NCAT(nc)	BARE(nc) >> 8, (nc) & 0xff  /* offset, size: two arguments */
 static uint32_t sitecache (lua_State *L, const Proto *p, int pc, int way) {
   uint32_t nc = ((const uint32_t *)(uintptr_t)
                  luaJ_t1hole(L, p, pc, JIT_HOLE_NCACHE))[way];
@@ -3859,7 +3861,8 @@ static void keyset (TR *R, const void *k, int had) {
     if ((y->ty == LY_GLOBAL || y->ty == LY_CLASS || y->ty == LY_MM ||
          y->ty == LY_GET || (y->ty == LY_METHOD && y->nc == 0)) &&
         ((y->key != k && y->key2 != k) || luaJ_mutated("t2.fact.name"))) keep |= FACT(i);
-    if (y->ty == LY_KEY && (had || luaJ_mutated("t2.fact.new"))) keep |= FACT(i);
+    if ((y->ty == LY_KEY || y->ty == LY_LID) &&
+        (had || luaJ_mutated("t2.fact.new"))) keep |= FACT(i);
     if (had && ISTYPED(y) && (y->key != k || luaJ_mutated("t2.fact.field")))
       keep |= FACT(i);
   }
@@ -4217,11 +4220,44 @@ static int nodeknown (TR *R, int s, uint32_t nc, const void *key) {
   int k, res = 'b';
   for (k = 0; k < R->nlayout; k++) {
     const Layout *y = &R->layout[k];
-    if (!(R->facts[s] >> k & 1) || !HASNODE(y)) continue;
+    if (!(R->facts[s] >> k & 1)) continue;
+    if (y->ty == LY_LID && luaJ_lidhas(R->L, (int)y->nc, NCAT(nc), key)) return 'q';
+    if (!HASNODE(y)) continue;
     if (y->nc == nc && y->key == key) return 'q';
     if ((y->nc & 0xff) == (nc & 0xff)) res = 's';
   }
   return res;
+}
+
+/* table 'o', if it is one, gets its number, and so do some of those in it */
+static void giveids (TR *R, const TValue *o, int depth) {
+  Table *t;
+  unsigned k;
+  TValue v;
+  if (o == NULL || !ttistable(o)) return;
+  t = hvalue(o);
+  luaJ_givelid(R->L, t);
+  if (depth == 0) return;
+  if (t->asize > 0 && luaH_getint(t, 1, &v) == ctb(LUA_VTABLE)) giveids(R, &v, depth - 1);
+  for (k = 0; k < sizenode(t) && k < 16; k++)
+    giveids(R, gval(gnode(t, k)), depth - 1);
+}
+
+/* an access (cache 'nc') to 'key' of the table of slot 'a' in register 't': if it
+   is not known where the key is, a check of the table's layout tells where all are */
+static int lidchk (TR *R, int pc, int a, int t, uint32_t nc, const void *key) {
+  int id, i, it, s = srcof(R, a);
+  if (nodeknown(R, s, nc, key) == 'q' || findfb(R, pc, GETARG_A(R->code[pc]), 11) ||
+      (id = luaJ_lidof(R->L, NCAT(nc), key)) == 0 ||
+      (i = layoutof(R, (uint32_t)id, NULL, LY_LID)) == MAXFACTS) return 1;
+  lookedup(R, i, pc);
+  if (R->mode == M_EMIT) {
+    if ((it = newitem(R, stidx("tm_lid_%d", t))) < 0 ||
+        !exititem(R, it, newguard(R, pc, 11))) return 0;
+    R->items[it].a = (uint32_t)id;
+  }
+  newfact(R, s, i);
+  return 1;
 }
 
 /* before a typed access at 'pc' (cache 'nc') to 'key' of the table of slot
@@ -4229,14 +4265,16 @@ static int nodeknown (TR *R, int s, uint32_t nc, const void *key) {
    or, with 'how', by the access itself, in this way */
 static int layoutchk (TR *R, int pc, int a, int t, uint32_t nc,
                       const void *key, int ty, Ref w, int *how) {
-  int it, sized, s = srcof(R, a);
+  int it, how_, s = srcof(R, a);
   int i = layoutof(R, nc, key, ty);
   if (i < MAXFACTS) lookedup(R, i, pc);
   if (hasfact(R, s, i)) return 1;
-  sized = nodeknown(R, s, nc, key) != 'b';
-  if (how != NULL) *how = "ck"[sized];
+  if (!lidchk(R, pc, a, t, nc, key)) return 0;
+  how_ = nodeknown(R, s, nc, key);  /* c: check all, k: the key, q: the type */
+  how_ = how_ == 'b' ? 'c' : how_ == 's' ? 'k' : 'q';
+  if (how != NULL) *how = how_;
   else if (R->mode == M_EMIT) {
-    it = t1item(R, stidx("tm_bk%c%c_%d", "ck"[sized], TYC(ty), t), pc, w);
+    it = t1item(R, stidx("tm_bk%c%c_%d", how_, TYC(ty), t), pc, w);
     if (it < 0) return 0;
     bake(&R->items[it], nc, key);
   }
@@ -5751,6 +5789,7 @@ static int lowgetfield (TR *R, int pc) {
   if (!num && !way && ty != 0) return typedload(R, pc, a, ty, pre, ks, NULL, -1);
   if (pre == 'b') {
     int s = srcof(R, fieldtab(R, i));
+    if (!lidchk(R, pc, s, t, nc, KEYOF(R, pc))) return 0;
     pre = nodeknown(R, s, nc, KEYOF(R, pc));
     newfact(R, s, layoutof(R, nc, KEYOF(R, pc), LY_KEY));
     if (num) return lownum(R, pc, a, pre, ks, NULL);
@@ -5922,6 +5961,7 @@ static int lowsetfield (TR *R, int pc) {
   }
   else {
     s = srcof(R, h);
+    if (pre == 'b' && !lidchk(R, pc, s, t, nc, gcvalue(key))) return 0;
     if (pre == 'b') pre = nodeknown(R, s, nc, gcvalue(key));
     else if (pre == 'y' && nodeknown(R, s, nc, gcvalue(key)) == 'q') pre = 'w';
     if (!luaJ_mutated("t2.fact.set")) keyset(R, gcvalue(key), 1);
@@ -8509,6 +8549,9 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
 again:
   do {  /* (again without the virtual tables that did not pay) */
     if (!plans(R)) goto done;
+    for (pc = 0; pc < R->nr + p->sizeupvalues; pc++)  /* (what is live) */
+      if (pc >= p->maxstacksize ? pc >= R->nr : BIT(LV(R, R->h), pc) != 0)
+        giveids(R, frameval(R, pc), 2);
     do {
       if (!firstnodes(R) || !analyze(R)) goto done;
       if (R->more == 2) { R->more = 0; goto again; }

@@ -869,6 +869,7 @@ JIT_STENCIL(LEN) {
          JIT_MUTATED("t1.newkey.newindex"))) {  \
       mp_->u.key_val.gc = obj2gco(key);  /* setnodekey */  \
       mp_->u.key_tt = tt;  \
+      if (!JIT_MUTATED("t1.newkey.lid")) (h)->node->u.lid = 0;  \
       gval(mp_)->value_ = nv_; settt_(gval(mp_), nt_);  \
       invalidateTMcache(h);  \
       JIT_NEXT();  \

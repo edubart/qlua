@@ -193,6 +193,8 @@ struct TString;
 typedef struct JitHint {
   const Node *node; unsigned mask;
   TString *name[15];  /* those of types, then: */
+  struct JitLid *lids; unsigned nlids;  /* layouts: 'luaJ_givelid' */
+  unsigned short lidof[256];
   const Table *last; struct JitTpl *tpl;  /* the last copy of a template: 'latekey' */
 } JitHint;
 enum { NM_INTEGER = 9, NM_FLOAT, NM_META, NM_TOSTRING, NM_FALSE, NM_TRUE, NM_ALL };

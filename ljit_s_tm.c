@@ -570,7 +570,28 @@ JIT_STENCIL(bkc##ty##_##t) {  \
   JIT_GOTO(X0); }  \
 JIT_STENCIL(bkk##ty##_##t) {  \
   BKTK(PH(t), tagv, #ty, )  \
+  JIT_GOTO(X0); }  \
+JIT_STENCIL(bkq##ty##_##t) {  \
+  BKQK(PH(t), tagv, #ty, )  \
   JIT_GOTO(X0); }
+/* the table has layout B ('luaJ_givelid'): all its keys are known.  One without a
+   number gets it */
+#define LID(t)  \
+JIT_STENCIL(lid_##t) {  \
+  Table *h = PH(t);  \
+  int id;  \
+  if (jit_likely(h->node->u.lid == JIT_U32(B)) || JIT_MUTATED("t2.lid")) JIT_NEXT();  \
+  T_COLDREGS();  \
+  T2_KEEP(id = luaJ_h_haslid(L, h, (int)JIT_U32(B)))  \
+  if (t == 5) I(5) = (lua_Integer)(uintptr_t)h;  \
+  if (id) JIT_NEXT();  \
+  JIT_GOTO(X0); }
+EACHI(LID)
+/* 'q': the key is known, too (and alive, as it has a value) */
+#define BKQK(h,tagv,ty,more)  {  \
+  char *p_ = (char *)(h)->node;  \
+  if (jit_likely(rawtt(gval(BK_AT(p_))) == (tagv)) || JIT_MUTATED("t2.bkq.tag")) {  \
+    more; JIT_NEXT(); } }
 /* the same and the load */
 #define BL(ty,R,t,d,tagv,fld)  \
 JIT_STENCIL(blc##ty##_##d##_##t) {  \
@@ -580,6 +601,9 @@ JIT_STENCIL(blc##ty##_##d##_##t) {  \
   JIT_GOTO(X0); }  \
 JIT_STENCIL(blk##ty##_##d##_##t) {  \
   BKTK(PH(t), tagv, #ty, R(d) = (__typeof__(R(d)))gval(BK_AT(p_))->value_.fld)  \
+  JIT_GOTO(X0); }  \
+JIT_STENCIL(blq##ty##_##d##_##t) {  \
+  BKQK(PH(t), tagv, #ty, R(d) = (__typeof__(R(d)))gval(BK_AT(p_))->value_.fld)  \
   JIT_GOTO(X0); }
 #define BLF(h,d)	BL(f, F, h, d, LUA_VNUMFLT, n)
 #define BLI(h,d)  \
