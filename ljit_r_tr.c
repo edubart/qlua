@@ -203,7 +203,7 @@ typedef struct Snap { State *st; signed char *reg; } Snap;
 typedef struct Exit {
   int kind, tpc, gpc, slot, hoist, pushed, item;
   int ty;  /* (of a check of a type: the one expected) */
-  int room;  /* for a lack of CallInfos or so many stack slots, maybe */
+  int room;  /* for a lack of a CallInfo or stack slots, maybe */
   Snap s;
 } Exit;
 enum { EX_T1, EX_INTERP, EX_GUARD,
@@ -3348,7 +3348,8 @@ static int room (TR *R, int mut) {
   R->items[it].pc1 = (uint64_t)(uintptr_t)(mut ? (void **)&R->r->owner
                                                : &R->r->entry);
   R->items[it].x1 = x;
-  if (x.v >= 0) R->exits[x.v].room = size;
+  if (x.v >= 0 && R->nv > 0)  /* (more than tier 1 will ask for) */
+    R->exits[x.v].room = 2 * size;
   return 1;
 }
 
@@ -3483,7 +3484,7 @@ static int builtinroom (TR *R, int pc, int top) {
   w = newslow(R, pc, 0);
   it = newitem(R, stidx("t2_room_%d", d + 1));
   if (!exititem(R, it, w)) return 0;
-  if (w.v >= 0) R->exits[w.v].room = top + LUA_MINSTACK;
+  if (w.v >= 0) R->exits[w.v].room = 2 * (top + LUA_MINSTACK) + 1;
   R->items[it].a = (uint32_t)(top + LUA_MINSTACK) * sizeof(StackValue);
   return 1;
 }
@@ -3998,7 +3999,7 @@ static int emitexit (TR *R, Exit *x) {
     if ((it = newitem(R, x->room ? JIT_ST_tr_moreroom : JIT_ST_tr_gcstep)) < 0) return 0;
     R->items[it].pc0 = (uint64_t)(uintptr_t)(u + 1);
     R->items[it].a = (uint32_t)luaP_isIT(*u);
-    R->items[it].cs = (uint32_t)x->room;
+    R->items[it].cs = (uint32_t)(x->room - 2 * c->off);
     R->items[it].x0 = ref(K_ITEM, it + 1);
     R->items[it].cont = ref(K_ITEM, it + 1);
     if (x->kind != EX_INTERP) {

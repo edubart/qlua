@@ -322,22 +322,21 @@ void luaJ_h_gcstep (lua_State *L, CallInfo *ci, const Instruction *pc, int top) 
   L->top.p = restorestack(L, old);
 }
 
-/* and before it, room for what a region needs ('room', 'builtinroom'): a few
-   CallInfos (a collection frees half of those not in use) and stack slots
-   (far below LUAI_MAXSTACK) */
+/* and before it, room for what a region needs: need / 2 stack slots from the
+   base of 'ci' on (far below LUAI_MAXSTACK; 'room'), and with bit 0 the CallInfo of a builtin, which stock
+   Lua would make now, and tier 1 may not ('builtinroom') */
 LUAJ_HELPER void luaJ_h_moreroom (lua_State *L, CallInfo *ci,
                                   const Instruction *pc, int top, int need);
 void luaJ_h_moreroom (lua_State *L, CallInfo *ci, const Instruction *pc,
                       int top, int need) {
   ptrdiff_t old = savestack(L, L->top.p);
-  const CallInfo *c;
-  int n = 0;
   ci->u.l.savedpc = pc;
   if (!top) L->top.p = ci->top.p;  /* (an emergency collection) */
-  for (c = ci->next; c != NULL && n < 4; c = c->next) n++;
-  while (n++ < 4 && luaE_extendCI(L, 0) != NULL) ;
-  if (L->stack_last.p - L->top.p <= need && stacksize(L) < 30000)
-    luaD_growstack(L, need + 1, 0);
+  if ((need & 1) && ci->next == NULL) luaE_extendCI(L, 0);
+  if (L->stack_last.p - (ci->func.p + 1) <= need / 2 && stacksize(L) < 30000) {
+    int n = need / 2 - (int)(L->top.p - (ci->func.p + 1));
+    luaD_growstack(L, n > 0 ? n : 1, 0);
+  }
   L->top.p = restorestack(L, old);
   if (G(L)->GCdebt <= 0) luaJ_h_gcstep(L, ci, pc, top);
 }
