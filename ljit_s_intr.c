@@ -73,6 +73,12 @@
 ** plus the other guards of INTR_GUARD.  One mutation point for each
 ** function's identity, shared ones for the others.
 */
+#if defined(JIT_T2MODE)  /* checked before, for the region (see 'memop') */
+#define MATH_GUARD(name,top)	((void)f, (void)(top), JIT_CALLSOK)
+#define GUARD_(name,istype,fn,top)  \
+  (JIT_CALLSOK && (istype) && ((fn) == (lua_CFunction)JIT_U64(CFN) ||  \
+                               JIT_MUTATED("t2.im.id")))
+#else
 #define MATH_GUARD(name,top)  jit_likely(MATH_GUARD_(name,top))
 #define MATH_GUARD_(name,top)	GUARD_(name, ttislcf(f), fvalue(f), top)
 #define GUARD_(name,istype,fn,top)  \
@@ -82,6 +88,7 @@
    (L->hookmask == 0 || JIT_MUTATED("t1.im.hook")) &&  \
    (JIT_CI->next != NULL || JIT_MUTATED("t1.im.ci")) &&  \
    (L->stack_last.p - (top) > LUA_MINSTACK || JIT_MUTATED("t1.im.stack")))
+#endif
 
 
 
@@ -387,13 +394,19 @@ JIT_STENCIL(CALL__lib) {
   L->top.p = ra + 1;  \
   JIT_NEXT();
 
-/* the result: in R[A] and, as the library's push, in the dead slot */
+/* the result: in R[A] and, as the library's push, in the dead slot (regions
+   leave that one out) */
+#if defined(JIT_T2MODE)
+#define PUSHED(st)
+#else
+#define PUSHED(st)	st;
+#endif
 #define MATH_RETI(v)  \
   { lua_Integer r_ = (v);  \
-    setivalue(s2v(top), r_); setivalue(f, r_); goto done; }
+    PUSHED(setivalue(s2v(top), r_)) setivalue(f, r_); goto done; }
 #define MATH_RETF(v)  \
   { lua_Number r_ = (v);  \
-    setfltvalue(s2v(top), r_); setfltvalue(f, r_); goto done; }
+    PUSHED(setfltvalue(s2v(top), r_)) setfltvalue(f, r_); goto done; }
 
 
 /* 'lua_numbertointeger' range: [-2^63, 2^63) (false for NaN) */
@@ -491,13 +504,24 @@ JIT_STENCIL(CALL__ult) {
   MATH_END
 }
 
-/* math.fmod(x, y) of integers; 0 is an error, -1 may overflow */
+/* math.fmod(x, y) of integers; 0 is an error, -1 may overflow.  Of a positive
+   float or integer and a float: x - trunc(x / y) * y, rounded once, is exact
+   where it is a remainder (else the quotient was rounded) */
 JIT_STENCIL(CALL__fmod) {
   MATH_BEGIN("fmod")
     if ((ttisinteger(x) || JIT_MUTATED("t1.im.fmod.x")) &&
         (ttisinteger(y) || JIT_MUTATED("t1.im.fmod.y")) &&
         (l_castS2U(ivalue(y)) + 1u > 1u || JIT_MUTATED("t1.im.fmod.zero")))
       MATH_RETI(ivalue(x) % ivalue(y))
+#if defined(__FP_FAST_FMA)  /* (else it is a C function) */
+    if (ttisfloat(y) && (ttisfloat(x) || ttisinteger(x))) {
+      lua_Number b = fltvalue(y);
+      lua_Number a = ttisfloat(x) ? fltvalue(x) : cast_num(ivalue(x));
+      lua_Number r = __builtin_fma(-__builtin_floor(a / b), b, a);
+      if ((a > 0 && r >= 0 && r < b) || JIT_MUTATED("t1.im.fmod.float"))
+        MATH_RETF(r)
+    }
+#endif
   MATH_END
 }
 
@@ -561,6 +585,12 @@ JIT_STENCIL(CALL__rawget) {
         setobj(L, y, gval(n));
         if (isempty(gval(n))) setnilvalue(y);
       }
+      else if (ttisinteger(y) && l_castS2U(ivalue(y)) - 1u < h->asize) {
+        lua_Unsigned k = l_castS2U(ivalue(y)) - 1u;
+        tag = *getArrTag(h, k);
+        setnilvalue(y);
+        if (!tagisempty(tag)) farr2val(h, k, tag, y);
+      }
       else {
         T2_KEEP(tag = luaH_get(hvalue(x), y, y))
         if (tagisempty(tag)) setnilvalue(y);
@@ -577,6 +607,18 @@ JIT_STENCIL(CALL__next1) {
   MATH_BEGIN("next")
     if (ttistable(x) || JIT_MUTATED("t1.im.next.table")) {
       int more;
+      Table *h = hvalue(x);
+      if (h->asize == 0) {  /* the first node with a value */
+        const Node *n = h->node, *end = n + sizenode(h);
+        for (; n < end; n++)
+          if (!isempty(gval(n))) {
+            getnodekey(L, y, n);
+            setobj(L, s2v(ra + 3), gval(n));
+            setobj(L, f, y);
+            goto done;
+          }
+        MATH_RETNIL()
+      }
       setnilvalue(y);
       T2_KEEP(more = luaH_next(L, hvalue(x), ra + 2))
       if (!more) setnilvalue(y);
@@ -599,9 +641,10 @@ JIT_STENCIL(CALL__getmt) {
       const Node *n = MAINPOS(mt, h);
       while (!keyisshrstr(n) || keystrval(n)->hash != h ||
              JIT_MUTATED("t1.im.getmetatable.field")) {
-        if (gnext(n) == 0) {  /* (what the search leaves) */
-          sethvalue(L, s2v(top + 1), mt); setnilvalue(s2v(top + 2));
-          sethvalue(L, s2v(top), mt); sethvalue(L, f, mt); goto done;
+        if (jit_likely(gnext(n) == 0)) {
+          PUSHED(sethvalue(L, s2v(top + 1), mt); setnilvalue(s2v(top + 2));
+                 sethvalue(L, s2v(top), mt))  /* (what the search leaves) */
+          sethvalue(L, f, mt); goto done;
         }
         n += gnext(n);
       }
@@ -634,7 +677,10 @@ JIT_STENCIL(CALL__random##nargs) {  \
         ((low) <= (up) || JIT_MUTATED("t1.im.random.empty"))) {  \
       uint64_t n = l_castS2U(up) - l_castS2U(low), r;  \
       uint64_t lim = n ? ~(uint64_t)0 >> __builtin_clzll(n) : 0;  \
-      do r = nextrand(s) & lim; while (r > n);  \
+      do {  \
+        r = nextrand(s) & lim;  \
+        __asm__("" : "+m"(*(uint64_t (*)[4])s));  /* (not in registers) */  \
+      } while (jit_unlikely(r > n));  \
       MATH_RETI(l_castU2S(r + l_castS2U(low)))  \
     }  \
     goto slow;  \
@@ -644,6 +690,89 @@ JIT_STENCIL(CALL__random##nargs) {  \
 RANDOM(0, 0, 0)
 RANDOM(1, 1, ivalue(x))
 RANDOM(2, ivalue(x), ivalue(y))
+
+#define z	s2v(ra + 3)
+/* table.unpack(x [, y, z]): up to 200 items of the array part, for a call with
+   any number of results; without a metatable a hole is nil */
+/* wanted + 1 (hidden, since no relocation can have an offset) */
+#define RESULTS  \
+  ({ lua_Integer c_ = (lua_Integer)JIT_U32(C); __asm__("" : "+r"(c_)); c_; })
+#define UNPACK(name,from,to,left)  \
+JIT_STENCIL(name) {  \
+  MATH_BEGIN("unpack")  \
+    if ((ttistable(x) || JIT_MUTATED("t1.im.unpack.table")) &&  \
+        (hvalue(x)->metatable == NULL || JIT_MUTATED("t1.im.unpack.mt"))) {  \
+      const Table *h = hvalue(x);  \
+      lua_Integer i = from, e, n;  \
+      to  \
+      n = i > e ? 0 : intop(+, intop(-, e, i), 1);  \
+      if (((i >= 1 && e <= (lua_Integer)h->asize) ||  \
+           JIT_MUTATED("t1.im.unpack.range")) &&  \
+          ((n >= 0 && n <= 200 && L->stack_last.p - top > n) ||  \
+           JIT_MUTATED("t1.im.unpack.room"))) {  \
+        lua_Integer c = RESULTS, k;  \
+        if (c == 0) c = n + 1;  \
+        left  \
+        for (k = 1; k < c; k++) {  \
+          TValue *r = s2v(ra + k - 1);  \
+          setnilvalue(r);  \
+          if (k <= n && !tagisempty(*getArrTag(h, i + k - 2)))  \
+            farr2val(h, i + k - 2, *getArrTag(h, i + k - 2), r);  \
+        }  \
+        L->top.p = ra + c - 1;  \
+        JIT_NEXT();  \
+      }  \
+    }  \
+  }  \
+  goto slow;  \
+ slow: ;  \
+  INTR_SLOW  \
+}
+#define UNPACKI(o,no)	(jit_likely(ttisinteger(o)) ? ivalue(o) : (no))
+/* the length: the hint where it is right (see OP_LEN) */
+#define UNPACKN  \
+  { size_t k = h->asize > 0 ? *lenhint(h) : 0;  \
+    const lu_byte *tags = cast(lu_byte*, h->array) + sizeof(unsigned) - 1;  \
+    if (jit_likely(k > 0) && jit_likely(!tagisempty(tags[k])) &&  \
+        (k < h->asize ? tagisempty(tags[k + 1]) : isdummy(h)))  \
+      e = (lua_Integer)k;  \
+    else T2_KEEP(e = l_castU2S(luaH_getn(L, hvalue(x)))) }
+UNPACK(CALL__unpack1, 1, UNPACKN,
+       PUSHED(if (n == 0) setivalue(s2v(top), 0)))  /* (what 'luaL_len' leaves) */
+UNPACK(CALL__unpack3, UNPACKI(y, 0), e = UNPACKI(z, LUA_MAXINTEGER);, )
+
+/* string.byte(x, y, z), for a call with any number of results */
+JIT_STENCIL(CALL__bytes) {
+  MATH_BEGIN("bytes")
+    if ((ttisstring(x) || JIT_MUTATED("t1.im.bytes.str")) &&
+        ((ttisinteger(y) && ttisinteger(z)) || JIT_MUTATED("t1.im.bytes.int"))) {
+      const TString *ts = tsvalue(x);
+      lua_Integer l = cast_st2S(tsslen(ts)), i = ivalue(y), e = ivalue(z), n, k;
+      if (i < 0) i += l + 1;
+      if (e < 0) e += l + 1;
+      if (e > l && !JIT_MUTATED("t1.im.bytes.end")) e = l;
+      n = i > e ? 0 : intop(+, intop(-, e, i), 1);
+      if ((i >= 1 || JIT_MUTATED("t1.im.bytes.start")) &&
+          (n <= LUA_MINSTACK || JIT_MUTATED("t1.im.bytes.room"))) {
+        const char *s = getstr(ts) + i - 1;
+        lua_Integer c = RESULTS;
+        if (c == 0) c = n + 1;
+        PUSHED(for (k = 0; k < n; k++)
+                 setivalue(s2v(top + k), cast_uchar(s[k])))
+        for (k = 0; k < c - 1; k++) {
+          __asm__("" : "+r"(k));  /* (not many at once) */
+          if (k < n) { setivalue(s2v(ra + k), cast_uchar(s[k])); }
+          else setnilvalue(s2v(ra + k));
+        }
+        L->top.p = ra + c - 1;
+        JIT_NEXT();
+      }
+    }
+  }
+  goto slow;
+ slow: ;
+  INTR_SLOW
+}
 
 #undef y
 
@@ -686,46 +815,9 @@ JIT_STENCIL(name) {  \
   INTR_SLOW  \
 }
 #define y	s2v(ra + 2)
-#define z	s2v(ra + 3)
 RAWSET(CALL__rawset, 1)
 RAWSET(CALL__rawset0, 0)
 
-/* table.unpack(x [, y, z]): up to 200 items of the array part, for a call with
-   any number of results; without a metatable a hole is nil */
-#define UNPACK(name,from,to,left)  \
-JIT_STENCIL(name) {  \
-  MATH_BEGIN("unpack")  \
-    if ((ttistable(x) || JIT_MUTATED("t1.im.unpack.table")) &&  \
-        (hvalue(x)->metatable == NULL || JIT_MUTATED("t1.im.unpack.mt"))) {  \
-      const Table *h = hvalue(x);  \
-      lua_Integer i = from, e = to, k;  \
-      lua_Integer n = i > e ? 0 : intop(+, intop(-, e, i), 1);  \
-      if (((i >= 1 && e <= (lua_Integer)h->asize) ||  \
-           JIT_MUTATED("t1.im.unpack.range")) &&  \
-          ((n >= 0 && n <= 200 && L->stack_last.p - top > n + LUA_MINSTACK) ||  \
-           JIT_MUTATED("t1.im.unpack.room"))) {  \
-        lua_Integer c = (lua_Integer)JIT_U32(C);  /* results wanted + 1 */  \
-        if (c == 0) c = n + 1;  \
-        left;  \
-        for (k = 1; k < c; k++) {  \
-          TValue *r = s2v(ra + k - 1);  \
-          setnilvalue(r);  \
-          if (k <= n && !tagisempty(*getArrTag(h, i + k - 2)))  \
-            farr2val(h, i + k - 2, *getArrTag(h, i + k - 2), r);  \
-        }  \
-        L->top.p = ra + c - 1;  \
-        JIT_NEXT();  \
-      }  \
-    }  \
-  }  \
-  goto slow;  \
- slow: ;  \
-  INTR_SLOW  \
-}
-#define UNPACKI(o,no)	(jit_likely(ttisinteger(o)) ? ivalue(o) : (no))
-UNPACK(CALL__unpack1, 1, l_castU2S(luaH_getn(L, hvalue(x))),
-       if (n == 0) setivalue(s2v(top), 0))  /* (what 'luaL_len' leaves) */
-UNPACK(CALL__unpack3, UNPACKI(y, 0), UNPACKI(z, LUA_MAXINTEGER), (void)0)
 #undef y
 #undef z
 

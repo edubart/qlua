@@ -390,8 +390,10 @@ typedef struct Ctx {
 
 /* C functions with code in regions: 'builtins' */
 enum { MO_NONE, MO_FLOOR, MO_CEIL, MO_SQRT, MO_ABS, MO_MIN, MO_MAX, MO_ASSERT,
-       MO_BYTE, MO_SUB, MO_SETMT, MO_TYPE, MO_EXP,
+       MO_BYTE, MO_SUB, MO_SETMT, MO_TYPE, MO_MTYPE, MO_EXP,
        MO_DEG = MO_EXP + 9, MO_RAD, NBUILTIN };
+
+#define ISTYPEF(m)	((m) == MO_TYPE || (m) == MO_MTYPE)
 
 /* an array's value, and whether others there are of other classes */
 typedef struct TRSpec { TValue v; Table *mixed; } TRSpec;
@@ -478,7 +480,8 @@ typedef struct TR {
   struct { Kept v; int pc; } seen[NSEEN]; int iseen;  /* the last ones */
   Kept kept[NKEPT];
   int into;                       /* the one that this instruction gives, or -1 */
-  int grows;                      /* the next exit goes back ('back'): not shared */
+  int alone;                      /* the next exit is not to be shared: it goes
+                                     back ('back'), or makes room */
   int asks;                       /* the node only asks for a type: 'askway' */
   int iscopy;                     /* it gives a copy ('copyslot' did the facts) */
   uint64_t *lw;                   /* [vn][4] of a loop's start: slots it writes */
@@ -849,7 +852,7 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
       if (op == OP_CALL) {  /* of what a builtin gives */
         int m = builtin(R, q, depth + 1), a = GETARG_A(R->code[q]) + 1;
         if (m == MO_ASSERT) return specval(R, q, s + 1, depth + 1, ty);
-        if (m == MO_TYPE) { *ty = TY_ANY; return NULL; }
+        if (ISTYPEF(m)) { *ty = TY_ANY; return NULL; }
         if (m == MO_SETMT) {
           const TValue *mt = specval(R, q, a + 1, depth + 1, ty);
           VObj *o;
@@ -1285,7 +1288,8 @@ static int tmst (TR *R, int pc) {
   if (R->ctxof[pc] > 0 && (op == OP_GETUPVAL || op == OP_SETUPVAL ||
                            op == OP_GETTABUP || op == OP_SETTABUP))
     return -1;  /* (they use the running closure) */
-  if (op == OP_CALL && GETARG_B(R->code[pc]) == 0) return -1;
+  if (op == OP_CALL && (GETARG_B(R->code[pc]) == 0 ||
+      (GETARG_C(R->code[pc]) == 0 && luaJ_intr_many(CST(R, pc))))) return -1;
   if (op == OP_GETTABLE && R->open[pc]) return JIT_ST_tm_GETTABLE__chain;
   if (op == OP_SETLIST && GETARG_vB(R->code[pc]) == 0) return -1;
   if (R->cst[pc] == JIT_ST_tm_CALL__lib) return R->cst[pc];
@@ -1297,6 +1301,25 @@ static int tmst (TR *R, int pc) {
 static int tmintr (TR *R, int pc) {
   return R->open[pc] >= 2 || R->cst[pc] == JIT_ST_tm_CALL__lib ||
          (luaJ_intr_cfn(CST(R, pc)) != NULL && tmst(R, pc) >= 0);
+}
+/* the function that its stencil 'st' takes for granted, or NULL */
+static lua_CFunction tmcfn (TR *R, int pc, int st) {
+  return st == JIT_ST_tm_CALL__itype || st == JIT_ST_tm_CALL__random0 ||
+         st == JIT_ST_tm_CALL__random1 || st == JIT_ST_tm_CALL__random2 ||
+         st == JIT_ST_tm_CALL__lib ? NULL : luaJ_intr_cfn(CST(R, pc));
+}
+/* the type of what tier 1's stencil 'st' gives at 'pc', or 0 */
+static int tmtype (const TR *R, int pc, int st) {
+  Instruction i = R->code[pc];
+  switch (GET_OPCODE(i)) {
+    case OP_LEN: case OP_LOADI: return TY_INT;
+    case OP_LOADF: return TY_FLT;
+    case OP_LOADK: return tagtype(&KT(R, pc)[GETARG_Bx(i)]);
+    default:
+      return st == JIT_ST_tm_CALL__len || st == JIT_ST_tm_CALL__random1 ||
+             st == JIT_ST_tm_CALL__random2 ? TY_INT :
+             st == JIT_ST_tm_CALL__random0 ? TY_FLT : 0;
+  }
 }
 /* the C function that the call at 'pc' is expected to have */
 static lua_CFunction calledc (TR *R, int pc) {
@@ -1341,6 +1364,7 @@ builtins[NBUILTIN] = {
   {'b', "assert", 1, 255, NULL}, {'s', "byte", 2, 2, NULL},
   {'s', "sub", 2, 3, NULL},
   {'b', "setmetatable", 2, 2, NULL}, {'b', "type", 1, 1, NULL},
+  {'m', "type", 1, 1, NULL},
   {'m', "exp", 1, 1, FN(exp)},  /* (not fmod: stock has GCC's inline code,
                                    which gives other NaNs than libm's) */
   {'m', "log", 1, 1, FN(log)}, {'m', "sin", 1, 1, FN(sin)},
@@ -1665,8 +1689,8 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
       if (m == MO_ASSERT && !R->open[pc]) return P_ASSERT;
       if (m == MO_SETMT && findfb(R, pc, GETARG_A(i), 3) == NULL &&
           vguess(R, specval(R, pc, GETARG_A(i) + 1, 0, &xt)) != NULL) return P_SETMT;
-      if (m == MO_TYPE && typesite(R, pc)) return P_TYPE;
-      if (m == MO_NONE || m == MO_ASSERT || m == MO_SETMT || m == MO_TYPE) return no;
+      if (ISTYPEF(m) && typesite(R, pc)) return P_TYPE;
+      if (m == MO_NONE || m == MO_ASSERT || m == MO_SETMT || ISTYPEF(m)) return no;
       if (m == MO_BYTE || m == MO_SUB)
         return type(R, pc, GETARG_A(i) + 2) == TY_INT &&
                (GETARG_B(i) != 4 || type(R, pc, GETARG_A(i) + 3) == TY_INT)
@@ -1737,7 +1761,7 @@ static void closeopen (TR *R, int pc) {
         ((kd & 1) || (op == OP_CALL && GETARG_C(old) != 0)))
       R->cst[pc] = JIT_ST_tm_CALL__lib;
   }
-  if (op == OP_CALL && GETARG_C(old) != 0) return;
+  if (op == OP_CALL && (GETARG_C(old) != 0 || luaJ_intr_many(CST(R, pc)))) return;
   SET_OPCODE(*i, OP_CALL); SETARG_C(*i, 2);
   m = builtin(R, pc, 0);  /* (it may go by the name alone) */
   if ((!tmintr(R, pc) && (m == MO_NONE || m == MO_ASSERT ||
@@ -2202,7 +2226,7 @@ static Ref newexit (TR *R, int kind, int tpc, int gpc, int slot, int hoist) {
     x = &R->exits[i];
     if (x->kind != kind || x->tpc != tpc || x->slot != slot ||
         x->gpc != gpc || x->hoist != hoist || x->pushed != R->pop ||
-        x->back || R->grows) continue;
+        x->back || x->room || R->alone) continue;
     for (s = 0; s < R->ns; s++) {
       int v = x->s.st[s], c = R->cur[s];
       if (!((v | c) & ST_DIRTY)) continue;
@@ -3783,6 +3807,7 @@ static int setconst (TR *R, int a, const TValue *v);
 static int getfact (TR *R, int pc, uint32_t b, const void *cl, const LClosure **g);
 static int isclosure (TR *R, int s, const LClosure *cl, Ref w);
 static int builtinroom (TR *R, int pc, int top);
+static int chkcall (TR *R, int pc, int q, lua_CFunction fn, Ref *w);
 static int deffn (TR *R, int a, uint64_t fn, int st);
 
 /* some table, no new copy of a template, gets any value at the string key 'k'
@@ -3827,7 +3852,7 @@ static int nokept (TR *R);
 static int memop (TR *R, int pc) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
-  int s, lo, hi, m = regargs(i), a = GETARG_A(i), it = -1;
+  int s, lo, hi, m = regargs(i), a = GETARG_A(i), it = -1, k;
   int st = tmst(R, pc), v = tabup(R, pc);
   int top = CT(R, pc)->off + CT(R, pc)->p->maxstacksize;
   /* what stays an integer: FORPREP's copy is for integer loops only; with an
@@ -3840,9 +3865,12 @@ static int memop (TR *R, int pc) {
   Ref w = ref(K_NEXT, 0);
   const LClosure *g;
   int get = op == OP_GETTABLE ? factof(R, GETARG_B(i), LY_FROM) : MAXFACTS;
+  lua_CFunction cf = NULL;
   if (get < MAXFACTS)
     get = getfact(R, pc, R->layout[get].nc, R->layout[get].key, &g);
   if (st < 0) return bridge(R, pc);
+  if (op == OP_CALL && (cf = tmcfn(R, pc, st)) != NULL &&
+      !chkcall(R, pc, pc, cf, &w)) return 0;
   if (op >= OP_SETTABUP && op <= OP_SETFIELD && !luaJ_mutated("t2.fact.tmset"))
     keyset(R, SETSFIELD(i) ? fieldkey(CT(R, pc)->p, i) : NULL, 0);
   wrslots(R, pc, &lo, &hi);
@@ -3854,7 +3882,9 @@ static int memop (TR *R, int pc) {
   }
   /* to the slots: operands, and what it may leave as it is on some path */
   if (op == OP_CALL || op == OP_FORPREP || op == OP_FORLOOP || op == OP_TESTSET) {
-    for (s = lo; s < hi && !luaJ_mutated("t2.rw.call"); s++)
+    /* (the function was checked, and its slot gets the first result) */
+    s = lo + (cf != NULL && GETARG_C(i) > 1);
+    for (; s < hi && !luaJ_mutated("t2.rw.call"); s++)
       if (!flush1(R, s)) return 0;
   }
   else if ((m & 1) && !testAMode(op) && !flush1(R, a)) return 0;
@@ -3874,7 +3904,9 @@ static int memop (TR *R, int pc) {
         !exititem(R, upvitem(R, JIT_ST_tr_upok, v), w)) return 0;
   }
   /* (the stencil looks at the first free CallInfo: that of the callee) */
-  if (op == OP_CALL && R->ctxof[pc] > 0 && !builtinroom(R, pc, CALLTOP(R, pc))) return 0;
+  if (op == OP_CALL && cf == NULL &&
+      (R->ctxof[pc] > 0 || luaJ_intr_cfn(CST(R, pc)) != NULL) &&
+      !builtinroom(R, pc, CALLTOP(R, pc))) return 0;
   if (R->mode == M_EMIT) {
     if ((it = t1item(R, st, pc, w)) < 0) return 0;
     if (st == JIT_ST_tm_CALL__lib || op == OP_CONCAT)
@@ -3891,9 +3923,7 @@ static int memop (TR *R, int pc) {
     if (R->cend) R->cur[CARRY(R)] = R->cur[CARRY(R) + 1] = 0;
     if (!nokept(R)) return 0;
   }
-  if (op == OP_LEN || op == OP_LOADI) R->cur[a] = TY_INT;
-  if (op == OP_LOADF) R->cur[a] = TY_FLT;
-  if (op == OP_LOADK) R->cur[a] = (State)tagtype(&KT(R, pc)[GETARG_Bx(i)]);
+  if ((k = tmtype(R, pc, st)) != 0) R->cur[a] = (State)k;
   if (ints)
     R->cur[a] = R->cur[a + 1] = R->cur[a + 2] = TY_INT;
   if (op == OP_CALL && R->open[pc] && R->mode == M_EMIT &&
@@ -4957,10 +4987,10 @@ static int lowset (TR *R, int pc) {
   if (R->mode == M_EMIT) {
     int pre = el < 0 ? (known ? 'k' : t < 0 ? "ah"[hs] : 'p') : t < 0 ? 'r' : 'x';
     if (!keyname(R, ks, &b, t)) return 0;
-    R->grows = 1;
+    R->alone = 1;
     w = (el >= 0 || known) ? ref(K_NEXT, 0) : (isval && !hs) ?
         newguard(R, pc, 5) : leaveset(R, pc);
-    R->grows = 0;
+    R->alone = 0;
     if (isreg && v.ty == TY_FLT && (pre == 'a' || pre == 'h')) {
       if (!movereg(R, TY_FLT, 7, v.reg)) return 0;
       v.reg = 7;
@@ -6230,7 +6260,9 @@ static int builtinroom (TR *R, int pc, int top) {
     return fail(R, "room");
   newfact(R, ROOM(R), k);
   if (R->mode != M_EMIT) return 1;
+  R->alone = 1;
   w = newslow(R, pc, 0);
+  R->alone = 0;
   if (!(t = chk(R, stidx("t2_room_%d", R->bidep + 1), 0, w))) return 0;
   if (w.v >= 0)
     R->exits[w.v].room = NEEDROOM(R->bitop + LUA_MINSTACK, R->bidep - d + 1);
@@ -7409,10 +7441,13 @@ static void inlineat (TR *R, int pc, int depth);
 /* the call at 'pc', of a P_TYPE: does the test succeed as x is now?  -1: not
    known */
 static int typetest (TR *R, int pc) {
-  int ty;
+  int ty, k = typesite(R, pc) - 1;
   const TValue *v = specval(R, pc, GETARG_A(R->code[pc]) + 1, 0, &ty);
   if (v == NULL && (ty == TY_UNK || ty == TY_ANY)) return -1;
-  return typesite(R, pc) - 1 == (ty != TY_UNK ? LUA_TNUMBER : ttype(v));
+  if (ty == TY_NUM && k >= ISMTYPE) return -1;
+  return k == (k >= ISMTYPE ? ISMTYPE : 0) +
+              (ty == TY_UNK ? (k >= ISMTYPE ? ttypetag(v) : ttype(v)) :
+               ty == TY_FLT && k >= ISMTYPE ? LUA_VNUMFLT : LUA_VNUMINT);
 }
 
 /*
