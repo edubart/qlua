@@ -533,7 +533,7 @@ static uintptr_t cklayout (Ck *K, const Item *t, int ty) {
   int i;
   for (i = 0; i < K->R->nlayout; i++) {
     Layout *y = &K->R->layout[i];
-    if (y->nc == (t->noff << 8 | t->nlsz) && y->ty == ty &&
+    if (BARE(y->nc) == (t->noff << 8 | t->nlsz) && y->ty == ty &&
         y->key == (GCObject *)(uintptr_t)t->pc0) break;
   }
   return FNLAYOUT + (uintptr_t)i;
@@ -1038,7 +1038,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(S->mem[rb] == B[s], "closure", s);
     ck(up - R->nr == GETARG_B(i) && (void *)(uintptr_t)t->pc0 ==
        fieldkey(CT(R, K->pc)->p, i), "another global", up);
-    ck((t->noff << 8 | t->nlsz) == bakedsite(R, K->pc), "another node", a);
+    ck((t->noff << 8 | t->nlsz) == BARE(bakedsite(R, K->pc)), "another node", a);
     S->mem[ra] = S->L[1][a];
   }
   else if (IS("tm_blib")) {  /* two lookups at once ('fuselib') */
@@ -1050,8 +1050,8 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(nm[7] != 'c' || S->mem[rb] == B[s], "closure", s);
     ck(up - R->nr == GETARG_B(i) && k[0] == (uintptr_t)fieldkey(q, i) &&
        k[1] == (uintptr_t)fieldkey(q, R->code[K->pc + 1]), "another global", up);
-    ck((t->noff << 8 | t->nlsz) == bakedsite(R, K->pc) &&
-       (t->bn[0] << 8 | t->bn[1]) == bakedsite(R, K->pc + 1), "another node", a);
+    ck((t->noff << 8 | t->nlsz) == BARE(bakedsite(R, K->pc)) &&
+       (t->bn[0] << 8 | t->bn[1]) == BARE(bakedsite(R, K->pc + 1)), "another node", a);
     if (nm[7] != 'c') S->out[up] = 1;
     know(K, S, B[s], 0, ckglob(K, t));
     know(K, S, S->mem[ra] = S->L[1][a], 0, ckfn(R, t));
