@@ -5230,7 +5230,11 @@ static int lowlen (TR *R, int pc) {
   if (t < 0) return memop(R, pc);
   w = newslow(R, pc, 0); n = floatsused(R);  /* (for the exit) */
   if (R->mode == M_EMIT && !movereg(R, TY_TAB, ISCR, t)) return 0;
-  if (!def(R, a, TY_INT, &d)) return 0;
+  if (GET_OPCODE(R->code[pc + 2]) == OP_FORPREP) {  /* the limit of a loop: its */
+    if (!defmem(R, a)) return 0;  /* values need the registers more */
+    R->cur[a] = TY_INT; R->isint = 0; d = ISCR;
+  }
+  else if (!def(R, a, TY_INT, &d)) return 0;
   if (R->mode == M_EMIT) {
     m = floatsused(R);
     if (!exititem(R, newitem(R, stidx("tm_len_5_%d", n > m ? n : m)), w) ||

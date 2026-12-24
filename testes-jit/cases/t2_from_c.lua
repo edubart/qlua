@@ -1,16 +1,8 @@
-<<<<<<< HEAD
--- Functions that only C calls enter their region: pcall, comparators of
--- sort, gsub callbacks, coroutines, metamethods.  With missing and extra
--- arguments, errors in the region, other types later, a loop at pc 0, and
--- a hook set by the function.
--- decide: compiled 15,
-=======
 -- Functions that only C calls enter their region: xpcall (pcall is inlined),
 -- comparators of sort, gsub callbacks, coroutines, metamethods.  With missing
 -- and extra arguments, errors in the region, other types later, a loop at pc 0,
 -- and a hook set by the function.
--- decide: compiled 14,
->>>>>>> origin/jit-next
+-- decide: compiled 15,
 local function sum3 (a, b, c) return a * 2 + b * 3 + (c or 1) end
 local s = 0
 for i = 1, 300 do

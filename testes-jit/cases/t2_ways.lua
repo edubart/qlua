@@ -1,6 +1,6 @@
 -- Ways through a loop that do not all make the same checks: methods called
 -- behind conditions, and an inner loop whose exit is never taken.
--- decide: compiled 10, rejected 0; entries 380; deopts 1;
+-- decide: compiled 10, rejected 0; entries 439; deopts 1;
 local C = {}; C.__index = C
 function C:get (i) return self.v + i end
 function C:put (i) self.v = self.v + i end

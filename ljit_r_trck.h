@@ -1861,8 +1861,11 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(t->pc1 == (uint64_t)(uintptr_t)tplof(R, K->pc), "template", a);
     S->reg[ISCR] = know(K, S, S->L[1][a], TY_TAB, LAYOF(tplof(R, K->pc), LY_TPL));
   }
-  else if (IS("tm_len_"))
+  else if (IS("tm_len_")) {
+    ck(vtype(S, S->reg[ISCR]) == TY_TAB, "not a table", GETARG_B(i));
+    memset(&S->reg[RF0 + atoi(p)], 0, (size_t)(8 - atoi(p)) * sizeof(Val));
     S->reg[ISCR] = know(K, S, S->L[1][a], TY_INT, 0);
+  }
   else if (IS("tm_nset")) {  /* a field of the copy of a template */
     const JitTpl *tpl = tplof(R, K->pc);
     const TValue *key = &KT(R, K->pc)[b];
