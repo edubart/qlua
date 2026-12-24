@@ -258,15 +258,13 @@ typedef struct JitPcInfo {
 ** make, with these keys in the nodes where the stock functions put them,
 ** but without values.  NEWTABLE copies it.  A key without a value is as
 ** good as none, except for the place of keys that come later, so a
-** SETFIELD of a nil value takes such keys out again ('untpl').  When this
-** happens again and again there is a second template, 'cut', which has only
-** the keys before that one.
+** SETFIELD of a nil value takes such keys out again ('untpl').  Then there is
+** a second template, 'cut', which has only the keys before that one.
 */
 typedef struct JitTpl {
   struct JitTpl *next;  /* others of the same prototype */
   struct JitTpl *cut;   /* NULL, or the one to use instead */
   int pc, end;          /* of the NEWTABLE; where the keys end */
-  int nils;             /* times that 'untpl' had work */
   unsigned nbytes, abytes;  /* sizes of the blocks for nodes and array */
   unsigned nhead;       /* bytes before the nodes ('lastfree', ltable.c) */
   Table t;              /* (no object: not known to the collector) */
