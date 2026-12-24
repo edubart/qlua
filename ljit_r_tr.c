@@ -1921,6 +1921,10 @@ static int edgenode (TR *R, int tpc) {
   if (!inr(R, tpc)) return -1;
   if (R->mode == M_EMIT) {
     m = N->succ[N->nsucc++];
+    if (R->nodes[m].pc != tpc && !luaJ_mutated("t2.mm.route")) {
+      R->why = "another edge";  /* MARK believed in a fact that did not last */
+      return -2;
+    }
     for (s = 0; s < R->ns; s++)
       if (R->nodes[m].facts[s] & ~R->facts[s] &&
           !luaJ_mutated("t2.fact.meet")) {  /* (not checked: the table
@@ -3085,10 +3089,6 @@ static int lowself (TR *R, int pc) {
   const LClosure *cl = methodof(R, pc, &m);
   if (cl == NULL || !hasfact(R, srcof(R, b), m)) {
     if (R->inl[pc] == 0) return memop(R, pc);
-    if (R->mode == M_EMIT && !luaJ_mutated("t2.mm.route") &&
-        R->nodes[R->nodes[R->n].succ[0]].pc == pc + 1)
-      return fail(R, "method forgotten");  /* MARK believed in the fact, but it
-                                              did not last: see 'edgenode' */
     return lowmm(R, pc);
   }
   if (R->mode == M_MARK) R->gain += 2 * R->w;
