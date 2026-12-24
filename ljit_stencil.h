@@ -230,7 +230,7 @@ JIT_DECL_HOLE(TPL);
 JIT_DECL_HOLE(MUT);
 /* the library C function an inline builtin computes (ljit_s_intr.c) */
 JIT_DECL_HOLE(CFN);
-/* per-pc u32 slots (JIT_NCACHE_N of them, zeroed when compiling),
+/* per-pc u32 slots (JIT_NCACHE_N of them, JIT_NONODE at first),
    e.g. the node index where a constant key was last found */
 typedef uint32_t JitNCache[JIT_NCACHE_N];
 JIT_DECL_DATA(NCACHE, JitNCache);

@@ -1115,6 +1115,17 @@ static int fitsf (lua_Integer i) {
   return m + l_castS2U(i) <= 2 * m || luaJ_mutated("t2.cmp.fitk");
 }
 
+/* the slot 'way' of an inline cache, or 0: nothing seen.  0 there is node 0 of a
+   table with one node; that is ONENODE here, a bit that no node has, which
+   BARE takes off for the code */
+#define ONENODE	(1u << 8)
+#define BARE(nc)	((nc) & ~(7u << 8))
+static uint32_t sitecache (lua_State *L, const Proto *p, int pc, int way) {
+  uint32_t nc = ((const uint32_t *)(uintptr_t)
+                 luaJ_t1hole(L, p, pc, JIT_HOLE_NCACHE))[way];
+  return nc == JIT_NONODE ? 0 : nc ? nc : ONENODE;
+}
+
 /*
 ** Code that never ran: the region leaves there instead of having it, so that
 ** it costs the other paths nothing (a bridge makes them forget what they
@@ -1128,9 +1139,7 @@ static int never (TR *R, int pc) {
   Instruction i = R->code[pc];
   const TValue *t;
   int k;
-#define SITECACHE(k)	(*(const uint32_t *)(uintptr_t)  \
-	luaJ_t1hole(R->L, c->p, k, JIT_HOLE_NCACHE))
-  if (GET_OPCODE(i) != OP_GETTABUP || SITECACHE(pc - c->start) != 0 ||
+  if (GET_OPCODE(i) != OP_GETTABUP || sitecache(R->L, c->p, pc - c->start, 0) != 0 ||
       (findfb(R, pc, c->off, 3) != NULL && !luaJ_mutated("t2.cold.runs")))
     return 0;
   t = upval(R, pc);
@@ -1140,7 +1149,7 @@ static int never (TR *R, int pc) {
   for (k = 0; c->warm == 0 && k < c->p->sizecode; k++) {
     OpCode op = GET_OPCODE(c->p->code[k]);
     if ((op == OP_GETTABUP || op == OP_GETFIELD || op == OP_SELF) &&
-        SITECACHE(k) != 0) c->warm = 1;
+        sitecache(R->L, c->p, k, 0) != 0) c->warm = 1;
   }
   return c->warm;
 }
@@ -1151,12 +1160,19 @@ static const void *fieldkey (const Proto *p, Instruction i) {
   return gcvalue(&p->k[SETSFIELD(i) ? GETARG_B(i) : GETARG_C(i)]);
 }
 
+/* the node of 't' with the value 'v', as in the inline caches */
+static uint32_t nodenc (const Table *t, const TValue *v) {
+  uint32_t nc = (uint32_t)((const char *)v - (const char *)t->node) << 8 |
+                t->lsizenode;
+  return nc ? nc : ONENODE;
+}
+
 /* the value of the string 'k' in 't', or NULL; '*nc': its node, as in the
    inline caches */
 static const TValue *nodeof (Table *t, const void *k, uint32_t *nc) {
   const TValue *v = luaH_Hgetshortstr(t, (TString *)k);
   if (isempty(v)) return NULL;
-  *nc = (uint32_t)((char *)v - (char *)t->node) << 8 | t->lsizenode;
+  *nc = nodenc(t, v);
   return v;
 }
 
@@ -1174,10 +1190,10 @@ static const TValue *nodeof (Table *t, const void *k, uint32_t *nc) {
 static int fieldtab (TR *R, Instruction i);
 static uint32_t fieldsite (TR *R, int pc) {
   Ctx *c = CT(R, pc);
-  const uint32_t *nc = (const uint32_t *)(uintptr_t)
-    luaJ_t1hole(R->L, c->p, pc - c->start, JIT_HOLE_NCACHE);
-  uint32_t old = nc[SETSFIELD(R->code[pc]) ? 1 : 3], now = nc[0];
-  int k, live = 0, ok = (old == 0 || old == nc[0]) ||
+  uint32_t nc = sitecache(R->L, c->p, pc - c->start, 0), now = nc;
+  uint32_t old = sitecache(R->L, c->p, pc - c->start,
+                           SETSFIELD(R->code[pc]) ? 1 : 3);
+  int k, live = 0, ok = (old == 0 || old == nc) ||
               (GET_OPCODE(R->code[pc]) == OP_GETFIELD && pc > c->start &&
                GET_OPCODE(R->code[pc - 1]) == OP_GETTABUP &&
                !luaJ_mutated("t2.lib.newer"));
@@ -1197,7 +1213,7 @@ static uint32_t fieldsite (TR *R, int pc) {
          f->nc == now && f->key == fieldkey(c->p, R->code[pc])) &&
         (f->ty == TY_ANY || f->ty >= FB_RUNS)) return 0;
     if (f->nc != 0 && (lu_byte)f->nc == (lu_byte)old &&
-        (lu_byte)old != (lu_byte)nc[0] && !luaJ_mutated("t2.node.moved")) ok = 1;
+        (lu_byte)old != (lu_byte)nc && !luaJ_mutated("t2.node.moved")) ok = 1;
   }
   return ok ? now : MANYNODES;
 }
@@ -2349,7 +2365,7 @@ static int pushframes (TR *R, int c) {
                           : R->open[x->callpc] && !luaJ_mutated("t2.open.nres") ? 0
                           : (uint32_t)GETARG_C(R->code[x->callpc]);
   k = x->mm ? 1 + wanted(R, x->start) : (int)R->items[it].cs;
-  if (x->at != x->callpc && !luaJ_mutated("t2.tail.status")) k |= CIST_TAIL;
+  if (x->at != x->callpc && !luaJ_mutated("t2.tail.status")) k |= (int)CIST_TAIL;
   if (!x->mm) R->items[it].cs = (uint32_t)k;
   else { R->items[it].baked = 1; R->items[it].noff = (uint32_t)k; }
   R->items[it].pc0 = (uint64_t)(uintptr_t)(y->p->code + cpc + 1);
@@ -2780,7 +2796,7 @@ static int bridge (TR *R, int pc) {
 
 static void bake (TR *R, int it, uint32_t nc, const TValue *key) {
   Item *i = &R->items[it];
-  i->baked = 1; i->noff = nc >> 8; i->nlsz = nc & 0xff;
+  i->baked = 1; i->noff = BARE(nc) >> 8; i->nlsz = nc & 0xff;
   i->pc0 = (uint64_t)(uintptr_t)gcvalue(key);
 }
 
@@ -2807,8 +2823,11 @@ static void bakemem (TR *R, int it, int pc) {
   OpCode op = GET_OPCODE(i);
   Item *t = &R->items[it];
   Ctx *c = CT(R, pc);
-  const uint32_t *nc = &SITECACHE(pc - c->start);
-  uint32_t n = nc[0];
+  uint32_t nc[JIT_NCACHE_N], n;
+  int k;
+  for (k = 0; k < JIT_NCACHE_N; k++)
+    nc[k] = sitecache(R->L, c->p, pc - c->start, k);
+  n = nc[0];
   if (op == OP_SELF) {
     if (nc[1] == 0 || nc[2] == 0 || (nc[3] != 0 && nc[3] != nc[2])) return;
   }
@@ -2818,8 +2837,8 @@ static void bakemem (TR *R, int it, int pc) {
   bake(R, it, n, &KT(R, pc)[SETSFIELD(i) ? GETARG_B(i) : GETARG_C(i)]);
   if (op == OP_SELF) {
     t->baked = 2;
-    t->bn[0] = nc[1] >> 8; t->bn[1] = nc[1] & 0xff;
-    t->bn[2] = nc[2] >> 8; t->bn[3] = nc[2] & 0xff;
+    t->bn[0] = BARE(nc[1]) >> 8; t->bn[1] = nc[1] & 0xff;
+    t->bn[2] = BARE(nc[2]) >> 8; t->bn[3] = nc[2] & 0xff;
     t->pc1 = (uint64_t)(uintptr_t)G(R->L)->tmname[TM_INDEX];
   }
 }
@@ -3662,9 +3681,9 @@ static int classchk (TR *R, int pc, int b, const LClosure *cl) {
       if (d > 0) {
         Item *i = &R->items[it];
         i->baked = 2;
-        i->bn[0] = n[0] >> 8; i->bn[1] = n[0] & 0xff;
-        i->noff = n[1] >> 8; i->nlsz = n[1] & 0xff;
-        i->bn[2] = n[2] >> 8; i->bn[3] = n[2] & 0xff;
+        i->bn[0] = BARE(n[0]) >> 8; i->bn[1] = n[0] & 0xff;
+        i->noff = BARE(n[1]) >> 8; i->nlsz = n[1] & 0xff;
+        i->bn[2] = BARE(n[2]) >> 8; i->bn[3] = n[2] & 0xff;
       }
       R->items[it].pc0 = (uint64_t)(uintptr_t)gcvalue(key);
       R->items[it].pc1 = (uint64_t)(uintptr_t)cl;
@@ -3827,9 +3846,8 @@ static int lowctor (TR *R, int pc) {
   const JitTpl *tpl = tplof(R, pc);
   const TValue *key = &KT(R, pc)[GETARG_B(i)], *k = &KT(R, pc)[GETARG_C(i)];
   int a = GETARG_A(i), c = GETARG_C(i), s = srcof(R, a), t, ty, reg = -1, it;
-  uint32_t nc = (uint32_t)((const char *)luaH_Hgetshortstr((Table *)(uintptr_t)
-                  &tpl->t, tsvalue(key)) - (const char *)tpl->t.node) << 8 |
-                tpl->t.lsizenode;
+  uint32_t nc = nodenc(&tpl->t, luaH_Hgetshortstr((Table *)(uintptr_t)&tpl->t,
+                                                  tsvalue(key)));
   if (!hasfact(R, s, layoutof(R, 0, tpl, LY_TPL)) || TYPE(R->cur[s]) != TY_TAB)
     return memop(R, pc);
   if (!tabopnd(R, a, -1, &t)) return 0;
@@ -4041,7 +4059,7 @@ static int lowgetglob (TR *R, int pc) {
       uint64_t c[2];
       c[0] = R->items[it].pc0;
       c[1] = (uint64_t)(uintptr_t)fieldkey(CT(R, pc)->p, R->code[pc + 1]);
-      R->items[it].bn[0] = nc >> 8; R->items[it].bn[1] = nc & 0xff;
+      R->items[it].bn[0] = BARE(nc) >> 8; R->items[it].bn[1] = nc & 0xff;
       R->items[it].baked = 2;
       R->items[it].pc0 = (uint64_t)(uintptr_t)fvalue(v);
       if ((R->items[it].kc = poolk(R, c, 2)) < 0) return 0;
@@ -5641,8 +5659,7 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
   }
   f->nc = g->nc;
   n = g->pc;
-  if (g->nc2 != 0 && g->nc == *(const uint32_t *)(uintptr_t)
-                                luaJ_t1hole(L, g->p, n, JIT_HOLE_NCACHE)) {
+  if (g->nc2 != 0 && g->nc == sitecache(L, g->p, n, 0)) {
     f->nc = g->nc2; n++;  /* the first key is where it was: about the second */
   }
   f->key = (f->nc && GET_OPCODE(g->p->code[n]) <= OP_SELF)
