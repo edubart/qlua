@@ -23,11 +23,40 @@ YES const char *classend (struct MatchState *ms, const char *p);
 YES void push_onecapture (struct MatchState *ms, int i, const char *s,
                           const char *e);
 
+/* 'match_class' asks for the letter of a class ('cl') and its case, which no
+   locale changes for the letters that are classes */
+#include <ctype.h>
+YES int lowerchar (int c) { return tolower(c); }
+YES int islowerchar (int c) { return islower(c); }
+#undef tolower
+#undef islower
+#define tolower(c)	LOWER_##c
+#define islower(c)	ISLOWER_##c
+#define LOWER_cl	(cl | 0x20)
+#define ISLOWER_cl	(cl & 0x20)
+#define LOWER_cast_uchar(c)	lowerchar(cast_uchar(c))
+#define ISLOWER_c	islowerchar(c)
+
 #elif defined(INLINE_lstring)
 
 struct lua_State;
 YES struct TString *internshrstr (struct lua_State *L, const char *str,
                                   __SIZE_TYPE__ l);
+
+/* strings are only compared for equality, mostly short ones */
+#include <string.h>
+#define LOAD(T,p)	({ T v_; __builtin_memcpy(&v_, (p), sizeof(T)); v_; })
+#define DIFF(T,i)	(LOAD(T, a + (i)) != LOAD(T, b + (i)))
+YES int differ (const char *a, const char *b, __SIZE_TYPE__ l) {
+  __SIZE_TYPE__ i;
+  if (l < 4)
+    return l > 0 && (DIFF(char, 0) || DIFF(char, l / 2) || DIFF(char, l - 1));
+  if (l < 8) return DIFF(int, 0) || DIFF(int, l - 4);
+  for (i = 0; i < l - 8; i += 8)
+    if (DIFF(long, i)) return 1;
+  return DIFF(long, l - 8);
+}
+#define memcmp	differ
 
 #elif defined(INLINE_ltable)
 
