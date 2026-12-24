@@ -2924,24 +2924,6 @@ static int regargs (Instruction i) {
   return m;
 }
 
-/* before the bridge at 'pc': a return needs only what it gives (unless a hook
-   looks at it), any other bridge what is alive */
-static int vbridge (TR *R, int pc) {
-  Instruction i = R->code[pc];
-  OpCode op = GET_OPCODE(i);
-  int s, n, a = GETARG_A(i), any = 0;
-  if ((op != OP_RETURN && op != OP_RETURN0 && op != OP_RETURN1) ||
-      (op == OP_RETURN && (GETARG_k(i) || GETARG_B(i) == 0))) return 1;
-  n = op == OP_RETURN ? GETARG_B(i) - 1 : op == OP_RETURN1;
-  for (s = 0; s < R->nf; s++)
-    any |= ISVT(R->cur[s]) && (s < a || s >= a + n);
-  if (any && R->mode == M_EMIT && !poll(R, pc)) return 0;
-  for (s = 0; s < R->nf; s++)
-    if (ISVT(R->cur[s]) && (s < a || s >= a + n)) R->cur[s] = 0;
-  vdrop(R, -1);
-  return 1;
-}
-
 /* after a bridge: canonical memory, nothing known */
 static int layoutcl (TR *R, uint32_t nc, const void *key, const void *key2,
                      int ty, const LClosure *cl);
@@ -2970,7 +2952,6 @@ static int bridge (TR *R, int pc) {
       return R->mode != M_EMIT || jump(R, x);
     }
   }
-  if (R->nv > 0 && !vbridge(R, pc)) return 0;
   if (GET_OPCODE(i) == OP_CALL && (R->ctxof[pc] == 0 || CT(R, pc)->dup)) {
     s = GETARG_A(i);
     if (hasfact(R, srcof(R, s), layoutof(R, 0, R->p, LY_SELF)) &&
