@@ -381,7 +381,8 @@ static void ckkept (Ck *K, const Val *B, Val *A, int notab) {
   OpCode op = GET_OPCODE(i);
   int k, a = GETARG_A(i), plain = !R->inl[K->pc] && R->retto[K->pc] < 0;
   int plan = R->plan[K->pc], set = op == OP_SETTABLE || op == OP_SETI;
-  int up = R->ctxof[K->pc] && (op == OP_GETUPVAL || op == OP_GETTABUP);
+  int up = R->ctxof[K->pc] && (op == OP_GETTABUP || (op == OP_GETUPVAL &&
+           !isself(R, K->pc, IN(R, K->n), R->nodes[K->n].facts)));
   const void *key = (op == OP_GETFIELD || op == OP_GETTABUP || SETSFIELD(i))
                     ? fieldkey(CT(R, K->pc)->p, i) : NULL;
   if (R->nkept == 0) return;
