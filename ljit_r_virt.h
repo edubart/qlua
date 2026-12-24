@@ -447,6 +447,7 @@ static int liveness (TR *R) {
   int pc, j, k, w, changed, t[MAXFNS], any = (R->nv > 0);
   uint64_t all[4] = {0, 0, 0, 0}, cap[4] = {0, 0, 0, 0};
   int capof = -1;  /* 'captured' of this context is in 'cap' */
+  unsigned char turn = 0, *chg = (unsigned char *)tmem(R, (size_t)R->nb);
   for (pc = R->h; pc < R->vn && !any; pc++)
     any = inr(R, pc) && GET_OPCODE(R->code[pc]) == OP_CALL && !R->inl[pc] &&
           typesite(R, pc);
@@ -455,10 +456,10 @@ static int liveness (TR *R) {
     R->stripped |= R->ctx[j].p->sizelineinfo == 0 && !luaJ_mutated("t2.live.strip");
   R->live = (uint64_t *)tmem(R, (size_t)R->nb * 4 * sizeof(uint64_t));
   R->vsave = (State *)tmem(R, 256 * sizeof(State));
-  if (!R->live || !R->vsave) return 0;
+  if (!R->live || !R->vsave || !chg) return 0;
   for (j = 0; j < R->nf; j++) SETBIT(all, j);
   do {
-    changed = 0;
+    changed = 0; turn += turn < 250;
     for (pc = R->vn - 1; pc >= R->h; pc--) {
       uint64_t b[4] = {0, 0, 0, 0}, *o = LV(R, pc);
       Instruction i = R->code[pc];
@@ -470,6 +471,7 @@ static int liveness (TR *R) {
       R->cold[pc] = R->pred[pc] = 0;
       k = succs(R, pc, t);
       R->cold[pc] = cold; R->pred[pc] = pred;
+      if (!news(R, chg, turn, t, k)) continue;
       if (k == 0 && !isret) memcpy(b, all, sizeof(b));
       for (j = 0; j < k; j++) {
         uint64_t after[4] = {0, 0, 0, 0};
@@ -509,12 +511,15 @@ static int liveness (TR *R) {
       }
       for (w = 0; w < 4; w++) b[w] |= cap[w];
       for (w = 0; w < 4; w++)
-        if (b[w] & ~o[w]) { o[w] |= b[w]; changed = 1; }
+        if (b[w] & ~o[w]) { o[w] |= b[w]; CHANGED(); }
     }
   } while (changed);
   for (pc = R->h; pc < R->vn; pc++)  /* (nobody asks for a type of others) */
-    for (j = 0; inr(R, pc) && j < R->nf; j++)
-      if (!BIT(LV(R, pc), j)) AIN(R, pc)[j] = 0;
+    for (j = 0; inr(R, pc) && j < R->nf; j++) {
+      uint64_t x;
+      if ((j & 7) == 0 && (memcpy(&x, &AIN(R, pc)[j], 8), x == 0)) j += 7;
+      else if (!BIT(LV(R, pc), j)) AIN(R, pc)[j] = 0;
+    }
   return 1;
 }
 
@@ -551,7 +556,7 @@ static void vdrop (TR *R, int pc) {
     const uint64_t *lv = LV(R, pc);
     uint64_t used[4];
     memcpy(used, lv, sizeof(used));
-    for (s = 0; s < R->nr; s++)  /* (copies need their sources) */
+    for (s = anycopy(R) ? 0 : R->nr; s < R->nr; s++)  /* (they need their sources) */
       if ((R->cur[s] & PENDING) && !ISVT(R->cur[s]) &&
           (R->stripped || s >= R->nf || BIT(lv, s)) &&
           !luaJ_mutated("t2.live.copy"))

@@ -1695,7 +1695,9 @@ static int tabuse (TR *R, int pc) {
   }
 }
 
-#define ADDW(x,w)	{ int w_ = (w); if (w_ & ~(x)) { (x) |= (unsigned char)w_; changed = 1; } }
+#define ADDW(x,w)	{ int w_ = (w); if (w_ & ~(x)) { (x) |= (unsigned char)w_; CHANGED(); } }
+/* (in a backward pass, in turn 'turn') */
+#define CHANGED()	(changed = 1, chg[pc - R->h] = turn)
 
 /* add the bits of n bytes 's' (a multiple of 8) to 'd'; are there new ones? */
 static int addall (unsigned char *d, const unsigned char *s, int n) {
@@ -1708,10 +1710,20 @@ static int addall (unsigned char *d, const unsigned char *s, int n) {
   return more != 0;
 }
 
+/* (backward passes) is there news from the 'k' successors of a pc in turn
+   'n'?  'chg': the last turn that changed something at each pc */
+static int news (TR *R, const unsigned char *chg, int n, const int *t, int k) {
+  while (k-- > 0)
+    if (inr(R, t[k]) && chg[t[k] - R->h] + 1 >= n) return 1;
+  return n == 1;
+}
+
 static void ant (TR *R) {
   int pc, k, j, lo, hi, changed, t[MAXFNS], u[6];
+  unsigned char turn = 0, *chg = (unsigned char *)tmem(R, (size_t)R->nb);
+  if (chg == NULL) return;
   do {
-    changed = 0;
+    changed = 0; turn += turn < 250;
     for (pc = R->vn - 1; pc >= R->h; pc--) {
       unsigned char *o = AOUT(R, pc), *n = AIN(R, pc);
       Instruction i = R->code[pc];
@@ -1719,8 +1731,9 @@ static void ant (TR *R) {
       int pl = R->plan[pc], a = GETARG_A(i);
       if (!inr(R, pc)) continue;
       k = succs(R, pc, t);
+      if (!news(R, chg, turn, t, k)) continue;
       for (j = 0; j < k; j++)
-        if (inr(R, t[j])) changed |= addall(o, AIN(R, t[j]), R->nant);
+        if (inr(R, t[j])) addall(o, AIN(R, t[j]), R->nant);
       if (pl == P_INLINE && op == OP_TFORCALL) {  /* 'lowinline' copies them */
         for (j = 0; j < R->ns; j++)
           ADDW(n[j == a + 4 ? a + 1 : j == a + 5 ? a + 3 : j == a + 3 ? a : j], o[j])
@@ -1756,7 +1769,7 @@ static void ant (TR *R) {
         if (hi > R->ns) hi = R->ns;
         memcpy(w, o + lo, (size_t)(hi - lo));
         memset(o + lo, 0, (size_t)(hi - lo));
-        changed |= addall(n, o, R->nant);
+        if (addall(n, o, R->nant)) CHANGED();
         memcpy(o + lo, w, (size_t)(hi - lo));
       }
       if (op == OP_MOVE) {
@@ -2047,13 +2060,21 @@ static int vfree (TR *R, State *d, Facts *facts);
 static void vmerge (TR *R, int m, const State *s, const State *old);
 #define VMETA(o)	((o)->f + (o)->n)  /* slot of the metatable */
 
+/* is there a pending copy now?  (Mostly not) */
+static int anycopy (const TR *R) {
+  int s;
+  State x = 0;
+  for (s = 0; s < ((R->nr + 7) & ~7); s++) x |= R->cur[s];
+  return x & PENDING;
+}
+
 /* is there a virtual table in 'd', or a rest of one?  (Mostly not) */
 static int hasvirt (const TR *R, const State *d) {
   int s;
   State x = 0, y = 0;
   if (R->nv == 0) return 0;
   for (s = 0; s < R->nf; s++) x |= d[s];
-  for (; s < R->nr; s++) y |= d[s];
+  for (; s < R->nr - R->nroom; s++) y |= d[s];
   return ISVT(x) || y != 0;
 }
 
@@ -2083,9 +2104,9 @@ static void merge (TR *R, int m, const State *s) {
     if (s[k] & PENDING) A[SRC(s[k])] |= AIN(R, N->pc)[k];
   for (k = R->ns - 1; k >= 0; k--) {  /* (sources that are upvalues first) */
     int v = s[k], o = d[k], n, up = (k >= R->nr && k != ROOM(R));
+    if (v == o && (v == 0 || (N->dirty != 0 && !(v & (ST_REG | PENDING))))) continue;
     if (v != 0 && leftkept(R, (v & PENDING) ? SRC(v) : k, N->pc))
       v = (v & PENDING) ? settled(s, k) : 0;
-    if (v == o && (v == 0 || (N->dirty != 0 && !(v & (ST_REG | PENDING))))) continue;
     if ((v & (ST_REG | ST_DIRTY)) == ST_REG && !WANTS(A[k], TYPE(v)))
       v = noreg(R, k, TYPE(v));
     if (N->dirty == 0) n = ((v & ST_REG) && nohoist(R, N->pc, k)) ? 0 : v;
@@ -2342,6 +2363,7 @@ static int endcopy (TR *R, int k) {
    is the source of the others from now on */
 static int killcopies (TR *R, int b) {
   int k;
+  if (!anycopy(R)) return 1;
   if (b < R->nr ? luaJ_mutated("t2.copy.kill") : luaJ_mutated("t2.copy.killup"))
     return 1;
   for (k = 0; k < R->nr; k++) {
@@ -6760,7 +6782,7 @@ static int plans (TR *R) {
   R->antout = (unsigned char *)tmem(R, nb * (size_t)R->nant);
   R->nodeof = (int *)tmem(R, nb * TR_PCNODES * sizeof(int));
   R->nodes = (TNode *)tmemraw(R, (size_t)R->maxnodes * sizeof(TNode));
-  R->cur = (State *)tmem(R, (size_t)R->ns * sizeof(State));
+  R->cur = (State *)tmem(R, (size_t)R->nant * sizeof(State));
   R->tmpw = (unsigned char *)tmem(R, (size_t)R->ns);
   R->facts = (Facts *)tmem(R, (size_t)R->ns * sizeof(Facts));
   R->creg = (signed char *)tmem(R, (size_t)R->ns);
