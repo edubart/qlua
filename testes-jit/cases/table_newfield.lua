@@ -17,20 +17,17 @@ local function same (a, b)
   return n - 1
 end
 
--- the same when names may come in another order: their nodes stay when a list grows
--- ('luaJ_append'), and templates have the keys that most tables get later
+-- the same when keys may come in another order: the nodes of names stay when a list
+-- grows ('luaJ_append'), a key that comes back gets its old node ('revive'), and
+-- templates have the keys that most tables get later
 local function alike (a, b)
-  local n, names, k = 0, 0, nil
+  local n, m = 0, 0
   for j, w in next, b do
     if a[j] ~= w then return false end
     n = n + 1
-    if type(j) ~= "string" then
-      repeat k = next(a, k) until type(k) ~= "string"
-      if k ~= j then return false end
-    else names = names + 1 end
   end
-  for j in next, a do if type(j) == "string" then names = names - 1 end end
-  return names == 0 and n
+  for j in next, a do m = m + 1 end
+  return n == m and n
 end
 
 local big = 1 << 30
