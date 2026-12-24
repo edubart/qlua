@@ -433,6 +433,11 @@ T2_STENCIL(poll) {
   T2_X0IF(T2_HOOKED, "t2.jmp.poll")
   T2_NEXT();
 }
+/* with the jump back in one branch; the exit is what follows */
+T2_STENCIL(pollj) {
+  if (!T2_HOOKED || JIT_MUTATED("t2.jmp.poll")) T2_GOTO(TARGET);
+  T2_NEXT();
+}
 
 T2_STENCIL(jmp) { T2_GOTO(TARGET); }
 

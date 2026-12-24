@@ -1756,7 +1756,8 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
     Item *t = &R->items[it];
     const JitStencil *st = luaJ_stencil(t->st);
     const char *nm = luaJ_stencilname(t->st);
-    int jmp = !strcmp(nm, "t2_jmp") || !strcmp(nm, "tr_deopt"), on = 0;
+    int jmp = IS_(t, "t2_jmp") || IS_(t, "t2_pollj") || IS_(t, "tr_deopt");
+    int on = 0;
     unsigned seen = 0;
     /* (the scratch register: within one instruction, and lost by a jump) */
     if (it == first || t->srcpc != R->items[it - 1].srcpc) S.reg[ISCR] = V_STALE;
@@ -1817,7 +1818,8 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
           Exit *x = &R->exits[r->v];
           D.ex = x->tpc; D.leaves = 1;
           if (!D.w && (x->tpc != K->pc || x->hoist == 1 ||
-                       !strcmp(nm, "t2_poll"))) D.w = 1;  /* (an empty body) */
+                       IS_(t, "t2_poll") || (jmp && IS_(t - 1, "t2_pollj"))))
+            D.w = 1;  /* (an empty body) */
         }
         ckwalk(K, &D, d);
       }
