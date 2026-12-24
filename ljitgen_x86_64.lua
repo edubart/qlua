@@ -126,7 +126,10 @@ end
 
 -- instruction boundaries (objdump -d, at build time)
 function M.instrs (path)
-  local p = io.popen('objdump -d -w --no-show-raw-insn "' .. path .. '"')
+  -- (of a copy without symbols: objdump would search all for every section)
+  local cmd = 'strip -s -o "@.d" "@" && ' ..
+              'objdump -d -w --no-show-raw-insn "@.d"; rm -f "@.d"'
+  local p = io.popen((cmd:gsub("@", (path:gsub("%%", "%%%%")))))
   if not p then return nil end
   local secs, cur = {}, nil
   for line in p:lines() do
