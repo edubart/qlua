@@ -343,7 +343,7 @@ int t_getstr (lua_State *L, Table *h, const TString *key, int hk,
 
 /*
 ** SELF with a string or a full userdata as receiver ('s:sub(i, j)',
-** 'file:write(s)'): luaV_finishget's first iteration for a non-table, i.e.
+** 'object:f()'): luaV_finishget's first iteration for a non-table, i.e.
 ** 'luaT_gettmbyobj(L, o, TM_INDEX)' (its metatable 'mt', probed for
 ** "__index" with luaH_getshortstr), when that __index is a plain table (the
 ** library's methods): then 'luaV_fastget' on it.  Nothing is cached but node

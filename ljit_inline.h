@@ -141,6 +141,12 @@ void luaO_tostring (struct lua_State *L, struct TValue *obj)
 extern double luaJ_strtod (const char *s, char **end);
 #define strtod	luaJ_strtod
 
+#elif defined(INLINE_lapi)
+
+/* numbers to text without 'sprintf' (ljit_r_lib.c) */
+#define luaO_tostringbuff	luaJ_num2str
+#define luaO_tostring		luaJ_numtostr
+
 #endif
 
 #undef YES
