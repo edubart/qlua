@@ -76,7 +76,6 @@ static int f (lua_State *L, StkId a, int n) { return g(L, a, n, x); }
 /* (all the powers that are exact) */
 static const lua_Number p10[] = {1, 1e1, 1e2, 1e3, 1e4, 1e5, 1e6, 1e7, 1e8, 1e9,
   1e10, 1e11, 1e12, 1e13, 1e14, 1e15, 1e16, 1e17, 1e18, 1e19, 1e20, 1e21, 1e22};
-#define NP10	10  /* those that 'luaJ_num2str' tries */
 
 /*
 ** The decimal digits of 'u' end at 'e'; returns where they start (writes up to
@@ -104,14 +103,64 @@ static char *pointdigits (char *e, lua_Unsigned u, int k, int point) {
   return digits(b, u);
 }
 
+typedef unsigned __int128 Wide;
+
 /*
-** 'luaO_tostringbuff' (lobject.c), without 'sprintf' for integers and floats
-** that are 'u' / 10^k, 'u' under 10^15.  Then this decimal is the one that
-** '%.15g' finds: it has 15 digits at most, and no other such decimal is
-** read as the same float (DBL_DIG).  The division is of two exact numbers,
-** so it gives what reading the decimal gives.
+** |n| * 10^k, 0 <= k <= 19, rounded to the nearest integer as 'printf' does:
+** of the exact value m * 2^x, a tie to the even one.  NOROOM when that is too
+** large (or 'n' no number).
 */
-#define MAXNUM	24  /* an integer has 20 characters at most, such a float 18 */
+#define NOROOM	(~(lua_Unsigned)0)
+static lua_Unsigned scaled (lua_Number n, int k) {
+  lua_Unsigned m;
+  int x;
+  Wide v;
+  if (!ok("fixed.range", l_mathop(fabs)(n) * p10[k] < 9e18)) return NOROOM;
+  memcpy(&m, &n, sizeof(m));
+  x = cast_int(m >> 52) & 0x7ff;  /* exponent, biased */
+  m &= ((lua_Unsigned)1 << 52) - 1;
+  if (x > 0) m |= (lua_Unsigned)1 << 52;  /* (else a tiny one or 0) */
+  v = (Wide)m * (lua_Unsigned)p10[k];  /* < 2^117 */
+  x = 1075 - x;  /* the value is v / 2^x */
+  if (x <= 0) v <<= -x;
+  else if (x >= 120) v = 0;
+  else {
+    const Wide half = (Wide)1 << (x - 1);
+    const Wide rest = v & (2 * half - 1);
+    v >>= x;
+    if (rest > half || (rest == half &&
+                        ((v & 1) || luaJ_mutated("t1.lib.fixed.even"))))
+      v++;
+  }
+  return (lua_Unsigned)v;
+}
+
+/*
+** The digits '*u' that '%.<p>g' writes for a > 0, p <= 18, and how many of them
+** are after the point; or -1 when it writes an exponent (or k is too large).
+** (The floats 1e-1 to 1e-4 are above these numbers, so that the comparisons
+** find the exact place of the first digit.)
+*/
+static int shortest (lua_Number a, int p, lua_Unsigned *u) {
+  static const lua_Number low[] = {1, 1e-1, 1e-2, 1e-3, 1e-4};
+  int i = 0, k = p - 1;
+  if (!ok("num.small", a >= 1e-4) || !(a < p10[p])) return -1;
+  if (a < 1) { while (i < 4 && a < low[i]) i++; k += i; }
+  else while (a >= p10[++i]) k--;
+  if (!ok("num.digits", k <= 19)) return -1;
+  *u = scaled(a, k);
+  if (k == 0 && !ok("num.carry", *u < (lua_Unsigned)p10[p])) return -1;
+#define STRIP(when,n,t)  when (k >= (n) && *u % (t) == 0) { *u /= (t); k -= (n); }
+  STRIP(if, 8, 100000000) STRIP(if, 4, 10000) STRIP(while, 1, 10)
+  return k;
+}
+
+/*
+** 'luaO_tostringbuff' (lobject.c), without 'sprintf' for integers and for floats
+** that need no exponent.  Of up to 15 digits 'u' and 10^k are exact, and the
+** division gives what reading the decimal gives.
+*/
+#define MAXNUM	24  /* an integer has 20 characters at most, such a float 23 */
 unsigned luaJ_num2str (const TValue *o, char *buff) {
   char num[2 * MAXNUM], *const e = num + MAXNUM, *b;
   int neg;
@@ -127,16 +176,11 @@ unsigned luaJ_num2str (const TValue *o, char *buff) {
     lua_Unsigned u = 0;
     int k = 0;
     neg = (signbit(n) != 0);
-    if (a != 0) {
-      if (!ok("num.small", a >= 1e-4))  /* (or a NaN) */
-        return luaO_tostringbuff(o, buff);
-      for (;; k++) {
-        if (k == NP10 || !(a * p10[k] < 1e15))
-          return luaO_tostringbuff(o, buff);
-        u = (lua_Unsigned)(a * p10[k] + 0.5);
-        if (cast_num(u) / p10[k] == a) break;
-      }
-    }
+    if (a < 1e15 && a == cast_num((lua_Unsigned)a)) u = (lua_Unsigned)a;
+    else if ((k = shortest(a, 15, &u)) < 0 ||
+             (!ok("num.exact", cast_num(u) / p10[k] == a) &&
+              (k = shortest(a, 17, &u)) < 0))
+      return luaO_tostringbuff(o, buff);
     if (decimalpoint() != '.')  /* (no mutation point: needs a locale) */
       return luaO_tostringbuff(o, buff);
     b = (k == 0) ? pointdigits(e, u * 10, 1, '.') : pointdigits(e, u, k, '.');
@@ -149,12 +193,15 @@ unsigned luaJ_num2str (const TValue *o, char *buff) {
 /*
 ** 'strtod' (for lobject.c, see ljit_inline.h).  Up to 2^53 the digits are an
 ** exact number 'u', and so is 10^k up to 22: 'u' * 10^k and 'u' / 10^k are
-** rounded once, as 'strtod' does.  What has more, or ends with anything but
-** a '\0' or a space, is left to the C library.
+** rounded once, as 'strtod' does.  Of up to 19 digits the product has 128 bits;
+** the quotient gets 63 or more, the last one set if there is a rest, and is
+** then rounded.  What has more, or ends with anything but a '\0' or a space, is
+** left to the C library.
 */
 double luaJ_strtod (const char *s, char **end) {
   const char *p = s + (*s == '-'), *b = p;
   lua_Unsigned u = 0;
+  lua_Number r;
   int n, k = 0;
   for (; lisdigit(cast_uchar(*p)); p++) u = u * 10 + cast_uint(*p - '0');
   n = cast_int(p - b);
@@ -172,40 +219,21 @@ double luaJ_strtod (const char *s, char **end) {
     k += neg ? -e : e;
   }
   if (*p != '\0' && *p != ' ') return strtod(s, end);
-  if (!ok("read.exact", u <= (lua_Unsigned)1 << 53) ||
-      !ok("read.power", -22 <= k && k <= 22)) return strtod(s, end);
-  if (end != NULL) *end = cast_charp(p);
-  { lua_Number r = k < 0 ? cast_num(u) / p10[-k & 31] : cast_num(u) * p10[k & 31];
-    return *s == '-' ? -r : r; }
-}
-
-/*
-** What '%.<k>f' writes for 'n' (without its sign), ending at 'e': the exact
-** value m * 2^x, times 10^k, rounded to the nearest integer, a tie to the even
-** one.  NULL when that is too large (or 'n' no number).
-*/
-static char *fixed (char *e, lua_Number n, int k) {
-  lua_Unsigned m;
-  int x;
-  unsigned __int128 v;
-  if (!ok("fixed.range", l_mathop(fabs)(n) * p10[k] < 9e18)) return NULL;
-  memcpy(&m, &n, sizeof(m));
-  x = cast_int(m >> 52) & 0x7ff;  /* exponent, biased */
-  m &= ((lua_Unsigned)1 << 52) - 1;
-  if (x > 0) m |= (lua_Unsigned)1 << 52;  /* (else a tiny one or 0) */
-  v = (unsigned __int128)m * (lua_Unsigned)p10[k];  /* < 2^83 */
-  x = 1075 - x;  /* the value is v / 2^x */
-  if (x <= 0) v <<= -x;
-  else if (x >= 100) v = 0;
-  else {
-    const unsigned __int128 half = (unsigned __int128)1 << (x - 1);
-    const unsigned __int128 rest = v & (2 * half - 1);
-    v >>= x;
-    if (rest > half || (rest == half &&
-                        ((v & 1) || luaJ_mutated("t1.lib.fixed.even"))))
-      v++;
+  if (ok("read.exact", u <= (lua_Unsigned)1 << 53) &&
+      ok("read.power", -22 <= k && k <= 22))
+    r = k < 0 ? cast_num(u) / p10[-k & 31] : cast_num(u) * p10[k & 31];
+  else if (0 <= k && ok("read.mul", k <= 19))
+    r = cast_num((Wide)u * (lua_Unsigned)p10[k & 31]);
+  else if (k < 0 && ok("read.div", k >= -19)) {
+    const lua_Unsigned d = (lua_Unsigned)p10[-k & 31];
+    const int z = __builtin_clzll(u);  /* (u > 2^53) */
+    const Wide v = (Wide)(u << z) << 64;
+    r = cast_num(v / d | (v % d != 0 && !luaJ_mutated("t1.lib.read.rest"))) *
+        0x1p-64 / cast_num((lua_Unsigned)1 << z);
   }
-  return pointdigits(e, (lua_Unsigned)v, k, k > 0 ? '.' : 0);
+  else return strtod(s, end);
+  if (end != NULL) *end = cast_charp(p);
+  return *s == '-' ? -r : r;
 }
 
 /* }====================================================== */
@@ -627,7 +655,7 @@ static int plainstrings (lua_State *L) {
 
 /*
 ** string.format (f, ...): '%%'; '%[-][width]s' of a string or a number;
-** '%[-|0][width]' and 'd' or 'x' of an integer, '[.digit]f' of a number.
+** '%[-|0][width]' and 'd' or 'x' of an integer, '[.digits]f' or 'g' of a number.
 ** The library makes a string of a number for '%s', and a box for '%f' but
 ** at the start of the result (it asks for a whole buffer); this does not.
 */
@@ -688,14 +716,21 @@ static int f_format (lua_State *L, StkId a, int n) {
         s = p;
       }
       else {
-        int k = 6;  /* digits after the point */
+        int k = 6;  /* precision */
         lua_Number x;
+        lua_Unsigned u = 0;
         if (*f == '.')
-          k = lisdigit(cast_uchar(*++f)) ? *f++ - '0' : 0;
-        if (*f != 'f' || !ok("fmt.f", tonumberns(o, x)) ||
-            decimalpoint() != '.' ||  /* (no mutation point, as above) */
-            (s = fixed(e, x, k)) == NULL)
+          for (k = 0, f++, i = 0; i < 2 && lisdigit(cast_uchar(*f)); i++)
+            k = k * 10 + (*f++ - '0');
+        if (!ok("fmt.f", tonumberns(o, x)) ||
+            decimalpoint() != '.') return REFUSE;  /* (no mutation point, as above) */
+        if (*f == 'f') {
+          if (!ok("fmt.prec", k <= 19) || (u = scaled(x, k)) == NOROOM) return REFUSE;
+        }
+        else if (*f != 'g' || !ok("fmt.gprec", k <= 18) ||
+                 (k = x == 0 ? 0 : shortest(l_mathop(fabs)(x), k + (k == 0), &u)) < 0)
           return REFUSE;
+        s = pointdigits(e, u, k, k > 0 ? '.' : 0);
         neg = (signbit(x) != 0);
       }
       l = cast_sizet(e - s);
