@@ -426,6 +426,17 @@ T2_STENCIL(ldn_7) {
   F(7) = cast_num(ivalue(v_)); T2_NEXT();
 }
 
+/* the same into F<d>, if it is exact (ST_CVT) */
+#define LDX_D(x,d)  \
+T2_STENCIL(ldx_##d) {  \
+  TValue *v_ = JIT_vRA;  \
+  if (ttisinteger(v_)) {  \
+    T2_X0IF(!T2_FITSF(ivalue(v_)), "t2.ldx.fit")  \
+    F(d) = cast_num(ivalue(v_)); T2_NEXT(); }  \
+  T2_X0IF(!ttisfloat(v_), "t2.ldx.tag")  \
+  F(d) = fltvalue(v_); T2_NEXT(); }
+T2_FD(LDX_D, x)
+
 
 /* back-edge trap poll (I5): with hooks, leave through X0 (write-back,
    then the interpreter at the loop head) */
