@@ -441,6 +441,18 @@ static void vslots (TR *R) {
   if (!any) { R->nv = 0; R->nr = R->nf; }
 }
 
+/* may a variable to be closed be active at instruction 'pc'?  (A '__close' that a
+   'return' there calls can look at the local variables) */
+static int closes (const Proto *p, int pc) {
+  int q;
+  for (q = 0; q < pc; q++) {
+    OpCode op = GET_OPCODE(p->code[q]);
+    if (op == OP_TBC || (op == OP_TFORPREP &&
+                         q + 1 + GETARG_Bx(p->code[q]) >= pc)) return 1;
+  }
+  return 0;
+}
+
 /* liveness of slots ('live'), backward on pcs: also in code that the region
    leaves before.  Where it may be left for good all are */
 static int liveness (TR *R) {
@@ -463,7 +475,10 @@ static int liveness (TR *R) {
       uint64_t b[4] = {0, 0, 0, 0}, *o = LV(R, pc);
       Instruction i = R->code[pc];
       OpCode op = GET_OPCODE(i);
-      int a = GETARG_A(i), lo, hi, m, isret = (op >= OP_RETURN && op <= OP_RETURN1);
+      int a = GETARG_A(i), lo, hi, m;
+      int isret = (op >= OP_RETURN && op <= OP_RETURN1 &&
+                   (!closes(CT(R, pc)->p, pc - CT(R, pc)->start) ||
+                    luaJ_mutated("t2.live.close")));
       unsigned char cold, pred;
       if (!inr(R, pc)) continue;
       cold = R->cold[pc]; pred = R->pred[pc];
