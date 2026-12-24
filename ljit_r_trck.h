@@ -1083,7 +1083,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   p = strrchr(nm, '_');  /* the last register, and the one before it */
   p = (p != NULL) ? p + 1 : nm;
   for (q = p - 1; q > nm && q[-1] != '_'; q--) ;
-  d = IS("t2_fop_") ? nm + 11 : q;  /* (three) */
+  d = IS("t2_fop_") ? strchr(nm + 7, '_') + 1 : q;  /* (three) */
   l = ckty(nm[3]);  /* (of t2_i.., t2_f..) */
   s = nm[3] == 'b' ? 4 : 3;  /* ('b': looks at the known place first) */
   if (IS("tm_") && nm[s] >= 'A' && nm[s] <= 'Z') cktm(K, S, J, t);
@@ -1163,7 +1163,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("tr_ccalls"))
     know(K, S, V_ROOM, 0, FNLAYOUT + (uintptr_t)layoutof(R, 0, R, LY_CCALLS));
   else if (IS("t2_fcall")) {  /* of F7 and F6; it leaves F7 and those below k */
-    x = S->reg[RF0 + 7]; y = nm[8] == '2' ? S->reg[RF0 + 6] : 0;
+    x = S->reg[RF0 + 7]; y = nm[8] != '1' ? S->reg[RF0 + 6] : 0;
     ck(vtype(S, x) == TY_FLT && (!y || vtype(S, y) == TY_FLT), "operand", 7);
     memset(&S->reg[RF0 + atoi(p)], 0, (size_t)(8 - atoi(p)) * sizeof(Val));
     if (op == OP_CALL) {
