@@ -410,6 +410,8 @@ LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
 LUAJ_HELPER void luaJ_h_tforcall (lua_State *L, StkId func, int nresults);
 /* intr */
 LUAJ_HELPER int luaJ_h_sub (lua_State *L, StkId func, StkId top);
+LUAJ_HELPER TString *luaJ_h_substr (lua_State *L, const TString *str,
+                                    lua_Integer i, lua_Integer j);
 LUAJ_HELPER TString *luaJ_h_intrstr (lua_State *L, const char *s, size_t l);
 LUAJ_HELPER TString *luaJ_h_intrchar (lua_State *L, int c);
 LUAJ_HELPER TString *luaJ_h_intrtype (lua_State *L, int t);

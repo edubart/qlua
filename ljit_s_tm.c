@@ -593,6 +593,18 @@ JIT_STENCIL(newt_5_##k) {  \
   if (jit_unlikely(t == NULL)) JIT_GOTO(X0);  \
   I(5) = (lua_Integer)(uintptr_t)t; JIT_NEXT(); }
 EACHF(NEWT) NEWT(7)
+/* sub_5_<k>: slot RA = string.sub of the string in slot A, from I5 to the integer
+   in slot RB or, if PC0 is -1, to the end; it preserves what newt does */
+#define SUBSTR(k)  \
+JIT_STENCIL(sub_5_##k) {  \
+  lua_Integer j = ivalue(JIT_vRB) | (lua_Integer)JIT_U64(PC0);  \
+  TString *s;  \
+  T2_KEEP(s = luaJ_h_substr(L, tsvalue((TValue *)JIT_PLUS(base, A)), I(5), j))  \
+  FDEADS(k) FDEAD(k,7)  \
+  if (jit_unlikely(s == NULL)) JIT_GOTO(X0);  \
+  setsvalue2s(L, JIT_RA, s);  \
+  JIT_NEXT(); }
+EACHF(SUBSTR) SUBSTR(7)
 #define NSET(name,t,val,tag)  \
 JIT_STENCIL(name##_##t) {  \
   TValue *v = gval(BK_NODE(PH(t)));  \

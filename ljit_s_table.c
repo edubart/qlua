@@ -41,6 +41,7 @@
 #if defined(JIT_T2MODE)  /* register-preserving copies (ljit_s_tm.c) */
 #define T_SLOW()	JIT_GOTO(X0);
 #define T_INTKEY(k)	jit_unlikely(ttisinteger(k))  /* (others are typed) */
+#define T_STRFIRST(k)	jit_likely(ttisshrstring(k))
 /* 'ci->top' of the instruction's function, which may be inlined ('ci' is
    the region's) */
 #define T_CITOP	((StkId)((char *)base + JIT_U32(FSIZE)))
@@ -51,6 +52,7 @@
 #define T_CITOP	(ci->top.p)
 #define T_COLDREGS()	{}
 #define T_INTKEY(k)	jit_likely(ttisinteger(k))
+#define T_STRFIRST(k)	0
 /* leave for the generic path (the fast attempts had no side effects) */
 #define T_SLOW()  \
   { JIT_SAVESTATE();  \
@@ -555,8 +557,8 @@ JIT_STENCIL_STRAIGHT(GETTABLE) {
   TValue *rb = JIT_vRB;
   TValue *rc = JIT_vRC;
   lua_Integer k = rc->value_.i;  /* (if it is one) */
-  if (T_INTKEY(rc) ||
-      (ttisfloat(rc) && jit_ftoi(fltvalue(rc), &k))) {
+  if (!T_STRFIRST(rc) && (T_INTKEY(rc) ||
+      (ttisfloat(rc) && jit_ftoi(fltvalue(rc), &k)))) {
     T_ARRGET(rb, k, s2v(ra))
   }
   else if (jit_likely(ttisshrstring(rc)) && jit_likely(ttistable(rb))) {
@@ -825,8 +827,8 @@ JIT_STENCIL_STRAIGHT(name) {  \
   TValue *rb = JIT_vRB;  /* key (table is in 'ra') */  \
   TValue *rc = T_RKC(isk);  /* value */  \
   lua_Integer k = rb->value_.i;  /* (if it is one) */  \
-  if (T_INTKEY(rb) ||  \
-      (ttisfloat(rb) && jit_ftoi(fltvalue(rb), &k))) {  \
+  if (!T_STRFIRST(rb) && (T_INTKEY(rb) ||  \
+      (ttisfloat(rb) && jit_ftoi(fltvalue(rb), &k)))) {  \
     T_ARRSET(s2v(ra), k, rc)  \
   }  \
   else if (jit_likely(ttisshrstring(rb)) && jit_likely(ttistable(s2v(ra)))) {  \
