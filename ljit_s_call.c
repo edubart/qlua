@@ -237,6 +237,25 @@ JIT_STENCIL(TAILCALL__##n) {  \
 
 TAILCALLN(1) TAILCALLN(2) TAILCALLN(3) TAILCALLN(4)
 
+/* and with the arguments up to L->top */
+JIT_STENCIL(TAILCALL__v) {
+  StkId ra = JIT_RA, func = base - 1, top = L->top.p;
+  if (JIT_CALLSOK && jit_likely(ttisLclosure(s2v(ra)))) {
+    Proto *p = clLvalue(s2v(ra))->p;
+    void *entry = p->jit_entry;
+    if (jit_likely(entry != NULL &&
+                   (top + p->maxstacksize < L->stack_last.p ||
+                    JIT_MUTATED("t1.tailv.stack")))) {
+      do { setobjs2s(L, func, ra); func++; ra++; } while (ra < top);
+      ci->top.p = base + p->maxstacksize;
+      ci->callstatus = (ci->callstatus & ~MAX_CCMT) | CIST_TAIL;
+      L->top.p = func;
+      JIT_JUMP(entry);
+    }
+  }
+  JIT_SAVEPC();
+  JIT_TAILHELPER(luaJ_h_tailslow)(L, ci, base, ra, (int)(top - ra), 0); }
+
 
 /*
 ** Hooks at a return (I6).  Compiled code runs only with hooks off, so a
