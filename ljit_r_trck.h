@@ -786,6 +786,8 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     know(K, S, V_ROOM, 0, FNLAYOUT + (uintptr_t)layoutof(R,
          (uint32_t)(t->a / sizeof(StackValue)) - LUA_MINSTACK, R,
          LY_ROOM + nm[8] - '1'));
+  else if (IS("tr_ccalls"))
+    know(K, S, V_ROOM, 0, FNLAYOUT + (uintptr_t)layoutof(R, 0, R, LY_CCALLS));
   else if (IS("t2_fcall")) {  /* of F7 and F6; it leaves F7 and those below k */
     x = S->reg[RF0 + 7]; y = nm[8] == '2' ? S->reg[RF0 + 6] : 0;
     ck(vtype(S, x) == TY_FLT && (!y || vtype(S, y) == TY_FLT), "operand", 7);
@@ -988,6 +990,8 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(knownfn(S, B[a], FNLAYOUT + (uintptr_t)layoutof(R, 0,
          (void *)(uintptr_t)luaJ_ipairsaux, 0)), "function not checked", a);
     ckbiroom(K, S, a + 6);
+    ck(knownfn(S, V_ROOM, FNLAYOUT + (uintptr_t)layoutof(R, 0, R, LY_CCALLS)),
+       "no C calls checked", 0);
     J->mem[a + 3] = J->mem[a + 4] = V_NIL;
   }
   else if (IS("tr_mixm")) {

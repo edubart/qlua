@@ -631,8 +631,7 @@ T2_STENCIL(tr_true) {
 T2_STENCIL(name##_##d) {  \
   if (jit_unlikely(*(void *const *)JIT_U64(PC1) == NULL)) T2_GOTO(X1);  \
   if (jit_unlikely(T2_NOCI##d) && !JIT_MUTATED("t2.room.ci")) T2_GOTO(X1);  \
-  if (jit_unlikely((size_t)((char *)L->stack_last.p - (char *)base) <=  \
-                   (size_t)JIT_U32(B)) &&  \
+  if (jit_unlikely((char *)base + JIT_U32(B) >= (char *)L->stack_last.p) &&  \
       !JIT_MUTATED("t2.room.stack")) T2_GOTO(X1);  \
   more T2_NEXT(); }
 /* tr_roomc_<d>: and the C calls that 'd' metamethods count as */
@@ -645,13 +644,16 @@ TR_ROOM(1) TR_ROOM(2) TR_ROOM(3)
 #define T2_ROOM(d)  \
 T2_STENCIL(t2_room_##d) {  \
   if (jit_unlikely(T2_NOCI##d) && !JIT_MUTATED("t2.bi.ci")) T2_GOTO(X0);  \
-  if (jit_unlikely(getCcalls(L) + 1 >= LUAI_MAXCCALLS) &&  \
-      !JIT_MUTATED("t2.bi.ccalls")) T2_GOTO(X0);  /* (iterators) */  \
-  if (jit_unlikely((size_t)((char *)L->stack_last.p - (char *)base) <=  \
-                   (size_t)JIT_U32(A)) && !JIT_MUTATED("t2.bi.stack"))  \
+  if (jit_unlikely((char *)base + JIT_U32(A) >= (char *)L->stack_last.p) &&  \
+      !JIT_MUTATED("t2.bi.stack"))  \
     T2_GOTO(X0);  \
   T2_NEXT(); }
 T2_ROOM(1) T2_ROOM(2) T2_ROOM(3) T2_ROOM(4)
+/* an iterator may be called: it counts as a C call */
+T2_STENCIL(tr_ccalls) {
+  if (jit_unlikely(getCcalls(L) + 1 >= LUAI_MAXCCALLS) &&
+      !JIT_MUTATED("t2.bi.ccalls")) T2_GOTO(X0);
+  T2_NEXT(); }
 /* R[A] is a closure of the Proto PC0 (tr_chkfnu: the upvalue is) */
 #define T2_ISCL(v)	(ttisLclosure(v) &&  \
 	(uint64_t)(uintptr_t)clLvalue(v)->p == JIT_U64(PC0))

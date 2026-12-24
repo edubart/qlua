@@ -222,7 +222,8 @@ typedef struct Stub { Snap from; int node, poll, tpc, item, pop; } Stub;
    where 'key' has the C function 'cl' (with 'key2': or a table where that has
    it), or, if 'nc' is not 0, a closure whose upvalue 'nc' - 1 has such a table;
    with LY_TPL, a table copied from the template 'key' (JitTpl), not seen by any
-   other code yet; LY_INT: the integer 'key' > 0; LY_ROOM: see 'builtinroom' */
+   other code yet; LY_INT: the integer 'key' > 0; LY_ROOM: see 'builtinroom';
+   LY_CCALLS: a C function may be called from C, as TFORCALL does */
 typedef uint64_t Facts;
 #define MAXFACTS	64
 #define FACT(i)		((i) < MAXFACTS ? (Facts)1 << (i) : 0)
@@ -232,7 +233,8 @@ typedef uint64_t Facts;
 #define LY_TPL		8
 #define LY_CLASS	9
 #define LY_INT		10
-#define LY_ROOM		11	/* (and the next ones: + depth) */
+#define LY_CCALLS	11
+#define LY_ROOM		12	/* (and the next ones: + depth) */
 typedef struct Layout {
   uint32_t nc; int ty; const void *key, *key2; const LClosure *cl;
 } Layout;
@@ -3970,6 +3972,11 @@ static int lowipairs (TR *R, int pc) {
       !killslots(R, k, v + 1) || (s = memof(R, a + 1)) < 0 ||
       !opreg(R, &c, k, k)) return 0;
   if (c.ty != TY_INT) return fail(R, "index");
+  if (!hasfact(R, ROOM(R), t = layoutof(R, 0, R, LY_CCALLS))) {
+    if (R->mode == M_EMIT && !exititem(R, newitem(R, JIT_ST_tr_ccalls), w))
+      return 0;
+    newfact(R, ROOM(R), t);
+  }
   sk = R->cur[k]; sv = R->cur[v];  /* the loop ends: both are nil */
   R->cur[k] = R->cur[v] = 0;
   if (!branch(R, pc + 2, 0, &re)) return 0;
