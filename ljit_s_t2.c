@@ -708,7 +708,7 @@ typedef uint16_t __attribute__((may_alias)) tr_u16a;
   if (jit_unlikely(keyval(n).gc != (k)) && !JIT_MUTATED("t2.class.key"))  \
     T2_GOTO(X0);  \
   if (jit_unlikely(*(const tr_u16a *)(const void *)&(n)->u.tt_ !=  \
-      ((ctb(LUA_VSHRSTR) << 8) | ctb(vt))) && !JIT_MUTATED("t2.class.tag"))  \
+      ((ctb(LUA_VSHRSTR) << 8) | (vt))) && !JIT_MUTATED("t2.class.tag"))  \
     T2_GOTO(X0);
 /* the closure expected, of the Proto K (its address may be another's by now) */
 #define TR_ISM(v)	((uint64_t)(uintptr_t)gcvalue(v) == JIT_U64(PC1) &&  \
@@ -720,10 +720,10 @@ T2_STENCIL(nm) {  \
   GCObject *index = obj2gco(G(L)->tmname[TM_INDEX]);  \
   const Table *t = hvalue(JIT_vRA)->metatable;  \
   const Node *n;  \
-  TR_AT(n, t, A, K, index, LUA_VTABLE)  \
+  TR_AT(n, t, A, K, index, ctb(LUA_VTABLE))  \
   t = hvalue(gval(n));  \
   parent  \
-  TR_AT(n, t, BX, AX, key, LUA_VLCL)  \
+  TR_AT(n, t, BX, AX, key, ctb(LUA_VLCL))  \
   if (jit_unlikely(!TR_ISM(gval(n))) && !JIT_MUTATED("t2.class.method"))  \
     T2_GOTO(X0);  \
   T2_NEXT(); }
@@ -733,8 +733,34 @@ TR_LEADSTO(tr_leadsto2,
   if (jit_unlikely(n != NULL) && !JIT_MUTATED("t2.class.lacks")) T2_GOTO(X0);
   t = t->metatable;
   if (jit_unlikely(t == NULL) && !JIT_MUTATED("t2.class.nomt")) T2_GOTO(X0);
-  TR_AT(n, t, B, C, index, LUA_VTABLE)
+  TR_AT(n, t, B, C, index, ctb(LUA_VTABLE))
   t = hvalue(gval(n));)
+/* the same for strings, to the C function PC1 */
+T2_STENCIL(tr_strlib) {
+  const Table *t = G(L)->mt[LUA_TSTRING];
+  const Node *n;
+  if (jit_unlikely(t == NULL) && !JIT_MUTATED("t2.str.nomt")) T2_GOTO(X0);
+  TR_AT(n, t, A, K, obj2gco(G(L)->tmname[TM_INDEX]), ctb(LUA_VTABLE))
+  t = hvalue(gval(n));
+  TR_AT(n, t, BX, AX, (GCObject *)JIT_U64(PC0), LUA_VLCF)
+  if (jit_unlikely((uint64_t)(uintptr_t)fvalue(gval(n)) != JIT_U64(PC1)) &&
+      !JIT_MUTATED("t2.str.fn")) T2_GOTO(X0);
+  T2_NEXT(); }
+T2_STENCIL(tr_isstr) {
+  if (jit_unlikely(!ttisstring(JIT_vRA)) && !JIT_MUTATED("t2.str.type"))
+    T2_GOTO(X0);
+  T2_NEXT(); }
+/* Id = the byte of the string in slot RB at a position, if it has it */
+#define SBYTE(d,nm,i)  \
+T2_STENCIL(t2_sbyte_##d##_##nm) {  \
+  const TString *s = tsvalue(JIT_vRB);  \
+  lua_Integer p = (i);  \
+  size_t len = tsslen(s), k = (p >= 0) ? (size_t)p : len + (size_t)p + 1;  \
+  if (jit_unlikely(k - 1 >= len) && !JIT_MUTATED("t2.str.range")) T2_GOTO(X0);  \
+  I(d) = cast_uchar(getstr(s)[k - 1]); T2_NEXT(); }
+#define SBYTE_S(d,s)	SBYTE(d, s, I(s))
+#define SBYTE_D(x,d)  T2_IR(SBYTE_S, d) SBYTE(d, m, ivalue(JIT_vRA))
+T2_ID(SBYTE_D, x)
 T2_STENCIL(tr_leadsto) {
   GCObject *key = (GCObject *)JIT_U64(PC0);
   GCObject *index = obj2gco(G(L)->tmname[TM_INDEX]);
