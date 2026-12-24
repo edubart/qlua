@@ -761,6 +761,37 @@ T2_STENCIL(t2_sbyte_##d##_##nm) {  \
 #define SBYTE_S(d,s)	SBYTE(d, s, I(s))
 #define SBYTE_D(x,d)  T2_IR(SBYTE_S, d) SBYTE(d, m, ivalue(JIT_vRA))
 T2_ID(SBYTE_D, x)
+/* R[A] = the string of the character at position Is of the string in slot RB,
+   found where 'internshrstr' (lstring.c) would, without a step of the collector
+   that is due; also where the C function pushes it */
+#if defined(HARDMEMTESTS)
+#define SC_GCDUE(g)	(gcrunning(g) || (g)->GCdebt <= 0)
+#else
+#define SC_GCDUE(g)	((g)->GCdebt <= 0)
+#endif
+#define SCHAR(x,i)  \
+T2_STENCIL(tr_schar_##i) {  \
+  const TString *s = tsvalue(JIT_vRB);  \
+  global_State *g = G(L);  \
+  TString *c;  \
+  size_t k = (size_t)I(i);  /* (not one from the end) */  \
+  unsigned h = g->seed ^ 1u, b;  \
+  if (jit_unlikely(k - 1 >= tsslen(s)) && !JIT_MUTATED("t2.char.range"))  \
+    T2_GOTO(X0);  \
+  b = cast_uchar(getstr(s)[k - 1]);  \
+  h ^= (h << 5) + (h >> 2) + b;  \
+  for (c = g->strt.hash[lmod(h, g->strt.size)]; ; c = c->u.hnext) {  \
+    if (jit_unlikely(c == NULL)) T2_GOTO(X0);  \
+    /* (no mutation point for the first: the hashes of single characters  \
+       differ in their last 8 bits, and there are more than 128 lists) */  \
+    if (cast_uchar(getshrstr(c)[0]) == b &&  \
+        (c->shrlen == 1 || JIT_MUTATED("t2.char.len"))) break;  \
+  }  \
+  if (jit_unlikely(isdead(g, c)) && !JIT_MUTATED("t2.char.dead")) T2_GOTO(X0);  \
+  if (jit_unlikely(SC_GCDUE(g)) && !JIT_MUTATED("t2.char.gc")) T2_GOTO(X0);  \
+  setsvalue(L, JIT_vRA, c); setsvalue(L, JIT_vRA + 4, c);  \
+  T2_NEXT(); }
+T2_IS(SCHAR, x)
 T2_STENCIL(tr_leadsto) {
   GCObject *key = (GCObject *)JIT_U64(PC0);
   GCObject *index = obj2gco(G(L)->tmname[TM_INDEX]);

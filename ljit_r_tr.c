@@ -299,7 +299,7 @@ typedef struct Ctx {
 
 /* C functions with code in regions: 'builtins' */
 enum { MO_NONE, MO_FLOOR, MO_CEIL, MO_SQRT, MO_ABS, MO_MIN, MO_MAX, MO_ASSERT,
-       MO_BYTE, MO_EXP, NBUILTIN = MO_EXP + 9 };
+       MO_BYTE, MO_SUB, MO_EXP, NBUILTIN = MO_EXP + 9 };
 
 /* an array's value, and whether others there are of other classes */
 typedef struct TRSpec { TValue v; Table *mixed; } TRSpec;
@@ -576,6 +576,7 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
         if (m == MO_ASSERT) return specval(R, q, s + 1, depth + 1, ty);
         if (m == MO_FLOOR || m == MO_CEIL || m == MO_BYTE) { *ty = TY_INT; return NULL; }
         if (m == MO_SQRT || m >= MO_EXP) { *ty = TY_FLT; return NULL; }
+        if (m == MO_SUB) { *ty = TY_ANY; return NULL; }
         if (m != MO_NONE) {  /* (as its first operand) */
           int t2;
           v = specval(R, q, a, depth + 1, ty);
@@ -908,6 +909,7 @@ builtins[NBUILTIN] = {
   {'m', "sqrt", 1, 1, NULL}, {'m', "abs", 1, 1, NULL},
   {'m', "min", 2, 3, NULL}, {'m', "max", 2, 3, NULL},
   {'b', "assert", 1, 255, NULL}, {'s', "byte", 2, 2, NULL},
+  {'s', "sub", 3, 3, NULL},
   {'m', "exp", 1, 1, FN(exp)},  /* (not fmod: stock has GCC's inline code,
                                    which gives other NaNs than libm's) */
   {'m', "log", 1, 1, FN(log)}, {'m', "sin", 1, 1, FN(sin)},
@@ -916,16 +918,28 @@ builtins[NBUILTIN] = {
   {'m', "atan", 1, 1, FN(fatan)}, {'m', "atan", 2, 2, FN(atan2)}
 };
 
+/* does the call at 'pc' end in the arguments 'i, i'?  (Another value for the
+   first could only come over a jump) */
+static int ischar (TR *R, int pc) {
+  const Instruction *i = &R->code[pc];
+  int a = GETARG_A(*i);
+  return pc - CT(R, pc)->start >= 3 && GET_OPCODE(i[-1]) == OP_MOVE &&
+         GET_OPCODE(i[-2]) == OP_MOVE && GET_OPCODE(i[-3]) != OP_JMP &&
+         GETARG_A(i[-1]) == a + 3 && GETARG_A(i[-2]) == a + 2 &&
+         GETARG_B(i[-1]) == GETARG_B(i[-2]);
+}
+
 /* the one that 'pc' calls, or MO_NONE */
 static int builtin_ (TR *R, int pc, int depth) {
   Instruction i = R->code[pc];
   int st = PI(R, pc)->st, n = GETARG_B(i) - 1, ty, m;
   const TValue *v = NULL;
   lua_CFunction fn;
-  if (st == JIT_ST_CALL__ibyte)  /* (many things have a method 'byte') */
-    return (findfb(R, pc, GETARG_A(i) + 1, 4) == NULL &&
+  if (st == JIT_ST_CALL__ibyte || (st == JIT_ST_CALL__isub3 && ischar(R, pc)))
+    /* (many things have a method 'byte') */
+    return (findfb(R, pc, GETARG_A(i) + 1, 4) == NULL && GETARG_C(i) == 2 &&
             (v = specval(R, pc, GETARG_A(i) + 1, depth, &ty)) != NULL &&
-            ttisstring(v)) ? MO_BYTE : MO_NONE;
+            ttisstring(v)) ? (n == 2 ? MO_BYTE : MO_SUB) : MO_NONE;
   fn = luaJ_intr_cfn(st);
   if (fn == NULL && (v = specval(R, pc, GETARG_A(i), depth, &ty)) != NULL &&
       ttislcf(v)) fn = fvalue(v);
@@ -1135,7 +1149,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
       no = (R->open[pc] && !tmintr(R, pc) && !luaJ_mutated("t2.open.cold")) ? P_COLD : P_TM;
       if (m == MO_ASSERT && !R->open[pc]) return P_ASSERT;
       if (m == MO_NONE || m == MO_ASSERT) return no;
-      if (m == MO_BYTE)
+      if (m == MO_BYTE || m == MO_SUB)
         return type(R, pc, GETARG_A(i) + 2) == TY_INT ? P_MATH : no;
       xt = type(R, pc, GETARG_A(i) + 1);
       if ((m == MO_MIN || m == MO_MAX) && GETARG_B(i) == 3 && xt != TY_ANY &&
@@ -1311,7 +1325,9 @@ static int numuses (TR *R, int pc, int *u) {
     case P_FORLOOP: u[0] = a; u[1] = a + 2; u[2] = a + 1; return 3;
     case P_FORPREP: u[0] = a; u[1] = a + 1; return 2;
     case P_MATH:
-      if (builtin(R, pc, 0) == MO_BYTE) { u[0] = a + 2; return 1; }
+      n = builtin(R, pc, 0);
+      if (n == MO_BYTE || n == MO_SUB) { u[0] = a + 2; return 1; }
+      n = 0;
       while (++n < b) u[n - 1] = a + n;
       return b - 1;
     default: return 0;
@@ -3984,12 +4000,39 @@ static int lowdivfl (TR *R, int pc, Opnd *x, Opnd *y) {
   return fall(R, q + 1);
 }
 
+/* string.sub(s, i, i), a string of one character, when there is one */
+static int lowchar (TR *R, int pc) {
+  int a = GETARG_A(R->code[pc]), s, it;
+  Ref w;
+  Opnd o;
+  if (R->mode == M_MARK) R->gain += 4 * R->w;
+  if (srcof(R, a + 2) != srcof(R, a + 3)) return fail(R, "two positions");
+  if (a + 4 < R->nr && (!flush1(R, a + 4) || !killcopies(R, a + 4))) return 0;
+  if (!chkstr(R, a + 1, newexit(R, EX_GUARD, pc, pc, a + 1, 4)) ||
+      !opreg(R, &o, a + 2, a)) return 0;
+  w = newslow(R, pc, 0);
+  if (!chkcfn(R, a, R->fns[MO_SUB], w) ||
+      !builtinroom(R, pc, CALLTOP(R, pc), w) ||
+      (s = memof(R, a + 1)) < 0 || !defmem(R, a)) return 0;
+  if (a + 4 < R->nr) R->cur[a + 4] = 0;
+  if (R->mode == M_EMIT) {
+    if (o.mem && !iload(R, o.reg = 5, &o)) return 0;
+    it = slotitem(R, stidx("tr_schar_%d", o.reg), a);
+    if (!exititem(R, it, w)) return 0;
+    R->items[it].rb = (uint32_t)s * sizeof(StackValue);
+    if (R->open[pc] && !luaJ_mutated("t2.open.top") &&
+        slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
+  }
+  return fall(R, pc + 1);
+}
+
 static int lowmath (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), d, i, rt, s = 0;
   Ref w = ref(K_NEXT, 0);
   int m = builtin(R, pc, 0), n = GETARG_B(R->code[pc]) - 1;
   int top = a + 1 + n;  /* the slot where the C function pushes its result */
   Opnd o[3], *b = &o[0];
+  if (m == MO_SUB) return lowchar(R, pc);
   if (top < R->nr && (!flush1(R, top) || !killcopies(R, top))) return 0;
   if (m == MO_BYTE && !chkstr(R, a + 1, newexit(R, EX_GUARD, pc, pc, a + 1, 4)))
     return 0;
