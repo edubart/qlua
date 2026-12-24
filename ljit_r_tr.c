@@ -98,6 +98,7 @@ typedef int State;
 #define ST_CVT		(1 << 26)
 #define CVT		(TY_FLT | ST_REG | ST_CVT)
 #define ISCVT(x)	(((x) & CVT) == CVT)
+#define MTYPE(x)	(ISCVT(x) ? 0 : TYPE(x))  /* what its slot has */
 /* a float itself, not one made of an integer? */
 #define ISFLT(x)	(TYPE(x) == TY_FLT && (!ISCVT(x) || luaJ_mutated("t2.cvt.other")))
 /* the state of a slot: function 'SRC' of 'fnk', not in memory (always dirty) */
@@ -2217,8 +2218,7 @@ static int loaditem (TR *R, int s, int ty, int known, int reg) {
 /* (EMIT) the value of 'b', a slot or upvalue, into the memory of slot 'k' */
 static int copymem (TR *R, int k, int b) {
   Item *t;
-  if ((R->cur[b] & ST_REG) &&  /* (one made a float may be an integer there) */
-      (!ISCVT(R->cur[b]) || luaJ_mutated("t2.cvt.source")))
+  if ((R->cur[b] & ST_REG) && !ISCVT(R->cur[b]))  /* (that may be an integer) */
     return storeslot(R, TYPE(R->cur[b]), R->creg[b], k);
   if (!(t = item(R, b >= R->nr ? JIT_ST_tr_movup : JIT_ST_t2_movemem))) return 0;
   t->ra = SLOTS(k);
@@ -2249,7 +2249,7 @@ static int flush1 (TR *R, int s) {
   if (R->cur[s] & ST_COPY) return copymem(R, s, SRC(R->cur[s]));
   if (R->cur[s] & ST_SUM) {
     int b = SRC(R->cur[s]);
-    Item *t = put(R, (R->cur[b] & ST_REG) ? stidx("t2_sts_%d", R->creg[b])
+    Item *t = put(R, (R->cur[b] & ST_REG) && !ISCVT(R->cur[b]) ? stidx("t2_sts_%d", R->creg[b])
                                           : JIT_ST_t2_sts_m, s);
     if (t == NULL) return 0;
     t->rb = SLOTS(b);
@@ -2309,7 +2309,7 @@ static int settled (const State *s, int k) {
   int v = s[k];
   if (v & PENDING) {
     int f = s[SRC(v)];
-    return (f & ST_REG) ? (TYPE(f) | ST_REG | (v & ST_DIRTY))
+    return ISCVT(f) ? 0 : (f & ST_REG) ? (TYPE(f) | ST_REG | (v & ST_DIRTY))
                         : (v & ST_SUM) ? TY_INT : TYPE(f);
   }
   return v;
@@ -2317,7 +2317,7 @@ static int settled (const State *s, int k) {
 
 /* the state of 's', with the state 'v', without a register */
 static int noreg (TR *R, int s, int v) {
-  return s < R->nr ? (ISCVT(v) ? 0 : TYPE(v)) : ISARR(R, s) ? 0 : ST_OK;
+  return s < R->nr ? MTYPE(v) : ISARR(R, s) ? 0 : ST_OK;
 }
 
 /* the state at the start of 'N' of a slot that has the states 'v' on an
@@ -2780,7 +2780,7 @@ static int defmem (TR *R, int a) {
 
 /* does a pending copy 'f' go to a register on an edge to state 't'? */
 #define edgereg(R,f,t)	(((f) & PENDING) && ((t) & ST_REG) &&  \
-	((R)->cur[SRC(f)] & ST_REG) && TYPE((R)->cur[SRC(f)]) == TYPE(t))
+	((R)->cur[SRC(f)] & ST_REG) && MTYPE((R)->cur[SRC(f)]) == TYPE(t))
 
 /* is slot 's' the source of a pending copy in the state 'd'? */
 static int issource (TR *R, const State *d, int s) {
@@ -2854,7 +2854,7 @@ static int fixup (TR *R, int m, unsigned need) {
                         and all is emitted again.  (A copy keeps the type it
                         was planned with) */
         State *p = &R->insave[(size_t)m * (size_t)R->ns];
-        d[s] = (State)((t & ST_COPY) ? TYPE(p[SRC(t)]) : (t & ST_SUM) ? TY_INT : 0);
+        d[s] = (State)((t & ST_COPY) ? MTYPE(p[SRC(t)]) : (t & ST_SUM) ? TY_INT : 0);
         p[s] = d[s];
         R->weak = 1;
       }
