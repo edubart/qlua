@@ -42,10 +42,6 @@
 
 #include "ljit_emit.h"
 
-/* go on in compiled code at 'k' with the frame 'ci' */
-#define GOTO(k,ci)  \
-  { __attribute__((musttail)) return ((JitCont)(k))(L, ci, ci->func.p + 1); }
-
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmslow (lua_State *L, CallInfo *ci,
                                             StkId base, void *cont);
 
@@ -95,9 +91,11 @@ static void mmfinish (lua_State *L) {
 
 /* the same in compiled code */
 uintptr_t luaJ_h_mmpost (lua_State *L, CallInfo *ci, StkId base) {
+  JitCont k;
   UNUSED(base);
   mmfinish(L);
-  GOTO((char *)ci_func(ci)->p->jit_entry + ci->u2.nres, ci)
+  k = (JitCont)((char *)ci_func(ci)->p->jit_entry + ci->u2.nres);
+  __attribute__((musttail)) return k(L, ci, ci->func.p + 1);
 }
 
 /* a Lua function returned to 'ci', and compiled code does not go on: was it

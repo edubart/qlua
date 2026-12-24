@@ -1,13 +1,10 @@
 /*
 ** $Id: ljit_r_load.c $
-** Copy-and-patch JIT: LOAD family selector and helpers (normal ABI)
+** Copy-and-patch JIT: LOAD family helpers (normal ABI)
 ** See Copyright Notice in lua.h
 **
-** Owns: LOADKX (AX), LFALSESKIP (SKIP), GETUPVAL, SETUPVAL
-** (barrier), CLOSURE (objbarrier, checkGC with top=ra+1), CLOSE
-** (re-executed), TBC, NOT, ERRNNIL, CONCAT (helper, top discipline).
-** MOVE, LOADI, LOADF, LOADK, LOADFALSE, LOADTRUE and LOADNIL are already
-** done (ljit_s_load.c).
+** Of the opcodes of ljit_s_load.c these have a helper: CLOSURE, CONCAT,
+** CLOSE, TBC and ERRNNIL.
 */
 
 #define ljit_r_load_c
@@ -32,7 +29,6 @@
 #include "lvm.h"
 
 #include "ljit_emit.h"
-#include "ljit_stencils.h"
 
 
 /* prototypes of the helpers declared in ljit_s_load.c */

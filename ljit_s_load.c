@@ -3,14 +3,12 @@
 ** Copy-and-patch JIT: LOAD family stencils
 ** See Copyright Notice in lua.h
 **
-** Owns: LOADKX (AX), LFALSESKIP (SKIP), GETUPVAL, SETUPVAL
-** (barrier), CLOSURE (objbarrier, checkGC with top=ra+1), CLOSE
-** (re-executed), TBC, NOT, ERRNNIL, CONCAT (helper, top discipline).
-** MOVE, LOADI, LOADF, LOADK, LOADFALSE, LOADTRUE and LOADNIL are already
-** done (below).
-** Every opcode without a stencil here compiles to the per-pc exit stub.
-** Helpers and the selector live in ljit_r_load.c.  See the family
-** author guide at the top of ljit_stencil.h.
+** Owns: MOVE, LOADI, LOADF, LOADK, LOADKX (AX), LOADFALSE, LOADTRUE,
+** LFALSESKIP (SKIP), LOADNIL, GETUPVAL, SETUPVAL (barrier), CLOSURE
+** (objbarrier, checkGC with top=ra+1), CLOSE (re-executed), TBC, NOT,
+** ERRNNIL, CONCAT (helper, top discipline).
+** Helpers live in ljit_r_load.c; the family has no variants (no
+** selector).  See the family author guide at the top of ljit_stencil.h.
 */
 
 #define ljit_s_load_c

@@ -199,8 +199,8 @@ uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
 ** 'b' is the number of arguments + 1; 'ck' is C | k << 8 (six
 ** arguments at most: GCC passes no more in registers).  A Lua callee
 ** (its frame replaced 'ci') continues at its prologue (or the driver
-** runs it: J_CALL); after a C function the caller is finished and control goes back to its
-** caller, as JIT_RETURNTO does.
+** runs it: J_CALL); after a C function the caller is finished and control
+** goes back to its caller, as JIT_RETURNTO does.
 */
 uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci, StkId base, StkId ra,
                            int b, int ck) {
@@ -308,17 +308,13 @@ int luaJ_select_call (JitCtx *J, int pc) {
       int st = luaJ_select_intr(J, pc);  /* library intrinsics */
       J->pcinfo[pc].post = JIT_ST_CALL__post;
       if (st != JIT_ST_NONE) return st;
-      return (getarg(i, POS_B, SIZE_B) == 0) ? JIT_ST_CALL__b0 : JIT_ST_CALL;
+      return (GETARG_B(i) == 0) ? JIT_ST_CALL__b0 : JIT_ST_CALL;
     }
-    case OP_VARARGPREP: case OP_VARARG:
-      if (GET_OPCODE(i) == OP_VARARG)  /* no vararg table? */
-        return (getarg(i, POS_k, 1) == 0) ? JIT_ST_VARARG__hid : JIT_ST_NONE;
-      /* hidden varargs (no vararg table)? */
+    case OP_VARARGPREP:  /* (hid: hidden varargs, no vararg table) */
       return (J->p->flag & PF_VATAB) ? JIT_ST_NONE : JIT_ST_VARARGPREP__hid;
-    case OP_TAILCALL: {
-      int b = getarg(i, POS_B, SIZE_B);
-      return (b == 0) ? JIT_ST_TAILCALL__b0 : JIT_ST_TAILCALL;
-    }
+    case OP_VARARG: return GETARG_k(i) ? JIT_ST_NONE : JIT_ST_VARARG__hid;
+    case OP_TAILCALL:
+      return (GETARG_B(i) == 0) ? JIT_ST_TAILCALL__b0 : JIT_ST_TAILCALL;
     default:
       return JIT_ST_NONE;
   }

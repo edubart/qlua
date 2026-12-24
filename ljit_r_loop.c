@@ -1,11 +1,7 @@
 /*
 ** $Id: ljit_r_loop.c $
-** Copy-and-patch JIT: LOOP family selector and helpers (normal ABI)
+** Copy-and-patch JIT: LOOP family helper (normal ABI): FORPREP
 ** See Copyright Notice in lua.h
-**
-** Owns: FORPREP (TARGET = loop exit), FORLOOP (TARGET = back-edge,
-** trap poll), TFORPREP (TARGET = the TFORCALL), TFORCALL (luaD_call via
-** ccall), TFORLOOP (TARGET = back-edge).
 */
 
 #define ljit_r_loop_c
@@ -25,7 +21,6 @@
 #include "lvm.h"
 
 #include "ljit_emit.h"
-#include "ljit_stencils.h"
 
 
 LUAJ_HELPER int luaJ_h_forprep (lua_State *L, StkId ra) LUAJ_COLD;

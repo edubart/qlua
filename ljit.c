@@ -1113,7 +1113,7 @@ void luaJ_interp (lua_State *L, CallInfo *ci) {
 
 
 /*
-** Tier-2 emitter support (ljit_r_t2.c): stencils, code blocks in the
+** Tier-2 emitter support (ljit_r_tr.c): stencils, code blocks in the
 ** arena (RW until sealed) and relocation patching.
 */
 const JitStencil *luaJ_stencil (int st) {

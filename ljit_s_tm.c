@@ -1,7 +1,7 @@
 /*
 ** $Id: ljit_s_tm.c $
-** Copy-and-patch JIT: register-preserving copies of the tier-1 stencils
-** (total regions, ljit_r_tr.c) and typed field access
+** Copy-and-patch JIT, tier 2: register-preserving copies of the tier-1
+** stencils (ljit_r_tr.c), and access to upvalues, arrays and fields
 ** See Copyright Notice in lua.h
 **
 ** The tier-1 families are compiled a second time with the tier-2
@@ -306,9 +306,9 @@ EACHI(IPNEXT)
 ** layout or type is the slow path.
 */
 #define BK_NODE(h)	((Node *)((char *)(h)->node + JIT_U32(B)))
-#define BK_OK(h,n)  \
-  Node *n = BK_NODE(h);  \
-  if (jit_likely((h)->lsizenode == JIT_U32(C)) || JIT_MUTATED("t2.bk.size"))
+#define BK_SIZE(h)  \
+  (jit_likely((h)->lsizenode == JIT_U32(C)) || JIT_MUTATED("t2.bk.size"))
+#define BK_OK(h,n)	Node *n = BK_NODE(h); if (BK_SIZE(h))
 #define BK_KEY(n)	(keyval(n).gc == (GCObject *)JIT_U64(PC0) ||  \
 			 JIT_MUTATED("t2.bk.key"))
 #define BK_TAG(n,tagv,rw)	(T_KVTAGS(n) == TM_KVR(tagv) ||  \
@@ -328,8 +328,7 @@ EACHI(IPNEXT)
 #define BKC(ty,t,tagv)  \
 JIT_STENCIL(bkc##ty##_##t) {  \
   Table *h = PH(t);  \
-  if (jit_likely(h->lsizenode == JIT_U32(C)) || JIT_MUTATED("t2.bk.size"))  \
-    BKTK(h, tagv, #ty, )  \
+  if (BK_SIZE(h)) BKTK(h, tagv, #ty, )  \
   JIT_GOTO(X0); }  \
 JIT_STENCIL(bkk##ty##_##t) {  \
   BKTK(PH(t), tagv, #ty, )  \
@@ -338,7 +337,7 @@ JIT_STENCIL(bkk##ty##_##t) {  \
 #define BLF(t)  \
 JIT_STENCIL(blcf_7_##t) {  \
   Table *h = PH(t);  \
-  if (jit_likely(h->lsizenode == JIT_U32(C)) || JIT_MUTATED("t2.bk.size"))  \
+  if (BK_SIZE(h))  \
     BKTK(h, LUA_VNUMFLT, "f", F(7) = fltvalue(gval(BK_AT(p_))))  \
   JIT_GOTO(X0); }  \
 JIT_STENCIL(blkf_7_##t) {  \

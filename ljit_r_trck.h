@@ -19,8 +19,7 @@
 #include "lopnames.h"
 
 /* value numbers: bit 0: converted to float; bit 1: an integer constant, or
-   converted to integer;
-   bit 63: with the sign changed */
+   converted to integer; bit 63: with the sign changed */
 typedef uint64_t Val;
 #define V_JUNK	0
 #define V_NIL	8
@@ -461,7 +460,8 @@ static uintptr_t ckmethod (Ck *K, const Item *t) {
                      : 0, gcvalue(k), NULL, LY_METHOD,
                      (const LClosure *)(uintptr_t)t->pc1);
 }
-/* forget the items of loop 'l', or of all (-1) */
+/* forget the items of loop 'l', or of all (-1); or those known to have a value
+   (-2) */
 static void cknoitems (Ck *K, CkSt *S, int l) {
   int i;
   for (i = 0; i < S->nf; i++) {
@@ -574,7 +574,6 @@ static uintptr_t ckglob (Ck *K, const Item *t) {
 }
 
 /* a copy of a tier-1 stencil: operands and results in the slots */
-
 static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
   Instruction i = K->R->code[K->pc];
   OpCode op = GET_OPCODE(i);

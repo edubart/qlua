@@ -291,8 +291,7 @@ void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh, unsigned na) {
     return;
   }
   if (na > 0) {
-    Value *a = cast(Value *, luaM_malloc_(L,
-                      na * (sizeof(Value) + 1) + sizeof(unsigned), 0));
+    Value *a = cast(Value *, luaM_malloc_(L, ARRBYTES(na), 0));
     t->array = a + na;  /* between values and tags */
     *lenhint(t) = na / 2u;
     memset(getArrTag(t, 0), LUA_VEMPTY, na);

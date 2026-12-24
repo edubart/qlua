@@ -234,7 +234,7 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 
 
 /*
-** Values of holes; the backend (ljit_x86_64.h, ljit_arm64.h) defines:
+** Values of holes; the backend (ljit_<machine>.h) defines:
 **   JIT_U32(h)     a value in [0, 2^31)
 **   JIT_S32(h)     any int32, sign-extended
 **   JIT_U64(h)     an address (PC0, PC1, T2REF, CFN)

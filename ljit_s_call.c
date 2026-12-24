@@ -52,23 +52,16 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_rethook (lua_State *L, CallInfo *ci,
 
 
 /*
-** Continue in the caller after the frame 'ci' returned (luaD_poscall
-** done, L->ci already the caller): label 'ret' of lvm.c.
+** Continue in the caller 'pci' after the frame 'ci', with callstatus 'cs',
+** returned (luaD_poscall done, L->ci already the caller): label 'ret' of
+** lvm.c.  'res1' is the result slot + 1, which POST takes.
 */
-#define JIT_RETURNTO()  JIT_RETURNTO_(ci->callstatus, ci->previous)
-
-/* the same with 'ci->callstatus' and 'ci->previous' already loaded */
-/* POST takes the result slot + 1: 'func' + 1 of the frame that returned
-   ('ci', luaD_poscall done: its results start at ci->func) */
-#define RET_SETBASE(pci)	(base = ci->func.p + 1, ci = (pci))
-/* the same in RETURN0/RETURN1 (no vararg frame: base - 1 is 'func', I4) */
-#define RET_SETBASE01(pci)	(ci = (pci))
-#define JIT_RETURNTO_(cs,pci)	JIT_RETURNTO_X(cs, pci, RET_SETBASE)
-#define JIT_RETURNTO_X(cs,pci,setbase)  \
+#define JIT_RETURNTO(cs,pci,res1)  \
   { void *r_;  \
     if ((cs) & CIST_FRESH)  \
       JIT_EXIT(J_DONE);  /* end of this driver's frame */  \
-    setbase(pci);  \
+    base = (res1);  \
+    ci = (pci);  \
     r_ = ci->u.l.jitret;  \
     if (jit_likely(r_ != NULL))  \
       JIT_JUMP(r_);  /* compiled caller: right after its CALL */  \
@@ -246,7 +239,7 @@ JIT_STENCIL(RETURN) {
   if (jit_unlikely(L->hookmask) &&  /* hook ran in luaD_poscall, or set */
       !JIT_MUTATED("t1.ret.closehook"))  /* by a __close (call_tail_hook) */
     RET_HOOKED();
-  JIT_RETURNTO();
+  JIT_RETURNTO(ci->callstatus, ci->previous, ci->func.p + 1);
 }
 
 
@@ -263,7 +256,7 @@ JIT_STENCIL(RETURN0) {
   L->top.p = base - 1;
   for (; jit_unlikely(nres > 0); nres--)
     setnilvalue(s2v(L->top.p++));  /* all results are nil */
-  JIT_RETURNTO_X(cs, pci, RET_SETBASE01);
+  JIT_RETURNTO(cs, pci, base);
 }
 
 
@@ -302,7 +295,7 @@ JIT_STENCIL(RETURN1) {
       setnilvalue(s2v(t++));  /* complete missing results (or MULTRET) */
     L->top.p = t;
   }
-  JIT_RETURNTO_X(cs, pci, RET_SETBASE01);
+  JIT_RETURNTO(cs, pci, base);
 }
 
 

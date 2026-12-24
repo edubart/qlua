@@ -1,17 +1,16 @@
 /*
 ** $Id: ljit_s_t2.c $
-** Copy-and-patch JIT: tier-2 stencils (register-cached numeric loops)
+** Copy-and-patch JIT: tier-2 stencils (operations on registers, calls and
+** guards of regions)
 ** See Copyright Notice in lua.h
 **
-** Tier-2 stencils pass a register file along the chain as extra
-** arguments (JIT_PN): integers I0..I2 and floats F0..F7; I3/I4 are global
-** register variables, callee-saved for the C helpers, or arguments too (the
-** backend's header says which registers they are).  The emitter allocates
-** I0..I4 and F0..F6.  Its scratch registers are F7, live only within one
-** instruction, and I5, the same, but that calls of C functions destroy it
-** (t2_fcall, tm_ipnext).  L, ci and base stay in their registers, so a tier-2 stencil can
-** tail-call any tier-1 code (the extra registers are then dead) and a
-** tier-1 stencil can jump to a region entry (which loads the registers).
+** Tier-2 stencils pass the registers I0..I5 and F0..F7 along the chain
+** (ljit_t2regs.h).  The emitter allocates I0..I4 and F0..F6.  Its scratch
+** registers are F7, live only within one instruction, and I5, the same, but
+** that calls of C functions destroy it (t2_fcall, tm_ipnext).  L, ci and base
+** stay in their registers, so a tier-2 stencil can tail-call any tier-1 code
+** (the extra registers are then dead) and a tier-1 stencil can jump to a
+** region entry (which loads the registers).
 **
 ** Names (the region compiler, ljit_r_tr.c, builds them with 'stidx'):
 **   t2_fop_<op>_<d>_<s|k>  Fd = Fd op Fs   op: add sub mul div
@@ -31,9 +30,9 @@
 **   t2_ld<t>_<d>  guard the tag of slot RA and load (X0 fails); t2_lm<t>_<d>
 **     load unchecked; t2_st<t>_<d> store; t2_smi_5 only the value, the tag
 **     being there; t2_sts_<i|m> store the sum of an integer (m: slot RB) and
-**     KO; t2_chk<t> only guard.  <t>: f, i,
-**     or t: a table, its pointer in an integer register (type TAB of
-**     ljit_r_tr.c), while the slot may be out of date
+**     KO; t2_chk<t> only guard.  <t>: f, i, or t: a table, its pointer in an
+**     integer register (type TAB of ljit_r_tr.c), while the slot may be out
+**     of date
 **   tm_* (ljit_s_tm.c): tier 1's stencils and table accesses, registers kept
 **   tr_*: calls and guards of regions
 ** Tier-1 ABI: t2_probe (back-edges and prologues that enter regions).
@@ -718,31 +717,24 @@ T2_STENCIL(tr_nil) { setnilvalue(JIT_vRA); T2_NEXT(); }
 
 LUAJ_HELPER void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r)
                                   LUAJ_COLD;
-/* enter the region of T2REF, or continue at TARGET (the generic head) */
-#define T2_ENTER() {  \
-  JitT2Ref *r_ = (JitT2Ref *)JIT_U64(T2REF);  \
-  void *e_ = r_->entry;  \
-  if (jit_likely(e_ != NULL)) JIT_JUMP(e_);  \
-  if (r_->state == T2S_NEW) {  \
-    e_ = luaJ_h_t2enter(L, ci, r_);  \
-    if (e_ != NULL) JIT_JUMP(e_);  \
-  }  \
-  JIT_GOTO(TARGET); }
-
-
 /* out-of-line probe of a region candidate: the TARGET holes of its
    tier-1 back-edge (JMP__back, FORLOOP, ...: after their trap poll) come
-   here until the loop is rejected for good (luaJ_t2_unprobe) */
+   here until the loop is rejected for good (luaJ_t2_unprobe).  Enter the
+   region of T2REF, or continue at TARGET (the generic head) */
 JIT_STENCIL(t2_probe) {
-  T2_ENTER();
+  JitT2Ref *r = (JitT2Ref *)JIT_U64(T2REF);
+  void *e = r->entry;
+  if (jit_likely(e != NULL)) JIT_JUMP(e);
+  if (r->state == T2S_NEW) {
+    e = luaJ_h_t2enter(L, ci, r);
+    if (e != NULL) JIT_JUMP(e);
+  }
+  JIT_GOTO(TARGET);
 }
 
-
-/* }====================================================== */
-
-/* total regions (ljit_r_tr.c): a type guard failed (PC1: its TRGuard); all
-   registers are already in their slots: on in the version made for it, if
-   there is one (or is now), else in tier 1 */
+/* a type guard failed (PC1: its TRGuard, ljit_r_tr.c); all registers are
+   already in their slots: on in the version made for it, if there is one (or
+   is now), else in tier 1 */
 struct TRGuard;
 LUAJ_HELPER void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci,
                                   struct TRGuard *g);
@@ -782,3 +774,5 @@ JIT_STENCIL(tr_pop) {
   base = (StkId)((char *)base - JIT_U32(RB));
   JIT_NEXT();
 }
+
+/* }====================================================== */

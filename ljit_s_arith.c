@@ -9,7 +9,6 @@
 ** savedpc = PC1 of the MMBIN); UNM, BNOT.  Emitter rule for the binary
 ** ops followed by MMBIN*: CONT = SKIP = pc+2 (fast path), TARGET = pc+1
 ** (the out-of-line MMBIN* stencil, slow path).
-** Every opcode without a stencil here compiles to the per-pc exit stub.
 ** Helpers live in ljit_r_arith.c; the family has no variants (no
 ** selector).  See the family author guide at the top of ljit_stencil.h.
 **

@@ -24,7 +24,6 @@
 #include "lstate.h"
 
 #include "ljit_emit.h"
-#include "ljit_stencils.h"
 #include "ljit_t2.h"
 
 
