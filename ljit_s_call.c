@@ -198,49 +198,34 @@ JIT_STENCIL(TAILCALL__b0) {
 ** no variable arguments ('func' and 'base' stay): the usual cases.  The
 ** prologue completes missing arguments, as after a CALL.
 */
-#define TAILCALLN(n)  \
-JIT_STENCIL(TAILCALL__##n) {  \
-  StkId ra = JIT_RA, func = base - 1;  \
+#define TAILCALLN(name,atop,n,mut,ntop,move)  \
+JIT_STENCIL(TAILCALL__##name) {  \
+  StkId ra = JIT_RA, func = base - 1, top = L->top.p; (void)top;  \
   if (JIT_CALLSOK && jit_likely(ttisLclosure(s2v(ra)))) {  \
     Proto *p = clLvalue(s2v(ra))->p;  \
     void *entry = p->jit_entry;  \
     if (jit_likely(entry != NULL &&  \
-                   (ra + n + p->maxstacksize < L->stack_last.p ||  \
-                    JIT_MUTATED("t1.tailn.stack")))) {  \
-      setobjs2s(L, func, ra);  \
-      if (n > 1) setobjs2s(L, func + 1, ra + 1);  \
-      if (n > 2) setobjs2s(L, func + 2, ra + 2);  \
-      if (n > 3) setobjs2s(L, func + 3, ra + 3);  \
+                   (atop + p->maxstacksize < L->stack_last.p ||  \
+                    JIT_MUTATED(mut)))) {  \
+      move  \
       ci->top.p = base + p->maxstacksize;  \
       ci->callstatus = (ci->callstatus & ~MAX_CCMT) | CIST_TAIL;  \
-      L->top.p = func + n;  \
+      L->top.p = ntop;  \
       JIT_JUMP(entry);  \
     }  \
   }  \
-  L->top.p = ra + n;  \
+  L->top.p = atop;  \
   JIT_SAVEPC();  \
-  JIT_TAILHELPER(luaJ_h_tailslow)(L, ci, base, ra, n, 0); }
+  JIT_TAILHELPER(luaJ_h_tailslow)(L, ci, base, ra, (int)(n), 0); }
 
-TAILCALLN(1) TAILCALLN(2) TAILCALLN(3) TAILCALLN(4)
-
+#define TMOVE(n,i)	if (n > i) setobjs2s(L, func + i, ra + i);
+#define TAILCALLB(n)  \
+  TAILCALLN(n, ra + n, n, "t1.tailn.stack", func + n,  \
+    TMOVE(n, 0) TMOVE(n, 1) TMOVE(n, 2) TMOVE(n, 3))
+TAILCALLB(1) TAILCALLB(2) TAILCALLB(3) TAILCALLB(4)
 /* and with the arguments up to L->top */
-JIT_STENCIL(TAILCALL__v) {
-  StkId ra = JIT_RA, func = base - 1, top = L->top.p;
-  if (JIT_CALLSOK && jit_likely(ttisLclosure(s2v(ra)))) {
-    Proto *p = clLvalue(s2v(ra))->p;
-    void *entry = p->jit_entry;
-    if (jit_likely(entry != NULL &&
-                   (top + p->maxstacksize < L->stack_last.p ||
-                    JIT_MUTATED("t1.tailv.stack")))) {
-      do { setobjs2s(L, func, ra); func++; ra++; } while (ra < top);
-      ci->top.p = base + p->maxstacksize;
-      ci->callstatus = (ci->callstatus & ~MAX_CCMT) | CIST_TAIL;
-      L->top.p = func;
-      JIT_JUMP(entry);
-    }
-  }
-  JIT_SAVEPC();
-  JIT_TAILHELPER(luaJ_h_tailslow)(L, ci, base, ra, (int)(top - ra), 0); }
+TAILCALLN(v, top, top - ra, "t1.tailv.stack", func,
+  do { setobjs2s(L, func, ra); func++; ra++; } while (ra < top);)
 
 
 /*
