@@ -96,7 +96,7 @@ getmetatable("").__index = string
 -- names and metatables whose places in that table are the same: many of both
 -- (points t2.method.mt and t2.method.key)
 do
-  local NAMES, CLASSES = 100, 80
+  local NAMES, CLASSES = 60, 200
   local names, t, src = {}, {}, {"local t = ... local s = 0 for i = 1, #t do local o = t[i] "}
   for i = 1, NAMES do
     names[i] = "a_name_that_takes_some_memory_" .. i

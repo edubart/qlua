@@ -495,12 +495,13 @@ JIT_STENCIL(pnext) {
 /* (the value's tag 'tg', loaded once) */
 #define BK_NONNIL(tg,rw)  \
   (jit_likely(novariant(tg) != LUA_TNIL) || JIT_MUTATED("t2.bk." rw "nil"))
-/* may this value be replaced?  Not nil, nor a function, which may be a method
-   ('T_OVER'; '__index' never comes here: 'kind', ljit_r_tr.c) */
-#define BK_OVER(tg,rw)  \
+/* may this value in 'h' be replaced?  Not nil, nor a function in a watched table,
+   which may be a method ('T_OVER'; '__index' never comes here: 'kind',
+   ljit_r_tr.c) */
+#define BK_OVER(h,tg,rw)  \
   (T_PLAIN(tg, 0) ||  \
    (novariant(tg) == LUA_TNIL ? JIT_MUTATED("t2.bk." rw "nil") :  \
-                                JIT_MUTATED("t2.bk." rw "fn")))
+     !(t_cold(h)->flags & WATCHED) || JIT_MUTATED("t2.bk." rw "fn")))
 /* check type and key of the node, then 'more'.  (The 'asm': or GCC computes the
    node's address, instead of three uses with the offset in them) */
 #define BK_AT(p)	((Node *)((p) + JIT_U32(B)))
@@ -565,7 +566,7 @@ JIT_STENCIL(nm##_##d##_##t) {  \
   BK_ANYH(how, h, BK_NONNIL(tg_, "get"), Value v_ = gval(BK_AT(p_))->value_;  \
                    (res)->value_ = v_; settt_(res, tg_); JIT_NEXT())
 #define BK_SET(how,h,rc)  \
-  BK_ANYH(how, h, BK_OVER(tg_, "set"),  \
+  BK_ANYH(how, h, BK_OVER(h, tg_, "set"),  \
                    lu_byte vt_ = rawtt(rc); Value vv_ = (rc)->value_;  \
                    gval(BK_AT(p_))->value_ = vv_;  \
                    jit_setkvtags(gval(BK_AT(p_)), vt_); T_BARRIERNEXT(h, vt_, vv_))
@@ -579,7 +580,7 @@ JIT_STENCIL(ygetn_7_##t) {  \
 #define BKPUT(nm,t,ASSIGN,tag)  \
 JIT_STENCIL(nm##_##t) {  \
   Table *h = PH(t);  \
-  BK_ANYH(HOW_b, h, BK_OVER(tg_, "set"), gval(BK_AT(p_))->value_.ASSIGN;  \
+  BK_ANYH(HOW_b, h, BK_OVER(h, tg_, "set"), gval(BK_AT(p_))->value_.ASSIGN;  \
                    settt_(gval(BK_AT(p_)), tag); JIT_NEXT())  \
   JIT_GOTO(X0); }
 #define BKPUTF(t,d)	BKPUT(ysetf_##d, t, n = F(d), LUA_VNUMFLT)
@@ -827,7 +828,7 @@ JIT_STENCIL(nm##_##t) {  \
   JIT_GOTO(X0); }
 #define FG_ANY	(keyisshrstr(n) && BK_NONNIL(rawtt(gval(n)), "g"))
 #define FG_TYPE(tagv)	BK_TAG(n, tagv, "g")
-#define FG_OVER	(keyisshrstr(n) && BK_OVER(rawtt(gval(n)), "gset"))
+#define FG_OVER	(keyisshrstr(n) && BK_OVER(h, rawtt(gval(n)), "gset"))
 #define FG_SET(tag,ASSIGN)	{ TValue *v = gval(n); ASSIGN; settt_(v, tag); }
 #define FGI(t,d)  \
   FG(fseti_##d, t, T_CACHE1, FG_OVER, FG_SET(LUA_VNUMINT, v->value_.i = I(d)))  \
