@@ -1167,6 +1167,11 @@ static int tmst (TR *R, int pc) {
   if (op == OP_SETLIST && GETARG_vB(R->code[pc]) == 0) return -1;
   return stidx("tm_%s", luaJ_stencilname(CST(R, pc)));
 }
+/* does this one of a call change items? */
+static int setsitem (int st) {
+  return st == JIT_ST_tm_CALL__tinsert || st == JIT_ST_tm_CALL__tremove ||
+         st == JIT_ST_tm_CALL__tremove0;
+}
 /* does it have one for the library function called at 'pc'? */
 static int tmintr (TR *R, int pc) {
   return luaJ_intr_cfn(CST(R, pc)) != NULL && tmst(R, pc) >= 0;
@@ -2727,8 +2732,19 @@ static void giveto (TR *R, int m) {
   }
   if (GET_OPCODE(R->code[pc]) == OP_TFORCALL)
     lo = tgt(R, end = pc + 1, JIT_HOLE_TARGET);
-  for (s = 0; s < ROOM(R); s++) {
-    for (f = ISKEPT(R, s) ? 0 : R->facts[s] & ~R->nodes[m].facts[s]; f; f &= f - 1) {
+  for (s = 0; s < R->nr + R->p->sizeupvalues; s++) {
+    if (ISKEPT(R, s) || (f = R->facts[s] & ~R->nodes[m].facts[s]) == 0) continue;
+    for (; first; first = 0) {
+      memset(wr, 0, sizeof(wr));
+      for (p = R->h; p < R->vn; p++) {
+        int o = inr(R, p) ? outerpc(R, p) : -1;
+        if (o < lo || o > end) continue;
+        wrslots(R, p, &w0, &w1);
+        for (; w0 < w1 && w0 < 256; w0++) wr[w0 & 255] = 1;
+      }
+    }
+    if (s < R->nr && (s > 255 || wr[s])) continue;
+    for (; f; f &= f - 1) {
       int i = __builtin_ctzll(f);
       const Layout *y = &R->layout[i];
       const Table *mt = NULL;
@@ -3478,8 +3494,7 @@ static int memop (TR *R, int pc) {
   if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK))) R->cur[v] = ST_OK;
   for (s = lo; s < hi && s < R->nr; s++) R->cur[s] = 0;
   if (op == OP_SETUPVAL) forgetupv(R);
-  if (op == OP_CALL && (st == JIT_ST_tm_CALL__tinsert ||
-       st == JIT_ST_tm_CALL__tremove || st == JIT_ST_tm_CALL__tremove0) &&
+  if (op == OP_CALL && setsitem(st) &&
       !luaJ_mutated("t2.tab.items")) {  /* another item, or none */
     noitems(R, -1); forget(R, R->itemf);
     if (R->cend) R->cur[CARRY(R)] = R->cur[CARRY(R) + 1] = 0;
@@ -3949,6 +3964,7 @@ static int unkept (TR *R, const Kept *v) {
         if (v->key == fieldkey(CT(R, pc)->p, i) &&
             !luaJ_mutated("t2.keep.field")) return 1;
         break;
+      case OP_CALL: if (!R->inl[pc] && setsitem(tmst(R, pc))) return 1; break;
       default: break;
     }
   }
