@@ -298,7 +298,7 @@ static int vlosers (TR *R) {
     }
   }
   if (any) for (k = 0; k < R->nv; k++) R->vo[k].gain = R->vo[k].loss = 0;
-  if (!left) { R->nv = 0; R->nr = R->nf; }
+  if (!left) { R->nv = 0; if (any) R->nr = R->nf + R->nroom; }
   return any;
 }
 
