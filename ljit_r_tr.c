@@ -4983,8 +4983,7 @@ static int lowassert (TR *R, int pc) {
 }
 
 /* x / y of integers and the call of math.floor two instructions later (see
-   'fusediv').  The slot of the quotient, which nothing reads, gets the result
-   as the one above it does: what was there may be an object */
+   'fusediv').  Nothing reads the slot of the quotient */
 static int lowdivfl (TR *R, int pc, Opnd *x, Opnd *y) {
   int q = pc + 2, a = GETARG_A(R->code[q]), s, it, d;
   Ref w;
@@ -5003,8 +5002,7 @@ static int lowdivfl (TR *R, int pc, Opnd *x, Opnd *y) {
     it = R->nitems;
     if (!iarith(R, "fdiv", 0, d, x, y)) return 0;
     for (; it < R->nitems; it++) R->items[it].x0 = w;
-    if (!stdef(R, a, TY_INT, d) || !storeslot(R, TY_INT, d, a + 1) ||
-        !storeslot(R, TY_INT, d, a + 2) ||
+    if (!stdef(R, a, TY_INT, d) ||
         (R->open[q] && slotitem(R, JIT_ST_tr_settop, a + 1) < 0)) return 0;
   }
   return fall(R, q + 1);
@@ -5017,14 +5015,12 @@ static int lowchar (TR *R, int pc) {
   Opnd o;
   if (R->mode == M_MARK) R->gain += 4 * R->w;
   if (srcof(R, a + 2) != srcof(R, a + 3)) return fail(R, "two positions");
-  if (a + 4 < R->nr && (!flush1(R, a + 4) || !killcopies(R, a + 4))) return 0;
   if (!chkstr(R, a + 1, newexit(R, EX_GUARD, pc, pc, a + 1, 4)) ||
       !opreg(R, &o, a + 2, a)) return 0;
   w = newslow(R, pc, 0);
   if (!chkcfn(R, a, R->fns[MO_SUB], w) ||
       !builtinroom(R, pc, CALLTOP(R, pc)) ||
       (s = memof(R, a + 1)) < 0 || !defmem(R, a)) return 0;
-  if (a + 4 < R->nr) R->cur[a + 4] = 0;
   if (R->mode == M_EMIT) {
     if (o.mem && !iload(R, o.reg = 5, &o)) return 0;
     it = slotitem(R, stidx("tr_schar_%d", o.reg), a);
@@ -5040,10 +5036,8 @@ static int lowmath (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), d, i, rt, s = 0;
   Ref w = ref(K_NEXT, 0);
   int m = builtin(R, pc, 0), n = GETARG_B(R->code[pc]) - 1;
-  int top = a + 1 + n;  /* the slot where the C function pushes its result */
   Opnd o[6], *b = &o[0];
   if (m == MO_SUB) return lowchar(R, pc);
-  if (top < R->nr && (!flush1(R, top) || !killcopies(R, top))) return 0;
   if (m == MO_BYTE && !chkstr(R, a + 1, newexit(R, EX_GUARD, pc, pc, a + 1, 4)))
     return 0;
   for (i = (m == MO_BYTE); i < n; i++)
@@ -5053,15 +5047,13 @@ static int lowmath (TR *R, int pc) {
   if (m == MO_BYTE && (s = memof(R, a + 1)) < 0) return 0;
   rt = (m == MO_FLOOR || m == MO_CEIL || m == MO_BYTE) ? TY_INT :
        (m == MO_SQRT || m >= MO_EXP) ? TY_FLT : b->ty;
-  if (top < R->nr) R->cur[top] = 0;
   if (!def(R, a, rt, &d)) return 0;
   if (R->mode == M_EMIT) {
-    int ok, same = 0;  /* (an integer has no floor to push) */
+    int ok;
     if (m >= MO_EXP) ok = callflt(R, builtins[m].f, d, b, n > 1 ? &o[1] : NULL);
     else switch (m) {
       case MO_FLOOR: case MO_CEIL:
-        same = (b->ty == TY_INT);
-        ok = same ? iload(R, d, b) : floadf(R, 7, b) &&
+        ok = (b->ty == TY_INT) ? iload(R, d, b) : floadf(R, 7, b) &&
              exititem(R, newitem(R, stidx("t2_f%s_%d_7",
                                 m == MO_FLOOR ? "floor" : "ceil", d)), w);
         break;
@@ -5079,7 +5071,6 @@ static int lowmath (TR *R, int pc) {
                newitem(R, stidx(m == MO_SQRT ? "t2_fsqrt_%d" : "t2_fabs_%d", d)) >= 0;
     }
     if (!ok || !stdef(R, a, rt, d)) return 0;
-    if (!same && !luaJ_mutated("t2.bi.dead") && !storeslot(R, rt, d, top)) return 0;
     if (R->open[pc] && !luaJ_mutated("t2.open.top") &&
         slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
   }

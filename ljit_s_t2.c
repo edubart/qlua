@@ -826,7 +826,7 @@ T2_STENCIL(t2_sbyte_##d##_##nm) {  \
 T2_ID(SBYTE_D, x)
 /* R[A] = the string of the character at position Is of the string in slot RB,
    found where 'internshrstr' (lstring.c) would, without a step of the collector
-   that is due; also where the C function pushes it */
+   that is due */
 #if defined(HARDMEMTESTS)
 #define SC_GCDUE(g)	(gcrunning(g) || (g)->GCdebt <= 0)
 #else
@@ -852,7 +852,7 @@ T2_STENCIL(tr_schar_##i) {  \
   }  \
   if (jit_unlikely(isdead(g, c)) && !JIT_MUTATED("t2.char.dead")) T2_GOTO(X0);  \
   if (jit_unlikely(SC_GCDUE(g)) && !JIT_MUTATED("t2.char.gc")) T2_GOTO(X0);  \
-  setsvalue(L, JIT_vRA, c); setsvalue(L, JIT_vRA + 4, c);  \
+  setsvalue(L, JIT_vRA, c);  \
   T2_NEXT(); }
 T2_IS(SCHAR, x)
 T2_STENCIL(tr_leadsto) {
