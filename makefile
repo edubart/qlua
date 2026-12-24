@@ -367,8 +367,9 @@ echo:
 
 $(ALL_O): makefile ltests.h compiler.stamp
 
-# another compiler (or version, or target) or machine flag: everything again
-STAMP= { $(CC) --version; echo $(filter -m%,$(CFLAGS)); } 2>&1
+# another compiler (or version, or target) or machine flag, JIT or RPMALLOC:
+# everything again
+STAMP= { $(CC) --version; echo $(filter -m%,$(CFLAGS)) $(JIT_OK) $(RPMALLOC_O); } 2>&1
 $(JIT_S_O): compiler.stamp
 compiler.stamp: FORCE
 	@$(STAMP) | cmp -s - $@ || $(STAMP) > $@
