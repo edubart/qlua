@@ -185,6 +185,26 @@ What each remaining mechanism is worth, in % more cycles over 42 programs withou
 
 Small mechanisms that matter to one program each, kept for now: second cache way (eventsim 8-10%), inline varargs (closures 10%), inline tail call (scriptlang 6%), self-call path (fib 3%), upvalues of inlined closures (sunclock 10%).
 
+## Handover (2026-12-23)
+
+The optimization round is closed; no optimization is half done in `jit`. The goal is not reached: about 0.70x LuaJIT on the 32 benchmarks, 0.8x on numeric and 1.0x on everyday programs. The tables at the top are from before the last merges, which gave 2.5% on 40 everyday programs and 6.5% on sha256.
+
+**Branches.** `jit`: the work. `jit-condensed`: the same tree in a few commits by topic. Kept because this report refers to them: `land/numeric2`, `land/numeric4`, `study/setupval`, `study/peel`, `study/alloc`, `study/causes`, `study/causes2`, `proto/num-int-forprep`, `port/macos`. Nothing has been pushed.
+
+**Not in the repository**, in the git-ignored folder `.claude/` of the owner's checkout: the program sets `corpus` (40 numeric), `corpus2` (40 everyday), `unseen`, `unseen2` (8 each, read by now), and `unseen3`, `unseen4` (20 each, **not to be opened by anybody who works on the JIT, only timed**); `backups/`. To time a set: `BENCH_DIR=/path/to/set bench/quick.sh OLD NEW`.
+
+**Tested on the code of this round:** each part by quick checks and a review of its own; all 374 mutation points after the clean-up (370 caught, 4 known); a short review of how the parts work together (amd64 with GCC only; no fault). New: test mode `force` (`LUA_JIT_FORCE`, `ljit_r_force.h`), in which checks of regions fail on purpose; it found one inconsistency that could not give a wrong result, fixed.
+
+**Not done, first things to do:**
+
+1. The merge of `force` went in while its last `check.sh`, clang and port checks were still running. Run `check.sh`, then `check.sh --full` (never run on this round's code), the full ports, and clang in full.
+2. Deep adversarial reviews of the whole engine, one area each. Suggested by the last reviewer: links between versions together with inlined functions (`TRGuard.to`, `tr_room`, freed Protos; they rest on an argument in the comment of `emitentry`); `luaJ_libcall` (`ljit_r_lib.c`), which copies library functions by hand; a refused change of page protection in `luaJ_t2_unprobe`; the scratch register rule on arm64 and riscv64, which only `scratchcheck.sh` checks.
+3. A stress mode that gives regions up at random: real give-ups take 1024 failures, so tests seldom reach them. All cases passed once in such a build.
+4. `soak.sh` with new seeds on idle CPUs, also `--strip` and mode `force`.
+5. Final timings of the round: `bench/run.sh`, both sets of 40, `unseen3` and `unseen4`; then the tables at the top.
+
+**Known small faults, not of the engine:** `fuzz.sh` fails when every seed of a run is RARE (`--gen zero --seeds 1373..1373 --stock --mode thr0,r1,r3`), so `soak.sh` can report a harmless seed; `mutate.sh` uses 8 of the 28 generators; mode `force` sets a hook count of 1 in builds with assertions, because larger ones fail an assertion about `L->top` that is not understood yet; about 30 small stencils are never emitted (`t2_imov_d_d`, `t2_fmov_d_d`, `t2_iop_*_5_5`, `t2_icmp_*_5_5`, `t2_ldi_5`, `t2_ldt_5`).
+
 ## Next
 
 Written for somebody who starts fresh. The goal is at least 1.0x LuaJIT on numeric and on everyday programs, each on its own. Read "Goal and rules" above and `testes-jit/README.md` ("What to run when") first.
