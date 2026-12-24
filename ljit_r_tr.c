@@ -5923,12 +5923,13 @@ static int lowsetfield (TR *R, int pc) {
   else {
     s = srcof(R, h);
     if (pre == 'b') pre = nodeknown(R, s, nc, gcvalue(key));
+    else if (pre == 'y' && nodeknown(R, s, nc, gcvalue(key)) == 'q') pre = 'w';
     if (!luaJ_mutated("t2.fact.set")) keyset(R, gcvalue(key), 1);
     if (pre != 'f') newfact(R, s, layoutof(R, nc, gcvalue(key), kty ? kty : LY_KEY));
   }
   if (R->mode == M_EMIT) {
     if (v.ty == TY_FLT && v.reg < 0 && !ldslot(R, TY_FLT, v.reg = 7, c)) return 0;
-    if (v.reg < 0) st = stidx("tm_%cset%c_%d", pre == 'y' ? 'b' : pre,
+    if (v.reg < 0) st = stidx("tm_%cset%c_%d", pre == 'y' ? 'b' : pre == 'w' ? 'q' : pre,
                               "mk"[GETARG_k(i)], t);
     else st = stidx("tm_%cset%c_%d_%d", pre, TYC(v.ty), v.reg, t);
     if ((st = t1item(R, st, pc, w)) < 0) return 0;

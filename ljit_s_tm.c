@@ -627,7 +627,7 @@ JIT_STENCIL(how##look##p##_##t) {  \
                    gval(BK_AT(p_))->value_ = vv_;  \
                    jit_setkvtags(gval(BK_AT(p_)), vt_); T_BARRIERNEXT(h, vt_, vv_))
 /* a number of either type: read as a float ('NUMTOF'), or as what it is ('WAYS'),
-   written with its tag (y) */
+   written with its tag (y; w: the key is there) */
 #define BKN(how,t)  \
 JIT_STENCIL(how##getn_7_##t) {  \
   Table *h = PH(t);  \
@@ -642,14 +642,16 @@ JIT_STENCIL(how##getq_##d##_##t) {  \
   JIT_GOTO(X0); }
 #define BKNH(how,t)	BKN(how,t) BKQ(how,5,t) BKQ(how,7,t)
 #define BKNUM(t)	BKNH(b, t) BKNH(s, t) BKNH(q, t)
-#define BKPUT(nm,t,ASSIGN,tag)  \
+#define BKPUT(nm,how,t,ASSIGN,tag)  \
 JIT_STENCIL(nm##_##t) {  \
   Table *h = PH(t);  \
-  BK_ANYH(HOW_b, h, BK_OVER(h, tg_, "set"), gval(BK_AT(p_))->value_.ASSIGN;  \
+  BK_ANYH(HOW_##how, h, BK_OVER(h, tg_, "set"), gval(BK_AT(p_))->value_.ASSIGN;  \
                    settt_(gval(BK_AT(p_)), tag); JIT_NEXT())  \
   JIT_GOTO(X0); }
-#define BKPUTF(t,d)	BKPUT(ysetf_##d, t, n = F(d), LUA_VNUMFLT)
-#define BKPUTI(t,d)	BKPUT(yseti_##d, t, i = I(d), LUA_VNUMINT)
+#define BKPUTF(t,d)  \
+  BKPUT(ysetf_##d, b, t, n = F(d), LUA_VNUMFLT) BKPUT(wsetf_##d, q, t, n = F(d), LUA_VNUMFLT)
+#define BKPUTI(t,d)  \
+  BKPUT(yseti_##d, b, t, i = I(d), LUA_VNUMINT) BKPUT(wseti_##d, q, t, i = I(d), LUA_VNUMINT)
 #define BKMH(how,t)  \
 JIT_STENCIL(how##getm_##t) {  \
   Table *h = PH(t);  \
