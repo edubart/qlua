@@ -133,6 +133,7 @@ line prints its rerun command.
   The given generator (`fuzzgen_given.lua`) nests loops that call methods and library functions in every turn, on objects in locals, upvalues or either, and changes an object, its class, a method or the functions' table in some turn, directly or in a call.
   The fixed generator (`fuzzgen_fixed.lua`) writes loops over fields and items that stay the same in every turn, and changes some of them late: by a store to a field of the same name, to an item, in a call or through a metatable.
   The store generator (`fuzzgen_store.lua`) writes loops that store to a field or an item and load it again in the next turn, with second names, parents, `__index` and `__newindex` that lead to different tables, changes from outside, errors and yields.
+  `fuzzgen_stpress.lua` has more such places than registers, and `fuzzgen_parents.lua` looks fields up through long or cyclic chains of parents that change.
 
   The pair generator (`fuzzgen_pair.lua`) has the two lookups of `M.f` in all places of an expression, with jumps to the second one, closures of one function with several environments, stores of numbers beside the functions, late hooks that show the slots between the lookups, and errors that name them.
 

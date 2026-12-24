@@ -31,6 +31,7 @@ function V.__mul (a, k) return vec(a.x * k, a.y * k) end
 function V.__unm (a) return vec(-a.x, a.y) end
 function V.__eq (a, b) return a.x == b.x end
 function V.__lt (a, b) return a.x < b.x end
+function V.__le (a, b) return a.x <= b.x end
 function V:len () return self.x * self.x + self.y end
 function V:step (d, ...) self.x = cut(self.x + d); return self, ... end
 local P = setmetatable({}, {__index = function (t, k) up = cut(up + 1); return k == "x" and up or nil end,
@@ -130,7 +131,7 @@ local changes = {
   "for i = 1, 6 do setmetatable(OS[i], nil) end", "for i = 1, 6 do setmetatable(OS[i], {__index = {len = function () return 2 end, g = G, x = 9}}) end", "OS[1].next = 5", "for i = 1, 6 do OS[i].next = nil end",
   "if p then setmetatable(p, nil) end", "if p then setmetatable(p, {__index = V, __add = V.__sub, __sub = V.__add, __mul = V.__mul}) end", "if p then p.x = nil end", "if q then q.x = 1 end", "if q then q.z = 1; q.w = 2 end",
   "if o then o.w = G[2]; o.x = 3 end", "if o then setmetatable(o, {__index = V}); o.step = V.len end", "if row then row[1] = {}; row[2] = false end", "if row then for i = 1, 40 do row[i] = i end end",
-  "V.__add = nil", "V.__add = {}; V.__add = V.__sub", "V.__add = setmetatable({}, {__call = function (_, a) return a end})", "V.__index = nil; V.__index = V", "V.__unm = V.__add", "V.__lt = function () return true end",
+  "V.__add = nil", "V.__add = {}; V.__add = V.__sub", "V.__add = setmetatable({}, {__call = function (_, a) return a end})", "V.__index = nil; V.__index = V", "V.__unm = V.__add", "V.__lt = function () return true end", "V.__lt = function (a, b) return a.y end", "V.__le = function (a, b) return nil end", "V.__eq = function () return 1 end", "V.__eq = nil", "V.__lt = function (a, ...) return select('#', ...) > 1 end", "V.__le = function (a, b) if co then yield(a.x) end return b.x end", "V.__lt = function (a, b) up = a.x; collectgarbage('step'); return a.x + 1 < b.x end",
   "V.a1 = 1; V.a2 = 2; V.a3 = 3; V.a4 = 4; V.a5 = 5; V.a6 = 6; V.a7 = 7; V.a8 = 8", "setmetatable(V, {__index = {g = G, z = 1}})", "V.__add = coroutine.wrap(function (a, b) while true do coroutine.yield(b) end end)",
   "h1 = coroutine.wrap(function (a, b) while true do a = coroutine.yield(a, 2) end end)", "cut = function (x) return 2 end", "cut = tonumber", "setmetatable(G, {__index = function () return {1, 2, 3, 4, 5, 6} end}); G[2] = nil", "for i = 1, 6 do OS[i].z = i end",
   "for i = 1, 6 do G[i] = {i, i, i, 0.5, i, i} end", "G[1] = setmetatable({}, {__index = function (t, k) return k end})",
@@ -163,7 +164,7 @@ local tx = {
  function () return pick {"a, b = h1(a, b)", "a, b = h2(b, a, c)", "a = select('#', h1(i, a, b))", "a, b, c = h2(i, 1, a, b); c = c or 1", "p:step(a)", "q:step(b, 1)", "a = cut(h3(a, i, b))"} .. "; a = cut(a); b = cut(b); c = cut(c)" end,
  function () return "for k, x in it" .. R(2) .. "(" .. pick {"row", "G[2]", "o.w"} .. ", 4) do " .. pick {"a = cut(a + cut(x))", "b = cut(x)", "c = k; o.x = cut(o.x + cut(x))", "p = p + q; p.x = cut(p.x)", "a = cut(h1(a, x))"} .. " end" end,
  function () return pick {"p = p + q", "p = (p - q) * 0.5 + p", "local t = {x = a, y = i}; a = t.x + t.y", "local t = p + vec(i, 1); b = t.x; c = t.y", "a = cut((p + q - p):len())", "if (p + q).x < 3 then p = q - p end", "p = -p + q",
-   "local t = {i, a}; b = t[1] + t[2]", "if p < q then a = i end", "p, q = q, p + q", "local t = vec(a, 1); t.x = t.x + 1; a = t.x + t.y",
+   "local t = {i, a}; b = t[1] + t[2]", "if p < q then a = i end", "if p <= q then a = i else b = i end", "if p == q then c = 1 end", "a = (p < q and q > p) and 1 or 2", "if not (p <= o) then b = a end", "if vec(a, 1) < vec(b, 2) then c = 2 end", "while p < q do p.x = p.x + 5; if p.x > 100 then break end end", "if p ~= vec(p.x, 2) then b = 3 end", "c = p == o and 1 or 2", "p, q = q, p + q", "local t = vec(a, 1); t.x = t.x + 1; a = t.x + t.y",
    "local t = {x = a}; t.t = t; b = t.t.t.x", "local t = {a, b, c}; t[k] = i; c = t[2]", "local t = {x = a, y = b}; t.x = nil; c = t.x or 2", "local t; if i % 3 == 0 then t = {x = a} else t = {x = b, y = 1} end; c = t.x",
    "local t = {x = a}; if i % 5 == 0 then t.z = b; t.w = c; t.v = 1 end; b = (t.z or 1) + t.x", "local t = {}; t.x = a; local f = function () t.x = t.x + 1; return t.x end; b = f() + t.x",
    "local t = setmetatable({y = a}, {__index = {x = b}}); c = t.x + t.y", "local t = vec(a, b); setmetatable(t, nil); b = t.x; c = #{t.y, t, a}", "local t = {x = a, y = vec(b, i)}; collectgarbage('step'); b = t.y.x + t.x",

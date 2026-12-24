@@ -15,7 +15,7 @@
 #          against its LUA_JIT=0 output -- first for the hook points
 #          (names with hook/poll/gconly/protonly), last for the others --;
 #          fuzz programs (GENS below, few seeds) in mode thr0,
-#          then every Lua test (cases/ and suite/) in thr0 and exit
+#          then every Lua test (cases/ and suite/) in thr0, exit and virt
 #          (decision mutants, DECIDE below: decide.sh before all of these)
 #   full (survivors of quick, or every mutant with --full), in parallel
 #          chunks: more fuzz
@@ -140,6 +140,7 @@ modeenv() {
     def)  echo "LUA_JIT=1 LUA_JIT_THRESHOLD=64" ;;
     thr0) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0" ;;
     exit) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit" ;;
+    virt) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_VIRTUAL=1" ;;
   esac
 }
 # (limits are of CPU time, so that a busy machine fails nothing)
@@ -216,11 +217,11 @@ mut1() {       # MUT -> one result line (quick set, first catch wins)
   case $1 in
     *hook*|*poll*|*gconly*|*protonly*)  # usually caught by asynchook alone
       by=$(ahset "$1" "thr0 exit def") || by=$(fuzzset "$1" "$QS" thr0) ||
-        by=$(caseset "$1" "thr0 exit") ||
+        by=$(caseset "$1" "thr0 exit virt") ||
         { echo "SURVIVED $1"; return; } ;;
     *)
       by=$(decideset "$1") ||
-        by=$(fuzzset "$1" "$QS" thr0) || by=$(caseset "$1" "thr0 exit") ||
+        by=$(fuzzset "$1" "$QS" thr0) || by=$(caseset "$1" "thr0 exit virt") ||
         by=$(ahset "$1" "thr0 exit def") ||
         { echo "SURVIVED $1"; return; } ;;
   esac
@@ -268,7 +269,7 @@ fi
 if [ -n "$SURV" ]; then
   refs "$QSEEDS"
   { for g in $GENS; do echo "basejob fuzz $g thr0 $QS"; done
-    for c in $CASES; do for md in thr0 exit; do echo "basejob last case $(casename "$c") [$md]"; done; done
+    for c in $CASES; do for md in thr0 exit virt; do echo "basejob last case $(casename "$c") [$md]"; done; done
     for md in thr0 exit def; do echo "basejob ah - $md"; done; echo "basejob last decide [thr0]"; } | mustpass || exit 2
   if [ $FULLALL = 0 ]; then
     echo "$SURV" | sed 's/^/mut1 /' | runjobs mutate | grep '^CAUGHT' >> "$W/results"

@@ -684,6 +684,10 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
            "not the integer", s);
       else if ((R->nodes[m].facts[s] >> i & 1) && R->layout[i].ty == LY_UPVAL)
         ck(L[s] == L[R->nr + (int)R->layout[i].nc], "not the upvalue", s);
+      else if ((R->nodes[m].facts[s] >> i & 1) && R->layout[i].ty == LY_ITEM &&
+               ISKEPT(R, (int)(R->layout[i].nc & 0xff)) &&
+               IN(R, m)[R->layout[i].nc & 0xff] == 0)
+        continue;  /* (its key is in no slot now: 'newvalues' when it is) */
       else if (R->nodes[m].facts[s] >> i & 1) {
         if (in && !knownfn(S, L[s], cklay(R, i, L)))
           know(K, S, L[s], 0, cklay(R, i, L));

@@ -70,6 +70,7 @@ modeenv() {
     def)  echo "LUA_JIT=1 LUA_JIT_THRESHOLD=64" ;;
     thr0) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0" ;;
     exit) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit" ;;
+    virt) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_VIRTUAL=1" ;;
     t[0-9]*) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=${1#t}" ;;   # t1, t7: threshold N
     # r0, r1, r2: thr0 with at most N tier-2 registers per class (spilling;
     # only builds with lua_assert or LUAJ_T2CHECK)
