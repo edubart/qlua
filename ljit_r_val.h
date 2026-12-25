@@ -129,7 +129,7 @@ typedef struct VC {
   unsigned *w;         /* how often it is used */
   VR *hint;            /* a value that would like the same register */
   short *loc;          /* its register, or the slot in memory -1 - loc, or none */
-  int nspill, few;     /* few: registers 6 and 7 are for values in memory */
+  int nspill, few;     /* few: register 7 (2: and 6) is for values in memory */
 } VC;
 
 #define VI(r)	(&V->ir[r])
@@ -1410,8 +1410,6 @@ static int vneeds (VC *V) {
     }
     if (B->term == VT_EXIT || (B->succ[0] <= b && b > 0)) vsnapuse(V, B->snap, b, e);
   }
-  for (l = 1; l <= V->nl; l++)
-    if (V->lp[l].a >= 0) V->w[V->lp[l].cnt] = V->w[V->lp[l].iv] = ~0u;
   return R->why == NULL;
 }
 
@@ -1420,21 +1418,22 @@ static int vneeds (VC *V) {
 #define VNOLOC	(-1000)
 
 /* give registers in the order of the code.  When there are none, the value that is
-   used least lives in memory: a slot's in its slot, if that never changes */
+   used least for its life is in memory: a slot's in its slot, if that never
+   changes */
 static int vregs (VC *V) {
-  static const signed char ints[] = {0, 1, 2, 3, 4, 7, 6};
+  static const signed char ints[] = {0, 1, 2, 3, 4, 6, 7};
   int act[2][8] = {{0}};  /* the value in a register */
   int b, k, j;
   VR r;
   V->nspill = 0;
-  V->R->usesci = V->few;
+  V->R->usesci = V->few > 1;
   for (r = 0; r < V->n; r++) V->loc[r] = VNOLOC;
   for (b = 0; b < V->nb; b++) {
     int phase;
     for (phase = 0; phase < 2; phase++)
       for (r = phase ? V->bl[b].first : V->bl[b].phi; r; r = VI(r)->next) {
         const VIns *i = VI(r);
-        int f = i->ty == TY_FLT, p = V->pos[r], c = -1, nr = maxregs(!f && V->few ? 5 : 7);
+        int f = i->ty == TY_FLT, p = V->pos[r], c = -1, nr = maxregs(f ? 7 : 7 - V->few);
         int *a = act[f], h[3];
         if (V->need[r] < 2 || i->op == VO_NOP || i->op == VO_STORE ||
             (VISCHK(i->op) && i->op != VO_LEN) || i->op >= VO_CMP) continue;
@@ -1454,9 +1453,9 @@ static int vregs (VC *V) {
           VR v = r;
           for (k = 0; k < nr; k++) {
             VR u = (VR)a[f ? k : ints[k]];
-            if (V->w[u] < V->w[v]) v = u;
+            if (V->w[u] * (uint64_t)(V->end[v] - V->pos[v] + 1) <
+                V->w[v] * (uint64_t)(V->end[u] - V->pos[u] + 1)) v = u;
           }
-          if (V->w[v] == ~0u) return fail(V->R, "v:registers");
           c = V->loc[v];
           V->loc[v] = (VI(v)->op == VO_SLOT && !(V->written >> VI(v)->k & 1)) ?
                       (short)(-1 - VI(v)->k) :
@@ -1467,6 +1466,14 @@ static int vregs (VC *V) {
         V->loc[r] = (short)c; a[c] = r;
         if (!f && c == 6) V->R->usesci = 1;
       }
+  }
+#define INMEM(r)	((r) && !VHASREG(r))
+  for (r = 1; r < V->n && V->few == 1; r++) {  /* three in memory at once? */
+    const VIns *i = VI(r);
+    if (V->need[r] >= 2 && (i->op == VO_STORE ? i->ty != TY_FLT && INMEM(i->a) &&
+         INMEM(i->d) && INMEM(i->c) : i->op == VO_ALL && INMEM(i->a) && INMEM(i->c))) {
+      V->few = 2; return vregs(V);
+    }
   }
   return V->nspill < 200 || fail(V->R, "v:registers");
 }
@@ -1554,6 +1561,14 @@ static int vexitcode (VC *V, Exit *x) {
     if (!(t = item(R, JIT_ST_tr_deopt))) return 0;
     t->pc1 = ADDR(g);
     t->target = ref(K_ITEM, R->nitems);
+  }
+  if (x->room) {  /* for the values in memory */
+    if (!(t = item(R, JIT_ST_tr_moreroom))) return 0;
+    t->pc0 = ADDR(u + 1);
+    t->a = (uint32_t)luaP_isIT(*u);
+    t->pc1 = ADDR(R->r);
+    t->cs = (uint32_t)x->room;
+    t->x0 = t->cont = ref(K_ITEM, R->nitems);
   }
   if (!(t = item(R, x->kind == EX_INTERP ? JIT_ST_exit : JIT_ST_t2_jmp))) return 0;
   t->target.kind = K_ABS;
@@ -1799,6 +1814,15 @@ static int vcmpcode (VC *V, const VBlock *B, const VIns *i) {
   return 1;
 }
 
+/* add 'k' to 'v' where it lives; the register that has it, plus 1 */
+static int vstep (VC *V, VR v, int k) {
+  int d = vireg(V, v, ISCR);
+  Item *t;
+  if (d < 0 || !(t = item(V->R, stidx("t2_iop_add_%d_%d_k", d, d)))) return 0;
+  t->a = (uint32_t)k;
+  return VHASREG(v) || vput(V, v, d) ? d + 1 : 0;
+}
+
 /* block 'b'; '*next': the one that comes after it */
 static int vblockcode (VC *V, int b, int *next) {
   TR *R = V->R;
@@ -1820,9 +1844,16 @@ static int vblockcode (VC *V, int b, int *next) {
       const VIns *i = VI(B->last);
       int early = vearly(V, b, to);
       if (!exititem(R, newitem(R, JIT_ST_t2_poll), vexitref(V, B->snap, EX_INTERP)) ||
-          (early && !vmoves(V, b, to)) ||
-          !(t = item(R, stidx("tm_vloop_%d_%d", V->loc[i->a], V->loc[i->b])))) return 0;
-      t->a = (uint32_t)i->k;
+          (early && !vmoves(V, b, to))) return 0;
+      if (VHASREG(i->a) && VHASREG(i->b)) {
+        if (!(t = item(R, stidx("tm_vloop_%d_%d", V->loc[i->a], V->loc[i->b])))) return 0;
+        t->a = (uint32_t)i->k;
+      }
+      else {
+        if (!vstep(V, i->b, i->k) || (it = vstep(V, i->a, -1)) == 0 ||
+            !kitem(R, stidx("t2_icmp_neq_%d_k", it - 1), pooli(R, -1))) return 0;
+        t = &R->items[R->nitems - 1];
+      }
       t->target = ref(K_STUB, early ? to : V->nb + V->bl[to].loop);
       *next = B->succ[1];
       return 1;
@@ -1847,6 +1878,7 @@ static int vblockcode (VC *V, int b, int *next) {
 static int vcode (VC *V) {
   TR *R = V->R;
   int b, k, next = 0, all = V->nb + V->nl + 1;
+  Ref room;
   R->mode = M_EMIT;
   R->role = R->pop = 0; R->pc = R->h;
   R->nitems = R->nexits = R->nstubs = R->npool = 0;
@@ -1860,7 +1892,10 @@ static int vcode (VC *V) {
   if (V->nspill) {
     if ((b = newitem(R, JIT_ST_tr_roomn_1)) < 0) return 0;
     R->items[b].a = SLOTS(R->nr + V->nspill);
-    R->items[b].x1 = vexitref(V, 1, EX_T1);
+    R->items[b].x1 = room = vexitref(V, 1, EX_INTERP);
+    if (room.v < 0) return 0;
+    R->exits[room.v].room = NEEDROOM(R->nr + V->nspill + 1, 0);
+    R->r->nlack = T2_LACKS;  /* (at once) */
   }
   for (k = 0; k < V->nb; ) {  /* the likely way first */
     if (next < 0 || R->stubs[next].item >= 0) {
