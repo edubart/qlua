@@ -698,12 +698,13 @@ T2_STENCIL(tr_true) {
 #define T2_NOCI4	(T2_NOCI3 || JIT_CI->next->next->next->next == NULL)
 #define TR_ROOM_(name,d,more)  \
 T2_STENCIL(name##_##d) {  \
-  T2_ROOMOK(d)  \
+  T2_ROOMOK(d, X1, B, "t2.room")  \
   more T2_NEXT(); }
 #define T2_ALIVE	if (jit_unlikely(*(void *const *)JIT_U64(PC1) == NULL)) T2_GOTO(X1);
-#define T2_ROOMOK(d)  \
-  if (jit_unlikely(T2_NOCI##d) && !JIT_MUTATED("t2.room.ci")) T2_GOTO(X1);  \
-  T2_X1IF((char *)base + JIT_U32(B) >= (char *)L->stack_last.p, "t2.room.stack")
+#define T2_ROOMOK(d,x,h,mp)  \
+  if (jit_unlikely(T2_NOCI##d) && !JIT_MUTATED(mp ".ci")) T2_GOTO(x);  \
+  if (jit_unlikely((char *)base + JIT_U32(h) >= (char *)L->stack_last.p) &&  \
+      !JIT_MUTATED(mp ".stack")) T2_GOTO(x);
 /* tr_roomc_<d>: and the C calls that 'd' metamethods count as */
 #define TR_ROOM(d)  \
   TR_ROOM_(tr_room, d, T2_ALIVE)  \
@@ -718,8 +719,7 @@ T2_STENCIL(tr_roomn_1) {
   T2_NEXT(); }
 #define T2_ROOM(d)  \
 T2_STENCIL(t2_room_##d) {  \
-  if (jit_unlikely(T2_NOCI##d) && !JIT_MUTATED("t2.bi.ci")) T2_GOTO(X0);  \
-  T2_X0IF((char *)base + JIT_U32(A) >= (char *)L->stack_last.p, "t2.bi.stack")  \
+  T2_ROOMOK(d, X0, A, "t2.bi")  \
   T2_NEXT(); }
 T2_ROOM(1) T2_ROOM(2) T2_ROOM(3) T2_ROOM(4)
 /* an iterator may be called: it counts as a C call */
@@ -1138,11 +1138,13 @@ JIT_STENCIL(tr_moreroom) {
    bytes, CALLST: callstatus, PC0: the caller's savedpc, PC1: where the CALL
    returns to in tier 1 */
 #define TR_PUSH(h)  \
+  TR_FRAME(h, (StkId)((char *)base + JIT_U32(RB)), (void *)JIT_U64(PC1))
+#define TR_FRAME(h,newbase,ret)  \
   CallInfo *nci = ci->next;  \
   lua_assert(nci != NULL);  /* (tr_room; frames in use are not freed) */  \
   ci->u.l.savedpc = (const Instruction *)JIT_U64(PC0);  \
-  ci->u.l.jitret = (void *)JIT_U64(PC1);  \
-  base = (StkId)((char *)base + JIT_U32(RB));  \
+  ci->u.l.jitret = (ret);  \
+  base = (newbase);  \
   nci->func.p = base - 1;  \
   JIT_SETU32(nci->callstatus, h);  \
   nci->top.p = (StkId)((char *)base + JIT_U32(A));  \
@@ -1186,15 +1188,9 @@ JIT_STENCIL(tr_pcrest) {
    not look at L->top.  A: the callee's frame, RB: L->top from R[A] */
 #define TR_CALL(name,before,go)  \
 JIT_STENCIL(name) {  \
-  CallInfo *nci = ci->next;  \
   StkId ra = JIT_RA;  \
   before;  \
-  ci->u.l.savedpc = (const Instruction *)JIT_U64(PC0);  \
-  ci->u.l.jitret = JIT_ADDR(POST);  \
-  nci->func.p = ra;  \
-  JIT_SETU32(nci->callstatus, CALLST);  \
-  nci->top.p = (StkId)((char *)(ra + 1) + JIT_U32(A));  \
-  L->ci = nci; ci = nci; base = ra + 1;  \
+  TR_FRAME(CALLST, ra + 1, JIT_ADDR(POST))  \
   go; }
 TR_CALL(tr_call,
   if (!JIT_MUTATED("t2.call.top")) L->top.p = (StkId)((char *)ra + JIT_U32(RB)),
