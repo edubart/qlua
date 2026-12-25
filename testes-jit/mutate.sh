@@ -59,7 +59,6 @@ t2.method.slot only the self-check sees it (case t2_mm_chain with -DLUAJ_T2CHECK
 t2.upv.store only the self-check sees it (cases tr_upval_join, tr_setupval_spill with -DLUAJ_T2CHECK)
 t2.op.size only keeps a read inside the hash part: the check of the key behind it fails as well
 t2.items.step a loop whose step is not 1 is not taken before the check (shortloop)
-t2.virt.keptcopy kept values live above the frame now, not among a virtual table's fields
 t1.append.sthere no template comes to the insertion with a name that has a value
 t2.lib.first only recover.sh sees it, with a hardware counter of instructions, which the cloud lacks
 t2.lib.newer the same

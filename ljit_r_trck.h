@@ -637,7 +637,7 @@ static Val ckdelta (const Val *L, const Layout *y) {
 static uintptr_t ckitemkey (Val k) { return CKITEM | vmix(k | 3) >> 1; }
 static uintptr_t cklay (TR *R, int i, const Val *L) {
   const Layout *y = &R->layout[i];
-  if (y->key == NULL && y->ty == TY_FLT && y->key2)
+  if (y->ty == LY_FLOATS && y->key2)
     return CKSUM | vmix(ckdelta(L, y)) >> 18 << 16 | LAY(i);
   return y->ty != LY_ITEM ? LAY(i) :
          ckitemkey(ckoff(L[y->nc & 0xff], y->nc >> 8));
@@ -774,8 +774,7 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       if (!(v & ST_REG)) continue;
       c = R->wcol[webfind(R, WIN(R, m, s))];
       for (i = 0; i < R->nlayout; i++)
-        items |= (R->nodes[m].facts[o] >> i & 1) && R->layout[i].key == NULL &&
-                 R->layout[i].ty == TY_FLT;
+        items |= (R->nodes[m].facts[o] >> i & 1) && R->layout[i].ty == LY_FLOATS;
       if (in) {
         ck(!S->reg[c], "register of two values", s);
         S->reg[c] = items ? ckarr(L[o]) : V_STALE;
@@ -1187,7 +1186,7 @@ static void cknoitems (Ck *K, CkSt *S, int l) {
     if ((S->f[i].fn >> 62) == 1) k = (S->f[i].fn & 0xffff) - FNLAYOUT;
     y = &K->R->layout[k < MAXFACTS ? k : 0];
     if (l == -2) S->f[i].fn &= (S->f[i].fn & CKITEM) ? 0 : ~(uintptr_t)0;
-    else if (k < (uintptr_t)K->R->nlayout && y->key == NULL && y->ty == TY_FLT &&
+    else if (k < (uintptr_t)K->R->nlayout && y->ty == LY_FLOATS &&
         (l < 0 || (int)(y->nc & 0xff) == l)) S->f[i].fn = 0;
   }
 }
@@ -1216,7 +1215,7 @@ static void cknolayouts (Ck *K, CkSt *S, int had) {
       const Layout *y = &K->R->layout[k];
       if (y->ty == LY_TPL || y->ty == LY_UPS || y->ty == LY_SELF ||
           y->ty == LY_CI || y->ty == LY_IS || y->ty == LY_FROM ||
-          (y->ty == 0 && y->key != NULL))
+          y->ty == 0)
         continue;
     }
     if (SETSFIELD(in) && k < (uintptr_t)K->R->nlayout) {
@@ -1310,7 +1309,7 @@ static void cktab (Ck *K, CkSt *S, CkSt *J, const Item *t, const char *nm) {
     int l, ok = 0;
     for (l = 0; l < K->R->nlayout; l++) {
       const Layout *y = &K->R->layout[l];
-      ok |= (y->key == NULL && ty == TY_FLT && y->ty == TY_FLT &&
+      ok |= (ty == TY_FLT && y->ty == LY_FLOATS &&
              ckindex(B, y) == Bk[key] && knownfn(S, B[tab], cklay(K->R, l, B)));
     }
     ck(ok, "items not checked", tab);
@@ -1496,7 +1495,7 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
 
 /* a check for 'given' */
 #define ISGIVEN(R,t)	((t)->x0.kind == K_EXIT && (t)->x0.v >= 0 &&  \
-	(R)->exits[(t)->x0.v].hoist == 8)
+	(R)->exits[(t)->x0.v].fb == FB_GIVEN)
 
 /* one item: 'S' the state after it, 'J' when it jumps */
 static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
@@ -2179,7 +2178,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("tm_rchk_")) {  /* the loop with its count, step and index here */
     const Layout *y = &R->layout[t->bn[0].off];
     ck(ckoff(ckopnd(K, S, t, TY_INT, p), t->ko) == ckindex(B, y) &&
-       (int)(y->nc & 0xff) == ra && y->key == NULL && y->ty == TY_FLT && S->mem[ra] == B[ra] &&
+       (int)(y->nc & 0xff) == ra && y->ty == LY_FLOATS && S->mem[ra] == B[ra] &&
        S->mem[ra + 1] == B[ra + 1], "loop", ra);
     ck(vtype(S, S->mem[rb]) == TY_TAB, "no table", rb);
     know(K, S, S->mem[rb], 0, cklay(R, t->bn[0].off, B));
@@ -2264,7 +2263,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
       if (r == NULL || (k == JIT_HOLE_TARGET && !strcmp(nm, "tr_callself"))) continue;
       slow = r->kind == K_EXIT && r->v >= 0 && (R->exits[r->v].kind >= EX_SLOW ||
              (R->exits[r->v].kind == EX_GUARD && R->exits[r->v].tpc == K->pc &&
-              R->exits[r->v].hoist != 1));
+              R->exits[r->v].fb != FB_NOHOIST));
       N = jmp ? &S : slow ? &P : k == JIT_HOLE_X0 &&
           t->t1pc < 0 && strncmp(nm, "t2_forloop", 10) != 0 ? &P :
           (k == JIT_HOLE_TARGET || k == JIT_HOLE_XT || k == JIT_HOLE_X0) ? &J : &S;
@@ -2284,7 +2283,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
         if (r->kind == K_EXIT) {
           Exit *x = &R->exits[r->v];
           D.ex = x->tpc; D.leaves = 1;
-          if (!D.w && !D.asks && (x->tpc != K->pc || x->hoist == 1 ||
+          if (!D.w && !D.asks && (x->tpc != K->pc || x->fb == FB_NOHOIST ||
                        IS_(t, "t2_poll") || (jmp && IS_(t - 1, "t2_pollj"))))
             D.w = 1;  /* (an empty body) */
         }

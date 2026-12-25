@@ -77,7 +77,7 @@ static int typesite (TR *R, int pc) {
   if (GET_OPCODE(j) != OP_EQK || GETARG_A(j) != GETARG_A(i) || R->open[pc] ||
       CT(R, pc)->p->sizelocvars == 0 ||  /* (its result may be in use) */
       GETARG_C(i) != 2 || islocal(R, pc + 2, GETARG_A(i)) ||
-      findfb(R, pc, GETARG_A(i), 3) != NULL ||
+      findfb(R, pc, GETARG_A(i), FB_RUNS) != NULL ||
       !ttisshrstring(k = &KT(R, pc)[GETARG_B(j)]) ||
       !ISTYPEF(m = builtin(R, pc, 0)))
     return 0;
@@ -121,7 +121,7 @@ static void newsite (TR *R, int pc) {
   int end = c ? R->ctx[c].start + R->ctx[c].n - 1 : R->e;
   VObj *o = &R->vo[R->nv];
   if (R->nv == VMAX || TESTARG_k(i) || GETARG_vC(i) > VMAXKEYS ||
-      GETARG_vB(i) > 4 || R->cold[pc] || findfb(R, pc, a, 3) != NULL) return;
+      GETARG_vB(i) > 4 || R->cold[pc] || findfb(R, pc, a, FB_RUNS) != NULL) return;
   memset(o, 0, sizeof(*o));
   o->pc = pc; o->f = 1;  /* ('vslots') */
   o->na = (int)GETARG_vC(i);
@@ -587,7 +587,7 @@ static inline void vdrop (TR *R, int pc) {
       int n = R->nf - k < 64 ? R->nf - k : 64;
       for (s = 0; s < n; s++) {  /* (without jumps: vectors) */
         uint64_t m = 0 - ((u >> s) & 1);
-        c[s] &= (State)(m | (ISVT(c[s]) ? 0 : keep));
+        c[s] &= (State)m | (ISVT(c[s]) ? 0 : keep);
         f[s] &= m;
       }
     }
@@ -661,10 +661,6 @@ static int real (TR *R, int k) {
     if (ISVT(R->cur[s])) continue;
     if (!flush1(R, s)) return 0;
   }
-  for (s = 0; s < R->nr; s++)  /* (pseudo-slots are only in registers) */
-    if (!ISVT(R->cur[s]) && (R->cur[s] & ST_COPY) &&
-        ISARR(R, SRC(R->cur[s])) && !luaJ_mutated("t2.virt.keptcopy") &&
-        !endcopy(R, s)) return 0;
   for (s = 0; s < R->ns; s++)
     if (R->cur[s] & ST_REG) R->cur[s] = (State)noreg(R, s, R->cur[s]);
   if (R->mode == M_EMIT) {
@@ -720,7 +716,7 @@ static int setconst (TR *R, int a, const TValue *v) {
 
 /* the exit when a virtual table at 'pc' is not what was expected: again and
    again, and the next version makes it */
-#define vleave(R,pc)	newguard(R, pc, 3)
+#define vleave(R,pc)	newguard(R, pc, FB_RUNS)
 
 /* a check that slot 'c', to be a field, is not nil */
 static int notnil (TR *R, int pc, int c) {
@@ -775,11 +771,11 @@ static int vself (TR *R, int pc, int k) {
   int a = GETARG_A(i);
   const TValue *v;
   uint32_t n1, n2;
-  if (mt == NULL || findfb(R, pc, a, 3) != NULL ||
+  if (mt == NULL || findfb(R, pc, a, FB_RUNS) != NULL ||
       (n1 = mmnodeof(mt, G(R->L)->tmname[TM_INDEX], &v)) == 0 || !ttistable(v) ||
       (n2 = mmnodeof(hvalue(v), key, &v)) == 0) return -1;
   if (!ttisLclosure(v) || !(AOUT(R, pc)[a] & W_FUN) || findfb(R, pc, a, 0) != NULL ||
-      findfb(R, pc, a, 6) != NULL || findfb(R, pc, a, 11) != NULL) return -1;
+      findfb(R, pc, a, FB_FN) != NULL || findfb(R, pc, a, FB_MT) != NULL) return -1;
   VGAIN(k, 2)
   return mtleads(R, pc, VMETA(&R->vo[k]), 0, mt, key, clLvalue(v), n1, n2) &&
          setmethod(R, pc, clLvalue(v)) && fall(R, pc + 1);
@@ -884,7 +880,7 @@ static int lowtype (TR *R, int pc) {
   newvalues(R, a, a + 1);
   if (is < 0) {  /* TARGET: the way that is cut off, or that of no */
     k = (cut == 2);
-    if (cut) rr = newexit(R, EX_GUARD, to[k], pc, a, 4);
+    if (cut) rr = newexit(R, EX_GUARD, to[k], pc, a, FB_NODE);
     else if (!branch(R, to[0], to[0] <= pc, &rr)) return 0;
     if (!(t = put(R, k ? JIT_ST_tr_typeisnt : JIT_ST_tr_typeis, m))) return 0;
     t->a = (uint32_t)(ty & (ISMTYPE - 1)); t->ko = mt ? 0x3f : 0x0f;
@@ -894,7 +890,7 @@ static int lowtype (TR *R, int pc) {
   }
   else if (cut == is + 1)
     return R->mode != M_EMIT ||
-           jump(R, newexit(R, EX_GUARD, to[is], pc, a, 4));
+           jump(R, newexit(R, EX_GUARD, to[is], pc, a, FB_NODE));
   return to[is] <= pc ? jumpback(R, to[is]) : fall(R, to[is]);
 }
 
@@ -921,7 +917,7 @@ static int lowvirt (TR *R, int pc) {
   if ((op == OP_SETFIELD || op == OP_SETI || op == OP_SETLIST) &&
       ISVT(R->cur[a])) {
     VObj *o = &R->vo[k = SRC(R->cur[a])];
-    if (findfb(R, pc, a, 3) != NULL) return -1;
+    if (findfb(R, pc, a, FB_RUNS) != NULL) return -1;
     if (op == OP_SETLIST) {
       int n = (int)GETARG_vB(i);
       if (n == 0 || GETARG_vC(i) != 0 || TESTARG_k(i)) return -1;

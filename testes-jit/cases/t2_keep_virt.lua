@@ -1,6 +1,6 @@
 -- making a temporary table takes all registers, and tables that a loop keeps
 -- live only there: a slot that was a copy of one is its own value from then on
--- (t2.virt.keptcopy; seen with LUA_JIT_VIRTUAL=1)
+-- (seen with LUA_JIT_VIRTUAL=1)
 local M = {}
 M.__eq = function (a, b) return a.v == b.v end
 local function mk(v) return setmetatable({v = v}, M) end
