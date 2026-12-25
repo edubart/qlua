@@ -205,6 +205,7 @@ else
     step fuzz-given fuzz given $(from 500) thr0,force
     step fuzz-fixed fuzz fixed $(from 500) thr0,force
     step fuzz-store fuzz store $(from 500) thr0,r0,r1,virt
+    step fuzz-still fuzz still $(from 500) thr0,r1
     step fuzz-stpress fuzz stpress $(from 500) thr0,r1,r2,r3
     step fuzz-parents fuzz parents $(from 500) thr0,r1
     step fuzz-long fuzz long $(from 500) thr0,r1
@@ -248,6 +249,7 @@ else
     step fuzz-given fuzz given 1..200
     step fuzz-fixed fuzz fixed 1..200
     step fuzz-store fuzz store 1..300 thr0,r0,r1,virt
+    step fuzz-still fuzz still 1..300 thr0,r1
     step fuzz-stpress fuzz stpress 1..200 thr0,r1,r2,r3
     step fuzz-parents fuzz parents 1..200 thr0,r1
     step fuzz-long fuzz long 1..200 thr0,r1

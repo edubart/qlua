@@ -2254,7 +2254,12 @@ static void ckregion (TR *R) {
                                 types: no way leads here ('know') */
       cksameup(K, &S);
       for (s = 0; s < 2; s++) {
+        int k;
+        memcpy(R->cur, IN(R, n), (size_t)R->ns * sizeof(State));  /* (as in 'lower') */
+        memcpy(R->facts, R->nodes[n].facts, (size_t)R->ns * sizeof(Facts));
+        k = keptslot(R, K->pc) >= 0 ? -1 : stillslot(R, K->pc, R->cur);  /* (believed) */
         ckstep(K, S.L[0], S.L[s + 1], s); ckhome(K, S.L[s + 1]); ckkept(K, &S, S.L[0], S.L[s + 1], 0);
+        if (k >= 0) S.L[s + 1][GETARG_A(R->code[K->pc])] = S.L[0][k];
       }
     }
     ckwalk(K, &S, K->it);

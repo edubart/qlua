@@ -514,6 +514,7 @@ static int liveness (TR *R) {
         if (m & 2) SETBIT(b, getarg(i, POS_B, SIZE_B));
         if (m & 4) SETBIT(b, getarg(i, POS_C, SIZE_C));
       }
+      if (stillin(R, pc) >= 0) SETBIT(b, stillin(R, pc));
       if (op == OP_CALL && !luaJ_mutated("t2.live.call"))
         for (j = CT(R, pc)->off; j < a; j++) SETBIT(b, j);  /* (a collection there
                                       marks them, as in 'local q = 1, r, f()') */

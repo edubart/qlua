@@ -540,6 +540,8 @@ typedef struct TR {
   int nguess;                     /* virtual, but they still are guesses */
 #define NGUESS(R)	((R)->nguess ? (R)->nguess : (R)->nv)
   int nf;                         /* the slots of all frames */
+  unsigned char *still;           /* [nb] see 'values' */
+  int nostill;                    /* its rules were too simple: 'bridge' */
   uint64_t *live;                 /* [nb][4] slots that are read later */
   int stripped;                   /* nobody knows which locals are active */
   int anyvirt;                    /* virtual tables, or calls of 'type' for them */
@@ -2045,6 +2047,204 @@ static int wayout (TR *R, int pc, const int *t) {
   return 0;
 }
 
+/*
+** Which slot still has the value of a field or item that was loaded or stored
+** before ('still': that slot + 1)?  Forward, with a number for each value ('v',
+** by slot), so that tables and keys may have moved: 'h' says what the places
+** have.  Calls and the like end all of that, and so does the head of a loop.
+*/
+#define NHAS	12
+typedef struct { const void *key; int tab, k, val, slot; } Has;
+typedef struct { Has h[NHAS]; int n, next, v[256]; } Vals;
+typedef struct {
+  TR *R; Vals **at;               /* what comes to a pc from others */
+  unsigned char *seen;            /* 1: it was there; 2: a loop's head, or an entry */
+  int num, again;
+} Values;
+
+/* the slots 'lo' to 'hi' - 1 get new values */
+static void renew (Values *V, Vals *s, int lo, int hi) {
+  for (; lo < hi && lo < V->R->ns; lo++) s->v[lo] = ++V->num;
+}
+
+static Has *findhas (Vals *s, const Has *x) {
+  int j;
+  for (j = 0; j < s->n; j++)
+    if (s->h[j].key == x->key && s->h[j].tab == x->tab && s->h[j].k == x->k)
+      return &s->h[j];
+  return NULL;
+}
+
+static void addhas (Vals *s, const Has *x) {
+  s->h[s->n < NHAS ? s->n++ : s->next++ % NHAS] = *x;
+}
+
+/* what is known after both ways */
+static void meetvals (Values *V, Vals *s, Vals *o) {
+  int i, n = 0;
+  for (i = 0; i < V->R->ns; i++) if (s->v[i] != o->v[i]) s->v[i] = ++V->num;
+  for (i = 0; i < s->n; i++) {
+    const Has *x = &s->h[i], *y = findhas(o, x);
+    if ((y != NULL && y->val == x->val && y->slot == x->slot) ||
+        luaJ_mutated("t2.still.meet")) s->h[n++] = *x;
+  }
+  s->n = n;
+}
+
+static int copyvals (Values *V, Vals **to, const Vals *s) {
+  size_t n = offsetof(Vals, v) + (size_t)V->R->ns * sizeof(int);
+  if (*to == NULL && (*to = (Vals *)tmemraw(V->R, n)) == NULL) return 0;
+  memcpy(*to, s, n);
+  return 1;
+}
+
+/* the number of upvalue 'b' of the function of context 'c' */
+static int upvalnum (Values *V, Vals *s, int c, int b) {
+  Has x, *h;
+  if (V->R->alias) return ++V->num;
+  x.key = &V->R->ctx[c]; x.tab = 0; x.k = b; x.slot = 0;
+  if ((h = findhas(s, &x)) != NULL) return h->val;
+  x.val = ++V->num;
+  addhas(s, &x);
+  return x.val;
+}
+
+/* may this instruction change a table, but for what P_SET and P_SETFIELD do, or
+   an upvalue?  (What leaves the region is no matter) */
+static int maychange (TR *R, int pc) {
+  OpCode op = GET_OPCODE(R->code[pc]);
+  if (R->open[pc] || R->cold[pc]) return 1;
+  switch (R->plan[pc]) {
+    case P_ARITH: case P_UNM: case P_CMP: case P_MOVE: case P_LOADN: case P_JMP:
+    case P_GETUPV: case P_MATH: case P_RET: case P_FORLOOP: case P_FORPREP:
+    case P_GET: case P_GETFIELD: case P_GETGLOB: case P_SET: case P_SETFIELD:
+      return 0;
+    case P_INLINE: return op != OP_CALL;
+    case P_TM:
+      return !(op == OP_LOADK || op == OP_LOADNIL || op == OP_LOADFALSE ||
+               op == OP_LOADTRUE || op == OP_LFALSESKIP || op == OP_NOT ||
+               op == OP_LEN || op == OP_TEST || op == OP_TESTSET || op == OP_EQK ||
+               op == OP_SELF);
+    default: return 1;
+  }
+}
+
+/* the instruction at 'pc': its effect on 's' */
+static void valsafter (Values *V, Vals *s, int pc) {
+  TR *R = V->R;
+  Instruction i = R->code[pc];
+  OpCode op = GET_OPCODE(i);
+  int pl = R->plan[pc], a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B);
+  int isset = (pl == P_SET || pl == P_SETFIELD), n = 0, w[256], j, k, lo, hi;
+  int get = pl == P_GET || pl == P_GETFIELD || pl == P_GETGLOB;
+  Has x, *h = NULL;
+  if (maychange(R, pc) && !luaJ_mutated("t2.still.call"))
+    s->n = get = isset = 0;
+  if (pl == P_INLINE) {  /* arguments stay where they are */
+    const Ctx *c = &R->ctx[R->inl[pc]];
+    if (op != OP_CALL || b == 0 || c->cm || c->va || c->pcall)
+      s->n = a = b = 0;
+    renew(V, s, a + b, R->ns);
+    return;
+  }
+  if (get || isset) {
+    int isf = !(pl == P_GET || pl == P_SET), c = isset ? b : GETARG_C(i);
+    int tab = isf ? fieldtab(R, i) : isset ? a : b;
+    x.tab = tab < R->nr ? s->v[tab] : upvalnum(V, s, R->ctxof[pc], tab - R->nr);
+    x.key = isf ? KEYOF(R, pc) : NULL;
+    x.k = isf ? 0 : (op == OP_GETI || op == OP_SETI) ? -1 - c : s->v[c];
+    x.slot = isset ? GETARG_C(i) : a;
+    if (isset) {
+      for (j = k = 0; j < s->n; j++) {  /* the same place in any table */
+        h = &s->h[j];
+        if (h->key != x.key || luaJ_mutated("t2.still.store") ||
+            (!isf && h->tab == x.tab && h->k < 0 && x.k < 0 && h->k != x.k))
+          s->h[k++] = *h;
+      }
+      s->n = k;
+      if (!GETARG_k(i)) { x.val = s->v[x.slot]; addhas(s, &x); }
+    }
+    else if ((h = findhas(s, &x)) != NULL) {
+      w[0] = h->val; n = 1;
+      if (s->v[h->slot] != h->val || guessdef(R, pc, a) == TY_NUM ||
+          h->slot >= CT(R, pc)->off + CT(R, pc)->p->maxstacksize) h->slot = a;
+      else R->still[pc - R->h] = (unsigned char)(h->slot + 1);
+    }
+  }
+  else if (pl == P_GETUPV) { w[0] = upvalnum(V, s, R->ctxof[pc], b); n = 1; }
+  else if (op == OP_MOVE) {
+    n = R->retto[pc] < 0 ? 1 : GETARG_C(i);
+    memcpy(w, s->v + b, (size_t)n * sizeof(int));
+  }
+  k = (op == OP_SELF) ? s->v[b] : 0;  /* ('b' may be no slot) */
+  wrslots(R, pc, &lo, &hi);
+  renew(V, s, lo, hi);
+  memcpy(s->v + a, w, (size_t)n * sizeof(int));
+  if (op == OP_SELF) s->v[a + 1] = k;
+  if (get && h == NULL && guessdef(R, pc, a) != TY_NUM) {
+    x.val = s->v[a];
+    addhas(s, &x);
+  }
+}
+
+/* the instructions from 'pc' on of one context, and what they call */
+static int scan (Values *V, Vals *s, int pc) {
+  TR *R = V->R;
+  int cx = R->ctxof[pc], dead = 0, skip = 0, j, t[MAXFNS];
+  for (; pc < R->vn && R->ctxof[pc] == cx; pc += 1 + skip) {
+    Vals *o = V->at[pc - R->h], *sub = NULL;
+    skip = 0;
+    if (!inr(R, pc)) { dead = 1; continue; }
+    if (o != NULL && dead) (void)copyvals(V, &s, o);
+    else if (o != NULL) meetvals(V, s, o);
+    if (V->seen[pc - R->h] == 2) { renew(V, s, 0, R->ns); s->n = 0; }
+    else if (dead && o == NULL) continue;
+    else V->seen[pc - R->h] = 1;
+    valsafter(V, s, pc);
+    dead = 1;
+    /* (over the MMBIN or JMP that belongs to this instruction) */
+    skip = R->retto[pc] < 0 && !R->inl[pc] && pc + 1 < R->vn &&
+           (testTMode(GET_OPCODE(R->code[pc])) ||
+            testMMMode(GET_OPCODE(R->code[pc + 1])));
+    for (j = succs(R, pc, t); j-- > 0; ) {
+      int to = t[j] - R->h;
+      if (!inr(R, t[j])) continue;
+      if (t[j] == pc + 1 + skip) dead = 0;
+      else if (V->seen[to]) {
+        if (V->seen[to] == 1) { V->seen[to] = 2; V->again = 1; }
+      }
+      else if (V->at[to] != NULL) meetvals(V, V->at[to], s);
+      else if (!copyvals(V, &V->at[to], s)) return 0;
+      if (R->plan[pc] == P_INLINE && R->ctxof[t[j]] != cx && !V->seen[to] &&
+          (!copyvals(V, &sub, V->at[to]) || !scan(V, sub, t[j]))) return 0;
+    }
+  }
+  return 1;
+}
+
+static int values (TR *R) {
+  Values V;
+  Vals s;
+  size_t nb = (size_t)R->nb;
+  int pc;
+  memset(&V, 0, sizeof(V));
+  V.R = R;
+  if ((V.seen = (unsigned char *)tmem(R, nb)) == NULL) return 0;
+  if (R->at > R->h) V.seen[R->at - R->h] = 2;
+  do {
+    V.again = 0;
+    V.at = (Vals **)tmem(R, nb * sizeof(Vals *));
+    R->still = (unsigned char *)tmem(R, nb);
+    if (R->why != NULL) return 0;
+    for (pc = 0; pc < R->nb; pc++) V.seen[pc] &= 2;
+    renew(&V, &s, 0, R->ns);
+    s.n = s.next = 0;
+    if (!scan(&V, &s, R->h)) return 0;
+  } while (V.again);
+  return 1;
+}
+#define stillin(R,pc)	((R)->still[(pc) - (R)->h] - 1)
+
 static void ant (TR *R) {
   int pc, k, j, lo, hi, changed, t[MAXFNS], u[6];
   unsigned char turn = 0, *chg = (unsigned char *)tmem(R, (size_t)R->nb);
@@ -2124,6 +2324,7 @@ static void ant (TR *R) {
         ADDW(n[R->nr + GETARG_B(i)], o[a])
       else if (op == OP_SETUPVAL)
         ADDW(n[a], o[R->nr + GETARG_B(i)] & (W_NUM | W_ARI))
+      if (stillin(R, pc) >= 0) ADDW(n[stillin(R, pc)], o[a] & ~W_FLT)
       k = numuses(R, pc, u);
       for (j = 0; j < k; j++)
         ADDW(n[u[j]], (pl == P_GET || (pl == P_SET && (GETARG_k(i) || j > 0))) ? W_NUM : W_NUM | W_ARI)
@@ -3733,6 +3934,8 @@ static int bridge (TR *R, int pc) {
   Instruction i = R->code[pc];
   int s, it = -1, self = 0;
   Proto *q = NULL;  /* the function called, if it is known */
+  if (R->mode == M_ANALYZE && !maychange(R, pc) && !R->nostill)
+    R->nostill = R->again = 1;  /* ('values' believed that no code runs here) */
   if (R->ctxof[pc]) R->upfn |= (R->mode == M_ANALYZE);
   for (s = R->ctxof[pc]; s != 0; s = R->ctx[s].parent) {
     if ((R->ctx[s].mm || R->ctx[s].pcall) && !luaJ_mutated("t2.mm.bridge")) {
@@ -6967,6 +7170,14 @@ static int askway (TR *R, int pc) {
 }
 
 /* one instruction: from the state R->cur; 0 on failure */
+/* the slot that has what this instruction loads, if its type is known, or -1 */
+static int stillslot (TR *R, int pc, const State *cur) {
+  int s = stillin(R, pc), b = s;
+  if (s < 0 || R->nostill) return -1;
+  if (cur[s] & ST_COPY) b = SRC(cur[s]);
+  return TYPE(cur[b]) != TY_UNK && !(cur[b] & (ST_VIRT | ST_FNK | ST_SUM)) ? s : -1;
+}
+
 static int lower (TR *R, int n) {
   int pc = R->nodes[n].pc;
   Instruction i = R->code[pc];
@@ -7010,6 +7221,10 @@ static int lower (TR *R, int n) {
     }
     if (!R->cur[ROOM(R)] && !room(R, 0)) return 0;
     R->into = d;
+  }
+  else if ((d = stillslot(R, pc, R->cur)) >= 0) {
+    R->iscopy = 1;
+    return copyslot(R, a, d) && fall(R, pc + 1);
   }
   else if (R->nkept && op >= OP_SETTABUP && op <= OP_SETFIELD &&
            (R->into = stkept(R, pc)) < -1) return 0;
@@ -8564,6 +8779,7 @@ static int plans (TR *R) {
   R->looked = (Facts *)tmem(R, (size_t)R->ns * sizeof(Facts));
   R->creg = (signed char *)tmem(R, (size_t)R->ns);
   if (R->why != NULL) return 0;
+  if (!values(R)) return 0;
   ant(R);
   antcarry(R);
   return liveness(R);
