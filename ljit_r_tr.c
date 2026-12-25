@@ -1865,6 +1865,9 @@ static int assertat (const TR *R, int pc) {
 }
 #define ISFUSED(R,pc)	((R)->open[pc] && GET_OPCODE((R)->code[pc]) == OP_GETTABUP)
 
+/* math.min(x, y) or math.max(x, y) as a comparison ('lowtwomm') */
+#define ISTWOMM(R,pc)	(GETARG_B((R)->code[pc]) == 3 && !(R)->open[pc])
+
 /* an instruction before which 'askway' may ask for types */
 #define ISWAY(op)	((op) == OP_UNM || ((op) >= OP_ADDI && (op) <= OP_SHR) ||  \
 			 ((op) >= OP_EQ && (op) <= OP_GEI))
@@ -1963,6 +1966,7 @@ static int numuses (TR *R, int pc, int *u) {
     case P_IPAIRS: u[0] = a + 3; return 1;
     case P_FORLOOP: u[0] = a; u[1] = a + 2; u[2] = a + 1; return 3;
     case P_FORPREP: u[0] = a; u[1] = a + 1; return 2;
+    case P_MIXMM: if (!ISTWOMM(R, pc)) return 0;  /* FALLTHROUGH */
     case P_MATH:
       n = builtin(R, pc, 0);
       if (n == MO_BYTE || n == MO_SUB) { u[0] = a + 2; u[1] = a + 3; return b - 2; }
@@ -4168,9 +4172,10 @@ static int cmpopnds (TR *R, int pc, Opnd *x, Opnd *y) {
 }
 
 /* (a float with an integer: that one is converted, and when it is too large
-   for it, tier 1 compares) */
+   for it, tier 1 compares.  On the way to 'J' slot 'f', if any, is
+   the result) */
 static int cmpjump (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
-                    int k, int J) {
+                    int k, int J, int f) {
   int isflt = (x->ty == TY_FLT || y->ty == TY_FLT), it;
   int xconv = isflt && !x->isk && x->ty == TY_INT;
   int yconv = isflt && !y->isk && y->ty == TY_INT;
@@ -4194,7 +4199,7 @@ static int cmpjump (TR *R, int pc, const char *cond, Opnd *x, Opnd *y,
     if (y->mem && (x->mem || isflt)) ay[0] = 'm';
     else if (!y->isk) ay[0] = (char)('0' + (y->mem ? sc : y->reg));
   }
-  if (!branch(R, J, J <= pc, &rj)) return 0;
+  if ((f >= 0 && !copyslot(R, GETARG_A(R->code[pc]), f)) || !branch(R, J, J <= pc, &rj)) return 0;
   if (R->mode == M_EMIT) {
     /* TARGET when !(cond == k), i.e. to pc + 2, which falls through */
     it = newitem(R, stidx("t2_%ccmp%s_%s%s_%s_%s", isflt ? 'f' : 'i',
@@ -6535,7 +6540,7 @@ static int lowforprep (TR *R, int pc) {
   memcpy(s, R->cur + a, sizeof(s));
   for (k = a; k < a + 2 && R->mode != M_EMIT; k++)  /* no turn: to the slots */
     if (R->cur[k] & ST_REG) R->cur[k] = (State)noreg(R, k, R->cur[k]);
-  if (!cmpjump(R, pc, "le", lo, hi, 0, tgt(R, pc, JIT_HOLE_TARGET))) return 0;
+  if (!cmpjump(R, pc, "le", lo, hi, 0, tgt(R, pc, JIT_HOLE_TARGET), -1)) return 0;
   memcpy(R->cur + a, s, sizeof(s));
   if (!killslots(R, a, a + 3)) return 0;
   if (R->mode == M_EMIT) {  /* the count, in the scratch register */
@@ -6865,17 +6870,38 @@ static int lowclose (TR *R, int pc) {
              newexit(R, EX_GUARD, pc, pc, CT(R, pc)->off, 3)) && fall(R, pc + 1);
 }
 
+/* math.min or math.max of an integer and a float (in slot 'f') whose types are
+   known: the first operand, unless the other is less, or greater.  Each way goes on
+   with its type; one slot has no two registers after a node, so the integer, which
+   is mostly the one to begin with, goes to memory */
+static int lowtwomm (TR *R, int pc, int f) {
+  int a = GETARG_A(R->code[pc]), ismin = builtin(R, pc, 0) == MO_MIN;
+  Opnd x, y;
+  Ref w;
+  return opreg(R, &x, a + 1, a) && opreg(R, &y, a + 2, a) && killcopies(R, a) &&
+         chkcall(R, pc, pc, R->fns[ismin ? MO_MIN : MO_MAX], &w) &&
+         cmpjump(R, pc, "lt", ismin ? &y : &x, ismin ? &x : &y, f == a + 2,
+                 pc + 1, f) &&
+         copyslot(R, a, 2 * a + 3 - f - luaJ_mutated("t2.mix.pick")) &&
+         flush1(R, a) && fall(R, pc + 1);
+}
+
 /* math.min or math.max of an integer and a float: in the slots */
 static int lowmixmm (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), m = builtin(R, pc, 0), s;
   Item *t;
   int top = a + GETARG_B(R->code[pc]);  /* (where the function pushes) */
   Ref w;
+  s = a + 1 + (peekn(R, pc, a + 1) != TY_INT);
+  /* (the integer is a variable, as in 'm = math.max(m, x)' from 0 on; for one
+     that is a limit, as in 'math.min(1, x)', the ways would never meet) */
+  if (ISTWOMM(R, pc) && srcof(R, s) != s && peekn(R, pc, s) == TY_INT &&
+      peekn(R, pc, 2 * a + 3 - s) == TY_FLT && addmixed(R, a) >= 0)
+    return lowtwomm(R, pc, 2 * a + 3 - s);
   for (s = a; s <= top && s < R->nr; s++)
     if (!flush1(R, s) || !killcopies(R, s)) return 0;
   if (!chkcall(R, pc, pc, R->fns[m], &w) ||
-      !(t = chk(R, top == a + 3 ? m == MO_MIN ? JIT_ST_tr_mixmin : JIT_ST_tr_mixmax
-                     : m == MO_MIN ? JIT_ST_tr_mixminn : JIT_ST_tr_mixmaxn, a, w)))
+      !(t = chk(R, m == MO_MIN ? JIT_ST_tr_mixmin : JIT_ST_tr_mixmax, a, w)))
     return 0;
   t->rb = SLOTS(top);
   R->cur[a] = 0;
@@ -6911,10 +6937,15 @@ static int askway (TR *R, int pc) {
   Opnd x, y, *o = &x;
   int k, s, w, it;
   Ref rj;
-  if (R->nodes[R->n].key == ANYWAY || !ISWAY(GET_OPCODE(R->code[pc])) ||
-      kind(R, pc, peekway) == P_TM) return 0;
-  if (GET_OPCODE(R->code[pc]) != OP_UNM) operands(R, pc, &x, &y);
-  else { x.isk = 0; x.slot = GETARG_B(R->code[pc]); y.isk = 1; }
+  if (R->nodes[R->n].key == ANYWAY) return 0;
+  x.isk = y.isk = 0;
+  if (GET_OPCODE(R->code[pc]) == OP_CALL) {
+    if (!ISTWOMM(R, pc)) return 0;
+    x.slot = GETARG_A(R->code[pc]) + 1; y.slot = x.slot + 1;
+  }
+  else if (!ISWAY(GET_OPCODE(R->code[pc])) || kind(R, pc, peekway) == P_TM) return 0;
+  else if (GET_OPCODE(R->code[pc]) != OP_UNM) operands(R, pc, &x, &y);
+  else { x.slot = GETARG_B(R->code[pc]); y.isk = 1; }
   for (k = 0; k < 2; k++, o = &y) {
     if (o->isk || (s = srcof(R, o->slot)) >= R->nr ||
         TYPE(R->cur[s]) != TY_UNK || (R->cur[s] & (ST_VIRT | ST_FNK)) ||
@@ -6991,7 +7022,7 @@ static int lower (TR *R, int n) {
         && !realargs(R, pc)) return 0;
   }
   d = kind(R, pc, peekn);
-  if (d == P_TM) {
+  if (d == P_TM || d == P_MIXMM) {
     int asked = askway(R, pc);
     if (asked) return asked > 0;
   }
@@ -7052,7 +7083,7 @@ static int lower (TR *R, int n) {
                        (op == OP_LE || op == OP_LEI || op == OP_GEI) ? "le" : "eq";
       operands(R, pc, &x, &y);
       if (!cmpopnds(R, pc, &x, &y)) return 0;
-      return cmpjump(R, pc, cd, ge ? &y : &x, ge ? &x : &y, k, J) &&
+      return cmpjump(R, pc, cd, ge ? &y : &x, ge ? &x : &y, k, J, -1) &&
              fall(R, pc + 2);
     }
     case P_MOVE: return lowmove(R, pc, a, b);

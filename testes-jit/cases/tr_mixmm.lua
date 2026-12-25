@@ -56,3 +56,27 @@ do
   end return a, b end
   for _ = 1, 8 do show(g(30)) end
 end
+
+-- the greatest so far, from an integer on: the integer or the float, until one of
+-- them is greater, and as the source of the copy that stays
+do
+  local max, min = rmax, math.min
+  local function run(m, k, n) for i = 1, n do m = max(m, i / 4); k = min(k, 9 - i // 2 * 0.5); end return m, k end
+  for _, v in ipairs{0, -3, 5, 0.0, 1 << 53, (1 << 53) + 1, math.maxinteger, math.mininteger, 1/0, 0/0} do
+    show(run(v, v, 5)); show(run(v, v, 60))
+  end
+  local function two(m, k, n)
+    for i = 1, n do
+      if m < 50 then m = min(k, m) end
+      k = min(m + 1, i // 1.0); m = max(k, m)
+    end
+    return m, k
+  end
+  for i = 1, 8 do show(two(i % 2, 0, 60)); show(two(math.mininteger, math.mininteger, 60)) end
+  -- three operands, one of which is no number at last
+  local function three(t, n) local m = 0; for i = 1, n do m = max(m, i, t[i]) end return m end
+  local t = {}
+  for i = 1, 60 do t[i] = i + 0.5 end
+  for _ = 1, 5 do show(three(t, 60)) end
+  t[50] = "x"; show(pcall(three, t, 60)); t[50] = "70"; show(pcall(three, t, 60))
+end

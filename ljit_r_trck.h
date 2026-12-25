@@ -856,6 +856,7 @@ static int ckbuiltin (Ck *K, CkSt *S) {
     return m;
   }
   ty = S->mix ? TY_NUM : vtype(S, x);  /* (what is learned later is no matter) */
+  if ((m == MO_MIN || m == MO_MAX) && S->is == 3) return m;  /* ('lowtwomm') */
   if (m == MO_MIN || m == MO_MAX) {
     for (s = 1; s < n; s++) x = minmaxval(m, ty, x, B[s]);
   }
@@ -1634,9 +1635,17 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     x = ckopnd(K, S, t, l, q) & ~(Val)3;  /* (t2_fcmpi: with an integer) */
     y = ckopnd(K, S, t, nm[7] == 'i' ? TY_INT : l, p) & ~(Val)3;
     s = (op == OP_GTI || op == OP_GEI || (op == OP_FORPREP && stepone(R, K->pc) < 0));
+    if (op == OP_CALL) {  /* ('lowtwomm') */
+      s = builtin(R, K->pc, 0);
+      ck((s == MO_MIN || s == MO_MAX) && strstr(nm, "lt_") != NULL,
+         "another function", a);
+      rb = (strstr(nm, "_nlt_") != NULL);  /* (which jumps to the first one) */
+      S->L[1][a] = B[a + 1 + rb]; J->L[2][a] = B[a + 2 - rb];
+      a++; b = a + 1; s = (s == MO_MIN);
+    }
     e[s] = B[a] & ~(Val)3;
     e[!s] = (op == OP_FORPREP ? B[a + 1] :
-             op == OP_EQ || op == OP_LT || op == OP_LE ? B[b] : op == OP_EQK
+             op == OP_EQ || op == OP_LT || op == OP_LE || op == OP_CALL ? B[b] : op == OP_EQK
              ? vk(&KT(R, K->pc)[b]) : vint(GETARG_sB(i))) & ~(Val)3;
     ck((x == e[0] && y == e[1]) || (strstr(nm, "eq_") != NULL && x == e[1] &&
         y == e[0]), "compares other values", a);
@@ -1723,7 +1732,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("t2_num")) {
     S->way = S->mem[ra];
     S->wayf = nm[7] == '7'; S->ways = ra;
-    S->asks = ISWAY(op);  /* (else what the instruction loaded) */
+    S->asks = ISWAY(op) || op == OP_CALL;  /* (else what the instruction loaded) */
   }
   else if (IS("t2_ldn")) S->reg[RF0 + 7] = S->mem[ra] | 1;
   else if (IS("t2_ld") || IS("t2_lm")) {
@@ -2024,7 +2033,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
        "another function", ra);
     S->mix = 1; ckbuiltin(K, S);
     x = a + GETARG_B(R->code[K->pc]);
-    ck(nm[9] ? rb == (int)x : x == (Val)a + 3, "number of operands", a);
+    ck(rb == (int)x, "number of operands", a);
     for (s = a + 1; s < (int)x; s++) ck(S->mem[s] == B[s], "operand", s);
     S->mem[a] = S->L[1][a];
     if (s < R->nr) S->mem[s] = S->L[1][s];
