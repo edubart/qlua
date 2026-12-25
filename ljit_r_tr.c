@@ -1314,15 +1314,15 @@ static unsigned char *finish (TR *R) {
     Item *item = &R->items[it];
     const JitStencil *st = luaJ_stencil(item->st);
     unsigned char *P = code + item->off, *cold = code + item->coff - st->size;
-    int k;
+    uint64_t hv = 0;
+    int k, h = -1;  /* 'hv': of hole 'h' */
     memcpy(P, jit_stcode(st), item->size);
     if (st->csize) memcpy(cold + st->size, jit_stcode(st) + st->size, st->csize);
     for (k = 0; k < st->nrel; k++) {
       const JitReloc *rel = &jit_strel(st)[k];
-      uint64_t hv = 0;
       if (rel->offset >= item->size && rel->offset < st->size) continue;
-      if (rel->target == JIT_T_HOLE) {
-        Ref *rr = holeref(item, rel->id);
+      if (rel->target == JIT_T_HOLE && rel->id != h) {
+        Ref *rr = holeref(item, h = rel->id);
         if (rr != NULL) {
           if (rr->kind == K_ABS) hv = item->pc0;
           else {
