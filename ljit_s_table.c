@@ -98,8 +98,8 @@
 ** 'cache2', when 'way2', is a second way: tables of one site often come
 ** in two layouts (instances built by one constructor with some fields
 ** nil, so other collisions).  A miss in both ways moves 'cache' to
-** 'cache2' and puts the new node in 'cache'; a hit in either way keeps
-** both, so two alternating layouts each hit their own way.
+** 'cache2' and puts the new node in 'cache'; a hit in the second way swaps
+** them, since the tables of today often all have the layout seen later.
 */
 /*
 ** The key's hash, read only on the miss paths ('hk' is a constant: 1 and
@@ -137,8 +137,11 @@ TValue *t_uncached (const Table *h, const TString *key, int hk,
     uint32_t c2 = *cache2;
     if (jit_likely(T_CVALID(h, c2))) {
       n = T_CNODE(h, c2);
-      if (jit_likely(keyisshrstr(n) && keyval(n).gc == obj2gco(key)))
+      if (jit_likely(keyisshrstr(n) && keyval(n).gc == obj2gco(key))) {
+        *cache2 = *cache;  /* (reloaded, as below) */
+        *cache = c2;
         return gval(n);
+      }
     }
   }
   n = MAINPOS(h, T_HASH(hk, key));
@@ -221,18 +224,23 @@ Table *t_cold (Table *h) {
 }
 
 /*
-** May the value with tag 'tg' of a string key in 'h' be replaced?  Not nil, nor
-** what the methods of a watched table are found by: a function, or the table at
-** '__index'.  The usual ones first: neither, nor of a type in 'more'.
+** May the value with tag 'tg' of a string key in 'h' be replaced?  Not nil.  If
+** methods of a watched table may be found by it (a function, or the table at
+** '__index'), that is a change, unless it is known to be 'none'.  The usual
+** ones first: neither, nor of a type in 'more'.
 */
 #define T_BIT(t)	(1u << ((t) & 31))
 #define T_PLAIN(tg,more)  \
 	jit_likely(~(T_BIT(LUA_VNIL) | T_BIT(LUA_VEMPTY) | T_BIT(LUA_VLCL) |  \
 	             T_BIT(LUA_VLCF) | (more)) >> ((tg) & 31) & 1)
-#define T_OVER(h,tg,nilpoint)  \
+#define T_CHANGED(h)  /* 'luaJ_changed' */  \
+	((h)->flags &= cast_byte(~WATCHED),  \
+	 __atomic_fetch_add(&luaJ_changes, 1, __ATOMIC_RELAXED), 1)
+#define T_OVER(h,tg,none,nilpoint)  \
 	(T_PLAIN(tg, T_BIT(LUA_VTABLE)) ||  \
 	 ((novariant(tg) != LUA_TNIL || JIT_MUTATED(nilpoint)) &&  \
-	  (!(t_cold(h)->flags & WATCHED) || JIT_MUTATED("t1.class.watch"))))
+	  (!(t_cold(h)->flags & WATCHED) || (none) ||  \
+	   JIT_MUTATED("t1.class.watch") || T_CHANGED(h))))
 
 /* the per-site cache slots of this pc */
 #define T_CACHE0	(&JIT_DATA(NCACHE)[0])
@@ -445,7 +453,7 @@ TValue *t_hgetint (const Table *h, lua_Integer key) {
   lua_Unsigned ui = l_castS2U(key);
   Node *n;
   if (jit_likely(ui <= cast_uint(INT_MAX)))  /* 'hashint' */
-    n = gnode(h, cast_int(ui) % cast_int((sizenode(h)-1) | 1));
+    n = gnode(h, jit_hashmod(h, (unsigned)ui));
   else
     n = gnode(h, ui % ((sizenode(h)-1u) | 1u));
   for (;;) {
@@ -468,7 +476,7 @@ TValue *t_hgetint (const Table *h, lua_Integer key) {
 #define T_ISOBJKEY(k)	(iscollectable(k) &&  \
 	(!ttisstring(k) || JIT_MUTATED("t1.objkey.long")))
 #define T_OBJPOS(h,key)  \
-	gnode(h, point2uint(gcvalue(key)) % ((sizenode(h) - 1u) | 1u))
+	gnode(h, jit_hashmod(h, point2uint(gcvalue(key))))
 static inline __attribute__((always_inline))
 TValue *t_hgetobj (const Table *h, const TValue *key) {
   Node *n = T_OBJPOS(h, key);
@@ -486,15 +494,17 @@ TValue *t_hgetobj (const Table *h, const TValue *key) {
    GCC would turn it into '-k' (a copy and a 'neg') if it saw the origin */
 #define T_ARRIDX(u,k)  \
   lua_Unsigned u = l_castS2U(k) - 1u; __asm__("" : "+r"(u));
+/* its tag and value, and the key again on a cold path */
+#define T_ARRTAG(arr,u)	(*(cast(lu_byte*, arr) + sizeof(unsigned) + (u)))
+#define T_ARRVAL(arr,u)	((arr)[(lua_Integer)~(u)])
+#define T_ARRKEY(u)	t_arrkey(u)
 
 /* may value 'u' of 'h', which has a metatable, be assigned without
    '__newindex'?  (cold: shares no address with the usual path) */
-static inline __attribute__((always_inline))
-int t_arrsetok (const Table *h, Value *arr, lua_Unsigned u) {
-  __asm__("" : "+r"(u));
-  return !tagisempty(*(cast(lu_byte*, arr) + sizeof(unsigned) + u)) ||
-         (h->metatable->flags & (1u << TM_NEWINDEX));
-}
+#define T_ARRSETOK(h,arr,u)  ({  \
+  Value *a_ = (arr);  \
+  __asm__("" : "+r"(a_));  \
+  !tagisempty(T_ARRTAG(a_, u)) || (h->metatable->flags & (1u << TM_NEWINDEX)); })
 
 /* the key again (cold, as above) */
 static inline __attribute__((always_inline))
@@ -509,8 +519,8 @@ lua_Integer t_arrkey (lua_Unsigned u) {
     T_ARRIDX(u_, key)  \
     if (jit_likely(u_ < h_->asize || JIT_MUTATED("t1.arrget.bound"))) {  \
       Value *arr_ = h_->array;  \
-      lu_byte tag_ = *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_);  \
-      Value v_ = arr_[(lua_Integer)~u_];  \
+      lu_byte tag_ = T_ARRTAG(arr_, u_);  \
+      Value v_ = T_ARRVAL(arr_, u_);  \
       TValue *res_ = (res);  \
       if (jit_likely(!tagisempty(tag_) || JIT_MUTATED("t1.arrget.empty"))) {  \
         res_->value_ = v_; settt_(res_, tag_);  \
@@ -531,7 +541,7 @@ lua_Integer t_arrkey (lua_Unsigned u) {
     }  \
     else {  /* the hash part: getintfromhash */  \
       const Table *g_ = t_cold(h_);  \
-      const TValue *hs_ = t_hgetint(g_, t_arrkey(u_));  \
+      const TValue *hs_ = t_hgetint(g_, T_ARRKEY(u_));  \
       TValue *res_ = (res);  \
       if (jit_likely(hs_ != NULL) && (jit_likely(!isempty(hs_)) ||  \
                                       JIT_MUTATED("t1.hashint.nonempty"))) {  \
@@ -558,8 +568,8 @@ lua_Integer t_arrkey (lua_Unsigned u) {
          write that misses the cache does not wait for it) */  \
       if (jit_likely(!JIT_ISNZ(h_->metatable)) ||  \
           JIT_MUTATED("t1.arrset.newindex") ||  \
-          t_arrsetok(h_, arr_, u_)) {  \
-        *(cast(lu_byte*, arr_) + sizeof(unsigned) + u_) = vt_; arr_[(lua_Integer)~u_] = vv_;  \
+          T_ARRSETOK(h_, arr_, u_)) {  \
+        T_ARRTAG(arr_, u_) = vt_; T_ARRVAL(arr_, u_) = vv_;  \
         T_BARRIERNEXT(h_, vt_, vv_)  \
       }  \
     }  \
@@ -569,7 +579,7 @@ lua_Integer t_arrkey (lua_Unsigned u) {
          consults '__newindex'); an empty or absent slot goes to the  \
          generic path (__newindex, a new key, a rehash) */  \
       Table *g_ = t_cold(h_);  \
-      TValue *hs_ = t_hgetint(g_, t_arrkey(u_));  \
+      TValue *hs_ = t_hgetint(g_, T_ARRKEY(u_));  \
       if (hs_ != NULL && (jit_likely(!isempty(hs_)) ||  \
                           JIT_MUTATED("t1.hashint.setnonempty"))) {  \
         const TValue *val_ = (val);  \
@@ -704,54 +714,51 @@ JIT_STENCIL_STRAIGHT(SELF) {
 #define T_NOLEN(h)  \
   (jit_likely((h)->metatable == NULL ||  \
               ((h)->metatable->flags & (1u << TM_LEN)) || JIT_MUTATED("t1.len.mt")))
-/* the length to 'k', or 'slow' */
-#define T_LENGTH(h,k,slow)  \
-  { k = 0;  \
+/* 'use' of the length 'k', or 'slow'; both leave the stencil.  (A 'use' for each
+   way, and values that ways don't share: so GCC needs no copies) */
+#define T_LENGTH(h,k,use,slow)  \
+  { size_t k = 0;  \
     if (jit_likely(JIT_ISNZ((h)->asize))) {  \
       /* tag[0] is that of array key k (1 <= k <= asize); a hint of 0 has  \
          its own byte 0 there, an empty tag */  \
       const lu_byte *tag = cast(lu_byte*, (h)->array);  \
       k = *(const unsigned *)tag;  \
-      __asm__ ("" : "+r" (k));  /* (one register) */  \
-      tag += k;  \
-      if (jit_likely(!tagisempty(tag[TAG0])) || k == 0 ||  \
-          JIT_MUTATED("t1.len.present")) {  \
-        if (k == (h)->asize) goto full_;  \
-        if (jit_likely(tagisempty(tag[TAG0 + 1])) || JIT_MUTATED("t1.len.next")) goto done;  \
-        T_RELOAD  \
-        if (++k < (h)->asize && !tagisempty(tag[TAG0 + 2]) &&  \
-            !JIT_MUTATED("t1.len.next2")) goto slow_;  \
-        *lenhint(h) = (unsigned)k;  \
-        if (k == (h)->asize) goto full_;  \
+      if (jit_likely(!tagisempty(tag[k + TAG0])) || JIT_MUTATED("t1.len.present")) {  \
+        if (jit_unlikely(k == (h)->asize)) goto full_;  \
+       next_:  \
+        if (jit_likely(tagisempty(tag[k + TAG0 + 1])) || JIT_MUTATED("t1.len.next"))  \
+          use  \
+        { size_t m_ = k + 1; T_OWN(m_)  \
+          if (jit_unlikely(m_ == (h)->asize)) {  \
+            if (!isdummy(h) && !JIT_MUTATED("t1.len.hash")) goto slow_; }  \
+          else if (!tagisempty(tag[m_ + TAG0 + 1]) && !JIT_MUTATED("t1.len.next2"))  \
+            goto slow_;  \
+          *lenhint(h) = (unsigned)m_;  \
+          { size_t k = m_; use } }  \
       }  \
-      else {  \
-        T_RELOAD  \
-        if (--k > 0 && tagisempty(tag[TAG0 - 1]) && !JIT_MUTATED("t1.len.prev"))  \
+      if (k == 0) goto next_;  \
+      { size_t m_ = k - 1; T_OWN(m_)  \
+        if (m_ > 0 && tagisempty(tag[m_ + TAG0]) && !JIT_MUTATED("t1.len.prev"))  \
           goto slow_;  \
-        *lenhint(h) = (unsigned)k;  \
-      }  \
-      goto done;  \
+        *lenhint(h) = (unsigned)m_;  \
+        { size_t k = m_; use } }  \
     }  \
    full_:  /* no array part, or no empty item there */  \
-    if (jit_likely(isdummy(h)) || JIT_MUTATED("t1.len.hash")) goto done;  \
+    if (jit_likely(isdummy(h)) || JIT_MUTATED("t1.len.hash")) use  \
    slow_: slow }
 #define TAG0	((int)sizeof(unsigned) - 1)
-/* rare: nothing that was loaded stays in a register */
-#define T_RELOAD	__asm__ volatile ("" : : : "memory");
+#define T_OWN(n)	__asm__ ("" : "+r" (n));
 
 JIT_STENCIL(LEN) {
   TValue *rb = JIT_vRB;
   if (jit_likely(ttistable(rb))) {
     Table *h = hvalue(rb);
     if (T_NOLEN(h)) {
-      size_t k;
-      T_LENGTH(h, k, { T_COLDREGS();
+      T_LENGTH(h, k, { setivalue(JIT_vRA, (lua_Integer)k); JIT_NEXT(); },
+                     { T_COLDREGS();
                        T2_KEEP(setivalue(JIT_vRA,
                          l_castU2S(luaH_getn(L, hvalue(JIT_vRB)))))
                        JIT_NEXT(); })
-     done:
-      setivalue(JIT_vRA, (lua_Integer)k);
-      JIT_NEXT();
     }
   }
   else if (ttisshrstring(rb)) {
@@ -798,9 +805,12 @@ JIT_STENCIL(LEN) {
       lu_byte vt_ = rawtt(rc_);  \
       Value vv_ = rc_->value_;  \
       lu_byte tg_ = rawtt(slot_);  \
-      if (T_OVER(h_, tg_, "t1.setstr.nonnil") ||  \
-          /* ('self.__index = self' in each call) */  \
-          (!ttisnil(slot_) && tg_ == vt_ && slot_->value_.gc == vv_.gc)) {  \
+      if (T_OVER(h_, tg_,  \
+                 /* ('self.__index = self' in each call) */  \
+                 (tg_ == vt_ && slot_->value_.gc == vv_.gc) ||  \
+                 (tg_ == ctb(LUA_VTABLE) &&  \
+                  tsvalue(JIT_KB) != G(L)->tmname[TM_INDEX]),  \
+                 "t1.setstr.nonnil")) {  \
         slot_->value_ = vv_; jit_setkvtags(slot_, vt_);  \
         T_BARRIERNEXT(h_, vt_, vv_)  \
       }  \
@@ -882,7 +892,7 @@ T_SETTABUP(SETTABUP__k, 1)
   { Table *h_ = hvalue(s2v(ra));  \
     TValue *slot_ = get;  \
     if (jit_likely(slot_ != NULL) &&  \
-        T_OVER(h_, rawtt(slot_), "t1.settable.nonnil")) {  \
+        T_OVER(h_, rawtt(slot_), 0, "t1.settable.nonnil")) {  \
       lu_byte vt_ = rawtt(rc);  \
       Value vv_ = rc->value_;  \
       slot_->value_ = vv_; settt_(slot_, vt_);  \

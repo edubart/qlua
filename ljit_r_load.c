@@ -76,10 +76,25 @@ int luaJ_h_closure (lua_State *L, CallInfo *ci, StkId ra,
 ** one over it, or where the result is the other one, a long string.
 */
 #define MAXJOIN		240
+
+/* may 'n' operands at 'ra', the first one a long string, fit into 'room'?  (So
+   that little is copied or made text in vain; a float has three at least) */
+static int mayfit (StkId ra, unsigned int n, size_t room) {
+  for (; n > 0; n--, ra++) {
+    const TValue *o = s2v(ra);
+    size_t k = ttisfloat(o) ? 3 : 1;
+    if (ttisstring(o) && (k = tsslen(tsvalue(o))) == 0) return 0;
+    if (k > room) return 0;
+    room -= k;
+  }
+  return 1;
+}
+
 __attribute__((no_sanitize("address")))
 static inline int shortjoin (StkId ra, unsigned int n, char *b) {
   size_t l = 0;
   unsigned int i;
+  int fits = 0;
   for (i = 0; i < n; i++) {
     const TValue *o = s2v(ra + i);
     size_t k, j;
@@ -93,7 +108,8 @@ static inline int shortjoin (StkId ra, unsigned int n, char *b) {
       for (j = 0; j < k; j += 8) memcpy(b + l + j, s + j, 8);
     }
     else {
-      if (!ok("str", ttisstring(o)) || (k = tsvalue(o)->u.lnglen) > MAXJOIN) return -1;
+      if (!ok("str", ttisstring(o)) || (k = tsvalue(o)->u.lnglen) > MAXJOIN ||
+          (!fits && l + k > MAXJOIN / 2 && !(fits = mayfit(ra + i, n - i, MAXJOIN - l)))) return -1;
       memcpy(b + l, getlngstr(tsvalue(o)), k);
     }
     l += k;

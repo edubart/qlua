@@ -185,6 +185,11 @@ endif
 ifeq ($(JIT_OK),1)
 # (stock Lua is C99, where GCC forms no fused multiply-add)
 JIT_CFLAGS= -DLUA_USE_JIT -ffp-contract=off
+# (one place for each string of a single character, see tr_schar; ltests.h has
+# its own size)
+ifeq ($(findstring ltests,$(TESTS)),)
+JIT_CFLAGS+= -DSTRCACHE_N=128 -DSTRCACHE_M=2
+endif
 ifneq ($(findstring mingw,$(MACHINE)),)
 # longjmp must not unwind the stack: compiled code has no tables for that.
 # The stencil objects become ELF files.

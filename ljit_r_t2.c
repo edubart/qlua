@@ -241,8 +241,7 @@ void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl) {
   StkId top = L->top.p;
   Table *t = d->tpl ? luaJ_h_newtpl(L, (JitTpl *)(uintptr_t)d->tpl) : NULL;
   int k, copy = (t != NULL);
-  if (d->whole && copy) {  /* (no key begins with "__": 'newtpl'; and nothing
-                               can be collected meanwhile) */
+  if (d->whole && copy) {  /* (nothing can be collected meanwhile) */
     for (k = 0; k < d->n; k++) {
       const TValue *v = s2v(base + d->f[k].slot);
       TValue *o = (TValue *)((char *)t->node + d->f[k].at);
@@ -250,6 +249,7 @@ void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl) {
     }
     sethvalue2s(L, ra, t);
     if (d->mt != 0) t->metatable = hvalue(s2v(base + d->mt));
+    invalidateTMcache(t);  /* (one may be '__index': 'latekey') */
     return;
   }
   L->top.p = base + d->top;  /* (an emergency collection) */

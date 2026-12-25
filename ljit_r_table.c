@@ -189,39 +189,43 @@ static inline Node *newnode (Node *node, unsigned mask, TString *k, Node **top) 
 }
 
 /*
-** t[key] = v, 'key' a short string that 'luaH_pset' has neither found in 't' nor
-** put there.  When there is no '__newindex' it found no free node, and if all have
-** strings as keys and a value, 'rehash' (ltable.c) takes twice as many and puts
-** them in one after the other: so does this, without counting them.  Returns 0,
-** having done nothing, in any other case.
+** t[key] = v, 'key' a short string that is not in 't', if there is no '__newindex'
+** and all keys are short strings with a value.  In up to four nodes with a free one
+** as 'insertkey' (ltable.c); into full ones as 'rehash', which takes twice as many
+** and puts all in one after the other, but without counting them.  Returns 0, having
+** done nothing, in any other case.
 */
 #define NODEHEAD(l)	((l) >= 3 ? sizeof(Node *) : 0)  /* 'Limbox' */
 #define NODEBYTES(l)	(sizeof(Node) * twoto(l) + NODEHEAD(l))
 static int newfield (lua_State *L, Table *t, const TValue *key, const TValue *v) {
-  Node *n, *top, *old = t->node;
+  Node *n, *top = NULL, *old = t->node;
   int l = isdummy(t) ? 0 : t->lsizenode + 1;
   unsigned i, size = twoto(l) / 2;
   char *b;
   if (l > 24 || !ok("smt", t->metatable == NULL ||
                        (t->metatable->flags & (1u << TM_NEWINDEX)))) return 0;
   for (i = 0; i < size; i++)
-    if (!ok("sfull", !isempty(gval(old + i))) ||
-        !ok("sall", keyisshrstr(old + i))) return 0;
-  b = (char *)tplalloc(G(L), NULL, 0, NODEBYTES(l));
-  if (b == NULL) return 0;  /* ('rehash' collects, or raises an error) */
-  G(L)->GCdebt -= (l_mem)NODEBYTES(l);
-  t->node = (Node *)(b + NODEHEAD(l));
-  t->lsizenode = cast_byte(l);
-  setnodummy(t);
-  clearnodes(t, 0);
-  top = t->node + twoto(l);
-  for (i = 0; i < size; i++) {
-    n = newnode(t->node, twoto(l) - 1, keystrval(old + i), &top);
-    setobj(L, gval(n), gval(old + i));
+    if (keyisnil(old + i) && size <= 4) top = old + size;
+    else if (!ok("sfull", !isempty(gval(old + i))) ||
+             !ok("sall", keyisshrstr(old + i)) ||
+             !ok("sthere", keystrval(old + i) != tsvalue(key))) return 0;
+  if (top == NULL) {
+    b = (char *)tplalloc(G(L), NULL, 0, NODEBYTES(l));
+    if (b == NULL) return 0;  /* ('rehash' collects, or raises an error) */
+    G(L)->GCdebt -= (l_mem)NODEBYTES(l);
+    t->node = (Node *)(b + NODEHEAD(l));
+    t->lsizenode = cast_byte(l);
+    setnodummy(t);
+    clearnodes(t, 0);
+    top = t->node + twoto(l);
+    for (i = 0; i < size; i++) {
+      n = newnode(t->node, twoto(l) - 1, keystrval(old + i), &top);
+      setobj(L, gval(n), gval(old + i));
+    }
+    if (size > 0) luaM_freemem(L, (char *)old - NODEHEAD(l - 1), NODEBYTES(l - 1));
   }
-  if (size > 0) luaM_freemem(L, (char *)old - NODEHEAD(l - 1), NODEBYTES(l - 1));
-  n = newnode(t->node, twoto(l) - 1, tsvalue(key), &top);
-  if (l >= 3) LASTFREE(t->node) = top;
+  n = newnode(t->node, sizenode(t) - 1u, tsvalue(key), &top);
+  if (t->lsizenode >= 3) LASTFREE(t->node) = top;
   setobj(L, gval(n), v);
   invalidateTMcache(t);
   luaC_barrierback(L, obj2gco(t), key);
@@ -244,6 +248,17 @@ static void tplsizes (JitTpl *tpl, unsigned nh) {
   tpl->total = (unsigned)sizeof(Table) + tpl->abytes + tpl->nbytes;
 }
 
+/* 't' gets the key 1: if it is the last copy of a template with late keys, their
+   place makes lists, too, which these keys only slow down */
+static void unlate (lua_State *L, const TValue *t) {
+  const JitHint *h = (const JitHint *)(const void *)G(L)->jit;
+  if (ttistable(t) && h->last == hvalue(t) && h->tpl->base != h->tpl &&
+      !luaJ_mutated("t1.unlate")) {
+    h->tpl->base->more = NULL;
+    h->tpl->base->made = MAXLATE;  /* (for good) */
+  }
+}
+
 /*
 ** Table 't', the last that was copied from template 'tpl', gets the new key
 ** 'key', which its constructor does not have.  When most of them do, the
@@ -251,7 +266,8 @@ static void tplsizes (JitTpl *tpl, unsigned nh) {
 ** and at the places that the stock functions gave them: they need not grow
 ** then, and have their fields at the same places.  That happens once per
 ** template.  (The string of such a key may be freed one day, and 't' may be
-** another table at the address of the last copy: only 'base' and 't' are read.)
+** another table at the address of the last copy: only 'base' and 't' are read,
+** and of 't' no key without a value.)
 */
 static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
                                                const Table *t, const TValue *key) {
@@ -259,13 +275,14 @@ static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
   Table st;
   TValue one;
   unsigned k, n = isdummy(t) ? 0 : sizenode(t);
-  if (tpl != base ? tpl->made > 0 : base->more != NULL ||
-      ++tpl->late < 8 || tpl->late < tpl->made / 2)
-    return;
+  if (tpl != base ? tpl->made > 0 : base->more != NULL || tpl->seen == tpl->made ||
+      (tpl->seen = tpl->made, ++tpl->late < 8) || tpl->late < tpl->made / 2)
+    return;  /* (only the first late key of a table counts) */
   if ((t->asize | base->t.asize) > 0 || n > MAXTPLNODES / 2 ||  /* (no lists) */
       !isabstkey(luaH_Hgetshortstr(cast(Table *, t), tsvalue(key)))) return;
   for (k = 0; k < n; k++)  /* only names */
-    if (!keyisnil(gnode(t, k)) && !keyisshrstr(gnode(t, k))) return;
+    if (!keyisnil(gnode(t, k)) &&
+        (!keyisshrstr(gnode(t, k)) || isempty(gval(gnode(t, k))))) return;
   for (k = 0; !isdummy(&base->t) && k < sizenode(&base->t); k++) {
     const Node *o = gnode(&base->t, k);  /* (all those of the constructor?) */
     if (!keyisnil(o) && !luaJ_mutated("t1.latekey.all") &&
@@ -302,51 +319,6 @@ void luaJ_changed (Table *t) {
 }
 
 
-/*
-** R[A] := the method 'key' of the object in R[A+1], as 'luaV_finishget', but 0,
-** having done nothing, if that takes more than tables.  Regions find it
-** themselves the next time ('luaJ_method').
-*/
-int luaJ_h_method (lua_State *L, StkId ra, TString *key) {
-  const TValue *o = s2v(ra + 1), *f;
-  TString *index = G(L)->tmname[TM_INDEX];
-  Table *mt;
-  int n;
-  for (n = 0; n < 100; n++) {
-    if (ttistable(o)) {
-      f = luaH_Hgetshortstr(hvalue(o), key);
-      if (!isempty(f)) goto found;
-      mt = hvalue(o)->metatable;
-      if (mt == NULL) { setnilvalue(s2v(ra)); return 1; }
-    }
-    else {
-      mt = ttisstring(o) ? G(L)->mt[LUA_TSTRING] :
-           ttisfulluserdata(o) ? uvalue(o)->metatable : NULL;
-      if (mt == NULL) return 0;
-    }
-    o = luaH_Hgetshortstr(mt, index);
-    if (isempty(o)) return 0;
-    if (ttistable(o)) {
-      JitMethod *m = luaJ_method(L, mt, key);
-      uintptr_t v;
-      f = luaH_Hgetshortstr(hvalue(o), key);
-      v = isabstkey(f) ? (uintptr_t)hvalue(o) + 1 :
-                    ttisLclosure(f) ? (uintptr_t)gcvalue(f) :
-                    ttislcf(f) && !((uintptr_t)fvalue(f) & 3) ?
-                    (uintptr_t)fvalue(f) + 2 : 0;
-      if (v != 0) {
-        mt->flags |= WATCHED; hvalue(o)->flags |= WATCHED;
-        m->mt = mt; m->key = key; m->seen = luaJ_changes; m->v = v;
-      }
-    }
-  }
-  return 0;
- found:
-  setobj2s(L, ra, f);
-  return 1;
-}
-
-
 /* The collector makes a key without a value dead, also in a table that its
    constructor still fills.  When 'key' comes (back), it gets its old node, so
    that tables from one place keep their fields at the same places. */
@@ -363,6 +335,12 @@ static void revive (lua_State *L, Table *t, const TValue *key) {
   }
 }
 
+
+/* the templates mostly come here with a key that is not there: in a small table it
+   need not be looked for again */
+#define newsmall(o,key,val)  \
+	(ttistable(o) && hvalue(o)->lsizenode <= 2 &&  \
+	 ok("snil", !ttisnil(val)) && newfield(L, hvalue(o), key, val))
 
 /* 'luaV_finishset' for 'luaJ_h_tabslow', or the frame of the '__newindex'
    function */
@@ -464,6 +442,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       if (ttisinteger(rb)) {
         if (luaJ_append(L, s2v(ra), ivalue(rb), rc, 0))
           { prot = !luaJ_mutated("t1.append.poll"); break; }
+        if (ivalue(rb) == 1) unlate(L, s2v(ra));
         luaV_fastseti(s2v(ra), ivalue(rb), rc, hres);
       }
       else {
@@ -473,6 +452,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
           h->node = hvalue(s2v(ra))->node;
           h->mask = sizenode(hvalue(s2v(ra))) - 1u;
         }
+        if (ttisshrstring(rb) && newsmall(s2v(ra), rb, rc)) { prot = 1; break; }
         luaV_fastset(s2v(ra), rb, rc, hres, luaH_pset);
       }
       if (hres == HOK)
@@ -486,6 +466,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
       if (luaJ_append(L, s2v(ra), b, rc, 0))
         { prot = !luaJ_mutated("t1.append.poll"); break; }
+      if (b == 1) unlate(L, s2v(ra));
       luaV_fastseti(s2v(ra), b, rc, hres);
       if (hres == HOK)
         luaV_finishfastset(L, s2v(ra), rc);
@@ -504,6 +485,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
         revive(L, hvalue(s2v(ra)), rb);
         if (h->last == hvalue(s2v(ra))) latekey(L, h->tpl, h->last, rb);
       }
+      if (newsmall(s2v(ra), rb, rc)) { prot = 1; break; }
       luaV_fastset(s2v(ra), tsvalue(rb), rc, hres, luaH_psetshortstr);
       if (hres == HOK)
         luaV_finishfastset(L, s2v(ra), rc);
@@ -622,10 +604,10 @@ Table *luaJ_h_newtpl (lua_State *L, JitTpl *tpl) {
   t->marked = luaC_white(g);  /* 'luaC_newobj' */
   t->next = g->allgc;
   g->allgc = obj2gco(t);
-  if (tpl->made < 256) {  /* 'latekey' may still learn from it */
+  if (tpl->made < MAXLATE) {  /* 'latekey' or 'unlate' may still learn from it */
     JitHint *h = (JitHint *)(void *)g->jit;
     h->last = t; h->tpl = tpl;
-    tpl->made++;
+    tpl->made += (tpl->base == tpl || tpl->made == 0);
   }
   return t;
  nomem:

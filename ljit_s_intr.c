@@ -528,8 +528,8 @@ JIT_STENCIL(CALL__rawget) {
           if (gnext(n) == 0) { setnilvalue(y); goto got; }
           n += gnext(n);
         }
-        setobj(L, y, gval(n));
         if (isempty(gval(n))) setnilvalue(y);
+        else setobj(L, y, gval(n));
       }
       else if (ttisinteger(y) && l_castS2U(ivalue(y)) - 1u < h->asize) {
         lua_Unsigned k = l_castS2U(ivalue(y)) - 1u;
@@ -685,7 +685,8 @@ JIT_STENCIL(name) {  \
 #define UNPACKL		PUSHED(if (n == 0) setivalue(s2v(top), e))  /* ('luaL_len') */
 UNPACK(CALL__unpack1, 1, UNPACKN, UNPACKL)
 UNPACK(CALL__unpack2, UNPACKI(y, 0), UNPACKN, UNPACKL)
-UNPACK(CALL__unpack3, UNPACKI(y, 0), e = UNPACKI(z, LUA_MAXINTEGER);, )
+/* (the library asks for the length here too, which moves the hint) */
+UNPACK(CALL__unpack3, UNPACKI(y, 0), UNPACKN e = UNPACKI(z, LUA_MAXINTEGER);, )
 
 /* string.byte(x, y [, z]) */
 #define BYTES(name,last)  \
