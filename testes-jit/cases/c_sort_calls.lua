@@ -69,3 +69,26 @@ for _, t in ipairs{{}, {{}}, setmetatable({}, {__len = function () return 1 end}
   print(pcall(table.sort, t), pcall(table.sort, t, error), pcall(table.sort, t, nil, 1), pcall(table.sort, t, 5))
 end
 print(pcall(table.sort, {n = 1}, error), pcall(table.sort, {1, 2}, 5))
+-- partitions as uneven as can be (the order function decides as late as it
+-- can), so that the pivots become random
+local v, p, last, cand = {}, {}, 0, 0
+for i = 1, 400 do v[i], p[i] = 401, i end
+table.sort(p, function (x, y)
+  if v[x] == 401 and v[y] == 401 then last = last + 1 v[x == cand and x or y] = last end
+  if v[x] == 401 then cand = x elseif v[y] == 401 then cand = y end
+  return v[x] < v[y]
+end)
+for _, f in ipairs{function (x) return v[x] end, function (i) return v[p[i]] end} do
+  for _, g in ipairs{function (x) return x end, function (x) return x + 0.5 end, function (x) return ("%09d"):format(x) end} do
+    for _, order in ipairs{false, less} do
+      local t = {} for i = 1, 400 do t[i] = g(f(i)) end
+      table.sort(t, order or nil)
+      local bad, sum = 0, 0
+      for i = 1, 400 do
+        if i > 1 and t[i] < t[i - 1] then bad = bad + 1 end
+        sum = sum + t[i]
+      end
+      print(bad, sum)
+    end
+  end
+end
