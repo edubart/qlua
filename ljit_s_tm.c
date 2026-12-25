@@ -1218,6 +1218,33 @@ JIT_STENCIL(nm##_5_##t) {  \
 #define VRUN(t)	VRUN_(vrun, t, 0) VRUN_(vrune, t, 0x1010101010101010u)
 EACHR(VRUN)
 
+/* I5 = the entry after I5 of the table in register t, which has no array part: a
+   node, 0 before the first and after the last one; the same of indices, for a table
+   that has nothing else; the node whose key is what slot RA has */
+#define VNEXT(t)  \
+JIT_STENCIL(vnexth_5_##t) {  \
+  const Table *h = PH(t);  \
+  const Node *n = (const Node *)(uintptr_t)I(5), *e = gnode(h, sizenode(h));  \
+  if (n != NULL) n++;  \
+  else { T2_X0IF(h->asize != 0, "t2.val.nextarr") n = gnode(h, 0); }  \
+  while (jit_likely(n < e) && jit_unlikely(isempty(gval(n)))) n++;  \
+  if (jit_unlikely(n >= e)) n = NULL;  \
+  I(5) = (lua_Integer)(uintptr_t)n; JIT_NEXT(); }  \
+JIT_STENCIL(vnexta_5_##t) {  \
+  Table *h = PH(t);  \
+  lua_Unsigned u = l_castS2U(I(5)), n = h->asize;  \
+  while (u < n && tagisempty(*getArrTag(h, u))) u++;  \
+  if (jit_unlikely(u >= n)) { T2_X0IF(!isdummy(h), "t2.val.nexthash") u = ~(lua_Unsigned)0; }  \
+  I(5) = l_castU2S(u + 1u); JIT_NEXT(); }  \
+JIT_STENCIL(vnode_5_##t) {  \
+  const Table *h = PH(t);  \
+  const TValue *k = JIT_vRA;  \
+  const Node *n = gnode(h, 0), *e = gnode(h, sizenode(h));  \
+  while (n < e && (keytt(n) != rawtt(k) || keyval(n).i != k->value_.i)) n++;  \
+  T2_X0IF(n == e || h->asize != 0, "t2.val.node")  \
+  I(5) = (lua_Integer)(uintptr_t)n; JIT_NEXT(); }
+EACHR(VNEXT)
+
 /* slot RA has the item with the index in register n of the table in register t */
 #define VITEM(t,n)  \
 JIT_STENCIL(vitem_##n##_##t) {  \
