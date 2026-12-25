@@ -859,7 +859,7 @@ static int lowgetupval_c (TR *R, int pc) {
   if (!killcopies(R, to) || (f = memof(R, f)) < 0) return 0;
   if (ty == 0 && to == a && (AOUT(R, pc)[a] & W_FUN) && findfb(R, pc, a, 0) == NULL &&
       (v = upval(R, pc)) != NULL && ttislcf(v)) {  /* a builtin: only compared */
-    if (!(t = chk(R, JIT_ST_t2_ufn_c, a, newslow(R, pc, 1)))) return 0;
+    if (!(t = chk(R, JIT_ST_t2_ufn_c, a, newslow(R, pc, 0)))) return 0;
     t->rb = SLOTS(f); t->uvb = UPVOFF(GETARG_B(i)); t->pc0 = ADDR(fvalue(v));
     if (!setfn(R, a, fvalue(v))) return 0;
     R->selff |= FACT(is);
