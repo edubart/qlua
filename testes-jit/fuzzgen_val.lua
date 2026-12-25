@@ -22,6 +22,17 @@ local function obj (i) return {x = i * 1.5, y = i, n = 3, p = 0.5} end
 local function objs (n) local t = {} for i = 1, n do t[i] = obj(i) end return t end
 local function mat (n) local t = {} for i = 1, n do t[i] = flts(n) end return t end
 ]]
+if CALLS then w [[
+local C = {} C.__index = C
+local D = setmetatable({}, C) D.__index = D
+local CL, plain = C, obj
+function obj (i) return setmetatable(plain(i), CL) end
+function C:get (i) return self.y + i end
+function C:area (x) if x > self.x then return x end return self.x * self.p + x end
+function C:set (i, x) self.x = x if i > 5 then self.y = i end return self end
+function C:both (i, x) return self:get(i), self:area(x) end
+function D:get (i) return i - self.n end
+]] end
 -- small functions: 'i' and 'j' are integers, 'x' and 'y' floats
 local function callees (f)
   local function I () return pick{"i", "j", "i + j", "i - j", "i * 3", "(i & 7) + j", "u", R(-3, 9), "#G", "i // 2"} end
@@ -108,6 +119,14 @@ local function gen (f)
   local function stat ()
     lines = lines + 1
     if CALLS and chance(5) then
+      local o = pick{"o", "T.o", "O[" .. key() .. "]"}
+      if chance(2) then
+        w((pick{"i%d = %s:get(%s)", "i%d = %s:get(%s) + 1", "%s = %s:area(%s)", "%s = %s:area(%s)", "%s:set(%s, %s)",
+          "%s:set(%s, %s):set(1, 0.5)", "i%d, %s = %s:both(%s, %s)"}:gsub("^i%%d", "i" .. R(NI)):gsub("^%%s =", F() .. " =")
+          :gsub(", %%s = ", ", " .. F() .. " = "):gsub("%%s:", o .. ":"):gsub("get%(%%s", "get(" .. I()):gsub("area%(%%s", "area(" .. F())
+          :gsub("%(%%s, %%s", "(" .. I() .. ", " .. F())))
+        return
+      end
       w(pick{("i%d, %s = ct(%s)"):format(R(NI), F(), args(true)), ("i%d = lset(%s, %s)"):format(R(NI), I(), F()),
         "lget()", "s = s + lget()", "b = cp(" .. args(true) .. ")", "if b then c = c + 1 end"})
       return
@@ -172,9 +191,15 @@ end
 w "local f1, f2, f3, g1, g2, g3"
 for f = 1, 3 do gen(f) end
 for f = 1, 3 do
+  if CALLS then w("CL = " .. pick{"C", "D"}) end
   w(("do local A, G, H, O, M, o, n, k = ints(10), flts(10), flts(12), objs(10), mat(10), obj(5), 8, 0"))
   w(("for turn = 1, %d do"):format(R(6, 14)))
   if CALLS and chance(2) then w(("if turn == %d then cl%d(%d) end"):format(R(3, 9), f, R(7))) end
+  if CALLS and chance(3) then
+    w(("if turn == %d then %s end"):format(R(3, 9), pick{"CL = D; O[4] = obj(4); CL = C", "o.get = function () return 9 end",
+      "C.area = function (self, x) return x end", "D.get = nil", "D.get = function () return 4 end", "C.get, C.both = nil",
+      "setmetatable(o, C)", "O[3].z = 1", "C.set = function (self) return self end", "for i = 1, #O do setmetatable(O[i], D) end"}))
+  end
   for _ = 1, R(0, 3) do
     w(("if turn == %d then %s end"):format(R(3, 9), pick{"A[4] = 1.5", "G[3] = 7", "G = flts(5)", "O[5] = {y = 3, x = 2.5}",
       "o = {x = 1, y = 2.5, n = 1}", "n = 6.0", "k = 1", "k = 2", "n = 0", "n = 3", "M[2] = nil", "A[6] = nil", "O[3].x = nil",

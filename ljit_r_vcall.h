@@ -42,6 +42,65 @@ static int vthread (VC *V, int pc) {
   return pc;
 }
 
+/* the closure to which the metatable 'mt' leads by 'key', over one '__index' or two;
+   'n': the nodes on the way */
+static const TValue *vmethodof (VC *V, const Table *mt, const TString *key, uint32_t *n) {
+  const TValue *o = NULL;
+  int d;
+  for (d = 0; d < 2 && o == NULL && mt != NULL; d++) {
+    o = nodeof(mt, G(V->R->L)->tmname[TM_INDEX], &n[d]);
+    if (o == NULL || !ttistable(o)) return NULL;
+    mt = hvalue(o)->metatable; o = nodeof(hvalue(o), key, &n[2]);
+  }
+  if (d < 2) n[1] = 0;
+  return (o != NULL && ttisLclosure(o)) ? o : NULL;
+}
+
+/* the function 'key' of table 't': in it, or by its metatable.  That a layout has no
+   such key is known here */
+static VR vmethod (VC *V, VR t, const TString *key) {
+  const Table *h;
+  const TValue *o;
+  uint32_t n[3];
+  int id;
+  VR r, f;
+  if (!ISTAB(t)) return 1;
+  h = (const Table *)V->ex[t];
+  if (h == NULL || nodeof(h, key, n) != NULL) return vnamed(V, t, key, 0);
+  if ((id = luaJ_givelid(V->R->L, (Table *)(uintptr_t)h)) == 0 ||
+      (o = vmethodof(V, h->metatable, key, n)) == NULL)
+    return (VR)!fail(V->R, "v:method");
+  f = vkint(V, (lua_Integer)(uintptr_t)clLvalue(o));
+  vemit(V, VO_LID, 0, t, 0, 0, id, 0, -1);
+  V->floor = V->at;
+  r = vkint(V, (lua_Integer)(uintptr_t)h->metatable);
+  vemit(V, VO_IS, TY_INT, PURE(VO_PTR, TY_TAB, t, 0, (int)offsetof(Table, metatable)),
+        r, 0, 0, 0, -1);
+  V->floor = V->at;
+  vemit(V, VO_LEADS, 0, r, vkint(V, (lua_Integer)(uintptr_t)key), f, 0, 0, -1);
+  V->floor = V->at;
+  r = PURE(VO_FUN, TY_FUN, f, 0, 0);
+  V->floor = 0;
+  V->ex[r] = clLvalue(o);
+  return r;
+}
+
+/* (code) */
+static Item *vleads (VC *V, const VIns *i) {
+  TR *R = V->R;
+  const LClosure *cl = (const LClosure *)(uintptr_t)KINT(i->c);
+  const Table *mt = (const Table *)(uintptr_t)KINT(i->a);
+  uint64_t k[4] = {ADDR(cl->p), ADDR(G(R->L)->tmname[TM_INDEX]), 0, 0};
+  uint32_t n[3];
+  Item *t;
+  k[2] = ADDR(mt); k[3] = seenat(R);
+  vmethodof(V, mt, (const TString *)(uintptr_t)KINT(i->b), n);
+  if (!(t = item(R, n[1] ? JIT_ST_tr_leadsto2 : JIT_ST_tr_leadsto1))) return NULL;
+  bakenode(t, 1, n[0]); bakenode(t, 0, n[1]); bakenode(t, 2, n[2]);
+  t->pc0 = (uint64_t)KINT(i->b); t->pc1 = ADDR(cl);
+  return (t->kc = poolk(R, k, 4)) >= 0 ? t : NULL;
+}
+
 /* a frame for the function 'fn' (one seen: 'cl') with its R[0] in slot 'off' */
 static int vframe (VC *V, VR fn, const LClosure *cl, int off) {
   VFrame *F = &V->fr[V->nfr];
@@ -76,8 +135,9 @@ static int vcall (VC *V, int pc) {
   if (isvararg(cl->p) || F->depth + !tail > VMAXDEPTH) return fail(R, "v:callee");
   for (f = V->f; f >= 0; f = V->fr[f].parent)
     if (V->fr[f].sc->p == cl->p) return fail(R, "v:recursion");
-  vemit(V, VO_IS, TY_INT, PURE(VO_PTR, TY_TAB, fn, 0, (int)offsetof(LClosure, p)),
-        vkint(V, (lua_Integer)(uintptr_t)cl->p), 0, 0, 0, -1);
+  if (VI(fn)->op != VO_FUN)
+    vemit(V, VO_IS, TY_INT, PURE(VO_PTR, TY_TAB, fn, 0, (int)offsetof(LClosure, p)),
+          vkint(V, (lua_Integer)(uintptr_t)cl->p), 0, 0, 0, -1);
   if (tail) {  /* in the place of this function */
     for (k = 0; k < b - 1; k++) args[k] = RD(a + 1 + k);
     off = F->off;

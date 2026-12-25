@@ -55,6 +55,7 @@ enum { VO_NOP, VO_K, VO_SLOT, VO_PHI,
   VO_LAST,   /* a + b after the loop with index a, which has made its last step */
   VO_UPV,    /* the address of upvalue k */
   VO_PTR,    /* the pointer at a + k, which stays the same */
+  VO_FUN,    /* the closure a, where checks say that it still is there */
   VO_LEN,    /* of table a (a check, too) */
   VO_LOAD,   /* of memory at a + 8 * c + k, where c is -b */
   VO_STORE,  /* c := memory at a + 8 * d + k, where d is -b */
@@ -66,6 +67,7 @@ enum { VO_NOP, VO_K, VO_SLOT, VO_PHI,
   VO_NN,     /* a is not negative */
   VO_UPS,    /* the address a is that of slot k */
   VO_NUPS,   /* the address a is that of no slot of the region's function */
+  VO_LEADS,  /* the metatable a leads to the closure c by the key b */
   VO_IS,     /* a is the constant b */
   VO_CMP,    /* a and b by the condition k: where the block goes */
   VO_LOOP,   /* count a, index b, step k: the end of a turn */
@@ -1240,6 +1242,7 @@ static int vlower (VC *V, int pc) {
   Instruction i = VF->code[pc];
   const TValue *k = VF->sc->p->k;
   VR *ra = &V->st.s[VF->off];
+  VR t;
   int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), c = getarg(i, POS_C, SIZE_C);
   VR r = 0;
   switch (GET_OPCODE(i)) {
@@ -1270,6 +1273,10 @@ static int vlower (VC *V, int pc) {
     case OP_GETFIELD: r = vnamed(V, RD(b), tsvalue(&k[c]), 0); break;
     case OP_SETFIELD:
       vnamed(V, RD(a), tsvalue(&k[b]), vrkc(V, i)); return R->why == NULL;
+    case OP_SELF:
+      t = RD(b); r = vmethod(V, t, tsvalue(&k[c]));
+      if (R->why) return 0;
+      ra[a + 1] = t; break;
     case OP_GETTABUP: r = vnamed(V, vupval(V, b, 0), tsvalue(&k[c]), 0); break;
     case OP_SETTABUP:
       vnamed(V, vupval(V, a, 0), tsvalue(&k[b]), vrkc(V, i)); return R->why == NULL;
@@ -1917,6 +1924,9 @@ static int vinscode (VC *V, VR r) {
       if ((a = vireg(V, i->a, ISCR)) < 0 ||
           !(t = item(R, stidx("tm_vgeti_%d_k_%d", d, a)))) return 0;
       t->a = (uint32_t)i->k; break;
+    case VO_FUN:
+      if (!kitem(R, stidx("t2_imov_%d_k", d), pooli(R, KINT(i->a)))) return 0;
+      break;
     case VO_LEN:
       if ((a = vireg(V, i->a, ISCR)) < 0) return 0;
       ok = exititem(R, newitem(R, stidx("tm_vlen_%d_%d", d, a)),
@@ -1965,6 +1975,9 @@ static int vinscode (VC *V, VR r) {
     case VO_NZ:
       if ((a = vireg(V, i->a, ISCR)) < 0 ||
           !(t = item(R, stidx("t2_idivchk_%d", a)))) return 0;
+      break;
+    case VO_LEADS:
+      if (!(t = vleads(V, i))) return 0;
       break;
     case VO_NN: case VO_IS:
       if ((a = vireg(V, i->a, ISCR)) < 0) return 0;
@@ -2183,8 +2196,8 @@ static int vcode (VC *V) {
 #if defined(VDUMP)
 static void vdump (VC *V) {
   static const char *const N[] = {"nop","k","slot","phi","add","sub","mul","div","mod","idiv",
-    "band","bor","bxor","shl","shr","neg","i2f","last","upv","ptr","len","load","store","bound","byte",
-    "all","lid","nz","nn","ups","nups","is","cmp","loop"};
+    "band","bor","bxor","shl","shr","neg","i2f","last","upv","ptr","fun","len","load","store","bound","byte",
+    "all","lid","nz","nn","ups","nups","leads","is","cmp","loop"};
   int b, j, ph; VR r;
   for (b = 0; b < V->nb; b++) {
     VBlock *B = &V->bl[b];
