@@ -167,8 +167,8 @@ static int vvarargs (VC *V, Instruction i) {
   return V->R->why == NULL;
 }
 
-/* a frame for the function 'fn' (one seen: 'cl') with its R[0] in slot 'off' */
-static int vframe (VC *V, VR fn, const LClosure *cl, int off) {
+/* a frame for a function (one seen: 'cl') with its R[0] in slot 'off' */
+static int vframe (VC *V, const LClosure *cl, int off) {
   VFrame *F = &V->fr[V->nfr];
   const Proto *p = cl->p;
   int k, old = V->top;
@@ -177,7 +177,7 @@ static int vframe (VC *V, VR fn, const LClosure *cl, int off) {
     return fail(V->R, "v:callee");
   if ((F->sc = vscan(V, p, 0, p->sizecode - 1)) == NULL ||
       (F->seen = (VSeen *)tmem(V->R, (size_t)p->sizecode * sizeof(VSeen))) == NULL) return 0;
-  F->code = p->code; F->off = off; F->fn = fn; F->cl = cl;
+  F->code = p->code; F->off = off; F->cl = cl;
   for (k = old; k < V->top; k++) V->st.s[k] = VDEAD;
   V->nfr++;
   return 1;
@@ -210,12 +210,13 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail) {
     off = F->off - F->va;
   }
   if (isvararg(cl->p)) va = 1 + (b - 1 > n ? b - 1 : n);
-  if (va > 63) return fail(R, "v:callee");  /* (see 'vsnap') */
+  if (va > 62) return fail(R, "v:callee");  /* (see 'vsnap') */
   if (V->st.era && V->f == 0) PURE(VO_FROOM, 0, 0, 0, 0);
-  if (R->why || !vframe(V, fn, cl, off + va)) return 0;
+  if (R->why || !vframe(V, cl, off + va)) return 0;
   N->va = va;
   if (tail) {
     for (k = 0; k < b - 1; k++) V->st.s[off + k] = args[k];
+    V->st.s[off - 1] = fn;
     N->parent = F->parent; N->callpc = F->callpc; N->depth = F->depth;
   }
   else { N->parent = V->f; N->callpc = pc; N->depth = F->depth + 1; }
@@ -363,7 +364,7 @@ static int vreturn (VC *V, int pc) {
   Instruction i = F->code[pc];
   OpCode op = GET_OPCODE(i);
   int n = (op == OP_RETURN0) ? 0 : (op == OP_RETURN1) ? 1 : GETARG_B(i) - 1;
-  int k, f = V->f, func = F->off - F->va - 1, to = F->res, want = F->want;
+  int k, f = V->f, func = VFUNC(F), to = F->res, want = F->want;
   if (n < 0) n = V->st.open - (F->off + GETARG_A(i));
   V->st.open = 0;
   if (want < 0) {

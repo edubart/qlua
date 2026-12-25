@@ -99,7 +99,7 @@ enum { VO_NOP, VO_K, VO_SLOT, VO_PHI,
 #define VHASVAL(op)	((op) == VO_LEN || (op) == VO_LIBX || (op) == VO_RUN)  /* (of the checks) */
 #define VISCHK(op)  (((op) >= VO_BOUND && (op) <= VO_CLOSED) || VHASVAL(op))
 enum { VC_LT, VC_LE, VC_EQ };
-enum { VT_FALL, VT_CMP, VT_LOOP, VT_EXIT, VT_T1 };
+enum { VT_FALL, VT_CMP, VT_LOOP, VT_EXIT, VT_T1, VT_LAST };
 
 typedef struct VIns {
   unsigned char op, ty;
@@ -191,7 +191,6 @@ typedef struct VFrame {
   int res, want;       /* the slot for its results, and how many, or -1: all */
   int va;              /* of one with '...': so many slots before it have its function
                           and arguments, as the call left them */
-  VR fn;               /* its closure */
   const LClosure *cl;  /* one that was seen there */
   struct VSeen *seen;  /* [pc - h] */
 } VFrame;
@@ -317,6 +316,7 @@ static uint64_t vsets (Instruction i) {
 
 #define FORPREPTO(pc,i)	((pc) + GETARG_Bx(i) + 2)
 #define VISCMP(op)	((op) >= OP_EQ && (op) <= OP_TESTSET)
+#define VISLAST(op)	((op) >= OP_TAILCALL && (op) <= OP_RETURN1)
 
 /* the ways on from 'pc' */
 static int vsuccs (const Instruction *code, int pc, int *t) {
@@ -439,13 +439,20 @@ static const VScan *vscan (VC *V, const Proto *p, int h, int e) {
   return S;
 }
 
-/* is slot 's' read after 'pc' of the frame?  (Those of the frames around it: yes) */
+/* the slot of the function of a frame; before its R[0] are its extra arguments */
+#define VFUNC(F)	((F)->off - (F)->va - 1)
+
+/* is slot 's' read after 'pc' of the frame, or in those around it? */
 static int vlive (const VC *V, int s, int pc) {
   const VFrame *F = VF;
+  uint64_t l = 0;
+  for (; s < VFUNC(F); F = &V->fr[F->parent]) {
+    l = vlocals(V->fr[F->parent].sc->p, F->callpc); pc = F->callpc + 1;
+  }
   s -= F->off;
   if (s < 0 || s >= VSLOTS) return s < 0;
-  return (pc >= F->sc->h && pc <= F->sc->e + 1 ? F->sc->live[pc - F->sc->h] :
-          vlocals(F->sc->p, pc)) >> s & 1;
+  return (l | (pc >= F->sc->h && pc <= F->sc->e + 1 ? F->sc->live[pc - F->sc->h] :
+               vlocals(F->sc->p, pc))) >> s & 1;
 }
 
 /* }====================================================== */
@@ -634,12 +641,11 @@ static VR vsnap (VC *V, int pc, VState *q) {
   vsnapslots(V, q, F->off, l);
   for (; F->parent >= 0; F = &V->fr[F->parent]) {  /* and the frames around it */
     const VFrame *P = &V->fr[F->parent];
-    int a = F->off - F->va - 1 - P->off;  /* (its function) */
+    int a = VFUNC(F) - P->off;
     l = P->sc->live[F->callpc + 1 - P->sc->h] | vlocals(P->sc->p, F->callpc);
     if (F->res < P->off + a && q->s[F->res] == VDEAD) l &= ~VBIT(F->res - P->off);
     vsnapslots(V, q, P->off, l & ~VFROM(a));
-    vsnapslots(V, q, F->off - F->va, VBIT(F->va) - 1);
-    V->se[V->nse].s = (VR)(P->off + a); V->se[V->nse++].v = F->fn;
+    vsnapslots(V, q, P->off + a, VBIT(F->va + 1) - 1);
   }
   V->sn[n].f = V->f; V->sn[n].pc = pc; V->sn[n].at = at; V->sn[n].n = V->nse - at;
   V->sn[n].x = -1; V->sn[n].open = open;
@@ -1010,7 +1016,7 @@ static VR vupval (VC *V, int n, VR v) {
   VR a, r = 0;
   if (V->f == 0) a = WORLD(VO_UPV, TY_TAB, 0, 0, n);
   else {
-    a = WORLD(VO_PTR, TY_TAB, VF->fn, 0, (int)UPVOFF(n));
+    a = WORLD(VO_PTR, TY_TAB, RDS(VFUNC(VF)), 0, (int)UPVOFF(n));
     a = WORLD(VO_PTR, TY_TAB, a, 0, (int)offsetof(UpVal, v.p));
   }
   if (V->alias) {
@@ -1227,6 +1233,19 @@ static int vt1 (VC *V, int pc) {
   if (loop || op == OP_FORPREP) return R->why == NULL;
   if (two || n != pc + 1) { vgoto(V, n, 0); V->dead = 1; }
   return R->why == NULL;
+}
+
+/* the return or tail call at 'pc' of the region's function, as in tier 1 */
+static int vlast (VC *V, int pc) {
+  VBlock *B = &V->bl[V->st.block];
+  Instruction i = V->R->code[pc];
+  vputs(V, &V->st, pc);
+  append(V, VO_T1, 0, 0, 0, vtakes(i) && V->st.open != VOPENMEM ? V->st.open : 0, pc,
+         V->st.block);
+  if (B->store == 0) { B->store = B->last; B->osnap = 0; }
+  B->term = VT_LAST; B->snap = vempty(V, pc);
+  V->dead = 1;
+  return V->R->why == NULL;
 }
 
 /* two ways meet: the state after it, in 'x' */
@@ -2013,9 +2032,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
       if (pc > F->sc->e && !V->dead) { vexit(V, pc, EX_T1); V->dead = 1; }
       return pc;
     case OP_RETURN: case OP_RETURN0: case OP_RETURN1:
-      if (V->f == 0) { vexit(V, pc, EX_T1); V->dead = 1; }
-      else if (!vreturn(V, pc)) return -1;
-      return pc + 1;
+      return (V->f == 0 ? vlast(V, pc) : vreturn(V, pc)) ? pc + 1 : -1;
     case OP_CALL: case OP_TAILCALL:
       if (GET_OPCODE(F->code[pc + 1]) == OP_TFORPREP && VI(RD(a))->ty == TY_CFN &&
           F->sc->kill[pc + 2 - H] != ~(uint64_t)0) {
@@ -2026,10 +2043,9 @@ static int vinstr (VC *V, int pc, int *isnew) {
       p = V->f;
       if (V->st.open != VOPENMEM && vcall(V, pc))
         return V->f == p ? pc + 1 : VF->va > 0;  /* (done: OP_VARARGPREP) */
-      if (V->f > 0 || op == OP_CALL || !V->allt1) goto refuse;
+      if (V->f > 0 || op == OP_CALL) goto refuse;
       vcut(V, 0); R->why = NULL;
-      vexit(V, pc, EX_T1); V->dead = 1;
-      return pc + 1;
+      return vlast(V, pc) ? pc + 1 : -1;
     case OP_MMBIN: case OP_MMBINI: case OP_MMBINK: return pc + 1;
     case OP_UNM:
       t = RD(GETARG_B(i));
@@ -2490,7 +2506,7 @@ static int vexitcode (VC *V, Exit *x) {
 static int vt1code (VC *V, int pc, int to, int open) {
   TR *R = V->R;
   OpCode op = GET_OPCODE(R->code[pc]);
-  int it, n = VISCMP(op) ? pc + 2 : to >= 0 ? pc + 1 :
+  int it, n = VISCMP(op) ? pc + 2 : to >= 0 ? pc + 1 : VISLAST(op) ? pc :
       tgt(R, pc, op == OP_TFORPREP ? JIT_HOLE_TARGET : JIT_HOLE_CONT), post = PI(R, pc)->post;
   int st = op == OP_VARARG ? JIT_ST_VARARG : PI(R, pc)->st;  /* (another one has the
                                                            call after it done) */
@@ -2925,6 +2941,7 @@ static int vblockcode (VC *V, int b, int *next) {
   switch (B->term) {
     case VT_EXIT: return jump(R, vexitref(V, B->snap, B->kind));
     case VT_T1: *next = to; return 1;
+    case VT_LAST: return 1;
     case VT_CMP:
       *next = B->succ[B->likely];
       if (tested) {
@@ -3083,8 +3100,6 @@ static unsigned char *vregion (TR *R) {
   if (!(F->sc = vscan(V, R->p, R->h, s)) ||
       !(F->seen = (VSeen *)tmem(R, (size_t)(s - R->h + 1) * sizeof(VSeen))) ||
       !(V->t1 = (unsigned char *)tmem(R, (size_t)(s - R->h + 1)))) return NULL;
-  for (; s >= R->h && F->sc->lend[s - R->h] == 0; s--) ;
-  if (s < R->h) { R->why = "v:no loop"; return NULL; }
   for (s = R->h; s <= F->sc->e; s++) {
     uint64_t d = vsets(F->code[s]);
     OpCode op = GET_OPCODE(F->code[s]);
