@@ -1136,6 +1136,16 @@ JIT_STENCIL(vgetb_5_##nm##_##t) {  \
 #define V_NT(t,n)  \
   VTAGE(n, VOFS(n, 1), t) VGETB(n, VOFS(n, 1), t) VPUTT(n, VOFS(n, 1), t)  \
   T2_FD(VF_D,n,t) VF_D(n,t,7) T2_ID(VI_D,n,t) VTAG(n, VOFS(n, 1), t)
+/* a table of 2^B nodes; that at offset SC has the short string PC0 as its key */
+#define VKEY(t)  \
+JIT_STENCIL(vkey_##t) {  \
+  const Table *h = PH(t);  \
+  const Node *n = (const Node *)(const void *)((const char *)h->node + JIT_DISP(SC));  \
+  T2_X0IF(!JIT_EQ8(h->lsizenode, B), "t2.val.nodes")  \
+  T2_X0IF(!keyisshrstr(n) || (uint64_t)(uintptr_t)keyval(n).gc != JIT_U64(PC0),  \
+          "t2.val.key")  \
+  JIT_NEXT(); }
+EACHI(VKEY)
 /* the index (register n plus SC, or SC) is one of the array part of the table */
 #define VBND(nm,u,t)  \
 JIT_STENCIL(vbnd_##nm##_##t) {  \
@@ -1196,6 +1206,74 @@ JIT_STENCIL(vall_5_##t##_##c) {  \
 #define VALLS(t)	T2_IR(VALL_T,t) VALL(t, k, *(const lua_Integer *)&JIT_DATA(KC))
 EACHR(VALLS)
 
+/* I5 := how many items of the table in register t, from index I5 + 1 on, have the
+   tag B ('e': or its variant without bit 4).  After them 'ipairs' must end: with no item in the array part, nor in the
+   hash part, nor by '__index' */
+#define VRUN_(nm,t,M)  \
+JIT_STENCIL(nm##_5_##t) {  \
+  Table *h = PH(t);  \
+  lua_Unsigned u = l_castS2U(I(5)), n = h->asize;  \
+  lua_Integer c = 0;  \
+  if (jit_likely(u < n)) {  \
+    const lu_byte *b = getArrTag(h, u), *p = b, *e = b + (n - u);  \
+    uint64_t w, x = JIT_U32(B) * (uint64_t)0x0101010101010101u;  \
+    __asm__("" : "+r"(x));  \
+    for (; e - p >= 8; p += 8) {  \
+      __builtin_memcpy(&w, p, 8);  \
+      if ((w = (w | (M)) ^ x) != 0) { p += __builtin_ctzll(w) >> 3; goto end; }  \
+    }  \
+    if (p < e) {  /* the last 8; before the first tag are the values and the size */  \
+      __builtin_memcpy(&w, e - 8, 8);  \
+      w = ((w | (M)) ^ x) >> (8 - (e - p)) * 8;  \
+      p = (w != 0) ? p + (__builtin_ctzll(w) >> 3) : e;  \
+    }  \
+   end:  \
+    T2_X0IF(p < e && !tagisempty(*p), "t2.val.run")  \
+    c = p - b; u += l_castS2U(c);  \
+  }  \
+  if (u >= n && jit_unlikely(!isdummy(h))) {  \
+    const TValue *v;  \
+    T_COLDREGS();  \
+    v = t_hgetint(h, l_castU2S(u + 1u));  \
+    T2_X0IF(v != NULL && !isempty(v), "t2.val.runhash")  \
+  }  \
+  T2_X0IF(h->metatable != NULL && !(h->metatable->flags & (1u << TM_INDEX)),  \
+          "t2.val.runmeta")  \
+  I(5) = c;  \
+  JIT_NEXT(); }
+#define VRUN(t)	VRUN_(vrun, t, 0) VRUN_(vrune, t, 0x1010101010101010u)
+EACHR(VRUN)
+
+/* slot RA has the item with the index in register n of the table in register t */
+#define VITEM(t,n)  \
+JIT_STENCIL(vitem_##n##_##t) {  \
+  const Table *h = PH(t);  \
+  const TValue *v = JIT_vRA;  \
+  lua_Unsigned u = l_castS2U(I(n)) - 1u;  \
+  T2_X0IF(u >= h->asize, "t2.val.itembound")  \
+  T2_X0IF(*getArrTag(h, u) != rawtt(v) ||  \
+          (h->array[(lua_Integer)~u].i != v->value_.i && !ttisboolean(v)),  \
+          "t2.val.item")  \
+  JIT_NEXT(); }
+#define VITEMS(t)	T2_ID(VITEM,t)
+EACHR(VITEMS)
+
+/* an integer that is the same as a float; a float that could be an integer, and
+   exact as the result of two of them; slot RA has a float: as an integer if In */
+#define VFITI(n)  \
+JIT_STENCIL(vfiti_##n) {  \
+  T2_X0IF(l_castS2U(I(n)) + (1ull << 53) > (1ull << 54), "t2.val.fiti")  \
+  JIT_NEXT(); }  \
+JIT_STENCIL(vint_##n) {  \
+  if (I(n)) setivalue(JIT_vRA, (lua_Integer)fltvalue(JIT_vRA));  \
+  JIT_NEXT(); }
+#define VFITF(n)  \
+JIT_STENCIL(vfitf_##n) {  \
+  T2_X0IF(l_mathop(fabs)(F(n)) >= 0x1p53, "t2.val.fitf")  \
+  JIT_NEXT(); }
+EACHI(VFITI)
+EACHF(VFITF) VFITF(7)
+
 /* Id = where the running closure has upvalue UVB; the length of a table */
 #define VMISC(t,d)  \
 JIT_STENCIL(vlen_##d##_##t) {  \
@@ -1205,7 +1283,7 @@ JIT_STENCIL(vlen_##d##_##t) {  \
 #define VUPV(d)  \
 JIT_STENCIL(vupv_##d) {  \
   I(d) = (lua_Integer)(uintptr_t)JIT_UPVAL()->v.p; JIT_NEXT(); }  \
-T2_IR(VMISC,d) VMISC(d, 5)
+T2_ID(VMISC,d)
 EACHI(VUPV)
 /* the object in Id is stored into the table in register t, or into upvalue UVB; and
    something else is stored over a method, or over nil */
@@ -1231,6 +1309,16 @@ JIT_STENCIL(vbaru_##t) {  \
   T2_KEEP(luaC_barrier_(L, obj2gco(uv), o))  \
   JIT_NEXT(); }
 EACHI(VBARR_T)
+/* the address in register t is (is not) that of slot RB (of a slot below RB) */
+#define VUPS(t)  \
+JIT_STENCIL(vups_##t) {  \
+  T2_X0IF((char *)(uintptr_t)I(t) != (char *)JIT_vRB, "t2.val.ups")  \
+  JIT_NEXT(); }  \
+JIT_STENCIL(vnups_##t) {  \
+  T2_X0IF((size_t)((char *)(uintptr_t)I(t) - (char *)base) < JIT_U32(RB),  \
+          "t2.val.nups")  \
+  JIT_NEXT(); }
+EACHI(VUPS)
 /* the end of a turn: count in c, index in i, the step SC */
 #define VLOOP(c,i)  \
 JIT_STENCIL(vloop_##c##_##i) {  \
