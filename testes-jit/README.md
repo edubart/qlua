@@ -81,7 +81,7 @@ could, which removes itself. The output must still be stock's. The choice depend
 program only; what stays random is Lua's string-hash seed. The self-check runs after the items are in, so it
 also proves that each forced exit gets the state it expects. With `LUA_JIT_STATS=1` every exit (`tr_exit`)
 and every chosen check prints how often it was taken: kind (T: tier 1, I: interpreter, G: guard, S: slow path,
-L: load) with what it learns (`hoist`), then body, call or index (in an inlined function or `__index`
+L: load) with what it learns (its `fb`), then body, call or index (in an inlined function or `__index`
 function), and the version; `LUA_JIT_FORCE=0` only counts the exits.
 Not forced: the way of a test that was not compiled, and the jump of a bridge's arithmetic to its MMBIN (there the
 condition is part of the state: a MMBIN of two numbers raises an error), the second and later checks inside
@@ -157,6 +157,12 @@ line prints its rerun command.
   `--strip` (fuzz.sh, run.sh) runs the programs without debug information, on both sides: names of variables may hide a mistake in tier 2, and code from `string.dump(f, true)` or `luac -s` has none.  A case with a line `-- needs names` is left out, where stock itself prints something else each time.
 
   The all generator (`fuzzgen_all.lua`) mixes in the same loops what regions do about tables looked up in every turn, values nobody reads, functions with `...`, iterators, tables that are not created, operators, lists that grow and shrink, and builtins on all these tables.  The changes that end what a region knows (other tables, metatables, functions, hooks, collections, yields) come through `pcall(fs[i])`, so that the region is not left before them.  Its count hooks run at other instructions in an `ltests` build: compare that with itself (`LUA_JIT=0`).
+
+  Others, each named by what it is about; the head of the file says more:
+  - calls: `call` (all shapes, `debug.getinfo` of the callee), `callmm` (`__call`), `sel` (`select` of `...`), `frame` (inlined functions with locals of the caller as upvalues), `known` (conditions made of small functions);
+  - metamethods: `cmp` (`__lt`, `__le`, `__eq`), `lencat` (`#`, `..`), `idx` (`__index` and `__newindex` with keys in variables);
+  - objects: `late` (fields set after `setmetatable`), `subobj` (tables in fields and items), `turn` and `vec` (objects of one turn, sums of vectors), `objkeys` (keys of every type);
+  - loops: `press` (more values than registers), `sums` (keys as `(y - 1) * w + x`), `swap` (what a loop looks up in every turn is stored there, too), `tabends` (`insert`, `remove`, `#t`), `str` (the string library).
 
   The mix generator (`fuzzgen_mix.lua`) takes the programs of gc, coro and hook by turns and makes their classes `__index` functions, so that these meet collections, yields, errors and hooks.
 
