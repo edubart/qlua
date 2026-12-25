@@ -2449,7 +2449,7 @@ again:
     luaJ_t2_stats(G(L)->jit)->ncompiled++;
     luaJ_t2_stats(G(L)->jit)->ninlcomp += (R->nctx > 1);
     to = R->xn > 0 ? code + R->items[R->xitem].off : R->at < 0 && g ? NULL : code;
-    if (first) r->entry = code;
+    if (first) { r->entry = code; luaJ_t2_relink(r, code); }
   }
   while (R->mem != NULL) {
     TRChunk *c = R->mem;
