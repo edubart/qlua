@@ -31,7 +31,11 @@
 ** Core functions (luaV_*, luaD_*, luaH_*, ...) may be called directly.
 */
 #define LUAJ_HELPER	JIT_HIDDEN extern
+#if defined(ljit_stencil_h)  /* (the helpers themselves run often enough) */
 #define LUAJ_COLD	__attribute__((cold))
+#else
+#define LUAJ_COLD
+#endif
 #define MATH_PI		3.141592653589793238462643383279502884  /* lmathlib.c */
 
 #if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
