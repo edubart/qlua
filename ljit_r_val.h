@@ -1318,7 +1318,10 @@ static void vputitem (VC *V, VR t, VR b, lua_Integer k, VR v, int ty) {
     }
     arr = ARRAYOF(t);
   }
-  else { arr = ARRAYOF(t); V->floor = vitemchk(V, t, arr, b, k, &ty); }
+  else {
+    arr = ARRAYOF(t); V->floor = vitemchk(V, t, arr, b, k, &ty);
+    if (ty == TY_NIL && vt != TY_NIL) vnometa(V, t, TM_NEWINDEX);  /* (just stored) */
+  }
   if (V->R->why) return;
   vbarrier(V, t, v, VB_TABLE);
   if (vt == TY_MIX) {
@@ -1362,6 +1365,7 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
   else {
     arr = ARRAYOF(t);
     V->floor = vitemchk(V, t, arr, b, k, &ty);
+    if (ty == TY_NIL) vnometa(V, t, TM_INDEX);  /* (just stored) */
     if (V->R->why) return 1;
     tag = (int)(k - 1) + (int)sizeof(unsigned);
     if (ty == TY_MIX) {
