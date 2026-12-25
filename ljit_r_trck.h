@@ -1962,6 +1962,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("tr_setcl") && CKMMFN(R, K->pc, ra)) {
     ck(knownfn(S, B[MMOBJ(i)], ckmmfn(K, t)), "metamethod not checked", ra);
     S->L[1][ra + 2] = vconst(MMKT(R, K->pc));
+    if (knownfn(S, B[ra], (uintptr_t)t->pc0)) S->L[1][ra] = B[ra];  /* (as before) */
     ckiscl(K, S, t, S->L[1][ra]);
   }
   else if (IS("tr_setcl") && op == OP_GETUPVAL) {
