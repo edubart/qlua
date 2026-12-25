@@ -1214,6 +1214,27 @@ JIT_STENCIL(vget_##nm##_##t) {  \
   T2_X0IF(h->metatable != NULL, "t2.val.getmt")  \
   setnilvalue(r);  \
   JIT_NEXT(); }
+/* slot RA becomes the field PC0 of a table, or what its metatables lead to; or X0:
+   that is a function, or far away */
+#define VGETF(t)  \
+JIT_STENCIL(vgetf_5_##t) {  \
+  const Table *h = PH(t);  \
+  const TString *key = (const TString *)JIT_U64(PC0);  \
+  TValue *r = JIT_vRA;  \
+  int left = 16;  /* (they may lead in a circle) */  \
+  for (;;) {  \
+    const TValue *v = t_hgetstr(h, key);  \
+    if (v != NULL && !isempty(v)) {  \
+      r->value_ = v->value_; settt_(r, rawtt(v)); JIT_NEXT();  \
+    }  \
+    if (h->metatable == NULL ||  \
+        (v = t_hgetstr(h->metatable, G(L)->tmname[TM_INDEX])) == NULL || isempty(v)) {  \
+      setnilvalue(r); JIT_NEXT();  \
+    }  \
+    T2_X0IF(!ttistable(v) || --left == 0, "t2.val.getfmt")  \
+    h = hvalue(v);  \
+  }  \
+}
 /* the item becomes slot RA, wherever it is; or X1: tier 1 does it */
 #define VSET(nm,x,t)  \
 JIT_STENCIL(vset_##nm##_##t) {  \
@@ -1351,6 +1372,7 @@ JIT_STENCIL(vbnd_##nm##_##t) {  \
   JIT_NEXT(); }
 #define VBND_N(t,n)	VBND(n, JIT_PLUSS32(I(n), SC), t)
 #define V_T(t)  \
+  VGETF(t)  \
   VTSTBS(k, 0, t)  \
   VGROW(k, JIT_S32(SC), t) VGET(k, 0, t) VSET(k, 0, t) VPUTT(k, 0, t)  \
   T2_FD(VPUTN_K,t) VPUTN_K(t,7) T2_FD(VNUM_K,t) VNUM_K(t,7)  \

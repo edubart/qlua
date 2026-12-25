@@ -52,6 +52,9 @@
 
 /* 8-byte constant of the region's pool */
 #define T2_KF	(*(const lua_Number *)&JIT_DATA(KC))
+/* a number of slot v as such: values that regions keep in memory have no tag */
+#define T2_MF(v)	(val_(v).n)
+#define T2_MI(v)	(val_(v).i)
 #define T2_KI	(*(const lua_Integer *)&JIT_DATA(KC))
 
 #if !defined(JIT_F2IGO)
@@ -86,7 +89,7 @@ T2_STENCIL(fop_##op##_##d##_##a##_##b) { F(d) = FX_##op(F(a), B); T2_NEXT(); }
 #define FOP_R(op,d,a,b)	FOP(op, d, a, b, F(b))
 #define FOP_A(op,d,a)  \
   T2_FS(FOP_R, op, d, a) FOP_R(op, d, a, 7) FOP(op, d, a, k, T2_KF)  \
-  FOP(op, d, a, m, fltvalue(JIT_vRA))
+  FOP(op, d, a, m, T2_MF(JIT_vRA))
 #define FOP_D(op,d)	T2_FE(FOP_A, op, d) FOP_A(op, d, 7)
 
 T2_FD(FOP_D, add) FOP_D(add, 7)
@@ -215,7 +218,7 @@ T2_ID(IDIVK_D, x)
 /* Id = Id op slot RA: the source is slot-homed (its payload, typed: no tag check) */
 #define IOPM(op,d)  \
 T2_STENCIL(iop_##op##_##d##_m) {  \
-  I(d) = IX_##op(I(d), ivalue(JIT_vRA)); T2_NEXT(); }
+  I(d) = IX_##op(I(d), T2_MI(JIT_vRA)); T2_NEXT(); }
 T2_ID(IOPM, add) T2_ID(IOPM, sub) T2_ID(IOPM, mul) T2_ID(IOPM, band) T2_ID(IOPM, bor)
 T2_ID(IOPM, bxor) IOPM(shl, 5) IOPM(shr, 5) T2_ID(IOPM, mod) T2_ID(IOPM, idiv)
 /* slot RA, an integer without a tag, += an int32 */
@@ -295,7 +298,7 @@ FDIV(ifdivk_##d, d, l_castU2S(T2_KP[2]), FDIVX(x_),  \
 FDIV(ifdivp_##d, d, (lua_Integer)1 << (JIT_U32(A) & 63), FDIVX(x_),  \
      n_ = JIT_SHIFTK(sar, >>, x_, A))
 T2_ID(FDIV_D, x)
-FDIV(iop_fdiv_5_m, 5, ivalue(JIT_vRA), FDIVX(x_) && FDIVY(y_), FDIV_QUICK)
+FDIV(iop_fdiv_5_m, 5, T2_MI(JIT_vRA), FDIVX(x_) && FDIVY(y_), FDIV_QUICK)
 
 /* I5 = F7 as an integer (X0 when it is none) */
 #define FTOI(x,d)  \
@@ -318,16 +321,16 @@ T2_ID(FTOI, x)
 T2_STENCIL(fmin_7_##s) { SETMIN(F(7), F(s)); T2_NEXT(); }  \
 T2_STENCIL(fmax_7_##s) { SETMAX(F(7), F(s)); T2_NEXT(); }
 T2_FD(FMINMAX_S, x)
-T2_STENCIL(fmin_7_m) { SETMIN(F(7), fltvalue(JIT_vRA)); T2_NEXT(); }
-T2_STENCIL(fmax_7_m) { SETMAX(F(7), fltvalue(JIT_vRA)); T2_NEXT(); }
+T2_STENCIL(fmin_7_m) { SETMIN(F(7), T2_MF(JIT_vRA)); T2_NEXT(); }
+T2_STENCIL(fmax_7_m) { SETMAX(F(7), T2_MF(JIT_vRA)); T2_NEXT(); }
 T2_STENCIL(fmin_7_k) { SETMIN(F(7), T2_KF); T2_NEXT(); }
 T2_STENCIL(fmax_7_k) { SETMAX(F(7), T2_KF); T2_NEXT(); }
 #define IMINMAX_DS(d,s)  \
 T2_STENCIL(imin_##d##_##s) { SETMIN(I(d), I(s)); T2_NEXT(); }  \
 T2_STENCIL(imax_##d##_##s) { SETMAX(I(d), I(s)); T2_NEXT(); }
 #define IMINMAX_D(x,d)  T2_IS(IMINMAX_DS, d)  \
-T2_STENCIL(imin_##d##_m) { SETMIN(I(d), ivalue(JIT_vRA)); T2_NEXT(); }  \
-T2_STENCIL(imax_##d##_m) { SETMAX(I(d), ivalue(JIT_vRA)); T2_NEXT(); }
+T2_STENCIL(imin_##d##_m) { SETMIN(I(d), T2_MI(JIT_vRA)); T2_NEXT(); }  \
+T2_STENCIL(imax_##d##_m) { SETMAX(I(d), T2_MI(JIT_vRA)); T2_NEXT(); }
 T2_ID(IMINMAX_D, x)
 
 #define IABS_D(x,d)  \
@@ -363,7 +366,7 @@ T2_ID(IABS_D, x)
 /* (floats: the first operand in the scratch register, so that there are
    not 7 times as many; the copy costs nothing measurable) */
 #define FCMP(c)  T2_FS(FCMP_AB, c, 7) FCMP_K(c, 7)  \
-  T2_STENCIL(fcmp_##c##_7_m) CMP_BODY(c, F(7), fltvalue(JIT_vRA))
+  T2_STENCIL(fcmp_##c##_7_m) CMP_BODY(c, F(7), T2_MF(JIT_vRA))
 FCMP(lt) FCMP(le) FCMP(eq) FCMP(nlt) FCMP(nle) FCMP(neq)
 
 /* the float F7 with an integer (X0: see t2_fcvtx) */
@@ -373,7 +376,7 @@ FCMP(lt) FCMP(le) FCMP(eq) FCMP(nlt) FCMP(nle) FCMP(neq)
   CMP_BODY(c, F(7), JIT_I2DT(i_)) }
 #define FCMPI_B(c,b)	T2_STENCIL(fcmpi_##c##_7_##b) FCMPI_BODY(c, I(b))
 #define FCMPI(c)  T2_IS(FCMPI_B, c)  \
-  T2_STENCIL(fcmpi_##c##_7_m) FCMPI_BODY(c, ivalue(JIT_vRA))
+  T2_STENCIL(fcmpi_##c##_7_m) FCMPI_BODY(c, T2_MI(JIT_vRA))
 FCMPI(lt) FCMPI(le) FCMPI(eq) FCMPI(nlt) FCMPI(nle) FCMPI(neq)
 
 #define ICMP_AB(c,a,b)	T2_STENCIL(icmp_##c##_##a##_##b) CMP_BODY(c, I(a), I(b))
@@ -388,7 +391,7 @@ CMPS(lt) CMPS(le) CMPS(eq) CMPS(nlt) CMPS(nle) CMPS(neq)
 
 /* compares with an integer slot (the first operand is in the scratch I5) */
 #define ICMPM(c)  \
-  T2_STENCIL(icmp_##c##_5_m) CMP_BODY(c, I(5), ivalue(JIT_vRA))
+  T2_STENCIL(icmp_##c##_5_m) CMP_BODY(c, I(5), T2_MI(JIT_vRA))
 ICMPM(lt) ICMPM(le) ICMPM(eq) ICMPM(nlt) ICMPM(nle) ICMPM(neq)
 
 /* OP_MOVE of a slot kept in memory */
@@ -430,7 +433,7 @@ T2_STENCIL(sts_##d) {  \
   lua_Integer i_ = JIT_KEYPLUS(i); TValue *v_ = JIT_vRA;  \
   setivalue(v_, i_); T2_NEXT(); }
 #define STSUM_D(x,d)	STSUM(x, d, I(d))
-T2_IR(STSUM_D, x) STSUM(x, m, ivalue(JIT_vRB))
+T2_IR(STSUM_D, x) STSUM(x, m, T2_MI(JIT_vRB))
 
 /* only check the type of a slot */
 #define CHK(t,tag)  \
@@ -488,11 +491,11 @@ T2_STENCIL(count) {
    the count was 0 (the loop is over: both as before) */
 #define FORLOOP_CX(x,c,i)  \
 T2_STENCIL(forloop_##c##_##i) {  \
-  JIT_ADDTO(I(i), ivalue(JIT_vRB));  \
+  JIT_ADDTO(I(i), T2_MI(JIT_vRB));  \
   if (jit_unlikely(T2_HOOKED) && !JIT_MUTATED("t2.for.poll")) goto trap;  \
  count:  \
   JIT_DECJNZ(I(c), loop);  \
-  I(i) = intop(-, I(i), ivalue(JIT_vRB));  \
+  I(i) = intop(-, I(i), T2_MI(JIT_vRB));  \
   I(c) = 0;  \
   T2_NEXT();  \
  loop: ;  \
@@ -511,10 +514,10 @@ T2_IR(FORLOOP_C, x)
 #define FORLOOPM(nm,X)  \
 T2_STENCIL(forloopm_##nm) {  \
   lua_Unsigned n_;  \
-  if (jit_unlikely(__builtin_sub_overflow(l_castS2U(ivalue(JIT_vRA)),  \
+  if (jit_unlikely(__builtin_sub_overflow(l_castS2U(T2_MI(JIT_vRA)),  \
                                           (lua_Unsigned)1, &n_))) T2_NEXT();  \
   JIT_vRA->value_.i = l_castU2S(n_);  \
-  X = intop(+, X, ivalue(JIT_vRB));  \
+  X = intop(+, X, T2_MI(JIT_vRB));  \
   T2_X0IF(T2_HOOKED, "t2.form.poll")  \
   T2_GOTO(TARGET); }
 #define FORLOOPM_D(x,d)	FORLOOPM(d, I(d))
@@ -596,7 +599,7 @@ T2_FD(SUPFC_D, x)
 
 /* the integer in slot RA is the constant KC, or X0 */
 T2_STENCIL(t2_step) {
-  T2_X0IF(ivalue(JIT_vRA) != T2_KI, "t2.carry.step")
+  T2_X0IF(T2_MI(JIT_vRA) != T2_KI, "t2.carry.step")
   T2_NEXT(); }
 
 /*
@@ -939,7 +942,7 @@ T2_STENCIL(t2_sbyte_##d##_##nm) {  \
   T2_X0IF(k - 1 >= len, "t2.str.range")  \
   I(d) = cast_uchar(getstr(s)[k - 1]); T2_NEXT(); }
 #define SBYTE_S(d,s)	SBYTE(d, s, I(s))
-#define SBYTE_D(x,d)  T2_IR(SBYTE_S, d) SBYTE(d, m, ivalue(JIT_vRA))
+#define SBYTE_D(x,d)  T2_IR(SBYTE_S, d) SBYTE(d, m, T2_MI(JIT_vRA))
 T2_ID(SBYTE_D, x)
 /* R[A] = the string of the character at position Is of the string in slot RB */
 #define SCHAR(x,i)  \

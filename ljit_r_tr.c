@@ -160,6 +160,8 @@ typedef int State;
 #define FB_MT		15	/* the metatable at pc is another one */
 #define FB_DIV		16	/* the divisor at pc is not always the same */
 #define FB_OWN		17	/* a check of the value compiler: 'learnown' */
+#define FB_CALLEE	18	/* the CALL at 'key' (an address) was once of 'p' */
+#define MAXCALLEE	4	/* (functions to choose among) */
 #define OWN_AGAIN	16	/* (in 'here') */
 #define OWN_STUCK	64	/* (nothing that was tried helped) */
 #define MAXINHERIT	16
@@ -185,6 +187,7 @@ typedef struct TRFb {
                           what was expected */
 } TRFb;
 
+#define MAXFAILED	12
 /* one compiled version of a region */
 #define MAXSEEN	32	/* (the last one is for all others: NEVERSEEN) */
 #define MAXMIXED	31	/* slots with integers and floats: 'ways' */
@@ -199,6 +202,9 @@ typedef struct TRVer {
   int noidea;          /* the type of operands of which nothing is known */
   int nmixed, vn;      /* the 'mixed' slots of its code, which had this length */
   short mixed[MAXMIXED];
+  struct { uint64_t why; int tag, n; } failed[MAXFAILED];  /* checks of the value
+                          compiler: with what tag last, and how often */
+  int nfailed;
   TRFb fb[1];          /* [nfb]: its facts */
 } TRVer;
 
@@ -2169,25 +2175,75 @@ static int byturns (const TRGuard *g) {
 }
 
 
-/* a check of the value compiler failed: which one, and what it expected (the last
-   two bits).  When it is the same again, that compiler gives up */
-static void learnown (lua_State *L, TRVer *v, const TRGuard *g) {
-  uint64_t why = g->r->why;
-  int s = -1, bit = (why & OWN_GROW) ? OWN_SET : 1 << (why & 3);
+/* a check at 'g' for the instruction '*i' failed: is that a CALL, and of a function
+   that is new there? */
+static int newcallee (lua_State *L, TRVer *v, const TRGuard *g, const Instruction *i) {
+  const TValue *o;
+  TRFb *f, *e = v->fb + v->nfb;
+  int n = 0;
+  if (i != g->p->code + g->pc ||
+      (GET_OPCODE(*i) != OP_CALL && GET_OPCODE(*i) != OP_TAILCALL)) return 0;
+  o = s2v(L->ci->func.p + 1 + GETARG_A(*i));
+  if (!ttisLclosure(o)) return 0;
+  luaJ_keepfn(L, clLvalue(o));
+  for (f = v->fb; f < e; f++)
+    if (f->ty == FB_CALLEE && f->key == i) {
+      if (f->p == clLvalue(o)->p) return f->here++ < 2;  /* (it was collected) */
+      n++;
+    }
+  if (n == MAXCALLEE) return 0;
+  v->nfb++;
+  f->p = clLvalue(o)->p; f->ty = FB_CALLEE; f->key = i;
+  return 1;
+}
+
+/* a check of the value compiler failed: 'why' says which one, and what it expected (the
+   last two bits); 'tag': what it saw.  'now': just now.  0: nothing
+   new, that compiler gave up on it */
+static int learnown (lua_State *L, TRVer *v, const TRGuard *g, uint64_t why,
+                     int tag, int now) {
+  int bit = (why & OWN_FAR) ? OWN_EACH : (why & OWN_GROW) ? OWN_SET : 1 << (why & 3);
+  int tmp = !(why & OWN_SLOT) && (why & OWN_TMP);
   const void *key;
   TRFb *f;
-  if (why & OWN_FAR) bit = OWN_EACH;
-  if (why & OWN_SLOT) s = (int)(why >> 2 & 0x3fff) - (int)(why >> 48 & 0x3fff);
-  else if (why & OWN_TMP) { s = (int)(why >> 48 & 0x3fff); why &= ((uint64_t)1 << 48) - 1; }
+  if (tmp) why &= ((uint64_t)1 << 48) - 1;
   key = (const void *)(uintptr_t)(why & ~(OWN_GROW | OWN_FAR | 3));
+  if (!(why & (OWN_SLOT | OWN_WAY))) {
+    OpCode op = GET_OPCODE(*(const Instruction *)key);
+    if (op == OP_CALL || op == OP_TAILCALL) {
+      if (!now) return 0;  /* (which function was that?) */
+      if (newcallee(L, v, g, (const Instruction *)key)) return 1;
+    }
+  }
   for (f = v->fb; f < v->fb + v->nfb; f++)
     if (f->ty == FB_OWN && f->key == key) break;
   if (f == v->fb + v->nfb) {
     v->nfb++;
     f->p = g->p; f->pc = g->pc; f->slot = -1; f->ty = FB_OWN; f->key = key;
   }
-  if (s >= 0) f->nc = 0x100u | rawtt(s2v(L->ci->func.p + 1 + s));
-  f->here |= (f->here & bit) == 0 ? bit : (f->here & OWN_AGAIN) == 0 ? OWN_AGAIN : OWN_STUCK;
+  if (tag >= 0) f->nc = 0x100u | (uint32_t)tag;
+  if (tmp && (GET_OPCODE(*(const Instruction *)key) == OP_GETFIELD ||
+              GET_OPCODE(*(const Instruction *)key) == OP_GETTABUP))
+    bit = OWN_SET;  /* (see 'vanyfield') */
+  bit = (f->here & bit) == 0 ? bit : (f->here & OWN_AGAIN) == 0 ? OWN_AGAIN : OWN_STUCK;
+  if (f->here & bit) return 0;
+  f->here |= bit;
+  return 1;
+}
+
+/* the check that 'g' just met, for 'learnown' */
+static void notefailed (CallInfo *ci, const TRGuard *g) {
+  TRVer *v = g->v;
+  uint64_t why = g->r->why;
+  int i, s = -1;
+  for (i = 0; i < v->nfailed && v->failed[i].why != why; i++) ;
+  if (i == MAXFAILED) i--;  /* (the last one is the newest) */
+  if (i == v->nfailed) v->nfailed++;
+  if (v->failed[i].why != why) v->failed[i].n = 0;
+  if (why & OWN_SLOT) s = (int)(why >> 2 & 0x3fff) - (int)(why >> 48 & 0x3fff);
+  else if (why & OWN_TMP) s = (int)(why >> 48 & 0x3fff);
+  v->failed[i].why = why; v->failed[i].n++;
+  v->failed[i].tag = s < 0 ? -1 : rawtt(s2v(ci->func.p + 1 + s));
 }
 
 /* (the version 'v' to be) what the guard 'g' saw: 'ty'.  0: nothing new */
@@ -2255,7 +2311,7 @@ static void inherit (TRVer *v, const JitT2Ref *r, int n) {
    (When that is any number, others that saw both types are any number, too.)
    NULL: nothing new */
 static TRVer *newver (lua_State *L, const JitT2Ref *r, const TRGuard *g, int ty) {
-  int n = g ? g->v->nfb : 0, m = g ? n + 1 : MAXINHERIT;
+  int n = g ? g->v->nfb : 0, m = g ? n + 1 + g->v->nfailed : MAXINHERIT;
   const TRGuard *h;
   TRVer *v;
   TRFb *f;
@@ -2265,7 +2321,18 @@ static TRVer *newver (lua_State *L, const JitT2Ref *r, const TRGuard *g, int ty)
   if (g == NULL) { inherit(v, r, m); return v; }
   memcpy(v->fb, g->v->fb, (size_t)n * sizeof(TRFb));
   v->nfb = n; v->noidea = g->v->noidea;
-  if (ty == FB_OWN) { learnown(L, v, g); return v; }
+  if (ty == FB_OWN) {
+    int i, news = 0;  /* (all that failed: that saves versions) */
+    for (i = 0; i < g->v->nfailed; i++) {
+      uint64_t why = g->v->failed[i].why;
+      int now = (why == g->r->why);
+      if (now || g->v->failed[i].n > 1)
+        news |= learnown(L, v, g, why, g->v->failed[i].tag, now);
+    }
+    if (news) return v;
+    free(v);
+    return NULL;
+  }
   if (ty == FB_FN) {  /* a call: one more function, unless that did not help */
     int k = 0;
     for (f = v->fb; f < v->fb + n; f++)
@@ -2416,6 +2483,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   size_t ns;
   State *save;
   memset(R, 0, sizeof(*R));
+  if (g == NULL) luaJ_keepfn(L, NULL);
   if ((R->v = newver(L, r, g, ty)) == NULL) return NULL;
   R->L = L; R->p = p; R->r = r;
   kept = &luaJ_t2_stats(G(L)->jit)->mem;
@@ -2621,6 +2689,7 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   r->ndeopt++;
   if (g->n == 0) g->n0 = r->nentry;
   if (g->tried) return NULL;
+  if (g->fb == FB_OWN) notefailed(ci, g);
   if (g->n++ == luaJ_threshold(L, 1) && g->fb == 0) {
     ty = seentype(ci, g);
     g->num = ((ty == TY_INT || ty == TY_FLT) && ty != g->ty);
