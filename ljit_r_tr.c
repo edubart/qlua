@@ -165,6 +165,8 @@ typedef int State;
 #define OWN_SLOT	((uint64_t)1 << 63)	/* (in the key) of a slot; 'nc': its tag then,
 				   and 0x100 */
 #define OWN_TMP		((uint64_t)1 << 62)	/* the value is in the slot of bit 48 on */
+#define OWN_FAR		((uint64_t)1 << 61)	/* a loop does not reach all of its items */
+#define OWN_EACH	32	/* (in 'here') so it checks each when it gets there */
 #define MAXGIVEN	16
 #define MAXFNS		8	/* functions that are inlined at one call */
 typedef struct TRFb {
@@ -2168,7 +2170,8 @@ static void learnown (lua_State *L, TRVer *v, const TRGuard *g) {
   int s = -1, bit = 1 << (why & 3);
   const void *key;
   TRFb *f;
-  if (why & OWN_SLOT) s = (int)(why >> 2 & 0x3fff);
+  if (why & OWN_FAR) { bit = OWN_EACH; why &= ~OWN_FAR; }
+  else if (why & OWN_SLOT) s = (int)(why >> 2 & 0x3fff);
   else if (why & OWN_TMP) { s = (int)(why >> 48 & 0x3fff); why &= ((uint64_t)1 << 48) - 1; }
   key = (const void *)(uintptr_t)(why & ~(uint64_t)3);
   for (f = v->fb; f < v->fb + v->nfb; f++)

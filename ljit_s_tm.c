@@ -1321,7 +1321,7 @@ JIT_STENCIL(vbnd_##nm##_##t) {  \
 EACHI(V_T)
 
 /* the items of the table in register t from index I5 plus KO on, up to that
-   plus SC times register c (or a constant), are in its array part and all have
+   plus SC times register c (or a constant), are in its array part (X1) and all have
    the tag B ('e': or its variant without bit 4) */
 #define VALL(nm,t,c,N,M)  \
 JIT_STENCIL(nm##_5_##t##_##c) {  \
@@ -1334,7 +1334,7 @@ JIT_STENCIL(nm##_5_##t##_##c) {  \
   if (jit_unlikely((l_castS2U(N) >= h->asize && !JIT_MUTATED("t2.val.count")) ||  \
                    (u >= h->asize && !JIT_MUTATED("t2.val.first")) ||  \
                    (v >= h->asize && !JIT_MUTATED("t2.val.last"))))  \
-    JIT_GOTO(X0);  \
+    JIT_GOTO(X1);  \
   if (n < 0) { u = v; n = -n; }  \
   p = getArrTag(h, u);  \
   /* the last 8 (of fewer, those before the first: values and size are there) */  \
