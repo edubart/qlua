@@ -1495,7 +1495,7 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
 
 /* a check for 'given' */
 #define ISGIVEN(R,t)	((t)->x0.kind == K_EXIT && (t)->x0.v >= 0 &&  \
-	(R)->exits[(t)->x0.v].hoist == 8)
+	(R)->exits[(t)->x0.v].fb == FB_GIVEN)
 
 /* one item: 'S' the state after it, 'J' when it jumps */
 static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
@@ -2263,7 +2263,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
       if (r == NULL || (k == JIT_HOLE_TARGET && !strcmp(nm, "tr_callself"))) continue;
       slow = r->kind == K_EXIT && r->v >= 0 && (R->exits[r->v].kind >= EX_SLOW ||
              (R->exits[r->v].kind == EX_GUARD && R->exits[r->v].tpc == K->pc &&
-              R->exits[r->v].hoist != 1));
+              R->exits[r->v].fb != FB_NOHOIST));
       N = jmp ? &S : slow ? &P : k == JIT_HOLE_X0 &&
           t->t1pc < 0 && strncmp(nm, "t2_forloop", 10) != 0 ? &P :
           (k == JIT_HOLE_TARGET || k == JIT_HOLE_XT || k == JIT_HOLE_X0) ? &J : &S;
@@ -2283,7 +2283,7 @@ static void ckwalk (Ck *K, const CkSt *S0, int it) {
         if (r->kind == K_EXIT) {
           Exit *x = &R->exits[r->v];
           D.ex = x->tpc; D.leaves = 1;
-          if (!D.w && !D.asks && (x->tpc != K->pc || x->hoist == 1 ||
+          if (!D.w && !D.asks && (x->tpc != K->pc || x->fb == FB_NOHOIST ||
                        IS_(t, "t2_poll") || (jmp && IS_(t - 1, "t2_pollj"))))
             D.w = 1;  /* (an empty body) */
         }
