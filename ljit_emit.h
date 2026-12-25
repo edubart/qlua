@@ -480,6 +480,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci,
 LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
                                   unsigned na);
 LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, JitTpl *tpl);
+LUAJ_FUNC JitTpl *luaJ_tplkey (lua_State *L, const JitTpl *tpl, TString *key);
 LUAJ_HELPER int luaJ_h_haslid (lua_State *L, Table *t, int want);
 LUAJ_FUNC int luaJ_givelid (lua_State *L, Table *t);
 LUAJ_FUNC int luaJ_lidlacks (lua_State *L, const Table *t, const void *key);

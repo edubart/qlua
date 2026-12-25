@@ -26,6 +26,9 @@
 #define VMT	((const TString *)&vmt)
 #define VTMP	0xff	/* the slot after the frames, in a VO_PUT */
 #define VTAGOF	0x100	/* | slot: the tag of the number stored there before as a float */
+#define VISOF	0x200	/* | slot: 0 if the value stored there before is a nil */
+/* of a value of two parts: what the second one is for its slot */
+#define VPAIR(r)	(VI(r)->ty == TY_MIX ? VTAGOF : VI(r)->ty == TY_OPT ? VISOF : 0)
 #define VS_OBJ	0xffff
 
 static const char vmt = 0;
@@ -45,7 +48,7 @@ static uint64_t vlivemask (const VC *V, const VState *q, int pc) {
 /* those of the frame around 'F' that are read after the call, or can be seen */
 static uint64_t vlivearound (const VC *V, const VState *q, const VFrame *F) {
   const VFrame *P = &V->fr[F->parent];
-  int a = F->off - F->va - 1 - P->off;  /* (its function) */
+  int a = VFUNC(F) - P->off;
   uint64_t l = P->sc->live[F->callpc + 1 - P->sc->h] | vlocals(P->sc->p, F->callpc);
   if (F->res < P->off + a && q->s[F->res] == VDEAD) l &= ~VBIT(F->res - P->off);
   return l & ~VFROM(a);
@@ -73,7 +76,7 @@ static void vheld (VC *V, const VState *q, int pc, VHeld *h) {
   vheldin(V, q, F->off, vlivemask(V, q, pc), h);
   for (; F->parent >= 0; F = &V->fr[F->parent]) {
     vheldin(V, q, V->fr[F->parent].off, vlivearound(V, q, F), h);
-    vheldin(V, q, F->off - F->va, VBIT(F->va) - 1, h);
+    vheldin(V, q, VFUNC(F), VBIT(F->va + 1) - 1, h);
   }
 }
 
@@ -107,10 +110,10 @@ static VR vobmeta (VC *V, VR r) {
   return j < 0 || V->st.s[OB(r)->name[j]] == 0 ? 0 : vrd(V, &V->st, OB(r)->name[j]);
 }
 
-/* where key 'j' is in the copy of the template: a node ('nodenc'), an item
+/* where key 'j' is in the copy of the template 'd': a node ('nodenc'), an item
    (its index; '*item'), or 0 */
-static uint32_t vobplace (const VOb *o, int j, int *item) {
-  const Table *t = &o->tpl->t;
+static uint32_t vobplace (const VOb *o, const JitTpl *d, int j, int *item) {
+  const Table *t = &d->t;
   const TValue *v;
   *item = (o->key[j] == NULL);
   if (o->key[j] == VMT) return 0;
@@ -120,18 +123,21 @@ static uint32_t vobplace (const VOb *o, int j, int *item) {
   return isabstkey(v) ? 0 : nodenc(t, v);
 }
 
-/* a table that looks like the copies of the template of 'o' (V->ex) */
-static Table *vexample (VC *V, const VOb *o) {
-  const Table *s = &o->tpl->t;
-  size_t nb = isdummy(s) ? 0 : o->tpl->nbytes;
+/* a table that looks like the copies of the template 'd' (V->ex), behind 'd' */
+#define EXTPL(e)	(((const JitTpl *const *)(const void *)(e))[-1])
+static Table *vexample (VC *V, const JitTpl *d) {
+  const Table *s = &d->t;
+  size_t nb = isdummy(s) ? 0 : d->nbytes;
   size_t na = s->asize * (sizeof(Value) + 1) + sizeof(unsigned);
-  char *b = (char *)tmem(V->R, sizeof(Table) + nb + na);
+  const JitTpl **p = (const JitTpl **)tmem(V->R, sizeof(*p) + sizeof(Table) + nb + na);
+  char *b = (char *)(p + 1);
   Table *t = (Table *)(void *)b;
-  if (b == NULL) return NULL;
+  if (p == NULL) return NULL;
+  *p = d;
   *t = *s;
   if (nb != 0) {
-    memcpy(b + sizeof(Table), (const char *)s->node - o->tpl->nhead, nb);
-    t->node = (Node *)(void *)(b + sizeof(Table) + o->tpl->nhead);
+    memcpy(b + sizeof(Table), (const char *)s->node - d->nhead, nb);
+    t->node = (Node *)(void *)(b + sizeof(Table) + d->nhead);
   }
   t->array = (Value *)(void *)(b + sizeof(Table) + nb) + s->asize;
   memset(getArrTag(t, 0), LUA_VEMPTY, s->asize);
@@ -148,18 +154,23 @@ static void vsetmeta (VC *V, VR t, VR m, int now) {
 
 /* a table for object 'r', for all names in the current state */
 static VR vreal (VC *V, VR r) {
-  int k = VI(r)->k, j, s, item;
+  int k = VI(r)->k, j, s, item, ev = 0;
   VR t, x, m = vobmeta(V, r);
   Table *e;
   VOb *o = &V->ob[k];
+  const JitTpl *d = o->tpl;  /* and what came after the constructor: as the stock
+                                functions would have it */
   for (j = 0; j < o->n; j++) {
     if (V->st.s[o->name[j]] == 0 || o->key[j] == VMT) continue;
     x = V->st.s[o->name[j]] = vonlyflt(V, vrd(V, &V->st, o->name[j]));
     VDECIDED(x);  /* (a nil is not stored) */
-    if (vobplace(o, j, &item) == 0 && VI(x)->ty != TY_NIL) V->R->why = "v:late key";
+    if (vobplace(o, d, j, &item) == 0 && VI(x)->ty != TY_NIL) {
+      if (!item) d = luaJ_tplkey(V->R->L, d, (TString *)(uintptr_t)o->key[j]);
+      if (item || d == NULL) { V->R->why = "v:late key"; return 1; }
+    }
     if (VISOBJ(x)) vreal(V, x);
   }
-  if (V->R->why || (e = vexample(V, o)) == NULL) return 1;
+  if (V->R->why || (e = vexample(V, d)) == NULL) return 1;
   x = vsnapnow(V);
   t = append(V, VO_NEW, TY_TAB, 0, 0, 0, k, V->st.block);
   VI(t)->d = x;
@@ -173,7 +184,12 @@ static VR vreal (VC *V, VR r) {
     if (V->st.s[o->name[j]] == 0 || o->key[j] == VMT) continue;
     x = vrd(V, &V->st, o->name[j]);
     if (VI(x)->ty == TY_NIL) continue;
-    at = (int)vobplace(o, j, &item);
+    if (!ev && o->key[j] && strncmp(getshrstr(o->key[j]), "__", 2) == 0) {
+      ev = 1; e->flags = 0;  /* (it has a node: BITDUMMY is 0, too) */
+      if (!luaJ_mutated("t2.val.lateevent"))
+        append(V, VO_STAG, TY_NIL, t, 0, x, (int)offsetof(Table, flags), V->st.block);
+    }
+    at = (int)vobplace(o, d, j, &item);
     y.tt_ = vtags[VI(x)->ty]; y.value_.gc = (GCObject *)V->ex[x];
     if (item) {
       obj2arr(e, (unsigned)at - 1, &y);
@@ -181,7 +197,8 @@ static VR vreal (VC *V, VR r) {
     }
     else {
       at = (int)(BARE((uint32_t)at) >> 8);
-      setobj(V->R->L, (TValue *)(void *)((char *)e->node + at), &y);
+      { TValue *o_ = (TValue *)(void *)((char *)e->node + at);
+        o_->value_ = y.value_; settt_(o_, y.tt_); }  /* (the object may be unknown) */
       kt = at + (int)offsetof(TValue, tt_);
     }
     base = vemit(V, VO_PTR, TY_TAB, t, 0, 0, item ? (int)offsetof(Table, array) :
@@ -249,6 +266,14 @@ static int vobset (VC *V, VR r, const TString *key, lua_Integer i, VR v) {
     o->name[j] = (unsigned char)vnewname(V);
     if (V->R->why) return 1;
     o->n++;
+  }
+  if (key != NULL && key != VMT && vobplace(o, o->tpl, j, &l) == 0) {
+    /* 'vreal' gives such keys their places in the order of their numbers */
+    VDECIDED(v);
+    if (VI(v)->ty == TY_NIL) return V->st.s[o->name[j]] == 0;
+    if (V->st.s[o->name[j]] == 0 && !luaJ_mutated("t2.obj.late"))
+      for (l = j + 1; l < o->n; l++)
+        if (o->key[l] != VMT && V->st.s[o->name[l]] != 0) return 0;
   }
   for (l = V->cur; l; l = V->lp[l].outer)  /* an older one? */
     if (o->name[j] < V->lp[l].nn) { vchanges(V, 0, VKEYS(o, j)); break; }
@@ -576,7 +601,7 @@ static int vobmake (VC *V, VR r, int s, const VSlot *f, int n) {
     uint32_t nc;
     if (k & VTAGOF) continue;
     if (o->key[k] == VMT) { y.mt = at++; continue; }
-    nc = vobplace(o, k, &item);
+    nc = vobplace(o, o->tpl, k, &item);
     y.f[j].key = (TString *)(uintptr_t)o->key[k];
     y.f[j].i = o->ikey[k]; y.f[j].slot = at++;
     y.f[j].at = (item || nc == 0) ? VNOTPL : BARE(nc) >> 8;
