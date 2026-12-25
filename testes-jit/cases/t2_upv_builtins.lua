@@ -47,3 +47,22 @@ local function slots(n)
   return s, f == math.floor
 end
 for r = 1, 20 do print(slots(r)) end
+
+-- the callee itself is known as a global, a field or a method, or it returns
+-- the library function without a call
+function halfg(x) return floor(x * 0.5) end
+local T = {f = function (x) return abs(x * 0.5) end}
+function T:m(x) return floor(x * 0.5) end
+local function pick(x) return x > 3 and floor or abs end
+local function known(n, T)
+  local s, last = 0
+  for i = 1, n do
+    s = s + halfg(i) + T.f(i) + T:m(i)
+    last = pick(i)
+  end
+  return s, last == floor
+end
+for r = 1, 10 do
+  print(known(20, T))
+  if r == 7 then floor = math.ceil end
+end
