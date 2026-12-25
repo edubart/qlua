@@ -49,3 +49,20 @@ for i = 17, 40 do t[i * 2 - 17] = i; u[i * 2 - 17] = i % 2 == 0 end
 print(items(t, u, 16)); print(items(t, u, 80)); print(items(t, u, 16))
 t[4] = nil; u[2] = nil
 print(items(t, u, 16))
+
+-- an integer with the bits of the string "add", its address, is not the string
+do
+  local at = tonumber(string.format("%p", "add"))
+  local function count (es)
+    local n = 0
+    for i = 1, 300 do
+      local e = es[i % #es + 1]
+      if e.op == "add" then n = n + 1 elseif e.op ~= "sub" then n = n + 1000 end
+    end
+    return n
+  end
+  local es = {{op = "add"}, {op = "sub"}, {op = "add"}}
+  print(count(es), count(es))
+  es[2].op = at
+  print(count(es), count(es))
+end

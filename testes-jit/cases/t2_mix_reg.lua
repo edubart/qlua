@@ -26,3 +26,22 @@ for c = 1, 90 do
   local x, y, j = f(o, c % 9 + 1)
   if c % 10 == 0 then print(x, y, j) end
 end
+
+-- the same with a result that shows it: the integer of math.max would go to the
+-- register of the float on the other way, which here is that of another integer
+do
+  local G, U = 3, 0.75
+  local function f (n, at)
+    local a, b, c = 1, 2, 3
+    for i = 1, n do
+      if i == at then c = 0.5 end
+      c = c + math.max(G, U)
+      b = b + math.max(G, U)
+    end
+    return a, b, c
+  end
+  for r = 1, 60 do
+    G = r % 5 + 1
+    if r % 20 == 0 then print(f(100, r)) else f(100, r) end
+  end
+end
