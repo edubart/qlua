@@ -3929,7 +3929,7 @@ static int vinscode (VC *V, VR r) {
 static int vmoves (VC *V, int b, int to) {
   TR *R = V->R;
   struct { VR v, src; int to, from; } m[2 * VNAMES];
-  int n = 0, k, j, d, way = V->bl[to].pred[0] != b;
+  int n = 0, k, j, d, held = 0, way = V->bl[to].pred[0] != b;
   VR r;
 #define PLACE(r)	/* a register, a float one, a slot; or -1: a constant */  \
 	(ISK(r) ? -1 : !VHASREG(r) ? 63 - V->loc[r] : V->loc[r] + (VISFLT(r) ? 32 : 0))
@@ -3951,8 +3951,9 @@ static int vmoves (VC *V, int b, int to) {
       d = m[k].to;
       if (d >= 64) { if (slotitem(R, JIT_ST_t2_lmi_5, d - 64) < 0) return 0; }
       else if (!movereg(R, PLACETY(d), d < 32 ? ISCR : 7, d & 31)) return 0;
+      held = d >= 32 && d < 64 ? 32 + 7 : ISCR;
       for (j = 0; j < n; j++)
-        if (m[j].from == m[k].to) m[j].from = d >= 32 && d < 64 ? 32 + 7 : ISCR;
+        if (m[j].from == m[k].to) m[j].from = held;
     }
     d = m[k].from;
     if (m[k].to < 64) {
@@ -3960,14 +3961,16 @@ static int vmoves (VC *V, int b, int to) {
       if (d >= 0 && d < 64) { if (!movereg(R, PLACETY(d), reg, d & 31)) return 0; }
       else if ((f ? vfreg(V, m[k].src, reg) : vireg(V, m[k].src, reg)) < 0) return 0;
     }
-    else {  /* (register 7 takes the bits of any value from slot to slot) */
+    else {  /* (integer register 7 is only free if an integer is in memory) */
       if (d < 0) {
         d = VISFLT(m[k].src) ? 32 + 7 : 7;
         if ((d > 32 ? vfreg(V, m[k].src, 7) : vireg(V, m[k].src, 7)) < 0) return 0;
       }
       else if (d >= 64) {
-        if (slotitem(R, JIT_ST_t2_lmi_7, d - 64) < 0) return 0;
-        d = 7;
+        int scr = !VISFLT(m[k].v) ? 7 : held == 32 + 7 ? ISCR : 32 + 7;
+        if (slotitem(R, scr == 7 ? JIT_ST_t2_lmi_7 : scr == ISCR ? JIT_ST_t2_lmi_5 :
+                     JIT_ST_t2_lmf_7, d - 64) < 0) return 0;
+        d = scr;
       }
       if (!storeslot(R, PLACETY(d), d & 31, m[k].to - 64)) return 0;
     }
