@@ -1,6 +1,5 @@
 -- arrays in upvalues of the function that runs: their floats are checked once
 -- per loop, as those of arrays in its locals are
--- decide: deopts 29;
 local N = 40
 local function A(n, x) local t = {} for i = 1, n do t[i] = i * x end return t end
 local a, b, c = A(N, 0.5), A(N, 0.25), A(N, 0.0)

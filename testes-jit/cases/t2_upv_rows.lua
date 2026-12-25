@@ -1,6 +1,5 @@
 -- rows of a table in an upvalue, read more than once in a turn: the loop keeps
 -- the table, so each row is looked up once
--- decide: deopts 9;
 local N = 30
 local g = {}
 for i = 1, N do g[i] = {i * 0.5, i} end
