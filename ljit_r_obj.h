@@ -14,14 +14,14 @@
 ** a table or ran a collection since (see 'Facts').
 */
 
-/* the closure expected in R[A] of the SELF at 'pc' if its call, or the next
-   one, comes without a bridge between them; or NULL */
+/* the closure expected in R[A] of the SELF at 'pc', or NULL.  (With an '__index'
+   function only if its call, or the next one, comes without a bridge between) */
 static const LClosure *methodof (TR *R, int pc, int *m) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), ty, end = pc, mm = R->inl[pc];
   const TValue *v;
   if (mm && (!R->ctx[mm].pure || (end = R->ctx[mm].ret) < 0)) return NULL;
-  if (!(AOUT(R, end)[a] & W_FUN) || findfb(R, pc, a, 0) != NULL ||
+  if ((mm && !(AOUT(R, end)[a] & W_FUN)) || findfb(R, pc, a, 0) != NULL ||
       findfb(R, pc, a, FB_FN) != NULL ||
       (v = specdef(R, pc, 0, &ty)) == NULL || !ttisLclosure(v)) return NULL;
   *m = layoutcl(R, mm ? R->ctx[mm].mmnode : 0,
@@ -29,12 +29,13 @@ static const LClosure *methodof (TR *R, int pc, int *m) {
   return (*m < MAXFACTS) ? lookedup(R, *m, pc), clLvalue(v) : NULL;
 }
 
-/* after the SELF at 'pc': the method is in slot A, the object in the next */
+/* after the SELF at 'pc': the method is in slot A, the object in the next.
+   (Nothing to check if its call is not inlined) */
 static int foundmethod (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), m, f, k = a;
   const LClosure *cl = methodof(R, pc, &m);
   Item *t;
-  if (cl == NULL) return 1;
+  if (cl == NULL || (!R->inl[pc] && !(AOUT(R, pc)[a] & W_FUN))) return 1;
   f = layoutof(R, 0, cl->p, 0);
   if ((R->mode == M_EMIT && (k = memof(R, a)) < 0) ||
       !(t = chk(R, JIT_ST_tr_chkcl, k, newexit(R, EX_GUARD, pc + 1, pc, a, 0))))
@@ -354,18 +355,20 @@ static int lowret (TR *R, int pc) {
 }
 
 /* the metatable of the object seen in slot 'b' before the SELF at 'pc', without
-   the key itself; or NULL */
+   the key itself; or NULL.  'lacks': see 'luaJ_lidlacks' */
 static const Table *classof (TR *R, int pc, int b) {
   int ty;
   const TValue *o;
+  R->lacks = USHRT_MAX;
   if (findfb(R, pc, GETARG_A(R->code[pc]), FB_NODE) != NULL ||
       (o = specval(R, pc, b, 0, &ty)) == NULL || !ttistable(o) ||
       hvalue(o)->metatable == NULL || !isempty(luaH_Hgetshortstr(hvalue(o),
         tsvalue(&KT(R, pc)[GETARG_C(R->code[pc])])))) return NULL;
+  R->lacks = luaJ_lidlacks(R->L, hvalue(o), KEYOF(R, pc));
   return hvalue(o)->metatable;
 }
 
-/* The check of a method in two parts: slot 'm' (or an upvalue) has an object
+/* The check of a method in two parts, after 'classof': slot 'm' (or an upvalue) has an object
    without the key of the SELF at 'pc', whose metatable is 'mt'; and, if not
    'known', this metatable leads to the closure 'cl' */
 static int chkclass (TR *R, int pc, int m, const LClosure *cl, const Table *mt,
@@ -379,6 +382,7 @@ static int chkclass (TR *R, int pc, int m, const LClosure *cl, const Table *mt,
   Item *t = chk(R, up ? JIT_ST_tr_objof_u : JIT_ST_tr_objof, m, x);
   if (t == NULL) return 0;
   t->pc0 = ADDR(key); t->pc1 = ADDR(mt);
+  t->a = (uint32_t)R->lacks;
   if (known) return 1;
   while (v == NULL && d < 2 && mt != NULL && !up &&
          (v = nodeof(mt, G(R->L)->tmname[TM_INDEX], &n[d])) && ttistable(v)) {

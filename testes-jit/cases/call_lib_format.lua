@@ -113,7 +113,7 @@ do
     function (i) local s = fmt("%d %x", i, i) return s end,
   }
   for _, f in ipairs(fs) do for i = 100, 200 do deep(8) f(i) end end
-  collectgarbage(); collectgarbage("stop")
+  collectgarbage("incremental"); collectgarbage(); collectgarbage("stop")
   local r = {}
   for k, f in ipairs(fs) do
     for i = 100, 104 do f(i) end

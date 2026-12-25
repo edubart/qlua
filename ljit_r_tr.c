@@ -493,6 +493,7 @@ typedef struct TR {
                                      the pc if no other is in it, or -1 */
   int narr;                       /* NPSEUDO, NARR, or 0: no use for them */
   int upt;                        /* the pseudo-slot for this GETTABUP, or -1 */
+  int lacks;                      /* see 'classof' */
   short arrof[NPSEUDO];           /* a slot, or -1 */
   unsigned char upvof[NPSEUDO];
   int upsrc;                      /* 'upslot1': its closure's slot */

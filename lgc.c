@@ -1125,11 +1125,18 @@ void luaC_checkfinalizer (lua_State *L, GCObject *o, Table *mt) {
 /*
 ** Set the "time" to wait before starting a new incremental cycle;
 ** cycle will start when number of bytes in use hits the threshold of
-** approximately (marked * pause / 100).
+** approximately (marked * pause / 100). The first major cycle after minor
+** ones ('GCmarked' is 0) comes at once in a small heap; else it waits for
+** some new bytes, so that programs that change mode often mark less. (With
+** this number, a heap that grows has its later cycles where they were.)
 */
 static void setpause (global_State *g) {
   l_mem threshold = applygcparam(g, PAUSE, g->GCmarked);
   l_mem debt = threshold - gettotalbytes(g);
+  if (g->GCmarked == 0 && g->gckind == KGC_GENMAJOR &&
+      gettotalbytes(g) >= 2 * LUAI_GENMINSIZE &&
+      g->gcparams[LUA_GCPPAUSE] == luaO_codeparam(LUAI_GCPAUSE))
+    debt = 5 * LUAI_GENMINSIZE;
   if (debt < 0) debt = 0;
   luaE_setdebt(g, debt);
 }
