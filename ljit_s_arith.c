@@ -68,28 +68,19 @@ AR_DIVISION(mod, "t1.arith.modzero")
 
 /* op_arith_aux: int+int -> iop; numbers -> fop; else MMBIN (TARGET) */
 #define ARITH_AUX(v1,v2,iop,fop) {  \
-  lua_Number n1_, n2_;  \
   if (jit_likely((ttisinteger(v1) && ttisinteger(v2)) ||  \
                  JIT_MUTATED("t1.arith.inttype"))) {  \
     lua_Integer i1_ = ivalue(v1); lua_Integer i2_ = ivalue(v2);  \
     setivalue(JIT_vRA, iop(i1_, i2_));  \
     JIT_NEXT();  \
   }  \
-  if (jit_likely((ttisfloat(v1) && ttisfloat(v2)) ||  \
-                 JIT_MUTATED("t1.arith.flttype"))) {  /* float path */  \
-    setfltvalue(JIT_vRA, fop(fltvalue(v1), fltvalue(v2)));  \
-    JIT_NEXT();  \
-  }  \
-  if (tonumberns(v1, n1_) && tonumberns(v2, n2_)) {  \
-    setfltvalue(JIT_vRA, fop(n1_, n2_));  \
-    JIT_NEXT();  \
-  }  \
-  JIT_GOTO(TARGET); }
+  ARITHF_AUX(v1, v2, fop) }
 
 /* op_arithf_aux: numbers -> fop; else MMBIN (TARGET) */
 #define ARITHF_AUX(v1,v2,fop) {  \
   lua_Number n1_, n2_;  \
-  if (jit_likely(ttisfloat(v1) && ttisfloat(v2))) {  \
+  if (jit_likely((ttisfloat(v1) && ttisfloat(v2)) ||  \
+                 JIT_MUTATED("t1.arith.flttype"))) {  \
     setfltvalue(JIT_vRA, fop(fltvalue(v1), fltvalue(v2)));  \
     JIT_NEXT();  \
   }  \
