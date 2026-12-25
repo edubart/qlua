@@ -318,6 +318,8 @@ static int vlibcall (VC *V, Instruction i, int n) {
       if (cf == luaJ_libfn(vlib[k].lib, vlib[k].name) && vfits(V, k, arg, n)) break;
   }
   if (k == NVLIB && VI(fn)->ty == TY_CFN) return fail(R, "v:library function");
+  if (c == 0 && n > 1 && k < NVLIB && vlib[k].how == 'A')  /* (all are results) */
+    return fail(R, "v:arguments");
   vccall(V, a + 1 + n);
   fn = k == NVLIB ? vrandom(V, fn, arg, n) : vlibval(V, k, arg, n);
   if (c != 1) V->st.s[VF->off + a] = fn;

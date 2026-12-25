@@ -737,6 +737,8 @@ static VR vsnap (VC *V, int pc, VState *q) {
     vsnapslots(V, q, F->off - F->va, VBIT(F->va) - 1);
     V->se[V->nse].s = (VR)(P->off + a); V->se[V->nse++].v = F->fn;
   }
+  if (V->nsn != n) return vsnap(V, pc, q);  /* (a value of a loop was made, whose check
+                                              has an exit of its own in between) */
   V->sn[n].f = V->f; V->sn[n].pc = pc; V->sn[n].at = at; V->sn[n].n = V->nse - at;
   V->sn[n].x = -1; V->sn[n].open = open;
   V->nsn++;
@@ -915,6 +917,7 @@ static VR vonlyflt (VC *V, VR r) {
 static int vnumbers (VC *V, VR a, VR b) {
   if (!ISNUM(a)) vwant(V, a, ISNUM(b) && VI(b)->ty == TY_INT ? TY_INT : TY_FLT);
   if (!ISNUM(b)) vwant(V, b, ISNUM(a) && VI(a)->ty == TY_INT ? TY_INT : TY_FLT);
+  VDECIDED(a); VDECIDED(b);
   return ISNUM(a) && ISNUM(b);
 }
 
@@ -2298,7 +2301,7 @@ static int vnextturn (VC *V, int pc, int a, int first) {
   q = first ? vkint(V, 0) : RD(a + (hash ? 2 : 3));
   if (!first && VI(q)->ty != (hash ? TY_POS : TY_INT)) { R->why = "v:pairs"; return -1; }
   V->refused = 0;
-  q = vemit(V, VO_NEXT, hash ? TY_POS : TY_INT, t, q, 0, 0, hash ? VK_WORLD : VK_TAGS);
+  q = vemit(V, VO_NEXT, hash ? TY_POS : TY_INT, t, q, 0, 0, hash && !first ? VK_WORLD : VK_TAGS);
   vbranch(V, VC_EQ, q, vkint(V, 0), &yes, &no);
   st = V->st;
   V->st.block = (VR)yes;
@@ -2966,8 +2969,14 @@ static int vtoslot (VC *V, VR v, int slot) {
     R->items[d].pc0 = R->items[d].pc1 = ISK(v) ? V->kv[VI(v)->k] : 0;
   }
   else if (V->need[v] == 1 && VSUM(VI(v))) {
-    if ((d = vireg(V, VI(v)->a, ISCR)) < 0 ||
-        (d = slotitem(R, stidx("t2_sts_%d", d), slot)) < 0) return 0;
+    if ((d = vireg(V, VI(v)->a, ISCR)) < 0) return 0;
+    if (d == ISCR) {  /* (it lives in memory) */
+      Item *t = item(R, stidx("t2_iop_add_%d_%d_k", d, d));
+      if (t == NULL) return 0;
+      t->a = (uint32_t)KINT(VI(v)->b);
+      return storeslot(R, TY_INT, d, slot);
+    }
+    if ((d = slotitem(R, stidx("t2_sts_%d", d), slot)) < 0) return 0;
     R->items[d].ko = (uint32_t)(KINT(VI(v)->b) + 127);
   }
   else if ((d = VISFLT(v) ? vfreg(V, v, 7) : vireg(V, v, ISCR)) < 0 ||
@@ -3373,7 +3382,7 @@ static int vinscode (VC *V, VR r) {
       t->x1 = vexitref(V, i->d, EX_T1);
       break;
     case VO_BARR:
-      return (a = vireg(V, i->a, ISCR)) >= 0 && (b = vireg(V, i->b, 7)) >= 0 &&
+      return (a = vireg(V, i->a, ISCR)) >= 0 && (b = vireg(V, i->b, a == ISCR ? 7 : ISCR)) >= 0 &&
              newitem(R, stidx("tm_vbarr_%d_%d", a, b)) >= 0;
     case VO_PUTTAG:
       if (i->c) {  /* (that of the object) */
