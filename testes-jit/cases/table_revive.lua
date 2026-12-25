@@ -1,12 +1,20 @@
 -- a key without a value whose name was collected: another name may have its
 -- address, and must not get its node when that is no place of its own (then a
--- later key moves it, and it or others are lost, or a search never ends)
-for r = 1, 6 do
+-- later key moves it, and it or others are lost, or a search never ends).  In even
+-- rounds the names that go had themselves got nodes of others, so that a chain
+-- of live fields can begin behind them
+for r = 1, 10 do
   local tabs, addr = {}, {}
   for q = 1, 3000 do
     local t = {}
-    for i = 1, 10 do t["k" .. r .. q .. "_" .. i] = i end
-    for i = 1, 5 do
+    local n, last = 10, 5
+    if r % 2 == 0 then
+      for i = -8, 0 do t["k" .. r .. q .. "_" .. i] = i end
+      for i = -8, 0 do t["k" .. r .. q .. "_" .. i] = nil end
+      n, last = 7, 4
+    end
+    for i = 1, n do t["k" .. r .. q .. "_" .. i] = i end
+    for i = 1, last do
       local s = "k" .. r .. q .. "_" .. i
       addr[string.format("%p", s)] = q; t[s] = nil
     end
