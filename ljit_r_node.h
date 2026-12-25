@@ -122,7 +122,7 @@ static Ref newexit (TR *R, int kind, int tpc, int gpc, int slot, int fb) {
   GROW(R, R->exits, R->nexits, R->maxexits, Exit, ref(K_EXIT, -1))
   x = &R->exits[R->nexits];
   x->kind = kind; x->tpc = tpc; x->gpc = gpc; x->slot = slot;
-  x->fb = fb; x->item = -1; x->pushed = R->pop; x->room = x->back = 0;
+  x->fb = fb; x->item = -1; x->pushed = R->pop; x->room = x->back = x->any = 0;
   x->s = snap(R);
   if (x->s.st == NULL) return ref(K_EXIT, -1);
   return ref(K_EXIT, R->nexits++);
