@@ -467,6 +467,7 @@ typedef struct TR {
   Proto *p;
   Instruction *code;       /* [vn] */
   int usesci;              /* a value is in the register of 'ci' */
+  int only;                /* no other compiler than 'vregion' */
   int alias;               /* may upvalues be slots of the frame? ('aliases') */
   int lost;                /* a value found no register (color) */
   int selftop;             /* the slots that a call of itself needs, or 0 */
@@ -2429,6 +2430,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
     R->nnodes = 0; R->at = -1; first = 1; goto done;
   }
   if (luaJ_statson(L)) fprintf(stderr, "[jit] tier2: not new: %s\n", R->why ? R->why : "-");
+  if (R->only) goto done;
   R->why = NULL;
   for (pc = R->h; pc <= R->e; pc++) R->cold[pc] = (unsigned char)never(R, pc);
   prepare(R, R->h, R->e + 1, 0);

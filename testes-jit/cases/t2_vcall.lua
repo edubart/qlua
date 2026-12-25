@@ -94,6 +94,111 @@ for _ = 1, 3 do print(vsum(60)) print(vitem(60), vget(60)) end
 A[30] = 0.5 print(vget(60)) A[30] = nil print(pcall(vget, 60))
 get = function (...) local a = ... error(a > 9 and debug.traceback("x", 1):match("t2_vcall.-\n") or select("#", ...)) end
 print(pcall(vget, 60))
+
+-- generic loops whose iterator is a Lua function; exits in it and after it; a
+-- value to be closed; an iterator that is changed, or called as a tail call
+local function up (n, i) i = i + 1 if i <= n then return i, i * 0.5 end end
+local function item2 (t, i) i = i + 1 local v = t[i] if v then return i, v end end
+local function also (n, i) return up(n, i + 1) end
+local function each (t) local i = 0 return function () i = i + 1 if i <= 40 then return i, t[i] end end end
+local function sums (f, s, k) local c = 0 for i, x in f, s, k do c = c + i * x end return c end
+local function nest (n, m)
+  local c = 0
+  for i in up, n, 0 do
+    for j, x in up, i, 0 do c = c + x if c == m then return i, j end end
+    for j in up, 3, 0 do if j == 2 then break end c = c + j end
+  end
+  return c
+end
+local function closes (f, n, c) local s = 0 for i, x in f, n, 0, c do s = s + x if s > 90 then break end end return s end
+for _ = 1, 9 do print(sums(up, 40, 0), nest(20, 0.25), nest(20, 100.5), closes(up, 15), closes(up, 40)) end
+local t = {} for i = 1, 60 do t[i] = i end
+for _ = 1, 3 do print(sums(item2, t, 0), sums(each(t))) end
+t[30] = 1.5 print(sums(item2, t, 0), sums(each(t))) t[35] = "x" print(pcall(sums, item2, t, 0))
+print(sums(also, 40, 0), sums(up, 20.0, 0), sums(up, 20, 0.5), sums(up, 0, 0))
+print(sums(function (_, i) if i < 5 then return i + 1, 2 end end, 0, 0), pcall(sums, function () error("e", 1) end))
+local close = setmetatable({}, {__close = function () print "closed" end})
+print(closes(up, 15, close), closes(up, 40, close), closes(up, 40, false), pcall(closes, up, 4, 3))
+print(sums(function (n, i) if i == 7 then return nil, debug.traceback("x", 1):match("t2_vcall.-\n") end return i + 1, 1 end, 0, 0))
+-- (its frame counts as a C call)
+local function depth (n) local r = n string.gsub("a", "a", function () local ok, d = pcall(depth, n + 1) r = ok and d or n end) return r end
+local odd = setmetatable({}, {__mul = function () return depth(0) end})
+local function twice (t, i) i = i + 1 if i < 9 then return i, t[i] * 2 end end
+local function sum (f, t) local s = 0 for _, v in f, t, 0 do s = s + v end return s end
+for _ = 1, 3 do print(sum(twice, {1, 2, 3, 4, 5, 6, 7, 8})) end
+print(sum(twice, {1, 2, 3, 4, 5, 6, odd, 8}), pcall(sum, twice, {1, 2, 3, 4, 5, 6, odd, 8}))
+
+-- code that never ran leaves the region, also in an inlined function
+do
+local function chk(i, n) if i > n then error("too large " .. i) end return i * 2 end
+local err = error
+local function f(n, m) local s = 0 for i = 1, n do s = s + chk(i, m) if s < 0 then print(s, math.type(s)) end end return s end
+for _ = 1, 100 do f(50, 60) end
+print(f(100, 200), pcall(f, 10, 5))
+print(f(-5, 1), f(5, 9))
+local function neg (n) if n < 0 then err("negative") elseif n > 90 then string.rep("x", 2) end return n end
+local function g (n) local s = 0 for i = n, n - 20, -1 do s = s + neg(i) end return s end
+for _ = 1, 50 do g(40) end for i = 100, 60, -10 do print(g(i)) end print(pcall(g, 10))
+end
+
+-- metamethods: operators
+do
+local mt = {} mt.__index = mt
+mt.__add = function (a, b) return a.x + b.x end
+mt.__mul = function (a, b) if type then end return a.x * b end
+mt.__sub = function (a, b) if b == 3 then return a.x end if b == 1 then return -a.x end return a.y - 1 end
+mt.__div = function (a, b) return a / b.x end
+mt.__mod = function (a, b) a.x = a.x + 1; return a.x, 5 end
+mt.__idiv = function (a, b) return b.x - a end
+local function V(x) return setmetatable({x = x, y = x * 2}, mt) end
+local a, b, t = V(3), V(4.5), {} for i = 1, 50 do t[i] = V(i * 0.5) end
+local function f(a, b, n) local s = 0 for i = 1, n do s = s + (a + b) + (a - 3) + (a - i) end return s end
+local function g(t, n) local s = 0.0 for i = 2, n do local q = t[i] + t[i - 1] s = s + q s = s + 2 / t[i] + 3 // t[i] end return s end
+local function h(a, n) local s = 0 for i = 1, n do s = s + a % i end return s end
+local function m(a, n) local s = 0 for i = 1, n do s = s + a * i end return s end
+for i = 1, 100 do f(a, b, 50) g(t, 50) h(a, 9) m(a, 50) end
+print(f(a, b, 100), g(t, 50), h(a, 9), m(b, 20))
+t[30] = setmetatable({x = 1, y = 1}, {__add = function (a, b) return 1000 end, __div = mt.__div, __idiv = mt.__idiv}) print(g(t, 50))
+t[30] = {x = 1, y = 1} print(pcall(g, t, 50)) t[30] = 5 print(pcall(g, t, 50)) t[30] = V(1) print(g(t, 50))
+mt.__add = function (a, b) return debug.traceback("tb", 1):gsub("%s+", " ") and 7 end print(g(t, 50), f(a, b, 60))
+mt.__div = nil print(pcall(g, t, 50))
+mt.__div = function (a, b) return b.x end print(g(t, 50))
+debug.setmetatable(1, {__div = function () return 0.25 end}) print(g(t, 50)) debug.setmetatable(1, nil) print(g(t, 50))
+end
+
+-- comparisons, the unary minus, functions as __index and __newindex
+do
+local mt = {} mt.__index = mt
+mt.__lt = function (a, b) return (type(a) == "table" and a.x or a) < (type(b) == "table" and b.x or b) end
+mt.__le = function (a, b) if a.x > b.x then return nil end return a.x end
+mt.__eq = function (a, b) return a.x == b.x end
+mt.__unm = function (a, b) return a.x + (rawequal(a, b) and 1 or 100) end
+local function V(x, m) return setmetatable({x = x}, m or mt) end
+local t = {} for i = 1, 40 do t[i] = V((i * 7) % 11) end
+local function lt(t, n) local c, d = 0, 0 for i = 2, n do if t[i] < t[i - 1] then c = c + 1 end if t[i] > t[i - 1] then d = d + i end end return c, d end
+local function le(t, n) local c, d = 0, 0 for i = 2, n do if t[i] <= t[i - 1] then c = c + 1 else c = c - 2 end local q = t[i] >= t[i - 1] if q then d = d + i end end return c, d end
+local function eq(t, n) local c, d = 0, 0 for i = 3, n do if t[i] == t[i - 2] then c = c + 1 end local q = t[i] ~= t[1] if q then d = d + i end end return c, d end
+local function um(t, n) local c = 0 for i = 1, n do c = c - -t[i] end return c end
+local pl = {} for i = 1, 20 do pl[i] = {i} end pl[21] = pl[3]
+local function find(t, x, n) for i = 1, n do if t[i] == x then return i end end end
+local mi = {__index = function (o, k) return o.w end, __newindex = function (o, k, v) o.w = o.w + v return 5 end}
+local o = setmetatable({w = 1}, mi)
+local function ix(o, n) local s = 0 for i = 1, n do s = s + o.zz o.yy = i end return s, rawget(o, "zz") end
+local mm = {__index = function (o, k) return o.f end}
+local function sf(o, n) local s = 0 for i = 1, n do s = s + o:foo(i) end return s end
+local q = setmetatable({f = function (self, i) return self.k + i end, k = 3}, mm)
+local function all() print(lt(t, 40)) print(le(t, 40)) print(eq(t, 40)) print(um(t, 40)) print(find(pl, pl[15], 20), find(pl, {}, 20)) o.w = 1 print(ix(o, 40)) print(sf(q, 20)) end
+for i = 1, 100 do lt(t, 40) le(t, 40) eq(t, 40) um(t, 40) find(pl, pl[15], 20) o.w = 1 ix(o, 40) sf(q, 20) end
+all()
+local m2 = {__index = mt, __lt = function (a, b) return 1 end, __le = function () return false end, __eq = function (a, b) return 3 end, __unm = function (a) return 1000 end}
+t[20] = V(5, m2) all() t[20] = V(5, {}) print(pcall(lt, t, 40)) print(pcall(le, t, 40)) print(eq(t, 40)) print(pcall(um, t, 40))
+t[20] = V(3) all()
+pl[7] = V(3) pl[8] = V(4) print(find(pl, V(4), 20), find(pl, pl[15], 20)) setmetatable(pl[1], {}) print(find(pl, pl[15], 20)) getmetatable(pl[1]).__eq = function () return true end print(find(pl, pl[15], 20))
+mt.__lt = function (a, b) return debug.traceback("x"):gsub("%s+", " "):gsub("^.*(in metamethod '%w+').*$", "%1") end print(lt(t, 30))
+o.w = 1 rawset(o, "zz", 2) print(ix(o, 40)) rawset(o, "yy", 2) print(ix(o, 40)) o.zz = nil print(ix(o, 40)) o.yy = nil print(ix(o, 40))
+mi.__newindex = nil print(ix(o, 40)) mi.__index = {zz = 9} print(ix(o, 5)) mi.__index = nil print(pcall(ix, o, 5))
+mt.__eq = nil print(eq(t, 40)) mt.__lt = nil print(pcall(lt, t, 9)) mt.__unm = nil print(pcall(um, t, 9))
+end
 do  -- a constant that is returned when a loop has no turn: the other way goes on
   local function inside (points, x, y)
     local r, j = false, #points
@@ -112,4 +217,14 @@ do  -- a constant that is returned when a loop has no turn: the other way goes o
     end
   end
   print(n)
+end
+
+-- a metamethod counts as a C call, also where there may be no more (t2.room.ccalls)
+do
+local o = setmetatable({}, {__add = function (a, b) return b * 2 end})
+local function f (n) local s = 0 for i = 1, n do s = s + (o + i) end return s end
+for _ = 1, 100 do f(20) end
+local r = {}
+local function deep (n) r[n] = f(5) if n < 250 then pcall(deep, n + 1) end end
+for _ = 1, 3 do r = {} pcall(deep, 1) print(#r) end
 end

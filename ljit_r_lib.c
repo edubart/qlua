@@ -293,7 +293,8 @@ TString *makestr (lua_State *L, const char *s, size_t l, unsigned h) {
   else {
     ts->tt = LUA_VLNGSTR; ts->shrlen = LSTRREG; ts->u.lnglen = l;
     ts->contents = cast_charp(ts) + offsetof(TString, falloc);
-    memcpy(ts->contents, s, l); ts->contents[l] = '\0';
+    if (s != NULL) memcpy(ts->contents, s, l);  /* (else the caller does) */
+    ts->contents[l] = '\0';
   }
   return ts;
 }
@@ -642,6 +643,42 @@ int luaJ_h_sub (lua_State *L, StkId func, StkId top) {
   setobjs2s(L, func, top);
   L->top.p = func + 1;
   return 1;
+}
+
+
+/* a .. b .. c, of strings and numbers (a 'JitLibFn', for the value compiler) */
+int luaJ_f_concat (lua_State *L, StkId a, int n) {
+  char num[LUA_N2SBUFFSZ], *b;
+  TString *ts;
+  size_t l = 0;
+  int i;
+  if (luaJ_h_join(L, a, cast_uint(n), L->top.p)) {
+    if (!ok("cat.gc", G(L)->GCdebt > 0)) return REFUSE;
+    L->top.p++;
+    return 1;
+  }
+  for (i = 0; i < n; i++)
+    l += ttisstring(s2v(a + i)) ? tsslen(tsvalue(s2v(a + i))) : luaJ_num2str(s2v(a + i), num);
+  if (!ok("cat.short", l > LUAI_MAXSHORTLEN) || (ts = newstr(L, NULL, l)) == NULL)
+    return REFUSE;
+  for (b = ts->contents, i = 0; i < n; i++, b += l) {
+    const char *s = num;
+    if (ttisstring(s2v(a + i))) s = getlstr(tsvalue(s2v(a + i)), l);
+    else l = luaJ_num2str(s2v(a + i), num);
+    memcpy(b, s, l);
+  }
+  setsvalue2s(L, L->top.p, ts);
+  L->top.p++;
+  return 1;
+}
+
+
+/* a < b */
+int luaJ_f_strless (TString *a, TString *b) {
+  TValue x, y;
+  val_(&x).gc = obj2gco(a); settt_(&x, ctb(a->tt));
+  val_(&y).gc = obj2gco(b); settt_(&y, ctb(b->tt));
+  return luaJ_h_strless(NULL, &x, &y);
 }
 
 

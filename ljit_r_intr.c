@@ -48,7 +48,7 @@
    the JIT too: the collector shall not run at other times then) */
 void luaJ_initnames (lua_State *L) {
   static const char *const more[] = {"integer", "float", "__metatable",
-                                     "__tostring", "false", "true"};
+                                     "__tostring", "true", "false"};
   JitHint *js = (JitHint *)(void *)G(L)->jit;
   int nm;
   for (nm = 0; nm < NM_ALL; nm++) {
