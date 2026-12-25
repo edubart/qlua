@@ -269,6 +269,11 @@ static VR vevent (VC *V, VR x, TMS e) {
   const Table *h, *mt;
   uint32_t nc;
   VR m;
+  if (VISOBJ(x)) {
+    if ((m = vobmeta(V, x)) == 0 || (mt = (const Table *)V->ex[m]) == NULL ||
+        nodeof(mt, G(V->R->L)->tmname[e], &nc) == NULL) return 0;
+    return vnamed(V, m, G(V->R->L)->tmname[e], 0);
+  }
   if (VI(x)->ty != TY_TAB || (h = (const Table *)V->ex[x]) == NULL ||
       (mt = h->metatable) == NULL ||
       nodeof(mt, G(V->R->L)->tmname[e], &nc) == NULL) return 0;
@@ -350,6 +355,14 @@ static VR vindexer (VC *V, VR t, const TString *key, VR v) {
   TMS e = v ? TM_NEWINDEX : TM_INDEX;
   const TValue *o;
   uint32_t nc;
+  VR m;
+  if (VISOBJ(t) && (m = vobmeta(V, t)) != 0) {
+    int j = vobkey(OB(t), key, 0);
+    if (j >= 0 && (j = V->st.s[OB(t)->name[j]]) != 0 && !visnil(V, (VR)j)) return 0;
+    return ((h = (const Table *)V->ex[m]) != NULL &&
+            (o = nodeof(h, G(V->R->L)->tmname[e], &nc)) != NULL && ttisLclosure(o)) ?
+           vevent(V, t, e) : 0;
+  }
   if (VI(t)->ty != TY_TAB || h == NULL || h->metatable == NULL ||
       nodeof(h, key, &nc) != NULL ||
       (o = nodeof(h->metatable, G(V->R->L)->tmname[e], &nc)) == NULL ||

@@ -163,12 +163,53 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
 }
 
 
-/* the same for a table without a metatable: item 'u' (from 0 on) is 0 then */
+/* the same for a table without a metatable: item 'u' (from 0 on) is 0 then.  -1: its
+   place is in the hash part, as may be those of more like it */
 int luaJ_growitem (lua_State *L, Table *t, lua_Unsigned u) {
   TValue o, v;
   val_(&o).gc = obj2gco(t); settt_(&o, ctb(LUA_VTABLE));
   setivalue(&v, 0);
-  return luaJ_append(L, &o, l_castU2S(u + 1u), &v, 1);
+  if (luaJ_append(L, &o, l_castU2S(u + 1u), &v, 1)) return 1;
+  return (u == t->asize && (isdummy(t) || hashfull(t))) ? 0 : -1;
+}
+
+/* is there a free node?  (As 'getfreepos', ltable.c) */
+static int hasfree (const Table *t) {
+  Node *n = t->lsizenode >= 3 ? LASTFREE(t->node) : t->node + sizenode(t);
+  if (isdummy(t)) return 0;
+  while (n > t->node)
+    if (keyisnil(--n)) {
+      if (t->lsizenode >= 3) LASTFREE(t->node) = n + 1;
+      return 1;
+    }
+  return 0;
+}
+
+/*
+** t[key] = v for a region that goes on after it; or 0, with nothing done: tier 1
+** does it.  Nothing here calls a function, collects or raises an error, and no
+** key moves but integers: regions know places of names and objects.
+*/
+int luaJ_setitem (lua_State *L, Table *t, lua_Integer key, const TValue *v) {
+  TValue o;
+  lua_Unsigned u = l_castS2U(key) - 1u;
+  int in = u < t->asize;
+  if (tagisempty(luaH_getint(t, key, &o))) {
+    if (!(t->metatable == NULL || (t->metatable->flags & (1u << TM_NEWINDEX)) ||
+          luaJ_mutated("t2.val.setmt"))) return 0;
+    if (ttisnil(v)) return 1;
+    if (!in) {
+      const Node *n = gnode(t, l_castS2U(key) % ((sizenode(t) - 1u) | 1u));  /* 'hashint' */
+      val_(&o).gc = obj2gco(t); settt_(&o, ctb(LUA_VTABLE));
+      if (u == t->asize && luaJ_append(L, &o, key, v, 1)) return 1;
+      if (!hasfree(t) || (!keyisnil(n) && !keyisinteger(n) &&
+                          !luaJ_mutated("t2.val.setmove"))) return 0;
+    }
+  }
+  if (in) obj2arr(t, u, v);
+  else luaH_setint(L, t, key, (TValue *)(uintptr_t)v);
+  luaC_barrierback(L, obj2gco(t), v);
+  return 1;
 }
 
 

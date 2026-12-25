@@ -163,6 +163,8 @@ typedef int State;
 #define OWN_AGAIN	16	/* (in 'here') */
 #define OWN_SLOT	((uint64_t)1 << 63)	/* (in the key) of a slot; 'nc': its tag then,
 				   and 0x100 */
+#define OWN_SET		32	/* (in 'here') a store may be of any item */
+#define OWN_GROW	((uint64_t)1 << 61)	/* a store that was none after the last item */
 #define OWN_TMP		((uint64_t)1 << 62)	/* the value is in the slot of bit 48 on */
 #define MAXGIVEN	16
 #define MAXFNS		8	/* functions that are inlined at one call */
@@ -2164,12 +2166,12 @@ static int byturns (const TRGuard *g) {
    two bits).  When it is the same again, that compiler gives up */
 static void learnown (lua_State *L, TRVer *v, const TRGuard *g) {
   uint64_t why = g->r->why;
-  int s = -1, bit = 1 << (why & 3);
+  int s = -1, bit = (why & OWN_GROW) ? OWN_SET : 1 << (why & 3);
   const void *key;
   TRFb *f;
   if (why & OWN_SLOT) s = (int)(why >> 2 & 0x3fff);
   else if (why & OWN_TMP) { s = (int)(why >> 48 & 0x3fff); why &= ((uint64_t)1 << 48) - 1; }
-  key = (const void *)(uintptr_t)(why & ~(uint64_t)3);
+  key = (const void *)(uintptr_t)(why & ~(OWN_GROW | 3));
   for (f = v->fb; f < v->fb + v->nfb; f++)
     if (f->ty == FB_OWN && f->key == key) break;
   if (f == v->fb + v->nfb) {

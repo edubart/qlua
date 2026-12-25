@@ -167,7 +167,7 @@ else
   step asynchook pooljob asynchook
   step dumpcheck dumpcheck
   step suite "$HERE/run.sh" --stock "$STOCK" --mode "$([ $FULL = 1 ] && echo off,dflt,def,tier1,thr0,exit || echo off,dflt,tier1,thr0)" "$HERE/suite"
-  step cases "$HERE/run.sh" --stock "$STOCK" --mode off,dflt,def,tier1,thr0,exit --out "$HERE/.build/cases" "$HERE/cases"
+  step cases "$HERE/run.sh" --stock "$STOCK" --mode off,dflt,def,tier1,thr0,all-thr0,exit --out "$HERE/.build/cases" "$HERE/cases"
   step virt "$HERE/run.sh" --stock "$STOCK" --mode virt --lua "$HERE/.build/check/lua" --out "$HERE/.build/virt" "$HERE/cases"
   [ -x "$HERE/.build/ltests/lua" ] &&   # lua_assert on; T (external strings, ...)
     step run-ltests "$HERE/run.sh" --self --mode def,thr0,exit --lua "$HERE/.build/ltests/lua" --out "$HERE/.build/run-ltests"

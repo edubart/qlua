@@ -300,6 +300,43 @@ static void vccall (VC *V, int end) {
   PURE(VO_CCALLS, 0, 0, 0, 0);
 }
 
+/* the table 'm' as the first value that was the same one (a check): objects of a class
+   are then alike, wherever they were made */
+static VR vfirstof (VC *V, VR m) {
+  VR r, old = m;
+  if (vfact(V, VF->code + V->pc) != NULL) return m;  /* (it failed once) */
+  for (r = V->chain[VO_LOAD]; r; r = VI(r)->prev)
+    if (V->ex[r] == V->ex[m] && VI(r)->ty == TY_TAB &&
+        V->bl[VI(r)->block].era == V->st.era && vdom(V, VI(r)->block, V->st.block)) old = r;
+  if (old != m) PURE(VO_IS, TY_TAB, m, old, 0);
+  return old;
+}
+
+/* setmetatable(t, m), where 't' was made here and has none yet */
+static VR vsetmt (VC *V, VR t, VR m) {
+  uint32_t nc;
+  if (VI(m)->ty == TY_NIL && VISOBJ(t) && vobmeta(V, t) == 0) return t;
+  if (VISOBJ(m)) m = vreal(V, m);
+  if (V->R->why) return 1;
+  if (VI(m)->ty == TY_TAB && V->ex[m] != NULL &&
+      nodeof((const Table *)V->ex[m], VEVENT(V, TM_GC), &nc) == NULL) {
+    m = vfirstof(V, m);
+    vhasnt(V, m, TM_GC);
+    if (VISOBJ(t) && vobmeta(V, t) == 0) {
+      if (vobset(V, t, VMT, 0, m)) return t;
+      t = vreal(V, t);
+    }
+    if (V->R->why) return 1;
+    if (VI(t)->op == VO_NEW && VI(t)->c == 0) {
+      (void)vmeta(V, t);  /* (it has none) */
+      vbarrier(V, t, m, VB_TABLE);
+      vsetmeta(V, t, m, 0);
+      return t;
+    }
+  }
+  V->R->why = "v:metatable"; return 1;
+}
+
 /* the call 'i' of a C function with 'n' arguments */
 static int vlibcall (VC *V, Instruction i, int n) {
   TR *R = V->R;
@@ -313,6 +350,13 @@ static int vlibcall (VC *V, Instruction i, int n) {
   if (GET_OPCODE(i) != OP_CALL || n < 0 || n > 8 || c > 2) return fail(R, "v:arguments");
   for (j = 0; j < n; j++) { arg[j] = RD(a + 1 + j); VDECIDED(arg[j]); }
   if (R->why) return 0;
+  if (n == 2 && cf == luaJ_libfn('b', "setmetatable")) {
+    vccall(V, a + 1 + n);
+    fn = vsetmt(V, arg[0], arg[1]);
+    if (c != 1) V->st.s[VF->off + a] = fn;
+    if (c == 0) V->st.open = (VR)(VF->off + a + 1);
+    return R->why == NULL;
+  }
   for (j = 0, k = NVLIB; j < 2 && k == NVLIB; j++) {
     if (j) for (k = 0; k < n; k++) arg[k] = vonlyflt(V, arg[k]);
     for (k = VL_NAMED; k < NVLIB; k++)
