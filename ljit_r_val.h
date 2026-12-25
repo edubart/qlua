@@ -2141,7 +2141,7 @@ static int vopen (VC *V, int head, int a, int run) {
   L->left = vleft(VF->code, L->head, L->end);
   L->set = set; L->up = S->up[head - S->h]; L->kill = S->kill[head - S->h];
   memset(L->phiof, 0, sizeof(L->phiof));
-  L->run = 0;
+  L->run = 0; L->iv = 0;
   if (run) {
     VSeen *seen = &VF->seen[head - S->h];
     L->run = seen->run = (unsigned char)run; L->tab = RD(a + 1); L->step = 1;
@@ -2171,7 +2171,6 @@ static int vopen (VC *V, int head, int a, int run) {
   for (s = 0; s < 64; s++) if (L->kill >> s & 1) V->st.v[s] = mk;
   if (a >= 0) {
     L->cnt = append(V, VO_PHI, TY_INT, L->count, 0, 0, 0, L->first);
-    L->iv = 0;
     if (!run && L->step == 0) RD(a + 2);  /* (a phi as the others are) */
     else L->iv = append(V, VO_PHI, TY_INT, L->init, 0, 0, 0, L->first);
     if (run) {
@@ -3284,16 +3283,20 @@ static int vbuild (VC *V) {
 	((i)->op == VO_ADD && (i)->ty == TY_INT && ISK((i)->b) &&  \
 	 KINT((i)->b) >= -127 && KINT((i)->b) <= 128)
 
+/* the index of a loop that only exits need: they make it from its last value and the
+   count ('vindices') */
+#define VREST(i)	((i)->op == VO_PHI && (i)->c)
+
 /* the operands of 'i' that its code reads (of a phi: one for each way) */
 static int vops (const VIns *i, VR *o) {
   o[0] = i->a;
   switch (i->op) {
-    case VO_STORE: o[1] = i->c; o[2] = i->d; return 3;
+    case VO_STORE: o[1] = i->c; o[2] = i->ver ? 0 : i->d; return 3;
     case VO_STAG: o[1] = i->b; o[2] = i->c; return 3;
     case VO_PUTNUM: o[1] = i->b; o[2] = i->c; o[3] = i->d; return 4;
     case VO_FAST: case VO_ARG: o[1] = i->b; o[2] = i->c; return 3;
     case VO_T1: return 0;
-    case VO_LOAD: o[1] = i->ty == TY_BOOL ? i->b : i->c; return 2;
+    case VO_LOAD: o[1] = i->ty == TY_BOOL ? i->b : i->ver ? 0 : i->c; return 2;
     case VO_ALL: o[1] = i->b; o[2] = i->c; return 3;
     default: o[1] = i->b; return 2;
   }
@@ -3316,6 +3319,7 @@ static void vmark (VC *V, VR *stack, VR v, int need) {
     V->need[v] = (unsigned char)nd;
     i = VI(v);
     if (nd == 1 && VSUM(i)) { o[no++] = i->a; }
+    else if (nd == 1 && VREST(i)) { /* (see 'vneeds') */ }
     else {
       nd = V->need[v] = 2;
       no = vops(i, o);
@@ -3351,6 +3355,7 @@ static void vuse (VC *V, VR v, int b, int p, unsigned w) {
   int l;
   if (v == 0 || VNOWHERE(v)) return;
   if (V->need[v] == 1 && VSUM(VI(v))) v = VI(v)->a;
+  if (V->need[v] == 1 && VREST(VI(v))) { vuse(V, VI(v)->c, b, p, w); v = VI(v)->d; }
   if (ISK(v)) return;
   for (l = V->bl[b].loop; l && VI(v)->block < V->lp[l].first; l = V->lp[l].outer)
     if (V->lp[l].last) p = V->bpos[V->lp[l].last];
@@ -3367,12 +3372,70 @@ static void vsnapuse (VC *V, int sn, int b, int p) {
 
 #define VWEIGHT(b)	(1u << (3 * (V->bl[b].deep > 8 ? 8 : V->bl[b].deep)))
 
+/* A loop with step 1 counts down to 0: its index is its last value minus the count.  So
+   the value at a + 8 * -(index + inv) of an array is at
+   (a - 8 * (last + inv)) + 8 * count, and often nothing but exits needs the index */
+static int vlasts (VC *V) {
+  int l, j, n = 0;
+  VR r;
+  for (l = 1; l <= V->nl; l++) {
+    const VLoop *L = &V->lp[l];
+    const VIns *c;
+    if (L->iv == 0 || L->mem || !L->last ||
+        (L->step != 1 && !luaJ_mutated("t2.val.laststep"))) continue;
+    V->cur = L->outer; V->st.block = L->pre; V->floor = 0;
+    c = VI(L->count);
+    r = c->op == VO_SUB && c->b == L->init ? c->a : viarith(V, VO_ADD, L->count, L->init);
+    VI(L->iv)->c = r; VI(L->iv)->d = L->cnt;
+    VI(V->bl[L->last].last)->b = 0;  /* (until it is known to be needed) */
+  }
+  for (j = VO_LOAD; j <= VO_STORE; j++)
+    for (r = V->chain[j]; r; r = VI(r)->prev) {
+      VIns *i = VI(r);
+      VR x = j == VO_LOAD ? i->c : i->d, iv, inv = 0;
+      i->ver = 0;
+      if (x == 0 || VI(x)->op != VO_NEG) continue;
+      iv = VI(x)->a;
+      if (VI(iv)->op == VO_ADD && !ISK(VI(iv)->b)) {
+        inv = VI(iv)->b; iv = VI(iv)->a;
+        if (!VREST(VI(iv))) { x = iv; iv = inv; inv = x; }
+      }
+      if (!VREST(VI(iv))) continue;
+      l = V->bl[VI(iv)->block].loop;
+      if (!vdom(V, VI(i->a)->block, V->lp[l].pre) || !vdom(V, VI(inv)->block, V->lp[l].pre))
+        continue;
+      i->ver = iv; i->b = inv; n++;
+    }
+  return n;
+}
+
+/* load or store 'r', of which 'vlasts' says that it may, takes the count for its index */
+static void vbycount (VC *V, VR r) {
+  VIns *i = VI(r);
+  int l = V->bl[VI(i->ver)->block].loop;
+  lua_Integer k;
+  VR a = i->a, x = VI(i->ver)->c;
+  V->cur = V->lp[l].outer; V->st.block = V->lp[l].pre;
+  if (i->b) x = viarith(V, VO_ADD, x, i->b);
+  x = vbase(V, x, &k);
+  if (k > (1 << 27) || k < -(1 << 27)) { x = vaddk(V, x, k); k = 0; }
+  if (x) {
+    x = PURE(VO_NEG, TY_INT, x, 0, 0);
+    a = PURE(VO_ADD, TY_INT, a, PURE(VO_SHL, TY_INT, x, 0, 3), 0);
+  }
+  i = VI(r); i->a = a; i->k -= (int)k * 8;
+  *(i->op == VO_LOAD ? &i->c : &i->d) = VI(i->ver)->d;
+}
+
 /* needs, positions, lives and weights */
 static int vneeds (VC *V) {
   TR *R = V->R;
-  size_t n = (size_t)V->n;
+  size_t n;
   int b, l, j, p = 0, more;
-  VR r, *stack = (VR *)tmemraw(R, n * sizeof(VR));
+  VR r, *stack;
+  j = vlasts(V);
+  n = (size_t)(V->n + 8 * j);  /* (for 'vbycount') */
+  stack = (VR *)tmemraw(R, n * sizeof(VR));
   V->need = (unsigned char *)tmem(R, n);
   V->pos = (int *)tmem(R, n * sizeof(int));
   V->end = (int *)tmem(R, n * sizeof(int));
@@ -3406,6 +3469,28 @@ static int vneeds (VC *V) {
         MARKSNAP(VI(r)->d);
       }
   } while (more);
+  for (l = V->nl; l > 0; l--) {  /* (the last value may be the index of an outer loop) */
+    VLoop *L = &V->lp[l];
+    const VIns *i = VI(L->iv);
+    L->left = V->need[L->iv] == 2;  /* it needs its index */
+    if (VREST(i) && V->need[L->iv] == 1) {
+      vmark(V, stack, i->c, 2); vmark(V, stack, i->d, 2);
+    }
+  }
+  for (b = VO_LOAD; b <= VO_STORE; b++)
+    for (r = V->chain[b]; r; r = VI(r)->prev) {
+      VIns *i = VI(r);
+      if (i->ver == 0 || V->need[r] < 2) continue;
+      if (!V->lp[V->bl[VI(i->ver)->block].loop].left) vbycount(V, r);
+      i->ver = 0;
+      vmark(V, stack, i->a, 2);
+      vmark(V, stack, b == VO_LOAD ? i->c : i->d, 2);
+    }
+  for (l = 1; l <= V->nl; l++) {
+    const VLoop *L = &V->lp[l];
+    if (L->a >= 0 && L->iv && L->last && V->need[L->iv] == 2)
+      VI(V->bl[L->last].last)->b = L->iv;
+  }
   for (b = 0; b < V->nb; b++) {
     VBlock *B = &V->bl[b];
     for (B->deep = 0, l = B->loop; l; l = V->lp[l].outer) B->deep++;
@@ -3420,7 +3505,7 @@ static int vneeds (VC *V) {
     int e = V->bpos[b];
     for (r = B->phi; r; r = VI(r)->next) {
       const VIns *i = VI(r);
-      if (!V->need[r]) continue;
+      if (!V->need[r] || (V->need[r] == 1 && VREST(i))) continue;
       vuse(V, i->a, B->pred[0], V->bpos[B->pred[0]], VWEIGHT(B->pred[0]));
       if (i->b) vuse(V, i->b, B->pred[1], V->bpos[B->pred[1]], VWEIGHT(B->pred[1]));
       if (i->a && V->hint[i->a] == 0) V->hint[i->a] = r;
@@ -3646,12 +3731,17 @@ static int vtoslot (VC *V, VR v, int slot) {
       return 0;
     R->items[d].pc0 = R->items[d].pc1 = ISK(v) ? V->kv[VI(v)->k] : 0;
   }
-  else if (V->need[v] == 1 && VSUM(VI(v))) {
-    VR w = VI(v)->a;
-    if ((d = slotitem(R, VHASREG(w) ? stidx("t2_sts_%d", V->loc[w]) : JIT_ST_t2_sts_m,
-                      slot)) < 0) return 0;
+  else if (V->need[v] == 1) {
+    int sum = VSUM(VI(v)), rest;
+    VR w = sum ? VI(v)->a : v;
+    if ((rest = V->need[w] == 1) != 0) {
+      if ((d = vireg(V, VI(w)->c, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, d)) return 0;
+      w = VI(w)->d;
+    }
+    if ((d = slotitem(R, VHASREG(w) ? stidx(rest ? "tm_vrest_5_%d" : "t2_sts_%d", V->loc[w]) :
+                         rest ? JIT_ST_tm_vrest_5_m : JIT_ST_t2_sts_m, slot)) < 0) return 0;
     if (!VHASREG(w)) R->items[d].rb = SLOTS(-1 - V->loc[w]);
-    R->items[d].ko = (uint32_t)(KINT(VI(v)->b) + 127);
+    R->items[d].ko = (uint32_t)((sum ? KINT(VI(v)->b) : 0) + 127);
   }
   else if ((d = VISFLT(v) ? vfreg(V, v, 7) : vireg(V, v, ISCR)) < 0 ||
            !storeslot(R, ISNUM(v) ? ty : TY_INT, d, slot)) return 0;

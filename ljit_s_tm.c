@@ -1645,6 +1645,13 @@ JIT_STENCIL(vself_##t) {  /* it is the running closure */  \
   T2_X0IF((GCObject *)(uintptr_t)I(t) != gcvalue(s2v(base - 1)), "t2.val.self")  \
   JIT_NEXT(); }
 EACHI(VUPS)
+/* slot RA = I5 - Ic (m: slot RB) + KO: a loop's index, from its last value and count */
+#define VREST(c,x)  \
+JIT_STENCIL(vrest_5_##c) {  \
+  lua_Integer i_ = I(5) - (x); TValue *v_ = JIT_vRA;  \
+  setivalue(v_, JIT_KEYPLUS(i_)); JIT_NEXT(); }
+#define VREST_D(c)	VREST(c, I(c))
+EACHR(VREST_D) VREST(m, ivalue(JIT_vRB))
 /* the end of a turn: count in c, index in i, the step SC */
 #define VLOOP(c,i)  \
 JIT_STENCIL(vloop_##c##_##i) {  \
