@@ -1,8 +1,6 @@
 -- random loops with 'math.random': its three forms, limits of all kinds,
 -- errors, results used as keys, conditions, arguments and limits
-local seed = tonumber(arg[1]); math.randomseed(seed)
-local R = math.random
-local function pick(t) return t[R(#t)] end
+local _, R, pick, w, finish = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local N = {"i","k","6","1","10","#t","n","i * 3","1 << 40","math.maxinteger"}
 local B = {"0","-5","2.5","'7'","nil","{}","3.0","math.mininteger"}
 local function call(d)
@@ -17,8 +15,6 @@ local function call(d)
   elseif r <= 9 then return f .. "(" .. pick{"0","1","-i","k - 9","i"} .. ", " .. num() .. ")"
   else return "(select('#', " .. f .. "(" .. num() .. ")))" end
 end
-local p = {}
-local function w(s) p[#p + 1] = s end
 w(("local random = math.random; math.randomseed(%d, %d)"):format(R(1000), R(1000)))
 w "local t = {} for i = 1, 20 do t[i] = i end"
 w "local function mix(h, v) if math.type(v) == 'float' then v = math.floor(v * 2^53) end return (h * 31 + v) & 0xffffffffffff end"
@@ -36,4 +32,4 @@ end
 w "  end\nend"
 w(("for r = 1, 12 do print(pcall(run, r * %d)); print(h) end"):format(R(3, 12)))
 w "print(h, table.concat(t, ' '), random(1 << 50))"
-print(table.concat(p, "\n"))
+finish()

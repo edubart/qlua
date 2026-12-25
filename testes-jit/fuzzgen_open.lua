@@ -7,13 +7,7 @@
 -- number of results, callable tables, nil, functions that yield, raise, set a
 -- hook, or show the frames around them.  Every fifth seed dumps the
 -- (temporary) slots too, from a hook.  Rules for generators: README.md.
-local seed = tonumber(arg[1]) or 1
-math.randomseed(seed)
-local R = math.random
-local function pick(t) return t[R(#t)] end
-local function chance(n) return R(n) == 1 end
-local P = {}
-local function w(s) P[#P + 1] = s end
+local seed, R, pick, w, finish, chance = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local FLT = seed % 3 ~= 0
 local TEMPS = seed % 5 == 0
 local CORO = seed % 4 == 0
@@ -235,4 +229,4 @@ w("  end")
 w("end")
 w("out(tick)")
 w("print(table.concat(OUT, '\\n'))")
-print(table.concat(P, "\n"))
+finish()

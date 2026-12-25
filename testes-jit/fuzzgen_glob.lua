@@ -9,13 +9,7 @@
 -- calls.  Calls of math functions and '^' have many live numbers around them.
 -- Every iteration adds to the output; errors come with their traceback.
 -- Rules for generators: README.md.
-local seed = tonumber(arg[1]) or 1
-math.randomseed(seed)
-local R = math.random
-local function pick(t) return t[R(#t)] end
-local function chance(n) return R(n) == 1 end
-local P = {}
-local function w(s) P[#P + 1] = s end
+local seed, R, pick, w, finish, chance = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local FLT = seed % 2 == 0      -- floats in the loops, else integers
 local HOOKS = seed % 5 == 0
 local CORO = seed % 7 == 0
@@ -219,4 +213,4 @@ for f = 1, NF do
 end
 w("end")
 w("for i = 1, #OUT do print(OUT[i]) end")
-io.write(table.concat(P, "\n"), "\n")
+finish()

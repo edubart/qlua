@@ -1,10 +1,7 @@
 -- testes-jit/fuzzgen_pcall.lua SEED: loops that call small functions by 'pcall';
 -- at some turns an operand is of another type, and its metamethods look around
 -- (traceback, depth of C calls), raise errors, yield, set hooks or change values.
-local seed = tonumber(arg[1]) or 1
-math.randomseed(seed)
-local R = math.random
-local function pick (t) return t[R(#t)] end
+local _, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local out = {}
 local function w (...) out[#out + 1] = table.concat({ ... }) .. "\n" end
 w [[

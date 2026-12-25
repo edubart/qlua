@@ -7,10 +7,7 @@
 -- strings, tables with holes or metamethods), changing the upvalues and
 -- the tables between calls.  Every call is protected; results, error
 -- messages and the final table contents are printed.  Loops are bounded.
-local seed = tonumber(arg[1]) or 1
-math.randomseed(seed)
-local R = math.random
-local function pick(t) return t[R(#t)] end
+local seed, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 
 local numk = {"0", "1", "-1", "2", "3", "7", "-3", "0.5", "-2.5", "0.0", "-0.0",
   "1e308", "(1/0)", "(-1/0)", "(0/0)", "MX", "MN", "2^53", "(MX - 1)", "64", "-64", "100"}

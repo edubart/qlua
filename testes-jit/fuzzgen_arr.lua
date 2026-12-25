@@ -8,9 +8,7 @@
 -- debug.setlocal of table, step and index, other names of one table, keys
 -- that are floats or counted apart.  Few of these per loop, or no fact
 -- lives long enough.  Prints all values bit for bit.
-local seed = tonumber(arg[1]) or 1; math.randomseed(seed)
-local R = math.random
-local function pick (t) return t[R(#t)] end
+local seed, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local function maybe (n, s) return R(n) == 1 and s or "" end
 local T = {"a", "a", "a", "b", "b", "c", "d"}
 local danger                   -- how many rare things this loop may have

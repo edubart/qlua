@@ -1,10 +1,7 @@
 -- testes-jit/fuzzgen_iter.lua SEED: random 'for ... in' loops over iterators
 -- written in Lua: closures with state, functions of state and control,
 -- several results, other functions at the same place, errors and yields.
-local seed = tonumber(arg[1]) or 1
-math.randomseed(seed)
-local R = math.random
-local function pick (t) return t[R(#t)] end
+local _, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local out = {}
 local function w (...) out[#out + 1] = table.concat({ ... }) .. "\n" end
 w [[

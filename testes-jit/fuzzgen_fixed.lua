@@ -1,9 +1,7 @@
 -- Random programs for values that a loop finds again in every turn: fields,
 -- items with a fixed key and upvalues, through tables and methods, with stores
 -- of all kinds that may change them.   lua fuzzgen_fixed.lua SEED > prog.lua
-math.randomseed(tonumber(arg[1]))
-local R = math.random
-local function pick(t) return t[R(#t)] end
+local _, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local function w(s) io.write(s, "\n") end
 local function maybe(n, s) return R(n) == 1 and s or "" end
 w[[

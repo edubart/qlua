@@ -6,11 +6,7 @@
 -- loops and calls), locals written from outside (debug.setlocal, joined
 -- upvalues), zero-trip loops with float limits.  Live variables, names and
 -- types, are dumped with debug.getlocal, temporaries are not.
-local seed = tonumber(arg[1]) or 1
-math.randomseed(seed)
-local R = math.random
-local function pick(t) return t[R(#t)] end
-local function chance(n) return R(n) == 1 end
+local seed, R, pick, _, _, chance = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local P = {}
 local ind = 1
 local function w(s) P[#P + 1] = string.rep("  ", ind) .. s end

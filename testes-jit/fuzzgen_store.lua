@@ -1,10 +1,7 @@
 -- random loops that store to a field or an item and load it again in the next
 -- turn, with other names for the place, parents, '__newindex', calls that
 -- change it from outside, and every way out of the loop
-local seed = tonumber(arg[1]) or 1
-math.randomseed(seed)
-local R = math.random
-local function pick (t) return t[R(#t)] end
+local _, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local out = {}
 local function w (...) out[#out + 1] = string.format(...) end
 

@@ -11,11 +11,8 @@
 -- that split fast paths from slow paths: int/float extremes, -0.0, nan, inf,
 -- numeric strings (coercion), non-numeric strings, nil, booleans, tables with
 -- and without arithmetic/compare/index/len/concat/call metamethods.
-local seed = tonumber(arg[1]) or 1
+local seed, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local NST = tonumber(arg[2]) or 40
-math.randomseed(seed)
-local R = math.random
-local function pick(t) return t[R(#t)] end
 
 local consts = {"0", "1", "-1", "2", "3", "7", "-3", "255", "1000",
   "math.maxinteger", "math.mininteger", "(math.maxinteger - 1)",

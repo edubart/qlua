@@ -5,12 +5,7 @@
 -- methods that call methods, objects in upvalues, several names of one object,
 -- joins and stores between two calls.  (fuzzgen_mm.lua has scalar results only)
 -- Run: testes-jit/fuzz.sh --gen obj --stock --seeds 1..2000
-local seed = tonumber(arg[1]) or 1; math.randomseed(seed)
-local R = math.random
-local function pick (t) return t[R(#t)] end
-local function chance (p) return R(100) <= p end
-local out = {}
-local function w (s) out[#out + 1] = s end
+local seed, R, pick, w, finish, _, chance = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 w("-- fuzzgen_obj.lua seed " .. seed)
 w[[
 local objs, P, Q = {}, {}, {}
@@ -173,4 +168,4 @@ for it = 1, %d do
   end
 end]]):format(R(50, 80), R(25, 40), M0, pick{"false", "true", "it % 2 == 0", "it > 20"},
   seed % 3 == 0 and 4 or 1000, pick{"l", "crl", "cr", "", "r", "c"}, pick{0, 1, 7, 3}))
-print(table.concat(out, "\n"))
+finish()

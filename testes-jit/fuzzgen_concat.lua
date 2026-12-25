@@ -1,8 +1,7 @@
 -- '..' in loops and in small functions called there: all kinds of
 -- numbers, empty, short and long strings, '__concat', errors, operands that change
 -- late, results as keys, tables that need not be created
-math.randomseed(tonumber(arg[1])); local R = math.random
-local function pick (t) return t[R(#t)] end
+local _, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local vals = {"1", "2.5", "-0.0", "1e15", "1e100", "1 << 62", "-7", "0/0", "1/0", "'a'", "''", "'10'", "('x'):rep(39)", "('y'):rep(41)", "'bcdefghi'", "('z'):rep(20)", "('u'):rep(119)", "('v'):rep(238)", "math.mininteger", "0.1"}
 local bad = {"obj", "true", "{}", "nil", "print", "obj2"}
 local function opnd () return pick{"a", "b", "i", "x", "s", "t[i % #t + 1]", "'-'", "','", "i % 5", "i * 0.5", "o.x", "o.s", pick(vals)} end
