@@ -174,6 +174,7 @@ static int vcall (VC *V, int pc) {
     off = F->off - F->va;
   }
   if (isvararg(cl->p)) va = 1 + (b - 1 > n ? b - 1 : n);
+  if (va > 63) return fail(R, "v:callee");  /* (see 'vsnap') */
   if (R->why || !vframe(V, fn, cl, off + va)) return 0;
   N->va = va;
   if (tail) {

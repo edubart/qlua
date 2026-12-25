@@ -564,7 +564,10 @@ static VR vsnap (VC *V, int pc, VState *q) {
   const Proto *p = F->sc->p;
   int at = V->nse, n = V->nsn;
   uint64_t l = VBIT(q->open ? q->open - F->off : p->maxstacksize) - 1;
-  if (n >= VMAXSN - 1 || at >= VMAXSE - 2 * VNAMES) { V->R->why = "v:exits"; return 1; }
+  if (n >= VMAXSN - 1 || at >= VMAXSE - 2 * VNAMES ||
+      q->open - F->off > 63) {  /* (masks have 64 bits) */
+    V->R->why = "v:exits"; return 1;
+  }
   if (pc >= F->sc->h && pc <= F->sc->e) l &= F->sc->live[pc - F->sc->h];
   else {  /* (what is no variable is not read there) */
     int s;
@@ -1008,10 +1011,13 @@ static int vleaves (const VC *V, int l, int pc) {
 /* the current way goes to 'pc', further on */
 static void vgoto (VC *V, int pc, int cold) {
   VPend *p;
-  int s;
+  int s, dead = V->dead;
   pc = vthread(V, pc);
   if (pc < VF->sc->h || pc > VF->sc->e) { vexit(V, pc, EX_T1); return; }
-  if (V->f > 0 && vknown(V, pc) && vreturn(V, pc)) return;
+  if (V->f > 0 && vknown(V, pc) && vreturn(V, pc)) {
+    V->dead = dead;  /* (the caller may go on with another way) */
+    return;
+  }
   if (V->npend >= VMAXPEND) { V->R->why = "v:ways"; return; }
   for (s = 0; s < V->top; s++) {  /* values of loops that it leaves */
     VR r = V->st.s[s];
@@ -2108,7 +2114,7 @@ static int vexitcode (VC *V, Exit *x) {
     TRGuard *g = (TRGuard *)calloc(1, sizeof(TRGuard));
     if (g == NULL) return fail(R, "out of memory");
     g->r = R->r; g->v = R->v; g->next = R->v->guards; R->v->guards = g;
-    g->p = p; g->pc = s->pc; g->at = s->f ? -1 : s->pc; g->nr = R->nr;
+    g->p = p; g->pc = s->pc; g->at = (s->f || s->open) ? -1 : s->pc; g->nr = R->nr;
     g->fb = FB_OWN; g->off = -1;
     if (!(t = item(R, JIT_ST_tr_deopt))) return 0;
     t->pc1 = ADDR(g);
