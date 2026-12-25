@@ -648,10 +648,10 @@ int t2_lttie (const TValue *a, const TValue *b, lua_Number n) {
   if ((!ia && !ib) || (n == 0x1p63 && !(ia && ib))) return ia && !ib;
   return (ia ? ivalue(a) : (lua_Integer)n) < (ib ? ivalue(b) : (lua_Integer)n);
 }
-/* 'last': the slot after the operands, which gets the result too */
-#define T2_MIXMM(name,last,a,b,x,y)  \
+/* (the slot after the operands gets the result too) */
+#define T2_MIXMM(name,a,b,x,y)  \
 T2_STENCIL(name) {  \
-  StkId ra = JIT_RA, p, e = last;  \
+  StkId ra = JIT_RA, p, e = JIT_RB;  \
   const TValue *v = s2v(ra + 1), *w;  \
   lua_Number nv, nw;  \
   T2_MIXNUM(nv, v)  \
@@ -664,10 +664,8 @@ T2_STENCIL(name) {  \
   setobj(L, s2v(ra), v);  \
   setobj(L, s2v(e), v);  \
   T2_NEXT(); }
-T2_MIXMM(tr_mixmin, ra + 3, w, v, nw, nv)
-T2_MIXMM(tr_mixmax, ra + 3, v, w, nv, nw)
-T2_MIXMM(tr_mixminn, JIT_RB, w, v, nw, nv)
-T2_MIXMM(tr_mixmaxn, JIT_RB, v, w, nv, nw)
+T2_MIXMM(tr_mixmin, w, v, nw, nv)
+T2_MIXMM(tr_mixmax, v, w, nv, nw)
 /* the top after an open call: the slot after its only result */
 T2_STENCIL(tr_settop) { L->top.p = JIT_RA; T2_NEXT(); }
 /* no code: the instruction gives slot RA the function PC0, for which the
