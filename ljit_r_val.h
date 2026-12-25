@@ -499,6 +499,8 @@ static VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem) {
     int pre = V->lp[l].pre;
     if (!vdom(V, VI(a)->block, pre) || !vdom(V, VI(b)->block, pre) ||
         !vdom(V, VI(c)->block, pre) || !vdom(V, V->floor, pre) ||
+        (op == VO_LEN && blk != V->lp[l].first &&  /* (it writes the table's hint) */
+         !luaJ_mutated("t2.val.len")) ||
         (mem >= 0 && (V->lp[l].kill >> mem & 1))) break;
     blk = pre;
   }
@@ -1003,6 +1005,11 @@ static int vclose (VC *V, int pc) {
       VR v = V->st.s[s];
       if (v < V->n && VI(v)->ty == TY_INT && vbase(V, v, &k) == L->iv)
         V->st.s[s] = PURE(VO_LAST, TY_INT, L->iv, vkint(V, intop(-, k, L->step)), 0);
+    }
+    if (L->kill && !luaJ_mutated("t2.val.stored")) {  /* (what was stored may be the
+                                                        index, too) */
+      VR mk = vmarker(V);
+      for (s = 0; s < 64; s++) if (L->kill >> s & 1) V->st.v[s] = mk;
     }
   }
   else {
