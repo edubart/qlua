@@ -327,6 +327,9 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 #if !defined(JIT_EQ8)
 #define JIT_EQ8(m,h)	((m) == JIT_U32(h))
 #endif
+#if !defined(JIT_SET8)
+#define JIT_SET8(m,h)	(m) = (lu_byte)JIT_U32(h);
+#endif
 #if !defined(JIT_DISP)  /* JIT_S32 that becomes part of an instruction */
 #define JIT_DISP(h)	JIT_S32(h)
 #endif

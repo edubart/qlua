@@ -23,7 +23,7 @@ do  -- t2.val.tags, t2.val.tail: a float in the middle, or at the end
   hot("tag", item, {ints(28), 7}, t, 7)
 end
 
--- t2.val.first, last, bound: behind the array lie bytes that look like the tags of
+-- t2.val.bound: behind the array lie bytes that look like the tags of
 -- integers, from strings that are freed; so the size alone tells it
 local three, kept = string.char(3), {}
 local function eleven ()  -- (11 items and their tags are 103 bytes of 112)
@@ -45,9 +45,25 @@ local function each (name, f, good, ...)
   for k in pairs(r) do print(name, k) end
   collectgarbage("restart")
 end
-each("last", sum3, {1, 20}, 8, 13)
-each("first", down, {20, 1}, 13, 8)
 each("bound", item2, {7}, 13)
+
+do  -- t2.val.first, last: an array of 15 floats at the place of one of 16, whose last
+    -- tag is still there
+  local function up (a, n) local s = 0.0 for i = 1, n do s = s + a[i] end return s end
+  local function down (a, n) local s = 0.0 for i = n, 8, -1 do s = s + a[i] end return s end
+  local function new15 ()
+    for _ = 1, 9 do
+      local t = {.5, .5, .5, .5, .5, .5, .5, .5, .5, .5, .5, .5, .5, .5, .5, .5}
+      t[1] = t[2]
+    end
+    collectgarbage()
+    return {.5, .5, .5, .5, .5, .5, .5, .5, .5, .5, .5, .5, .5, .5, .5}
+  end
+  for _, f in ipairs{up, down} do
+    for _ = 1, 100 do f(new15(), 15) end
+    for _ = 1, 5 do print("end", pcall(f, new15(), 16)) end
+  end
+end
 
 do  -- t2.val.count: 2^63 turns, the first and the last of them at good items
   local function f (t, k, n)
@@ -122,4 +138,23 @@ do  -- t2.val.key: a field of a table with too many for a layout number; in the
     return s
   end
   hot("key", f, {big("a", "x"), 30}, big("b", "y"), 31)
+end
+
+-- loops that do not reach all items that their limits promise: each is checked when
+-- the loop gets there; and one that then is not there
+do
+  local function f(a, n, m)
+    local s = 0
+    for k = 1, n do
+      if k < m then s = s + a[m - k] * k else s = s + 1 end
+    end
+    return s
+  end
+  local a = {}
+  for i = 1, 30 do a[i] = i * 0.5 end
+  for m = 1, 60 do f(a, 40, m % 30) end
+  print(f(a, 40, 31), f(a, 40, 3), f(a, 0, 3))
+  print(pcall(f, a, 40, 40))
+  a[7] = 7; print(f(a, 40, 31))
+  a[8] = "8"; print(f(a, 40, 31))
 end
