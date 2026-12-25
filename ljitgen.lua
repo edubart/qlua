@@ -625,6 +625,9 @@ w("\n\n")
 -- and a table of offsets into them
 local total, nrel = 0, 0
 local cblob, coff, clen = {}, {}, 0
+local function rank (r)  -- the holes first, code first, equal ones together
+  return r.target == "HOLE" and HOLEIDX[string.sub(r.id, 10)].id or #HOLES
+end
 local rlist, roff, rlen = {}, {}, 0
 local recs = {}
 local function chk (v, lo, hi, what, n)
@@ -640,6 +643,11 @@ for _, n in ipairs(names) do
     cblob[#cblob + 1] = st.code; clen = clen + #st.code
   end
   local rk = {}
+  table.sort(st.relocs, function (a, b)
+    local x, y = rank(a), rank(b)
+    if x ~= y then return x < y end
+    return a.offset < b.offset
+  end)
   for i, r in ipairs(st.relocs) do
     rk[i] = string.format("{%d,JIT_R_%s,JIT_T_%s,%s,%d}", chk(r.offset, 0, 0xffff, "reloc offset", n),
                           r.kind, r.target, r.id, chk(r.addend, -0x8000, 0x7fff, "addend", n))
