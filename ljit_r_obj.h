@@ -108,7 +108,7 @@ static const LClosure *mmclosure (TR *R, int pc, const Ctx *c, int *is) {
   int ty, set = ISMMSET(i);
   const TValue *v = specval(R, pc, MMOBJ(i), 0, &ty);
   if (v == NULL || !ttistable(v) || hvalue(v)->metatable == NULL ||
-      findfb(R, pc, c->off - 1, 0) != NULL ||
+      findopnd(R, pc, c->off - 1) != NULL ||
       mmnodeof(hvalue(v)->metatable,
                G(R->L)->tmname[set ? TM_NEWINDEX : TM_INDEX], &v) == 0 ||
       !ttisLclosure(v) || clLvalue(v)->p != c->p) return NULL;
