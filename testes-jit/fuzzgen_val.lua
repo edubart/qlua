@@ -6,6 +6,7 @@
 -- with CALLS (fuzzgen_vcall.lua) also calls of small Lua functions
 local seed, R, pick, w, finish, chance, percent = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 w [[
+math.randomseed(7)
 local function show (v, d)
   if type(v) == "table" then
     if d > 2 then return "T" end
@@ -115,7 +116,9 @@ local function gen (f)
       ("math.min(%s, math.max(%s, %s))"):format(pick(e), pick(e), pick(e)),
       ("math.abs(%s)"):format(pick(e)), ("math.%s(%s)"):format(pick{"floor", "ceil"}, pick(e)),
       ("math.%s(%s)"):format(pick{"floor", "ceil"}, fexp()), ("math.floor(%s / %s)"):format(I(), I()),
-      ("math.tointeger(%s)"):format(pick(e))}
+      ("math.tointeger(%s)"):format(pick(e)),
+      ("math.random(%s)"):format(pick{"9", "n", "2, 7", "-3, n", "math.abs(" .. I() .. " % 9) + 1"}),
+      ("math.fmod(%s, %s)"):format(pick(e), pick{"7", "-3", "n", "(" .. I() .. " | 1)"})}
   end
   local function flib ()
     local a, b = pick{F(), F(), fexp(), "G[" .. key() .. "]"}, pick{F(), F(), "1.5", "2.0", "0.0", "-3", I(), "G[" .. key() .. "]"}
@@ -123,6 +126,7 @@ local function gen (f)
       ("(%s) ^ %s"):format(a, pick{"2", "0.5", "3", "-1"}), ("math.sqrt(math.abs(%s))"):format(a), ("math.sqrt(%s)"):format(I()),
       ("math.%s(%s, %s)"):format(pick{"min", "max"}, a, F()), ("math.max(%s, 1.5, %s)"):format(F(), F()),
       ("math.%s(%s)"):format(pick{"sin", "cos", "tan", "exp", "log", "atan", "asin", "acos", "abs", "deg", "rad", "tonumber"}, pick{a, I()}):gsub("math.tonumber", "tonumber"),
+      "math.random()", ("math.fmod(%s, %s)"):format(a, b),
       ("math.log(%s, %s)"):format(a, pick{"2", "10", "3.5", b}), ("math.atan(%s, %s)"):format(a, b),
       ("math.exp(math.sin(%s) + %s * 0.125) - %s"):format(F(), F(), F())}
   end

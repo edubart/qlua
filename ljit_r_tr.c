@@ -159,15 +159,23 @@ typedef int State;
 #define FB_NOKEY	14	/* no short string at pc at times (or an absent key) */
 #define FB_MT		15	/* the metatable at pc is another one */
 #define FB_DIV		16	/* the divisor at pc is not always the same */
+#define FB_OWN		17	/* a check of the value compiler: 'learnown' */
+#define OWN_AGAIN	16	/* (in 'here') */
+#define OWN_SLOT	((uint64_t)1 << 63)	/* (in the key) of a slot, its frame at
+				   that of bit 48 on; 'nc': its tag then,
+				   and 0x100 */
+#define OWN_TMP		((uint64_t)1 << 62)	/* the value is in the slot of bit 48 on */
 #define MAXGIVEN	16
 #define MAXFNS		8	/* functions that are inlined at one call */
 typedef struct TRFb {
   const Proto *p;      /* (only compared) */
   const void *key;     /* (as well) of the field, if 'nc'; FB_FN: the Proto (it
-                          lives as long as the region: 'luaJ_t2_adddep') */
+                          lives as long as the region: 'luaJ_t2_adddep'); FB_OWN:
+                          the place of the check ('vwhy') */
   uint32_t nc;         /* the node in the code there (an inline cache), or 0 */
   int pc; short slot; short ty;
-  int here;            /* FB_FN: see 'madehere'; TY_NUM: mostly a float */
+  int here;            /* FB_FN: see 'madehere'; TY_NUM: mostly a float; FB_OWN: bits:
+                          what was expected */
 } TRFb;
 
 /* one compiled version of a region */
@@ -267,6 +275,7 @@ typedef struct Exit {
   int kind, tpc, gpc, slot, fb, pushed, item;
   int back;  /* of a store to an array: the item after it, or -1; else 0 */
   int room;  /* for a lack of CallInfos or stack slots, maybe (NEEDROOM) */
+  uint64_t why;  /* (ljit_r_val.h) the check that comes here, to be learned */
   Snap s;
 } Exit;
 enum { EX_T1, EX_INTERP, EX_GUARD,
@@ -459,6 +468,7 @@ typedef struct TR {
   Proto *p;
   Instruction *code;       /* [vn] */
   int usesci;              /* a value is in the register of 'ci' */
+  int only;                /* no other compiler than 'vregion' */
   int alias;               /* may upvalues be slots of the frame? ('aliases') */
   int lost;                /* a value found no register (color) */
   int selftop;             /* the slots that a call of itself needs, or 0 */
@@ -2151,6 +2161,26 @@ static int byturns (const TRGuard *g) {
 }
 
 
+/* a check of the value compiler failed: which one, and what it expected (the last
+   two bits).  When it is the same again, that compiler gives up */
+static void learnown (lua_State *L, TRVer *v, const TRGuard *g) {
+  uint64_t why = g->r->why;
+  int s = -1, bit = 1 << (why & 3);
+  const void *key;
+  TRFb *f;
+  if (why & OWN_SLOT) s = (int)(why >> 2 & 0x3fff) - (int)(why >> 48 & 0x3fff);
+  else if (why & OWN_TMP) { s = (int)(why >> 48 & 0x3fff); why &= ((uint64_t)1 << 48) - 1; }
+  key = (const void *)(uintptr_t)(why & ~(uint64_t)3);
+  for (f = v->fb; f < v->fb + v->nfb; f++)
+    if (f->ty == FB_OWN && f->key == key) break;
+  if (f == v->fb + v->nfb) {
+    v->nfb++;
+    f->p = g->p; f->pc = g->pc; f->slot = -1; f->ty = FB_OWN; f->key = key;
+  }
+  if (s >= 0) f->nc = 0x100u | rawtt(s2v(L->ci->func.p + 1 + s));
+  f->here |= (f->here & bit) ? OWN_AGAIN : bit;
+}
+
 /* (the version 'v' to be) what the guard 'g' saw: 'ty'.  0: nothing new */
 static int learn (lua_State *L, TRVer *v, const TRGuard *g, int ty) {
   int n = g->pc;
@@ -2200,6 +2230,7 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
   if (v == NULL || g == NULL) return v;
   memcpy(v->fb, g->v->fb, (size_t)n * sizeof(TRFb));
   v->nfb = n; v->noidea = g->v->noidea;
+  if (ty == FB_OWN) { learnown(L, v, g); return v; }
   if (ty == FB_FN) {  /* a call: one more function, unless that did not help */
     int k = 0;
     for (f = v->fb; f < v->fb + n; f++)
@@ -2395,8 +2426,12 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   memset(R->retto, -1, (size_t)R->maxvn * sizeof(int));
   memset(R->cst, 0xff, (size_t)R->maxvn * sizeof(short));  /* JIT_ST_NONE */
   R->vn = p->sizecode + 2;
-  if ((code = vregion(R)) != NULL) { R->nnodes = 0; goto done; }
+  if ((code = vregion(R)) != NULL) {  /* (it knows all that the last one learned, and
+                                         has no other way in) */
+    R->nnodes = 0; R->at = -1; first = 1; goto done;
+  }
   if (luaJ_statson(L)) fprintf(stderr, "[jit] tier2: not new: %s\n", R->why ? R->why : "-");
+  if (R->only) goto done;
   R->why = NULL; R->nctx = 1; R->vn = p->sizecode + 2; R->pop = 0;
   for (pc = R->h; pc <= R->e; pc++) R->cold[pc] = (unsigned char)never(R, pc);
   prepare(R, R->h, R->e + 1, 0);

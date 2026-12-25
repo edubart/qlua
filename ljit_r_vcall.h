@@ -23,7 +23,7 @@ static int vknown (const VC *V, int pc) {
   VR r;
   if (GET_OPCODE(i) != OP_RETURN1) return 0;
   r = V->st.s[F->off + GETARG_A(i)];
-  if (GET_OPCODE(t) == OP_TFORLOOP) return r < VDEAD && !(r & VLAZY) && VI(r)->ty == TY_NIL;
+  if (GET_OPCODE(t) == OP_TFORLOOP) return visnil(V, r);
   if (VISCMP(GET_OPCODE(P->code[F->callpc])))
     return r < VDEAD && !(r & VLAZY) && vtruth(V, r) >= 0;
   if (F->want != 1 || GET_OPCODE(t) != OP_TEST || P->off + GETARG_A(t) != F->res) return 0;
@@ -35,7 +35,7 @@ static int vthread (VC *V, int pc) {
   const VFrame *F = VF;
   if (pc <= F->sc->e && GET_OPCODE(F->code[pc]) == OP_TFORLOOP) {
     VR r = V->st.s[F->off + GETARG_A(F->code[pc]) + 3];
-    return pc + (r < VDEAD && !(r & VLAZY) && VI(r)->ty == TY_NIL);
+    return pc + visnil(V, r);
   }
   while (pc >= F->sc->h && pc < F->sc->e && GET_OPCODE(F->code[pc]) == OP_TEST &&
          F->sc->lend[pc - F->sc->h] == 0) {
@@ -72,6 +72,7 @@ static VR vmethod (VC *V, VR t, const TString *key) {
   uint32_t n[3];
   int id;
   VR r, f;
+  if (VI(t)->ty == TY_STR) return vstrself(V, key);
   if (!ISTAB(t)) return 1;
   h = (const Table *)V->ex[t];
   if (h == NULL || nodeof(h, key, n) != NULL) return vnamed(V, t, key, 0);
@@ -309,7 +310,7 @@ static int vcall (VC *V, int pc) {
   if (b == 0) b = V->st.open - (F->off + a);
   V->st.open = 0;
   if (V->R->why) return 0;
-  if (VI(fn)->ty == TY_CFN) return vlibcall(V, i, b - 1);
+  if (VI(fn)->ty == TY_CFN || VI(fn)->ty == TY_CCL) return vlibcall(V, i, b - 1);
   return venter(V, pc, fn, a, b, tail);
 }
 
@@ -367,6 +368,7 @@ static int vevcall (VC *V, int pc, VR fn, VR x, VR y, VR z, int res) {
 
 /* the metamethod for 'x' and 'y', one of which is a table; or 0 */
 static VR vevent2 (VC *V, VR x, VR y, TMS e) {
+  VDECIDED(x);
   if (ISNUM(x)) {  /* (numbers have none) */
     VR g = vkint(V, (lua_Integer)(uintptr_t)&G(V->R->L)->mt[LUA_TNUMBER]);
     PURE(VO_IS, TY_INT, WORLD(VO_PTR, TY_INT, g, 0, 0), vkint(V, 0), 0);
@@ -470,11 +472,11 @@ static int vpush (VC *V, int f) {
    frames and for values in memory */
 static int vroom (VC *V, int depth, int sn) {
   TR *R = V->R;
-  int size = V->top + V->nspill;
+  int more = V->nspill + V->nargs, size = V->top + more + 4;  /* (it pushes 4 values) */
   Ref room;
   Item *t;
   if (size < V->room) size = V->room;
-  if (depth == 0 && V->nspill == 0) return 1;
+  if (depth == 0 && more == 0) return 1;
   if (!(t = item(R, !depth ? JIT_ST_tr_roomn_1 :
                     stidx(V->mm ? "tr_roomc_%d" : "tr_room_%d", depth)))) return 0;
   t->a = SLOTS(size); t->pc1 = ADDR(&R->r->entry);

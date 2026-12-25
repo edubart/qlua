@@ -219,6 +219,11 @@ T2_STENCIL(iop_##op##_5_m) { I(5) = IX_##op(I(5), ivalue(JIT_vRA)); T2_NEXT(); }
 IOPM(add) IOPM(sub) IOPM(mul) IOPM(band) IOPM(bor) IOPM(bxor) IOPM(shl)
 IOPM(shr) IOPM(mod) IOPM(idiv)
 
+/* Id = math.fmod(Id, Ib) of integers, for such a divisor */
+#define IREM(d,b)  \
+T2_STENCIL(irem_##d##_##b) { I(d) = I(d) % I(b); T2_NEXT(); }
+#define IREMS(x,d)	T2_IS(IREM, d)
+T2_ID(IREMS, x)
 /* divisor 0 or -1: deopt (the generic code raises or special-cases) */
 #define IDIVCHK_S(x,s)  \
 T2_STENCIL(isk_##s) {  \
@@ -289,14 +294,16 @@ T2_ID(FDIV_D, x)
 FDIV(iop_fdiv_5_m, 5, ivalue(JIT_vRA), FDIVX(x_) && FDIVY(y_), FDIV_QUICK)
 
 /* I5 = F7 as an integer (X0 when it is none) */
-T2_STENCIL(ftoi_5_7) {
-  lua_Integer n_;
-  T2_F2I(n_, F(7), out);  /* (what is out of range differs below) */
-  if (jit_unlikely(JIT_I2DT(n_) != F(7)) && !JIT_MUTATED("t2.ftoi.frac")) goto out;
-  I(5) = n_; T2_NEXT();
- out: ;
-  T2_GOTO(X0);
+#define FTOI(x,d)  \
+T2_STENCIL(ftoi_##d##_7) {  \
+  lua_Integer n_;  \
+  T2_F2I(n_, F(7), out);  /* (what is out of range differs below) */  \
+  if (jit_unlikely(JIT_I2DT(n_) != F(7)) && !JIT_MUTATED("t2.ftoi.frac")) goto out;  \
+  I(d) = n_; T2_NEXT();  \
+ out: ;  \
+  T2_GOTO(X0);  \
 }
+T2_ID(FTOI, x)
 
 /* F7 or Id = the least or greatest of it and 's' (a register, or slot RA):
    as C writes it, for NaNs and the zeros, with 'lua_compare' (OP_LT) of 's'
@@ -630,8 +637,14 @@ T2_STENCIL(name##_##k) {  \
         (r_ == 0 && (!__builtin_signbit(a) || JIT_MUTATED("t2.fmod.zero"))))) ||  \
       JIT_MUTATED("t2.fmod.up"))) {  \
     a = r_; T2_NEXT(); }
+/* math.fmod: only of a positive a */
+#define T2_CMOD(a,b)  \
+  lua_Number r_ = __builtin_fma(-__builtin_floor(a / b), b, a);  \
+  if (jit_likely((a > 0 && r_ >= 0 && r_ < b) || JIT_MUTATED("t2.val.fmod"))) {  \
+    a = r_; T2_NEXT(); }
 #else
 #define T2_FMOD(a,b,quot)	/* empty */
+#define T2_CMOD(a,b)	/* empty */
 #endif
 #define FCALLM(name,k,quot)  \
   FCALLK(name, k, T2_FMOD(F(7), F(6), quot), ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))
@@ -642,7 +655,8 @@ T2_STENCIL(name##_##k) {  \
   FCALLK(t2_fcall2, k, , ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))
 T2_FD(FCALL, x)
 FCALLK(t2_fcall1, 7, , ((T2Fn1)JIT_U64(PC0))(F(7)))
-/* t2_vcall2_5_<k>, t2_vcallm_5_<k>, t2_vcallp_5_<k>: as t2_fcall2, m and p, but the
+/* t2_vcall2_5_<k>, t2_vcallm_5_<k>, t2_vcallp_5_<k>: as t2_fcall2, m and p (and
+   t2_vcallf_5_<k>: math.fmod), but the
    second argument is in I5, as bits, so that no float register has to be free;
    t2_vbits_5_<s> puts it there */
 #define VARG2  \
@@ -652,6 +666,8 @@ FCALLK(t2_fcall1, 7, , ((T2Fn1)JIT_U64(PC0))(F(7)))
   FCALLK(t2_vcallm_5, k, VARG2 T2_FMOD(F(7), y, F(7) / y),  \
          ((T2Fn2)JIT_U64(PC0))(F(7), y))  \
   FCALLK(t2_vcallp_5, k, VARG2 T2_FMOD(F(7), y, F(7) * T2_KF),  \
+         ((T2Fn2)JIT_U64(PC0))(F(7), y))  \
+  FCALLK(t2_vcallf_5, k, VARG2 T2_CMOD(F(7), y),  \
          ((T2Fn2)JIT_U64(PC0))(F(7), y))  \
 T2_STENCIL(t2_vbits_5_##k) {  \
   lua_Integer b_; __builtin_memcpy(&b_, &F(k), sizeof(b_)); I(5) = b_; T2_NEXT(); }
@@ -751,6 +767,10 @@ T2_STENCIL(t2_room_##d) {  \
   T2_ROOMOK(d, X0, A, "t2.bi")  \
   T2_NEXT(); }
 T2_ROOM(1) T2_ROOM(2) T2_ROOM(3) T2_ROOM(4) T2_ROOM(5)
+/* no collection is due */
+T2_STENCIL(tr_nodue) {
+  T2_X0IF(G(L)->GCdebt <= 0, "t2.val.due")
+  T2_NEXT(); }
 /* an iterator may be called: it counts as a C call */
 T2_STENCIL(tr_ccalls) {
   T2_X0IF(getCcalls(L) + 1 >= LUAI_MAXCCALLS, "t2.bi.ccalls")
@@ -1143,6 +1163,12 @@ JIT_STENCIL(tr_deopt) {
   if (jit_likely(e != NULL)) JIT_JUMP(e);
   e = luaJ_h_trdeopt(L, ci, (struct TRGuard *)JIT_U64(PC1));
   if (e != NULL) JIT_JUMP(e);
+  JIT_GOTO(TARGET);
+}
+
+/* the check PC0 failed (PC1: where to say so) */
+JIT_STENCIL(tr_why) {
+  *(uint64_t *)JIT_U64(PC1) = JIT_U64(PC0);
   JIT_GOTO(TARGET);
 }
 
