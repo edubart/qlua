@@ -59,6 +59,7 @@ static void clearnodes (Table *t, unsigned head) {
     setnilkey(gnode(t, i));
     setempty(gval(gnode(t, i)));
   }
+  gnode(t, 0)->u.lid = 0;
   if (head > 0) LASTFREE(t->node) = gnode(t, n);
 }
 
@@ -225,6 +226,7 @@ static int newfield (lua_State *L, Table *t, const TValue *key, const TValue *v)
     if (size > 0) luaM_freemem(L, (char *)old - NODEHEAD(l - 1), NODEBYTES(l - 1));
   }
   n = newnode(t->node, sizenode(t) - 1u, tsvalue(key), &top);
+  if (!luaJ_mutated("t1.newfield.lid")) gnode(t, 0)->u.lid = 0;  /* another layout */
   if (t->lsizenode >= 3) LASTFREE(t->node) = top;
   setobj(L, gval(n), v);
   invalidateTMcache(t);
@@ -232,6 +234,88 @@ static int newfield (lua_State *L, Table *t, const TValue *key, const TValue *v)
   if (!luaJ_mutated("t1.append.sbarrier")) luaC_barrierback(L, obj2gco(t), v);
   return 1;
 }
+
+
+/*
+** Layouts.  All tables with the same strings as keys at the same nodes can have
+** the same number, in their first node: one comparison then tells where the
+** fields of a table are.  A key that is put into a node takes the number away
+** ('insertkey', 'T_NEWKEY'), and copies of a template have that of the template.
+** (Nodes with other keys, or with dead ones, count as free: nothing is said of
+** them.  A string may die: then its number means whatever has its address, and
+** no table with that number has it as a key.)
+*/
+#define LIDBITS	4	/* log2 of the most nodes */
+#define MAXLIDS	1024
+#define MAXMISSES	100
+typedef struct JitLid {
+  unsigned short next;  /* with the same hash */
+  lu_byte lsize, misses;  /* tables that a region took to have it */
+  const void *key[1 << LIDBITS];
+} JitLid;
+
+/* the table 't' of a region has not the number 'want', has it? */
+int luaJ_h_haslid (lua_State *L, Table *t, int want) {
+  JitLid *y = &((JitHint *)(void *)G(L)->jit)->lids[want];
+  if (luaJ_givelid(L, t) == want) return 1;
+  if (y->misses < MAXMISSES) y->misses++;
+  return 0;
+}
+
+/* the number of the layout of 't', or 0 */
+int luaJ_givelid (lua_State *L, Table *t) {
+  JitHint *h = (JitHint *)(void *)G(L)->jit;
+  JitLid y;
+  unsigned k, id, n = sizenode(t), x = n;
+  if (isdummy(t) || t->lsizenode > LIDBITS) return 0;
+  if ((id = gnode(t, 0)->u.lid) != 0) return cast_int(id);
+  memset(&y, 0, sizeof(y));
+  y.lsize = t->lsizenode;
+  for (k = 0; k < n; k++) {
+    if (keyisshrstr(gnode(t, k))) y.key[k] = keystrval(gnode(t, k));
+    x = x * 31 + (unsigned)((uintptr_t)y.key[k] >> 4);
+  }
+  x = (x ^ x >> 8 ^ x >> 16) & 255;
+  for (id = h->lidof[x]; id != 0; id = h->lids[id].next)
+    if (h->lids[id].lsize == y.lsize &&
+        memcmp(h->lids[id].key, y.key, sizeof(y.key)) == 0) break;
+  if (id == 0) {
+    if (h->lids == NULL) h->lids = (JitLid *)calloc(MAXLIDS, sizeof(JitLid));
+    if (h->lids == NULL || h->nlids + 1 >= MAXLIDS) return 0;
+    y.next = h->lidof[x];
+    h->lids[id = ++h->nlids] = y;
+    h->lidof[x] = (unsigned short)id;
+  }
+  gnode(t, 0)->u.lid = (unsigned short)id;
+  return cast_int(id);
+}
+
+/* does layout 'id' have the string 'key' where the inline cache 'nc' says? */
+int luaJ_lidhas (lua_State *L, int id, uint32_t off, unsigned lsize, const void *key) {
+  const JitLid *y = &((JitHint *)(void *)G(L)->jit)->lids[id];
+  return y->lsize == lsize && y->key[off / sizeof(Node)] == key;
+}
+
+/* the layout with the string 'key' where the inline cache ('off', 'lsize') says, if
+   all others with it there only lack keys of that one (tables that still grow
+   into it); or 0 */
+int luaJ_lidof (lua_State *L, uint32_t off, unsigned lsize, const void *key) {
+  const JitHint *h = (JitHint *)(void *)G(L)->jit;
+  int id, k, best = 0;
+  for (id = cast_int(h->nlids); id > 0; id--) {
+    int more = 0, less = 0;
+    if (!luaJ_lidhas(L, id, off, lsize, key)) continue;
+    for (k = 0; best > 0 && k < 1 << LIDBITS; k++) {
+      const void *x = h->lids[id].key[k], *y = h->lids[best].key[k];
+      more |= x != y && x != NULL;
+      less |= x != y && y != NULL;
+    }
+    if (more && less) return 0;
+    if (more || best == 0) best = id;
+  }
+  return h->lids != NULL && h->lids[best].misses < MAXMISSES ? best : 0;
+}
+
 
 
 /* 'tpl' has room for 'nh' > 0 nodes: they get free, and its sizes */
@@ -259,25 +343,45 @@ static void unlate (lua_State *L, const TValue *t) {
   }
 }
 
+/* has 't' the keys of template 'tpl', at the same places, and no others? */
+static int likecopy (const Table *t, const JitTpl *tpl) {
+  unsigned k;
+  if (t->asize > 0 || isdummy(&tpl->t) || t->lsizenode != tpl->t.lsizenode)
+    return 0;
+  for (k = 0; k < sizenode(t); k++) {
+    const Node *n = gnode(t, k), *o = gnode(&tpl->t, k);
+    if (n->u.key_tt != o->u.key_tt || gnext(n) != gnext(o) ||
+        (!keyisnil(n) && keyval(n).gc != keyval(o).gc)) return 0;
+  }
+  return 1;
+}
+
 /*
-** Table 't', the last that was copied from template 'tpl', gets the new key
-** 'key', which its constructor does not have.  When most of them do, the
-** next copies have all keys that 't' gets while it is the last, without values
-** and at the places that the stock functions gave them: they need not grow
-** then, and have their fields at the same places.  That happens once per
-** template.  (The string of such a key may be freed one day, and 't' may be
-** another table at the address of the last copy: only 'base' and 't' are read,
-** and of 't' no key without a value.)
+** Table 't', the last that was copied from template 'tpl' ('last') or one that
+** has just its keys, gets the new key 'key'.  When many do, the next copies
+** have it, too, and all others that 't' has by then, without values and at the
+** places that the stock functions gave them: they need not grow then, and have
+** their fields at the same places.  Each time there is one key more at least.
+** (The string of such a key may be freed one day, and 't' may be another table
+** at the address of the last copy: only 'base' and 't' are read, and of 't' no
+** key without a value.)
 */
 static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
-                                               const Table *t, const TValue *key) {
-  JitTpl *base = tpl->base, *c;
+                                               const Table *t, const TValue *key,
+                                               int last) {
+  JitTpl *base = tpl->base, *c = NULL;
   Table st;
   TValue one;
   unsigned k, n = isdummy(t) ? 0 : sizenode(t);
-  if (tpl != base ? tpl->made > 0 : base->more != NULL || tpl->seen == tpl->made ||
-      (tpl->seen = tpl->made, ++tpl->late < 8) || tpl->late < tpl->made / 2)
-    return;  /* (only the first late key of a table counts) */
+  int most = tpl->made == 0;
+  if (tpl != (base->more ? base->more : base)) return;
+  if (!most) {
+    if (tpl->seen == tpl->made) return;  /* (one key for each copy counts) */
+    tpl->seen = tpl->made;
+    if (++tpl->late < 8) return;
+    most = tpl->late >= tpl->made / 2;
+    if (last && !most) return;
+  }
   if ((t->asize | base->t.asize) > 0 || n > MAXTPLNODES / 2 ||  /* (no lists) */
       !isabstkey(luaH_Hgetshortstr(cast(Table *, t), tsvalue(key)))) return;
   for (k = 0; k < n; k++)  /* only names */
@@ -299,7 +403,8 @@ static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
   luaH_set(L, &st, key, &one);
   n = sizenode(&st);
   for (k = 0; k < n; k++) setempty(gval(gnode(&st, k)));
-  c = (JitTpl *)calloc(1, sizeof(JitTpl) + (n + 1) * sizeof(Node));
+  if (most || n == sizenode(t))  /* (larger tables only when most need them) */
+    c = (JitTpl *)calloc(1, sizeof(JitTpl) + (n + 1) * sizeof(Node));
   if (c != NULL) {
     c->t = tpl->t; c->base = base;
     tplsizes(c, n);
@@ -308,6 +413,7 @@ static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
     c->next = base->next; base->next = c; base->more = c;
     ((JitHint *)(void *)G(L)->jit)->tpl = c;
   }
+  if (c != NULL) luaJ_givelid(L, &c->t);
   luaH_resize(L, &st, 0, 0);
 }
 
@@ -352,6 +458,18 @@ static void revive (lua_State *L, Table *t, const TValue *key) {
       luaV_finishset(L, o, key, val, hres);  \
     prot = 1; }
 
+/* parts of the cases of 'luaJ_h_tabslow': the operand RK(C); nothing found in
+   'o'; the end of a store */
+#define RKC	(TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i)))
+#define MMGET(o,key)  \
+  if (tagisempty(tg)) {  \
+    nci = luaJ_mmget(L, ci, o, key, ra, tg, cont);  \
+    prot = 1;  \
+  }
+#define SETEND(o,key)  \
+  if (hres == HOK) luaV_finishfastset(L, o, rc);  \
+  else finishset(o, key, rc)
+
 
 /*
 ** Slow path of every table get/set stencil (GETTABUP, GETTABLE, GETI,
@@ -381,8 +499,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       TValue *upval = cl->upvals[GETARG_B(i)]->v.p;
       TValue *rc = k + GETARG_C(i);
       luaV_fastget(upval, tsvalue(rc), s2v(ra), luaH_getshortstr, tg);
-      if (tagisempty(tg))
-        { nci = luaJ_mmget(L, ci, upval, rc, ra, tg, cont); prot = 1; }
+      MMGET(upval, rc)
       break;
     }
     case OP_GETTABLE: {
@@ -393,8 +510,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       }
       else
         luaV_fastget(rb, rc, s2v(ra), luaH_get, tg);
-      if (tagisempty(tg))
-        { nci = luaJ_mmget(L, ci, rb, rc, ra, tg, cont); prot = 1; }
+      MMGET(rb, rc)
       break;
     }
     case OP_GETI: {
@@ -404,41 +520,29 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       if (tagisempty(tg)) {
         TValue key;
         setivalue(&key, c);
-        { nci = luaJ_mmget(L, ci, rb, &key, ra, tg, cont); prot = 1; }
+        nci = luaJ_mmget(L, ci, rb, &key, ra, tg, cont); prot = 1;
       }
       break;
     }
-    case OP_GETFIELD: {
+    case OP_GETFIELD: case OP_SELF: {
       TValue *rb = s2v(base + GETARG_B(i));
       TValue *rc = k + GETARG_C(i);
+      if (GET_OPCODE(i) == OP_SELF) setobj2s(L, ra + 1, rb);
       luaV_fastget(rb, tsvalue(rc), s2v(ra), luaH_getshortstr, tg);
-      if (tagisempty(tg))
-        { nci = luaJ_mmget(L, ci, rb, rc, ra, tg, cont); prot = 1; }
-      break;
-    }
-    case OP_SELF: {
-      TValue *rb = s2v(base + GETARG_B(i));
-      TValue *rc = k + GETARG_C(i);
-      setobj2s(L, ra + 1, rb);
-      luaV_fastget(rb, tsvalue(rc), s2v(ra), luaH_getshortstr, tg);
-      if (tagisempty(tg))
-        { nci = luaJ_mmget(L, ci, rb, rc, ra, tg, cont); prot = 1; }
+      MMGET(rb, rc)
       break;
     }
     case OP_SETTABUP: {
       TValue *upval = cl->upvals[GETARG_A(i)]->v.p;
       TValue *rb = k + GETARG_B(i);
-      TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
+      TValue *rc = RKC;
       luaV_fastset(upval, tsvalue(rb), rc, hres, luaH_psetshortstr);
-      if (hres == HOK)
-        luaV_finishfastset(L, upval, rc);
-      else
-        finishset(upval, rb, rc);
+      SETEND(upval, rb)
       break;
     }
     case OP_SETTABLE: {
       TValue *rb = s2v(base + GETARG_B(i));
-      TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
+      TValue *rc = RKC;
       if (ttisinteger(rb)) {
         if (luaJ_append(L, s2v(ra), ivalue(rb), rc, 0))
           { prot = !luaJ_mutated("t1.append.poll"); break; }
@@ -455,15 +559,12 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
         if (ttisshrstring(rb) && newsmall(s2v(ra), rb, rc)) { prot = 1; break; }
         luaV_fastset(s2v(ra), rb, rc, hres, luaH_pset);
       }
-      if (hres == HOK)
-        luaV_finishfastset(L, s2v(ra), rc);
-      else
-        finishset(s2v(ra), rb, rc);
+      SETEND(s2v(ra), rb)
       break;
     }
     case OP_SETI: {
       int b = GETARG_B(i);
-      TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
+      TValue *rc = RKC;
       if (luaJ_append(L, s2v(ra), b, rc, 0))
         { prot = !luaJ_mutated("t1.append.poll"); break; }
       if (b == 1) unlate(L, s2v(ra));
@@ -479,18 +580,18 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
     }
     case OP_SETFIELD: {
       TValue *rb = k + GETARG_B(i);
-      TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
+      TValue *rc = RKC;
       if (ttistable(s2v(ra)) && !ttisnil(rc)) {
         const JitHint *h = (const JitHint *)(void *)G(L)->jit;
+        const Table *t = hvalue(s2v(ra));
         revive(L, hvalue(s2v(ra)), rb);
-        if (h->last == hvalue(s2v(ra))) latekey(L, h->tpl, h->last, rb);
+        if (h->tpl != NULL && h->tpl->made < MAXLATE &&
+            (h->last == t || likecopy(t, h->tpl)))
+          latekey(L, h->tpl, t, rb, h->last == t);
       }
       if (newsmall(s2v(ra), rb, rc)) { prot = 1; break; }
       luaV_fastset(s2v(ra), tsvalue(rb), rc, hres, luaH_psetshortstr);
-      if (hres == HOK)
-        luaV_finishfastset(L, s2v(ra), rc);
-      else
-        finishset(s2v(ra), rb, rc);
+      SETEND(s2v(ra), rb)
       break;
     }
     default: lua_assert(0);
@@ -604,10 +705,10 @@ Table *luaJ_h_newtpl (lua_State *L, JitTpl *tpl) {
   t->marked = luaC_white(g);  /* 'luaC_newobj' */
   t->next = g->allgc;
   g->allgc = obj2gco(t);
-  if (tpl->made < MAXLATE) {  /* 'latekey' or 'unlate' may still learn from it */
+  if (tpl->made < MAXLATE || tpl->base != tpl) {  /* ('unlate': at any time) */
     JitHint *h = (JitHint *)(void *)g->jit;
     h->last = t; h->tpl = tpl;
-    tpl->made += (tpl->base == tpl || tpl->made == 0);
+    tpl->made += (tpl->made < MAXLATE);
   }
   return t;
  nomem:
@@ -711,6 +812,7 @@ static void newtpl (JitCtx *J, int pc) {
   }
   tpl->t.flags |= maskflags;  /* 'luaH_new' */
   for (k = 0; k < nh; k++) setempty(gval(gnode(&tpl->t, k)));
+  luaJ_givelid(J->L, &tpl->t);
 #else
   UNUSED(J); UNUSED(pc);
 #endif

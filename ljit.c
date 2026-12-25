@@ -220,6 +220,7 @@ void luaJ_closestate (lua_State *L) {
     __atomic_add_fetch(&arenasfreed, 1, __ATOMIC_RELAXED);
   }
   free(js->t2.mem);
+  free(js->hint.lids);
   free(js);
   G(L)->jit = NULL;
 }
@@ -267,6 +268,13 @@ static unsigned char *mapnear (const void *anchor) {
   }
   return NULL;
 }
+
+
+/* 2^64 / (2^k - 1), rounded up; 0 when the divisor is 1 (see 'jit_hashmod') */
+#define MODK(k)	((k) < 2 ? 0 : UINT64_MAX / (((uint64_t)1 << (k)) - ((k) > 1)) + 1)
+#define MODK4(k)	MODK(k), MODK(k + 1), MODK(k + 2), MODK(k + 3)
+const uint64_t luaJ_modk[32] = { MODK4(0), MODK4(4), MODK4(8), MODK4(12),
+  MODK4(16), MODK4(20), MODK4(24), MODK4(28) };
 
 
 /* does a call from anywhere in the arena reach 'p'? */
@@ -852,7 +860,7 @@ static void freejp (JitState *js, JitProto *jp) {
   if (jp->codesize) luaJ_codefree(js, jp->code, jp->codesize);
   if (jp->datasize) heapfree(js, jp->dataoff, jp->datasize);
   luaJ_t2_free(js, jp->t2);
-  js->hint.last = NULL;  /* (with its template) */
+  js->hint.last = NULL; js->hint.tpl = NULL;
   while (jp->tpls != NULL) {
     JitTpl *next = jp->tpls->next;
     free(jp->tpls);
@@ -933,7 +941,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   for (it = 0; it < C.nitems; it++) {
     const JitStencil *s = &jit_stencils[C.items[it].st];
     C.items[it].off = (uint32_t)codesize;
-    C.items[it].size = s->size - (strippable(&C, it) ? JIT_ARCH_JUMPSIZE : 0);
+    C.items[it].size = s->size - (strippable(&C, it) ? JIT_ARCH_JUMPSIZE : 0u);
     codesize += C.items[it].size;
   }
   hotend = codesize;
@@ -1048,6 +1056,12 @@ void luaJ_freeproto_ (lua_State *L, Proto *p) {
 void **luaJ_t2_depsof (lua_State *L, Proto *p) {
   if (p->jit == NULL && !compileproto(L, p)) return NULL;
   return &p->jit->t2deps;
+}
+
+/* has the function made half the calls that its own region takes? */
+int luaJ_t2_ran (lua_State *L, const Proto *p) {
+  const JitT2Proto *tp = (const JitT2Proto *)p->jit->t2;
+  return tp != NULL && tp->r[0].fun && tp->r[0].nhot <= luaJ_threshold(L, 0) / 2;
 }
 
 /* }====================================================== */

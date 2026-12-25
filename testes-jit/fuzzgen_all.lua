@@ -2,10 +2,7 @@
 -- every turn, values that nobody reads, functions with '...', iterators in Lua,
 -- tables that are not created and operators, all in the same loops; with hooks,
 -- coroutines, errors, changed metatables and collections in rare turns.
-local seed = tonumber(arg[1]) or 1
-math.randomseed(seed)
-local R = math.random
-local function pick (t) return t[R(#t)] end
+local _, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local out, ind = {}, ""
 local function w (...) out[#out + 1] = ind .. table.concat({...}) .. "\n" end
 w [[

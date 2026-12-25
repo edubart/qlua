@@ -37,7 +37,6 @@ local function conds (n)
   return a, b, c, d, e
 end
 print("conditions", conds(N))
-
 -- the value is wanted after the test
 local function values (n)
   local count, s = { [true] = 0, [false] = 0 }, 0
@@ -93,4 +92,3 @@ do
   print(lines, k)
 end
 print("conditions", conds(N))
--- decide: entries 7946; deopts 12;

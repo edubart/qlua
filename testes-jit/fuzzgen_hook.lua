@@ -26,10 +26,7 @@
 -- another type in a temporary (SETLIST), values with a pointer in the
 -- variable of a numeric loop (FORLOOP changes the value and not the tag).
 -- Rules for generators: README.md.
-local seed = tonumber(arg[1]) or 1
-math.randomseed(seed)
-local R = math.random
-local function pick(t) return t[R(#t)] end
+local seed, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local WARM = pick{30, 90}      -- quiet calls
 local P = {}
 local function w(s) P[#P + 1] = s end

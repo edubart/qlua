@@ -1,9 +1,7 @@
 -- random loops that call tables with '__call' functions of many shapes: with
 -- '...', tail calls, other counts of arguments and results, constructors,
 -- yields, errors, hooks and changes of the function in them
-local seed = tonumber(arg[1]); math.randomseed(seed)
-local R = math.random
-local function pick(t) return t[R(#t)] end
+local _, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local p = {}
 local function w(s) p[#p + 1] = s end
 local NO = R(2, 4)

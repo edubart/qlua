@@ -1,7 +1,5 @@
 -- random programs with '#o' and 'a .. b' of objects with metamethods in Lua
-math.randomseed(tonumber(arg[1]))
-local r = math.random
-local function pick (t) return t[r(#t)] end
+local _, r, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local out = {}
 local function P (...) out[#out + 1] = string.format(...) end
 P("local far, log, G = 1e9, 0, {n = 2.5}")

@@ -56,8 +56,12 @@ done
 KNOWN="
 t2.fact.loop the code after a loop is also reached by the edge that skips it, which has no items
 t2.method.slot only the self-check sees it (case t2_mm_chain with -DLUAJ_T2CHECK)
-t2.upv.store only the self-check sees it (cases tr_upval_join, tr_setupval_spill with -DLUAJ_T2CHECK)
 t2.op.size only keeps a read inside the hash part: the check of the key behind it fails as well
+t2.items.step a loop whose step is not 1 is not taken before the check (shortloop)
+t1.append.sthere no template comes to the insertion with a name that has a value
+t2.lib.first only recover.sh sees it, with a hardware counter of instructions, which the cloud lacks
+t2.lib.newer the same
+t1.lib.str.memory needs a refused allocation, which only the ltests build has (case t2_lib_nomem)
 t2.type.use no code of Lua's compiler reads the result again
 t2.virt.again the counts of fields differ then, and the analysis gives the table up
 t2.virt.merge a table made on the edge does the same, one pass of the analysis later
@@ -65,7 +69,7 @@ t2.virt.merge a table made on the edge does the same, one pass of the analysis l
 # Decision mutants: points whose mutant changes what the JIT decides, not
 # how a program behaves; caught when decide.sh's pinned decisions change, or a
 # loop does not come back to its regions (recover.sh).
-DECIDE="t2.inl.loops t2.concat.leave t2.room.more t2.lib.newer t2.lib.first t2.lib.node2 t2.lib.fuse t2.ver.entry t2.ver.cap t2.ver.first t2.ver.num t2.ver.any t2.room.link t2.room.head t2.peek.type t2.fb.nohoist t2.meet.type t2.edge.fact t2.work t2.cold.runs t2.field.leave t2.key.leave t2.set.leave t2.node.moved t2.upv.learn"
+DECIDE="t1.lib.setmt.mode t2.inl.loops t2.inl.inner t2.concat.leave t2.room.more t2.lib.newer t2.lib.first t2.lib.node2 t2.lib.fuse t2.ver.entry t2.ver.cap t2.ver.first t2.ver.num t2.ver.any t2.room.head t2.peek.type t2.fb.nohoist t2.meet.type t2.edge.fact t2.work t2.cold.runs t2.field.leave t2.key.leave t2.set.leave t2.node.moved t2.upv.learn"
 T0=$(date +%s%N)
 case ${CC:-gcc} in   # (as in check.sh, which exports it and builds the second)
   gcc) STOCK=${STOCK:-$SRC/bench/.build/lua-stock} ;;

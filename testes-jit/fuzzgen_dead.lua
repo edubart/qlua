@@ -1,7 +1,6 @@
 -- fuzzgen_dead.lua: what open and tail calls of builtins leave in dead slots, shown by a hook set
 -- late in a hot loop (no collection: it clears them).  usage: lua fuzzgen_dead.lua SEED
-local seed = tonumber(arg[1]); math.randomseed(seed); local R = math.random
-local function pick(t) return t[R(#t)] end
+local _, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 print[[collectgarbage("stop")
 local STRIPPED = debug.getinfo(1, "l").currentline < 0  -- (without names all are "(temporary)", and right)
 local abs, sin, max, floor, sqrt, fmod, assert, ceil, min = math.abs, math.sin, math.max, math.floor, math.sqrt, math.fmod, assert, math.ceil, math.min

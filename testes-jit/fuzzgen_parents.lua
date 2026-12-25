@@ -1,7 +1,6 @@
 -- lookups through long chains of parents, with cycles, that change in the loop,
 -- also from hooks (depth 1999 to 2001: stock's limit may differ by its count)
-math.randomseed(tonumber(arg[1])); local R=math.random
-local function pick(t) return t[R(#t)] end
+local _, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local d = pick{1, 2, 3, 5, 20, 98, 99, 100, 101, 102, 150, 2100}
 print(("local D = %d"):format(d))
 print([[

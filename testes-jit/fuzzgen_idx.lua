@@ -6,12 +6,7 @@
 -- array, a hash or nothing, metatables and functions replaced in the loop,
 -- yields, errors and hooks inside.
 -- Run: testes-jit/fuzz.sh --gen idx --stock --seeds 1..2000
-local seed = tonumber(arg[1]) or 1; math.randomseed(seed)
-local R = math.random
-local function pick (t) return t[R(#t)] end
-local function chance (p) return R(100) <= p end
-local out = {}
-local function w (s) out[#out + 1] = s end
+local seed, R, pick, w, finish, _, chance = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 w("-- fuzzgen_idx.lua seed " .. seed)
 w[[
 local cnt, co, sw, lim = 0, false, true, 1e9
@@ -100,4 +95,4 @@ w[[
   for i = 1, 60 do local r = {th()}; print(show(r[1]), r[2], show(r[3]), show(r[4]), r[6]); if r[1] == "end" then break end end
   co = false
 end]]
-print(table.concat(out, "\n"))
+finish()

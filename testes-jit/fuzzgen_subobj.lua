@@ -4,8 +4,7 @@
 -- an inlined function, by C, after an 'if'.
 -- lua fuzzgen_subobj.lua SEED > prog.lua
 local seed = math.tointeger(arg[1]) or 1
-math.randomseed(seed)
-local R = math.random
+local _, R = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local out = {}
 local function p (...) out[#out + 1] = string.format(...) end
 local function pick (...) return (select(R(select('#', ...)), ...)) end

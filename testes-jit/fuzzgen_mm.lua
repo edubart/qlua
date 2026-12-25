@@ -7,10 +7,7 @@
 -- upvalues and fields that the functions read, yields, errors, hooks, dead
 -- stack slots, the limit of C calls.  Every result is printed.
 -- Run: testes-jit/fuzz.sh --gen mm --stock --seeds 1..2000
-local seed = tonumber(arg[1]) or 1; math.randomseed(seed)
-local R = math.random
-local function pick (t) return t[R(#t)] end
-local function chance (p) return R(100) <= p end
+local seed, R, pick, _, _, _, chance = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local out = {}
 local function w (s, ...) out[#out + 1] = select("#", ...) > 0 and s:format(...) or s end
 

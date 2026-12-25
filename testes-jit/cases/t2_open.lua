@@ -226,3 +226,20 @@ case("hooks", function ()
   end
   return show(s) .. table.concat(ev, " ")
 end)
+-- the function, late another one, gives more or fewer results; its arguments have two types
+for _, name in ipairs{"fmod", "atan", "log"} do
+  local run, set = load([[local f, floor = ...
+    local function sum (...) local a, b, c = ... return a + (b or 9) + (c and 70 or 0) end
+    return function (n)
+      local r = 0
+      for i = 1, n do
+        local x, y = i * 0.5, 2 if i % 2 == 0 then x = i end
+        r = r + sum(i, f(x, y))
+      end
+      return r
+    end, function (h) f = h end]])(math[name])
+  local a for r = 1, 5 do a = run(50) end
+  for _, h in ipairs{function (x) return x, "b", 3 end, function () end, function (x) return -x end} do
+    set(h) print(name, a, pcall(run, 50)) set(math[name]) run(50) run(50)
+  end
+end

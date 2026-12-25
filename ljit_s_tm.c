@@ -158,6 +158,26 @@ JIT_STENCIL(pgett_##d##_##ks##_##t) { PGET(PH(t), K, ctb(LUA_VTABLE),  \
   }  \
   ELSE  \
   JIT_GOTO(X0);
+/* an integer or a float, as a float: 'v', with tag 'tg' (both made and then one
+   chosen, without a branch: there may be no pattern in the types) */
+#define NUMTOF(tg,v)  {  \
+  Value n_ = *(v), f_;  \
+  f_.n = cast_num(n_.i);  \
+  __asm__("" : "+r"(f_.i));  \
+  if ((tg) == LUA_VNUMINT) n_.i = f_.i;  \
+  F(7) = n_.n; }
+#define ISNUM(tg)	(novariant(tg) == LUA_TNUMBER || JIT_MUTATED("t2.num.tag"))
+#define NGET(h,K)  \
+  Table *h_ = (h);  \
+  T_ARRIDX(u_, K)  \
+  if (jit_likely(u_ < h_->asize) || JIT_MUTATED("t2.num.bound")) {  \
+    Value *arr_ = h_->array;  \
+    lu_byte tg_ = T_ARRTAG(arr_, u_);  \
+    if (jit_likely(ISNUM(tg_))) {  \
+      NUMTOF(tg_, &T_ARRVAL(arr_, u_)) JIT_NEXT(); } }  \
+  JIT_GOTO(X0);
+#define PGN(ks,K,t)  \
+JIT_STENCIL(pgetn_7_##ks##_##t) { NGET(PH(t), K) }
 #define PGQ(d,ks,K,t)  \
 JIT_STENCIL(pgetq_##d##_##ks##_##t) { QGET(d, PH(t), K) }
 #define PSF(d,ks,K,t)  \
@@ -206,13 +226,17 @@ JIT_STENCIL(hset##t##_##d##_##ks) {  \
 JIT_STENCIL(agetq_##d##_##ks) {  \
   TValue *rb = JIT_vRB;  \
   ATAB(rb) { QGET(d, hvalue(rb), K) } }
+#define AGN(ks,K)  \
+JIT_STENCIL(agetn_7_##ks) {  \
+  TValue *rb = JIT_vRB;  \
+  ATAB(rb) { NGET(hvalue(rb), K) } }
 #define AMEM(ks,K)  \
 JIT_STENCIL(agetm_##ks) {  \
   StkId ra = JIT_RA;  \
   TValue *rb = JIT_vRB;  \
   T_ARRGET(rb, K, s2v(ra))  \
   T_SLOW() }  \
-AGQ(5,ks,K) AGQ(7,ks,K)  \
+AGN(ks,K) AGQ(5,ks,K) AGQ(7,ks,K)  \
 JIT_STENCIL(asetm_##ks) {  \
   StkId ra = JIT_RA;  \
   T_ARRSET(s2v(ra), K, JIT_vRC)  \
@@ -551,7 +575,28 @@ JIT_STENCIL(bkc##ty##_##t) {  \
   JIT_GOTO(X0); }  \
 JIT_STENCIL(bkk##ty##_##t) {  \
   BKTK(PH(t), tagv, #ty, )  \
+  JIT_GOTO(X0); }  \
+JIT_STENCIL(bkq##ty##_##t) {  \
+  BKQK(PH(t), tagv, #ty, )  \
   JIT_GOTO(X0); }
+/* the table has layout B ('luaJ_givelid'): all its keys are known.  One without a
+   number gets it */
+#define LID(t)  \
+JIT_STENCIL(lid_##t) {  \
+  Table *h = PH(t);  \
+  int id;  \
+  if (jit_likely(h->node->u.lid == JIT_U32(B)) || JIT_MUTATED("t2.lid")) JIT_NEXT();  \
+  T_COLDREGS();  \
+  T2_KEEP(id = luaJ_h_haslid(L, h, (int)JIT_U32(B)))  \
+  if (t == 5) I(5) = (lua_Integer)(uintptr_t)h;  \
+  if (id) JIT_NEXT();  \
+  JIT_GOTO(X0); }
+EACHI(LID)
+/* 'q': the key is known, too (and alive, as it has a value) */
+#define BKQK(h,tagv,ty,more)  {  \
+  char *p_ = (char *)(h)->node;  \
+  if (jit_likely(rawtt(gval(BK_AT(p_))) == (tagv)) || JIT_MUTATED("t2.bkq.tag")) {  \
+    more; JIT_NEXT(); } }
 /* the same and the load */
 #define BL(ty,R,t,d,tagv,fld)  \
 JIT_STENCIL(blc##ty##_##d##_##t) {  \
@@ -561,6 +606,9 @@ JIT_STENCIL(blc##ty##_##d##_##t) {  \
   JIT_GOTO(X0); }  \
 JIT_STENCIL(blk##ty##_##d##_##t) {  \
   BKTK(PH(t), tagv, #ty, R(d) = (__typeof__(R(d)))gval(BK_AT(p_))->value_.fld)  \
+  JIT_GOTO(X0); }  \
+JIT_STENCIL(blq##ty##_##d##_##t) {  \
+  BKQK(PH(t), tagv, #ty, R(d) = (__typeof__(R(d)))gval(BK_AT(p_))->value_.fld)  \
   JIT_GOTO(X0); }
 #define BLF(h,d)	BL(f, F, h, d, LUA_VNUMFLT, n)
 #define BLI(h,d)  \
@@ -607,23 +655,32 @@ JIT_STENCIL(how##look##p##_##t) {  \
                    lu_byte vt_ = rawtt(rc); Value vv_ = (rc)->value_;  \
                    gval(BK_AT(p_))->value_ = vv_;  \
                    jit_setkvtags(gval(BK_AT(p_)), vt_); T_BARRIERNEXT(h, vt_, vv_))
-/* a number of either type: read as what it is ('WAYS'), written with its tag (y) */
+/* a number of either type: read as a float ('NUMTOF'), or as what it is ('WAYS'),
+   written with its tag (y; w: the key is there) */
+#define BKN(how,t)  \
+JIT_STENCIL(how##getn_7_##t) {  \
+  Table *h = PH(t);  \
+  BK_ANYH(HOW_##how, h, BK_NONNIL(tg_, "get"), if (jit_likely(ISNUM(tg_))) {  \
+                     NUMTOF(tg_, &gval(BK_AT(p_))->value_) JIT_NEXT(); })  \
+  JIT_GOTO(X0); }
 #define BKQ(how,d,t)  \
 JIT_STENCIL(how##getq_##d##_##t) {  \
   Table *h = PH(t);  \
   BK_ANYH(HOW_##how, h, BK_NONNIL(tg_, "get"),  \
           WAYS_##d(tg_, &gval(BK_AT(p_))->value_))  \
   JIT_GOTO(X0); }
-#define BKNH(how,t)	BKQ(how,5,t) BKQ(how,7,t)
+#define BKNH(how,t)	BKN(how,t) BKQ(how,5,t) BKQ(how,7,t)
 #define BKNUM(t)	BKNH(b, t) BKNH(s, t) BKNH(q, t)
-#define BKPUT(nm,t,ASSIGN,tag)  \
+#define BKPUT(nm,how,t,ASSIGN,tag)  \
 JIT_STENCIL(nm##_##t) {  \
   Table *h = PH(t);  \
-  BK_ANYH(HOW_b, h, BK_OVER(h, tg_, "set"), gval(BK_AT(p_))->value_.ASSIGN;  \
+  BK_ANYH(HOW_##how, h, BK_OVER(h, tg_, "set"), gval(BK_AT(p_))->value_.ASSIGN;  \
                    settt_(gval(BK_AT(p_)), tag); JIT_NEXT())  \
   JIT_GOTO(X0); }
-#define BKPUTF(t,d)	BKPUT(ysetf_##d, t, n = F(d), LUA_VNUMFLT)
-#define BKPUTI(t,d)	BKPUT(yseti_##d, t, i = I(d), LUA_VNUMINT)
+#define BKPUTF(t,d)  \
+  BKPUT(ysetf_##d, b, t, n = F(d), LUA_VNUMFLT) BKPUT(wsetf_##d, q, t, n = F(d), LUA_VNUMFLT)
+#define BKPUTI(t,d)  \
+  BKPUT(yseti_##d, b, t, i = I(d), LUA_VNUMINT) BKPUT(wseti_##d, q, t, i = I(d), LUA_VNUMINT)
 #define BKMH(how,t)  \
 JIT_STENCIL(how##getm_##t) {  \
   Table *h = PH(t);  \
@@ -849,31 +906,60 @@ JIT_STENCIL(bglobal) {
 /* R[A] := the C function PC0, if that is what the key K[1] has in the table that
    the key K[0] has in the table in upvalue UVB; the node of the second: holes A
    and K.  (blibc: the upvalue is one of the inlined callee, as above; blibe: only
-   the check, where the region is entered) */
-#define BK_LIB(name,up,set)  \
+   the check, where the region is entered; blibf, blibg: K[0] has the function.)
+   K[2] is the table that the upvalue had, and K[3] where 'luaJ_changes' is kept
+   when all this was seen last, of tables that are watched from then on; but not
+   in a program that changes such tables often */
+#define LIB_CHANGES	512
+#define BK_SEEN(k)	(*(unsigned long *)k[3])
+#if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
+#define BK_CKSEEN(h,TWO,k,f)  \
+  { const TValue *v_ = t_hgetstr(h, (TString *)k[0]);  \
+    if (TWO && v_ != NULL && ttistable(v_))  \
+      v_ = t_hgetstr(hvalue(v_), (TString *)k[1]);  \
+    if (v_ == NULL || !ttislcf(v_) || v_->value_.p != f)  \
+      luaJ_h_assertfail(__LINE__); }
+#else
+#define BK_CKSEEN(h,TWO,k,f)	{}
+#endif
+#define BK_LIB(name,up,TWO,set)  \
 JIT_STENCIL(name) {  \
   const TValue *v = (up)->v.p;  \
   void *const *k = (void *const *)(const void *)&JIT_DATA(KC);  \
-  if (BK_ISTAB(v) && BK_SIZE(hvalue(v))) {  \
-    const Node *n = BK_NODE(hvalue(v));  \
-    if (BS_IS(n, k[0], ctb(LUA_VTABLE), "t2.lib.") &&  \
-        BK_SIZEIS(hvalue(gval(n)), K)) {  \
-      void *f = (void *)JIT_U64(PC0);  \
-      n = BS_NODE(hvalue(gval(n)), A);  \
-      if (BS_IS(n, k[1], LUA_VLCF, "t2.lib.f") &&  \
-          jit_likely(gval(n)->value_.p == f || JIT_MUTATED("t2.lib.fn"))) {  \
-        if (set) { JIT_vRA->value_.p = f; settt_(JIT_vRA, LUA_VLCF); }  \
-        JIT_NEXT(); } } }  \
+  void *f = (void *)JIT_U64(PC0);  \
+  if (BK_ISTAB(v)) {  \
+    Table *h = hvalue(v), *t = h;  \
+    if ((jit_likely((void *)h == k[2]) || JIT_MUTATED("t2.lib.env")) &&  \
+        (jit_likely(BK_SEEN(k) == luaJ_changes) || JIT_MUTATED("t2.lib.seen")))  \
+      BK_CKSEEN(h, TWO, k, f)  \
+    else {  \
+      const Node *n = BK_NODE(h);  \
+      if (!BK_SIZE(h)) JIT_GOTO(X0);  \
+      if (TWO) {  \
+        if (!BS_IS(n, k[0], ctb(LUA_VTABLE), "t2.lib.")) JIT_GOTO(X0);  \
+        t = hvalue(gval(n)); n = BS_NODE(t, A);  \
+        if (!BK_SIZEIS(t, K)) JIT_GOTO(X0);  \
+      }  \
+      if (!BS_IS(n, k[TWO], LUA_VLCF, "t2.lib.f") ||  \
+          !(gval(n)->value_.p == f || JIT_MUTATED("t2.lib.fn"))) JIT_GOTO(X0);  \
+      if ((void *)h == k[2] && (BK_SEEN(k) | luaJ_changes) < LIB_CHANGES) {  \
+        h->flags |= WATCHED; t->flags |= WATCHED;  \
+        BK_SEEN(k) = luaJ_changes; }  \
+    }  \
+    if (set) { JIT_vRA->value_.p = f; settt_(JIT_vRA, LUA_VLCF); }  \
+    JIT_NEXT(); }  \
   JIT_GOTO(X0); }
-BK_LIB(blib, JIT_UPVAL(), 1)
-BK_LIB(blibc, BK_UPVC, 1)
-BK_LIB(blibe, JIT_UPVAL(), 0)
+BK_LIB(blib, JIT_UPVAL(), 1, 1)
+BK_LIB(blibc, BK_UPVC, 1, 1)
+BK_LIB(blibe, JIT_UPVAL(), 1, 0)
+BK_LIB(blibf, JIT_UPVAL(), 0, 1)
+BK_LIB(blibg, BK_UPVC, 0, 1)
 
 /* table 't' in a register, key 'k' in another or constant; the value in a third
    one, or loaded into one of the two.  The scratch register: of a store, for one
    of the two */
 #define PF_KT(k,K,t)  \
-  PGQ(5,k,K,t) PGQ(7,k,K,t) NAT(k,K,t)  \
+  PGN(k,K,t) PGQ(5,k,K,t) PGQ(7,k,K,t) NAT(k,K,t)  \
   T2_FD(PF_F,k,K,t) T2_IS(PF_GET,k,K,t) T2_IR(PF_SET,k,K,t)  \
   PSK(k,K,t) PMM(k,K,t) PSF(7,k,K,t)
 #define PF_F(k,K,t,d)	PGF(d,k,K,t) PSF(d,k,K,t)

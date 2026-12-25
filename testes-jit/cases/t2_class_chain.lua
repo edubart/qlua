@@ -149,8 +149,8 @@ end
 
 -- one change in the last run of a loop, each time with new functions, which have not
 -- learned that it can happen; called through C, which stays in the region
-local function fresh ()
-  return load[[local function m (s) return s.v + 1 end
+local function fresh (name)
+  local code = [[local function m (s) return s.v + 1 end
     local function nop () end
     local function run (l, f)
       local s, fs = 0, {}
@@ -161,7 +161,8 @@ local function fresh ()
       end
       return s
     end
-    return run, m, function (s) return s.v * 100 end]]()
+    return run, m, function (s) return s.v * 100 end]]
+  return load((code:gsub(":m", ":" .. (name or "m"))))()
 end
 local function once (name, depth, change)
   local run, m, other = fresh()
@@ -232,12 +233,13 @@ for how, store in ipairs {
 end
 
 -- a table of the chain gets smaller, and where the name was, others have it
+-- (other names lie at other places)
 for k = 1, 48 do
   for which = 1, 2 do
-    local run, m, other = fresh()
+    local run, m, other = fresh("m" .. k)
     local C, mt, l, spray = {}, {}, {}, {}
-    local t, name, x = C, "m", m
-    if which == 2 then t, name, x = mt, "__index", C; C.m = m else mt.__index = C end
+    local t, name, x = C, "m" .. k, m
+    if which == 2 then C[name] = m; t, name, x = mt, "__index", C else mt.__index = C end
     for i = 1, 31 do t["f" .. i * k] = i end
     t[name] = x
     for i = 1, 40 do l[i] = setmetatable({v = i, w = 1}, mt) end

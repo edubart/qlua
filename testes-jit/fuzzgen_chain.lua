@@ -6,10 +6,8 @@
 -- by several names, objects that '__index' gives itself and that are called.
 -- Late in a loop one thing changes: what the function reads, the object, its
 -- class, a yield, an error, a collection, a hook.
-local seed = tonumber(arg[1]) or 1; math.randomseed(seed * 104729 + 5)
-local R = math.random
-local function P (t) return t[R(#t)] end
-local function C (p) return R(100) <= p end
+local seed, R, P, _, _, _, C = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
+math.randomseed(seed * 104729 + 5)
 local out = {}
 local function w (f, ...) out[#out + 1] = select("#", ...) > 0 and f:format(...) or f end
 local NG, NO = R(2, 5), R(2, 4)

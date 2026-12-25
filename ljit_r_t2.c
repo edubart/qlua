@@ -201,7 +201,8 @@ void luaJ_t2_free (struct JitState *js, void *t2) {
 void luaJ_t2_printstats (const JitT2Stats *t) {
   fprintf(stderr, "[jit] tier2: candidates %lu, compiled %lu, rejected %lu; "
           "entries %lu; deopts %lu; inlined: compiled %lu, entries %lu\n",
-          t->ncand, t->ncompiled, t->nrejected, t->nentry, t->ndeopt, t->ninlcomp, t->ninlent);
+          t->ncand, t->ncompiled, t->nrejected, t->nentry, t->ndeopt,
+          t->ninlcomp, t->ninlent);
 }
 
 

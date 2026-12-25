@@ -32,10 +32,8 @@
 -- F(...) (several values allowed); P(f, ...) runs f under pcall and
 -- folds the outcome.  'i' is the iteration number inside the body.
 -- FUZZSPEC_ONLY=name1,name2 restricts the features (to reduce a failure).
-local seed = tonumber(arg[1]) or 1; math.randomseed(seed)
+local seed, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local NST = tonumber(arg[2]) or 40
-local R = math.random
-local function pick(t) return t[R(#t)] end
 
 local FIELDS = {"x", "y", "z", "a", "n"}
 local OBJS = {"o1", "o2", "o3", "o4", "al", "RV[1]", "RV[2]", "cur"}

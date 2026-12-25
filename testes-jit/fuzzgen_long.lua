@@ -1,8 +1,7 @@
 -- functions of 60 to 260 instructions without loops, inlined in loops: branches,
 -- returns in the middle, tables, calls of small functions, types and
 -- functions that change late, errors in the middle
-math.randomseed(tonumber(arg[1])); local R = math.random
-local function pick (t) return t[R(#t)] end
+local _, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local vars = {"a", "b", "c", "d", "x", "y"}
 local function v () return pick(vars) end
 local function num () return pick{v(), v(), v(), "o.x", "o.y", "p.x", "t[1]", "t[i % 4 + 1]", "up", tostring(R(9)), R(9) .. ".5"} end

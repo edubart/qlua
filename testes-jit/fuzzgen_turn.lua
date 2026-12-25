@@ -1,9 +1,6 @@
 -- random programs: objects that live for one turn, and what a loop keeps of
 -- functions, their upvalues and classes.  lua turn.lua SEED > p.lua
-local seed = tonumber(arg and arg[1]) or 1
-math.randomseed(seed)
-local R = math.random
-local function pick (t) return t[R(#t)] end
+local _, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local out = {}
 local function p (f, ...) out[#out + 1] = select("#", ...) > 0 and f:format(...) or f end
 p "local setmt, floor = setmetatable, math.floor"

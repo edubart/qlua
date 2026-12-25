@@ -15,8 +15,8 @@
 ** A region accepts every opcode.  What it has no register version for
 ** runs its tier-1 stencil, either a copy that leaves the registers alone
 ** or, after writing them back, the ordinary one (a "bridge"); whatever
-** can run Lua code, call out, allocate, raise or yield is a bridge, so
-** nothing else ever sees a stale stack slot.  Every way out of a region
+** can run Lua code that is not inlined, raise, yield or start a collection
+** is a bridge, so nothing else ever sees a stale stack slot.  Every way out of a region
 ** writes the registers back (value and tag) and continues in the tier-1
 ** code, or in the interpreter, at an instruction boundary.  Signals only
 ** set the trap, which back-edges poll.
@@ -166,6 +166,7 @@ T2_FUNC void luaJ_t2_depsfree (void *deps);
 T2_FUNC JitT2Stats *luaJ_t2_stats (struct JitState *js);
 T2_FUNC void luaJ_t2_unprobe (JitT2Ref *r);
 T2_FUNC void **luaJ_t2_depsof (lua_State *L, Proto *p);
+T2_FUNC int luaJ_t2_ran (lua_State *L, const Proto *p);
 
 /* -DLUAJ_STATS (bench/run.sh): what compiling costs, printed at exit.
    costof: the value of 'e', its time counted for tier 't'; costadd: one

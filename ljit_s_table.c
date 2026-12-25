@@ -98,8 +98,8 @@
 ** 'cache2', when 'way2', is a second way: tables of one site often come
 ** in two layouts (instances built by one constructor with some fields
 ** nil, so other collisions).  A miss in both ways moves 'cache' to
-** 'cache2' and puts the new node in 'cache'; a hit in either way keeps
-** both, so two alternating layouts each hit their own way.
+** 'cache2' and puts the new node in 'cache'; a hit in the second way swaps
+** them, since the tables of today often all have the layout seen later.
 */
 /*
 ** The key's hash, read only on the miss paths ('hk' is a constant: 1 and
@@ -137,8 +137,11 @@ TValue *t_uncached (const Table *h, const TString *key, int hk,
     uint32_t c2 = *cache2;
     if (jit_likely(T_CVALID(h, c2))) {
       n = T_CNODE(h, c2);
-      if (jit_likely(keyisshrstr(n) && keyval(n).gc == obj2gco(key)))
+      if (jit_likely(keyisshrstr(n) && keyval(n).gc == obj2gco(key))) {
+        *cache2 = *cache;  /* (reloaded, as below) */
+        *cache = c2;
         return gval(n);
+      }
     }
   }
   n = MAINPOS(h, T_HASH(hk, key));
@@ -450,7 +453,7 @@ TValue *t_hgetint (const Table *h, lua_Integer key) {
   lua_Unsigned ui = l_castS2U(key);
   Node *n;
   if (jit_likely(ui <= cast_uint(INT_MAX)))  /* 'hashint' */
-    n = gnode(h, cast_int(ui) % cast_int((sizenode(h)-1) | 1));
+    n = gnode(h, jit_hashmod(h, (unsigned)ui));
   else
     n = gnode(h, ui % ((sizenode(h)-1u) | 1u));
   for (;;) {
@@ -473,7 +476,7 @@ TValue *t_hgetint (const Table *h, lua_Integer key) {
 #define T_ISOBJKEY(k)	(iscollectable(k) &&  \
 	(!ttisstring(k) || JIT_MUTATED("t1.objkey.long")))
 #define T_OBJPOS(h,key)  \
-	gnode(h, point2uint(gcvalue(key)) % ((sizenode(h) - 1u) | 1u))
+	gnode(h, jit_hashmod(h, point2uint(gcvalue(key))))
 static inline __attribute__((always_inline))
 TValue *t_hgetobj (const Table *h, const TValue *key) {
   Node *n = T_OBJPOS(h, key);
@@ -806,7 +809,7 @@ JIT_STENCIL(LEN) {
                  /* ('self.__index = self' in each call) */  \
                  (tg_ == vt_ && slot_->value_.gc == vv_.gc) ||  \
                  (tg_ == ctb(LUA_VTABLE) &&  \
-                  tsvalue(JIT_KB) != G(L)->tmname[TM_INDEX]),  \
+                  !TABLENAME(G(L), tsvalue(JIT_KB))),  \
                  "t1.setstr.nonnil")) {  \
         slot_->value_ = vv_; jit_setkvtags(slot_, vt_);  \
         T_BARRIERNEXT(h_, vt_, vv_)  \
@@ -866,6 +869,7 @@ JIT_STENCIL(LEN) {
          JIT_MUTATED("t1.newkey.newindex"))) {  \
       mp_->u.key_val.gc = obj2gco(key);  /* setnodekey */  \
       mp_->u.key_tt = tt;  \
+      if (!JIT_MUTATED("t1.newkey.lid")) (h)->node->u.lid = 0;  \
       gval(mp_)->value_ = nv_; settt_(gval(mp_), nt_);  \
       invalidateTMcache(h);  \
       JIT_NEXT();  \

@@ -221,6 +221,9 @@ IOPM(shr) IOPM(mod) IOPM(idiv)
 
 /* divisor 0 or -1: deopt (the generic code raises or special-cases) */
 #define IDIVCHK_S(x,s)  \
+T2_STENCIL(isk_##s) {  \
+  T2_X0IF(I(s) != T2_KI, "t2.isk")  \
+  T2_NEXT(); }  \
 T2_STENCIL(idivchk_##s) {  \
   T2_X0IF(l_castS2U(I(s)) + 1u <= 1u, "t2.idiv.zero")  \
   T2_NEXT(); }
@@ -337,8 +340,9 @@ T2_ID(IABS_D, x)
 #define CX_nle(a,b)	(!((a) <= (b)))
 #define CX_neq(a,b)	(!((a) == (b)))
 
+/* (not T2_NEXT: after 'a == b' GCC would pass one register in both places) */
 #define CMP_BODY(c,x,y)  \
-  { if (CX_##c(x, y)) T2_GOTO(TARGET); T2_NEXT(); }
+  { if (CX_##c(x, y)) T2_GOTO(TARGET); T2_GOTO(CONT); }
 
 #define FCMP_AB(c,a,b)	T2_STENCIL(fcmp_##c##_##a##_##b) CMP_BODY(c, F(a), F(b))
 #define FCMP_K(c,a)  \
@@ -645,10 +649,10 @@ int t2_lttie (const TValue *a, const TValue *b, lua_Number n) {
   if ((!ia && !ib) || (n == 0x1p63 && !(ia && ib))) return ia && !ib;
   return (ia ? ivalue(a) : (lua_Integer)n) < (ib ? ivalue(b) : (lua_Integer)n);
 }
-/* 'last': the slot after the operands, which gets the result too */
-#define T2_MIXMM(name,last,a,b,x,y)  \
+/* (the slot after the operands gets the result too) */
+#define T2_MIXMM(name,a,b,x,y)  \
 T2_STENCIL(name) {  \
-  StkId ra = JIT_RA, p, e = last;  \
+  StkId ra = JIT_RA, p, e = JIT_RB;  \
   const TValue *v = s2v(ra + 1), *w;  \
   lua_Number nv, nw;  \
   T2_MIXNUM(nv, v)  \
@@ -661,10 +665,8 @@ T2_STENCIL(name) {  \
   setobj(L, s2v(ra), v);  \
   setobj(L, s2v(e), v);  \
   T2_NEXT(); }
-T2_MIXMM(tr_mixmin, ra + 3, w, v, nw, nv)
-T2_MIXMM(tr_mixmax, ra + 3, v, w, nv, nw)
-T2_MIXMM(tr_mixminn, JIT_RB, w, v, nw, nv)
-T2_MIXMM(tr_mixmaxn, JIT_RB, v, w, nv, nw)
+T2_MIXMM(tr_mixmin, w, v, nw, nv)
+T2_MIXMM(tr_mixmax, v, w, nv, nw)
 /* the top after an open call: the slot after its only result */
 T2_STENCIL(tr_settop) { L->top.p = JIT_RA; T2_NEXT(); }
 /* no code: the instruction gives slot RA the function PC0, for which the
@@ -674,6 +676,11 @@ T2_STENCIL(tr_isknown) { T2_NEXT(); }
 T2_STENCIL(tr_setfn) {
   TValue *v = JIT_vRA;
   v->value_.f = (lua_CFunction)JIT_U64(PC0); settt_(v, LUA_VLCF);
+  T2_NEXT(); }
+/* R[A] := the number with the bits PC0 */
+T2_STENCIL(tr_seti) { setivalue(JIT_vRA, l_castU2S(JIT_U64(PC0))); T2_NEXT(); }
+T2_STENCIL(tr_setf) {
+  settt_(JIT_vRA, LUA_VNUMFLT); val_(JIT_vRA).i = l_castU2S(JIT_U64(PC0));
   T2_NEXT(); }
 /* slot RA is not false (assert) */
 T2_STENCIL(tr_true) {
@@ -691,12 +698,13 @@ T2_STENCIL(tr_true) {
 #define T2_NOCI4	(T2_NOCI3 || JIT_CI->next->next->next->next == NULL)
 #define TR_ROOM_(name,d,more)  \
 T2_STENCIL(name##_##d) {  \
-  T2_ROOMOK(d)  \
+  T2_ROOMOK(d, X1, B, "t2.room")  \
   more T2_NEXT(); }
 #define T2_ALIVE	if (jit_unlikely(*(void *const *)JIT_U64(PC1) == NULL)) T2_GOTO(X1);
-#define T2_ROOMOK(d)  \
-  if (jit_unlikely(T2_NOCI##d) && !JIT_MUTATED("t2.room.ci")) T2_GOTO(X1);  \
-  T2_X1IF((char *)base + JIT_U32(B) >= (char *)L->stack_last.p, "t2.room.stack")
+#define T2_ROOMOK(d,x,h,mp)  \
+  if (jit_unlikely(T2_NOCI##d) && !JIT_MUTATED(mp ".ci")) T2_GOTO(x);  \
+  if (jit_unlikely((char *)base + JIT_U32(h) >= (char *)L->stack_last.p) &&  \
+      !JIT_MUTATED(mp ".stack")) T2_GOTO(x);
 /* tr_roomc_<d>: and the C calls that 'd' metamethods count as */
 #define TR_ROOM(d)  \
   TR_ROOM_(tr_room, d, T2_ALIVE)  \
@@ -711,8 +719,7 @@ T2_STENCIL(tr_roomn_1) {
   T2_NEXT(); }
 #define T2_ROOM(d)  \
 T2_STENCIL(t2_room_##d) {  \
-  if (jit_unlikely(T2_NOCI##d) && !JIT_MUTATED("t2.bi.ci")) T2_GOTO(X0);  \
-  T2_X0IF((char *)base + JIT_U32(A) >= (char *)L->stack_last.p, "t2.bi.stack")  \
+  T2_ROOMOK(d, X0, A, "t2.bi")  \
   T2_NEXT(); }
 T2_ROOM(1) T2_ROOM(2) T2_ROOM(3) T2_ROOM(4)
 /* an iterator may be called: it counts as a C call */
@@ -789,8 +796,13 @@ TR_OBJOF(tr_objof_u, JIT_UPVAL()->v.p)  /* (_u: in an upvalue) */
   }  \
   if (n == NULL || !ttisLclosure(gval(n)) || !TR_ISM(gval(n)))  \
     luaJ_h_assertfail(__LINE__);
+#define TR_CKOWN  \
+  n = NULL; TR_FIND(n, t, (GCObject *)JIT_U64(PC0))  \
+  if (n == NULL || !ttisLclosure(gval(n)) || !TR_ISM(gval(n)))  \
+    luaJ_h_assertfail(__LINE__);
 #else
 #define TR_CKSEEN
+#define TR_CKOWN
 #endif
 #define TR_LEADSTO(nm,WATCH,parent)  \
 T2_STENCIL(nm) {  \
@@ -804,7 +816,8 @@ T2_STENCIL(nm) {  \
   parent  \
   TR_AT(n, t, BX, AX, key, ctb(LUA_VLCL))  \
   T2_X0IF(!TR_ISM(gval(n)), "t2.class.method")  \
-  if (WATCH && (mt->flags & t->flags & WATCHED)) TR_SEEN = luaJ_changes;  \
+  if (WATCH && (mt->flags & t->flags & WATCHED) && TR_SEEN != NEVERSEEN)  \
+    TR_SEEN = luaJ_changes;  \
   T2_NEXT(); }
 TR_LEADSTO(tr_leadsto1, 1, )
 TR_LEADSTO(tr_leadsto2, 0,
@@ -814,13 +827,16 @@ TR_LEADSTO(tr_leadsto2, 0,
   T2_X0IF(t == NULL, "t2.class.nomt")
   TR_AT(n, t, B, C, index, ctb(LUA_VTABLE))
   t = hvalue(gval(n));)
-TR_LEADSTO(tr_mtleads1, 0, )
+TR_LEADSTO(tr_mtleads1, 1, )
 /* the metatable itself has the closure, in the node A, K */
 T2_STENCIL(tr_mtleads0) {
-  const Table *t = (const Table *)TR_K(2);
+  Table *t = (Table *)TR_K(2);
   const Node *n;
+  if (jit_likely(TR_SEEN == luaJ_changes || JIT_MUTATED("t2.class.seen"))) {
+    TR_CKOWN  T2_NEXT(); }
   TR_AT(n, t, A, K, (GCObject *)JIT_U64(PC0), ctb(LUA_VLCL))
   T2_X0IF(!TR_ISM(gval(n)), "t2.class.method")
+  if (TR_SEEN != NEVERSEEN) { t->flags |= WATCHED; TR_SEEN = luaJ_changes; }
   T2_NEXT(); }
 /* R[A] is a table with the metatable PC1; is the table PC1 */
 T2_STENCIL(tr_hasmt) {
@@ -936,7 +952,7 @@ T2_STENCIL(name) {  \
     if (u - 1u < h->asize && !tagisempty(*getArrTag(h, u - 1u)) &&  \
         !JIT_MUTATED("t2.mm.item")) T2_GOTO(X0);  \
     n = (h->lsizenode == 0) ? gnode(h, 0) : u <= cast_uint(INT_MAX)  \
-      ? gnode(h, cast_int(u) % cast_int((sizenode(h)-1) | 1))  \
+      ? gnode(h, jit_hashmod(h, (unsigned)u))  \
       : gnode(h, u % ((sizenode(h)-1u) | 1u));  \
   }  \
   else if (tt == ctb(LUA_VSHRSTR) || JIT_MUTATED("t2.mm.keytype")) { MM_STR }  \
@@ -1122,11 +1138,13 @@ JIT_STENCIL(tr_moreroom) {
    bytes, CALLST: callstatus, PC0: the caller's savedpc, PC1: where the CALL
    returns to in tier 1 */
 #define TR_PUSH(h)  \
+  TR_FRAME(h, (StkId)((char *)base + JIT_U32(RB)), (void *)JIT_U64(PC1))
+#define TR_FRAME(h,newbase,ret)  \
   CallInfo *nci = ci->next;  \
   lua_assert(nci != NULL);  /* (tr_room; frames in use are not freed) */  \
   ci->u.l.savedpc = (const Instruction *)JIT_U64(PC0);  \
-  ci->u.l.jitret = (void *)JIT_U64(PC1);  \
-  base = (StkId)((char *)base + JIT_U32(RB));  \
+  ci->u.l.jitret = (ret);  \
+  base = (newbase);  \
   nci->func.p = base - 1;  \
   JIT_SETU32(nci->callstatus, h);  \
   nci->top.p = (StkId)((char *)base + JIT_U32(A));  \
@@ -1170,15 +1188,9 @@ JIT_STENCIL(tr_pcrest) {
    not look at L->top.  A: the callee's frame, RB: L->top from R[A] */
 #define TR_CALL(name,before,go)  \
 JIT_STENCIL(name) {  \
-  CallInfo *nci = ci->next;  \
   StkId ra = JIT_RA;  \
   before;  \
-  ci->u.l.savedpc = (const Instruction *)JIT_U64(PC0);  \
-  ci->u.l.jitret = JIT_ADDR(POST);  \
-  nci->func.p = ra;  \
-  JIT_SETU32(nci->callstatus, CALLST);  \
-  nci->top.p = (StkId)((char *)(ra + 1) + JIT_U32(A));  \
-  L->ci = nci; ci = nci; base = ra + 1;  \
+  TR_FRAME(CALLST, ra + 1, JIT_ADDR(POST))  \
   go; }
 TR_CALL(tr_call,
   if (!JIT_MUTATED("t2.call.top")) L->top.p = (StkId)((char *)ra + JIT_U32(RB)),

@@ -256,12 +256,12 @@ typedef struct JitPcInfo {
 
 /*
 ** Template of a constructor: the table that a NEWTABLE and the SETFIELDs
-** with constant keys that surely follow it ('luaJ_newtpl', ljit_r_table.c)
+** with constant keys that surely follow it ('newtpl', ljit_r_table.c)
 ** make, with these keys in the nodes where the stock functions put them,
 ** but without values.  NEWTABLE copies it.  A key without a value is as
 ** good as none, but for the places of others, and so for the order of
-** 'next', which depends on the hash seed anyway.  A second template, 'more',
-** also has the keys that most tables get later ('latekey').
+** 'next', which depends on the hash seed anyway.  Another template, 'more',
+** also has the keys that many tables get later ('latekey').
 */
 #define MAXLATE	256	/* that many copies are looked at */
 typedef struct JitTpl {
@@ -466,6 +466,12 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci,
 LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
                                   unsigned na);
 LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, JitTpl *tpl);
+LUAJ_HELPER int luaJ_h_haslid (lua_State *L, Table *t, int want);
+LUAJ_FUNC int luaJ_givelid (lua_State *L, Table *t);
+LUAJ_FUNC int luaJ_lidhas (lua_State *L, int id, uint32_t off, unsigned lsize,
+                           const void *key);
+LUAJ_FUNC int luaJ_lidof (lua_State *L, uint32_t off, unsigned lsize,
+                           const void *key);
 LUAJ_HELPER void luaJ_h_growlist (lua_State *L, Table *t, unsigned na);
 /* t2, and tr (trdeopt) */
 struct JitT2Ref; struct TRGuard;
@@ -479,6 +485,9 @@ LUAJ_HELPER void luaJ_h_gcstep (lua_State *L, CallInfo *ci,
 LUAJ_HELPER void luaJ_h_moreroom (lua_State *L, CallInfo *ci,
                                   const Instruction *pc, int top, int need,
                                   struct JitT2Ref *r);
+
+/* for the main position of integers and objects: 'jit_hashmod' */
+LUAI_DDEC(const uint64_t luaJ_modk[32];)
 
 /* functions of the libraries whose address compiled code compares */
 #define JIT_LIBFN(n)	LUAI_FUNC int luaJ_##n (lua_State *L);

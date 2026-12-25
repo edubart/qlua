@@ -20,7 +20,8 @@
 **                         compiled, and then of a loop or a function
 **                         before tier 2 compiles it, and failures of a
 **                         check there before it compiles again (0: at once;
-**                         default 64, 2048 and 256)
+**                         default 64, 1024 and 256; the last one times the
+**                         size of the region: 'luaJ_h_trdeopt')
 **   LUA_JIT_STRESS=exit   leave to the driver before every instruction
 **                         (re-enter through the pcmap; with a hook set
 **                         since the last poll, go on): tests only
@@ -71,8 +72,9 @@
 **   re-executed).  Every pc except EXTRAARG has a valid standalone entry.
 ** I8. The C-stack structure is the interpreter's: CALL and TAILCALL are
 **   stackless and leave nCcalls unchanged; TFORCALL, metamethods, __close
-**   and __gc go through luaD_call/ccall, but for '__index' and arithmetic
-**   that are Lua functions (ljit_r_mm.c): stackless too, but counted.
+**   and __gc go through luaD_call/ccall, but for '__index', '__newindex',
+**   '#', arithmetic and iterators that are Lua functions (ljit_r_mm.c):
+**   stackless too, but counted.
 ** I9. L->ci == ci at every helper call.
 ** I10. Stack-slot writes store value_ (8 bytes) and tt_ (1 byte) only.
 **   Never copy a 16-byte StackValue: tbclist.delta lives in the padding.
@@ -88,9 +90,9 @@
 ** I14. (Tier 2) Only a bridge can raise, allocate, call out or yield: the
 **   registers are written back to their slots (value and tag) before it,
 **   and nothing is known after it.  Any other instruction that would,
-**   leaves the region before it has an effect.  (The copy of a constructor's
-**   template allocates, but only when that neither collects nor fails.)
-**   Every way out writes the
+**   leaves the region before it has an effect.  (Tables, strings and
+**   closures are made in regions, but only when that neither collects nor
+**   fails; and an inlined metamethod is no call.)  Every way out writes the
 **   registers back and continues at an instruction boundary in tier-1
 **   code or the interpreter.
 ** I15. Never burn L, ci, base or stack addresses into code.  Proto- and
@@ -193,6 +195,8 @@ struct TString;
 typedef struct JitHint {
   const Node *node; unsigned mask;
   TString *name[15];  /* those of types, then: */
+  struct JitLid *lids; unsigned nlids;  /* layouts: 'luaJ_givelid' */
+  unsigned short lidof[256];
   const Table *last; struct JitTpl *tpl;  /* the last copy of a template: 'latekey' */
 } JitHint;
 enum { NM_INTEGER = 9, NM_FLOAT, NM_META, NM_TOSTRING, NM_FALSE, NM_TRUE, NM_ALL };
@@ -293,6 +297,18 @@ LUAI_FUNC void luaJ_mmunwind (lua_State *L);
 ** all states, which may run in different threads.
 */
 #define WATCHED		(1 << 7)  /* in 'Table.flags' */
+/* is short string 'k' the name of a table by which methods or library functions
+   are found?  Then another table there is a change, too.  (Compared without
+   a call; the whole name: fields like 'title' would lose their speed) */
+#define ISCHAR(k,s,i)	(getshrstr(k)[i] == (s)[i])
+#define ISNAME(k,s)  /* (of 4 to 6 characters) */  \
+	((k)->shrlen == sizeof(s) - 1 && ISCHAR(k, s, 0) && ISCHAR(k, s, 1) &&  \
+	 ISCHAR(k, s, 2) && ISCHAR(k, s, 3) && ISCHAR(k, s, sizeof(s) - 3) &&  \
+	 ISCHAR(k, s, sizeof(s) - 2))
+#define TABLENAME(g,k)  \
+	((k) == (g)->tmname[TM_INDEX] || ISNAME(k, "math") ||  \
+	 ISNAME(k, "string") || ISNAME(k, "table"))
+#define NEVERSEEN	(~0ul)    /* in place of a count: there is no room for one */
 extern JIT_HIDDEN unsigned long luaJ_changes;
 LUAI_FUNC void luaJ_changed (Table *t);
 #define luaJ_ifwatched(t,c)  \

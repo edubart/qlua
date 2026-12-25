@@ -272,3 +272,16 @@ do
   end
 end
 print(table.concat(out, "\n"))
+-- a store by an inlined function through an upvalue of the same number, but its own;
+-- a kept item whose key is stored in the loop
+do local A, B = {n = 1}, {n = 5}
+local function set(v) A.n = v end
+local function run(n) local s = 0 for i = 1, n do s = s + B.n set(i) end return s end
+for r = 1, 20 do run(40) end
+print(run(40), A.n, B.n)
+end
+do local function run1(o, a, n) local s = 0 for i = 1, n do s = s + a[o.k]; o.k = o.k % 2 + 1 end return s end
+local function run2(o, a, n) local s = 0 for i = 1, n do a[1] = a[1] % 2 + 1; s = s + o[a[1]] end return s end
+for r = 1, 30 do run1({k = 1}, {1, 200}, 40) run2({3, 40}, {1}, 40) end
+print(run1({k = 1}, {1, 200}, 41), run2({3, 40}, {1}, 41))
+end

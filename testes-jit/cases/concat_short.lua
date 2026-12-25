@@ -142,3 +142,13 @@ do
     if i % 33 == 0 then print(#s, s) end
   end
 end
+-- short strings, each of which fits while all together do not, by far
+do
+  local a, b, n = rep("a", 40), rep("b", 39), 0
+  local function cat (a, b)
+    return a .. b .. a .. b .. a .. b .. a .. b .. a .. b .. a .. b .. a .. b .. a .. b ..
+           a .. b .. a .. b .. a .. b .. a .. b .. a .. b .. a .. b .. a .. b .. a .. b
+  end
+  for i = 1, 100 do if cat(a, b) == rep(a .. b, 16) then n = n + 1 end end
+  print(n)
+end

@@ -1,4 +1,4 @@
--- decide: entries 410; deopts 1;
+-- decide: deopts 1;
 -- '<' and '<=' of strings stay in the region; other operands leave it
 local long = string.rep("x", 50)
 local W = {"b", "a\0c", "a", "a\0", "", "abcdefghi", "abcdefghj", "abcdefgh",

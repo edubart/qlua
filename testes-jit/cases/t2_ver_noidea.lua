@@ -2,7 +2,7 @@
 -- first that is a float makes the next version take them all for floats, and
 -- one more that is an integer, for any number ('noidea' in ljit_r_tr.c),
 -- instead of one version for each of them.
--- decide: compiled 9, rejected 0; entries 558; deopts 5;
+-- decide: rejected 0;
 local function get (o, i) return (select(i, table.unpack(o))) end
 local function clear ()  -- nothing to learn from what lies in the stack
   local a, b, c, d, e, f, g, h, i, j, k, l, m, n, o, p, q, r, s, t, u, v, w

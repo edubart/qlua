@@ -55,7 +55,7 @@ Steps (quick / `--full`):
 | run-ltests | `run.sh --self`: the same files under the ltests build (lua_assert and the self-check of regions on, the test library T: external strings, and a `luai_userstateyield` that checks where it is called), whose limits are not stock's: def, thr0 and exit against its own LUA_JIT=0 (`--full` adds run-asan: the same under the asan build) |
 | decide | `decide.sh`: JIT decisions pinned by cases. Each `-- decide: TEXT` line of a case must be a substring of its tier-2 statistics line under `LUA_JIT_THRESHOLD=0 LUA_JIT_STATS=1` (e.g. `t2_luaout`: its loops get regions with their calls inlined). mutate.sh runs it for the decision mutants listed in its `DECIDE` (mutants that change what is compiled and not what it does, such as `t2.ver.cap`: how much code the versions of a region may have) |
 | recover | `recover.sh`: for each kind of thing a region assumes (a global, a library function, a field, a method, a type, ...; `recover.lua`), a loop that relies on it is changed once, long after it was compiled, for good or for a while.  Is the loop in its regions again, long after?  Counted in region entries and, where `perf` works, in instructions per turn.  What does not come back today is listed in the script (KNOWN, SLOW).  `-v` prints both numbers.  mutate.sh runs it for the decision mutants, after decide.sh |
-| fuzz-* | `fuzz.sh --stock`: generated programs under stock Lua against the `check` build (release with the self-check of regions, below) in modes off, def, thr0 and exit; the stock reference runs three times and a seed whose reference outputs differ is judged as fuzz.sh says below. Generators: general (`fuzzgen.lua`) and 32 others (`fuzzgen_<gen>.lua`, described below or in its first lines). Quick runs 100 to 500 seeds per generator, `--full` 350 to 1700; check.sh says which modes (`rN`: thr0 with LUA_JIT_T2REGS=N, at most N tier-2 registers per class, so that regions keep most values typed in their slots). |
+| fuzz-* | `fuzz.sh --stock`: generated programs under stock Lua against the `check` build (release with the self-check of regions, below) in modes off, def, thr0 and exit; the stock reference runs three times and a seed whose reference outputs differ is judged as fuzz.sh says below. Generators: general (`fuzzgen.lua`) and the others (`fuzzgen_<gen>.lua`, described below or in its first lines; `_gen.lua` is what they share). Quick runs 100 to 500 seeds per generator, `--full` 350 to 1700; check.sh says which modes (`rN`: thr0 with LUA_JIT_T2REGS=N, at most N tier-2 registers per class, so that regions keep most values typed in their slots). |
 | corohost | the programs of the coro generator in a C host (`corohost.c`, below) |
 | strip, strip-cases | programs of eight generators, and the cases, without debug information |
 | force, fuzz-force | mode `force`: the cases, and 10 new programs of every generator. `--full`: all Lua tests twice, 150 programs per generator twice, 50 without debug information (strip-force), and the cases in the ltests and asan builds |
@@ -81,7 +81,7 @@ could, which removes itself. The output must still be stock's. The choice depend
 program only; what stays random is Lua's string-hash seed. The self-check runs after the items are in, so it
 also proves that each forced exit gets the state it expects. With `LUA_JIT_STATS=1` every exit (`tr_exit`)
 and every chosen check prints how often it was taken: kind (T: tier 1, I: interpreter, G: guard, S: slow path,
-L: load) with what it learns (`hoist`), then body, call or index (in an inlined function or `__index`
+L: load) with what it learns (its `fb`), then body, call or index (in an inlined function or `__index`
 function), and the version; `LUA_JIT_FORCE=0` only counts the exits.
 Not forced: the way of a test that was not compiled, and the jump of a bridge's arithmetic to its MMBIN (there the
 condition is part of the state: a MMBIN of two numbers raises an error), the second and later checks inside
@@ -157,6 +157,12 @@ line prints its rerun command.
   `--strip` (fuzz.sh, run.sh) runs the programs without debug information, on both sides: names of variables may hide a mistake in tier 2, and code from `string.dump(f, true)` or `luac -s` has none.  A case with a line `-- needs names` is left out, where stock itself prints something else each time.
 
   The all generator (`fuzzgen_all.lua`) mixes in the same loops what regions do about tables looked up in every turn, values nobody reads, functions with `...`, iterators, tables that are not created, operators, lists that grow and shrink, and builtins on all these tables.  The changes that end what a region knows (other tables, metatables, functions, hooks, collections, yields) come through `pcall(fs[i])`, so that the region is not left before them.  Its count hooks run at other instructions in an `ltests` build: compare that with itself (`LUA_JIT=0`).
+
+  Others, each named by what it is about; the head of the file says more:
+  - calls: `call` (all shapes, `debug.getinfo` of the callee), `callmm` (`__call`), `sel` (`select` of `...`), `frame` (inlined functions with locals of the caller as upvalues), `known` (conditions made of small functions);
+  - metamethods: `cmp` (`__lt`, `__le`, `__eq`), `lencat` (`#`, `..`), `idx` (`__index` and `__newindex` with keys in variables);
+  - objects: `late` (fields set after `setmetatable`), `subobj` (tables in fields and items), `turn` and `vec` (objects of one turn, sums of vectors), `objkeys` (keys of every type);
+  - loops: `press` (more values than registers), `sums` (keys as `(y - 1) * w + x`), `swap` (what a loop looks up in every turn is stored there, too), `tabends` (`insert`, `remove`, `#t`), `str` (the string library).
 
   The mix generator (`fuzzgen_mix.lua`) takes the programs of gc, coro and hook by turns and makes their classes `__index` functions, so that these meet collections, yields, errors and hooks.
 
