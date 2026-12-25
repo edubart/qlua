@@ -493,6 +493,7 @@ typedef struct TR {
                                      the pc if no other is in it, or -1 */
   int narr;                       /* NPSEUDO, NARR, or 0: no use for them */
   int upt;                        /* the pseudo-slot for this GETTABUP, or -1 */
+  int lacks;                      /* see 'classof' */
   short arrof[NPSEUDO];           /* a slot, or -1 */
   unsigned char upvof[NPSEUDO];
   int upsrc;                      /* 'upslot1': its closure's slot */
@@ -2014,8 +2015,12 @@ static void trycall (TR *R, int pc, int depth) {
     SETARG_B(R->code[pc + 1], GETARG_A(i) - GETARG_A(next) + 1);
     R->open[pc] = 1;
     if (inlinefns(R, pc, depth)) {
-      closeopen(R, pc + 1);  /* (it may be a builtin's: 'return sqrt(o:f())') */
-      if (GET_OPCODE(next) == OP_TAILCALL && R->ctxof[pc]) returns(R, R->ctxof[pc], pc + 2, pc + 3);
+      OpCode op;  /* (what follows may be builtins' calls: 'return sqrt(abs(o:f()))') */
+      do {
+        op = GET_OPCODE(R->code[++pc]);
+        closeopen(R, pc);
+      } while (op == OP_CALL && R->open[pc]);
+      if (op == OP_TAILCALL && R->ctxof[pc]) returns(R, R->ctxof[pc], pc + 1, pc + 2);
     }
     else { R->code[pc] = i; R->code[pc + 1] = next; R->open[pc] = 0; }
   }

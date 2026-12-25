@@ -45,8 +45,29 @@ local function once (f, mask, count, stop, withlines, nogc, size)
   return s
 end
 
+-- the function 'f (...)' as a chunk, its upvalues being globals: tier 2 takes
+-- functions as a whole, but no chunks, and a hook set in the middle of a
+-- region is only seen where that ends (or at a back-edge)
+local function chunk (f)
+  local info = debug.getinfo(f, "S")
+  if info.what == "main" then return f end
+  local src, n = {}, 0
+  for l in io.lines(info.source:sub(2)) do
+    n = n + 1
+    if n >= info.linedefined and n <= info.lastlinedefined then src[#src + 1] = l end
+  end
+  for i = 1, math.huge do
+    local name, v = debug.getupvalue(f, i)
+    if not name then break end
+    if name ~= "_ENV" then _G[name] = v end
+  end
+  return assert(load(table.concat(src, "\n")
+    :match("function [%w ]*%(%.%.%.%)(.*)%f[%w]end%f[%W]"), "=chunk"))
+end
+
 local function scenario (name, f, mask, count, stop, withlines, nogc, size)
   local first, last
+  f = chunk(f)
   for it = 1, HOT do
     local s = once(f, mask, count, stop, withlines, nogc, size)
     if it == 1 then first = s end
@@ -241,6 +262,7 @@ local function bloop (...)
   for i = 1, 20 do x = x + floor(i * 0.5) end
   return x, #t
 end
+bloop = chunk(bloop)
 for i = 1, 2 * HOT do bloop(1, 2) end
 scenario("t2-builtin-call", bloop, "c", 0, false)
 -- a count hook set by the SETLIST of a vararg function before a for
@@ -261,6 +283,7 @@ local function dloop (...)
   for i = 1, 20 do x = x + i // 1 end
   return x, #t
 end
+cloop, dloop = chunk(cloop), chunk(dloop)
 for i = 1, 2 * HOT do cloop(1, 2); dloop(1, 2) end
 scenario("count-loop-call", cloop, "", 7, false, true)
 scenario("count-loop-idiv", dloop, "", 7, false, true)
@@ -310,6 +333,7 @@ local SH = {
      for i = 1, 5 do x = x + i end; return x end},
 }
 for _, sh in ipairs(SH) do
+  sh[2] = chunk(sh[2])
   for i = 1, 2 * HOT do sh[2](1, 2) end
   for _, c in ipairs{1, 2, 3, 7} do
     scenario(sh[1] .. "-count" .. c, sh[2], "", c, false, true, true)
@@ -333,6 +357,7 @@ local function iloop (...)
   for i = 1, 6 do x = x + inl(i, 1) end
   return x, #t
 end
+iloop = chunk(iloop)
 for i = 1, 2 * HOT do iloop(1, 2) end
 scenario("t2-inline-call", iloop, "c", 0, false)
 scenario("t2-inline-cr", iloop, "cr", 0, false, true)
@@ -573,6 +598,19 @@ stopped("t2-builtin", function ()
   local floor, x = math.floor, 0
   while true do x = floor(x * 0.5 + 1.5) end
 end)
+-- functions with '...', which are regions as a whole: loops, and calls without any
+stopped("t2-vararg-while", function (...)
+  local x = select("#", ...)
+  while true do x = x + 1 end
+end)
+stopped("t2-vararg-for", function (...)
+  local x = 0.0
+  for i = 1, math.maxinteger do x = x + i end
+end)
+do
+  local function tail (n, ...) return tail(n + 1, ...) end
+  stopped("t2-vararg-tail", function () return tail(1, 2, 3) end)
+end
 stopped("t1-while", function ()
   local t = {x = 0}
   while true do t.x = t.x + 1 end
