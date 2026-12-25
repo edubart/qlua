@@ -1178,6 +1178,8 @@ static int vt1 (VC *V, int pc, int first) {
   int b = V->st.block, n, t, two = VISCMP(op) || op == OP_TFORLOOP || op == OP_FORPREP;
   int open = (op == OP_CALL || op == OP_VARARG) && GETARG_C(i) == 0;
   VState st;
+  if (op == OP_TFORPREP && pc + 2 + GETARG_Bx(i) > V->fr[0].sc->e)
+    return fail(R, "v:loops");  /* (a 'break' of it ends the region) */
   vputs(V, &V->st, pc);
   append(V, VO_T1, 0, 0, 0, vtakes(i) && V->st.open != VOPENMEM ? V->st.open : 0, pc, b);
   if (V->bl[b].store == 0) { V->bl[b].store = V->bl[b].last; V->bl[b].osnap = 0; }
