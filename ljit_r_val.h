@@ -1089,6 +1089,7 @@ static int vcompare (VC *V, int pc) {
   }
   else if (!eq) return fail(R, "v:compare");
   else if (VI(x)->ty != VI(y)->ty) { x = vkbool(V, 0); y = vkbool(V, 1); }
+  else if (VI(x)->ty == TY_NIL) y = x;
   else if (x != y && (VI(x)->ty == TY_TAB || VI(x)->ty == TY_UD ||  /* ('__eq') */
              (VI(x)->ty == TY_STR && !vshort(V, x) && !vshort(V, y))))
     return fail(R, "v:compare");
@@ -1102,8 +1103,8 @@ static int vcompare (VC *V, int pc) {
     int b = w ? no : yes, t = (w ? !k : k) ? to : pc + 2;
     if (b == 0) continue;
     V->st = st; V->st.block = (VR)b;
+    if (op == OP_TESTSET && w != k) V->st.s[a] = v;  /* (it may jump to the next one) */
     if (t == pc + 2) V->bl[V->bl[b].pred[0]].likely = (unsigned char)w;
-    else if (op == OP_TESTSET) V->st.s[a] = v;
     if (t > pc) vgoto(V, t, 0);
     else {  /* the end of a loop: after the other way */
       if (V->npend >= VMAXPEND) return fail(R, "v:ways");
@@ -1518,7 +1519,7 @@ static int vnext (VC *V, VR r, VR h) {
 
 /* give registers in the order of the code.  When there are none, the value that is
    used least for its life is in memory: a slot's in its slot, if that never
-   changes */
+   changes (a boolean is only in the tag there) */
 static int vregs (VC *V) {
   static const signed char ints[] = {0, 1, 2, 3, 4, 6, 7};
   int act[2][8] = {{0}};  /* the value in a register ... */
@@ -1561,7 +1562,8 @@ static int vregs (VC *V) {
                 V->w[v] * (uint64_t)(V->end[u] - V->pos[u] + 1)) v = u;
           }
           c = V->loc[v];
-          V->loc[v] = (VI(v)->op == VO_SLOT && !(V->written >> VI(v)->k & 1)) ?
+          V->loc[v] = (VI(v)->op == VO_SLOT && VI(v)->ty != TY_BOOL &&
+                       !(V->written >> VI(v)->k & 1)) ?
                       (short)(-1 - VI(v)->k) :
                       (short)(-1 - V->R->nr - V->nspill++);
           if (!f && !V->few) { V->few = 1; return vregs(V); }
