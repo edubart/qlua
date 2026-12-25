@@ -109,7 +109,8 @@ static inline int shortjoin (StkId ra, unsigned int n, char *b) {
     }
     else {
       if (!ok("str", ttisstring(o)) || (k = tsvalue(o)->u.lnglen) > MAXJOIN ||
-          (!fits && l + k > MAXJOIN / 2 && !(fits = mayfit(ra + i, n - i, MAXJOIN - l)))) return -1;
+          (!fits && l + k > MAXJOIN / 2 &&
+           !(fits = mayfit(ra + i, n - i, MAXJOIN - l)))) return -1;
       memcpy(b + l, getlngstr(tsvalue(o)), k);
     }
     l += k;
