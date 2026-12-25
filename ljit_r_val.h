@@ -1117,6 +1117,7 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
       r = vemit(V, VO_ITEMN, TY_FLT, arr, b, 0, (int)k, VK_NUM);
       r = PURE(VO_NUM, TY_MIX, r, PURE(VO_BXOR, TY_INT,
                vemit(V, VO_LOAD, TY_BOOL, arr, b, 0, tag, VK_NUM), vkint(V, 1), 0), 0);
+      V->floor = 0;
     }
     else return vtyped(V, ty, arr, b, (int)-k * 8, tag, VK_ITEM(ty), &o);
   }
