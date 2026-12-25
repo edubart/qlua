@@ -363,6 +363,7 @@ static int likecopy (const Table *t, const JitTpl *tpl) {
 ** have it, too, and all others that 't' has by then, without values and at the
 ** places that the stock functions gave them: they need not grow then, and have
 ** their fields at the same places.  Each time there is one key more at least.
+** A last copy teaches a learned template only early: regions know its layout.
 ** (The string of such a key may be freed one day, and 't' may be another table
 ** at the address of the last copy: only 'base' and 't' are read, and of 't' no
 ** key without a value.)
@@ -381,7 +382,8 @@ static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
     tpl->seen = tpl->made;
     if (++tpl->late < 8) return;
     most = tpl->late >= tpl->made / 2;
-    if (last && !most) return;
+    if (last && (!most || (tpl != base && tpl->made > MAXLATE / 8 &&
+                          !luaJ_mutated("t1.latekey.old")))) return;
   }
   if ((t->asize | base->t.asize) > 0 || n > MAXTPLNODES / 2 ||  /* (no lists) */
       !isabstkey(luaH_Hgetshortstr(cast(Table *, t), tsvalue(key)))) return;
