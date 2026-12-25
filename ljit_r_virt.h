@@ -661,10 +661,6 @@ static int real (TR *R, int k) {
     if (ISVT(R->cur[s])) continue;
     if (!flush1(R, s)) return 0;
   }
-  for (s = 0; s < R->nr; s++)  /* (pseudo-slots are only in registers) */
-    if (!ISVT(R->cur[s]) && (R->cur[s] & ST_COPY) &&
-        ISARR(R, SRC(R->cur[s])) && !luaJ_mutated("t2.virt.keptcopy") &&
-        !endcopy(R, s)) return 0;
   for (s = 0; s < R->ns; s++)
     if (R->cur[s] & ST_REG) R->cur[s] = (State)noreg(R, s, R->cur[s]);
   if (R->mode == M_EMIT) {
