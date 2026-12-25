@@ -166,9 +166,12 @@ typedef int State;
 #define OWN_SLOT	((uint64_t)1 << 63)	/* (in the key) of a slot, its frame at
 				   that of bit 48 on; 'nc': its tag then,
 				   and 0x100 */
+#define OWN_WAY		((uint64_t)1 << 60)	/* no check: a rare way to there */
 #define OWN_SET		32	/* (in 'here') a store may be of any item */
 #define OWN_GROW	((uint64_t)1 << 61)	/* a store that was none after the last item */
 #define OWN_TMP		((uint64_t)1 << 62)	/* the value is in the slot of bit 48 on */
+#define OWN_FAR		((uint64_t)1 << 59)	/* a loop does not reach all of its items */
+#define OWN_EACH	128	/* (in 'here') so it checks each when it gets there */
 #define MAXGIVEN	16
 #define MAXFNS		8	/* functions that are inlined at one call */
 typedef struct TRFb {
@@ -277,7 +280,8 @@ typedef struct Snap { State *st; signed char *reg; } Snap;
 
 typedef struct Exit {
   int kind, tpc, gpc, slot, fb, pushed, item;
-  int back;  /* of a store to an array: the item after it, or -1; else 0 */
+  int back;  /* of a store of an item: the item after it, or -1; else 0 */
+  int any;   /* any new item, by 'luaJ_newitem' */
   int room;  /* for a lack of CallInfos or stack slots, maybe (NEEDROOM) */
   uint64_t why;  /* (ljit_r_val.h) the check that comes here, to be learned */
   Snap s;
@@ -1066,12 +1070,12 @@ static int emitexit (TR *R, Exit *x) {
                            : luaJ_mutated("t2.exit.flush")) break;
     if ((R->cur[s] & ST_DIRTY) && !ISKEPT(R, s) && !flush1(R, s)) return 0;
   }
-  if (x->back > 0 && !R->made) {
+  for (s = 0; s <= x->any && x->back > 0 && !R->made; s++) {
     Instruction i = R->code[x->tpc];
-    int k = GETARG_B(i);
-    if (!(t = put(R, GET_OPCODE(i) == OP_SETI ? JIT_ST_tm_grow_k : JIT_ST_tm_grow_m,
+    int isk = GET_OPCODE(i) == OP_SETI, k = GETARG_B(i);
+    if (!(t = put(R, s ? JIT_ST_tm_grow_v : isk ? JIT_ST_tm_grow_k : JIT_ST_tm_grow_m,
                   GETARG_A(i)))) return 0;
-    t->a = (GET_OPCODE(i) == OP_SETI) ? (uint32_t)k : SLOTS(k);
+    t->a = isk ? (uint32_t)k : SLOTS(k);
     t->rb = SLOTS(GETARG_C(i));
     if (GETARG_k(i)) t->pc0 = ADDR(&KT(R, x->tpc)[GETARG_C(i)]);
     t->target = ref(K_ITEM, x->back);
@@ -2172,9 +2176,10 @@ static void learnown (lua_State *L, TRVer *v, const TRGuard *g) {
   int s = -1, bit = (why & OWN_GROW) ? OWN_SET : 1 << (why & 3);
   const void *key;
   TRFb *f;
+  if (why & OWN_FAR) bit = OWN_EACH;
   if (why & OWN_SLOT) s = (int)(why >> 2 & 0x3fff) - (int)(why >> 48 & 0x3fff);
   else if (why & OWN_TMP) { s = (int)(why >> 48 & 0x3fff); why &= ((uint64_t)1 << 48) - 1; }
-  key = (const void *)(uintptr_t)(why & ~(OWN_GROW | 3));
+  key = (const void *)(uintptr_t)(why & ~(OWN_GROW | OWN_FAR | 3));
   for (f = v->fb; f < v->fb + v->nfb; f++)
     if (f->ty == FB_OWN && f->key == key) break;
   if (f == v->fb + v->nfb) {

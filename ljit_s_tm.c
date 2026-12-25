@@ -272,6 +272,19 @@ JIT_STENCIL(grow_##nm) {  \
 #define GROWKEY	((const TValue *)JIT_PLUS(base, A))
 GROW(m, ttisinteger(GROWKEY), ivalue(GROWKEY))
 GROW(k, 1, (lua_Integer)JIT_U32(A))
+/* then any other new key ('setback').  Without nodes only a name finds a place */
+JIT_STENCIL(grow_v) {
+  const TValue *v;
+  int done;
+  if (!ttistable(JIT_vRA) || (isdummy(hvalue(JIT_vRA)) && !ttisshrstring(GROWKEY)))
+    JIT_NEXT();
+  T_COLDREGS();
+  v = (const TValue *)JIT_U64(PC0);
+  if (v == NULL) v = JIT_vRB;
+  T2_KEEP(done = luaJ_newitem(L, hvalue(JIT_vRA), GROWKEY, v))
+  if (done) JIT_GOTO(TARGET);
+  JIT_NEXT(); }
+
 /* after a store that missed, all in the slots: go on only if the hash part has
    the item.  Else it is a new key: nothing to learn, and as the next ones are
    likely to be new too, 15 of them are not looked up (PC1: how many still).
@@ -1135,13 +1148,13 @@ JIT_STENCIL(vtag_##nm##_##t) {  \
 /* the same with bit 4, which one variant has */
 #define VTAGE(nm,ofs,t)  \
 JIT_STENCIL(vtage_##nm##_##t) {  \
-  T2_X0IF((lu_byte)(*(lu_byte *)(VAT(t) + ofs) | 0x10) != (lu_byte)JIT_U32(B), "t2.val.tage")  \
+  T2_X0IF(!JIT_EQ8((lu_byte)(*(lu_byte *)(VAT(t) + ofs) | 0x10), B), "t2.val.tage")  \
   JIT_NEXT(); }
 /* the byte there := the constant B, or the byte in I5: the tag of the string or of the
    boolean in Id */
 #define VPUTT(nm,ofs,t)  \
 JIT_STENCIL(vputt_##nm##_##t) {  \
-  *(lu_byte *)(VAT(t) + ofs) = cast_byte(JIT_U32(B)); JIT_NEXT(); }  \
+  JIT_SET8(*(lu_byte *)(VAT(t) + ofs), B) JIT_NEXT(); }  \
 JIT_STENCIL(vputb_5_##nm##_##t) {  \
   *(lu_byte *)(VAT(t) + ofs) = (lu_byte)I(5); JIT_NEXT(); }
 #define VTAGOF(d)  \
@@ -1161,15 +1174,21 @@ JIT_STENCIL(vgett_5_##nm##_##t) {  \
    full up to it and grows: it is 0 then.  X1: tier 1 does it */
 #define VGROW(nm,x,t)  \
 JIT_STENCIL(grow_##nm##_##t) {  \
-  Table *h = PH(t);  \
-  lua_Unsigned u = l_castS2U(x) + (lua_Unsigned)(lua_Integer)JIT_S32(SC);  \
-  if (jit_likely(u < h->asize || JIT_MUTATED("t2.val.growb"))) {  \
-    lu_byte g = *getArrTag(h, u) & 0x0f;  \
-    T2_X0IF(g != 0 && g != (lu_byte)JIT_U32(B), "t2.val.growt")  \
-    JIT_NEXT();  \
+  {  \
+    const Table *h = PH(t);  \
+    lua_Unsigned u = l_castS2U(x);  \
+    if (jit_likely(u < h->asize || JIT_MUTATED("t2.val.growb"))) {  \
+      lu_byte g = *getArrTag(h, u) & 0x0f;  \
+      T2_X0IF(g != 0 && g != (lu_byte)JIT_U32(B), "t2.val.growt")  \
+      JIT_NEXT();  \
+    }  \
   }  \
   {  \
     int done;  \
+    Table *h;  \
+    lua_Unsigned u;  \
+    T_COLDREGS();  \
+    h = PH(t); u = l_castS2U(x);  \
     T2_KEEP(done = luaJ_growitem(L, h, u))  \
     if (jit_likely(done > 0)) JIT_NEXT();  \
     if (done < 0) JIT_GOTO(X0);  \
@@ -1280,12 +1299,18 @@ JIT_STENCIL(vtstb_##c##_##nm##_##t) {  \
   if (tt == is) JIT_GOTO(TARGET);  \
   T2_X0IF(tt != not, "t2.val.tstb")  \
   JIT_NEXT(); }
+/* the same for what was checked before */
+#define VTSTC(c,is,nm,ofs,t)  \
+JIT_STENCIL(vtstc_##c##_##nm##_##t) {  \
+  if (*(lu_byte *)(VAT(t) + ofs) == is) JIT_GOTO(TARGET);  \
+  JIT_NEXT(); }
 #define VTSTBS(nm,ofs,t)  \
   VTSTB(y, LUA_VTRUE, LUA_VFALSE, nm, ofs, t)  \
-  VTSTB(n, LUA_VFALSE, LUA_VTRUE, nm, ofs, t)
+  VTSTB(n, LUA_VFALSE, LUA_VTRUE, nm, ofs, t)  \
+  VTSTC(y, LUA_VTRUE, nm, ofs, t) VTSTC(n, LUA_VFALSE, nm, ofs, t)
 #define V_NT(t,n)  \
   VTSTBS(n, VOFS(n, 1), t)  \
-  VGROW(n, I(n), t) VGET(n, I(n), t) VSET(n, I(n), t)  \
+  VGROW(n, JIT_PLUSS32(I(n), SC), t) VGET(n, I(n), t) VSET(n, I(n), t)  \
   VPUTT(n, VOFS(n, 1), t)  \
   T2_FD(VPUTN_N,n,t) VPUTN_N(n,t,7) T2_FD(VNUM_N,n,t) VNUM_N(n,t,7)  \
   VTAGE(n, VOFS(n, 1), t) VGETB(n, VOFS(n, 1), t) VGETT(n, VOFS(n, 1), t)  \
@@ -1327,7 +1352,7 @@ JIT_STENCIL(vbnd_##nm##_##t) {  \
 #define VBND_N(t,n)	VBND(n, JIT_PLUSS32(I(n), SC), t)
 #define V_T(t)  \
   VTSTBS(k, 0, t)  \
-  VGROW(k, 0, t) VGET(k, 0, t) VSET(k, 0, t) VPUTT(k, 0, t)  \
+  VGROW(k, JIT_S32(SC), t) VGET(k, 0, t) VSET(k, 0, t) VPUTT(k, 0, t)  \
   T2_FD(VPUTN_K,t) VPUTN_K(t,7) T2_FD(VNUM_K,t) VNUM_K(t,7)  \
   VTAGE(k, 0, t) VGETB(k, 0, t) VGETT(k, 0, t)  \
   T2_IR(V_NT,t) T2_FD(VNUMF_K,t) VNUMF_K(t,7) T2_FD(VFK_D,t) VFK_D(t,7)  \
@@ -1335,7 +1360,7 @@ JIT_STENCIL(vbnd_##nm##_##t) {  \
 EACHI(V_T)
 
 /* the items of the table in register t from index I5 plus KO on, up to that
-   plus SC times register c (or a constant), are in its array part and all have
+   plus SC times register c (or a constant), are in its array part (X1) and all have
    the tag B ('e': or its variant without bit 4) */
 #define VALL(nm,t,c,N,M)  \
 JIT_STENCIL(nm##_5_##t##_##c) {  \
@@ -1348,7 +1373,7 @@ JIT_STENCIL(nm##_5_##t##_##c) {  \
   if (jit_unlikely((l_castS2U(N) >= h->asize && !JIT_MUTATED("t2.val.count")) ||  \
                    (u >= h->asize && !JIT_MUTATED("t2.val.first")) ||  \
                    (v >= h->asize && !JIT_MUTATED("t2.val.last"))))  \
-    JIT_GOTO(X0);  \
+    JIT_GOTO(X1);  \
   if (n < 0) { u = v; n = -n; }  \
   p = getArrTag(h, u);  \
   /* the last 8 (of fewer, those before the first: values and size are there) */  \
