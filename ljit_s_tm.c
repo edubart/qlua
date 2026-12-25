@@ -1333,7 +1333,7 @@ JIT_STENCIL(vfast_##k) {  \
 JIT_STENCIL(vstreq_5_##k) {  \
   VSTR2  \
   lua_Integer r = (a == b);  \
-  if (!r && jit_unlikely(!strisshr(a) && !strisshr(b)) && !JIT_MUTATED("t2.val.long"))  \
+  if (!r && jit_unlikely(!strisshr(a) || !strisshr(b)) && !JIT_MUTATED("t2.val.long"))  \
     T2_KEEP(r = luaS_eqstr(a, b))  \
   FDEADS(k) FDEAD(k,7)  \
   I(5) = r; JIT_NEXT(); }  \

@@ -125,7 +125,7 @@ static int vfits (const VC *V, int k, const VR *arg, int n) {
         !((*t == '#' || *t == '?') && c && (c != 'b' || *t == '?')))) return 0;
     if (t[1] != '+') t++;
   }
-  return n > 0 && (*t == '\0' || t[1] == '+') &&
+  return n >= (int)strcspn(vlib[k].args, "+") && (*t == '\0' || t[1] == '+') &&
          (vlib[k].how != 'S' || arg[1] == arg[2]);
 }
 

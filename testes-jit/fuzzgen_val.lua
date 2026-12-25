@@ -58,7 +58,9 @@ local function callees (f)
   w "do local u, v, G, n = 3, 0.5, flts(9), 3"
   w "function ci (i, j, x, y)"; body(I, true)
   w "function cf (x, y, i, j)"; body(F, true)
-  w "function cp (i, j, x, y)"; body(function () return pick{"true", "false", C(), "nil", C() .. " and " .. C()} end, not chance(4))
+  w "function cp (i, j, x, y)"
+  if chance(2) then w "local r = false for q = i, j do r = not r end if y > x then r = true end return r end"
+  else body(function () return pick{"true", "false", C(), "nil", C() .. " and " .. C()} end, not chance(4)) end
   w "function ct (i, j, x, y)"; body(function () return I() .. ", " .. F() end, true)
   w "function cn (i, j, x, y)"; body(function () return pick{"ci(i, j, x, y)", "ci(j, i, y, x)", "ci(i, 1, x, x) + 1", I()} end, true)
   w "function cm (x, y, i, j)"; body(function () return pick{"cf(x, y, i, j)", "cf(y, x, j, i) * 2", "cp(i, j, x, y) and x or y"} end, true)
