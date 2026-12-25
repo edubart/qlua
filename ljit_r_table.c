@@ -770,7 +770,7 @@ static int tplskips (const Proto *p, Instruction i, int r) {
     case OP_LOADNIL: return a > r || a + GETARG_B(i) < r;
     case OP_GETTABLE: case OP_ADD: case OP_SUB: case OP_MUL: case OP_MOD:
     case OP_POW: case OP_DIV: case OP_IDIV: case OP_BAND: case OP_BOR:
-    case OP_BXOR: case OP_SHL: case OP_SHR: case OP_MMBIN: case OP_SETTABLE:
+    case OP_BXOR: case OP_SHL: case OP_SHR: case OP_SETTABLE:
       if (GETARG_C(i) == r) return 0;  /* else: */  /* FALLTHROUGH */
     case OP_MOVE: case OP_GETI: case OP_GETFIELD: case OP_ADDI: case OP_ADDK:
     case OP_SUBK: case OP_MULK: case OP_MODK: case OP_POWK: case OP_DIVK:
@@ -778,7 +778,7 @@ static int tplskips (const Proto *p, Instruction i, int r) {
     case OP_SHRI: case OP_UNM: case OP_BNOT:
     case OP_NOT: case OP_LEN: case OP_EQ: case OP_LT: case OP_LE: case OP_EQK:
     case OP_EQI: case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
-    case OP_TESTSET:
+    case OP_TESTSET: case OP_MMBIN:  /* (its C is no register) */
       return a != r && GETARG_B(i) != r;
     case OP_SETFIELD: case OP_SETI:
       return a != r && GETARG_C(i) != r;
