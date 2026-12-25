@@ -65,7 +65,8 @@ TString *jit_charstr (global_State *g, const TString *s, lua_Integer i) {
       if (cast_uchar(getshrstr(c)[0]) == b && c->shrlen == 1) break;
     }
     if (jit_unlikely(isdead(g, c)) && !JIT_MUTATED("t2.char.dead")) return NULL;
-    *known = c;
+    if (jit_likely(b != 0) || JIT_MUTATED("t2.char.zero"))  /* ('luaS_new' would */
+      *known = c;  /* find "\0" for "") */
   }
   return (jit_unlikely(JIT_GCDUE(g)) && !JIT_MUTATED("t2.char.gc")) ? NULL : c;
 }

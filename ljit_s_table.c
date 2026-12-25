@@ -98,8 +98,8 @@
 ** 'cache2', when 'way2', is a second way: tables of one site often come
 ** in two layouts (instances built by one constructor with some fields
 ** nil, so other collisions).  A miss in both ways moves 'cache' to
-** 'cache2' and puts the new node in 'cache'; a hit in either way keeps
-** both, so two alternating layouts each hit their own way.
+** 'cache2' and puts the new node in 'cache'; a hit in the second way swaps
+** them, since the tables of today often all have the layout seen later.
 */
 /*
 ** The key's hash, read only on the miss paths ('hk' is a constant: 1 and
@@ -137,8 +137,11 @@ TValue *t_uncached (const Table *h, const TString *key, int hk,
     uint32_t c2 = *cache2;
     if (jit_likely(T_CVALID(h, c2))) {
       n = T_CNODE(h, c2);
-      if (jit_likely(keyisshrstr(n) && keyval(n).gc == obj2gco(key)))
+      if (jit_likely(keyisshrstr(n) && keyval(n).gc == obj2gco(key))) {
+        *cache2 = *cache;  /* (reloaded, as below) */
+        *cache = c2;
         return gval(n);
+      }
     }
   }
   n = MAINPOS(h, T_HASH(hk, key));
