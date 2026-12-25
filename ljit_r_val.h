@@ -1638,7 +1638,7 @@ static int vexitcode (VC *V, Exit *x) {
     t->pc1 = ADDR(g);
     t->target = ref(K_ITEM, R->nitems);
   }
-  if (x->room) {  /* for the values in memory */
+  if (x->room) {  /* make it, or it might be missing for ever */
     if (!(t = item(R, JIT_ST_tr_moreroom))) return 0;
     t->pc0 = ADDR(u + 1);
     t->a = (uint32_t)luaP_isIT(*u);
@@ -1874,12 +1874,21 @@ static int vinscode (VC *V, VR r) {
   return 1;
 }
 
-/* the values of block 'to' that depend on the way: all at once, from 'b' */
-static int vmoves (VC *V, int b, int to) {
+/* the register that the step of the loop has left 'k' too high, 'd', as it was: in 'to' */
+static int vunstep (VC *V, int d, int to, int k) {
+  Item *t = item(V->R, stidx("t2_iop_add_%d_%d_k", to, d));
+  if (t) t->a = (uint32_t)-k;
+  return t ? to : -1;
+}
+
+/* the values of block 'to' that depend on the way: all at once, from 'b'; 'late':
+   the counter of the loop has made its step */
+static int vmoves (VC *V, int b, int to, int late) {
   TR *R = V->R;
   struct { VR v, src; int f, to, from; } m[2 * 8];  /* from: a register, or -1 */
   int n = 0, k, j, d, way = V->bl[to].pred[0] != b;
-  VR r, q;
+  const VLoop *L = &V->lp[V->bl[to].loop];
+  VR r, q, iv = late ? L->iv : 0;
 #define FROM(r)	(way ? VI(r)->b : VI(r)->a)
   for (r = V->bl[to].phi; r; r = VI(r)->next) {
     VR s = FROM(r);
@@ -1893,6 +1902,7 @@ static int vmoves (VC *V, int b, int to) {
     for (q = V->bl[to].phi; q; q = VI(q)->next)  /* (those in memory come first) */
       if (V->need[q] >= 2 && q != r && FROM(q) == r) return fail(R, "v:moves");
     d = VISFLT(r) ? vfreg(V, s, 7) : vireg(V, s, ISCR);
+    if (d >= 0 && iv && s == iv) d = vunstep(V, d, ISCR, L->step);
     if (d < 0 || !vput(V, r, d)) return 0;
   }
   while (n > 0) {
@@ -1909,6 +1919,7 @@ static int vmoves (VC *V, int b, int to) {
     }
     d = m[k].from >= 0 ? m[k].from :
         m[k].f ? vfreg(V, m[k].src, m[k].to) : vireg(V, m[k].src, m[k].to);
+    if (d >= 0 && iv && m[k].src == iv) d = vunstep(V, d, m[k].to, L->step);
     if (d < 0 || !movereg(R, m[k].f ? TY_FLT : TY_INT, m[k].to, d)) return 0;
     m[k] = m[--n];
   }
@@ -1988,7 +1999,7 @@ static int vblockcode (VC *V, int b, int *next) {
       const VIns *i = VI(B->last);
       int early = vearly(V, b, to);
       if (!exititem(R, newitem(R, JIT_ST_t2_poll), vexitref(V, B->snap, EX_INTERP)) ||
-          (early && !vmoves(V, b, to))) return 0;
+          (early && !vmoves(V, b, to, 0))) return 0;
       if (VHASREG(i->a) && VHASREG(i->b)) {
         if (!(t = item(R, stidx("tm_vloop_%d_%d", V->loc[i->a], V->loc[i->b])))) return 0;
         t->a = (uint32_t)i->k;
@@ -2004,12 +2015,12 @@ static int vblockcode (VC *V, int b, int *next) {
     }
     default:
       if (to > b) {
-        if (!vmoves(V, b, to)) return 0;
+        if (!vmoves(V, b, to, 0)) return 0;
         if (R->stubs[to].item >= 0) return jump(R, ref(K_STUB, to));
         *next = to;
         return 1;
       }
-      if ((it = newitem(R, JIT_ST_t2_poll)) < 0 || !vmoves(V, b, to)) return 0;
+      if ((it = newitem(R, JIT_ST_t2_poll)) < 0 || !vmoves(V, b, to, 0)) return 0;
       if (it == R->nitems - 1) {  /* (the jump back is part of it) */
         R->items[it].st = JIT_ST_t2_pollj; R->items[it].target = ref(K_STUB, to);
         return jump(R, vexitref(V, B->snap, EX_INTERP));
@@ -2054,7 +2065,7 @@ static int vcode (VC *V) {
     const VLoop *L = &V->lp[k];
     R->stubs[V->nb + k].item = R->nitems;
     if (L->a >= 0 && L->last && !vearly(V, L->last, L->first) &&
-        (!vmoves(V, L->last, L->first) || !jump(R, ref(K_STUB, L->first)))) return 0;
+        (!vmoves(V, L->last, L->first, 1) || !jump(R, ref(K_STUB, L->first)))) return 0;
   }
   for (k = 0; k < all; k++) {  /* jumps to jumps */
     Stub *s = &R->stubs[k];
