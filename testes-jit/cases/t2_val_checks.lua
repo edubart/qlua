@@ -91,3 +91,35 @@ do  -- the divisor, the step and '__len', which have checks of their own
   hot("step", step, {9, -1}, 9, -2)
   hot("len", len, {{1, 2}}, setmetatable({1, 2}, {__len = function () return 5 end}))
 end
+do  -- t2.val.middle: a goto into the middle of a loop
+  local function f (t, n, m)
+    local s, k, x = 0, 0, 0
+    for i = 1, n do
+      local z = i + m
+      k = 0
+      if i % 3 == 0 then goto mid end
+      ::head::
+      s = s + 1
+      ::mid::
+      x = z * 7 + 3; s = s + x + t[z]; k = k + 1
+      if k < 5 then goto head end
+    end
+    return s, x
+  end
+  hot("middle", f, {ints(60), 30, 5}, ints(60), 31, 6)
+end
+do  -- t2.val.key: a field of a table with too many for a layout number; in the
+    -- other one another key is at its place
+  local function big (c, x)
+    local t = {}
+    for i = 1, 255 do t[c .. i] = i + 0.5 end
+    t[x] = 1.5
+    return t
+  end
+  local function f (o, n)
+    local s = 0
+    for i = 1, n do s = s + (o.x or 7) end
+    return s
+  end
+  hot("key", f, {big("a", "x"), 30}, big("b", "y"), 31)
+end
