@@ -2203,8 +2203,11 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
   if (!learn(L, v, g, ty)) { free(v); return NULL; }
   for (h = (ty == TY_NUM) ? g->v->guards : NULL; h != NULL; h = h->next)
     if (h->num && h->n * 32 >= h->r->nentry && byturns(h) &&
-        findfact(v, h->p, h->pc, h->slot, 0) == NULL)
+        !(h->slot >= 1 << 10 && h->at >= 0) &&  /* (often a sum: a float from now on) */
+        findfact(v, h->p, h->pc, h->slot, 0) == NULL) {
       (void)learn(L, v, h, TY_NUM);
+      v->fb[v->nfb - 1].here = (g->ty == TY_FLT);  /* (fewer ways when all are alike) */
+    }
   return v;
 }
 

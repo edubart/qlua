@@ -23,3 +23,13 @@ for i = 1, 3000 do
   s = s + v
 end
 print(s)
+-- the fields of a sum, all learned with the same type first; the sum itself is a float for good
+local O = {}
+for q = 1, 10 do
+  O[q] = {}
+  for k = 1, 5 do O[q][("abcde"):sub(k, k)] = (q + k) % 3 == 0 and q or q + 0.5 end
+end
+local function f (o) return o.a + o.b * 2 + o.c + o.d * 2 + o.e end
+s = 0
+for i = 1, 60000 do s = s + f(O[i % 10 + 1]) end
+print(s)
