@@ -159,9 +159,9 @@ line prints its rerun command.
   The all generator (`fuzzgen_all.lua`) mixes in the same loops what regions do about tables looked up in every turn, values nobody reads, functions with `...`, iterators, tables that are not created, operators, lists that grow and shrink, and builtins on all these tables.  The changes that end what a region knows (other tables, metatables, functions, hooks, collections, yields) come through `pcall(fs[i])`, so that the region is not left before them.  Its count hooks run at other instructions in an `ltests` build: compare that with itself (`LUA_JIT=0`).
 
   Others, each named by what it is about; the head of the file says more:
-  - calls: `call` (all shapes, `debug.getinfo` of the callee), `callmm` (`__call`), `sel` (`select` of `...`), `frame` (inlined functions with locals of the caller as upvalues), `known` (conditions made of small functions);
-  - metamethods: `cmp` (`__lt`, `__le`, `__eq`), `lencat` (`#`, `..`), `idx` (`__index` and `__newindex` with keys in variables);
-  - objects: `late` (fields set after `setmetatable`), `subobj` (tables in fields and items), `turn` and `vec` (objects of one turn, sums of vectors), `objkeys` (keys of every type);
+  - calls: `call` (all shapes, `debug.getinfo` of the callee), `callmm` (`__call`), `sel` (`select` of `...`), `frame` (inlined functions with locals of the caller as upvalues), `known` (conditions made of small functions), `constarg` (inlined functions that get constants);
+  - metamethods: `cmp` (`__lt`, `__le`, `__eq`), `lencat` (`#`, `..`), `idx` (`__index` and `__newindex` with keys in variables), `newindex` (tail calls and yields in them), `method` (methods found through chains of classes that change);
+  - objects: `late` (fields set after `setmetatable`), `subobj` (tables in fields and items), `turn` and `vec` (objects of one turn, sums of vectors), `objkeys` (keys of every type), `grow` (constructors whose tables get or lose names later);
   - loops: `press` (more values than registers), `sums` (keys as `(y - 1) * w + x`), `swap` (what a loop looks up in every turn is stored there, too), `tabends` (`insert`, `remove`, `#t`), `str` (the string library).
 
   The mix generator (`fuzzgen_mix.lua`) takes the programs of gc, coro and hook by turns and makes their classes `__index` functions, so that these meet collections, yields, errors and hooks.
