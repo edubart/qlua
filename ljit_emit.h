@@ -31,7 +31,11 @@
 ** Core functions (luaV_*, luaD_*, luaH_*, ...) may be called directly.
 */
 #define LUAJ_HELPER	JIT_HIDDEN extern
+#if defined(ljit_stencil_h)  /* (the helpers themselves run often enough) */
 #define LUAJ_COLD	__attribute__((cold))
+#else
+#define LUAJ_COLD
+#endif
 #define MATH_PI		3.141592653589793238462643383279502884  /* lmathlib.c */
 
 #if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
@@ -487,7 +491,7 @@ LUAJ_HELPER void luaJ_h_moreroom (lua_State *L, CallInfo *ci,
                                   struct JitT2Ref *r);
 
 /* for the main position of integers and objects: 'jit_hashmod' */
-LUAI_DDEC(const uint64_t luaJ_modk[32];)
+LUAI_DDEC(const uint64_t luaJ_modk[32][2];)
 
 /* functions of the libraries whose address compiled code compares */
 #define JIT_LIBFN(n)	LUAI_FUNC int luaJ_##n (lua_State *L);
