@@ -56,7 +56,6 @@ done
 KNOWN="
 t2.fact.loop the code after a loop is also reached by the edge that skips it, which has no items
 t2.method.slot only the self-check sees it (case t2_mm_chain with -DLUAJ_T2CHECK)
-t2.upv.store only the self-check sees it (cases tr_upval_join, tr_setupval_spill with -DLUAJ_T2CHECK)
 t2.op.size only keeps a read inside the hash part: the check of the key behind it fails as well
 t2.items.step a loop whose step is not 1 is not taken before the check (shortloop)
 t1.append.sthere no template comes to the insertion with a name that has a value
