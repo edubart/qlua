@@ -458,6 +458,18 @@ static void revive (lua_State *L, Table *t, const TValue *key) {
       luaV_finishset(L, o, key, val, hres);  \
     prot = 1; }
 
+/* parts of the cases of 'luaJ_h_tabslow': the operand RK(C); nothing found in
+   'o'; the end of a store */
+#define RKC	(TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i)))
+#define MMGET(o,key)  \
+  if (tagisempty(tg)) {  \
+    nci = luaJ_mmget(L, ci, o, key, ra, tg, cont);  \
+    prot = 1;  \
+  }
+#define SETEND(o,key)  \
+  if (hres == HOK) luaV_finishfastset(L, o, rc);  \
+  else finishset(o, key, rc)
+
 
 /*
 ** Slow path of every table get/set stencil (GETTABUP, GETTABLE, GETI,
@@ -487,8 +499,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       TValue *upval = cl->upvals[GETARG_B(i)]->v.p;
       TValue *rc = k + GETARG_C(i);
       luaV_fastget(upval, tsvalue(rc), s2v(ra), luaH_getshortstr, tg);
-      if (tagisempty(tg))
-        { nci = luaJ_mmget(L, ci, upval, rc, ra, tg, cont); prot = 1; }
+      MMGET(upval, rc)
       break;
     }
     case OP_GETTABLE: {
@@ -499,8 +510,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       }
       else
         luaV_fastget(rb, rc, s2v(ra), luaH_get, tg);
-      if (tagisempty(tg))
-        { nci = luaJ_mmget(L, ci, rb, rc, ra, tg, cont); prot = 1; }
+      MMGET(rb, rc)
       break;
     }
     case OP_GETI: {
@@ -510,41 +520,29 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       if (tagisempty(tg)) {
         TValue key;
         setivalue(&key, c);
-        { nci = luaJ_mmget(L, ci, rb, &key, ra, tg, cont); prot = 1; }
+        nci = luaJ_mmget(L, ci, rb, &key, ra, tg, cont); prot = 1;
       }
       break;
     }
-    case OP_GETFIELD: {
+    case OP_GETFIELD: case OP_SELF: {
       TValue *rb = s2v(base + GETARG_B(i));
       TValue *rc = k + GETARG_C(i);
+      if (GET_OPCODE(i) == OP_SELF) setobj2s(L, ra + 1, rb);
       luaV_fastget(rb, tsvalue(rc), s2v(ra), luaH_getshortstr, tg);
-      if (tagisempty(tg))
-        { nci = luaJ_mmget(L, ci, rb, rc, ra, tg, cont); prot = 1; }
-      break;
-    }
-    case OP_SELF: {
-      TValue *rb = s2v(base + GETARG_B(i));
-      TValue *rc = k + GETARG_C(i);
-      setobj2s(L, ra + 1, rb);
-      luaV_fastget(rb, tsvalue(rc), s2v(ra), luaH_getshortstr, tg);
-      if (tagisempty(tg))
-        { nci = luaJ_mmget(L, ci, rb, rc, ra, tg, cont); prot = 1; }
+      MMGET(rb, rc)
       break;
     }
     case OP_SETTABUP: {
       TValue *upval = cl->upvals[GETARG_A(i)]->v.p;
       TValue *rb = k + GETARG_B(i);
-      TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
+      TValue *rc = RKC;
       luaV_fastset(upval, tsvalue(rb), rc, hres, luaH_psetshortstr);
-      if (hres == HOK)
-        luaV_finishfastset(L, upval, rc);
-      else
-        finishset(upval, rb, rc);
+      SETEND(upval, rb)
       break;
     }
     case OP_SETTABLE: {
       TValue *rb = s2v(base + GETARG_B(i));
-      TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
+      TValue *rc = RKC;
       if (ttisinteger(rb)) {
         if (luaJ_append(L, s2v(ra), ivalue(rb), rc, 0))
           { prot = !luaJ_mutated("t1.append.poll"); break; }
@@ -561,15 +559,12 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
         if (ttisshrstring(rb) && newsmall(s2v(ra), rb, rc)) { prot = 1; break; }
         luaV_fastset(s2v(ra), rb, rc, hres, luaH_pset);
       }
-      if (hres == HOK)
-        luaV_finishfastset(L, s2v(ra), rc);
-      else
-        finishset(s2v(ra), rb, rc);
+      SETEND(s2v(ra), rb)
       break;
     }
     case OP_SETI: {
       int b = GETARG_B(i);
-      TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
+      TValue *rc = RKC;
       if (luaJ_append(L, s2v(ra), b, rc, 0))
         { prot = !luaJ_mutated("t1.append.poll"); break; }
       if (b == 1) unlate(L, s2v(ra));
@@ -585,7 +580,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
     }
     case OP_SETFIELD: {
       TValue *rb = k + GETARG_B(i);
-      TValue *rc = TESTARG_k(i) ? k + GETARG_C(i) : s2v(base + GETARG_C(i));
+      TValue *rc = RKC;
       if (ttistable(s2v(ra)) && !ttisnil(rc)) {
         const JitHint *h = (const JitHint *)(void *)G(L)->jit;
         const Table *t = hvalue(s2v(ra));
@@ -596,10 +591,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       }
       if (newsmall(s2v(ra), rb, rc)) { prot = 1; break; }
       luaV_fastset(s2v(ra), tsvalue(rb), rc, hres, luaH_psetshortstr);
-      if (hres == HOK)
-        luaV_finishfastset(L, s2v(ra), rc);
-      else
-        finishset(s2v(ra), rb, rc);
+      SETEND(s2v(ra), rb)
       break;
     }
     default: lua_assert(0);
