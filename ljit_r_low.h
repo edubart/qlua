@@ -1551,7 +1551,14 @@ static int looked (TR *R, int pc, int how, int it) {
 /* the item at 'pc', of any type, by the stencils named 'pre' and 'ks' */
 static int anyload (TR *R, int pc, int t, int pre, const char *ks, const Opnd *c, Ref w) {
   int how = looks(R, pc, t), a = GETARG_A(R->code[pc]), it = 0;
+  int b = srcof(R, GETARG_B(R->code[pc]));
   if (how == 's') how = 0;
+  /* (these templates do not ask for the type: it is checked here when 'b' was
+     to be checked on its way to a register and has found none) */
+  if (how && t < 0 && TYPE(R->cur[b]) != TY_TAB && !luaJ_mutated("t2.look.tab")) {
+    if (!typeditem(R, b, TY_TAB, 0, -1, pc, b, 0)) return 0;
+    R->cur[b] = TY_TAB;
+  }
   if (!killcopies(R, a)) return 0;
   if (R->mode == M_EMIT) {
     it = t1item(R, how ? stidx("tm_%clook%c%s", pre, how, ks) :
