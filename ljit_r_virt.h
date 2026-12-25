@@ -724,7 +724,7 @@ static int setconst (TR *R, int a, const TValue *v) {
 /* a check that slot 'c', to be a field, is not nil */
 static int notnil (TR *R, int pc, int c) {
   int m;
-  if (ISVT(R->cur[srcof(R, c)]) || TYPE(R->cur[srcof(R, c)])) return 1;
+  if ((R->cur[srcof(R, c)] & (ST_VIRT | ST_FNK)) || TYPE(R->cur[srcof(R, c)])) return 1;
   return (m = memof(R, c)) >= 0 && chk(R, JIT_ST_tr_notnil, m, vleave(R, pc));
 }
 
@@ -838,10 +838,13 @@ static int wayof (TR *R, int pc, int c) {
 static int onlyway (TR *R, int pc) {
   Instruction i = R->code[pc];
   int s, v, ty, is, t, no = R->pred[pc];
-  int c = GET_OPCODE(i) == OP_TEST;  /* (a number or table is not false) */
+  int set = GET_OPCODE(i) == OP_TESTSET;
+  int c = set || GET_OPCODE(i) == OP_TEST;  /* (a number or table is not false) */
   const TValue *k;
   if (!c && GET_OPCODE(i) != OP_EQK) return 0;
-  s = srcof(R, GETARG_A(i)); v = R->cur[s]; ty = TYPE(v);
+  s = srcof(R, set ? GETARG_B(i) : GETARG_A(i)); v = R->cur[s];
+  ty = TYPE(v);
+  if (c && (v & ST_FNK) && R->fnkst[SRC(v)] == JIT_ST_tr_setk) ty = TY_TAB;
   k = c ? NULL : &KT(R, pc)[GETARG_B(i)];
   if (ISVT(v)) ty = TY_TAB;
   is = factof(R, s, LY_IS);

@@ -676,6 +676,11 @@ T2_STENCIL(tr_setfn) {
   TValue *v = JIT_vRA;
   v->value_.f = (lua_CFunction)JIT_U64(PC0); settt_(v, LUA_VLCF);
   T2_NEXT(); }
+/* R[A] := the number with the bits PC0 */
+T2_STENCIL(tr_seti) { setivalue(JIT_vRA, l_castU2S(JIT_U64(PC0))); T2_NEXT(); }
+T2_STENCIL(tr_setf) {
+  settt_(JIT_vRA, LUA_VNUMFLT); val_(JIT_vRA).i = l_castU2S(JIT_U64(PC0));
+  T2_NEXT(); }
 /* slot RA is not false (assert) */
 T2_STENCIL(tr_true) {
   T2_X0IF(l_isfalse(JIT_vRA), "t2.bi.true")
