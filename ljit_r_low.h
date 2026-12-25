@@ -373,7 +373,7 @@ static int memop (TR *R, int pc) {
       !builtinroom(R, pc, CALLTOP(R, pc))) return 0;
   if (R->mode == M_EMIT) {
     if ((it = t1item(R, st, pc, w)) < 0) return 0;
-    if (st == JIT_ST_tm_CALL__lib || op == OP_CONCAT)
+    if (st == JIT_ST_tm_CALL__lib || tmsome(R, pc) || op == OP_CONCAT)
       R->items[it].x1 = newexit(R, EX_GUARD, pc, pc, a, FB_RUNS);
     bakemem(R, it, pc);
   }
