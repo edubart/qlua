@@ -280,7 +280,7 @@ static int deffn (TR *R, int a, uint64_t fn, int st);
    to a name as '__index', by which other tables may be searched */
 static void keyset (TR *R, const void *k, int had) {
   const Facts *of = R->kind;
-  Facts f, keep = of[0] | of[LY_TPL] | of[LY_INT] | of[LY_UPS] | of[LY_SELF] |
+  Facts f, keep = of[0] | of[LY_TPL] | of[LY_NUM] | of[LY_UPS] | of[LY_SELF] |
                   of[LY_CI] | of[LY_IS] | of[LY_FROM] | of[LY_INDEX];
   if (k != NULL && strncmp(getshrstr((const TString *)k), "__", 2) == 0 &&
       !luaJ_mutated("t2.fact.mmname")) k = NULL;
@@ -455,9 +455,10 @@ static int iarith (TR *R, const char *op, int comm, int d, const Opnd *b,
 /*
 ** The divisor 'y' of the instruction at 'pc' is an upvalue, mostly one that never
 ** changes ('local BASE = 1000' before the function).  Then it is compared with the
-** value that it has now, and becomes a constant.
+** value that it has now, and becomes a constant.  For a float result ('flt') only
+** a power of 2 is worth it: then there is no division.
 */
-static int samediv (TR *R, int pc, Opnd *y) {
+static int samediv (TR *R, int pc, int flt, Opnd *y) {
   Opnd b, c;
   const TValue *o;
   int s, ty;
@@ -467,7 +468,8 @@ static int samediv (TR *R, int pc, Opnd *y) {
   if ((s < R->nr && (!ISKEPT(R, s) || R->kept[s - KEPT(R)].op != KUPVAL)) ||
       findfb(R, pc, c.slot, FB_DIV) != NULL ||
       (o = specval(R, pc, c.slot, 0, &ty)) == NULL || !ttisinteger(o) ||
-      ivalue(o) <= 0) return 1;
+      ivalue(o) <= 0 ||
+      (flt && !ispow2f(cast_num(ivalue(o))))) return 1;
   if (R->mode == M_EMIT) {
     int it, r = iopnd(R, y);
     if (r < 0 || (it = newitem(R, stidx("t2_isk_%d", r))) < 0 ||
@@ -499,7 +501,8 @@ static int arith (TR *R, int pc, OpCode op, int a, Opnd *b, Opnd *c) {
   }
   if (op == OP_DIV || op == OP_DIVK) rt = TY_FLT;
   else rt = (b->ty == TY_INT && c->ty == TY_INT) ? TY_INT : TY_FLT;
-  if ((op == OP_MOD || op == OP_IDIV) && rt == TY_INT && !samediv(R, pc, c)) return 0;
+  if ((op == OP_MOD || op == OP_IDIV || op == OP_DIV) &&
+      !samediv(R, pc, rt == TY_FLT, c)) return 0;
   if ((op == OP_MOD || op == OP_IDIV) && !c->isk && R->mode == M_EMIT) {
     int s = iopnd(R, c);
     if (s < 0 || !exititem(R, newitem(R, stidx("t2_idivchk_%d", s)),
@@ -533,6 +536,7 @@ static int floatsused (TR *R) {
    saves the integers and as many floats as are in use; it computes in F7 */
 static int callflt (TR *R, FltFn f, int d, const Opnd *x, const Opnd *y) {
   int n = (y != NULL) ? scr(R, TY_FLT) : 0;
+  int p = (f == FN(luaJ_h_nummod) && y->isk && y->n != 0 && ispow2f(y->n));
   Item *t;
   if (y != NULL && n != NFREG - 1) {  /* (not saved, so the last one) */
     R->needf = 1;
@@ -540,8 +544,10 @@ static int callflt (TR *R, FltFn f, int d, const Opnd *x, const Opnd *y) {
   }
   if (n < 0 || !floadf(R, 7, x) || (y != NULL && !floadf(R, n, y))) return 0;
   if (!(t = item(R, stidx("t2_fcall%s_%d", y == NULL ? "1" :
-                          f == FN(luaJ_h_nummod) ? "m" : "2", floatsused(R))))) return 0;
+                          f != FN(luaJ_h_nummod) ? "2" : p ? "p" : "m",
+                          floatsused(R))))) return 0;
   t->pc0 = ADDR(f);
+  if (p) t->kc = poolf(R, 1 / y->n);
   return movereg(R, TY_FLT, d, 7);
 }
 
@@ -556,9 +562,10 @@ static int lowfloor (TR *R, int d, const Opnd *x, Opnd y) {
 }
 
 /* '^', and '%' and '//' of floats */
-static int lowpow (TR *R, int pc, int a, const Opnd *x, const Opnd *y) {
+static int lowpow (TR *R, int pc, int a, const Opnd *x, Opnd *y) {
   OpCode op = GET_OPCODE(R->code[pc]);
   int d, s;
+  if (op != OP_POW && !samediv(R, pc, 1, y)) return 0;
   if (!def(R, a, TY_FLT, &d)) return 0;
   if (R->mode == M_EMIT &&
       (!(op != OP_POW && op != OP_POWK && !ISMOD(op)

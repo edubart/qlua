@@ -228,7 +228,7 @@ static int maxregs (int n) {
 #define W_TAB	2
 #define W_FUN	4	/* called */
 #define W_ARI	8	/* (with W_NUM) not only as the key of an array */
-#define W_DIV	16	/* as a divisor */
+#define W_DIV	16	/* as a divisor, or in a power */
 #define W_FLT	32	/* (with W_NUM) in an operation that makes it a float */
 #define WANTS(a,ty)	((a) & ((ty) == TY_TAB ? W_TAB : W_NUM))
 
@@ -299,7 +299,7 @@ typedef uint64_t Facts;
 #define LY_CLASS	9	/* (of ROOM) the metatable 'key2' leads to the function
 				   'cl' by the name 'key', of a method or a
 				   metamethod */
-#define LY_INT		10	/* the integer 'key' > 0 */
+#define LY_NUM		10	/* the number 'key' > 0, of type 'nc' */
 #define LY_CCALLS	11	/* a C function may be called from C (TFORCALL) */
 #define LY_UPS		12	/* a closure with its upvalues in the slots where the
 				   closure 'key' had them ('ups') */
@@ -540,7 +540,7 @@ typedef struct TR {
   unsigned need;                  /* of them, for the current edge */
   int sums;                       /* is there any ST_SUM? */
   int isint;                      /* ('def') the slot has an integer's tag */
-  int isdiv;                      /* the fact LY_INT of what it defines, or -1 */
+  int isdiv;                      /* the fact LY_NUM of what it defines, or -1 */
   const void *isk; uint32_t isnc;  /* 'lowgetis': its key, and the node */
   Facts selff;                    /* of what this SELF, GETTABUP or NEWTABLE
                                      gives */
@@ -750,10 +750,14 @@ static int lower (TR *R, int n) {
       Opnd *m, *o;
       int s;
       operands(R, pc, &x, &y);
-      divisor(R, pc, &y);
+      s = divisor(R, pc, &x, &y);
       if (op == OP_ADD || op == OP_SUB)
         R->isdiv = indexsum(R, pc, b, GETARG_C(i), op == OP_SUB);
       if (R->into >= 0) a = R->into;
+      if (s) {
+        if (AOUT(R, pc)[a] & W_DIV) R->isdiv = numfact(R, &x);
+        return setnum(R, a, &x) && copyinto(R, pc) && fall(R, pc + 2);
+      }
       if (R->open[pc] && R->plan[pc + 2] == P_MATH &&
           (x.isk ? x.ty : peekn(R, pc, x.slot)) == TY_INT &&
           (y.isk ? y.ty : peekn(R, pc, y.slot)) == TY_INT)
@@ -807,8 +811,7 @@ static int lower (TR *R, int n) {
       if (!(AOUT(R, pc)[a] & W_NUM))  /* (a step: 'shortloop' looks at it) */
         return GET_OPCODE(R->code[pc + 1]) == OP_FORPREP ? memop(R, pc) :
                defconst(R, pc, NULL, &x);
-      if ((AOUT(R, pc)[a] & W_DIV) && x.ty == TY_INT && x.i > 0)
-        R->isdiv = layoutof(R, 0, (const void *)(uintptr_t)x.i, LY_INT);
+      if (AOUT(R, pc)[a] & W_DIV) R->isdiv = numfact(R, &x);
       return setnum(R, a, &x) && fall(R, pc + 1);
     }
     case P_JMP: {

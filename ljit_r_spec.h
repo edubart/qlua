@@ -1592,6 +1592,9 @@ static void ant (TR *R) {
                       ? W_NUM : W_NUM | W_ARI)
       if (op == OP_DIV || op == OP_IDIV || op == OP_MOD)
         ADDW(n[GETARG_C(i)], W_DIV)
+      if (op == OP_POW || op == OP_POWK) ADDW(n[GETARG_B(i)], W_DIV)
+      if (op == OP_POW) ADDW(n[GETARG_C(i)], W_DIV)
+      if (op == OP_DIV || op == OP_DIVK) ADDW(n[GETARG_B(i)], W_DIV)
       if (pl == P_CMP || (pl == P_ARITH && ISADDMUL(op))) {
         Opnd x, y;
         operands(R, pc, &x, &y);
