@@ -1134,6 +1134,8 @@ uintptr_t luaJ_run (lua_State *L, CallInfo *ci) {
 void luaJ_interp (lua_State *L, CallInfo *ci) {
   Proto *p = ci_func(ci)->p;
   (void)L;
+  /* (an exit may leave the 'top' of a call before; no instruction reads it) */
+  lua_assert(luaP_isIT(*ci->u.l.savedpc) || (cast_void(L->top.p = ci->top.p), 1));
   if (p->jit != NULL) p->jithot = 0;
 }
 
