@@ -1146,6 +1146,12 @@ JIT_STENCIL(tr_deopt) {
   JIT_GOTO(TARGET);
 }
 
+/* the check PC0 failed (PC1: where to say so) */
+JIT_STENCIL(tr_why) {
+  *(uint64_t *)JIT_U64(PC1) = JIT_U64(PC0);
+  JIT_GOTO(TARGET);
+}
+
 /* a virtual table is made in slot RA (PC0: its VTpl); all registers are in
    their slots */
 JIT_STENCIL(tr_real) {
