@@ -1,6 +1,7 @@
 -- type(v) (the CALL__itype intrinsic) is a GC point, as 'lua_pushstring'
 -- in stock Lua: a loop whose only GC point is that call runs pending
 -- finalizers inside the loop, not after it
+collectgarbage("incremental")
 local t = {}
 local function loop (name, f)
   setmetatable({}, {__gc = function () print(name, "finalized") end})
