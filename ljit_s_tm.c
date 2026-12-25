@@ -1206,6 +1206,17 @@ JIT_STENCIL(vnum_5_##nm##_##t) {  \
   }  \
   else F(7) = v->n;  \
   JIT_NEXT(); }
+/* Fd = that item, rounded if it has to be */
+#define VNUMF(nm,x,t,d)  \
+JIT_STENCIL(vnumf_##d##_##nm##_##t) {  \
+  const lua_Integer n = (x);  \
+  const lu_byte *g = (const lu_byte *)(uintptr_t)I(t) + n + JIT_DISP(KI);  \
+  const Value *v = (const Value *)(const void *)  \
+                   ((const char *)(uintptr_t)I(t) - 8 * n + JIT_DISP(SC));  \
+  F(d) = (*g == LUA_VNUMINT) ? cast_num(v->i) : v->n;  \
+  JIT_NEXT(); }
+#define VNUMF_N(n,t,d)	VNUMF(n, I(n), t, d)
+#define VNUMF_K(t,d)	VNUMF(k, 0, t, d)
 /* it becomes F7, or the integer of the same value if its tag, I5, says so */
 #define VPUTN(nm,x,t)  \
 JIT_STENCIL(vputn_5_##nm##_##t) {  \
@@ -1220,7 +1231,7 @@ JIT_STENCIL(vputn_5_##nm##_##t) {  \
 #define V_NT(t,n)  \
   VGROW(n, I(n), t) VGET(n, I(n), t) VPTAGO(n, VOFS(n, 1), t) VPUTN(n, I(n), t) VPTAG(n, VOFS(n, 1), t) VNUM(n, I(n), t)  \
   VTAGE(n, VOFS(n, 1), t) VGETB(n, VOFS(n, 1), t) VGETT(n, VOFS(n, 1), t)  \
-  T2_FD(VF_D,n,t) VF_D(n,t,7) T2_ID(VI_D,n,t) VTAG(n, VOFS(n, 1), t)
+  T2_FD(VNUMF_N,n,t) VNUMF_N(n,t,7) T2_FD(VF_D,n,t) VF_D(n,t,7) T2_ID(VI_D,n,t) VTAG(n, VOFS(n, 1), t)
 /* a table of 2^B nodes; that at offset SC has the short string PC0 as its key */
 #define VKEY(t)  \
 JIT_STENCIL(vkey_##t) {  \
@@ -1240,7 +1251,7 @@ JIT_STENCIL(vbnd_##nm##_##t) {  \
 #define V_T(t)  \
   VGROW(k, 0, t) VGET(k, 0, t) VPTAGO(k, 0, t) VPUTN(k, 0, t) VPTAG(k, 0, t) VNUM(k, 0, t)  \
   VTAGE(k, 0, t) VGETB(k, 0, t) VGETT(k, 0, t)  \
-  T2_IR(V_NT,t) T2_FD(VFK_D,t) VFK_D(t,7) T2_ID(VIK_D,t) VTAG(k, 0, t)  \
+  T2_IR(V_NT,t) T2_FD(VNUMF_K,t) VNUMF_K(t,7) T2_FD(VFK_D,t) VFK_D(t,7) T2_ID(VIK_D,t) VTAG(k, 0, t)  \
   T2_ID(VBND_N,t) VBND(k, JIT_U32(SC), t) T2_ID(VBARR,t)
 EACHI(V_T)
 

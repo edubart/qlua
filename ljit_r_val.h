@@ -73,10 +73,10 @@ enum { VO_NOP, VO_K, VO_SLOT,
   VO_RUN,    /* how many items from b + 1 on have type k, up to where 'ipairs'
                 ends (a check, too: that it ends there) */
   VO_ITEMN,  /* item b + k of the array at a, a number, as a float (a check, too: that
-                it is the same) */
+                it is the same, if 'exact') */
   VO_GET,    /* slot k becomes item b + c of table a, whatever it is */
   VO_TMPI,   /* the tag of what is in slot k */
-  VO_ITEMT,  /* the tag at a + b + k */
+  VO_ITEMT,  /* the tag at a + b + k; d: the VO_ITEMN there */
   VO_LOAD,   /* of memory at a + 8 * c + k, where c is -b */
   VO_STORE,  /* c := memory at a + 8 * d + k, where d is -b */
   VO_PUTTAG, /* the byte at a + b + k becomes the tag of type 'ty', or of object c */
@@ -123,7 +123,7 @@ typedef struct VIns {
   VR a, b, c, d;       /* operands; d of a check: its exit ('VSnap') */
   VR ver;              /* of what depends on memory: the store or marker before it */
   VR prev, next;       /* one with this operation; in its block */
-  VR block;
+  VR block, exact;     /* exact: a float that stands for an integer has to be the same */
   int k;
   int from;            /* of a check: see 'vwhy' */
 } VIns;
@@ -1123,7 +1123,10 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
     tag = (int)(k - 1) + (int)sizeof(unsigned);
     if (ty == TY_MIX) {
       r = vemit(V, VO_ITEMN, TY_FLT, arr, b, 0, (int)k, VK_NUM);
-      r = PURE(VO_NUM, TY_MIX, r, vemit(V, VO_ITEMT, TY_INT, arr, b, 0, tag, VK_NUM), 0);
+      tag = vemit(V, VO_ITEMT, TY_INT, arr, b, 0, tag, VK_NUM);
+      if (VI(tag)->d && VI(tag)->d != r) VI(r)->exact = 1;
+      else VI(tag)->d = r;  /* (who needs the tag needs the integer) */
+      r = PURE(VO_NUM, TY_MIX, r, tag, 0);
       V->floor = 0;
     }
     else return vtyped(V, ty, arr, b, (int)-k * 8, tag, VK_ITEM(ty), &o);
@@ -1815,6 +1818,7 @@ static int vcompare (VC *V, int pc) {
   OpCode op = GET_OPCODE(i);
   int a = GETARG_A(i), k = GETARG_k(i), to, yes, no, cond, w;
   int eq = (op == OP_EQ || op == OP_EQK || op == OP_EQI);
+  int exact = 0;
   VR x = RD(op == OP_TESTSET ? GETARG_B(i) : a), y, v = x;
   VState st;
   if (op == OP_TEST || op == OP_TESTSET) {
@@ -1830,6 +1834,7 @@ static int vcompare (VC *V, int pc) {
   if (ISNUM(x) && ISNUM(y)) {
     VR tag;
     if (VI(x)->ty != VI(y)->ty || VI(x)->ty == TY_MIX) {
+      exact = 1;
       x = vfloatof(V, x, &V->st, pc, &tag); y = vfloatof(V, y, &V->st, pc, &tag);
       if (R->why) return 0;
     }
@@ -1841,6 +1846,10 @@ static int vcompare (VC *V, int pc) {
              (VI(x)->ty == TY_STR && !vshort(V, x) && !vshort(V, y))))
     return fail(R, "v:compare");
   if (op == OP_GTI || op == OP_GEI) { VR t = x; x = y; y = t; }
+  if (exact && !luaJ_mutated("t2.val.exactcmp")) {  /* (as in 'vexacts') */
+    if (!ISK(x)) VI(x)->exact = 1;
+    if (!ISK(y)) VI(y)->exact = 1;
+  }
   vbranch(V, cond, x, y, &yes, &no);
   to = pc + 2 + GETARG_sJ(F->code[pc + 1]);
   st = V->st;
@@ -2361,6 +2370,24 @@ static void vmark (VC *V, VR *stack, VR v, int need) {
   }
 }
 
+/* the ways of an exact phi are exact, too, and so is an item whose tag is needed */
+static void vexacts (VC *V) {
+  int more;
+  VR r;
+  if (luaJ_mutated("t2.val.exact")) return;
+  for (r = V->chain[VO_ITEMT]; r; r = VI(r)->prev)
+    if (V->need[r] && !VI(VI(r)->d)->exact) VI(VI(r)->d)->exact = 1;
+  do {
+    more = 0;
+    for (r = V->chain[VO_PHI]; r; r = VI(r)->prev) {
+      VIns *i = VI(r);
+      if (!i->exact || i->ty != TY_FLT) continue;
+      if (!VI(i->a)->exact) more = VI(i->a)->exact = 1;
+      if (!VI(i->b)->exact) more = VI(i->b)->exact = 1;
+    }
+  } while (more);
+}
+
 /* a use of 'v' at position 'p' in block 'b' */
 static void vuse (VC *V, VR v, int b, int p, unsigned w) {
   int l;
@@ -2386,7 +2413,7 @@ static void vsnapuse (VC *V, int sn, int b, int p) {
 static int vneeds (VC *V) {
   TR *R = V->R;
   size_t n = (size_t)V->n;
-  int b, l, j, p = 0;
+  int b, l, j, p = 0, more;
   VR r, *stack = (VR *)tmemraw(R, n * sizeof(VR));
   V->need = (unsigned char *)tmem(R, n);
   V->pos = (int *)tmem(R, n * sizeof(int));
@@ -2402,6 +2429,7 @@ static int vneeds (VC *V) {
 	for (j = 0; j < V->sn[x].n; j++) vmark(V, stack, V->se[V->sn[x].at + j].v, 1)
   for (r = 1; r < V->n; r++) {
     const VIns *i = VI(r);
+    if (i->op == VO_ITEMN) continue;
     if (VISCHK(i->op) && i->d) MARKSNAP(i->d);
     if (i->op == VO_SLOT || i->op == VO_SLOTN) V->need[r] = 2;  /* (its type decided
                                                                   something) */
@@ -2410,9 +2438,19 @@ static int vneeds (VC *V) {
   }
   for (b = 0; b < V->nb; b++) {
     VBlock *B = &V->bl[b];
+    if (B->term == VT_EXIT || (B->succ[0] <= b && b > 0)) MARKSNAP(B->snap);
+  }
+  do {  /* items that have to be exact: checks, whose exits need more */
+    vexacts(V);
+    for (more = 0, r = V->chain[VO_ITEMN]; r; r = VI(r)->prev)
+      if (VI(r)->exact == 1 && V->need[r]) {
+        VI(r)->exact = 2; more = 1;
+        MARKSNAP(VI(r)->d);
+      }
+  } while (more);
+  for (b = 0; b < V->nb; b++) {
+    VBlock *B = &V->bl[b];
     for (B->deep = 0, l = B->loop; l; l = V->lp[l].outer) B->deep++;
-    if (B->term == VT_EXIT) MARKSNAP(B->snap);
-    if (B->term != VT_EXIT && B->succ[0] <= b && b > 0) MARKSNAP(B->snap);
     ++p;
     for (r = B->phi; r; r = VI(r)->next) V->pos[r] = V->end[r] = p;
     for (r = B->first; r; r = VI(r)->next) V->pos[r] = V->end[r] = ++p;
@@ -2438,7 +2476,7 @@ static int vneeds (VC *V) {
       V->w[r] += w;
       if (i->op == VO_LOOP) p = e;
       for (j = vops(i, o); j-- > 0; ) vuse(V, o[j], b, p, w);
-      if (VISCHK(i->op) && i->d) vsnapuse(V, i->d, b, p);
+      if (VISCHK(i->op) && i->d && (i->op != VO_ITEMN || i->exact)) vsnapuse(V, i->d, b, p);
     }
     if (B->term == VT_EXIT || (B->succ[0] <= b && b > 0)) vsnapuse(V, B->snap, b, e);
   }
@@ -2915,9 +2953,11 @@ static int vinscode (VC *V, VR r) {
       return 1;
     case VO_ITEMN:
       if (!vplace(V, i->a, i->b, &a, n) ||
-          !(t = item(R, stidx("tm_vnum_5_%s_%d", n, a)))) return 0;
+          !(t = item(R, i->exact ? stidx("tm_vnum_5_%s_%d", n, a) :
+                        stidx("tm_vnumf_%d_%s_%d", d, n, a)))) return 0;
       t->a = (uint32_t)(-i->k * 8);
       t->ko = (uint32_t)(i->k - 1 + (int)sizeof(unsigned));
+      if (!i->exact) { t = NULL; break; }
       t->x0 = vcheckref(V, i);
       ok = movereg(R, TY_FLT, d, 7);
       t = NULL;

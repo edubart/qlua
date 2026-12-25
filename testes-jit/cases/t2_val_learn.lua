@@ -86,3 +86,14 @@ for r = 1, 6 do t = rows(3); p(c(more, t, t, r)) end
 -- the items of the loop change their type
 local function chg (t, u, x) local s = 0 for i, v in ipairs(t) do s = s + v; if i < 4 then u[i + 1] = x end end return s end
 for r = 1, 12 do t = {1, 2, 3, 4}; p(c(chg, t, r > 6 and t or {1, 2, 3, 4}, r % 2 == 0 and 2.5 or 7)) end
+
+-- integers that no float is the same as: rounded where a float is asked for, else not
+local B = (1 << 53) + 1
+local function half2 (a, n) local s = 0.0 for i = 1, n do s = s + a[i] * 0.5 end return s end
+local function less (a, n, x) local c = 0 for i = 1, n do if a[i] <= x then c = c + 1 end end return c end
+local function last (a, n, x) local m = 0.5 for i = 1, n do if a[i] ~= 7 then m = a[i] end end return m == x end
+for r = 1, 12 do
+  local a = {}; for i = 1, 20 do a[i] = (i + r) % 3 == 0 and i or i + 0.5 end
+  if r > 8 then a[20] = B; a[9] = B - 2 end
+  p(c(half2, a, 20), c(less, a, 20, 2.0^53), c(last, a, 20, 2.0^53), c(last, a, 20, B))
+end
