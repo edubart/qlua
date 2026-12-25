@@ -101,19 +101,47 @@ static Item *vleads (VC *V, const VIns *i) {
   return (t->kc = poolk(R, k, 4)) >= 0 ? t : NULL;
 }
 
+/* the slots of the frame from 'to' on begin to be used */
+static int vtop (VC *V, int to) {
+  if (to > VNAMES - 4) return fail(V->R, "v:frames");
+  if (to > V->top) V->top = to;
+  return 1;
+}
+
+/* the extra argument 'n' of an inlined function */
+static VR vextra (VC *V, lua_Integer n) {
+  const VFrame *F = VF;
+  int extra = F->va - 1 - F->sc->p->numparams;
+  return l_castS2U(n) - 1u < (lua_Unsigned)extra ? RDS(F->off - 2 - extra + (int)n)
+                                                : vkbits(V, TY_NIL, 0);
+}
+
+/* OP_VARARG in an inlined function */
+static int vvarargs (VC *V, Instruction i) {
+  const VFrame *F = VF;
+  int k, to = F->off + GETARG_A(i), n = GETARG_C(i) - 1;
+  if (F->va == 0) return fail(V->R, "v:vararg");
+  if (n < 0) {
+    n = F->va - 1 - F->sc->p->numparams;
+    if (!vtop(V, to + n)) return 0;
+    V->st.open = (VR)(to + n);
+  }
+  for (k = 0; k < n; k++) V->st.s[to + k] = vextra(V, k + 1);
+  return V->R->why == NULL;
+}
+
 /* a frame for the function 'fn' (one seen: 'cl') with its R[0] in slot 'off' */
 static int vframe (VC *V, VR fn, const LClosure *cl, int off) {
   VFrame *F = &V->fr[V->nfr];
   const Proto *p = cl->p;
-  int k, top = off + p->maxstacksize;
-  if (V->nfr >= VMAXFR || top > VNAMES - 4) return fail(V->R, "v:frames");
+  int k, old = V->top;
+  if (V->nfr >= VMAXFR || !vtop(V, off + p->maxstacksize)) return fail(V->R, "v:frames");
   if (luaJ_t2_depsof(V->R->L, cl->p) == NULL)  /* (compiles it) */
     return fail(V->R, "v:callee");
   if ((F->sc = vscan(V, p, 0, p->sizecode - 1)) == NULL ||
       (F->peel = (unsigned char *)tmem(V->R, (size_t)p->sizecode)) == NULL) return 0;
   F->code = p->code; F->off = off; F->fn = fn; F->cl = cl;
-  for (k = V->top; k < top; k++) V->st.s[k] = VDEAD;
-  if (top > V->top) V->top = top;
+  for (k = old; k < V->top; k++) V->st.s[k] = VDEAD;
   V->nfr++;
   return 1;
 }
@@ -124,15 +152,17 @@ static int vcall (VC *V, int pc) {
   VFrame *F = VF, *N = &V->fr[V->nfr];
   Instruction i = F->code[pc];
   int a = GETARG_A(i), b = GETARG_B(i), tail = (GET_OPCODE(i) == OP_TAILCALL);
-  int k, f, off = F->off + a + 1;
+  int k, f, off = F->off + a + 1, va = 0, n;
   const LClosure *cl;
   VR fn = RD(a), args[256];
   if (R->why) return 0;
   if (VI(fn)->ty != TY_FN || (cl = (const LClosure *)V->ex[fn]) == NULL)
     return fail(R, "v:function");
-  if (b == 0 || (!tail && GETARG_C(i) == 0) || (tail && (V->f == 0 || GETARG_k(i))))
-    return fail(R, "v:open call");
-  if (isvararg(cl->p) || F->depth + !tail > VMAXDEPTH) return fail(R, "v:callee");
+  if (b == 0) b = V->st.open - (F->off + a);
+  V->st.open = 0;
+  if (b < 1 || (tail && (V->f == 0 || GETARG_k(i)))) return fail(R, "v:tail call");
+  n = cl->p->numparams;
+  if ((cl->p->flag & PF_VATAB) || F->depth + !tail > VMAXDEPTH) return fail(R, "v:callee");
   for (f = V->f; f >= 0; f = V->fr[f].parent)
     if (V->fr[f].sc->p == cl->p) return fail(R, "v:recursion");
   if (VI(fn)->op != VO_FUN)
@@ -140,9 +170,11 @@ static int vcall (VC *V, int pc) {
          vkint(V, (lua_Integer)(uintptr_t)cl->p), 0);
   if (tail) {  /* in the place of this function */
     for (k = 0; k < b - 1; k++) args[k] = RD(a + 1 + k);
-    off = F->off;
+    off = F->off - F->va;
   }
-  if (R->why || !vframe(V, fn, cl, off)) return 0;
+  if (isvararg(cl->p)) va = 1 + (b - 1 > n ? b - 1 : n);
+  if (R->why || !vframe(V, fn, cl, off + va)) return 0;
+  N->va = va;
   if (tail) {
     for (k = 0; k < b - 1; k++) V->st.s[off + k] = args[k];
     N->parent = F->parent; N->callpc = F->callpc; N->depth = F->depth;
@@ -151,10 +183,18 @@ static int vcall (VC *V, int pc) {
   N->tail = tail | F->tail;
   N->back = V->f; N->backpc = pc;
   if (N->depth > V->depth) V->depth = N->depth;
-  k = F->off + a + b + cl->p->maxstacksize;  /* (what a call asks for) */
+  k = F->off + a + b + va + cl->p->maxstacksize;  /* (what a call asks for) */
   if (k > V->room) V->room = k;
-  for (k = b - 1; k < cl->p->numparams; k++) V->st.s[off + k] = vkbits(V, TY_NIL, 0);
-  for (k = cl->p->numparams; off + k < V->top; k++) V->st.s[off + k] = VDEAD;
+  for (k = b - 1; k < n; k++) V->st.s[off + k] = vkbits(V, TY_NIL, 0);
+  if (va) {  /* as OP_VARARGPREP does it: the frame begins after the arguments */
+    for (k = 0; k < n; k++) {
+      V->st.s[off + va + k] = V->st.s[off + k];
+      V->st.s[off + k] = vkbits(V, TY_NIL, 0);
+    }
+    off += va;
+    V->st.s[off - 1] = fn; V->st.s[off + n++] = vkbits(V, TY_NIL, 0);
+  }
+  for (k = off + n; k < V->top; k++) V->st.s[k] = VDEAD;
   V->f = V->nfr - 1;
   return R->why == NULL;
 }
@@ -165,9 +205,15 @@ static int vreturn (VC *V, int pc) {
   Instruction i = F->code[pc];
   OpCode op = GET_OPCODE(i);
   int n = (op == OP_RETURN0) ? 0 : (op == OP_RETURN1) ? 1 : GETARG_B(i) - 1;
-  int k, f = V->f, to = F->off - 1;
+  int k, f = V->f, to = F->off - F->va - 1;
   int want = GETARG_C(V->fr[F->parent].code[F->callpc]) - 1;
-  if (n < 0 || (op == OP_RETURN && GETARG_k(i))) return fail(V->R, "v:return");
+  if (n < 0) n = V->st.open - (F->off + GETARG_A(i));
+  V->st.open = 0;
+  if (op == OP_RETURN && GETARG_k(i)) return fail(V->R, "v:return");
+  if (want < 0) {
+    want = n; V->st.open = (VR)(to + n);
+    if (!vtop(V, to + n)) return 0;
+  }
   for (k = 0; k < want; k++)  /* (each goes further down) */
     V->st.s[to + k] = k < n ? RD(GETARG_A(i) + k) : vkbits(V, TY_NIL, 0);
   for (k += to; k < V->top; k++) V->st.s[k] = VDEAD;
@@ -186,6 +232,10 @@ static int vpush (VC *V, int f) {
   if (f == 0) return 1;
   P = &V->fr[F->parent]; p = P->sc->p;
   if (!vpush(V, F->parent) || !(t = item(V->R, JIT_ST_tr_push))) return 0;
+  if (F->va) {
+    t->st = JIT_ST_tr_pushva;
+    t->baked = 1; t->bn[0].off = (uint32_t)(F->va - 1 - F->sc->p->numparams);
+  }
   t->rb = SLOTS(F->off - P->off);
   t->a = SLOTS(F->sc->p->maxstacksize);
   t->cs = (uint32_t)GETARG_C(P->code[F->callpc]) | (F->tail ? (uint32_t)CIST_TAIL : 0);

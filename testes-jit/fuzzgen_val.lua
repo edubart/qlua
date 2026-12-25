@@ -52,7 +52,7 @@ local function callees (f)
     if n then w("return " .. r()) end
     w "end"
   end
-  w("local ci, cf, cp, ct, cn, cm, cl" .. f)
+  w("local ci, cf, cp, ct, cn, cm, cv, cw, cl" .. f)
   w "do local u, v, G, n = 3, 0.5, flts(9), 3"
   w "function ci (i, j, x, y)"; body(I, true)
   w "function cf (x, y, i, j)"; body(F, true)
@@ -60,6 +60,10 @@ local function callees (f)
   w "function ct (i, j, x, y)"; body(function () return I() .. ", " .. F() end, true)
   w "function cn (i, j, x, y)"; body(function () return pick{"ci(i, j, x, y)", "ci(j, i, y, x)", "ci(i, 1, x, x) + 1", I()} end, true)
   w "function cm (x, y, i, j)"; body(function () return pick{"cf(x, y, i, j)", "cf(y, x, j, i) * 2", "cp(i, j, x, y) and x or y"} end, true)
+  w("function cv (" .. pick{"", "i, ", "i, j, "} .. "...) " .. pick{"local a, b = ... if b then return b end return a or 1",
+    "return ct(...)", "return ci(...) + 1", "return ...", "return (...)", "return cw(2, ...)", "for q = 1, 2 do u = u + q end return ct(...)"} .. " end")
+  w("function cw (i, ...) " .. pick{"if i > 3 then return ... end return i, ...", "local a, b, c = ... return i, b, a", "return ..., i",
+    "u = u + i return ci(...)", "G[2] = v return i, ..."} .. " end")
   w("function cl" .. f .. " (k) u = u + k; if k == 3 then G = flts(2) elseif k == 4 then ci = cn; cn = function (i) return i end elseif k == 5 then v = 7 elseif k == 6 then cf = function (x) return x * 2 end elseif k == 7 then cp = function () return 0 end end return u, v end")
   w "end"
 end
@@ -163,6 +167,11 @@ local function gen (f)
           "%s:set(%s, %s):set(1, 0.5)", "i%d, %s = %s:both(%s, %s)"}:gsub("^i%%d", "i" .. R(NI)):gsub("^%%s =", F() .. " =")
           :gsub(", %%s = ", ", " .. F() .. " = "):gsub("%%s:", o .. ":"):gsub("get%(%%s", "get(" .. I()):gsub("area%(%%s", "area(" .. F())
           :gsub("%(%%s, %%s", "(" .. I() .. ", " .. F())))
+        return
+      end
+      if chance(3) then
+        w((pick{"b = cv(@)", "c, b = cw(@)", "b = cv(ct(@))", "b = cw(1, ct(@))", "b = cv(cw(@))", "b = cp(ct(@))", "b, c = cw(c)"}
+          :gsub("@", args(true)) .. pick{"", " if b then c = c + 1 end"}))
         return
       end
       w(pick{("i%d, %s = ct(%s)"):format(R(NI), F(), args(true)), ("i%d = lset(%s, %s)"):format(R(NI), I(), F()),

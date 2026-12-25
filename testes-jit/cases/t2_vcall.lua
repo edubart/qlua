@@ -55,3 +55,27 @@ Q.len = function (self) return self.y end print(sum(qs, 60))
 P.len = function (self) return self.x end print(sum(ps, 60), sum(qs, 60))
 Q.len = nil print(sum(qs, 60))
 qs[60] = setmetatable({x = 1, y = 1}, nil) print(pcall(sum, qs, 60))
+
+-- '...' of an inlined function, open arguments and results; exits in them
+local function first (...) local a, b = ... return a + (b or 1) end
+local function pass (...) return first(...) end
+local function two (i) return i, i * 2 end
+local function rest (i, ...) if i % 7 == 0 then return ... end return i, ... end
+local A = {} for i = 1, 60 do A[i] = i end
+local function item (...) local a, b = ... return A[a] + b, select("#", ...) end
+local function vsum (n)
+  local s, c = 0, 0
+  for i = 1, n do
+    local a, b = rest(i, 3, 4)
+    s = s + first(i, 2) + pass(i) + first(two(i)) + pass(two(i)) + a * b + first(rest(1, two(i)))
+  end
+  for i = 1, n do local v, k = item(i, i, 7) s = s + v c = c + k end
+  return s, c
+end
+local function vitem (n) local s = 0 for i = 1, n do s = s + (function (...) local a, b = ... return A[a] + b end)(i, 1, 2) end return s end
+local get = function (...) local a, b = ... return A[a] + b end
+local function vget (n) local s = 0 for i = 1, n do s = s + get(i, 1, 2) end return s end
+for _ = 1, 3 do print(vsum(60)) print(vitem(60), vget(60)) end
+A[30] = 0.5 print(vget(60)) A[30] = nil print(pcall(vget, 60))
+get = function (...) local a = ... error(a > 9 and debug.traceback("x", 1):match("t2_vcall.-\n") or select("#", ...)) end
+print(pcall(vget, 60))

@@ -104,6 +104,8 @@ typedef struct VBlock {
 typedef struct VState {
   VR s[VNAMES], v[64]; /* values of names; versions of kinds of memory */
   VR block, snap;      /* snap: an exit that is good from here on, or 0 */
+  VR open;             /* what an open call or '...' left ends before this slot, or 0:
+                          the next instruction takes it */
 } VState;
 
 typedef struct VLoop {
@@ -121,7 +123,7 @@ typedef struct VLoop {
   int n, nb, nsn, nse, nk, npend, nfr;  /* the table's size before it */
 } VLoop;
 
-typedef struct VSnap { int f, pc, at, n; int x; } VSnap;  /* f: the frame */
+typedef struct VSnap { int f, pc, at, n; int x, open; } VSnap;  /* f: the frame */
 typedef struct VSlot { VR s, v; } VSlot;
 typedef struct VPend { int f, pc, cold; VState st; } VPend;
 
@@ -142,6 +144,8 @@ typedef struct VFrame {
   int back, backpc;    /* after its code 'vbuild' goes on after this: the same, but
                           for a tail call */
   int depth, tail;     /* tail: it was entered by a tail call */
+  int va;              /* of one with '...': so many slots before it have its function
+                          and arguments, as the call left them */
   VR fn;               /* its closure */
   const LClosure *cl;  /* one that was seen there */
   unsigned char *peel; /* [pc - h] the first turn of the loop from here: 1: is
@@ -497,7 +501,7 @@ static VR vsnap (VC *V, int pc, const VState *q) {
   const VFrame *F = VF;
   const Proto *p = F->sc->p;
   int at = V->nse, n = V->nsn;
-  uint64_t l = VBIT(p->maxstacksize) - 1;
+  uint64_t l = VBIT(q->open ? q->open - F->off : p->maxstacksize) - 1;
   if (n >= VMAXSN - 1 || at >= VMAXSE - VSLOTS) { V->R->why = "v:exits"; return 1; }
   if (pc >= F->sc->h && pc <= F->sc->e) l &= F->sc->live[pc - F->sc->h];
   else {  /* (what is no variable is not read there) */
@@ -512,10 +516,11 @@ static VR vsnap (VC *V, int pc, const VState *q) {
     int a = GETARG_A(P->code[F->callpc]);
     l = P->sc->live[F->callpc + 1 - P->sc->h] | vlocals(P->sc->p, F->callpc);
     vsnapslots(V, q, P->off, l & ~VFROM(a));
+    vsnapslots(V, q, F->off - F->va, VBIT(F->va) - 1);
     V->se[V->nse].s = (VR)(P->off + a); V->se[V->nse++].v = F->fn;
   }
   V->sn[n].f = V->f; V->sn[n].pc = pc; V->sn[n].at = at; V->sn[n].n = V->nse - at;
-  V->sn[n].x = -1;
+  V->sn[n].x = -1; V->sn[n].open = q->open;
   V->nsn++;
   return (VR)n;
 }
@@ -941,6 +946,7 @@ static int vmeet (VC *V, VState *x, const VState *y, int pc) {
   VR mk = 0;
   while (a != b)
     if (V->bl[a].depth >= V->bl[b].depth) a = V->bl[a].idom; else b = V->bl[b].idom;
+  if (x->open != y->open) return fail(V->R, "v:open");
   if ((j = newblock(V, a)) == 0) return 0;
   vfall(V, x->block, j); vfall(V, y->block, j);
   for (s = 0; s < V->top; s++) {
@@ -1294,6 +1300,11 @@ static int vlower (VC *V, int pc) {
     case OP_GETFIELD: r = vnamed(V, RD(b), tsvalue(&k[c]), 0); break;
     case OP_SETFIELD:
       vnamed(V, RD(a), tsvalue(&k[b]), vrkc(V, i)); return R->why == NULL;
+    case OP_VARARG: return vvarargs(V, i);
+    case OP_GETVARG:
+      t = RD(c);
+      if (VF->va == 0 || !ISK(t) || VI(t)->ty != TY_INT) return fail(R, "v:vararg");
+      r = vextra(V, KINT(t)); break;
     case OP_SELF:
       t = RD(b); r = vmethod(V, t, tsvalue(&k[c]));
       if (R->why) return 0;
@@ -1468,7 +1479,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
       else if (!vreturn(V, pc)) return -1;
       return pc + 1;
     case OP_CALL: case OP_TAILCALL:
-      return vcall(V, pc) ? 0 : -1;
+      return vcall(V, pc) ? V->fr[V->f].va > 0 : -1;  /* (done: OP_VARARGPREP) */
     case OP_MMBIN: case OP_MMBINI: case OP_MMBINK: return pc + 1;
     default: return vlower(V, pc) ? pc + 1 : -1;
   }
@@ -1851,6 +1862,7 @@ static int vexitcode (VC *V, Exit *x) {
     t->target = ref(K_ITEM, R->nitems);
   }
   if (!vpush(V, s->f)) return 0;
+  if (s->open && slotitem(R, JIT_ST_tr_settop, s->open - V->fr[s->f].off) < 0) return 0;
   if (x->room) {  /* for the frames and values in memory */
     if (!(t = item(R, JIT_ST_tr_moreroom))) return 0;
     t->pc0 = ADDR(u + 1);
