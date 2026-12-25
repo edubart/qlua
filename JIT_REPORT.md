@@ -4,20 +4,23 @@ A copy-and-patch method JIT for Lua 5.5 on 64-bit little-endian machines: Linux 
 
 ## Where it stands (2026-12-25, branch `jit-next`)
 
-Geomeans of wall time, above 1 means faster. Measured on a cloud machine with 4 CPUs (Xeon, Cascade Lake; paired rounds, clock corrected), plain `make`. The means move by 2 to 4% from run to run, so only the rounded picture counts.
+Speed against LuaJIT 2.1: geomeans of wall time, above 1 means faster. The three engines in each row ran in the same rounds, on a cloud machine with 4 CPUs (Xeon, Cascade Lake; clock corrected), plain `make`. The means move by 2 to 4% from run to run.
 
-| programs | against LuaJIT 2.1, `jit-next` ffaa4b3e | the same at the start, b3c5975 (2026-12-23) |
-|:---|---:|---:|
-| benchmarks, numeric (19, `bench/README.md`) | 1.04 | 0.67 to 0.70 |
-| benchmarks, other (13) | 0.98 | 0.64 to 0.68 |
-| judging programs, numeric (12) | 1.30 | 0.76 to 0.82 |
-| judging programs, everyday (12) | 1.39 | 0.87 to 0.92 |
+| programs | start, b3c5975 (2026-12-23) | **now, 658a2a70** | stock Lua 5.5 |
+|:---|---:|---:|---:|
+| benchmarks, numeric (19, `bench/README.md`) | 0.70 | **1.15** | 0.12 |
+| benchmarks, other (13) | 0.66 | **1.02** | 0.21 |
+| sealed programs, numeric (10) | 0.73 | **1.17** | 0.28 |
+| sealed programs, everyday (10) | 0.87 | **1.47** | 0.45 |
+| all 20 sealed programs | 0.80 | **1.31** | 0.35 |
 
-The judging programs are by an author who does not know the JIT, and nobody who works on it reads them; only their results are published. LuaJIT does badly on one of the 12 numeric ones (a factor of 5), which alone lifts their mean by about 15%.
+So the goal, 1.0x LuaJIT, is reached on each of the sets, though only just on the 13 other benchmarks, whose lead is within the noise. Not on every program: of the 20 sealed ones 15 are faster than with LuaJIT, two level (0.97, 1.00) and three slower (0.66, 0.87, 0.90).
 
-Not measured again since 2026-12-23: the i9-14900K, peak memory (then 1.4 times stock's, 1.2 times LuaJIT's) and the time against stock Lua. `bench/run.sh` gives the tables per program (`bench/results/`).
+The sealed programs are the ones to judge by: nobody who worked on the JIT had read or run them, and they were timed once, on the final state. All print the same as stock Lua, and each is at least 1.26 times as fast as at the start. A second set of 24, which was timed again and again but never read, gives 1.36 (numeric) and 1.50 (everyday); LuaJIT does badly on one of its 12 numeric programs (a factor of 5), which alone lifts that mean by about 15%.
 
-- **Size**: 23,350 lines in `ljit*.c` and `ljit*.h`, without the generated `ljit_stencils.h` and what only test builds contain (`ljit_r_trck.h`, `ljit_r_mutate.c`). The limit is twice Lua's core, 45,128.
+Not measured again since 2026-12-23: the i9-14900K, and peak memory (then 1.4 times stock's, 1.2 times LuaJIT's). `bench/run.sh` gives the tables per program (`bench/results/`).
+
+- **Size**: 23,499 lines in `ljit*.c` and `ljit*.h`, without the generated `ljit_stencils.h` and what only test builds contain (`ljit_r_trck.h`, `ljit_r_mutate.c`). The limit is twice Lua's core, 45,128.
 - **Compiling**: tier 1 compiles a function after 64 calls or loop turns, tier 2 a loop or function after 1024 more and a new version after 256 failures of a check for each 2 KB of code, times its version (three at most).
 
 ## Goal and rules
@@ -85,7 +88,7 @@ Rules for changes in tier 2:
 
 ## Difference from stock Lua
 
-`git diff master` over Lua's own files: +218 / -3 lines in 16 C files and headers; the most in `lvm.c` (+87: entry, return and back-edge hooks). And `makefile` (+259 / -9) and `.gitignore`. With `LUA_USE_JIT` undefined the `.c` files give the same tokens as stock, except for one GCC attribute on `luaV_execute` and four statements in `ldo.c` for `coyield` (`ljit_r_call.c`), which do nothing then.
+`git diff master` over Lua's own files: +219 / -3 lines in 16 C files and headers; the most in `lvm.c` (+87: entry, return and back-edge hooks). And `makefile` (+262 / -9) and `.gitignore`. With `LUA_USE_JIT` undefined the `.c` files give the same tokens as stock, except for one GCC attribute on `luaV_execute` and four statements in `ldo.c` for `coyield` (`ljit_r_call.c`), which do nothing then.
 
 Known differences in behaviour. All are harmless for ordinary programs; every new one must be added here.
 
@@ -131,9 +134,9 @@ Bugs of stock Lua 5.5 are the same here: they are reported upstream, not fixed i
 `testes-jit/check.sh` (about 3 minutes on 16 CPUs) and `check.sh --full` (10 to 15). The full check has:
 
 - the upstream suite with everything compiled, with an exit after every instruction and with the JIT off, also with assertions, sanitizers and a stack that moves at every chance;
-- about 630 Lua programs compared with stock Lua (`testes-jit/run.sh`: 576 cases of the JIT, and a suite with libraries of other authors), without the JIT, with tier 1 only and with both tiers; the suite and the cases of that time ran 96% of the lines of stock's C code;
-- about 38,000 generated programs from 62 generators, 8,000 of them without debug information;
-- mutation testing: each of the 657 guards and decisions is removed once, and a test must notice (known exceptions: `KNOWN` in `mutate.sh`);
+- about 650 Lua programs compared with stock Lua (`testes-jit/run.sh`: 595 cases of the JIT, and a suite with libraries of other authors), without the JIT, with tier 1 only and with both tiers; the suite and the cases of that time ran 96% of the lines of stock's C code;
+- about 38,000 generated programs from 66 generators, 8,000 of them without debug information;
+- mutation testing: each of the about 660 guards and decisions is removed once, and a test must notice (known exceptions: `KNOWN` in `mutate.sh`);
 - a self-check of the region compiler against a second model of registers and slots;
 - checks of regions that fail on purpose (`LUA_JIT_FORCE`, test builds only), so that exits are taken which a program hardly ever takes;
 - a verifier of the machine code against what GCC produced.
