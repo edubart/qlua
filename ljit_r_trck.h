@@ -1829,9 +1829,9 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     know(K, S, S->mem[up], 0, LAYOF(R->p, 0));
     know(K, S, S->mem[up], 0, LAYOF(R->p, LY_SELF));
   }
-  else if (IS("tr_movup") || IS("tr_chkfnu")) {
+  else if (IS("tr_movup") || IS("tr_chkfnu") || IS("t2_chkfnu")) {
     ck(S->out[up] || !R->alias, "upvalue may be a slot", up);
-    ck(S->room || nm[3] == 'm', "room not checked", up);
+    ck(S->room || nm[3] == 'm' || nm[1] == '2', "room not checked", up);
     if (nm[3] == 'm') S->mem[ra] = S->mem[up];
     else know(K, S, S->mem[up], 0, ckfn(R, t));
   }
@@ -2105,6 +2105,10 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     if (s < R->nr) S->mem[s] = S->L[1][s];
   }
   else if (IS("tr_noclose")) ck(op == OP_CLOSE && ra == a, "closes", ra);
+  else if (IS("tr_setfn") && op == OP_GETUPVAL) {  /* of an inlined closure */
+    ck(ra == a && knownfn(S, S->L[1][a], ckfn(R, t)), "function not checked", ra);
+    know(K, S, S->L[1][a], 0, (uintptr_t)t->pc0);
+  }
   else if (IS("tr_setfn")) {
     ck(knownfn(S, B[ckglobslot(K)], ckglob(K, t)), "global not checked", b);
     ck(ra == a, "global", ra);
@@ -2118,6 +2122,12 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck((l ? ckopnd(K, S, t, l, p) : S->mem[ra]) == B[a], "stores another value", a);
     for (s = R->nr; s < ROOM(R); s++) S->mem[s] = S->L[1][s];
     cknomm(K, S);
+  }
+  else if (IS("t2_ufn_c")) {
+    const Layout *ly = ckhas(K, S, B[s = CT(R, K->pc)->off - 1], LY_IS);
+    ck(S->mem[rb] == B[s] && t->uvb == UPVOFF(b), "closure", s);
+    know(K, S, S->L[1][a], 0, ckfn(R, t));
+    if (ly) know(K, S, S->L[1][a], 0, LAY(layoutof(R, (uint32_t)b, ly->key, LY_FROM)));
   }
   else if (IS("t2_up")) {  /* the upvalue of an inlined closure */
     s = CT(R, K->pc)->off - 1; l = ckty(nm[5]);
