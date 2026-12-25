@@ -1120,8 +1120,18 @@ JIT_STENCIL(vtage_##nm##_##t) {  \
 #define VGETB(nm,ofs,t)  \
 JIT_STENCIL(vgetb_5_##nm##_##t) {  \
   I(5) = *(lu_byte *)(VAT(t) + ofs) >> 4; JIT_NEXT(); }
+/* it must be a boolean, and is a test: to TARGET if it is true ('y'), or false */
+#define VTSTB(c,is,not,nm,ofs,t)  \
+JIT_STENCIL(vtstb_##c##_##nm##_##t) {  \
+  lu_byte tt = *(lu_byte *)(VAT(t) + ofs);  \
+  if (tt == is) JIT_GOTO(TARGET);  \
+  T2_X0IF(tt != not, "t2.val.tstb")  \
+  JIT_NEXT(); }
+#define VTSTBS(nm,ofs,t)  \
+  VTSTB(y, LUA_VTRUE, LUA_VFALSE, nm, ofs, t)  \
+  VTSTB(n, LUA_VFALSE, LUA_VTRUE, nm, ofs, t)
 #define V_NT(t,n)  \
-  VTAGE(n, VOFS(n, 1), t) VGETB(n, VOFS(n, 1), t)  \
+  VTSTBS(n, VOFS(n, 1), t) VTAGE(n, VOFS(n, 1), t) VGETB(n, VOFS(n, 1), t)  \
   T2_FD(VF_D,n,t) VF_D(n,t,7) T2_ID(VI_D,n,t) VTAG(n, VOFS(n, 1), t)
 /* the index (register n plus SC, or SC) is one of the array part of the table */
 #define VBND(nm,u,t)  \
@@ -1130,7 +1140,7 @@ JIT_STENCIL(vbnd_##nm##_##t) {  \
   JIT_NEXT(); }
 #define VBND_N(t,n)	VBND(n, JIT_PLUSS32(I(n), SC), t)
 #define V_T(t)  \
-  VTAGE(k, 0, t) VGETB(k, 0, t)  \
+  VTSTBS(k, 0, t) VTAGE(k, 0, t) VGETB(k, 0, t)  \
   T2_IR(V_NT,t) T2_FD(VFK_D,t) VFK_D(t,7) T2_ID(VIK_D,t) VTAG(k, 0, t)  \
   T2_ID(VBND_N,t) VBND(k, JIT_U32(SC), t)
 EACHI(V_T)

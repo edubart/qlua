@@ -59,3 +59,21 @@ print()
 end
 do local function f(a, b, n) local c = 0 for i = 1, n do if a == b then c = c + 1 end end return c end
   for i = 1, 30 do io.write(f(nil, nil, 9), " ") end print(f(nil, false, 9)) end
+
+-- an item that is loaded only for a test; one that is no boolean there
+local function mixed (v) local t = {} for i = 1, 41 do t[i] = i % 3 == 1 end if v ~= nil then t[31] = v end return t end
+for _, v in ipairs{0, "x", 1.5, false} do
+  local tests = load[[
+    local function tests (t, n)
+      local a, b, c = 0, 0, 0
+      for i = 1, n do
+        if t[i + 1] then a = a + i end
+        if not t[i] then b = b + i else c = c + 1 end
+      end
+      return a, b, c
+    end
+    return tests]]()
+  for _ = 1, 3 do print(tests(mixed(), 40)) end
+  print(tests(mixed(v), 40))
+  local t = mixed() t[31] = nil print(tests(t, 40))
+end

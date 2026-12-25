@@ -2180,22 +2180,46 @@ static int vstep (VC *V, VR v, int k) {
   return VHASREG(v) || vput(V, v, d) ? d + 1 : 0;
 }
 
+/* the check that block 'B' ends with, together with the load of the boolean that it
+   is about and the comparison of that; or 0 */
+static VR vtested (VC *V, const VBlock *B) {
+  const VIns *c = VI(B->last), *i, *j;
+  VR r, tag = 0, load = 0;
+  if (B->term != VT_CMP || c->k != VC_EQ || !ISK(c->b) || VI(c->a)->op != VO_LOAD ||
+      VI(c->a)->ty != TY_BOOL || V->end[c->a] > V->pos[B->last]) return 0;
+  for (r = B->first; r != B->last; r = VI(r)->next)
+    if (V->need[r] >= 2 && VI(r)->op != VO_NOP) { tag = load; load = r; }
+  i = VI(load); j = VI(tag);
+  return load == c->a && j->op == VO_TAG && j->a == i->a && j->b == i->b && j->k == i->k
+         ? tag : 0;
+}
+
 /* block 'b'; '*next': the one that comes after it */
 static int vblockcode (VC *V, int b, int *next) {
   TR *R = V->R;
   VBlock *B = &V->bl[b];
   int to = B->succ[0], it;
   Item *t;
-  VR r;
+  VR r, tested = vtested(V, B);
   *next = -1;
   R->stubs[b].item = R->nitems;
-  for (r = B->first; r; r = VI(r)->next)
+  for (r = B->first; r && r != tested; r = VI(r)->next)
     if (V->need[r] >= 2 && VI(r)->op < VO_CMP &&
         VI(r)->op != VO_NOP && !vinscode(V, r)) return 0;
   switch (B->term) {
     case VT_EXIT: return jump(R, vexitref(V, B->snap, B->kind));
     case VT_CMP:
       *next = B->succ[B->likely];
+      if (tested) {
+        const VIns *i = VI(tested);
+        char n[2];
+        int a, is = KINT(VI(B->last)->b) == B->likely;
+        if (!vplace(V, i->a, i->b, &a, n) ||
+            !(t = item(R, stidx("tm_vtstb_%c_%s_%d", is ? 'y' : 'n', n, a)))) return 0;
+        t->a = (uint32_t)i->k; t->x0 = vexitref(V, i->d, EX_GUARD);
+        t->target = ref(K_STUB, B->succ[!B->likely]);
+        return 1;
+      }
       return vcmpcode(V, B, VI(B->last));
     case VT_LOOP: {
       const VIns *i = VI(B->last);
