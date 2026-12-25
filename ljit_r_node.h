@@ -40,7 +40,7 @@ static int hashole (int st, int h) {
    frame, its check ('upvchecks' completes it) */
 static int newitem (TR *R, int st) {
   if (R->alias && st >= 0 && hashole(st, JIT_HOLE_UVB) &&
-      st != JIT_ST_tr_upok && st != JIT_ST_tr_movup && st != JIT_ST_tr_chkfnu &&
+      st != JIT_ST_tr_upok && st != JIT_ST_tr_movup && st != JIT_ST_tr_chkfnu && st != JIT_ST_t2_chkfnu &&
       newitem_(R, hashole(st, JIT_HOLE_RB) ? JIT_ST_tr_upokc : JIT_ST_tr_upok) < 0)
     return -1;
   return newitem_(R, st);

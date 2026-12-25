@@ -842,6 +842,7 @@ static const LClosure *known2 (TR *R, int pc) {
 static int lowgetupval_c (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), f = CT(R, pc)->off - 1, d = 0;
+  const TValue *v;
   Item *t;
   Ref w;
   int ty = desttype(R, pc, a), k = -1, r, to = (R->into >= 0) ? R->into : a;
@@ -856,6 +857,14 @@ static int lowgetupval_c (TR *R, int pc) {
            (movereg(R, ty, d, R->creg[k]) && stdef(R, a, ty, d))) && fall(R, pc + 1);
   }
   if (!killcopies(R, to) || (f = memof(R, f)) < 0) return 0;
+  if (ty == 0 && to == a && (AOUT(R, pc)[a] & W_FUN) && findfb(R, pc, a, 0) == NULL &&
+      (v = upval(R, pc)) != NULL && ttislcf(v)) {  /* a builtin: only compared */
+    if (!(t = chk(R, JIT_ST_t2_ufn_c, a, newslow(R, pc, 1)))) return 0;
+    t->rb = SLOTS(f); t->uvb = UPVOFF(GETARG_B(i)); t->pc0 = ADDR(fvalue(v));
+    if (!setfn(R, a, fvalue(v))) return 0;
+    R->selff |= FACT(is);
+    return fall(R, pc + 1);
+  }
   w = newslow(R, pc, ty != 0 && !luaJ_mutated("t2.upv.learn"));
   if (ty != 0 && !def(R, to, ty, &d)) return 0;
   if (!(t = chk(R, ty == 0 ? JIT_ST_t2_upm_c : stidx("t2_up%c_c_%d", TYC(ty), d), to, w)))
