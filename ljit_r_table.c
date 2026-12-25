@@ -519,8 +519,9 @@ static int hasfree (const Table *t) {
 /*
 ** t[key] = v for a region that did not find the key and goes on after this; or 0,
 ** with nothing done: tier 1 does it.  Nothing here calls a function, collects or
-** raises an error, no array gets smaller, and an integer moves no name's node: a
-** new key goes into a free node, or where 'newfield' puts it.
+** raises an error, no array gets smaller, and an integer takes no name's
+** node, also not that of a dead one, which the region may still read: a new key goes
+** into a free node, or where 'newfield' puts it.
 */
 int luaJ_newitem (lua_State *L, Table *t, const TValue *key, const TValue *v) {
   int hres, name = ttisshrstring(key), small = (t->lsizenode <= 2), room = 0;
@@ -531,7 +532,8 @@ int luaJ_newitem (lua_State *L, Table *t, const TValue *key, const TValue *v) {
   if (name || ttisinteger(key)) {  /* its node ('mainpositionTV') may be free */
     const Node *mp = gnode(t, name ? lmod(tsvalue(key)->hash, sizenode(t)) :
                            l_castS2U(ivalue(key)) % ((sizenode(t) - 1u) | 1u));
-    if (!name && keyisshrstr(mp) && !luaJ_mutated("t2.new.move")) return 0;
+    if (!name && ((keyisshrstr(mp) && !luaJ_mutated("t2.new.move")) ||
+                  (keyisdead(mp) && !luaJ_mutated("t2.new.dead")))) return 0;
     room = isempty(gval(mp)) && !isdummy(t);
   }
   if (name && t->lsizenode >= JIT_HINTSIZE) {

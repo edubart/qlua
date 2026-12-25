@@ -227,3 +227,36 @@ for r = 1, 60 do
   local t = put({}, big, 30)
   if r % 20 == 0 then print(t.b3, t[big[1]], t[("k"):rep(1500)], t[("k"):rep(1519)]) end
 end
+-- an integer at the place of a field without a value, whose name a collection has
+-- made dead: the loop still knows the layout of these objects
+bad = 0
+for i = 1, 15 do
+  local a, b, c = "f" .. i, "g" .. i * 3, "h" .. i * 7
+  local src = ([[
+    local function new () return {A = 1, B = 2, C = 3} end
+    local function f (ts, k)
+      local s = 0
+      for j = 1, #ts do
+        local o = ts[j]
+        s = s + o.A
+        o[k + j] = 1000
+        s = s + (o.B or 7) + (o.C or 5)
+      end
+      return s
+    end
+    return new, f]]):gsub("%f[%w][ABC]%f[%W]", {A = a, B = b, C = c})
+  local new, f = load(src)()
+  local function objs ()
+    local ts = {}
+    for j = 1, 8 do ts[j] = new() end
+    return ts
+  end
+  for r = 1, 30 do f(objs(), 100) end
+  for k = 100, 103 do
+    local ts = objs()
+    for j = 1, 8 do ts[j][b] = nil end
+    collectgarbage()
+    if f(ts, k) ~= 8 * (1 + 7 + 3) then bad = bad + 1 end
+  end
+end
+print(bad)
