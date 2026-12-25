@@ -12,12 +12,12 @@ local function name (v)
   -- (dead slots may have addresses)
   return (t == "number" or t == "string" or t == "boolean" or t == "nil") and tostring(v) or t
 end
-local function dump (level)
+local function dump (level, named)  -- 'named': without '(temporary)' slots
   local s, i = {}, 1
   while true do
     local n, v = getlocal(level + 1, i)
     if not n then break end
-    s[#s + 1] = (n == "(temporary)" and "" or n .. "=") .. name(v)
+    if not named or n ~= "(temporary)" then s[#s + 1] = (n == "(temporary)" and "" or n .. "=") .. name(v) end
     i = i + 1
   end
   return table.concat(s, " ")
@@ -38,10 +38,11 @@ for _, form in ipairs(forms) do
 end
 tags = {}
 
--- numbers of a loop, integers and floats, some changed in this iteration
+-- numbers of a loop, integers and floats, some changed in this iteration (a dead
+-- slot may have an older value)
 local s
-local D = setmetatable({}, {__index = function (t, k) s = s .. dump(2) .. "\n"; return 0.25 end,
-                            __add = function (a, b) s = s .. dump(2) .. "\n"; return b end})
+local D = setmetatable({}, {__index = function (t, k) s = s .. dump(2, true) .. "\n"; return 0.25 end,
+                            __add = function (a, b) s = s .. dump(2, true) .. "\n"; return b end})
 local function numbers (d, n)
   local x, y, z = 0, 0.5, 1
   for i = 1, n do

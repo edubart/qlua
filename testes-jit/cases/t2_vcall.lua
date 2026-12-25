@@ -199,3 +199,32 @@ o.w = 1 rawset(o, "zz", 2) print(ix(o, 40)) rawset(o, "yy", 2) print(ix(o, 40)) 
 mi.__newindex = nil print(ix(o, 40)) mi.__index = {zz = 9} print(ix(o, 5)) mi.__index = nil print(pcall(ix, o, 5))
 mt.__eq = nil print(eq(t, 40)) mt.__lt = nil print(pcall(lt, t, 9)) mt.__unm = nil print(pcall(um, t, 9))
 end
+do  -- a constant that is returned when a loop has no turn: the other way goes on
+  local function inside (points, x, y)
+    local r, j = false, #points
+    for i = 1, #points do
+      local a, b = points[i], points[j]
+      if (a[2] > y) ~= (b[2] > y) and
+         x < (b[1] - a[1]) * (y - a[2]) / (b[2] - a[2]) + a[1] then r = not r end
+      j = i
+    end
+    return r
+  end
+  local pts, n = {{0,0}, {4,0}, {4,4}, {0,4}, {1,2}}, 0
+  for r = 1, 40 do
+    for i = 1, 10 do
+      if inside(pts, i * 0.5, r % 7 * 0.6) then n = n + 1 end
+    end
+  end
+  print(n)
+end
+
+-- a metamethod counts as a C call, also where there may be no more (t2.room.ccalls)
+do
+local o = setmetatable({}, {__add = function (a, b) return b * 2 end})
+local function f (n) local s = 0 for i = 1, n do s = s + (o + i) end return s end
+for _ = 1, 100 do f(20) end
+local r = {}
+local function deep (n) r[n] = f(5) if n < 250 then pcall(deep, n + 1) end end
+for _ = 1, 3 do r = {} pcall(deep, 1) print(#r) end
+end

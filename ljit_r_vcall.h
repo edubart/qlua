@@ -210,6 +210,8 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail) {
     off = F->off - F->va;
   }
   if (isvararg(cl->p)) va = 1 + (b - 1 > n ? b - 1 : n);
+  if (va > 63) return fail(R, "v:callee");  /* (see 'vsnap') */
+  if (V->st.era && V->f == 0) PURE(VO_FROOM, 0, 0, 0, 0);
   if (R->why || !vframe(V, fn, cl, off + va)) return 0;
   N->va = va;
   if (tail) {
@@ -219,13 +221,14 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail) {
   else { N->parent = V->f; N->callpc = pc; N->depth = F->depth + 1; }
   N->tail = tail | F->tail;
   N->back = V->f; N->backpc = pc;
-  if (N->depth > V->depth) V->depth = N->depth;
+  if (N->depth > V->er[V->st.era].depth) V->er[V->st.era].depth = N->depth;
   k = F->off + a + b + va + cl->p->maxstacksize;  /* (what a call asks for) */
   if (k > V->room) V->room = k;
+  V->mm |= N->mm;  /* (it counts as a C call) */
   for (k = b - 1; k < n; k++) V->st.s[off + k] = vkbits(V, TY_NIL, 0);
   if (va) {  /* as OP_VARARGPREP does it: the frame begins after the arguments */
     for (k = 0; k < n; k++) {
-      V->st.s[off + va + k] = V->st.s[off + k];
+      V->st.s[off + va + k] = RDS(off + k);
       V->st.s[off + k] = vkbits(V, TY_NIL, 0);
     }
     off += va;
@@ -413,21 +416,21 @@ static int vpush (VC *V, int f) {
   return 1;
 }
 
-/* (code) at the entry: the functions still are there, and there is room for their
+/* (code) at the entry or in an era, with the exit 'sn': there is room for 'depth'
    frames and for values in memory */
-static int vroom (VC *V) {
+static int vroom (VC *V, int depth, int sn) {
   TR *R = V->R;
   int size = V->top + V->nspill;
   Ref room;
   Item *t;
   if (size < V->room) size = V->room;
-  if (V->depth == 0 && V->nspill == 0) return 1;
-  if (!(t = item(R, V->depth ? stidx("tr_room_%d", V->depth) : JIT_ST_tr_roomn_1)))
-    return 0;
+  if (depth == 0 && V->nspill == 0) return 1;
+  if (!(t = item(R, !depth ? JIT_ST_tr_roomn_1 :
+                    stidx(V->mm ? "tr_roomc_%d" : "tr_room_%d", depth)))) return 0;
   t->a = SLOTS(size); t->pc1 = ADDR(&R->r->entry);
-  t->x1 = room = vexitref(V, 1, EX_INTERP);
+  t->x1 = room = vexitref(V, sn, EX_INTERP);
   if (room.v < 0) return 0;
-  R->exits[room.v].room = NEEDROOM(size + 1, V->depth);
+  R->exits[room.v].room = NEEDROOM(size + 1, depth);
   R->r->nlack = T2_LACKS;  /* (at once) */
   return 1;
 }
