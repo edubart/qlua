@@ -971,6 +971,15 @@ static int vkills (const VC *V, int l, int mem) {
   return 0;
 }
 
+/* what is index + k in the first turn of 'L', see 'vinduct', is the result plus 'kf' */
+static VR vfirst (VC *V, const VLoop *L, VR inv, int sub, lua_Integer k, int *kf) {
+  VR from = inv == 0 ? L->init : viarith(V, sub > 0 ? VO_ADD : VO_SUB, inv, L->init);
+  from = vbase(V, vaddk(V, from, k), &k);
+  if (k > 128 || k < -127) { from = vaddk(V, from, k); k = 0; }
+  *kf = (int)k;
+  return from;
+}
+
 /* the item b + k of table 't', with array 'arr', exists and has type 'ty'.
    'floor' is where that is known */
 static int vitemchk (VC *V, VR t, VR arr, VR b, lua_Integer k, int ty) {
@@ -982,13 +991,11 @@ static int vitemchk (VC *V, VR t, VR arr, VR b, lua_Integer k, int ty) {
     int cur = V->cur;
     VState st = V->st;
     VR from;
-    lua_Integer kf;
+    int kf;
     if (L->run == ty && L->tab == t && inv == 0 && k == 0) return L->first;
     V->cur = L->outer; V->st.block = L->pre; V->st.snap = V->bl[L->pre].snap;
-    from = inv == 0 ? L->init : viarith(V, sub > 0 ? VO_ADD : VO_SUB, inv, L->init);
-    from = vbase(V, vaddk(V, from, k), &kf);
-    if (kf > 128 || kf < -127) { from = vaddk(V, from, kf); kf = 0; }
-    vemit(V, VO_ALL, ty, t, from, L->count, VALLK((int)kf, sub * L->step), VK_TAG(ty));
+    from = vfirst(V, L, inv, sub, k, &kf);
+    vemit(V, VO_ALL, ty, t, from, L->count, VALLK(kf, sub * L->step), VK_TAG(ty));
     V->cur = cur; V->st = st;
     return V->at;
   }
@@ -1617,6 +1624,61 @@ static void vcut (VC *V, int l) {
   V->st = L->in; V->cur = L->outer; V->nl = L->nl; V->dead = 0;
 }
 
+/* value 'r' becomes one of the start of the loop 'L': 'a', then 'b' */
+static void vtophi (VC *V, const VLoop *L, VR r, VR a, VR b) {
+  VIns *i = VI(r);
+  VBlock *B = &V->bl[i->block];
+  VR *p, last = 0;
+  for (p = &V->chain[VO_LOAD]; *p != r; p = &VI(*p)->prev) ;
+  *p = i->prev;
+  for (p = &B->first; *p != r; p = &VI(*p)->next) last = *p;
+  *p = i->next;
+  if (B->last == r) B->last = last;
+  if (B->before == r) B->before = last;
+  for (p = &V->chain[VO_PHI]; *p > r; p = &VI(*p)->prev) ;  /* (in order: 'vcut') */
+  i->prev = *p; *p = r;
+  for (p = &V->bl[L->first].phi; *p > r; p = &VI(*p)->next) ;
+  i->next = *p; *p = r;
+  i->op = VO_PHI; i->a = a; i->b = b; i->c = 0; i->k = 0; i->ver = 0; i->block = L->first;
+}
+
+/* An item that each turn of the counted loop 'l' stores, and the next one loads: it is
+   loaded before the loop, and then a value of the loop.  Only where that is all that
+   the loop stores of its kind, in every turn (else a marker is its last version), and
+   all items were checked before it */
+static void vcarry (VC *V, int l, int ty) {
+  VLoop *L = &V->lp[l];
+  int m = VK_ITEM(ty), sub, kf;
+  VR s = V->st.v[m], r, prev, t, q, inv, from;
+  const VIns *S = VI(s);
+  if (!(L->kill >> m & 1) || (L->kill >> VK_TAG(ty) & 1) || S->op != VO_STORE ||
+      VI(S->ver)->op != VO_NOP || VI(S->ver)->block != L->first || S->b == 0 ||
+      VI(S->a)->op != VO_PTR || !vdom(V, VI(S->a)->block, L->pre) ||
+      vinduct(V, S->b, &inv, &sub) != l) return;
+  t = VI(S->a)->a;
+  for (r = V->chain[VO_LOAD]; r >= L->n; r = prev) {
+    const VIns *i = VI(r);
+    prev = i->prev;
+    if (i->a != S->a || i->b != S->b || i->ver != S->ver || i->ty != ty ||
+        (i->k != S->k + 8 * sub * L->step && !luaJ_mutated("t2.val.carry"))) continue;
+    from = vfirst(V, L, inv, sub, -i->k / 8, &kf);
+    for (q = V->chain[VO_ALL]; q; q = VI(q)->prev) {
+      const VIns *c = VI(q);
+      if (c->a == t && c->b == from && c->c == L->count && c->ty == ty &&
+          c->k == VALLK(kf, sub * L->step) && c->ver == V->st.v[VK_TAG(ty)] &&
+          vdom(V, c->block, L->pre)) break;
+    }
+    if (q) {
+      VState st = V->st;
+      V->st = L->in; V->cur = L->outer; V->st.block = L->pre;
+      from = vload(V, ty, S->a, from, -8 * kf, m);
+      V->cur = l; V->st = st;
+      vtophi(V, L, r, from, S->c);
+    }
+    return;
+  }
+}
+
 /* the end of the turn of the current loop, at 'pc'.  -1: a value has another type
    than at its start; 'V->tonum': they are to be phis of either type, and no first
    turn apart helps */
@@ -1654,6 +1716,10 @@ static int vclose (VC *V, int pc) {
   }
   if (apart) V->tonum = 0;
   if (apart || V->tonum) return -1;
+  if (L->a >= 0 && !L->mem) {
+    vcarry(V, V->cur, TY_INT); vcarry(V, V->cur, TY_FLT);
+    if (R->why) return 0;
+  }
   b = V->st.block;
   V->bl[b].snap = poll;
   L->last = (VR)(V->nb - 1);
