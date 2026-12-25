@@ -528,8 +528,8 @@ JIT_STENCIL(CALL__rawget) {
           if (gnext(n) == 0) { setnilvalue(y); goto got; }
           n += gnext(n);
         }
-        setobj(L, y, gval(n));
         if (isempty(gval(n))) setnilvalue(y);
+        else setobj(L, y, gval(n));
       }
       else if (ttisinteger(y) && l_castS2U(ivalue(y)) - 1u < h->asize) {
         lua_Unsigned k = l_castS2U(ivalue(y)) - 1u;
