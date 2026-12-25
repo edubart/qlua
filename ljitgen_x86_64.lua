@@ -90,12 +90,12 @@ end
 -- uses the scratch register 'reg' as I5 only, so its name says 5 for an integer
 -- (t2_fop_add_5_3 has F5); and only the stencils named here call a function,
 -- which destroys it: they do not use it from there on, but for tm_newt and
--- tm_len, which put their result there, and tm_lid_5, which gives it back.
+-- tm_len and tm_vlen, which put their result there, and tm_lid_5, which gives it back.
 -- They keep I7 (T2_KEEP, ljit_t2regs.h), but for those that leave the region or
 -- have all registers in their slots.  (Failed assertions do not return)
 local callers = { "^t2_fcall[12mp]_", "^t2_vcall[2mp]_5_", "^tm_LEN$", "^tm_len_5_", "^tm_newt_5_", "^tm_sub_5_", "^tm_CALL__", "^tm_CONCAT$", "^tm_L[TE]__",
                   "^tr_deopt$", "^t2_probe$", "^tr_real$", "^tr_gcstep$",
-                  "^tr_moreroom$", "^tm_grow_", "^tr_pushpc$",
+                  "^tr_moreroom$", "^tm_grow_", "^tm_vlen_", "^tr_pushpc$",
                   "^tm_lid_" }
 local function hasi5 (name)
   name = name:gsub("^t2_fcvt_%d", ""):gsub("^(tm_%a[gs]etf)_%d", "%1")
@@ -116,7 +116,7 @@ function M.badscratch (ins, reg, name, relocs)
   for _, i in ipairs(ins) do
     if i.mn:find("%" .. reg, 1, true) then
       if not hasi5(name) then return "uses the scratch register" end
-      if called and not name:find("^tm_newt_5_") and not name:find("^tm_len_5_") and
+      if called and not name:find("^tm_newt_5_") and not name:find("^tm_v?len_5_") and
          name ~= "tm_lid_5" then return "uses the scratch register after a call" end
     elseif (i.mn:find("^call") or i.mn:find("%scall")) and
            not asserts[i.off + 1] then

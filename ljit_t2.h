@@ -97,6 +97,7 @@ typedef struct JitT2Ref {
                              before the Proto: a frame may return into it */
   int nver;
   size_t size;            /* bytes of their code */
+  uint64_t why;           /* the check that failed last (ljit_r_val.h) */
   uint64_t created;       /* (a hash of) constructors whose tables did not pay
                              as virtual ones ('vlosers') */
 } JitT2Ref;

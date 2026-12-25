@@ -31,7 +31,8 @@ typedef struct VLib {
 static const VLib vlib[] = {
   {0, "", "ff", 'f', 'm', NULL, FN(luaJ_h_nummod), 0},
   {0, "", "ff", 'f', 'c', NULL, FN(fpow), 0},
-#define VL_NAMED	2	/* from here on they have names */
+  {0, "", "f", 'i', '7', "t2_ftoi", NULL, 0},
+#define VL_NAMED	3	/* from here on they have names */
   {'m', "floor", "i", 'i', '=', NULL, NULL, 0},
   {'m', "floor", "f", 'i', '7', "t2_ffloor", NULL, 0},
   {'m', "ceil", "i", 'i', '=', NULL, NULL, 0},
@@ -44,6 +45,7 @@ static const VLib vlib[] = {
   {'m', "max", "ii", 'i', 'b', "t2_imax", NULL, 0},
   {'m', "max", "ff", 'f', 'b', "t2_fmax", NULL, 0},
   {'m', "tointeger", "i", 'i', '=', NULL, NULL, 0},
+  {'m', "tointeger", "f", 'i', '7', "t2_ftoi", NULL, 0},
   {'b', "tonumber", "i", 'i', '=', NULL, NULL, 0},
   {'b', "tonumber", "f", 'f', '=', NULL, NULL, 0},
   {'m', "deg", "n", 'f', '*', NULL, NULL, 180.0 / MATH_PI},
