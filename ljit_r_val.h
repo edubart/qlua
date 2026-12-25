@@ -43,6 +43,7 @@ typedef unsigned short VR;  /* the number of a value */
 enum { VO_NOP, VO_K, VO_SLOT, VO_PHI,
   VO_ADD, VO_SUB, VO_MUL, VO_DIV, VO_MOD, VO_IDIV, VO_BAND, VO_BOR, VO_BXOR,
   VO_SHL, VO_SHR, VO_NEG, VO_I2F,
+  VO_LAST,   /* a + b after the loop with index a, which has made its last step */
   VO_UPV,    /* the address of upvalue k */
   VO_PTR,    /* the pointer at a + k, which stays the same */
   VO_LEN,    /* of table a (a check, too) */
@@ -114,6 +115,7 @@ typedef struct VC {
   VSlot *se; int nse;
   VPend *pend; int npend;
   uint64_t *live, *set, *kill;  /* [pc]; the latter two: of the loop from here */
+  int e;               /* the last instruction */
   int *lend;           /* [pc] the last instruction of the loop from here */
   unsigned char *peel; /* [pc] its first turn: 1: is being compiled, 2: was */
   VR chain[VO_MAX], slotv[VSLOTS];
@@ -188,10 +190,21 @@ static int vsuccs (const TR *R, int pc, int *t) {
   return 1;
 }
 
+/* the slots of the variables at 'pc' */
+static uint64_t vlocals (const Proto *p, int pc) {
+  int k, n = 0;
+  for (k = 0; k < p->sizelocvars && p->locvars[k].startpc <= pc; k++)
+    n += p->locvars[k].endpc > pc;
+  return VBIT(n) - 1;
+}
+
 static int vscan (VC *V) {
   TR *R = V->R;
   const Proto *p = R->p;
-  int pc, j, k, n = R->e - R->h + 1, act = 0, again, loops = 0;
+  int pc, j, n, again, loops = 0;
+  V->e = R->e + (GET_OPCODE(R->code[R->e]) >= OP_EQ &&  /* (with its jump) */
+                 GET_OPCODE(R->code[R->e]) <= OP_GEI);
+  n = V->e - R->h + 1;
   if (p->maxstacksize > VSLOTS - 4 || p->sizelineinfo == 0 || p->sizelocvars == 0 ||
       n > 600) return fail(R, "v:size");
   V->live = (uint64_t *)tmem(R, (size_t)(n + 1) * 3 * sizeof(uint64_t));
@@ -200,7 +213,7 @@ static int vscan (VC *V) {
   V->set = V->live + n + 1; V->kill = V->set + n + 1;
   V->peel = (unsigned char *)(V->lend + n + 1);
 #define L_(pc)	((pc) - R->h)
-  for (pc = R->h; pc <= R->e; pc++) {
+  for (pc = R->h; pc <= V->e; pc++) {
     Instruction i = R->code[pc];
     OpCode op = GET_OPCODE(i);
     int t[2];
@@ -234,7 +247,7 @@ static int vscan (VC *V) {
   }
   if (!loops) return fail(R, "v:no loop");
   /* what loops write; inner ones come later */
-  for (pc = R->e; pc >= R->h; pc--) {
+  for (pc = V->e; pc >= R->h; pc--) {
     int e = V->lend[L_(pc)];
     for (j = pc; e != 0 && j <= e; j++) {
       Instruction i = R->code[j];
@@ -256,30 +269,24 @@ static int vscan (VC *V) {
         V->kill[L_(pc)] |= (uint64_t)3 << vfieldkind(tsvalue(&p->k[GETARG_B(i)]), 1);
     }
   }
-  for (pc = R->h; pc <= R->e; pc++) {
+  for (pc = R->h; pc <= V->e; pc++) {
     Instruction i = R->code[pc];
     if (testAMode(GET_OPCODE(i))) V->written |= VBIT(GETARG_A(i));
     if (GET_OPCODE(i) == OP_FORPREP || GET_OPCODE(i) == OP_FORLOOP)
       V->written |= (uint64_t)7 << GETARG_A(i);
   }
   /* slots that are read later, or are variables that can be seen */
-  for (j = 0, pc = 0; pc <= R->e + 1; pc++) {  /* (by where they begin) */
-    for (k = 0; k < p->sizelocvars && p->locvars[k].startpc <= pc; k++)
-      if (pc >= R->h && p->locvars[k].endpc > pc) act++;
-    if (pc >= R->h) V->live[L_(pc)] = VBIT(act) - 1;
-    act = 0;
-    if (pc < R->h) pc = R->h - 1;
-  }
+  for (pc = R->h; pc <= V->e + 1; pc++) V->live[L_(pc)] = vlocals(p, pc);
   do {
     again = 0;
-    for (pc = R->e; pc >= R->h; pc--) {
+    for (pc = V->e; pc >= R->h; pc--) {
       int t[2], m = vsuccs(R, pc, t);
       Instruction i = R->code[pc];
       OpCode op = GET_OPCODE(i);
       uint64_t u = 0, old = V->live[L_(pc)];
       for (j = 0; j < m; j++)
-        if (t[j] >= R->h && t[j] <= R->e + 1) u |= V->live[L_(t[j])];
-        else u |= VBIT(p->maxstacksize) - 1;
+        if (t[j] >= R->h && t[j] <= V->e + 1) u |= V->live[L_(t[j])];
+        else u |= vlocals(p, t[j]);  /* (loops are no parts of expressions) */
       if (testAMode(op) && op != OP_FORLOOP && op != OP_FORPREP) u &= ~VBIT(GETARG_A(i));
       u |= vuses(i);
       if (m == 0) old = V->live[L_(pc)] = u;  /* (variables end here) */
@@ -358,7 +365,7 @@ static VR vknum (VC *V, const TValue *o) {
 }
 
 /* a table (T) or number of that type, or 0 */
-static int vtype (const TValue *o) {
+static int vtypeof (const TValue *o) {
   return o == NULL ? 0 : ttisinteger(o) ? TY_INT : ttisfloat(o) ? TY_FLT :
          ttistable(o) ? TY_TAB : 0;
 }
@@ -381,8 +388,8 @@ static VR vrd (VC *V, const VState *q, int s) {
   if (r != 0) return r;
   if (V->slotv[s] == 0) {
     const TValue *o = frameval(V->R, s);
-    if (vtype(o) == 0) { V->R->why = "v:slot type"; return 1; }
-    V->slotv[s] = append(V, VO_SLOT, vtype(o), 0, 0, 0, s, 0);
+    if (vtypeof(o) == 0) { V->R->why = "v:slot type"; return 1; }
+    V->slotv[s] = append(V, VO_SLOT, vtypeof(o), 0, 0, 0, s, 0);
     VI(V->slotv[s])->d = 1;
     if (ttistable(o)) V->ex[V->slotv[s]] = hvalue(o);
   }
@@ -393,13 +400,14 @@ static VR vrd (VC *V, const VState *q, int s) {
 /* an exit to 'pc' with the slots of 'q' */
 static VR vsnap (VC *V, int pc, const VState *q) {
   int s, at = V->nse, n = V->nsn;
-  uint64_t l = (pc >= V->R->h && pc <= V->R->e + 1) ? V->live[pc - V->R->h] : ~(uint64_t)0;
+  uint64_t l = (pc >= V->R->h && pc <= V->e + 1) ?
+               V->live[pc - V->R->h] : vlocals(V->R->p, pc);
   if (n >= VMAXSN - 1 || at >= VMAXSE - VSLOTS) { V->R->why = "v:exits"; return 1; }
   for (s = 0; s < V->R->p->maxstacksize; s++) {
     VR r = q->s[s];
     if (!(l >> s & 1) || r == 0) continue;
     if (r == VDEAD) {
-      if (pc <= V->R->e) V->R->why = "v:dead";
+      if (pc <= V->e) V->R->why = "v:dead";
       continue;
     }
     r = vrd(V, q, s);
@@ -620,7 +628,7 @@ static int vseen (VC *V, VR t, lua_Integer k, TValue *o) {
   if (l_castS2U(k) - 1u >= h->asize || tagisempty(*getArrTag(h, k - 1))) k = 1;
   if (tagisempty(*getArrTag(h, k - 1))) return 0;
   farr2val(h, k - 1, *getArrTag(h, k - 1), o);
-  return vtype(o);
+  return vtypeof(o);
 }
 
 #define ISTAB(r)	(VI(r)->ty == TY_TAB || fail(V->R, "v:no table"))
@@ -660,7 +668,7 @@ static VR vnamed (VC *V, VR t, const TString *key, VR v) {
   VR node, r = 0;
   if (!ISTAB(t)) return 1;
   if (V->ex[t] == NULL || (o = nodeof(V->ex[t], key, &nc)) == NULL ||
-      (ty = vtype(o)) == 0 || (v && (VI(v)->ty != ty || ty == TY_TAB)) ||
+      (ty = vtypeof(o)) == 0 || (v && (VI(v)->ty != ty || ty == TY_TAB)) ||
       (id = luaJ_givelid(V->R->L, V->ex[t])) == 0) {
     V->R->why = "v:field"; return 1;
   }
@@ -682,7 +690,7 @@ static VR vnamed (VC *V, VR t, const TString *key, VR v) {
 /* upvalue 'n': its value, or 'v' is stored.  (Two may be the same variable) */
 static VR vupval (VC *V, int n, VR v) {
   const TValue *o = V->R->cl->upvals[n]->v.p;
-  int ty = vtype(o);
+  int ty = vtypeof(o);
   VR a, r = 0;
   if (ty == 0 || (v && (VI(v)->ty != ty || ty == TY_TAB))) {
     V->R->why = "v:upvalue"; return 1;
@@ -718,7 +726,7 @@ static void vexit (VC *V, int pc, int kind) {
 static void vgoto (VC *V, int pc, int cold) {
   VPend *p;
   int s, l;
-  if (pc < V->R->h || pc > V->R->e) { vexit(V, pc, EX_T1); return; }
+  if (pc < V->R->h || pc > V->e) { vexit(V, pc, EX_T1); return; }
   if (V->npend >= VMAXPEND) { V->R->why = "v:ways"; return; }
   for (s = 0; s < V->R->p->maxstacksize; s++) {  /* values of loops that it leaves */
     VR r = V->st.s[s];
@@ -832,7 +840,7 @@ static int vopen (VC *V, int head, int a) {
   if (a >= 0) { RD(a); RD(a + 1); RD(a + 2); }
   l = ++V->nl; L = &V->lp[l];
   L->head = head; L->end = V->lend[head - R->h]; L->a = a;
-  L->pre = (VR)pre; L->outer = (VR)V->cur; L->nphi = 0;
+  L->pre = (VR)pre; L->outer = (VR)V->cur; L->nphi = 0; L->last = 0;
   L->set = set; L->kill = V->kill[head - R->h];
   memset(L->phiof, 0, sizeof(L->phiof));
   if (a >= 0) {
@@ -882,12 +890,13 @@ static void vcut (VC *V, int l) {
     VBlock *B = &V->bl[b];
     VR r, last = 0;
     while (B->phi >= L->n) B->phi = VI(B->phi)->next;
-    if (B->last >= L->n) {
-      if (B->first >= L->n) B->first = 0;
-      for (r = B->first; r != 0 && r < L->n; r = VI(r)->next) last = r;
-      B->last = last;
-      if (last) VI(last)->next = 0;
-    }
+    for (r = (b == 0 || B->last >= L->n) ? B->first : 0; r; r = VI(r)->next)
+      if (r < L->n) {
+        if (last) VI(last)->next = r; else B->first = r;
+        last = r;
+      }
+    if (last) { VI(last)->next = 0; B->last = last; }
+    else if (B->first >= L->n) B->first = B->last = 0;
   }
   for (s = 0; s < VSLOTS; s++) if (V->slotv[s] >= L->n) V->slotv[s] = 0;
   for (i = 1; i < l; i++) {
@@ -912,7 +921,7 @@ static int vclose (VC *V, int pc) {
   if (L->a >= 0)  /* values that go on after it */
     for (s = 0; s < R->p->maxstacksize; s++)
       if (V->st.s[s] != VDEAD && (V->st.s[s] & 0x80ff) == (VLAZY | V->cur))
-        V->st.s[s] = (to > R->e + 1 || (V->live[to - R->h] >> s & 1)) &&
+        V->st.s[s] = (to > V->e + 1 || (V->live[to - R->h] >> s & 1)) &&
                      s != L->a && s != L->a + 2 ? RD(s) : VDEAD;
   for (i = 0; i < L->nphi; i++) {
     VR p, v;
@@ -934,6 +943,12 @@ static int vclose (VC *V, int pc) {
     V->bl[s].pred[0] = (VR)b; V->bl[s].np = 1;
     V->st.block = (VR)s; V->st.snap = 0;
     V->st.s[L->a] = V->st.s[L->a + 1] = V->st.s[L->a + 2] = VDEAD;
+    for (s = 0; s < R->p->maxstacksize; s++) {
+      lua_Integer k;
+      VR v = V->st.s[s];
+      if (v < V->n && VI(v)->ty == TY_INT && vbase(V, v, &k) == L->iv)
+        V->st.s[s] = PURE(VO_LAST, TY_INT, L->iv, vkint(V, intop(-, k, L->step)), 0);
+    }
   }
   else {
     V->bl[b].term = VT_FALL;
@@ -1135,17 +1150,24 @@ static int vbuild (VC *V) {
   (void)vsnap(V, R->h, &V->st);  /* (number 1: at the entry) */
   V->st.snap = V->bl[0].snap = 1;
   if (V->lend[0] && GET_OPCODE(R->code[V->lend[0]]) == OP_FORLOOP &&
-      V->lend[0] == R->e) {
-    if (!vopen(V, pc, GETARG_A(R->code[R->e]))) return 0;
+      V->lend[0] == V->e) {
+    if (!vopen(V, pc, GETARG_A(R->code[V->e]))) return 0;
     isnew = 1;
   }
-  while (pc <= R->e) {
+  while (pc <= V->e) {
     Instruction i = R->code[pc];
     OpCode op = GET_OPCODE(i);
     int h, p;
     R->pc = pc;
+    while (V->cur && V->lp[V->cur].end < pc) V->cur = V->lp[V->cur].outer;  /* (no
+                                                   way reached its end) */
     if (!varrive(V, pc)) return 0;
-    if (V->dead) { pc++; continue; }
+    if (V->dead) {
+      if (op == OP_FORLOOP) V->peel[pc + 1 - GETARG_Bx(i) - R->h] = 0;
+      else if (op == OP_JMP && GETARG_sJ(i) < 0) V->peel[pc + 1 + GETARG_sJ(i) - R->h] = 0;
+      pc++;
+      continue;
+    }
     h = V->lend[pc - R->h];
     if (h && !isnew && GET_OPCODE(R->code[h]) != OP_FORLOOP &&
         V->peel[pc - R->h] != 1) {
@@ -1228,7 +1250,7 @@ static int vbuild (VC *V) {
           break;
         }
         *peel = 0; pc++;
-        if (pc > R->e) { vexit(V, pc, EX_T1); V->dead = 1; }
+        if (pc > V->e) { vexit(V, pc, EX_T1); V->dead = 1; }
         break;
       }
       case OP_RETURN: case OP_RETURN0: case OP_RETURN1:
@@ -1313,7 +1335,7 @@ static void vuse (VC *V, VR v, int b, int p, unsigned w) {
   if (V->need[v] == 1 && VSUM(VI(v))) v = VI(v)->a;
   if (ISK(v)) return;
   for (l = V->bl[b].loop; l && VI(v)->block < V->lp[l].first; l = V->lp[l].outer)
-    p = V->bpos[V->lp[l].last];
+    if (V->lp[l].last) p = V->bpos[V->lp[l].last];
   if (p > V->end[v]) V->end[v] = p;
   V->w[v] += w;
 }
@@ -1412,7 +1434,7 @@ static int vregs (VC *V) {
     for (phase = 0; phase < 2; phase++)
       for (r = phase ? V->bl[b].first : V->bl[b].phi; r; r = VI(r)->next) {
         const VIns *i = VI(r);
-        int f = i->ty == TY_FLT, p = V->pos[r], c = -1, nr = f ? 7 : V->few ? 5 : 7;
+        int f = i->ty == TY_FLT, p = V->pos[r], c = -1, nr = maxregs(!f && V->few ? 5 : 7);
         int *a = act[f], h[3];
         if (V->need[r] < 2 || i->op == VO_NOP || i->op == VO_STORE ||
             (VISCHK(i->op) && i->op != VO_LEN) || i->op >= VO_CMP) continue;
@@ -1458,20 +1480,25 @@ static int vregs (VC *V) {
 ** =======================================================
 */
 
-/* load what lives in memory */
+/* load what lives in memory, or store it there: pointers as integers, for the
+   slots above the frame are no part of it */
 static int vget (VC *V, VR v, int d) {
   TR *R = V->R;
-  return slotitem(R, stidx("t2_lm%c_%d", TYC(VI(v)->ty), d), -1 - V->loc[v]) >= 0 ? d : -1;
+  return slotitem(R, stidx(VISFLT(v) ? "t2_lmf_%d" : "t2_lmi_%d", d),
+                  -1 - V->loc[v]) >= 0 ? d : -1;
+}
+static int vput (VC *V, VR v, int d) {
+  return storeslot(V->R, VISFLT(v) ? TY_FLT : TY_INT, d, -1 - V->loc[v]);
 }
 
 /* the integer or pointer 'v' in a register: its own, or 'scr' */
-static int vint (VC *V, VR v, int scr) {
+static int vireg (VC *V, VR v, int scr) {
   TR *R = V->R;
   if (ISK(v)) return kitem(R, stidx("t2_imov_%d_k", scr), pooli(R, KINT(v))) ? scr : -1;
   if (VHASREG(v)) return V->loc[v];
   return vget(V, v, scr);
 }
-static int vflt (VC *V, VR v, int scr) {
+static int vfreg (VC *V, VR v, int scr) {
   TR *R = V->R;
   if (ISK(v)) return kitem(R, stidx("t2_fmov_%d_k", scr), poolf(R, knum(V, v))) ? scr : -1;
   if (VHASREG(v)) return V->loc[v];
@@ -1510,11 +1537,11 @@ static int vexitcode (VC *V, Exit *x) {
       R->items[d].pc0 = R->items[d].pc1 = V->kv[VI(v)->k];
     }
     else if (V->need[v] == 1 && VSUM(VI(v))) {
-      if ((d = vint(V, VI(v)->a, ISCR)) < 0 ||
+      if ((d = vireg(V, VI(v)->a, ISCR)) < 0 ||
           (d = slotitem(R, stidx("t2_sts_%d", d), slot)) < 0) return 0;
       R->items[d].ko = (uint32_t)(KINT(VI(v)->b) + 127);
     }
-    else if ((d = VISFLT(v) ? vflt(V, v, 7) : vint(V, v, ISCR)) < 0 ||
+    else if ((d = VISFLT(v) ? vfreg(V, v, 7) : vireg(V, v, ISCR)) < 0 ||
              !storeslot(R, VI(v)->ty, d, slot)) return 0;
   }
   if (R->usesci && newitem(R, JIT_ST_tr_ci) < 0) return 0;
@@ -1539,17 +1566,18 @@ static int vintop (VC *V, const VIns *i, int d) {
   static const char *const names[] = {"add", "sub", "mul", "", "mod", "idiv", "band",
     "bor", "bxor"};
   TR *R = V->R;
-  const char *op = i->op <= VO_BXOR ? names[i->op - VO_ADD] : "";
+  const char *op = names[i->op <= VO_BXOR ? i->op - VO_ADD : 0];
   int a, b;
-  if (i->op == VO_ADD && ISK(i->b) && KINT(i->b) == (int)KINT(i->b)) {
+  if ((i->op == VO_ADD || i->op == VO_LAST) && ISK(i->b) &&
+      KINT(i->b) == (int)KINT(i->b)) {
     Item *t;
-    if ((a = vint(V, i->a, ISCR)) < 0 ||
+    if ((a = vireg(V, i->a, ISCR)) < 0 ||
         !(t = item(R, stidx("t2_iop_add_%d_%d_k", d, a)))) return 0;
     t->a = (uint32_t)KINT(i->b);
     return 1;
   }
   if (i->op == VO_NEG || i->op == VO_SHL || i->op == VO_SHR || ISK(i->b)) {
-    if ((a = vint(V, i->a, d)) < 0 || !movereg(R, TY_INT, d, a)) return 0;
+    if ((a = vireg(V, i->a, d)) < 0 || !movereg(R, TY_INT, d, a)) return 0;
     if (i->op == VO_NEG) return newitem(R, stidx("t2_ineg_%d", d)) >= 0;
     if (i->op == VO_SHL) return shiftk(R, "shl", d, i->k);
     if (i->op == VO_SHR) return shiftk(R, "shr", d, i->k);
@@ -1560,11 +1588,11 @@ static int vintop (VC *V, const VIns *i, int d) {
   if (b == d && i->a != i->b) {
     if (i->op == VO_SUB || i->op == VO_MOD || i->op == VO_IDIV)
       return vintop(V, i, ISCR) && movereg(R, TY_INT, d, ISCR);
-    if ((a = vint(V, i->a, ISCR)) < 0) return 0;
+    if ((a = vireg(V, i->a, ISCR)) < 0) return 0;
     return newitem(R, stidx("t2_iop_%s_%d_%d", op, d, a)) >= 0;
   }
-  if ((a = vint(V, i->a, d)) < 0 || !movereg(R, TY_INT, d, a)) return 0;
-  if (b < 0 && (b = vint(V, i->b, d == ISCR ? 7 : ISCR)) < 0) return 0;
+  if ((a = vireg(V, i->a, d)) < 0 || !movereg(R, TY_INT, d, a)) return 0;
+  if (b < 0 && (b = vireg(V, i->b, d == ISCR ? 7 : ISCR)) < 0) return 0;
   return newitem(R, stidx("t2_iop_%s_%d_%d", op, d, b)) >= 0;
 }
 
@@ -1574,12 +1602,12 @@ static int vfltop (VC *V, const VIns *i, int d) {
   Opnd o;
   int a;
   if (i->op == VO_I2F)
-    return (a = vint(V, i->a, ISCR)) >= 0 &&
+    return (a = vireg(V, i->a, ISCR)) >= 0 &&
            newitem(R, stidx("t2_fcvt_%d_%d", d, a)) >= 0;
   if (i->op == VO_NEG)
-    return (a = vflt(V, i->a, d)) >= 0 && movereg(R, TY_FLT, d, a) &&
+    return (a = vfreg(V, i->a, d)) >= 0 && movereg(R, TY_FLT, d, a) &&
            newitem(R, stidx("t2_fneg_%d", d)) >= 0;
-  a = vflt(V, i->a, 7);
+  a = vfreg(V, i->a, 7);
   memset(&o, 0, sizeof(o));
   o.ty = TY_FLT;
   if ((o.isk = ISK(i->b)) != 0) o.n = knum(V, i->b);
@@ -1590,10 +1618,10 @@ static int vfltop (VC *V, const VIns *i, int d) {
 
 /* a place in memory: '*t' its base, 'n' the name of its index */
 static int vplace (VC *V, VR a, VR neg, int *t, char *n) {
-  *t = vint(V, a, ISCR);
+  *t = vireg(V, a, ISCR);
   n[0] = 'k'; n[1] = 0;
   if (neg) {
-    int r = vint(V, neg, 7);
+    int r = vireg(V, neg, 7);
     if (r < 0) return 0;
     n[0] = (char)('0' + r);
   }
@@ -1615,17 +1643,17 @@ static int vinscode (VC *V, VR r) {
       break;
     case VO_ADD: case VO_SUB: case VO_MUL: case VO_DIV: case VO_MOD: case VO_IDIV:
     case VO_BAND: case VO_BOR: case VO_BXOR: case VO_SHL: case VO_SHR: case VO_NEG:
-    case VO_I2F:
+    case VO_I2F: case VO_LAST:
       ok = VISFLT(r) ? vfltop(V, i, d) : vintop(V, i, d); break;
     case VO_UPV:
       if (!(t = item(R, stidx("tm_vupv_%d", d)))) return 0;
       t->uvb = UPVOFF(i->k); break;
     case VO_PTR:
-      if ((a = vint(V, i->a, ISCR)) < 0 ||
+      if ((a = vireg(V, i->a, ISCR)) < 0 ||
           !(t = item(R, stidx("tm_vgeti_%d_k_%d", d, a)))) return 0;
       t->a = (uint32_t)i->k; break;
     case VO_LEN:
-      if ((a = vint(V, i->a, ISCR)) < 0) return 0;
+      if ((a = vireg(V, i->a, ISCR)) < 0) return 0;
       ok = exititem(R, newitem(R, stidx("tm_vlen_%d_%d", d, a)),
                     vexitref(V, i->d, EX_GUARD));
       break;
@@ -1636,8 +1664,8 @@ static int vinscode (VC *V, VR r) {
       t->a = (uint32_t)i->k; break;
     case VO_STORE:
       if (!vplace(V, i->a, i->d, &a, n)) return 0;
-      d = i->ty == TY_FLT ? vflt(V, i->c, 7) :
-          vint(V, i->c, a != ISCR ? ISCR : i->d && n[0] == '7' ? 6 : 7);
+      d = i->ty == TY_FLT ? vfreg(V, i->c, 7) :
+          vireg(V, i->c, a != ISCR ? ISCR : i->d && n[0] == '7' ? 6 : 7);
       if (d < 0) return 0;
       if (!(t = item(R, stidx(i->ty == TY_FLT ? "tm_vputf_%d_%s_%d" :
                               "tm_vputi_%d_%s_%d", d, n, a)))) return 0;
@@ -1651,24 +1679,24 @@ static int vinscode (VC *V, VR r) {
       if (i->op == VO_TAG) { t->baked = 1; t->bn[0].off = (uint32_t)vtag(i->ty); }
       break;
     case VO_ALL:
-      b = i->b ? vint(V, i->b, ISCR) :
+      b = i->b ? vireg(V, i->b, ISCR) :
           kitem(R, stidx("t2_imov_%d_k", ISCR), pooli(R, 0)) ? ISCR : -1;
-      if (b < 0 || !movereg(R, TY_INT, ISCR, b) || (a = vint(V, i->a, 7)) < 0 ||
-          (c = vint(V, i->c, a == 7 && !VHASREG(i->a) ? 6 : 7)) < 0 ||
+      if (b < 0 || !movereg(R, TY_INT, ISCR, b) || (a = vireg(V, i->a, 7)) < 0 ||
+          (c = vireg(V, i->c, a == 7 && !VHASREG(i->a) ? 6 : 7)) < 0 ||
           !(t = item(R, stidx("tm_vall_5_%d_%d", a, c)))) return 0;
       t->ko = (uint32_t)(i->k + 127); t->a = (uint32_t)(int)(short)i->ver;
       t->baked = 1; t->bn[0].off = (uint32_t)vtag(i->ty);
       break;
     case VO_LID:
-      if ((a = vint(V, i->a, ISCR)) < 0 ||
+      if ((a = vireg(V, i->a, ISCR)) < 0 ||
           !(t = item(R, stidx("tm_lid_%d", a)))) return 0;
       t->a = (uint32_t)i->k; break;
     case VO_NZ:
-      if ((a = vint(V, i->a, ISCR)) < 0 ||
+      if ((a = vireg(V, i->a, ISCR)) < 0 ||
           !(t = item(R, stidx("t2_idivchk_%d", a)))) return 0;
       break;
     case VO_NN: case VO_IS:
-      if ((a = vint(V, i->a, ISCR)) < 0) return 0;
+      if ((a = vireg(V, i->a, ISCR)) < 0) return 0;
       if (!kitem(R, stidx(i->op == VO_NN ? "t2_icmp_lt_%d_k" : "t2_icmp_neq_%d_k", a),
                  pooli(R, i->op == VO_NN ? 0 : KINT(i->b)))) return 0;
       R->items[R->nitems - 1].target = vexitref(V, i->d, EX_GUARD);
@@ -1677,7 +1705,7 @@ static int vinscode (VC *V, VR r) {
   }
   if (!ok) return 0;
   if (t && VISCHK(i->op)) t->x0 = vexitref(V, i->d, EX_GUARD);
-  if (mem) return storeslot(R, i->ty, d, -1 - V->loc[r]);
+  if (mem) return vput(V, r, d);
   return 1;
 }
 
@@ -1699,8 +1727,8 @@ static int vmoves (VC *V, int b, int to) {
     }
     for (q = V->bl[to].phi; q; q = VI(q)->next)  /* (those in memory come first) */
       if (V->need[q] >= 2 && q != r && FROM(q) == r) return fail(R, "v:moves");
-    d = VISFLT(r) ? vflt(V, s, 7) : vint(V, s, ISCR);
-    if (d < 0 || !storeslot(R, VI(r)->ty, d, -1 - V->loc[r])) return 0;
+    d = VISFLT(r) ? vfreg(V, s, 7) : vireg(V, s, ISCR);
+    if (d < 0 || !vput(V, r, d)) return 0;
   }
   while (n > 0) {
     for (k = 0; k < n; k++) {  /* one whose register no other needs */
@@ -1715,7 +1743,7 @@ static int vmoves (VC *V, int b, int to) {
         if (m[j].f == m[k].f && m[j].from == m[k].to) m[j].from = d;
     }
     d = m[k].from >= 0 ? m[k].from :
-        m[k].f ? vflt(V, m[k].src, m[k].to) : vint(V, m[k].src, m[k].to);
+        m[k].f ? vfreg(V, m[k].src, m[k].to) : vireg(V, m[k].src, m[k].to);
     if (d < 0 || !movereg(R, m[k].f ? TY_FLT : TY_INT, m[k].to, d)) return 0;
     m[k] = m[--n];
   }
@@ -1743,20 +1771,20 @@ static int vcmpcode (VC *V, const VBlock *B, const VIns *i) {
   const char *c = names[i->k + 3 * B->likely];
   int a, b, it;
   if (VISFLT(i->a)) {
-    if ((a = vflt(V, i->a, 7)) < 0 || !movereg(R, TY_FLT, 7, a)) return 0;
+    if ((a = vfreg(V, i->a, 7)) < 0 || !movereg(R, TY_FLT, 7, a)) return 0;
     if (ISK(i->b)) it = kitem(R, stidx("t2_fcmp_%s_7_k", c), poolf(R, knum(V, i->b)));
     else if (VHASREG(i->b)) it = newitem(R, stidx("t2_fcmp_%s_7_%d", c, V->loc[i->b])) >= 0;
     else it = slotitem(R, stidx("t2_fcmp_%s_7_m", c), -1 - V->loc[i->b]) >= 0;
   }
   else if (ISK(i->a)) {
-    if ((b = vint(V, i->b, ISCR)) < 0) return 0;
+    if ((b = vireg(V, i->b, ISCR)) < 0) return 0;
     it = kitem(R, stidx("t2_icmp_%s_k_%d", c, b), pooli(R, KINT(i->a)));
   }
   else {
-    if ((a = vint(V, i->a, ISCR)) < 0) return 0;
+    if ((a = vireg(V, i->a, ISCR)) < 0) return 0;
     if (ISK(i->b)) it = kitem(R, stidx("t2_icmp_%s_%d_k", c, a), pooli(R, KINT(i->b)));
     else {
-      if ((b = vint(V, i->b, 7)) < 0) return 0;
+      if ((b = vireg(V, i->b, 7)) < 0) return 0;
       it = newitem(R, stidx("t2_icmp_%s_%d_%d", c, a, b)) >= 0;
     }
   }
@@ -1840,7 +1868,7 @@ static int vcode (VC *V) {
   for (k = 1; k <= V->nl; k++) {
     const VLoop *L = &V->lp[k];
     R->stubs[V->nb + k].item = R->nitems;
-    if (L->a >= 0 && !vearly(V, L->last, L->first) &&
+    if (L->a >= 0 && L->last && !vearly(V, L->last, L->first) &&
         (!vmoves(V, L->last, L->first) || !jump(R, ref(K_STUB, L->first)))) return 0;
   }
   for (k = 0; k < all; k++) {  /* jumps to jumps */
@@ -1867,7 +1895,7 @@ static int vcode (VC *V) {
 #if defined(VDUMP)
 static void vdump (VC *V) {
   static const char *const N[] = {"nop","k","slot","phi","add","sub","mul","div","mod","idiv",
-    "band","bor","bxor","shl","shr","neg","i2f","upv","ptr","len","load","store","bound","tag",
+    "band","bor","bxor","shl","shr","neg","i2f","last","upv","ptr","len","load","store","bound","tag",
     "all","lid","nz","nn","is","cmp","loop"};
   int b, j, ph; VR r;
   for (b = 0; b < V->nb; b++) {
@@ -1901,7 +1929,9 @@ static void vdump (VC *V) {
 static unsigned char *vregion (TR *R) {
   static int off = -1;
   VC *V;
+#if defined(VDUMP)
   int s;
+#endif
   if (off < 0) {
     const char *e = getenv("LUA_JIT_VAL");
     off = (e != NULL && *e == '0');
@@ -1918,9 +1948,6 @@ static unsigned char *vregion (TR *R) {
   V->se = (VSlot *)tmemraw(R, VMAXSE * sizeof(VSlot));
   V->pend = (VPend *)tmemraw(R, VMAXPEND * sizeof(VPend));
   if (R->why) return NULL;
-  for (s = 0; s < R->nr; s++)
-    if (V->live[0] >> s & 1) giveids(R, frameval(R, s), 2);
-  for (s = 0; s < R->p->sizeupvalues; s++) giveids(R, frameval(R, R->nr + s), 2);
   if (vbuild(V) && vneeds(V) && vregs(V) &&
 #if defined(VDUMP)
       (vdump(V), 1) &&

@@ -1679,7 +1679,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("t2_iop_") || IS("t2_fop_")) {
     y = ckopnd(K, S, t, l, p); x = ckopnd(K, S, t, l, q);
     y = CKSAME(K, S, y);
-    if (op == OP_POW || op == OP_POWK) {  /* x ^ 2 ('lowpow') */
+    if (nm[3] == 'f' && (op == OP_POW || op == OP_POWK)) {  /* x ^ 2 ('lowpow') */
       ck(x == y, "multiplies other values", 0);
       RES(l, d, ckarith(R, 'p', x, vint(2)));
     }
