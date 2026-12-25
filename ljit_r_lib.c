@@ -646,20 +646,7 @@ int luaJ_h_sub (lua_State *L, StkId func, StkId top) {
 }
 
 
-/* the same as a 'JitLibFn', for the value compiler */
-int luaJ_f_sub (lua_State *L, StkId a, int n) {
-  lua_Integer i, j;
-  TString *ts;
-  if (n < 2 || !ttisstring(s2v(a))) return REFUSE;
-  optint("sub.i", 1, 1, i)
-  optint("sub.j", 2, -1, j)
-  if ((ts = luaJ_h_substr(L, tsvalue(s2v(a)), i, j)) == NULL) return REFUSE;
-  setsvalue2s(L, L->top.p, ts);
-  L->top.p++;
-  return 1;
-}
-
-/* a .. b .. c, of strings and numbers: the same */
+/* a .. b .. c, of strings and numbers (a 'JitLibFn', for the value compiler) */
 int luaJ_f_concat (lua_State *L, StkId a, int n) {
   char num[LUA_N2SBUFFSZ], *b;
   TString *ts;
@@ -683,6 +670,15 @@ int luaJ_f_concat (lua_State *L, StkId a, int n) {
   setsvalue2s(L, L->top.p, ts);
   L->top.p++;
   return 1;
+}
+
+
+/* a < b */
+int luaJ_f_strless (TString *a, TString *b) {
+  TValue x, y;
+  val_(&x).gc = obj2gco(a); settt_(&x, ctb(a->tt));
+  val_(&y).gc = obj2gco(b); settt_(&y, ctb(b->tt));
+  return luaJ_h_strless(NULL, &x, &y);
 }
 
 

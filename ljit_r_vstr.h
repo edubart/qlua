@@ -4,8 +4,11 @@
 ** See Copyright Notice in lua.h
 **
 ** One table says all about them.  A row is a function with arguments of some
-** types; it gives one value, by a stencil or by a C function of floats, and has no
-** other effect.  To add one: a row, and its stencil.
+** types; it gives one value, by a stencil or by a C function, and has no other
+** effect.  To add one: a row, and its stencil.
+** A string is a pointer; it never changes.  What makes a string is a C function of
+** values in slots above the frame (VO_FAST): it never runs the collector, which
+** knows nothing of registers, and refuses where the collector has to run.
 */
 
 /* log(x, b), as lmathlib.c computes it */
@@ -17,7 +20,8 @@ static lua_Number flogb (lua_Number x, lua_Number b) {
 /* (as lmathlib.c has it: GCC's own code gives other NaNs than the C library) */
 static lua_Number ffmod (lua_Number x, lua_Number y) { return l_mathop(fmod)(x, y); }
 
-/* 'args': the type of each: i, f; n: any number, made a float.  'res': of the
+/* 'args': the type of each: i, f, s; n: any number, made a float; #: a number or a
+   string; ?: or a boolean; .: anything; +: more like that before it.  'res': of the
    result.  'how' it is made:
    =  it is the argument
    d  stencil 'st'_<d>, of register d, to there
@@ -27,7 +31,15 @@ static lua_Number ffmod (lua_Number x, lua_Number y) { return l_mathop(fmod)(x, 
    7  'st'_<d>_7, of F7, to d; it may refuse
    *  the argument times 'x'
    c  the C function 'f' of floats (x: it is ffmod)
-   m  x % y of floats (which 'f' computes if it has to) */
+   m  x % y of floats (which 'f' computes if it has to)
+   u  stencil 'st'_<d>_<a>, of register a, to d
+   C  the same, but it may refuse: for now; K: that, of a byte
+   s  the C function 'f' of two strings, by 'st'_<k>
+   F  by VO_FAST: by 'vlibfast', or 'st'_5_<k> of a string and two integers
+   L  the length
+   B  the byte at the second argument (or 1); S: a string of it
+   N  tostring; T: the name of its type; M: math.type
+   A  it is the first argument, which must be true */
 typedef struct VLib {
   char lib; const char *name, *args; char res, how; const char *st; FltFn f;
   lua_Number x;
@@ -35,7 +47,13 @@ typedef struct VLib {
 static const VLib vlib[] = {
   {0, "", "ff", 'f', 'm', NULL, FN(luaJ_h_nummod), 0},
   {0, "", "ff", 'f', 'c', NULL, FN(fpow), 0},
-#define VL_NAMED	2	/* from here on they have names */
+  {0, "", "s", 'i', 'u', "tm_vslen", NULL, 0},
+  {0, "", "ss", 'b', 's', "tm_vstreq_5", NULL, 0},
+  {0, "", "ss", 'b', 's', "tm_vstrfn_5", FN(luaJ_f_strless), 0},
+  {0, "", "#+", 's', 'F', NULL, NULL, 0},
+  {0, "", "s", 'i', 'u', "tm_vsptr", NULL, 0},
+  {0, "", "i", 's', 'C', "tm_vchar", NULL, 0},
+#define VL_NAMED	8	/* from here on they have names */
   {'m', "floor", "i", 'i', '=', NULL, NULL, 0},
   {'m', "floor", "f", 'i', '7', "t2_ffloor", NULL, 0},
   {'m', "ceil", "i", 'i', '=', NULL, NULL, 0},
@@ -43,10 +61,10 @@ static const VLib vlib[] = {
   {'m', "abs", "i", 'i', 'd', "t2_iabs", NULL, 0},
   {'m', "abs", "f", 'f', 'd', "t2_fabs", NULL, 0},
   {'m', "sqrt", "n", 'f', 'd', "t2_fsqrt", NULL, 0},
-  {'m', "min", "ii", 'i', 'b', "t2_imin", NULL, 0},
-  {'m', "min", "ff", 'f', 'b', "t2_fmin", NULL, 0},
-  {'m', "max", "ii", 'i', 'b', "t2_imax", NULL, 0},
-  {'m', "max", "ff", 'f', 'b', "t2_fmax", NULL, 0},
+  {'m', "min", "ii+", 'i', 'b', "t2_imin", NULL, 0},
+  {'m', "min", "ff+", 'f', 'b', "t2_fmin", NULL, 0},
+  {'m', "max", "ii+", 'i', 'b', "t2_imax", NULL, 0},
+  {'m', "max", "ff+", 'f', 'b', "t2_fmax", NULL, 0},
   {'m', "tointeger", "i", 'i', '=', NULL, NULL, 0},
   {'b', "tonumber", "i", 'i', '=', NULL, NULL, 0},
   {'b', "tonumber", "f", 'f', '=', NULL, NULL, 0},
@@ -64,22 +82,115 @@ static const VLib vlib[] = {
   {'m', "atan", "nn", 'f', 'c', NULL, FN(atan2), 0},
   {'m', "fmod", "ii", 'i', 'r', "t2_irem", NULL, 0},
   {'m', "fmod", "nn", 'f', 'c', NULL, FN(ffmod), 1},
+  {'s', "len", "s", 'i', 'L', NULL, NULL, 0},
+  {'b', "rawlen", "s", 'i', 'L', NULL, NULL, 0},
+  {'s', "byte", "s", 'i', 'B', NULL, NULL, 0},
+  {'s', "byte", "si", 'i', 'B', NULL, NULL, 0},
+  {'s', "char", "i", 's', 'K', NULL, NULL, 0},
+  {'s', "sub", "sii", 's', 'S', NULL, NULL, 0},
+  {'s', "sub", "si", 's', 'F', "tm_vsub_5", NULL, 0},
+  {'s', "sub", "sii", 's', 'F', "tm_vsub_5", NULL, 0},
+  {'s', "char", "ii+", 's', 'F', NULL, NULL, 0},
+  {'s', "rep", "si", 's', 'F', NULL, NULL, 0},
+  {'s', "rep", "sis", 's', 'F', NULL, NULL, 0},
+  {'s', "reverse", "s", 's', 'F', NULL, NULL, 0},
+  {'s', "lower", "s", 's', 'F', NULL, NULL, 0},
+  {'s', "upper", "s", 's', 'F', NULL, NULL, 0},
+  {'s', "format", "s", 's', 'F', NULL, NULL, 0},
+  {'s', "format", "s#+", 's', 'F', NULL, NULL, 0},
+  {'b', "tostring", "?", 's', 'N', NULL, NULL, 0},
+  {'b', "type", ".", 's', 'T', NULL, NULL, 0},
+  {'m', "type", ".", 's', 'M', NULL, NULL, 0},
+  {'b', "assert", ".", 0, 'A', NULL, NULL, 0},
+  {'b', "assert", "..+", 0, 'A', NULL, NULL, 0},
 };
 #define NVLIB	((int)(sizeof(vlib) / sizeof(vlib[0])))
 
-static int vletter (int ty) { return ty == TY_INT ? 'i' : ty == TY_FLT ? 'f' : '?'; }
+/* the function of row 'k' of values in slots */
+static JitLibFn vlibfast (int k) {
+  const VLib *f = &vlib[k];
+  int kind;
+  return k == VL_JOIN ? luaJ_f_concat : luaJ_libkeep(luaJ_libfn(f->lib, f->name), &kind);
+}
 
 /* does row 'k' take these arguments? */
 static int vfits (const VC *V, int k, const VR *arg, int n) {
   const char *t = vlib[k].args;
   int j;
   for (j = 0; j < n; j++) {
-    int c = vletter(VI(arg[j])->ty);
-    if (*t != c && !(*t == 'n' && c != '?')) return 0;
-    if (t[1] != '\0') t++;
-    else if (j < n - 1 && vlib[k].how != 'b') return 0;  /* (too many) */
+    int ty = VI(arg[j])->ty;
+    int c = ty == TY_INT ? 'i' : ty == TY_FLT ? 'f' : ty == TY_STR ? 's' :
+            ty == TY_BOOL ? 'b' : 0;
+    if (*t == '\0' || (*t != c && *t != '.' && !(*t == 'n' && ISNUM(arg[j])) &&
+        !((*t == '#' || *t == '?') && c && (c != 'b' || *t == '?')))) return 0;
+    if (t[1] != '+') t++;
   }
-  return t[1] == '\0';
+  return n > 0 && (*t == '\0' || t[1] == '+') &&
+         (vlib[k].how != 'S' || arg[1] == arg[2]);
+}
+
+static VR vstrlen (VC *V, VR s) {
+  if (ISK(s)) return vkint(V, (lua_Integer)tsslen((TString *)V->ex[s]));
+  return PURE(VO_LIB, TY_INT, s, 0, VL_LEN);
+}
+
+/* 'i' + 'k' is not negative and less than 'n' */
+static void vbelow (VC *V, VR i, int k, VR n) {
+  if (!ISK(i)) PURE(VO_BELOW, 0, i, n, k);
+  else if (!ISK(n)) PURE(VO_BELOW, 0, vkint(V, KINT(i) + k), n, 0);
+  else if (l_castS2U(KINT(i)) + (lua_Unsigned)k >= l_castS2U(KINT(n))) V->R->why = "v:range";
+}
+
+/* the byte of string 's' at index 'i' */
+static VR vbyte (VC *V, VR s, VR i) {
+  VR len = vstrlen(V, s), p;
+  lua_Integer k;
+  if (ISK(i) && KINT(i) < 0) i = varith(V, VO_ADD, len, i);
+  else i = vaddk(V, i, -1);
+  i = vbase(V, i, &k);
+  if (k != (int)k || i == 0) {
+    if (k < 0 || k > 1000000) { V->R->why = "v:byte"; return 1; }
+    i = vkint(V, k); k = 0;
+  }
+  vbelow(V, i, (int)k, len);
+  V->floor = V->at;
+  p = PURE(VO_LIB, TY_INT, s, 0, VL_CHARS);
+  p = PURE(VO_BYTE, TY_INT, p, i, (int)k);
+  V->floor = 0;
+  return p;
+}
+
+/* a string by row 'k' of 'n' values */
+static VR vfast (VC *V, int k, const VR *arg, int n) {
+  int j = (n - 1) / 3 * 3, i;
+  VR a = arg[j], b = j + 1 < n ? arg[j + 1] : 0, c = j + 2 < n ? arg[j + 2] : 0, r;
+  if (n > V->nargs) V->nargs = n;
+  k |= n << 8;
+  if (n <= 3) return vemit(V, VO_FAST, TY_STR, a, b, c, k, VK_WORLD);  /* (the
+                                     locale; metatables of strings and numbers) */
+  if (V->R->why) return 1;
+  vsnapnow(V);
+  for (i = 0; i < j; i += 3)
+    append(V, VO_ARG, 0, arg[i], arg[i + 1], arg[i + 2], i, V->st.block);
+  r = append(V, VO_FAST, TY_STR, a, b, c, k, V->st.block);
+  VI(r)->d = V->st.snap;
+  return r;
+}
+
+/* a string that compiled code knows */
+static VR vname (VC *V, int nm) {
+  TValue o;
+  setsvalue(V->R->L, &o, luaJ_name(V->R->L, nm));
+  return vkval(V, &o);
+}
+
+/* the metatable of all values of basic type 't', which has to be the same */
+static VR vmetaof (VC *V, int t) {
+  Table **p = &G(V->R->L)->mt[t], *mt = *p;
+  VR r = WORLD(VO_PTR, TY_TAB, vkint(V, (lua_Integer)ADDR(p)), 0, 0);
+  V->ex[r] = mt;
+  WORLD(VO_IS, 0, r, vkbits(V, TY_TAB, ADDR(mt)), 0);
+  return r;
 }
 
 /* row 'k' of these arguments */
@@ -88,15 +199,57 @@ static VR vlibval (VC *V, int k, const VR *arg, int n) {
   int ty = f->res == 'i' ? TY_INT : TY_FLT, j;
   int flt = f->args[0] == 'n';
   VR x = arg[0];
-  if (f->how == '=') return x;
+  switch (f->how) {
+    case '=': return x;
+    case 'L': return vstrlen(V, x);
+    case 'B': return vbyte(V, x, n > 1 ? arg[1] : vkint(V, 1));
+    case 'S': return PURE(VO_LIBX, TY_STR, vbyte(V, x, arg[1]), 0, VL_CHAR);
+    case 'K':
+      vbelow(V, x, 0, vkint(V, 256));
+      return PURE(VO_LIBX, TY_STR, x, 0, VL_CHAR);
+    case 'F':
+      if (f->st) {  /* (sub) */
+        VR r[3] = {arg[0], arg[1], n > 2 ? arg[2] : vkint(V, -1)};
+        return vfast(V, k, r, 3);
+      }
+      return vfast(V, k, arg, n);
+    case 'N': {  /* tostring */
+      int t = VI(x)->ty == TY_BOOL ? LUA_TBOOLEAN : LUA_TSTRING;
+      Table *mt = G(V->R->L)->mt[t];
+      TValue o;
+      if (ISNUM(x) || (t == LUA_TBOOLEAN ? mt != NULL : mt == NULL ||
+           luaJ_givelid(V->R->L, mt) == 0 ||
+           !tagisempty(luaH_getshortstr(mt, luaJ_name(V->R->L, NM_TOSTRING), &o))))
+        return vfast(V, k, arg, n);
+      x = vmetaof(V, t);
+      if (t == LUA_TSTRING) WORLD(VO_LID, 0, x, 0, luaJ_givelid(V->R->L, mt));
+      else  /* (its name is before the other; as items it is found downwards) */
+        return vload(V, TY_STR, vkint(V, (lua_Integer)ADDR(&luaJ_name(V->R->L, NM_FALSE))),
+                        arg[0], 0, -1);
+      return arg[0];
+    }
+    case 'T':
+      return vname(V, novariant(VI(x)->ty == TY_BOOL ? LUA_VFALSE :
+                                VI(x)->ty == TY_NIL ? LUA_VNIL :
+                                ISNUM(x) ? LUA_VNUMFLT : vtags[VI(x)->ty]));
+    case 'M':
+      x = vonlyflt(V, x);
+      return ISNUM(x) ? vname(V, VI(x)->ty == TY_INT ? NM_INTEGER : NM_FLOAT)
+                      : vkbits(V, TY_NIL, 0);
+    case 'A':
+      if (VI(x)->ty == TY_NIL) V->R->why = "v:assert";
+      else if (VI(x)->ty == TY_BOOL) PURE(VO_IS, 0, x, vkbool(V, 1), 0);
+      return x;
+    default: break;
+  }
   if (flt) x = vtoflt(V, x);
   if (f->how == '*') return varith(V, VO_MUL, x, vkflt(V, f->x));
-  if (n == 1) return vemit(V, f->how == '7' ? VO_LIBX : VO_LIB, ty, x, 0, 0, k, 0, -1);
+  if (n == 1) return PURE(f->how == '7' ? VO_LIBX : VO_LIB, ty, x, 0, k);
   if (f->how == 'r') {
     if (ISK(arg[1]) && l_castS2U(KINT(arg[1])) + 1u <= 1u) {
       V->R->why = "v:divisor"; return 1;
     }
-    if (!ISK(arg[1])) vemit(V, VO_NZ, 0, arg[1], 0, 0, 0, 0, -1);
+    if (!ISK(arg[1])) PURE(VO_NZ, 0, arg[1], 0, 0);
   }
   for (j = 1; j < n; j++)
     x = PURE(VO_LIB, ty, x, flt ? vtoflt(V, arg[j]) : arg[j], k);
@@ -105,8 +258,12 @@ static VR vlibval (VC *V, int k, const VR *arg, int n) {
 
 /* math.random, the closure 'fn', of 'n' integers */
 static VR vrandom (VC *V, VR fn, const VR *arg, int n) {
-  VR f = PURE(VO_PTR, TY_TAB, fn, 0, (int)offsetof(CClosure, f)), st, lo, up;
-  vemit(V, VO_IS, 0, f, vkbits(V, TY_TAB, ADDR(luaJ_libfn('r', ""))), 0, 0, 0, -1);
+  VR f, st, lo, up;
+#if defined(LUA_RAND32)  /* (its state is another one then) */
+  V->R->why = "v:random"; return 1;
+#endif
+  f = PURE(VO_PTR, TY_INT, fn, 0, (int)offsetof(CClosure, f));
+  PURE(VO_IS, 0, f, vkint(V, (lua_Integer)ADDR(luaJ_libfn('r', ""))), 0);
   V->floor = V->at;
   st = PURE(VO_PTR, TY_TAB, fn, 0, (int)offsetof(CClosure, upvalue));
   V->floor = 0;
@@ -116,42 +273,78 @@ static VR vrandom (VC *V, VR fn, const VR *arg, int n) {
       (ISK(lo) && ISK(up) && KINT(lo) > KINT(up))) {  /* (0 has a sense, too) */
     V->R->why = "v:random"; return 1;
   }
-  if (!ISK(lo) || !ISK(up)) vemit(V, VO_GE, 0, up, lo, 0, 0, 0, -1);
+  if (!ISK(lo) || !ISK(up)) PURE(VO_GE, 0, up, lo, 0);
   return viarith(V, VO_ADD,
                  veffect(V, VO_RAND, TY_INT, st, viarith(V, VO_SUB, up, lo), 0, 0), lo);
 }
 
-/* the call at 'pc' */
-static int vcall (VC *V, int pc) {
+/* the C function 'r' as the constant that it is now (a check) */
+static VR vkfn (VC *V, VR r) {
+  VR k;
+  if (ISK(r) || VI(r)->ty != TY_CFN) return r;
+  k = vkbits(V, TY_CFN, ADDR(V->ex[r]));
+  PURE(VO_IS, TY_CFN, r, k, 0);
+  return k;
+}
+
+/* a C function could be called here, whose arguments end before register 'end' of the
+   frame: a real call would find a CallInfo and stack slots */
+static void vccall (VC *V, int end) {
+  if (VF->off + end > V->calltop) V->calltop = VF->off + end;
+  if (V->f) V->floor = V->st.block;  /* (not before loops: it may allocate) */
+  PURE(VO_ROOM, 0, 0, 0, VF->depth);
+  V->floor = 0;
+  PURE(VO_CCALLS, 0, 0, 0, 0);
+}
+
+/* the call 'i' of a C function with 'n' arguments */
+static int vlibcall (VC *V, Instruction i, int n) {
   TR *R = V->R;
-  Instruction i = R->code[pc];
-  int a = GETARG_A(i), n = vargend(R, pc) - a - 1, c = GETARG_C(i), k, j;
+  int a = GETARG_A(i), c = GETARG_C(i), k, j;
+  lua_CFunction cf = NULL;
   VR fn = RD(a), arg[8];
-  if (R->why) return 0;
-  if (VI(fn)->ty != TY_CFN && VI(fn)->ty != TY_CCL) return fail(R, "v:function");
-  if (n < (VI(fn)->ty == TY_CFN) || n > 8 || c > 2) return fail(R, "v:arguments");
+  if (VI(fn)->ty == TY_CFN) { fn = vkfn(V, fn); cf = (lua_CFunction)(uintptr_t)KINT(fn); }
+  else if (V->ex[fn]) cf = ((CClosure *)V->ex[fn])->f;
+  if (cf == NULL || (VI(fn)->ty == TY_CCL) != (cf == luaJ_libfn('r', "")))
+    return fail(R, "v:function");
+  if (GET_OPCODE(i) != OP_CALL || n < 0 || n > 8 || c > 2) return fail(R, "v:arguments");
   for (j = 0; j < n; j++) arg[j] = RD(a + 1 + j);
   if (R->why) return 0;
-  if (VI(fn)->ty == TY_CCL) {
-    vemit(V, VO_ROOM, 0, 0, 0, 0, V->calltop, 0, -1);
-    fn = vrandom(V, fn, arg, n);
-    if (c != 1) V->st.s[a] = fn;
-    return R->why == NULL;
+  for (j = 0, k = NVLIB; j < 2 && k == NVLIB; j++) {
+    if (j) for (k = 0; k < n; k++) arg[k] = vonlyflt(V, arg[k]);
+    for (k = VL_NAMED; k < NVLIB; k++)
+      if (cf == luaJ_libfn(vlib[k].lib, vlib[k].name) && vfits(V, k, arg, n)) break;
   }
-  for (k = VL_NAMED; k < NVLIB; k++)
-    if (vfits(V, k, arg, n) && (uint64_t)KINT(fn) ==
-        ADDR(luaJ_libfn(vlib[k].lib, vlib[k].name))) break;
-  if (k == NVLIB) return fail(R, "v:library function");
-  /* its real call would find a CallInfo and stack slots */
-  vemit(V, VO_ROOM, 0, 0, 0, 0, V->calltop, 0, -1);
-  fn = vlibval(V, k, arg, n);
-  if (c != 1) V->st.s[a] = fn;
+  if (k == NVLIB && VI(fn)->ty == TY_CFN) return fail(R, "v:library function");
+  vccall(V, a + 1 + n);
+  fn = k == NVLIB ? vrandom(V, fn, arg, n) : vlibval(V, k, arg, n);
+  if (c != 1) V->st.s[VF->off + a] = fn;
+  if (c == 0) V->st.open = (VR)(VF->off + a + 1);
   return R->why == NULL;
+}
+
+/* the 'n' values from slot 'a' on, joined */
+static VR vconcat (VC *V, int a, int n) {
+  VR arg[8];
+  int j;
+  if (n > 8) { V->R->why = "v:arguments"; return 1; }
+  for (j = 0; j < n; j++) arg[j] = RD(a + j);
+  if (V->R->why) return 1;
+  for (j = 0; j < n; j++) arg[j] = vonlyflt(V, arg[j]);
+  if (!vfits(V, VL_JOIN, arg, n)) { V->R->why = "v:concat"; return 1; }
+  return vfast(V, VL_JOIN, arg, n);
+}
+
+/* method 'key' of strings */
+static VR vstrself (VC *V, const TString *key) {
+  global_State *g = G(V->R->L);
+  if (g->mt[LUA_TSTRING] == NULL) { V->R->why = "v:method"; return 1; }
+  return vnamed(V, vnamed(V, vmetaof(V, LUA_TSTRING), g->tmname[TM_INDEX], 0), key, 0);
 }
 
 /* x ^ y */
 static VR vpow (VC *V, VR x, VR y) {
-  if (VI(x)->ty >= TY_TAB || VI(y)->ty >= TY_TAB) { V->R->why = "v:operand"; return 1; }
+  if (!ISNUM(x) || !ISNUM(y)) { V->R->why = "v:operand"; return 1; }
   x = vtoflt(V, x); y = vtoflt(V, y);
   if (ISK(y) && knum(V, y) == 2) return varith(V, VO_MUL, x, x);
   return PURE(VO_LIB, TY_FLT, x, y, VL_POW);

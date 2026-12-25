@@ -415,8 +415,7 @@ T2_STENCIL(st##t##_##d) {  \
   v_->value_.fld = R(d); settt_(v_, tag); T2_NEXT(); }
 #define SLOTF_D(x,d)	SLOT_D(f, F, d, n, LUA_VNUMFLT)
 #define SLOTI_D(x,d)  \
-  SLOT_D(i, I, d, i, LUA_VNUMINT) SLOT_D(t, I, d, i, ctb(LUA_VTABLE))  \
-  SLOT_D(c, I, d, i, ctb(LUA_VCCL))
+  SLOT_D(i, I, d, i, LUA_VNUMINT) SLOT_D(t, I, d, i, ctb(LUA_VTABLE))
 T2_FD(SLOTF_D, x) SLOTF_D(x, 7)
 T2_ID(SLOTI_D, x)
 T2_STENCIL(smi_5) { JIT_vRA->value_.i = I(5); T2_NEXT(); }
