@@ -202,6 +202,9 @@ char *jit_plus (const void *p, const void *s) {
 /* 'if (c-- != 0) goto l' for an integer register */
 #define JIT_DECJNZ(c,l)  \
 	__asm__ goto("subq $1, %0; jnc %l[" #l "]" : "+r"(c) : : "cc" : l)
+/* the same in memory */
+#define JIT_DECJNZM(c,l)  \
+	__asm__ goto("subq $1, %0; jnc %l[" #l "]" : "+m"(c) : : "cc" : l)
 /* n = the integer part of the float 'v', or 'goto l' (out of range, NaN, and
    for the least integer) */
 #define JIT_F2IGO(n,v,l)  \

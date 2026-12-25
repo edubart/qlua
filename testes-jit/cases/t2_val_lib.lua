@@ -36,6 +36,19 @@ end
 for _ = 1, 4 do print(stack(100, 7)) end
 print(stack(60, 2.5)); print(pcall(stack, 60, {})); print(pcall(stack, 60, false))
 
+-- items that are tables which the loop makes, and nowhere else
+local function objs (n, k)
+  local st, c = {}, 0
+  for i = 1, n do
+    table.insert(st, {i}); table.insert(st, {x = k, y = st})
+    local v = table.remove(st) c = c + v.x + #v.y + (table.remove(st)[1] or 0)
+    if i % 4 == 0 then local p = {k, i} table.insert(st, p) p[1] = p c = c + #table.concat({i, k}, ",") end
+  end
+  return c, #st, st[2][1] == st[2], st[3][2]
+end
+for _ = 1, 4 do print(objs(60, 7)) end
+print(objs(60, 0.5))
+
 -- the type of a result changes; a pattern that is wrong from some turn on
 local function kinds (s, pats, n)
   local out, last = {}, nil

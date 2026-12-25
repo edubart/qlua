@@ -267,7 +267,8 @@ local function gen (f)
         w("for " .. v .. pick{"", ", " .. x} .. " in " .. pick{"up, n, 1", "down, G, 9", "items, A, 0", "cond, 8, 0", "tail, 8, 0", "count(8)", "range(n)"} .. " do")
         idx[#idx + 1] = v; block(6); idx[#idx] = nil; w("end")
       elseif kind <= 6 then
-        w("for " .. v .. " = " .. pick{"1, n", "2, n - 1", "1, 8", "n, 1, -1", "1, n, 2", "k + 1, 6", "8, 2, -3", "3, k", "1, #A - 2"} .. " do")
+        w("for " .. v .. " = " .. pick{"1, n", "2, n - 1", "1, 8", "n, 1, -1", "1, n, 2", "k + 1, 6", "8, 2, -3", "3, k", "1, #A - 2",
+          "1, n, (k & 3) + 1", "n, 1, -(k & 3) - 1", "k, n / 2", "9.5, 1, -2", "1, n * 0.9, k & 3 | 1"} .. " do")
         idx[#idx + 1] = v; block(6); idx[#idx] = nil; w("end")
       else
         w("local " .. v .. " = " .. R(1, 3))

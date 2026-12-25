@@ -19,6 +19,7 @@ local function gen (f)
   local function S () return pick{"s1", "s2", "s3", "W[i % #W + 1]", "W[j]", "'a b'", "s1"} end
   local function I () return pick{"i", "j", "n1", "n2", tostring(R(-2, 9)), "i & 3"} end
   local function N () return pick{I(), I(), "x1", "x2", "0.5", "3"} end
+  local function V () return pick{N(), S()} end
   local function T () return pick{"A", "B", "A"} end
   local function p () return pick(PAT) end
   local function lib ()
@@ -38,6 +39,9 @@ local function gen (f)
       ("add(%s, %s)"):format(T(), pick{N(), "s2"}),
       ("local v = table.remove(%s) if v then c = c + (type(v) == 'string' and #v or 1) end"):format(T()),
       ("local v = top(%s) if v == nil then c = c + 3 else %s[1] = v end"):format(T(), T()),
+      ("table.insert(C, {%s, i}) local v = %s if type(v) == 'table' then c = c + v[2] + #tostring(v[1]) end"):format(V(), pick{"table.remove(C)", "top(C)", "C[#C]", "C[1]"}),
+      ("add(C, {x = %s, y = {i}}) if #C > %d then local v = table.remove(C) c = c + (v.y and v.y[1] or 1) end"):format(V(), R(0, 4)),
+      ("c = c + #table.concat({%s, %s}, ',')"):format(V(), V()),
       ("x%d = math.max(%s, %s)"):format(R(2), N(), N()), ("x%d = math.min(%s, %s)"):format(R(2), N(), N()),
       ("n%d = math.max(%s, %s)"):format(R(2), I(), I()),
       ("s%d = table.concat(%s, %s, 1, #%s < 5 and #%s or 5)"):format(R(3), "A", pick{"','", "''", "s1:sub(1, 1)"}, "A", "A"),
@@ -62,13 +66,13 @@ local function gen (f)
   end
   function block (n) for _ = 1, R(n) do stat() end end
   w("function f" .. f .. " (A, B, P, Q, n)")
-  w("local c, j, n1, n2, x1, x2 = 0, " .. R(3) .. ", 1, -3, 0.5, " .. pick{"2", "2.25", "1/0"})
+  w("local C, c, j, n1, n2, x1, x2 = {}, 0, " .. R(3) .. ", 1, -3, 0.5, " .. pick{"2", "2.25", "1/0"})
   w("local s1, s2, s3 = 'abc', '12', " .. pick{"''", "'bb b'", "W[10]"})
   w "for i = 1, n do"
   for _ = 1, R(1, 5) do stat() end
   w "if #s1 + #s2 + #s3 > 400 then s1, s2, s3 = 'x', 'b1', '5' end"
   w "while #B > 60 do B[#B] = nil end end"
-  w "return c, n1, n2, x1, x2, s1, s2, s3, #A, #B end"
+  w "return c, n1, n2, x1, x2, s1, s2, s3, #A, #B, #C end"
 end
 w "local f1, f2, f3"
 for f = 1, 3 do gen(f) end

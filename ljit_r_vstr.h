@@ -219,6 +219,7 @@ static VR vlibval (VC *V, int k, const VR *arg, int n) {
   int ty = f->res == 'i' ? TY_INT : TY_FLT, j;
   int flt = f->args[0] == 'n';
   VR x = arg[0];
+  if (f->how == 'b' && n == 1) return x;
   switch (f->how) {
     case '=': return x;
     case 'L': return vstrlen(V, x);
@@ -251,13 +252,13 @@ static VR vlibval (VC *V, int k, const VR *arg, int n) {
     case 'T':
       return vname(V, novariant(VI(x)->ty == TY_BOOL ? LUA_VFALSE :
                                 VI(x)->ty == TY_NIL ? LUA_VNIL :
-                                ISNUM(x) ? LUA_VNUMFLT : vtags[VI(x)->ty]));
+                                ISNUM(x) ? LUA_VNUMFLT : VISOBJ(x) ? ctb(LUA_VTABLE) : vtags[VI(x)->ty]));
     case 'M':
       x = vonlyflt(V, x);
       return ISNUM(x) ? vname(V, VI(x)->ty == TY_INT ? NM_INTEGER : NM_FLOAT)
                       : vkbits(V, TY_NIL, 0);
     case 'R':
-      vnometa(V, x);
+      vnometa(V, x, TM_LEN);
       return vtake(V, x, vemit(V, VO_LEN, TY_INT, x, 0, 0, 0, VK_TAGS));
     case 'A':
       if (VI(x)->ty == TY_NIL) V->R->why = "v:assert";
@@ -401,7 +402,10 @@ static int vlibcall (VC *V, int pc, int n) {
     return fail(R, "v:function");
   if ((tail ? V->f == 0 : GET_OPCODE(i) != OP_CALL) || n < 0 || n > 8)
     return fail(R, "v:arguments");
-  for (j = 0; j < n; j++) { arg[j] = RD(a + 1 + j); VDECIDED(arg[j]); }
+  for (j = 0; j < n; j++) {
+    arg[j] = RD(a + 1 + j); VDECIDED(arg[j]);
+    if (VISOBJ(arg[j]) && cf != luaJ_libfn('b', "type")) arg[j] = vreal(V, arg[j]);
+  }
   if (R->why) return 0;
   for (j = 0, k = NVLIB; j < 2 && k == NVLIB; j++) {
     if (j) for (k = 0; k < n; k++) arg[k] = vonlyflt(V, arg[k]);
@@ -429,7 +433,7 @@ static int vlibcall (VC *V, int pc, int n) {
   }
   if (k < NVLIB && vlib[k].how == 'I') {
     if (c != 1) return fail(R, "v:arguments");
-    vnometa(V, arg[0]);
+    vnometa(V, arg[0], TM_LEN); vnometa(V, arg[0], TM_NEWINDEX);
     vitem(V, arg[0], vaddk(V, vemit(V, VO_LEN, TY_INT, arg[0], 0, 0, 0, VK_TAGS), 1), arg[1]);
     return R->why == NULL;
   }
