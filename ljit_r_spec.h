@@ -1511,12 +1511,12 @@ static void ant (TR *R) {
   unsigned char turn = 0, *chg = (unsigned char *)tmem(R, (size_t)R->nb);
   unsigned char *way = (unsigned char *)tmem(R, (size_t)R->nb);
   if (chg == NULL || way == NULL) return;
-  for (pc = R->h; pc < R->vn; pc++)
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc))
     if (inr(R, pc) && succs(R, pc, t) == 2)
       way[pc - R->h] = (unsigned char)wayout(R, pc, t);
   do {
     changed = 0; if (turn < 250) turn++;
-    for (pc = R->vn - 1; pc >= R->h; pc--) {
+    for (pc = PREV(R, R->vn); pc >= R->h; pc = PREV(R, pc)) {
       unsigned char *o = AOUT(R, pc), *n = AIN(R, pc);
       Instruction i = R->code[pc];
       OpCode op = GET_OPCODE(i);

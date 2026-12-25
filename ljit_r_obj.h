@@ -822,7 +822,7 @@ static int upslot (TR *R, int pc, int b, int want, int h) {
   if (-k == NARR + NUPT || !want || R->mode != M_ANALYZE) return -1;
   k = -k;
   R->arrof[k] = (short)R->upsrc; R->upvof[k] = (unsigned char)b;
-  for (pc = R->h; pc < R->vn; pc++)
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc))
     if (inr(R, pc) && (h == -2 || R->loop[pc] == h))
       AIN(R, pc)[ARRS(R) + k] = AOUT(R, pc)[ARRS(R) + k] = (unsigned char)want;
   return ARRS(R) + k;

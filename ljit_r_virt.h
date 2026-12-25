@@ -461,7 +461,7 @@ static int liveness (TR *R) {
   uint64_t all[4] = {0, 0, 0, 0}, cap[4] = {0, 0, 0, 0};
   int capof = -1;  /* 'captured' of this context is in 'cap' */
   unsigned char turn = 0, *chg = (unsigned char *)tmem(R, (size_t)R->nb);
-  for (pc = R->h; pc < R->vn && !any; pc++)
+  for (pc = R->h; pc < R->vn && !any; pc = NEXT(R, pc))
     any = inr(R, pc) && GET_OPCODE(R->code[pc]) == OP_CALL && !R->inl[pc] &&
           typesite(R, pc);
   R->anyvirt = any;
@@ -473,7 +473,7 @@ static int liveness (TR *R) {
   for (j = 0; j < R->nf; j++) SETBIT(all, j);
   do {
     changed = 0; if (turn < 250) turn++;
-    for (pc = R->vn - 1; pc >= R->h; pc--) {
+    for (pc = PREV(R, R->vn); pc >= R->h; pc = PREV(R, pc)) {
       uint64_t b[4] = {0, 0, 0, 0}, *o = LV(R, pc);
       Instruction i = R->code[pc];
       OpCode op = GET_OPCODE(i);
@@ -533,7 +533,8 @@ static int liveness (TR *R) {
       for (w = 0; w < 4; w++) if (b[w] & ~o[w]) { o[w] |= b[w]; CHANGED(); }
     }
   } while (changed);
-  for (pc = R->h; pc < R->vn; pc++)  /* (nobody asks for a type of others) */
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc))  /* (nobody asks for a type
+                                                    of others) */
     for (j = 0; inr(R, pc) && j < R->nf; j++) {
       uint64_t x;
       if ((j & 7) == 0 && (memcpy(&x, &AIN(R, pc)[j], 8), x == 0)) j += 7;

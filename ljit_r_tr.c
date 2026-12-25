@@ -581,6 +581,10 @@ typedef struct TR {
 #define srcof(R,s)	((R)->cur[s] & ST_COPY ? SRC((R)->cur[s]) : (s))
 #define inr(R,pc)	(((pc) >= (R)->h && (pc) <= (R)->e) ||  \
 			 (R)->ctxof[pc] > 0)
+/* from an instruction of the region to the next one, or back: the rest of the
+   function lies between the last one and the inlined code */
+#define NEXT(R,pc)	((pc) == (R)->e ? (R)->p->sizecode + 2 : (pc) + 1)
+#define PREV(R,pc)	((pc) == (R)->p->sizecode + 2 ? (R)->e : (pc) - 1)
 #define CT(R,pc)	(&(R)->ctx[(R)->ctxof[pc]])
 #define KT(R,pc)	(CT(R,pc)->p->k)
 #define PI(R,pc)	(&CT(R,pc)->pi[(pc) - CT(R,pc)->start])
@@ -1451,6 +1455,7 @@ static void loops (TR *R) {
         for (q = t; q <= pc && !inner; q++)
           if (in[q]) R->loop[q] = t;
         R->lhead[t] = R->ipair[pc] ? pc : t;
+        memset(&R->lw[t * 4], 0, 4 * sizeof(uint64_t));
         R->ctx[c].loops = 1;
       }
     }
@@ -1465,10 +1470,10 @@ static void loops (TR *R) {
   /* 'lend': the FORLOOP that is the only way out (a loop that is left early
      may be too short to pay for a check of all its items) */
   memset(R->lend, 0, (size_t)R->maxvn * sizeof(int));
-  for (pc = R->h; pc < R->vn; pc++)
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc))
     if (inr(R, pc) && R->loop[pc] >= 0 && !R->inl[pc] && R->retto[pc] < 0 &&
         GET_OPCODE(R->code[pc]) == OP_FORLOOP) R->lend[R->loop[pc]] = pc;
-  for (pc = R->h; pc < R->vn; pc++) {
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc)) {
     int h = R->loop[pc], k[MAXFNS];
     if (!inr(R, pc) || h < 0 || pc == R->lend[h]) continue;
     for (j = succs(R, pc, k) - 1; j >= 0; j--)
@@ -2236,20 +2241,20 @@ static int plans (TR *R) {
   if (R->weight == NULL) return 0;
   R->memo = (TRMemo *)tmem(R, MEMO * sizeof(TRMemo));  /* (the code is complete) */
   if ((wr = (short (*)[2])tmem(R, (size_t)R->maxvn * sizeof(*wr))) == NULL) return 0;
-  for (pc = R->h; pc < R->vn; pc++)
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc))
     if (inr(R, pc)) {
       wrslots_(R, pc, &lo, &hi); wr[pc][0] = (short)lo; wr[pc][1] = (short)hi;
     }
   R->wr = wr;
-  for (pc = R->h; pc < R->vn; pc++)
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc))
     if (inr(R, pc)) R->plan[pc] = (unsigned char)plan(R, pc);
   weights(R);
   loops(R);
-  for (pc = R->h; pc < R->vn; pc++)  /* (see 'items') */
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc))  /* (see 'items') */
     if (inr(R, pc) && GET_OPCODE(R->code[pc]) == OP_GETTABLE && R->loop[pc] >= 0 &&
         R->lend[R->loop[pc]] != 0 && (R->r->fun || R->loop[pc] != R->h)) R->narr = NARR;
   R->bitop = R->bidep = 0;
-  for (pc = R->h; pc < R->vn; pc++) {
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc)) {
     OpCode op = GET_OPCODE(R->code[pc]);
     if (!inr(R, pc)) continue;
     if (R->ctxof[pc] && (op == OP_SETTABUP ||
@@ -2305,8 +2310,9 @@ static int firstnodes (TR *R) {
 }
 
 /* the array 'f' for each instruction, inlined ones too: 'n' items, all 0 */
-#define PERPC(f,n)  \
-	(R->f = (__typeof__(R->f))tmem(R, (size_t)R->maxvn * (n) * sizeof(*R->f)))
+#define PERPC_(f,n,mem)  \
+	(R->f = (__typeof__(R->f))mem(R, (size_t)R->maxvn * (n) * sizeof(*R->f)))
+#define PERPC(f,n)	PERPC_(f, n, tmem)
 
 /* compile region 'r' for the live frame 'ci', whose registers are in their
    slots: the first version ('g' NULL), or one for the guard 'g' that saw
@@ -2372,8 +2378,10 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   if (R->full) goto fresh;
   vslots(R);
   R->maxvn = R->vn; R->nb = R->vn - R->h;  /* (the code is complete) */
-  PERPC(plan, 1); PERPC(same, 1); PERPC(lw, 4); PERPC(loop, 1); PERPC(lend, 1);
-  PERPC(lback, 1); PERPC(lhead, 1); PERPC(want, 1); PERPC(wantk, 1); PERPC(gone, 1);
+  PERPC(plan, 1); PERPC(same, 1); PERPC(loop, 1); PERPC(lend, 1);
+  PERPC(lback, 1); PERPC(lhead, 1);
+  PERPC_(lw, 4, tmemraw);  /* (cleared in 'loops', the others in 'plans') */
+  PERPC_(want, 1, tmemraw); PERPC_(wantk, 1, tmemraw); PERPC_(gone, 1, tmemraw);
   if (R->why != NULL) goto done;
   if (g != NULL && g->v->vn == R->vn) {  /* found again only by starting anew */
     R->nmixed = g->v->nmixed;
