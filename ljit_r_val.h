@@ -1225,10 +1225,14 @@ static int vcompare (VC *V, int pc) {
   cond = (op == OP_LT || op == OP_LTI || op == OP_GTI) ? VC_LT :
          (op == OP_LE || op == OP_LEI || op == OP_GEI) ? VC_LE : VC_EQ;
   if (ISNUM(x) && ISNUM(y)) {
-    if (VI(x)->ty != VI(y)->ty) {  /* (exact only for these constants) */
-      if (ISK(y) && VI(y)->ty == TY_INT && fitsf(KINT(y))) y = vtoflt(V, y);
-      else if (ISK(x) && VI(x)->ty == TY_INT && fitsf(KINT(x))) x = vtoflt(V, x);
-      else return fail(R, "v:compare");
+    if (VI(x)->ty != VI(y)->ty) {
+      VR n = VI(x)->ty == TY_INT ? x : y;
+      if (!ISK(n)) {  /* (exact only up to 2^53) */
+        PURE(VO_NN, 0, vaddk(V, n, (lua_Integer)1 << 53), 0, 0);
+        PURE(VO_NN, 0, viarith(V, VO_SUB, vkint(V, (lua_Integer)1 << 53), n), 0, 0);
+      }
+      else if (!fitsf(KINT(n))) return fail(R, "v:compare");
+      x = vtoflt(V, x); y = vtoflt(V, y);
     }
   }
   else if (!eq) return fail(R, "v:compare");

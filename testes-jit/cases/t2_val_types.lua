@@ -89,3 +89,15 @@ local function either(n) local s, i = 0, 0 repeat i = i + 1 if N[i].f == 1 then 
 for r = 1, 60 do walk(1, 300) two(r) nest(100) cont(100) either(190) end
 print(walk(2, 1000)) print(two(3)) print(two(300)) print(nest(300)) print(cont(300)) print(either(200))
 end
+
+-- integers against floats: exact only up to 2^53
+do
+local function f(x, n, d) local c = 0 while x < n do x = x * 1.5 + d c = c + 1 if c > 99 then break end end return c, x end
+local function g(n, y) local c = 0 for i = 1, n do if i < y then c = c + 1 end if i == y then c = c + 100 end if y <= i then c = c + 1000 end end return c end
+for _ = 1, 60 do f(1.5, 1000, 1.0) g(60, 30.5) end
+print(f(1.5, 100000, 0.5)) print(g(60, 30.0), g(60, 30.5), g(60, 0/0), g(60, 1/0))
+for _, n in ipairs{(1 << 53), (1 << 53) + 1, -(1 << 53), -(1 << 53) - 1, math.maxinteger, math.mininteger} do print(f(2.0^53, n, 1.0)) print(f(-2.0^53, n, 1.0)) print(f(2.0^63, n, 1.0)) end
+local function h(a, x, n) local c = 0 for i = 1, n do if a + i > x then c = c + 1 end if a + i <= x then c = c + 100 end end return c end
+for _ = 1, 60 do h(5, 20.5, 30) end
+print(h((1 << 53) - 10, 2.0^53, 30), h(-(1 << 53) - 10, -2.0^53, 30), h(math.maxinteger - 3, 2.0^63, 9))
+end
