@@ -67,8 +67,8 @@ static VR vmethod (VC *V, VR t, const TString *key) {
   if (!ISTAB(t)) return 1;
   h = (const Table *)V->ex[t];
   if (h == NULL || nodeof(h, key, n) != NULL) return vnamed(V, t, key, 0);
-  if (luaJ_givelid(V->R->L, (Table *)V->ex[t]) == 0 ||
-      (id = luaJ_lidlacks(V->R->L, h, key)) == MAXLIDS ||
+  if ((id = luaJ_givelid(V->R->L, (Table *)V->ex[t])) == 0 ||
+      luaJ_lidlacks(V->R->L, h, key) != id ||  /* (it may be there with nil) */
       (o = vmethodof(V, h->metatable, key, n)) == NULL)
     return (VR)!fail(V->R, "v:method");
   f = vkint(V, (lua_Integer)(uintptr_t)clLvalue(o));
