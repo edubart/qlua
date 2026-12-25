@@ -263,7 +263,7 @@ void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl) {
   for (k = 0; k < d->n; k++) {
     TValue *v = s2v(base + d->f[k].slot);
     TString *key = d->f[k].key;
-    if (key == NULL && d->f[k].i <= (lua_Integer)t->asize)
+    if (key == NULL && l_castS2U(d->f[k].i) - 1u < t->asize)
       obj2arr(t, (unsigned)d->f[k].i - 1, v);
     else if (key == NULL) luaH_setint(L, t, d->f[k].i, v);
     else if (copy && d->f[k].at != VNOTPL) {
