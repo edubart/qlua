@@ -6883,7 +6883,9 @@ static int lowtwomm (TR *R, int pc, int f) {
          cmpjump(R, pc, "lt", ismin ? &y : &x, ismin ? &x : &y, f == a + 2,
                  pc + 1, f) &&
          copyslot(R, a, 2 * a + 3 - f - luaJ_mutated("t2.mix.pick")) &&
-         flush1(R, a) && fall(R, pc + 1);
+         flush1(R, a) &&
+         (R->cur[a] = (State)(luaJ_mutated("t2.mix.reg") ? R->cur[a] : TY_INT)) &&
+         fall(R, pc + 1);
 }
 
 /* math.min or math.max of an integer and a float: in the slots */
