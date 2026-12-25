@@ -18,6 +18,7 @@ local BIG = [[
 
 -- 1. a fresh coroutine: the loop's first call allocates the coroutine's
 -- first CallInfo above the function's
+do local s = 0 for i = 1, 5000 do s = s + i end end  -- (the first region makes a table)
 collectgarbage(); collectgarbage("stop")  -- (the stack shrinks in a GC)
 do
   local f = assert(load(BIG .. [[

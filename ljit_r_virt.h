@@ -489,6 +489,9 @@ static int liveness (TR *R) {
       R->cold[pc] = cold; R->pred[pc] = pred;
       if (!news(R, chg, turn, t, k)) continue;
       if (k == 0 && !isret) memcpy(b, all, sizeof(b));
+      if (k == 0 && isret && !luaJ_mutated("t2.live.ret"))
+        for (j = 0; j < CT(R, pc)->off; j++) SETBIT(b, j);  /* (an inlined function
+                            returns outside of the region: its callers go on) */
       for (j = 0; j < k; j++) {
         uint64_t after[4] = {0, 0, 0, 0};
         if (inr(R, t[j])) memcpy(after, LV(R, t[j]), sizeof(after));

@@ -132,8 +132,11 @@ char *jit_plus (const void *p, const void *s) {
 /* is the byte 'm' in memory the value of hole 'h', at most 127? */
 #if !defined(_WIN64) && !defined(__clang__)
 #define JIT_EQ8(m,h)	({ int f_;  \
-	__asm__("cmpb $1, %1\n\t.reloc .-1, R_X86_64_8, %c2"  \
-	        : "=@cce"(f_) : "m"(m), "i"(_JIT_##h)); f_; })
+	__asm__("cmpb $1, %b1\n\t.reloc .-1, R_X86_64_8, %c2"  \
+	        : "=@cce"(f_) : "qm"(m), "i"(_JIT_##h)); f_; })
+/* the byte 'm' := the constant h */
+#define JIT_SET8(m,h)	__asm__("movb $1, %0\n\t.reloc .-1, R_X86_64_8, %c1"  \
+	                        : "=m"(m) : "i"(_JIT_##h));
 #endif
 /* 'cvttsd2si': LUA_MININTEGER for NaN and what is out of range */
 #define JIT_F2I(f)	({ int64_t i_;  \
