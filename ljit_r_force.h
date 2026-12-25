@@ -62,7 +62,7 @@ static int forceitem (TR *R, int st, const Exit *x, const Item *t, uint64_t h) {
 #endif
   f->what = luaJ_stencilname(st == JIT_ST_tr_exit ? st : t->st);
   f->where = c == 0 ? "body" : R->ctx[c].mm ? "index" : "call";
-  f->kind = x->kind | x->hoist << 3; f->ver = R->r->nver + 1;
+  f->kind = x->kind | x->fb << 3; f->ver = R->r->nver + 1;
   R->items[it].pc0 = (uint64_t)(uintptr_t)offhook;
   R->items[it].pc1 = (uint64_t)(uintptr_t)f;
   return it;
