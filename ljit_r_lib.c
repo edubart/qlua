@@ -872,11 +872,7 @@ int luaJ_libfast (lua_State *L, CallInfo *ci, StkId func, int wanted,
     return 0;
   n = f(L, func + 1, cast_int(L->top.p - func) - 1);
   if (n == REFUSE) return 0;
-  if (l_likely(n == 1 && wanted == 1)) {
-    setobjs2s(L, func, L->top.p - 1);
-    L->top.p = func + 1;
-  }
-  else luaJ_moveres(L, func, n, wanted);
+  luaJ_moveres(L, func, n, wanted);
   return 1;
 }
 

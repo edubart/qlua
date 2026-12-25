@@ -394,6 +394,11 @@ LUAJ_HELPER int luaJ_libfast (lua_State *L, CallInfo *ci, StkId func,
 l_sinline void luaJ_moveres (lua_State *L, StkId func, int n, int wanted) {
   StkId from = L->top.p - n;
   int i;
+  if (l_likely(n == 1 && (wanted == 1 || wanted == LUA_MULTRET))) {
+    setobjs2s(L, func, from);
+    L->top.p = func + 1;
+    return;
+  }
   if (wanted == LUA_MULTRET) wanted = n;
   for (i = 0; i < wanted; i++) {
     if (i < n) { setobjs2s(L, func + i, from + i); }
@@ -402,15 +407,12 @@ l_sinline void luaJ_moveres (lua_State *L, StkId func, int n, int wanted) {
   L->top.p = func + wanted;
 }
 
-/* try the C function at 'func' ('luaJ_libfast' if it has a fast version) */
+/* try the C function 'cf' at 'func' ('luaJ_libfast' if it has a fast version) */
 l_sinline int luaJ_libcall (lua_State *L, CallInfo *ci, StkId func,
-                            int wanted) {
-  if (ttislcf(s2v(func))) {
-    lua_CFunction cf = fvalue(s2v(func));
-    const JitLibEntry *e = luaJ_libtab(L) + luaJ_libslot(cf);
-    for (; e->cf != NULL; e++)
-      if (e->cf == cf) return luaJ_libfast(L, ci, func, wanted, e->f);
-  }
+                            lua_CFunction cf, int wanted) {
+  const JitLibEntry *e = luaJ_libtab(L) + luaJ_libslot(cf);
+  for (; e->cf != NULL; e++)
+    if (e->cf == cf) return luaJ_libfast(L, ci, func, wanted, e->f);
   return 0;
 }
 
@@ -434,11 +436,11 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_pcallrest (lua_State *L, CallInfo *ci,
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_callslow (lua_State *L, CallInfo *ci,
                         StkId base, StkId ra, int nresults, void *post);
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tailslow (lua_State *L, CallInfo *ci,
-                        StkId base, StkId ra, int b, int ck);
+                        StkId base, StkId ra, int b, int nparams1);
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_rethook (lua_State *L, CallInfo *ci,
                         StkId base, StkId ra, int n, int nparams1) LUAJ_COLD;
-LUAJ_HELPER void luaJ_h_return (lua_State *L, CallInfo *ci, StkId ra, int n,
-                                int nparams1, int k);
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_retclose (lua_State *L, CallInfo *ci,
+                        StkId base, StkId ra, int n, int nparams1);
 LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
 LUAJ_HELPER void luaJ_h_tforcall (lua_State *L, StkId func, int nresults);
 /* intr */
