@@ -17,6 +17,12 @@ for r = 1, 9 do c(mul, a, b, 20) end
 p(table.unpack(a))
 for i = 1, 20 do a[i] = i % 2 == 0 and 0 or -0.0; b[i] = i % 4 == 0 and -5 or -2.5 end
 p(c(mul, a, b, 20)); p(table.unpack(a))         -- (0 * -5 is 0, not -0.0)
+local function half (a, b, r, n) for i = 1, n do local x = a[i] * b[i]; r[i] = x * 0.5; b[i] = x end end
+for i = 1, 20 do a[i] = i % 2 == 0 and 0 or 0.0; b[i] = i % 4 < 2 and -5 or -2.5 end
+local h = {}; for i = 1, 20 do h[i] = 0.5 end
+for r = 1, 6 do c(half, a, b, h, 20); p(table.unpack(h)); p(table.unpack(b)) ; b[r] = -3 end
+for i = 1, 20 do a[i] = i % 3 == 0 and (1 << 52) + 1 or i % 3 + 0.5 end
+for r = 1, 3 do for i = 1, 20 do b[i] = i % 2 == 0 and 3 or 0.5 end c(half, a, b, h, 20); p(table.unpack(b)) end
 local function copy (a, b, n) for i = 1, n do b[i] = a[i] end end
 for r = 1, 4 do a[r] = r % 2 + 1; c(copy, a, b, 20) end
 a[7] = (1 << 53) + 1                          -- no float is the same

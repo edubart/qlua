@@ -1080,7 +1080,7 @@ EACHI(OGET)
 JIT_STENCIL(vis) { T2_X0IF(!JIT_EQ8(rawtt(JIT_vRA), B), "t2.val.is") JIT_NEXT(); }
 JIT_STENCIL(vise) {
   T2_X0IF((lu_byte)(rawtt(JIT_vRA) | 0x10) != (lu_byte)JIT_U32(B), "t2.val.ise") JIT_NEXT(); }
-/* F7 = the number in slot RA, which is the same as a float; is it an integer? */
+/* F7 = the number in slot RA, which is the same as a float; its tag */
 JIT_STENCIL(vslotn) {
   const TValue *v = JIT_vRA;
   if (ttisinteger(v)) {
@@ -1093,15 +1093,7 @@ JIT_STENCIL(vslotn) {
   }
   JIT_NEXT();
 }
-JIT_STENCIL(vsloti_5) { I(5) = ttisinteger(JIT_vRA); JIT_NEXT(); }
-/* F7: 0.0 for -0.0 if I5 is 1 */
-JIT_STENCIL(vnotneg_5) {
-  uint64_t z = (uint64_t)(I(5) ^ 1) << 63;  /* (x + -0.0 is x) */
-  lua_Number d;
-  memcpy(&d, &z, sizeof(d));
-  F(7) += d;
-  JIT_NEXT();
-}
+JIT_STENCIL(vsloti_5) { I(5) = rawtt(JIT_vRA); JIT_NEXT(); }
 JIT_STENCIL(vbool_5) { I(5) = rawtt(JIT_vRA) >> 4; JIT_NEXT(); }
 JIT_STENCIL(vtagk) { settt_(JIT_vRA, cast_byte(JIT_U32(B))); JIT_NEXT(); }
 JIT_STENCIL(vtags) {
@@ -1142,6 +1134,10 @@ JIT_STENCIL(vtage_##nm##_##t) {  \
 #define VGETB(nm,ofs,t)  \
 JIT_STENCIL(vgetb_5_##nm##_##t) {  \
   I(5) = *(lu_byte *)(VAT(t) + ofs) >> 4; JIT_NEXT(); }
+/* the tag there */
+#define VGETT(nm,ofs,t)  \
+JIT_STENCIL(vgett_5_##nm##_##t) {  \
+  I(5) = *(lu_byte *)(VAT(t) + ofs); JIT_NEXT(); }
 /* Item n + SC of table t (from 0 on) is there and nil or of type B; or the array is
    full up to it and grows: it is 0 then */
 #define VGROW(nm,x,t)  \
@@ -1209,19 +1205,20 @@ JIT_STENCIL(vnum_5_##nm##_##t) {  \
   }  \
   else F(7) = v->n;  \
   JIT_NEXT(); }
-/* it becomes F7, or the integer of the same value if I5 is 1 */
+/* it becomes F7, or the integer of the same value if its tag, I5, says so */
 #define VPUTN(nm,x,t)  \
 JIT_STENCIL(vputn_5_##nm##_##t) {  \
   const lua_Integer n = (x);  \
   lu_byte *g = (lu_byte *)(uintptr_t)I(t) + n + JIT_DISP(KI);  \
   Value *v = (Value *)(void *)((char *)(uintptr_t)I(t) - 8 * n + JIT_DISP(SC));  \
   if (t == 5) JIT_NEXT();  /* (never used, and GCC would take the array to be 0) */  \
-  if (I(5)) { v->i = (lua_Integer)F(7); *g = LUA_VNUMINT; }  \
-  else { v->n = F(7); *g = LUA_VNUMFLT; }  \
+  if (I(5) == LUA_VNUMINT) { v->i = (lua_Integer)F(7); }  \
+  else v->n = F(7);  \
+  *g = cast_byte(I(5));  \
   JIT_NEXT(); }
 #define V_NT(t,n)  \
   VGROW(n, I(n), t) VGET(n, I(n), t) VPTAGO(n, VOFS(n, 1), t) VPUTN(n, I(n), t) VPTAG(n, VOFS(n, 1), t) VNUM(n, I(n), t)  \
-  VTAGE(n, VOFS(n, 1), t) VGETB(n, VOFS(n, 1), t)  \
+  VTAGE(n, VOFS(n, 1), t) VGETB(n, VOFS(n, 1), t) VGETT(n, VOFS(n, 1), t)  \
   T2_FD(VF_D,n,t) VF_D(n,t,7) T2_ID(VI_D,n,t) VTAG(n, VOFS(n, 1), t)
 /* a table of 2^B nodes; that at offset SC has the short string PC0 as its key */
 #define VKEY(t)  \
@@ -1241,7 +1238,7 @@ JIT_STENCIL(vbnd_##nm##_##t) {  \
 #define VBND_N(t,n)	VBND(n, JIT_PLUSS32(I(n), SC), t)
 #define V_T(t)  \
   VGROW(k, 0, t) VGET(k, 0, t) VPTAGO(k, 0, t) VPUTN(k, 0, t) VPTAG(k, 0, t) VNUM(k, 0, t)  \
-  VTAGE(k, 0, t) VGETB(k, 0, t)  \
+  VTAGE(k, 0, t) VGETB(k, 0, t) VGETT(k, 0, t)  \
   T2_IR(V_NT,t) T2_FD(VFK_D,t) VFK_D(t,7) T2_ID(VIK_D,t) VTAG(k, 0, t)  \
   T2_ID(VBND_N,t) VBND(k, JIT_U32(SC), t) T2_ID(VBARR,t)
 EACHI(V_T)
@@ -1335,21 +1332,27 @@ JIT_STENCIL(vitem_##n##_##t) {  \
 #define VITEMS(t)	T2_ID(VITEM,t)
 EACHR(VITEMS)
 
-/* an integer that is the same as a float; a float that could be an integer, and
-   exact as the result of two of them; slot RA has a float: as an integer if In */
+/* an integer that is the same as a float; slot RA has a float: as an integer if In is
+   the tag of one */
 #define VFITI(n)  \
 JIT_STENCIL(vfiti_##n) {  \
   T2_X0IF(l_castS2U(I(n)) + (1ull << 53) > (1ull << 54), "t2.val.fiti")  \
   JIT_NEXT(); }  \
 JIT_STENCIL(vint_##n) {  \
-  if (I(n)) setivalue(JIT_vRA, (lua_Integer)fltvalue(JIT_vRA));  \
+  if (I(n) == LUA_VNUMINT) setivalue(JIT_vRA, (lua_Integer)fltvalue(JIT_vRA));  \
   JIT_NEXT(); }
-#define VFITF(n)  \
-JIT_STENCIL(vfitf_##n) {  \
-  T2_X0IF(l_mathop(fabs)(F(n)) >= 0x1p53, "t2.val.fitf")  \
+/* the float in Fd, if its tag It is that of an integer: could be one, and exact as
+   the result of two of them; 0.0 for -0.0 */
+#define VFIX(d,t)  \
+JIT_STENCIL(vfix_##d##_##t) {  \
+  if (I(t) == LUA_VNUMINT) {  \
+    T2_X0IF(l_mathop(fabs)(F(d)) >= 0x1p53, "t2.val.fitf")  \
+    F(d) += JIT_MUTATED("t2.val.fixzero") ? -0.0 : 0.0;  \
+  }  \
   JIT_NEXT(); }
+#define VFIXS(d)	T2_ID(VFIX,d)
 EACHI(VFITI)
-EACHF(VFITF) VFITF(7)
+EACHF(VFIXS) VFIXS(7)
 
 /* Id = where the running closure has upvalue UVB; the length of a table */
 #define VMISC(t,d)  \

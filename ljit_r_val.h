@@ -55,18 +55,19 @@ static const unsigned char vtags[] = {0, LUA_VNUMINT, LUA_VNUMFLT, ctb(LUA_VTABL
 
 enum { VO_NOP, VO_K, VO_SLOT,
   VO_SLOTN,  /* the number in slot k as a float (a check, too: that it is the same) */
-  VO_SLOTI,  /* is that an integer? */
+  VO_SLOTI,  /* the tag of that */
   VO_PHI,
   VO_ADD, VO_SUB, VO_MUL, VO_DIV, VO_MOD, VO_IDIV, VO_BAND, VO_BOR, VO_BXOR,
   VO_SHL, VO_SHR, VO_NEG, VO_I2F,
   VO_LIB,    /* row k of 'vlib' of a and b */
-  VO_NUM,    /* the number a, a float, which stands for an integer if b is 1 (no
-                code: exits store it, the rest uses a) */
+  VO_NUM,    /* the number a, a float, which stands for an integer if b is the tag
+                of one (no code: exits store it, the rest uses a) */
   VO_LAST,   /* a + b after the loop with index a, which has made its last step */
   VO_UPV,    /* the address of upvalue k */
   VO_PTR,    /* the pointer at a + k, which stays the same */
   VO_FUN,    /* the closure a, where checks say that it still is there */
-  VO_NOTNEG, /* a, but 0.0 for -0.0 if b is 1 (it stands for an integer) */
+  VO_FIX,    /* a, but if the tag b is that of an integer it is nearer to 0 than 2^53
+                (a check, too), and 0.0 for -0.0 */
   VO_LEN,    /* of table a (a check, too) */
   VO_LIBX,   /* as VO_LIB, but it may refuse (a check, too) */
   VO_RUN,    /* how many items from b + 1 on have type k, up to where 'ipairs'
@@ -74,7 +75,8 @@ enum { VO_NOP, VO_K, VO_SLOT,
   VO_ITEMN,  /* item b + k of the array at a, a number, as a float (a check, too: that
                 it is the same) */
   VO_GET,    /* slot k becomes item b + c of table a, whatever it is */
-  VO_TMPI,   /* is that in slot k an integer? */
+  VO_TMPI,   /* the tag of what is in slot k */
+  VO_ITEMT,  /* the tag at a + b + k */
   VO_LOAD,   /* of memory at a + 8 * c + k, where c is -b */
   VO_STORE,  /* c := memory at a + 8 * d + k, where d is -b */
   VO_PUTTAG, /* the byte at a + b + k becomes the tag of type 'ty', or of object c */
@@ -90,8 +92,7 @@ enum { VO_NOP, VO_K, VO_SLOT,
                 before 'calltop' */
   VO_NZ,     /* a is neither 0 nor -1 */
   VO_NN,     /* a is not negative */
-  VO_FIT,    /* a and b + 1 for each b nearer to 0 are the same as floats: -2^53 ..
-                2^53 for an integer, less for a float */
+  VO_FIT,    /* the integer a is the same as a float: -2^53 .. 2^53 */
   VO_GROW,   /* item b + k of table a is there, and nil or as 'ty' says; or the array
                 was full up to it and grows */
   VO_TMP,    /* what a VO_GET left in slot k, a 'ty'; TY_MIX: as a float */
@@ -110,7 +111,7 @@ enum { VO_NOP, VO_K, VO_SLOT,
   VO_LOOP,   /* count a, index b, step k: the end of a turn */
   VO_MAX };
 #define VHASVAL(op)	((op) == VO_LEN || (op) == VO_LIBX || (op) == VO_RUN || (op) == VO_ITEMN ||  \
-	(op) == VO_TMP)  /* (of the checks) */
+	(op) == VO_TMP || (op) == VO_FIX)  /* (of the checks) */
 #define VISPUT(op)	((op) == VO_STORE || (op) == VO_PUTTAG || (op) == VO_PUTNUM ||  \
 	(op) == VO_BARR || (op) == VO_GROW || (op) == VO_GET)
 #define VISCHK(op)  (((op) >= VO_BOUND && (op) <= VO_CLOSED) || VHASVAL(op))
@@ -643,7 +644,7 @@ static VR vrd (VC *V, VState *q, int s) {
 #define RDS(s)	vrd(V, &V->st, s)
 #define RD(a)	RDS(VF->off + (a))  /* register 'a' of the frame */
 
-#define VTAGOF	0x100	/* | slot: 1 if the float stored there before is an integer */
+#define VTAGOF	0x100	/* | slot: the tag of the number stored there before as a float */
 
 /* the slots from 'lo' on whose bits are in 'l' have in 'q' what they must have
    after an exit */
@@ -828,7 +829,7 @@ static VR vfloatof (VC *V, VR r, VState *q, int pc, VR *tag) {
   VState st;
   int at = V->pc;
   if (VI(r)->ty == TY_MIX) *tag = VI(r)->b;
-  else *tag = vkint(V, VI(r)->ty == TY_INT);
+  else *tag = vkint(V, VI(r)->ty == TY_INT ? LUA_VNUMINT : LUA_VNUMFLT);
   if (VI(r)->ty != TY_INT) return vtoflt(V, r);
   if (ISK(r)) {
     if (!fitsf(KINT(r))) V->R->why = "v:types";
@@ -845,7 +846,7 @@ static VR vfloatof (VC *V, VR r, VState *q, int pc, VR *tag) {
 /* a number of either type is a float here (a check) */
 static VR vonlyflt (VC *V, VR r) {
   if (VI(r)->ty != TY_MIX) return r;
-  PURE(VO_IS, TY_INT, VI(r)->b, vkint(V, 0), 0);
+  PURE(VO_IS, TY_INT, VI(r)->b, vkint(V, LUA_VNUMFLT), 0);
   return VI(r)->a;
 }
 
@@ -858,18 +859,17 @@ static VR varith (VC *V, int op, VR a, VR b) {
     return viarith(V, op, a, b);
   if (op > VO_IDIV) { V->R->why = "v:float operation"; return 1; }
   if (op != VO_DIV && VI(a)->ty != TY_FLT && VI(b)->ty != TY_FLT) {
-    /* the result may be an integer: only where the float is the same number */
+    /* the result may be an integer: only where the float is the same number.  (Or'ed,
+       the tags are that of an integer if both are) */
     VR ta, tb, f;
     if (op == VO_MOD || op == VO_IDIV)
       return varith(V, op, vonlyflt(V, a), vonlyflt(V, b));
     a = vfloatof(V, a, &V->st, V->pc, &ta);
     b = vfloatof(V, b, &V->st, V->pc, &tb);
     f = varith(V, op, a, b);
-    PURE(VO_FIT, TY_FLT, f, 0, 0);
-    if (ISK(ta)) ta = tb;
-    else if (!ISK(tb) && ta != tb) ta = viarith(V, VO_BAND, ta, tb);
-    if (op == VO_MUL && !(ISK(b) && knum(V, b) > 0))
-      f = PURE(VO_NOTNEG, TY_FLT, f, ta, 0);
+    if (ta == vkint(V, LUA_VNUMINT)) ta = tb;
+    else if (tb != vkint(V, LUA_VNUMINT) && ta != tb) ta = viarith(V, VO_BOR, ta, tb);
+    f = PURE(VO_FIX, TY_FLT, f, ta, 0);
     return PURE(VO_NUM, TY_MIX, f, ta, 0);
   }
   a = vtoflt(V, a); b = vtoflt(V, b);
@@ -1116,8 +1116,7 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
     tag = (int)(k - 1) + (int)sizeof(unsigned);
     if (ty == TY_MIX) {
       r = vemit(V, VO_ITEMN, TY_FLT, arr, b, 0, (int)k, VK_NUM);
-      r = PURE(VO_NUM, TY_MIX, r, PURE(VO_BXOR, TY_INT,
-               vemit(V, VO_LOAD, TY_BOOL, arr, b, 0, tag, VK_NUM), vkint(V, 1), 0), 0);
+      r = PURE(VO_NUM, TY_MIX, r, vemit(V, VO_ITEMT, TY_INT, arr, b, 0, tag, VK_NUM), 0);
       V->floor = 0;
     }
     else return vtyped(V, ty, arr, b, (int)-k * 8, tag, VK_ITEM(ty), &o);
@@ -2800,10 +2799,12 @@ static int vinscode (VC *V, VR r) {
     case VO_SLOTI: case VO_TMPI:
       ok = slotitem(R, JIT_ST_tm_vsloti_5, i->op == VO_TMPI ? V->top : i->k) >= 0 && movereg(R, TY_INT, d, ISCR);
       break;
-    case VO_NOTNEG:
-      ok = (a = vfreg(V, i->a, 7)) >= 0 && movereg(R, TY_FLT, 7, a) &&
-           (b = vireg(V, i->b, ISCR)) >= 0 && movereg(R, TY_INT, ISCR, b) &&
-           item(R, JIT_ST_tm_vnotneg_5) && movereg(R, TY_FLT, d, 7);
+    case VO_FIX:
+      if ((a = vfreg(V, i->a, 7)) < 0 || (b = vireg(V, i->b, ISCR)) < 0 ||
+          !movereg(R, TY_FLT, k = (a == d) ? d : 7, a) ||
+          !(t = item(R, stidx("tm_vfix_%d_%d", k, b)))) return 0;
+      t->x0 = vcheckref(V, i); t = NULL;
+      ok = movereg(R, TY_FLT, d, k);
       break;
     case VO_ADD: case VO_SUB: case VO_MUL: case VO_DIV: case VO_MOD: case VO_IDIV:
     case VO_BAND: case VO_BOR: case VO_BXOR: case VO_SHL: case VO_SHR: case VO_NEG:
@@ -2825,10 +2826,11 @@ static int vinscode (VC *V, VR r) {
       ok = exititem(R, newitem(R, stidx("tm_vlen_%d_%d", d, a)),
                     vcheckref(V, i));
       break;
-    case VO_LOAD:
-      if (i->ty == TY_BOOL) {
+    case VO_LOAD: case VO_ITEMT:
+      if (i->ty == TY_BOOL || i->op == VO_ITEMT) {
         if (!vplace(V, i->a, i->b, &a, n) ||
-            !(t = item(R, stidx("tm_vgetb_5_%s_%d", n, a)))) return 0;
+            !(t = item(R, stidx(i->op == VO_LOAD ? "tm_vgetb_5_%s_%d" : "tm_vgett_5_%s_%d",
+                                n, a)))) return 0;
         t->a = (uint32_t)i->k;
         ok = movereg(R, TY_INT, d, ISCR); break;
       }
@@ -2961,8 +2963,8 @@ static int vinscode (VC *V, VR r) {
       return 1;
     }
     case VO_FIT:
-      if ((a = VISFLT(i->a) ? vfreg(V, i->a, 7) : vireg(V, i->a, ISCR)) < 0 ||
-          !(t = item(R, stidx("tm_vfit%c_%d", TYC(i->ty), a)))) return 0;
+      if ((a = vireg(V, i->a, ISCR)) < 0 ||
+          !(t = item(R, stidx("tm_vfiti_%d", a)))) return 0;
       break;
     case VO_NZ:
       if ((a = vireg(V, i->a, ISCR)) < 0 ||
@@ -3204,7 +3206,7 @@ static int vcode (VC *V) {
 #if defined(VDUMP)
 static void vdump (VC *V) {
   static const char *const N[] = {"nop","k","slot","slotn","sloti","phi","add","sub","mul","div","mod","idiv",
-    "band","bor","bxor","shl","shr","neg","i2f","lib","num","last","upv","ptr","fun","notneg","len","libx","run","itemn","get","tmpi","load","store","puttag","barr","putnum","bound","tag",
+    "band","bor","bxor","shl","shr","neg","i2f","lib","num","last","upv","ptr","fun","fix","len","libx","run","itemn","get","tmpi","itemt","load","store","puttag","barr","putnum","bound","tag",
     "all","lid","key","room","nz","nn","fit","grow","tmp","ups","nups","froom","leads","is","item","ccalls","closed","put","t1","cmp","loop"};
   int b, j, ph; VR r;
   for (b = 0; b < V->nb; b++) {
