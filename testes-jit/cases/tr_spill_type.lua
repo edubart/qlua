@@ -224,3 +224,65 @@ return U1,U2,U3,U4,x1,x2,x3,x4,x5,x6,x7,x8,x9 end
 local V={1,2,3,0.25,2.5,-7,0.5,5}
 for r=1,8 do for k=1,4 do local s=r*5+k*3 U1,U2,U3,U4=V[s%8+1],V[s//8%8+1],V[s%5+1],V[k] print(table.concat({f(k==2 and 100 or 40,V[s%8+1])},' ')) end end
 end
+do local W={1,0.5,3,2.25,7,-4.5,0,1e3}  -- (upvalues and slots that change their type)
+do local U1, U2
+local function f(n, a, b) local x1, x2, x3, x4, x5, x6 = a
+x2 = b
+x3 = a
+x4 = a
+for i = 1, n do
+U2 = 3-U2
+x5 = 3+(U2+x1)
+if i % 3 == 0 then
+U1 = 4.5+1
+else
+x4 = U2-(x4-x4)
+for j = 1, 3 do
+U2 = x2*x3
+end
+end
+x2 = x2+(2-x4)
+x5 = 4.5-(1+U1)
+end
+return U1, U2, x1, x2, x3, x4, x5, x6 end
+for r = 1, 12 do
+U1 = W[(r * 5 + 1) % 8 + 1]
+U2 = W[(r * 2 + 2) % 8 + 1]
+print(1, f(r % 3 == 0 and 40 or 7, W[r % 8 + 1], W[(r * 3) % 8 + 1])) end end
+do local U1, U2, U3
+local function f(n, a, b) local x1, x2, x3, x4, x5, x6, x7 = a
+x3 = a
+x5 = b
+x6 = b
+x7 = a
+for i = 1, n do
+x4 = x5+(x3*U2)
+x2 = U2*x5
+if i % 3 == 0 then
+if i % 3 == 0 then
+U1 = U2+(3*U3)
+else
+U1 = U2-x1
+end
+end
+for j = 1, 3 do
+U2 = 1+(x1*x5)
+if i % 4 == 0 then
+U2 = x1
+x4 = x7+(x1-x6)
+else
+x2 = x6-(x4*0.5)
+x5 = x7*(U3-x1)
+end
+end
+U1 = U1 % 1000
+U2 = U2 % 1000
+U3 = U3 % 1000
+end
+return U1, U2, U3, x1, x2, x3, x4, x5, x6, x7 end
+for r = 1, 12 do
+U1 = W[(r * 5 + 1) % 8 + 1]
+U2 = W[(r * 7 + 2) % 8 + 1]
+U3 = W[(r * 4 + 3) % 8 + 1]
+print(5, f(r % 3 == 0 and 40 or 7, W[r % 8 + 1], W[(r * 3) % 8 + 1])) end end
+end

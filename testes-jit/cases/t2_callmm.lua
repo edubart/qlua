@@ -122,3 +122,10 @@ do
   local function loop (n) local s = 0 for i = 1, n do s = s + o(i) + (o(1)) if i % 90 == 0 then mt.__call = g end end return s end
   for i = 1, 4 do print(loop(200)) end
 end
+-- an exit inside the function: its frame says that it was called by __call
+do local getinfo = debug.getinfo
+local p = setmetatable({k = 1}, {__call = function (self, a)
+  if a == 70 then return self.k + #debug.traceback("x") * 0 + getinfo(1, "t").extraargs end return a + self.k end})
+local function run (n) local s = 0 for i = 1, n do s = s + p(i) end return s end
+for r = 1, 4 do print(run(80)) end
+end
