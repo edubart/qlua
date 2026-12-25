@@ -72,6 +72,7 @@ enum { VO_NOP, VO_K, VO_SLOT, VO_PHI,
   VO_NN,     /* a is not negative */
   VO_UPS,    /* the address a is that of slot k */
   VO_NUPS,   /* the address a is that of no slot of the region's function */
+  VO_NOOPEN, /* no upvalue is open, nor a value to be closed, from slot k on */
   VO_LEADS,  /* the metatable a leads to the closure c by the key b */
   VO_IS,     /* a is the constant b */
   VO_CMP,    /* a and b by the condition k: where the block goes */
@@ -144,12 +145,13 @@ typedef struct VFrame {
   int back, backpc;    /* after its code 'vbuild' goes on after this: the same, but
                           for a tail call */
   int depth, tail;     /* tail: it was entered by a tail call */
+  int mm;              /* its results go to an instruction that is no call */
   int va;              /* of one with '...': so many slots before it have its function
                           and arguments, as the call left them */
   VR fn;               /* its closure */
   const LClosure *cl;  /* one that was seen there */
   unsigned char *peel; /* [pc - h] the first turn of the loop from here: 1: is
-                          being compiled, 2: was */
+                          being compiled, 2: was; 3: the call before a generic one */
 } VFrame;
 
 typedef struct VC {
@@ -248,14 +250,18 @@ static uint64_t vsets (Instruction i) {
   int a = GETARG_A(i);
   switch (op) {
     case OP_CALL: case OP_TAILCALL: case OP_VARARG: case OP_CONCAT: return VFROM(a);
-    case OP_TFORCALL: return VFROM(a + 4);
+    case OP_TFORCALL: return VFROM(a + 3);
+    case OP_TFORPREP: return VSPAN(a + 2, 2);
     case OP_LOADNIL: return VSPAN(a, GETARG_B(i) + 1);
     case OP_SELF: return VSPAN(a, 2);
     case OP_FORPREP: case OP_FORLOOP: return VSPAN(a, 3);
-    case OP_TFORPREP: case OP_TFORLOOP: return VSPAN(a, 4);
+    case OP_TFORLOOP: return 0;
     default: return testAMode(op) ? VBIT(a) : 0;
   }
 }
+
+/* the register of the function that the call 'i' calls */
+#define VCALLEE(i)	(GETARG_A(i) + 3 * ISITER(i))
 
 #define FORPREPTO(pc,i)	((pc) + GETARG_Bx(i) + 2)
 #define VISCMP(op)	((op) >= OP_EQ && (op) <= OP_TESTSET)
@@ -304,7 +310,7 @@ static const VScan *vscan (VC *V, const Proto *p, int h, int e) {
   for (j = 0; j < V->nsc; j++)
     if (V->sc[j].p == p && V->sc[j].h == h && V->sc[j].e == e) return &V->sc[j];
   n = e - h + 1;
-  if (p->maxstacksize > VSLOTS - 4 || p->sizelineinfo == 0 || p->sizelocvars == 0 ||
+  if (p->maxstacksize > VSLOTS - 4 || p->sizelineinfo == 0 ||
       n > 600 || V->nsc >= VMAXFR) { R->why = "v:size"; return NULL; }
   S = &V->sc[V->nsc];
   S->p = p; S->h = h; S->e = e;
@@ -513,7 +519,7 @@ static VR vsnap (VC *V, int pc, const VState *q) {
   vsnapslots(V, q, F->off, l);
   for (; F->parent >= 0; F = &V->fr[F->parent]) {  /* and the frames around it */
     const VFrame *P = &V->fr[F->parent];
-    int a = GETARG_A(P->code[F->callpc]);
+    int a = VCALLEE(P->code[F->callpc]);
     l = P->sc->live[F->callpc + 1 - P->sc->h] | vlocals(P->sc->p, F->callpc);
     vsnapslots(V, q, P->off, l & ~VFROM(a));
     vsnapslots(V, q, F->off - F->va, VBIT(F->va) - 1);
@@ -1298,6 +1304,7 @@ static int vlower (VC *V, int pc) {
     case OP_SETFIELD:
       vnamed(V, RD(a), tsvalue(&k[b]), vrkc(V, i)); return R->why == NULL;
     case OP_VARARG: return vvarargs(V, i);
+    case OP_CLOSE: return vclosed(V, a);
     case OP_GETVARG:
       t = RD(c);
       if (VF->va == 0 || !ISK(t) || VI(t)->ty != TY_INT) return fail(R, "v:vararg");
@@ -1354,9 +1361,9 @@ static int vlower (VC *V, int pc) {
 static int vback (VC *V, int head, int pc) {
   unsigned char *peel = &VF->peel[head - VF->sc->h];
   int res;
-  if (*peel == 1) {  /* the end of the first turn */
+  if (*peel & 1) {  /* the end of the first turn, or the way in */
     int b = newblock(V, V->st.block);
-    *peel = 2;
+    *peel = *peel == 1 ? 2 : 0;
     if (b == 0) return -1;
     vfall(V, V->st.block, b); V->st.block = (VR)b; V->st.snap = 0;
     return vopen(V, head, -1) ? head : -1;
@@ -1471,11 +1478,27 @@ static int vinstr (VC *V, int pc, int *isnew) {
       if (pc == F->sc->e) { vexit(V, pc + 1, EX_T1); V->dead = 1; }
       return pc + 1;
     }
+    case OP_TFORPREP: {  /* on with the call at the loop's end */
+      VR c = RD(a + 3), *ra = &V->st.s[F->off + a];
+      if (R->why || vtruth(V, c) != 0) return fail(R, "v:to be closed") - 1;
+      ra[3] = RD(a + 2); ra[2] = c;
+      pc += 1 + GETARG_Bx(i);
+      F->peel[pc + 2 - GETARG_Bx(F->code[pc + 1]) - H] = 3;
+      return pc;
+    }
+    case OP_TFORLOOP: {
+      int head = pc + 1 - GETARG_Bx(i);
+      if (VI(RD(a + 3))->ty == TY_NIL) return fail(R, "v:iterator") - 1;  /* (only ways
+                                                   where it is not come here) */
+      pc = vback(V, head, pc);
+      *isnew = (pc == head);
+      return pc;
+    }
     case OP_RETURN: case OP_RETURN0: case OP_RETURN1:
       if (V->f == 0) { vexit(V, pc, EX_T1); V->dead = 1; }
       else if (!vreturn(V, pc)) return -1;
       return pc + 1;
-    case OP_CALL: case OP_TAILCALL:
+    case OP_CALL: case OP_TAILCALL: case OP_TFORCALL:
       return vcall(V, pc) ? V->fr[V->f].va > 0 : -1;  /* (done: OP_VARARGPREP) */
     case OP_MMBIN: case OP_MMBINI: case OP_MMBINK: return pc + 1;
     default: return vlower(V, pc) ? pc + 1 : -1;
@@ -1513,7 +1536,7 @@ static int vbuild (VC *V) {
     if (V->dead) {
       Instruction i = F->code[pc];
       OpCode op = GET_OPCODE(i);
-      if (op == OP_FORLOOP) F->peel[pc + 1 - GETARG_Bx(i) - F->sc->h] = 0;
+      if (op == OP_FORLOOP || op == OP_TFORLOOP) F->peel[pc + 1 - GETARG_Bx(i) - F->sc->h] = 0;
       else if (op == OP_JMP && GETARG_sJ(i) < 0)
         F->peel[pc + 1 + GETARG_sJ(i) - F->sc->h] = 0;
       pc++;
@@ -2049,6 +2072,9 @@ static int vinscode (VC *V, VR r) {
           !(t = item(R, stidx(i->op == VO_UPS ? "tm_vups_%d" : "tm_vnups_%d", a))))
         return 0;
       t->rb = SLOTS(i->op == VO_UPS ? i->k : V->fr[0].sc->p->maxstacksize); break;
+    case VO_NOOPEN:
+      if (!(t = item(R, JIT_ST_tr_noclose))) return 0;
+      t->a = SLOTS(i->k); break;
     default: return fail(R, "v:operation");
   }
   if (!ok) return 0;

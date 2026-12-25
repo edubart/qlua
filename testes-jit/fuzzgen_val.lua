@@ -37,6 +37,14 @@ function C:area (x) if x > self.x then return x end return self.x * self.p + x e
 function C:set (i, x) self.x = x if i > 5 then self.y = i end return self end
 function C:both (i, x) return self:get(i), self:area(x) end
 function D:get (i) return i - self.n end
+local closing = nil
+local function up (n, i) i = i + 1 if i <= n then return i, i * 0.5 end end
+local function down (t, i) if i > 1 then return i - 1, t[i - 1] end return nil end
+local function items (t, i) i = i + 1 local v = t[i] if v then return i, v end end
+local function cond (n, i) return i < n and i + 1 or nil end
+local function tail (n, i) return up(n, i + 1) end
+local function count (n) local i = 0 return function () i = i + 1 if i <= n then return i end end end
+local function range (n) return up, n, 0, closing end
 ]] end
 -- small functions: 'i' and 'j' are integers, 'x' and 'y' floats
 local function callees (f)
@@ -200,7 +208,11 @@ local function gen (f)
     elseif depth < 3 and lines < 40 then
       nl = nl + 1; local v = "j" .. nl
       local kind = R(8); depth = depth + 1
-      if kind <= 6 then
+      if CALLS and chance(3) then
+        nl = nl + 1; local x = "j" .. nl
+        w("for " .. v .. pick{"", ", " .. x} .. " in " .. pick{"up, n, 1", "down, G, 9", "items, A, 0", "cond, 8, 0", "tail, 8, 0", "count(8)", "range(n)"} .. " do")
+        idx[#idx + 1] = v; block(6); idx[#idx] = nil; w("end")
+      elseif kind <= 6 then
         w("for " .. v .. " = " .. pick{"1, n", "2, n - 1", "1, 8", "n, 1, -1", "1, n, 2", "k + 1, 6", "8, 2, -3", "3, k", "1, #A - 2"} .. " do")
         idx[#idx + 1] = v; block(6); idx[#idx] = nil; w("end")
       else
@@ -249,7 +261,8 @@ for f = 1, 3 do
   if CALLS and chance(3) then
     w(("if turn == %d then %s end"):format(R(3, 9), pick{"CL = D; O[4] = obj(4); CL = C", "o.get = function () return 9 end",
       "C.area = function (self, x) return x end", "D.get = nil", "D.get = function () return 4 end", "C.get, C.both = nil",
-      "setmetatable(o, C)", "O[3].z = 1", "C.set = function (self) return self end", "for i = 1, #O do setmetatable(O[i], D) end"}))
+      "setmetatable(o, C)", "O[3].z = 1", "C.set = function (self) return self end", "closing = setmetatable({}, {__close = function () print('closed') end})",
+      "up = down", "up = function (n, i) if i < 3 then return i + 1, 'x' end end", "up = tail", "for i = 1, #O do setmetatable(O[i], D) end"}))
   end
   for _ = 1, R(0, 3) do
     w(("if turn == %d then %s end"):format(R(3, 9), pick{"A[4] = 1.5", "G[3] = 7", "G = flts(5)", "O[5] = {y = 3, x = 2.5}",

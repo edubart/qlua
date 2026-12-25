@@ -20,15 +20,20 @@ static int vknown (const VC *V, int pc) {
   const VFrame *F = VF, *P = &V->fr[F->parent];
   Instruction i = F->code[pc], c = P->code[F->callpc], t = P->code[F->callpc + 1];
   VR r;
-  if (GET_OPCODE(i) != OP_RETURN1 || GETARG_C(c) != 2 || GET_OPCODE(t) != OP_TEST ||
-      GETARG_A(t) != GETARG_A(c)) return 0;
+  if (GET_OPCODE(i) != OP_RETURN1) return 0;
   r = V->st.s[F->off + GETARG_A(i)];
+  if (ISITER(c)) return r < VDEAD && !(r & VLAZY) && VI(r)->ty == TY_NIL;
+  if (GETARG_C(c) != 2 || GET_OPCODE(t) != OP_TEST || GETARG_A(t) != GETARG_A(c)) return 0;
   return r < VDEAD && !(r & VLAZY) && r != 0 && ISK(r) && vtruth(V, r) >= 0;
 }
 
 /* where a way to 'pc' really goes: over tests whose result is known */
 static int vthread (VC *V, int pc) {
   const VFrame *F = VF;
+  if (pc <= F->sc->e && GET_OPCODE(F->code[pc]) == OP_TFORLOOP) {
+    VR r = V->st.s[F->off + GETARG_A(F->code[pc]) + 3];
+    return pc + (r < VDEAD && !(r & VLAZY) && VI(r)->ty == TY_NIL);
+  }
   while (pc >= F->sc->h && pc < F->sc->e && GET_OPCODE(F->code[pc]) == OP_TEST &&
          F->sc->lend[pc - F->sc->h] == 0) {
     Instruction i = F->code[pc];
@@ -108,6 +113,12 @@ static int vtop (VC *V, int to) {
   return 1;
 }
 
+/* there is nothing to be closed from register 'a' on */
+static int vclosed (VC *V, int a) {
+  WORLD(VO_NOOPEN, 0, 0, 0, VF->off + a);
+  return V->R->why == NULL;
+}
+
 /* the extra argument 'n' of an inlined function */
 static VR vextra (VC *V, lua_Integer n) {
   const VFrame *F = VF;
@@ -151,18 +162,26 @@ static int vcall (VC *V, int pc) {
   TR *R = V->R;
   VFrame *F = VF, *N = &V->fr[V->nfr];
   Instruction i = F->code[pc];
-  int a = GETARG_A(i), b = GETARG_B(i), tail = (GET_OPCODE(i) == OP_TAILCALL);
-  int k, f, off = F->off + a + 1, va = 0, n;
+  int a = VCALLEE(i), b = GETARG_B(i), tail = (GET_OPCODE(i) == OP_TAILCALL);
+  int k, f, off = F->off + a + 1, va = 0, n, mm;
   const LClosure *cl;
-  VR fn = RD(a), args[256];
+  VR fn, args[256];
+  if (ISITER(i)) {
+    VR *ra = &V->st.s[F->off + a];
+    ra[2] = RD(a); ra[1] = RD(a - 2); ra[0] = RD(a - 3);
+    b = 3;
+  }
+  fn = RD(a);
+  mm = tail ? F->mm : ISITER(i);
   if (R->why) return 0;
   if (VI(fn)->ty != TY_FN || (cl = (const LClosure *)V->ex[fn]) == NULL)
     return fail(R, "v:function");
   if (b == 0) b = V->st.open - (F->off + a);
   V->st.open = 0;
-  if (b < 1 || (tail && (V->f == 0 || GETARG_k(i)))) return fail(R, "v:tail call");
+  if (b < 1 || (tail && V->f == 0)) return fail(R, "v:tail call");
+  if (tail && GETARG_k(i) && !vclosed(V, 0)) return 0;
   n = cl->p->numparams;
-  if ((cl->p->flag & PF_VATAB) || F->depth + !tail > VMAXDEPTH) return fail(R, "v:callee");
+  if ((cl->p->flag & PF_VATAB) || (mm && isvararg(cl->p)) || F->depth + !tail > VMAXDEPTH) return fail(R, "v:callee");
   for (f = V->f; f >= 0; f = V->fr[f].parent)
     if (V->fr[f].sc->p == cl->p) return fail(R, "v:recursion");
   if (VI(fn)->op != VO_FUN)
@@ -180,7 +199,7 @@ static int vcall (VC *V, int pc) {
     N->parent = F->parent; N->callpc = F->callpc; N->depth = F->depth;
   }
   else { N->parent = V->f; N->callpc = pc; N->depth = F->depth + 1; }
-  N->tail = tail | F->tail;
+  N->mm = mm; N->tail = tail | F->tail;
   N->back = V->f; N->backpc = pc;
   if (N->depth > V->depth) V->depth = N->depth;
   k = F->off + a + b + va + cl->p->maxstacksize;  /* (what a call asks for) */
@@ -206,10 +225,11 @@ static int vreturn (VC *V, int pc) {
   OpCode op = GET_OPCODE(i);
   int n = (op == OP_RETURN0) ? 0 : (op == OP_RETURN1) ? 1 : GETARG_B(i) - 1;
   int k, f = V->f, to = F->off - F->va - 1;
-  int want = GETARG_C(V->fr[F->parent].code[F->callpc]) - 1;
+  Instruction c = V->fr[F->parent].code[F->callpc];
+  int want = GETARG_C(c) - !ISITER(c);
   if (n < 0) n = V->st.open - (F->off + GETARG_A(i));
   V->st.open = 0;
-  if (op == OP_RETURN && GETARG_k(i)) return fail(V->R, "v:return");
+  if (op == OP_RETURN && GETARG_k(i) && !vclosed(V, 0)) return 0;
   if (want < 0) {
     want = n; V->st.open = (VR)(to + n);
     if (!vtop(V, to + n)) return 0;
@@ -232,15 +252,21 @@ static int vpush (VC *V, int f) {
   if (f == 0) return 1;
   P = &V->fr[F->parent]; p = P->sc->p;
   if (!vpush(V, F->parent) || !(t = item(V->R, JIT_ST_tr_push))) return 0;
-  if (F->va) {
-    t->st = JIT_ST_tr_pushva;
-    t->baked = 1; t->bn[0].off = (uint32_t)(F->va - 1 - F->sc->p->numparams);
-  }
   t->rb = SLOTS(F->off - P->off);
   t->a = SLOTS(F->sc->p->maxstacksize);
   t->cs = (uint32_t)GETARG_C(P->code[F->callpc]) | (F->tail ? (uint32_t)CIST_TAIL : 0);
   t->pc0 = ADDR(p->code + F->callpc + 1);
   t->pc1 = ADDR(luaJ_postaddr(p, F->callpc));
+  if (F->mm) {  /* as 'luaJ_mmframe' does it */
+    t->st = JIT_ST_tr_pushmm;
+    t->baked = 1; t->bn[0].off = t->cs + 1;
+    t->cs = (uint32_t)((const char *)luaJ_pcaddr(p, F->callpc + 1) - (const char *)p->jit_entry);
+    t->pc1 = ADDR(luaJ_h_mmpost);
+  }
+  else if (F->va) {
+    t->st = JIT_ST_tr_pushva;
+    t->baked = 1; t->bn[0].off = (uint32_t)(F->va - 1 - F->sc->p->numparams);
+  }
   return 1;
 }
 
