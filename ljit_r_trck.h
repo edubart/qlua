@@ -155,6 +155,33 @@ static Val vk (const TValue *k) {
 static Val vconst (const TValue *k) {  /* (of any type) */
   return ttisnumber(k) ? vk(k) : vop('K', (Val)(uintptr_t)k << 2, 0);
 }
+/* the number that a fact LY_NUM is about */
+static Val cknum (const Layout *y) {
+  uint64_t b = (uint64_t)(uintptr_t)y->key;
+  lua_Number n; memcpy(&n, &b, 8);
+  return y->nc == TY_FLT ? vflt(n) : vint(l_castU2S(b));
+}
+/* is 'x' a constant of the region, or in such a fact?  Then its value in 'n' */
+static int isknown (TR *R, Val x, lua_Number *n) {
+  int pc, i;
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc)) {
+    Instruction c = R->code[pc];
+    OpCode op = GET_OPCODE(c);
+    const TValue *k = op == OP_LOADK ? &KT(R, pc)[GETARG_Bx(c)] :
+                      op >= OP_ADDK && op <= OP_IDIVK ? &KT(R, pc)[GETARG_C(c)] : NULL;
+    if (k != NULL ? !ttisnumber(k) : op != OP_LOADI && op != OP_LOADF) continue;
+    *n = k == NULL ? cast_num(GETARG_sBx(c)) : nvalue(k);
+    if ((vflt(*n) | 3) == (x | 3)) return 1;
+  }
+  for (i = 0; i < R->nlayout; i++) {
+    const Layout *y = &R->layout[i];
+    if (y->ty != LY_NUM || (cknum(y) | 3) != (x | 3)) continue;
+    if (y->nc != TY_FLT) *n = cast_num(l_castU2S((uintptr_t)y->key));
+    else memcpy(n, &y->key, 8);
+    return 1;
+  }
+  return 0;
+}
 /* what a stencil 'st' of 'defconst' stores (0: it is another one) */
 static Val ckconst (uint64_t k, int st) {
   lua_Number n; memcpy(&n, &k, 8);
@@ -226,6 +253,14 @@ static Val arithval (int o, Val x, Val y) {  /* (x - y is x + -y) */
   return o == '-' ? vop('+', x, VNEG(y)) : vop(o, x, y);
 }
 
+/* 'arithval', where '/' and '^' of constants are one, too (see 'divisor') */
+static Val ckarith (TR *R, int o, Val x, Val y) {
+  lua_Number a, b;
+  if ((o != '/' && o != 'p') || !isknown(R, x, &a) || !isknown(R, y, &b))
+    return arithval(o, x, y);
+  return vflt(o == '/' ? a / b : fpow(a, b));
+}
+
 /* a math builtin (of integers: any order) */
 static Val minmaxval (int m, int ty, Val x, Val y) {
   return ty == TY_INT ? (x & ~(Val)3) + (y & ~(Val)3) + ((Val)m << 32)
@@ -250,7 +285,8 @@ static Val ckdivisor (const char *nm, const uint64_t *k) {
 }
 
 /* the constant 'k' (of a divisor), or the value that was compared with it */
-#define CKSAME(K,S,k)	((S)->samepc == (K)->pc && (S)->sameas == (k) ? (S)->same : (k))
+#define CKSAME(K,S,k)  \
+  ((S)->samepc == (K)->pc && ((S)->sameas | 3) == ((k) | 3) ? (S)->same : (k))
 
 /* 'x' plus hole KO of an array's key or a sum */
 static Val ckoff (Val x, uint32_t ko) {
@@ -594,11 +630,11 @@ static void ckstep (Ck *K, const CkSt *S, const Val *B, Val *A, int j) {
       break;
     default:
       if (op >= OP_ADDK && op <= OP_IDIVK && ttisnumber(&k[c]))
-        A[a] = arithval(ar[op - OP_ADDK], B[b], vk(&k[c]));
+        A[a] = ckarith(R, ar[op - OP_ADDK], B[b], vk(&k[c]));
       else if (op >= OP_BANDK && op <= OP_BXORK)
         A[a] = arithval(ar[op - OP_ADDK], B[b], vk(&k[c]));
       else if (op >= OP_ADD && op <= OP_SHR)
-        A[a] = arithval(ar[op - OP_ADD], B[b], B[c]);
+        A[a] = ckarith(R, ar[op - OP_ADD], B[b], B[c]);
       else if (!R->inl[K->pc]) ckvirt(K, B, A);
   }
   for (s = NARR; s < R->narr; s++)  /* (another closure, or table) */
@@ -688,15 +724,15 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
     for (s = 0; s < ROOM(R); s++) {
       L[s] = vnew(-1, s);
       for (i = 0; i < R->nlayout; i++)
-        if ((R->nodes[m].facts[s] >> i & 1) && R->layout[i].ty == LY_INT)
-          L[s] = vint((lua_Integer)(uintptr_t)R->layout[i].key);
+        if ((R->nodes[m].facts[s] >> i & 1) && R->layout[i].ty == LY_NUM)
+          L[s] = cknum(&R->layout[i]);
         else if ((R->nodes[m].facts[s] >> i & 1) && R->layout[i].ty == LY_UPVAL)
           L[s] = vnew(-1, R->nr + (int)R->layout[i].nc);
     }
   for (s = 0; in && s < R->nr; s++)  /* a copy's integer, or upvalue, is its source's */
     for (i = 0; (d[s] & ST_COPY) && i < R->nlayout; i++)
       if ((R->nodes[m].facts[s] >> i & 1) &&
-          (R->layout[i].ty == LY_INT || R->layout[i].ty == LY_UPVAL))
+          (R->layout[i].ty == LY_NUM || R->layout[i].ty == LY_UPVAL))
         L[SRC(d[s])] = L[s];
   for (s = 0; s < R->nr; s++)
     if (ISVT(d[s])) {
@@ -832,9 +868,8 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
     }
    facts:
     for (i = 0; i < R->nlayout; i++)
-      if (R->layout[i].ty == LY_INT && (R->nodes[m].facts[s] >> i & 1))
-        ck(L[s] == vint((lua_Integer)(uintptr_t)R->layout[i].key),
-           "not the integer", s);
+      if (R->layout[i].ty == LY_NUM && (R->nodes[m].facts[s] >> i & 1))
+        ck(L[s] == cknum(&R->layout[i]), "not the number", s);
       else if (R->layout[i].ty == LY_INDEX && (R->nodes[m].facts[s] >> i & 1))
         ck(L[s] == ckindex(L, &R->layout[i]), "not by the index", s);
       else if ((R->nodes[m].facts[s] >> i & 1) && R->layout[i].ty == LY_UPVAL)
@@ -1616,7 +1651,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     y = CKSAME(K, S, y);
     if (*p != 'k') q = d = p;
     x = ckopnd(K, S, t, l, q);
-    RES(l, d, arithval(l == TY_FLT ? '/' :  /* (or mod) */
+    RES(l, d, ckarith(R, l == TY_FLT ? '/' :  /* (or mod) */
                       nm[4] == 'm' || nm[7] == 'b' ? '%' : 'i', x, y));
   }
   else if (IS("t2_ifdiv") || IS("t2_iop_fdiv")) {
@@ -1643,7 +1678,12 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   }
   else if (IS("t2_iop_") || IS("t2_fop_")) {
     y = ckopnd(K, S, t, l, p); x = ckopnd(K, S, t, l, q);
-    RES(l, d, arithval(opletter(nm + 7), x, y));
+    y = CKSAME(K, S, y);
+    if (op == OP_POW || op == OP_POWK) {  /* x ^ 2 ('lowpow') */
+      ck(x == y, "multiplies other values", 0);
+      RES(l, d, ckarith(R, 'p', x, vint(2)));
+    }
+    else RES(l, d, ckarith(R, opletter(nm + 7), x, y));
   }
   else if (IS("t2_imov") || IS("t2_fmov"))  /* (or a table) */
     REG(l, q) = *p == 'k' ? ckopnd(K, S, t, l, p) : REG(l, p);
@@ -1681,6 +1721,9 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   else if (IS("t2_fcall")) {  /* of F7 and F6; it leaves F7 and those below k */
     x = S->reg[RF0 + 7]; y = nm[8] != '1' ? S->reg[RF0 + 6] : 0;
     ck(vtype(S, x) == TY_FLT && (!y || vtype(S, y) == TY_FLT), "operand", 7);
+    ck(nm[8] != 'p' || ckdivisor("t2_fop_mul", &R->pool[t->kc]) == y,
+       "another divisor", 6);
+    y = CKSAME(K, S, y);
     memset(&S->reg[RF0 + atoi(p)], 0, (size_t)(8 - atoi(p)) * sizeof(Val));
     if (op == OP_CALL) {
       s = builtin(R, K->pc, 0);
@@ -1691,7 +1734,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
       s = ISMOD(op) ? '%' : 'p';
       ck((uintptr_t)(s == 'p' ? FN(fpow) : FN(luaJ_h_nummod)) == t->pc0,
          "another function", s);
-      x = arithval(s, x, y);
+      x = ckarith(R, s, x, y);
     }
     S->reg[RF0 + 7] = know(K, S, x, TY_FLT, 0);
   }

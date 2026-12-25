@@ -16,7 +16,7 @@ Speed against LuaJIT 2.1: geomeans of wall time, above 1 means faster. The three
 
 So the goal, 1.0x LuaJIT, is reached on each of the sets, though only just on the 13 other benchmarks, whose lead is within the noise. Not on every program: of the 20 sealed ones 15 are faster than with LuaJIT, two level (0.97, 1.00) and three slower (0.66, 0.87, 0.90).
 
-The sealed programs are the ones to judge by: nobody who worked on the JIT had read or run them, and they were timed once, on the final state. All print the same as stock Lua, and each is at least 1.26 times as fast as at the start. A second set of 24, which was timed again and again but never read, gives 1.36 (numeric) and 1.50 (everyday); LuaJIT does badly on one of its 12 numeric programs (a factor of 5), which alone lifts that mean by about 15%.
+The sealed programs (open since, in `bench/exam`) are the ones to judge by: nobody who worked on the JIT had read or run them, and they were timed once, on the final state. All print the same as stock Lua, and each is at least 1.26 times as fast as at the start. A second set of 24, which was timed again and again but never read, gives 1.36 (numeric) and 1.50 (everyday); LuaJIT does badly on one of its 12 numeric programs (a factor of 5), which alone lifts that mean by about 15%.
 
 Not measured again since 2026-12-23: the i9-14900K, and peak memory (then 1.4 times stock's, 1.2 times LuaJIT's). `bench/run.sh` gives the tables per program (`bench/results/`).
 

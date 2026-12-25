@@ -1172,15 +1172,14 @@ void luaJ_dumpregion (lua_State *L, const void *code, size_t size,
   fclose(f);
 }
 
-/* tier 2 gives the candidate 'r' up: its back-edge goes to the loop head,
-   its prologue to pc 0, directly from now on (see t2probes) */
-void luaJ_t2_unprobe (JitT2Ref *r) {
+/* the back-edge or prologue of the candidate 'r' goes to 'to' directly from now
+   on, not through its probe (see t2probes) */
+void luaJ_t2_relink (JitT2Ref *r, const void *to) {
   JitState *js = r->owner->js;
   JitT2Probe *pr = &r->probe;
   const JitStencil *s;
   unsigned char *lo = NULL, *hi = NULL;
   int k;
-  r->entry = NULL; r->state = T2S_OFF;
   if (!js->on || pr->code == NULL) return;
   s = &jit_stencils[pr->st];
   for (k = 0; k < 2; k++) {  /* 0: extent; 1: patch */
@@ -1196,22 +1195,29 @@ void luaJ_t2_unprobe (JitT2Ref *r) {
         if (lo == NULL || P - 1 < lo) lo = P - 1;
         if (hi == NULL || P + 8 > hi) hi = P + 8;
       }
-      else if (!jit_arch_patch(P, R->kind, (uint64_t)(uintptr_t)pr->to +
+      else if (!jit_arch_patch(P, R->kind, (uint64_t)(uintptr_t)to +
                                            (uint64_t)(int64_t)R->addend))
         lua_assert(0);  /* (it was patched once with a target as near) */
-      else if (P + 4 == (unsigned char *)pr->to && P + 4 == pr->code + pr->size)
+      else if (P + 4 == (const unsigned char *)to && P + 4 == pr->code + pr->size)
         jit_arch_nopjump(P);  /* a prologue falls into pc 0 again */
     }
     if (lo == NULL) break;
     if (k == 0 && !setprot(js, (uint32_t)(lo - js->arena),
                            (size_t)(hi - lo), JIT_OS_RW))
-      return;  /* (keeps probing) */
+      return;  /* (as it was; a dead region leaves by itself: tr_room) */
   }
-  pr->code = NULL;
   if (lo == NULL) return;
   (void)jit_arch_flush(lo, (size_t)(hi - lo));
   if (!setprot(js, (uint32_t)(lo - js->arena), (size_t)(hi - lo), JIT_OS_RX))
     js->on = 0;
+}
+
+
+/* tier 2 gives the candidate 'r' up: to the loop head or pc 0 */
+void luaJ_t2_unprobe (JitT2Ref *r) {
+  r->entry = NULL; r->state = T2S_OFF;
+  luaJ_t2_relink(r, r->probe.to);
+  r->probe.code = NULL;
 }
 
 

@@ -620,19 +620,22 @@ T2_STENCIL(name##_##k) {  \
 /* t2_fcallm_<k>: the same for '%'.  Let r = a - q*b, exactly, with an integer q.
    If 0 <= r < b, q is floor(a / b) also where a / b was rounded; if a < 0, r is
    rounded once, as in 'luai_nummod'.  (The function returns -0 for a multiple
-   of b when a is negative or -0.) */
+   of b when a is negative or -0.)  t2_fcallp: KC is 1 / b */
 #if defined(__FP_FAST_FMA)  /* (and 'floor' is an instruction) */
-#define T2_FMOD(a,b)  \
-  lua_Number r_ = __builtin_fma(-__builtin_floor((a) / (b)), b, a);  \
-  if (((r_ < (b) || JIT_MUTATED("t2.fmod.below")) &&  \
-       ((a) > 0 || JIT_MUTATED("t2.fmod.zero") ? r_ >= 0 : r_ > 0)) ||  \
-      JIT_MUTATED("t2.fmod.up")) {  \
+#define T2_FMOD(a,b,quot)  \
+  lua_Number r_ = __builtin_fma(-__builtin_floor(quot), b, a);  \
+  if (jit_likely(((r_ < (b) || JIT_MUTATED("t2.fmod.below")) && (r_ > 0 ||  \
+        (r_ == 0 && (!__builtin_signbit(a) || JIT_MUTATED("t2.fmod.zero"))))) ||  \
+      JIT_MUTATED("t2.fmod.up"))) {  \
     a = r_; T2_NEXT(); }
 #else
-#define T2_FMOD(a,b)	/* empty */
+#define T2_FMOD(a,b,quot)	/* empty */
 #endif
+#define FCALLM(name,k,quot)  \
+  FCALLK(name, k, T2_FMOD(F(7), F(6), quot), ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))
 #define FCALL(x,k)  \
-  FCALLK(t2_fcallm, k, T2_FMOD(F(7), F(6)), ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))  \
+  FCALLM(t2_fcallm, k, F(7) / F(6))  \
+  FCALLM(t2_fcallp, k, F(7) * T2_KF)  \
   FCALLK(t2_fcall1, k, , ((T2Fn1)JIT_U64(PC0))(F(7)))  \
   FCALLK(t2_fcall2, k, , ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))
 T2_FD(FCALL, x)

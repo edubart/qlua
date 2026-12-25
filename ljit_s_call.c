@@ -123,16 +123,26 @@ JIT_STENCIL(CALL__post) {
 
 
 /*
-** OP_TAILCALL.  Fast path (compiled Lua callee, no upvalues to close,
-** room on the stack): 'luaD_pretailcall' inline, then jump to the
+** OP_TAILCALL.  Fast path (compiled Lua callee, room on the stack): 'luaD_pretailcall' inline, then jump to the
 ** callee's prologue, which finds no missing parameters and checks hooks.
 ** Everything else is TAIL-called into 'luaJ_h_tailslow' (no frame here).
 */
+/* (raises nothing and leaves the stack; L->top above all variables, as there) */
+#define CLOSEUPVALS()  \
+  if (L->openupval != NULL && uplevel(L->openupval) >= base &&  \
+      !JIT_MUTATED("t1.ret.upval")) {  \
+    StkId top_ = L->top.p;  \
+    L->top.p = ci->top.p;  \
+    luaF_closeupval(L, base);  \
+    L->top.p = top_;  \
+  }
+
 #define TAILCALL_BODY(b0)  \
   StkId ra = JIT_RA;  \
   TValue *f = s2v(ra);  \
   int b = (b0) ? (int)(L->top.p - ra) : (int)JIT_U32(B);  \
-  if (JIT_CALLSOK && jit_likely(ttisLclosure(f) && JIT_U32(K) == 0)) {  \
+  if (JIT_U32(K)) { CLOSEUPVALS() }  \
+  if (JIT_CALLSOK && jit_likely(ttisLclosure(f))) {  \
     Proto *p = clLvalue(f)->p;  \
     void *entry = p->jit_entry;  \
     int nparams1 = (int)JIT_U32(C);  \
@@ -161,8 +171,7 @@ JIT_STENCIL(CALL__post) {
   if (!(b0))  \
     L->top.p = ra + b;  \
   JIT_SAVEPC();  \
-  JIT_TAILHELPER(luaJ_h_tailslow)(L, ci, base, ra, b,  \
-                       (int)JIT_U32(C) | ((int)JIT_U32(K) << 8));
+  JIT_TAILHELPER(luaJ_h_tailslow)(L, ci, base, ra, b, (int)JIT_U32(C));
 
 
 JIT_STENCIL(TAILCALL) {
@@ -216,15 +225,11 @@ TAILCALLN(v, top, top - ra, "t1.tailv.stack", func,
 ** poll, or by a __close handler: the interpreter's 'trap' would still be
 ** 0, and lvm.c's OP_RETURN* do 'luaD_poscall' (which runs the return
 ** hook) without tracing the RETURN itself, then go on in the caller
-** with the trap set.  RET_HOOKED: luaD_poscall done; continue as lvm.c's
-** label 'ret' does: leave the driver (fresh frame) or let the
-** interpreter go on in the caller (J_CONT with hooks on: trap = 1).
-** RET_WITHHOOK(n,nparams1): the hook path of the others ('n' results; never
+** with the trap set.
+** RET_WITHHOOK(n,nparams1): the hook path ('n' results; never
 ** open upvalues), TAIL-called (luaJ_h_rethook, ljit_r_call.c) so that they
 ** need no stack frame on their hot path.
 */
-#define RET_HOOKED()  \
-  JIT_TAILHELPER(luaJ_h_rethook)(L, ci, base, NULL, -1, 0)
 #define RET_WITHHOOK(n,nparams1)  \
   { JIT_SAVEPC();  \
     JIT_TAILHELPER(luaJ_h_rethook)(L, ci, base, JIT_RA, (n), (nparams1)); }
@@ -257,46 +262,47 @@ JIT_STENCIL(RETURN__simple) {
 
 
 /*
-** OP_RETURN that may have upvalues or variables to close: if there are any,
-** 'luaJ_h_return' does everything up to and including 'luaD_poscall'.
+** OP_RETURN that may have upvalues or variables to close: with variables,
+** 'luaJ_h_retclose' does the rest, TAIL-called as above.
 */
+#define NOTBC	(L->tbclist.p < base || JIT_MUTATED("t1.ret.tbc"))
+#define RETURN_CLOSE()  \
+  { JIT_SAVEPC();  \
+    JIT_TAILHELPER(luaJ_h_retclose)(L, ci, base, JIT_RA,  \
+                                    (int)JIT_U32(B) - 1, (int)JIT_U32(C)); }
+
 JIT_STENCIL(RETURN) {
-  if ((L->openupval == NULL || uplevel(L->openupval) < base ||
-       JIT_MUTATED("t1.ret.upval")) &&
-      (L->tbclist.p < base || JIT_MUTATED("t1.ret.tbc"))) {
+  if (jit_likely(NOTBC)) {
+    CLOSEUPVALS()
     RETURN_SIMPLE()
   }
-  JIT_SAVEPC();
-  luaJ_h_return(L, ci, JIT_RA, (int)JIT_U32(B) - 1, (int)JIT_U32(C),
-                (int)JIT_U32(K));
-  if (jit_unlikely(L->hookmask) &&  /* hook ran in luaD_poscall, or set */
-      !JIT_MUTATED("t1.ret.closehook"))  /* by a __close (call_tail_hook) */
-    RET_HOOKED();
-  JIT_RETURNTO(ci->callstatus, ci->previous, ci->func.p + 1);
+  RETURN_CLOSE()
 }
 
 
 /* the same with 'n' results in the usual cases: no hooks, and all of them
    wanted, whether the caller asked for 'n' or for any number (0 in
-   CIST_NRESULTS; one test for both where n + 1 is one bit) */
+   CIST_NRESULTS; one test for both where n + 1 is one bit).  'res': where they
+   go; 'before', 'rest': what comes before and the other cases */
 #define RET_ANY(n)	(((n) + 1) & (n) ? 0 : (n) + 1)
 #define RET_USUAL(n,fresh)  \
   ((ci->callstatus & (CIST_NRESULTS | fresh) & ~(l_uint32)RET_ANY(n)) ==  \
-     (RET_ANY(n) ? 0 : n + 1) && np_ == 0 &&  \
+     (RET_ANY(n) ? 0 : n + 1) &&  \
    (jit_likely(!JIT_ISNZ(L->hookmask)) || JIT_MUTATED("t1.retn.hook")))
-#define RET_MOVE(n)  \
-  { if (n > 0) setobjs2s(L, base - 1, JIT_RA);  \
-    if (n > 1) setobjs2s(L, base, JIT_RA + 1);  \
-    if (n > 2) setobjs2s(L, base + 1, JIT_RA + 2);  \
-    L->top.p = base - 1 + n;  \
-    L->ci = ci = ci->previous; }
-#define RETURNN(name,n)  \
+#define RET_MOVE(n,res)  \
+  { StkId res_ = (res);  \
+    if (n > 0) setobjs2s(L, res_, JIT_RA);  \
+    if (n > 1) setobjs2s(L, res_ + 1, JIT_RA + 1);  \
+    if (n > 2) setobjs2s(L, res_ + 2, JIT_RA + 2);  \
+    L->top.p = res_ + n;  \
+    L->ci = ci = ci->previous;  \
+    base = res_ + 1; }
+#define RETURNN(name,n,before,res,rest)  \
 JIT_STENCIL(name) {  \
-  uintptr_t np_ = (n < 2) ? 0 : JIT_U32(C);  \
-  if (n >= 2) __asm__("" : "+r"(np_));  /* (as an address it would never be 0) */  \
+  before  \
   if (jit_likely(RET_USUAL(n, CIST_FRESH))) {  \
     void *r_;  \
-    RET_MOVE(n)  \
+    RET_MOVE(n, res)  \
     r_ = ci->u.l.jitret;  \
     if (jit_likely(r_ != NULL))  \
       JIT_JUMP(r_);  /* compiled caller: right after its CALL */  \
@@ -304,12 +310,22 @@ JIT_STENCIL(name) {  \
   }  \
   __asm__("" : "+r"(base), "+r"(ci));  /* (nothing from here goes above) */  \
   if (RET_USUAL(n, 0)) {  /* called from C */  \
-    RET_MOVE(n)  \
+    RET_MOVE(n, res)  \
     JIT_EXIT(J_DONE);  \
   }  \
-  RETURN_SIMPLE() }
+  rest }
 
-RETURNN(RETURN0, 0) RETURNN(RETURN1, 1) RETURNN(RETURN__2, 2) RETURNN(RETURN__3, 3)
+RETURNN(RETURN0, 0, , base - 1, RETURN_SIMPLE())
+RETURNN(RETURN1, 1, , base - 1, RETURN_SIMPLE())
+RETURNN(RETURN__2, 2, , base - 1, RETURN_SIMPLE())
+RETURNN(RETURN__3, 3, , base - 1, RETURN_SIMPLE())
+/* one result of a function with '...' */
+RETURNN(RETURN__va1, 1, , base - 1 - (JIT_MUTATED("t1.retn.vararg") ? 0 :
+          ci->u.l.nextraargs + (int)JIT_U32(C)), RETURN_SIMPLE())
+/* where something may be left to close */
+#define RET_CLOSE1	if (jit_unlikely(!NOTBC)) RETURN_CLOSE() CLOSEUPVALS()
+RETURNN(RETURN__k0, 0, RET_CLOSE1, base - 1, RETURN_SIMPLE())
+RETURNN(RETURN__k1, 1, RET_CLOSE1, base - 1, RETURN_SIMPLE())
 
 
 /*

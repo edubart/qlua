@@ -527,7 +527,7 @@ static int lowdivfl (TR *R, int pc, Opnd *x, Opnd *y) {
   for (s = a + 1; s <= a + 2 && s < R->nr; s++)
     if (!killcopies(R, s)) return 0;
   if ((!x->isk && !opreg(R, x, x->slot, a + 1)) ||
-      (!y->isk && !opreg(R, y, y->slot, a + 1)) || !samediv(R, pc, y)) return 0;
+      (!y->isk && !opreg(R, y, y->slot, a + 1)) || !samediv(R, pc, 0, y)) return 0;
   if (!chkcall(R, pc, q, R->fns[MO_FLOOR], &w)) return 0;
   R->pc = q;
   for (s = a + 1; s <= a + 2 && s < R->nr; s++) R->cur[s] = 0;
@@ -782,11 +782,33 @@ static int leave (TR *R, int pc) {
   return R->mode != M_EMIT || jump(R, x);
 }
 
-/* a divisor known to be some integer > 0 */
-static void divisor (TR *R, int pc, Opnd *y) {
-  OpCode op = GET_OPCODE(R->code[pc]);
+/* the fact that a slot has the number 'o' > 0, or -1 */
+static int numfact (TR *R, const Opnd *o) {
+  uint64_t v = l_castS2U(o->i);
+  if (o->ty == TY_FLT) memcpy(&v, &o->n, 8);
+  if (!(o->n > 0)) return -1;
+  return layoutof(R, (uint32_t)o->ty, (const void *)(uintptr_t)v, LY_NUM);
+}
+
+/* an operand with such a fact becomes a constant */
+static void known (TR *R, Opnd *o) {
   int k;
-  if (y->isk || (op != OP_DIV && op != OP_IDIV && op != OP_MOD)) return;
-  if ((k = factof(R, y->slot, LY_INT)) < MAXFACTS)
-    opimm(y, (lua_Integer)(uintptr_t)R->layout[k].key);
+  if (o->isk || (k = factof(R, o->slot, LY_NUM)) == MAXFACTS) return;
+  opimm(o, (lua_Integer)(uintptr_t)R->layout[k].key);
+  if ((o->ty = (int)R->layout[k].nc) == TY_FLT) memcpy(&o->n, &o->i, 8);
+}
+
+/* A divisor known becomes a constant.  Is 'x / y' or 'x ^ y' one, too (2 ^ 5, of an
+   argument)?  Then that is 'x' */
+static int divisor (TR *R, int pc, Opnd *x, Opnd *y) {
+  OpCode op = GET_OPCODE(R->code[pc]);
+  Opnd b = *x;
+  int isdiv = (op == OP_DIV || op == OP_DIVK);
+  if (isdiv || op == OP_IDIV || op == OP_MOD || op == OP_POW) known(R, y);
+  if (!isdiv && op != OP_POW && op != OP_POWK) return 0;
+  known(R, &b);
+  if (!b.isk || !y->isk) return 0;
+  x->isk = 1; x->ty = TY_FLT;
+  x->n = isdiv ? b.n / y->n : fpow(b.n, y->n);
+  return 1;
 }

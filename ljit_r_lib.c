@@ -539,6 +539,7 @@ l_sinline lua_Integer endpos (lua_Integer j, lua_Integer l) {
 /* string.char (...) */
 static int f_char (lua_State *L, StkId a, int n) {
   char buf[LUAI_MAXSHORTLEN];
+  unsigned long long w = 0;  /* (few are written at once: see ljit_hash.h) */
   int i;
   if (!ok("char.n", n <= LUAI_MAXSHORTLEN)) return REFUSE;
   for (i = 0; i < n; i++) {
@@ -546,7 +547,9 @@ static int f_char (lua_State *L, StkId a, int n) {
     if (!ok("char.int", ttisinteger(o)) ||
         !ok("char.range", l_castS2U(ivalue(o)) <= UCHAR_MAX)) return REFUSE;
     buf[i] = cast_char(cast_uchar(ivalue(o)));
+    w = w >> 8 | l_castS2U(ivalue(o)) << 56;
   }
+  if (n > 0 && n <= 8) { w >>= 64 - 8 * n; memcpy(buf, &w, 8); }
   return (n == 1) ? pushresult(L, buf, 1) : pushresult(L, buf, cast_sizet(n));
 }
 
@@ -781,6 +784,17 @@ static int f_tostring (lua_State *L, StkId a, int n) {
 }
 
 
+/* results for the stencils of tostring and string.char, or NULL */
+TString *luaJ_h_numstr (lua_State *L, const TValue *o) {
+  char buf[LUA_N2SBUFFSZ];
+  return newstr(L, buf, luaJ_num2str(o, buf));
+}
+TString *luaJ_h_char (lua_State *L, lua_Integer c) {
+  char b = cast_char(cast_uchar(c));
+  return newstr(L, &b, 1);
+}
+
+
 /* 'kind': see 'luaJ_libkeep' */
 static const struct { char lib; const char *name; JitLibFn f; int kind; }
 fasts[] = {
@@ -858,11 +872,7 @@ int luaJ_libfast (lua_State *L, CallInfo *ci, StkId func, int wanted,
     return 0;
   n = f(L, func + 1, cast_int(L->top.p - func) - 1);
   if (n == REFUSE) return 0;
-  if (l_likely(n == 1 && wanted == 1)) {
-    setobjs2s(L, func, L->top.p - 1);
-    L->top.p = func + 1;
-  }
-  else luaJ_moveres(L, func, n, wanted);
+  luaJ_moveres(L, func, n, wanted);
   return 1;
 }
 

@@ -228,7 +228,7 @@ static int maxregs (int n) {
 #define W_TAB	2
 #define W_FUN	4	/* called */
 #define W_ARI	8	/* (with W_NUM) not only as the key of an array */
-#define W_DIV	16	/* as a divisor */
+#define W_DIV	16	/* as a divisor, or in a power */
 #define W_FLT	32	/* (with W_NUM) in an operation that makes it a float */
 #define WANTS(a,ty)	((a) & ((ty) == TY_TAB ? W_TAB : W_NUM))
 
@@ -299,7 +299,7 @@ typedef uint64_t Facts;
 #define LY_CLASS	9	/* (of ROOM) the metatable 'key2' leads to the function
 				   'cl' by the name 'key', of a method or a
 				   metamethod */
-#define LY_INT		10	/* the integer 'key' > 0 */
+#define LY_NUM		10	/* the number 'key' > 0, of type 'nc' */
 #define LY_CCALLS	11	/* a C function may be called from C (TFORCALL) */
 #define LY_UPS		12	/* a closure with its upvalues in the slots where the
 				   closure 'key' had them ('ups') */
@@ -540,7 +540,7 @@ typedef struct TR {
   unsigned need;                  /* of them, for the current edge */
   int sums;                       /* is there any ST_SUM? */
   int isint;                      /* ('def') the slot has an integer's tag */
-  int isdiv;                      /* the fact LY_INT of what it defines, or -1 */
+  int isdiv;                      /* the fact LY_NUM of what it defines, or -1 */
   const void *isk; uint32_t isnc;  /* 'lowgetis': its key, and the node */
   Facts selff;                    /* of what this SELF, GETTABUP or NEWTABLE
                                      gives */
@@ -750,10 +750,14 @@ static int lower (TR *R, int n) {
       Opnd *m, *o;
       int s;
       operands(R, pc, &x, &y);
-      divisor(R, pc, &y);
+      s = divisor(R, pc, &x, &y);
       if (op == OP_ADD || op == OP_SUB)
         R->isdiv = indexsum(R, pc, b, GETARG_C(i), op == OP_SUB);
       if (R->into >= 0) a = R->into;
+      if (s) {
+        if (AOUT(R, pc)[a] & W_DIV) R->isdiv = numfact(R, &x);
+        return setnum(R, a, &x) && copyinto(R, pc) && fall(R, pc + 2);
+      }
       if (R->open[pc] && R->plan[pc + 2] == P_MATH &&
           (x.isk ? x.ty : peekn(R, pc, x.slot)) == TY_INT &&
           (y.isk ? y.ty : peekn(R, pc, y.slot)) == TY_INT)
@@ -807,8 +811,7 @@ static int lower (TR *R, int n) {
       if (!(AOUT(R, pc)[a] & W_NUM))  /* (a step: 'shortloop' looks at it) */
         return GET_OPCODE(R->code[pc + 1]) == OP_FORPREP ? memop(R, pc) :
                defconst(R, pc, NULL, &x);
-      if ((AOUT(R, pc)[a] & W_DIV) && x.ty == TY_INT && x.i > 0)
-        R->isdiv = layoutof(R, 0, (const void *)(uintptr_t)x.i, LY_INT);
+      if (AOUT(R, pc)[a] & W_DIV) R->isdiv = numfact(R, &x);
       return setnum(R, a, &x) && fall(R, pc + 1);
     }
     case P_JMP: {
@@ -1650,6 +1653,49 @@ static void prepare (TR *R, int from, int to, int part) {
       R->ipair[pc] = (unsigned char)isipairs(R, pc);
 }
 
+/* the returns of the inlined function 'x' from 'from' to 'to' go to what follows
+   its call, with the results it wants */
+static void returns (TR *R, int x, int from, int to) {
+  const Ctx *X = &R->ctx[x];
+  int call = X->callpc, vp, d;
+  Instruction i = R->code[call];
+  int iter = ISITER(i), mm = (GET_OPCODE(i) != OP_CALL), a = GETARG_A(i) + 3 * iter;
+  int c = iter ? GETARG_C(i) + 1 : mm ? 2 - (ISINDEX(i) && ISMMSET(i)) : GETARG_C(i);
+  for (vp = from; vp < to; vp++) {
+    int nr;
+    Instruction o = R->code[vp];
+    OpCode op = GET_OPCODE(o);
+    if (ISBOOL(op) && !R->cold[vp]) {
+      Instruction ret = R->code[vp + 1 + (op == OP_LFALSESKIP)];
+      if ((GET_OPCODE(ret) == OP_RETURN1 ||
+           (GET_OPCODE(ret) == OP_RETURN && GETARG_B(ret) == 2)) &&
+          GETARG_A(ret) == GETARG_A(o) &&
+          (d = knowntest(R, call, op == OP_LOADTRUE)) != 0) {
+        R->retto[vp] = d;
+        if (ISCMP(i)) R->code[vp] = CREATE_sJ(OP_JMP, OFFSET_sJ, 0);
+        else SETARG_A(R->code[vp], a);
+      }
+    }
+    if (ISCMP(i)) continue;  /* (it must return true or false) */
+    if (op == OP_RETURN0) nr = 0;
+    else if (op == OP_RETURN1) nr = 1;
+    else if (op == OP_RETURN && (GETARG_C(o) == 0 || X->va) &&  /* ('k': nothing to close) */
+             GETARG_B(o) != 0) nr = GETARG_B(o) - 1;
+    else continue;
+    R->retto[vp] = call + 1 + (X->skip || (iter && nr == 0));  /* (the loop's end) */
+    if (c == 1) R->code[vp] = CREATE_sJ(OP_JMP, OFFSET_sJ, 0);
+    else if (nr == 0 || (R->open[call] && nr > 1)) {
+      R->code[vp] = CREATE_ABCk(OP_LOADNIL, a, 0, 0, 0);
+      if (!R->cold[vp] && (d = knowntest(R, call, 0)) != 0) R->retto[vp] = d;
+    }
+    else R->code[vp] = CREATE_ABCk(OP_MOVE, a, GETARG_A(o),
+                                   nr < c - 1 ? nr : c - 1, 0);
+  }
+  if (X->pcall && (d = oktest(R, call)) != 0)
+    for (vp = from; vp < to; vp++)
+      if (R->retto[vp] == call + 1) R->retto[vp] = d;
+}
+
 /* the code of 'q', called at 'pc' (by an '__index': 'mmnode' is where the
    metatable has it, else 0): its R[0] is slot 'off'.  'cl': a closure of 'q',
    or NULL.  'part': only the ways to a return that have no effect (as in a
@@ -1660,11 +1706,11 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
                      uint32_t mmnode, int part) {
   int lim = off - 1, m = R->ctxof[pc], tail = (GET_OPCODE(R->code[pc]) == OP_TAILCALL);
   int call = tail ? R->ctx[m].callpc : pc;  /* where it returns to */
-  int iter = ISITER(R->code[call]), a = GETARG_A(R->code[call]) + 3 * iter, c, k, x, d;
+  int iter = ISITER(R->code[call]), k, x, d;
   int self = 0, level;
   const Undo u = {R->vn, R->nctx, R->nr, R->nv};
   OpCode cop = GET_OPCODE(R->code[call]);
-  int cmp = ISCMP(R->code[call]), mm = (cop != OP_CALL), nret = 0, hasloop = 0;
+  int mm = (cop != OP_CALL), nret = 0, hasloop = 0;
   int here = R->fnhere;
   int skip = (cop >= OP_ADDI && cop <= OP_SHR);
   int index = ISINDEX(R->code[call]);  /* ('__newindex' too) */
@@ -1678,7 +1724,6 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   R->fnhere = R->cmhere = R->pchere = 0;
   off += va; top = off + q->maxstacksize + va;  /* ('...' may go beyond) */
   if (set && top < off + 3) top = off + 3;  /* (the arguments) */
-  c = iter ? GETARG_C(R->code[call]) + 1 : mm ? 2 - set : GETARG_C(R->code[call]);
   if (R->nctx + part >= TR_MAXCTX || R->vn + q->sizecode + 5 > R->maxvn) {
     R->full = 1;
     return 0;
@@ -1755,40 +1800,7 @@ static int inlinefn (TR *R, int pc, int depth, Proto *q, LClosure *cl, int off,
   }
   if (R->nr < top) R->nr = top;  /* (first: a slot from there on would be an upvalue) */
   prepare(R, X->start, X->start + q->sizecode, part);
-  /* returns */
-  for (k = 0; k < q->sizecode; k++) {
-    int vp = X->start + k, nr;
-    Instruction o = R->code[vp];
-    OpCode op = GET_OPCODE(o);
-    if (ISBOOL(op) && !R->cold[vp]) {
-      Instruction ret = R->code[vp + 1 + (op == OP_LFALSESKIP)];
-      if ((GET_OPCODE(ret) == OP_RETURN1 ||
-           (GET_OPCODE(ret) == OP_RETURN && GETARG_B(ret) == 2)) &&
-          GETARG_A(ret) == GETARG_A(o) &&
-          (d = knowntest(R, call, op == OP_LOADTRUE)) != 0) {
-        R->retto[vp] = d;
-        if (cmp) R->code[vp] = CREATE_sJ(OP_JMP, OFFSET_sJ, 0);
-        else SETARG_A(R->code[vp], a);
-      }
-    }
-    if (cmp) continue;  /* (it must return true or false) */
-    if (op == OP_RETURN0) nr = 0;
-    else if (op == OP_RETURN1) nr = 1;
-    else if (op == OP_RETURN && (GETARG_C(o) == 0 || va) &&  /* ('k': nothing to close) */
-             GETARG_B(o) != 0) nr = GETARG_B(o) - 1;
-    else continue;
-    R->retto[vp] = call + 1 + (skip || (iter && nr == 0));  /* (the loop's end) */
-    if (c == 1) R->code[vp] = CREATE_sJ(OP_JMP, OFFSET_sJ, 0);
-    else if (nr == 0 || (R->open[call] && nr > 1)) {
-      R->code[vp] = CREATE_ABCk(OP_LOADNIL, a, 0, 0, 0);
-      if (!R->cold[vp] && (d = knowntest(R, call, 0)) != 0) R->retto[vp] = d;
-    }
-    else R->code[vp] = CREATE_ABCk(OP_MOVE, a, GETARG_A(o),
-                                   nr < c - 1 ? nr : c - 1, 0);
-  }
-  if (X->pcall && (d = oktest(R, call)) != 0)
-    for (k = 0; k < q->sizecode; k++)
-      if (R->retto[X->start + k] == call + 1) R->retto[X->start + k] = d;
+  returns(R, x, X->start, X->start + q->sizecode);
   R->inl[pc] = (short)x;
   for (k = 0; k < q->sizecode; k++) {
     OpCode op = GET_OPCODE(q->code[k]);
@@ -2002,9 +2014,11 @@ static void trycall (TR *R, int pc, int depth) {
     SETARG_C(R->code[pc], 2);
     SETARG_B(R->code[pc + 1], GETARG_A(i) - GETARG_A(next) + 1);
     R->open[pc] = 1;
-    if (!inlinefns(R, pc, depth)) {
-      R->code[pc] = i; R->code[pc + 1] = next; R->open[pc] = 0;
+    if (inlinefns(R, pc, depth)) {
+      closeopen(R, pc + 1);  /* (it may be a builtin's: 'return sqrt(o:f())') */
+      if (GET_OPCODE(next) == OP_TAILCALL && R->ctxof[pc]) returns(R, R->ctxof[pc], pc + 2, pc + 3);
     }
+    else { R->code[pc] = i; R->code[pc + 1] = next; R->open[pc] = 0; }
   }
   else if (GETARG_C(i) != 0 && GETARG_C(i) <= MAXWANTED + 1)
     inlinefns(R, pc, depth);
@@ -2446,7 +2460,7 @@ again:
     luaJ_t2_stats(G(L)->jit)->ncompiled++;
     luaJ_t2_stats(G(L)->jit)->ninlcomp += (R->nctx > 1);
     to = R->xn > 0 ? code + R->items[R->xitem].off : R->at < 0 && g ? NULL : code;
-    if (first) r->entry = code;
+    if (first) { r->entry = code; luaJ_t2_relink(r, code); }
   }
   while (R->mem != NULL) {
     TRChunk *c = R->mem;
