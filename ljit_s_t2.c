@@ -309,10 +309,12 @@ T2_STENCIL(fmax_7_##s) { SETMAX(F(7), F(s)); T2_NEXT(); }
 T2_FD(FMINMAX_S, x)
 T2_STENCIL(fmin_7_m) { SETMIN(F(7), fltvalue(JIT_vRA)); T2_NEXT(); }
 T2_STENCIL(fmax_7_m) { SETMAX(F(7), fltvalue(JIT_vRA)); T2_NEXT(); }
+T2_STENCIL(fmin_7_k) { SETMIN(F(7), T2_KF); T2_NEXT(); }
+T2_STENCIL(fmax_7_k) { SETMAX(F(7), T2_KF); T2_NEXT(); }
 #define IMINMAX_DS(d,s)  \
 T2_STENCIL(imin_##d##_##s) { SETMIN(I(d), I(s)); T2_NEXT(); }  \
 T2_STENCIL(imax_##d##_##s) { SETMAX(I(d), I(s)); T2_NEXT(); }
-#define IMINMAX_D(x,d)  T2_IR(IMINMAX_DS, d)  \
+#define IMINMAX_D(x,d)  T2_IS(IMINMAX_DS, d)  \
 T2_STENCIL(imin_##d##_m) { SETMIN(I(d), ivalue(JIT_vRA)); T2_NEXT(); }  \
 T2_STENCIL(imax_##d##_m) { SETMAX(I(d), ivalue(JIT_vRA)); T2_NEXT(); }
 T2_ID(IMINMAX_D, x)
@@ -640,6 +642,20 @@ T2_STENCIL(name##_##k) {  \
   FCALLK(t2_fcall2, k, , ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))
 T2_FD(FCALL, x)
 FCALLK(t2_fcall1, 7, , ((T2Fn1)JIT_U64(PC0))(F(7)))
+/* t2_vcall2_5_<k>, t2_vcallm_5_<k>, t2_vcallp_5_<k>: as t2_fcall2, m and p, but the
+   second argument is in I5, as bits, so that no float register has to be free;
+   t2_vbits_5_<s> puts it there */
+#define VARG2  \
+  lua_Integer b_ = I(5); lua_Number y; __builtin_memcpy(&y, &b_, sizeof(y));
+#define VCALL(x,k)  \
+  FCALLK(t2_vcall2_5, k, VARG2, ((T2Fn2)JIT_U64(PC0))(F(7), y))  \
+  FCALLK(t2_vcallm_5, k, VARG2 T2_FMOD(F(7), y, F(7) / y),  \
+         ((T2Fn2)JIT_U64(PC0))(F(7), y))  \
+  FCALLK(t2_vcallp_5, k, VARG2 T2_FMOD(F(7), y, F(7) * T2_KF),  \
+         ((T2Fn2)JIT_U64(PC0))(F(7), y))  \
+T2_STENCIL(t2_vbits_5_##k) {  \
+  lua_Integer b_; __builtin_memcpy(&b_, &F(k), sizeof(b_)); I(5) = b_; T2_NEXT(); }
+T2_FD(VCALL, x) VCALL(x, 7)
 /* OP_CLOSE of slot RA with nothing to close */
 T2_STENCIL(tr_noclose) {
   StkId ra = JIT_RA;

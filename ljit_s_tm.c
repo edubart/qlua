@@ -1101,6 +1101,16 @@ JIT_STENCIL(vtag_##nm##_##t) {  \
   JIT_NEXT(); }
 #define V_NT(t,n)  \
   T2_FD(VF_D,n,t) VF_D(n,t,7) T2_ID(VI_D,n,t) VTAG(n, VOFS(n, 1), t)
+/* a table of 2^B nodes; that at offset SC has the short string PC0 as its key */
+#define VKEY(t)  \
+JIT_STENCIL(vkey_##t) {  \
+  const Table *h = PH(t);  \
+  const Node *n = (const Node *)(const void *)((const char *)h->node + JIT_DISP(SC));  \
+  T2_X0IF(!JIT_EQ8(h->lsizenode, B), "t2.val.nodes")  \
+  T2_X0IF(!keyisshrstr(n) || (uint64_t)(uintptr_t)keyval(n).gc != JIT_U64(PC0),  \
+          "t2.val.key")  \
+  JIT_NEXT(); }
+EACHI(VKEY)
 /* the index (register n plus SC, or SC) is one of the array part of the table */
 #define VBND(nm,u,t)  \
 JIT_STENCIL(vbnd_##nm##_##t) {  \
