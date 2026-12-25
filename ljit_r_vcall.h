@@ -86,7 +86,7 @@ static VR vmethod (VC *V, VR t, const TString *key) {
   r = vkint(V, (lua_Integer)(uintptr_t)h->metatable);
   PURE(VO_IS, TY_INT, WORLD(VO_PTR, TY_INT, t, 0, (int)offsetof(Table, metatable)), r, 0);
   V->floor = V->at;
-  vemit(V, VO_LEADS, 0, r, vkint(V, (lua_Integer)(uintptr_t)key), f, 0, VK_WORLD);
+  vemit(V, VO_LEADS, 0, r, vkint(V, (lua_Integer)(uintptr_t)key), f, 0, VK_FIELD(key));  /* (such a store may change it) */
   V->floor = V->at;
   r = PURE(VO_FUN, TY_FN, f, 0, 0);
   V->floor = 0;
@@ -189,7 +189,7 @@ static int vdirect (VC *V, int pc, const Proto **q) {
 
 /* the slots of the frame from 'to' on begin to be used */
 static int vtop (VC *V, int to) {
-  if (to > VNAMES - 4) return fail(V->R, "v:frames");
+  if (to > VFLD - 4) return fail(V->R, "v:frames");
   if (to > V->top) V->top = to;
   return 1;
 }
@@ -472,7 +472,8 @@ static int vpush (VC *V, int f) {
    frames and for values in memory */
 static int vroom (VC *V, int depth, int sn) {
   TR *R = V->R;
-  int more = V->nspill + V->nargs, size = V->top + more + 4;  /* (it pushes 4 values) */
+  int more = V->nspill + V->nargs + V->maxob, size = V->top + more + 4;  /* (it pushes
+                                                                          4 values) */
   Ref room;
   Item *t;
   if (size < V->room) size = V->room;

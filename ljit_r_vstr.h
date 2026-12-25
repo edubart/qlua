@@ -201,6 +201,7 @@ static VR vlibval (VC *V, int k, const VR *arg, int n) {
   int ty = f->res == 'i' ? TY_INT : TY_FLT, j;
   int flt = f->args[0] == 'n';
   VR x = arg[0];
+  if (f->how == 'b' && n == 1) return x;
   switch (f->how) {
     case '=': return x;
     case 'L': return vstrlen(V, x);
@@ -233,7 +234,7 @@ static VR vlibval (VC *V, int k, const VR *arg, int n) {
     case 'T':
       return vname(V, novariant(VI(x)->ty == TY_BOOL ? LUA_VFALSE :
                                 VI(x)->ty == TY_NIL ? LUA_VNIL :
-                                ISNUM(x) ? LUA_VNUMFLT : vtags[VI(x)->ty]));
+                                ISNUM(x) ? LUA_VNUMFLT : VISOBJ(x) ? ctb(LUA_VTABLE) : vtags[VI(x)->ty]));
     case 'M':
       x = vonlyflt(V, x);
       return ISNUM(x) ? vname(V, VI(x)->ty == TY_INT ? NM_INTEGER : NM_FLOAT)

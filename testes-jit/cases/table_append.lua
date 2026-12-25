@@ -180,6 +180,7 @@ do
     local ok = true
     for n = 1, 40 do
       collectgarbage(); collectgarbage("stop")
+      ref(mk(n))  -- (makes the CallInfos that a collection frees)
       local m0 = collectgarbage("count")
       local t = mk(n)
       for _ = 1, n do put(t) end
