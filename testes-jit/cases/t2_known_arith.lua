@@ -98,3 +98,14 @@ local function turns (n)
   return s
 end
 print(turns(500))
+
+-- a quotient of constants that are not > 0, for math.floor
+local floor = math.floor
+local function quot (q) return floor(q / 1023) + floor(q / 8) end
+local function quots (n)
+  local s = 0
+  for i = 1, n do s = s + quot(-1) + quot(0) + quot(5000) + quot(-2.5) end
+  return s
+end
+for r = 1, 30 do quots(20) end
+print(quots(20))

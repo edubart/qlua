@@ -17,8 +17,8 @@ return function (n, g, box)
   end
   return z
 end]]
-local head = [[
-return function (n, g, box, ...)  -- (its only region is the loop)
+local head = [[  -- (a chunk: its only region is the loop)
+  local n, g, box = ...
   local z, x, i = 0, 1, 1
   repeat
     local y = x * 3 + x * 5 - x
@@ -26,8 +26,7 @@ return function (n, g, box, ...)  -- (its only region is the loop)
     i = i + 1
     x = g(i)
   until i > n
-  return z
-end]]
+  return z]]
 local function mk (k)
   return load("return function (x) return x * 2 + " .. k .. " end")()
 end
@@ -42,7 +41,8 @@ local M = 200
 for _, src in ipairs{mid, head} do
   local wrong = 0
   for r = 1, 3 do
-    local F, box, co, keep = load(src)(), {f = mk(1)}, {}, {}
+    local F, box, co, keep = load(src), {f = mk(1)}, {}, {}
+    if src == mid then F = F() end
     for k = 1, 80 do F(5, big, box) end
     for k = 1, 160 do F(k % 2 == 0 and 7 or 5, small, box) end
     for k = 1, M do

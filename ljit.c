@@ -536,18 +536,30 @@ static int probeof (Comp *C, const Item *it) {
 }
 
 
+/* is 'it' what goes to the code of the function, which may be a tier-2
+   candidate as a whole: the prologue, or OP_VARARGPREP? */
+static int isprologue (Comp *C, const Item *it) {
+  return isvararg(C->J.p) ? it->role == I_MAIN && it->pc == 0
+                          : it->role == I_ENTRY;
+}
+
+
 /* reference of code hole 'h' of item 'it' as (kind, pc) */
 static int coderef (Comp *C, const Item *it, int h, int *rpc) {
   const Proto *p = C->J.p;
   int pc = it->pc, n = p->sizecode;
   int kind = R_PC, t;
-  if (it->role == I_ENTRY && C->probe != NULL && C->probe[n - 1] >= 0) {
-    *rpc = n - 1;  /* the whole function is a tier-2 candidate */
+  if (h == JIT_HOLE_CONT && isprologue(C, it) && C->probe != NULL &&
+      C->probe[n - 1] >= 0) {
+    *rpc = n - 1;
     return R_PROBE;
   }
-  if (it->role == I_ENTRY ||  /* prologue: falls into pc 0 */
-      (it->st == JIT_ST_t2_probe && pc == n - 1)) {
+  if (it->role == I_ENTRY) {  /* prologue: falls into pc 0 */
     *rpc = 0;
+    return R_PC;
+  }
+  if (it->st == JIT_ST_t2_probe && pc == n - 1) {
+    *rpc = isvararg(p) != 0;
     return R_PC;
   }
   if (it->role == I_XCSTUB) {  /* exit__cont with hooks: the code of pc */
@@ -843,7 +855,7 @@ static void t2probed (Comp *C, JitProto *jp) {
     const Item *item = &C->items[it];
     int pc, t, kind;
     JitT2Probe *pr;
-    if (item->role != I_ENTRY) pc = probeof(C, item);
+    if (!isprologue(C, item)) pc = probeof(C, item);
     else pc = C->probe[C->J.sizecode - 1] >= 0 ? C->J.sizecode - 1 : -1;
     if (pc < 0) continue;
     pr = &luaJ_t2_ref(C->J.t2, pc)->probe;
@@ -853,7 +865,7 @@ static void t2probed (Comp *C, JitProto *jp) {
     pr->cold = jp->code + item->coff - jit_stencils[item->st].size;
     pr->size = item->size;
     pr->st = item->st;
-    pr->hole = (item->role == I_ENTRY) ? JIT_HOLE_CONT : JIT_HOLE_TARGET;
+    pr->hole = isprologue(C, item) ? JIT_HOLE_CONT : JIT_HOLE_TARGET;
   }
 }
 
@@ -999,7 +1011,8 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   jp->start = jp->pcmap[0];
   if (C.probe != NULL) {
     t2probed(&C, jp);
-    if (C.probe[n - 1] >= 0) jp->start = C.items[C.probe[n - 1]].off;
+    if (C.probe[n - 1] >= 0 && !isvararg(p))
+      jp->start = C.items[C.probe[n - 1]].off;
   }
   if (js->dump) dumpcode(&C, jp, coldend);
   p->jit = jp;

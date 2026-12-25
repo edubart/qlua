@@ -86,13 +86,11 @@ local names = {}
 for k in pairs(calls) do names[#names + 1] = k end
 table.sort(names)
 for _, k in ipairs(names) do
-  local f = assert(load(([[
-    local trig = ...
-    return function (x, ...)
-      do local a, b, c, d, e, f, g = "S1", "S2", "S3", "S4", "S5", "S6", "S7" end
-      local t = %s
-      local s = trig.x
-      return s
-    end]]):format(calls[k])))(trig)
-  case("deadslots." .. k, function () return f("hello", 1, 2) end)
+  local f = assert(load(([[  -- (a chunk: tier 2 does not take it as a whole)
+    local trig, x = ...
+    do local a, b, c, d, e, f, g = "S1", "S2", "S3", "S4", "S5", "S6", "S7" end
+    local t = %s
+    local s = trig.x
+    return s]]):format(calls[k])))
+  case("deadslots." .. k, function () return f(trig, "hello", 1, 2) end)
 end
