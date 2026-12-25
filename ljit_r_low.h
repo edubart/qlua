@@ -312,6 +312,7 @@ static int isarg (TR *R, int pc) {
 /* a register-preserving copy of tier 1's code, or the bridge.  (An upvalue
    that is a slot of the running frame may be out of date: the bridge) */
 static int nokept (TR *R);
+static void setback (TR *R, Ref w, int any);
 static int memop (TR *R, int pc) {
   Instruction i = R->code[pc];
   OpCode op = GET_OPCODE(i);
@@ -362,7 +363,9 @@ static int memop (TR *R, int pc) {
   if (!killslots(R, lo, hi)) return 0;
   if (op == OP_SETUPVAL && !killcopies(R, R->nr)) return 0;
   if (R->mode == M_EMIT) {
+    R->alone = (op == OP_SETTABLE);
     w = leaveset(R, pc, 0);
+    R->alone = 0;
     if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK)) &&
         R->alias && !luaJ_mutated("t2.tabup.ok") &&
         !exititem(R, upvitem(R, JIT_ST_tr_upok, v), w)) return 0;
@@ -376,6 +379,7 @@ static int memop (TR *R, int pc) {
     if (st == JIT_ST_tm_CALL__lib || tmsome(R, pc) || op == OP_CONCAT)
       R->items[it].x1 = newexit(R, EX_GUARD, pc, pc, a, FB_RUNS);
     bakemem(R, it, pc);
+    if (op == OP_SETTABLE) setback(R, w, 1);
   }
   if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK))) R->cur[v] = ST_OK;
   for (s = lo; s < hi && s < R->nr; s++) R->cur[s] = 0;
@@ -1646,6 +1650,17 @@ static int keepsarr (TR *R) {
   return n && !luaJ_mutated("t2.grow.arr");
 }
 
+/* the exit 'w' of a store: the region goes on after it when C has done it.  'any':
+   with any new key, else only with the one after a full array.  (The places of
+   fields that it knows stay: an integer moves none, and 'memop' has forgotten them) */
+static void setback (TR *R, Ref w, int any) {
+  Exit *x;
+  if (w.kind != K_EXIT || w.v < 0) return;
+  x = &R->exits[w.v];
+  x->back = keepsarr(R) ? -1 : R->nitems;
+  x->any = any && x->fb != FB_RUNS;
+}
+
 static int lowset (TR *R, int pc) {
   Instruction i = R->code[pc];
   int a = GETARG_A(i), isk = GET_OPCODE(i) == OP_SETI, c = GETARG_C(i);
@@ -1718,8 +1733,8 @@ static int lowset (TR *R, int pc) {
                        !ttisnumber(&KT(R, pc)[c]) ? 'b' : 'k', ks);
     if ((it = t1item(R, it, pc, w)) < 0) return 0;
     setkey(R, it, &b, el);
-    if (w.kind == K_EXIT && w.v >= 0)
-      R->exits[w.v].back = keepsarr(R) ? -1 : R->nitems;
+    setback(R, w, !isk && !fk &&
+                  (item == MAXFACTS || !isval || luaJ_mutated("t2.new.item")));
     if (vk && knum && t >= 0) {
       R->items[it].baked = 1; R->items[it].bn[0].off = rawtt(&KT(R, pc)[c]);
       memcpy(&R->items[it].pc0, &KT(R, pc)[c].value_, sizeof(uint64_t));

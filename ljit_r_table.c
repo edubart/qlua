@@ -174,45 +174,6 @@ int luaJ_growitem (lua_State *L, Table *t, lua_Unsigned u) {
   return (u == t->asize && (isdummy(t) || hashfull(t))) ? 0 : -1;
 }
 
-/* is there a free node?  (As 'getfreepos', ltable.c) */
-static int hasfree (const Table *t) {
-  Node *n = t->lsizenode >= 3 ? LASTFREE(t->node) : t->node + sizenode(t);
-  if (isdummy(t)) return 0;
-  while (n > t->node)
-    if (keyisnil(--n)) {
-      if (t->lsizenode >= 3) LASTFREE(t->node) = n + 1;
-      return 1;
-    }
-  return 0;
-}
-
-/*
-** t[key] = v for a region that goes on after it; or 0, with nothing done: tier 1
-** does it.  Nothing here calls a function, collects or raises an error, and no
-** key moves but integers: regions know places of names and objects.
-*/
-int luaJ_setitem (lua_State *L, Table *t, lua_Integer key, const TValue *v) {
-  TValue o;
-  lua_Unsigned u = l_castS2U(key) - 1u;
-  int in = u < t->asize;
-  if (tagisempty(luaH_getint(t, key, &o))) {
-    if (!(t->metatable == NULL || (t->metatable->flags & (1u << TM_NEWINDEX)) ||
-          luaJ_mutated("t2.val.setmt"))) return 0;
-    if (ttisnil(v)) return 1;
-    if (!in) {
-      const Node *n = gnode(t, l_castS2U(key) % ((sizenode(t) - 1u) | 1u));  /* 'hashint' */
-      val_(&o).gc = obj2gco(t); settt_(&o, ctb(LUA_VTABLE));
-      if (u == t->asize && luaJ_append(L, &o, key, v, 1)) return 1;
-      if (!hasfree(t) || (!keyisnil(n) && !keyisinteger(n) &&
-                          !luaJ_mutated("t2.val.setmove"))) return 0;
-    }
-  }
-  if (in) obj2arr(t, u, v);
-  else luaH_setint(L, t, key, (TValue *)(uintptr_t)v);
-  luaC_barrierback(L, obj2gco(t), v);
-  return 1;
-}
-
 
 /* a node for the short string 'k', which is not there, among 'mask' + 1 nodes of
    which those from 'top' on are taken.  As 'insertkey' (ltable.c) */
@@ -592,6 +553,89 @@ static void revive (lua_State *L, Table *t, const TValue *key) {
   if (hres == HOK) luaV_finishfastset(L, o, rc);  \
   else finishset(o, key, rc)
 
+
+/* is there a free node?  (As 'getfreepos', ltable.c) */
+static int hasfree (const Table *t) {
+  Node *n = t->lsizenode >= 3 ? LASTFREE(t->node) : t->node + sizenode(t);
+  if (isdummy(t)) return 0;
+  while (n > t->node)
+    if (keyisnil(--n)) {
+      if (t->lsizenode >= 3) LASTFREE(t->node) = n + 1;
+      return 1;
+    }
+  return 0;
+}
+
+/*
+** t[key] = v for a region that did not find the key and goes on after this; or 0,
+** with nothing done: tier 1 does it.  Nothing here calls a function, collects or
+** raises an error, no array gets smaller, and an integer takes the
+** node of no name or object, also not that of a dead one, which the region may still read: a new
+** key goes into a free node, or where 'newfield' puts it.
+*/
+int luaJ_newitem (lua_State *L, Table *t, const TValue *key, const TValue *v) {
+  int hres, name = ttisshrstring(key), small = (t->lsizenode <= 2), room = 0;
+  if (ttisnil(key) || ttisfloat(key) ||
+      isextstr(key) ||  /* ('luaH_finishset' would use the stack above 'top') */
+      !(t->metatable == NULL || (t->metatable->flags & (1u << TM_NEWINDEX)) ||
+        luaJ_mutated("t2.new.mt"))) return 0;
+  if (ttisnil(v)) {  /* no new key */
+    TValue o;
+    return tagisempty(luaH_get(t, key, &o));
+  }
+  if (name || ttisinteger(key)) {  /* its node ('mainpositionTV') may be free */
+    const Node *mp = gnode(t, name ? lmod(tsvalue(key)->hash, sizenode(t)) :
+                           l_castS2U(ivalue(key)) % ((sizenode(t) - 1u) | 1u));
+    if (!name && !keyisnil(mp) && !keyisinteger(mp) &&
+        !luaJ_mutated("t2.new.move")) return 0;
+    room = isempty(gval(mp)) && !isdummy(t);
+  }
+  if (name && t->lsizenode >= JIT_HINTSIZE) {
+    JitHint *h = (JitHint *)(void *)G(L)->jit;
+    h->node = t->node; h->mask = sizenode(t) - 1u;
+  }
+  room = room || hasfree(t);
+  if (name && (small || !room)) {
+    if (G(L)->GCdebt <= (l_mem)NODEBYTES(t->lsizenode + 1) &&
+        !luaJ_mutated("t2.new.gc")) return 0;
+    if (newfield(L, t, key, v)) return 1;
+  }
+  if (!room && !luaJ_mutated("t2.new.free")) return 0;
+  hres = luaH_pset(t, key, cast(TValue *, v));
+  if (hres != HOK) {
+    luaH_finishset(L, t, key, cast(TValue *, v), hres);
+    invalidateTMcache(t);
+  }
+  luaC_barrierback(L, obj2gco(t), v);
+  return 1;
+}
+
+
+/*
+** t[key] = v for a region that goes on after it; or 0, with nothing done: tier 1
+** does it.  As 'luaJ_newitem', but the key may have a value
+*/
+int luaJ_setitem (lua_State *L, Table *t, lua_Integer key, const TValue *v) {
+  TValue o;
+  lua_Unsigned u = l_castS2U(key) - 1u;
+  int in = u < t->asize;
+  if (tagisempty(luaH_getint(t, key, &o))) {
+    if (!(t->metatable == NULL || (t->metatable->flags & (1u << TM_NEWINDEX)) ||
+          luaJ_mutated("t2.val.setmt"))) return 0;
+    if (ttisnil(v)) return 1;
+    if (!in) {
+      TValue k;
+      val_(&o).gc = obj2gco(t); settt_(&o, ctb(LUA_VTABLE));
+      if (u == t->asize && luaJ_append(L, &o, key, v, 1)) return 1;
+      setivalue(&k, key);
+      return luaJ_newitem(L, t, &k, v);
+    }
+  }
+  if (in) obj2arr(t, u, v);
+  else luaH_setint(L, t, key, (TValue *)(uintptr_t)v);
+  luaC_barrierback(L, obj2gco(t), v);
+  return 1;
+}
 
 /*
 ** Slow path of every table get/set stencil (GETTABUP, GETTABLE, GETI,

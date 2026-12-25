@@ -152,6 +152,27 @@ static void vsetmeta (VC *V, VR t, VR m, int now) {
   else vwrite(V, VO_STORE, TY_TAB, t, 0, m, 0, at, VK_WORLD);
 }
 
+/* the template for a table with the keys of object 'o', which are at the places that the
+   stock functions would give them in 'd'.  Most tables of that constructor get those of
+   its 'more', and the same layout is worth more than room, if 'next' cannot tell */
+static const JitTpl *vlatetpl (VC *V, const VOb *o, const JitTpl *d) {
+  const JitTpl *m = o->tpl->more;
+  int j, l, item;
+  uint32_t at[VMAXKEYS], to[VMAXKEYS];
+  if (m == NULL) return d;
+  for (j = 0; j < o->n; j++) {
+    at[j] = 0;
+    if (o->key[j] == NULL || o->key[j] == VMT || V->st.s[o->name[j]] == 0 ||
+        VI(V->st.s[o->name[j]])->ty == TY_NIL) continue;
+    at[j] = BARE(vobplace(o, d, j, &item)); to[j] = BARE(vobplace(o, m, j, &item));
+    if (to[j] == 0) return d;
+    for (l = 0; l < j; l++)
+      if (at[l] && (at[l] < at[j]) != (to[l] < to[j]))
+        return d;  /* (`fuzzgen_late.lua 10 order` shows it) */
+  }
+  return m;
+}
+
 /* a table for object 'r', for all names in the current state */
 static VR vreal (VC *V, VR r) {
   int k = VI(r)->k, j, s, item, ev = 0;
@@ -170,7 +191,7 @@ static VR vreal (VC *V, VR r) {
     }
     if (VISOBJ(x)) vreal(V, x);
   }
-  if (V->R->why || (e = vexample(V, d)) == NULL) return 1;
+  if (V->R->why || (e = vexample(V, d = vlatetpl(V, o, d))) == NULL) return 1;
   x = vsnapnow(V);
   t = append(V, VO_NEW, TY_TAB, 0, 0, 0, k, V->st.block);
   VI(t)->d = x;
@@ -271,9 +292,13 @@ static int vobset (VC *V, VR r, const TString *key, lua_Integer i, VR v) {
     /* 'vreal' gives such keys their places in the order of their numbers */
     VDECIDED(v);
     if (VI(v)->ty == TY_NIL) return V->st.s[o->name[j]] == 0;
-    if (V->st.s[o->name[j]] == 0 && !luaJ_mutated("t2.obj.late"))
-      for (l = j + 1; l < o->n; l++)
-        if (o->key[l] != VMT && V->st.s[o->name[l]] != 0) return 0;
+    for (l = 0; l < o->n && V->st.s[o->name[j]] == 0 && !luaJ_mutated("t2.obj.late"); l++)
+      if (o->key[l] != VMT && V->st.s[o->name[l]] != 0) {
+        VR x = vrd(V, &V->st, o->name[l]);
+        VDECIDED(x);
+        if (l > j || VI(x)->ty == TY_NIL) return 0;  /* (a new key may take the node
+                                                         of one without a value) */
+      }
   }
   for (l = V->cur; l; l = V->lp[l].outer)  /* an older one? */
     if (o->name[j] < V->lp[l].nn) { vchanges(V, 0, VKEYS(o, j)); break; }
@@ -326,7 +351,7 @@ static int vlowobj (VC *V, int pc) {
     if (t == NULL) return fail(R, "v:constructor");
     r = vnewob(V, NULL);
     if (R->why) return 0;
-    OB(r)->tpl = t->more ? t->more : t;
+    OB(r)->tpl = t;
   }
   else if (op == OP_MOVE || op == OP_NOT) return -1;
   else if (op == OP_SETFIELD || op == OP_SETI || op == OP_SETLIST) {

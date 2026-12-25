@@ -1367,7 +1367,9 @@ static VR vfirst (VC *V, const VLoop *L, VR inv, int sub, lua_Integer k, int *kf
    'floor' is where that is known */
 static int vitemchk (VC *V, VR t, VR arr, VR b, lua_Integer k, int *pty) {
   VR inv;
+  const TRFb *far = vfact(V, VF->code + V->pc);
   int ty = *pty, sub, l = b ? vinduct(V, b, &inv, &sub) : 0, f;
+  if (far && far->here & OWN_EACH) l = 0;
   if (l && vdom(V, VI(t)->block, V->lp[l].pre) &&
       (!vkills(V, l, VK_TAG(ty)) || luaJ_mutated("t2.val.all"))) {  /* all of the loop at once */
     VLoop *L = &V->lp[l];
@@ -3454,6 +3456,39 @@ static int vnext (VC *V, VR r, VR h) {
 #define VISFLT(r)	(VI(r)->ty == TY_FLT)
 #define VHASREG(r)	(V->loc[r] >= 0)
 #define VNOLOC	(-1000)
+#define VSPILL	(-999)	/* in memory, still without a slot */
+
+/* Slots for the values in memory, in the order of the code.  One that becomes another
+   at the end of a block gets the same slot when that is free by then: nothing has to
+   move */
+static int vspills (VC *V) {
+  int end[256], ty[256];  /* of each slot: until where it is taken, and by what */
+  int b, k, j, phase;
+  VR r;
+  for (b = 0; b < V->nb; b++)
+    for (phase = 0; phase < 2; phase++)
+      for (r = phase ? V->bl[b].first : V->bl[b].phi; r; r = VI(r)->next) {
+        const VIns *i = VI(r);
+        VR u = r, h[8];
+        int n = 0;
+        if (V->loc[r] != VSPILL) continue;
+        if (i->op == VO_PHI) { h[n++] = i->a; h[n++] = i->b; }
+        for (j = 0; j < 3 && (u = V->hint[u]) != 0; j++) { h[n++] = u; h[n++] = VI(u)->a; }
+        for (j = 0, k = -1; j < n && k < 0; j++) {
+          k = V->loc[h[j]] < 0 && V->loc[h[j]] > VSPILL ? -1 - V->loc[h[j]] - V->top : -1;
+          if (k >= V->tmp && (ty[k] != VISFLT(r) ||
+              (end[k] > V->pos[r] && !luaJ_mutated("t2.val.slotend")))) k = -1;
+        }
+        if (k < V->tmp) {
+          k = V->nspill++;
+          if (k >= 200) return fail(V->R, "v:registers");
+          end[k] = 0; ty[k] = VISFLT(r);
+        }
+        V->loc[r] = (short)(-1 - V->top - k);
+        if (V->end[r] > end[k]) end[k] = V->end[r];
+      }
+  return 1;
+}
 
 /* give registers in the order of the code.  When there are none, the value that is
    used least for its life is in memory: a slot's in its slot, if that never
@@ -3503,7 +3538,7 @@ static int vregs (VC *V) {
           V->loc[v] = (VI(v)->op == VO_SLOT && VI(v)->ty != TY_BOOL &&
                        !(V->written >> VI(v)->k & 1)) ?
                       (short)(-1 - VI(v)->k) :
-                      (short)(-1 - V->top - V->nspill++);
+                      VSPILL;
           if (!f && !V->few) { V->few = 1; return vregs(V); }
           if (v == r) continue;
         }
@@ -3521,7 +3556,7 @@ static int vregs (VC *V) {
       V->few = 2; return vregs(V);
     }
   }
-  return V->nspill < 200 || fail(V->R, "v:registers");
+  return vspills(V);
 }
 
 /* }====================================================== */
@@ -4198,6 +4233,7 @@ static int vinscode (VC *V, VR r) {
       if (ISK(i->c)) t->kc = pooli(R, KINT(i->c));
       t->ko = (uint32_t)(i->k & 255); t->a = (uint32_t)(i->k >> 8);
       t->baked = 1; t->bn[0].off = vtags[i->ty];
+      t->x1 = vwhyref(V, i->d, vwhy(V, i) | OWN_FAR);
       break;
     case VO_FIND: {
       int obj = VI(i->b)->ty != TY_STR;
@@ -4426,7 +4462,7 @@ static int vstep (VC *V, VR v, int k) {
 }
 
 /* the check that block 'B' ends with, together with the load of the boolean that it
-   is about and the comparison of that; or 0 */
+   is about and the comparison of that; that load, if the check is elsewhere; or 0 */
 static VR vtested (VC *V, const VBlock *B) {
   const VIns *c = VI(B->last), *i, *j;
   VR r, tag = 0, load = 0;
@@ -4435,8 +4471,8 @@ static VR vtested (VC *V, const VBlock *B) {
   for (r = B->first; r != B->last; r = VI(r)->next)
     if (V->need[r] >= 2 && VI(r)->op != VO_NOP) { tag = load; load = r; }
   i = VI(load); j = VI(tag);
-  return load == c->a && j->op == VO_TAG && j->a == i->a && j->b == i->b && j->k == i->k
-         ? tag : 0;
+  if (load != c->a) return 0;
+  return tag && j->op == VO_TAG && j->a == i->a && j->b == i->b && j->k == i->k ? tag : load;
 }
 
 /* block 'b'; '*next': the one that comes after it */
@@ -4468,8 +4504,10 @@ static int vblockcode (VC *V, int b, int *next) {
         char n[2];
         int a, is = KINT(VI(B->last)->b) == B->likely;
         if (!vplace(V, i->a, i->b, &a, n) ||
-            !(t = item(R, stidx("tm_vtstb_%c_%s_%d", is ? 'y' : 'n', n, a)))) return 0;
-        t->a = (uint32_t)i->k; t->x0 = vcheckref(V, i);
+            !(t = item(R, stidx(i->op == VO_TAG ? "tm_vtstb_%c_%s_%d" : "tm_vtstc_%c_%s_%d",
+                                is ? 'y' : 'n', n, a)))) return 0;
+        t->a = (uint32_t)i->k;
+        if (i->op == VO_TAG) t->x0 = vcheckref(V, i);
         t->target = ref(K_STUB, B->succ[!B->likely]);
         return 1;
       }
