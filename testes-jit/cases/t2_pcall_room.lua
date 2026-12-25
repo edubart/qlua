@@ -29,3 +29,9 @@ end
 local function deep (n) if n == 0 then return run(20) end local r = deep(n - 1); return r end
 for i = 1, 60 do s = s + deep(i * 3) end
 print(s, (select(2, pcall(f1, {})):gsub("^.-:%d+: ", "")))
+-- a coroutine that has made just some CallInfos: enough for the region, but not
+-- for the library function
+local function make (n) if n > 0 then make(n - 1) end end
+for k = 0, 8 do
+  print(k, coroutine.wrap(function () make(k); return run(30) end)())
+end
