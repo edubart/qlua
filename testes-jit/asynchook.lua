@@ -296,6 +296,8 @@ local SH = {
      local x = 0; for i = 1, 5 do x = x + i end; return x end},
   {"ntab", function (...) local t = {...}; local u = {}; local v = {1, 2}
      local w = {a = 1}; local x = 0; for i = 1, 5 do x = x + i end; return x end},
+  {"ntbig", load("local t = {...}; local u = {" .. ("1,"):rep(70) .. [[}
+     local x = 0; for i = 1, 5 do x = x + i end; return x]])},  -- (no template)
   {"tfor", function (...) local t = {...}; local x = 0
      for k, v in next, {1, 2} do x = x + v end; return x end},
   {"tforlua", function (...) local t = {...}; local x = 0

@@ -100,3 +100,15 @@ print(loop(o, 90))
 for _, k in ipairs{"b", "a", "c"} do o[k] = {5, 6}; print(loop(o, 90)) end
 o = {b = {70}, a = {8}, t = {c = 2}, c = {9}}; print(loop(o, 90))
 o = {c = {70}, b = {8}, t = {c = 2}, a = {9}}; print(loop(o, 90))
+-- the key of a parameter's field, constant only after inlining; an inner loop behind it
+do local function get (t, k) return t[k] end
+local function num (t, k) return t[k] * 2 end
+local function run (o, n)
+  local r = 0
+  for i = 1, n do r = r + num(o, "b") + num(o, "c") + get(o, "t").hp for j = 1, 3 do r = r + j end end
+  return r
+end
+local t = {hp = 3}
+for r = 1, 20 do run({b = 2, c = 1.5, t = t}, 60) end
+print(run({b = 2, c = 1.5, t = t}, 61), run({c = 2, b = 1.5, t = t}, 61))
+end

@@ -1,0 +1,12 @@
+-- a loop that only makes a table grow (no other object): the collector must run
+-- inside the region, also when the item is used after the store
+for _, use in ipairs{"if type(i) == 'number' then s = s + 1 end", "if mtype(i) == 'integer' then s = s + 1 end"} do
+  local loop = load("local mtype = ... return function (t, n) local s = 0 for i = 1, n do t[i] = i " ..
+                    use .. " end return s end")(math.type)
+  for r = 1, 2 do
+    local now, where = "inside"
+    setmetatable({}, {__gc = function () where = now end})
+    loop({}, 100000); now = "after"; collectgarbage()
+    print(where)
+  end
+end

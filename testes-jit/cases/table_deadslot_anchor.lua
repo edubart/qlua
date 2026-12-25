@@ -50,3 +50,4 @@ for _, s in ipairs(setters) do
   end
   case("deadanchor." .. name, f)
 end
+if not STRIPPED then load(string.dump(loadfile(arg[0]), true))() end
