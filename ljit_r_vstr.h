@@ -195,6 +195,24 @@ static VR vmetaof (VC *V, int t) {
   return r;
 }
 
+/* floor(x), where 'x' is the quotient of two integers that are the same as floats:
+   an integer division (the float is too near to an integer above it only for larger
+   ones), or 0 */
+static VR vfloordiv (VC *V, VR x) {
+  const TRFb *f = vfact(V, VF->code + V->pc);
+  const VIns *i = VI(x), *b = VI(i->b);
+  VR y, a;
+  lua_Integer n;
+  if (i->op != VO_DIV || VI(i->a)->op != VO_I2F || (f && (f->here & 1))) return 0;
+  a = VI(i->a)->a;
+  if (b->op == VO_K && lua_numbertointeger(knum(V, i->b), &n) && n > 0 && fitsf(n) &&
+      cast_num(n) == knum(V, i->b)) y = vkint(V, n);
+  else if (b->op == VO_I2F) PURE(VO_FIT, TY_INT, y = b->a, 0, 0);
+  else return 0;
+  if (!luaJ_mutated("t2.val.floordiv")) PURE(VO_FIT, TY_INT, a, 0, 0);
+  return viarith(V, VO_IDIV, a, y);
+}
+
 /* row 'k' of these arguments */
 static VR vlibval (VC *V, int k, const VR *arg, int n) {
   const VLib *f = &vlib[k];
@@ -247,6 +265,7 @@ static VR vlibval (VC *V, int k, const VR *arg, int n) {
   }
   if (flt) x = vtoflt(V, x);
   if (f->how == '*') return varith(V, VO_MUL, x, vkflt(V, f->x));
+  if (k == VL_FLOOR && (j = vfloordiv(V, x)) != 0) return (VR)j;
   if (n == 1) return PURE(f->how == '7' ? VO_LIBX : VO_LIB, ty, x, 0, k);
   if (f->how == 'r') {
     if (ISK(arg[1]) && l_castS2U(KINT(arg[1])) + 1u <= 1u) {

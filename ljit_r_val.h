@@ -253,7 +253,8 @@ typedef struct VFrame {
 typedef struct VC {
   TR *R;
   VIns *ir; int n;
-  void **ex;           /* [n] of a pointer: the object that was seen there */
+  void **ex;           /* [n] of a pointer: the object that was seen there; of a
+                          number in an outer variable: the variable */
   unsigned char *ity;  /* [n] of a table: the type of an item that was stored; of
                           VO_LEN: it may look for the length */
   uint64_t *kv; int nk;  /* constants */
@@ -925,6 +926,23 @@ static VR vonlyflt (VC *V, VR r) {
   return VI(r)->a;
 }
 
+/* The number 'r' as a constant, or itself.  One in an outer variable, which no loop
+   here changes ('local BASE = 1000' before the function), becomes one as a divisor
+   ('want'), after a check before the loops; then it is one elsewhere, too */
+static VR vouter (VC *V, VR r, int want) {
+  const TValue *o = (const TValue *)V->ex[r];
+  const TRFb *f = want ? vfact(V, VF->code + V->pc) : NULL;
+  VR k;
+  if (ISK(r) || VI(r)->ty != TY_INT || o == NULL) return r;
+  for (k = V->chain[VO_IS]; k; k = VI(k)->prev)
+    if (VI(k)->a == r && vdom(V, VI(k)->block, V->st.block)) return VI(k)->b;
+  if (!want || !V->cur || V->bl[VI(r)->block].loop || !ttisinteger(o) || ivalue(o) <= 0 ||
+      (f && (f->here & 1))) return r;
+  k = vkint(V, ivalue(o));
+  if (!luaJ_mutated("t2.val.outer")) PURE(VO_IS, TY_INT, r, k, 0);
+  return k;
+}
+
 #define VL_MOD	0	/* rows of 'vlib' */
 #define VL_POW	1
 #define VL_LEN	2
@@ -946,6 +964,8 @@ static int vnumbers (VC *V, VR a, VR b) {
 
 static VR varith (VC *V, int op, VR a, VR b) {
   if (!vnumbers(V, a, b)) { V->R->why = "v:operand"; return 1; }
+  a = vouter(V, a, 0);
+  b = vouter(V, b, op == VO_DIV || op == VO_MOD || op == VO_IDIV);
   if (VI(a)->ty == TY_INT && VI(b)->ty == TY_INT && op != VO_DIV)
     return viarith(V, op, a, b);
   if (op > VO_IDIV) { V->R->why = "v:float operation"; return 1; }
@@ -1475,7 +1495,10 @@ static VR vupval (VC *V, int n, VR v) {
     vbarrier(V, 0, v, n);
     vassign(V, a, 0, 0, (int)offsetof(TValue, tt_), v, ty, VK_UPV(VI(v)->ty));
   }
-  else r = vtyped(V, ty, a, 0, 0, (int)offsetof(TValue, tt_), VK_UPV(ty), o);
+  else {
+    r = vtyped(V, ty, a, 0, 0, (int)offsetof(TValue, tt_), VK_UPV(ty), o);
+    if (ty == TY_INT && VI(r)->op == VO_LOAD) V->ex[r] = (void *)(uintptr_t)o;
+  }
   V->floor = 0;
   return r;
 }
