@@ -207,7 +207,7 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail) {
     PURE(VO_IS, TY_INT, PURE(VO_PTR, TY_INT, fn, 0, (int)offsetof(LClosure, p)),
          vkint(V, (lua_Integer)(uintptr_t)cl->p), 0);
   if (tail) {  /* in the place of this function */
-    for (k = 0; k < b - 1; k++) args[k] = RD(a + 1 + k);
+    for (k = 0; k < b - 1; k++) args[k] = RDO(a + 1 + k);
     off = F->off - F->va;
   }
   if (isvararg(cl->p)) va = 1 + (b - 1 > n ? b - 1 : n);
@@ -251,7 +251,7 @@ static int vcall (VC *V, int pc) {
   N->mm = ISITER(i); N->want = GETARG_C(i) - 1;
   if (N->mm) {
     VR *ra = &V->st.s[F->off + a];
-    ra[5] = RD(a + 3); ra[4] = RD(a + 1); ra[3] = RD(a);
+    ra[5] = RDO(a + 3); ra[4] = RDO(a + 1); ra[3] = RD(a);
     a += 3; b = 3; N->want++;
   }
   N->res = F->off + a;
@@ -373,7 +373,7 @@ static int vreturn (VC *V, int pc) {
     if (!vtop(V, to + n)) return 0;
   }
   if (VISCMP(GET_OPCODE(V->fr[F->parent].code[F->callpc]))) {
-    VR r = n > 0 ? RD(GETARG_A(i)) : vkbool(V, 0);
+    VR r = n > 0 ? RDO(GETARG_A(i)) : vkbool(V, 0);
     for (k = func; k < V->top; k++) V->st.s[k] = VDEAD;
     if (V->R->why) return 0;
     V->f = F->parent;
@@ -382,7 +382,7 @@ static int vreturn (VC *V, int pc) {
     return n;
   }
   for (k = 0; k < want; k++)  /* (each goes further down) */
-    V->st.s[to + k] = k < n ? RD(GETARG_A(i) + k) : vkbits(V, TY_NIL, 0);
+    V->st.s[to + k] = k < n ? RDO(GETARG_A(i) + k) : vkbits(V, TY_NIL, 0);
   k = to == func ? to + k : func;
   for (; k < V->top; k++) V->st.s[k] = VDEAD;
   if (V->R->why) return 0;
