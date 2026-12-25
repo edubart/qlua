@@ -39,7 +39,13 @@ static lua_Number ffmod (lua_Number x, lua_Number y) { return l_mathop(fmod)(x, 
    L  the length
    B  the byte at the second argument (or 1); S: a string of it
    N  tostring; T: the name of its type; M: math.type
-   A  it is the first argument, which must be true */
+   A  it is the first argument, which must be true
+   P  by VO_FAST with results of the types 'st' (n: a number; ?: or the first is nil,
+      and so are all; the last one: also more of them): by 'f', or by the C function
+      itself, by luaJ_f_call; t: a table without metatable
+   Y  some bytes, as many as are wanted
+   I, R  table.insert and table.remove at the end
+   X  the first or the second of two numbers, by a comparison */
 typedef struct VLib {
   char lib; const char *name, *args; char res, how; const char *st; FltFn f;
   lua_Number x;
@@ -103,10 +109,22 @@ static const VLib vlib[] = {
   {'b', "tostring", "?", 's', 'N', NULL, NULL, 0},
   {'b', "type", ".", 's', 'T', NULL, NULL, 0},
   {'m', "type", ".", 's', 'M', NULL, NULL, 0},
+  {'s', "find", "s.+", 0, 'P', "?iis", FN(luaJ_f_call), 0},
+  {'s', "match", "s.+", 0, 'P', "?s", FN(luaJ_f_call), 0},
+  {'s', "gsub", "s.+", 0, 'P', "si", FN(luaJ_f_call), 0},
+  {'s', "byte", "sii", 0, 'Y', NULL, NULL, 0},
+  {'t', "concat", "t", 0, 'P', "s", FN(luaJ_f_call), 0},
+  {'t', "concat", "t.+", 0, 'P', "s", FN(luaJ_f_call), 0},
+  {'b', "tonumber", "s", 0, 'P', "?n", FN(luaJ_f_tonumber), 0},
+  {'t', "insert", "t.", 0, 'I', NULL, NULL, 0},
+  {'t', "remove", "t", 0, 'R', NULL, NULL, 0},
+  {'m', "min", "nn", 0, 'X', NULL, NULL, 0},
+  {'m', "max", "nn", 0, 'X', NULL, NULL, 1},
   {'b', "assert", ".", 0, 'A', NULL, NULL, 0},
   {'b', "assert", "..+", 0, 'A', NULL, NULL, 0},
 };
 #define NVLIB	((int)(sizeof(vlib) / sizeof(vlib[0])))
+#define VLIBP(k)	(vlib[k].how == 'P' ? (JitLibFn)vlib[k].f : NULL)
 
 /* the function of row 'k' of values in slots */
 static JitLibFn vlibfast (int k) {
@@ -122,9 +140,9 @@ static int vfits (const VC *V, int k, const VR *arg, int n) {
   for (j = 0; j < n; j++) {
     int ty = VI(arg[j])->ty;
     int c = ty == TY_INT ? 'i' : ty == TY_FLT ? 'f' : ty == TY_STR ? 's' :
-            ty == TY_BOOL ? 'b' : 0;
+            ty == TY_BOOL ? 'b' : ty == TY_TAB ? 't' : 0;
     if (*t == '\0' || (*t != c && *t != '.' && !(*t == 'n' && ISNUM(arg[j]) && (ty != TY_MIX || vlib[k].f != FN(ffmod))) &&
-        !((*t == '#' || *t == '?') && c && (c != 'b' || *t == '?')))) return 0;
+        !((*t == '#' || *t == '?') && c && c != 't' && (c != 'b' || *t == '?')))) return 0;
     if (t[1] != '+') t++;
   }
   return n >= (int)strcspn(vlib[k].args, "+") && (*t == '\0' || t[1] == '+') &&
@@ -238,6 +256,9 @@ static VR vlibval (VC *V, int k, const VR *arg, int n) {
       x = vonlyflt(V, x);
       return ISNUM(x) ? vname(V, VI(x)->ty == TY_INT ? NM_INTEGER : NM_FLOAT)
                       : vkbits(V, TY_NIL, 0);
+    case 'R':
+      vnometa(V, x);
+      return vtake(V, x, vemit(V, VO_LEN, TY_INT, x, 0, 0, 0, VK_TAGS));
     case 'A':
       if (VI(x)->ty == TY_NIL) V->R->why = "v:assert";
       else if (VI(x)->ty == TY_BOOL) PURE(VO_IS, 0, x, vkbool(V, 1), 0);
@@ -299,17 +320,87 @@ static void vccall (VC *V, int end) {
   PURE(VO_CCALLS, 0, 0, 0, 0);
 }
 
-/* the call 'i' of a C function with 'n' arguments */
-static int vlibcall (VC *V, Instruction i, int n) {
+/* the call of row 'k' at 'pc' with its results in the slots of VO_FAST: 'want' go to
+   those from 'to' on, all if that is negative.  A way of its own begins when there is
+   none and a test follows */
+static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int want) {
+  const VLib *f = &vlib[k];
+  const char *t = f->st + (*f->st == '?');
+  int j, own = (JitLibFn)f->f != luaJ_f_call, fork;
+  Instruction next = VF->code[pc + 1];
+  VR a[10], r, sn;
+  const TRFb *b = vfact(V, VF->code + pc);
+  if (b && (b->here & 9)) return fail(V->R, "v:failed");  /* (other types) */
+  if (want < 0) {  /* (how many is known only of some) */
+    if (t != f->st && !own) return fail(V->R, "v:arguments");
+    want = (int)strlen(t);
+    if (!vtop(V, to + want)) return 0;
+    V->st.open = (VR)(to + want);
+  }
+  if (want > 8) return fail(V->R, "v:arguments");
+  fork = t != f->st && GET_OPCODE(next) == OP_TEST && VF->off + GETARG_A(next) == to &&
+         want > 0 && VF->sc->lend[pc + 1 - VF->sc->h] == 0;
+  if (!own) a[0] = fn;
+  memcpy(a + !own, arg, (size_t)n * sizeof(VR));
+  n += !own;
+  if (V->nargs < JIT_CALLROOM) V->nargs = JIT_CALLROOM;
+  sn = vsnapnow(V);
+  for (j = 0; j < (n - 1) / 3 * 3; j += 3)
+    append(V, VO_ARG, 0, a[j], a[j + 1], a[j + 2], j, V->st.block);
+  for (k |= n << 8; n % 3; n++) a[n] = 0;
+  r = append(V, VO_FAST, fork ? TY_BOOL : 0, a[j], a[j + 1], a[j + 2], k, V->st.block);
+  VI(r)->d = sn;
+  if (fork) {
+    int yes, no;
+    VState st;
+    vbranch(V, VC_EQ, r, vkbool(V, 1), &yes, &no);
+    if (V->R->why) return 0;
+    st = V->st;
+    V->st.block = (VR)no;
+    for (j = 0; j < want; j++) V->st.s[to + j] = vkbits(V, TY_NIL, 0);
+    vgoto(V, pc + 1, 0);
+    V->st = st; V->st.block = (VR)yes;
+  }
+  for (j = 0; j < want; j++) {
+    int ty = *t == 's' ? TY_STR : TY_INT;
+    if (*t == 'n') {
+      const TValue *o = to < V->R->nr ? frameval(V->R, to) : NULL;
+      ty = vexpect(V, VF->code + pc, o && ttisfloat(o) ? TY_FLT : TY_INT);
+    }
+    V->st.s[to + j] = vtmp(V, r, j + 1, ty, sn);
+    if (t[1]) t++;
+  }
+  if (fork) { vgoto(V, pc + 1, 0); V->dead = 1; }
+  return V->R->why == NULL;
+}
+
+/* math.min, or with 'max' math.max, of two numbers of different types */
+static int vpick (VC *V, int pc, VR x, VR y, int max, int to) {
+  VR tag, a = vfloatof(V, x, &V->st, pc, &tag), b = vfloatof(V, y, &V->st, pc, &tag);
+  int yes, no;
+  VState st;
+  if (V->R->why) return 0;
+  vbranch(V, VC_LT, max ? a : b, max ? b : a, &yes, &no);
+  st = V->st;
+  if (yes) { V->st.block = (VR)yes; V->st.s[to] = y; vgoto(V, pc + 1, 0); V->st = st; }
+  if (no) { V->st.block = (VR)no; V->st.s[to] = x; vgoto(V, pc + 1, 0); }
+  V->dead = 1;
+  return V->R->why == NULL;
+}
+
+/* the call 'i' of a C function with 'n' arguments, at 'pc' */
+static int vlibcall (VC *V, int pc, int n) {
+  Instruction i = VF->code[pc];
   TR *R = V->R;
-  int a = GETARG_A(i), c = GETARG_C(i), k, j;
+  int tail = GET_OPCODE(i) == OP_TAILCALL, a = GETARG_A(i), c = tail ? 0 : GETARG_C(i), k, j;
   lua_CFunction cf = NULL;
   VR fn = RD(a), arg[8];
   if (VI(fn)->ty == TY_CFN) { fn = vkfn(V, fn); cf = (lua_CFunction)(uintptr_t)KINT(fn); }
   else if (V->ex[fn]) cf = ((CClosure *)V->ex[fn])->f;
   if (cf == NULL || (VI(fn)->ty == TY_CCL) != (cf == luaJ_libfn('r', "")))
     return fail(R, "v:function");
-  if (GET_OPCODE(i) != OP_CALL || n < 0 || n > 8 || c > 2) return fail(R, "v:arguments");
+  if ((tail ? V->f == 0 : GET_OPCODE(i) != OP_CALL) || n < 0 || n > 8)
+    return fail(R, "v:arguments");
   for (j = 0; j < n; j++) { arg[j] = RD(a + 1 + j); VDECIDED(arg[j]); }
   if (R->why) return 0;
   for (j = 0, k = NVLIB; j < 2 && k == NVLIB; j++) {
@@ -318,7 +409,30 @@ static int vlibcall (VC *V, Instruction i, int n) {
       if (cf == luaJ_libfn(vlib[k].lib, vlib[k].name) && vfits(V, k, arg, n)) break;
   }
   if (k == NVLIB && VI(fn)->ty == TY_CFN) return fail(R, "v:library function");
+  if (k < NVLIB && vlib[k].how == 'Y') {
+    lua_Integer x, y;
+    VR u = vbase(V, arg[1], &x), v = vbase(V, arg[2], &y);
+    if (u != v || (u == 0 && (x < 1 || y < 1)) || c < 2 || y - x < c - 2 || c > 9)
+      return fail(R, "v:arguments");
+    vccall(V, a + 1 + n);
+    for (j = 0; j < c - 1; j++) V->st.s[VF->off + a + j] = vbyte(V, arg[0], vaddk(V, arg[1], j));
+    return R->why == NULL;
+  }
+  if (k == NVLIB || vlib[k].how != 'P') { if (c > 2) return fail(R, "v:arguments"); }
   vccall(V, a + 1 + n);
+  if (k < NVLIB && vlib[k].how == 'P')
+    return vmany(V, pc, k, fn, arg, n, VF->off + a, c - 1);
+  if (k < NVLIB && vlib[k].how == 'X' && c == 1) return fail(R, "v:arguments");
+  if (k < NVLIB && vlib[k].how == 'X') {
+    if (c == 0) V->st.open = (VR)(VF->off + a + 1);
+    return vpick(V, pc, arg[0], arg[1], vlib[k].x != 0, VF->off + a);
+  }
+  if (k < NVLIB && vlib[k].how == 'I') {
+    if (c != 1) return fail(R, "v:arguments");
+    vnometa(V, arg[0]);
+    vitem(V, arg[0], vaddk(V, vemit(V, VO_LEN, TY_INT, arg[0], 0, 0, 0, VK_TAGS), 1), arg[1]);
+    return R->why == NULL;
+  }
   fn = k == NVLIB ? vrandom(V, fn, arg, n) : vlibval(V, k, arg, n);
   if (c != 1) V->st.s[VF->off + a] = fn;
   if (c == 0) V->st.open = (VR)(VF->off + a + 1);

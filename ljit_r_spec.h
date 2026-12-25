@@ -714,6 +714,9 @@ static int stidx (const char *fmt, ...) {
   }
   va_end(ap);
   *b = '\0';
+#if defined(VDUMP)
+  if (luaJ_findstencil(buf) < 0) fprintf(stderr, "no stencil %s\n", buf);
+#endif
   return luaJ_findstencil(buf);
 }
 

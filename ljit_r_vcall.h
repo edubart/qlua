@@ -260,7 +260,7 @@ static int vcall (VC *V, int pc) {
   if (b == 0) b = V->st.open - (F->off + a);
   V->st.open = 0;
   if (V->R->why) return 0;
-  if (VI(fn)->ty == TY_CFN || VI(fn)->ty == TY_CCL) return vlibcall(V, i, b - 1);
+  if (VI(fn)->ty == TY_CFN || VI(fn)->ty == TY_CCL) return vlibcall(V, pc, b - 1);
   return venter(V, pc, fn, a, b, tail);
 }
 
@@ -382,7 +382,7 @@ static int vreturn (VC *V, int pc) {
     return n;
   }
   for (k = 0; k < want; k++)  /* (each goes further down) */
-    V->st.s[to + k] = k < n ? RD(GETARG_A(i) + k) : vkbits(V, TY_NIL, 0);
+    V->st.s[to + k] = k < n ? RDS(F->off + GETARG_A(i) + k) : vkbits(V, TY_NIL, 0);
   k = to == func ? to + k : func;
   for (; k < V->top; k++) V->st.s[k] = VDEAD;
   if (V->R->why) return 0;

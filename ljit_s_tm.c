@@ -1103,6 +1103,7 @@ JIT_STENCIL(vnotneg_5) {
   JIT_NEXT();
 }
 JIT_STENCIL(vbool_5) { I(5) = rawtt(JIT_vRA) >> 4; JIT_NEXT(); }
+JIT_STENCIL(vsome_5) { I(5) = !ttisnil(JIT_vRA); JIT_NEXT(); }
 JIT_STENCIL(vtagk) { settt_(JIT_vRA, cast_byte(JIT_U32(B))); JIT_NEXT(); }
 JIT_STENCIL(vtags) {
   settt_(JIT_vRA, ctb(val_(JIT_vRA).gc->tt)); JIT_NEXT(); }
