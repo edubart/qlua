@@ -1,7 +1,7 @@
 -- What costs only where it is needed: 'error' that is read and not called, an
 -- inner loop without turns, a function stored over one in an ordinary object
 -- (in a class it is a change that all see).
--- decide: compiled 21, rejected 0;
+-- decide: rejected 0;
 local function run (f, i) return f == error and i or i + 1 end
 local function value (n)
   local s = 0

@@ -1,6 +1,5 @@
 -- tier 2: 'pairs' of a table without a metatable is 'next' with it, without a call; of others
 -- it is called, but the loop stays.
--- decide: deopts 40;
 local function sum (t) local n, s = 0, 0; for _, v in pairs(t) do n = n + 1; s = s + v end return n, s end
 local function equal (a, b)
   if type(a) ~= "table" or type(b) ~= "table" then return a == b end

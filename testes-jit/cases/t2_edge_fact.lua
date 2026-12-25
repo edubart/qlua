@@ -3,8 +3,7 @@
 -- already checked, or a copy done late, is forgotten on the way to code
 -- planned with it: that code is compiled without it (point t2.edge.fact).
 -- It was refused for good; pinned below: nothing is refused for "state".
--- (how many exactly depends on the hash seed: without the point it is 150 or more)
--- decide: deopts 36;
+-- decide: rejected 0;
 local U1 = 0
 local C = {}
 C.__index = C

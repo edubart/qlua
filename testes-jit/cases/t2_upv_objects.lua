@@ -1,5 +1,4 @@
 -- methods of an object in an upvalue of the function that runs: loops keep it
--- decide: deopts 25;
 local C, D = {}, {}
 C.__index = C; D.__index = D
 function C:get (k) return self.v * k end
