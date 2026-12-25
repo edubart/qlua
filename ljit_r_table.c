@@ -450,7 +450,8 @@ static void revive (lua_State *L, Table *t, const TValue *key) {
   for (m = NULL;; m = n, n += gnext(n)) {
     if (n->u.key_val.gc == gcvalue(key)) {  /* (alive: a dead one may follow) */
       if (!keyisdead(n) || luaJ_mutated("t1.revive")) return;
-      while (m != NULL && gnext(m) != 0)  /* (begins one in the rest here?) */
+      while (m != NULL && gnext(m) != 0 && !luaJ_mutated("t1.revive.rest"))
+        /* (begins one in the rest here?) */
         if (m += gnext(m), m != n && !isempty(gval(m)) && (!keyisshrstr(m) ||
             gnode(t, lmod(keystrval(m)->hash, sizenode(t))) == n)) return;
       setnodekey(n, key);
