@@ -763,7 +763,7 @@ JIT_STENCIL(name##_##t) {  \
 #define NSETF(t,d)  \
   NSET(nsetf_##d, t, n = F(d), LUA_VNUMFLT) NITEM(nitf_##d, t, n = F(d), LUA_VNUMFLT)
 #define NSETS(t)  \
-  T2_IR(NSETR, t) T2_FD(NSETF, t)  \
+  T2_IR(NSETR, t) NSETR(t, 5) T2_FD(NSETF, t) NSETF(t, 7)  \
 JIT_STENCIL(nsetk_##t) {  \
   setobj(L, gval(BK_NODE(PH(t))), JIT_KC); JIT_NEXT(); }  \
 JIT_STENCIL(nsetm_##t) {  \
@@ -1166,7 +1166,7 @@ JIT_STENCIL(vlen_##d##_##t) {  \
 #define VUPV(d)  \
 JIT_STENCIL(vupv_##d) {  \
   I(d) = (lua_Integer)(uintptr_t)JIT_UPVAL()->v.p; JIT_NEXT(); }  \
-T2_IR(VMISC,d)
+T2_IR(VMISC,d) VMISC(d, 5)
 EACHI(VUPV)
 /* the end of a turn: count in c, index in i, the step SC */
 #define VLOOP(c,i)  \

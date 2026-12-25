@@ -159,6 +159,7 @@ typedef struct VC {
 static VR vrd (VC *V, const VState *q, int s);
 static VR vsnapnow (VC *V);
 static VR vkint (VC *V, lua_Integer i);
+static int vtag (int ty);
 #define RD(s)	vrd(V, &V->st, s)
 
 static lua_Number knum (VC *V, VR r) {
@@ -720,11 +721,15 @@ static VR vnamed (VC *V, VR t, const TString *key, VR v) {
     V->R->why = "v:field"; return 1;
   }
   off = (int)(BARE(nc) >> 8);
-  vemit(V, VO_LID, 0, t, 0, 0, id, 0, -1);
-  V->floor = V->at;
+  if (VI(t)->op != VO_NEW) {
+    vemit(V, VO_LID, 0, t, 0, 0, id, 0, -1);
+    V->floor = V->at;
+  }
   node = PURE(VO_PTR, TY_TAB, t, 0, (int)offsetof(Table, node));
-  vemit(V, VO_TAG, ty, node, 0, 0, off + (int)offsetof(TValue, tt_), 0, -1);
-  V->floor = V->at;
+  if (VI(t)->op != VO_NEW) {
+    vemit(V, VO_TAG, ty, node, 0, 0, off + (int)offsetof(TValue, tt_), 0, -1);
+    V->floor = V->at;
+  }
   if (v) vstore(V, node, 0, off, v, vfieldkind(key, ty));
   else {
     r = vload(V, ty, node, 0, off, vfieldkind(key, ty));
@@ -1081,7 +1086,10 @@ static int vcompare (VC *V, int pc) {
   }
   else y = vkint(V, GETARG_sB(i));
   if (R->why) return 0;
-  if (VISOBJ(x) || VISOBJ(y) || VI(x)->ty == TY_TAB || VI(y)->ty == TY_TAB) return fail(R, "v:compare");
+  if (op == OP_EQ && (VISOBJ(x) || VISOBJ(y))) {  /* nothing else is that object */
+    y = vkint(V, x == y); x = vkint(V, 1);
+  }
+  if (VI(x)->ty >= TY_TAB || VI(y)->ty >= TY_TAB) return fail(R, "v:compare");
   if (VI(x)->ty != VI(y)->ty) {  /* (exact only for these constants) */
     if (ISK(y) && VI(y)->ty == TY_INT && fitsf(KINT(y))) y = vtoflt(V, y);
     else if (ISK(x) && VI(x)->ty == TY_INT && fitsf(KINT(x))) x = vtoflt(V, x);
@@ -1795,7 +1803,7 @@ static int vnewcode (VC *V, VR r, int d) {
         V->end[u] > V->pos[r]) n = V->loc[u] + 1;
   if (!(t = item(R, stidx("tm_newt_5_%d", n)))) return 0;
   t->pc1 = ADDR(OB(r)->tpl);
-  t->x0 = vexitref(V, VI(r)->d, EX_GUARD);
+  t->x0 = vexitref(V, VI(r)->d, EX_T1);  /* a collection is due */
   return movereg(R, TY_TAB, d, ISCR);
 }
 static int vinitcode (VC *V, const VIns *i) {
@@ -2169,12 +2177,12 @@ static unsigned char *vregion (TR *R) {
   if (R->why) return NULL;
   if (vbuild(V) && vneeds(V) && vregs(V) &&
 #if defined(VDUMP)
-      (vdump(V), 1) &&
+      (getenv("VDUMP") ? vdump(V) : (void)0, 1) &&
 #endif
       vcode(V) && force(R)) {
     R->pc = R->h;
 #if defined(VDUMP)
-    for (s = 0; s < R->nitems && R->items[s].role < 2; s++) {
+    for (s = 0; getenv("VDUMP") && s < R->nitems && R->items[s].role < 2; s++) {
       Item *t = &R->items[s]; int q;
       for (q = 0; q < V->nb + V->nl; q++) if (R->stubs[q].item == s) fprintf(stderr, " B%d:", q);
       fprintf(stderr, " %d %s a=%d", s, luaJ_stencilname(t->st), (int)t->a);
