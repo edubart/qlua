@@ -1471,7 +1471,10 @@ static int argk (TR *R, int pc, Opnd *o) {
     i = R->code[--load];
     if (load <= CT(R, c->at)->start ||
         (GET_OPCODE(i) == OP_CALL && !R->inl[load] &&  /* (debug.setlocal) */
-         builtin(R, load, 0) == MO_NONE && !luaJ_mutated("t2.arg.call"))) return -1;
+         builtin(R, load, 0) == MO_NONE && !luaJ_mutated("t2.arg.call")) ||
+        ((GET_OPCODE(i) == OP_CONCAT || GET_OPCODE(i) == OP_BNOT) &&  /* (in a */
+         !luaJ_mutated("t2.arg.mm")))  /* metamethod, and the region goes on) */
+      return -1;
     wrslots(R, load, &lo, &hi);
   } while (s < lo || s >= hi);
   if (GET_OPCODE(R->code[load - 1]) == OP_JMP && !luaJ_mutated("t2.arg.else"))
@@ -4070,6 +4073,11 @@ static int memop (TR *R, int pc) {
 /* the float operand 'f' of the instruction at 'pc' as an integer, in the scratch
    register.  A key that has none again and again gets the bridge ('kind') */
 static int toint (TR *R, int pc, Opnd *f) {
+  lua_Integer n;
+  if (f->isk && lua_numbertointeger(f->n, &n) && cast_num(n) == f->n) {
+    opimm(f, luaJ_mutated("t2.arg.toint") ? 0 : n);
+    return 1;
+  }
   if (R->mode == M_EMIT) {
     Ref w = ISBITOP(GET_OPCODE(R->code[pc])) ? newslow(R, pc, 0) :
             newguard(R, pc, 3);
@@ -4077,7 +4085,7 @@ static int toint (TR *R, int pc, Opnd *f) {
         !exititem(R, newitem(R, JIT_ST_t2_ftoi_5_7), w)) return 0;
     f->reg = ISCR;
   }
-  f->ty = TY_INT; f->mem = 0;
+  f->ty = TY_INT; f->mem = f->isk = 0;
   return 1;
 }
 

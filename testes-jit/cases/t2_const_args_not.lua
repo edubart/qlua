@@ -60,3 +60,17 @@ print(pcall(function () local s = 0
   for i = 1, N do s = s + (i < 390 and i or mod(i, 0)) end return s end))
 print(pcall(function () local s = 0
   for i = 1, N do s = s + (i < 390 and i or idiv(i, 0)) end return s end))
+-- floats that are integers as operands of bit operations, and some that are none
+local function band (x, k) return x & k end
+local function bits (n) local s = 0
+  for i = 1, n do s = s + band(i, 2^32 - 1) + (i | 0) + band(i, 7.0) end return s end
+print(bits(N))
+local function nobits (n) local s = 0
+  for i = 1, n do s = s + (i < 390 and i or band(i, 2^70)) end return s end
+print(pcall(nobits, N))
+-- metamethods that change an argument from outside
+local o = setmetatable({}, {__concat = function () setlocal(2, 7, 1000) return 2 end,
+                            __bnot = function () setlocal(2, 7, 2000) return 3 end})
+local function cat (n) local s = 0 for i = 1, n do s = s + add3(1, 5, o .. "") end return s end
+local function bnot (n) local s = 0 for i = 1, n do s = s + add3(1, 5, ~o) end return s end
+print(cat(N), bnot(N))

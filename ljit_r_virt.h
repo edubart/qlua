@@ -527,8 +527,9 @@ static int liveness (TR *R) {
         captured(R, cap, capof = R->ctxof[pc]);
       }
       for (w = 0; w < 4; w++) b[w] |= cap[w];
-      if (op == OP_CALL && R->inl[pc] && !R->ctx[R->inl[pc]].cm)
-        for (j = a + GETARG_B(i); j < R->nf; j++) CLRBIT(b, j);  /* (they get nil) */
+      if (R->inl[pc] && ((op == OP_CALL && !R->ctx[R->inl[pc]].cm) || op == OP_CONCAT))
+        for (j = a + GETARG_B(i); j < R->nf; j++) CLRBIT(b, j);  /* (they get nil,
+                                      or what '__concat' is called with) */
       for (w = 0; w < 4; w++) if (b[w] & ~o[w]) { o[w] |= b[w]; CHANGED(); }
     }
   } while (changed);
