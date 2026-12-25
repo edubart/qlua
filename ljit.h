@@ -20,7 +20,8 @@
 **                         compiled, and then of a loop or a function
 **                         before tier 2 compiles it, and failures of a
 **                         check there before it compiles again (0: at once;
-**                         default 64, 2048 and 256)
+**                         default 64, 1024 and 256; the last one times the
+**                         size of the region: 'luaJ_h_trdeopt')
 **   LUA_JIT_STRESS=exit   leave to the driver before every instruction
 **                         (re-enter through the pcmap; with a hook set
 **                         since the last poll, go on): tests only
@@ -71,8 +72,9 @@
 **   re-executed).  Every pc except EXTRAARG has a valid standalone entry.
 ** I8. The C-stack structure is the interpreter's: CALL and TAILCALL are
 **   stackless and leave nCcalls unchanged; TFORCALL, metamethods, __close
-**   and __gc go through luaD_call/ccall, but for '__index' and arithmetic
-**   that are Lua functions (ljit_r_mm.c): stackless too, but counted.
+**   and __gc go through luaD_call/ccall, but for '__index', '__newindex',
+**   '#', arithmetic and iterators that are Lua functions (ljit_r_mm.c):
+**   stackless too, but counted.
 ** I9. L->ci == ci at every helper call.
 ** I10. Stack-slot writes store value_ (8 bytes) and tt_ (1 byte) only.
 **   Never copy a 16-byte StackValue: tbclist.delta lives in the padding.
@@ -88,9 +90,9 @@
 ** I14. (Tier 2) Only a bridge can raise, allocate, call out or yield: the
 **   registers are written back to their slots (value and tag) before it,
 **   and nothing is known after it.  Any other instruction that would,
-**   leaves the region before it has an effect.  (The copy of a constructor's
-**   template allocates, but only when that neither collects nor fails.)
-**   Every way out writes the
+**   leaves the region before it has an effect.  (Tables, strings and
+**   closures are made in regions, but only when that neither collects nor
+**   fails; and an inlined metamethod is no call.)  Every way out writes the
 **   registers back and continues at an instruction boundary in tier-1
 **   code or the interpreter.
 ** I15. Never burn L, ci, base or stack addresses into code.  Proto- and
