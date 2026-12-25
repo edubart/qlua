@@ -631,6 +631,7 @@ static int allochash (lua_State *L, Table *t, int lsize) {
   t->lsizenode = cast_byte(lsize);
   setnodummy(t);  /* signal that it is not using dummy node */
   inithashempty(t, size);  /* mark all entries as empty */
+  gnode(t, 0)->u.lid = 0;  /* no layout yet */
   return 1;  /* no errors */
 }
 
