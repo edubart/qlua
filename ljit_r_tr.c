@@ -2397,7 +2397,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   R->vn = p->sizecode + 2;
   if ((code = vregion(R)) != NULL) { R->nnodes = 0; goto done; }
   if (luaJ_statson(L)) fprintf(stderr, "[jit] tier2: not new: %s\n", R->why ? R->why : "-");
-  R->why = NULL;
+  R->why = NULL; R->nctx = 1; R->vn = p->sizecode + 2; R->pop = 0;
   for (pc = R->h; pc <= R->e; pc++) R->cold[pc] = (unsigned char)never(R, pc);
   prepare(R, R->h, R->e + 1, 0);
   inlineall(R, R->full);

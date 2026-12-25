@@ -211,7 +211,7 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail) {
   }
   if (isvararg(cl->p)) va = 1 + (b - 1 > n ? b - 1 : n);
   if (va > 62) return fail(R, "v:callee");  /* (see 'vsnap') */
-  if (V->st.era && V->f == 0) PURE(VO_FROOM, 0, 0, 0, 0);
+  if (V->st.era) PURE(VO_FROOM, 0, 0, 0, 0);
   if (R->why || !vframe(V, cl, off + va)) return 0;
   N->va = va;
   if (tail) {
@@ -220,7 +220,7 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail) {
     N->parent = F->parent; N->callpc = F->callpc; N->depth = F->depth;
   }
   else { N->parent = V->f; N->callpc = pc; N->depth = F->depth + 1; }
-  N->tail = tail | F->tail;
+  N->tail = tail;
   N->back = V->f; N->backpc = pc;
   if (N->depth > V->er[V->st.era].depth) V->er[V->st.era].depth = N->depth;
   k = F->off + a + b + va + cl->p->maxstacksize;  /* (what a call asks for) */

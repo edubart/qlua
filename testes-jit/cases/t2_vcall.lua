@@ -228,3 +228,34 @@ local r = {}
 local function deep (n) r[n] = f(5) if n < 250 then pcall(deep, n + 1) end end
 for _ = 1, 3 do r = {} pcall(deep, 1) print(#r) end
 end
+
+-- a call in a function that was entered by a tail call is no tail call
+do
+local function info (n) return n > 58 and debug.traceback("t", 1):gsub("%s+", " "):match("t2_vcall.-in main") or "" end
+local function mid (n) local s = info(n) return s end
+local function out (n) return mid(n) end
+local function f (n) local r for i = 1, n do r = out(i) end return r end
+for _ = 1, 9 do f(50) end print(f(60))
+end
+
+-- real calls and instructions of tier 1 inside of inlined functions
+do
+local tconcat, floor = table.concat, math.floor
+local function g(a, b) local t = {a, b} return t[1] + t[2] end
+local function f(n) local s = 0 for i = 1, n do s = s + g(i, 1) end return s end
+local function h(a, x) local s = tostring(a) local u = x * 2 return #s + u, s end
+local function k(n) local s, q = 0 for i = 1, n do local a, b = h(i, 0.5) s = s + a q = b end return s, q end
+local function big(a, b, c) local z = a for i = 1, 3 do z = z + b * c - i % 2 if z > 1000 then z = z - 1000 end end local y = tostring(z) return #y + z end
+local function mid(a) local x = big(a, 2, 3) return x + big(a, 1, 2) end
+local function r(n) local s = 0 for i = 1, n do s = (s + mid(i)) % 1001 end return s end
+local function va(...) local a, b = ... local s = a .. "x" return s, b end
+local function v(n) local s for i = 1, n do local a, b = va(i, i * 0.5) s = a .. b end return s end
+local cnt = 0 local function up(x) cnt = cnt + x local s = "" .. cnt return #s end
+local function w(n) local s = 0 for i = 1, n do s = s + up(i) end return s, cnt end
+for i = 1, 4 do print(f(30)) print(k(30)) print(r(30)) print(v(20)) print(w(20)) end
+local function er(i) local s = tostring(i) if i == 17 then error("e" .. debug.traceback("t", 1):gsub("%s+", " ")) end return #s end
+local function e(n) local s = 0 for i = 1, n do s = s + er(i) end return s end
+print(e(10)) print(e(10)) print(pcall(e, 20))
+local co = coroutine.wrap(function (n) local function y(i) local s = coroutine.yield(i) return s end local s = 0 for i = 1, n do s = s + y(i) end return s end)
+print(co(12)) for i = 1, 12 do io.write(tostring(co(i)), " ") end print()
+end
