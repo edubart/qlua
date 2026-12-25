@@ -203,6 +203,7 @@ typedef struct VLoop {
   int mem;             /* with a VO_T1: each turn begins with all in memory */
   VR pre, first, last, outer;  /* blocks */
   VR iv, cnt, init, count, tab;  /* tab: over 'ipairs': the table */
+  VR mk;               /* the version of the memory that it writes, at its start */
   int step;
   int f;               /* its frame */
   uint64_t set, up, kill;  /* it writes: slots of its frame, of the region's
@@ -2166,7 +2167,7 @@ static int vopen (VC *V, int head, int a, int run) {
   vfall(V, pre, L->first);
   if (L->mem) return vera(V, L->first, head, 0, 0);
   V->st.block = L->first; V->st.snap = 0;
-  mk = L->kill ? vmarker(V) : 0;
+  mk = L->mk = L->kill ? vmarker(V) : 0;
   vobopen(V, l, &h, w);
   memcpy(L->start, V->st.s, sizeof(L->start));
   for (s = 0; s < 64; s++) if (L->kill >> s & 1) V->st.v[s] = mk;
@@ -2247,7 +2248,7 @@ static void vcarry (VC *V, int l, int ty) {
   VR s = V->st.v[m], r, prev, t, q, inv, from;
   const VIns *S = VI(s);
   if (!(L->kill >> m & 1) || (L->kill >> VK_TAG(ty) & 1) || S->op != VO_STORE ||
-      VI(S->ver)->op != VO_NOP || VI(S->ver)->block != L->first || S->b == 0 ||
+      S->ver != L->mk || S->b == 0 ||
       VI(S->a)->op != VO_PTR || !vdom(V, VI(S->a)->block, L->pre) ||
       vinduct(V, S->b, &inv, &sub) != l) return;
   t = VI(S->a)->a;
@@ -2271,6 +2272,40 @@ static void vcarry (VC *V, int l, int ty) {
       vtophi(V, L, r, from, S->c);
     }
     return;
+  }
+}
+
+/* The same for the fields and outer variables that each turn of loop 'l' loads and stores:
+   where all stores of that kind go to known places, and the tag was checked before it */
+static void vkeep (VC *V, int l) {
+  VLoop *L = &V->lp[l];
+  VR r, prev;
+  for (r = V->chain[VO_LOAD]; r >= L->n; r = prev) {
+    const VIns *i = VI(r);
+    int a = i->a, k = i->k, ty = i->ty, tag = VK_TAG(ty), m;
+    VR s, v = 0, q;
+    prev = i->prev;
+    if (i->b != 0 || ty == TY_BOOL || (L->kill >> tag & 1) || i->ver != L->mk ||
+        !vdom(V, VI(a)->block, L->pre)) continue;
+    for (m = VK_UPV(TY_INT); m < 64; m++) {
+      for (s = V->st.v[m]; s && VI(s)->op == VO_STORE && VI(s)->a == a && VI(s)->b == 0;
+           s = VI(s)->ver)
+        if (v == 0 && (VI(s)->k == k || luaJ_mutated("t2.val.keepk"))) v = (VR)VI(s)->c;
+      if (v) break;
+    }
+    if (v == 0 || s != i->ver || VI(v)->ty != ty) continue;
+    for (q = V->chain[VO_TAG]; q; q = VI(q)->prev) {
+      const VIns *c = VI(q);
+      if (c->a == a && c->b == 0 && c->k == k + (int)offsetof(TValue, tt_) && c->ty == ty &&
+          c->ver == L->in.v[tag] && vdom(V, c->block, L->pre)) break;
+    }
+    if (q) {
+      VState st = V->st;
+      V->st = L->in; V->cur = L->outer; V->st.block = L->pre;
+      q = vload(V, ty, (VR)a, 0, k, m);
+      V->cur = l; V->st = st;
+      vtophi(V, L, r, q, v);
+    }
   }
 }
 
@@ -2335,6 +2370,7 @@ static int vclose (VC *V, int pc) {
     vcarry(V, V->cur, TY_INT); vcarry(V, V->cur, TY_FLT);
     if (R->why) return 0;
   }
+  if (L->kill && !L->mem) vkeep(V, V->cur);
   b = V->st.block;
   V->bl[b].snap = poll;
   L->last = (VR)(V->nb - 1);
