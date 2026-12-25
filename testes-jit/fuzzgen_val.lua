@@ -1,0 +1,141 @@
+-- fuzzgen_val.lua SEED: loops of numbers, arrays, fields and upvalues without
+-- calls (ljit_r_val.h), nested, with breaks, returns, sums that change their
+-- type, many live values, and now and then an item or field of another type
+local seed, R, pick, w, finish, chance, percent = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
+w [[
+local function show (v, d)
+  if type(v) == "table" then
+    if d > 2 then return "T" end
+    local s = {}
+    for i = 1, 12 do s[i] = show(rawget(v, i), d + 1) end
+    for _, k in ipairs{"x", "y", "n", "p", "q"} do s[#s + 1] = k .. "=" .. show(rawget(v, k), d + 1) end
+    return "{" .. table.concat(s, " ") .. "}"
+  end
+  return math.type(v) == "float" and ("%.14g"):format(v) .. "f" or tostring(v)
+end
+local function out (...) local t = table.pack(...); for i = 1, t.n do t[i] = show(t[i], 0) end
+  print(table.concat(t, " ")) end
+local function ints (n) local t = {} for i = 1, n do t[i] = (i * 7) % 11 + 1 end return t end
+local function flts (n) local t = {} for i = 1, n do t[i] = i * 0.75 end return t end
+local function obj (i) return {x = i * 1.5, y = i, n = 3, p = 0.5} end
+local function objs (n) local t = {} for i = 1, n do t[i] = obj(i) end return t end
+local function mat (n) local t = {} for i = 1, n do t[i] = flts(n) end return t end
+]]
+local nl = 0                       -- names of loop variables
+local function gen (f)
+  local NI, NF = R(1, percent(20) and 9 or 4), R(1, percent(20) and 10 or 4)
+  local idx = {"i1"}               -- integers in scope that are indices
+  local depth, lines = 0, 0
+  local function I () return percent(40) and idx[R(#idx)] or "i" .. R(NI) end
+  local function F () return "f" .. R(NF) end
+  local function key ()
+    local i = idx[#idx]
+    if #idx == 1 or percent(15) then return "(" .. I() .. " & 7) + 1" end
+    if percent(20) then i = idx[R(2, #idx)] end
+    return pick{i, i, i, i .. " + 1", i .. " - 1", "k + " .. i, "9 - " .. i, i .. " + 2", "3"}
+  end
+  local function iexp ()
+    local k = R(17)
+    if k <= 4 then return ("%s %s %s"):format(I(), pick{"+", "-", "*", "&", "|", "~"}, I())
+    elseif k == 5 then return ("%s %s %d"):format(I(), pick{"+", "-", "*", "%", "//", "&", "|", "~"}, R(9))
+    elseif k == 6 then return ("%s %s %s"):format(I(), pick{"//", "%"}, pick{"n", "k", "(" .. I() .. " | 1)", "8", "16"})
+    elseif k == 7 then return ("%s %s %d"):format(I(), pick{"<<", ">>"}, R(0, 5))
+    elseif k == 8 then return "-" .. I()
+    elseif k <= 11 then return "A[" .. key() .. "]"
+    elseif k == 12 then return pick{"#A", "#G", "n", "k", "UI"}
+    elseif k == 13 then return pick{"o.y", "o.n", "T.y"}
+    elseif k == 14 then return "O[" .. key() .. "].y"
+    elseif k == 15 then return R(9) .. " - " .. I()
+    elseif k == 16 then return tostring(R(-3, 99))
+    else return "(" .. I() .. " + " .. I() .. ") * 3 - " .. R(5) end
+  end
+  local function fexp ()
+    local k = R(17)
+    if k <= 4 then return ("%s %s %s"):format(F(), pick{"+", "-", "*", "/"}, F())
+    elseif k == 5 then return ("%s %s %s"):format(F(), pick{"+", "-", "*", "/"}, pick{"0.5", "2", "3", "1.25", "k", I()})
+    elseif k == 6 then return ("%s %s %s"):format(pick{"1", "2.5", I()}, pick{"-", "/", "+", "*"}, F())
+    elseif k == 7 then return "-" .. F()
+    elseif k <= 10 then return "G[" .. key() .. "]"
+    elseif k == 11 then return pick{"o.x", "o.p", "T.x", "UF", "T.o.x"}
+    elseif k == 12 then return "O[" .. key() .. "].x"
+    elseif k == 13 then return "M[" .. key() .. "][" .. key() .. "]"
+    elseif k == 14 then return ("G[%s] * %s + H[%s]"):format(key(), F(), key())
+    elseif k == 15 then return I() .. " / 4"
+    elseif k == 16 then return F() .. "^2"
+    else return pick{"1.5", "0.0", "-2.25", F()} end
+  end
+  local function cond ()
+    return pick{I() .. pick{" < ", " <= ", " == ", " ~= ", " > "} .. I(), I() .. pick{" < ", " >= ", " == ", " > "} .. R(9),
+      F() .. pick{" < ", " <= ", " == ", " > "} .. F(), F() .. pick{" < ", " >= ", " > "} .. pick{"1", "0.5", "3"},
+      "G[" .. key() .. "] > " .. F(), I() .. " % 2 == 0", "A[" .. key() .. "] ~= " .. R(9)}
+  end
+  local block
+  local function stat ()
+    lines = lines + 1
+    local k = R(31)
+    if k <= 6 then w(I() == "" and "" or ("i%d = %s"):format(R(NI), iexp()))
+    elseif k <= 12 then w(F() .. " = " .. fexp())
+    elseif k == 13 then w("s = s + " .. pick{fexp(), F(), iexp()})
+    elseif k == 14 then w("c = c + 1")
+    elseif k <= 16 then w("G[" .. key() .. "] = " .. fexp())
+    elseif k == 17 then w("A[" .. key() .. "] = " .. iexp())
+    elseif k == 18 then w("O[" .. key() .. "]." .. pick{"x = " .. fexp(), "y = " .. iexp()})
+    elseif k == 19 then w(pick{"o.x = ", "o.p = ", "T.x = ", "UF = "} .. fexp())
+    elseif k == 20 then w(pick{"o.y = ", "o.n = ", "UI = "} .. iexp())
+    elseif k == 21 then local a = key(); w(("G[%s] = G[%s] %s %s"):format(a, a, pick{"+", "*", "-"}, F()))
+    elseif k == 22 then w("M[" .. key() .. "][" .. key() .. "] = " .. fexp())
+    elseif k == 23 then local a, b = F(), F(); w(a .. ", " .. b .. " = " .. b .. ", " .. a)
+    elseif k == 24 then w(("if %s then break end"):format(cond()))
+    elseif k == 25 then w(("if %s then return s, c, i1, f1 end"):format(cond()))
+    elseif k <= 28 and depth < 4 then
+      depth = depth + 1; w("if " .. cond() .. " then"); block(3)
+      if chance(2) then w("else"); block(3) end
+      w("end"); depth = depth - 1
+    elseif depth < 3 and lines < 40 then
+      nl = nl + 1; local v = "j" .. nl
+      local kind = R(8); depth = depth + 1
+      if kind <= 6 then
+        w("for " .. v .. " = " .. pick{"1, n", "2, n - 1", "1, 8", "n, 1, -1", "1, n, 2", "k + 1, 6", "8, 2, -3", "3, k", "1, #A - 2"} .. " do")
+        idx[#idx + 1] = v; block(6); idx[#idx] = nil; w("end")
+      else
+        w("local " .. v .. " = " .. R(1, 3))
+        w(kind == 7 and "while " .. v .. " < 8 do" or "repeat")
+        if chance(2) then w(v .. " = " .. v .. " + 1"); idx[#idx + 1] = v; block(5); idx[#idx] = nil
+        else idx[#idx + 1] = v; block(3); idx[#idx] = nil; w(v .. " = " .. v .. " + " .. R(2)) end
+        w(kind == 7 and "end" or "until " .. v .. " > 7")
+      end
+      depth = depth - 1
+    else w(F() .. " = " .. F() .. " * 0.5") end
+  end
+  function block (n) for _ = 1, R(n) do stat() end if chance(8) then w "do end" end end
+  w("do local UI, UF, T = 4, 2.5, {x = 1.5, y = 2, o = obj(2)}")
+  w("function f" .. f .. " (A, G, H, O, M, o, n, k)")
+  w("local s, c = " .. pick{"0", "0.0"} .. ", 0")
+  for i = 1, NI do w(("local i%d = %d"):format(i, R(-3, 20))) end
+  for i = 1, NF do w(("local f%d = %d.25"):format(i, R(-3, 9))) end
+  local v = "j0"
+  w("for j0 = " .. pick{"1, n", "1, 8", "2, n - 1", "n, 1, -1", "1, n, 3"} .. " do")
+  idx[2] = v; depth = 1
+  for _ = 1, R(2, 9) do stat() end
+  w "end"
+  local r = {"s", "c"}
+  for i = 1, NI do r[#r + 1] = "i" .. i end
+  for i = 1, NF do r[#r + 1] = "f" .. i end
+  w("return " .. table.concat(r, ", ") .. " end")
+  w("function g" .. f .. " () return UI, UF, T.x end end")
+end
+w "local f1, f2, f3, g1, g2, g3"
+for f = 1, 3 do gen(f) end
+for f = 1, 3 do
+  w(("do local A, G, H, O, M, o, n, k = ints(10), flts(10), flts(12), objs(10), mat(10), obj(5), 8, 0"))
+  w(("for turn = 1, %d do"):format(R(6, 14)))
+  for _ = 1, R(0, 3) do
+    w(("if turn == %d then %s end"):format(R(3, 9), pick{"A[4] = 1.5", "G[3] = 7", "G = flts(5)", "O[5] = {y = 3, x = 2.5}",
+      "o = {x = 1, y = 2.5, n = 1}", "n = 6.0", "k = 1", "k = 2", "n = 0", "n = 3", "M[2] = nil", "A[6] = nil", "O[3].x = nil",
+      "A = ints(40); G = flts(40); O = objs(40); M = mat(40); n = 30",
+      "setmetatable(A, {__index = function () return 3 end, __len = function () return 5 end})",
+      "setmetatable(o, {__index = {p = 1.5}}); o.p = nil", "G[2] = 0/0", "H = G", "A[3] = math.mininteger", "k = -1"}))
+  end
+  w(("out(pcall(f%d, A, G, H, O, M, o, n, k)); out(A, G, o, O, g%d()) end end"):format(f, f))
+end
+finish()
