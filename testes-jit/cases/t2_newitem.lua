@@ -260,3 +260,21 @@ for i = 1, 15 do
   end
 end
 print(bad)
+
+-- nil for keys that are there at times
+local function clear (t, ks, d)
+  for i = 1, #ks do t[ks[i]] = nil; d[i] = i end
+  local n = 0
+  for k in pairs(t) do n = n + 1 end
+  return n
+end
+local keys = {}
+for i = 1, 40 do keys[i] = i % 4 == 0 and i * 100 or i % 4 == 1 and "n" .. i or i % 4 == 2 and {} or i % 8 == 3 end
+for r = 1, 40 do
+  local t = {x = 1, y = 2, z = 3}
+  if r % 10 == 0 then for i = 1, 40, r // 10 do t[keys[i]] = i end end
+  local n = clear(t, keys, {})
+  if r % 10 == 0 then print(r, n) end
+end
+local log = setmetatable({a = 1}, {__newindex = function (t, k, v) print(k, v) end})
+for r = 1, 40 do clear(r < 39 and {a = 1} or log, {"n1", 300, true}, {}) end
