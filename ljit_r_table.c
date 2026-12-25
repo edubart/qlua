@@ -163,12 +163,14 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
 }
 
 
-/* the same for a table without a metatable: item 'u' (from 0 on) is 0 then */
+/* the same for a table without a metatable: item 'u' (from 0 on) is 0 then.  -1: its
+   place is in the hash part, as may be those of more like it */
 int luaJ_growitem (lua_State *L, Table *t, lua_Unsigned u) {
   TValue o, v;
   val_(&o).gc = obj2gco(t); settt_(&o, ctb(LUA_VTABLE));
   setivalue(&v, 0);
-  return luaJ_append(L, &o, l_castU2S(u + 1u), &v, 1);
+  if (luaJ_append(L, &o, l_castU2S(u + 1u), &v, 1)) return 1;
+  return (u == t->asize && (isdummy(t) || hashfull(t))) ? 0 : -1;
 }
 
 
@@ -778,7 +780,7 @@ static int tplskips (const Proto *p, Instruction i, int r) {
     case OP_LOADNIL: return a > r || a + GETARG_B(i) < r;
     case OP_GETTABLE: case OP_ADD: case OP_SUB: case OP_MUL: case OP_MOD:
     case OP_POW: case OP_DIV: case OP_IDIV: case OP_BAND: case OP_BOR:
-    case OP_BXOR: case OP_SHL: case OP_SHR: case OP_MMBIN: case OP_SETTABLE:
+    case OP_BXOR: case OP_SHL: case OP_SHR: case OP_SETTABLE:
       if (GETARG_C(i) == r) return 0;  /* else: */  /* FALLTHROUGH */
     case OP_MOVE: case OP_GETI: case OP_GETFIELD: case OP_ADDI: case OP_ADDK:
     case OP_SUBK: case OP_MULK: case OP_MODK: case OP_POWK: case OP_DIVK:
@@ -786,7 +788,7 @@ static int tplskips (const Proto *p, Instruction i, int r) {
     case OP_SHRI: case OP_UNM: case OP_BNOT:
     case OP_NOT: case OP_LEN: case OP_EQ: case OP_LT: case OP_LE: case OP_EQK:
     case OP_EQI: case OP_LTI: case OP_LEI: case OP_GTI: case OP_GEI:
-    case OP_TESTSET:
+    case OP_TESTSET: case OP_MMBIN:  /* (C is no register) */
       return a != r && GETARG_B(i) != r;
     case OP_SETFIELD: case OP_SETI:
       return a != r && GETARG_C(i) != r;
