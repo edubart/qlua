@@ -581,6 +581,10 @@ typedef struct TR {
 #define srcof(R,s)	((R)->cur[s] & ST_COPY ? SRC((R)->cur[s]) : (s))
 #define inr(R,pc)	(((pc) >= (R)->h && (pc) <= (R)->e) ||  \
 			 (R)->ctxof[pc] > 0)
+/* from an instruction of the region to the next one, or back: the rest of the
+   function lies between the last one and the inlined code */
+#define NEXT(R,pc)	((pc) == (R)->e ? (R)->p->sizecode + 2 : (pc) + 1)
+#define PREV(R,pc)	((pc) == (R)->p->sizecode + 2 ? (R)->e : (pc) - 1)
 #define CT(R,pc)	(&(R)->ctx[(R)->ctxof[pc]])
 #define KT(R,pc)	(CT(R,pc)->p->k)
 #define PI(R,pc)	(&CT(R,pc)->pi[(pc) - CT(R,pc)->start])
@@ -1325,8 +1329,6 @@ static unsigned char *finish (TR *R) {
             hv = ADDR(code + R->items[t].off);
           }
         }
-        else if (rel->id == JIT_HOLE_ENTRY)
-          hv = (uint64_t)(uintptr_t)CT(R, item->t1pc)->p->jit_entry;
         else if (rel->id == JIT_HOLE_PC0 && (item->pc0 != 0 || item->baked))
           hv = item->pc0;
         else if (rel->id == JIT_HOLE_CFN && R->cst[item->srcpc] != JIT_ST_NONE)
@@ -1453,6 +1455,7 @@ static void loops (TR *R) {
         for (q = t; q <= pc && !inner; q++)
           if (in[q]) R->loop[q] = t;
         R->lhead[t] = R->ipair[pc] ? pc : t;
+        memset(&R->lw[t * 4], 0, 4 * sizeof(uint64_t));
         R->ctx[c].loops = 1;
       }
     }
@@ -1467,10 +1470,10 @@ static void loops (TR *R) {
   /* 'lend': the FORLOOP that is the only way out (a loop that is left early
      may be too short to pay for a check of all its items) */
   memset(R->lend, 0, (size_t)R->maxvn * sizeof(int));
-  for (pc = R->h; pc < R->vn; pc++)
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc))
     if (inr(R, pc) && R->loop[pc] >= 0 && !R->inl[pc] && R->retto[pc] < 0 &&
         GET_OPCODE(R->code[pc]) == OP_FORLOOP) R->lend[R->loop[pc]] = pc;
-  for (pc = R->h; pc < R->vn; pc++) {
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc)) {
     int h = R->loop[pc], k[MAXFNS];
     if (!inr(R, pc) || h < 0 || pc == R->lend[h]) continue;
     for (j = succs(R, pc, k) - 1; j >= 0; j--)
@@ -2200,8 +2203,11 @@ static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
   if (!learn(L, v, g, ty)) { free(v); return NULL; }
   for (h = (ty == TY_NUM) ? g->v->guards : NULL; h != NULL; h = h->next)
     if (h->num && h->n * 32 >= h->r->nentry && byturns(h) &&
-        findfact(v, h->p, h->pc, h->slot, 0) == NULL)
+        !(h->slot >= 1 << 10 && h->at >= 0) &&  /* (often a sum: a float from now on) */
+        findfact(v, h->p, h->pc, h->slot, 0) == NULL) {
       (void)learn(L, v, h, TY_NUM);
+      v->fb[v->nfb - 1].here = (g->ty == TY_FLT);  /* (fewer ways when all are alike) */
+    }
   return v;
 }
 
@@ -2238,20 +2244,20 @@ static int plans (TR *R) {
   if (R->weight == NULL) return 0;
   R->memo = (TRMemo *)tmem(R, MEMO * sizeof(TRMemo));  /* (the code is complete) */
   if ((wr = (short (*)[2])tmem(R, (size_t)R->maxvn * sizeof(*wr))) == NULL) return 0;
-  for (pc = R->h; pc < R->vn; pc++)
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc))
     if (inr(R, pc)) {
       wrslots_(R, pc, &lo, &hi); wr[pc][0] = (short)lo; wr[pc][1] = (short)hi;
     }
   R->wr = wr;
-  for (pc = R->h; pc < R->vn; pc++)
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc))
     if (inr(R, pc)) R->plan[pc] = (unsigned char)plan(R, pc);
   weights(R);
   loops(R);
-  for (pc = R->h; pc < R->vn; pc++)  /* (see 'items') */
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc))  /* (see 'items') */
     if (inr(R, pc) && GET_OPCODE(R->code[pc]) == OP_GETTABLE && R->loop[pc] >= 0 &&
         R->lend[R->loop[pc]] != 0 && (R->r->fun || R->loop[pc] != R->h)) R->narr = NARR;
   R->bitop = R->bidep = 0;
-  for (pc = R->h; pc < R->vn; pc++) {
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc)) {
     OpCode op = GET_OPCODE(R->code[pc]);
     if (!inr(R, pc)) continue;
     if (R->ctxof[pc] && (op == OP_SETTABUP ||
@@ -2307,8 +2313,9 @@ static int firstnodes (TR *R) {
 }
 
 /* the array 'f' for each instruction, inlined ones too: 'n' items, all 0 */
-#define PERPC(f,n)  \
-	(R->f = (__typeof__(R->f))tmem(R, (size_t)R->maxvn * (n) * sizeof(*R->f)))
+#define PERPC_(f,n,mem)  \
+	(R->f = (__typeof__(R->f))mem(R, (size_t)R->maxvn * (n) * sizeof(*R->f)))
+#define PERPC(f,n)	PERPC_(f, n, tmem)
 
 /* compile region 'r' for the live frame 'ci', whose registers are in their
    slots: the first version ('g' NULL), or one for the guard 'g' that saw
@@ -2374,8 +2381,10 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   if (R->full) goto fresh;
   vslots(R);
   R->maxvn = R->vn; R->nb = R->vn - R->h;  /* (the code is complete) */
-  PERPC(plan, 1); PERPC(same, 1); PERPC(lw, 4); PERPC(loop, 1); PERPC(lend, 1);
-  PERPC(lback, 1); PERPC(lhead, 1); PERPC(want, 1); PERPC(wantk, 1); PERPC(gone, 1);
+  PERPC(plan, 1); PERPC(same, 1); PERPC(loop, 1); PERPC(lend, 1);
+  PERPC(lback, 1); PERPC(lhead, 1);
+  PERPC_(lw, 4, tmemraw);  /* (cleared in 'loops', the others in 'plans') */
+  PERPC_(want, 1, tmemraw); PERPC_(wantk, 1, tmemraw); PERPC_(gone, 1, tmemraw);
   if (R->why != NULL) goto done;
   if (g != NULL && g->v->vn == R->vn) {  /* found again only by starting anew */
     R->nmixed = g->v->nmixed;
@@ -2475,14 +2484,22 @@ static int loadtype (CallInfo *ci, const TRGuard *g) {
   return tagtype(&v);
 }
 
+/* the value of the field of 'g', if the table has it at its node, or NULL */
+static const TValue *isthere (CallInfo *ci, const TRGuard *g) {
+  Instruction i = g->p->code[g->pc];
+  int set = (GET_OPCODE(i) == OP_SETFIELD);
+  const TValue *t, *v;
+  uint32_t nc;
+  if (!set && GET_OPCODE(i) != OP_GETFIELD) return NULL;
+  t = s2v(ci->func.p + 1 + g->fslot + (set ? 0 : GETARG_B(i) - GETARG_A(i)));
+  v = ttistable(t) ? nodeof(hvalue(t), fieldkey(g->p, i), &nc) : NULL;
+  return (v != NULL && nc == g->nc) ? v : NULL;
+}
+
 /* does the table of the store of 'g' have the key at its node, with a number? */
 static int numthere (CallInfo *ci, const TRGuard *g) {
-  Instruction i = g->p->code[g->pc];
-  const TValue *t = s2v(ci->func.p + 1 + g->fslot), *v;
-  uint32_t nc;
-  return GET_OPCODE(i) == OP_SETFIELD && ttistable(t) &&
-         (v = nodeof(hvalue(t), gcvalue(&g->p->k[GETARG_B(i)]), &nc)) != NULL &&
-         nc == g->nc && tagtype(v);
+  const TValue *v = isthere(ci, g);
+  return v != NULL && GET_OPCODE(g->p->code[g->pc]) == OP_SETFIELD && tagtype(v);
 }
 
 /* was the closure made by the function whose frame begins at 'base', and are
@@ -2524,6 +2541,8 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   g->tried = 1;
   ty = (g->fb && !luaJ_mutated("t2.fb.nohoist")) ? g->fb :
        seentype(ci, g);
+  if (g->fb == FB_MT && isthere(ci, g))  /* (only the table's other keys moved) */
+    g->nc = 0;
   if ((g->fb == FB_NODE && numthere(ci, g)) ||
       ((ty == TY_INT || ty == TY_FLT) && ty != g->ty && byturns(g))) ty = TY_NUM;
   if (g->fn != NULL) {

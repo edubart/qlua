@@ -254,11 +254,15 @@ typedef struct JitLid {
   lu_byte lsize, misses;  /* tables that a region took to have it */
   const void *key[1 << LIDBITS];
 } JitLid;
+#define KEYOF(n)	(keyisshrstr(n) ? (const void *)keystrval(n) : NULL)
 
-/* the table 't' of a region has not the number 'want', has it? */
+/* the table 't' of a region has not the number 'want': has it that layout? */
 int luaJ_h_haslid (lua_State *L, Table *t, int want) {
   JitLid *y = &((JitHint *)(void *)G(L)->jit)->lids[want];
-  if (luaJ_givelid(L, t) == want) return 1;
+  unsigned k = 0;
+  if (!isdummy(t) && t->lsizenode == y->lsize && gnode(t, 0)->u.lid == 0)
+    while (KEYOF(gnode(t, k)) == y->key[k])
+      if (++k == sizenode(t)) { gnode(t, 0)->u.lid = (unsigned short)want; return 1; }
   if (y->misses < MAXMISSES) y->misses++;
   return 0;
 }
@@ -273,7 +277,7 @@ int luaJ_givelid (lua_State *L, Table *t) {
   memset(&y, 0, sizeof(y));
   y.lsize = t->lsizenode;
   for (k = 0; k < n; k++) {
-    if (keyisshrstr(gnode(t, k))) y.key[k] = keystrval(gnode(t, k));
+    y.key[k] = KEYOF(gnode(t, k));
     x = x * 31 + (unsigned)((uintptr_t)y.key[k] >> 4);
   }
   x = (x ^ x >> 8 ^ x >> 16) & 255;
@@ -363,6 +367,7 @@ static int likecopy (const Table *t, const JitTpl *tpl) {
 ** have it, too, and all others that 't' has by then, without values and at the
 ** places that the stock functions gave them: they need not grow then, and have
 ** their fields at the same places.  Each time there is one key more at least.
+** A last copy teaches a learned template only early: regions know its layout.
 ** (The string of such a key may be freed one day, and 't' may be another table
 ** at the address of the last copy: only 'base' and 't' are read, and of 't' no
 ** key without a value.)
@@ -381,7 +386,8 @@ static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
     tpl->seen = tpl->made;
     if (++tpl->late < 8) return;
     most = tpl->late >= tpl->made / 2;
-    if (last && !most) return;
+    if (last && (!most || (tpl != base && tpl->made > MAXLATE / 8 &&
+                          !luaJ_mutated("t1.latekey.old")))) return;
   }
   if ((t->asize | base->t.asize) > 0 || n > MAXTPLNODES / 2 ||  /* (no lists) */
       !isabstkey(luaH_Hgetshortstr(cast(Table *, t), tsvalue(key)))) return;

@@ -121,7 +121,7 @@ uintptr_t luaJ_h_mmpost (lua_State *L, CallInfo *ci, StkId base) {
   k = (JitCont)((char *)ci_func(ci)->p->jit_entry + ci->u2.nres);
   if (ISCMP(*pc) && !luaJ_mutated("t1.mm.cmppost"))  /* its jump, or not */
     k = (JitCont)luaJ_pcaddr(ci_func(ci)->p, pcRel(ci->u.l.savedpc, ci_func(ci)->p) + 1);
-  __attribute__((musttail)) return k(L, ci, ci->func.p + 1);
+  { __attribute__((musttail)) return k(L, ci, ci->func.p + 1); }
 }
 
 /* a Lua function returned to 'ci', and compiled code does not go on: was it

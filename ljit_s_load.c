@@ -95,7 +95,7 @@ JIT_STENCIL(CONCAT) {
   if (jit_likely(G(L)->GCdebt > 0)) {
     int ok;
     T2_KEEP(ok = luaJ_h_join(L, JIT_RA, (unsigned int)JIT_U32(B)))
-    if (jit_likely(ok)) JIT_NEXT();
+    if (jit_likely(ok)) JIT_GOTO(CONT);  /* (JIT_NEXT would add moves) */
     if (G(L)->GCdebt > 0) JIT_GOTO(X1);
   }
   JIT_GOTO(X0);

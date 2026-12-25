@@ -389,10 +389,10 @@ static int setprot (JitState *js, uint32_t off, size_t size, int prot) {
 #define PF_DEAD		2	/* EXTRAARG: never entered */
 
 /* (the first ones in ljitgen.lua) */
-#define iscodehole(h)	((h) <= JIT_HOLE_ENTRY)
+#define iscodehole(h)	((h) <= JIT_HOLE_POST)
 
 /* code references (what a code hole points to) */
-enum { R_PC, R_XSTUB, R_XCSTUB, R_POST, R_PROBE, R_ENTRY };
+enum { R_PC, R_XSTUB, R_XCSTUB, R_POST, R_PROBE };
 
 /* items of the code stream */
 enum { I_ENTRY, I_MAIN, I_POST, I_OOL, I_XSTUB, I_XCSTUB };
@@ -563,7 +563,6 @@ static int coderef (Comp *C, const Item *it, int h, int *rpc) {
   }
   t = luaJ_t1target(p, pc, h);
   if (h == JIT_HOLE_POST) { kind = R_POST; t = pc; }
-  else if (h == JIT_HOLE_ENTRY) { kind = R_ENTRY; t = 0; }
   else if (h == JIT_HOLE_X0 || h == JIT_HOLE_X1 || h == JIT_HOLE_X2 ||
            h == JIT_HOLE_XT) kind = R_XSTUB;
   if (t < 0 || t >= n) {  /* no target, or never executed (e.g. after the
@@ -585,8 +584,7 @@ static int resolve (Comp *C, int kind, int t) {
     case R_XSTUB: return C->xstub[t];
     case R_XCSTUB: return C->xcstub[t];
     case R_POST: return C->postit[t] >= 0 ? C->postit[t] : C->xstub[t];
-    case R_PROBE: return C->probe[t];
-    default: return 0;  /* R_ENTRY: the prologue is the first item */
+    default: return C->probe[t];  /* R_PROBE */
   }
 }
 

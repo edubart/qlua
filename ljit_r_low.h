@@ -754,7 +754,7 @@ static int arrslot (TR *R, int s, int h) {
   if (k == NARR) for (k = 0; k < NARR && R->arrof[k] >= 0; k++) ;
   if (k == NARR) return -1;
   R->arrof[k] = (short)s;
-  for (pc = R->h; pc < R->vn; pc++)
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc))
     if (inr(R, pc) && R->loop[pc] == h) AIN(R, pc)[ARRS(R) + k] = W_NUM;
   return ARRS(R) + k;
 }
@@ -817,7 +817,7 @@ static int indexsum (TR *R, int pc, int x, int y, int sub) {
 /* how many instructions of loop 'h' load the upvalue with the pseudo-slot 's' */
 static int loadsup (TR *R, int h, int s) {
   int pc, n = 0;
-  for (pc = h; s >= R->nr && pc < R->vn; pc++)
+  for (pc = h; s >= R->nr && pc < R->vn; pc = NEXT(R, pc))
     n += inr(R, pc) && R->loop[pc] == h && !R->ctxof[pc] &&
          GET_OPCODE(R->code[pc]) == OP_GETUPVAL && R->nr + GETARG_B(R->code[pc]) == s;
   return n;
@@ -903,7 +903,7 @@ static int items (TR *R, int pc, int b, int c, int check) {
 */
 static void carry (TR *R) {
   int e, g, s, h, pc, step;
-  for (s = R->h + 1; s < R->vn && !R->cend; s++) {
+  for (s = R->h + 1; s < R->vn && !R->cend; s = NEXT(R, s)) {
     Instruction i = R->code[s], j;
     if (!inr(R, s) || GET_OPCODE(i) != OP_SETTABLE || GETARG_k(i) || R->inl[s] ||
         (h = R->loop[s]) < 0 || (e = R->lend[h]) == 0 || R->ctxof[s] != R->ctxof[e] ||
@@ -930,7 +930,7 @@ static void carry (TR *R) {
 /* what 'ant' says of the pseudo-slots of 'carry' */
 static void antcarry (TR *R) {
   int pc, k = CARRY(R), h = R->cend ? R->loop[R->cend] : 0;
-  for (pc = R->h; R->cend && pc < R->vn; pc++) {
+  for (pc = R->h; R->cend && pc < R->vn; pc = NEXT(R, pc)) {
     int at = pc;
     if (!inr(R, pc) || R->loop[pc] != h) continue;
     while (R->ctxof[at] != R->ctxof[h]) at = CT(R, at)->callpc;
@@ -1032,7 +1032,7 @@ static Kept place (TR *R, int h, int pc) {
 static int unkept (TR *R, const Kept *v) {
   int pc, st = 0;
   if (v->op == KUPVAL && v->key == NULL) return 0;
-  for (pc = R->h; pc < R->vn; pc++) {
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc)) {
     Instruction i = R->code[pc];
     OpCode op = GET_OPCODE(i);
     Kept w;
@@ -1058,7 +1058,7 @@ static int newkept (TR *R, const Kept *v) {
   int pc, k = R->nkept;
   if (k >= R->nroom - NTOP || R->mode != M_ANALYZE) return -1;
   memcpy(&R->kept[R->nkept++], v, sizeof(*v));
-  for (pc = R->h; pc < R->vn; pc++)
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc))
     if (inr(R, pc) && R->loop[pc] == v->h)
       AIN(R, pc)[KEPT(R) + k] = AOUT(R, pc)[KEPT(R) + k] = W_NUM | W_TAB;
   return KEPT(R) + k;
@@ -1334,11 +1334,10 @@ static int sameloads (TR *R, int pc, int end, int h, uint64_t *fx, int each,
 /* what loops write, and how many values they may keep */
 static void loopsets (TR *R) {
   int pc, lo, hi, k, x, n = 0;
-  for (pc = R->h; pc < R->vn; pc++) {
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc)) {
     int h = R->loop[pc];
     R->same[pc] = 0;
     if (!inr(R, pc) || h < 0) continue;
-    if (pc == h) memset(&R->lw[h * 4], 0, 4 * sizeof(uint64_t));
     if (GET_OPCODE(R->code[pc]) == OP_SETUPVAL && R->retto[pc] < 0) {
       if (!luaJ_mutated("t2.keep.upval")) R->lw[h * 4 + 3] |= (uint64_t)1 << 63;
       continue;
@@ -1348,11 +1347,12 @@ static void loopsets (TR *R) {
     for (x = luaJ_mutated("t2.keep.frame") ? 0 : R->inl[pc]; x; x = R->ctx[x].alt)
       for (k = R->ctx[x].off - 1; k < R->nf; k++) SETBIT(&R->lw[h * 4], k);
   }
-  for (pc = R->h; pc < R->vn; pc++)
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc))
     if (inr(R, pc) && R->loop[pc] == pc) {
       uint64_t fx[4];
       for (k = 0; k < 4; k++) fx[k] = ~R->lw[pc * 4 + k];
-      n += sameloads(R, pc, CT(R, pc)->start + CT(R, pc)->n, pc, fx, 1, &x);
+      n += sameloads(R, pc, R->ctxof[pc] ? CT(R, pc)->start + CT(R, pc)->n : R->e + 1,
+                     pc, fx, 1, &x);
     }
   for (k = 0; k < R->nsums; k++, n++) R->same[R->rep[k]] = 4;
   R->nroom = n == 0 ? 0 : (n < NKEPT ? n : NKEPT) + NTOP;
@@ -1383,6 +1383,16 @@ static int keyname (TR *R, char *ks, Opnd *o, int t) {
     sprintf(ks, "_%d", s);
   }
   if (t >= 0) sprintf(ks + strlen(ks), "_%d", t);
+  return 1;
+}
+
+/* the value of slot 'a', which is in memory, is kept, too */
+static int keepmem (TR *R, int a) {
+  Item *t;
+  if (R->into < 0) return 1;
+  if (!killcopies(R, R->into) || !(t = put(R, JIT_ST_t2_movemem, R->into))) return 0;
+  t->rb = SLOTS(a);
+  R->cur[R->into] = ST_OK;
   return 1;
 }
 
@@ -1551,7 +1561,14 @@ static int looked (TR *R, int pc, int how, int it) {
 /* the item at 'pc', of any type, by the stencils named 'pre' and 'ks' */
 static int anyload (TR *R, int pc, int t, int pre, const char *ks, const Opnd *c, Ref w) {
   int how = looks(R, pc, t), a = GETARG_A(R->code[pc]), it = 0;
+  int b = srcof(R, GETARG_B(R->code[pc]));
   if (how == 's') how = 0;
+  /* (these templates do not ask for the type: it is checked here when 'b' was
+     to be checked on its way to a register and has found none) */
+  if (how && t < 0 && TYPE(R->cur[b]) != TY_TAB && !luaJ_mutated("t2.look.tab")) {
+    if (!typeditem(R, b, TY_TAB, 0, -1, pc, b, 0)) return 0;
+    R->cur[b] = TY_TAB;
+  }
   if (!killcopies(R, a)) return 0;
   if (R->mode == M_EMIT) {
     it = t1item(R, how ? stidx("tm_%clook%c%s", pre, how, ks) :

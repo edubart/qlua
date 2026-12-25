@@ -947,7 +947,7 @@ static void giveto (TR *R, int m) {
   if (GET_OPCODE(R->code[pc]) == OP_TFORCALL)
     lo = tgt(R, end = pc + 1, JIT_HOLE_TARGET);
   memset(wr, 0, sizeof(wr));
-  for (p = R->h; p < R->vn; p++) {
+  for (p = R->h; p < R->vn; p = NEXT(R, p)) {
     int o = inr(R, p) ? outerpc(R, p) : -1;
     if (o < lo || o > end) continue;
     gone |= R->gone[p];

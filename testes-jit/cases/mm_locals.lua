@@ -1,5 +1,6 @@
 -- the frame of the caller as a metamethod sees and changes it: locals,
 -- '(temporary)' slots, upvalues; variables that both share
+collectgarbage("stop")  -- (a collection clears dead slots)
 local M = dofile((arg[0]:match(".*/") or "") .. "_mm.lua")
 local hot, forms, make = M.hot, M.forms, M.make
 local getlocal, setlocal = debug.getlocal, debug.setlocal

@@ -696,6 +696,7 @@ T2_STENCIL(tr_true) {
 #define T2_NOCI2	(T2_NOCI1 || JIT_CI->next->next == NULL)
 #define T2_NOCI3	(T2_NOCI2 || JIT_CI->next->next->next == NULL)
 #define T2_NOCI4	(T2_NOCI3 || JIT_CI->next->next->next->next == NULL)
+#define T2_NOCI5	(T2_NOCI4 || JIT_CI->next->next->next->next->next == NULL)
 #define TR_ROOM_(name,d,more)  \
 T2_STENCIL(name##_##d) {  \
   T2_ROOMOK(d, X1, B, "t2.room")  \
@@ -721,7 +722,7 @@ T2_STENCIL(tr_roomn_1) {
 T2_STENCIL(t2_room_##d) {  \
   T2_ROOMOK(d, X0, A, "t2.bi")  \
   T2_NEXT(); }
-T2_ROOM(1) T2_ROOM(2) T2_ROOM(3) T2_ROOM(4)
+T2_ROOM(1) T2_ROOM(2) T2_ROOM(3) T2_ROOM(4) T2_ROOM(5)
 /* an iterator may be called: it counts as a C call */
 T2_STENCIL(tr_ccalls) {
   T2_X0IF(getCcalls(L) + 1 >= LUAI_MAXCCALLS, "t2.bi.ccalls")

@@ -108,7 +108,7 @@ static const LClosure *mmclosure (TR *R, int pc, const Ctx *c, int *is) {
   int ty, set = ISMMSET(i);
   const TValue *v = specval(R, pc, MMOBJ(i), 0, &ty);
   if (v == NULL || !ttistable(v) || hvalue(v)->metatable == NULL ||
-      findfb(R, pc, c->off - 1, 0) != NULL ||
+      findopnd(R, pc, c->off - 1) != NULL ||
       mmnodeof(hvalue(v)->metatable,
                G(R->L)->tmname[set ? TM_NEWINDEX : TM_INDEX], &v) == 0 ||
       !ttisLclosure(v) || clLvalue(v)->p != c->p) return NULL;
@@ -567,7 +567,6 @@ static int lowgetfield (TR *R, int pc) {
   int a = GETARG_A(i), ty, t, it = 0, how, num, way;
   uint32_t nc = R->isk ? R->isnc : fieldsite(R, pc);
   int pre = nc == MANYNODES ? 'f' : 'b';
-  Item *it2;
   char ks[24];
   if (nc == 0 || (pre == 'f' && findfb(R, pc, a, 0) != NULL)) pre = 'o';
   if (!fieldopnd(R, pc, fieldtab(R, i), a, &t)) return 0;
@@ -610,13 +609,7 @@ static int lowgetfield (TR *R, int pc) {
   if (how) return looked(R, pc, how, it);
   if (!defmem(R, a)) return 0;
   if (pre == 'o') R->into = -1;  /* (maybe by '__index') */
-  if (R->into >= 0) {
-    if (!killcopies(R, R->into)) return 0;
-    if (!(it2 = put(R, JIT_ST_t2_movemem, R->into))) return 0;
-    it2->rb = SLOTS(a);
-    R->cur[R->into] = ST_OK;
-  }
-  return copyinto(R, pc) && fall(R, pc + 1);
+  return keepmem(R, a) && copyinto(R, pc) && fall(R, pc + 1);
 }
 
 /* the length of what is a table in a register; else in the slots */
@@ -822,7 +815,7 @@ static int upslot (TR *R, int pc, int b, int want, int h) {
   if (-k == NARR + NUPT || !want || R->mode != M_ANALYZE) return -1;
   k = -k;
   R->arrof[k] = (short)R->upsrc; R->upvof[k] = (unsigned char)b;
-  for (pc = R->h; pc < R->vn; pc++)
+  for (pc = R->h; pc < R->vn; pc = NEXT(R, pc))
     if (inr(R, pc) && (h == -2 || R->loop[pc] == h))
       AIN(R, pc)[ARRS(R) + k] = AOUT(R, pc)[ARRS(R) + k] = (unsigned char)want;
   return ARRS(R) + k;

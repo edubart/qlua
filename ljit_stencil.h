@@ -58,7 +58,7 @@
 **            compare/test: the target of the fused JMP; for arithmetic:
 **            the out-of-line MMBIN* stencil at pc+1 = the slow path)
 **     X0/X1/X2  exit to the interpreter before pc/pc+1/pc+2 (J_INTERP)
-**     XT     exit before TARGET;  POST  companion;  ENTRY  the prologue
+**     XT     exit before TARGET;  POST  companion
 **   JIT_EXIT(J_*) returns to the driver (lvm.c).  Fused pairs: compare/
 **   test + JMP, arithmetic + MMBIN*: the consumed pc keeps its own
 **   standalone stencil out of line (its pcmap entry), selected as usual.
@@ -209,7 +209,7 @@ typedef JIT_PN uintptr_t (*JitFn) (JIT_PARAMS);
 /* code: continuations with the stencil signature */
 JIT_DECL_CODE(CONT); JIT_DECL_CODE(SKIP); JIT_DECL_CODE(TARGET);
 JIT_DECL_CODE(X0); JIT_DECL_CODE(X1); JIT_DECL_CODE(X2); JIT_DECL_CODE(XT);
-JIT_DECL_CODE(POST); JIT_DECL_CODE(ENTRY);
+JIT_DECL_CODE(POST);
 /* slot byte offsets (A*sizeof(StackValue) etc.) */
 JIT_DECL_HOLE(RA); JIT_DECL_HOLE(RB); JIT_DECL_HOLE(RC);
 /* raw operands (B and C are vB/vC for ivABC opcodes) */

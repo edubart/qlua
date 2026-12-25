@@ -730,7 +730,7 @@ static int f_format (lua_State *L, StkId a, int n) {
       }
       else {
         int k = 6;  /* precision */
-        lua_Number x;
+        lua_Number x = 0;
         lua_Unsigned u = 0;
         if (*f == '.')
           for (k = 0, f++, i = 0; i < 2 && lisdigit(cast_uchar(*f)); i++)

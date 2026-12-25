@@ -80,3 +80,19 @@ do
   for _ = 1, 5 do show(three(t, 60)) end
   t[50] = "x"; show(pcall(three, t, 60)); t[50] = "70"; show(pcall(three, t, 60))
 end
+
+-- the result goes to the float: from math.huge on over integers, and limits
+do
+  local max, min = rmax, math.min
+  local function range(t) local lo, hi = 1/0, -1/0
+    for i = 1, #t do lo = min(lo, t[i]); hi = max(t[i], hi) end return lo, hi end
+  local function clamp(t) local s = 0.0
+    for i = 1, #t do local x = t[i]; x = max(x, 0); x = min(255, x); s = s * 0.5 + x end return s end
+  local ints, floats = {}, {}
+  for i = 1, 60 do ints[i] = i * 37 % 101 - 50; floats[i] = i * 37 % 101 * 7 - 200.5 end
+  for _ = 1, 4 do show(range(ints)); show(clamp(floats)) end
+  for _, v in ipairs{0/0, 1/0, -1/0, -0.0, 255.0, 1 << 53, (1 << 53) + 1, math.mininteger, "7"} do
+    ints[50], floats[50] = v, v
+    show(pcall(range, ints)); show(pcall(clamp, floats))
+  end
+end

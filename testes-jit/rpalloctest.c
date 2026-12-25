@@ -164,9 +164,9 @@ static void audit (const char *when) {
   }
   for (i = 0; i < NHUGE; i++)
     if (H.huge[i]) kept += H.huge[i]->size;
-  if (kept != H.kept || mapped != H.mapped)
-    FAIL("%s: %zu kept (%zu), %zu mapped (%zu)", when, H.kept, kept,
-         H.mapped, mapped);
+  if (kept != H.kept || H.low > kept || mapped != H.mapped)
+    FAIL("%s: %zu kept (%zu, low %zu), %zu mapped (%zu)", when, H.kept, kept,
+         H.low, H.mapped, mapped);
 }
 
 /* ---------------------------------------------------------------- blocks */
