@@ -90,14 +90,15 @@ case("replaced", function ()
   return table.concat(o, " ")
 end)
 
--- all slots of the function that indexes the result ('__index' is called above
--- its frame): what the calls leave in those above its variables
+-- all variables of the function that indexes the result ('__index' is called above
+-- its frame), the hidden ones of the loop too; other slots are free for regions
 local function slots (o)
   return setmetatable({}, {__index = function (_, tag)
     for i = 1, 60 do
       local n, v = debug.getlocal(2, i)
       if n == nil then break end
-      o[#o + 1] = (type(v) == "function" or type(v) == "table") and type(v) or tostring(v)
+      o[#o + 1] = n:find("^%(.*temporary%)") and "." or
+                  (type(v) == "function" or type(v) == "table") and type(v) or tostring(v)
     end
     o[#o + 1] = tag
   end})

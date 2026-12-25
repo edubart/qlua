@@ -687,6 +687,15 @@ static inline __attribute__((always_inline)) uint64_t nextrand (uint64_t *s) {
   s[0] = s0 ^ s3; s[1] = s1 ^ s2; s[2] = s2 ^ (s1 << 17); s[3] = ROTL(s3, 45);
   return ROTL(s1 * 5, 7) * 9;
 }
+/* 0 to 'n', as 'project' does it */
+static inline __attribute__((always_inline)) uint64_t randomto (uint64_t *s, uint64_t n) {
+  uint64_t lim = n ? ~(uint64_t)0 >> __builtin_clzll(n) : 0, r;
+  do {
+    r = nextrand(s) & lim;
+    __asm__("" : "+m"(*(uint64_t (*)[4])s));  /* (not in registers) */
+  } while (jit_unlikely(r > n));
+  return r;
+}
 
 /* 'low', 'up': the limits, checked before the state changes */
 #define RANDOM(nargs,low,up)  \
@@ -700,12 +709,7 @@ JIT_STENCIL(CALL__random##nargs) {  \
     if (((nargs) < 1 || ttisinteger(x) || JIT_MUTATED("t1.im.random.x")) &&  \
         ((nargs) < 2 || ttisinteger(y) || JIT_MUTATED("t1.im.random.y")) &&  \
         ((low) <= (up) || JIT_MUTATED("t1.im.random.empty"))) {  \
-      uint64_t n = l_castS2U(up) - l_castS2U(low), r;  \
-      uint64_t lim = n ? ~(uint64_t)0 >> __builtin_clzll(n) : 0;  \
-      do {  \
-        r = nextrand(s) & lim;  \
-        __asm__("" : "+m"(*(uint64_t (*)[4])s));  /* (not in registers) */  \
-      } while (jit_unlikely(r > n));  \
+      uint64_t r = randomto(s, l_castS2U(up) - l_castS2U(low));  \
       MATH_RETI(l_castU2S(r + l_castS2U(low)))  \
     }  \
   MATH_END  \
