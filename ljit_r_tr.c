@@ -2473,14 +2473,22 @@ static int loadtype (CallInfo *ci, const TRGuard *g) {
   return tagtype(&v);
 }
 
+/* the value of the field of 'g', if the table has it at its node, or NULL */
+static const TValue *isthere (CallInfo *ci, const TRGuard *g) {
+  Instruction i = g->p->code[g->pc];
+  int set = (GET_OPCODE(i) == OP_SETFIELD);
+  const TValue *t, *v;
+  uint32_t nc;
+  if (!set && GET_OPCODE(i) != OP_GETFIELD) return NULL;
+  t = s2v(ci->func.p + 1 + g->fslot + (set ? 0 : GETARG_B(i) - GETARG_A(i)));
+  v = ttistable(t) ? nodeof(hvalue(t), fieldkey(g->p, i), &nc) : NULL;
+  return (v != NULL && nc == g->nc) ? v : NULL;
+}
+
 /* does the table of the store of 'g' have the key at its node, with a number? */
 static int numthere (CallInfo *ci, const TRGuard *g) {
-  Instruction i = g->p->code[g->pc];
-  const TValue *t = s2v(ci->func.p + 1 + g->fslot), *v;
-  uint32_t nc;
-  return GET_OPCODE(i) == OP_SETFIELD && ttistable(t) &&
-         (v = nodeof(hvalue(t), gcvalue(&g->p->k[GETARG_B(i)]), &nc)) != NULL &&
-         nc == g->nc && tagtype(v);
+  const TValue *v = isthere(ci, g);
+  return v != NULL && GET_OPCODE(g->p->code[g->pc]) == OP_SETFIELD && tagtype(v);
 }
 
 /* was the closure made by the function whose frame begins at 'base', and are
@@ -2522,6 +2530,8 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   g->tried = 1;
   ty = (g->fb && !luaJ_mutated("t2.fb.nohoist")) ? g->fb :
        seentype(ci, g);
+  if (g->fb == FB_MT && isthere(ci, g))  /* (only the table's other keys moved) */
+    g->nc = 0;
   if ((g->fb == FB_NODE && numthere(ci, g)) ||
       ((ty == TY_INT || ty == TY_FLT) && ty != g->ty && byturns(g))) ty = TY_NUM;
   if (g->fn != NULL) {
