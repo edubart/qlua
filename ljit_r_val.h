@@ -3017,6 +3017,7 @@ static int vraises (VC *V, int pc) {
           op == OP_GETFIELD || op == OP_SELF || (op >= OP_ADDI && op <= OP_SHRI) ||
           op == OP_UNM || op == OP_LEN;
   int k, regs[3];  /* (n: B; B and C; A and B; A) */
+  if (n == 0) return 0;
   regs[0] = n < 3 ? GETARG_B(i) : GETARG_A(i);
   regs[1] = n == 2 ? GETARG_C(i) : GETARG_B(i);
   for (k = 0; k < (n == 4 ? 1 : n == 3 ? 2 : n); k++) {
@@ -4357,8 +4358,7 @@ static int vinscode (VC *V, VR r) {
 static int vmoves (VC *V, int b, int to) {
   TR *R = V->R;
   struct { VR v, src; int to, from; } m[2 * VNAMES];
-  int n = 0, k, j, d, way = V->bl[to].pred[0] != b;
-  int over = JIT_ST_t2_lmf_7, od = 32 + 7;  /* from slot to slot: the bits */
+  int n = 0, k, j, d, f, way = V->bl[to].pred[0] != b;
   VR r;
 #define PLACE(r)	/* a register, a float one, a slot; or -1: a constant */  \
 	(ISK(r) ? -1 : !VHASREG(r) ? 63 - V->loc[r] : V->loc[r] + (VISFLT(r) ? 32 : 0))
@@ -4378,27 +4378,31 @@ static int vmoves (VC *V, int b, int to) {
     if (k == n) {  /* only circles: one of registers before one of slots alone */
       for (k = n - 1; k > 0 && m[k].to >= 64; k--) ;
       d = m[k].to;
-      if (d >= 64) { if (slotitem(R, JIT_ST_t2_lmi_5, d - 64) < 0) return 0; }
-      else if (!movereg(R, PLACETY(d), d < 32 ? ISCR : 7, d & 31)) return 0;
+      for (j = 0; m[j].from != d; j++) ;
+      f = VISFLT(m[j].src);  /* what is there goes to a scratch register */
+      if (d >= 64) {
+        if (slotitem(R, f ? JIT_ST_t2_lmf_7 : JIT_ST_t2_lmi_5, d - 64) < 0) return 0;
+      }
+      else if (!movereg(R, PLACETY(d), f ? 7 : ISCR, d & 31)) return 0;
       for (j = 0; j < n; j++)
-        if (m[j].from == m[k].to) m[j].from = d >= 32 && d < 64 ? 32 + 7 : ISCR;
-      if (d >= 32 && d < 64) { over = JIT_ST_t2_lmi_5; od = ISCR; }
-      else { over = JIT_ST_t2_lmf_7; od = 32 + 7; }
+        if (m[j].from == d) m[j].from = f ? 32 + 7 : ISCR;
     }
     d = m[k].from;
+    f = VISFLT(m[k].v);
     if (m[k].to < 64) {
-      int f = VISFLT(m[k].v), reg = m[k].to & 31;
+      int reg = m[k].to & 31;
       if (d >= 0 && d < 64) { if (!movereg(R, PLACETY(d), reg, d & 31)) return 0; }
       else if ((f ? vfreg(V, m[k].src, reg) : vireg(V, m[k].src, reg)) < 0) return 0;
     }
+    else if (d >= 64) {
+      Item *t = item(R, f ? JIT_ST_t2_movemem_f : JIT_ST_t2_movemem_i);
+      if (t == NULL) return 0;
+      t->ra = SLOTS(m[k].to - 64); t->rb = SLOTS(d - 64);
+    }
     else {
       if (d < 0) {  /* (no circle is open yet, as each is closed before the next) */
-        d = VISFLT(m[k].src) ? 32 + 7 : ISCR;
-        if ((d > 32 ? vfreg(V, m[k].src, 7) : vireg(V, m[k].src, ISCR)) < 0) return 0;
-      }
-      else if (d >= 64) {
-        if (slotitem(R, over, d - 64) < 0) return 0;
-        d = od;
+        d = f ? 32 + 7 : ISCR;
+        if ((f ? vfreg(V, m[k].src, 7) : vireg(V, m[k].src, ISCR)) < 0) return 0;
       }
       if (!storeslot(R, PLACETY(d), d & 31, m[k].to - 64)) return 0;
     }
