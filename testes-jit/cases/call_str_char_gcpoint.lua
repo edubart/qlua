@@ -2,6 +2,7 @@
 -- results of the string library (string.sub, ...) are GC points, as
 -- 'lua_pushlstring' in stock Lua: a loop whose only GC point is such a
 -- call runs pending finalizers inside the loop, not after it
+collectgarbage("incremental")
 local t = {}
 local function loop (name, f)
   setmetatable({}, {__gc = function () print(name, "finalized") end})
