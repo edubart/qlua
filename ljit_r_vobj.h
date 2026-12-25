@@ -60,8 +60,8 @@ static VR vnewob (VC *V, const VOb *like) {
   return r;
 }
 static int vnewname (VC *V) {
-  if (V->nname == VNAMES) { V->R->why = "v:names"; return VNAMES - 1; }
-  return V->nname++;
+  if (V->nn == VNAMES) { V->R->why = "v:names"; return VNAMES - 1; }
+  return V->nn++;
 }
 
 /* index of the key 'k', or 'i' if that is NULL; or -1 */
@@ -110,7 +110,7 @@ static VR vreal (VC *V, VR r) {
   VOb *o = &V->ob[k];
   for (j = 0; j < o->n; j++) {
     x = V->st.s[o->name[j]];
-    if (x != 0 && vobplace(o, j, &item) == 0) V->R->why = "v:late key";
+    if (x != 0 && vobplace(o, j, &item) == 0 && VI(x)->ty != TY_NIL) V->R->why = "v:late key";
     if (VISOBJ(x)) vreal(V, x);
   }
   if (V->R->why || (e = vexample(V, o)) == NULL) return 1;
@@ -118,21 +118,31 @@ static VR vreal (VC *V, VR r) {
   t = append(V, VO_NEW, TY_TAB, 0, 0, 0, k, V->st.block);
   VI(t)->d = x;
   V->ex[t] = e;
-  for (j = 0; j < o->n; j++) {
-    uint32_t at;
+  VI(t)->ver = V->st.v[VK_TAGS];
+  for (j = 0; j < o->n; j++) {  /* (no exit has to know of these stores) */
+    int at, kt;
+    VR base;
     TValue y;
     if (V->st.s[o->name[j]] == 0) continue;
     x = vrd(V, &V->st, o->name[j]);
-    at = vobplace(o, j, &item);
-    append(V, VO_INIT, VI(x)->ty, t, x, item, (int)at, V->st.block);
-    if (VI(x)->ty != TY_TAB) memset(&y, 0, sizeof(y));  /* its type */
-    else if (V->ex[x] == NULL) continue;
-    else y.value_.gc = obj2gco(V->ex[x]);
-    y.tt_ = (lu_byte)vtag(VI(x)->ty);
-    if (item) obj2arr(e, at - 1, &y);
-    else setobj(V->R->L, (TValue *)(void *)((char *)e->node + (BARE(at) >> 8)), &y);
+    if (VI(x)->ty == TY_NIL) continue;
+    at = (int)vobplace(o, j, &item);
+    y.tt_ = vtags[VI(x)->ty]; y.value_.gc = (GCObject *)V->ex[x];
+    if (item) {
+      obj2arr(e, (unsigned)at - 1, &y);
+      kt = at - 1 + (int)sizeof(unsigned); at *= -8;
+    }
+    else {
+      at = (int)(BARE((uint32_t)at) >> 8);
+      setobj(V->R->L, (TValue *)(void *)((char *)e->node + at), &y);
+      kt = at + (int)offsetof(TValue, tt_);
+    }
+    base = WORLD(VO_PTR, TY_TAB, t, 0, item ? (int)offsetof(Table, array)
+                                            : (int)offsetof(Table, node));
+    if (VI(x)->ty != TY_BOOL) append(V, VO_STORE, VI(x)->ty, base, 0, x, at, V->st.block);
+    append(V, VO_STAG, VI(x)->ty, base, 0, x, kt, V->st.block);
   }
-  for (s = 0; s < V->nname; s++)
+  for (s = 0; s < V->nn; s++)
     if (V->st.s[s] == r) V->st.s[s] = t;
   return t;
 }
@@ -177,7 +187,7 @@ static int vobset (VC *V, VR r, const TString *key, lua_Integer i, VR v) {
 /* the value of object 'r' [key], or 0 */
 static VR vobget (VC *V, VR r, const TString *key, lua_Integer i) {
   int j = vobkey(OB(r), key, i);
-  if (j < 0 || V->st.s[OB(r)->name[j]] == 0) { V->R->why = "v:nil field"; return 1; }
+  if (j < 0 || V->st.s[OB(r)->name[j]] == 0) return vkbits(V, TY_NIL, 0);
   return vrd(V, &V->st, OB(r)->name[j]);
 }
 
@@ -210,7 +220,7 @@ static int vlowobj (VC *V, int pc) {
     if (R->why) return 0;
     OB(r)->tpl = t; OB(r)->pc = pc;
   }
-  else if (op == OP_MOVE) return -1;
+  else if (op == OP_MOVE || op == OP_NOT) return -1;
   else if (op == OP_SETFIELD || op == OP_SETI || op == OP_SETLIST) {
     VR o = RD(a), v;
     if (R->why) return 0;
@@ -300,7 +310,7 @@ static int vobmeet (VC *V, VState *x, VState *y, int pc) {
  again:
   if (V->R->why) return 0;
   vheld(V, x, l, &hx); vheld(V, y, l, &hy);
-  for (s = 0; s < V->nname; s++) {  /* (it grows) */
+  for (s = 0; s < V->nn; s++) {  /* (it grows) */
     VR u = x->s[s], v = y->s[s];
     if (!hx.on[s] || !hy.on[s]) continue;
     if (!VISOBJ(u) && !VISOBJ(v)) continue;
@@ -347,11 +357,11 @@ static void vobset_ (VC *V, int pc, int e, uint64_t set, VHeld *h, unsigned char
   if (V->R->why) return;
   memset(w, 0, VNAMES);
   vheld(V, &V->st, l, h);
-  for (s = 0; s < VSLOTS; s++) w[s] = (unsigned char)(set >> s & 1);
+  for (s = 0; s < V->R->p->maxstacksize; s++) w[s] = (unsigned char)(set >> s & 1);
   for (k = 0; k < V->nob; k++)
     for (j = 0; h->n[k] > 0 && j < V->ob[k].n; j++)
       w[V->ob[k].name[j]] = (unsigned char)vobwritten(V, pc, e, &V->ob[k], j);
-  for (s = 0; s < V->nname; s++) {
+  for (s = 0; s < V->nn; s++) {
     VR r = V->st.s[s];
     if (w[s] && h->on[s] && VISOBJ(r) && h->n[VI(r)->k] > 1 &&
         !luaJ_mutated("t2.obj.open")) {
@@ -365,9 +375,9 @@ static void vobset_ (VC *V, int pc, int e, uint64_t set, VHeld *h, unsigned char
 static void vobopen (VC *V, int l, VHeld *h, unsigned char *w) {
   VLoop *L = &V->lp[l];
   int s, j;
-  for (s = 0; s < V->nname && V->R->why == NULL; s++) {  /* (it grows) */
+  for (s = 0; s < V->nn && V->R->why == NULL; s++) {  /* (it grows) */
     VR r = V->st.s[s];
-    if (!w[s] || (s >= VSLOTS && !h->on[s])) continue;
+    if (!w[s] || (s >= V->R->p->maxstacksize && !h->on[s])) continue;
     if (h->on[s] && VISOBJ(r)) {
       VR p = vcopyob(V, &L->in, r);
       if (V->R->why) return;
@@ -381,7 +391,7 @@ static void vobopen (VC *V, int l, VHeld *h, unsigned char *w) {
       }
       V->st.s[s] = p;
     }
-    else if (s < VSLOTS || r != 0) V->st.s[s] = h->on[s] ? (VR)(VLAZY | l) : VDEAD;
+    else if (s < V->R->p->maxstacksize || r != 0) V->st.s[s] = h->on[s] ? (VR)(VLAZY | l) : VDEAD;
   }
 }
 

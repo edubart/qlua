@@ -748,22 +748,13 @@ EACHF(SUBSTR) SUBSTR(7)
 JIT_STENCIL(name##_##t) {  \
   TValue *v = gval(BK_NODE(PH(t)));  \
   v->value_.val; settt_(v, tag); JIT_NEXT(); }
-/* and the item at index SC (from 0) */
-#define NITEM(name,t,val,tag)  \
-JIT_STENCIL(name##_##t) {  \
-  Value *arr = PH(t)->array;  \
-  ptrdiff_t i = JIT_S32(SC);  \
-  arr[-1 - i].val; ((lu_byte *)arr)[(ptrdiff_t)sizeof(unsigned) + i] = tag;  \
-  JIT_NEXT(); }
 #define NSETR(t,d)  \
   NSET(nseti_##d, t, i = I(d), LUA_VNUMINT)  \
-  NSET(nsett_##d, t, gc = (GCObject *)(uintptr_t)I(d), ctb(LUA_VTABLE))  \
-  NITEM(niti_##d, t, i = I(d), LUA_VNUMINT)  \
-  NITEM(nitt_##d, t, gc = (GCObject *)(uintptr_t)I(d), ctb(LUA_VTABLE))
+  NSET(nsett_##d, t, gc = (GCObject *)(uintptr_t)I(d), ctb(LUA_VTABLE))
 #define NSETF(t,d)  \
-  NSET(nsetf_##d, t, n = F(d), LUA_VNUMFLT) NITEM(nitf_##d, t, n = F(d), LUA_VNUMFLT)
+  NSET(nsetf_##d, t, n = F(d), LUA_VNUMFLT)
 #define NSETS(t)  \
-  T2_IR(NSETR, t) NSETR(t, 5) T2_FD(NSETF, t) NSETF(t, 7)  \
+  T2_IR(NSETR, t) T2_FD(NSETF, t)  \
 JIT_STENCIL(nsetk_##t) {  \
   setobj(L, gval(BK_NODE(PH(t))), JIT_KC); JIT_NEXT(); }  \
 JIT_STENCIL(nsetm_##t) {  \
@@ -1085,6 +1076,18 @@ JIT_STENCIL(ogetm_##t) {  \
 EACHI(OGET)
 
 
+/* slot RA: its tag is the constant B (vise: with bit 4); a boolean from its tag; and
+   the tag of what was stored there: B, a string's, a boolean's */
+JIT_STENCIL(vis) { T2_X0IF(!JIT_EQ8(rawtt(JIT_vRA), B), "t2.val.is") JIT_NEXT(); }
+JIT_STENCIL(vise) {
+  T2_X0IF((lu_byte)(rawtt(JIT_vRA) | 0x10) != (lu_byte)JIT_U32(B), "t2.val.ise") JIT_NEXT(); }
+JIT_STENCIL(vbool_5) { I(5) = rawtt(JIT_vRA) >> 4; JIT_NEXT(); }
+JIT_STENCIL(vtagk) { settt_(JIT_vRA, cast_byte(JIT_U32(B))); JIT_NEXT(); }
+JIT_STENCIL(vtags) {
+  settt_(JIT_vRA, ctb(val_(JIT_vRA).gc->tt)); JIT_NEXT(); }
+JIT_STENCIL(vtagb) {
+  settt_(JIT_vRA, cast_byte(LUA_VFALSE | val_(JIT_vRA).i << 4)); JIT_NEXT(); }
+
 /*
 ** {======================================================
 ** The value compiler (ljit_r_val.h): flat memory.  A place is the address in
@@ -1109,7 +1112,29 @@ JIT_STENCIL(vput##ty##_##d##_##nm##_##t) {  \
 JIT_STENCIL(vtag_##nm##_##t) {  \
   T2_X0IF(!JIT_EQ8(*(lu_byte *)(VAT(t) + ofs), B), "t2.val.tag")  \
   JIT_NEXT(); }
+/* the same with bit 4, which one variant has */
+#define VTAGE(nm,ofs,t)  \
+JIT_STENCIL(vtage_##nm##_##t) {  \
+  T2_X0IF((lu_byte)(*(lu_byte *)(VAT(t) + ofs) | 0x10) != (lu_byte)JIT_U32(B), "t2.val.tage")  \
+  JIT_NEXT(); }
+/* the byte there := the constant B, or the byte in I5: the tag of the string or of the
+   boolean in Id */
+#define VPUTT(nm,ofs,t)  \
+JIT_STENCIL(vputt_##nm##_##t) {  \
+  *(lu_byte *)(VAT(t) + ofs) = cast_byte(JIT_U32(B)); JIT_NEXT(); }  \
+JIT_STENCIL(vputb_5_##nm##_##t) {  \
+  *(lu_byte *)(VAT(t) + ofs) = (lu_byte)I(5); JIT_NEXT(); }
+#define VTAGOF(d)  \
+JIT_STENCIL(vtagofs_5_##d) {  \
+  I(5) = ctb(((GCObject *)(uintptr_t)I(d))->tt); JIT_NEXT(); }  \
+JIT_STENCIL(vtagofb_5_##d) { I(5) = LUA_VFALSE | I(d) << 4; JIT_NEXT(); }
+EACHI(VTAGOF)
+/* a boolean from its tag there */
+#define VGETB(nm,ofs,t)  \
+JIT_STENCIL(vgetb_5_##nm##_##t) {  \
+  I(5) = *(lu_byte *)(VAT(t) + ofs) >> 4; JIT_NEXT(); }
 #define V_NT(t,n)  \
+  VTAGE(n, VOFS(n, 1), t) VGETB(n, VOFS(n, 1), t) VPUTT(n, VOFS(n, 1), t)  \
   T2_FD(VF_D,n,t) VF_D(n,t,7) T2_ID(VI_D,n,t) VTAG(n, VOFS(n, 1), t)
 /* the index (register n plus SC, or SC) is one of the array part of the table */
 #define VBND(nm,u,t)  \
@@ -1118,6 +1143,7 @@ JIT_STENCIL(vbnd_##nm##_##t) {  \
   JIT_NEXT(); }
 #define VBND_N(t,n)	VBND(n, JIT_PLUSS32(I(n), SC), t)
 #define V_T(t)  \
+  VTAGE(k, 0, t) VGETB(k, 0, t) VPUTT(k, 0, t)  \
   T2_IR(V_NT,t) T2_FD(VFK_D,t) VFK_D(t,7) T2_ID(VIK_D,t) VTAG(k, 0, t)  \
   T2_ID(VBND_N,t) VBND(k, JIT_U32(SC), t)
 EACHI(V_T)
@@ -1168,6 +1194,30 @@ JIT_STENCIL(vupv_##d) {  \
   I(d) = (lua_Integer)(uintptr_t)JIT_UPVAL()->v.p; JIT_NEXT(); }  \
 T2_IR(VMISC,d) VMISC(d, 5)
 EACHI(VUPV)
+/* the object in Id is stored into the table in register t, or into upvalue UVB; and
+   something else is stored over a method, or over nil */
+#define VBARR(t,d)  \
+JIT_STENCIL(vbarr_##d##_##t) {  \
+  Table *h = PH(t);  \
+  Value v;  \
+  v.gc = (GCObject *)(uintptr_t)I(d);  \
+  JIT_BARRIERNEXT(h, ctb(LUA_VTABLE), v, "t2.val.barrier") }
+#define VBARR_T(t)  \
+  T2_IR(VBARR,t) VBARR(t,5)  \
+JIT_STENCIL(vwatch_##t) {  \
+  Table *h = PH(t);  \
+  if (jit_unlikely(h->flags & WATCHED) && !JIT_MUTATED("t2.val.watch"))  \
+    (void)T_CHANGED(h);  \
+  JIT_NEXT(); }  \
+JIT_STENCIL(vbaru_##t) {  \
+  UpVal *uv = JIT_UPVAL();  \
+  GCObject *o = (GCObject *)(uintptr_t)I(t);  \
+  if (jit_likely(!isblack(uv) || !iswhite(o)) || JIT_MUTATED("t2.val.baru"))  \
+    JIT_NEXT();  \
+  T_COLDREGS();  \
+  T2_KEEP(luaC_barrier_(L, obj2gco(uv), o))  \
+  JIT_NEXT(); }
+EACHI(VBARR_T)
 /* the end of a turn: count in c, index in i, the step SC */
 #define VLOOP(c,i)  \
 JIT_STENCIL(vloop_##c##_##i) {  \
