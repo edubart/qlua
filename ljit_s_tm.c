@@ -1157,6 +1157,56 @@ JIT_STENCIL(vall_5_##t##_##c) {  \
 #define VALLS(t)	T2_IR(VALL_T,t) VALL(t, k, *(const lua_Integer *)&JIT_DATA(KC))
 EACHR(VALLS)
 
+/* I5 := how many items of the table in register t, from index I5 + 1 on, have the
+   tag B.  After them 'ipairs' must end: with no item in the array part, nor in the
+   hash part, nor by '__index' */
+#define VRUN(t)  \
+JIT_STENCIL(vrun_5_##t) {  \
+  Table *h = PH(t);  \
+  lua_Unsigned u = l_castS2U(I(5)), n = h->asize;  \
+  lua_Integer c = 0;  \
+  if (jit_likely(u < n)) {  \
+    const lu_byte *b = getArrTag(h, u), *p = b, *e = b + (n - u);  \
+    uint64_t w, x = JIT_U32(B) * (uint64_t)0x0101010101010101u;  \
+    __asm__("" : "+r"(x));  \
+    for (; e - p >= 8; p += 8) {  \
+      __builtin_memcpy(&w, p, 8);  \
+      if ((w ^= x) != 0) { p += __builtin_ctzll(w) >> 3; goto end; }  \
+    }  \
+    if (p < e) {  /* the last 8; before the first tag are the values and the size */  \
+      __builtin_memcpy(&w, e - 8, 8);  \
+      w = (w ^ x) >> (8 - (e - p)) * 8;  \
+      p = (w != 0) ? p + (__builtin_ctzll(w) >> 3) : e;  \
+    }  \
+   end:  \
+    T2_X0IF(p < e && !tagisempty(*p), "t2.val.run")  \
+    c = p - b; u += l_castS2U(c);  \
+  }  \
+  if (u >= n && jit_unlikely(!isdummy(h))) {  \
+    const TValue *v;  \
+    T_COLDREGS();  \
+    v = t_hgetint(h, l_castU2S(u + 1u));  \
+    T2_X0IF(v != NULL && !isempty(v), "t2.val.runhash")  \
+  }  \
+  T2_X0IF(h->metatable != NULL && !(h->metatable->flags & (1u << TM_INDEX)),  \
+          "t2.val.runmeta")  \
+  I(5) = c;  \
+  JIT_NEXT(); }
+EACHR(VRUN)
+
+/* slot RA has the item with the index in register n of the table in register t */
+#define VITEM(t,n)  \
+JIT_STENCIL(vitem_##n##_##t) {  \
+  const Table *h = PH(t);  \
+  const TValue *v = JIT_vRA;  \
+  lua_Unsigned u = l_castS2U(I(n)) - 1u;  \
+  T2_X0IF(u >= h->asize, "t2.val.itembound")  \
+  T2_X0IF(*getArrTag(h, u) != rawtt(v) ||  \
+          h->array[(lua_Integer)~u].i != v->value_.i, "t2.val.item")  \
+  JIT_NEXT(); }
+#define VITEMS(t)	T2_ID(VITEM,t)
+EACHR(VITEMS)
+
 /* Id = where the running closure has upvalue UVB; the length of a table */
 #define VMISC(t,d)  \
 JIT_STENCIL(vlen_##d##_##t) {  \
@@ -1166,7 +1216,7 @@ JIT_STENCIL(vlen_##d##_##t) {  \
 #define VUPV(d)  \
 JIT_STENCIL(vupv_##d) {  \
   I(d) = (lua_Integer)(uintptr_t)JIT_UPVAL()->v.p; JIT_NEXT(); }  \
-T2_IR(VMISC,d)
+T2_ID(VMISC,d)
 EACHI(VUPV)
 /* the end of a turn: count in c, index in i, the step SC */
 #define VLOOP(c,i)  \
