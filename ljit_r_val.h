@@ -168,7 +168,8 @@ typedef struct VIns {
 } VIns;
 
 typedef struct VBlock {
-  VR idom, loop, depth, deep;  /* depth: of idom; deep: of loops */
+  VR idom, loop, depth, deep;  /* depth: of idom; deep: loops around it, one less
+                                  where not each turn comes */
   VR era;
   VR phi, last, first; /* its instructions */
   VR snap;             /* of what is put here later; VT_EXIT: its exit */
@@ -3410,6 +3411,8 @@ static int vneeds (VC *V) {
   for (b = 0; b < V->nb; b++) {
     VBlock *B = &V->bl[b];
     for (B->deep = 0, l = B->loop; l; l = V->lp[l].outer) B->deep++;
+    if (B->loop && !vdom(V, b, V->bl[V->lp[B->loop].first].pred[1]))
+      B->deep--;  /* (not in each turn) */
     ++p;
     for (r = B->phi; r; r = VI(r)->next) V->pos[r] = V->end[r] = p;
     for (r = B->first; r; r = VI(r)->next) V->pos[r] = V->end[r] = ++p;
@@ -3511,6 +3514,11 @@ static int vregs (VC *V) {
         int *a = act[f], h[3];
         if (V->need[r] < 2 || VNOWHERE(r) || i->op == VO_NOP || VISPUT(i->op) ||
             (VISCHK(i->op) && !VHASVAL(i->op)) || i->op >= VO_PUT) continue;
+        k = V->hint[r];
+        if (i->op == VO_PHI && k && (i->a == k || i->b == k) && V->loc[k] == VSPILL) {
+          V->loc[r] = VSPILL;  /* (one way changes nothing of what is in memory) */
+          continue;
+        }
 #define ISFREE(c)	(a[c] == 0 || V->end[a[c]] <= p)
         for (h[0] = V->hint[r], j = 0; h[0] && !VHASREG(h[0]) && j < 8; j++)
           h[0] = V->hint[h[0]];  /* (one given later: what that one wants) */
