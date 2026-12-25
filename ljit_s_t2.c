@@ -587,7 +587,8 @@ T2_STENCIL(t2_step) {
   T2_NEXT(); }
 
 /*
-** Builtins.  t2_chkfn: the light C function in slot RA is the one at PC0.
+** Builtins.  t2_chkfn: the light C function in slot RA is the one at PC0
+** (t2_chkfnu: in the upvalue; t2_ufn_c: in upvalue B of the closure in slot RB).
 ** t2_room_<d> holds when the real call, by a callee inlined 'd' - 1 deep, would
 ** neither allocate a CallInfo ('next_ci') nor grow the stack
 ** ('checkstackGCp'): stack_last - base > A bytes (its top + LUA_MINSTACK).
@@ -599,6 +600,14 @@ T2_STENCIL(t2_step) {
 #define T2_ISFN(v,f)	(ttislcf(v) && (uintptr_t)fvalue(v) == (uintptr_t)(f))
 T2_STENCIL(t2_chkfn) {
   T2_X0IF(!T2_ISFN(JIT_vRA, JIT_U64(PC0)), "t2.bi.fn")
+  T2_NEXT(); }
+T2_STENCIL(t2_chkfnu) {
+  const TValue *v = JIT_UPVAL()->v.p;
+  T2_X0IF(!T2_ISFN(v, JIT_U64(PC0)), "t2.bi.fnu")
+  T2_NEXT(); }
+T2_STENCIL(t2_ufn_c) {
+  const TValue *v = T2_UPVC;
+  T2_X0IF(!T2_ISFN(v, JIT_U64(PC0)), "t2.bi.fnc")
   T2_NEXT(); }
 typedef lua_Number (*T2Fn1) (lua_Number);
 typedef lua_Number (*T2Fn2) (lua_Number, lua_Number);

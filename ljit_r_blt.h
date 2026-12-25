@@ -480,7 +480,9 @@ static int chkcfn (TR *R, int a, lua_CFunction fn, Ref w) {
   int k, s = srcof(R, a), i = layoutof(R, 0, (const void *)(uintptr_t)fn, 0);
   Item *t;
   if (hasfact(R, s, i)) return 1;
-  if ((k = memof(R, a)) < 0 || !(t = chk(R, JIT_ST_t2_chkfn, k, w))) return 0;
+  k = (s >= R->nr) ? s : memof(R, a);
+  if (k < 0 || !(t = chk(R, k >= R->nr ? JIT_ST_t2_chkfnu : JIT_ST_t2_chkfn, k, w)))
+    return 0;
   t->pc0 = ADDR(fn);
   newfact(R, s, i);
   return 1;
