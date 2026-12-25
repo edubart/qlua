@@ -163,6 +163,7 @@ typedef int State;
 #define OWN_AGAIN	16	/* (in 'here') */
 #define OWN_SLOT	((uint64_t)1 << 63)	/* (in the key) of a slot; 'nc': its tag then,
 				   and 0x100 */
+#define OWN_WAY		((uint64_t)1 << 60)	/* no check: a rare way to there */
 #define OWN_SET		32	/* (in 'here') a store may be of any item */
 #define OWN_GROW	((uint64_t)1 << 61)	/* a store that was none after the last item */
 #define OWN_TMP		((uint64_t)1 << 62)	/* the value is in the slot of bit 48 on */

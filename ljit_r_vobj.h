@@ -237,9 +237,10 @@ static int vobset (VC *V, VR r, const TString *key, lua_Integer i, VR v) {
   VOb *o = OB(r);
   int j = vobkey(o, key, i), l;
   VR old = j < 0 ? 0 : V->st.s[o->name[j]];
-  if (old != 0 && vobmeta(V, r)) { old = vrd(V, &V->st, o->name[j]); VDECIDED(old); }
-  if ((old == 0 || (VISOBJ(old) ? 0 : VI(old)->ty == TY_NIL)) && key != VMT &&
-      vobevent(V, r, TM_NEWINDEX) != 0) return 0;
+  if (key != VMT && vobmeta(V, r)) {
+    if (old != 0) { old = vrd(V, &V->st, o->name[j]); VDECIDED(old); }
+    if ((old == 0 || VI(old)->ty == TY_NIL) && vobevent(V, r, TM_NEWINDEX) != 0) return 0;
+  }
   if (VISOBJ(v) && vobhas(V, v, r) && !luaJ_mutated("t2.obj.cycle")) return 0;
   if (j < 0) {
     if (o->n == VMAXKEYS) return 0;

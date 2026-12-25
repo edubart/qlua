@@ -105,9 +105,8 @@ T2_STENCIL(fmov_##d##_k) { F(d) = T2_KF; T2_NEXT(); }  \
 T2_STENCIL(fneg_##d) { F(d) = luai_numunm(L, F(d)); T2_NEXT(); }
 
 T2_FD(FMOV_D, x)
-T2_FS(FMOV_DS, x, 7)
+FMOV_D(x, 7)
 T2_FD(FMOV_S7, x)
-T2_STENCIL(fmov_7_k) { F(7) = T2_KF; T2_NEXT(); }
 
 #define FCVT_DI(x,d,i)  \
 T2_STENCIL(fcvt_##d##_##i) { F(d) = cast_num(I(i)); T2_NEXT(); }
