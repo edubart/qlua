@@ -227,3 +227,54 @@ for r = 1, 60 do
   local t = put({}, big, 30)
   if r % 20 == 0 then print(t.b3, t[big[1]], t[("k"):rep(1500)], t[("k"):rep(1519)]) end
 end
+-- an integer at the place of a field without a value, whose name a collection has
+-- made dead: the loop still knows the layout of these objects
+bad = 0
+for i = 1, 15 do
+  local a, b, c = "f" .. i, "g" .. i * 3, "h" .. i * 7
+  local src = ([[
+    local function new () return {A = 1, B = 2, C = 3} end
+    local function f (ts, k)
+      local s = 0
+      for j = 1, #ts do
+        local o = ts[j]
+        s = s + o.A
+        o[k + j] = 1000
+        s = s + (o.B or 7) + (o.C or 5)
+      end
+      return s
+    end
+    return new, f]]):gsub("%f[%w][ABC]%f[%W]", {A = a, B = b, C = c})
+  local new, f = load(src)()
+  local function objs ()
+    local ts = {}
+    for j = 1, 8 do ts[j] = new() end
+    return ts
+  end
+  for r = 1, 30 do f(objs(), 100) end
+  for k = 100, 103 do
+    local ts = objs()
+    for j = 1, 8 do ts[j][b] = nil end
+    collectgarbage()
+    if f(ts, k) ~= 8 * (1 + 7 + 3) then bad = bad + 1 end
+  end
+end
+print(bad)
+
+-- nil for keys that are there at times
+local function clear (t, ks, d)
+  for i = 1, #ks do t[ks[i]] = nil; d[i] = i end
+  local n = 0
+  for k in pairs(t) do n = n + 1 end
+  return n
+end
+local keys = {}
+for i = 1, 40 do keys[i] = i % 4 == 0 and i * 100 or i % 4 == 1 and "n" .. i or i % 4 == 2 and {} or i % 8 == 3 end
+for r = 1, 40 do
+  local t = {x = 1, y = 2, z = 3}
+  if r % 10 == 0 then for i = 1, 40, r // 10 do t[keys[i]] = i end end
+  local n = clear(t, keys, {})
+  if r % 10 == 0 then print(r, n) end
+end
+local log = setmetatable({a = 1}, {__newindex = function (t, k, v) print(k, v) end})
+for r = 1, 40 do clear(r < 39 and {a = 1} or log, {"n1", 300, true}, {}) end
