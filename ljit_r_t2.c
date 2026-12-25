@@ -57,10 +57,10 @@ static int loopat (const JitCtx *J, int pc) {
 }
 
 
-/* is the whole function a candidate? */
+/* is the whole function a candidate?  (Not a main chunk, which runs once) */
 static int funcand (const JitCtx *J) {
   OpCode last = GET_OPCODE(J->code[J->sizecode - 1]);
-  return !isvararg(J->p) && J->sizecode >= 4 &&
+  return J->p->linedefined > 0 && J->sizecode >= 4 &&
          (last == OP_RETURN || last == OP_RETURN0 || last == OP_RETURN1);
 }
 
@@ -85,7 +85,8 @@ void *luaJ_t2_select (JitCtx *J) {
   if (tp == NULL) return NULL;
   tp->p = J->p;
   tp->js = J->js;
-  if (fun) addcand(J, tp, 0, J->sizecode - 1)->fun = 1;
+  if (fun)  /* (with '...': from where OP_VARARGPREP has moved the frame) */
+    addcand(J, tp, isvararg(J->p) != 0, J->sizecode - 1)->fun = 1;
   for (pc = 0; pc < J->sizecode; pc++)
     if ((h = loopat(J, pc)) >= 0) addcand(J, tp, h, pc);
   return tp;

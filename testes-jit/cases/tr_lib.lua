@@ -4,15 +4,17 @@
 local floor, ceil = math.floor, math.ceil
 
 -- of the function that runs, or of an inlined callee
-local MAIN = [[
-local _ENV; local function set (e) _ENV = e end
-return set, function (...) local s = 0 for q = 1, 3 do s = s + KEY.FUN(0.5) end return s // 3 end]]
+-- (each a chunk, of which only the loop is a region)
+local MAIN = "local s = 0 for q = 1, 3 do s = s + KEY.FUN(0.5) end return s // 3"
 local LEAF = [[
-local _ENV; local function set (e) _ENV = e end
-local function g () return KEY.FUN(0.5) end
-return set, function (...) local s = 0 for q = 1, 3 do s = s + g() end return s // 3 end]]
+local g = ... or function () return KEY.FUN(0.5) end
+if not ... then return g end
+local s = 0 for q = 1, 3 do s = s + g() end return s // 3]]
 local function make (src, key, fun)
-  return load((src:gsub("KEY", key):gsub("FUN", fun)), "=f")()
+  local f = load((src:gsub("KEY", key):gsub("FUN", fun)), "=f")
+  local g = src == LEAF and f()
+  return function (e) debug.setupvalue(f, 1, e) end,
+         function () return f(g) end
 end
 
 -- sizes (t2.bk.size), as in t2_bk_size.lua: the place learned from a big
