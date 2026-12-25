@@ -343,7 +343,7 @@ static void giveback (Region *r) {
   lrp_osunmap(r, r->size);
 }
 
-/* 'size' bytes of the memory that was kept are used again */
+/* 'size' bytes of the memory that was kept are used again or given back */
 static void unkeep (size_t size) {
   H.kept -= size;
   if (H.kept < H.low) H.low = H.kept;
@@ -380,8 +380,8 @@ static void freeempty (void) {
     while ((s = H.empty[c]) != NULL) {
       H.empty[c] = s->s.next;
       H.nempty--;
-      H.kept -= SLOTSIZE;
       freeslots(s, 1);
+      unkeep(SLOTSIZE);
     }
   }
 }
@@ -398,7 +398,7 @@ static void trim (size_t most) {
   for (i = NHUGE - 1; i >= 0 && H.kept > most; i--) {
     if ((r = H.huge[i]) != NULL) {
       H.huge[i] = NULL;
-      H.kept -= r->size;
+      unkeep(r->size);
       giveback(r);
     }
   }
@@ -406,7 +406,7 @@ static void trim (size_t most) {
   for (r = H.regions; r != NULL && (H.kept > most || most == 0); r = next) {
     next = r->next;
     if (r->free == bits(NSLOTS)) {
-      H.kept -= slotbytes(r->dirty);
+      unkeep(slotbytes(r->dirty));
       unlink_region(r);
       giveback(r);
     }
@@ -418,7 +418,7 @@ static void trim (size_t most) {
       unsigned int s = (unsigned int)__builtin_ctzll(m);
       unsigned int n = (unsigned int)__builtin_ctzll(~(m >> s));
       lrp_ospurge((char *)r + s * SLOTSIZE, n * SLOTSIZE);
-      H.kept -= n * SLOTSIZE;
+      unkeep(n * SLOTSIZE);
       m &= ~(bits(n) << s);
     }
   }
@@ -729,8 +729,8 @@ static void freeslow (Span *s) {
   if (s->s.size > 0) {
     if (!s->s.listed) {  /* first free block? */
       enlist(s);
-      s->s.left = s->s.count - 1u;
-      if (s->s.left > 0) return;
+      s->s.left = s->s.count - 1u;  /* (a span has room for two or more) */
+      return;
     }
     unlist(s);
     s->s.next = H.empty[s->s.cls];
@@ -751,7 +751,7 @@ static void freeslow (Span *s) {
       r = old;
     }
     if (r != NULL) {  /* no place for the oldest one? */
-      H.kept -= r->size;
+      unkeep(r->size);
       H.givenback += r->size;
       giveback(r);
     }
