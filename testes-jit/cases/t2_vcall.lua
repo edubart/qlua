@@ -294,3 +294,22 @@ do
   for i = 1, 200 do s = s + div(i * 7, 3) + max(i, 7) + pair(i, 20) end
   print(s, pcall(div, {}, 1), pcall(max), div(5, 0.5), pcall(div, 1, 0))
 end
+
+-- open results of an inlined function that returns in two ways, one after a real call:
+-- the check of the next function leaves with all of them
+do
+  local function count (...) return select("#", ...), ... end
+  local function other (...) return "other", ... end
+  local function two (n, a)
+    if n > 2 then local x = rawlen(a); return x, a, n end
+    return n, a, 7
+  end
+  local F = {count}
+  local function f (n, a) return F[1](n, "x", two(n, a)) end
+  local function show (n, ...) return n, select("#", ...), (...) end
+  for i = 1, 60 do
+    if i > 50 then F[1] = (i % 3 == 0) and other or count end
+    local a, b, c = show(f(i % 5, "abcd"))
+    if i % 10 == 0 or i > 50 then print(a, b, c) end
+  end
+end

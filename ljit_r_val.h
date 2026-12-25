@@ -1467,6 +1467,7 @@ static int vera (VC *V, int b, int pc, int call, uint64_t set) {
   q->era = V->bl[b].era = (VR)V->ne;
   E->block = q->block = (VR)b;
   E->snap = q->snap = V->bl[b].snap = vempty(V, pc);
+  if (q->open != VOPENMEM) V->sn[E->snap].open = q->open;  /* (two ways that meet) */
   mk = vmarker(V);
   for (s = 0; s < 64; s++) q->v[s] = mk;
   return V->R->why == NULL;
