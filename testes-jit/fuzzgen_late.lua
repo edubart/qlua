@@ -5,12 +5,7 @@
 -- or by an '__index' function that looks at the object), a '__newindex' that
 -- comes and goes, objects that escape between two stores, and errors there.
 -- Run: testes-jit/fuzz.sh --gen late --stock --seeds 1..2000
-local seed = tonumber(arg[1]) or 1; math.randomseed(seed)
-local R = math.random
-local function pick (t) return t[R(#t)] end
-local function chance (p) return R(100) <= p end
-local out = {}
-local function w (s) out[#out + 1] = s end
+local seed, R, pick, w, finish, _, chance = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 w("-- fuzzgen_late.lua seed " .. seed)
 w[[
 local A, B, M = {}, {}, {}
@@ -113,4 +108,4 @@ w[[
   for i = 1, #keep do io.write(show(keep[i]), " ") end
   print(up == nil, A.n); keep = {}; A.n = 0; A.k = nil; B.k = nil; B.n = nil
 end]]
-print(table.concat(out, "\n"))
+finish()

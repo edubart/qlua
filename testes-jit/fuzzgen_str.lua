@@ -6,11 +6,7 @@
 -- Statements run inside functions called several times, so the JIT modes
 -- compile them (direct calls 'string.byte(s, i)', method calls 's:sub(i)').
 local seed, N = tonumber(arg[1]) or 1, tonumber(arg[2]) or 60
-math.randomseed(seed)
-local R = math.random
-local function pick (t) return t[R(#t)] end
-local out = {}
-local function emit (s) out[#out + 1] = s end
+local _, R, pick, emit, finish = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 
 -- subjects ---------------------------------------------------------------
 local alpha = {"a", "b", "c", "x", "Z", "A", "0", "1", "9", " ", "\t", "\n",
@@ -297,4 +293,4 @@ for i = 1, N do
   end
   emit(string.format("for _ = 1, 3 do P(%d, pcall(f%d)) end", i, i))
 end
-print(table.concat(out, "\n"))
+finish()

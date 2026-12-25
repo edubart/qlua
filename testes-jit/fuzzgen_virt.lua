@@ -7,12 +7,7 @@
 -- escape on some way only (upvalue, field, call, return, yield, error, exit
 -- of the loop), and the debug library looking at them.
 -- Run: testes-jit/fuzz.sh --gen virt --stock --seeds 1..2000
-local seed = tonumber(arg[1]) or 1; math.randomseed(seed)
-local R = math.random
-local function pick (t) return t[R(#t)] end
-local function chance (p) return R(100) <= p end
-local out = {}
-local function w (s) out[#out + 1] = s end
+local seed, R, pick, w, finish, _, chance = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 w("-- fuzzgen_virt.lua seed " .. seed)
 w[[
 local C, D = {}, {}; C.__index = C; D.__index = D; C.k = 5; D.k = 2.5
@@ -191,4 +186,4 @@ end
 for i = 1, #keep do io.write(show(keep[i]), " ") end print()
 print(show(up), #log, table.concat(log, " "), cnt)
 ]]
-print(table.concat(out, "\n"))
+finish()

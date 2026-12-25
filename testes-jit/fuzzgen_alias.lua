@@ -6,9 +6,7 @@
 -- metatable, a call, a yield, a hook, a collection.  Every __index and
 -- __newindex is logged; the contents are printed by 'rawget'.
 local seed, nst = tonumber(arg[1]) or 1, tonumber(arg[2]) or 40
-math.randomseed(seed)
-local R = math.random
-local function pick (t) return t[R(#t)] end
+local _, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local O = {}
 local function out (s) O[#O + 1] = s end
 local ALLN = {"a", "a", "a", "b", "b", "c", "c", "U", "V", "o.t", "w[1]"}

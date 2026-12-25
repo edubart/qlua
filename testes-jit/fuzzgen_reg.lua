@@ -13,15 +13,9 @@
 -- and then change: arguments, upvalues, fields, array elements and (with
 -- debug.setlocal) locals.
 -- Rules for generators: README.md.
-local seed = tonumber(arg[1]) or 1
-math.randomseed(seed)
-local R = math.random
-local function pick(t) return t[R(#t)] end
-local function chance(n) return R(n) == 1 end
+local seed, R, pick, w, finish, chance = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 
 local CALLS = 150
-local P = {}
-local function w(s) P[#P + 1] = s end
 
 -- traits of the program (few at a time: rare features do not hide others)
 local DUMPON = seed % 6 == 3            -- dead slots are printed (never with
@@ -541,4 +535,4 @@ for f = 1, NF do
 end
 w("end")
 w("print(table.concat(OUT, '\\n'))")
-print(table.concat(P, "\n"))
+finish()

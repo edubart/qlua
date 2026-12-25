@@ -1,7 +1,5 @@
 -- random loops with '%' and '//' of floats and integers
-local seed = tonumber(arg[1]); math.randomseed(seed)
-local R = math.random
-local function pick(t) return t[R(#t)] end
+local _, R, pick, w, finish = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local C = {"1","2","0.5","2.5","0.1","-3.0","360.0","6.283185307179586","1e300","(1/0)","3","7","-2","1e-310","0x1p60","0.0"}
 local V = {"a","b","c","d","e","f","i","n","k"}
 local function atom() return R(3) == 1 and pick(C) or pick(V) end
@@ -12,8 +10,6 @@ local function ex(d)
   elseif o <= 7 then return "(" .. x .. " // " .. (R(3) == 1 and "((" .. pick{"i","n","k"} .. "))" or "(" .. y .. " + 0.0)") .. ")"
   else return "(" .. x .. pick{" + ", " - ", " * "} .. y .. ")" end
 end
-local p = {}
-local function w(s) p[#p + 1] = s end
 w "local function sh(x) return x ~= x and 'nan' or math.type(x) == 'integer' and tostring(x) or ('%a'):format(x) end"
 w "local function run(a, b, c, d, e, f, n)"
 w "  local s, k = 0, 5"
@@ -31,4 +27,4 @@ for _ = 1, 5 do
   local t = {} for i = 1, 6 do t[i] = pick(A) end
   w("print(pcall(run, " .. table.concat(t, ", ") .. ", " .. R(30, 200) .. "))")
 end
-print(table.concat(p, "\n"))
+finish()

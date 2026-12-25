@@ -1,7 +1,6 @@
 -- random loops over many fields and items that the loop stores and loads, so that
 -- not all of them get a register
-math.randomseed(tonumber(arg[1])); local R=math.random
-local function pick(t) return t[R(#t)] end
+local _, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local n, m = R(2, 9), R(0, 6)
 print("local o, p = {}, {}; for i = 1, 12 do o['f' .. i] = i % 3 == 0 and i or i + 0.5; p[i] = i % 4 == 0 and i or i * 0.5 end")
 print("local al = " .. pick{"o", "{f1 = 1, f2 = 2.5, f3 = 3}", "setmetatable({}, {__index = o})"})

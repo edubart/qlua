@@ -2,12 +2,10 @@
 -- fields in every turn or on some ways only, and store there, too, all the time:
 -- first what is there already, so that the stores belong to the region, and
 -- later something else ('given' in ljit_r_tr.c)
-local seed = tonumber(arg and arg[1]) or 1
+local seed, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 math.randomseed(seed, 91)
-local R = math.random
 local out = {}
 local function P (s, ...) out[#out + 1] = select("#", ...) > 0 and s:format(...) or s end
-local function pick (t) return t[R(#t)] end
 
 P [[
 local floor, ceil, abs = math.floor, math.ceil, math.abs

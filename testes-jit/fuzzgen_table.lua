@@ -25,11 +25,9 @@
 -- luaV_finishset), so compare binaries built with a fixed seed
 -- (LOCAL="'-Dluai_makeseed()=0x5eedu'") and run under 'setarch -R', or
 -- the JIT modes against 'off' of the same binary (README.md).
-local seed = tonumber(arg[1]); math.randomseed(seed)
+local seed, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local DUMPON = os.getenv("FUZZ_DUMP") == "1" and seed % 2 == 0
 local NST = tonumber(arg[2]) or 40
-local R = math.random
-local function pick(t) return t[R(#t)] end
 local TV = {"t1", "t2", "t3", "t4"}
 local CV = {"c1", "c2", "c3"}
 local KEYS = {"a", "b", "x", "y", "m", "n", "__index", "k1", "k2"}

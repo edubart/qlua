@@ -4,12 +4,7 @@
 -- objects in their constructors, objects swapped, kept, compared and shown,
 -- metatables changed on the way, yields, errors and hooks in the methods.
 -- Run: testes-jit/fuzz.sh --gen vec --stock --seeds 1..2000
-local seed = tonumber(arg[1]) or 1; math.randomseed(seed)
-local R = math.random
-local function pick (t) return t[R(#t)] end
-local function chance (p) return R(100) <= p end
-local out = {}
-local function w (s) out[#out + 1] = s end
+local seed, R, pick, w, finish, _, chance = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 w("-- fuzzgen_vec.lua seed " .. seed)
 w[[
 local V, W = {}, {}; V.__index = V; W.__index = W
@@ -102,4 +97,4 @@ for u, f in ipairs{f1, f2, f3} do
   co = false
 end
 for i = 1, 9 do io.write(show(keep[i]), " ") end print()]]
-print(table.concat(out, "\n"))
+finish()

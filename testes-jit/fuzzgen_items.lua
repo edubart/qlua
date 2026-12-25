@@ -8,10 +8,8 @@
 -- and metamethods that change them.  Some of it comes only in later calls,
 -- after the code was compiled.  Prints the result of each call and the
 -- arrays after it.  No '#' nor table.insert when there may be holes (NH).
-local seed = tonumber(arg[1]) or 1; math.randomseed(seed)
+local seed, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local NST = (tonumber(arg[2]) or 40) // 8
-local R = math.random
-local function pick (t) return t[R(#t)] end
 local NH = R(3) > 1  -- no holes in this program
 local TAB = {"a", "a", "a", "b", "b", "c", "u1", "u2"}
 local depth, idx = 0, {}

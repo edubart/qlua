@@ -11,9 +11,7 @@
 -- stacks and stack overflows, % 7 == 3 full collections (stacks shrink),
 -- % 4 == 1 debug.setlocal on frames of suspended coroutines.
 local seed, nst = tonumber(arg[1]) or 1, tonumber(arg[2]) or 40
-math.randomseed(seed)
-local R = math.random
-local function pick(t) return t[R(#t)] end
+local _, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local out, ind = {}, 0
 local function w(...) out[#out + 1] = ("  "):rep(ind) .. string.format(...) end
 local NUMERIC, DEEP, GC = seed % 3 == 1, seed % 5 == 2, seed % 7 == 3

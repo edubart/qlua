@@ -2,10 +2,7 @@
 -- loops ('ipairs', 'pairs', counted) that take functions, called with
 -- functions made at the call, kept from another turn, of another activation,
 -- joined or closed: their upvalues are locals of the caller.
-local seed = tonumber(arg[1]) or 1
-math.randomseed(seed)
-local R = math.random
-local function pick (t) return t[R(#t)] end
+local _, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local out = {}
 local function w (...) out[#out + 1] = table.concat({ ... }) .. "\n" end
 local VARS = { "a", "b", "c" }

@@ -2,11 +2,7 @@
 -- values with '...' and calls, closures, <close>, metamethods that yield, and types that
 -- change late.  Its programs are worth running without debug information too
 -- (string.dump(f, true)): '--strip' of fuzz.sh.
-local seed = tonumber(arg[1]); math.randomseed(seed)
-local R = math.random
-local function pick (t) return t[R(#t)] end
-local out = {}
-local function P (s) out[#out + 1] = s end
+local _, R, pick, P, finish = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 P[[
 local w = 0
 local MT = {}
@@ -108,4 +104,4 @@ local function run (f, k)
 end
 ]]
 for f = 1, nf do P("for k = 1, 10 do run(f" .. f .. ", k) end") end
-io.write(table.concat(out, "\n"), "\n")
+finish()

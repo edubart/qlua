@@ -5,9 +5,7 @@
 -- calls of C functions in between, which destroy the scratch register (ISCR,
 -- ljit_r_tr.c).  Late, a value or an item gets another type or goes away.
 -- Rules for generators: README.md.
-local seed=tonumber(arg[1]); math.randomseed(seed)
-local R=math.random
-local function pick(t) return t[R(#t)] end
+local _, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local ints={} for i=1,R(5,9) do ints[i]="i"..i end
 local flts={} for i=1,R(1,8) do flts[i]="f"..i end
 local out={} local function o(s,...) out[#out+1]=select("#",...)==0 and s:gsub("%%%%","%%") or s:format(...) end

@@ -1,7 +1,6 @@
 -- random programs with table.insert(t, v), table.remove(t), '#t' and stores
 -- of nil in lists, also with holes, metatables and records
-math.randomseed(tonumber(arg[1]) or 1)
-local R = math.random
+local _, R = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local function pick (...) return (select(R(select("#", ...)), ...)) end
 local out, nl = {}, R(2, 4)
 local function w (s) out[#out + 1] = s end

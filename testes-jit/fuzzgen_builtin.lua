@@ -2,11 +2,7 @@
 -- small functions: by name, by another name, through tables, as arguments and
 -- in tail calls, with arguments whose types change late, and with the functions
 -- or metatables replaced; for fuzz.sh --gen builtin.  usage: lua fuzzgen_builtin.lua SEED
-math.randomseed(tonumber(arg[1]) or 1)
-local R = math.random
-local function pick (t) return t[R(#t)] end
-local out = {}
-local function w (s) out[#out + 1] = s end
+local _, R, pick, w, finish = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 w [[
 local mt, big = {}, {}
 local t = {3, 1, 2, x = 1, y = 2.5, [2.5] = "f", s = "7"}
@@ -65,8 +61,12 @@ local good = {  -- calls that mostly succeed, and what a program does with them
   "('abcabc'):find('ca')", "string.find(c, 'e', i % 3)", "('a.b'):find('.', 1, true)", "('abc'):find('b', -2)", "string.char(65 + i % 9)",
   "string.char(i % 256, 66, 67)", "('ab'):rep(i % 5)", "string.rep(c, 3)", "('abc'):reverse()", "('abcdef'):byte(i % 4, 4)", "string.byte(c, 1, 2)",
   "pcall(id, a)", "select(2, pcall(id, i))", "select(2, pcall(string.sub, c, i))", "pcall(error, i)"}
+local names = {}
+for f in pairs(alias) do names[#names + 1] = f end
+table.sort(names)  -- (the same program for a seed in every run)
 for k = 1, #good do
-  for f, l in pairs(alias) do
+  for _, f in ipairs(names) do
+    local l = alias[f]
     if R(2) == 1 then
       local s, e = good[k]:find(f .. "(", 1, true)
       if s == 1 then good[#good + 1] = l .. good[k]:sub(e) end
@@ -112,4 +112,4 @@ for k = 1, R(2, 3) do
   end
   w(("run%d(100)"):format(k))
 end
-io.write(table.concat(out, "\n"), "\n")
+finish()
