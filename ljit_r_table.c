@@ -164,6 +164,14 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
 
 
 
+/* the same for a region that stores the item itself, right after */
+int luaJ_room (lua_State *L, Table *t, lua_Integer key) {
+  TValue o, v;
+  sethvalue(L, &o, t); setivalue(&v, 0);
+  return luaJ_append(L, &o, key, &v, 0);
+}
+
+
 /* a node for the short string 'k', which is not there, among 'mask' + 1 nodes of
    which those from 'top' on are taken.  As 'insertkey' (ltable.c) */
 static inline Node *newnode (Node *node, unsigned mask, TString *k, Node **top) {

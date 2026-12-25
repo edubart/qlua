@@ -137,8 +137,8 @@ static VR vreal (VC *V, VR r) {
       setobj(V->R->L, (TValue *)(void *)((char *)e->node + at), &y);
       kt = at + (int)offsetof(TValue, tt_);
     }
-    base = WORLD(VO_PTR, TY_TAB, t, 0, item ? (int)offsetof(Table, array)
-                                            : (int)offsetof(Table, node));
+    base = vemit(V, VO_PTR, TY_TAB, t, 0, 0, item ? (int)offsetof(Table, array) :
+                 (int)offsetof(Table, node), item ? VK_ARRAY : VK_WORLD);
     if (VI(x)->ty != TY_BOOL) append(V, VO_STORE, VI(x)->ty, base, 0, x, at, V->st.block);
     append(V, VO_STAG, VI(x)->ty, base, 0, x, kt, V->st.block);
   }
@@ -357,7 +357,7 @@ static void vobset_ (VC *V, int pc, int e, uint64_t set, VHeld *h, unsigned char
   if (V->R->why) return;
   memset(w, 0, VNAMES);
   vheld(V, &V->st, l, h);
-  for (s = 0; s < V->R->p->maxstacksize; s++) w[s] = (unsigned char)(set >> s & 1);
+  for (s = 0; s < VSLOTS; s++) w[s] = (unsigned char)(set >> s & 1);
   for (k = 0; k < V->nob; k++)
     for (j = 0; h->n[k] > 0 && j < V->ob[k].n; j++)
       w[V->ob[k].name[j]] = (unsigned char)vobwritten(V, pc, e, &V->ob[k], j);

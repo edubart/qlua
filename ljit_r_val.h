@@ -63,6 +63,8 @@ enum { VO_NOP, VO_K, VO_OBJ, VO_SLOT, VO_PHI,
   VO_STORE,  /* c := memory at a + 8 * d + k, where d is -b */
   VO_STAG,   /* the tag of c, whose type is 'ty', := the byte at a + b + k */
   VO_BARR,   /* see 'vbarrier' */
+  VO_ROOM,   /* b + k is an index of the array of table a (from 0), which grows if it
+                is the next */
   VO_NEW,    /* a table with the keys of object k; no store */
   VO_BOUND,  /* b + k is an index of the array of table a (from 0) */
   VO_TAG,    /* the byte at a + b + k is the tag of type 'ty' */
@@ -75,8 +77,8 @@ enum { VO_NOP, VO_K, VO_OBJ, VO_SLOT, VO_PHI,
   VO_CMP,    /* a and b by the condition k: where the block goes */
   VO_LOOP,   /* count a, index b, step k: the end of a turn */
   VO_MAX };
-#define VHASX(op)  (VISCHK(op) || (op) == VO_NEW)  /* with an exit */
-#define VISEFF(op)  ((op) >= VO_STORE && (op) <= VO_BARR)
+#define VHASX(op)  (VISCHK(op) || (op) == VO_NEW || (op) == VO_ROOM)  /* with an exit */
+#define VISEFF(op)  ((op) >= VO_STORE && (op) <= VO_ROOM)
 #define VISCHK(op)  (((op) >= VO_BOUND && (op) <= VO_IS) || (op) == VO_LEN)
 enum { VC_LT, VC_LE, VC_EQ };
 enum { VT_FALL, VT_CMP, VT_LOOP, VT_EXIT };
@@ -135,6 +137,7 @@ typedef struct VHeld { unsigned char on[VNAMES], n[VMAXOB]; } VHeld;
 typedef struct VC {
   TR *R;
   VIns *ir; int n;
+  unsigned char *ity;  /* the type of an item that was stored into a table */
   void **ex;           /* [n] of a pointer: the object that was seen there */
   uint64_t *kv; int nk;  /* constants */
   VBlock *bl; int nb;
@@ -163,6 +166,7 @@ typedef struct VC {
   unsigned *w;         /* how often it is used */
   VR *hint;            /* a value that would like the same register */
   short *loc;          /* its register, or the slot in memory -1 - loc, or none */
+  int deep;            /* 'vnamed' in itself */
   int nspill, few;     /* few: register 7 (2: and 6) is for values in memory */
 } VC;
 
@@ -204,7 +208,8 @@ static lua_Number knum (VC *V, VR r) {
 #define VK_UPV(ty)	(3 + VK_ITEM(ty))
 #define VK_WORLD	6
 #define VK_TAGS		7
-#define VK_FIELD(k)	(8 + (int)((k)->hash % 56))
+#define VK_ARRAY	8	/* where arrays are */
+#define VK_FIELD(k)	(9 + (int)((k)->hash % 55))
 
 static uint64_t vuses (Instruction i) {
   OpCode op = GET_OPCODE(i);
@@ -664,15 +669,17 @@ static void vwrite (VC *V, int op, int ty, VR a, VR b, int k, VR v, int mem) {
 
 /* Tags change ('r': the last one), or all of the world (0).  When a loop around was
    not known to do that ('vscan' knows no types), all is built again */
-static void vchange (VC *V, VR r) {
-  uint64_t m = r ? VBIT(VK_TAGS) : VBIT(VK_TAGS) | VBIT(VK_WORLD);
+static void vkills (VC *V, uint64_t m) {
   int l;
   for (l = V->cur; l; l = V->lp[l].outer)
     if (m & ~V->lp[l].kill) {
       V->kill[V->lp[l].head - V->R->h] |= m;
       V->again = 1; V->R->why = "v:again";
     }
-  if (r == 0) V->st.v[VK_WORLD] = r = vmarker(V);
+}
+static void vchange (VC *V, VR r) {
+  vkills(V, r ? VBIT(VK_TAGS) : VBIT(VK_TAGS) | VBIT(VK_WORLD) | VBIT(VK_ARRAY));
+  if (r == 0) V->st.v[VK_WORLD] = V->st.v[VK_ARRAY] = r = vmarker(V);
   V->st.v[VK_TAGS] = r;
 }
 
@@ -707,13 +714,43 @@ static void vbarrier (VC *V, VR a, VR b, int k) {
     append(V, VO_BARR, 0, a, b, 0, k, V->st.block);
 }
 
-/* a table without a metatable? */
-static void vnometa (VC *V, VR t) {
-  const Table *h = (Table *)V->ex[t];
-  if (ISFRESH(t)) return;
-  if (h == NULL || h->metatable) { V->R->why = "v:metatable"; return; }
-  PURE(VO_IS, TY_INT, WORLD(VO_PTR, TY_INT, t, 0, (int)offsetof(Table, metatable)),
-       vkint(V, 0), 0);
+/* 't' has the keys of the table that was seen, at the same nodes, and no others */
+static int vlayout (VC *V, VR t) {
+  Table *h = (Table *)V->ex[t];
+  int id = 0;
+  if (ISFRESH(t)) return 1;
+  if (h == NULL || (!isdummy(h) && (id = luaJ_givelid(V->R->L, h)) == 0))
+    return fail(V->R, "v:layout");
+  if (id) WORLD(VO_LID, 0, t, 0, id);
+  else PURE(VO_IS, 0, WORLD(VO_PTR, TY_INT, t, 0, (int)offsetof(Table, node)),
+            vkint(V, (lua_Integer)(uintptr_t)h->node), 0);
+  V->floor = V->at;
+  return 1;
+}
+
+/* the metatable of 't', or 0 if there is none */
+static VR vmeta (VC *V, VR t) {
+  Table *h = (Table *)V->ex[t];
+  VR m;
+  if (ISFRESH(t)) return 0;
+  if (h == NULL) { V->R->why = "v:metatable"; return 0; }
+  m = WORLD(VO_PTR, TY_TAB, t, 0, (int)offsetof(Table, metatable));
+  if (h->metatable == NULL) PURE(VO_IS, 0, m, vkint(V, 0), 0);
+  else { PURE(VO_NZ, 0, m, 0, 0); V->ex[m] = h->metatable; }
+  V->floor = V->at;
+  return h->metatable ? m : 0;
+}
+
+#define VKEY(h,key)	luaH_Hgetshortstr(h, (TString *)(uintptr_t)(key))
+#define VEVENT(V,e)	(G((V)->R->L)->tmname[e])
+
+/* 't' has no metamethod 'e' */
+static void vnometa (VC *V, VR t, TMS e) {
+  int f = V->floor;
+  VR m = vmeta(V, t);
+  if (m && vlayout(V, m) && !isabstkey(VKEY((Table *)V->ex[m], VEVENT(V, e))))
+    V->R->why = "v:metamethod";
+  V->floor = f;
 }
 
 #define VALLK(k,step)	((step) * 256 + (k) + 127)	/* -127 <= k <= 128 */
@@ -778,35 +815,91 @@ static int vitemchk (VC *V, VR t, VR arr, VR b, lua_Integer k, int *pty) {
   return vdom(V, f, V->at) ? V->at : f;
 }
 
-/* the item of a table that was seen */
-static int vseen (VC *V, VR t, lua_Integer k, TValue *o) {
-  Table *h = (Table *)V->ex[t];
-  if (h == NULL || h->asize == 0) return 0;
-  if (l_castS2U(k) - 1u >= h->asize || tagisempty(*getArrTag(h, k - 1))) k = 1;
-  if (tagisempty(*getArrTag(h, k - 1))) return 0;
-  farr2val(h, k - 1, *getArrTag(h, k - 1), o);
-  return vtypeof(o);
+/* the integer 'r' when the region is entered for the first time, as far as that is
+   simple to say (for a guess) */
+static int vnow (VC *V, VR r, lua_Integer *x) {
+  const VIns *i = VI(r);
+  const TValue *o = NULL;
+  lua_Integer y;
+  const Table *h;
+  switch (i->op) {
+    case VO_K: *x = KINT(r); return i->ty == TY_INT;
+    case VO_PHI: return vnow(V, i->a, x);
+    case VO_ADD: case VO_SUB:
+      if (i->ty != TY_INT || !vnow(V, i->a, x) || !vnow(V, i->b, &y)) return 0;
+      *x = i->op == VO_ADD ? intop(+, *x, y) : intop(-, *x, y);
+      return 1;
+    case VO_LEN:
+      if ((h = (const Table *)V->ex[i->a]) == NULL) return 0;
+      *x = h->asize == 0 ? 0 : *(const unsigned *)(const void *)h->array;  /* (a hint) */
+      if (*x < h->asize && !tagisempty(*getArrTag(h, *x))) *x = h->asize;
+      return 1;
+    case VO_SLOT: o = frameval(V->R, i->k); break;
+    case VO_LOAD:
+      if (i->b != 0) return 0;
+      i = VI(i->a);
+      if (i->op == VO_UPV) o = V->R->cl->upvals[i->k]->v.p;
+      else if (i->op == VO_PTR && i->k == (int)offsetof(Table, node) &&
+               (h = (const Table *)V->ex[i->a]) != NULL && VI(r)->k < (int)(sizenode(h) * sizeof(Node)))
+        o = (const TValue *)(const void *)((const char *)h->node + VI(r)->k);
+      break;
+    default: break;
+  }
+  if (o == NULL || !ttisinteger(o)) return 0;
+  *x = ivalue(o);
+  return 1;
+}
+
+/* does nothing listen to new items of the table 'h'? */
+static int vnewix (VC *V, const Table *h) {
+  return h != NULL && (h->metatable == NULL ||
+                       isabstkey(VKEY(h->metatable, VEVENT(V, TM_NEWINDEX))));
 }
 
 #define ISTAB(r)	(VI(r)->ty == TY_TAB || fail(V->R, "v:no table"))
 
 static VR vitem (VC *V, VR t, VR i, VR v) {
   TValue o;
-  lua_Integer k;
+  lua_Integer k, n;
   VR b, arr, r = 0;
-  int ty;
+  int ty = 0, any = 0;
+  Table *h = (Table *)V->ex[t];
   if (!ISTAB(t)) return 1;
   if (VI(i)->ty != TY_INT) { V->R->why = "v:key"; return 1; }
   b = vbase(V, i, &k);
   if (k > (1 << 27) || k < -(1 << 27) || (b == 0 && k <= 0)) {
     V->R->why = "v:index"; return 1;
   }
-  ty = vseen(V, t, b ? 1 : k, &o);
-  if (ty == 0) {
+  if (!vnow(V, i, &n)) n = 1;
+  else if (v && vnewix(V, h))  /* a new item? */
+    any = l_castS2U(n) - 1u >= h->asize ? n == (lua_Integer)h->asize + 1 || V->ity[t] :
+          tagisempty(*getArrTag(h, n - 1));
+  if (h != NULL && h->asize > 0 && !any) {  /* the type that was seen */
+    if (l_castS2U(n) - 1u >= h->asize || tagisempty(*getArrTag(h, n - 1))) n = 1;
+    farr2val(h, n - 1, *getArrTag(h, n - 1), &o);
+    ty = vtypeof(&o);
+  }
+  if (ty == 0 || ty == TY_NIL) {
+    if ((ty = V->ity[t]) != 0) setnilvalue(&o);
+    else any |= v && vnewix(V, h);
+  }
+  if (ty == 0 && !any) {
     V->R->why = "v:item type"; return 1;
   }
-  arr = WORLD(VO_PTR, TY_TAB, t, 0, (int)offsetof(Table, array));
-  V->floor = vitemchk(V, t, arr, b, k, &ty);
+  if (any) {
+    ty = 0;
+    vnometa(V, t, TM_NEWINDEX);
+    if (VI(v)->ty == TY_NIL) WORLD(VO_BOUND, 0, t, b, (int)k - 1);
+    else {
+      V->ity[t] = VI(v)->ty;
+      r = append(V, VO_ROOM, 0, t, b, 0, (int)k - 1, V->st.block);
+      VI(r)->d = vsnapnow(V);
+      vkills(V, VBIT(VK_ARRAY));
+      V->st.v[VK_ARRAY] = r;
+    }
+  }
+  arr = vemit(V, VO_PTR, TY_TAB, t, 0, 0, (int)offsetof(Table, array), VK_ARRAY);
+  if (!any) V->floor = vitemchk(V, t, arr, b, k, &ty);
   if (V->R->why) return 1;
   if (v) {
     vbarrier(V, t, v, VB_TABLE);
@@ -819,39 +912,58 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
   return r;
 }
 
+/* field 'key', which 't' does not have, by its metatable */
+static VR vnamed (VC *V, VR t, const TString *key, VR v);
+static VR vinherit (VC *V, VR t, const TString *key) {
+  const TString *ix = VEVENT(V, TM_INDEX);
+  VR m = vmeta(V, t);
+  if (m && vlayout(V, m) && !isabstkey(VKEY((Table *)V->ex[m], ix))) {
+    m = vnamed(V, m, ix, 0);
+    if (V->R->why || VI(m)->ty != TY_TAB || V->deep == 8) {
+      if (V->R->why == NULL) V->R->why = "v:__index";
+      return 1;
+    }
+    V->deep++;
+    m = vnamed(V, m, key, 0);
+    V->deep--;
+    return m;
+  }
+  return vkbits(V, TY_NIL, 0);
+}
+
 /* field 'key' of table 't': loaded, or 'v' is stored */
 static VR vnamed (VC *V, VR t, const TString *key, VR v) {
   const TValue *o;
-  uint32_t nc;
-  int ty, off, id;
+  int ty, off, meta = getshrstr(key)[0] == '_' && getshrstr(key)[1] == '_';
   VR node, r = 0;
   if (!ISTAB(t)) return 1;
-  if (V->ex[t] == NULL || (o = nodeof((Table *)V->ex[t], key, &nc)) == NULL ||
-      (ty = vtypeof(o)) == 0 || (v && getshrstr(key)[0] == '_' && getshrstr(key)[1] == '_') ||
-      (id = luaJ_givelid(V->R->L, (Table *)V->ex[t])) == 0) {
+  if (v && meta) V->R->why = "v:metamethod";
+  if (V->R->why || !vlayout(V, t)) return 1;
+  o = VKEY((Table *)V->ex[t], key);
+  if ((ty = ttisnil(o) ? TY_NIL : vtypeof(o)) == 0 || (ty == TY_NIL && meta) ||
+      (v && isabstkey(o))) {
     V->R->why = "v:field"; return 1;
   }
-  off = (int)(BARE(nc) >> 8);
-  if (!ISFRESH(t)) {
-    WORLD(VO_LID, 0, t, 0, id);
-    V->floor = V->at;
+  if (isabstkey(o)) r = vinherit(V, t, key);
+  else {
+    off = (int)((const char *)o - (const char *)((Table *)V->ex[t])->node);
+    node = WORLD(VO_PTR, TY_TAB, t, 0, (int)offsetof(Table, node));
+    if (!ISFRESH(t)) {
+      vchktag(V, &ty, node, 0, off + (int)offsetof(TValue, tt_));
+      if (v && ty == TY_NIL)  /* the key may be dead */
+        TAGGED(VO_TAG, TY_STR, node, 0, off + (int)offsetof(Node, u.key_tt));
+      V->floor = V->at;
+    }
+    if (v) {
+      if (ty == TY_NIL) vnometa(V, t, TM_NEWINDEX);
+      if (ty > TY_FLT && ty != TY_STR && ty != TY_BOOL)  /* a method, or none, was there */
+        vbarrier(V, t, 0, VB_WATCH);
+      vbarrier(V, t, v, VB_TABLE);
+      vassign(V, node, 0, off, off + (int)offsetof(TValue, tt_), v, ty, VK_FIELD(key));
+    }
+    else r = ty == TY_NIL ? vinherit(V, t, key) :
+             vtyped(V, ty, node, 0, off, off + (int)offsetof(TValue, tt_), VK_FIELD(key), o);
   }
-  node = WORLD(VO_PTR, TY_TAB, t, 0, (int)offsetof(Table, node));
-  if (!ISFRESH(t)) {
-    vchktag(V, &ty, node, 0, off + (int)offsetof(TValue, tt_));
-    if (v && ty == TY_NIL)  /* the key may be dead */
-      TAGGED(VO_TAG, TY_STR, node, 0, off + (int)offsetof(Node, u.key_tt));
-    V->floor = V->at;
-    if (ty == TY_NIL) vnometa(V, t);  /* (no '__index' and no '__newindex') */
-  }
-  if (v) {
-    if (ty > TY_FLT && ty != TY_STR && ty != TY_BOOL)  /* a method, or none, was there */
-      vbarrier(V, t, 0, VB_WATCH);
-    vbarrier(V, t, v, VB_TABLE);
-    vassign(V, node, 0, off, off + (int)offsetof(TValue, tt_), v, ty, VK_FIELD(key));
-  }
-  else r = vtyped(V, ty, node, 0, off, off + (int)offsetof(TValue, tt_),
-                  VK_FIELD(key), o);
   V->floor = 0;
   return r;
 }
@@ -1225,7 +1337,7 @@ static int vcompare (VC *V, int pc) {
   else if (VI(x)->ty != VI(y)->ty) { x = vkbool(V, 0); y = vkbool(V, 1); }
   else if (VI(x)->ty == TY_NIL) y = x;
   else if (x != y && VI(x)->ty == TY_TAB) {  /* no '__eq' */
-    vnometa(V, x); vnometa(V, y);
+    vnometa(V, x, TM_EQ); vnometa(V, y, TM_EQ);
   }
   else if (x != y && (VI(x)->ty == TY_UD ||
              (VI(x)->ty == TY_STR && !vshort(V, x) && !vshort(V, y))))
@@ -1300,7 +1412,9 @@ static int vlower (VC *V, int pc) {
       vnamed(V, vupval(V, a, 0), tsvalue(&k[b]), vrkc(V, i)); return R->why == NULL;
     case OP_LEN:
       if (!ISTAB(RD(b))) return 0;
-      r = TAGGED(VO_LEN, TY_INT, RD(b), 0, 0); break;
+      r = TAGGED(VO_LEN, TY_INT, RD(b), 0, 0);
+      V->ity[r] = (V->at == V->st.block);  /* (not before a loop: it may leave a hint) */
+      break;
     case OP_UNM:
       r = RD(b);
       if (!ISNUM(r)) return fail(R, "v:operand");
@@ -1731,7 +1845,7 @@ static int vregs (VC *V) {
     const VIns *i = VI(r);
     if (V->need[r] >= 2 && (i->op == VO_STORE ? i->ty != TY_FLT && INMEM(i->a) &&
          INMEM(i->d) && INMEM(i->c) : (i->op == VO_ALL && INMEM(i->a) && INMEM(i->c)) ||
-         (i->op == VO_STAG && INMEM(i->a) && INMEM(i->b)))) {
+         ((i->op == VO_STAG || i->op == VO_ROOM) && INMEM(i->a) && INMEM(i->b)))) {
       V->few = 2; return vregs(V);
     }
   }
@@ -1958,16 +2072,21 @@ static int vplace (VC *V, VR a, VR neg, int *t, char *n) {
   return *t >= 0;
 }
 
+/* how many of the float registers have a value that is needed after 'r' */
+static int vfloats (VC *V, VR r) {
+  VR u;
+  int n = 0;
+  for (u = 1; u < V->n; u++)
+    if (VI(u)->ty == TY_FLT && V->loc[u] >= n && V->pos[u] < V->pos[r] &&
+        V->end[u] > V->pos[r]) n = V->loc[u] + 1;
+  return n;
+}
+
 /* the code of VO_NEW */
 static int vnewcode (VC *V, VR r, int d) {
   TR *R = V->R;
-  VR u;
-  int n = 0;
   Item *t;
-  for (u = 1; u < V->n; u++)  /* floats in use */
-    if (VI(u)->ty == TY_FLT && V->loc[u] >= n && V->pos[u] < V->pos[r] &&
-        V->end[u] > V->pos[r]) n = V->loc[u] + 1;
-  if (!(t = item(R, stidx("tm_newt_5_%d", n)))) return 0;
+  if (!(t = item(R, stidx("tm_newt_5_%d", vfloats(V, r))))) return 0;
   t->pc1 = ADDR(OB(r)->tpl);
   t->x0 = vexitref(V, VI(r)->d, EX_T1);  /* a collection is due */
   return movereg(R, TY_TAB, d, ISCR);
@@ -2040,6 +2159,9 @@ static int vinscode (VC *V, VR r) {
     case VO_NEW: if (!vnewcode(V, r, d)) return 0; break;
     case VO_STAG: return vstagcode(V, i);
     case VO_BARR: return vbarrcode(V, i);
+    case VO_ROOM:
+      return vplace(V, i->a, i->b, &a, n) && (t = item(R, stidx("tm_vroom_%s_%d", n, a))) &&
+             (t->a = (uint32_t)i->k, exititem(R, R->nitems - 1, vexitref(V, i->d, EX_GUARD)));
     case VO_UPV:
       if (!(t = item(R, stidx("tm_vupv_%d", d)))) return 0;
       t->uvb = UPVOFF(i->k); break;
@@ -2049,8 +2171,12 @@ static int vinscode (VC *V, VR r) {
       t->a = (uint32_t)i->k; break;
     case VO_LEN:
       if ((a = vireg(V, i->a, ISCR)) < 0) return 0;
-      ok = exititem(R, newitem(R, stidx("tm_vlen_%d_%d", d, a)),
-                    vexitref(V, i->d, EX_GUARD));
+      if (V->ity[r])
+        ok = movereg(R, TY_INT, ISCR, a) &&
+             exititem(R, newitem(R, stidx("tm_len_5_%d", vfloats(V, r))),
+                      vexitref(V, i->d, EX_GUARD)) && movereg(R, TY_INT, d, ISCR);
+      else ok = exititem(R, newitem(R, stidx("tm_vlen_%d_%d", d, a)),
+                         vexitref(V, i->d, EX_GUARD));
       break;
     case VO_LOAD:
       if (i->ty == TY_BOOL) {
@@ -2330,7 +2456,7 @@ static int vcode (VC *V) {
 #if defined(VDUMP)
 static void vdump (VC *V) {
   static const char *const N[] = {"nop","k","obj","slot","phi","add","sub","mul","div","mod","idiv",
-    "band","bor","bxor","shl","shr","neg","i2f","last","upv","ptr","len","load","store","stag","barr","new","bound","tag",
+    "band","bor","bxor","shl","shr","neg","i2f","last","upv","ptr","len","load","store","stag","barr","room","new","bound","tag",
     "all","lid","nz","nn","is","cmp","loop"};
   int b, j, ph; VR r;
   for (b = 0; b < V->nb; b++) {
@@ -2376,6 +2502,7 @@ static unsigned char *vregion (TR *R) {
   if (!vscan(V)) return NULL;
   V->ir = (VIns *)tmemraw(R, VMAXIR * sizeof(VIns));
   V->ex = (void **)tmemraw(R, VMAXIR * sizeof(void *));
+  V->ity = (unsigned char *)tmem(R, VMAXIR);
   V->kv = (uint64_t *)tmemraw(R, VMAXIR * sizeof(uint64_t));
   V->bl = (VBlock *)tmemraw(R, VMAXBL * sizeof(VBlock));
   V->lp = (VLoop *)tmemraw(R, VMAXLOOP * sizeof(VLoop));

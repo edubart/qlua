@@ -35,6 +35,10 @@ for f = 1, 3 do
     elseif k <= 12 then w("if " .. place() .. " then s = s + i else s = s - 1 end")
     elseif k == 13 then w("s = s * 0.5 + num(" .. place() .. ")")
     elseif k == 14 then w("s = s + #" .. pick{"A", "B"})
+    elseif k == 18 then
+      local v = pick{"C", "D"}
+      w(pick{v .. "[#" .. v .. " + 1] = " .. value(), "p = p + 1; " .. v .. "[p] = " .. value(), v .. "[i] = " .. value(),
+        "if p > 0 then s = s + num(" .. v .. "[p]); " .. v .. "[p] = nil; p = p - 1 end", v .. " = {}; p = 0", "s = s + #" .. v .. " + num(" .. v .. "[1])"})
     elseif k <= 17 and depth < 3 then
       depth = depth + 1
       w("if " .. pick{"i % 3 == 0", "i == 7", "i < 4", "s > 5", "i % 2 == 0"} .. " then"); block(3)
@@ -49,15 +53,15 @@ for f = 1, 3 do
   end
   function block (n) for _ = 1, R(n) do stat() end end
   w("local f" .. f .. " do local u1, u2 = " .. pick{"1, 's'", "0.5, {}", "true, 2"})
-  w("f" .. f .. " = function (A, B, O, Q, n, k, v) local s = 0")
+  w("f" .. f .. " = function (A, B, O, Q, n, k, v) local s, p, C, D = 0, 0, {}, {}")
   w("for i = " .. pick{"1, n", "1, n", "n, 1, -1"} .. " do"); block(7); w "end"
-  w("return s, u1, u2 end end")
+  w("return s, u1, u2, p, #C, C[1], C[2], C[3], C[p], C[#C], D[1], D[2], D[3], D[p], D[#D] end end")
 end
 for f = 1, 3 do
   w(("do local A, B = list(%d), list(%d)"):format(R(5), R(5)))
   w(("local O, Q = {x = %s, y = 2, z = %s, t = A}, {x = 1.5, y = 'q', z = 3, t = B}"):format(pick{"1", "'s'", "{}", "false"}, pick{"0.5", "long", "1"}))
   w(("for turn = 1, %d do local v = (%s)"):format(R(6, 10), pick{"1", "'v'", "{9}", "turn", "turn % 2 == 0 and 1 or 0.5", "turn > 6 and 's' or 2"}))
-  w(("if turn == %d then A = %s end"):format(R(3, 7), pick{"B", "list(3)", "list(1)", "setmetatable({}, {__index = function (_, k) return 7 end})"}))
+  w(("if turn == %d then A = %s end"):format(R(3, 7), pick{"B", "list(3)", "list(1)", "setmetatable(list(1), {__index = function (_, k) return 7 end})"}))
   w(("print(all(pcall(f%d, A, B, O, Q, %d, turn %% 4 + 1, v)))"):format(f, R(8, 30)))
   w("print(all(table.unpack(A, 1, 34))); print(all(table.unpack(B, 1, 34))); print(all(O.x, O.y, O.z, Q.x, Q.y, Q.z)) end end")
 end

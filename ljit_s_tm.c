@@ -1141,11 +1141,24 @@ JIT_STENCIL(vgetb_5_##nm##_##t) {  \
 JIT_STENCIL(vbnd_##nm##_##t) {  \
   T2_X0IF((lua_Unsigned)(u) >= PH(t)->asize, "t2.val.bound")  \
   JIT_NEXT(); }
+/* the same, for a store: the next one makes the array grow */
+#define VROOM(nm,u,t)  \
+JIT_STENCIL(vroom_##nm##_##t) {  \
+  Table *h = PH(t);  \
+  lua_Unsigned k = (lua_Unsigned)(u);  \
+  int done;  \
+  if (jit_likely(k < h->asize)) JIT_NEXT();  \
+  T_COLDREGS();  \
+  T2_KEEP(done = luaJ_room(L, h, l_castU2S(k + 1)))  \
+  if (done) JIT_NEXT();  \
+  JIT_GOTO(X0); }
+#define VROOM_N(t,n)	VROOM(n, JIT_PLUSS32(I(n), SC), t)
 #define VBND_N(t,n)	VBND(n, JIT_PLUSS32(I(n), SC), t)
 #define V_T(t)  \
   VTAGE(k, 0, t) VGETB(k, 0, t) VPUTT(k, 0, t)  \
   T2_IR(V_NT,t) T2_FD(VFK_D,t) VFK_D(t,7) T2_ID(VIK_D,t) VTAG(k, 0, t)  \
-  T2_ID(VBND_N,t) VBND(k, JIT_U32(SC), t)
+  T2_ID(VBND_N,t) VBND(k, JIT_U32(SC), t)  \
+  T2_IR(VROOM_N,t) VROOM(k, JIT_S32(SC), t)
 EACHI(V_T)
 
 /* the items of the table in register t from index I5 plus KO on, up to that
