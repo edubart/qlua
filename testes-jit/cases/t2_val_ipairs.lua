@@ -126,3 +126,32 @@ local function other (f, t) local s = 0; for i, x in f(t) do s = s + i end retur
 for k = 1, 60 do show(other(ipairs, I)) end
 print(other(pairs, {4, 5, 6}))
 print(other(function (t) return function (_, i) if i < 3 then return i + 1 end end, t, 0 end, I))
+
+-- checks between the first turn, which comes apart ('s' becomes a float), and the
+-- others: the item is still that of the first
+local apart = [[local t, o = ...
+  local s = 0
+  for i, x in ipairs(t) do
+    s = s * 0.5 + x
+    if i > 1 then s = s + o.x end
+  end
+  return s
+]]
+-- in an inlined function: the loop, and library functions that it calls
+local function inner (t, n)
+  local s = 0
+  for i, x in ipairs(t) do s = s + math.max(x, n) end
+  return s
+end
+local function outer (t, n) return inner(t, n) end   -- (a tail call)
+do
+  local t, r = {3, 1, 4, 1, 5, 9}, 0
+  for _, n in ipairs{2, 3, 4, 8, 50, 150} do
+    local f, o = load(apart), {x = 1}
+    for i = 1, n do f(t, o) end
+    o.x = 0.5
+    print(n, f(t, o), f(t, o))
+  end
+  for i = 1, 200 do r = r + inner(t, i % 7) + outer(t, 3) end
+  print(r)
+end

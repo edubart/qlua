@@ -161,7 +161,7 @@ static int vcall (VC *V, int pc) {
   if (VI(fn)->ty == TY_CFN) return vlibcall(V, i, b - 1);
   if (VI(fn)->ty != TY_FN || (cl = (const LClosure *)V->ex[fn]) == NULL)
     return fail(R, "v:function");
-  if (b < 1 || (tail && (V->f == 0 || GETARG_k(i)))) return fail(R, "v:tail call");
+  if (b < 1 || (tail && V->f == 0)) return fail(R, "v:tail call");
   n = cl->p->numparams;
   if ((cl->p->flag & PF_VATAB) || F->depth + !tail > VMAXDEPTH) return fail(R, "v:callee");
   for (f = V->f; f >= 0; f = V->fr[f].parent)
@@ -200,7 +200,8 @@ static int vcall (VC *V, int pc) {
   return R->why == NULL;
 }
 
-/* the return at 'pc' of an inlined function */
+/* the return at 'pc' of an inlined function.  (Its variables are no upvalues and not
+   to be closed: that needs OP_CLOSURE or OP_TBC, or an iterator with more) */
 static int vreturn (VC *V, int pc) {
   const VFrame *F = VF;
   Instruction i = F->code[pc];
@@ -210,7 +211,6 @@ static int vreturn (VC *V, int pc) {
   int want = GETARG_C(V->fr[F->parent].code[F->callpc]) - 1;
   if (n < 0) n = V->st.open - (F->off + GETARG_A(i));
   V->st.open = 0;
-  if (op == OP_RETURN && GETARG_k(i)) return fail(V->R, "v:return");
   if (want < 0) {
     want = n; V->st.open = (VR)(to + n);
     if (!vtop(V, to + n)) return 0;

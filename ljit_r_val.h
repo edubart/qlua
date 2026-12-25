@@ -1623,6 +1623,8 @@ static int vturn (VC *V, int pc) {
     seen->peel = 2;
     if (no == 0) { V->dead = 1; return last + 1; }
     V->st.block = (VR)no; V->st.snap = 0;
+    if (run && !luaJ_mutated("t2.val.runsnap"))  /* (the new item is no value yet) */
+      V->bl[no].snap = vsnap(V, pc, &V->st);
     c = vaddk(V, c, -1);
     if (run) seen->count = c; else ra[a] = c;
     ra[a + (run ? 3 : 2)] =
