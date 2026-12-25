@@ -567,7 +567,6 @@ static int lowgetfield (TR *R, int pc) {
   int a = GETARG_A(i), ty, t, it = 0, how, num, way;
   uint32_t nc = R->isk ? R->isnc : fieldsite(R, pc);
   int pre = nc == MANYNODES ? 'f' : 'b';
-  Item *it2;
   char ks[24];
   if (nc == 0 || (pre == 'f' && findfb(R, pc, a, 0) != NULL)) pre = 'o';
   if (!fieldopnd(R, pc, fieldtab(R, i), a, &t)) return 0;
@@ -610,13 +609,7 @@ static int lowgetfield (TR *R, int pc) {
   if (how) return looked(R, pc, how, it);
   if (!defmem(R, a)) return 0;
   if (pre == 'o') R->into = -1;  /* (maybe by '__index') */
-  if (R->into >= 0) {
-    if (!killcopies(R, R->into)) return 0;
-    if (!(it2 = put(R, JIT_ST_t2_movemem, R->into))) return 0;
-    it2->rb = SLOTS(a);
-    R->cur[R->into] = ST_OK;
-  }
-  return copyinto(R, pc) && fall(R, pc + 1);
+  return keepmem(R, a) && copyinto(R, pc) && fall(R, pc + 1);
 }
 
 /* the length of what is a table in a register; else in the slots */
