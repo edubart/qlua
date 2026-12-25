@@ -296,13 +296,16 @@ LUAI_FUNC void luaJ_mmunwind (lua_State *L);
 */
 #define WATCHED		(1 << 7)  /* in 'Table.flags' */
 /* is short string 'k' the name of a table by which methods or library functions
-   are found?  Then another table there is a change, too.  (Two letters are
-   compared, without a call: a few other names count as well) */
-#define ISNAME(k,n,c0,c3)  \
-	((k)->shrlen == (n) && getshrstr(k)[0] == (c0) && getshrstr(k)[3] == (c3))
+   are found?  Then another table there is a change, too.  (Compared without
+   a call; the whole name: fields like 'title' would lose their speed) */
+#define ISCHAR(k,s,i)	(getshrstr(k)[i] == (s)[i])
+#define ISNAME(k,s)  /* (of 4 to 6 characters) */  \
+	((k)->shrlen == sizeof(s) - 1 && ISCHAR(k, s, 0) && ISCHAR(k, s, 1) &&  \
+	 ISCHAR(k, s, 2) && ISCHAR(k, s, 3) && ISCHAR(k, s, sizeof(s) - 3) &&  \
+	 ISCHAR(k, s, sizeof(s) - 2))
 #define TABLENAME(g,k)  \
-	((k) == (g)->tmname[TM_INDEX] || ISNAME(k, 4, 'm', 'h') ||  \
-	 ISNAME(k, 6, 's', 'i') || ISNAME(k, 5, 't', 'l'))
+	((k) == (g)->tmname[TM_INDEX] || ISNAME(k, "math") ||  \
+	 ISNAME(k, "string") || ISNAME(k, "table"))
 #define NEVERSEEN	(~0ul)    /* in place of a count: there is no room for one */
 extern JIT_HIDDEN unsigned long luaJ_changes;
 LUAI_FUNC void luaJ_changed (Table *t);

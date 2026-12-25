@@ -1,5 +1,5 @@
 -- Layout numbers of tables: a region that has compared the number knows all
--- keys of a table (mutants t2.lid, t2.bkq.tag, t1.newkey.lid).
+-- keys of a table (mutants t2.lid, t2.bkq.tag, t1.newkey.lid, t1.newfield.lid).
 collectgarbage("stop")
 
 local function sum (ps, s)
@@ -39,3 +39,22 @@ local q = point(3.5, "7")
 print(sum({ps[1], q, ps[2]}, 0.0))
 ps[3].x = 5
 print(sum(ps, 0.0))
+
+-- a fourth name, set by the interpreter in the table's free node: it may move
+-- another key away from its place
+local function sum3 (ps, s)
+  for i = 1, #ps do local p = ps[i]; s = s + p.d; s = s + p.y; s = s + p.m end
+  return s
+end
+local function date (i) return {d = i + 0.5, y = i + 0.25, m = i + 0.125} end
+for i = 1, 40 do ps[i] = date(i) end
+for _ = 1, 60 do sum3(ps, 0.0) end
+for c = 97, 122 do
+  local k = string.char(c)
+  if not k:find("[dym]") then
+    local q = date(1)
+    sum3({q}, 0.0)
+    load("local q = ... q." .. k .. " = 1000.5")(q)
+    print(k, sum3({ps[1], q, ps[2]}, 0.0))
+  end
+end

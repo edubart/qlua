@@ -226,6 +226,7 @@ static int newfield (lua_State *L, Table *t, const TValue *key, const TValue *v)
     if (size > 0) luaM_freemem(L, (char *)old - NODEHEAD(l - 1), NODEBYTES(l - 1));
   }
   n = newnode(t->node, sizenode(t) - 1u, tsvalue(key), &top);
+  if (!luaJ_mutated("t1.newfield.lid")) gnode(t, 0)->u.lid = 0;  /* another layout */
   if (t->lsizenode >= 3) LASTFREE(t->node) = top;
   setobj(L, gval(n), v);
   invalidateTMcache(t);
