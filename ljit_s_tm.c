@@ -1075,6 +1075,18 @@ JIT_STENCIL(ogetm_##t) {  \
 EACHI(OGET)
 
 
+/* slot RA: its tag is the constant B (vise: with bit 4); a boolean from its tag; and
+   the tag of what was stored there: B, a string's, a boolean's */
+JIT_STENCIL(vis) { T2_X0IF(!JIT_EQ8(rawtt(JIT_vRA), B), "t2.val.is") JIT_NEXT(); }
+JIT_STENCIL(vise) {
+  T2_X0IF((lu_byte)(rawtt(JIT_vRA) | 0x10) != (lu_byte)JIT_U32(B), "t2.val.ise") JIT_NEXT(); }
+JIT_STENCIL(vbool_5) { I(5) = rawtt(JIT_vRA) >> 4; JIT_NEXT(); }
+JIT_STENCIL(vtagk) { settt_(JIT_vRA, cast_byte(JIT_U32(B))); JIT_NEXT(); }
+JIT_STENCIL(vtags) {
+  settt_(JIT_vRA, ctb(val_(JIT_vRA).gc->tt)); JIT_NEXT(); }
+JIT_STENCIL(vtagb) {
+  settt_(JIT_vRA, cast_byte(LUA_VFALSE | val_(JIT_vRA).i << 4)); JIT_NEXT(); }
+
 /*
 ** {======================================================
 ** The value compiler (ljit_r_val.h): flat memory.  A place is the address in
@@ -1099,7 +1111,17 @@ JIT_STENCIL(vput##ty##_##d##_##nm##_##t) {  \
 JIT_STENCIL(vtag_##nm##_##t) {  \
   T2_X0IF(!JIT_EQ8(*(lu_byte *)(VAT(t) + ofs), B), "t2.val.tag")  \
   JIT_NEXT(); }
+/* the same with bit 4, which one variant has */
+#define VTAGE(nm,ofs,t)  \
+JIT_STENCIL(vtage_##nm##_##t) {  \
+  T2_X0IF((lu_byte)(*(lu_byte *)(VAT(t) + ofs) | 0x10) != (lu_byte)JIT_U32(B), "t2.val.tage")  \
+  JIT_NEXT(); }
+/* a boolean from its tag there */
+#define VGETB(nm,ofs,t)  \
+JIT_STENCIL(vgetb_5_##nm##_##t) {  \
+  I(5) = *(lu_byte *)(VAT(t) + ofs) >> 4; JIT_NEXT(); }
 #define V_NT(t,n)  \
+  VTAGE(n, VOFS(n, 1), t) VGETB(n, VOFS(n, 1), t)  \
   T2_FD(VF_D,n,t) VF_D(n,t,7) T2_ID(VI_D,n,t) VTAG(n, VOFS(n, 1), t)
 /* the index (register n plus SC, or SC) is one of the array part of the table */
 #define VBND(nm,u,t)  \
@@ -1108,6 +1130,7 @@ JIT_STENCIL(vbnd_##nm##_##t) {  \
   JIT_NEXT(); }
 #define VBND_N(t,n)	VBND(n, JIT_PLUSS32(I(n), SC), t)
 #define V_T(t)  \
+  VTAGE(k, 0, t) VGETB(k, 0, t)  \
   T2_IR(V_NT,t) T2_FD(VFK_D,t) VFK_D(t,7) T2_ID(VIK_D,t) VTAG(k, 0, t)  \
   T2_ID(VBND_N,t) VBND(k, JIT_U32(SC), t)
 EACHI(V_T)

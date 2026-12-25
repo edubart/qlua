@@ -1,0 +1,61 @@
+-- values that are no numbers in loops of the value compiler: booleans, strings,
+-- functions and nil are kept, tested, compared and carried to the next turn
+do
+local t={} for i=1,200 do t[i]=i%7 end
+local names={} for i=1,200 do names[i]="n"..(i%5) end
+local bs={} for i=1,200 do bs[i]=i%3==0 end
+local o={on=true,off=false,name="x",f=print,g=function() end,no=1}; o.no=nil
+local up,ub,us="u",true,nil
+local function f(n)
+  local found,last,c,m,s=false,nil,0,"k",0
+  for i=1,n do
+    local x=t[i]
+    if x==3 then found=true end
+    if names[i]=="n2" then c=c+1; m=names[i] end
+    if bs[i] then s=s+1 elseif not found then s=s+2 end
+    if o.on and not o.off then s=s+1 end
+    if o.name=="x" then s=s+1 end
+    if ub then s=s+1 end
+    if us==nil then s=s+1 end
+    if up~="v" then s=s+1 end
+    last=bs[i]
+    local z = x>3 and x or 2
+    local w = x>3
+    if w then s=s+z end
+  end
+  return found,last,c,m,s,o.g~=nil
+end
+for i=1,300 do f(200) end
+print(f(200)) print(f(2))
+us=5 print(f(100)) us=nil o.off=true print(f(100)) names[50]=4 print(f(100)) bs[7]=nil print(f(100)) ub=nil print(f(100))
+end
+do -- one that never changes, in memory
+local function f(M,n) local c=0 local b1=true
+for j0=1,3 do local j1=2
+repeat j1=j1+1 c = b1 and c+1 or c M[j1]=1.5 until j1>9 end
+return c end
+local M={} for i=1,10 do M[i]=i*0.5 end
+for i=1,7 do io.write(f(M,8)," ") end print()
+end
+do
+local function T(name,f) for i=1,100 do f(50) end print(name,f(50),f(3)) end
+local t,bs,ns={}, {}, {} for i=1,50 do t[i]=i%7 bs[i]=i%3==0 ns[i]="n"..i%5 end
+local o={on=true,off=false,name="x"} o.z=1 o.z=nil
+T("found",function(n) local r=false for i=1,n do if t[i]==3 then r=true end end return r end)
+T("names",function(n) local r=0 for i=1,n do if ns[i]=="n2" then r=r+1 end end return r end)
+T("mname",function(n) local r=0 for i=1,n do r=ns[i] end return r end)
+T("bs",function(n) local r=0 for i=1,n do if bs[i] then r=r+1 end end return r end)
+T("lastb",function(n) local r=nil for i=1,n do r=bs[i] end return r end)
+T("on",function(n) local r=0 for i=1,n do if o.on and not o.off then r=r+1 end end return r end)
+T("nm",function(n) local r=0 for i=1,n do if o.name=="x" then r=r+1 end end return r end)
+T("nilf",function(n) local r=0 for i=1,n do if o.z==nil then r=r+1 end end return r end)
+T("andor",function(n) local r=0 for i=1,n do local x=t[i] local z=x>3 and x or 2 r=r+z end return r end)
+T("cmp",function(n) local r=0 for i=1,n do local x=t[i] local z=x>3 if z then r=r+1 end end return r end)
+T("not",function(n) local r=0 local z for i=1,n do z=not bs[i] if z then r=r+1 end end return r,z end)
+local function f(A,n,b) local c=0 for i=1,n do c = b and A[i] or c end return c end
+local A={} for i=1,20 do A[i]=i end
+for i=1,30 do if i==20 then A[7]=2.5 A[8]=2.5 A[9]="x" A[10]=1.5 end io.write(f(A,i%10+1,true)," ") end
+print()
+end
+do local function f(a, b, n) local c = 0 for i = 1, n do if a == b then c = c + 1 end end return c end
+  for i = 1, 30 do io.write(f(nil, nil, 9), " ") end print(f(nil, false, 9)) end

@@ -67,19 +67,19 @@ static VR vmethod (VC *V, VR t, const TString *key) {
   if (!ISTAB(t)) return 1;
   h = (const Table *)V->ex[t];
   if (h == NULL || nodeof(h, key, n) != NULL) return vnamed(V, t, key, 0);
-  if ((id = luaJ_givelid(V->R->L, (Table *)(uintptr_t)h)) == 0 ||
+  if (luaJ_givelid(V->R->L, (Table *)V->ex[t]) == 0 ||
+      (id = luaJ_lidlacks(V->R->L, h, key)) == MAXLIDS ||
       (o = vmethodof(V, h->metatable, key, n)) == NULL)
     return (VR)!fail(V->R, "v:method");
   f = vkint(V, (lua_Integer)(uintptr_t)clLvalue(o));
-  vemit(V, VO_LID, 0, t, 0, 0, id, 0, -1);
+  WORLD(VO_LID, 0, t, 0, id);
   V->floor = V->at;
   r = vkint(V, (lua_Integer)(uintptr_t)h->metatable);
-  vemit(V, VO_IS, TY_INT, PURE(VO_PTR, TY_TAB, t, 0, (int)offsetof(Table, metatable)),
-        r, 0, 0, 0, -1);
+  PURE(VO_IS, TY_INT, WORLD(VO_PTR, TY_INT, t, 0, (int)offsetof(Table, metatable)), r, 0);
   V->floor = V->at;
-  vemit(V, VO_LEADS, 0, r, vkint(V, (lua_Integer)(uintptr_t)key), f, 0, 0, -1);
+  vemit(V, VO_LEADS, 0, r, vkint(V, (lua_Integer)(uintptr_t)key), f, 0, VK_WORLD);
   V->floor = V->at;
-  r = PURE(VO_FUN, TY_FUN, f, 0, 0);
+  r = PURE(VO_FUN, TY_FN, f, 0, 0);
   V->floor = 0;
   V->ex[r] = clLvalue(o);
   return r;
@@ -106,7 +106,7 @@ static int vframe (VC *V, VR fn, const LClosure *cl, int off) {
   VFrame *F = &V->fr[V->nfr];
   const Proto *p = cl->p;
   int k, top = off + p->maxstacksize;
-  if (V->nfr >= VMAXFR || top > VSLOTS - 4) return fail(V->R, "v:frames");
+  if (V->nfr >= VMAXFR || top > VNAMES - 4) return fail(V->R, "v:frames");
   if (luaJ_t2_depsof(V->R->L, cl->p) == NULL)  /* (compiles it) */
     return fail(V->R, "v:callee");
   if ((F->sc = vscan(V, p, 0, p->sizecode - 1)) == NULL ||
@@ -128,7 +128,7 @@ static int vcall (VC *V, int pc) {
   const LClosure *cl;
   VR fn = RD(a), args[256];
   if (R->why) return 0;
-  if (VI(fn)->ty != TY_FUN || (cl = (const LClosure *)V->ex[fn]) == NULL)
+  if (VI(fn)->ty != TY_FN || (cl = (const LClosure *)V->ex[fn]) == NULL)
     return fail(R, "v:function");
   if (b == 0 || (!tail && GETARG_C(i) == 0) || (tail && (V->f == 0 || GETARG_k(i))))
     return fail(R, "v:open call");
@@ -136,8 +136,8 @@ static int vcall (VC *V, int pc) {
   for (f = V->f; f >= 0; f = V->fr[f].parent)
     if (V->fr[f].sc->p == cl->p) return fail(R, "v:recursion");
   if (VI(fn)->op != VO_FUN)
-    vemit(V, VO_IS, TY_INT, PURE(VO_PTR, TY_TAB, fn, 0, (int)offsetof(LClosure, p)),
-          vkint(V, (lua_Integer)(uintptr_t)cl->p), 0, 0, 0, -1);
+    PURE(VO_IS, TY_INT, PURE(VO_PTR, TY_INT, fn, 0, (int)offsetof(LClosure, p)),
+         vkint(V, (lua_Integer)(uintptr_t)cl->p), 0);
   if (tail) {  /* in the place of this function */
     for (k = 0; k < b - 1; k++) args[k] = RD(a + 1 + k);
     off = F->off;
