@@ -13,6 +13,7 @@
 */
 
 #define VMAXDEPTH	4	/* (tr_room_4) */
+#define VMAXSELF	25	/* the size of a region's function that is inlined into itself */
 
 /* does the function of the frame begin at 'pc' with a test of a constant, or return
    one to a test?  Then ways to it need not meet there */
@@ -139,6 +140,53 @@ static int vnever (VC *V, int pc) {
   return 0;
 }
 
+/* a check that 'fn' is the closure 'cl', if that is the one that runs in the region
+   (then 1), or else one of the same Proto */
+static int visproto (VC *V, VR fn, const LClosure *cl) {
+  if (cl == V->R->cl) PURE(VO_SELF, 0, fn, 0, 0);
+  else if (VI(fn)->op != VO_FUN)
+    PURE(VO_IS, TY_INT, PURE(VO_PTR, TY_INT, fn, 0, (int)offsetof(LClosure, p)),
+         vkint(V, (lua_Integer)(uintptr_t)cl->p), 0);
+  return cl == V->R->cl;
+}
+
+/* there is room for the frames of this era: known before the loops, or else only
+   where a call comes (the last ones of a recursion make none) */
+static void vfroom (VC *V) {
+  if (!V->cur) V->floor = V->st.block;
+  PURE(VO_FROOM, 0, 0, 0, 0);
+  V->floor = 0;
+}
+
+/* Is it known what the CALL at 'pc' calls: a compiled function, in '*q' (1), or the
+   function of the region, which is entered at its start (2)?  With checks of that, and
+   that there is room for its frame */
+static int vdirect (VC *V, int pc, const Proto **q) {
+  TR *R = V->R;
+  Instruction i = VF->code[pc];
+  int a = GETARG_A(i), b = GETARG_B(i), k, kind = 1;
+  VR fn = V->st.s[VF->off + a];
+  const LClosure *cl;
+  if (b == 0 || fn == 0 || fn == VDEAD || (fn & VLAZY) || VI(fn)->ty != TY_FN ||
+      (cl = (const LClosure *)V->ex[fn]) == NULL || VF->depth >= VMAXDEPTH ||
+      R->nctx >= TR_MAXCTX || luaJ_t2_depsof(R->L, cl->p) == NULL) return 0;
+  *q = cl->p;
+  if (visproto(V, fn, cl) && R->r->fun && R->h == 0 && !isvararg(cl->p) &&
+      b > cl->p->numparams && (V->f == 0 || VF->self)) kind = 2;  /* (it copies the caller) */
+  else {
+    for (k = 0; k < R->nctx && R->ctx[k].p != cl->p; k++) ;
+    if (k == R->nctx) {  /* (the region lives as long) */
+      memset(&R->ctx[k], 0, sizeof(Ctx));
+      R->ctx[R->nctx++].p = (Proto *)(uintptr_t)cl->p;
+    }
+  }
+  k = VF->off + a + b + cl->p->maxstacksize;
+  if (k > V->room) V->room = k;
+  vfroom(V);
+  if (VF->depth + 1 > V->er[V->st.era].depth) V->er[V->st.era].depth = VF->depth + 1;
+  return kind;
+}
+
 /* the slots of the frame from 'to' on begin to be used */
 static int vtop (VC *V, int to) {
   if (to > VFLD - 4) return fail(V->R, "v:frames");
@@ -168,8 +216,8 @@ static int vvarargs (VC *V, Instruction i) {
   return V->R->why == NULL;
 }
 
-/* a frame for the function 'fn' (one seen: 'cl') with its R[0] in slot 'off' */
-static int vframe (VC *V, VR fn, const LClosure *cl, int off) {
+/* a frame for a function (one seen: 'cl') with its R[0] in slot 'off' */
+static int vframe (VC *V, const LClosure *cl, int off) {
   VFrame *F = &V->fr[V->nfr];
   const Proto *p = cl->p;
   int k, old = V->top;
@@ -178,7 +226,7 @@ static int vframe (VC *V, VR fn, const LClosure *cl, int off) {
     return fail(V->R, "v:callee");
   if ((F->sc = vscan(V, p, 0, p->sizecode - 1)) == NULL ||
       (F->seen = (VSeen *)tmem(V->R, (size_t)p->sizecode * sizeof(VSeen))) == NULL) return 0;
-  F->code = p->code; F->off = off; F->fn = fn; F->cl = cl;
+  F->code = p->code; F->off = off; F->cl = cl;
   for (k = old; k < V->top; k++) V->st.s[k] = VDEAD;
   V->nfr++;
   return 1;
@@ -191,7 +239,7 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail) {
   TR *R = V->R;
   const VFrame *F = VF;
   VFrame *N = &V->fr[V->nfr];
-  int k, f, off = F->off + a + 1, va = 0, n;
+  int k, f, off = F->off + a + 1, va = 0, n, self = 0, own;
   const LClosure *cl;
   VR args[256];
   if (R->why) return 0;
@@ -202,29 +250,31 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail) {
   if ((cl->p->flag & PF_VATAB) || F->depth + !tail > VMAXDEPTH ||
       (N->mm && isvararg(cl->p))) return fail(R, "v:callee");
   for (f = V->f; f >= 0; f = V->fr[f].parent)
-    if (V->fr[f].sc->p == cl->p) return fail(R, "v:recursion");
-  if (VI(fn)->op != VO_FUN)
-    PURE(VO_IS, TY_INT, PURE(VO_PTR, TY_INT, fn, 0, (int)offsetof(LClosure, p)),
-         vkint(V, (lua_Integer)(uintptr_t)cl->p), 0);
+    self += (V->fr[f].sc->p == cl->p);
+  if (self > (cl->p == R->p && R->r->fun && cl->p->sizecode <= VMAXSELF &&
+              !isvararg(cl->p) ? 2 : 0)) return fail(R, "v:recursion");
+  own = visproto(V, fn, cl);
   if (tail) {  /* in the place of this function */
     for (k = 0; k < b - 1; k++) args[k] = RDO(a + 1 + k);
     off = F->off - F->va;
   }
   if (isvararg(cl->p)) va = 1 + (b - 1 > n ? b - 1 : n);
-  if (va > 63) return fail(R, "v:callee");  /* (see 'vsnap') */
-  if (V->st.era && V->f == 0) PURE(VO_FROOM, 0, 0, 0, 0);
-  if (R->why || !vframe(V, fn, cl, off + va)) return 0;
-  N->va = va;
+  if (va > 62) return fail(R, "v:callee");  /* (see 'vsnap') */
+  vfroom(V);
+  if (R->why || !vframe(V, cl, off + va)) return 0;
+  N->va = va; N->self = own;
   if (tail) {
     for (k = 0; k < b - 1; k++) V->st.s[off + k] = args[k];
+    V->st.s[off - 1] = fn;
     N->parent = F->parent; N->callpc = F->callpc; N->depth = F->depth;
   }
   else { N->parent = V->f; N->callpc = pc; N->depth = F->depth + 1; }
-  N->tail = tail | F->tail;
+  N->tail = tail;
   N->back = V->f; N->backpc = pc;
   if (N->depth > V->er[V->st.era].depth) V->er[V->st.era].depth = N->depth;
   k = F->off + a + b + va + cl->p->maxstacksize;  /* (what a call asks for) */
   if (k > V->room) V->room = k;
+  V->level |= (self > 0);
   V->mm |= N->mm;  /* (it counts as a C call) */
   for (k = b - 1; k < n; k++) V->st.s[off + k] = vkbits(V, TY_NIL, 0);
   if (va) {  /* as OP_VARARGPREP does it: the frame begins after the arguments */
@@ -269,6 +319,11 @@ static VR vevent (VC *V, VR x, TMS e) {
   const Table *h, *mt;
   uint32_t nc;
   VR m;
+  if (VISOBJ(x)) {
+    if ((m = vobmeta(V, x)) == 0 || (mt = (const Table *)V->ex[m]) == NULL ||
+        nodeof(mt, G(V->R->L)->tmname[e], &nc) == NULL) return 0;
+    return vnamed(V, m, G(V->R->L)->tmname[e], 0);
+  }
   if (VI(x)->ty != TY_TAB || (h = (const Table *)V->ex[x]) == NULL ||
       (mt = h->metatable) == NULL ||
       nodeof(mt, G(V->R->L)->tmname[e], &nc) == NULL) return 0;
@@ -350,6 +405,14 @@ static VR vindexer (VC *V, VR t, const TString *key, VR v) {
   TMS e = v ? TM_NEWINDEX : TM_INDEX;
   const TValue *o;
   uint32_t nc;
+  VR m;
+  if (VISOBJ(t) && (m = vobmeta(V, t)) != 0) {
+    int j = vobkey(OB(t), key, 0);
+    if (j >= 0 && (j = V->st.s[OB(t)->name[j]]) != 0 && !visnil(V, (VR)j)) return 0;
+    return ((h = (const Table *)V->ex[m]) != NULL &&
+            (o = nodeof(h, G(V->R->L)->tmname[e], &nc)) != NULL && ttisLclosure(o)) ?
+           vevent(V, t, e) : 0;
+  }
   if (VI(t)->ty != TY_TAB || h == NULL || h->metatable == NULL ||
       nodeof(h, key, &nc) != NULL ||
       (o = nodeof(h->metatable, G(V->R->L)->tmname[e], &nc)) == NULL ||
@@ -365,7 +428,7 @@ static int vreturn (VC *V, int pc) {
   Instruction i = F->code[pc];
   OpCode op = GET_OPCODE(i);
   int n = (op == OP_RETURN0) ? 0 : (op == OP_RETURN1) ? 1 : GETARG_B(i) - 1;
-  int k, f = V->f, func = F->off - F->va - 1, to = F->res, want = F->want;
+  int k, f = V->f, func = VFUNC(F), to = F->res, want = F->want;
   if (n < 0) n = V->st.open - (F->off + GETARG_A(i));
   V->st.open = 0;
   if (want < 0) {
@@ -434,6 +497,7 @@ static int vroom (VC *V, int depth, int sn) {
   t->x1 = room = vexitref(V, sn, EX_INTERP);
   if (room.v < 0) return 0;
   R->exits[room.v].room = NEEDROOM(size + 1, depth);
-  R->r->nlack = T2_LACKS;  /* (at once) */
+  if (V->nspill ||  /* (tier 1 never makes it) */
+      V->level) R->r->nlack = T2_LACKS;  /* (the last call of a recursion lacks it) */
   return 1;
 }

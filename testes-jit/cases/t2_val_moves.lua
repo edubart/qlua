@@ -37,6 +37,20 @@ for i = 1, 40 do
   if i % 8 < 3 then print(turn(i)); print(floats(i)); print(mixed(i)) end
 end
 print(turn(1000)); print(floats(1001)); print(mixed(1003))
+-- operations of one float whose result has no register
+do
+  local sqrt, abs = math.sqrt, math.abs
+  local function many (n)
+    local a, b, c, d, e, f, g, h, i, j = 1.0, 2.0, 3.0, 4.0, 5.0, 6.0, 7.0, 8.0, 9.0, 10.0
+    for k = 1, n do
+      a, b, c, d, e = sqrt(b + k), -c, abs(d - k), sqrt(e), -f
+      f, g, h, i, j = sqrt(g), abs(h) - 1.5, -i, sqrt(j) + a, -b + c
+      c = c + abs(e); d = d + sqrt(f)
+    end
+    return a + b, c + d, e + f, g + h, i + j
+  end
+  for n = 1, 60, 7 do print(many(n)) end
+end
 
 -- variables that move from slot to slot at the start of a turn, while all registers of
 -- integers have something (where fields are, and so which are loaded early, is chance)

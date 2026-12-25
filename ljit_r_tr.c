@@ -161,12 +161,16 @@ typedef int State;
 #define FB_DIV		16	/* the divisor at pc is not always the same */
 #define FB_OWN		17	/* a check of the value compiler: 'learnown' */
 #define OWN_AGAIN	16	/* (in 'here') */
+#define OWN_STUCK	64	/* (nothing that was tried helped) */
 #define MAXINHERIT	16
-#define OWN_SLOT	((uint64_t)1 << 63)	/* (in the key) of a slot; 'nc': its tag then,
+#define OWN_SLOT	((uint64_t)1 << 63)	/* (in the key) of a slot, its frame at
+				   that of bit 48 on; 'nc': its tag then,
 				   and 0x100 */
+#define OWN_SET		32	/* (in 'here') a store may be of any item */
+#define OWN_GROW	((uint64_t)1 << 61)	/* a store that was none after the last item */
 #define OWN_TMP		((uint64_t)1 << 62)	/* the value is in the slot of bit 48 on */
-#define OWN_FAR		((uint64_t)1 << 61)	/* a loop does not reach all of its items */
-#define OWN_EACH	32	/* (in 'here') so it checks each when it gets there */
+#define OWN_FAR		((uint64_t)1 << 60)	/* a loop does not reach all of its items */
+#define OWN_EACH	128	/* (in 'here') so it checks each when it gets there */
 #define MAXGIVEN	16
 #define MAXFNS		8	/* functions that are inlined at one call */
 typedef struct TRFb {
@@ -2167,13 +2171,13 @@ static int byturns (const TRGuard *g) {
    two bits).  When it is the same again, that compiler gives up */
 static void learnown (lua_State *L, TRVer *v, const TRGuard *g) {
   uint64_t why = g->r->why;
-  int s = -1, bit = 1 << (why & 3);
+  int s = -1, bit = (why & OWN_GROW) ? OWN_SET : 1 << (why & 3);
   const void *key;
   TRFb *f;
-  if (why & OWN_FAR) { bit = OWN_EACH; why &= ~OWN_FAR; }
-  else if (why & OWN_SLOT) s = (int)(why >> 2 & 0x3fff);
+  if (why & OWN_FAR) bit = OWN_EACH;
+  if (why & OWN_SLOT) s = (int)(why >> 2 & 0x3fff) - (int)(why >> 48 & 0x3fff);
   else if (why & OWN_TMP) { s = (int)(why >> 48 & 0x3fff); why &= ((uint64_t)1 << 48) - 1; }
-  key = (const void *)(uintptr_t)(why & ~(uint64_t)3);
+  key = (const void *)(uintptr_t)(why & ~(OWN_GROW | OWN_FAR | 3));
   for (f = v->fb; f < v->fb + v->nfb; f++)
     if (f->ty == FB_OWN && f->key == key) break;
   if (f == v->fb + v->nfb) {
@@ -2181,7 +2185,7 @@ static void learnown (lua_State *L, TRVer *v, const TRGuard *g) {
     f->p = g->p; f->pc = g->pc; f->slot = -1; f->ty = FB_OWN; f->key = key;
   }
   if (s >= 0) f->nc = 0x100u | rawtt(s2v(L->ci->func.p + 1 + s));
-  f->here |= (f->here & bit) ? OWN_AGAIN : bit;
+  f->here |= (f->here & bit) == 0 ? bit : (f->here & OWN_AGAIN) == 0 ? OWN_AGAIN : OWN_STUCK;
 }
 
 /* (the version 'v' to be) what the guard 'g' saw: 'ty'.  0: nothing new */
@@ -2461,7 +2465,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   }
   if (luaJ_statson(L)) fprintf(stderr, "[jit] tier2: not new: %s\n", R->why ? R->why : "-");
   if (R->only) goto done;
-  R->why = NULL;
+  R->why = NULL; R->nctx = 1; R->vn = p->sizecode + 2; R->pop = 0;
   for (pc = R->h; pc <= R->e; pc++) R->cold[pc] = (unsigned char)never(R, pc);
   prepare(R, R->h, R->e + 1, 0);
   inlineall(R, R->full);

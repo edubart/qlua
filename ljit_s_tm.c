@@ -1158,7 +1158,7 @@ JIT_STENCIL(vgetb_5_##nm##_##t) {  \
 JIT_STENCIL(vgett_5_##nm##_##t) {  \
   I(5) = *(lu_byte *)(VAT(t) + ofs); JIT_NEXT(); }
 /* Item n + SC of table t (from 0 on) is there and nil or of type B; or the array is
-   full up to it and grows: it is 0 then */
+   full up to it and grows: it is 0 then.  X1: tier 1 does it */
 #define VGROW(nm,x,t)  \
 JIT_STENCIL(grow_##nm##_##t) {  \
   {  \
@@ -1201,6 +1201,31 @@ JIT_STENCIL(vget_##nm##_##t) {  \
   T2_X0IF(h->metatable != NULL, "t2.val.getmt")  \
   setnilvalue(r);  \
   JIT_NEXT(); }
+/* the item becomes slot RA, wherever it is; or X1: tier 1 does it */
+#define VSET(nm,x,t)  \
+JIT_STENCIL(vset_##nm##_##t) {  \
+  Table *h = PH(t);  \
+  const TValue *r = JIT_vRA;  \
+  lua_Integer k = l_castU2S(l_castS2U(x) + (lua_Unsigned)(lua_Integer)JIT_S32(SC));  \
+  lua_Unsigned u = l_castS2U(k) - 1u;  \
+  int done;  \
+  if (jit_likely(!(isblack(obj2gco(h)) && iscollectable(r)) ||  \
+                 JIT_MUTATED("t2.val.setblack"))) {  \
+    if (jit_likely(u < h->asize)) {  \
+      if (!tagisempty(*getArrTag(h, u)) || JIT_MUTATED("t2.val.setnew")) {  \
+        *getArrVal(h, u) = r->value_; *getArrTag(h, u) = rawtt(r); JIT_NEXT();  \
+      }  \
+    }  \
+    else {  \
+      TValue *v = t_hgetint(h, k);  \
+      if (v != NULL && !isempty(v)) {  \
+        v->value_ = r->value_; settt_(v, rawtt(r)); JIT_NEXT();  \
+      }  \
+    }  \
+  }  \
+  T2_KEEP(done = luaJ_setitem(L, h, k, r))  \
+  if (done) JIT_NEXT();  \
+  JIT_GOTO(X1); }
 /* the array in register t; the place there of the tag of item n (KI), and of its value
    (SC) for m = -n.  (Without the 'asm' GCC computes t + n - 9 * n for that, and with
    the same 'm' for two ways it adds before both) */
@@ -1272,7 +1297,8 @@ JIT_STENCIL(vtstc_##c##_##nm##_##t) {  \
   VTSTC(y, LUA_VTRUE, nm, ofs, t) VTSTC(n, LUA_VFALSE, nm, ofs, t)
 #define V_NT(t,n)  \
   VTSTBS(n, VOFS(n, 1), t)  \
-  VGROW(n, JIT_PLUSS32(I(n), SC), t) VGET(n, I(n), t) VPUTT(n, VOFS(n, 1), t)  \
+  VGROW(n, JIT_PLUSS32(I(n), SC), t) VGET(n, I(n), t) VSET(n, I(n), t)  \
+  VPUTT(n, VOFS(n, 1), t)  \
   T2_FD(VPUTN_N,n,t) VPUTN_N(n,t,7) T2_FD(VNUM_N,n,t) VNUM_N(n,t,7)  \
   VTAGE(n, VOFS(n, 1), t) VGETB(n, VOFS(n, 1), t) VGETT(n, VOFS(n, 1), t)  \
   T2_FD(VNUMF_N,n,t) VNUMF_N(n,t,7)  \
@@ -1313,7 +1339,7 @@ JIT_STENCIL(vbnd_##nm##_##t) {  \
 #define VBND_N(t,n)	VBND(n, JIT_PLUSS32(I(n), SC), t)
 #define V_T(t)  \
   VTSTBS(k, 0, t)  \
-  VGROW(k, JIT_S32(SC), t) VGET(k, 0, t) VPUTT(k, 0, t)  \
+  VGROW(k, JIT_S32(SC), t) VGET(k, 0, t) VSET(k, 0, t) VPUTT(k, 0, t)  \
   T2_FD(VPUTN_K,t) VPUTN_K(t,7) T2_FD(VNUM_K,t) VNUM_K(t,7)  \
   VTAGE(k, 0, t) VGETB(k, 0, t) VGETT(k, 0, t)  \
   T2_IR(V_NT,t) T2_FD(VNUMF_K,t) VNUMF_K(t,7) T2_FD(VFK_D,t) VFK_D(t,7)  \
@@ -1449,14 +1475,14 @@ JIT_STENCIL(vnil_##n) {  \
   if (I(n) == 0) setnilvalue(JIT_vRA);  \
   JIT_NEXT(); }
 /* the float in Fd, if its tag It is that of an integer: could be one, and exact as
-   the result of two of them; 0.0 for -0.0 */
+   the result of two of them (no NaN: x % 0); 0.0 for -0.0 */
 #define VFIX(d,t)  \
 JIT_STENCIL(vfitf_##d##_##t) {  \
   T2_X0IF(I(t) == LUA_VNUMINT && l_mathop(fabs)(F(d)) >= 0x1p53, "t2.val.fitadd")  \
   JIT_NEXT(); }  \
 JIT_STENCIL(vfix_##d##_##t) {  \
   if (I(t) == LUA_VNUMINT) {  \
-    T2_X0IF(l_mathop(fabs)(F(d)) >= 0x1p53, "t2.val.fitf")  \
+    T2_X0IF(!(l_mathop(fabs)(F(d)) < 0x1p53), "t2.val.fitf")  \
     F(d) += JIT_MUTATED("t2.val.fixzero") ? -0.0 : 0.0;  \
   }  \
   JIT_NEXT(); }
@@ -1601,6 +1627,9 @@ JIT_STENCIL(vups_##t) {  \
 JIT_STENCIL(vnups_##t) {  \
   T2_X0IF((size_t)((char *)(uintptr_t)I(t) - (char *)base) < JIT_U32(RB),  \
           "t2.val.nups")  \
+  JIT_NEXT(); }  \
+JIT_STENCIL(vself_##t) {  /* it is the running closure */  \
+  T2_X0IF((GCObject *)(uintptr_t)I(t) != gcvalue(s2v(base - 1)), "t2.val.self")  \
   JIT_NEXT(); }
 EACHI(VUPS)
 /* the end of a turn: count in c, index in i, the step SC */

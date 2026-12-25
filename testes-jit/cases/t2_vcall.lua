@@ -228,3 +228,109 @@ local r = {}
 local function deep (n) r[n] = f(5) if n < 250 then pcall(deep, n + 1) end end
 for _ = 1, 3 do r = {} pcall(deep, 1) print(#r) end
 end
+
+-- a call in a function that was entered by a tail call is no tail call
+do
+local function info (n) return n > 58 and debug.traceback("t", 1):gsub("%s+", " "):match("t2_vcall.-in main") or "" end
+local function mid (n) local s = info(n) return s end
+local function out (n) return mid(n) end
+local function f (n) local r for i = 1, n do r = out(i) end return r end
+for _ = 1, 9 do f(50) end print(f(60))
+end
+
+-- real calls and instructions of tier 1 inside of inlined functions
+do
+local tconcat, floor = table.concat, math.floor
+local function g(a, b) local t = {a, b} return t[1] + t[2] end
+local function f(n) local s = 0 for i = 1, n do s = s + g(i, 1) end return s end
+local function h(a, x) local s = tostring(a) local u = x * 2 return #s + u, s end
+local function k(n) local s, q = 0 for i = 1, n do local a, b = h(i, 0.5) s = s + a q = b end return s, q end
+local function big(a, b, c) local z = a for i = 1, 3 do z = z + b * c - i % 2 if z > 1000 then z = z - 1000 end end local y = tostring(z) return #y + z end
+local function mid(a) local x = big(a, 2, 3) return x + big(a, 1, 2) end
+local function r(n) local s = 0 for i = 1, n do s = (s + mid(i)) % 1001 end return s end
+local function va(...) local a, b = ... local s = a .. "x" return s, b end
+local function v(n) local s for i = 1, n do local a, b = va(i, i * 0.5) s = a .. b end return s end
+local cnt = 0 local function up(x) cnt = cnt + x local s = "" .. cnt return #s end
+local function w(n) local s = 0 for i = 1, n do s = s + up(i) end return s, cnt end
+for i = 1, 4 do print(f(30)) print(k(30)) print(r(30)) print(v(20)) print(w(20)) end
+local function er(i) local s = tostring(i) if i == 17 then error("e" .. debug.traceback("t", 1):gsub("%s+", " ")) end return #s end
+local function e(n) local s = 0 for i = 1, n do s = s + er(i) end return s end
+print(e(10)) print(e(10)) print(pcall(e, 20))
+local co = coroutine.wrap(function (n) local function y(i) local s = coroutine.yield(i) return s end local s = 0 for i = 1, n do s = s + y(i) end return s end)
+print(co(12)) for i = 1, 12 do io.write(tostring(co(i)), " ") end print()
+end
+
+-- calls of itself: some are inlined, the others go straight to its start; and tail
+-- calls of library functions
+do
+  local up = 0
+  local function fib (n) if n < 2 then return n end return fib(n - 1) + fib(n - 2) end
+  local function count (n, ...)  -- more arguments than parameters
+    up = up + 1
+    if n > 0 then return 1 + count(n - 1, n) + count(n - 2) end
+    return select("#", ...)
+  end
+  local function depth (n) if n == 0 then return 0 end return 1 + depth(n - 1) end
+  local function other (n)  -- another function takes its place
+    if n < 2 then return n end
+    if n == 17 then local f = other; other = function (m) return f(m) + 0.5 end end
+    return other(n - 1) + other(n - 2)
+  end
+  local function twice (n, f)  -- calls another closure of itself, too
+    if n <= 0 then return up end
+    return twice(n - 1, f) + f(n - 2, f)
+  end
+  local function make (k) local function f (n, g)
+    if n <= 0 then return k end
+    return f(n - 1, g) + g(n - 2, f) end return f end
+  local function div (a, b) return math.floor(a / b) end
+  local function max (...) return math.max(...) end
+  local function pair (x, y) return math.min(x, y), up end
+  for i = 1, 20 do print(fib(i), count(i % 12), depth(i * 9)) end
+  print(up, pcall(depth, 1e7) == false)
+  print(other(18), other(15), pcall(fib, "x"), pcall(fib, {}))
+  for i = 1, 12 do print(twice(i, twice), make(1)(i, make(2.5))) end
+  local s = 0
+  for i = 1, 200 do s = s + div(i * 7, 3) + max(i, 7) + pair(i, 20) end
+  print(s, pcall(div, {}, 1), pcall(max), div(5, 0.5), pcall(div, 1, 0))
+end
+
+-- open results of an inlined function that returns in two ways, one after a real call:
+-- the check of the next function leaves with all of them
+do
+  local function count (...) return select("#", ...), ... end
+  local function other (...) return "other", ... end
+  local function two (n, a)
+    if n > 2 then local x = rawlen(a); return x, a, n end
+    return n, a, 7
+  end
+  local F = {count}
+  local function f (n, a) return F[1](n, "x", two(n, a)) end
+  local function show (n, ...) return n, select("#", ...), (...) end
+  for i = 1, 60 do
+    if i > 50 then F[1] = (i % 3 == 0) and other or count end
+    local a, b, c = show(f(i % 5, "abcd"))
+    if i % 10 == 0 or i > 50 then print(a, b, c) end
+  end
+end
+
+-- a function that called itself calls another closure of the same code (t2.val.self)
+do
+  local function make (tag)
+    local t = {}
+    t.f = function (n)
+      if n == 0 then return tag end
+      local r = t.f(n - 1)
+      return r
+    end
+    return t
+  end
+  local a, b = make("a"), make("b")
+  local own, s = a.f, ""
+  for i = 1, 80 do
+    if i > 60 then a.f = (i % 2 == 0) and own or b.f end
+    local _, r = pcall(own, 2)
+    if i > 56 then s = s .. r end
+  end
+  print(s)
+end
