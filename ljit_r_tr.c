@@ -5007,7 +5007,8 @@ static int numload (TR *R, int pc, int a) {
   return o->slot != a && s != a && TYPE(R->cur[s]) == TY_FLT;
 }
 
-/* ... from the array (p) or a field ('nodeknown') of the table in register 't' */
+/* ... from the array (p; a: the table is in its slot) or a field ('nodeknown') of the
+   table in register 't' */
 static int lownum (TR *R, int pc, int a, int pre, const char *key, const Opnd *c) {
   Ref w = newslow(R, pc, 1);
   int d, it;
@@ -5151,12 +5152,12 @@ static int lowget (TR *R, int pc) {
   if (isk) opimm(&c, GETARG_C(i));
   else if (!keyopnd(R, &c, GETARG_C(i), a)) return 0;
   if (fk && !toint(R, pc, &c)) return 0;
-  num = el < 0 && t >= 0 && !hs &&  /* ('tabscr' only EMITs, 'spill' may end 'carry') */
-        !(R->cend && pc == R->cget) && numload(R, pc, a);
+  num = el < 0 && !hs && !(R->cend && pc == R->cget) &&  /* ('spill' may end 'carry') */
+        numload(R, pc, a);
   if (el >= 0) t = arrreg(R, el);
   else if (t < 0 && !fk && !hs) t = tabscr(R, b, &c);
   if (R->mode == M_EMIT && !keyname(R, ks, &c, t)) return 0;
-  if (num) return lownum(R, pc, a, 'p', ks, &c);
+  if (num) return lownum(R, pc, a, "ap"[t >= 0], ks, &c);
   if (el < 0 && !hs && isway(R, pc, a)) {
     int it = -1;
     newfact(R, srcof(R, b), itemkey(R, &c));  /* (has a value) */

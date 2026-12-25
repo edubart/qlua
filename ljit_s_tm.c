@@ -167,16 +167,17 @@ JIT_STENCIL(pgett_##d##_##ks##_##t) { PGET(PH(t), K, ctb(LUA_VTABLE),  \
   if ((tg) == LUA_VNUMINT) n_.i = f_.i;  \
   F(7) = n_.n; }
 #define ISNUM(tg)	(novariant(tg) == LUA_TNUMBER || JIT_MUTATED("t2.num.tag"))
-#define PGN(ks,K,t)  \
-JIT_STENCIL(pgetn_7_##ks##_##t) {  \
-  Table *h_ = PH(t);  \
+#define NGET(h,K)  \
+  Table *h_ = (h);  \
   T_ARRIDX(u_, K)  \
   if (jit_likely(u_ < h_->asize) || JIT_MUTATED("t2.num.bound")) {  \
     Value *arr_ = h_->array;  \
     lu_byte tg_ = T_ARRTAG(arr_, u_);  \
     if (jit_likely(ISNUM(tg_))) {  \
       NUMTOF(tg_, &T_ARRVAL(arr_, u_)) JIT_NEXT(); } }  \
-  JIT_GOTO(X0); }
+  JIT_GOTO(X0);
+#define PGN(ks,K,t)  \
+JIT_STENCIL(pgetn_7_##ks##_##t) { NGET(PH(t), K) }
 #define PGQ(d,ks,K,t)  \
 JIT_STENCIL(pgetq_##d##_##ks##_##t) { QGET(d, PH(t), K) }
 #define PSF(d,ks,K,t)  \
@@ -225,13 +226,17 @@ JIT_STENCIL(hset##t##_##d##_##ks) {  \
 JIT_STENCIL(agetq_##d##_##ks) {  \
   TValue *rb = JIT_vRB;  \
   ATAB(rb) { QGET(d, hvalue(rb), K) } }
+#define AGN(ks,K)  \
+JIT_STENCIL(agetn_7_##ks) {  \
+  TValue *rb = JIT_vRB;  \
+  ATAB(rb) { NGET(hvalue(rb), K) } }
 #define AMEM(ks,K)  \
 JIT_STENCIL(agetm_##ks) {  \
   StkId ra = JIT_RA;  \
   TValue *rb = JIT_vRB;  \
   T_ARRGET(rb, K, s2v(ra))  \
   T_SLOW() }  \
-AGQ(5,ks,K) AGQ(7,ks,K)  \
+AGN(ks,K) AGQ(5,ks,K) AGQ(7,ks,K)  \
 JIT_STENCIL(asetm_##ks) {  \
   StkId ra = JIT_RA;  \
   T_ARRSET(s2v(ra), K, JIT_vRC)  \
