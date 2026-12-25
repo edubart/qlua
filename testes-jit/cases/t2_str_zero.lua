@@ -1,6 +1,7 @@
 -- "\0" out of a string must not take the place of "" in the cache for strings
 -- from C ('luaS_new', t2.char.zero); its place there is the address modulo 128 (or
 -- less): 128 empty ones, 9 bytes apart
+if not arg[1] then
   local names = {}
   for i = 100, 227 do names[#names + 1] = "EMPT" .. i .. "=" end
   local p = io.popen("env " .. table.concat(names, " ") .. " '" .. arg[-1] ..
