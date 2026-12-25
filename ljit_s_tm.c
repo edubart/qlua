@@ -748,10 +748,20 @@ EACHF(SUBSTR) SUBSTR(7)
 JIT_STENCIL(name##_##t) {  \
   TValue *v = gval(BK_NODE(PH(t)));  \
   v->value_.val; settt_(v, tag); JIT_NEXT(); }
+/* and the item at index SC (from 0) */
+#define NITEM(name,t,val,tag)  \
+JIT_STENCIL(name##_##t) {  \
+  Value *arr = PH(t)->array;  \
+  ptrdiff_t i = JIT_S32(SC);  \
+  arr[-1 - i].val; ((lu_byte *)arr)[(ptrdiff_t)sizeof(unsigned) + i] = tag;  \
+  JIT_NEXT(); }
 #define NSETR(t,d)  \
   NSET(nseti_##d, t, i = I(d), LUA_VNUMINT)  \
-  NSET(nsett_##d, t, gc = (GCObject *)(uintptr_t)I(d), ctb(LUA_VTABLE))
-#define NSETF(t,d)	NSET(nsetf_##d, t, n = F(d), LUA_VNUMFLT)
+  NSET(nsett_##d, t, gc = (GCObject *)(uintptr_t)I(d), ctb(LUA_VTABLE))  \
+  NITEM(niti_##d, t, i = I(d), LUA_VNUMINT)  \
+  NITEM(nitt_##d, t, gc = (GCObject *)(uintptr_t)I(d), ctb(LUA_VTABLE))
+#define NSETF(t,d)  \
+  NSET(nsetf_##d, t, n = F(d), LUA_VNUMFLT) NITEM(nitf_##d, t, n = F(d), LUA_VNUMFLT)
 #define NSETS(t)  \
   T2_IR(NSETR, t) T2_FD(NSETF, t)  \
 JIT_STENCIL(nsetk_##t) {  \
