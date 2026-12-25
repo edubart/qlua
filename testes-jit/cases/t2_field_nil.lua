@@ -1,8 +1,7 @@
 -- tier 2: a field that is nil at times.  The baked accesses (tm_bgetm, tm_bset*)
 -- want a value there; a version of the region has the code of tier 1 for the
 -- field that keeps failing (point t2.field.leave: the region would be left
--- each time).  The numbers are from LUA_JIT_THRESHOLD=0.
--- decide: entries 35; deopts 2;
+-- each time).
 local C = {}; C.__index = C
 local function run (...t)        -- (compiled after its first iteration)
   local o, n = t[1], t[2]
