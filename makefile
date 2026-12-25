@@ -206,7 +206,9 @@ ljit.o: override CFLAGS+= -fcf-protection=none
 endif
 ifeq ($(LTO)/$(TESTS),1/)
 LTO_INLINE= --param=inline-unit-growth=400
-LTO_CFLAGS= -O3 -fno-plt -flto=auto -ffat-lto-objects $(LTO_INLINE)
+# (functions start on a line of the cache: 0.5% less time for 22 KB)
+LTO_CFLAGS= -O3 -fno-plt -falign-functions=64 -flto=auto -ffat-lto-objects \
+	$(LTO_INLINE)
 LTO_LDFLAGS= -flto=auto $(LTO_INLINE) -Wno-stringop-overflow
 ifneq ($(CLANG),)  # (only ELF objects are of both kinds, and lld links them)
 LTO_LDFLAGS= $(if $(and $(findstring linux,$(MACHINE)), \
