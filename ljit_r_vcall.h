@@ -259,7 +259,7 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail, int alt) {
   own = (alt != 1 || cl == R->cl) && visproto(V, fn, cl);
   V->floor = 0;
   if (tail) {  /* in the place of this function */
-    for (k = 0; k < b - 1; k++) args[k] = RD(a + 1 + k);
+    for (k = 0; k < b - 1; k++) args[k] = RDO(a + 1 + k);
     off = F->off - F->va;
   }
   if (isvararg(cl->p)) va = 1 + (b - 1 > n ? b - 1 : n);
@@ -337,7 +337,7 @@ static int vcall (VC *V, int pc) {
   N->mm = ISITER(i); N->want = GETARG_C(i) - 1;
   if (N->mm) {
     VR *ra = &V->st.s[F->off + a];
-    ra[5] = RD(a + 3); ra[4] = RD(a + 1); ra[3] = RD(a);
+    ra[5] = RDO(a + 3); ra[4] = RDO(a + 1); ra[3] = RD(a);
     a += 3; b = 3; N->want++;
   }
   N->res = F->off + a;
@@ -357,6 +357,11 @@ static VR vevent (VC *V, VR x, TMS e) {
   const Table *h, *mt;
   uint32_t nc;
   VR m;
+  if (VISOBJ(x)) {
+    if ((m = vobmeta(V, x)) == 0 || (mt = (const Table *)V->ex[m]) == NULL ||
+        nodeof(mt, G(V->R->L)->tmname[e], &nc) == NULL) return 0;
+    return vnamed(V, m, G(V->R->L)->tmname[e], 0);
+  }
   if (VI(x)->ty != TY_TAB || (h = (const Table *)V->ex[x]) == NULL ||
       (mt = h->metatable) == NULL ||
       nodeof(mt, G(V->R->L)->tmname[e], &nc) == NULL) return 0;
@@ -438,6 +443,14 @@ static VR vindexer (VC *V, VR t, const TString *key, VR v) {
   TMS e = v ? TM_NEWINDEX : TM_INDEX;
   const TValue *o;
   uint32_t nc;
+  VR m;
+  if (VISOBJ(t) && (m = vobmeta(V, t)) != 0) {
+    int j = vobkey(OB(t), key, 0);
+    if (j >= 0 && (j = V->st.s[OB(t)->name[j]]) != 0 && !visnil(V, (VR)j)) return 0;
+    return ((h = (const Table *)V->ex[m]) != NULL &&
+            (o = nodeof(h, G(V->R->L)->tmname[e], &nc)) != NULL && ttisLclosure(o)) ?
+           vevent(V, t, e) : 0;
+  }
   if (VI(t)->ty != TY_TAB || h == NULL || h->metatable == NULL ||
       nodeof(h, key, &nc) != NULL ||
       (o = nodeof(h->metatable, G(V->R->L)->tmname[e], &nc)) == NULL ||
@@ -461,7 +474,7 @@ static int vreturn (VC *V, int pc) {
     if (!vtop(V, to + n)) return 0;
   }
   if (VISCMP(GET_OPCODE(V->fr[F->parent].code[F->callpc]))) {
-    VR r = n > 0 ? RD(GETARG_A(i)) : vkbool(V, 0);
+    VR r = n > 0 ? RDO(GETARG_A(i)) : vkbool(V, 0);
     for (k = func; k < V->top; k++) V->st.s[k] = VDEAD;
     if (V->R->why) return 0;
     V->f = F->parent;
@@ -470,7 +483,7 @@ static int vreturn (VC *V, int pc) {
     return n;
   }
   for (k = 0; k < want; k++)  /* (each goes further down) */
-    V->st.s[to + k] = k < n ? RD(GETARG_A(i) + k) : vkbits(V, TY_NIL, 0);
+    V->st.s[to + k] = k < n ? RDO(GETARG_A(i) + k) : vkbits(V, TY_NIL, 0);
   k = to == func ? to + k : func;
   for (; k < V->top; k++) V->st.s[k] = VDEAD;
   if (V->R->why) return 0;

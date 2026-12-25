@@ -1078,16 +1078,17 @@ static void newfns (lua_State *L, void *ud) {
 }
 
 #define FNAT(p)		((lua_Integer)((uintptr_t)(p) / 64 % NFNS) + 1)
+/* 'cl' is one of them; NULL: make the table (nothing is above the frame) */
 void luaJ_keepfn (lua_State *L, LClosure *cl) {
   JitState *js = G(L)->jit;
   TValue v;
-  if (js->fns == NULL) {
+  if (cl == NULL && js->fns == NULL) {
     ptrdiff_t top = savestack(L, L->top.p);
-    if (isLua(L->ci) && L->top.p < L->ci->top.p) L->top.p = L->ci->top.p;
+    if (L->top.p < L->ci->top.p) L->top.p = L->ci->top.p;
     (void)luaD_rawrunprotected(L, newfns, js);
     L->top.p = restorestack(L, top);
-    if (js->fns == NULL) return;
   }
+  if (cl == NULL || js->fns == NULL) return;
   setclLvalue(L, &v, cl);
   luaH_setint(L, js->fns, FNAT(cl->p), &v);
   luaC_barrierback(L, obj2gco(js->fns), &v);

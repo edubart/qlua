@@ -101,8 +101,7 @@ FOP_A(idiv, 7, 7)
 T2_STENCIL(fmov_##d##_##s) { F(d) = F(s); T2_NEXT(); }
 #define FMOV_S7(x,d)	FMOV_DS(x, d, 7)
 #define FMOV_D(x,d)  T2_FS(FMOV_DS, x, d)  \
-T2_STENCIL(fmov_##d##_k) { F(d) = T2_KF; T2_NEXT(); }  \
-T2_STENCIL(fneg_##d) { F(d) = luai_numunm(L, F(d)); T2_NEXT(); }
+T2_STENCIL(fmov_##d##_k) { F(d) = T2_KF; T2_NEXT(); }
 
 T2_FD(FMOV_D, x)
 T2_FS(FMOV_DS, x, 7)
@@ -127,11 +126,13 @@ T2_STENCIL(fcvtx_7_##i) {  \
   F(7) = cast_num(I(i)); T2_NEXT(); }
 T2_ID(FCVTX_I, x)
 
-/* builtins: math.sqrt and math.abs of a float, in place */
+/* -x, and the builtins math.sqrt and math.abs of a float, in place */
 #define FBI_D(x,d)  \
+T2_STENCIL(fneg_##d) { F(d) = luai_numunm(L, F(d)); T2_NEXT(); }  \
 T2_STENCIL(fsqrt_##d) { F(d) = __builtin_sqrt(F(d)); T2_NEXT(); }  \
 T2_STENCIL(fabs_##d) { F(d) = __builtin_fabs(F(d)); T2_NEXT(); }
 T2_FD(FBI_D, x)
+FBI_D(x, 7)
 
 /* }====================================================== */
 
