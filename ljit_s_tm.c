@@ -1094,6 +1094,12 @@ JIT_STENCIL(vslotn) {
   }
   JIT_NEXT();
 }
+/* I5 = 0 if slot RA is nil, else 1: it has the tag B */
+JIT_STENCIL(vslotis_5) {
+  T2_X0IF(!JIT_EQ8(rawtt(JIT_vRA), B) && !ttisstrictnil(JIT_vRA), "t2.val.slotis")
+  I(5) = !ttisstrictnil(JIT_vRA);
+  JIT_NEXT();
+}
 JIT_STENCIL(vsloti_5) { I(5) = rawtt(JIT_vRA); JIT_NEXT(); }
 JIT_STENCIL(vbool_5) { I(5) = rawtt(JIT_vRA) >> 4; JIT_NEXT(); }
 JIT_STENCIL(vsome_5) { I(5) = !ttisnil(JIT_vRA); JIT_NEXT(); }
@@ -1153,7 +1159,7 @@ JIT_STENCIL(vgetb_5_##nm##_##t) {  \
 JIT_STENCIL(vgett_5_##nm##_##t) {  \
   I(5) = *(lu_byte *)(VAT(t) + ofs); JIT_NEXT(); }
 /* Item n + SC of table t (from 0 on) is there and nil or of type B; or the array is
-   full up to it and grows: it is 0 then */
+   full up to it and grows: it is 0 then.  X1: tier 1 does it */
 #define VGROW(nm,x,t)  \
 JIT_STENCIL(grow_##nm##_##t) {  \
   Table *h = PH(t);  \
@@ -1190,43 +1196,84 @@ JIT_STENCIL(vget_##nm##_##t) {  \
   T2_X0IF(h->metatable != NULL, "t2.val.getmt")  \
   setnilvalue(r);  \
   JIT_NEXT(); }
-/* F7 = item n (SC: of the values, KI: of the tags) of the array in register t, a number
-   that is the same as a float */
-#define VNUM(nm,x,t)  \
-JIT_STENCIL(vnum_5_##nm##_##t) {  \
-  const lua_Integer n = (x);  \
-  const lu_byte *g = (const lu_byte *)(uintptr_t)I(t) + n + JIT_DISP(KI);  \
-  const Value *v = (const Value *)(const void *)  \
-                   ((const char *)(uintptr_t)I(t) - 8 * n + JIT_DISP(SC));  \
-  if (*g == LUA_VNUMINT && !JIT_MUTATED("t2.val.numint")) {  \
-    lua_Integer i = v->i;  \
-    T2_X0IF(l_castS2U(i) + (1ull << 53) > (1ull << 54), "t2.val.numfit")  \
-    F(7) = cast_num(i);  \
+/* the item becomes slot RA, wherever it is; or X1: tier 1 does it */
+#define VSET(nm,x,t)  \
+JIT_STENCIL(vset_##nm##_##t) {  \
+  Table *h = PH(t);  \
+  const TValue *r = JIT_vRA;  \
+  lua_Integer k = l_castU2S(l_castS2U(x) + (lua_Unsigned)(lua_Integer)JIT_S32(SC));  \
+  lua_Unsigned u = l_castS2U(k) - 1u;  \
+  int done;  \
+  if (jit_likely(!(isblack(obj2gco(h)) && iscollectable(r)) ||  \
+                 JIT_MUTATED("t2.val.setblack"))) {  \
+    if (jit_likely(u < h->asize)) {  \
+      if (!tagisempty(*getArrTag(h, u)) || JIT_MUTATED("t2.val.setnew")) {  \
+        *getArrVal(h, u) = r->value_; *getArrTag(h, u) = rawtt(r); JIT_NEXT();  \
+      }  \
+    }  \
+    else {  \
+      TValue *v = t_hgetint(h, k);  \
+      if (v != NULL && !isempty(v)) {  \
+        v->value_ = r->value_; settt_(v, rawtt(r)); JIT_NEXT();  \
+      }  \
+    }  \
   }  \
-  else F(7) = v->n;  \
+  T2_KEEP(done = luaJ_setitem(L, h, k, r))  \
+  if (done) JIT_NEXT();  \
+  JIT_GOTO(X1); }
+/* the array in register t; the place there of the tag of item n (KI), and of its value
+   (SC) for m = -n.  (Without the 'asm' GCC computes t + n - 9 * n for that, and with
+   the same 'm' for two ways it adds before both) */
+#define VNUMAT(t,n)  \
+  char *arr = (char *)(uintptr_t)I(t);  \
+  lu_byte *g = (lu_byte *)arr + (n) + JIT_DISP(KI);  \
+  lua_Integer m = -(n);  \
+  __asm__ ("" : "+r" (m));
+#define VNUMV(m)	((Value *)(void *)(arr + 8 * (m) + JIT_DISP(SC)))
+/* Fd = that item, a number that is the same as a float, and I5 = its tag */
+#define VNUM(nm,x,t,d)  \
+JIT_STENCIL(vnum_5_##d##_##nm##_##t) {  \
+  VNUMAT(t, x)  \
+  I(5) = *g;  \
+  if (I(5) == LUA_VNUMINT && !JIT_MUTATED("t2.val.numint")) {  \
+    lua_Integer m1 = m, i;  \
+    __asm__ ("" : "+r" (m1));  \
+    i = VNUMV(m1)->i;  \
+    T2_X0IF(l_castS2U((i >> 53) + 1) > 1, "t2.val.numfit")  \
+    F(d) = cast_num(i);  \
+  }  \
+  else F(d) = VNUMV(m)->n;  \
   JIT_NEXT(); }
+#define VNUM_N(n,t,d)	VNUM(n, I(n), t, d)
+#define VNUM_K(t,d)	VNUM(k, 0, t, d)
 /* Fd = that item, rounded if it has to be */
 #define VNUMF(nm,x,t,d)  \
 JIT_STENCIL(vnumf_##d##_##nm##_##t) {  \
-  const lua_Integer n = (x);  \
-  const lu_byte *g = (const lu_byte *)(uintptr_t)I(t) + n + JIT_DISP(KI);  \
-  const Value *v = (const Value *)(const void *)  \
-                   ((const char *)(uintptr_t)I(t) - 8 * n + JIT_DISP(SC));  \
-  F(d) = (*g == LUA_VNUMINT) ? cast_num(v->i) : v->n;  \
+  VNUMAT(t, x)  \
+  if (*g == LUA_VNUMINT) {  \
+    lua_Integer m1 = m;  \
+    __asm__ ("" : "+r" (m1));  \
+    F(d) = cast_num(VNUMV(m1)->i);  \
+  }  \
+  else F(d) = VNUMV(m)->n;  \
   JIT_NEXT(); }
 #define VNUMF_N(n,t,d)	VNUMF(n, I(n), t, d)
 #define VNUMF_K(t,d)	VNUMF(k, 0, t, d)
-/* it becomes F7, or the integer of the same value if its tag, I5, says so */
-#define VPUTN(nm,x,t)  \
-JIT_STENCIL(vputn_5_##nm##_##t) {  \
-  const lua_Integer n = (x);  \
-  lu_byte *g = (lu_byte *)(uintptr_t)I(t) + n + JIT_DISP(KI);  \
-  Value *v = (Value *)(void *)((char *)(uintptr_t)I(t) - 8 * n + JIT_DISP(SC));  \
+/* it becomes Fd, or the integer of the same value if its tag, I5, says so */
+#define VPUTN(nm,x,t,d)  \
+JIT_STENCIL(vputn_5_##d##_##nm##_##t) {  \
+  VNUMAT(t, x)  \
   if (t == 5) JIT_NEXT();  /* (never used, and GCC would take the array to be 0) */  \
-  if (I(5) == LUA_VNUMINT) { v->i = (lua_Integer)F(7); }  \
-  else v->n = F(7);  \
   *g = cast_byte(I(5));  \
+  if (I(5) == LUA_VNUMINT) {  \
+    lua_Integer m1 = m;  \
+    __asm__ ("" : "+r" (m1));  \
+    VNUMV(m1)->i = (lua_Integer)F(d);  \
+  }  \
+  else VNUMV(m)->n = F(d);  \
   JIT_NEXT(); }
+#define VPUTN_N(n,t,d)	VPUTN(n, I(n), t, d)
+#define VPUTN_K(t,d)	VPUTN(k, 0, t, d)
 /* it must be a boolean, and is a test: to TARGET if it is true ('y'), or false */
 #define VTSTB(c,is,not,nm,ofs,t)  \
 JIT_STENCIL(vtstb_##c##_##nm##_##t) {  \
@@ -1239,9 +1286,11 @@ JIT_STENCIL(vtstb_##c##_##nm##_##t) {  \
   VTSTB(n, LUA_VFALSE, LUA_VTRUE, nm, ofs, t)
 #define V_NT(t,n)  \
   VTSTBS(n, VOFS(n, 1), t)  \
-  VGROW(n, I(n), t) VGET(n, I(n), t) VPUTN(n, I(n), t) VNUM(n, I(n), t)  \
+  VGROW(n, I(n), t) VGET(n, I(n), t) VSET(n, I(n), t)  \
+  VPUTT(n, VOFS(n, 1), t)  \
+  T2_FD(VPUTN_N,n,t) VPUTN_N(n,t,7) T2_FD(VNUM_N,n,t) VNUM_N(n,t,7)  \
   VTAGE(n, VOFS(n, 1), t) VGETB(n, VOFS(n, 1), t) VGETT(n, VOFS(n, 1), t)  \
-  VPUTT(n, VOFS(n, 1), t) T2_FD(VNUMF_N,n,t) VNUMF_N(n,t,7)  \
+  T2_FD(VNUMF_N,n,t) VNUMF_N(n,t,7)  \
   T2_FD(VF_D,n,t) VF_D(n,t,7) T2_ID(VI_D,n,t) VTAG(n, VOFS(n, 1), t)
 /* a table of 2^B nodes; that at offset SC has the short string PC0 as its key */
 #define VKEY(t)  \
@@ -1279,8 +1328,9 @@ JIT_STENCIL(vbnd_##nm##_##t) {  \
 #define VBND_N(t,n)	VBND(n, JIT_PLUSS32(I(n), SC), t)
 #define V_T(t)  \
   VTSTBS(k, 0, t)  \
-  VGROW(k, 0, t) VGET(k, 0, t) VPUTN(k, 0, t) VNUM(k, 0, t)  \
-  VTAGE(k, 0, t) VGETB(k, 0, t) VGETT(k, 0, t) VPUTT(k, 0, t)  \
+  VGROW(k, 0, t) VGET(k, 0, t) VSET(k, 0, t) VPUTT(k, 0, t)  \
+  T2_FD(VPUTN_K,t) VPUTN_K(t,7) T2_FD(VNUM_K,t) VNUM_K(t,7)  \
+  VTAGE(k, 0, t) VGETB(k, 0, t) VGETT(k, 0, t)  \
   T2_IR(V_NT,t) T2_FD(VNUMF_K,t) VNUMF_K(t,7) T2_FD(VFK_D,t) VFK_D(t,7)  \
   T2_ID(VIK_D,t) VTAG(k, 0, t) T2_ID(VBND_N,t) VBND(k, JIT_U32(SC), t)
 EACHI(V_T)
@@ -1402,20 +1452,26 @@ JIT_STENCIL(vitem_##n##_##t) {  \
 EACHR(VITEMS)
 
 /* an integer that is the same as a float; slot RA has a float: as an integer if In is
-   the tag of one */
+   the tag of one; slot RA becomes nil if In is 0 */
 #define VFITI(n)  \
 JIT_STENCIL(vfiti_##n) {  \
   T2_X0IF(l_castS2U(I(n)) + (1ull << 53) > (1ull << 54), "t2.val.fiti")  \
   JIT_NEXT(); }  \
 JIT_STENCIL(vint_##n) {  \
   if (I(n) == LUA_VNUMINT) setivalue(JIT_vRA, (lua_Integer)fltvalue(JIT_vRA));  \
+  JIT_NEXT(); }  \
+JIT_STENCIL(vnil_##n) {  \
+  if (I(n) == 0) setnilvalue(JIT_vRA);  \
   JIT_NEXT(); }
 /* the float in Fd, if its tag It is that of an integer: could be one, and exact as
-   the result of two of them; 0.0 for -0.0 */
+   the result of two of them (no NaN: x % 0); 0.0 for -0.0 */
 #define VFIX(d,t)  \
+JIT_STENCIL(vfitf_##d##_##t) {  \
+  T2_X0IF(I(t) == LUA_VNUMINT && l_mathop(fabs)(F(d)) >= 0x1p53, "t2.val.fitadd")  \
+  JIT_NEXT(); }  \
 JIT_STENCIL(vfix_##d##_##t) {  \
   if (I(t) == LUA_VNUMINT) {  \
-    T2_X0IF(l_mathop(fabs)(F(d)) >= 0x1p53, "t2.val.fitf")  \
+    T2_X0IF(!(l_mathop(fabs)(F(d)) < 0x1p53), "t2.val.fitf")  \
     F(d) += JIT_MUTATED("t2.val.fixzero") ? -0.0 : 0.0;  \
   }  \
   JIT_NEXT(); }
@@ -1560,6 +1616,9 @@ JIT_STENCIL(vups_##t) {  \
 JIT_STENCIL(vnups_##t) {  \
   T2_X0IF((size_t)((char *)(uintptr_t)I(t) - (char *)base) < JIT_U32(RB),  \
           "t2.val.nups")  \
+  JIT_NEXT(); }  \
+JIT_STENCIL(vself_##t) {  /* it is the running closure */  \
+  T2_X0IF((GCObject *)(uintptr_t)I(t) != gcvalue(s2v(base - 1)), "t2.val.self")  \
   JIT_NEXT(); }
 EACHI(VUPS)
 /* the end of a turn: count in c, index in i, the step SC */

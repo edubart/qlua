@@ -654,16 +654,25 @@ int luaJ_f_concat (lua_State *L, StkId a, int n) {
   char num[LUA_N2SBUFFSZ], *b;
   TString *ts;
   size_t l = 0;
-  int i;
+  int i, k = -1, some = 0;  /* the last operand that is not empty; how many */
   if (luaJ_h_join(L, a, cast_uint(n), L->top.p)) {
     if (!ok("cat.gc", G(L)->GCdebt > 0)) return REFUSE;
     L->top.p++;
     return 1;
   }
-  for (i = 0; i < n; i++)
-    l += ttisstring(s2v(a + i)) ? tsslen(tsvalue(s2v(a + i))) : luaJ_num2str(s2v(a + i), num);
-  if (!ok("cat.short", l > LUAI_MAXSHORTLEN) || (ts = newstr(L, NULL, l)) == NULL)
-    return REFUSE;
+  for (i = 0; i < n; i++) {
+    size_t s = ttisstring(s2v(a + i)) ? tsslen(tsvalue(s2v(a + i)))
+                                      : luaJ_num2str(s2v(a + i), num);
+    if (s > 0) { k = i; some++; }
+    l += s;
+  }
+  if (!ok("cat.short", l > LUAI_MAXSHORTLEN)) return REFUSE;
+  if (ok("cat.one", some == 1) && ttisstring(s2v(a + k))) {  /* (the same object) */
+    setobjs2s(L, L->top.p, a + k);
+    L->top.p++;
+    return 1;
+  }
+  if ((ts = newstr(L, NULL, l)) == NULL) return REFUSE;
   for (b = ts->contents, i = 0; i < n; i++, b += l) {
     const char *s = num;
     if (ttisstring(s2v(a + i))) s = getlstr(tsvalue(s2v(a + i)), l);

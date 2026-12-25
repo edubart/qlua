@@ -213,6 +213,24 @@ static VR vmetaof (VC *V, int t) {
   return r;
 }
 
+/* floor(x), where 'x' is the quotient of two integers that are the same as floats:
+   an integer division (the float is too near to an integer above it only for larger
+   ones), or 0 */
+static VR vfloordiv (VC *V, VR x) {
+  const TRFb *f = vfact(V, VF->code + V->pc);
+  const VIns *i = VI(x), *b = VI(i->b);
+  VR y, a;
+  lua_Integer n;
+  if (i->op != VO_DIV || VI(i->a)->op != VO_I2F || (f && (f->here & 1))) return 0;
+  a = VI(i->a)->a;
+  if (b->op == VO_K && lua_numbertointeger(knum(V, i->b), &n) && n > 0 && fitsf(n) &&
+      cast_num(n) == knum(V, i->b)) y = vkint(V, n);
+  else if (b->op == VO_I2F) PURE(VO_FIT, TY_INT, y = b->a, 0, 0);
+  else return 0;
+  if (!luaJ_mutated("t2.val.floordiv")) PURE(VO_FIT, TY_INT, a, 0, 0);
+  return viarith(V, VO_IDIV, a, y);
+}
+
 /* row 'k' of these arguments */
 static VR vlibval (VC *V, int k, const VR *arg, int n) {
   const VLib *f = &vlib[k];
@@ -268,6 +286,7 @@ static VR vlibval (VC *V, int k, const VR *arg, int n) {
   }
   if (flt) x = vtoflt(V, x);
   if (f->how == '*') return varith(V, VO_MUL, x, vkflt(V, f->x));
+  if (k == VL_FLOOR && (j = vfloordiv(V, x)) != 0) return (VR)j;
   if (n == 1) return PURE(f->how == '7' ? VO_LIBX : VO_LIB, ty, x, 0, k);
   if (f->how == 'r') {
     if (ISK(arg[1]) && l_castS2U(KINT(arg[1])) + 1u <= 1u) {
@@ -389,24 +408,69 @@ static int vpick (VC *V, int pc, VR x, VR y, int max, int to) {
   return V->R->why == NULL;
 }
 
-/* the call 'i' of a C function with 'n' arguments, at 'pc' */
+/* the table 'm' as the first value that was the same one (a check): objects of a class
+   are then alike, wherever they were made */
+static VR vfirstof (VC *V, VR m) {
+  VR r, old = m;
+  if (vfact(V, VF->code + V->pc) != NULL) return m;  /* (it failed once) */
+  for (r = V->chain[VO_LOAD]; r; r = VI(r)->prev)
+    if (V->ex[r] == V->ex[m] && VI(r)->ty == TY_TAB &&
+        V->bl[VI(r)->block].era == V->st.era && vdom(V, VI(r)->block, V->st.block)) old = r;
+  if (old != m) PURE(VO_IS, TY_TAB, m, old, 0);
+  return old;
+}
+
+/* setmetatable(t, m), where 't' was made here and has none yet */
+static VR vsetmt (VC *V, VR t, VR m) {
+  uint32_t nc;
+  if (VI(m)->ty == TY_NIL && VISOBJ(t) && vobmeta(V, t) == 0) return t;
+  if (VISOBJ(m)) m = vreal(V, m);
+  if (V->R->why) return 1;
+  if (VI(m)->ty == TY_TAB && V->ex[m] != NULL &&
+      nodeof((const Table *)V->ex[m], VEVENT(V, TM_GC), &nc) == NULL) {
+    m = vfirstof(V, m);
+    vhasnt(V, m, TM_GC);
+    if (VISOBJ(t) && vobmeta(V, t) == 0) {
+      if (vobset(V, t, VMT, 0, m)) return t;
+      t = vreal(V, t);
+    }
+    if (V->R->why) return 1;
+    if (VI(t)->op == VO_NEW && VI(t)->c == 0) {
+      (void)vmeta(V, t);  /* (it has none) */
+      vbarrier(V, t, m, VB_TABLE);
+      vsetmeta(V, t, m, 0);
+      return t;
+    }
+  }
+  V->R->why = "v:metatable"; return 1;
+}
+
+/* the call of a C function at 'pc' with 'n' arguments.  (After a tail call comes a return
+   of all that is there) */
 static int vlibcall (VC *V, int pc, int n) {
   Instruction i = VF->code[pc];
   TR *R = V->R;
-  int tail = GET_OPCODE(i) == OP_TAILCALL, a = GETARG_A(i), c = tail ? 0 : GETARG_C(i), k, j;
+  int a = GETARG_A(i), c = GET_OPCODE(i) == OP_TAILCALL ? 0 : GETARG_C(i), k, j;
   lua_CFunction cf = NULL;
   VR fn = RD(a), arg[8];
   if (VI(fn)->ty == TY_CFN) { fn = vkfn(V, fn); cf = (lua_CFunction)(uintptr_t)KINT(fn); }
   else if (V->ex[fn]) cf = ((CClosure *)V->ex[fn])->f;
   if (cf == NULL || (VI(fn)->ty == TY_CCL) != (cf == luaJ_libfn('r', "")))
     return fail(R, "v:function");
-  if ((tail ? V->f == 0 : GET_OPCODE(i) != OP_CALL) || n < 0 || n > 8)
-    return fail(R, "v:arguments");
+  if (ISITER(i) || n < 0 || n > 8) return fail(R, "v:arguments");
   for (j = 0; j < n; j++) {
     arg[j] = RD(a + 1 + j); VDECIDED(arg[j]);
-    if (VISOBJ(arg[j]) && cf != luaJ_libfn('b', "type")) arg[j] = vreal(V, arg[j]);
+    if (VISOBJ(arg[j]) && cf != luaJ_libfn('b', "type") && cf != luaJ_libfn('b', "setmetatable"))
+      arg[j] = vreal(V, arg[j]);
   }
   if (R->why) return 0;
+  if (n == 2 && cf == luaJ_libfn('b', "setmetatable")) {
+    vccall(V, a + 1 + n);
+    fn = vsetmt(V, arg[0], arg[1]);
+    if (c != 1) V->st.s[VF->off + a] = fn;
+    if (c == 0) V->st.open = (VR)(VF->off + a + 1);
+    return R->why == NULL;
+  }
   for (j = 0, k = NVLIB; j < 2 && k == NVLIB; j++) {
     if (j) for (k = 0; k < n; k++) arg[k] = vonlyflt(V, arg[k]);
     for (k = VL_NAMED; k < NVLIB; k++)
@@ -416,13 +480,15 @@ static int vlibcall (VC *V, int pc, int n) {
   if (k < NVLIB && vlib[k].how == 'Y') {
     lua_Integer x, y;
     VR u = vbase(V, arg[1], &x), v = vbase(V, arg[2], &y);
-    if (u != v || (u == 0 && (x < 1 || y < 1)) || c < 2 || y - x < c - 2 || c > 9)
+    if (u != v || (u == 0 && (x < 1 || y < 1)) || c < 2 || y - x < c - 2 || c > 9 ||
+        y - x > 99)  /* (too many are an error) */
       return fail(R, "v:arguments");
     vccall(V, a + 1 + n);
     for (j = 0; j < c - 1; j++) V->st.s[VF->off + a + j] = vbyte(V, arg[0], vaddk(V, arg[1], j));
     return R->why == NULL;
   }
-  if (k == NVLIB || vlib[k].how != 'P') { if (c > 2) return fail(R, "v:arguments"); }
+  if (c > 2 && (k == NVLIB || vlib[k].how != 'P')) return fail(R, "v:arguments");
+  if (k < NVLIB && vlib[k].how == 'A' && c == 0 && n > 1) return fail(R, "v:arguments");
   vccall(V, a + 1 + n);
   if (k < NVLIB && vlib[k].how == 'P')
     return vmany(V, pc, k, fn, arg, n, VF->off + a, c - 1);
@@ -436,6 +502,12 @@ static int vlibcall (VC *V, int pc, int n) {
     vnometa(V, arg[0], TM_LEN); vnometa(V, arg[0], TM_NEWINDEX);
     vitem(V, arg[0], vaddk(V, vemit(V, VO_LEN, TY_INT, arg[0], 0, 0, 0, VK_TAGS), 1), arg[1]);
     return R->why == NULL;
+  }
+  if (!V->cur && k < NVLIB && vlib[k].res == 's') {  /* its string may be one that is
+                                       there, but a collection runs (a loop makes more) */
+    V->floor = V->st.block;
+    PURE(VO_NODUE, 0, 0, 0, 0);
+    V->floor = 0;
   }
   fn = k == NVLIB ? vrandom(V, fn, arg, n) : vlibval(V, k, arg, n);
   if (c != 1) V->st.s[VF->off + a] = fn;

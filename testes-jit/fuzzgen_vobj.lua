@@ -21,6 +21,26 @@ local function out (...) local t, seen = table.pack(...), {n = 0}
   print(table.concat(t, " ")) end
 local function obj (i) return {x = i * 1.5, y = i, z = i} end
 ]]
+if METAS then w [[
+local function class (k)
+  local C = {y = 0.25 * k, z = k}
+  C.__index = C
+  local function new (x, y) return setmetatable({x = x, y = y}, C) end
+  C.__add = function (a, b) local r = setmetatable({x = a.x + b.x, y = a.y - b.y}, C) return r end
+  C.__sub = function (a, b) return new(a.x - b.x, b.y) end
+  C.__mul = function (a, b) return new(a.x * b, a.y) end
+  C.__unm = function (a) return new(-a.x, a.z) end
+  C.__lt = function (a, b) return a.x < b.x end
+  function C:dot (b) return self.x * b.x + self.y * b.y end
+  function C:set (v) self.x = v; return self end
+  return C
+end
+local C1, C2, C3 = class(1), class(2), class(3)
+C2.__eq = function (a, b) return a.x == b.x end
+C3.__index = function (t, k) return k == "y" and 0.5 or C1[k] end
+function obj (i) return setmetatable({x = i * 1.5, y = i, z = i}, C1) end
+C3.__newindex = function (t, k, v) rawset(t, k, k == "late" and 7 or v) end
+]] end
 local function gen (f)
   local NO, depth, lines, nl = R(2, 4), 0, 0, 0
   local idx, inner = {"i"}, {}     -- 'inner': locals of blocks with objects
@@ -45,7 +65,14 @@ local function gen (f)
     else return ("(%s %s %s)"):format(O() .. fld(), pick{"+", "-", "*"}, pick{idx[R(#idx)], "0.5", "1", O() .. fld()}) end
   end
   local function sum () return ("%s %s %s"):format(num(), pick{"+", "-", "+"}, num()) end
+  local new0
   local function new ()
+    if METAS and percent(85) then
+      return ("setmetatable(%s, %s)"):format(new0(), percent(80) and "C1" or pick{"C1", "C2", "C3"})
+    end
+    return new0()
+  end
+  function new0 ()
     if sh == 3 then return ("{%s, %s}"):format(sum(), num()) end
     local z = sh == 2 and ", z = " .. num() or ""
     if percent(4) then return ("{y = %s, x = %s%s}"):format(num(), sum(), z) end
@@ -60,6 +87,12 @@ local function gen (f)
   local block
   local function stat ()
     lines = lines + 1
+    if METAS and percent(35) then
+      local a, b = O(), O()
+      return w((pick{"%s = %s + %s", "%s = %s - %s", "%s = %s * 0.5", "%s = -%s", "%s = %s",
+                     "if %s < %s then s = s + 1 end", "s = s + %s:dot(%s)", "%s:set(%s.x)",
+                     "s = s + #%s", "%s = getmetatable(%s) and %s"}):format(a, b, O()))
+    end
     local k = R(32)
     if k <= 7 then w(O() .. " = " .. new())
     elseif k <= 13 then w(O() .. fld() .. " = " .. sum())
@@ -94,7 +127,7 @@ local function gen (f)
   w("function f" .. f .. " (P, G, n)")
   w "local s = 0"
   for i = 1, NO do
-    w(("local a%d = %s"):format(i, percent(15) and i > 1 and "a" .. i - 1 or percent(10) and "P" or
+    w((METAS and "local a%d = setmetatable(%s, C1)" or "local a%d = %s"):format(i, percent(15) and i > 1 and "a" .. i - 1 or percent(10) and "P" or
       sh == 3 and pick{"{0, 0}", "{1.5, 2}"} or sh == 2 and pick{"{x = 0, y = 0, z = 1}", "{x = 0.5, y = 1, z = 2}"} or
       pick{"{x = 0, y = 0}", "{x = 0.5, y = 1.5}", "{x = 1, y = 2.5}"}))
   end
