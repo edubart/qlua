@@ -339,16 +339,17 @@ override CFLAGS+= -MMD -MP
 -include $(wildcard *.d)
 
 # 'make pgo' (GCC only) builds lua and liblua.a in pgo/, optimized by a profile
-# of the programs that testes-jit/train.sh runs.  Cycles: -11% in everyday
-# programs (strings, tables, objects), -2% in numeric ones, -6% without the JIT.
+# of the programs that testes-jit/train.sh runs.  Cycles: about -5% in everyday
+# programs (strings, tables, objects), with and without the JIT, 0 in numeric ones.
 # 'make pgo MARCH=native' is for this machine alone; it was no faster.
 # Always from scratch, so that no object or profile is of another build.  Some
 # functions end by longjmp: their counts need correction.  Code that did not
 # run while training is compiled as usual, not for size.  The stencils are the
-# same as in every build.
+# same as in every build.  (With a profile GCC finds loops that never run and
+# warns of what they would have set.)
 # (with JIT=0 the sign of 'nan + nan' may be another one than stock's)
 PGO_USE= -fprofile-use -fprofile-correction -fprofile-partial-training \
-	-Werror=missing-profile
+	-Werror=missing-profile -Wno-maybe-uninitialized
 PGO_MAKE= $(MAKE) $(if $(findstring jobserver,$(MAKEFLAGS)),,-j$(shell nproc)) \
 	MARCH=$(MARCH)
 .PHONY: pgo

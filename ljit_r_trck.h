@@ -921,7 +921,7 @@ static void ckway (Ck *K, const CkSt *S, int to) {
   TR *R = K->R;
   Instruction i = R->code[K->pc];
   int testset = GET_OPCODE(i) == OP_TESTSET;
-  int a = testset ? GETARG_B(i) : GETARG_A(i), ty, is = S->is;
+  int a = testset ? GETARG_B(i) : GETARG_A(i), ty = 0, is = S->is;
   Val x = S->L[0][a + 1];
   if (K->n < 0) return;
   if (GET_OPCODE(i) == OP_EQK && (is == 1 || is == 2)) {  /* ('tr_eqshr') */
@@ -1543,13 +1543,13 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
   ckbuiltin(K, S);
   if (t->t1pc >= 0 && !S->t1call) cktop(K, S, t->t1pc);
   if (IS("tr_call")) {  /* (or tr_callself) */
-    Proto *p = nm[7] ? R->p : R->ctx[R->ctxof[K->pc] - 1].p;
+    Proto *f = nm[7] ? R->p : R->ctx[R->ctxof[K->pc] - 1].p;
     CKROOM();
-    ck(b - 1 >= (nm[7] ? p->numparams : 0), "missing arguments", b);
-    ck(knownfn(S, B[a], LAYOF(p, nm[7] ? LY_SELF : 0)), "function not checked", ra);
+    ck(b - 1 >= (nm[7] ? f->numparams : 0), "missing arguments", b);
+    ck(knownfn(S, B[a], LAYOF(f, nm[7] ? LY_SELF : 0)), "function not checked", ra);
     if (nm[7]) S->mem[a] = B[a];  /* (stores it) */
     s = CT(R, K->pc)->off - 1;
-    ck(!nm[7] || s < 0 || knownfn(S, S->mem[s], LAYOF(p, LY_SELF)), "not the caller", ra);
+    ck(!nm[7] || s < 0 || knownfn(S, S->mem[s], LAYOF(f, LY_SELF)), "not the caller", ra);
   }
   l = IS("tr_call") || (IS("CALL__post") &&
         knownfn(S, V_ROOM, LAYOF(NULL, LY_CI)));
@@ -1884,10 +1884,10 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     know(K, S, B[MMOBJ(i)], 0, ckmmfn(K, t));
   }
   else if (IS("tr_chkcl") && op == OP_GETTABLE) {
-    const Layout *y = ckhas(K, S, B[b], LY_FROM);
-    ck(y != NULL && S->mem[ra] == S->L[1][a], "table of functions", ra);
+    const Layout *ly = ckhas(K, S, B[b], LY_FROM);
+    ck(ly != NULL && S->mem[ra] == S->L[1][a], "table of functions", ra);
     ckiscl(K, S, t, S->mem[ra]);
-    if (y) know(K, S, V_ROOM, 0, ckget(K, S, t, GETARG_C(i), y->nc, y->key));
+    if (ly) know(K, S, V_ROOM, 0, ckget(K, S, t, GETARG_C(i), ly->nc, ly->key));
   }
   else if (IS("tr_chkcl")) {
     ck(ckselfpc(K) >= 0 && S->mem[ra] == S->L[1][a], "method", ra);
@@ -1901,10 +1901,10 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(t->pc0 == SELFKEY, "another key", ra);
     if (of) { know(K, S, x, TY_TAB, 0); know(K, S, x, 0, (uintptr_t)t->pc1); }
     for (j = 0; !of && j < R->nlayout; j++) {
-      const Layout *y = &R->layout[j];
-      if (y->ty == LY_CLASS && y->nc == 0 && y->key == (void *)(uintptr_t)t->pc0 &&
-          y->cl == (void *)(uintptr_t)t->pc1 &&
-          knownfn(S, x, (uintptr_t)y->key2)) {
+      const Layout *ly = &R->layout[j];
+      if (ly->ty == LY_CLASS && ly->nc == 0 && ly->key == (void *)(uintptr_t)t->pc0 &&
+          ly->cl == (void *)(uintptr_t)t->pc1 &&
+          knownfn(S, x, (uintptr_t)ly->key2)) {
         know(K, S, V_ROOM, 0, LAY(j));
         if (gv) know(K, S, x, 0, ckmethod(K, t));
       }
@@ -1964,11 +1964,11 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ckiscl(K, S, t, S->L[1][ra]);
   }
   else if (IS("tr_setcl") && op == OP_GETUPVAL) {
-    const Layout *y = ckhas(K, S, B[CT(R, K->pc)->off - 1], LY_IS);
+    const Layout *ly = ckhas(K, S, B[CT(R, K->pc)->off - 1], LY_IS);
     const Instruction j = R->code[K->pc + 1];
-    ck(y != NULL && ra == a && GET_OPCODE(j) == OP_GETTABLE && GETARG_A(j) == a &&
+    ck(ly != NULL && ra == a && GET_OPCODE(j) == OP_GETTABLE && GETARG_A(j) == a &&
        GETARG_B(j) == a && GETARG_C(j) != a, "table of functions", ra);
-    ck(y && knownfn(S, V_ROOM, ckget(K, S, t, GETARG_C(j), (uint32_t)b, y->key)),
+    ck(ly && knownfn(S, V_ROOM, ckget(K, S, t, GETARG_C(j), (uint32_t)b, ly->key)),
        "function not checked", ra);
     S->two = 1;
     ckiscl(K, S, t, S->L[1][ra]);
@@ -2005,10 +2005,10 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     s = R->inl[K->pc];
     ck(op == OP_SELF, "method", ra);
     for (j = 0; j < R->nlayout; j++) {  /* its class leads to the method */
-      const Layout *y = &R->layout[j];
-      if (y->ty == LY_CLASS && y->nc == 0 && y->key == gcvalue(&KT(R, K->pc)[GETARG_C(i)]) &&
-          y->cl == (void *)(uintptr_t)t->pc0 &&
-          knownfn(S, B[b], (uintptr_t)y->key2) &&
+      const Layout *ly = &R->layout[j];
+      if (ly->ty == LY_CLASS && ly->nc == 0 && ly->key == gcvalue(&KT(R, K->pc)[GETARG_C(i)]) &&
+          ly->cl == (void *)(uintptr_t)t->pc0 &&
+          knownfn(S, B[b], (uintptr_t)ly->key2) &&
           knownfn(S, V_ROOM, LAY(j)))
         know(K, S, B[b], 0, ckmethod(K, t));
     }
@@ -2044,7 +2044,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     S->mem[ra] = S->L[1][a];
   }
   else if (IS("tm_blib")) {  /* one lookup, or two at once ('fuselib') */
-    const Proto *q = CT(R, K->pc)->p;
+    const Proto *f = CT(R, K->pc)->p;
     const uint64_t *k = &R->pool[t->kc];
     int one = nm[7] == 'f' || nm[7] == 'g', in = nm[7] == 'c' || nm[7] == 'g';
     if (nm[7] == 'e') ra = a;  /* (no slot) */
@@ -2052,8 +2052,8 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(op == OP_GETTABUP && one == !R->open[K->pc] && ra == a, "how many lookups", a);
     ck(in == (R->ctxof[K->pc] > 0), "whose upvalue", s);
     ck(!in || S->mem[rb] == B[s], "closure", s);
-    ck(up - R->nr == GETARG_B(i) && k[0] == (uintptr_t)fieldkey(q, i) &&
-       (one || k[1] == (uintptr_t)fieldkey(q, R->code[K->pc + 1])), "another global", up);
+    ck(up - R->nr == GETARG_B(i) && k[0] == (uintptr_t)fieldkey(f, i) &&
+       (one || k[1] == (uintptr_t)fieldkey(f, R->code[K->pc + 1])), "another global", up);
     ck(CKBN(t, 0) == BARE(bakedsite(R, K->pc)) &&
        (one || CKBN(t, 1) == BARE(bakedsite(R, K->pc + 1))), "another node", a);
     if (!in) S->out[up] = 1;
@@ -2096,7 +2096,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     ck(ra == a && builtin(R, K->pc, 0) == (nm[7] == 'i' ? MO_MIN : MO_MAX),
        "another function", ra);
     S->mix = 1; ckbuiltin(K, S);
-    x = a + GETARG_B(R->code[K->pc]);
+    x = (Val)(a + GETARG_B(R->code[K->pc]));
     ck(rb == (int)x, "number of operands", a);
     for (s = a + 1; s < (int)x; s++) ck(S->mem[s] == B[s], "operand", s);
     S->mem[a] = S->L[1][a];
@@ -2121,10 +2121,10 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     s = CT(R, K->pc)->off - 1; l = ckty(nm[5]);
     ck(S->mem[rb] == B[s], "closure", s);
     if (op == OP_GETUPVAL) {
-      const Layout *y = ckhas(K, S, B[s], LY_IS);
+      const Layout *ly = ckhas(K, S, B[s], LY_IS);
       ck(t->uvb == UPVOFF(b), "another upvalue", b);
-      if (y) know(K, S, S->L[1][a], 0,
-                  LAY(layoutof(R, (uint32_t)b, y->key, LY_FROM)));
+      if (ly) know(K, S, S->L[1][a], 0,
+                  LAY(layoutof(R, (uint32_t)b, ly->key, LY_FROM)));
     }
     if (nm[5] == 'm') S->mem[ra] = S->L[1][a];
     else if (nm[5] == 't') {
@@ -2176,12 +2176,12 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     if (ty) know(K, S, B[a], 0, cklayout(K, t, ty));
   }
   else if (IS("tm_rchk_")) {  /* the loop with its count, step and index here */
-    const Layout *y = &R->layout[t->bn[0].off];
-    ck(ckoff(ckopnd(K, S, t, TY_INT, p), t->ko) == ckindex(B, y) &&
-       (int)(y->nc & 0xff) == ra && y->ty == LY_FLOATS && S->mem[ra] == B[ra] &&
+    const Layout *ly = &R->layout[t->bn[0].off];
+    ck(ckoff(ckopnd(K, S, t, TY_INT, p), t->ko) == ckindex(B, ly) &&
+       (int)(ly->nc & 0xff) == ra && ly->ty == LY_FLOATS && S->mem[ra] == B[ra] &&
        S->mem[ra + 1] == B[ra + 1], "loop", ra);
     ck(vtype(S, S->mem[rb]) == TY_TAB, "no table", rb);
-    know(K, S, S->mem[rb], 0, cklay(R, t->bn[0].off, B));
+    know(K, S, S->mem[rb], 0, cklay(R, (int)t->bn[0].off, B));
   }
   else if (IS("tm_arr_")) {
     ck(vtype(S, S->mem[rb]) == TY_TAB, "no table", rb);

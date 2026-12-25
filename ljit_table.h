@@ -48,11 +48,11 @@ l_sinline int strless (const TString *a, const TString *b) {
   const char *x = getlstr(a, la), *y = getlstr(b, lb);
   const size_t l = (la < lb) ? la : lb;
   for (i = 0; i + 8 <= l; i += 8) {  /* go past what is equal */
+    lua_Integer p, q;
     if (i == 32) {  /* (much is: the library is faster) */
       const int r = memcmp(x + i, y + i, l - i);
       return (r != 0) ? r < 0 : la < lb;
     }
-    lua_Integer p, q;
     memcpy(&p, x + i, 8); memcpy(&q, y + i, 8);
     if (p != q) break;
   }
