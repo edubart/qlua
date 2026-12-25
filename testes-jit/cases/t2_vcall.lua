@@ -313,3 +313,24 @@ do
     if i % 10 == 0 or i > 50 then print(a, b, c) end
   end
 end
+
+-- a function that called itself calls another closure of the same code (t2.val.self)
+do
+  local function make (tag)
+    local t = {}
+    t.f = function (n)
+      if n == 0 then return tag end
+      local r = t.f(n - 1)
+      return r
+    end
+    return t
+  end
+  local a, b = make("a"), make("b")
+  local own, s = a.f, ""
+  for i = 1, 80 do
+    if i > 60 then a.f = (i % 2 == 0) and own or b.f end
+    local _, r = pcall(own, 2)
+    if i > 56 then s = s .. r end
+  end
+  print(s)
+end
