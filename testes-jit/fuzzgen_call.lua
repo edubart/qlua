@@ -4,9 +4,7 @@
 -- with yields inside callees, debug.getinfo of callees).  Deterministic:
 -- no value derived from an address, a hash order or a border is printed.
 local seed, nst = tonumber(arg[1]) or 1, tonumber(arg[2]) or 30
-math.randomseed(seed)
-local R = math.random
-local function pick(t) return t[R(#t)] end
+local _, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local out = {}
 local function w(s) out[#out + 1] = s end
 w([[

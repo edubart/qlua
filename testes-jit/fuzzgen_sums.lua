@@ -1,9 +1,7 @@
 -- Random loops over arrays with keys as (y - 1) * w + x: sums and products
 -- that come again in a turn, operands that change between them, in branches
 -- and in inlined functions.  usage: lua fuzzgen_sums.lua SEED > p.lua
-math.randomseed(tonumber(arg[1]) or 1)
-local r = math.random
-local function pick (t) return t[r(#t)] end
+local _, r, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local names = {"x", "y", "z", "w", "u", "g.w", "g.k"}
 local function atom () return r(6) == 1 and tostring(r(0, 3)) or pick(names) end
 local function key ()

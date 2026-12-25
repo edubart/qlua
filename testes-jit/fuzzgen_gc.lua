@@ -27,11 +27,9 @@
 -- Deterministic per seed.  With stock: fuzz.sh --gen gc --stock --seeds 1..2000.
 -- With the test library: fuzz.sh --gen gc --lua .build/ltests/lua --mode thr0
 -- (reference: the same binary with LUA_JIT=0).
-local seed = tonumber(arg[1]); math.randomseed(seed)
+local seed, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local NST = tonumber(arg[2]) or 40
-local R = math.random
 local EXACT = seed % 2 == 1
-local function pick(t) return t[R(#t)] end
 local function F(s, ...) return (s:format(...)) end
 
 print("local EXACT, SEED = " .. tostring(EXACT) .. ", " .. seed)

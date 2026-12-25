@@ -1,11 +1,7 @@
 -- random loops that compare objects with '__lt', '__le' and '__eq' functions
 -- of many shapes: fields that change type, replaced functions, yields, errors
 -- and hooks in them, operands that are no such objects
-local seed = tonumber(arg[1]); math.randomseed(seed)
-local R = math.random
-local function pick(t) return t[R(#t)] end
-local p = {}
-local function w(s) p[#p + 1] = s end
+local _, R, pick, w, finish = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local function fld(o) return o .. pick{".k", ".k", ".n", "[1]"} end
 local function cond(d)
   local r = R(12)
@@ -66,4 +62,4 @@ w "local function go(n, x)\n  local co = coroutine.create(run)\n  local r = {cor
 w "  while coroutine.status(co) ~= 'dead' do r[#r + 1] = select(2, coroutine.resume(co)) end"
 w "  for i = 1, #r do r[i] = tostring(r[i]) end\n  debug.sethook() print(#r, r[1], r[2], r[#r], cnt, h, u)\nend"
 for _ = 1, 6 do w(("go(%d, t[%d])"):format(R(20, 250), R(20))) end
-print(table.concat(p, "\n"))
+finish()

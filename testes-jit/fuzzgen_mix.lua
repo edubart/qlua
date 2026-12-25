@@ -3,16 +3,16 @@
 -- their classes made '__index' functions of several shapes, and with calls of
 -- methods and operators of objects behind such functions in the functions they
 -- generate: these meet collections, yields, errors and hooks everywhere.
-local seed = tonumber(arg[1]) or 1
+local seed, _, P = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local which = ({"gc", "coro", "hook"})[seed % 3 + 1]
 local dir = arg[0]:match("^(.*)/") or "."
 local buf = {}
 local env = setmetatable({print = function (...) buf[#buf + 1] = table.concat({...}, "\t") .. "\n" end,
-  arg = {[0] = "x", tostring(seed // 3 + 1)}, io = setmetatable({write = function (...) for _, s in ipairs{...} do buf[#buf + 1] = tostring(s) end end}, {__index = io})}, {__index = _G})
+  arg = {[0] = arg[0], tostring(seed // 3 + 1)}, io = setmetatable({write = function (...) for _, s in ipairs{...} do buf[#buf + 1] = tostring(s) end end}, {__index = io})}, {__index = _G})
+function env.dofile(f) return assert(loadfile(f, "t", env))() end
 assert(loadfile(dir .. "/fuzzgen_" .. which .. ".lua", "t", env))(env.arg[1])
 local s = table.concat(buf)
 math.randomseed(seed * 31 + 7)
-local function P (t) return t[math.random(#t)] end
 local shapes = {
   "function (t, k) return $[k] end",
   "function (t, k) local v = $[k]; if v ~= nil then return v end; return nil end",

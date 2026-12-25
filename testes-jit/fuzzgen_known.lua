@@ -1,11 +1,9 @@
 -- fuzzgen_known.lua SEED: random conditions made of small functions that return
 -- true, false, nil or something else ('knowntest' in ljit_r_tr.c)
-local seed = tonumber(arg and arg[1]) or 1
+local seed, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 math.randomseed(seed, 91)
-local R = math.random
 local out = {}
 local function P (s, ...) out[#out + 1] = ... and s:format(...) or s end
-local function pick (t) return t[R(#t)] end
 local nf = 0
 local VAR = {"x", "y", "s % 7", "x + y"}
 local function num () return R(3) == 1 and tostring(R(0, 9)) or pick(VAR) end

@@ -1,7 +1,5 @@
 -- random programs with select(...) of '...'
-local seed = tonumber(arg[1]); math.randomseed(seed)
-local r = math.random
-local function pick (t) return t[r(#t)] end
+local _, r, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local out = {}
 local function P (...) out[#out + 1] = string.format(...) end
 P("local N, F, OBJ = nil, function (x) return x end, setmetatable({}, {__index = function (t, k) return k end})")

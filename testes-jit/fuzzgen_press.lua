@@ -2,12 +2,10 @@
 -- there are registers, most values used once or twice; results that may take the
 -- register of an operand ('reuse', 'lend' in ljit_r_tr.c); items and fields that
 -- change their type, metamethods, errors, hooks and calls in between
-local seed = tonumber(arg and arg[1]) or 1
+local seed, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 math.randomseed(seed, 17)
-local R = math.random
 local out = {}
 local function P (s, ...) out[#out + 1] = select("#", ...) > 0 and s:format(...) or s end
-local function pick (t) return t[R(#t)] end
 P [[
 local function show (...) local t = table.pack(...); for i = 1, t.n do local v = t[i]
   t[i] = math.type(v) == "float" and ("%.14g"):format(v) .. "f" or type(v) == "table" and "T" .. tostring(v.id) or tostring(v) end

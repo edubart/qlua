@@ -7,13 +7,7 @@
 -- of the table, by any key, through '_ENV', the debug library, a callee, a
 -- finalizer, a hook or a coroutine.  Tables grow and shrink, so that keys move.
 -- Rules for generators: README.md.
-local seed = tonumber(arg[1]) or 1
-math.randomseed(seed)
-local R = math.random
-local function pick(t) return t[R(#t)] end
-local function chance(n) return R(n) == 1 end
-local P = {}
-local function w(s) P[#P + 1] = s end
+local seed, R, pick, w, finish, chance = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local FLT = seed % 2 == 0
 local HOOKS = seed % 6 == 0
 local CORO = seed % 7 == 0
@@ -157,4 +151,4 @@ w("    debug.sethook()")
 w("  end")
 w("end")
 w("print(table.concat(OUT, '\\n'))")
-print(table.concat(P, "\n"))
+finish()

@@ -2,12 +2,10 @@
 -- functions of libraries and read fields in every turn, while the objects, their classes, the
 -- methods and the tables of the functions change now and then ('given' in
 -- ljit_r_tr.c)
-local seed = tonumber(arg and arg[1]) or 1
+local seed, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 math.randomseed(seed, 77)
-local R = math.random
 local out = {}
 local function P (s, ...) out[#out + 1] = ... and s:format(...) or s end
-local function pick (t) return t[R(#t)] end
 
 P [[
 local floor, ceil, max = math.floor, math.ceil, math.max
