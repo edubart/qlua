@@ -428,7 +428,7 @@ static const VScan *vscan (VC *V, const Proto *p, int h, int e) {
         i = code[j]; op = OP_FORLOOP;
       }
       S->set[L_(pc)] |= vsets(i);
-      if (op == OP_SETTABLE || op == OP_SETI) S->kill[L_(pc)] |= 7;
+      if (op == OP_SETTABLE || op == OP_SETI) S->kill[L_(pc)] |= 3;  /* (others: once more) */
       else if (op == OP_SETUPVAL) S->kill[L_(pc)] |= (uint64_t)7 << VK_UPV(1);
       else if (SETSFIELD(i))
         S->kill[L_(pc)] |= VBIT(VK_FIELD(tsvalue(&p->k[GETARG_B(i)])));
