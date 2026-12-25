@@ -215,3 +215,15 @@ for from = 3, 30, 3 do
   for k = 1000, 1008 do t[k] = 1 end
   print(put(t, u, from, 6), sum(t))
 end
+
+-- keys that are strings of a C buffer ('string.rep', above 1 KB: external ones)
+local big = {}
+for i = 1, 30 do big[i] = i % 3 == 0 and "b" .. i or ("k"):rep(1500 + i % 20) end
+local function put (t, ks, n)
+  for i = 1, n do t[ks[i]] = i end
+  return t
+end
+for r = 1, 60 do
+  local t = put({}, big, 30)
+  if r % 20 == 0 then print(t.b3, t[big[1]], t[("k"):rep(1500)], t[("k"):rep(1519)]) end
+end
