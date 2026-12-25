@@ -82,10 +82,12 @@ static const struct { char lib; const char *name; int n, c, st; } cfnintr[] = {
 #endif
   {'b', "tonumber", 1, 0, JIT_ST_CALL__tonumber},
   {'b', "getmetatable", 1, 0, JIT_ST_CALL__getmt},
+  {'b', "tostring", 1, 0, JIT_ST_CALL__tostr},
   {'b', "rawlen", 1, 0, JIT_ST_CALL__rawlen},
   {'b', "rawequal", 2, 0, JIT_ST_CALL__rawequal},
   {'b', "rawget", 2, 0, JIT_ST_CALL__rawget}, {'b', "next", 1, 2, JIT_ST_CALL__next1},
   {'s', "sub", 2, 0, JIT_ST_CALL__sub}, {'s', "sub", 3, 0, JIT_ST_CALL__sub},
+  {'s', "char", 1, 0, JIT_ST_CALL__char},
   {'s', "len", 1, 0, JIT_ST_CALL__len}, {'s', "byte", 1, 2, JIT_ST_CALL__byte1},
   {'s', "byte", 2, 2, JIT_ST_CALL__ibyte}, {'s', "byte", 2, 3, JIT_ST_CALL__bytes2},
   {'s', "byte", 3, 3, JIT_ST_CALL__bytes},

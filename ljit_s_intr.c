@@ -580,6 +580,85 @@ JIT_STENCIL(CALL__next1) {
   MATH_END
 }
 
+/* is the short string 'k' no key of 'mt'? */
+static inline __attribute__((always_inline))
+int intr_lacks (const Table *mt, const TString *k) {
+  const Node *n = MAINPOS(mt, k->hash);
+  while (!keyisshrstr(n) || keystrval(n) != k) {
+    if (jit_likely(gnext(n) == 0)) return 1;
+    n += gnext(n);
+  }
+  return 0;
+}
+
+/* the end of those that take only some values: a region then does without, but
+   for a step of the collector tier 1 does the call this time */
+#if defined(JIT_T2MODE)
+#define MATH_ENDX	}  \
+  goto slow;  \
+ slow:  \
+  if (JIT_GCDUE(G(L))) JIT_GOTO(X0);  \
+  JIT_GOTO(X1);  \
+ done:  \
+  L->top.p = ra + 1;  \
+  JIT_NEXT();
+#else
+#define MATH_ENDX	MATH_END
+#endif
+
+/* tostring(x) of a string, a boolean, nil or a number, if its type has no
+   "__tostring" (the metatable of strings is there, as that of booleans is not).
+   The library looks for that name, or pushes the result: a GC point */
+JIT_STENCIL(CALL__tostr) {
+  MATH_BEGIN("tostring")
+    TString *r;
+    if (!JIT_GCDUE(G(L)) || JIT_MUTATED("t1.im.tostring.gc")) {
+      const Table *mt = G(L)->mt[ttype(x)];
+      if (jit_likely(ttisstring(x))) {
+        if (jit_likely(mt != NULL && (intr_lacks(mt, luaJ_name(L, NM_TOSTRING)) ||
+                                      JIT_MUTATED("t1.im.tostring.smeta")))) {
+          r = tsvalue(x);
+          PUSHED(setnilvalue(s2v(top + 1)))  /* (what the search leaves) */
+         got:
+          PUSHED(setsvalue(L, s2v(top), r))
+          setsvalue(L, f, r);
+          goto done;
+        }
+      }
+      else if (mt == NULL || JIT_MUTATED("t1.im.tostring.meta")) {
+        if (ttype(x) <= LUA_TBOOLEAN) {
+          r = luaJ_name(L, ttisnil(x) ? LUA_TNIL : ttistrue(x) ? NM_TRUE : NM_FALSE);
+          goto got;
+        }
+        if (ttisnumber(x) || JIT_MUTATED("t1.im.tostring.num")) {
+          T2_KEEP(r = luaJ_h_numstr(L, x))
+          if (jit_likely(r != NULL)) goto got;
+        }
+      }
+    }
+  MATH_ENDX
+}
+
+/* string.char(x) */
+#if !defined(JIT_T2MODE)
+#define jit_bytestr(g,b)	NULL
+#endif
+JIT_STENCIL(CALL__char) {
+  MATH_BEGIN("char")
+    if (jit_likely(ttisinteger(x) || JIT_MUTATED("t1.im.char.int")) &&
+        jit_likely(l_castS2U(ivalue(x)) <= UCHAR_MAX || JIT_MUTATED("t1.im.char.range"))) {
+      TString *r = jit_bytestr(G(L), cast_uchar(ivalue(x)));
+      if (jit_unlikely(r == NULL)) T2_KEEP(r = luaJ_h_char(L, ivalue(x)))
+      if (jit_likely(r != NULL)) {
+        PUSHED(setsvalue(L, s2v(top), r);
+               setpvalue(s2v(top + 1), (void *)L))  /* (the library's buffer) */
+        setsvalue(L, f, r);
+        goto done;
+      }
+    }
+  MATH_ENDX
+}
+
 /* getmetatable(x), if the metatable has no "__metatable".
    The library looks for that string: a GC point */
 JIT_STENCIL(CALL__getmt) {
@@ -588,18 +667,12 @@ JIT_STENCIL(CALL__getmt) {
                       ttisfulluserdata(x) ? uvalue(x)->metatable :
                       G(L)->mt[ttype(x)];
     if (mt == NULL) MATH_RETNIL()
-    if (!JIT_GCDUE(G(L)) || JIT_MUTATED("t1.im.getmetatable.gc")) {
-      const TString *k = luaJ_name(L, NM_META);
-      const Node *n = MAINPOS(mt, k->hash);
-      while (!keyisshrstr(n) || keystrval(n) != k ||
-             JIT_MUTATED("t1.im.getmetatable.field")) {
-        if (jit_likely(gnext(n) == 0)) {
-          PUSHED(sethvalue(L, s2v(top + 1), mt); setnilvalue(s2v(top + 2));
-                 sethvalue(L, s2v(top), mt))  /* (what the search leaves) */
-          sethvalue(L, f, mt); goto done;
-        }
-        n += gnext(n);
-      }
+    if ((!JIT_GCDUE(G(L)) || JIT_MUTATED("t1.im.getmetatable.gc")) &&
+        jit_likely(intr_lacks(mt, luaJ_name(L, NM_META)) ||
+                   JIT_MUTATED("t1.im.getmetatable.field"))) {
+      PUSHED(sethvalue(L, s2v(top + 1), mt); setnilvalue(s2v(top + 2));
+             sethvalue(L, s2v(top), mt))  /* (what the search leaves) */
+      sethvalue(L, f, mt); goto done;
     }
   MATH_END
 }
