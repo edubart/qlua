@@ -468,6 +468,7 @@ static VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int ver, int
     int pre = V->lp[l].pre;
     if (!vdom(V, VI(a)->block, pre) || !vdom(V, VI(b)->block, pre) ||
         !vdom(V, VI(c)->block, pre) || !vdom(V, V->floor, pre) ||
+        (op == VO_LEN && blk != V->lp[l].first) ||  /* (it writes the table's hint) */
         (mem >= 0 && (V->lp[l].kill >> mem & 1))) break;
     blk = pre;
   }
@@ -611,7 +612,8 @@ static int vinduct (VC *V, VR x, VR *inv, int *sub) {
 static int vitemchk (VC *V, VR t, VR arr, VR b, lua_Integer k, int ty) {
   VR inv;
   int sub, l = b ? vinduct(V, b, &inv, &sub) : 0, f;
-  if (l && vdom(V, VI(t)->block, V->lp[l].pre)) {  /* all of the loop at once */
+  if (l && V->lp[l].step != -0x8000 &&  /* (negated, it is no short) */
+      vdom(V, VI(t)->block, V->lp[l].pre)) {  /* all of the loop at once */
     VLoop *L = &V->lp[l];
     int cur = V->cur;
     VState st = V->st;
@@ -621,7 +623,7 @@ static int vitemchk (VC *V, VR t, VR arr, VR b, lua_Integer k, int ty) {
     from = inv == 0 ? L->init : viarith(V, sub > 0 ? VO_ADD : VO_SUB, inv, L->init);
     from = vbase(V, vaddk(V, from, k), &kf);
     if (kf > 128 || kf < -127) { from = vaddk(V, from, kf); kf = 0; }
-    vemit(V, VO_ALL, ty, t, from, L->count, (int)kf, sub * L->step, -1);
+    vemit(V, VO_ALL, ty, t, from, L->count, (int)kf, (VR)(sub * L->step), -1);
     V->cur = cur; V->st = st;
     return V->at;
   }
@@ -961,6 +963,10 @@ static int vclose (VC *V, int pc) {
       VR v = V->st.s[s];
       if (v < V->n && VI(v)->ty == TY_INT && vbase(V, v, &k) == L->iv)
         V->st.s[s] = PURE(VO_LAST, TY_INT, L->iv, vkint(V, intop(-, k, L->step)), 0);
+    }
+    if (L->kill) {  /* (what was stored may be the index, too) */
+      VR mk = vmarker(V);
+      for (s = 0; s < 64; s++) if (L->kill >> s & 1) V->st.v[s] = mk;
     }
   }
   else {
@@ -1383,7 +1389,8 @@ static int vneeds (VC *V) {
   for (r = 1; r < V->n; r++) {
     const VIns *i = VI(r);
     if (VISCHK(i->op) && i->d) MARKSNAP(i->d);
-    if (VISCHK(i->op) || i->op == VO_STORE || i->op == VO_CMP || i->op == VO_LOOP)
+    if (VISCHK(i->op) || i->op == VO_SLOT || i->op == VO_STORE || i->op == VO_CMP ||
+        i->op == VO_LOOP)  /* (a slot: an operation without a use can fail, too) */
       vmark(V, stack, r, 2);
   }
   for (b = 0; b < V->nb; b++) {
@@ -1940,8 +1947,14 @@ static int vcode (VC *V) {
   for (k = 1; k <= V->nl; k++) {
     const VLoop *L = &V->lp[k];
     R->stubs[V->nb + k].item = R->nitems;
-    if (L->a >= 0 && L->last && !vearly(V, L->last, L->first) &&
-        (!vmoves(V, L->last, L->first) || !jump(R, ref(K_STUB, L->first)))) return 0;
+    if (L->a >= 0 && L->last && !vearly(V, L->last, L->first)) {
+      int k1 = 0;
+      VR r;
+      for (r = V->bl[L->first].phi; r; r = VI(r)->next)  /* the index of the turn */
+        if (V->need[r] >= 2 && VI(r)->b == L->iv) k1 = L->step;  /* before is moved */
+      if ((k1 && !vstep(V, L->iv, -k1)) || !vmoves(V, L->last, L->first) ||
+          (k1 && !vstep(V, L->iv, k1)) || !jump(R, ref(K_STUB, L->first))) return 0;
+    }
   }
   for (k = 0; k < all; k++) {  /* jumps to jumps */
     Stub *s = &R->stubs[k];
