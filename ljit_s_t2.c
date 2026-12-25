@@ -611,14 +611,15 @@ T2_STENCIL(name##_##k) {  \
 /* t2_fcallm_<k>: the same for '%'.  Let r = a - q*b, exactly, with an integer q.
    If 0 <= r < b, q is floor(a / b) also where a / b was rounded; if a < 0, r is
    rounded once, as in 'luai_nummod'.  (The function returns -0 for a multiple
-   of b when a is negative or -0.) */
+   of b when a is negative or -0.)  And 0 or -0 % b is that zero, if b > 0. */
 #if defined(__FP_FAST_FMA)  /* (and 'floor' is an instruction) */
 #define T2_FMOD(a,b)  \
   lua_Number r_ = __builtin_fma(-__builtin_floor((a) / (b)), b, a);  \
   if (((r_ < (b) || JIT_MUTATED("t2.fmod.below")) &&  \
        ((a) > 0 || JIT_MUTATED("t2.fmod.zero") ? r_ >= 0 : r_ > 0)) ||  \
       JIT_MUTATED("t2.fmod.up")) {  \
-    a = r_; T2_NEXT(); }
+    a = r_; T2_NEXT(); }  \
+  if ((a) == 0 && ((b) > 0 || JIT_MUTATED("t2.fmod.null"))) T2_NEXT();
 #else
 #define T2_FMOD(a,b)	/* empty */
 #endif
