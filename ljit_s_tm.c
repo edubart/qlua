@@ -1232,6 +1232,22 @@ JIT_STENCIL(vitem_##n##_##t) {  \
 #define VITEMS(t)	T2_ID(VITEM,t)
 EACHR(VITEMS)
 
+/* an integer that is the same as a float; a float that could be an integer, and
+   exact as the result of two of them; slot RA has a float: as an integer if In */
+#define VFITI(n)  \
+JIT_STENCIL(vfiti_##n) {  \
+  T2_X0IF(l_castS2U(I(n)) + (1ull << 53) > (1ull << 54), "t2.val.fiti")  \
+  JIT_NEXT(); }  \
+JIT_STENCIL(vint_##n) {  \
+  if (I(n)) setivalue(JIT_vRA, (lua_Integer)fltvalue(JIT_vRA));  \
+  JIT_NEXT(); }
+#define VFITF(n)  \
+JIT_STENCIL(vfitf_##n) {  \
+  T2_X0IF(l_mathop(fabs)(F(n)) >= 0x1p53, "t2.val.fitf")  \
+  JIT_NEXT(); }
+EACHI(VFITI)
+EACHF(VFITF) VFITF(7)
+
 /* Id = where the running closure has upvalue UVB; the length of a table */
 #define VMISC(t,d)  \
 JIT_STENCIL(vlen_##d##_##t) {  \

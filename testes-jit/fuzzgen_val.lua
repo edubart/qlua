@@ -2,7 +2,7 @@
 -- calls (ljit_r_val.h), nested, with breaks, returns, sums that change their
 -- type, many live values, and now and then an item or field of another type;
 -- booleans, strings, functions and nil that are moved, compared and tested.
--- Half of them call library functions, too
+-- Half of them call library functions, too; some have integers in variables of floats
 local seed, R, pick, w, finish, chance, percent = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 w [[
 local function show (v, d)
@@ -114,8 +114,12 @@ local function gen (f)
       "o.on", "o.off", "UB", "o.none == nil", "o.z", S(), "US == S[" .. key() .. "]", "UN", F(), "A",
       I() .. " == nil", "UG == show"} or cond()
   end
+  local either = percent(40)       -- integers in variables of floats
   local block
   local function stat ()
+    if either and chance(7) then
+      w(F() .. " = " .. pick{"0", "0", "1", "-2", I(), iexp()})
+    end
     if others and percent(35) then
       lines = lines + 1
       local k = R(9)

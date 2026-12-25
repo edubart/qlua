@@ -61,7 +61,9 @@ static const VLib vlib[] = {
 };
 #define NVLIB	((int)(sizeof(vlib) / sizeof(vlib[0])))
 
-static int vletter (int ty) { return ty == TY_INT ? 'i' : ty == TY_FLT ? 'f' : '?'; }
+static int vletter (int ty) {
+  return ty == TY_INT ? 'i' : ty == TY_FLT ? 'f' : ty == TY_MIX ? 'm' : '?';
+}
 
 /* does row 'k' take these arguments? */
 static int vfits (const VC *V, int k, const VR *arg, int n) {
@@ -111,9 +113,12 @@ static int vcall (VC *V, int pc) {
   if (n < 1 || n > 8 || c > 2) return fail(R, "v:arguments");
   for (j = 0; j < n; j++) arg[j] = RD(a + 1 + j);
   if (R->why) return 0;
-  for (k = VL_NAMED; k < NVLIB; k++)
-    if (vfits(V, k, arg, n) && (uint64_t)KINT(fn) ==
-        ADDR(luaJ_libfn(vlib[k].lib, vlib[k].name))) break;
+  for (j = 0, k = NVLIB; j < 2 && k == NVLIB; j++) {
+    if (j) for (k = 0; k < n; k++) arg[k] = vonlyflt(V, arg[k]);
+    for (k = VL_NAMED; k < NVLIB; k++)
+      if (vfits(V, k, arg, n) && (uint64_t)KINT(fn) ==
+          ADDR(luaJ_libfn(vlib[k].lib, vlib[k].name))) break;
+  }
   if (k == NVLIB) return fail(R, "v:library function");
   /* its real call would find a CallInfo and stack slots */
   PURE(VO_ROOM, 0, 0, 0, V->calltop);
