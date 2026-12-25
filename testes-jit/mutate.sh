@@ -58,9 +58,11 @@ t2.fact.loop the code after a loop is also reached by the edge that skips it, wh
 t2.method.slot only the self-check sees it (case t2_mm_chain with -DLUAJ_T2CHECK)
 t2.upv.store only the self-check sees it (cases tr_upval_join, tr_setupval_spill with -DLUAJ_T2CHECK)
 t2.op.size only keeps a read inside the hash part: the check of the key behind it fails as well
-t2.class.size the same for the class of a method
 t2.items.step a loop whose step is not 1 is not taken before the check (shortloop)
 t2.virt.keptcopy kept values live above the frame now, not among a virtual table's fields
+t1.append.sthere no template comes to the insertion with a name that has a value
+t2.lib.first only recover.sh sees it, with a hardware counter of instructions, which the cloud lacks
+t2.lib.newer the same
 t1.lib.str.memory needs a refused allocation, which only the ltests build has (case t2_lib_nomem)
 t2.type.use no code of Lua's compiler reads the result again
 t2.virt.again the counts of fields differ then, and the analysis gives the table up
