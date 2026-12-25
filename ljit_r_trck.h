@@ -251,14 +251,6 @@ static Val ckoff (Val x, uint32_t ko) {
   return ko == 127 ? x : arithval('+', x, vint((lua_Integer)ko - 127));
 }
 
-/* the pseudo-slot for upvalue 'b' of the inlined closure ('upslot'), or 0 */
-static int ckupslot (Ck *K, int b) {
-  TR *R = K->R;
-  int s = CT(R, K->pc)->off - 1;
-  if (IN(R, K->n)[s] & ST_COPY) s = SRC(IN(R, K->n)[s]);
-  s = upslot1(R, K->pc, s, b);
-  return s < 0 ? 0 : s;
-}
 
 /* the pseudo-slots of 'carry': the items t[i] and t[i-1], as far as the stores
    of this loop give them */
@@ -399,6 +391,26 @@ static Val ckupvof (Ck *K, const CkSt *S) {
   const Layout *y = ckhas(K, S, f, LY_IS);
   return ckupv(y ? ckclosure(y->key) : f, (uint32_t)GETARG_B(R->code[K->pc]));
 }
+/* the pseudo-slot for upvalue 'b' of the inlined closure ('upslot'), or 0 */
+static int ckupslot (Ck *K, const CkSt *S, int b) {
+  TR *R = K->R;
+  const Ctx *x = CT(R, K->pc);
+  int f = x->off - 1, s = f, q;
+  if (IN(R, K->n)[s] & ST_COPY) s = SRC(IN(R, K->n)[s]);
+  s = upslot1(R, K->pc, s, b);
+  if (s < 0) return 0;
+  q = s - ARRS(R);
+  ck(R->upvof[q] == b, "another upvalue", b);
+  if (IN(R, K->n)[s] != 0 &&  /* (nothing is known there) */
+      S->L[0][f] != S->L[0][R->arrof[q]] &&
+      ((R->arrof[q] < R->nr && x->at == x->callpc) ||  /* (an upvalue may get a */
+       x->src - 1 != R->arrof[q])) {  /* number, a TAILCALL moves arguments there) */
+    const Layout *y = ckhas(K, S, S->L[0][f], LY_IS),
+                 *z = ckhas(K, S, S->L[0][R->arrof[q]], LY_IS);
+    ck(y && z && y->key == z->key, "upvalue of another closure", b);
+  }
+  return s;
+}
 /* a pseudo-slot ('ckupslot') and a kept slot may both have the number that this
    GETUPVAL loads: one name for it */
 static void cksameup (Ck *K, CkSt *S) {
@@ -407,7 +419,7 @@ static void cksameup (Ck *K, CkSt *S) {
   Val v, x;
   if (GET_OPCODE(R->code[K->pc]) != OP_GETUPVAL || !R->ctxof[K->pc] || !R->nkept ||
       isself(R, K->pc, IN(R, K->n), R->nodes[K->n].facts) ||
-      (s = ckupslot(K, GETARG_B(R->code[K->pc]))) == 0) return;
+      (s = ckupslot(K, S, GETARG_B(R->code[K->pc]))) == 0) return;
   v = S->L[0][s]; x = ckupvof(K, S);
   if (v == x) return;
   for (i = 0, n = S->nf; i < n; i++)  /* (types and layouts) */
@@ -464,7 +476,7 @@ static uintptr_t cknomt (TR *R) {
 }
 
 /* what the instruction does to the Lua state ('j': when it jumps) */
-static void ckstep (Ck *K, const Val *B, Val *A, int j) {
+static void ckstep (Ck *K, const CkSt *S, const Val *B, Val *A, int j) {
   static const char ar[] = "+-*%p/i&|^<>";  /* OP_ADD ... */
   TR *R = K->R;
   Instruction i = R->code[K->pc];
@@ -535,11 +547,11 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
       break;
     case OP_GETUPVAL:
       if (isself(R, K->pc, IN(R, K->n), R->nodes[K->n].facts)) A[a] = B[R->nr + b];
-      else if ((s = ckupslot(K, b)) != 0) A[a] = B[s];
+      else if ((s = ckupslot(K, S, b)) != 0) A[a] = B[s];
       break;
     case OP_SETUPVAL:  /* (two upvalues may be one variable) */
       for (s = R->nr; s < ROOM(R); s++) SET(s, vnew(K->pc, s));
-      if ((s = up ? R->nr + b : ckupslot(K, b)) != 0) SET(s, B[a]);
+      if ((s = up ? R->nr + b : ckupslot(K, S, b)) != 0) SET(s, B[a]);
       break;
     case OP_SELF: SET(a + 1, B[b]); break;
     case OP_UNM: A[a] = VNEG(B[b]); break;
@@ -588,12 +600,12 @@ static void ckstep (Ck *K, const Val *B, Val *A, int j) {
 
 /* the slot with the table of an access by a string key; with an upvalue of an
    inlined closure its pseudo-slot ('uptslot') */
-static int cktabof (Ck *K) {
+static int cktabof (Ck *K, const CkSt *S) {
   TR *R = K->R;
   Instruction i = R->code[K->pc];
   int k, set = GET_OPCODE(i) == OP_SETTABUP;
   if (!(set || GET_OPCODE(i) == OP_GETTABUP) || !R->ctxof[K->pc]) return fieldtab(R, i);
-  k = ckupslot(K, set ? GETARG_A(i) : GETARG_B(i));
+  k = ckupslot(K, S, set ? GETARG_A(i) : GETARG_B(i));
   ck(k != 0, "no such upvalue", 0);
   return k;
 }
@@ -1215,7 +1227,7 @@ static void cktab (Ck *K, CkSt *S, CkSt *J, const Item *t, const char *nm) {
   int op = GET_OPCODE(i);
   int look = strncmp(nm + 1, "look", 4) == 0;
   int get = look || strstr(nm, "get") != NULL;
-  int tab = (SETSFIELD(i) || op == OP_GETTABUP) ? cktabof(K) : get ? b : a;
+  int tab = (SETSFIELD(i) || op == OP_GETTABUP) ? cktabof(K, S) : get ? b : a;
   int key = get ? c : b, ip = (op == OP_TFORCALL);
   const Val *Bk = B;
   Val next[256];
@@ -2065,7 +2077,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     if (nm[5] == 'm') S->mem[ra] = S->L[1][a];
     else if (nm[5] == 't') {
       ck(t->uvb == UPVOFF(SETSFIELD(i) ? a : b), "another upvalue", b);
-      RES(l, p, op == OP_GETUPVAL ? S->L[1][a] : B[cktabof(K)]);
+      RES(l, p, op == OP_GETUPVAL ? S->L[1][a] : B[cktabof(K, S)]);
     }
     else if (l) RES(l, p, S->L[1][a]);
   }
@@ -2079,7 +2091,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     if (nm[4] == 'l') {  /* and loads the field */
       ck(op != OP_GETTABLE || knownfn(S, B[GETARG_C(i)], LAYOF(t->pc0, LY_IS)),
          "key not known", b);
-      ck(x == B[cktabof(K)], "table", b);
+      ck(x == B[cktabof(K, S)], "table", b);
       l = ckty(nm[6]);
       RES(l, q, S->L[1][a]);
     }
@@ -2254,7 +2266,7 @@ static void ckregion (TR *R) {
                                 types: no way leads here ('know') */
       cksameup(K, &S);
       for (s = 0; s < 2; s++) {
-        ckstep(K, S.L[0], S.L[s + 1], s); ckhome(K, S.L[s + 1]); ckkept(K, &S, S.L[0], S.L[s + 1], 0);
+        ckstep(K, &S, S.L[0], S.L[s + 1], s); ckhome(K, S.L[s + 1]); ckkept(K, &S, S.L[0], S.L[s + 1], 0);
       }
     }
     ckwalk(K, &S, K->it);
