@@ -161,6 +161,7 @@ typedef int State;
 #define FB_DIV		16	/* the divisor at pc is not always the same */
 #define FB_OWN		17	/* a check of the value compiler: 'learnown' */
 #define OWN_AGAIN	16	/* (in 'here') */
+#define MAXINHERIT	16
 #define OWN_SLOT	((uint64_t)1 << 63)	/* (in the key) of a slot; 'nc': its tag then,
 				   and 0x100 */
 #define OWN_TMP		((uint64_t)1 << 62)	/* the value is in the slot of bit 48 on */
@@ -2213,20 +2214,46 @@ static int learn (lua_State *L, TRVer *v, const TRGuard *g, int ty) {
   return 1;
 }
 
+/* the first version 'v' of region 'r' begins with what checks of the value compiler
+   have taught other regions of the function about its items: 'n' facts, at most */
+static void inherit (TRVer *v, const JitT2Ref *r, int n) {
+  const JitT2Proto *o = r->owner;
+  const Instruction *code = o->p->code;
+  const TRFb *f, *e;
+  TRFb *q;
+  int i;
+  for (i = 0; i < o->n; i++) {
+    if (o->r[i].ver == NULL) continue;
+    for (f = o->r[i].ver->fb, e = f + o->r[i].ver->nfb; f < e; f++) {
+      const Instruction *at = (const Instruction *)f->key;
+      if (f->ty != FB_OWN || at < code + r->head || at > code + r->end) continue;
+      if (GET_OPCODE(*at) != OP_GETTABLE && GET_OPCODE(*at) != OP_GETI &&
+          GET_OPCODE(*at) != OP_SETTABLE && GET_OPCODE(*at) != OP_SETI) continue;
+      for (q = v->fb; q < v->fb + v->nfb && q->key != f->key; q++) ;
+      if (q == v->fb + v->nfb) {
+        if (v->nfb == n) return;
+        *q = *f; v->nfb++;
+      }
+      else q->here |= f->here;
+    }
+  }
+}
+
 /* a version of region 'r' to be: with the facts of the one the guard 'g'
    is in, and what 'g' saw ('ty').  Only the place that failed gets less
    typed: one type, then any number; or any value, if it saw what it expected
    (an item that is not in the array part).  So it fails a few times at most.
    (When that is any number, others that saw both types are any number, too.)
    NULL: nothing new */
-static TRVer *newver (lua_State *L, const TRGuard *g, int ty) {
-  int n = g ? g->v->nfb : 0, m = n + 1;
+static TRVer *newver (lua_State *L, const JitT2Ref *r, const TRGuard *g, int ty) {
+  int n = g ? g->v->nfb : 0, m = g ? n + 1 : MAXINHERIT;
   const TRGuard *h;
   TRVer *v;
   TRFb *f;
   for (h = g ? g->v->guards : NULL; h != NULL; h = h->next) m += h->num;
   v = (TRVer *)calloc(1, sizeof(TRVer) + (size_t)m * sizeof(TRFb));
-  if (v == NULL || g == NULL) return v;
+  if (v == NULL) return v;
+  if (g == NULL) { inherit(v, r, m); return v; }
   memcpy(v->fb, g->v->fb, (size_t)n * sizeof(TRFb));
   v->nfb = n; v->noidea = g->v->noidea;
   if (ty == FB_OWN) { learnown(L, v, g); return v; }
@@ -2380,7 +2407,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   size_t ns;
   State *save;
   memset(R, 0, sizeof(*R));
-  if ((R->v = newver(L, g, ty)) == NULL) return NULL;
+  if ((R->v = newver(L, r, g, ty)) == NULL) return NULL;
   R->L = L; R->p = p; R->r = r;
   kept = &luaJ_t2_stats(G(L)->jit)->mem;
   if ((R->mem = (TRChunk *)*kept) != NULL) {
