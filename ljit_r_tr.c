@@ -4389,8 +4389,8 @@ static int indexsum (TR *R, int pc, int x, int y, int sub) {
 static int loadsup (TR *R, int h, int s) {
   int pc, n = 0;
   for (pc = h; s >= R->nr && pc < R->vn; pc++)
-    n += inr(R, pc) && R->loop[pc] == h && !R->ctxof[pc] && R->nr + GETARG_B(R->code[pc])
-         == s && GET_OPCODE(R->code[pc]) == OP_GETUPVAL;
+    n += inr(R, pc) && R->loop[pc] == h && !R->ctxof[pc] &&
+         GET_OPCODE(R->code[pc]) == OP_GETUPVAL && R->nr + GETARG_B(R->code[pc]) == s;
   return n;
 }
 
