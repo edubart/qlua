@@ -1939,9 +1939,16 @@ static int vcode (VC *V) {
   }
   for (k = 1; k <= V->nl; k++) {
     const VLoop *L = &V->lp[k];
+    const VIns *i;
+    int back = 0;
+    VR r;
     R->stubs[V->nb + k].item = R->nitems;
-    if (L->a >= 0 && L->last && !vearly(V, L->last, L->first) &&
-        (!vmoves(V, L->last, L->first) || !jump(R, ref(K_STUB, L->first)))) return 0;
+    if (L->a < 0 || !L->last || vearly(V, L->last, L->first)) continue;
+    i = VI(V->bl[L->last].last);  /* (it has stepped the index) */
+    for (r = V->bl[L->first].phi; r; r = VI(r)->next)
+      if (V->need[r] >= 2 && VI(r)->b == i->b && !luaJ_mutated("t2.val.index")) back = i->k;
+    if ((back && !vstep(V, i->b, -back)) || !vmoves(V, L->last, L->first) ||
+        (back && !vstep(V, i->b, back)) || !jump(R, ref(K_STUB, L->first))) return 0;
   }
   for (k = 0; k < all; k++) {  /* jumps to jumps */
     Stub *s = &R->stubs[k];
