@@ -408,7 +408,10 @@ T2_STENCIL(st##t##_##d) {  \
   v_->value_.fld = R(d); settt_(v_, tag); T2_NEXT(); }
 #define SLOTF_D(x,d)	SLOT_D(f, F, d, n, LUA_VNUMFLT)
 #define SLOTI_D(x,d)  \
-  SLOT_D(i, I, d, i, LUA_VNUMINT) SLOT_D(t, I, d, i, ctb(LUA_VTABLE))
+  SLOT_D(i, I, d, i, LUA_VNUMINT) SLOT_D(t, I, d, i, ctb(LUA_VTABLE))  \
+  SLOT_D(l, I, d, i, ctb(LUA_VLCL))  \
+/* a boolean, 0 or 1 */  \
+T2_STENCIL(stb_##d) { settt_(JIT_vRA, (lu_byte)(LUA_VFALSE | I(d) << 4)); T2_NEXT(); }
 T2_FD(SLOTF_D, x) SLOTF_D(x, 7)
 T2_ID(SLOTI_D, x)
 T2_STENCIL(smi_5) { JIT_vRA->value_.i = I(5); T2_NEXT(); }
@@ -691,6 +694,8 @@ T2_STENCIL(tr_setfn) {
   T2_NEXT(); }
 /* R[A] := the number with the bits PC0 */
 T2_STENCIL(tr_seti) { setivalue(JIT_vRA, l_castU2S(JIT_U64(PC0))); T2_NEXT(); }
+/* a value that is no more than its tag, A */
+T2_STENCIL(tr_settag) { settt_(JIT_vRA, (lu_byte)JIT_U32(A)); T2_NEXT(); }
 T2_STENCIL(tr_setf) {
   settt_(JIT_vRA, LUA_VNUMFLT); val_(JIT_vRA).i = l_castU2S(JIT_U64(PC0));
   T2_NEXT(); }

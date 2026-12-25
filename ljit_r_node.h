@@ -128,7 +128,7 @@ static Ref newexit (TR *R, int kind, int tpc, int gpc, int slot, int fb) {
   return ref(K_EXIT, R->nexits++);
 }
 
-#define TYC(ty)		("?ift"[ty])  /* in names of stencils */
+#define TYC(ty)		("?ift?l?b"[ty])  /* in names of stencils */
 
 /* item 'it' leaves through X0 to 'x' */
 static int exititem (TR *R, int it, Ref x) {

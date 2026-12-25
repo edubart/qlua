@@ -1156,8 +1156,18 @@ JIT_STENCIL(vlen_##d##_##t) {  \
 #define VUPV(d)  \
 JIT_STENCIL(vupv_##d) {  \
   I(d) = (lua_Integer)(uintptr_t)JIT_UPVAL()->v.p; JIT_NEXT(); }  \
-T2_IR(VMISC,d)
+T2_ID(VMISC,d)
 EACHI(VUPV)
+/* the address in register t is (is not) that of slot RB (of a slot below RB) */
+#define VUPS(t)  \
+JIT_STENCIL(vups_##t) {  \
+  T2_X0IF((char *)(uintptr_t)I(t) != (char *)JIT_vRB, "t2.val.ups")  \
+  JIT_NEXT(); }  \
+JIT_STENCIL(vnups_##t) {  \
+  T2_X0IF((size_t)((char *)(uintptr_t)I(t) - (char *)base) < JIT_U32(RB),  \
+          "t2.val.nups")  \
+  JIT_NEXT(); }
+EACHI(VUPS)
 /* the end of a turn: count in c, index in i, the step SC */
 #define VLOOP(c,i)  \
 JIT_STENCIL(vloop_##c##_##i) {  \

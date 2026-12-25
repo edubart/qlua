@@ -1,0 +1,154 @@
+/*
+** $Id: ljit_r_vcall.h $
+** Copy-and-patch JIT, tier 2: calls in the value compiler (included by
+** ljit_r_val.h)
+** See Copyright Notice in lua.h
+**
+** A call of a Lua function that is known is inlined: 'vbuild' goes on in its code,
+** in a frame ('VFrame') whose slots lie in that of the caller, as they do when it is
+** called.  So arguments are where they are needed, and a return only gives names to
+** its values and goes on after the call, where the ways meet.  An exit inside of it
+** makes the frames ('vpush').  That the function is the expected one is a check like
+** others: before a loop, if it is the same in all turns.
+*/
+
+#define VMAXDEPTH	4	/* (tr_room_4) */
+
+/* does the function of the frame begin at 'pc' with a test of a constant, or return
+   one to a test?  Then ways to it need not meet there */
+static int vknown (const VC *V, int pc) {
+  const VFrame *F = VF, *P = &V->fr[F->parent];
+  Instruction i = F->code[pc], c = P->code[F->callpc], t = P->code[F->callpc + 1];
+  VR r;
+  if (GET_OPCODE(i) != OP_RETURN1 || GETARG_C(c) != 2 || GET_OPCODE(t) != OP_TEST ||
+      GETARG_A(t) != GETARG_A(c)) return 0;
+  r = V->st.s[F->off + GETARG_A(i)];
+  return r < VDEAD && !(r & VLAZY) && r != 0 && ISK(r) && vtruth(V, r) >= 0;
+}
+
+/* where a way to 'pc' really goes: over tests whose result is known */
+static int vthread (VC *V, int pc) {
+  const VFrame *F = VF;
+  while (pc >= F->sc->h && pc < F->sc->e && GET_OPCODE(F->code[pc]) == OP_TEST &&
+         F->sc->lend[pc - F->sc->h] == 0) {
+    Instruction i = F->code[pc];
+    VR r = V->st.s[F->off + GETARG_A(i)];
+    int to = pc + 2;
+    if (r == 0 || (r & VLAZY) || !ISK(r)) break;
+    if (vtruth(V, r) == GETARG_k(i)) to += GETARG_sJ(F->code[pc + 1]);
+    if (to <= pc) break;
+    pc = to;
+  }
+  return pc;
+}
+
+/* a frame for the function 'fn' (one seen: 'cl') with its R[0] in slot 'off' */
+static int vframe (VC *V, VR fn, const LClosure *cl, int off) {
+  VFrame *F = &V->fr[V->nfr];
+  const Proto *p = cl->p;
+  int k, top = off + p->maxstacksize;
+  if (V->nfr >= VMAXFR || top > VSLOTS - 4) return fail(V->R, "v:frames");
+  if (luaJ_t2_depsof(V->R->L, cl->p) == NULL)  /* (compiles it) */
+    return fail(V->R, "v:callee");
+  if ((F->sc = vscan(V, p, 0, p->sizecode - 1)) == NULL ||
+      (F->peel = (unsigned char *)tmem(V->R, (size_t)p->sizecode)) == NULL) return 0;
+  F->code = p->code; F->off = off; F->fn = fn; F->cl = cl;
+  for (k = V->top; k < top; k++) V->st.s[k] = VDEAD;
+  if (top > V->top) V->top = top;
+  V->nfr++;
+  return 1;
+}
+
+/* the call at 'pc'; the walk goes on in the function */
+static int vcall (VC *V, int pc) {
+  TR *R = V->R;
+  VFrame *F = VF, *N = &V->fr[V->nfr];
+  Instruction i = F->code[pc];
+  int a = GETARG_A(i), b = GETARG_B(i), tail = (GET_OPCODE(i) == OP_TAILCALL);
+  int k, f, off = F->off + a + 1;
+  const LClosure *cl;
+  VR fn = RD(a), args[256];
+  if (R->why) return 0;
+  if (VI(fn)->ty != TY_FUN || (cl = (const LClosure *)V->ex[fn]) == NULL)
+    return fail(R, "v:function");
+  if (b == 0 || (!tail && GETARG_C(i) == 0) || (tail && (V->f == 0 || GETARG_k(i))))
+    return fail(R, "v:open call");
+  if (isvararg(cl->p) || F->depth + !tail > VMAXDEPTH) return fail(R, "v:callee");
+  for (f = V->f; f >= 0; f = V->fr[f].parent)
+    if (V->fr[f].sc->p == cl->p) return fail(R, "v:recursion");
+  vemit(V, VO_IS, TY_INT, PURE(VO_PTR, TY_TAB, fn, 0, (int)offsetof(LClosure, p)),
+        vkint(V, (lua_Integer)(uintptr_t)cl->p), 0, 0, 0, -1);
+  if (tail) {  /* in the place of this function */
+    for (k = 0; k < b - 1; k++) args[k] = RD(a + 1 + k);
+    off = F->off;
+  }
+  if (R->why || !vframe(V, fn, cl, off)) return 0;
+  if (tail) {
+    for (k = 0; k < b - 1; k++) V->st.s[off + k] = args[k];
+    N->parent = F->parent; N->callpc = F->callpc; N->depth = F->depth;
+  }
+  else { N->parent = V->f; N->callpc = pc; N->depth = F->depth + 1; }
+  N->tail = tail | F->tail;
+  N->back = V->f; N->backpc = pc;
+  if (N->depth > V->depth) V->depth = N->depth;
+  k = F->off + a + b + cl->p->maxstacksize;  /* (what a call asks for) */
+  if (k > V->room) V->room = k;
+  for (k = b - 1; k < cl->p->numparams; k++) V->st.s[off + k] = vkbits(V, TY_NIL, 0);
+  for (k = cl->p->numparams; off + k < V->top; k++) V->st.s[off + k] = VDEAD;
+  V->f = V->nfr - 1;
+  return R->why == NULL;
+}
+
+/* the return at 'pc' of an inlined function */
+static int vreturn (VC *V, int pc) {
+  const VFrame *F = VF;
+  Instruction i = F->code[pc];
+  OpCode op = GET_OPCODE(i);
+  int n = (op == OP_RETURN0) ? 0 : (op == OP_RETURN1) ? 1 : GETARG_B(i) - 1;
+  int k, f = V->f, to = F->off - 1;
+  int want = GETARG_C(V->fr[F->parent].code[F->callpc]) - 1;
+  if (n < 0 || (op == OP_RETURN && GETARG_k(i))) return fail(V->R, "v:return");
+  for (k = 0; k < want; k++)  /* (each goes further down) */
+    V->st.s[to + k] = k < n ? RD(GETARG_A(i) + k) : vkbits(V, TY_NIL, 0);
+  for (k += to; k < V->top; k++) V->st.s[k] = VDEAD;
+  if (V->R->why) return 0;
+  V->f = F->parent;
+  vgoto(V, F->callpc + 1, 0);
+  V->f = f; V->dead = 1;
+  return V->R->why == NULL;
+}
+
+/* (code) the frames of inlined functions up to 'f' */
+static int vpush (VC *V, int f) {
+  const VFrame *F = &V->fr[f], *P;
+  const Proto *p;
+  Item *t;
+  if (f == 0) return 1;
+  P = &V->fr[F->parent]; p = P->sc->p;
+  if (!vpush(V, F->parent) || !(t = item(V->R, JIT_ST_tr_push))) return 0;
+  t->rb = SLOTS(F->off - P->off);
+  t->a = SLOTS(F->sc->p->maxstacksize);
+  t->cs = (uint32_t)GETARG_C(P->code[F->callpc]) | (F->tail ? (uint32_t)CIST_TAIL : 0);
+  t->pc0 = ADDR(p->code + F->callpc + 1);
+  t->pc1 = ADDR(luaJ_postaddr(p, F->callpc));
+  return 1;
+}
+
+/* (code) at the entry: the functions still are there, and there is room for their
+   frames and for values in memory */
+static int vroom (VC *V) {
+  TR *R = V->R;
+  int size = V->top + V->nspill;
+  Ref room;
+  Item *t;
+  if (size < V->room) size = V->room;
+  if (V->depth == 0 && V->nspill == 0) return 1;
+  if (!(t = item(R, V->depth ? stidx("tr_room_%d", V->depth) : JIT_ST_tr_roomn_1)))
+    return 0;
+  t->a = SLOTS(size); t->pc1 = ADDR(&R->r->entry);
+  t->x1 = room = vexitref(V, 1, EX_INTERP);
+  if (room.v < 0) return 0;
+  R->exits[room.v].room = NEEDROOM(size + 1, V->depth);
+  R->r->nlack = T2_LACKS;  /* (at once) */
+  return 1;
+}
