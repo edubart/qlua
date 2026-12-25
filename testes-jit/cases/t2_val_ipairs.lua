@@ -80,6 +80,28 @@ ended(setmetatable({1, 2, 3}, more))      -- more by '__index'
 ended(setmetatable({1, nil, 3}, more))
 ended(setmetatable({1, 2, 3}, {}))
 print(mid(fill(9000, 0)))
+-- items that are no numbers
+local function any (t, k)
+  local n, last = 0, k
+  for i, x in ipairs(t) do
+    if x == k then n = n + i else last = x end
+  end
+  return n, last
+end
+local function truth (t)
+  local n = 0
+  for i, x in ipairs(t) do if x then n = n + i else n = n - 1 end end
+  return n
+end
+local L = ("x"):rep(60)
+for k = 1, 60 do
+  show(any({"a", "b", "a", "c", "a", "a", "b", "a", "b", L, "a"}, "a"))
+  show(tostring(select(2, any({true, false, true, true, k > 40}, true))))
+  show(any({nop, print, nop, print, nop}, nop) + any({print, print, any, print}, any))
+  show(truth{true, false, true, true, false, false, true, k % 2 == 0, true, true})
+end
+print(any({"a", "b", 1, "a"}, "a")); print(any({"a", nil, "a"}, "a"))
+print(truth{true, 1, false}, truth{false}, truth{})
 -- the loop entered at an item that is not in the array part, or not there at all
 local t = fill(8, 0)
 t = {1, 2, 3, 4, table.unpack({5, 6, 7, 8}, 1, 0)}

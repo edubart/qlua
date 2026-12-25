@@ -1075,6 +1075,18 @@ JIT_STENCIL(ogetm_##t) {  \
 EACHI(OGET)
 
 
+/* slot RA: its tag is the constant B (vise: with bit 4); a boolean from its tag; and
+   the tag of what was stored there: B, a string's, a boolean's */
+JIT_STENCIL(vis) { T2_X0IF(!JIT_EQ8(rawtt(JIT_vRA), B), "t2.val.is") JIT_NEXT(); }
+JIT_STENCIL(vise) {
+  T2_X0IF((lu_byte)(rawtt(JIT_vRA) | 0x10) != (lu_byte)JIT_U32(B), "t2.val.ise") JIT_NEXT(); }
+JIT_STENCIL(vbool_5) { I(5) = rawtt(JIT_vRA) >> 4; JIT_NEXT(); }
+JIT_STENCIL(vtagk) { settt_(JIT_vRA, cast_byte(JIT_U32(B))); JIT_NEXT(); }
+JIT_STENCIL(vtags) {
+  settt_(JIT_vRA, ctb(val_(JIT_vRA).gc->tt)); JIT_NEXT(); }
+JIT_STENCIL(vtagb) {
+  settt_(JIT_vRA, cast_byte(LUA_VFALSE | val_(JIT_vRA).i << 4)); JIT_NEXT(); }
+
 /*
 ** {======================================================
 ** The value compiler (ljit_r_val.h): flat memory.  A place is the address in
@@ -1099,7 +1111,17 @@ JIT_STENCIL(vput##ty##_##d##_##nm##_##t) {  \
 JIT_STENCIL(vtag_##nm##_##t) {  \
   T2_X0IF(!JIT_EQ8(*(lu_byte *)(VAT(t) + ofs), B), "t2.val.tag")  \
   JIT_NEXT(); }
+/* the same with bit 4, which one variant has */
+#define VTAGE(nm,ofs,t)  \
+JIT_STENCIL(vtage_##nm##_##t) {  \
+  T2_X0IF((lu_byte)(*(lu_byte *)(VAT(t) + ofs) | 0x10) != (lu_byte)JIT_U32(B), "t2.val.tage")  \
+  JIT_NEXT(); }
+/* a boolean from its tag there */
+#define VGETB(nm,ofs,t)  \
+JIT_STENCIL(vgetb_5_##nm##_##t) {  \
+  I(5) = *(lu_byte *)(VAT(t) + ofs) >> 4; JIT_NEXT(); }
 #define V_NT(t,n)  \
+  VTAGE(n, VOFS(n, 1), t) VGETB(n, VOFS(n, 1), t)  \
   T2_FD(VF_D,n,t) VF_D(n,t,7) T2_ID(VI_D,n,t) VTAG(n, VOFS(n, 1), t)
 /* a table of 2^B nodes; that at offset SC has the short string PC0 as its key */
 #define VKEY(t)  \
@@ -1118,6 +1140,7 @@ JIT_STENCIL(vbnd_##nm##_##t) {  \
   JIT_NEXT(); }
 #define VBND_N(t,n)	VBND(n, JIT_PLUSS32(I(n), SC), t)
 #define V_T(t)  \
+  VTAGE(k, 0, t) VGETB(k, 0, t)  \
   T2_IR(V_NT,t) T2_FD(VFK_D,t) VFK_D(t,7) T2_ID(VIK_D,t) VTAG(k, 0, t)  \
   T2_ID(VBND_N,t) VBND(k, JIT_U32(SC), t)
 EACHI(V_T)
@@ -1158,10 +1181,10 @@ JIT_STENCIL(vall_5_##t##_##c) {  \
 EACHR(VALLS)
 
 /* I5 := how many items of the table in register t, from index I5 + 1 on, have the
-   tag B.  After them 'ipairs' must end: with no item in the array part, nor in the
+   tag B ('e': or its variant without bit 4).  After them 'ipairs' must end: with no item in the array part, nor in the
    hash part, nor by '__index' */
-#define VRUN(t)  \
-JIT_STENCIL(vrun_5_##t) {  \
+#define VRUN_(nm,t,M)  \
+JIT_STENCIL(nm##_5_##t) {  \
   Table *h = PH(t);  \
   lua_Unsigned u = l_castS2U(I(5)), n = h->asize;  \
   lua_Integer c = 0;  \
@@ -1171,11 +1194,11 @@ JIT_STENCIL(vrun_5_##t) {  \
     __asm__("" : "+r"(x));  \
     for (; e - p >= 8; p += 8) {  \
       __builtin_memcpy(&w, p, 8);  \
-      if ((w ^= x) != 0) { p += __builtin_ctzll(w) >> 3; goto end; }  \
+      if ((w = (w | (M)) ^ x) != 0) { p += __builtin_ctzll(w) >> 3; goto end; }  \
     }  \
     if (p < e) {  /* the last 8; before the first tag are the values and the size */  \
       __builtin_memcpy(&w, e - 8, 8);  \
-      w = (w ^ x) >> (8 - (e - p)) * 8;  \
+      w = ((w | (M)) ^ x) >> (8 - (e - p)) * 8;  \
       p = (w != 0) ? p + (__builtin_ctzll(w) >> 3) : e;  \
     }  \
    end:  \
@@ -1192,6 +1215,7 @@ JIT_STENCIL(vrun_5_##t) {  \
           "t2.val.runmeta")  \
   I(5) = c;  \
   JIT_NEXT(); }
+#define VRUN(t)	VRUN_(vrun, t, 0) VRUN_(vrune, t, 0x1010101010101010u)
 EACHR(VRUN)
 
 /* slot RA has the item with the index in register n of the table in register t */
@@ -1202,7 +1226,8 @@ JIT_STENCIL(vitem_##n##_##t) {  \
   lua_Unsigned u = l_castS2U(I(n)) - 1u;  \
   T2_X0IF(u >= h->asize, "t2.val.itembound")  \
   T2_X0IF(*getArrTag(h, u) != rawtt(v) ||  \
-          h->array[(lua_Integer)~u].i != v->value_.i, "t2.val.item")  \
+          (h->array[(lua_Integer)~u].i != v->value_.i && !ttisboolean(v)),  \
+          "t2.val.item")  \
   JIT_NEXT(); }
 #define VITEMS(t)	T2_ID(VITEM,t)
 EACHR(VITEMS)

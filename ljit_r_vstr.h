@@ -84,10 +84,19 @@ static VR vlibval (VC *V, int k, const VR *arg, int n) {
   if (f->how == '=') return x;
   if (f->args[0] == 'n') x = vtoflt(V, x);
   if (f->how == '*') return varith(V, VO_MUL, x, vkflt(V, f->x));
-  if (n == 1) return vemit(V, f->how == '7' ? VO_LIBX : VO_LIB, ty, x, 0, 0, k, 0, -1);
+  if (n == 1) return vemit(V, f->how == '7' ? VO_LIBX : VO_LIB, ty, x, 0, 0, k, -1);
   for (j = 1; j < n; j++)
     x = PURE(VO_LIB, ty, x, f->args[0] == 'n' ? vtoflt(V, arg[j]) : arg[j], k);
   return x;
+}
+
+/* the C function 'r' as the constant that it is now (a check) */
+static VR vkfn (VC *V, VR r) {
+  VR k;
+  if (ISK(r) || VI(r)->ty != TY_CFN) return r;
+  k = vkbits(V, TY_CFN, ADDR(V->ex[r]));
+  PURE(VO_IS, TY_CFN, r, k, 0);
+  return k;
 }
 
 /* the call at 'pc' */
@@ -98,6 +107,7 @@ static int vcall (VC *V, int pc) {
   VR fn = RD(a), arg[8];
   if (R->why) return 0;
   if (VI(fn)->ty != TY_CFN) return fail(R, "v:function");
+  fn = vkfn(V, fn);
   if (n < 1 || n > 8 || c > 2) return fail(R, "v:arguments");
   for (j = 0; j < n; j++) arg[j] = RD(a + 1 + j);
   if (R->why) return 0;
@@ -106,7 +116,7 @@ static int vcall (VC *V, int pc) {
         ADDR(luaJ_libfn(vlib[k].lib, vlib[k].name))) break;
   if (k == NVLIB) return fail(R, "v:library function");
   /* its real call would find a CallInfo and stack slots */
-  vemit(V, VO_ROOM, 0, 0, 0, 0, V->calltop, 0, -1);
+  PURE(VO_ROOM, 0, 0, 0, V->calltop);
   fn = vlibval(V, k, arg, n);
   if (c != 1) V->st.s[a] = fn;
   return R->why == NULL;
@@ -114,7 +124,7 @@ static int vcall (VC *V, int pc) {
 
 /* x ^ y */
 static VR vpow (VC *V, VR x, VR y) {
-  if (VI(x)->ty >= TY_TAB || VI(y)->ty >= TY_TAB) { V->R->why = "v:operand"; return 1; }
+  if (!ISNUM(x) || !ISNUM(y)) { V->R->why = "v:operand"; return 1; }
   x = vtoflt(V, x); y = vtoflt(V, y);
   if (ISK(y) && knum(V, y) == 2) return varith(V, VO_MUL, x, x);
   return PURE(VO_LIB, TY_FLT, x, y, VL_POW);
