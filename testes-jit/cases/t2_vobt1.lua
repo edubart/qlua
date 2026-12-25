@@ -90,3 +90,20 @@ local function garbage (n)
   return s, keep[4][3], keep[4][2][1]
 end
 out(garbage(3000))
+
+-- a comparison that is refused after one of its ways is known ('__eq')
+do
+  local mt = {__eq = function (a, b) return a.v == b.v end}
+  local x, y, z = setmetatable({v = 1}, mt), setmetatable({v = 1}, mt), {v = 1}
+  local other = {y, x, z}
+  local function cmp (n)
+    local r
+    for i = 1, n do
+      local a, b = x, other[i % 3 + 1]
+      r = i .. ""
+      if a == b then r = r .. "=" elseif b ~= y then r = r .. "!" end
+      if i > n - 5 then out(r .. a.v) end
+    end
+  end
+  cmp(100); cmp(101); cmp(102)
+end

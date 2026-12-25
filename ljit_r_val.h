@@ -220,7 +220,7 @@ typedef struct VC {
                           VO_LEN: it may look for the length */
   uint64_t *kv; int nk;  /* constants */
   VBlock *bl; int nb;
-  VLoop *lp; int nl;   /* (0: the last call from the region's function) */
+  VLoop *lp; int nl;   /* (0: the last instruction of the region's function) */
   VEra *er; int ne;    /* (the last one) */
   VSnap *sn; int nsn;
   VSlot *se; int nse;
@@ -2140,7 +2140,6 @@ static int vrefused (VC *V, int pc, int *isnew) {
   vsett1(V, pc);
   for (l = V->cur; l; l = V->lp[l].outer)
     if (V->lp[l].f == 0 && !V->lp[l].mem) p = l;
-  if (p < 0 && f == 0) return pc;
   if (p < 0) { vcut(V, 0); return pc; }
   L = &V->lp[p]; a = L->a; pc = L->head;  /* loops around it: once more */
   for (f = pc; f <= L->end; f++) V->fr[0].seen[f - V->fr[0].sc->h].peel = 0;
@@ -2171,6 +2170,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
   }
   *isnew = V->refused = 0;
   vsnapnow(V);  /* (early: before there are values between instructions) */
+  if (V->f == 0) vremember(V, &V->lp[0]);  /* (it may be refused halfway) */
   if (V->f == 0 && (V->t1[pc - H] || (vtakes(i) && V->st.open == VOPENMEM &&
                                       op < OP_TAILCALL))) {
     if (!vt1(V, pc, 0)) return -1;
@@ -2228,7 +2228,6 @@ static int vinstr (VC *V, int pc, int *isnew) {
         if (vipairs(V, pc)) return pc + 2;
         V->refused = 1; return -1;
       }
-      if (V->f == 0) { vremember(V, &V->lp[0]); }
       p = V->f;
       if (V->st.open != VOPENMEM && vcall(V, pc))
         return V->f == p ? pc + 1 : VF->va > 0;  /* (done: OP_VARARGPREP) */
