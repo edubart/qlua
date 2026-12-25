@@ -2316,9 +2316,9 @@ static void ckregion (TR *R) {
     }
     else {
       ckclaims(K, &S, n, S.L[0], 1);
+      if (!S.dead) cksameup(K, &S);
       if (S.dead) continue;  /* one value (a slot's and its upvalue's) with two
                                 types: no way leads here ('know') */
-      cksameup(K, &S);
       for (s = 0; s < 2; s++) {
         ckstep(K, &S, S.L[0], S.L[s + 1], s); ckhome(K, S.L[s + 1]); ckkept(K, &S, S.L[0], S.L[s + 1], 0);
       }
