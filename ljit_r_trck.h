@@ -409,9 +409,10 @@ static int ckupslot (Ck *K, const CkSt *S, int b) {
   ck(R->upvof[q] == b, "another upvalue", b);
   if (IN(R, K->n)[s] != 0 &&  /* (nothing is known there) */
       S->L[0][f] != S->L[0][R->arrof[q]] &&
-      ((R->arrof[q] < f && x->at == x->callpc) ||  /* (an upvalue may get a number, */
-       x->src - 1 != R->arrof[q])) {  /* a TAILCALL moves arguments there, and the
-                                         callee uses the slots above 'f') */
+      ((R->arrof[q] < f && x->at == x->callpc && IN(R, K->n)[f] != 0) ||
+       x->src - 1 != R->arrof[q])) {  /* (an upvalue may get a number, a TAILCALL
+               moves arguments there, the callee uses the slots above 'f', and an
+               entry inside of it knows of no copy) */
     const Layout *y = ckhas(K, S, S->L[0][f], LY_IS),
                  *z = ckhas(K, S, S->L[0][R->arrof[q]], LY_IS);
     ck(y && z && y->key == z->key, "upvalue of another closure", b);
