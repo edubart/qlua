@@ -596,12 +596,13 @@ static int needstubs (Comp *C, int from, int to) {
   int it;
   for (it = from; it < to; it++) {
     const JitStencil *s = &jit_stencils[C->items[it].st];
-    int r;
+    int r, h = -1;
     for (r = 0; r < s->nrel; r++) {
       const JitReloc *R = &jit_strel(s)[r];
       int kind, t;
-      if (R->target != JIT_T_HOLE || !iscodehole(R->id))
-        continue;
+      if (R->target != JIT_T_HOLE || !iscodehole(R->id)) break;
+      if (R->id == h) continue;
+      h = R->id;
       kind = coderef(C, &C->items[it], R->id, &t);
       if (kind == R_XSTUB || kind == R_POST) {
         if (kind == R_POST && C->postit[t] >= 0) continue;
@@ -742,23 +743,24 @@ static int patchitem (Comp *C, JitProto *jp, int it) {
   const JitStencil *s = &jit_stencils[item->st];
   unsigned char *code = jp->code + item->off;
   unsigned char *cold = jp->code + item->coff - s->size;  /* image-based */
-  int r;
+  uint64_t v = 0;
+  int r, h = -1;  /* 'v': of hole 'h' */
   memcpy(code, jit_stcode(s), item->size);
   if (s->csize) memcpy(cold + s->size, jit_stcode(s) + s->size, s->csize);
   for (r = 0; r < s->nrel; r++) {
     const JitReloc *R = &jit_strel(s)[r];
-    uint64_t v = 0;
     if (R->offset >= item->size && R->offset < s->size)
       continue;  /* in the stripped tail jump */
-    if (R->target == JIT_T_HOLE) {
-      if (iscodehole(R->id)) {
-        int t, kind = coderef(C, item, R->id, &t);
+    if (R->target == JIT_T_HOLE && R->id != h) {
+      h = R->id;
+      if (iscodehole(h)) {
+        int t, kind = coderef(C, item, h, &t);
         int ti = resolve(C, kind, t);
         lua_assert(ti >= 0 && ti < C->nitems);
         v = (uint64_t)(uintptr_t)(jp->code + C->items[ti].off);
       }
       else
-        v = holevalue(C, jp, item->pc, R->id);
+        v = holevalue(C, jp, item->pc, h);
     }
     if (!patchreloc(C->js, s, code, cold, R, v))
       return 0;
@@ -887,7 +889,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   C.J.L = L; C.J.p = p; C.J.code = p->code; C.J.sizecode = n;
   C.J.js = js;
   C.maxitems = 5 * n + 4;  /* (stencil, POST, two stubs, tier-2 probe) */
-  C.items = (Item *)calloc((size_t)C.maxitems, sizeof(Item));
+  C.items = (Item *)malloc((size_t)C.maxitems * sizeof(Item));
   C.first = (int *)malloc(sizeof(int) * 5 * (size_t)n);
   jp = (JitProto *)calloc(1, sizeof(JitProto));
   if (!C.items || !C.first || !jp) goto done;

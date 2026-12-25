@@ -504,7 +504,7 @@ typedef struct TR {
   int nkept, nroom;               /* values that stay in a loop, slots for them */
   int nost;                       /* none that the loop stores, too */
   int nsums, rep[NKEPT];          /* see 'keptsum': where sums are made that come again */
-  int more;                       /* one more: analyze (1) or plan (2) again */
+  int more;                       /* set: analyze (1) or plan (2) again */
   struct { Kept v; int pc; } seen[NSEEN]; int iseen;  /* the last ones */
   Kept kept[NKEPT];
   int into;                       /* the one that this instruction gives, or -1 */
@@ -519,7 +519,6 @@ typedef struct TR {
   int *lback;                     /* of a loop's start: the last jump to it, or 0 */
   int *lend;                      /* of a loop's start: see 'loops' */
   Facts *want; unsigned *wantk;   /* of it: see 'lacks' */
-  int again;
   int *lhead;                     /* of it: where an iteration starts, for
                                      'ipairs' the TFORCALL */
   unsigned w;                     /* (MARK) weight of the current node */
@@ -1315,15 +1314,15 @@ static unsigned char *finish (TR *R) {
     Item *item = &R->items[it];
     const JitStencil *st = luaJ_stencil(item->st);
     unsigned char *P = code + item->off, *cold = code + item->coff - st->size;
-    int k;
+    uint64_t hv = 0;
+    int k, h = -1;  /* 'hv': of hole 'h' */
     memcpy(P, jit_stcode(st), item->size);
     if (st->csize) memcpy(cold + st->size, jit_stcode(st) + st->size, st->csize);
     for (k = 0; k < st->nrel; k++) {
       const JitReloc *rel = &jit_strel(st)[k];
-      uint64_t hv = 0;
       if (rel->offset >= item->size && rel->offset < st->size) continue;
-      if (rel->target == JIT_T_HOLE) {
-        Ref *rr = holeref(item, rel->id);
+      if (rel->target == JIT_T_HOLE && rel->id != h) {
+        Ref *rr = holeref(item, h = rel->id);
         if (rr != NULL) {
           if (rr->kind == K_ABS) hv = item->pc0;
           else {
@@ -2311,7 +2310,7 @@ static int plans (TR *R) {
 /* the first nodes */
 static int firstnodes (TR *R) {
   memset(R->nodeof, -1, (size_t)R->nb * TR_PCNODES * sizeof(int));
-  R->nnodes = R->nmore = R->again = 0;
+  R->nnodes = R->nmore = R->more = 0;
   memset(R->seen, 0, sizeof(R->seen));  /* ('st' 0: none) */
   if (newnode(R, R->h, 0, 0) < 0) return 0;
   R->nodes[0].dirty = 2;  /* all in memory, unknown */
@@ -2412,10 +2411,9 @@ again:
         giveids(R, frameval(R, pc), 2);
     do {
       if (!firstnodes(R) || !analyze(R)) goto done;
-      if (R->more == 2) { R->more = 0; goto again; }
-      if (R->more) { R->more = 0; R->again = 1; continue; }
+      if (R->more & 2) goto again;
       moregiven(R);
-    } while (R->again);
+    } while (R->more);
     if (!mark(R)) goto done;
   } while (vlosers(R));
   ns = (size_t)R->ns;

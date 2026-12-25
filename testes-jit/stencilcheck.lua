@@ -573,9 +573,13 @@ do
         local ncode = S.code:sub(R.code + 1, R.code + total)
         local nrels = {}
         for i = R.rel + 1, R.rel + R.nrel do nrels[#nrels + 1] = S.rel[i] end
-        for i = 2, #nrels do
-          if nrels[i].offset < nrels[i - 1].offset then err("%s: relocations not sorted", name) end
+        for i = 2, #nrels do  -- the holes first, by id (ljit_emit.h)
+          local x, y = nrels[i - 1], nrels[i]
+          x = x.target == "HOLE" and H.holeidx[x.id] or math.huge
+          y = y.target == "HOLE" and H.holeidx[y.id] or math.huge
+          if y < x then err("%s: relocations not sorted", name) end
         end
+        table.sort(nrels, function (x, y) return x.offset < y.offset end)
         local key = R.code .. ":" .. total
         if shared[key] then nshared = nshared + 1 else shared[key] = name end
         -- generated instructions of this stencil
