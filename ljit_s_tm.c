@@ -1073,3 +1073,99 @@ JIT_STENCIL(ogetm_##t) {  \
   T_GETSTRH(h)  \
   JIT_GOTO(X0); }
 EACHI(OGET)
+
+
+/*
+** {======================================================
+** The value compiler (ljit_r_val.h): flat memory.  A place is the address in
+** register t, plus 8 times register n (for bytes: once; _k: no such register),
+** plus the constant SC
+** =======================================================
+*/
+
+#define VAT(t)	((char *)(uintptr_t)I(t) + JIT_DISP(SC))
+#define VOFS(x,s)	I(x) * (s)
+#define VPUTGET(R,ty,fld,d,nm,ofs,t)  \
+JIT_STENCIL(vget##ty##_##d##_##nm##_##t) {  \
+  R(d) = ((Value *)(VAT(t) + ofs))->fld; JIT_NEXT(); }  \
+JIT_STENCIL(vput##ty##_##d##_##nm##_##t) {  \
+  ((Value *)(VAT(t) + ofs))->fld = R(d); JIT_NEXT(); }
+#define VF_D(x,t,d)	VPUTGET(F, f, n, d, x, VOFS(x, 8), t)
+#define VI_D(x,t,d)	VPUTGET(I, i, i, d, x, VOFS(x, 8), t)
+#define VFK_D(t,d)	VPUTGET(F, f, n, d, k, 0, t)
+#define VIK_D(t,d)	VPUTGET(I, i, i, d, k, 0, t)
+/* the byte there, a tag, is the constant B */
+#define VTAG(nm,ofs,t)  \
+JIT_STENCIL(vtag_##nm##_##t) {  \
+  T2_X0IF(!JIT_EQ8(*(lu_byte *)(VAT(t) + ofs), B), "t2.val.tag")  \
+  JIT_NEXT(); }
+#define V_NT(t,n)  \
+  T2_FD(VF_D,n,t) VF_D(n,t,7) T2_ID(VI_D,n,t) VTAG(n, VOFS(n, 1), t)
+/* the index (register n plus SC, or SC) is one of the array part of the table */
+#define VBND(nm,u,t)  \
+JIT_STENCIL(vbnd_##nm##_##t) {  \
+  T2_X0IF((lua_Unsigned)(u) >= PH(t)->asize, "t2.val.bound")  \
+  JIT_NEXT(); }
+#define VBND_N(t,n)	VBND(n, JIT_PLUSS32(I(n), SC), t)
+#define V_T(t)  \
+  T2_IR(V_NT,t) T2_FD(VFK_D,t) VFK_D(t,7) T2_ID(VIK_D,t) VTAG(k, 0, t)  \
+  T2_ID(VBND_N,t) VBND(k, JIT_U32(SC), t)
+EACHI(V_T)
+
+/* the items of the table in register t from index I5 plus KO on, up to that
+   plus SC times register c, are in its array part and all have the tag B */
+#define VALL(t,c)  \
+JIT_STENCIL(vall_5_##t##_##c) {  \
+  const Table *h = PH(t);  \
+  lua_Integer n = I(c) * (lua_Integer)JIT_S32(SC);  \
+  lua_Unsigned u = l_castS2U(JIT_KEYPLUS(I(5))) - 1u, v = u + l_castS2U(n);  \
+  uint64_t w, x = JIT_U32(B) * (uint64_t)0x0101010101010101u;  \
+  const lu_byte *p, *e;  \
+  __asm__("" : "+r"(x));  \
+  if (jit_unlikely((l_castS2U(I(c)) >= h->asize && !JIT_MUTATED("t2.val.count")) ||  \
+                   (u >= h->asize && !JIT_MUTATED("t2.val.first")) ||  \
+                   (v >= h->asize && !JIT_MUTATED("t2.val.last"))))  \
+    JIT_GOTO(X0);  \
+  if (n < 0) { u = v; n = -n; }  \
+  p = getArrTag(h, u);  \
+  /* the last 8 (of fewer, those before the first: values and size are there) */  \
+  __builtin_memcpy(&w, p + n - 7, 8);  \
+  w ^= x;  \
+  if (jit_likely(n < 8)) w >>= (n ^ 7) * 8;  \
+  T2_X0IF(w != 0, "t2.val.tail")  \
+  if (jit_unlikely(n >= 8)) {  \
+    e = p + n + 1;  \
+    T2_TAGS32(p, e, x)  \
+    for (; p < e - 8; p += 8) {  \
+      __builtin_memcpy(&w, p, 8);  \
+      T2_X0IF(w != x, "t2.val.tags")  \
+    }  \
+  }  \
+  JIT_NEXT(); }
+#define VALL_T(t,c)	VALL(t, c)
+#define VALLS(t)	T2_IR(VALL_T,t)
+EACHR(VALLS)
+
+/* Id = where the running closure has upvalue UVB; the length of a table */
+#define VMISC(t,d)  \
+JIT_STENCIL(vlen_##d##_##t) {  \
+  Table *h = PH(t);  \
+  if (jit_unlikely(!T_NOLEN(h))) JIT_GOTO(X0);  \
+  T_LENGTH(h, n, { I(d) = (lua_Integer)n; JIT_NEXT(); }, { JIT_GOTO(X0); }) }
+#define VUPV(d)  \
+JIT_STENCIL(vupv_##d) {  \
+  I(d) = (lua_Integer)(uintptr_t)JIT_UPVAL()->v.p; JIT_NEXT(); }  \
+T2_IR(VMISC,d)
+EACHI(VUPV)
+/* the end of a turn: count in c, index in i, the step SC */
+#define VLOOP(c,i)  \
+JIT_STENCIL(vloop_##c##_##i) {  \
+  I(i) = JIT_PLUSS32(I(i), SC);  \
+  JIT_DECJNZ(I(c), loop);  \
+  JIT_NEXT();  \
+ loop: ;  \
+  JIT_GOTO(TARGET); }
+#define VLOOP_C(c)	T2_IR(VLOOP,c)
+EACHR(VLOOP_C)
+
+/* }====================================================== */

@@ -2329,6 +2329,8 @@ static int firstnodes (TR *R) {
   return 1;
 }
 
+#include "ljit_r_val.h"
+
 /* the array 'f' for each instruction, inlined ones too: 'n' items, all 0 */
 #define PERPC_(f,n,mem)  \
 	(R->f = (__typeof__(R->f))mem(R, (size_t)R->maxvn * (n) * sizeof(*R->f)))
@@ -2392,6 +2394,9 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   memset(R->retto, -1, (size_t)R->maxvn * sizeof(int));
   memset(R->cst, 0xff, (size_t)R->maxvn * sizeof(short));  /* JIT_ST_NONE */
   R->vn = p->sizecode + 2;
+  if ((code = vregion(R)) != NULL) { R->nnodes = 0; goto done; }
+  if (luaJ_statson(L)) fprintf(stderr, "[jit] tier2: not new: %s\n", R->why ? R->why : "-");
+  R->why = NULL;
   for (pc = R->h; pc <= R->e; pc++) R->cold[pc] = (unsigned char)never(R, pc);
   prepare(R, R->h, R->e + 1, 0);
   inlineall(R, R->full);
