@@ -1663,7 +1663,7 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     a--;  /* the function, the quotient, what the function pushes */
     ckisfn(B[a], R->fns[MO_FLOOR], MO_FLOOR);
     ckbiroom(K, S, CALLTOP(R, K->pc + 2));
-    ck(arithval('/', x, y) == S->L[1][a + 1] ||
+    ck(ckarith(R, '/', x, y) == S->L[1][a + 1] ||  /* (of constants <= 0, too) */
        arithval('/', x | 1, y | 1) == S->L[1][a + 1], "divides other values", 0);
     x = know(K, S, vop(MO_FLOOR, S->L[1][a + 1], 0), l, 0);
     REG(l, nm[4] == 'o' ? q : p) = x;
