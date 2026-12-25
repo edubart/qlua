@@ -1147,7 +1147,7 @@ JIT_STENCIL(vgetb_5_##nm##_##t) {  \
 #define VGROW(nm,x,t)  \
 JIT_STENCIL(grow_##nm##_##t) {  \
   Table *h = PH(t);  \
-  lua_Unsigned u = l_castS2U(x) + (lua_Unsigned)(lua_Integer)JIT_DISP(SC);  \
+  lua_Unsigned u = l_castS2U(x) + (lua_Unsigned)(lua_Integer)JIT_S32(SC);  \
   if (jit_likely(u < h->asize || JIT_MUTATED("t2.val.growb"))) {  \
     lu_byte g = *getArrTag(h, u) & 0x0f;  \
     T2_X0IF(g != 0 && g != (lu_byte)JIT_U32(B), "t2.val.growt")  \
@@ -1164,7 +1164,7 @@ JIT_STENCIL(grow_##nm##_##t) {  \
 JIT_STENCIL(vget_##nm##_##t) {  \
   const Table *h = PH(t);  \
   TValue *r = JIT_vRA;  \
-  lua_Integer k = l_castU2S(l_castS2U(x) + (lua_Unsigned)(lua_Integer)JIT_DISP(SC));  \
+  lua_Integer k = l_castU2S(l_castS2U(x) + (lua_Unsigned)(lua_Integer)JIT_S32(SC));  \
   lua_Unsigned u = l_castS2U(k) - 1u;  \
   if (jit_likely(u < h->asize)) {  \
     r->value_ = *getArrVal(h, u); settt_(r, *getArrTag(h, u));  \
@@ -1215,6 +1215,7 @@ JIT_STENCIL(vputn_5_##nm##_##t) {  \
   const lua_Integer n = (x);  \
   lu_byte *g = (lu_byte *)(uintptr_t)I(t) + n + JIT_DISP(KI);  \
   Value *v = (Value *)(void *)((char *)(uintptr_t)I(t) - 8 * n + JIT_DISP(SC));  \
+  if (t == 5) JIT_NEXT();  /* (never used, and GCC would take the array to be 0) */  \
   if (I(5)) { v->i = (lua_Integer)F(7); *g = LUA_VNUMINT; }  \
   else { v->n = F(7); *g = LUA_VNUMFLT; }  \
   JIT_NEXT(); }
