@@ -98,7 +98,7 @@ CallInfo *luaJ_h_tforframe (lua_State *L, CallInfo *ci, StkId func,
 
 
 /* comparisons: the metamethod's result decides about the JMP after them */
-#define ISCMP(i)	(GET_OPCODE(i) >= OP_EQ && GET_OPCODE(i) <= OP_LE)
+#define ISCMP(i)	(GET_OPCODE(i) >= OP_EQ && GET_OPCODE(i) <= OP_GEI)
 
 /* the metamethod called for the current instruction of L->ci returned */
 static void mmfinish (lua_State *L) {
