@@ -1166,7 +1166,7 @@ JIT_STENCIL(vlen_##d##_##t) {  \
 #define VUPV(d)  \
 JIT_STENCIL(vupv_##d) {  \
   I(d) = (lua_Integer)(uintptr_t)JIT_UPVAL()->v.p; JIT_NEXT(); }  \
-T2_IR(VMISC,d)
+T2_ID(VMISC,d)
 EACHI(VUPV)
 /* the end of a turn: count in c, index in i, the step SC */
 #define VLOOP(c,i)  \
