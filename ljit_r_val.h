@@ -833,32 +833,29 @@ static VR vnamed (VC *V, VR t, const TString *key, VR v) {
 }
 
 /* upvalue 'n': its value, or 'v' is stored.  (Two may be the same variable.)  That
-   of an inlined function may be a slot of the region's function, which then is
-   read and written itself */
+   may be a slot of the region's function (of an inlined function, or by
+   'debug.upvaluejoin'), which then is read and written itself */
 static VR vupval (VC *V, int n, VR v) {
   const TValue *o = VF->cl->upvals[n]->v.p;
-  int ty = vtypeof(o), own = (V->f == 0);
+  int ty = vtypeof(o);
   VR a, r = 0;
-  if (own) {
-    if (V->alias) { V->R->why = "v:upvalues here"; return 1; }
-    a = WORLD(VO_UPV, TY_TAB, 0, 0, n);
-  }
+  if (V->f == 0) a = WORLD(VO_UPV, TY_TAB, 0, 0, n);
   else {
     a = WORLD(VO_PTR, TY_TAB, VF->fn, 0, (int)UPVOFF(n));
     a = WORLD(VO_PTR, TY_TAB, a, 0, (int)offsetof(UpVal, v.p));
-    if (V->alias) {
-      const TValue *base = s2v(V->R->base);
-      if (o >= base && o < s2v(V->R->base + V->fr[0].sc->p->maxstacksize)) {
-        int s = (int)((const StackValue *)o - V->R->base);
-        WORLD(VO_UPS, 0, a, 0, s);
-        if (v == 0) return RDS(s);
-        vchanges(V, 1, s);
-        V->written |= VBIT(s);
-        V->st.s[s] = v; V->st.snap = 0;
-        return 0;
-      }
-      WORLD(VO_NUPS, 0, a, 0, 0);
+  }
+  if (V->alias) {
+    const TValue *base = s2v(V->R->base);
+    if (o >= base && o < s2v(V->R->base + V->fr[0].sc->p->maxstacksize)) {
+      int s = (int)((const StackValue *)o - V->R->base);
+      WORLD(VO_UPS, 0, a, 0, s);
+      if (v == 0) return RDS(s);
+      vchanges(V, 1, s);
+      V->written |= VBIT(s);
+      V->st.s[s] = v; V->st.snap = 0;
+      return 0;
     }
+    WORLD(VO_NUPS, 0, a, 0, 0);
   }
   if (ty == 0 || (v && (VI(v)->ty != ty || ty > TY_FLT))) {
     V->R->why = "v:upvalue"; return 1;

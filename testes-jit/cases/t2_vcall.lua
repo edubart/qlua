@@ -23,6 +23,21 @@ local g = select(2, run2(0))
 for _ = 1, 4 do print((run2(100, g)), g(0)) end
 print((run2(100)), g(0))
 
+-- the function's own upvalue becomes a variable of its own frame, and back
+local u, v = 100, 7
+local F
+F = function (n, join)
+  local s, x = u - u, 0
+  local function g () return x end
+  if join then debug.upvaluejoin(F, 1, g, 1) end
+  for i = 1, n do x = x + 1 s = s + u u = u + 1 end
+  debug.upvaluejoin(F, 1, function () return v end, 1)
+  return s, x
+end
+for _ = 1, 4 do print(F(100)) end
+for _ = 1, 4 do print(F(100, true)) end
+print(F(100)) print(u, v)
+
 -- the type of a value that decides a comparison by itself
 local function eq (a, b, n)
   local s = 0
