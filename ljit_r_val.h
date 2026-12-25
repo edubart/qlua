@@ -90,6 +90,7 @@ typedef struct VState {
 
 typedef struct VLoop {
   int head, end, a;    /* pcs; a: of a counted loop: its slots, else -1 */
+  int left;            /* it may end before the last turn */
   VR pre, first, last, outer;  /* blocks */
   VR iv, cnt, init, count;
   int step;
@@ -125,6 +126,7 @@ typedef struct VC {
   /* what follows is [n], and used by 'vneeds' and 'vregs' */
   unsigned char *need; /* 1: only in exits; 2: in the code */
   int *pos, *end;      /* where it is made, and used last */
+  int *turn;           /* where a turn of its loop uses it last (of a phi) */
   int *bpos;           /* [nb] the end of a block */
   unsigned *w;         /* how often it is used */
   VR *hint;            /* a value that would like the same register */
@@ -196,6 +198,16 @@ static uint64_t vlocals (const Proto *p, int pc) {
   for (k = 0; k < p->sizelocvars && p->locvars[k].startpc <= pc; k++)
     n += p->locvars[k].endpc > pc;
   return VBIT(n) - 1;
+}
+
+/* can the loop from 'pc' to 'e' be left in the middle? */
+static int vleft (const TR *R, int pc, int e) {
+  int h = pc, t[2], n;
+  for (; pc < e; pc++) {
+    if ((n = vsuccs(R, pc, t)) == 0) return 1;
+    while (n-- > 0) if (t[n] < h || t[n] > e) return 1;
+  }
+  return 0;
 }
 
 static int vscan (VC *V) {
@@ -580,7 +592,7 @@ static int vinduct (VC *V, VR x, VR *inv, int *sub) {
   *inv = 0; *sub = 1;
   for (l = V->cur; l; l = V->lp[l].outer) {
     const VLoop *L = &V->lp[l];
-    if (L->a < 0) continue;
+    if (L->a < 0 || L->left) continue;
     if (L->iv == x) return l;
     if ((i->op != VO_ADD && i->op != VO_SUB) || ISK(i->b)) continue;
     if (i->a == L->iv && i->op == VO_ADD && vdom(V, VI(i->b)->block, L->pre)) {
@@ -841,6 +853,7 @@ static int vopen (VC *V, int head, int a) {
   l = ++V->nl; L = &V->lp[l];
   L->head = head; L->end = V->lend[head - R->h]; L->a = a;
   L->pre = (VR)pre; L->outer = (VR)V->cur; L->nphi = 0; L->last = 0;
+  L->left = vleft(R, L->head, L->end);
   L->set = set; L->kill = V->kill[head - R->h];
   memset(L->phiof, 0, sizeof(L->phiof));
   if (a >= 0) {
@@ -1337,6 +1350,7 @@ static void vuse (VC *V, VR v, int b, int p, unsigned w) {
   for (l = V->bl[b].loop; l && VI(v)->block < V->lp[l].first; l = V->lp[l].outer)
     if (V->lp[l].last) p = V->bpos[V->lp[l].last];
   if (p > V->end[v]) V->end[v] = p;
+  if (l && VI(v)->block == V->lp[l].first && p > V->turn[v]) V->turn[v] = p;
   V->w[v] += w;
 }
 
@@ -1357,11 +1371,12 @@ static int vneeds (VC *V) {
   V->need = (unsigned char *)tmem(R, n);
   V->pos = (int *)tmem(R, n * sizeof(int));
   V->end = (int *)tmem(R, n * sizeof(int));
+  V->turn = (int *)tmem(R, n * sizeof(int));
   V->w = (unsigned *)tmem(R, n * sizeof(int));
   V->hint = (VR *)tmem(R, n * sizeof(VR));
   V->loc = (short *)tmemraw(R, n * sizeof(short));
   V->bpos = (int *)tmem(R, (size_t)V->nb * sizeof(int));
-  if (!stack || !V->need || !V->pos || !V->end || !V->w || !V->hint || !V->loc ||
+  if (!stack || !V->need || !V->pos || !V->end || !V->turn || !V->w || !V->hint || !V->loc ||
       !V->bpos) return 0;
 #define MARKSNAP(x)  \
 	for (j = 0; j < V->sn[x].n; j++) vmark(V, stack, V->se[V->sn[x].at + j].v, 1)
@@ -1413,6 +1428,16 @@ static int vneeds (VC *V) {
   return R->why == NULL;
 }
 
+/* may 'r' be in the register of 'h', whose value for the next turn it is?  'h' may
+   live on for the ways out, which are all before 'r' */
+static int vnext (VC *V, VR r, VR h) {
+  const VIns *i = VI(h);
+  const VBlock *B = &V->bl[i->block];
+  return i->op == VO_PHI && B->pred[1] >= i->block && i->b == r && VI(r)->block == B->pred[1] &&
+         V->bl[B->pred[1]].term == VT_FALL && V->turn[h] <= V->pos[r] &&
+         V->end[r] <= V->bpos[B->pred[1]] && V->end[r] <= V->end[h];
+}
+
 #define VISFLT(r)	(VI(r)->ty == TY_FLT)
 #define VHASREG(r)	(V->loc[r] >= 0)
 #define VNOLOC	(-1000)
@@ -1422,7 +1447,8 @@ static int vneeds (VC *V) {
    changes */
 static int vregs (VC *V) {
   static const signed char ints[] = {0, 1, 2, 3, 4, 6, 7};
-  int act[2][8] = {{0}};  /* the value in a register */
+  int act[2][8] = {{0}};  /* the value in a register ... */
+  VR next[2][8] = {{0}};  /* ... and the one that shares it (vnext) */
   int b, k, j;
   VR r;
   V->nspill = 0;
@@ -1442,9 +1468,13 @@ static int vregs (VC *V) {
           h[0] = V->hint[h[0]];  /* (one given later: what that one wants) */
         h[1] = i->a;
         h[2] = (i->op == VO_PHI || i->op == VO_LOAD) ? i->b : 0;
-        for (j = 0; j < 3 && c < 0; j++)
-          if (h[j] && VHASREG(h[j]) && VISFLT(h[j]) == f && ISFREE(V->loc[h[j]]))
+        for (j = 0; j < 3; j++)
+          if (h[j] && VHASREG(h[j]) && VISFLT(h[j]) == f) {
             c = V->loc[h[j]];
+            if (ISFREE(c)) break;
+            if (a[c] == h[j] && vnext(V, r, (VR)h[j])) break;
+            c = -1;
+          }
         for (k = 0; k < nr && c < 0; k++) {
           int x = f ? k : ints[k];
           if (ISFREE(x)) c = x;
@@ -1452,8 +1482,8 @@ static int vregs (VC *V) {
         if (c < 0) {  /* the least useful one goes to memory */
           VR v = r;
           for (k = 0; k < nr; k++) {
-            VR u = (VR)a[f ? k : ints[k]];
-            if (V->w[u] * (uint64_t)(V->end[v] - V->pos[v] + 1) <
+            VR u = (VR)a[f ? k : ints[k]], n = next[f][V->loc[u]];
+            if (V->end[n] <= p && V->w[u] * (uint64_t)(V->end[v] - V->pos[v] + 1) <
                 V->w[v] * (uint64_t)(V->end[u] - V->pos[u] + 1)) v = u;
           }
           c = V->loc[v];
@@ -1463,7 +1493,8 @@ static int vregs (VC *V) {
           if (!f && !V->few) { V->few = 1; return vregs(V); }
           if (v == r) continue;
         }
-        V->loc[r] = (short)c; a[c] = r;
+        V->loc[r] = (short)c;
+        if (ISFREE(c) || !VHASREG(a[c])) a[c] = r; else next[f][c] = r;
         if (!f && c == 6) V->R->usesci = 1;
       }
   }
