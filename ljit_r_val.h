@@ -976,7 +976,7 @@ static int vkills (const VC *V, int l, int mem) {
 static int vitemchk (VC *V, VR t, VR arr, VR b, lua_Integer k, int ty) {
   VR inv;
   int sub, l = b ? vinduct(V, b, &inv, &sub) : 0, f;
-  if (l && !VEITHER(ty) && vdom(V, VI(t)->block, V->lp[l].pre) &&
+  if (l && vdom(V, VI(t)->block, V->lp[l].pre) &&
       !vkills(V, l, VK_TAG(ty))) {  /* all of the loop at once */
     VLoop *L = &V->lp[l];
     int cur = V->cur;
@@ -1016,11 +1016,12 @@ static uint64_t vwhy (const VC *V, const VIns *i) {
 /* is this a case for the old compiler: what a check of its own met, or one here that
    failed again although it was changed? */
 static int vnolearn (const TRFb *f) {
+  OpCode op;
   if (f->ty != FB_OWN || (f->here & OWN_AGAIN)) return 1;
   if (!(f->here >> 3 & 1)) return 0;  /* (it was no number of either type) */
-  return ((uintptr_t)f->key & OWN_SLOT) ||
-         (GET_OPCODE(*(const Instruction *)f->key) != OP_SETTABLE &&
-          GET_OPCODE(*(const Instruction *)f->key) != OP_SETI);
+  if ((uintptr_t)f->key & OWN_SLOT) return 1;
+  op = GET_OPCODE(*(const Instruction *)f->key);
+  return op != OP_SETTABLE && op != OP_SETI && op != OP_GETTABLE && op != OP_GETI;
 }
 
 /* the item of a table that was seen */
@@ -1106,7 +1107,7 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
     vputitem(V, t, b, k, v, ty);
     return 0;
   }
-  if (ty == 0 || ty == TY_NIL || (f && (f->here & 1)))
+  if (ty == 0 || ty == TY_NIL || (f && (f->here & 9)))
     r = vany(V, t, b, (int)k, ty ? ty : TY_FLT);
   else {
     arr = ARRAY(t);
@@ -2918,7 +2919,8 @@ static int vinscode (VC *V, VR r) {
         if ((c = vireg(V, i->c, VHASREG(i->a) ? 7 : 6)) < 0) return 0;
         n[0] = (char)('0' + c);
       }
-      if (!(t = item(R, stidx("tm_vall_5_%d_%s", a, n)))) return 0;
+      if (!(t = item(R, stidx(VEITHER(i->ty) ? "tm_valle_5_%d_%s" : "tm_vall_5_%d_%s",
+                              a, n)))) return 0;
       if (ISK(i->c)) t->kc = pooli(R, KINT(i->c));
       t->ko = (uint32_t)(i->k & 255); t->a = (uint32_t)(i->k >> 8);
       t->baked = 1; t->bn[0].off = vtags[i->ty];
