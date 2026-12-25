@@ -301,6 +301,17 @@ int luaJ_lidhas (lua_State *L, int id, uint32_t off, unsigned lsize, const void 
   return y->lsize == lsize && y->key[off / sizeof(Node)] == key;
 }
 
+/* the number of the layout of 't' if the string 'key' is not in it; or MAXLIDS,
+   which no table has.  (One without a number gets none: that would change what
+   'luaJ_lidof' answers.) */
+int luaJ_lidlacks (lua_State *L, const Table *t, const void *key) {
+  int k, id = gnode(t, 0)->u.lid;
+  for (k = 0; id > 0 && k < 1 << LIDBITS; k++)
+    if (((JitHint *)(void *)G(L)->jit)->lids[id].key[k] == key &&
+        !luaJ_mutated("t2.class.lidkey")) return MAXLIDS;
+  return id > 0 ? id : MAXLIDS;
+}
+
 /* the layout with the string 'key' where the inline cache ('off', 'lsize') says, if
    all others with it there only lack keys of that one (tables that still grow
    into it); or 0 */
