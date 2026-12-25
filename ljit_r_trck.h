@@ -155,6 +155,12 @@ static Val vk (const TValue *k) {
 static Val vconst (const TValue *k) {  /* (of any type) */
   return ttisnumber(k) ? vk(k) : vop('K', (Val)(uintptr_t)k << 2, 0);
 }
+/* what a stencil 'st' of 'defconst' stores (0: it is another one) */
+static Val ckconst (uint64_t k, int st) {
+  lua_Number n; memcpy(&n, &k, 8);
+  return st == JIT_ST_tr_seti ? vint((lua_Integer)k) : st == JIT_ST_tr_setf ?
+         vflt(n) : st == JIT_ST_tr_setk ? vconst((const TValue *)(uintptr_t)k) : 0;
+}
 static int ckvt (TR *R, Val v) {  /* the virtual table that 'v' is, or -1 */
   int k;
   for (k = R->nv - 1; k >= 0 && v != VTAB(k) && v != VNEW(k); k--) ;
@@ -542,8 +548,7 @@ static void ckstep (Ck *K, const CkSt *S, const Val *B, Val *A, int j) {
     case OP_LOADI: A[a] = vint(GETARG_sBx(i)); break;
     case OP_LOADF: A[a] = vflt(cast_num(GETARG_sBx(i))); break;
     case OP_LOADK:
-      if (ttisnumber(&k[GETARG_Bx(i)])) A[a] = vk(&k[GETARG_Bx(i)]);
-      break;
+      A[a] = vconst(&k[GETARG_Bx(i)]); break;
     case OP_LOADNIL: for (s = a; s <= a + b; s++) SET(s, V_NIL);
       break;
     case OP_GETUPVAL:
@@ -569,7 +574,7 @@ static void ckstep (Ck *K, const CkSt *S, const Val *B, Val *A, int j) {
     case OP_FORLOOP:
       if (j) { SET(a, vnew(K->pc, a)); SET(a + 2, vnew(K->pc, a + 2)); }
       break;
-    case OP_TESTSET: if (j) SET(a, B[b]);
+    case OP_TESTSET: if (j || R->nodes[K->n].taken) SET(a, B[b]);
       break;
     case OP_CALL:  /* of ipairs, with the TFORPREP: function, nil, 0 */
       if (R->ipair[K->pc]) { SET(a + 2, V_NIL); SET(a + 3, R->ipair[K->pc] == 2 ? V_NIL : vint(0)); }
@@ -702,6 +707,32 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       if (in) know(K, S, V_ROOM, 0, LAY(i));
       ck(knownfn(S, V_ROOM, LAY(i)), "no room for a builtin", i);
     }
+  for (i = 1; i < R->nctx; i++)  /* constant arguments, from their load on */
+    for (s = R->ctx[i].off; s < R->ctx[i].off + R->ctx[i].p->numparams; s++) {
+      Opnd x; Val y;
+      int load, pc = R->nodes[m].pc, to = R->ctx[i].at, q = i, tail = 0;
+      x.slot = s;
+      if ((load = argk(R, R->ctx[i].start, &x)) < 0) continue;
+      while (inr(R, pc) && R->ctxof[pc] && R->ctxof[pc] != R->ctxof[to]) {
+        const Ctx *z = CT(R, pc);
+        q = tail ? 0 : R->ctxof[pc]; tail = (z->at != z->callpc);
+        pc = z->at + (z->dup != 0);
+      }
+      if (!inr(R, pc) || R->ctxof[pc] != R->ctxof[to] || pc <= load || pc > to ||
+          (pc == to && q != i) || K->n == -2) continue;  /* (nor another function
+                               called there, or in this one's frame, or after the
+                               real call) */
+      y = x.ty == TY_INT ? vint(x.i) : vflt(x.n);
+      if (S->t1call && S->mem[s] == L[s]) {  /* (it changes no slot: any call
+                                 there is one of a known function) */
+        for (c = 0; c < (int)(sizeof(S->reg) / sizeof(Val)); c++)
+          if (S->reg[c] == L[s]) S->reg[c] = y;
+        S->mem[s] = L[s] = y;
+      }
+      if (in) L[s] = y;
+      ck(L[s] == y, "another argument", s);
+      know(K, S, y, x.ty, 0);
+    }
   for (s = 0; s < R->nkept && in; s++) ckkeptis(R, L, d, s);
   for (s = 0; s < KEPT(R) && s < R->nr && in; s++)
     for (i = 0; i < R->nlayout; i++)
@@ -757,8 +788,11 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       ty = 0;
     }
     if (v & ST_FNK) {
-      if (in) know(K, S, L[s], 0, (uintptr_t)R->fnk[SRC(v)]);
-      ck(knownfn(S, L[s], (uintptr_t)R->fnk[SRC(v)]), "not this function", s);
+      Val x = ckconst(R->fnk[SRC(v)], R->fnkst[SRC(v)]);
+      if (in && x) L[s] = x;
+      else if (in) know(K, S, L[s], 0, (uintptr_t)R->fnk[SRC(v)]);
+      ck(x ? L[s] == x : knownfn(S, L[s], (uintptr_t)R->fnk[SRC(v)]), "not this function", s);
+      know(K, S, L[s], 0, FNNOTNIL);
     }
     if (v & ST_SUM) {
       ck(!(d[SRC(v)] & PENDING), "sum of a pending one", s);
@@ -885,18 +919,22 @@ static int ckbuiltin (Ck *K, CkSt *S) {
 static void ckway (Ck *K, const CkSt *S, int to) {
   TR *R = K->R;
   Instruction i = R->code[K->pc];
-  int a = GETARG_A(i), ty, is = S->is;
+  int testset = GET_OPCODE(i) == OP_TESTSET;
+  int a = testset ? GETARG_B(i) : GETARG_A(i), ty, is = S->is;
   Val x = S->L[0][a + 1];
   if (K->n < 0) return;
   if (GET_OPCODE(i) == OP_EQK && (is == 1 || is == 2)) {  /* ('tr_eqshr') */
     ck(to == wayof(R, K->pc, is == 1), "goes the other way", to);
     return;
   }
-  if ((GET_OPCODE(i) == OP_TEST || GET_OPCODE(i) == OP_EQK) && !S->t1call && !is) {
-    int t = GET_OPCODE(i) == OP_TEST;  /* (no code tests it) */
+  if ((testset || GET_OPCODE(i) == OP_TEST || GET_OPCODE(i) == OP_EQK) &&
+      !S->t1call && !is) {
+    int t = GET_OPCODE(i) != OP_EQK;  /* (no code tests it) */
     const TValue *k = &KT(R, K->pc)[GETARG_B(i)];
     const Layout *y = ckhas(K, S, S->L[0][a], LY_IS);
     ty = ckvt(R, S->L[0][a]) >= 0 ? TY_TAB : vtype(S, S->L[0][a]);
+    for (x = 0; x < (Val)R->nfnk && t; x++)  /* (a constant) */
+      if (S->L[0][a] == ckconst(R->fnk[x], R->fnkst[x])) y = R->layout;
     ck(ty == TY_TAB || y || (ty && (t || !ttisnumber(k))), "test left out", a);
     if (!t) t = y && iscollectable(k) && y->key == (void *)gcvalue(k);
     ck(to == wayof(R, K->pc, t), "goes the other way", to);
@@ -1442,9 +1480,6 @@ static void cktm (Ck *K, CkSt *S, CkSt *J, Item *t) {
       S->mem[s] = vnew(K->pc, s);
       if (!ISKEPT(R, s)) S->L[1][s] = S->mem[s];
     }
-  if (op == OP_LOADK && ttisshrstring(&KT(K->R, K->pc)[GETARG_Bx(i)]))
-    know(K, S, S->L[1][a], 0, LAY(layoutof(K->R, 0,
-                              gcvalue(&KT(K->R, K->pc)[GETARG_Bx(i)]), LY_IS)));
   if (op == OP_FORPREP) cknoitems(K, S, a);
   if (op == OP_SETUPVAL) cknomm(K, S);
   if ((s = tmtype(R, K->pc, t->st)) != 0) know(K, S, S->L[1][a], s, 0);
@@ -1483,7 +1518,22 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     S->mem[ra] = x;
     return;
   }
-  if (!strcmp(nm, "tr_isknown")) nm = luaJ_stencilname((int)t->a);
+  if (!strcmp(nm, "tr_isknown")) {
+    nm = luaJ_stencilname((int)t->a);
+    if ((x = ckconst(t->pc0, (int)t->a)) != 0) {
+      ck(ra == a && x == S->L[1][a], "another constant", ra);
+      know(K, S, x, 0, FNNOTNIL);
+      if (t->a != JIT_ST_tr_setk) know(K, S, x, t->a == JIT_ST_tr_setf ? TY_FLT : TY_INT, 0);
+      else if (ttisshrstring((const TValue *)(uintptr_t)t->pc0))
+        know(K, S, x, 0, LAYOF(gcvalue((const TValue *)(uintptr_t)t->pc0), LY_IS));
+      return;
+    }
+  }
+  if (!strcmp(nm, "tr_seti") || !strcmp(nm, "tr_setf")) {
+    S->mem[ra] = ckconst(t->pc0, t->st);
+    know(K, S, S->mem[ra], nm[6] == 'i' ? TY_INT : TY_FLT, 0);
+    return;
+  }
 #define CKROOM()	ck(S->room, "room not checked", ra)
 #define RES(ty,p,x)	(REG(ty, p) = know(K, S, x, ty, 0))
 #define IS(n)	(strncmp(nm, n, sizeof(n) - 1) == 0)

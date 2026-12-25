@@ -96,7 +96,7 @@ typedef int State;
 /* the state of a slot: function 'SRC' of 'fnk', not in memory (always dirty) */
 #define ST_FNK		(1 << 25)
 #define FNK(k)		(ST_FNK | ST_DIRTY | (k) << 8)
-#define TR_MAXFNK	32
+#define TR_MAXFNK	64
 /* the state of a slot: virtual table 'k'.  (Always dirty: 'flush1' makes it) */
 #define ST_VIRT		128
 #define VT(k)		(ST_VIRT | ST_DIRTY | (k) << 8)
@@ -307,6 +307,7 @@ typedef struct TNode {
   int pc, dirty, nsucc, reach;
   int succ[MAXFNS];
   int item;            /* first item, or -1 */
+  int taken;           /* a TESTSET that always jumps: no code tests it */
   int steady;          /* of an inner loop after its first iteration */
   int next;            /* another node for the same pc ('ways'), or -1 */
   uint64_t key;        /* the types that tell it from those */
@@ -1439,6 +1440,9 @@ static int builtin (TR *R, int pc, int depth) {  /* (deeper: may give up) */
 #define ISBITOP(op)  (((op) >= OP_BANDK && (op) <= OP_SHRI) ||  \
 	((op) >= OP_BAND && (op) <= OP_SHR))
 
+#define ISCOMM(op)  ((op) == OP_ADD || (op) == OP_MUL ||  \
+	((op) >= OP_BAND && (op) <= OP_BXOR))
+
 static void opk (Opnd *o, const TValue *k) {
   o->isk = 1; o->slot = -1; o->mem = 0; o->reg = 0;
   o->ty = ttisnumber(k) ? tagtype(k) : TY_ANY; o->i = 0; o->n = 0;
@@ -1449,6 +1453,47 @@ static void opk (Opnd *o, const TValue *k) {
 static void opimm (Opnd *o, lua_Integer v) {
   o->isk = 1; o->slot = -1; o->mem = 0; o->reg = 0;
   o->ty = TY_INT; o->i = v; o->n = cast_num(v); o->off = 127;
+}
+
+/* a parameter that the inlined function never sets, given a number as in
+   'clamp(x, 0, 10)', is that constant there: the pc that loads it, or -1.  (Not
+   behind a jump, as in 'c and 1 or 2') */
+static int argk (TR *R, int pc, Opnd *o) {
+  const Ctx *c = CT(R, pc);
+  int s = o->slot, load = c->at, q, lo, hi;
+  Instruction i;
+  if (R->ctxof[pc] == 0 || c->dup || s < c->off || s >= c->off + c->p->numparams ||
+      /* (these do not have the arguments of the CALL where it puts them) */
+      ((GET_OPCODE(R->code[c->at]) != OP_CALL || c->va || c->cm || c->pcall) &&
+       !luaJ_mutated("t2.arg.moved")) ||
+      (s - c->off >= NARGS(R, c) && !luaJ_mutated("t2.arg.none"))) return -1;
+  do {
+    i = R->code[--load];
+    if (load <= CT(R, c->at)->start ||
+        (GET_OPCODE(i) == OP_CALL && !R->inl[load] &&  /* (debug.setlocal) */
+         builtin(R, load, 0) == MO_NONE && !luaJ_mutated("t2.arg.call"))) return -1;
+    wrslots(R, load, &lo, &hi);
+  } while (s < lo || s >= hi);
+  if (GET_OPCODE(R->code[load - 1]) == OP_JMP && !luaJ_mutated("t2.arg.else"))
+    return -1;
+  for (q = c->start; q < c->start + c->n; q++) {
+    wrslots(R, q, &lo, &hi);
+    if (s >= lo && s < hi && R->retto[q] < 0 && !luaJ_mutated("t2.arg.set"))
+      return -1;
+  }
+  if (GET_OPCODE(i) == OP_MOVE) {  /* its own parameter? */
+    Opnd z; z.slot = GETARG_B(i);
+    if (argk(R, load, &z) < 0) return -1;
+    *o = z;
+  }
+  else if (GET_OPCODE(i) == OP_LOADK && ttisnumber(&KT(R, load)[GETARG_Bx(i)]))
+    opk(o, &KT(R, load)[GETARG_Bx(i)]);
+  else if (GET_OPCODE(i) == OP_LOADI || GET_OPCODE(i) == OP_LOADF) {
+    opimm(o, GETARG_sBx(i));
+    if (GET_OPCODE(i) == OP_LOADF) o->ty = TY_FLT;
+  }
+  else return -1;
+  return load;
 }
 
 /* the operands of an arithmetic operation or a comparison: constants, or
@@ -1464,6 +1509,11 @@ static void operands (TR *R, int pc, Opnd *x, Opnd *y) {
   else if (op == OP_ADDI || op == OP_SHRI) opimm(y, GETARG_sC(i));
   else if (op == OP_SHLI) { opimm(x, GETARG_sC(i)); y->slot = b; }
   else if (op > OP_EQK) opimm(y, GETARG_sB(i));
+  if (!x->isk && !y->isk && (op < OP_SHL || op > OP_SHR)) {
+    argk(R, pc, y);
+    if (!y->isk && (op >= OP_EQ || ISCOMM(op))) argk(R, pc, x);
+    if (x->isk && op != OP_LT && op != OP_LE) { const Opnd z = *x; *x = *y; *y = z; }
+  }
 }
 
 /* is the integer 'i' exact as a float, as all others up to it?  (tested when
@@ -1741,7 +1791,8 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
   if (op >= OP_EQ) {
     if (xt == TY_NUM || yt == TY_NUM) return P_TM;
     /* a float with an integer constant: the compiler converts it */
-    return (y.isk && xt == TY_FLT && yt == TY_INT && !fitsf(y.i)) ? P_TM : P_CMP;
+    return ((y.isk && xt == TY_FLT && yt == TY_INT && !fitsf(y.i)) ||
+            (x.isk && xt == TY_INT && yt == TY_FLT && !fitsf(x.i))) ? P_TM : P_CMP;
   }
   if (op == OP_POW || op == OP_POWK)
     return (xt == TY_NUM || yt == TY_NUM) ? P_TM : P_ARITH;
@@ -1755,7 +1806,7 @@ static int kind (TR *R, int pc, int (*type) (TR *R, int pc, int s)) {
   if (xt == TY_FLT || yt == TY_FLT)
     return (ISADDMUL(op) || op == OP_ADDI || ISMOD(op) || ISFLOORF(op))
            ? P_ARITH : P_TM;
-  if ((op == OP_MODK || op == OP_IDIVK) && l_castS2U(y.i) + 1u <= 1u)
+  if (y.isk && (ISMOD(op) || op == OP_IDIVK || op == OP_IDIV) && l_castS2U(y.i) + 1u <= 1u)
     return P_TM;
   return P_ARITH;
 }
@@ -2116,6 +2167,7 @@ static void ant (TR *R) {
         for (j = 0; j < (R->retto[pc] < 0 ? 1 : GETARG_C(i)); j++)
           ADDW(n[GETARG_B(i) + j], o[a + j] & ~W_FLT)
       }
+      else if (op == OP_TESTSET) ADDW(n[GETARG_B(i)], o[a] & ~W_FLT)
       else if (pl == P_VARG) {
         int to, m, from = vargs(R, pc, &to, &m);
         for (j = hasvargs(R, pc) - 1; j >= 0; j--) ADDW(n[from + j], o[to + j])
@@ -2357,7 +2409,7 @@ static int flush1 (TR *R, int s) {
   if (!(R->cur[s] & ST_DIRTY)) return 1;
   if (R->cur[s] & ST_FNK) {
     int k = SRC(R->cur[s]);
-    R->cur[s] = 0;
+    R->cur[s] = TYPE(R->cur[s]);
     return luaJ_mutated("t2.known.store") || putfn(R, s, R->fnk[k], R->fnkst[k]);
   }
   R->cur[s] &= (State)~ST_DIRTY;
@@ -2431,7 +2483,7 @@ static int settled (const State *s, int k) {
     return (f & ST_REG) ? (TYPE(f) | ST_REG | (v & ST_DIRTY))
                         : (v & ST_SUM) ? TY_INT : TYPE(f);
   }
-  return v;
+  return (v & ST_FNK) ? TYPE(v) : v;
 }
 
 /* the state of 's', with the state 'v', without a register */
@@ -2539,7 +2591,8 @@ static void merge (TR *R, int m, const State *s) {
     if (N->dirty == 0) n = ((v & ST_REG) && nohoist(R, N->pc, k, FB_NOHOIST)) ?
                             (N->key ? noreg(R, k, v) : 0) : v;
     else if (v == o) n = o;
-    else if (ISARR(R, k) || ((v | o) & (ST_VIRT | ST_FNK)) ||
+    else if (ISARR(R, k) || ((v | o) & ST_VIRT) ||
+             ((v & ST_FNK) && !TYPE(v)) || ((o & ST_FNK) && !TYPE(o)) ||
              (ISKEPT(R, k) && (!v || !o)) ||
              (k < R->nf && !BIT(LV(R, N->pc), k))) n = 0;
     else if (!TYPE(settled(s, k)) != !TYPE(settled(d, k)) && ismixed(R, k))
@@ -2927,6 +2980,7 @@ static int killslots (TR *R, int lo, int hi) {
    copies are made here, for the order matters: where 'b' has its value is
    looked up now, not before other slots were killed; it may be in 'a'
    already; and what was a copy of 'a' must get its value first */
+static int setnum (TR *R, int a, const Opnd *o);
 static int copyslot (TR *R, int a, int b) {
   b = srcof(R, b);
   if (a == b) return 1;
@@ -2934,6 +2988,14 @@ static int copyslot (TR *R, int a, int b) {
     return 0;
   if (!killcopies(R, a)) return 0;
   newvalues(R, a, a + 1);
+  if ((R->cur[b] & ST_FNK) && TYPE(R->cur[b]) && (AOUT(R, R->pc)[a] & W_NUM)) {
+    int k = SRC(R->cur[b]);  /* a number not stored yet: into a register */
+    Opnd x;
+    opimm(&x, l_castU2S(R->fnk[k]));
+    x.ty = TYPE(R->cur[b]);
+    if (x.ty == TY_FLT) memcpy(&x.n, &R->fnk[k], 8);
+    return setnum(R, a, &x);
+  }
   R->cur[a] = (R->cur[b] & (ST_VIRT | ST_FNK)) ? R->cur[b] : (State)COPYOF(b);
   R->facts[a] = R->facts[b];
   return 1;
@@ -3010,7 +3072,8 @@ static int fixup (TR *R, int m, unsigned need) {
   }
   for (s = 0; s < R->ns; s++)  /* stores first */
     if ((R->cur[s] & (ST_DIRTY | PENDING)) == ST_DIRTY &&
-        !((d[s] & ST_DIRTY) && TYPE(d[s]) == TYPE(R->cur[s])))
+        !((d[s] & ST_DIRTY) && TYPE(d[s]) == TYPE(R->cur[s]) &&
+          (!(R->cur[s] & ST_FNK) || R->cur[s] == d[s])))  /* (not in a register) */
       if (!flush1(R, s)) return 0;
   for (s = 0; s < ROOM(R); s++) {  /* registers that do not stay: a load
                                   below may take them, and a guard fail */
@@ -3193,7 +3256,7 @@ static int edgenode (TR *R, int tpc) {
     m = N->succ[N->nsucc];
     if ((m < 0 || R->nodes[m].pc != tpc) && !luaJ_mutated("t2.mm.route")) {
       OpCode op = GET_OPCODE(R->code[R->pc]);
-      if (op == OP_TEST || op == OP_EQK || (op == OP_CALL && !R->inl[R->pc] &&
+      if (op == OP_TEST || op == OP_TESTSET || op == OP_EQK || (op == OP_CALL && !R->inl[R->pc] &&
           typesite(R, R->pc))) return -1;  /* (no way for MARK, who knew the type:
                                           what has it found no register) */
       R->why = "another edge";  /* MARK believed in a fact that did not last */
@@ -3986,8 +4049,6 @@ static int memop (TR *R, int pc) {
       slotitem(R, JIT_ST_tr_settop, a + 1) < 0) return 0;
   if (op == OP_SELF && !foundmethod(R, pc)) return 0;
   if (op == OP_GETTABUP && !foundglob(R, pc, R->open[pc])) return 0;
-  if (op == OP_LOADK && isarg(R, pc))
-    R->selff = FACT(layoutof(R, 0, gcvalue(&KT(R, pc)[GETARG_Bx(i)]), LY_IS));
   if (get < MAXFACTS) {
     R->facts[a] = 0;  /* (it was the table) */
     if (!isclosure(R, a, g, newexit(R, EX_GUARD, pc + 1, pc, a, 0))) return 0;
@@ -5726,11 +5787,22 @@ static int deffn (TR *R, int a, uint64_t fn, int st) {
   t->pc0 = t->pc1 = fn; t->a = (uint32_t)st;
   newvalues(R, a, a + 1);
   while (k < R->nfnk && (R->fnk[k] != fn || R->fnkst[k] != st)) k++;
-  if (k == TR_MAXFNK) return putfn(R, a, fn, st);
+  if (k == TR_MAXFNK) return putfn(R, a, fn, st);  /* (type: 'guessn') */
   R->fnk[k] = fn; R->fnkst[k] = (short)st;
   R->nfnk += (k == R->nfnk);
-  R->cur[a] = FNK(k);
+  R->cur[a] = FNK(k) | (st == JIT_ST_tr_seti ? TY_INT : st == JIT_ST_tr_setf ? TY_FLT : 0);
   return 1;
+}
+
+/* slot A gets the constant 'k', or the number 'x' if that is NULL */
+static int defconst (TR *R, int pc, const TValue *k, const Opnd *x) {
+  uint64_t v = ADDR(k);
+  if (k == NULL) memcpy(&v, x->ty == TY_INT ? (void *)&x->i : (void *)&x->n, 8);
+  if (!deffn(R, GETARG_A(R->code[pc]), v, k != NULL ? JIT_ST_tr_setk :
+             x->ty == TY_INT ? JIT_ST_tr_seti : JIT_ST_tr_setf)) return 0;
+  if (k != NULL && isarg(R, pc))
+    R->selff = FACT(layoutof(R, 0, gcvalue(k), LY_IS));
+  return fall(R, pc + 1);
 }
 
 /* slot 'a' gets the C function 'fn' */
@@ -6923,7 +6995,7 @@ static int leave (TR *R, int pc) {
 static void divisor (TR *R, int pc, Opnd *y) {
   OpCode op = GET_OPCODE(R->code[pc]);
   int k;
-  if (op != OP_DIV && op != OP_IDIV && op != OP_MOD) return;
+  if (y->isk || (op != OP_DIV && op != OP_IDIV && op != OP_MOD)) return;
   for (k = 0; k < R->nlayout; k++)
     if (R->layout[k].ty == LY_INT && hasfact(R, srcof(R, y->slot), k)) {
       opimm(y, (lua_Integer)(uintptr_t)R->layout[k].key);
@@ -6979,7 +7051,7 @@ static int lower (TR *R, int n) {
   const LClosure *g;
   R->n = n; R->pc = pc; R->pop = 0; R->selff = 0; R->upt = -1; R->isdiv = -1;
   R->into = -1; R->iscopy = R->asks = 0;
-  R->nodes[n].nsucc = 0;
+  R->nodes[n].nsucc = R->nodes[n].taken = 0;
   if (R->mode == M_MARK)
     for (d = 0; d < MAXFNS; d++) R->nodes[n].succ[d] = -1;  /* no edge yet */
   R->w = R->weight[pc - R->h];
@@ -7016,7 +7088,11 @@ static int lower (TR *R, int n) {
   }
   else if (R->nkept && op >= OP_SETTABUP && op <= OP_SETFIELD &&
            (R->into = stkept(R, pc)) < -1) return 0;
-  if ((d = onlyway(R, pc)) != 0) return d > pc ? fall(R, d) : jumpback(R, d);
+  if ((d = onlyway(R, pc)) != 0) {
+    R->nodes[n].taken = (op == OP_TESTSET && GETARG_k(i));
+    if (R->nodes[n].taken && !copyslot(R, a, b)) return 0;
+    return d > pc ? fall(R, d) : jumpback(R, d);
+  }
   if (R->anyvirt) {
     d = lowvirt(R, pc);
     if (d >= 0) return d;
@@ -7092,9 +7168,11 @@ static int lower (TR *R, int n) {
     case P_MOVE: return lowmove(R, pc, a, b);
     case P_VARG: return lowvarg(R, pc);
     case P_LOADN: {
-      if (!(AOUT(R, pc)[a] & W_NUM)) return memop(R, pc);
       if (op == OP_LOADK) opk(&x, &KT(R, pc)[GETARG_Bx(i)]);
       else { opimm(&x, GETARG_sBx(i)); if (op == OP_LOADF) x.ty = TY_FLT; }
+      if (!(AOUT(R, pc)[a] & W_NUM))  /* (a step: 'shortloop' looks at it) */
+        return GET_OPCODE(R->code[pc + 1]) == OP_FORPREP ? memop(R, pc) :
+               defconst(R, pc, NULL, &x);
       if ((AOUT(R, pc)[a] & W_DIV) && x.ty == TY_INT && x.i > 0)
         R->isdiv = layoutof(R, 0, (const void *)(uintptr_t)x.i, LY_INT);
       return setnum(R, a, &x) && fall(R, pc + 1);
@@ -7136,6 +7214,7 @@ static int lower (TR *R, int n) {
     case P_NEWT: return lownewt(R, pc);
     default:
       if (op == OP_GETTABLE && (d = lowgetis(R, pc)) >= 0) return d;
+      if (op == OP_LOADK) return defconst(R, pc, &KT(R, pc)[GETARG_Bx(i)], NULL);
       return op == OP_SELF ? lowself(R, pc) :
              op == OP_LEN ? lowlen(R, pc) : memop(R, pc);
   }
