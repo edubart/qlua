@@ -2962,9 +2962,12 @@ static int defmem (TR *R, int a) {
   return 1;
 }
 
-/* does a pending copy 'f' go to a register on an edge to state 't'? */
-#define edgereg(R,f,t)	(((f) & PENDING) && ((t) & ST_REG) &&  \
-	((R)->cur[SRC(f)] & ST_REG) && TYPE((R)->cur[SRC(f)]) == TYPE(t))
+/* does the pending copy 'f' in slot 's' go to a register on an edge to state 't'?
+   (Not when another edge of the node has it in one of the other type) */
+#define edgereg(R,s,f,t)	(((f) & PENDING) && ((t) & ST_REG) &&  \
+	((R)->cur[SRC(f)] & ST_REG) && TYPE((R)->cur[SRC(f)]) == TYPE(t) &&  \
+	(!(OUT(R, (R)->n)[s] & ST_REG) || TYPE(OUT(R, (R)->n)[s]) == TYPE(t) ||  \
+	 luaJ_mutated("t2.mix.reg")))
 
 /* is slot 's' the source of a pending copy in the state 'd'? */
 static int issource (TR *R, const State *d, int s) {
@@ -2997,7 +3000,7 @@ static int fixup (TR *R, int m, unsigned need) {
       if (!(t & ST_DIRTY) && !flush1(R, s)) return 0;
       R->cur[s] = (State)t;
     }
-    else if (edgereg(R, f, t)) {
+    else if (edgereg(R, s, f, t)) {
       int c = R->wcol[webfind(R, WIN(R, m, s))];
       if (!movereg(R, TYPE(t), c, R->creg[SRC(f)]) || !addsum(R, c, f)) return 0;
       R->creg[s] = (signed char)c;
@@ -3222,7 +3225,7 @@ static int edgenode (TR *R, int tpc) {
     for (s = 0; s < R->ns; s++) {
       int c = R->cur[s];
       if (c == 0) continue;
-      if (edgereg(R, c, d[s]) && c != d[s]) c = d[s];
+      if (edgereg(R, s, c, d[s]) && c != d[s]) c = d[s];
       if (!(c & ST_REG)) continue;
       OUT(R, R->n)[s] = (State)c;  /* (union over the edges) */
       if ((in[s] & ST_REG) && TYPE(in[s]) == TYPE(c))
@@ -6872,8 +6875,8 @@ static int lowclose (TR *R, int pc) {
 
 /* math.min or math.max of an integer and a float (in slot 'f') whose types are
    known: the first operand, unless the other is less, or greater.  Each way goes on
-   with its type; one slot has no two registers after a node, so the integer, which
-   is mostly the one to begin with, goes to memory */
+   with its type; one slot has no two registers after a node ('edgereg'), so the
+   integer, which is mostly the one to begin with, goes to memory */
 static int lowtwomm (TR *R, int pc, int f) {
   int a = GETARG_A(R->code[pc]), ismin = builtin(R, pc, 0) == MO_MIN;
   Opnd x, y;
@@ -6883,9 +6886,7 @@ static int lowtwomm (TR *R, int pc, int f) {
          cmpjump(R, pc, "lt", ismin ? &y : &x, ismin ? &x : &y, f == a + 2,
                  pc + 1, f) &&
          copyslot(R, a, 2 * a + 3 - f - luaJ_mutated("t2.mix.pick")) &&
-         flush1(R, a) &&
-         (R->cur[a] = (State)(luaJ_mutated("t2.mix.reg") ? R->cur[a] : TY_INT)) &&
-         fall(R, pc + 1);
+         flush1(R, a) && fall(R, pc + 1);
 }
 
 /* math.min or math.max of an integer and a float: in the slots */
