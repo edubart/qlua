@@ -101,3 +101,21 @@ local function h(a, x, n) local c = 0 for i = 1, n do if a + i > x then c = c + 
 for _ = 1, 60 do h(5, 20.5, 30) end
 print(h((1 << 53) - 10, 2.0^53, 30), h(-(1 << 53) - 10, -2.0^53, 30), h(math.maxinteger - 3, 2.0^63, 9))
 end
+
+-- booleans whose tags are checked before the loop, tested on both ways
+do
+  local function count(t, n)
+    local c, d = 0, 0
+    for k = 1, n do
+      if not t[k] then c = c + k end
+      if t[k] then d = d + k end
+    end
+    return c, d
+  end
+  local t = {}
+  for i = 1, 100 do t[i] = i % 3 == 0 end
+  for _ = 1, 60 do count(t, 100) end
+  print(count(t, 100))
+  t[50] = nil; print(count(t, 100))
+  t[50] = 0; print(count(t, 100))
+end

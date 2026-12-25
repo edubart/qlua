@@ -1253,7 +1253,7 @@ static void cknolayouts (Ck *K, CkSt *S, int had) {
       const Layout *y = &K->R->layout[k];
       if (y->ty == LY_TPL || y->ty == LY_UPS || y->ty == LY_SELF ||
           y->ty == LY_CI || y->ty == LY_IS || y->ty == LY_FROM ||
-          y->ty == 0)
+          y->ty == 0 || (had < 0 && y->ty >= LY_ROOM))
         continue;
     }
     if (SETSFIELD(in) && k < (uintptr_t)K->R->nlayout) {
@@ -1264,7 +1264,7 @@ static void cknolayouts (Ck *K, CkSt *S, int had) {
       if ((y->ty == LY_GLOBAL || y->ty == LY_CLASS || y->ty == LY_MM ||
            y->ty == LY_GET || (y->ty == LY_METHOD && y->nc == 0)) && y->key != key && y->key2 != key &&
           strncmp(getstr((const TString *)key), "__", 2) != 0) continue;
-      if (had && (y->ty == LY_KEY || y->ty == LY_LID || (ISTYPED(y) && y->key != key))) continue;
+      if (had > 0 && (y->ty == LY_KEY || y->ty == LY_LID || (ISTYPED(y) && y->key != key))) continue;
     }
     if (k <= MAXFACTS || (S->f[i].fn & CKITEM)) S->f[i].fn = 0;
   }
@@ -1634,7 +1634,8 @@ static void ckitem1 (Ck *K, CkSt *S, CkSt *J) {
     USE(a);
     if (op == OP_SETTABLE) USE(b);
     if (!GETARG_k(i)) USE(GETARG_C(i));
-    ckstored(K, S, 1);
+    if (IS("tm_grow_v") && vtype(S, S->L[0][b]) != TY_INT) cknolayouts(K, S, -1);
+    ckstored(K, S, !IS("tm_grow_v"));
     memcpy(J->L[2], S->L[1], sizeof(S->L[1]));  /* (it goes on elsewhere) */
   }
   else if (IS("t2_ishl_") || IS("t2_ishr_") || IS("t2_isar_")) {
