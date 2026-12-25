@@ -786,17 +786,28 @@ T2_STENCIL(tr_setcl) {
   for (n = MAINPOS(t, gco2ts(k)->hash);  \
        !(keyval(n).gc == (k) && keyisshrstr(n));  \
        n += gnext(n)) if (gnext(n) == 0) { n = NULL; break; }
-/* R[A] is a table with metatable PC1 that has no string PC0 */
+/* R[A] is a table with metatable PC1 that has no string PC0, like all tables of
+   layout B ('luaJ_lidlacks') */
 #define TR_OBJOF(nm,obj)  \
 T2_STENCIL(nm) {  \
   const TValue *o = obj;  \
-  GCObject *key = (GCObject *)JIT_U64(PC0);  \
+  GCObject *key;  \
   const Node *n;  \
   T2_X0IF(!ttistable(o), "t2.class.table")  \
   T2_X0IF((uint64_t)(uintptr_t)hvalue(o)->metatable != JIT_U64(PC1), "t2.class.other")  \
+  if (jit_likely(hvalue(o)->node->u.lid == JIT_U32(B)) ||  \
+      JIT_MUTATED("t2.class.lid")) { TR_CKLID  T2_NEXT(); }  \
+  key = (GCObject *)JIT_U64(PC0);  \
   TR_FIND(n, hvalue(o), key)  \
   T2_X0IF(n != NULL, "t2.class.own")  \
   T2_NEXT(); }
+#if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
+#define TR_CKLID  \
+  key = (GCObject *)JIT_U64(PC0);  \
+  TR_FIND(n, hvalue(o), key)  if (n != NULL) luaJ_h_assertfail(__LINE__);
+#else
+#define TR_CKLID
+#endif
 TR_OBJOF(tr_objof, JIT_vRA)
 TR_OBJOF(tr_objof_u, JIT_UPVAL()->v.p)  /* (_u: in an upvalue) */
 /* its metatable, K[2], leads to the closure PC1, of the Proto K[0], for this

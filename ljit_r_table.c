@@ -240,7 +240,7 @@ static int newfield (lua_State *L, Table *t, const TValue *key, const TValue *v)
 ** Layouts.  All tables with the same strings as keys at the same nodes can have
 ** the same number, in their first node: one comparison then tells where the
 ** fields of a table are.  A new hash part has none ('allochash'), a key that is
-** put into a node takes the number away ('insertkey', 'T_NEWKEY'), and copies of
+** put into a node takes the number away ('insertkey', 'T_NEWKEY', 'revive'), and copies of
 ** a template have that of the template.
 ** (Nodes with other keys, or with dead ones, count as free: nothing is said of
 ** them.  A string may die: then its number means whatever has its address, and
@@ -299,6 +299,17 @@ int luaJ_givelid (lua_State *L, Table *t) {
 int luaJ_lidhas (lua_State *L, int id, uint32_t off, unsigned lsize, const void *key) {
   const JitLid *y = &((JitHint *)(void *)G(L)->jit)->lids[id];
   return y->lsize == lsize && y->key[off / sizeof(Node)] == key;
+}
+
+/* the number of the layout of 't' if the string 'key' is not in it; or MAXLIDS,
+   which no table has.  (One without a number gets none: that would change what
+   'luaJ_lidof' answers.) */
+int luaJ_lidlacks (lua_State *L, const Table *t, const void *key) {
+  int k, id = gnode(t, 0)->u.lid;
+  for (k = 0; id > 0 && k < 1 << LIDBITS; k++)
+    if (((JitHint *)(void *)G(L)->jit)->lids[id].key[k] == key &&
+        !luaJ_mutated("t2.class.lidkey")) return MAXLIDS;
+  return id > 0 ? id : MAXLIDS;
 }
 
 /* the layout with the string 'key' where the inline cache ('off', 'lsize') says, if
@@ -455,6 +466,7 @@ static void revive (lua_State *L, Table *t, const TValue *key) {
         if (m += gnext(m), m != n && !isempty(gval(m)) && (!keyisshrstr(m) ||
             gnode(t, lmod(keystrval(m)->hash, sizenode(t))) == n)) return;
       setnodekey(n, key);
+      if (!luaJ_mutated("t1.revive.lid")) gnode(t, 0)->u.lid = 0;
       luaC_barrierback(L, obj2gco(t), key);
       return;
     }

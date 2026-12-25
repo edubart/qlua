@@ -475,8 +475,9 @@ static void cksameup (Ck *K, CkSt *S) {
   for (i = 0; i < RF0 + 8; i++) if (S->reg[i] == v) S->reg[i] = x;
 }
 
-/* 'notab': the place of this store to an item had no table.  (SETLIST fills a
-   table that is as young as this turn: none of theirs) */
+/* 'notab': the place of this store to an item had no table, whatever 'plan'
+   says (it is of all nodes, this one may know the type of its key).  (SETLIST
+   fills a table that is as young as this turn: none of theirs) */
 static void ckkept (Ck *K, const CkSt *S, const Val *B, Val *A, int notab) {
   TR *R = K->R;
   Instruction i = R->code[K->pc];
@@ -501,7 +502,8 @@ static void ckkept (Ck *K, const CkSt *S, const Val *B, Val *A, int notab) {
     const Kept *v = &R->kept[k];
     ckkeptis(R, A, NULL, k);
     if (ISSUM(v)) continue;
-    if (plan == P_BRIDGE || (plain && ((set && plan != P_SET && (v->op != KUPVAL || v->key)) ||
+    if (plan == P_BRIDGE || (plain && ((set && plan != P_SET && !notab &&
+         (v->op != KUPVAL || v->key)) ||
         (set && v->key == NULL && v->op != KUPVAL && !(notab && v->ty == TY_TAB)) ||
         (op == OP_CALL && v->key == NULL && setsitem(R, K->pc)) ||
         (op == OP_SETUPVAL && v->op == KUPVAL) ||
