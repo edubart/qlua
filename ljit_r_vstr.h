@@ -14,15 +14,19 @@ static lua_Number flogb (lua_Number x, lua_Number b) {
          l_mathop(log)(x) / l_mathop(log)(b);
 }
 
+/* (as lmathlib.c has it: GCC's own code gives other NaNs than the C library) */
+static lua_Number ffmod (lua_Number x, lua_Number y) { return l_mathop(fmod)(x, y); }
+
 /* 'args': the type of each: i, f; n: any number, made a float.  'res': of the
    result.  'how' it is made:
    =  it is the argument
    d  stencil 'st'_<d>, of register d, to there
    b  'st'_<d>_<b>, of d and register b, to d (floats: in F7); the first two
       arguments, the result and the third, and so on
+   r  the same of two integers, in this order; the second is neither 0 nor -1
    7  'st'_<d>_7, of F7, to d; it may refuse
    *  the argument times 'x'
-   c  the C function 'f' of floats
+   c  the C function 'f' of floats (x: it is ffmod)
    m  x % y of floats (which 'f' computes if it has to) */
 typedef struct VLib {
   char lib; const char *name, *args; char res, how; const char *st; FltFn f;
@@ -58,6 +62,8 @@ static const VLib vlib[] = {
   {'m', "acos", "n", 'f', 'c', NULL, FN(acos), 0},
   {'m', "atan", "n", 'f', 'c', NULL, FN(fatan), 0},
   {'m', "atan", "nn", 'f', 'c', NULL, FN(atan2), 0},
+  {'m', "fmod", "ii", 'i', 'r', "t2_irem", NULL, 0},
+  {'m', "fmod", "nn", 'f', 'c', NULL, FN(ffmod), 1},
 };
 #define NVLIB	((int)(sizeof(vlib) / sizeof(vlib[0])))
 
@@ -80,14 +86,39 @@ static int vfits (const VC *V, int k, const VR *arg, int n) {
 static VR vlibval (VC *V, int k, const VR *arg, int n) {
   const VLib *f = &vlib[k];
   int ty = f->res == 'i' ? TY_INT : TY_FLT, j;
+  int flt = f->args[0] == 'n';
   VR x = arg[0];
   if (f->how == '=') return x;
-  if (f->args[0] == 'n') x = vtoflt(V, x);
+  if (flt) x = vtoflt(V, x);
   if (f->how == '*') return varith(V, VO_MUL, x, vkflt(V, f->x));
   if (n == 1) return vemit(V, f->how == '7' ? VO_LIBX : VO_LIB, ty, x, 0, 0, k, 0, -1);
+  if (f->how == 'r') {
+    if (ISK(arg[1]) && l_castS2U(KINT(arg[1])) + 1u <= 1u) {
+      V->R->why = "v:divisor"; return 1;
+    }
+    if (!ISK(arg[1])) vemit(V, VO_NZ, 0, arg[1], 0, 0, 0, 0, -1);
+  }
   for (j = 1; j < n; j++)
-    x = PURE(VO_LIB, ty, x, f->args[0] == 'n' ? vtoflt(V, arg[j]) : arg[j], k);
+    x = PURE(VO_LIB, ty, x, flt ? vtoflt(V, arg[j]) : arg[j], k);
   return x;
+}
+
+/* math.random, the closure 'fn', of 'n' integers */
+static VR vrandom (VC *V, VR fn, const VR *arg, int n) {
+  VR f = PURE(VO_PTR, TY_TAB, fn, 0, (int)offsetof(CClosure, f)), st, lo, up;
+  vemit(V, VO_IS, 0, f, vkbits(V, TY_TAB, ADDR(luaJ_libfn('r', ""))), 0, 0, 0, -1);
+  V->floor = V->at;
+  st = PURE(VO_PTR, TY_TAB, fn, 0, (int)offsetof(CClosure, upvalue));
+  V->floor = 0;
+  if (n == 0) return veffect(V, VO_RAND, TY_FLT, st, 0, 0, 0);
+  lo = n == 1 ? vkint(V, 1) : arg[0]; up = arg[n - 1];
+  if (VI(lo)->ty != TY_INT || VI(up)->ty != TY_INT || n > 2 ||
+      (ISK(lo) && ISK(up) && KINT(lo) > KINT(up))) {  /* (0 has a sense, too) */
+    V->R->why = "v:random"; return 1;
+  }
+  if (!ISK(lo) || !ISK(up)) vemit(V, VO_GE, 0, up, lo, 0, 0, 0, -1);
+  return viarith(V, VO_ADD,
+                 veffect(V, VO_RAND, TY_INT, st, viarith(V, VO_SUB, up, lo), 0, 0), lo);
 }
 
 /* the call at 'pc' */
@@ -97,10 +128,16 @@ static int vcall (VC *V, int pc) {
   int a = GETARG_A(i), n = vargend(R, pc) - a - 1, c = GETARG_C(i), k, j;
   VR fn = RD(a), arg[8];
   if (R->why) return 0;
-  if (VI(fn)->ty != TY_CFN) return fail(R, "v:function");
-  if (n < 1 || n > 8 || c > 2) return fail(R, "v:arguments");
+  if (VI(fn)->ty != TY_CFN && VI(fn)->ty != TY_CCL) return fail(R, "v:function");
+  if (n < (VI(fn)->ty == TY_CFN) || n > 8 || c > 2) return fail(R, "v:arguments");
   for (j = 0; j < n; j++) arg[j] = RD(a + 1 + j);
   if (R->why) return 0;
+  if (VI(fn)->ty == TY_CCL) {
+    vemit(V, VO_ROOM, 0, 0, 0, 0, V->calltop, 0, -1);
+    fn = vrandom(V, fn, arg, n);
+    if (c != 1) V->st.s[a] = fn;
+    return R->why == NULL;
+  }
   for (k = VL_NAMED; k < NVLIB; k++)
     if (vfits(V, k, arg, n) && (uint64_t)KINT(fn) ==
         ADDR(luaJ_libfn(vlib[k].lib, vlib[k].name))) break;

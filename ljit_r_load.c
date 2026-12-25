@@ -129,13 +129,13 @@ static int shortconcat (lua_State *L, StkId ra, unsigned int n) {
 }
 
 
-/* the same in a region, which keeps values where a collection does not look */
-int luaJ_h_join (lua_State *L, StkId ra, unsigned int n) {
+/* the same, to slot 'to', in a region, which keeps values where a collection does not look */
+int luaJ_h_join (lua_State *L, StkId ra, unsigned int n, StkId to) {
   char b[2 * MAXJOIN];
   int l = shortjoin(ra, n, b);
   TString *ts = (l < 0) ? NULL : luaJ_newlstr(L, b, cast_sizet(l));
   if (ts == NULL) return 0;
-  setsvalue2s(L, ra, ts);
+  setsvalue2s(L, to, ts);
   return 1;
 }
 

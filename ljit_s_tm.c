@@ -1168,6 +1168,57 @@ JIT_STENCIL(vupv_##d) {  \
   I(d) = (lua_Integer)(uintptr_t)JIT_UPVAL()->v.p; JIT_NEXT(); }  \
 T2_ID(VMISC,d)
 EACHI(VUPV)
+/* strings, by pointer: Id = the length of that in register s; where its characters
+   are; the byte at I5 plus register i or SC (long ones: of any kind) */
+#define VSTR(s,d)  \
+JIT_STENCIL(vslen_##d##_##s) {  \
+  const TString *s_ = VSP(s);  \
+  I(d) = (lua_Integer)tsslen(s_); JIT_NEXT(); }  \
+JIT_STENCIL(vsptr_##d##_##s) {  \
+  I(d) = (lua_Integer)(uintptr_t)getstr(VSP(s)); JIT_NEXT(); }
+#define VSP(s)	((const TString *)(uintptr_t)I(s))
+#define VBYTE(d,nm,i)  \
+JIT_STENCIL(vbyte_5_##d##_##nm) {  \
+  I(d) = *(const lu_byte *)((uintptr_t)I(5) + (uintptr_t)(i)); JIT_NEXT(); }
+#define VBYTE_D(d,i)	VBYTE(d, i, JIT_PLUSS32(I(i), SC))
+/* is register i plus SC, unsigned, less than n? */
+#define VBELOW(i,n)  \
+JIT_STENCIL(vbelow_##i##_##n) {  \
+  T2_X0IF((lua_Unsigned)JIT_PLUSS32(I(i), SC) >= l_castS2U(I(n)), "t2.val.below")  \
+  JIT_NEXT(); }
+/* Id = the string of the byte in register b */
+#define VCHAR(b,d)  \
+JIT_STENCIL(vchar_##d##_##b) {  \
+  TString *c = jit_bytestr(G(L), (unsigned)I(b) & 0xff);  \
+  if (jit_unlikely(c == NULL)) JIT_GOTO(X0);  \
+  I(d) = (lua_Integer)(uintptr_t)c; JIT_NEXT(); }
+#define VSTRS(r)  \
+  T2_ID(VSTR, r) VBYTE(r, k, JIT_S32(SC)) T2_IR(VBYTE_D, r) T2_IR(VBELOW, r) T2_ID(VCHAR, r)
+EACHI(VSTRS)
+/* the function PC0 of ljit_r_lib.c with the B values from slot RA on; its results
+   follow them.  The first k floats are kept.  X0: it did nothing */
+#define VFAST(k)  \
+JIT_STENCIL(vfast_##k) {  \
+  StkId a = JIT_RA;  \
+  int n = (int)JIT_U32(B);  \
+  T_COLDREGS();  \
+  L->top.p = a + n;  \
+  T2_KEEP(n = ((JitLibFn)JIT_U64(PC0))(L, a, n))  \
+  FDEADS(k) FDEAD(k,7)  \
+  if (jit_unlikely(n < 0)) JIT_GOTO(X0);  \
+  JIT_NEXT(); }
+EACHF(VFAST) VFAST(7)
+/* math.random, with its state, a userdata, in register s: a float in F7; I5 = 0 to
+   I5 */
+#define VRST(s)	((uint64_t *)getudatamem((Udata *)(uintptr_t)I(s)))
+#define VRND(s)  \
+JIT_STENCIL(vrndf_##s) {  \
+  F(7) = (lua_Number)(int64_t)(nextrand(VRST(s)) >> 11) * 0x1p-53;  \
+  JIT_NEXT(); }  \
+JIT_STENCIL(vrndi_5_##s) {  \
+  uint64_t *s_ = VRST(s);  \
+  I(5) = l_castU2S(randomto(s_, l_castS2U(I(5)))); JIT_NEXT(); }
+EACHR(VRND) VRND(5)
 /* the end of a turn: count in c, index in i, the step SC */
 #define VLOOP(c,i)  \
 JIT_STENCIL(vloop_##c##_##i) {  \

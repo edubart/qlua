@@ -384,7 +384,9 @@ LUAJ_FUNC lua_CFunction luaJ_libfn (char lib, const char *name);
 LUAJ_FUNC int luaJ_append (lua_State *L, const TValue *o, lua_Integer key,
                            const TValue *v, int region);
 LUAJ_FUNC TString *luaJ_newlstr (lua_State *L, const char *s, size_t l);
-LUAJ_HELPER int luaJ_h_join (lua_State *L, StkId ra, unsigned int n);
+LUAJ_HELPER int luaJ_h_join (lua_State *L, StkId ra, unsigned int n, StkId to);
+LUAJ_FUNC int luaJ_f_sub (lua_State *L, StkId a, int n);
+LUAJ_FUNC int luaJ_f_concat (lua_State *L, StkId a, int n);
 LUAJ_FUNC JitLibFn luaJ_libkeep (lua_CFunction cf, int *kind);
 LUAJ_FUNC int luaJ_istext (const TString *ts);
 LUAJ_HELPER TString *luaJ_h_numstr (lua_State *L, const TValue *o);
