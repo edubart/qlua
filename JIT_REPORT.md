@@ -33,7 +33,7 @@ Not measured again since 2026-12-23: the i9-14900K, peak memory (then 1.4 times 
 ## How it works
 
 - **Tier 1** (`ljit.c`, `ljit_r_*.c`, `ljit_s_*.c`): every bytecode becomes a stencil; values stay on the Lua stack. Inline caches for string keys and classes, inline array access, common library functions without a C frame.
-- **Tier 2** (`ljit_r_tr.c`, `ljit_s_t2.c`, `ljit_s_tm.c`): compiles regions, that is loops, loop nests and function bodies, with any opcode.
+- **Tier 2** (`ljit_r_tr.c`, whose head says what lies in which file, `ljit_s_t2.c`, `ljit_s_tm.c`): compiles regions, that is loops, loop nests and function bodies, with any opcode.
   - Numbers and table pointers are in registers, chosen for the whole region.
   - An opcode without a register form runs its tier-1 stencil and comes back.
   - Small Lua functions are inlined. Of others, as recursive functions, the ways to a return that have no effect are inlined, and where it takes another way the call is made for real from the start (`part` in `inlinefn`), without looking again at what is known: the function, its entry, the room.
@@ -184,7 +184,7 @@ Measured on 2026-12-24 and 25 and left out (instructions, if nothing else is sai
 | real calls kept inside inlined functions, arguments in registers between functions | bound 1% of general programs for over 150 lines, not built |
 | values stored to fields kept in registers over a loop | 0 to -0.35% |
 
-**The size of `ljit_r_tr.c`** was gone through part by part on 2026-12-25. Each mechanism was switched off alone over 163 programs, and what is left has a program or a small loop that loses: upvalues in extra slots (motor_tuning +51%, a loop over globals 4 times), fields at several places (arena_game +2.6%), integer tags not stored again (perms, regsfull +1 to 1.5%), methods behind conditions (100 instead of 61 instructions). The sets do not show everything: a counter in an upvalue takes 1.4 times as long, and joining numbers to a string 2.4 times, without mechanisms that looked worthless there. So a part is removed only after a small loop made for it agrees.
+**The region compiler** was gone through part by part on 2026-12-25. Each mechanism was switched off alone over 163 programs, and what is left has a program or a small loop that loses: upvalues in extra slots (motor_tuning +51%, a loop over globals 4 times), fields at several places (arena_game +2.6%), integer tags not stored again (perms, regsfull +1 to 1.5%), methods behind conditions (100 instead of 61 instructions). The sets do not show everything: a counter in an upvalue takes 1.4 times as long, and joining numbers to a string 2.4 times, without mechanisms that looked worthless there. So a part is removed only after a small loop made for it agrees.
 
 ## Known faults and open questions
 
