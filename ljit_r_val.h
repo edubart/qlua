@@ -755,7 +755,8 @@ static int vinduct (VC *V, VR x, VR *inv, int *sub) {
 static int vitemchk (VC *V, VR t, VR arr, VR b, lua_Integer k, int *pty) {
   VR inv;
   int ty = *pty, sub, l = b ? vinduct(V, b, &inv, &sub) : 0, f;
-  if (l && !VEITHER(ty) && vdom(V, VI(t)->block, V->lp[l].pre)) {  /* all of the loop at once */
+  if (l && !VEITHER(ty) && vdom(V, VI(t)->block, V->lp[l].pre) &&
+      (!(V->lp[l].kill & VBIT(VK_TAGS)) || luaJ_mutated("t2.val.all"))) {  /* all of the loop at once */
     VLoop *L = &V->lp[l];
     int cur = V->cur;
     VState st = V->st;
@@ -1832,8 +1833,10 @@ static int vexitcode (VC *V, Exit *x) {
       R->items[d].pc0 = R->items[d].pc1 = ISK(v) ? V->kv[VI(v)->k] : 0;
     }
     else if (V->need[v] == 1 && VSUM(VI(v))) {
-      if ((d = vireg(V, VI(v)->a, ISCR)) < 0 ||
-          (d = slotitem(R, stidx("t2_sts_%d", d), slot)) < 0) return 0;
+      VR w = VI(v)->a;
+      if ((d = slotitem(R, VHASREG(w) ? stidx("t2_sts_%d", V->loc[w]) : JIT_ST_t2_sts_m,
+                        slot)) < 0) return 0;
+      if (!VHASREG(w)) R->items[d].rb = SLOTS(-1 - V->loc[w]);
       R->items[d].ko = (uint32_t)(KINT(VI(v)->b) + 127);
     }
     else if ((d = VISFLT(v) ? vfreg(V, v, 7) : vireg(V, v, ISCR)) < 0 ||
@@ -1996,7 +1999,8 @@ static int vstagcode (VC *V, const VIns *i) {
   return 1;
 }
 static int vbarrcode (VC *V, const VIns *i) {
-  int a = i->a ? vireg(V, i->a, ISCR) : 0, b = i->b ? vireg(V, i->b, i->a ? 7 : ISCR) : 0;
+  int c = i->a && i->b && !ISK(i->b);  /* (register 7 is only for values in memory) */
+  int a = i->a ? vireg(V, i->a, c || !i->b ? ISCR : 7) : 0, b = i->b ? vireg(V, i->b, c ? 7 : ISCR) : 0;
   Item *t;
   if (a < 0 || b < 0) return 0;
   if (i->k == VB_WATCH) return newitem(V->R, stidx("tm_vwatch_%d", a)) >= 0;
@@ -2326,7 +2330,7 @@ static int vcode (VC *V) {
 #if defined(VDUMP)
 static void vdump (VC *V) {
   static const char *const N[] = {"nop","k","obj","slot","phi","add","sub","mul","div","mod","idiv",
-    "band","bor","bxor","shl","shr","neg","i2f","last","upv","ptr","len","load","store","new","init","bound","tag",
+    "band","bor","bxor","shl","shr","neg","i2f","last","upv","ptr","len","load","store","stag","barr","new","bound","tag",
     "all","lid","nz","nn","is","cmp","loop"};
   int b, j, ph; VR r;
   for (b = 0; b < V->nb; b++) {
