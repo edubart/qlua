@@ -38,8 +38,8 @@
 **
 ** Passes: liveness (which slots are still read), ANT (both backward, per pc;
 ** ANT: slots used as a number before the next bridge or definition), ANALYZE
-** (forward to a fixpoint), MARK (final routes, webs of (node, slot) sharing a register, weights), coloring
-** by weight, EMIT (chains of nodes, then edge stubs and exits).
+** (forward to a fixpoint), MARK (final routes, webs of (node, slot) sharing a
+** register, weights), coloring by weight, EMIT (chains of nodes, then edge stubs and exits).
 ** The same function 'lower' runs in the last three.
 */
 
@@ -261,8 +261,6 @@ typedef struct Stub { Snap from; int node, poll, tpc, item, pop; unsigned need; 
    - TY_INT to TY_ANY: a table with node size and offset 'nc' (an inline cache)
      of the key 'key', whose value has this type;
    - 0 with a 'key': a closure of the Proto, or the C function, 'key';
-   - TY_FLT without 'key': a table with floats in its array part from the index
-     to the limit of the counted loop in slot 'nc';
    - or one of the following */
 typedef uint64_t Facts;
 #define MAXFACTS	64
@@ -302,12 +300,14 @@ typedef uint64_t Facts;
 #define LY_INDEX	23	/* the index of the counted loop in slot 'nc' (now) plus,
 				   or minus, a value that it does not change: 'byindex' */
 #define LY_LID		24	/* a table with layout number 'nc' ('luaJ_givelid') */
-#define LY_ROOM		25	/* (and the next ones: + depth) see 'builtinroom' */
+#define LY_FLOATS	25	/* a table with floats in its array part from the index
+				   to the limit of the counted loop in slot 'nc' */
+#define LY_ROOM		26	/* (and the next ones: + depth) see 'builtinroom' */
 typedef struct Layout {
   uint32_t nc; int ty; const void *key, *key2; const LClosure *cl;
   int pc;              /* LY_GLOBAL, LY_METHOD: where it was looked up first */
 } Layout;
-#define ISTYPED(y)	((y)->key != NULL && (y)->ty != 0 && (y)->ty < LY_METHOD)
+#define ISTYPED(y)	((y)->ty != 0 && (y)->ty < LY_METHOD)
 #define HASNODE(y)	(ISTYPED(y) || (y)->ty == LY_KEY)
 
 #define ANYWAY		(~(uint64_t)0)
@@ -516,7 +516,7 @@ typedef struct TR {
   Facts *looked;                  /* [ns] found out somewhere */
   Facts *gone;                    /* [vn] taken away at the instruction */
   Layout layout[MAXFACTS]; int nlayout;
-  Facts itemf;                    /* those with LY_ITEM */
+  Facts kind[LY_ROOM + 1];        /* which of them have this 'ty' */
   Given given[MAXGIVEN]; int ngiven;
   unsigned need;                  /* of them, for the current edge */
   int sums;                       /* is there any ST_SUM? */
@@ -734,6 +734,36 @@ static void wrslots (TR *R, int pc, int *lo, int *hi) {
 }
 
 #define CST(R,pc)	(R->cst[pc] != JIT_ST_NONE ? R->cst[pc] : PI(R, pc)->st)
+/* a C function of floats and nothing else, which gives a float */
+typedef void (*FltFn) (void);  /* (of one or two arguments) */
+static lua_Number fatan (lua_Number x) { return l_mathop(atan2)(x, 1); }
+static lua_Number fpow (lua_Number x, lua_Number y) {
+  return luai_numpow(NULL, x, y);
+}
+#define FN(f)	((FltFn)(f))  /* (doubles: no 'l_mathop', a cast on Windows) */
+
+/* the library functions with code in regions: library, name, least and largest
+   number of arguments, type of the result (0: of an argument, or see 'specval');
+   from MO_EXP on, what computes it */
+static const struct { char lib; const char *name; int lo, hi, ty; FltFn f; }
+builtins[NBUILTIN] = {
+  {0, NULL, 0, 0, 0, NULL},
+  {'m', "floor", 1, 1, TY_INT, NULL}, {'m', "ceil", 1, 1, TY_INT, NULL},
+  {'m', "sqrt", 1, 1, TY_FLT, NULL}, {'m', "abs", 1, 1, 0, NULL},
+  {'m', "min", 2, 6, 0, NULL}, {'m', "max", 2, 6, 0, NULL},
+  {'b', "assert", 1, 255, 0, NULL}, {'s', "byte", 2, 2, TY_INT, NULL},
+  {'s', "sub", 2, 3, TY_ANY, NULL},
+  {'b', "setmetatable", 2, 2, 0, NULL}, {'b', "type", 1, 1, TY_ANY, NULL},
+  {'m', "type", 1, 1, TY_ANY, NULL},
+  /* (not fmod: stock has GCC's inline code, which gives other NaNs than libm's) */
+  {'m', "exp", 1, 1, TY_FLT, FN(exp)},
+  {'m', "log", 1, 1, TY_FLT, FN(log)}, {'m', "sin", 1, 1, TY_FLT, FN(sin)},
+  {'m', "cos", 1, 1, TY_FLT, FN(cos)}, {'m', "tan", 1, 1, TY_FLT, FN(tan)},
+  {'m', "asin", 1, 1, TY_FLT, FN(asin)}, {'m', "acos", 1, 1, TY_FLT, FN(acos)},
+  {'m', "atan", 1, 1, TY_FLT, FN(fatan)}, {'m', "atan", 2, 2, TY_FLT, FN(atan2)},
+  {'m', "deg", 1, 1, TY_FLT, NULL}, {'m', "rad", 1, 1, TY_FLT, NULL}  /* products */
+};
+
 static const TValue *specdef (TR *R, int pc, int depth, int *ty);
 static VObj *vguess (TR *R, const TValue *v);
 static int vfield (const VObj *o, const TString *k, lua_Integer i);
@@ -818,6 +848,15 @@ static const TValue *firstof (const TValue *t, int key, TRSpec *buf) {
   return NULL;
 }
 
+static const TValue *specval (TR *R, int pc, int s, int depth, int *ty);
+/* the same for result 'k' (from 0) of the inlined function 'x' */
+static const TValue *specret (TR *R, int x, int k, int depth, int *ty) {
+  int ret = R->ctx[x].ret;
+  return (ret < 0 || GET_OPCODE(R->code[ret]) != OP_MOVE ||
+          k >= GETARG_C(R->code[ret])) ? NULL :
+         specval(R, ret, GETARG_B(R->code[ret]) + k, depth, ty);
+}
+
 /* the value slot 's' probably has when 'pc' runs, or NULL ('*ty': its
    type when only that is known) */
 static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
@@ -870,7 +909,7 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
       if (op == OP_CALL) {  /* of what a builtin gives */
         int m = builtin(R, q, depth + 1), a = GETARG_A(R->code[q]) + 1;
         if (m == MO_ASSERT) return specval(R, q, s + 1, depth + 1, ty);
-        if (ISTYPEF(m)) { *ty = TY_ANY; return NULL; }
+        if ((*ty = builtins[m].ty) != TY_UNK) return NULL;
         if (m == MO_SETMT) {
           const TValue *mt = specval(R, q, a + 1, depth + 1, ty);
           VObj *o;
@@ -879,9 +918,6 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
             o->t.metatable = (mt && ttistable(mt)) ? hvalue(mt) : NULL;
           return v;
         }
-        if (m == MO_FLOOR || m == MO_CEIL || m == MO_BYTE) { *ty = TY_INT; return NULL; }
-        if (m == MO_SQRT || m >= MO_EXP) { *ty = TY_FLT; return NULL; }
-        if (m == MO_SUB) { *ty = TY_ANY; return NULL; }
         if ((CST(R, q) == JIT_ST_CALL__isel || CST(R, q) == JIT_ST_CALL__isel0) &&
             GETARG_B(R->code[q]) > 1) {  /* 'select': of the one it gives */
           int n = GETARG_B(R->code[q]) - 2, k = q - 1;
@@ -906,12 +942,8 @@ static const TValue *specval (TR *R, int pc, int s, int depth, int *ty) {
           return NULL;
         }
       }
-      if (R->inl[q] && s > lo && (op == OP_CALL || op == OP_TFORCALL)) {
-        hi = R->ctx[R->inl[q]].ret;  /* one of several results */
-        if (hi < 0 || GET_OPCODE(R->code[hi]) != OP_MOVE ||
-            s - lo >= GETARG_C(R->code[hi])) return NULL;
-        return specval(R, hi, GETARG_B(R->code[hi]) + s - lo, depth + 1, ty);
-      }
+      if (R->inl[q] && s > lo && (op == OP_CALL || op == OP_TFORCALL))
+        return specret(R, R->inl[q], s - lo, depth + 1, ty);
       v = specdef(R, q, depth + 1, ty);
       if (findfb(R, q, s, 6) != NULL) {  /* several methods */
         if (v != NULL && ttisLclosure(v)) addfn(R, clLvalue(v)->p, clLvalue(v), 0);
@@ -1049,11 +1081,10 @@ static const TValue *specdef (TR *R, int pc, int depth, int *ty) {
   int d;
   *ty = TY_UNK;
   if (depth > 6) return NULL;
-  if (R->inl[pc] && GET_OPCODE(i) != OP_SELF && GET_OPCODE(i) != OP_GETFIELD) {
-    d = R->ctx[R->inl[pc]].ret;  /* what the inlined function returns */
-    if (d < 0 || GET_OPCODE(R->code[d]) != OP_MOVE) return NULL;
-    t = specval(R, d, GETARG_B(R->code[d]), depth - 1, ty);
-    if (*ty == TY_NUM) *ty = TY_UNK;  /* (what the slot had last says more) */
+  if (R->inl[pc]) {  /* what the function, or the '__index' one, returns */
+    d = (GET_OPCODE(i) == OP_SELF || GET_OPCODE(i) == OP_GETFIELD);
+    t = specret(R, R->inl[pc], 0, d ? depth + 1 : depth - 1, ty);
+    if (!d && *ty == TY_NUM) *ty = TY_UNK;  /* (the slot's last value says more) */
     return t;
   }
   switch (GET_OPCODE(i)) {
@@ -1064,11 +1095,6 @@ static const TValue *specdef (TR *R, int pc, int depth, int *ty) {
     case OP_GETUPVAL: return upval(R, pc);
     case OP_GETTABUP: return tabget(R, upval(R, pc), &KT(R, pc)[GETARG_C(i)]);
     case OP_SELF: case OP_GETFIELD:
-      if (R->inl[pc]) {  /* what the '__index' function gives */
-        d = R->ctx[R->inl[pc]].ret;
-        return (d < 0 || GET_OPCODE(R->code[d]) != OP_MOVE) ? NULL :
-               specval(R, d, GETARG_B(R->code[d]), depth + 1, ty);
-      }
       t = specval(R, pc, GETARG_B(i), depth, &d);
       for (d = 0; d < 8 && GET_OPCODE(i) == OP_SELF; d++)  /* (any method) */
         if (t == &R->specbuf[d].v && R->specbuf[d].mixed != NULL) {
@@ -1366,35 +1392,6 @@ static int setsitem (TR *R, int pc) {
          st == JIT_ST_tm_CALL__tremove0 || (st == JIT_ST_tm_CALL__lib &&
          luaJ_libkeep(R->cfn[pc], &kind) != NULL && (kind & 2));
 }
-
-/* a C function of floats and nothing else, which gives a float */
-typedef void (*FltFn) (void);  /* (of one or two arguments) */
-static lua_Number fatan (lua_Number x) { return l_mathop(atan2)(x, 1); }
-static lua_Number fpow (lua_Number x, lua_Number y) {
-  return luai_numpow(NULL, x, y);
-}
-#define FN(f)	((FltFn)(f))  /* (doubles: no 'l_mathop', a cast on Windows) */
-
-/* the library functions with code in regions: library, name, least and largest
-   number of arguments; from MO_EXP on, what computes the result */
-static const struct { char lib; const char *name; int lo, hi; FltFn f; }
-builtins[NBUILTIN] = {
-  {0, NULL, 0, 0, NULL},
-  {'m', "floor", 1, 1, NULL}, {'m', "ceil", 1, 1, NULL},
-  {'m', "sqrt", 1, 1, NULL}, {'m', "abs", 1, 1, NULL},
-  {'m', "min", 2, 6, NULL}, {'m', "max", 2, 6, NULL},
-  {'b', "assert", 1, 255, NULL}, {'s', "byte", 2, 2, NULL},
-  {'s', "sub", 2, 3, NULL},
-  {'b', "setmetatable", 2, 2, NULL}, {'b', "type", 1, 1, NULL},
-  {'m', "type", 1, 1, NULL},
-  {'m', "exp", 1, 1, FN(exp)},  /* (not fmod: stock has GCC's inline code,
-                                   which gives other NaNs than libm's) */
-  {'m', "log", 1, 1, FN(log)}, {'m', "sin", 1, 1, FN(sin)},
-  {'m', "cos", 1, 1, FN(cos)}, {'m', "tan", 1, 1, FN(tan)},
-  {'m', "asin", 1, 1, FN(asin)}, {'m', "acos", 1, 1, FN(acos)},
-  {'m', "atan", 1, 1, FN(fatan)}, {'m', "atan", 2, 2, FN(atan2)},
-  {'m', "deg", 1, 1, NULL}, {'m', "rad", 1, 1, NULL}  /* (products) */
-};
 
 /* 'm' is a product with this */
 #define FACTOR(m)	((m) == MO_DEG ? 180.0 / MATH_PI : MATH_PI / 180.0)
@@ -2648,7 +2645,7 @@ static void merge (TR *R, int m, const State *s) {
 ** a new key in a node without a value.  Stores from number registers keep the
 ** type.  Facts belong to values: a slot that changes gets those of the new one.
 ** The floats of a loop go with a store of another type by an integer key, and
-** when it starts again, with another range ('noitems').  An item that has a
+** when it starts again, with another range ('nofloats').  An item that has a
 ** value keeps one until a store of what may be nil, and is known by a slot,
 ** until that changes ('newvalues').
 */
@@ -2666,7 +2663,7 @@ static void forget (TR *R, Facts f) {
 static Facts newvalues (TR *R, int lo, int hi) {
   Facts f = 0, m;
   int s;
-  for (m = R->itemf; m; m &= m - 1) {
+  for (m = R->kind[LY_ITEM]; m; m &= m - 1) {
     int k = (int)(R->layout[__builtin_ctzll(m)].nc & 0xff);
     if (k >= lo && k < hi) f |= m & -m;
   }
@@ -2681,15 +2678,12 @@ static Facts newvalues (TR *R, int lo, int hi) {
   return f;
 }
 
-/* forget the items of loop 'l', or of all (-1) */
-static void noitems (TR *R, int l) {
-  Facts f = 0;
-  int i;
-  for (i = 0; i < R->nlayout; i++) {
-    const Layout *y = &R->layout[i];
-    if (y->key == NULL && (l < 0 || (int)(y->nc & 0xff) == l)) f |= (Facts)1 << i;
-  }
-  forget(R, f & ~R->itemf);
+/* forget the floats of loop 'l', or of all (-1) */
+static void nofloats (TR *R, int l) {
+  Facts f = R->kind[LY_FLOATS], m;
+  for (m = f; l >= 0 && m; m &= m - 1)
+    if ((int)(R->layout[__builtin_ctzll(m)].nc & 0xff) != l) f &= ~(m & -m);
+  forget(R, f);
 }
 
 static int layoutcl (TR *R, uint32_t nc, const void *key, const void *key2,
@@ -2699,14 +2693,6 @@ static Kept place (TR *R, int h, int pc);
 static int newkept (TR *R, const Kept *v);
 #define layoutof(R,nc,key,ty)	layoutcl(R, nc, key, NULL, ty, NULL)
 #define hasfact(R,s,i)	((i) < MAXFACTS && ((R)->facts[s] >> (i) & 1))
-
-/* the index of a loop, or what may be added, changes: no slot has a sum of them */
-static void noindex (TR *R) {
-  Facts f = 0;
-  int i;
-  for (i = 0; i < R->nlayout; i++) if (R->layout[i].ty == LY_INDEX) f |= FACT(i);
-  forget(R, f);
-}
 
 /* from those before the current instruction to those after it */
 static void factsafter (TR *R) {
@@ -2724,8 +2710,9 @@ static void factsafter (TR *R) {
   if (f) R->facts[a + (op == OP_SELF)] = f;
   if (R->selff) R->facts[a] = R->selff;
   if (R->isdiv >= 0) R->facts[a] |= FACT(R->isdiv);
-  if (op == OP_FORPREP && !luaJ_mutated("t2.fact.loop")) noitems(R, a);
-  if (op == OP_FORLOOP) noindex(R);  /* (there is no other way out: 'lend') */
+  if (op == OP_FORPREP && !luaJ_mutated("t2.fact.loop")) nofloats(R, a);
+  if (op == OP_FORLOOP)  /* (there is no other way out: 'lend') */
+    forget(R, R->kind[LY_INDEX]);
 }
 
 /* does the state 's' at a back-edge know more than node 'n', the loop's
@@ -2748,15 +2735,6 @@ static int knowsmore (TR *R, const State *s, int n) {
   return 0;
 }
 
-/* the facts that are checks of methods, or of what is of type 'ty' */
-static Facts ofmeth (TR *R, int ty) {
-  Facts f = 0;
-  int i;
-  for (i = 0; i < R->nlayout; i++)
-    if (R->layout[i].ty == LY_METHOD || R->layout[i].ty == ty) f |= FACT(i);
-  return f;
-}
-
 /* does what is in slot 's' stay there in loop 'h'? */
 static int lasting (TR *R, int h, int s) {
   return s < R->nf ? !BIT(&R->lw[h * 4], s) : !(R->lw[h * 4 + 3] >> 63);
@@ -2768,7 +2746,7 @@ static int lasting (TR *R, int h, int s) {
    condition is looked up once.  What is wanted has to be known from the start:
    when it grows, and the steady node 'm' exists, the analysis begins again */
 static int lacks (TR *R, int h, int m) {
-  Facts all = 0, f, of = ofmeth(R, LY_CLASS);
+  Facts all = 0, f, of = R->kind[LY_METHOD] | R->kind[LY_CLASS];
   int s;
   for (s = 0; s < R->ns; s++) all |= R->facts[s];
   for (s = 0; s < R->ns && R->mode == M_ANALYZE; s++)
@@ -2790,11 +2768,11 @@ static int lacks (TR *R, int h, int m) {
 /* The ways through a counted loop meet at its FORLOOP, at node 'n': when some
    lack such a check, they have to be told apart there, not after it */
 static void waysmeet (TR *R, int h, int tpc, int n) {
-  Facts of;
   int s;
   if (GET_OPCODE(R->code[tpc]) != OP_FORLOOP || R->mode != M_ANALYZE || n < 0) return;
-  for (s = 0, of = ofmeth(R, LY_METHOD); s < R->ns; s++)
-    if (((R->facts[s] ^ R->nodes[n].facts[s]) & of) && lasting(R, h, s)) {
+  for (s = 0; s < R->ns; s++)
+    if (((R->facts[s] ^ R->nodes[n].facts[s]) & R->kind[LY_METHOD]) &&
+        lasting(R, h, s)) {
       R->lhead[h] = tpc; R->again = 1;
       return;
     }
@@ -3019,15 +2997,12 @@ static int copyslot (TR *R, int a, int b) {
 
 /* a store into an upvalue may change any other (two may be one variable) */
 static void forgetupv (TR *R) {
-  Facts f = 0;
-  int s;
-  for (s = 0; s < R->nlayout; s++)  /* (what is known through one) */
-    if ((R->layout[s].ty == LY_UPVAL && !luaJ_mutated("t2.upv.what")) ||
-        (R->layout[s].ty == LY_FROM && !luaJ_mutated("t2.get.upv")))
-      f |= FACT(s);  /* (those of ROOM, as LY_GET, go in 'wrslots') */
-    else if ((R->layout[s].ty == LY_METHOD ||
-         (R->layout[s].ty == LY_GLOBAL && !luaJ_mutated("t2.glob.upv"))) &&
-        R->layout[s].nc != 0) f |= FACT(s);
+  Facts f = (luaJ_mutated("t2.upv.what") ? 0 : R->kind[LY_UPVAL]) |
+            (luaJ_mutated("t2.get.upv") ? 0 : R->kind[LY_FROM]), m;
+  int s;  /* (what is known through one; those of ROOM, as LY_GET: 'wrslots') */
+  m = R->kind[LY_METHOD] | (luaJ_mutated("t2.glob.upv") ? 0 : R->kind[LY_GLOBAL]);
+  for (; m; m &= m - 1)
+    if (R->layout[__builtin_ctzll(m)].nc != 0) f |= m & -m;
   if (!luaJ_mutated("t2.mm.upv")) forget(R, f);
   if (luaJ_mutated("t2.upv.store")) return;
   for (s = R->nr; s < ROOM(R); s++) R->cur[s] = 0;
@@ -3951,25 +3926,23 @@ static int deffn (TR *R, int a, uint64_t fn, int st);
    fields when it 'had' one there (no node moves).  Neither does after a store
    to a name as '__index', by which other tables may be searched */
 static void keyset (TR *R, const void *k, int had) {
-  Facts keep = 0;
-  int i;
+  const Facts *of = R->kind;
+  Facts f, keep = of[0] | of[LY_TPL] | of[LY_INT] | of[LY_UPS] | of[LY_SELF] |
+                  of[LY_CI] | of[LY_IS] | of[LY_FROM] | of[LY_INDEX];
   if (k != NULL && strncmp(getshrstr((const TString *)k), "__", 2) == 0 &&
       !luaJ_mutated("t2.fact.mmname")) k = NULL;
-  for (i = 0; i < R->nlayout; i++) {
-    const Layout *y = &R->layout[i];
-    if (y->ty == LY_TPL || y->ty == LY_INT ||  /* (not that table) */
-        y->ty == LY_UPS || y->ty == LY_SELF || y->ty == LY_CI ||
-        y->ty == LY_IS || y->ty == LY_FROM || y->ty == LY_INDEX ||
-        (y->ty == 0 && y->key != NULL)) keep |= FACT(i);
-    if (k == NULL) continue;
-    if (y->ty == LY_NONEW || y->ty == LY_OF) keep |= FACT(i);  /* (a metamethod: NULL) */
-    if ((y->ty == LY_GLOBAL || y->ty == LY_CLASS || y->ty == LY_MM ||
-         y->ty == LY_GET || (y->ty == LY_METHOD && y->nc == 0)) &&
-        ((y->key != k && y->key2 != k) || luaJ_mutated("t2.fact.name"))) keep |= FACT(i);
-    if ((y->ty == LY_KEY || y->ty == LY_LID) &&
-        (had || luaJ_mutated("t2.fact.new"))) keep |= FACT(i);
-    if (had && ISTYPED(y) && (y->key != k || luaJ_mutated("t2.fact.field")))
-      keep |= FACT(i);
+  if (k != NULL) {
+    keep |= of[LY_NONEW] | of[LY_OF];  /* (metamethods) */
+    if (had || luaJ_mutated("t2.fact.new")) keep |= of[LY_KEY] | of[LY_LID];
+    f = of[LY_GLOBAL] | of[LY_CLASS] | of[LY_MM] | of[LY_GET] | of[LY_METHOD] |
+        (had ? of[TY_INT] | of[TY_FLT] | of[TY_ANY] | of[TY_NUM] : 0);
+    for (; f; f &= f - 1) {
+      const Layout *y = &R->layout[__builtin_ctzll(f)];
+      if (ISTYPED(y) ? y->key != k || luaJ_mutated("t2.fact.field") :
+          (y->ty != LY_METHOD || y->nc == 0) &&
+          ((y->key != k && y->key2 != k) || luaJ_mutated("t2.fact.name")))
+        keep |= f & -f;
+    }
   }
   forget(R, (FACT(R->nlayout) - 1) & ~keep);
 }
@@ -4055,7 +4028,7 @@ static int memop (TR *R, int pc) {
   if (op == OP_SETUPVAL) { forgetupv(R); R->upfn |= (R->mode == M_ANALYZE); }
   if (op == OP_CALL && setsitem(R, pc) &&
       !luaJ_mutated("t2.tab.items")) {  /* another item, or none */
-    noitems(R, -1); forget(R, R->itemf);
+    forget(R, R->kind[LY_FLOATS] | R->kind[LY_ITEM]);
     if (R->cend) R->cur[CARRY(R)] = R->cur[CARRY(R) + 1] = 0;
     if (!nokept(R)) return 0;
   }
@@ -4337,7 +4310,7 @@ static int layoutcl (TR *R, uint32_t nc, const void *key, const void *key2,
   R->layout[i].nc = nc; R->layout[i].key = key; R->layout[i].ty = ty;
   R->layout[i].key2 = key2; R->layout[i].cl = cl; R->layout[i].pc = -1;
   R->nlayout++;
-  if (ty == LY_ITEM) R->itemf |= FACT(i);
+  R->kind[ty < LY_ROOM ? ty : LY_ROOM] |= FACT(i);
   return i;
 }
 #define lookedup(R,i,at)  \
@@ -4469,13 +4442,9 @@ static int byindex (TR *R, int pc, int c, uint32_t *nc, const void **from) {
   if ((v & ST_SUM) && !luaJ_mutated("t2.index.off")) *nc = (uint32_t)l | OFF(v) << 8;
   if (v & ST_SUM) s = SRC(v);
   if (e == 0 || s == l + 2) return e;
-  for (f = R->facts[s]; f; f &= f - 1) {
-    const Layout *y = &R->layout[__builtin_ctzll(f)];
-    if (y->ty != LY_INDEX) continue;
-    if (!luaJ_mutated("t2.index.from")) *from = y;
-    return 1;
-  }
-  return 0;
+  if ((f = R->facts[s] & R->kind[LY_INDEX]) == 0) return 0;
+  if (!luaJ_mutated("t2.index.from")) *from = &R->layout[__builtin_ctzll(f)];
+  return 1;
 }
 
 /* the fact LY_INDEX about the sum of slots 'x' and 'y' ('sub': x - y), or -1 */
@@ -4536,7 +4505,7 @@ static int items (TR *R, int pc, int b, int c, int check) {
   if (!byindex(R, pc, c, &nc, &from)) return -1;
   l = (int)(nc & 0xff);
   if (s >= R->nr) { up = s; s = b; }  /* an upvalue */
-  i = layoutcl(R, nc, NULL, from, TY_FLT, NULL);
+  i = layoutcl(R, nc, NULL, from, LY_FLOATS, NULL);
   if (!hasfact(R, s, i)) {
     int st = R->cur[up < 0 ? s : up], used = (R->mode == M_ANALYZE);
     if (!check || i == MAXFACTS || R->nodes[R->n].steady || shortloop(R, h, l) ||
@@ -4904,7 +4873,7 @@ static int nokept (TR *R) {
     if (!killcopies(R, s)) return 0;
     if (!R->cur[s]) continue;
     R->cur[s] = 0; R->facts[s] = 0;
-    noindex(R);
+    forget(R, R->kind[LY_INDEX]);
   }
   return 1;
 }
@@ -5308,9 +5277,9 @@ static int lowset (TR *R, int pc) {
   char ks[24];
   fk = !isk && peekn(R, pc, GETARG_B(i)) == TY_FLT;
   if ((vk ? ttisnil(&KT(R, pc)[c]) : vty == TY_UNK) && !luaJ_mutated("t2.item.nil"))
-    forget(R, R->itemf);
+    forget(R, R->kind[LY_ITEM]);
   if (vty != TY_FLT) {
-    if (!luaJ_mutated("t2.fact.store")) noitems(R, -1);
+    if (!luaJ_mutated("t2.fact.store")) forget(R, R->kind[LY_FLOATS]);
   }
   else if (!hs && !isk && !fk && !vk && inreg(R, c) &&
            (el = items(R, pc, a, GETARG_B(i), 0)) < -1) return 0;
@@ -5499,10 +5468,8 @@ static const LClosure *mmclosure (TR *R, int pc, const Ctx *c, int *is) {
 
 /* the fact of kind 'ty' about slot 's', or MAXFACTS */
 static int factof (TR *R, int s, int ty) {
-  Facts f;
-  for (f = R->facts[srcof(R, s)]; f; f &= f - 1)
-    if (R->layout[__builtin_ctzll(f)].ty == ty) return __builtin_ctzll(f);
-  return MAXFACTS;
+  Facts f = R->facts[srcof(R, s)] & R->kind[ty];
+  return f ? __builtin_ctzll(f) : MAXFACTS;
 }
 
 /* that fact for the GETTABLE at 'pc' of what upvalue 'b' of the closure 'cl' has,
@@ -5893,12 +5860,10 @@ static int lowself (TR *R, int pc) {
   if (cl != NULL && R->inl[pc] == 0 && !hasfact(R, srcof(R, b), m)) {
     if ((k = classchk(R, pc, b, cl)) == 0) return 0;
     if (k > 0) {
-      Facts f = R->facts[srcof(R, b)];
+      Facts f = R->facts[srcof(R, b)] & R->kind[LY_UPVAL];
       newfact(R, srcof(R, b), m);
-      for (; f; f &= f - 1) {  /* what the upvalue has too, for the next turn */
-        const Layout *y = &R->layout[__builtin_ctzll(f)];
-        if (y->ty == LY_UPVAL) newfact(R, R->nr + (int)y->nc, m);
-      }
+      for (; f; f &= f - 1)  /* what the upvalue has too, for the next turn */
+        newfact(R, R->nr + (int)R->layout[__builtin_ctzll(f)].nc, m);
     }
   }
   if (cl == NULL || !hasfact(R, srcof(R, b), m)) {
@@ -6839,8 +6804,7 @@ static int lowmath (TR *R, int pc) {
     if (!opreg(R, &o[i], a + 1 + i, a)) return 0;
   if (!chkcall(R, pc, pc, R->fns[m], &w)) return 0;
   if (m == MO_BYTE && (s = memof(R, a + 1)) < 0) return 0;
-  rt = (m == MO_FLOOR || m == MO_CEIL || m == MO_BYTE) ? TY_INT :
-       (m == MO_SQRT || m >= MO_EXP) ? TY_FLT : b->ty;
+  rt = builtins[m].ty ? builtins[m].ty : b->ty;
   if (!def(R, a, rt, &d)) return 0;
   if (R->mode == M_EMIT) {
     int ok, same = 0;  /* (an integer has no floor to push) */
@@ -7032,11 +6996,8 @@ static void divisor (TR *R, int pc, Opnd *y) {
   OpCode op = GET_OPCODE(R->code[pc]);
   int k;
   if (y->isk || (op != OP_DIV && op != OP_IDIV && op != OP_MOD)) return;
-  for (k = 0; k < R->nlayout; k++)
-    if (R->layout[k].ty == LY_INT && hasfact(R, srcof(R, y->slot), k)) {
-      opimm(y, (lua_Integer)(uintptr_t)R->layout[k].key);
-      return;
-    }
+  if ((k = factof(R, y->slot, LY_INT)) < MAXFACTS)
+    opimm(y, (lua_Integer)(uintptr_t)R->layout[k].key);
 }
 
 #include "ljit_r_virt.h"
@@ -8636,7 +8597,8 @@ static int plans (TR *R) {
   for (pc = lo = 0; pc < R->nmixed; pc++)  /* (kept ones get new places) */
     if (R->mixed[pc] < R->nf) R->mixed[lo++] = R->mixed[pc];
   R->nmixed = lo;
-  R->nlayout = R->narr = R->cend = R->nkept = R->ngiven = 0; R->itemf = 0;
+  R->nlayout = R->narr = R->cend = R->nkept = R->ngiven = 0;
+  memset(R->kind, 0, sizeof(R->kind));
   R->alias = aliases(R);
   R->nr -= R->nroom; R->nroom = 0;
   memset(R->gone, 0, (size_t)R->maxvn * sizeof(Facts));
