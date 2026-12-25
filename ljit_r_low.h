@@ -335,6 +335,7 @@ static int memop (TR *R, int pc) {
       !chkcall(R, pc, pc, cf, &w)) return 0;
   if (op >= OP_SETTABUP && op <= OP_SETFIELD && !luaJ_mutated("t2.fact.tmset"))
     keyset(R, SETSFIELD(i) ? fieldkey(CT(R, pc)->p, i) : NULL, 0);
+  if (op == OP_SETLIST) forget(R, R->kind[LY_ITEM]);  /* (one may be nil) */
   wrslots(R, pc, &lo, &hi);
   if (top < R->nr && op != OP_FORLOOP && !luaJ_mutated("t2.rw.top")) {
     /* (the slot at the function's ci->top, which some stencils write
@@ -1586,6 +1587,8 @@ static int lowget (TR *R, int pc) {
   int hs = findfb(R, pc, a, FB_HASH) != NULL;
   Opnd c;
   char ks[24];
+  if (!isk && srcof(R, b) == srcof(R, GETARG_C(i)))  /* t[t]: no number */
+    return memop(R, pc);
   if (R->cend && pc == R->cget && (R->cur[CARRY(R) + 1] & ST_REG)) {
     int k = CARRY(R) + 1, key = R->cur[GETARG_C(i)];
     if ((key & ST_SUM) && SRC(key) == GETARG_A(R->code[R->cend]) + 2 &&
@@ -1645,6 +1648,8 @@ static int lowset (TR *R, int pc) {
   int hs = findfb(R, pc, a, FB_HASH) != NULL;
   Opnd b, v;
   char ks[24];
+  if (!isk && srcof(R, a) == srcof(R, GETARG_B(i)))  /* t[t]: no number */
+    return memop(R, pc);
   fk = !isk && peekn(R, pc, GETARG_B(i)) == TY_FLT;
   if ((vk ? ttisnil(&KT(R, pc)[c]) : vty == TY_UNK) && !luaJ_mutated("t2.item.nil"))
     forget(R, R->kind[LY_ITEM]);

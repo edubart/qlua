@@ -399,6 +399,16 @@ static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
     if (!keyisnil(o) && !luaJ_mutated("t1.latekey.all") &&
         isabstkey(luaH_Hgetshortstr(cast(Table *, t), keystrval(o)))) return;
   }
+  for (k = 0; k <= n; k++) {  /* (keep the names: another string at the address of
+                                 one would be a key at a foreign place) */
+    TValue v, at;
+    if (k == n) setobj(L, &v, key)
+    else getnodekey(L, &v, gnode(t, k));
+    if (ttisnil(&v)) continue;
+    setpvalue(&at, gcvalue(&v));
+    luaH_set(L, hvalue(&G(L)->l_registry), &at, &v);
+    luaC_barrierback(L, gcvalue(&G(L)->l_registry), &v);
+  }
   st = tpl->t;
   setdummy(&st);  /* (its nodes have no values) */
   setivalue(&one, 1);
@@ -434,12 +444,20 @@ void luaJ_changed (Table *t) {
 
 /* The collector makes a key without a value dead, also in a table that its
    constructor still fills.  When 'key' comes (back), it gets its old node, so
-   that tables from one place keep their fields at the same places. */
+   that tables from one place keep their fields at the same places.  (A dead key may
+   be another string, which had this address: as elsewhere, a key that is not at
+   its own place must not be where other keys begin to look) */
+#define NOTHOME(t,n)  (!isempty(gval(n)) && (!keyisshrstr(n) ||  \
+    gnode(t, lmod(keystrval(n)->hash, sizenode(t))) != (n)))
 static void revive (lua_State *L, Table *t, const TValue *key) {
-  Node *n = gnode(t, lmod(tsvalue(key)->hash, sizenode(t)));
-  for (;; n += gnext(n)) {
+  Node *n = gnode(t, lmod(tsvalue(key)->hash, sizenode(t))), *m;
+  if (NOTHOME(t, n) && !luaJ_mutated("t1.revive.from")) return;
+  for (m = NULL;; m = n, n += gnext(n)) {
     if (n->u.key_val.gc == gcvalue(key)) {  /* (alive: a dead one may follow) */
       if (!keyisdead(n) || luaJ_mutated("t1.revive")) return;
+      while (m != NULL && gnext(m) != 0)  /* (begins one in the rest here?) */
+        if (m += gnext(m), m != n && !isempty(gval(m)) && (!keyisshrstr(m) ||
+            gnode(t, lmod(keystrval(m)->hash, sizenode(t))) == n)) return;
       setnodekey(n, key);
       luaC_barrierback(L, obj2gco(t), key);
       return;

@@ -359,7 +359,7 @@ FCMP(lt) FCMP(le) FCMP(eq) FCMP(nlt) FCMP(nle) FCMP(neq)
   if (jit_unlikely(!T2_FITSF(i_))) T2_GOTO(X0);  \
   CMP_BODY(c, F(7), JIT_I2DT(i_)) }
 #define FCMPI_B(c,b)	T2_STENCIL(fcmpi_##c##_7_##b) FCMPI_BODY(c, I(b))
-#define FCMPI(c)  T2_IR(FCMPI_B, c)  \
+#define FCMPI(c)  T2_IS(FCMPI_B, c)  \
   T2_STENCIL(fcmpi_##c##_7_m) FCMPI_BODY(c, ivalue(JIT_vRA))
 FCMPI(lt) FCMPI(le) FCMPI(eq) FCMPI(nlt) FCMPI(nle) FCMPI(neq)
 

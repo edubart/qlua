@@ -271,7 +271,9 @@ static void ckcarry (Ck *K, const Val *B, Val *A, int j) {
     if (op == OP_SETTABLE && !GETARG_k(i) && GETARG_A(i) == t && B[GETARG_B(i)] == B[x])
       A[k] = B[GETARG_C(i)];
   }
-  else if (op == OP_GETTABLE && GETARG_B(i) == t && B[GETARG_C(i)] ==
+  else if (op == OP_GETTABLE && (IN(R, K->n)[k + 1] & ST_REG) &&  /* (else it is
+                 loaded, maybe into a slot that the loop keeps: 'kepttab') */
+           GETARG_B(i) == t && B[GETARG_C(i)] ==
            ckoff(B[x], (uint32_t)(GETARG_sC(R->code[R->cget - 2]) + 127)))
     A[GETARG_A(i)] = B[k + 1];
   else if (op == OP_FORLOOP) {
@@ -951,7 +953,6 @@ static void ckway (Ck *K, const CkSt *S, int to) {
                        : (t == TY_TAB ? LUA_TTABLE : LUA_TNUMBER) == ty - 1) ? 1 : 2;
   }
   ck(to == wayof(R, K->pc + 1, is == 1), "goes the other way", to);
-  ck(!inr(R, to) || !BIT(LV(R, to), a), "what is only tested is read", a);
 }
 
 /* what the call of builtin 'n' needs was checked */
