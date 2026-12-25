@@ -75,7 +75,7 @@ static int vfits (const VC *V, int k, const VR *arg, int n) {
     if (t[1] != '\0') t++;
     else if (j < n - 1 && vlib[k].how != 'b') return 0;  /* (too many) */
   }
-  return t[1] == '\0';
+  return n >= (int)strlen(vlib[k].args);
 }
 
 /* row 'k' of these arguments */

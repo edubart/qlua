@@ -1442,7 +1442,9 @@ static int vipairs (VC *V, int pc) {
   TValue o;
   if (R->why || !ISTAB(t)) return 0;
   if (f != vkbits(V, TY_CFN, ADDR(luaJ_ipairs)) || GETARG_B(i) != 2 ||
-      GETARG_C(F->code[end]) > 2) return fail(R, "v:iterator");
+      GETARG_C(F->code[end]) > 2 ||
+      GETARG_A(F->code[end]) != a)  /* (for ... in f, ipairs(t)) */
+    return fail(R, "v:iterator");
   if ((ty = vseen(V, t, 1, &o)) == 0) return fail(R, "v:item type");
   vccall(V, a + 6);
   n = WORLD(VO_RUN, TY_INT, t, vkint(V, 0), ty);
@@ -1464,18 +1466,18 @@ static int vipairs (VC *V, int pc) {
 }
 
 /* the region begins in a loop over 'ipairs' */
-static int vinrun (VC *V, int a, int two) {
+static int vinrun (VC *V, int a, int nvars) {
   TR *R = V->R;
   VR t = RD(a + 1), i = RD(a + 3);
   TValue o;
   int ty;
   if (R->why || !ISTAB(t)) return 0;
   if (!ttislcf(frameval(R, a)) || fvalue(frameval(R, a)) != luaJ_ipairsaux ||
-      VI(i)->ty != TY_INT) return fail(R, "v:iterator");
+      VI(i)->ty != TY_INT || nvars > 2) return fail(R, "v:iterator");
   if ((ty = vseen(V, t, 1, &o)) == 0) return fail(R, "v:item type");
   vkfn(V, RD(a));
   vccall(V, a + 6);
-  if (two) {
+  if (nvars == 2) {
     WORLD(VO_ITEM, 0, t, i, a + 4);
     WORLD(VO_TAG, ty, WORLD(VO_PTR, TY_TAB, t, 0, (int)offsetof(Table, array)), i,
           -1 + (int)sizeof(unsigned));
@@ -1748,7 +1750,7 @@ static int vbuild (VC *V) {
     isnew = 1;
   }
   else if (S->lend[0] == S->e && GET_OPCODE(S->p->code[S->e]) == OP_TFORLOOP) {
-    if (!vinrun(V, GETARG_A(S->p->code[S->e]), GETARG_C(S->p->code[S->e - 1]) == 2))
+    if (!vinrun(V, GETARG_A(S->p->code[S->e]), GETARG_C(S->p->code[S->e - 1])))
       return 0;
     isnew = 1;
   }
