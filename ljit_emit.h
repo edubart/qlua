@@ -381,6 +381,8 @@ LUAJ_FUNC void luaJ_numtostr (lua_State *L, TValue *o);
 extern double luaJ_strtod (const char *s, char **end);
 LUAJ_FUNC void luaJ_libinit (JitLibEntry *tab);
 LUAJ_FUNC lua_CFunction luaJ_libfn (char lib, const char *name);
+LUAJ_FUNC int luaJ_newitem (lua_State *L, Table *t, const TValue *key,
+                            const TValue *v);
 LUAJ_FUNC int luaJ_append (lua_State *L, const TValue *o, lua_Integer key,
                            const TValue *v, int region);
 LUAJ_FUNC TString *luaJ_newlstr (lua_State *L, const char *s, size_t l);

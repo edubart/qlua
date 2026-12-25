@@ -265,7 +265,8 @@ typedef struct Snap { State *st; signed char *reg; } Snap;
 
 typedef struct Exit {
   int kind, tpc, gpc, slot, fb, pushed, item;
-  int back;  /* of a store to an array: the item after it, or -1; else 0 */
+  int back;  /* of a store of an item: the item after it, or -1; else 0 */
+  int any;   /* any new item, by 'luaJ_newitem' */
   int room;  /* for a lack of CallInfos or stack slots, maybe (NEEDROOM) */
   Snap s;
 } Exit;
@@ -1052,12 +1053,12 @@ static int emitexit (TR *R, Exit *x) {
                            : luaJ_mutated("t2.exit.flush")) break;
     if ((R->cur[s] & ST_DIRTY) && !ISKEPT(R, s) && !flush1(R, s)) return 0;
   }
-  if (x->back > 0 && !R->made) {
+  for (s = 0; s <= x->any && x->back > 0 && !R->made; s++) {
     Instruction i = R->code[x->tpc];
-    int k = GETARG_B(i);
-    if (!(t = put(R, GET_OPCODE(i) == OP_SETI ? JIT_ST_tm_grow_k : JIT_ST_tm_grow_m,
+    int isk = GET_OPCODE(i) == OP_SETI, k = GETARG_B(i);
+    if (!(t = put(R, s ? JIT_ST_tm_grow_v : isk ? JIT_ST_tm_grow_k : JIT_ST_tm_grow_m,
                   GETARG_A(i)))) return 0;
-    t->a = (GET_OPCODE(i) == OP_SETI) ? (uint32_t)k : SLOTS(k);
+    t->a = isk ? (uint32_t)k : SLOTS(k);
     t->rb = SLOTS(GETARG_C(i));
     if (GETARG_k(i)) t->pc0 = ADDR(&KT(R, x->tpc)[GETARG_C(i)]);
     t->target = ref(K_ITEM, x->back);

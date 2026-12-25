@@ -272,6 +272,19 @@ JIT_STENCIL(grow_##nm) {  \
 #define GROWKEY	((const TValue *)JIT_PLUS(base, A))
 GROW(m, ttisinteger(GROWKEY), ivalue(GROWKEY))
 GROW(k, 1, (lua_Integer)JIT_U32(A))
+/* then any other new key ('setback').  Without nodes only a name finds a place */
+JIT_STENCIL(grow_v) {
+  const TValue *v;
+  int done;
+  if (!ttistable(JIT_vRA) || (isdummy(hvalue(JIT_vRA)) && !ttisshrstring(GROWKEY)))
+    JIT_NEXT();
+  T_COLDREGS();
+  v = (const TValue *)JIT_U64(PC0);
+  if (v == NULL) v = JIT_vRB;
+  T2_KEEP(done = luaJ_newitem(L, hvalue(JIT_vRA), GROWKEY, v))
+  if (done) JIT_GOTO(TARGET);
+  JIT_NEXT(); }
+
 /* after a store that missed, all in the slots: go on only if the hash part has
    the item.  Else it is a new key: nothing to learn, and as the next ones are
    likely to be new too, 15 of them are not looked up (PC1: how many still).
