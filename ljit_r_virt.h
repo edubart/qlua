@@ -873,9 +873,6 @@ static int lowtype (TR *R, int pc) {
   else if (TYPE(v)) is = (ty == (TYPE(v) == TY_TAB ? LUA_TTABLE : LUA_TNUMBER));
   to[0] = wayof(R, pc + 1, 0); to[1] = wayof(R, pc + 1, 1);
   if (cut) cut = (to[1] == pc + 3) == (cut == 1) ? 1 : 2;  /* (way 0, way 1) */
-  for (k = 0; k < 2; k++)
-    if (inr(R, to[k]) && BIT(LV(R, to[k]), a) && !luaJ_mutated("t2.type.use"))
-      return fail(R, "type in use");
   if (!chkcall(R, pc, pc, R->fns[mt ? MO_MTYPE : MO_TYPE], &w) ||
       (m = memof(R, a + 1)) < 0 || !defmem(R, a)) return 0;
   newvalues(R, a, a + 1);

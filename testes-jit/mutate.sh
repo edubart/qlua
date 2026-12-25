@@ -62,7 +62,6 @@ t1.append.sthere no template comes to the insertion with a name that has a value
 t2.lib.first only recover.sh sees it, with a hardware counter of instructions, which the cloud lacks
 t2.lib.newer the same
 t1.lib.str.memory needs a refused allocation, which only the ltests build has (case t2_lib_nomem)
-t2.type.use no code of Lua's compiler reads the result again
 t2.virt.again the counts of fields differ then, and the analysis gives the table up
 t2.virt.merge a table made on the edge does the same, one pass of the analysis later
 "

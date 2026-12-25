@@ -376,7 +376,7 @@ static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
                                                const Table *t, const TValue *key,
                                                int last) {
   JitTpl *base = tpl->base, *c = NULL;
-  Table st;
+  Table *st;
   TValue one;
   unsigned k, n = isdummy(t) ? 0 : sizenode(t);
   int most = tpl->made == 0;
@@ -399,29 +399,34 @@ static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
     if (!keyisnil(o) && !luaJ_mutated("t1.latekey.all") &&
         isabstkey(luaH_Hgetshortstr(cast(Table *, t), keystrval(o)))) return;
   }
-  st = tpl->t;
-  setdummy(&st);  /* (its nodes have no values) */
+  st = luaH_new(L);
+  sethvalue2s(L, L->top.p, st);  /* (as long as the template lives, it keeps the */
+  L->top.p++;                    /*  names: others at their addresses are not they) */
   setivalue(&one, 1);
-  luaH_resize(L, &st, 0, n);
-  if (n > 0) memcpy(st.node, t->node, n * sizeof(Node));
+  luaH_resize(L, st, 0, n);
+  if (n > 0) memcpy(st->node, t->node, n * sizeof(Node));
   for (k = 0; k < n; k++)
-    if (!keyisnil(gnode(&st, k))) setobj(L, gval(gnode(&st, k)), &one);
-  if (n >= 8) LASTFREE(st.node) = st.node + (LASTFREE(t->node) - t->node);
-  luaH_set(L, &st, key, &one);
-  n = sizenode(&st);
-  for (k = 0; k < n; k++) setempty(gval(gnode(&st, k)));
+    if (!keyisnil(gnode(st, k))) setobj(L, gval(gnode(st, k)), &one);
+  if (n >= 8) LASTFREE(st->node) = st->node + (LASTFREE(t->node) - t->node);
+  luaH_set(L, st, key, &one);
+  n = sizenode(st);
   if (most || n == sizenode(t))  /* (larger tables only when most need them) */
     c = (JitTpl *)calloc(1, sizeof(JitTpl) + (n + 1) * sizeof(Node));
   if (c != NULL) {
     c->t = tpl->t; c->base = base;
     tplsizes(c, n);
-    memcpy(c->t.node, st.node, n * sizeof(Node));
-    if (n >= 8) LASTFREE(c->t.node) = c->t.node + (LASTFREE(st.node) - st.node);
-    c->next = base->next; base->next = c; base->more = c;
+    memcpy(c->t.node, st->node, n * sizeof(Node));
+    for (k = 0; k < n; k++) setempty(gval(gnode(&c->t, k)));
+    if (n >= 8) LASTFREE(c->t.node) = c->t.node + (LASTFREE(st->node) - st->node);
+    c->next = base->next; base->next = c;
+    setpvalue(&one, c);
+    luaH_set(L, hvalue(&G(L)->l_registry), &one, s2v(L->top.p - 1));
+    luaC_barrierback(L, gcvalue(&G(L)->l_registry), s2v(L->top.p - 1));
+    base->more = c;
     ((JitHint *)(void *)G(L)->jit)->tpl = c;
+    luaJ_givelid(L, &c->t);
   }
-  if (c != NULL) luaJ_givelid(L, &c->t);
-  luaH_resize(L, &st, 0, 0);
+  L->top.p--;
 }
 
 
@@ -434,12 +439,20 @@ void luaJ_changed (Table *t) {
 
 /* The collector makes a key without a value dead, also in a table that its
    constructor still fills.  When 'key' comes (back), it gets its old node, so
-   that tables from one place keep their fields at the same places. */
+   that tables from one place keep their fields at the same places.  (A dead key may
+   be another string, which had this address: as elsewhere, a key that is not at
+   its own place must not be where other keys begin to look) */
+#define NOTHOME(t,n)  (!isempty(gval(n)) && (!keyisshrstr(n) ||  \
+    gnode(t, lmod(keystrval(n)->hash, sizenode(t))) != (n)))
 static void revive (lua_State *L, Table *t, const TValue *key) {
-  Node *n = gnode(t, lmod(tsvalue(key)->hash, sizenode(t)));
-  for (;; n += gnext(n)) {
+  Node *n = gnode(t, lmod(tsvalue(key)->hash, sizenode(t))), *m;
+  if (NOTHOME(t, n) && !luaJ_mutated("t1.revive.from")) return;
+  for (m = NULL;; m = n, n += gnext(n)) {
     if (n->u.key_val.gc == gcvalue(key)) {  /* (alive: a dead one may follow) */
       if (!keyisdead(n) || luaJ_mutated("t1.revive")) return;
+      while (m != NULL && gnext(m) != 0)  /* (begins one in the rest here?) */
+        if (m += gnext(m), m != n && !isempty(gval(m)) && (!keyisshrstr(m) ||
+            gnode(t, lmod(keystrval(m)->hash, sizenode(t))) == n)) return;
       setnodekey(n, key);
       luaC_barrierback(L, obj2gco(t), key);
       return;
