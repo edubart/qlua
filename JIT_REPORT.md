@@ -60,7 +60,7 @@ Not measured again since 2026-12-23: the i9-14900K, peak memory (then 1.4 times 
   | `make pgo MARCH=native`, both with `LUA_JIT=0` | | -6.0% | -6.3% |
   | link-time optimization, which the default build has (against `LTO=0`) | -2.7% | -3.2% | -5.2% |
 
-  On 40 everyday programs (text, data structures, application logic, small languages), not trained on: **`make pgo` -11.0%**. They spend two thirds of their time in Lua's C functions.
+  On 40 everyday programs (text, data structures, application logic, small languages), not trained on: **`make pgo` -11.0%**. They spend two thirds of their time in Lua's C functions. (Since then `make` got most of that by itself, by `ljit_inline.h` and the makefile's INLINE_O. On 2026-12-25, against a plain `make`, with an uncertainty of about 1.5%: 34 everyday programs -5%, 32 benchmarks -3%, 17 numeric ones 0%; without the JIT, 17 everyday programs -5%.)
 
   - So the profile gives all of it and `-march=native` nothing (i9-14900K); alone, it makes the interpreter up to 24% slower on some programs.
   - Compiled code is the same: stencils are never instrumented and stay x86-64.
