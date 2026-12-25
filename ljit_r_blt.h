@@ -750,11 +750,15 @@ static int lowmixmm (TR *R, int pc) {
   int a = GETARG_A(R->code[pc]), m = builtin(R, pc, 0), s;
   Item *t;
   int top = a + GETARG_B(R->code[pc]);  /* (where the function pushes) */
+  Instruction next = R->code[pc + 1];
   Ref w;
   s = a + 1 + (peekn(R, pc, a + 1) != TY_INT);
-  /* (the integer is a variable, as in 'm = math.max(m, x)' from 0 on; for one
-     that is a limit, as in 'math.min(1, x)', the ways would never meet) */
-  if (ISTWOMM(R, pc) && srcof(R, s) != s && peekn(R, pc, s) == TY_INT &&
+  /* (the integer is a variable, as in 'm = math.max(m, x)' from 0 on, or the
+     float gets the result, as there from -math.huge on; for an integer that is
+     a limit, as in 'math.min(1, x)', the ways would never meet) */
+  if (ISTWOMM(R, pc) && (srcof(R, s) != s || (GET_OPCODE(next) == OP_MOVE &&
+       GETARG_B(next) == a && GETARG_A(next) == srcof(R, 2 * a + 3 - s))) &&
+      peekn(R, pc, s) == TY_INT &&
       peekn(R, pc, 2 * a + 3 - s) == TY_FLT && addmixed(R, a) >= 0)
     return lowtwomm(R, pc, 2 * a + 3 - s);
   for (s = a; s <= top && s < R->nr; s++)
