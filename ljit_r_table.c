@@ -254,11 +254,15 @@ typedef struct JitLid {
   lu_byte lsize, misses;  /* tables that a region took to have it */
   const void *key[1 << LIDBITS];
 } JitLid;
+#define KEYOF(n)	(keyisshrstr(n) ? (const void *)keystrval(n) : NULL)
 
-/* the table 't' of a region has not the number 'want', has it? */
+/* the table 't' of a region has not the number 'want': has it that layout? */
 int luaJ_h_haslid (lua_State *L, Table *t, int want) {
   JitLid *y = &((JitHint *)(void *)G(L)->jit)->lids[want];
-  if (luaJ_givelid(L, t) == want) return 1;
+  unsigned k = 0;
+  if (!isdummy(t) && t->lsizenode == y->lsize && gnode(t, 0)->u.lid == 0)
+    while (KEYOF(gnode(t, k)) == y->key[k])
+      if (++k == sizenode(t)) { gnode(t, 0)->u.lid = (unsigned short)want; return 1; }
   if (y->misses < MAXMISSES) y->misses++;
   return 0;
 }
@@ -273,7 +277,7 @@ int luaJ_givelid (lua_State *L, Table *t) {
   memset(&y, 0, sizeof(y));
   y.lsize = t->lsizenode;
   for (k = 0; k < n; k++) {
-    if (keyisshrstr(gnode(t, k))) y.key[k] = keystrval(gnode(t, k));
+    y.key[k] = KEYOF(gnode(t, k));
     x = x * 31 + (unsigned)((uintptr_t)y.key[k] >> 4);
   }
   x = (x ^ x >> 8 ^ x >> 16) & 255;
