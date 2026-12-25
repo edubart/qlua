@@ -28,7 +28,7 @@
 static uint64_t vlivemask (const VC *V, const VState *q, int pc) {
   const VFrame *F = VF;
   const Proto *p = F->sc->p;
-  uint64_t l = VBIT(q->open ? q->open - F->off : p->maxstacksize) - 1;
+  uint64_t l = VBIT(q->open && q->open != VOPENMEM ? q->open - F->off : p->maxstacksize) - 1;
   int s;
   if (pc >= F->sc->h && pc <= F->sc->e) return l & F->sc->live[pc - F->sc->h];
   l &= vlocals(p, pc);
