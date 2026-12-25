@@ -2605,6 +2605,12 @@ static int vt1code (VC *V, int pc, int to, int open) {
     t->t1pc = pc; t->x1 = ATPC(pc + 1, EX_INTERP);
     t[-1].post = ref(K_ITEM, it + 1); t[-1].cont = ref(K_ITEM, it + 2);
   }
+  if (op >= OP_SETTABUP && op <= OP_SETFIELD) {  /* a table may have grown, and the calls
+                                       that collect in tier 1 may be compiled here */
+    if (!(t = item(R, JIT_ST_tr_gcstep))) return 0;
+    t->pc0 = ADDR(R->code + pc + 1);
+    t->x0 = ATPC(pc + 1, EX_INTERP); t->cont = ref(K_ITEM, R->nitems);
+  }
   return R->why == NULL;
 }
 
