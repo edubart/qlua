@@ -1152,7 +1152,8 @@ JIT_STENCIL(grow_##nm##_##t) {  \
   {  \
     int done;  \
     T2_KEEP(done = luaJ_growitem(L, h, u))  \
-    if (done) JIT_NEXT();  \
+    if (jit_likely(done > 0)) JIT_NEXT();  \
+    if (done < 0) JIT_GOTO(X0);  \
     JIT_GOTO(X1);  \
   } }
 /* slot RA becomes item n + SC of table t, from 1 on */
@@ -1385,7 +1386,22 @@ JIT_STENCIL(vloop_##c##_##i) {  \
   JIT_NEXT();  \
  loop: ;  \
   JIT_GOTO(TARGET); }
-#define VLOOP_C(c)	T2_IR(VLOOP,c)
+#define VLOOP_C(c)	T2_IR(VLOOP,c)  \
+JIT_STENCIL(vcount_##c) {  \
+  JIT_DECJNZ(I(c), loop);  \
+  JIT_NEXT();  \
+ loop: ;  \
+  JIT_GOTO(TARGET); }
 EACHR(VLOOP_C)
+/* (the count is in slot RA) */
+#if !defined(JIT_DECJNZM)
+#define JIT_DECJNZM(c,l)	do { if ((c)-- != 0) goto l; } while (0)
+#endif
+JIT_STENCIL(vcount_m) {
+  JIT_DECJNZM(val_(JIT_vRA).i, loop);
+  JIT_NEXT();
+ loop: ;
+  JIT_GOTO(TARGET);
+}
 
 /* }====================================================== */

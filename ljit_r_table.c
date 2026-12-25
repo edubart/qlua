@@ -163,12 +163,14 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
 }
 
 
-/* the same for a table without a metatable: item 'u' (from 0 on) is 0 then */
+/* the same for a table without a metatable: item 'u' (from 0 on) is 0 then.  -1: its
+   place is in the hash part, as may be those of more like it */
 int luaJ_growitem (lua_State *L, Table *t, lua_Unsigned u) {
   TValue o, v;
   val_(&o).gc = obj2gco(t); settt_(&o, ctb(LUA_VTABLE));
   setivalue(&v, 0);
-  return luaJ_append(L, &o, l_castU2S(u + 1u), &v, 1);
+  if (luaJ_append(L, &o, l_castU2S(u + 1u), &v, 1)) return 1;
+  return (u == t->asize && (isdummy(t) || hashfull(t))) ? 0 : -1;
 }
 
 

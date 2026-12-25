@@ -2739,7 +2739,7 @@ static int vintop (VC *V, const VIns *i, int d) {
     return newitem(R, stidx("t2_iop_%s_%d_%d", op, d, a)) >= 0;
   }
   if ((a = vireg(V, i->a, d)) < 0 || !movereg(R, TY_INT, d, a)) return 0;
-  if (b < 0 && (b = vireg(V, i->b, d == ISCR ? 7 : ISCR)) < 0) return 0;
+  if (b < 0) return slotitem(R, stidx("t2_iop_%s_%d_m", op, d), -1 - V->loc[i->b]) >= 0;
   return newitem(R, stidx("t2_iop_%s_%d_%d", op, d, b)) >= 0;
 }
 
@@ -3148,13 +3148,14 @@ static int vcmpcode (VC *V, const VBlock *B, const VIns *i) {
   return 1;
 }
 
-/* add 'k' to 'v' where it lives; the register that has it, plus 1 */
+/* add 'k' to 'v' where it lives */
 static int vstep (VC *V, VR v, int k) {
-  int d = vireg(V, v, ISCR);
-  Item *t;
-  if (d < 0 || !(t = item(V->R, stidx("t2_iop_add_%d_%d_k", d, d)))) return 0;
-  t->a = (uint32_t)k;
-  return VHASREG(v) || vput(V, v, d) ? d + 1 : 0;
+  TR *R = V->R;
+  int d = V->loc[v], it = VHASREG(v) ? newitem(R, stidx("t2_iop_add_%d_%d_k", d, d)) :
+                          slotitem(R, JIT_ST_t2_iincm, -1 - d);
+  if (it < 0) return 0;
+  R->items[it].a = (uint32_t)k;
+  return 1;
 }
 
 /* block 'b'; '*next': the one that comes after it */
@@ -3187,8 +3188,9 @@ static int vblockcode (VC *V, int b, int *next) {
         t->a = (uint32_t)i->k;
       }
       else {
-        if (!vstep(V, i->b, i->k) || (it = vstep(V, i->a, -1)) == 0 ||
-            !kitem(R, stidx("t2_icmp_neq_%d_k", it - 1), pooli(R, -1))) return 0;
+        if (!vstep(V, i->b, i->k) ||
+            (VHASREG(i->a) ? newitem(R, stidx("tm_vcount_%d", V->loc[i->a])) :
+             slotitem(R, JIT_ST_tm_vcount_m, -1 - V->loc[i->a])) < 0) return 0;
         t = &R->items[R->nitems - 1];
       }
       t->target = ref(K_STUB, early ? to : V->nb + V->bl[to].loop);

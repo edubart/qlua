@@ -212,12 +212,16 @@ T2_STENCIL(imodk_##d) {  \
   I(d) = l_castU2S(l_castS2U(I(d)) - t2_idivk(I(d), k) * k[2]); T2_NEXT(); }
 T2_ID(IDIVK_D, x)
 
-/* I5 = I5 op slot RA: the scratch I5 is the destination and the
-   source is slot-homed (its payload, typed: no tag check) */
-#define IOPM(op)  \
-T2_STENCIL(iop_##op##_5_m) { I(5) = IX_##op(I(5), ivalue(JIT_vRA)); T2_NEXT(); }
-IOPM(add) IOPM(sub) IOPM(mul) IOPM(band) IOPM(bor) IOPM(bxor) IOPM(shl)
-IOPM(shr) IOPM(mod) IOPM(idiv)
+/* Id = Id op slot RA: the source is slot-homed (its payload, typed: no tag check) */
+#define IOPM(op,d)  \
+T2_STENCIL(iop_##op##_##d##_m) {  \
+  I(d) = IX_##op(I(d), ivalue(JIT_vRA)); T2_NEXT(); }
+T2_ID(IOPM, add) T2_ID(IOPM, sub) T2_ID(IOPM, mul) T2_ID(IOPM, band) T2_ID(IOPM, bor)
+T2_ID(IOPM, bxor) IOPM(shl, 5) IOPM(shr, 5) T2_ID(IOPM, mod) T2_ID(IOPM, idiv)
+/* slot RA, an integer without a tag, += an int32 */
+T2_STENCIL(iincm) {
+  Value *v = &val_(JIT_vRA);
+  v->i = JIT_PLUSS32(v->i, SC); T2_NEXT(); }
 
 /* divisor 0 or -1: deopt (the generic code raises or special-cases) */
 #define IDIVCHK_S(x,s)  \
