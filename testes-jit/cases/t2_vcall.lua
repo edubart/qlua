@@ -127,3 +127,16 @@ local function twice (t, i) i = i + 1 if i < 9 then return i, t[i] * 2 end end
 local function sum (f, t) local s = 0 for _, v in f, t, 0 do s = s + v end return s end
 for _ = 1, 3 do print(sum(twice, {1, 2, 3, 4, 5, 6, 7, 8})) end
 print(sum(twice, {1, 2, 3, 4, 5, 6, odd, 8}), pcall(sum, twice, {1, 2, 3, 4, 5, 6, odd, 8}))
+
+-- code that never ran leaves the region, also in an inlined function
+do
+local function chk(i, n) if i > n then error("too large " .. i) end return i * 2 end
+local err = error
+local function f(n, m) local s = 0 for i = 1, n do s = s + chk(i, m) if s < 0 then print(s, math.type(s)) end end return s end
+for _ = 1, 100 do f(50, 60) end
+print(f(100, 200), pcall(f, 10, 5))
+print(f(-5, 1), f(5, 9))
+local function neg (n) if n < 0 then err("negative") elseif n > 90 then string.rep("x", 2) end return n end
+local function g (n) local s = 0 for i = n, n - 20, -1 do s = s + neg(i) end return s end
+for _ = 1, 50 do g(40) end for i = 100, 60, -10 do print(g(i)) end print(pcall(g, 10))
+end

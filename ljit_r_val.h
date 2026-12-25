@@ -1413,6 +1413,10 @@ static int vinstr (VC *V, int pc, int *isnew) {
   }
   *isnew = 0;
   vsnapnow(V);  /* (early: before there are values between instructions) */
+  if ((p = vnever(V, pc)) != 0) {
+    vexit(V, pc, p == 2 ? EX_T1 : EX_GUARD); V->dead = 1;
+    return pc + 1;
+  }
   switch (op) {
     case OP_JMP: {
       int to = pc + 1 + GETARG_sJ(i);

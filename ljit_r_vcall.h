@@ -106,6 +106,36 @@ static Item *vleads (VC *V, const VIns *i) {
   return (t->kc = poolk(R, k, 4)) >= 0 ? t : NULL;
 }
 
+/* A global or a field of an upvalue, at 'pc', that was never read, though its
+   function has been running: the region leaves there instead of having what
+   follows (2: it reads 'error' to call it, which is no failure) */
+static int vnever (VC *V, int pc) {
+  lua_State *L = V->R->L;
+  const VFrame *F = VF;
+  const Proto *p = F->sc->p;
+  Instruction i = F->code[pc], up = pc > 0 ? F->code[pc - 1] : 0;
+  OpCode op = GET_OPCODE(i);
+  const TValue *o;
+  int k;
+  if (op == OP_GETUPVAL || op == OP_GETTABUP) up = i;
+  else if (op != OP_GETFIELD || pc == 0 || GET_OPCODE(up) != OP_GETUPVAL ||
+           GETARG_A(up) != GETARG_B(i)) return 0;
+  o = F->cl->upvals[GETARG_B(up)]->v.p;
+  if (op != OP_GETUPVAL) {
+    if (!ttistable(o)) return 0;
+    o = luaH_Hgetshortstr(hvalue(o), tsvalue(&p->k[GETARG_C(i)]));
+  }
+  if (ttislcf(o) && fvalue(o) == luaJ_error && called(p, pc)) return 2;
+  if (op == OP_GETUPVAL || isempty(o) || sitecache(L, p, pc, 0) != 0) return 0;
+  if (luaJ_threshold(L, 0) > 1 && (V->f == 0 || luaJ_t2_ran(L, p))) return 1;
+  for (k = 0; k < p->sizecode; k++) {
+    op = GET_OPCODE(p->code[k]);
+    if ((op == OP_GETTABUP || op == OP_GETFIELD || op == OP_SELF) &&
+        sitecache(L, p, k, 0) != 0) return 1;
+  }
+  return 0;
+}
+
 /* the slots of the frame from 'to' on begin to be used */
 static int vtop (VC *V, int to) {
   if (to > VNAMES - 4) return fail(V->R, "v:frames");
