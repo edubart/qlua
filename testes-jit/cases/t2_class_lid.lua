@@ -26,3 +26,15 @@ local function test (run, new)
 end
 test(run, lacks)
 test(load(string.dump(run)), has)
+-- the own field again, after a collection made its key dead ('revive')
+local function one (o, n)
+  local s = 0
+  for i = 1, n do s = s + o:area() + o.x end
+  return s
+end
+local o = has(1)
+collectgarbage()
+for r = 1, 300 do one(o, 100) end
+print(one(o, 100))
+o.area = own
+print(one(o, 100))
