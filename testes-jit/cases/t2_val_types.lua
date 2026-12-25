@@ -77,3 +77,15 @@ for _, v in ipairs{0, "x", 1.5, false} do
   print(tests(mixed(v), 40))
   local t = mixed() t[31] = nil print(tests(t, 40))
 end
+
+-- loops with several jumps back
+do
+local N = {} for i = 1, 200 do N[i] = {l = 0, r = 0, k = i * 7 % 200, f = i % 3} end
+local function walk(i, n) local s, c = i, 0 while s < n do if s % 3 == 0 then s = s + 5 else s = s + 1 c = c + 1 end end return s, c end
+local function two(x) local a, b, c = x, 1, 0 repeat a = a * 1.5 b = b + 1 c = c + 1 until a > 100 and b > 10 return a, b, c end
+local function nest(n) local i, s = 0, 0 while true do while i % 7 ~= 0 do i = i + 1 s = s + i end if i > n then break end i = i + 1 end return i, s end
+local function cont(n) local s, i = 0, 0 while i < n do i = i + 1 if i % 5 == 0 then goto c end if i % 7 == 1 then s = s + 0.5 goto c end s = s + i ::c:: end return s end
+local function either(n) local s, i = 0, 0 repeat i = i + 1 if N[i].f == 1 then s = s + N[i].k elseif N[i].f == 2 then s = s - 1 end until i >= n or s > 5000 return s, i end
+for r = 1, 60 do walk(1, 300) two(r) nest(100) cont(100) either(190) end
+print(walk(2, 1000)) print(two(3)) print(two(300)) print(nest(300)) print(cont(300)) print(either(200))
+end

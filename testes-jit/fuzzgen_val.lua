@@ -217,10 +217,10 @@ local function gen (f)
         idx[#idx + 1] = v; block(6); idx[#idx] = nil; w("end")
       else
         w("local " .. v .. " = " .. R(1, 3))
-        w(kind == 7 and "while " .. v .. " < 8 do" or "repeat")
+        w(kind == 7 and "while " .. v .. " < 8 " .. (chance(3) and "and " .. cond() or "") .. " do" or "repeat")
         if chance(2) then w(v .. " = " .. v .. " + 1"); idx[#idx + 1] = v; block(5); idx[#idx] = nil
         else idx[#idx + 1] = v; block(3); idx[#idx] = nil; w(v .. " = " .. v .. " + " .. R(2)) end
-        w(kind == 7 and "end" or "until " .. v .. " > 7")
+        w(kind == 7 and "end" or "until " .. v .. " > 7" .. pick{"", "", " or " .. cond(), " and (" .. cond() .. " or " .. v .. " > 12)"})
       end
       depth = depth - 1
     else w(F() .. " = " .. F() .. " * 0.5") end

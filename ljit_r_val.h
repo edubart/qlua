@@ -133,7 +133,8 @@ typedef struct VScan {
   const Proto *p; int h, e;
   uint64_t *live;      /* registers that are read later */
   uint64_t *set, *up, *kill;  /* of the loop from here, see 'VLoop' */
-  int *lend;           /* the last instruction of the loop from here */
+  int *lend;           /* the last instruction of the loop from here: other jumps
+                          back go to that jump */
 } VScan;
 
 /* a function whose code is in the region: 0: its own; others: inlined at a call */
@@ -323,7 +324,9 @@ static const VScan *vscan (VC *V, const Proto *p, int h, int e) {
     int t[2];
     for (j = vsuccs(code, pc, t); j-- > 0; )
       if (t[j] <= pc) {
-        if (t[j] < h || S->lend[L_(t[j])] != 0) { R->why = "v:loops"; return NULL; }
+        if (t[j] < h || (S->lend[L_(t[j])] != 0 && GET_OPCODE(code[pc]) != OP_JMP)) {
+          R->why = "v:loops"; return NULL;
+        }
         S->lend[L_(t[j])] = pc;
       }
   }
@@ -1245,12 +1248,7 @@ static int vcompare (VC *V, int pc) {
     if (op == OP_TESTSET && w != k)  /* (it may jump to the next one) */
       V->st.s[F->off + a] = VI(v)->ty == TY_BOOL ? vkbool(V, !w) : v;
     if (t == pc + 2) V->bl[V->bl[b].pred[0]].likely = (unsigned char)w;
-    if (t > pc) vgoto(V, t, 0);
-    else {  /* the end of a loop: after the other way */
-      if (V->npend >= VMAXPEND) return fail(R, "v:ways");
-      V->pend[V->npend].pc = -2; V->pend[V->npend].cold = t;
-      V->pend[V->npend++].st = V->st;
-    }
+    vgoto(V, t > pc ? t : F->sc->lend[t - F->sc->h], 0);
   }
   V->dead = 1;
   return R->why == NULL;
@@ -1412,7 +1410,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
     if (!vopen(V, pc, -1)) return -1;
   }
   *isnew = 0;
-  vsnapnow(V);  /* (early: before there are values between instructions) */
+  if (op != OP_JMP) vsnapnow(V);  /* (early: before there are values between instructions) */
   if ((p = vnever(V, pc)) != 0) {
     vexit(V, pc, p == 2 ? EX_T1 : EX_GUARD); V->dead = 1;
     return pc + 1;
@@ -1420,6 +1418,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
   switch (op) {
     case OP_JMP: {
       int to = pc + 1 + GETARG_sJ(i);
+      if (to <= pc && F->sc->lend[to - H] != pc) to = F->sc->lend[to - H];
       if (to > pc) { vgoto(V, to, 0); V->dead = 1; return pc + 1; }
       pc = vback(V, to, pc);
       *isnew = (pc == to);
@@ -1427,19 +1426,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
     }
     case OP_LT: case OP_LE: case OP_EQ: case OP_EQK: case OP_EQI: case OP_LTI:
     case OP_LEI: case OP_GTI: case OP_GEI: case OP_TEST: case OP_TESTSET:
-      if (!vcompare(V, pc)) return -1;
-      p = V->npend - 1;
-      if (p >= 0 && V->pend[p].pc != -2 && p > 0 && V->pend[p - 1].pc == -2) p--;
-      if (p >= 0 && V->pend[p].pc == -2) {  /* it ends a loop */
-        int to = V->pend[p].cold, q;
-        VState st = V->pend[p].st;
-        V->pend[p] = V->pend[V->npend - 1]; V->npend--;
-        V->st = st; V->dead = 0;
-        q = vback(V, to, pc);
-        *isnew = (q == to);
-        return q < 0 || *isnew ? q : pc + 2;
-      }
-      return pc + 2;
+      return vcompare(V, pc) ? pc + 1 : -1;
     case OP_FORPREP:
       if (!vforprep(V, pc)) return -1;
       if (V->dead) return pc + 1;
@@ -1541,7 +1528,8 @@ static int vbuild (VC *V) {
       Instruction i = F->code[pc];
       OpCode op = GET_OPCODE(i);
       if (op == OP_FORLOOP || op == OP_TFORLOOP) F->peel[pc + 1 - GETARG_Bx(i) - F->sc->h] = 0;
-      else if (op == OP_JMP && GETARG_sJ(i) < 0)
+      else if (op == OP_JMP && GETARG_sJ(i) < 0 &&
+               F->sc->lend[pc + 1 + GETARG_sJ(i) - F->sc->h] == pc)
         F->peel[pc + 1 + GETARG_sJ(i) - F->sc->h] = 0;
       pc++;
       continue;
