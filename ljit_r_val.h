@@ -1106,7 +1106,7 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
     vputitem(V, t, b, k, v, ty);
     return 0;
   }
-  if (ty == 0 || (f && (f->here & 1)))
+  if (ty == 0 || ty == TY_NIL || (f && (f->here & 1)))
     r = vany(V, t, b, (int)k, ty ? ty : TY_FLT);
   else {
     arr = ARRAY(t);
