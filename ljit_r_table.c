@@ -376,7 +376,7 @@ static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
                                                const Table *t, const TValue *key,
                                                int last) {
   JitTpl *base = tpl->base, *c = NULL;
-  Table st;
+  Table *st;
   TValue one;
   unsigned k, n = isdummy(t) ? 0 : sizenode(t);
   int most = tpl->made == 0;
@@ -399,39 +399,34 @@ static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
     if (!keyisnil(o) && !luaJ_mutated("t1.latekey.all") &&
         isabstkey(luaH_Hgetshortstr(cast(Table *, t), keystrval(o)))) return;
   }
-  for (k = 0; k <= n; k++) {  /* (keep the names: another string at the address of
-                                 one would be a key at a foreign place) */
-    TValue v, at;
-    if (k == n) setobj(L, &v, key)
-    else getnodekey(L, &v, gnode(t, k));
-    if (ttisnil(&v)) continue;
-    setpvalue(&at, gcvalue(&v));
-    luaH_set(L, hvalue(&G(L)->l_registry), &at, &v);
-    luaC_barrierback(L, gcvalue(&G(L)->l_registry), &v);
-  }
-  st = tpl->t;
-  setdummy(&st);  /* (its nodes have no values) */
+  st = luaH_new(L);
+  sethvalue2s(L, L->top.p, st);  /* (as long as the template lives, it keeps the */
+  L->top.p++;                    /*  names: others at their addresses are not they) */
   setivalue(&one, 1);
-  luaH_resize(L, &st, 0, n);
-  if (n > 0) memcpy(st.node, t->node, n * sizeof(Node));
+  luaH_resize(L, st, 0, n);
+  if (n > 0) memcpy(st->node, t->node, n * sizeof(Node));
   for (k = 0; k < n; k++)
-    if (!keyisnil(gnode(&st, k))) setobj(L, gval(gnode(&st, k)), &one);
-  if (n >= 8) LASTFREE(st.node) = st.node + (LASTFREE(t->node) - t->node);
-  luaH_set(L, &st, key, &one);
-  n = sizenode(&st);
-  for (k = 0; k < n; k++) setempty(gval(gnode(&st, k)));
+    if (!keyisnil(gnode(st, k))) setobj(L, gval(gnode(st, k)), &one);
+  if (n >= 8) LASTFREE(st->node) = st->node + (LASTFREE(t->node) - t->node);
+  luaH_set(L, st, key, &one);
+  n = sizenode(st);
   if (most || n == sizenode(t))  /* (larger tables only when most need them) */
     c = (JitTpl *)calloc(1, sizeof(JitTpl) + (n + 1) * sizeof(Node));
   if (c != NULL) {
     c->t = tpl->t; c->base = base;
     tplsizes(c, n);
-    memcpy(c->t.node, st.node, n * sizeof(Node));
-    if (n >= 8) LASTFREE(c->t.node) = c->t.node + (LASTFREE(st.node) - st.node);
-    c->next = base->next; base->next = c; base->more = c;
+    memcpy(c->t.node, st->node, n * sizeof(Node));
+    for (k = 0; k < n; k++) setempty(gval(gnode(&c->t, k)));
+    if (n >= 8) LASTFREE(c->t.node) = c->t.node + (LASTFREE(st->node) - st->node);
+    c->next = base->next; base->next = c;
+    setpvalue(&one, c);
+    luaH_set(L, hvalue(&G(L)->l_registry), &one, s2v(L->top.p - 1));
+    luaC_barrierback(L, gcvalue(&G(L)->l_registry), s2v(L->top.p - 1));
+    base->more = c;
     ((JitHint *)(void *)G(L)->jit)->tpl = c;
+    luaJ_givelid(L, &c->t);
   }
-  if (c != NULL) luaJ_givelid(L, &c->t);
-  luaH_resize(L, &st, 0, 0);
+  L->top.p--;
 }
 
 

@@ -1042,10 +1042,17 @@ static int compileproto (lua_State *L, Proto *p) {
 void luaJ_freeproto_ (lua_State *L, Proto *p) {
   JitState *js = G(L)->jit;
   JitProto *jp = p->jit;
+  const JitTpl *t;
   p->jit = NULL;
   p->jit_entry = NULL;
   if (js == NULL) return;
   luaJ_t2_depsfree(jp->t2deps);  /* regions that inlined 'p' die with it */
+  for (t = jp->tpls; t != NULL && !(G(L)->gcstp & GCSTPCLS); t = t->next) {
+    TValue at;  /* the names that 'latekey' keeps for it */
+    setpvalue(&at, t);
+    if (t->base != t && !luaJ_mutated("t1.latekey.drop"))
+      (void)luaH_pset(hvalue(&G(L)->l_registry), &at, &G(L)->nilvalue);
+  }
   freejp(js, jp);
 }
 

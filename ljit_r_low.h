@@ -36,12 +36,13 @@ static Ref leavenode (TR *R, int pc) {
 /* the slow path of a store.  In a loop over 'pairs' it may be taken in every
    turn, by new items of a copy, and tier 1's step of 'pairs' calls C: when it
    is taken again and again the next version has the bridge ('kind').  Not that
-   of an inlined function: with a bridge it would be inlined nowhere */
-static Ref leaveset (TR *R, int pc) {
+   of an inlined function: with a bridge it would be inlined nowhere.  'array':
+   only the array part was looked at, the next version looks in the hash part */
+static Ref leaveset (TR *R, int pc, int array) {
   int h = R->loop[pc];
   if (GET_OPCODE(R->code[pc]) != OP_SETTABLE || h < 0 || R->ctxof[pc] > 0 ||
       R->ipair[R->lhead[h]] != 2 || luaJ_mutated("t2.set.leave"))
-    return newslow(R, pc, 0);
+    return array ? newguard(R, pc, FB_HASH) : newslow(R, pc, 0);
   return newguard(R, pc, FB_RUNS);
 }
 
@@ -361,7 +362,7 @@ static int memop (TR *R, int pc) {
   if (!killslots(R, lo, hi)) return 0;
   if (op == OP_SETUPVAL && !killcopies(R, R->nr)) return 0;
   if (R->mode == M_EMIT) {
-    w = leaveset(R, pc);
+    w = leaveset(R, pc, 0);
     if (v >= 0 && !(R->cur[v] & (ST_REG | ST_OK)) &&
         R->alias && !luaJ_mutated("t2.tabup.ok") &&
         !exititem(R, upvitem(R, JIT_ST_tr_upok, v), w)) return 0;
@@ -1645,7 +1646,7 @@ static int lowset (TR *R, int pc) {
   int vty = vk ? tagtype(&KT(R, pc)[c]) : TYPE(R->cur[srcof(R, c)]);
   Ref w;
   int knum = vk && !iscollectable(&KT(R, pc)[c]);
-  int hs = findfb(R, pc, a, FB_HASH) != NULL;
+  int hs = findfb(R, pc, a, FB_HASH) != NULL, slow = vk && (!knum || hs);
   Opnd b, v;
   char ks[24];
   if (!isk && srcof(R, a) == srcof(R, GETARG_B(i)))  /* t[t]: no number */
@@ -1668,7 +1669,7 @@ static int lowset (TR *R, int pc) {
   if (el >= 0) t = arrreg(R, el);
   else if (t < 0 && !hs && !fk)
     t = tabscr(R, a, &b);
-  if (t >= 0 && vk && !knum && R->mode == M_EMIT) {  /* (an object) */
+  if (t >= 0 && slow && R->mode == M_EMIT) {  /* (an object, or the hash part) */
     if (!flush1(R, a)) return 0;
     t = -1;
   }
@@ -1677,7 +1678,7 @@ static int lowset (TR *R, int pc) {
   if (isval && !isreg) { v.ty = TY_FLT; v.reg = 7; }
   if (fk && !toint(R, pc, &b)) return 0;
   if (R->nkept && el < 0) {
-    if (t < 0 || (vk && !knum) || findfb(R, pc, a, FB_SETTAB)) {
+    if (t < 0 || slow || findfb(R, pc, a, FB_SETTAB)) {
       if (!luaJ_mutated("t2.keep.store") && !nokept(R)) return 0;
       R->into = -1;
     }
@@ -1698,7 +1699,7 @@ static int lowset (TR *R, int pc) {
     if (!keyname(R, ks, &b, t)) return 0;
     R->alone = 1;
     w = (el >= 0 || known) ? ref(K_NEXT, 0) : (isval && !hs) ?
-        newguard(R, pc, FB_HASH) : leaveset(R, pc);
+        newguard(R, pc, FB_HASH) : leaveset(R, pc, vk && t >= 0 && !hs);
     R->alone = 0;
     if (isreg && v.ty == TY_FLT && (pre == 'a' || pre == 'h')) {
       if (!movereg(R, TY_FLT, 7, v.reg)) return 0;
