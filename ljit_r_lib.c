@@ -298,6 +298,7 @@ TString *makestr (lua_State *L, const char *s, size_t l, unsigned h) {
   return ts;
 }
 
+inline __attribute__((always_inline))  /* (in ljit_r_load.c too) */
 TString *luaJ_newlstr (lua_State *L, const char *s, size_t l) {
   global_State *g = G(L);
   unsigned h = g->seed;
