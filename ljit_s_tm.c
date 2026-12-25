@@ -1113,16 +1113,17 @@ JIT_STENCIL(vbnd_##nm##_##t) {  \
 EACHI(V_T)
 
 /* the items of the table in register t from index I5 plus KO on, up to that
-   plus SC times register c, are in its array part and all have the tag B */
-#define VALL(t,c)  \
+   plus SC times register c (or a constant), are in its array part and all have
+   the tag B */
+#define VALL(t,c,N)  \
 JIT_STENCIL(vall_5_##t##_##c) {  \
   const Table *h = PH(t);  \
-  lua_Integer n = I(c) * (lua_Integer)JIT_S32(SC);  \
+  lua_Integer n = (N) * (lua_Integer)JIT_S32(SC);  \
   lua_Unsigned u = l_castS2U(JIT_KEYPLUS(I(5))) - 1u, v = u + l_castS2U(n);  \
   uint64_t w, x = JIT_U32(B) * (uint64_t)0x0101010101010101u;  \
   const lu_byte *p, *e;  \
   __asm__("" : "+r"(x));  \
-  if (jit_unlikely((l_castS2U(I(c)) >= h->asize && !JIT_MUTATED("t2.val.count")) ||  \
+  if (jit_unlikely((l_castS2U(N) >= h->asize && !JIT_MUTATED("t2.val.count")) ||  \
                    (u >= h->asize && !JIT_MUTATED("t2.val.first")) ||  \
                    (v >= h->asize && !JIT_MUTATED("t2.val.last"))))  \
     JIT_GOTO(X0);  \
@@ -1142,8 +1143,8 @@ JIT_STENCIL(vall_5_##t##_##c) {  \
     }  \
   }  \
   JIT_NEXT(); }
-#define VALL_T(t,c)	VALL(t, c)
-#define VALLS(t)	T2_IR(VALL_T,t)
+#define VALL_T(t,c)	VALL(t, c, I(c))
+#define VALLS(t)	T2_IR(VALL_T,t) VALL(t, k, *(const lua_Integer *)&JIT_DATA(KC))
 EACHR(VALLS)
 
 /* Id = where the running closure has upvalue UVB; the length of a table */

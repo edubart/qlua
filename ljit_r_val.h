@@ -1681,9 +1681,15 @@ static int vinscode (VC *V, VR r) {
     case VO_ALL:
       b = i->b ? vireg(V, i->b, ISCR) :
           kitem(R, stidx("t2_imov_%d_k", ISCR), pooli(R, 0)) ? ISCR : -1;
-      if (b < 0 || !movereg(R, TY_INT, ISCR, b) || (a = vireg(V, i->a, 7)) < 0 ||
-          (c = vireg(V, i->c, a == 7 && !VHASREG(i->a) ? 6 : 7)) < 0 ||
-          !(t = item(R, stidx("tm_vall_5_%d_%d", a, c)))) return 0;
+      if (b < 0 || !movereg(R, TY_INT, ISCR, b) || (a = vireg(V, i->a, 7)) < 0)
+        return 0;
+      n[0] = 'k'; n[1] = 0;
+      if (!ISK(i->c)) {
+        if ((c = vireg(V, i->c, VHASREG(i->a) ? 7 : 6)) < 0) return 0;
+        n[0] = (char)('0' + c);
+      }
+      if (!(t = item(R, stidx("tm_vall_5_%d_%s", a, n)))) return 0;
+      if (ISK(i->c)) t->kc = pooli(R, KINT(i->c));
       t->ko = (uint32_t)(i->k + 127); t->a = (uint32_t)(int)(short)i->ver;
       t->baked = 1; t->bn[0].off = (uint32_t)vtag(i->ty);
       break;

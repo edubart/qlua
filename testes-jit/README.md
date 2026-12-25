@@ -112,6 +112,7 @@ line prints its rerun command.
   The items generator (`fuzzgen_items.lua`) writes nests of loops over arrays of floats and fields, with what ends the facts a region has about tables (stores of other types, holes, swaps, arrays that grow, calls that change them), mostly in late calls, after compilation.
 
   The arr generator (`fuzzgen_arr.lua`) aims at what a region keeps of an array between two turns: its address. Most of its loops know the items of three tables and give a name another table (an assignment, a swap, a row, a callee's names) in between; the others also resize arrays, whose memory is used again at once.  Without the point `t2.arr.slot` 7 of 100 of its programs fail.
+  The val generator (`fuzzgen_val.lua`) writes the loops that the value compiler takes (ljit_r_val.h): nests of loops over arrays, fields and upvalues with comparisons, breaks and sums whose type changes, called with other tables, sizes and types in between.
 
   The alias generator (`fuzzgen_alias.lua`) has one array under several names, and between a load of an item and the next store what may end the knowledge that the item is there: another key, a nil, the hash part, a swap, a call.
 
