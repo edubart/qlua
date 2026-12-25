@@ -239,8 +239,9 @@ static int newfield (lua_State *L, Table *t, const TValue *key, const TValue *v)
 /*
 ** Layouts.  All tables with the same strings as keys at the same nodes can have
 ** the same number, in their first node: one comparison then tells where the
-** fields of a table are.  A key that is put into a node takes the number away
-** ('insertkey', 'T_NEWKEY'), and copies of a template have that of the template.
+** fields of a table are.  A new hash part has none ('allochash'), a key that is
+** put into a node takes the number away ('insertkey', 'T_NEWKEY'), and copies of
+** a template have that of the template.
 ** (Nodes with other keys, or with dead ones, count as free: nothing is said of
 ** them.  A string may die: then its number means whatever has its address, and
 ** no table with that number has it as a key.)
