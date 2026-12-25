@@ -160,6 +160,8 @@ typedef int State;
 #define FB_MT		15	/* the metatable at pc is another one */
 #define FB_DIV		16	/* the divisor at pc is not always the same */
 #define FB_OWN		17	/* a check of the value compiler: 'learnown' */
+#define FB_CALLEE	18	/* the CALL at 'key' (an address) was once of 'p' */
+#define MAXCALLEE	4	/* (functions to choose among) */
 #define OWN_AGAIN	16	/* (in 'here') */
 #define OWN_SLOT	((uint64_t)1 << 63)	/* (in the key) of a slot, its frame at
 				   that of bit 48 on; 'nc': its tag then,
@@ -2161,6 +2163,28 @@ static int byturns (const TRGuard *g) {
 }
 
 
+/* a check at 'g' for the instruction '*i' failed: is that a CALL, and of a function
+   that is new there? */
+static int newcallee (lua_State *L, TRVer *v, const TRGuard *g, const Instruction *i) {
+  const TValue *o;
+  TRFb *f, *e = v->fb + v->nfb;
+  int n = 0;
+  if (i != g->p->code + g->pc ||
+      (GET_OPCODE(*i) != OP_CALL && GET_OPCODE(*i) != OP_TAILCALL)) return 0;
+  o = s2v(L->ci->func.p + 1 + GETARG_A(*i));
+  if (!ttisLclosure(o)) return 0;
+  luaJ_keepfn(L, clLvalue(o));
+  for (f = v->fb; f < e; f++)
+    if (f->ty == FB_CALLEE && f->key == i) {
+      if (f->p == clLvalue(o)->p) return f->here++ < 2;  /* (it was collected) */
+      n++;
+    }
+  if (n == MAXCALLEE) return 0;
+  v->nfb++;
+  f->p = clLvalue(o)->p; f->ty = FB_CALLEE; f->key = i;
+  return 1;
+}
+
 /* a check of the value compiler failed: which one, and what it expected (the last
    two bits).  When it is the same again, that compiler gives up */
 static void learnown (lua_State *L, TRVer *v, const TRGuard *g) {
@@ -2171,6 +2195,7 @@ static void learnown (lua_State *L, TRVer *v, const TRGuard *g) {
   if (why & OWN_SLOT) s = (int)(why >> 2 & 0x3fff) - (int)(why >> 48 & 0x3fff);
   else if (why & OWN_TMP) { s = (int)(why >> 48 & 0x3fff); why &= ((uint64_t)1 << 48) - 1; }
   key = (const void *)(uintptr_t)(why & ~(uint64_t)3);
+  if (!(why & OWN_SLOT) && newcallee(L, v, g, (const Instruction *)key)) return;
   for (f = v->fb; f < v->fb + v->nfb; f++)
     if (f->ty == FB_OWN && f->key == key) break;
   if (f == v->fb + v->nfb) {

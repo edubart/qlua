@@ -100,6 +100,7 @@ typedef struct JitState {
   int noroom;       /* 'arenasfreed' + 1 when there was no room, or 0 */
   unsigned char *arena;  /* NULL until the first compilation */
   void *helpers[JIT_NHELPERS + 1];
+  Table *fns;       /* see 'luaJ_keepfn', or NULL */
   JitT2Stats t2;
 } JitState;
 
@@ -1051,6 +1052,53 @@ static int compileproto (lua_State *L, Proto *p) {
   costadd(1, p->jit->codesize);
   p->jithot = 0;
   return 1;
+}
+
+
+/* One closure of each Proto that a call in a region found (up to NFNS): its upvalues
+   show what those of others will be.  They are in a table with weak values, which
+   the registry has */
+#define NFNS	64
+static void newfns (lua_State *L, void *ud) {
+  JitState *js = (JitState *)ud;
+  Table *reg = hvalue(&G(L)->l_registry), *mt, *t = luaH_new(L);
+  TValue k, v;
+  sethvalue2s(L, L->top.p, t); L->top.p++;
+  setpvalue(&k, js);
+  luaH_set(L, reg, &k, s2v(L->top.p - 1));
+  luaC_barrierback(L, obj2gco(reg), s2v(L->top.p - 1));
+  luaH_resize(L, t, NFNS, 0);
+  t->metatable = mt = luaH_new(L);
+  luaC_objbarrier(L, t, mt);
+  setsvalue(L, &k, G(L)->tmname[TM_MODE]);
+  setsvalue(L, &v, G(L)->tmname[TM_DIV]);  /* (a mode with a 'v', never collected) */
+  luaH_set(L, mt, &k, &v);
+  invalidateTMcache(mt);
+  js->fns = t;
+}
+
+#define FNAT(p)		((lua_Integer)((uintptr_t)(p) / 64 % NFNS) + 1)
+void luaJ_keepfn (lua_State *L, LClosure *cl) {
+  JitState *js = G(L)->jit;
+  TValue v;
+  if (js->fns == NULL) {
+    ptrdiff_t top = savestack(L, L->top.p);
+    if (isLua(L->ci) && L->top.p < L->ci->top.p) L->top.p = L->ci->top.p;
+    (void)luaD_rawrunprotected(L, newfns, js);
+    L->top.p = restorestack(L, top);
+    if (js->fns == NULL) return;
+  }
+  setclLvalue(L, &v, cl);
+  luaH_setint(L, js->fns, FNAT(cl->p), &v);
+  luaC_barrierback(L, obj2gco(js->fns), &v);
+}
+
+/* that of 'p', or NULL */
+LClosure *luaJ_keptfn (lua_State *L, const Proto *p) {
+  Table *t = G(L)->jit->fns;
+  TValue v;
+  if (t == NULL || luaH_getint(t, FNAT(p), &v) != ctb(LUA_VLCL)) return NULL;
+  return clLvalue(&v)->p == p ? clLvalue(&v) : NULL;
 }
 
 

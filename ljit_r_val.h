@@ -124,7 +124,8 @@ enum { VO_NOP, VO_K, VO_OBJ, VO_SLOT,
   VO_ITEM,   /* item b of table a is what slot k had at the entry */
   VO_CCALLS, /* a C function may be called */
   VO_NODUE,  /* no collection is due */
-  VO_CLOSED, /* no variable from slot k on is an upvalue or to be closed */
+  VO_CLOSED, /* no variable from slot k on is an upvalue or to be closed (only a VO_T1
+                makes some) */
   VO_PUT,    /* a in the slot k, before a VO_T1 or a loop with one */
   VO_COPY,   /* the slot k becomes what slot d has, of any type */
   VO_T1,     /* the instruction k (VT1PC, in the frame VT1FR) as in tier 1: all is in the
@@ -233,6 +234,7 @@ typedef struct VSeen {
   VR count, ver, tver;  /* over 'ipairs': its count, all tags and those of the type of
                            its items then */
   VR world;            /* over 'next': the version of VK_KEYS at its last step */
+  unsigned char alt;   /* the functions that a CALL did not find so far ('vchoose') */
   unsigned char run;
   unsigned char peel;  /* its first turn: 1: is being compiled, 2: was; 3: the call
                           before a generic one is */
@@ -253,6 +255,7 @@ typedef struct VFrame {
   int va;              /* of one with '...': so many slots before it have its function
                           and arguments, as the call left them */
   const LClosure *cl;  /* one that was seen there */
+  int floor;           /* the block after the choice of it among several, or 0 */
   struct VSeen *seen;  /* [pc - h] */
 } VFrame;
 
@@ -837,6 +840,7 @@ static VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem) {
     int pre = V->lp[l].pre;
     if (!vdom(V, VI(a)->block, pre) || !vdom(V, VI(b)->block, pre) ||
         !vdom(V, VI(c)->block, pre) || !vdom(V, V->floor, pre) ||
+        !vdom(V, VF->floor, pre) ||
         (op == VO_LEN && blk != V->lp[l].first &&  /* (it writes the table's hint) */
          !luaJ_mutated("t2.val.len")) ||
         (mem >= 0 && (V->lp[l].kill >> mem & 1)) || V->lp[l].mem) break;
@@ -2442,8 +2446,7 @@ static int vlower (VC *V, int pc) {
     case OP_SETTABUP:
       vnamed(V, vupval(V, a, 0), tsvalue(&k[b]), vrkc(V, i)); return R->why == NULL;
     case OP_CLOSE:
-      if (V->alias > 1) return fail(R, "v:close");
-      PURE(VO_CLOSED, 0, 0, 0, VF->off + a); return R->why == NULL;
+      WORLD(VO_CLOSED, 0, 0, 0, VF->off + a); return R->why == NULL;
     case OP_LEN:
       r = RD(b);
       if (VI(r)->ty == TY_STR) r = vstrlen(V, r);
@@ -2706,6 +2709,17 @@ static int vinpairs (VC *V, int a) {
   return V->R->why == NULL;
 }
 
+/* what was done from the call in frame 'f' on that led to 'pc', or from there, is
+   dropped */
+static void vnoalt (VC *V, int pc, int f) {
+  int g = V->f;
+  for (;; g = V->fr[g].parent) {
+    V->fr[g].seen[pc - V->fr[g].sc->h].alt = 0;
+    if (g <= f) return;
+    pc = V->fr[g].callpc;
+  }
+}
+
 /* the loop V->redo begins again; its pc, or -1 */
 static int vagain (VC *V) {
   int l = V->redo, k;
@@ -2713,6 +2727,7 @@ static int vagain (VC *V) {
   VFrame *F = &V->fr[L->f];
   int head = L->head, a = L->a < 0 ? -1 : L->a - F->off, run = L->run;
   V->redo = 0; V->R->why = NULL;
+  vnoalt(V, V->pc, L->f);
   for (k = head + 1; k <= L->end; k++) F->seen[k - F->sc->h].peel = 0;
   V->f = L->f;
   vcut(V, l);
@@ -2761,6 +2776,7 @@ static int vrefused (VC *V, int pc, int *isnew) {
   vsett1(V, q, V->f == 0);
   for (l = V->cur; l; l = V->lp[l].outer)
     if (V->lp[l].f == 0 && !V->lp[l].mem) p = l;
+  vnoalt(V, pc, p < 0 ? V->f : 0);
   if (p < 0) {
     vcut(V, V->f == 0 ? 0 : VMAXLOOP + VF->depth);
     if (V->f == 0) return pc;
@@ -2947,9 +2963,11 @@ static int vbuild (VC *V) {
            !ttisLclosure(frameval(R, GETARG_A(S->p->code[S->e])))) {
     int a = GETARG_A(S->p->code[S->e]);
     int isnext = ttislcf(frameval(R, a)) && fvalue(frameval(R, a)) == luaJ_next;
+    const TRFb *f = vfact(V, S->p->code + S->e - 1);
     vremember(V, &V->lp[0]);
     isnew = !isnext;
-    if (S->kill[0] == ~(uint64_t)0 ||
+    V->pc = S->e - 1;  /* (what fails here is about that) */
+    if (S->kill[0] == ~(uint64_t)0 || (f != NULL && vnolearn(f)) ||
         !(isnext ? vinpairs(V, a) : vinrun(V, a, GETARG_C(S->p->code[S->e - 1])))) {
       if (!V->allt1) return fail(R, R->why);
       R->why = NULL;
@@ -2963,7 +2981,8 @@ static int vbuild (VC *V) {
     if (pc > F->sc->e) {
       if (!V->dead) return fail(R, "v:end");
       if (V->f == 0) break;
-      pc = F->backpc + 1; V->f = F->back;  /* (all its returns were seen) */
+      pc = F->backpc; V->f = F->back;  /* (all its returns were seen) */
+      pc += (VF->seen[pc - VF->sc->h].alt == 0);  /* (else on with the next function) */
       continue;
     }
     V->pc = pc;
@@ -4331,7 +4350,7 @@ static unsigned char *vregion (TR *R) {
   }
   R->only = all > 1;
   for (s = 0; s < R->v->nfb; s++)
-    if ((vnolearn(&R->v->fb[s]) && (all == 0 || R->v->fb[s].ty != FB_OWN ||
+    if ((R->v->fb[s].ty != FB_CALLEE && vnolearn(&R->v->fb[s]) && (all == 0 || R->v->fb[s].ty != FB_OWN ||
          ((uintptr_t)R->v->fb[s].key & OWN_SLOT))) || s >= 32) return NULL;
   if (off || (V = (VC *)tmem(R, sizeof(VC))) == NULL) return NULL;
   V->R = R; F = &V->fr[0]; V->allt1 = all;
