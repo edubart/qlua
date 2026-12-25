@@ -554,6 +554,12 @@ JIT_STENCIL(CALL__next1) {
     if (ttistable(x) || JIT_MUTATED("t1.im.next.table")) {
       int more;
       Table *h = hvalue(x);
+      if (jit_likely(h->asize > 0) && !tagisempty(*getArrTag(h, 0))) {
+        setivalue(y, 1);
+        farr2val(h, 0, *getArrTag(h, 0), s2v(ra + 3));
+        setivalue(f, 1);
+        goto done;
+      }
       if (h->asize == 0) {  /* the first node with a value */
         const Node *n = h->node, *end = n + sizenode(h);
         for (; n < end; n++)
