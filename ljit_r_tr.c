@@ -1325,8 +1325,6 @@ static unsigned char *finish (TR *R) {
             hv = ADDR(code + R->items[t].off);
           }
         }
-        else if (rel->id == JIT_HOLE_ENTRY)
-          hv = (uint64_t)(uintptr_t)CT(R, item->t1pc)->p->jit_entry;
         else if (rel->id == JIT_HOLE_PC0 && (item->pc0 != 0 || item->baked))
           hv = item->pc0;
         else if (rel->id == JIT_HOLE_CFN && R->cst[item->srcpc] != JIT_ST_NONE)
