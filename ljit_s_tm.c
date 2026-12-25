@@ -751,7 +751,8 @@ JIT_STENCIL(name##_##t) {  \
 #define NSETR(t,d)  \
   NSET(nseti_##d, t, i = I(d), LUA_VNUMINT)  \
   NSET(nsett_##d, t, gc = (GCObject *)(uintptr_t)I(d), ctb(LUA_VTABLE))
-#define NSETF(t,d)	NSET(nsetf_##d, t, n = F(d), LUA_VNUMFLT)
+#define NSETF(t,d)  \
+  NSET(nsetf_##d, t, n = F(d), LUA_VNUMFLT)
 #define NSETS(t)  \
   T2_IR(NSETR, t) T2_FD(NSETF, t)  \
 JIT_STENCIL(nsetk_##t) {  \
@@ -1130,6 +1131,18 @@ JIT_STENCIL(vtag_##nm##_##t) {  \
 JIT_STENCIL(vtage_##nm##_##t) {  \
   T2_X0IF((lu_byte)(*(lu_byte *)(VAT(t) + ofs) | 0x10) != (lu_byte)JIT_U32(B), "t2.val.tage")  \
   JIT_NEXT(); }
+/* the byte there := the constant B, or the byte in I5: the tag of the string or of the
+   boolean in Id */
+#define VPUTT(nm,ofs,t)  \
+JIT_STENCIL(vputt_##nm##_##t) {  \
+  *(lu_byte *)(VAT(t) + ofs) = cast_byte(JIT_U32(B)); JIT_NEXT(); }  \
+JIT_STENCIL(vputb_5_##nm##_##t) {  \
+  *(lu_byte *)(VAT(t) + ofs) = (lu_byte)I(5); JIT_NEXT(); }
+#define VTAGOF(d)  \
+JIT_STENCIL(vtagofs_5_##d) {  \
+  I(5) = ctb(((GCObject *)(uintptr_t)I(d))->tt); JIT_NEXT(); }  \
+JIT_STENCIL(vtagofb_5_##d) { I(5) = LUA_VFALSE | I(d) << 4; JIT_NEXT(); }
+EACHI(VTAGOF)
 /* a boolean from its tag there */
 #define VGETB(nm,ofs,t)  \
 JIT_STENCIL(vgetb_5_##nm##_##t) {  \
@@ -1176,21 +1189,6 @@ JIT_STENCIL(vget_##nm##_##t) {  \
   T2_X0IF(h->metatable != NULL, "t2.val.getmt")  \
   setnilvalue(r);  \
   JIT_NEXT(); }
-/* 'luaC_barrierback' of the object in register v, stored in the table in t */
-#define VBARR(v,t)  \
-JIT_STENCIL(vbarr_##t##_##v) {  \
-  Table *h = PH(t);  \
-  Value x;  \
-  x.i = I(v);  \
-  JIT_BARRIERNEXT(h, BIT_ISCOLLECTABLE, x, "t2.val.barrier") }
-/* the tag there becomes that of the object I5 */
-#define VPTAGO(nm,ofs,t)  \
-JIT_STENCIL(vptago_5_##nm##_##t) {  \
-  *(lu_byte *)(VAT(t) + ofs) = ctb(((GCObject *)(uintptr_t)I(5))->tt); JIT_NEXT(); }
-/* the tag there becomes B */
-#define VPTAG(nm,ofs,t)  \
-JIT_STENCIL(vptag_##nm##_##t) {  \
-  *(lu_byte *)(VAT(t) + ofs) = cast_byte(JIT_U32(B)); JIT_NEXT(); }
 /* F7 = item n (SC: of the values, KI: of the tags) of the array in register t, a number
    that is the same as a float */
 #define VNUM(nm,x,t)  \
@@ -1240,9 +1238,10 @@ JIT_STENCIL(vtstb_##c##_##nm##_##t) {  \
   VTSTB(n, LUA_VFALSE, LUA_VTRUE, nm, ofs, t)
 #define V_NT(t,n)  \
   VTSTBS(n, VOFS(n, 1), t)  \
-  VGROW(n, I(n), t) VGET(n, I(n), t) VPTAGO(n, VOFS(n, 1), t) VPUTN(n, I(n), t) VPTAG(n, VOFS(n, 1), t) VNUM(n, I(n), t)  \
+  VGROW(n, I(n), t) VGET(n, I(n), t) VPUTN(n, I(n), t) VNUM(n, I(n), t)  \
   VTAGE(n, VOFS(n, 1), t) VGETB(n, VOFS(n, 1), t) VGETT(n, VOFS(n, 1), t)  \
-  T2_FD(VNUMF_N,n,t) VNUMF_N(n,t,7) T2_FD(VF_D,n,t) VF_D(n,t,7) T2_ID(VI_D,n,t) VTAG(n, VOFS(n, 1), t)
+  VPUTT(n, VOFS(n, 1), t) T2_FD(VNUMF_N,n,t) VNUMF_N(n,t,7)  \
+  T2_FD(VF_D,n,t) VF_D(n,t,7) T2_ID(VI_D,n,t) VTAG(n, VOFS(n, 1), t)
 /* a table of 2^B nodes; that at offset SC has the short string PC0 as its key */
 #define VKEY(t)  \
 JIT_STENCIL(vkey_##t) {  \
@@ -1279,10 +1278,10 @@ JIT_STENCIL(vbnd_##nm##_##t) {  \
 #define VBND_N(t,n)	VBND(n, JIT_PLUSS32(I(n), SC), t)
 #define V_T(t)  \
   VTSTBS(k, 0, t)  \
-  VGROW(k, 0, t) VGET(k, 0, t) VPTAGO(k, 0, t) VPUTN(k, 0, t) VPTAG(k, 0, t) VNUM(k, 0, t)  \
-  VTAGE(k, 0, t) VGETB(k, 0, t) VGETT(k, 0, t)  \
-  T2_IR(V_NT,t) T2_FD(VNUMF_K,t) VNUMF_K(t,7) T2_FD(VFK_D,t) VFK_D(t,7) T2_ID(VIK_D,t) VTAG(k, 0, t)  \
-  T2_ID(VBND_N,t) VBND(k, JIT_U32(SC), t) T2_ID(VBARR,t)
+  VGROW(k, 0, t) VGET(k, 0, t) VPUTN(k, 0, t) VNUM(k, 0, t)  \
+  VTAGE(k, 0, t) VGETB(k, 0, t) VGETT(k, 0, t) VPUTT(k, 0, t)  \
+  T2_IR(V_NT,t) T2_FD(VNUMF_K,t) VNUMF_K(t,7) T2_FD(VFK_D,t) VFK_D(t,7)  \
+  T2_ID(VIK_D,t) VTAG(k, 0, t) T2_ID(VBND_N,t) VBND(k, JIT_U32(SC), t)
 EACHI(V_T)
 
 /* the items of the table in register t from index I5 plus KO on, up to that
@@ -1436,6 +1435,30 @@ JIT_STENCIL(vupv_##d) {  \
   I(d) = (lua_Integer)(uintptr_t)JIT_UPVAL()->v.p; JIT_NEXT(); }  \
 T2_ID(VMISC,d)
 EACHI(VUPV)
+/* the object in Id is stored into the table in register t, or into upvalue UVB; and
+   something else is stored over a method, or over nil */
+#define VBARR(t,d)  \
+JIT_STENCIL(vbarr_##d##_##t) {  \
+  Table *h = PH(t);  \
+  Value v;  \
+  v.gc = (GCObject *)(uintptr_t)I(d);  \
+  JIT_BARRIERNEXT(h, ctb(LUA_VTABLE), v, "t2.val.barrier") }
+#define VBARR_T(t)  \
+  T2_IR(VBARR,t) VBARR(t,5)  \
+JIT_STENCIL(vwatch_##t) {  \
+  Table *h = PH(t);  \
+  if (jit_unlikely(h->flags & WATCHED) && !JIT_MUTATED("t2.val.watch"))  \
+    (void)T_CHANGED(h);  \
+  JIT_NEXT(); }  \
+JIT_STENCIL(vbaru_##t) {  \
+  UpVal *uv = JIT_UPVAL();  \
+  GCObject *o = (GCObject *)(uintptr_t)I(t);  \
+  if (jit_likely(!isblack(uv) || !iswhite(o)) || JIT_MUTATED("t2.val.baru"))  \
+    JIT_NEXT();  \
+  T_COLDREGS();  \
+  T2_KEEP(luaC_barrier_(L, obj2gco(uv), o))  \
+  JIT_NEXT(); }
+EACHI(VBARR_T)
 /* strings, by pointer: Id = the length of that in register s; where its characters
    are; the byte at I5 plus register i or SC (long ones: of any kind) */
 #define VSTR(s,d)  \
