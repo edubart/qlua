@@ -2276,13 +2276,18 @@ static void vcarry (VC *V, int l, int ty) {
 }
 
 /* The same for the fields and outer variables that each turn of loop 'l' loads and stores:
-   where all stores of that kind go to known places, and the tag was checked before it */
+   where all stores of that kind go to known places, and the tag was checked before it.
+   One more value that has no register would cost more than the load */
+#ifndef VMAXKEEP
+#define VMAXKEEP	5	/* values of the loop in registers of that kind before */
+#endif
 static void vkeep (VC *V, int l) {
   VLoop *L = &V->lp[l];
   VR r, prev;
   for (r = V->chain[VO_LOAD]; r >= L->n; r = prev) {
     const VIns *i = VI(r);
     int a = i->a, k = i->k, ty = i->ty, tag = VK_TAG(ty), m;
+    int n = 0;
     VR s, v = 0, q;
     prev = i->prev;
     if (i->b != 0 || ty == TY_BOOL || (L->kill >> tag & 1) || i->ver != L->mk ||
@@ -2294,6 +2299,8 @@ static void vkeep (VC *V, int l) {
       if (v) break;
     }
     if (v == 0 || s != i->ver || VI(v)->ty != ty) continue;
+    for (q = V->bl[L->first].phi; q; q = VI(q)->next) n += ((VI(q)->ty == TY_FLT) == (ty == TY_FLT));
+    if (n > VMAXKEEP) continue;
     for (q = V->chain[VO_TAG]; q; q = VI(q)->prev) {
       const VIns *c = VI(q);
       if (c->a == a && c->b == 0 && c->k == k + (int)offsetof(TValue, tt_) && c->ty == ty &&
