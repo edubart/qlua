@@ -1011,7 +1011,11 @@ static void vgoto (VC *V, int pc, int cold) {
   int s;
   pc = vthread(V, pc);
   if (pc < VF->sc->h || pc > VF->sc->e) { vexit(V, pc, EX_T1); return; }
-  if (V->f > 0 && vknown(V, pc) && vreturn(V, pc)) return;
+  s = V->dead;
+  if (V->f > 0 && vknown(V, pc) && vreturn(V, pc)) {
+    V->dead = s;  /* (there may be another way on) */
+    return;
+  }
   if (V->npend >= VMAXPEND) { V->R->why = "v:ways"; return; }
   for (s = 0; s < V->top; s++) {  /* values of loops that it leaves */
     VR r = V->st.s[s];

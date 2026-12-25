@@ -94,3 +94,22 @@ for _ = 1, 3 do print(vsum(60)) print(vitem(60), vget(60)) end
 A[30] = 0.5 print(vget(60)) A[30] = nil print(pcall(vget, 60))
 get = function (...) local a = ... error(a > 9 and debug.traceback("x", 1):match("t2_vcall.-\n") or select("#", ...)) end
 print(pcall(vget, 60))
+do  -- a constant that is returned when a loop has no turn: the other way goes on
+  local function inside (points, x, y)
+    local r, j = false, #points
+    for i = 1, #points do
+      local a, b = points[i], points[j]
+      if (a[2] > y) ~= (b[2] > y) and
+         x < (b[1] - a[1]) * (y - a[2]) / (b[2] - a[2]) + a[1] then r = not r end
+      j = i
+    end
+    return r
+  end
+  local pts, n = {{0,0}, {4,0}, {4,4}, {0,4}, {1,2}}, 0
+  for r = 1, 40 do
+    for i = 1, 10 do
+      if inside(pts, i * 0.5, r % 7 * 0.6) then n = n + 1 end
+    end
+  end
+  print(n)
+end
