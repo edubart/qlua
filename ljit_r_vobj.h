@@ -132,6 +132,7 @@ static VR vreal (VC *V, VR r) {
   for (j = 0; j < o->n; j++) {
     if (V->st.s[o->name[j]] == 0) continue;
     x = V->st.s[o->name[j]] = vonlyflt(V, vrd(V, &V->st, o->name[j]));
+    VDECIDED(x);  /* (a nil is not stored) */
     if (vobplace(o, j, &item) == 0 && VI(x)->ty != TY_NIL) V->R->why = "v:late key";
     if (VISOBJ(x)) vreal(V, x);
   }
@@ -223,11 +224,14 @@ static VR vobget (VC *V, VR r, const TString *key, lua_Integer i) {
 static int vobitems (VC *V, VR r) {
   const VOb *o = OB(r);
   int j, n = 0, most = 0;
-  for (j = 0; j < o->n; j++)
-    if (o->key[j] == NULL && V->st.s[o->name[j]] != 0) {
+  for (j = 0; j < o->n; j++) {
+    VR v = o->key[j] ? 0 : V->st.s[o->name[j]];
+    if (v != 0) { v = vrd(V, &V->st, o->name[j]); VDECIDED(v); }
+    if (v != 0 && VI(v)->ty != TY_NIL) {
       n++;
       if (o->ikey[j] > most) most = (int)o->ikey[j];
     }
+  }
   return n == most ? n : -1;
 }
 

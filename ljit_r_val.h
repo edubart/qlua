@@ -1053,14 +1053,23 @@ static VR vmeta (VC *V, VR t) {
   return h && h->metatable ? m : 0;
 }
 
-#define VKEY(h,key)	luaH_Hgetshortstr(h, (TString *)(uintptr_t)(key))
+/* the field 'key' of the table that was seen.  One that is absent is so in all tables of
+   that layout; but not when the collector made a key dead (it had no value) */
+static const TValue *vseenkey (VC *V, Table *h, const TString *key) {
+  const TValue *o = luaH_Hgetshortstr(h, (TString *)(uintptr_t)key);
+  unsigned i;
+  if (isabstkey(o) && !luaJ_mutated("t2.val.deadkey"))
+    for (i = 0; i < sizenode(h); i++)
+      if (keyisdead(gnode(h, i))) V->R->why = "v:dead key";
+  return o;
+}
 #define VEVENT(V,e)	(G((V)->R->L)->tmname[e])
 
 /* 't' has no metamethod 'e' */
 static void vnometa (VC *V, VR t, TMS e) {
   int f = V->floor;
   VR m = vmeta(V, t);
-  if (m && vlayout(V, m) && !isabstkey(VKEY((Table *)V->ex[m], VEVENT(V, e))))
+  if (m && vlayout(V, m) && !isabstkey(vseenkey(V, (Table *)V->ex[m], VEVENT(V, e))))
     V->R->why = "v:metamethod";
   V->floor = f;
 }
@@ -1115,7 +1124,7 @@ static int vkills (const VC *V, int l, int mem) {
 static int vitemchk (VC *V, VR t, VR arr, VR b, lua_Integer k, int *pty) {
   VR inv;
   int ty = *pty, sub, l = b ? vinduct(V, b, &inv, &sub) : 0, f;
-  if (l && !VEITHER(ty) && vdom(V, VI(t)->block, V->lp[l].pre) &&
+  if (l && vdom(V, VI(t)->block, V->lp[l].pre) &&
       (!vkills(V, l, VK_TAG(ty)) || luaJ_mutated("t2.val.all"))) {  /* all of the loop at once */
     VLoop *L = &V->lp[l];
     int cur = V->cur;
@@ -1198,11 +1207,12 @@ static uint64_t vwhy (const VC *V, const VIns *i) {
 /* is this a case for the old compiler: what a check of its own met, or one here that
    failed again although it was changed? */
 static int vnolearn (const TRFb *f) {
+  OpCode op;
   if (f->ty != FB_OWN || (f->here & OWN_AGAIN)) return 1;
   if (!(f->here >> 3 & 1)) return 0;  /* (it was no number of either type) */
-  return ((uintptr_t)f->key & OWN_SLOT) ||
-         (GET_OPCODE(*(const Instruction *)f->key) != OP_SETTABLE &&
-          GET_OPCODE(*(const Instruction *)f->key) != OP_SETI);
+  if ((uintptr_t)f->key & OWN_SLOT) return 1;
+  op = GET_OPCODE(*(const Instruction *)f->key);
+  return op != OP_SETTABLE && op != OP_SETI && op != OP_GETTABLE && op != OP_GETI;
 }
 
 /* the item of a table that was seen */
@@ -1289,7 +1299,7 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
     vputitem(V, t, b, k, v, ty);
     return 0;
   }
-  if (ty == 0 || (f && (f->here & 1)))
+  if (ty == 0 || ty == TY_NIL || (f && (f->here & 9)))
     r = vany(V, t, b, (int)k, ty ? ty : TY_FLT);
   else {
     arr = ARRAYOF(t);
@@ -1300,6 +1310,7 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
       r = vemit(V, VO_ITEMN, TY_FLT, arr, b, 0, (int)k, VK_NUM);
       r = PURE(VO_NUM, TY_MIX, r, PURE(VO_BXOR, TY_INT,
                vemit(V, VO_LOAD, TY_BOOL, arr, b, 0, tag, VK_NUM), vkint(V, 1), 0), 0);
+      V->floor = 0;
     }
     else return vtyped(V, ty, arr, b, (int)-k * 8, tag, VK_ITEM(ty), &o);
   }
@@ -1311,7 +1322,7 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
 static VR vinherit (VC *V, VR t, const TString *key) {
   const TString *ix = VEVENT(V, TM_INDEX);
   VR m = vmeta(V, t);
-  if (m && vlayout(V, m) && !isabstkey(VKEY((Table *)V->ex[m], ix))) {
+  if (m && vlayout(V, m) && !isabstkey(vseenkey(V, (Table *)V->ex[m], ix))) {
     m = vnamed(V, m, ix, 0);
     if (V->R->why || VI(m)->ty != TY_TAB || V->deep == 8) {
       if (V->R->why == NULL) V->R->why = "v:__index";
@@ -1336,12 +1347,13 @@ static VR vnamed (VC *V, VR t, const TString *key, VR v) {
   if (v && meta) V->R->why = "v:metamethod";
   if (v) v = vonlyflt(V, v);
   if (V->R->why) return 1;
-  if (h != NULL && !isabstkey(o = VKEY(h, key)) && luaJ_givelid(V->R->L, h) == 0) {
+  if (h != NULL && !isabstkey(o = vseenkey(V, h, key)) && luaJ_givelid(V->R->L, h) == 0) {
     WORLD(VO_KEY, 0, t, vkbits(V, TY_STR, ADDR(key)), (int)BARE(nodenc(h, o)));
     V->floor = V->at;  /* (a large table) */
   }
   else if (!vlayout(V, t)) return 1;
-  else o = VKEY(h, key);
+  else o = vseenkey(V, h, key);
+  if (V->R->why) return 1;
   if ((ty = ttisnil(o) ? TY_NIL : vtypeof(o)) == 0 || (ty == TY_NIL && meta) ||
       (v && isabstkey(o))) {
     V->R->why = "v:field"; return 1;
@@ -1547,11 +1559,12 @@ static int vtakes (Instruction i) {
   }
 }
 
-/* 'pc' becomes a VO_T1 */
+#define VISEND(op)	((op) == OP_FORLOOP || (op) == OP_JMP)
+/* 'pc' becomes a VO_T1; what only ends a loop makes all of that go by way of the slots */
 static void vsett1 (VC *V, int pc) {
   const VScan *S = V->fr[0].sc;
   int h;
-  V->t1[pc - S->h] = 1;
+  V->t1[pc - S->h] = !VISEND(GET_OPCODE(S->p->code[pc]));
   for (h = S->h; h <= pc; h++) {  /* (loops around it change all) */
     int e = S->lend[h - S->h];
     if (e < pc) continue;
@@ -1734,6 +1747,7 @@ static void vrunvars (VC *V, int pc, int a, VR i, const VSeen *seen) {
     V->st.snap = vsnap(V, pc, &V->st);
     V->floor = vitemchk(V, t, arr, b, k, &ty);
     if (ty != seen->run) V->R->why = "v:item type";
+    V->st.snap = 0;  /* (that is over: what then leaves the loop must come further) */
   }
   V->st.s[VF->off + a + 3] = i;
   V->st.s[VF->off + a + 4] = vtyped(V, ty, arr, b, (int)-k * 8, (int)(k - 1) +
@@ -2361,7 +2375,8 @@ static int vinstr (VC *V, int pc, int *isnew) {
   if (V->f == 0) vremember(V, &V->lp[0]);  /* (it may be refused halfway) */
   if (V->allt1) {
     const TRFb *f = vfact(V, F->code + pc);
-    if (f != NULL && vnolearn(f) && !(V->f == 0 && V->t1[pc - H])) {
+    if (f != NULL && vnolearn(f) && !(V->f == 0 && (V->t1[pc - H] ||
+                                   (VISEND(op) && V->lp[V->cur].mem)))) {
       R->why = "v:failed"; V->refused = 1; return -1;
     }
   }
@@ -3282,7 +3297,8 @@ static int vinscode (VC *V, VR r) {
         if ((c = vireg(V, i->c, VHASREG(i->a) ? 7 : 6)) < 0) return 0;
         n[0] = (char)('0' + c);
       }
-      if (!(t = item(R, stidx("tm_vall_5_%d_%s", a, n)))) return 0;
+      if (!(t = item(R, stidx(VEITHER(i->ty) ? "tm_valle_5_%d_%s" : "tm_vall_5_%d_%s",
+                              a, n)))) return 0;
       if (ISK(i->c)) t->kc = pooli(R, KINT(i->c));
       t->ko = (uint32_t)(i->k & 255); t->a = (uint32_t)(i->k >> 8);
       t->baked = 1; t->bn[0].off = vtags[i->ty];

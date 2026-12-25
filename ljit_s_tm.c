@@ -367,18 +367,18 @@ JIT_STENCIL(rsetf_##d##_##k) { RITEM(k) = F(d); JIT_NEXT(); }
 #if defined(__SSE4_1__)
 typedef long long T2Tags __attribute__((vector_size(16), aligned(1)));
 /* the tags from p on, 32 at a time, while more than 32 are left before 'e' */
-#define T2_TAGS32(p,e,x)  \
+#define T2_TAGS32(p,e,x,M)  \
   if (p < e - 32) {  \
-    const T2Tags y_ = (T2Tags){0} + (long long)x;  \
+    const T2Tags y_ = (T2Tags){0} + (long long)x, m_ = (T2Tags){0} + (long long)(M);  \
     do {  \
       const T2Tags *t_ = (const T2Tags *)(const void *)p;  \
-      T2Tags d_ = (t_[0] ^ y_) | (t_[1] ^ y_);  \
+      T2Tags d_ = ((t_[0] | m_) ^ y_) | ((t_[1] | m_) ^ y_);  \
       T2_X0IF(!__builtin_ia32_ptestz128(d_, d_), "t2.items.tags32")  \
       p += 32;  \
     } while (p < e - 32);  \
   }
 #else
-#define T2_TAGS32(p,e,x)
+#define T2_TAGS32(p,e,x,M)
 #endif
 #define RNG(k)  \
 JIT_STENCIL(rchk_##k) {  \
@@ -400,7 +400,7 @@ JIT_STENCIL(rchk_##k) {  \
   T2_X0IF(w != 0, "t2.items.tail")  \
   if (jit_unlikely(n >= 8)) {  \
     e = p + n + 1;  \
-    T2_TAGS32(p, e, x)  \
+    T2_TAGS32(p, e, x, 0)  \
     for (; p < e - 8; p += 8) {  \
       __builtin_memcpy(&w, p, 8);  \
       T2_X0IF(w != x, "t2.items.tags")  \
@@ -1264,9 +1264,9 @@ EACHI(V_T)
 
 /* the items of the table in register t from index I5 plus KO on, up to that
    plus SC times register c (or a constant), are in its array part and all have
-   the tag B */
-#define VALL(t,c,N)  \
-JIT_STENCIL(vall_5_##t##_##c) {  \
+   the tag B ('e': or its variant without bit 4) */
+#define VALL(nm,t,c,N,M)  \
+JIT_STENCIL(nm##_5_##t##_##c) {  \
   const Table *h = PH(t);  \
   lua_Integer n = (N) * (lua_Integer)JIT_S32(SC);  \
   lua_Unsigned u = l_castS2U(JIT_KEYPLUS(I(5))) - 1u, v = u + l_castS2U(n);  \
@@ -1281,20 +1281,22 @@ JIT_STENCIL(vall_5_##t##_##c) {  \
   p = getArrTag(h, u);  \
   /* the last 8 (of fewer, those before the first: values and size are there) */  \
   __builtin_memcpy(&w, p + n - 7, 8);  \
-  w ^= x;  \
+  w = (w | (M)) ^ x;  \
   if (jit_likely(n < 8)) w >>= (n ^ 7) * 8;  \
   T2_X0IF(w != 0, "t2.val.tail")  \
   if (jit_unlikely(n >= 8)) {  \
     e = p + n + 1;  \
-    T2_TAGS32(p, e, x)  \
+    T2_TAGS32(p, e, x, (M))  \
     for (; p < e - 8; p += 8) {  \
       __builtin_memcpy(&w, p, 8);  \
-      T2_X0IF(w != x, "t2.val.tags")  \
+      T2_X0IF((w | (M)) != x, "t2.val.tags")  \
     }  \
   }  \
   JIT_NEXT(); }
-#define VALL_T(t,c)	VALL(t, c, I(c))
-#define VALLS(t)	T2_IR(VALL_T,t) VALL(t, k, *(const lua_Integer *)&JIT_DATA(KC))
+#define VALL_C(nm,M,t,c)	VALL(nm, t, c, I(c), M)
+#define VALL_(nm,M,t)  \
+  T2_IR(VALL_C,nm,M,t) VALL(nm, t, k, *(const lua_Integer *)&JIT_DATA(KC), M)
+#define VALLS(t)	VALL_(vall, 0, t) VALL_(valle, 0x1010101010101010u, t)
 EACHR(VALLS)
 
 /* I5 := how many items of the table in register t, from index I5 + 1 on, have the
