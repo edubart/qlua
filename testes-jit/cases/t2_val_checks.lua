@@ -91,3 +91,20 @@ do  -- the divisor, the step and '__len', which have checks of their own
   hot("step", step, {9, -1}, 9, -2)
   hot("len", len, {{1, 2}}, setmetatable({1, 2}, {__len = function () return 5 end}))
 end
+do  -- t2.val.middle: a goto into the middle of a loop
+  local function f (t, n, m)
+    local s, k, x = 0, 0, 0
+    for i = 1, n do
+      local z = i + m
+      k = 0
+      if i % 3 == 0 then goto mid end
+      ::head::
+      s = s + 1
+      ::mid::
+      x = z * 7 + 3; s = s + x + t[z]; k = k + 1
+      if k < 5 then goto head end
+    end
+    return s, x
+  end
+  hot("middle", f, {ints(60), 30, 5}, ints(60), 31, 6)
+end

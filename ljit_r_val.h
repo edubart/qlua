@@ -321,6 +321,14 @@ static const VScan *vscan (VC *V, const Proto *p, int h, int e) {
         S->lend[L_(t[j])] = pc;
       }
   }
+  for (pc = h; pc <= e; pc++) {  /* does a 'goto' enter one in the middle? */
+    int t[2];
+    for (j = vsuccs(code, pc, t); j-- > 0; )
+      for (n = pc + 1; n < t[j] && n <= e; n++)
+        if (S->lend[L_(n)] >= t[j] && !luaJ_mutated("t2.val.middle")) {
+          R->why = "v:loops"; return NULL;
+        }
+  }
   /* what loops write; inner ones come later */
   for (pc = e; pc >= h; pc--) {
     int end = S->lend[L_(pc)];
