@@ -725,6 +725,11 @@ static int wasupv (TR *R, int pc) {
          op != GET_OPCODE(c->p->code[pc - c->start]);
 }
 
+/* does the stencil of the call at 'pc' take only some values (MATH_ENDX)? */
+static int tmsome (TR *R, int pc) {
+  return CST(R, pc) == JIT_ST_CALL__tostr || CST(R, pc) == JIT_ST_CALL__char;
+}
+
 /* the register-preserving copy of the tier-1 stencil of 'pc', or -1 */
 static int tmst (TR *R, int pc) {
   OpCode op = GET_OPCODE(R->code[pc]);
@@ -739,6 +744,7 @@ static int tmst (TR *R, int pc) {
   if (op == OP_GETTABLE && R->open[pc]) return JIT_ST_tm_GETTABLE__chain;
   if (op == OP_SETLIST && GETARG_vB(R->code[pc]) == 0) return -1;
   if (R->cst[pc] == JIT_ST_tm_CALL__lib) return R->cst[pc];
+  if (tmsome(R, pc) && findfb(R, pc, GETARG_A(R->code[pc]), FB_RUNS) != NULL) return -1;
   if (CST(R, pc) == JIT_ST_CALL__isel0) return JIT_ST_tm_CALL__isel;  /* ('...'
                                           inlined: so many arguments) */
   return stidx("tm_%s", luaJ_stencilname(CST(R, pc)));
