@@ -127,3 +127,10 @@ print("error", run(readi, 400, bad, 0, nop, 0)); print("error", run(write, 400, 
 local y = setmetatable({}, {__index = function (t, k) if k % 150 == 0 then return coroutine.yield(k) end return k end})
 local co = coroutine.wrap(function () return readi(400, y, 0, nop, 0) end)
 print(co(), co(1000), co(0.5))
+
+-- (t2.mm.fn) from there on the event has something that is no Lua function
+for _, no in ipairs{3, 2.5, true, rawlen} do
+  local t = setmetatable({}, {__index = MT.__index})
+  print("no function", run(read, 400, t, {"a", "b", "c", "d"}, nil,
+    function (t, i) if i == 200 then rawset(getmetatable(t), "__index", no) end end))
+end
