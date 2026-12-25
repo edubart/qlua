@@ -615,7 +615,12 @@ static int route (TR *R, int tpc, const State *s) {
   int h = R->loop[tpc], steady = R->nodes[R->n].steady, v0, v1;
   uint64_t key = R->nmixed ? waykey(R, tpc, s) : 0;
   int make = R->mode == M_ANALYZE;
-  if (R->asks) return nodefor(R, tpc, steady, key, make);
+  if (R->asks) {  /* (what this node was asked stays known, also when its state
+                     has lost it: two questions would lead to each other for ever) */
+    uint64_t old = R->nodes[R->n].key, has = (key | key >> 1) & 0x5555555555555555u;
+    if (!luaJ_mutated("t2.ways.ask")) key |= old & ~(has * 3);
+    return nodefor(R, tpc, steady, key, make);
+  }
   if (h >= 0 && h == R->loop[R->nodes[R->n].pc] && tpc != R->lhead[h])
     waysmeet(R, h, tpc, nodefor(R, tpc, steady, key, 0));
   v0 = nodefor(R, tpc, 0, key, 0); v1 = nodefor(R, tpc, 1, key, 0);

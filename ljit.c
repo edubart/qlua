@@ -1042,7 +1042,7 @@ static int compileproto (lua_State *L, Proto *p) {
 void luaJ_freeproto_ (lua_State *L, Proto *p) {
   JitState *js = G(L)->jit;
   JitProto *jp = p->jit;
-  const JitTpl *t;
+  JitTpl *t;
   p->jit = NULL;
   p->jit_entry = NULL;
   if (js == NULL) return;
