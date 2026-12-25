@@ -65,6 +65,35 @@ They were chosen by field, style and angle, without knowing their times. What le
 
 Not covered on purpose: programs that mostly wait for one C function (`load`, long `string.rep`), and `string.pack`, `utf8`, integers above 2^53 or `<close>`, which LuaJIT lacks.
 
+## More programs
+
+Since 2026-12-25, for the second round of optimizations, twice as many programs, so that the JIT is not tuned to the 32 above. They lie in folders of their own, so the numbers of `bench/programs` stay comparable.
+
+| folder | programs | what |
+|:---|:---|:---|
+| `bench/more` | 19 numeric, 13 other | well-known algorithms, 40 to 300 lines |
+| `bench/apps` | 9 numeric, 26 other | small applications from many fields; 17 of them use a real library under a free licence, copied into the file (`apps/LICENSES.md`) |
+
+```sh
+BENCH_DIR=$PWD/bench/more bench/run.sh --label more
+BENCH_DIR=$PWD/bench/apps bench/quick.sh A B
+```
+
+- The authors were agents that got no source, results or task of the JIT, only a field of work and the rules below. They were asked not to choose constructs by speed. Notes about this project were in the context of some of them, unasked; those who mention it say that they did not use them.
+- One of 68 programs was left out, a simulation with coroutines, since `coroutines` and `emergency_ward` do much the same; nobody had timed it on the JIT. None may be dropped or changed because of its speed.
+- Unlike the programs above they print several lines, and some depend on `sin`, `exp` or `^` of the C library in the last digits printed.
+
+First speeds, 6faefa5c, plain `make`, against LuaJIT (above 1 is faster) and stock Lua, geomeans of CPU time corrected for the clock, mean of the 3 lowest of 7 runs (stock: 3), 4 CPUs in the cloud:
+
+| | vs LuaJIT | median | faster in | vs stock |
+|:---|---:|---:|---:|---:|
+| more, numeric | 1.11 | 1.17 | 13 of 19 | 5.5 |
+| more, other | 1.42 | 1.52 | 12 of 13 | 2.8 |
+| apps, numeric | 0.96 | 1.06 | 6 of 9 | 3.7 |
+| apps, other | 1.38 | 1.40 | 22 of 26 | 2.9 |
+
+Furthest behind LuaJIT: `repository_sha1` 0.32, `simplex_lp` 0.50, `jacobi_eigen` 0.68, `pollard_rho` 0.70, `jpeg_blocks` 0.76, `gaussian_mixture` 0.78, `sales_ftcsv` and `terrain_mesh` 0.82, `order_validation` 0.83.
+
 ## Use
 
 ```sh
@@ -111,5 +140,5 @@ The machine has other users. So:
 1. Runs as `<engine> file.lua [N]`. The default N takes stock Lua 0.5 to 1 s, never more than 2 s. The first line gives its kind and the size of a short run: `--@ numeric small=60`.
 2. Runs unchanged on Lua 5.5 and LuaJIT: Lua 5.1 syntax, integers below 2^53, numbers printed with `string.format`. What only one side has (bit operators, `//`) is chosen when the program is loaded, by replacing text in its source, so that both run the same algorithm: see `sha256`.
 3. Is deterministic: no time, no `math.random`, nothing that depends on the order of `pairs`.
-4. Prints one line, a checksum of all its work.
+4. Prints one line, a checksum of all its work (`more` and `apps`: a few lines).
 5. Needs no `require` and less than 500 MB. Programs from outside keep their author and licence (`programs/LICENSES.md`).

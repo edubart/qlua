@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# bench/run.sh [options] [program[:N] ...] -- time the programs of bench/programs
-# (all of them, or the named ones, N being the size) on all engines.
+# bench/run.sh [options] [program[:N] ...] -- time the programs of bench/programs,
+# or of BENCH_DIR (bench/more, bench/apps; all of them, or the named ones, N being the size) on all engines.
 #   --small        a short run of each program: does compiling pay off so soon?
 #   --runs N       rounds; a round runs every engine once (default 5; --small 11)
 #   --engines a,b  of stock, luajit, interp, tier1, jit, cost (default all)
@@ -67,8 +67,10 @@ one() {
       timeout 60 "$W/runperf" "$TMP/$name.perf" "${cmd[@]}" "$file" $n \
           >"$TMP/$name.out" 2>"$TMP/$name.err" </dev/null ||
         { echo "FAIL: $name on ${e%%=*}: $(head -n 5 "$TMP/$name.err")" >&2; return 255; }
-      out=$(<"$TMP/$name.out"); ref=${ref:-$out}
-      [[ -n "$out" && "$out" == "$ref" && "$out" != *$'\n'* ]] ||
+      out=$(<"$TMP/$name.out")
+      [[ "$out" != *$'\n'* ]] || out="cksum $(cksum <"$TMP/$name.out")"   # (bench/more and bench/apps)
+      ref=${ref:-$out}
+      [[ -n "$out" && "$out" == "$ref" ]] ||
         { printf 'FAIL: %s on %s printed\n%s\nand not\n%s\n' "$name" "${e%%=*}" "$out" "$ref" >&2; return 255; }
       read -r us cyc ins rss <"$TMP/$name.perf"
       cost=$(sed -n 's/^\[jit\] cost: //p' "$TMP/$name.err")
