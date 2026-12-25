@@ -446,8 +446,8 @@ lua_Integer jit_mod (lua_Integer m, lua_Integer n) {
    Kaser and Kurz: exact for 32 bits) */
 static inline __attribute__((always_inline))
 unsigned jit_hashmod (const Table *h, unsigned u) {
-  uint64_t f = ((const uint64_t *)JIT_FNADDR(luaJ_modk))[h->lsizenode] * u;
-  return (unsigned)(((unsigned __int128)f * ((sizenode(h) - 1u) | 1u)) >> 64);
+  const uint64_t *k = ((const uint64_t (*)[2])JIT_FNADDR(luaJ_modk))[h->lsizenode];
+  return (unsigned)(((unsigned __int128)(k[0] * u) * k[1]) >> 64);
 }
 
 
