@@ -3,6 +3,7 @@
 -- runs pending finalizers inside the loop, not after it (a non-number
 -- gives nil: no GC point); in a region a list that grows leaves it when a
 -- collection is due (t2.grow.gc)
+collectgarbage("incremental")
 local t = {}
 local function loop (name, f)
   setmetatable({}, {__gc = function () print(name, "finalized") end})
