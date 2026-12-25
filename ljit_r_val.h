@@ -86,6 +86,7 @@ enum { VO_NOP, VO_K, VO_SLOT, VO_PHI,
                 2^53 for an integer, less for a float */
   VO_UPS,    /* the address a is that of slot k */
   VO_NUPS,   /* the address a is that of no slot of the region's function */
+  VO_SELF,   /* the closure a is the one that runs in the region */
   VO_FROOM,  /* there is room for the frames of functions, see 'vroom' */
   VO_LEADS,  /* the metatable a leads to the closure c by the key b */
   VO_IS,     /* a is the constant b; k: it is not */
@@ -94,7 +95,7 @@ enum { VO_NOP, VO_K, VO_SLOT, VO_PHI,
   VO_CLOSED, /* no variable from slot k on is an upvalue or to be closed */
   VO_PUT,    /* a in the slot k, before a VO_T1 or a loop with one */
   VO_T1,     /* the instruction k (VT1PC, in the frame VT1FR) as in tier 1: all is in the slots.  c: L->top
-                before it, or 0 */
+                before it, or 0.  ty: 1: the function is known, 2: it is the region's own */
   VO_CMP,    /* a and b by the condition k: where the block goes */
   VO_LOOP,   /* count a, index b, step k: the end of a turn */
   VO_MAX };
@@ -191,6 +192,7 @@ typedef struct VFrame {
                           for a tail call */
   int depth, tail;     /* tail: it was entered by a tail call */
   int mm;              /* called by an instruction that is no call */
+  int self;            /* its function is the region's own closure */
   int res, want;       /* the slot for its results, and how many, or -1: all */
   int va;              /* of one with '...': so many slots before it have its function
                           and arguments, as the call left them */
@@ -212,6 +214,7 @@ typedef struct VC {
   VScan sc[VMAXFR]; int nsc;
   VFrame fr[VMAXFR]; int nfr, f, pc;  /* f, pc: where 'vbuild' is */
   int top;             /* the slots of all frames */
+  int level;           /* is a function inlined in itself? */
   int room, mm;        /* the slots that stock Lua would ask for; is a metamethod inlined? */
   int alias;           /* 'aliases' */
   int redo;            /* a loop to begin again: it changes more than was known */
@@ -553,11 +556,16 @@ static VR vphinum (VC *V, VR a, VR b, VR ta, VR tb, int blk) {
 /* the type that is expected of slot 's' at the start of era 'e', and the object: as
    before it, or else as seen; 0: none */
 static int vsaw (const VC *V, int e, int s, void **ex) {
-  const TValue *o = s < V->R->nr ? frameval(V->R, s) : NULL;
+  TR *R = V->R;
+  const TValue *o = s < R->nr ? frameval(R, s) : s2v(R->base + s);  /* (an inlined function's:
+                                      what a call of it left there; no dead objects, see
+                                      'traversethread') */
   VR r;
   int ty;
   for (; (r = V->er[e].old[s]) == 0 && e != 0; e = V->er[e].up) ;
   if (r == 0 || r == VDEAD) {
+    if (s >= R->nr && (R->base + s >= R->L->stack_last.p || ttisnil(o)))
+      o = (V->f > 0 && VF->sc->p == R->p && s >= VF->off) ? frameval(R, s - VF->off) : NULL;
     ty = vtypeof(o);
     *ex = ty != 0 && (iscollectable(o) || ttislcf(o)) ? val_(o).p : NULL;
   }
@@ -1018,7 +1026,7 @@ static VR vupval (VC *V, int n, VR v) {
   const TValue *o = VF->cl->upvals[n]->v.p;
   int ty = vtypeof(o);
   VR a, r = 0;
-  if (V->f == 0) a = WORLD(VO_UPV, TY_TAB, 0, 0, n);
+  if (V->f == 0 || VF->self) a = WORLD(VO_UPV, TY_TAB, 0, 0, n);
   else {
     a = WORLD(VO_PTR, TY_TAB, RDS(VFUNC(VF)), 0, (int)UPVOFF(n));
     a = WORLD(VO_PTR, TY_TAB, a, 0, (int)offsetof(UpVal, v.p));
@@ -1212,6 +1220,8 @@ static int vctx (VC *V) {
   return 1;
 }
 
+static int vdirect (VC *V, int pc, const Proto **q);
+
 /* the instruction at 'pc' as in tier 1.  After OP_TFORLOOP the way is that to the
    next turn.  In an inlined function: one after which it goes on in one place */
 static int vt1 (VC *V, int pc) {
@@ -1221,10 +1231,14 @@ static int vt1 (VC *V, int pc) {
   int b = V->st.block, n, t, loop = (op == OP_TFORLOOP), two = VISCMP(op) || op == OP_TFORLOOP || op == OP_FORPREP;
   int open = (op == OP_CALL || op == OP_VARARG) && GETARG_C(i) == 0;
   VState st;
+  const Proto *q = NULL;
+  int kind = op == OP_CALL ? vdirect(V, pc, &q) : 0;
   if (V->f > 0 && !vctx(V)) return 0;
+  if (kind == 2) V->st.s[VF->off + GETARG_A(i)] = VDEAD;  /* (it stores the function) */
   vputs(V, &V->st, pc);
-  append(V, VO_T1, 0, 0, 0, vtakes(i) && V->st.open != VOPENMEM ? V->st.open : 0,
+  append(V, VO_T1, kind, 0, 0, vtakes(i) && V->st.open != VOPENMEM ? V->st.open : 0,
          V->f << 25 | pc, b);
+  V->ex[V->n - 1] = (void *)(uintptr_t)q;
   if (V->bl[b].store == 0) { V->bl[b].store = V->bl[b].last; V->bl[b].osnap = 0; }
   V->st.open = 0;
   st = V->st;
@@ -1969,6 +1983,9 @@ static int vrefused (VC *V, int pc, int *isnew) {
   const VLoop *L;
   if (!V->allt1 || (f == 0 && !V->refused) || (V->R->why &&
       strstr("v:blocks v:values v:exits v:eras v:ways v:dead", V->R->why))) return -1;
+#if defined(VDUMP)
+  fprintf(stderr, "refused %d in %d: %s\n", pc, V->f, V->R->why ? V->R->why : "-");
+#endif
   for (; V->f > 0; pc = VF->callpc, V->f = VF->parent) {
     int ok = vsimple(VF->code[pc]);
     for (l = V->cur; l; l = V->lp[l].outer) if (V->lp[l].f > 0 && V->lp[l].f <= V->f) ok = 0;
@@ -2555,7 +2572,7 @@ static int vexitcode (VC *V, Exit *x) {
 }
 
 /* the instruction at 'pc' as in tier 1; 'to': where a comparison goes */
-static int vt1code (VC *V, int k, int to, int open) {
+static int vt1code (VC *V, int k, int to, int open, int kind, const Proto *q) {
   TR *R = V->R;
   int pc = VT1PC(k);
   const VFrame *F = &V->fr[VT1FR(k)];
@@ -2566,6 +2583,7 @@ static int vt1code (VC *V, int k, int to, int open) {
   int post = PI(R, own)->post, st = op == OP_VARARG ? JIT_ST_VARARG : PI(R, own)->st;  /* (another one has the
                                                            call after it done) */
   Item *t;
+  if (kind) st = kind == 2 ? JIT_ST_tr_callself : JIT_ST_tr_call;
   R->pc = pc;
   if (open && slotitem(R, JIT_ST_tr_settop, open) < 0) return 0;
   if (R->usesci && newitem(R, JIT_ST_tr_ci) < 0) return 0;
@@ -2574,7 +2592,13 @@ static int vt1code (VC *V, int k, int to, int open) {
   R->pop = V->f;  /* (exits and items have the frames) */
 #define ATPC(pc,kind)	vexitref(V, vempty(V, pc), kind)
   t = &R->items[it];
-  t->t1pc = own;
+  if (kind) {
+    Instruction i = F->code[pc];
+    t->ra = SLOTS(GETARG_A(i)); t->rb = SLOTS(GETARG_B(i));
+    t->a = SLOTS(q->maxstacksize); t->cs = (uint32_t)GETARG_C(i);
+    t->pc0 = ADDR(F->code + pc + 1); t->pc1 = ADDR(q->jit_entry);
+  }
+  else t->t1pc = own;
   t->x0 = ATPC(pc, EX_INTERP);
   t->x1 = ATPC(n == pc + 2 ? pc + 1 : n, EX_INTERP);
   t->x2 = ATPC(VISCMP(op) ? pc + 2 : n, EX_INTERP);
@@ -2585,6 +2609,7 @@ static int vt1code (VC *V, int k, int to, int open) {
   }
   else if (op >= OP_ADDI && op <= OP_SHR) t->target = ATPC(pc + 1, EX_T1);  /* (its
                                                                 metamethod) */
+  if (kind == 2) t->target = ref(K_ITEM, 0);
   if (post != JIT_ST_NONE) {
     if (newitem(R, post) < 0) return 0;
     t = &R->items[it + 1];
@@ -2865,11 +2890,15 @@ static int vinscode (VC *V, VR r) {
           !(t = item(R, stidx(i->op == VO_UPS ? "tm_vups_%d" : "tm_vnups_%d", a))))
         return 0;
       t->rb = SLOTS(i->op == VO_UPS ? i->k : V->fr[0].sc->p->maxstacksize); break;
+    case VO_SELF:
+      if ((a = vireg(V, i->a, ISCR)) < 0 || !(t = item(R, stidx("tm_vself_%d", a)))) return 0;
+      break;
     case VO_FROOM: return vroom(V, V->er[V->bl[i->block].era].depth, i->d);
     case VO_PUT: return vtoslot(V, i->a, i->k);
     case VO_T1: {
       const VBlock *B = &V->bl[i->block];
-      return vt1code(V, i->k, B->term == VT_T1 ? B->succ[1] : -1, i->c);
+      return vt1code(V, i->k, B->term == VT_T1 ? B->succ[1] : -1, i->c, i->ty,
+                     (const Proto *)V->ex[r]);
     }
     default: return fail(R, "v:operation");
   }
@@ -3065,7 +3094,7 @@ static int vcode (VC *V) {
   }
   if ((b = newitem(R, JIT_ST_t2_count)) < 0) return 0;
   R->items[b].pc1 = ADDR(&R->r->nentry);
-  if (!vroom(V, V->er[0].depth, 1)) return 0;
+  if (!vroom(V, 0, 1)) return 0;
   for (k = 0; k < V->nb; ) {  /* the likely way first */
     if (next < 0 || R->stubs[next].item >= 0) {
       if (R->stubs[k].item >= 0 || (V->bl[k].np == 0 && k > 0)) { k++; continue; }
@@ -3113,7 +3142,7 @@ static int vcode (VC *V) {
 static void vdump (VC *V) {
   static const char *const N[] = {"nop","k","slot","phi","add","sub","mul","div","mod","idiv",
     "band","bor","bxor","shl","shr","neg","i2f","lib","num","last","upv","ptr","fun","len","libx","run","load","store","bound","tag",
-    "all","lid","key","room","nz","nn","fit","ups","nups","froom","leads","is","item","ccalls","closed","put","t1","cmp","loop"};
+    "all","lid","key","room","nz","nn","fit","ups","nups","self","froom","leads","is","item","ccalls","closed","put","t1","cmp","loop"};
   int b, j, ph; VR r;
   for (b = 0; b < V->nb; b++) {
     VBlock *B = &V->bl[b];

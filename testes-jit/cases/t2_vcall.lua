@@ -259,3 +259,38 @@ print(e(10)) print(e(10)) print(pcall(e, 20))
 local co = coroutine.wrap(function (n) local function y(i) local s = coroutine.yield(i) return s end local s = 0 for i = 1, n do s = s + y(i) end return s end)
 print(co(12)) for i = 1, 12 do io.write(tostring(co(i)), " ") end print()
 end
+
+-- calls of itself: some are inlined, the others go straight to its start; and tail
+-- calls of library functions
+do
+  local up = 0
+  local function fib (n) if n < 2 then return n end return fib(n - 1) + fib(n - 2) end
+  local function count (n, ...)  -- more arguments than parameters
+    up = up + 1
+    if n > 0 then return 1 + count(n - 1, n) + count(n - 2) end
+    return select("#", ...)
+  end
+  local function depth (n) if n == 0 then return 0 end return 1 + depth(n - 1) end
+  local function other (n)  -- another function takes its place
+    if n < 2 then return n end
+    if n == 17 then local f = other; other = function (m) return f(m) + 0.5 end end
+    return other(n - 1) + other(n - 2)
+  end
+  local function twice (n, f)  -- calls another closure of itself, too
+    if n <= 0 then return up end
+    return twice(n - 1, f) + f(n - 2, f)
+  end
+  local function make (k) local function f (n, g)
+    if n <= 0 then return k end
+    return f(n - 1, g) + g(n - 2, f) end return f end
+  local function div (a, b) return math.floor(a / b) end
+  local function max (...) return math.max(...) end
+  local function pair (x, y) return math.min(x, y), up end
+  for i = 1, 20 do print(fib(i), count(i % 12), depth(i * 9)) end
+  print(up, pcall(depth, 1e7) == false)
+  print(other(18), other(15), pcall(fib, "x"), pcall(fib, {}))
+  for i = 1, 12 do print(twice(i, twice), make(1)(i, make(2.5))) end
+  local s = 0
+  for i = 1, 200 do s = s + div(i * 7, 3) + max(i, 7) + pair(i, 20) end
+  print(s, pcall(div, {}, 1), pcall(max), div(5, 0.5), pcall(div, 1, 0))
+end

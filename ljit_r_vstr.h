@@ -114,9 +114,9 @@ static void vccall (VC *V, int end) {
 /* the call 'i' of a C function with 'n' arguments */
 static int vlibcall (VC *V, Instruction i, int n) {
   TR *R = V->R;
-  int a = GETARG_A(i), c = GETARG_C(i), k, j;
+  int a = GETARG_A(i), c = GET_OPCODE(i) == OP_TAILCALL ? 0 : GETARG_C(i), k, j;
   VR fn = vkfn(V, RD(a)), arg[8];
-  if (GET_OPCODE(i) != OP_CALL || n < 1 || n > 8 || c > 2) return fail(R, "v:arguments");
+  if (ISITER(i) || n < 1 || n > 8 || c > 2) return fail(R, "v:arguments");
   for (j = 0; j < n; j++) arg[j] = RD(a + 1 + j);
   if (R->why) return 0;
   for (j = 0, k = NVLIB; j < 2 && k == NVLIB; j++) {

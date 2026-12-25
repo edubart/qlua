@@ -51,7 +51,8 @@ local big2 = load("return function (a, b, c) local " .. table.concat(names, ",")
 local function t0 () return big2() end
 local function t2 (a, b) return big2(a, b) end
 local function t3 (a, b) return big2(a, b, a) end
-local function deep (n, g) if n == 0 then return g(1, 2) end return (deep(n - 1, g)) + 1 end
+-- (without '...' regions make room for several calls)
+local function deep (n, g, ...) if n == 0 then return g(1, 2) end return (deep(n - 1, g)) + 1 end
 local total = 0
 for r = 1, 4 do
   for n = 1, 260, 3 do

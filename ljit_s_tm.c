@@ -1277,6 +1277,9 @@ JIT_STENCIL(vups_##t) {  \
 JIT_STENCIL(vnups_##t) {  \
   T2_X0IF((size_t)((char *)(uintptr_t)I(t) - (char *)base) < JIT_U32(RB),  \
           "t2.val.nups")  \
+  JIT_NEXT(); }  \
+JIT_STENCIL(vself_##t) {  /* it is the running closure */  \
+  T2_X0IF((GCObject *)(uintptr_t)I(t) != gcvalue(s2v(base - 1)), "t2.val.self")  \
   JIT_NEXT(); }
 EACHI(VUPS)
 /* the end of a turn: count in c, index in i, the step SC */
