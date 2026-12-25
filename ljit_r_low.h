@@ -186,7 +186,7 @@ static int bridge (TR *R, int pc) {
   if (R->mode == M_ANALYZE && R->loop[pc] >= 0 && R->nkept > 0 &&
       !BIT(&R->lw[R->loop[pc] * 4], LW_BRIDGE)) {
     SETBIT(&R->lw[R->loop[pc] * 4], LW_BRIDGE);
-    R->again = 1;
+    R->more |= 1;
   }
   memset(R->cur, 0, (size_t)R->ns * sizeof(State));
   if (!luaJ_mutated("t2.fact.bridge")) nofacts(R);
@@ -845,7 +845,7 @@ static int keepup (TR *R, int pc, int h, int b) {
   if (v.b == 0 || R->mode != M_ANALYZE || BIT(&R->lw[h * 4], LW_BRIDGE)) return -1;
   v.ty = TY_TAB;
   for (k = 0; k < R->nkept; k++) if (memcmp(&R->kept[k], &v, sizeof(v)) == 0) return -1;
-  if (newkept(R, &v) >= 0) R->more = 1;
+  if (newkept(R, &v) >= 0) R->more |= 1;
   return -1;
 }
 
@@ -1100,7 +1100,7 @@ static int again (TR *R, int pc, const Kept *v) {
         memcmp(&R->seen[k].v, v, sizeof(*v)) == 0) {
       if (R->nsums < NKEPT) {
         R->same[R->rep[R->nsums++] = R->seen[k].pc] = 4;
-        R->more = R->nkept < R->nroom - NTOP ? 1 : 2;
+        R->more |= R->nkept < R->nroom - NTOP ? 1 : 2;
       }
       R->seen[k].v.st = 0;
       return -1;

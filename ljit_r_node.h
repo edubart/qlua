@@ -538,14 +538,14 @@ static int lacks (TR *R, int h, int m) {
   for (s = 0; s < R->ns; s++) all |= R->facts[s];
   for (s = 0; s < R->ns && R->mode == M_ANALYZE; s++)
     if ((f = R->facts[s] & of & ~R->want[h]) != 0 && lasting(R, h, s)) {
-      if (m >= 0) R->again = 1;
+      if (m >= 0) R->more |= 1;
       R->want[h] |= f;
     }
   for (s = 0; s < R->nkept; s++)  /* (and what upvalues of functions have) */
     if (R->kept[s].op == KUPVAL && R->kept[s].h == h) {
       if (!R->cur[KEPT(R) + s]) { if (R->wantk[h] >> s & 1) return 1; }
       else if (!(R->wantk[h] >> s & 1) && R->mode == M_ANALYZE) {
-        if (m >= 0) R->again = 1;
+        if (m >= 0) R->more |= 1;
         R->wantk[h] |= 1u << s;
       }
     }
@@ -560,7 +560,7 @@ static void waysmeet (TR *R, int h, int tpc, int n) {
   for (s = 0; s < R->ns; s++)
     if (((R->facts[s] ^ R->nodes[n].facts[s]) & R->kind[LY_METHOD]) &&
         lasting(R, h, s)) {
-      R->lhead[h] = tpc; R->again = 1;
+      R->lhead[h] = tpc; R->more |= 1;
       return;
     }
 }
@@ -593,7 +593,7 @@ static int addmixed (TR *R, int s) {
   for (i = 0; i < R->nmixed; i++) if (R->mixed[i] == s) return i;
   if (i == MAXMIXED || R->mode != M_ANALYZE) return -1;
   R->mixed[R->nmixed++] = (short)s;
-  R->again = 1;
+  R->more |= 1;
   return i;
 }
 
@@ -966,7 +966,7 @@ static void giveto (TR *R, int m) {
     if (g->pc != pc || g->on == 0 || (g->on < 0 && !(FACT(g->f) & gone)) ||
         (has && (g->c == g->f || hasfact(R, ROOM(R), g->c)))) continue;
     if (g->on > 0) {
-      R->again = 1;
+      R->more |= 1;
       memset(R->want, 0, (size_t)R->maxvn * sizeof(Facts));  /* (see 'lacks') */
     }
     if (!has) g->on = 0;  /* the loop takes it away */
@@ -1004,10 +1004,9 @@ static void moregiven (TR *R) {
   for (k = 0; k < R->ngiven; k++)
     if (R->given[k].on < 0)
       n += ISTYPED(&R->layout[R->given[k].f]) ? 32 : TR_MAXNODES;
-  if (n == 0 || (n < R->nnodes && !R->again)) return;
+  if (n < R->nnodes && !R->more) return;
   for (k = 0; k < R->ngiven; k++)
-    if (R->given[k].on < 0) R->given[k].on = 1;
-  R->again = 1;
+    if (R->given[k].on < 0) R->given[k].on = R->more = 1;
 }
 
 /* an edge into a loop at node 'm', or an entry: the facts that it is given, but
