@@ -256,7 +256,7 @@ typedef struct JitPcInfo {
 
 /*
 ** Template of a constructor: the table that a NEWTABLE and the SETFIELDs
-** with constant keys that surely follow it ('luaJ_newtpl', ljit_r_table.c)
+** with constant keys that surely follow it ('newtpl', ljit_r_table.c)
 ** make, with these keys in the nodes where the stock functions put them,
 ** but without values.  NEWTABLE copies it.  A key without a value is as
 ** good as none, but for the places of others, and so for the order of

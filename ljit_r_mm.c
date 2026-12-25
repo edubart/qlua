@@ -116,8 +116,8 @@ static void mmfinish (lua_State *L) {
 uintptr_t luaJ_h_mmpost (lua_State *L, CallInfo *ci, StkId base) {
   JitCont k;
   const Instruction *pc = ci->u.l.savedpc - 1;
-  UNUSED(base);
   mmfinish(L);
+  UNUSED(base);
   k = (JitCont)((char *)ci_func(ci)->p->jit_entry + ci->u2.nres);
   if (ISCMP(*pc) && !luaJ_mutated("t1.mm.cmppost"))  /* its jump, or not */
     k = (JitCont)luaJ_pcaddr(ci_func(ci)->p, pcRel(ci->u.l.savedpc, ci_func(ci)->p) + 1);

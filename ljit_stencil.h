@@ -5,8 +5,8 @@
 **
 ** Included ONLY by stencil sources ljit_s_<fam>.c, which are compiled
 ** with the fixed STENCIL_CFLAGS of the makefile (never with user CFLAGS)
-** and turned into machine-code templates by ljitgen.lua.  This is the
-** only file that names '_JIT_*' symbols.
+** and turned into machine-code templates by ljitgen.lua.  Besides
+** it only ljit_t2regs.h and the machines' headers name '_JIT_*' symbols.
 **
 ** FAMILY AUTHOR GUIDE
 ** ------------------

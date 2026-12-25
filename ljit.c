@@ -941,7 +941,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   for (it = 0; it < C.nitems; it++) {
     const JitStencil *s = &jit_stencils[C.items[it].st];
     C.items[it].off = (uint32_t)codesize;
-    C.items[it].size = s->size - (strippable(&C, it) ? JIT_ARCH_JUMPSIZE : 0);
+    C.items[it].size = s->size - (strippable(&C, it) ? JIT_ARCH_JUMPSIZE : 0u);
     codesize += C.items[it].size;
   }
   hotend = codesize;

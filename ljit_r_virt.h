@@ -585,7 +585,7 @@ static inline void vdrop (TR *R, int pc) {
       Facts *restrict f = R->facts + k;
       int n = R->nf - k < 64 ? R->nf - k : 64;
       for (s = 0; s < n; s++) {  /* (without jumps: vectors) */
-        uint64_t m = -(u >> s & 1);
+        uint64_t m = 0 - ((u >> s) & 1);
         c[s] &= (State)(m | (ISVT(c[s]) ? 0 : keep));
         f[s] &= m;
       }
@@ -878,8 +878,8 @@ static int lowtype (TR *R, int pc) {
   for (k = 0; k < 2; k++)
     if (inr(R, to[k]) && BIT(LV(R, to[k]), a) && !luaJ_mutated("t2.type.use"))
       return fail(R, "type in use");
-  if (!chkcall(R, pc, pc, R->fns[mt ? MO_MTYPE : MO_TYPE], &w) || (m = memof(R, a + 1)) < 0 ||
-      !defmem(R, a)) return 0;
+  if (!chkcall(R, pc, pc, R->fns[mt ? MO_MTYPE : MO_TYPE], &w) ||
+      (m = memof(R, a + 1)) < 0 || !defmem(R, a)) return 0;
   newvalues(R, a, a + 1);
   if (is < 0) {  /* TARGET: the way that is cut off, or that of no */
     k = (cut == 2);
