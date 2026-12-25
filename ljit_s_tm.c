@@ -833,6 +833,21 @@ JIT_STENCIL(bGETTABUP) {
    (jit_likely((m)->key == key) || JIT_MUTATED("t2.method.key")) &&  \
    (jit_likely((m)->seen == luaJ_changes) ||  \
     JIT_MUTATED("t2.method.seen")) ? (m)->v : 3)
+#if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
+/* test builds look all the same: did any store forget 'luaJ_ifwatched'? */
+#define TM_CKWAY(v,mt,key)  \
+  if (v != 3) {  \
+    const TValue *f_ = t_hgetstr(mt, G(L)->tmname[TM_INDEX]);  \
+    const Table *h_ = (f_ != NULL && ttistable(f_)) ? hvalue(f_) : NULL;  \
+    if (h_ != NULL && !(v & 1)) f_ = t_hgetstr(h_, key);  \
+    if (h_ == NULL || !((v & 1) ? v == (uintptr_t)h_ + 1 : f_ != NULL &&  \
+        (ttisLclosure(f_) ? v == (uintptr_t)gcvalue(f_) :  \
+         ttislcf(f_) && v == (uintptr_t)fvalue(f_) + 2)))  \
+      luaJ_h_assertfail(__LINE__);  \
+  }
+#else
+#define TM_CKWAY(v,mt,key)
+#endif
 /* the method K[C] of an object: its own, or along the metatables whose way is
    known ('JitMethod'), else looked for and noted */
 JIT_STENCIL(SELF) {
@@ -855,7 +870,7 @@ JIT_STENCIL(SELF) {
   else if (tt == ctb(LUA_VUSERDATA)) mt = gco2u(o.gc)->metatable;
   else JIT_GOTO(X0);
   m = luaJ_method(L, mt, JIT_S32(KC_HASH));
-  v = TM_WAY(m, mt, key);
+  v = TM_WAY(m, mt, key); TM_CKWAY(v, mt, key)
   if (jit_likely((v & 3) == 0)) {
     s2v(ra)->value_.p = (void *)v; settt_(s2v(ra), ctb(LUA_VLCL));
     JIT_NEXT();
@@ -890,7 +905,7 @@ JIT_STENCIL(SELF) {
     TM_OWN(h, key)
     mt = h->metatable;
     m = luaJ_method(L, mt, JIT_S32(KC_HASH));
-    v = TM_WAY(m, mt, key);
+    v = TM_WAY(m, mt, key); TM_CKWAY(v, mt, key)
   }
   JIT_GOTO(X0);
 }
