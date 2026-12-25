@@ -41,7 +41,8 @@ local function join (l)
 end
 local odd, even = {}, {}
 for k = 20, 60 do local t = k % 2 == 1 and odd or even; t[#t + 1] = list[k] end
-for i = 1, 4 do print("dead", #join(odd), #join(even), #join(list)) end
+for i = 1, 30 do join(odd) end
+print("dead", #join(even), #join(list))
 
 -- the end of a loop where a number stops to fit into a float again and again
 local function grows (n)
@@ -98,5 +99,35 @@ do
   for turn = 1, 16 do
     if turn == 7 then setmetatable(a, {__newindex = function (t, k, v) rawset(t, k, 9) end}) end
     local t = item0(a, b, 12, 4); print("item0", t[0], t[1], #t, a[9])
+  end
+end
+
+-- the end of a loop over an iterator whose value is hardly ever read
+do
+  local function count3 (t, i) i = i + 1; if i <= 3 then return i, t[i] end end
+  local iter
+  local function turns (A, B, at, late, other)
+    local i, n = 0, 0
+    while i < 30 do i = i + 1
+      for i1 in ipairs(A) do
+        if i == 20 and i1 == at then iter = other end
+      end
+      for i1 in iter(B) do
+        if late and i % 7 == 3 and i1 == at then setmetatable(B, {}) end
+        n = n + 1
+      end
+    end
+    return n
+  end
+  local kinds = {
+    function (t) return ipairs(t) end, function (t) return count3, t, 0 end,
+    function (t) return ipairs(t) end, function (t) return next, t, nil end,
+    function (t) return ipairs(t) end, ipairs}
+  for turn = 1, 40 do
+    local A, B = {}, {}
+    for i = 1, ({5, 0, 1, 9, 17})[turn % 5 + 1] do A[i] = i end
+    for i = 1, ({3, 8, 0})[turn % 3 + 1] do B[i] = i end
+    iter = ipairs
+    print("turns", turn, pcall(turns, A, B, turn % 4 + 1, turn % 3 == 0, kinds[turn % 6 + 1]))
   end
 end

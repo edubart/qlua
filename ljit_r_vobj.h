@@ -37,10 +37,12 @@ static uint64_t vlivemask (const VC *V, const VState *q, int pc) {
   return l;
 }
 /* those of the frame around 'F' that are read after the call, or can be seen */
-static uint64_t vlivearound (const VC *V, const VFrame *F) {
+static uint64_t vlivearound (const VC *V, const VState *q, const VFrame *F) {
   const VFrame *P = &V->fr[F->parent];
-  return (P->sc->live[F->callpc + 1 - P->sc->h] | vlocals(P->sc->p, F->callpc)) &
-         ~VFROM(GETARG_A(P->code[F->callpc]));
+  int a = F->off - F->va - 1 - P->off;  /* (its function) */
+  uint64_t l = P->sc->live[F->callpc + 1 - P->sc->h] | vlocals(P->sc->p, F->callpc);
+  if (F->res < P->off + a && q->s[F->res] == VDEAD) l &= ~VBIT(F->res - P->off);
+  return l & ~VFROM(a);
 }
 
 /* which names count in the state 'q' at 'pc', and how often each object is held */
@@ -64,7 +66,7 @@ static void vheld (VC *V, const VState *q, int pc, VHeld *h) {
   memset(h, 0, sizeof(*h));
   vheldin(V, q, F->off, vlivemask(V, q, pc), h);
   for (; F->parent >= 0; F = &V->fr[F->parent]) {
-    vheldin(V, q, V->fr[F->parent].off, vlivearound(V, F), h);
+    vheldin(V, q, V->fr[F->parent].off, vlivearound(V, q, F), h);
     vheldin(V, q, F->off - F->va, VBIT(F->va) - 1, h);
   }
 }

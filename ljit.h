@@ -199,7 +199,7 @@ typedef struct JitHint {
   unsigned short lidof[256];
   const Table *last; struct JitTpl *tpl;  /* the last copy of a template: 'latekey' */
 } JitHint;
-enum { NM_INTEGER = 9, NM_FLOAT, NM_META, NM_TOSTRING, NM_FALSE, NM_TRUE, NM_ALL };
+enum { NM_INTEGER = 9, NM_FLOAT, NM_META, NM_TOSTRING, NM_TRUE, NM_FALSE, NM_ALL };
 #define luaJ_name(L,nm)	(((const JitHint *)(const void *)G(L)->jit)->name[nm])
 #define JIT_HINTSIZE	8	/* log2 of the smallest size */
 

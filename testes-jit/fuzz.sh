@@ -77,6 +77,7 @@ modeenv() {
     r[0-9]*) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_T2REGS=${1#r}" ;;
     # fN: checks of regions fail on purpose, by the seed N (the same builds)
     f[0-9]*) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_FORCE=${1#f}" ;;
+    all-*) echo "$(modeenv "${1#all-}") LUA_JIT_VAL=2" ;;  # (the value compiler takes all loops)
     *) return 1 ;;
   esac
 }

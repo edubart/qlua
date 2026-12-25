@@ -18,17 +18,24 @@
    one to a test?  Then ways to it need not meet there */
 static int vknown (const VC *V, int pc) {
   const VFrame *F = VF, *P = &V->fr[F->parent];
-  Instruction i = F->code[pc], c = P->code[F->callpc], t = P->code[F->callpc + 1];
+  Instruction i = F->code[pc], t = P->code[F->callpc + 1];
   VR r;
-  if (GET_OPCODE(i) != OP_RETURN1 || GETARG_C(c) != 2 || GET_OPCODE(t) != OP_TEST ||
-      GETARG_A(t) != GETARG_A(c)) return 0;
+  if (GET_OPCODE(i) != OP_RETURN1) return 0;
   r = V->st.s[F->off + GETARG_A(i)];
+  if (GET_OPCODE(t) == OP_TFORLOOP) return visnil(V, r);
+  if (VISCMP(GET_OPCODE(P->code[F->callpc])))
+    return r < VDEAD && !(r & VLAZY) && vtruth(V, r) >= 0;
+  if (F->want != 1 || GET_OPCODE(t) != OP_TEST || P->off + GETARG_A(t) != F->res) return 0;
   return r < VDEAD && !(r & VLAZY) && r != 0 && ISK(r) && vtruth(V, r) >= 0;
 }
 
 /* where a way to 'pc' really goes: over tests whose result is known */
 static int vthread (VC *V, int pc) {
   const VFrame *F = VF;
+  if (pc <= F->sc->e && GET_OPCODE(F->code[pc]) == OP_TFORLOOP) {
+    VR r = V->st.s[F->off + GETARG_A(F->code[pc]) + 3];
+    return pc + visnil(V, r);
+  }
   while (pc >= F->sc->h && pc < F->sc->e && GET_OPCODE(F->code[pc]) == OP_TEST &&
          F->sc->lend[pc - F->sc->h] == 0) {
     Instruction i = F->code[pc];
@@ -64,6 +71,7 @@ static VR vmethod (VC *V, VR t, const TString *key) {
   uint32_t n[3];
   int id;
   VR r, f;
+  if (VI(t)->ty == TY_STR) return vstrself(V, key);
   if (!ISTAB(t)) return 1;
   h = (const Table *)V->ex[t];
   if (h == NULL || nodeof(h, key, n) != NULL) return vnamed(V, t, key, 0);
@@ -99,6 +107,36 @@ static Item *vleads (VC *V, const VIns *i) {
   bakenode(t, 1, n[0]); bakenode(t, 0, n[1]); bakenode(t, 2, n[2]);
   t->pc0 = (uint64_t)KINT(i->b); t->pc1 = ADDR(cl);
   return (t->kc = poolk(R, k, 4)) >= 0 ? t : NULL;
+}
+
+/* A global or a field of an upvalue, at 'pc', that was never read, though its
+   function has been running: the region leaves there instead of having what
+   follows (2: it reads 'error' to call it, which is no failure) */
+static int vnever (VC *V, int pc) {
+  lua_State *L = V->R->L;
+  const VFrame *F = VF;
+  const Proto *p = F->sc->p;
+  Instruction i = F->code[pc], up = pc > 0 ? F->code[pc - 1] : 0;
+  OpCode op = GET_OPCODE(i);
+  const TValue *o;
+  int k;
+  if (op == OP_GETUPVAL || op == OP_GETTABUP) up = i;
+  else if (op != OP_GETFIELD || pc == 0 || GET_OPCODE(up) != OP_GETUPVAL ||
+           GETARG_A(up) != GETARG_B(i)) return 0;
+  o = F->cl->upvals[GETARG_B(up)]->v.p;
+  if (op != OP_GETUPVAL) {
+    if (!ttistable(o)) return 0;
+    o = luaH_Hgetshortstr(hvalue(o), tsvalue(&p->k[GETARG_C(i)]));
+  }
+  if (ttislcf(o) && fvalue(o) == luaJ_error && called(p, pc)) return 2;
+  if (op == OP_GETUPVAL || isempty(o) || sitecache(L, p, pc, 0) != 0) return 0;
+  if (luaJ_threshold(L, 0) > 1 && (V->f == 0 || luaJ_t2_ran(L, p))) return 1;
+  for (k = 0; k < p->sizecode; k++) {
+    op = GET_OPCODE(p->code[k]);
+    if ((op == OP_GETTABUP || op == OP_GETFIELD || op == OP_SELF) &&
+        sitecache(L, p, k, 0) != 0) return 1;
+  }
+  return 0;
 }
 
 /* the slots of the frame from 'to' on begin to be used */
@@ -146,24 +184,23 @@ static int vframe (VC *V, VR fn, const LClosure *cl, int off) {
   return 1;
 }
 
-/* the call at 'pc'; if it is one of a Lua function, the walk goes on in that */
-static int vcall (VC *V, int pc) {
+/* a call by the instruction at 'pc' of the function 'fn' in register 'a', with the
+   b - 1 values after it: the walk goes on in it.  'N' of 'vcall' or 'vopcall' has
+   its 'mm', 'res' and 'want' */
+static int venter (VC *V, int pc, VR fn, int a, int b, int tail) {
   TR *R = V->R;
-  VFrame *F = VF, *N = &V->fr[V->nfr];
-  Instruction i = F->code[pc];
-  int a = GETARG_A(i), b = GETARG_B(i), tail = (GET_OPCODE(i) == OP_TAILCALL);
+  const VFrame *F = VF;
+  VFrame *N = &V->fr[V->nfr];
   int k, f, off = F->off + a + 1, va = 0, n;
   const LClosure *cl;
-  VR fn = RD(a), args[256];
+  VR args[256];
   if (R->why) return 0;
-  if (b == 0) b = V->st.open - (F->off + a);
-  V->st.open = 0;
-  if (VI(fn)->ty == TY_CFN) return vlibcall(V, i, b - 1);
   if (VI(fn)->ty != TY_FN || (cl = (const LClosure *)V->ex[fn]) == NULL)
     return fail(R, "v:function");
   if (b < 1 || (tail && V->f == 0)) return fail(R, "v:tail call");
   n = cl->p->numparams;
-  if ((cl->p->flag & PF_VATAB) || F->depth + !tail > VMAXDEPTH) return fail(R, "v:callee");
+  if ((cl->p->flag & PF_VATAB) || F->depth + !tail > VMAXDEPTH ||
+      (N->mm && isvararg(cl->p))) return fail(R, "v:callee");
   for (f = V->f; f >= 0; f = V->fr[f].parent)
     if (V->fr[f].sc->p == cl->p) return fail(R, "v:recursion");
   if (VI(fn)->op != VO_FUN)
@@ -188,6 +225,7 @@ static int vcall (VC *V, int pc) {
   if (N->depth > V->er[V->st.era].depth) V->er[V->st.era].depth = N->depth;
   k = F->off + a + b + va + cl->p->maxstacksize;  /* (what a call asks for) */
   if (k > V->room) V->room = k;
+  V->mm |= N->mm;  /* (it counts as a C call) */
   for (k = b - 1; k < n; k++) V->st.s[off + k] = vkbits(V, TY_NIL, 0);
   if (va) {  /* as OP_VARARGPREP does it: the frame begins after the arguments */
     for (k = 0; k < n; k++) {
@@ -202,6 +240,124 @@ static int vcall (VC *V, int pc) {
   return R->why == NULL;
 }
 
+/* the call at 'pc'; if it is one of a Lua function, the walk goes on in that */
+static int vcall (VC *V, int pc) {
+  const VFrame *F = VF;
+  VFrame *N = &V->fr[V->nfr];
+  Instruction i = F->code[pc];
+  int a = GETARG_A(i), b = GETARG_B(i), tail = (GET_OPCODE(i) == OP_TAILCALL);
+  VR fn;
+  if (V->nfr >= VMAXFR) return fail(V->R, "v:frames");
+  N->mm = ISITER(i); N->want = GETARG_C(i) - 1;
+  if (N->mm) {
+    VR *ra = &V->st.s[F->off + a];
+    ra[5] = RD(a + 3); ra[4] = RD(a + 1); ra[3] = RD(a);
+    a += 3; b = 3; N->want++;
+  }
+  N->res = F->off + a;
+  if (tail) { N->mm = F->mm; N->want = F->want; N->res = F->res; }
+  fn = RD(a);
+  if (b == 0) b = V->st.open - (F->off + a);
+  V->st.open = 0;
+  if (V->R->why) return 0;
+  if (VI(fn)->ty == TY_CFN || VI(fn)->ty == TY_CCL) return vlibcall(V, i, b - 1);
+  return venter(V, pc, fn, a, b, tail);
+}
+
+/* the metamethod 'e' of the value 'x', a table that has one; or 0 */
+static VR vevent (VC *V, VR x, TMS e) {
+  const Table *h, *mt;
+  uint32_t nc;
+  VR m;
+  if (VI(x)->ty != TY_TAB || (h = (const Table *)V->ex[x]) == NULL ||
+      (mt = h->metatable) == NULL ||
+      nodeof(mt, G(V->R->L)->tmname[e], &nc) == NULL) return 0;
+  m = WORLD(VO_PTR, TY_TAB, x, 0, (int)offsetof(Table, metatable));
+  V->ex[m] = (void *)(uintptr_t)mt;
+  PURE(VO_IS, TY_INT, m, vkint(V, 0), 1);
+  V->floor = V->at;
+  return vnamed(V, m, G(V->R->L)->tmname[e], 0);
+}
+
+/* a check that table 't' has a layout without 'key', as the one seen; or 0 */
+static int vlacks (VC *V, VR t, const TString *key) {
+  Table *h = (Table *)V->ex[t];
+  int id = h ? luaJ_givelid(V->R->L, h) : 0;
+  if (id == 0 || luaJ_lidlacks(V->R->L, h, key) != id) return 0;
+  WORLD(VO_LID, 0, t, 0, id);
+  V->floor = 0;
+  return 1;
+}
+
+/* checks that table 'x' has no metamethod 'e'; or 0 */
+static int vnoevent (VC *V, VR x, TMS e) {
+  const Table *h = (const Table *)V->ex[x];
+  VR m;
+  if (h == NULL) return 0;
+  m = WORLD(VO_PTR, TY_TAB, x, 0, (int)offsetof(Table, metatable));
+  V->ex[m] = (void *)(uintptr_t)h->metatable;
+  PURE(VO_IS, TY_INT, m, vkint(V, 0), h->metatable != NULL);
+  if (h->metatable == NULL) return 1;
+  V->floor = V->at;
+  return vlacks(V, m, G(V->R->L)->tmname[e]);
+}
+
+/* the metamethod 'fn' is called by the instruction at 'pc' with 'x', 'y' and, if that
+   sets something, 'z'; a result is for register 'res'.  If it is a Lua function the
+   walk goes on in that */
+static int vevcall (VC *V, int pc, VR fn, VR x, VR y, VR z, int res) {
+  const VFrame *F = VF;
+  VFrame *N = &V->fr[V->nfr];
+  int a = F->sc->p->maxstacksize, s = F->off + a;
+  if (fn == 0) return fail(V->R, "v:operand");
+  if (V->R->why || V->nfr >= VMAXFR || !vtop(V, s + 4)) return fail(V->R, "v:frames");
+  N->mm = 1; N->want = (z == 0); N->res = F->off + res;
+  V->st.s[s] = fn; V->st.s[s + 1] = x; V->st.s[s + 2] = y; V->st.s[s + 3] = z ? z : VDEAD;
+  return venter(V, pc, fn, a, 3 + (z != 0), 0);
+}
+
+/* the metamethod for 'x' and 'y', one of which is a table; or 0 */
+static VR vevent2 (VC *V, VR x, VR y, TMS e) {
+  VDECIDED(x);
+  if (ISNUM(x)) {  /* (numbers have none) */
+    VR g = vkint(V, (lua_Integer)(uintptr_t)&G(V->R->L)->mt[LUA_TNUMBER]);
+    PURE(VO_IS, TY_INT, WORLD(VO_PTR, TY_INT, g, 0, 0), vkint(V, 0), 0);
+    x = y;
+  }
+  return vevent(V, x, e);
+}
+
+/* the operator before the MMBIN at 'pc', whose operands are no numbers */
+static int vopcall (VC *V, int pc) {
+  const VFrame *F = VF;
+  Instruction i = F->code[pc];
+  VR x = RD(GETARG_A(i)), y;
+  if (GET_OPCODE(i) == OP_MMBIN) y = RD(GETARG_B(i));
+  else {
+    y = GET_OPCODE(i) == OP_MMBINI ? vkint(V, GETARG_sB(i))
+                                   : vkval(V, &F->sc->p->k[GETARG_B(i)]);
+    if (GETARG_k(i)) { VR t = x; x = y; y = t; }
+  }
+  if (V->R->why) return 0;
+  return vevcall(V, pc, vevent2(V, x, y, (TMS)GETARG_C(i)), x, y, 0,
+                 GETARG_A(F->code[pc - 1]));
+}
+
+/* the '__index' function, or with 'v' the '__newindex' function, of table 't', which
+   has no 'key'; or 0 */
+static VR vindexer (VC *V, VR t, const TString *key, VR v) {
+  const Table *h = (const Table *)V->ex[t];
+  TMS e = v ? TM_NEWINDEX : TM_INDEX;
+  const TValue *o;
+  uint32_t nc;
+  if (VI(t)->ty != TY_TAB || h == NULL || h->metatable == NULL ||
+      nodeof(h, key, &nc) != NULL ||
+      (o = nodeof(h->metatable, G(V->R->L)->tmname[e], &nc)) == NULL ||
+      !ttisLclosure(o) || !vlacks(V, t, key)) return 0;
+  V->floor = V->at;
+  return vevent(V, t, e);
+}
+
 /* the return at 'pc' of an inlined function.  (Its variables are no upvalues and not
    to be closed: that needs OP_CLOSURE or OP_TBC, or an iterator with more) */
 static int vreturn (VC *V, int pc) {
@@ -209,17 +365,26 @@ static int vreturn (VC *V, int pc) {
   Instruction i = F->code[pc];
   OpCode op = GET_OPCODE(i);
   int n = (op == OP_RETURN0) ? 0 : (op == OP_RETURN1) ? 1 : GETARG_B(i) - 1;
-  int k, f = V->f, to = F->off - F->va - 1;
-  int want = GETARG_C(V->fr[F->parent].code[F->callpc]) - 1;
+  int k, f = V->f, func = F->off - F->va - 1, to = F->res, want = F->want;
   if (n < 0) n = V->st.open - (F->off + GETARG_A(i));
   V->st.open = 0;
   if (want < 0) {
     want = n; V->st.open = (VR)(to + n);
     if (!vtop(V, to + n)) return 0;
   }
+  if (VISCMP(GET_OPCODE(V->fr[F->parent].code[F->callpc]))) {
+    VR r = n > 0 ? RD(GETARG_A(i)) : vkbool(V, 0);
+    for (k = func; k < V->top; k++) V->st.s[k] = VDEAD;
+    if (V->R->why) return 0;
+    V->f = F->parent;
+    n = vtest(V, F->callpc, r, vkbool(V, 1), VC_EQ);
+    V->f = f;
+    return n;
+  }
   for (k = 0; k < want; k++)  /* (each goes further down) */
     V->st.s[to + k] = k < n ? RD(GETARG_A(i) + k) : vkbits(V, TY_NIL, 0);
-  for (k += to; k < V->top; k++) V->st.s[k] = VDEAD;
+  k = to == func ? to + k : func;
+  for (; k < V->top; k++) V->st.s[k] = VDEAD;
   if (V->R->why) return 0;
   V->f = F->parent;
   vgoto(V, F->callpc + 1, 0);
@@ -235,15 +400,21 @@ static int vpush (VC *V, int f) {
   if (f == 0) return 1;
   P = &V->fr[F->parent]; p = P->sc->p;
   if (!vpush(V, F->parent) || !(t = item(V->R, JIT_ST_tr_push))) return 0;
-  if (F->va) {
+  t->rb = SLOTS(F->off - P->off);
+  t->a = SLOTS(F->sc->p->maxstacksize);
+  t->cs = (uint32_t)(F->want + 1) | (F->tail ? (uint32_t)CIST_TAIL : 0);
+  t->pc0 = ADDR(p->code + F->callpc + 1);
+  t->pc1 = ADDR(luaJ_postaddr(p, F->callpc));
+  if (F->mm) {  /* as 'luaJ_mmframe' does it */
+    t->st = JIT_ST_tr_pushmm;
+    t->baked = 1; t->bn[0].off = t->cs;
+    t->cs = (uint32_t)((const char *)luaJ_pcaddr(p, F->callpc + 1) - (const char *)p->jit_entry);
+    t->pc1 = ADDR(luaJ_h_mmpost);
+  }
+  else if (F->va) {
     t->st = JIT_ST_tr_pushva;
     t->baked = 1; t->bn[0].off = (uint32_t)(F->va - 1 - F->sc->p->numparams);
   }
-  t->rb = SLOTS(F->off - P->off);
-  t->a = SLOTS(F->sc->p->maxstacksize);
-  t->cs = (uint32_t)GETARG_C(P->code[F->callpc]) | (F->tail ? (uint32_t)CIST_TAIL : 0);
-  t->pc0 = ADDR(p->code + F->callpc + 1);
-  t->pc1 = ADDR(luaJ_postaddr(p, F->callpc));
   return 1;
 }
 
@@ -251,12 +422,14 @@ static int vpush (VC *V, int f) {
    frames and for values in memory */
 static int vroom (VC *V, int depth, int sn) {
   TR *R = V->R;
-  int size = V->top + V->nspill + V->maxob;
+  int more = V->nspill + V->nargs + V->maxob, size = V->top + more + 4;  /* (it pushes
+                                                                          4 values) */
   Ref room;
   Item *t;
   if (size < V->room) size = V->room;
-  if (depth == 0 && V->nspill + V->maxob == 0) return 1;
-  if (!(t = item(R, depth ? stidx("tr_room_%d", depth) : JIT_ST_tr_roomn_1))) return 0;
+  if (depth == 0 && more == 0) return 1;
+  if (!(t = item(R, !depth ? JIT_ST_tr_roomn_1 :
+                    stidx(V->mm ? "tr_roomc_%d" : "tr_room_%d", depth)))) return 0;
   t->a = SLOTS(size); t->pc1 = ADDR(&R->r->entry);
   t->x1 = room = vexitref(V, sn, EX_INTERP);
   if (room.v < 0) return 0;

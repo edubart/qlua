@@ -219,6 +219,11 @@ T2_STENCIL(iop_##op##_5_m) { I(5) = IX_##op(I(5), ivalue(JIT_vRA)); T2_NEXT(); }
 IOPM(add) IOPM(sub) IOPM(mul) IOPM(band) IOPM(bor) IOPM(bxor) IOPM(shl)
 IOPM(shr) IOPM(mod) IOPM(idiv)
 
+/* Id = math.fmod(Id, Ib) of integers, for such a divisor */
+#define IREM(d,b)  \
+T2_STENCIL(irem_##d##_##b) { I(d) = I(d) % I(b); T2_NEXT(); }
+#define IREMS(x,d)	T2_IS(IREM, d)
+T2_ID(IREMS, x)
 /* divisor 0 or -1: deopt (the generic code raises or special-cases) */
 #define IDIVCHK_S(x,s)  \
 T2_STENCIL(isk_##s) {  \
@@ -632,8 +637,14 @@ T2_STENCIL(name##_##k) {  \
         (r_ == 0 && (!__builtin_signbit(a) || JIT_MUTATED("t2.fmod.zero"))))) ||  \
       JIT_MUTATED("t2.fmod.up"))) {  \
     a = r_; T2_NEXT(); }
+/* math.fmod: only of a positive a */
+#define T2_CMOD(a,b)  \
+  lua_Number r_ = __builtin_fma(-__builtin_floor(a / b), b, a);  \
+  if (jit_likely((a > 0 && r_ >= 0 && r_ < b) || JIT_MUTATED("t2.val.fmod"))) {  \
+    a = r_; T2_NEXT(); }
 #else
 #define T2_FMOD(a,b,quot)	/* empty */
+#define T2_CMOD(a,b)	/* empty */
 #endif
 #define FCALLM(name,k,quot)  \
   FCALLK(name, k, T2_FMOD(F(7), F(6), quot), ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))
@@ -644,7 +655,8 @@ T2_STENCIL(name##_##k) {  \
   FCALLK(t2_fcall2, k, , ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))
 T2_FD(FCALL, x)
 FCALLK(t2_fcall1, 7, , ((T2Fn1)JIT_U64(PC0))(F(7)))
-/* t2_vcall2_5_<k>, t2_vcallm_5_<k>, t2_vcallp_5_<k>: as t2_fcall2, m and p, but the
+/* t2_vcall2_5_<k>, t2_vcallm_5_<k>, t2_vcallp_5_<k>: as t2_fcall2, m and p (and
+   t2_vcallf_5_<k>: math.fmod), but the
    second argument is in I5, as bits, so that no float register has to be free;
    t2_vbits_5_<s> puts it there */
 #define VARG2  \
@@ -654,6 +666,8 @@ FCALLK(t2_fcall1, 7, , ((T2Fn1)JIT_U64(PC0))(F(7)))
   FCALLK(t2_vcallm_5, k, VARG2 T2_FMOD(F(7), y, F(7) / y),  \
          ((T2Fn2)JIT_U64(PC0))(F(7), y))  \
   FCALLK(t2_vcallp_5, k, VARG2 T2_FMOD(F(7), y, F(7) * T2_KF),  \
+         ((T2Fn2)JIT_U64(PC0))(F(7), y))  \
+  FCALLK(t2_vcallf_5, k, VARG2 T2_CMOD(F(7), y),  \
          ((T2Fn2)JIT_U64(PC0))(F(7), y))  \
 T2_STENCIL(t2_vbits_5_##k) {  \
   lua_Integer b_; __builtin_memcpy(&b_, &F(k), sizeof(b_)); I(5) = b_; T2_NEXT(); }
