@@ -47,6 +47,7 @@ l_sinline int strless (const TString *a, const TString *b) {
   size_t la, lb, i;
   const char *x = getlstr(a, la), *y = getlstr(b, lb);
   const size_t l = (la < lb) ? la : lb;
+  if (*x != *y) return cast_uchar(*x) < cast_uchar(*y);  /* (or a final '\0') */
   for (i = 0; i + 8 <= l; i += 8) {  /* go past what is equal */
     lua_Integer p, q;
     if (i == 32) {  /* (much is: the library is faster) */
