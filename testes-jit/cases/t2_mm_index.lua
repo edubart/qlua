@@ -247,3 +247,23 @@ local function sizes ()
   return bad
 end
 print("sizes", sizes())
+
+-- objects whose '__index' functions differ, at the same place of their metatables
+do
+  local function one (t, k) return t.v end
+  local function two (t, k) return #k end
+  local function new (f) return setmetatable({v = 1}, {__index = f}) end
+  local function run (l, n, k)
+    local s = 0
+    for i = 1, n do
+      local o = l[i % #l + 1]
+      s = s + o[k]
+    end
+    return s
+  end
+  local l = {new(one), new(one), new(one)}
+  for i = 1, 20 do run(l, 100, "abc") end
+  print(run(l, 100, "abc"))
+  l[2] = new(two)
+  print(run(l, 100, "abc"), run(l, 100, "abc"))
+end

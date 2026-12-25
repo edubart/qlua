@@ -76,3 +76,14 @@ collectgarbage("incremental")
 
 print(pcall(get, nil, keys[1]))
 print(pcall(set, 1, print, 1))
+
+-- a long string as a key is found by its text, not by its address
+do
+  local function get (t, k) return t[k] end
+  local rawset, n = rawset, 0
+  for i = 1, 200 do
+    local t = rawset({x = 1}, ("k"):rep(50) .. i, i)
+    n = n + (get(t, ("k"):rep(50) .. i) or 0)
+  end
+  print(n)
+end
