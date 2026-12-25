@@ -5,7 +5,7 @@
 **
 ** Tier 2 is built inside the tier-1 compilation of a Proto.  Candidates
 ** (ljit_r_t2.c): every loop, with the loops inside it, and every function
-** body with fixed parameters.  The tier-1 back-edge of a loop, and the
+** body but a main chunk's.  The tier-1 back-edge of a loop, and the
 ** prologue of a function, go through an out-of-line probe (t2_probe,
 ** ljit_s_t2.c) that enters the candidate's REGION: a second copy of its
 ** code, compiled (ljit_r_tr.c) when the probe has run often enough
@@ -83,7 +83,8 @@ typedef struct JitT2Ref {
   void *entry;            /* region code entry, or NULL */
   int state;              /* T2S_* */
   int head, end;          /* first and last pc (loops: the back-edge) */
-  int fun;                /* a function body, entered from its prologue */
+  int fun;                /* a function body, entered from its prologue
+                             (with '...': after OP_VARARGPREP) */
   uint32_t nhot;          /* the probe counts it down to 0, then compiles */
   uint32_t nentry;        /* entries (counted by the region code) */
   uint32_t ndeopt;        /* type checks that failed */
