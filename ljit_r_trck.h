@@ -691,9 +691,10 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
         else if ((R->nodes[m].facts[s] >> i & 1) && R->layout[i].ty == LY_UPVAL)
           L[s] = vnew(-1, R->nr + (int)R->layout[i].nc);
     }
-  for (s = 0; in && s < R->nr; s++)  /* a copy's integer is its source's */
+  for (s = 0; in && s < R->nr; s++)  /* a copy's integer, or upvalue, is its source's */
     for (i = 0; (d[s] & ST_COPY) && i < R->nlayout; i++)
-      if ((R->nodes[m].facts[s] >> i & 1) && R->layout[i].ty == LY_INT)
+      if ((R->nodes[m].facts[s] >> i & 1) &&
+          (R->layout[i].ty == LY_INT || R->layout[i].ty == LY_UPVAL))
         L[SRC(d[s])] = L[s];
   for (s = 0; s < R->nr; s++)
     if (ISVT(d[s])) {
