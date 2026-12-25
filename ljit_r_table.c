@@ -476,7 +476,12 @@ static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
     c->t = tpl->t; c->base = base;
     tplsizes(c, n);
     memcpy(c->t.node, st->node, n * sizeof(Node));
-    for (k = 0; k < n; k++) setempty(gval(gnode(&c->t, k)));
+    for (k = 0; k < n; k++) {
+      const Node *o = gnode(&c->t, k);
+      if (!keyisnil(o) && strncmp(getshrstr(keystrval(o)), "__", 2) == 0)
+        invalidateTMcache(&c->t);  /* (regions store to it without that) */
+      setempty(gval(gnode(&c->t, k)));
+    }
     if (n >= 8) LASTFREE(c->t.node) = c->t.node + (LASTFREE(st->node) - st->node);
     c->next = base->next; base->next = c;
     setpvalue(&one, c);

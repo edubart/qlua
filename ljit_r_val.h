@@ -1043,6 +1043,14 @@ static VR vtoflt (VC *V, VR r) {
   return PURE(VO_I2F, TY_FLT, r, 0, 0);
 }
 
+/* the same, for what an integer that is no float would change */
+static VR vtoexact (VC *V, VR r) {
+  int mix = VI(r)->ty == TY_MIX;
+  r = vtoflt(V, r);
+  if (mix && !ISK(r)) VI(r)->exact = 1;
+  return r;
+}
+
 /* a number as a float of the same value, and in 'tag' if it is an integer.  A check
    for that goes to the end of the way 'q', which is at 'pc' */
 static VR vfloatof (VC *V, VR r, VState *q, int pc, VR *tag) {
@@ -1526,7 +1534,7 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
     i = vkint(V, k);
   }
   else if (VI(i)->ty == TY_FLT || VI(i)->ty == TY_MIX)
-    i = vemit(V, VO_LIBX, TY_INT, vtoflt(V, i), 0, 0, VL_TOI, -1);
+    i = vemit(V, VO_LIBX, TY_INT, vtoexact(V, i), 0, 0, VL_TOI, -1);
   if (VI(i)->ty != TY_INT) return vkeyed(V, t, i, v);
   b = vbase(V, i, &k);
   if (k > (1 << 27) || k < -(1 << 27)) { V->R->why = "v:index"; return 1; }
@@ -2099,6 +2107,7 @@ static int vopen (VC *V, int head, int a, int run) {
     if (V->st.snap == 0) V->st.snap = vsnap(V, head, &V->st);
     V->bl[pre].snap = V->st.snap;
   }
+  else if (V->st.snap == 0) V->st.snap = V->bl[pre].snap;  /* (a new item is no value yet) */
   if (S->kill[head - S->h] == ~(uint64_t)0) { a = -1; run = 0; }
   if (run) { if (VISOBJ(RD(a + 1))) vreal(V, RD(a + 1)); RD(a + 3); }
   else if (a >= 0) { RD(a); RD(a + 1); RD(a + 2); }
@@ -2371,7 +2380,7 @@ static int vforprep (VC *V, int pc) {
     lua_Number f = ISK(lim) ? knum(V, lim) : 0;
     if (!(f >= -1e15 && f <= 1e15)) return fail(V->R, "v:for");
     lim = ISK(lim) ? vkint(V, (lua_Integer)(down ? l_mathop(ceil)(f) : l_floor(f)))
-        : PURE(VO_LIBX, TY_INT, vtoflt(V, lim), 0, down ? VL_CEIL : VL_FLOOR);
+        : PURE(VO_LIBX, TY_INT, vtoexact(V, lim), 0, down ? VL_CEIL : VL_FLOOR);
   }
   vsnapnow(V);
   vbranch(V, VC_LE, down ? lim : init, down ? init : lim, &yes, &no);
@@ -2985,6 +2994,7 @@ static int vraises (VC *V, int pc) {
           op == OP_GETFIELD || op == OP_SELF || (op >= OP_ADDI && op <= OP_SHRI) ||
           op == OP_UNM || op == OP_LEN;
   int k, regs[3];  /* (n: B; B and C; A and B; A) */
+  if (n == 0) return 0;  /* (others may have no B) */
   regs[0] = n < 3 ? GETARG_B(i) : GETARG_A(i);
   regs[1] = n == 2 ? GETARG_C(i) : GETARG_B(i);
   for (k = 0; k < (n == 4 ? 1 : n == 3 ? 2 : n); k++) {
