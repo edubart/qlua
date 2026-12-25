@@ -736,7 +736,7 @@ JIT_STENCIL(sub_5_##k) {  \
     JIT_vRA->value_.gc = obj2gco(s); settt_(JIT_vRA, ctb(LUA_VSHRSTR));  \
     JIT_NEXT();  \
   }  \
-  __asm__("" : : : "memory");  /* (nothing for the call before the test) */  \
+  T_COLDREGS();  \
   T2_KEEP(s = luaJ_h_substr(L, tsvalue(o), I(5), SUB_J))  \
   FDEADS(k) FDEAD(k,7)  \
   if (jit_unlikely(s == NULL)) JIT_GOTO(X0);  \
