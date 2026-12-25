@@ -140,3 +140,62 @@ local function neg (n) if n < 0 then err("negative") elseif n > 90 then string.r
 local function g (n) local s = 0 for i = n, n - 20, -1 do s = s + neg(i) end return s end
 for _ = 1, 50 do g(40) end for i = 100, 60, -10 do print(g(i)) end print(pcall(g, 10))
 end
+
+-- metamethods: operators
+do
+local mt = {} mt.__index = mt
+mt.__add = function (a, b) return a.x + b.x end
+mt.__mul = function (a, b) if type then end return a.x * b end
+mt.__sub = function (a, b) if b == 3 then return a.x end if b == 1 then return -a.x end return a.y - 1 end
+mt.__div = function (a, b) return a / b.x end
+mt.__mod = function (a, b) a.x = a.x + 1; return a.x, 5 end
+mt.__idiv = function (a, b) return b.x - a end
+local function V(x) return setmetatable({x = x, y = x * 2}, mt) end
+local a, b, t = V(3), V(4.5), {} for i = 1, 50 do t[i] = V(i * 0.5) end
+local function f(a, b, n) local s = 0 for i = 1, n do s = s + (a + b) + (a - 3) + (a - i) end return s end
+local function g(t, n) local s = 0.0 for i = 2, n do local q = t[i] + t[i - 1] s = s + q s = s + 2 / t[i] + 3 // t[i] end return s end
+local function h(a, n) local s = 0 for i = 1, n do s = s + a % i end return s end
+local function m(a, n) local s = 0 for i = 1, n do s = s + a * i end return s end
+for i = 1, 100 do f(a, b, 50) g(t, 50) h(a, 9) m(a, 50) end
+print(f(a, b, 100), g(t, 50), h(a, 9), m(b, 20))
+t[30] = setmetatable({x = 1, y = 1}, {__add = function (a, b) return 1000 end, __div = mt.__div, __idiv = mt.__idiv}) print(g(t, 50))
+t[30] = {x = 1, y = 1} print(pcall(g, t, 50)) t[30] = 5 print(pcall(g, t, 50)) t[30] = V(1) print(g(t, 50))
+mt.__add = function (a, b) return debug.traceback("tb", 1):gsub("%s+", " ") and 7 end print(g(t, 50), f(a, b, 60))
+mt.__div = nil print(pcall(g, t, 50))
+mt.__div = function (a, b) return b.x end print(g(t, 50))
+debug.setmetatable(1, {__div = function () return 0.25 end}) print(g(t, 50)) debug.setmetatable(1, nil) print(g(t, 50))
+end
+
+-- comparisons, the unary minus, functions as __index and __newindex
+do
+local mt = {} mt.__index = mt
+mt.__lt = function (a, b) return (type(a) == "table" and a.x or a) < (type(b) == "table" and b.x or b) end
+mt.__le = function (a, b) if a.x > b.x then return nil end return a.x end
+mt.__eq = function (a, b) return a.x == b.x end
+mt.__unm = function (a, b) return a.x + (rawequal(a, b) and 1 or 100) end
+local function V(x, m) return setmetatable({x = x}, m or mt) end
+local t = {} for i = 1, 40 do t[i] = V((i * 7) % 11) end
+local function lt(t, n) local c, d = 0, 0 for i = 2, n do if t[i] < t[i - 1] then c = c + 1 end if t[i] > t[i - 1] then d = d + i end end return c, d end
+local function le(t, n) local c, d = 0, 0 for i = 2, n do if t[i] <= t[i - 1] then c = c + 1 else c = c - 2 end local q = t[i] >= t[i - 1] if q then d = d + i end end return c, d end
+local function eq(t, n) local c, d = 0, 0 for i = 3, n do if t[i] == t[i - 2] then c = c + 1 end local q = t[i] ~= t[1] if q then d = d + i end end return c, d end
+local function um(t, n) local c = 0 for i = 1, n do c = c - -t[i] end return c end
+local pl = {} for i = 1, 20 do pl[i] = {i} end pl[21] = pl[3]
+local function find(t, x, n) for i = 1, n do if t[i] == x then return i end end end
+local mi = {__index = function (o, k) return o.w end, __newindex = function (o, k, v) o.w = o.w + v return 5 end}
+local o = setmetatable({w = 1}, mi)
+local function ix(o, n) local s = 0 for i = 1, n do s = s + o.zz o.yy = i end return s, rawget(o, "zz") end
+local mm = {__index = function (o, k) return o.f end}
+local function sf(o, n) local s = 0 for i = 1, n do s = s + o:foo(i) end return s end
+local q = setmetatable({f = function (self, i) return self.k + i end, k = 3}, mm)
+local function all() print(lt(t, 40)) print(le(t, 40)) print(eq(t, 40)) print(um(t, 40)) print(find(pl, pl[15], 20), find(pl, {}, 20)) o.w = 1 print(ix(o, 40)) print(sf(q, 20)) end
+for i = 1, 100 do lt(t, 40) le(t, 40) eq(t, 40) um(t, 40) find(pl, pl[15], 20) o.w = 1 ix(o, 40) sf(q, 20) end
+all()
+local m2 = {__index = mt, __lt = function (a, b) return 1 end, __le = function () return false end, __eq = function (a, b) return 3 end, __unm = function (a) return 1000 end}
+t[20] = V(5, m2) all() t[20] = V(5, {}) print(pcall(lt, t, 40)) print(pcall(le, t, 40)) print(eq(t, 40)) print(pcall(um, t, 40))
+t[20] = V(3) all()
+pl[7] = V(3) pl[8] = V(4) print(find(pl, V(4), 20), find(pl, pl[15], 20)) setmetatable(pl[1], {}) print(find(pl, pl[15], 20)) getmetatable(pl[1]).__eq = function () return true end print(find(pl, pl[15], 20))
+mt.__lt = function (a, b) return debug.traceback("x"):gsub("%s+", " "):gsub("^.*(in metamethod '%w+').*$", "%1") end print(lt(t, 30))
+o.w = 1 rawset(o, "zz", 2) print(ix(o, 40)) rawset(o, "yy", 2) print(ix(o, 40)) o.zz = nil print(ix(o, 40)) o.yy = nil print(ix(o, 40))
+mi.__newindex = nil print(ix(o, 40)) mi.__index = {zz = 9} print(ix(o, 5)) mi.__index = nil print(pcall(ix, o, 5))
+mt.__eq = nil print(eq(t, 40)) mt.__lt = nil print(pcall(lt, t, 9)) mt.__unm = nil print(pcall(um, t, 9))
+end

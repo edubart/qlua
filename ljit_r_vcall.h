@@ -18,12 +18,14 @@
    one to a test?  Then ways to it need not meet there */
 static int vknown (const VC *V, int pc) {
   const VFrame *F = VF, *P = &V->fr[F->parent];
-  Instruction i = F->code[pc], c = P->code[F->callpc], t = P->code[F->callpc + 1];
+  Instruction i = F->code[pc], t = P->code[F->callpc + 1];
   VR r;
   if (GET_OPCODE(i) != OP_RETURN1) return 0;
   r = V->st.s[F->off + GETARG_A(i)];
-  if (ISITER(c)) return r < VDEAD && !(r & VLAZY) && VI(r)->ty == TY_NIL;
-  if (GETARG_C(c) != 2 || GET_OPCODE(t) != OP_TEST || GETARG_A(t) != GETARG_A(c)) return 0;
+  if (GET_OPCODE(t) == OP_TFORLOOP) return r < VDEAD && !(r & VLAZY) && VI(r)->ty == TY_NIL;
+  if (VISCMP(GET_OPCODE(P->code[F->callpc])))
+    return r < VDEAD && !(r & VLAZY) && vtruth(V, r) >= 0;
+  if (F->want != 1 || GET_OPCODE(t) != OP_TEST || P->off + GETARG_A(t) != F->res) return 0;
   return r < VDEAD && !(r & VLAZY) && r != 0 && ISK(r) && vtruth(V, r) >= 0;
 }
 
@@ -181,31 +183,23 @@ static int vframe (VC *V, VR fn, const LClosure *cl, int off) {
   return 1;
 }
 
-/* the call at 'pc'; if it is one of a Lua function, the walk goes on in that */
-static int vcall (VC *V, int pc) {
+/* a call by the instruction at 'pc' of the function 'fn' in register 'a', with the
+   b - 1 values after it: the walk goes on in it.  'N' of 'vcall' or 'vopcall' has
+   its 'mm', 'res' and 'want' */
+static int venter (VC *V, int pc, VR fn, int a, int b, int tail) {
   TR *R = V->R;
-  VFrame *F = VF, *N = &V->fr[V->nfr];
-  Instruction i = F->code[pc];
-  int a = VCALLEE(i), b = GETARG_B(i), tail = (GET_OPCODE(i) == OP_TAILCALL);
-  int k, f, off = F->off + a + 1, va = 0, n, mm;
+  const VFrame *F = VF;
+  VFrame *N = &V->fr[V->nfr];
+  int k, f, off = F->off + a + 1, va = 0, n;
   const LClosure *cl;
-  VR fn, args[256];
-  if (ISITER(i)) {
-    VR *ra = &V->st.s[F->off + a];
-    ra[2] = RD(a); ra[1] = RD(a - 2); ra[0] = RD(a - 3);
-    b = 3;
-  }
-  fn = RD(a);
-  mm = tail ? F->mm : ISITER(i);
+  VR args[256];
   if (R->why) return 0;
-  if (b == 0) b = V->st.open - (F->off + a);
-  V->st.open = 0;
-  if (VI(fn)->ty == TY_CFN) return vlibcall(V, i, b - 1);
   if (VI(fn)->ty != TY_FN || (cl = (const LClosure *)V->ex[fn]) == NULL)
     return fail(R, "v:function");
   if (b < 1 || (tail && V->f == 0)) return fail(R, "v:tail call");
   n = cl->p->numparams;
-  if ((cl->p->flag & PF_VATAB) || (mm && isvararg(cl->p)) || F->depth + !tail > VMAXDEPTH) return fail(R, "v:callee");
+  if ((cl->p->flag & PF_VATAB) || F->depth + !tail > VMAXDEPTH ||
+      (N->mm && isvararg(cl->p))) return fail(R, "v:callee");
   for (f = V->f; f >= 0; f = V->fr[f].parent)
     if (V->fr[f].sc->p == cl->p) return fail(R, "v:recursion");
   if (VI(fn)->op != VO_FUN)
@@ -223,7 +217,7 @@ static int vcall (VC *V, int pc) {
     N->parent = F->parent; N->callpc = F->callpc; N->depth = F->depth;
   }
   else { N->parent = V->f; N->callpc = pc; N->depth = F->depth + 1; }
-  N->mm = mm; N->tail = tail | F->tail;
+  N->tail = tail | F->tail;
   N->back = V->f; N->backpc = pc;
   if (N->depth > V->depth) V->depth = N->depth;
   k = F->off + a + b + va + cl->p->maxstacksize;  /* (what a call asks for) */
@@ -242,6 +236,123 @@ static int vcall (VC *V, int pc) {
   return R->why == NULL;
 }
 
+/* the call at 'pc'; if it is one of a Lua function, the walk goes on in that */
+static int vcall (VC *V, int pc) {
+  const VFrame *F = VF;
+  VFrame *N = &V->fr[V->nfr];
+  Instruction i = F->code[pc];
+  int a = GETARG_A(i), b = GETARG_B(i), tail = (GET_OPCODE(i) == OP_TAILCALL);
+  VR fn;
+  if (V->nfr >= VMAXFR) return fail(V->R, "v:frames");
+  N->mm = ISITER(i); N->want = GETARG_C(i) - 1;
+  if (N->mm) {
+    VR *ra = &V->st.s[F->off + a];
+    ra[5] = RD(a + 3); ra[4] = RD(a + 1); ra[3] = RD(a);
+    a += 3; b = 3; N->want++;
+  }
+  N->res = F->off + a;
+  if (tail) { N->mm = F->mm; N->want = F->want; N->res = F->res; }
+  fn = RD(a);
+  if (b == 0) b = V->st.open - (F->off + a);
+  V->st.open = 0;
+  if (V->R->why) return 0;
+  if (VI(fn)->ty == TY_CFN) return vlibcall(V, i, b - 1);
+  return venter(V, pc, fn, a, b, tail);
+}
+
+/* the metamethod 'e' of the value 'x', a table that has one; or 0 */
+static VR vevent (VC *V, VR x, TMS e) {
+  const Table *h, *mt;
+  uint32_t nc;
+  VR m;
+  if (VI(x)->ty != TY_TAB || (h = (const Table *)V->ex[x]) == NULL ||
+      (mt = h->metatable) == NULL ||
+      nodeof(mt, G(V->R->L)->tmname[e], &nc) == NULL) return 0;
+  m = WORLD(VO_PTR, TY_TAB, x, 0, (int)offsetof(Table, metatable));
+  V->ex[m] = (void *)(uintptr_t)mt;
+  PURE(VO_IS, TY_INT, m, vkint(V, 0), 1);
+  V->floor = V->at;
+  return vnamed(V, m, G(V->R->L)->tmname[e], 0);
+}
+
+/* a check that table 't' has a layout without 'key', as the one seen; or 0 */
+static int vlacks (VC *V, VR t, const TString *key) {
+  Table *h = (Table *)V->ex[t];
+  int id = h ? luaJ_givelid(V->R->L, h) : 0;
+  if (id == 0 || luaJ_lidlacks(V->R->L, h, key) != id) return 0;
+  WORLD(VO_LID, 0, t, 0, id);
+  V->floor = 0;
+  return 1;
+}
+
+/* checks that table 'x' has no metamethod 'e'; or 0 */
+static int vnoevent (VC *V, VR x, TMS e) {
+  const Table *h = (const Table *)V->ex[x];
+  VR m;
+  if (h == NULL) return 0;
+  m = WORLD(VO_PTR, TY_TAB, x, 0, (int)offsetof(Table, metatable));
+  V->ex[m] = (void *)(uintptr_t)h->metatable;
+  PURE(VO_IS, TY_INT, m, vkint(V, 0), h->metatable != NULL);
+  if (h->metatable == NULL) return 1;
+  V->floor = V->at;
+  return vlacks(V, m, G(V->R->L)->tmname[e]);
+}
+
+/* the metamethod 'fn' is called by the instruction at 'pc' with 'x', 'y' and, if that
+   sets something, 'z'; a result is for register 'res'.  If it is a Lua function the
+   walk goes on in that */
+static int vevcall (VC *V, int pc, VR fn, VR x, VR y, VR z, int res) {
+  const VFrame *F = VF;
+  VFrame *N = &V->fr[V->nfr];
+  int a = F->sc->p->maxstacksize, s = F->off + a;
+  if (fn == 0) return fail(V->R, "v:operand");
+  if (V->R->why || V->nfr >= VMAXFR || !vtop(V, s + 4)) return fail(V->R, "v:frames");
+  N->mm = 1; N->want = (z == 0); N->res = F->off + res;
+  V->st.s[s] = fn; V->st.s[s + 1] = x; V->st.s[s + 2] = y; V->st.s[s + 3] = z ? z : VDEAD;
+  return venter(V, pc, fn, a, 3 + (z != 0), 0);
+}
+
+/* the metamethod for 'x' and 'y', one of which is a table; or 0 */
+static VR vevent2 (VC *V, VR x, VR y, TMS e) {
+  if (ISNUM(x)) {  /* (numbers have none) */
+    VR g = vkint(V, (lua_Integer)(uintptr_t)&G(V->R->L)->mt[LUA_TNUMBER]);
+    PURE(VO_IS, TY_INT, WORLD(VO_PTR, TY_INT, g, 0, 0), vkint(V, 0), 0);
+    x = y;
+  }
+  return vevent(V, x, e);
+}
+
+/* the operator before the MMBIN at 'pc', whose operands are no numbers */
+static int vopcall (VC *V, int pc) {
+  const VFrame *F = VF;
+  Instruction i = F->code[pc];
+  VR x = RD(GETARG_A(i)), y;
+  if (GET_OPCODE(i) == OP_MMBIN) y = RD(GETARG_B(i));
+  else {
+    y = GET_OPCODE(i) == OP_MMBINI ? vkint(V, GETARG_sB(i))
+                                   : vkval(V, &F->sc->p->k[GETARG_B(i)]);
+    if (GETARG_k(i)) { VR t = x; x = y; y = t; }
+  }
+  if (V->R->why) return 0;
+  return vevcall(V, pc, vevent2(V, x, y, (TMS)GETARG_C(i)), x, y, 0,
+                 GETARG_A(F->code[pc - 1]));
+}
+
+/* the '__index' function, or with 'v' the '__newindex' function, of table 't', which
+   has no 'key'; or 0 */
+static VR vindexer (VC *V, VR t, const TString *key, VR v) {
+  const Table *h = (const Table *)V->ex[t];
+  TMS e = v ? TM_NEWINDEX : TM_INDEX;
+  const TValue *o;
+  uint32_t nc;
+  if (VI(t)->ty != TY_TAB || h == NULL || h->metatable == NULL ||
+      nodeof(h, key, &nc) != NULL ||
+      (o = nodeof(h->metatable, G(V->R->L)->tmname[e], &nc)) == NULL ||
+      !ttisLclosure(o) || !vlacks(V, t, key)) return 0;
+  V->floor = V->at;
+  return vevent(V, t, e);
+}
+
 /* the return at 'pc' of an inlined function.  (Its variables are no upvalues and not
    to be closed: that needs OP_CLOSURE or OP_TBC, or an iterator with more) */
 static int vreturn (VC *V, int pc) {
@@ -249,18 +360,26 @@ static int vreturn (VC *V, int pc) {
   Instruction i = F->code[pc];
   OpCode op = GET_OPCODE(i);
   int n = (op == OP_RETURN0) ? 0 : (op == OP_RETURN1) ? 1 : GETARG_B(i) - 1;
-  int k, f = V->f, to = F->off - F->va - 1;
-  Instruction c = V->fr[F->parent].code[F->callpc];
-  int want = GETARG_C(c) - !ISITER(c);
+  int k, f = V->f, func = F->off - F->va - 1, to = F->res, want = F->want;
   if (n < 0) n = V->st.open - (F->off + GETARG_A(i));
   V->st.open = 0;
   if (want < 0) {
     want = n; V->st.open = (VR)(to + n);
     if (!vtop(V, to + n)) return 0;
   }
+  if (VISCMP(GET_OPCODE(V->fr[F->parent].code[F->callpc]))) {
+    VR r = n > 0 ? RD(GETARG_A(i)) : vkbool(V, 0);
+    for (k = func; k < V->top; k++) V->st.s[k] = VDEAD;
+    if (V->R->why) return 0;
+    V->f = F->parent;
+    n = vtest(V, F->callpc, r, vkbool(V, 1), VC_EQ);
+    V->f = f;
+    return n;
+  }
   for (k = 0; k < want; k++)  /* (each goes further down) */
     V->st.s[to + k] = k < n ? RD(GETARG_A(i) + k) : vkbits(V, TY_NIL, 0);
-  for (k += to; k < V->top; k++) V->st.s[k] = VDEAD;
+  k = to == func ? to + k : func;
+  for (; k < V->top; k++) V->st.s[k] = VDEAD;
   if (V->R->why) return 0;
   V->f = F->parent;
   vgoto(V, F->callpc + 1, 0);
@@ -278,12 +397,12 @@ static int vpush (VC *V, int f) {
   if (!vpush(V, F->parent) || !(t = item(V->R, JIT_ST_tr_push))) return 0;
   t->rb = SLOTS(F->off - P->off);
   t->a = SLOTS(F->sc->p->maxstacksize);
-  t->cs = (uint32_t)GETARG_C(P->code[F->callpc]) | (F->tail ? (uint32_t)CIST_TAIL : 0);
+  t->cs = (uint32_t)(F->want + 1) | (F->tail ? (uint32_t)CIST_TAIL : 0);
   t->pc0 = ADDR(p->code + F->callpc + 1);
   t->pc1 = ADDR(luaJ_postaddr(p, F->callpc));
   if (F->mm) {  /* as 'luaJ_mmframe' does it */
     t->st = JIT_ST_tr_pushmm;
-    t->baked = 1; t->bn[0].off = t->cs + 1;
+    t->baked = 1; t->bn[0].off = t->cs;
     t->cs = (uint32_t)((const char *)luaJ_pcaddr(p, F->callpc + 1) - (const char *)p->jit_entry);
     t->pc1 = ADDR(luaJ_h_mmpost);
   }

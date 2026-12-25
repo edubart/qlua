@@ -38,6 +38,20 @@ function C:area (x) if x > self.x then return x end return self.x * self.p + x e
 function C:set (i, x) self.x = x if i > 5 then self.y = i end return self end
 function C:both (i, x) return self:get(i), self:area(x) end
 function D:get (i) return i - self.n end
+local function num (a) return type(a) == "table" and a.x or a end
+function C.__add (a, b) return a.x + b.y end
+function C.__sub (a, b) if b == 3 then return a.y end return a.x end
+function C.__mul (a, b) return num(a) * num(b) end
+function C.__div (a, b) return a / b.x end
+function C.__unm (a) return -a.x end
+function C.__lt (a, b) return a.x < b.x end
+function C.__le (a, b) if a.x > b.x then return nil end return a.y end
+function C.__eq (a, b) return a.y == b.y end
+for k, f in pairs(C) do if k:find "__" and k ~= "__index" then D[k] = f end end
+D.__add = function (a, b) return a.y, b end
+D.__eq = nil
+local W = setmetatable({v = 2, k = 1}, {__index = function (t, i) if i == "p" then return t.v end return t.k end,
+  __newindex = function (t, i, x) t.k = x if i == "q" then return x end t.v = t.v + 1 end})
 local closing = nil
 local function up (n, i) i = i + 1 if i <= n then return i, i * 0.5 end end
 local function down (t, i) if i > 1 then return i - 1, t[i - 1] end return nil end
@@ -129,6 +143,11 @@ local function gen (f)
   end
   function fexp ()
     if CALLS and chance(3) then return pick{"cf(", "cm("} .. args() .. ")" end
+    if CALLS and chance(12) then
+      local a, b = pick{"o", "O[" .. key() .. "]"}, pick{"o", "O[" .. key() .. "]", "O[5]"}
+      return pick{"(" .. a .. " + " .. b .. ")", "(" .. a .. " - " .. pick{b, "3", I(), "0.5"} .. ")", "(" .. F() .. " / " .. b .. ")",
+        "(" .. F() .. " * " .. b .. ")", "(2 / " .. b .. ")", "-" .. a, "W.p", "W.none"}
+    end
     if lib and chance(4) then return flib() end
     local k = R(17)
     if k <= 4 then return ("%s %s %s"):format(F(), pick{"+", "-", "*", "/"}, F())
@@ -150,6 +169,9 @@ local function gen (f)
   end
   local function cond ()
     if CALLS and chance(3) then return pick{"", "not "} .. "cp(" .. args(true) .. ")" end
+    if CALLS and chance(8) then
+      return pick{"o", "O[" .. key() .. "]"} .. pick{" < ", " > ", " <= ", " >= ", " == ", " ~= "} .. pick{"o", "O[" .. key() .. "]", "O[5]"}
+    end
     return pick{I() .. pick{" < ", " <= ", " == ", " ~= ", " > "} .. I(), I() .. pick{" < ", " >= ", " == ", " > "} .. R(9),
       F() .. pick{" < ", " <= ", " == ", " > "} .. F(), F() .. pick{" < ", " >= ", " > "} .. pick{"1", "0.5", "3"},
       "G[" .. key() .. "] > " .. F(), I() .. " % 2 == 0", "A[" .. key() .. "] ~= " .. R(9)}
@@ -209,7 +231,7 @@ local function gen (f)
         return
       end
       w(pick{("i%d, %s = ct(%s)"):format(R(NI), F(), args(true)), ("i%d = lset(%s, %s)"):format(R(NI), I(), F()),
-        "lget()", "s = s + lget()", "b = cp(" .. args(true) .. ")", "if b then c = c + 1 end"})
+        "lget()", "s = s + lget()", "W.q = " .. I(), "W.none = " .. F(), "b = cp(" .. args(true) .. ")", "if b then c = c + 1 end"})
       return
     end
     local k = R(31)
@@ -286,7 +308,8 @@ for f = 1, 3 do
   if CALLS and chance(2) then w(("if turn == %d then cl%d(%d) end"):format(R(3, 9), f, R(7))) end
   if CALLS and chance(3) then
     w(("if turn == %d then %s end"):format(R(3, 9), pick{"CL = D; O[4] = obj(4); CL = C", "o.get = function () return 9 end",
-      "C.area = function (self, x) return x end", "D.get = nil", "D.get = function () return 4 end", "C.get, C.both = nil",
+      "C.area = function (self, x) return x end", "C.__add = D.__add", "C.__lt = C.__le", "C.__eq = nil", "D.__eq = C.__eq",
+      "getmetatable(W).__index = {p = 3, none = 2}", "getmetatable(W).__newindex = nil", "W.p = 5", "debug.setmetatable(1, {__div = function () return 0.5 end})", "D.get = nil", "D.get = function () return 4 end", "C.get, C.both = nil",
       "setmetatable(o, C)", "O[3].z = 1", "C.set = function (self) return self end", "closing = setmetatable({}, {__close = function () print('closed') end})",
       "up = down", "up = function (n, i) if i < 3 then return i + 1, 'x' end end", "up = tail", "for i = 1, #O do setmetatable(O[i], D) end"}))
   end

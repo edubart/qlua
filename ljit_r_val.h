@@ -83,7 +83,7 @@ enum { VO_NOP, VO_K, VO_SLOT, VO_PHI,
   VO_UPS,    /* the address a is that of slot k */
   VO_NUPS,   /* the address a is that of no slot of the region's function */
   VO_LEADS,  /* the metatable a leads to the closure c by the key b */
-  VO_IS,     /* a is the constant b */
+  VO_IS,     /* a is the constant b; k: it is not */
   VO_ITEM,   /* item b of table a is what slot k had at the entry */
   VO_CCALLS, /* a C function may be called */
   VO_CLOSED, /* no variable from slot k on is an upvalue or to be closed */
@@ -169,7 +169,8 @@ typedef struct VFrame {
   int back, backpc;    /* after its code 'vbuild' goes on after this: the same, but
                           for a tail call */
   int depth, tail;     /* tail: it was entered by a tail call */
-  int mm;              /* its results go to an instruction that is no call */
+  int mm;              /* called by an instruction that is no call */
+  int res, want;       /* the slot for its results, and how many, or -1: all */
   int va;              /* of one with '...': so many slots before it have its function
                           and arguments, as the call left them */
   VR fn;               /* its closure */
@@ -286,9 +287,6 @@ static uint64_t vsets (Instruction i) {
     default: return testAMode(op) ? VBIT(a) : 0;
   }
 }
-
-/* the register of the function that the call 'i' calls */
-#define VCALLEE(i)	(GETARG_A(i) + 3 * ISITER(i))
 
 #define FORPREPTO(pc,i)	((pc) + GETARG_Bx(i) + 2)
 #define VISCMP(op)	((op) >= OP_EQ && (op) <= OP_TESTSET)
@@ -502,6 +500,7 @@ static VR vkval (VC *V, const TValue *o) {
 #define vkbool(V,b)	vkbits(V, TY_BOOL, (uint64_t)(b))
 
 static VR vfloatof (VC *V, VR r, VState *q, int pc, VR *tag);
+static int vtest (VC *V, int pc, VR x, VR y, int cond);
 
 /* two numbers of either type meet at the start of a block: floats, and what says
    that they are integers */
@@ -583,8 +582,9 @@ static VR vsnap (VC *V, int pc, VState *q) {
   vsnapslots(V, q, F->off, l);
   for (; F->parent >= 0; F = &V->fr[F->parent]) {  /* and the frames around it */
     const VFrame *P = &V->fr[F->parent];
-    int a = VCALLEE(P->code[F->callpc]);
+    int a = F->off - F->va - 1 - P->off;  /* (its function) */
     l = P->sc->live[F->callpc + 1 - P->sc->h] | vlocals(P->sc->p, F->callpc);
+    if (F->res < P->off + a && q->s[F->res] == VDEAD) l &= ~VBIT(F->res - P->off);
     vsnapslots(V, q, P->off, l & ~VFROM(a));
     vsnapslots(V, q, F->off - F->va, VBIT(F->va) - 1);
     V->se[V->nse].s = (VR)(P->off + a); V->se[V->nse++].v = F->fn;
@@ -1364,6 +1364,30 @@ static int vforprep (VC *V, int pc) {
   return V->R->why == NULL;
 }
 
+/* both ways after the comparison at 'pc', which is that of 'x' and 'y' by 'cond'; or
+   where 'x' is no boolean, what a test of it gives */
+static int vtest (VC *V, int pc, VR x, VR y, int cond) {
+  const VFrame *F = VF;
+  Instruction i = F->code[pc];
+  int k = GETARG_k(i), to = pc + 2 + GETARG_sJ(F->code[pc + 1]), yes, no, w;
+  VR v = x;
+  VState st;
+  if (cond == VC_EQ && VI(y)->ty == TY_BOOL && (w = vtruth(V, x)) >= 0) x = vkbool(V, w);
+  vbranch(V, cond, x, y, &yes, &no);
+  st = V->st;
+  for (w = 0; w < 2; w++) {
+    int b = w ? no : yes, t = (w ? !k : k) ? to : pc + 2;
+    if (b == 0) continue;
+    V->st = st; V->st.block = (VR)b;
+    if (GET_OPCODE(i) == OP_TESTSET && w != k)  /* (it may jump to the next one) */
+      V->st.s[F->off + GETARG_A(i)] = VI(v)->ty == TY_BOOL ? vkbool(V, !w) : v;
+    if (t == pc + 2) V->bl[V->bl[b].pred[0]].likely = (unsigned char)w;
+    vgoto(V, t > pc ? t : F->sc->lend[t - F->sc->h], 0);
+  }
+  V->dead = 1;
+  return V->R->why == NULL;
+}
+
 /* a constant that is a short string: equal only to itself */
 static int vshort (const VC *V, VR r) {
   return ISK(r) && ((const TString *)V->ex[r])->tt == LUA_VSHRSTR;
@@ -1374,15 +1398,11 @@ static int vcompare (VC *V, int pc) {
   const VFrame *F = VF;
   Instruction i = F->code[pc];
   OpCode op = GET_OPCODE(i);
-  int a = GETARG_A(i), k = GETARG_k(i), to, yes, no, cond, w;
+  int a = GETARG_A(i), cond;
   int eq = (op == OP_EQ || op == OP_EQK || op == OP_EQI);
-  VR x = RD(op == OP_TESTSET ? GETARG_B(i) : a), y, v = x;
-  VState st;
-  if (op == OP_TEST || op == OP_TESTSET) {
-    y = vkbool(V, 1); eq = 1;
-    if ((w = vtruth(V, x)) >= 0) x = vkbool(V, w);
-  }
-  else if (op == OP_LT || op == OP_LE || op == OP_EQ) y = RD(GETARG_B(i));
+  VR x = RD(op == OP_TESTSET ? GETARG_B(i) : a), y;
+  if (op == OP_TEST || op == OP_TESTSET) return vtest(V, pc, x, vkbool(V, 1), VC_EQ);
+  if (op == OP_LT || op == OP_LE || op == OP_EQ) y = RD(GETARG_B(i));
   else if (op == OP_EQK) y = vkval(V, &F->sc->p->k[GETARG_B(i)]);
   else y = vkint(V, GETARG_sB(i));
   if (R->why) return 0;
@@ -1395,27 +1415,39 @@ static int vcompare (VC *V, int pc) {
       if (R->why) return 0;
     }
   }
-  else if (!eq) return fail(R, "v:compare");
+  else if (!eq) {  /* a metamethod */
+    int flip = (op == OP_GTI || op == OP_GEI);
+    if (op >= OP_LTI && GETARG_C(i)) y = vtoflt(V, y);
+    if (!ISNUM(x) && VI(x)->ty != TY_TAB) return fail(R, "v:compare");
+    if (R->why) return 0;
+    if (flip) { VR t = x; x = y; y = t; }
+    return vevcall(V, pc, vevent2(V, x, y, cond == VC_LT ? TM_LT : TM_LE), x, y, 0,
+                   F->sc->p->maxstacksize);
+  }
   else if (VI(x)->ty != VI(y)->ty) { x = vkbool(V, 0); y = vkbool(V, 1); }
   else if (VI(x)->ty == TY_NIL) y = x;
-  else if (x != y && (VI(x)->ty == TY_TAB || VI(x)->ty == TY_UD ||  /* ('__eq') */
+  else if (x != y && VI(x)->ty == TY_TAB) {
+    int yes, no;
+    VR fn = vevent(V, x, TM_EQ);
+    VState st;
+    if (R->why) return 0;
+    if (fn == 0 && vnoevent(V, x, TM_EQ)) {
+      fn = vevent(V, y, TM_EQ);
+      if (fn == 0 && vnoevent(V, y, TM_EQ)) return vtest(V, pc, x, y, VC_EQ);
+    }
+    if (fn == 0 || R->why) return fail(R, "v:compare");
+    vbranch(V, VC_EQ, x, y, &yes, &no);
+    st = V->st;
+    V->st.block = (VR)yes;
+    if (!vtest(V, pc, vkbool(V, 1), vkbool(V, 1), VC_EQ)) return 0;
+    V->st = st; V->st.block = (VR)no; V->st.snap = 0; V->dead = 0;
+    return vevcall(V, pc, fn, x, y, 0, F->sc->p->maxstacksize);
+  }
+  else if (x != y && (VI(x)->ty == TY_UD ||  /* ('__eq') */
              (VI(x)->ty == TY_STR && !vshort(V, x) && !vshort(V, y))))
     return fail(R, "v:compare");
   if (op == OP_GTI || op == OP_GEI) { VR t = x; x = y; y = t; }
-  vbranch(V, cond, x, y, &yes, &no);
-  to = pc + 2 + GETARG_sJ(F->code[pc + 1]);
-  st = V->st;
-  for (w = 0; w < 2; w++) {
-    int b = w ? no : yes, t = (w ? !k : k) ? to : pc + 2;
-    if (b == 0) continue;
-    V->st = st; V->st.block = (VR)b;
-    if (op == OP_TESTSET && w != k)  /* (it may jump to the next one) */
-      V->st.s[F->off + a] = VI(v)->ty == TY_BOOL ? vkbool(V, !w) : v;
-    if (t == pc + 2) V->bl[V->bl[b].pred[0]].likely = (unsigned char)w;
-    vgoto(V, t > pc ? t : F->sc->lend[t - F->sc->h], 0);
-  }
-  V->dead = 1;
-  return R->why == NULL;
+  return vtest(V, pc, x, y, cond);
 }
 
 /* operand C of a store */
@@ -1666,6 +1698,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
   Instruction i = F->code[pc];
   OpCode op = GET_OPCODE(i);
   int p, a = GETARG_A(i);
+  VR t;
   if (h && !*isnew && GET_OPCODE(F->code[h]) != OP_FORLOOP && F->seen[pc - H].peel != 1) {
     int b = V->st.block;
     if ((V->bl[b].snap || b == 0) && (V->nb > 1 || pc != H || V->f > 0)) {
@@ -1692,7 +1725,8 @@ static int vinstr (VC *V, int pc, int *isnew) {
     }
     case OP_LT: case OP_LE: case OP_EQ: case OP_EQK: case OP_EQI: case OP_LTI:
     case OP_LEI: case OP_GTI: case OP_GEI: case OP_TEST: case OP_TESTSET:
-      return vcompare(V, pc) ? pc + 1 : -1;
+      p = V->f;
+      return !vcompare(V, pc) ? -1 : V->f == p ? pc + 1 : 0;
     case OP_FORPREP:
       if (!vforprep(V, pc)) return -1;
       if (V->dead) return pc + 1;
@@ -1736,7 +1770,31 @@ static int vinstr (VC *V, int pc, int *isnew) {
       if (!vcall(V, pc)) return -1;
       return V->f == p ? pc + 1 : VF->va > 0;  /* (done: OP_VARARGPREP) */
     case OP_MMBIN: case OP_MMBINI: case OP_MMBINK: return pc + 1;
-    default: return vlower(V, pc) ? pc + 1 : -1;
+    case OP_UNM:
+      t = RD(GETARG_B(i));
+      if (VI(t)->ty == TY_TAB)
+        return vevcall(V, pc, vevent(V, t, TM_UNM), t, t, 0, a) ? 0 : -1;
+      return vlower(V, pc) ? pc + 1 : -1;
+    case OP_GETFIELD: case OP_SELF: case OP_SETFIELD: {
+      const TString *key = tsvalue(&F->sc->p->k[op == OP_SETFIELD ? GETARG_B(i)
+                                                                  : GETARG_C(i)]);
+      VR fn, k, v = 0;
+      t = RD(op == OP_SETFIELD ? a : GETARG_B(i));
+      if (op == OP_SETFIELD)
+        v = GETARG_k(i) ? vkval(V, &F->sc->p->k[GETARG_C(i)]) : RD(GETARG_C(i));
+      if (V->R->why) return -1;
+      if ((fn = vindexer(V, t, key, v)) == 0) return vlower(V, pc) ? pc + 1 : -1;
+      if (op == OP_SELF) V->st.s[F->off + a + 1] = t;
+      V->ex[k = vkbits(V, TY_STR, ADDR(key))] = (void *)(uintptr_t)key;
+      return vevcall(V, pc, fn, t, k, v, a) ? 0 : -1;
+    }
+    default:
+      i = pc < F->sc->e ? F->code[pc + 1] : 0;
+      if (GET_OPCODE(i) >= OP_MMBIN && GET_OPCODE(i) <= OP_MMBINK &&
+          (!ISNUM(RD(GETARG_A(i))) ||
+           (GET_OPCODE(i) == OP_MMBIN && !ISNUM(RD(GETARG_B(i))))))
+        return vopcall(V, pc + 1) ? 0 : -1;
+      return vlower(V, pc) ? pc + 1 : -1;
   }
 }
 
@@ -2402,7 +2460,8 @@ static int vinscode (VC *V, VR r) {
       break;
     case VO_NN: case VO_IS:
       if ((a = vireg(V, i->a, ISCR)) < 0) return 0;
-      if (!kitem(R, stidx(i->op == VO_NN ? "t2_icmp_lt_%d_k" : "t2_icmp_neq_%d_k", a),
+      if (!kitem(R, stidx(i->op == VO_NN ? "t2_icmp_lt_%d_k" : i->k ? "t2_icmp_eq_%d_k" :
+                                           "t2_icmp_neq_%d_k", a),
                  pooli(R, i->op == VO_NN ? 0 : KINT(i->b)))) return 0;
       R->items[R->nitems - 1].target = vexitref(V, i->d, EX_GUARD);
       return 1;
