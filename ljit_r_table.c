@@ -163,12 +163,12 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
 }
 
 
-
-/* the same for a region that stores the item itself, right after */
-int luaJ_room (lua_State *L, Table *t, lua_Integer key) {
+/* the same for a table without a metatable: item 'u' (from 0 on) is 0 then */
+int luaJ_growitem (lua_State *L, Table *t, lua_Unsigned u) {
   TValue o, v;
-  sethvalue(L, &o, t); setivalue(&v, 0);
-  return luaJ_append(L, &o, key, &v, 0);
+  val_(&o).gc = obj2gco(t); settt_(&o, ctb(LUA_VTABLE));
+  setivalue(&v, 0);
+  return luaJ_append(L, &o, l_castU2S(u + 1u), &v, 1);
 }
 
 

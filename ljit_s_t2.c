@@ -289,14 +289,16 @@ T2_ID(FDIV_D, x)
 FDIV(iop_fdiv_5_m, 5, ivalue(JIT_vRA), FDIVX(x_) && FDIVY(y_), FDIV_QUICK)
 
 /* I5 = F7 as an integer (X0 when it is none) */
-T2_STENCIL(ftoi_5_7) {
-  lua_Integer n_;
-  T2_F2I(n_, F(7), out);  /* (what is out of range differs below) */
-  if (jit_unlikely(JIT_I2DT(n_) != F(7)) && !JIT_MUTATED("t2.ftoi.frac")) goto out;
-  I(5) = n_; T2_NEXT();
- out: ;
-  T2_GOTO(X0);
+#define FTOI(x,d)  \
+T2_STENCIL(ftoi_##d##_7) {  \
+  lua_Integer n_;  \
+  T2_F2I(n_, F(7), out);  /* (what is out of range differs below) */  \
+  if (jit_unlikely(JIT_I2DT(n_) != F(7)) && !JIT_MUTATED("t2.ftoi.frac")) goto out;  \
+  I(d) = n_; T2_NEXT();  \
+ out: ;  \
+  T2_GOTO(X0);  \
 }
+T2_ID(FTOI, x)
 
 /* F7 or Id = the least or greatest of it and 's' (a register, or slot RA):
    as C writes it, for NaNs and the zeros, with 'lua_compare' (OP_LT) of 's'
@@ -1143,6 +1145,12 @@ JIT_STENCIL(tr_deopt) {
   if (jit_likely(e != NULL)) JIT_JUMP(e);
   e = luaJ_h_trdeopt(L, ci, (struct TRGuard *)JIT_U64(PC1));
   if (e != NULL) JIT_JUMP(e);
+  JIT_GOTO(TARGET);
+}
+
+/* the check PC0 failed (PC1: where to say so) */
+JIT_STENCIL(tr_why) {
+  *(uint64_t *)JIT_U64(PC1) = JIT_U64(PC0);
   JIT_GOTO(TARGET);
 }
 

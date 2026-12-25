@@ -160,7 +160,7 @@ static VR vreal (VC *V, VR r) {
       kt = at + (int)offsetof(TValue, tt_);
     }
     base = vemit(V, VO_PTR, TY_TAB, t, 0, 0, item ? (int)offsetof(Table, array) :
-                 (int)offsetof(Table, node), item ? VK_ARRAY : VK_WORLD);
+                 (int)offsetof(Table, node), item ? VK_ARR : VK_WORLD);
     if (VI(x)->ty != TY_BOOL) append(V, VO_STORE, VI(x)->ty, base, 0, x, at, V->st.block);
     append(V, VO_STAG, VI(x)->ty, base, 0, x, kt, V->st.block);
   }
@@ -191,7 +191,7 @@ static int vobhas (VC *V, VR r, VR x) {
 
 /* the kinds of memory with key 'j' of an object.  A loop that stores to them may
    change that field */
-#define VKEYS(o,j)	((o)->key[j] ? VBIT(VK_FIELD((o)->key[j])) : 7)
+#define VKEYS(o,j)	((o)->key[j] ? VBIT(VK_FIELD((o)->key[j])) : (7 | VBIT(VK_NUM)))
 
 /* object 'r' [key] = v.  0: it needs a table */
 static int vobset (VC *V, VR r, const TString *key, lua_Integer i, VR v) {
