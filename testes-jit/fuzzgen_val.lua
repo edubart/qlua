@@ -1,8 +1,9 @@
 -- fuzzgen_val.lua SEED: loops of numbers, arrays, fields and upvalues without
 -- calls (ljit_r_val.h), nested, with breaks, returns, sums that change their
 -- type, many live values, and now and then an item or field of another type;
--- booleans, strings, functions and nil that are moved, compared and tested;
--- with CALLS (fuzzgen_vcall.lua) also with calls of small Lua functions
+-- booleans, strings, functions and nil that are moved, compared and tested.
+-- Half of them call library functions, too; some have integers in variables of floats;
+-- with CALLS (fuzzgen_vcall.lua) also calls of small Lua functions
 local seed, R, pick, w, finish, chance, percent = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 w [[
 local function show (v, d)
@@ -81,6 +82,7 @@ local function gen (f)
   local NI, NF = R(1, percent(20) and 9 or 4), R(1, percent(20) and 10 or 4)
   local idx = {"i1"}               -- integers in scope that are indices
   local depth, lines = 0, 0
+  local lib = chance(2)
   local function I () return percent(40) and idx[R(#idx)] or "i" .. R(NI) end
   local function F () return "f" .. R(NF) end
   local function key ()
@@ -89,9 +91,28 @@ local function gen (f)
     if percent(20) then i = idx[R(2, #idx)] end
     return pick{i, i, i, i .. " + 1", i .. " - 1", "k + " .. i, "9 - " .. i, i .. " + 2", "3"}
   end
-  local args
-  local function iexp ()
+  local iexp, fexp, args
+  local function ilib ()
+    local e = {I(), I(), "A[" .. key() .. "]", "(" .. I() .. " * 3)"}
+    return pick{("math.%s(%s, %s)"):format(pick{"min", "max"}, pick(e), pick(e)),
+      ("math.%s(%s, %s, %d)"):format(pick{"min", "max"}, pick(e), pick(e), R(-5, 9)),
+      ("math.min(%s, math.max(%s, %s))"):format(pick(e), pick(e), pick(e)),
+      ("math.abs(%s)"):format(pick(e)), ("math.%s(%s)"):format(pick{"floor", "ceil"}, pick(e)),
+      ("math.%s(%s)"):format(pick{"floor", "ceil"}, fexp()), ("math.floor(%s / %s)"):format(I(), I()),
+      ("math.tointeger(%s)"):format(pick(e))}
+  end
+  local function flib ()
+    local a, b = pick{F(), F(), fexp(), "G[" .. key() .. "]"}, pick{F(), F(), "1.5", "2.0", "0.0", "-3", I(), "G[" .. key() .. "]"}
+    return pick{("(%s) %% (%s)"):format(a, b), ("(%s) // (%s)"):format(a, b), ("(%s) ^ (%s)"):format(a, b),
+      ("(%s) ^ %s"):format(a, pick{"2", "0.5", "3", "-1"}), ("math.sqrt(math.abs(%s))"):format(a), ("math.sqrt(%s)"):format(I()),
+      ("math.%s(%s, %s)"):format(pick{"min", "max"}, a, F()), ("math.max(%s, 1.5, %s)"):format(F(), F()),
+      ("math.%s(%s)"):format(pick{"sin", "cos", "tan", "exp", "log", "atan", "asin", "acos", "abs", "deg", "rad", "tonumber"}, pick{a, I()}):gsub("math.tonumber", "tonumber"),
+      ("math.log(%s, %s)"):format(a, pick{"2", "10", "3.5", b}), ("math.atan(%s, %s)"):format(a, b),
+      ("math.exp(math.sin(%s) + %s * 0.125) - %s"):format(F(), F(), F())}
+  end
+  function iexp ()
     if CALLS and chance(3) then return pick{"ci(", "cn("} .. args(true) .. ")" end
+    if lib and chance(4) then return ilib() end
     local k = R(17)
     if k <= 4 then return ("%s %s %s"):format(I(), pick{"+", "-", "*", "&", "|", "~"}, I())
     elseif k == 5 then return ("%s %s %d"):format(I(), pick{"+", "-", "*", "%", "//", "&", "|", "~"}, R(9))
@@ -106,8 +127,9 @@ local function gen (f)
     elseif k == 16 then return tostring(R(-3, 99))
     else return "(" .. I() .. " + " .. I() .. ") * 3 - " .. R(5) end
   end
-  local function fexp ()
+  function fexp ()
     if CALLS and chance(3) then return pick{"cf(", "cm("} .. args() .. ")" end
+    if lib and chance(4) then return flib() end
     local k = R(17)
     if k <= 4 then return ("%s %s %s"):format(F(), pick{"+", "-", "*", "/"}, F())
     elseif k == 5 then return ("%s %s %s"):format(F(), pick{"+", "-", "*", "/"}, pick{"0.5", "2", "3", "1.25", "k", I()})
@@ -149,8 +171,12 @@ local function gen (f)
       "o.on", "o.off", "UB", "o.none == nil", "o.z", S(), "US == S[" .. key() .. "]", "UN", F(), "A",
       I() .. " == nil", "UG == show"} or cond()
   end
+  local either = percent(40)       -- integers in variables of floats
   local block
   local function stat ()
+    if either and chance(7) then
+      w(F() .. " = " .. pick{"0", "0", "1", "-2", I(), iexp()})
+    end
     if others and percent(35) then
       lines = lines + 1
       local k = R(9)
@@ -269,6 +295,7 @@ for f = 1, 3 do
       "o = {x = 1, y = 2.5, n = 1}", "n = 6.0", "k = 1", "k = 2", "n = 0", "n = 3", "M[2] = nil", "A[6] = nil", "O[3].x = nil", "o.off = nil", "o.none = 5", "o.name = nil", "o.g = print", "B[4] = nil", "S[4] = 5", "S = {}", "o.on = 1",
       "A = ints(40); G = flts(40); O = objs(40); M = mat(40); n = 30",
       "setmetatable(A, {__index = function () return 3 end, __len = function () return 5 end})",
+      "math.max = math.min", "math = setmetatable({}, {__index = math})", "math.floor = function (x) return 3 end", "G[4] = 1/0", "G[7] = -0.0", "G[2] = 1e300",
       "setmetatable(o, {__index = {p = 1.5}}); o.p = nil", "G[2] = 0/0", "H = G", "A[3] = math.mininteger", "k = -1"}))
   end
   w(("out(pcall(f%d, A, G, H, O, M, o, n, k, B, S)); out(A, G, o, O, B, S, g%d()) end end"):format(f, f))

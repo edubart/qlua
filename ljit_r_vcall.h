@@ -143,12 +143,6 @@ static int vtop (VC *V, int to) {
   return 1;
 }
 
-/* there is nothing to be closed from register 'a' on */
-static int vclosed (VC *V, int a) {
-  WORLD(VO_NOOPEN, 0, 0, 0, VF->off + a);
-  return V->R->why == NULL;
-}
-
 /* the extra argument 'n' of an inlined function */
 static VR vextra (VC *V, lua_Integer n) {
   const VFrame *F = VF;
@@ -180,14 +174,14 @@ static int vframe (VC *V, VR fn, const LClosure *cl, int off) {
   if (luaJ_t2_depsof(V->R->L, cl->p) == NULL)  /* (compiles it) */
     return fail(V->R, "v:callee");
   if ((F->sc = vscan(V, p, 0, p->sizecode - 1)) == NULL ||
-      (F->peel = (unsigned char *)tmem(V->R, (size_t)p->sizecode)) == NULL) return 0;
+      (F->seen = (VSeen *)tmem(V->R, (size_t)p->sizecode * sizeof(VSeen))) == NULL) return 0;
   F->code = p->code; F->off = off; F->fn = fn; F->cl = cl;
   for (k = old; k < V->top; k++) V->st.s[k] = VDEAD;
   V->nfr++;
   return 1;
 }
 
-/* the call at 'pc'; the walk goes on in the function */
+/* the call at 'pc'; if it is one of a Lua function, the walk goes on in that */
 static int vcall (VC *V, int pc) {
   TR *R = V->R;
   VFrame *F = VF, *N = &V->fr[V->nfr];
@@ -204,12 +198,12 @@ static int vcall (VC *V, int pc) {
   fn = RD(a);
   mm = tail ? F->mm : ISITER(i);
   if (R->why) return 0;
-  if (VI(fn)->ty != TY_FN || (cl = (const LClosure *)V->ex[fn]) == NULL)
-    return fail(R, "v:function");
   if (b == 0) b = V->st.open - (F->off + a);
   V->st.open = 0;
+  if (VI(fn)->ty == TY_CFN) return vlibcall(V, i, b - 1);
+  if (VI(fn)->ty != TY_FN || (cl = (const LClosure *)V->ex[fn]) == NULL)
+    return fail(R, "v:function");
   if (b < 1 || (tail && V->f == 0)) return fail(R, "v:tail call");
-  if (tail && GETARG_k(i) && !vclosed(V, 0)) return 0;
   n = cl->p->numparams;
   if ((cl->p->flag & PF_VATAB) || (mm && isvararg(cl->p)) || F->depth + !tail > VMAXDEPTH) return fail(R, "v:callee");
   for (f = V->f; f >= 0; f = V->fr[f].parent)
@@ -248,7 +242,8 @@ static int vcall (VC *V, int pc) {
   return R->why == NULL;
 }
 
-/* the return at 'pc' of an inlined function */
+/* the return at 'pc' of an inlined function.  (Its variables are no upvalues and not
+   to be closed: that needs OP_CLOSURE or OP_TBC, or an iterator with more) */
 static int vreturn (VC *V, int pc) {
   const VFrame *F = VF;
   Instruction i = F->code[pc];
@@ -259,7 +254,6 @@ static int vreturn (VC *V, int pc) {
   int want = GETARG_C(c) - !ISITER(c);
   if (n < 0) n = V->st.open - (F->off + GETARG_A(i));
   V->st.open = 0;
-  if (op == OP_RETURN && GETARG_k(i) && !vclosed(V, 0)) return 0;
   if (want < 0) {
     want = n; V->st.open = (VR)(to + n);
     if (!vtop(V, to + n)) return 0;
