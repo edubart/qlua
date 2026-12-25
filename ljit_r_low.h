@@ -1386,6 +1386,16 @@ static int keyname (TR *R, char *ks, Opnd *o, int t) {
   return 1;
 }
 
+/* the value of slot 'a', which is in memory, is kept, too */
+static int keepmem (TR *R, int a) {
+  Item *t;
+  if (R->into < 0) return 1;
+  if (!killcopies(R, R->into) || !(t = put(R, JIT_ST_t2_movemem, R->into))) return 0;
+  t->rb = SLOTS(a);
+  R->cur[R->into] = ST_OK;
+  return 1;
+}
+
 /* the slot of a value that is kept has it now: that of the instruction, too */
 static int copyinto (TR *R, int pc) {
   if (R->into < 0) return 1;

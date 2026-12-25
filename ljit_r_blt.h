@@ -156,7 +156,8 @@ static int lowgetglob (TR *R, int pc) {
   }
   if (!in && !R->cur[s]) R->cur[s] = ST_OK;
   R->cur[a] = 0;
-  return foundglob(R, pc, fn) && fall(R, next);
+  return foundglob(R, pc, fn) &&  /* (kept: 'uptslot' found no register) */
+         keepmem(R, a) && copyinto(R, pc) && fall(R, next);
 }
 
 /* the checks that hold for every inlined call of the region until the next
