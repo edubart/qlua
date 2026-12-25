@@ -101,16 +101,22 @@ static VR vkfn (VC *V, VR r) {
   return k;
 }
 
-/* the call at 'pc' */
-static int vcall (VC *V, int pc) {
+/* a C function could be called here, whose arguments end before register 'end' of the
+   frame: a real call would find a CallInfo and stack slots */
+static void vccall (VC *V, int end) {
+  if (VF->off + end > V->calltop) V->calltop = VF->off + end;
+  if (V->f) V->floor = V->st.block;  /* (not before loops: it may allocate) */
+  PURE(VO_ROOM, 0, 0, 0, VF->depth);
+  V->floor = 0;
+  PURE(VO_CCALLS, 0, 0, 0, 0);
+}
+
+/* the call 'i' of a C function with 'n' arguments */
+static int vlibcall (VC *V, Instruction i, int n) {
   TR *R = V->R;
-  Instruction i = R->code[pc];
-  int a = GETARG_A(i), n = vargend(R, pc) - a - 1, c = GETARG_C(i), k, j;
-  VR fn = RD(a), arg[8];
-  if (R->why) return 0;
-  if (VI(fn)->ty != TY_CFN) return fail(R, "v:function");
-  fn = vkfn(V, fn);
-  if (n < 1 || n > 8 || c > 2) return fail(R, "v:arguments");
+  int a = GETARG_A(i), c = GETARG_C(i), k, j;
+  VR fn = vkfn(V, RD(a)), arg[8];
+  if (GET_OPCODE(i) != OP_CALL || n < 1 || n > 8 || c > 2) return fail(R, "v:arguments");
   for (j = 0; j < n; j++) arg[j] = RD(a + 1 + j);
   if (R->why) return 0;
   for (j = 0, k = NVLIB; j < 2 && k == NVLIB; j++) {
@@ -120,10 +126,10 @@ static int vcall (VC *V, int pc) {
           ADDR(luaJ_libfn(vlib[k].lib, vlib[k].name))) break;
   }
   if (k == NVLIB) return fail(R, "v:library function");
-  /* its real call would find a CallInfo and stack slots */
-  PURE(VO_ROOM, 0, 0, 0, V->calltop);
+  vccall(V, a + 1 + n);
   fn = vlibval(V, k, arg, n);
-  if (c != 1) V->st.s[a] = fn;
+  if (c != 1) V->st.s[VF->off + a] = fn;
+  if (c == 0) V->st.open = (VR)(VF->off + a + 1);
   return R->why == NULL;
 }
 
