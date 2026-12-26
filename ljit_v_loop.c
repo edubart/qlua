@@ -141,23 +141,29 @@ static VR vstepk (VC *V, int head, int a) {
 static void vrunvars (VC *V, int head, int a, VR i) {
   const VSeen *seen = &VF->seen[head - VF->sc->h];
   int pc = head + GETARG_Bx(VF->code[head - 1]);  /* its TFORCALL, by the TFORPREP */
-  VR t = RD(a + 1);
+  int ty = seen->run, at = V->pc;
+  int check = V->st.v[VK_TAG(ty)] != seen->tver && !luaJ_mutated("t2.val.runtag");
+  VR t, b, snap = V->st.snap;
   VPlace P;
-  int ty = seen->run;
   lua_Integer k;
-  VR b = vbase(V, i, &k);
   TValue o;
+  if (check || snap == 0) {
+    V->st.s[VF->off + a + 3] = vaddk(V, i, -1);  /* (an exit asks for the item again) */
+    V->st.s[VF->off + a + 4] = VDEAD;
+    V->pc = pc; V->st.snap = 0;
+  }
+  t = RD(a + 1); b = vbase(V, i, &k);
   if (vseen(V, t, 1, &o) != ty) { V->R->why = "v:item type"; return; }
   P = vitemat(ARRAYOF(t), b, k, &o);
   P.guard = vhere(V, V->st.block);  /* (item 1, a constant, is there only in this turn) */
-  if (V->st.v[VK_TAG(ty)] != seen->tver && !luaJ_mutated("t2.val.runtag")) {
-    V->st.s[VF->off + a + 3] = vaddk(V, i, -1);  /* (an exit asks for the item again) */
-    V->st.s[VF->off + a + 4] = VDEAD;
-    V->st.snap = vsnap(V, pc, &V->st);
+  if (check) {
+    vsnapnow(V);
     vitemchk(V, t, &P, &ty);
     if (ty != seen->run) V->R->why = "v:item type";
-    V->st.snap = 0;  /* (that is over: what then leaves the loop must come further) */
   }
+  V->pc = at;
+  V->st.snap = check ? 0 : snap;  /* (that is over: what then leaves the loop must come
+                                     further) */
   V->st.s[VF->off + a + 3] = i;
   V->st.s[VF->off + a + 4] = GETARG_C(VF->code[pc]) == 1 ? VDEAD :  /* (one variable) */
                              vreadat(V, &P, ty);
@@ -389,26 +395,39 @@ static void vtonext (VC *V, VR p, VR v, int pc, VR poll) {
   }
 }
 
+/* The spare slots of the values of any type get their next ones at the end of a turn, one
+   after the other.  A slot whose next value is in such a place gets a copy before that: 1
+   if there was one.  An exit from there on needs the copies, too */
+static int vcopies (VC *V, const VLoop *L) {
+  int i, j, res = 0;
+  for (i = 0; i < L->nphi; i++) {
+    VR p = L->phiof[L->slots[i]], *v = &V->st.s[L->slots[i]], u;
+    if (VI(p)->ty != TY_WAYS || *v == VDEAD || (*v & VLAZY) || VISOBJ(*v) ||
+        (u = vanyof(V, *v)) == 0 || u == p) continue;
+    for (j = 0; j < L->nphi && L->phiof[L->slots[j]] != u; j++) ;
+    if (j == L->nphi) continue;
+    j = vanyto(V, *v, V->st.block);
+    V->ity[u = append(V, VO_ANY, TY_WAYS, 0, 0, 0, j, V->st.block)] = V->ity[p];
+    *v = u; res = 1;
+  }
+  return res;
+}
+
 /* the values at the end of a turn become those of the next one's start: 1; or -1 if one
    does not fit */
 static int vnextvals (VC *V, const VLoop *L, int pc, VR poll) {
   int i, s, again = 0;
   for (i = 0; i < L->nphi; i++) {
-    VR p = L->phiof[s = L->slots[i]], v = V->st.s[s] == VDEAD ? p : RDS(s), u;
+    VR p = L->phiof[s = L->slots[i]], v = V->st.s[s] == VDEAD ? p : RDS(s);
     if (VISOBJ(v)) { vreal(V, v); v = RDS(s); }
     VDECIDED(v);
     if (vjoin(vrange(V, p), vrange(V, v)) != vrange(V, p)) {
       vwiden(V, L, s, p, v); again = 1;
     }
-    else if (VI(p)->ty == TY_WAYS && (u = vanyof(V, v)) != 0 && u != p &&
-             VI(u)->block == L->first) {  /* (a copy of what may change before it) */
-      int k = vanyto(V, v, V->st.block);
-      V->ity[u = append(V, VO_ANY, TY_WAYS, 0, 0, 0, k, V->st.block)] = V->ity[p];
-      V->st.s[s] = u;
-    }
   }
   if (V->R->why) return 0;
   if (again) return -1;
+  vcopies(V, L);
   for (i = 0; i < L->nphi; i++) {
     VR p = L->phiof[s = L->slots[i]];
     vtonext(V, p, V->st.s[s] == VDEAD ? p : RDS(s), pc, poll);
@@ -454,8 +473,10 @@ static int vclose (VC *V, int pc) {
     if (V->nob && V->st.snap == 0) V->st.snap = vsnap(V, L->head, &V->st);
     vputs(V, &V->st, L->head, 0); poll = vempty(V, L->head); L->nphi = 0;
   }
-  else poll = vsnap(V, L->a >= 0 ? pc : L->head, &V->st);  /* (a new one: with the
-                                       values that the next turn begins with) */
+  else {  /* (a new one: with the values that the next turn begins with) */
+    poll = vsnap(V, L->a >= 0 ? pc : L->head, &V->st);
+    if (vcopies(V, L)) poll = vsnap(V, L->a >= 0 ? pc : L->head, &V->st);
+  }
   if (V->nob && !L->mem && (i = vobclose(V, L)) <= 0) return i;
   if (L->a >= 0) {  /* values that go on after it */
     VHeld h;
