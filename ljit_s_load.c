@@ -24,6 +24,16 @@ JIT_STENCIL(MOVE) {
 #endif
 
 
+/* after an instruction of 'saws' (ljit.c): the type of what it gave.  The five bits
+   tell all types but those of C functions with upvalues from Lua's */
+#if !defined(JIT_T2MODE)
+JIT_STENCIL(t1_saw) {
+  *(uint32_t *)JIT_U64(TPL) |= (uint32_t)1 << (rawtt(JIT_vRA) & 31);
+  JIT_NEXT();
+}
+#endif
+
+
 JIT_STENCIL(LOADI) {
   setivalue(JIT_vRA, (lua_Integer)JIT_S32(SBX));
   JIT_NEXT();

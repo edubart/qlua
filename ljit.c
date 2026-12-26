@@ -112,6 +112,7 @@ typedef struct JitProto {
   unsigned char *data;
   JitPcInfo *pi;                /* [sizecode] selected stencils */
   uint32_t *pcmap;              /* [sizecode] offsets into 'code' */
+  uint32_t *saw;                /* [sizecode] types of results ('t1_saw') */
   uint32_t start;               /* a call from C: pc 0, or its probe */
   uint32_t *postmap;            /* [sizecode] of the CALLs' return points */
   void *t2;                     /* tier-2 regions (ljit_r_t2.c) or NULL */
@@ -397,10 +398,10 @@ static int setprot (JitState *js, uint32_t off, size_t size, int prot) {
 #define iscodehole(h)	((h) <= JIT_HOLE_POST)
 
 /* code references (what a code hole points to) */
-enum { R_PC, R_XSTUB, R_XCSTUB, R_POST, R_PROBE };
+enum { R_PC, R_XSTUB, R_XCSTUB, R_POST, R_PROBE, R_SAW };
 
 /* items of the code stream */
-enum { I_ENTRY, I_MAIN, I_POST, I_OOL, I_XSTUB, I_XCSTUB };
+enum { I_ENTRY, I_MAIN, I_POST, I_OOL, I_XSTUB, I_XCSTUB, I_SAW };
 
 typedef struct Item {
   int st;      /* stencil */
@@ -419,11 +420,22 @@ typedef struct Comp {
   int *postit;   /* [n] item index of POST of pc, or -1 */
   int *xstub;    /* [n] item index of exit stub before pc, or -1 */
   int *xcstub;   /* [n] item index of J_CONT exit stub before pc, or -1 */
+  int *sawit;    /* [n] item index of t1_saw of pc, or -1 */
   int *probe;    /* [n] item index of the t2_probe of a back-edge pc, or
                     -1 (NULL: no tier-2 candidates) */
   size_t ksize;  /* bytes of the constant pool in the data block */
 } Comp;
 
+
+/* does tier 1 note the types of what this instruction gives (R[A])?  The regions
+   go by them ('vslotsaw') */
+static int saws (Instruction i) {
+  switch (GET_OPCODE(i)) {
+    case OP_CALL: return GETARG_C(i) > 1;
+    case OP_GETTABLE: case OP_GETI: case OP_GETFIELD: case OP_GETTABUP: return 1;
+    default: return 0;
+  }
+}
 
 static int additem (Comp *C, int st, int pc, int role) {
   if (C->nitems >= C->maxitems)
@@ -578,6 +590,11 @@ static int coderef (Comp *C, const Item *it, int h, int *rpc) {
     *rpc = t;
     return R_PROBE;
   }
+  if (h == JIT_HOLE_CONT && (it->role == I_MAIN || it->role == I_POST) &&
+      C->sawit[pc] >= 0) {
+    *rpc = pc;
+    return R_SAW;
+  }
   t = luaJ_t1target(p, pc, h);
   if (h == JIT_HOLE_POST) { kind = R_POST; t = pc; }
   else if (h == JIT_HOLE_X0 || h == JIT_HOLE_X1 || h == JIT_HOLE_X2 ||
@@ -601,6 +618,7 @@ static int resolve (Comp *C, int kind, int t) {
     case R_XSTUB: return C->xstub[t];
     case R_XCSTUB: return C->xcstub[t];
     case R_POST: return C->postit[t] >= 0 ? C->postit[t] : C->xstub[t];
+    case R_SAW: return C->sawit[t];
     default: return C->probe[t];  /* R_PROBE */
   }
 }
@@ -696,7 +714,9 @@ static inline uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
     case JIT_HOLE_KAX: return (uint64_t)(uintptr_t)kslot(jp, p, ax);
     case JIT_HOLE_T2REF:
       return (uint64_t)(uintptr_t)luaJ_t2_ref(C->J.t2, pc);
-    case JIT_HOLE_TPL: return (uint64_t)(uintptr_t)C->J.pcinfo[pc].tpl;
+    case JIT_HOLE_TPL:
+      if (saws(i)) return (uint64_t)(uintptr_t)(jp->saw + pc);  /* ('t1_saw') */
+      return (uint64_t)(uintptr_t)C->J.pcinfo[pc].tpl;
     case JIT_HOLE_MUT: return luaJ_muthole;
     case JIT_HOLE_CFN:
       return (uint64_t)(uintptr_t)luaJ_intr_cfn(C->J.pcinfo[pc].st);
@@ -889,6 +909,12 @@ static void freejp (JitState *js, JitProto *jp) {
 }
 
 
+/* the types that tier 1 saw the instruction at 'pc' give, as 't1_saw' notes them; 0:
+   it notes none, or did not run it */
+uint32_t luaJ_t1saw (const Proto *p, int pc) {
+  return p->jit != NULL ? p->jit->saw[pc] : 0;
+}
+
 static int compile (lua_State *L, JitState *js, Proto *p) {
   int n = p->sizecode;
   int pc, it, entryit, ok = 0;
@@ -902,17 +928,19 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   C.js = js;
   C.J.L = L; C.J.p = p; C.J.code = p->code; C.J.sizecode = n;
   C.J.js = js;
-  C.maxitems = 5 * n + 4;  /* (stencil, POST, two stubs, tier-2 probe) */
+  C.maxitems = 6 * n + 4;  /* (stencil, POST, t1_saw, two stubs,
+                              tier-2 probe) */
   C.items = (Item *)malloc((size_t)C.maxitems * sizeof(Item));
-  C.first = (int *)malloc(sizeof(int) * 5 * (size_t)n);
+  C.first = (int *)malloc(sizeof(int) * 6 * (size_t)n);
   jp = (JitProto *)calloc(1, sizeof(JitProto));
   if (!C.items || !C.first || !jp) goto done;
   C.J.pcinfo = jp->pi = (JitPcInfo *)calloc((size_t)n, sizeof(JitPcInfo));
   if (jp->pi == NULL) goto done;
   C.postit = C.first + n; C.xstub = C.first + 2 * n; C.xcstub = C.first + 3 * n;
-  for (pc = 0; pc < 4 * n; pc++) C.first[pc] = -1;
+  C.sawit = C.first + 4 * n;
+  for (pc = 0; pc < 5 * n; pc++) C.first[pc] = -1;
   /* selection */
-  C.J.from = from = C.first + 4 * n;
+  C.J.from = from = C.first + 5 * n;
   for (pc = 0; pc < n; pc++) from[pc] = n;
   for (pc = 0; pc < n; pc++) {
     int t = branchtarget(p, pc);
@@ -938,6 +966,8 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
     if (pi->st == JIT_ST_exit) C.xstub[pc] = it;
     if (pi->post != JIT_ST_NONE)
       C.postit[pc] = additem(&C, pi->post, pc, I_POST);
+    if (saws(p->code[pc]))
+      C.sawit[pc] = additem(&C, JIT_ST_t1_saw, pc, I_SAW);
   }
   for (pc = 0; pc < n; pc++) {
     JitPcInfo *pi = &C.J.pcinfo[pc];
@@ -970,7 +1000,7 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   codesize = alignup(codesize);
   ksize = ((size_t)p->sizek + 1) * sizeof(TValue);
   C.ksize = ksize;  /* the NCACHE slots follow the constant pool */
-  datasize = ksize + (size_t)n * JIT_NCACHE_N * sizeof(uint32_t);
+  datasize = ksize + (size_t)n * (JIT_NCACHE_N + 1) * sizeof(uint32_t);
   datasize = alignup(datasize);
   if (codesize > UINT32_MAX / 2 || datasize > UINT32_MAX / 2) goto done;
   jp->pcmap = (uint32_t *)malloc(sizeof(uint32_t) * (size_t)n);
@@ -989,6 +1019,8 @@ static int compile (lua_State *L, JitState *js, Proto *p) {
   setnilvalue((TValue *)jp->data + p->sizek);
   for (it = 0; it < n * JIT_NCACHE_N; it++)
     ((uint32_t *)(void *)(jp->data + ksize))[it] = JIT_NONODE;
+  jp->saw = (uint32_t *)(void *)(jp->data + ksize) + n * JIT_NCACHE_N;
+  memset(jp->saw, 0, (size_t)n * sizeof(uint32_t));
   /* pass 2: copy and patch (from here on to the end: the pages of the code are
      not executable meanwhile) */
   jp->code = luaJ_codealloc(L, codesize);

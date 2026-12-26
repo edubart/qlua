@@ -165,10 +165,9 @@ typedef int State;
 #define OWN_AGAIN	16	/* (in 'here') */
 #define OWN_STUCK	64	/* (nothing that was tried helped) */
 #define MAXINHERIT	16
-#define OWN_SLOT	((uint64_t)1 << 63)	/* (in the key) of a slot, its frame at
-				   that of bit 48 on; 'nc': its tag then,
-				   and 0x100 */
-#define OWN_EXPECT(ty)	((uint64_t)(ty) << 40)  /* and the type that it did not have */
+#define OWN_SLOT	((uint64_t)1 << 63)	/* (in the key) of a register, that of bit 48
+				   on, before the instruction; 'nc': its tag
+				   then, and 0x100.  A check has a SlotWhy */
 #define OWN_WAY		((uint64_t)1 << 60)	/* no check: a rare way to there */
 #define OWN_ANY		((uint64_t)1 << 47)	/* the type of a value that had several */
 #define OWN_SET		32	/* (in 'here') a store may be of any item */
@@ -200,6 +199,7 @@ typedef struct TRVer {
   unsigned long seen[MAXSEEN];  /* 'luaJ_changes' when all that leads to a
                                    method was looked at (tr_leadsto1) */
   struct VTpl *tpls;
+  struct SlotWhy *whys;
   int nfb;
   int noidea;          /* the type of operands of which nothing is known */
   int nmixed, vn;      /* the 'mixed' slots of its code, which had this length */
@@ -209,6 +209,15 @@ typedef struct TRVer {
   int nfailed;
   TRFb fb[1];          /* [nfb]: its facts */
 } TRVer;
+
+/* what fails at a check of a slot in the value compiler */
+typedef struct SlotWhy {
+  struct SlotWhy *next;
+  uint64_t key;        /* of the fact ('vslotkey') */
+  int slot;            /* in the region's frame */
+  int bit, ty;         /* the bit of 'here'; the type that it did not have, or 0 */
+} SlotWhy;
+#define SLOTWHY(why)	((const SlotWhy *)(uintptr_t)((why) & ~OWN_SLOT))
 
 typedef struct TRGuard {
   void *to;            /* where to go on, or NULL: tier 1 (first: tr_deopt) */
@@ -2165,6 +2174,11 @@ static void freever (struct JitState *js, TRVer *v) {
     v->tpls = d->next;
     free(d);
   }
+  while (v->whys != NULL) {
+    SlotWhy *w = v->whys;
+    v->whys = w->next;
+    free(w);
+  }
   if (v->code) luaJ_codefree(js, v->code, v->size);
   free(v);
 }
@@ -2199,6 +2213,8 @@ static int newcallee (lua_State *L, TRVer *v, const TRGuard *g, const Instructio
   return 1;
 }
 
+static int vnewtype (TRFb *f, int tag);
+
 /* a check of the value compiler failed: 'why' says which one, and what it expected (the
    last two bits); 'tag': what it saw.  'now': just now.  0: nothing
    new, that compiler gave up on it */
@@ -2208,7 +2224,10 @@ static int learnown (lua_State *L, TRVer *v, const TRGuard *g, uint64_t why,
   int tmp = !(why & OWN_SLOT) && (why & OWN_TMP), ty = 0;
   const void *key;
   TRFb *f;
-  if (why & OWN_SLOT) { ty = (int)(why >> 40 & 15); why &= ~OWN_EXPECT(15); }
+  if (why & OWN_SLOT) {
+    const SlotWhy *w = SLOTWHY(why);
+    ty = w->ty; bit = w->bit; why = w->key;
+  }
   if (tmp) why &= ((uint64_t)1 << 48) - 1;
   key = (const void *)(uintptr_t)(why & ~(OWN_GROW | OWN_FAR | 3));
   if (!(why & (OWN_SLOT | OWN_WAY | OWN_ANY))) {
@@ -2228,10 +2247,14 @@ static int learnown (lua_State *L, TRVer *v, const TRGuard *g, uint64_t why,
   if (tag >= 0) f->nc = 0x100u | (uint32_t)tag;
   if (tmp && !(why & OWN_ANY) && (GET_OPCODE(*(const Instruction *)key) == OP_GETFIELD ||
               GET_OPCODE(*(const Instruction *)key) == OP_GETTABUP ||
-              GET_OPCODE(*(const Instruction *)key) == OP_SELF))
-    bit = OWN_SET;  /* (see 'vanyfield') */
+              GET_OPCODE(*(const Instruction *)key) == OP_SELF)) {
+    if (tag >= 0 && vnewtype(f, tag)) return 1;  /* (see 'vanyfield') */
+    bit = OWN_SET;
+  }
   bit = (f->here & bit) == 0 ? bit : (f->here & OWN_AGAIN) == 0 ? OWN_AGAIN : OWN_STUCK;
   if (f->here & bit) return 0;
+  if (bit == OWN_STUCK && (f - v->fb >= g->v->nfb || !(g->v->fb[f - v->fb].here & OWN_AGAIN)))
+    return 1;  /* (another check of it in the same version) */
   f->here |= bit;
   return 1;
 }
@@ -2245,7 +2268,7 @@ static void notefailed (CallInfo *ci, const TRGuard *g) {
   if (i == MAXFAILED) i--;  /* (the last one is the newest) */
   if (i == v->nfailed) v->nfailed++;
   if (v->failed[i].why != why) v->failed[i].n = 0;
-  if (why & OWN_SLOT) s = (int)(why >> 2 & 0x3fff) - g->fslot;
+  if (why & OWN_SLOT) s = SLOTWHY(why)->slot - g->fslot;
   else if (why & OWN_TMP) s = (int)(why >> 48 & 0x3fff) - g->fslot;
   v->failed[i].why = why; v->failed[i].n++;
   v->failed[i].tag = s < 0 ? -1 : rawtt(s2v(ci->func.p + 1 + s));

@@ -66,8 +66,9 @@ static const TValue *vmethodof (VC *V, const Table *mt, const TString *key, uint
 }
 
 /* the function 'key' of table 't': in it, or by its metatable, of the class that was
-   seen.  That a layout has no such key is known here */
-static VR vclassfn (VC *V, VR t, const TString *key) {
+   seen.  That a layout has no such key is known here; 'any': of objects with any layout,
+   each is asked for the key */
+static VR vclassfn (VC *V, VR t, const TString *key, int any) {
   const Table *h;
   const TValue *o;
   uint32_t n[3];
@@ -80,7 +81,12 @@ static VR vclassfn (VC *V, VR t, const TString *key) {
       (o = vmethodof(V, h->metatable, key, n)) == NULL)
     return (VR)!fail(V->R, "v:method");
   f = vkint(V, (lua_Integer)(uintptr_t)clLvalue(o));
-  WORLD(VO_LID, 0, t, 0, id);
+  if (any) {
+    r = vkbits(V, TY_STR, ADDR(key)); V->ex[r] = (void *)(uintptr_t)key;
+    if (V->tmp == 0) V->tmp = 1;  /* (as in 'vfound') */
+    vemit(V, VO_ATTAG, TY_NIL, WORLD(VO_FIND, TY_TAB, t, r, 0), 0, 0, TY_NIL, VK_TAGS);
+  }
+  else WORLD(VO_LID, 0, t, 0, id);
   V->floor = V->at;
   r = vkint(V, (lua_Integer)(uintptr_t)h->metatable);
   PURE(VO_IS, TY_INT, WORLD(VO_PTR, TY_INT, t, 0, (int)offsetof(Table, metatable)), r, 0);
@@ -93,14 +99,15 @@ static VR vclassfn (VC *V, VR t, const TString *key) {
   return r;
 }
 
-/* the same for any class, once that check failed twice */
+/* the same for any layout, once that check failed twice, and then for any class */
 static VR vmethod (VC *V, VR t, const TString *key) {
   const TRFb *f = vfact(V, VF->code + V->pc);
   VR r;
   if (VI(t)->ty == TY_STR) return vstrself(V, key);
   if (!ISTAB(t)) return 1;
-  if (!(f && (f->here & OWN_AGAIN))) {
-    r = vclassfn(V, t, key);
+  if (!(f && (f->here & OWN_AGAIN)) || (VI(t)->ty == TY_TAB && f->slot == 0 &&
+      (f->here & (1 | OWN_SET | OWN_STUCK)) == OWN_SET)) {
+    r = vclassfn(V, t, key, f && (f->here & OWN_AGAIN));
     if (V->R->why == NULL || VI(t)->ty != TY_TAB) return r;
   }
   if (VI(t)->ty != TY_TAB) return (VR)!fail(V->R, "v:method");
@@ -595,8 +602,8 @@ static int vpush (VC *V, int f, int open) {
    frames and for values in memory */
 static int vroom (VC *V, int depth, int sn) {
   TR *R = V->R;
-  int more = V->nspill + V->nargs + V->maxob, size = V->top + more + 4;  /* (it pushes
-                                                                          4 values) */
+  int more = V->nspill + V->nargs + VERIFYROOM + V->maxob;
+  int size = V->top + more + 4;  /* (it pushes 4 values) */
   Ref room;
   Item *t;
   if (size < V->room) size = V->room;

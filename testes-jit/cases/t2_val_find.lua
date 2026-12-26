@@ -63,6 +63,38 @@ do
   run("no table", hot, child, node, function(ts) ts[1] = shape(1, 5, 1) end)
 end
 
+-- methods of objects of one class with many layouts; then one with a method of its own,
+-- another class, a new method in the class, none
+do
+  local function objects ()
+    local Class = {add = function (o, x) return o.w + x end} Class.__index = Class
+    local ts = {}
+    for i = 1, 9 do
+      local o = {w = i}
+      for j = 1, i do o["f" .. j * i] = j end
+      ts[i] = setmetatable(o, Class)
+    end
+    return ts, Class
+  end
+  local function calls (name, late, own)
+    local f = load("local ts, n, late = ... local s = 0.0 for i = 1, n do local o = ts[(i - 1) % #ts + 1] " ..
+                   "s = s * 0.5 + o:add(i) if i == late then late = ts.late(o) end end return s")
+    local ts, Class = objects()
+    ts.late = function () return 0 end
+    for _ = 1, 8 do f(ts, 90, 0) end
+    ts.late = function (o) late(ts, Class, o) return 0 end
+    print(name, pcall(f, ts, 90, 31))
+  end
+  calls("methods", none)
+  calls("an own method", function(ts) rawset(ts[7], "add", function(o, x) return -x end) end)
+  calls("an own field", function(ts) ts[7].add = 5 end)
+  calls("one of another class", function(ts)
+    setmetatable(ts[5], {__index = {add = function(o, x) return x * 100 end}}) end)
+  calls("a new method", function(_, C) C.add = function(o, x) return o.w - x end end)
+  calls("no method", function(_, C) C.add = nil end)
+  calls("no class", function(ts) setmetatable(ts[2], nil) end)
+end
+
 -- stores in between: by the node that was found, by another name for the table, a new key
 local function store (body, ...)
   local f = load("local ts, n, k = ... local s = 0.0 for i = 1, n do local o, p = ts[(i - 1) % #ts + 1], ts[i % 2 + 1] " ..

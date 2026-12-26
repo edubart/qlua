@@ -322,6 +322,7 @@ LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);  /* ljit_r_intr.c */
 
 /* tier-2 emitter support (ljit.c, for ljit_r_tr.c) */
 LUAJ_FUNC const JitStencil *luaJ_stencil (int st);
+LUAJ_FUNC uint32_t luaJ_t1saw (const Proto *p, int pc);
 LUAJ_FUNC int luaJ_findstencil (const char *name, uint32_t h);
 LUAJ_FUNC unsigned char *luaJ_codealloc (lua_State *L, size_t size);
 LUAJ_FUNC int luaJ_codeseal (lua_State *L, unsigned char *code, size_t size);
@@ -396,7 +397,9 @@ LUAJ_FUNC int luaJ_append (lua_State *L, const TValue *o, lua_Integer key,
 LUAJ_FUNC TString *luaJ_newlstr (lua_State *L, const char *s, size_t l);
 LUAJ_HELPER int luaJ_h_join (lua_State *L, StkId ra, unsigned int n, StkId to);
 LUAJ_FUNC int luaJ_f_concat (lua_State *L, StkId a, int n);
-LUAJ_FUNC int luaJ_f_strless (TString *a, TString *b);
+LUAJ_FUNC int luaJ_f_strless (lua_State *L, TString *a, TString *b);
+LUAJ_FUNC int luaJ_f_tabeq (lua_State *L, Table *a, Table *b);
+LUAJ_FUNC int luaJ_f_hidden (lua_State *L, Table *mt, Table *b);
 #define JIT_CALLROOM	64	/* stack slots that it needs after its arguments */
 LUAJ_FUNC int luaJ_f_call (lua_State *L, StkId a, int n);
 LUAJ_FUNC int luaJ_f_calls (lua_State *L, StkId a, int n);
