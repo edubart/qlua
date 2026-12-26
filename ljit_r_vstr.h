@@ -42,7 +42,7 @@ static lua_Number ffmod (lua_Number x, lua_Number y) { return l_mathop(fmod)(x, 
    A  it is the first argument, which must be true
    P  by VO_FAST with results of the types 'st' (n: a number; ?: or the first is nil,
       and so are all; the last one: also more of them): by 'f', or by the C function
-      itself, by luaJ_f_call; t: a table without metatable
+      itself, by luaJ_f_call (x: luaJ_f_find); t: a table without metatable
    Y  some bytes, as many as are wanted
    I, R  table.insert and table.remove at the end
    X  the first or the second of two numbers, by a comparison */
@@ -112,7 +112,7 @@ static const VLib vlib[] = {
   {'b', "tostring", "?", 's', 'N', NULL, NULL, 0},
   {'b', "type", ".", 's', 'T', NULL, NULL, 0},
   {'m', "type", ".", 's', 'M', NULL, NULL, 0},
-  {'s', "find", "s.+", 0, 'P', "?iis", FN(luaJ_f_call), 0},
+  {'s', "find", "s.+", 0, 'P', "?iis", FN(luaJ_f_call), 1},
   {'s', "match", "s.+", 0, 'P', "?s", FN(luaJ_f_call), 0},
   {'s', "gsub", "s.+", 0, 'P', "si", FN(luaJ_f_call), 0},
   {'s', "byte", "sii", 0, 'Y', NULL, NULL, 0},

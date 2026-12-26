@@ -685,9 +685,18 @@ int luaJ_f_concat (lua_State *L, StkId a, int n) {
 }
 
 
+/* the last 'n' values on the stack go to 'a', with nils after them up to 8 */
+static void results (lua_State *L, StkId a, int n) {
+  StkId r = L->top.p - n;
+  if (n > 8) n = 8;
+  L->top.p = a + 8;
+  for (; n > 0; n--, a++, r++) setobjs2s(L, a, r);
+  memset(a, LUA_VNIL, 8 * sizeof(StackValue));  /* (a few stores; there is room) */
+}
+
 /* 'precallC' and the rest of a call, whose results are found in 'func' */
 static void docall (lua_State *L, void *func) {
-  StkId a = (StkId)func, r;
+  StkId a = (StkId)func;
   CallInfo *ci = L->ci, *c = ci->next;
   int n;
   c->func.p = a; c->top.p = L->top.p + LUA_MINSTACK;
@@ -699,11 +708,7 @@ static void docall (lua_State *L, void *func) {
   if ((c->callstatus & CIST_TBC) && !luaJ_mutated("t1.lib.pcall.box"))
     luaF_close(L, a, CLOSEKTOP, 0);  /* (a buffer that 'gsub' did not need) */
   L->ci = ci;
-  r = L->top.p - n;
-  if (n > 8) n = 8;
-  L->top.p = a + 8;
-  for (; n > 0; n--, a++, r++) setobjs2s(L, a, r);
-  memset(a, LUA_VNIL, 8 * sizeof(StackValue));  /* (a few stores; there is room) */
+  results(L, a, n);
 }
 
 /*
@@ -741,6 +746,14 @@ int luaJ_f_call (lua_State *L, StkId a, int n) {
         ttisfulluserdata(o) || ttisthread(o)) return REFUSE;
   }
   return luaJ_f_calls(L, a, n);
+}
+
+/* the same for string.find, mostly without a call */
+int luaJ_f_find (lua_State *L, StkId a, int n) {
+  int r = f_find(L, a + 1, n - 1);
+  if (r == REFUSE) return luaJ_f_calls(L, a, n);
+  results(L, a, r);
+  return 1;
 }
 
 /* tonumber of a string, in its place */
