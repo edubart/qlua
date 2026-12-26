@@ -284,6 +284,11 @@ typedef struct JitTpl {
   const TString *late[MAXLATEKEYS];  /* the keys that they got later ('latekey') */
   lu_byte nlate[MAXLATEKEYS];  /* ... and how many of them */
   lu_byte n, at[MAXTPLNODES];  /* ('base') its keys: their nodes in their order */
+  lu_byte cut, prev;    /* 1 + the node of the last one, if the others are where they
+                           are without it, and the one that leads to it */
+  lu_byte cutfree;      /* LASTFREE without it (8 nodes or more) */
+  unsigned short cutlid;  /* the layout without it, and the link of 'prev' */
+  int prevnext;
   Table t;              /* (no object: not known to the collector) */
 } JitTpl;
 
