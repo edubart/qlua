@@ -321,33 +321,36 @@ static int vframe (VC *V, const LClosure *cl, int off) {
   return 1;
 }
 
+/* is the method 'key' of table 'h' one of 'p'? */
+static int vhasmethod (VC *V, const Table *h, const TValue *key, const Proto *p) {
+  TValue o;
+  return vlookup(V, h, key, &o) && ttisLclosure(&o) && val_(&o).gc != NULL &&
+         clLvalue(&o)->p == p;
+}
+
 /* An object for 't', whose method 'key' is one of 'p', instead of the one seen there,
    which may be of another class: from the array where it is, or any that was seen */
 static void voneof (VC *V, VR t, VR key, const Proto *p) {
   const VIns *i = VI(t);
   TValue k, o;
   int j, n = 0;
-#define ISEX(h)	(vlookup(V, h, &k, &o) && ttisLclosure(&o) && val_(&o).gc != NULL &&  \
-		 clLvalue(&o)->p == p)
   if (V->ex[key] == NULL || V->ex[t] == NULL ||
       (i->op == VO_NEW && !luaJ_mutated("t2.val.newex"))) return;  /* (it is made like 'ex') */
   setgcovalue(V->R->L, &k, (GCObject *)V->ex[key]);
-  if (ISEX((const Table *)V->ex[t])) return;
+  if (vhasmethod(V, (const Table *)V->ex[t], &k, p)) return;
   V->ex[t] = NULL;
-  if (i->op == VO_LOAD && VI(i->a)->op == VO_PTR)
-    for (j = 1; j <= 16; j++) {
-      TValue u;
-      setnilvalue(&u);
-      if (vseen(V, VI(i->a)->a, j, &u) == TY_TAB && ISEX(hvalue(&u))) {
-        V->ex[t] = hvalue(&u); return;
-      }
+  for (j = 1; j <= 16 && i->op == VO_LOAD && VI(i->a)->op == VO_PTR; j++) {
+    setnilvalue(&o);
+    if (vseen(V, VI(i->a)->a, j, &o) == TY_TAB && vhasmethod(V, hvalue(&o), &k, p)) {
+      V->ex[t] = hvalue(&o); return;
     }
-  for (j = V->n - 1; j > 1 && n < 32; j--)
-    if (VI(j)->ty == TY_TAB && V->ex[j] && ((GCObject *)V->ex[j])->tt == LUA_VTABLE) {
-      n++;
-      if (ISEX((const Table *)V->ex[j])) { V->ex[t] = V->ex[j]; return; }
-    }
-#undef ISEX
+  }
+  for (j = V->n - 1; j > 1 && n < 32; j--) {
+    const Table *h = (const Table *)V->ex[j];
+    if (VI(j)->ty != TY_TAB || h == NULL || h->tt != LUA_VTABLE) continue;
+    n++;
+    if (vhasmethod(V, h, &k, p)) { V->ex[t] = V->ex[j]; return; }
+  }
 }
 
 /* From which instructions of 'p' does it return without an effect, whatever is not known:
