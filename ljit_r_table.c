@@ -490,6 +490,11 @@ static __attribute__((noinline)) void latekey (lua_State *L, const Table *t,
                        (luaJ_mutated("t1.latekey.each") && tpl->nlate[j] > 0)))
   if (tpl->made < 8 || EACH(j + 1, tpl->made - 1)) return;
   for (k = 0; k <= j; k++) if (!EACH(k, tpl->made)) return;
+  for (k = 0; k < j; k++) {  /* (one that got a key twice may stand for one without) */
+    for (i = 0; i < sizenode(t); i++)
+      if (!isempty(gval(gnode(t, i))) && keystrval(gnode(t, i)) == tpl->late[k]) break;
+    if (i == sizenode(t)) return;
+  }
   for (more = tpl, k = 0; k <= j; k++) {
     const JitTpl *c = luaJ_tplkey(L, more, (TString *)(uintptr_t)tpl->late[k]);
     if (c == NULL) break;
