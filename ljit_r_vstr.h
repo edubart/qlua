@@ -484,11 +484,13 @@ static VR vextreme (VC *V, int k, int max, const VR *arg, int n) {
   return V->R->why ? 1 : ISK(ta) ? a : PURE(VO_NUM, TY_MIX, a, ta, 0);
 }
 
-/* 'r' is the result of the call 'i'.  (After a tail call comes a return of all that is
+/* 'r' is the only result of the call 'i'.  (After a tail call comes a return of all that is
    there) */
 static int vcresult (VC *V, Instruction i, VR r) {
-  int a = VF->off + GETARG_A(i), c = GET_OPCODE(i) == OP_TAILCALL ? 0 : GETARG_C(i);
+  int a = VF->off + GETARG_A(i), c = GET_OPCODE(i) == OP_TAILCALL ? 0 : GETARG_C(i), j;
   if (c != 1) V->st.s[a] = r;
+  if (!luaJ_mutated("t2.val.oneresult"))
+    for (j = 1; j < c - 1; j++) V->st.s[a + j] = vkbits(V, TY_NIL, 0);
   if (c == 0) V->st.open = (VR)(a + 1);
   return V->R->why == NULL;
 }
