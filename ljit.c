@@ -903,6 +903,19 @@ uint32_t luaJ_t1saw (const Proto *p, int pc) {
   return p->jit != NULL ? p->jit->saw[pc] : 0;
 }
 
+/* did tier 1 find the field or method of the instruction at 'pc' at more than one place?
+   (Its second cache is used then: T_CACHE3, of a store T_CACHE1) */
+int luaJ_t1moved (const Proto *p, int pc) {
+  int k = 3;
+  switch (GET_OPCODE(p->code[pc])) {
+    case OP_SETFIELD: k = 1; break;
+    case OP_GETFIELD: case OP_SELF: break;
+    default: return 0;
+  }
+  return p->jit != NULL &&
+         p->jit->saw[(pc - p->sizecode) * JIT_NCACHE_N + k] != JIT_NONODE;
+}
+
 static int compile (lua_State *L, JitState *js, Proto *p) {
   int n = p->sizecode;
   int pc, it, entryit, ok = 0;

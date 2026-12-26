@@ -241,6 +241,12 @@ static int vt1saw (const Proto *p, int pc) {
   return types;
 }
 
+/* those that it saw the current instruction give, but for numbers: one that gave integers
+   and floats most often gives one of them here */
+static int vt1others (const VC *V) {
+  return vt1saw(VF->sc->p, V->pc) & ~(1 << TY_INT | 1 << TY_FLT);
+}
+
 /* the types that slot 's' had in tier 1 at the exit 'sn', if an instruction just before
    gives its value; or else 0 */
 static int vslotsaw (const VC *V, int sn, int s) {
@@ -351,7 +357,7 @@ TRCheck vcheckof (const VC *V, const VIns *i) {
    several of them */
 static uint64_t worthwhile (lua_State *L, const JitT2Ref *r, const TRGuard *g) {
   uint64_t n = luaJ_threshold(L, 1), size = n * g->v->size;
-  size = (size << (r->nver < 7 ? r->nver - 1 : 6)) >> 19;
+  size = (size << (r->nver < 7 ? r->nver - 1 : 6)) >> 17;
   return size > n / 8 ? size : n / 8;
 }
 

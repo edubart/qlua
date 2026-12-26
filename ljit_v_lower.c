@@ -405,7 +405,7 @@ static int vcmpany (VC *V, int pc, VR x) {
     else if (VI(y)->ty == TY_STR && (k = vtypename(V, x, (const TString *)V->ex[y])) >= 0)
       return vtest(V, pc, VI(x)->b, vkint(V, k), VC_EQ);
   }
-  if (vseveral(V)) {
+  if (vfactat(V, siteof(VF->code + pc, AT_OPERAND))) {  /* one had several types */
     VR y = vright(V, i, 1);
     if (VI(x)->ty == TY_WAYS || VI(y)->ty == TY_WAYS) {
       x = vways(V, x); y = vways(V, y);

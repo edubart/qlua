@@ -591,7 +591,7 @@ VR vitem (VC *V, VR t, VR i, VR v) {
   if (failed & (FAILED_TYPE | FAILED_AGAIN)) {  /* 'types': those that were seen */
     int is;
     if (ty) f->types |= ty == TY_MIX ? 1 << TY_INT | 1 << TY_FLT : 1 << ty;
-    is = vonetype(f->types);
+    is = vonetype(f->types |= vt1others(V));
     if ((failed & FAILED_AGAIN) && is < TY_OPT) is = TY_WAYS;
     if (is >= TY_OPT) return vmanyitem(V, t, b, k, is, ty, &o);
     if (is) ty = is;
@@ -733,7 +733,7 @@ static VR vanyfield (VC *V, VR t, VR key, TRFact *f) {
   int seen, ty, has;
   VR r;
   if (!ISTAB(t)) return 1;
-  seen = vfieldtypes(V, t, key, f, &o, &has);
+  seen = vfieldtypes(V, t, key, f, &o, &has) | vt1others(V);
   if (ISK(key) && (ty = vnametypes(V, V->ex[key], seen)) && seen == 0 && !vother(V, t))
     seen = ty;
   if ((seen & ~(1 << TY_NIL | 1 << TY_POS)) == (1 << TY_INT | 1 << TY_FLT) &&
@@ -762,7 +762,8 @@ VR vanynamed (VC *V, VR t, const TString *key) {
 
 /* Is field 'key' of 't' read or stored at the place that was seen?  If there were other
    layouts ('f') the key may still be there ('vnamed', VO_KEY), unless that failed, too
-   (or did for three keys of 't': its 'moved' counts them); 'any': or else ('f->failed') */
+   (or did for three keys of 't': its 'moved' counts them), or tier 1 saw it at several
+   places; 'any': or else ('f->failed') */
 static int vfixed (VC *V, VR t, const TString *key, const TRFact *f, int any) {
   Table *h = (Table *)V->ex[t];
   const TValue *o;
@@ -771,7 +772,8 @@ static int vfixed (VC *V, VR t, const TString *key, const TRFact *f, int any) {
   if (f && (f->failed & (FAILED_PLACE | FAILED_EARLY)) &&
       (VI(t)->moved == 0 || ((f->failed & FAILED_PLACE) && VI(t)->moved < 3)))
     VI(t)->moved++;
-  if ((f && (f->failed & any)) || VI(t)->moved > 2) return 0;
+  if ((f && (f->failed & any)) || VI(t)->moved > 2 ||
+      luaJ_t1moved(VF->sc->p, V->pc)) return 0;
   if (!VI(t)->moved) return 1;
   o = vseenkey(V, h, key);
   return V->R->why == NULL && !isempty(o);
