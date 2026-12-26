@@ -4769,9 +4769,9 @@ static int vt1code (VC *V, int k, int to, int open, int kind, const Proto *q) {
   OpCode op = GET_OPCODE(F->code[pc]);
   int it, n = VISCMP(op) ? pc + 2 : to >= 0 ? pc + 1 : VISLAST(op) ? pc :
       luaJ_t1target(F->sc->p, pc, op == OP_TFORPREP ? JIT_HOLE_TARGET : JIT_HOLE_CONT);
-  int post = PI(R, own)->post, st = op == OP_VARARG ? JIT_ST_VARARG : PI(R, own)->st;  /* (another one has the
-                                                           call after it done) */
+  int post = PI(R, own)->post, st = PI(R, own)->st;
   Item *t;
+  if (st == JIT_ST_VARARG__sel) st = JIT_ST_VARARG__hid;  /* (the call comes, too) */
   if (kind) st = kind == 2 ? JIT_ST_tr_callself : JIT_ST_tr_call;
   R->pc = pc;
   if (open && slotitem(R, JIT_ST_tr_settop, open) < 0) return 0;
