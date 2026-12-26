@@ -278,7 +278,7 @@ do
   for _ = 1, 3 do print("newindex", run(300, 200)) end
 end
 
--- the variable has a table that is not created ('ljit_r_virt.h')
+-- the variable has a table that is not created ('ljit_v_obj.c')
 do
   local out, last = {}, nil
   local function run (k, at)

@@ -20,7 +20,7 @@ The sealed programs (open since, in `bench/exam`) are the ones to judge by: nobo
 
 Not measured again since 2026-12-23: the i9-14900K, and peak memory (then 1.4 times stock's, 1.2 times LuaJIT's). `bench/run.sh` gives the tables per program (`bench/results/`).
 
-- **Size**: 23,499 lines in `ljit*.c` and `ljit*.h`, without the generated `ljit_stencils.h` and what only test builds contain (`ljit_r_trck.h`, `ljit_r_mutate.c`). The limit is twice Lua's core, 45,128.
+- **Size**: 22,946 lines in `ljit*.c` and `ljit*.h`, without the generated `ljit_stencils.h` and what only test builds contain (`ljit_v_test.c`, `ljit_r_mutate.c`). The limit is twice Lua's core, 45,128.
 - **Compiling**: tier 1 compiles a function after 64 calls or loop turns, tier 2 a loop or function after 1024 more and a new version after 256 failures of a check for each 2 KB of code, times its version (three at most).
 
 ## Goal and rules
@@ -36,17 +36,14 @@ Not measured again since 2026-12-23: the i9-14900K, and peak memory (then 1.4 ti
 ## How it works
 
 - **Tier 1** (`ljit.c`, `ljit_r_*.c`, `ljit_s_*.c`): every bytecode becomes a stencil; values stay on the Lua stack. Inline caches for string keys and classes, inline array access, common library functions without a C frame.
-- **Tier 2** (`ljit_v.c`, whose head says what lies in which file, `ljit_s_t2.c`, `ljit_s_tm.c`): compiles regions, that is loops, loop nests and function bodies, with any opcode.
-  - Numbers and table pointers are in registers, chosen for the whole region.
-  - An opcode without a register form runs its tier-1 stencil and comes back.
-  - Small Lua functions are inlined. Of others, as recursive functions, the ways to a return that have no effect are inlined, and where it takes another way the call is made for real from the start (`part` in `inlinefn`), without looking again at what is known: the function, its entry, the room.
-  - Some C functions have code in regions (table `builtins`): the common ones of `math`, also those that call the C library (`exp`, `sin`, ...; so does `^`), and `assert` of a true value. Whether a global still is the function expected is checked once per path.
-  - Metamethods that are Lua functions (`__index`, `__newindex`, arithmetic, `#`) run without a C frame, and small `__index` and `__newindex` functions are inlined; comparisons and `..` go through C. The method found on an object is known at the next call.
-  - Tables of constructors that nothing needs as tables are not created (`ljit_r_virt.h`): their fields are slots of the region, also through inlined functions, methods and operators. Exits create those that are still in use. A constructor whose tables get real for the most part creates them at once.
-  - Code that never ran leaves the region, and does not keep its function from being inlined.
-  - What is known about a table (layout, field types, floats in an array) or a function is checked once per path.
-  - The first turn of an innermost loop without calls is compiled on its own, so that the others start with what it found out. Fields, globals and items that the loop does not change are loaded in that turn only, also in inlined functions; the others have them in a register or in a stack slot of the region.
-  - A check that keeps failing compiles another version of the region with the type seen, and goes on there. Only the place that failed gets less typed. Nothing is recompiled or thrown away.
+- **Tier 2** (`ljit_v.h`, whose head says what lies in which file, `ljit_v*.c`, `ljit_s_t2.c`, `ljit_s_tm.c`): compiles regions, that is loops, loop nests and function bodies, with any opcode.
+  - The compiler has one table of numbered values, checks and stores (operations: `ljit_v_ops.h`). It goes once over the bytecode and makes each value by one function, which folds it, finds an equal one that was made before, or puts it before the outermost loop that changes nothing of it. Then it goes back over the table to see what is needed, gives registers, and writes the code.
+  - What is known about a table (layout, types of fields and items) or a function is a check in the same table, so it is made once, and before loops where that is possible. No code in a region changes the type of a field or the size of an array without a check that stays true.
+  - Every exit stores what changed since the region began and goes on in tier 1; many checks share one exit.
+  - Lua functions are inlined, also through methods and metamethods. Some library functions have code of their own (table `vlib`); others are called without a C frame.
+  - Tables that nothing needs as tables are not made (`ljit_v_obj.c`): their fields are values like others. An exit makes those that are still in use.
+  - An instruction that has no operation runs its tier-1 stencil, and nothing is known after it.
+  - A check that keeps failing gives another version of the region, for the type seen. Only the place that failed gets less typed; this run goes on in tier 1.
 - **Generator** (`ljitgen.lua`): turns GCC's object files into tables at build time and lays each stencil out again, hot path first.
 - **Allocator**: the `lua` executable has its own (`lrpalloc.c`), single-threaded, written for Lua after rpmalloc. `liblua.a` keeps the C library's. `make RPMALLOC=0` builds without it.
 - `make JIT=0` builds the plain interpreter.
@@ -80,10 +77,12 @@ Not measured again since 2026-12-23: the i9-14900K, and peak memory (then 1.4 ti
 
 Rules for changes in tier 2:
 
-- Every way into region code passes `tr_room`, which looks whether the inlined functions still exist (`emitentry`). A function that inlines only itself needs no such look, since it runs.
-- A builtin compiled inside a region must not write a table or run a collection, a store of a number must only replace a number, and a stencil that resizes an array without leaving the region must call `nofacts`. The self-check does not notice a violation.
-- A virtual table is in the state of its slots only. An instruction that is new to regions gets virtual tables made for it (`realargs`), if `reads` knows its operands. A slot that a closure may have (`captured`) or a debugger can name (`locals`) is never dead.
-- Whatever chooses the next pc of an instruction must decide the same in the passes MARK and EMIT. Facts may be lost between them.
+- An operation is one row in `ljit_v_ops.h`. Memory is in kinds of places (`VK_*` in `ljit_v.h`), each with a number that a store of that kind changes; a load is only used again while its number is the same. A kind that a new operation changes without saying so is taken for unchanged, and only wrong results show it.
+- A decision that depends on a type or a value needs a check of it (`VDECIDED` marks a value whose type was a guess). The slots of the frame seen when compiling are a guess, not a fact.
+- A template that makes an object or calls a metamethod needs all tables and strings in slots, since the collector does not see registers.
+- A template must not do anything before the last check that sends it to tier 1, which runs the instruction again.
+- `stencilrefs.lua` (part of `gate.sh`) fails for a template that nothing can ask for.
+- With the run-time checks (`ljit_v_test.c`, build `check`) a region compares what it believes with the memory. They cost time and can hide a fault, so the release build runs the same tests.
 - Compare a removal on the small loops too (`bench/loops.sh`): the large programs do not show what ordinary loops lose.
 
 ## Difference from stock Lua
@@ -97,12 +96,12 @@ Known differences in behaviour. All are harmless for ordinary programs; every ne
 - `collectgarbage("count")` is 16 bytes higher per function prototype, in every mode, and does not count the JIT's own memory (20,000 hot functions made by `load`: 126 MB resident, 45 MB in stock).
 - `string.format` with `%s` makes its result before the collection step that is due, not after it.
 - `string.format` and `table.concat` do not create the string of each number they put into the result, nor `string.format` the buffer object (a userdata) that stock creates for a `%f` behind other text. So `collectgarbage("count")` grows less.
-- A table that nothing needs as a table is not created (`ljit_r_virt.h`): it does not count in `collectgarbage("count")`, starts no collection, and no finalizer runs there.
+- A table that nothing needs as a table is not created (`ljit_v_obj.c`): it does not count in `collectgarbage("count")`, starts no collection, and no finalizer runs there.
 - So collections come at slightly other moments. What depends on them can differ: when a finalizer runs, dead stack slots seen by `debug.getlocal`, and which message a second stack overflow inside an error handler gives.
 - `debug.getlocal` may show other values in dead `(temporary)` slots, those that no variable or pending expression owns: a region does not run an `__index` function again when it knows the method, so the slots where stock would have left that function, the object, the key and the method keep what they had; and `math.floor(x / y)` of integers never computes the quotient, so the slot of the argument shows the result. Live variables and temporaries always match.
 - The same after a test `type(x) == "name"`: a region does not call `type`, so the name is not left in the dead slot. And a table that is not created is not left in dead slots either, and `setmetatable` called for no result may leave the table where stock leaves the function.
 - The same in a loop over `ipairs` and after it: a region does not call the iterator, so the dead `(temporary)` slots above the loop's variables do not get the copy of the iterator, the table and the index that stock leaves there. The variables and the `(for state)` slots always match.
-- More generally, a region does not store a value that nothing reads again (`vdrop` in `ljit_r_virt.h`), so `debug.getlocal` may show an older value in any dead `(temporary)` slot. A collection that runs inside a metamethod or a hook, or a step of the collector in the region, marks the whole frame: an object that only such a slot refers to can die earlier or later than in stock. (A freed object is never there: each collection marks or clears every slot before it frees anything. And at a call in Lua code, `collectgarbage()` too, what lies below the call is stored.) In functions without debug information, where every slot is a `(temporary)`, regions store as before.
+- More generally, a region does not store a value that nothing reads again (`vneeds` in `ljit_v_regs.c`), so `debug.getlocal` may show an older value in any dead `(temporary)` slot. A collection that runs inside a metamethod or a hook, or a step of the collector in the region, marks the whole frame: an object that only such a slot refers to can die earlier or later than in stock. (A freed object is never there: each collection marks or clears every slot before it frees anything. And at a call in Lua code, `collectgarbage()` too, what lies below the call is stored.) In functions without debug information, where every slot is a `(temporary)`, regions store as before.
 - A constructor with constant keys starts from a prepared table that has all its keys, without values. When a hook starts in the middle of it, the interpreter goes on with that table, so a field whose value is nil keeps a free node, and after later insertions `pairs` may give another order than in stock.
 - After "not enough memory" at a table constructor, a traceback names the right line; stock names an earlier one.
 
