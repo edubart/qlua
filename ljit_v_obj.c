@@ -157,7 +157,8 @@ static Table *vexample (VC *V, const JitTpl *d) {
 /* 'm' is the metatable of the table 't' that was made here; 'now': just now */
 void vsetmeta (VC *V, VR t, VR m, int now) {
   int at = (int)offsetof(Table, metatable);
-  VI(t)->c = m; ((Table *)V->example[t])->metatable = (Table *)V->example[m];
+  ((Table *)V->example[t])->metatable = (Table *)V->example[m];
+  if (VI(t)->op == VO_NEW) VI(t)->c = m;
   if (now) append(V, VO_STORE, TY_TAB, t, 0, m, at, V->st.block);
   else {
     int fresh = (VI(t)->mem == V->st.v[VK_TAGS]);
@@ -165,7 +166,7 @@ void vsetmeta (VC *V, VR t, VR m, int now) {
     if (!luaJ_mutated("t2.val.lenmt")) vclobber(V, VK_TAGS);  /* (lengths: '__len') */
     if (fresh) VI(t)->mem = V->st.v[VK_TAGS];
   }
-  VI(t)->d = V->st.v[VK_WORLD];
+  if (VI(t)->op == VO_NEW) VI(t)->d = V->st.v[VK_WORLD];
 }
 
 /* the template for a table with the 'n' keys 'on' of object 'o': as the stock functions
@@ -394,6 +395,7 @@ static VR vobread (VC *V, Instruction i, VR r) {
 /* the items of a list go into the object 'o' */
 static int voblist (VC *V, Instruction i, VR o) {
   int n = (int)GETARG_vB(i), j;
+  if (VISCOPY(o)) return 1;  /* (its items are in it) */
   if (n == 0 || TESTARG_k(i) || !VISOBJ(o)) return fail(V->R, "v:list");
   for (j = 1; j <= n; j++) {
     VR v = RD(GETARG_A(i) + j);
