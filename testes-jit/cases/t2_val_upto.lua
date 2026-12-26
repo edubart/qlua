@@ -56,7 +56,7 @@ for _, n in ipairs { 3, 8, 9, 12, 70 } do
 end
 try("integer in the middle", 70, 30, 7)
 
-do  -- t2.val.last1: an array of 15 floats at the place of one of 16, whose last tag
+do  -- t2.val.last1, last: an array of 15 floats at the place of one of 16, whose last tag
     -- is still there
   local _, from = load(code)()
   local function new15()
@@ -69,6 +69,9 @@ do  -- t2.val.last1: an array of 15 floats at the place of one of 16, whose last
   end
   for _ = 1, 100 do from(new15(), 2, 15) end
   for _ = 1, 5 do print("end", pcall(from, new15(), 2, 16)) end
+  _, from = load((code:gsub("a, n do", "a, n, 2 do")))()
+  for _ = 1, 100 do from(new15(), 2, 15) end
+  for _ = 1, 5 do print("end", pcall(from, new15(), 2, 16)) end
 end
 
 do  -- t2.val.first1: the bytes of the first item look like tags of floats
@@ -77,4 +80,31 @@ do  -- t2.val.first1: the bytes of the first item look like tags of floats
   t[1] = string.unpack("d", ("\x13"):rep(8))
   for _ = 1, 100 do from(t, 1, 12) end
   print("start", pcall(from, t, -11, -4))
+end
+
+for _, step in ipairs { 2, -2 } do  -- t2.val.tail, tags: the same for other steps
+  local function try(name, t, a, b)
+    local by = load(([[
+      local t, a, b = ...
+      local s = 0.0
+      for r = 1, 2 do
+        for i = a, b, %d do s = s + t[i] * r end
+      end
+      return s
+    ]]):format(step))
+    if step < 0 then a, b = b, a end
+    for _ = 1, 60 do by(row(math.max(a, b)), a, b) end
+    print(name, step, pcall(by, t, a, b))
+  end
+  for _, n in ipairs { 6, 8, 10, 70 } do
+    try("floats " .. n, row(n), 2, n)
+    for _, at in ipairs { 2, n // 4 * 2, n } do
+      local t = row(n)
+      t[at] = 7
+      try("integer " .. at, t, 2, n)
+      t[at] = "x"
+      try("no number " .. at, t, 2, n)
+    end
+    try("too short " .. n, row(n - 1), 2, n)
+  end
 end
