@@ -658,14 +658,6 @@ static TValue *kslot (JitProto *jp, const Proto *p, int idx) {
   return (TValue *)jp->data + idx;
 }
 
-static int64_t kint32 (const Proto *p, int idx) {
-  if (idx < p->sizek && ttisinteger(&p->k[idx])) {
-    lua_Integer v = ivalue(&p->k[idx]);
-    if (v >= INT32_MIN && v <= INT32_MAX) return (int64_t)v;
-  }
-  return 0;
-}
-
 static int64_t khash (const Proto *p, int idx) {
   if (idx < p->sizek && ttisshrstring(&p->k[idx]))
     return (int32_t)tsvalue(&p->k[idx])->hash;
@@ -701,7 +693,6 @@ static inline uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
     case JIT_HOLE_SB: return (uint64_t)(int64_t)sC2int(getarg(i, POS_B, SIZE_B));
     case JIT_HOLE_SC: return (uint64_t)(int64_t)sC2int(getarg(i, POS_C, SIZE_C));
     case JIT_HOLE_SBX: return (uint64_t)(int64_t)(bx - OFFSET_sBx);
-    case JIT_HOLE_KB_I: return (uint64_t)kint32(p, b);
     case JIT_HOLE_KB_HASH: return (uint64_t)khash(p, b);
     case JIT_HOLE_KC_HASH: return (uint64_t)khash(p, c);
     case JIT_HOLE_PC0: return (uint64_t)(uintptr_t)(p->code + pc);

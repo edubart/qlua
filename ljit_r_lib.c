@@ -473,59 +473,6 @@ static int f_move (lua_State *L, StkId a, int n) {
 }
 
 
-/* math.min, math.max (...): all integers or all floats */
-static int minmax (lua_State *L, StkId a, int n, int max) {
-  StkId m = a;
-  int i, isint;
-  if (!ok("minmax.n", n >= 1)) return REFUSE;
-  isint = ttisinteger(s2v(a));
-  if (!isint && !ok("minmax.first", ttisfloat(s2v(a)))) return REFUSE;
-  for (i = 1; i < n; i++) {
-    const TValue *x = s2v(max ? m : a + i);  /* is x < y? */
-    const TValue *y = s2v(max ? a + i : m);
-    if (!ok("minmax.same", ttypetag(s2v(a + i)) == ttypetag(s2v(a))))
-      return REFUSE;
-    if (isint ? (val_(x).i < val_(y).i) : luai_numlt(val_(x).n, val_(y).n))
-      m = a + i;
-  }
-  setobjs2s(L, L->top.p, m);
-  L->top.p++;
-  return 1;
-}
-
-FAST(f_min, minmax, 0)
-FAST(f_max, minmax, 1)
-
-
-/* setmetatable (t, mt), 't' without a metatable, 'mt' a table */
-static int f_setmetatable (lua_State *L, StkId a, int n) {
-  Table *mt, *t = rawtable(a, n);
-  if (t == NULL || !ok("setmt.n", n == 2) ||
-      !ok("setmt.type", ttistable(s2v(a + 1))))
-    return REFUSE;
-  mt = hvalue(s2v(a + 1));
-  t->metatable = mt;
-  if (!luaJ_mutated("t1.lib.setmt.barrier"))
-    luaC_objbarrier(L, obj2gco(t), mt);
-  if (!luaJ_mutated("t1.lib.setmt.fin"))
-    luaC_checkfinalizer(L, obj2gco(t), mt);
-  L->top.p--;  /* the result is the first argument */
-  return 1;
-}
-
-
-/* rawset (t, k, v) of a key that is there, or whose place is free ('luaH_pset',
-   which sees to the cache of absent metamethods) */
-static int f_rawset (lua_State *L, StkId a, int n) {
-  if (!ok("rawset.n", n == 3) || !ok("rawset.table", ttistable(s2v(a))) ||
-      luaH_pset(hvalue(s2v(a)), s2v(a + 1), s2v(a + 2)) != HOK) return REFUSE;
-  if (!luaJ_mutated("t1.lib.rawset.barrier"))
-    luaC_barrierback(L, gcvalue(s2v(a)), s2v(a + 2));
-  L->top.p -= 2;  /* the result is the first argument */
-  return 1;
-}
-
-
 /* would 'luaC_checkGC' collect? */
 static int gcdue (lua_State *L) {
 #if defined(HARDMEMTESTS)
@@ -604,17 +551,6 @@ static int f_unpack (lua_State *L, StkId a, int n) {
     farr2val(t, k, tagisempty(tag) ? LUA_VNIL : tag, s2v(L->top.p));
   }
   return cast_int(m);
-}
-
-
-/* ipairs (x) */
-static int f_ipairs (lua_State *L, StkId a, int n) {
-  if (!ok("ipairs.n", n >= 1)) return REFUSE;
-  setfvalue(s2v(L->top.p), luaJ_ipairsaux);
-  setobjs2s(L, L->top.p + 1, a);
-  setivalue(s2v(L->top.p + 2), 0);
-  L->top.p += 3;
-  return 3;
 }
 
 
@@ -1070,15 +1006,12 @@ static int f_tostring (lua_State *L, StkId a, int n) {
 
 static const struct { char lib; const char *name; JitLibFn f; } fasts[] = {
   {'t', "remove", f_remove}, {'t', "insert", f_insert}, {'t', "move", f_move},
-  {'m', "min", f_min}, {'m', "max", f_max},
-  {'s', "char", f_char}, {'s', "rep", f_rep}, {'s', "reverse", f_reverse},
-  {'s', "lower", f_lower}, {'s', "upper", f_upper}, {'s', "format", f_format},
-  {'b', "setmetatable", f_setmetatable}, {'b', "ipairs", f_ipairs},
-  {'b', "rawset", f_rawset}, {'b', "tostring", f_tostring},
-  {'b', "type", f_type}, {'b', "getmetatable", f_getmetatable},
-  {'b', "rawget", f_rawget}, {'b', "next", f_next},
-  {'t', "unpack", f_unpack}, {'s', "len", f_len},
-  {'s', "byte", f_byte},
+  {'t', "unpack", f_unpack},
+  {'s', "len", f_len}, {'s', "byte", f_byte}, {'s', "char", f_char},
+  {'s', "rep", f_rep}, {'s', "reverse", f_reverse}, {'s', "lower", f_lower},
+  {'s', "upper", f_upper}, {'s', "format", f_format},
+  {'b', "type", f_type}, {'b', "tostring", f_tostring}, {'b', "next", f_next},
+  {'b', "getmetatable", f_getmetatable}, {'b', "rawget", f_rawget},
 };
 #define NFASTS	(sizeof(fasts) / sizeof(fasts[0]))
 
