@@ -1,0 +1,106 @@
+-- fields of tables whose nodes differ, found once and loaded from there ('vfound')
+local function shape (k, v, i)  -- the fields in several orders and sizes
+  local o = {}
+  if i % 3 == 0 then o.key = k; o.left = v; o.w = i
+  elseif i % 3 == 1 then o.w = i; o.right = i; o.key = k; o.left = v
+  else o.left = v; o.x1 = 1; o.x2 = 2; o.x3 = 3; o.key = k; o.w = i end
+  return o
+end
+
+local function run (name, f, ...)
+  print(name, pcall(f, ...))
+end
+
+-- each check has a function of its own
+local function hot (body, make, late)
+  local f = load("local ts, n = ... local s, last = 0.0 for i = 1, n do local o = ts[(i - 1) % #ts + 1] " ..
+                 body .. " end return s, last")
+  local ts = {}
+  for i = 1, 7 do ts[i] = make(i) end
+  for _ = 1, 4 do f(ts, 60) end
+  local s, last = f(ts, 60)
+  late(ts)
+  local s2, last2 = f(ts, 61)
+  return s, type(last), s2, type(last2) == "table" and "table" or last2
+end
+local function none () end
+local sum = "s = s * 0.5 + o.key + o.key "
+local child = "local l = o.left if l then s = s * 0.5 + l.key else s = s + 1 end last = l "
+local function int (i) return shape(i, nil, i) end
+local function tree (i) return shape(i, i % 2 == 0 and {key = i} or nil, i) end
+
+run("integers", hot, sum, int, none)
+run("floats", hot, sum, function(i) return shape(i + 0.5, nil, i) end, none)
+run("strings", hot, "last = o.key s = s + #o.key ", function(i) return shape("k" .. i, nil, i) end, none)
+run("long strings", hot, "last = #o.key s = s + #o.key ",
+    function(i) return shape(("k"):rep(i % 2 == 0 and 50 or 5), nil, i) end, none)
+run("functions", hot, "s = s * 0.5 + o.key(i) ",
+    function(i) return shape(function(x) return x + i end, nil, i) end, none)
+run("children", hot, child, tree, none)
+run("no child", hot, child, int, none)
+-- another type, none, or one from a metatable comes later
+run("a float", hot, sum, int, function(ts) ts[3] = shape(2.5, nil, 4) end)
+run("a string", hot, sum, int, function(ts) ts[3] = shape("7", nil, 4) end)
+run("absent", hot, "last = o.key s = s + (last or 1) ", int, function(ts) ts[2] = {w = 1} end)
+run("inherited", hot, "last = o.key s = s + (last or 1) ", int,
+    function(ts) ts[2] = setmetatable({w = 1}, {__index = {key = 9}}) end)
+run("child of a class", hot, child, tree,
+    function(ts) ts[1] = setmetatable(shape(1, nil, 1), {__index = {left = {key = 99}}}) end)
+run("child of a function", hot, child, tree,
+    function(ts) ts[1] = setmetatable(shape(1, nil, 1), {__index = function(_, k) return {key = #k} end}) end)
+run("child no table", hot, child, tree, function(ts) ts[2] = shape(1, "text", 2) end)
+
+-- stores in between: by the node that was found, by another name for the table, a new key
+local function store (body, ...)
+  local f = load("local ts, n, k = ... local s = 0.0 for i = 1, n do local o, p = ts[(i - 1) % #ts + 1], ts[i % 2 + 1] " ..
+                 body .. " end return s")
+  local ts = {}
+  for i = 1, 7 do ts[i] = tree(i) end
+  local r
+  for _ = 1, 5 do r = f(ts, 60, ...) end
+  return r
+end
+run("the same", store, "s = s * 0.5 + o.key o.key = i s = s + o.key ")
+run("alias", store, "s = s * 0.5 + o.key p.key = i s = s + o.key ")
+run("known node", store, "local q = {key = i, w = i} for j = 1, 2 do s = s * 0.5 + o.key q.key = j ts[1].key = q.key s = s + o.key + q.key end ")
+run("by a variable", store, "s = s * 0.5 + o.key p[k] = i s = s + o.key ", "key")
+run("taken away", store, "s = s * 0.5 + (o.left and 1 or 2) p.left = nil s = s + (o.left and 1 or 2) p.left = o ")
+run("grows", store, "s = s * 0.5 + o.key p['n' .. i] = i s = s + o.key p['n' .. i] = nil ")
+
+-- the value is read before the loop, its type is checked in there: other tags change
+do
+  local function f (o, a, n)
+    local s = 0
+    for i = 1, n do
+      s = s + o.left.key
+      if i % 2 == 0 then a.t = 5 else a.t = a end
+    end
+    return s
+  end
+  local a = {t = 5}
+  for i = 1, 40 do f(tree(i % 7 * 2), a, 20) end
+  run("in a loop", f, tree(4), a, 20)
+  run("in a loop, a number", f, shape(1, 77, 5), a, 20)
+end
+
+-- a tree whose nodes get their children in either order
+local function insert (t, k)
+  if not t then return {key = k, height = 1} end
+  if k < t.key then t.left = insert(t.left, k) else t.right = insert(t.right, k) end
+  local l, r = t.left and t.left.height or 0, t.right and t.right.height or 0
+  t.height = (l > r and l or r) + 1
+  return t
+end
+local function depth (root, k)
+  local n, d = root, 0
+  while n do
+    if k == n.key then return d * 100 + n.height end
+    d = d + 1
+    n = k < n.key and n.left or n.right
+  end
+end
+local root
+for i = 1, 200 do root = insert(root, i * 37 % 211) end
+local s = 0
+for _ = 1, 3 do for i = 1, 200 do s = s + (depth(root, i) or 0) end end
+print("tree", root.height, s)

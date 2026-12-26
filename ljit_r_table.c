@@ -358,18 +358,6 @@ static void tplsizes (JitTpl *tpl, unsigned nh) {
   tpl->total = (unsigned)sizeof(Table) + tpl->abytes + tpl->nbytes;
 }
 
-/* 't' gets the key 1: if it is the last copy of a template with late keys, their
-   place makes lists, too, which these keys only slow down */
-static void unlate (lua_State *L, const TValue *t) {
-  const JitHint *h = (const JitHint *)(const void *)G(L)->jit;
-  const JitCopy *c = &h->copy[h->ncopy];
-  if (ttistable(t) && c->t == hvalue(t) && c->tpl->base != c->tpl &&
-      !luaJ_mutated("t1.unlate")) {
-    c->tpl->base->more = NULL;
-    c->tpl->base->made = MAXLATE;  /* (for good) */
-  }
-}
-
 /* has 't' the keys of template 'tpl', at the same places, and no others? */
 static int likecopy (const Table *t, const JitTpl *tpl) {
   unsigned k;
@@ -454,53 +442,6 @@ JitTpl *luaJ_tplkey (lua_State *L, const JitTpl *tpl, TString *key) {
   *L->ci->top.p = old;
   L->top.p = top; g->gcstopem = stop;
   return u.c;
-}
-
-/*
-** 't' gets the new key 'key'.  If it is one of the last copies of a template, and each
-** one before got the same keys in the same order, the next copies have these, too, as
-** 'more', without values and at the places that the stock functions give them: they need
-** not grow then, and have their fields at the same places.  (Were it only most of them,
-** the others would list their fields in another order than stock Lua.)
-** (The strings in 'late' may be freed: only those that 't' has are used.)
-*/
-static __attribute__((noinline)) void latekey (lua_State *L, const Table *t,
-                                               TString *key) {
-  const JitHint *h = (const JitHint *)(const void *)G(L)->jit;
-  const JitTpl *more;
-  JitTpl *tpl;
-  unsigned i, k, j = 0;
-  for (i = 0; i < NCOPIES && h->copy[i].t != t; i++) ;
-  if (i == NCOPIES || (tpl = h->copy[i].tpl)->made == MAXLATE || tpl->base != tpl ||
-      tpl->more != NULL || (t->asize | tpl->t.asize) > 0) return;
-  for (k = 0; k < sizenode(t); k++) {
-    const Node *n = gnode(t, k);
-    if (isempty(gval(n))) continue;
-    if (!keyisshrstr(n) || keystrval(n) == key) return;
-    j++;
-  }
-  for (k = 0; k < tpl->n; k++)  /* all those of the constructor? */
-    if (isempty(luaH_Hgetshortstr(cast(Table *, t), keystrval(gnode(&tpl->t, tpl->at[k])))) &&
-        !luaJ_mutated("t1.latekey.all")) return;
-  if ((j -= tpl->n) >= MAXLATEKEYS) return;
-  if (tpl->late[j] == NULL) tpl->late[j] = key;
-  else if (tpl->late[j] != key && !luaJ_mutated("t1.latekey.order")) return;
-  tpl->nlate[j]++;
-#define EACH(j,made)  ((j) < MAXLATEKEYS && (tpl->nlate[j] >= (made) ||  \
-                       (luaJ_mutated("t1.latekey.each") && tpl->nlate[j] > 0)))
-  if (tpl->made < 8 || EACH(j + 1, tpl->made - 1)) return;
-  for (k = 0; k <= j; k++) if (!EACH(k, tpl->made)) return;
-  for (k = 0; k < j; k++) {  /* (one that got a key twice may stand for one without) */
-    for (i = 0; i < sizenode(t); i++)
-      if (!isempty(gval(gnode(t, i))) && keystrval(gnode(t, i)) == tpl->late[k]) break;
-    if (i == sizenode(t)) return;
-  }
-  for (more = tpl, k = 0; k <= j; k++) {
-    const JitTpl *c = luaJ_tplkey(L, more, (TString *)(uintptr_t)tpl->late[k]);
-    if (c == NULL) break;
-    more = c;
-  }
-  if (more != tpl) tpl->more = (JitTpl *)(uintptr_t)more;
 }
 
 
@@ -736,7 +677,6 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       if (ttisinteger(rb)) {
         if (luaJ_append(L, s2v(ra), ivalue(rb), rc, 0))
           { prot = !luaJ_mutated("t1.append.poll"); break; }
-        if (ivalue(rb) == 1) unlate(L, s2v(ra));
         luaV_fastseti(s2v(ra), ivalue(rb), rc, hres);
       }
       else {
@@ -757,7 +697,6 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       TValue *rc = RKC;
       if (luaJ_append(L, s2v(ra), b, rc, 0))
         { prot = !luaJ_mutated("t1.append.poll"); break; }
-      if (b == 1) unlate(L, s2v(ra));
       luaV_fastseti(s2v(ra), b, rc, hres);
       if (hres == HOK)
         luaV_finishfastset(L, s2v(ra), rc);
@@ -771,10 +710,7 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
     case OP_SETFIELD: {
       TValue *rb = k + GETARG_B(i);
       TValue *rc = RKC;
-      if (ttistable(s2v(ra)) && !ttisnil(rc)) {
-        revive(L, hvalue(s2v(ra)), rb);
-        latekey(L, hvalue(s2v(ra)), tsvalue(rb));
-      }
+      if (ttistable(s2v(ra)) && !ttisnil(rc)) revive(L, hvalue(s2v(ra)), rb);
       if (newsmall(s2v(ra), rb, rc)) { prot = 1; break; }
       luaV_fastset(s2v(ra), tsvalue(rb), rc, hres, luaH_psetshortstr);
       SETEND(s2v(ra), rb)
@@ -891,12 +827,6 @@ Table *luaJ_h_newtpl (lua_State *L, JitTpl *tpl) {
   t->marked = luaC_white(g);  /* 'luaC_newobj' */
   t->next = g->allgc;
   g->allgc = obj2gco(t);
-  if (tpl->made < MAXLATE || tpl->base != tpl) {  /* ('unlate': at any time) */
-    JitHint *h = (JitHint *)(void *)g->jit;
-    h->ncopy = (h->ncopy + 1) % NCOPIES;
-    h->copy[h->ncopy].t = t; h->copy[h->ncopy].tpl = tpl;
-    tpl->made += (tpl->made < MAXLATE);
-  }
   return t;
  nomem:
   if (a != NULL) tplalloc(g, a, tpl->abytes, 0);
@@ -931,10 +861,9 @@ uintptr_t luaJ_h_nilfield (lua_State *L, CallInfo *ci, StkId base, const JitTpl 
     if (key == tsvalue(&clLvalue(s2v(ci->func.p))->p->k[GETARG_B(i)])) all = 0;
     ks[n++] = key;
   }
-  if ((n != all || t->metatable != NULL) && !luaJ_mutated("t1.nilfield.changed"))
+  if ((n != all || t->metatable != NULL || sizenode(t) != sizenode(b)) &&
+      !luaJ_mutated("t1.nilfield.changed"))
     __attribute__((musttail)) return luaJ_h_tabslow(L, ci, base, cont);
-  if (sizenode(t) != sizenode(b))  /* (a copy of 'more') */
-    luaH_resize(L, t, t->asize, sizenode(b));
   clearnodes(t, t->lsizenode >= 3);
   top = t->node + sizenode(t);
   for (j = 0; j < n; j++)

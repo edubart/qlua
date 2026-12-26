@@ -251,7 +251,7 @@ void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl) {
     }
     sethvalue2s(L, ra, t);
     if (d->mt != 0) t->metatable = hvalue(s2v(base + d->mt));
-    invalidateTMcache(t);  /* (one may be '__index': 'latekey') */
+    invalidateTMcache(t);  /* (one may be '__index': 'morekeys') */
     return;
   }
   L->top.p = base + d->top;  /* (an emergency collection) */

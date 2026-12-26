@@ -1,5 +1,5 @@
 -- one place that makes records first and lists later: the later ones have no room
--- for the names of the records ('unlate', ljit_r_table.c; point t1.unlate)
+-- for the names of the records
 local function new () return {} end
 local records, lists = {}, {}
 for i = 1, 100 do
