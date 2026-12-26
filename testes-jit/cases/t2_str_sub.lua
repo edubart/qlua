@@ -1,4 +1,4 @@
--- string.sub(s, i [, j]) in regions ('lowsub', tm_sub): any two integers as
+-- string.sub(s, i [, j]) in regions (tm_sub): any two integers as
 -- positions, strings that exist and new ones, short and long, and what leaves
 -- the region.  Mutation points t1.lib.str.*
 local sub = string.sub

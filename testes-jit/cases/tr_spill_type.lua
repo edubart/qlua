@@ -1,6 +1,6 @@
 -- regions: a result whose type at the last pass is not the one the
 -- register was chosen for.  An upvalue that got no register loses its known
--- type ('spill' of ljit_v.c), so the type of an operand is guessed again
+-- type, so the type of an operand is guessed again
 -- per instruction, and an instruction planned as integer computes a float
 -- (or the reverse): it must not go to the register of the same number in
 -- the other bank, which holds another live value ('setreg').  The upvalues

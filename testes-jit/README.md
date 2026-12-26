@@ -50,7 +50,7 @@ Steps (quick / `--full`):
 | rpalloc | `rpalloctest.c`: stress test of `lrpalloc.c`, the allocator of the `lua` executable, on its own (seeds 1 and 2; `--full` adds rpalloc-san: seed 3 under ASan+UBSan) |
 | asynchook | `asynchook.c`, a host linked against the release build, runs `asynchook.lua` in modes off, def, thr0 and exit; the outputs must agree. It sets hooks as a signal handler does: from inside an allocation of compiled code and from SIGALRM, so that they arrive between two polls. It also yields from hooks. No synchronous hook reaches these checks. The same host opens many states, more than have room for compiled code, and runs `hookstate.lua`: signals at random moments of compiled loops, where every hook must see a state between two instructions. |
 | dumpcheck | runs the release build on every program of `bench/programs` and `suite/programs` with `LUA_JIT_DUMP`, then `dumpcheck.lua` on the dump |
-| suite, cases | `run.sh`: the Lua tests (below) under stock Lua against the release binary: `suite/` in modes off, tier1, thr0 and dflt (`--full`: def and exit too), `cases/` in all six, and in mode virt with the `check` build |
+| suite, cases | `run.sh`: the Lua tests (below) under stock Lua against the release binary: `suite/` in modes off, tier1, thr0 and dflt (`--full`: def and exit too), `cases/` in all six |
 | vcheck | the cases in the `check` build, with its checks (`ljit_v_test.c`, below) |
 | run-ltests | `run.sh --self`: the same files under the ltests build (lua_assert on, the test library T: external strings, and a `luai_userstateyield` that checks where it is called), whose limits are not stock's: def, thr0 and exit against its own LUA_JIT=0 (`--full` adds run-asan: the same under the asan build) |
 | decide | `decide.sh`: JIT decisions pinned by cases. Each `-- decide: TEXT` line of a case must be a substring of its tier-2 statistics line under `LUA_JIT_THRESHOLD=0 LUA_JIT_STATS=1` (e.g. `t2_luaout`: its loops get regions with their calls inlined). mutate.sh runs it for the decision mutants listed in its `DECIDE` (mutants that change what is compiled and not what it does, such as `t2.ver.cap`: how much code the versions of a region may have) |
@@ -122,7 +122,7 @@ line prints its rerun command.
 
   The mm generator (`fuzzgen_mm.lua`) writes loops over objects with metamethods that are Lua functions, mostly `__index` functions that give methods, and brings other objects, methods, upvalues, yields, errors, hooks and the limit of C calls late.
 
-  The virt generator (`fuzzgen_virt.lua`) writes loops over a small class of its own, whose constructors, methods and operators are random: objects that are not needed, or needed late (another path, an exit, a yield, an error, a closure, a collection), with fields that are missing, nil, constants, functions or other objects, two classes and userdata. With `LUA_JIT_VIRTUAL=1` in the environment a test build (`-DLUAJ_T2CHECK` or the mutate build) also keeps tables virtual where that does not pay, which reaches much more of the code that creates them late.
+  The virt generator (`fuzzgen_virt.lua`) writes loops over a small class of its own, whose constructors, methods and operators are random: objects that are not needed, or needed late (another path, an exit, a yield, an error, a closure, a collection), with fields that are missing, nil, constants, functions or other objects, two classes and userdata.
 
   The obj generator (`fuzzgen_obj.lua`) writes loops over objects that lead to each other: methods and metamethods that return objects, chains `o:a():b()`, objects in upvalues, several names of one object, behind `__index` functions and tables. (The mm generator has methods with scalar results only.)
 
@@ -137,6 +137,7 @@ line prints its rerun command.
   The fixed generator (`fuzzgen_fixed.lua`) writes loops over fields and items that stay the same in every turn, and changes some of them late: by a store to a field of the same name, to an item, in a call or through a metatable.
   The store generator (`fuzzgen_store.lua`) writes loops that store to a field or an item and load it again in the next turn, with second names, parents, `__index` and `__newindex` that lead to different tables, changes from outside, errors and yields.
   `fuzzgen_stpress.lua` has more such places than registers, and `fuzzgen_parents.lua` looks fields up through long or cyclic chains of parents that change.
+  The meta generator (`fuzzgen_meta.lua`) changes metatables, classes, their metamethods and fields in the middle of hot loops, between two equal reads: by name, `rawget`, methods, operators, `#`, calls, `getmetatable`.
   `fuzzgen_long.lua` calls functions of 60 to 260 instructions without loops, which are inlined, with returns, types and functions that change late;
   `fuzzgen_concat.lua` joins strings and numbers of all kinds with `..`, also in small functions, as keys and in fields of tables that need not be created.
 
@@ -300,7 +301,7 @@ kernel with pages of 16 or 64 KB too, if there is one.
   shared code/relocation storage.
 - `stencilrefs.lua [SRCDIR]` lists the stencils that no emitter can select:
   not an opcode's default, no `JIT_ST_<name>` in the macro-expanded
-  `ljit.c`/`ljit_r_*.c`, and no match of a tier-2 `stidx` format. It fails if
+  `ljit.c`/`ljit_r_*.c`, and no match of a tier-2 `stencilnamed` format. It fails if
   there is any.
 - `dumpcheck.lua [-arm64 | -riscv64] DIR` checks code dumped with `LUA_JIT_DUMP=DIR`:
   - item and cold-part boundaries;

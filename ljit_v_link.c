@@ -17,7 +17,7 @@
 #include "ljit_v.h"
 
 
-int stidx (const char *fmt, ...) {
+int stencilnamed (const char *fmt, ...) {
   char buf[64], *b = buf;
   uint32_t h = 0;  /* (its hash) */
   va_list ap;
@@ -118,12 +118,12 @@ int jump (TR *R, Ref to) {
 }
 
 int storeslot (TR *R, int ty, int reg, int slot) {
-  return slotitem(R, stidx("t2_st%c_%d", "?ift"[ty], reg), slot) >= 0;
+  return slotitem(R, stencilnamed("t2_st%c_%d", "?ift"[ty], reg), slot) >= 0;
 }
 
 /* register 'd' := register 's', of type 'ty' */
 int movereg (TR *R, int ty, int d, int s) {
-  return d == s || newitem(R, stidx(ty == TY_FLT ? "t2_fmov_%d_%d"
+  return d == s || newitem(R, stencilnamed(ty == TY_FLT ? "t2_fmov_%d_%d"
                                                  : "t2_imov_%d_%d", d, s)) >= 0;
 }
 
@@ -136,7 +136,7 @@ int ispow2f (lua_Number x) {
 
 /* shift Id by the constant 'n', 0 to 63 */
 int shiftk (TR *R, const char *op, int d, lua_Integer n) {
-  Item *t = item(R, stidx("t2_i%s_%d", op, d));
+  Item *t = item(R, stencilnamed("t2_i%s_%d", op, d));
   if (t != NULL) t->a = (uint32_t)n;
   return t != NULL;
 }
@@ -151,14 +151,14 @@ int shiftk (TR *R, const char *op, int d, lua_Integer n) {
 int idivk (TR *R, int mod, int d, lua_Integer c) {
   int s = 63 - __builtin_clzll((unsigned long long)c);
   if ((c & (c - 1)) == 0)
-    return mod ? kitem(R, stidx("t2_iop_band_%d_k", d), pooli(R, c - 1))
+    return mod ? kitem(R, stencilnamed("t2_iop_band_%d_k", d), pooli(R, c - 1))
                : shiftk(R, "sar", d, s);
   else {
     uint64_t k[3];
     k[0] = (uint64_t)(((unsigned __int128)1 << (64 + s)) / (uint64_t)c) +
            !luaJ_mutated("t2.idivk.round");
     k[1] = (uint64_t)s; k[2] = (uint64_t)c;
-    return kitem(R, stidx(mod ? "t2_imodk_%d" : "t2_idivk_%d", d), poolk(R, k, 3));
+    return kitem(R, stencilnamed(mod ? "t2_imodk_%d" : "t2_idivk_%d", d), poolk(R, k, 3));
   }
 }
 
@@ -185,7 +185,7 @@ void bakenode (Item *t, int k, uint32_t nc) {
 
 /* a new place for 'luaJ_changes' */
 uint64_t seenat (TR *R) {
-  TRVer *v = R->v;
+  TRVer *v = R->ver;
   if (v->nseen < MAXSEEN - 1) v->nseen++;
   else v->seen[v->nseen] = NEVERSEEN;
   return ADDR(&v->seen[v->nseen]);
@@ -282,7 +282,6 @@ unsigned char *finish (TR *R) {
           case JIT_HOLE_A: case JIT_HOLE_B: hv = item->a; break;
           case JIT_HOLE_SC: hv = (uint64_t)(int64_t)(int32_t)item->a; break;
           case JIT_HOLE_UVB: hv = item->uvb; break;
-          case JIT_HOLE_FSIZE: hv = (uint64_t)R->p->maxstacksize * sizeof(StackValue); break;
           case JIT_HOLE_CALLST: hv = item->cs; break;
           case JIT_HOLE_PC0: hv = item->pc0; break;
           case JIT_HOLE_PC1: hv = item->pc1; break;
@@ -300,8 +299,8 @@ unsigned char *finish (TR *R) {
   if (total > poolsize + codesize)
     memset(code + codesize, JIT_ARCH_PAD, total - poolsize - codesize);
   if (!luaJ_codeseal(R->L, blk, total)) { R->why = "seal"; return NULL; }
-  R->v->code = blk; R->v->size = total;
-  luaJ_dumpregion(R->L, blk, total, R->p, R->h);
+  R->ver->code = blk; R->ver->size = total;
+  luaJ_dumpregion(R->L, blk, total, R->p, R->head);
   return code;
  bad:
   luaJ_codeseal(R->L, blk, total);

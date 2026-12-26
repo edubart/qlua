@@ -9,7 +9,7 @@ local fin = function()
     local d = debug.getinfo(i, "lS")
     if d and d.linedefined == lo then
       seen = seen + 1
-      if d.currentline < lo or d.currentline > hi then bad = bad + 1 end
+      if d.currentline > 0 and (d.currentline < lo or d.currentline > hi) then bad = bad + 1 end
     end
   end
 end

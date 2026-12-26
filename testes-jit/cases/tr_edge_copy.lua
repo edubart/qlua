@@ -1,4 +1,4 @@
--- regions: the loads and guards of an edge ('fixup' of ljit_v.c).  A
+-- regions: the loads and guards of an edge.  A
 -- register whose slot the target wants in memory is free for another slot
 -- of the same edge; when a later guard there fails, the exit must take the
 -- slot from memory, not from that register.  Here the pending copy of 'x'

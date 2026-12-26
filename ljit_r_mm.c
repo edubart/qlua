@@ -16,7 +16,7 @@
 **   runs what is left: the C frames are lost and the count starts again.
 **   Then these frames become CIST_FRESH, as the others are, for 'unroll' to
 **   finish ('luaJ_mmunwind').
-** Whatever is not that simple is left to C: 'luaJ_mmframe' returns NULL.
+** Whatever is not that simple is left to C: 'mmframe' returns NULL.
 */
 
 #define ljit_r_mm_c
@@ -49,12 +49,12 @@
 
 /*
 ** Push the frame of a call f(p1, p2), with one result, or f(p1, p2, p3), with
-** none ('p3' not NULL), for the current
-** instruction of 'ci' ('savestate' done), whose code goes on at 'cont'.
+** none ('p3' not NULL), for the current instruction of 'ci' ('savestate'
+** done), whose code goes on at 'cont'.
 */
-CallInfo *luaJ_mmframe (lua_State *L, CallInfo *ci, const TValue *f,
-                        const TValue *p1, const TValue *p2, const TValue *p3,
-                        void *cont) {
+static CallInfo *mmframe (lua_State *L, CallInfo *ci, const TValue *f,
+                          const TValue *p1, const TValue *p2,
+                          const TValue *p3, void *cont) {
   StkId func = L->top.p;
   CallInfo *nci = ci->next;
   Proto *p;
@@ -90,7 +90,7 @@ CallInfo *luaJ_h_tforframe (lua_State *L, CallInfo *ci, StkId func,
                             int nresults, void *cont) {
   CallInfo *nci;
   L->top.p = func;
-  nci = luaJ_mmframe(L, ci, s2v(func), s2v(func + 1), s2v(func + 2), NULL, cont);
+  nci = mmframe(L, ci, s2v(func), s2v(func + 1), s2v(func + 2), NULL, cont);
   if (nci != NULL) nci->callstatus = cast_uint(nresults + 1);
   L->top.p = func + 3;
   return nci;
@@ -125,7 +125,7 @@ uintptr_t luaJ_h_mmpost (lua_State *L, CallInfo *ci, StkId base) {
 }
 
 /* a Lua function returned to 'ci', and compiled code does not go on: was it
-   a metamethod called by 'luaJ_mmframe'? */
+   a metamethod called by 'mmframe'? */
 void luaJ_mmreturned (lua_State *L, CallInfo *ci) {
   if (ci->u.l.jitret == (void *)luaJ_h_mmpost && !luaJ_mutated("t1.mm.interp")) {
     const Instruction *pc = ci->u.l.savedpc;
@@ -169,7 +169,7 @@ CallInfo *luaJ_mmget (lua_State *L, CallInfo *ci, const TValue *t,
                      : fasttm(L, hvalue(t)->metatable, TM_INDEX);
     if (tm == NULL) { setnilvalue(s2v(val)); return NULL; }
     if (!ttistable(tm)) {
-      CallInfo *nci = luaJ_mmframe(L, ci, tm, t, key, NULL, cont);
+      CallInfo *nci = mmframe(L, ci, tm, t, key, NULL, cont);
       if (nci == NULL) luaV_finishget(L, t, key, val, tag);  /* (ends there) */
       return nci;
     }
@@ -185,7 +185,7 @@ CallInfo *luaJ_mmget (lua_State *L, CallInfo *ci, const TValue *t,
 CallInfo *luaJ_mmset (lua_State *L, CallInfo *ci, const TValue *t,
                       const TValue *key, const TValue *val, void *cont) {
   const TValue *tm = fasttm(L, hvalue(t)->metatable, TM_NEWINDEX);
-  return (tm == NULL) ? NULL : luaJ_mmframe(L, ci, tm, t, key, val, cont);
+  return (tm == NULL) ? NULL : mmframe(L, ci, tm, t, key, val, cont);
 }
 
 
@@ -217,7 +217,7 @@ static CallInfo *docall (lua_State *L, CallInfo *ci, void *cont) {
   }
   tm = luaT_gettmbyobj(L, p1, ev);
   if (ttisnil(tm)) tm = luaT_gettmbyobj(L, p2, ev);
-  nci = luaJ_mmframe(L, ci, tm, p1, p2, NULL, cont);
+  nci = mmframe(L, ci, tm, p1, p2, NULL, cont);
   if (nci == NULL) {
     if (op == OP_LEN) luaV_objlen(L, res, p1);
     else luaT_trybinTM(L, p1, p2, res, ev);

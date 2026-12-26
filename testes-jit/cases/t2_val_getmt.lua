@@ -30,7 +30,7 @@ for i = 1, 300 do s = s + raw(objs[i % 2 + 1]) + (rawname(objs[1]) == nil and 1 
 objs[1].x = nil
 for i = 1, 300 do s = s + (raw(objs[i % 3 + 1]) or 7) end
 print(s, pcall(raw, 1)); print(pcall(rawget, A))
--- of values of any type: a '__metatable' comes and goes
+-- of values of any type; t2.val.mtof: a '__metatable' comes and goes
 local D = {name = "d"}
 local ud = io.stdout
 local vals = {objs[1], 1, "s", objs[4], 2.5, nil, ud, true, print, setmetatable({}, D)}
@@ -56,3 +56,20 @@ A.__metatable = D
 print(count(vals, 1000))
 A.__metatable = nil
 print(count(vals, 1000), any(vals, 3) == getmetatable(""), any(vals, 7) == getmetatable(ud))
+
+-- rawget in metamethods, of fields that are there, absent, or come later
+local R = {}
+R.__index = function (t, k) return rawget(t, "base") and k end
+R.__le = function (a, b) return rawget(a, "n") <= rawget(b, "n") end
+local function ordered (a, b, n)
+  local r = 0
+  for i = 1, n do
+    if a <= b then r = r + 1 end
+    if a.none == "none" then r = r + 1000 end
+  end
+  return r
+end
+local x, y = setmetatable({n = 1}, R), setmetatable({n = 2, base = true}, R)
+print(ordered(x, y, 300), ordered(y, x, 300))
+x.base = true; print(ordered(x, y, 300))
+x.n = 2.5; print(ordered(x, y, 300)); x.n = nil; print(pcall(ordered, x, y, 300))

@@ -1,6 +1,6 @@
 -- An iterator loop with a break as the last statement of a while loop: the region
 -- ends at the break, before the end of the iterator loop (this crashed the compiler
--- with LUA_JIT_VAL=2 at thresholds 3 and 5)
+-- at thresholds 3 and 5)
 do local function g(n, a) local s, q, x, y, w, t = 0, 1, 2, 0, 4, {}
  for i = 1, n do
   x = x ~ i

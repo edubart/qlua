@@ -1,4 +1,4 @@
--- '#' of tables that regions have in registers (tm_len, 'lowlen'): after
+-- '#' of tables that regions have in registers (tm_len): after
 -- pushes and pops, full and empty arrays, items in the hash part, holes, as
 -- the limit of a loop, floats that live across it, a late '__len' or string
 -- decide: rejected 0;

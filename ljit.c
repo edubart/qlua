@@ -63,9 +63,9 @@ JIT_FINGERPRINT(JIT_FPCHK)
 */
 
 /* tier 2 waits longer for a region: compiling one costs far more, which runs
-   of a few milliseconds do not get back.  A failing guard waits this often
-   for each 2 KB of code and version of its region: what a new one costs
-   (both measured on 109 programs and on short runs of 50 of them) */
+   of a few milliseconds do not get back.  'worthwhile' (ljit_v_learn.c)
+   says how long a failing guard waits, by the size of its version.  (Both measured
+   on 109 programs and on short runs of 50 of them) */
 #define JIT_DEF_THRESHOLD	64
 #define JIT_DEF_T2REGION	1024
 #define JIT_DEF_T2GUARD		256
@@ -96,10 +96,11 @@ typedef struct JitState {
   int stress;       /* LUA_JIT_STRESS=exit */
   int stats;        /* LUA_JIT_STATS */
   const char *dump; /* LUA_JIT_DUMP: directory for code dumps, or NULL */
+  short st[NUM_OPCODES];  /* default stencil of each opcode, 'jit_st_<OPNAME>' */
   int noroom;       /* 'arenasfreed' + 1 when there was no room, or 0 */
   unsigned char *arena;  /* NULL until the first compilation */
   void *helpers[JIT_NHELPERS + 1];
-  Table *fns;       /* see 'luaJ_keepfn', or NULL */
+  int own;          /* 'luaJ_own' was made */
   JitT2Stats t2;
 } JitState;
 
@@ -133,9 +134,6 @@ static int envint (const char *name, int def) {
 }
 
 
-/* default stencil of each opcode ('jit_st_<OPNAME>'), or JIT_ST_NONE */
-static int jit_default[NUM_OPCODES];
-
 #define jit_stname(i)	(jit_stencil_nblob + jit_stencil_noff[i])
 
 /* the stencil of a name, by the generated hash table 'jit_byname' (numbers + 1;
@@ -147,26 +145,6 @@ int luaJ_findstencil (const char *name, uint32_t h) {
        h = (h + 1) & ((1u << JIT_NAMEBITS) - 1))
     if (strcmp(jit_stname(i - 1), name) == 0) return i - 1;
   return JIT_ST_NONE;
-}
-
-
-/* fill the process-wide tables, once: the first states of two threads may
-   come here together */
-static void inittables (void) {
-  static int once = 0;  /* 1: being filled, 2: filled */
-  int op, none = 0;
-  if (__atomic_load_n(&once, __ATOMIC_ACQUIRE) == 2) return;
-  if (__atomic_compare_exchange_n(&once, &none, 1, 0, __ATOMIC_ACQUIRE,
-                                  __ATOMIC_ACQUIRE)) {
-    for (op = 0; op < NUM_OPCODES; op++) {
-      const char *s = opnames[op];
-      uint32_t h = 0;
-      while (*s != '\0') h = h * 31 + (unsigned char)*s++;
-      jit_default[op] = luaJ_findstencil(opnames[op], h);
-    }
-    __atomic_store_n(&once, 2, __ATOMIC_RELEASE);
-  }
-  else while (__atomic_load_n(&once, __ATOMIC_ACQUIRE) != 2) ;
 }
 
 
@@ -186,6 +164,7 @@ static int threshold (int def) {
 void luaJ_initstate (lua_State *L) {
   global_State *g = G(L);
   JitState *js;
+  int op;
   g->jit = NULL;
   if (envint("LUA_JIT", 1) == 0)
     return;
@@ -206,7 +185,12 @@ void luaJ_initstate (lua_State *L) {
   js->stats = envint("LUA_JIT_STATS", 0);
   js->dump = getenv("LUA_JIT_DUMP");
   if (js->dump != NULL && *js->dump == '\0') js->dump = NULL;
-  inittables();
+  for (op = 0; op < NUM_OPCODES; op++) {
+    const char *s = opnames[op];
+    uint32_t h = 0;
+    while (*s != '\0') h = h * 31 + (unsigned char)*s++;
+    js->st[op] = (short)luaJ_findstencil(opnames[op], h);
+  }
   g->jit = js;
 }
 
@@ -229,8 +213,39 @@ void luaJ_closestate (lua_State *L) {
 }
 
 
+/* what 'js' has as its key in 't': a table, or NULL */
+static Table *tableof (const JitState *js, Table *t) {
+  TValue k, v;
+  setpvalue(&k, (void *)(uintptr_t)js);
+  return (t != NULL && luaH_get(t, &k, &v) == LUA_VTABLE) ? hvalue(&v) : NULL;
+}
+
+/* The JIT's own table in the registry, or NULL.  It is made with the first Proto, before
+   any program runs: a new key in the registry could disturb one that traverses it */
+Table *luaJ_own (lua_State *L) {
+  return tableof(G(L)->jit, hvalue(&G(L)->l_registry));
+}
+
+static void newown (lua_State *L, void *ud) {
+  JitState *js = (JitState *)ud;
+  Table *reg = hvalue(&G(L)->l_registry);
+  TValue k, v;
+  sethvalue(L, &v, luaH_new(L));
+  setpvalue(&k, js);
+  luaH_set(L, reg, &k, &v);
+  luaC_barrierback(L, obj2gco(reg), &v);
+  js->own = 1;
+}
+
+
 void luaJ_initproto (lua_State *L, Proto *p) {
   JitState *js = G(L)->jit;
+  if (js != NULL && !js->own) {
+    lu_byte stop = G(L)->gcstopem;
+    G(L)->gcstopem = 1;  /* (nothing refers to 'p' yet) */
+    (void)luaD_rawrunprotected(L, newown, js);
+    G(L)->gcstopem = stop;
+  }
   p->jit = NULL;
   p->jit_entry = NULL;
   p->jithot = (js != NULL && js->on) ? js->threshold : JIT_HOT_NEVER;
@@ -342,7 +357,7 @@ static int arenainit (JitState *js) {
    0 when there is none */
 static uint32_t heapalloc (JitState *js, int iscode, size_t size) {
   unsigned char *map = js->arena + ARENA_CODE;
-  unsigned char *p = map + (iscode ? ARENA_PAGE : ARENA_CODE + ARENA_MAP) /
+  unsigned char *p = map + (iscode ? 2 * ARENA_PAGE : ARENA_CODE + ARENA_MAP) /
                            CODE_ALIGN;
   unsigned char *end = map + (iscode ? ARENA_CODE : ARENA_SIZE) / CODE_ALIGN;
   size_t n = alignup(size) / CODE_ALIGN;
@@ -370,6 +385,20 @@ static int setprot (JitState *js, uint32_t off, size_t size, int prot) {
   uintptr_t e = (uintptr_t)(js->arena + off + size + ARENA_PAGE - 1) &
                 ~(uintptr_t)(ARENA_PAGE - 1);
   return jit_os_protect((void *)s, e - s, prot);
+}
+
+/* Make code writable, whose pages have other code, too.  First the second page, which has
+   none, shows that the system still makes such pages executable again: a program can
+   enter a sandbox that refuses it (PR_SET_MDWE, seccomp).  Then what is compiled stays
+   in use, and nothing more is compiled */
+static int opencode (JitState *js, uint32_t off, size_t size) {
+  unsigned char *p = js->arena + ARENA_PAGE;
+  if (!js->on || !jit_os_protect(p, ARENA_PAGE, JIT_OS_RW)) return 0;
+  if (!jit_os_protect(p, ARENA_PAGE, JIT_OS_RX) && !luaJ_mutated("t1.code.refused")) {
+    js->on = 0;
+    return 0;
+  }
+  return setprot(js, off, size, JIT_OS_RW);
 }
 
 /* }====================================================== */
@@ -477,7 +506,7 @@ static int selectst (Comp *C, int pc) {
     st = (sj < 0) ? JIT_ST_JMP__back : JIT_ST_JMP;
   }
   if (st == JIT_ST_NONE)
-    st = jit_default[op];
+    st = C->js->st[op];
   if (st == JIT_ST_NONE)
     st = JIT_ST_exit;
   return st;
@@ -903,6 +932,19 @@ uint32_t luaJ_t1saw (const Proto *p, int pc) {
   return p->jit != NULL ? p->jit->saw[pc] : 0;
 }
 
+/* did tier 1 find the field or method of the instruction at 'pc' at more than one place?
+   (Its second cache is used then: T_CACHE3, of a store T_CACHE1) */
+int luaJ_t1moved (const Proto *p, int pc) {
+  int k = 3;
+  switch (GET_OPCODE(p->code[pc])) {
+    case OP_SETFIELD: k = 1; break;
+    case OP_GETFIELD: case OP_SELF: break;
+    default: return 0;
+  }
+  return p->jit != NULL &&
+         p->jit->saw[(pc - p->sizecode) * JIT_NCACHE_N + k] != JIT_NONODE;
+}
+
 static int compile (lua_State *L, JitState *js, Proto *p) {
   int n = p->sizecode;
   int pc, it, entryit, ok = 0;
@@ -1078,16 +1120,16 @@ static int compileproto (lua_State *L, Proto *p) {
 
 /* One closure of each Proto that a call in a region found (up to NFNS): its upvalues
    show what those of others will be.  They are in a table with weak values, which
-   the registry has */
+   'luaJ_own' has */
 #define NFNS	64
 static void newfns (lua_State *L, void *ud) {
   JitState *js = (JitState *)ud;
-  Table *reg = hvalue(&G(L)->l_registry), *mt, *t = luaH_new(L);
+  Table *own = luaJ_own(L), *mt, *t = luaH_new(L);
   TValue k, v;
   sethvalue2s(L, L->top.p, t); L->top.p++;
   setpvalue(&k, js);
-  luaH_set(L, reg, &k, s2v(L->top.p - 1));
-  luaC_barrierback(L, obj2gco(reg), s2v(L->top.p - 1));
+  luaH_set(L, own, &k, s2v(L->top.p - 1));
+  luaC_barrierback(L, obj2gco(own), s2v(L->top.p - 1));
   luaH_resize(L, t, NFNS, 0);
   t->metatable = mt = luaH_new(L);
   luaC_objbarrier(L, t, mt);
@@ -1095,29 +1137,29 @@ static void newfns (lua_State *L, void *ud) {
   setsvalue(L, &v, G(L)->tmname[TM_DIV]);  /* (a mode with a 'v', never collected) */
   luaH_set(L, mt, &k, &v);
   invalidateTMcache(mt);
-  js->fns = t;
 }
 
 #define FNAT(p)		((lua_Integer)((uintptr_t)(p) / 64 % NFNS) + 1)
 /* 'cl' is one of them; NULL: make the table (nothing is above the frame) */
 void luaJ_keepfn (lua_State *L, LClosure *cl) {
   JitState *js = G(L)->jit;
+  Table *own = luaJ_own(L), *t = tableof(js, own);
   TValue v;
-  if (cl == NULL && js->fns == NULL) {
+  if (cl == NULL && own != NULL && t == NULL) {
     ptrdiff_t top = savestack(L, L->top.p);
     if (L->top.p < L->ci->top.p) L->top.p = L->ci->top.p;
     (void)luaD_rawrunprotected(L, newfns, js);
     L->top.p = restorestack(L, top);
   }
-  if (cl == NULL || js->fns == NULL) return;
+  if (cl == NULL || t == NULL) return;
   setclLvalue(L, &v, cl);
-  luaH_setint(L, js->fns, FNAT(cl->p), &v);
-  luaC_barrierback(L, obj2gco(js->fns), &v);
+  luaH_setint(L, t, FNAT(cl->p), &v);
+  luaC_barrierback(L, obj2gco(t), &v);
 }
 
 /* that of 'p', or NULL */
 LClosure *luaJ_keptfn (lua_State *L, const Proto *p) {
-  Table *t = G(L)->jit->fns;
+  Table *t = tableof(G(L)->jit, luaJ_own(L));
   TValue v;
   if (t == NULL || luaH_getint(t, FNAT(p), &v) != ctb(LUA_VLCL)) return NULL;
   return clLvalue(&v)->p == p ? clLvalue(&v) : NULL;
@@ -1134,9 +1176,10 @@ void luaJ_freeproto_ (lua_State *L, Proto *p) {
   luaJ_t2_depsfree(jp->t2deps);  /* regions that inlined 'p' die with it */
   for (t = jp->tpls; t != NULL && !(G(L)->gcstp & GCSTPCLS); t = t->next) {
     TValue at;  /* the names that 'morekeys' keeps for it */
+    Table *own = luaJ_own(L);
     setpvalue(&at, t);
-    if (t->base != t && !luaJ_mutated("t1.morekeys.drop"))
-      (void)luaH_pset(hvalue(&G(L)->l_registry), &at, &G(L)->nilvalue);
+    if (t->base != t && own != NULL && !luaJ_mutated("t1.morekeys.drop"))
+      (void)luaH_pset(own, &at, &G(L)->nilvalue);
   }
   freejp(js, jp);
 }
@@ -1233,7 +1276,7 @@ unsigned char *luaJ_codealloc (lua_State *L, size_t size) {
   uint32_t off;
   off = heapalloc(js, 1, size);
   if (off == 0) return NULL;
-  if (!setprot(js, off, size, JIT_OS_RW)) {
+  if (!opencode(js, off, size)) {
     heapfree(js, off, size);
     return NULL;
   }
@@ -1275,37 +1318,29 @@ void luaJ_t2_relink (JitT2Ref *r, const void *to) {
   JitState *js = r->owner->js;
   JitT2Probe *pr = &r->probe;
   const JitStencil *s;
-  unsigned char *lo = NULL, *hi = NULL;
-  int k;
-  if (!js->on || pr->code == NULL) return;
+  size_t size;
+  uint32_t off;
+  int i;
+  if (pr->code == NULL) return;
   s = &jit_stencils[pr->st];
-  for (k = 0; k < 2; k++) {  /* 0: extent; 1: patch */
-    int i;
-    for (i = 0; i < s->nrel; i++) {
-      const JitReloc *R = &jit_strel(s)[i];
-      unsigned char *P;
-      if (R->target != JIT_T_HOLE || R->id != pr->hole ||
-          (R->offset >= pr->size && R->offset < s->size))
-        continue;
-      P = (R->offset < s->size ? pr->code : pr->cold) + R->offset;
-      if (k == 0) {
-        if (lo == NULL || P - 1 < lo) lo = P - 1;
-        if (hi == NULL || P + 8 > hi) hi = P + 8;
-      }
-      else if (!jit_arch_patch(P, R->kind, (uint64_t)(uintptr_t)to +
-                                           (uint64_t)(int64_t)R->addend))
-        lua_assert(0);  /* (it was patched once with a target as near) */
-      else if (P + 4 == (const unsigned char *)to && P + 4 == pr->code + pr->size)
-        jit_arch_nopjump(P);  /* a prologue falls into pc 0 again */
-    }
-    if (lo == NULL) break;
-    if (k == 0 && !setprot(js, (uint32_t)(lo - js->arena),
-                           (size_t)(hi - lo), JIT_OS_RW))
-      return;  /* (as it was; a dead region leaves by itself: tr_room) */
+  off = (uint32_t)(pr->code - js->arena);
+  size = (size_t)(pr->cold + s->size + s->csize - pr->code);
+  if (!opencode(js, off, size))
+    return;  /* (as it was; a dead region leaves by itself: tr_room) */
+  for (i = 0; i < s->nrel; i++) {
+    const JitReloc *R = &jit_strel(s)[i];
+    unsigned char *P = (R->offset < s->size ? pr->code : pr->cold) + R->offset;
+    if (R->target != JIT_T_HOLE || R->id != pr->hole ||
+        (R->offset >= pr->size && R->offset < s->size))
+      continue;
+    if (!jit_arch_patch(P, R->kind, (uint64_t)(uintptr_t)to +
+                                    (uint64_t)(int64_t)R->addend))
+      lua_assert(0);  /* (it was patched once with a target as near) */
+    else if (P + 4 == (const unsigned char *)to && P + 4 == pr->code + pr->size)
+      jit_arch_nopjump(P);  /* a prologue falls into pc 0 again */
   }
-  if (lo == NULL) return;
-  (void)jit_arch_flush(lo, (size_t)(hi - lo));
-  if (!setprot(js, (uint32_t)(lo - js->arena), (size_t)(hi - lo), JIT_OS_RX))
+  (void)jit_arch_flush(pr->code, size);
+  if (!setprot(js, off, size, JIT_OS_RX))
     js->on = 0;
 }
 

@@ -29,9 +29,10 @@
 **   t2_fcmp_<c>_7_<s|k|m>, t2_icmp_<c>_<a|k>_<s|k>  c: lt le eq (TARGET when
 **     true), nlt nle neq (when false)
 **   t2_ld<t>_<d>  guard the tag of slot RA and load (X0 fails); t2_st<t>_<d>
-**     store; t2_lm<t>_<d>, t2_sm<t>_<d> only the value; t2_sts_<i|m> store the sum of an integer (m: slot RB) and
-**     KO.  <t>: f, i, or t: a table, its pointer in an integer register,
-**     while the slot may be out of date
+**     store; t2_lm<t>_<d>, t2_sm<t>_<d> only the value; t2_sts_<i|m> store the
+**     sum of an integer (m: slot RB) and KO.  <t>: f, i, or
+**     t: a table, its pointer in an integer register, while the slot may be out
+**     of date
 **   tm_* (ljit_s_tm.c): tables, upvalues, strings and library functions
 **   tr_*: calls and guards of regions
 ** Tier-1 ABI: t2_probe (back-edges and prologues that enter regions).
@@ -532,6 +533,15 @@ T2_ROOM(1) T2_ROOM(2) T2_ROOM(3) T2_ROOM(4) T2_ROOM(5)
 T2_STENCIL(tr_nodue) {
   T2_X0IF(G(L)->GCdebt <= 0, "t2.val.due")
   T2_NEXT(); }
+/* A more bytes would be there, had the region made all tables and strings: a loop may wait
+   for the next collection.  (The sum of both is what is in use) */
+T2_STENCIL(tr_litter) {
+  global_State *g = G(L);
+  g->GCtotalbytes -= (l_mem)JIT_U32(A);
+  if (jit_unlikely((g->GCdebt -= (l_mem)JIT_U32(A)) <= 0) &&
+      !(g->gcstp & ~GCSTPUSR)) T2_GOTO(X0);  /* (stopped by the user: the turns there make
+                                                tables, for loops that wait for memory) */
+  T2_NEXT(); }
 /* an iterator may be called: it counts as a C call */
 T2_STENCIL(tr_ccalls) {
   T2_X0IF(getCcalls(L) + 1 >= LUAI_MAXCCALLS, "t2.bi.ccalls")
@@ -604,7 +614,8 @@ TR_LEADSTO(tr_leadsto1, TR_SAME, )
    layout number */
 TR_LEADSTO(tr_leadsto2,
   const Table *c = (const Table *)TR_K(4);
-  if (jit_likely((uintptr_t)c->node->u.lid == (uintptr_t)TR_K(6) || JIT_MUTATED("t2.class.midlid")) &&
+  if (jit_likely((uintptr_t)c->node->u.lid == (uintptr_t)TR_K(6) ||
+                 JIT_MUTATED("t2.class.midlid")) &&
       jit_likely(c->metatable == (Table *)TR_K(5) || JIT_MUTATED("t2.class.over"))) {
     TR_CKSEEN2  T2_NEXT(); },
   if (t != TR_K(4)) flags = 0;
@@ -686,7 +697,7 @@ JIT_STENCIL(tr_real) {
   luaJ_h_real(L, base, JIT_RA, (void *)JIT_U64(PC0));
   JIT_NEXT();
 }
-/* at an exit to the instruction before PC0, after that; A: it uses L->top.
+/* at an exit to the instruction before PC0, after that; A: see 'luaJ_h_gcstep'.
    X0: a hook is set by now */
 JIT_STENCIL(tr_gcstep) {
   if (jit_unlikely(G(L)->GCdebt <= 0)) {
@@ -733,7 +744,7 @@ JIT_STENCIL(tr_pushva) {
   if (!JIT_MUTATED("t2.varg.count")) ci->u.l.nextraargs = (int)JIT_U32(B);
   JIT_NEXT();
 }
-/* that of an '__index' or '__newindex' function, as 'luaJ_mmframe' makes it (PC1:
+/* that of an '__index' or '__newindex' function, as 'mmframe' makes it (PC1:
    its 'jitret', B: callstatus); the caller goes on in tier 1, at CALLST from its 'jit_entry' */
 JIT_STENCIL(tr_pushmm) {
   ci->u2.nres = (int)JIT_U32(CALLST);

@@ -1,4 +1,4 @@
--- string.sub(s, i, i) in regions ('lowchar', tr_schar): the interned string of
+-- string.sub(s, i, i) in regions (tr_schar): the interned string of
 -- one character.  Mutation points t2.char.*, t2.sub.char
 -- dead temporaries only show in a run without debug information, where a region
 -- stores them (no slot has a name there)

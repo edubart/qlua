@@ -1,5 +1,5 @@
 -- fields of a table that is an upvalue of an inlined function: the table stays
--- in a register from one call to the next ('uptslot' in ljit_v.c), until
+-- in a register from one call to the next, until
 -- the closure's slot or an upvalue changes.
 
 local function make (p)

@@ -42,9 +42,6 @@
 
 #define MAXTPLARRAY	64
 
-/* the field 'lastfree' of large hash parts ('getlastfree', ltable.c) */
-#define LASTFREE(n)	(((Node **)(n))[-1])
-
 /* the executable's allocator, inlined as in lmem.c */
 void *lrp_alloc (void *ud, void *ptr, size_t osize, size_t nsize)
                 __attribute__((weak));
@@ -359,9 +356,10 @@ static int likecopy (const Table *t, const JitTpl *tpl) {
 static JitTpl *morekeys (lua_State *L, JitTpl *tpl, const Table *t,
                          const TValue *key) {
   JitTpl *base = tpl->base, *c;
-  Table *st;
+  Table *st, *own = luaJ_own(L);
   TValue one;
   unsigned k, n = isdummy(t) ? 0 : sizenode(t);
+  if (own == NULL) return NULL;
   st = luaH_new(L);
   sethvalue2s(L, L->top.p, st);  /* (as long as the template lives, it keeps the */
   L->top.p++;                    /*  names: others at their addresses are not they) */
@@ -392,8 +390,8 @@ static JitTpl *morekeys (lua_State *L, JitTpl *tpl, const Table *t,
     if (n >= 8) LASTFREE(c->t.node) = c->t.node + (LASTFREE(st->node) - st->node);
     c->next = base->next; base->next = c;
     setpvalue(&one, c);
-    luaH_set(L, hvalue(&G(L)->l_registry), &one, s2v(L->top.p - 1));
-    luaC_barrierback(L, gcvalue(&G(L)->l_registry), s2v(L->top.p - 1));
+    luaH_set(L, own, &one, s2v(L->top.p - 1));
+    luaC_barrierback(L, obj2gco(own), s2v(L->top.p - 1));
     luaJ_givelid(L, &c->t);
   }
   L->top.p--;
@@ -406,10 +404,10 @@ static void tplkey (lua_State *L, void *ud) {
   u->c = morekeys(L, u->tpl, &u->tpl->t, u->key);
 }
 
-/* 'tpl' with the new key 'key' (a name), or without any (NULL): the tables of a region get it before anyone
-   sees them.  NULL: there is none.  (The frames of inlined functions are not there
-   yet when a region is compiled, and what they hold may be behind the top: nothing is
-   collected, and the slot of 'morekeys' stays as it was) */
+/* 'tpl' with the new key 'key' (a name), or without any (NULL): the tables of a
+   region get it before anyone sees them.  NULL: there is none.  (The frames of inlined
+   functions are not there yet when a region is compiled, and what they hold may be
+   behind the top: nothing is collected, and the slot of 'morekeys' stays as it was) */
 JitTpl *luaJ_tplkey (lua_State *L, const JitTpl *tpl, TString *key) {
   global_State *g = G(L);
   StkId top = L->top.p;
@@ -438,7 +436,7 @@ void luaJ_changed (Table *t) {
 
 /* The collector makes a key without a value dead, also in a table that its
    constructor still fills.  When 'key' comes (back), it gets its old node, so
-   that tables from one place keep their fields at the same places.  (A dead key may
+   that the fields keep stock Lua's order.  (A dead key may
    be another string, which had this address: as elsewhere, a key that is not at
    its own place must not be where other keys begin to look) */
 #define NOTHOME(t,n)  (!isempty(gval(n)) && (!keyisshrstr(n) ||  \
@@ -976,27 +974,6 @@ static int tplskips (const Proto *p, Instruction i, int r) {
 }
 
 
-/* how 'tpl' looks without its last key: 'old', if no other key had to move for it */
-static void cutof (lua_State *L, JitTpl *tpl, Node *old) {
-  unsigned k, last = tpl->at[tpl->n - 1], links = 0;
-  Table t = tpl->t;
-  for (k = 0; k < sizenode(&t); k++) {
-    const Node *n = gnode(&tpl->t, k);
-    if (k != last && (n->u.key_tt != old[k].u.key_tt ||
-                      (!keyisnil(n) && keyval(n).gc != keyval(old + k).gc))) return;
-    if (k != last && gnext(n) != gnext(old + k)) {
-      links++; tpl->prev = cast_byte(k); tpl->prevnext = gnext(old + k);
-    }
-  }
-  if (links > 1 || !keyisnil(old + last)) return;
-  if (links == 0) { tpl->prev = cast_byte(last); tpl->prevnext = 0; }
-  t.node = old;
-  old->u.lid = 0;
-  tpl->cutlid = (unsigned short)luaJ_givelid(L, &t);
-  tpl->cut = cast_byte(tpl->cutlid ? last + 1 : 0);
-}
-
-
 /*
 ** Make the template of the NEWTABLE at 'pc', if it is small, and note it
 ** for the instruction and for the SETFIELDs of its keys.  These run once
@@ -1008,7 +985,6 @@ static void newtpl (JitCtx *J, int pc) {
   Instruction i = luaJ_instr(J, pc);
   int r = GETARG_A(i), q, end = 0;
   const TValue *ks[MAXTPLNODES];
-  Node old[MAXTPLNODES];  /* before the last key */
   unsigned nh = cast_uint(GETARG_vB(i)), na = cast_uint(GETARG_vC(i)), nn = 0, k;
   JitTpl *tpl;
   if (nh > 0) nh = 1u << (nh - 1);
@@ -1038,8 +1014,6 @@ static void newtpl (JitCtx *J, int pc) {
       if (TESTARG_k(i) && ttisnil(luaJ_k(J, GETARG_C(i))) &&
           !luaJ_mutated("t1.newtpl.nil")) continue;  /* no key */
       setivalue(&one, 1);
-      memcpy(old, tpl->t.node, nh * sizeof(Node));
-      if (nh >= 8) tpl->cutfree = cast_byte(LASTFREE(tpl->t.node) - tpl->t.node);
       luaH_set(J->L, &tpl->t, key, &one);  /* (there is room) */
       J->pcinfo[q].tpl = tpl; tpl->last = q;
       ks[nn++] = key;
@@ -1055,7 +1029,6 @@ static void newtpl (JitCtx *J, int pc) {
     tpl->at[k] = cast_byte((const Node *)(const void *)
         luaH_Hgetshortstr(&tpl->t, tsvalue(ks[k])) - tpl->t.node);
   tpl->n = cast_byte(nn);
-  if (nn > 0) cutof(J->L, tpl, old);
   for (k = 0; k < nh; k++) setempty(gval(gnode(&tpl->t, k)));
   luaJ_givelid(J->L, &tpl->t);
 #else

@@ -256,9 +256,17 @@ void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl) {
   }
   L->top.p = base + d->top;  /* (an emergency collection) */
   if (copy) { sethvalue2s(L, ra, t); }
-  else {
+  else if (d->tpl == NULL || isdummy(&d->tpl->t) || luaJ_mutated("t2.obj.realdue")) {
     luaJ_h_newtable(L, ra, d->nh, d->na);
     t = hvalue(s2v(ra));
+  }
+  else {  /* a collection is due: the same table */
+    const Table *b = &d->tpl->t;
+    luaJ_h_newtable(L, ra, sizenode(b), b->asize);
+    t = hvalue(s2v(ra));
+    memcpy(t->node, b->node, sizenode(b) * sizeof(Node));
+    if (d->tpl->nhead > 0) LASTFREE(t->node) = t->node + (LASTFREE(b->node) - b->node);
+    copy = 1;
   }
   for (k = 0; copy && k < d->n; k++)  /* (first: a new key may move the others) */
     if (d->f[k].at != VNOTPL) {
@@ -284,11 +292,12 @@ void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl) {
   L->top.p = top;
 }
 
-/* a collection step before the instruction at 'pc' - 1 of 'ci' */
+/* a collection step before the instruction at 'pc' - 1 of 'ci'.  'top': 0: all of its frame
+   counts as alive, 1: up to L->top, 1 + n: its first n registers */
 void luaJ_h_gcstep (lua_State *L, CallInfo *ci, const Instruction *pc, int top) {
   ptrdiff_t old = savestack(L, L->top.p);
   ci->u.l.savedpc = pc;
-  if (!top) L->top.p = ci->top.p;
+  if (top != 1) L->top.p = top ? ci->func.p + top : ci->top.p;
   luaC_step(L);
   L->top.p = restorestack(L, old);
 }

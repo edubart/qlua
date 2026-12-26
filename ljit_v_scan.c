@@ -95,7 +95,7 @@ static int vnlocal (const Proto *p, int pc) {
 uint64_t vlocals (const VScan *S, int pc) {
   const Proto *p = S->p;
   OpCode op = pc < p->sizecode ? GET_OPCODE(p->code[pc]) : OP_RETURN0;
-  int n = (pc >= S->h && pc <= S->e + 1) ? S->nlocal[pc - S->h] : vnlocal(p, pc);
+  int n = (pc >= S->head && pc <= S->end + 1) ? S->nlocal[pc - S->head] : vnlocal(p, pc);
   if ((op == OP_FORLOOP || op == OP_TFORCALL) && !luaJ_mutated("t2.val.loopout"))
     n = GETARG_A(p->code[pc]) + (op == OP_FORLOOP ? 3 : 4);
   return VBIT(n) - 1;
@@ -112,23 +112,23 @@ int vleft (const Instruction *code, int pc, int e) {
 }
 
 /* the index of 'pc' in the arrays of the scan 'S' */
-#define AT(pc)	((pc) - S->h)
+#define AT(pc)	((pc) - S->head)
 
 /* where the loops end: 1.  0: they are not nested, or have several ends */
 static int vloops (VScan *S) {
   const Instruction *code = S->p->code;
   int pc, j, n, t[2], any = 0;
-  for (pc = S->h; pc <= S->e; pc++)
+  for (pc = S->head; pc <= S->end; pc++)
     for (j = vsuccs(code, pc, t); j-- > 0; ) {
       if (t[j] > pc) continue;
-      if (t[j] < S->h || (S->lend[AT(t[j])] != 0 && GET_OPCODE(code[pc]) != OP_JMP))
+      if (t[j] < S->head || (S->lend[AT(t[j])] != 0 && GET_OPCODE(code[pc]) != OP_JMP))
         return 0;
       S->lend[AT(t[j])] = pc; any = 1;
     }
-  for (pc = S->h; any && pc <= S->e; pc++) {  /* does a 'goto' enter one in the middle? */
+  for (pc = S->head; any && pc <= S->end; pc++) {  /* does a 'goto' enter one in the middle? */
     if (GET_OPCODE(code[pc]) == OP_TFORPREP) continue;  /* (to its end) */
     for (j = vsuccs(code, pc, t); j-- > 0; )
-      for (n = pc + 1; n < t[j] && n <= S->e; n++)
+      for (n = pc + 1; n < t[j] && n <= S->end; n++)
         if (S->lend[AT(n)] >= t[j] && !luaJ_mutated("t2.val.middle")) return 0;
   }
   return 1;
@@ -149,7 +149,7 @@ static uint64_t vstores (const Proto *p, Instruction i) {
 static int vwrites (VScan *S) {
   const Instruction *code = S->p->code;
   int pc, j;
-  for (pc = S->e; pc >= S->h; pc--) {
+  for (pc = S->end; pc >= S->head; pc--) {
     int end = S->lend[AT(pc)];
     uint64_t set = 0, kill = 0;
     for (j = pc; end != 0 && j <= end; j++) {
@@ -170,13 +170,13 @@ static int vwrites (VScan *S) {
 static void vcountlocals (VScan *S) {
   const Proto *p = S->p;
   int pc, j;
-  for (j = 0; j < p->sizelocvars && p->locvars[j].startpc <= S->e + 1; j++) {
+  for (j = 0; j < p->sizelocvars && p->locvars[j].startpc <= S->end + 1; j++) {
     int from = p->locvars[j].startpc, end = p->locvars[j].endpc;
-    if (end <= S->h || end <= from) continue;
-    S->nlocal[from < S->h ? 0 : AT(from)]++;
-    if (end <= S->e + 1) S->nlocal[AT(end)]--;
+    if (end <= S->head || end <= from) continue;
+    S->nlocal[from < S->head ? 0 : AT(from)]++;
+    if (end <= S->end + 1) S->nlocal[AT(end)]--;
   }
-  for (pc = S->h + 1; pc <= S->e + 1; pc++)
+  for (pc = S->head + 1; pc <= S->end + 1; pc++)
     S->nlocal[AT(pc)] = (unsigned char)(S->nlocal[AT(pc)] + S->nlocal[AT(pc) - 1]);
 }
 
@@ -187,7 +187,7 @@ static uint64_t vlivebefore (const VScan *S, int pc) {
   OpCode op = GET_OPCODE(i);
   uint64_t u = 0, set = vsets(i);
   while (j-- > 0) {
-    int in = (t[j] >= S->h && t[j] <= S->e + 1);
+    int in = (t[j] >= S->head && t[j] <= S->end + 1);
     uint64_t w = in ? S->live[AT(t[j])] : vlocals(S, t[j]);  /* (loops are no parts of
                                                                  expressions) */
     if (op == OP_FORLOOP || op == OP_FORPREP) u |= w;
@@ -204,10 +204,10 @@ static uint64_t vlivebefore (const VScan *S, int pc) {
 static void vliveness (VScan *S) {
   const Instruction *code = S->p->code;
   int pc, again;
-  for (pc = S->h; pc <= S->e + 1; pc++) S->live[AT(pc)] = vlocals(S, pc);
+  for (pc = S->head; pc <= S->end + 1; pc++) S->live[AT(pc)] = vlocals(S, pc);
   do {
     again = 0;
-    for (pc = S->e; pc >= S->h; pc--) {
+    for (pc = S->end; pc >= S->head; pc--) {
       uint64_t u = vlivebefore(S, pc), *live = &S->live[AT(pc)];
       if (VISLAST(GET_OPCODE(code[pc]))) *live = u;  /* (variables end here) */
       else if (u & ~*live) {
@@ -218,19 +218,19 @@ static void vliveness (VScan *S) {
   } while (again);
 }
 
-/* the pcs 'h' to 'e' of 'p'.  What cannot be compiled is found out only when a way
+/* what the pcs 'h' to 'e' of 'p' do.  What cannot be compiled is found out only when a way
    leads there */
 const VScan *vscan (VC *V, const Proto *p, int h, int e) {
   TR *R = V->R;
   VScan *S;
   size_t n = (size_t)(e - h) + 2;  /* (and what comes after it) */
   int j;
-  for (j = 0; j < V->nsc; j++)
-    if (V->sc[j].p == p && V->sc[j].h == h && V->sc[j].e == e) return &V->sc[j];
+  for (j = 0; j < V->nscans; j++)
+    if (V->scans[j].p == p && V->scans[j].head == h && V->scans[j].end == e) return &V->scans[j];
   if (p->maxstacksize > VSLOTS - 4 || p->sizelineinfo == 0 ||
-      n > 601 || V->nsc >= VMAXFR) { R->why = "v:size"; return NULL; }
-  S = &V->sc[V->nsc];
-  S->p = p; S->h = h; S->e = e;
+      n > 601 || V->nscans >= VMAXFR) { R->why = "v:size"; return NULL; }
+  S = &V->scans[V->nscans];
+  S->p = p; S->head = h; S->end = e;
   S->live = (uint64_t *)tmem(R, n * 4 * sizeof(uint64_t));
   S->lend = (int *)tmem(R, n * sizeof(int));
   S->nlocal = (unsigned char *)tmem(R, n);
@@ -239,7 +239,7 @@ const VScan *vscan (VC *V, const Proto *p, int h, int e) {
   if (!vloops(S) || !vwrites(S)) { R->why = "v:loops"; return NULL; }
   vcountlocals(S);
   vliveness(S);
-  V->nsc++;
+  V->nscans++;
   return S;
 }
 
@@ -249,13 +249,14 @@ void vlive (const VC *V, int pc, unsigned char *on) {
   const VFrame *F = VF;
   uint64_t l = 0;
   int s, end = V->top;
-  for (;; F = &V->fr[F->parent]) {
-    l |= pc >= F->sc->h && pc <= F->sc->e + 1 ? F->sc->live[pc - F->sc->h] : vlocals(F->sc, pc);
+  for (;; F = &V->frames[F->parent]) {
+    l |= pc >= F->scan->head && pc <= F->scan->end + 1 ? F->scan->live[pc - F->scan->head] :
+         vlocals(F->scan, pc);
     for (s = F->off; s < end; s++)
       on[s] = (unsigned char)(s - F->off < VSLOTS && (l >> (s - F->off) & 1));
     if (F->parent < 0) return;
     for (s = end = VFUNC(F); s < F->off; s++) on[s] = 1;
-    l = vlocals(V->fr[F->parent].sc, F->callpc); pc = F->callpc + 1;
+    l = vlocals(V->frames[F->parent].scan, F->callpc); pc = F->callpc + 1;
   }
 }
 

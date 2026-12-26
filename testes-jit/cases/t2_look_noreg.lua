@@ -1,6 +1,6 @@
 -- 'if a[i]', loaded and tested by one template that does not ask whether 'a' is
 -- a table: when 'a' was to be checked on its way to a register and finds none
--- free, it has to be checked in its slot ('anyload').  It read the address 7
+-- free, it has to be checked in its slot.  It read the address 7
 local function two (a, b, m, v, late)
   local s, p, q, r = 1, 1, 2, 3
   for n = 1, m do

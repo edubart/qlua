@@ -44,6 +44,21 @@ local HOW = {
   ["files.lua"] = {"d"},
 }
 
+-- Tables that a file makes only to run out of memory: the JIT does not make a table that
+-- nobody needs.  There, each gets a use (T is there, and gives the memory limits)
+local FORCED = {["locals.lua"] = 3}
+local function forced (name)
+  local f = assert(io.open(name))
+  local s, n = f:read("a"), 0
+  f:close()
+  s = s:gsub("(local (%a) = {})( +%-%- %a+ a memory error)", function (new, x, note)
+    n = n + 1
+    return new .. "; " .. x .. "[1] = " .. x .. "; tostring(" .. x .. ")" .. note
+  end)
+  assert(n == FORCED[name])
+  return load(s, "@" .. name)
+end
+
 -- self-check against all.lua's file list
 do
   local f = assert(io.open("all.lua"))
@@ -91,7 +106,7 @@ for _, name in ipairs(files) do
   local c0 = os.clock()
   local res
   if how[1] == "d" or how[1] == "ds" then
-    local f = assert(loadfile(name))
+    local f = assert(T and FORCED[name] and forced(name) or loadfile(name))
     local b = string.dump(f, how[1] == "ds")
     assert(collectgarbage("isrunning"))
     f = assert(load(b))

@@ -1,6 +1,6 @@
--- numbers given to inlined functions are constants in them ('argk'), constants
--- are stored when something needs them ('defconst'), and 'a and b or c' does not
--- test a number ('onlyway')
+-- numbers given to inlined functions are constants in them, constants
+-- are stored when something needs them, and 'a and b or c' does not
+-- test a number
 local N = 400
 
 -- all kinds of arithmetic and comparisons, integers and floats, both sides

@@ -9,38 +9,24 @@
 ** Helpers and the selector live in ljit_r_call.c.  See the family
 ** author guide at the top of ljit_stencil.h.
 **
-** Call protocol (stackless): a compiled CALL to a
-** compiled Lua function does the work of 'luaD_precall' inline, stores
-** the address of its return point (POST) in 'ci->u.l.jitret' and
-** jumps to the callee's prologue ('Proto.jit_entry') with ci = callee,
-** base = callee base.  Every other case (C functions, __call, uncompiled
-** callees, stack or CallInfo growth) is tail-called into
-** 'luaJ_h_callslow' ('luaD_precall'): a C function is done when it
-** returns (the helper polls the trap, then POST), a Lua callee goes
-** back to the driver (J_CALL).  RETURN* do 'luaD_poscall' and continue
-** in the caller through its 'jitret' (the CALL's POST companion, entered
-** with base = the result slot + 1, see CALL__post; no trap poll
-** needed: with hooks on RETURN* go back to the driver, RET_WITHHOOK; NULL
-** when the caller is interpreted: J_CONT), or leave the driver (J_DONE)
-** for CIST_FRESH frames.
+** Call protocol (stackless): a CALL of a compiled Lua function does the
+** work of 'luaD_precall' inline, stores the address of its return point,
+** CALL__post, in 'ci->u.l.jitret', and jumps to the callee's prologue
+** ('Proto.jit_entry') with ci = callee, base = callee base.  Every other
+** case (C functions, __call, uncompiled callees, stack or CallInfo growth)
+** goes to 'luaJ_h_callslow': it runs a C function, polls the trap and
+** enters CALL__post; for a Lua callee the driver goes on (J_CALL).
+** RETURN* do 'luaD_poscall' and jump to 'jitret' of the caller with 'ci' =
+** the caller and 'base' = the result slot + 1 (the 'base' of the returning
+** frame), from which CALL__post gets the caller's base without the two
+** dependent loads ci->previous->func.  With hooks on they go back to the
+** driver (RET_WITHHOOK), as for an interpreted caller ('jitret' NULL:
+** J_CONT) and for CIST_FRESH frames (J_DONE).
 */
 
 #define ljit_s_call_c
 
 #include "ljit_stencil.h"
-
-
-/*
-** Return protocol.  A compiled CALL stores in 'jitret' the address of its POST
-** companion (CALL__post), and every return path jumps there with 'ci' =
-** the caller and 'base' = the result slot + 1 (the returning frame's
-** 'func' + 1, i.e. its own 'base' in RETURN0/RETURN1, I4); POST turns it
-** into the caller's base without a load: base - 1 - A.  This takes the
-** two dependent loads ci->previous->func off the path from a return to
-** the caller's next instruction.  C functions (luaJ_h_callslow) poll
-** the trap themselves and enter POST the same way.
-*/
-
 
 /*
 ** Continue in the caller 'pci' after the frame 'ci', with callstatus 'cs',
@@ -108,12 +94,8 @@ JIT_STENCIL(CALL__b0) {
 
 
 /*
-** Return point of every CALL ('jitret' and the C-function path of
-** 'luaJ_h_callslow'), laid out right after the CALL and falling into the
-** next instruction: entered with 'ci' = this frame and 'base' = R[A] + 1
-** (where the callee's results start), it restores this frame's base.
-** No trap poll: RETURN* test the hooks before returning and
-** 'luaJ_h_callslow' polls after a C function.  Never JIT_GOTO(POST) with
+** Return point of every CALL, laid out right after it and falling into the
+** next instruction.  No trap poll, see above.  Never JIT_GOTO(POST) with
 ** this frame's base.
 */
 JIT_STENCIL(CALL__post) {
@@ -123,8 +105,9 @@ JIT_STENCIL(CALL__post) {
 
 
 /*
-** OP_TAILCALL.  Fast path (compiled Lua callee, room on the stack): 'luaD_pretailcall' inline, then jump to the
-** callee's prologue, which finds no missing parameters and checks hooks.
+** OP_TAILCALL.  Fast path (compiled Lua callee, room on the stack): 'luaD_pretailcall'
+** inline, then a jump to the callee's prologue, which finds no missing
+** parameters and checks hooks.
 ** Everything else is TAIL-called into 'luaJ_h_tailslow' (no frame here).
 */
 /* (raises nothing and leaves the stack; L->top above all variables, as there) */

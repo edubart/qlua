@@ -1,7 +1,7 @@
 -- regions: SETUPVAL whose value is a pending copy of another upvalue
 -- ('U2 = U1').  The write ends the copies of upvalues first; the copy may
 -- get no register then (all are taken), and the value must come from the
--- slot ('lowsetupval' of ljit_v.c), not from the register of before.
+-- slot, not from the register of before.
 local F1, F2 = 1.5, 0.0
 local I1, I2 = 3, 0
 

@@ -1,5 +1,5 @@
 -- Comparisons with integers in more upvalues than there are registers: loaded
--- where they are compared ('cmpopnds'); and they become floats or other values.
+-- where they are compared; and they become floats or other values.
 local A, B, C, D, E, F, G, H = 1, 2, 3, 4, 5, 6, 7, 8
 local lo, hi = 2, 6
 local function run (t)

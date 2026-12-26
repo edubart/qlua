@@ -2,7 +2,7 @@
 ** $Id: ljit_emit.h $
 ** Copy-and-patch JIT: interface between the JIT core (ljit.c), the
 ** generated stencil table (ljit_stencils.h) and the family runtime
-** files (ljit_r_<fam>.c: selectors, hole functions, helpers).
+** files (ljit_r_<fam>.c: selectors, helpers).
 ** See Copyright Notice in lua.h
 **
 ** Not seen by the Lua core (the core sees ljit.h only).  Stencil
@@ -249,7 +249,7 @@ LUAI_DDEC(const JitReloc luaJ_strel[];)
 #define jit_strel(s)	(luaJ_strel + (s)->rel)
 
 /*
-** Compilation context passed to selectors and hole functions.
+** Compilation context passed to selectors.
 */
 #define JIT_ST_NONE	(-1)
 
@@ -279,14 +279,12 @@ typedef struct JitTpl {
   unsigned total;       /* of all blocks */
   unsigned nhead;       /* bytes before the nodes ('lastfree', ltable.c) */
   lu_byte n, at[MAXTPLNODES];  /* ('base') its keys: their nodes in their order */
-  lu_byte cut, prev;    /* 1 + the node of the last one, if the others are where they
-                           are without it, and the one that leads to it */
-  lu_byte cutfree;      /* LASTFREE without it (8 nodes or more) */
-  unsigned short cutlid;  /* the layout without it, and the link of 'prev' */
-  int prevnext;
   int pc, last, reg;    /* its NEWTABLE, the SETFIELD of its last key, and their A */
   Table t;              /* (no object: not known to the collector) */
 } JitTpl;
+
+/* the field 'lastfree' of large hash parts ('getlastfree', ltable.c) */
+#define LASTFREE(n)	(((Node **)(n))[-1])
 
 typedef struct JitCtx {
   lua_State *L;
@@ -321,6 +319,7 @@ LUAJ_FUNC int luaJ_select_table (JitCtx *J, int pc);
 /* tier-2 emitter support (ljit.c, for ljit_v.c) */
 LUAJ_FUNC const JitStencil *luaJ_stencil (int st);
 LUAJ_FUNC uint32_t luaJ_t1saw (const Proto *p, int pc);
+LUAJ_FUNC int luaJ_t1moved (const Proto *p, int pc);
 LUAJ_FUNC int luaJ_findstencil (const char *name, uint32_t h);
 LUAJ_FUNC unsigned char *luaJ_codealloc (lua_State *L, size_t size);
 LUAJ_FUNC int luaJ_codeseal (lua_State *L, unsigned char *code, size_t size);
@@ -345,8 +344,6 @@ LUAJ_FUNC const void *luaJ_postaddr (const Proto *p, int pc);
 
 
 /* metamethods that are Lua functions, called without C (ljit_r_mm.c) */
-LUAJ_FUNC CallInfo *luaJ_mmframe (lua_State *L, CallInfo *ci, const TValue *f,
-    const TValue *p1, const TValue *p2, const TValue *p3, void *cont);
 LUAJ_FUNC CallInfo *luaJ_mmget (lua_State *L, CallInfo *ci, const TValue *t,
     TValue *key, StkId val, lu_byte tag, void *cont);
 LUAJ_FUNC CallInfo *luaJ_mmset (lua_State *L, CallInfo *ci, const TValue *t,
@@ -459,10 +456,6 @@ LUAJ_HELPER void luaJ_h_concat (lua_State *L, CallInfo *ci, StkId ra,
                                 unsigned int n);
 LUAJ_HELPER void luaJ_h_close (lua_State *L, CallInfo *ci, StkId ra);
 LUAJ_HELPER void luaJ_h_tbc (lua_State *L, CallInfo *ci, StkId ra);
-LUAJ_HELPER l_noret luaJ_h_errnnil (lua_State *L, CallInfo *ci,
-                                    unsigned int bx) LUAJ_COLD;
-/* loop */
-LUAJ_HELPER int luaJ_h_forprep (lua_State *L, StkId ra) LUAJ_COLD;
 /* mm */
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmpost (lua_State *L, CallInfo *ci,
                                             StkId base);
@@ -482,6 +475,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_nilfield (lua_State *L, CallInfo *ci,
                                       StkId base, const JitTpl *tpl, void *cont);
 LUAJ_FUNC int luaJ_tplplaces (lua_State *L, Table *t, const JitTpl *tpl,
                               const TString *no);
+LUAJ_FUNC Table *luaJ_own (lua_State *L);
 LUAJ_FUNC JitTpl *luaJ_tplkey (lua_State *L, const JitTpl *tpl, TString *key);
 LUAJ_HELPER int luaJ_h_haslid (lua_State *L, Table *t, int want);
 LUAJ_FUNC int luaJ_givelid (lua_State *L, Table *t);
