@@ -113,7 +113,7 @@ typedef struct VLib {
 
 static MakeFn vsame, vfloor, vdeg, vrad, vrem, vextreme, vmathtype, vrandom, vlenof, vonebyte,
   vbytes, vcharof, vsub, vnewstr, vresults, vtostring, vtype, vassert, vgetmeta,
-  vsetmetatable, vinsert, vremove;
+  vsetmetatable, vfieldof, vinsert, vremove;
 
 static const VLib vlib[] = {
   [VL_MOD] =    {0, "", "ff", OP_(C_MOD, TY_FLT, "t2_vcallm_5", luaJ_h_nummod)},
@@ -200,6 +200,7 @@ static const VLib vlib[] = {
   {'b', "rawlen", "s",       MAKE(vlenof)},
   {'b', "getmetatable", "t", MAKE(vgetmeta)},
   {'b', "setmetatable", "oo", MAKE(vsetmetatable)},
+  {'b', "rawget", "ts",      MAKE(vfieldof)},
 };
 
 #define NVLIB	((int)(sizeof(vlib) / sizeof(vlib[0])))
@@ -670,6 +671,21 @@ static VR vsetmetatable (VC *V, const VLibCall *c) {
     }
   }
   return (VR)fail(V->R, "v:metatable");
+}
+
+/* rawget(t, "name"), where the layout of 't' tells whether the field is there.  (An
+   operator's metamethod that calls it could not be compiled in place otherwise) */
+static VR vfieldof (VC *V, const VLibCall *c) {
+  VR t = c->arg[0], key = c->arg[1], guard;
+  Table *h = (Table *)V->ex[t];
+  const TString *s = (const TString *)V->ex[key];
+  const TValue *o;
+  if (h == NULL || !ISK(key) || !strisshr(s) || !vlayout(V, t, &guard))
+    return (VR)fail(V->R, "v:rawget");
+  o = vseenkey(V, h, s);
+  if (V->R->why == NULL && isabstkey(o)) return vkbits(V, TY_NIL, 0);
+  if (V->R->why || ttisnil(o)) return (VR)fail(V->R, "v:rawget");
+  return vnamed(V, t, s, 0, 0);
 }
 
 /* table.insert(t, v) */
