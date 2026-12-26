@@ -19,7 +19,7 @@ A.__metatable = false
 for i = 1, 400 do if class(objs[1]) == false then h = h + 1 end end
 A.__metatable = nil
 for i = 1, 400 do if class(objs[1]) == A then h = h + 1 end end
-print(h, class(""), pcall(getmetatable))
+print(h, class("") == getmetatable("a"), pcall(getmetatable))
 -- rawget: no '__index'
 local function raw (t) return rawget(t, "x") end
 local function rawname (t) return rawget(t, "name") end
