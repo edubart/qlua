@@ -621,6 +621,41 @@ int luaJ_getany (Table *t, const TValue *key, TValue *v) {
   setnilvalue(v);
   return t->metatable == NULL || luaJ_mutated("t2.val.getanymt");
 }
+/* 'luaH_next' (the entry after 'key' goes to 'out') that raises no error: it gives -1 */
+int luaJ_nextkey (lua_State *L, Table *t, const TValue *key, StkId out) {
+  unsigned asize = t->asize, size = sizenode(t), i = 0;
+  if (ttisinteger(key) && l_castS2U(ivalue(key)) - 1u < asize) i = cast_uint(ivalue(key));
+  else if (ttisshrstring(key)) {
+    const Node *n = gnode(t, lmod(tsvalue(key)->hash, size));
+    while (keyval(n).gc != gcvalue(key)) {  /* (its value may be gone, so it can be dead) */
+      if (gnext(n) == 0) return -1;
+      n += gnext(n);
+    }
+    i = asize + cast_uint(n - gnode(t, 0)) + 1;
+  }
+  else if (!ttisnil(key)) {
+    setobj(L, s2v(out), key);
+    if (tagisempty(luaH_get(t, key, s2v(out + 1)))) return -1;
+    return luaH_next(L, t, out);
+  }
+  for (; i < asize; i++) {
+    lu_byte tag = *getArrTag(t, i);
+    if (!tagisempty(tag)) {
+      setivalue(s2v(out), cast_int(i) + 1);
+      farr2val(t, i, tag, s2v(out + 1));
+      return 1;
+    }
+  }
+  for (i -= asize; i < size; i++) {
+    const Node *n = gnode(t, i);
+    if (!isempty(gval(n))) {
+      getnodekey(L, s2v(out), n);
+      setobj2s(L, out + 1, gval(n));
+      return 1;
+    }
+  }
+  return 0;
+}
 
 /*
 ** Slow path of every table get/set stencil (GETTABUP, GETTABLE, GETI,
