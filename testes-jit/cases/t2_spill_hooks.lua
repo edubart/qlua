@@ -57,8 +57,18 @@ local function hook()
   debug.sethook()
 end
 
+-- (what earlier calls left in the stack is no temporary of 'big')
+local function clean ()
+  local a1, a2, a3, a4, a5, a6, a7, a8, a9, a10, a11, a12, a13, a14, a15, a16,
+        a17, a18, a19, a20, a21, a22, a23, a24, a25, a26, a27, a28, a29, a30,
+        a31, a32, a33, a34, a35, a36, a37, a38, a39, a40, a41, a42, a43, a44,
+        a45, a46, a47, a48, a49, a50, a51, a52, a53, a54, a55, a56, a57, a58,
+        a59, a60
+end
+
 for it = 1, 40 do
   local mode = it % 4
+  clean()
   hookn, hookk, hookmode = 0, 3 + it % 17, mode
   if it % 5 ~= 0 then debug.sethook(hook, "", 1 + it % 3) end
   P(pcall(big, 8 + it % 5, 1, 2, 3, 4, 5, 6, 0.5, 1.5, 2.5, 3.5, 4.5, 5.5, 6.5, 7.5, 8.5))

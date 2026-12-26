@@ -179,7 +179,6 @@ static VR vreal (VC *V, VR r) {
     if (V->st.s[o->name[j]] == 0 || o->key[j] == VMT) continue;
     x = V->st.s[o->name[j]] = vrd(V, &V->st, o->name[j]);
     VDECIDED(x);  /* (a nil is not stored) */
-    if (VI(x)->ty == TY_WAYS) V->R->why = "v:any";
     if (VI(x)->ty != TY_NIL) on[n++] = (unsigned char)j;
     if (VISOBJ(x)) vreal(V, x);
   }
@@ -205,7 +204,8 @@ static VR vreal (VC *V, VR r) {
         append(V, VO_STAG, TY_NIL, t, 0, x, (int)offsetof(Table, flags), V->st.block);
     }
     at = (int)vobplace(o, d, j, &item);
-    y.tt_ = vtags[VI(x)->ty]; y.value_.gc = (GCObject *)V->ex[x];
+    y.tt_ = vtags[VI(x)->ty != TY_WAYS ? VI(x)->ty : V->ity[x] == TY_NIL ? 0 : V->ity[x]];
+    y.value_.gc = (GCObject *)V->ex[x];
     if (item) {
       obj2arr(e, (unsigned)at - 1, &y);
       kt = at - 1 + (int)sizeof(unsigned); at *= -8;
@@ -218,10 +218,11 @@ static VR vreal (VC *V, VR r) {
     }
     base = vemit(V, VO_PTR, TY_TAB, t, 0, 0, item ? (int)offsetof(Table, array) :
                  (int)offsetof(Table, node), item ? VK_ARR : VK_WORLD);
-    if (VI(x)->ty == TY_MIX) {
-      append(V, VO_PUTNUM, TY_MIX, base, 0, VI(x)->b, item ? kt + 1 - (int)sizeof(unsigned) :
-             VFIELD + at, V->st.block);
-      VI(V->n - 1)->d = VI(x)->a;
+    if (VI(x)->ty == TY_MIX || VI(x)->ty == TY_WAYS) {
+      int mix = (VI(x)->ty == TY_MIX);
+      append(V, VO_PUTNUM, VI(x)->ty, base, 0, mix ? VI(x)->b : x,
+             item ? kt + 1 - (int)sizeof(unsigned) : VFIELD + at, V->st.block);
+      if (mix) VI(V->n - 1)->d = VI(x)->a;
       continue;
     }
     if (VI(x)->ty != TY_BOOL) append(V, VO_STORE, VI(x)->ty, base, 0, x, at, V->st.block);
@@ -375,6 +376,10 @@ static int vlowobj (VC *V, int pc) {
     }
     v = vrkc(V, i);
     if (R->why) return 0;
+    if (VI(v)->ty == TY_WAYS && VISOBJ(o)) {
+      if (vfact(V, VF->code + pc)) o = vreal(V, o);  /* (it was nil once) */
+      else PURE(VO_NZ, 0, PURE(VO_TMPI, TY_INT, v, 0, 0), 0, 0);
+    }
     if (VISOBJ(o) && vobset(V, o, op == OP_SETI ? NULL : tsvalue(&k[b]), b, v))
       return R->why == NULL;
   }

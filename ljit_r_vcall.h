@@ -396,9 +396,10 @@ static int vcall (VC *V, int pc) {
   if (b == 0) b = V->st.open - (F->off + a);
   V->st.open = 0;
   if (V->R->why) return 0;
-  if (VI(fn)->ty == TY_CFN && b > 1 && N->want >= 0 && !tail && !N->mm && !F->pcall) {
+  if (VI(fn)->ty == TY_CFN && b > 1 && N->want >= 0 && !tail && !N->mm && !F->pcall &&
+      V->ex[fn] == (void *)(uintptr_t)luaJ_pcall) {
     VR f = RD(a + 1);
-    if (VI(f)->ty == TY_FN && V->ex[f] && V->ex[fn] == (void *)(uintptr_t)luaJ_pcall) {
+    if (VI(f)->ty == TY_FN && V->ex[f]) {
       (void)vkfn(V, fn);
       if (V->room < F->off + a + 3 + LUA_MINSTACK) V->room = F->off + a + 3 + LUA_MINSTACK;
       N->pcall = 1; V->mm = 1;

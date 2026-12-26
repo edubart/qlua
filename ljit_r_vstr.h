@@ -510,6 +510,12 @@ static int vlibcall (VC *V, int pc, int n) {
     return fail(R, "v:function");
   if (ISITER(i) || n < 0 || n > 8) return fail(R, "v:arguments");
   name = luaJ_libname(cf, &lib);
+  if (n == 1 && ISLIB('b', "type") && VI(RDW(a + 1))->ty == TY_WAYS) {
+    VR x = RDW(a + 1), y = viarith(V, VO_BAND, PURE(VO_TMPI, TY_INT, x, 0, 0), vkint(V, 15));
+    vccall(V, a + 1 + n);
+    return vcresult(V, i, vemit(V, VO_LOAD, TY_STR,
+                    vkint(V, (lua_Integer)ADDR(&luaJ_name(R->L, 0))), y, y, 0, -1));
+  }
   for (j = 0; j < n; j++) {
     arg[j] = RD(a + 1 + j); VDECIDED(arg[j]);
     if (VISOBJ(arg[j]) && !ISLIB('b', "type") && !ISLIB('b', "setmetatable"))

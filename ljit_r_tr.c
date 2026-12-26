@@ -170,6 +170,7 @@ typedef int State;
 				   and 0x100 */
 #define OWN_EXPECT(ty)	((uint64_t)(ty) << 40)  /* and the type that it did not have */
 #define OWN_WAY		((uint64_t)1 << 60)	/* no check: a rare way to there */
+#define OWN_ANY		((uint64_t)1 << 47)	/* the type of a value that had several */
 #define OWN_SET		32	/* (in 'here') a store may be of any item */
 #define OWN_GROW	((uint64_t)1 << 61)	/* a store that was none after the last item */
 #define OWN_TMP		((uint64_t)1 << 62)	/* the value is in the slot of bit 48 on */
@@ -2210,7 +2211,7 @@ static int learnown (lua_State *L, TRVer *v, const TRGuard *g, uint64_t why,
   if (why & OWN_SLOT) { ty = (int)(why >> 40 & 15); why &= ~OWN_EXPECT(15); }
   if (tmp) why &= ((uint64_t)1 << 48) - 1;
   key = (const void *)(uintptr_t)(why & ~(OWN_GROW | OWN_FAR | 3));
-  if (!(why & (OWN_SLOT | OWN_WAY))) {
+  if (!(why & (OWN_SLOT | OWN_WAY | OWN_ANY))) {
     OpCode op = GET_OPCODE(*(const Instruction *)key);
     if (op == OP_CALL || op == OP_TAILCALL) {
       if (!now) return 0;  /* (which function was that?) */
@@ -2225,7 +2226,7 @@ static int learnown (lua_State *L, TRVer *v, const TRGuard *g, uint64_t why,
   }
   if (ty) f->slot |= (short)(1 << ty);
   if (tag >= 0) f->nc = 0x100u | (uint32_t)tag;
-  if (tmp && (GET_OPCODE(*(const Instruction *)key) == OP_GETFIELD ||
+  if (tmp && !(why & OWN_ANY) && (GET_OPCODE(*(const Instruction *)key) == OP_GETFIELD ||
               GET_OPCODE(*(const Instruction *)key) == OP_GETTABUP ||
               GET_OPCODE(*(const Instruction *)key) == OP_SELF))
     bit = OWN_SET;  /* (see 'vanyfield') */
