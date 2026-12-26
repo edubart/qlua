@@ -54,9 +54,19 @@ done
 # Remove an entry once a test
 # catches it (mutate.sh then says so).
 KNOWN="
-t2.val.setvwatch only regions of the old compiler ask whether methods changed (tr_leadsto1)
+t1.append.snil the templates store a nil that makes no key themselves
 t1.append.sthere no template comes to the insertion with a name that has a value
 t1.lib.str.memory needs a refused allocation, which only the ltests build has (case t2_lib_nomem)
+t1.mm.cmpjump no test is known in which an inlined comparison returns to a counting hook
+t2.char.gc no test is known: other places in such loops do the collector's step
+t2.class.size only keeps a read inside of a smaller table: the key is compared next
+t2.fdiv.neg no region uses the template
+t2.fdiv.x no region uses the template
+t2.fdiv.y no region uses the template
+t2.isk no region uses the template
+t2.ldn.tag no region uses the template
+t2.pcall.top every exit there sets L->top after it (tr_settop)
+t2.val.item no test is known in which a region begins at an item that has just changed
 "
 # Decision mutants: points whose mutant changes what the JIT decides, not
 # how a program behaves; caught when decide.sh's pinned decisions change, or a

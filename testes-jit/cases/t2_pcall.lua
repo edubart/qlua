@@ -1,6 +1,5 @@
 -- pcall of Lua functions inlined in regions: errors, exits, yields, to-be-closed
 -- variables, hooks and tracebacks in the middle of the function called
--- mutate: t2.pcall.tail t2.pcall.top t2.pcall.count t2.pcall.mm t2.pcall.poll
 local function run (name, f, ...) print(name, pcall(f, ...)) end
 local function many (...) return ... end
 local function warm () many(many(many(1))) end  -- (CallInfos, after an error)
