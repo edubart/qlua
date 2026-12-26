@@ -68,7 +68,8 @@ OP(FIX,     V_VAL | V_CHK,  U_AB)   /* a, but if the tag b is that of an integer
 OP(LEN,     V_VAL | V_CHK,  U_AB)   /* of table a (a check, too) */
 OP(LIBX,    V_VAL | V_CHK,  U_AB)   /* as VO_LIB, but it may refuse (a check, too) */
 OP(FIND,    V_VAL | V_CHK,  U_AB)   /* the address of what table a has for the string or
-                                       object b (a check, too: that it is no long string) */
+                                       object b, or of a nil (without an exit; placed as
+                                       a check, since one of its tag follows) */
 OP(SAME,    V_VAL | V_CHK,  U_AB)   /* are the values a and b, of any type, equal? (a check,
                                        too: no '__eq') */
 OP(ATIS,    V_VAL | V_CHK,  U_AB)   /* 1, or 0 if a, which is a VO_FIND in table b, leads to

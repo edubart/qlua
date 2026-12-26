@@ -662,22 +662,19 @@ JIT_STENCIL(vkey_##t) {  \
   JIT_NEXT(); }
 EACHI(VKEY)
 /* I5 = the address of the value that the table in register t has for the string I5
-   (vfind), or for the object I5 with tag B (vfindp); PC1: a nil */
-#define VFIND(nm,t,CK,START,SAME)  \
+   (vfind; a long one is never found), or for the object I5 with tag B (vfindp); PC1: a nil */
+#define VFIND(nm,t,START,SAME)  \
 JIT_STENCIL(nm##_5_##t) {  \
   const Table *h = PH(t);  \
   const GCObject *key = (const GCObject *)(uintptr_t)I(5);  \
   const Node *n;  \
-  CK  \
   for (n = START; keyval(n).gc != key || !(SAME); n += gnext(n))  \
     if (gnext(n) == 0) { I(5) = JIT_U64(PC1); JIT_NEXT(); }  \
   I(5) = (lua_Integer)(uintptr_t)gval(n);  \
   JIT_NEXT(); }
 #define VFINDS(t)  \
-  VFIND(vfind, t, T2_X0IF(key->tt != LUA_VSHRSTR, "t2.val.short"),  \
-        MAINPOS(h, ((const TString *)key)->hash), keyisshrstr(n))  \
-  VFIND(vfindp, t, , gnode(h, jit_hashmod(h, point2uint(key))),  \
-        keytt(n) == JIT_U32(B))
+  VFIND(vfind, t, MAINPOS(h, ((const TString *)key)->hash), keyisshrstr(n))  \
+  VFIND(vfindp, t, gnode(h, jit_hashmod(h, point2uint(key))), keytt(n) == JIT_U32(B))
 EACHR(VFINDS)
 /* the same for the short string PC0 with hash KO */
 #define VFINDK(t)  \

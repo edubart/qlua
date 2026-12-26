@@ -699,19 +699,13 @@ static int vinscode (VC *V, VR r) {
       const TString *s = VI(i->b)->ty == TY_STR && ISK(i->b) ?
                          (const TString *)V->ex[i->b] : NULL;
       int obj = VI(i->b)->ty != TY_STR;
-      if (s && s->tt == LUA_VSHRSTR) {
-        if ((a = vireg(V, i->a, 7)) < 0 ||
-            !(t = item(R, stidx("tm_vfindk_5_%d", a)))) return 0;
-        t->pc0 = ADDR(s); t->ko = s->hash; t->pc1 = ADDR(&G(R->L)->nilvalue);
-        if (!movereg(R, TY_INT, d, ISCR)) return 0;
-        t = NULL;
-        break;
-      }
-      if ((b = vireg(V, i->b, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, b) ||
-          (a = vireg(V, i->a, 7)) < 0 ||
-          !(t = item(R, stidx(obj ? "tm_vfindp_5_%d" : "tm_vfind_5_%d", a)))) return 0;
-      if (obj) { t->baked = 1; t->bn[0].off = vtags[VI(i->b)->ty]; }
-      else t->x0 = vcheckref(V, i);
+      if (s && s->tt != LUA_VSHRSTR) s = NULL;
+      if (!s && ((b = vireg(V, i->b, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, b))) return 0;
+      if ((a = vireg(V, i->a, 7)) < 0 ||
+          !(t = item(R, stidx(s ? "tm_vfindk_5_%d" : obj ? "tm_vfindp_5_%d" :
+                              "tm_vfind_5_%d", a)))) return 0;
+      if (s) { t->pc0 = ADDR(s); t->ko = s->hash; }
+      else if (obj) { t->baked = 1; t->bn[0].off = vtags[VI(i->b)->ty]; }
       t->pc1 = ADDR(&G(R->L)->nilvalue);
       if (!movereg(R, TY_INT, d, ISCR)) return 0;
       t = NULL;

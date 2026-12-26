@@ -608,8 +608,7 @@ static VR vfound (VC *V, VR t, VR key, int ty) {
   if (V->tmp == 0) V->tmp = 1;
   if (opt) is = TAGGED(VO_ATIS, TY_INT, node, t, ty -= TY_OPT);
   else {
-    vemit(V, VO_ATTAG, ty, node, 0, 0, ty,
-          ty == TY_MIX && !luaJ_mutated("t2.val.findnum") ? VK_TAGS : VK_TAG(ty));
+    vemit(V, VO_ATTAG, ty, node, 0, 0, ty, VK_TAG(ty));
     if (!luaJ_mutated("t2.val.findfloor")) V->floor = V->at;
   }
   r = vreadat(V, &P, ty);
@@ -718,7 +717,7 @@ static int vfixed (VC *V, VR t, const TString *key, const TRFact *f, int any) {
   const TValue *o;
   if (h == NULL || ISFRESH(t)) return h != NULL;
   if (f && (f->here & (OWN_SET | OWN_EACH)))  /* what fails here will for its other keys */
-    VI(t)->exact += VI(t)->exact == 0 || (f->here & OWN_SET);
+    VI(t)->exact = (VR)(VI(t)->exact + (VI(t)->exact == 0 || (f->here & OWN_SET)));
   if ((f && (f->here & any)) || VI(t)->exact > 2) return 0;
   if (!VI(t)->exact) return 1;
   o = vseenkey(V, h, key);
