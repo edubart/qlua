@@ -727,14 +727,12 @@ static int vfixed (VC *V, VR t, const TString *key, const TRFact *f, int any) {
 /* field 'key' by the layout that was seen, unless that failed twice, or that one does not
    tell (a dead key) */
 VR vgetfield (VC *V, VR t, const TString *key) {
-  const TRFact *f = vfact(V, VF->code + V->pc);
-  Table *h;
   if (V->R->why || !ISTAB(t)) return 1;
-  h = (Table *)V->ex[t];
-  if (!(h != NULL && isabstkey(vseenkey(V, h, key)) && !isdummy(h) &&
-        luaJ_givelid(V->R->L, h) == 0) &&  /* (large: no layout tells it) */
-      V->R->why == NULL && vfixed(V, t, key, f, OWN_SET | OWN_AGAIN | 1))
-    return vnamed(V, t, key, 0);
+  if (vfixed(V, t, key, vfact(V, VF->code + V->pc), OWN_SET | OWN_AGAIN | 1)) {
+    VR r = vnamed(V, t, key, 0);
+    if (V->R->why == NULL) return r;
+    V->floor = 0;
+  }
   return vanynamed(V, t, key);
 }
 
