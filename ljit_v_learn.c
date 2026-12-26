@@ -89,13 +89,14 @@ static int learn (lua_State *L, TRVer *v, const TRGuard *g, const TRCheck *c,
   if (tag >= 0) f->tag = 0x100u | (uint32_t)tag;
   if (c->slot >= 0 && op >= 0) {
     int isnew = tag >= 0 && vnewtype(f, tag);
-    if (op == OP_GETFIELD || op == OP_GETTABUP || op == OP_SELF) {
-      if (isnew) return 1;  /* (see 'vanyfield') */
+    if (op == OP_GETFIELD || op == OP_GETTABUP || op == OP_SELF || bit == FAILED_PLACE) {
+      if (isnew) return 1;  /* (see 'vanyfield', 'vrawany') */
       bit = FAILED_PLACE;
     }
     else if ((op == OP_GETTABLE || op == OP_GETI) && isnew && (f->failed & FAILED_AGAIN))
       return 1;  /* (see 'vitem') */
   }
+  if (bit == FAILED_STUCK) { f->failed |= FAILED_STUCK | FAILED_AGAIN; return 1; }
   if (f->failed & bit) bit = (f->failed & FAILED_AGAIN) ? FAILED_STUCK : FAILED_AGAIN;
   if (f->failed & bit) return 0;
   if (bit == FAILED_STUCK && (f - v->fact >= g->v->nfact ||
@@ -339,11 +340,14 @@ TRCheck vcheckof (const VC *V, const VIns *i) {
       if (VI(i->a)->ty == TY_WAYS) c.at.part = AT_OPERAND;
       c.slot = (short)VTMPAT(V, i);
       c.expected = (unsigned char)(i->op == VO_TMP && (i->k & 3) == 1 ? FAILED_NUM : ty);
+      if (VI(i->a)->op == VO_GET && VI(i->a)->c && VI(i->a)->k == VRAW)
+        c.expected = FAILED_PLACE;
       break;
     case VO_ATIS: case VO_ATTAG: c.slot = (short)V->top; c.expected = FAILED_NUM; break;
     case VO_ITEMN: c.expected = FAILED_NUM; break;
     case VO_TAG: case VO_ALL: c.expected = (unsigned char)ty; break;
-    case VO_GROW: case VO_GETA: case VO_KEY: case VO_NEXT: c.expected = FAILED_PLACE; break;
+    case VO_GROW: case VO_GETA: case VO_KEY: case VO_NEXT: case VO_MTOF:
+      c.expected = FAILED_PLACE; break;
     case VO_LID:
       if (GET_OPCODE(*q) >= OP_GETTABUP && GET_OPCODE(*q) <= OP_SELF)
         c.expected = FAILED_EARLY;  /* (see 'vfixed') */

@@ -163,7 +163,7 @@ static const VLib vlib[] = {
   {'m', "atan", "nn",        CALL2(atan2)},
   {'m', "fmod", "ii",        OP_(C_REM, TY_INT, "t2_irem", 0), MAKE(vrem)},
   {'m', "fmod", "kk",        OP_(C_CALL, TY_FLT, "t2_vcallf_5", ffmod)},
-  {'m', "type", ".",         MAKESTR(vmathtype)},
+  {'m', "type", "w",         MAKESTR(vmathtype)},
   {'r', "", "",              MAKE(vrandom)},
   {'r', "", "i",             MAKE(vrandom)},
   {'r', "", "ii",            MAKE(vrandom)},
@@ -522,11 +522,16 @@ static VR vtype (VC *V, const VLibCall *c) {
 }
 
 static VR vmathtype (VC *V, const VLibCall *c) {
-  VR x = c->arg[0];
-  if (VI(x)->ty == TY_MIX)  /* by its tag */
-    return vnameat(V, NM_INTEGER, vintarith(V, VO_BAND,
-                                    vintarith(V, VO_SHR, VI(x)->b, vconstint(V, 4)),
-                                    vconstint(V, 1)));
+  VR x = c->arg[0], tag = VI(x)->ty == TY_MIX ? VI(x)->b : 0;
+  if (VI(x)->ty == TY_WAYS) {  /* a number, unless that failed */
+    if (vfact(V, VF->code + V->pc)) return (VR)fail(V->R, "v:failed");
+    tag = PURE(VO_TMPI, TY_INT, x, 0, 0);
+    x = vintarith(V, VO_BAND, tag, vconstint(V, 15));
+    if (!luaJ_mutated("t2.val.mathtype")) PURE(VO_IS, TY_INT, x, vconstint(V, LUA_TNUMBER), 0);
+  }
+  if (tag) return vnameat(V, NM_INTEGER, vintarith(V, VO_BAND,
+                                                   vintarith(V, VO_SHR, tag, vconstint(V, 4)),
+                                                   vconstint(V, 1)));
   return ISNUM(x) ? VNAME(V, VI(x)->ty == TY_INT ? NM_INTEGER : NM_FLOAT)
                   : vconstbits(V, TY_NIL, 0);
 }
@@ -640,10 +645,12 @@ static VR vresults (VC *V, const VLibCall *c) {
 */
 
 /* getmetatable of a value of any type: that or nil */
-static VR vanymeta (VC *V, VR x) {
+static VR vanymeta (VC *V, VR x, const TRFact *f) {
   VR m;
-  if (vfact(V, VF->code + V->pc) != NULL)  /* (one has a '__metatable') */
+  if (!V->loop) PUREG(VO_NODUE, 0, 0, 0, 0, vhere(V, V->st.block));  /* (see 'vlibcall') */
+  if (f && (f->failed & FAILED_PLACE))  /* (one has a '__metatable') */
     return (VR)fail(V->R, "v:metatable");
+  x = vways(V, x);
   m = WORLD(VO_MTOF, TY_TAB, x, 0, luaJ_mutated("t2.val.mtofmt") ? 0 :
             (int)offsetof(Table, metatable));  /* (what it reads: see 'vapart') */
   return append(V, VO_OPT, TY_OPT, m,
@@ -651,18 +658,17 @@ static VR vanymeta (VC *V, VR x) {
                 V->st.block);
 }
 
-/* getmetatable(t): that of a class without '__metatable', by its layout, or if that failed
-   by a look for it */
+/* getmetatable(t): that of a class without '__metatable', by its layout, or after that failed
+   (it was of another class) as for a value of any type */
 static VR vgetmeta (VC *V, const VLibCall *c) {
+  const TRFact *f = vfact(V, VF->code + V->pc);
   VR t = c->arg[0], guard, m;
-  if (VI(t)->ty == TY_WAYS) return vanymeta(V, t);
   if (VISOBJ(t)) t = vreal(V, t);
-  if (VI(t)->ty != TY_TAB) return (VR)fail(V->R, "v:metatable");
+  if (V->R->why) return 0;
+  if (VI(t)->ty != TY_TAB || V->example[t] == NULL || f) return vanymeta(V, t, f);
   m = vmeta(V, t, &guard);
-  if (V->example[t] == NULL) V->R->why = "v:metatable";
   if (V->R->why || m == 0) return vconstbits(V, TY_NIL, 0);
-  if (vfact(V, VF->code + V->pc) != NULL ||
-      !vlacks(V, m, luaJ_name(V->R->L, NM_META), guard)) {
+  if (!vlacks(V, m, luaJ_name(V->R->L, NM_META), guard)) {
     VR h = WORLDG(VO_LIB, TY_INT, m, m, VL_HIDDEN, guard);
     if (!luaJ_mutated("t2.val.hidden")) PURE(VO_IS, TY_INT, h, vconstint(V, 0), 0);
   }
@@ -697,18 +703,21 @@ static VR vsetmetatable (VC *V, const VLibCall *c) {
 }
 
 /* rawget(t, "name"), where the layout of 't' tells whether the field is there.  (An
-   operator's metamethod that calls it could not be compiled in place otherwise) */
+   operator's metamethod that calls it could not be compiled in place otherwise.)  Or once that
+   failed: wherever it is, a value of any type */
 static VR vfieldof (VC *V, const VLibCall *c) {
   VR t = c->arg[0], key = c->arg[1], guard = 0;
   Table *h = (Table *)V->example[t];
   const TString *s = (const TString *)V->example[key];
-  const TValue *o;
-  if (h == NULL || !ISK(key) || !strisshr(s) || !vlayout(V, t, &guard))
-    return (VR)fail(V->R, "v:rawget");
-  o = vseenkey(V, h, s);
-  if (V->R->why == NULL && isabstkey(o)) return vconstbits(V, TY_NIL, 0);
-  if (V->R->why || ttisnil(o)) return (VR)fail(V->R, "v:rawget");
-  return luaJ_mutated("t2.val.rawnil") ? vnamed(V, t, s, 0, 0) : vrawnamed(V, t, s);
+  if (h && ISK(key) && strisshr(s) && vfact(V, VF->code + V->pc) == NULL &&
+      vlayout(V, t, &guard)) {
+    const TValue *o = vseenkey(V, h, s);
+    if (V->R->why == NULL && isabstkey(o)) return vconstbits(V, TY_NIL, 0);
+    if (V->R->why == NULL && !ttisnil(o))
+      return luaJ_mutated("t2.val.rawnil") ? vnamed(V, t, s, 0, 0) : vrawnamed(V, t, s);
+  }
+  V->R->why = NULL;
+  return vrawany(V, t, key);
 }
 
 /* {table.unpack(t)}: a copy of the list, made at once; the SETLIST that follows has nothing

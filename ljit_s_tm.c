@@ -331,8 +331,8 @@ JIT_STENCIL(vget_##x##_##t) {  \
   JIT_NEXT(); }
 /* slot RA becomes the field 'key' of a table, or what its metatables lead to; or X0:
    that is a function, or far away.  The key is PC0, or I5: a string (vgets), but no
-   long one (X0), or another object (vgetv) */
-#define VGETF_(nm,t,T,k,CK,FIND)  \
+   long one (X0), or another object (vgetv).  RAW: without metatables */
+#define VGETF_(nm,t,T,k,CK,FIND,RAW)  \
 JIT_STENCIL(nm##_5_##t) {  \
   const Table *h = PH(t);  \
   const T *key = (const T *)k;  \
@@ -344,7 +344,7 @@ JIT_STENCIL(nm##_5_##t) {  \
     const Table *h1 = h;  \
     int left = 16;  /* (they may lead in a circle) */  \
     do {  \
-      if (h1->metatable == NULL ||  \
+      if (RAW || h1->metatable == NULL ||  \
           (v = t_hgetstr(h1->metatable, G(L)->tmname[TM_INDEX])) == NULL || isempty(v)) {  \
         setnilvalue(r); JIT_NEXT();  \
       }  \
@@ -367,10 +367,14 @@ TValue *t_hgetgco (const Table *h, const GCObject *key) {
   }
 }
 #define VGETF(t)  \
-  VGETF_(vgetf, t, TString, JIT_U64(PC0), , t_hgetstr)  \
+  VGETF_(vgetf, t, TString, JIT_U64(PC0), , t_hgetstr, 0)  \
+  VGETF_(vgetfr, t, TString, JIT_U64(PC0), , t_hgetstr, !JIT_MUTATED("t2.val.getraw"))  \
   VGETF_(vgets, t, TString, (uintptr_t)I(5),  \
-         T2_X0IF(key->tt == LUA_VLNGSTR, "t2.val.getlong"), t_hgetstr)  \
-  VGETF_(vgetv, t, GCObject, (uintptr_t)I(5), , t_hgetgco)
+         T2_X0IF(key->tt == LUA_VLNGSTR, "t2.val.getlong"), t_hgetstr, 0)  \
+  VGETF_(vgetsr, t, TString, (uintptr_t)I(5),  \
+         T2_X0IF(key->tt == LUA_VLNGSTR, "t2.val.getlong"), t_hgetstr,  \
+         !JIT_MUTATED("t2.val.getraws"))  \
+  VGETF_(vgetv, t, GCObject, (uintptr_t)I(5), , t_hgetgco, 0)
 /* needs a store of 'r' to 'h' no barrier? */
 #define NOBARRIER(h,r)	(!isblack(obj2gco(h)) || !iscollectable(r) || !iswhite(gcvalue(r)))
 /* the field I5, as in 'vgets' and 'vgetv', becomes slot RA; or X1: tier 1 does it */

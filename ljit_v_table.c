@@ -777,6 +777,33 @@ VR vanynamed (VC *V, VR t, const TString *key) {
   return vanyfield(V, t, vkname(V, key), VFACT);
 }
 
+/* rawget(t, key), a string, of tables of more than one layout */
+VR vrawany (VC *V, VR t, VR key) {
+  const Table *h = (const Table *)V->example[t];
+  GCObject *ob = vseenobj(V, key);
+  TRFact *f = VFACT;
+  TValue o, k;
+  int seen = f ? f->types : 0, ty;
+  VR r;
+  setnilvalue(&o);
+  if (h && ob) {
+    setgcovalue(V->R->L, &k, ob);
+    vrawget(h, &k, &o);
+    seen |= 1 << (ttisnil(&o) ? TY_NIL : vtypeof(&o));
+  }
+  if (f && f->tag) {
+    TValue u;
+    settt_(&u, cast_byte(f->tag));
+    seen |= 1 << vtypeof(&u);
+  }
+  if ((ty = vonetype(seen)) == 0) ty = TY_NIL;  /* (it will tell) */
+  if (f) f->types = seen;
+  r = vany(V, t, 0, key, VRAW, ty);
+  vexof(V, ty >= TY_OPT && ty != TY_WAYS ? VI(r)->a : r, &o);
+  if (ty == TY_WAYS) V->itemty[r] = (unsigned char)vtypeof(&o);
+  return r;
+}
+
 /* Is field 'key' of 't' read or stored at the place that was seen?  If there were other
    layouts ('f') the key may still be there ('vnamed', VO_KEY), unless that failed, too
    (or did for three keys of 't': its 'moved' counts them), or tier 1 saw it at several

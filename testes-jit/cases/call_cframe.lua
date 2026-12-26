@@ -24,6 +24,10 @@ case("results", function ()
   local t, o = {}, {}
   local S = slots(o)
   local function f (s, x)
+    if x then  -- (more slots than regions allow: they may leave out what is dead)
+      x(0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0,
+        0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0)
+    end
     math.randomseed(1); x = S.none; rawequal(s, s); x = S.one
     find(s, "b"); x = S.x
     local a = find(s, "b"); x = S.x

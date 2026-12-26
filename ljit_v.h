@@ -543,6 +543,7 @@ static const char vmt = 0;
 #define VS_OBJ	0xffff	/* (in an exit) what follows is an object to make */
 
 /* of a value of two parts: what the second one is for its slot */
+#define VRAW	1	/* k of a VO_GET by name: without metatables */
 #define VPAIR(r)	(VI(r)->ty == TY_MIX ? VTAGOF : VI(r)->ty == TY_OPT ? VISOF : 0)
 
 /* the spare slot of 'i', a VO_ANY or VO_SLOTA; the slot that the VO_TMP 'i' reads */
@@ -758,6 +759,7 @@ V_FUNC VR vgetfield (VC *V, VR t, const TString *key);
 V_FUNC void vsetfield (VC *V, VR t, const TString *key, VR v);
 V_FUNC VR vnamed (VC *V, VR t, const TString *key, VR v, VR guard);
 V_FUNC VR vrawnamed (VC *V, VR t, const TString *key);
+V_FUNC VR vrawany (VC *V, VR t, VR key);
 V_FUNC VR vupval (VC *V, int n, VR v);
 
 

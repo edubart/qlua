@@ -535,19 +535,24 @@ static int vanycode (VC *V, const VIns *i) {
   int get = i->op == VO_GET, ty = i->c ? VI(i->c)->ty : TY_NIL;
   int k = get && ty == TY_STR && ISK(i->c) && (luaJ_mutated("t2.val.getklong") ||
           strisshr((const TString *)V->example[i->c]));  /* (a long one: tier 1) */
-  static const char *const names[2][5] = {
+  static const char *const names[3][5] = {
     {"tm_vset_%B7_%a", "", "tm_vsetw_%a7", "tm_vsets_5_%a7", "tm_vsetv_5_%a7"},
-    {"tm_vget_%B7_%a", "tm_vgetf_5_%a7", "tm_vgetw_%a7", "tm_vgets_5_%a7", "tm_vgetv_5_%a7"}};
+    {"tm_vget_%B7_%a", "tm_vgetf_5_%a7", "tm_vgetw_%a7", "tm_vgets_5_%a7", "tm_vgetv_5_%a7"},
+    {"", "tm_vgetfr_5_%a7", "", "tm_vgetsr_5_%a7", ""}};
   int how = !i->c ? 0 : k ? 1 : ty == TY_WAYS ? 2 : ty == TY_STR ? 3 : 4;
-  Ref x;
-  Item *t = vtemplate(V, i, 0, names[get][how], how >= 3 ? H_C5 : 0);
+  int raw = get && i->c && i->k == VRAW;
+  Item *t = vtemplate(V, i, 0, names[get + raw][how], how >= 3 ? H_C5 : 0);
   if (t == NULL) return 0;
   if (!i->c) t->a = (uint32_t)(i->k - 1);
   else if (ty == TY_WAYS) t->rb = SLOTS(-1 - V->loc[i->c]);
   else if (k) t->pc0 = l_castS2U(KINT(i->c));
   t->ra = SLOTS(V->top);
-  x = vexitref(V, i->exit, EX_T1);
-  if (get) t->x0 = x; else t->x1 = x;
+  if (get && i->c) {  /* (a function gives the field: in the next version tier 1 does it) */
+    TRCheck c = vcheckof(V, i);
+    c.expected = FAILED_STUCK;
+    t->x0 = vfailref(V, i->exit, c);
+  }
+  else *(get ? &t->x0 : &t->x1) = vexitref(V, i->exit, EX_T1);
   return 1;
 }
 

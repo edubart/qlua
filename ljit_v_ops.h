@@ -120,7 +120,7 @@ OP(GETA,    V_VAL | V_CHK,  U_AB)   /* item b + k of table a, in its array or no
                                        too: its type) */
 OP(GET,     V_PUT | V_EXIT, U_ABC)  /* slot k becomes item b + c of table a, whatever it is;
                                        or, if c is a string, the field c of it, or of what
-                                       its metatables lead to */
+                                       its metatables lead to (unless k is VRAW) */
 OP(SET,     V_PUT | V_EXIT, U_ABC)  /* item b + k of table a becomes slot VTMP */
 OP(TMPI,    V_VAL,          U_AB,   "tm_vsloti_5", H_SLOT | H_OUT)
             /* the tag of what is in slot k */
