@@ -2199,6 +2199,8 @@ static int newcallee (lua_State *L, TRVer *v, const TRGuard *g, const Instructio
   return 1;
 }
 
+static int vnewtype (TRFb *f, int tag);
+
 /* a check of the value compiler failed: 'why' says which one, and what it expected (the
    last two bits); 'tag': what it saw.  'now': just now.  0: nothing
    new, that compiler gave up on it */
@@ -2228,8 +2230,10 @@ static int learnown (lua_State *L, TRVer *v, const TRGuard *g, uint64_t why,
   if (tag >= 0) f->nc = 0x100u | (uint32_t)tag;
   if (tmp && !(why & OWN_ANY) && (GET_OPCODE(*(const Instruction *)key) == OP_GETFIELD ||
               GET_OPCODE(*(const Instruction *)key) == OP_GETTABUP ||
-              GET_OPCODE(*(const Instruction *)key) == OP_SELF))
-    bit = OWN_SET;  /* (see 'vanyfield') */
+              GET_OPCODE(*(const Instruction *)key) == OP_SELF)) {
+    if (tag >= 0 && vnewtype(f, tag)) return 1;  /* (see 'vanyfield') */
+    bit = OWN_SET;
+  }
   bit = (f->here & bit) == 0 ? bit : (f->here & OWN_AGAIN) == 0 ? OWN_AGAIN : OWN_STUCK;
   if (f->here & bit) return 0;
   f->here |= bit;
