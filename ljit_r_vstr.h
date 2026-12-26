@@ -26,7 +26,7 @@ static lua_Number ffmod (lua_Number x, lua_Number y) { return l_mathop(fmod)(x, 
    =  it is the argument
    d  stencil 'st'_<d>, of register d, to there
    b  'st'_<d>_<b>, of d and register b, to d (floats: in F7); the first two
-      arguments, the result and the third, and so on
+      arguments, the result and the third, and so on (an integer of floats: in I5)
    r  the same of two integers, in this order; the second is neither 0 nor -1
    7  'st'_<d>_7, of F7, to d; it may refuse
    *  the argument times 'x'
@@ -60,7 +60,8 @@ static const VLib vlib[] = {
   {0, "", "s", 'i', 'u', "tm_vsptr", NULL, 0},
   {0, "", "i", 's', 'C', "tm_vchar", NULL, 0},
   {0, "", "f", 'i', '7', "t2_ftoi", NULL, 0},
-#define VL_NAMED	9	/* from here on they have names */
+  {0, "", "ff", 'i', 'b', "t2_tless_5", NULL, 0},
+#define VL_NAMED	10	/* from here on they have names */
   {'m', "floor", "i", 'i', '=', NULL, NULL, 0},
   {'m', "floor", "f", 'i', '7', "t2_ffloor", NULL, 0},
   {'m', "ceil", "i", 'i', '=', NULL, NULL, 0},
@@ -69,8 +70,10 @@ static const VLib vlib[] = {
   {'m', "abs", "f", 'f', 'd', "t2_fabs", NULL, 0},
   {'m', "sqrt", "n", 'f', 'd', "t2_fsqrt", NULL, 0},
   {'m', "min", "ii+", 'i', 'b', "t2_imin", NULL, 0},
+#define VL_FMIN	18
   {'m', "min", "ff+", 'f', 'b', "t2_fmin", NULL, 0},
   {'m', "max", "ii+", 'i', 'b', "t2_imax", NULL, 0},
+#define VL_FMAX	20
   {'m', "max", "ff+", 'f', 'b', "t2_fmax", NULL, 0},
   {'m', "tointeger", "i", 'i', '=', NULL, NULL, 0},
   {'m', "tointeger", "f", 'i', '7', "t2_ftoi", NULL, 0},
@@ -124,6 +127,7 @@ static const VLib vlib[] = {
   {'b', "assert", "..+", 0, 'A', NULL, NULL, 0},
 };
 #define NVLIB	((int)(sizeof(vlib) / sizeof(vlib[0])))
+#define VPLAIN		0x10000  /* in k of a VO_FAST: no arguments but strings, numbers ... */
 #define VLIBP(k)	(vlib[k].how == 'P' ? (JitLibFn)vlib[k].f : NULL)
 
 /* the function of row 'k' of values in slots */
@@ -344,8 +348,8 @@ static void vccall (VC *V, int end) {
 static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int want) {
   const VLib *f = &vlib[k];
   const char *t = f->st + (*f->st == '?');
-  int j, own = (JitLibFn)f->f != luaJ_f_call, fork;
-  Instruction next = VF->code[pc + 1];
+  int j, own = (JitLibFn)f->f != luaJ_f_call, fork, at = to;
+  Instruction next;
   VR a[10], r, sn;
   const TRFb *b = vfact(V, VF->code + pc);
   if (b && (b->here & 9)) return fail(V->R, "v:failed");  /* (other types) */
@@ -356,7 +360,10 @@ static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int
     V->st.open = (VR)(to + want);
   }
   if (want > 8) return fail(V->R, "v:arguments");
-  fork = t != f->st && GET_OPCODE(next) == OP_TEST && VF->off + GETARG_A(next) == to &&
+  /* a test of the first result comes next, maybe after moves to variables */
+  for (j = pc + 1; GET_OPCODE(next = VF->code[j]) == OP_MOVE; j++)
+    if (VF->off + GETARG_B(next) == to) at = VF->off + GETARG_A(next);
+  fork = t != f->st && GET_OPCODE(next) == OP_TEST && VF->off + GETARG_A(next) == at &&
          want > 0 && VF->sc->lend[pc + 1 - VF->sc->h] == 0;
   if (!own) a[0] = fn;
   memcpy(a + !own, arg, (size_t)n * sizeof(VR));
@@ -365,7 +372,11 @@ static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int
   sn = vsnapnow(V);
   for (j = 0; j < (n - 1) / 3 * 3; j += 3)
     append(V, VO_ARG, 0, a[j], a[j + 1], a[j + 2], j, V->st.block);
-  for (k |= n << 8; n % 3; n++) a[n] = 0;
+  for (k |= n << 8 | VPLAIN; n % 3; n++) a[n] = 0;
+  for (j = !own; j < n; j++)
+    if (a[j] && VI(a[j])->ty != TY_STR &&
+        (ISPTR(VI(a[j])->ty) || VI(a[j])->ty > TY_NIL)) k &= ~VPLAIN;
+  j = (n - 1) / 3 * 3;
   r = append(V, VO_FAST, fork ? TY_BOOL : 0, a[j], a[j + 1], a[j + 2], k, V->st.block);
   VI(r)->d = sn;
   if (fork) {
@@ -443,8 +454,35 @@ static VR vsetmt (VC *V, VR t, VR m) {
   V->R->why = "v:metatable"; return 1;
 }
 
-/* the call of a C function at 'pc' with 'n' arguments.  (After a tail call comes a return
-   of all that is there) */
+/* the greatest ('max') or least of 'n' integers and floats, by row 'k' for floats: a
+   float, and the tag of the one that it is */
+static VR vextreme (VC *V, int k, int max, const VR *arg, int n) {
+  VR ta, tb, a = vfloatof(V, arg[0], &V->st, V->pc, &ta);
+  int j;
+  for (j = 1; j < n && V->R->why == NULL; j++) {
+    VR b = vfloatof(V, arg[j], &V->st, V->pc, &tb), t;
+    if (V->R->why) break;
+    if (ta != tb) {
+      t = PURE(VO_LIB, TY_INT, max ? a : b, max ? b : a, VL_LTTAG);  /* (it is 'b') */
+      tb = viarith(V, VO_BXOR, ta, tb);
+      if (!ISK(tb)) t = viarith(V, VO_BAND, t, tb);
+      ta = viarith(V, VO_BXOR, ta, t);
+    }
+    a = PURE(VO_LIB, TY_FLT, a, b, k);
+  }
+  return V->R->why ? 1 : ISK(ta) ? a : PURE(VO_NUM, TY_MIX, a, ta, 0);
+}
+
+/* 'r' is the result of the call 'i'.  (After a tail call comes a return of all that is
+   there) */
+static int vcresult (VC *V, Instruction i, VR r) {
+  int a = VF->off + GETARG_A(i), c = GET_OPCODE(i) == OP_TAILCALL ? 0 : GETARG_C(i);
+  if (c != 1) V->st.s[a] = r;
+  if (c == 0) V->st.open = (VR)(a + 1);
+  return V->R->why == NULL;
+}
+
+/* the call of a C function at 'pc' with 'n' arguments */
 static int vlibcall (VC *V, int pc, int n) {
   Instruction i = VF->code[pc];
   TR *R = V->R;
@@ -464,10 +502,29 @@ static int vlibcall (VC *V, int pc, int n) {
   if (R->why) return 0;
   if (n == 2 && cf == luaJ_libfn('b', "setmetatable")) {
     vccall(V, a + 1 + n);
-    fn = vsetmt(V, arg[0], arg[1]);
-    if (c != 1) V->st.s[VF->off + a] = fn;
-    if (c == 0) V->st.open = (VR)(VF->off + a + 1);
-    return R->why == NULL;
+    return vcresult(V, i, vsetmt(V, arg[0], arg[1]));
+  }
+  for (j = 0; j < n && ISNUM(arg[j]); j++) ;
+  k = (cf == luaJ_libfn('m', "max"));
+  if (n > 1 && j == n && (k || cf == luaJ_libfn('m', "min"))) {
+    for (j = 1; j < n && VI(arg[j])->ty == VI(arg[0])->ty; j++) ;
+    if (j < n || VI(arg[0])->ty == TY_MIX) {
+      vccall(V, a + 1 + n);
+      return vcresult(V, i, vextreme(V, k ? VL_FMAX : VL_FMIN, k, arg, n));
+    }
+  }
+  if (n == 1 && VI(arg[0])->ty == TY_MIX) {  /* some take the float for the integer, too */
+    VR x = vtoexact(V, arg[0]), tag = VI(arg[0])->b;
+    for (k = VL_NAMED; k < NVLIB; k++)
+      if (strcmp(vlib[k].args, "f") == 0 && cf == luaJ_libfn(vlib[k].lib, vlib[k].name)) {
+        vccall(V, a + 1 + n);
+        x = vlibval(V, k, &x, n);
+        if (VI(x)->ty == TY_FLT) {  /* (abs, of the least integer, too; tonumber) */
+          PURE(VO_FIT, TY_FLT, x, tag, 0);
+          x = PURE(VO_NUM, TY_MIX, x, tag, 0);
+        }
+        return vcresult(V, i, x);
+      }
   }
   for (j = 0, k = NVLIB; j < 2 && k == NVLIB; j++) {
     if (j) for (k = 0; k < n; k++) arg[k] = vonlyflt(V, arg[k]);
@@ -507,10 +564,7 @@ static int vlibcall (VC *V, int pc, int n) {
     PURE(VO_NODUE, 0, 0, 0, 0);
     V->floor = 0;
   }
-  fn = k == NVLIB ? vrandom(V, fn, arg, n) : vlibval(V, k, arg, n);
-  if (c != 1) V->st.s[VF->off + a] = fn;
-  if (c == 0) V->st.open = (VR)(VF->off + a + 1);
-  return R->why == NULL;
+  return vcresult(V, i, k == NVLIB ? vrandom(V, fn, arg, n) : vlibval(V, k, arg, n));
 }
 
 /* the 'n' values from slot 'a' on, joined */

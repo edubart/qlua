@@ -90,7 +90,7 @@ enum { VO_NOP, VO_K, VO_OBJ, VO_SLOT,
   VO_LIBX,   /* as VO_LIB, but it may refuse (a check, too) */
   VO_FIND,   /* the address of what table a has for the string or object b (a check,
                 too: that it is no long string) */
-  VO_FAST,   /* function k & 255 of 'vlib', of k >> 8 values, a, b and c the last
+  VO_FAST,   /* function k & 255 of 'vlib', of k >> 8 & 255 values, a, b and c the last
                 ones (a check, too) */
   VO_ARG,    /* a, b and c are values k and on for the next VO_FAST */
   VO_RUN,    /* how many items from b + 1 on have type k, up to where 'ipairs'
@@ -368,7 +368,8 @@ static lua_Number knum (VC *V, VR r) {
 #define VK_ARR	11	/* addresses of arrays */
 #define VK_OTHER	12	/* tags of other types, and of numbers of either type */
 #define VK_KEYS	13	/* which nodes of tables have values */
-#define VK_FIELD0	14
+#define VK_UPNUM	14	/* upvalues that are numbers of either type */
+#define VK_FIELD0	15
 #define VK_FIELD(k)	(VK_FIELD0 + (int)((k)->hash % (64 - VK_FIELD0)))
 
 #define VFROM(a)	(~(uint64_t)0 << (a))  /* register a and all after it */
@@ -526,7 +527,7 @@ static const VScan *vscan (VC *V, const Proto *p, int h, int e) {
       }
       S->set[L_(pc)] |= vsets(i);
       if (op == OP_SETTABLE || op == OP_SETI) S->kill[L_(pc)] |= 3 | VBIT(VK_NUM);
-      else if (op == OP_SETUPVAL) S->kill[L_(pc)] |= (uint64_t)7 << VK_UPV(1);
+      else if (op == OP_SETUPVAL) S->kill[L_(pc)] |= (uint64_t)7 << VK_UPV(1) | VBIT(VK_UPNUM);
       else if (SETSFIELD(i))
         S->kill[L_(pc)] |= VBIT(VK_FIELD(tsvalue(&p->k[GETARG_B(i)])));
     }
@@ -809,6 +810,8 @@ static int vnolearn (const TRFb *f) {
       return 0;  /* (VO_SET takes all but keys that are no integers) */
     if ((op == OP_GETFIELD || op == OP_GETTABUP) && !(f->here & OWN_STUCK))
       return 0;  /* ('vanyfield') */
+    if ((op == OP_SETFIELD || op == OP_SETTABUP) && !(f->here & OWN_STUCK))
+      return 0;  /* (one of any type, 'vnamed') */
   }
   if (f->here & OWN_AGAIN) return 1;
   if (!(f->here >> 3 & 1)) return 0;  /* (it was no number of either type) */
@@ -1174,8 +1177,9 @@ static VR vouter (VC *V, VR r, int want) {
 #define VL_CHARS	6
 #define VL_CHAR	7
 #define VL_TOI	8
-#define VL_FLOOR	10
-#define VL_CEIL	12
+#define VL_LTTAG	9
+#define VL_FLOOR	11
+#define VL_CEIL	13
 
 /* are both numbers? */
 static int vnumbers (VC *V, VR a, VR b) {
@@ -1298,7 +1302,7 @@ static void vassign (VC *V, VR a, VR b, int k, int kt, VR v, int ty, int mem) {
   VR r;
   if (to == TY_MIX) {
     vwrite(V, VO_PUTNUM, to, a, b, VI(v)->b, VI(v)->a,
-           mem < VK_FIELD0 ? kt + 1 - (int)sizeof(unsigned) : VFIELD + k, mem);
+           mem == VK_NUM ? kt + 1 - (int)sizeof(unsigned) : VFIELD + k, mem);
     vtagged(V, ty, to, V->st.v[mem]);
     return;
   }
@@ -1311,13 +1315,13 @@ static void vassign (VC *V, VR a, VR b, int k, int kt, VR v, int ty, int mem) {
 }
 
 /* the type of the value with the tag at a + b + k, '*ty' being that of the one seen
-   there: what was stored last, or else checked */
+   there: what was stored last, or else checked (0: any, that is not) */
 static void vchktag (VC *V, int *ty, VR a, VR b, int k) {
   const VIns *i = VI(V->st.v[VK_TAGS]);
   if (i->op == VO_STAG && i->a == a && i->b == b && i->k == k) {
     *ty = i->ty; V->at = V->st.block;
   }
-  else vemit(V, VO_TAG, *ty, a, b, 0, k, VK_TAG(*ty));
+  else if (*ty) vemit(V, VO_TAG, *ty, a, b, 0, k, VK_TAG(*ty));
 }
 
 /* 'a' gets the object 'b': what the collector has to know; and more (VB_*) */
@@ -1776,6 +1780,7 @@ static VR vinherit (VC *V, VR t, const TString *key) { return vinheritm(V, vmeta
 static VR vnamed (VC *V, VR t, const TString *key, VR v) {
   const TValue *o;
   Table *h;
+  const TRFb *f;
   int ty, off, meta = getshrstr(key)[0] == '_' && getshrstr(key)[1] == '_';
   VR node, r = 0;
   if (!ISTAB(t)) return 1;
@@ -1798,22 +1803,27 @@ static VR vnamed (VC *V, VR t, const TString *key, VR v) {
     off = (int)((const char *)o - (const char *)h->node);
     node = WORLD(VO_PTR, TY_TAB, t, 0, (int)offsetof(Table, node));
     if (!ISFRESH(t)) {
-      if (off < VFIELD / 2)
+      f = v ? vfact(V, VF->code + V->pc) : NULL;
+      if (f && (f->here & (1 | OWN_AGAIN)))
+        ty = 0;  /* (it was another each time) */
+      else if (off < VFIELD / 2)
         ty = (v && VI(v)->ty == TY_MIX && ISNUMTY(ty)) ? TY_MIX :
              vexpect(V, VF->code + V->pc, ty);
       vchktag(V, &ty, node, 0, off + (int)offsetof(TValue, tt_));
-      if (v && ty == TY_NIL)  /* the key may be dead */
+      if (v && (ty == 0 || ty == TY_NIL))  /* the key may be dead */
         TAGGED(VO_TAG, TY_STR, node, 0, off + (int)offsetof(Node, u.key_tt));
       V->floor = V->at;
     }
     if (v) {
-      if (ty == TY_NIL) vnometa(V, t, TM_NEWINDEX);
-      if (ty > TY_FLT && ty != TY_STR && ty != TY_BOOL)  /* a method, or none, was there */
+      if (ty == TY_NIL || (ty == 0 && !luaJ_mutated("t2.val.anymeta")))
+        vnometa(V, t, TM_NEWINDEX);
+      if (!ISNUMTY(ty) && ty != TY_MIX && ty != TY_STR && ty != TY_BOOL)  /* a method,
+                                                                or none, was there */
         vbarrier(V, t, 0, VB_WATCH);
       vbarrier(V, t, v, VB_TABLE);
       if (ty != TY_MIX || off >= VFIELD / 2) v = vonlyflt(V, v);
       vassign(V, node, 0, off, off + (int)offsetof(TValue, tt_), v, ty, VK_FIELD(key));
-      if ((ty == TY_NIL) != (VI(v)->ty == TY_NIL)) vclobber(V, VK_KEYS);
+      if (ty == 0 || (ty == TY_NIL) != (VI(v)->ty == TY_NIL)) vclobber(V, VK_KEYS);
     }
     else if (ty == TY_MIX) r = vnumfield(V, node, off, VK_FIELD(key));
     else r = ty == TY_NIL ? vinherit(V, t, key) :
@@ -1821,6 +1831,20 @@ static VR vnamed (VC *V, VR t, const TString *key, VR v) {
   }
   V->floor = 0;
   return r;
+}
+
+/* the slot of the region's function that upvalue 'n' is, now at 'o', or -1.  When a check
+   of that failed: as where the closure is made (each turn of a loop may make one, and
+   that of the turn before has its own variables) */
+static int vupslot (const VC *V, int n, const TValue *o) {
+  const Proto *p = V->fr[0].sc->p, *q = VF->sc->p;
+  const TRFb *f = vfact(V, VF->code + V->pc);
+  const TValue *base = s2v(V->R->base);
+  int i = 0;
+  if (f && (f->here & 1) && q->upvalues[n].instack)
+    for (; i < p->sizep; i++) if (p->p[i] == q) return q->upvalues[n].idx;
+  return (o >= base && o < s2v(V->R->base + p->maxstacksize)) ?
+         (int)((const StackValue *)o - V->R->base) : -1;
 }
 
 /* upvalue 'n': its value, or 'v' is stored.  (Two may be the same variable.)  That
@@ -1836,9 +1860,8 @@ static VR vupval (VC *V, int n, VR v) {
     a = WORLD(VO_PTR, TY_TAB, a, 0, (int)offsetof(UpVal, v.p));
   }
   if (V->alias) {
-    const TValue *base = s2v(V->R->base);
-    if (o >= base && o < s2v(V->R->base + V->fr[0].sc->p->maxstacksize)) {
-      int s = (int)((const StackValue *)o - V->R->base);
+    int s = vupslot(V, n, o);
+    if (s >= 0) {
       WORLD(VO_UPS, 0, a, 0, s);
       if (v == 0) return RDS(s);
       vchanges(V, 1, VBIT(s));
@@ -1848,7 +1871,8 @@ static VR vupval (VC *V, int n, VR v) {
     }
     WORLD(VO_NUPS, 0, a, 0, 0);
   }
-  if (v) v = vonlyflt(V, v);
+  ty = (v && VI(v)->ty == TY_MIX && ISNUMTY(ty)) ? TY_MIX : vexpect(V, VF->code + V->pc, ty);
+  if (v && ty != TY_MIX) v = vonlyflt(V, v);
   if (ty == 0 || (v && V->f > 0 && ISPTR(VI(v)->ty))) {  /* (the barrier) */
     V->R->why = "v:upvalue"; return 1;
   }
@@ -1856,8 +1880,12 @@ static VR vupval (VC *V, int n, VR v) {
   V->floor = V->at;
   if (v) {
     vbarrier(V, 0, v, n);
-    vassign(V, a, 0, 0, (int)offsetof(TValue, tt_), v, ty, VK_UPV(VI(v)->ty));
+    int num = VI(v)->ty == TY_MIX;
+    vassign(V, a, 0, 0, (int)offsetof(TValue, tt_), v, ty, num ? VK_UPNUM : VK_UPV(VI(v)->ty));
+    if (!num) vclobber(V, VK_UPNUM);
+    else { vclobber(V, VK_UPV(TY_INT)); vclobber(V, VK_UPV(TY_FLT)); }
   }
+  else if (ty == TY_MIX) r = vnumfield(V, a, 0, VK_UPNUM);
   else {
     r = vtyped(V, ty, a, 0, 0, (int)offsetof(TValue, tt_), VK_UPV(ty), o);
     if (ty == TY_INT && VI(r)->op == VO_LOAD) V->ex[r] = (void *)(uintptr_t)o;
@@ -4282,7 +4310,8 @@ static int vargcode (VC *V, const VIns *i, int at) {
 static int vfastcode (VC *V, VR r, int d) {
   TR *R = V->R;
   const VIns *i = VI(r);
-  int n = i->k >> 8, to = V->top + V->nspill, it, a;
+  int n = i->k >> 8 & 0xff, to = V->top + V->nspill, it, a;
+  JitLibFn f = VLIBP(i->k & 255) ? VLIBP(i->k & 255) : vlibfast(i->k & 255);
   if (vlib[i->k & 255].st && !VLIBP(i->k & 255)) {
     if ((a = vireg(V, i->c, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, a) ||
         newitem(R, JIT_ST_tm_vfbits_5) < 0 ||
@@ -4294,7 +4323,7 @@ static int vfastcode (VC *V, VR r, int d) {
   if (!vargcode(V, i, (n - 1) / 3 * 3) ||
       (it = slotitem(R, stidx("tm_vfast_%d", vfloats(V, r)), to)) < 0) return 0;
   R->items[it].a = (uint32_t)n;
-  R->items[it].pc0 = ADDR(VLIBP(i->k & 255) ? VLIBP(i->k & 255) : vlibfast(i->k & 255));
+  R->items[it].pc0 = ADDR(f == luaJ_f_call && i->k & VPLAIN ? luaJ_f_calls : f);
   R->items[it].x0 = vexitref(V, i->d, EX_INTERP);
   R->items[it].x1 = vcheckref(V, i);
   if (i->ty == 0) return 1;
@@ -4378,7 +4407,7 @@ static int vlibcode (VC *V, VR r, int d) {
       if (ISK(i->b)) k = kitem(R, stidx("%s_7_k", f->st), poolf(R, knum(V, i->b)));
       else if (VHASREG(i->b)) k = newitem(R, stidx("%s_7_%d", f->st, V->loc[i->b])) >= 0;
       else k = slotitem(R, stidx("%s_7_m", f->st), -1 - V->loc[i->b]) >= 0;
-      return k && movereg(R, TY_FLT, d, 7);
+      return k && movereg(R, VI(r)->ty, d, f->res == 'f' ? 7 : ISCR);
     case 'u':
       return (a = vireg(V, i->a, ISCR)) >= 0 &&
              newitem(R, stidx("%s_%d_%d", f->st, d, a)) >= 0;

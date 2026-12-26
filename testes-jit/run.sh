@@ -69,6 +69,7 @@ modeenv() {
     f[0-9]*) echo "LUA_JIT_THRESHOLD=0 LUA_JIT_FORCE=${1#f}" ;;
     nf[0-9]*) echo "LUA_JIT_THRESHOLD=0 LUA_JIT_FORCE=${1#nf}-" ;;  # (no hooks)
     all-*) echo "$(modeenv "${1#all-}") LUA_JIT_VAL=2" ;;  # (the value compiler takes all loops)
+    new-*) echo "$(modeenv "${1#new-}") LUA_JIT_VAL=3" ;;  # (nothing else does)
     *) echo "run: unknown mode $1" >&2; return 1 ;;
   esac
 }
