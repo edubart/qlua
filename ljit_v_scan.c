@@ -188,9 +188,11 @@ const VScan *vscan (VC *V, const Proto *p, int h, int e) {
       Instruction i = code[pc];
       OpCode op = GET_OPCODE(i);
       uint64_t u = 0, old = S->live[L_(pc)];
-      for (j = 0; j < m; j++)
-        if (t[j] >= h && t[j] <= e + 1) u |= S->live[L_(t[j])];
+      for (j = 0; j < m; j++) {
+        uint64_t set = (op == OP_TESTSET && j == 0) ? vsets(i) : 0;  /* if it jumps */
+        if (t[j] >= h && t[j] <= e + 1) u |= S->live[L_(t[j])] & ~set;
         else u |= vlocals(S, t[j]);  /* (loops are no parts of expressions) */
+      }
       if (op != OP_FORLOOP && op != OP_FORPREP && op != OP_TESTSET) u &= ~vsets(i);
       u |= vuses(i);
       if ((op == OP_RETURN || op == OP_TAILCALL) && TESTARG_k(i) &&
