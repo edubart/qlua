@@ -326,6 +326,7 @@ typedef struct VC {
   int cur, floor, at;  /* the loop; see 'vemit' */
   uint64_t tonum, toopt[3];  /* see 'vclose' */
   uint64_t written;    /* slots */
+  struct { const void *key; int types; } names[32];  /* 'vnametypes' */
   uint64_t ntag, nput; /* fields ('vfieldbit') that were checked to be an integer, or
                           a float; and whose tag changed: 'vnumtag' */
   int calltop;         /* where the arguments of all calls of C functions end */
@@ -1782,6 +1783,35 @@ static int vzeroth (VC *V, VR t, VR b) {
          !vinduct(V, b, &inv, &sub);
 }
 
+/* the type of item 'k' of table 't' in 'o', and the layout of a table; 0: not known (the
+   table may be a pattern, without objects) */
+static int vkind (VC *V, VR t, lua_Integer k, TValue *o) {
+  int ty = vseen(V, t, k, o);
+  if (ty == 0 || (iscollectable(o) && gcvalue(o) == NULL)) return 0;
+  return ty != TY_TAB ? ty : 256 + luaJ_givelid(V->R->L, hvalue(o));
+}
+
+/* like 'vseen', for the index 'b' + 'k': the first item stands for all, unless the two
+   where 'b' was in the last turn are of another kind */
+static int vusual (VC *V, VR t, VR b, lua_Integer k, TValue *o) {
+  TValue p[2];
+  int ty = vseen(V, t, 1, o), l, s, kind;
+  if (VI(b)->op == VO_SLOT) s = VI(b)->k;
+  else {
+    for (l = V->cur; l && (V->lp[l].a < 0 || V->lp[l].iv != b); l = V->lp[l].outer) ;
+    if (l == 0) return ty;
+    s = V->fr[V->lp[l].f].off + V->lp[l].a + 2;
+  }
+  if (V->R->base + s >= V->R->L->stack_last.p || !ttisinteger(s2v(V->R->base + s)))
+    return ty;
+  k = intop(+, k, ivalue(s2v(V->R->base + s)));
+  kind = vkind(V, t, k, &p[0]);
+  if (kind == 0 || kind != vkind(V, t, intop(-, k, 1), &p[1]) ||
+      kind == vkind(V, t, 1, &p[1])) return ty;
+  *o = p[0];
+  return vtypeof(o);
+}
+
 /* does table 't' have no item at the index 'b' + 'k' of the next turn of the region's
    loop?  Then its turns append items */
 static int vappends (const VC *V, VR t, VR b, lua_Integer k) {
@@ -1809,7 +1839,7 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
   if (k > (1 << 27) || k < -(1 << 27)) { V->R->why = "v:index"; return 1; }
   setnilvalue(&o);
   if (f && f->nc) { settt_(&o, cast_byte(f->nc)); ty = vtypeof(&o); setnilvalue(&o); }
-  else if ((ty = vseen(V, t, b ? 1 : k, &o)) == 0) ty = V->ity[t];
+  else if ((ty = b ? vusual(V, t, b, k, &o) : vseen(V, t, k, &o)) == 0) ty = V->ity[t];
   else if (v && f == NULL && vappends(V, t, b, k)) ty = 0;
   ty = vexpect(V, VF->code + V->pc, ty);
   if (v == 0 && f && (f->here & OWN_AGAIN)) {
@@ -1919,6 +1949,22 @@ static int vlookup (VC *V, const Table *h, const TValue *key, TValue *o) {
   return 0;
 }
 
+/* the types that fields named 'key' had in this region so far, with those of 'types' */
+static int vnametypes (VC *V, const void *key, int types) {
+  unsigned i = (unsigned)((uintptr_t)key >> 4) % 32u;
+  if (V->names[i].key != key) { V->names[i].key = key; V->names[i].types = 0; }
+  return V->names[i].types |= types;
+}
+
+/* does the slot that 't' comes from hold no table now? (a version made when it does is
+   better: no guess, so that a check fails and leads to one) */
+static int vother (VC *V, VR t) {
+  if (VI(VI(t)->a)->op == VO_SLOTV) t = VI(t)->a;
+  if (VI(t)->op != VO_SLOT && VI(t)->op != VO_SLOTV) return 0;
+  return V->R->base + VI(t)->k < V->R->L->stack_last.p &&
+         !ttistable(s2v(V->R->base + VI(t)->k));
+}
+
 /* field 'key', a string or an object, of tables of more than one layout, or what their
    metatables lead to.  'f->slot': the types that were seen */
 static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
@@ -1942,6 +1988,8 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
     settt_(&u, cast_byte(f->nc));
     seen |= isabstkey(&u) ? 1 << TY_POS : 1 << vtypeof(&u);  /* (nil, but inherited) */
   }
+  if (ISK(key) && (ty = vnametypes(V, V->ex[key], seen)) && seen == 0 && !vother(V, t))
+    seen = ty;
   some = seen & ~(1 << TY_NIL | 1 << TY_POS);
   for (ty = 1; ty < TY_NIL && some != 1 << ty; ty++) ;
   if (some == 0 && seen) ty = TY_NIL;
@@ -2015,6 +2063,7 @@ static VR vnamed (VC *V, VR t, const TString *key, VR v) {
   }
   if (isabstkey(o)) r = vinherit(V, t, key);
   else {
+    vnametypes(V, key, 1 << ty);
     off = (int)((const char *)o - (const char *)h->node);
     node = WORLD(VO_PTR, TY_TAB, t, 0, (int)offsetof(Table, node));
     if (!ISFRESH(t)) {
