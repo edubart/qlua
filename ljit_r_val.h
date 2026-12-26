@@ -1113,7 +1113,7 @@ static VR vtoint (VC *V, VR r) {
   lua_Integer n;
   if (VI(r)->ty == TY_INT) return r;
   if (ISK(r)) {
-    if (luaV_flttointns(knum(V, r), &n, F2Ieq)) return vkint(V, n);
+    if (luaV_flttointeger(knum(V, r), &n, F2Ieq)) return vkint(V, n);
     V->R->why = "v:no integer"; return 1;
   }
   return vemit(V, VO_LIBX, TY_INT, vtoexact(V, r), 0, 0, VL_TOI, -1);
