@@ -176,71 +176,78 @@ static void vbycount (VC *V, VR r) {
   *(i->op == VO_LOAD ? &i->c : &i->d) = VI(iv)->d;
 }
 
-/* needs, positions, lives and weights */
-int vneeds (VC *V) {
-  TR *R = V->R;
-  size_t n;
-  int b, l, j, p = 0, more;
-  VR r, *stack;
-  j = vlasts(V);
-  n = (size_t)(V->n + 8 * j);  /* (for 'vbycount') */
-  stack = (VR *)tmemraw(R, n * sizeof(VR));
-  V->need = (unsigned char *)tmem(R, n);
-  V->pos = (int *)tmem(R, n * sizeof(int));
-  V->end = (int *)tmem(R, n * sizeof(int));
-  V->turn = (int *)tmem(R, n * sizeof(int));
-  V->w = (unsigned *)tmem(R, n * sizeof(int));
-  V->hint = (VR *)tmem(R, n * sizeof(VR));
-  V->loc = (short *)tmemraw(R, n * sizeof(short));
-  V->bpos = (int *)tmem(R, (size_t)V->nb * sizeof(int));
-  if (!stack || !V->need || !V->pos || !V->end || !V->turn || !V->w || !V->hint || !V->loc ||
-      !V->bpos) return 0;
-#define MARKSNAP(x)  \
-	for (j = 0; j < V->sn[x].n; j++) vmark(V, stack, V->se[V->sn[x].at + j].v, 1)
+/* the exit that 'i' takes, or 0 */
+VR vexitof (const VIns *i) {
+  return VHASX(i->op) && (i->op != VO_ITEMN || i->exact) ? i->exit : 0;
+}
+
+/* does the end of block 'b' need the exit of the block?  (A jump back has a poll) */
+#define VENDEXIT(V,b)  \
+	((V)->bl[b].term == VT_EXIT || ((V)->bl[b].succ[0] <= (b) && (b) > 0))
+
+static void vmarksnap (VC *V, VR *stack, int sn) {
+  const VSnap *s = &V->sn[sn];
+  int j;
+  for (j = 0; j < s->n; j++) vmark(V, stack, V->se[s->at + j].v, 1);
+}
+
+/* 'need' of all values: what the checks, stores and exits need */
+static void vneeded (VC *V, VR *stack) {
+  int b, more;
+  VR r;
   for (r = 1; r < V->n; r++) {
     const VIns *i = VI(r);
     if (i->op == VO_ITEMN) continue;
-    if (VHASX(i->op) && i->exit) MARKSNAP(i->exit);
+    if (vexitof(i)) vmarksnap(V, stack, i->exit);
     if ((i->op == VO_SLOT && i->guess == VG_DECIDED) || i->op == VO_SLOTN || i->op == VO_SLOTIS)
       V->need[r] = 2;  /* (its type decided something) */
     if (i->op == VO_RUN) continue;  /* (it looks at all items: only if used) */
-    if (VISCHK(i->op) || VISEFF(i->op) || i->op >= VO_PUT)
-      vmark(V, stack, r, 2);
+    if (VISCHK(i->op) || VISEFF(i->op) || i->op >= VO_PUT) vmark(V, stack, r, 2);
   }
-  for (b = 0; b < V->nb; b++) {
-    VBlock *B = &V->bl[b];
-    if (B->term == VT_EXIT || (B->succ[0] <= b && b > 0)) MARKSNAP(B->snap);
-  }
+  for (b = 0; b < V->nb; b++) if (VENDEXIT(V, b)) vmarksnap(V, stack, V->bl[b].snap);
   do {  /* items that have to be exact: checks, whose exits need more */
     vexacts(V);
     for (more = 0, r = V->chain[VO_ITEMN]; r; r = VI(r)->prev)
       if (VI(r)->exact == 1 && V->need[r]) {
         VI(r)->exact = 2; more = 1;
-        MARKSNAP(VI(r)->exit);
+        vmarksnap(V, stack, VI(r)->exit);
       }
   } while (more);
+}
+
+/* does a loop need its index in the code, or only the count?  Its loads and stores take
+   the count if nothing else needs the index */
+static void vindexes (VC *V, VR *stack) {
+  int l, op;
+  VR r;
   for (l = V->nl; l > 0; l--) {  /* (the last value may be the index of an outer loop) */
     VLoop *L = &V->lp[l];
     const VIns *i = VI(L->iv);
-    L->left = V->need[L->iv] == 2;  /* it needs its index */
+    L->left = V->need[L->iv] == 2;
     if (VREST(i) && V->need[L->iv] == 1) {
       vmark(V, stack, i->c, 2); vmark(V, stack, i->d, 2);
     }
   }
-  for (b = VO_LOAD; b <= VO_STORE; b++)
-    for (r = V->chain[b]; r; r = VI(r)->prev) {
+  for (op = VO_LOAD; op <= VO_STORE; op++)
+    for (r = V->chain[op]; r; r = VI(r)->prev) {
       VIns *i = VI(r);
       if (V->iv[r] == 0 || V->need[r] < 2) continue;
       if (!V->lp[V->bl[VI(V->iv[r])->block].loop].left) vbycount(V, r);
       V->iv[r] = 0;
       vmark(V, stack, i->a, 2);
-      vmark(V, stack, b == VO_LOAD ? i->c : i->d, 2);
+      vmark(V, stack, op == VO_LOAD ? i->c : i->d, 2);
     }
   for (l = 1; l <= V->nl; l++) {
     const VLoop *L = &V->lp[l];
     if (L->a >= 0 && L->iv && L->last && V->need[L->iv] == 2)
       VI(V->bl[L->last].last)->b = L->iv;
   }
+}
+
+/* where each value is made, and how deep in loops its block is */
+static void vplaces (VC *V) {
+  int b, l, p = 0;
+  VR r;
   for (b = 0; b < V->nb; b++) {
     VBlock *B = &V->bl[b];
     for (B->deep = 0, l = B->loop; l; l = V->lp[l].outer) B->deep++;
@@ -251,31 +258,54 @@ int vneeds (VC *V) {
     for (r = B->first; r; r = VI(r)->next) V->pos[r] = V->end[r] = ++p;
     V->bpos[b] = ++p;
   }
-  for (b = 0; b < V->nb; b++) {
-    VBlock *B = &V->bl[b];
-    unsigned w = VWEIGHT(b);
-    int e = V->bpos[b];
-    for (r = B->phi; r; r = VI(r)->next) {
-      const VIns *i = VI(r);
-      if (!V->need[r] || (V->need[r] == 1 && VREST(i))) continue;
-      vuse(V, i->a, B->pred[0], V->bpos[B->pred[0]], VWEIGHT(B->pred[0]));
-      if (i->b) vuse(V, i->b, B->pred[1], V->bpos[B->pred[1]], VWEIGHT(B->pred[1]));
-      if (i->a && V->hint[i->a] == 0) V->hint[i->a] = r;
-      if (i->b) V->hint[i->b] = r;
-    }
-    for (r = B->first; r; r = VI(r)->next) {
-      const VIns *i = VI(r);
-      VR o[4];
-      p = V->pos[r];
-      if (V->need[r] < 2) continue;
-      V->w[r] += w;
-      if (i->op == VO_LOOP) p = e;
-      for (j = vops(V, r, o); j-- > 0; ) vuse(V, o[j], b, p, w);
-      if (VHASX(i->op) && i->exit && (i->op != VO_ITEMN || i->exact))
-        vsnapuse(V, i->exit, b, p);
-    }
-    if (B->term == VT_EXIT || (B->succ[0] <= b && b > 0)) vsnapuse(V, B->snap, b, e);
+}
+
+/* where the values that block 'b' uses are used last, and how often */
+static void vlives (VC *V, int b) {
+  const VBlock *B = &V->bl[b];
+  unsigned w = VWEIGHT(b);
+  int e = V->bpos[b], j;
+  VR r, o[4];
+  for (r = B->phi; r; r = VI(r)->next) {
+    const VIns *i = VI(r);
+    if (!V->need[r] || (V->need[r] == 1 && VREST(i))) continue;
+    vuse(V, i->a, B->pred[0], V->bpos[B->pred[0]], VWEIGHT(B->pred[0]));
+    if (i->b) vuse(V, i->b, B->pred[1], V->bpos[B->pred[1]], VWEIGHT(B->pred[1]));
+    if (i->a && V->hint[i->a] == 0) V->hint[i->a] = r;
+    if (i->b) V->hint[i->b] = r;
   }
+  for (r = B->first; r; r = VI(r)->next) {
+    const VIns *i = VI(r);
+    int p = i->op == VO_LOOP ? e : V->pos[r];
+    if (V->need[r] < 2) continue;
+    V->w[r] += w;
+    for (j = vops(V, r, o); j-- > 0; ) vuse(V, o[j], b, p, w);
+    if (vexitof(i)) vsnapuse(V, i->exit, b, p);
+  }
+  if (VENDEXIT(V, b)) vsnapuse(V, B->snap, b, e);
+}
+
+/* needs, positions, lives and weights */
+int vneeds (VC *V) {
+  TR *R = V->R;
+  size_t n;
+  int j = vlasts(V), b;
+  VR *stack;
+  n = (size_t)(V->n + 8 * j);  /* (for 'vbycount') */
+  stack = (VR *)tmemraw(R, n * sizeof(VR));
+  V->need = (unsigned char *)tmem(R, n);
+  V->pos = (int *)tmem(R, n * sizeof(int));
+  V->end = (int *)tmem(R, n * sizeof(int));
+  V->turn = (int *)tmem(R, n * sizeof(int));
+  V->w = (unsigned *)tmem(R, n * sizeof(int));
+  V->hint = (VR *)tmem(R, n * sizeof(VR));
+  V->loc = (short *)tmemraw(R, n * sizeof(short));
+  V->bpos = (int *)tmem(R, (size_t)V->nb * sizeof(int));
+  if (R->why) return 0;
+  vneeded(V, stack);
+  vindexes(V, stack);
+  vplaces(V);
+  for (b = 0; b < V->nb; b++) vlives(V, b);
   return R->why == NULL;
 }
 
