@@ -37,6 +37,9 @@
 #if defined(LUA_USE_JIT)
 
 #include "lctype.h"
+#include "lapi.h"
+#include "ldo.h"
+#include "lfunc.h"
 #include "lgc.h"
 #include "lobject.h"
 #include "lstate.h"
@@ -678,6 +681,69 @@ int luaJ_f_concat (lua_State *L, StkId a, int n) {
   }
   setsvalue2s(L, L->top.p, ts);
   L->top.p++;
+  return 1;
+}
+
+
+/* 'precallC' and the rest of a call, whose results are found in 'func' */
+static void docall (lua_State *L, void *func) {
+  StkId a = (StkId)func, r;
+  CallInfo *ci = L->ci, *c = ci->next;
+  int n;
+  c->func.p = a; c->top.p = L->top.p + LUA_MINSTACK;
+  c->callstatus = CIST_C;
+  L->ci = c;
+  lua_unlock(L);
+  n = (*fvalue(s2v(a)))(L);
+  lua_lock(L);
+  if ((c->callstatus & CIST_TBC) && !luaJ_mutated("t1.lib.pcall.box"))
+    luaF_close(L, a, CLOSEKTOP, 0);  /* (a buffer that 'gsub' did not need) */
+  L->ci = ci;
+  r = L->top.p - n;
+  if (n > 8) n = 8;
+  L->top.p = a + 8;
+  for (; n > 0; n--, a++, r++) setobjs2s(L, a, r);
+  for (; a < L->top.p; a++) setnilvalue(s2v(a));
+}
+
+/*
+** The C function in slot 'a' of the n - 1 values after it, for the value compiler: its
+** results replace them, with nils after them up to 8.  It is one that has no effect but
+** new strings and calls nothing for such arguments.  It must not collect, as regions
+** have objects in registers, so the collector is off; what it would have done is due
+** after the call.  When it fails nothing has happened, and the real call does it again.
+*/
+int luaJ_f_call (lua_State *L, StkId a, int n) {
+  global_State *g = G(L);
+  CallInfo *ci = L->ci;
+  lu_byte stp = g->gcstp, stopem = g->gcstopem, hooks = L->allowhook;
+  ptrdiff_t errfunc = L->errfunc;
+  int j, st;
+  if (!ok("pcall.gc", g->GCdebt > 0) || L->hookmask || ci->next == NULL ||
+      L->stack_last.p - L->top.p < JIT_CALLROOM - 8) return REFUSE;
+  for (j = 1; j < n; j++) {
+    const TValue *o = s2v(a + j);
+    if (!ok("pcall.fn", !ttisfunction(o)) ||
+        (ttistable(o) && !ok("pcall.meta", hvalue(o)->metatable == NULL)) ||
+        ttisfulluserdata(o) || ttisthread(o)) return REFUSE;
+  }
+  g->gcstp |= GCSTPGC; g->gcstopem = 1; L->errfunc = 0;
+  st = luaD_rawrunprotected(L, docall, a);
+  if (l_unlikely(st != LUA_OK)) {
+    L->ci = ci; L->allowhook = hooks;
+    luaD_closeprotected(L, savestack(L, a), cast(TStatus, st));  /* (its buffer) */
+  }
+  g->gcstp = stp; g->gcstopem = stopem; L->errfunc = errfunc;
+  return st == LUA_OK ? 1 : REFUSE;
+}
+
+/* tonumber of a string, in its place */
+int luaJ_f_tonumber (lua_State *L, StkId a, int n) {
+  const TString *ts = tsvalue(s2v(a));
+  TValue o;
+  UNUSED(L); UNUSED(n);
+  if (luaO_str2num(getstr(ts), &o) == tsslen(ts) + 1) { setobj2s(L, a, &o); }
+  else setnilvalue(s2v(a));
   return 1;
 }
 

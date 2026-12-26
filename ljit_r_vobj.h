@@ -24,9 +24,10 @@
 	((r) != 0 && (r) != VDEAD && !((r) & VLAZY) && VI(r)->ty == TY_OBJ)
 #define OB(r)	(&V->ob[VI(r)->k])
 #define VMT	((const TString *)&vmt)
-#define VTMP	0xff	/* the slot after the frames, in a VO_PUT */
 #define VTAGOF	0x1000	/* | slot: the tag of the number stored there before as a float */
 #define VISOF	0x2000	/* | slot: 0 if the value stored there before is a nil */
+#define VSPARE	0x4000	/* | that of the slots after the frames */
+#define VTMP	VSPARE	/* the first of these */
 /* of a value of two parts: what the second one is for its slot */
 #define VPAIR(r)	(VI(r)->ty == TY_MIX ? VTAGOF : VI(r)->ty == TY_OPT ? VISOF : 0)
 #define VS_OBJ	0xffff
@@ -190,6 +191,7 @@ static VR vreal (VC *V, VR r) {
       if (!item) d = luaJ_tplkey(V->R->L, d, (TString *)(uintptr_t)o->key[j]);
       if (item || d == NULL) { V->R->why = "v:late key"; return 1; }
     }
+    if (VI(x)->ty == TY_WAYS) V->R->why = "v:any";
     if (VISOBJ(x)) vreal(V, x);
   }
   if (V->R->why || (e = vexample(V, d = vlatetpl(V, o, d))) == NULL) return 1;
