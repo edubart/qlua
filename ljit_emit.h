@@ -509,7 +509,7 @@ LUAJ_HELPER void luaJ_h_growlist (lua_State *L, Table *t, unsigned na);
 struct JitT2Ref; struct TRGuard;
 LUAJ_HELPER void *luaJ_h_t2enter (lua_State *L, CallInfo *ci,
                                   struct JitT2Ref *r) LUAJ_COLD;
-LUAJ_HELPER void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci,
+LUAJ_HELPER void luaJ_h_trdeopt (lua_State *L, CallInfo *ci,
                                   struct TRGuard *g);
 LUAJ_HELPER void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl);
 LUAJ_HELPER void luaJ_h_gcstep (lua_State *L, CallInfo *ci,

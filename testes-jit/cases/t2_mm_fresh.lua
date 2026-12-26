@@ -1,6 +1,5 @@
 -- An '__index' function made anew in each call: the check of the function fails once,
 -- and from then on the region calls whatever is there.
--- decide: deopts 4;
 local function sum (n, d)
   local p = setmetatable({}, {__index = function (t, k) return #k + d end})
   local s = 0

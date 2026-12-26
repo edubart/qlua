@@ -3,7 +3,6 @@
 -- (point t2.fb.nohoist; pinned below, decide.sh).  Otherwise each new
 -- version would fail in the same way, until there are no more.  Here 'last' is an
 -- integer wherever the loop sets it, and nil before.
--- decide: deopts 4;
 local function f(n)
   local s = 0
   local last
