@@ -3320,6 +3320,9 @@ static int vinstr (VC *V, int pc, int *isnew) {
     case OP_FORLOOP: case OP_TFORCALL:
       if (op == OP_TFORCALL && VI(RD(a))->ty == TY_FN)
         { if (vcall(V, pc)) return 0; goto refuse; }
+      if (op == OP_TFORCALL && RD(a) != vkbits(V, TY_CFN, ADDR(luaJ_next)) &&
+          !V->lp[V->cur].run && F->seen[pc + 2 - GETARG_Bx(F->code[pc + 1]) - H].peel != 1)
+        { R->why = "v:iterator"; goto refuse; }  /* (another one before) */
       p = pc;
       pc = op == OP_TFORCALL && RD(a) == vkbits(V, TY_CFN, ADDR(luaJ_next)) ?
            vnextturn(V, pc, a, 0) : vturn(V, pc);
