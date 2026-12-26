@@ -49,6 +49,17 @@ local T = {
     end)
     assert(not ok and e == "x")
   end,
+  function ()  -- (nor here, with two loops of which none has many turns)
+    local ok, e = pcall(function (m)
+      for j = 1, m do
+        for i = 1, m do
+          local t = {i}
+          if done then error("x", 0) end
+        end
+      end
+    end, 30000)
+    assert(not ok and e == "x")
+  end,
   function () while go() do local x = assert({}) end end,  -- (made for 'assert', not used)
 }
 for r = 1, 4 do

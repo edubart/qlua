@@ -293,7 +293,8 @@ typedef struct VIns {
   unsigned char exact; /* a float that stands for an integer has to be the same: a check
                           (2: with what its exit needs) */
   unsigned char guess; /* of a type that is guessed (VGUESSED): 0: still open, or VG_* */
-  unsigned char moved; /* of a table: so many of its keys were not where they were seen */
+  unsigned char moved; /* of a table: so many of its keys were not where they were seen
+                          (VO_LITTER: the loop counts its turns) */
   VR a, b, c, d;       /* operands: see ljit_v_ops.h */
   VR exit;             /* where a check goes that fails ('VSnap') */
   VR mem;              /* of what depends on memory: the store or marker before it */

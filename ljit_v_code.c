@@ -606,7 +606,9 @@ static int vunmade (const VC *V, VR r, int to) {
   return on[to] == 1;
 }
 
-/* VO_LITTER: the tables that are not made, and the strings */
+/* VO_LITTER: the tables that are not made, and the strings.  Loops that count their turns
+   count just one byte for each: only an error or a yield can end them early, and
+   collections cost more than they do */
 static int vlittercode (VC *V, const VIns *i) {
   int n = 0, from = i->k < 0 ? 0 : i->k, to = i->k < 0 ? V->nblocks - 1 : i->block;
   VR r;
@@ -620,7 +622,7 @@ static int vlittercode (VC *V, const VIns *i) {
 #undef INSIDE
   if (n == 0 || luaJ_mutated("t2.val.litter")) return 1;
   if ((it = item(V->R, JIT_ST_tr_litter)) == NULL) return 0;
-  it->a = (uint32_t)n * (uint32_t)sizeof(Table);
+  it->a = (uint32_t)n * (i->moved ? 1 : (uint32_t)sizeof(Table));
   it->x0 = vexitref(V, i->exit, EX_INTERP);
   if (it->x0.v >= 0) V->R->exits[it->x0.v].due = 1;
   return 1;

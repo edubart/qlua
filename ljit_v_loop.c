@@ -492,7 +492,7 @@ static int vclose (VC *V, int pc) {
   TR *R = V->R;
   VLoop *L = &V->loops[V->loop];
   int i, s, to = L->run ? pc + 2 : pc + 1, b;
-  VR poll;
+  VR poll, r;
   if (L->mem) {
     if (V->nobjs && V->st.snap == 0) V->st.snap = vsnap(V, L->head, &V->st);
     vstoreall(V, &V->st, L->head, 0); poll = vempty(V, L->head); L->nphi = 0;
@@ -521,7 +521,8 @@ static int vclose (VC *V, int pc) {
   }
   b = V->st.block;
   V->blocks[b].snap = poll;
-  if (vwaits(V, L)) VI(append(V, VO_LITTER, 0, 0, 0, 0, L->first, b))->exit = poll;
+  r = append(V, VO_LITTER, 0, 0, 0, 0, L->first, b);
+  VI(r)->exit = poll; VI(r)->moved = L->a >= 0 && !L->left;  /* ('vlittercode') */
   L->last = (VR)(V->nblocks - 1);
   V->blocks[b].succ[0] = L->first; V->blocks[L->first].pred[1] = (VR)b; V->blocks[L->first].np = 2;
   if (L->a >= 0) {
