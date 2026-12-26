@@ -791,8 +791,11 @@ static VR vsettle (VC *V, VR r, int is) {
   int s;
   if (!is) v = append(V, VO_NONE, TY_NIL, r, 0, 0, 0, V->st.block);
   else if (VI(v)->ty == TY_TAB) {  /* (its loads must not go before the test) */
-    VR t = append(V, VO_SOME, TY_TAB, v, 0, 0, r, V->st.block);
-    V->ex[t] = V->ex[v]; v = t;
+    int at = V->at, floor = V->floor;
+    V->floor = V->st.block;
+    v = PURE(VO_SOME, TY_TAB, v, 0, r);
+    V->ex[v] = V->ex[VI(r)->a];
+    V->at = at; V->floor = floor;
   }
   for (s = 0; s < V->top; s++) {
     VR q = V->st.s[s];
@@ -878,7 +881,9 @@ static int vsaw (const VC *V, int e, int s, void **ex, const TRFb **f) {
     g->slot |= (short)(1 << vtypeof(&u));
     if ((ty = voptseen(g->slot)) != 0) settt_(&u, vtags[ty]);
     *ex = (o && rawtt(o) == rawtt(&u) && iscollectable(o)) ? gcvalue(o) : NULL;
-    return ty ? TY_OPT : vexpect(V, key, vtypeof(&u));
+    if (ty) return TY_OPT;
+    ty = vtypeof(&u);  /* (what failed may have been left there by others) */
+    return ISNUMTY(ty) && (g->here >> ty & 1) ? TY_MIX : ty;
   }
   for (; (r = V->er[e].old[s]) == 0 && e != 0; e = V->er[e].up) ;
   if (r == 0 || r == VDEAD || VI(r)->ty == TY_WAYS) {
@@ -4662,7 +4667,8 @@ static int vfastcode (VC *V, VR r, int d) {
   if (!vargcode(V, i, (n - 1) / 3 * 3) ||
       (it = slotitem(R, stidx("tm_vfast_%d", vfloats(V, r)), to)) < 0) return 0;
   R->items[it].a = (uint32_t)n;
-  R->items[it].pc0 = ADDR(f == luaJ_f_call && i->k & VPLAIN ? luaJ_f_calls : f);
+  R->items[it].pc0 = ADDR(f != luaJ_f_call || !(i->k & VPLAIN) ? f :
+                         vlib[i->k & 255].x != 0 ? luaJ_f_find : luaJ_f_calls);
   R->items[it].x0 = vexitref(V, i->d, EX_INTERP);
   R->items[it].x1 = vcheckref(V, i);
   if (i->ty == 0) return 1;
