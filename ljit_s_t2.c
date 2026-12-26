@@ -889,38 +889,60 @@ TR_OBJOF(tr_objof_u, JIT_UPVAL()->v.p)  /* (_u: in an upvalue) */
   }  \
   if (n == NULL || !ttisLclosure(gval(n)) || !TR_ISM(gval(n)))  \
     luaJ_h_assertfail(__LINE__);
+#define TR_CKSEEN2  \
+  TR_FIND(n, t, index)  \
+  if (n == NULL || (t = hvalue(gval(n))) != c) luaJ_h_assertfail(__LINE__);  \
+  TR_FIND(n, t, key)  \
+  if (n != NULL) luaJ_h_assertfail(__LINE__);  \
+  t = t->metatable;  \
+  TR_CKSEEN
 #define TR_CKOWN  \
   n = NULL; TR_FIND(n, t, (GCObject *)JIT_U64(PC0))  \
   if (n == NULL || !ttisLclosure(gval(n)) || !TR_ISM(gval(n)))  \
     luaJ_h_assertfail(__LINE__);
 #else
 #define TR_CKSEEN
+#define TR_CKSEEN2
 #define TR_CKOWN
 #endif
-#define TR_LEADSTO(nm,WATCH,parent)  \
+#define TR_LEADSTO(nm,SAME,parent)  \
 T2_STENCIL(nm) {  \
   GCObject *key = (GCObject *)JIT_U64(PC0);  \
   GCObject *index = (GCObject *)TR_K(1);  \
   const Table *t = (const Table *)TR_K(2), *mt = t;  \
   const Node *n;  \
-  if (WATCH && jit_likely(TR_SEEN == luaJ_changes)) { TR_CKSEEN  T2_NEXT(); }  \
+  int flags = mt->flags;  \
+  if (jit_likely(TR_SEEN == luaJ_changes)) { SAME }  \
   TR_AT(n, t, A, K, index, ctb(LUA_VTABLE))  \
   t = hvalue(gval(n));  \
   parent  \
   TR_AT(n, t, BX, AX, key, ctb(LUA_VLCL))  \
   T2_X0IF(!TR_ISM(gval(n)), "t2.class.method")  \
-  if (WATCH && (mt->flags & t->flags & WATCHED) && TR_SEEN != NEVERSEEN)  \
+  if ((flags & t->flags & WATCHED) && TR_SEEN != NEVERSEEN)  \
     TR_SEEN = luaJ_changes;  \
   T2_NEXT(); }
-TR_LEADSTO(tr_leadsto1, 1, )
-TR_LEADSTO(tr_leadsto2, 0,
+#define TR_SAME	TR_CKSEEN  T2_NEXT();
+TR_LEADSTO(tr_leadsto1, TR_SAME, )
+/* (2) K[4] is the class: it lacks the key if it has the layout K[6], and leads on
+   if its metatable is K[5], which is watched, too; K[4] is 0 for a class without a
+   layout number */
+TR_LEADSTO(tr_leadsto2,
+  const Table *c = (const Table *)TR_K(4);
+  if (jit_likely((uintptr_t)c->node->u.lid == (uintptr_t)TR_K(6) || JIT_MUTATED("t2.class.midlid")) &&
+      jit_likely(c->metatable == (Table *)TR_K(5) || JIT_MUTATED("t2.class.over"))) {
+    TR_CKSEEN2  T2_NEXT(); },
+  if (t != TR_K(4)) flags = 0;
   TR_FIND(n, t, key)
   T2_X0IF(n != NULL, "t2.class.lacks")
   t = t->metatable;
   T2_X0IF(t == NULL, "t2.class.nomt")
   TR_AT(n, t, B, C, index, ctb(LUA_VTABLE))
+  if (flags & WATCHED && TR_SEEN != NEVERSEEN) {
+    ((Table *)(uintptr_t)t)->flags |= WATCHED;
+    hvalue(gval(n))->flags |= WATCHED;
+  }
   t = hvalue(gval(n));)
-TR_LEADSTO(tr_mtleads1, 1, )
+TR_LEADSTO(tr_mtleads1, TR_SAME, )
 /* the metatable itself has the closure, in the node A, K */
 T2_STENCIL(tr_mtleads0) {
   Table *t = (Table *)TR_K(2);
