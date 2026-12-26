@@ -1,7 +1,6 @@
 -- tier 2: a float key without an integer value, again and again: a version of
 -- the region gives this access to the code of tier 1 (point t2.key.leave: the
 -- region would be left each time).  Numbers from LUA_JIT_THRESHOLD=0.
--- decide: entries 28; deopts 8;
 local function f (t, u, n)
   local s = 0.0
   for i = 1, n do

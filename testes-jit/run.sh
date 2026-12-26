@@ -64,12 +64,9 @@ modeenv() {
     thr0) echo "LUA_JIT_THRESHOLD=0" ;;
     tier1) echo "LUA_JIT_THRESHOLD=0 LUA_JIT_TIER=1" ;;
     exit) echo "LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit" ;;
-    virt) echo "LUA_JIT_THRESHOLD=0 LUA_JIT_VIRTUAL=1 LUA_JIT_VCHECK=0" ;;
     r[0-9]*) echo "LUA_JIT_THRESHOLD=0 LUA_JIT_T2REGS=${1#r}" ;;
     f[0-9]*) echo "LUA_JIT_THRESHOLD=0 LUA_JIT_FORCE=${1#f}" ;;
     nf[0-9]*) echo "LUA_JIT_THRESHOLD=0 LUA_JIT_FORCE=${1#nf}-" ;;  # (no hooks)
-    all-*) echo "$(modeenv "${1#all-}") LUA_JIT_VAL=2" ;;  # (the value compiler takes all loops)
-    new-*) echo "$(modeenv "${1#new-}") LUA_JIT_VAL=3" ;;  # (nothing else does)
     *) echo "run: unknown mode $1" >&2; return 1 ;;
   esac
 }

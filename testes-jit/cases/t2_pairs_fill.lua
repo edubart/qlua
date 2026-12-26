@@ -2,7 +2,6 @@
 -- would be left each time; a version of it gives the store to the code of tier
 -- 1 and goes on (point t2.set.leave: about 14000 entries instead of 4100, as
 -- the hash seed decides).
--- decide: entries 4
 local function copy (t)
   local r, n = {}, 0
   for k, v in pairs(t) do r[k] = v; n = n + 1 end

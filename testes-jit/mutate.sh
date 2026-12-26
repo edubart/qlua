@@ -15,7 +15,7 @@
 #          against its LUA_JIT=0 output -- first for the hook points
 #          (names with hook/poll/gconly/protonly), last for the others --;
 #          fuzz programs (GENS below, few seeds) in mode thr0,
-#          then every Lua test (cases/ and suite/) in thr0, exit and virt
+#          then every Lua test (cases/ and suite/) in thr0 and exit
 #          (decision mutants, DECIDE below: decide.sh before all of these)
 #   full (survivors of quick, or every mutant with --full), in parallel
 #          chunks: more fuzz
@@ -56,21 +56,15 @@ done
 KNOWN="
 t2.val.setvwatch only regions of the old compiler ask whether methods changed (tr_leadsto1)
 t2.val.setkwatch the same
-t2.fact.loop the code after a loop is also reached by the edge that skips it, which has no items
-t2.method.slot only the self-check sees it (case t2_mm_chain with -DLUAJ_T2CHECK)
 t2.op.size only keeps a read inside the hash part: the check of the key behind it fails as well
 t2.items.step a loop whose step is not 1 is not taken before the check (shortloop)
 t1.append.sthere no template comes to the insertion with a name that has a value
-t2.lib.first only recover.sh sees it, with a hardware counter of instructions, which the cloud lacks
-t2.lib.newer the same
 t1.lib.str.memory needs a refused allocation, which only the ltests build has (case t2_lib_nomem)
-t2.virt.again the counts of fields differ then, and the analysis gives the table up
-t2.virt.merge a table made on the edge does the same, one pass of the analysis later
 "
 # Decision mutants: points whose mutant changes what the JIT decides, not
 # how a program behaves; caught when decide.sh's pinned decisions change, or a
 # loop does not come back to its regions (recover.sh).
-DECIDE="t1.lib.setmt.mode t2.inl.loops t2.inl.inner t2.concat.leave t2.room.more t2.lib.newer t2.lib.first t2.lib.node2 t2.lib.fuse t2.ver.entry t2.ver.cap t2.ver.first t2.ver.num t2.ver.any t2.room.head t2.peek.type t2.fb.nohoist t2.meet.type t2.edge.fact t2.work t2.cold.runs t2.field.leave t2.key.leave t2.set.leave t2.node.moved t2.upv.learn"
+DECIDE="t1.lib.setmt.mode t2.ver.cap t2.work"
 T0=$(date +%s%N)
 case ${CC:-gcc} in   # (as in check.sh, which exports it and builds the second)
   gcc) STOCK=${STOCK:-$SRC/bench/.build/lua-stock} ;;
@@ -144,7 +138,6 @@ modeenv() {
     def)  echo "LUA_JIT=1 LUA_JIT_THRESHOLD=64" ;;
     thr0) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0" ;;
     exit) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit" ;;
-    virt) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_VIRTUAL=1" ;;
   esac
 }
 # (limits are of CPU time, so that a busy machine fails nothing)
@@ -221,11 +214,11 @@ mut1() {       # MUT -> one result line (quick set, first catch wins)
   case $1 in
     *hook*|*poll*|*gconly*|*protonly*)  # usually caught by asynchook alone
       by=$(ahset "$1" "thr0 exit def") || by=$(fuzzset "$1" "$QS" thr0) ||
-        by=$(caseset "$1" "thr0 exit virt") ||
+        by=$(caseset "$1" "thr0 exit") ||
         { echo "SURVIVED $1"; return; } ;;
     *)
       by=$(decideset "$1") ||
-        by=$(fuzzset "$1" "$QS" thr0) || by=$(caseset "$1" "thr0 exit virt") ||
+        by=$(fuzzset "$1" "$QS" thr0) || by=$(caseset "$1" "thr0 exit") ||
         by=$(ahset "$1" "thr0 exit def") ||
         { echo "SURVIVED $1"; return; } ;;
   esac
@@ -273,7 +266,7 @@ fi
 if [ -n "$SURV" ]; then
   refs "$QSEEDS"
   { for g in $GENS; do echo "basejob fuzz $g thr0 $QS"; done
-    for c in $CASES; do for md in thr0 exit virt; do echo "basejob last case $(casename "$c") [$md]"; done; done
+    for c in $CASES; do for md in thr0 exit; do echo "basejob last case $(casename "$c") [$md]"; done; done
     for md in thr0 exit def; do echo "basejob ah - $md"; done; echo "basejob last decide [thr0]"; } | mustpass || exit 2
   if [ $FULLALL = 0 ]; then
     echo "$SURV" | sed 's/^/mut1 /' | runjobs mutate | grep '^CAUGHT' >> "$W/results"

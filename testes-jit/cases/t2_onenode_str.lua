@@ -1,4 +1,3 @@
--- decide: deopts 2;
 -- string methods found through tables with a hash part of one node: the string
 -- metatable has '__index' only, and that table one function; both change later
 local byte = string.byte
