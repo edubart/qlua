@@ -1359,21 +1359,23 @@ TValue *t_hgetgco (const Table *h, const GCObject *key) {
 JIT_STENCIL(nm##_5_##t) {  \
   Table *h = PH(t);  \
   GCObject *key = (GCObject *)(uintptr_t)I(5);  \
+  TValue *v = NULL;  \
   int done;  \
-  if (jit_likely((NOBARRIER(h, JIT_vRA) || JIT_MUTATED("t2.val.setvblack")) &&  \
-                 (!(h->flags & WATCHED) || JIT_MUTATED("t2.val.setvwatch")) &&  \
-                 key->tt != LUA_VLNGSTR)) {  \
-    TValue *v = FIND;  \
-    if (v != NULL && (!isempty(v) || h->metatable == NULL ||  \
-                      h->metatable->flags & (1u << TM_NEWINDEX) ||  \
-                      JIT_MUTATED("t2.val.setvnew"))) {  \
+  if (jit_likely(key->tt != LUA_VLNGSTR)) {  \
+    v = FIND;  \
+    if (v != NULL &&  \
+        (NOBARRIER(h, JIT_vRA) || JIT_MUTATED("t2.val.setvblack")) &&  \
+        (!(h->flags & WATCHED) || JIT_MUTATED("t2.val.setvwatch")) &&  \
+        (!isempty(v) || h->metatable == NULL ||  \
+         h->metatable->flags & (1u << TM_NEWINDEX) || JIT_MUTATED("t2.val.setvnew"))) {  \
       if (isempty(v) && !JIT_MUTATED("t2.val.setvflags")) invalidateTMcache(h);  \
       v->value_ = JIT_vRA->value_; settt_(v, rawtt(JIT_vRA)); JIT_NEXT();  \
     }  \
   }  \
   { Table *volatile h1 = h; GCObject *volatile key1 = key;  /* (h, key: any register) */  \
+    TValue *volatile v1 = v;  \
     T_COLDREGS();  \
-    T2_KEEP(done = luaJ_setkey(L, h1, key1, JIT_vRA)) }  \
+    T2_KEEP(done = luaJ_setkey(L, h1, key1, JIT_vRA, v1)) }  \
   if (done) JIT_NEXT();  \
   JIT_GOTO(X1); }
 /* the same for the key in slot RB, of any type */

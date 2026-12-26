@@ -536,16 +536,18 @@ static int hasfree (const Table *t) {
 ** raises an error, no array gets smaller, and an integer takes the
 ** node of no name or object, also not that of a dead one, which the region may still read: a new
 ** key goes into a free node, or where 'newfield' puts it.
+** 'hres': HNOTFOUND if 't' is known to have no node for the key, else HOK
 */
-int luaJ_newitem (lua_State *L, Table *t, const TValue *key, const TValue *v) {
-  int hres, name = ttisshrstring(key), small = (t->lsizenode <= 2), room = 0;
+static int newitem (lua_State *L, Table *t, const TValue *key, const TValue *v,
+                    int hres) {
+  int name = ttisshrstring(key), small = (t->lsizenode <= 2), room = 0;
   if (ttisnil(key) || ttisfloat(key) ||
       isextstr(key) ||  /* ('luaH_finishset' would use the stack above 'top') */
       !(t->metatable == NULL || (t->metatable->flags & (1u << TM_NEWINDEX)) ||
         luaJ_mutated("t2.new.mt"))) return 0;
   if (ttisnil(v)) {  /* no new key */
     TValue o;
-    return tagisempty(luaH_get(t, key, &o));
+    return hres == HNOTFOUND || tagisempty(luaH_get(t, key, &o));
   }
   if (name || ttisinteger(key)) {  /* its node ('mainpositionTV') may be free */
     const Node *mp = gnode(t, name ? lmod(tsvalue(key)->hash, sizenode(t)) :
@@ -565,13 +567,17 @@ int luaJ_newitem (lua_State *L, Table *t, const TValue *key, const TValue *v) {
     if (newfield(L, t, key, v)) return 1;
   }
   if (!room && !luaJ_mutated("t2.new.free")) return 0;
-  hres = luaH_pset(t, key, cast(TValue *, v));
+  if (hres == HOK) hres = luaH_pset(t, key, cast(TValue *, v));
   if (hres != HOK) {
     luaH_finishset(L, t, key, cast(TValue *, v), hres);
     invalidateTMcache(t);
   }
   luaC_barrierback(L, obj2gco(t), v);
   return 1;
+}
+
+int luaJ_newitem (lua_State *L, Table *t, const TValue *key, const TValue *v) {
+  return newitem(L, t, key, v, HOK);
 }
 
 
@@ -582,8 +588,8 @@ int luaJ_newitem (lua_State *L, Table *t, const TValue *key, const TValue *v) {
 int luaJ_setitem (lua_State *L, Table *t, lua_Integer key, const TValue *v) {
   TValue o;
   lua_Unsigned u = l_castS2U(key) - 1u;
-  int in = u < t->asize;
-  if (tagisempty(luaH_getint(t, key, &o))) {
+  int in = u < t->asize, tag = luaH_getint(t, key, &o);
+  if (tagisempty(tag)) {
     if (!(t->metatable == NULL || (t->metatable->flags & (1u << TM_NEWINDEX)) ||
           luaJ_mutated("t2.val.setmt"))) return 0;
     if (ttisnil(v)) return 1;
@@ -592,7 +598,7 @@ int luaJ_setitem (lua_State *L, Table *t, lua_Integer key, const TValue *v) {
       val_(&o).gc = obj2gco(t); settt_(&o, ctb(LUA_VTABLE));
       if (u == t->asize && luaJ_append(L, &o, key, v, 1)) return 1;
       setivalue(&k, key);
-      return luaJ_newitem(L, t, &k, v);
+      return newitem(L, t, &k, v, tag == LUA_VABSTKEY ? HNOTFOUND : HOK);
     }
   }
   if (in) obj2arr(t, u, v);
@@ -602,18 +608,31 @@ int luaJ_setitem (lua_State *L, Table *t, lua_Integer key, const TValue *v) {
 }
 
 /* the same for a key that is an object.  (A WATCHED table: tier 1 tells it) */
-int luaJ_setkey (lua_State *L, Table *t, GCObject *key, const TValue *v) {
-  TValue k;
+static int setobject (lua_State *L, Table *t, const TValue *key, const TValue *v) {
+  TValue o;
   if (t->flags & WATCHED && !luaJ_mutated("t2.val.setkwatch")) return 0;
+  if (tagisempty(luaH_get(t, key, &o))) return newitem(L, t, key, v, HOK);
+  luaH_set(L, t, key, (TValue *)(uintptr_t)v);
+  luaC_barrierback(L, obj2gco(t), v);
+  return 1;
+}
+
+/* the same where the value of the key was found at 'at', NULL: it has no node (not looked
+   for if it is a long string) */
+int luaJ_setkey (lua_State *L, Table *t, GCObject *key, const TValue *v, TValue *at) {
+  TValue k;
   setgcovalue(L, &k, key);
-  if (luaH_pset(t, &k, cast(TValue *, v)) != HOK) return luaJ_newitem(L, t, &k, v);
+  if (key->tt == LUA_VLNGSTR || t->flags & WATCHED) return setobject(L, t, &k, v);
+  if (at == NULL || isempty(at))
+    return newitem(L, t, &k, v, at == NULL ? HNOTFOUND : HOK);
+  setobj2t(L, at, v);
   luaC_barrierback(L, obj2gco(t), v);
   return 1;
 }
 /* the same with keys of any type, and v = t[key]; or 0: tier 1 does it */
 int luaJ_setany (lua_State *L, Table *t, const TValue *key, const TValue *v) {
   lua_Integer i;
-  if (iscollectable(key)) return luaJ_setkey(L, t, gcvalue(key), v);
+  if (iscollectable(key)) return setobject(L, t, key, v);
   return luaV_tointegerns(key, &i, F2Ieq) && ttisnumber(key) && luaJ_setitem(L, t, i, v);
 }
 int luaJ_getany (Table *t, const TValue *key, TValue *v) {
