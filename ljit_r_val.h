@@ -809,8 +809,9 @@ static int vnolearn (const TRFb *f) {
     op = GET_OPCODE(*(const Instruction *)f->key);
     if ((op == OP_SETTABLE || op == OP_SETI) && !(f->here & OWN_STUCK))
       return 0;  /* (VO_SET takes all but keys that are no integers) */
-    if ((op == OP_GETFIELD || op == OP_GETTABUP || (op == OP_GETTABLE && f->slot)) &&
-        !(f->here & OWN_STUCK)) return 0;  /* ('vanyfield') */
+    if ((op == OP_GETFIELD || op == OP_GETTABUP || op == OP_SELF ||
+         (op == OP_GETTABLE && f->slot)) && !(f->here & OWN_STUCK))
+      return 0;  /* ('vanyfield') */
     if ((op == OP_SETFIELD || op == OP_SETTABUP) && !(f->here & OWN_STUCK))
       return 0;  /* (one of any type, 'vnamed') */
   }
@@ -1547,7 +1548,7 @@ static uint64_t vwhy (const VC *V, const VIns *i) {
   if (i->op != VO_TAG && i->op != VO_ALL && i->op != VO_ITEMN && i->op != VO_TMP &&
       i->op != VO_TMPIS && i->op != VO_GROW) ty = 0;
   if (i->op == VO_TMP || i->op == VO_TMPIS)
-    ty |= OWN_TMP | (uint64_t)(VTMPAT(V, i) - V->fr[V->sn[i->d].f].off) << 48;
+    ty |= OWN_TMP | (uint64_t)VTMPAT(V, i) << 48;
   if (i->op == VO_GROW || i->op == VO_GETA) ty = OWN_GROW;
   return ADDR(V->fr[i->from >> 24].code + (i->from & 0xffffff)) | ty;
 }
@@ -1785,20 +1786,24 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
   return r;
 }
 
-/* the same by the layout that was seen, unless that failed twice, or that one does not
+/* the same for the field of this instruction, once its layout did not tell */
+static VR vanynamed (VC *V, VR t, const TString *key) {
+  VR name = vkbits(V, TY_STR, ADDR(key));
+  V->R->why = NULL;
+  V->ex[name] = (void *)(uintptr_t)key;
+  return vanyfield(V, t, name, (TRFb *)(uintptr_t)vfact(V, VF->code + V->pc));
+}
+
+/* field 'key' by the layout that was seen, unless that failed twice, or that one does not
    tell (a dead key) */
 static VR vgetfield (VC *V, VR t, const TString *key) {
-  VR name;
   const TRFb *f = vfact(V, VF->code + V->pc);
   Table *h = (Table *)V->ex[t];
   if (V->R->why || VI(t)->ty != TY_TAB) return vnamed(V, t, key, 0);
   if (h != NULL) (void)vseenkey(V, h, key);
   if (V->R->why == NULL && h != NULL && !(f && (f->here & OWN_AGAIN)))
     return vnamed(V, t, key, 0);
-  V->R->why = NULL;
-  name = vkbits(V, TY_STR, ADDR(key));
-  V->ex[name] = (void *)(uintptr_t)key;
-  return vanyfield(V, t, name, (TRFb *)(uintptr_t)f);
+  return vanynamed(V, t, key);
 }
 
 static VR vinherit (VC *V, VR t, const TString *key) { return vinheritm(V, vmeta(V, t), key); }
@@ -4152,6 +4157,7 @@ static int vexitcode (VC *V, Exit *x) {
     g->r = R->r; g->v = R->v; g->next = R->v->guards; R->v->guards = g;
     g->p = p; g->pc = s->pc; g->at = (s->f || s->open) ? -1 : s->pc; g->nr = R->nr;
     g->fb = FB_OWN; g->off = -1;
+    g->fslot = x->pushed ? V->fr[s->f].off : 0;  /* (where the slots of 'ci' begin) */
     if (!(t = item(R, JIT_ST_tr_deopt))) return 0;
     t->pc1 = ADDR(g);
     t->target = ref(K_ITEM, R->nitems);
