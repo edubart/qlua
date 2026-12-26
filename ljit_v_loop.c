@@ -938,8 +938,7 @@ int vrefused (VC *V, int pc, int *isnew) {
     for (g = V->f; g > 0; g = V->fr[g].parent) if (V->fr[g].mm || V->fr[g].way) ok = 0;
     if (ok) break;
   }
-  if (V->f == 0 && GET_OPCODE(VF->code[pc]) >= OP_MMBIN &&
-      GET_OPCODE(VF->code[pc]) <= OP_MMBINK) pc--;  /* (the operator) */
+  if (V->f == 0 && VISMMBIN(GET_OPCODE(VF->code[pc]))) pc--;  /* (the operator) */
   for (g = V->f, q = pc; g > 0; g = V->fr[g].parent) q = V->fr[g].callpc;
   V->R->why = NULL; V->redo = V->refused = V->bad = 0; V->pc = pc; V->R->pc = q;
   vsett1(V, q, V->f == 0 && !real);

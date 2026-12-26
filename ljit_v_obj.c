@@ -275,13 +275,6 @@ int vobevent (VC *V, VR r, TMS e) {
   return 0;
 }
 
-/* the value 'v' of any type is no nil (a check) */
-#define vnotnil(V,v)	PURE(VO_NZ, 0, PURE(VO_TMPI, TY_INT, v, 0, 0), 0, 0)
-
-/* may the value 'r' be nil?  Then a metamethod may count, and the key may be none */
-#define VMAYNIL(r)	(VI(r)->ty == TY_NIL ||  \
-	((VI(r)->ty == TY_WAYS || VI(r)->ty == TY_OPT) && !luaJ_mutated("t2.obj.maynil")))
-
 /* may object 'o' have key 'j' now, which has no place in its template?  'vreal' gives such
    keys their places in the order of their numbers */
 static int voblate (VC *V, const VOb *o, int j) {
