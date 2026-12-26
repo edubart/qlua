@@ -1482,7 +1482,8 @@ JIT_STENCIL(vatis_5_##t) {  \
   T2_X0IF(1, "t2.val.atis")  \
   JIT_NEXT(); }
 EACHR(VFINDK)
-/* the value at register t has the tag B (vattage: with bit 4), or as before */
+/* the value at register t has the tag B (vattage: with bit 4; vatnil: is a nil), or as
+   before */
 #define VATTAG(nm,t,SAME)  \
 JIT_STENCIL(nm##_##t) {  \
   const TValue *v = (const TValue *)(const void *)PH(t);  \
@@ -1492,6 +1493,7 @@ JIT_STENCIL(nm##_##t) {  \
   T2_X0IF(1, "t2.val.attag")  \
   JIT_NEXT(); }
 #define VATTAGS(t)  \
+  VATTAG(vatnil, t, ttisnil(v))  \
   VATTAG(vattag, t, JIT_EQ8(rawtt(v), B))  \
   VATTAG(vattage, t, (lu_byte)(rawtt(v) | 0x10) == (lu_byte)JIT_U32(B))
 EACHI(VATTAGS)
