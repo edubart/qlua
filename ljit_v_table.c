@@ -571,9 +571,9 @@ static int vitemtype (VC *V, VR t, VR b, lua_Integer k, int store, TValue *o) {
     ty = V->read.ty;
   ty = vexpect(VFACT, ty);
   if (!store && ty == 0 && f == NULL) {
-    int saw = vtier1saw(VF->scan->p, V->pc);
-    if (saw == 1 << TY_INT || saw == 1 << TY_FLT) ty = vonetype(saw);
-    else if (b && vinduct(V, b, &inv, &sub))
+    ty = vonetype(vtier1saw(VF->scan->p, V->pc));
+    if (ty >= TY_NIL) ty = 0;
+    if (ty == 0 && b && vinduct(V, b, &inv, &sub))
       ty = TY_FLT;  /* (a table that a loop goes through will have items) */
   }
   return ty;
