@@ -703,7 +703,7 @@ static void docall (lua_State *L, void *func) {
   if (n > 8) n = 8;
   L->top.p = a + 8;
   for (; n > 0; n--, a++, r++) setobjs2s(L, a, r);
-  for (; a < L->top.p; a++) setnilvalue(s2v(a));
+  memset(a, LUA_VNIL, 8 * sizeof(StackValue));  /* (a few stores; there is room) */
 }
 
 /*
@@ -712,21 +712,17 @@ static void docall (lua_State *L, void *func) {
 ** new strings and calls nothing for such arguments.  It must not collect, as regions
 ** have objects in registers, so the collector is off; what it would have done is due
 ** after the call.  When it fails nothing has happened, and the real call does it again.
+** luaJ_f_calls is for arguments of which none is an object other than a string.
 */
-int luaJ_f_call (lua_State *L, StkId a, int n) {
+int luaJ_f_calls (lua_State *L, StkId a, int n) {
   global_State *g = G(L);
   CallInfo *ci = L->ci;
   lu_byte stp = g->gcstp, stopem = g->gcstopem, hooks = L->allowhook;
   ptrdiff_t errfunc = L->errfunc;
-  int j, st;
+  int st;
+  UNUSED(n);
   if (!ok("pcall.gc", g->GCdebt > 0) || L->hookmask || ci->next == NULL ||
       L->stack_last.p - L->top.p < JIT_CALLROOM - 8) return REFUSE;
-  for (j = 1; j < n; j++) {
-    const TValue *o = s2v(a + j);
-    if (!ok("pcall.fn", !ttisfunction(o)) ||
-        (ttistable(o) && !ok("pcall.meta", hvalue(o)->metatable == NULL)) ||
-        ttisfulluserdata(o) || ttisthread(o)) return REFUSE;
-  }
   g->gcstp |= GCSTPGC; g->gcstopem = 1; L->errfunc = 0;
   st = luaD_rawrunprotected(L, docall, a);
   if (l_unlikely(st != LUA_OK)) {
@@ -735,6 +731,16 @@ int luaJ_f_call (lua_State *L, StkId a, int n) {
   }
   g->gcstp = stp; g->gcstopem = stopem; L->errfunc = errfunc;
   return st == LUA_OK ? 1 : REFUSE;
+}
+int luaJ_f_call (lua_State *L, StkId a, int n) {
+  int j;
+  for (j = 1; j < n; j++) {
+    const TValue *o = s2v(a + j);
+    if (!ok("pcall.fn", !ttisfunction(o)) ||
+        (ttistable(o) && !ok("pcall.meta", hvalue(o)->metatable == NULL)) ||
+        ttisfulluserdata(o) || ttisthread(o)) return REFUSE;
+  }
+  return luaJ_f_calls(L, a, n);
 }
 
 /* tonumber of a string, in its place */

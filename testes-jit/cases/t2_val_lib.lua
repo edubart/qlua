@@ -143,3 +143,22 @@ local function span (s, p) return s:find(p, 1, true) end
 local function num (s) return tonumber(s) end
 local function calls (n, s) local c = 0 for i = 1, n do local w = word(s, "%a+") local a, b = span(s, "=") c = c + #(w or "") + (a or 0) * (b or 0) + (num(s) or i) end return c end
 for _ = 1, 3 do print(calls(30, "ab=1"), calls(30, "12"), calls(30, "=")) end
+
+-- results that go to variables which are there already, and a test of the first
+local function scan (src)
+  local pos, n, out = 1, 0, {}
+  while pos <= #src do
+    local s, e, text = src:find("^%s+", pos)
+    if not s then
+      s, e, text = src:find("^(%d+)", pos)
+      if s then n = n + tonumber(text)
+      else
+        s, e, text = src:find("^(%a+)", pos)
+        if s then out[#out + 1] = text else e, out[#out + 1] = pos, src:sub(pos, pos) end
+      end
+    end
+    pos = e + 1
+  end
+  return n, table.concat(out, ",")
+end
+for i = 1, 4 do print("scan", scan(("ab 12 + c%d * (7 - zz) "):format(i):rep(20))) end

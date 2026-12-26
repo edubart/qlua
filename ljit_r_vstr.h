@@ -127,6 +127,7 @@ static const VLib vlib[] = {
   {'b', "assert", "..+", 0, 'A', NULL, NULL, 0},
 };
 #define NVLIB	((int)(sizeof(vlib) / sizeof(vlib[0])))
+#define VPLAIN		0x10000  /* in k of a VO_FAST: no arguments but strings, numbers ... */
 #define VLIBP(k)	(vlib[k].how == 'P' ? (JitLibFn)vlib[k].f : NULL)
 
 /* the function of row 'k' of values in slots */
@@ -347,8 +348,8 @@ static void vccall (VC *V, int end) {
 static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int want) {
   const VLib *f = &vlib[k];
   const char *t = f->st + (*f->st == '?');
-  int j, own = (JitLibFn)f->f != luaJ_f_call, fork;
-  Instruction next = VF->code[pc + 1];
+  int j, own = (JitLibFn)f->f != luaJ_f_call, fork, at = to;
+  Instruction next;
   VR a[10], r, sn;
   const TRFb *b = vfact(V, VF->code + pc);
   if (b && (b->here & 9)) return fail(V->R, "v:failed");  /* (other types) */
@@ -359,7 +360,10 @@ static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int
     V->st.open = (VR)(to + want);
   }
   if (want > 8) return fail(V->R, "v:arguments");
-  fork = t != f->st && GET_OPCODE(next) == OP_TEST && VF->off + GETARG_A(next) == to &&
+  /* a test of the first result comes next, maybe after moves to variables */
+  for (j = pc + 1; GET_OPCODE(next = VF->code[j]) == OP_MOVE; j++)
+    if (VF->off + GETARG_B(next) == to) at = VF->off + GETARG_A(next);
+  fork = t != f->st && GET_OPCODE(next) == OP_TEST && VF->off + GETARG_A(next) == at &&
          want > 0 && VF->sc->lend[pc + 1 - VF->sc->h] == 0;
   if (!own) a[0] = fn;
   memcpy(a + !own, arg, (size_t)n * sizeof(VR));
@@ -368,7 +372,11 @@ static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int
   sn = vsnapnow(V);
   for (j = 0; j < (n - 1) / 3 * 3; j += 3)
     append(V, VO_ARG, 0, a[j], a[j + 1], a[j + 2], j, V->st.block);
-  for (k |= n << 8; n % 3; n++) a[n] = 0;
+  for (k |= n << 8 | VPLAIN; n % 3; n++) a[n] = 0;
+  for (j = !own; j < n; j++)
+    if (a[j] && VI(a[j])->ty != TY_STR &&
+        (ISPTR(VI(a[j])->ty) || VI(a[j])->ty > TY_NIL)) k &= ~VPLAIN;
+  j = (n - 1) / 3 * 3;
   r = append(V, VO_FAST, fork ? TY_BOOL : 0, a[j], a[j + 1], a[j + 2], k, V->st.block);
   VI(r)->d = sn;
   if (fork) {
