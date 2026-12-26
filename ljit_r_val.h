@@ -787,8 +787,8 @@ static int vnolearn (const TRFb *f) {
     op = GET_OPCODE(*(const Instruction *)f->key);
     if ((op == OP_SETTABLE || op == OP_SETI) && !(f->here & OWN_STUCK))
       return 0;  /* (VO_SET takes all but keys that are no integers) */
-    if ((op == OP_GETFIELD || op == OP_GETTABUP) && !(f->here & OWN_STUCK))
-      return 0;  /* ('vanyfield') */
+    if ((op == OP_GETFIELD || op == OP_GETTABUP || (op == OP_GETTABLE && f->slot)) &&
+        !(f->here & OWN_STUCK)) return 0;  /* ('vanyfield') */
   }
   if (f->here & OWN_AGAIN) return 1;
   if (!(f->here >> 3 & 1)) return 0;  /* (it was no number of either type) */
@@ -1465,29 +1465,31 @@ static int vitemchk (VC *V, VR t, VR arr, VR b, lua_Integer k, int *pty) {
 }
 
 static VR vnamed (VC *V, VR t, const TString *key, VR v);
+static VR vanyfield (VC *V, VR t, VR i, TRFb *f);
+static void vsetany (VC *V, VR t, VR b, VR name, int k, VR v);
 
 /* t[i], where i is a string or an object; 'v': the value to be stored, or 0 */
 static VR vkeyed (VC *V, VR t, VR i, VR v) {
+  TRFb *f = (TRFb *)(uintptr_t)vfact(V, VF->code + V->pc);
   Table *h = (Table *)V->ex[t];
   int ty = VI(i)->ty, k;
   VR r = 0, node;
   TValue key, o;
-  if (h == NULL || V->ex[i] == NULL || !ISPTR(ty) || ty == TY_LUD || ty == TY_CFN) {
-    V->R->why = "v:key"; return 1;
+  if (!ISPTR(ty) || ty == TY_LUD || ty == TY_CFN) { V->R->why = "v:key"; return 1; }
+  setnilvalue(&o);  /* (absent, or not known) */
+  if (h && V->ex[i]) {
+    setgcovalue(V->R->L, &key, (GCObject *)V->ex[i]);
+    if (ttisshrstring(&key) && ISK(i)) return vnamed(V, t, tsvalue(&key), v);
+    luaH_get(h, &key, &o);
   }
-  setgcovalue(V->R->L, &key, (GCObject *)V->ex[i]);
-  if (ttisshrstring(&key) && ISK(i)) return vnamed(V, t, tsvalue(&key), v);
-  setnilvalue(&o);  /* (absent) */
-  luaH_get(h, &key, &o);
   ty = vtypeof(&o);
-  if (v) v = vonlyflt(V, v);
-  if (ttislngstring(&key) || ty == 0 || (v && (VI(v)->ty != ty || ty > TY_FLT))) {
-    V->R->why = "v:key"; return 1;
+  if (f || h == NULL || V->ex[i] == NULL || ttislngstring(&key) || ty == 0 ||
+      (v ? VI(v)->ty != ty || ty > TY_FLT : ty == TY_NIL && h->metatable != NULL)) {
+    if (v == 0) return vanyfield(V, t, i, f);
+    vsetany(V, t, 0, i, 0, v);
+    return 0;
   }
-  if (ty == TY_NIL) {  /* (and so without '__index') */
-    if (h->metatable) { V->R->why = "v:key"; return 1; }
-    vnometa(V, t, v ? TM_NEWINDEX : TM_INDEX);
-  }
+  if (ty == TY_NIL) vnometa(V, t, TM_INDEX);  /* (and so without '__index') */
   node = WORLD(VO_FIND, TY_TAB, t, i, 0);
   V->floor = V->at;
   vemit(V, VO_TAG, ty, node, 0, 0, (int)offsetof(TValue, tt_), VK_TAG(ty));
@@ -1552,7 +1554,8 @@ static VR vtmp (VC *V, VR g, int at, int ty, VR sn) {
   return append(V, VO_NUM, TY_MIX, r, g, 0, 0, V->st.block);
 }
 
-/* the item b + k of 't' of type 'ty', wherever it is: by way of a slot */
+/* the item b + k of 't' of type 'ty', or that with the key 'name', wherever it is: by
+   way of a slot */
 static VR vany (VC *V, VR t, VR b, VR name, int k, int ty) {
   VR sn = vsnapnow(V), g = append(V, VO_GET, 0, t, b, name, k, V->st.block), r;
   VI(g)->d = sn;
@@ -1567,15 +1570,19 @@ static VR vany (VC *V, VR t, VR b, VR name, int k, int ty) {
 }
 
 /* that item becomes 'v', by way of a slot, too */
-static void vsetany (VC *V, VR t, VR b, int k, VR v) {
+static void vsetany (VC *V, VR t, VR b, VR name, int k, VR v) {
   int mix = VI(v)->ty == TY_MIX, j;
   VR sn = vsnapnow(V);
   if (V->tmp == 0) V->tmp = 1;
   append(V, VO_PUT, 0, mix ? VI(v)->a : v, 0, 0, VTMP, V->st.block);
   if (mix) append(V, VO_PUT, 0, VI(v)->b, 0, 0, VTAGOF | VTMP, V->st.block);
-  vwrite(V, VO_SET, 0, t, b, 0, sn, k, VK_ARR);
+  vwrite(V, VO_SET, 0, t, b, name, sn, k, VK_ARR);
   vtagged(V, 0, VI(v)->ty, V->st.v[VK_ARR]);
   for (j = VK_ITEM(TY_INT); j <= VK_ITEM(TY_TAB); j++) vclobber(V, j);
+  if (name) {  /* (a new key may move the nodes) */
+    if (!luaJ_mutated("t2.val.setvworld")) vclobber(V, VK_WORLD);
+    for (j = VK_FIELD0; j < 64; j++) vclobber(V, j);
+  }
   vclobber(V, VK_KEYS);
 }
 
@@ -1585,7 +1592,7 @@ static void vputitem (VC *V, VR t, VR b, lua_Integer k, VR v, int ty) {
   int vt = VI(v)->ty, num = ISNUM(v);
   const TRFb *f = vfact(V, VF->code + V->pc);
   VR arr;
-  if (f && (f->here & (OWN_SET | OWN_AGAIN))) { vsetany(V, t, b, (int)k, v); return; }
+  if (f && (f->here & (OWN_SET | OWN_AGAIN))) { vsetany(V, t, b, 0, (int)k, v); return; }
   if (ty == TY_NIL) {
     vnometa(V, t, TM_NEWINDEX);
     if (vt == TY_NIL) { WORLD(VO_BOUND, 0, t, b, (int)k - 1); ty = 0; }
@@ -1716,22 +1723,23 @@ static VR vinheritm (VC *V, VR m, const TString *key) {
   }
   return vkbits(V, TY_NIL, 0);
 }
-/* field 'key' of tables of more than one layout, or what their metatables lead to.
-   'f->slot': the types that were seen */
-static VR vanyfield (VC *V, VR t, const TString *key, TRFb *f) {
-  const Table *h = (const Table *)V->ex[t];
-  const TValue *o = NULL;
-  TValue u;
+/* field 'key', a string or an object, of tables of more than one layout, or what their
+   metatables lead to.  'f->slot': the types that were seen */
+static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
+  const Table *h = V->ex[key] ? (const Table *)V->ex[t] : NULL;
+  TValue u, k, o_, *o = &o_;
   int seen = f && f->slot > 0 ? f->slot : 0, ty, some, i;
   VR r;
   if (!ISTAB(t)) return 1;
+  if (h) setgcovalue(V->R->L, &k, (GCObject *)V->ex[key]);
   for (i = 0; h != NULL && i < 8; i++) {
-    o = luaH_Hgetshortstr((Table *)(uintptr_t)h, (TString *)(uintptr_t)key);
+    const TValue *ix;
+    setnilvalue(o);
+    luaH_get((Table *)(uintptr_t)h, &k, o);
     if (!ttisnil(o) || h->metatable == NULL) break;
-    o = luaH_Hgetshortstr(h->metatable, VEVENT(V, TM_INDEX));
-    if (ttisnil(o)) break;
-    if (!ttistable(o)) o = NULL;
-    h = o ? hvalue(o) : NULL;
+    ix = luaH_Hgetshortstr(h->metatable, VEVENT(V, TM_INDEX));
+    if (ttisnil(ix)) break;
+    h = ttistable(ix) ? hvalue(ix) : NULL;
   }
   if (h != NULL && i < 8) seen |= 1 << (ttisnil(o) ? TY_NIL : vtypeof(o));
   if (f && f->nc) { settt_(&u, cast_byte(f->nc)); seen |= 1 << vtypeof(&u); }
@@ -1746,7 +1754,7 @@ static VR vanyfield (VC *V, VR t, const TString *key, TRFb *f) {
     ty += TY_OPT;
   }
   if (f) f->slot = (short)seen;
-  r = vany(V, t, 0, vkbits(V, TY_STR, ADDR(key)), 0, ty);
+  r = vany(V, t, 0, key, 0, ty);
   if (h != NULL && i < 8 && (iscollectable(o) || ttislcf(o)))
     V->ex[ty >= TY_OPT ? VI(r)->a : r] = val_(o).p;
   return r;
@@ -1755,6 +1763,7 @@ static VR vanyfield (VC *V, VR t, const TString *key, TRFb *f) {
 /* the same by the layout that was seen, unless that failed twice, or that one does not
    tell (a dead key) */
 static VR vgetfield (VC *V, VR t, const TString *key) {
+  VR name;
   const TRFb *f = vfact(V, VF->code + V->pc);
   Table *h = (Table *)V->ex[t];
   if (V->R->why || VI(t)->ty != TY_TAB) return vnamed(V, t, key, 0);
@@ -1762,7 +1771,9 @@ static VR vgetfield (VC *V, VR t, const TString *key) {
   if (V->R->why == NULL && h != NULL && !(f && (f->here & OWN_AGAIN)))
     return vnamed(V, t, key, 0);
   V->R->why = NULL;
-  return vanyfield(V, t, key, (TRFb *)(uintptr_t)f);
+  name = vkbits(V, TY_STR, ADDR(key));
+  V->ex[name] = (void *)(uintptr_t)key;
+  return vanyfield(V, t, name, (TRFb *)(uintptr_t)f);
 }
 
 static VR vinherit (VC *V, VR t, const TString *key) { return vinheritm(V, vmeta(V, t), key); }
@@ -3534,7 +3545,7 @@ static int vops (const VIns *i, VR *o) {
     case VO_FAST: case VO_ARG: o[1] = i->b; o[2] = i->c; return 3;
     case VO_T1: return 0;
     case VO_LOAD: o[1] = i->ty == TY_BOOL ? i->b : i->ver ? 0 : i->c; return 2;
-    case VO_ALL: o[1] = i->b; o[2] = i->c; return 3;
+    case VO_ALL: case VO_GET: case VO_SET: o[1] = i->b; o[2] = i->c; return 3;
     default: o[1] = i->b; return 2;
   }
 }
@@ -4541,8 +4552,11 @@ static int vinscode (VC *V, VR r) {
       break;
     case VO_GET:
       if (i->c) {
-        if ((a = vireg(V, i->a, 7)) < 0 || !(t = item(R, stidx("tm_vgetf_5_%d", a)))) return 0;
-        t->pc0 = l_castS2U(KINT(i->c));
+        if ((a = vireg(V, i->a, 7)) < 0) return 0;
+        if (!ISK(i->c) && ((c = vireg(V, i->c, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, c)))
+          return 0;
+        if (!(t = item(R, stidx(ISK(i->c) ? "tm_vgetf_5_%d" : "tm_vgetv_5_%d", a)))) return 0;
+        if (ISK(i->c)) t->pc0 = l_castS2U(KINT(i->c));
       }
       else if (!vplace(V, i->a, i->b, &a, n) ||
                !(t = item(R, stidx("tm_vget_%s_%d", n, a)))) return 0;
@@ -4550,7 +4564,11 @@ static int vinscode (VC *V, VR r) {
       t->x0 = vexitref(V, i->d, EX_T1);
       return 1;
     case VO_SET:
-      if (!vplace(V, i->a, i->b, &a, n) ||
+      if (i->c) {
+        if ((c = vireg(V, i->c, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, c) ||
+            (a = vireg(V, i->a, 7)) < 0 || !(t = item(R, stidx("tm_vsetv_5_%d", a)))) return 0;
+      }
+      else if (!vplace(V, i->a, i->b, &a, n) ||
           !(t = item(R, stidx("tm_vset_%s_%d", n, a)))) return 0;
       t->a = (uint32_t)i->k; t->ra = SLOTS(V->top);
       t->x1 = vexitref(V, i->d, EX_T1);

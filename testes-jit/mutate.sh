@@ -54,6 +54,8 @@ done
 # Remove an entry once a test
 # catches it (mutate.sh then says so).
 KNOWN="
+t2.val.setvwatch only regions of the old compiler ask whether methods changed (tr_leadsto1)
+t2.val.setkwatch the same
 t2.fact.loop the code after a loop is also reached by the edge that skips it, which has no items
 t2.method.slot only the self-check sees it (case t2_mm_chain with -DLUAJ_T2CHECK)
 t2.op.size only keeps a read inside the hash part: the check of the key behind it fails as well

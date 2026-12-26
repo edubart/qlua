@@ -1233,16 +1233,18 @@ JIT_STENCIL(vget_##nm##_##t) {  \
   T2_X0IF(h->metatable != NULL, "t2.val.getmt")  \
   setnilvalue(r);  \
   JIT_NEXT(); }
-/* slot RA becomes the field PC0 of a table, or what its metatables lead to; or X0:
-   that is a function, or far away */
-#define VGETF(t)  \
-JIT_STENCIL(vgetf_5_##t) {  \
+/* slot RA becomes the field 'key' of a table, or what its metatables lead to; or X0:
+   that is a function, or far away.  The key is PC0, or (vgetv) I5: any object, but
+   no long string (X0) */
+#define VGETF_(nm,t,T,k,CK,FIND)  \
+JIT_STENCIL(nm##_5_##t) {  \
   const Table *h = PH(t);  \
-  const TString *key = (const TString *)JIT_U64(PC0);  \
+  const T *key = (const T *)k;  \
   TValue *r = JIT_vRA;  \
   int left = 16;  /* (they may lead in a circle) */  \
+  CK  \
   for (;;) {  \
-    const TValue *v = t_hgetstr(h, key);  \
+    const TValue *v = FIND(h, key);  \
     if (v != NULL && !isempty(v)) {  \
       r->value_ = v->value_; settt_(r, rawtt(v)); JIT_NEXT();  \
     }  \
@@ -1254,6 +1256,42 @@ JIT_STENCIL(vgetf_5_##t) {  \
     h = hvalue(v);  \
   }  \
 }
+/* the value that 'h' has for an object, or NULL */
+static inline __attribute__((always_inline))
+TValue *t_hgetgco (const Table *h, const GCObject *key) {
+  const Node *n = key->tt == LUA_VSHRSTR ?
+    MAINPOS(h, ((const TString *)(const void *)key)->hash) :
+    gnode(h, jit_hashmod(h, point2uint(key)));
+  for (;;) {
+    int nx = gnext(n);
+    if (keyval(n).gc == key && keytt(n) == ctb(key->tt)) return gval((Node *)(uintptr_t)n);
+    if (nx == 0) return NULL;
+    n += nx;
+  }
+}
+#define VGETF(t)  \
+  VGETF_(vgetf, t, TString, JIT_U64(PC0), , t_hgetstr)  \
+  VGETF_(vgetv, t, GCObject, (uintptr_t)I(5),  \
+         T2_X0IF(key->tt == LUA_VLNGSTR, "t2.val.getlong"), t_hgetgco)
+/* the field I5, as in 'vgetv', becomes slot RA; or X1: tier 1 does it */
+#define VSETV(t)  \
+JIT_STENCIL(vsetv_5_##t) {  \
+  Table *h = PH(t);  \
+  GCObject *key = (GCObject *)(uintptr_t)I(5);  \
+  const TValue *r = JIT_vRA;  \
+  int done;  \
+  if (jit_likely((!(isblack(obj2gco(h)) && iscollectable(r)) ||  \
+                  JIT_MUTATED("t2.val.setvblack")) &&  \
+                 (!(h->flags & WATCHED) || JIT_MUTATED("t2.val.setvwatch")) &&  \
+                 key->tt != LUA_VLNGSTR)) {  \
+    TValue *v = t_hgetgco(h, key);  \
+    if (v != NULL && (!isempty(v) || JIT_MUTATED("t2.val.setvnew"))) {  \
+      v->value_ = r->value_; settt_(v, rawtt(r)); JIT_NEXT();  \
+    }  \
+  }  \
+  T2_KEEP(done = luaJ_setkey(L, h, key, r))  \
+  if (done) JIT_NEXT();  \
+  JIT_GOTO(X1); }
 /* the item becomes slot RA, wherever it is; or X1: tier 1 does it */
 #define VSET(nm,x,t)  \
 JIT_STENCIL(vset_##nm##_##t) {  \
@@ -1391,7 +1429,7 @@ JIT_STENCIL(vbnd_##nm##_##t) {  \
   JIT_NEXT(); }
 #define VBND_N(t,n)	VBND(n, JIT_PLUSS32(I(n), SC), t)
 #define V_T(t)  \
-  VGETF(t)  \
+  VGETF(t) VSETV(t)  \
   VTSTBS(k, 0, t)  \
   VGROW(k, JIT_S32(SC), t) VGETAS(k, 0, t) VGET(k, 0, t) VSET(k, 0, t) VPUTT(k, 0, t)  \
   T2_FD(VPUTN_K,t) VPUTN_K(t,7) T2_FD(VNUM_K,t) VNUM_K(t,7)  \
