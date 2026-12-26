@@ -4986,7 +4986,7 @@ static int vinscode (VC *V, VR r) {
       if (!vplace(V, i->a, i->b, &a, n) ||
           !(t = item(R, stidx(VISFLT(r) ? "tm_vgetaf_%s_%d" : "tm_vgetai_5_%s_%d", n, a))))
         return 0;
-      t->a = (uint32_t)i->k; t->x0 = vcheckref(V, i); t = NULL;
+      t->a = (uint32_t)(i->k - 1); t->x0 = vcheckref(V, i); t = NULL;
       ok = movereg(R, i->ty, d, VISFLT(r) ? 7 : ISCR);
       break;
     case VO_GET:
@@ -5000,7 +5000,8 @@ static int vinscode (VC *V, VR r) {
       }
       else if (!vplace(V, i->a, i->b, &a, n) ||
                !(t = item(R, stidx("tm_vget_%s_%d", n, a)))) return 0;
-      t->a = (uint32_t)i->k; t->ra = SLOTS(V->top);
+      if (!i->c) t->a = (uint32_t)(i->k - 1);
+      t->ra = SLOTS(V->top);
       t->x0 = vexitref(V, i->d, EX_T1);
       return 1;
     case VO_SET:
@@ -5012,7 +5013,8 @@ static int vinscode (VC *V, VR r) {
       }
       else if (!vplace(V, i->a, i->b, &a, n) ||
           !(t = item(R, stidx("tm_vset_%s_%d", n, a)))) return 0;
-      t->a = (uint32_t)i->k; t->ra = SLOTS(V->top);
+      if (!i->c) t->a = (uint32_t)(i->k - 1);
+      t->ra = SLOTS(V->top);
       t->x1 = vexitref(V, i->d, EX_T1);
       return 1;
     case VO_GROW:
