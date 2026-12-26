@@ -26,10 +26,12 @@
 **   for tier 2: JIT_T2_I3, JIT_T2_I4: names of two registers that C
 **     functions preserve and that are no argument of a stencil
 **     (preserve_none: up to 6 integers and 8 floats), or not defined:
-**     then they are arguments (clang: 9 integers and 8 floats);
+**     then they are arguments (clang: 10 integers and 8 floats);
 **     JIT_SCRATCH: with them, the name of a third register, that no stencil
-**     has for an argument; C functions may destroy it; JIT_T2_I7: (optional)
-**     one more like it, for values; JIT_T2_PINNED(i1,i2): (optional) I1 and I2
+**     has for an argument; C functions may destroy it; JIT_T2_I7: a fourth, for
+**     values; with JIT_T2_I7SAVED C functions preserve it; JIT_T2_MOVED(r):
+**     (optional) the argument 'r' of a stencil moves elsewhere here, on a rare
+**     path; JIT_T2_PINNED(i1,i2): (optional) I1 and I2
 **     are in their registers here (else GCC moves them aside and back in
 **     stencils with several ends); JIT_F2I(n,v,l), JIT_I2DT(i): (optional, see there)
 **     JIT_V64(h): any 64-bit value; JIT_DECJNZ(c,l); JIT_I2D(i): (optional)
@@ -195,6 +197,8 @@ char *jit_plus (const void *p, const void *s) {
 #define JIT_SCRATCH	"r11"
 #define JIT_T2_I7	"r9"
 #define JIT_T2_PINNED(i1,i2)	__asm__ ("" : : "D"(i1), "S"(i2));
+#define JIT_T2_MOVED(r)  \
+	{ __typeof__(r) m_; __asm__ ("movq %1, %0" : "=rm"(m_) : "r"(r)); r = m_; }
 #endif
 #define JIT_V64(h)	JIT_U64(h)
 #if !defined(_WIN64)	/* (COFF has no 8-bit relocation) */

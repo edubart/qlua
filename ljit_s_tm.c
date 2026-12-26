@@ -27,14 +27,12 @@
 
 /* what follows is rare: it, not the usual path, moves the arguments whose
    registers it needs, and has no value of that path in a register */
-#if defined(JIT_T2_I7)
-#define T2_MOVED(r)  \
-	{ __typeof__(r) m_; __asm__ ("movq %1, %0" : "=rm"(m_) : "r"(r)); r = m_; }
-#else
-#define T2_MOVED(r)
+#if !defined(JIT_T2_MOVED)
+#define JIT_T2_MOVED(r)
 #endif
 #define T_COLDREGS()  \
-	{ __asm__ volatile ("" : : : "memory"); T2_MOVED(gi1) T2_MOVED(gi2) T2_MOVED(base) }
+	{ __asm__ volatile ("" : : : "memory"); JIT_T2_MOVED(gi1)  \
+	  JIT_T2_MOVED(gi2) JIT_T2_MOVED(base) }
 
 
 #define PH(t)	((Table *)(uintptr_t)I(t))
@@ -202,7 +200,7 @@ JIT_STENCIL(vsome_5) { I(5) = !ttisnil(JIT_vRA); JIT_NEXT(); }
 /* slot RA := the constant PC0 with the tag B; the pointer in register d with the tag B;
    the string there; the boolean there */
 JIT_STENCIL(vputk) {
-  JIT_vRA->value_.i = l_castU2S(JIT_U64(PC0)); JIT_SET8(JIT_vRA->tt_, B) JIT_NEXT(); }
+  JIT_vRA->value_.i = l_castU2S(JIT_V64(PC0)); JIT_SET8(JIT_vRA->tt_, B) JIT_NEXT(); }
 #define VPUTP(d)  \
 JIT_STENCIL(vputp_##d) { JIT_vRA->value_.i = I(d); JIT_SET8(JIT_vRA->tt_, B) JIT_NEXT(); }  \
 JIT_STENCIL(vputs_##d) {  \
@@ -528,12 +526,12 @@ JIT_STENCIL(nm##_5_##t) {  \
   VFIND(vfind, t, MAINPOS(h, ((const TString *)key)->hash), keyisshrstr(n))  \
   VFIND(vfindp, t, gnode(h, jit_hashmod(h, point2uint(key))), keytt(n) == JIT_U32(B))
 T2_IR(VFINDS)
-/* the same for the short string PC0 with hash KO */
+/* the same for the short string PC0 with the hash KI */
 #define VFINDK(t)  \
 JIT_STENCIL(vfindk_5_##t) {  \
   const Table *h = PH(t);  \
   const Node *n;  \
-  for (n = MAINPOSK(h, JIT_U32(KO));  \
+  for (n = MAINPOSK(h, JIT_S32(KI));  \
        jit_unlikely((uint64_t)(uintptr_t)keyval(n).gc != JIT_U64(PC0) || !keyisshrstr(n));  \
        n += gnext(n))  \
     if (gnext(n) == 0) { I(5) = JIT_U64(PC1); JIT_NEXT(); }  \
@@ -600,7 +598,7 @@ T2_ID(VTABLE)
    plus SC times register c (or a constant), are there (X1) and all have
    the tag that PC1 has 8 times ('e': or its variant without bit 4).  VSAME: how many
    of 8 tags are the same, from the last one down */
-#define VSAME(w)	(__builtin_clzg((w), 64) >> 3)
+#define VSAME(w)	(JIT_CLZ(w) >> 3)
 #define VALLIF(c,m)	if (jit_unlikely((c) && !JIT_MUTATED(m))) goto other;
 /* a tag from p on differs: does the first that does say that there is no item yet? */
 #define VALLOTHER(p,x,M)  \
@@ -613,7 +611,7 @@ JIT_STENCIL(nm##_5_##t##_##c) {  \
   const Table *h = PH(t);  \
   lua_Integer n = (N) * (lua_Integer)JIT_S32(SC);  \
   lua_Unsigned u = l_castS2U(JIT_KEYPLUS(I(5))) - 1u, v = u + l_castS2U(n);  \
-  uint64_t w, x = JIT_U64(PC1);  \
+  uint64_t w, x = JIT_V64(PC1);  \
   const lu_byte *p, *e;  \
   if (jit_unlikely((l_castS2U(N) >= h->asize && !JIT_MUTATED("t2.val.count")) ||  \
                    (u >= h->asize && !JIT_MUTATED("t2.val.first")) ||  \
@@ -640,7 +638,7 @@ JIT_STENCIL(nm##_5_##t##_##c) {  \
 JIT_STENCIL(nm##_##t##_##c) {  \
   const Table *h = PH(t);  \
   lua_Unsigned u = (U), n = l_castS2U(N);  \
-  uint64_t w, x = JIT_U64(PC1);  \
+  uint64_t w, x = JIT_V64(PC1);  \
   const lu_byte *p, *e;  \
   if (jit_unlikely((!__builtin_constant_p(U) &&  \
                     u >= h->asize && !JIT_MUTATED("t2.val.first1")) ||  \
@@ -685,12 +683,12 @@ JIT_STENCIL(nm##_5_##t) {  \
     __asm__("" : "+r"(x));  \
     for (; e - p >= 8; p += 8) {  \
       __builtin_memcpy(&w, p, 8);  \
-      if ((w = (w | (M)) ^ x) != 0) { p += __builtin_ctzll(w) >> 3; goto end; }  \
+      if ((w = (w | (M)) ^ x) != 0) { p += JIT_CTZ(w) >> 3; goto end; }  \
     }  \
     if (p < e) {  /* the last 8; before the first tag are the values and the size */  \
       __builtin_memcpy(&w, e - 8, 8);  \
       w = ((w | (M)) ^ x) >> (8 - (e - p)) * 8;  \
-      p = (w != 0) ? p + (__builtin_ctzll(w) >> 3) : e;  \
+      p = (w != 0) ? p + (JIT_CTZ(w) >> 3) : e;  \
     }  \
    end:  \
     T2_X0IF(p < e && !tagisempty(*p), "t2.val.run")  \

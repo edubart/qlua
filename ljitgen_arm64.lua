@@ -139,9 +139,12 @@ end
 
 -- cbz and b.<cond> reach 1 MB (a function with more code does not get
 -- patched and stays in the interpreter), tbz only 32 KB: its long form is the
--- inverted test and a 'b'
+-- inverted test and a 'b'.  So are cold branches to holes: that of 'entry' goes to
+-- a region, which may be anywhere ('luaJ_t2_relink')
+local function withb (ins) return isbit(ins) or (ins.hole and ins.cold) end
+
 function M.size (ins, long)
-  return (long and ins.br == "jcc" and isbit(ins)) and 8 or 4
+  return (long and ins.br == "jcc" and withb(ins)) and 8 or 4
 end
 
 
@@ -155,13 +158,13 @@ function M.encode (ins, long, d)
   if ins.br == "jmp" then
     if d then return string.pack("<I4", b(d)) end
     return string.pack("<I4", b(0)), 0, "JUMP26", 0
-  elseif not isbit(ins) then
+  elseif not withb(ins) then
     if d then return string.pack("<I4", ins.op | (d >> 2 << 5) & CBR) end
     return string.pack("<I4", ins.op), 0, "BCOND19", 0
   elseif not long then
     return string.pack("<I4", ins.op | (d >> 2 << 5) & TBR)
   end
-  local skip = ins.op ~ 1 << 24 | 2 << 5  -- (over the 'b')
+  local skip = ins.op ~ (ins.op >> 24 == 0x54 and 1 or 1 << 24) | 2 << 5  -- (over the 'b')
   if d then return string.pack("<I4I4", skip, b(d - 4)) end
   return string.pack("<I4I4", skip, b(0)), 4, "JUMP26", 0
 end

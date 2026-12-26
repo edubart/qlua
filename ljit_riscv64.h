@@ -87,9 +87,24 @@ char *jit_plus (const void *p, const void *s) {
 
 #define JIT_ISNZ(m)	((m) != 0)
 
+/* rv64g has no instruction for these, and GCC would call a function */
+#define JIT_ZEROS(name,test,op)  \
+	static inline __attribute__((always_inline, const))  \
+	int name (uint64_t x) {  \
+	  int n = 0, k;  \
+	  for (k = 32; k != 0; k >>= 1)  \
+	    if ((test) == 0) { n += k; x = x op k; }  \
+	  return n; }
+JIT_ZEROS(jit_ctz, x << (64 - k), >>)
+JIT_ZEROS(jit_clz, x >> (64 - k), <<)
+#define JIT_CTZ(x)	jit_ctz(x)
+#define JIT_CLZ(x)	({ uint64_t x_ = (x); jit_clz(x_) + (x_ == 0); })
+
 #define JIT_T2_I3	"s2"
 #define JIT_T2_I4	"s3"
 #define JIT_SCRATCH	"t6"
+#define JIT_T2_I7	"s4"
+#define JIT_T2_I7SAVED
 #define JIT_DECJNZ(c,l)  \
 	{ lua_Unsigned c_ = l_castS2U(c);  \
 	  (c) = l_castU2S(c_ - 1u); if (c_ != 0) goto l; }
@@ -214,7 +229,7 @@ extern int __riscv_flush_icache (void *, void *, unsigned long);
 
 /*
 ** Trampoline: a0 = L, a1 = ci, a2 = base, as in stencils, a3 = target.
-** Stencils preserve what C functions do, but for I3 and I4.
+** Stencils preserve what C functions do, but for I3, I4 and I7.
 */
 #define JIT_ENTERABI	/* empty */
 __asm__(
@@ -228,10 +243,12 @@ __asm__(
   "sd ra, 24(sp)\n\t"
   "sd s2, 16(sp)\n\t"
   "sd s3, 8(sp)\n\t"
+  "sd s4, 0(sp)\n\t"
   "jalr a3\n\t"
   "ld ra, 24(sp)\n\t"
   "ld s2, 16(sp)\n\t"
   "ld s3, 8(sp)\n\t"
+  "ld s4, 0(sp)\n\t"
   "addi sp, sp, 32\n\t"
   "ret\n\t"
   ".size luaJ_enter_asm, .-luaJ_enter_asm\n\t"

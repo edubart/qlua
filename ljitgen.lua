@@ -293,7 +293,12 @@ local function relayout (st, insns, tailed)
     end
     return ins.len
   end
-  for p = 1, 2 do for _, e in ipairs(parts[p]) do e.part = p end end
+  for p = 1, 2 do
+    for _, e in ipairs(parts[p]) do
+      e.part = p
+      if e.ins then e.ins.cold = p == 2 end
+    end
+  end
   local converged = false
   for _ = 1, #parts[1] + #parts[2] + 1 do  -- each round grows a branch
     local o = 0
@@ -508,7 +513,8 @@ local function extract (elf, set)
       for _, r in ipairs(st.relocs) do
         if r.id == "JIT_HELPER_luaJ_h_assertfail" then cold[r.offset - 1] = true end
       end
-      local why = regions and ins and checkcalls(name, ins, M.regions, cold)
+      -- (without the texts of instructions: testes-jit/scratchcheck.lua)
+      local why = regions and ins and ins[1].mn and checkcalls(name, ins, M.regions, cold)
       if why then fail("%s: %s %s", path, sym.name, why) end
       if not relayout(st, ins, tailed) then
         for _, r in ipairs(st.relocs) do
@@ -629,7 +635,7 @@ local function rank (r)  -- the holes first, code first, equal ones together
   return r.target == "HOLE" and HOLEIDX[string.sub(r.id, 10)].id or #HOLES
 end
 local rlist, roff, rlen = {}, {}, 0
-local recs = {}
+local recs, maxrel = {}, 0
 local function chk (v, lo, hi, what, n)
   if v < lo or v > hi then fail("stencil %s: %s %d does not fit the packed tables", n, what, v) end
   return v
@@ -654,6 +660,7 @@ for _, n in ipairs(names) do
   end
   local key = table.concat(rk, ",")
   nrel = nrel + #rk
+  maxrel = math.max(maxrel, #rk)
   local ro = roff[key]
   if not ro then
     ro = rlen; roff[key] = ro
@@ -662,13 +669,14 @@ for _, n in ipairs(names) do
   end
   recs[#recs + 1] = string.format("  { %d, %d, %d, %d, %d, %s },  /* %s */\n",
     co, chk(ro, 0, 0xffff, "reloc index", n), chk(st.hsize, 0, 0xffff, "size", n),
-    chk(#st.code - st.hsize, 0, 0xffff, "cold size", n), chk(#st.relocs, 0, 0xff, "nrel", n),
+    chk(#st.code - st.hsize, 0, 0xffff, "cold size", n), chk(#st.relocs, 0, 0xffff, "nrel", n),
     st.tail or "-1", n)
 end
 w("const unsigned char luaJ_stcode[%d] = {\n%s\n};\n", clen, bytes(table.concat(cblob)))
 w("const JitReloc luaJ_strel[%d] = {\n", rlen)
 for i = 1, #rlist, 4 do w("  %s,\n", table.concat(rlist, ",", i, math.min(i + 3, #rlist))) end
 w("};\n")
+w("_Static_assert(%d == (JitNRel)%d, \"JitNRel\");\n", maxrel, maxrel)
 w("static const JitStencil jit_stencils[JIT_NSTENCILS] = {\n")
 for _, l in ipairs(recs) do w("%s", l) end
 w("};\n")

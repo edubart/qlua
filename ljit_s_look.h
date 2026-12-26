@@ -192,7 +192,7 @@ static inline __attribute__((always_inline)) uint64_t nextrand (uint64_t *s) {
 
 /* 0 to 'n', as 'project' does it */
 static inline __attribute__((always_inline)) uint64_t randomto (uint64_t *s, uint64_t n) {
-  uint64_t lim = n ? ~(uint64_t)0 >> __builtin_clzll(n) : 0, r;
+  uint64_t lim = n ? ~(uint64_t)0 >> JIT_CLZ(n) : 0, r;
   do {
     r = nextrand(s) & lim;
     __asm__("" : "+m"(*(uint64_t (*)[4])s));  /* (not in registers) */

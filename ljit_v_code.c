@@ -118,7 +118,7 @@ int vtoslot (VC *V, VR v, int slot) {
   int d, ty = VI(v)->ty;
   if (slot & VSPARE) slot = (slot & (VTAGOF | VISOF)) | (V->top + (slot & 0xff));
   if (ty == TY_WAYS) {
-    if ((d = slotitem(R, JIT_ST_MOVE, slot)) < 0) return 0;
+    if ((d = slotitem(R, JIT_ST_t2_movemem, slot)) < 0) return 0;
     R->items[d].rb = SLOTS(-1 - V->loc[v]);
     return 1;
   }
@@ -572,7 +572,7 @@ static Item *vfindcode (VC *V, const VIns *i) {
 
 /* VO_COPY */
 static int vcopycode (VC *V, const VIns *i) {
-  Item *t = vtemplate(V, i, 0, i->a ? "tm_vgetn_5" : "MOVE", i->a ? H_A5 | H_SLOT : H_SLOT);
+  Item *t = vtemplate(V, i, 0, i->a ? "tm_vgetn_5" : "t2_movemem", i->a ? H_A5 | H_SLOT : H_SLOT);
   if (t == NULL) return 0;
   if (i->a) {  /* the value or the key of a node */
     t->a = i->d ? (uint32_t)offsetof(Node, u.key_val) : 0;
@@ -684,7 +684,7 @@ static int vinscode (VC *V, VR r) {
                      (const Proto *)V->example[r]);
     }
     case VO_SLOTA:
-      USE("MOVE", 0); t->ra = SLOTS(V->top + (int)i->d); t->rb = SLOTS(i->k); return 1;
+      USE("t2_movemem", 0); t->ra = SLOTS(V->top + (int)i->d); t->rb = SLOTS(i->k); return 1;
     case VO_NODUE: USE("tr_nodue", 0); t->x0 = vexitref(V, i->exit, EX_INTERP); return 1;
     case VO_LEADS: if (!(t = vleads(V, i))) return 0; t->x0 = vcheckref(V, i); return 1;
     case VO_KEY:

@@ -28,7 +28,7 @@ run() {        # jit|stock FILE ENV...
 bad=; n=0
 for f in cases/[!_]*.lua suite/[!_]*/[!_]*.lua; do
   c=${f%.lua}; c=${c#cases/}; c=${c//\//.}
-  [ "$c" = nan_sign ] && continue  # (see port.sh)
+  [[ $c = nan_sign || $c = t2_val_edges ]] && continue  # (see port.sh)
   n=$((n + 1)); run stock "$f"
   for e in LUA_JIT_THRESHOLD=0 LUA_JIT_THRESHOLD=64; do
     run jit "$f" $e; cmp -s "out/$c.stock" "out/$c.jit" || { bad+=" $c($e)"; cp "out/$c.jit" "out/$c.$e"; }

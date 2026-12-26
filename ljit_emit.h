@@ -231,6 +231,13 @@ typedef struct JitReloc {
   int16_t addend;    /* ELF addend, or offset into SELF/RODATA */
 } JitReloc;
 
+/* (assertions take many; 'ljitgen' checks the largest number) */
+#if defined(LUAI_ASSERT)
+typedef uint16_t JitNRel;
+#else
+typedef uint8_t JitNRel;
+#endif
+
 /* a stencil: offsets into the code and the relocations of all of them (those
    with identical contents share them; no pointers, so a PIE relocates none) */
 typedef struct JitStencil {
@@ -239,7 +246,7 @@ typedef struct JitStencil {
   uint16_t size;
   uint16_t csize;    /* cold part: 'csize' bytes after the main 'size' ones,
                         placed after the function's hot code */
-  uint8_t nrel;
+  JitNRel nrel;
   int8_t tail_hole;  /* code hole of a final jump (JIT_ARCH_JUMPSIZE), or -1 */
 } JitStencil;
 

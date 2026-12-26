@@ -222,7 +222,7 @@ JIT_DECL_HOLE(BX); JIT_DECL_HOLE(AX); JIT_DECL_HOLE(K);
 JIT_DECL_HOLE(CALLST); JIT_DECL_HOLE(NPARAMS); JIT_DECL_HOLE(FSIZE);
 /* tier 2: what is added to an integer key: a number in [0, 255] plus 127 */
 JIT_DECL_HOLE(KO);
-/* tier 2: a displacement, beside SC */
+/* tier 2: a displacement, beside SC, or a hash */
 JIT_DECL_HOLE(KI);
 /* signed operands */
 JIT_DECL_HOLE(SB); JIT_DECL_HOLE(SC); JIT_DECL_HOLE(SBX);
@@ -338,6 +338,10 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 #endif
 #if !defined(JIT_SHIFTK)
 #define JIT_SHIFTK(ins,o,x,h)	((x) o JIT_U32(h))
+#endif
+#if !defined(JIT_CTZ)  /* zero bits below the ones of 'x' (not 0), and above (64 for 0) */
+#define JIT_CTZ(x)	__builtin_ctzll(x)
+#define JIT_CLZ(x)	__builtin_clzg(x, 64)
 #endif
 #if defined(JIT_I2D)
 #undef cast_num

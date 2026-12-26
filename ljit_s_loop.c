@@ -23,7 +23,7 @@
 static inline __attribute__((always_inline))
 lua_Unsigned t_turns (lua_Unsigned n, lua_Unsigned d) {
   if (jit_likely((d & (d - 1u)) == 0) || JIT_MUTATED("t1.forprep.pow2"))
-    return n >> __builtin_ctzll(d);
+    return n >> JIT_CTZ(d);
   if (JIT_FITS32(n, d) || JIT_MUTATED("t1.forprep.fits"))
     return (uint32_t)n / (uint32_t)d;
   return n / d;

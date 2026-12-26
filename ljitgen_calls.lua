@@ -16,10 +16,10 @@ local calls = {
   t2_vcallf = "keeps", t2_vcallm = "keeps", tm_grow = "keeps",
   tm_vbaru = "keeps", tm_vfast = "keeps", tm_vgetw = "keeps",
   tm_vset = "keeps", tm_vsets = "keeps", tm_vsetv = "keeps",
-  tm_vsetw = "keeps", tm_vstreq = "keeps", tm_vstrtab = "keeps",
+  tm_vsetw = "keeps",
   tm_lid = "gives", tm_newt = "gives", tm_vlen = "gives", tm_vnextk = "gives",
   tm_vanyeq = "gives",
-  tm_vstrfn = "gives", tm_vsub = "gives",
+  tm_vstreq = "gives", tm_vstrfn = "gives", tm_vstrtab = "gives", tm_vsub = "gives",
   t2_probe = "leaves", tr_deopt = "leaves", tr_gcstep = "leaves",
   tr_moreroom = "leaves", tr_pushpc = "leaves", tr_real = "leaves",
 }

@@ -83,10 +83,12 @@ char *jit_plus (const void *p, const void *s) {
 #define JIT_ISNZ(m)	((m) != 0)
 
 /* tier 2: I0-I2 in x23-x25, F0-F7 in d0-d7 */
-#if !defined(__clang__)	/* (clang: arguments, in x26 to x28) */
+#if !defined(__clang__)	/* (clang: arguments) */
 #define JIT_T2_I3	"x19"
 #define JIT_T2_I4	"x28"
 #define JIT_SCRATCH	"x15"
+#define JIT_T2_I7	"x27"
+#define JIT_T2_I7SAVED
 #endif
 #define JIT_DECJNZ(c,l)  \
 	__asm__ goto("subs %0, %0, #1; b.cs %l[" #l "]" : "+r"(c) : : "cc" : l)
@@ -146,7 +148,7 @@ static int jit_arch_patch (unsigned char *P, int kind, uint64_t v) {
     case JIT_R_LO12_3: {
       int n = kind - JIT_R_LO12_0;
       if ((v & ((1u << n) - 1u)) != 0 ||
-          (v >= 4096 && v < 65536))  /* no address, a value too large? */
+          (v >= 4096 && v >> 32 == 0))  /* no address, a value too large? */
         return 0;
       setfield(i, 10, 12, (v & 0xfff) >> n);
       break;

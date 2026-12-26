@@ -9,8 +9,8 @@
 ** back before code of tier 1).  The other integers are global register variables
 ** (named in the backend's header) or, without JIT_T2_I3, arguments too.  gi5 is
 ** the scratch, which calls destroy: it has a value only between the items of one
-** instruction, and only stencils with 5 in their name use it.  gi7 (JIT_T2_I7:
-** x86-64 with GCC) calls destroy too: T2_KEEP.  Which stencils call is listed in
+** instruction, and only stencils with 5 in their name use it.  gi7 calls may destroy
+** too (JIT_T2_I7SAVED: they do not): T2_KEEP.  Which stencils call is listed in
 ** ljitgen_calls.lua, by which ljitgen checks all this.
 */
 
@@ -23,16 +23,16 @@ register lua_Integer gi3 __asm__(JIT_T2_I3);
 register lua_Integer gi4 __asm__(JIT_T2_I4);
 register lua_Integer gi5 __asm__(JIT_SCRATCH);
 JIT_NOTE(".ljit.regions", jit_regions_, "");
-#if defined(JIT_T2_I7)
 register lua_Integer gi7 __asm__(JIT_T2_I7);
+#if !defined(JIT_T2_I7SAVED)
 /* the statement 'call', which calls a function */
 #define T2_KEEP(call)	{ lua_Integer i7_ = gi7; call; if (!JIT_MUTATED("t2.keep")) gi7 = i7_; }
 #endif
-#define T2_PARAMS35
-#define T2_ARGS35
+#define T2_PARAMS37
+#define T2_ARGS37
 #else
-#define T2_PARAMS35	lua_Integer gi3, lua_Integer gi4, lua_Integer gi5,
-#define T2_ARGS35	gi3, gi4, gi5,
+#define T2_PARAMS37	lua_Integer gi3, lua_Integer gi4, lua_Integer gi5, lua_Integer gi7,
+#define T2_ARGS37	gi3, gi4, gi5, gi7,
 #endif
 
 #if !defined(T2_KEEP)
@@ -78,31 +78,26 @@ TString *jit_charstr (global_State *g, const TString *s, lua_Integer i) {
    Integers: those for values (T2_IR), and the scratch too (T2_ID).  Floats: those
    for values (T2_FD), and the scratch too (T2_FD7).  T2_IRS, T2_IS, T2_FE and T2_FS
    are the same as T2_IR, T2_ID and T2_FD, for one inside of another */
-#if defined(JIT_T2_I7)
-#define T2_WITH7(x)	x
-#else
-#define T2_WITH7(x)
-#endif
 #define T2_IR(M,...)  \
 	M(__VA_ARGS__ __VA_OPT__(,) 0) M(__VA_ARGS__ __VA_OPT__(,) 1)  \
 	M(__VA_ARGS__ __VA_OPT__(,) 2) M(__VA_ARGS__ __VA_OPT__(,) 3)  \
 	M(__VA_ARGS__ __VA_OPT__(,) 4)  \
-	M(__VA_ARGS__ __VA_OPT__(,) 6) T2_WITH7(M(__VA_ARGS__ __VA_OPT__(,) 7))
+	M(__VA_ARGS__ __VA_OPT__(,) 6) M(__VA_ARGS__ __VA_OPT__(,) 7)
 #define T2_IRS(M,...)  \
 	M(__VA_ARGS__ __VA_OPT__(,) 0) M(__VA_ARGS__ __VA_OPT__(,) 1)  \
 	M(__VA_ARGS__ __VA_OPT__(,) 2) M(__VA_ARGS__ __VA_OPT__(,) 3)  \
 	M(__VA_ARGS__ __VA_OPT__(,) 4)  \
-	M(__VA_ARGS__ __VA_OPT__(,) 6) T2_WITH7(M(__VA_ARGS__ __VA_OPT__(,) 7))
+	M(__VA_ARGS__ __VA_OPT__(,) 6) M(__VA_ARGS__ __VA_OPT__(,) 7)
 #define T2_ID(M,...)  \
 	M(__VA_ARGS__ __VA_OPT__(,) 0) M(__VA_ARGS__ __VA_OPT__(,) 1)  \
 	M(__VA_ARGS__ __VA_OPT__(,) 2) M(__VA_ARGS__ __VA_OPT__(,) 3)  \
 	M(__VA_ARGS__ __VA_OPT__(,) 4) M(__VA_ARGS__ __VA_OPT__(,) 5)  \
-	M(__VA_ARGS__ __VA_OPT__(,) 6) T2_WITH7(M(__VA_ARGS__ __VA_OPT__(,) 7))
+	M(__VA_ARGS__ __VA_OPT__(,) 6) M(__VA_ARGS__ __VA_OPT__(,) 7)
 #define T2_IS(M,...)  \
 	M(__VA_ARGS__ __VA_OPT__(,) 0) M(__VA_ARGS__ __VA_OPT__(,) 1)  \
 	M(__VA_ARGS__ __VA_OPT__(,) 2) M(__VA_ARGS__ __VA_OPT__(,) 3)  \
 	M(__VA_ARGS__ __VA_OPT__(,) 4) M(__VA_ARGS__ __VA_OPT__(,) 5)  \
-	M(__VA_ARGS__ __VA_OPT__(,) 6) T2_WITH7(M(__VA_ARGS__ __VA_OPT__(,) 7))
+	M(__VA_ARGS__ __VA_OPT__(,) 6) M(__VA_ARGS__ __VA_OPT__(,) 7)
 #define T2_FD(M,...)  \
 	M(__VA_ARGS__ __VA_OPT__(,) 0) M(__VA_ARGS__ __VA_OPT__(,) 1)  \
 	M(__VA_ARGS__ __VA_OPT__(,) 2) M(__VA_ARGS__ __VA_OPT__(,) 3)  \
@@ -126,10 +121,10 @@ TString *jit_charstr (global_State *g, const TString *s, lua_Integer i) {
 #define T2_HOOKED	JIT_ISNZ(L->hookmask)
 
 #define T2_PARAMS	lua_State *L, lua_Integer gi6, StkId base,  \
-	lua_Integer gi0, lua_Integer gi1, lua_Integer gi2, T2_PARAMS35  \
+	lua_Integer gi0, lua_Integer gi1, lua_Integer gi2, T2_PARAMS37  \
 	lua_Number gf0, lua_Number gf1, lua_Number gf2, lua_Number gf3,  \
 	lua_Number gf4, lua_Number gf5, lua_Number gf6, lua_Number gf7
-#define T2_ARGS	L, gi6, base, gi0, gi1, gi2, T2_ARGS35  \
+#define T2_ARGS	L, gi6, base, gi0, gi1, gi2, T2_ARGS37  \
 	gf0, gf1, gf2, gf3, gf4, gf5, gf6, gf7
 
 /* the code holes, seen with this signature */

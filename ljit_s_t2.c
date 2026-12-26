@@ -459,7 +459,7 @@ T2_FD7(VCALL)
    the quotient is exact or nearly 0, so that r > 0 is all there is to ask */
 #define FMODP(a,d)  \
 T2_STENCIL(t2_fmodp_##d##_##a) {  \
-  uint64_t b_ = JIT_U64(PC0); lua_Number y, r_ = 0;  \
+  uint64_t b_ = JIT_V64(PC0); lua_Number y, r_ = 0;  \
   __builtin_memcpy(&y, &b_, sizeof(y));  \
   T2_MODP(F(a), y, F(d))  \
   T2_KEEP(r_ = luaJ_h_nummod(F(a), y))  \
@@ -488,9 +488,9 @@ T2_STENCIL(tr_settop) { L->top.p = JIT_RA; T2_NEXT(); }
 
 
 /* R[A] := the number with the bits PC0 */
-T2_STENCIL(tr_seti) { setivalue(JIT_vRA, l_castU2S(JIT_U64(PC0))); T2_NEXT(); }
+T2_STENCIL(tr_seti) { setivalue(JIT_vRA, l_castU2S(JIT_V64(PC0))); T2_NEXT(); }
 T2_STENCIL(tr_setf) {
-  settt_(JIT_vRA, LUA_VNUMFLT); val_(JIT_vRA).i = l_castU2S(JIT_U64(PC0));
+  settt_(JIT_vRA, LUA_VNUMFLT); val_(JIT_vRA).i = l_castU2S(JIT_V64(PC0));
   T2_NEXT(); }
 
 /*
@@ -686,10 +686,10 @@ JIT_STENCIL(tr_deopt) {
   JIT_GOTO(TARGET);
 }
 
-/* the check PC0 failed (PC1: where to say so) */
-JIT_STENCIL(tr_why) {
+/* the check PC0 failed (PC1: where to say so); the exit has not stored the registers yet */
+T2_STENCIL(tr_why) {
   *(uint64_t *)JIT_U64(PC1) = JIT_U64(PC0);
-  JIT_GOTO(TARGET);
+  T2_GOTO(TARGET);
 }
 
 /* a virtual table is made in slot RA (PC0: its VTpl); all registers are in

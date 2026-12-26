@@ -30,6 +30,7 @@
 **      tail   jump to a helper (copied as it is)
 **      call   a call
 **      slow   part of a slow path (calls, stack frames, returns)
+**             (and relayout sets  cold: it is in the cold part)
 **   invert(ins)  invert the condition of a "jcc"
 **   size(ins, long)  size of branch 'ins' in its short or long form
 **             (branches to holes and between parts are long)

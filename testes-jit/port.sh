@@ -10,6 +10,7 @@
 #           every instruction too; those of tier 2 also with the self-check of
 #           regions, one register per class; the pinned decisions; two guards
 #           removed that amd64 cannot test
+#   asserts a third of the cases with lua_assert on (another one each time)
 #   suite   the upstream testes files, one by one, portable mode
 #   hooks   asynchronous hooks, many states
 #   winhost errors, yields, threads and many states in winhost.c (windows only)
@@ -33,11 +34,12 @@ HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
 SRC=$(cd "$HERE/.." && pwd)
 QUICK=0; [ "${1:-}" = --quick ] && { QUICK=1; shift; }
 ARCH=${1:-}
-NOPIN="mem_code_reuse|t2_many_loops"  # decisions not looked at: too slow; over 1 MB of code
+# decisions not looked at: too slow; over 1 MB of code; counts by the size of the code
+NOPIN="mem_code_reuse|t2_many_loops|t2_ver_cap"
 case "$ARCH" in
   arm64) CPU=aarch64 ;;
   windows) CPU=x86_64 ;;
-  riscv64) CPU=riscv64; NOPIN="$NOPIN|t2_ver_cap" ;;  # (more code, fewer versions)
+  riscv64) CPU=riscv64 ;;
   *) sed -n 2,30p "$0"; exit 2 ;;
 esac
 . "$HERE/pool.sh"
@@ -59,7 +61,10 @@ DEFFILES="constructs.lua"
 # the order of the operands of '+' and '*' decides which of two NaNs comes
 # out; stock leaves it to GCC, which swaps them on arm64 (ljit_numop.h does
 # not): the reference is our interpreter
-SELFCASES="nan_sign"
+SELFCASES="nan_sign t2_val_edges"
+# not with one register per class: they print how much memory the stack got, and
+# values in slots make frames larger (the same on amd64)
+R1SKIP="t2_inl_stack|tr_inl_(checks|ci)"
 
 X=$CPU-linux-gnu-; RUN="qemu-$CPU -0 lua"
 T=lua; SKIPFILES=; STOCKARGS=(); HOSTLIBS="-DLUA_USE_LINUX -ldl -lpthread"
@@ -104,7 +109,7 @@ if [ ! -x "$OUT/stock/$T" ]; then
   mkdir -p "$OUT/stock"; git -C "$SRC" archive "$STOCK_COMMIT" | tar -x -C "$OUT/stock"
   build "$OUT/stock" ${STOCKARGS[@]+"${STOCKARGS[@]}"} lua
 fi
-for d in jit check mutate; do  # (make rebuilds what changed)
+for d in jit check mutate ltests; do  # (make rebuilds what changed)
   mkdir -p "$OUT/$d/testes"
   cp -pu "$SRC"/*.c "$SRC"/*.h "$SRC"/*.lua "$SRC/makefile" "$OUT/$d/"
   cp -pu "$SRC"/testes/*.lua "$OUT/$d/testes/"
@@ -156,12 +161,20 @@ ALL=$(ls "$HERE"/cases/*.lua | sed 's/.*\///; s/\.lua$//' | grep -v '^_' |
 if [ $QUICK = 1 ]; then
   Q=$((RANDOM % 4)); ALL=$(awk "NR % 4 == $Q" <<< "$ALL")
   cases cases lua thr0 $(grep -vE '^(t2|tr)_' <<< "$ALL")
-  cases cases-t2 check thr0,r1 $(grep -E '^(t2|tr)_' <<< "$ALL")
+  cases cases-t2 check thr0,r1 $(grep -E '^(t2|tr)_' <<< "$ALL" | grep -vxE "$R1SKIP")
 else
 cases cases lua thr0 $ALL
 cases lua-tests lua thr0 $(alltests | grep /testes-jit/suite/ | grep -vE "/($SKIPSUITE)[.]lua")
-cases cases-t2 check r1,exit $(grep -E '^(t2|tr)_' <<< "$ALL")
+cases cases-t2 check r1,exit $(grep -E '^(t2|tr)_' <<< "$ALL" | grep -vxE "$R1SKIP")
 cases cases-exit lua exit $(grep -vE '^(t2|tr)_' <<< "$ALL" | awk 'NR % 4 == 1')
+fi
+if [ $ARCH != windows ] && [ $QUICK = 0 ]; then  # lua_assert on: a third, another one each time
+  build "$OUT/ltests" TESTS="-DLUA_USER_H='\"ltests.h\"' -Og -g" $T
+  wrapper "$OUT/bin" "$OUT/ltests/lua" ltests
+  Q=$((RANDOM % 3))
+  DIFF_TIMEOUT=60 "$HERE/run.sh" --self --lua "$OUT/bin/ltests" --mode thr0 --out "$OUT/run-ltests" \
+    $(awk "NR % 3 == $Q" <<< "$ALL" | grep -v late) > "$OUT/run-ltests.log" 2>&1
+  report asserts $? "$(tail -n 1 "$OUT/run-ltests.log")"
 fi
 "$HERE/run.sh" --self --lua "$LUA" --mode thr0,exit --out "$OUT/self" $SELFCASES > "$OUT/self.log" 2>&1
 report cases-self $? "$(tail -n 1 "$OUT/self.log")"
