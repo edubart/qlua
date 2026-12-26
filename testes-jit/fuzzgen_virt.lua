@@ -172,7 +172,7 @@ end
 w[[
 local function run (name, f, ...)
   local t = table.pack(pcall(f, ...))
-  for i = 1, t.n do if type(t[i]) == "function" then t[i] = t[i]() end t[i] = i > 1 and type(t[i]) == "string" and (t[i]:gsub("0x%x+", "ADDR")) or show(t[i]) end
+  for i = 1, t.n do if type(t[i]) == "function" then t[i] = t[i]() end t[i] = i > 1 and type(t[i]) == "string" and (t[i]:gsub("%f[%w]0[x0]%x%x%x%x+", "ADDR")) or show(t[i]) end
   print(name, table.concat(t, " ", 1, t.n))
 end
 for j, f in ipairs{f1, f2, f3} do

@@ -71,11 +71,11 @@ T=lua; SKIPFILES=; STOCKARGS=(); HOSTLIBS="-DLUA_USE_LINUX -ldl -lpthread"
 if [ $ARCH = windows ]; then
   X=x86_64-w64-mingw32-; T=lua.exe; SKIPFILES="files.lua"; HOSTLIBS=; SKIPSUITE=none
   STOCKARGS=(MYLIBS= MYCFLAGS=-std=gnu99)
-  SELFCASES="$SELFCASES mm_unwind"  # (stock takes a minute, with wine's malloc)
+  # (stock takes a minute, with wine's malloc; and the value of a boolean as a float:
+  # whatever was in the slot before)
+  SELFCASES="$SELFCASES mm_unwind debug_setlocal_loops"; SKIPCASES=
   # (the servers would go on, and hold the lock of cpulock.sh)
   trap 'for p in "$OUT"/wine-*; do WINEPREFIX=$p wineserver -k; done' EXIT
-  # (the value of a boolean as a float: whatever was in the slot before)
-  SKIPCASES="$SKIPCASES debug_setlocal_loops"
 elif [ "$(uname -m)" = $CPU ]; then X=; RUN="-a lua"; fi
 CC=${CC:+$CC -target $CPU-linux-gnu${X:+ --sysroot=/usr/$CPU-linux-gnu}}; CC=${CC:-${X}gcc}
 ulimit -c 0
@@ -289,5 +289,5 @@ wait $HS; [ "$(cat "$OUT/hookstate.thr0")" = $'bad\t0\tnil\tnil' ]; report hooks
 fi
 
 echo "port $ARCH: $([ $FAILS = 0 ] && echo ALL PASS || echo "$FAILS FAILED"), ${SECONDS}s;" \
-  "left out: cases $SKIPCASES $([ "$SKIPSUITE" = none ] || echo "late*"); default threshold: $DEFFILES${SKIPFILES:+; left out: files $SKIPFILES}"
+  "left out: cases ${SKIPCASES:-none} $([ "$SKIPSUITE" = none ] || echo "late*"); default threshold: $DEFFILES${SKIPFILES:+; left out: files $SKIPFILES}"
 [ $FAILS = 0 ]

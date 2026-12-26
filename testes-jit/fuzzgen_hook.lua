@@ -70,7 +70,7 @@ local function canon(x)
   if tx == "integer" then return ("%d"):format(x) end
   if tx == "float" then return x ~= x and "nan" or ("%.14g"):format(x) .. "f" end
   if type(x) == "string" then
-    return ("%q"):format((ssub(x, 1, 200):gsub("0x%x+", "PTR"))) end
+    return ("%q"):format((ssub(x, 1, 200):gsub("%f[%w]0[x0]%x%x%x%x+", "PTR"))) end
   if x == nil or x == true or x == false then return tostring(x) end
   return type(x)
 end
@@ -115,7 +115,7 @@ local function dump(lv, co)       -- the locals of a frame
   end
   return table.concat(s, " ")
 end
-local function tb(s) return (s:gsub("0x%x+", "PTR"):gsub("[^\n]*/", "/")) end
+local function tb(s) return (s:gsub("%f[%w]0[x0]%x%x%x%x+", "PTR"):gsub("[^\n]*/", "/")) end
 
 local function hook(ev, line)
   nev = nev + 1

@@ -25,7 +25,7 @@ local function out(...)
   OUT[#OUT + 1] = table.concat(t, " ")
 end
 local function tb(m)
-  return (debug.traceback(show(m), 2):gsub("0x%x+", "PTR"):gsub("\n%s*", "|"))
+  return (debug.traceback(show(m), 2):gsub("%f[%w]0[x0]%x%x%x%x+", "PTR"):gsub("\n%s*", "|"))
 end
 local function mine(x) return (tonumber(x) or 0) * 2 + 1 end
 local function boom(x) error("boom " .. show(x), 0) end

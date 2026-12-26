@@ -34,7 +34,7 @@ local function str(v)
   if t == "float" then return string.format("%.14g", v)
   elseif t == "string" then
     if #v > 700 then v = v:sub(1, 300) .. "<...>" .. v:sub(-300) end
-    return (v:gsub("0x%x+", "ADDR"):gsub("\n%s*", "|"))
+    return (v:gsub("%f[%w]0[x0]%x%x%x%x+", "ADDR"):gsub("\n%s*", "|"))
   elseif t == "table" then return "T:" .. tostring(rawget(v, "name"))
   elseif t == "function" or t == "thread" or t == "userdata" then return t
   else return tostring(v) end

@@ -152,7 +152,7 @@ for c = 1, 90 do
     UF, UN, UT, UO = 1.25, 3, p.r, c % 4 == 0 and o or p
     G, GT, GF, GN = p, o.q, 0.75, 2
     local r = table.pack(pcall(f, o, p, c % 9 + 1, "f", c % 3 + 1))
-    if not r[1] then r = {n = 2, "error", (tostring(r[2]):gsub("0x%x+", ""))} end
+    if not r[1] then r = {n = 2, "error", (tostring(r[2]):gsub("%f[%w]0[x0]%x%x%x%x+", ""))} end
     for i = 1, r.n do r[i] = show(r[i]) end
     print(c, n, table.concat(r, " "), dump(o), dump(p), show(UF), show(UN), show(GF), show(GN))
   end

@@ -17,7 +17,7 @@ local function canon(x)
   if math.type(x) == "float" then return string.format("%a", x) end
   local t = type(x)
   if t == "function" or t == "table" or t == "thread" then return t end
-  return (tostring(x):gsub("0x%x+", "PTR"))
+  return (tostring(x):gsub("%f[%w]0[x0]%x%x%x%x+", "PTR"))
 end
 local function out(...)
   if NOUT > 3000 then return end

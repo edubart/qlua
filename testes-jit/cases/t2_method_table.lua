@@ -138,7 +138,7 @@ do
   set(old, old) old.__index.len2 = io.type print(h({u, w}, 100))
   set(C, old) print(h({u, w}, 101), h({u, w}, 100))
   set(M, M) print(g({u, w}, 100)) set(M, old) old.__index.len2 = function () return 1 end print(g({u, w}, 100))
-  C.__index.len2 = tostring set(C, C) print((h({u, w}, 100):gsub("0x%x+", "@")))
+  C.__index.len2 = tostring set(C, C) print((h({u, w}, 100):gsub("%f[%w]0[x0]%x%x%x%x+", "@")))
   set(P, P) print(pcall(h, {u, w}, 3))
   M.__index = function (_, k) return function () return #k end end set(M, M) print(g({u, w}, 100))
   M.__index = nil print(pcall(g, {u, w}, 3)) set(nil, M) print(pcall(g, {w, u}, 3))

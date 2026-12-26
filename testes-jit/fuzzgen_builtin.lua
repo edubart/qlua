@@ -9,7 +9,7 @@ local t = {3, 1, 2, x = 1, y = 2.5, [2.5] = "f", s = "7"}
 local u = setmetatable({4, 5.5, 6, x = "q", len = 3}, mt)
 local e, p = {}, setmetatable({}, {__metatable = "lock", __index = function (_, k) return k end})
 local name = {[t] = "t", [u] = "u", [e] = "e", [mt] = "mt", [getmetatable("")] = "smt"}
-local function sh (v) return math.type(v) == "float" and string.format("%.14g", v) or name[v] or tostring(v):gsub("0x%x+", "PTR") end
+local function sh (v) return math.type(v) == "float" and string.format("%.14g", v) or name[v] or tostring(v):gsub("%f[%w]0[x0]%x%x%x%x+", "PTR") end
 local S = 0
 local function use (v, w)
   v = sh(v)

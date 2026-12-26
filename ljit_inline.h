@@ -25,7 +25,7 @@ YES void copy (void *d, const void *s, __SIZE_TYPE__ l) {
   char *to = (char *)d;
   const char *from = (const char *)s;
   if (__builtin_constant_p(l) || l > 16) __builtin_memcpy(d, s, l);
-  else if (l >= 8) { COPY(long, 0); COPY(long, l - 8); }
+  else if (l >= 8) { COPY(long long, 0); COPY(long long, l - 8); }
   else if (l >= 4) { COPY(int, 0); COPY(int, l - 4); }
   else if (l > 0) { COPY(char, 0); COPY(char, l / 2); COPY(char, l - 1); }
 }
@@ -42,8 +42,8 @@ YES int differ (const char *a, const char *b, __SIZE_TYPE__ l) {
   if (l < 8) return DIFF(int, 0) || DIFF(int, l - 4);
   _Pragma("GCC novector") _Pragma("GCC unroll 1")
   for (i = 0; i < l - 8; i += 8)
-    if (DIFF(long, i)) return 1;
-  return DIFF(long, l - 8);
+    if (DIFF(long long, i)) return 1;
+  return DIFF(long long, l - 8);
 }
 #endif
 

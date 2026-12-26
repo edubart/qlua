@@ -27,8 +27,10 @@
 
 /* log(x, b), as lmathlib.c computes it */
 static lua_Number flogb (lua_Number x, lua_Number b) {
-  return b == 2 ? l_mathop(log2)(x) : b == 10 ? l_mathop(log10)(x) :
-         l_mathop(log)(x) / l_mathop(log)(b);
+#if !defined(LUA_USE_C89)
+  if (b == 2) return l_mathop(log2)(x);
+#endif
+  return b == 10 ? l_mathop(log10)(x) : l_mathop(log)(x) / l_mathop(log)(b);
 }
 
 /* (as lmathlib.c has it: GCC's own code gives other NaNs than the C library) */

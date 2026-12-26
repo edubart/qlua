@@ -244,7 +244,7 @@ local function run (name, f, seed)
     for i = 1, 4 do out[#out + 1] = show(res[i]) end
     for i = 1, 4 do out[#out + 1] = sum(all[i]); out[#out + 1] = sum(m[i]) end
     out[#out + 1] = sum(u1)
-    print((table.concat(out, " "):gsub("0x%x+", "PTR")))
+    print((table.concat(out, " "):gsub("%f[%w]0[x0]%x%x%x%x+", "PTR")))
   end
 end]])
 for f = 1, NF do print(string.format("run('f%d', f%d, %d)", f, f, R(1 << 20))) end

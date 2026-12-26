@@ -12,7 +12,7 @@ local values = {
   tab = {"{1, 2, 3, 4, 5, 6, 7, 8}", {"{}", "{1}", "{1, nil, 3}", "{nil, 2}", "{[1] = 1}", "{[0] = 1}", "{[2] = 2, k = 1}", "setmetatable({}, {__len = function() return 2 end, __index = function(_, k) return k end})", "'str'", "nil"}},
 }
 local mt = {}
-local function show(v) return type(v) == "table" and "T" .. #v or type(v) == "function" and "F" or (tostring(v):gsub("^[^:]*:%d+: ", ""):gsub("0x%x+", "@")) end
+local function show(v) return type(v) == "table" and "T" .. #v or type(v) == "function" and "F" or (tostring(v):gsub("^[^:]*:%d+: ", ""):gsub("%f[%w]0[x0]%x%x%x%x+", "@")) end
 -- a call of a function that sets a hook, or puts another function in the place of the library's, comes between
 local events = {
   hook = function() debug.sethook(function() end, "", 1) end, unhook = function() debug.sethook() end,

@@ -8,8 +8,9 @@
 ** usage: lua_boot ljitgen_pe.lua OBJ.o      (rewrites OBJ.o)
 **
 ** A relocation of PE adds to the field, and a PC-relative one counts from
-** its end: both go to the addend.  PE has one kind for the 32 bits of
-** 'movl' and 'leaq' and the sign-extended ones of 'movq $imm32, %reg'.
+** its end: both go to the addend.  PE has one kind for 32 bits: those that the
+** CPU sign-extends (displacements, and immediates of 64-bit instructions) get
+** the other one of ELF, as by the assembler for ELF.
 ** '.text$name' becomes '.text.name'.  A section of code ends in 'nop's, up to
 ** 16 bytes: they go, and its function gets the size of the section.
 --]]
@@ -41,11 +42,21 @@ for i = 0, shnum - 1 do
   if name:match("^%.text%$") then
     put(names.offset + s.name, "c6", ".text.")
     local l = instrs(name)
+    s.instrs = l
     while l[#l].mn:match("nop") do
       s.size = l[#l].off; l[#l] = nil
     end
     put(shoff + i * 64 + 32, "<I8", s.size)
   end
+end
+
+-- is the 32-bit field at 'off' of section 's' sign-extended?
+local function signed (s, off)
+  local l, k = s.instrs, 1
+  while l[k + 1] and l[k + 1].off <= off do k = k + 1 end
+  local last = off + 4 == (l[k + 1] and l[k + 1].off or s.size)
+  return not (last and l[k].mn:find("$", 1, true)) or  -- a displacement
+         data:byte(s.offset + l[k].off + 1) & 0xf8 == 0x48  -- REX.W
 end
 
 for i = 0, shnum - 1 do
@@ -64,8 +75,7 @@ for i = 0, shnum - 1 do
       put(field, fmt, 0)
       if kind == 2 then add = add - 4
       elseif kind == 10 then
-        local rex, op, reg = data:byte(field - 2, field)
-        if rex & 0xfe == 0x48 and op == 0xc7 and reg & 0xf8 == 0xc0 then kind = 11 end
+        if signed(secs[s.info], off) then kind = 11 end
       else assert(kind == 1, "unknown relocation")
       end
       put(at, "<I8I4I4i8", off, kind, sym, add)

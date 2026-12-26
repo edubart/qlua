@@ -15,7 +15,7 @@ local function id (v)
   if type(v) == "table" then return "T" .. tostring(rawget(v, "n")) end
   if type(v) == "function" then return "F" end
   if math.type(v) == "float" then return v ~= v and "nan" or ("%.10g"):format(v) .. "f" end
-  return (tostring(v):gsub("0x%x+", "ADDR"))
+  return (tostring(v):gsub("%f[%w]0[x0]%x%x%x%x+", "ADDR"))
 end
 local function acc (s, v)
   if type(v) == "number" then return (s * 3 + v) % 65521 end
@@ -131,7 +131,7 @@ local fs = {} for f = 1, NF do fs[f] = "f" .. f end
 w("local fs = {" .. table.concat(fs, ", ") .. "}")
 local M0 = R(6)
 w(([[
-local function trace (e) return (id(e) .. debug.traceback("", 1)):gsub("\n%%s*%%[C%%]: in function 'xpcall'.*", ""):gsub("0x%%x+", "ADDR") end
+local function trace (e) return (id(e) .. debug.traceback("", 1)):gsub("\n%%s*%%[C%%]: in function 'xpcall'.*", ""):gsub("%%f[%%w]0[x0]%%x%%x%%x%%x+", "ADDR") end
 for it = 1, %d do
   for j, f in ipairs(fs) do
     local late = it > %d

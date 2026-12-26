@@ -18,7 +18,7 @@ local function show (v)
   local t = math.type(v)
   if t == "float" then return v ~= v and "nan" or ("%%.14g"):format(v) .. "f" end
   if type(v) == "table" or type(v) == "function" then return type(v) end
-  return (tostring(v):gsub("0x%%x+", "ADDR"))
+  return (tostring(v):gsub("%%f[%%w]0[x0]%%x%%x%%x%%x+", "ADDR"))
 end
 local function maybe (v) if yielding then return coroutine.yield(v) or v end return v end
 local flag, count, scale = true, 0, 1

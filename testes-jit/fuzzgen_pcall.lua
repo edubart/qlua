@@ -6,7 +6,7 @@ local out = {}
 local function w (...) out[#out + 1] = table.concat({ ... }) .. "\n" end
 w [[
 local yield = coroutine.yield
-local function show (v) return type(v) == "number" and ("%.10g"):format(v) or (tostring(v):gsub("0x%x+", "ADDR")) end
+local function show (v) return type(v) == "number" and ("%.10g"):format(v) or (tostring(v):gsub("%f[%w]0[x0]%x%x%x%x+", "ADDR")) end
 local function warm (...) return ... end
 local depth
 function depth (n) local ok, v = pcall(depth, n + 1) return ok and v or n end
@@ -95,7 +95,7 @@ local function report (...)
   debug.sethook()
   local t = table.pack(...)
   for i = 1, t.n do t[i] = show(t[i]) end
-  print(table.concat(t, " ", 1, t.n), #log, (table.concat(log, ";", 1, math.min(#log, 40)):gsub("0x%x+", "ADDR")), depth(0))
+  print(table.concat(t, " ", 1, t.n), #log, (table.concat(log, ";", 1, math.min(#log, 40)):gsub("%f[%w]0[x0]%x%x%x%x+", "ADDR")), depth(0))
   log = {} reset()
 end
 ]]

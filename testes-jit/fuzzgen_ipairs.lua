@@ -27,7 +27,7 @@ local function out(...)
   OUT[#OUT + 1] = table.concat(t, ",")
 end
 local function trace(m)
-  return (debug.traceback(canon(m), 2):gsub("0x%x+", "PTR"):gsub("\n%s*", "|"):gsub("%[C%]: in %?.*", ""))
+  return (debug.traceback(canon(m), 2):gsub("%f[%w]0[x0]%x%x%x%x+", "PTR"):gsub("\n%s*", "|"):gsub("%[C%]: in %?.*", ""))
 end
 local rip = ipairs
 local function next3(t, i) i = i + 1; if i <= 3 then return i, t[i] end end
@@ -158,7 +158,7 @@ if CORO then
   w("    local co = coroutine.create(function(...) return f(...) end)")
   w("    local r = table.pack(coroutine.resume(co, A, B, 30, it % 4 + 1, late, other))")
   w("    while coroutine.status(co) == 'suspended' and #OUT < 6000 do out('y', r[2]); r = table.pack(coroutine.resume(co)) end")
-  w("    if not r[1] then r[2] = trace(r[2]) .. debug.traceback(co):gsub('0x%x+', 'PTR') end")
+  w("    if not r[1] then r[2] = trace(r[2]) .. debug.traceback(co):gsub('%f[%w]0[x0]%x%x%x%x+', 'PTR') end")
   w("    out(it, k, table.unpack(r, 1, r.n))")
 else
   w("    out(it, k, xpcall(f, trace, A, B, 30, it % 4 + 1, late, other))")

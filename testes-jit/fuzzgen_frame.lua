@@ -11,7 +11,7 @@ w([[
 local function show (v)
   if math.type(v) == "float" then return v ~= v and "nan" or ("%%.12g"):format(v) .. "f" end
   if type(v) == "table" then return "table" end
-  return type(v) == "function" and "function" or (tostring(v):gsub("0x%%x+", "ADDR"))
+  return type(v) == "function" and "function" or (tostring(v):gsub("%%f[%%w]0[x0]%%x%%x%%x%%x+", "ADDR"))
 end
 local function deep (n) return n == 0 and 0 or 1 + deep(n - 1) end
 local spare, yielding = {}, false

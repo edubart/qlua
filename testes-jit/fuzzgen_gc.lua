@@ -78,7 +78,7 @@ local function E(f, ...)
   if not ok then
     m = tostring(m)
     if m:find("CORRUPT") then print(m); os.exit(3) end
-    if EXACT then O((m:gsub("0x%x+", "PTR"))) end
+    if EXACT then O((m:gsub("%f[%w]0[x0]%x%x%x%x+", "PTR"))) end
   end
 end
 -- shared by the functions and the finalizers

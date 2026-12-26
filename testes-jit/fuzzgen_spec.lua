@@ -195,7 +195,7 @@ local function LEN(a)
          n > 0 and rawget(a, n) ~= nil and rawget(a, n + 1) == nil
 end
 local function errv(e)
-  if type(e) == "string" then return (e:gsub("0x%%x+", "ADDR")) end
+  if type(e) == "string" then return (e:gsub("%%f[%%w]0[x0]%%x%%x%%x%%x+", "ADDR")) end
   if type(e) == "table" then return "E" .. tostring(rawget(e, "code")) end
   return canon(e)
 end

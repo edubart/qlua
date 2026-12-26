@@ -20,7 +20,7 @@ local function id (v)
   if type(v) == "table" then return "#" .. tostring(rawget(v, "id")) end
   if type(v) == "function" then return "fn" end
   if math.type(v) == "float" then return ("%.9g~"):format(v) end
-  return (tostring(v):gsub("0x%x+", "@"))
+  return (tostring(v):gsub("%f[%w]0[x0]%x%x%x%x+", "@"))
 end
 local acts = {
   function () cur, oth = oth, cur end, function () sw = not sw end,

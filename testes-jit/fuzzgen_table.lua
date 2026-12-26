@@ -178,7 +178,7 @@ local function OV(...) O(select("#", ...)) for i = 1, select("#", ...) do O((sel
 local PAD, unpack = {}, table.unpack
 for i = 1, 20 do PAD[i] = i end
 local SQ, OLD = {nil, nil, nil, nil, nil, nil, nil, nil}, {{}, {}, {}, {}}
-local function E(f) local ok, e = pcall(f); if not ok then O("ERR:" .. tostring(e):gsub("0x%x+", "")) end end
+local function E(f) local ok, e = pcall(f); if not ok then O("ERR:" .. tostring(e):gsub("%f[%w]0[x0]%x%x%x%x+", "")) end end
 local MT = {
   {__index = nil}, {__index = IF}, {__newindex = function(t, k, v) DUMP("ni") O("NI:" .. tostring(k)); rawset(t, k, v) end},
   {__index = {a = "A", m = M1, n = function(s, i) return i end}}, {__len = function() DUMP("len") return 7 end}, {__newindex = {}} }
@@ -199,7 +199,7 @@ for i = 1, 60 do
   DI = i
   local ok, a, b, c, d, e, f, g = pcall(body, t1, t2, t3, t4, c1, c2, c3, i, KS)
   if ok then t1, t2, t3, t4, c1, c2, c3 = a, b, c, d, e, f, g
-  else O("ERR:" .. tostring(a):gsub("0x%x+", "")) end
+  else O("ERR:" .. tostring(a):gsub("%f[%w]0[x0]%x%x%x%x+", "")) end
 end
 print(table.concat(acc, ","), cnt)
 ]])

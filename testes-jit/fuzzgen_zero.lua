@@ -23,7 +23,7 @@ local function out(...)
   OUT[#OUT + 1] = table.concat(t, ",")
 end
 local function trace(m)
-  return (debug.traceback(canon(m), 2):gsub("0x%x+", "PTR"):gsub("\n%s*", "|"):gsub("%[C%]: in %?.*", ""))
+  return (debug.traceback(canon(m), 2):gsub("%f[%w]0[x0]%x%x%x%x+", "PTR"):gsub("\n%s*", "|"):gsub("%[C%]: in %?.*", ""))
 end
 local function dump(name, t)
   if type(t) ~= "table" then return out(name, t) end

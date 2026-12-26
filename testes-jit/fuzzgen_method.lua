@@ -97,6 +97,6 @@ w("local function runco(f,...) local co=coroutine.create(f) return coroutine.res
 w("local function reset() smt.__index=sidx fmt.__index=fidx debug.setmetatable(5,nil) debug.setmetatable(nil,nil) debug.setmetatable(false,nil) init() "..(R(10)<8 and "local kc=function() return 1 end debug.setmetatable(nil,{__call=kc,__index=C[1]}) debug.setmetatable(5,{__call=kc,__index=C[1]}) debug.setmetatable(false,{__call=kc,__index=C[1]}) smt.__call=kc" or "").." end")
 w("for rep=1,"..R(2,4).." do reset()")
 w(" for t=1,"..pick{8,20,40}.." do local m=t<8 and 1000 or t%"..R(3,60).."+3 for r,f in ipairs{"..(nr==1 and "run1" or "run1,run2").."} do")
-w("  local x=table.pack((t%2==0 and pcall or runco)(f,"..pick{20,60,100}..",m,ob,ob["..R(NO).."])) for i=1,x.n do x[i]=gsub(tostring(x[i]),'0x%x+','') end smt.__index=sidx print(rep,t,r,acc,table.unpack(x,1,x.n)) if t%"..R(5,20).."==0 then pcall(fs[t%#fs+1]) end if not x[1] or x[1]=='false' then reset() end end end")
+w("  local x=table.pack((t%2==0 and pcall or runco)(f,"..pick{20,60,100}..",m,ob,ob["..R(NO).."])) for i=1,x.n do x[i]=gsub(tostring(x[i]),'%f[%w]0[x0]%x%x%x%x+','') end smt.__index=sidx print(rep,t,r,acc,table.unpack(x,1,x.n)) if t%"..R(5,20).."==0 then pcall(fs[t%#fs+1]) end if not x[1] or x[1]=='false' then reset() end end end")
 w("end")
 finish()

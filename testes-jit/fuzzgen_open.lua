@@ -31,7 +31,7 @@ local function out(...)
   NOUT = NOUT + 1; OUT[NOUT] = t.n .. ":" .. table.concat(t, ",")
 end
 local function trace(m)
-  return (debug.traceback(canon(m), 2):gsub("0x%x+", "PTR"):gsub("\n%s*", "|"))
+  return (debug.traceback(canon(m), 2):gsub("%f[%w]0[x0]%x%x%x%x+", "PTR"):gsub("\n%s*", "|"))
 end
 local function dump(l)
   local r = {}

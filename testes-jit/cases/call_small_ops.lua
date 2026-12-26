@@ -17,7 +17,7 @@ end
 for _, v in ipairs {"a", "", ("x"):rep(50), true, false, 7, -7.5, 1e15, 2^53, math.mininteger} do
   try(text, v, 100)
 end
-print(rawequal(text("ab", 9), "ab"), (text({}, 9):gsub("0x.*", "")), text(nil, 9), text(print, 9) == tostring(print))
+print(rawequal(text("ab", 9), "ab"), (text({}, 9):gsub("%f[%w]0[x0]%x%x%x%x+", "")), text(nil, 9), text(print, 9) == tostring(print))
 print((pcall(function () for i = 1, 9 do local s = tostring() end end)))
 
 -- '__tostring' of basic types, there from the start and put there later

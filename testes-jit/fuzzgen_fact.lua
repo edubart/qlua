@@ -43,7 +43,7 @@ for f=1,nf do w("local function f%d(a,b,c,n,e,kk) local s=0 %s",f,P{"for i=1,n d
  if C(25) then w("  if %s then s=s-%s else s=s+1 end",P{"s>100","i%%2==0","a==b"},call(1)) end
  if C(25) then w("  if i==e+1 then %s end",ev()) cl() end
  w("  s=s%%%%99991 %s end return s end",nest and "end" or "") end
-w[[local function show(v) if math.type(v)=="float" then return ("%%.13gf"):format(v) end return (tostring(v):gsub("0x%%x+","@")) end]]
+w[[local function show(v) if math.type(v)=="float" then return ("%%.13gf"):format(v) end return (tostring(v):gsub("%%f[%%w]0[x0]%%x%%x%%x%%x+","@")) end]]
 for f=1,nf do w("do local last for it=1,%d do if it%%%%%d==1 then reset() end local sA,sB,sD,i1,i2={},{},{},mt1.__index,mt2.__index for k,v in pairs(A) do sA[k]=v end for k,v in pairs(B) do sB[k]=v end",P{40,80,150},P{2,2,9})
  w(" local ok,r=pcall(f%d,O[1],O[%d],O[3],%d,it>%d and it%%%%14 or -1,it>%d and 'm1' or 'zz')",f,P{2,2,3,1},R(4,14),P{5,20,35},P{10,30,60})
  w(" local q=show(ok)..show(r)..show(O[1].x)..show(O[2].y) if q~=last then print(%d,it,q) last=q end for k in pairs(sA) do A[k]=sA[k] end for k in pairs(sB) do B[k]=sB[k] end mt1.__index,mt2.__index=i1,i2 end end",f) end

@@ -78,7 +78,7 @@ out[#out + 1] = [[
   end
   io.write(n, " ", show(a), " ", show(b), " ", show(c), " ", show(d), " ", show(o.f), " ", s, " ", h, "\n")
 end
-local function try(...) local ok, e = pcall(run, ...) if not ok then print((tostring(e):gsub("0x%x+", ""))) end end
+local function try(...) local ok, e = pcall(run, ...) if not ok then print((tostring(e):gsub("%f[%w]0[x0]%x%x%x%x+", ""))) end end
 for k = 1, 6 do try(30 * k, arr[k], arr[k + 3], k, nil) end
 collectgarbage()
 for k = 1, 6 do try(200, arr[k + 5], nil, arr[k], k * 1.5) end

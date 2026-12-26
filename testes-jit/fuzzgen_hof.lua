@@ -29,7 +29,7 @@ local print_ = print
 local function print (...)  -- (no addresses)
   local t = table.pack(...)
   for i = 1, t.n do
-    t[i] = tostring(t[i]):gsub("0x%x+", "ADDR")
+    t[i] = tostring(t[i]):gsub("%f[%w]0[x0]%x%x%x%x+", "ADDR")
   end
   print_(table.concat(t, " "))
 end

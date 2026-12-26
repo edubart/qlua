@@ -17,10 +17,10 @@ local function show(...)
     local ty = math.type(v) or type(v)
     if ty == "table" or ty == "function" or ty == "thread" then t[i] = ty
     elseif ty == "float" then t[i] = string.format("%.17g", v)
-    elseif ty == "string" then t[i] = string.format("%q", (v:gsub("0x%x+", "ADDR")))
+    elseif ty == "string" then t[i] = string.format("%q", (v:gsub("%f[%w]0[x0]%x%x%x%x+", "ADDR")))
     else t[i] = tostring(v) end
   end
-  print(n, (table.concat(t, ","):gsub("0x%x+", "ADDR")))
+  print(n, (table.concat(t, ","):gsub("%f[%w]0[x0]%x%x%x%x+", "ADDR")))
 end
 local function info(lv)
   local t = debug.getinfo(lv + 1, "nlt")
