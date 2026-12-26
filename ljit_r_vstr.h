@@ -70,7 +70,7 @@ static const VLib vlib[] = {
   {'m', "abs", "i", 'i', 'd', "t2_iabs", NULL, 0},
   {'m', "abs", "f", 'f', 'd', "t2_fabs", NULL, 0},
   {'m', "sqrt", "n", 'f', 'd', "t2_fsqrt", NULL, 0},
-#define VL_IMIN	17
+#define VL_IMIN	18
   {'m', "min", "ii+", 'i', 'b', "t2_imin", NULL, 0},
 #define VL_FMIN	19
   {'m', "min", "ff+", 'f', 'b', "t2_fmin", NULL, 0},
