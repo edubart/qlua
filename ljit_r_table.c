@@ -64,9 +64,7 @@ static void clearnodes (Table *t, unsigned head) {
 }
 
 /* has every node of a small hash part (without 'lastfree') a value, and
-   none a key that an array part could hold?  Two or more have to be strings:
-   the order of others would be seen to differ from that of the stock functions,
-   which put all nodes in again; that of strings depends on the hash seed. */
+   none a key that an array part could hold?  Two or more have to be strings */
 static int hashfull (const Table *t) {
   int i;
   if (t->lsizenode >= 3) return 0;  /* (not worth the time) */
@@ -78,6 +76,44 @@ static int hashfull (const Table *t) {
       return 0;
   }
   return 1;
+}
+
+/* a node for the short string 'k', which is not there, among 'mask' + 1 nodes of
+   which those from 'top' on are taken.  As 'insertkey' (ltable.c) */
+static inline Node *newnode (Node *node, unsigned mask, TString *k, Node **top) {
+  Node *mp = node + (k->hash & mask);
+  if (!keyisnil(mp)) {
+    Node *f = *top, *o = node + (keystrval(mp)->hash & mask);
+    while (!keyisnil(--f)) ;
+    *top = f;
+    if (o != mp) {  /* 'mp' is not in its main position: it moves */
+      while (o + gnext(o) != mp) o += gnext(o);
+      gnext(o) = cast_int(f - o);
+      *f = *mp;
+      if (gnext(mp) != 0) { gnext(f) += cast_int(mp - f); gnext(mp) = 0; }
+    }
+    else {
+      if (gnext(mp) != 0) gnext(f) = cast_int(mp + gnext(mp) - f);
+      gnext(mp) = cast_int(f - mp);
+      mp = f;
+    }
+  }
+  mp->u.key_tt = ctb(LUA_VSHRSTR);
+  keyval(mp).gc = obj2gco(k);
+  return mp;
+}
+
+/* would the nodes of a full hash part, put in again as 'rehash' does it, be where
+   they are?  (Else 'next' would list them in another order than in stock Lua) */
+static int hashstays (const Table *t) {
+  Node n[4], *top = n + sizenode(t);
+  int i, size = (int)sizenode(t);
+  if (size == 1) return 1;
+  for (i = 0; i < size; i++) { setnilkey(n + i); gnext(n + i) = 0; }
+  for (i = 0; i < size; i++)
+    newnode(n, (unsigned)size - 1, keystrval(gnode(t, i)), &top);
+  for (i = 0; i < size && keystrval(n + i) == keystrval(gnode(t, i)); i++) ;
+  return i == size;
 }
 
 /* do all 'n' tags stand for values?  (Eight at a time: with the lower half
@@ -115,7 +151,7 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
   t = hvalue(o);
   n = t->asize;
   if (!ok("key", l_castS2U(key) == cast(lua_Unsigned, n) + 1u) ||
-      !(isdummy(t) || hashfull(t)) ||
+      !(isdummy(t) || (hashfull(t) && ok("order", hashstays(t)))) ||
       !ok("mt", t->metatable == NULL ||
                 (t->metatable->flags & (1u << TM_NEWINDEX))) ||
       !ok("nil", !ttisnil(v)) ||  /* creates no key */
@@ -171,32 +207,6 @@ int luaJ_growitem (lua_State *L, Table *t, lua_Unsigned u) {
   setivalue(&v, 0);
   if (luaJ_append(L, &o, l_castU2S(u + 1u), &v, 1)) return 1;
   return (u == t->asize && (isdummy(t) || hashfull(t))) ? 0 : -1;
-}
-
-
-/* a node for the short string 'k', which is not there, among 'mask' + 1 nodes of
-   which those from 'top' on are taken.  As 'insertkey' (ltable.c) */
-static inline Node *newnode (Node *node, unsigned mask, TString *k, Node **top) {
-  Node *mp = node + (k->hash & mask);
-  if (!keyisnil(mp)) {
-    Node *f = *top, *o = node + (keystrval(mp)->hash & mask);
-    while (!keyisnil(--f)) ;
-    *top = f;
-    if (o != mp) {  /* 'mp' is not in its main position: it moves */
-      while (o + gnext(o) != mp) o += gnext(o);
-      gnext(o) = cast_int(f - o);
-      *f = *mp;
-      if (gnext(mp) != 0) { gnext(f) += cast_int(mp - f); gnext(mp) = 0; }
-    }
-    else {
-      if (gnext(mp) != 0) gnext(f) = cast_int(mp + gnext(mp) - f);
-      gnext(mp) = cast_int(f - mp);
-      mp = f;
-    }
-  }
-  mp->u.key_tt = ctb(LUA_VSHRSTR);
-  keyval(mp).gc = obj2gco(k);
-  return mp;
 }
 
 /*

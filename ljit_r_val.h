@@ -580,7 +580,9 @@ static const VScan *vscan (VC *V, const Proto *p, int h, int e) {
       OpCode op = GET_OPCODE(i);
       uint64_t u = 0, old = S->live[L_(pc)];
       for (j = 0; j < m; j++)
-        if (t[j] >= h && t[j] <= e + 1) u |= S->live[L_(t[j])];
+        if (t[j] >= h && t[j] <= e + 1)  /* (TESTSET sets its slot only when it jumps) */
+          u |= S->live[L_(t[j])] &
+               ~(op == OP_TESTSET && t[j] != pc + 2 && !luaJ_mutated("t2.val.testset") ? vsets(i) : 0);
         else u |= vlocals(S, t[j]);  /* (loops are no parts of expressions) */
       if (op != OP_FORLOOP && op != OP_FORPREP && op != OP_TESTSET) u &= ~vsets(i);
       u |= vuses(i);
