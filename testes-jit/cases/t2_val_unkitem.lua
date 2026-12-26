@@ -35,3 +35,23 @@ print(s)
 for k = 1, 100 do s = s + fsum(b, zi)[k % 20 + 1] end
 print(s, math.type(fsum(b, zi)[1]), math.type(fsum(b, zf)[1]))
 print(pcall(sum, a, b, {{}}))
+-- items that are objects or strings
+local function names (list)
+  local z, h = setmetatable({unpack(list)}, nil), 0
+  for i = 1, #list do h = h + #z[i].name + z[i].n end
+  return h
+end
+local function lens (list)
+  local z, h = setmetatable({unpack(list)}, nil), 0
+  for i = 1, #list do h = h + #z[i] end
+  return h
+end
+local objs, strs = {}, {}
+for i = 1, 20 do objs[i] = {name = ("x"):rep(i % 5), n = i}; strs[i] = ("y"):rep(i) end
+s = 0
+for _ = 1, 400 do s = s + names(objs) + lens(strs) end
+strs[7] = {1, 2, 3}; objs[9] = setmetatable({}, {__index = {name = "abc", n = 1000}})
+for _ = 1, 100 do s = s + names(objs) + lens(strs) end
+print(s)
+objs[3] = 5
+print(pcall(names, objs))
