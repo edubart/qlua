@@ -246,9 +246,14 @@ static int vexitcode (VC *V, Exit *x) {
     t->cs = (uint32_t)x->room;
     t->x0 = t->cont = ref(K_ITEM, R->nitems);
   }
-  if (o >= 0) {  /* a collection may be due */
+  if (o >= 0 || x->due) {  /* a collection may be due */
     if (!(t = item(R, JIT_ST_tr_gcstep))) return 0;
     t->pc0 = ADDR(u + 1); t->a = (uint32_t)luaP_isIT(*u);
+    if (x->due && !t->a && !luaJ_mutated("t2.val.littertop")) {
+      const VScan *S = V->fr[s->f].sc;  /* (what the loop waits for may be in a dead one) */
+      uint64_t l = S->live[s->pc - S->h] | vlocals(S, s->pc) | 1;
+      t->a = 65 - (uint32_t)__builtin_clzll(l);  /* its registers in use */
+    }
     t->x0 = t->cont = ref(K_ITEM, R->nitems);
     if (x->kind != EX_INTERP) {
       t->cont = ref(K_ITEM, R->nitems + 1);
@@ -580,6 +585,44 @@ static int vroomcode (VC *V, const VIns *i) {
   return 1;
 }
 
+/* may object 'r' come to the end of block 'to' without being made? */
+static int vunmade (const VC *V, VR r, int to) {
+  unsigned char on[VMAXBL + 1];  /* 1: it comes there, 2: it is made there */
+  int b = VI(r)->block, k;
+  VR t;
+  memset(on, 0, sizeof(on));
+  for (t = V->chain[VO_NEW]; t; t = VI(t)->prev)
+    if (VI(t)->k == VI(r)->k) on[VI(t)->block] = 2;
+  for (on[b] |= 1; b < to; b++) {
+    const VBlock *B = &V->bl[b];
+    if (on[b] != 1) continue;
+    if (B->term == VT_LAST) return 1;
+    for (k = 0; k < 2; k++)
+      if (B->succ[k] > b && B->succ[k] <= to) on[B->succ[k]] |= 1;
+  }
+  return on[to] == 1;
+}
+
+/* VO_LITTER: the tables that are not made, and the strings */
+static int vlittercode (VC *V, const VIns *i) {
+  int n = 0, from = i->k < 0 ? 0 : i->k, to = i->k < 0 ? V->nb - 1 : i->block;
+  VR r;
+  Item *it;
+#define EACH(r,op)	(r = V->chain[op]; r; r = VI(r)->prev)
+#define INSIDE(r)	(VI(r)->block >= from && VI(r)->block <= to)
+  for EACH(r, VO_OBJ) n += INSIDE(r) && vunmade(V, r, to);
+  for EACH(r, VO_NOP) n += VI(r)->k && INSIDE(r);
+  for EACH(r, VO_FAST) n += VI(r)->ty == TY_STR && V->need[r] < 2 && INSIDE(r);
+#undef EACH
+#undef INSIDE
+  if (n == 0 || luaJ_mutated("t2.val.litter")) return 1;
+  if ((it = item(V->R, JIT_ST_tr_litter)) == NULL) return 0;
+  it->a = (uint32_t)n * (uint32_t)sizeof(Table);
+  it->x0 = vexitref(V, i->exit, EX_INTERP);
+  if (it->x0.v >= 0) V->R->exits[it->x0.v].due = 1;
+  return 1;
+}
+
 /* the checks that compare: VO_IS and VO_GE */
 static int viscode (VC *V, const VIns *i) {
   static const char *const names[3][3] = {  /* [][a constant: none, a, b] */
@@ -621,6 +664,7 @@ static int vinscode (VC *V, VR r) {
     case VO_COPY: return vcopycode(V, i);
     case VO_ROOM: return vroomcode(V, i);
     case VO_FROOM: return vroom(V, V->er[V->bl[i->block].era].depth, i->exit);
+    case VO_LITTER: return vlittercode(V, i);
     case VO_IS: case VO_GE: return viscode(V, i);
     case VO_PUT: return vtoslot(V, i->a, i->k);
     case VO_T1: {

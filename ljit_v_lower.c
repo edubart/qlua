@@ -986,6 +986,7 @@ int vbuild (VC *V) {
   (void)newblock(V, 0);
   (void)vsnap(V, pc, &V->st);  /* (number 1: at the entry) */
   V->st.snap = V->bl[0].snap = 1;
+  VI(append(V, VO_LITTER, 0, 0, 0, 0, -1, 0))->exit = 1;
   if (!vbegin(V, &isnew)) return 0;
   for (;;) {
     if (pc > VF->sc->e) {

@@ -505,6 +505,8 @@ static int vclose (VC *V, int pc) {
   }
   b = V->st.block;
   V->bl[b].snap = poll;
+  if (L->a < 0 || L->left)  /* (it may wait for a finalizer) */
+    VI(append(V, VO_LITTER, 0, 0, 0, 0, L->first, b))->exit = poll;
   L->last = (VR)(V->nb - 1);
   V->bl[b].succ[0] = L->first; V->bl[L->first].pred[1] = (VR)b; V->bl[L->first].np = 2;
   if (L->a >= 0) {

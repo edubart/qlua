@@ -532,6 +532,13 @@ T2_ROOM(1) T2_ROOM(2) T2_ROOM(3) T2_ROOM(4) T2_ROOM(5)
 T2_STENCIL(tr_nodue) {
   T2_X0IF(G(L)->GCdebt <= 0, "t2.val.due")
   T2_NEXT(); }
+/* A more bytes would be there, had the region made all tables and strings: a loop may wait
+   for the next collection.  (The sum of both is what is in use) */
+T2_STENCIL(tr_litter) {
+  global_State *g = G(L);
+  g->GCtotalbytes -= (l_mem)JIT_U32(A);
+  if (jit_unlikely((g->GCdebt -= (l_mem)JIT_U32(A)) <= 0) && gcrunning(g)) T2_GOTO(X0);
+  T2_NEXT(); }
 /* an iterator may be called: it counts as a C call */
 T2_STENCIL(tr_ccalls) {
   T2_X0IF(getCcalls(L) + 1 >= LUAI_MAXCCALLS, "t2.bi.ccalls")
@@ -686,7 +693,7 @@ JIT_STENCIL(tr_real) {
   luaJ_h_real(L, base, JIT_RA, (void *)JIT_U64(PC0));
   JIT_NEXT();
 }
-/* at an exit to the instruction before PC0, after that; A: it uses L->top.
+/* at an exit to the instruction before PC0, after that; A: see 'luaJ_h_gcstep'.
    X0: a hook is set by now */
 JIT_STENCIL(tr_gcstep) {
   if (jit_unlikely(G(L)->GCdebt <= 0)) {

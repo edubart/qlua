@@ -436,8 +436,13 @@ static VR vfast (VC *V, int k, const VR *arg, int n) {
   VR a = arg[j], b = j + 1 < n ? arg[j + 1] : 0, c = j + 2 < n ? arg[j + 2] : 0, r;
   if (n > V->nargs) V->nargs = n;
   k |= n << 8;
-  if (n <= 3) return vemit(V, VO_FAST, TY_STR, a, b, c, k, VK_WORLD, 0);  /* (the
-                                     locale; metatables of strings and numbers) */
+  if (n <= 3) {
+    int old = V->n;  /* (memory: the locale; metatables of strings and numbers) */
+    r = vemit(V, VO_FAST, TY_STR, a, b, c, k, VK_WORLD, 0);
+    if (r < old || VI(r)->block != V->st.block)  /* it is not made here (VO_LITTER) */
+      append(V, VO_NOP, 0, 0, 0, 0, 1, V->st.block);
+    return r;
+  }
   if (V->R->why) return 1;
   vsnapnow(V);
   for (i = 0; i < j; i += 3)

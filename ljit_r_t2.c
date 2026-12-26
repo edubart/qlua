@@ -284,11 +284,12 @@ void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl) {
   L->top.p = top;
 }
 
-/* a collection step before the instruction at 'pc' - 1 of 'ci' */
+/* a collection step before the instruction at 'pc' - 1 of 'ci'.  'top': 0: all of its frame
+   counts as alive, 1: up to L->top, 1 + n: its first n registers */
 void luaJ_h_gcstep (lua_State *L, CallInfo *ci, const Instruction *pc, int top) {
   ptrdiff_t old = savestack(L, L->top.p);
   ci->u.l.savedpc = pc;
-  if (!top) L->top.p = ci->top.p;
+  if (top != 1) L->top.p = top ? ci->func.p + top : ci->top.p;
   luaC_step(L);
   L->top.p = restorestack(L, old);
 }

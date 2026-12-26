@@ -179,6 +179,9 @@ OP(ITEM,    V_CHK,          U_AB,   "tm_vitem_%b_%a7", H_SLOT | H_WHY)
             /* item b of table a is what slot k had at the entry */
 OP(CCALLS,  V_CHK,          U_AB,   "tr_ccalls", H_WHY)   /* a C function may be called */
 OP(NODUE,   V_CHK,          U_AB)   /* no collection is due */
+OP(LITTER,  V_CHK,          U_AB)
+            /* what the loop from block k on, which ends here, did not have to make (k < 0:
+               the region) counts for the next collection, and none is due */
 OP(CLOSED,  V_CHK,          U_AB,   "tr_noclose", H_SLOT | H_WHY)
             /* no variable from slot k on is an upvalue or to be closed (only a VO_T1 makes
                some) */

@@ -202,6 +202,7 @@ typedef struct Exit {
   int pushed, item;
   int room;            /* for a lack of CallInfos or stack slots, maybe (NEEDROOM) */
   int check;           /* that comes here, of the version's, or -1 */
+  int due;             /* a collection may be due */
 } Exit;
 
 enum { EX_T1, EX_INTERP, EX_GUARD };
