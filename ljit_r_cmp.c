@@ -2,10 +2,6 @@
 ** $Id: ljit_r_cmp.c $
 ** Copy-and-patch JIT: CMP family selector and helpers (normal ABI)
 ** See Copyright Notice in lua.h
-**
-** Owns: EQ, LT, LE, EQK, EQI, LTI, LEI, GTI, GEI, TEST, TESTSET.
-** Each consumes the following JMP: SKIP = pc+2, TARGET = the JMP's
-** target, CONT = pc+1 (the JMP's standalone out-of-line stencil).
 */
 
 #define ljit_r_cmp_c

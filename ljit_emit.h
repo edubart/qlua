@@ -2,7 +2,7 @@
 ** $Id: ljit_emit.h $
 ** Copy-and-patch JIT: interface between the JIT core (ljit.c), the
 ** generated stencil table (ljit_stencils.h) and the family runtime
-** files (ljit_r_<fam>.c: selectors, hole functions, helpers).
+** files (ljit_r_<fam>.c: selectors, helpers).
 ** See Copyright Notice in lua.h
 **
 ** Not seen by the Lua core (the core sees ljit.h only).  Stencil
@@ -249,7 +249,7 @@ LUAI_DDEC(const JitReloc luaJ_strel[];)
 #define jit_strel(s)	(luaJ_strel + (s)->rel)
 
 /*
-** Compilation context passed to selectors and hole functions.
+** Compilation context passed to selectors.
 */
 #define JIT_ST_NONE	(-1)
 
@@ -279,11 +279,6 @@ typedef struct JitTpl {
   unsigned total;       /* of all blocks */
   unsigned nhead;       /* bytes before the nodes ('lastfree', ltable.c) */
   lu_byte n, at[MAXTPLNODES];  /* ('base') its keys: their nodes in their order */
-  lu_byte cut, prev;    /* 1 + the node of the last one, if the others are where they
-                           are without it, and the one that leads to it */
-  lu_byte cutfree;      /* LASTFREE without it (8 nodes or more) */
-  unsigned short cutlid;  /* the layout without it, and the link of 'prev' */
-  int prevnext;
   int pc, last, reg;    /* its NEWTABLE, the SETFIELD of its last key, and their A */
   Table t;              /* (no object: not known to the collector) */
 } JitTpl;
