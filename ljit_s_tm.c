@@ -207,7 +207,7 @@ T2_ID(VPUTP)
 #define VAT(x,s,t)	((char *)(uintptr_t)I(t) + JIT_DISP(SC) + I(x) * (s))
 #define VATT(x,t)	(*(lu_byte *)VAT(x, 1, t))
 #define VIDX(x)  \
-	(__builtin_constant_p(I(x)) ? (lua_Integer)JIT_S32(SC) : JIT_PLUSS32(I(x), SC))
+	(__builtin_constant_p(I(x)) ? (lua_Integer)JIT_S32(SC) : (lua_Integer)JIT_PLUSS32(I(x), SC))
 #define VPUTGET(R,ty,fld,x,t,d)  \
 JIT_STENCIL(vget##ty##_##d##_##x##_##t) {  \
   R(d) = ((Value *)(void *)VAT(x, 8, t))->fld; JIT_NEXT(); }  \
