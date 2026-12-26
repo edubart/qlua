@@ -1539,6 +1539,17 @@ static VR vnamed (VC *V, VR t, const TString *key, VR v);
 static VR vanyfield (VC *V, VR t, VR i, TRFb *f);
 static void vsetany (VC *V, VR t, VR b, VR name, int k, VR v);
 
+/* (that of an example, 'vreal', has the tag of its type, but maybe no object) */
+static void vrawcopy (TValue *o, const TValue *from) {
+  o->value_ = from->value_; settt_(o, rawtt(from));
+}
+/* what table 'h' has at 'k' */
+static void vrawget (const Table *h, const TValue *k, TValue *o) {
+  Table *t = (Table *)(uintptr_t)h;
+  if (ttisshrstring(k)) vrawcopy(o, luaH_Hgetshortstr(t, tsvalue(k)));
+  else luaH_get(t, k, o);
+}
+
 /* t[i], where i is a string or an object; 'v': the value to be stored, or 0 */
 static VR vkeyed (VC *V, VR t, VR i, VR v) {
   TRFb *f = (TRFb *)(uintptr_t)vfact(V, VF->code + V->pc);
@@ -1551,7 +1562,7 @@ static VR vkeyed (VC *V, VR t, VR i, VR v) {
   if (h && V->ex[i]) {
     setgcovalue(V->R->L, &key, (GCObject *)V->ex[i]);
     if (ttisshrstring(&key) && ISK(i)) return vnamed(V, t, tsvalue(&key), v);
-    luaH_get(h, &key, &o);
+    vrawget(h, &key, &o);
   }
   ty = vtypeof(&o);
   if (f || h == NULL || V->ex[i] == NULL || ttislngstring(&key) || ty == 0 ||
@@ -1806,19 +1817,13 @@ static VR vinheritm (VC *V, VR m, const TString *key) {
   }
   return vkbits(V, TY_NIL, 0);
 }
-/* (that of an example, 'vreal', has the tag of its type, but maybe no object) */
-static void vrawcopy (TValue *o, const TValue *from) {
-  o->value_ = from->value_; settt_(o, rawtt(from));
-}
-
 /* what 'key' of 'h' is, there or by its metatables ('*o'); 0: not known */
 static int vlookup (VC *V, const Table *h, const TValue *key, TValue *o) {
   int i;
   for (i = 0; h != NULL && i < 8; i++) {
     const TValue *ix;
     setnilvalue(o);
-    if (ttisshrstring(key)) vrawcopy(o, luaH_Hgetshortstr((Table *)(uintptr_t)h, tsvalue(key)));
-    else luaH_get((Table *)(uintptr_t)h, key, o);
+    vrawget(h, key, o);
     if (!ttisnil(o) || h->metatable == NULL) return 1;
     ix = luaH_Hgetshortstr(h->metatable, VEVENT(V, TM_INDEX));
     if (ttisnil(ix)) return 1;
