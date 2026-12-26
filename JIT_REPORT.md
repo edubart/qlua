@@ -112,6 +112,7 @@ Known differences in behaviour. All are harmless for ordinary programs; every ne
 - The registry (`debug.getregistry`) has one more key, a light userdata, for a table in which the JIT keeps its own objects.
 - `select('#', ...)` in a region copies no arguments, so a recursion that ends with a stack overflow there can get one instruction further.
 - A constructor with constant keys starts from a prepared table that has all its keys, without values. When a hook starts in the middle of it, the interpreter goes on with that table, so a field whose value is nil keeps a free node, and after later insertions `pairs` may give another order than in stock.
+- A field that is set to nil and stored again by its name after a collection in between keeps its old node in compiled code (`revive`, `ljit_r_table.c`); stock may give it another. So `pairs` may give it at another place. (With string keys that order varies in stock from run to run, too.)
 - After "not enough memory" at a table constructor, a traceback names the right line; stock names an earlier one.
 
 *Hooks*
