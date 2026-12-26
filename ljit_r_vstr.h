@@ -132,6 +132,7 @@ static const VLib vlib[] = {
 #define NVLIB	((int)(sizeof(vlib) / sizeof(vlib[0])))
 #define VPLAIN		0x10000  /* in k of a VO_FAST: no arguments but strings, numbers ... */
 #define VPATTERN	0x20000  /* and it looks for a pattern that is no plain text */
+#define VSURE		0x40000  /* and it cannot fail with that */
 #define VLIBP(k)	(vlib[k].how == 'P' ? (JitLibFn)vlib[k].f : NULL)
 
 /* the function of row 'k' of values in slots */
@@ -399,12 +400,15 @@ static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int
   sn = vsnapnow(V);
   for (j = 0; j < (n - 1) / 3 * 3; j += 3)
     append(V, VO_ARG, 0, a[j], a[j + 1], a[j + 2], j, V->st.block);
-  for (k |= n << 8 | VPLAIN; n % 3; n++) a[n] = 0;
+  k |= n << 8 | VPLAIN;
+  if (!own && n > 2 && n < 5 && VI(a[2])->ty == TY_STR && ISK(a[2]) &&
+      !luaJ_istext((TString *)V->ex[a[2]]))
+    k |= VPATTERN | (f->x && VI(a[1])->ty == TY_STR && (n < 4 || VI(a[3])->ty == TY_INT) &&
+                     luaJ_issure((TString *)V->ex[a[2]]) ? VSURE : 0);
+  for (; n % 3; n++) a[n] = 0;
   for (j = !own; j < n; j++)
     if (a[j] && VI(a[j])->ty != TY_STR &&
         (ISPTR(VI(a[j])->ty) || VI(a[j])->ty > TY_NIL)) k &= ~VPLAIN;
-  if (!own && n > 2 && n < 5 && VI(a[2])->ty == TY_STR && ISK(a[2]) &&
-      !luaJ_istext((TString *)V->ex[a[2]])) k |= VPATTERN;
   j = (n - 1) / 3 * 3;
   r = append(V, VO_FAST, fork ? TY_BOOL : 0, a[j], a[j + 1], a[j + 2], k, V->st.block);
   VI(r)->d = sn;

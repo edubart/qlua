@@ -411,6 +411,8 @@ LUAJ_FUNC int luaJ_f_find (lua_State *L, StkId a, int n);
 LUAJ_FUNC int luaJ_f_tonumber (lua_State *L, StkId a, int n);
 LUAJ_FUNC JitLibFn luaJ_libkeep (lua_CFunction cf, int *kind);
 LUAJ_FUNC int luaJ_istext (const TString *ts);
+LUAJ_FUNC int luaJ_issure (const TString *ts);
+LUAJ_FUNC int luaJ_f_sure (lua_State *L, StkId a, int n);
 LUAJ_HELPER TString *luaJ_h_numstr (lua_State *L, const TValue *o);
 LUAJ_HELPER TString *luaJ_h_char (lua_State *L, lua_Integer c);
 LUAJ_HELPER int luaJ_libfast (lua_State *L, CallInfo *ci, StkId func,
