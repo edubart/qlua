@@ -2253,6 +2253,8 @@ static int learnown (lua_State *L, TRVer *v, const TRGuard *g, uint64_t why,
   }
   bit = (f->here & bit) == 0 ? bit : (f->here & OWN_AGAIN) == 0 ? OWN_AGAIN : OWN_STUCK;
   if (f->here & bit) return 0;
+  if (bit == OWN_STUCK && (f - v->fb >= g->v->nfb || !(g->v->fb[f - v->fb].here & OWN_AGAIN)))
+    return 1;  /* (another check of it in the same version) */
   f->here |= bit;
   return 1;
 }
