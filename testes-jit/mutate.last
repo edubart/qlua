@@ -660,3 +660,4 @@ t2.val.newex case t2_val_newex [thr0]
 t2.val.nextkeytag case t2_val_nextkey [new-thr0]
 t2.val.callcm case t2_callmm [new-thr0]
 t2.val.eqorder case t2_val_eqorder [thr0]
+t2.val.openmax case t2_val_openmax

@@ -346,22 +346,30 @@ VR vways (VC *V, VR r) {
   return w;
 }
 
+/* the object seen as 'r', or NULL.  (A C function has none, only its address) */
+static GCObject *vseenobj (VC *V, VR r) {
+  int ty = VI(r)->ty == TY_WAYS ? V->ity[r] : VI(r)->ty;
+  return ISPTR(ty) && ty != TY_LUD && ty != TY_CFN ? (GCObject *)V->ex[r] : NULL;
+}
+
 /* t[i], where i is a string or an object; 'v': the value to be stored, or 0 */
 static VR vkeyed (VC *V, VR t, VR i, VR v) {
   TRFact *f = (TRFact *)(uintptr_t)vfact(V, VF->code + V->pc);
   Table *h = (Table *)V->ex[t];
   int ty = VI(i)->ty, k;
+  GCObject *obj;
   VR r = 0, node;
   TValue key, o;
   if (!ISPTR(ty) || ty == TY_LUD || ty == TY_CFN) i = vways(V, i);
+  obj = VI(i)->ty != TY_WAYS ? vseenobj(V, i) : NULL;
   setnilvalue(&o);  /* (absent, or not known) */
-  if (h && V->ex[i]) {
-    setgcovalue(V->R->L, &key, (GCObject *)V->ex[i]);
+  if (h && obj) {
+    setgcovalue(V->R->L, &key, obj);
     if (ttisshrstring(&key) && ISK(i)) return vnamed(V, t, tsvalue(&key), v);
     vrawget(h, &key, &o);
   }
   ty = vtypeof(&o);
-  if (f || h == NULL || V->ex[i] == NULL || ttislngstring(&key) || ty == 0 ||
+  if (f || h == NULL || obj == NULL || ttislngstring(&key) || ty == 0 ||
       (v ? VI(v)->ty != ty || ty > TY_FLT : ty == TY_NIL)) {
     if (v == 0) return vanyfield(V, t, i, f);
     vsetany(V, t, 0, i, 0, v);
@@ -632,7 +640,7 @@ int vlookup (VC *V, const Table *h, const TValue *key, TValue *o) {
     if (!ttisnil(o) || h->metatable == NULL) return 1;
     ix = luaH_Hgetshortstr(h->metatable, VEVENT(V, TM_INDEX));
     if (ttisnil(ix)) return 1;
-    h = ttistable(ix) ? hvalue(ix) : NULL;
+    h = ttistable(ix) && gcvalue(ix) != NULL ? hvalue(ix) : NULL;
   }
   return 0;
 }
@@ -657,13 +665,14 @@ static int vother (VC *V, VR t) {
    metatables lead to.  'f->types': the types that were seen */
 static VR vanyfield (VC *V, VR t, VR key, TRFact *f) {
   const Table *all = ISK(key) ? NULL : (const Table *)V->ex[t];
-  const Table *h = V->ex[key] ? (const Table *)V->ex[t] : NULL;
+  GCObject *ob = vseenobj(V, key);
+  const Table *h = ob ? (const Table *)V->ex[t] : NULL;
   TValue u, k, o_, *o = &o_;
   int seen = f ? f->types : 0, ty, some, i, known;
   VR r;
   if (!ISTAB(t)) return 1;
   setnilvalue(o); setnilvalue(&u);
-  if (h) setgcovalue(V->R->L, &k, (GCObject *)V->ex[key]);
+  if (h) setgcovalue(V->R->L, &k, ob);
   if ((known = vlookup(V, h, &k, o)) != 0) seen |= 1 << (ttisnil(o) ? TY_NIL : vtypeof(o));
   if (all != NULL && ttisnil(o)) {  /* what others have there it may have later */
     for (i = 0; i < 64 && i < (int)sizenode(all) && isempty(gval(gnode(all, i))); i++) ;
@@ -718,7 +727,7 @@ static int vfixed (VC *V, VR t, const TString *key, const TRFact *f, int any) {
   const TValue *o;
   if (h == NULL || ISFRESH(t)) return h != NULL;
   if (f && (f->here & (OWN_SET | OWN_EACH)))  /* what fails here will for its other keys */
-    VI(t)->exact += VI(t)->exact == 0 || (f->here & OWN_SET);
+    if (VI(t)->exact == 0 || (f->here & OWN_SET)) VI(t)->exact++;
   if ((f && (f->here & any)) || VI(t)->exact > 2) return 0;
   if (!VI(t)->exact) return 1;
   o = vseenkey(V, h, key);

@@ -23,7 +23,7 @@
 uint64_t vuses (Instruction i) {
   OpCode op = GET_OPCODE(i);
   int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), c = getarg(i, POS_C, SIZE_C);
-  uint64_t rc = GETARG_k(i) ? 0 : VBIT(c);
+  uint64_t rc = GETARG_k(i) || c >= VSLOTS ? 0 : VBIT(c);  /* (C may be no register) */
   switch (op) {
     case OP_CALL: case OP_TAILCALL: return b ? VSPAN(a, b) : VFROM(a);
     case OP_RETURN: return b ? VSPAN(a, b - 1) : VFROM(a);

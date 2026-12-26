@@ -85,7 +85,7 @@ static const TValue *vmethodof (VC *V, const Table *mt, const TString *key, uint
   int d;
   for (d = 0; d < 2 && o == NULL && mt != NULL; d++) {
     o = nodeof(mt, G(V->R->L)->tmname[TM_INDEX], &n[d]);
-    if (o == NULL || !ttistable(o) || hvalue(o) == NULL) return NULL;
+    if (o == NULL || !ttistable(o) || gcvalue(o) == NULL) return NULL;
     mt = hvalue(o)->metatable; o = nodeof(hvalue(o), key, &n[2]);
   }
   if (d < 2) n[1] = 0;
@@ -245,6 +245,14 @@ int vtop (VC *V, int to) {
   return 1;
 }
 
+/* 'n' values from slot 'to' on are open, in a frame from 'off' on.  (The sets of a
+   frame's slots have 64 bits) */
+static int vopened (VC *V, int off, int to, int n) {
+  if (to + n - off > 63 && !luaJ_mutated("t2.val.openmax")) return fail(V->R, "v:frames");
+  V->st.open = (VR)(to + n);
+  return vtop(V, to + n);
+}
+
 /* the extra argument 'n' of an inlined function */
 static VR vextra (VC *V, lua_Integer n) {
   const VFrame *F = VF;
@@ -301,8 +309,7 @@ int vvarargs (VC *V, Instruction i) {
   if (F->va == 0) return fail(V->R, "v:vararg");
   if (n < 0) {
     n = F->va - 1 - F->sc->p->numparams;
-    if (!vtop(V, to + n)) return 0;
-    V->st.open = (VR)(to + n);
+    if (!vopened(V, F->off, to, n)) return 0;
   }
   for (k = 0; k < n; k++) V->st.s[to + k] = vextra(V, k + 1);
   return V->R->why == NULL;
@@ -432,7 +439,7 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail, int alt) {
   for (k = 0; (tail || N->cm) && k < b - 1; k++) args[k] = RDW(a + !N->cm + k);
   if (tail) off = F->off - F->va;  /* in the place of this function */
   if (isvararg(cl->p)) va = 1 + (b - 1 > n ? b - 1 : n);
-  if (va > 62) return fail(R, "v:callee");  /* (see 'vsnap') */
+  if (va > 62) return fail(R, "v:callee");  /* (see 'vopened') */
   vfroom(V);
   if (R->why || !vframe(V, cl, off + va)) return 0;
   N->va = va; N->self = own;
@@ -659,8 +666,8 @@ int vreturn (VC *V, int pc) {
   V->st.open = 0;
   if (F->pcall == 1 && want > 0) { V->st.s[to++] = vkbool(V, 1); want--; }
   if (want < 0) {
-    want = n; V->st.open = (VR)(to + n);
-    if (!vtop(V, to + n)) return 0;
+    want = n;
+    if (!vopened(V, V->fr[F->parent].off, to, n)) return 0;
   }
   if (VISCMP(GET_OPCODE(V->fr[F->parent].code[F->callpc]))) {
     VR r = n > 0 ? RDO(GETARG_A(i)) : vkbool(V, 0);
