@@ -33,12 +33,12 @@
    registers it needs, and has no value of that path in a register */
 #if defined(JIT_T2_I7)
 #define T2_MOVED(r)  \
-	{ lua_Integer m_; __asm__ ("movq %1, %0" : "=rm"(m_) : "r"(r)); r = m_; }
+	{ __typeof__(r) m_; __asm__ ("movq %1, %0" : "=rm"(m_) : "r"(r)); r = m_; }
 #else
 #define T2_MOVED(r)
 #endif
 #define T_COLDREGS()  \
-	{ __asm__ volatile ("" : : : "memory"); T2_MOVED(gi1) T2_MOVED(gi2) }
+	{ __asm__ volatile ("" : : : "memory"); T2_MOVED(gi1) T2_MOVED(gi2) T2_MOVED(base) }
 
 #include "ljit_s_table.c"
 #include "ljit_s_load.c"
@@ -1261,20 +1261,23 @@ JIT_STENCIL(nm##_5_##t) {  \
   const Table *h = PH(t);  \
   const T *key = (const T *)k;  \
   TValue *r = JIT_vRA;  \
-  int left = 16;  /* (they may lead in a circle) */  \
+  const TValue *v;  \
   CK  \
-  for (;;) {  \
-    const TValue *v = FIND(h, key);  \
-    if (v != NULL && !isempty(v)) {  \
-      r->value_ = v->value_; settt_(r, rawtt(v)); JIT_NEXT();  \
-    }  \
-    if (h->metatable == NULL ||  \
-        (v = t_hgetstr(h->metatable, G(L)->tmname[TM_INDEX])) == NULL || isempty(v)) {  \
-      setnilvalue(r); JIT_NEXT();  \
-    }  \
-    T2_X0IF(!ttistable(v) || --left == 0, "t2.val.getfmt")  \
-    h = hvalue(v);  \
+  v = FIND(h, key);  \
+  if (jit_unlikely(v == NULL || isempty(v))) {  \
+    const Table *h1 = h;  \
+    int left = 16;  /* (they may lead in a circle) */  \
+    do {  \
+      if (h1->metatable == NULL ||  \
+          (v = t_hgetstr(h1->metatable, G(L)->tmname[TM_INDEX])) == NULL || isempty(v)) {  \
+        setnilvalue(r); JIT_NEXT();  \
+      }  \
+      T2_X0IF(!ttistable(v) || --left == 0, "t2.val.getfmt")  \
+      h1 = hvalue(v);  \
+      v = FIND(h1, key);  \
+    } while (v == NULL || isempty(v));  \
   }  \
+  r->value_ = v->value_; settt_(r, rawtt(v)); JIT_NEXT();  \
 }
 /* the value that 'h' has for an object that is no string, or NULL */
 static inline __attribute__((always_inline))
@@ -1299,9 +1302,8 @@ TValue *t_hgetgco (const Table *h, const GCObject *key) {
 JIT_STENCIL(nm##_5_##t) {  \
   Table *h = PH(t);  \
   GCObject *key = (GCObject *)(uintptr_t)I(5);  \
-  const TValue *r = JIT_vRA;  \
   int done;  \
-  if (jit_likely((NOBARRIER(h, r) || JIT_MUTATED("t2.val.setvblack")) &&  \
+  if (jit_likely((NOBARRIER(h, JIT_vRA) || JIT_MUTATED("t2.val.setvblack")) &&  \
                  (!(h->flags & WATCHED) || JIT_MUTATED("t2.val.setvwatch")) &&  \
                  key->tt != LUA_VLNGSTR)) {  \
     TValue *v = FIND;  \
@@ -1309,10 +1311,12 @@ JIT_STENCIL(nm##_5_##t) {  \
                       h->metatable->flags & (1u << TM_NEWINDEX) ||  \
                       JIT_MUTATED("t2.val.setvnew"))) {  \
       if (isempty(v) && !JIT_MUTATED("t2.val.setvflags")) invalidateTMcache(h);  \
-      v->value_ = r->value_; settt_(v, rawtt(r)); JIT_NEXT();  \
+      v->value_ = JIT_vRA->value_; settt_(v, rawtt(JIT_vRA)); JIT_NEXT();  \
     }  \
   }  \
-  T2_KEEP(done = luaJ_setkey(L, h, key, r))  \
+  { Table *volatile h1 = h; GCObject *volatile key1 = key;  /* (h, key: any register) */  \
+    T_COLDREGS();  \
+    T2_KEEP(done = luaJ_setkey(L, h1, key1, JIT_vRA)) }  \
   if (done) JIT_NEXT();  \
   JIT_GOTO(X1); }
 #define VSETV(t)  \
@@ -1322,24 +1326,25 @@ JIT_STENCIL(nm##_5_##t) {  \
 #define VSET(nm,x,t)  \
 JIT_STENCIL(vset_##nm##_##t) {  \
   Table *h = PH(t);  \
-  const TValue *r = JIT_vRA;  \
   lua_Integer k = l_castU2S(l_castS2U(x) + (lua_Unsigned)(lua_Integer)JIT_S32(SC));  \
   lua_Unsigned u = l_castS2U(k) - 1u;  \
   int done;  \
-  if (jit_likely(NOBARRIER(h, r) || JIT_MUTATED("t2.val.setblack"))) {  \
+  if (jit_likely(NOBARRIER(h, JIT_vRA) || JIT_MUTATED("t2.val.setblack"))) {  \
     if (jit_likely(u < h->asize)) {  \
       if (!tagisempty(*getArrTag(h, u)) || JIT_MUTATED("t2.val.setnew")) {  \
-        *getArrVal(h, u) = r->value_; *getArrTag(h, u) = rawtt(r); JIT_NEXT();  \
+        *getArrVal(h, u) = JIT_vRA->value_; *getArrTag(h, u) = rawtt(JIT_vRA); JIT_NEXT();  \
       }  \
     }  \
     else {  \
       TValue *v = t_hgetint(h, k);  \
       if (v != NULL && !isempty(v)) {  \
-        v->value_ = r->value_; settt_(v, rawtt(r)); JIT_NEXT();  \
+        v->value_ = JIT_vRA->value_; settt_(v, rawtt(JIT_vRA)); JIT_NEXT();  \
       }  \
     }  \
   }  \
-  T2_KEEP(done = luaJ_setitem(L, h, k, r))  \
+  { Table *volatile h1 = h; volatile lua_Integer k1 = k;  /* (as in VSETV_) */  \
+    T_COLDREGS();  \
+    T2_KEEP(done = luaJ_setitem(L, h1, k1, JIT_vRA)) }  \
   if (done) JIT_NEXT();  \
   JIT_GOTO(X1); }
 /* the array in register t; the place there of the tag of item n (KI), and of its value
