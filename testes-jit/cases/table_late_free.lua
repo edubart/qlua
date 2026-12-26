@@ -1,5 +1,5 @@
 -- the names of fields that a function's tables get later are kept as long as
--- the function, not longer ('latekey')
+-- the function, not longer ('morekeys')
 local function count ()
   collectgarbage(); collectgarbage()
   local n = 0
