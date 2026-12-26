@@ -1,5 +1,5 @@
 -- A method that no class has, where the classes form a circle: an error as in
--- the interpreter, and no endless loop in 'tm_SELF'.
+-- the interpreter, and no endless loop.
 local A, D = {}, {}
 A.__index = A; D.__index = D
 function A.get(o) return o.x end

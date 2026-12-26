@@ -1,4 +1,4 @@
--- tier 2: tables that do not leave a region are not created (ljit_r_virt.h):
+-- tier 2: tables that do not leave a region are not created (ljit_v_obj.c):
 -- where they must be made after all, all names of one are the same table, what
 -- the debug library sees, and what is not known of their fields (points t2.virt.*)
 local C = {k = 5} C.__index = C

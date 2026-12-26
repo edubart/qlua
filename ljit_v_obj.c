@@ -262,7 +262,7 @@ int vobevent (VC *V, VR r, TMS e) {
   if (m == 0) return 0;
   if ((mt = (const Table *)V->ex[m]) == NULL) return -1;
   if (nodeof(mt, G(V->R->L)->tmname[e], &nc) != NULL) return 1;
-  vhasnt(V, m, e);
+  vhasnt(V, m, e, 0);
   return 0;
 }
 
@@ -331,7 +331,7 @@ static VR vobget (VC *V, VR r, const TString *key, lua_Integer i) {
     if (VI(v)->ty != TY_NIL) return 0;
   }
   if ((j = vobevent(V, r, TM_INDEX)) == 0) return vkbits(V, TY_NIL, 0);
-  return j > 0 && key != NULL ? vinheritm(V, m, key) : 0;
+  return j > 0 && key != NULL ? vinheritm(V, m, key, 0) : 0;
 }
 
 /* has object 'r' no items, and no room for them?  ('#' of a table with room for items
@@ -550,9 +550,10 @@ void vobopen (VC *V, int l, VHeld *h, unsigned char *w) {
 
 /* The end of a turn: what was an object at the start of the loop must be one with
    the same keys, that nobody else has, and its fields become those of the next
-   turn.  -1: a slot had something else, try with the first turn apart ('first');
-   or 'V->bad' has to be a table before the loop */
-int vobclose (VC *V, VLoop *L, int first) {
+   turn.  -1: a slot had something else, try with the first turn apart; or 'V->bad'
+   has to be a table before the loop */
+int vobclose (VC *V, VLoop *L) {
+  VSeen *seen = &V->fr[L->f].seen[L->head - V->fr[L->f].sc->h];
   struct { int s; VR h, v; } q[VNAMES];
   VHeld held;
   VState then;
@@ -569,7 +570,7 @@ int vobclose (VC *V, VLoop *L, int first) {
     if (h == VDEAD) continue;
     if (!VISOBJ(h)) {
       if (!VISOBJ(v)) { then.s[q[i].s] = v; continue; }
-      if (first) return -1;
+      if (seen->peel == PEEL_NONE) { seen->peel = PEEL_NOW; return -1; }
       vreal(V, v);
       goto again;
     }
@@ -612,7 +613,7 @@ static void vsnapob (VC *V, VState *q, VR r, unsigned char *done) {
   done[VI(r)->k] = 1;
   o = OB(r);
   for (j = 0; j < o->n; j++) vsnapob(V, q, q->s[o->name[j]], done);
-  if (V->nse >= VMAXSE - 2 * VMAXKEYS - 2) { V->R->why = "v:exits"; return; }
+  if (V->nse >= VMAXSE - 2 * VMAXKEYS - 2) { vfull(V, "v:exits"); return; }
   V->se[V->nse].s = VS_OBJ; V->se[V->nse++].v = r;
   for (j = 0; j < o->n; j++)
     if (q->s[o->name[j]] != 0) {

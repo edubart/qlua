@@ -1,6 +1,6 @@
 -- an object whose class is set before its fields, by a 'setmetatable' without
 -- a result: its methods are inlined and it needs no table ('latekey' in
--- ljit_r_virt.h)
+-- ljit_v_obj.c)
 -- decide: compiled 1, rejected 0;
 local P = {}; P.__index = P
 function P.new (x, y)

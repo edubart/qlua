@@ -57,7 +57,7 @@ void vgoto (VC *V, int pc, int cold) {
     V->dead = dead;  /* (the caller may go on with another way) */
     return;
   }
-  if (V->npend >= VMAXPEND) { V->R->why = "v:ways"; return; }
+  if (V->npend >= VMAXPEND) { vfull(V, "v:ways"); return; }
   vheld(V, &V->st, pc, &h);
   for (s = V->nl ? 0 : V->nn; s < V->nn; s = VNEXT(s)) {  /* values of loops that it leaves */
     VR r = V->st.s[s];
@@ -129,7 +129,7 @@ int vera (VC *V, int b, int pc, int call, uint64_t set) {
   unsigned char on[VFLD];
   int s;
   VR mk;
-  if (b == 0 || V->ne >= VMAXER - 1) return fail(V->R, "v:eras");
+  if (b == 0 || V->ne >= VMAXER - 1) return vfull(V, "v:eras");
   E = &V->er[++V->ne];
   E->up = q->era; E->from = (VR)V->n; E->call = call; E->depth = VF->depth;
   vlive(V, pc, on);
@@ -208,7 +208,7 @@ int vt1 (VC *V, int pc) {
   if (VF->pcall && !luaJ_mutated("t2.val.pcallt1")) return fail(R, "v:pcall");  /* (it may
                                                     raise an error; nothing else does) */
   if (op == OP_TFORPREP && pc + 2 + GETARG_Bx(i) > V->fr[0].sc->e)
-    return fail(R, "v:loops");  /* (a 'break' of it ends the region) */
+    return vfull(V, "v:loops");  /* (a 'break' of it ends the region) */
   kind = op == OP_CALL ? vdirect(V, pc, &q) : 0;
   if (kind == 2) V->st.s[VF->off + GETARG_A(i)] = VDEAD;  /* (it stores the function) */
   vputs(V, &V->st, pc, 1);
@@ -424,7 +424,7 @@ static int vcompare (VC *V, int pc) {
   }
   else if (VI(x)->ty == TY_STR && VI(y)->ty == TY_STR) {
     if (x == y && eq) { x = y = vkbool(V, 1); }
-    else if (!eq || !vshort(V, x) || !vshort(V, y)) {
+    else if (!eq || !(vshort(V, x) || vshort(V, y))) {  /* (a long one is no short one) */
       int le = (op == OP_LE);  /* x <= y: not y < x */
       x = eq ? PURE(VO_LIB, TY_BOOL, x, y, VL_EQ) :
           WORLD(VO_LIB, TY_BOOL, le ? y : x, le ? x : y, VL_LESS);  /* (the locale) */
@@ -456,7 +456,6 @@ static int vcompare (VC *V, int pc) {
     }
     if (fn == 0 || R->why) {  /* (tables of several classes) */
       R->why = NULL;
-      V->floor = 0;
       x = WORLD(VO_LIB, TY_INT, x, y, VL_TABEQ);
       if (!luaJ_mutated("t2.val.tabeq")) PURE(VO_IS, TY_INT, x, vkint(V, 2), 1);
       return vtest(V, pc, x, vkint(V, 1), VC_EQ);
@@ -552,9 +551,8 @@ static int vlower (VC *V, int pc) {
       vsetfield(V, RD(a), tsvalue(&k[b]), vrkc(V, i)); return R->why == NULL;
     case OP_VARARG: return vvarargs(V, i);
     case OP_GETVARG:
-      t = RD(c);
-      if (VF->va == 0 || !ISK(t) || VI(t)->ty != TY_INT) return fail(R, "v:vararg");
-      r = vextra(V, KINT(t)); break;
+      if ((r = vgetextra(V, RD(c), 'n')) == 0) return fail(R, "v:vararg");
+      break;
     case OP_SELF:
       t = RD(b); VDECIDED(t);
       r = vmethod(V, t, tsvalue(&k[c]));
@@ -662,7 +660,8 @@ static int vinstr (VC *V, int pc, int *isnew) {
   OpCode op = GET_OPCODE(i);
   int p, a = GETARG_A(i);
   VR t;
-  if (h && !*isnew && GET_OPCODE(F->code[h]) != OP_FORLOOP && F->seen[pc - H].peel != 1) {
+  if (h && !*isnew && GET_OPCODE(F->code[h]) != OP_FORLOOP &&
+      F->seen[pc - H].peel != PEEL_NOW) {
     int b = V->st.block;
     if ((V->bl[b].snap || b == 0) && (V->nb > 1 || pc != H || V->f > 0)) {
       if ((V->st.block = (VR)newblock(V, b)) == 0) return -1;  /* (what is put before
@@ -671,7 +670,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
     }
     if (!vopen(V, pc, -1, 0)) return -1;
   }
-  *isnew = V->refused = V->floor = 0;
+  *isnew = V->refused = 0;
   /* (for when it is refused later) */
   vremember(V, &V->lp[V->f == 0 ? 0 : VMAXLOOP + F->depth]);
   if (op != OP_JMP) vsnapnow(V);  /* (early: before there are values between instructions) */
@@ -703,7 +702,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
       int to = pc + 1 + GETARG_sJ(i);
       if (to <= pc && F->sc->lend[to - H] != pc) to = F->sc->lend[to - H];
       if (to > pc) { vgoto(V, to, 0); V->dead = 1; return pc + 1; }
-      pc = vback(V, to, pc);
+      pc = vback(V, pc, to, pc, -1, 0);
       *isnew = (pc == to);
       return pc;
     }
@@ -713,10 +712,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
       if (!vcompare(V, pc)) goto refuse;
       return V->f == p ? pc + 1 : 0;
     case OP_FORPREP:
-      if (!vforprep(V, pc)) {
-        V->refused = R->why && (!strcmp(R->why, "v:for") || !strcmp(R->why, "v:step"));
-        return -1;
-      }
+      if (!vforprep(V, pc)) goto refuse;
       if (V->dead) return pc + 1;
       *isnew = 1;
       return vopen(V, pc + 1, a, 0) ? pc + 1 : -1;
@@ -732,7 +728,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
           vtruth(V, c = RD(a + 3)) != 0) { R->why = "v:iterator"; goto refuse; }
       ra[3] = RD(a + 2); ra[2] = c;
       pc += 1 + GETARG_Bx(i);
-      F->seen[pc + 2 - GETARG_Bx(F->code[pc + 1]) - H].peel = 3;
+      F->seen[pc + 2 - GETARG_Bx(F->code[pc + 1]) - H].peel = PEEL_CALL;
       return pc;
     }
     case OP_TFORLOOP: {  /* (only ways where there is a value come here) */
@@ -740,7 +736,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
       if (visnil(V, RD(a + 3))) { R->why = "v:iterator"; goto refuse; }
      turn:
       head = pc + 1 - GETARG_Bx(i);
-      pc = vback(V, head, pc);
+      pc = vback(V, pc, head, pc, -1, 0);
       *isnew = (pc == head);
       return pc;
     }
@@ -751,7 +747,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
         const VSeen *seen = &F->seen[pc + 2 - GETARG_Bx(F->code[pc + 1]) - H];
         if (visnext(V, RD(a), NULL)) p = vnextturn(V, pc, a, 0);
         else if (seen->each) p = vlistturn(V, pc, a, 0);
-        else if (!V->lp[V->cur].run && seen->peel != 1)
+        else if (!V->lp[V->cur].run && seen->peel != PEEL_NOW)
           { R->why = "v:iterator"; goto refuse; }  /* (another one before) */
         else p = vturn(V, pc);
       }
@@ -779,6 +775,10 @@ static int vinstr (VC *V, int pc, int *isnew) {
       vcut(V, 0); R->why = NULL;
       return vlast(V, pc) ? pc + 1 : -1;
     case OP_MMBIN: case OP_MMBINI: case OP_MMBINK: case OP_EXTRAARG: return pc + 1;
+    case OP_VARARG:
+      if ((t = vselect(V, pc)) == 0) goto lower;
+      V->st.s[F->off + a - 2] = t;
+      return pc + 2;  /* (the call is done, too) */
     case OP_UNM:
       t = RD(GETARG_B(i));
       if (VI(t)->ty == TY_TAB || VISOBJ(t))
@@ -863,10 +863,10 @@ int vbuild (VC *V) {
       Instruction i = F->code[pc];
       OpCode op = GET_OPCODE(i);
       if (op == OP_FORLOOP || op == OP_TFORLOOP)
-        F->seen[pc + 1 - GETARG_Bx(i) - F->sc->h].peel = 0;
+        F->seen[pc + 1 - GETARG_Bx(i) - F->sc->h].peel = PEEL_NONE;
       else if (op == OP_JMP && GETARG_sJ(i) < 0 &&
                F->sc->lend[pc + 1 + GETARG_sJ(i) - F->sc->h] == pc)
-        F->seen[pc + 1 + GETARG_sJ(i) - F->sc->h].peel = 0;
+        F->seen[pc + 1 + GETARG_sJ(i) - F->sc->h].peel = PEEL_NONE;
       pc++;
       continue;
     }
@@ -874,8 +874,10 @@ int vbuild (VC *V) {
     if (F->way && !F->way[pc]) { vnoway(V); pc++; continue; }  /* (more than that) */
     s = vinstr(V, pc, &isnew);
     if (V->redo) {
-      s = vagain(V); isnew = 1; f = V->f;
-      if (s < 0 && f > 0) { pc = VF->callpc; f = VF->parent; V->refused = 1; }
+      vnoalt(V, V->pc, V->lp[V->redo].f);
+      R->why = NULL;
+      s = vreopen(V, V->redo); isnew = 1; f = V->f;
+      if (s < 0 && (V->refused = f > 0)) { pc = VF->callpc; f = VF->parent; }
     }
     if (s < 0 || R->why) { V->f = f; s = vrefused(V, pc, &isnew); }
     if ((pc = s) < 0) return 0;

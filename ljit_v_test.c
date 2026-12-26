@@ -297,15 +297,14 @@ static Ref *forceable (TR *R, Item *t, int *st) {
   const JitStencil *s;
   Ref *r, *res = NULL;
   int k;
-  if (t->st == JIT_ST_t2_jmp || t->st == JIT_ST_tm_SELF) return NULL;  /* (SELF:
-                               its exit reads what it has set before it fails) */
+  if (t->st == JIT_ST_t2_jmp) return NULL;
   if (t->st == JIT_ST_t2_pollj) t++;  /* (its exit is that jump) */
   s = luaJ_stencil(t->st);
   for (k = 0; k < s->nrel; k++) {
     int h = jit_strel(s)[k].id;
     const Exit *x;
     if (jit_strel(s)[k].target != JIT_T_HOLE || (r = holeref(t, h)) == NULL ||
-        r->kind != K_EXIT || t->st == JIT_ST_tr_notnil) continue;
+        r->kind != K_EXIT) continue;
     x = &R->exits[r->v];
     if (x->kind == EX_INTERP) { if (!res) { res = r; *st = JIT_ST_tr_hook; } }
     else if ((h == JIT_HOLE_X0 || h == JIT_HOLE_X1) &&
@@ -373,7 +372,7 @@ int force (TR *R) {
 #if defined(VDUMP)
 void vdump (VC *V) {
   static const char *const N[] = {
-#define OP(name,what,uses)	#name,
+#define OP(name,...)	#name,
 #include "ljit_v_ops.h"
 #undef OP
   };

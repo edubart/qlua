@@ -1,5 +1,5 @@
--- A table made in each turn that a variable takes into the next one ('newhome',
--- 'tohome' in ljit_r_virt.h): it is not created while the loop runs.  With
+-- A table made in each turn that a variable takes into the next one: it
+-- is not created while the loop runs (ljit_v_obj.c).  With
 -- others that have it too, fields that change places, types that change, and
 -- loops that are left at any place.
 -- (Mutation point t2.home.used)

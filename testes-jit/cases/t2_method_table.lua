@@ -1,5 +1,4 @@
--- Methods of objects of several classes: regions keep what each metatable leads
--- to in a table of the state ('JitMethod', ljit_emit.h; 'tm_SELF', ljit_s_tm.c).
+-- Methods of objects of several classes, in functions too large to be inlined.
 local function call (t, n, ...)            -- (each call sees all of 't' in turn)
   local s = {}
   for i = 1, n do s[#s + 1] = tostring(t[i % #t + 1]:get(...)) end
@@ -99,8 +98,7 @@ getmetatable("").__index = A                       -- another table for strings
 print(call({"s", "t"}, 2))
 getmetatable("").__index = string
 
--- names and metatables whose places in that table are the same: many of both
--- (points t2.method.mt and t2.method.key)
+-- many names and metatables
 do
   local NAMES, CLASSES = 240, 120
   local names, t, f = {}, {}, {}

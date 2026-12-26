@@ -100,7 +100,7 @@ local function long (w, k) local s = 0 for _ = 1, 9 do s = s + w[k] end return s
 local text = ("x"):rep(60)
 hot("long", long, {{ab = 1}, "ab"}, {[text .. "y"] = 7}, text .. "y")
 local function none (w, k) local n = 0 for _ = 1, 9 do if w[k] == nil then n = n + 1 end end return n end
-hot("t2.val.short", none, {{ab = 1}, "no"}, {[text .. "y"] = 7}, text .. "y")
+hot("long, not there", none, {{ab = 1}, "no"}, {[text .. "y"] = 7}, text .. "y")
 
 -- floats as keys
 local function half (t, a, b) local s = 0 for i = a, b, 2 do s = s + t[i / 2] end return s end

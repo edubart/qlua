@@ -315,41 +315,14 @@ int luaJ_givelid (lua_State *L, Table *t) {
   return cast_int(id);
 }
 
-/* does layout 'id' have the string 'key' where the inline cache 'nc' says? */
-int luaJ_lidhas (lua_State *L, int id, uint32_t off, unsigned lsize, const void *key) {
-  const JitLid *y = &((JitHint *)(void *)G(L)->jit)->lids[id];
-  return y->lsize == lsize && y->key[off / sizeof(Node)] == key;
-}
-
 /* the number of the layout of 't' if the string 'key' is not in it; or MAXLIDS,
-   which no table has.  (One without a number gets none: that would change what
-   'luaJ_lidof' answers.) */
+   which no table has.  (One without a number gets none) */
 int luaJ_lidlacks (lua_State *L, const Table *t, const void *key) {
   int k, id = gnode(t, 0)->u.lid;
   for (k = 0; id > 0 && k < 1 << LIDBITS; k++)
     if (((JitHint *)(void *)G(L)->jit)->lids[id].key[k] == key &&
         !luaJ_mutated("t2.class.lidkey")) return MAXLIDS;
   return id > 0 ? id : MAXLIDS;
-}
-
-/* the layout with the string 'key' where the inline cache ('off', 'lsize') says, if
-   all others with it there only lack keys of that one (tables that still grow
-   into it); or 0 */
-int luaJ_lidof (lua_State *L, uint32_t off, unsigned lsize, const void *key) {
-  const JitHint *h = (JitHint *)(void *)G(L)->jit;
-  int id, k, best = 0;
-  for (id = cast_int(h->nlids); id > 0; id--) {
-    int more = 0, less = 0;
-    if (!luaJ_lidhas(L, id, off, lsize, key)) continue;
-    for (k = 0; best > 0 && k < 1 << LIDBITS; k++) {
-      const void *x = h->lids[id].key[k], *y = h->lids[best].key[k];
-      more |= x != y && x != NULL;
-      less |= x != y && y != NULL;
-    }
-    if (more && less) return 0;
-    if (more || best == 0) best = id;
-  }
-  return h->lids != NULL && h->lids[best].misses < MAXMISSES ? best : 0;
 }
 
 
@@ -576,14 +549,10 @@ static int newitem (lua_State *L, Table *t, const TValue *key, const TValue *v,
   return 1;
 }
 
-int luaJ_newitem (lua_State *L, Table *t, const TValue *key, const TValue *v) {
-  return newitem(L, t, key, v, HOK);
-}
-
 
 /*
 ** t[key] = v for a region that goes on after it; or 0, with nothing done: tier 1
-** does it.  As 'luaJ_newitem', but the key may have a value
+** does it.  As 'newitem', but the key may have a value
 */
 int luaJ_setitem (lua_State *L, Table *t, lua_Integer key, const TValue *v) {
   TValue o;
