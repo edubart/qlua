@@ -147,16 +147,8 @@ VR voptof (VC *V, VR r, int ty, VR *is) {
   return VI(r)->ty == TY_NIL ? vkbits(V, ty, 0) : r;
 }
 
-/* the type that both 'u' and 'v' have where they are not nil, or 0 */
-int vcanopt (const VC *V, VR u, VR v) {
-  int ty = voptty(V, VI(u)->ty == TY_NIL ? v : u);
-  return (VI(u)->ty == TY_NIL || voptty(V, u) == ty) &&
-         (VI(v)->ty == TY_NIL || voptty(V, v) == ty) ? ty : 0;
-}
-
-/* 'u' and 'v' of 'vcanopt' meet at the start of block 'blk' */
-VR vphiopt (VC *V, VR u, VR v, int blk) {
-  int ty = vcanopt(V, u, v);
+/* 'u' and 'v', each of type 'ty' or nil, meet at the start of block 'blk' */
+VR vphiopt (VC *V, VR u, VR v, int ty, int blk) {
   VR x, a, b;
   x = VI(u)->ty == TY_NIL ? v : u;
   x = VI(x)->ty == TY_OPT ? VI(x)->a : x;
