@@ -864,6 +864,8 @@ V_FUNC int vregs (VC *V);
 V_FUNC int vget (VC *V, VR v, int d);
 V_FUNC int vireg (VC *V, VR v, int scr);
 V_FUNC int vfreg (VC *V, VR v, int scr);
+V_FUNC int vinreg (VC *V, VR v, int d);
+V_FUNC Item *vtemplate (VC *V, const VIns *i, int d, const char *name, int holes);
 V_FUNC Ref vexitref (VC *V, int sn, int kind);
 V_FUNC Ref vfailref (VC *V, int sn, TRCheck c);
 V_FUNC int vtoslot (VC *V, VR v, int slot);

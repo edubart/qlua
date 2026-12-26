@@ -390,7 +390,7 @@ static int vfltop (VC *V, const VIns *i, int d) {
 }
 
 /* the integer or pointer 'v' in register 'd' */
-static int vinreg (VC *V, VR v, int d) {
+int vinreg (VC *V, VR v, int d) {
   int s = vireg(V, v, d);
   return s >= 0 && movereg(V->R, TY_INT, d, s);
 }
@@ -404,7 +404,7 @@ static int vslotin (VC *V, const VIns *i) {
 
 /* an item for 'i', with its result in register 'd': 'name' and 'holes' are those of a row
    of 'ljit_v_ops.h', which says what they mean.  NULL: failed */
-static Item *vtemplate (VC *V, const VIns *i, int d, const char *name, int holes) {
+Item *vtemplate (VC *V, const VIns *i, int d, const char *name, int holes) {
   TR *R = V->R;
   char buf[48], *s = buf;
   uint32_t h = 0;  /* of the name, as in 'stidx' */
