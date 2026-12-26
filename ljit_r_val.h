@@ -1620,6 +1620,17 @@ static VR vnumber (VC *V, VR a, VR b, int k, int kt, int mem) {
   return PURE(VO_NUM, TY_MIX, r, tag, 0);
 }
 
+/* 't' has an item 0, and 'b', which counts no loop, may reach it.  (Each read of such a
+   table would learn that by itself) */
+static int vzeroth (VC *V, VR t, VR b) {
+  Table *h = (Table *)V->ex[t];
+  TValue o;
+  VR inv;
+  int sub;
+  return b != 0 && h != NULL && !tagisempty(luaH_getint(h, 0, &o)) &&
+         !vinduct(V, b, &inv, &sub);
+}
+
 static VR vitem (VC *V, VR t, VR i, VR v) {
   const TRFb *f = vfact(V, VF->code + V->pc);
   TValue o;
@@ -1643,7 +1654,8 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
     vputitem(V, t, b, k, v, ty);
     return 0;
   }
-  if (f && (f->here & (9 | OWN_SET)) == 1 && ISNUMTY(ty)) {
+  if (ISNUMTY(ty) && (f && f->here & (9 | OWN_SET) ? (f->here & (9 | OWN_SET)) == 1 :
+                      vzeroth(V, t, b))) {
     VR sn = vsnapnow(V);
     r = append(V, VO_GETA, ty, t, b, 0, (int)k, V->st.block);
     VI(r)->d = sn;
