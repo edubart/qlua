@@ -705,6 +705,17 @@ static int vtypeof (const TValue *o) {
   return 0;
 }
 
+/* a field that is read had a value with this tag: a type that was not seen there? */
+static int vnewtype (TRFb *f, int tag) {
+  TValue u;
+  int is;
+  settt_(&u, cast_byte(tag));
+  is = 1 << (isabstkey(&u) ? TY_POS : vtypeof(&u));  /* (nil, but inherited) */
+  if (f->slot & is) return 0;
+  f->slot |= (short)is;
+  return 1;
+}
+
 /* a constant; an object must not die before the region */
 static VR vkval (VC *V, const TValue *o) {
   int ty = vtypeof(o);
@@ -2098,10 +2109,11 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
   else if (ty == TY_NIL || (some != seen && ty > TY_TAB)) ty = TY_WAYS;
   else if (some != seen) ty += TY_OPT;
   if (f) f->slot = (short)seen;
-  if (known && ISK(key) && ttisshrstring(&k) && !(seen >> TY_POS & 1) && ty != TY_NIL &&
-      ty != TY_MIX && ty != TY_BOOL && ty != TY_WAYS &&
-      (ttisnil(o) ||  /* (it does not inherit it) */
-       !isempty(luaH_Hgetshortstr((Table *)(uintptr_t)h, tsvalue(&k)))) &&
+  if (ISK(key) && strisshr((const TString *)V->ex[key]) && !(seen >> TY_POS & 1) &&
+      ty != TY_NIL && ty != TY_MIX && ty != TY_BOOL && ty != TY_WAYS &&
+      (h == NULL ? ty != TY_FN && ty != TY_CFN :  /* (methods are inherited, most often) */
+       known && (ttisnil(o) ||  /* (it does not inherit it) */
+                 !isempty(luaH_Hgetshortstr((Table *)(uintptr_t)h, tsvalue(&k))))) &&
       !luaJ_mutated("t2.val.find"))
     r = vfound(V, t, key, ty);
   else
