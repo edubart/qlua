@@ -276,7 +276,9 @@ typedef struct VSeen {
                            its items then */
   VR world, nodes;     /* over 'next': the version of VK_KEYS at its last step, and
                           where the nodes of the table are */
-  unsigned char alt;   /* the functions that a CALL did not find so far ('vchoose') */
+#define VREAL	255
+  unsigned char alt;   /* the functions that a CALL did not find so far ('vchoose'), or
+                          VREAL: it is made */
   unsigned char run;
   unsigned char peel;  /* its first turn: 1: is being compiled, 2: was; 3: the call
                           before a generic one is */
@@ -299,6 +301,9 @@ typedef struct VFrame {
                           and arguments, as the call left them */
   const LClosure *cl;  /* one that was seen there */
   int floor;           /* the block after the choice of it among several, or 0 */
+  unsigned char *way;  /* only its ways to a return without an effect are inlined: where
+                          they go on ('vshortway'); or NULL */
+  VR *in; int nin;     /* then: the function and arguments of the call */
   struct VSeen *seen;  /* [pc - h] */
 } VFrame;
 
@@ -3807,6 +3812,7 @@ static int vsimple (Instruction i) {
    yield, and that makes such a frame CIST_FRESH.  Where to go on, or -1 */
 static int vrefused (VC *V, int pc, int *isnew) {
   int l, g, q, p = -1, a, f = V->f;
+  int real = f == 0 && VF->seen[pc - VF->sc->h].alt == VREAL;  /* (its short way is in) */
   const VLoop *L;
   if (!V->allt1 || (f == 0 && !V->refused) || (V->R->why &&
       strstr("v:blocks v:values v:exits v:eras v:ways v:dead v:loops", V->R->why))) return -1;
@@ -3817,20 +3823,20 @@ static int vrefused (VC *V, int pc, int *isnew) {
   for (; V->f > 0; pc = VF->callpc, V->f = VF->parent) {
     int ok = vsimple(VF->code[pc]);
     for (l = V->cur; l; l = V->lp[l].outer) if (V->lp[l].f > 0 && V->lp[l].f <= V->f) ok = 0;
-    for (g = V->f; g > 0; g = V->fr[g].parent) if (V->fr[g].mm) ok = 0;
+    for (g = V->f; g > 0; g = V->fr[g].parent) if (V->fr[g].mm || V->fr[g].way) ok = 0;
     if (ok) break;
   }
   if (V->f == 0 && GET_OPCODE(VF->code[pc]) >= OP_MMBIN &&
       GET_OPCODE(VF->code[pc]) <= OP_MMBINK) pc--;  /* (the operator) */
   for (g = V->f, q = pc; g > 0; g = V->fr[g].parent) q = V->fr[g].callpc;
   V->R->why = NULL; V->redo = V->refused = V->bad = 0; V->pc = pc; V->R->pc = q;
-  vsett1(V, q, V->f == 0);
+  vsett1(V, q, V->f == 0 && !real);
   for (l = V->cur; l; l = V->lp[l].outer)
     if (V->lp[l].f == 0 && !V->lp[l].mem) p = l;
   vnoalt(V, pc, p < 0 ? V->f : 0);
   if (p < 0) {
     vcut(V, V->f == 0 ? 0 : VMAXLOOP + VF->depth);
-    if (V->f == 0) return pc;
+    if (V->f == 0 && !real) return pc;
     return vt1(V, pc) ? pc + 1 : -1;
   }
   L = &V->lp[p]; a = L->a; pc = L->head;  /* loops around it: once more */
@@ -4079,6 +4085,7 @@ static int vbuild (VC *V) {
       continue;
     }
     f = V->f;
+    if (F->way && !F->way[pc]) { vnoway(V); pc++; continue; }  /* (more than that) */
     s = vinstr(V, pc, &isnew);
     if (V->redo) {
       s = vagain(V); isnew = 1; f = V->f;

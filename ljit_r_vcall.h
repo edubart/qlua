@@ -282,6 +282,40 @@ static void voneof (VC *V, VR t, VR key, const Proto *p) {
 #undef ISEX
 }
 
+/* From which instructions of 'p' does it return without an effect, whatever is not known:
+   only constants, moves, reads and comparisons, no loop?  NULL: it can't from the first one */
+static unsigned char *vshortway (VC *V, const Proto *p) {
+  unsigned char *way = (unsigned char *)tmem(V->R, (size_t)p->sizecode + 2);
+  int k;
+  if (way == NULL) return NULL;
+  for (k = p->sizecode - 1; k >= 0; k--) {
+    Instruction i = p->code[k];
+    OpCode op = GET_OPCODE(i);
+    if (op == OP_RETURN0 || op == OP_RETURN1) way[k] = 1;
+    else if (op == OP_JMP) way[k] = GETARG_sJ(i) >= 0 && way[k + 1 + GETARG_sJ(i)];
+    else if (op == OP_TEST || (op >= OP_EQ && op <= OP_GEI)) way[k] = way[k + 1] | way[k + 2];
+    else way[k] = op <= OP_GETFIELD && op != OP_LOADKX && op != OP_LFALSESKIP &&
+                  op != OP_SETUPVAL && way[k + 1];
+  }
+  return way[0] ? way : NULL;
+}
+
+/* The CALL of the function of this frame is made after all: again from there, where it
+   is refused */
+static void vnoway (VC *V) {
+  const VFrame *F = VF;
+  VFrame *P = &V->fr[F->parent];
+  VPend *p = &V->pend[V->npend];
+  int k, func = VFUNC(F);
+  if (V->npend >= VMAXPEND) { V->R->why = "v:ways"; return; }
+  V->npend++;
+  p->f = F->parent; p->pc = F->callpc; p->cold = 0; p->st = V->st;
+  for (k = func; k < V->top && !luaJ_mutated("t2.val.wayargs"); k++)
+    p->st.s[k] = k - func < F->nin ? F->in[k - func] : VDEAD;
+  P->seen[F->callpc - P->sc->h].alt = VREAL;
+  V->dead = 1;
+}
+
 /* a call by the instruction at 'pc' of the function 'fn' in register 'a', with the
    b - 1 values after it: the walk goes on in it.  'N' of 'vcall' or 'vopcall' has
    its 'mm', 'res' and 'want'.  'alt': see 'vchoose' */
@@ -296,6 +330,8 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail, int alt) {
   if (VI(fn)->ty != TY_FN || (cl = (const LClosure *)V->ex[fn]) == NULL)
     return fail(R, "v:function");
   if (b < 1 || (tail && V->f == 0)) return fail(R, "v:tail call");
+  if (F->way && !luaJ_mutated("t2.val.wayeffect")) return fail(R, "v:effect");  /* (it may not begin one) */
+  N->way = NULL;
   if ((cl->p->flag & PF_VATAB) || F->depth + !tail + (N->pcall == 1) > VMAXDEPTH ||
       (N->mm && isvararg(cl->p))) return fail(R, "v:callee");
   for (k = 1, n = cl->p->sizecode; k < V->nfr; k++) n += V->fr[k].sc->p->sizecode;
@@ -306,7 +342,13 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail, int alt) {
   for (f = V->f; f >= 0; f = V->fr[f].parent)
     self += (V->fr[f].sc->p == cl->p);
   if (self > (cl->p == R->p && R->r->fun && cl->p->sizecode <= VMAXSELF &&
-              !isvararg(cl->p) ? 2 : 0)) return fail(R, "v:recursion");
+              !isvararg(cl->p) ? 2 : 0)) {
+    if (N->want < 0 || tail || alt || N->mm || F->pcall || N->pcall || isvararg(cl->p) ||
+        (N->way = vshortway(V, cl->p)) == NULL ||
+        (N->in = (VR *)tmem(R, (size_t)b * sizeof(VR))) == NULL) return fail(R, "v:recursion");
+    N->nin = b;
+    memcpy(N->in, &V->st.s[F->off + a], (size_t)b * sizeof(VR));
+  }
   if (VI(fn)->op == VO_TMP && VI(VI(fn)->a)->op == VO_GET && VI(VI(fn)->a)->c)
     voneof(V, VI(VI(fn)->a)->a, VI(VI(fn)->a)->c, cl->p);
   N->floor = alt ? V->st.block : F->floor;
@@ -358,6 +400,7 @@ static int vchoose (VC *V, int pc, VR fn) {
   LClosure *c[MAXCALLEE], *cl = (LClosure *)V->ex[fn];
   int n = 0, k = *alt - 1, yes, no;  /* (-1: the first time, 'cl' was seen now) */
   VPend *p;
+  if (*alt == VREAL) return fail(V->R, "v:call");
   *alt = 0;
   for (; f < e && VI(fn)->op != VO_FUN; f++)
     if (f->ty == FB_CALLEE && f->key == VF->code + pc &&
