@@ -50,6 +50,19 @@ run("child of a function", hot, child, tree,
     function(ts) ts[1] = setmetatable(shape(1, nil, 1), {__index = function(_, k) return {key = #k} end}) end)
 run("child no table", hot, child, tree, function(ts) ts[2] = shape(1, "text", 2) end)
 
+-- objects of a class: what a field without a value inherits
+do
+  local Base = {} Base.__index = Base
+  local Class = setmetatable({}, Base) Class.__index = Class
+  local function node (i) return setmetatable(tree(i), Class) end
+  run("no child in a class", hot, child, node, none)
+  run("a class with a child", hot, child, node, function() Base.left = {key = 50} end)
+  Base.left = nil
+  run("another class", hot, child, node, function(ts)
+    ts[1] = setmetatable(shape(1, nil, 1), {__index = setmetatable({}, {__index = {left = {key = 9}}})}) end)
+  run("no table", hot, child, node, function(ts) ts[1] = shape(1, 5, 1) end)
+end
+
 -- stores in between: by the node that was found, by another name for the table, a new key
 local function store (body, ...)
   local f = load("local ts, n, k = ... local s = 0.0 for i = 1, n do local o, p = ts[(i - 1) % #ts + 1], ts[i % 2 + 1] " ..

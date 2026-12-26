@@ -1437,14 +1437,25 @@ JIT_STENCIL(vfindk_5_##t) {  \
     if (gnext(n) == 0) { I(5) = JIT_U64(PC1); JIT_NEXT(); }  \
   I(5) = (lua_Integer)(uintptr_t)gval(n);  \
   JIT_NEXT(); }  \
-/* I5 = 0 if the value at I5 is a nil, and the table without a metatable; 1 if its tag is  \
-   B; else it goes to slot RA (a nil: as an absent key) and X0 */  \
+/* I5 = 0 if the value at I5 is a nil, and the metatables of the table lead to none by the  \
+   key PC0; 1 if its tag is B; else it goes to slot RA (a nil: as an absent key) and X0 */  \
 JIT_STENCIL(vatis_5_##t) {  \
   const TValue *v = (const TValue *)(uintptr_t)I(5);  \
   TValue *r = JIT_vRA;  \
   if (jit_likely(JIT_EQ8(rawtt(v), B))) { I(5) = 1; JIT_NEXT(); }  \
-  if (jit_likely(ttisnil(v) && (PH(t)->metatable == NULL || JIT_MUTATED("t2.val.atmeta")))) {  \
-    I(5) = 0; JIT_NEXT();  \
+  if (jit_likely(ttisnil(v))) {  \
+    const Table *m = PH(t)->metatable;  \
+    int left = 16;  /* (they may lead in a circle) */  \
+    while (m != NULL) {  \
+      const TValue *x = t_hgetstr(m, G(L)->tmname[TM_INDEX]);  \
+      if (x == NULL || isempty(x)) { m = NULL; break; }  \
+      if (!ttistable(x) || --left == 0) break;  \
+      m = hvalue(x);  \
+      x = t_hgetstr(m, (const TString *)JIT_U64(PC0));  \
+      if (x != NULL && !isempty(x)) break;  \
+      m = m->metatable;  \
+    }  \
+    if (jit_likely(m == NULL) || JIT_MUTATED("t2.val.atmeta")) { I(5) = 0; JIT_NEXT(); }  \
   }  \
   r->value_ = v->value_; settt_(r, ttisnil(v) ? LUA_VABSTKEY : rawtt(v));  \
   T2_X0IF(1, "t2.val.atis")  \

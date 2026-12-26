@@ -43,6 +43,7 @@ for k = 1, 25 do
       "a", nil, "a", nil)
   try("call always", "{aK = 1, bK = string.match('a', x or 'b'), cK = i, dK = 3} !eK=i;",
       k, nil, nil)
+  try("C function", "{aK = 1, bK = io.type(x and io.stdout), cK = i, dK = 3} !eK=i;", k, "a", nil)
   try("table", "tab({}); !aK=1; !bK=x; !cK=i; o = {aK = 1, bK = tab(o) and x, cK = i, dK = 3} !eK=i;",
       k, nil, nil)
   try("late", "{aK = 1, bK = x, cK = i, dK = 3} !eK=i; !fK=1;", k, 1, 1, 1, 1, nil, nil)
