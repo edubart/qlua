@@ -1298,7 +1298,10 @@ JIT_STENCIL(nm##_5_##t) {  \
                  (!(h->flags & WATCHED) || JIT_MUTATED("t2.val.setvwatch")) &&  \
                  key->tt != LUA_VLNGSTR)) {  \
     TValue *v = FIND;  \
-    if (v != NULL && (!isempty(v) || JIT_MUTATED("t2.val.setvnew"))) {  \
+    if (v != NULL && (!isempty(v) || h->metatable == NULL ||  \
+                      h->metatable->flags & (1u << TM_NEWINDEX) ||  \
+                      JIT_MUTATED("t2.val.setvnew"))) {  \
+      if (isempty(v) && !JIT_MUTATED("t2.val.setvflags")) invalidateTMcache(h);  \
       v->value_ = r->value_; settt_(v, rawtt(r)); JIT_NEXT();  \
     }  \
   }  \
