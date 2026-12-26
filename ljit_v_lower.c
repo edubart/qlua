@@ -847,6 +847,24 @@ static int vmetacall (VC *V, int pc) {
   }
 }
 
+/* Is an operand of the instruction at 'pc', in an inlined function, known to be nil?  That
+   is an error or, more likely, a way that these arguments never take: the function of
+   another call.  (Without this the whole outer call would be done as in tier 1) */
+static int vnilop (VC *V, int pc) {
+  Instruction i = VF->code[pc], mm = pc < VF->scan->end ? VF->code[pc + 1] : 0;
+  OpCode op = GET_OPCODE(i), m = GET_OPCODE(mm);
+  VR x, y;
+  if (V->frame == 0) return 0;
+  if (VISMMBIN(m)) {
+    x = RDW(GETARG_A(mm)); y = m == OP_MMBIN ? RDW(GETARG_B(mm)) : x;
+  }
+  else if (op == OP_GETTABLE || op == OP_GETI || op == OP_GETFIELD || op == OP_SELF ||
+           op == OP_UNM || op == OP_LEN) x = y = RDW(GETARG_B(i));
+  else return 0;
+  return (VI(x)->ty == TY_NIL && !(VGUESSED(x) && VI(x)->guess == 0)) ||
+         (VI(y)->ty == TY_NIL && !(VGUESSED(y) && VI(y)->guess == 0));
+}
+
 /* The instruction at 'pc', where a way leads; where to go on, which is 0 in a function
    that is inlined there; or -1.  '*isnew': the loop there was opened */
 static int vinstr (VC *V, int pc, int *isnew) {
@@ -861,7 +879,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
   /* (for when it is refused later) */
   vremember(V, &V->loops[V->frame == 0 ? 0 : VMAXLOOP + F->depth]);
   if (op != OP_JMP) vsnapnow(V);  /* (early: before there are values between instructions) */
-  if ((p = viserror(V, pc)) || vneverread(V, pc)) {  /* (the second one learns) */
+  if ((p = viserror(V, pc) || vnilop(V, pc)) || vneverread(V, pc)) {  /* (the last learns) */
     vexit(V, pc, p ? EX_T1 : EX_GUARD); V->dead = 1;
     return pc + 1;
   }
