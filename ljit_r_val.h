@@ -115,6 +115,8 @@ enum { VO_NOP, VO_K, VO_OBJ, VO_SLOT,
                 string, the field c of it, or of what its metatables lead to */
   VO_SET,    /* item b + k of table a becomes slot VTMP */
   VO_TMPI,   /* the tag of what is in slot k */
+  VO_MTOF,   /* the metatable of what is in slot k, or 0 (a check, too: that it has no
+                '__metatable') */
   VO_ITEMT,  /* the tag at a + b + k, or of that field; d: the VO_ITEMN there */
   VO_LOAD,   /* of memory at a + 8 * c + k, where c is -b */
   VO_STORE,  /* c := memory at a + 8 * d + k, where d is -b */
@@ -168,7 +170,7 @@ enum { VO_NOP, VO_K, VO_OBJ, VO_SLOT,
 #define VHASVAL(op)  /* (of the checks) */  \
 	((op) == VO_LEN || (op) == VO_LIBX || (op) == VO_RUN || (op) == VO_FAST ||  \
 	 (op) == VO_NEXT || (op) == VO_NODE || (op) == VO_ITEMN || (op) == VO_TMP ||  \
-	 (op) == VO_TMPIS || \
+	 (op) == VO_TMPIS || (op) == VO_MTOF || \
 	 (op) == VO_FIND || (op) == VO_FIX || (op) == VO_GETA || (op) == VO_ATIS || \
 	 (op) == VO_SAME || (op) == VO_NEXTK)
 #define VISPUT(op)  /* (without a value) */  \
@@ -3293,6 +3295,21 @@ static int vcompare (VC *V, int pc) {
   else y = vkint(V, GETARG_sB(i));
   if (eq && VI(y)->ty == TY_OPT) { VR t = x; x = y; y = t; }
   if (eq && VI(x)->ty == TY_OPT && visnil(V, y)) return vtest(V, pc, x, y, VC_EQ);
+  if (eq && VI(x)->ty == TY_OPT && VI(y)->ty == TY_TAB) {  /* (a nil is no table) */
+    int yes, no;
+    VState st;
+    vbranch(V, VC_EQ, VI(x)->b, vkint(V, 1), &yes, &no);
+    st = V->st;
+    if (no) {
+      V->st.block = (VR)no;
+      (void)vsettle(V, x, 0);
+      if (!vtest(V, pc, vkbool(V, 0), vkbool(V, 1), VC_EQ)) return 0;
+      if (!yes) return 1;
+      V->st = st; V->dead = 0;
+    }
+    V->st.block = (VR)yes; V->st.snap = 0;
+    x = vsettle(V, x, 1);
+  }
   x = vsome(V, x); y = vsome(V, y);
   if (!eq) (void)vnumbers(V, x, y);
   VDECIDED(x); VDECIDED(y);
@@ -5179,6 +5196,10 @@ static int vinscode (VC *V, VR r) {
       break;
     case VO_SLOTI: case VO_TMPI:
       ok = slotitem(R, JIT_ST_tm_vsloti_5, i->op == VO_TMPI ? VTMPAT(V, i) : i->k) >= 0 && movereg(R, TY_INT, d, ISCR);
+      break;
+    case VO_MTOF:
+      ok = slotitem(R, JIT_ST_tm_vmtof_5, VTMPAT(V, i)) >= 0 &&
+           exititem(R, R->nitems - 1, vcheckref(V, i)) && movereg(R, TY_INT, d, ISCR);
       break;
     case VO_SLOTA:
       if ((k = slotitem(R, JIT_ST_MOVE, V->top + (int)i->d)) < 0) return 0;

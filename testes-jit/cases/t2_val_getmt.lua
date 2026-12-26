@@ -30,3 +30,29 @@ for i = 1, 300 do s = s + raw(objs[i % 2 + 1]) + (rawname(objs[1]) == nil and 1 
 objs[1].x = nil
 for i = 1, 300 do s = s + (raw(objs[i % 3 + 1]) or 7) end
 print(s, pcall(raw, 1)); print(pcall(rawget, A))
+-- of values of any type; t2.val.mtof: a '__metatable' comes and goes
+local D = {name = "d"}
+local ud = io.stdout
+local vals = {objs[1], 1, "s", objs[4], 2.5, nil, ud, true, print, setmetatable({}, D)}
+local function any (l, i) local m = getmetatable(l[i]); return m end
+local function count (l, n)
+  local a, d, none, other = 0, 0, 0, 0
+  for i = 1, n do
+    local x = l[i % 10 + 1]
+    local m = getmetatable(x)
+    if m == A then a = a + 1 elseif m ~= D then other = other + 1 else d = d + 1 end
+    if getmetatable(x) == nil then none = none + 1 end
+  end
+  return a, d, none, other
+end
+print(count(vals, 1000))
+D.__metatable = "locked"
+print(count(vals, 1000))
+D.__metatable = nil
+debug.setmetatable(1, A)
+print(count(vals, 1000))
+debug.setmetatable(1, nil)
+A.__metatable = D
+print(count(vals, 1000))
+A.__metatable = nil
+print(count(vals, 1000), any(vals, 3) == getmetatable(""), any(vals, 7) == getmetatable(ud))

@@ -56,7 +56,7 @@ static const VLib vlib[] = {
   {0, "", "s", 'i', 'u', "tm_vslen", NULL, 0},
   {0, "", "ss", 'b', 's', "tm_vstreq_5", NULL, 0},
   {0, "", "ss", 'b', 's', "tm_vstrfn_5", FN(luaJ_f_strless), 0},
-  {0, "", "ss", 'b', 's', "tm_vstrfn_5", FN(luaJ_f_tabeq), 0},
+  {0, "", "ss", 'b', 's', "tm_vstrtab_5", NULL, 0},
   {0, "", "ss", 'b', 's', "tm_vstrfn_5", FN(luaJ_f_hidden), 0},
   {0, "", "#+", 's', 'F', NULL, NULL, 0},
   {0, "", "s", 'i', 'u', "tm_vsptr", NULL, 0},
@@ -567,6 +567,13 @@ static int vlibcall (VC *V, int pc, int n) {
     vccall(V, a + 1 + n);
     return vcresult(V, i, vemit(V, VO_LOAD, TY_STR,
                     vkint(V, (lua_Integer)ADDR(&luaJ_name(R->L, 0))), y, y, 0, -1));
+  }
+  if (n == 1 && c <= 2 && ISLIB('b', "getmetatable") && VI(RDW(a + 1))->ty == TY_WAYS &&
+      vfact(V, VF->code + pc) == NULL) {  /* of a value of any type, that or nil */
+    VR m = WORLD(VO_MTOF, TY_TAB, RDW(a + 1), 0, 0);
+    vccall(V, a + 1 + n);
+    return vcresult(V, i, append(V, VO_OPT, TY_OPT, m, viarith(V, VO_SHR,
+                    viarith(V, VO_SUB, vkint(V, 0), m), vkint(V, 63)), 0, 0, V->st.block));
   }
   for (j = 0; j < n; j++) {
     arg[j] = RD(a + 1 + j); VDECIDED(arg[j]);

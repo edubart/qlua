@@ -1156,6 +1156,23 @@ JIT_STENCIL(vsame_5) {
   I(5) = same;
   JIT_NEXT();
 }
+/* I5 = the metatable of the value in slot RA, or 0; X0: it has a "__metatable" */
+JIT_STENCIL(vmtof_5) {
+  const TValue *x = JIT_vRA;
+  const Table *mt = ttistable(x) ? hvalue(x)->metatable :
+                    ttisfulluserdata(x) ? uvalue(x)->metatable : G(L)->mt[ttype(x)];
+  if (mt != NULL) {
+    const TString *k = luaJ_name(L, NM_META);
+    const Node *n = MAINPOS(mt, k->hash);
+    while (1) {
+      T2_X0IF(keyisshrstr(n) && keystrval(n) == k, "t2.val.mtof")
+      if (jit_likely(gnext(n) == 0)) break;
+      n += gnext(n);
+    }
+  }
+  I(5) = (lua_Integer)(uintptr_t)mt;
+  JIT_NEXT();
+}
 /* is the value in slot RA the string PC0 with the tag B? */
 JIT_STENCIL(vanyeq_5) {
   I(5) = JIT_EQ8(rawtt(JIT_vRA), B) && val_(JIT_vRA).gc == (GCObject *)JIT_U64(PC0);
@@ -1176,11 +1193,13 @@ JIT_STENCIL(vputb_##d) { settt_(JIT_vRA, cast_byte(LUA_VFALSE | I(d) << 4)); JIT
 EACHI(VPUTP)
 
 /*
-** {======================================================
+** {===============================================  JIT_NEXT();
+}
 ** The value compiler (ljit_r_val.h): flat memory.  A place is the address in
 ** register t, plus 8 times register n (for bytes: once; _k: no such register),
 ** plus the constant SC
-** =======================================================
+** ================================================  JIT_NEXT();
+}
 */
 
 #define VAT(t)	((char *)(uintptr_t)I(t) + JIT_DISP(SC))
@@ -1845,6 +1864,14 @@ JIT_STENCIL(vstreq_5_##k) {  \
   lua_Integer r = (a == b);  \
   if (!r && jit_unlikely(!strisshr(a) || !strisshr(b)) && !JIT_MUTATED("t2.val.long"))  \
     T2_KEEP(r = luaS_eqstr(a, b))  \
+  FDEADS(k) FDEAD(k,7)  \
+  I(5) = r; JIT_NEXT(); }  \
+JIT_STENCIL(vstrtab_5_##k) {  /* two tables; 2: one may have a '__eq' that says it */  \
+  VSTR2  \
+  lua_Integer r = (a == b);  \
+  if (!r && jit_unlikely(!checknoTM(gco2t(obj2gco(a))->metatable, TM_EQ) ||  \
+                         !checknoTM(gco2t(obj2gco(b))->metatable, TM_EQ)))  \
+    T2_KEEP(r = luaJ_f_tabeq(L, gco2t(obj2gco(a)), gco2t(obj2gco(b))))  \
   FDEADS(k) FDEAD(k,7)  \
   I(5) = r; JIT_NEXT(); }  \
 JIT_STENCIL(vstrfn_5_##k) {  \
