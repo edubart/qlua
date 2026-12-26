@@ -15,4 +15,4 @@ for i = 1, 50 do
 end
 print(count() >= before)
 fs = nil
-print(count() == before)
+print(count() <= before + 1)  -- (one: the table of functions that calls found, 'newfns')
