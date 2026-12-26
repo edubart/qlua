@@ -2218,14 +2218,15 @@ static VR vanynamed (VC *V, VR t, const TString *key) {
 }
 
 /* Is field 'key' of 't' read or stored at the place that was seen?  If there were other
-   layouts ('f') the key may still be there ('vnamed', VO_KEY), unless that failed, too;
-   'any': or else ('f->here') */
+   layouts ('f') the key may still be there ('vnamed', VO_KEY), unless that failed, too
+   (or did for three keys of 't': its 'exact' counts them); 'any': or else ('f->here') */
 static int vfixed (VC *V, VR t, const TString *key, const TRFact *f, int any) {
   Table *h = (Table *)V->ex[t];
   const TValue *o;
   if (h == NULL || ISFRESH(t)) return h != NULL;
-  if (f && (f->here & any)) return 0;
-  if (f && (f->here & OWN_EACH)) VI(t)->exact = 1;
+  if (f && (f->here & (OWN_SET | OWN_EACH)))  /* what fails here will for its other keys */
+    VI(t)->exact += VI(t)->exact == 0 || (f->here & OWN_SET);
+  if ((f && (f->here & any)) || VI(t)->exact > 2) return 0;
   if (!VI(t)->exact) return 1;
   o = vseenkey(V, h, key);
   return V->R->why == NULL && !isempty(o);
