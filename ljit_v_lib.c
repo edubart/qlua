@@ -499,16 +499,14 @@ VR vstrself (VC *V, const TString *key) {
 
 static VR vtostring (VC *V, const VLibCall *c) {
   VR x = c->arg[0], m;
-  int t = VI(x)->ty == TY_BOOL ? LUA_TBOOLEAN : LUA_TSTRING;
-  Table *mt = G(V->R->L)->mt[t];
-  TValue o;
-  if (ISNUM(x) || (t == LUA_TBOOLEAN ? mt != NULL : mt == NULL ||
-       luaJ_givelid(V->R->L, mt) == 0 ||
-       !tagisempty(luaH_getshortstr(mt, luaJ_name(V->R->L, NM_TOSTRING), &o))))
-    return vnewstr(V, c);
-  m = vmetaof(V, t);
-  if (t == LUA_TBOOLEAN) return vnameat(V, NM_FALSE, PURE(VO_NEG, TY_INT, x, 0, 0));
-  WORLD(VO_LID, 0, m, 0, luaJ_givelid(V->R->L, mt));
+  int isbool = (VI(x)->ty == TY_BOOL), id = 0;
+  Table *mt = G(V->R->L)->mt[isbool ? LUA_TBOOLEAN : LUA_TSTRING];
+  if (ISNUM(x) || (isbool ? mt != NULL : mt == NULL || (id = luaJ_givelid(V->R->L, mt)) == 0 ||
+       luaJ_lidlacks(V->R->L, mt, luaJ_name(V->R->L, NM_TOSTRING)) != id))
+    return vnewstr(V, c);  /* (it may be there with nil: another value is no other layout) */
+  m = vmetaof(V, isbool ? LUA_TBOOLEAN : LUA_TSTRING);
+  if (isbool) return vnameat(V, NM_FALSE, PURE(VO_NEG, TY_INT, x, 0, 0));
+  WORLD(VO_LID, 0, m, 0, id);
   return x;
 }
 
