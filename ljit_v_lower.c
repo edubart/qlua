@@ -430,8 +430,7 @@ static void vcmpobj (VC *V, VR *x, VR *y) {
 static void vcmpstr (VC *V, OpCode op, VR *x, VR *y) {
   int le = (op == OP_LE);  /* x <= y: not y < x */
   if (op != OP_LT && !le) {
-    if (*x == *y || vshort(V, *x) || vshort(V, *y)) return;  /* (a long one is no short
-                                                                 one) */
+    if (*x == *y || (vshort(V, *x) && vshort(V, *y))) return;
     *x = PURE(VO_LIB, TY_BOOL, *x, *y, VL_EQ);
   }
   else *x = WORLD(VO_LIB, TY_BOOL, le ? *y : *x, le ? *x : *y, VL_LESS);  /* (the locale) */

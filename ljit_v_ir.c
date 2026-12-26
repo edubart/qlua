@@ -625,8 +625,8 @@ VR varith (VC *V, int op, VR a, VR b) {
   }
   a = vtoflt(V, a); b = vtoflt(V, b);
   if (op == VO_MOD) return PURE(VO_LIB, TY_FLT, a, b, VL_MOD);
-  if ((op == VO_ADD || op == VO_MUL) && ISK(a)) {  /* (else the order counts: the
-                                                 sign of a NaN) */
+  if ((op == VO_ADD || op == VO_MUL) && ISK(a) && knum(V, a) == knum(V, a)) {
+    /* (else the order counts: the sign of a NaN) */
     VR t = a; a = b; b = t;
   }
   return PURE(op, TY_FLT, a, b, 0);

@@ -552,7 +552,9 @@ int vforprep (VC *V, int pc) {
   c = viarith(V, VO_SUB, down ? init : lim, down ? lim : init);
   if (!ISK(by) || KINT(by) != 1) {
     if (!ISK(c)) PURE(VO_GE, 0, c, vkint(V, 0), 0);
-    if (ISK(c) && ISK(by) && KINT(c) >= 0) c = vkint(V, KINT(c) / KINT(by));
+    else if (KINT(c) < 0 && !luaJ_mutated("t2.val.forfar"))
+      return fail(V->R, "v:for");  /* (more than 2^63 - 1 steps of 1) */
+    if (ISK(c) && ISK(by)) c = vkint(V, KINT(c) / KINT(by));
     else c = viarith(V, VO_IDIV, c, by);
   }
   V->st.s[s] = c; V->st.s[s + 1] = step; V->st.s[s + 2] = init;

@@ -155,6 +155,8 @@ JIT_STENCIL(vsame_5) {
     T2_X0IF(ttisnumber(a) && ttisnumber(b) && !same &&
             l_castS2U(ttisfloat(a) ? ivalue(b) : ivalue(a)) + (1ull << 53) > (1ull << 54),
             "t2.val.samebig")
+    T2_X0IF(ttisstring(a) && ttisstring(b) && tsslen(tsvalue(a)) == tsslen(tsvalue(b)),
+            "t2.val.sameext")  /* (one of 'lua_pushexternalstring' may be as short) */
   }
   else if (ttisfloat(a)) same = luai_numeq(fltvalue(a), fltvalue(b));
   else {
@@ -168,7 +170,14 @@ JIT_STENCIL(vsame_5) {
 }
 /* is the value in slot RA the string PC0 with the tag B? */
 JIT_STENCIL(vanyeq_5) {
-  I(5) = JIT_EQ8(rawtt(JIT_vRA), B) && val_(JIT_vRA).gc == (GCObject *)JIT_U64(PC0);
+  const TValue *a = JIT_vRA;
+  int same = JIT_EQ8(rawtt(a), B) && val_(a).gc == (GCObject *)JIT_U64(PC0);
+  if (jit_unlikely(ttislngstring(a)) && !JIT_MUTATED("t2.val.anyext")) {  /* (see
+                                                                  'vshort') */
+    T_COLDREGS();
+    T2_KEEP(same = luaS_eqstr(tsvalue(a), (TString *)JIT_U64(PC0)))
+  }
+  I(5) = same;
   JIT_NEXT();
 }
 JIT_STENCIL(vbool_5) { I(5) = rawtt(JIT_vRA) >> 4; JIT_NEXT(); }
