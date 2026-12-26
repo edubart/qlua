@@ -29,24 +29,6 @@
 #define KBIT(n,i)	(getarg(i, POS_k, 1) ? JIT_ST_##n##__k1 : JIT_ST_##n##__k0)
 
 
-/* EQK by the type of the constant K[B] */
-static int eqk (JitCtx *J, Instruction i) {
-  int b = getarg(i, POS_B, SIZE_B);
-  if (b < J->p->sizek) {
-    const TValue *k = luaJ_k(J, b);
-    switch (ttypetag(k)) {
-      case LUA_VNUMINT:
-        if (ivalue(k) < INT32_MIN || ivalue(k) > INT32_MAX) break;
-        return KBIT(EQK_i, i);
-      case LUA_VSHRSTR: return KBIT(EQK_s, i);
-      case LUA_VNIL: case LUA_VFALSE: case LUA_VTRUE: return KBIT(EQK_t, i);
-      default: break;
-    }
-  }
-  return KBIT(EQK_g, i);
-}
-
-
 /*
 ** Stencil for the instruction at 'pc' (an opcode this family owns), or
 ** JIT_ST_NONE for the default 'jit_st_<OPNAME>' (or the exit stub).
@@ -57,8 +39,7 @@ int luaJ_select_cmp (JitCtx *J, int pc) {
 #define CMP(n)	case OP_##n: return KBIT(n, i);
   switch (GET_OPCODE(i)) {
     CMP(EQ) CMP(LT) CMP(LE) CMP(EQI) CMP(LTI) CMP(LEI) CMP(GTI) CMP(GEI)
-    CMP(TEST) CMP(TESTSET)
-    case OP_EQK: return eqk(J, i);
+    CMP(TEST) CMP(TESTSET) CMP(EQK)
     default: return JIT_ST_NONE;
   }
 }

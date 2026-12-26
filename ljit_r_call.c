@@ -86,30 +86,14 @@ static int coyield (lua_State *L, StkId func, int nresults) {
 
 
 /*
-** The call of TFORCALL: 'luaD_call', but 'next' (lbaselib.c) with a table, that
-** is, a loop over 'pairs', is computed here.  It has a frame for its error
-** ("invalid key to 'next'"), and leaves the same values above its results.
+** The call of TFORCALL: 'luaD_call', but the fast version of a C function that
+** has one ('next').
 */
 void luaJ_h_tforcall (lua_State *L, StkId func, int nresults) {
-  CallInfo *ci;
-  if (ttislcf(s2v(func)) && ok("next.ident", fvalue(s2v(func)) == luaJ_next) &&
-      ok("next.tab", ttistable(s2v(func + 1))) &&
-      ok("next.ccalls", getCcalls(L) + 1 < LUAI_MAXCCALLS) &&
-      (ci = cframe(L, func, nresults)) != NULL) {
-    int j = 1;
-    L->nCcalls++;
-    if (luaH_next(L, hvalue(s2v(func + 1)), func + 2)) {
-      if (nresults >= 2) { setobjs2s(L, func + 1, func + 3); }
-      j = 2;
-    }
-    else setnilvalue(s2v(func + 2));
-    setobjs2s(L, func, func + 2);
-    for (; j < nresults; j++) setnilvalue(s2v(func + j));
-    L->top.p = func + nresults;
-    L->nCcalls--;
-    L->ci = ci->previous;
-  }
-  else luaD_call(L, func, nresults);
+  const TValue *f = s2v(func);
+  if (!ttislcf(f) || !ok("next.ccalls", getCcalls(L) + 1 < LUAI_MAXCCALLS) ||
+      !luaJ_libcall(L, L->ci, func, fvalue(f), nresults))
+    luaD_call(L, func, nresults);
 }
 
 

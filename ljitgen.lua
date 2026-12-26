@@ -40,7 +40,7 @@ local HOLES = {
   { "CALLST", "u32" }, { "NPARAMS", "u32" }, { "FSIZE", "u32" },
   { "KO", "u32" }, { "KI", "s32" },
   { "SB", "s32" }, { "SC", "s32" }, { "SBX", "s32" },
-  { "KB_I", "s32" }, { "KB_HASH", "s32" }, { "KC_HASH", "s32" },
+  { "KB_HASH", "s32" }, { "KC_HASH", "s32" },
   { "PC0", "u64" }, { "PC1", "u64" },
   { "KB", "data" }, { "KC", "data" }, { "KBX", "data" }, { "KAX", "data" },
   { "T2REF", "u64" },

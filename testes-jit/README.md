@@ -114,6 +114,7 @@ line prints its rerun command.
   The fill generator (`fuzzgen_fill.lua`) fills arrays in such loops: from 0 or 1 on, downwards, with holes or by `#t + 1`, with integers, floats, both, tables, strings and nil, and reads them again.
   The late generator (`fuzzgen_late.lua`) has objects that get keys after their constructor, on some ways only.
   The opt generator (`fuzzgen_opt.lua`) has variables in such loops that are nil until something is found: numbers and tables, tested, given up and found again.
+  The ways generator (`fuzzgen_ways.lua`) has loops that call one of several functions, whose checked operations the loop repeats itself, with rare operands for which these checks fail.
 
   The alias generator (`fuzzgen_alias.lua`) has one array under several names, and between a load of an item and the next store what may end the knowledge that the item is there: another key, a nil, the hash part, a swap, a call.
 
