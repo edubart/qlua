@@ -498,12 +498,22 @@ static int vsuchitem (VC *V, VR t, int ty, TValue *o) {
   return 0;
 }
 
+/* the type to read a value as that had the types 'seen': the one, TY_MIX, TY_OPT + the
+   one, or TY_WAYS; 0: none was seen */
+static int vonetype (int seen) {
+  int some = seen & ~(1 << TY_NIL | 1 << TY_POS), ty;
+  if (some == 0) return seen ? TY_NIL : 0;
+  if (seen == (1 << TY_INT | 1 << TY_FLT)) return TY_MIX;
+  for (ty = 1; some != 1 << ty; ty++) if (ty == TY_NIL) return TY_WAYS;
+  return some == seen ? ty : ty <= TY_TAB ? TY_OPT + ty : TY_WAYS;
+}
+
 VR vitem (VC *V, VR t, VR i, VR v) {
-  const TRFact *f = vfact(V, VF->code + V->pc);
+  TRFact *f = (TRFact *)(uintptr_t)vfact(V, VF->code + V->pc);
   TValue o;
   lua_Integer k;
   VR b, inv, r;
-  int ty, vt = v ? VI(v)->ty : 0, sub, some, far = 0;
+  int ty, vt = v ? VI(v)->ty : 0, sub, far = 0;
   if (!ISTAB(t)) return 1;
   if (ISNUM(i)) i = vtoint(V, i);
   if (V->R->why) return 1;
@@ -523,21 +533,19 @@ VR vitem (VC *V, VR t, VR i, VR v) {
   if (v == 0 && ty == 0 && f == NULL && b && vinduct(V, b, &inv, &sub))
     ty = TY_FLT;  /* (a table that a loop goes through will have items) */
   if (v == 0 && f && (f->here & (9 | OWN_AGAIN))) {  /* 'types': those that were seen */
-    int seen = f->types | (ty ? 1 << ty : 0);
-    if (seen & 1 << TY_POS) seen = (seen & ~(1 << TY_POS)) | 1 << TY_NIL;
-    ((TRFact *)(uintptr_t)f)->types = seen;
-    if ((some = voptseen(seen)) != 0) {
-      r = vany(V, t, b, 0, (int)k, TY_OPT + some);
-      if (vtypeof(&o) != some) vsuchitem(V, t, some, &o);
-      if (iscollectable(&o)) V->ex[VI(r)->a] = val_(&o).p;
+    int seen = f->types |= ty == 0 ? 0 : ty == TY_MIX ? 1 << TY_INT | 1 << TY_FLT : 1 << ty;
+    int is = vonetype(seen);
+    if ((f->here & OWN_AGAIN) && is < TY_OPT) is = TY_WAYS;
+    if (is >= TY_OPT) {
+      int some = is != TY_WAYS ? is - TY_OPT : ty == TY_MIX ? TY_NIL : ty;
+      r = vany(V, t, b, 0, (int)k, is);
+      if (is == TY_WAYS) V->ity[r] = (unsigned char)ty;
+      else if (vtypeof(&o) != some) vsuchitem(V, t, some, &o);
+      if ((iscollectable(&o) || ttislcf(&o)) && vtypeof(&o) == some)
+        V->ex[is == TY_WAYS ? r : VI(r)->a] = val_(&o).p;
       return r;
     }
-  }
-  if (v == 0 && f && (f->here & OWN_AGAIN)) {
-    r = vany(V, t, b, 0, (int)k, TY_WAYS);
-    V->ity[r] = (unsigned char)vexpect(V, VF->code + V->pc, ty);
-    if ((iscollectable(&o) || ttislcf(&o)) && vtypeof(&o) == V->ity[r]) V->ex[r] = val_(&o).p;
-    return r;
+    if (is) ty = is;
   }
   if (v) {
     if (ty == 0 || (f && (f->here & 9)) || (k == 1 && b && VI(b)->op == VO_LEN))
@@ -670,13 +678,9 @@ static VR vanyfield (VC *V, VR t, VR key, TRFact *f) {
   if (ISK(key) && (ty = vnametypes(V, V->ex[key], seen)) && seen == 0 && !vother(V, t))
     seen = ty;
   some = seen & ~(1 << TY_NIL | 1 << TY_POS);
-  for (ty = 1; ty < TY_NIL && some != 1 << ty; ty++) ;
-  if (some == 0 && seen) ty = TY_NIL;
-  else if (some == (1 << TY_INT | 1 << TY_FLT) && (some == seen || (f && f->tag && !ttisnil(&u))))
+  if (some == (1 << TY_INT | 1 << TY_FLT) && f && f->tag && !ttisnil(&u))
     ty = TY_MIX;  /* (only an example had a nil: maybe one for another way) */
-  else if (seen == 0) ty = TY_FLT;  /* (it will tell) */
-  else if (ty == TY_NIL || (some != seen && ty > TY_TAB)) ty = TY_WAYS;
-  else if (some != seen) ty += TY_OPT;
+  else if ((ty = vonetype(seen)) == 0) ty = TY_FLT;  /* (it will tell) */
   if (f) f->types = seen;
   if (seen != 0 && ISK(key) && strisshr((const TString *)V->ex[key]) && !(seen >> TY_POS & 1) &&
       ty != TY_NIL && ty != TY_WAYS &&
