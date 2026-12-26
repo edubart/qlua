@@ -92,8 +92,8 @@ enum { VO_NOP, VO_K, VO_OBJ, VO_SLOT,
   VO_LIBX,   /* as VO_LIB, but it may refuse (a check, too) */
   VO_FIND,   /* the address of what table a has for the string or object b (a check,
                 too: that it is no long string) */
-  VO_ATIS,   /* 1, or 0 if a, which is a VO_FIND in table b, leads to a nil and b has no
-                metatable (a check, too: that it has type k otherwise) */
+  VO_ATIS,   /* 1, or 0 if a, which is a VO_FIND in table b, leads to a nil and b does not
+                inherit that key (a check, too: that it has type k otherwise) */
   VO_FAST,   /* function k & 255 of 'vlib', of k >> 8 & 255 values, a, b and c the last
                 ones (a check, too) */
   VO_ARG,    /* a, b and c are values k and on for the next VO_FAST */
@@ -1887,7 +1887,7 @@ static VR vinheritm (VC *V, VR m, const TString *key) {
   }
   return vkbits(V, TY_NIL, 0);
 }
-/* field 'key' of 't', a 'ty' (TY_OPT + ty: or nil, and then 't' has no metatable), which
+/* field 'key' of 't', a 'ty' (TY_OPT + ty: or nil, that is not inherited either), which
    may be in another node each time.  A check that fails leaves the value in the slot VTMP */
 static VR vfound (VC *V, VR t, VR key, int ty) {
   int opt = ty >= TY_OPT, mem = VK_FIELD((const TString *)V->ex[key]);
@@ -1940,7 +1940,7 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
   }
   if (f && f->nc) {
     settt_(&u, cast_byte(f->nc));
-    seen |= isabstkey(&u) ? 1 << TY_POS : 1 << vtypeof(&u);  /* (nil, with a metatable) */
+    seen |= isabstkey(&u) ? 1 << TY_POS : 1 << vtypeof(&u);  /* (nil, but inherited) */
   }
   some = seen & ~(1 << TY_NIL | 1 << TY_POS);
   for (ty = 1; ty < TY_NIL && some != 1 << ty; ty++) ;
@@ -1952,8 +1952,9 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
   else if (some != seen) ty += TY_OPT;
   if (f) f->slot = (short)seen;
   if (known && ISK(key) && ttisshrstring(&k) && !(seen >> TY_POS & 1) && ty != TY_NIL &&
-      ty != TY_MIX && ty != TY_BOOL && ty != TY_WAYS && (h->metatable == NULL || (ty < TY_OPT &&
-       !isempty(luaH_Hgetshortstr((Table *)(uintptr_t)h, tsvalue(&k))))) &&
+      ty != TY_MIX && ty != TY_BOOL && ty != TY_WAYS &&
+      (ttisnil(o) ||  /* (it does not inherit it) */
+       !isempty(luaH_Hgetshortstr((Table *)(uintptr_t)h, tsvalue(&k)))) &&
       !luaJ_mutated("t2.val.find"))
     r = vfound(V, t, key, ty);
   else
@@ -4976,6 +4977,7 @@ static int vinscode (VC *V, VR r) {
           !(t = item(R, c ? stidx("tm_vatis_5_%d", b) :
                        stidx("tm_vattag%s_%d", VEITHER(i->k) ? "e" : "", a)))) return 0;
       t->ra = SLOTS(V->top); t->baked = 1; t->bn[0].off = vtags[i->k];
+      if (c) t->pc0 = ADDR(V->ex[VI(i->a)->b]);
       t->x0 = vcheckref(V, i);
       if (!c) return 1;
       if (!movereg(R, TY_INT, d, ISCR)) return 0;
