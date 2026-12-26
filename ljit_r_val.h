@@ -1510,12 +1510,11 @@ static VR vkeyed (VC *V, VR t, VR i, VR v) {
   }
   ty = vtypeof(&o);
   if (f || h == NULL || V->ex[i] == NULL || ttislngstring(&key) || ty == 0 ||
-      (v ? VI(v)->ty != ty || ty > TY_FLT : ty == TY_NIL && h->metatable != NULL)) {
+      (v ? VI(v)->ty != ty || ty > TY_FLT : ty == TY_NIL)) {
     if (v == 0) return vanyfield(V, t, i, f);
     vsetany(V, t, 0, i, 0, v);
     return 0;
   }
-  if (ty == TY_NIL) vnometa(V, t, TM_INDEX);  /* (and so without '__index') */
   node = WORLD(VO_FIND, TY_TAB, t, i, 0);
   V->floor = V->at;
   vemit(V, VO_TAG, ty, node, 0, 0, (int)offsetof(TValue, tt_), VK_TAG(ty));
@@ -1752,11 +1751,13 @@ static VR vinheritm (VC *V, VR m, const TString *key) {
 /* field 'key', a string or an object, of tables of more than one layout, or what their
    metatables lead to.  'f->slot': the types that were seen */
 static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
+  const Table *all = ISK(key) ? NULL : (const Table *)V->ex[t];
   const Table *h = V->ex[key] ? (const Table *)V->ex[t] : NULL;
   TValue u, k, o_, *o = &o_;
   int seen = f && f->slot > 0 ? f->slot : 0, ty, some, i;
   VR r;
   if (!ISTAB(t)) return 1;
+  setnilvalue(o);
   if (h) setgcovalue(V->R->L, &k, (GCObject *)V->ex[key]);
   for (i = 0; h != NULL && i < 8; i++) {
     const TValue *ix;
@@ -1768,6 +1769,14 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
     h = ttistable(ix) ? hvalue(ix) : NULL;
   }
   if (h != NULL && i < 8) seen |= 1 << (ttisnil(o) ? TY_NIL : vtypeof(o));
+  if (all != NULL && ttisnil(o)) {  /* what others have there it may have later */
+    for (i = 0; i < 64 && i < (int)sizenode(all) && isempty(gval(gnode(all, i))); i++) ;
+    if (i < 64 && i < (int)sizenode(all)) {
+      setobj(V->R->L, o, gval(gnode(all, i)));
+      seen |= 1 << vtypeof(o) | 1 << TY_NIL;
+    }
+    i = 0;
+  }
   if (f && f->nc) { settt_(&u, cast_byte(f->nc)); seen |= 1 << vtypeof(&u); }
   some = seen & ~(1 << TY_NIL);
   for (ty = 1; ty < TY_NIL && some != 1 << ty; ty++) ;
@@ -1781,7 +1790,7 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
   }
   if (f) f->slot = (short)seen;
   r = vany(V, t, 0, key, 0, ty);
-  if (h != NULL && i < 8 && (iscollectable(o) || ttislcf(o)))
+  if ((h != NULL || all != NULL) && i < 8 && (iscollectable(o) || ttislcf(o)))
     V->ex[ty >= TY_OPT ? VI(r)->a : r] = val_(o).p;
   return r;
 }
