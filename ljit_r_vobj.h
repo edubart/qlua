@@ -222,6 +222,7 @@ static VR vreal (VC *V, VR r) {
       append(V, VO_PUTNUM, TY_MIX, base, 0, VI(x)->b, item ? kt + 1 - (int)sizeof(unsigned) :
              VFIELD + at, V->st.block);
       VI(V->n - 1)->d = VI(x)->a;
+      if (!luaJ_mutated("t2.val.mixfresh")) VI(t)->ver = t;  /* (not as its example) */
       continue;
     }
     if (VI(x)->ty != TY_BOOL) append(V, VO_STORE, VI(x)->ty, base, 0, x, at, V->st.block);
