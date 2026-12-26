@@ -223,7 +223,7 @@ VR vreal (VC *V, VR r) {
   t = append(V, VO_NEW, TY_TAB, 0, 0, 0, k, V->st.block);
   VI(t)->exit = x;
   V->ex[t] = e;
-  VI(t)->moved = 3;  /* (once it is not fresh any more) */
+  VI(t)->moved = 1;  /* (it may get more keys) */
   VI(t)->mem = V->st.v[VK_TAGS]; VI(t)->d = V->st.v[VK_WORLD];  /* (of 'c') */
   if (m) vsetmeta(V, t, m, 1);
   for (j = 0; j < o->n; j++) {

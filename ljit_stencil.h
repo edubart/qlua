@@ -48,7 +48,6 @@
 **   JIT_U64(PC0|PC1)                &code[pc], &code[pc+1]
 **   JIT_U64(T2REF)                  tier-2 region of a back-edge (ljit_t2.h)
 **   JIT_U64(TPL)                    template of a constructor (ljit_emit.h)
-**   JIT_U64(CFN)                    C function of an inline builtin (ljit_r_intr.c)
 **   JIT_MUTATED("name")             mutation point (MUT hole, ljit_emit.h)
 **   JIT_KB/KC/KBX/KAX               &K[B], &K[C], &K[Bx], &K[Ax of next]
 **   JIT_GOTO(h) / JIT_ADDR(h), h in:
@@ -243,8 +242,6 @@ JIT_DECL_HOLE(T2REF);
 JIT_DECL_HOLE(TPL);
 /* -DLUAJ_MUTATE builds: luaJ_muthash of the active mutant, or 0 */
 JIT_DECL_HOLE(MUT);
-/* the library C function an inline builtin computes (ljit_s_intr.c) */
-JIT_DECL_HOLE(CFN);
 /* per-pc u32 slots (JIT_NCACHE_N of them, JIT_NONODE at first),
    e.g. the node index where a constant key was last found */
 typedef uint32_t JitNCache[JIT_NCACHE_N];
@@ -255,7 +252,7 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 ** Values of holes; the backend (ljit_<machine>.h) defines:
 **   JIT_U32(h)     a value in [0, 2^31)
 **   JIT_S32(h)     any int32, sign-extended
-**   JIT_U64(h)     an address (PC0, PC1, T2REF, CFN)
+**   JIT_U64(h)     an address (PC0, PC1, T2REF, TPL)
 **   JIT_ADDR(h)    address of code hole 'h' as a value
 **   JIT_DADDR(h)   address of data hole 'h' as a value
 **   JIT_FNADDR(f)  address of external function 'f' as a value

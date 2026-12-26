@@ -47,7 +47,6 @@ local HOLES = {
   { "NCACHE", "data" },
   { "UVB", "u32" },
   { "MUT", "u32" },
-  { "CFN", "u64" },
   { "TPL", "u64" },
 }
 local HOLEIDX = {}
@@ -55,14 +54,9 @@ for i, h in ipairs(HOLES) do HOLEIDX[h[1]] = { id = i - 1, cls = h[2] } end
 
 -- external symbols stencils may reference:
 -- the JIT's own helpers, Lua core internals ('luaX_' with an upper-case
--- letter: never the 'lua_'/'luaL_' API, invariant I16), the libc functions
--- that GCC may call on its own, and those of libm of the math library's
--- inline builtins (ljit_s_intr.c).
-local LIBC = {
-  memcpy = true, memmove = true, memset = true, memcmp = true,
-  sin = true, cos = true, tan = true, asin = true, acos = true,
-  atan2 = true, exp = true, log = true,
-}
+-- letter: never the 'lua_'/'luaL_' API, invariant I16), and the libc functions
+-- that GCC may call on its own.
+local LIBC = { memcpy = true, memmove = true, memset = true, memcmp = true }
 local function helperok (name)
   return name:match("^luaJ_h_") or name:match("^lua%u_") or LIBC[name]
 end

@@ -1,5 +1,5 @@
--- table.unpack(t) and table.unpack(t, i, j) without a C call (CALL__unpack1 and CALL__unpack3,
--- ljit_s_intr.c): any number of results wanted, holes, the hash part, metatables, long tables
+-- table.unpack(t) and table.unpack(t, i, j) without a C call (
+-- ljit_r_lib.c): any number of results wanted, holes, the hash part, metatables, long tables
 local unpack = table.unpack
 local function show (...)
   local t = table.pack(...)
