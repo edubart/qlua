@@ -369,8 +369,8 @@ typedef struct VHeld { unsigned char on[VNAMES], n[VMAXOB]; } VHeld;
 
 /* what 'vbuild' found out about the loop from a pc */
 typedef struct VSeen {
-  uint64_t num;        /* slots of its frame that are phis of type TY_MIX */
-  uint64_t opt[3];     /* and those of TY_OPT, for TY_INT, TY_FLT and TY_TAB */
+  unsigned char *want; /* [slot]: what else than its type at the start it has to hold
+                          ('vjoin'); NULL: nothing */
   VR count, ver, tver;  /* over 'ipairs': its count, all tags and those of the type of
                            its items then */
   VR world, nodes;     /* over 'next': the version of VK_KEYS at its last step, and
@@ -431,7 +431,6 @@ typedef struct VC {
   VR chain[VO_MAX];
   VState st; int dead;
   int cur, floor, at;  /* the loop; see 'vemit' */
-  uint64_t tonum, toopt[3];  /* see 'vclose' */
   uint64_t written;    /* slots */
   struct { const void *key; int types; } names[32];  /* 'vnametypes' */
   int calltop;         /* where the arguments of all calls of C functions end */
@@ -603,6 +602,8 @@ V_FUNC int vnewtype (TRFact *f, int tag);
 V_FUNC VR vkval (VC *V, const TValue *o);
 V_FUNC VR vphinum (VC *V, VR a, VR b, VR ta, VR tb, int blk);
 V_FUNC int voptty (const VC *V, VR r);
+V_FUNC int vrange (const VC *V, VR r);
+V_FUNC int vjoin (int a, int b);
 V_FUNC VR voptof (VC *V, VR r, int ty, VR *is);
 V_FUNC int vcanopt (const VC *V, VR u, VR v);
 V_FUNC VR vphiopt (VC *V, VR u, VR v, int blk);
@@ -676,7 +677,7 @@ V_FUNC int vlowobj (VC *V, int pc);
 V_FUNC int vobmeet (VC *V, VState *x, VState *y, int pc);
 V_FUNC void vobset_ (VC *V, int l, uint64_t set, VHeld *h, unsigned char *w);
 V_FUNC void vobopen (VC *V, int l, VHeld *h, unsigned char *w);
-V_FUNC int vobclose (VC *V, VLoop *L, int first);
+V_FUNC int vobclose (VC *V, VLoop *L);
 V_FUNC void vsnapobs (VC *V, VState *q, int at);
 V_FUNC int vobmake (VC *V, VR r, int s, const VSlot *f, int n, int top);
 V_FUNC int vnewcode (VC *V, VR r, int d);
@@ -723,13 +724,13 @@ V_FUNC int vroom (VC *V, int depth, int sn);
 /* ljit_v_loop.c */
 V_FUNC int varrive (VC *V, int pc);
 V_FUNC void vremember (VC *V, VLoop *L);
-V_FUNC void vrunvars (VC *V, int pc, int a, VR i, const VSeen *seen);
 V_FUNC int vopen (VC *V, int head, int a, int run);
 V_FUNC void vcut (VC *V, int l);
 V_FUNC int vforprep (VC *V, int pc);
 V_FUNC int vipairs (VC *V, int pc);
 V_FUNC int vinrun (VC *V, int a, int nvars);
-V_FUNC int vback (VC *V, int head, int pc);
+V_FUNC int vreopen (VC *V, int l);
+V_FUNC int vback (VC *V, int pc, int head, int last, int a, int run);
 V_FUNC int vturn (VC *V, int pc);
 V_FUNC int vnextturn (VC *V, int pc, int a, int first);
 V_FUNC int vpairs (VC *V, int a, int b);

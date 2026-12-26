@@ -583,23 +583,6 @@ static void vnoalt (VC *V, int pc, int f) {
   }
 }
 
-/* the loop V->redo begins again; its pc, or -1 */
-static int vagain (VC *V) {
-  int l = V->redo, k;
-  const VLoop *L = &V->lp[l];
-  VFrame *F = &V->fr[L->f];
-  int head = L->head, a = L->a < 0 ? -1 : L->a - F->off, run = L->run;
-  V->redo = 0; V->R->why = NULL;
-  vnoalt(V, V->pc, L->f);
-  for (k = head + 1; k <= L->end; k++) F->seen[k - F->sc->h].peel = 0;
-  V->f = L->f;
-  vcut(V, l);
-  V->pc = head;
-  if (vopen(V, head, a, run)) return head;
-  V->refused = 0;  /* (that is of no instruction) */
-  return -1;
-}
-
 /* can this be a VO_T1 in an inlined function?  It goes on in one place, and leaves
    nothing behind that a return of the function has to end */
 static int vsimple (Instruction i) {
@@ -618,8 +601,7 @@ static int vsimple (Instruction i) {
    function, as when it is in a loop of that, or in a metamethod: what is called may
    yield, and that makes such a frame CIST_FRESH.  Where to go on, or -1 */
 static int vrefused (VC *V, int pc, int *isnew) {
-  int l, g, q, p = -1, a, f = V->f;
-  const VLoop *L;
+  int l, g, q, p = -1, f = V->f;
   if ((f == 0 && !V->refused) || (V->R->why &&
       strstr("v:blocks v:values v:exits v:eras v:ways v:dead v:loops", V->R->why))) return -1;
   if (luaJ_statson(V->R->L))
@@ -645,13 +627,9 @@ static int vrefused (VC *V, int pc, int *isnew) {
     if (V->f == 0) return pc;
     return vt1(V, pc) ? pc + 1 : -1;
   }
-  L = &V->lp[p]; a = L->a; pc = L->head;  /* loops around it: once more */
-  V->f = 0;
-  for (f = pc; f <= L->end; f++) VF->seen[f - VF->sc->h].peel = 0;
-  vcut(V, p);
-  V->pc = pc; *isnew = 1;
-  if (L->run) vrunvars(V, L->end - 1, a, RD(a + 3), &V->fr[0].seen[pc - V->fr[0].sc->h]);
-  return vopen(V, pc, a, 0) ? pc : -1;
+  V->fr[0].seen[V->lp[p].head - V->fr[0].sc->h].peel = 0;
+  *isnew = 1;
+  return vreopen(V, p);  /* loops around it: once more */
 }
 
 /* does the instruction at 'pc' raise an error, as an operand is known to be nil? */
@@ -728,7 +706,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
       int to = pc + 1 + GETARG_sJ(i);
       if (to <= pc && F->sc->lend[to - H] != pc) to = F->sc->lend[to - H];
       if (to > pc) { vgoto(V, to, 0); V->dead = 1; return pc + 1; }
-      pc = vback(V, to, pc);
+      pc = vback(V, pc, to, pc, -1, 0);
       *isnew = (pc == to);
       return pc;
     }
@@ -764,7 +742,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
       if (visnil(V, RD(a + 3))) { R->why = "v:iterator"; goto refuse; }
      turn:
       head = pc + 1 - GETARG_Bx(i);
-      pc = vback(V, head, pc);
+      pc = vback(V, pc, head, pc, -1, 0);
       *isnew = (pc == head);
       return pc;
     }
@@ -892,8 +870,10 @@ int vbuild (VC *V) {
     f = V->f;
     s = vinstr(V, pc, &isnew);
     if (V->redo) {
-      s = vagain(V); isnew = 1; f = V->f;
-      if (s < 0 && f > 0) { pc = VF->callpc; f = VF->parent; V->refused = 1; }
+      vnoalt(V, V->pc, V->lp[V->redo].f);
+      R->why = NULL;
+      s = vreopen(V, V->redo); isnew = 1; f = V->f;
+      if (s < 0 && (V->refused = f > 0)) { pc = VF->callpc; f = VF->parent; }
     }
     if (s < 0 || R->why) { V->f = f; s = vrefused(V, pc, &isnew); }
     if ((pc = s) < 0) return 0;

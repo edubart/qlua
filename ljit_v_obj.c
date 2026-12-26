@@ -567,9 +567,10 @@ void vobopen (VC *V, int l, VHeld *h, unsigned char *w) {
 
 /* The end of a turn: what was an object at the start of the loop must be one with
    the same keys, that nobody else has, and its fields become those of the next
-   turn.  -1: a slot had something else, try with the first turn apart ('first');
-   or 'V->bad' has to be a table before the loop */
-int vobclose (VC *V, VLoop *L, int first) {
+   turn.  -1: a slot had something else, try with the first turn apart; or 'V->bad'
+   has to be a table before the loop */
+int vobclose (VC *V, VLoop *L) {
+  VSeen *seen = &V->fr[L->f].seen[L->head - V->fr[L->f].sc->h];
   struct { int s; VR h, v; } q[VNAMES];
   VHeld held;
   VState then;
@@ -586,7 +587,7 @@ int vobclose (VC *V, VLoop *L, int first) {
     if (h == VDEAD) continue;
     if (!VISOBJ(h)) {
       if (!VISOBJ(v)) { then.s[q[i].s] = v; continue; }
-      if (first) return -1;
+      if (seen->peel == 0) { seen->peel = 1; return -1; }
       vreal(V, v);
       goto again;
     }

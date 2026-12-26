@@ -208,6 +208,54 @@ int vinslot (const VC *V, VR r, int s) {
          VI(r)->k == s;
 }
 
+/* What a slot has to hold: a type, or, a step up from that, TY_MIX: an integer or a
+   float; TY_OPT + a type: that or nil; TY_WAYS: anything */
+int vrange (const VC *V, VR r) {
+  return VI(r)->ty == TY_OPT ? TY_OPT + voptty(V, r) : VI(r)->ty;
+}
+
+/* the least one for both 'a' and 'b' (0: nothing) */
+int vjoin (int a, int b) {
+  int x = a >= TY_OPT ? a - TY_OPT : a == TY_NIL ? 0 : a;
+  int y = b >= TY_OPT ? b - TY_OPT : b == TY_NIL ? 0 : b;  /* (without the nil) */
+  if (a == b || b == 0) return a;
+  if (a == 0) return b;
+  if ((ISNUMTY(a) || a == TY_MIX) && (ISNUMTY(b) || b == TY_MIX)) return TY_MIX;
+  if ((x == 0 || y == 0 || x == y || luaJ_mutated("t2.val.optopt")) &&
+      x <= TY_TAB && y <= TY_TAB) return TY_OPT + (x ? x : y);
+  return TY_WAYS;
+}
+
+/* the value that slot 's' has at the start of each turn of 'L'.  Its next one comes
+   in 'vclose' */
+static VR vloopphi (VC *V, VLoop *L, int s) {
+  const VFrame *F = &V->fr[L->f];
+  const unsigned char *want = F->seen[L->head - F->sc->h].want;
+  VR in = vrd(V, &L->in, s), r, x, tag;
+  int ty = vjoin(vrange(V, in), want && s < VFLD ? want[s] : 0);
+  if (ty == TY_WAYS) {
+    r = append(V, VO_ANY, TY_WAYS, 0, 0, 0, vanyto(V, in, L->pre), L->first);
+    V->ity[r] = VI(in)->ty == TY_WAYS ? V->ity[in] : TY_NIL;
+  }
+  else if (ty > TY_OPT) {
+    x = voptof(V, in, ty - TY_OPT, &tag);
+    x = append(V, VO_PHI, ty - TY_OPT, x, 0, 0, 0, L->first);
+    V->ex[x] = V->ex[in];
+    tag = append(V, VO_PHI, TY_INT, tag, 0, 0, 0, L->first);
+    r = append(V, VO_OPT, TY_OPT, x, tag, 0, 0, L->first);
+  }
+  else if (ty == TY_MIX) {
+    int f = V->f, cur = V->cur;
+    V->f = L->f; V->cur = L->outer;
+    x = vfloatof(V, in, &L->in, L->head, &tag);
+    V->f = f; V->cur = cur;
+    r = vphinum(V, x, 0, tag, 0, L->first);
+  }
+  else r = append(V, VO_PHI, ty, in, 0, 0, 0, L->first);
+  V->ex[r] = V->ex[in];
+  return r;
+}
+
 /* the value of slot 's' in the state 'q'.  Those of a loop are made here, when
    they are asked for the first time */
 VR vrd (VC *V, VState *q, int s) {
@@ -219,35 +267,7 @@ VR vrd (VC *V, VState *q, int s) {
   if (r & VLAZY) {
     VLoop *L = &V->lp[r & 0xff];
     if (L->phiof[s] == 0) {
-      const VFrame *F = &V->fr[L->f];
-      VR in = vrd(V, &L->in, s), tag;
-      const VSeen *was = s >= F->off && s - F->off < VSLOTS && s < VFLD ?
-                         &F->seen[L->head - F->sc->h] : NULL;
-      int num = was && (was->num >> (s - F->off) & 1);
-      int has = VI(in)->ty == TY_OPT ? voptty(V, in) : 0;
-      if (VI(in)->ty != TY_OPT)
-        for (has = TY_TAB; has > 0 && !(was && was->opt[has - 1] >> (s - F->off) & 1); has--) ;
-      if (VI(in)->ty == TY_WAYS || (!has && num && !ISNUM(in))) {  /* (its other operand
-                                                                    is a VO_PUT, too) */
-        L->phiof[s] = append(V, VO_ANY, TY_WAYS, 0, 0, 0, vanyto(V, in, L->pre), L->first);
-        V->ity[L->phiof[s]] = VI(in)->ty == TY_WAYS ? V->ity[in] : TY_NIL;
-      }
-      else if (has) {  /* (its other operand: 'vclose') */
-        VR x = voptof(V, in, has, &tag);
-        x = append(V, VO_PHI, has, x, 0, 0, 0, L->first);
-        V->ex[x] = V->ex[in];
-        tag = append(V, VO_PHI, TY_INT, tag, 0, 0, 0, L->first);
-        L->phiof[s] = append(V, VO_OPT, TY_OPT, x, tag, 0, 0, L->first);
-      }
-      else if (VI(in)->ty == TY_MIX || num) {
-        int f = V->f, cur = V->cur;
-        V->f = L->f; V->cur = L->outer;
-        in = vfloatof(V, in, &L->in, L->head, &tag);
-        V->f = f; V->cur = cur;
-        L->phiof[s] = vphinum(V, in, 0, tag, 0, L->first);
-      }
-      else L->phiof[s] = append(V, VO_PHI, VI(in)->ty, in, 0, 0, 0, L->first);
-      V->ex[L->phiof[s]] = V->ex[in];
+      L->phiof[s] = vloopphi(V, L, s);
       L->slots[L->nphi++] = (unsigned char)s;
     }
     return L->phiof[s];
