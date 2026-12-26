@@ -111,100 +111,134 @@ int vleft (const Instruction *code, int pc, int e) {
   return 0;
 }
 
+/* the index of 'pc' in the arrays of the scan 'S' */
+#define AT(pc)	((pc) - S->h)
+
+/* where the loops end: 1.  0: they are not nested, or have several ends */
+static int vloops (VScan *S) {
+  const Instruction *code = S->p->code;
+  int pc, j, n, t[2], any = 0;
+  for (pc = S->h; pc <= S->e; pc++)
+    for (j = vsuccs(code, pc, t); j-- > 0; ) {
+      if (t[j] > pc) continue;
+      if (t[j] < S->h || (S->lend[AT(t[j])] != 0 && GET_OPCODE(code[pc]) != OP_JMP))
+        return 0;
+      S->lend[AT(t[j])] = pc; any = 1;
+    }
+  for (pc = S->h; any && pc <= S->e; pc++) {  /* does a 'goto' enter one in the middle? */
+    if (GET_OPCODE(code[pc]) == OP_TFORPREP) continue;  /* (to its end) */
+    for (j = vsuccs(code, pc, t); j-- > 0; )
+      for (n = pc + 1; n < t[j] && n <= S->e; n++)
+        if (S->lend[AT(n)] >= t[j] && !luaJ_mutated("t2.val.middle")) return 0;
+  }
+  return 1;
+}
+
+/* the kinds of memory that 'i' changes */
+static uint64_t vstores (const Proto *p, Instruction i) {
+  switch (GET_OPCODE(i)) {
+    case OP_SETTABLE: case OP_SETI: return 3 | VBIT(VK_NUM);
+    case OP_SETUPVAL: return (uint64_t)7 << VK_UPV(1) | VBIT(VK_UPNUM);
+    case OP_SETFIELD: case OP_SETTABUP:
+      return VBIT(VK_FIELD(tsvalue(&p->k[GETARG_B(i)])));
+    default: return 0;
+  }
+}
+
+/* what loops write, inner ones first.  0: they are not nested */
+static int vwrites (VScan *S) {
+  const Instruction *code = S->p->code;
+  int pc, j;
+  for (pc = S->e; pc >= S->h; pc--) {
+    int end = S->lend[AT(pc)];
+    uint64_t set = 0, kill = 0;
+    for (j = pc; end != 0 && j <= end; j++) {
+      int inner = S->lend[AT(j)];
+      if (inner > end) return 0;
+      if (j > pc && inner) {
+        set |= S->set[AT(j)]; kill |= S->kill[AT(j)];
+        j = inner;  /* (its last instruction counts here, too: OP_FORLOOP) */
+      }
+      set |= vsets(code[j]); kill |= vstores(S->p, code[j]);
+    }
+    S->set[AT(pc)] = set; S->kill[AT(pc)] = kill;
+  }
+  return 1;
+}
+
+/* how many variables there are at each pc */
+static void vcountlocals (VScan *S) {
+  const Proto *p = S->p;
+  int pc, j;
+  for (j = 0; j < p->sizelocvars && p->locvars[j].startpc <= S->e + 1; j++) {
+    int from = p->locvars[j].startpc, end = p->locvars[j].endpc;
+    if (end <= S->h || end <= from) continue;
+    S->nlocal[from < S->h ? 0 : AT(from)]++;
+    if (end <= S->e + 1) S->nlocal[AT(end)]--;
+  }
+  for (pc = S->h + 1; pc <= S->e + 1; pc++)
+    S->nlocal[AT(pc)] = (unsigned char)(S->nlocal[AT(pc)] + S->nlocal[AT(pc) - 1]);
+}
+
+/* the slots that are read from 'pc' on, by what is known of the ways on from there */
+static uint64_t vlivebefore (const VScan *S, int pc) {
+  int t[2], j = vsuccs(S->p->code, pc, t);
+  Instruction i = S->p->code[pc];
+  OpCode op = GET_OPCODE(i);
+  uint64_t u = 0, set = vsets(i);
+  while (j-- > 0) {
+    int in = (t[j] >= S->h && t[j] <= S->e + 1);
+    uint64_t w = in ? S->live[AT(t[j])] : vlocals(S, t[j]);  /* (loops are no parts of
+                                                                 expressions) */
+    if (op == OP_FORLOOP || op == OP_FORPREP) u |= w;
+    else if (op == OP_TESTSET && (t[j] == pc + 2 || luaJ_mutated("t2.val.testset")))
+      u |= w;  /* (it sets its slot only when it jumps) */
+    else u |= w & ~set;
+  }
+  if ((op == OP_RETURN || op == OP_TAILCALL) && TESTARG_k(i) &&
+      !luaJ_mutated("t2.val.closes")) u |= vlocals(S, pc);  /* upvalues of others */
+  return u | vuses(i);
+}
+
+/* the slots that are read later, or are variables that can be seen */
+static void vliveness (VScan *S) {
+  const Instruction *code = S->p->code;
+  int pc, again;
+  for (pc = S->h; pc <= S->e + 1; pc++) S->live[AT(pc)] = vlocals(S, pc);
+  do {
+    again = 0;
+    for (pc = S->e; pc >= S->h; pc--) {
+      uint64_t u = vlivebefore(S, pc), *live = &S->live[AT(pc)];
+      if (VISLAST(GET_OPCODE(code[pc]))) *live = u;  /* (variables end here) */
+      else if (u & ~*live) {
+        *live |= u;
+        again |= S->lend[AT(pc)] != 0;
+      }
+    }
+  } while (again);
+}
+
 /* the pcs 'h' to 'e' of 'p'.  What cannot be compiled is found out only when a way
    leads there */
 const VScan *vscan (VC *V, const Proto *p, int h, int e) {
   TR *R = V->R;
   VScan *S;
-  const Instruction *code = p->code;
-  int pc, j, n, again;
+  size_t n = (size_t)(e - h) + 2;  /* (and what comes after it) */
+  int j;
   for (j = 0; j < V->nsc; j++)
     if (V->sc[j].p == p && V->sc[j].h == h && V->sc[j].e == e) return &V->sc[j];
-  n = e - h + 1;
   if (p->maxstacksize > VSLOTS - 4 || p->sizelineinfo == 0 ||
-      n > 600 || V->nsc >= VMAXFR) { R->why = "v:size"; return NULL; }
+      n > 601 || V->nsc >= VMAXFR) { R->why = "v:size"; return NULL; }
   S = &V->sc[V->nsc];
   S->p = p; S->h = h; S->e = e;
-  S->live = (uint64_t *)tmem(R, (size_t)(n + 1) * 4 * sizeof(uint64_t));
-  S->lend = (int *)tmem(R, (size_t)(n + 1) * sizeof(int));
-  S->nlocal = (unsigned char *)tmem(R, (size_t)n + 1);
+  S->live = (uint64_t *)tmem(R, n * 4 * sizeof(uint64_t));
+  S->lend = (int *)tmem(R, n * sizeof(int));
+  S->nlocal = (unsigned char *)tmem(R, n);
   if (!S->live || !S->lend || !S->nlocal) return NULL;
-  S->set = S->live + n + 1; S->kill = S->set + n + 1; S->up = S->kill + n + 1;
-#define L_(pc)	((pc) - h)
-  for (pc = h, again = 0; pc <= e; pc++) {
-    int t[2];
-    for (j = vsuccs(code, pc, t); j-- > 0; )
-      if (t[j] <= pc) {
-        if (t[j] < h || (S->lend[L_(t[j])] != 0 && GET_OPCODE(code[pc]) != OP_JMP)) {
-          R->why = "v:loops"; return NULL;
-        }
-        S->lend[L_(t[j])] = pc; again = 1;
-      }
-  }
-  for (pc = again ? h : e + 1; pc <= e; pc++) {  /* (it has loops) does a 'goto' enter one in the middle? */
-    int t[2];
-    if (GET_OPCODE(code[pc]) == OP_TFORPREP) continue;  /* (to its end) */
-    for (j = vsuccs(code, pc, t); j-- > 0; )
-      for (n = pc + 1; n < t[j] && n <= e; n++)
-        if (S->lend[L_(n)] >= t[j] && !luaJ_mutated("t2.val.middle")) {
-          R->why = "v:loops"; return NULL;
-        }
-  }
-  /* what loops write; inner ones come later */
-  for (pc = e; pc >= h; pc--) {
-    int end = S->lend[L_(pc)];
-    for (j = pc; end != 0 && j <= end; j++) {
-      Instruction i = code[j];
-      OpCode op = GET_OPCODE(i);
-      if (S->lend[L_(j)] > end) { R->why = "v:loops"; return NULL; }
-      if (j > pc && S->lend[L_(j)]) {
-        S->set[L_(pc)] |= S->set[L_(j)]; S->kill[L_(pc)] |= S->kill[L_(j)];
-        j = S->lend[L_(j)];
-        if (GET_OPCODE(code[j]) != OP_FORLOOP) continue;
-        i = code[j]; op = OP_FORLOOP;
-      }
-      S->set[L_(pc)] |= vsets(i);
-      if (op == OP_SETTABLE || op == OP_SETI) S->kill[L_(pc)] |= 3 | VBIT(VK_NUM);
-      else if (op == OP_SETUPVAL) S->kill[L_(pc)] |= (uint64_t)7 << VK_UPV(1) | VBIT(VK_UPNUM);
-      else if (op == OP_SETFIELD || op == OP_SETTABUP)
-        S->kill[L_(pc)] |= VBIT(VK_FIELD(tsvalue(&p->k[GETARG_B(i)])));
-    }
-  }
-  /* registers that are read later, or are variables that can be seen */
-  for (j = 0; j < p->sizelocvars && p->locvars[j].startpc <= e + 1; j++) {
-    int from = p->locvars[j].startpc, end = p->locvars[j].endpc;
-    if (end <= h || end <= from) continue;
-    S->nlocal[from < h ? 0 : L_(from)]++;
-    if (end <= e + 1) S->nlocal[L_(end)]--;
-  }
-  for (pc = h; pc <= e + 1; pc++) {
-    if (pc > h) S->nlocal[L_(pc)] = (unsigned char)(S->nlocal[L_(pc)] + S->nlocal[L_(pc) - 1]);
-    S->live[L_(pc)] = vlocals(S, pc);
-  }
-  do {
-    again = 0;
-    for (pc = e; pc >= h; pc--) {
-      int t[2], m = vsuccs(code, pc, t);
-      Instruction i = code[pc];
-      OpCode op = GET_OPCODE(i);
-      uint64_t u = 0, old = S->live[L_(pc)];
-      for (j = 0; j < m; j++)
-        if (t[j] >= h && t[j] <= e + 1)  /* (TESTSET sets its slot only when it jumps) */
-          u |= S->live[L_(t[j])] &
-               ~(op == OP_TESTSET && t[j] != pc + 2 && !luaJ_mutated("t2.val.testset") ? vsets(i) : 0);
-        else u |= vlocals(S, t[j]);  /* (loops are no parts of expressions) */
-      if (op != OP_FORLOOP && op != OP_FORPREP && op != OP_TESTSET) u &= ~vsets(i);
-      u |= vuses(i);
-      if ((op == OP_RETURN || op == OP_TAILCALL) && TESTARG_k(i) &&
-          !luaJ_mutated("t2.val.closes")) u |= vlocals(S, pc);  /* upvalues of others */
-      if (m == 0) old = S->live[L_(pc)] = u;  /* (variables end here) */
-      if (u & ~old) {
-        S->live[L_(pc)] = u | old;
-        again |= S->lend[L_(pc)] != 0;
-      }
-    }
-  } while (again);
-#undef L_
+  S->set = S->live + n; S->kill = S->set + n; S->up = S->kill + n;
+  if (!vloops(S) || !vwrites(S)) { R->why = "v:loops"; return NULL; }
+  vcountlocals(S);
+  vliveness(S);
   V->nsc++;
   return S;
 }

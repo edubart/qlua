@@ -525,6 +525,7 @@ enum { VP_ITEM = -1, VP_UPV = -2 };
 
 #define VFROM(a)	(~(uint64_t)0 << (a))  /* register a and all after it */
 #define FORPREPTO(pc,i)	((pc) + GETARG_Bx(i) + 2)
+#define VISMMBIN(op)	((op) >= OP_MMBIN && (op) <= OP_MMBINK)
 #define VISCMP(op)	((op) >= OP_EQ && (op) <= OP_TESTSET)
 #define VISLAST(op)	((op) >= OP_TAILCALL && (op) <= OP_RETURN1)
 
@@ -535,6 +536,13 @@ enum { VP_ITEM = -1, VP_UPV = -2 };
    put before that.  PURE: it never changes */
 #define PUREG(op,ty,a,b,k,guard)	vemit(V, op, ty, a, b, 0, k, -1, guard)
 #define PURE(op,ty,a,b,k)	PUREG(op, ty, a, b, k, 0)
+
+/* the value 'v' of any type is no nil (a check) */
+#define vnotnil(V,v)	PURE(VO_NZ, 0, PURE(VO_TMPI, TY_INT, v, 0, 0), 0, 0)
+
+/* may the value 'r' be nil?  Then a metamethod may count, and the key may be none */
+#define VMAYNIL(r)	(VI(r)->ty == TY_NIL ||  \
+	((VI(r)->ty == TY_WAYS || VI(r)->ty == TY_OPT) && !luaJ_mutated("t2.obj.maynil")))
 
 /* what is so as long as no table changes its layout, size or metatable; or a tag */
 #define WORLDG(op,ty,a,b,k,guard)	vemit(V, op, ty, a, b, 0, k, VK_WORLD, guard)
