@@ -1829,6 +1829,11 @@ static VR vfound (VC *V, VR t, VR key, int ty) {
   return opt ? append(V, VO_OPT, TY_OPT, r, is, 0, 0, V->st.block) : r;
 }
 
+/* (that of an example, 'vreal', has the tag of its type, but maybe no object) */
+static void vrawcopy (TValue *o, const TValue *from) {
+  o->value_ = from->value_; settt_(o, rawtt(from));
+}
+
 /* field 'key', a string or an object, of tables of more than one layout, or what their
    metatables lead to.  'f->slot': the types that were seen */
 static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
@@ -1843,7 +1848,8 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
   for (i = 0; h != NULL && i < 8; i++) {
     const TValue *ix;
     setnilvalue(o);
-    luaH_get((Table *)(uintptr_t)h, &k, o);
+    if (ttisshrstring(&k)) vrawcopy(o, luaH_Hgetshortstr((Table *)(uintptr_t)h, tsvalue(&k)));
+    else luaH_get((Table *)(uintptr_t)h, &k, o);
     if (!ttisnil(o) || h->metatable == NULL) break;
     ix = luaH_Hgetshortstr(h->metatable, VEVENT(V, TM_INDEX));
     if (ttisnil(ix)) break;
@@ -1853,7 +1859,7 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
   if (all != NULL && ttisnil(o)) {  /* what others have there it may have later */
     for (i = 0; i < 64 && i < (int)sizenode(all) && isempty(gval(gnode(all, i))); i++) ;
     if (i < 64 && i < (int)sizenode(all)) {
-      setobj(V->R->L, o, gval(gnode(all, i)));
+      vrawcopy(o, gval(gnode(all, i)));
       seen |= 1 << vtypeof(o) | 1 << TY_NIL;
     }
     i = 0;
@@ -3874,6 +3880,8 @@ static int vneeds (VC *V) {
     if (VHASX(i->op) && i->d) MARKSNAP(i->d);
     if ((i->op == VO_SLOT && i->ver == 1) || i->op == VO_SLOTN || i->op == VO_SLOTIS)
       V->need[r] = 2;  /* (its type decided something) */
+    if (i->op == VO_RUN) continue;  /* (it looks at all
+                    items, in vain when that loop then has all in memory in each turn) */
     if (VISCHK(i->op) || VISEFF(i->op) || i->op >= VO_PUT)
       vmark(V, stack, r, 2);
   }
