@@ -63,7 +63,7 @@ static int newcallee (lua_State *L, TRVer *v, const TRGuard *g, const Instructio
   luaJ_keepfn(L, clLvalue(o));
   for (f = v->fact; f < e; f++)
     if (f->callee != NULL && f->at.pc == i) {
-      if (f->callee == clLvalue(o)->p) return f->ncallee++ < 2;  /* (it was collected) */
+      if (f->callee == clLvalue(o)->p) return f->ncallee++ < 4;  /* (it was collected) */
       n++;
     }
   if (n == MAXCALLEE) return 0;
@@ -355,10 +355,11 @@ TRCheck vcheckof (const VC *V, const VIns *i) {
 
 /* how often guard 'g' fails before the region gets a version for it.  A compile takes time
    by its size.  Twice as long as in the version before: then a version learns from
-   several of them */
+   several of them.  Not so long for a call: the function that it met may be collected */
 static uint64_t worthwhile (lua_State *L, const JitT2Ref *r, const TRGuard *g) {
   uint64_t n = luaJ_threshold(L, 1), size = n * g->v->size;
-  size = (size << (r->nver < 7 ? r->nver - 1 : 6)) >> 17;
+  int call = GET_OPCODE(*g->v->checks[r->failed].at.pc) == OP_CALL;
+  size = (size << (r->nver < 7 ? r->nver - 1 : 6)) >> (call ? 19 : 17);
   return size > n / 8 ? size : n / 8;
 }
 
