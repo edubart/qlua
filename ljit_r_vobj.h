@@ -150,6 +150,7 @@ static void vsetmeta (VC *V, VR t, VR m, int now) {
   VI(t)->c = m; ((Table *)V->ex[t])->metatable = (Table *)V->ex[m];
   if (now) append(V, VO_STORE, TY_TAB, t, 0, m, at, V->st.block);
   else vwrite(V, VO_STORE, TY_TAB, t, 0, m, 0, at, VK_WORLD);
+  VI(t)->exact = V->st.v[VK_WORLD];
 }
 
 /* the template for a table with the keys of object 'o', which are at the places that the
@@ -196,7 +197,7 @@ static VR vreal (VC *V, VR r) {
   t = append(V, VO_NEW, TY_TAB, 0, 0, 0, k, V->st.block);
   VI(t)->d = x;
   V->ex[t] = e;
-  VI(t)->ver = V->st.v[VK_TAGS];
+  VI(t)->ver = V->st.v[VK_TAGS]; VI(t)->exact = V->st.v[VK_WORLD];  /* (of 'c') */
   if (m) vsetmeta(V, t, m, 1);
   for (j = 0; j < o->n; j++) {  /* (no exit has to know of these stores) */
     int at, kt;

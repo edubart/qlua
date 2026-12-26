@@ -1293,7 +1293,8 @@ static int vlayout (VC *V, VR t) {
 static VR vmeta (VC *V, VR t) {
   Table *h = (Table *)V->ex[t];
   VR m;
-  if (ISFRESH(t)) return VI(t)->c;
+  if (ISFRESH(t) && VI(t)->exact == V->st.v[VK_WORLD]) return VI(t)->c;  /* (as it was
+                                              set on this way, and in this turn) */
   m = WORLD(VO_PTR, TY_TAB, t, 0, (int)offsetof(Table, metatable));
   if (h == NULL || h->metatable == NULL) PURE(VO_IS, 0, m, vkint(V, 0), 0);
   else { PURE(VO_NZ, 0, m, 0, 0); V->ex[m] = h->metatable; }
@@ -2163,7 +2164,9 @@ static void vrunvars (VC *V, int pc, int a, VR i, const VSeen *seen) {
   TValue o;
   if (vseen(V, t, 1, &o) != ty) { V->R->why = "v:item type"; return; }
   arr = ARRAYOF(t);
+  V->floor = V->st.block;  /* (item 1, a constant, is there only in this turn) */
   if (V->st.v[VK_TAG(ty)] != seen->tver && !luaJ_mutated("t2.val.runtag")) {
+    V->floor = 0;
     V->st.s[VF->off + a + 3] = vaddk(V, i, -1);  /* (an exit asks for the item again) */
     V->st.s[VF->off + a + 4] = VDEAD;
     V->st.snap = vsnap(V, pc, &V->st);
@@ -3633,8 +3636,8 @@ static int vregs (VC *V) {
                 V->w[v] * (uint64_t)(V->end[u] - V->pos[u] + 1)) v = u;
           }
           c = V->loc[v];
-          V->loc[v] = (VI(v)->op == VO_SLOT && VI(v)->ty != TY_BOOL &&
-                       !(V->written >> VI(v)->k & 1)) ?
+          V->loc[v] = (VI(v)->op == VO_SLOT && VI(v)->ty != TY_BOOL && VI(v)->k < 64 &&
+                       !(V->written >> VI(v)->k & 1)) ?  /* (more: of an inlined one) */
                       (short)(-1 - VI(v)->k) :
                       VSPILL;
           if (!f && !V->few) { V->few = 1; return vregs(V); }

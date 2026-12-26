@@ -1,41 +1,69 @@
--- the value compiler: registers for code that not every turn runs, and values in
--- memory that only one of two ways changes ('vregs')
-local function lowest (m, n, passes)
-  local moved, last = 0, 0.0
-  for p = 1, passes do
-    for y = 2, n - 1 do
-      for x = 2, n - 1 do
-        local low, lx, ly = m[y][x], x, y
-        for dy = -1, 1 do
-          for dx = -1, 1 do
-            local h = m[y + dy][x + dx]
-            if h < low then low, lx, ly = h, x + dx, y + dy end
-          end
-        end
-        m[ly][lx] = m[ly][lx] + 0.25
-        moved = moved + lx * ly - p; last = last + low
-      end
+-- The value compiler, four programs found by review: a table made in the region gets
+-- its metatable on one way only; variables of an inlined function in slots from 64 on;
+-- the first item of a loop over ipairs, loaded before it is known to be there
+do
+  local M = {}; M.__index = {y = 5}
+  local g = {z = {}}
+  local function f(c)
+    local t = {x = 1}
+    g.z = t
+    if c then setmetatable(t, M) end
+    return t.y
+  end
+  local a, b = 0, 0
+  for i = 1, 300 do
+    local r = f(i % 3 == 0)
+    if r == 5 then a = a + 1 elseif r == nil then b = b + 1 else print("odd", r) end
+  end
+  print(a, b)
+end
+do
+  local M = {}; M.__index = {y = 5}
+  local g = {z = {}}
+  local function f(n)
+    local t = {x = 1}
+    g.z = t
+    local s = ""
+    local k = 0
+    for i = 1, n do
+      if t.y then k = k + 1 end
+      if i == 3 then setmetatable(t, M) end
     end
+    return k
   end
-  return moved, last
+  local a = 0
+  for i = 1, 300 do a = a + f(6) end
+  print(a)
 end
-local m, s = {}, 7
-for y = 1, 12 do
-  m[y] = {}
-  for x = 1, 12 do s = s * 16807 % 2147483647; m[y][x] = s % 64 / 4 end
-end
-print(lowest(m, 12, 20))
-
--- many values in the loop; branches that run always, sometimes, and never
-local function many (n, a, b, c, d, e, f, x, y)
-  local p, q, r, best, at = 1, 2, 3, 0, 0
-  for i = 1, n do
-    p = (p + a * i) % 1009; q = (q + b * p) % 1013; r = r + c - (i & d)
-    if p > q then best = p; x = x + 0.5
-    elseif p == e then best = best + f; at = i; y = y - x end
-    if r > 4000 then r = r - 3999; at = at + 1 end
-    if i > n then a, b, c = b, c, a end
+;(function ()
+  -- slots from 64 on: the value of an inlined function's variable is read again from its
+  -- slot after another one was stored there
+  local refused = table.unpack
+  local function g(a)
+    local p1, p2, p3, p4, p5, p6, p7, p8, p9, p10, p11, p12, p13, p14, p15, p16, p17, p18, p19, p20, p21, p22, p23, p24
+    local a1, a2, a3, a4, a5, a6, a7, a8, a9 = a, a+1, a+2, a+3, a+4, a+5, a+6, a+7, a+8
+    local w = refused({3})
+    a1, a2, a3, a4, a5, a6, a7, a8, a9 = a2, a3, a4, a5, a6, a7, a8, a9, a1
+    refused({3})
+    return a1 .. a2 .. a3 .. a4 .. a5 .. a6 .. a7 .. a8, a9
   end
-  return p, q, r, best, at, a, b, c, x, y
+  local function f(n)
+    local q1, q2, q3, q4, q5, q6, q7, q8, q9, q10, q11, q12, q13, q14, q15, q16, q17, q18, q19, q20, q21, q22, q23, q24, q25, q26, q27, q28, q29, q30, q31, q32, q33, q34, q35, q36
+    local x, y
+    for i = 1, n do x, y = g(1) end
+    return x, y
+  end
+  for i = 1, 40 do local x, y = f(5) if x ~= "23456789" or y ~= 1 then print(i, x, y) return end end
+  print("ok")
+end)()
+do
+  local function f(a, n, l)
+    local s = 0
+    for i = 1, n do
+      local z = i
+      for _, u in ipairs(a) do s = s + u.x + z z = l end
+    end
+    return s
+  end
+  for r = 1, 5 do print(f({{x=1}, {x=2}}, 12, 0.5)) print(f({}, 5, 1.5)) end
 end
-for i = 1, 4 do print(many(500, i, 3, 11, 7, 5, i + 1, 0.5, 100.0)) end
