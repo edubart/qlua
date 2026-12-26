@@ -367,6 +367,13 @@ typedef struct VOb {   /* an object */
 
 typedef struct VHeld { unsigned char on[VNAMES], n[VMAXOB]; } VHeld;
 
+/* the first turn of a loop, compiled apart from the others */
+enum {
+  PEEL_NONE, PEEL_NOW,  /* it is wanted, or being compiled */
+  PEEL_DONE,
+  PEEL_CALL  /* the first call of a generic loop, before its first turn */
+};
+
 /* what 'vbuild' found out about the loop from a pc */
 typedef struct VSeen {
   unsigned char *want; /* [slot]: what else than its type at the start it has to hold
@@ -377,8 +384,7 @@ typedef struct VSeen {
                           where the nodes of the table are */
   unsigned char alt;   /* the functions that a CALL did not find so far ('vchoose') */
   unsigned char run;
-  unsigned char peel;  /* its first turn: 1: is being compiled, 2: was; 3: the call
-                          before a generic one is */
+  unsigned char peel;  /* PEEL_* */
 } VSeen;
 
 /* a function whose code is in the region: 0: its own; others: inlined at a call */

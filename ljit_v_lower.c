@@ -626,7 +626,7 @@ static int vrefused (VC *V, int pc, int *isnew) {
     if (V->f == 0) return pc;
     return vt1(V, pc) ? pc + 1 : -1;
   }
-  V->fr[0].seen[V->lp[p].head - V->fr[0].sc->h].peel = 0;
+  V->fr[0].seen[V->lp[p].head - V->fr[0].sc->h].peel = PEEL_NONE;
   *isnew = 1;
   return vreopen(V, p);  /* loops around it: once more */
 }
@@ -664,7 +664,8 @@ static int vinstr (VC *V, int pc, int *isnew) {
   OpCode op = GET_OPCODE(i);
   int p, a = GETARG_A(i);
   VR t;
-  if (h && !*isnew && GET_OPCODE(F->code[h]) != OP_FORLOOP && F->seen[pc - H].peel != 1) {
+  if (h && !*isnew && GET_OPCODE(F->code[h]) != OP_FORLOOP &&
+      F->seen[pc - H].peel != PEEL_NOW) {
     int b = V->st.block;
     if ((V->bl[b].snap || b == 0) && (V->nb > 1 || pc != H || V->f > 0)) {
       if ((V->st.block = (VR)newblock(V, b)) == 0) return -1;  /* (what is put before
@@ -730,7 +731,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
           vtruth(V, c = RD(a + 3)) != 0) { R->why = "v:iterator"; goto refuse; }
       ra[3] = RD(a + 2); ra[2] = c;
       pc += 1 + GETARG_Bx(i);
-      F->seen[pc + 2 - GETARG_Bx(F->code[pc + 1]) - H].peel = 3;
+      F->seen[pc + 2 - GETARG_Bx(F->code[pc + 1]) - H].peel = PEEL_CALL;
       return pc;
     }
     case OP_TFORLOOP: {  /* (only ways where there is a value come here) */
@@ -746,7 +747,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
       if (op == OP_TFORCALL && VI(RD(a))->ty == TY_FN)
         { if (vcall(V, pc)) return 0; goto refuse; }
       if (op == OP_TFORCALL && RD(a) != vkbits(V, TY_CFN, ADDR(luaJ_next)) &&
-          !V->lp[V->cur].run && F->seen[pc + 2 - GETARG_Bx(F->code[pc + 1]) - H].peel != 1)
+          !V->lp[V->cur].run && F->seen[pc + 2 - GETARG_Bx(F->code[pc + 1]) - H].peel != PEEL_NOW)
         { R->why = "v:iterator"; goto refuse; }  /* (another one before) */
       p = pc;
       pc = op == OP_TFORCALL && RD(a) == vkbits(V, TY_CFN, ADDR(luaJ_next)) ?
@@ -856,10 +857,10 @@ int vbuild (VC *V) {
       Instruction i = F->code[pc];
       OpCode op = GET_OPCODE(i);
       if (op == OP_FORLOOP || op == OP_TFORLOOP)
-        F->seen[pc + 1 - GETARG_Bx(i) - F->sc->h].peel = 0;
+        F->seen[pc + 1 - GETARG_Bx(i) - F->sc->h].peel = PEEL_NONE;
       else if (op == OP_JMP && GETARG_sJ(i) < 0 &&
                F->sc->lend[pc + 1 + GETARG_sJ(i) - F->sc->h] == pc)
-        F->seen[pc + 1 + GETARG_sJ(i) - F->sc->h].peel = 0;
+        F->seen[pc + 1 + GETARG_sJ(i) - F->sc->h].peel = PEEL_NONE;
       pc++;
       continue;
     }

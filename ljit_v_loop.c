@@ -349,8 +349,9 @@ static void vwiden (VC *V, const VLoop *L, int s, VR p, VR v) {
   VFrame *F = &V->fr[L->f];
   VSeen *seen = &F->seen[L->head - F->sc->h];
   int has = vrange(V, p), ty = vjoin(has, vrange(V, v)), k, j;
-  if (seen->peel != 2 && (s >= VFLD || ty != TY_MIX || (has == TY_INT && VI(v)->ty == TY_FLT)))
-    seen->peel = 1;
+  if (seen->peel != PEEL_DONE &&
+      (s >= VFLD || ty != TY_MIX || (has == TY_INT && VI(v)->ty == TY_FLT)))
+    seen->peel = PEEL_NOW;
   else if (s < VFLD) {
     if (seen->want == NULL &&
         (seen->want = (unsigned char *)tmem(V->R, VFLD)) == NULL) return;
@@ -609,10 +610,10 @@ int vreopen (VC *V, int l) {
   VSeen *seen = &F->seen[L.head - F->sc->h];
   VR bad = V->bad;
   V->bad = 0; V->redo = 0;
-  for (k = 1; k <= L.end - L.head; k++) seen[k].peel = 0;
+  for (k = 1; k <= L.end - L.head; k++) seen[k].peel = PEEL_NONE;
   V->f = L.f; vcut(V, l); V->pc = L.head;
   if (bad) vreal(V, bad);
-  if (seen->peel != 1) return vopen(V, L.head, a, L.run) ? L.head : -1;
+  if (seen->peel != PEEL_NOW) return vopen(V, L.head, a, L.run) ? L.head : -1;
   if (L.run) vrunvars(V, L.end - 1, a, RD(a + 3), seen);
   return V->R->why == NULL ? L.head : -1;
 }
@@ -622,8 +623,8 @@ int vreopen (VC *V, int l) {
 int vback (VC *V, int pc, int head, int last, int a, int run) {
   VSeen *seen = &VF->seen[head - VF->sc->h];
   int res;
-  if (seen->peel & 1) {  /* the end of the first turn, or the way in */
-    seen->peel = seen->peel == 1 ? 2 : 0;
+  if (seen->peel == PEEL_NOW || seen->peel == PEEL_CALL) {  /* here the loop begins */
+    seen->peel = seen->peel == PEEL_NOW ? PEEL_DONE : PEEL_NONE;
     if (a < 0) {
       int b = newblock(V, V->st.block);
       if (b == 0) return -1;
@@ -632,7 +633,7 @@ int vback (VC *V, int pc, int head, int last, int a, int run) {
     return vopen(V, head, a, run) ? head : -1;
   }
   if ((res = vclose(V, pc)) < 0) return vreopen(V, V->cur);
-  seen->peel = 0;
+  seen->peel = PEEL_NONE;
   return res ? last + 1 : -1;
 }
 
@@ -647,7 +648,7 @@ int vturn (VC *V, int pc) {
   VSeen *seen = &F->seen[head - F->sc->h];
   const VLoop *L = &V->lp[V->cur];
   int mem = V->cur && L->mem && L->head == head && L->f == V->f;
-  if (seen->peel == 1 || mem) {  /* here is what VO_LOOP does otherwise */
+  if (seen->peel == PEEL_NOW || mem) {  /* here is what VO_LOOP does otherwise */
     VR c = run ? seen->count : RD(a), iv = RD(a + (run ? 3 : 2));
     VR step = run ? vkint(V, 1) : mem ? RD(a + 1) : vstepk(V, head, a + 1);
     VState st;
@@ -665,7 +666,7 @@ int vturn (VC *V, int pc) {
     }
     V->st = st;
     if (no == 0) {
-      if (!mem) seen->peel = 2;
+      if (!mem) seen->peel = PEEL_DONE;
       V->dead = 1;
       return last + 1;
     }
