@@ -646,7 +646,9 @@ int luaJ_nextkey (lua_State *L, Table *t, const TValue *key, StkId out) {
   if (ttisinteger(key) && l_castS2U(ivalue(key)) - 1u < asize) i = cast_uint(ivalue(key));
   else if (ttisshrstring(key)) {
     const Node *n = gnode(t, lmod(tsvalue(key)->hash, size));
-    while (keyval(n).gc != gcvalue(key)) {  /* (its value may be gone, so it can be dead) */
+    /* its value may be gone, so it can be dead; 'true' as key may have any 'keyval' */
+    while (keyval(n).gc != gcvalue(key) || (!keyisshrstr(n) && !keyisdead(n) &&
+                                            !luaJ_mutated("t2.val.nextkeytag"))) {
       if (gnext(n) == 0) return -1;
       n += gnext(n);
     }
