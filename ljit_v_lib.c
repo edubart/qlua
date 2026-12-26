@@ -705,7 +705,7 @@ static VR vfieldof (VC *V, const VLibCall *c) {
   o = vseenkey(V, h, s);
   if (V->R->why == NULL && isabstkey(o)) return vconstbits(V, TY_NIL, 0);
   if (V->R->why || ttisnil(o)) return (VR)fail(V->R, "v:rawget");
-  return vnamed(V, t, s, 0, 0);
+  return luaJ_mutated("t2.val.rawnil") ? vnamed(V, t, s, 0, 0) : vrawnamed(V, t, s);
 }
 
 /* table.insert(t, v) */

@@ -751,6 +751,7 @@ V_FUNC VR vanynamed (VC *V, VR t, const TString *key);
 V_FUNC VR vgetfield (VC *V, VR t, const TString *key);
 V_FUNC void vsetfield (VC *V, VR t, const TString *key, VR v);
 V_FUNC VR vnamed (VC *V, VR t, const TString *key, VR v, VR guard);
+V_FUNC VR vrawnamed (VC *V, VR t, const TString *key);
 V_FUNC VR vupval (VC *V, int n, VR v);
 
 

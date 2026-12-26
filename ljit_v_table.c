@@ -880,13 +880,23 @@ VR vnamed (VC *V, VR t, const TString *key, VR v, VR guard) {
       P.guard = vemit(V, VO_TAG, TY_STR, P.base, 0, 0, P.off + (int)offsetof(Node, u.key_tt),
                       VK_TAGS, P.guard);
   }
-  if (ty == TY_NIL && v == 0 && !luaJ_mutated("t2.val.rawnil") &&
-      (meta || GET_OPCODE(VF->code[V->pc]) == OP_CALL)) {
-    V->R->why = "v:field"; return 1;  /* (a nil that was just stored; 'rawget' and metamethods
-                                         do not inherit) */
-  }
   if (v) { vputfield(V, t, &P, v, ty); return 0; }
-  return ty == TY_NIL ? vinherit(V, t, key) : vreadat(V, &P, ty);
+  if (ty != TY_NIL) return vreadat(V, &P, ty);
+  if (!meta) return vinherit(V, t, key);
+  V->R->why = "v:field"; return 1;  /* (metamethods are not inherited) */
+}
+
+/* field 'key' of table 't', which the table that was seen has, without metamethods */
+VR vrawnamed (VC *V, VR t, const TString *key) {
+  VPlace P;
+  int ty;
+  if (!vfieldplace(V, t, key, 0, &P)) return 1;
+  ty = vtypeof(P.seen);
+  if (!ISFRESH(t)) {
+    if (P.off < VFIELD / 2) ty = vexpect(VFACT, ty);
+    vcheckat(V, &P, &ty);
+  }
+  return vreadat(V, &P, ty);
 }
 
 /* the slot of the region's function that upvalue 'n' is, now at 'o', or -1.  When a check
