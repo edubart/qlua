@@ -22,7 +22,7 @@ Speed against LuaJIT 2.1: geomeans of wall time, above 1 means faster. A cloud m
 
 So the goal, 1.0x LuaJIT, is reached on each of the sets, but not on every program. The 178 programs are these and 35 more, which are not in the tree (18 at 1.55 and 17 at 1.46). All print the same as stock Lua.
 
-`jit-next2` has the optimizer of the first two rounds, `jit-next3` another one (below) in its place. Over the 178 programs it takes 0.91 of `jit-next2`'s time, and 0.99 of the time of 33893f3b, the state before the last simplifications. The one change of the JIT's code since the measured state is a line for operators between an object and nil (e7e3f0a4).
+`jit-next2` has the optimizer of the first two rounds, `jit-next3` another one (below) in its place. Over the 178 programs it takes 0.91 of `jit-next2`'s time, and 0.99 of the time of 33893f3b, the state before the last simplifications. Five small changes of the JIT's code came after the measured state and were not timed as a whole: operators between an object and nil stay in the region (e7e3f0a4), a check at the start of counted loops went (2f8eddce), and fields stored again after a collection take the node that stock gives them (7df09020), compiled code goes on where the stack moved in a function that it called (f9563d44), and an inlined function's upvalues are read after the check which function it is (3feed500).
 
 | time of `jit-next3` against `jit-next2` | known programs | programs that nobody read while working on the JIT |
 |:---|---:|---:|
@@ -34,7 +34,7 @@ So on everyday programs that it was not tuned on, `jit-next3` is about 5% slower
 
 Not measured again since 2026-12-23: the i9-14900K, and peak memory (then 1.4 times stock's, 1.2 times LuaJIT's). `bench/run.sh` gives the tables per program (`bench/results/`).
 
-- **Size**: 22,264 lines in `ljit*.c` and `ljit*.h`, without the generated `ljit_stencils.h` and what only test builds contain (`ljit_v_test.c`, `ljit_r_mutate.c`). Lua's core has 22,564, `jit-next2` 23,724, and this branch had 32,200 while it held both region compilers (82faec23). The limit is twice Lua's core, 45,128. The generator has 1,384 lines of Lua more.
+- **Size**: 22,277 lines in `ljit*.c` and `ljit*.h`, without the generated `ljit_stencils.h` and what only test builds contain (`ljit_v_test.c`, `ljit_r_mutate.c`). Lua's core has 22,564, `jit-next2` 23,724, and this branch had 32,200 while it held both region compilers (82faec23). The limit is twice Lua's core, 45,128. The generator has 1,384 lines of Lua more.
 - **Compiling**: tier 1 compiles a function after 64 calls or loop turns, tier 2 a loop or function after 1024 more. A region gets a new version when one check has failed once for each 512 bytes of its code, twice as often with each version before it, 32 times at least, and in one of 32 entries (`worthwhile` in `ljit_v_learn.c`).
 
 ## Goal and rules
@@ -150,7 +150,7 @@ Bugs of stock Lua 5.5 are the same here: they are reported upstream, not fixed i
 `testes-jit/check.sh` (about 3 minutes on 16 CPUs) and `check.sh --full` (10 to 15). The full check has:
 
 - the upstream suite with everything compiled, with an exit after every instruction and with the JIT off, also with assertions, sanitizers and a stack that moves at every chance;
-- about 800 Lua programs compared with stock Lua (`testes-jit/run.sh`: 759 cases of the JIT, and a suite with libraries of other authors), without the JIT, with tier 1 only and with both tiers; the suite and the cases of that time ran 96% of the lines of stock's C code;
+- about 800 Lua programs compared with stock Lua (`testes-jit/run.sh`: 761 cases of the JIT, and a suite with libraries of other authors), without the JIT, with tier 1 only and with both tiers; the suite and the cases of that time ran 96% of the lines of stock's C code;
 - tens of thousands of generated programs from 82 generators, some without debug information;
 - mutation testing: each of the about 450 guards and decisions is removed once, and a test must notice (known exceptions: `KNOWN` in `mutate.sh`);
 - checks of regions while they run (`ljit_v_test.c`): each value that is used again, and each tag, layout and bound that a region relies on, is compared with memory by plain C;
@@ -158,6 +158,8 @@ Bugs of stock Lua 5.5 are the same here: they are reported upstream, not fixed i
 - a verifier of the machine code against what GCC produced.
 
 Independent reviewers found what these checks had passed, each time after a large change: six bugs in the region compiler, a crash after a hook had yielded, a call into a freed function, a loop counter changed to a float by `debug.setlocal`. All are fixed and have a case. **A large change needs such a review.**
+
+The last crash was found only on the morning of 2026-12-26, by a generated program (`fuzzgen_reg.lua`, seed 7032), after the final review of `jit-next3`: a loop that called the function in a variable twice could read upvalues before the check which function it was, with default settings, too. It is cured in 3feed500 (case `t2_val_isguard.lua`). When this was written, the full check on 3feed500 was still running, so its result is not in this report.
 
 Four reviewers looked at the code of 2026-12-22, three of them only at mixtures of subsystems: collector, barriers, closures and finalizers; coroutines, to-be-closed variables, errors and the stack; hooks and the debug library. About 100,000 more programs: no wrong result. Their generators (`gc`, `coro`, `hook`) are part of the check. 400,000 programs of the eight older generators passed too.
 
@@ -226,7 +228,7 @@ Measured on 2026-12-24 and 25 and left out (instructions, if nothing else is sai
 Results are right in all of them. Found by the reviews of 2026-12-26; all but the one about shared methods were measured again on 79f4c174.
 
 - A `while` that is the first statement in the body of a `for`: both loops begin at the same instruction, and the region compiler refuses the outer one (`vloops`, `ljit_v_scan.c`). 2.3 times the time of the same loop with a `local` before the `while`.
-- Functions made by `load` and run once, with loops of about 100 turns, take 2.4 times as long as without the JIT: tier 1 compiles them for a few turns. With 1,000 turns both are level, with 1,600 the JIT loses again (1.3 times, tier 2), with 5,000 it takes 0.6 of the time. Counting a function's size into the threshold may help.
+- Functions made by `load` and run once, with loops of about 100 turns, take 2.4 times as long as without the JIT: tier 1 compiles them for a few turns. With 1,000 turns both are level, with 1,600 the JIT loses again (1.2 to 1.3 times, tier 2), with 5,000 it takes 0.6 of the time. Counting a function's size into the threshold may help.
 - Methods shared by classes whose objects have different layouts: about 1.2 times slower than before 27e84e15, which made arena_game 15 to 33% faster.
 - With the collector stopped, a loop that makes tables which nothing needs until `collectgarbage("count")` has grown: 100 times slower than the interpreter, since those tables are not made and the count hardly grows.
 
