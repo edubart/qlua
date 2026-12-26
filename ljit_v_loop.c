@@ -42,20 +42,21 @@ static int vmeet (VC *V, VState *x, VState *y, int pc) {
     if (s < VFLD && (x->s[s] = vunsettle(V, u, v)) != 0) continue;
     u = vrd(V, &q, s); v = vrd(V, y, s);
     VDECIDED(u); VDECIDED(v);
-    if (u == v) ;
-    else if (VI(u)->ty != VI(v)->ty || VPAIR(u) || VI(u)->ty == TY_WAYS) {
-      VR tu, tv;
-      if (ISNUM(u) && ISNUM(v)) {
+    if (u != v) {
+      int ty = vjoin(vrange(V, u), vrange(V, v));
+      VR r, tu, tv;
+      if (ty == TY_MIX) {
         u = vfloatof(V, u, &q, pc, &tu); v = vfloatof(V, v, y, pc, &tv);
-        u = vphinum(V, u, v, tu, tv, j);
+        r = vphinum(V, u, v, tu, tv, j);
       }
-      else if (s < VFLD && vcanopt(V, u, v)) u = vphiopt(V, u, v, j);
-      else u = vputany(V, u, v, &q, y, j);
+      else if (ty == TY_WAYS || (ty > TY_OPT && s >= VFLD)) r = vputany(V, u, v, &q, y, j);
+      else if (ty > TY_OPT) r = vphiopt(V, u, v, ty - TY_OPT, j);
+      else {
+        r = append(V, VO_PHI, ty, u, v, 0, 0, j);
+        V->ex[r] = V->ex[u];
+      }
       if (V->R->why) return 0;
-    }
-    else {
-      VR r = append(V, VO_PHI, VI(u)->ty, u, v, 0, 0, j);
-      V->ex[r] = V->ex[u]; u = r;
+      u = r;
     }
     x->s[s] = u;
   }
