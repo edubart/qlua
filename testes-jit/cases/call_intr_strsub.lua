@@ -1,4 +1,4 @@
--- string.sub / string.char intrinsics (ljit_s_intr.c): every argument
+-- string.sub / string.char intrinsics (ljit_r_lib.c): every argument
 -- class through every selection shape ('s:sub', 'string.sub', local and
 -- upvalue 'sub'), fallbacks (coercions, floats, errors, other callees
 -- named 'sub'/'char', hooks).  The GC point of both is covered by

@@ -1,5 +1,5 @@
--- type / select intrinsics (ljit_s_intr.c, CALL__itype, CALL__isel,
--- CALL__isel0): every argument class, fixed and variable argument counts,
+-- type / select intrinsics:
+-- every argument class, fixed and variable argument counts,
 -- fallbacks (coercions, floats, errors, no arguments, other callees named
 -- 'type'/'select', hooks).  Every result is printed.  The GC point of
 -- 'type' is covered by call_intr_type_gcpoint.lua.

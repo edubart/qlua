@@ -55,7 +55,6 @@ done
 # catches it (mutate.sh then says so).
 KNOWN="
 t2.val.setvwatch only regions of the old compiler ask whether methods changed (tr_leadsto1)
-t2.val.setkwatch the same
 t2.op.size only keeps a read inside the hash part: the check of the key behind it fails as well
 t2.items.step a loop whose step is not 1 is not taken before the check (shortloop)
 t1.append.sthere no template comes to the insertion with a name that has a value
@@ -64,7 +63,7 @@ t1.lib.str.memory needs a refused allocation, which only the ltests build has (c
 # Decision mutants: points whose mutant changes what the JIT decides, not
 # how a program behaves; caught when decide.sh's pinned decisions change, or a
 # loop does not come back to its regions (recover.sh).
-DECIDE="t1.lib.setmt.mode t2.ver.cap t2.work"
+DECIDE="t2.ver.cap t2.work"
 T0=$(date +%s%N)
 case ${CC:-gcc} in   # (as in check.sh, which exports it and builds the second)
   gcc) STOCK=${STOCK:-$SRC/bench/.build/lua-stock} ;;

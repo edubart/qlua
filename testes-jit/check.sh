@@ -223,6 +223,7 @@ else
     step fuzz-val fuzz val $(from 1000) thr0,exit,r1
     step fuzz-fill fuzz fill $(from 1000) thr0,exit,r1
     step fuzz-opt fuzz opt $(from 1000) thr0,exit,r1
+    step fuzz-ways fuzz ways $(from 1000) thr0,exit,r1
     step fuzz-live fuzz live $(from 1000) def,thr0,exit,r1
     step fuzz-open fuzz open $(from 1000)
     step fuzz-dead fuzz dead $(from 1000)
@@ -269,6 +270,7 @@ else
     step fuzz-val fuzz val 1..400
     step fuzz-fill fuzz fill 1..400
     step fuzz-opt fuzz opt 1..400
+    step fuzz-ways fuzz ways 1..400
     step fuzz-live fuzz live 1..300
     step fuzz-dead fuzz dead 1..200
     step fuzz-temps fuzz temps 1..500 def,thr0,exit,r0,r1

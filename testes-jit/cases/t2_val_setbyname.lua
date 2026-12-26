@@ -193,3 +193,27 @@ local function counts(keys, n)
   return new, seen[keys[1]]
 end
 for _ = 1, 3 do print(counts(short, 200)); print(counts(objects, 200)) end
+-- a method that a loop calls is replaced by a key in a variable
+do
+  local C = {}
+  C.__index = C
+  function C.get(o, i) return i end
+  C.other = C.get
+  local function set(t, keys, v, n)
+    for r = 1, n do
+      for i = 1, #keys do t[keys[i]] = v end
+    end
+  end
+  local names, both = {"other", "more"}, {"other", "get"}
+  local function run(o, n)
+    local s = 0
+    for i = 1, n do
+      s = s + o:get(i)
+      if i % 10 == 0 then
+        set(C, i % 20 == 0 and both or names, function (o, k) return k + i end, 3)
+      end
+    end
+    return s
+  end
+  for r = 1, 5 do print("a method by a key", run(setmetatable({}, C), 100)) end
+end

@@ -1,4 +1,4 @@
--- math.random without a C call (CALL__mrand0, 1, 2 in ljit_s_intr.c): the same
+-- math.random without a C call (regions): the same
 -- numbers from the same state as the library, also after an interval of one
 -- value (t1.rand.one); an empty one (t1.rand.empty), arguments that are no
 -- integers (t1.rand.int, .int1, .int2), hooks and another function

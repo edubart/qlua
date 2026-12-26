@@ -2,6 +2,18 @@
 ** $Id: ljit_v_table.c $
 ** The region compiler (ljit_v.h): arrays, fields and upvalues
 ** See Copyright Notice in lua.h
+**
+** Each access has three steps:
+**   1. where: the PLACE of an item ('vitemat'), a field ('vfieldplace': as in the table
+**      that was seen, with a check that this one is laid out like it) or an upvalue;
+**   2. what: a check that the value there has the type that was seen ('vitemchk' for all
+**      items of a loop at once or for one, 'vcheckat' for the others);
+**   3. 'vreadat' or 'vwriteat', which need that check: it is the place's 'guard'.
+** What had other layouts is searched by its name ('vfound'), and what had several types
+** goes by way of a slot, with its tag ('vany', 'vsetany').
+**   Memory is of several kinds (VK_*), and the state has a version of each: a load of
+** the same place in the same version is the same value.  A store makes a new version
+** of the kinds that it may change ('vwrite', 'vtagged').
 */
 
 #define ljit_v_table_c
@@ -18,8 +30,6 @@
 
 
 #define VAT_(f,pc)	((pc) - V->fr[f].sc->h)
-#define VK_UPTAG	15	/* tags of upvalues */
-#define VK_UPAT	16	/* where upvalues are: nothing in an era changes it */
 #define UPAT(op,ty,a,k)	vemit(V, op, ty, a, 0, 0, k, VK_UPAT, 0)
 #define VTMP	VSPARE	/* the first of these */
 
@@ -195,8 +205,6 @@ const TValue *vseenkey (VC *V, Table *h, const TString *key) {
   return o;
 }
 
-#define VISEVENT(key)	(getshrstr(key)[0] == '_' && getshrstr(key)[1] == '_')
-
 /* the metatable 'm' (0: none) has no metamethod 'e' */
 void vhasnt (VC *V, VR m, TMS e, VR guard) {
   if (m && vlayout(V, m, &guard) && !isabstkey(vseenkey(V, (Table *)V->ex[m], VEVENT(V, e))))
@@ -291,7 +299,7 @@ VR vfirst (VC *V, const VLoop *L, VR inv, int sub, lua_Integer k, int *kf) {
 void vitemchk (VC *V, VR t, VPlace *P, int *pty) {
   VR inv, b = P->index;
   lua_Integer k = -P->off / 8;
-  const TRFact *far = vfact(V, VF->code + V->pc);
+  const TRFact *far = VFACT;
   int ty = *pty, sub, l = b ? vinduct(V, b, &inv, &sub) : 0;
   VR in;
   if (far && far->failed & FAILED_EARLY) l = 0;
@@ -356,7 +364,7 @@ static GCObject *vseenobj (VC *V, VR r) {
 
 /* t[i], where i is a string or an object; 'v': the value to be stored, or 0 */
 static VR vkeyed (VC *V, VR t, VR i, VR v) {
-  TRFact *f = vfact(V, VF->code + V->pc);
+  TRFact *f = VFACT;
   Table *h = (Table *)V->ex[t];
   int ty = VI(i)->ty, k;
   GCObject *obj;
@@ -425,11 +433,12 @@ VR vtmp (VC *V, VR g, int at, int ty, VR sn) {
 VR vany (VC *V, VR t, VR b, VR name, int k, int ty) {
   VR sn = vsnapnow(V), g = append(V, VO_GET, 0, t, b, name, k, V->st.block), r;
   VI(g)->exit = sn;
-  if (V->tmp == 0) V->tmp = 1;
+  vnewspare(V, 0);
   if (ty == TY_WAYS) {  /* (the next one comes to the same slot) */
-    if (V->tmp >= VMAXSPARE) { V->R->why = "v:types"; return 1; }
-    VI(append(V, VO_COPY, 0, 0, 0, 0, VSPARE | V->tmp, V->st.block))->d = VSPARE;
-    return append(V, VO_ANY, TY_WAYS, 0, 0, 0, V->tmp++, V->st.block);
+    int to = vnewspare(V, 1);
+    if (to == 0) return 1;
+    VI(append(V, VO_COPY, 0, 0, 0, 0, VSPARE | to, V->st.block))->d = VSPARE;
+    return append(V, VO_ANY, TY_WAYS, 0, 0, 0, to, V->st.block);
   }
   if (ty >= TY_OPT) {  /* that, or a nil */
     r = append(V, VO_TMP, ty -= TY_OPT, g, 0, 0, 2, V->st.block);
@@ -444,7 +453,7 @@ VR vany (VC *V, VR t, VR b, VR name, int k, int ty) {
 static void vsetany (VC *V, VR t, VR b, VR name, int k, VR v) {
   int mix = VI(v)->ty == TY_MIX, j;
   VR sn = vsnapnow(V);
-  if (V->tmp == 0) V->tmp = 1;
+  vnewspare(V, 0);
   append(V, VO_PUT, 0, mix ? VI(v)->a : v, 0, 0, VTMP, V->st.block);
   if (mix) append(V, VO_PUT, 0, VI(v)->b, 0, 0, VTAGOF | VTMP, V->st.block);
   vwrite(V, VO_SET, 0, t, b, name, 0, k, VK_ARR);
@@ -462,7 +471,7 @@ static void vsetany (VC *V, VR t, VR b, VR name, int k, VR v) {
    it may be the item after the last one */
 static void vputitem (VC *V, VR t, VR b, lua_Integer k, VR v, int ty) {
   int vt = VI(v)->ty;
-  const TRFact *f = vfact(V, VF->code + V->pc);
+  const TRFact *f = VFACT;
   VPlace P;
   VR sn;
   if (f && (f->failed & (FAILED_PLACE | FAILED_AGAIN))) {
@@ -532,7 +541,7 @@ static int vonetype (int seen) {
 /* the type that the item b + k of 't' has, or 'store': had, as far as is known (0: not);
    '*o': it, or one like it */
 static int vitemtype (VC *V, VR t, VR b, lua_Integer k, int store, TValue *o) {
-  const TRFact *f = vfact(V, VF->code + V->pc);
+  const TRFact *f = VFACT;
   VR inv;
   int ty, sub;
   setnilvalue(o);
@@ -542,7 +551,7 @@ static int vitemtype (VC *V, VR t, VR b, lua_Integer k, int store, TValue *o) {
     if (ty == 0 && !store) ty = vsuchitem(V, t, 0, o);
   }
   else if (store && f == NULL && vappends(V, t, b, k)) ty = 0;
-  ty = vexpect(vfact(V, VF->code + V->pc), ty);
+  ty = vexpect(VFACT, ty);
   if (!store && ty == 0 && f == NULL && b && vinduct(V, b, &inv, &sub))
     ty = TY_FLT;  /* (a table that a loop goes through will have items) */
   return ty;
@@ -559,7 +568,7 @@ static VR vmanyitem (VC *V, VR t, VR b, lua_Integer k, int is, int ty, TValue *o
 
 /* t[i], or 'v' is stored there */
 VR vitem (VC *V, VR t, VR i, VR v) {
-  TRFact *f = vfact(V, VF->code + V->pc);
+  TRFact *f = VFACT;
   TValue o;
   lua_Integer k;
   VR b, r;
@@ -640,7 +649,7 @@ static VR vfound (VC *V, VR t, VR key, int ty) {
   int opt = ty >= TY_OPT;
   VR node = WORLD(VO_FIND, TY_TAB, t, key, 0), is = 0, r;
   VPlace P = vfieldat(node, 0, VK_FIELD((const TString *)V->ex[key]), NULL);
-  if (V->tmp == 0) V->tmp = 1;
+  vnewspare(V, 0);
   if (opt) is = TAGGED(VO_ATIS, TY_INT, node, t, ty -= TY_OPT);
   else {
     P.guard = vemit(V, VO_ATTAG, ty, node, 0, 0, ty, VK_TAG(ty), 0);
@@ -748,7 +757,7 @@ static VR vanyfield (VC *V, VR t, VR key, TRFact *f) {
 /* the same for the field of this instruction, once its layout did not tell */
 VR vanynamed (VC *V, VR t, const TString *key) {
   V->R->why = NULL;
-  return vanyfield(V, t, vkname(V, key), vfact(V, VF->code + V->pc));
+  return vanyfield(V, t, vkname(V, key), VFACT);
 }
 
 /* Is field 'key' of 't' read or stored at the place that was seen?  If there were other
@@ -772,7 +781,7 @@ static int vfixed (VC *V, VR t, const TString *key, const TRFact *f, int any) {
    tell (a dead key) */
 VR vgetfield (VC *V, VR t, const TString *key) {
   if (V->R->why || !ISTAB(t)) return 1;
-  if (vfixed(V, t, key, vfact(V, VF->code + V->pc),
+  if (vfixed(V, t, key, VFACT,
              FAILED_PLACE | FAILED_AGAIN | FAILED_OTHER)) {
     VR r = vnamed(V, t, key, 0, 0);
     if (V->R->why == NULL) return r;
@@ -783,7 +792,7 @@ VR vgetfield (VC *V, VR t, const TString *key) {
 /* field 'key' of 't' becomes 'v': at its place, or by its name if that failed.
    (Names of metamethods: tier 1, if so) */
 void vsetfield (VC *V, VR t, const TString *key, VR v) {
-  const TRFact *f = vfact(V, VF->code + V->pc);
+  const TRFact *f = VFACT;
   if (V->R->why || !ISTAB(t)) return;
   if (VISEVENT(key) || vfixed(V, t, key, f, FAILED_PLACE)) {
     (void)vnamed(V, t, key, v, 0);
@@ -801,7 +810,7 @@ static VR vinherit (VC *V, VR t, const TString *key) {
 /* '*P': the place of field 'key' in 't', by the table that was seen, and a check that it is
    that; the absent key as 'P->seen': 't' does not have it.  'guard': what 't' needs */
 static int vfieldplace (VC *V, VR t, const TString *key, VR guard, VPlace *P) {
-  const TRFact *f = vfact(V, VF->code + V->pc);
+  const TRFact *f = VFACT;
   Table *h = (Table *)V->ex[t];
   const TValue *o;
   if (h != NULL && !isabstkey(o = vseenkey(V, h, key)) && !ISFRESH(t) &&
@@ -835,7 +844,7 @@ static void vputfield (VC *V, VR t, const VPlace *P, VR v, int ty) {
 
 /* field 'key' of table 't': loaded, or 'v' is stored.  'guard': what 't' needs */
 VR vnamed (VC *V, VR t, const TString *key, VR v, VR guard) {
-  const TRFact *f = vfact(V, VF->code + V->pc);
+  const TRFact *f = VFACT;
   int ty, meta = VISEVENT(key);
   VPlace P;
   if (!ISTAB(t)) return 1;
@@ -857,7 +866,7 @@ VR vnamed (VC *V, VR t, const TString *key, VR v, VR guard) {
       ty = 0;  /* (it was another each time) */
     else if (P.off < VFIELD / 2)
       ty = (v && VI(v)->ty == TY_MIX && ISNUMTY(ty)) ? TY_MIX :
-           vexpect(vfact(V, VF->code + V->pc), ty);
+           vexpect(VFACT, ty);
     vcheckat(V, &P, &ty);
     if (v && (ty == 0 || ty == TY_NIL))  /* the key may be dead */
       P.guard = vemit(V, VO_TAG, TY_STR, P.base, 0, 0, P.off + (int)offsetof(Node, u.key_tt),
@@ -872,7 +881,7 @@ VR vnamed (VC *V, VR t, const TString *key, VR v, VR guard) {
    that of the turn before has its own variables) */
 static int vupslot (const VC *V, int n, const TValue *o) {
   const Proto *p = V->fr[0].sc->p, *q = VF->sc->p;
-  const TRFact *f = vfact(V, VF->code + V->pc);
+  const TRFact *f = VFACT;
   const TValue *base = s2v(V->R->base);
   int i = 0;
   if (f && (f->failed & FAILED_OTHER) && q->upvalues[n].instack)
@@ -907,7 +916,7 @@ VR vupval (VC *V, int n, VR v) {
     UPAT(VO_NUPS, 0, a, 0);
   }
   ty = (v && VI(v)->ty == TY_MIX && ISNUMTY(ty)) ? TY_MIX :
-       vexpect(vfact(V, VF->code + V->pc), ty);
+       vexpect(VFACT, ty);
   if (v && ty != TY_MIX) v = vonlyflt(V, v);
   if (ty == 0 || (v && V->f > 0 && ISPTR(VI(v)->ty))) {  /* (the barrier) */
     V->R->why = "v:upvalue"; return 1;

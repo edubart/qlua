@@ -41,9 +41,6 @@ register lua_Integer gi7 __asm__(JIT_T2_I7);
 #if !defined(JIT_T2_PINNED)
 #define JIT_T2_PINNED(i1,i2)
 #endif
-#if !defined(JIT_ADDTO)
-#define JIT_ADDTO(c,m)	c = intop(+, c, m)
-#endif
 
 /* the string of the character 'b', in Lua's cache of strings, else found where
    'internshrstr' (lstring.c) would, or NULL when there is none, it is dead, or a
@@ -77,32 +74,53 @@ TString *jit_charstr (global_State *g, const TString *s, lua_Integer i) {
 #undef JIT_CI
 #define JIT_CI	(L->ci)
 
-/* iterators over the numbers of the integer registers: those for values (T2_IR),
-   and the scratch too (two, for one in the other) */
+/* iterators: T2_xx(M, args...) is M(args..., n) for all registers n of a set.
+   Integers: those for values (T2_IR), and the scratch too (T2_ID).  Floats: those
+   for values (T2_FD), and the scratch too (T2_FD7).  T2_IRS, T2_IS, T2_FE and T2_FS
+   are the same as T2_IR, T2_ID and T2_FD, for one inside of another */
 #if defined(JIT_T2_I7)
-#define T2_IR7_(M,...)	M(__VA_ARGS__,7)
-#define T2_ID7_(M,...)	M(__VA_ARGS__,7)
-#define T2_IS7_(M,...)	M(__VA_ARGS__,7)
+#define T2_WITH7(x)	x
 #else
-#define T2_IR7_(M,...)
-#define T2_ID7_(M,...)
-#define T2_IS7_(M,...)
+#define T2_WITH7(x)
 #endif
-#define T2_IR(M,...)	M(__VA_ARGS__,0) M(__VA_ARGS__,1) M(__VA_ARGS__,2)  \
-	M(__VA_ARGS__,3) M(__VA_ARGS__,4) M(__VA_ARGS__,6) T2_IR7_(M,__VA_ARGS__)
-#define T2_ID(M,...)	M(__VA_ARGS__,0) M(__VA_ARGS__,1) M(__VA_ARGS__,2)  \
-	M(__VA_ARGS__,3) M(__VA_ARGS__,4) M(__VA_ARGS__,5) M(__VA_ARGS__,6)  \
-	T2_ID7_(M,__VA_ARGS__)
-#define T2_IS(M,...)	M(__VA_ARGS__,0) M(__VA_ARGS__,1) M(__VA_ARGS__,2)  \
-	M(__VA_ARGS__,3) M(__VA_ARGS__,4) M(__VA_ARGS__,5) M(__VA_ARGS__,6)  \
-	T2_IS7_(M,__VA_ARGS__)
-/* those of the floats, without F7, the scratch (three, for one in the other) */
-#define T2_FD(M,...)	M(__VA_ARGS__,0) M(__VA_ARGS__,1) M(__VA_ARGS__,2)  \
-	M(__VA_ARGS__,3) M(__VA_ARGS__,4) M(__VA_ARGS__,5) M(__VA_ARGS__,6)
-#define T2_FE(M,...)	M(__VA_ARGS__,0) M(__VA_ARGS__,1) M(__VA_ARGS__,2)  \
-	M(__VA_ARGS__,3) M(__VA_ARGS__,4) M(__VA_ARGS__,5) M(__VA_ARGS__,6)
-#define T2_FS(M,...)	M(__VA_ARGS__,0) M(__VA_ARGS__,1) M(__VA_ARGS__,2)  \
-	M(__VA_ARGS__,3) M(__VA_ARGS__,4) M(__VA_ARGS__,5) M(__VA_ARGS__,6)
+#define T2_IR(M,...)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 0) M(__VA_ARGS__ __VA_OPT__(,) 1)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 2) M(__VA_ARGS__ __VA_OPT__(,) 3)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 4)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 6) T2_WITH7(M(__VA_ARGS__ __VA_OPT__(,) 7))
+#define T2_IRS(M,...)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 0) M(__VA_ARGS__ __VA_OPT__(,) 1)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 2) M(__VA_ARGS__ __VA_OPT__(,) 3)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 4)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 6) T2_WITH7(M(__VA_ARGS__ __VA_OPT__(,) 7))
+#define T2_ID(M,...)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 0) M(__VA_ARGS__ __VA_OPT__(,) 1)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 2) M(__VA_ARGS__ __VA_OPT__(,) 3)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 4) M(__VA_ARGS__ __VA_OPT__(,) 5)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 6) T2_WITH7(M(__VA_ARGS__ __VA_OPT__(,) 7))
+#define T2_IS(M,...)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 0) M(__VA_ARGS__ __VA_OPT__(,) 1)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 2) M(__VA_ARGS__ __VA_OPT__(,) 3)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 4) M(__VA_ARGS__ __VA_OPT__(,) 5)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 6) T2_WITH7(M(__VA_ARGS__ __VA_OPT__(,) 7))
+#define T2_FD(M,...)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 0) M(__VA_ARGS__ __VA_OPT__(,) 1)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 2) M(__VA_ARGS__ __VA_OPT__(,) 3)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 4) M(__VA_ARGS__ __VA_OPT__(,) 5)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 6)
+#define T2_FE(M,...)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 0) M(__VA_ARGS__ __VA_OPT__(,) 1)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 2) M(__VA_ARGS__ __VA_OPT__(,) 3)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 4) M(__VA_ARGS__ __VA_OPT__(,) 5)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 6)
+#define T2_FS(M,...)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 0) M(__VA_ARGS__ __VA_OPT__(,) 1)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 2) M(__VA_ARGS__ __VA_OPT__(,) 3)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 4) M(__VA_ARGS__ __VA_OPT__(,) 5)  \
+	M(__VA_ARGS__ __VA_OPT__(,) 6)
+#define T2_FD7(M,...)	T2_FD(M,__VA_ARGS__) M(__VA_ARGS__ __VA_OPT__(,) 7)
+#define T2_FE7(M,...)	T2_FE(M,__VA_ARGS__) M(__VA_ARGS__ __VA_OPT__(,) 7)
+#define T2_FS7(M,...)	T2_FS(M,__VA_ARGS__) M(__VA_ARGS__ __VA_OPT__(,) 7)
 
 /* poll for hooks: instead of the trap of 'ci', which is set with them */
 #define T2_HOOKED	JIT_ISNZ(L->hookmask)
@@ -133,5 +151,8 @@ extern JIT_PN uintptr_t t2h_XT (T2_PARAMS) __asm__("_JIT_XT");
 #define FDEAD(k,n)	if ((n) >= (k)) __asm__("# F" #n : "=" JIT_FREG(gf##n));
 #define FDEADS(k)  \
 	FDEAD(k,0) FDEAD(k,1) FDEAD(k,2) FDEAD(k,3) FDEAD(k,4) FDEAD(k,5) FDEAD(k,6)
+/* and F7 has nothing either */
+#define FDEADS7(k)	FDEADS(k) FDEAD(k,7)
+/* the operand 'n' of a stencil: a register, or what a source defines as gik, gfm... */
 #define F(n)	gf##n
 #define I(n)	gi##n

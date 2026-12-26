@@ -658,14 +658,6 @@ static TValue *kslot (JitProto *jp, const Proto *p, int idx) {
   return (TValue *)jp->data + idx;
 }
 
-static int64_t kint32 (const Proto *p, int idx) {
-  if (idx < p->sizek && ttisinteger(&p->k[idx])) {
-    lua_Integer v = ivalue(&p->k[idx]);
-    if (v >= INT32_MIN && v <= INT32_MAX) return (int64_t)v;
-  }
-  return 0;
-}
-
 static int64_t khash (const Proto *p, int idx) {
   if (idx < p->sizek && ttisshrstring(&p->k[idx]))
     return (int32_t)tsvalue(&p->k[idx])->hash;
@@ -701,7 +693,6 @@ static inline uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
     case JIT_HOLE_SB: return (uint64_t)(int64_t)sC2int(getarg(i, POS_B, SIZE_B));
     case JIT_HOLE_SC: return (uint64_t)(int64_t)sC2int(getarg(i, POS_C, SIZE_C));
     case JIT_HOLE_SBX: return (uint64_t)(int64_t)(bx - OFFSET_sBx);
-    case JIT_HOLE_KB_I: return (uint64_t)kint32(p, b);
     case JIT_HOLE_KB_HASH: return (uint64_t)khash(p, b);
     case JIT_HOLE_KC_HASH: return (uint64_t)khash(p, c);
     case JIT_HOLE_PC0: return (uint64_t)(uintptr_t)(p->code + pc);
@@ -717,8 +708,6 @@ static inline uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
       if (saws(i)) return (uint64_t)(uintptr_t)(jp->saw + pc);  /* ('t1_saw') */
       return (uint64_t)(uintptr_t)C->J.pcinfo[pc].tpl;
     case JIT_HOLE_MUT: return luaJ_muthole;
-    case JIT_HOLE_CFN:
-      return (uint64_t)(uintptr_t)luaJ_intr_cfn(C->J.pcinfo[pc].st);
     case JIT_HOLE_NCACHE:
       return (uint64_t)(uintptr_t)(jp->data + C->ksize) +
              (uint64_t)pc * JIT_NCACHE_N * sizeof(uint32_t);
@@ -1205,10 +1194,26 @@ uintptr_t luaJ_run (lua_State *L, CallInfo *ci) {
 }
 
 
+/* The interpreter goes on in 'ci', which may have run compiled code, at 'savedpc'.  If that
+   is inside of table constructors, their keys without a value get out of the way: the
+   interpreter would leave those that are nil in their places, which changes the order of
+   'next' (cases/t2_order.lua) */
+void luaJ_halfmade (lua_State *L, CallInfo *ci) {
+  const Proto *p = ci_func(ci)->p;
+  const JitTpl *t = p->jit != NULL ? p->jit->tpls : NULL;
+  int pc = cast_int(ci->u.l.savedpc - p->code);
+  for (; t != NULL && !luaJ_mutated("t1.halfmade"); t = t->next) {
+    const TValue *o = s2v(ci->func.p + 1 + t->reg);
+    if (t->pc < pc && pc <= t->last && ttistable(o))
+      luaJ_tplplaces(L, hvalue(o), t, NULL);
+  }
+}
+
+
 /* compiled code exited (J_INTERP) before the instruction at savedpc */
 void luaJ_interp (lua_State *L, CallInfo *ci) {
   Proto *p = ci_func(ci)->p;
-  (void)L;
+  luaJ_halfmade(L, ci);
   /* (an exit may leave the 'top' of a call before; no instruction reads it) */
   lua_assert(luaP_isIT(*ci->u.l.savedpc) || (cast_void(L->top.p = ci->top.p), 1));
   if (p->jit != NULL) p->jithot = 0;

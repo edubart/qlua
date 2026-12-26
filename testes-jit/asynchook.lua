@@ -188,7 +188,7 @@ scenario("byte", function (...)
   local y = byte("abc", 2)
   return y
 end, "c", 0, false)
--- the library intrinsics of ljit_s_intr.c (INTR_GUARD's hook test)
+-- the library intrinsics of ljit_r_lib.c (INTR_GUARD's hook test)
 scenario("char", function (...)
   local t = {...}
   local y = string.char(65)
@@ -485,9 +485,17 @@ do
     end
     return false
   end
+  local function seesi (lv)
+    for k = 1, 20 do
+      local name = debug.getlocal(lv + 1, k)
+      if name == "i" or name == nil then return name end
+    end
+  end
   function onhook ()
-    debug.sethook()
     local lv = levelof(MODE == "join" and fj or cf, 2)
+    -- (a region stops at the end of a turn, where 'i' is no local: go on to the next)
+    if lv and not seesi(lv) then return end
+    debug.sethook()
     if not lv then return end
     if MODE == "join" then
       if JI or not CAP then return end

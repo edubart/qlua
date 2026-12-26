@@ -105,7 +105,7 @@ static VR vclassfn (VC *V, VR t, const TString *key, int any) {
   f = vkint(V, (lua_Integer)(uintptr_t)clLvalue(o));
   if (any) {
     r = vkname(V, key);
-    if (V->tmp == 0) V->tmp = 1;  /* (as in 'vfound') */
+    vnewspare(V, 0);  /* (as in 'vfound') */
     guard = TAGGED(VO_ATTAG, TY_NIL, WORLD(VO_FIND, TY_TAB, t, r, 0), 0, TY_NIL);
   }
   else guard = WORLD(VO_LID, 0, t, 0, id);
@@ -256,7 +256,7 @@ static VR vextra (VC *V, lua_Integer n) {
    begins with 'c'; 0: neither */
 VR vgetextra (VC *V, VR key, int c) {
   const VFrame *F = VF;
-  int k = V->tmp ? V->tmp : 1;
+  int k;
   const CallInfo *ci = V->R->L->ci;
   const TValue *o = s2v(V->R->base - 2);  /* (the last one, as an example) */
   if (V->R->why || (F->va == 0 && V->f > 0)) return 0;
@@ -268,9 +268,8 @@ VR vgetextra (VC *V, VR key, int c) {
   }
   if (VI(key)->ty != TY_INT || (ISK(key) && KINT(key) < 1)) return 0;
   if (F->va) return ISK(key) ? vextra(V, KINT(key)) : 0;
-  if (k >= VMAXSPARE) return 0;
+  if ((k = vnewspare(V, 1)) == 0) return 0;
   if (!ISK(key) && !luaJ_mutated("t2.val.extrapos")) PURE(VO_GE, 0, key, vkint(V, 1), 0);
-  V->tmp = k + 1;
   append(V, VO_EXTRA, 0, key, 0, 0, VSPARE | k, V->st.block);
   if (ISK(key) && KINT(key) <= ci->u.l.nextraargs)
     o = s2v(V->R->base - 2 - ci->u.l.nextraargs + (int)KINT(key));

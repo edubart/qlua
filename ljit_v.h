@@ -75,9 +75,22 @@
 #define TR_CHECK
 #endif
 
-#define TY_INT	1
-#define TY_FLT	2
-#define TY_TAB	3
+/* types of values: an integer, a float, a table, an integer or a float (VO_NUM); a pointer
+   or, of a boolean, 0 or 1 in an integer register; nil is nowhere */
+enum { TY_INT = 1, TY_FLT, TY_TAB, TY_MIX, TY_STR, TY_FN, TY_CFN, TY_CCL, TY_UD, TY_LUD, TY_TH,
+  TY_POS, TY_BOOL, TY_NIL,  /* TY_POS: a node of a table; the slot has nil */
+  TY_OPT,  /* one of the first three types, or nil (VO_OPT) */
+  TY_OBJ,  /* a table that is not made (ljit_v_obj.c) */
+  TY_WAYS = TY_OPT + TY_TAB + 1 };  /* another one on each way that led here (VO_ANY), or
+               each time (VO_SLOTA); TY_OPT + a type: a field's in 'vanyfield' */
+
+/* their tags; those from VEITHER on: with bit 4, which both variants may have */
+static const unsigned char vtags[] = {0, LUA_VNUMINT, LUA_VNUMFLT, ctb(LUA_VTABLE), LUA_VNUMFLT,
+  ctb(LUA_VLNGSTR), ctb(LUA_VLCL), LUA_VLCF, ctb(LUA_VCCL), ctb(LUA_VUSERDATA),
+  LUA_VLIGHTUSERDATA, ctb(LUA_VTHREAD), LUA_VNIL, LUA_VTRUE, LUA_VEMPTY};
+
+#define VEITHER(ty)	((ty) == TY_MIX || (ty) == TY_STR || (ty) >= TY_BOOL)
+
 #define ISCR	5	/* the scratch register of integers: for the items of one
 			   instruction, up to a call */
 
@@ -246,22 +259,6 @@ typedef unsigned short VR;  /* the number of a value */
 #define VLAZY	0x8000	/* | loop: its value there, not asked for yet */
 #define VOPENMEM	0xffff	/* the end of open values is only in L->top */
 
-/* types of values, after TY_INT, TY_FLT and TY_TAB: an integer or a float (VO_NUM); a
-   pointer or, of a boolean, 0 or 1 in an integer register; nil is nowhere */
-enum { TY_MIX = 4, TY_STR, TY_FN, TY_CFN, TY_CCL, TY_UD, TY_LUD, TY_TH,
-  TY_POS, TY_BOOL, TY_NIL,  /* TY_POS: a node of a table; the slot has nil */
-  TY_OPT,  /* one of the first three types, or nil (VO_OPT) */
-  TY_OBJ,  /* a table that is not made (ljit_v_obj.c) */
-  TY_WAYS = TY_OPT + TY_TAB + 1 };  /* another one on each way that led here (VO_ANY), or
-               each time (VO_SLOTA); TY_OPT + a type: a field's in 'vanyfield' */
-
-/* their tags; those from VEITHER on: with bit 4, which both variants may have */
-static const unsigned char vtags[] = {0, LUA_VNUMINT, LUA_VNUMFLT, ctb(LUA_VTABLE), LUA_VNUMFLT,
-  ctb(LUA_VLNGSTR), ctb(LUA_VLCL), LUA_VLCF, ctb(LUA_VCCL), ctb(LUA_VUSERDATA),
-  LUA_VLIGHTUSERDATA, ctb(LUA_VTHREAD), LUA_VNIL, LUA_VTRUE, LUA_VEMPTY};
-
-#define VEITHER(ty)	((ty) == TY_MIX || (ty) == TY_STR || (ty) >= TY_BOOL)
-
 enum {
 #define OP(name,...)	VO_##name,
 #include "ljit_v_ops.h"
@@ -288,11 +285,13 @@ static const struct { const char *st; unsigned char what, uses; short holes; } v
 enum { VC_LT, VC_LE, VC_EQ };
 enum { VT_FALL, VT_CMP, VT_LOOP, VT_EXIT, VT_T1, VT_LAST };
 
+enum { VG_DECIDED = 1, VG_LEARNED };  /* something depends on it; or it is no guess */
+
 typedef struct VIns {
   unsigned char op, ty;
   unsigned char exact; /* a float that stands for an integer has to be the same: a check
                           (2: with what its exit needs) */
-  unsigned char guess; /* of a type that is guessed (VGUESSED): VG_*, or 0: still open */
+  unsigned char guess; /* of a type that is guessed (VGUESSED): 0: still open, or VG_* */
   unsigned char moved; /* of a table: so many of its keys were not where they were seen */
   VR a, b, c, d;       /* operands: see ljit_v_ops.h */
   VR exit;             /* where a check goes that fails ('VSnap') */
@@ -478,40 +477,100 @@ typedef struct VC {
   int nspill, few;     /* few: register 7 (2: and 6) is for values in memory */
 } VC;
 
-#define VF	(&V->fr[V->f])
-#define VNEXT(s)	((s) + 1 == V->top ? VFLD : (s) + 1)  /* the name after 's' that is used */
-#define VI(r)	(&V->ir[r])
-#define ISK(r)	(V->ir[r].op == VO_K)
-#define ISNUMTY(ty)	((ty) == TY_INT || (ty) == TY_FLT)
-#define ISNUM(r)	(V->ir[r].ty <= TY_FLT || V->ir[r].ty == TY_MIX)
-#define ISPTR(ty)	((ty) == TY_TAB || ((ty) >= TY_STR && (ty) < TY_BOOL))
-#define KINT(r)	((lua_Integer)V->kv[V->ir[r].k])
+/*
+** Short names, where 'V' is the compiler.  Instructions of Lua:
+*/
+#define VF	(&V->fr[V->f])  /* the frame of the instruction that is compiled */
+#define VFUNC(F)	((F)->off - (F)->va - 1)  /* the slot of its function: before its R[0]
+				   are its extra arguments */
+#define FORPREPTO(pc,i)	((pc) + GETARG_Bx(i) + 2)
+#define VISMMBIN(op)	((op) >= OP_MMBIN && (op) <= OP_MMBINK)
+#define VISCMP(op)	((op) >= OP_EQ && (op) <= OP_TESTSET)
+#define VISLAST(op)	((op) >= OP_TAILCALL && (op) <= OP_RETURN1)
+#define VFROM(a)	(~(uint64_t)0 << (a))  /* register a and all after it */
 #define VBIT(s)	((uint64_t)1 << (s))
-#define VFIELD	(1 << 28)  /* (indices are smaller) */
+#define VMAXDEPTH	4	/* (tr_room_4) */
 
-/* kinds of memory: items and upvalues (integers, floats, all else), fields by
-   name; the world: addresses, sizes, layouts and metatables; all tags; and where
-   arrays are */
+/*
+** What a value is
+*/
+#define VI(r)	(&V->ir[r])
+#define ISK(r)	(VI(r)->op == VO_K)
+#define KINT(r)	((lua_Integer)V->kv[VI(r)->k])
+#define ISNUMTY(ty)	((ty) == TY_INT || (ty) == TY_FLT)
+#define ISPTR(ty)	((ty) == TY_TAB || ((ty) >= TY_STR && (ty) < TY_BOOL))
+#define ISNUM(r)	(VI(r)->ty <= TY_FLT || VI(r)->ty == TY_MIX)
+#define VISFLT(r)	(VI(r)->ty == TY_FLT)
+#define ISTAB(r)	vistab(V, r)
+
+/* may the value 'r' be nil?  Then a metamethod may count, and the key may be none */
+#define VMAYNIL(r)	(VI(r)->ty == TY_NIL ||  \
+	((VI(r)->ty == TY_WAYS || VI(r)->ty == TY_OPT) && !luaJ_mutated("t2.obj.maynil")))
+
+/* The type of a slot after a VO_T1 is a guess, from what an earlier turn left there, and
+   so may be that of a VO_TMP.  Until something depends on it, an operation that wants
+   another one may set it */
+#define VGUESSED(r)	(VI(r)->op == VO_SLOT || VI(r)->op == VO_TMP)
+#define VDECIDED(r)	((void)(VGUESSED(r) && (VI(r)->guess = VG_DECIDED)))
+
+/* objects: tables that are not made */
+#define VISOBJ(r)  \
+	((r) != 0 && (r) != VDEAD && !((r) & VLAZY) && VI(r)->ty == TY_OBJ)
+#define OB(r)	(&V->ob[VI(r)->k])
+static const char vmt = 0;
+#define VMT	((const TString *)&vmt)  /* the 'key' of its metatable */
+
+/*
+** Slots, and their values in the current state
+*/
+#define VNEXT(s)	((s) + 1 == V->top ? VFLD : (s) + 1)  /* the name after 's' that is used */
+#define RDS(s)	vrd(V, &V->st, s)
+#define RDW(a)	RDS(VF->off + (a))	/* register 'a' of the frame */
+#define RDO(a)	vnotany(V, VF->off + (a))	/* the same, but no TY_WAYS */
+#define RD(a)	vsome(V, RDO(a))	/* the same, and no nil if it is a VO_OPT */
+
+/* what a slot gets, instead of a value: */
+#define VTAGOF	0x1000	/* | slot: the tag of the number stored there before as a float */
+#define VISOF	0x2000	/* | slot: 0 if the value stored there before is a nil */
+#define VSPARE	0x4000	/* | that of the slots after the frames */
+#define VS_OBJ	0xffff	/* (in an exit) what follows is an object to make */
+
+/* of a value of two parts: what the second one is for its slot */
+#define VPAIR(r)	(VI(r)->ty == TY_MIX ? VTAGOF : VI(r)->ty == TY_OPT ? VISOF : 0)
+
+/* the spare slot of 'i', a VO_ANY or VO_SLOTA; the slot that the VO_TMP 'i' reads */
+#define VSPARED(i)	((i)->op == VO_ANY ? (i)->k : (int)(i)->d)
+#define VTMPAT(V,i)	\
+	((V)->top + (VI((i)->a)->ty == TY_WAYS ? VSPARED(VI((i)->a)) :  \
+	             (i)->op != VO_TMPIS && (i)->k >> 2 ? (V)->nspill + ((i)->k >> 2) - 1 : 0))
+
+/*
+** Memory, by kinds: a store changes the version of its kind, and a load names the
+** version that it reads
+*/
+enum {
+  VK_WORLD = 6,        /* after items and upvalues, three of each: integers, floats, all
+                          else.  Addresses, sizes, layouts and metatables */
+  VK_TAGINT, VK_TAGFLT,  /* tags of items and fields, by what they say.  One that changes
+                          changes the kind of what it was, and VK_TAGS */
+  VK_NUM,              /* items that are numbers of either type */
+  VK_TAGS,             /* any tag; the lengths of tables */
+  VK_ARR,              /* addresses of arrays */
+  VK_OTHER,            /* tags of other types, and of numbers of either type */
+  VK_KEYS,             /* which nodes of tables have values */
+  VK_UPNUM,            /* upvalues that are numbers of either type */
+  VK_UPTAG,            /* tags of upvalues */
+  VK_UPAT,             /* where upvalues are: nothing in an era changes it */
+  VK_FIELD0            /* fields, by name */
+};
 #define VK_ITEM(ty)	(((ty) > TY_FLT ? TY_TAB : (ty)) - 1)
-
 #define VK_UPV(ty)	(3 + VK_ITEM(ty))
-#define VK_WORLD	6
-
-/* The tags of items and fields, by what they say.  A tag that changes
-   changes the kind of what it was, and VK_TAGS */
-#define VK_TAG(ty)	((ty) == TY_INT ? 7 : (ty) == TY_FLT ? 8 :  \
+#define VK_TAG(ty)	((ty) == TY_INT ? VK_TAGINT : (ty) == TY_FLT ? VK_TAGFLT :  \
 	 (ty) == TY_NIL ? VK_TAGS : VK_OTHER)
-
-#define VK_NUM	9	/* items that are numbers of either type */
-#define VK_TAGS	10	/* any tag; the lengths of tables */
-#define VK_ARR	11	/* addresses of arrays */
-#define VK_OTHER	12	/* tags of other types, and of numbers of either type */
-#define VK_KEYS	13	/* which nodes of tables have values */
-#define VK_UPNUM	14	/* upvalues that are numbers of either type */
-#define VK_FIELD0	17
-#define VISUP(m)	((m) == VK_UPNUM || ((m) >= VK_UPV(TY_INT) && (m) <= VK_UPV(TY_TAB)))
 #define VK_FIELD(k)	(VK_FIELD0 + (int)((k)->hash % (64 - VK_FIELD0)))
-/* A place in memory that has a value of Lua: an item, a field, an upvalue */
+#define VISUP(m)	((m) == VK_UPNUM || ((m) >= VK_UPV(TY_INT) && (m) <= VK_UPV(TY_TAB)))
+
+/* a place in memory that has a value of Lua: an item, a field, an upvalue */
 typedef struct VPlace {
   VR base, index;
   int off;             /* the value is at base + 8 * -index + off */
@@ -523,82 +582,49 @@ typedef struct VPlace {
 
 enum { VP_ITEM = -1, VP_UPV = -2 };
 
-#define VFROM(a)	(~(uint64_t)0 << (a))  /* register a and all after it */
-#define FORPREPTO(pc,i)	((pc) + GETARG_Bx(i) + 2)
-#define VISMMBIN(op)	((op) >= OP_MMBIN && (op) <= OP_MMBINK)
-#define VISCMP(op)	((op) >= OP_EQ && (op) <= OP_TESTSET)
-#define VISLAST(op)	((op) >= OP_TAILCALL && (op) <= OP_RETURN1)
+#define VFIELD	(1 << 28)  /* k of a VO_ITEMN and so on: a field, and its offset (indices are
+			      smaller) */
+#define VALLK(k,step)	((step) * 256 + (k) + 127)	/* of a VO_ALL: -127 <= k <= 128 */
 
-/* the slot of the function of a frame; before its R[0] are its extra arguments */
-#define VFUNC(F)	((F)->off - (F)->va - 1)
-
-/* A value or check that needs an earlier check to be safe names it as its 'guard': it is not
-   put before that.  PURE: it never changes */
+/*
+** Making values: 'vemit', where a value or check that needs an earlier check to be safe
+** names it as its 'guard': it is not put before that
+*/
 #define PUREG(op,ty,a,b,k,guard)	vemit(V, op, ty, a, b, 0, k, -1, guard)
-#define PURE(op,ty,a,b,k)	PUREG(op, ty, a, b, k, 0)
-
-/* the value 'v' of any type is no nil (a check) */
-#define vnotnil(V,v)	PURE(VO_NZ, 0, PURE(VO_TMPI, TY_INT, v, 0, 0), 0, 0)
-
-/* may the value 'r' be nil?  Then a metamethod may count, and the key may be none */
-#define VMAYNIL(r)	(VI(r)->ty == TY_NIL ||  \
-	((VI(r)->ty == TY_WAYS || VI(r)->ty == TY_OPT) && !luaJ_mutated("t2.obj.maynil")))
+#define PURE(op,ty,a,b,k)	PUREG(op, ty, a, b, k, 0)  /* it never changes */
 
 /* what is so as long as no table changes its layout, size or metatable; or a tag */
 #define WORLDG(op,ty,a,b,k,guard)	vemit(V, op, ty, a, b, 0, k, VK_WORLD, guard)
 #define WORLD(op,ty,a,b,k)	WORLDG(op, ty, a, b, k, 0)
-
 #define TAGGED(op,ty,a,b,k)	vemit(V, op, ty, a, b, 0, k, VK_TAGS, 0)
 #define ARRAYOF(t)  \
 	vemit(V, VO_PTR, TY_TAB, t, 0, 0, (int)offsetof(Table, array), VK_ARR, 0)
-#define RDS(s)	vrd(V, &V->st, s)
 
-/* The type of a slot after a VO_T1 is a guess, from what an earlier turn left there, and
-   so may be that of a VO_TMP.  Until something depends on it, an operation that wants
-   another one may set it */
-#define VGUESSED(r)	(VI(r)->op == VO_SLOT || VI(r)->op == VO_TMP)
-
-enum { VG_DECIDED = 1, VG_LEARNED };
-
-#define VDECIDED(r)	((void)(VGUESSED(r) && (VI(r)->guess = VG_DECIDED)))
 #define vkbool(V,b)	vkbits(V, TY_BOOL, (uint64_t)(b))
-#define RDW(a)	RDS(VF->off + (a))  /* register 'a' of the frame */
+#define VEVENT(V,e)	(G((V)->R->L)->tmname[e])  /* its name */
+#define VISEVENT(key)	(getshrstr(key)[0] == '_' && getshrstr(key)[1] == '_')
 
-/* the same, but no TY_WAYS: that has the type that it had when a check failed here, or
-   that a test of 'type' asked for */
-#define RDO(a)	vnotany(V, VF->off + (a))
-
-#define RD(a)	vsome(V, RDO(a))  /* the same, but no nil if it is a VO_OPT */
-#define VISOBJ(r)  \
-	((r) != 0 && (r) != VDEAD && !((r) & VLAZY) && VI(r)->ty == TY_OBJ)
-#define OB(r)	(&V->ob[VI(r)->k])
-#define VMT	((const TString *)&vmt)
-#define VTAGOF	0x1000	/* | slot: the tag of the number stored there before as a float */
-#define VISOF	0x2000	/* | slot: 0 if the value stored there before is a nil */
-#define VSPARE	0x4000	/* | that of the slots after the frames */
-
-/* of a value of two parts: what the second one is for its slot */
-#define VPAIR(r)	(VI(r)->ty == TY_MIX ? VTAGOF : VI(r)->ty == TY_OPT ? VISOF : 0)
-
-#define VS_OBJ	0xffff
-static const char vmt = 0;
+/* the value 'v' of any type is no nil (a check) */
+#define vnotnil(V,v)	PURE(VO_NZ, 0, PURE(VO_TMPI, TY_INT, v, 0, 0), 0, 0)
 
 /* 'r' is what 'vemit' gives, and 'how' it came by that: the same operation before, a store,
    a new one before a loop, or here.  Test builds check it in the region (ljit_v_test.c) */
 enum { VCSAME = 1, VCSTORED, VCMOVED, VCLOADED };
 
-#define VL_CHAR	9
-#define VL_NAMED	12
-#define VL_FLOOR	(VL_NAMED + 1)
-enum { VB_TABLE = -1, VB_WATCH = -2 };  /* else: the number of an upvalue */
-#define VEVENT(V,e)	(G((V)->R->L)->tmname[e])
-#define VALLK(k,step)	((step) * 256 + (k) + 127)	/* -127 <= k <= 128 */
-#define VTMPAT(V,i)	\
-	((V)->top + (VI((i)->a)->ty == TY_WAYS ? VSPARED(VI((i)->a)) :  \
-	             (i)->op != VO_TMPIS && (i)->k >> 2 ? (V)->nspill + ((i)->k >> 2) - 1 : 0))
-#define VSPARED(i)	((i)->op == VO_ANY ? (i)->k : (int)(i)->d)  /* its spare slot */
-#define ISTAB(r)	vistab(V, r)
-#define VMAXDEPTH	4	/* (tr_room_4) */
+/* rows of 'vlib' (ljit_v_lib.c); from VL_NAMED on they have names */
+enum { VL_MOD, VL_POW, VL_TOI, VL_LTTAG, VL_LEN, VL_CHARS, VL_CHAR, VL_EQ, VL_LESS, VL_TABEQ,
+       VL_HIDDEN, VL_JOIN, VL_CALL, VL_CALLS, VL_FINDS, VL_SURE,
+       VL_NAMED, VL_FLOOR = VL_NAMED, VL_CEIL, VL_IMIN, VL_FMIN, VL_FMAX };
+/* k of a VO_BARR: the number of an upvalue, or: */
+enum { VB_TABLE = -1, VB_WATCH = -2 };
+
+/*
+** Where a value is in the code: 'loc'
+*/
+#define VNOLOC	(-1000)
+#define VSPILL	(-999)	/* in memory, still without a slot */
+#define VHASREG(r)	(V->loc[r] >= 0)
+#define INMEM(r)	((r) && !VHASREG(r))
 
 /* no register or memory holds it */
 #define VNOWHERE(r)	(ISK(r) || (VI(r)->ty == TY_NIL && VI(r)->op <= VO_PHI))
@@ -608,11 +634,6 @@ enum { VB_TABLE = -1, VB_WATCH = -2 };  /* else: the number of an upvalue */
 	((i)->op == VO_ADD && (i)->ty == TY_INT && ISK((i)->b) &&  \
 	 KINT((i)->b) >= -127 && KINT((i)->b) <= 128)
 
-#define VISFLT(r)	(VI(r)->ty == TY_FLT)
-#define VHASREG(r)	(V->loc[r] >= 0)
-#define VNOLOC	(-1000)
-#define VSPILL	(-999)	/* in memory, still without a slot */
-#define INMEM(r)	((r) && !VHASREG(r))
 #define vcheckref(V,i)	vfailref(V, (i)->exit, vcheckof(V, i))
 
 
@@ -628,6 +649,7 @@ V_FUNC void freever (struct JitState *js, TRVer *v);
 V_FUNC TRVer *newver (lua_State *L, const JitT2Ref *r, const TRGuard *g);
 V_FUNC TRFact *vfactat (const VC *V, TRSite at);
 V_FUNC TRFact *vfact (const VC *V, const Instruction *pc);
+#define VFACT	vfact(V, VF->code + V->pc)  /* of the current instruction */
 V_FUNC int vexpect (const TRFact *f, int ty);
 V_FUNC TRSite siteof (const Instruction *pc, int part);
 V_FUNC int vnolearn (const TRFact *f);
@@ -672,6 +694,7 @@ V_FUNC VR vsettle (VC *V, VR r, int is);
 V_FUNC VR vanyof (const VC *V, VR r);
 V_FUNC VR vunsettle (const VC *V, VR u, VR v);
 V_FUNC int vinslot (const VC *V, VR r, int s);
+V_FUNC int vnewspare (VC *V, int n);
 V_FUNC VR vrd (VC *V, VState *q, int s);
 V_FUNC VR vnotany (VC *V, int s);
 V_FUNC VR vsnap (VC *V, int pc, VState *q);
@@ -833,6 +856,7 @@ V_FUNC int vbuild (VC *V);
 
 /* ljit_v_regs.c */
 V_FUNC int vops (const VC *V, VR r, VR *o);
+V_FUNC VR vexitof (const VIns *i);
 V_FUNC int vneeds (VC *V);
 V_FUNC int vregs (VC *V);
 
@@ -841,6 +865,8 @@ V_FUNC int vregs (VC *V);
 V_FUNC int vget (VC *V, VR v, int d);
 V_FUNC int vireg (VC *V, VR v, int scr);
 V_FUNC int vfreg (VC *V, VR v, int scr);
+V_FUNC int vinreg (VC *V, VR v, int d);
+V_FUNC Item *vtemplate (VC *V, const VIns *i, int d, const char *name, int holes);
 V_FUNC Ref vexitref (VC *V, int sn, int kind);
 V_FUNC Ref vfailref (VC *V, int sn, TRCheck c);
 V_FUNC int vtoslot (VC *V, VR v, int slot);

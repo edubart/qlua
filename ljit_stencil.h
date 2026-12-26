@@ -44,11 +44,10 @@
 ** Holes (values the emitter patches per pc, see the declarations below):
 **   JIT_RA/RB/RC, JIT_vRA/vRB/vRC   slots R[A], R[B], R[C] (vB/vC in ivABC)
 **   JIT_U32(A|B|C|BX|AX|K|CALLST|NPARAMS|FSIZE)  small unsigned
-**   JIT_S32(SB|SC|SBX|KB_I|KB_HASH|KC_HASH)   signed 32 bits
+**   JIT_S32(SB|SC|SBX|KB_HASH|KC_HASH)   signed 32 bits
 **   JIT_U64(PC0|PC1)                &code[pc], &code[pc+1]
 **   JIT_U64(T2REF)                  tier-2 region of a back-edge (ljit_t2.h)
 **   JIT_U64(TPL)                    template of a constructor (ljit_emit.h)
-**   JIT_U64(CFN)                    C function of an inline builtin (ljit_r_intr.c)
 **   JIT_MUTATED("name")             mutation point (MUT hole, ljit_emit.h)
 **   JIT_KB/KC/KBX/KAX               &K[B], &K[C], &K[Bx], &K[Ax of next]
 **   JIT_GOTO(h) / JIT_ADDR(h), h in:
@@ -223,13 +222,11 @@ JIT_DECL_HOLE(BX); JIT_DECL_HOLE(AX); JIT_DECL_HOLE(K);
 JIT_DECL_HOLE(CALLST); JIT_DECL_HOLE(NPARAMS); JIT_DECL_HOLE(FSIZE);
 /* tier 2: what is added to an integer key: a number in [0, 255] plus 127 */
 JIT_DECL_HOLE(KO);
-/* tier 2: a constant key: its index in an array, and the offset of its value */
-JIT_DECL_HOLE(KI); JIT_DECL_HOLE(KV);
+/* tier 2: a displacement, beside SC */
+JIT_DECL_HOLE(KI);
 /* signed operands */
 JIT_DECL_HOLE(SB); JIT_DECL_HOLE(SC); JIT_DECL_HOLE(SBX);
-/* constant-derived values (0 when K[B] is not an integer fitting in 32
-   bits, resp. when K[B]/K[C] is not a short string) */
-JIT_DECL_HOLE(KB_I);
+/* the hash of K[B] or K[C] (0: not a short string) */
 JIT_DECL_HOLE(KB_HASH); JIT_DECL_HOLE(KC_HASH);
 /* savedpc values: &code[pc], &code[pc+1] (+1 more after an EXTRAARG) */
 JIT_DECL_HOLE(PC0); JIT_DECL_HOLE(PC1);
@@ -243,8 +240,6 @@ JIT_DECL_HOLE(T2REF);
 JIT_DECL_HOLE(TPL);
 /* -DLUAJ_MUTATE builds: luaJ_muthash of the active mutant, or 0 */
 JIT_DECL_HOLE(MUT);
-/* the library C function an inline builtin computes (ljit_s_intr.c) */
-JIT_DECL_HOLE(CFN);
 /* per-pc u32 slots (JIT_NCACHE_N of them, JIT_NONODE at first),
    e.g. the node index where a constant key was last found */
 typedef uint32_t JitNCache[JIT_NCACHE_N];
@@ -255,7 +250,7 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 ** Values of holes; the backend (ljit_<machine>.h) defines:
 **   JIT_U32(h)     a value in [0, 2^31)
 **   JIT_S32(h)     any int32, sign-extended
-**   JIT_U64(h)     an address (PC0, PC1, T2REF, CFN)
+**   JIT_U64(h)     an address (PC0, PC1, T2REF, TPL)
 **   JIT_ADDR(h)    address of code hole 'h' as a value
 **   JIT_DADDR(h)   address of data hole 'h' as a value
 **   JIT_FNADDR(f)  address of external function 'f' as a value
@@ -411,6 +406,20 @@ void jit_setkvtags (TValue *v, uint32_t tt) {
 }
 
 
+/* operations of lvm.c on integers (l_addi, ...) and on floats (llimits.h) */
+#define ji_add(a,b)	intop(+, a, b)
+#define ji_sub(a,b)	intop(-, a, b)
+#define ji_mul(a,b)	intop(*, a, b)
+#define ji_band(a,b)	intop(&, a, b)
+#define ji_bor(a,b)	intop(|, a, b)
+#define ji_bxor(a,b)	intop(^, a, b)
+#define ji_shl(a,b)	jit_shiftl(a, b)
+#define ji_shr(a,b)	jit_shiftl(a, intop(-, 0, b))  /* luaV_shiftr */
+#define jf_add(a,b)	luai_numadd(L, a, b)
+#define jf_sub(a,b)	luai_numsub(L, a, b)
+#define jf_mul(a,b)	luai_nummul(L, a, b)
+#define jf_div(a,b)	luai_numdiv(L, a, b)
+
 /* copies of luaV_shiftl, luaV_idiv and luaV_mod (lvm.c), so that they inline;
    the last two for divisors other than 0 and -1.  (A division of 32 bits is
    faster, on older CPUs several times) */
@@ -457,7 +466,7 @@ unsigned jit_hashmod (const Table *h, unsigned u) {
 }
 
 
-/* is 'n' an integer '*i' ('luaV_flttointns' with F2Ieq)?  (JIT_F2I gives an
+/* is 'n' an integer '*i' ('luaV_flttointeger' with F2Ieq)?  (JIT_F2I gives an
    integer that is not 'n' when it is out of range) */
 static inline __attribute__((always_inline))
 int jit_ftoi (lua_Number n, lua_Integer *i) {

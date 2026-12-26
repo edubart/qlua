@@ -35,15 +35,6 @@ lua_Number luaJ_h_numidiv (lua_State *L, lua_Number a, lua_Number b) {
 }
 
 
-/* 'luaV_tointegerns' of a float, result and success in registers */
-JitI2 luaJ_h_flt2int (lua_Number n) {
-  JitI2 r;
-  r.v = 0;
-  r.ok = luaV_flttointeger(n, &r.v, LUA_FLOORN2I);
-  return r;
-}
-
-
 /*
 ** 'luaV_modf', without the slow 'fmod' (20 to 100 cycles) when no step here
 ** rounds.  Let t = |a| < 2^52 and q = trunc(t / b).  Then q*b is exact if

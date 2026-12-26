@@ -10,8 +10,6 @@
 ** (the jump is taken when cond == k).  The fall-through is always SKIP
 ** (laid out right after the stencil).  TARGET of a backward JMP is the
 ** JMP's own stencil, which polls the trap (I5; ljit.c, 'coderef').
-** EQK has four sub-kinds by constant: i (integer fitting 32 bits),
-** s (short string), t (nil/false/true: tag compare), g (generic).
 ** Metamethods go through core functions with savedpc = &cmp+1 (I1), so
 ** luaV_finishOp works after a yield.
 ** The selector lives in ljit_r_cmp.c.
@@ -20,8 +18,6 @@
 #define ljit_s_cmp_c
 
 #include "ljit_stencil.h"
-
-#define T2_KEEP(call)	call;
 
 
 /*
@@ -83,7 +79,7 @@ int cmp_flt (const TValue *o, lua_Number *n) {
 	  cond = opf(na, nb);  \
 	else if ((ttisstring(SRA) || JIT_MUTATED("t1.cmp.str")) &&  \
 	         ttisstring(SRB) && JIT_CALLSOK)  \
-	  T2_KEEP(cond = strs)  \
+	  cond = strs;  \
 	else  /* large integers with floats, metamethods */  \
 	  CMP_PROTECT(cond, full(L, SRA, SRB), K);  \
 	CMP_JUMP(cond, K); }
@@ -160,8 +156,8 @@ CMP_DEFINE(EQ, BODY_EQ)
 
 
 /* OP_EQI: integer immediate */
-#define CMP_EQINT(kv,K) {  \
-	lua_Integer im = (kv);  \
+#define BODY_EQI(K) {  \
+	lua_Integer im = JIT_S32(SB);  \
 	int cond;  \
 	if (jit_likely(ttisinteger(JIT_vRA)))  \
 	  cond = (ivalue(JIT_vRA) == im);  \
@@ -170,46 +166,14 @@ CMP_DEFINE(EQ, BODY_EQ)
 	else  \
 	  cond = 0;  /* other types cannot be equal to a number */  \
 	CMP_JUMP(cond, K); }
-
-#define BODY_EQI(K)	CMP_EQINT(JIT_S32(SB), K)
 CMP_DEFINE(EQI, BODY_EQI)
 
 
-/*
-** OP_EQK: luaV_rawequalobj(R[A], K[B]) (constants are basic types, no
-** '__eq').  For an integer constant fitting 32 bits this is EQI's test
-** (an int32 converts exactly to a float).
-*/
-#define BODY_EQKi(K)	CMP_EQINT(JIT_S32(KB_I), K)
-CMP_DEFINE(EQK_i, BODY_EQKi)
-
-#define CMP_LSTREQ(cond,ra)	cond = luaV_equalobj(NULL, ra, JIT_DADDR(KB));
-/* short-string constant: short strings are interned; a long string can
-   still be equal (external strings), so it takes the full test */
-#define BODY_EQKs(K) {  \
-	TValue *ra = JIT_vRA;  \
-	int cond;  \
-	if (jit_likely(rawtt(ra) == ctb(LUA_VSHRSTR)))  \
-	  cond = (tsvalue(ra) == tsvalue(JIT_KB));  \
-	else if (ttisstring(ra))  \
-	  CMP_LSTREQ(cond, ra)  \
-	else  \
-	  cond = 0;  \
-	CMP_JUMP(cond, K); }
-CMP_DEFINE(EQK_s, BODY_EQKs)
-
-/* nil/false/true constant: equal iff same variant tag */
-#define BODY_EQKt(K) {  \
-	TValue *ra = JIT_vRA;  \
-	int cond = (ttypetag(ra) == ttypetag(JIT_KB));  \
-	CMP_JUMP(cond, K); }
-CMP_DEFINE(EQK_t, BODY_EQKt)
-
-/* any other constant */
-#define BODY_EQKg(K) {  \
+/* OP_EQK: luaV_rawequalobj(R[A], K[B]) (constants are basic types, no '__eq') */
+#define BODY_EQK(K) {  \
 	int cond = luaV_equalobj(NULL, JIT_vRA, JIT_DADDR(KB));  \
 	CMP_JUMP(cond, K); }
-CMP_DEFINE(EQK_g, BODY_EQKg)
+CMP_DEFINE(EQK, BODY_EQK)
 
 
 /* OP_TEST */

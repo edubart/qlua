@@ -63,7 +63,7 @@ F[32], F[33], F[34] = table.unpack, table.concat, table.remove
 F[35], F[36], F[37] = table.insert, setmetatable, string.lower
 local obj = {m = function(self, a, b) return a, b, info(1) end, F = F}
 -- library functions under their own names (the inline builtins pick
--- their sites by name, ljit_r_intr.c), as upvalues and fields
+-- their sites by name, ljit_r_lib.c), as upvalues and fields
 local floor, ceil, abs, sqrt, tointeger = math.floor, math.ceil, math.abs, math.sqrt, math.tointeger
 local sin, cos, tan, asin, acos, atan = math.sin, math.cos, math.tan, math.asin, math.acos, math.atan
 local exp, log, min, max, fmod, ult = math.exp, math.log, math.min, math.max, math.fmod, math.ult

@@ -273,7 +273,6 @@ static int vt1code (VC *V, int k, int to, int open, int kind, const Proto *q) {
       luaJ_t1target(F->sc->p, pc, op == OP_TFORPREP ? JIT_HOLE_TARGET : JIT_HOLE_CONT);
   int post = pi->post, st = pi->st;
   Item *t;
-  if (st == JIT_ST_VARARG__sel) st = JIT_ST_VARARG__hid;  /* (the call comes, too) */
   if (kind) st = kind == 2 ? JIT_ST_tr_callself : JIT_ST_tr_call;
   R->pc = pc;
   if (open && slotitem(R, JIT_ST_tr_settop, open) < 0) return 0;
@@ -390,21 +389,21 @@ static int vfltop (VC *V, const VIns *i, int d) {
 }
 
 /* the integer or pointer 'v' in register 'd' */
-static int vinreg (VC *V, VR v, int d) {
+int vinreg (VC *V, VR v, int d) {
   int s = vireg(V, v, d);
   return s >= 0 && movereg(V->R, TY_INT, d, s);
 }
 
 /* the slot of 'i' */
 static int vslotin (VC *V, const VIns *i) {
-  if (i->op == VO_TMP || i->op == VO_TMPI || i->op == VO_TMPIS || i->op == VO_MTOF)
+  if (i->op == VO_TMP || i->op == VO_TMPI || i->op == VO_TMPIS)
     return VTMPAT(V, i);
   return i->k > 0 && (i->k & VSPARE) ? V->top + (i->k & 0xff) : i->k;
 }
 
 /* an item for 'i', with its result in register 'd': 'name' and 'holes' are those of a row
    of 'ljit_v_ops.h', which says what they mean.  NULL: failed */
-static Item *vtemplate (VC *V, const VIns *i, int d, const char *name, int holes) {
+Item *vtemplate (VC *V, const VIns *i, int d, const char *name, int holes) {
   TR *R = V->R;
   char buf[48], *s = buf;
   uint32_t h = 0;  /* of the name, as in 'stidx' */

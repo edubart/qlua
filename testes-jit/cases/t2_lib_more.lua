@@ -1,6 +1,6 @@
 -- library functions compiled in place in loops: table.unpack, string.byte with
 -- several results, next, rawget, getmetatable, math.fmod, math.random, table.move,
--- tostring, math.type, and methods of files (ljit_s_intr.c, ljit_r_lib.c)
+-- tostring, math.type, and methods of files (ljit_r_lib.c, ljit_r_lib.c)
 local E = setmetatable({}, {__index = _G})
 local unpack, byte = table.unpack, string.byte
 local function show(...)

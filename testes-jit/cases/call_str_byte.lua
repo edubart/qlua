@@ -1,4 +1,4 @@
--- string.byte(s, i) computed inline by compiled calls (CALL__ibyte):
+-- string.byte(s, i) computed inline by compiled calls:
 -- positions in and out of range at both ends (0, len, len + 1, -len,
 -- -len - 1, extreme integers), the method form, long strings, embedded
 -- zeros and high bytes, arguments that need coercion (number subject,

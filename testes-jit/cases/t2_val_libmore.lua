@@ -30,3 +30,15 @@ for i = 1, 300 do
 end
 print(ints, table.concat(out, ","), show(-5.0))
 print(pcall(show, 1.5))
+
+-- string.find from an index that is an integer or a float by turns; gsub with such a number
+local function either (s, x, n)
+  local r, u = 0
+  for i = 1, n do
+    r = r + (string.find(s, "b", x, true) or 0)
+    u = string.gsub(s, "a", x)
+    x = (i % 2 == 0) and 1 or 2.0
+  end
+  return r, u
+end
+print(either("abcabc", 1, 200)); print(either("abcabc", 1, 201))

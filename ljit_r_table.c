@@ -384,7 +384,8 @@ static JitTpl *morekeys (lua_State *L, JitTpl *tpl, const Table *t,
     memcpy(c->t.node, st->node, n * sizeof(Node));
     for (k = 0; k < n; k++) {
       const Node *o = gnode(&c->t, k);
-      if (!keyisnil(o) && strncmp(getshrstr(keystrval(o)), "__", 2) == 0)
+      if (!keyisnil(o) && strncmp(getshrstr(keystrval(o)), "__", 2) == 0 &&
+          !luaJ_mutated("t2.val.lateevent"))
         invalidateTMcache(&c->t);  /* (regions store to it without that) */
       setempty(gval(gnode(&c->t, k)));
     }
@@ -576,10 +577,9 @@ int luaJ_setitem (lua_State *L, Table *t, lua_Integer key, const TValue *v) {
   return 1;
 }
 
-/* the same for a key that is an object.  (A WATCHED table: tier 1 tells it) */
+/* the same for a key that is an object.  ('luaH_set' tells of a WATCHED table) */
 static int setobject (lua_State *L, Table *t, const TValue *key, const TValue *v) {
   TValue o;
-  if (t->flags & WATCHED && !luaJ_mutated("t2.val.setkwatch")) return 0;
   if (tagisempty(luaH_get(t, key, &o))) return newitem(L, t, key, v, HOK);
   luaH_set(L, t, key, (TValue *)(uintptr_t)v);
   luaC_barrierback(L, obj2gco(t), v);
@@ -624,8 +624,11 @@ int luaJ_nextkey (lua_State *L, Table *t, const TValue *key, StkId out) {
     i = asize + cast_uint(n - gnode(t, 0)) + 1;
   }
   else if (!ttisnil(key)) {
+    lua_Integer k;
     setobj(L, s2v(out), key);
-    if (tagisempty(luaH_get(t, key, s2v(out + 1)))) return -1;
+    if (tagisempty(luaH_get(t, key, s2v(out + 1))) ||  /* (2.0 is no key, but finds 2) */
+        (ttisfloat(key) && luaV_tointegerns(key, &k, F2Ieq) &&
+         !luaJ_mutated("t2.val.nextkeyflt"))) return -1;
     return luaH_next(L, t, out);
   }
   for (; i < asize; i++) {
@@ -882,16 +885,13 @@ Table *luaJ_h_newtpl (lua_State *L, JitTpl *tpl) {
 
 
 /*
-** A SETFIELD of a constructor's key gets nil.  The stock functions put no key into the
-** table then, so that later ones get other places: the table, a copy of a template by
-** 'tpl' that no other code has seen yet, gets those that have a value, in their order.  (One
-** that is no copy, as a collection was due, has just these places already.)  Unless a
-** hook got hold of it and changed it.
+** Table 't', maybe a copy of a template by 'tpl' that not all of its fields are stored
+** into yet, gets only the keys that have a value, in their order, as the stock functions
+** put them.  (One that is no copy, as a collection was due, has just these places
+** already.)  0: not done, since a hook got hold of it and changed it, or 'no', if it is
+** no NULL, has a value.
 */
-uintptr_t luaJ_h_nilfield (lua_State *L, CallInfo *ci, StkId base, const JitTpl *tpl,
-                           void *cont) {
-  Instruction i = ci->u.l.savedpc[-1];
-  Table *t = hvalue(s2v(base + GETARG_A(i)));
+int luaJ_tplplaces (lua_State *L, Table *t, const JitTpl *tpl, const TString *no) {
   const Table *b = &tpl->t;
   TString *ks[MAXTPLNODES];
   TValue v[MAXTPLNODES];
@@ -903,17 +903,30 @@ uintptr_t luaJ_h_nilfield (lua_State *L, CallInfo *ci, StkId base, const JitTpl 
     const TValue *o = luaH_Hgetshortstr(t, key);
     if (isempty(o)) continue;  /* (also if absent) */
     setobj(L, &v[n], o);
-    if (key == tsvalue(&clLvalue(s2v(ci->func.p))->p->k[GETARG_B(i)])) all = 0;
+    if (key == no) return 0;
     ks[n++] = key;
   }
   if ((n != all || t->metatable != NULL || sizenode(t) != sizenode(b)) &&
-      !luaJ_mutated("t1.nilfield.changed"))
-    __attribute__((musttail)) return luaJ_h_tabslow(L, ci, base, cont);
+      !luaJ_mutated("t1.nilfield.changed")) return 0;
   clearnodes(t, t->lsizenode >= 3);
   top = t->node + sizenode(t);
   for (j = 0; j < n; j++)
     setobj(L, gval(newnode(t->node, sizenode(t) - 1u, ks[j], &top)), &v[j]);
   if (t->lsizenode >= 3) LASTFREE(t->node) = top;
+  return 1;
+}
+
+
+/*
+** A SETFIELD of a constructor's key gets nil.  The stock functions put no key into the
+** table then, so that later ones get other places.
+*/
+uintptr_t luaJ_h_nilfield (lua_State *L, CallInfo *ci, StkId base, const JitTpl *tpl,
+                           void *cont) {
+  Instruction i = ci->u.l.savedpc[-1];
+  if (!luaJ_tplplaces(L, hvalue(s2v(base + GETARG_A(i))), tpl,
+                      tsvalue(&clLvalue(s2v(ci->func.p))->p->k[GETARG_B(i)])))
+    __attribute__((musttail)) return luaJ_h_tabslow(L, ci, base, cont);
   { JIT_CONTINUE((JitCont)cont, luaJ_h_nilfield, ci, base, NULL, NULL); }
 }
 
@@ -1010,7 +1023,7 @@ static void newtpl (JitCtx *J, int pc) {
   luaH_resize(J->L, &tpl->t, 0, 0);  /* just sets the dummy node */
   tpl->t.asize = na;
   tplsizes(tpl, nh);
-  J->pcinfo[pc].tpl = tpl;
+  J->pcinfo[pc].tpl = tpl; tpl->pc = pc; tpl->reg = r;
   for (q = pc + 2; nn < nh && q < J->sizecode && J->from[q] >= pc; q++) {
     i = luaJ_instr(J, q);
     if (GET_OPCODE(i) == OP_SETFIELD && GETARG_A(i) == r) {
@@ -1028,7 +1041,7 @@ static void newtpl (JitCtx *J, int pc) {
       memcpy(old, tpl->t.node, nh * sizeof(Node));
       if (nh >= 8) tpl->cutfree = cast_byte(LASTFREE(tpl->t.node) - tpl->t.node);
       luaH_set(J->L, &tpl->t, key, &one);  /* (there is room) */
-      J->pcinfo[q].tpl = tpl;
+      J->pcinfo[q].tpl = tpl; tpl->last = q;
       ks[nn++] = key;
     }
     else if (!tplskips(J->p, i, r)) break;

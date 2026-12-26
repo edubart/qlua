@@ -53,6 +53,37 @@ for k = 1, 25 do  -- fields that not all get, or not in the same order
   try("some", "{aK = 1} !bK=i; if i % 4 == 1 then !cK=i; end !dK=i;", k, 1, 1, 1)
   try("ways", "{aK = 1} if i % 2 == 1 then !bK=i; !cK=1; else !cK=i; !bK=1; end", k, 1, 1, 1)
 end
+do  -- a hook that comes between two fields leaves the rest to the interpreter (luaJ_halfmade)
+  local function none() end
+  local ways = {
+    call = function() debug.sethook(none, "", 1000) return 1 end,
+    nested = function() return (select(2, pcall(debug.sethook, none, "l"))) or 1 end,
+    yield = coroutine.yield,  -- (set from outside then)
+  }
+  local meta = setmetatable({}, {__index = function() debug.sethook(none, "", 1000) return 1 end})
+  local other = setmetatable({}, {__index = function() return 1 end})
+  local function both(name, f, k, hook)
+    local src = "local v, m, x, i = ... local o = {aK = 1, bK = " .. f .. ", cK = x, dK = i, eK = 3} o.fK = i return o"
+    local g = assert(load((src:gsub("K", k))))
+    local function make(v, m, set)
+      local co = coroutine.create(function(i) return g(v, m, nil, i) end)
+      local _, o = coroutine.resume(co, k)
+      while coroutine.status(co) == "suspended" do
+        if set then debug.sethook(co, none, "", 1000) end
+        _, o = coroutine.resume(co, 1)
+      end
+      return order(o)
+    end
+    local want = order(assert(load((("local o = {aK = 1, bK = 1, cK = nil, dK = 1, eK = 3} o.fK = 1 return o"):gsub("K", k))))())
+    for _ = 1, 8 do
+      if make(hook, meta, true) ~= want or make(type, other) ~= want then bad[name] = (bad[name] or 0) + 1 end
+    end
+  end
+  for k = 1, 25 do
+    for name, f in pairs(ways) do both("hook, " .. name, "v(1)", k, f) end
+    both("hook, __index", "m.x", k, type)
+  end
+end
 for k, n in pairs(bad) do print("other order:", k, n) end
 
 -- a store of nil to no field still asks for '__newindex'

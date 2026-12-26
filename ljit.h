@@ -210,6 +210,7 @@ LUAI_FUNC int luaJ_hotentry (lua_State *L, CallInfo *ci);
 LUAI_FUNC int luaJ_backedge (lua_State *L, CallInfo *ci);
 LUAI_FUNC uintptr_t luaJ_run (lua_State *L, CallInfo *ci);
 LUAI_FUNC void luaJ_interp (lua_State *L, CallInfo *ci);
+LUAI_FUNC void luaJ_halfmade (lua_State *L, CallInfo *ci);
 LUAI_FUNC void luaJ_mmreturned (lua_State *L, CallInfo *ci);
 LUAI_FUNC void luaJ_mmunwind (lua_State *L);
 
@@ -238,6 +239,7 @@ LUAI_FUNC void luaJ_mmunwind (lua_State *L);
 */
 #define luaJ_execute(L,ci)  \
 	{ uintptr_t r_ = cast(uintptr_t, ci);  \
+	  if ((L)->hookmask != 0) luaJ_halfmade(L, ci);  /* (after a yield) */  \
 	  if ((L)->hookmask != 0 || ci_func(ci)->p->jit_entry == NULL ||  \
 	      ((r_ = luaJ_run(L, ci)) & J_TAGMASK) != J_DONE)  \
 	    (luaV_execute)(L, cast(CallInfo *, r_)); }
@@ -291,7 +293,7 @@ LUAI_FUNC void luaJ_mmunwind (lua_State *L);
 ** A table where compiled code found a method (or the table with it, at
 ** '__index') is WATCHED: when a string key there gets another value, or the
 ** table's nodes are freed, 'luaJ_changes' counts it, and what leads to
-** methods is looked at again ('tr_leadsto1', ljit_s_t2.c).  One count for
+** methods is looked at again ('TR_SEEN', ljit_s_t2.c).  One count for
 ** all states, which may run in different threads.
 */
 #define WATCHED		(1 << 7)  /* in 'Table.flags' */
