@@ -795,6 +795,7 @@ V_FUNC int vthread (VC *V, int pc);
 V_FUNC VR vmethod (VC *V, VR t, const TString *key);
 V_FUNC Item *vleads (VC *V, const VIns *i);
 V_FUNC int viserror (const VC *V, int pc);
+V_FUNC int vneverread (const VC *V, int pc);
 V_FUNC int vdirect (VC *V, int pc, const Proto **q);
 V_FUNC int vtop (VC *V, int to);
 V_FUNC VR vgetextra (VC *V, VR key, int c);

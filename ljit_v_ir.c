@@ -404,6 +404,14 @@ VR vhere (VC *V, int b) {
    or the same kind of field, but another constant) */
 static int vapart (const VIns *s, int b, int k) { return s->b == b && s->k != k; }
 
+/* may each turn of 'L' leave before what comes next in block 'blk'? */
+static int vmayleave (const VC *V, const VLoop *L, int blk) {
+  VR r;
+  if (blk != L->first) return 1;
+  for (r = V->bl[blk].first; r; r = VI(r)->next) if (VHASX(VI(r)->op)) return 1;
+  return 0;
+}
+
 /* the block for a new value or check: before the outermost loop that changes nothing of it */
 static int vearliest (VC *V, int op, int a, int b, int c, int mem, VR guard) {
   int blk = V->st.block, l;
@@ -412,7 +420,7 @@ static int vearliest (VC *V, int op, int a, int b, int c, int mem, VR guard) {
     if (!vdom(V, VI(a)->block, pre) || !vdom(V, VI(b)->block, pre) ||
         !vdom(V, VI(c)->block, pre) || !vdom(V, VI(guard)->block, pre) ||
         !vdom(V, VI(VF->guard)->block, pre) ||
-        (op == VO_LEN && blk != V->lp[l].first &&  /* (it writes the table's hint) */
+        (op == VO_LEN && vmayleave(V, &V->lp[l], blk) &&  /* (it writes the table's hint) */
          !luaJ_mutated("t2.val.len")) ||
         (mem >= 0 && (V->lp[l].kill >> mem & 1)) || V->lp[l].mem) break;
     blk = pre;
@@ -440,7 +448,8 @@ VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem, VR guard) 
         return VERIFY(r, VCSAME);
     }
     if (mem < 0 || m == 0 || VI(m)->op != VO_STORE) break;
-    if (VI(m)->a == a && VI(m)->b == b && VI(m)->k == sk)
+    if ((op == VO_LOAD || op == VO_PTR || luaJ_mutated("t2.val.storeop")) &&
+        VI(m)->a == a && VI(m)->b == b && VI(m)->k == sk)
       return VERIFY(VI(m)->c, VCSTORED);  /* what was stored there */
     if ((VI(a)->op == VO_FIND && !luaJ_mutated("t2.val.findapart")) ||
         !vapart(VI(m), b, sk)) break;
@@ -448,7 +457,8 @@ VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem, VR guard) 
   }
   blk = to;
 #define EARLY(x)	(ISK(x) || VI(x)->block != blk || (x) < B->store)
-  if (isc && blk == V->st.block && B->store && EARLY(a) && EARLY(b) && EARLY(c) &&
+  if (isc && (op != VO_LEN || luaJ_mutated("t2.val.lenearly")) &&  /* (the hint again) */
+      blk == V->st.block && B->store && EARLY(a) && EARLY(b) && EARLY(c) &&
       EARLY(m) && (EARLY(guard) || VI(guard)->op == VO_NOP ||
                    (VISCHK(VI(guard)->op) && VI(guard)->exit == B->osnap))) {
     /* a check goes before the first store: then all share one exit.  (Not what that

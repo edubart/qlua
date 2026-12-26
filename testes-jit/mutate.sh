@@ -55,8 +55,6 @@ done
 # catches it (mutate.sh then says so).
 KNOWN="
 t2.val.setvwatch only regions of the old compiler ask whether methods changed (tr_leadsto1)
-t2.op.size only keeps a read inside the hash part: the check of the key behind it fails as well
-t2.items.step a loop whose step is not 1 is not taken before the check (shortloop)
 t1.append.sthere no template comes to the insertion with a name that has a value
 t1.lib.str.memory needs a refused allocation, which only the ltests build has (case t2_lib_nomem)
 "
@@ -137,6 +135,7 @@ modeenv() {
     def)  echo "LUA_JIT=1 LUA_JIT_THRESHOLD=64" ;;
     thr0) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0" ;;
     exit) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_STRESS=exit" ;;
+    tier1) echo "LUA_JIT=1 LUA_JIT_THRESHOLD=0 LUA_JIT_TIER=1" ;;
   esac
 }
 # (limits are of CPU time, so that a busy machine fails nothing)

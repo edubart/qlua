@@ -162,26 +162,41 @@ Item *vleads (VC *V, const VIns *i) {
   return (t->kc = poolk(R, k, 7)) >= 0 ? t : NULL;
 }
 
-/* Does the instruction at 'pc' read the function 'error' to call it?  The region leaves
-   there, which is no failure */
-int viserror (const VC *V, int pc) {
+/* what the instruction at 'pc' reads if that is an upvalue, a global or a field of an
+   upvalue; or NULL */
+static const TValue *voutside (const VC *V, int pc) {
   const VFrame *F = VF;
-  const Proto *p = F->sc->p;
   Instruction i = F->code[pc], up = i;  /* (up: the one that names the upvalue) */
   OpCode op = GET_OPCODE(i);
   const TValue *o;
   if (op == OP_GETFIELD) {
-    if (pc == 0) return 0;
+    if (pc == 0) return NULL;
     up = F->code[pc - 1];
-    if (GET_OPCODE(up) != OP_GETUPVAL || GETARG_A(up) != GETARG_B(i)) return 0;
+    if (GET_OPCODE(up) != OP_GETUPVAL || GETARG_A(up) != GETARG_B(i)) return NULL;
   }
-  else if (op != OP_GETUPVAL && op != OP_GETTABUP) return 0;
+  else if (op != OP_GETUPVAL && op != OP_GETTABUP) return NULL;
   o = F->cl->upvals[GETARG_B(up)]->v.p;
-  if (op != OP_GETUPVAL) {
-    if (!ttistable(o)) return 0;
-    o = luaH_Hgetshortstr(hvalue(o), tsvalue(&p->k[GETARG_C(i)]));
-  }
-  return ttislcf(o) && fvalue(o) == luaJ_error && viscalled(p, pc);
+  if (op == OP_GETUPVAL) return o;
+  return ttistable(o) ? luaH_Hgetshortstr(hvalue(o), tsvalue(&F->sc->p->k[GETARG_C(i)])) :
+                        NULL;
+}
+
+/* does the instruction at 'pc' read the function 'error' to call it?  The region leaves
+   there, which is no failure */
+int viserror (const VC *V, int pc) {
+  const TValue *o = voutside(V, pc);
+  return o != NULL && ttislcf(o) && fvalue(o) == luaJ_error && viscalled(VF->sc->p, pc);
+}
+
+/* Does the instruction at 'pc' read a global or a field of an upvalue that is there, but
+   was never read here, though the region's function has been running?  Then this way was
+   not taken yet: the region leaves there instead of having what follows */
+int vneverread (const VC *V, int pc) {
+  lua_State *L = V->R->L;
+  const TValue *o = V->f == 0 && luaJ_threshold(L, 0) > 1 ? voutside(V, pc) : NULL;
+  return o != NULL && !isempty(o) && GET_OPCODE(VF->code[pc]) != OP_GETUPVAL &&
+         *(const uint32_t *)(uintptr_t)luaJ_t1hole(L, VF->sc->p, pc, JIT_HOLE_NCACHE) ==
+         JIT_NONODE;
 }
 
 /* a check that 'fn' is the closure 'cl', if that is the one that runs in the region

@@ -743,9 +743,7 @@ static VR vanyfield (VC *V, VR t, VR key, TRFact *f) {
   if (f) f->types = seen;
   if (seen != 0 && ISK(key) && strisshr((const TString *)V->ex[key]) && !(seen >> TY_POS & 1) &&
       ty != TY_NIL && ty != TY_WAYS &&
-      (V->ex[t] ? has == 1 : ty != TY_FN && ty != TY_CFN) &&  /* (methods are inherited, most
-                                                                 often) */
-      !luaJ_mutated("t2.val.find"))
+      (V->ex[t] ? has == 1 : ty != TY_FN && ty != TY_CFN))  /* (methods are inherited, most often) */
     r = vfound(V, t, key, ty);
   else
     r = vany(V, t, 0, key, 0, ty);
