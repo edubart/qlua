@@ -52,6 +52,7 @@ Steps (quick / `--full`):
 | asynchook | `asynchook.c`, a host linked against the release build, runs `asynchook.lua` in modes off, def, thr0 and exit; the outputs must agree. It sets hooks as a signal handler does: from inside an allocation of compiled code and from SIGALRM, so that they arrive between two polls. It also yields from hooks. No synchronous hook reaches these checks. The same host opens many states, more than have room for compiled code, and runs `hookstate.lua`: signals at random moments of compiled loops, where every hook must see a state between two instructions. |
 | dumpcheck | runs the release build on every program of `bench/programs` and `suite/programs` with `LUA_JIT_DUMP`, then `dumpcheck.lua` on the dump |
 | suite, cases | `run.sh`: the Lua tests (below) under stock Lua against the release binary: `suite/` in modes off, tier1, thr0 and dflt (`--full`: def and exit too), `cases/` in all six, and in mode virt with the `check` build |
+| vcheck | the cases by the value compiler alone in the `check` build, with its checks (`ljit_r_vck.h`, below) |
 | run-ltests | `run.sh --self`: the same files under the ltests build (lua_assert and the self-check of regions on, the test library T: external strings, and a `luai_userstateyield` that checks where it is called), whose limits are not stock's: def, thr0 and exit against its own LUA_JIT=0 (`--full` adds run-asan: the same under the asan build) |
 | decide | `decide.sh`: JIT decisions pinned by cases. Each `-- decide: TEXT` line of a case must be a substring of its tier-2 statistics line under `LUA_JIT_THRESHOLD=0 LUA_JIT_STATS=1` (e.g. `t2_luaout`: its loops get regions with their calls inlined). mutate.sh runs it for the decision mutants listed in its `DECIDE` (mutants that change what is compiled and not what it does, such as `t2.ver.cap`: how much code the versions of a region may have) |
 | recover | `recover.sh`: for each kind of thing a region assumes (a global, a library function, a field, a method, a type, ...; `recover.lua`), a loop that relies on it is changed once, long after it was compiled, for good or for a while.  Is the loop in its regions again, long after?  Counted in region entries and, where `perf` works, in instructions per turn.  What does not come back today is listed in the script (KNOWN, SLOW).  `-v` prints both numbers.  mutate.sh runs it for the decision mutants, after decide.sh |
@@ -71,6 +72,15 @@ be caught.  It cannot see what is decided when the code runs (tests inside
 stencils, the values an upvalue or a table has), the order of the operands of
 a commutative float operation (NaNs), a rejected or badly chosen region, or
 an error in its own table of what stencils read and write.
+
+Checks of the value compiler (`ljit_r_vck.h`; `make TESTS=-DLUAJ_T2CHECK`): each value that a region
+uses again, takes from a store or moves before a loop, and each tag, layout and bound that it relies on,
+is compared with memory where it is used, by plain C that knows nothing of the compiler's rules about
+what a store changes. It aborts with `value compiler check: ...`, the place in the program and both
+values. Of 35 faults planted in the compiler it named 9, most of the others only show in the output:
+wrong exits, control and arithmetic are not its business. It also looks whether each value is made
+before its use on every way. A region needs 8 more slots then, so programs that print the size of the
+stack differ. `LUA_JIT_VCHECK=0` switches it off.
 
 Checks that fail on purpose (`ljit_r_force.h`; the builds with the self-check): most exits of regions
 are hardly ever taken, because the program would have to break the check there. With `LUA_JIT_FORCE=N`

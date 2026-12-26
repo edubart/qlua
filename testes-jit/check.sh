@@ -169,6 +169,9 @@ else
   step suite "$HERE/run.sh" --stock "$STOCK" --mode "$([ $FULL = 1 ] && echo off,dflt,def,tier1,thr0,exit || echo off,dflt,tier1,thr0)" "$HERE/suite"
   step cases "$HERE/run.sh" --stock "$STOCK" --mode off,dflt,def,tier1,thr0,all-thr0,exit --out "$HERE/.build/cases" "$HERE/cases"
   step virt "$HERE/run.sh" --stock "$STOCK" --mode virt --lua "$HERE/.build/check/lua" --out "$HERE/.build/virt" "$HERE/cases"
+  # what the value compiler believes, against memory (without two that print the stack's size)
+  step vcheck "$HERE/run.sh" --stock "$STOCK" --mode new-thr0 --lua "$HERE/.build/check/lua" --out "$HERE/.build/vcheck" \
+    $(ls "$HERE"/cases/*.lua | grep -vE '/(call_tailn|tr_inl_ci)\.lua$')
   [ -x "$HERE/.build/ltests/lua" ] &&   # lua_assert on; T (external strings, ...)
     step run-ltests "$HERE/run.sh" --self --mode def,thr0,exit --lua "$HERE/.build/ltests/lua" --out "$HERE/.build/run-ltests"
   step decide pooljob "$HERE/decide.sh" --lua "$REL/lua"
