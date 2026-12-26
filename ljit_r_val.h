@@ -3273,7 +3273,7 @@ static int vcompare (VC *V, int pc) {
   OpCode op = GET_OPCODE(i);
   int a = GETARG_A(i), cond, k;
   int eq = (op == OP_EQ || op == OP_EQK || op == OP_EQI);
-  int exact = 0;
+  int exact = 0, turned = 0;
   VR x = RDW(op == OP_TESTSET ? GETARG_B(i) : a), y;
   if (VI(x)->ty == TY_WAYS && (op == OP_EQK || op == OP_TEST || op == OP_TESTSET)) {
     y = op == OP_EQK ? vkval(V, &F->sc->p->k[GETARG_B(i)]) : 0;
@@ -3297,7 +3297,7 @@ static int vcompare (VC *V, int pc) {
   if (op == OP_LT || op == OP_LE || op == OP_EQ) y = RDO(GETARG_B(i));
   else if (op == OP_EQK) y = vkval(V, &F->sc->p->k[GETARG_B(i)]);
   else y = vkint(V, GETARG_sB(i));
-  if (eq && VI(y)->ty == TY_OPT) { VR t = x; x = y; y = t; }
+  if (eq && VI(y)->ty == TY_OPT) { VR t = x; x = y; y = t; turned = 1; }
   if (eq && VI(x)->ty == TY_OPT && visnil(V, y)) return vtest(V, pc, x, y, VC_EQ);
   if (eq && VI(x)->ty == TY_OPT && VI(y)->ty == TY_TAB) {  /* (a nil is no table) */
     int yes, no;
@@ -3314,6 +3314,7 @@ static int vcompare (VC *V, int pc) {
     V->st.block = (VR)yes; V->st.snap = 0;
     x = vsettle(V, x, 1);
   }
+  if (turned && !luaJ_mutated("t2.val.eqorder")) { VR t = x; x = y; y = t; }  /* ('__eq') */
   x = vsome(V, x); y = vsome(V, y);
   if (!eq) (void)vnumbers(V, x, y);
   VDECIDED(x); VDECIDED(y);
