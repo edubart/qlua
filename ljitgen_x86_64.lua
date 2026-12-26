@@ -89,11 +89,11 @@ end
 -- What tier 2 relies on (ISCR, ljit_v.h): a stencil
 -- uses the scratch register 'reg' as I5 only, so its name says 5 for an integer
 -- (t2_fop_add_5_3 has F5); and only the stencils named here call a function,
--- which destroys it: they do not use it from there on, but for tm_newt and
--- tm_len, tm_vlen and tm_vnextk, which put their result there, and tm_lid_5, which gives it back.
+-- which destroys it: they do not use it from there on, but for tm_newt,
+-- tm_vlen and tm_vnextk, which put their result there, and tm_lid_5, which gives it back.
 -- They keep I7 (T2_KEEP, ljit_t2regs.h), but for those that leave the region or
 -- have all registers in their slots.  (Failed assertions do not return)
-local callers = { "^t2_fcall[12mp]_", "^t2_fmodp_", "^t2_vcall[2mf]_5_", "^tm_LEN$", "^tm_len_5_", "^tm_newt_5_", "^tm_sub_5_", "^tm_vfast_", "^tm_vstr", "^tm_vsub_", "^tm_CALL__", "^tm_CONCAT$", "^tm_L[TE]__",
+local callers = { "^t2_fcall[12mp]_", "^t2_fmodp_", "^t2_vcall[2mf]_5_", "^tm_newt_5_", "^tm_vfast_", "^tm_vstr", "^tm_vsub_",
                   "^tr_deopt$", "^t2_probe$", "^tr_real$", "^tr_gcstep$",
                   "^tr_moreroom$", "^tm_grow_", "^tm_vset_", "^tm_vset[svw]_", "^tm_vgetw_", "^tm_vnextk_5_", "^tm_vlen_", "^tr_pushpc$",
                   "^tm_lid_", "^tm_vbaru_" }

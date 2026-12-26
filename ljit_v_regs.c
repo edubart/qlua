@@ -128,7 +128,7 @@ static int vlasts (VC *V) {
     const VIns *c;
     if (L->iv == 0 || L->mem || !L->last ||
         (L->step != 1 && !luaJ_mutated("t2.val.laststep"))) continue;
-    V->cur = L->outer; V->st.block = L->pre; V->floor = 0;
+    V->cur = L->outer; V->st.block = L->pre;
     c = VI(L->count);
     r = c->op == VO_SUB && c->b == L->init ? c->a : viarith(V, VO_ADD, L->count, L->init);
     VI(L->iv)->c = r; VI(L->iv)->d = L->cnt;

@@ -7,7 +7,7 @@
 ** Tier-2 stencils pass the registers I0..I7 and F0..F7 along the chain
 ** (ljit_t2regs.h).  The emitter allocates all but the scratch registers: F7,
 ** live only within one instruction, and I5, the same, but that calls of C
-** functions destroy it (t2_fcall, tm_LEN).  L and base stay in their
+** functions destroy it (t2_fcall, tm_vlen).  L and base stay in their
 ** registers, and tr_ci puts 'ci' back into its own, so that tier-1 code can
 ** follow (the extra registers are then dead); a tier-1 stencil can jump to a
 ** region entry (which loads the registers).
@@ -24,18 +24,17 @@
 **   t2_fmov, t2_imov _<d>_<s|k>, t2_fneg, t2_ineg _<d>, t2_fcvt_<d>_<i>
 **   t2_ftoi_5_7  I5 = F7, which has an integer value (else X0)
 **   t2_ffloor, t2_fceil _<d>_7  Id = the integer below or above F7
-**   t2_fmin, t2_fmax _7_<s|m>, t2_imin, t2_imax _<d>_<s|m>
+**   t2_fmin, t2_fmax _7_<s|k|m>, t2_imin, t2_imax _<d>_<s>
 **   t2_fcvtx_7_<i>  t2_fcvt_7_<i>, X0 when it may not be exact
 **   t2_fcmp_<c>_<a>_<b>, t2_icmp_<c>_<a>_<b>  a, b: register, k, or m (slot
 **     RA); c: lt le eq (TARGET when true), nlt nle neq (when false)
-**   t2_fcmpi_<c>_7_<i|m>  F7 with an integer, X0 as t2_fcvtx
+**   t2_fcmpi_<c>_7_<i>  F7 with an integer, X0 as t2_fcvtx
 **   t2_ld<t>_<d>  guard the tag of slot RA and load (X0 fails); t2_lm<t>_<d>
 **     load unchecked; t2_st<t>_<d> store; t2_smi_5 only the value, the tag
 **     being there; t2_sts_<i|m> store the sum of an integer (m: slot RB) and
-**     KO; t2_chk<t> only guard.  <t>: f, i, or t: a table, its pointer in an
-**     integer register (type TAB of ljit_v.c), while the slot may be out
-**     of date
-**   tm_* (ljit_s_tm.c): tier 1's stencils and table accesses, registers kept
+**     KO.  <t>: f, i, or t: a table, its pointer in an integer register,
+**     while the slot may be out of date
+**   tm_* (ljit_s_tm.c): tables, upvalues, strings and library functions
 **   tr_*: calls and guards of regions
 ** Tier-1 ABI: t2_probe (back-edges and prologues that enter regions).
 */
@@ -333,9 +332,7 @@ T2_FD(TLESS_S, x) TLESS(m, T2_MF(JIT_vRA)) TLESS(k, T2_KF)
 #define IMINMAX_DS(d,s)  \
 T2_STENCIL(imin_##d##_##s) { SETMIN(I(d), I(s)); T2_NEXT(); }  \
 T2_STENCIL(imax_##d##_##s) { SETMAX(I(d), I(s)); T2_NEXT(); }
-#define IMINMAX_D(x,d)  T2_IS(IMINMAX_DS, d)  \
-T2_STENCIL(imin_##d##_m) { SETMIN(I(d), T2_MI(JIT_vRA)); T2_NEXT(); }  \
-T2_STENCIL(imax_##d##_m) { SETMAX(I(d), T2_MI(JIT_vRA)); T2_NEXT(); }
+#define IMINMAX_D(x,d)  T2_IS(IMINMAX_DS, d)
 T2_ID(IMINMAX_D, x)
 
 #define IABS_D(x,d)  \
@@ -380,8 +377,7 @@ FCMP(lt) FCMP(le) FCMP(eq) FCMP(nlt) FCMP(nle) FCMP(neq)
   if (jit_unlikely(!T2_FITSF(i_))) T2_GOTO(X0);  \
   CMP_BODY(c, F(7), JIT_I2DT(i_)) }
 #define FCMPI_B(c,b)	T2_STENCIL(fcmpi_##c##_7_##b) FCMPI_BODY(c, I(b))
-#define FCMPI(c)  T2_IS(FCMPI_B, c)  \
-  T2_STENCIL(fcmpi_##c##_7_m) FCMPI_BODY(c, T2_MI(JIT_vRA))
+#define FCMPI(c)  T2_IS(FCMPI_B, c)
 FCMPI(lt) FCMPI(le) FCMPI(eq) FCMPI(nlt) FCMPI(nle) FCMPI(neq)
 
 #define ICMP_AB(c,a,b)	T2_STENCIL(icmp_##c##_##a##_##b) CMP_BODY(c, I(a), I(b))
@@ -534,21 +530,6 @@ T2_IR(FORLOOPM_D, x)
 
 #undef T2_STENCIL
 #define T2_STENCIL(name)	JIT_PN uintptr_t jit_st_##name (T2_PARAMS)
-
-/*
-** Upvalue alias guards (X0).  Lua's nesting does not bound where an open
-** upvalue points: lua_upvaluejoin can re-target one at any local of any
-** live frame, the running one included, whose slots a region keeps in
-** registers.  T2_INFRAME: 'v' is one of the FSIZE bytes of slots that the
-** region has at 'base' (a closed upvalue, or one into another thread's stack,
-** is never there).
-**   tr_upok: an upvalue of the running closure does not point there;
-**   tr_upokc: nor does one of the inlined callee, the closure in slot RB.
-*/
-#define T2_INFRAME(v)  \
-	((uintptr_t)(v) - (uintptr_t)s2v(base) -  \
-	 (JIT_MUTATED("t2.upv.base") ? 1 : 0) < JIT_U32(FSIZE))
-
 
 /* upvalue B of the inlined callee, the Lua closure in slot RB */
 #define T2_UPVCL	(*(UpVal **)JIT_PLUS(clLvalue(JIT_vRB), UVB))
@@ -728,15 +709,6 @@ T2_STENCIL(tr_ccalls) {
        !(keyval(n).gc == (k) && keyisshrstr(n));  \
        n += gnext(n)) if (gnext(n) == 0) { n = NULL; break; }
 
-#if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
-#define TR_CKLID  \
-  key = (GCObject *)JIT_U64(PC0);  \
-  TR_FIND(n, hvalue(o), key)  if (n != NULL) luaJ_h_assertfail(__LINE__);
-#else
-#define TR_CKLID
-#endif
-
-  /* (_u: in an upvalue) */
 /* its metatable, K[2], leads to the closure PC1, of the Proto K[0], for this
    key: with '__index' (K[1]) in the node A, K of the metatable and the key in
    the node BX, AX of that table (1); over one more table, whose metatable has
@@ -770,14 +742,9 @@ T2_STENCIL(tr_ccalls) {
   if (n != NULL) luaJ_h_assertfail(__LINE__);  \
   t = t->metatable;  \
   TR_CKSEEN
-#define TR_CKOWN  \
-  n = NULL; TR_FIND(n, t, (GCObject *)JIT_U64(PC0))  \
-  if (n == NULL || !ttisLclosure(gval(n)) || !TR_ISM(gval(n)))  \
-    luaJ_h_assertfail(__LINE__);
 #else
 #define TR_CKSEEN
 #define TR_CKSEEN2
-#define TR_CKOWN
 #endif
 #define TR_LEADSTO(nm,SAME,parent)  \
 T2_STENCIL(nm) {  \
@@ -832,14 +799,6 @@ T2_ID(SBYTE_D, x)
 
 
 T2_STENCIL(tr_nil) { setnilvalue(JIT_vRA); T2_NEXT(); }
-
-
-/*
-** Tables that are not made (ljit_v_obj.c).
-*/
-T2_STENCIL(tr_notnil) {
-  T2_X0IF(ttisnil(JIT_vRA), "t2.virt.nil")
-  T2_NEXT(); }
 
 
 #if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)

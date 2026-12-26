@@ -1,7 +1,7 @@
 /*
 ** $Id: ljit_s_tm.c $
-** Copy-and-patch JIT, tier 2: register-preserving copies of the tier-1
-** stencils (ljit_v.c), and access to upvalues, arrays and fields
+** Copy-and-patch JIT, tier 2: upvalues, arrays, fields, strings and library
+** functions, for values in registers (ljit_v_code.c)
 ** See Copyright Notice in lua.h
 **
 ** Integer and float registers of a region pass through.  What needs a helper leaves
@@ -19,11 +19,9 @@
 #include "ljit_t2regs.h"
 
 #undef JIT_STENCIL
-#undef JIT_STENCIL_STRAIGHT
 #undef JIT_NEXT
 #undef JIT_GOTO
 #define JIT_STENCIL(name)	JIT_PN uintptr_t jit_st_tm_##name (T2_PARAMS)
-#define JIT_STENCIL_STRAIGHT(name)	JIT_STENCIL(name)
 #define JIT_NEXT()	T2_NEXT()
 #define JIT_GOTO(h)	T2_GOTO(h)
 
@@ -119,115 +117,6 @@ JIT_STENCIL(newt_5_##k) {  \
 EACHF(NEWT) NEWT(7)
 
 
-/* what table 'h' itself has for 'key' goes to R[A]; if it has nothing, all goes on */
-#define TM_OWN(h,key)  \
-  { const Node *n = MAINPOS(h, JIT_S32(KC_HASH));  \
-    for (;;) {  \
-      int nx;  \
-      if (jit_unlikely(keyval(n).gc == obj2gco(key))) {  \
-        T_COLDREGS();  \
-        if (!isempty(gval(n)) && keyisshrstr(n)) {  \
-          setobj(L, s2v(ra), gval(n)); JIT_NEXT(); }  \
-      }  \
-      nx = gnext(n);  \
-      if (jit_likely(nx == 0)) break;  \
-      n += nx;  \
-    } }
-/* what the metatable 'mt' leads to for 'key', if that is known, or 3 */
-#define TM_WAY(m,mt,key)  \
-  ((jit_likely((m)->mt == mt) || JIT_MUTATED("t2.method.mt")) &&  \
-   (jit_likely((m)->key == key) || JIT_MUTATED("t2.method.key")) &&  \
-   (jit_likely((m)->seen == luaJ_changes) ||  \
-    JIT_MUTATED("t2.method.seen")) ? (m)->v : 3)
-#if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
-/* test builds look all the same: did any store forget 'luaJ_ifwatched'? */
-#define TM_CKWAY(v,mt,key)  \
-  if (v != 3) {  \
-    const TValue *f_ = t_hgetstr(mt, G(L)->tmname[TM_INDEX]);  \
-    const Table *h_ = (f_ != NULL && ttistable(f_)) ? hvalue(f_) : NULL;  \
-    if (h_ != NULL && !(v & 1)) f_ = t_hgetstr(h_, key);  \
-    if (h_ == NULL || !((v & 1) ? v == (uintptr_t)h_ + 1 : f_ != NULL &&  \
-        (ttisLclosure(f_) ? v == (uintptr_t)gcvalue(f_) :  \
-         ttislcf(f_) && v == (uintptr_t)fvalue(f_) + 2)))  \
-      luaJ_h_assertfail(__LINE__);  \
-  }
-#else
-#define TM_CKWAY(v,mt,key)
-#endif
-/* the method K[C] of an object: its own, or along the metatables whose way is
-   known ('JitMethod'), else looked for and noted */
-JIT_STENCIL(SELF) {
-  StkId ra = JIT_RA;
-  TValue *rb = JIT_vRB;
-  Value o = rb->value_;
-  lu_byte tt = rawtt(rb);
-  const TString *key = tsvalue(JIT_KC);
-  Table *mt;
-  JitMethod *m;
-  uintptr_t v;
-  int k;
-  s2v(ra + 1)->value_ = o; settt_(s2v(ra + 1), tt);
-  if (jit_likely(tt == ctb(LUA_VTABLE))) {
-    const Table *h = gco2t(o.gc);
-    TM_OWN(h, key)
-    mt = h->metatable;
-  }
-  else if (novariant(tt) == LUA_TSTRING) mt = G(L)->mt[LUA_TSTRING];
-  else if (tt == ctb(LUA_VUSERDATA)) mt = gco2u(o.gc)->metatable;
-  else JIT_GOTO(X0);
-  m = luaJ_method(L, mt, JIT_S32(KC_HASH));
-  v = TM_WAY(m, mt, key); TM_CKWAY(v, mt, key)
-  if (jit_likely((v & 3) == 0)) {
-    s2v(ra)->value_.p = (void *)v; settt_(s2v(ra), ctb(LUA_VLCL));
-    JIT_NEXT();
-  }
-  T_COLDREGS();
-  for (k = 0; k < 100; k++) {  /* (it may be a circle) */
-    const Table *h;
-    if (v == 3) {
-      const TValue *f;
-      if (mt == NULL) {
-        if (rawtt(s2v(ra + 1)) != ctb(LUA_VTABLE)) break;  /* an error */
-        setnilvalue(s2v(ra)); JIT_NEXT();
-      }
-      f = t_hgetstr(mt, G(L)->tmname[TM_INDEX]);
-      if (f == NULL || !ttistable(f)) break;
-      h = hvalue(f);
-      f = t_hgetstr(h, key);
-      if (f == NULL || isempty(f)) v = (uintptr_t)h + 1;
-      else if (ttisLclosure(f)) v = (uintptr_t)gcvalue(f);
-      else if (ttislcf(f) && !((uintptr_t)fvalue(f) & 3))
-        v = (uintptr_t)fvalue(f) + 2;
-      else { setobj(L, s2v(ra), f); JIT_NEXT(); }
-      mt->flags |= WATCHED; ((Table *)(uintptr_t)h)->flags |= WATCHED;
-      m->mt = mt; m->key = key; m->seen = luaJ_changes; m->v = v;
-    }
-    if (!(v & 1)) {
-      s2v(ra)->value_.p = (void *)(v & ~(uintptr_t)2);
-      settt_(s2v(ra), v & 2 ? LUA_VLCF : ctb(LUA_VLCL));
-      JIT_NEXT();
-    }
-    h = (const Table *)(v - 1);
-    TM_OWN(h, key)
-    mt = h->metatable;
-    m = luaJ_method(L, mt, JIT_S32(KC_HASH));
-    v = TM_WAY(m, mt, key); TM_CKWAY(v, mt, key)
-  }
-  JIT_GOTO(X0);
-}
-
-#if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
-#define BK_CKSEEN(h,TWO,k,f)  \
-  { const TValue *v_ = t_hgetstr(h, (TString *)k[0]);  \
-    if (TWO && v_ != NULL && ttistable(v_))  \
-      v_ = t_hgetstr(hvalue(v_), (TString *)k[1]);  \
-    if (v_ == NULL || !ttislcf(v_) || v_->value_.p != f)  \
-      luaJ_h_assertfail(__LINE__); }
-#else
-#define BK_CKSEEN(h,TWO,k,f)	{}
-#endif
-
-
 /* the same with a constant key: its index is in the code */
 #undef T_ARRIDX
 #undef T_ARRVAL
@@ -241,7 +130,8 @@ JIT_STENCIL(SELF) {
    the tag of what was stored there: B, a string's, a boolean's */
 JIT_STENCIL(vis) { T2_X0IF(!JIT_EQ8(rawtt(JIT_vRA), B), "t2.val.is") JIT_NEXT(); }
 JIT_STENCIL(vise) {
-  T2_X0IF((lu_byte)(rawtt(JIT_vRA) | 0x10) != (lu_byte)JIT_U32(B), "t2.val.ise") JIT_NEXT(); }
+  lu_byte g = rawtt(JIT_vRA) | 0x10;
+  T2_X0IF(!JIT_EQ8(g, B), "t2.val.ise") JIT_NEXT(); }
 /* F7 = the number in slot RA, which is the same as a float; its tag */
 JIT_STENCIL(vslotn) {
   const TValue *v = JIT_vRA;
@@ -662,29 +552,26 @@ JIT_STENCIL(vkey_##t) {  \
   JIT_NEXT(); }
 EACHI(VKEY)
 /* I5 = the address of the value that the table in register t has for the string I5
-   (vfind), or for the object I5 with tag B (vfindp); PC1: a nil */
-#define VFIND(nm,t,CK,START,SAME)  \
+   (vfind; a long one is never found), or for the object I5 with tag B (vfindp); PC1: a nil */
+#define VFIND(nm,t,START,SAME)  \
 JIT_STENCIL(nm##_5_##t) {  \
   const Table *h = PH(t);  \
   const GCObject *key = (const GCObject *)(uintptr_t)I(5);  \
   const Node *n;  \
-  CK  \
   for (n = START; keyval(n).gc != key || !(SAME); n += gnext(n))  \
     if (gnext(n) == 0) { I(5) = JIT_U64(PC1); JIT_NEXT(); }  \
   I(5) = (lua_Integer)(uintptr_t)gval(n);  \
   JIT_NEXT(); }
 #define VFINDS(t)  \
-  VFIND(vfind, t, T2_X0IF(key->tt != LUA_VSHRSTR, "t2.val.short"),  \
-        MAINPOS(h, ((const TString *)key)->hash), keyisshrstr(n))  \
-  VFIND(vfindp, t, , gnode(h, jit_hashmod(h, point2uint(key))),  \
-        keytt(n) == JIT_U32(B))
+  VFIND(vfind, t, MAINPOS(h, ((const TString *)key)->hash), keyisshrstr(n))  \
+  VFIND(vfindp, t, gnode(h, jit_hashmod(h, point2uint(key))), keytt(n) == JIT_U32(B))
 EACHR(VFINDS)
 /* the same for the short string PC0 with hash KO */
 #define VFINDK(t)  \
 JIT_STENCIL(vfindk_5_##t) {  \
   const Table *h = PH(t);  \
   const Node *n;  \
-  for (n = MAINPOS(h, JIT_U32(KO));  \
+  for (n = MAINPOSK(h, JIT_U32(KO));  \
        jit_unlikely((uint64_t)(uintptr_t)keyval(n).gc != JIT_U64(PC0) || !keyisshrstr(n));  \
        n += gnext(n))  \
     if (gnext(n) == 0) { I(5) = JIT_U64(PC1); JIT_NEXT(); }  \

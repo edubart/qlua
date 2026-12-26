@@ -258,17 +258,21 @@ static const unsigned char vtags[] = {0, LUA_VNUMINT, LUA_VNUMFLT, ctb(LUA_VTABL
 #define VEITHER(ty)	((ty) == TY_MIX || (ty) == TY_STR || (ty) >= TY_BOOL)
 
 enum {
-#define OP(name,what,uses)	VO_##name,
+#define OP(name,...)	VO_##name,
 #include "ljit_v_ops.h"
 #undef OP
   VO_MAX };
 
-/* what an operation is, and which of its operands are values */
+/* what an operation is, which of its operands are values, and its template ('ljit_v_ops.h') */
 enum { V_DO, V_VAL = 1, V_CHK = 2, V_PUT = 4, V_EXIT = 8, V_WORLD = 16,
   V_RAND = V_VAL | V_WORLD };
 enum { U_AB = 3, U_AC = 5, U_ABC = 7, U_ACD = 13, U_ABCD = 15 };
-static const struct { unsigned char what, uses; } vopinfo[] = {
-#define OP(name,what,uses)	{what, uses},
+enum { H_K = 1, H_SLOT = 2, H_TAG = 4, H_KTAG = 8, H_MEMA = 16, H_MEMB = 32, H_WHY = 64,
+  H_T1 = 128, H_A5 = 256, H_B5 = 512, H_C5 = 1024, H_IN5 = 2048,
+  H_OUT = 4096 };
+static const struct { const char *st; unsigned char what, uses; short holes; } vopinfo[] = {
+#define OPINFO(what,uses,st,holes,...)	{st, what, uses, holes},
+#define OP(name,...)	OPINFO(__VA_ARGS__, NULL, 0, 0)
 #include "ljit_v_ops.h"
 #undef OP
 };
@@ -303,7 +307,6 @@ typedef struct VBlock {
   unsigned char term, kind;  /* kind: of the exit */
   unsigned char np, likely;  /* number of 'pred'; which of 'succ' comes next */
   unsigned char cut;   /* 'vcut' takes some of it away */
-  unsigned char late;  /* there is a check behind 'store' */
 } VBlock;
 
 typedef struct VState {
@@ -408,7 +411,7 @@ typedef struct VFrame {
   int va;              /* of one with '...': so many slots before it have its function
                           and arguments, as the call left them */
   const LClosure *cl;  /* one that was seen there */
-  int floor;           /* the block after the choice of it among several, or 0 */
+  VR guard;            /* what is in the block after the choice of it among several, or 0 */
   unsigned char *way;  /* only its ways to a return without an effect are inlined: where
                           they go on ('vshortway'); or NULL */
   VR *in; int nin;     /* then: the function and arguments of the call */
@@ -445,7 +448,7 @@ typedef struct VC {
   int full;     /* no more room in one of the tables: nothing else helps */
   VR chain[VO_MAX];
   VState st; int dead;
-  int cur, floor, at;  /* the loop; see 'vemit' */
+  int cur;             /* the loop */
   uint64_t written;    /* slots */
   struct { const void *key; int types; } names[32];  /* 'vnametypes' */
   int calltop;         /* where the arguments of all calls of C functions end */
@@ -502,6 +505,7 @@ typedef struct VPlace {
   int tagoff;          /* its tag at base + index + tagoff */
   int kind;            /* VP_*; of the others the kind of their memory (VK_*) */
   const TValue *seen;  /* what was there, or NULL */
+  VR guard;            /* the check that what is there may be read, or 0 */
 } VPlace;
 
 enum { VP_ITEM = -1, VP_UPV = -2 };
@@ -514,14 +518,18 @@ enum { VP_ITEM = -1, VP_UPV = -2 };
 /* the slot of the function of a frame; before its R[0] are its extra arguments */
 #define VFUNC(F)	((F)->off - (F)->va - 1)
 
-#define PURE(op,ty,a,b,k)	vemit(V, op, ty, a, b, 0, k, -1)
+/* A value or check that needs an earlier check to be safe names it as its 'guard': it is not
+   put before that.  PURE: it never changes */
+#define PUREG(op,ty,a,b,k,guard)	vemit(V, op, ty, a, b, 0, k, -1, guard)
+#define PURE(op,ty,a,b,k)	PUREG(op, ty, a, b, k, 0)
 
 /* what is so as long as no table changes its layout, size or metatable; or a tag */
-#define WORLD(op,ty,a,b,k)	vemit(V, op, ty, a, b, 0, k, VK_WORLD)
+#define WORLDG(op,ty,a,b,k,guard)	vemit(V, op, ty, a, b, 0, k, VK_WORLD, guard)
+#define WORLD(op,ty,a,b,k)	WORLDG(op, ty, a, b, k, 0)
 
-#define TAGGED(op,ty,a,b,k)	vemit(V, op, ty, a, b, 0, k, VK_TAGS)
+#define TAGGED(op,ty,a,b,k)	vemit(V, op, ty, a, b, 0, k, VK_TAGS, 0)
 #define ARRAYOF(t)  \
-	vemit(V, VO_PTR, TY_TAB, t, 0, 0, (int)offsetof(Table, array), VK_ARR)
+	vemit(V, VO_PTR, TY_TAB, t, 0, 0, (int)offsetof(Table, array), VK_ARR, 0)
 #define RDS(s)	vrd(V, &V->st, s)
 
 /* The type of a slot after a VO_T1 is a guess, from what an earlier turn left there, and
@@ -644,7 +652,9 @@ V_FUNC VR vnotany (VC *V, int s);
 V_FUNC VR vsnap (VC *V, int pc, VState *q);
 V_FUNC VR vsnapnow (VC *V);
 V_FUNC VR vempty (VC *V, int pc);
-V_FUNC VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem);
+V_FUNC VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem,
+                VR guard);
+V_FUNC VR vhere (VC *V, int b);
 V_FUNC VR vbase (VC *V, VR r, lua_Integer *k);
 V_FUNC VR vaddk (VC *V, VR a, lua_Integer k);
 V_FUNC VR viarith (VC *V, int op, VR a, VR b);
@@ -659,7 +669,7 @@ V_FUNC VR varith (VC *V, int op, VR a, VR b);
 
 
 /* ljit_v_table.c */
-V_FUNC VR vload (VC *V, int ty, VR a, VR b, int k, int mem);
+V_FUNC VR vload (VC *V, int ty, VR a, VR b, int k, int mem, VR guard);
 V_FUNC void vchanges (VC *V, int which, uint64_t m);
 V_FUNC VR veffect (VC *V, int op, int ty, VR a, VR b, VR c, int k);
 V_FUNC void vwrite (VC *V, int op, int ty, VR a, VR b, VR c, VR d, int k, int mem);
@@ -667,15 +677,16 @@ V_FUNC VPlace vitemat (VR arr, VR b, lua_Integer k, const TValue *seen);
 V_FUNC VPlace vfieldat (VR a, int off, int kind, const TValue *seen);
 V_FUNC VR vputat (VC *V, const VPlace *P, VR v, int ty, int mem);
 V_FUNC void vbarrier (VC *V, VR a, VR b, int k);
-V_FUNC int vlayout (VC *V, VR t);
-V_FUNC VR vmeta (VC *V, VR t);
+V_FUNC int vlayout (VC *V, VR t, VR *guard);
+V_FUNC VR vmeta (VC *V, VR t, VR *guard);
 V_FUNC const TValue *vseenkey (VC *V, Table *h, const TString *key);
-V_FUNC void vhasnt (VC *V, VR m, TMS e);
+V_FUNC void vexof (VC *V, VR r, const TValue *o);
+V_FUNC void vhasnt (VC *V, VR m, TMS e, VR guard);
 V_FUNC void vnometa (VC *V, VR t, TMS e);
 V_FUNC VR vreadat (VC *V, const VPlace *P, int ty);
 V_FUNC int vinduct (VC *V, VR x, VR *inv, int *sub);
 V_FUNC VR vfirst (VC *V, const VLoop *L, VR inv, int sub, lua_Integer k, int *kf);
-V_FUNC int vitemchk (VC *V, VR t, const VPlace *P, int *pty);
+V_FUNC void vitemchk (VC *V, VR t, VPlace *P, int *pty);
 V_FUNC int vseveral (VC *V);
 V_FUNC VR vways (VC *V, VR r);
 V_FUNC int vseen (VC *V, VR t, lua_Integer k, TValue *o);
@@ -684,12 +695,12 @@ V_FUNC VR vtmp (VC *V, VR g, int at, int ty, VR sn);
 V_FUNC VR vany (VC *V, VR t, VR b, VR name, int k, int ty);
 V_FUNC VR vitem (VC *V, VR t, VR i, VR v);
 V_FUNC VR vtake (VC *V, VR t, VR i);
-V_FUNC VR vinheritm (VC *V, VR m, const TString *key);
+V_FUNC VR vinheritm (VC *V, VR m, const TString *key, VR guard);
 V_FUNC int vlookup (VC *V, const Table *h, const TValue *key, TValue *o);
 V_FUNC VR vanynamed (VC *V, VR t, const TString *key);
 V_FUNC VR vgetfield (VC *V, VR t, const TString *key);
 V_FUNC void vsetfield (VC *V, VR t, const TString *key, VR v);
-V_FUNC VR vnamed (VC *V, VR t, const TString *key, VR v);
+V_FUNC VR vnamed (VC *V, VR t, const TString *key, VR v, VR guard);
 V_FUNC VR vupval (VC *V, int n, VR v);
 
 
@@ -743,7 +754,7 @@ V_FUNC int vvarargs (VC *V, Instruction i);
 V_FUNC void vnoway (VC *V);
 V_FUNC int vcall (VC *V, int pc);
 V_FUNC VR vevent (VC *V, VR x, TMS e);
-V_FUNC int vlacks (VC *V, VR t, const TString *key);
+V_FUNC int vlacks (VC *V, VR t, const TString *key, VR guard);
 V_FUNC int vnoevent (VC *V, VR x, TMS e);
 V_FUNC int vevcall (VC *V, int pc, VR fn, VR x, VR y, VR z, int res);
 V_FUNC VR vevent2 (VC *V, VR x, VR y, TMS e);
