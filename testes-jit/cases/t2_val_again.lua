@@ -1,29 +1,44 @@
--- an instruction that is refused after it has entered the function that it calls, or
--- before its first value: the region goes on from where that instruction began
-local seen = 0
-local function count (...) seen = seen + select("#", ...) end
-local function message (e) return (tostring(e):gsub("^.-:%d+: ", "")) end
-local function protected (f, ...)
-  local r = table.pack(pcall(f, ...))
-  if r[1] then count("ok", table.unpack(r, 2, r.n)) else count("err", message(r[2])) end
-  return r[1], r[2]
+-- a field that is an integer or a float by turns, before a loop that is built again
+do
+local function f(p, q, w, m, n, a, s)
+  for i = 1, n do
+    a[#a + 1] = s
+    p.x = w[i]
+    for j = 1, 3 do p.x = i + 0.5 end
+    q.x = m[i]
+  end
 end
-local id = 0
-local function named (t) id = id + 1; t.id = id; return t end
-local Base = {}; Base.__index = Base
-function Base.new (x, y) return setmetatable(named({x = x, y = y}), Base) end
-local o1, o2, o3 = Base.new(1, 2), Base.new(3, 4.5), named({x = 1, y = 2, n = 3})
-local function all (i)
-  for _, o in ipairs({o1, o2, o3, o1, o2}) do seen = seen + o.id end
-  protected(function () protected(function () local a, b = 7, -1; return a // b end) end)
-  protected(function () protected(function () local a, b = -2.5, 0.0; return a < b end) end)
-  protected(function () protected(error, "e") end)
-  return protected(function ()
-    local c = i
-    local f = function (d) c = c + d; return c end
-    return f(1) + f(i) + c
-  end)
+local function go(kind, r)
+  local w, m = {}, {}
+  for i = 1, 100 do
+    w[i] = kind == 1 and i or kind == 2 and i * 0.5 or i % 3 == 0 and i or i * 0.5
+    m[i] = kind == 3 and i > 80 and tostring(i) or i
+  end
+  local function new() return {x = kind == 2 and 1.5 or 1, y = 2} end
+  local o, p, q = new(), r % 4 == 1 and {y = 1, x = 2} or new(), new()
+  if r % 4 == 0 then q = p end
+  f(p, q, w, m, 99, {}, 0)
+  if tostring(q.x) ~= "99" then print("wrong", kind, r, q.x) end
 end
-for i = 1, 300 do
-  if i % 16 == 0 then print(seen, all(i)) end
+local ks = {4,2,1,1,3,2}
+for r = 1, 60 do go(ks[(r - 1) // 10 + 1], r) end
+
+end
+
+-- a variable gets another between string.find and the test of its result, after an
+-- instruction as in tier 1
+do
+local function f(src, cur, n)
+  local s, prev, last = 0, "wrong", 0
+  for i = 1, n do
+    last = select("#", i, last)
+    s = src:find("b", i, true)
+    prev = cur
+    if s then s = i end
+  end
+  return prev
+end
+local bad = 0
+for r = 1, 1500 do if f("ab", r, 100) ~= r then bad = bad + 1 end end
+print("wrong results", bad)
 end
