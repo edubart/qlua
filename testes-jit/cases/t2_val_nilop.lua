@@ -30,3 +30,15 @@ for k, op in ipairs(ops) do
   run(100, 60); print(s)
   debug.setmetatable(nil, nil)
 end
+
+-- an object with a metamethod for nil is no error
+local mt = {}
+mt.__add = function (a, b) return (a or b).n + (b and 1 or 2) end
+local obj = setmetatable({n = 3}, mt)
+local function plus (a, b) return a + b end
+local function run (n)
+  local s = 0
+  for i = 1, n do s = s + plus(obj, nil) + plus(nil, obj) end
+  return s
+end
+for _ = 1, 4 do print(run(200)) end

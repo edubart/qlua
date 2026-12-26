@@ -861,6 +861,7 @@ static int vnilop (VC *V, int pc) {
   else if (op == OP_GETTABLE || op == OP_GETI || op == OP_GETFIELD || op == OP_SELF ||
            op == OP_UNM || op == OP_LEN) x = y = RDW(GETARG_B(i));
   else return 0;
+  if (VI(x)->ty == TY_TAB || VI(y)->ty == TY_TAB) return 0;  /* (it may have a metamethod) */
   return (VI(x)->ty == TY_NIL && !(VGUESSED(x) && VI(x)->guess == 0)) ||
          (VI(y)->ty == TY_NIL && !(VGUESSED(y) && VI(y)->guess == 0));
 }
