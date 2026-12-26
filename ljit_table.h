@@ -236,6 +236,7 @@ static int fast_sort (lua_State *L) {
       else if (!strs) return sort(L);
       else if (bytesorder()) sortstrs(L, 1, cast(IdxT, n), 0);
       else sortcoll(L, 1, cast(IdxT, n), 0);
+      lua_settop(L, 2);  /* (a return hook sees where the results would be) */
       return 0;
     }
   }
@@ -247,6 +248,7 @@ static int fast_sort (lua_State *L) {
       luaL_argcheck(L, n < INT_MAX, 1, "array too big");
       lua_settop(L, S_Y);
       sortcalls(L, 1, (IdxT)n, 0);
+      lua_settop(L, 2);  /* (idem) */
     }
     return 0;
   }

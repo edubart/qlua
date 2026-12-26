@@ -283,6 +283,9 @@ typedef struct JitTpl {
   Table t;              /* (no object: not known to the collector) */
 } JitTpl;
 
+/* the field 'lastfree' of large hash parts ('getlastfree', ltable.c) */
+#define LASTFREE(n)	(((Node **)(n))[-1])
+
 typedef struct JitCtx {
   lua_State *L;
   Proto *p;

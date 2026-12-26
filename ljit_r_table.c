@@ -42,9 +42,6 @@
 
 #define MAXTPLARRAY	64
 
-/* the field 'lastfree' of large hash parts ('getlastfree', ltable.c) */
-#define LASTFREE(n)	(((Node **)(n))[-1])
-
 /* the executable's allocator, inlined as in lmem.c */
 void *lrp_alloc (void *ud, void *ptr, size_t osize, size_t nsize)
                 __attribute__((weak));

@@ -256,9 +256,17 @@ void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl) {
   }
   L->top.p = base + d->top;  /* (an emergency collection) */
   if (copy) { sethvalue2s(L, ra, t); }
-  else {
+  else if (d->tpl == NULL || isdummy(&d->tpl->t) || luaJ_mutated("t2.obj.realdue")) {
     luaJ_h_newtable(L, ra, d->nh, d->na);
     t = hvalue(s2v(ra));
+  }
+  else {  /* a collection is due: the same table */
+    const Table *b = &d->tpl->t;
+    luaJ_h_newtable(L, ra, sizenode(b), b->asize);
+    t = hvalue(s2v(ra));
+    memcpy(t->node, b->node, sizenode(b) * sizeof(Node));
+    if (d->tpl->nhead > 0) LASTFREE(t->node) = t->node + (LASTFREE(b->node) - b->node);
+    copy = 1;
   }
   for (k = 0; copy && k < d->n; k++)  /* (first: a new key may move the others) */
     if (d->f[k].at != VNOTPL) {
