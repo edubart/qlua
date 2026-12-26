@@ -416,10 +416,11 @@ static int vallopen (VC *V, const VLibCall *c, int n) {
 static VR vbytes (VC *V, const VLibCall *c) {
   lua_Integer x, y;
   VR u = vbase(V, c->arg[1], &x), v = vbase(V, c->arg[2], &y);
+  lua_Unsigned n = l_castS2U(y) - l_castS2U(x) + 1;
   int want = c->want, j;
-  if (want < 0 && y >= x && y - x < 8 && vallopen(V, c, (int)(y - x) + 1)) want = (int)(y - x) + 1;
-  if (u != v || (u == 0 && (x < 1 || y < 1)) || want < 1 || want > 8 || y - x < want - 1 ||
-      y - x > 99)  /* (too many are an error) */
+  if (want < 0 && n - 1 < 8 && vallopen(V, c, (int)n)) want = (int)n;
+  if (u != v || (u == 0 && (x < 1 || y < 1)) || want < 1 || want > 8 || n < (unsigned)want ||
+      n > 100)  /* (too many are an error) */
     return (VR)fail(V->R, "v:arguments");
   for (j = 0; j < want; j++) V->st.s[c->to + j] = vbyteopt(V, c, vaddk(V, c->arg[1], j));
   return 0;
