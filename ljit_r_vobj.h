@@ -220,6 +220,7 @@ static VR vreal (VC *V, VR r) {
                  (int)offsetof(Table, node), item ? VK_ARR : VK_WORLD);
     if (VI(x)->ty == TY_MIX || VI(x)->ty == TY_WAYS) {
       int mix = (VI(x)->ty == TY_MIX);
+      o->any = 1;
       append(V, VO_PUTNUM, VI(x)->ty, base, 0, mix ? VI(x)->b : x,
              item ? kt + 1 - (int)sizeof(unsigned) : VFIELD + at, V->st.block);
       if (mix) VI(V->n - 1)->d = VI(x)->a;
