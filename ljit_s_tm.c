@@ -1286,6 +1286,8 @@ TValue *t_hgetgco (const Table *h, const GCObject *key) {
   VGETF_(vgets, t, TString, (uintptr_t)I(5),  \
          T2_X0IF(key->tt == LUA_VLNGSTR, "t2.val.getlong"), t_hgetstr)  \
   VGETF_(vgetv, t, GCObject, (uintptr_t)I(5), , t_hgetgco)
+/* needs a store of 'r' to 'h' no barrier? */
+#define NOBARRIER(h,r)	(!isblack(obj2gco(h)) || !iscollectable(r) || !iswhite(gcvalue(r)))
 /* the field I5, as in 'vgets' and 'vgetv', becomes slot RA; or X1: tier 1 does it */
 #define VSETV_(nm,t,FIND)  \
 JIT_STENCIL(nm##_5_##t) {  \
@@ -1293,8 +1295,7 @@ JIT_STENCIL(nm##_5_##t) {  \
   GCObject *key = (GCObject *)(uintptr_t)I(5);  \
   const TValue *r = JIT_vRA;  \
   int done;  \
-  if (jit_likely((!(isblack(obj2gco(h)) && iscollectable(r)) ||  \
-                  JIT_MUTATED("t2.val.setvblack")) &&  \
+  if (jit_likely((NOBARRIER(h, r) || JIT_MUTATED("t2.val.setvblack")) &&  \
                  (!(h->flags & WATCHED) || JIT_MUTATED("t2.val.setvwatch")) &&  \
                  key->tt != LUA_VLNGSTR)) {  \
     TValue *v = FIND;  \
@@ -1319,8 +1320,7 @@ JIT_STENCIL(vset_##nm##_##t) {  \
   lua_Integer k = l_castU2S(l_castS2U(x) + (lua_Unsigned)(lua_Integer)JIT_S32(SC));  \
   lua_Unsigned u = l_castS2U(k) - 1u;  \
   int done;  \
-  if (jit_likely(!(isblack(obj2gco(h)) && iscollectable(r)) ||  \
-                 JIT_MUTATED("t2.val.setblack"))) {  \
+  if (jit_likely(NOBARRIER(h, r) || JIT_MUTATED("t2.val.setblack"))) {  \
     if (jit_likely(u < h->asize)) {  \
       if (!tagisempty(*getArrTag(h, u)) || JIT_MUTATED("t2.val.setnew")) {  \
         *getArrVal(h, u) = r->value_; *getArrTag(h, u) = rawtt(r); JIT_NEXT();  \
