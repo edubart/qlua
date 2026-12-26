@@ -90,7 +90,7 @@ enum { VO_NOP, VO_K, VO_OBJ, VO_SLOT,
   VO_LIBX,   /* as VO_LIB, but it may refuse (a check, too) */
   VO_FIND,   /* the address of what table a has for the string or object b (a check,
                 too: that it is no long string) */
-  VO_FAST,   /* function k & 255 of 'vlib', of k >> 8 values, a, b and c the last
+  VO_FAST,   /* function k & 255 of 'vlib', of k >> 8 & 255 values, a, b and c the last
                 ones (a check, too) */
   VO_ARG,    /* a, b and c are values k and on for the next VO_FAST */
   VO_RUN,    /* how many items from b + 1 on have type k, up to where 'ipairs'
@@ -4333,7 +4333,8 @@ static int vargcode (VC *V, const VIns *i, int at) {
 static int vfastcode (VC *V, VR r, int d) {
   TR *R = V->R;
   const VIns *i = VI(r);
-  int n = i->k >> 8, to = V->top + V->nspill, it, a;
+  int n = i->k >> 8 & 0xff, to = V->top + V->nspill, it, a;
+  JitLibFn f = VLIBP(i->k & 255) ? VLIBP(i->k & 255) : vlibfast(i->k & 255);
   if (vlib[i->k & 255].st && !VLIBP(i->k & 255)) {
     if ((a = vireg(V, i->c, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, a) ||
         newitem(R, JIT_ST_tm_vfbits_5) < 0 ||
@@ -4345,7 +4346,7 @@ static int vfastcode (VC *V, VR r, int d) {
   if (!vargcode(V, i, (n - 1) / 3 * 3) ||
       (it = slotitem(R, stidx("tm_vfast_%d", vfloats(V, r)), to)) < 0) return 0;
   R->items[it].a = (uint32_t)n;
-  R->items[it].pc0 = ADDR(VLIBP(i->k & 255) ? VLIBP(i->k & 255) : vlibfast(i->k & 255));
+  R->items[it].pc0 = ADDR(f == luaJ_f_call && i->k & VPLAIN ? luaJ_f_calls : f);
   R->items[it].x0 = vexitref(V, i->d, EX_INTERP);
   R->items[it].x1 = vcheckref(V, i);
   if (i->ty == 0) return 1;
