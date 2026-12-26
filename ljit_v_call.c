@@ -337,7 +337,7 @@ void vnoway (VC *V) {
   VFrame *P = &V->fr[F->parent];
   VPend *p = &V->pend[V->npend];
   int k, func = VFUNC(F);
-  if (V->npend >= VMAXPEND) { V->R->why = "v:ways"; return; }
+  if (V->npend >= VMAXPEND) { vfull(V, "v:ways"); return; }
   V->npend++;
   p->f = F->parent; p->pc = F->callpc; p->cold = 0; p->st = V->st;
   for (k = func; k < V->top && !luaJ_mutated("t2.val.wayargs"); k++)

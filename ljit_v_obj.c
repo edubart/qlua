@@ -570,7 +570,7 @@ int vobclose (VC *V, VLoop *L) {
     if (h == VDEAD) continue;
     if (!VISOBJ(h)) {
       if (!VISOBJ(v)) { then.s[q[i].s] = v; continue; }
-      if (seen->peel == 0) { seen->peel = 1; return -1; }
+      if (seen->peel == PEEL_NONE) { seen->peel = PEEL_NOW; return -1; }
       vreal(V, v);
       goto again;
     }
