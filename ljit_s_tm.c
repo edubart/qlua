@@ -771,6 +771,7 @@ JIT_STENCIL(name##_##t) {  \
 JIT_STENCIL(nsetk_##t) {  \
   setobj(L, gval(BK_NODE(PH(t))), JIT_KC); JIT_NEXT(); }  \
 JIT_STENCIL(nsetm_##t) {  \
+  if (jit_unlikely(ttisnil(JIT_vRC)) && !JIT_MUTATED("t2.nset.nil")) JIT_GOTO(X0);  \
   setobj(L, gval(BK_NODE(PH(t))), JIT_vRC); JIT_NEXT(); }
 EACHI(NSETS)
 

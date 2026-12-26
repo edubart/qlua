@@ -159,6 +159,7 @@ static const JitTpl *vlatetpl (VC *V, const VOb *o, const unsigned char *on, int
   const JitTpl *d = o->tpl, *m = d->more;
   int j, l, item;
   uint32_t at[VMAXKEYS], to[VMAXKEYS];
+  if (o->bare && (d = luaJ_tplkey(V->R->L, d, NULL)) == NULL) return NULL;
   for (j = 0; j < n; j++)
     if (vobplace(o, d, on[j], &item) == 0 &&
         (item || (d = luaJ_tplkey(V->R->L, d, (TString *)(uintptr_t)o->key[on[j]])) == NULL))
@@ -289,7 +290,13 @@ static int vobset (VC *V, VR r, const TString *key, lua_Integer i, VR v) {
     if (V->R->why) return 1;
     o->n++;
   }
-  if (key != NULL && key != VMT && vobplace(o, o->tpl, j, &l) == 0) {
+  if (key != NULL && key != VMT && V->st.s[o->name[j]] == 0 && VI(v)->ty == TY_NIL &&
+      !luaJ_mutated("t2.obj.nilfield")) {  /* no new key */
+    VDECIDED(v);
+    o->bare |= vobplace(o, o->tpl, j, &l) != 0;
+    return 1;
+  }
+  if (key != NULL && key != VMT && (o->bare || vobplace(o, o->tpl, j, &l) == 0)) {
     /* 'vreal' gives such keys their places in the order of their numbers */
     VDECIDED(v);
     if (VI(v)->ty == TY_NIL) return V->st.s[o->name[j]] == 0;

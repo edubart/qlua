@@ -230,6 +230,7 @@ typedef struct VScan {
 
 typedef struct VOb {   /* an object */
   const JitTpl *tpl;   /* of its constructor */
+  int bare;            /* a key of that got nil: others may be at other places */
   int n, loop;         /* n: of keys; loop: it stands for those of all turns */
   VR from;             /* of which it is a copy */
   const TString *key[VMAXKEYS]; lua_Integer ikey[VMAXKEYS];
@@ -2700,6 +2701,11 @@ static int vlower (VC *V, int pc) {
     case OP_SETI: vitem(V, RD(a), vkint(V, b), vrkc(V, i)); return R->why == NULL;
     case OP_GETFIELD: r = vnamed(V, RD(b), tsvalue(&k[c]), 0); break;
     case OP_SETFIELD:
+      if (luaJ_t1select(VF->sc->p)[pc].tpl != NULL && !GETARG_k(i)) {
+        t = RD(c); VDECIDED(t);
+        if ((VI(t)->ty == TY_NIL || VI(t)->ty == TY_OPT) && !luaJ_mutated("t2.val.nilfield"))
+          return fail(R, "v:nil field");  /* ('luaJ_h_nilfield') */
+      }
       vnamed(V, RD(a), tsvalue(&k[b]), vrkc(V, i)); return R->why == NULL;
     case OP_VARARG: return vvarargs(V, i);
     case OP_GETVARG:
