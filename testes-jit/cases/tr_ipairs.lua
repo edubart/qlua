@@ -1,4 +1,4 @@
--- tier 2: loops over 'ipairs' in regions ('lowipairs', ljit_v.c; tm_ipnext,
+-- tier 2: loops over 'ipairs' in regions (tm_ipnext,
 -- tr_noclose; points t2.ip.*, t2.close.*, t2.bi.ccalls, t2.fact.name)
 local function show(...)
   local t = table.pack(...)

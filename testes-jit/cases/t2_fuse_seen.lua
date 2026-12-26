@@ -1,5 +1,5 @@
--- 'math.log' in a loop: GETTABUP and GETFIELD are one instruction in regions
--- ('fuselib').  When the check of what the first gives failed (the table of
+-- 'math.log' in a loop: GETTABUP and GETFIELD are one instruction in regions.
+-- When the check of what the first gives failed (the table of
 -- globals grew in the loop), the next version must not take them for one,
 -- although a table is still the guess for it: the compiler crashed
 local function mk ()

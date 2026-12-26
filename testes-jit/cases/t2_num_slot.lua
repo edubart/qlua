@@ -1,4 +1,4 @@
--- tier 2: a load of an integer or a float as a float ('numload') from a table that
+-- tier 2: a load of an integer or a float as a float from a table that
 -- got no register: all passes choose the same way, whatever registers there are.
 -- (They did not, and a loop with three such numbers got no further version.)
 local function solve (a, b, c, d, x, n)  -- a tridiagonal system

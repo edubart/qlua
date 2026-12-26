@@ -3,7 +3,7 @@
 -- (B == A), as a copy of a register of the dead frame of 'next' which the
 -- frame of '__index' takes; and the function's result is R[A] again.  R[A] was
 -- made a copy of itself, its value never stored, and the call used what the
--- slot had before ('copyslot').
+-- slot had before.
 local P = {}
 local mt = {__index = function (t, k) if k == "tag" then return t end; return P[k] end,
             __call = function (self, me, x) self.n = self.n + x; return self end}

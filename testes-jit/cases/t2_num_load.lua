@@ -1,5 +1,5 @@
 -- Loads of a number that is an integer or a float in no order, to which a float
--- is added at once: converted as they are loaded ('numload').
+-- is added at once: converted as they are loaded.
 collectgarbage("stop")  -- (the same tables at the same places)
 
 local N = 40
