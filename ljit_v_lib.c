@@ -192,8 +192,7 @@ static const VLib vlib[] = {
   {'t', "insert", "t.",      MAKE(vinsert)},
   {'t', "remove", "t",       MAKE(vremove)},
 
-  {'b', "tonumber", "i",     MAKE(vsame)},
-  {'b', "tonumber", "f",     MAKE(vsame)},
+  {'b', "tonumber", "n",     MAKE(vsame)},
   {'b', "tonumber", "s",     RESULTS("?n", luaJ_f_tonumber)},
   {'b', "tostring", "?",     MAKESTR(vtostring)},
   {'b', "type", "w",         MAKESTR(vtype)},
