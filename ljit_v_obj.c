@@ -202,7 +202,7 @@ static void vrealfield (VC *V, VR t, const VOb *o, const JitTpl *d, int j, VR x)
 
 /* a table for object 'r', for all names in the current state */
 VR vreal (VC *V, VR r) {
-  int k = VI(r)->k, j, s, ev = 0, n = 0;
+  int k = VI(r)->k, j, s, n = 0;
   unsigned char on[VMAXKEYS];
   VR t, x, m = vobmeta(V, r);
   Table *e;
@@ -231,11 +231,6 @@ VR vreal (VC *V, VR r) {
     if (V->st.s[f->name] == 0 || f->key == VMT) continue;
     x = vrd(V, &V->st, f->name);
     if (VI(x)->ty == TY_NIL) continue;
-    if (!ev && f->key && VISEVENT(f->key)) {
-      ev = 1; e->flags = 0;  /* (it has a node: BITDUMMY is 0, too) */
-      if (!luaJ_mutated("t2.val.lateevent"))
-        append(V, VO_STAG, TY_NIL, t, 0, x, (int)offsetof(Table, flags), V->st.block);
-    }
     vrealfield(V, t, o, d, j, x);
   }
   for (s = 0; s < V->nn; s++)

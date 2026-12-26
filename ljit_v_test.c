@@ -221,7 +221,7 @@ int vlint (VC *V) {
       if (VI(r)->op == VO_LEADS) vlintleads(V, r);
       for (n = vops(V, r, o), j = 0; j < n; j++)
         vlintuse(V, r, o[j], b, V->pos[r], "operand");
-      if (VHASX(VI(r)->op) && VI(r)->exit && (VI(r)->op != VO_ITEMN || VI(r)->exact)) {
+      if (vexitof(VI(r))) {
         const VSnap *s = &V->sn[VI(r)->exit];
         for (j = 0; j < s->n; j++) vlintuse(V, r, V->se[s->at + j].v, b, V->pos[r], "exit");
       }
