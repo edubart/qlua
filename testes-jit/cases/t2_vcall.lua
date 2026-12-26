@@ -334,3 +334,43 @@ do
   end
   print(s)
 end
+
+-- one call finds several functions, each inlined in a way of its own (t2.val.callee):
+-- results of several types, a loop, open arguments, none and too many of them, tail
+-- calls, closures that come and go, and more functions than get a way
+do
+  local up = 3
+  local F = {function (x) return x + up end, function (x) return x * 0.5 end,
+    function (x, y) if x > 5 then return x - 1, y end return x end,
+    function (x) local s = 0 for i = 1, x & 3 do s = s + i end return s end,
+    function (...) return select("#", ...), ... end, function () end,
+    function (x) up = x & 3 return up end, math.abs}
+  local function sum (n, m, at)
+    local s, none = 0, 0
+    for i = 1, n do
+      local a, b = F[i % m + at](i & 15, i)
+      if a then s = s + a + (b or 0) else none = none + 1 end
+    end
+    return s, none
+  end
+  local function via (f, ...) return f(...) end
+  local function apply (t, f) local r = {} for i = 1, #t do r[i] = f(t[i], i) end return r end
+  for m = 1, 8 do print(m, sum(90, m, 1)) end
+  for at = 1, 7 do print(at, sum(90, 2, at)) end
+  for i = 1, 90 do
+    local a, b, c = via(F[i % 5 + 1], i & 7, i)
+    if i % 9 == 0 then print(a, b, c) end
+  end
+  local t = {1, 2, 3, 4, 5, 6, 7, 8}
+  for k = 1, 40 do
+    local a = apply(t, function (v) return v + k end)
+    local b = apply(a, function (v, i) return v * i end)
+    local c = apply(b, function (v) return v & 1 == 0 and v or -v end)
+    if k % 10 == 0 then print(c[7], c[8]); collectgarbage() end
+  end
+  F[2] = function (x) error("at " .. x) end
+  for i = 1, 40 do
+    local ok, e = pcall(sum, i, i > 30 and 2 or 1, 1)
+    if i > 28 then print(ok, e) end
+  end
+end

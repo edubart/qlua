@@ -19,6 +19,7 @@
 #if defined(LUA_USE_JIT)
 
 #include "ldebug.h"
+#include "ldo.h"
 #include "lfunc.h"
 #include "lgc.h"
 #include "lmem.h"
@@ -382,6 +383,78 @@ static int likecopy (const Table *t, const JitTpl *tpl) {
   return 1;
 }
 
+/* a template like 'tpl' with the keys of 't' and 'key'; 'most': a larger table is no
+   reason against it.  Or NULL */
+static JitTpl *morekeys (lua_State *L, JitTpl *tpl, const Table *t,
+                         const TValue *key, int most) {
+  JitTpl *base = tpl->base, *c = NULL;
+  Table *st;
+  TValue one;
+  unsigned k, n = isdummy(t) ? 0 : sizenode(t);
+  st = luaH_new(L);
+  sethvalue2s(L, L->top.p, st);  /* (as long as the template lives, it keeps the */
+  L->top.p++;                    /*  names: others at their addresses are not they) */
+  setivalue(&one, 1);
+  luaH_resize(L, st, 0, n);
+  if (n > 0) memcpy(st->node, t->node, n * sizeof(Node));
+  for (k = 0; k < n; k++)
+    if (!keyisnil(gnode(st, k))) setobj(L, gval(gnode(st, k)), &one);
+  if (n >= 8) LASTFREE(st->node) = st->node + (LASTFREE(t->node) - t->node);
+  luaH_set(L, st, key, &one);
+  n = sizenode(st);
+  for (c = base->next; c != NULL; c = c->next)
+    if (c->base == base && likecopy(st, c)) { L->top.p--; return c; }
+  if (most || n == sizenode(t))  /* (larger tables only when most need them) */
+    c = (JitTpl *)calloc(1, sizeof(JitTpl) + (n + 1) * sizeof(Node));
+  if (c != NULL) {
+    c->t = tpl->t; c->base = base;
+    tplsizes(c, n);
+    memcpy(c->t.node, st->node, n * sizeof(Node));
+    for (k = 0; k < n; k++) {
+      const Node *o = gnode(&c->t, k);
+      if (!keyisnil(o) && strncmp(getshrstr(keystrval(o)), "__", 2) == 0)
+        invalidateTMcache(&c->t);  /* (regions store to it without that) */
+      setempty(gval(gnode(&c->t, k)));
+    }
+    if (n >= 8) LASTFREE(c->t.node) = c->t.node + (LASTFREE(st->node) - st->node);
+    c->next = base->next; base->next = c;
+    setpvalue(&one, c);
+    luaH_set(L, hvalue(&G(L)->l_registry), &one, s2v(L->top.p - 1));
+    luaC_barrierback(L, gcvalue(&G(L)->l_registry), s2v(L->top.p - 1));
+    luaJ_givelid(L, &c->t);
+  }
+  L->top.p--;
+  return c;
+}
+
+typedef struct TplKey { JitTpl *tpl, *c; const TValue *key; } TplKey;
+static void tplkey (lua_State *L, void *ud) {
+  TplKey *u = (TplKey *)ud;
+  u->c = morekeys(L, u->tpl, &u->tpl->t, u->key, 1);
+}
+
+/* 'tpl' with the new key 'key' (a name): the tables of a region get it before anyone
+   sees them.  NULL: there is none.  (The frames of inlined functions are not there
+   yet when a region is compiled, and what they hold may be behind the top: nothing is
+   collected, and the slot of 'morekeys' stays as it was) */
+JitTpl *luaJ_tplkey (lua_State *L, const JitTpl *tpl, TString *key) {
+  global_State *g = G(L);
+  StkId top = L->top.p;
+  StackValue old = *L->ci->top.p;
+  lu_byte stop = g->gcstopem;
+  TValue k;
+  TplKey u;
+  if (tpl->t.asize > 0 || (!isdummy(&tpl->t) && sizenode(&tpl->t) > MAXTPLNODES / 2))
+    return NULL;
+  setsvalue(L, &k, key);
+  u.tpl = (JitTpl *)(uintptr_t)tpl; u.c = NULL; u.key = &k;
+  L->top.p = L->ci->top.p; g->gcstopem = 1;
+  luaD_rawrunprotected(L, tplkey, &u);  /* (no memory: no new one) */
+  *L->ci->top.p = old;
+  L->top.p = top; g->gcstopem = stop;
+  return u.c;
+}
+
 /*
 ** Table 't', the last that was copied from template 'tpl' ('last') or one that
 ** has just its keys, gets the new key 'key'.  When many do, the next copies
@@ -396,9 +469,7 @@ static int likecopy (const Table *t, const JitTpl *tpl) {
 static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
                                                const Table *t, const TValue *key,
                                                int last) {
-  JitTpl *base = tpl->base, *c = NULL;
-  Table *st;
-  TValue one;
+  JitTpl *base = tpl->base;
   unsigned k, n = isdummy(t) ? 0 : sizenode(t);
   int most = tpl->made == 0;
   if (tpl != (base->more ? base->more : base)) return;
@@ -420,34 +491,8 @@ static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
     if (!keyisnil(o) && !luaJ_mutated("t1.latekey.all") &&
         isabstkey(luaH_Hgetshortstr(cast(Table *, t), keystrval(o)))) return;
   }
-  st = luaH_new(L);
-  sethvalue2s(L, L->top.p, st);  /* (as long as the template lives, it keeps the */
-  L->top.p++;                    /*  names: others at their addresses are not they) */
-  setivalue(&one, 1);
-  luaH_resize(L, st, 0, n);
-  if (n > 0) memcpy(st->node, t->node, n * sizeof(Node));
-  for (k = 0; k < n; k++)
-    if (!keyisnil(gnode(st, k))) setobj(L, gval(gnode(st, k)), &one);
-  if (n >= 8) LASTFREE(st->node) = st->node + (LASTFREE(t->node) - t->node);
-  luaH_set(L, st, key, &one);
-  n = sizenode(st);
-  if (most || n == sizenode(t))  /* (larger tables only when most need them) */
-    c = (JitTpl *)calloc(1, sizeof(JitTpl) + (n + 1) * sizeof(Node));
-  if (c != NULL) {
-    c->t = tpl->t; c->base = base;
-    tplsizes(c, n);
-    memcpy(c->t.node, st->node, n * sizeof(Node));
-    for (k = 0; k < n; k++) setempty(gval(gnode(&c->t, k)));
-    if (n >= 8) LASTFREE(c->t.node) = c->t.node + (LASTFREE(st->node) - st->node);
-    c->next = base->next; base->next = c;
-    setpvalue(&one, c);
-    luaH_set(L, hvalue(&G(L)->l_registry), &one, s2v(L->top.p - 1));
-    luaC_barrierback(L, gcvalue(&G(L)->l_registry), s2v(L->top.p - 1));
-    base->more = c;
-    ((JitHint *)(void *)G(L)->jit)->tpl = c;
-    luaJ_givelid(L, &c->t);
-  }
-  L->top.p--;
+  tpl = morekeys(L, tpl, t, key, most);
+  if (tpl != NULL) ((JitHint *)(void *)G(L)->jit)->tpl = base->more = tpl;
 }
 
 

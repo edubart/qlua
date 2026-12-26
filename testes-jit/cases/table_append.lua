@@ -181,6 +181,7 @@ do
     for n = 1, 40 do
       collectgarbage(); collectgarbage("stop")
       ref(mk(n))  -- (makes the CallInfos that a collection frees)
+      if n == 1 then put(mk(n)) end  -- (and what its compilation makes)
       local m0 = collectgarbage("count")
       local t = mk(n)
       for _ = 1, n do put(t) end
@@ -189,9 +190,9 @@ do
       for _ = 1, i == #mks and 0 or n do ref(u) end
       local m2 = collectgarbage("count")
       collectgarbage("restart")
-      -- (names[i]: the JIT may note them when tables get them later)
+      -- (names[i], '__index': the JIT may note them when tables get them later)
       ok = ok and keys(t) == keys(u) and t[n] == u[n] and
-           (m1 - m0 == m2 - m1 or t[names[n]] ~= nil)
+           (m1 - m0 == m2 - m1 or t[names[n]] ~= nil or getmetatable(t) ~= nil)
       t.new, u.new = 1, 1
       t[-7], u[-7] = 1, 1
       ok = ok and keys(t) == keys(u)
