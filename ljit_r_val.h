@@ -285,6 +285,7 @@ typedef struct VSeen {
   unsigned char alt;   /* the functions that a CALL did not find so far ('vchoose'), or
                           VREAL: it is made */
   unsigned char run;
+  unsigned char each;  /* over 'ipairs': 1: the items have any type ('veach') */
   unsigned char peel;  /* its first turn: 1: is being compiled, 2: was; 3: the call
                           before a generic one is */
 } VSeen;
@@ -892,6 +893,8 @@ static int vnolearn (const TRFb *f) {
     if ((op == OP_SETFIELD || op == OP_SETTABUP || op == OP_TFORCALL ||
          op == OP_TFORPREP) && !(f->here & OWN_STUCK))
       return 0;  /* (one of any type, 'vnamed'; 'ventries') */
+    if (op == OP_CALL && !(f->here & OWN_STUCK) &&
+        GET_OPCODE(((const Instruction *)f->key)[1]) == OP_TFORPREP) return 0;  /* ('veach') */
   }
   if (f->here & OWN_AGAIN) return 1;
   if (!(f->here >> 3 & 1)) return 0;  /* (it was no number of either type) */
@@ -3404,8 +3407,16 @@ static VR vkeyof (VC *V, int a) {
   return VI(r)->ty == TY_WAYS && vseveral(V) ? r : RD(a);
 }
 
+/* Does a loop over 'ipairs' look at each item, not at the number of those of one type?
+   So if there are none yet, or a check of that failed, at its call 'pc' or its end */
+static unsigned char veach (VC *V, int pc, int end, VR t) {
+  const Instruction *code = VF->code;
+  TValue o;
+  return vseen(V, t, 1, &o) == 0 || vfact(V, code + pc) || vfact(V, code + end);
+}
+
 /* the call at 'pc' of 'ipairs' and the TFORPREP after it: the count of its items of
-   one type, and the way without a turn */
+   one type, and the way without a turn; or see 'vlistturn' */
 static int vipairs (VC *V, int pc) {
   TR *R = V->R;
   const VFrame *F = VF;
@@ -3421,10 +3432,14 @@ static int vipairs (VC *V, int pc) {
       GETARG_C(F->code[end]) > 2 ||
       GETARG_A(F->code[end]) != a)  /* (for ... in f, ipairs(t)) */
     return fail(R, "v:iterator");
-  if ((ty = vseen(V, t, 1, &o)) == 0) return fail(R, "v:item type");
   vccall(V, a + 6);
-  n = TAGGED(VO_RUN, TY_INT, t, vkint(V, 0), ty);
   ra[a] = vkbits(V, TY_CFN, ADDR(luaJ_ipairsaux));
+  if ((seen->each = veach(V, pc, end, t)) != 0) {
+    ra[a + 2] = vkint(V, 0); ra[a + 3] = vkbits(V, TY_NIL, 0);
+    return 1;
+  }
+  ty = vseen(V, t, 1, &o);
+  n = TAGGED(VO_RUN, TY_INT, t, vkint(V, 0), ty);
   ra[a + 2] = vkbits(V, TY_NIL, 0);
   vbranch(V, VC_LT, vkint(V, 0), n, &yes, &no);
   if (no) {
@@ -3453,9 +3468,11 @@ static int vinrun (VC *V, int a, int nvars) {
   if (R->why || !ISTAB(t)) return 0;
   if (!ttislcf(frameval(R, a)) || fvalue(frameval(R, a)) != luaJ_ipairsaux ||
       VI(i)->ty != TY_INT || nvars > 2) return fail(R, "v:iterator");
-  if ((ty = vseen(V, t, 1, &o)) == 0) return fail(R, "v:item type");
-  vkfn(V, RD(a));
+  V->st.s[a] = vkfn(V, RD(a));
   vccall(V, a + 6);
+  if ((VF->seen[0].each = veach(V, V->pc, V->pc, t)) != 0)
+    return visnil(V, RD(a + 2)) || fail(R, "v:iterator");  /* (to be closed) */
+  ty = vseen(V, t, 1, &o);
   if (nvars == 2) {
     WORLD(VO_ITEM, 0, t, i, a + 4);
     vemit(V, VO_TAG, ty, ARRAYOF(t), i, 0, -1 + (int)sizeof(unsigned), VK_TAG(ty));
@@ -3816,6 +3833,41 @@ static int vnextturn (VC *V, int pc, int a, int first) {
   return vback(V, head, call + 1);
 }
 
+/* the same for a loop over 'ipairs' whose items may have any type ('veach') */
+static int vlistturn (VC *V, int pc, int a, int first) {
+  const VFrame *F = VF;
+  VR *ra = &V->st.s[F->off];
+  int call = first ? pc + 1 + GETARG_Bx(F->code[pc]) : pc, yes, no;
+  int head = call + 2 - GETARG_Bx(F->code[call + 1]);
+  VR t = RD(a + 1), q = RD(a + (first ? 2 : 3)), v;
+  VState st;
+  TValue o;
+  V->refused = 1;
+  if (!ISTAB(t)) return -1;
+  if (VI(q)->ty != TY_INT || (first && !visnil(V, RD(a + 3)))) {
+    V->R->why = "v:iterator"; return -1;
+  }
+  V->refused = 0;
+  q = viarith(V, VO_ADD, q, vkint(V, 1));
+  setnilvalue(&o);
+  vseen(V, t, 1, &o);
+  v = ISK(q) ? vany(V, t, 0, 0, (int)KINT(q), TY_WAYS) : vany(V, t, q, 0, 0, TY_WAYS);
+  if (V->R->why) return -1;
+  V->ity[v] = (unsigned char)vtypeof(&o);
+  vbranch(V, VC_EQ, PURE(VO_TMPI, TY_INT, v, 0, 0), vkint(V, LUA_VNIL), &yes, &no);
+  st = V->st;
+  V->st.block = (VR)yes;
+  ra[a + 2] = ra[a + 3] = ra[a + 4] = vkbits(V, TY_NIL, 0);
+  vgoto(V, call + 2, first);
+  V->st = st;
+  V->st.block = (VR)no;
+  V->bl[no].snap = V->st.snap;
+  ra[a + 2] = vkbits(V, TY_NIL, 0); ra[a + 3] = q;
+  ra[a + 4] = GETARG_C(F->code[call]) > 1 ? v : VDEAD;
+  if (first) { V->st.snap = 0; return head; }
+  return vback(V, head, call + 1);
+}
+
 /* the call of 'pairs' before a loop; 0: it is another function */
 static int vpairs (VC *V, int a, int b) {
   VR *ra = &V->st.s[VF->off];
@@ -4032,7 +4084,8 @@ static int vinstr (VC *V, int pc, int *isnew) {
                             loop's end */
       VR c, *ra = &V->st.s[F->off + a];
       if (VI(RD(a))->ty == TY_CFN) {
-        if ((pc = vnextturn(V, pc, a, 1)) < 0 && V->refused) goto refuse;
+        pc = RD(a) == vkbits(V, TY_CFN, ADDR(luaJ_ipairsaux)) ? vlistturn(V, pc, a, 1) : vnextturn(V, pc, a, 1);
+        if (pc < 0 && V->refused) goto refuse;
         return pc;
       }
       if ((V->f == 0 && !visfn(V, a)) || VI(RD(a))->ty != TY_FN ||
@@ -4054,13 +4107,17 @@ static int vinstr (VC *V, int pc, int *isnew) {
     case OP_FORLOOP: case OP_TFORCALL:
       if (op == OP_TFORCALL && VI(RD(a))->ty == TY_FN)
         { if (vcall(V, pc)) return 0; goto refuse; }
-      if (op == OP_TFORCALL && !visnext(V, RD(a), NULL) &&
-          !V->lp[V->cur].run && F->seen[pc + 2 - GETARG_Bx(F->code[pc + 1]) - H].peel != 1)
-        { R->why = "v:iterator"; goto refuse; }  /* (another one before) */
-      p = pc;
-      pc = op == OP_TFORCALL && visnext(V, RD(a), NULL) ?
-           vnextturn(V, pc, a, 0) : vturn(V, pc);
-      *isnew = (pc < p);  /* (again from its start) */
+      if (op == OP_TFORCALL) {
+        const VSeen *seen = &F->seen[pc + 2 - GETARG_Bx(F->code[pc + 1]) - H];
+        if (visnext(V, RD(a), NULL)) p = vnextturn(V, pc, a, 0);
+        else if (seen->each) p = vlistturn(V, pc, a, 0);
+        else if (!V->lp[V->cur].run && seen->peel != 1)
+          { R->why = "v:iterator"; goto refuse; }  /* (another one before) */
+        else p = vturn(V, pc);
+      }
+      else p = vturn(V, pc);
+      *isnew = (p < pc);  /* (again from its start) */
+      pc = p;
       if (pc > F->sc->e && !V->dead) { vexit(V, pc, EX_T1); V->dead = 1; }
       return pc;
     case OP_RETURN: case OP_RETURN0: case OP_RETURN1:
@@ -4071,7 +4128,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
         if (p < 0) { V->refused = 1; return -1; }
         if (F->sc->kill[pc + 2 - H] == ~(uint64_t)0) goto calls;
         *isnew = 1;
-        if (vipairs(V, pc)) return pc + 2;
+        if (vipairs(V, pc)) return F->seen[pc + 2 - H].each ? (*isnew = 0, pc + 1) : pc + 2;
         goto refuse;
       }
      calls:
@@ -4138,7 +4195,7 @@ static int vbuild (VC *V) {
     int isnext = ttislcf(frameval(R, a)) && fvalue(frameval(R, a)) == luaJ_next;
     const TRFb *o = vfact(V, S->p->code + S->e - 1);
     vremember(V, &V->lp[0]);
-    isnew = !isnext;
+    isnew = 1;
     V->pc = S->e - 1;  /* (what fails here is about that) */
     if (S->kill[0] == ~(uint64_t)0 || (o != NULL && vnolearn(o)) ||
         !(isnext ? vinpairs(V, a) : vinrun(V, a, GETARG_C(S->p->code[S->e - 1])))) {
@@ -4146,8 +4203,8 @@ static int vbuild (VC *V) {
       R->why = NULL;
       vcut(V, 0); vsett1(V, S->e, 1);
       if (!vopen(V, pc, -1, 0)) return 0;
-      isnew = 1;
     }
+    else isnew = !isnext && !V->fr[0].seen[0].each;
   }
   for (;;) {
     VFrame *F = VF;
