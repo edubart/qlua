@@ -361,7 +361,7 @@ static lua_Number knum (VC *V, VR r) {
 #define VK_ITEM(ty)	(((ty) > TY_FLT ? TY_TAB : (ty)) - 1)
 #define VK_UPV(ty)	(3 + VK_ITEM(ty))
 #define VK_WORLD	6
-/* The tags of items, fields and upvalues, by what they say.  A tag that changes
+/* The tags of items and fields, by what they say.  A tag that changes
    changes the kind of what it was, and VK_TAGS */
 #define VK_TAG(ty)	((ty) == TY_INT ? 7 : (ty) == TY_FLT ? 8 :  \
 	 (ty) == TY_NIL ? VK_TAGS : VK_OTHER)
@@ -371,7 +371,10 @@ static lua_Number knum (VC *V, VR r) {
 #define VK_OTHER	12	/* tags of other types, and of numbers of either type */
 #define VK_KEYS	13	/* which nodes of tables have values */
 #define VK_UPNUM	14	/* upvalues that are numbers of either type */
-#define VK_FIELD0	15
+#define VK_UPTAG	15	/* tags of upvalues */
+#define VK_UPAT	16	/* where upvalues are: nothing in an era changes it */
+#define VK_FIELD0	17
+#define VISUP(m)	((m) == VK_UPNUM || ((m) >= VK_UPV(TY_INT) && (m) <= VK_UPV(TY_TAB)))
 #define VK_FIELD(k)	(VK_FIELD0 + (int)((k)->hash % (64 - VK_FIELD0)))
 
 #define VFROM(a)	(~(uint64_t)0 << (a))  /* register a and all after it */
@@ -606,6 +609,7 @@ static VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem);
 /* what is so as long as no table changes its layout, size or metatable; or a tag */
 #define WORLD(op,ty,a,b,k)	vemit(V, op, ty, a, b, 0, k, VK_WORLD)
 #define TAGGED(op,ty,a,b,k)	vemit(V, op, ty, a, b, 0, k, VK_TAGS)
+#define UPAT(op,ty,a,k)	vemit(V, op, ty, a, 0, 0, k, VK_UPAT)
 #define ARRAYOF(t)  \
 	vemit(V, VO_PTR, TY_TAB, t, 0, 0, (int)offsetof(Table, array), VK_ARR)
 #define RDS(s)	vrd(V, &V->st, s)
@@ -1302,7 +1306,7 @@ static void vclobber (VC *V, int mem) {
   V->st.v[mem] = append(V, VO_NOP, 0, 0, 0, 0, 0, V->st.block);
 }
 
-/* A tag of type 'ty' (0: any; TY_MIX: a number) became 'to' */
+/* A tag of type 'ty' (0: any; TY_MIX: a number) in a table became 'to' */
 static void vtagged (VC *V, int ty, int to, VR r) {
   int num = ISNUMTY(ty) || ty == TY_MIX, tonum = ISNUMTY(to) || to == TY_MIX, k;
   uint64_t m = VBIT(VK_TAGS);
@@ -1326,25 +1330,30 @@ static void vassign (VC *V, VR a, VR b, int k, int kt, VR v, int ty, int mem) {
   if (to == TY_MIX) {
     vwrite(V, VO_PUTNUM, to, a, b, VI(v)->b, VI(v)->a,
            mem == VK_NUM ? kt + 1 - (int)sizeof(unsigned) : VFIELD + k, mem);
-    vtagged(V, ty, to, V->st.v[mem]);
-    return;
+    r = V->st.v[mem];
   }
-  if (to == TY_NIL || to == TY_BOOL) { vwrite(V, VO_STAG, to, a, b, v, 0, kt, mem); r = V->st.v[mem]; }
+  else if (to == TY_NIL || to == TY_BOOL) {
+    vwrite(V, VO_STAG, to, a, b, v, 0, kt, mem);
+    r = V->st.v[mem];
+  }
   else {
     vstore(V, a, b, k, v, mem);
     r = tag ? append(V, VO_STAG, to, a, b, v, kt, V->st.block) : 0;
   }
-  if (to != ty) vtagged(V, ty, to, r);
+  if (to == ty && to != TY_MIX) return;
+  if (!VISUP(mem)) vtagged(V, ty, to, r);
+  else if (!luaJ_mutated("t2.val.uptag")) { vchanges(V, 0, VBIT(VK_UPTAG)); V->st.v[VK_UPTAG] = r; }
 }
 
 /* the type of the value with the tag at a + b + k, '*ty' being that of the one seen
-   there: what was stored last, or else checked (0: any, that is not) */
-static void vchktag (VC *V, int *ty, VR a, VR b, int k) {
-  const VIns *i = VI(V->st.v[VK_TAGS]);
+   there: what was stored last, or else checked (0: any, that is not); 'up': that of
+   an upvalue */
+static void vchktag (VC *V, int *ty, VR a, VR b, int k, int up) {
+  const VIns *i = VI(V->st.v[up ? VK_UPTAG : VK_TAGS]);
   if (i->op == VO_STAG && i->a == a && i->b == b && i->k == k) {
     *ty = i->ty; V->at = V->st.block;
   }
-  else if (*ty) vemit(V, VO_TAG, *ty, a, b, 0, k, VK_TAG(*ty));
+  else if (*ty) vemit(V, VO_TAG, *ty, a, b, 0, k, up ? VK_UPTAG : VK_TAG(*ty));
 }
 
 /* 'a' gets the object 'b': what the collector has to know; and more (VB_*) */
@@ -1486,7 +1495,7 @@ static int vitemchk (VC *V, VR t, VR arr, VR b, lua_Integer k, int *pty) {
   WORLD(VO_BOUND, 0, t, b, (int)k - 1);
   f = V->at;
   V->floor = f;
-  vchktag(V, pty, arr, b, (int)(k - 1) + (int)sizeof(unsigned));
+  vchktag(V, pty, arr, b, (int)(k - 1) + (int)sizeof(unsigned), 0);
   V->floor = 0;
   return vdom(V, f, V->at) ? V->at : f;
 }
@@ -1851,7 +1860,7 @@ static VR vnamed (VC *V, VR t, const TString *key, VR v) {
       else if (off < VFIELD / 2)
         ty = (v && VI(v)->ty == TY_MIX && ISNUMTY(ty)) ? TY_MIX :
              vexpect(V, VF->code + V->pc, ty);
-      vchktag(V, &ty, node, 0, off + (int)offsetof(TValue, tt_));
+      vchktag(V, &ty, node, 0, off + (int)offsetof(TValue, tt_), 0);
       if (v && (ty == 0 || ty == TY_NIL))  /* the key may be dead */
         TAGGED(VO_TAG, TY_STR, node, 0, off + (int)offsetof(Node, u.key_tt));
       V->floor = V->at;
@@ -1896,29 +1905,29 @@ static VR vupval (VC *V, int n, VR v) {
   const TValue *o = VF->cl->upvals[n]->v.p;
   int ty = vtypeof(o);
   VR a, r = 0;
-  if (V->f == 0 || VF->self) a = WORLD(VO_UPV, TY_TAB, 0, 0, n);
+  if (V->f == 0 || VF->self) a = UPAT(VO_UPV, TY_TAB, 0, n);
   else {
-    a = WORLD(VO_PTR, TY_TAB, RDS(VFUNC(VF)), 0, (int)UPVOFF(n));
-    a = WORLD(VO_PTR, TY_TAB, a, 0, (int)offsetof(UpVal, v.p));
+    a = UPAT(VO_PTR, TY_TAB, RDS(VFUNC(VF)), (int)UPVOFF(n));
+    a = UPAT(VO_PTR, TY_TAB, a, (int)offsetof(UpVal, v.p));
   }
   if (V->alias) {
     int s = vupslot(V, n, o);
     if (s >= 0) {
-      WORLD(VO_UPS, 0, a, 0, s);
+      UPAT(VO_UPS, 0, a, s);
       if (v == 0) return RDS(s);
       vchanges(V, 1, VBIT(s));
       V->written |= VBIT(s);
       V->st.s[s] = v; V->st.snap = 0;
       return 0;
     }
-    WORLD(VO_NUPS, 0, a, 0, 0);
+    UPAT(VO_NUPS, 0, a, 0);
   }
   ty = (v && VI(v)->ty == TY_MIX && ISNUMTY(ty)) ? TY_MIX : vexpect(V, VF->code + V->pc, ty);
   if (v && ty != TY_MIX) v = vonlyflt(V, v);
   if (ty == 0 || (v && V->f > 0 && ISPTR(VI(v)->ty))) {  /* (the barrier) */
     V->R->why = "v:upvalue"; return 1;
   }
-  vchktag(V, &ty, a, 0, (int)offsetof(TValue, tt_));
+  vchktag(V, &ty, a, 0, (int)offsetof(TValue, tt_), 1);
   V->floor = V->at;
   if (v) {
     int num = VI(v)->ty == TY_MIX;
@@ -2546,11 +2555,11 @@ static void vkeep (VC *V, int l) {
   VR r, prev;
   for (r = V->chain[VO_LOAD]; r >= L->n; r = prev) {
     const VIns *i = VI(r);
-    int a = i->a, k = i->k, ty = i->ty, tag = VK_TAG(ty), m;
+    int a = i->a, k = i->k, ty = i->ty, tag, m;
     int n = 0;
     VR s, v = 0, q;
     prev = i->prev;
-    if (i->b != 0 || ty == TY_BOOL || (L->kill >> tag & 1) || i->ver != L->mk ||
+    if (i->b != 0 || ty == TY_BOOL || i->ver != L->mk ||
         !vdom(V, VI(a)->block, L->pre)) continue;
     for (m = VK_UPV(TY_INT); m < 64; m++) {
       for (s = V->st.v[m]; s && VI(s)->op == VO_STORE && VI(s)->a == a && VI(s)->b == 0;
@@ -2558,7 +2567,8 @@ static void vkeep (VC *V, int l) {
         if (v == 0 && (VI(s)->k == k || luaJ_mutated("t2.val.keepk"))) v = (VR)VI(s)->c;
       if (v) break;
     }
-    if (v == 0 || s != i->ver || VI(v)->ty != ty) continue;
+    tag = VISUP(m) ? VK_UPTAG : VK_TAG(ty);
+    if (v == 0 || s != i->ver || VI(v)->ty != ty || (L->kill >> tag & 1)) continue;
     for (q = V->bl[L->first].phi; q; q = VI(q)->next) n += ((VI(q)->ty == TY_FLT) == (ty == TY_FLT));
     if (n > VMAXKEEP) continue;
     for (q = V->chain[VO_TAG]; q; q = VI(q)->prev) {
@@ -4379,9 +4389,10 @@ static int vfastcode (VC *V, VR r, int d) {
   JitLibFn f = VLIBP(i->k & 255) ? VLIBP(i->k & 255) : vlibfast(i->k & 255);
   if (vlib[i->k & 255].st && !VLIBP(i->k & 255)) {
     if ((a = vireg(V, i->c, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, a) ||
-        newitem(R, JIT_ST_tm_vfbits_5) < 0 ||
-        (a = vireg(V, i->a, ISCR)) < 0 || !storeslot(R, TY_INT, a, to) ||
-        (a = vireg(V, i->b, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, a)) return 0;
+        newitem(R, JIT_ST_tm_vfbits_5) < 0) return 0;
+    if (V->loc[i->a] < 0 && V->loc[i->a] > VSPILL) to = -1 - V->loc[i->a];
+    else if ((a = vireg(V, i->a, ISCR)) < 0 || !storeslot(R, TY_INT, a, to)) return 0;
+    if ((a = vireg(V, i->b, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, a)) return 0;
     it = slotitem(R, stidx("%s_%d", vlib[i->k & 255].st, vfloats(V, r)), to);
     return exititem(R, it, vexitref(V, i->d, EX_INTERP)) && movereg(R, TY_INT, d, ISCR);
   }
@@ -4657,7 +4668,8 @@ static int vinscode (VC *V, VR r) {
         if ((a = vireg(V, i->a, 7)) < 0) return 0;
         if (!ISK(i->c) && ((c = vireg(V, i->c, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, c)))
           return 0;
-        if (!(t = item(R, stidx(ISK(i->c) ? "tm_vgetf_5_%d" : "tm_vgetv_5_%d", a)))) return 0;
+        if (!(t = item(R, stidx(ISK(i->c) ? "tm_vgetf_5_%d" : VI(i->c)->ty == TY_STR ?
+                              "tm_vgets_5_%d" : "tm_vgetv_5_%d", a)))) return 0;
         if (ISK(i->c)) t->pc0 = l_castS2U(KINT(i->c));
       }
       else if (!vplace(V, i->a, i->b, &a, n) ||
@@ -4668,7 +4680,9 @@ static int vinscode (VC *V, VR r) {
     case VO_SET:
       if (i->c) {
         if ((c = vireg(V, i->c, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, c) ||
-            (a = vireg(V, i->a, 7)) < 0 || !(t = item(R, stidx("tm_vsetv_5_%d", a)))) return 0;
+            (a = vireg(V, i->a, 7)) < 0 ||
+            !(t = item(R, stidx(VI(i->c)->ty == TY_STR ? "tm_vsets_5_%d" : "tm_vsetv_5_%d",
+                                a)))) return 0;
       }
       else if (!vplace(V, i->a, i->b, &a, n) ||
           !(t = item(R, stidx("tm_vset_%s_%d", n, a)))) return 0;

@@ -38,3 +38,16 @@ for turn = 1, 12 do
   z = under(3)
 end
 print(x, y, z)
+
+-- a string that stays in memory is cut there
+local function cut (str, n)
+  local a, b, c, d, e, f, g, h = 1, 2, 3, 4, 5, 6, 7, 8
+  local t = {}
+  for i = 1, n do
+    t[i] = string.sub(str, i, i + 2)
+    a, b, c, d, e, f, g, h = b + i, c ~ a, d + b, e ~ c, f + d, g ~ e, h + f, a ~ g
+  end
+  return table.concat(t, " "), a ~ b ~ c ~ d ~ e ~ f ~ g ~ h
+end
+for turn = 1, 5 do x, y = cut("the quick brown fox", 15 + turn) end
+print(x, y)
