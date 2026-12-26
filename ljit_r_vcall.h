@@ -247,6 +247,34 @@ static int vframe (VC *V, const LClosure *cl, int off) {
   return 1;
 }
 
+/* An object for 't', whose method 'key' is one of 'p', instead of the one seen there,
+   which may be of another class: from the array where it is, or any that was seen */
+static void voneof (VC *V, VR t, VR key, const Proto *p) {
+  const VIns *i = VI(t);
+  TValue k, o;
+  int j, n = 0;
+#define ISEX(h)	(vlookup(V, h, &k, &o) && ttisLclosure(&o) && val_(&o).gc != NULL &&  \
+		 clLvalue(&o)->p == p)
+  if (V->ex[key] == NULL || V->ex[t] == NULL) return;
+  setgcovalue(V->R->L, &k, (GCObject *)V->ex[key]);
+  if (ISEX((const Table *)V->ex[t])) return;
+  V->ex[t] = NULL;
+  if (i->op == VO_LOAD && VI(i->a)->op == VO_PTR)
+    for (j = 1; j <= 16; j++) {
+      TValue u;
+      setnilvalue(&u);
+      if (vseen(V, VI(i->a)->a, j, &u) == TY_TAB && ISEX(hvalue(&u))) {
+        V->ex[t] = hvalue(&u); return;
+      }
+    }
+  for (j = V->n - 1; j > 1 && n < 32; j--)
+    if (VI(j)->ty == TY_TAB && V->ex[j] && ((GCObject *)V->ex[j])->tt == LUA_VTABLE) {
+      n++;
+      if (ISEX((const Table *)V->ex[j])) { V->ex[t] = V->ex[j]; return; }
+    }
+#undef ISEX
+}
+
 /* a call by the instruction at 'pc' of the function 'fn' in register 'a', with the
    b - 1 values after it: the walk goes on in it.  'N' of 'vcall' or 'vopcall' has
    its 'mm', 'res' and 'want'.  'alt': see 'vchoose' */
@@ -272,6 +300,8 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail, int alt) {
     self += (V->fr[f].sc->p == cl->p);
   if (self > (cl->p == R->p && R->r->fun && cl->p->sizecode <= VMAXSELF &&
               !isvararg(cl->p) ? 2 : 0)) return fail(R, "v:recursion");
+  if (VI(fn)->op == VO_TMP && VI(VI(fn)->a)->op == VO_GET && VI(VI(fn)->a)->c)
+    voneof(V, VI(VI(fn)->a)->a, VI(VI(fn)->a)->c, cl->p);
   N->floor = alt ? V->st.block : F->floor;
   V->floor = N->floor;
   own = (alt != 1 || cl == R->cl) && visproto(V, fn, cl);

@@ -1834,35 +1834,40 @@ static void vrawcopy (TValue *o, const TValue *from) {
   o->value_ = from->value_; settt_(o, rawtt(from));
 }
 
+/* what 'key' of 'h' is, there or by its metatables ('*o'); 0: not known */
+static int vlookup (VC *V, const Table *h, const TValue *key, TValue *o) {
+  int i;
+  for (i = 0; h != NULL && i < 8; i++) {
+    const TValue *ix;
+    setnilvalue(o);
+    if (ttisshrstring(key)) vrawcopy(o, luaH_Hgetshortstr((Table *)(uintptr_t)h, tsvalue(key)));
+    else luaH_get((Table *)(uintptr_t)h, key, o);
+    if (!ttisnil(o) || h->metatable == NULL) return 1;
+    ix = luaH_Hgetshortstr(h->metatable, VEVENT(V, TM_INDEX));
+    if (ttisnil(ix)) return 1;
+    h = ttistable(ix) ? hvalue(ix) : NULL;
+  }
+  return 0;
+}
+
 /* field 'key', a string or an object, of tables of more than one layout, or what their
    metatables lead to.  'f->slot': the types that were seen */
 static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
   const Table *all = ISK(key) ? NULL : (const Table *)V->ex[t];
   const Table *h = V->ex[key] ? (const Table *)V->ex[t] : NULL;
   TValue u, k, o_, *o = &o_;
-  int seen = f && f->slot > 0 ? f->slot : 0, ty, some, i;
+  int seen = f && f->slot > 0 ? f->slot : 0, ty, some, i, known;
   VR r;
   if (!ISTAB(t)) return 1;
   setnilvalue(o); setnilvalue(&u);
   if (h) setgcovalue(V->R->L, &k, (GCObject *)V->ex[key]);
-  for (i = 0; h != NULL && i < 8; i++) {
-    const TValue *ix;
-    setnilvalue(o);
-    if (ttisshrstring(&k)) vrawcopy(o, luaH_Hgetshortstr((Table *)(uintptr_t)h, tsvalue(&k)));
-    else luaH_get((Table *)(uintptr_t)h, &k, o);
-    if (!ttisnil(o) || h->metatable == NULL) break;
-    ix = luaH_Hgetshortstr(h->metatable, VEVENT(V, TM_INDEX));
-    if (ttisnil(ix)) break;
-    h = ttistable(ix) ? hvalue(ix) : NULL;
-  }
-  if (h != NULL && i < 8) seen |= 1 << (ttisnil(o) ? TY_NIL : vtypeof(o));
+  if ((known = vlookup(V, h, &k, o)) != 0) seen |= 1 << (ttisnil(o) ? TY_NIL : vtypeof(o));
   if (all != NULL && ttisnil(o)) {  /* what others have there it may have later */
     for (i = 0; i < 64 && i < (int)sizenode(all) && isempty(gval(gnode(all, i))); i++) ;
     if (i < 64 && i < (int)sizenode(all)) {
       vrawcopy(o, gval(gnode(all, i)));
       seen |= 1 << vtypeof(o) | 1 << TY_NIL;
     }
-    i = 0;
   }
   if (f && f->nc) {
     settt_(&u, cast_byte(f->nc));
@@ -1880,13 +1885,14 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
     ty += TY_OPT;
   }
   if (f) f->slot = (short)seen;
-  if (h != NULL && ISK(key) && ttisshrstring(&k) && !(seen >> TY_POS & 1) && ty != TY_NIL &&
-      ty != TY_MIX && ty != TY_BOOL && i == 0 && (ty < TY_OPT || h->metatable == NULL) &&
+  if (known && ISK(key) && ttisshrstring(&k) && !(seen >> TY_POS & 1) && ty != TY_NIL &&
+      ty != TY_MIX && ty != TY_BOOL && (h->metatable == NULL || (ty < TY_OPT &&
+       !isempty(luaH_Hgetshortstr((Table *)(uintptr_t)h, tsvalue(&k))))) &&
       !luaJ_mutated("t2.val.find"))
     r = vfound(V, t, key, ty);
   else
     r = vany(V, t, 0, key, 0, ty);
-  if ((h != NULL || all != NULL) && i < 8 && (iscollectable(o) || ttislcf(o)))
+  if ((known || all != NULL) && (iscollectable(o) || ttislcf(o)))
     V->ex[ty >= TY_OPT ? VI(r)->a : r] = val_(o).p;
   return r;
 }
@@ -4273,6 +4279,7 @@ static int vexitcode (VC *V, Exit *x) {
     g->p = p; g->pc = s->pc; g->at = (s->f || s->open) ? -1 : s->pc; g->nr = R->nr;
     g->fb = FB_OWN; g->off = -1;
     g->fslot = x->pushed ? V->fr[s->f].off : 0;  /* (where the slots of 'ci' begin) */
+    g->slot = V->fr[s->f].off - g->fslot;  /* (R[0] of 'p' from there) */
     if (!(t = item(R, JIT_ST_tr_deopt))) return 0;
     t->pc1 = ADDR(g);
     t->target = ref(K_ITEM, R->nitems);
