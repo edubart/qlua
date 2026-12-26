@@ -666,11 +666,13 @@ static void vfall (VC *V, int b, int to) {
   V->bl[to].pred[V->bl[to].np++] = (VR)b;
 }
 
-/* The type of a slot after a VO_T1 is a guess, from what an earlier turn left there.
-   Until something depends on it, an operation that wants another one may set it */
-#define VDECIDED(r)	((void)(VI(r)->op == VO_SLOT && (VI(r)->ver = 1)))
+/* The type of a slot after a VO_T1 is a guess, from what an earlier turn left there, and
+   so may be that of a VO_TMP.  Until something depends on it, an operation that wants
+   another one may set it */
+#define VGUESSED(r)	(VI(r)->op == VO_SLOT || VI(r)->op == VO_TMP)
+#define VDECIDED(r)	((void)(VGUESSED(r) && (VI(r)->ver = 1)))
 static void vwant (VC *V, VR r, int ty) {
-  if (VI(r)->op == VO_SLOT && VI(r)->ver == 0) {
+  if (VGUESSED(r) && VI(r)->ver == 0) {
     VI(r)->ty = (unsigned char)ty; V->ex[r] = NULL;
   }
 }
@@ -1956,18 +1958,19 @@ static int vappends (const VC *V, VR t, VR b, lua_Integer k) {
   return l_castS2U(k) >= h->asize || tagisempty(*getArrTag(h, k));
 }
 
-/* '*o' is a value of type 'ty' that the table which was seen as 't' has anywhere, or nil */
-static void vsuchitem (VC *V, VR t, int ty, TValue *o) {
+/* '*o' is a value of type 'ty' (0: any but nil) that the table which was seen as 't' has
+   anywhere, or nil.  Its type, or 0 */
+static int vsuchitem (VC *V, VR t, int ty, TValue *o) {
   const Table *h = (const Table *)V->ex[t];
-  int i, n = h == NULL || isdummy(h) ? 0 : (int)sizenode(h);
-  setnilvalue(o);
+  int i, is, n = h == NULL || isdummy(h) ? 0 : (int)sizenode(h);
   for (i = 1; h != NULL && i <= 64 && i <= (int)h->asize; i++)
-    if (vseen(V, t, i, o) == ty) return;
+    if ((is = vseen(V, t, i, o)) != 0 && (is == ty || ty == 0)) return is;
   for (i = 0; i < 64 && i < n; i++) {
     vrawcopy(o, gval(gnode(h, i)));
-    if (vtypeof(o) == ty) return;
+    if ((is = vtypeof(o)) != TY_NIL && (is == ty || ty == 0)) return is;
   }
   setnilvalue(o);
+  return 0;
 }
 
 static VR vitem (VC *V, VR t, VR i, VR v) {
@@ -1975,7 +1978,7 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
   TValue o;
   lua_Integer k;
   VR b, arr, r;
-  int ty, vt = v ? VI(v)->ty : 0, tag, some;
+  int ty, vt = v ? VI(v)->ty : 0, tag, some, far = 0;
   if (!ISTAB(t)) return 1;
   if (ISNUM(i)) i = vtoint(V, i);
   if (V->R->why) return 1;
@@ -1985,7 +1988,11 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
   if (v && vt == TY_WAYS) { vsetany(V, t, b, 0, (int)k, v); return 0; }
   setnilvalue(&o);
   if (f && f->nc) { settt_(&o, cast_byte(f->nc)); ty = vtypeof(&o); setnilvalue(&o); }
-  else if ((ty = vseen(V, t, b ? 1 : k, &o)) == 0) ty = V->ity[t];
+  else if ((ty = vseen(V, t, b ? 1 : k, &o)) == 0) {
+    ty = V->ity[t];
+    if (ty == 0 && v == 0 && (ty = vsuchitem(V, t, 0, &o)) != 0)
+      far = ((const Table *)V->ex[t])->asize == 0;  /* (its items are in the hash part) */
+  }
   else if (v && f == NULL && vappends(V, t, b, k)) ty = 0;
   ty = vexpect(V, VF->code + V->pc, ty);
   if (v == 0 && ty == 0 && f == NULL && b && vinduct(V, b, &arr, &tag))
@@ -2020,7 +2027,7 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
     r = append(V, VO_GETA, ty, t, b, 0, (int)k, V->st.block);
     VI(r)->d = sn;
   }
-  else if (ty == 0 || ty == TY_NIL || (f && (f->here & 9)))
+  else if (far || ty == 0 || ty == TY_NIL || (f && (f->here & 9)))
     r = vany(V, t, b, 0, (int)k, ty ? ty : TY_FLT);
   else {
     arr = ARRAYOF(t);
@@ -2164,7 +2171,7 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
   else if (ty == TY_NIL || (some != seen && ty > TY_TAB)) ty = TY_WAYS;
   else if (some != seen) ty += TY_OPT;
   if (f) f->slot = (short)seen;
-  if (ISK(key) && strisshr((const TString *)V->ex[key]) && !(seen >> TY_POS & 1) &&
+  if (seen != 0 && ISK(key) && strisshr((const TString *)V->ex[key]) && !(seen >> TY_POS & 1) &&
       ty != TY_NIL && ty != TY_WAYS &&
       (h == NULL ? ty != TY_FN && ty != TY_CFN :  /* (methods are inherited, most often) */
        known && (ttisnil(o) ||  /* (it does not inherit it) */
