@@ -282,7 +282,6 @@ unsigned char *finish (TR *R) {
           case JIT_HOLE_A: case JIT_HOLE_B: hv = item->a; break;
           case JIT_HOLE_SC: hv = (uint64_t)(int64_t)(int32_t)item->a; break;
           case JIT_HOLE_UVB: hv = item->uvb; break;
-          case JIT_HOLE_FSIZE: hv = (uint64_t)R->p->maxstacksize * sizeof(StackValue); break;
           case JIT_HOLE_CALLST: hv = item->cs; break;
           case JIT_HOLE_PC0: hv = item->pc0; break;
           case JIT_HOLE_PC1: hv = item->pc1; break;
