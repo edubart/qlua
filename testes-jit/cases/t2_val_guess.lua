@@ -1,5 +1,5 @@
--- The value compiler guesses types: of items unlike the first one ("vusual"), of fields
--- of unknown tables ("vnametypes")
+-- The value compiler guesses types: of items by the first one, of fields of unknown tables
+-- ("vnametypes")
 local function sum(t, from, to) local s = 0 for i = from, to do local x = t[i] if x then s = s + x end end return s, math.type(s) end
 local a = {false} for i = 2, 200 do a[i] = i / 2 end a[150] = false a[160] = 7
 print(sum(a, 2, 100)) print(sum(a, 1, 200)) print(sum(a, 100, 300))
