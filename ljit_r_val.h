@@ -1039,6 +1039,12 @@ static VR viarith (VC *V, int op, VR a, VR b) {
       default: break;
     }
   }
+  if (op == VO_SHL || op == VO_SHR) {  /* (by a constant: 0 to 63) */
+    if (!ISK(b)) return PURE(op, TY_INT, a, b, 0);
+    if ((kb = KINT(b)) < 0) { op = op == VO_SHL ? VO_SHR : VO_SHL; kb = intop(-, 0, kb); }
+    if (l_castS2U(kb) > 63) return vkint(V, 0);
+    return PURE(op, TY_INT, a, 0, (int)kb);
+  }
   if (op == VO_MOD || op == VO_IDIV) {
     if (ISK(b) && KINT(b) <= 0) { V->R->why = "v:divisor"; return 1; }
     if (!ISK(b)) PURE(VO_NZ, 0, b, 0, 0);
@@ -1068,6 +1074,29 @@ static VR vtoexact (VC *V, VR r) {
   r = vtoflt(V, r);
   if (mix && !ISK(r)) VI(r)->exact = 1;
   return r;
+}
+
+#define VL_MOD	0	/* rows of 'vlib' */
+#define VL_POW	1
+#define VL_LEN	2
+#define VL_EQ	3
+#define VL_LESS	4
+#define VL_JOIN	5
+#define VL_CHARS	6
+#define VL_CHAR	7
+#define VL_TOI	8
+#define VL_FLOOR	10
+#define VL_CEIL	12
+
+/* a number as an integer of the same value (a check) */
+static VR vtoint (VC *V, VR r) {
+  lua_Integer n;
+  if (VI(r)->ty == TY_INT) return r;
+  if (ISK(r)) {
+    if (luaV_flttointns(knum(V, r), &n, F2Ieq)) return vkint(V, n);
+    V->R->why = "v:no integer"; return 1;
+  }
+  return vemit(V, VO_LIBX, TY_INT, vtoexact(V, r), 0, 0, VL_TOI, -1);
 }
 
 /* a number as a float of the same value, and in 'tag' if it is an integer.  A check
@@ -1114,18 +1143,6 @@ static VR vouter (VC *V, VR r, int want) {
   return k;
 }
 
-#define VL_MOD	0	/* rows of 'vlib' */
-#define VL_POW	1
-#define VL_LEN	2
-#define VL_EQ	3
-#define VL_LESS	4
-#define VL_JOIN	5
-#define VL_CHARS	6
-#define VL_CHAR	7
-#define VL_TOI	8
-#define VL_FLOOR	10
-#define VL_CEIL	12
-
 /* are both numbers? */
 static int vnumbers (VC *V, VR a, VR b) {
   if (!ISNUM(a)) vwant(V, a, ISNUM(b) && VI(b)->ty == TY_INT ? TY_INT : TY_FLT);
@@ -1141,7 +1158,10 @@ static VR varith (VC *V, int op, VR a, VR b) {
   b = vouter(V, b, op == VO_DIV || op == VO_MOD || op == VO_IDIV);
   if (VI(a)->ty == TY_INT && VI(b)->ty == TY_INT && op != VO_DIV)
     return viarith(V, op, a, b);
-  if (op > VO_IDIV) { V->R->why = "v:float operation"; return 1; }
+  if (op > VO_IDIV) {
+    a = vtoint(V, a); b = vtoint(V, b);
+    return V->R->why ? 1 : viarith(V, op, a, b);
+  }
   if (op != VO_DIV && VI(a)->ty != TY_FLT && VI(b)->ty != TY_FLT) {
     /* the result may be an integer: only where the float is the same number.  (Or'ed,
        the tags are that of an integer if both are) */
@@ -1564,14 +1584,8 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
   VR b, arr, r;
   int ty, vt = v ? VI(v)->ty : 0, tag;
   if (!ISTAB(t)) return 1;
-  if (ISK(i) && VI(i)->ty == TY_FLT) {
-    if (!lua_numbertointeger(knum(V, i), &k) || (lua_Number)k != knum(V, i)) {
-      V->R->why = "v:key"; return 1;
-    }
-    i = vkint(V, k);
-  }
-  else if (VI(i)->ty == TY_FLT || VI(i)->ty == TY_MIX)
-    i = vemit(V, VO_LIBX, TY_INT, vtoexact(V, i), 0, 0, VL_TOI, -1);
+  if (ISNUM(i)) i = vtoint(V, i);
+  if (V->R->why) return 1;
   if (VI(i)->ty != TY_INT) return vkeyed(V, t, i, v);
   b = vbase(V, i, &k);
   if (k > (1 << 27) || k < -(1 << 27)) { V->R->why = "v:index"; return 1; }
@@ -2766,13 +2780,9 @@ static int vlower (VC *V, int pc) {
                               : PURE(VO_NEG, TY_FLT, r, 0, 0);
       break;
     case OP_ADDI: r = varith(V, VO_ADD, RD(b), vkint(V, GETARG_sC(i))); break;
-    case OP_SHRI: {
-      int n = GETARG_sC(i);
-      r = RD(b);
-      if (VI(r)->ty != TY_INT || n < -63 || n > 63) return fail(R, "v:shift");
-      r = PURE(n < 0 ? VO_SHL : VO_SHR, TY_INT, r, 0, n < 0 ? -n : n);
-      break;
-    }
+    case OP_SHRI: r = varith(V, VO_SHR, RD(b), vkint(V, GETARG_sC(i))); break;
+    case OP_SHLI: r = varith(V, VO_SHL, vkint(V, GETARG_sC(i)), RD(b)); break;
+    case OP_BNOT: r = varith(V, VO_BXOR, RD(b), vkint(V, -1)); break;
     case OP_POWK: {
       const TValue *e = &k[c];
       r = vpow(V, RD(b), vkval(V, e));
@@ -2782,11 +2792,11 @@ static int vlower (VC *V, int pc) {
     case OP_CONCAT: r = vconcat(V, a, b); break;
     default: {
       static const unsigned char ops[] = {VO_ADD, VO_SUB, VO_MUL, VO_MOD, 0, VO_DIV,
-        VO_IDIV, VO_BAND, VO_BOR, VO_BXOR};
+        VO_IDIV, VO_BAND, VO_BOR, VO_BXOR, VO_SHL, VO_SHR};
       OpCode op = GET_OPCODE(i);
       if (op >= OP_ADDK && op <= OP_BXORK)
         r = varith(V, ops[op - OP_ADDK], RD(b), vkval(V, &k[c]));
-      else if (op >= OP_ADD && op <= OP_BXOR && ops[op - OP_ADD] != 0)
+      else if (op >= OP_ADD && op <= OP_SHR && ops[op - OP_ADD] != 0)
         r = varith(V, ops[op - OP_ADD], RD(b), RD(c));
       else return fail(R, "v:instruction");
     }
@@ -4009,9 +4019,10 @@ static int vt1code (VC *V, int k, int to, int open, int kind, const Proto *q) {
 /* the integer operation 'i' in register 'd' */
 static int vintop (VC *V, const VIns *i, int d) {
   static const char *const names[] = {"add", "sub", "mul", "", "mod", "idiv", "band",
-    "bor", "bxor"};
+    "bor", "bxor", "shl", "shr"};
   TR *R = V->R;
-  const char *op = names[i->op <= VO_BXOR ? i->op - VO_ADD : 0];
+  const char *op = names[i->op <= VO_SHR ? i->op - VO_ADD : 0];
+  int shift = (i->op == VO_SHL || i->op == VO_SHR) && i->b;
   int a, b;
   if ((i->op == VO_ADD || i->op == VO_LAST) && ISK(i->b) &&
       KINT(i->b) == (int)KINT(i->b)) {
@@ -4021,7 +4032,7 @@ static int vintop (VC *V, const VIns *i, int d) {
     t->a = (uint32_t)KINT(i->b);
     return 1;
   }
-  if (i->op == VO_NEG || i->op == VO_SHL || i->op == VO_SHR || ISK(i->b)) {
+  if (!shift && (i->op == VO_NEG || i->op == VO_SHL || i->op == VO_SHR || ISK(i->b))) {
     if ((a = vireg(V, i->a, d)) < 0 || !movereg(R, TY_INT, d, a)) return 0;
     if (i->op == VO_NEG) return newitem(R, stidx("t2_ineg_%d", d)) >= 0;
     if (i->op == VO_SHL) return shiftk(R, "shl", d, i->k);
@@ -4030,8 +4041,8 @@ static int vintop (VC *V, const VIns *i, int d) {
     return kitem(R, stidx("t2_iop_%s_%d_k", op, d), pooli(R, KINT(i->b)));
   }
   b = VHASREG(i->b) ? V->loc[i->b] : -1;
-  if (b == d && i->a != i->b) {
-    if (i->op == VO_SUB || i->op == VO_MOD || i->op == VO_IDIV)
+  if ((b == d && i->a != i->b) || (b < 0 && shift && d != ISCR)) {
+    if (i->op == VO_SUB || i->op == VO_MOD || i->op == VO_IDIV || shift)
       return vintop(V, i, ISCR) && movereg(R, TY_INT, d, ISCR);
     if ((a = vireg(V, i->a, ISCR)) < 0) return 0;
     return newitem(R, stidx("t2_iop_%s_%d_%d", op, d, a)) >= 0;
