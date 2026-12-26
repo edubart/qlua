@@ -372,7 +372,7 @@ int force (TR *R) {
 #if defined(VDUMP)
 void vdump (VC *V) {
   static const char *const N[] = {
-#define OP(name,what,uses)	#name,
+#define OP(name,...)	#name,
 #include "ljit_v_ops.h"
 #undef OP
   };

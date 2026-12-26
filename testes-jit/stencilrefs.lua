@@ -42,8 +42,12 @@ local p = io.popen("ls " .. dir .. "/ljit_r_*.c")
 for l in p:lines() do srcs[#srcs + 1] = l:match("[^/]+$") end
 p:close()
 
+-- (letters of 'stidx', and those of 'vtemplate', which ljit_v_ops.h lists; a register may
+-- follow those, and in a format for 'sprintf' their '%' is twice there)
+local part = { d = "%d+", s = "[%w_]*", c = "%w",
+  a = "%d", b = "%d", r = "%d", B = "[%dk]", C = "[%dk]", D = "[%dk]", t = "[fi]", e = "e?" }
 local function topat (fmt)
-  return (fmt:gsub("%%d", "%%d+"):gsub("%%s", "[%%w_]*"):gsub("%%c", "%%a"))
+  return (fmt:gsub("%%%%?(%a)%d?", part))
 end
 
 local pats, ends = {}, {}

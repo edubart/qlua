@@ -258,17 +258,21 @@ static const unsigned char vtags[] = {0, LUA_VNUMINT, LUA_VNUMFLT, ctb(LUA_VTABL
 #define VEITHER(ty)	((ty) == TY_MIX || (ty) == TY_STR || (ty) >= TY_BOOL)
 
 enum {
-#define OP(name,what,uses)	VO_##name,
+#define OP(name,...)	VO_##name,
 #include "ljit_v_ops.h"
 #undef OP
   VO_MAX };
 
-/* what an operation is, and which of its operands are values */
+/* what an operation is, which of its operands are values, and its template ('ljit_v_ops.h') */
 enum { V_DO, V_VAL = 1, V_CHK = 2, V_PUT = 4, V_EXIT = 8, V_WORLD = 16,
   V_RAND = V_VAL | V_WORLD };
 enum { U_AB = 3, U_AC = 5, U_ABC = 7, U_ACD = 13, U_ABCD = 15 };
-static const struct { unsigned char what, uses; } vopinfo[] = {
-#define OP(name,what,uses)	{what, uses},
+enum { H_K = 1, H_SLOT = 2, H_TAG = 4, H_KTAG = 8, H_MEMA = 16, H_MEMB = 32, H_WHY = 64,
+  H_T1 = 128, H_A5 = 256, H_B5 = 512, H_C5 = 1024, H_IN5 = 2048,
+  H_OUT = 4096 };
+static const struct { const char *st; unsigned char what, uses; short holes; } vopinfo[] = {
+#define OPINFO(what,uses,st,holes,...)	{st, what, uses, holes},
+#define OP(name,...)	OPINFO(__VA_ARGS__, NULL, 0, 0)
 #include "ljit_v_ops.h"
 #undef OP
 };
