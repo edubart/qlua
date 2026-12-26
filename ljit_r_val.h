@@ -55,7 +55,8 @@ enum { TY_MIX = 4, TY_STR, TY_FN, TY_CFN, TY_CCL, TY_UD, TY_LUD, TY_TH,
   TY_POS, TY_BOOL, TY_NIL,  /* TY_POS: a node of a table; the slot has nil */
   TY_OPT,  /* one of the first three types, or nil (VO_OPT) */
   TY_OBJ,  /* a table that is not made (ljit_r_vobj.h) */
-  TY_WAYS };  /* another one on each way that led here (VO_ANY), or each time (VO_SLOTA) */
+  TY_WAYS = TY_OPT + TY_TAB + 1 };  /* another one on each way that led here (VO_ANY), or
+               each time (VO_SLOTA); TY_OPT + a type: a field's in 'vanyfield' */
 /* their tags; those from VEITHER on: with bit 4, which both variants may have */
 static const unsigned char vtags[] = {0, LUA_VNUMINT, LUA_VNUMFLT, ctb(LUA_VTABLE), LUA_VNUMFLT,
   ctb(LUA_VLNGSTR), ctb(LUA_VLCL), LUA_VLCF, ctb(LUA_VCCL), ctb(LUA_VUSERDATA),
