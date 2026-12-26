@@ -258,13 +258,55 @@ static VR vloopphi (VC *V, VLoop *L, int s) {
   return r;
 }
 
+/* the first of 'n' new spare slots, or 0: there are too many.  (Slot 0 is that of a VO_GET) */
+int vnewspare (VC *V, int n) {
+  int k = V->tmp ? V->tmp : 1;
+  if (k + n > VMAXSPARE) return fail(V->R, "v:types");
+  V->tmp = k + n;
+  return k;
+}
+
+/* the value that slot 's' has in the memory of era 'e': found again, or made at its start */
+static VR vslot (VC *V, int e, int s) {
+  static const unsigned char ops[] = {VO_SLOT, VO_NUM, VO_OPT, VO_SLOTA};
+  int b = V->er[e].block, j, ty, opt;
+  TRFact *f;
+  void *ex;
+  VR r, is;
+  for (j = 0; j < 4; j++)
+    for (r = V->chain[ops[j]]; r >= V->er[e].from; r = VI(r)->prev)
+      if (vinslot(V, r, s) && V->bl[VI(r)->block].era == e) return r;
+  ty = vsaw(V, e, s, &ex, &f, &opt);
+  if (ty == 0) {  /* it had several */
+    const TValue *o = frameval(V->R, s);
+    int k;
+    if (f == NULL) V->R->why = "v:slot type";
+    if (f == NULL || (k = vnewspare(V, 1)) == 0) return 1;
+    r = append(V, VO_SLOTA, TY_WAYS, 0, 0, 0, s, b);
+    VI(r)->d = (VR)k;
+    V->ity[r] = (unsigned char)vtypeof(o);  /* (a guess) */
+    V->ex[r] = (o && (iscollectable(o) || ttislcf(o))) ? val_(o).p : NULL;
+    return r;
+  }
+  if (ty == TY_OPT) {
+    is = append(V, VO_SLOTIS, TY_INT, 0, 0, opt, s, b);
+    VI(is)->exit = V->er[e].snap;
+    r = append(V, VO_SLOTV, opt, 0, 0, 0, s, b);
+    V->ex[r] = ex;
+    return append(V, VO_OPT, TY_OPT, r, is, 0, 0, b);
+  }
+  r = append(V, ty == TY_MIX ? VO_SLOTN : VO_SLOT, ty == TY_MIX ? TY_FLT : ty, 0, 0, 0, s, b);
+  VI(r)->exit = V->er[e].snap; V->ex[r] = ex;
+  if (f != NULL) VI(r)->guess = VG_LEARNED;
+  if (ty != TY_MIX) return r;
+  is = append(V, VO_SLOTI, TY_INT, 0, 0, 0, s, b);
+  return append(V, VO_NUM, TY_MIX, r, is, 0, 0, b);
+}
+
 /* the value of slot 's' in the state 'q'.  Those of a loop are made here, when
    they are asked for the first time */
 VR vrd (VC *V, VState *q, int s) {
   VR r = q->s[s];
-  TRFact *b;
-  void *ex;
-  int e, ty, opt;
   if (r == VDEAD) return (VR)!vfull(V, "v:dead");
   if (r & VLAZY) {
     VLoop *L = &V->lp[r & 0xff];
@@ -275,44 +317,11 @@ VR vrd (VC *V, VState *q, int s) {
     return L->phiof[s];
   }
   if (r != 0) return VI(r)->op == VO_NONE ? vkbits(V, TY_NIL, 0) : r;
-  e = V->bl[q->block].era;
-  for (r = V->chain[VO_SLOT]; r >= V->er[e].from; r = VI(r)->prev)
-    if (VI(r)->k == s && V->bl[VI(r)->block].era == e) return r;
-  for (r = V->chain[VO_NUM]; r >= V->er[e].from; r = VI(r)->prev)
-    if (vinslot(V, r, s) && V->bl[VI(r)->block].era == e) return r;
-  for (r = V->chain[VO_OPT]; r >= V->er[e].from; r = VI(r)->prev)
-    if (vinslot(V, r, s) && V->bl[VI(r)->block].era == e) return r;
-  for (r = V->chain[VO_SLOTA]; r >= V->er[e].from; r = VI(r)->prev)
-    if (vinslot(V, r, s) && V->bl[VI(r)->block].era == e) return r;
-  ty = vsaw(V, e, s, &ex, &b, &opt);
-  if (ty == 0) {
-    const TValue *o = frameval(V->R, s);
-    int k = V->tmp ? V->tmp : 1;
-    if (b == NULL || k >= VMAXSPARE) { V->R->why = "v:slot type"; return 1; }
-    V->tmp = k + 1;
-    r = append(V, VO_SLOTA, TY_WAYS, 0, 0, 0, s, V->er[e].block);
-    VI(r)->d = (VR)k;
-    V->ity[r] = (unsigned char)vtypeof(o);  /* (a guess) */
-    V->ex[r] = (o && (iscollectable(o) || ttislcf(o))) ? val_(o).p : NULL;
-    return r;
-  }
-  if (ty == TY_OPT) {
-    r = append(V, VO_SLOTIS, TY_INT, 0, 0, opt, s, V->er[e].block);
-    VI(r)->exit = V->er[e].snap;
-    e = V->er[e].block;
-    ty = append(V, VO_SLOTV, opt, 0, 0, 0, s, e);
-    V->ex[ty] = ex;
-    return append(V, VO_OPT, TY_OPT, ty, r, 0, 0, e);
-  }
-  r = append(V, ty == TY_MIX ? VO_SLOTN : VO_SLOT, ty == TY_MIX ? TY_FLT : ty,
-             0, 0, 0, s, V->er[e].block);
-  VI(r)->exit = V->er[e].snap; V->ex[r] = ex;
-  if (b != NULL) VI(r)->guess = VG_LEARNED;
-  if (ty != TY_MIX) return r;
-  return append(V, VO_NUM, TY_MIX, r, append(V, VO_SLOTI, TY_INT, 0, 0, 0, s,
-                V->er[e].block), 0, 0, V->er[e].block);
+  return vslot(V, V->bl[q->block].era, s);
 }
 
+/* the same in the state now, but for one of any type: that has the type that it had when a
+   check failed here, or that a test of 'type' asked for */
 VR vnotany (VC *V, int s) {
   VR r = RDS(s), any = r, sn;
   const TRFact *f;

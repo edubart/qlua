@@ -425,11 +425,12 @@ VR vtmp (VC *V, VR g, int at, int ty, VR sn) {
 VR vany (VC *V, VR t, VR b, VR name, int k, int ty) {
   VR sn = vsnapnow(V), g = append(V, VO_GET, 0, t, b, name, k, V->st.block), r;
   VI(g)->exit = sn;
-  if (V->tmp == 0) V->tmp = 1;
+  vnewspare(V, 0);
   if (ty == TY_WAYS) {  /* (the next one comes to the same slot) */
-    if (V->tmp >= VMAXSPARE) { V->R->why = "v:types"; return 1; }
-    VI(append(V, VO_COPY, 0, 0, 0, 0, VSPARE | V->tmp, V->st.block))->d = VSPARE;
-    return append(V, VO_ANY, TY_WAYS, 0, 0, 0, V->tmp++, V->st.block);
+    int to = vnewspare(V, 1);
+    if (to == 0) return 1;
+    VI(append(V, VO_COPY, 0, 0, 0, 0, VSPARE | to, V->st.block))->d = VSPARE;
+    return append(V, VO_ANY, TY_WAYS, 0, 0, 0, to, V->st.block);
   }
   if (ty >= TY_OPT) {  /* that, or a nil */
     r = append(V, VO_TMP, ty -= TY_OPT, g, 0, 0, 2, V->st.block);
@@ -444,7 +445,7 @@ VR vany (VC *V, VR t, VR b, VR name, int k, int ty) {
 static void vsetany (VC *V, VR t, VR b, VR name, int k, VR v) {
   int mix = VI(v)->ty == TY_MIX, j;
   VR sn = vsnapnow(V);
-  if (V->tmp == 0) V->tmp = 1;
+  vnewspare(V, 0);
   append(V, VO_PUT, 0, mix ? VI(v)->a : v, 0, 0, VTMP, V->st.block);
   if (mix) append(V, VO_PUT, 0, VI(v)->b, 0, 0, VTAGOF | VTMP, V->st.block);
   vwrite(V, VO_SET, 0, t, b, name, 0, k, VK_ARR);
@@ -640,7 +641,7 @@ static VR vfound (VC *V, VR t, VR key, int ty) {
   int opt = ty >= TY_OPT;
   VR node = WORLD(VO_FIND, TY_TAB, t, key, 0), is = 0, r;
   VPlace P = vfieldat(node, 0, VK_FIELD((const TString *)V->ex[key]), NULL);
-  if (V->tmp == 0) V->tmp = 1;
+  vnewspare(V, 0);
   if (opt) is = TAGGED(VO_ATIS, TY_INT, node, t, ty -= TY_OPT);
   else {
     P.guard = vemit(V, VO_ATTAG, ty, node, 0, 0, ty, VK_TAG(ty), 0);

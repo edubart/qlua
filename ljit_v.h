@@ -673,6 +673,7 @@ V_FUNC VR vsettle (VC *V, VR r, int is);
 V_FUNC VR vanyof (const VC *V, VR r);
 V_FUNC VR vunsettle (const VC *V, VR u, VR v);
 V_FUNC int vinslot (const VC *V, VR r, int s);
+V_FUNC int vnewspare (VC *V, int n);
 V_FUNC VR vrd (VC *V, VState *q, int s);
 V_FUNC VR vnotany (VC *V, int s);
 V_FUNC VR vsnap (VC *V, int pc, VState *q);

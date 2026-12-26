@@ -311,10 +311,8 @@ int vsaw (const VC *V, int e, int s, void **ex, TRFact **f, int *opt) {
 
 /* 'r', of any type, goes to a new spare slot at the end of block 'b' */
 int vanyto (VC *V, VR r, int b) {
-  int k = V->tmp ? V->tmp : 1;
-  if (k >= VMAXSPARE) { V->R->why = "v:types"; return 1; }
-  V->tmp = k + 1;
-  vputspare(V, r, k, b);
+  int k = vnewspare(V, 1);
+  if (k) vputspare(V, r, k, b);
   return k;
 }
 

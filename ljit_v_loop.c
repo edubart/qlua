@@ -756,9 +756,8 @@ VR vspare (VC *V, int k, const TValue *o) {
 /* the value of node 'q', or its key, of any type, like 'o' */
 static VR ventry (VC *V, VR q, int key, const TValue *o) {
   VR r;
-  int k = V->tmp ? V->tmp : 1;
-  if (k >= VMAXSPARE) return (VR)!fail(V->R, "v:types");
-  V->tmp = k + 1;
+  int k = vnewspare(V, 1);
+  if (k == 0) return 1;
   r = append(V, VO_COPY, 0, q, 0, 0, VSPARE | k, V->st.block);
   VI(r)->d = (VR)key;
   return vspare(V, k, o);
@@ -809,10 +808,7 @@ int vnextturn (VC *V, int pc, int a, int first) {
   V->refused = 0;
   if (whole) {  /* from its key; for tables with both parts, or if slots have all values */
     VR sn = vsnapnow(V);
-    k = V->tmp ? V->tmp : 1;
-    if (R->why) return -1;
-    if (k + 1 >= VMAXSPARE) { R->why = "v:types"; return -1; }
-    V->tmp = k + 2;
+    if (R->why || (k = vnewspare(V, 2)) == 0) return -1;
     q = append(V, VO_NEXTK, TY_INT, t, q, 0, k, V->st.block);
     VI(q)->exit = sn;
   }
