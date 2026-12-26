@@ -1,4 +1,4 @@
--- tier 2: operators whose metamethod is a Lua function are inlined ('trymm'):
+-- tier 2: operators whose metamethod is a Lua function are inlined:
 -- every shape of the instruction, and what takes the check at each away (points
 -- t2.op.*): another metatable, event, function or type, and a number's metatable
 local V, W = {}, {}

@@ -1,5 +1,5 @@
 -- Tier 2: an inlined function gives true, false or nil to a condition, which then
--- goes on without a test ('knowntest'): with the value still wanted, two tests in
+-- goes on without a test: with the value still wanted, two tests in
 -- a row, several ways to return, tail calls, one inside another, loops that end
 -- with the call, and hooks and errors behind it.
 

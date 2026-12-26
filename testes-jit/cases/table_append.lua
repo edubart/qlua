@@ -182,13 +182,17 @@ do
       collectgarbage(); collectgarbage("stop")
       ref(mk(n))  -- (makes the CallInfos that a collection frees)
       if n == 1 then put(mk(n)) end  -- (and what its compilation makes)
-      local m0 = collectgarbage("count")
-      local t = mk(n)
-      for _ = 1, n do put(t) end
-      local m1 = collectgarbage("count")
-      local u = mk(n)
-      for _ = 1, i == #mks and 0 or n do ref(u) end
-      local m2 = collectgarbage("count")
+      local t, u, m0, m1, m2
+      for _ = 1, 3 do  -- (again if something was compiled meanwhile)
+        m0 = collectgarbage("count")
+        t = mk(n)
+        for _ = 1, n do put(t) end
+        m1 = collectgarbage("count")
+        u = mk(n)
+        for _ = 1, i == #mks and 0 or n do ref(u) end
+        m2 = collectgarbage("count")
+        if m1 - m0 == m2 - m1 then break end
+      end
       collectgarbage("restart")
       -- (names[i], '__index': the JIT may note them when tables get them later)
       ok = ok and keys(t) == keys(u) and t[n] == u[n] and

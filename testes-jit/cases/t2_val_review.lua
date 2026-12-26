@@ -1,5 +1,5 @@
 -- The value compiler: six wrong results found by review (the first, the assert and
--- the pairs ones with the default settings too, the others with LUA_JIT_VAL=2)
+-- the pairs ones with the default settings too)
 do  -- an exit made while another one is being listed (two locals that swap)
   local function f(a, b, X)
     local c

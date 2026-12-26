@@ -1,4 +1,4 @@
--- loops over 'pairs' in regions ('lowpairs', tm_pnext): 'next' without a call,
+-- loops over 'pairs' in regions (tm_pnext): 'next' without a call,
 -- the last node remembered in the site's cache.  Mutation points t2.next.*
 local function str (x)
   local t = type(x)

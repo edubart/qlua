@@ -1,5 +1,5 @@
 -- tier 2: a function that ends in 'return sqrt(self:dist2(p))' is inlined, so the
--- loop around it is entered once and calls nothing ('trycall', 'returns')
+-- loop around it is entered once and calls nothing
 -- decide: entries 3;
 local sqrt = math.sqrt
 local P = {} P.__index = P

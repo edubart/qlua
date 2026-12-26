@@ -1,5 +1,5 @@
 -- the value compiler: tables that are never made, and instructions as in tier 1
--- (LUA_JIT_VAL=2) that find them real in their slots
+-- that find them real in their slots
 local function out (...) io.write(table.concat({...}, " "), "\n") end
 
 -- one lives over a '..', another one ends before it
