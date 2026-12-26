@@ -778,6 +778,12 @@ int luaJ_f_strless (lua_State *L, TString *a, TString *b) {
 }
 
 
+/* does the metatable 'mt' have the field that 'getmetatable' gives instead? */
+int luaJ_f_hidden (lua_State *L, Table *mt, Table *b) {
+  UNUSED(b);
+  return !isempty(luaH_Hgetshortstr(mt, luaJ_name(L, NM_META)));
+}
+
 /* are these two tables equal?  2: one may have a '__eq' that says it */
 int luaJ_f_tabeq (lua_State *L, Table *a, Table *b) {
   if (a == b) return 1;

@@ -1286,13 +1286,14 @@ static VR vtoexact (VC *V, VR r) {
 #define VL_EQ	3
 #define VL_LESS	4
 #define VL_TABEQ	5
-#define VL_JOIN	6
-#define VL_CHARS	7
-#define VL_CHAR	8
-#define VL_TOI	9
-#define VL_LTTAG	10
-#define VL_FLOOR	12
-#define VL_CEIL	14
+#define VL_HIDDEN	6
+#define VL_JOIN	7
+#define VL_CHARS	8
+#define VL_CHAR	9
+#define VL_TOI	10
+#define VL_LTTAG	11
+#define VL_FLOOR	13
+#define VL_CEIL	15
 
 /* a number as an integer of the same value (a check) */
 static VR vtoint (VC *V, VR r) {
@@ -1678,6 +1679,7 @@ static int vitemchk (VC *V, VR t, VR arr, VR b, lua_Integer k, int *pty) {
 }
 
 static VR vnamed (VC *V, VR t, const TString *key, VR v);
+static int vlacks (VC *V, VR t, const TString *key);
 static VR vanyfield (VC *V, VR t, VR i, TRFb *f);
 static void vsetany (VC *V, VR t, VR b, VR name, int k, VR v);
 
