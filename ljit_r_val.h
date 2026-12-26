@@ -4397,6 +4397,19 @@ static int vtoslot (VC *V, VR v, int slot) {
     return slotitem(R, stidx(slot & VISOF ? "tm_vnil_%d" : "tm_vint_%d", d),
                     slot & (VTAGOF - 1)) >= 0;
   }
+  if (!ISNUM(v)) {  /* (a boolean is all in its tag) */
+    int k = VNOWHERE(v), tag = vtags[ty];
+    uint64_t c = k && ISK(v) ? V->kv[VI(v)->k] : 0;
+    if (ty == TY_NIL) return slotitem(R, JIT_ST_tr_nil, slot) >= 0;
+    if (k && ty == TY_STR) tag = ctb(((const GCObject *)(uintptr_t)c)->tt);
+    if (k && ty == TY_BOOL) tag = LUA_VFALSE | (int)c << 4;
+    if (!k && (d = vireg(V, v, ISCR)) < 0) return 0;
+    if ((d = slotitem(R, k ? JIT_ST_tm_vputk : stidx(ty == TY_STR ? "tm_vputs_%d" :
+                      ty == TY_BOOL ? "tm_vputb_%d" : "tm_vputp_%d", d), slot)) < 0) return 0;
+    R->items[d].baked = 1; R->items[d].bn[0].off = (uint32_t)tag;
+    R->items[d].pc0 = c;
+    return 1;
+  }
   if (VNOWHERE(v)) {
     if ((d = slotitem(R, VISFLT(v) ? JIT_ST_tr_setf : JIT_ST_tr_seti, slot)) < 0)
       return 0;
@@ -4415,10 +4428,7 @@ static int vtoslot (VC *V, VR v, int slot) {
     R->items[d].ko = (uint32_t)((sum ? KINT(VI(v)->b) : 0) + 127);
   }
   else if ((d = VISFLT(v) ? vfreg(V, v, 7) : vireg(V, v, ISCR)) < 0 ||
-           !storeslot(R, ISNUM(v) ? ty : TY_INT, d, slot)) return 0;
-  if (!ISNUM(v) && !vtagitem(R, ty == TY_STR ? JIT_ST_tm_vtags : ty == TY_BOOL ?
-                             JIT_ST_tm_vtagb : JIT_ST_tm_vtagk, slot,
-                             ty == TY_NIL ? LUA_VNIL : vtags[ty])) return 0;
+           !storeslot(R, ty, d, slot)) return 0;
   return 1;
 }
 
