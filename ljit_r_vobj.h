@@ -273,6 +273,13 @@ static int vobevent (VC *V, VR r, TMS e) {
   return 0;
 }
 
+/* the value 'v' of any type is no nil (a check) */
+#define vnotnil(V,v)	PURE(VO_NZ, 0, PURE(VO_TMPI, TY_INT, v, 0, 0), 0, 0)
+
+/* may the value 'r' be nil?  Then a metamethod may count, and the key may be none */
+#define VMAYNIL(r)	(VI(r)->ty == TY_NIL ||  \
+	((VI(r)->ty == TY_WAYS || VI(r)->ty == TY_OPT) && !luaJ_mutated("t2.obj.maynil")))
+
 /* object 'r' [key] = v.  0: it needs a table */
 static int vobset (VC *V, VR r, const TString *key, lua_Integer i, VR v) {
   VOb *o = OB(r);
@@ -280,7 +287,7 @@ static int vobset (VC *V, VR r, const TString *key, lua_Integer i, VR v) {
   VR old = j < 0 ? 0 : V->st.s[o->name[j]];
   if (key != VMT && vobmeta(V, r)) {
     if (old != 0) { old = vrd(V, &V->st, o->name[j]); VDECIDED(old); }
-    if ((old == 0 || VI(old)->ty == TY_NIL) && vobevent(V, r, TM_NEWINDEX) != 0) return 0;
+    if ((old == 0 || VMAYNIL(old)) && vobevent(V, r, TM_NEWINDEX) != 0) return 0;
   }
   if (VISOBJ(v) && vobhas(V, v, r) && !luaJ_mutated("t2.obj.cycle")) return 0;
   if (j < 0) {
@@ -305,8 +312,12 @@ static int vobset (VC *V, VR r, const TString *key, lua_Integer i, VR v) {
       if (o->key[l] != VMT && V->st.s[o->name[l]] != 0) {
         VR x = vrd(V, &V->st, o->name[l]);
         VDECIDED(x);
-        if (l > j || VI(x)->ty == TY_NIL) return 0;  /* (a new key may take the node
-                                                         of one without a value) */
+        /* a new key may take the node of one without a value */
+        if (l > j || VI(x)->ty == TY_NIL) return 0;
+        if (VI(x)->ty == TY_WAYS && !luaJ_mutated("t2.obj.latenil")) {
+          if (vfact(V, VF->code + V->pc)) return 0;
+          vnotnil(V, x);
+        }
       }
   }
   for (l = V->cur; l; l = V->lp[l].outer)  /* an older one? */
@@ -323,7 +334,8 @@ static VR vobget (VC *V, VR r, const TString *key, lua_Integer i) {
     v = vrd(V, &V->st, OB(r)->name[j]);
     if (m == 0 || VISOBJ(v)) return v;
     VDECIDED(v);
-    if (VI(v)->ty != TY_NIL) return v;
+    if (!VMAYNIL(v)) return v;
+    if (VI(v)->ty != TY_NIL) return 0;
   }
   if ((j = vobevent(V, r, TM_INDEX)) == 0) return vkbits(V, TY_NIL, 0);
   return j > 0 && key != NULL ? vinheritm(V, m, key) : 0;
@@ -336,6 +348,7 @@ static int vobitems (VC *V, VR r) {
   for (j = 0; j < o->n; j++) {
     VR v = o->key[j] || o->ikey[j] < 1 ? 0 : V->st.s[o->name[j]];
     if (v != 0) { v = vrd(V, &V->st, o->name[j]); VDECIDED(v); }
+    if (v != 0 && VI(v)->ty != TY_NIL && VMAYNIL(v)) return -1;
     if (v != 0 && VI(v)->ty != TY_NIL) {
       n++;
       if (o->ikey[j] > most) most = (int)o->ikey[j];
@@ -380,7 +393,7 @@ static int vlowobj (VC *V, int pc) {
     if (R->why) return 0;
     if (VI(v)->ty == TY_WAYS && VISOBJ(o)) {
       if (vfact(V, VF->code + pc)) o = vreal(V, o);  /* (it was nil once) */
-      else PURE(VO_NZ, 0, PURE(VO_TMPI, TY_INT, v, 0, 0), 0, 0);
+      else vnotnil(V, v);
     }
     if (VISOBJ(o) && vobset(V, o, op == OP_SETI ? NULL : tsvalue(&k[b]), b, v))
       return R->why == NULL;
@@ -634,8 +647,8 @@ static void vsnapobs (VC *V, VState *q, int at) {
 }
 
 /* the code that makes object 'r' in slot 's', its 'n' fields 'f' being in the
-   slots after it */
-static int vobmake (VC *V, VR r, int s, const VSlot *f, int n) {
+   slots after it, and what the exit needs up to 'top' (a collection keeps that) */
+static int vobmake (VC *V, VR r, int s, const VSlot *f, int n, int top) {
   TR *R = V->R;
   const VOb *o = OB(r);
   VTpl y, *d;
@@ -665,7 +678,7 @@ static int vobmake (VC *V, VR r, int s, const VSlot *f, int n) {
     y.f[j].at = (item || nc == 0) ? VNOTPL : BARE(nc) >> 8;
     y.whole &= (y.f[j++].at != VNOTPL);
   }
-  y.top = at; y.n = j;
+  y.top = top; y.n = j;
   for (d = R->v->tpls; d != NULL; d = d->next) {
     y.next = d->next;
     if (memcmp(d, &y, sizeof(y)) == 0) break;

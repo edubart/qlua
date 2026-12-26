@@ -729,6 +729,8 @@ int luaJ_f_calls (lua_State *L, StkId a, int n) {
   if (!ok("pcall.gc", g->GCdebt > 0) || L->hookmask || ci->next == NULL ||
       L->stack_last.p - L->top.p < JIT_CALLROOM - 8) return REFUSE;
   g->gcstp |= GCSTPGC; g->gcstopem = 1; L->errfunc = 0;
+  /* an error looks for the line in the frame of the region, which need not have a pc */
+  ci->u.l.savedpc = clLvalue(s2v(ci->func.p))->p->code + 1;
   st = luaD_rawrunprotected(L, docall, a);
   if (l_unlikely(st != LUA_OK)) {
     L->ci = ci; L->allowhook = hooks;
@@ -768,11 +770,24 @@ int luaJ_f_tonumber (lua_State *L, StkId a, int n) {
 
 
 /* a < b */
-int luaJ_f_strless (TString *a, TString *b) {
+int luaJ_f_strless (lua_State *L, TString *a, TString *b) {
   TValue x, y;
   val_(&x).gc = obj2gco(a); settt_(&x, ctb(a->tt));
   val_(&y).gc = obj2gco(b); settt_(&y, ctb(b->tt));
-  return luaJ_h_strless(NULL, &x, &y);
+  return luaJ_h_strless(L, &x, &y);
+}
+
+
+/* does the metatable 'mt' have the field that 'getmetatable' gives instead? */
+int luaJ_f_hidden (lua_State *L, Table *mt, Table *b) {
+  UNUSED(b);
+  return !isempty(luaH_Hgetshortstr(mt, luaJ_name(L, NM_META)));
+}
+
+/* are these two tables equal?  2: one may have a '__eq' that says it */
+int luaJ_f_tabeq (lua_State *L, Table *a, Table *b) {
+  if (a == b) return 1;
+  return (fasttm(L, a->metatable, TM_EQ) || fasttm(L, b->metatable, TM_EQ)) ? 2 : 0;
 }
 
 

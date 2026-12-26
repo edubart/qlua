@@ -602,8 +602,8 @@ static int vpush (VC *V, int f, int open) {
    frames and for values in memory */
 static int vroom (VC *V, int depth, int sn) {
   TR *R = V->R;
-  int more = V->nspill + V->nargs + V->maxob, size = V->top + more + 4;  /* (it pushes
-                                                                          4 values) */
+  int more = V->nspill + V->nargs + VERIFYROOM + V->maxob;
+  int size = V->top + more + 4;  /* (it pushes 4 values) */
   Ref room;
   Item *t;
   if (size < V->room) size = V->room;

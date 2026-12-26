@@ -56,12 +56,14 @@ static const VLib vlib[] = {
   {0, "", "s", 'i', 'u', "tm_vslen", NULL, 0},
   {0, "", "ss", 'b', 's', "tm_vstreq_5", NULL, 0},
   {0, "", "ss", 'b', 's', "tm_vstrfn_5", FN(luaJ_f_strless), 0},
+  {0, "", "ss", 'b', 's', "tm_vstrfn_5", FN(luaJ_f_tabeq), 0},
+  {0, "", "ss", 'b', 's', "tm_vstrfn_5", FN(luaJ_f_hidden), 0},
   {0, "", "#+", 's', 'F', NULL, NULL, 0},
   {0, "", "s", 'i', 'u', "tm_vsptr", NULL, 0},
   {0, "", "i", 's', 'C', "tm_vchar", NULL, 0},
   {0, "", "f", 'i', '7', "t2_ftoi", NULL, 0},
   {0, "", "ff", 'i', 'b', "t2_tless_5", NULL, 0},
-#define VL_NAMED	10	/* from here on they have names */
+  /* from VL_NAMED on they have names */
   {'m', "floor", "i", 'i', '=', NULL, NULL, 0},
   {'m', "floor", "f", 'i', '7', "t2_ffloor", NULL, 0},
   {'m', "ceil", "i", 'i', '=', NULL, NULL, 0},
@@ -69,12 +71,12 @@ static const VLib vlib[] = {
   {'m', "abs", "i", 'i', 'd', "t2_iabs", NULL, 0},
   {'m', "abs", "f", 'f', 'd', "t2_fabs", NULL, 0},
   {'m', "sqrt", "n", 'f', 'd', "t2_fsqrt", NULL, 0},
-#define VL_IMIN	17
+#define VL_IMIN	(VL_NAMED + 7)
   {'m', "min", "ii+", 'i', 'b', "t2_imin", NULL, 0},
-#define VL_FMIN	18
+#define VL_FMIN	(VL_NAMED + 8)
   {'m', "min", "ff+", 'f', 'b', "t2_fmin", NULL, 0},
   {'m', "max", "ii+", 'i', 'b', "t2_imax", NULL, 0},
-#define VL_FMAX	20
+#define VL_FMAX	(VL_NAMED + 10)
   {'m', "max", "ff+", 'f', 'b', "t2_fmax", NULL, 0},
   {'m', "tointeger", "i", 'i', '=', NULL, NULL, 0},
   {'m', "tointeger", "f", 'i', '7', "t2_ftoi", NULL, 0},
@@ -460,6 +462,34 @@ static VR vfirstof (VC *V, VR m) {
   return old;
 }
 
+/* getmetatable(t): that of a class without '__metatable', by its layout, or if that failed
+   by a look for it */
+static VR vgetmt (VC *V, VR t) {
+  VR m = vmeta(V, t);
+  V->floor = 0;
+  if (V->ex[t] == NULL) V->R->why = "v:metatable";
+  if (V->R->why || m == 0) return vkbits(V, TY_NIL, 0);
+  if (vfact(V, VF->code + V->pc) != NULL ||
+      !vlacks(V, m, luaJ_name(V->R->L, NM_META))) {
+    VR h = WORLD(VO_LIB, TY_INT, m, m, VL_HIDDEN);
+    if (!luaJ_mutated("t2.val.hidden")) PURE(VO_IS, TY_INT, h, vkint(V, 0), 0);
+  }
+  return m;
+}
+
+/* rawget(t, key) by the layout, where 'key' is a name; or 0 */
+static VR vrawfield (VC *V, VR t, VR key) {
+  Table *h = (Table *)V->ex[t];
+  const TString *s = (const TString *)V->ex[key];
+  const TValue *o;
+  if (h == NULL || !ISK(key) || VI(key)->ty != TY_STR || !strisshr(s) || !vlayout(V, t))
+    return 0;
+  V->floor = 0;
+  o = vseenkey(V, h, s);
+  if (V->R->why == NULL && isabstkey(o)) return vkbits(V, TY_NIL, 0);
+  return V->R->why || ttisnil(o) ? 0 : vnamed(V, t, s, 0);
+}
+
 /* setmetatable(t, m), where 't' was made here and has none yet */
 static VR vsetmt (VC *V, VR t, VR m) {
   uint32_t nc;
@@ -504,11 +534,13 @@ static VR vextreme (VC *V, int k, int max, const VR *arg, int n) {
   return V->R->why ? 1 : ISK(ta) ? a : PURE(VO_NUM, TY_MIX, a, ta, 0);
 }
 
-/* 'r' is the result of the call 'i'.  (After a tail call comes a return of all that is
+/* 'r' is the only result of the call 'i'.  (After a tail call comes a return of all that is
    there) */
 static int vcresult (VC *V, Instruction i, VR r) {
-  int a = VF->off + GETARG_A(i), c = GET_OPCODE(i) == OP_TAILCALL ? 0 : GETARG_C(i);
+  int a = VF->off + GETARG_A(i), c = GET_OPCODE(i) == OP_TAILCALL ? 0 : GETARG_C(i), j;
   if (c != 1) V->st.s[a] = r;
+  if (!luaJ_mutated("t2.val.oneresult"))
+    for (j = 1; j < c - 1; j++) V->st.s[a + j] = vkbits(V, TY_NIL, 0);
   if (c == 0) V->st.open = (VR)(a + 1);
   return V->R->why == NULL;
 }
@@ -545,6 +577,16 @@ static int vlibcall (VC *V, int pc, int n) {
   if (n == 2 && ISLIB('b', "setmetatable")) {
     vccall(V, a + 1 + n);
     return vcresult(V, i, vsetmt(V, arg[0], arg[1]));
+  }
+  if (n == 1 && c <= 2 && VI(arg[0])->ty == TY_TAB && ISLIB('b', "getmetatable")) {
+    vccall(V, a + 1 + n);
+    return vcresult(V, i, vgetmt(V, arg[0]));
+  }
+  if (n == 2 && c <= 2 && VI(arg[0])->ty == TY_TAB && ISLIB('b', "rawget")) {
+    VR r;
+    vccall(V, a + 1 + n);
+    if ((r = vrawfield(V, arg[0], arg[1])) == 0) return fail(R, "v:rawget");
+    return vcresult(V, i, r);
   }
   for (j = 0; j < n && ISNUM(arg[j]); j++) ;
   k = ISLIB('m', "max");
