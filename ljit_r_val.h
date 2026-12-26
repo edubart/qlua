@@ -3849,6 +3849,8 @@ static int vneeds (VC *V) {
     if (VHASX(i->op) && i->d) MARKSNAP(i->d);
     if ((i->op == VO_SLOT && i->ver == 1) || i->op == VO_SLOTN || i->op == VO_SLOTIS)
       V->need[r] = 2;  /* (its type decided something) */
+    if (i->op == VO_RUN) continue;  /* (it looks at all
+                    items, in vain when that loop then has all in memory in each turn) */
     if (VISCHK(i->op) || VISEFF(i->op) || i->op >= VO_PUT)
       vmark(V, stack, r, 2);
   }
