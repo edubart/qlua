@@ -860,7 +860,7 @@ static void freejp (JitState *js, JitProto *jp) {
   if (jp->codesize) luaJ_codefree(js, jp->code, jp->codesize);
   if (jp->datasize) heapfree(js, jp->dataoff, jp->datasize);
   luaJ_t2_free(js, jp->t2);
-  js->hint.last = NULL; js->hint.tpl = NULL;
+  memset(js->hint.copy, 0, sizeof(js->hint.copy));
   while (jp->tpls != NULL) {
     JitTpl *next = jp->tpls->next;
     free(jp->tpls);
