@@ -15,8 +15,7 @@
 
 /* the template for the NEWTABLE or SETFIELD at 'pc', or NULL */
 static const JitTpl *tplof (TR *R, int pc) {
-  const JitTpl *t = PI(R, pc)->tpl;
-  return (t != NULL && t->more != NULL) ? t->more : t;
+  return PI(R, pc)->tpl;
 }
 
 static int tagtype (const TValue *v) {
