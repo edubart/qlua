@@ -341,8 +341,6 @@ LUAJ_FUNC const void *luaJ_postaddr (const Proto *p, int pc);
 
 
 /* metamethods that are Lua functions, called without C (ljit_r_mm.c) */
-LUAJ_FUNC CallInfo *luaJ_mmframe (lua_State *L, CallInfo *ci, const TValue *f,
-    const TValue *p1, const TValue *p2, const TValue *p3, void *cont);
 LUAJ_FUNC CallInfo *luaJ_mmget (lua_State *L, CallInfo *ci, const TValue *t,
     TValue *key, StkId val, lu_byte tag, void *cont);
 LUAJ_FUNC CallInfo *luaJ_mmset (lua_State *L, CallInfo *ci, const TValue *t,
@@ -455,10 +453,6 @@ LUAJ_HELPER void luaJ_h_concat (lua_State *L, CallInfo *ci, StkId ra,
                                 unsigned int n);
 LUAJ_HELPER void luaJ_h_close (lua_State *L, CallInfo *ci, StkId ra);
 LUAJ_HELPER void luaJ_h_tbc (lua_State *L, CallInfo *ci, StkId ra);
-LUAJ_HELPER l_noret luaJ_h_errnnil (lua_State *L, CallInfo *ci,
-                                    unsigned int bx) LUAJ_COLD;
-/* loop */
-LUAJ_HELPER int luaJ_h_forprep (lua_State *L, StkId ra) LUAJ_COLD;
 /* mm */
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmpost (lua_State *L, CallInfo *ci,
                                             StkId base);

@@ -78,7 +78,7 @@ local RUNTIME = { luaJ_run = true, luaJ_interp = true, luaJ_backedge = true,
   luaJ_hotentry = true, luaJ_enter_asm = true, luaJ_append = true, backoff = true,
   loadtype = true }
 local RUNFILES = { ["ljit_r_arith.c"] = true, ["ljit_r_call.c"] = true,
-  ["ljit_r_lib.c"] = true, ["ljit_r_load.c"] = true, ["ljit_r_loop.c"] = true,
+  ["ljit_r_lib.c"] = true, ["ljit_r_load.c"] = true,
   ["ljit_r_mm.c"] = true, ["ljit_r_table.c"] = true }
 
 -- symbol name -> source file, from definitions at column 0 in SRCDIR/*.c

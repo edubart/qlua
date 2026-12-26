@@ -733,7 +733,7 @@ JIT_STENCIL(tr_pushva) {
   if (!JIT_MUTATED("t2.varg.count")) ci->u.l.nextraargs = (int)JIT_U32(B);
   JIT_NEXT();
 }
-/* that of an '__index' or '__newindex' function, as 'luaJ_mmframe' makes it (PC1:
+/* that of an '__index' or '__newindex' function, as 'mmframe' makes it (PC1:
    its 'jitret', B: callstatus); the caller goes on in tier 1, at CALLST from its 'jit_entry' */
 JIT_STENCIL(tr_pushmm) {
   ci->u2.nres = (int)JIT_U32(CALLST);

@@ -195,7 +195,7 @@ int runrest (lua_State *L, CallInfo *pci, CallInfo *ci, l_uint32 mm) {
 /*
 ** The region was left there: 'ci' is the innermost frame, its savedpc set.  The
 ** rest runs as 'pcall' runs it, and compiled code goes on after the call.
-** Metamethods in between count already ('luaJ_mmframe'), but not after an error.
+** Metamethods in between count already ('mmframe'), but not after an error.
 */
 uintptr_t luaJ_h_pcallrest (lua_State *L, CallInfo *ci, StkId base, StkId ra,
                             int n, void *post) {

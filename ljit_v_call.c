@@ -763,7 +763,7 @@ static int vpushto (VC *V, int f, int end) {
           (luaJ_mutated("t2.val.callcm") ? 0 : (uint32_t)F->cm << CIST_CCMT);
   t->pc0 = ADDR(p->code + F->callpc + 1);
   t->pc1 = ADDR(luaJ_postaddr(p, F->callpc));
-  if (F->mm) {  /* as 'luaJ_mmframe' does it */
+  if (F->mm) {  /* as 'mmframe' does it */
     t->st = JIT_ST_tr_pushmm;
     t->baked = 1; t->bn[0].off = t->cs;
     t->cs = (uint32_t)((const char *)luaJ_pcaddr(p, F->callpc + 1) - (const char *)p->jit_entry);
