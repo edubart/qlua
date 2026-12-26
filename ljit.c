@@ -717,8 +717,6 @@ static inline uint64_t holevalue (Comp *C, JitProto *jp, int pc, int h) {
       if (saws(i)) return (uint64_t)(uintptr_t)(jp->saw + pc);  /* ('t1_saw') */
       return (uint64_t)(uintptr_t)C->J.pcinfo[pc].tpl;
     case JIT_HOLE_MUT: return luaJ_muthole;
-    case JIT_HOLE_CFN:
-      return (uint64_t)(uintptr_t)luaJ_intr_cfn(C->J.pcinfo[pc].st);
     case JIT_HOLE_NCACHE:
       return (uint64_t)(uintptr_t)(jp->data + C->ksize) +
              (uint64_t)pc * JIT_NCACHE_N * sizeof(uint32_t);

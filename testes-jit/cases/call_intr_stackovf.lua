@@ -1,4 +1,4 @@
--- The CALL intrinsics (ljit_s_intr.c: the math builtins and
+-- The CALL intrinsics (ljit_r_lib.c: the math builtins and
 -- string.byte(s, i)) compute the builtin inline only when the real C call
 -- would neither grow the stack nor extend the CallInfo list: precallC
 -- needs LUA_MINSTACK free slots ('checkstackp', which raises 'stack

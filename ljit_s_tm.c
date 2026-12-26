@@ -708,7 +708,7 @@ JIT_STENCIL(vnexta_5_##t) {  \
   I(5) = l_castU2S(u + 1u); JIT_NEXT(); }  \
 JIT_STENCIL(vnopairs_##t) {  \
   const Table *mt = PH(t)->metatable;  \
-  T2_X0IF(mt != NULL && !intr_lacks(mt, luaJ_name(L, NM_PAIRS)), "t2.val.pairsmt")  \
+  T2_X0IF(mt != NULL && !t_lacks(mt, luaJ_name(L, NM_PAIRS)), "t2.val.pairsmt")  \
   JIT_NEXT(); }  \
 JIT_STENCIL(vnextk_5_##t) {  \
   int more;  \

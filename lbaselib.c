@@ -454,7 +454,7 @@ static int luaB_select (lua_State *L) {
 }
 
 
-#if defined(LUA_USE_JIT)  /* the JIT computes these inline (ljit_s_intr.c, ljit_s_loop.c) */
+#if defined(LUA_USE_JIT)  /* the JIT knows these functions */
 LUAI_FUNC int luaJ_ipairsaux (lua_State *L) __attribute__((alias("ipairsaux")));
 LUAI_FUNC int luaJ_ipairs (lua_State *L) __attribute__((alias("luaB_ipairs")));
 LUAI_FUNC int luaJ_pairs (lua_State *L) __attribute__((alias("luaB_pairs")));
@@ -463,8 +463,6 @@ LUAI_FUNC int luaJ_pcall (lua_State *L) __attribute__((alias("luaB_pcall")));
 LUAI_FUNC int luaJ_error (lua_State *L) __attribute__((alias("luaB_error")));
 LUAI_FUNC int luaJ_finishpcall (lua_State *L, int status, lua_KContext extra)
   __attribute__((alias("finishpcall")));
-LUAI_FUNC int luaJ_type (lua_State *L) __attribute__((alias("luaB_type")));
-LUAI_FUNC int luaJ_select (lua_State *L) __attribute__((alias("luaB_select")));
 #endif
 
 

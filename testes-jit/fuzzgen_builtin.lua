@@ -1,4 +1,4 @@
--- random programs that call small library functions (ljit_s_intr.c) in loops and
+-- random programs that call small library functions (ljit_r_lib.c) in loops and
 -- small functions: by name, by another name, through tables, as arguments and
 -- in tail calls, with arguments whose types change late, and with the functions
 -- or metatables replaced; for fuzz.sh --gen builtin.  usage: lua fuzzgen_builtin.lua SEED

@@ -1,5 +1,5 @@
--- table.insert(t, v) and table.remove(t) without a C call (CALL__tinsert,
--- CALL__tremove, CALL__tremove0 in ljit_s_intr.c): the border is the one that
+-- table.insert(t, v) and table.remove(t) without a C call (
+-- ljit_r_lib.c): the border is the one that
 -- luaH_getn finds, with the same new hint (t1.tab.prev, t1.tab.hash); a
 -- metatable (t1.tab.mt), the write barrier (t1.tab.barrier) and another function
 -- with the name (t1.im.insert.id, t1.im.remove.id) take the real call

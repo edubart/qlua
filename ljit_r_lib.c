@@ -256,6 +256,23 @@ double luaJ_strtod (const char *s, char **end) {
 /* }====================================================== */
 
 
+/* strings that builtins give or look for ('NM_...'): they stay, so that nobody
+   has to search for them.  Those that were there before are fixed.  (Without
+   the JIT too: the collector shall not run at other times then) */
+void luaJ_initnames (lua_State *L) {
+  static const char *const more[] = {"integer", "float", "__metatable",
+                                     "__tostring", "true", "false", "__pairs"};
+  JitHint *js = (JitHint *)(void *)G(L)->jit;
+  int nm;
+  for (nm = 0; nm < NM_ALL; nm++) {
+    TString *ts = luaS_new(L, nm < LUA_NUMTYPES ? ttypename(nm)
+                                               : more[nm - LUA_NUMTYPES]);
+    if (G(L)->allgc == obj2gco(ts)) luaC_fix(L, obj2gco(ts));
+    if (js != NULL) js->name[nm] = ts;
+  }
+}
+
+
 /* registration arrays of the libraries (their functions' addresses) */
 LUAI_DDEC(const luaL_Reg *const luaJ_baselib;)
 LUAI_DDEC(const luaL_Reg *const luaJ_mathlib;)
@@ -509,6 +526,87 @@ static int f_rawset (lua_State *L, StkId a, int n) {
 }
 
 
+/* would 'luaC_checkGC' collect? */
+static int gcdue (lua_State *L) {
+#if defined(HARDMEMTESTS)
+  if (gcrunning(G(L))) return 1;
+#endif
+  return G(L)->GCdebt <= 0;
+}
+
+/* type (v): its name is a string that is there */
+static int f_type (lua_State *L, StkId a, int n) {
+  if (!ok("type.n", n >= 1) || !ok("type.gc", !gcdue(L))) return REFUSE;
+  setsvalue2s(L, L->top.p, luaJ_name(L, ttype(s2v(a))));
+  L->top.p++;
+  return 1;
+}
+
+/* getmetatable (v), if there is no "__metatable" */
+static int f_getmetatable (lua_State *L, StkId a, int n) {
+  const TValue *o = s2v(a);
+  StkId r = L->top.p;
+  Table *mt;
+  if (!ok("getmt.n", n >= 1)) return REFUSE;
+  mt = ttistable(o) ? hvalue(o)->metatable :
+       ttisfulluserdata(o) ? uvalue(o)->metatable : G(L)->mt[ttype(o)];
+  if (mt == NULL) setnilvalue(s2v(r));
+  else {
+    if (!ok("getmt.gc", !gcdue(L)) ||
+        !ok("getmt.field", !luaJ_f_hidden(L, mt, NULL))) return REFUSE;
+    sethvalue2s(L, r, mt);
+    sethvalue2s(L, r + 1, mt); setnilvalue(s2v(r + 2));  /* (as the search leaves it) */
+  }
+  L->top.p++;
+  return 1;
+}
+
+/* rawget (t, k): the value replaces the key */
+static int f_rawget (lua_State *L, StkId a, int n) {
+  TValue *k = s2v(a + 1);
+  if (!ok("rawget.n", n == 2) || !ok("rawget.table", ttistable(s2v(a))))
+    return REFUSE;
+  if (tagisempty(luaH_get(hvalue(s2v(a)), k, k))) setnilvalue(k);
+  return 1;
+}
+
+/* next (t [, k]) */
+static int f_next (lua_State *L, StkId a, int n) {
+  int more;
+  if (!ok("next.n", n == 1 || n == 2) || !ok("next.table", ttistable(s2v(a))))
+    return REFUSE;
+  if (n == 1) setnilvalue(s2v(a + 1));
+  more = luaJ_nextkey(L, hvalue(s2v(a)), s2v(a + 1), a + 1);
+  if (!ok("next.key", more >= 0)) return REFUSE;  /* (or it raises the error) */
+  if (!more) setnilvalue(s2v(a + 1));
+  L->top.p = a + 2 + more;
+  return 1 + more;
+}
+
+/* table.unpack (t [, i [, j]]) inside of the array part */
+static int f_unpack (lua_State *L, StkId a, int n) {
+  Table *t = rawtable(a, n);
+  lua_Integer i, e, len;
+  lua_Unsigned k, m;
+  if (t == NULL) return REFUSE;
+  optint("unpack.i", 1, 1, i);
+  len = l_castU2S(luaH_getn(L, t));
+  optint("unpack.e", 2, len, e);
+  if (!luaJ_mutated("t1.lib.dead.unpack"))  /* (what 'luaL_len' leaves) */
+    setivalue(s2v(L->top.p), len);
+  if (i > e) return 0;
+  if (!ok("unpack.range", i >= 1 && e <= (lua_Integer)t->asize)) return REFUSE;
+  m = l_castS2U(e) - l_castS2U(i) + 1u;
+  if (!ok("unpack.stack", (lua_Unsigned)(L->stack_last.p - L->top.p) > m))
+    return REFUSE;
+  for (k = l_castS2U(i) - 1u; k < l_castS2U(e); k++, L->top.p++) {
+    lu_byte tag = *getArrTag(t, k);
+    farr2val(t, k, tagisempty(tag) ? LUA_VNIL : tag, s2v(L->top.p));
+  }
+  return cast_int(m);
+}
+
+
 /* ipairs (x) */
 static int f_ipairs (lua_State *L, StkId a, int n) {
   if (!ok("ipairs.n", n >= 1)) return REFUSE;
@@ -534,6 +632,32 @@ l_sinline lua_Integer startpos (lua_Integer i, lua_Integer l) {
 }
 l_sinline lua_Integer endpos (lua_Integer j, lua_Integer l) {
   return (j > l) ? l : (j >= 0) ? j : (j < -l) ? 0 : l + j + 1;
+}
+
+/* string.len (s) */
+static int f_len (lua_State *L, StkId a, int n) {
+  size_t l;
+  if (strarg(a, n, &l) == NULL) return REFUSE;
+  setivalue(s2v(L->top.p), cast_st2S(l));
+  L->top.p++;
+  return 1;
+}
+
+/* string.byte (s [, i [, j]]) */
+static int f_byte (lua_State *L, StkId a, int n) {
+  size_t l;
+  const char *s = strarg(a, n, &l);
+  lua_Integer i, j, k;
+  if (s == NULL) return REFUSE;
+  optint("byte.i", 1, 1, i);
+  optint("byte.j", 2, i, j);
+  i = startpos(i, (lua_Integer)l);
+  j = endpos(j, (lua_Integer)l);
+  if (i > j) return 0;
+  if (!ok("byte.n", j - i < LUA_MINSTACK)) return REFUSE;
+  for (k = i; k <= j; k++, L->top.p++)
+    setivalue(s2v(L->top.p), cast_uchar(s[k - 1]));
+  return cast_int(j - i) + 1;
 }
 
 /* string.char (...) */
@@ -625,23 +749,6 @@ TString *luaJ_h_substr (lua_State *L, const TString *str, lua_Integer i,
   if (i > j) s = "", i = 1, j = 0;
   return i == j ? newstr(L, s + i - 1, 1)  /* (compiled for it alone) */
                 : newstr(L, s + i - 1, (size_t)(j - i) + 1);
-}
-
-/* string.sub (s, i [, j]) of a string, called at 'func' ('CALL__sub'); 0: not
-   done, for the collector's sake or an error */
-int luaJ_h_sub (lua_State *L, StkId func, StkId top) {
-  lua_Integer i, j = -1;
-  TString *ts;
-  if (!ok("sub.str", ttisstring(s2v(func + 1)))) return 0;
-  if (!tointeger(s2v(func + 2), &i) ||
-      (top - func > 3 && !tointeger(s2v(func + 3), &j)))
-    return 0;
-  L->top.p = top;
-  if ((ts = luaJ_h_substr(L, tsvalue(s2v(func + 1)), i, j)) == NULL) return 0;
-  setsvalue2s(L, top, ts);
-  setobjs2s(L, func, top);
-  L->top.p = func + 1;
-  return 1;
 }
 
 
@@ -961,17 +1068,6 @@ static int f_tostring (lua_State *L, StkId a, int n) {
 }
 
 
-/* results for the stencils of tostring and string.char, or NULL */
-TString *luaJ_h_numstr (lua_State *L, const TValue *o) {
-  char buf[LUA_N2SBUFFSZ];
-  return newstr(L, buf, luaJ_num2str(o, buf));
-}
-TString *luaJ_h_char (lua_State *L, lua_Integer c) {
-  char b = cast_char(cast_uchar(c));
-  return newstr(L, &b, 1);
-}
-
-
 static const struct { char lib; const char *name; JitLibFn f; } fasts[] = {
   {'t', "remove", f_remove}, {'t', "insert", f_insert}, {'t', "move", f_move},
   {'m', "min", f_min}, {'m', "max", f_max},
@@ -979,6 +1075,10 @@ static const struct { char lib; const char *name; JitLibFn f; } fasts[] = {
   {'s', "lower", f_lower}, {'s', "upper", f_upper}, {'s', "format", f_format},
   {'b', "setmetatable", f_setmetatable}, {'b', "ipairs", f_ipairs},
   {'b', "rawset", f_rawset}, {'b', "tostring", f_tostring},
+  {'b', "type", f_type}, {'b', "getmetatable", f_getmetatable},
+  {'b', "rawget", f_rawget}, {'b', "next", f_next},
+  {'t', "unpack", f_unpack}, {'s', "len", f_len},
+  {'s', "byte", f_byte},
 };
 #define NFASTS	(sizeof(fasts) / sizeof(fasts[0]))
 

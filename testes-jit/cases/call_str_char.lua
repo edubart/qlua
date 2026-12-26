@@ -1,4 +1,4 @@
--- string.char(c) through compiled calls (CALL__ichar): every
+-- string.char(c) through compiled calls: every
 -- byte value, the range boundaries (-1, 0, 255, 256, extreme integers:
 -- errors from the C function), arguments that need coercion (float or
 -- string: normal call), results used as table keys and compared with

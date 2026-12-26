@@ -1,4 +1,4 @@
--- The library intrinsics (ljit_s_intr.c) leave in the
+-- The library intrinsics (ljit_r_lib.c) leave in the
 -- dead slots above the call what the C function pushed there in stock
 -- Lua (its result at R[A] + B; string.char's buffer placeholder above
 -- it): a later callee (here __index) sees those slots through

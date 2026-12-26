@@ -176,7 +176,7 @@ line prints its rerun command.
 
   The slot generator (`fuzzgen_slot.lua`) asks which type a slot has in memory: more live integers than registers, variables that turn from integers to floats and back, slots that blocks, loops and calls use in turn, locals written from outside, loops without a turn.  Live variables are dumped, temporaries are not.
 
-  The builtin generator (`fuzzgen_builtin.lua`) calls the small library functions of `ljit_s_intr.c` in loops and small functions: by name, by other names, as arguments and in tail calls, with arguments whose types change and functions that are replaced.  The rand generator (`fuzzgen_rand.lua`) does it for `math.random`.
+  The builtin generator (`fuzzgen_builtin.lua`) calls the small library functions of `ljit_r_lib.c` in loops and small functions: by name, by other names, as arguments and in tail calls, with arguments whose types change and functions that are replaced.  The rand generator (`fuzzgen_rand.lua`) does it for `math.random`.
   The pcall generator (`fuzzgen_pcall.lua`) calls small functions by `pcall` in loops; at some turns an operand has another type, and its metamethods show the frames, count C calls, raise errors, yield, set hooks or change values.
 
   The gc generator (`fuzzgen_gc.lua`) mixes barriers, upvalues, weak tables, finalizers, loaded functions and collections in hot loops. Odd seeds print finalizer order and weak tables (collector stopped, full collections only), even seeds let it run. With the test library, and with `GCFUZZ_HARD=1` in a build with `-DHARDMEMTESTS`, it reaches far more: see its header.

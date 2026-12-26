@@ -188,7 +188,7 @@ scenario("byte", function (...)
   local y = byte("abc", 2)
   return y
 end, "c", 0, false)
--- the library intrinsics of ljit_s_intr.c (INTR_GUARD's hook test)
+-- the library intrinsics of ljit_r_lib.c (INTR_GUARD's hook test)
 scenario("char", function (...)
   local t = {...}
   local y = string.char(65)

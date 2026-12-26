@@ -1,4 +1,4 @@
--- type / select intrinsic sites (CALL__itype, CALL__isel, CALL__isel0)
+-- type / select intrinsic sites
 -- crossed with the call protocol, '#' and appends: compiled Lua callees
 -- named 'type'/'select' that return through POST to an intrinsic site
 -- (deep, with live registers above and below, yielding, raising),

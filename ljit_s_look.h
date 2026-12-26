@@ -169,7 +169,7 @@ TValue *t_hgetint (const Table *h, lua_Integer key) {
 
 /* is the short string 'k' no key of 'mt'? */
 static inline __attribute__((always_inline))
-int intr_lacks (const Table *mt, const TString *k) {
+int t_lacks (const Table *mt, const TString *k) {
   const Node *n = MAINPOS(mt, k->hash);
   while (!keyisshrstr(n) || keystrval(n) != k) {
     if (jit_likely(gnext(n) == 0)) return 1;

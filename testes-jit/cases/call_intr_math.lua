@@ -1,4 +1,4 @@
--- The math builtins of ljit_s_intr.c (math.floor, ceil, abs, sqrt,
+-- The math builtins of ljit_r_lib.c (math.floor, ceil, abs, sqrt,
 -- tointeger, type, sin, cos, tan, asin, acos, atan, exp, log with one
 -- argument; min, max, fmod, ult with two): every result with its subtype
 -- for every argument class, through every kind of call site (local,
