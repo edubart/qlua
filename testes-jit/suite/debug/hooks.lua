@@ -1,3 +1,4 @@
+-- no hooks
 -- debug.sethook: line, call, return and count events of ordinary code, hooks
 -- set and removed in the middle, errors and yields around them.
 local L = dofile "../_lib.lua"
