@@ -472,7 +472,8 @@ static void vparams (VC *V, const VFrame *N, VR fn, const VR *args, int n) {
     }
     s[N->off - 1] = fn; s[end++] = vconstbits(V, TY_NIL, 0);
   }
-  for (k = end; k < V->top; k++) s[k] = VDEAD;
+  /* ('self' of a '__call' may have moved the last one above all slots) */
+  for (k = end; k < V->top || k < off + n; k++) s[k] = VDEAD;
 }
 
 /* the call 'C' is inlined: the walk goes on in the function */
