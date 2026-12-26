@@ -15,9 +15,14 @@ local function try(name, make, k, ...)
                         make:gsub("!(%w+)=([^;]*);", "o.%1 = %2 ") .. " G[i % 4 + 1] = o end"))
   local g = assert(load("local n, x, i = ... local o = " ..
                   make:gsub("!(%w+)=([^;]*);", "rawset(o, '%1', %2) ") .. " return o"))
+  local h = assert(load("local n, x, i = ... local o = " ..  -- (without a loop: tier 1)
+                        make:gsub("!(%w+)=([^;]*);", "o.%1 = %2 ") .. " return o"))
   for j = 1, select("#", ...) do
     local x, t = select(j, ...), {}
     f(40, x, t)
+    for l = 1, 24 do
+      if order(h(1, x, l)) ~= order(g(1, x, l)) then bad[name] = (bad[name] or 0) + 1 end
+    end
     for l = 1, 4 do if order(t[l]) ~= order(g(1, x, l - 1)) then bad[name] = (bad[name] or 0) + 1 end end
   end
 end
