@@ -1248,37 +1248,42 @@ JIT_STENCIL(grow_##nm##_##t) {  \
     if (done < 0) JIT_GOTO(X0);  \
     JIT_GOTO(X1);  \
   } }
-/* Item n + SC of table t (from 1 on) has the type of the name, in the array or not: F7
+/* the value of item u of the array of 'h' (without the 'asm' GCC computes 8 * u first) */
+static inline __attribute__((always_inline))
+Value *t_arrval (const Table *h, lua_Unsigned u) {
+  lua_Integer m = ~l_castU2S(u);
+  __asm__ ("" : "+r" (m));
+  return &h->array[m];
+}
+/* Item n + SC of table t (from 0 on) has the type of the name, in the array or not: F7
    or I5 becomes it */
 #define VGETA(ty,nm,tt,to,fld,x,t)  \
 JIT_STENCIL(vgeta##ty##_##nm##_##t) {  \
   const Table *h = PH(t);  \
   const TValue *v;  \
-  lua_Integer k = JIT_PLUSS32(x, SC);  \
-  lua_Unsigned u = l_castS2U(k) - 1u;  \
+  lua_Unsigned u = l_castS2U(JIT_PLUSS32(x, SC));  \
   if (jit_likely(u < h->asize)) {  \
     T2_X0IF(*getArrTag(h, u) != tt, "t2.val.getaty")  \
-    to = getArrVal(h, u)->fld; JIT_NEXT();  \
+    to = t_arrval(h, u)->fld; JIT_NEXT();  \
   }  \
-  v = t_hgetint(h, k);  \
+  v = t_hgetint(h, l_castU2S(u + 1u));  \
   T2_X0IF(v == NULL || rawtt(v) != tt, "t2.val.getahash")  \
   to = v->value_.fld;  \
   JIT_NEXT(); }
 #define VGETAS(nm,x,t)  \
   VGETA(f, nm, LUA_VNUMFLT, F(7), n, x, t) VGETA(i_5, nm, LUA_VNUMINT, I(5), i, x, t)
-/* slot RA becomes item n + SC of table t, from 1 on */
+/* slot RA becomes item n + SC of table t, from 0 on */
 #define VGET(nm,x,t)  \
 JIT_STENCIL(vget_##nm##_##t) {  \
   const Table *h = PH(t);  \
   TValue *r = JIT_vRA;  \
-  lua_Integer k = l_castU2S(l_castS2U(x) + (lua_Unsigned)(lua_Integer)JIT_S32(SC));  \
-  lua_Unsigned u = l_castS2U(k) - 1u;  \
+  lua_Unsigned u = l_castS2U(JIT_PLUSS32(x, SC));  \
   if (jit_likely(u < h->asize)) {  \
-    r->value_ = *getArrVal(h, u); settt_(r, *getArrTag(h, u));  \
+    r->value_ = *t_arrval(h, u); settt_(r, *getArrTag(h, u));  \
     if (!tagisempty(rawtt(r))) JIT_NEXT();  \
   }  \
   else {  \
-    const TValue *v = t_hgetint(h, k);  \
+    const TValue *v = t_hgetint(h, l_castU2S(u + 1u));  \
     if (v != NULL && !isempty(v)) {  \
       r->value_ = v->value_; settt_(r, rawtt(v)); JIT_NEXT();  \
     }  \
@@ -1372,23 +1377,22 @@ EACHR(VANYKEY)
 #define VSET(nm,x,t)  \
 JIT_STENCIL(vset_##nm##_##t) {  \
   Table *h = PH(t);  \
-  lua_Integer k = l_castU2S(l_castS2U(x) + (lua_Unsigned)(lua_Integer)JIT_S32(SC));  \
-  lua_Unsigned u = l_castS2U(k) - 1u;  \
+  lua_Unsigned u = l_castS2U(JIT_PLUSS32(x, SC));  \
   int done;  \
   if (jit_likely(NOBARRIER(h, JIT_vRA) || JIT_MUTATED("t2.val.setblack"))) {  \
     if (jit_likely(u < h->asize)) {  \
       if (!tagisempty(*getArrTag(h, u)) || JIT_MUTATED("t2.val.setnew")) {  \
-        *getArrVal(h, u) = JIT_vRA->value_; *getArrTag(h, u) = rawtt(JIT_vRA); JIT_NEXT();  \
+        *t_arrval(h, u) = JIT_vRA->value_; *getArrTag(h, u) = rawtt(JIT_vRA); JIT_NEXT();  \
       }  \
     }  \
-    else {  \
-      TValue *v = t_hgetint(h, k);  \
+    else if (jit_likely(u < INT_MAX)) {  /* (a division needs the stack) */  \
+      TValue *v = t_hgetint(h, l_castU2S(u + 1u));  \
       if (v != NULL && !isempty(v)) {  \
         v->value_ = JIT_vRA->value_; settt_(v, rawtt(JIT_vRA)); JIT_NEXT();  \
       }  \
     }  \
   }  \
-  { Table *volatile h1 = h; volatile lua_Integer k1 = k;  /* (as in VSETV_) */  \
+  { Table *volatile h1 = h; volatile lua_Integer k1 = l_castU2S(u + 1u);  /* (as in VSETV_) */  \
     T_COLDREGS();  \
     T2_KEEP(done = luaJ_setitem(L, h1, k1, JIT_vRA)) }  \
   if (done) JIT_NEXT();  \
