@@ -341,20 +341,13 @@ static VR vobget (VC *V, VR r, const TString *key, lua_Integer i) {
   return j > 0 && key != NULL ? vinheritm(V, m, key) : 0;
 }
 
-/* the length of object 'r', when its items are 1 to n */
-static int vobitems (VC *V, VR r) {
+/* has object 'r' no items, and no room for them?  ('#' of a table with room for items
+   leaves a hint there, which decides about later ones with holes) */
+static int vobnone (VC *V, VR r) {
   const VOb *o = OB(r);
-  int j, n = 0, most = 0;
-  for (j = 0; j < o->n; j++) {
-    VR v = o->key[j] || o->ikey[j] < 1 ? 0 : V->st.s[o->name[j]];
-    if (v != 0) { v = vrd(V, &V->st, o->name[j]); VDECIDED(v); }
-    if (v != 0 && VI(v)->ty != TY_NIL && VMAYNIL(v)) return -1;
-    if (v != 0 && VI(v)->ty != TY_NIL) {
-      n++;
-      if (o->ikey[j] > most) most = (int)o->ikey[j];
-    }
-  }
-  return n == most ? n : -1;
+  int j, n = (o->tpl->t.asize > 0);
+  for (j = 0; j < o->n; j++) n |= (o->key[j] == NULL && o->ikey[j] > 0);
+  return !n || luaJ_mutated("t2.obj.len");
 }
 
 /* instruction 'pc' with an object.  -1: none, or it is a table now */
@@ -404,8 +397,8 @@ static int vlowobj (VC *V, int pc) {
     VR y = (op == OP_GETTABLE) ? RD(c) : 0;
     if (R->why) return 0;
     if (op == OP_LEN) {
-      int n = vobevent(V, r, TM_LEN) ? -1 : vobitems(V, r);
-      r = n >= 0 ? vkint(V, n) : 0;
+      if (vobevent(V, r, TM_LEN) == 0 && vobnone(V, r)) r = vkint(V, 0);
+      else r = 0;
     }
     else if (op == OP_GETTABLE && !(ISK(y) && VI(y)->ty == TY_INT)) r = 0;
     else if (op == OP_SELF) {
