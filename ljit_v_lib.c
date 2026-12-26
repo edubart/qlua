@@ -163,6 +163,7 @@ static const VLib vlib[] = {
 #define NVLIB	((int)(sizeof(vlib) / sizeof(vlib[0])))
 #define VPLAIN		0x10000  /* in k of a VO_FAST: no arguments but strings, numbers ... */
 #define VPATTERN	0x20000  /* and it looks for a pattern that is no plain text */
+#define VSURE		0x40000  /* and it cannot fail with that */
 #define VLIBP(k)	(vlib[k].how == 'P' ? (JitLibFn)vlib[k].f : NULL)
 
 /* the function of row 'k' of values in slots */
@@ -400,6 +401,16 @@ static void vmoved (VC *V, int pc, int end) {
     V->st.s[VF->off + GETARG_A(VF->code[pc])] = RDS(VF->off + GETARG_B(VF->code[pc]));
 }
 
+/* is 'p' a pattern with which string.match has one result? */
+static int vonecap (const VC *V, VR p) {
+  const char *s, *e, *c;
+  size_t l;
+  if (!ISK(p) || VI(p)->ty != TY_STR) return 0;
+  s = getlstr((TString *)V->ex[p], l); e = s + l;
+  c = (const char *)memchr(s, '(', l);
+  return c == NULL || memchr(c + 1, '(', cast_sizet(e - c) - 1) == NULL;
+}
+
 /* the call of row 'k' at 'pc' with its results in the slots of VO_FAST: 'want' go to
    those from 'to' on, all if that is negative.  A way of its own begins when there is
    none and a test follows */
@@ -413,7 +424,8 @@ static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int
   const TRFact *b = vfact(V, VF->code + pc);
   if (b && (b->here & 9)) return fail(V->R, "v:failed");  /* (other types) */
   if (want < 0) {  /* (how many is known only of some) */
-    if (t != f->st && !own) return fail(V->R, "v:arguments");
+    if (t != f->st && !own && !(f->st[2] == '\0' && n > 1 && vonecap(V, arg[1])))
+      return fail(V->R, "v:arguments");
     want = (int)strlen(t);
     if (!vtop(V, to + want)) return 0;
     V->st.open = (VR)(to + want);
@@ -431,12 +443,15 @@ static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int
   sn = vsnapnow(V);
   for (j = 0; j < (n - 1) / 3 * 3; j += 3)
     append(V, VO_ARG, 0, a[j], a[j + 1], a[j + 2], j, V->st.block);
-  for (k |= n << 8 | VPLAIN; n % 3; n++) a[n] = 0;
+  k |= n << 8 | VPLAIN;
+  if (!own && n > 2 && n < 5 && VI(a[2])->ty == TY_STR && ISK(a[2]) &&
+      !luaJ_istext((TString *)V->ex[a[2]]))
+    k |= VPATTERN | (f->x && VI(a[1])->ty == TY_STR && (n < 4 || VI(a[3])->ty == TY_INT) &&
+                     luaJ_issure((TString *)V->ex[a[2]]) ? VSURE : 0);
+  for (; n % 3; n++) a[n] = 0;
   for (j = !own; j < n; j++)
     if (a[j] && VI(a[j])->ty != TY_STR &&
         (ISPTR(VI(a[j])->ty) || VI(a[j])->ty > TY_NIL)) k &= ~VPLAIN;
-  if (!own && n > 2 && n < 5 && VI(a[2])->ty == TY_STR && ISK(a[2]) &&
-      !luaJ_istext((TString *)V->ex[a[2]])) k |= VPATTERN;
   j = (n - 1) / 3 * 3;
   r = append(V, VO_FAST, fork ? TY_BOOL : 0, a[j], a[j + 1], a[j + 2], k, V->st.block);
   VI(r)->d = sn;
@@ -623,6 +638,12 @@ int vlibcall (VC *V, int pc, int n) {
       return vcresult(V, i, vextreme(V, k ? VL_FMAX : VL_FMIN, k, arg, n));
     }
   }
+  if (n == 1 && VI(arg[0])->ty == TY_MIX && ISLIB('m', "type")) {  /* by its tag */
+    VR x = viarith(V, VO_BAND, viarith(V, VO_SHR, VI(arg[0])->b, vkint(V, 4)), vkint(V, 1));
+    vccall(V, a + 1 + n);
+    return vcresult(V, i, vemit(V, VO_LOAD, TY_STR,
+                    vkint(V, (lua_Integer)ADDR(&luaJ_name(R->L, NM_INTEGER))), x, x, 0, -1));
+  }
   if (n == 1 && VI(arg[0])->ty == TY_MIX) {  /* some take the float for the integer, too */
     VR x = vtoexact(V, arg[0]), tag = VI(arg[0])->b;
     for (k = VL_NAMED; k < NVLIB; k++)
@@ -647,6 +668,9 @@ int vlibcall (VC *V, int pc, int n) {
   if (k < NVLIB && vlib[k].how == 'Y') {
     lua_Integer x, y;
     VR u = vbase(V, arg[1], &x), v = vbase(V, arg[2], &y);
+    if (c == 0 && y - x >= 0 && y - x < 8 && vtop(V, VF->off + a + (int)(y - x) + 1)) {
+      c = (int)(y - x) + 2; V->st.open = (VR)(VF->off + a + c - 1);
+    }
     if (u != v || (u == 0 && (x < 1 || y < 1)) || c < 2 || y - x < c - 2 || c > 9 ||
         y - x > 99)  /* (too many are an error) */
       return fail(R, "v:arguments");
@@ -704,6 +728,7 @@ VR vpow (VC *V, VR x, VR y) {
   if (!ISNUM(x) || !ISNUM(y)) { V->R->why = "v:operand"; return 1; }
   x = vtoflt(V, x); y = vtoflt(V, y);
   if (ISK(y) && knum(V, y) == 2) return varith(V, VO_MUL, x, x);
+  if (ISK(x) && ISK(y)) return vkflt(V, fpow(knum(V, x), knum(V, y)));
   return PURE(VO_LIB, TY_FLT, x, y, VL_POW);
 }
 
@@ -761,7 +786,7 @@ int vfastcode (VC *V, VR r, int d) {
   if (!vargcode(V, i, (n - 1) / 3 * 3) ||
       (it = slotitem(R, stidx("tm_vfast_%d", vfloats(V, r)), to)) < 0) return 0;
   R->items[it].a = (uint32_t)n;
-  R->items[it].pc0 = ADDR(f != luaJ_f_call || !(i->k & VPLAIN) ? f :
+  R->items[it].pc0 = ADDR(f != luaJ_f_call || !(i->k & VPLAIN) ? f : i->k & VSURE ? luaJ_f_sure :
                          vlib[i->k & 255].x != 0 && !(i->k & VPATTERN) ? luaJ_f_find : luaJ_f_calls);
   R->items[it].x0 = vexitref(V, i->d, EX_INTERP);
   R->items[it].x1 = vcheckref(V, i);
