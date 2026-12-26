@@ -644,7 +644,8 @@ static VR vanymeta (VC *V, VR x) {
   VR m;
   if (vfact(V, VF->code + V->pc) != NULL)  /* (one has a '__metatable') */
     return (VR)fail(V->R, "v:metatable");
-  m = WORLD(VO_MTOF, TY_TAB, x, 0, 0);
+  m = WORLD(VO_MTOF, TY_TAB, x, 0, luaJ_mutated("t2.val.mtofmt") ? 0 :
+            (int)offsetof(Table, metatable));  /* (what it reads: see 'vapart') */
   return append(V, VO_OPT, TY_OPT, m,
                 vintarith(V, VO_SHR, PURE(VO_NEG, TY_INT, m, 0, 0), vconstint(V, 63)), 0, 0,
                 V->st.block);
