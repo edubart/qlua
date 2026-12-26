@@ -334,9 +334,7 @@ static VR vkfn (VC *V, VR r) {
    frame: a real call would find a CallInfo and stack slots */
 static void vccall (VC *V, int end) {
   if (VF->off + end > V->calltop) V->calltop = VF->off + end;
-  if (V->f) V->floor = V->st.block;  /* (not before loops: it may allocate) */
   PURE(VO_ROOM, 0, 0, 0, VF->depth);
-  V->floor = 0;
   PURE(VO_CCALLS, 0, 0, 0, 0);
 }
 
