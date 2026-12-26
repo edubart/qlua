@@ -397,7 +397,7 @@ static int vinreg (VC *V, VR v, int d) {
 
 /* the slot of 'i' */
 static int vslotin (VC *V, const VIns *i) {
-  if (i->op == VO_TMP || i->op == VO_TMPI || i->op == VO_TMPIS || i->op == VO_MTOF)
+  if (i->op == VO_TMP || i->op == VO_TMPI || i->op == VO_TMPIS)
     return VTMPAT(V, i);
   return i->k > 0 && (i->k & VSPARE) ? V->top + (i->k & 0xff) : i->k;
 }

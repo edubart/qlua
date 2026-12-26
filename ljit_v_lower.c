@@ -17,10 +17,6 @@
 #include "ljit_v.h"
 
 
-#define VL_EQ	3
-#define VL_LESS	4
-#define VL_TABEQ	5
-
 void vexit (VC *V, int pc, int kind) {
   VBlock *b = &V->bl[V->st.block];
   VR x = vsnap(V, pc, &V->st);

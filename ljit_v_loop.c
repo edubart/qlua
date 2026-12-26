@@ -17,7 +17,6 @@
 #include "ljit_v.h"
 
 
-#define VL_CEIL	(VL_NAMED + 3)
 
 /* two ways meet: the state after it, in 'x' */
 static int vmeet (VC *V, VState *x, VState *y, int pc) {

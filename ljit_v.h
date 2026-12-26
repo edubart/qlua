@@ -587,9 +587,10 @@ static const char vmt = 0;
    a new one before a loop, or here.  Test builds check it in the region (ljit_v_test.c) */
 enum { VCSAME = 1, VCSTORED, VCMOVED, VCLOADED };
 
-#define VL_CHAR	9
-#define VL_NAMED	12
-#define VL_FLOOR	(VL_NAMED + 1)
+/* rows of 'vlib' (ljit_v_lib.c); from VL_NAMED on they have names */
+enum { VL_MOD, VL_POW, VL_TOI, VL_LTTAG, VL_LEN, VL_CHARS, VL_CHAR, VL_EQ, VL_LESS, VL_TABEQ,
+       VL_HIDDEN, VL_JOIN, VL_CALL, VL_CALLS, VL_FINDS, VL_SURE,
+       VL_NAMED, VL_FLOOR = VL_NAMED, VL_CEIL, VL_IMIN, VL_FMIN, VL_FMAX };
 enum { VB_TABLE = -1, VB_WATCH = -2 };  /* else: the number of an upvalue */
 #define VEVENT(V,e)	(G((V)->R->L)->tmname[e])
 #define VALLK(k,step)	((step) * 256 + (k) + 127)	/* -127 <= k <= 128 */

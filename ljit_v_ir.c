@@ -524,9 +524,6 @@ VR vtoexact (VC *V, VR r) {
   return r;
 }
 
-#define VL_MOD	0	/* rows of 'vlib' */
-#define VL_TOI	10
-
 /* a number as an integer of the same value (a check) */
 VR vtoint (VC *V, VR r) {
   lua_Integer n;

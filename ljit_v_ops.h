@@ -124,9 +124,6 @@ OP(GET,     V_PUT | V_EXIT, U_ABC)  /* slot k becomes item b + c of table a, wha
 OP(SET,     V_PUT | V_EXIT, U_ABC)  /* item b + k of table a becomes slot VTMP */
 OP(TMPI,    V_VAL,          U_AB,   "tm_vsloti_5", H_SLOT | H_OUT)
             /* the tag of what is in slot k */
-OP(MTOF,    V_VAL | V_CHK,  U_AB,   "tm_vmtof_5", H_SLOT | H_WHY | H_OUT)
-            /* the metatable of what is in slot k, or 0 (a check, too: that it has no
-               '__metatable') */
 OP(ITEMT,   V_VAL,          U_AB)   /* the tag at a + b + k, or of that field; d: the
                                        VO_ITEMN there */
 OP(LOAD,    V_VAL,          U_AC,   "tm_vget%t_%r_%C7_%a", H_K)
