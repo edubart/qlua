@@ -1,5 +1,4 @@
--- fields and outer variables that each turn of a loop loads and stores: the next turn
--- need not load them (ljit_r_val.h, 'vkeep')
+-- fields and outer variables that each turn of a loop loads and stores
 local A = {}; A.__index = A
 function A:add(x) self.sum = self.sum + x; self.n = self.n + 1 end
 local up, vp = 0, 0.5
