@@ -48,7 +48,7 @@ static void vcktag (StkId s, const char *what, int t, int ty) {
 /* has 'h' a key that the collector took?  Then its names are no longer all there, although
    the others are where they were */
 static int vckdead (const Table *h) {
-  int j;
+  unsigned j;
   for (j = 0; j < sizenode(h); j++)
     if (keyisdead(gnode(h, j))) return 1;
   return 0;

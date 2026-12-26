@@ -1077,8 +1077,9 @@ enum { VCSAME = 1, VCSTORED, VCMOVED, VCLOADED };
 #if defined(LUAJ_T2CHECK)
 static VR vverify (VC *V, int op, int ty, int a, int b, int c, int k, int mem, VR r, int how);
 static int vverifycode (VC *V, VR r);
+static int vckoff (void);
 #define VERIFY(r,how)	vverify(V, op, ty, a, b, c, k, mem, r, how)
-#define VERIFYROOM	8	/* slots above the frames for it */
+#define VERIFYROOM	(vckoff() ? 0 : 8)	/* slots above the frames for it */
 #else
 #define VERIFY(r,how)	((void)(how), r)
 #define VERIFYROOM	0
