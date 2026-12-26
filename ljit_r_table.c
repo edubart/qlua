@@ -601,6 +601,17 @@ int luaJ_setkey (lua_State *L, Table *t, GCObject *key, const TValue *v) {
   luaC_barrierback(L, obj2gco(t), v);
   return 1;
 }
+/* the same with keys of any type, and v = t[key]; or 0: tier 1 does it */
+int luaJ_setany (lua_State *L, Table *t, const TValue *key, const TValue *v) {
+  lua_Integer i;
+  if (iscollectable(key)) return luaJ_setkey(L, t, gcvalue(key), v);
+  return luaV_tointegerns(key, &i, F2Ieq) && ttisnumber(key) && luaJ_setitem(L, t, i, v);
+}
+int luaJ_getany (Table *t, const TValue *key, TValue *v) {
+  if (!tagisempty(luaH_get(t, key, v))) return 1;
+  setnilvalue(v);
+  return t->metatable == NULL || luaJ_mutated("t2.val.getanymt");
+}
 
 /*
 ** Slow path of every table get/set stencil (GETTABUP, GETTABLE, GETI,
