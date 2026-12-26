@@ -571,6 +571,8 @@ static VR vresults (VC *V, const VLibCall *c) {
   VR a[10], r, sn;
   const TRFact *b = vfact(V, VF->code + c->pc);
   if (b && (b->failed & FAILED_TYPE)) return (VR)fail(V->R, "v:failed");  /* (other types) */
+  for (j = 0; j < n; j++)  /* a number of either type has no slot of its own */
+    if (VI(c->arg[j])->ty == TY_MIX) return (VR)fail(V->R, "v:arguments");
   if (want < 0) {  /* (how many is known only of some) */
     if (nr == 0 && (t[1] != '\0' || n < 2 || !vonecap(V, c->arg[1])))
       return (VR)fail(V->R, "v:arguments");
