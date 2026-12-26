@@ -181,6 +181,7 @@ do
     for n = 1, 40 do
       collectgarbage(); collectgarbage("stop")
       ref(mk(n))  -- (makes the CallInfos that a collection frees)
+      if n == 1 then put(mk(n)) end  -- (and what its compilation makes)
       local m0 = collectgarbage("count")
       local t = mk(n)
       for _ = 1, n do put(t) end

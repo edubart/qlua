@@ -25,8 +25,8 @@
 #define OB(r)	(&V->ob[VI(r)->k])
 #define VMT	((const TString *)&vmt)
 #define VTMP	0xff	/* the slot after the frames, in a VO_PUT */
-#define VTAGOF	0x100	/* | slot: the tag of the number stored there before as a float */
-#define VISOF	0x200	/* | slot: 0 if the value stored there before is a nil */
+#define VTAGOF	0x1000	/* | slot: the tag of the number stored there before as a float */
+#define VISOF	0x2000	/* | slot: 0 if the value stored there before is a nil */
 /* of a value of two parts: what the second one is for its slot */
 #define VPAIR(r)	(VI(r)->ty == TY_MIX ? VTAGOF : VI(r)->ty == TY_OPT ? VISOF : 0)
 #define VS_OBJ	0xffff
@@ -333,7 +333,7 @@ static int vobitems (VC *V, VR r) {
   const VOb *o = OB(r);
   int j, n = 0, most = 0;
   for (j = 0; j < o->n; j++) {
-    VR v = o->key[j] ? 0 : V->st.s[o->name[j]];
+    VR v = o->key[j] || o->ikey[j] < 1 ? 0 : V->st.s[o->name[j]];
     if (v != 0) { v = vrd(V, &V->st, o->name[j]); VDECIDED(v); }
     if (v != 0 && VI(v)->ty != TY_NIL) {
       n++;
@@ -484,6 +484,17 @@ static int vobmeet (VC *V, VState *x, VState *y, int pc) {
   return 1;
 }
 
+/* 'r', or an object in its fields, if somebody else has it, too; or 0 */
+static VR vobtwice (VC *V, const VHeld *h, VR r) {
+  int j;
+  VR x = 0;
+  if (!VISOBJ(r)) return 0;
+  if (h->n[VI(r)->k] > 1) return r;
+  for (j = 0; j < OB(r)->n && x == 0; j++)
+    x = vobtwice(V, h, V->st.s[OB(r)->name[j]]);
+  return x;
+}
+
 /* names that loop 'l' sets, 'set' of its registers: in 'w'.  First 'real' (before
    it): objects there that somebody else has, too */
 static void vobset_ (VC *V, int l, uint64_t set, VHeld *h, unsigned char *w) {
@@ -502,8 +513,8 @@ static void vobset_ (VC *V, int l, uint64_t set, VHeld *h, unsigned char *w) {
     for (j = 0; h->n[k] > 0 && j < V->ob[k].n; j++)
       w[V->ob[k].name[j]] = (L->kill & VKEYS(&V->ob[k], j)) != 0;
   for (s = 0; s < V->nn; s++) {
-    VR r = V->st.s[s];
-    if (w[s] && h->on[s] && VISOBJ(r) && h->n[VI(r)->k] > 1 &&
+    VR r;
+    if (w[s] && h->on[s] && (r = vobtwice(V, h, V->st.s[s])) != 0 &&
         !luaJ_mutated("t2.obj.open")) {
       vreal(V, r); goto again;
     }
@@ -572,7 +583,7 @@ static int vobclose (VC *V, VLoop *L, int first) {
       if (m < 0) goto bad;
       m = w->name[m];
       if ((L->start[here] == 0) != (V->st.s[m] == 0)) goto bad;
-      if (L->start[here] == 0) continue;
+      if (L->start[here] == 0) { then.s[here] = 0; continue; }  /* (this turn had it) */
       if (o->key[j] == VMT) {
         if (V->st.s[m] != L->start[here] && !luaJ_mutated("t2.obj.metaloop")) goto bad;
         continue;
