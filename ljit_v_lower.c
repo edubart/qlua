@@ -854,8 +854,8 @@ static int vinstr (VC *V, int pc, int *isnew) {
   /* (for when it is refused later) */
   vremember(V, &V->lp[V->f == 0 ? 0 : VMAXLOOP + F->depth]);
   if (op != OP_JMP) vsnapnow(V);  /* (early: before there are values between instructions) */
-  if (viserror(V, pc)) {
-    vexit(V, pc, EX_T1); V->dead = 1;
+  if ((p = viserror(V, pc)) || vneverread(V, pc)) {  /* (the second one learns) */
+    vexit(V, pc, p ? EX_T1 : EX_GUARD); V->dead = 1;
     return pc + 1;
   }
   if (V->f == 0 && vist1(V, pc)) return vast1(V, pc, isnew);
