@@ -1221,13 +1221,14 @@ static VR vtoexact (VC *V, VR r) {
 #define VL_LEN	2
 #define VL_EQ	3
 #define VL_LESS	4
-#define VL_JOIN	5
-#define VL_CHARS	6
-#define VL_CHAR	7
-#define VL_TOI	8
-#define VL_LTTAG	9
-#define VL_FLOOR	11
-#define VL_CEIL	13
+#define VL_TABEQ	5
+#define VL_JOIN	6
+#define VL_CHARS	7
+#define VL_CHAR	8
+#define VL_TOI	9
+#define VL_LTTAG	10
+#define VL_FLOOR	12
+#define VL_CEIL	14
 
 /* a number as an integer of the same value (a check) */
 static VR vtoint (VC *V, VR r) {
@@ -1674,6 +1675,7 @@ static VR vkeyed (VC *V, VR t, VR i, VR v) {
 
 /* what failed at check 'i': the instruction, or a slot; and the type in two bits */
 static uint64_t vwhy (const VC *V, const VIns *i) {
+  const Instruction *q = V->fr[i->from >> 24].code + (i->from & 0xffffff);
   uint64_t ty = i->ty == TY_MIX || i->op == VO_ITEMN || i->op == VO_SLOTN ||
            i->op == VO_SLOTIS || i->op == VO_GROW || (i->op == VO_TMP && (i->k & 3) == 1) ? 3 :
            ISNUMTY(i->ty) ? i->ty : 0;
@@ -1685,8 +1687,9 @@ static uint64_t vwhy (const VC *V, const VIns *i) {
       i->op != VO_TMPIS && i->op != VO_GROW) ty = 0;
   if (i->op == VO_TMP || i->op == VO_TMPIS)
     ty |= OWN_TMP | (uint64_t)VTMPAT(V, i) << 48 | (VI(i->a)->ty == TY_WAYS ? OWN_ANY : 0);
-  if (i->op == VO_GROW || i->op == VO_GETA || i->op == VO_LID) ty = OWN_GROW;
-  return ADDR(V->fr[i->from >> 24].code + (i->from & 0xffffff)) | ty;
+  if (i->op == VO_GROW || i->op == VO_GETA || (i->op == VO_LID &&
+      (GET_OPCODE(*q) == OP_SETFIELD || GET_OPCODE(*q) == OP_SETTABUP))) ty = OWN_GROW;
+  return ADDR(q) | ty;
 }
 
 /* the item of a table that was seen */
@@ -2055,19 +2058,17 @@ static VR vgetfield (VC *V, VR t, const TString *key) {
   return vanynamed(V, t, key);
 }
 
-/* field 'key' of 't' becomes 'v': by the layout that was seen, unless that failed or does
-   not have it.  (Names of metamethods: tier 1, if so) */
+/* field 'key' of 't' becomes 'v': by the layout that was seen, or by the name if that
+   failed.  (Names of metamethods: tier 1, if so) */
 static void vsetfield (VC *V, VR t, const TString *key, VR v) {
   const TRFb *f = vfact(V, VF->code + V->pc);
   Table *h = (Table *)V->ex[t];
   VR name;
   int meta = getshrstr(key)[0] == '_' && getshrstr(key)[1] == '_';
-  if (meta || VI(t)->ty != TY_TAB || (h != NULL && !(f && (f->here & OWN_SET)) &&
-                                      !isabstkey(vseenkey(V, h, key)))) {
+  if (meta || VI(t)->ty != TY_TAB || (h != NULL && !(f && (f->here & OWN_SET)))) {
     (void)vnamed(V, t, key, v);
     return;
   }
-  V->R->why = NULL;  /* (that of 'vseenkey') */
   name = vkbits(V, TY_STR, ADDR(key));
   V->ex[name] = (void *)(uintptr_t)key;
   vsetany(V, t, 0, name, 0, v);
@@ -3147,14 +3148,23 @@ static int vcompare (VC *V, int pc) {
   else if (VI(x)->ty == TY_NIL) y = x;
   else if (x != y && VI(x)->ty == TY_TAB) {
     int yes, no;
-    VR fn = vevent(V, x, TM_EQ);
+    VR fn = 0;
     VState st;
-    if (R->why) return 0;
-    if (fn == 0 && vnoevent(V, x, TM_EQ)) {
-      fn = vevent(V, y, TM_EQ);
-      if (fn == 0 && vnoevent(V, y, TM_EQ)) return vtest(V, pc, x, y, VC_EQ);
+    if (vfact(V, F->code + pc) == NULL) {
+      fn = vevent(V, x, TM_EQ);
+      if (fn == 0 && R->why == NULL && vnoevent(V, x, TM_EQ)) {
+        fn = vevent(V, y, TM_EQ);
+        if (fn == 0 && R->why == NULL && vnoevent(V, y, TM_EQ))
+          return vtest(V, pc, x, y, VC_EQ);
+      }
     }
-    if (fn == 0 || R->why) return fail(R, "v:compare");
+    if (fn == 0 || R->why) {  /* (tables of several classes) */
+      R->why = NULL;
+      V->floor = 0;
+      x = WORLD(VO_LIB, TY_INT, x, y, VL_TABEQ);
+      if (!luaJ_mutated("t2.val.tabeq")) PURE(VO_IS, TY_INT, x, vkint(V, 2), 1);
+      return vtest(V, pc, x, vkint(V, 1), VC_EQ);
+    }
     vbranch(V, VC_EQ, x, y, &yes, &no);
     st = V->st;
     V->st.block = (VR)yes;

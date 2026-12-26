@@ -56,12 +56,13 @@ static const VLib vlib[] = {
   {0, "", "s", 'i', 'u', "tm_vslen", NULL, 0},
   {0, "", "ss", 'b', 's', "tm_vstreq_5", NULL, 0},
   {0, "", "ss", 'b', 's', "tm_vstrfn_5", FN(luaJ_f_strless), 0},
+  {0, "", "ss", 'b', 's', "tm_vstrfn_5", FN(luaJ_f_tabeq), 0},
   {0, "", "#+", 's', 'F', NULL, NULL, 0},
   {0, "", "s", 'i', 'u', "tm_vsptr", NULL, 0},
   {0, "", "i", 's', 'C', "tm_vchar", NULL, 0},
   {0, "", "f", 'i', '7', "t2_ftoi", NULL, 0},
   {0, "", "ff", 'i', 'b', "t2_tless_5", NULL, 0},
-#define VL_NAMED	10	/* from here on they have names */
+#define VL_NAMED	11	/* from here on they have names */
   {'m', "floor", "i", 'i', '=', NULL, NULL, 0},
   {'m', "floor", "f", 'i', '7', "t2_ffloor", NULL, 0},
   {'m', "ceil", "i", 'i', '=', NULL, NULL, 0},
@@ -71,10 +72,10 @@ static const VLib vlib[] = {
   {'m', "sqrt", "n", 'f', 'd', "t2_fsqrt", NULL, 0},
 #define VL_IMIN	17
   {'m', "min", "ii+", 'i', 'b', "t2_imin", NULL, 0},
-#define VL_FMIN	18
+#define VL_FMIN	19
   {'m', "min", "ff+", 'f', 'b', "t2_fmin", NULL, 0},
   {'m', "max", "ii+", 'i', 'b', "t2_imax", NULL, 0},
-#define VL_FMAX	20
+#define VL_FMAX	21
   {'m', "max", "ff+", 'f', 'b', "t2_fmax", NULL, 0},
   {'m', "tointeger", "i", 'i', '=', NULL, NULL, 0},
   {'m', "tointeger", "f", 'i', '7', "t2_ftoi", NULL, 0},

@@ -396,7 +396,8 @@ LUAJ_FUNC int luaJ_append (lua_State *L, const TValue *o, lua_Integer key,
 LUAJ_FUNC TString *luaJ_newlstr (lua_State *L, const char *s, size_t l);
 LUAJ_HELPER int luaJ_h_join (lua_State *L, StkId ra, unsigned int n, StkId to);
 LUAJ_FUNC int luaJ_f_concat (lua_State *L, StkId a, int n);
-LUAJ_FUNC int luaJ_f_strless (TString *a, TString *b);
+LUAJ_FUNC int luaJ_f_strless (lua_State *L, TString *a, TString *b);
+LUAJ_FUNC int luaJ_f_tabeq (lua_State *L, Table *a, Table *b);
 #define JIT_CALLROOM	64	/* stack slots that it needs after its arguments */
 LUAJ_FUNC int luaJ_f_call (lua_State *L, StkId a, int n);
 LUAJ_FUNC int luaJ_f_calls (lua_State *L, StkId a, int n);

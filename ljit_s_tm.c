@@ -1778,7 +1778,7 @@ JIT_STENCIL(vstreq_5_##k) {  \
 JIT_STENCIL(vstrfn_5_##k) {  \
   VSTR2  \
   int r;  \
-  T2_KEEP(r = ((int (*) (TString *, TString *))JIT_U64(PC0))(a, b))  \
+  T2_KEEP(r = ((int (*) (lua_State *, void *, void *))JIT_U64(PC0))(L, a, b))  \
   FDEADS(k) FDEAD(k,7)  \
   I(5) = r; JIT_NEXT(); }
 /* I5 = string.sub of the string in slot RA, from I5 to F7, an integer, too */

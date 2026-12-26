@@ -770,11 +770,18 @@ int luaJ_f_tonumber (lua_State *L, StkId a, int n) {
 
 
 /* a < b */
-int luaJ_f_strless (TString *a, TString *b) {
+int luaJ_f_strless (lua_State *L, TString *a, TString *b) {
   TValue x, y;
   val_(&x).gc = obj2gco(a); settt_(&x, ctb(a->tt));
   val_(&y).gc = obj2gco(b); settt_(&y, ctb(b->tt));
-  return luaJ_h_strless(NULL, &x, &y);
+  return luaJ_h_strless(L, &x, &y);
+}
+
+
+/* are these two tables equal?  2: one may have a '__eq' that says it */
+int luaJ_f_tabeq (lua_State *L, Table *a, Table *b) {
+  if (a == b) return 1;
+  return (fasttm(L, a->metatable, TM_EQ) || fasttm(L, b->metatable, TM_EQ)) ? 2 : 0;
 }
 
 
