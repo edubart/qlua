@@ -1292,8 +1292,9 @@ static VR vtoexact (VC *V, VR r) {
 #define VL_CHAR	9
 #define VL_TOI	10
 #define VL_LTTAG	11
-#define VL_FLOOR	13
-#define VL_CEIL	15
+#define VL_NAMED	12
+#define VL_FLOOR	(VL_NAMED + 1)
+#define VL_CEIL	(VL_NAMED + 3)
 
 /* a number as an integer of the same value (a check) */
 static VR vtoint (VC *V, VR r) {
