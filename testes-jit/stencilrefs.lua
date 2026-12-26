@@ -9,7 +9,7 @@
 ** by 'gcc -E') names its enum constant 'JIT_ST_<name>', or when it
 ** matches a string "tm_...", "t2_..." or "tr_..." of the region compiler:
 ** a format ('%d' = digits, '%s' = word characters, possibly none, '%c' =
-** one letter), or the start of a name (one letter and operands follow).
+** one letter), or the start of a name (operands follow, maybe after one letter).
 ** The register-preserving copy of a tier-1 stencil (format "tm_%s") is
 ** reachable when that stencil is.  Prints every other stencil and exits 1 if there is any.
 ** Both rules over-approximate (a constant may be named on a path that
@@ -63,7 +63,10 @@ for _, f in ipairs(srcs) do
                    :gsub("%%c", "%%a")
     if fmt ~= "tm_%s" then
       pats[#pats + 1] = "^" .. pat .. "$"
-      if fmt == pat then pats[#pats + 1] = "^" .. pat .. "[ift]_[%w_]*$" end
+      if fmt == pat then
+        pats[#pats + 1] = "^" .. pat .. "[ift]_[%w_]*$"
+        pats[#pats + 1] = "^" .. pat .. "_[%d_]*k?$"
+      end
     end
   end
 end

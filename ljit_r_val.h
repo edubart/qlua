@@ -318,6 +318,8 @@ typedef struct VC {
   int cur, floor, at;  /* the loop; see 'vemit' */
   uint64_t tonum, toopt[3];  /* see 'vclose' */
   uint64_t written;    /* slots */
+  uint64_t ntag, nput; /* fields ('vfieldbit') that were checked to be an integer, or
+                          a float; and whose tag changed: 'vnumtag' */
   int calltop;         /* where the arguments of all calls of C functions end */
   int nargs;           /* the most of a VO_FAST */
   /* what follows is [n], and used by 'vneeds' and 'vregs' */
@@ -1306,8 +1308,36 @@ static void vclobber (VC *V, int mem) {
   V->st.v[mem] = append(V, VO_NOP, 0, 0, 0, 0, 0, V->st.block);
 }
 
-/* A tag of type 'ty' (0: any; TY_MIX: a number) in a table became 'to' */
-static void vtagged (VC *V, int ty, int to, VR r) {
+/* the bit for the field at 'off' of tables like 'h'.  (Those of other layouts are other
+   tables: the address of the nodes is read again when one may have changed) */
+static uint64_t vfieldbit (const VC *V, Table *h, int off) {
+  return VBIT(((unsigned)luaJ_givelid(V->R->L, h) * 13u + (unsigned)off / sizeof(Node)) % 64);
+}
+
+/* the tag of one of these fields is to be that of an integer, or a float.  Only from
+   then on a change of such a tag is one of VK_TAG(TY_INT) and VK_TAG(TY_FLT): most
+   fields hold always the same, or are read as a number of either type */
+static void vnumtag (VC *V, uint64_t fields) {
+  if ((V->nput & fields & ~V->ntag) && !luaJ_mutated("t2.val.numtag")) {
+    vclobber(V, VK_TAG(TY_INT)); vclobber(V, VK_TAG(TY_FLT));
+  }
+  V->ntag |= fields;
+}
+
+/* the value of 'node', which may be any field, is of type 'ty': a check that stays here,
+   if stores to fields do not know it ('vnumtag') */
+static void vnodetag (VC *V, int ty, VR node) {
+  if (ISNUMTY(ty)) {
+    VR sn = vsnapnow(V), r = append(V, VO_TAG, ty, node, 0, 0, (int)offsetof(TValue, tt_),
+                                    V->st.block);
+    VI(r)->d = sn; VI(r)->ver = r;
+  }
+  else vemit(V, VO_TAG, ty, node, 0, 0, (int)offsetof(TValue, tt_), VK_TAG(ty));
+}
+
+/* A tag of type 'ty' (0: any; TY_MIX: a number) in a table became 'to', that of
+   'field' if that is not 0 */
+static void vtagged (VC *V, int ty, int to, VR r, uint64_t field) {
   int num = ISNUMTY(ty) || ty == TY_MIX, tonum = ISNUMTY(to) || to == TY_MIX, k;
   uint64_t m = VBIT(VK_TAGS);
   if (ty == 0) m |= VBIT(7) | VBIT(8) | VBIT(VK_NUM) | VBIT(VK_OTHER);
@@ -1317,13 +1347,18 @@ static void vtagged (VC *V, int ty, int to, VR r) {
     if (ty != TY_INT && to != TY_FLT) m |= VBIT(VK_TAG(TY_FLT));
     if (!tonum) m |= VBIT(VK_NUM) | VBIT(VK_OTHER);
   }
+  if (field) {
+    V->nput |= field;
+    if (!(V->ntag & field)) m &= ~(VBIT(VK_TAG(TY_INT)) | VBIT(VK_TAG(TY_FLT)));
+  }
   vchanges(V, 0, m);
   for (k = 0; m >> k; k++) if (m >> k & 1) V->st.v[k] = r;
 }
 
 /* 'v' becomes the value at a + 8 * -b + k, with the tag at a + b + kt, where one of
    type 'ty' is ('vtagged') */
-static void vassign (VC *V, VR a, VR b, int k, int kt, VR v, int ty, int mem) {
+static void vassign (VC *V, VR a, VR b, int k, int kt, VR v, int ty, int mem,
+                     uint64_t field) {
   int to = VI(v)->ty, tag = to != ty || to == TY_STR || to == TY_BOOL;  /* (strings
                                                                     have two tags) */
   VR r;
@@ -1341,7 +1376,7 @@ static void vassign (VC *V, VR a, VR b, int k, int kt, VR v, int ty, int mem) {
     r = tag ? append(V, VO_STAG, to, a, b, v, kt, V->st.block) : 0;
   }
   if (to == ty && to != TY_MIX) return;
-  if (!VISUP(mem)) vtagged(V, ty, to, r);
+  if (!VISUP(mem)) vtagged(V, ty, to, r, field);
   else if (!luaJ_mutated("t2.val.uptag")) { vchanges(V, 0, VBIT(VK_UPTAG)); V->st.v[VK_UPTAG] = r; }
 }
 
@@ -1527,7 +1562,7 @@ static VR vkeyed (VC *V, VR t, VR i, VR v) {
   }
   node = WORLD(VO_FIND, TY_TAB, t, i, 0);
   V->floor = V->at;
-  vemit(V, VO_TAG, ty, node, 0, 0, (int)offsetof(TValue, tt_), VK_TAG(ty));
+  vnodetag(V, ty, node);
   V->floor = 0;
   if (V->R->why) return 1;
   if (v == 0) {  /* (any field may be this one: it stays here) */
@@ -1612,7 +1647,7 @@ static void vsetany (VC *V, VR t, VR b, VR name, int k, VR v) {
   append(V, VO_PUT, 0, mix ? VI(v)->a : v, 0, 0, VTMP, V->st.block);
   if (mix) append(V, VO_PUT, 0, VI(v)->b, 0, 0, VTAGOF | VTMP, V->st.block);
   vwrite(V, VO_SET, 0, t, b, name, sn, k, VK_ARR);
-  vtagged(V, 0, VI(v)->ty, V->st.v[VK_ARR]);
+  vtagged(V, 0, VI(v)->ty, V->st.v[VK_ARR], 0);
   for (j = VK_ITEM(TY_INT); j <= VK_ITEM(TY_TAB); j++) vclobber(V, j);
   if (name) {  /* (a new key may move the nodes) */
     if (!luaJ_mutated("t2.val.setvworld")) vclobber(V, VK_WORLD);
@@ -1647,7 +1682,7 @@ static void vputitem (VC *V, VR t, VR b, lua_Integer k, VR v, int ty) {
   if (V->R->why) return;
   vbarrier(V, t, v, VB_TABLE);
   vassign(V, arr, b, (int)-k * 8, (int)(k - 1) + (int)sizeof(unsigned), v, ty,
-          vt == TY_MIX ? VK_NUM : VK_ITEM(vt));
+          vt == TY_MIX ? VK_NUM : VK_ITEM(vt), 0);
   if (vt == TY_MIX) { vclobber(V, VK_ITEM(TY_INT)); vclobber(V, VK_ITEM(TY_FLT)); }
   else if (num) vclobber(V, VK_NUM);
   V->floor = 0;
@@ -1673,6 +1708,18 @@ static int vzeroth (VC *V, VR t, VR b) {
          !vinduct(V, b, &inv, &sub);
 }
 
+/* does table 't' have no item at the index 'b' + 'k' of the next turn of the region's
+   loop?  Then its turns append items */
+static int vappends (const VC *V, VR t, VR b, lua_Integer k) {
+  const VLoop *L = &V->lp[V->cur];
+  const Table *h = (const Table *)V->ex[t];
+  const TValue *o = s2v(V->R->base + (L->a < 0 ? 0 : L->a));
+  if (V->f || !V->cur || L->outer || L->a < 0 || L->iv != b || h == NULL ||
+      !ttisinteger(o) || ivalue(o) <= 0 || !ttisinteger(o + 1) || !ttisinteger(o + 2)) return 0;
+  k = intop(+, k - 1, intop(+, ivalue(o + 1), ivalue(o + 2)));
+  return l_castS2U(k) >= h->asize || tagisempty(*getArrTag(h, k));
+}
+
 static VR vitem (VC *V, VR t, VR i, VR v) {
   const TRFb *f = vfact(V, VF->code + V->pc);
   TValue o;
@@ -1688,6 +1735,7 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
   setnilvalue(&o);
   if (f && f->nc) { settt_(&o, cast_byte(f->nc)); ty = vtypeof(&o); setnilvalue(&o); }
   else if ((ty = vseen(V, t, b ? 1 : k, &o)) == 0) ty = V->ity[t];
+  else if (v && f == NULL && vappends(V, t, b, k)) ty = 0;
   ty = vexpect(V, VF->code + V->pc, ty);
   if (v) {
     if (ty == 0 || (f && (f->here & 9)) || (k == 1 && b && VI(b)->op == VO_LEN))
@@ -1860,6 +1908,7 @@ static VR vnamed (VC *V, VR t, const TString *key, VR v) {
       else if (off < VFIELD / 2)
         ty = (v && VI(v)->ty == TY_MIX && ISNUMTY(ty)) ? TY_MIX :
              vexpect(V, VF->code + V->pc, ty);
+      if (ISNUMTY(ty)) vnumtag(V, vfieldbit(V, h, off));
       vchktag(V, &ty, node, 0, off + (int)offsetof(TValue, tt_), 0);
       if (v && (ty == 0 || ty == TY_NIL))  /* the key may be dead */
         TAGGED(VO_TAG, TY_STR, node, 0, off + (int)offsetof(Node, u.key_tt));
@@ -1873,7 +1922,8 @@ static VR vnamed (VC *V, VR t, const TString *key, VR v) {
         vbarrier(V, t, 0, VB_WATCH);
       vbarrier(V, t, v, VB_TABLE);
       if (ty != TY_MIX || off >= VFIELD / 2) v = vonlyflt(V, v);
-      vassign(V, node, 0, off, off + (int)offsetof(TValue, tt_), v, ty, VK_FIELD(key));
+      vassign(V, node, 0, off, off + (int)offsetof(TValue, tt_), v, ty, VK_FIELD(key),
+              vfieldbit(V, h, off));
       if (ty == 0 || (ty == TY_NIL) != (VI(v)->ty == TY_NIL)) vclobber(V, VK_KEYS);
     }
     else if (ty == TY_MIX) r = vnumfield(V, node, off, VK_FIELD(key));
@@ -1932,7 +1982,8 @@ static VR vupval (VC *V, int n, VR v) {
   if (v) {
     int num = VI(v)->ty == TY_MIX;
     vbarrier(V, 0, v, n);
-    vassign(V, a, 0, 0, (int)offsetof(TValue, tt_), v, ty, num ? VK_UPNUM : VK_UPV(VI(v)->ty));
+    vassign(V, a, 0, 0, (int)offsetof(TValue, tt_), v, ty,
+            num ? VK_UPNUM : VK_UPV(VI(v)->ty), 0);
     if (!num) vclobber(V, VK_UPNUM);
     else { vclobber(V, VK_UPV(TY_INT)); vclobber(V, VK_UPV(TY_FLT)); }
   }
@@ -2633,6 +2684,8 @@ static int vclose (VC *V, int pc) {
       v = voptof(V, v, voptty(V, p), &is);
       VI(VI(p)->a)->b = v; VI(VI(p)->b)->b = is;
     }
+    else if (VI(p)->ty == TY_OPT && VI(v)->ty == TY_OPT && !luaJ_mutated("t2.val.optopt"))
+      apart = 2;  /* (nil or a value of another type) */
     else if (VI(v)->ty == VI(p)->ty) VI(p)->b = v;
     else if (peel && s >= VF->off && s < VFLD && (ty = VI(p)->ty == TY_NIL ? voptty(V, v) :
              VI(v)->ty == TY_NIL || VI(v)->ty == TY_OPT ? voptty(V, p) : 0) != 0)
@@ -3191,7 +3244,7 @@ static int vnextturn (VC *V, int pc, int a, int first) {
   V->floor = luaJ_mutated("t2.val.nextfloor") ? 0 : no;  /* (there is an entry only here) */
   if (hash) {
     if (n > 1) {
-      vemit(V, VO_TAG, ty[1], q, 0, 0, (int)offsetof(TValue, tt_), VK_TAG(ty[1]));
+      vnodetag(V, ty[1], q);
       v = append(V, VO_LOAD, ty[1], q, 0, 0, ty[1] == TY_BOOL ? (int)offsetof(TValue, tt_) : 0,
                  V->st.block);  /* (stores to fields do not know it) */
       if (iscollectable(&o[1]) || ttislcf(&o[1])) V->ex[v] = val_(&o[1]).p;

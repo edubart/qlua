@@ -188,7 +188,7 @@ static VR vreal (VC *V, VR r) {
   const JitTpl *d;
   for (j = 0; j < o->n; j++) {
     if (V->st.s[o->name[j]] == 0 || o->key[j] == VMT) continue;
-    x = V->st.s[o->name[j]] = vonlyflt(V, vrd(V, &V->st, o->name[j]));
+    x = V->st.s[o->name[j]] = vrd(V, &V->st, o->name[j]);
     VDECIDED(x);  /* (a nil is not stored) */
     if (VI(x)->ty == TY_WAYS) V->R->why = "v:any";
     if (VI(x)->ty != TY_NIL) on[n++] = (unsigned char)j;
@@ -229,6 +229,12 @@ static VR vreal (VC *V, VR r) {
     }
     base = vemit(V, VO_PTR, TY_TAB, t, 0, 0, item ? (int)offsetof(Table, array) :
                  (int)offsetof(Table, node), item ? VK_ARR : VK_WORLD);
+    if (VI(x)->ty == TY_MIX) {
+      append(V, VO_PUTNUM, TY_MIX, base, 0, VI(x)->b, item ? kt + 1 - (int)sizeof(unsigned) :
+             VFIELD + at, V->st.block);
+      VI(V->n - 1)->d = VI(x)->a;
+      continue;
+    }
     if (VI(x)->ty != TY_BOOL) append(V, VO_STORE, VI(x)->ty, base, 0, x, at, V->st.block);
     append(V, VO_STAG, VI(x)->ty, base, 0, x, kt, V->st.block);
   }
