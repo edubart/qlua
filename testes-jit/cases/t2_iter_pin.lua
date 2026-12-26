@@ -1,5 +1,4 @@
 -- Tier 2: the iterators of these loops are inlined.
--- decide: inlined: compiled 6,
 local N = 200
 local function values (t) local i = 0; return function () i = i + 1; return t[i] end end
 local function step (n, i) if i < n then return i + 1, i end end

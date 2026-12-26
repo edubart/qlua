@@ -1,5 +1,4 @@
 -- found by the final review; the first three stopped only the self-check
--- decide: rejected 0;
 -- a table that is a key of its own
 local t = {1.5, 2.5, x = 1}
 t[t] = 5

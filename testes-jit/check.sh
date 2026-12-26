@@ -103,7 +103,7 @@ dumpcheck() {  # the code compiled for the benchmarks and for suite/programs (du
 dump1() { cd "$(dirname "$1")" && env -i LUA_JIT_THRESHOLD=64 LUA_JIT_DUMP="$HERE/.build/dump" timeout 30 "$REL/lua" "$1"; }
 
 fuzz() {       # GEN SEEDS [MODES]: fuzz.sh against stock with the release binary
-               # that checks its regions (ljit_r_trck.h)
+               # that checks its regions (ljit_r_vck.h)
                # (FAILED: a mode printed what stock never does)
   local g=() m=()
   [ "$1" != general ] && g=(--gen "$1")
@@ -167,10 +167,9 @@ else
   step asynchook pooljob asynchook
   step dumpcheck dumpcheck
   step suite "$HERE/run.sh" --stock "$STOCK" --mode "$([ $FULL = 1 ] && echo off,dflt,def,tier1,thr0,exit || echo off,dflt,tier1,thr0)" "$HERE/suite"
-  step cases "$HERE/run.sh" --stock "$STOCK" --mode off,dflt,def,tier1,thr0,all-thr0,exit --out "$HERE/.build/cases" "$HERE/cases"
-  step virt "$HERE/run.sh" --stock "$STOCK" --mode virt --lua "$HERE/.build/check/lua" --out "$HERE/.build/virt" "$HERE/cases"
-  # what the value compiler believes, against memory (without two that print the stack's size)
-  step vcheck "$HERE/run.sh" --stock "$STOCK" --mode new-thr0 --lua "$HERE/.build/check/lua" --out "$HERE/.build/vcheck" \
+  step cases "$HERE/run.sh" --stock "$STOCK" --mode off,dflt,def,tier1,thr0,exit --out "$HERE/.build/cases" "$HERE/cases"
+  # what the region compiler believes, against memory (without two that print the stack's size)
+  step vcheck "$HERE/run.sh" --stock "$STOCK" --mode thr0 --lua "$HERE/.build/check/lua" --out "$HERE/.build/vcheck" \
     $(ls "$HERE"/cases/*.lua | grep -vE '/(call_tailn|tr_inl_ci)\.lua$')
   [ -x "$HERE/.build/ltests/lua" ] &&   # lua_assert on; T (external strings, ...)
     step run-ltests "$HERE/run.sh" --self --mode def,thr0,exit --lua "$HERE/.build/ltests/lua" --out "$HERE/.build/run-ltests"
@@ -207,7 +206,7 @@ else
     step fuzz-lib fuzz lib $(from 500) def,thr0,exit,r1
     step fuzz-given fuzz given $(from 500) thr0,force
     step fuzz-fixed fuzz fixed $(from 500) thr0,force
-    step fuzz-store fuzz store $(from 500) thr0,r0,r1,virt
+    step fuzz-store fuzz store $(from 500) thr0,r0,r1
     step fuzz-stpress fuzz stpress $(from 500) thr0,r1,r2,r3
     step fuzz-parents fuzz parents $(from 500) thr0,r1
     step fuzz-long fuzz long $(from 500) thr0,r1
@@ -216,14 +215,14 @@ else
     step fuzz-ipairs fuzz ipairs $(from 1000) def,thr0,exit,r1
     step fuzz-hof fuzz hof $(from 1000) def,thr0,exit,r1
     step fuzz-iter fuzz iter $(from 1000) def,thr0,exit,r1
-    step fuzz-all fuzz all $(from 1000) def,thr0,t7,exit,virt
+    step fuzz-all fuzz all $(from 1000) def,thr0,t7,exit
     step fuzz-zero fuzz zero $(from 1000) def,thr0,exit,r1
     step fuzz-carry fuzz carry $(from 1000) def,thr0,exit,r1
     step fuzz-sum fuzz sum $(from 1000) def,thr0,exit,r1
     step fuzz-keep fuzz keep $(from 1000) def,thr0,exit,r1
     step fuzz-val fuzz val $(from 1000) thr0,exit,r1
     step fuzz-fill fuzz fill $(from 1000) thr0,exit,r1
-    step fuzz-opt fuzz opt $(from 1000) all-thr0,exit,r1
+    step fuzz-opt fuzz opt $(from 1000) thr0,exit,r1
     step fuzz-live fuzz live $(from 1000) def,thr0,exit,r1
     step fuzz-open fuzz open $(from 1000)
     step fuzz-dead fuzz dead $(from 1000)
@@ -253,7 +252,7 @@ else
     step fuzz-lib fuzz lib 1..150
     step fuzz-given fuzz given 1..200
     step fuzz-fixed fuzz fixed 1..200
-    step fuzz-store fuzz store 1..300 thr0,r0,r1,virt
+    step fuzz-store fuzz store 1..300 thr0,r0,r1
     step fuzz-stpress fuzz stpress 1..200 thr0,r1,r2,r3
     step fuzz-parents fuzz parents 1..200 thr0,r1
     step fuzz-long fuzz long 1..200 thr0,r1
@@ -262,7 +261,7 @@ else
     step fuzz-ipairs fuzz ipairs 1..400
     step fuzz-hof fuzz hof 1..400
     step fuzz-iter fuzz iter 1..400
-    step fuzz-all fuzz all 1..200 thr0,def,virt
+    step fuzz-all fuzz all 1..200 thr0,def
     step fuzz-zero fuzz zero 1..400
     step fuzz-carry fuzz carry 1..400
     step fuzz-sum fuzz sum 1..400
