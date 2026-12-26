@@ -62,3 +62,23 @@ do
   f(setmetatable({}, mt), 50)
   print(seen)
 end
+
+-- a function called for a value of the constructor changes the table, or a field that
+-- only some get
+local function meddle()  -- gives a field to the table that the caller makes
+  for i = 1, 20 do
+    local n, v = debug.getlocal(2, i)
+    if not n then return nil end
+    if n == "(temporary)" and type(v) == "table" then v.zz = 5 return nil end
+  end
+end
+for k = 1, 5 do
+  local f = load((([[local g, order, n = ... local s
+    for i = 1, n do
+      local o = {aK = 1, bK = g(), cK = i}
+      o.dK = 2
+      if i % 3 == 0 then o = {aK = 1}; if i % 2 == 0 then o.eK = 1 end end
+      s = i % 3 ~= 0 and o.aK + o.cK + o.dK + (o.zz or 100) + (o.bK or 0) or s
+    end return s]]):gsub("K", k)))
+  print(f(meddle, order, 40), f(function () end, order, 40), f(meddle, order, 40))
+end
