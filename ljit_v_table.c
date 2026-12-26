@@ -18,8 +18,6 @@
 
 
 #define VAT_(f,pc)	((pc) - V->fr[f].sc->h)
-#define VK_UPTAG	15	/* tags of upvalues */
-#define VK_UPAT	16	/* where upvalues are: nothing in an era changes it */
 #define UPAT(op,ty,a,k)	vemit(V, op, ty, a, 0, 0, k, VK_UPAT, 0)
 #define VTMP	VSPARE	/* the first of these */
 
