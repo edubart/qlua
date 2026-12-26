@@ -12,7 +12,7 @@
 ** follow (the extra registers are then dead); a tier-1 stencil can jump to a
 ** region entry (which loads the registers).
 **
-** Names (the region compiler, ljit_r_tr.c, builds them with 'stidx'):
+** Names (the region compiler, ljit_v_link.c, builds them with 'stidx'):
 **   t2_fop_<op>_<d>_<a>_<s|k|m>  Fd = Fa op Fs   op: add sub mul div
 **   t2_iop_<op>_<d>_<s|k>  Id = Id op Is   op: add sub mul band bor bxor shl
 **     shr mod idiv (t2_idivchk_<s>: X0 for divisors 0, -1); t2_iop_<op>_5_m:
@@ -33,7 +33,7 @@
 **     load unchecked; t2_st<t>_<d> store; t2_smi_5 only the value, the tag
 **     being there; t2_sts_<i|m> store the sum of an integer (m: slot RB) and
 **     KO; t2_chk<t> only guard.  <t>: f, i, or t: a table, its pointer in an
-**     integer register (type TAB of ljit_r_tr.c), while the slot may be out
+**     integer register (type TAB of ljit_v.c), while the slot may be out
 **     of date
 **   tm_* (ljit_s_tm.c): tier 1's stencils and table accesses, registers kept
 **   tr_*: calls and guards of regions
@@ -191,7 +191,7 @@ T2_ID(IMOV_D, x)
 T2_ID(IOP_D, mod)
 T2_ID(IOP_D, idiv)
 
-/* by a constant greater than 0 ('idivk' in ljit_r_tr.c): a power of 2, or the
+/* by a constant greater than 0 ('idivk' in ljit_v_link.c): a power of 2, or the
    multiplier, shift and divisor at KC.  A negative n is floored through its
    complement: floor(n / c) == ~floor(~n / c) */
 static inline __attribute__((always_inline))
@@ -433,7 +433,7 @@ T2_STENCIL(st##t##_##d) {  \
   SLOT_D(i, I, d, i, LUA_VNUMINT) SLOT_D(t, I, d, i, ctb(LUA_VTABLE))
 T2_FD(SLOTF_D, x) SLOTF_D(x, 7)
 T2_ID(SLOTI_D, x)
-/* only the value: the tag of the slot is not that of an object, see 'vbare' in ljit_r_val.h */
+/* only the value: the tag of the slot is not that of an object, see 'vbare' in ljit_v_code.c */
 #define SLOTV_F(x,d)	T2_STENCIL(smf_##d) { JIT_vRA->value_.n = F(d); T2_NEXT(); }
 #define SLOTV_I(x,d)	T2_STENCIL(smi_##d) { JIT_vRA->value_.i = I(d); T2_NEXT(); }
 T2_FD(SLOTV_F, x) SLOTV_F(x, 7)
@@ -1129,7 +1129,7 @@ T2_STENCIL(tr_isnum) {
   T2_NUMMT T2_NEXT(); }
 
 /*
-** Tables that are not made (ljit_r_vobj.h).
+** Tables that are not made (ljit_v_obj.c).
 */
 T2_STENCIL(tr_notnil) {
   T2_X0IF(ttisnil(JIT_vRA), "t2.virt.nil")
@@ -1168,7 +1168,7 @@ T2_STENCIL(tr_gcdue) {
 
 #if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
 /* a check that fails on purpose, a poll that finds a hook, and the count of an
-   exit (ljit_r_force.h; PC1: its Force: down from [0], again from [1], hits [2],
+   exit (ljit_v_test.c; PC1: its Force: down from [0], again from [1], hits [2],
    the hook's count [3]; PC0: the hook) */
 #define T2_FORCE(nm,c,...)  \
 T2_STENCIL(nm) {  \
@@ -1210,7 +1210,7 @@ JIT_STENCIL(t2_probe) {
   JIT_GOTO(TARGET);
 }
 
-/* a type guard failed (PC1: its TRGuard, ljit_r_tr.c); all registers are
+/* a type guard failed (PC1: its TRGuard, ljit_v.c); all registers are
    already in their slots: on in tier 1 */
 JIT_STENCIL(tr_deopt) {
   luaJ_h_trdeopt(L, ci, (struct TRGuard *)JIT_U64(PC1));

@@ -1,4 +1,4 @@
--- The value compiler (ljit_r_val.h): the index of a counted loop is one register,
+-- The value compiler (ljit_v.c): the index of a counted loop is one register,
 -- which the loop's end moves on; what had its value must keep it.
 -- And operations without a use, #t behind a condition, the longest step.
 local function prev (n)  -- the last index but one

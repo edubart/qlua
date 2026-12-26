@@ -1,5 +1,5 @@
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
--- fields by '__index' in regions of the value compiler (ljit_r_val.h: 'vinherit')
+-- fields by '__index' in regions of the value compiler (ljit_v_table.c: 'vinherit')
 local Base = {kind = "base", w = 2, n = 0}; Base.__index = Base
 local Class = setmetatable({h = 3, name = "class"}, Base); Class.__index = Class
 local function object (i) return setmetatable({x = i, y = 2 * i}, Class) end

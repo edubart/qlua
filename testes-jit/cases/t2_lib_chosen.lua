@@ -1,5 +1,5 @@
 -- a library function that is called by its fast version in a region: the address in
--- the code is of the function that was seen when the call was chosen ('cfn', ljit_r_tr.c)
+-- the code is of the function that was seen when the call was chosen ('cfn', ljit_v.c)
 local OUT, rmath = {}, math
 local function canon(x)
   if rmath.type(x) == "float" then return x ~= x and "nan" or string.format("%.17g", x) end

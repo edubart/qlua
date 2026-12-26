@@ -1,6 +1,6 @@
 /*
-** $Id: ljit_r_vstr.h $
-** The value compiler (ljit_r_val.h includes it): library functions
+** $Id: ljit_v_lib.c $
+** The region compiler (ljit_v.h): library functions
 ** See Copyright Notice in lua.h
 **
 ** One table says all about them.  A row is a function with arguments of some
@@ -10,6 +10,26 @@
 ** values in slots above the frame (VO_FAST): it never runs the collector, which
 ** knows nothing of registers, and refuses where the collector has to run.
 */
+
+#define ljit_v_lib_c
+
+#include "lprefix.h"
+
+#include "lua.h"
+
+#include "ljit.h"
+
+#if defined(LUA_USE_JIT)
+
+#include "ljit_v.h"
+
+
+#define VL_POW	1
+#define VL_LEN	2
+#define VL_HIDDEN	6
+#define VL_JOIN	7
+#define VL_CHARS	8
+#define VL_LTTAG	11
 
 /* log(x, b), as lmathlib.c computes it */
 static lua_Number flogb (lua_Number x, lua_Number b) {
@@ -21,6 +41,7 @@ static lua_Number flogb (lua_Number x, lua_Number b) {
 static lua_Number ffmod (lua_Number x, lua_Number y) { return l_mathop(fmod)(x, y); }
 
 static lua_Number fatan (lua_Number x) { return l_mathop(atan2)(x, 1); }
+
 static lua_Number fpow (lua_Number x, lua_Number y) {
   return luai_numpow(NULL, x, y);
 }
@@ -58,6 +79,7 @@ typedef struct VLib {
   char lib; const char *name, *args; char res, how; const char *st; FltFn f;
   lua_Number x;
 } VLib;
+
 static const VLib vlib[] = {
   {0, "", "ff", 'f', 'm', NULL, FN(luaJ_h_nummod), 0},
   {0, "", "ff", 'f', 'c', NULL, FN(fpow), 0},
@@ -137,6 +159,7 @@ static const VLib vlib[] = {
   {'b', "assert", ".", 0, 'A', NULL, NULL, 0},
   {'b', "assert", "..+", 0, 'A', NULL, NULL, 0},
 };
+
 #define NVLIB	((int)(sizeof(vlib) / sizeof(vlib[0])))
 #define VPLAIN		0x10000  /* in k of a VO_FAST: no arguments but strings, numbers ... */
 #define VPATTERN	0x20000  /* and it looks for a pattern that is no plain text */
@@ -165,7 +188,7 @@ static int vfits (const VC *V, int k, const VR *arg, int n) {
          (vlib[k].how != 'S' || arg[1] == arg[2]);
 }
 
-static VR vstrlen (VC *V, VR s) {
+VR vstrlen (VC *V, VR s) {
   if (ISK(s)) return vkint(V, (lua_Integer)tsslen((TString *)V->ex[s]));
   return PURE(VO_LIB, TY_INT, s, 0, VL_LEN);
 }
@@ -195,6 +218,7 @@ static VR vbyte (VC *V, VR s, VR i) {
   V->floor = 0;
   return p;
 }
+
 /* the same where the string was too short once: maybe nil.  The byte after the last is
    there, too, and is taken for all that lie behind it */
 static VR vbyteopt (VC *V, VR s, VR i) {
@@ -354,7 +378,7 @@ static VR vrandom (VC *V, VR fn, const VR *arg, int n) {
 }
 
 /* the C function 'r' as the constant that it is now (a check) */
-static VR vkfn (VC *V, VR r) {
+VR vkfn (VC *V, VR r) {
   VR k;
   if (ISK(r) || VI(r)->ty != TY_CFN) return r;
   k = vkbits(V, TY_CFN, ADDR(V->ex[r]));
@@ -364,7 +388,7 @@ static VR vkfn (VC *V, VR r) {
 
 /* a C function could be called here, whose arguments end before register 'end' of the
    frame: a real call would find a CallInfo and stack slots */
-static void vccall (VC *V, int end) {
+void vccall (VC *V, int end) {
   if (VF->off + end > V->calltop) V->calltop = VF->off + end;
   PURE(VO_ROOM, 0, 0, 0, VF->depth);
   PURE(VO_CCALLS, 0, 0, 0, 0);
@@ -543,7 +567,7 @@ static int vcresult (VC *V, Instruction i, VR r) {
 #define ISLIB(l,s)	(lib == (l) && strcmp(name, s) == 0)
 
 /* the call of a C function at 'pc' with 'n' arguments */
-static int vlibcall (VC *V, int pc, int n) {
+int vlibcall (VC *V, int pc, int n) {
   Instruction i = VF->code[pc];
   TR *R = V->R;
   int a = GETARG_A(i), c = GET_OPCODE(i) == OP_TAILCALL ? 0 : GETARG_C(i), k, j;
@@ -657,7 +681,7 @@ static int vlibcall (VC *V, int pc, int n) {
 }
 
 /* the 'n' values from slot 'a' on, joined */
-static VR vconcat (VC *V, int a, int n) {
+VR vconcat (VC *V, int a, int n) {
   VR arg[8];
   int j;
   if (n > 8) { V->R->why = "v:arguments"; return 1; }
@@ -669,16 +693,155 @@ static VR vconcat (VC *V, int a, int n) {
 }
 
 /* method 'key' of strings */
-static VR vstrself (VC *V, const TString *key) {
+VR vstrself (VC *V, const TString *key) {
   global_State *g = G(V->R->L);
   if (g->mt[LUA_TSTRING] == NULL) { V->R->why = "v:method"; return 1; }
   return vnamed(V, vnamed(V, vmetaof(V, LUA_TSTRING), g->tmname[TM_INDEX], 0), key, 0);
 }
 
 /* x ^ y */
-static VR vpow (VC *V, VR x, VR y) {
+VR vpow (VC *V, VR x, VR y) {
   if (!ISNUM(x) || !ISNUM(y)) { V->R->why = "v:operand"; return 1; }
   x = vtoflt(V, x); y = vtoflt(V, y);
   if (ISK(y) && knum(V, y) == 2) return varith(V, VO_MUL, x, x);
   return PURE(VO_LIB, TY_FLT, x, y, VL_POW);
 }
+
+/* a random number to register 'd' */
+int vrandcode (VC *V, const VIns *i, int d) {
+  TR *R = V->R;
+  int a = vireg(V, i->a, i->b ? 7 : ISCR), b;
+  if (a < 0) return 0;
+  if (i->ty == TY_FLT)
+    return newitem(R, stidx("tm_vrndf_%d", a)) >= 0 && movereg(R, TY_FLT, d, 7);
+  if (ISK(i->b)) b = kitem(R, stidx("t2_imov_%d_k", ISCR), pooli(R, KINT(i->b)));
+  else b = (b = vireg(V, i->b, ISCR)) >= 0 && movereg(R, TY_INT, ISCR, b);
+  return b && newitem(R, stidx("tm_vrndi_5_%d", a)) >= 0 && movereg(R, TY_INT, d, ISCR);
+}
+
+/* the floats that are needed after 'r', a call, or at its exit are in registers
+   below this one */
+int vfloats (const VC *V, VR r) {
+  int k = 0, j;
+  const VSnap *s = &V->sn[VHASX(VI(r)->op) ? VI(r)->d : 0];
+  VR u;
+  for (u = 1; u < V->n; u++)
+    if (V->loc[u] >= k && VISFLT(u) && V->pos[u] < V->pos[r] &&
+        V->end[u] > V->pos[r]) k = V->loc[u] + 1;
+  for (j = VI(r)->d == 0 || luaJ_mutated("t2.val.exitf") ? 0 : s->n; j-- > 0; ) {
+    u = V->se[s->at + j].v;
+    if (VISFLT(u) && !ISK(u) && V->loc[u] >= k) k = V->loc[u] + 1;
+  }
+  return k;
+}
+
+/* arguments 'at' and on of the next VO_FAST */
+int vargcode (VC *V, const VIns *i, int at) {
+  at += V->top + V->nspill;
+  return vtoslot(V, i->a, at) && (!i->b || vtoslot(V, i->b, at + 1)) &&
+         (!i->c || vtoslot(V, i->c, at + 2));
+}
+
+/* a function of values in slots; its result, a string, to register 'd'; or are there
+   results (a boolean); or they stay where they are */
+int vfastcode (VC *V, VR r, int d) {
+  TR *R = V->R;
+  const VIns *i = VI(r);
+  int n = i->k >> 8 & 0xff, to = V->top + V->nspill, it, a;
+  JitLibFn f = VLIBP(i->k & 255) ? VLIBP(i->k & 255) : vlibfast(i->k & 255);
+  if (vlib[i->k & 255].st && !VLIBP(i->k & 255)) {
+    if ((a = vireg(V, i->c, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, a) ||
+        newitem(R, JIT_ST_tm_vfbits_5) < 0) return 0;
+    if (V->loc[i->a] < 0 && V->loc[i->a] > VSPILL) to = -1 - V->loc[i->a];
+    else if ((a = vireg(V, i->a, ISCR)) < 0 || !storeslot(R, TY_INT, a, to)) return 0;
+    if ((a = vireg(V, i->b, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, a)) return 0;
+    it = slotitem(R, stidx("%s_%d", vlib[i->k & 255].st, vfloats(V, r)), to);
+    return exititem(R, it, vexitref(V, i->d, EX_INTERP)) && movereg(R, TY_INT, d, ISCR);
+  }
+  if (!vargcode(V, i, (n - 1) / 3 * 3) ||
+      (it = slotitem(R, stidx("tm_vfast_%d", vfloats(V, r)), to)) < 0) return 0;
+  R->items[it].a = (uint32_t)n;
+  R->items[it].pc0 = ADDR(f != luaJ_f_call || !(i->k & VPLAIN) ? f :
+                         vlib[i->k & 255].x != 0 && !(i->k & VPATTERN) ? luaJ_f_find : luaJ_f_calls);
+  R->items[it].x0 = vexitref(V, i->d, EX_INTERP);
+  R->items[it].x1 = vcheckref(V, i);
+  if (i->ty == 0) return 1;
+  if (i->ty == TY_BOOL)
+    return slotitem(R, JIT_ST_tm_vsome_5, to) >= 0 && movereg(R, TY_INT, d, ISCR);
+  return slotitem(R, stidx("t2_lmi_%d", d), to + n) >= 0;
+}
+
+/* the library function 'i' in register 'd' */
+int vlibcode (VC *V, VR r, int d) {
+  TR *R = V->R;
+  const VIns *i = VI(r);
+  const VLib *f = &vlib[i->k];
+  int isf = VISFLT(i->a), a, b, k;
+  Item *t;
+  switch (f->how) {
+    case 'd':
+      return (a = isf ? vfreg(V, i->a, d) : vireg(V, i->a, d)) >= 0 &&
+             movereg(R, VI(i->a)->ty, d, a) &&
+             newitem(R, stidx("%s_%d", f->st, d)) >= 0;
+    case 'b': case 'r':
+      if (!isf) {
+        if ((b = vireg(V, i->b, d == ISCR ? 7 : ISCR)) < 0) return 0;
+        if (b == d && f->how == 'r') {
+          if (!movereg(R, TY_INT, ISCR, b)) return 0;
+          b = ISCR;
+        }
+        if (b == d) { b = vireg(V, i->a, ISCR); a = d; }  /* (any order) */
+        else a = vireg(V, i->a, d);
+        return a >= 0 && b >= 0 && movereg(R, TY_INT, d, a) &&
+               newitem(R, stidx("%s_%d_%d", f->st, d, b)) >= 0;
+      }
+      if ((a = vfreg(V, i->a, 7)) < 0 || !movereg(R, TY_FLT, 7, a)) return 0;
+      if (ISK(i->b)) k = kitem(R, stidx("%s_7_k", f->st), poolf(R, knum(V, i->b)));
+      else if (VHASREG(i->b)) k = newitem(R, stidx("%s_7_%d", f->st, V->loc[i->b])) >= 0;
+      else k = slotitem(R, stidx("%s_7_m", f->st), -1 - V->loc[i->b]) >= 0;
+      return k && movereg(R, VI(r)->ty, d, f->res == 'f' ? 7 : ISCR);
+    case 'u':
+      return (a = vireg(V, i->a, ISCR)) >= 0 &&
+             newitem(R, stidx("%s_%d_%d", f->st, d, a)) >= 0;
+    case 'C':
+      return (a = vireg(V, i->a, ISCR)) >= 0 &&
+             exititem(R, newitem(R, stidx("%s_%d_%d", f->st, d, a)),
+                      vexitref(V, i->d, EX_INTERP));
+    case 's':
+      if ((b = vireg(V, i->b, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, b) ||
+          newitem(R, JIT_ST_tm_vfbits_5) < 0 ||
+          (a = vireg(V, i->a, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, a) ||
+          !(t = item(R, stidx("%s_%d", f->st, vfloats(V, r))))) return 0;
+      t->pc0 = ADDR(f->f);
+      return movereg(R, TY_INT, d, ISCR);
+    case '7':
+      return (a = vfreg(V, i->a, 7)) >= 0 && movereg(R, TY_FLT, 7, a) &&
+             exititem(R, newitem(R, stidx("%s_%d_7", f->st, d)),
+                      vcheckref(V, i));
+    default:  /* a C function: the floats that are needed after it are saved */
+      if (f->how == 'm' && ISK(i->b) && knum(V, i->b) >= 1 && ispow2f(knum(V, i->b))) {
+        lua_Number m = knum(V, i->b);
+        if ((a = vfreg(V, i->a, 7)) < 0 ||
+            !(t = item(R, stidx("t2_fmodp_%d_%d", d, a)))) return 0;
+        memcpy(&t->pc0, &m, sizeof(m));
+        t->kc = poolf(R, 1 / m);
+        return 1;
+      }
+      k = vfloats(V, r);
+      if (i->b == 0) t = NULL;
+      else if (ISK(i->b)) {
+        if (!kitem(R, stidx("t2_imov_%d_k", ISCR), poolf(R, knum(V, i->b)))) return 0;
+      }
+      else if (VHASREG(i->b)) {
+        if (newitem(R, stidx("t2_vbits_5_%d", V->loc[i->b])) < 0) return 0;
+      }
+      else if (vget(V, i->b, 7) < 0 || newitem(R, stidx("t2_vbits_5_7")) < 0) return 0;
+      if ((a = vfreg(V, i->a, 7)) < 0 || !movereg(R, TY_FLT, 7, a)) return 0;
+      if (!(t = item(R, stidx("t2_%s_%d", i->b == 0 ? "fcall1" : f->how != 'm' ?
+                              (f->x ? "vcallf_5" : "vcall2_5") : "vcallm_5", k)))) return 0;
+      t->pc0 = ADDR(f->f);
+      return movereg(R, TY_FLT, d, 7);
+  }
+}
+
+#endif

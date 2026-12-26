@@ -1,4 +1,4 @@
--- Regions check the layout of a table once (facts, ljit_r_tr.c): what ends it.
+-- Regions check the layout of a table once (facts, ljit_v.c): what ends it.
 local out = {}
 local function show (...) out[#out + 1] = table.concat({...}, " ") end
 

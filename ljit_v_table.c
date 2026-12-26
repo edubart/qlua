@@ -1,0 +1,864 @@
+/*
+** $Id: ljit_v_table.c $
+** The region compiler (ljit_v.h): arrays, fields and upvalues
+** See Copyright Notice in lua.h
+*/
+
+#define ljit_v_table_c
+
+#include "lprefix.h"
+
+#include "lua.h"
+
+#include "ljit.h"
+
+#if defined(LUA_USE_JIT)
+
+#include "ljit_v.h"
+
+
+#define VAT_(f,pc)	((pc) - V->fr[f].sc->h)
+#define VK_UPTAG	15	/* tags of upvalues */
+#define VK_UPAT	16	/* where upvalues are: nothing in an era changes it */
+#define UPAT(op,ty,a,k)	vemit(V, op, ty, a, 0, 0, k, VK_UPAT)
+#define VTMP	VSPARE	/* the first of these */
+
+VR vload (VC *V, int ty, VR a, VR b, int k, int mem) {
+  VR neg = b && ty != TY_BOOL ? PURE(VO_NEG, TY_INT, b, 0, 0) : 0;
+  return vemit(V, VO_LOAD, ty, a, b, neg, k, mem);
+}
+
+/* a table that was made here, and since then nothing changed any type or layout */
+#define ISFRESH(t)	(VI(t)->op == VO_NEW && VI(t)->ver == V->st.v[VK_TAGS])
+
+/* the loops around here change this, too: those that did not know it begin again.
+   'which': 0: these kinds of memory; 1: these slots of the region's function */
+void vchanges (VC *V, int which, uint64_t m) {
+  int l;
+  for (l = V->cur; l; l = V->lp[l].outer) {
+    const VLoop *L = &V->lp[l];
+    if (L->mem || (m & ~(which ? L->up : L->kill)) == 0) continue;
+    (which ? V->fr[L->f].sc->up : V->fr[L->f].sc->kill)[VAT_(L->f, L->head)] |= m;
+    V->redo = l; V->R->why = "v:again";
+  }
+}
+
+/* one that changes something: here, and no exit from before it is good after it */
+VR veffect (VC *V, int op, int ty, VR a, VR b, VR c, int k) {
+  VBlock *B = &V->bl[V->st.block];
+  VR before = B->last, r = append(V, op, ty, a, b, c, k, V->st.block);
+  if (B->store == 0) { B->store = r; B->before = before; B->osnap = V->st.snap; }
+  V->st.snap = 0;
+  return r;
+}
+
+void vwrite (VC *V, int op, int ty, VR a, VR b, VR c, VR d, int k, int mem) {
+  VR r;
+  vchanges(V, 0, VBIT(mem));
+  r = veffect(V, op, ty, a, b, c, k);
+  VI(r)->d = d; VI(r)->ver = V->st.v[mem];
+  V->st.v[mem] = r;
+}
+
+static void vstore (VC *V, VR a, VR b, int k, VR v, int mem) {
+  vwrite(V, VO_STORE, VI(v)->ty, a, b, v, b ? PURE(VO_NEG, TY_INT, b, 0, 0) : 0, k, mem);
+}
+
+/* what was read of memory of kind 'mem' does not hold any more */
+static void vclobber (VC *V, int mem) {
+  vchanges(V, 0, VBIT(mem));
+  V->st.v[mem] = append(V, VO_NOP, 0, 0, 0, 0, 0, V->st.block);
+}
+
+/* A tag of type 'ty' (0: any; TY_MIX: a number) in a table became 'to' */
+static void vtagged (VC *V, int ty, int to, VR r) {
+  int num = ISNUMTY(ty) || ty == TY_MIX, tonum = ISNUMTY(to) || to == TY_MIX, k;
+  uint64_t m = VBIT(VK_TAGS);
+  if (ty == 0) m |= VBIT(7) | VBIT(8) | VBIT(VK_NUM) | VBIT(VK_OTHER);
+  else if (ty != TY_NIL && !num) m |= VBIT(VK_OTHER);
+  if (num) {
+    if (ty != TY_FLT && to != TY_INT) m |= VBIT(VK_TAG(TY_INT));
+    if (ty != TY_INT && to != TY_FLT) m |= VBIT(VK_TAG(TY_FLT));
+    if (!tonum) m |= VBIT(VK_NUM) | VBIT(VK_OTHER);
+  }
+  vchanges(V, 0, m);
+  for (k = 0; m >> k; k++) if (m >> k & 1) V->st.v[k] = r;
+}
+
+/* 'v' becomes the value at a + 8 * -b + k, with the tag at a + b + kt, where one of
+   type 'ty' is ('vtagged') */
+static void vassign (VC *V, VR a, VR b, int k, int kt, VR v, int ty, int mem) {
+  int to = VI(v)->ty, tag = to != ty || to == TY_STR || to == TY_BOOL;  /* (strings
+                                                                    have two tags) */
+  VR r;
+  if (to == TY_MIX) {
+    vwrite(V, VO_PUTNUM, to, a, b, VI(v)->b, VI(v)->a,
+           mem == VK_NUM ? kt + 1 - (int)sizeof(unsigned) : VFIELD + k, mem);
+    r = V->st.v[mem];
+  }
+  else if (to == TY_NIL || to == TY_BOOL) {
+    vwrite(V, VO_STAG, to, a, b, v, 0, kt, mem);
+    r = V->st.v[mem];
+  }
+  else {
+    vstore(V, a, b, k, v, mem);
+    r = tag ? append(V, VO_STAG, to, a, b, v, kt, V->st.block) : 0;
+  }
+  if (to == ty && to != TY_MIX) return;
+  if (!VISUP(mem)) vtagged(V, ty, to, r);
+  else if (!luaJ_mutated("t2.val.uptag")) { vchanges(V, 0, VBIT(VK_UPTAG)); V->st.v[VK_UPTAG] = r; }
+}
+
+/* the type of the value with the tag at a + b + k, '*ty' being that of the one seen
+   there: what was stored last, or else checked (0: any, that is not); 'up': that of
+   an upvalue */
+static void vchktag (VC *V, int *ty, VR a, VR b, int k, int up) {
+  const VIns *i = VI(V->st.v[up ? VK_UPTAG : VK_TAGS]);
+  if (i->op == VO_STAG && i->a == a && i->b == b && i->k == k) {
+    *ty = i->ty; V->at = V->st.block;
+  }
+  else if (*ty) vemit(V, VO_TAG, *ty, a, b, 0, k, up ? VK_UPTAG : VK_TAG(*ty));
+}
+
+/* 'a' gets the object 'b': what the collector has to know; and more (VB_*) */
+void vbarrier (VC *V, VR a, VR b, int k) {
+  int ty = VI(k == VB_WATCH ? a : b)->ty;
+  if (ISPTR(ty) && ty != TY_CFN && ty != TY_LUD)
+    append(V, VO_BARR, 0, a, b, 0, k, V->st.block);
+}
+
+/* 't' has the keys of the table that was seen, at the same nodes, and no others */
+int vlayout (VC *V, VR t) {
+  Table *h = (Table *)V->ex[t];
+  int id = 0;
+  if (ISFRESH(t)) return 1;
+  if (h == NULL || (!isdummy(h) && (id = luaJ_givelid(V->R->L, h)) == 0))
+    return fail(V->R, "v:layout");
+  if (id) WORLD(VO_LID, 0, t, 0, id);
+  else PURE(VO_IS, 0, WORLD(VO_PTR, TY_INT, t, 0, (int)offsetof(Table, node)),
+            vkint(V, (lua_Integer)(uintptr_t)h->node), 0);
+  V->floor = V->at;
+  return 1;
+}
+
+/* the metatable of 't', or 0 if there is none */
+VR vmeta (VC *V, VR t) {
+  Table *h = (Table *)V->ex[t];
+  VR m;
+  if (ISFRESH(t) && VI(t)->exact == V->st.v[VK_WORLD]) return VI(t)->c;  /* (as it was
+                                              set on this way, and in this turn) */
+  m = WORLD(VO_PTR, TY_TAB, t, 0, (int)offsetof(Table, metatable));
+  if (h == NULL || h->metatable == NULL) PURE(VO_IS, 0, m, vkint(V, 0), 0);
+  else { PURE(VO_NZ, 0, m, 0, 0); V->ex[m] = h->metatable; }
+  V->floor = V->at;
+  return h && h->metatable ? m : 0;
+}
+
+/* the field 'key' of the table that was seen.  One that is absent is so in all tables of
+   that layout; but not when the collector made a key dead (it had no value) */
+const TValue *vseenkey (VC *V, Table *h, const TString *key) {
+  const TValue *o = luaH_Hgetshortstr(h, (TString *)(uintptr_t)key);
+  unsigned i;
+  if (isabstkey(o) && !luaJ_mutated("t2.val.deadkey"))
+    for (i = 0; i < sizenode(h); i++)
+      if (keyisdead(gnode(h, i))) V->R->why = "v:dead key";
+  return o;
+}
+
+/* the metatable 'm' (0: none) has no metamethod 'e' */
+void vhasnt (VC *V, VR m, TMS e) {
+  int f = V->floor;
+  if (m && vlayout(V, m) && !isabstkey(vseenkey(V, (Table *)V->ex[m], VEVENT(V, e))))
+    V->R->why = "v:metamethod";
+  V->floor = f;
+}
+
+void vnometa (VC *V, VR t, TMS e) {  /* and 't' */
+  int f = V->floor;
+  VR m = vmeta(V, t);
+  vhasnt(V, m, e);
+  V->floor = f;
+}
+
+/* the value of type 'ty' at a + 8 * -b + k, whose tag, at a + b + kt, was checked;
+   'o': what was seen there */
+VR vtyped (VC *V, int ty, VR a, VR b, int k, int kt, int mem, const TValue *o) {
+  VR r;
+  if (ty == TY_NIL) return vkbits(V, TY_NIL, 0);
+  r = vload(V, ty, a, b, ty == TY_BOOL ? kt : k, mem);
+  if ((iscollectable(o) || ttislcf(o)) && V->ex[r] == NULL && vtypeof(o) == ty)
+    V->ex[r] = val_(o).p;
+  return r;
+}
+
+/* a counted loop around where 'x' is the index, or that plus ('*sub' -1: minus)
+   something that it does not change ('*inv'), or 0 */
+int vinduct (VC *V, VR x, VR *inv, int *sub) {
+  const VIns *i = VI(x);
+  int l;
+  *inv = 0; *sub = 1;
+  for (l = V->cur; l; l = V->lp[l].outer) {
+    const VLoop *L = &V->lp[l];
+    if (L->a < 0 || L->left) continue;
+    if (L->iv == 0) continue;
+    if (L->iv == x) return l;
+    if ((i->op != VO_ADD && i->op != VO_SUB) || ISK(i->b)) continue;
+    if (i->a == L->iv && i->op == VO_ADD && vdom(V, VI(i->b)->block, L->pre)) {
+      *inv = i->b; return l;
+    }
+    if (i->b == L->iv && vdom(V, VI(i->a)->block, L->pre)) {
+      if (i->op == VO_SUB) *sub = -1;
+      *inv = i->a; return l;
+    }
+  }
+  return 0;
+}
+
+/* does a loop from the current one to 'l' change memory of kind 'mem'? */
+static int vkills (const VC *V, int l, int mem) {
+  int j;
+  for (j = V->cur; j; j = V->lp[j].outer) {
+    if (V->lp[j].kill >> mem & 1) return 1;
+    if (j == l) break;
+  }
+  return 0;
+}
+
+/* what is index + k in the first turn of 'L', see 'vinduct', is the result plus 'kf' */
+VR vfirst (VC *V, const VLoop *L, VR inv, int sub, lua_Integer k, int *kf) {
+  VR from = inv == 0 ? L->init : viarith(V, sub > 0 ? VO_ADD : VO_SUB, inv, L->init);
+  from = vbase(V, vaddk(V, from, k), &k);
+  if (k > 128 || k < -127) { from = vaddk(V, from, k); k = 0; }
+  *kf = (int)k;
+  return from;
+}
+
+/* the item b + k of table 't', with array 'arr', exists and has type 'ty'.
+   'floor' is where that is known */
+int vitemchk (VC *V, VR t, VR arr, VR b, lua_Integer k, int *pty) {
+  VR inv;
+  const TRFact *far = vfact(V, VF->code + V->pc);
+  int ty = *pty, sub, l = b ? vinduct(V, b, &inv, &sub) : 0, f;
+  if (far && far->here & OWN_EACH) l = 0;
+  if (l && vdom(V, VI(t)->block, V->lp[l].pre) &&
+      (!vkills(V, l, VK_TAG(ty)) || luaJ_mutated("t2.val.all"))) {  /* all of the loop at once */
+    VLoop *L = &V->lp[l];
+    int cur = V->cur;
+    VState st = V->st;
+    VR from;
+    int kf;
+    if (L->run == ty && L->tab == t && inv == 0 && k == 0) return L->first;
+    V->cur = L->outer; V->st.block = L->pre; V->st.snap = V->bl[L->pre].snap;
+    from = vfirst(V, L, inv, sub, k, &kf);
+    vemit(V, VO_ALL, ty, t, from, L->count, VALLK(kf, sub * L->step), VK_TAG(ty));
+    V->cur = cur; V->st = st;
+    return V->at;
+  }
+  WORLD(VO_BOUND, 0, t, b, (int)k - 1);
+  f = V->at;
+  V->floor = f;
+  vchktag(V, pty, arr, b, (int)(k - 1) + (int)sizeof(unsigned), 0);
+  V->floor = 0;
+  return vdom(V, f, V->at) ? V->at : f;
+}
+
+static VR vanyfield (VC *V, VR t, VR i, TRFact *f);
+static void vsetany (VC *V, VR t, VR b, VR name, int k, VR v);
+
+/* (that of an example, 'vreal', has the tag of its type, but maybe no object) */
+static void vrawcopy (TValue *o, const TValue *from) {
+  o->value_ = from->value_; settt_(o, rawtt(from));
+}
+
+/* what table 'h' has at 'k' */
+static void vrawget (const Table *h, const TValue *k, TValue *o) {
+  Table *t = (Table *)(uintptr_t)h;
+  if (ttisshrstring(k)) vrawcopy(o, luaH_Hgetshortstr(t, tsvalue(k)));
+  else luaH_get(t, k, o);
+}
+
+/* did a value of any type have several types at this instruction? */
+int vseveral (VC *V) {
+  const TRFact *f = vfact(V, (const void *)(uintptr_t)(ADDR(VF->code + V->pc) | OWN_ANY));
+  return f && (f->here & OWN_AGAIN);
+}
+
+/* 'r' as a value of any type, in a spare slot */
+VR vways (VC *V, VR r) {
+  int ty;
+  VR w;
+  if (VI(r)->ty == TY_WAYS) return r;
+  VDECIDED(r);
+  if (VISOBJ(r)) r = vreal(V, r);
+  ty = VI(r)->ty;
+  w = append(V, VO_ANY, TY_WAYS, 0, 0, 0, vanyto(V, r, V->st.block), V->st.block);
+  V->ity[w] = (unsigned char)(ty < TY_OPT ? ty : TY_NIL);
+  return w;
+}
+
+/* t[i], where i is a string or an object; 'v': the value to be stored, or 0 */
+static VR vkeyed (VC *V, VR t, VR i, VR v) {
+  TRFact *f = (TRFact *)(uintptr_t)vfact(V, VF->code + V->pc);
+  Table *h = (Table *)V->ex[t];
+  int ty = VI(i)->ty, k;
+  VR r = 0, node;
+  TValue key, o;
+  if (!ISPTR(ty) || ty == TY_LUD || ty == TY_CFN) i = vways(V, i);
+  setnilvalue(&o);  /* (absent, or not known) */
+  if (h && V->ex[i]) {
+    setgcovalue(V->R->L, &key, (GCObject *)V->ex[i]);
+    if (ttisshrstring(&key) && ISK(i)) return vnamed(V, t, tsvalue(&key), v);
+    vrawget(h, &key, &o);
+  }
+  ty = vtypeof(&o);
+  if (f || h == NULL || V->ex[i] == NULL || ttislngstring(&key) || ty == 0 ||
+      (v ? VI(v)->ty != ty || ty > TY_FLT : ty == TY_NIL)) {
+    if (v == 0) return vanyfield(V, t, i, f);
+    vsetany(V, t, 0, i, 0, v);
+    return 0;
+  }
+  node = WORLD(VO_FIND, TY_TAB, t, i, 0);
+  V->floor = V->at;
+  vemit(V, VO_TAG, ty, node, 0, 0, (int)offsetof(TValue, tt_), VK_TAG(ty));
+  V->floor = 0;
+  if (V->R->why) return 1;
+  if (v == 0) {  /* (any field may be this one: it stays here) */
+    if (ty == TY_NIL) return vkbits(V, TY_NIL, 0);
+    r = append(V, VO_LOAD, ty, node, 0, 0, ty == TY_BOOL ? (int)offsetof(TValue, tt_) : 0,
+               V->st.block);
+    if (iscollectable(&o) || ttislcf(&o)) V->ex[r] = val_(&o).p;
+    return r;
+  }
+  for (k = VK_FIELD0; k < 64; k++) vchanges(V, 0, VBIT(k));
+  vstore(V, node, 0, 0, v, VK_FIELD0);
+  node = append(V, VO_NOP, 0, 0, 0, 0, 0, V->st.block);
+  for (k = VK_FIELD0; k < 64; k++) V->st.v[k] = node;
+  return 0;
+}
+
+/* the item of a table that was seen */
+int vseen (VC *V, VR t, lua_Integer k, TValue *o) {
+  Table *h = (Table *)V->ex[t];
+  if (h == NULL || h->asize == 0) return 0;
+  if (l_castS2U(k) - 1u >= h->asize || tagisempty(*getArrTag(h, k - 1))) k = 1;
+  if (tagisempty(*getArrTag(h, k - 1))) return 0;
+  farr2val(h, k - 1, *getArrTag(h, k - 1), o);
+  return vtypeof(o);
+}
+
+int vistab (VC *V, VR r) {
+  if (VI(r)->ty != TY_TAB) vwant(V, r, TY_TAB);
+  return VI(r)->ty == TY_TAB || fail(V->R, "v:no table");
+}
+
+/* what is in slot 'at' (as k >> 2 of a VO_TMP), a 'ty', left there by 'g' */
+VR vtmp (VC *V, VR g, int at, int ty, VR sn) {
+  VR r = append(V, VO_TMP, ty == TY_MIX ? TY_FLT : ty, g, 0, 0,
+                at << 2 | (ty == TY_MIX), V->st.block);
+  VI(r)->d = sn;
+  if (ty == TY_NIL) return vkbits(V, TY_NIL, 0);
+  if (ty != TY_MIX) return r;
+  g = append(V, VO_TMPI, TY_INT, g, 0, 0, at << 2, V->st.block);
+  return append(V, VO_NUM, TY_MIX, r, g, 0, 0, V->st.block);
+}
+
+/* the item b + k of 't' of type 'ty', or that with the key 'name', wherever it is: by
+   way of a slot */
+VR vany (VC *V, VR t, VR b, VR name, int k, int ty) {
+  VR sn = vsnapnow(V), g = append(V, VO_GET, 0, t, b, name, k, V->st.block), r;
+  VI(g)->d = sn;
+  if (V->tmp == 0) V->tmp = 1;
+  if (ty == TY_WAYS) {  /* (the next one comes to the same slot) */
+    if (V->tmp >= VMAXSPARE) { V->R->why = "v:types"; return 1; }
+    VI(append(V, VO_COPY, 0, 0, 0, 0, VSPARE | V->tmp, V->st.block))->d = VSPARE;
+    return append(V, VO_ANY, TY_WAYS, 0, 0, 0, V->tmp++, V->st.block);
+  }
+  if (ty >= TY_OPT) {  /* that, or a nil */
+    r = append(V, VO_TMP, ty -= TY_OPT, g, 0, 0, 2, V->st.block);
+    g = append(V, VO_TMPIS, TY_INT, g, 0, 0, ty, V->st.block);
+    VI(r)->d = VI(g)->d = sn;
+    return append(V, VO_OPT, TY_OPT, r, g, 0, 0, V->st.block);
+  }
+  return vtmp(V, g, 0, ty, sn);
+}
+
+/* that item becomes 'v', by way of a slot, too */
+static void vsetany (VC *V, VR t, VR b, VR name, int k, VR v) {
+  int mix = VI(v)->ty == TY_MIX, j;
+  VR sn = vsnapnow(V);
+  if (V->tmp == 0) V->tmp = 1;
+  append(V, VO_PUT, 0, mix ? VI(v)->a : v, 0, 0, VTMP, V->st.block);
+  if (mix) append(V, VO_PUT, 0, VI(v)->b, 0, 0, VTAGOF | VTMP, V->st.block);
+  vwrite(V, VO_SET, 0, t, b, name, sn, k, VK_ARR);
+  vtagged(V, 0, VI(v)->ty == TY_WAYS ? 0 : VI(v)->ty, V->st.v[VK_ARR]);
+  for (j = VK_ITEM(TY_INT); j <= VK_ITEM(TY_TAB); j++) vclobber(V, j);
+  if (name) {  /* (a new key may move the nodes) */
+    if (!luaJ_mutated("t2.val.setvworld")) vclobber(V, VK_WORLD);
+    for (j = VK_FIELD0; j < 64; j++) vclobber(V, j);
+  }
+  vclobber(V, VK_KEYS);
+}
+
+/* the item b + k of 't' becomes 'v'; 'ty': what was there, TY_NIL: that or nil, or
+   it may be the item after the last one */
+static void vputitem (VC *V, VR t, VR b, lua_Integer k, VR v, int ty) {
+  int vt = VI(v)->ty, num = ISNUM(v);
+  const TRFact *f = vfact(V, VF->code + V->pc);
+  VR arr;
+  if (f && (f->here & (OWN_SET | OWN_AGAIN))) { vsetany(V, t, b, 0, (int)k, v); return; }
+  if (ty == TY_NIL) {
+    vnometa(V, t, TM_NEWINDEX);
+    if (vt == TY_NIL) { WORLD(VO_BOUND, 0, t, b, (int)k - 1); ty = 0; }
+    else {
+      V->ity[t] = (unsigned char)vt;
+      vwrite(V, VO_GROW, num ? TY_MIX : vt, t, b, 0, vsnapnow(V), (int)k - 1, VK_ARR);
+      if (num) ty = TY_MIX;
+      else if (vt != TY_TAB && vt != TY_STR && vt != TY_BOOL) ty = 0;  /* (variants) */
+    }
+    arr = ARRAYOF(t);
+  }
+  else {
+    arr = ARRAYOF(t);
+    V->floor = vitemchk(V, t, arr, b, k, &ty);
+    if (ty == TY_NIL && !luaJ_mutated("t2.val.nilset")) vnometa(V, t, TM_NEWINDEX);
+  }                                                   /* (a nil was just stored) */
+  if (V->R->why) return;
+  vbarrier(V, t, v, VB_TABLE);
+  vassign(V, arr, b, (int)-k * 8, (int)(k - 1) + (int)sizeof(unsigned), v, ty,
+          vt == TY_MIX ? VK_NUM : VK_ITEM(vt));
+  if (vt == TY_MIX) { vclobber(V, VK_ITEM(TY_INT)); vclobber(V, VK_ITEM(TY_FLT)); }
+  else if (num) vclobber(V, VK_NUM);
+  V->floor = 0;
+}
+
+/* the number of either type at a + b, 'k' as in VO_ITEMN and 'kt' as in VO_ITEMT */
+static VR vnumber (VC *V, VR a, VR b, int k, int kt, int mem) {
+  VR r = vemit(V, VO_ITEMN, TY_FLT, a, b, 0, k, mem);
+  VR tag = vemit(V, VO_ITEMT, TY_INT, a, b, 0, kt, mem);
+  if (VI(tag)->d && VI(tag)->d != r) VI(r)->exact = 1;
+  else VI(tag)->d = r;  /* (who needs the tag needs the integer) */
+  return PURE(VO_NUM, TY_MIX, r, tag, 0);
+}
+
+/* does table 't' have no item at the index 'b' + 'k' of the next turn of the region's
+   loop?  Then its turns append items */
+static int vappends (const VC *V, VR t, VR b, lua_Integer k) {
+  const VLoop *L = &V->lp[V->cur];
+  const Table *h = (const Table *)V->ex[t];
+  const TValue *o = s2v(V->R->base + (L->a < 0 ? 0 : L->a));
+  if (V->f || !V->cur || L->outer || L->a < 0 || L->iv != b || h == NULL ||
+      !ttisinteger(o) || ivalue(o) <= 0 || !ttisinteger(o + 1) || !ttisinteger(o + 2)) return 0;
+  k = intop(+, k - 1, intop(+, ivalue(o + 1), ivalue(o + 2)));
+  return l_castS2U(k) >= h->asize || tagisempty(*getArrTag(h, k));
+}
+
+/* '*o' is a value of type 'ty' (0: any but nil) that the table which was seen as 't' has
+   anywhere, or nil.  Its type, or 0 */
+static int vsuchitem (VC *V, VR t, int ty, TValue *o) {
+  const Table *h = (const Table *)V->ex[t];
+  int i, is, n = h == NULL || isdummy(h) ? 0 : (int)sizenode(h);
+  for (i = 1; h != NULL && i <= 64 && i <= (int)h->asize; i++)
+    if ((is = vseen(V, t, i, o)) != 0 && (is == ty || ty == 0)) return is;
+  for (i = 0; i < 64 && i < n; i++) {
+    vrawcopy(o, gval(gnode(h, i)));
+    if ((is = vtypeof(o)) != TY_NIL && (is == ty || ty == 0)) return is;
+  }
+  setnilvalue(o);
+  return 0;
+}
+
+VR vitem (VC *V, VR t, VR i, VR v) {
+  const TRFact *f = vfact(V, VF->code + V->pc);
+  TValue o;
+  lua_Integer k;
+  VR b, arr, r;
+  int ty, vt = v ? VI(v)->ty : 0, tag, some, far = 0;
+  if (!ISTAB(t)) return 1;
+  if (ISNUM(i)) i = vtoint(V, i);
+  if (V->R->why) return 1;
+  if (VI(i)->ty != TY_INT) return vkeyed(V, t, i, v);
+  b = vbase(V, i, &k);
+  if (k > (1 << 27) || k < -(1 << 27)) { V->R->why = "v:index"; return 1; }
+  if (v && vt == TY_WAYS) { vsetany(V, t, b, 0, (int)k, v); return 0; }
+  setnilvalue(&o);
+  if (f && f->tag) { settt_(&o, cast_byte(f->tag)); ty = vtypeof(&o); setnilvalue(&o); }
+  else if ((ty = vseen(V, t, b ? 1 : k, &o)) == 0) {
+    ty = V->ity[t];
+    if (ty == 0 && v == 0 && (ty = vsuchitem(V, t, 0, &o)) != 0)
+      far = ((const Table *)V->ex[t])->asize == 0;  /* (its items are in the hash part) */
+  }
+  else if (v && f == NULL && vappends(V, t, b, k)) ty = 0;
+  ty = vexpect(V, VF->code + V->pc, ty);
+  if (v == 0 && ty == 0 && f == NULL && b && vinduct(V, b, &arr, &tag))
+    ty = TY_FLT;  /* (a table that a loop goes through will have items) */
+  if (v == 0 && f && (f->here & (9 | OWN_AGAIN))) {  /* 'types': those that were seen */
+    int seen = f->types | (ty ? 1 << ty : 0);
+    if (seen & 1 << TY_POS) seen = (seen & ~(1 << TY_POS)) | 1 << TY_NIL;
+    ((TRFact *)(uintptr_t)f)->types = seen;
+    if ((some = voptseen(seen)) != 0) {
+      r = vany(V, t, b, 0, (int)k, TY_OPT + some);
+      if (vtypeof(&o) != some) vsuchitem(V, t, some, &o);
+      if (iscollectable(&o)) V->ex[VI(r)->a] = val_(&o).p;
+      return r;
+    }
+  }
+  if (v == 0 && f && (f->here & OWN_AGAIN)) {
+    r = vany(V, t, b, 0, (int)k, TY_WAYS);
+    V->ity[r] = (unsigned char)vexpect(V, VF->code + V->pc, ty);
+    if ((iscollectable(&o) || ttislcf(&o)) && vtypeof(&o) == V->ity[r]) V->ex[r] = val_(&o).p;
+    return r;
+  }
+  if (v) {
+    if (ty == 0 || (f && (f->here & 9)) || (k == 1 && b && VI(b)->op == VO_LEN))
+      ty = TY_NIL;  /* (it was not there once, or never is) */
+    else if (ISNUM(v) && ISNUMTY(ty) && vt != ty) ty = TY_MIX;
+    vputitem(V, t, b, k, v, ty);
+    return 0;
+  }
+  if (ISNUMTY(ty) && f && (f->here & (9 | OWN_SET)) == 1) {
+    VR sn = vsnapnow(V);
+    r = append(V, VO_GETA, ty, t, b, 0, (int)k, V->st.block);
+    VI(r)->d = sn;
+  }
+  else if (far || ty == 0 || ty == TY_NIL || (f && (f->here & 9)))
+    r = vany(V, t, b, 0, (int)k, ty ? ty : TY_FLT);
+  else {
+    arr = ARRAYOF(t);
+    V->floor = vitemchk(V, t, arr, b, k, &ty);
+    if (ty == TY_NIL && !luaJ_mutated("t2.val.nilget")) vnometa(V, t, TM_INDEX);
+    if (V->R->why) return 1;
+    tag = (int)(k - 1) + (int)sizeof(unsigned);
+    if (ty == TY_MIX) r = vnumber(V, arr, b, (int)k, tag, VK_NUM);
+    else r = vtyped(V, ty, arr, b, (int)-k * 8, tag, VK_ITEM(ty), &o);
+    V->floor = 0;
+  }
+  if ((iscollectable(&o) || ttislcf(&o)) && V->ex[r] == NULL && vtypeof(&o) == VI(r)->ty)
+    V->ex[r] = val_(&o).p;  /* (what was just stored there has its own) */
+  return r;
+}
+
+/* item 'i' of 't', which is there, and nil after that */
+VR vtake (VC *V, VR t, VR i) {
+  lua_Integer k;
+  VR r = vitem(V, t, i, 0), b = vbase(V, i, &k);
+  if (V->R->why || VI(r)->ty == TY_NIL) return (VR)!fail(V->R, "v:item type");
+  vputitem(V, t, b, k, vkbits(V, TY_NIL, 0), VI(r)->ty);
+  return r;
+}
+
+/* the same for the field at a + k, which may just have been written */
+static VR vnumfield (VC *V, VR a, int k, int mem) {
+  VR m = V->st.v[mem];
+  for (; VI(m)->op == VO_STORE || VI(m)->op == VO_PUTNUM; m = VI(m)->ver) {
+    const VIns *i = VI(m);
+    int put = (i->op == VO_PUTNUM);
+    if (i->b != 0) break;
+    if (i->k - (put ? VFIELD : 0) != k) continue;
+    if ((i->a != a && !luaJ_mutated("t2.val.numalias")) || (!put && !ISNUM(i->c))) break;
+    return put ? PURE(VO_NUM, TY_MIX, i->d, i->c, 0) : i->c;
+  }
+  return vnumber(V, a, 0, VFIELD + k, VFIELD + k, mem);
+}
+
+/* field 'key' of what does not have it, by its metatable 'm' */
+VR vinheritm (VC *V, VR m, const TString *key) {
+  const TString *ix = VEVENT(V, TM_INDEX);
+  if (m && vlayout(V, m) && !isabstkey(vseenkey(V, (Table *)V->ex[m], ix))) {
+    m = vnamed(V, m, ix, 0);
+    if (V->R->why || VI(m)->ty != TY_TAB || V->deep == 8) {
+      if (V->R->why == NULL) V->R->why = "v:__index";
+      return 1;
+    }
+    V->deep++;
+    m = vnamed(V, m, key, 0);
+    V->deep--;
+    return m;
+  }
+  return vkbits(V, TY_NIL, 0);
+}
+
+/* field 'key' of 't', a 'ty' (TY_OPT + ty: or nil, that is not inherited either), which
+   may be in another node each time.  A check that fails leaves the value in the slot VTMP */
+static VR vfound (VC *V, VR t, VR key, int ty) {
+  int opt = ty >= TY_OPT, mem = VK_FIELD((const TString *)V->ex[key]);
+  VR node = WORLD(VO_FIND, TY_TAB, t, key, 0), is = 0, r;
+  if (V->tmp == 0) V->tmp = 1;
+  if (opt) is = TAGGED(VO_ATIS, TY_INT, node, t, ty -= TY_OPT);
+  else {
+    vemit(V, VO_ATTAG, ty, node, 0, 0, ty,
+          ty == TY_MIX && !luaJ_mutated("t2.val.findnum") ? VK_TAGS : VK_TAG(ty));
+    if (!luaJ_mutated("t2.val.findfloor")) V->floor = V->at;
+  }
+  r = ty == TY_MIX ? vnumber(V, node, 0, VFIELD, VFIELD, mem) :  /* (no store uses 'node') */
+      vload(V, ty, node, 0, ty == TY_BOOL ? (int)offsetof(TValue, tt_) : 0, mem);
+  if (!opt && ty == TY_TAB && !vdom(V, V->floor, VI(r)->block)) {
+    /* loaded before a test for nil: what is read from it stays behind this check */
+    VR q = append(V, VO_SOME, TY_TAB, r, 0, 0, 0, V->st.block);
+    V->ex[q] = V->ex[r]; r = q;
+  }
+  V->floor = 0;
+  return opt ? append(V, VO_OPT, TY_OPT, r, is, 0, 0, V->st.block) : r;
+}
+
+/* what 'key' of 'h' is, there or by its metatables ('*o'); 0: not known */
+int vlookup (VC *V, const Table *h, const TValue *key, TValue *o) {
+  int i;
+  for (i = 0; h != NULL && i < 8; i++) {
+    const TValue *ix;
+    setnilvalue(o);
+    vrawget(h, key, o);
+    if (!ttisnil(o) || h->metatable == NULL) return 1;
+    ix = luaH_Hgetshortstr(h->metatable, VEVENT(V, TM_INDEX));
+    if (ttisnil(ix)) return 1;
+    h = ttistable(ix) ? hvalue(ix) : NULL;
+  }
+  return 0;
+}
+
+/* the types that fields named 'key' had in this region so far, with those of 'types' */
+static int vnametypes (VC *V, const void *key, int types) {
+  unsigned i = (unsigned)((uintptr_t)key >> 4) % 32u;
+  if (V->names[i].key != key) { V->names[i].key = key; V->names[i].types = 0; }
+  return V->names[i].types |= types;
+}
+
+/* does the slot that 't' comes from hold no table now? (a version made when it does is
+   better: no guess, so that a check fails and leads to one) */
+static int vother (VC *V, VR t) {
+  if (VI(VI(t)->a)->op == VO_SLOTV) t = VI(t)->a;
+  if (VI(t)->op != VO_SLOT && VI(t)->op != VO_SLOTV) return 0;
+  return V->R->base + VI(t)->k < V->R->L->stack_last.p &&
+         !ttistable(s2v(V->R->base + VI(t)->k));
+}
+
+/* field 'key', a string or an object, of tables of more than one layout, or what their
+   metatables lead to.  'f->types': the types that were seen */
+static VR vanyfield (VC *V, VR t, VR key, TRFact *f) {
+  const Table *all = ISK(key) ? NULL : (const Table *)V->ex[t];
+  const Table *h = V->ex[key] ? (const Table *)V->ex[t] : NULL;
+  TValue u, k, o_, *o = &o_;
+  int seen = f ? f->types : 0, ty, some, i, known;
+  VR r;
+  if (!ISTAB(t)) return 1;
+  setnilvalue(o); setnilvalue(&u);
+  if (h) setgcovalue(V->R->L, &k, (GCObject *)V->ex[key]);
+  if ((known = vlookup(V, h, &k, o)) != 0) seen |= 1 << (ttisnil(o) ? TY_NIL : vtypeof(o));
+  if (all != NULL && ttisnil(o)) {  /* what others have there it may have later */
+    for (i = 0; i < 64 && i < (int)sizenode(all) && isempty(gval(gnode(all, i))); i++) ;
+    if (i < 64 && i < (int)sizenode(all)) {
+      vrawcopy(o, gval(gnode(all, i)));
+      seen |= 1 << vtypeof(o) | 1 << TY_NIL;
+    }
+  }
+  if (f && f->tag) {
+    settt_(&u, cast_byte(f->tag));
+    seen |= isabstkey(&u) ? 1 << TY_POS : 1 << vtypeof(&u);  /* (nil, but inherited) */
+  }
+  if (ISK(key) && (ty = vnametypes(V, V->ex[key], seen)) && seen == 0 && !vother(V, t))
+    seen = ty;
+  some = seen & ~(1 << TY_NIL | 1 << TY_POS);
+  for (ty = 1; ty < TY_NIL && some != 1 << ty; ty++) ;
+  if (some == 0 && seen) ty = TY_NIL;
+  else if (some == (1 << TY_INT | 1 << TY_FLT) && (some == seen || (f && f->tag && !ttisnil(&u))))
+    ty = TY_MIX;  /* (only an example had a nil: maybe one for another way) */
+  else if (seen == 0) ty = TY_FLT;  /* (it will tell) */
+  else if (ty == TY_NIL || (some != seen && ty > TY_TAB)) ty = TY_WAYS;
+  else if (some != seen) ty += TY_OPT;
+  if (f) f->types = seen;
+  if (seen != 0 && ISK(key) && strisshr((const TString *)V->ex[key]) && !(seen >> TY_POS & 1) &&
+      ty != TY_NIL && ty != TY_WAYS &&
+      (h == NULL ? ty != TY_FN && ty != TY_CFN :  /* (methods are inherited, most often) */
+       known && (ttisnil(o) ||  /* (it does not inherit it) */
+                 !isempty(luaH_Hgetshortstr((Table *)(uintptr_t)h, tsvalue(&k))))) &&
+      !luaJ_mutated("t2.val.find"))
+    r = vfound(V, t, key, ty);
+  else
+    r = vany(V, t, 0, key, 0, ty);
+  if ((known || all != NULL) && (iscollectable(o) || ttislcf(o)))
+    V->ex[ty >= TY_OPT && ty != TY_WAYS ? VI(r)->a : r] = val_(o).p;
+  if (ty == TY_WAYS) V->ity[r] = (unsigned char)vtypeof(o);
+  return r;
+}
+
+/* the same for the field of this instruction, once its layout did not tell */
+VR vanynamed (VC *V, VR t, const TString *key) {
+  VR name = vkbits(V, TY_STR, ADDR(key));
+  V->R->why = NULL;
+  V->ex[name] = (void *)(uintptr_t)key;
+  return vanyfield(V, t, name, (TRFact *)(uintptr_t)vfact(V, VF->code + V->pc));
+}
+
+/* Is field 'key' of 't' read or stored at the place that was seen?  If there were other
+   layouts ('f') the key may still be there ('vnamed', VO_KEY), unless that failed, too;
+   'any': or else ('f->here') */
+static int vfixed (VC *V, VR t, const TString *key, const TRFact *f, int any) {
+  Table *h = (Table *)V->ex[t];
+  const TValue *o;
+  if (h == NULL || ISFRESH(t)) return h != NULL;
+  if (f && (f->here & any)) return 0;
+  if (f && (f->here & OWN_EACH)) VI(t)->exact = 1;
+  if (!VI(t)->exact) return 1;
+  o = vseenkey(V, h, key);
+  return V->R->why == NULL && !isempty(o);
+}
+
+/* field 'key' by the layout that was seen, unless that failed twice, or that one does not
+   tell (a dead key) */
+VR vgetfield (VC *V, VR t, const TString *key) {
+  const TRFact *f = vfact(V, VF->code + V->pc);
+  Table *h;
+  if (V->R->why || !ISTAB(t)) return 1;
+  h = (Table *)V->ex[t];
+  if (!(h != NULL && isabstkey(vseenkey(V, h, key)) && !isdummy(h) &&
+        luaJ_givelid(V->R->L, h) == 0) &&  /* (large: no layout tells it) */
+      V->R->why == NULL && vfixed(V, t, key, f, OWN_SET | OWN_AGAIN | 1))
+    return vnamed(V, t, key, 0);
+  return vanynamed(V, t, key);
+}
+
+/* field 'key' of 't' becomes 'v': at its place, or by its name if that failed.
+   (Names of metamethods: tier 1, if so) */
+void vsetfield (VC *V, VR t, const TString *key, VR v) {
+  const TRFact *f = vfact(V, VF->code + V->pc);
+  VR name;
+  if (V->R->why || !ISTAB(t)) return;
+  if ((getshrstr(key)[0] == '_' && getshrstr(key)[1] == '_') ||
+      vfixed(V, t, key, f, OWN_SET)) {
+    (void)vnamed(V, t, key, v);
+    return;
+  }
+  name = vkbits(V, TY_STR, ADDR(key));
+  V->ex[name] = (void *)(uintptr_t)key;
+  if (VISOBJ(v)) v = vreal(V, v);
+  if (V->R->why == NULL) vsetany(V, t, 0, name, 0, v);
+}
+
+static VR vinherit (VC *V, VR t, const TString *key) { return vinheritm(V, vmeta(V, t), key); }
+
+/* field 'key' of table 't': loaded, or 'v' is stored */
+VR vnamed (VC *V, VR t, const TString *key, VR v) {
+  const TRFact *g = vfact(V, VF->code + V->pc);
+  const TValue *o;
+  Table *h;
+  const TRFact *f;
+  int ty, off, meta = getshrstr(key)[0] == '_' && getshrstr(key)[1] == '_';
+  VR node, r = 0;
+  if (!ISTAB(t)) return 1;
+  h = (Table *)V->ex[t];
+  if (v && meta) V->R->why = "v:metamethod";
+  if (V->R->why) return 1;
+  if (v && VI(v)->ty == TY_WAYS) {
+    vsetany(V, t, 0, vkbits(V, TY_STR, ADDR(key)), 0, v);
+    return 0;
+  }
+  if (h != NULL && !isabstkey(o = vseenkey(V, h, key)) && !ISFRESH(t) &&
+      (VI(t)->exact || (g && (g->here & OWN_EACH)) || luaJ_givelid(V->R->L, h) == 0)) {
+    WORLD(VO_KEY, 0, t, vkbits(V, TY_STR, ADDR(key)), (int)BARE(nodenc(h, o)));
+    V->floor = V->at;  /* (a large table) */
+  }
+  else if (!vlayout(V, t)) return 1;
+  else o = vseenkey(V, h, key);
+  if (V->R->why) return 1;
+  if ((ty = ttisnil(o) ? TY_NIL : vtypeof(o)) == 0 || (ty == TY_NIL && meta) ||
+      (v && isabstkey(o))) {
+    V->R->why = "v:field"; return 1;
+  }
+  if (isabstkey(o)) r = vinherit(V, t, key);
+  else {
+    vnametypes(V, key, 1 << ty);
+    off = (int)((const char *)o - (const char *)h->node);
+    node = WORLD(VO_PTR, TY_TAB, t, 0, (int)offsetof(Table, node));
+    if (!ISFRESH(t)) {
+      f = v ? vfact(V, VF->code + V->pc) : NULL;
+      if (f && (f->here & (1 | OWN_AGAIN)))
+        ty = 0;  /* (it was another each time) */
+      else if (off < VFIELD / 2)
+        ty = (v && VI(v)->ty == TY_MIX && ISNUMTY(ty)) ? TY_MIX :
+             vexpect(V, VF->code + V->pc, ty);
+      vchktag(V, &ty, node, 0, off + (int)offsetof(TValue, tt_), 0);
+      if (v && (ty == 0 || ty == TY_NIL))  /* the key may be dead */
+        TAGGED(VO_TAG, TY_STR, node, 0, off + (int)offsetof(Node, u.key_tt));
+      V->floor = V->at;
+    }
+    if (v) {
+      if (ty == TY_NIL || (ty == 0 && !luaJ_mutated("t2.val.anymeta")))
+        vnometa(V, t, TM_NEWINDEX);
+      if (!ISNUMTY(ty) && ty != TY_MIX && ty != TY_STR && ty != TY_BOOL)  /* a method,
+                                                                or none, was there */
+        vbarrier(V, t, 0, VB_WATCH);
+      vbarrier(V, t, v, VB_TABLE);
+      if (ty != TY_MIX || off >= VFIELD / 2) v = vonlyflt(V, v);
+      vassign(V, node, 0, off, off + (int)offsetof(TValue, tt_), v, ty, VK_FIELD(key));
+      if (ty == 0 || (ty == TY_NIL) != (VI(v)->ty == TY_NIL)) vclobber(V, VK_KEYS);
+    }
+    else if (ty == TY_MIX) r = vnumfield(V, node, off, VK_FIELD(key));
+    else r = ty == TY_NIL ? vinherit(V, t, key) :
+             vtyped(V, ty, node, 0, off, off + (int)offsetof(TValue, tt_), VK_FIELD(key), o);
+  }
+  V->floor = 0;
+  return r;
+}
+
+/* the slot of the region's function that upvalue 'n' is, now at 'o', or -1.  When a check
+   of that failed: as where the closure is made (each turn of a loop may make one, and
+   that of the turn before has its own variables) */
+static int vupslot (const VC *V, int n, const TValue *o) {
+  const Proto *p = V->fr[0].sc->p, *q = VF->sc->p;
+  const TRFact *f = vfact(V, VF->code + V->pc);
+  const TValue *base = s2v(V->R->base);
+  int i = 0;
+  if (f && (f->here & 1) && q->upvalues[n].instack)
+    for (; i < p->sizep; i++) if (p->p[i] == q) return q->upvalues[n].idx;
+  return (o >= base && o < s2v(V->R->base + p->maxstacksize)) ?
+         (int)((const StackValue *)o - V->R->base) : -1;
+}
+
+/* upvalue 'n': its value, or 'v' is stored.  (Two may be the same variable.)  That
+   may be a slot of the region's function (of an inlined function, or by
+   'debug.upvaluejoin'), which then is read and written itself */
+VR vupval (VC *V, int n, VR v) {
+  const TValue *o = VF->cl->upvals[n]->v.p;
+  int ty = vtypeof(o);
+  VR a, r = 0;
+  if (V->f == 0 || VF->self) a = UPAT(VO_UPV, TY_TAB, 0, n);
+  else {
+    a = UPAT(VO_PTR, TY_TAB, RDS(VFUNC(VF)), (int)UPVOFF(n));
+    a = UPAT(VO_PTR, TY_TAB, a, (int)offsetof(UpVal, v.p));
+  }
+  if (V->alias) {
+    int s = vupslot(V, n, o);
+    if (s >= 0) {
+      UPAT(VO_UPS, 0, a, s);
+      if (v == 0) return RDS(s);
+      vchanges(V, 1, VBIT(s));
+      V->written |= VBIT(s);
+      V->st.s[s] = v; V->st.snap = 0;
+      return 0;
+    }
+    UPAT(VO_NUPS, 0, a, 0);
+  }
+  ty = (v && VI(v)->ty == TY_MIX && ISNUMTY(ty)) ? TY_MIX : vexpect(V, VF->code + V->pc, ty);
+  if (v && ty != TY_MIX) v = vonlyflt(V, v);
+  if (ty == 0 || (v && V->f > 0 && ISPTR(VI(v)->ty))) {  /* (the barrier) */
+    V->R->why = "v:upvalue"; return 1;
+  }
+  vchktag(V, &ty, a, 0, (int)offsetof(TValue, tt_), 1);
+  V->floor = V->at;
+  if (v) {
+    int num = VI(v)->ty == TY_MIX;
+    vbarrier(V, 0, v, n);
+    vassign(V, a, 0, 0, (int)offsetof(TValue, tt_), v, ty,
+            num ? VK_UPNUM : VK_UPV(VI(v)->ty));
+    if (!num) vclobber(V, VK_UPNUM);
+    else { vclobber(V, VK_UPV(TY_INT)); vclobber(V, VK_UPV(TY_FLT)); }
+  }
+  else if (ty == TY_MIX) r = vnumfield(V, a, 0, VK_UPNUM);
+  else {
+    r = vtyped(V, ty, a, 0, 0, (int)offsetof(TValue, tt_), VK_UPV(ty), o);
+    if (ty == TY_INT && VI(r)->op == VO_LOAD) V->ex[r] = (void *)(uintptr_t)o;
+  }
+  V->floor = 0;
+  return r;
+}
+
+#endif

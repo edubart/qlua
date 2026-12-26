@@ -63,7 +63,7 @@ void luaJ_initnames (lua_State *L) {
 /* builtins with hole CFN: library ('luaJ_libfn'; functions of 's' can be
    methods), name, number of arguments, C of the CALL (0: 2 or 0; 3: any),
    stencil.
-   (Others are compiled in regions only: ljit_r_tr.c) */
+   (Others are compiled in regions only: ljit_v.c) */
 static const struct { char lib; const char *name; int n, c, st; } cfnintr[] = {
   {'m', "floor", 1, 0, JIT_ST_CALL__mfloor}, {'m', "ceil", 1, 0, JIT_ST_CALL__mceil},
   {'m', "abs", 1, 0, JIT_ST_CALL__mabs}, {'m', "sqrt", 1, 0, JIT_ST_CALL__msqrt},

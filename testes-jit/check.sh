@@ -103,7 +103,7 @@ dumpcheck() {  # the code compiled for the benchmarks and for suite/programs (du
 dump1() { cd "$(dirname "$1")" && env -i LUA_JIT_THRESHOLD=64 LUA_JIT_DUMP="$HERE/.build/dump" timeout 30 "$REL/lua" "$1"; }
 
 fuzz() {       # GEN SEEDS [MODES]: fuzz.sh against stock with the release binary
-               # that checks its regions (ljit_r_vck.h)
+               # that checks its regions (ljit_v_test.c)
                # (FAILED: a mode printed what stock never does)
   local g=() m=()
   [ "$1" != general ] && g=(--gen "$1")

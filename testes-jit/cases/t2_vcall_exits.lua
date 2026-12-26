@@ -1,4 +1,4 @@
--- Inlined functions of the value compiler (ljit_r_vcall.h): a loop before a return of
+-- Inlined functions of the value compiler (ljit_v_call.c): a loop before a return of
 -- a known value that the caller tests (it never ended), exits at calls with open
 -- arguments, and more arguments than a mask of slots has bits
 do

@@ -1,4 +1,4 @@
--- What a loop keeps ('fixed' in ljit_r_tr.c) in inlined functions that change
+-- What a loop keeps ('fixed' in ljit_v.c) in inlined functions that change
 -- the variable their argument comes from, over jumps back to the loop, and of
 -- fields that are found through an '__index' that changes.
 do  -- the object of an '__index' function, whose variable that function changes

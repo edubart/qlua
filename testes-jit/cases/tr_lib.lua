@@ -1,5 +1,5 @@
 -- tier 2: 'M.f(x)' of a C function, looked up at once and only once per path
--- ('fuselib' in ljit_r_tr.c, tm_blib and tm_blibc in ljit_s_tm.c; points t2.lib.*)
+-- ('fuselib' in ljit_v.c, tm_blib and tm_blibc in ljit_s_tm.c; points t2.lib.*)
 -- (Tables have two keys or more: one with one node is in no inline cache.)
 local floor, ceil = math.floor, math.ceil
 

@@ -1,5 +1,5 @@
 -- tier 2: items in the hash part, as t[0] and t[-1], by typed loads and stores
--- (HITEM in ljit_s_tm.c, FB_HASH in ljit_r_tr.c; points t2.hash.*)
+-- (HITEM in ljit_s_tm.c, FB_HASH in ljit_v.c; points t2.hash.*)
 local function show(...)
   local t = table.pack(...)
   for i = 1, t.n do t[i] = type(t[i]) == "table" and "table" or tostring(t[i]) end

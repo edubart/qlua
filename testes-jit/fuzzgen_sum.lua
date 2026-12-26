@@ -1,5 +1,5 @@
 -- fuzzgen_sum.lua SEED: loops whose sums start as integers (or are nil at times)
--- and go on as floats, on some ways only (see ST_CVT in ljit_r_tr.c)
+-- and go on as floats, on some ways only (see ST_CVT in ljit_v.c)
 local _, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local out = {}
 local function p(...) out[#out + 1] = string.format(...) end

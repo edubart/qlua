@@ -1,5 +1,5 @@
 -- fuzzgen_vlib.lua SEED: loops with calls of library functions in the value compiler
--- (ljit_r_vstr.h, luaJ_f_call): find, match, gsub, concat, tonumber, insert, remove,
+-- (ljit_v_lib.c, luaJ_f_call): find, match, gsub, concat, tonumber, insert, remove,
 -- several bytes, max and min; results that are nil on some ways, patterns, items and
 -- tables that change their kind between the runs, errors
 local seed, R, pick, w, finish, chance, percent = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")

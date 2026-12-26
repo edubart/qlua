@@ -197,7 +197,7 @@ JIT_CFLAGS+= -D__USE_MINGW_SETJMP_NON_SEH -mno-red-zone
 STENCIL_ELF= $(shell $(CC) -print-prog-name=objcopy) -O elf64-x86-64 \
 	--rename-section .rdata=.rodata $@ && ./lua_boot ljitgen_pe.lua $@
 endif
-JIT_O:= ljit.o $(patsubst %.c,%.o,$(wildcard ljit_r_*.c))
+JIT_O:= ljit.o ljit_v.o $(patsubst %.c,%.o,$(wildcard ljit_r_*.c))
 JIT_S_O:= $(patsubst %.c,%.o,$(sort $(wildcard ljit_s_*.c)))
 lapi.o lobject.o: override CFLAGS+= -include ljit_inline.h -DINLINE_$(*F)
 ifeq ($(JIT_ARCH),riscv64)
@@ -295,7 +295,8 @@ o:	$(ALL_O)
 a:	$(ALL_A)
 
 $(CORE_T): $(CORE_O) $(AUX_O) $(LIB_O)
-	$(AR) $@ $?
+	$(RM) $@
+	$(AR) $@ $^
 	$(RANLIB) $@
 
 $(LUA_T): $(LUA_O) $(CORE_T)

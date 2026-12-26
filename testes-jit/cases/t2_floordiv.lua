@@ -1,5 +1,5 @@
 -- math.floor(n / c), n // c and n % c of an integer and a constant that is known
--- through a variable or an argument (LY_INT, ljit_r_tr.c), and the same values
+-- through a variable or an argument (LY_INT, ljit_v.c), and the same values
 -- around multiples, for both signs, at and beyond 2^53.  (See t2_divfloor.lua)
 
 local floor = math.floor

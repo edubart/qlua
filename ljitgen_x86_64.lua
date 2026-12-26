@@ -86,7 +86,7 @@ function M.tail (code, n, r)
 end
 
 
--- What tier 2 relies on (ISCR, ljit_r_tr.c): a stencil
+-- What tier 2 relies on (ISCR, ljit_v.h): a stencil
 -- uses the scratch register 'reg' as I5 only, so its name says 5 for an integer
 -- (t2_fop_add_5_3 has F5); and only the stencils named here call a function,
 -- which destroys it: they do not use it from there on, but for tm_newt and

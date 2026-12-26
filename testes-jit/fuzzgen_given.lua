@@ -1,7 +1,7 @@
 -- fuzzgen_given.lua SEED: random loops with loops inside that call methods,
 -- functions of libraries and read fields in every turn, while the objects, their classes, the
 -- methods and the tables of the functions change now and then ('given' in
--- ljit_r_tr.c)
+-- ljit_v.c)
 local seed, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 math.randomseed(seed, 77)
 local out = {}

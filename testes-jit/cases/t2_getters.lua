@@ -1,6 +1,6 @@
 -- '__index' and '__newindex' functions with tables of getters and setters: the
 -- function and the getter are looked up once, and then only again when
--- something could have changed them (LY_MM, LY_GET in ljit_r_tr.c)
+-- something could have changed them (LY_MM, LY_GET in ljit_v.c)
 local function class (getters, setters)
   return {
     __index = function (t, k)
