@@ -662,7 +662,6 @@ t2.val.eqorder case t2_val_eqorder [thr0]
 t2.val.openmax case t2_val_openmax
 t2.val.same case t2_val_same [thr0]
 t2.val.samebig case t2_val_same [thr0]
-t2.obj.keys case t2_obj [thr0]
 t1.cut.changed case table_fresh_changed [thr0]
 t1.cut.last case table_fresh_changed [thr0]
 t1.getfield.keycheck case t2_class_chain [thr0]

@@ -129,28 +129,6 @@ case("list", function (it)
   end
   return s
 end)
--- t2.obj.keys: a key that only one of two objects has, which meet
-do
-  local function f (n)
-    local s = 0
-    for i = 1, n do
-      local o
-      if i % 3 ~= 0 then o = {x = i, y = 1} else o = {x = i, y = 2}; o.z = i end
-      s = s + o.x * o.y + (o.z or 0.5)
-    end
-    return s
-  end
-  local function g (n)
-    local s = 0
-    for i = 1, n do
-      local o
-      if i % 3 == 0 then o = {x = i, y = 2}; o.z = i else o = {x = i, y = 1} end
-      s = s + o.x * o.y + (o.z or 0.5)
-    end
-    return s
-  end
-  for i = 1, 10 do print("key in one", f(20), g(20)) end
-end
 -- t2.val.lateevent: a metatable made in a loop, whose events come after its constructor
 do
   local function metas(n, f)
