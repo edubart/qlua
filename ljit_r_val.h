@@ -2022,6 +2022,11 @@ static VR vfound (VC *V, VR t, VR key, int ty) {
     if (!luaJ_mutated("t2.val.findfloor")) V->floor = V->at;
   }
   r = vload(V, ty, node, 0, 0, mem);
+  if (!opt && ty == TY_TAB && !vdom(V, V->floor, VI(r)->block)) {
+    /* loaded before a test for nil: what is read from it stays behind this check */
+    VR q = append(V, VO_SOME, TY_TAB, r, 0, 0, 0, V->st.block);
+    V->ex[q] = V->ex[r]; r = q;
+  }
   V->floor = 0;
   return opt ? append(V, VO_OPT, TY_OPT, r, is, 0, 0, V->st.block) : r;
 }
