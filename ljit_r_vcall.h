@@ -12,7 +12,7 @@
 ** others: before a loop, if it is the same in all turns.
 */
 
-#define VMAXINL		400	/* instructions of inlined functions */
+#define VMAXINL		900	/* instructions of inlined functions */
 #define VMAXDEPTH	4	/* (tr_room_4) */
 #define VMAXSELF	25	/* the size of a region's function that is inlined into itself */
 
