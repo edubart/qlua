@@ -344,8 +344,8 @@ static void vccall (VC *V, int end) {
 
 /* the MOVEs from 'pc' to 'end' */
 static void vmoved (VC *V, int pc, int end) {
-  for (; pc < end; pc++)
-    V->st.s[VF->off + GETARG_A(VF->code[pc])] = V->st.s[VF->off + GETARG_B(VF->code[pc])];
+  for (; pc < end; pc++)  /* (a value that is still in its slot is read) */
+    V->st.s[VF->off + GETARG_A(VF->code[pc])] = RDS(VF->off + GETARG_B(VF->code[pc]));
 }
 
 /* the call of row 'k' at 'pc' with its results in the slots of VO_FAST: 'want' go to
