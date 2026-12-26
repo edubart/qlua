@@ -284,7 +284,7 @@ void vcut (VC *V, int l) {
   V->st = L->in; V->cur = L->outer; V->nl = L->nl; V->dead = 0;
   memset(&V->st.s[V->nn], 0, (size_t)(VNAMES - V->nn) * sizeof(VR));
   for (i = 0; i < V->nob; i++)  /* keys that objects got since then */
-    while (V->ob[i].n > 0 && V->ob[i].name[V->ob[i].n - 1] >= V->nn) V->ob[i].n--;
+    while (V->ob[i].n > 0 && V->ob[i].f[V->ob[i].n - 1].name >= V->nn) V->ob[i].n--;
 }
 
 /* value 'r' becomes one of the start of the loop 'L': 'a', then 'b' */
@@ -362,7 +362,7 @@ static void vwiden (VC *V, const VLoop *L, int s, VR p, VR v) {
       VR r = L->start[k];
       if (r == VDEAD || (r & VLAZY) || !VISOBJ(r)) continue;
       for (j = 0; j < OB(r)->n; j++)
-        if (OB(r)->name[j] == s) V->bad = OB(r)->loop == L - V->lp ? OB(r)->from : r;
+        if (OB(r)->f[j].name == s) V->bad = OB(r)->loop == L - V->lp ? OB(r)->from : r;
     }
     if (V->bad == 0) V->R->why = "v:types in loop";
   }

@@ -90,6 +90,13 @@ VR vkbits (VC *V, int ty, uint64_t b) {
   return append(V, VO_K, ty, 0, 0, 0, V->nk++, 0);
 }
 
+/* the string 'key' */
+VR vkname (VC *V, const TString *key) {
+  VR r = vkbits(V, TY_STR, ADDR(key));
+  V->ex[r] = (void *)(uintptr_t)key;
+  return r;
+}
+
 VR vkint (VC *V, lua_Integer i) { return vkbits(V, TY_INT, (uint64_t)i); }
 
 VR vkflt (VC *V, lua_Number x) {

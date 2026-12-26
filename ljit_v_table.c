@@ -712,10 +712,8 @@ static VR vanyfield (VC *V, VR t, VR key, TRFact *f) {
 
 /* the same for the field of this instruction, once its layout did not tell */
 VR vanynamed (VC *V, VR t, const TString *key) {
-  VR name = vkbits(V, TY_STR, ADDR(key));
   V->R->why = NULL;
-  V->ex[name] = (void *)(uintptr_t)key;
-  return vanyfield(V, t, name, (TRFact *)(uintptr_t)vfact(V, VF->code + V->pc));
+  return vanyfield(V, t, vkname(V, key), (TRFact *)(uintptr_t)vfact(V, VF->code + V->pc));
 }
 
 /* Is field 'key' of 't' read or stored at the place that was seen?  If there were other
@@ -748,16 +746,13 @@ VR vgetfield (VC *V, VR t, const TString *key) {
    (Names of metamethods: tier 1, if so) */
 void vsetfield (VC *V, VR t, const TString *key, VR v) {
   const TRFact *f = vfact(V, VF->code + V->pc);
-  VR name;
   if (V->R->why || !ISTAB(t)) return;
   if (VISEVENT(key) || vfixed(V, t, key, f, OWN_SET)) {
     (void)vnamed(V, t, key, v, 0);
     return;
   }
-  name = vkbits(V, TY_STR, ADDR(key));
-  V->ex[name] = (void *)(uintptr_t)key;
   if (VISOBJ(v)) v = vreal(V, v);
-  if (V->R->why == NULL) vsetany(V, t, 0, name, 0, v);
+  if (V->R->why == NULL) vsetany(V, t, 0, vkname(V, key), 0, v);
 }
 
 static VR vinherit (VC *V, VR t, const TString *key) {
@@ -777,12 +772,12 @@ VR vnamed (VC *V, VR t, const TString *key, VR v, VR guard) {
   if (v && meta) V->R->why = "v:metamethod";
   if (V->R->why) return 1;
   if (v && VI(v)->ty == TY_WAYS) {
-    vsetany(V, t, 0, vkbits(V, TY_STR, ADDR(key)), 0, v);
+    vsetany(V, t, 0, vkname(V, key), 0, v);
     return 0;
   }
   if (h != NULL && !isabstkey(o = vseenkey(V, h, key)) && !ISFRESH(t) &&
       (VI(t)->exact || (f && (f->here & OWN_EACH)) || luaJ_givelid(V->R->L, h) == 0)) {
-    guard = WORLDG(VO_KEY, 0, t, vkbits(V, TY_STR, ADDR(key)), (int)BARE(nodenc(h, o)), guard);
+    guard = WORLDG(VO_KEY, 0, t, vkname(V, key), (int)BARE(nodenc(h, o)), guard);
   }
   else if (!vlayout(V, t, &guard)) return 1;
   else o = vseenkey(V, h, key);

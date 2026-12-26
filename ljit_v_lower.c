@@ -794,7 +794,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
       if (R->why) goto refuse;
       if ((fn = vindexer(V, t, key, v)) == 0) goto lower;
       if (op == OP_SELF) V->st.s[F->off + a + 1] = t;
-      V->ex[k = vkbits(V, TY_STR, ADDR(key))] = (void *)(uintptr_t)key;
+      k = vkname(V, key);
       if (vevcall(V, pc, fn, t, k, v, a)) return 0;
       goto refuse;
     }

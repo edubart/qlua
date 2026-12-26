@@ -109,7 +109,7 @@ static VR vclassfn (VC *V, VR t, const TString *key, int any) {
     return (VR)!fail(V->R, "v:method");
   f = vkint(V, (lua_Integer)(uintptr_t)clLvalue(o));
   if (any) {
-    r = vkbits(V, TY_STR, ADDR(key)); V->ex[r] = (void *)(uintptr_t)key;
+    r = vkname(V, key);
     if (V->tmp == 0) V->tmp = 1;  /* (as in 'vfound') */
     guard = TAGGED(VO_ATTAG, TY_NIL, WORLD(VO_FIND, TY_TAB, t, r, 0), 0, TY_NIL);
   }
@@ -671,8 +671,8 @@ VR vindexer (VC *V, VR t, const TString *key, VR v) {
   uint32_t nc;
   VR m;
   if (VISOBJ(t) && (m = vobmeta(V, t)) != 0) {
-    int j = vobkey(OB(t), key, 0);
-    if (j >= 0 && (j = V->st.s[OB(t)->name[j]]) != 0 && !visnil(V, (VR)j)) return 0;
+    VR x = vobvalue(V, t, key, 0);
+    if (x != 0 && !visnil(V, x)) return 0;
     return ((h = (const Table *)V->ex[m]) != NULL &&
             (o = nodeof(h, G(V->R->L)->tmname[e], &nc)) != NULL && ttisLclosure(o)) ?
            vevent(V, t, e) : 0;
