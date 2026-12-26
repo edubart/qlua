@@ -416,7 +416,7 @@ static int vcmpany (VC *V, int pc, VR x) {
   return -1;
 }
 
-/* 'x == y', where 'x' may be nil and 'y' is a table: the way where it is nil ends
+/* 'x == y', where 'x' may be nil and 'y' is not: the way where it is nil ends
    here.  -1: on with '*x', which is none */
 static int vcmpnil (VC *V, int pc, VR *x) {
   int yes, no;
@@ -523,7 +523,7 @@ static int vcompare (VC *V, int pc) {
     int turned = (VI(y)->ty == TY_OPT);
     if (turned) { VR t = x; x = y; y = t; }
     if (VI(x)->ty == TY_OPT && visnil(V, y)) return vtest(V, pc, x, y, VC_EQ);
-    if (VI(x)->ty == TY_OPT && VI(y)->ty == TY_TAB && (done = vcmpnil(V, pc, &x)) >= 0)
+    if (VI(x)->ty == TY_OPT && VI(y)->ty < TY_OPT && (done = vcmpnil(V, pc, &x)) >= 0)
       return done;
     if (turned && !luaJ_mutated("t2.val.eqorder")) { VR t = x; x = y; y = t; }  /* ('__eq') */
   }
