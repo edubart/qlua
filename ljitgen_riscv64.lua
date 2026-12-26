@@ -12,6 +12,8 @@
 
 local M = { machine = 243 }
 
+M.regions = { scratch = "%f[%w]t6%f[%W]", call = "^jalr?%s+[^z%s]" }  -- (testes-jit/scratchcheck.lua)
+
 M.reltypes = {
   [2] = "ABS64",     -- R_RISCV_64 (on the first instruction of 'jit_64')
   [18] = "JUMP",     -- R_RISCV_CALL (the same, from older assemblers)

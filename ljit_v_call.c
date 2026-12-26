@@ -37,11 +37,6 @@ static int viscalled (const Proto *p, int pc) {
   return (op == OP_CALL || op == OP_TAILCALL) && GETARG_A(p->code[pc]) == a;
 }
 
-/* has the inline cache of tier 1 at 'pc' seen a node? */
-static int vsawnode (lua_State *L, const Proto *p, int pc) {
-  return *(const uint32_t *)(uintptr_t)luaJ_t1hole(L, p, pc, JIT_HOLE_NCACHE) != JIT_NONODE;
-}
-
 /* does the function of the frame begin at 'pc' with a test of a constant, or return
    one to a test?  Then ways to it need not meet there */
 int vknown (const VC *V, int pc) {
@@ -109,8 +104,8 @@ static VR vclassfn (VC *V, VR t, const TString *key, int any) {
     return (VR)!fail(V->R, "v:method");
   f = vkint(V, (lua_Integer)(uintptr_t)clLvalue(o));
   if (any) {
-    r = vkbits(V, TY_STR, ADDR(key)); V->ex[r] = (void *)(uintptr_t)key;
-    if (V->tmp == 0) V->tmp = 1;  /* (as in 'vfound') */
+    r = vkname(V, key);
+    vnewspare(V, 0);  /* (as in 'vfound') */
     guard = TAGGED(VO_ATTAG, TY_NIL, WORLD(VO_FIND, TY_TAB, t, r, 0), 0, TY_NIL);
   }
   else guard = WORLD(VO_LID, 0, t, 0, id);
@@ -124,15 +119,18 @@ static VR vclassfn (VC *V, VR t, const TString *key, int any) {
   return r;
 }
 
-/* the same for any layout, once that check failed twice, and then for any class */
+/* the method 'key' of 't': by its layout; if that check failed, of its class with any
+   layout; and if that failed too, whatever it has there */
 VR vmethod (VC *V, VR t, const TString *key) {
   const TRFact *f = vfact(V, VF->code + V->pc);
+  int failed = f ? f->failed : 0, again = failed & FAILED_AGAIN;
+  int onlyplace = again && f->types == 0 &&
+                  (failed & (FAILED_OTHER | FAILED_PLACE | FAILED_STUCK)) == FAILED_PLACE;
   VR r;
   if (VI(t)->ty == TY_STR) return vstrself(V, key);
   if (!ISTAB(t)) return 1;
-  if (!(f && (f->here & OWN_AGAIN)) || (VI(t)->ty == TY_TAB && f->types == 0 &&
-      (f->here & (1 | OWN_SET | OWN_STUCK)) == OWN_SET)) {
-    r = vclassfn(V, t, key, f && (f->here & (OWN_AGAIN | OWN_EACH)));
+  if (!again || (onlyplace && VI(t)->ty == TY_TAB)) {
+    r = vclassfn(V, t, key, failed & (FAILED_AGAIN | FAILED_EARLY));
     if (V->R->why == NULL || VI(t)->ty != TY_TAB) return r;
   }
   if (VI(t)->ty != TY_TAB) return (VR)!fail(V->R, "v:method");
@@ -163,34 +161,26 @@ Item *vleads (VC *V, const VIns *i) {
   return (t->kc = poolk(R, k, 7)) >= 0 ? t : NULL;
 }
 
-/* A global or a field of an upvalue, at 'pc', that was never read, though its
-   function has been running: the region leaves there instead of having what
-   follows (2: it reads 'error' to call it, which is no failure) */
-int vnever (VC *V, int pc) {
-  lua_State *L = V->R->L;
+/* Does the instruction at 'pc' read the function 'error' to call it?  The region leaves
+   there, which is no failure */
+int viserror (const VC *V, int pc) {
   const VFrame *F = VF;
   const Proto *p = F->sc->p;
-  Instruction i = F->code[pc], up = pc > 0 ? F->code[pc - 1] : 0;
+  Instruction i = F->code[pc], up = i;  /* (up: the one that names the upvalue) */
   OpCode op = GET_OPCODE(i);
   const TValue *o;
-  int k;
-  if (op == OP_GETUPVAL || op == OP_GETTABUP) up = i;
-  else if (op != OP_GETFIELD || pc == 0 || GET_OPCODE(up) != OP_GETUPVAL ||
-           GETARG_A(up) != GETARG_B(i)) return 0;
+  if (op == OP_GETFIELD) {
+    if (pc == 0) return 0;
+    up = F->code[pc - 1];
+    if (GET_OPCODE(up) != OP_GETUPVAL || GETARG_A(up) != GETARG_B(i)) return 0;
+  }
+  else if (op != OP_GETUPVAL && op != OP_GETTABUP) return 0;
   o = F->cl->upvals[GETARG_B(up)]->v.p;
   if (op != OP_GETUPVAL) {
     if (!ttistable(o)) return 0;
     o = luaH_Hgetshortstr(hvalue(o), tsvalue(&p->k[GETARG_C(i)]));
   }
-  if (ttislcf(o) && fvalue(o) == luaJ_error && viscalled(p, pc)) return 2;
-  if (op == OP_GETUPVAL || isempty(o) || vsawnode(L, p, pc)) return 0;
-  if (luaJ_threshold(L, 0) > 1 && (V->f == 0 || luaJ_t2_ran(L, p))) return 1;
-  for (k = 0; k < p->sizecode; k++) {
-    op = GET_OPCODE(p->code[k]);
-    if ((op == OP_GETTABUP || op == OP_GETFIELD || op == OP_SELF) &&
-        vsawnode(L, p, k)) return 1;
-  }
-  return 0;
+  return ttislcf(o) && fvalue(o) == luaJ_error && viscalled(p, pc);
 }
 
 /* a check that 'fn' is the closure 'cl', if that is the one that runs in the region
@@ -209,13 +199,20 @@ static void vfroom (VC *V) {
   PUREG(VO_FROOM, 0, 0, 0, 0, V->cur ? 0 : vhere(V, V->st.block));
 }
 
+/* that is for the slots before 'end', and in this era for 'depth' frames */
+static void vframes (VC *V, int end, int depth) {
+  VEra *e = &V->er[V->st.era];
+  if (end > V->room) V->room = end;
+  if (depth > e->depth) e->depth = depth;
+}
+
 /* Is it known what the CALL at 'pc' calls: a compiled function, in '*q' (1), or the
    function of the region, which is entered at its start (2)?  With checks of that, and
    that there is room for its frame */
 int vdirect (VC *V, int pc, const Proto **q) {
   TR *R = V->R;
   Instruction i = VF->code[pc];
-  int a = GETARG_A(i), b = GETARG_B(i), k, kind = 1;
+  int a = GETARG_A(i), b = GETARG_B(i), kind = 1;
   VR fn = V->st.s[VF->off + a];
   const LClosure *cl;
   const TRFact *f = vfact(V, VF->code + pc);
@@ -227,10 +224,8 @@ int vdirect (VC *V, int pc, const Proto **q) {
   if (visproto(V, fn, cl, 0) && R->r->fun && R->h == 0 && !isvararg(cl->p) &&
       b > cl->p->numparams && (V->f == 0 || VF->self)) kind = 2;  /* (it copies the caller) */
   else if (cl->p != R->p) usesfn(R, cl->p);  /* (the region lives as long) */
-  k = VF->off + a + b + cl->p->maxstacksize;
-  if (k > V->room) V->room = k;
   vfroom(V);
-  if (VF->depth + 1 > V->er[V->st.era].depth) V->er[V->st.era].depth = VF->depth + 1;
+  vframes(V, VF->off + a + b + cl->p->maxstacksize, VF->depth + 1);
   return kind;
 }
 
@@ -261,7 +256,7 @@ static VR vextra (VC *V, lua_Integer n) {
    begins with 'c'; 0: neither */
 VR vgetextra (VC *V, VR key, int c) {
   const VFrame *F = VF;
-  int k = V->tmp ? V->tmp : 1;
+  int k;
   const CallInfo *ci = V->R->L->ci;
   const TValue *o = s2v(V->R->base - 2);  /* (the last one, as an example) */
   if (V->R->why || (F->va == 0 && V->f > 0)) return 0;
@@ -273,9 +268,8 @@ VR vgetextra (VC *V, VR key, int c) {
   }
   if (VI(key)->ty != TY_INT || (ISK(key) && KINT(key) < 1)) return 0;
   if (F->va) return ISK(key) ? vextra(V, KINT(key)) : 0;
-  if (k >= VMAXSPARE) return 0;
+  if ((k = vnewspare(V, 1)) == 0) return 0;
   if (!ISK(key) && !luaJ_mutated("t2.val.extrapos")) PURE(VO_GE, 0, key, vkint(V, 1), 0);
-  V->tmp = k + 1;
   append(V, VO_EXTRA, 0, key, 0, 0, VSPARE | k, V->st.block);
   if (ISK(key) && KINT(key) <= ci->u.l.nextraargs)
     o = s2v(V->R->base - 2 - ci->u.l.nextraargs + (int)KINT(key));
@@ -327,33 +321,36 @@ static int vframe (VC *V, const LClosure *cl, int off) {
   return 1;
 }
 
+/* is the method 'key' of table 'h' one of 'p'? */
+static int vhasmethod (VC *V, const Table *h, const TValue *key, const Proto *p) {
+  TValue o;
+  return vlookup(V, h, key, &o) && ttisLclosure(&o) && val_(&o).gc != NULL &&
+         clLvalue(&o)->p == p;
+}
+
 /* An object for 't', whose method 'key' is one of 'p', instead of the one seen there,
    which may be of another class: from the array where it is, or any that was seen */
 static void voneof (VC *V, VR t, VR key, const Proto *p) {
   const VIns *i = VI(t);
   TValue k, o;
   int j, n = 0;
-#define ISEX(h)	(vlookup(V, h, &k, &o) && ttisLclosure(&o) && val_(&o).gc != NULL &&  \
-		 clLvalue(&o)->p == p)
   if (V->ex[key] == NULL || V->ex[t] == NULL ||
       (i->op == VO_NEW && !luaJ_mutated("t2.val.newex"))) return;  /* (it is made like 'ex') */
   setgcovalue(V->R->L, &k, (GCObject *)V->ex[key]);
-  if (ISEX((const Table *)V->ex[t])) return;
+  if (vhasmethod(V, (const Table *)V->ex[t], &k, p)) return;
   V->ex[t] = NULL;
-  if (i->op == VO_LOAD && VI(i->a)->op == VO_PTR)
-    for (j = 1; j <= 16; j++) {
-      TValue u;
-      setnilvalue(&u);
-      if (vseen(V, VI(i->a)->a, j, &u) == TY_TAB && ISEX(hvalue(&u))) {
-        V->ex[t] = hvalue(&u); return;
-      }
+  for (j = 1; j <= 16 && i->op == VO_LOAD && VI(i->a)->op == VO_PTR; j++) {
+    setnilvalue(&o);
+    if (vseen(V, VI(i->a)->a, j, &o) == TY_TAB && vhasmethod(V, hvalue(&o), &k, p)) {
+      V->ex[t] = hvalue(&o); return;
     }
-  for (j = V->n - 1; j > 1 && n < 32; j--)
-    if (VI(j)->ty == TY_TAB && V->ex[j] && ((GCObject *)V->ex[j])->tt == LUA_VTABLE) {
-      n++;
-      if (ISEX((const Table *)V->ex[j])) { V->ex[t] = V->ex[j]; return; }
-    }
-#undef ISEX
+  }
+  for (j = V->n - 1; j > 1 && n < 32; j--) {
+    const Table *h = (const Table *)V->ex[j];
+    if (VI(j)->ty != TY_TAB || h == NULL || h->tt != LUA_VTABLE) continue;
+    n++;
+    if (vhasmethod(V, h, &k, p)) { V->ex[t] = V->ex[j]; return; }
+  }
 }
 
 /* From which instructions of 'p' does it return without an effect, whatever is not known:
@@ -392,13 +389,17 @@ void vnoway (VC *V) {
   V->dead = 1;
 }
 
+/* what is known of the function: nothing; which it is, from a comparison; or that it has to
+   be the last one of several, which the region checks */
+enum { CALLEE_ANY, CALLEE_KNOWN, CALLEE_LAST };
+
 /* What a call asks for.  'vcall' and 'vevcall' fill it in, 'venter' does it */
 typedef struct VCall {
   int pc;              /* of the instruction */
   VR fn;               /* the function */
   int a, b;            /* that is in register a, and b - 1 arguments after it */
   int tail, mm, cm, pcall, res, want;  /* see 'VFrame' */
-  int alt;             /* see 'vchoose' */
+  int known;           /* CALLEE_... */
 } VCall;
 
 /* why the function 'p' can't be inlined where 'C' calls it, or NULL */
@@ -429,7 +430,7 @@ static int vlevels (const VC *V, const Proto *p) {
    through 'p' are inlined, and then the CALL may still be made ('vnoway') */
 static int vshortcall (VC *V, const VCall *C, const Proto *p, VFrame *N) {
   size_t size = (size_t)C->b * sizeof(VR);
-  if (C->want < 0 || C->tail || C->alt || C->mm || C->cm || C->pcall || isvararg(p) ||
+  if (C->want < 0 || C->tail || C->known || C->mm || C->cm || C->pcall || isvararg(p) ||
       (N->way = vshortway(V, p)) == NULL || (N->in = (VR *)tmem(V->R, size)) == NULL)
     return fail(V->R, "v:recursion");
   N->nin = C->b;
@@ -464,7 +465,7 @@ static int venter (VC *V, const VCall *C) {
   const VFrame *F = VF;
   VFrame *N = &V->fr[V->nfr];
   const LClosure *cl = (const LClosure *)V->ex[C->fn];
-  int n = C->b - 1 + C->cm, moved = C->tail || C->cm, k, levels, va = 0, room;
+  int n = C->b - 1 + C->cm, moved = C->tail || C->cm, k, levels, va = 0;
   int off = C->tail ? F->off - F->va : F->off + C->a + 1;  /* (in the place of this one) */
   const VIns *get = VI(VI(C->fn)->a);
   const char *why;
@@ -478,8 +479,8 @@ static int venter (VC *V, const VCall *C) {
                 !isvararg(cl->p) ? 2 : 0) && !vshortcall(V, C, cl->p, N)) return 0;
   if (VI(C->fn)->op == VO_TMP && get->op == VO_GET && get->c)
     voneof(V, get->a, get->c, cl->p);
-  N->guard = C->alt ? vhere(V, V->st.block) : F->guard;
-  N->self = (C->alt != 1 || cl == R->cl) && visproto(V, C->fn, cl, N->guard);
+  N->guard = C->known ? vhere(V, V->st.block) : F->guard;
+  N->self = (C->known != CALLEE_KNOWN || cl == R->cl) && visproto(V, C->fn, cl, N->guard);
   for (k = 0; moved && k < n; k++) args[k] = RDW(C->a + !C->cm + k);
   if (isvararg(cl->p)) va = 1 + (n > cl->p->numparams ? n : cl->p->numparams);
   vfroom(V);
@@ -489,9 +490,7 @@ static int venter (VC *V, const VCall *C) {
   N->back = N->parent = V->f; N->backpc = N->callpc = C->pc;
   N->depth = F->depth + 1 + (C->pcall == 1);
   if (C->tail) { N->parent = F->parent; N->callpc = F->callpc; N->depth = F->depth; }
-  if (N->depth > V->er[V->st.era].depth) V->er[V->st.era].depth = N->depth;
-  room = F->off + C->a + 1 + n + va + cl->p->maxstacksize;  /* (what a call asks for) */
-  if (room > V->room) V->room = room;
+  vframes(V, F->off + C->a + 1 + n + va + cl->p->maxstacksize, N->depth);
   V->level |= (levels > 0);
   V->mm |= N->mm;  /* (it counts as a C call) */
   vparams(V, N, C->fn, moved ? args : NULL, n);
@@ -499,50 +498,60 @@ static int venter (VC *V, const VCall *C) {
   return R->why == NULL;
 }
 
-/* The CALL at 'pc' found functions of several Protos.  Each gets a way of its own: when
-   'vbuild' is through one, it comes back to the CALL for the next.  Of 'fn' it is then
-   known which it is (1), or it has to be the last one (2).  0: nothing is known */
-static int vchoose (VC *V, int pc, VR fn) {
-  unsigned char *alt = &VF->seen[pc - VF->sc->h].alt;
+/* the functions, one of each Proto, that the CALL at 'pc' found, to 'c'.  '*isnew': none
+   of them is that of 'fn', which was seen now */
+static int vcallees (VC *V, int pc, VR fn, LClosure **c, int *isnew) {
   const TRFact *f = V->R->v->fact, *e = f + V->R->v->nfact;
-  LClosure *c[MAXCALLEE], *cl = (LClosure *)V->ex[fn];
-  int n = 0, k = *alt - 1, yes, no;  /* (-1: the first time, 'cl' was seen now) */
-  VPend *p;
-  if (*alt == VREAL) return fail(V->R, "v:call");
-  *alt = 0;
+  const LClosure *cl = (const LClosure *)V->ex[fn];
+  int n = 0;
+  *isnew = 1;
   for (; f < e && VI(fn)->op != VO_FUN; f++)
-    if (f->callee && f->key == VF->code + pc &&
+    if (f->callee && f->at.pc == VF->code + pc &&
         (c[n] = luaJ_keptfn(V->R->L, f->callee)) != NULL) {
-      if (k < 0 && (cl == NULL || cl->p == f->callee)) k = 0;
+      *isnew &= (cl != NULL && cl->p != f->callee);
       n++;
     }
-  if (n == 0 && vfact(V, VF->code + pc) == NULL) return 0;
-  if (k >= 0) V->ex[fn] = cl = c[k];
+  return n;
+}
+
+/* The CALL at 'pc' found functions of several Protos.  Each gets a way of its own: when
+   'vbuild' is through one, it comes back to the CALL for the next.  What is known of 'fn'
+   on this one: CALLEE_... */
+static int vchoose (VC *V, int pc, VR fn) {
+  unsigned char *alt = &VF->seen[pc - VF->sc->h].alt;
+  LClosure *c[MAXCALLEE];
+  int n, isnew, k, yes, no;
+  VPend *p;
+  if (*alt == VREAL) return fail(V->R, "v:call");
+  n = vcallees(V, pc, fn, c, &isnew);
+  k = *alt ? *alt - 1 : isnew ? -1 : 0;  /* (-1: that of 'fn' as it is) */
+  *alt = 0;
+  if (n == 0 && vfact(V, VF->code + pc) == NULL) return CALLEE_ANY;
+  if (k >= 0) V->ex[fn] = c[k];
   if (k == n - 1 || n == 0) {  /* the check is here, not before a loop: 'newcallee' */
     V->st.snap = vsnap(V, pc, &V->st);
-    return luaJ_mutated("t2.val.callee") ? 1 : 2;
+    return luaJ_mutated("t2.val.callee") ? CALLEE_KNOWN : CALLEE_LAST;
   }
   if (V->npend >= VMAXPEND) return vfull(V, "v:ways");
   vbranch(V, VC_EQ, PURE(VO_PTR, TY_INT, fn, 0, (int)offsetof(LClosure, p)),
-          vkint(V, (lua_Integer)(uintptr_t)cl->p), &yes, &no);
+          vkint(V, (lua_Integer)(uintptr_t)((LClosure *)V->ex[fn])->p), &yes, &no);
   p = &V->pend[V->npend++];
   p->f = V->f; p->pc = pc; p->cold = 0; p->st = V->st; p->st.block = (VR)no;
   V->st.block = (VR)yes;
   *alt = (unsigned char)(k + 2);
-  return 1;
+  return CALLEE_KNOWN;
 }
 
 /* 'pcall(f, ...)', the call 'C': it becomes one of f, if that is a Lua function.  0: it is
    none */
 static int vispcall (VC *V, VCall *C) {
   VR f;
-  int room = VF->off + C->a + 3 + LUA_MINSTACK;
   if (VI(C->fn)->ty != TY_CFN || V->ex[C->fn] != (void *)(uintptr_t)luaJ_pcall ||
       C->b < 2 || C->want < 0 || C->tail || C->mm || C->pcall) return 0;
   f = RD(C->a + 1);
   if (VI(f)->ty != TY_FN || V->ex[f] == NULL) return 0;
   (void)vkfn(V, C->fn);
-  if (V->room < room) V->room = room;
+  vframes(V, VF->off + C->a + 3 + LUA_MINSTACK, 0);
   C->fn = f; C->a++; C->b--; C->pcall = 1;
   V->mm = 1;
   return 1;
@@ -566,7 +575,7 @@ int vcall (VC *V, int pc) {
   }
   C.fn = RD(C.a);
   if (V->R->why) return 0;
-  if (!C.mm && VI(C.fn)->ty == TY_FN) C.alt = vchoose(V, pc, C.fn);
+  if (!C.mm && VI(C.fn)->ty == TY_FN) C.known = vchoose(V, pc, C.fn);
   if (V->R->why) return 0;
   if (C.b == 0) C.b = V->st.open - (F->off + C.a);
   V->st.open = 0;
@@ -671,8 +680,8 @@ VR vindexer (VC *V, VR t, const TString *key, VR v) {
   uint32_t nc;
   VR m;
   if (VISOBJ(t) && (m = vobmeta(V, t)) != 0) {
-    int j = vobkey(OB(t), key, 0);
-    if (j >= 0 && (j = V->st.s[OB(t)->name[j]]) != 0 && !visnil(V, (VR)j)) return 0;
+    VR x = vobvalue(V, t, key, 0);
+    if (x != 0 && !visnil(V, x)) return 0;
     return ((h = (const Table *)V->ex[m]) != NULL &&
             (o = nodeof(h, G(V->R->L)->tmname[e], &nc)) != NULL && ttisLclosure(o)) ?
            vevent(V, t, e) : 0;

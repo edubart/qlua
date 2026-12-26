@@ -12,25 +12,26 @@
 ** follow (the extra registers are then dead); a tier-1 stencil can jump to a
 ** region entry (which loads the registers).
 **
-** Names (the region compiler, ljit_v_link.c, builds them with 'stidx'):
+** Names (ljit_v_ops.h says which operation has which, and ljit_v_code.c the rest):
+** <d> is the register of the result, <a>, <s>, <i> those of operands.  Where it is
+** said, an operand is also k, the constant at KC, or m, the number in slot RA.
 **   t2_fop_<op>_<d>_<a>_<s|k|m>  Fd = Fa op Fs   op: add sub mul div
-**   t2_iop_<op>_<d>_<s|k>  Id = Id op Is   op: add sub mul band bor bxor shl
-**     shr mod idiv (t2_idivchk_<s>: X0 for divisors 0, -1); t2_iop_<op>_5_m:
-**     I5 op= slot RA
+**   t2_iop_<op>_<d>_<s|k|m>  Id = Id op Is   op: add sub mul band bor bxor shl
+**     shr mod idiv (t2_idivchk_<s>: X0 for divisors 0, -1)
 **   t2_ishl, t2_ishr, t2_isar _<d>  Id << A, Id >> A (sar: with the sign)
 **   t2_idivk, t2_imodk _<d>  Id // k, Id % k
-**   t2_iop_fdiv_<d>_<s|m>, t2_ifdivk_<d>, t2_ifdivp_<d>  math.floor(Id / s): by a
-**     register or slot, the constant k, 2^A (X0 when the result is no integer)
+**   t2_iop_fdiv_<d>_<s|m>, t2_ifdivk_<d>, t2_ifdivp_<d>  math.floor(Id / s), or by
+**     the constant k, by 2^A (X0 when the result is no integer)
 **   t2_fmov, t2_imov _<d>_<s|k>, t2_fneg, t2_ineg _<d>, t2_fcvt_<d>_<i>
-**   t2_ftoi_5_7  I5 = F7, which has an integer value (else X0)
+**   t2_ftoi_<d>_7  Id = F7, which has an integer value (else X0)
 **   t2_ffloor, t2_fceil _<d>_7  Id = the integer below or above F7
 **   t2_fmin, t2_fmax _7_<s|k|m>, t2_imin, t2_imax _<d>_<s>
 **   t2_fcvtx_7_<i>  t2_fcvt_7_<i>, X0 when it may not be exact
-**   t2_fcmp_<c>_<a>_<b>, t2_icmp_<c>_<a>_<b>  a, b: register, k, or m (slot
-**     RA); c: lt le eq (TARGET when true), nlt nle neq (when false)
+**   t2_fcmp_<c>_7_<s|k|m>, t2_icmp_<c>_<a|k>_<s|k>  c: lt le eq (TARGET when
+**     true), nlt nle neq (when false)
 **   t2_fcmpi_<c>_7_<i>  F7 with an integer, X0 as t2_fcvtx
 **   t2_ld<t>_<d>  guard the tag of slot RA and load (X0 fails); t2_lm<t>_<d>
-**     load unchecked; t2_st<t>_<d> store; t2_smi_5 only the value, the tag
+**     load unchecked; t2_st<t>_<d> store; t2_sm<t>_<d> only the value, the tag
 **     being there; t2_sts_<i|m> store the sum of an integer (m: slot RB) and
 **     KO.  <t>: f, i, or t: a table, its pointer in an integer register,
 **     while the slot may be out of date
@@ -49,12 +50,15 @@
 
 #define T2_STENCIL(name)	JIT_PN uintptr_t jit_st_t2_##name (T2_PARAMS)
 
-/* 8-byte constant of the region's pool */
-#define T2_KF	(*(const lua_Number *)&JIT_DATA(KC))
 /* a number of slot v as such: values that regions keep in memory have no tag */
 #define T2_MF(v)	(val_(v).n)
 #define T2_MI(v)	(val_(v).i)
-#define T2_KI	(*(const lua_Integer *)&JIT_DATA(KC))
+/* operands that are not in a register: F(k), I(k): an 8-byte constant of the region's
+   pool; F(m), I(m): slot RA */
+#define gfk	(*(const lua_Number *)&JIT_DATA(KC))
+#define gik	(*(const lua_Integer *)&JIT_DATA(KC))
+#define gfm	T2_MF(JIT_vRA)
+#define gim	T2_MI(JIT_vRA)
 
 #if !defined(JIT_F2IGO)
 #define JIT_F2IGO(n,v,l)  \
@@ -76,63 +80,44 @@
 ** =======================================================
 */
 
-#define FX_add(a,b)	luai_numadd(L, a, b)
-#define FX_sub(a,b)	luai_numsub(L, a, b)
-#define FX_mul(a,b)	luai_nummul(L, a, b)
-#define FX_div(a,b)	luai_numdiv(L, a, b)
-
-/* F(d) = F(a) op F(b), a constant, or (m) a slot */
-#define FOP(op,d,a,b,B)  \
-T2_STENCIL(fop_##op##_##d##_##a##_##b) { F(d) = FX_##op(F(a), B); T2_NEXT(); }
-#define FOP_R(op,d,a,b)	FOP(op, d, a, b, F(b))
-#define FOP_A(op,d,a)  \
-  T2_FS(FOP_R, op, d, a) FOP_R(op, d, a, 7) FOP(op, d, a, k, T2_KF)  \
-  FOP(op, d, a, m, T2_MF(JIT_vRA))
-#define FOP_D(op,d)	T2_FE(FOP_A, op, d) FOP_A(op, d, 7)
-
-T2_FD(FOP_D, add) FOP_D(add, 7)
-T2_FD(FOP_D, sub) FOP_D(sub, 7)
-T2_FD(FOP_D, mul) FOP_D(mul, 7)
-T2_FD(FOP_D, div) FOP_D(div, 7)
+/* F(d) = F(a) op F(b) */
+#define FOP(op,d,a,b)  \
+T2_STENCIL(fop_##op##_##d##_##a##_##b) { F(d) = jf_##op(F(a), F(b)); T2_NEXT(); }
+#define FOP_A(op,d,a)	T2_FS7(FOP, op, d, a) FOP(op, d, a, k) FOP(op, d, a, m)
+#define FOP_D(op,d)	T2_FE7(FOP_A, op, d)
+T2_FD7(FOP_D, add) T2_FD7(FOP_D, sub) T2_FD7(FOP_D, mul) T2_FD7(FOP_D, div)
 #if defined(__FP_FAST_FMA)  /* (and 'floor' is an instruction) */
-#define FX_idiv(a,b)	__builtin_floor(luai_numdiv(L, a, b))
+#define jf_idiv(a,b)	__builtin_floor(luai_numdiv(L, a, b))
 FOP_A(idiv, 7, 7)
 #endif
-#define FMOV_DS(x,d,s)  \
+
+#define FMOV(d,s)  \
 T2_STENCIL(fmov_##d##_##s) { F(d) = F(s); T2_NEXT(); }
-#define FMOV_S7(x,d)	FMOV_DS(x, d, 7)
-#define FMOV_D(x,d)  T2_FS(FMOV_DS, x, d)  \
-T2_STENCIL(fmov_##d##_k) { F(d) = T2_KF; T2_NEXT(); }
+#define FMOV_D(d)	T2_FS7(FMOV, d) FMOV(d, k)
+T2_FD7(FMOV_D)
 
-T2_FD(FMOV_D, x)
-FMOV_D(x, 7)
-T2_FD(FMOV_S7, x)
-
-#define FCVT_DI(x,d,i)  \
+#define FCVT(d,i)  \
 T2_STENCIL(fcvt_##d##_##i) { F(d) = cast_num(I(i)); T2_NEXT(); }
-#define FCVT_D(x,d)	T2_IS(FCVT_DI, x, d)
-
-T2_FD(FCVT_D, x)
-FCVT_D(x, 7)
+#define FCVT_D(d)	T2_IS(FCVT, d)
+T2_FD7(FCVT_D)
 
 /* an integer to compare with a float: X0 when it may not be exact as a float
    (more than 53 bits: two points, for the largest and the smallest) */
 #define T2_FITSF(i)  \
   (((lua_Unsigned)1 << 53) + l_castS2U(i) <= ((lua_Unsigned)2 << 53) ||  \
    ((i) > 0 ? JIT_MUTATED("t2.cmp.fitmax") : JIT_MUTATED("t2.cmp.fitmin")))
-#define FCVTX_I(x,i)  \
+#define FCVTX(i)  \
 T2_STENCIL(fcvtx_7_##i) {  \
   if (jit_unlikely(!T2_FITSF(I(i)))) T2_GOTO(X0);  \
   F(7) = cast_num(I(i)); T2_NEXT(); }
-T2_ID(FCVTX_I, x)
+T2_ID(FCVTX)
 
 /* -x, and the builtins math.sqrt and math.abs of a float, in place */
-#define FBI_D(x,d)  \
+#define FBI(d)  \
 T2_STENCIL(fneg_##d) { F(d) = luai_numunm(L, F(d)); T2_NEXT(); }  \
 T2_STENCIL(fsqrt_##d) { F(d) = __builtin_sqrt(F(d)); T2_NEXT(); }  \
 T2_STENCIL(fabs_##d) { F(d) = __builtin_fabs(F(d)); T2_NEXT(); }
-T2_FD(FBI_D, x)
-FBI_D(x, 7)
+T2_FD7(FBI)
 
 /* }====================================================== */
 
@@ -143,51 +128,32 @@ FBI_D(x, 7)
 ** =======================================================
 */
 
-#define IX_add(a,b)	intop(+, a, b)
-#define IX_sub(a,b)	intop(-, a, b)
-#define IX_mul(a,b)	intop(*, a, b)
-#define IX_band(a,b)	intop(&, a, b)
-#define IX_bor(a,b)	intop(|, a, b)
-#define IX_bxor(a,b)	intop(^, a, b)
-
-#define IX_shl(a,b)	jit_shiftl(a, b)
-#define IX_shr(a,b)	jit_shiftl(a, intop(-, 0, b))  /* luaV_shiftr */
-
-#define IOP_DS(op,d,s)  \
-T2_STENCIL(iop_##op##_##d##_##s) { I(d) = IX_##op(I(d), I(s)); T2_NEXT(); }
-#define IOP_R(op,d)	T2_IS(IOP_DS, op, d)
-#define IOP_D(op,d)  IOP_R(op, d)  \
-T2_STENCIL(iop_##op##_##d##_k) { I(d) = IX_##op(I(d), T2_KI); T2_NEXT(); }
-
-T2_ID(IOP_D, add)
+/* I(d) = I(d) op I(s) */
+#define IOP(op,d,s)  \
+T2_STENCIL(iop_##op##_##d##_##s) { I(d) = ji_##op(I(d), I(s)); T2_NEXT(); }
+#define IOP_R(op,d)	T2_IS(IOP, op, d)
+#define IOP_D(op,d)	T2_IS(IOP, op, d) IOP(op, d, k) IOP(op, d, m)
+T2_ID(IOP_D, add) T2_ID(IOP_D, sub) T2_ID(IOP_D, mul)
+T2_ID(IOP_D, band) T2_ID(IOP_D, bor) T2_ID(IOP_D, bxor)
+T2_ID(IOP_R, shl) T2_ID(IOP_R, shr) IOP(shl, 5, m) IOP(shr, 5, m)
 /* Id = Is + an int32 */
-#define IADDK_DS(d,s)  \
+#define IADDK(d,s)  \
 T2_STENCIL(iop_add_##d##_##s##_k) { I(d) = JIT_PLUSS32(I(s), SC); T2_NEXT(); }
-#define IADDK_D(x,d)	T2_IS(IADDK_DS, d)
-T2_ID(IADDK_D, x)
-T2_ID(IOP_D, sub)
-T2_ID(IOP_D, mul)
-T2_ID(IOP_D, band)
-T2_ID(IOP_D, bor)
-T2_ID(IOP_D, bxor)
-T2_ID(IOP_R, shl)
-T2_ID(IOP_R, shr)
+#define IADDK_D(d)	T2_IS(IADDK, d)
+T2_ID(IADDK_D)
 
-#define IMOV_DS(x,d,s)  \
+#define IMOV(d,s)  \
 T2_STENCIL(imov_##d##_##s) { I(d) = I(s); T2_NEXT(); }
-#define IMOV_D(x,d)  T2_IS(IMOV_DS, x, d)  \
-T2_STENCIL(imov_##d##_k) { I(d) = T2_KI; T2_NEXT(); }  \
+#define IMOV_D(d)  T2_IS(IMOV, d) IMOV(d, k)  \
 T2_STENCIL(ineg_##d) { I(d) = intop(-, 0, I(d)); T2_NEXT(); }
+T2_ID(IMOV_D)
 
-T2_ID(IMOV_D, x)
 
-
-#define IX_mod(a,b)	jit_mod(a, b)
-#define IX_idiv(a,b)	jit_idiv(a, b)
+#define ji_mod(a,b)	jit_mod(a, b)
+#define ji_idiv(a,b)	jit_idiv(a, b)
 
 /* (the divisor was checked by t2_idivchk or is a constant) */
-T2_ID(IOP_D, mod)
-T2_ID(IOP_D, idiv)
+T2_ID(IOP_D, mod) T2_ID(IOP_D, idiv)
 
 /* by a constant greater than 0 ('idivk' in ljit_v_link.c): a power of 2, or the
    multiplier, shift and divisor at KC.  A negative n is floored through its
@@ -203,7 +169,7 @@ lua_Unsigned t2_idivk (lua_Integer i, const lua_Unsigned *k) {
 #define ISHK(d,nm,o,T)  \
 T2_STENCIL(i##nm##_##d) {  \
   I(d) = (lua_Integer)JIT_SHIFTK(nm, o, (T)I(d), A); T2_NEXT(); }
-#define IDIVK_D(x,d)  \
+#define IDIVK(d)  \
 ISHK(d, shl, <<, lua_Unsigned) ISHK(d, shr, >>, lua_Unsigned)  \
 ISHK(d, sar, >>, lua_Integer)  \
 T2_STENCIL(idivk_##d) {  \
@@ -211,14 +177,8 @@ T2_STENCIL(idivk_##d) {  \
 T2_STENCIL(imodk_##d) {  \
   const lua_Unsigned *k = T2_KP;  \
   I(d) = l_castU2S(l_castS2U(I(d)) - t2_idivk(I(d), k) * k[2]); T2_NEXT(); }
-T2_ID(IDIVK_D, x)
+T2_ID(IDIVK)
 
-/* Id = Id op slot RA: the source is slot-homed (its payload, typed: no tag check) */
-#define IOPM(op,d)  \
-T2_STENCIL(iop_##op##_##d##_m) {  \
-  I(d) = IX_##op(I(d), T2_MI(JIT_vRA)); T2_NEXT(); }
-T2_ID(IOPM, add) T2_ID(IOPM, sub) T2_ID(IOPM, mul) T2_ID(IOPM, band) T2_ID(IOPM, bor)
-T2_ID(IOPM, bxor) IOPM(shl, 5) IOPM(shr, 5) T2_ID(IOPM, mod) T2_ID(IOPM, idiv)
 /* slot RA, an integer without a tag, += an int32 */
 T2_STENCIL(iincm) {
   Value *v = &val_(JIT_vRA);
@@ -227,24 +187,24 @@ T2_STENCIL(iincm) {
 /* Id = math.fmod(Id, Ib) of integers, for such a divisor */
 #define IREM(d,b)  \
 T2_STENCIL(irem_##d##_##b) { I(d) = I(d) % I(b); T2_NEXT(); }
-#define IREMS(x,d)	T2_IS(IREM, d)
-T2_ID(IREMS, x)
+#define IREM_D(d)	T2_IS(IREM, d)
+T2_ID(IREM_D)
 /* divisor 0 or -1: deopt (the generic code raises or special-cases) */
-#define IDIVCHK_S(x,s)  \
+#define IDIVCHK(s)  \
 T2_STENCIL(isk_##s) {  \
-  T2_X0IF(I(s) != T2_KI, "t2.isk")  \
+  T2_X0IF(I(s) != I(k), "t2.isk")  \
   T2_NEXT(); }  \
 T2_STENCIL(idivchk_##s) {  \
   T2_X0IF(l_castS2U(I(s)) + 1u <= 1u, "t2.idiv.zero")  \
   T2_NEXT(); }
 
-T2_ID(IDIVCHK_S, x)
+T2_ID(IDIVCHK)
 
 /* builtins (lmathlib.c): Id = math.floor(F7), math.ceil(F7) (X0 when the
    result is no integer: out of range or NaN, as 'lua_numbertointeger');
    Id = math.abs(Id); Fd = math.sqrt(Fd), math.abs(Fd); math.min and max:
    see below */
-#define FROUND(nm,x,d,off,step)  \
+#define FROUND(nm,d,off,step)  \
 T2_STENCIL(f##nm##_##d##_7) {  \
   lua_Integer n_;  \
   JIT_F2IGO(n_, F(7), out);  /* truncation */  \
@@ -255,8 +215,8 @@ T2_STENCIL(f##nm##_##d##_7) {  \
  out:  \
   if (JIT_MUTATED("t2.bi." #nm "range")) { I(d) = 0; T2_NEXT(); }  \
   T2_GOTO(X0); }
-#define FROUND_D(x,d)	FROUND(floor, x, d, >, --) FROUND(ceil, x, d, <, ++)
-T2_ID(FROUND_D, x)
+#define FROUND_D(d)	FROUND(floor, d, >, --) FROUND(ceil, d, <, ++)
+T2_ID(FROUND_D)
 
 /* math.floor(x / y) of two integers.  The integer quotient is the same as the
    floor of the rounded one when 0 < y and -2^53 <= x < 2^53.  For y <= 2^53 both
@@ -288,18 +248,17 @@ T2_STENCIL(nm) {  \
     n_ = (lua_Integer)((uint32_t)x_ / (uint32_t)y_);  \
   else if (jit_likely(x_ >= 0) || JIT_MUTATED("t2.fdiv.neg")) n_ = x_ / y_;  \
   else n_ = ~(~x_ / y_);  /* (the remainder comes later than the quotient) */
-#define FDIV_DS(x,d,s)  \
+#define FDIV_R(d,s)  \
 FDIV(iop_fdiv_##d##_##s, d, I(s), FDIVX(x_) && FDIVY(y_), FDIV_QUICK)
-#define FDIV_D(x,d)  T2_IS(FDIV_DS, x, d)  \
+#define FDIV_D(d)  T2_IS(FDIV_R, d)  \
 FDIV(ifdivk_##d, d, l_castU2S(T2_KP[2]), FDIVX(x_),  \
      n_ = l_castU2S(t2_idivk(x_, T2_KP)))  \
 FDIV(ifdivp_##d, d, (lua_Integer)1 << (JIT_U32(A) & 63), FDIVX(x_),  \
      n_ = JIT_SHIFTK(sar, >>, x_, A))
-T2_ID(FDIV_D, x)
-FDIV(iop_fdiv_5_m, 5, T2_MI(JIT_vRA), FDIVX(x_) && FDIVY(y_), FDIV_QUICK)
+T2_ID(FDIV_D) FDIV_R(5, m)
 
 /* I5 = F7 as an integer (X0 when it is none) */
-#define FTOI(x,d)  \
+#define FTOI(d)  \
 T2_STENCIL(ftoi_##d##_7) {  \
   lua_Integer n_;  \
   T2_F2I(n_, F(7), out);  /* (what is out of range differs below) */  \
@@ -308,38 +267,33 @@ T2_STENCIL(ftoi_##d##_7) {  \
  out: ;  \
   T2_GOTO(X0);  \
 }
-T2_ID(FTOI, x)
+T2_ID(FTOI)
 
 /* F7 or Id = the least or greatest of it and 's' (a register, or slot RA):
    as C writes it, for NaNs and the zeros, with 'lua_compare' (OP_LT) of 's'
    and what is there (max: the other way) */
 #define SETMIN(a,b)	a = (b) < (a) ? (b) : (a)
 #define SETMAX(a,b)	a = (a) < (b) ? (b) : (a)
-#define FMINMAX_S(x,s)  \
+#define FMINMAX(s)  \
 T2_STENCIL(fmin_7_##s) { SETMIN(F(7), F(s)); T2_NEXT(); }  \
 T2_STENCIL(fmax_7_##s) { SETMAX(F(7), F(s)); T2_NEXT(); }
-T2_FD(FMINMAX_S, x)
-T2_STENCIL(fmin_7_m) { SETMIN(F(7), T2_MF(JIT_vRA)); T2_NEXT(); }
-T2_STENCIL(fmax_7_m) { SETMAX(F(7), T2_MF(JIT_vRA)); T2_NEXT(); }
-T2_STENCIL(fmin_7_k) { SETMIN(F(7), T2_KF); T2_NEXT(); }
-T2_STENCIL(fmax_7_k) { SETMAX(F(7), T2_KF); T2_NEXT(); }
+T2_FD(FMINMAX) FMINMAX(k) FMINMAX(m)
 /* I5 = the bit in which the tags of an integer and of a float differ, if F7 is less than
    's'; else 0 */
-#define TLESS(s,x)  \
-T2_STENCIL(tless_5_7_##s) { I(5) = (lua_Integer)(F(7) < (x)) << 4; T2_NEXT(); }
-#define TLESS_S(x,s)	TLESS(s, F(s))
-T2_FD(TLESS_S, x) TLESS(m, T2_MF(JIT_vRA)) TLESS(k, T2_KF)
-#define IMINMAX_DS(d,s)  \
+#define TLESS(s)  \
+T2_STENCIL(tless_5_7_##s) { I(5) = (lua_Integer)(F(7) < F(s)) << 4; T2_NEXT(); }
+T2_FD(TLESS) TLESS(k) TLESS(m)
+#define IMINMAX(d,s)  \
 T2_STENCIL(imin_##d##_##s) { SETMIN(I(d), I(s)); T2_NEXT(); }  \
 T2_STENCIL(imax_##d##_##s) { SETMAX(I(d), I(s)); T2_NEXT(); }
-#define IMINMAX_D(x,d)  T2_IS(IMINMAX_DS, d)
-T2_ID(IMINMAX_D, x)
+#define IMINMAX_D(d)	T2_IS(IMINMAX, d)
+T2_ID(IMINMAX_D)
 
-#define IABS_D(x,d)  \
+#define IABS(d)  \
 T2_STENCIL(iabs_##d) {  \
   if (I(d) < 0) I(d) = (lua_Integer)(0u - (lua_Unsigned)I(d));  \
   T2_NEXT(); }
-T2_ID(IABS_D, x)
+T2_ID(IABS)
 
 /* }====================================================== */
 
@@ -362,33 +316,24 @@ T2_ID(IABS_D, x)
 #define CMP_BODY(c,x,y)  \
   { if (CX_##c(x, y)) T2_GOTO(TARGET); T2_GOTO(CONT); }
 
-#define FCMP_AB(c,a,b)	T2_STENCIL(fcmp_##c##_##a##_##b) CMP_BODY(c, F(a), F(b))
-#define FCMP_K(c,a)  \
-  T2_STENCIL(fcmp_##c##_##a##_k) CMP_BODY(c, F(a), T2_KF)
 /* (floats: the first operand in the scratch register, so that there are
    not 7 times as many; the copy costs nothing measurable) */
-#define FCMP(c)  T2_FS(FCMP_AB, c, 7) FCMP_K(c, 7)  \
-  T2_STENCIL(fcmp_##c##_7_m) CMP_BODY(c, F(7), T2_MF(JIT_vRA))
+#define FCMP_(c,b)	T2_STENCIL(fcmp_##c##_7_##b) CMP_BODY(c, F(7), F(b))
+#define FCMP(c)	T2_FS(FCMP_, c) FCMP_(c, k) FCMP_(c, m)
 FCMP(lt) FCMP(le) FCMP(eq) FCMP(nlt) FCMP(nle) FCMP(neq)
 
 /* the float F7 with an integer (X0: see t2_fcvtx) */
-#define FCMPI_BODY(c,i)  {  \
-  lua_Integer i_ = (i);  \
-  if (jit_unlikely(!T2_FITSF(i_))) T2_GOTO(X0);  \
-  CMP_BODY(c, F(7), JIT_I2DT(i_)) }
-#define FCMPI_B(c,b)	T2_STENCIL(fcmpi_##c##_7_##b) FCMPI_BODY(c, I(b))
-#define FCMPI(c)  T2_IS(FCMPI_B, c)
+#define FCMPI_(c,i)  \
+T2_STENCIL(fcmpi_##c##_7_##i) {  \
+  if (jit_unlikely(!T2_FITSF(I(i)))) T2_GOTO(X0);  \
+  CMP_BODY(c, F(7), JIT_I2DT(I(i))) }
+#define FCMPI(c)	T2_IS(FCMPI_, c)
 FCMPI(lt) FCMPI(le) FCMPI(eq) FCMPI(nlt) FCMPI(nle) FCMPI(neq)
 
-#define ICMP_AB(c,a,b)	T2_STENCIL(icmp_##c##_##a##_##b) CMP_BODY(c, I(a), I(b))
-#define ICMP_K(c,a)  \
-  T2_STENCIL(icmp_##c##_##a##_k) CMP_BODY(c, I(a), T2_KI)
-#define ICMP_A(c,a)  T2_IS(ICMP_AB, c, a) ICMP_K(c, a)  \
-  T2_STENCIL(icmp_##c##_k_##a) CMP_BODY(c, T2_KI, I(a))
-
-#define CMPS(c)	T2_ID(ICMP_A, c)
-
-CMPS(lt) CMPS(le) CMPS(eq) CMPS(nlt) CMPS(nle) CMPS(neq)
+#define ICMP_(c,a,b)	T2_STENCIL(icmp_##c##_##a##_##b) CMP_BODY(c, I(a), I(b))
+#define ICMP_A(c,a)	T2_IS(ICMP_, c, a) ICMP_(c, a, k) ICMP_(c, k, a)
+#define ICMP(c)	T2_ID(ICMP_A, c)
+ICMP(lt) ICMP(le) ICMP(eq) ICMP(nlt) ICMP(nle) ICMP(neq)
 
 
 /* OP_MOVE of a slot kept in memory */
@@ -419,22 +364,20 @@ T2_STENCIL(lm##t##_##d) { R(d) = JIT_vRA->value_.fld; T2_NEXT(); }  \
 T2_STENCIL(st##t##_##d) {  \
   TValue *v_ = JIT_vRA;  \
   v_->value_.fld = R(d); settt_(v_, tag); T2_NEXT(); }
-#define SLOTF_D(x,d)	SLOT_D(f, F, d, n, LUA_VNUMFLT)
-#define SLOTI_D(x,d)  \
+#define SLOTF(d)	SLOT_D(f, F, d, n, LUA_VNUMFLT)
+#define SLOTI(d)  \
   SLOT_D(i, I, d, i, LUA_VNUMINT) SLOT_D(t, I, d, i, ctb(LUA_VTABLE))
-T2_FD(SLOTF_D, x) SLOTF_D(x, 7)
-T2_ID(SLOTI_D, x)
+T2_FD7(SLOTF) T2_ID(SLOTI)
 /* only the value: the tag of the slot is not that of an object, see 'vbare' in ljit_v_code.c */
-#define SLOTV_F(x,d)	T2_STENCIL(smf_##d) { JIT_vRA->value_.n = F(d); T2_NEXT(); }
-#define SLOTV_I(x,d)	T2_STENCIL(smi_##d) { JIT_vRA->value_.i = I(d); T2_NEXT(); }
-T2_FD(SLOTV_F, x) SLOTV_F(x, 7)
-T2_ID(SLOTV_I, x)
-#define STSUM(x,d,i)  \
+#define SLOTVF(d)	T2_STENCIL(smf_##d) { JIT_vRA->value_.n = F(d); T2_NEXT(); }
+#define SLOTVI(d)	T2_STENCIL(smi_##d) { JIT_vRA->value_.i = I(d); T2_NEXT(); }
+T2_FD7(SLOTVF) T2_ID(SLOTVI)
+#define STSUM(d,i)  \
 T2_STENCIL(sts_##d) {  \
   lua_Integer i_ = JIT_KEYPLUS(i); TValue *v_ = JIT_vRA;  \
   setivalue(v_, i_); T2_NEXT(); }
-#define STSUM_D(x,d)	STSUM(x, d, I(d))
-T2_IR(STSUM_D, x) STSUM(x, m, T2_MI(JIT_vRB))
+#define STSUM_D(d)	STSUM(d, I(d))
+T2_IR(STSUM_D) STSUM(m, T2_MI(JIT_vRB))
 
 
 /* a slot that has an integer or a float, as a float operand */
@@ -484,7 +427,7 @@ T2_STENCIL(count) {
    (never written in the loop); TARGET = loop body, X0 = trap exit.  The
    usual way is one taken branch: step first, and take the step back when
    the count was 0 (the loop is over: both as before) */
-#define FORLOOP_CX(x,c,i)  \
+#define FORLOOP(c,i)  \
 T2_STENCIL(forloop_##c##_##i) {  \
   JIT_ADDTO(I(i), T2_MI(JIT_vRB));  \
   if (jit_unlikely(T2_HOOKED) && !JIT_MUTATED("t2.for.poll")) goto trap;  \
@@ -501,22 +444,21 @@ T2_STENCIL(forloop_##c##_##i) {  \
   I(c) = l_castU2S(l_castS2U(I(c)) - 1u);  \
   T2_GOTO(X0); }
 /* (those with one register for both are never used) */
-#define FORLOOP_C(x,c)	T2_IS(FORLOOP_CX, x, c)
-T2_IR(FORLOOP_C, x)
+#define FORLOOP_C(c)	T2_IS(FORLOOP, c)
+T2_IR(FORLOOP_C)
 
 /* the same with the count in its slot RA, and the index in Ix or (m) in its
    slot, the one after the step */
-#define FORLOOPM(nm,X)  \
-T2_STENCIL(forloopm_##nm) {  \
+#define FORLOOPM(x)  \
+T2_STENCIL(forloopm_##x) {  \
   lua_Unsigned n_;  \
   if (jit_unlikely(__builtin_sub_overflow(l_castS2U(T2_MI(JIT_vRA)),  \
                                           (lua_Unsigned)1, &n_))) T2_NEXT();  \
   JIT_vRA->value_.i = l_castU2S(n_);  \
-  X = intop(+, X, T2_MI(JIT_vRB));  \
+  I(x) = intop(+, I(x), T2_MI(JIT_vRB));  \
   T2_X0IF(T2_HOOKED, "t2.form.poll")  \
   T2_GOTO(TARGET); }
-#define FORLOOPM_D(x,d)	FORLOOPM(d, I(d))
-T2_IR(FORLOOPM_D, x)
+T2_IR(FORLOOPM)
 
 
 /* }====================================================== */
@@ -541,24 +483,21 @@ T2_STENCIL(t2_up##t##_c_##d) {  \
   TValue *v_ = T2_UPVC;  \
   T2_X0IF(rawtt(v_) != (tag), "t2.upval.tag")  \
   R(d) = v_->value_.fld; T2_NEXT(); }
-#define UPFC_D(x,d)	UPC_D(f, F, d, n, LUA_VNUMFLT)
-#define UPIC_D(x,d)	UPC_D(i, I, d, i, LUA_VNUMINT)
-#define UPTC_D(x,d)	UPC_D(t, I, d, i, ctb(LUA_VTABLE))
+#define UPFC(d)	UPC_D(f, F, d, n, LUA_VNUMFLT)
+#define UPIC(d)	UPC_D(i, I, d, i, LUA_VNUMINT)
+#define UPTC(d)	UPC_D(t, I, d, i, ctb(LUA_VTABLE))
 
-T2_ID(UPIC_D, x)
-T2_ID(UPTC_D, x)
-T2_FD(UPFC_D, x)
+T2_ID(UPIC) T2_ID(UPTC) T2_FD(UPFC)
 
 
 #define SUPC_D(t,R,d,fld,tag)  \
 T2_STENCIL(t2_setup##t##_##d) {  \
   TValue *v = T2_UPVC;  \
   v->value_.fld = R(d); settt_(v, tag); T2_NEXT(); }
-#define SUPFC_D(x,d)	SUPC_D(f, F, d, n, LUA_VNUMFLT)
-#define SUPIC_D(x,d)	SUPC_D(i, I, d, i, LUA_VNUMINT)
+#define SUPFC(d)	SUPC_D(f, F, d, n, LUA_VNUMFLT)
+#define SUPIC(d)	SUPC_D(i, I, d, i, LUA_VNUMINT)
 
-T2_ID(SUPIC_D, x)
-T2_FD(SUPFC_D, x)
+T2_ID(SUPIC) T2_FD(SUPFC)
 
 
 typedef lua_Number (*T2Fn1) (lua_Number);
@@ -581,7 +520,7 @@ T2_STENCIL(name##_##k) {  \
       JIT_MUTATED("t2.fmod.up"))) {  \
     a = r_; T2_NEXT(); }
 #define T2_MODP(a,b,d)  \
-  r_ = __builtin_fma(-__builtin_floor((a) * T2_KF), b, a);  \
+  r_ = __builtin_fma(-__builtin_floor((a) * gfk), b, a);  \
   if (jit_likely(r_ > 0 || (r_ == 0 && (!__builtin_signbit(a) ||  \
                                         JIT_MUTATED("t2.fmodp.zero"))))) {  \
     d = r_; T2_NEXT(); }
@@ -597,12 +536,12 @@ T2_STENCIL(name##_##k) {  \
 #endif
 #define FCALLM(name,k,quot)  \
   FCALLK(name, k, T2_FMOD(F(7), F(6), quot), ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))
-#define FCALL(x,k)  \
+#define FCALL(k)  \
   FCALLM(t2_fcallm, k, F(7) / F(6))  \
-  FCALLM(t2_fcallp, k, F(7) * T2_KF)  \
+  FCALLM(t2_fcallp, k, F(7) * gfk)  \
   FCALLK(t2_fcall1, k, , ((T2Fn1)JIT_U64(PC0))(F(7)))  \
   FCALLK(t2_fcall2, k, , ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))
-T2_FD(FCALL, x)
+T2_FD(FCALL)
 FCALLK(t2_fcall1, 7, , ((T2Fn1)JIT_U64(PC0))(F(7)))
 /* t2_vcall2_5_<k>, t2_vcallm_5_<k>: as t2_fcall2 and m (and
    t2_vcallf_5_<k>: math.fmod), but the
@@ -610,7 +549,7 @@ FCALLK(t2_fcall1, 7, , ((T2Fn1)JIT_U64(PC0))(F(7)))
    t2_vbits_5_<s> puts it there */
 #define VARG2  \
   lua_Integer b_ = I(5); lua_Number y; __builtin_memcpy(&y, &b_, sizeof(y));
-#define VCALL(x,k)  \
+#define VCALL(k)  \
   FCALLK(t2_vcall2_5, k, VARG2, ((T2Fn2)JIT_U64(PC0))(F(7), y))  \
   FCALLK(t2_vcallm_5, k, VARG2 T2_FMOD(F(7), y, F(7) / y),  \
          ((T2Fn2)JIT_U64(PC0))(F(7), y))  \
@@ -618,7 +557,7 @@ FCALLK(t2_fcall1, 7, , ((T2Fn1)JIT_U64(PC0))(F(7)))
          ((T2Fn2)JIT_U64(PC0))(F(7), y))  \
 T2_STENCIL(t2_vbits_5_##k) {  \
   lua_Integer b_; __builtin_memcpy(&b_, &F(k), sizeof(b_)); I(5) = b_; T2_NEXT(); }
-T2_FD(VCALL, x) VCALL(x, 7)
+T2_FD7(VCALL)
 /* t2_fmodp_<d>_<a>: '%' by a power of 2 from 1 on, whose bits are PC0 and 1 / it KC:
    the quotient is exact or nearly 0, so that r > 0 is all there is to ask */
 #define FMODP(a,d)  \
@@ -629,8 +568,8 @@ T2_STENCIL(t2_fmodp_##d##_##a) {  \
   T2_KEEP(r_ = luaJ_h_nummod(F(a), y))  \
   F(d) = r_;  \
   T2_NEXT(); }
-#define FMODPD(x,a)	T2_FD(FMODP, a) FMODP(a, 7)
-T2_FS(FMODPD, x) FMODPD(x, 7)
+#define FMODP_A(a)	T2_FD7(FMODP, a)
+T2_FS7(FMODP_A)
 /* OP_CLOSE of slot RA with nothing to close */
 T2_STENCIL(tr_noclose) {
   StkId ra = JIT_RA;
@@ -794,8 +733,8 @@ T2_STENCIL(t2_sbyte_##d##_##nm) {  \
   T2_X0IF(k - 1 >= len, "t2.str.range")  \
   I(d) = cast_uchar(getstr(s)[k - 1]); T2_NEXT(); }
 #define SBYTE_S(d,s)	SBYTE(d, s, I(s))
-#define SBYTE_D(x,d)  T2_IR(SBYTE_S, d)
-T2_ID(SBYTE_D, x)
+#define SBYTE_D(d)  T2_IR(SBYTE_S, d)
+T2_ID(SBYTE_D)
 
 
 T2_STENCIL(tr_nil) { setnilvalue(JIT_vRA); T2_NEXT(); }

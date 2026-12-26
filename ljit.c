@@ -1161,12 +1161,6 @@ void **luaJ_t2_depsof (lua_State *L, Proto *p) {
   return &p->jit->t2deps;
 }
 
-/* has the function made half the calls that its own region takes? */
-int luaJ_t2_ran (lua_State *L, const Proto *p) {
-  const JitT2Proto *tp = (const JitT2Proto *)p->jit->t2;
-  return tp != NULL && tp->r[0].fun && tp->r[0].nhot <= luaJ_threshold(L, 0) / 2;
-}
-
 /* }====================================================== */
 
 

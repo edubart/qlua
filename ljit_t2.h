@@ -83,7 +83,7 @@ typedef struct JitT2Ref {
                              before the Proto: a frame may return into it */
   int nver;
   size_t size;            /* bytes of their code */
-  uint64_t why;           /* the check that failed last (ljit_v.c) */
+  uint64_t failed;        /* the check that failed last, of its version (ljit_v.c) */
 } JitT2Ref;
 
 typedef struct JitT2Proto {
@@ -155,7 +155,6 @@ T2_FUNC JitT2Stats *luaJ_t2_stats (struct JitState *js);
 T2_FUNC void luaJ_t2_relink (JitT2Ref *r, const void *to);
 T2_FUNC void luaJ_t2_unprobe (JitT2Ref *r);
 T2_FUNC void **luaJ_t2_depsof (lua_State *L, Proto *p);
-T2_FUNC int luaJ_t2_ran (lua_State *L, const Proto *p);
 
 /* -DLUAJ_STATS (bench/run.sh): what compiling costs, printed at exit.
    costof: the value of 'e', its time counted for tier 't'; costadd: one

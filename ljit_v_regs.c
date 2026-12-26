@@ -35,11 +35,14 @@ static int maxregs (int n) {
    count ('vindices') */
 #define VREST(i)	((i)->op == VO_PHI && (i)->c)
 
-/* the operands of 'i' that its code reads (of a phi: one for each way) */
-int vops (const VIns *i, VR *o) {
+/* the operands of 'r' that its code reads (of a phi: one for each way), but for an index
+   that is not decided yet ('vbycount') */
+int vops (const VC *V, VR r, VR *o) {
+  const VIns *i = VI(r);
   int uses = vopinfo[i->op].uses, n = 0;
   if (i->op == VO_LOAD && i->ty == TY_BOOL) uses = 1 | 2;
-  else if ((i->op == VO_LOAD || i->op == VO_STORE) && i->ver) uses &= ~(i->op == VO_LOAD ? 4 : 8);
+  else if ((i->op == VO_LOAD || i->op == VO_STORE) && V->iv[r])
+    uses &= ~(i->op == VO_LOAD ? 4 : 8);
   if (uses & 1) o[n++] = i->a;
   if (uses & 2) o[n++] = i->b;
   if (uses & 4) o[n++] = i->c;
@@ -67,7 +70,7 @@ static void vmark (VC *V, VR *stack, VR v, int need) {
     else if (nd == 1 && VREST(i)) { /* (see 'vneeds') */ }
     else {
       nd = V->need[v] = 2;
-      no = vops(i, o);
+      no = vops(V, v, o);
     }
     for (k = 0; k < no; k++)
       if (o[k] && V->need[o[k]] < nd) {
@@ -134,11 +137,11 @@ static int vlasts (VC *V) {
     VI(L->iv)->c = r; VI(L->iv)->d = L->cnt;
     VI(V->bl[L->last].last)->b = 0;  /* (until it is known to be needed) */
   }
+  if ((V->iv = (VR *)tmem(V->R, (size_t)V->n * sizeof(VR))) == NULL) return 0;
   for (j = VO_LOAD; j <= VO_STORE; j++)
     for (r = V->chain[j]; r; r = VI(r)->prev) {
       VIns *i = VI(r);
       VR x = j == VO_LOAD ? i->c : i->d, iv, inv = 0;
-      i->ver = 0;
       if (x == 0 || VI(x)->op != VO_NEG) continue;
       iv = VI(x)->a;
       if (VI(iv)->op == VO_ADD && !ISK(VI(iv)->b)) {
@@ -149,7 +152,7 @@ static int vlasts (VC *V) {
       l = V->bl[VI(iv)->block].loop;
       if (!vdom(V, VI(i->a)->block, V->lp[l].pre) || !vdom(V, VI(inv)->block, V->lp[l].pre))
         continue;
-      i->ver = iv; i->b = inv; n++;
+      V->iv[r] = iv; i->b = inv; n++;
     }
   return n;
 }
@@ -157,9 +160,10 @@ static int vlasts (VC *V) {
 /* load or store 'r', of which 'vlasts' says that it may, takes the count for its index */
 static void vbycount (VC *V, VR r) {
   VIns *i = VI(r);
-  int l = V->bl[VI(i->ver)->block].loop;
+  VR iv = V->iv[r];
+  int l = V->bl[VI(iv)->block].loop;
   lua_Integer k;
-  VR a = i->a, x = VI(i->ver)->c;
+  VR a = i->a, x = VI(iv)->c;
   V->cur = V->lp[l].outer; V->st.block = V->lp[l].pre;
   if (i->b) x = viarith(V, VO_ADD, x, i->b);
   x = vbase(V, x, &k);
@@ -169,7 +173,7 @@ static void vbycount (VC *V, VR r) {
     a = PURE(VO_ADD, TY_INT, a, PURE(VO_SHL, TY_INT, x, 0, 3), 0);
   }
   i = VI(r); i->a = a; i->k -= (int)k * 8;
-  *(i->op == VO_LOAD ? &i->c : &i->d) = VI(i->ver)->d;
+  *(i->op == VO_LOAD ? &i->c : &i->d) = VI(iv)->d;
 }
 
 /* needs, positions, lives and weights */
@@ -196,8 +200,8 @@ int vneeds (VC *V) {
   for (r = 1; r < V->n; r++) {
     const VIns *i = VI(r);
     if (i->op == VO_ITEMN) continue;
-    if (VHASX(i->op) && i->d) MARKSNAP(i->d);
-    if ((i->op == VO_SLOT && i->ver == 1) || i->op == VO_SLOTN || i->op == VO_SLOTIS)
+    if (VHASX(i->op) && i->exit) MARKSNAP(i->exit);
+    if ((i->op == VO_SLOT && i->guess == VG_DECIDED) || i->op == VO_SLOTN || i->op == VO_SLOTIS)
       V->need[r] = 2;  /* (its type decided something) */
     if (i->op == VO_RUN) continue;  /* (it looks at all items: only if used) */
     if (VISCHK(i->op) || VISEFF(i->op) || i->op >= VO_PUT)
@@ -212,7 +216,7 @@ int vneeds (VC *V) {
     for (more = 0, r = V->chain[VO_ITEMN]; r; r = VI(r)->prev)
       if (VI(r)->exact == 1 && V->need[r]) {
         VI(r)->exact = 2; more = 1;
-        MARKSNAP(VI(r)->d);
+        MARKSNAP(VI(r)->exit);
       }
   } while (more);
   for (l = V->nl; l > 0; l--) {  /* (the last value may be the index of an outer loop) */
@@ -226,9 +230,9 @@ int vneeds (VC *V) {
   for (b = VO_LOAD; b <= VO_STORE; b++)
     for (r = V->chain[b]; r; r = VI(r)->prev) {
       VIns *i = VI(r);
-      if (i->ver == 0 || V->need[r] < 2) continue;
-      if (!V->lp[V->bl[VI(i->ver)->block].loop].left) vbycount(V, r);
-      i->ver = 0;
+      if (V->iv[r] == 0 || V->need[r] < 2) continue;
+      if (!V->lp[V->bl[VI(V->iv[r])->block].loop].left) vbycount(V, r);
+      V->iv[r] = 0;
       vmark(V, stack, i->a, 2);
       vmark(V, stack, b == VO_LOAD ? i->c : i->d, 2);
     }
@@ -266,9 +270,9 @@ int vneeds (VC *V) {
       if (V->need[r] < 2) continue;
       V->w[r] += w;
       if (i->op == VO_LOOP) p = e;
-      for (j = vops(i, o); j-- > 0; ) vuse(V, o[j], b, p, w);
-      if (VHASX(i->op) && i->d && (i->op != VO_ITEMN || i->exact))
-        vsnapuse(V, i->d, b, p);
+      for (j = vops(V, r, o); j-- > 0; ) vuse(V, o[j], b, p, w);
+      if (VHASX(i->op) && i->exit && (i->op != VO_ITEMN || i->exact))
+        vsnapuse(V, i->exit, b, p);
     }
     if (B->term == VT_EXIT || (B->succ[0] <= b && b > 0)) vsnapuse(V, B->snap, b, e);
   }

@@ -267,8 +267,6 @@ unsigned char *finish (TR *R) {
           hv = item->pc0;
         else if (rel->id == JIT_HOLE_KO) hv = item->ko;
         else if (rel->id == JIT_HOLE_KI) hv = (uint64_t)(int32_t)item->ko;
-        else if (rel->id == JIT_HOLE_KV)
-          hv = ~(uint64_t)(int32_t)item->ko * sizeof(Value);
         else if (item->baked && rel->id == JIT_HOLE_B) hv = item->bn[0].off;
         else if (item->baked && rel->id == JIT_HOLE_C) hv = item->bn[0].lsz;
         else if (item->baked == 2 && rel->id == JIT_HOLE_A) hv = item->bn[1].off;

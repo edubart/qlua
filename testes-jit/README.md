@@ -288,7 +288,7 @@ kernel with pages of 16 or 64 KB too, if there is one.
 
 ## Machine-code verifiers
 
-- `scratchcheck.sh OBJDUMP REGISTER OBJ.o ...` looks at the machine code of tier 2's stencils: only those with an integer 5 in their name use the scratch register; only `t2_fcall`, `tm_ipnext`, `tr_deopt` and `t2_probe` call a function (the self-check takes the scratch as lost there), and none uses it from the call on. `port.sh` runs it for arm64 and riscv64; on x86-64 ljitgen refuses such a stencil at every build.
+- `scratchcheck.lua ARCH OBJDUMP OBJ.o ...` checks the machine code of the regions' stencils by the rules of `ljitgen_calls.lua` (which stencils call functions, and which use the scratch register). `port.sh` runs it for arm64 and riscv64; on x86-64 ljitgen does so at every build.
 - `stencilcheck.lua HEADER.h OBJ.o ...` proves that the stencils ljitgen
   re-laid out and packed into `ljit_stencils.h` are the programs GCC compiled.
   It decodes the objects (x86-64: `objdump -d`; arm64, riscv64: itself) and the generated code blob, then checks

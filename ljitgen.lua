@@ -38,7 +38,7 @@ local HOLES = {
   { "A", "u32" }, { "B", "u32" }, { "C", "u32" },
   { "BX", "u32" }, { "AX", "u32" }, { "K", "u32" },
   { "CALLST", "u32" }, { "NPARAMS", "u32" }, { "FSIZE", "u32" },
-  { "KO", "u32" }, { "KI", "s32" }, { "KV", "s32" },
+  { "KO", "u32" }, { "KI", "s32" },
   { "SB", "s32" }, { "SC", "s32" }, { "SBX", "s32" },
   { "KB_I", "s32" }, { "KB_HASH", "s32" }, { "KC_HASH", "s32" },
   { "PC0", "u64" }, { "PC1", "u64" },
@@ -70,7 +70,7 @@ end
 -- the machine's part (ljitgen_<name>.lua), by ELF machine number
 local MACHINES = { [62] = "x86_64", [183] = "arm64",
                    [243] = "riscv64" }
-local M
+local M, checkcalls
 
 -------------------------------------------------------------------------------
 -- ELF64 reader
@@ -85,7 +85,9 @@ local function readelf (path)
   if e_type ~= 1 then fail("%s: not a relocatable object", path) end
   if not M then
     local name = MACHINES[e_machine] or fail("%s: unsupported machine %d", path, e_machine)
-    M = dofile(arg[0]:match("^(.-)[^/]*$") .. "ljitgen_" .. name .. ".lua")
+    local dir = arg[0]:match("^(.-)[^/]*$")
+    M = dofile(dir .. "ljitgen_" .. name .. ".lua")
+    checkcalls = dofile(dir .. "ljitgen_calls.lua")
   end
   if e_machine ~= M.machine then fail("%s: object of another machine", path) end
   local e_shoff = string.unpack("<I8", data, 41)
@@ -373,7 +375,7 @@ local function extract (elf, set)
   local fp = {}
   local straight = {}  -- names of straight stencils (JIT_STENCIL_STRAIGHT)
   local tailed = {}  -- helpers that must be tail-called (JIT_TAILHELPER)
-  local scratch  -- the register that only tier-2 stencils named so may use
+  local regions  -- are these stencils of regions, with registers of their own?
   for i = 0, #secs do
     local s = secs[i]
     local function notes ()  -- the strings of a section (JIT_NOTE)
@@ -389,8 +391,7 @@ local function extract (elf, set)
       end
     elseif s.name == ".ljit.straight" then
       for name in notes() do straight[name] = true end
-    elseif s.name == ".ljit.scratch" then  -- tier 2's scratch register
-      scratch = notes()()
+    elseif s.name == ".ljit.regions" then regions = true
     elseif s.name == ".ljit.tail" then
       for name in notes() do tailed["JIT_HELPER_" .. name] = true end
     elseif s.name == ".ljit.fp" then
@@ -508,7 +509,11 @@ local function extract (elf, set)
       end
       table.sort(st.relocs, function (a, b) return a.offset < b.offset end)
       local ins = instrs(sec.name, code)
-      local why = scratch and M.badscratch and M.badscratch(ins, scratch, name, st.relocs)
+      local cold = {}  -- calls of failed assertions, which do not return
+      for _, r in ipairs(st.relocs) do
+        if r.id == "JIT_HELPER_luaJ_h_assertfail" then cold[r.offset - 1] = true end
+      end
+      local why = regions and ins and checkcalls(name, ins, M.regions, cold)
       if why then fail("%s: %s %s", path, sym.name, why) end
       if not relayout(st, ins, tailed) then
         for _, r in ipairs(st.relocs) do
