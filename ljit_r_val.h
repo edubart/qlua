@@ -1494,10 +1494,10 @@ static void vclobber (VC *V, int mem) {
   V->st.v[mem] = append(V, VO_NOP, 0, 0, 0, 0, 0, V->st.block);
 }
 
-/* the bit for the field at 'off' of tables like 'h'.  (Those of other layouts are other
-   tables: the address of the nodes is read again when one may have changed) */
-static uint64_t vfieldbit (const VC *V, Table *h, int off) {
-  return VBIT(((unsigned)luaJ_givelid(V->R->L, h) * 13u + (unsigned)off / sizeof(Node)) % 64);
+/* the bit for the fields 'key': one table may be read by several names, each with a
+   table of another layout as its example */
+static uint64_t vfieldbit (const TString *key) {
+  return VBIT(key->hash % 64);
 }
 
 /* the tag of one of these fields is to be that of an integer, or a float.  Only from
@@ -2287,7 +2287,7 @@ static VR vnamed (VC *V, VR t, const TString *key, VR v) {
       else if (off < VFIELD / 2)
         ty = (v && VI(v)->ty == TY_MIX && ISNUMTY(ty)) ? TY_MIX :
              vexpect(V, VF->code + V->pc, ty);
-      if (ISNUMTY(ty)) vnumtag(V, vfieldbit(V, h, off));
+      if (ISNUMTY(ty)) vnumtag(V, vfieldbit(key));
       vchktag(V, &ty, node, 0, off + (int)offsetof(TValue, tt_), 0);
       if (v && (ty == 0 || ty == TY_NIL))  /* the key may be dead */
         TAGGED(VO_TAG, TY_STR, node, 0, off + (int)offsetof(Node, u.key_tt));
@@ -2302,7 +2302,7 @@ static VR vnamed (VC *V, VR t, const TString *key, VR v) {
       vbarrier(V, t, v, VB_TABLE);
       if (ty != TY_MIX || off >= VFIELD / 2) v = vonlyflt(V, v);
       vassign(V, node, 0, off, off + (int)offsetof(TValue, tt_), v, ty, VK_FIELD(key),
-              vfieldbit(V, h, off));
+              vfieldbit(key));
       if (ty == 0 || (ty == TY_NIL) != (VI(v)->ty == TY_NIL)) vclobber(V, VK_KEYS);
     }
     else if (ty == TY_MIX) r = vnumfield(V, node, off, VK_FIELD(key));
