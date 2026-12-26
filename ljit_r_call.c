@@ -151,7 +151,7 @@ static int fastpcall (lua_State *L) {
 
 /*
 ** An inlined 'pcall' that its region leaves.  It called the function where the
-** arguments were ('ljit_v.c', 'trypcall'); now that one moves to where 'pcall'
+** arguments were ('vcall', ljit_v_call.c); now that one moves to where 'pcall'
 ** has it, with all it called (n / 2 slots; n % 2: it did a tail call), and both
 ** get their frames.  'base': its R[0] in the region; 'fsize': of its frame, in
 ** bytes.  There are no pointers to these slots: a function that needs its

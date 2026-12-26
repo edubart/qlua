@@ -20,7 +20,7 @@
 ** back to the driver (J_CALL).  RETURN* do 'luaD_poscall' and continue
 ** in the caller through its 'jitret' (the CALL's POST companion, entered
 ** with base = the result slot + 1, see CALL__post; no trap poll
-** needed: with hooks on RETURN* go back to the driver, RET_HOOKED; NULL
+** needed: with hooks on RETURN* go back to the driver, RET_WITHHOOK; NULL
 ** when the caller is interpreted: J_CONT), or leave the driver (J_DONE)
 ** for CIST_FRESH frames.
 */

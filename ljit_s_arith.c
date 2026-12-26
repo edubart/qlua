@@ -129,19 +129,10 @@ JIT_STENCIL(ADDI) {
 ** =======================================================
 */
 
-/* float -> integer conversion of 'tointegerns' (returned in rax:rdx, so
-   that no local has its address taken across the tail call) */
-static inline __attribute__((always_inline))
-int jit_flt2int (lua_Number n, lua_Integer *i) {
-  JitI2 r = luaJ_h_flt2int(n);
-  *i = r.v;
-  return r.ok;
-}
-
-/* 'tointegerns': integers inline, floats through the core */
+/* 'tointegerns' */
 #define TOINT(v,i)  \
   (jit_likely(ttisinteger(v)) ? ((i) = ivalue(v), 1) :  \
-   (ttisfloat(v) && jit_flt2int(fltvalue(v), &(i))))
+   (ttisfloat(v) && jit_ftoi(fltvalue(v), &(i))))
 
 #define BITWISE_RR(OP,op)  \
 JIT_STENCIL(OP) {  \
