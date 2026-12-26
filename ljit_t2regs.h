@@ -9,9 +9,9 @@
 ** back before code of tier 1).  The other integers are global register variables
 ** (named in the backend's header) or, without JIT_T2_I3, arguments too.  gi5 is
 ** the scratch, which calls destroy: it has a value only between the items of one
-** instruction (ljitgen and testes-jit/scratchcheck.sh refuse a stencil that
-** uses it and has no 5 in its name, or after a call).  gi7 (JIT_T2_I7: x86-64
-** with GCC) calls destroy too: T2_KEEP.
+** instruction, and only stencils with 5 in their name use it.  gi7 (JIT_T2_I7:
+** x86-64 with GCC) calls destroy too: T2_KEEP.  Which stencils call is listed in
+** ljitgen_calls.lua, by which ljitgen checks all this.
 */
 
 /* (GCC warns that calls destroy the scratch register, and has no option against
@@ -22,7 +22,7 @@
 register lua_Integer gi3 __asm__(JIT_T2_I3);
 register lua_Integer gi4 __asm__(JIT_T2_I4);
 register lua_Integer gi5 __asm__(JIT_SCRATCH);
-JIT_NOTE(".ljit.scratch", jit_scratch_, JIT_SCRATCH);
+JIT_NOTE(".ljit.regions", jit_regions_, "");
 #if defined(JIT_T2_I7)
 register lua_Integer gi7 __asm__(JIT_T2_I7);
 /* the statement 'call', which calls a function */
