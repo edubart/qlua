@@ -354,48 +354,84 @@ static int vspills (VC *V) {
   return 1;
 }
 
-/* give registers in the order of the code.  When there are none, the value that is
-   used least for its life is in memory: a slot's in its slot, if that never
-   changes (a boolean is only in the tag there) */
-int vregs (VC *V) {
+/* has 'r' no register?  It is unused, a constant or in its slot, or no value */
+static int vnoreg (VC *V, VR r) {
+  int op = VI(r)->op;
+  return V->need[r] < 2 || VNOWHERE(r) || VI(r)->ty == TY_WAYS || op == VO_NOP ||
+         VISPUT(op) || (VISCHK(op) && !VISVAL(op)) || op >= VO_PUT;
+}
+
+/* 'v' goes to memory: a slot's value is in its slot, if that never changes (a boolean is
+   only in the tag there) */
+static void vtomem (VC *V, VR v) {
+  const VIns *i = VI(v);
+  V->loc[v] = (i->op == VO_SLOT && i->ty != TY_BOOL && i->k < 64 &&  /* (more: of an inlined
+                                                                       function) */
+               !(V->written >> i->k & 1)) ? (short)(-1 - i->k) : VSPILL;
+}
+
+#define ISFREE(a,c,p)	((a)[c] == 0 || V->end[(a)[c]] <= (p))
+
+/* a register that 'r' would like, of those with the values 'a', or -1: that of the value
+   that it becomes, or of an operand */
+static int vliked (VC *V, VR r, const int *a) {
+  const VIns *i = VI(r);
+  VR h[3];
+  int j;
+  for (h[0] = V->hint[r], j = 0; h[0] && !VHASREG(h[0]) && j < 8; j++)
+    h[0] = V->hint[h[0]];  /* (one given later: what that one wants) */
+  h[1] = i->a;
+  h[2] = (i->op == VO_PHI || i->op == VO_LOAD) ? i->b : 0;
+  for (j = 0; j < 3; j++)
+    if (h[j] && VHASREG(h[j]) && VISFLT(h[j]) == VISFLT(r)) {
+      int c = V->loc[h[j]];
+      if (ISFREE(a, c, V->pos[r]) || (a[c] == h[j] && vnext(V, r, h[j]))) return c;
+    }
+  return -1;
+}
+
+/* does an instruction want three integers that are in memory? */
+static int vthreeinmem (VC *V) {
+  VR r;
+  for (r = 1; r < V->n; r++) {
+    const VIns *i = VI(r);
+    if (V->need[r] < 2) continue;
+    if (i->op == VO_STORE ? i->ty != TY_FLT && INMEM(i->a) && INMEM(i->d) && INMEM(i->c) :
+        i->op == VO_ALL ? INMEM(i->a) && INMEM(i->c) :
+        (i->op == VO_STAG || i->op == VO_GROW || i->op == VO_PUTNUM) && INMEM(i->a) &&
+        INMEM(i->b)) return 1;
+  }
+  return 0;
+}
+
+/* Give registers in the order of the code.  When there are none, the value that is
+   used least for its life goes to memory.  0: integers need more registers for those in
+   memory ('few') */
+static int vgive (VC *V) {
   static const signed char ints[] = {0, 1, 2, 3, 4, 6, 7};
   int act[2][8] = {{0}};  /* the value in a register ... */
   VR next[2][8] = {{0}};  /* ... and the one that shares it (vnext) */
-  int b, k, j;
+  int b, k, phase;
   VR r;
-  V->nspill = V->tmp;
   V->R->usesci = V->few > 1;
   for (r = 0; r < V->n; r++)
     V->loc[r] = (short)(VI(r)->ty == TY_WAYS ? -1 - (V->top + VSPARED(VI(r))) : VNOLOC);
-  for (b = 0; b < V->nb; b++) {
-    int phase;
+  for (b = 0; b < V->nb; b++)
     for (phase = 0; phase < 2; phase++)
       for (r = phase ? V->bl[b].first : V->bl[b].phi; r; r = VI(r)->next) {
         const VIns *i = VI(r);
-        int f = i->ty == TY_FLT, p = V->pos[r], c = -1, nr = maxregs(f ? 7 : 7 - V->few);
-        int *a = act[f], h[3];
-        if (V->need[r] < 2 || VNOWHERE(r) || i->op == VO_NOP || i->ty == TY_WAYS || VISPUT(i->op) ||
-            (VISCHK(i->op) && !VISVAL(i->op)) || i->op >= VO_PUT) continue;
+        int f = i->ty == TY_FLT, p = V->pos[r], c, nr = maxregs(f ? 7 : 7 - V->few);
+        int *a = act[f];
+        if (vnoreg(V, r)) continue;
         k = V->hint[r];
         if (i->op == VO_PHI && k && (i->a == k || i->b == k) && V->loc[k] == VSPILL) {
           V->loc[r] = VSPILL;  /* (one way changes nothing of what is in memory) */
           continue;
         }
-#define ISFREE(c)	(a[c] == 0 || V->end[a[c]] <= p)
-        for (h[0] = V->hint[r], j = 0; h[0] && !VHASREG(h[0]) && j < 8; j++)
-          h[0] = V->hint[h[0]];  /* (one given later: what that one wants) */
-        h[1] = i->a;
-        h[2] = (i->op == VO_PHI || i->op == VO_LOAD) ? i->b : 0;
-        for (j = 0; j < 3; j++)
-          if (h[j] && VHASREG(h[j]) && VISFLT(h[j]) == f) {
-            c = V->loc[h[j]];
-            if (ISFREE(c)) break;
-            if (a[c] == h[j] && vnext(V, r, (VR)h[j])) break;
-            c = -1;
-          }
+        c = vliked(V, r, a);
         for (k = 0; k < nr && c < 0; k++) {
           int x = f ? k : ints[k];
-          if (ISFREE(x)) c = x;
+          if (ISFREE(a, x, p)) c = x;
         }
         if (c < 0) {  /* the least useful one goes to memory */
           VR v = r;
@@ -405,26 +441,21 @@ int vregs (VC *V) {
                 V->w[v] * (uint64_t)(V->end[u] - V->pos[u] + 1)) v = u;
           }
           c = V->loc[v];
-          V->loc[v] = (VI(v)->op == VO_SLOT && VI(v)->ty != TY_BOOL && VI(v)->k < 64 &&
-                       !(V->written >> VI(v)->k & 1)) ?  /* (more: of an inlined one) */
-                      (short)(-1 - VI(v)->k) :
-                      VSPILL;
-          if (!f && !V->few) { V->few = 1; return vregs(V); }
+          vtomem(V, v);
+          if (!f && !V->few) return 0;
           if (v == r) continue;
         }
         V->loc[r] = (short)c;
-        if (ISFREE(c) || !VHASREG(a[c])) a[c] = r; else next[f][c] = r;
+        if (ISFREE(a, c, p) || !VHASREG(a[c])) a[c] = r; else next[f][c] = r;
         if (!f && c == 6) V->R->usesci = 1;
       }
-  }
-  for (r = 1; r < V->n && V->few == 1; r++) {  /* three in memory at once? */
-    const VIns *i = VI(r);
-    if (V->need[r] >= 2 && (i->op == VO_STORE ? i->ty != TY_FLT && INMEM(i->a) &&
-         INMEM(i->d) && INMEM(i->c) : (i->op == VO_ALL && INMEM(i->a) && INMEM(i->c)) ||
-         ((i->op == VO_STAG || i->op == VO_GROW || i->op == VO_PUTNUM) && INMEM(i->a) && INMEM(i->b)))) {
-      V->few = 2; return vregs(V);
-    }
-  }
+  return V->few != 1 || !vthreeinmem(V);
+}
+
+/* a register for each value, or a slot in memory */
+int vregs (VC *V) {
+  V->nspill = V->tmp;
+  while (!vgive(V)) V->few++;
   return vspills(V);
 }
 
