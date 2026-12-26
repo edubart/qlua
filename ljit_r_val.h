@@ -998,6 +998,7 @@ static VR vnotany (VC *V, int s) {
     settt_(&u, cast_byte(f->nc));
     ty = (f->here & OWN_AGAIN) ? 0 : vexpect(V, key, vtypeof(&u));
   }
+  else if (ty == 0) ty = TY_FLT;  /* (it will tell) */
   if (ty == 0) { V->R->why = "v:any"; return 1; }
   sn = vsnapnow(V);
   j = V->n;
@@ -2442,6 +2443,14 @@ static int vt1 (VC *V, int pc) {
   return R->why == NULL;
 }
 
+/* the type that 'r' has where it is no nil, as far as that can be guessed; or 0 */
+static int vlikely (const VC *V, VR r) {
+  int ty = VI(r)->ty;
+  if (ty == TY_OPT) ty = VI(VI(r)->a)->ty;
+  if (ty == TY_WAYS) ty = V->ity[r];
+  return ty == TY_NIL ? 0 : ty == TY_OBJ ? TY_TAB : ty == TY_MIX ? TY_FLT : ty;
+}
+
 /* values of different types meet in block 'j', from the states 'x' and 'y': both ways
    put them into a slot above the frames */
 static VR vputany (VC *V, VR u, VR v, const VState *x, const VState *y, int j) {
@@ -2456,6 +2465,8 @@ static VR vputany (VC *V, VR u, VR v, const VState *x, const VState *y, int j) {
     if (two) append(V, VO_PUT, 0, VI(a)->b, 0, 0, VSPARE | two | k, b);
   }
   r = append(V, VO_ANY, TY_WAYS, 0, 0, 0, k, j);
+  if ((w = vlikely(V, u)) == 0) w = vlikely(V, v);
+  V->ity[r] = (unsigned char)w;
   return r;
 }
 
@@ -4692,7 +4703,7 @@ static int vfastcode (VC *V, VR r, int d) {
       (it = slotitem(R, stidx("tm_vfast_%d", vfloats(V, r)), to)) < 0) return 0;
   R->items[it].a = (uint32_t)n;
   R->items[it].pc0 = ADDR(f != luaJ_f_call || !(i->k & VPLAIN) ? f :
-                         vlib[i->k & 255].x != 0 ? luaJ_f_find : luaJ_f_calls);
+                         vlib[i->k & 255].x != 0 && !(i->k & VPATTERN) ? luaJ_f_find : luaJ_f_calls);
   R->items[it].x0 = vexitref(V, i->d, EX_INTERP);
   R->items[it].x1 = vcheckref(V, i);
   if (i->ty == 0) return 1;
@@ -5454,9 +5465,9 @@ static void vdump (VC *V) {
     "nop", "k", "obj", "slot", "slotn", "slotv", "slotis", "slota", "sloti", "phi", "add", "sub",
     "mul", "div", "mod", "idiv", "band", "bor", "bxor", "shl", "shr", "neg", "i2f",
     "lib", "byte", "rand", "num", "opt", "none", "some", "any", "anyeq", "last", "upv", "ptr", "fun",
-    "fix", "len", "libx", "find", "fast", "arg", "run", "next", "node", "itemn", "geta", "get",
+    "fix", "len", "libx", "find", "atis", "fast", "arg", "run", "next", "node", "itemn", "geta", "get",
     "set", "tmpi", "itemt", "load", "store", "stag", "barr", "putnum", "new", "bound",
-    "tag", "all", "lid", "key", "room", "nz", "ge", "below", "fit", "grow", "tmp",
+    "tag", "attag", "all", "lid", "key", "room", "nz", "ge", "below", "fit", "grow", "tmp", "tmpis",
     "ups", "nups", "self", "froom", "leads", "is", "item", "ccalls", "nodue", "closed",
     "put", "copy", "t1", "cmp", "loop", "max"};
   int b, j, ph; VR r;
