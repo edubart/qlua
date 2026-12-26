@@ -137,8 +137,10 @@ static VR vstepk (VC *V, int head, int a) {
 }
 
 /* the variables of a loop over 'ipairs': 'i' and that item (maybe not asked for),
-   which the TFORCALL at 'pc' gives */
-static void vrunvars (VC *V, int pc, int a, VR i, const VSeen *seen) {
+   which the loop from 'head' on gets next */
+static void vrunvars (VC *V, int head, int a, VR i) {
+  const VSeen *seen = &VF->seen[head - VF->sc->h];
+  int pc = head + GETARG_Bx(VF->code[head - 1]);  /* its TFORCALL, by the TFORPREP */
   VR t = RD(a + 1);
   VPlace P;
   int ty = seen->run;
@@ -187,7 +189,7 @@ int vopen (VC *V, int head, int a, int run) {
   VR mk;
   int mem = (S->kill[head - S->h] == ~(uint64_t)0);
   if (V->nl >= VMAXLOOP - 1) return vfull(V, "v:loops");
-  if (mem && run) vrunvars(V, S->lend[head - S->h] - 1, a, RD(a + 3), &VF->seen[head - S->h]);
+  if (mem && run) vrunvars(V, head, a, RD(a + 3));
   if (mem) { a = -1; run = 0; }
   if (V->bl[pre].snap == 0) {
     if (V->st.snap == 0) V->st.snap = vsnap(V, head, &V->st);
@@ -237,7 +239,7 @@ int vopen (VC *V, int head, int a, int run) {
     else L->iv = append(V, VO_PHI, TY_INT, L->init, 0, 0, 0, L->first);
     if (run) {
       V->st.s[off + a + 3] = L->phiof[off + a + 3] = L->iv;
-      vrunvars(V, L->end - 1, a, L->iv, &VF->seen[head - S->h]);
+      vrunvars(V, head, a, L->iv);
     }
     else { L->phiof[off + a] = L->cnt; if (L->iv) L->phiof[off + a + 2] = L->iv; }
   }
@@ -282,7 +284,7 @@ void vcut (VC *V, int l) {
   V->st = L->in; V->cur = L->outer; V->nl = L->nl; V->dead = 0;
   memset(&V->st.s[V->nn], 0, (size_t)(VNAMES - V->nn) * sizeof(VR));
   for (i = 0; i < V->nob; i++)  /* keys that objects got since then */
-    while (V->ob[i].n > 0 && V->ob[i].name[V->ob[i].n - 1] >= V->nn) V->ob[i].n--;
+    while (V->ob[i].n > 0 && V->ob[i].f[V->ob[i].n - 1].name >= V->nn) V->ob[i].n--;
 }
 
 /* value 'r' becomes one of the start of the loop 'L': 'a', then 'b' */
@@ -360,7 +362,7 @@ static void vwiden (VC *V, const VLoop *L, int s, VR p, VR v) {
       VR r = L->start[k];
       if (r == VDEAD || (r & VLAZY) || !VISOBJ(r)) continue;
       for (j = 0; j < OB(r)->n; j++)
-        if (OB(r)->name[j] == s) V->bad = OB(r)->loop == L - V->lp ? OB(r)->from : r;
+        if (OB(r)->f[j].name == s) V->bad = OB(r)->loop == L - V->lp ? OB(r)->from : r;
     }
     if (V->bad == 0) V->R->why = "v:types in loop";
   }
@@ -618,7 +620,7 @@ int vreopen (VC *V, int l) {
   V->f = L.f; vcut(V, l); V->pc = L.head;
   if (bad) vreal(V, bad);
   if (seen->peel != PEEL_NOW) return vopen(V, L.head, a, L.run) ? L.head : -1;
-  if (L.run) vrunvars(V, L.end - 1, a, RD(a + 3), seen);
+  if (L.run) vrunvars(V, L.head, a, RD(a + 3));
   return V->R->why == NULL ? L.head : -1;
 }
 

@@ -90,6 +90,13 @@ VR vkbits (VC *V, int ty, uint64_t b) {
   return append(V, VO_K, ty, 0, 0, 0, V->nk++, 0);
 }
 
+/* the string 'key' */
+VR vkname (VC *V, const TString *key) {
+  VR r = vkbits(V, TY_STR, ADDR(key));
+  V->ex[r] = (void *)(uintptr_t)key;
+  return r;
+}
+
 VR vkint (VC *V, lua_Integer i) { return vkbits(V, TY_INT, (uint64_t)i); }
 
 VR vkflt (VC *V, lua_Number x) {
@@ -349,10 +356,7 @@ VR vsnap (VC *V, int pc, VState *q) {
   const VFrame *F = VF;
   int at = V->nse, n = V->nsn, open = q->open == VOPENMEM ? 0 : q->open;
   uint64_t l = vlivemask(V, q, pc);
-  if (n >= VMAXSN - 1 || at >= VMAXSE - 2 * VNAMES ||
-      open - F->off > 63) {  /* (masks have 64 bits) */
-    return !vfull(V, "v:exits");
-  }
+  if (n >= VMAXSN - 1 || at >= VMAXSE - 2 * VNAMES) return !vfull(V, "v:exits");
   vsnapslots(V, q, F->off, l);
   for (; F->parent >= 0; F = &V->fr[F->parent]) {  /* and the frames around it */
     const VFrame *P = &V->fr[F->parent];

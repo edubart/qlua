@@ -7,6 +7,8 @@
 
 local M = { machine = 183 }
 
+M.regions = { scratch = "%f[%w][xw]15%f[%W]", call = "^blr?%s" }  -- (testes-jit/scratchcheck.lua)
+
 M.reltypes = {
   [264] = "G0",       -- R_AARCH64_MOVW_UABS_G0_NC
   [265] = "G1U",      -- R_AARCH64_MOVW_UABS_G1

@@ -47,7 +47,9 @@ p:close()
 local part = { d = "%d+", s = "[%w_]*", c = "%w",
   a = "%d", b = "%d", r = "%d", B = "[%dk]", C = "[%dk]", D = "[%dk]", t = "[fi]", e = "e?" }
 local function topat (fmt)
-  return (fmt:gsub("%%%%?(%a)%d?", part))
+  return (fmt:gsub("%%%%?(%a)(%d?)", function (c, reg)
+    return part[c] .. (c:find("[a-dB-D]") and "" or reg)
+  end))
 end
 
 local pats, ends = {}, {}

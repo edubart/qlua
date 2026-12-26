@@ -16,6 +16,7 @@
 **   badcode(code)  what is wrong with a stencil's final code, or nil
 **   tail(code, n, r)  is relocation 'r' that of a jump that ends the first
 **             'n' bytes of 'code' (JIT_ARCH_JUMPSIZE bytes, strippable)?
+**   regions   patterns that ljitgen_calls.lua looks for in instructions
 ** and, to lay stencils out again (without 'instrs' they stay as GCC made
 ** them):
 **   instrs(path)  a function (section name, code) that lists the
@@ -86,49 +87,10 @@ function M.tail (code, n, r)
 end
 
 
--- What tier 2 relies on (ISCR, ljit_v.h): a stencil
--- uses the scratch register 'reg' as I5 only, so its name says 5 for an integer
--- (t2_fop_add_5_3 has F5); and only the stencils named here call a function,
--- which destroys it: they do not use it from there on, but for tm_newt,
--- tm_vlen and tm_vnextk, which put their result there, and tm_lid_5, which gives it back.
--- They keep I7 (T2_KEEP, ljit_t2regs.h), but for those that leave the region or
--- have all registers in their slots.  (Failed assertions do not return)
-local callers = { "^t2_fcall[12mp]_", "^t2_fmodp_", "^t2_vcall[2mf]_5_", "^tm_newt_5_", "^tm_vfast_", "^tm_vstr", "^tm_vsub_",
-                  "^tr_deopt$", "^t2_probe$", "^tr_real$", "^tr_gcstep$",
-                  "^tr_moreroom$", "^tm_grow_", "^tm_vset_", "^tm_vset[svw]_", "^tm_vgetw_", "^tm_vnextk_5_", "^tm_vlen_", "^tr_pushpc$",
-                  "^tm_lid_", "^tm_vbaru_" }
-local function hasi5 (name)
-  name = name:gsub("^t2_fcvt_%d", ""):gsub("^(tm_%a[gs]etf)_%d", "%1")
-  if not name:find("_5") or name:find("^t2_[ls][dmt]f_") or
-     name:find("^tm_[gs]etupf_") then return false end
-  local op = name:match("^t2_(f%a+)")  -- floats, but for these
-  return not op or op == "fcvtx" or op == "fcmpi" or op == "ftoi" or
-         op == "ffloor" or op == "fceil" or op:find("^forloop")
-end
-function M.badscratch (ins, reg, name, relocs)
-  local called, asserts, lost, back = false, {}, false, {}
-  for _, r in ipairs(relocs) do
-    if r.id == "JIT_HELPER_luaJ_h_assertfail" then asserts[r.offset] = true end
-  end
-  for _, i in ipairs(ins) do  -- where I7 is given back
-    if i.mn:find(",%r9", 1, true) or i.mn:find("pop +%%r9") then back[i.off] = true end
-  end
-  for _, i in ipairs(ins) do
-    if i.mn:find("%" .. reg, 1, true) then
-      if not hasi5(name) then return "uses the scratch register" end
-      if called and not name:find("^tm_newt_5_") and not name:find("^tm_vnextk_5_") and not name:find("^tm_vs[tu][rb]") and not name:find("^tm_v?len_5_") and
-         name ~= "tm_lid_5" then return "uses the scratch register after a call" end
-    elseif (i.mn:find("^call") or i.mn:find("%scall")) and
-           not asserts[i.off + 1] then
-      if lost then break end
-      local ok = false
-      for _, p in ipairs(callers) do ok = ok or name:find(p) end
-      called, lost = true, not (ok and (name:find("^tr_") or name == "t2_probe"))
-      if not ok then return "makes a call (see 'callers', ljitgen_x86_64.lua)" end
-    elseif back[i.off] or back[tonumber(i.mn:match("^jmp +0x(%x+)") or "", 16)] then lost = false end
-  end
-  if lost then return "loses I7 in a call (T2_KEEP)" end
-end
+-- texts of instructions, for ljitgen_calls.lua: those with r11 (JIT_SCRATCH), calls,
+-- those that write r9 (JIT_T2_I7), jumps
+M.regions = { scratch = "%%r11", call = "%f[^%s\0]call", back = "[,p] *%%r9",
+              jmp = "^jmp +0x(%x+)" }
 
 
 -- instruction boundaries (objdump -d, at build time)

@@ -674,8 +674,8 @@ static int vinstr (VC *V, int pc, int *isnew) {
   /* (for when it is refused later) */
   vremember(V, &V->lp[V->f == 0 ? 0 : VMAXLOOP + F->depth]);
   if (op != OP_JMP) vsnapnow(V);  /* (early: before there are values between instructions) */
-  if ((p = vraises(V, pc) ? 2 : vnever(V, pc)) != 0) {
-    vexit(V, pc, p == 2 ? EX_T1 : EX_GUARD); V->dead = 1;
+  if (vraises(V, pc) || viserror(V, pc)) {
+    vexit(V, pc, EX_T1); V->dead = 1;
     return pc + 1;
   }
   if (V->f == 0) {
@@ -794,7 +794,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
       if (R->why) goto refuse;
       if ((fn = vindexer(V, t, key, v)) == 0) goto lower;
       if (op == OP_SELF) V->st.s[F->off + a + 1] = t;
-      V->ex[k = vkbits(V, TY_STR, ADDR(key))] = (void *)(uintptr_t)key;
+      k = vkname(V, key);
       if (vevcall(V, pc, fn, t, k, v, a)) return 0;
       goto refuse;
     }

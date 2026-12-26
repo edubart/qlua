@@ -398,20 +398,22 @@ static int vslotin (VC *V, const VIns *i) {
 static Item *vtemplate (VC *V, const VIns *i, int d, const char *name, int holes) {
   TR *R = V->R;
   char buf[48], *s = buf;
+  uint32_t h = 0;  /* of the name, as in 'stidx' */
   int fixed = holes & (H_A5 | H_B5 | H_C5);
   int used = (fixed || (holes & H_IN5)) ? 1 << ISCR : 0;  /* scratch registers */
   int tag = holes & H_KTAG ? i->k : i->ty;
   Item *t;
   if (fixed && !vinreg(V, fixed == H_A5 ? i->a : fixed == H_B5 ? i->b : i->c, ISCR))
     return NULL;
+#define ADDC(c)	(*s = (char)(c), h = h * 31 + (unsigned char)*s, s++)
   for (; *name; name++) {
     int c, r;
     VR v;
-    if (*name != '%') { *s++ = *name; continue; }
+    if (*name != '%') { ADDC(*name); continue; }
     switch (c = *++name) {
-      case 'r': *s++ = (char)('0' + d); continue;
-      case 't': *s++ = i->ty == TY_FLT ? 'f' : 'i'; continue;
-      case 'e': if (VEITHER(tag)) *s++ = 'e'; continue;
+      case 'r': ADDC('0' + d); continue;
+      case 't': ADDC(i->ty == TY_FLT ? 'f' : 'i'); continue;
+      case 'e': if (VEITHER(tag)) ADDC('e'); continue;
       case 'a': v = i->a; break;
       case 'b': case 'B': v = i->b; break;
       case 'c': case 'C': v = i->c; break;
@@ -419,17 +421,18 @@ static Item *vtemplate (VC *V, const VIns *i, int d, const char *name, int holes
     }
     r = !(used & 1 << ISCR) ? ISCR : !(used & 1 << 7) ? 7 : 6;
     if (name[1] >= '0' && name[1] <= '9') r = *++name - '0';
-    if (v == 0 && c < 'a') { *s++ = 'k'; continue; }
+    if (v == 0 && c < 'a') { ADDC('k'); continue; }
     if (VISFLT(v)) c = vfreg(V, v, 7);
     else {
       if (!VHASREG(v)) used |= 1 << r;
       c = vireg(V, v, r);
     }
     if (c < 0) return NULL;
-    *s++ = (char)('0' + c);
+    ADDC('0' + c);
   }
+#undef ADDC
   *s = '\0';
-  if (!(t = item(R, stidx("%s", buf)))) return NULL;
+  if (!(t = item(R, luaJ_findstencil(buf, h)))) return NULL;
   if (holes & H_K) t->a = (uint32_t)i->k;
   if (holes & H_SLOT) t->ra = SLOTS(vslotin(V, i));
   if (holes & H_MEMA) t->ra = SLOTS(-1 - V->loc[i->a]);
@@ -494,13 +497,14 @@ static int vallcode (VC *V, const VIns *i) {
   TR *R = V->R;
   int first = i->k == VALLK(1, 1) && i->b == 0;  /* from the first one on */
   int known = ISK(i->c);
-  char name[32];
+  static const char *const names[3][2] = {  /* [][known] */
+    {"tm_vall%e_5_%a7_%c", "tm_vall%e_5_%a7_k"}, {"tm_vall%e1_5_%a7_%c", "tm_vall%e_5_%a7_k"},
+    {"tm_vall%e0_%a7_%c", "tm_vall%e0_%a7_k"}};
   Item *t;
   if (!first && !(i->b ? vinreg(V, i->b, ISCR) :
                          kitem(R, stidx("t2_imov_%d_k", ISCR), pooli(R, 0)))) return 0;
-  sprintf(name, "tm_vall%%e%s_%%a7_%s", first ? "0" : i->k >> 8 == 1 && !known ? "1_5" : "_5",
-          known ? "k" : "%c");
-  if (!(t = vtemplate(V, i, 0, name, H_IN5))) return 0;
+  t = vtemplate(V, i, 0, names[first ? 2 : i->k >> 8 == 1][known], H_IN5);
+  if (t == NULL) return 0;
   if (known) t->kc = pooli(R, KINT(i->c));
   t->ko = (uint32_t)(i->k & 255); t->a = (uint32_t)(i->k >> 8);
   t->pc1 = vtags[i->ty] * (uint64_t)0x0101010101010101u;
@@ -512,13 +516,12 @@ static int vallcode (VC *V, const VIns *i) {
 static int vanycode (VC *V, const VIns *i) {
   int get = i->op == VO_GET, k = get && i->c && ISK(i->c);
   int ty = i->c ? VI(i->c)->ty : TY_NIL;
-  const char *key = k ? "f_5" : ty == TY_WAYS ? "w" : ty == TY_STR ? "s_5" : "v_5";
-  char name[32];
+  static const char *const names[2][5] = {
+    {"tm_vset_%B7_%a", "", "tm_vsetw_%a7", "tm_vsets_5_%a7", "tm_vsetv_5_%a7"},
+    {"tm_vget_%B7_%a", "tm_vgetf_5_%a7", "tm_vgetw_%a7", "tm_vgets_5_%a7", "tm_vgetv_5_%a7"}};
+  int how = !i->c ? 0 : k ? 1 : ty == TY_WAYS ? 2 : ty == TY_STR ? 3 : 4;
   Ref x;
-  Item *t;
-  if (i->c) sprintf(name, get ? "tm_vget%s_%%a7" : "tm_vset%s_%%a7", key);
-  else strcpy(name, get ? "tm_vget_%B7_%a" : "tm_vset_%B7_%a");
-  t = vtemplate(V, i, 0, name, !i->c || k || ty == TY_WAYS ? 0 : H_C5);
+  Item *t = vtemplate(V, i, 0, names[get][how], how >= 3 ? H_C5 : 0);
   if (t == NULL) return 0;
   if (!i->c) t->a = (uint32_t)(i->k - 1);
   else if (ty == TY_WAYS) t->rb = SLOTS(-1 - V->loc[i->c]);
@@ -568,12 +571,13 @@ static int vroomcode (VC *V, const VIns *i) {
 
 /* the checks that compare: VO_IS and VO_GE */
 static int viscode (VC *V, const VIns *i) {
-  const char *cc = i->op == VO_GE ? "lt" : i->k ? "eq" : "neq";
+  static const char *const names[3][3] = {  /* [][a constant: none, a, b] */
+    {"t2_icmp_lt_%a_%b", "t2_icmp_lt_k_%b", "t2_icmp_lt_%a_k"},
+    {"t2_icmp_neq_%a_%b", "t2_icmp_neq_k_%b", "t2_icmp_neq_%a_k"},
+    {"t2_icmp_eq_%a_%b", "t2_icmp_eq_k_%b", "t2_icmp_eq_%a_k"}};
   int k = ISK(i->a) ? 1 : ISK(i->b) ? 2 : 0;
-  char name[32];
-  Item *t;
-  sprintf(name, "t2_icmp_%s_%s_%s", cc, k == 1 ? "k" : "%a", k == 2 ? "k" : "%b");
-  if (!(t = vtemplate(V, i, 0, name, 0))) return 0;
+  Item *t = vtemplate(V, i, 0, names[i->op == VO_GE ? 0 : 1 + (i->k != 0)][k], 0);
+  if (t == NULL) return 0;
   if (k) t->kc = pooli(V->R, KINT(k == 1 ? i->a : i->b));
   t->target = vcheckref(V, i);
   return 1;
@@ -876,9 +880,10 @@ static int vblockcode (VC *V, int b, int *next) {
       if (tested) {
         const VIns *i = VI(tested);
         int is = KINT(VI(B->last)->b) == B->likely;
-        char name[32];
-        sprintf(name, "tm_vtst%c_%c_%%B7_%%a", i->op == VO_TAG ? 'b' : 'c', is ? 'y' : 'n');
-        t = vtemplate(V, i, 0, name, i->op == VO_TAG ? H_K | H_WHY : H_K);
+        static const char *const names[2][2] = {
+          {"tm_vtstc_n_%B7_%a", "tm_vtstc_y_%B7_%a"}, {"tm_vtstb_n_%B7_%a", "tm_vtstb_y_%B7_%a"}};
+        int tag = i->op == VO_TAG;
+        t = vtemplate(V, i, 0, names[tag][is], tag ? H_K | H_WHY : H_K);
         if (t == NULL) return 0;
         t->target = ref(K_STUB, B->succ[!B->likely]);
         return 1;

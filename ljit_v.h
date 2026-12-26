@@ -360,13 +360,17 @@ typedef struct VScan {
                           back go to that jump */
 } VScan;
 
+typedef struct VObField {  /* its key (NULL: the integer 'i'; VMT: its metatable) */
+  const TString *key; lua_Integer i;
+  unsigned char name;  /* its value is that of this name */
+} VObField;
+
 typedef struct VOb {   /* an object */
   const JitTpl *tpl;   /* of its constructor */
   int bare;            /* a key of that got nil: others may be at other places */
   int n, loop;         /* n: of keys; loop: it stands for those of all turns */
   VR from;             /* of which it is a copy */
-  const TString *key[VMAXKEYS]; lua_Integer ikey[VMAXKEYS];
-  unsigned char name[VMAXKEYS];
+  VObField f[VMAXKEYS];
 } VOb;
 
 typedef struct VHeld { unsigned char on[VNAMES], n[VMAXOB]; } VHeld;
@@ -631,6 +635,7 @@ V_FUNC void vfall (VC *V, int b, int to);
 V_FUNC void vwant (VC *V, VR r, int ty);
 V_FUNC VR append (VC *V, int op, int ty, int a, int b, int c, int k, int block);
 V_FUNC VR vkbits (VC *V, int ty, uint64_t b);
+V_FUNC VR vkname (VC *V, const TString *key);
 V_FUNC VR vkint (VC *V, lua_Integer i);
 V_FUNC VR vkflt (VC *V, lua_Number x);
 V_FUNC int vtypeof (const TValue *o);
@@ -708,8 +713,9 @@ V_FUNC VR vupval (VC *V, int n, VR v);
 V_FUNC uint64_t vlivemask (const VC *V, const VState *q, int pc);
 V_FUNC uint64_t vlivearound (const VC *V, const VState *q, const VFrame *F);
 V_FUNC void vheld (VC *V, const VState *q, int pc, VHeld *h);
-V_FUNC int vobkey (const VOb *o, const TString *k, lua_Integer i);
-V_FUNC VR vobmeta (VC *V, VR r);
+V_FUNC VR vobvalue (VC *V, VR r, const TString *key, lua_Integer i);
+/* the metatable of object 'r', or 0 */
+#define vobmeta(V,r)	vobvalue(V, r, VMT, 0)
 V_FUNC void vsetmeta (VC *V, VR t, VR m, int now);
 V_FUNC VR vreal (VC *V, VR r);
 V_FUNC void vrealin (VC *V, VState *q, VR r);
@@ -745,7 +751,7 @@ V_FUNC int vknown (const VC *V, int pc);
 V_FUNC int vthread (VC *V, int pc);
 V_FUNC VR vmethod (VC *V, VR t, const TString *key);
 V_FUNC Item *vleads (VC *V, const VIns *i);
-V_FUNC int vnever (VC *V, int pc);
+V_FUNC int viserror (const VC *V, int pc);
 V_FUNC int vdirect (VC *V, int pc, const Proto **q);
 V_FUNC int vtop (VC *V, int to);
 V_FUNC VR vgetextra (VC *V, VR key, int c);
