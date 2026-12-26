@@ -6,23 +6,23 @@ A copy-and-patch method JIT for Lua 5.5 on 64-bit little-endian machines: Linux 
 
 Speed against LuaJIT 2.1: geomeans of wall time, above 1 means faster. A cloud machine with 4 CPUs (clock corrected), plain `make`. The last two columns ran in the same rounds, the first one a day before. The means move by 2 to 4% from run to run.
 
-| programs | start, b3c5975 (2026-12-23) | `jit-next2`, ccf9ce64 | **`jit-next3`, 33893f3b** |
+| programs | start, b3c5975 (2026-12-23) | `jit-next2`, ccf9ce64 | **`jit-next3`, 79f4c174** |
 |:---|---:|---:|---:|
 | `bench/programs`, numeric (19) | 0.69 | 1.13 | **1.37** |
-| `bench/programs`, other (13) | 0.67 | 1.07 | **1.14** |
-| `bench/more`, numeric (19) | 0.77 | 1.13 | **1.30** |
-| `bench/more`, other (13) | 1.05 | 1.48 | **1.47** |
-| `bench/apps`, numeric (9) | 0.73 | 1.01 | **1.27** |
-| `bench/apps`, other (26) | 0.91 | 1.41 | **1.38** |
-| `bench/judge`, numeric (12) | 0.80 | 1.40 | **1.66** |
-| `bench/judge`, other (12) | 0.88 | 1.53 | **1.46** |
-| `bench/exam`, numeric (10) | 0.74 | 1.20 | **1.37** |
-| `bench/exam`, other (10) | 0.87 | 1.51 | **1.46** |
-| faster than LuaJIT, of 178 programs | 54 | 134 | **147** |
+| `bench/programs`, other (13) | 0.67 | 1.10 | **1.19** |
+| `bench/more`, numeric (19) | 0.77 | 1.10 | **1.29** |
+| `bench/more`, other (13) | 1.05 | 1.47 | **1.49** |
+| `bench/apps`, numeric (9) | 0.73 | 0.98 | **1.23** |
+| `bench/apps`, other (26) | 0.91 | 1.44 | **1.44** |
+| `bench/judge`, numeric (12) | 0.80 | 1.36 | **1.59** |
+| `bench/judge`, other (12) | 0.88 | 1.52 | **1.47** |
+| `bench/exam`, numeric (10) | 0.74 | 1.17 | **1.34** |
+| `bench/exam`, other (10) | 0.87 | 1.53 | **1.50** |
+| faster than LuaJIT, of 178 programs | 54 | 134 | **150** |
 
-So the goal, 1.0x LuaJIT, is reached on each of the sets, but not on every program. The 178 programs are these and 35 more, which are not in the tree (1.56 and 1.49). All print the same as stock Lua.
+So the goal, 1.0x LuaJIT, is reached on each of the sets, but not on every program. The 178 programs are these and 35 more, which are not in the tree (1.55 and 1.46). All print the same as stock Lua.
 
-`jit-next2` has the optimizer of the first two rounds, `jit-next3` another one (below) in its place: numeric programs take 0.84 of the time, everyday ones 0.98. The table shows an earlier state, 33893f3b. 289a1347, measured in the same way, takes 0.99 of its time: 1.41 times LuaJIT's speed over the 178 programs (`jit-next2`: 1.29), and 150 are faster. On 24 other programs, which nobody has looked at while working on the JIT, numeric ones run at 1.15 times LuaJIT's speed (`jit-next2`: 0.93) and everyday ones at 1.55 times (`jit-next2`: 1.62, so there it is still 5% ahead).
+`jit-next2` has the optimizer of the first two rounds, `jit-next3` another one (below) in its place: numeric programs take 0.84 of the time, everyday ones 0.97, all 0.91 (1.41 times LuaJIT's speed, `jit-next2`: 1.28). Twelve programs take 10 to 26% more, order_validation, pagerank and session_caches the most. On 24 other programs, which nobody has looked at while working on the JIT, numeric ones run at 1.14 times LuaJIT's speed (`jit-next2`: 0.93), but everyday ones take 5% more time than on `jit-next2` (1.54 against 1.61 times LuaJIT's speed).
 
 Not measured again since 2026-12-23: the i9-14900K, and peak memory (then 1.4 times stock's, 1.2 times LuaJIT's). `bench/run.sh` gives the tables per program (`bench/results/`).
 
