@@ -1,5 +1,5 @@
 -- fields of new tables whose values have any type, or are numbers of either type, are
--- read back (and written) once the table was stored (ISFRESH, TAGSEEN)
+-- read back (and written) once the table was stored (ISFRESH)
 local C = {}
 local vals = {1, 2.5, "x", {}, false, true, print, 7, 0.5}
 local function show(v) return type(v) == "table" and "T" or type(v) == "function" and "F" or tostring(v) end

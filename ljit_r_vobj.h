@@ -220,13 +220,11 @@ static VR vreal (VC *V, VR r) {
                  (int)offsetof(Table, node), item ? VK_ARR : VK_WORLD);
     if (VI(x)->ty == TY_MIX || VI(x)->ty == TY_WAYS) {
       int mix = (VI(x)->ty == TY_MIX);
-      o->any = 1;
       append(V, VO_PUTNUM, VI(x)->ty, base, 0, mix ? VI(x)->b : x,
              item ? kt + 1 - (int)sizeof(unsigned) : VFIELD + at, V->st.block);
       if (mix) VI(V->n - 1)->d = VI(x)->a;
       if (!luaJ_mutated("t2.val.freshnum")) VI(t)->ver = t;  /* (not ISFRESH: the tag in
                                                         'e' is one of several) */
-      if (!luaJ_mutated("t2.val.mixfresh")) VI(t)->ver = t;  /* (not as its example) */
       continue;
     }
     if (VI(x)->ty != TY_BOOL) append(V, VO_STORE, VI(x)->ty, base, 0, x, at, V->st.block);

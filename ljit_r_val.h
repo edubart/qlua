@@ -255,7 +255,6 @@ typedef struct VOb {   /* an object */
   const JitTpl *tpl;   /* of its constructor */
   int bare;            /* a key of that got nil: others may be at other places */
   int n, loop;         /* n: of keys; loop: it stands for those of all turns */
-  int any;             /* it was made with a value whose type may be another each time */
   VR from;             /* of which it is a copy */
   const TString *key[VMAXKEYS]; lua_Integer ikey[VMAXKEYS];
   unsigned char name[VMAXKEYS];
@@ -1321,10 +1320,8 @@ static VR vload (VC *V, int ty, VR a, VR b, int k, int mem) {
   return vemit(V, VO_LOAD, ty, a, b, neg, k, mem);
 }
 static VR vmarker (VC *V);
-/* a table that was made here, and since then nothing changed any type or layout.
-   'TAGSEEN': its fields have the types of the example's */
+/* a table that was made here, and since then nothing changed any type or layout */
 #define ISFRESH(t)	(VI(t)->op == VO_NEW && VI(t)->ver == V->st.v[VK_TAGS])
-#define TAGSEEN(t)	(ISFRESH(t) && (!OB(t)->any || luaJ_mutated("t2.val.newany")))
 enum { VB_TABLE = -1, VB_WATCH = -2 };  /* else: the number of an upvalue */
 
 /* the loops around here change this, too: those that did not know it begin again.
@@ -2069,7 +2066,7 @@ static VR vnamed (VC *V, VR t, const TString *key, VR v) {
     vnametypes(V, key, 1 << ty);
     off = (int)((const char *)o - (const char *)h->node);
     node = WORLD(VO_PTR, TY_TAB, t, 0, (int)offsetof(Table, node));
-    if (!TAGSEEN(t)) {
+    if (!ISFRESH(t)) {
       f = v ? vfact(V, VF->code + V->pc) : NULL;
       if (f && (f->here & (1 | OWN_AGAIN)))
         ty = 0;  /* (it was another each time) */
@@ -3167,7 +3164,9 @@ static int vipairs (VC *V, int pc) {
   return R->why == NULL && vopen(V, pc + 2, a, ty);
 }
 
-/* the region begins in a loop over 'ipairs' */
+/* the region begins in a loop over 'ipairs'.  (With one variable the type of the item of
+   this turn is not known, and not asked for: the loop's own slot of the table is another
+   value than the one that the program reads, see 'L->tab') */
 static int vinrun (VC *V, int a, int nvars) {
   TR *R = V->R;
   VR t = RD(a + 1), i = RD(a + 3);
