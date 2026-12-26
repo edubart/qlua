@@ -69,3 +69,14 @@ m = collectgarbage("count"); n = 0
 while n < 3000000 and collectgarbage("count") < m + 300 do local t = {}; n = n + 1 end
 print(n < 3000000)
 collectgarbage("restart")
+-- a 'for' without a way out, compiled for few turns, that then has very many
+collectgarbage("incremental")
+local function turns (a, b)
+  for i = a, b do local t = {i}; if done then error("x", 0) end end
+end
+for r = 1, 200 do done = false; turns(1, 50) end
+for _, a in ipairs{1, math.mininteger} do
+  arm(); done = false
+  setmetatable({}, {__gc = function () done = true end})
+  print(pcall(turns, a, math.maxinteger))
+end
