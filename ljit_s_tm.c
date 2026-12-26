@@ -1699,6 +1699,15 @@ JIT_STENCIL(vnexta_5_##t) {  \
   while (u < n && tagisempty(*getArrTag(h, u))) u++;  \
   if (jit_unlikely(u >= n)) { T2_X0IF(!isdummy(h), "t2.val.nexthash") u = ~(lua_Unsigned)0; }  \
   I(5) = l_castU2S(u + 1u); JIT_NEXT(); }  \
+JIT_STENCIL(vnopairs_##t) {  \
+  const Table *mt = PH(t)->metatable;  \
+  T2_X0IF(mt != NULL && !intr_lacks(mt, luaJ_name(L, NM_PAIRS)), "t2.val.pairsmt")  \
+  JIT_NEXT(); }  \
+JIT_STENCIL(vnextk_5_##t) {  \
+  int more;  \
+  T2_KEEP(more = luaJ_nextkey(L, PH(t), JIT_vRA, (StkId)(void *)JIT_vRB))  \
+  if (jit_unlikely(more < 0)) JIT_GOTO(X0);  \
+  I(5) = more; JIT_NEXT(); }  \
 JIT_STENCIL(vnode_5_##t) {  \
   const Table *h = PH(t);  \
   const TValue *k = JIT_vRA;  \
