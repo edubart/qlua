@@ -1466,7 +1466,8 @@ static VR vkeyed (VC *V, VR t, VR i, VR v) {
   }
   setgcovalue(V->R->L, &key, (GCObject *)V->ex[i]);
   if (ttisshrstring(&key) && ISK(i)) return vnamed(V, t, tsvalue(&key), v);
-  o.tt_ = luaH_get(h, &key, &o);
+  setnilvalue(&o);  /* (absent) */
+  luaH_get(h, &key, &o);
   ty = vtypeof(&o);
   if (v) v = vonlyflt(V, v);
   if (ttislngstring(&key) || ty == 0 || (v && (VI(v)->ty != ty || ty > TY_FLT))) {
