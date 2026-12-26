@@ -1,5 +1,5 @@
 -- An item that one turn of a loop stores and the next one loads stays in a register
--- (ljit_r_val.h, 'vcarry')
+-- (ljit_v_loop.c, 'vcarry')
 local c = function (f, ...) return coroutine.wrap(f)(...) end
 local function pre (a, n, x) for i = 2, n do a[i] = a[i - 1] + a[i] * x end end
 local function down (a, n) for i = n, 1, -1 do a[i] = a[i + 1] - a[i] end end

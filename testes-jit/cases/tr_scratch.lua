@@ -1,6 +1,6 @@
 -- tier 2: more live integers and tables than registers, so that operands, keys,
 -- results and tables go through the scratch register, between two stencils
--- (ISCR, ljit_r_tr.c; point t2.scr.value).  C functions are called in between.
+-- (ISCR, ljit_v.h; point t2.scr.value).  C functions are called in between.
 local function show(...)
   local t = table.pack(...)
   for i = 1, t.n do t[i] = math.type(t[i]) == "float" and string.format("%.14g", t[i]) or tostring(t[i]) end

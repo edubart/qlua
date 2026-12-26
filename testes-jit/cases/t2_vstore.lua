@@ -1,5 +1,5 @@
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
--- stores of any value in regions of the value compiler (ljit_r_val.h: 'vassign')
+-- stores of any value in regions of the value compiler (ljit_v_table.c: 'vassign')
 local function show (v) return type(v) == "table" and "{" .. show(v.x) .. "}" or
   type(v) == "function" and "f" or tostring(v) end
 

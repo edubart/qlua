@@ -1,5 +1,5 @@
 -- tier 2: field accesses that rely on an earlier check of the table's
--- layout (facts, ljit_r_tr.c): table layouts differ between calls and mid-loop (other key
+-- layout (facts, ljit_v.c): table layouts differ between calls and mid-loop (other key
 -- order, other node size), two slots alias one table, the slot is
 -- rewritten between accesses (t = t.next), a nil is stored and read back,
 -- call-outs rehash the table or move keys between accesses, branches

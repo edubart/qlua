@@ -1,5 +1,5 @@
 -- loops that read a[i] by their index: the items are checked once, before
--- the second iteration ('items', ljit_r_tr.c).  Everything that may change an item, its
+-- the second iteration ('items', ljit_v.c).  Everything that may change an item, its
 -- type or the array while the loop runs must be seen
 
 local out = {}

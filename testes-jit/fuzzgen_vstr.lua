@@ -1,5 +1,5 @@
--- fuzzgen_vstr.lua SEED: loops with strings in the value compiler (ljit_r_val.h,
--- ljit_r_vstr.h): bytes, characters, pieces, joined and formatted ones, their order,
+-- fuzzgen_vstr.lua SEED: loops with strings in the value compiler (ljit_v.c,
+-- ljit_v_lib.c): bytes, characters, pieces, joined and formatted ones, their order,
 -- types by name; short, long and empty strings; indices outside; between the runs
 -- the metatable of strings changes now and then
 local seed, R, pick, w, finish, chance, percent = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")

@@ -1,4 +1,4 @@
--- What failed checks teach the value compiler (ljit_r_val.h, 'vexpect'): arrays with
+-- What failed checks teach the value compiler (ljit_v_learn.c, 'vexpect'): arrays with
 -- integers and floats, items that were nil, arrays that grow or begin at 0
 -- by way of C, so that no caller compiles them into its own loop
 local function c (f, ...) return coroutine.wrap(f)(...) end

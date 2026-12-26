@@ -1,4 +1,4 @@
--- the address of an array ('ARRS', ljit_r_tr.c), what t2_arr leaves out: more
+-- the address of an array ('ARRS', ljit_v.c), what t2_arr leaves out: more
 -- floats than registers, the array replaced while a coroutine waits inside of
 -- the loop, items that shrink into the hash part, the ends of the range, one
 -- slot that is the table of two loops, loads and stores in inlined callees

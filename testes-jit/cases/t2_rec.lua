@@ -1,5 +1,5 @@
 -- Tier 2: functions whose beginning is inlined, and whose real call is made
--- from the start when that does not return ('part' in ljit_r_tr.c), and
+-- from the start when that does not return ('part' in ljit_v.c), and
 -- functions that call themselves (tr_upself, tr_callself).
 local function P (...) print(...) end
 

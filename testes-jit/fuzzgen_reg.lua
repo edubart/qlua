@@ -1,5 +1,5 @@
 -- fuzzgen_reg.lua: random programs aimed at the region compiler
--- (ljit_r_tr.c), for fuzz.sh --gen reg.  usage: lua fuzzgen_reg.lua SEED
+-- (ljit_v.c), for fuzz.sh --gen reg.  usage: lua fuzzgen_reg.lua SEED
 -- What fuzzgen_t2 does not reach: function bodies as regions (functions run
 -- CALLS times: enough for tier 1 and then tier 2), loop nests three deep with breaks and
 -- gotos, long runs of arithmetic between calls that bridge (more live values

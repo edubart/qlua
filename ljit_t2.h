@@ -8,7 +8,7 @@
 ** body but a main chunk's.  The tier-1 back-edge of a loop, and the
 ** prologue of a function, go through an out-of-line probe (t2_probe,
 ** ljit_s_t2.c) that enters the candidate's REGION: a second copy of its
-** code, compiled (ljit_r_tr.c) when the probe has run often enough
+** code, compiled (ljit_v.c) when the probe has run often enough
 ** (LUA_JIT_THRESHOLD), which keeps integers, floats and table pointers in
 ** machine registers.
 **
@@ -83,7 +83,7 @@ typedef struct JitT2Ref {
                              before the Proto: a frame may return into it */
   int nver;
   size_t size;            /* bytes of their code */
-  uint64_t why;           /* the check that failed last (ljit_r_val.h) */
+  uint64_t why;           /* the check that failed last (ljit_v.c) */
   uint64_t created;       /* (a hash of) constructors whose tables did not pay
                              as virtual ones ('vlosers') */
 } JitT2Ref;
@@ -117,10 +117,10 @@ typedef struct JitT2Stats {
   unsigned long ninlcomp, ninlent;  /* regions with an inlined body: compiled,
                                        entries */
   int off;  /* LUA_JIT_TIER=1: no region is compiled */
-  void *mem;  /* kept from one compilation to the next (ljit_r_tr.c), or NULL */
+  void *mem;  /* kept from one compilation to the next (ljit_v.c), or NULL */
 } JitT2Stats;
 
-/* how a table that was not made (ljit_r_vobj.h) is made after all */
+/* how a table that was not made (ljit_v_obj.c) is made after all */
 #define VMAXKEYS	8
 #define VNOTPL	(~0u)	/* (not in it) */
 typedef struct VTpl {
@@ -136,12 +136,12 @@ typedef struct VTpl {
   int whole;            /* all are there */
 } VTpl;
 
-/* ljit_r_tr.c, for ljit_r_t2.c */
+/* ljit_v.c, for ljit_r_t2.c */
 struct TRGuard;
 T2_FUNC int luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
                              const struct TRGuard *g);
 T2_FUNC void luaJ_tr_free (struct JitState *js, JitT2Ref *r);
-/* ljit_r_t2.c, for ljit_r_tr.c */
+/* ljit_r_t2.c, for ljit_v.c */
 T2_FUNC int luaJ_t2_adddep (lua_State *L, JitT2Ref *r, Proto *p);
 LUAJ_FUNC void luaJ_keepfn (lua_State *L, LClosure *cl);
 LUAJ_FUNC LClosure *luaJ_keptfn (lua_State *L, const Proto *p);

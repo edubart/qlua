@@ -1,5 +1,5 @@
 -- Tier 2: a small function inlined into itself, one whole level of it, with
--- real calls from the inlined frame ('level' in ljit_r_tr.c)
+-- real calls from the inlined frame ('level' in ljit_v.c)
 local function P (...) print(...) end
 
 -- 1. trees: the way back into the inlined function, twice for each call

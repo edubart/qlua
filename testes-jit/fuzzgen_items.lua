@@ -1,6 +1,6 @@
 -- testes-jit/fuzzgen_items.lua SEED [NSTMTS] > prog.lua
 -- Nests of counted loops over arrays of floats ('items' and the facts of
--- tables, ljit_r_tr.c): reads and stores by the loop's index, straight,
+-- tables, ljit_v.c): reads and stores by the loop's index, straight,
 -- through copies, upvalues and inlined functions, by it plus a constant and
 -- as a float, by keys that change ('walk'), next to fields; and all
 -- that ends what a region knows of an array: another type stored (also by

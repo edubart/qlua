@@ -1,4 +1,4 @@
--- Integer products and sums that a loop keeps ('keptsum', ljit_r_tr.c): a
+-- Integer products and sums that a loop keeps ('keptsum', ljit_v.c): a
 -- product of what the loop does not change, and a sum that comes again in the
 -- same turn, until one of its operands gets another value
 

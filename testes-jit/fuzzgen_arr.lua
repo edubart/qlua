@@ -1,6 +1,6 @@
 -- testes-jit/fuzzgen_arr.lua SEED [NSTMTS] > prog.lua
 -- What a region keeps of an array between two turns of a counted loop: its
--- address ('ARRS', ljit_r_tr.c).  Hot loops of loads and stores by the index, dense in what
+-- address ('ARRS', ljit_v.c).  Hot loops of loads and stores by the index, dense in what
 -- gives a name another table, a table another array (which frees the old one,
 -- and its memory is used again at once), or an item another value, between two
 -- of them: assignments, swaps, rows, inlined callees with names of their own,

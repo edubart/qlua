@@ -1,4 +1,4 @@
--- calls in the value compiler (ljit_r_vcall.h).  An inlined closure may write a
+-- calls in the value compiler (ljit_v_call.c).  An inlined closure may write a
 -- variable of its caller, or one of another activation of it (t2.val.ups, t2.val.nups)
 local function run (n, g)
   local s = 0

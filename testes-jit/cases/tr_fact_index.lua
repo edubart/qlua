@@ -1,6 +1,6 @@
 -- tier 2: a global that comes from the '__index' table of the environment is
 -- another one after a store to the field '__index': the store has another name
--- than the global, but what is known of the global ends ('keyset', ljit_r_tr.c).
+-- than the global, but what is known of the global ends ('keyset', ljit_v.c).
 -- All that the stored table has is as before while the loop gets warm.
 local USE = {"s = s + floor(q + 0.5)", "s = s + abs(q)", "assert(q) s = s + q",
              "for i, v in ipairs(t) do s = s + v * 0.5 end"}

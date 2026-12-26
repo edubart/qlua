@@ -1,5 +1,5 @@
 -- fuzzgen_val.lua SEED: loops of numbers, arrays, fields and upvalues without
--- calls (ljit_r_val.h), nested, with breaks, returns, sums that change their
+-- calls (ljit_v.c), nested, with breaks, returns, sums that change their
 -- type, many live values, and now and then an item or field of another type;
 -- booleans, strings, functions and nil that are moved, compared and tested.
 -- Half of them call library functions, too; some have integers in variables of floats;

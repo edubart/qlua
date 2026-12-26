@@ -1,7 +1,7 @@
 /*
 ** $Id: ljit_s_tm.c $
 ** Copy-and-patch JIT, tier 2: register-preserving copies of the tier-1
-** stencils (ljit_r_tr.c), and access to upvalues, arrays and fields
+** stencils (ljit_v.c), and access to upvalues, arrays and fields
 ** See Copyright Notice in lua.h
 **
 ** The tier-1 families are compiled a second time with the tier-2
@@ -104,7 +104,7 @@ UPV_D(i, I, 5, i, LUA_VNUMINT)
   TValue nm; nm.value_.gc = (GCObject *)(uintptr_t)I(t);  \
   settt_(&nm, ctb(LUA_VTABLE));
 #define TM_KKEY	(JIT_S32(KI) + 1)
-/* a key in a register: plus a constant ('ST_SUM', ljit_r_tr.c) */
+/* a key in a register: plus a constant ('ST_SUM', ljit_v.c) */
 #define KEY(k)	JIT_KEYPLUS(I(k))
 
 /* typed array loads: h[k] with the expected tag; ELSE: not in the array part */
@@ -186,7 +186,7 @@ JIT_STENCIL(psetf_##d##_##ks##_##t) { PSET(PH(t), K, LUA_VNUMFLT, v->n = F(d), )
 JIT_STENCIL(pseti_##d##_##ks##_##t) { PSET(PH(t), K, LUA_VNUMINT, v->i = I(d), ) }
 
 /* a store of a number into an item known to have a value ('LY_ITEM',
-   ljit_r_tr.c): the array has it, and '__newindex' does not matter */
+   ljit_v.c): the array has it, and '__newindex' does not matter */
 #define KSET(nm,k,t,tagv,ASSIGN)  \
 JIT_STENCIL(nm##_##k##_##t) {  \
   Value *arr_ = PH(t)->array;  \
@@ -363,7 +363,7 @@ JIT_STENCIL(psetm_##ks##_##t) {  \
   T_SLOW() }
 
 /*
-** Items of a counted loop ('items', ljit_r_tr.c), the table in slot RB.
+** Items of a counted loop ('items', ljit_v.c), the table in slot RB.
 ** rchk: from key k on, as many as the loop's count (slot RA) says, step 1 (the
 ** next slot), are floats in the array part.  rget, rset: one of them.  arr: the
 ** address of the array, for xget and xset (below): the same, by it.
@@ -564,7 +564,7 @@ JIT_STENCIL(pnext) {
   (jit_likely(novariant(tg) != LUA_TNIL) || JIT_MUTATED("t2.bk." rw "nil"))
 /* may this value of table 'h' be replaced?  Not nil, nor a function in a watched
    table, which may be a method ('T_OVER'; '__index' never comes here: 'kind',
-   ljit_r_tr.c) */
+   ljit_v.c) */
 #define BK_OVER(h,tg,rw)  \
   (T_PLAIN(tg, 0) ||  \
    (novariant(tg) == LUA_TNIL ? JIT_MUTATED("t2.bk." rw "nil") :  \
@@ -580,7 +580,7 @@ JIT_STENCIL(pnext) {
     if (jit_likely(BK_KEY(BK_AT(p_)))) {  \
       __asm__("" : "+r"(p_)); more; JIT_NEXT(); } } }
 /* a typed access relies on a check of the layout and of the value's type
-   (facts, ljit_r_tr.c): 'c', or 'k' when the size is known */
+   (facts, ljit_v.c): 'c', or 'k' when the size is known */
 #define BKC(ty,t,tagv)  \
 JIT_STENCIL(bkc##ty##_##t) {  \
   Table *h = PH(t);  \
@@ -1177,7 +1177,7 @@ EACHI(VPUTP)
 
 /*
 ** {======================================================
-** The value compiler (ljit_r_val.h): flat memory.  A place is the address in
+** The value compiler (ljit_v.c): flat memory.  A place is the address in
 ** register t, plus 8 times register n (for bytes: once; _k: no such register),
 ** plus the constant SC
 ** =======================================================
