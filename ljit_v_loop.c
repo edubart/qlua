@@ -630,12 +630,13 @@ int vipairs (VC *V, int pc) {
   return R->why == NULL && vopen(V, pc + 2, a, ty);
 }
 
-/* the region begins in a loop over 'ipairs'.  (With one variable the type of the item of
-   this turn is not known, and not asked for: the loop's own slot of the table is another
-   value than the one that the program reads, see 'L->tab') */
+/* The region begins in a loop over 'ipairs'.  This turn's item is checked here, also if it
+   is no variable: a check in the turn would leave to the call that gets it, which leads
+   here again.  (The loop's own slot of the table is another value than the one that the
+   program reads, see 'L->tab') */
 int vinlist (VC *V, int a, int nvars) {
   TR *R = V->R;
-  VR t = RD(a + 1), i = RD(a + 3);
+  VR t = RD(a + 1), i = RD(a + 3), guard;
   TValue o;
   int ty;
   if (R->why || !ISTAB(t)) return 0;
@@ -646,10 +647,10 @@ int vinlist (VC *V, int a, int nvars) {
   if ((VF->seen[0].each = veach(V, V->pc, V->pc, t)) != 0)
     return visnil(V, RD(a + 2)) || fail(R, "v:iterator");  /* (to be closed) */
   ty = vseen(V, t, 1, &o);
-  if (nvars == 2) {
-    WORLD(VO_ITEM, 0, t, i, a + 4);
-    vemit(V, VO_TAG, ty, ARRAYOF(t), i, 0, -1 + (int)sizeof(unsigned), VK_TAG(ty), 0);
-  }
+  if (nvars == 2) guard = WORLD(VO_ITEM, 0, t, i, a + 4);
+  else guard = WORLD(VO_BOUND, 0, t, i, -1);
+  if (nvars == 2 || !luaJ_mutated("t2.val.iter1"))
+    vemit(V, VO_TAG, ty, ARRAYOF(t), i, 0, -1 + (int)sizeof(unsigned), VK_TAG(ty), guard);
   VF->seen[0].count = TAGGED(VO_RUN, TY_INT, t, i, ty);
   VF->seen[0].ver = V->st.v[VK_TAGS];
   VF->seen[0].tver = V->st.v[VK_TAG(ty)];
