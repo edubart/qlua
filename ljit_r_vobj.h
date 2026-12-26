@@ -273,6 +273,9 @@ static int vobevent (VC *V, VR r, TMS e) {
   return 0;
 }
 
+/* the value 'v' of any type is no nil (a check) */
+#define vnotnil(V,v)	PURE(VO_NZ, 0, PURE(VO_TMPI, TY_INT, v, 0, 0), 0, 0)
+
 /* object 'r' [key] = v.  0: it needs a table */
 static int vobset (VC *V, VR r, const TString *key, lua_Integer i, VR v) {
   VOb *o = OB(r);
@@ -305,8 +308,12 @@ static int vobset (VC *V, VR r, const TString *key, lua_Integer i, VR v) {
       if (o->key[l] != VMT && V->st.s[o->name[l]] != 0) {
         VR x = vrd(V, &V->st, o->name[l]);
         VDECIDED(x);
-        if (l > j || VI(x)->ty == TY_NIL) return 0;  /* (a new key may take the node
-                                                         of one without a value) */
+        /* a new key may take the node of one without a value */
+        if (l > j || VI(x)->ty == TY_NIL) return 0;
+        if (VI(x)->ty == TY_WAYS && !luaJ_mutated("t2.obj.latenil")) {
+          if (vfact(V, VF->code + V->pc)) return 0;
+          vnotnil(V, x);
+        }
       }
   }
   for (l = V->cur; l; l = V->lp[l].outer)  /* an older one? */
@@ -380,7 +387,7 @@ static int vlowobj (VC *V, int pc) {
     if (R->why) return 0;
     if (VI(v)->ty == TY_WAYS && VISOBJ(o)) {
       if (vfact(V, VF->code + pc)) o = vreal(V, o);  /* (it was nil once) */
-      else PURE(VO_NZ, 0, PURE(VO_TMPI, TY_INT, v, 0, 0), 0, 0);
+      else vnotnil(V, v);
     }
     if (VISOBJ(o) && vobset(V, o, op == OP_SETI ? NULL : tsvalue(&k[b]), b, v))
       return R->why == NULL;
