@@ -27,13 +27,17 @@ local function make(g, before)           -- 'before': a builtin of the caller
     return s
   end]])(g, sqrt)
 end
-for k, g in ipairs{leaf, leaf2, leaf, leaf2} do
-  local f = make(g, k > 2 and "t = t + sqrt(s * s)" or "")
-  for r = 1, 100 do
-    local at = r % 2 == 0 and 8 or 20      -- 20: the builtin does not run
-    local co = coroutine.create(f)
-    local b = collectgarbage("count")
-    local ok, v = coroutine.resume(co, 12, at)
-    print(k, r, ok, v, (collectgarbage("count") - b) * 1024)
+local function run(print)
+  for k, g in ipairs{leaf, leaf2, leaf, leaf2} do
+    local f = make(g, k > 2 and "t = t + sqrt(s * s)" or "")
+    for r = 1, 100 do
+      local at = r % 2 == 0 and 8 or 20      -- 20: the builtin does not run
+      local co = coroutine.create(f)
+      local b = collectgarbage("count")
+      local ok, v = coroutine.resume(co, 12, at)
+      print(k, r, ok, v, (collectgarbage("count") - b) * 1024)
+    end
   end
 end
+run(type)    -- (what the JIT itself allocates once)
+run(print)
