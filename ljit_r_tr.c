@@ -2184,7 +2184,7 @@ static int newcallee (lua_State *L, TRVer *v, const TRGuard *g, const Instructio
   int n = 0;
   if (i != g->p->code + g->pc ||
       (GET_OPCODE(*i) != OP_CALL && GET_OPCODE(*i) != OP_TAILCALL)) return 0;
-  o = s2v(L->ci->func.p + 1 + GETARG_A(*i));
+  o = s2v(L->ci->func.p + 1 + g->slot + GETARG_A(*i));
   if (!ttisLclosure(o)) return 0;
   luaJ_keepfn(L, clLvalue(o));
   for (f = v->fb; f < e; f++)
