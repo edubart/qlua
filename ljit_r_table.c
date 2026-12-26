@@ -63,11 +63,19 @@ static void clearnodes (Table *t, unsigned head) {
   if (head > 0) LASTFREE(t->node) = gnode(t, n);
 }
 
-/* has the only node of the hash part a value, and no key for an array part? */
+/* has every node of a small hash part (without 'lastfree') a value, and
+   none a key that an array part could hold?  Two or more have to be strings */
 static int hashfull (const Table *t) {
-  const Node *n = gnode(t, 0);
-  return t->lsizenode == 0 && ok("free", !isempty(gval(n))) &&
-         ok("intkey", !(keyisinteger(n) && keyival(n) > 0));
+  int i;
+  if (t->lsizenode >= 3) return 0;  /* (not worth the time) */
+  for (i = 0; i < (int)sizenode(t); i++) {
+    const Node *n = gnode(t, i);
+    if (!ok("free", !isempty(gval(n))) ||
+        !ok("intkey", keyisshrstr(n) || (t->lsizenode == 0 &&
+                                         !(keyisinteger(n) && keyival(n) > 0))))
+      return 0;
+  }
+  return 1;
 }
 
 /* a node for the short string 'k', which is not there, among 'mask' + 1 nodes of
@@ -93,6 +101,19 @@ static inline Node *newnode (Node *node, unsigned mask, TString *k, Node **top) 
   mp->u.key_tt = ctb(LUA_VSHRSTR);
   keyval(mp).gc = obj2gco(k);
   return mp;
+}
+
+/* would the nodes of a full hash part, put in again as 'rehash' does it, be where
+   they are?  (Else 'next' would list them in another order than in stock Lua) */
+static int hashstays (const Table *t) {
+  Node n[4], *top = n + sizenode(t);
+  int i, size = (int)sizenode(t);
+  if (size == 1) return 1;
+  for (i = 0; i < size; i++) { setnilkey(n + i); gnext(n + i) = 0; }
+  for (i = 0; i < size; i++)
+    newnode(n, (unsigned)size - 1, keystrval(gnode(t, i)), &top);
+  for (i = 0; i < size && keystrval(n + i) == keystrval(gnode(t, i)); i++) ;
+  return i == size;
 }
 
 /* do all 'n' tags stand for values?  (Eight at a time: with the lower half
@@ -130,7 +151,7 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
   t = hvalue(o);
   n = t->asize;
   if (!ok("key", l_castS2U(key) == cast(lua_Unsigned, n) + 1u) ||
-      !(isdummy(t) || hashfull(t)) ||
+      !(isdummy(t) || (hashfull(t) && ok("order", hashstays(t)))) ||
       !ok("mt", t->metatable == NULL ||
                 (t->metatable->flags & (1u << TM_NEWINDEX))) ||
       !ok("nil", !ttisnil(v)) ||  /* creates no key */
