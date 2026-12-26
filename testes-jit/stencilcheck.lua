@@ -149,8 +149,8 @@ local function readelf (path)
   local secs = {}
   for i = 0, shnum - 1 do
     local s = { idx = i }
-    s.name_off, s.type, s.flags, s.addr, s.offset, s.size, s.link, s.info =
-      string.unpack("<I4I4I8I8I8I8I4I4", data, shoff + i * shentsize + 1)
+    s.name_off, s.type, s.flags, s.addr, s.offset, s.size, s.link, s.info, s.align, s.entsize =
+      string.unpack("<I4I4I8I8I8I8I4I4I8I8", data, shoff + i * shentsize + 1)
     secs[i] = s
   end
   for i = 0, shnum - 1 do
@@ -562,7 +562,7 @@ do
           elseif s.shndx == sec.idx then rec.target, rec.id, rec.addend = "SELF", 0, s.value + r.addend
           elseif s.shndx ~= 0 then
             rec.target, rec.id = "RODATA", 0
-            rec.rsec, rec.rval = elf.secs[s.shndx], s.value + r.addend
+            rec.rsec, rec.rval, rec.rsym = elf.secs[s.shndx], s.value + r.addend, s.value
           else rec.target, rec.id = "HELPER", s.name end
           rels[#rels + 1] = rec
         end
@@ -642,20 +642,25 @@ do
         end
         for _, ins in ipairs(N.I) do classify(N, ins, true) end
         -- (c) equivalence; rodata: the referenced section must sit in the
-        -- packed blob at one base per (object, section)
+        -- packed blob at one base per (object, section); of a section of
+        -- constants that a linker may merge, each constant
         if ncode == code and #nrels == #rels then nfallback = nfallback + 1 end
         S.robase = S.robase or {}
         bisim(O, N, function (x, y)
           local d = x.rsec
           local base = y.addend - x.rval
-          local k = d.name .. "@" .. obj
+          local from, n = 0, d.size
+          if d.flags & 0x10 ~= 0 and d.entsize > 0 then
+            n = d.entsize; from = x.rsym // n * n
+          end
+          local k = d.name .. "+" .. from .. "@" .. obj
           if S.robase[k] and S.robase[k] ~= base then
             err("%s: rodata section %s placed at two bases (%d, %d)", name, d.name, S.robase[k], base)
           end
           S.robase[k] = base
-          local content = elf.data:sub(d.offset + 1, d.offset + d.size)
-          if base < 0 or S.rodata:sub(base + 1, base + #content) ~= content then
-            err("%s: rodata of %s is not at blob offset %d", name, d.name, base)
+          local content, at = elf.data:sub(d.offset + from + 1, d.offset + from + n), base + from
+          if at < 0 or S.rodata:sub(at + 1, at + n) ~= content then
+            err("%s: rodata of %s is not at blob offset %d", name, d.name, at)
           end
         end)
         -- (d) everything in the new code is reached

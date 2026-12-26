@@ -173,14 +173,13 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
   t->array = arr; t->asize = size;
   if (n <= 4) {  /* without calls */
     lu_byte *tag = getArrTag(t, 0);
-    const lu_byte *oldtag = cast(lu_byte *, old) + sizeof(unsigned);
     if (size < 4) tag[0] = tag[size - 1] = LUA_VEMPTY;
     else {  /* 4 or 8 */
       memset(tag, LUA_VEMPTY, 4); memset(tag + size - 4, LUA_VEMPTY, 4);
     }
     NOVECTOR for (i = 0; i < n; i++) {
       arr[-1 - (int)i] = old[-1 - (int)i];
-      tag[i] = oldtag[i];
+      tag[i] = cast(lu_byte *, old)[sizeof(unsigned) + i];  /* ('old': NULL for n == 0) */
     }
   }
   else {
@@ -975,8 +974,11 @@ uintptr_t luaJ_h_nilfield (lua_State *L, CallInfo *ci, StkId base, const JitTpl 
                            void *cont) {
   Instruction i = ci->u.l.savedpc[-1];
   if (!luaJ_tplplaces(L, hvalue(s2v(base + GETARG_A(i))), tpl,
-                      tsvalue(&clLvalue(s2v(ci->func.p))->p->k[GETARG_B(i)])))
-    __attribute__((musttail)) return luaJ_h_tabslow(L, ci, base, cont);
+                      tsvalue(&clLvalue(s2v(ci->func.p))->p->k[GETARG_B(i)]))) {
+    /* (clang's musttail wants the signature of the caller) */
+    __typeof__(&luaJ_h_nilfield) slow = (__typeof__(slow))(void *)luaJ_h_tabslow;
+    __attribute__((musttail)) return slow(L, ci, base, (const JitTpl *)cont, NULL);
+  }
   { JIT_CONTINUE((JitCont)cont, luaJ_h_nilfield, ci, base, NULL, NULL); }
 }
 

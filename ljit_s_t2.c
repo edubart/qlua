@@ -64,6 +64,7 @@
 	                     v < -(lua_Number)LUA_MININTEGER))) goto l;  \
 	  n = (lua_Integer)(v); }
 #define JIT_I2DT(i)	cast_num(i)
+#define JIT_FTMP	/* any register */
 #endif
 #if defined(JIT_F2I)
 #define T2_F2I(n,v,l)	((n) = JIT_F2I(v))
@@ -222,7 +223,7 @@ T2_STENCIL(nm) {  \
   lua_Integer x_ = I(d), y_ = (y), n_;  \
   if (test) { quick; }  \
   else {  \
-    register lua_Number q_ __asm__("xmm8") = JIT_I2DT(x_);  \
+    register lua_Number q_ JIT_FTMP = JIT_I2DT(x_);  \
     q_ /= cast_num(y_);  \
     JIT_F2IGO(n_, q_, out);  \
     if (cast_num(n_) > q_) n_--;  \

@@ -366,12 +366,12 @@ end
 -------------------------------------------------------------------------------
 -- Extraction and validation of one object
 -------------------------------------------------------------------------------
-local SHF_WRITE, SHF_ALLOC, SHF_EXEC = 1, 2, 4
+local SHF_WRITE, SHF_ALLOC, SHF_EXEC, SHF_MERGE = 1, 2, 4, 16
 
 -- 'set' accumulates: stencils (by name), helpers, rodata blob, fingerprint
 local function extract (elf, set)
   local secs, data, path = elf.secs, elf.data, elf.path
-  local robase = {}   -- section index -> offset in the rodata blob
+  local robase = {}   -- section index -> offsets of its constants in the rodata blob
   local fp = {}
   local straight = {}  -- names of straight stencils (JIT_STENCIL_STRAIGHT)
   local tailed = {}  -- helpers that must be tail-called (JIT_TAILHELPER)
@@ -413,6 +413,7 @@ local function extract (elf, set)
           fail("%s: code in section '%s' (missing -ffunction-sections?)", path, s.name)
         end
       elseif s.name:match("^%.rodata") then
+        if s.flags & 0x20 ~= 0 then fail("%s: strings in '%s'", path, s.name) end
         if elf.relas[i] then
           fail("%s: relocations in '%s' (jump table? use -fno-jump-tables)", path, s.name)
         end
@@ -420,8 +421,16 @@ local function extract (elf, set)
         local al = math.max(s.align, 1)
         local pad = (-#set.rodata) % al
         set.rodata = set.rodata .. string.rep("\0", pad)
-        robase[i] = #set.rodata
-        set.rodata = set.rodata .. data:sub(s.offset + 1, s.offset + s.size)
+        -- constants of a size, one of each value (clang leaves that to the linker)
+        local n = s.flags & SHF_MERGE ~= 0 and s.entsize > 0 and s.entsize or s.size
+        local ro, known = { n = n }, {}
+        for o = 0, s.size - 1, n do
+          local c = data:sub(s.offset + o + 1, s.offset + o + n)
+          if known[c] then ro.merged = true
+          else known[c] = #set.rodata; set.rodata = set.rodata .. c end
+          ro[o // n] = known[c]
+        end
+        robase[i] = ro
       elseif s.type ~= 7 then  -- notes (.note.gnu.property) are harmless
         fail("%s: unexpected allocated section '%s'", path, s.name)
       end
@@ -489,8 +498,12 @@ local function extract (elf, set)
             rec.target, rec.id, rec.addend = "SELF", "0", s.value + r.addend
           elseif robase[s.shndx] then
             check("rodata")
+            local ro = robase[s.shndx]
+            if ro.merged and s.type == 3 then
+              fail("%s: %s: which constant of '%s'?", path, sym.name, s.name)
+            end
             rec.target, rec.id = "RODATA", "0"
-            rec.addend = robase[s.shndx] + s.value + r.addend
+            rec.addend = ro[s.value // ro.n] + s.value % ro.n + r.addend
           else
             fail("%s: %s: reference to foreign section '%s'", path, sym.name,
                  secs[s.shndx].name)
@@ -549,6 +562,7 @@ local out = arg[1]
 if #arg < 2 then fail("usage: lua ljitgen.lua OUT.h OBJ.o ...") end
 local set = { stencils = {}, helpers = {}, mut = {}, rodata = "" }
 for i = 2, #arg do extract(readelf(arg[i]), set) end
+if #set.rodata > 2048 then fail("too many constants for a page ('arenainit')") end
 
 local function sortedkeys (t)
   local l = {}

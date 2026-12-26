@@ -559,8 +559,8 @@ static int vcompare (VC *V, int pc) {
 
 /* operand C of a store */
 VR voperandc (VC *V, Instruction i) {
-  const TValue *k = &VF->scan->p->k[GETARG_C(i)];
-  VR v = GETARG_k(i) ? vconstval(V, k) : RDW(GETARG_C(i));
+  int c = GETARG_C(i);
+  VR v = GETARG_k(i) ? vconstval(V, &VF->scan->p->k[c]) : RDW(c);
   return VI(v)->ty == TY_WAYS ? v : vsome(V, v);  /* (any type: 'vsetany') */
 }
 

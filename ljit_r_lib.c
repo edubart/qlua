@@ -734,6 +734,13 @@ static void results (lua_State *L, StkId a, int n) {
   memset(a, LUA_VNIL, 8 * sizeof(StackValue));  /* (a few stores; there is room) */
 }
 
+/* might such a call move the stack? */
+#if defined(HARDSTACKTESTS)
+#define MAYMOVE(L)	1  /* it does at every chance */
+#else
+#define MAYMOVE(L)	(L->stack_last.p - L->top.p < JIT_CALLROOM - 8)
+#endif
+
 /* 'precallC' and the rest of a call, whose results are found in 'func' */
 static void docall (lua_State *L, void *func) {
   StkId a = (StkId)func;
@@ -767,7 +774,7 @@ int luaJ_f_calls (lua_State *L, StkId a, int n) {
   int st;
   UNUSED(n);
   if (!ok("pcall.gc", g->GCdebt > 0) || L->hookmask || ci->next == NULL ||
-      L->stack_last.p - L->top.p < JIT_CALLROOM - 8) return REFUSE;
+      MAYMOVE(L)) return REFUSE;
   g->gcstp |= GCSTPGC; g->gcstopem = 1; L->errfunc = 0;
   /* an error looks for the line in the frame of the region, which need not have a pc */
   ci->u.l.savedpc = clLvalue(s2v(ci->func.p))->p->code + 1;
@@ -817,7 +824,7 @@ int luaJ_issure (const TString *ts) {
 int luaJ_f_sure (lua_State *L, StkId a, int n) {
   UNUSED(n);
   if (L->hookmask || L->ci->next == NULL ||
-      L->stack_last.p - L->top.p < JIT_CALLROOM - 8) return REFUSE;
+      MAYMOVE(L)) return REFUSE;
   docall(L, a);
   return 1;
 }

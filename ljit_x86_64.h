@@ -33,7 +33,8 @@
 **     (optional) the argument 'r' of a stencil moves elsewhere here, on a rare
 **     path; JIT_T2_PINNED(i1,i2): (optional) I1 and I2
 **     are in their registers here (else GCC moves them aside and back in
-**     stencils with several ends); JIT_F2I(n,v,l), JIT_I2DT(i): (optional, see there)
+**     stencils with several ends); JIT_F2IGO(n,v,l), JIT_I2DT(i) and JIT_FTMP: (optional,
+**     see there)
 **     JIT_V64(h): any 64-bit value; JIT_DECJNZ(c,l); JIT_I2D(i): (optional)
 **     an integer as a double; JIT_SHIFTK(ins,o,x,h): (optional) 'x o h' for a
 **     shift 'o' (instruction 'ins') by a hole in [0, 63]; JIT_PLUSIDX(i,h):
@@ -103,6 +104,10 @@
 
 
 #if defined(ljit_stencil_h)	/* { stencils */
+
+#if defined(__FMA__) && !defined(__FP_FAST_FMA)
+#define __FP_FAST_FMA	1	/* (clang does not say so on x86) */
+#endif
 
 /* u32: value in [0, 2^31); GCC folds it into imm32/disp32.  JIT_PLUS: loads
    and stores use base+disp32 directly */
@@ -219,7 +224,8 @@ char *jit_plus (const void *p, const void *s) {
 	             : "=r"(n) : JIT_FREG(v) : "cc" : l)
 /* JIT_I2D in a register that no argument has (GCC would take one of theirs and
    save it) */
-#define JIT_I2DT(i)	({ register double d_ __asm__("xmm8");  \
+#define JIT_FTMP	__asm__("xmm8")
+#define JIT_I2DT(i)	({ register double d_ JIT_FTMP;  \
 	__asm__("pxor %0, %0; cvtsi2sdq %1, %0" : "=x"(d_) : "r"((int64_t)(i))); d_; })
 
 #endif				/* } */
