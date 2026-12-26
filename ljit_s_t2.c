@@ -80,19 +80,14 @@
 ** =======================================================
 */
 
-#define FX_add(a,b)	luai_numadd(L, a, b)
-#define FX_sub(a,b)	luai_numsub(L, a, b)
-#define FX_mul(a,b)	luai_nummul(L, a, b)
-#define FX_div(a,b)	luai_numdiv(L, a, b)
-
 /* F(d) = F(a) op F(b) */
 #define FOP(op,d,a,b)  \
-T2_STENCIL(fop_##op##_##d##_##a##_##b) { F(d) = FX_##op(F(a), F(b)); T2_NEXT(); }
+T2_STENCIL(fop_##op##_##d##_##a##_##b) { F(d) = jf_##op(F(a), F(b)); T2_NEXT(); }
 #define FOP_A(op,d,a)	T2_FS7(FOP, op, d, a) FOP(op, d, a, k) FOP(op, d, a, m)
 #define FOP_D(op,d)	T2_FE7(FOP_A, op, d)
 T2_FD7(FOP_D, add) T2_FD7(FOP_D, sub) T2_FD7(FOP_D, mul) T2_FD7(FOP_D, div)
 #if defined(__FP_FAST_FMA)  /* (and 'floor' is an instruction) */
-#define FX_idiv(a,b)	__builtin_floor(luai_numdiv(L, a, b))
+#define jf_idiv(a,b)	__builtin_floor(luai_numdiv(L, a, b))
 FOP_A(idiv, 7, 7)
 #endif
 
@@ -133,19 +128,9 @@ T2_FD7(FBI)
 ** =======================================================
 */
 
-#define IX_add(a,b)	intop(+, a, b)
-#define IX_sub(a,b)	intop(-, a, b)
-#define IX_mul(a,b)	intop(*, a, b)
-#define IX_band(a,b)	intop(&, a, b)
-#define IX_bor(a,b)	intop(|, a, b)
-#define IX_bxor(a,b)	intop(^, a, b)
-
-#define IX_shl(a,b)	jit_shiftl(a, b)
-#define IX_shr(a,b)	jit_shiftl(a, intop(-, 0, b))  /* luaV_shiftr */
-
 /* I(d) = I(d) op I(s) */
 #define IOP(op,d,s)  \
-T2_STENCIL(iop_##op##_##d##_##s) { I(d) = IX_##op(I(d), I(s)); T2_NEXT(); }
+T2_STENCIL(iop_##op##_##d##_##s) { I(d) = ji_##op(I(d), I(s)); T2_NEXT(); }
 #define IOP_R(op,d)	T2_IS(IOP, op, d)
 #define IOP_D(op,d)	T2_IS(IOP, op, d) IOP(op, d, k) IOP(op, d, m)
 T2_ID(IOP_D, add) T2_ID(IOP_D, sub) T2_ID(IOP_D, mul)
@@ -164,8 +149,8 @@ T2_STENCIL(ineg_##d) { I(d) = intop(-, 0, I(d)); T2_NEXT(); }
 T2_ID(IMOV_D)
 
 
-#define IX_mod(a,b)	jit_mod(a, b)
-#define IX_idiv(a,b)	jit_idiv(a, b)
+#define ji_mod(a,b)	jit_mod(a, b)
+#define ji_idiv(a,b)	jit_idiv(a, b)
 
 /* (the divisor was checked by t2_idivchk or is a constant) */
 T2_ID(IOP_D, mod) T2_ID(IOP_D, idiv)

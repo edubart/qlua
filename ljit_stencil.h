@@ -411,6 +411,20 @@ void jit_setkvtags (TValue *v, uint32_t tt) {
 }
 
 
+/* operations of lvm.c on integers (l_addi, ...) and on floats (llimits.h) */
+#define ji_add(a,b)	intop(+, a, b)
+#define ji_sub(a,b)	intop(-, a, b)
+#define ji_mul(a,b)	intop(*, a, b)
+#define ji_band(a,b)	intop(&, a, b)
+#define ji_bor(a,b)	intop(|, a, b)
+#define ji_bxor(a,b)	intop(^, a, b)
+#define ji_shl(a,b)	jit_shiftl(a, b)
+#define ji_shr(a,b)	jit_shiftl(a, intop(-, 0, b))  /* luaV_shiftr */
+#define jf_add(a,b)	luai_numadd(L, a, b)
+#define jf_sub(a,b)	luai_numsub(L, a, b)
+#define jf_mul(a,b)	luai_nummul(L, a, b)
+#define jf_div(a,b)	luai_numdiv(L, a, b)
+
 /* copies of luaV_shiftl, luaV_idiv and luaV_mod (lvm.c), so that they inline;
    the last two for divisors other than 0 and -1.  (A division of 32 bits is
    faster, on older CPUs several times) */
