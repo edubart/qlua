@@ -102,3 +102,32 @@ do
   for i = 1, 200 do if pcall(add, vals[i % 10 + 1]) then good = good + 1 end end
   print(good, select(2, pcall(add, {})))
 end
+
+-- two ways with values of different types meet, and what follows needs one type
+do
+  local R = {}
+  R.__index = R
+  function R:next ()
+    if self.spare then
+      local g = self.spare
+      self.spare = nil
+      return g
+    end
+    self.n = self.n + 1
+    self.spare = self.n % 50 == 49 and tostring(self.n) or self.n * 0.5
+    return self.n % 40 == 39 and self.n or self.n * 0.25
+  end
+  function R:get (k)
+    local o = self.t[k]
+    if not o then o = {c = 0}; self.t[k] = o end
+    return o
+  end
+  local r = setmetatable({n = 0, t = {}}, R)
+  local s = 0
+  for i = 1, 400 do
+    s = s + 2 * r:next()
+    local o = r:get("k" .. i % 7)
+    o.c = o.c + i
+  end
+  print(s, r.n, r.t.k0.c, r.t.k6.c)
+end
