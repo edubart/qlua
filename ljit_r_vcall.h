@@ -16,6 +16,21 @@
 #define VMAXDEPTH	4	/* (tr_room_4) */
 #define VMAXSELF	25	/* the size of a region's function that is inlined into itself */
 
+/* is what 'pc' gets called?  (Its arguments, without jumps, are above it) */
+static int viscalled (const Proto *p, int pc) {
+  int a = GETARG_A(p->code[pc]);
+  OpCode op;
+  do op = GET_OPCODE(p->code[++pc]);
+  while (pc < p->sizecode - 1 &&
+         (op == OP_EXTRAARG || (op != OP_JMP && GETARG_A(p->code[pc]) > a)));
+  return (op == OP_CALL || op == OP_TAILCALL) && GETARG_A(p->code[pc]) == a;
+}
+
+/* has the inline cache of tier 1 at 'pc' seen a node? */
+static int vsawnode (lua_State *L, const Proto *p, int pc) {
+  return *(const uint32_t *)(uintptr_t)luaJ_t1hole(L, p, pc, JIT_HOLE_NCACHE) != JIT_NONODE;
+}
+
 /* does the function of the frame begin at 'pc' with a test of a constant, or return
    one to a test?  Then ways to it need not meet there */
 static int vknown (const VC *V, int pc) {
@@ -101,11 +116,11 @@ static VR vclassfn (VC *V, VR t, const TString *key, int any) {
 
 /* the same for any layout, once that check failed twice, and then for any class */
 static VR vmethod (VC *V, VR t, const TString *key) {
-  const TRFb *f = vfact(V, VF->code + V->pc);
+  const TRFact *f = vfact(V, VF->code + V->pc);
   VR r;
   if (VI(t)->ty == TY_STR) return vstrself(V, key);
   if (!ISTAB(t)) return 1;
-  if (!(f && (f->here & OWN_AGAIN)) || (VI(t)->ty == TY_TAB && f->slot == 0 &&
+  if (!(f && (f->here & OWN_AGAIN)) || (VI(t)->ty == TY_TAB && f->types == 0 &&
       (f->here & (1 | OWN_SET | OWN_STUCK)) == OWN_SET)) {
     r = vclassfn(V, t, key, f && (f->here & (OWN_AGAIN | OWN_EACH)));
     if (V->R->why == NULL || VI(t)->ty != TY_TAB) return r;
@@ -157,13 +172,13 @@ static int vnever (VC *V, int pc) {
     if (!ttistable(o)) return 0;
     o = luaH_Hgetshortstr(hvalue(o), tsvalue(&p->k[GETARG_C(i)]));
   }
-  if (ttislcf(o) && fvalue(o) == luaJ_error && called(p, pc)) return 2;
-  if (op == OP_GETUPVAL || isempty(o) || sitecache(L, p, pc, 0) != 0) return 0;
+  if (ttislcf(o) && fvalue(o) == luaJ_error && viscalled(p, pc)) return 2;
+  if (op == OP_GETUPVAL || isempty(o) || vsawnode(L, p, pc)) return 0;
   if (luaJ_threshold(L, 0) > 1 && (V->f == 0 || luaJ_t2_ran(L, p))) return 1;
   for (k = 0; k < p->sizecode; k++) {
     op = GET_OPCODE(p->code[k]);
     if ((op == OP_GETTABUP || op == OP_GETFIELD || op == OP_SELF) &&
-        sitecache(L, p, k, 0) != 0) return 1;
+        vsawnode(L, p, k)) return 1;
   }
   return 0;
 }
@@ -195,21 +210,15 @@ static int vdirect (VC *V, int pc, const Proto **q) {
   int a = GETARG_A(i), b = GETARG_B(i), k, kind = 1;
   VR fn = V->st.s[VF->off + a];
   const LClosure *cl;
-  const TRFb *f = vfact(V, VF->code + pc);
+  const TRFact *f = vfact(V, VF->code + pc);
   if ((f != NULL && vnolearn(f)) || b == 0 || fn == 0 || fn == VDEAD ||
       (fn & VLAZY) || VI(fn)->ty != TY_FN ||
       (cl = (const LClosure *)V->ex[fn]) == NULL || VF->depth >= VMAXDEPTH ||
-      R->nctx >= TR_MAXCTX || luaJ_t2_depsof(R->L, cl->p) == NULL) return 0;
+      R->nfn == TR_MAXFN || luaJ_t2_depsof(R->L, cl->p) == NULL) return 0;
   *q = cl->p;
   if (visproto(V, fn, cl) && R->r->fun && R->h == 0 && !isvararg(cl->p) &&
       b > cl->p->numparams && (V->f == 0 || VF->self)) kind = 2;  /* (it copies the caller) */
-  else {
-    for (k = 0; k < R->nctx && R->ctx[k].p != cl->p; k++) ;
-    if (k == R->nctx) {  /* (the region lives as long) */
-      memset(&R->ctx[k], 0, sizeof(Ctx));
-      R->ctx[R->nctx++].p = (Proto *)(uintptr_t)cl->p;
-    }
-  }
+  else if (cl->p != R->p) usesfn(R, cl->p);  /* (the region lives as long) */
   k = VF->off + a + b + cl->p->maxstacksize;
   if (k > V->room) V->room = k;
   vfroom(V);
@@ -408,16 +417,16 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail, int alt) {
    known which it is (1), or it has to be the last one (2).  0: nothing is known */
 static int vchoose (VC *V, int pc, VR fn) {
   unsigned char *alt = &VF->seen[pc - VF->sc->h].alt;
-  const TRFb *f = V->R->v->fb, *e = f + V->R->v->nfb;
+  const TRFact *f = V->R->v->fact, *e = f + V->R->v->nfact;
   LClosure *c[MAXCALLEE], *cl = (LClosure *)V->ex[fn];
   int n = 0, k = *alt - 1, yes, no;  /* (-1: the first time, 'cl' was seen now) */
   VPend *p;
   if (*alt == VREAL) return fail(V->R, "v:call");
   *alt = 0;
   for (; f < e && VI(fn)->op != VO_FUN; f++)
-    if (f->ty == FB_CALLEE && f->key == VF->code + pc &&
-        (c[n] = luaJ_keptfn(V->R->L, f->p)) != NULL) {
-      if (k < 0 && (cl == NULL || cl->p == f->p)) k = 0;
+    if (f->callee && f->key == VF->code + pc &&
+        (c[n] = luaJ_keptfn(V->R->L, f->callee)) != NULL) {
+      if (k < 0 && (cl == NULL || cl->p == f->callee)) k = 0;
       n++;
     }
   if (n == 0 && vfact(V, VF->code + pc) == NULL) return 0;
@@ -446,7 +455,7 @@ static int vcall (VC *V, int pc) {
   int a = GETARG_A(i), b = GETARG_B(i), tail = (GET_OPCODE(i) == OP_TAILCALL), alt = 0;
   VR fn;
   if (V->nfr >= VMAXFR) return fail(V->R, "v:frames");
-  N->cm = 0; N->mm = ISITER(i); N->want = GETARG_C(i) - 1; N->pcall = F->pcall ? 2 : 0;
+  N->cm = 0; N->mm = GET_OPCODE(i) == OP_TFORCALL; N->want = GETARG_C(i) - 1; N->pcall = F->pcall ? 2 : 0;
   if (N->mm) {
     VR *ra = &V->st.s[F->off + a];
     ra[5] = RDO(a + 3); ra[4] = RDO(a + 1); ra[3] = RD(a);

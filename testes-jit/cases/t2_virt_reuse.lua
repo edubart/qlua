@@ -1,6 +1,5 @@
 -- a table that is not created, in a slot that a later call of a library function
 -- uses again: the table does not escape by that call
--- decide: entries 2; deopts 0;
 local floor = math.floor
 local s = 0
 for i = 1, 5000 do

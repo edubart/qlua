@@ -1,4 +1,3 @@
--- decide: compiled 3, rejected 0; entries 4; deopts 0;
 -- A field that holds a function gets another one in a loop: only in a table
 -- where methods are looked for ('WATCHED', ljit.h) does the region leave for it.
 local function a () end
