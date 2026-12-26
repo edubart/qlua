@@ -1430,9 +1430,40 @@ JIT_STENCIL(nm##_5_##t##_##c) {  \
     }  \
   }  \
   JIT_NEXT(); }
+/* the same for step 1 (u: the first), and from index 1 on (vall0, vall0e) */
+#define VALL1(nm,t,c,N,M,U)  \
+JIT_STENCIL(nm##_##t##_##c) {  \
+  const Table *h = PH(t);  \
+  lua_Unsigned u = (U), n = l_castS2U(N);  \
+  uint64_t w, x = JIT_U32(B) * (uint64_t)0x0101010101010101u;  \
+  const lu_byte *e;  \
+  __asm__("" : "+r"(x));  \
+  if (jit_unlikely((u >= h->asize && !JIT_MUTATED("t2.val.first1")) ||  \
+                   (n >= h->asize - u && !JIT_MUTATED("t2.val.last1"))))  \
+    JIT_GOTO(X1);  \
+  e = getArrTag(h, u) + n;  \
+  __builtin_memcpy(&w, e - 7, 8);  \
+  w = (w | (M)) ^ x;  \
+  if (jit_likely(n < 8)) w >>= (n ^ 7) * 8;  \
+  T2_X0IF(w != 0, "t2.val.tail1")  \
+  if (jit_unlikely(n >= 8)) {  \
+    const lu_byte *p = e - n;  \
+    e++;  \
+    T2_TAGS32(p, e, x, (M))  \
+    for (; p < e - 8; p += 8) {  \
+      __builtin_memcpy(&w, p, 8);  \
+      T2_X0IF((w | (M)) != x, "t2.val.tags1")  \
+    }  \
+  }  \
+  JIT_NEXT(); }
+#define VALLKC	(*(const lua_Integer *)&JIT_DATA(KC))
 #define VALL_C(nm,M,t,c)	VALL(nm, t, c, I(c), M)
+#define VALL1_C(nm,M,t,c)  \
+  VALL1(nm##1_5, t, c, I(c), M, l_castS2U(JIT_KEYPLUS(I(5))) - 1u)  \
+  VALL1(nm##0, t, c, I(c), M, 0)
 #define VALL_(nm,M,t)  \
-  T2_IR(VALL_C,nm,M,t) VALL(nm, t, k, *(const lua_Integer *)&JIT_DATA(KC), M)
+  T2_IR(VALL_C,nm,M,t) VALL(nm, t, k, VALLKC, M)  \
+  T2_IR(VALL1_C,nm,M,t) VALL1(nm##0, t, k, VALLKC, M, 0)
 #define VALLS(t)	VALL_(vall, 0, t) VALL_(valle, 0x1010101010101010u, t)
 EACHR(VALLS)
 

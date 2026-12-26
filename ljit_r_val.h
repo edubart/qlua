@@ -4428,16 +4428,20 @@ static int vinscode (VC *V, VR r) {
       if (i->op == VO_TAG) { t->baked = 1; t->bn[0].off = vtags[i->ty]; }
       break;
     case VO_ALL:
-      b = i->b ? vireg(V, i->b, ISCR) :
-          kitem(R, stidx("t2_imov_%d_k", ISCR), pooli(R, 0)) ? ISCR : -1;
-      if (b < 0 || !movereg(R, TY_INT, ISCR, b) || (a = vireg(V, i->a, 7)) < 0)
-        return 0;
+      k = i->k == VALLK(1, 1) && i->b == 0;  /* from the first one on */
+      if (!k) {
+        b = i->b ? vireg(V, i->b, ISCR) :
+            kitem(R, stidx("t2_imov_%d_k", ISCR), pooli(R, 0)) ? ISCR : -1;
+        if (b < 0 || !movereg(R, TY_INT, ISCR, b)) return 0;
+      }
+      if ((a = vireg(V, i->a, 7)) < 0) return 0;
       n[0] = 'k'; n[1] = 0;
       if (!ISK(i->c)) {
         if ((c = vireg(V, i->c, VHASREG(i->a) ? 7 : 6)) < 0) return 0;
         n[0] = (char)('0' + c);
       }
-      if (!(t = item(R, stidx(VEITHER(i->ty) ? "tm_valle_5_%d_%s" : "tm_vall_5_%d_%s",
+      if (!(t = item(R, stidx("tm_vall%s%s_%d_%s", VEITHER(i->ty) ? "e" : "",
+                              k ? "0" : i->k >> 8 == 1 && !ISK(i->c) ? "1_5" : "_5",
                               a, n)))) return 0;
       if (ISK(i->c)) t->kc = pooli(R, KINT(i->c));
       t->ko = (uint32_t)(i->k & 255); t->a = (uint32_t)(i->k >> 8);
