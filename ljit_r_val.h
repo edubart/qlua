@@ -998,11 +998,11 @@ static VR vrd (VC *V, VState *q, int s) {
     if (L->phiof[s] == 0) {
       const VFrame *F = &V->fr[L->f];
       VR in = vrd(V, &L->in, s), tag;
-      const uint64_t *opt = s >= F->off && s - F->off < VSLOTS && s < VFLD ?
+      const uint64_t *was = s >= F->off && s - F->off < VSLOTS && s < VFLD ?
                             F->seen[L->head - F->sc->h].opt : NULL;
       int has = VI(in)->ty == TY_OPT ? voptty(V, in) : 0;
       if (VI(in)->ty != TY_OPT)
-        for (has = TY_TAB; has > 0 && !(opt && opt[has - 1] >> (s - F->off) & 1); has--) ;
+        for (has = TY_TAB; has > 0 && !(was && was[has - 1] >> (s - F->off) & 1); has--) ;
       if (VI(in)->ty == TY_WAYS) {  /* (its other operand is a VO_PUT, too) */
         L->phiof[s] = append(V, VO_ANY, TY_WAYS, 0, 0, 0, vanyto(V, in, L->pre), L->first);
         V->ity[L->phiof[s]] = V->ity[in];
