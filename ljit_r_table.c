@@ -435,10 +435,10 @@ void luaJ_changed (Table *t) {
 
 
 /* The collector makes a key without a value dead, also in a table that its
-   constructor still fills.  When 'key' comes (back), it gets its old node, so
-   that the fields keep stock Lua's order.  (A dead key may
-   be another string, which had this address: as elsewhere, a key that is not at
-   its own place must not be where other keys begin to look) */
+   constructor still fills.  When that stores 'key' ('newtpl' notes where), it gets its
+   old node, so that the fields keep stock Lua's order.  (Another store takes any node,
+   as there.  A dead key may be another string, which had this address: as elsewhere, a
+   key that is not at its own place must not be where other keys begin to look) */
 #define NOTHOME(t,n)  (!isempty(gval(n)) && (!keyisshrstr(n) ||  \
     gnode(t, lmod(keystrval(n)->hash, sizenode(t))) != (n)))
 static void revive (lua_State *L, Table *t, const TValue *key) {
@@ -502,6 +502,15 @@ static int hasfree (const Table *t) {
   return 0;
 }
 
+/* has 't' the dead key 'key', maybe one of a constructor that still runs ('revive')? */
+static int hasdead (const Table *t, const TValue *key) {
+  const Node *n = gnode(t, lmod(tsvalue(key)->hash, sizenode(t)));
+  if (sizenode(t) > MAXTPLNODES || luaJ_mutated("t2.new.dead")) return 0;
+  for (; !(keyisdead(n) && n->u.key_val.gc == gcvalue(key)); n += gnext(n))
+    if (gnext(n) == 0) return 0;
+  return 1;
+}
+
 /*
 ** t[key] = v for a region that did not find the key and goes on after this; or 0,
 ** with nothing done: tier 1 does it.  Nothing here calls a function, collects or
@@ -521,6 +530,7 @@ static int newitem (lua_State *L, Table *t, const TValue *key, const TValue *v,
     TValue o;
     return hres == HNOTFOUND || tagisempty(luaH_get(t, key, &o));
   }
+  if (name && hasdead(t, key)) return 0;
   if (name || ttisinteger(key)) {  /* its node ('mainpositionTV') may be free */
     const Node *mp = gnode(t, name ? lmod(tsvalue(key)->hash, sizenode(t)) :
                            l_castS2U(ivalue(key)) % ((sizenode(t) - 1u) | 1u));
@@ -756,7 +766,10 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
     case OP_SETFIELD: {
       TValue *rb = k + GETARG_B(i);
       TValue *rc = RKC;
-      if (ttistable(s2v(ra)) && !ttisnil(rc)) revive(L, hvalue(s2v(ra)), rb);
+      if (ttistable(s2v(ra)) && !ttisnil(rc) &&
+          (luaJ_t1select(cl->p)[pcRel(ci->u.l.savedpc, cl->p)].tpl != NULL ||
+           luaJ_mutated("t1.revive.ctor")))
+        revive(L, hvalue(s2v(ra)), rb);
       if (newsmall(s2v(ra), rb, rc)) { prot = 1; break; }
       luaV_fastset(s2v(ra), tsvalue(rb), rc, hres, luaH_psetshortstr);
       SETEND(s2v(ra), rb)
