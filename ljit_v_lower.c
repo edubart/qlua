@@ -703,7 +703,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
       int to = pc + 1 + GETARG_sJ(i);
       if (to <= pc && F->sc->lend[to - H] != pc) to = F->sc->lend[to - H];
       if (to > pc) { vgoto(V, to, 0); V->dead = 1; return pc + 1; }
-      pc = vback(V, to, pc);
+      pc = vback(V, pc, to, pc, -1, 0);
       *isnew = (pc == to);
       return pc;
     }
@@ -740,7 +740,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
       if (visnil(V, RD(a + 3))) { R->why = "v:iterator"; goto refuse; }
      turn:
       head = pc + 1 - GETARG_Bx(i);
-      pc = vback(V, head, pc);
+      pc = vback(V, pc, head, pc, -1, 0);
       *isnew = (pc == head);
       return pc;
     }
@@ -874,8 +874,10 @@ int vbuild (VC *V) {
     if (F->way && !F->way[pc]) { vnoway(V); pc++; continue; }  /* (more than that) */
     s = vinstr(V, pc, &isnew);
     if (V->redo) {
-      s = vagain(V); isnew = 1; f = V->f;
-      if (s < 0 && f > 0) { pc = VF->callpc; f = VF->parent; V->refused = 1; }
+      vnoalt(V, V->pc, V->lp[V->redo].f);
+      R->why = NULL;
+      s = vreopen(V, V->redo); isnew = 1; f = V->f;
+      if (s < 0 && (V->refused = f > 0)) { pc = VF->callpc; f = VF->parent; }
     }
     if (s < 0 || R->why) { V->f = f; s = vrefused(V, pc, &isnew); }
     if ((pc = s) < 0) return 0;
