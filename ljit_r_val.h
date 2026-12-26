@@ -206,6 +206,7 @@ typedef struct VEra {
   VR block, snap, up;  /* its first block and exit; the one before it */
   VR from;             /* its values begin here */
   int call, depth;     /* after a VO_T1; how many frames are in each other */
+  uint64_t bare;       /* its slots of 'vspills' that get values without a tag */
   VR old[VFLD];      /* what slots had before (0: see 'up'), VDEAD: new ones */
 } VEra;
 
@@ -275,6 +276,7 @@ typedef struct VFrame {
                           for a tail call */
   int depth, tail;     /* tail: it was entered by a tail call */
   int mm;              /* called by an instruction that is no call */
+  int pcall;           /* 1: 'pcall' calls it, 2: something in what that calls */
   int self;            /* its function is the region's own closure */
   int res, want;       /* the slot for its results, and how many, or -1: all */
   int va;              /* of one with '...': so many slots before it have its function
@@ -1509,12 +1511,11 @@ static VR vkeyed (VC *V, VR t, VR i, VR v) {
   }
   ty = vtypeof(&o);
   if (f || h == NULL || V->ex[i] == NULL || ttislngstring(&key) || ty == 0 ||
-      (v ? VI(v)->ty != ty || ty > TY_FLT : ty == TY_NIL && h->metatable != NULL)) {
+      (v ? VI(v)->ty != ty || ty > TY_FLT : ty == TY_NIL)) {
     if (v == 0) return vanyfield(V, t, i, f);
     vsetany(V, t, 0, i, 0, v);
     return 0;
   }
-  if (ty == TY_NIL) vnometa(V, t, TM_INDEX);  /* (and so without '__index') */
   node = WORLD(VO_FIND, TY_TAB, t, i, 0);
   V->floor = V->at;
   vemit(V, VO_TAG, ty, node, 0, 0, (int)offsetof(TValue, tt_), VK_TAG(ty));
@@ -1751,11 +1752,13 @@ static VR vinheritm (VC *V, VR m, const TString *key) {
 /* field 'key', a string or an object, of tables of more than one layout, or what their
    metatables lead to.  'f->slot': the types that were seen */
 static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
+  const Table *all = ISK(key) ? NULL : (const Table *)V->ex[t];
   const Table *h = V->ex[key] ? (const Table *)V->ex[t] : NULL;
   TValue u, k, o_, *o = &o_;
   int seen = f && f->slot > 0 ? f->slot : 0, ty, some, i;
   VR r;
   if (!ISTAB(t)) return 1;
+  setnilvalue(o);
   if (h) setgcovalue(V->R->L, &k, (GCObject *)V->ex[key]);
   for (i = 0; h != NULL && i < 8; i++) {
     const TValue *ix;
@@ -1767,6 +1770,14 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
     h = ttistable(ix) ? hvalue(ix) : NULL;
   }
   if (h != NULL && i < 8) seen |= 1 << (ttisnil(o) ? TY_NIL : vtypeof(o));
+  if (all != NULL && ttisnil(o)) {  /* what others have there it may have later */
+    for (i = 0; i < 64 && i < (int)sizenode(all) && isempty(gval(gnode(all, i))); i++) ;
+    if (i < 64 && i < (int)sizenode(all)) {
+      setobj(V->R->L, o, gval(gnode(all, i)));
+      seen |= 1 << vtypeof(o) | 1 << TY_NIL;
+    }
+    i = 0;
+  }
   if (f && f->nc) { settt_(&u, cast_byte(f->nc)); seen |= 1 << vtypeof(&u); }
   some = seen & ~(1 << TY_NIL);
   for (ty = 1; ty < TY_NIL && some != 1 << ty; ty++) ;
@@ -1780,7 +1791,7 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
   }
   if (f) f->slot = (short)seen;
   r = vany(V, t, 0, key, 0, ty);
-  if (h != NULL && i < 8 && (iscollectable(o) || ttislcf(o)))
+  if ((h != NULL || all != NULL) && i < 8 && (iscollectable(o) || ttislcf(o)))
     V->ex[ty >= TY_OPT ? VI(r)->a : r] = val_(o).p;
   return r;
 }
@@ -1910,8 +1921,8 @@ static VR vupval (VC *V, int n, VR v) {
   vchktag(V, &ty, a, 0, (int)offsetof(TValue, tt_));
   V->floor = V->at;
   if (v) {
-    vbarrier(V, 0, v, n);
     int num = VI(v)->ty == TY_MIX;
+    vbarrier(V, 0, v, n);
     vassign(V, a, 0, 0, (int)offsetof(TValue, tt_), v, ty, num ? VK_UPNUM : VK_UPV(VI(v)->ty));
     if (!num) vclobber(V, VK_UPNUM);
     else { vclobber(V, VK_UPV(TY_INT)); vclobber(V, VK_UPV(TY_FLT)); }
@@ -2135,6 +2146,8 @@ static int vt1 (VC *V, int pc) {
   VState st;
   const Proto *q = NULL;
   int kind;
+  if (VF->pcall && !luaJ_mutated("t2.val.pcallt1")) return fail(R, "v:pcall");  /* (it may
+                                                    raise an error; nothing else does) */
   if (op == OP_TFORPREP && pc + 2 + GETARG_Bx(i) > V->fr[0].sc->e)
     return fail(R, "v:loops");  /* (a 'break' of it ends the region) */
   kind = op == OP_CALL ? vdirect(V, pc, &q) : 0;
@@ -2610,6 +2623,8 @@ static int vclose (VC *V, int pc) {
       v = voptof(V, v, voptty(V, p), &is);
       VI(VI(p)->a)->b = v; VI(VI(p)->b)->b = is;
     }
+    else if (VI(p)->ty == TY_OPT && VI(v)->ty == TY_OPT && !luaJ_mutated("t2.val.optopt"))
+      apart = 2;  /* (nil or a value of another type) */
     else if (VI(v)->ty == VI(p)->ty) VI(p)->b = v;
     else if (peel && s >= VF->off && s < VFLD && (ty = VI(p)->ty == TY_NIL ? voptty(V, v) :
              VI(v)->ty == TY_NIL || VI(v)->ty == TY_OPT ? voptty(V, p) : 0) != 0)
@@ -3858,11 +3873,12 @@ static int vnext (VC *V, VR r, VR h) {
 
 /* Slots for the values in memory, in the order of the code.  One that becomes another
    at the end of a block gets the same slot when that is free by then: nothing has to
-   move */
+   move.  Those that are written in a loop get their tag before it, see 'vbare' */
 static int vspills (VC *V) {
   int end[256], ty[256];  /* of each slot: until where it is taken, and by what */
   int b, k, j, phase;
   VR r;
+  for (b = 0; b <= V->ne; b++) V->er[b].bare = 0;
   for (b = 0; b < V->nb; b++)
     for (phase = 0; phase < 2; phase++)
       for (r = phase ? V->bl[b].first : V->bl[b].phi; r; r = VI(r)->next) {
@@ -3883,6 +3899,8 @@ static int vspills (VC *V) {
           end[k] = 0; ty[k] = VISFLT(r);
         }
         V->loc[r] = (short)(-1 - V->top - k);
+        if (k < 64 && V->bl[b].deep > V->bl[V->er[V->bl[b].era].block].deep)
+          V->er[V->bl[b].era].bare |= (uint64_t)1 << k;
         if (V->end[r] > end[k]) end[k] = V->end[r];
       }
   return 1;
@@ -3979,8 +3997,23 @@ static int vget (VC *V, VR v, int d) {
   return slotitem(R, stidx(VISFLT(v) ? "t2_lmf_%d" : "t2_lmi_%d", d),
                   -1 - V->loc[v]) >= 0 ? d : -1;
 }
+/* the number in register 'd' to slot 's', in the era 'e' */
+static int vputslot (VC *V, int ty, int d, int s, int e) {
+  int k = s - V->top;
+  if (k < 0 || k >= 64 || !(V->er[e].bare >> k & 1)) return storeslot(V->R, ty, d, s);
+  return slotitem(V->R, stidx(ty == TY_FLT ? "t2_smf_%d" : "t2_smi_%d", d), s) >= 0;
+}
+/* what an earlier call left in such slots may be the tag of an object, and the
+   collector looks at them when they are in the frame of a later one */
+static int vbare (VC *V, int e) {
+  uint64_t m = V->er[e].bare;
+  int k;
+  for (k = 0; m != 0; k++, m >>= 1)
+    if ((m & 1) && slotitem(V->R, JIT_ST_tr_nil, V->top + k) < 0) return 0;
+  return 1;
+}
 static int vput (VC *V, VR v, int d) {
-  return storeslot(V->R, VISFLT(v) ? TY_FLT : TY_INT, d, -1 - V->loc[v]);
+  return vputslot(V, VISFLT(v) ? TY_FLT : TY_INT, d, -1 - V->loc[v], V->bl[VI(v)->block].era);
 }
 
 /* the integer or pointer 'v' in a register: its own, or 'scr' */
@@ -4145,6 +4178,11 @@ static int vexitcode (VC *V, Exit *x) {
   }
   if (!x->pushed && !vpush(V, s->f)) return 0;
   if (s->open && slotitem(R, JIT_ST_tr_settop, s->open - V->fr[s->f].off) < 0) return 0;
+  if (V->fr[s->f].pcall) {  /* the rest of it, in C and with a handler */
+    if (!(t = item(R, JIT_ST_tr_pcrest))) return 0;
+    t->pc0 = ADDR(u);
+    return 1;
+  }
   if (x->room) {  /* for the frames and values in memory */
     if (!(t = item(R, JIT_ST_tr_moreroom))) return 0;
     t->pc0 = ADDR(u + 1);
@@ -4859,7 +4897,7 @@ static int vmoves (VC *V, int b, int to) {
         d = f ? 32 + 7 : ISCR;
         if ((f ? vfreg(V, m[k].src, 7) : vireg(V, m[k].src, ISCR)) < 0) return 0;
       }
-      if (!storeslot(R, PLACETY(d), d & 31, m[k].to - 64)) return 0;
+      if (!vputslot(V, PLACETY(d), d & 31, m[k].to - 64, V->bl[to].era)) return 0;
     }
     m[k] = m[--n];
   }
@@ -4944,6 +4982,7 @@ static int vblockcode (VC *V, int b, int *next) {
   R->stubs[b].item = R->nitems;
   if (V->er[B->era].block == b && V->er[B->era].call &&
       !vroom(V, 0, V->er[B->era].snap)) return 0;
+  if (V->er[B->era].block == b && !luaJ_mutated("t2.val.bare") && !vbare(V, B->era)) return 0;
   for (r = B->first; r && r != tested; r = VI(r)->next)
     if (V->need[r] >= 2 && VI(r)->op < VO_CMP &&
         VI(r)->op != VO_NOP && !vinscode(V, r)) return 0;

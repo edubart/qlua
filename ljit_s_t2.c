@@ -433,7 +433,11 @@ T2_STENCIL(st##t##_##d) {  \
   SLOT_D(i, I, d, i, LUA_VNUMINT) SLOT_D(t, I, d, i, ctb(LUA_VTABLE))
 T2_FD(SLOTF_D, x) SLOTF_D(x, 7)
 T2_ID(SLOTI_D, x)
-T2_STENCIL(smi_5) { JIT_vRA->value_.i = I(5); T2_NEXT(); }
+/* only the value: the tag of the slot is not that of an object, see 'vbare' in ljit_r_val.h */
+#define SLOTV_F(x,d)	T2_STENCIL(smf_##d) { JIT_vRA->value_.n = F(d); T2_NEXT(); }
+#define SLOTV_I(x,d)	T2_STENCIL(smi_##d) { JIT_vRA->value_.i = I(d); T2_NEXT(); }
+T2_FD(SLOTV_F, x) SLOTV_F(x, 7)
+T2_ID(SLOTV_I, x)
 #define STSUM(x,d,i)  \
 T2_STENCIL(sts_##d) {  \
   lua_Integer i_ = JIT_KEYPLUS(i); TValue *v_ = JIT_vRA;  \

@@ -349,6 +349,7 @@ static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int
   const VLib *f = &vlib[k];
   const char *t = f->st + (*f->st == '?');
   int j, own = (JitLibFn)f->f != luaJ_f_call, fork, at = to;
+  int nr = own ? 1 : t == f->st ? (int)strlen(t) : 0;  /* it gives as many (0: ?) */
   Instruction next;
   VR a[10], r, sn;
   const TRFb *b = vfact(V, VF->code + pc);
@@ -392,6 +393,9 @@ static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int
   }
   for (j = 0; j < want; j++) {
     int ty = *t == 's' ? TY_STR : TY_INT;
+    if (nr > 0 && j >= nr && !luaJ_mutated("t2.val.fewer")) {  /* (it gives no more) */
+      V->st.s[to + j] = vkbits(V, TY_NIL, 0); continue;
+    }
     if (*t == 'n') {
       const TValue *o = to < V->R->nr ? frameval(V->R, to) : NULL;
       ty = vexpect(V, VF->code + pc, o && ttisfloat(o) ? TY_FLT : TY_INT);
