@@ -12,6 +12,7 @@
 ** others: before a loop, if it is the same in all turns.
 */
 
+#define VMAXINL		400	/* instructions of inlined functions */
 #define VMAXDEPTH	4	/* (tr_room_4) */
 #define VMAXSELF	25	/* the size of a region's function that is inlined into itself */
 
@@ -248,9 +249,11 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail, int alt) {
   if (VI(fn)->ty != TY_FN || (cl = (const LClosure *)V->ex[fn]) == NULL)
     return fail(R, "v:function");
   if (b < 1 || (tail && V->f == 0)) return fail(R, "v:tail call");
-  n = cl->p->numparams;
   if ((cl->p->flag & PF_VATAB) || F->depth + !tail > VMAXDEPTH ||
       (N->mm && isvararg(cl->p))) return fail(R, "v:callee");
+  for (k = 1, n = cl->p->sizecode; k < V->nfr; k++) n += V->fr[k].sc->p->sizecode;
+  if (n > VMAXINL) return fail(R, "v:size");
+  n = cl->p->numparams;
   for (f = V->f; f >= 0; f = V->fr[f].parent)
     self += (V->fr[f].sc->p == cl->p);
   if (self > (cl->p == R->p && R->r->fun && cl->p->sizecode <= VMAXSELF &&
