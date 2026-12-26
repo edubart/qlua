@@ -206,6 +206,7 @@ typedef struct VEra {
   VR block, snap, up;  /* its first block and exit; the one before it */
   VR from;             /* its values begin here */
   int call, depth;     /* after a VO_T1; how many frames are in each other */
+  uint64_t bare;       /* its slots of 'vspills' that get values without a tag */
   VR old[VFLD];      /* what slots had before (0: see 'up'), VDEAD: new ones */
 } VEra;
 
@@ -1905,8 +1906,8 @@ static VR vupval (VC *V, int n, VR v) {
   vchktag(V, &ty, a, 0, (int)offsetof(TValue, tt_));
   V->floor = V->at;
   if (v) {
-    vbarrier(V, 0, v, n);
     int num = VI(v)->ty == TY_MIX;
+    vbarrier(V, 0, v, n);
     vassign(V, a, 0, 0, (int)offsetof(TValue, tt_), v, ty, num ? VK_UPNUM : VK_UPV(VI(v)->ty));
     if (!num) vclobber(V, VK_UPNUM);
     else { vclobber(V, VK_UPV(TY_INT)); vclobber(V, VK_UPV(TY_FLT)); }
@@ -3853,11 +3854,12 @@ static int vnext (VC *V, VR r, VR h) {
 
 /* Slots for the values in memory, in the order of the code.  One that becomes another
    at the end of a block gets the same slot when that is free by then: nothing has to
-   move */
+   move.  Those that are written in a loop get their tag before it, see 'vbare' */
 static int vspills (VC *V) {
   int end[256], ty[256];  /* of each slot: until where it is taken, and by what */
   int b, k, j, phase;
   VR r;
+  for (b = 0; b <= V->ne; b++) V->er[b].bare = 0;
   for (b = 0; b < V->nb; b++)
     for (phase = 0; phase < 2; phase++)
       for (r = phase ? V->bl[b].first : V->bl[b].phi; r; r = VI(r)->next) {
@@ -3878,6 +3880,8 @@ static int vspills (VC *V) {
           end[k] = 0; ty[k] = VISFLT(r);
         }
         V->loc[r] = (short)(-1 - V->top - k);
+        if (k < 64 && V->bl[b].deep > V->bl[V->er[V->bl[b].era].block].deep)
+          V->er[V->bl[b].era].bare |= (uint64_t)1 << k;
         if (V->end[r] > end[k]) end[k] = V->end[r];
       }
   return 1;
@@ -3974,8 +3978,23 @@ static int vget (VC *V, VR v, int d) {
   return slotitem(R, stidx(VISFLT(v) ? "t2_lmf_%d" : "t2_lmi_%d", d),
                   -1 - V->loc[v]) >= 0 ? d : -1;
 }
+/* the number in register 'd' to slot 's', in the era 'e' */
+static int vputslot (VC *V, int ty, int d, int s, int e) {
+  int k = s - V->top;
+  if (k < 0 || k >= 64 || !(V->er[e].bare >> k & 1)) return storeslot(V->R, ty, d, s);
+  return slotitem(V->R, stidx(ty == TY_FLT ? "t2_smf_%d" : "t2_smi_%d", d), s) >= 0;
+}
+/* what an earlier call left in such slots may be the tag of an object, and the
+   collector looks at them when they are in the frame of a later one */
+static int vbare (VC *V, int e) {
+  uint64_t m = V->er[e].bare;
+  int k;
+  for (k = 0; m != 0; k++, m >>= 1)
+    if ((m & 1) && slotitem(V->R, JIT_ST_tr_nil, V->top + k) < 0) return 0;
+  return 1;
+}
 static int vput (VC *V, VR v, int d) {
-  return storeslot(V->R, VISFLT(v) ? TY_FLT : TY_INT, d, -1 - V->loc[v]);
+  return vputslot(V, VISFLT(v) ? TY_FLT : TY_INT, d, -1 - V->loc[v], V->bl[VI(v)->block].era);
 }
 
 /* the integer or pointer 'v' in a register: its own, or 'scr' */
@@ -4853,7 +4872,7 @@ static int vmoves (VC *V, int b, int to) {
         d = f ? 32 + 7 : ISCR;
         if ((f ? vfreg(V, m[k].src, 7) : vireg(V, m[k].src, ISCR)) < 0) return 0;
       }
-      if (!storeslot(R, PLACETY(d), d & 31, m[k].to - 64)) return 0;
+      if (!vputslot(V, PLACETY(d), d & 31, m[k].to - 64, V->bl[to].era)) return 0;
     }
     m[k] = m[--n];
   }
@@ -4938,6 +4957,7 @@ static int vblockcode (VC *V, int b, int *next) {
   R->stubs[b].item = R->nitems;
   if (V->er[B->era].block == b && V->er[B->era].call &&
       !vroom(V, 0, V->er[B->era].snap)) return 0;
+  if (V->er[B->era].block == b && !luaJ_mutated("t2.val.bare") && !vbare(V, B->era)) return 0;
   for (r = B->first; r && r != tested; r = VI(r)->next)
     if (V->need[r] >= 2 && VI(r)->op < VO_CMP &&
         VI(r)->op != VO_NOP && !vinscode(V, r)) return 0;
