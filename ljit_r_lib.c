@@ -395,7 +395,8 @@ static int f_remove (lua_State *L, StkId a, int n) {
 }
 
 
-static int insertat (lua_State *L, StkId a, int n, int grow) {
+/* table.insert (t, [pos,] v), where the array has room or grows */
+static int f_insert (lua_State *L, StkId a, int n) {
   lua_Unsigned e, pos;  /* C indices */
   TValue *v = s2v(a + n - 1);
   Table *t = rawtable(a, n);
@@ -403,7 +404,7 @@ static int insertat (lua_State *L, StkId a, int n, int grow) {
   pos = e = luaH_getn(L, t);  /* first empty element */
   /* a full array grows (the table is left in the dead slot) */
   if (e == t->asize && ok("insert.append", n == 2))
-    return (grow && luaJ_append(L, s2v(a), l_castU2S(e) + 1, v, 0)) ? 0 : REFUSE;
+    return luaJ_append(L, s2v(a), l_castU2S(e) + 1, v, 0) ? 0 : REFUSE;
   if (!ok("insert.room", e < t->asize)) return REFUSE;
   if (n == 3) {
     lua_Integer p;
@@ -427,9 +428,6 @@ static int insertat (lua_State *L, StkId a, int n, int grow) {
     luaC_barrierback(L, obj2gco(t), v);
   return 0;
 }
-
-FAST(f_insert, insertat, 1)
-FAST(f_insertin, insertat, 0)  /* for a table that has room for it */
 
 
 /* table.move (a1, f, e, t [, a2]) inside of the array parts */
@@ -494,8 +492,6 @@ static int f_setmetatable (lua_State *L, StkId a, int n) {
     luaC_objbarrier(L, obj2gco(t), mt);
   if (!luaJ_mutated("t1.lib.setmt.fin"))
     luaC_checkfinalizer(L, obj2gco(t), mt);
-  if (!luaJ_mutated("t1.lib.setmt.mode"))
-    (void)fasttm(L, mt, TM_MODE);  /* notes that it has none, for 'T2_PLAINMT' */
   L->top.p--;  /* the result is the first argument */
   return 1;
 }
@@ -554,7 +550,7 @@ static int f_char (lua_State *L, StkId a, int n) {
     w = w >> 8 | l_castS2U(ivalue(o)) << 56;
   }
   if (n > 0 && n <= 8) { w >>= 64 - 8 * n; memcpy(buf, &w, 8); }
-  return (n == 1) ? pushresult(L, buf, 1) : pushresult(L, buf, cast_sizet(n));
+  return pushresult(L, buf, cast_sizet(n));
 }
 
 /* string.rep (s, n) */
@@ -976,20 +972,15 @@ TString *luaJ_h_char (lua_State *L, lua_Integer c) {
 }
 
 
-/* 'kind': see 'luaJ_libkeep' */
-static const struct { char lib; const char *name; JitLibFn f; int kind; }
-fasts[] = {
-  {'t', "remove", f_remove, 3},
-  {'t', "insert", f_insert, 2}, {'t', "move", f_move, 3},
-  {'m', "min", f_min, 1}, {'m', "max", f_max, 1},
-  {'s', "char", f_char, 1},
-  {'s', "find", f_find, 12}, {'s', "rep", f_rep, 1},
-  {'s', "reverse", f_reverse, 1},
-  {'s', "lower", f_lower, 1}, {'s', "upper", f_upper, 1},
-  {'s', "format", f_format, 1},
-  {'b', "setmetatable", f_setmetatable, 0}, {'b', "ipairs", f_ipairs, 0},
-  {'b', "rawset", f_rawset, 0}, {'b', "tostring", f_tostring, 1},
+static const struct { char lib; const char *name; JitLibFn f; } fasts[] = {
+  {'t', "remove", f_remove}, {'t', "insert", f_insert}, {'t', "move", f_move},
+  {'m', "min", f_min}, {'m', "max", f_max},
+  {'s', "char", f_char}, {'s', "rep", f_rep}, {'s', "reverse", f_reverse},
+  {'s', "lower", f_lower}, {'s', "upper", f_upper}, {'s', "format", f_format},
+  {'b', "setmetatable", f_setmetatable}, {'b', "ipairs", f_ipairs},
+  {'b', "rawset", f_rawset}, {'b', "tostring", f_tostring},
 };
+#define NFASTS	(sizeof(fasts) / sizeof(fasts[0]))
 
 
 static const luaL_Reg *library (char lib) {
@@ -1015,20 +1006,11 @@ const char *luaJ_libname (lua_CFunction cf, char *lib) {
 }
 
 
-/* the fast version of 'cf' for regions, which go on with what they know of
-   tables: it resizes none, changes no metatable, and pushes four values at most
-   ('vslots'); or there is none.  '*kind': bit 0: it has one result, always (else
-   none); bit 1: it changes items; bit 2: other counts of results; bit 3: only for
-   regions, which know if it is worth a try */
-JitLibFn luaJ_libkeep (lua_CFunction cf, int *kind) {
-  size_t i;
-  for (i = 0; i < sizeof(fasts) / sizeof(fasts[0]); i++)
-    if (fasts[i].kind && luaJ_libfn(fasts[i].lib, fasts[i].name) == cf) {
-      *kind = fasts[i].kind;
-      return *kind == 2 ? f_insertin : fasts[i].f;
-    }
-  *kind = 0;
-  return NULL;
+/* the fast version of the function 'name' in library 'lib' */
+JitLibFn luaJ_fastlib (char lib, const char *name) {
+  size_t i = 0;
+  while (fasts[i].lib != lib || strcmp(fasts[i].name, name) != 0) i++;  /* (idem) */
+  return fasts[i].f;
 }
 
 
@@ -1036,10 +1018,9 @@ JitLibFn luaJ_libkeep (lua_CFunction cf, int *kind) {
    longest run, so that a search does not wrap around */
 void luaJ_libinit (JitLibEntry *tab) {
   size_t i;
-  for (i = 0; i < sizeof(fasts) / sizeof(fasts[0]); i++) {
+  for (i = 0; i < NFASTS; i++) {
     lua_CFunction cf = luaJ_libfn(fasts[i].lib, fasts[i].name);
     JitLibEntry *e = tab + luaJ_libslot(cf);
-    if (fasts[i].kind & 8) continue;
     while (e->cf != NULL) e++;
     e->cf = cf;
     e->f = fasts[i].f;

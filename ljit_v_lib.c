@@ -106,7 +106,7 @@ typedef struct VLib {
 #define MAKE(fn)	.make = fn
 /* the same, for a string: a place where a collection may run */
 #define MAKESTR(fn)	.res = TY_STR, .make = fn
-/* a string by a C function of ljit_r_lib.c: 'fn', or 'luaJ_libkeep' knows it */
+/* a string by a C function of ljit_r_lib.c: 'fn', or that of 'luaJ_fastlib' */
 #define NEWSTR(fn)	MAKESTR(vnewstr), .f = (FltFn)(fn)
 /* results as in 'gives', by the function itself or by 'fn' */
 #define RESULTS(g,fn)	.make = vresults, .gives = g, .f = (FltFn)(fn)
@@ -208,8 +208,7 @@ static const VLib vlib[] = {
 /* the function of row 'k' of values in slots */
 static JitLibFn vlibfast (int k) {
   const VLib *f = &vlib[k];
-  int kind;
-  return f->f ? (JitLibFn)f->f : luaJ_libkeep(luaJ_libfn(f->lib, f->name), &kind);
+  return f->f ? (JitLibFn)f->f : luaJ_fastlib(f->lib, f->name);
 }
 
 /* is 'r' an argument of type 't'? */

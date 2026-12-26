@@ -9,18 +9,11 @@
 ** Helpers and the selector live in ljit_r_table.c.  See the family
 ** author guide at the top of ljit_stencil.h.
 **
-** Every stencil mirrors its case in luaV_execute (lvm.c): the fast paths
-** are the core's luaV_fastget/fastgeti/fastset/fastseti (copied as
-** T_FAST* with branch hints; they inline the array part), the slow
-** paths are 'Protect'-ed calls to luaV_finishget/luaV_finishset
-** (metamethods: may reallocate the stack, yield or set hooks), followed
-** by a base reload and a trap poll.
-** In front of them: constant short-string keys probe the node chain
-** inline with the hash known at compile time (t_hgetshortstr), gets
-** resolve the class idiom (__index = plain table) inline, sets
-** handle live and dead keys inline, and integer keys hit the array part
-** through T_ARRGET/T_ARRSET.  A miss in any of them falls into the
-** unchanged generic path, which redoes the access from scratch.
+** A get or set has fast paths without calls: constant short strings look at
+** the node where they were last (t_cached) and then walk the chain, gets go
+** on to the class (__index = plain table), and integer keys take the array
+** part (T_ARRGET/T_ARRSET).  They have no side effects when they fail:
+** then 'luaJ_h_tabslow' does the whole instruction as luaV_execute (lvm.c).
 ** Variants '__k' take the value to store (RKC) from K[C] instead of
 ** R[C]; NEWTABLE/SETLIST '__k' add the EXTRAARG.
 */
@@ -31,13 +24,6 @@
 #include "ljit_s_look.h"
 #include "lapi.h"
 
-
-/*
-** Slow paths, TAIL-called (ljit_r_table.c), so that no get/set stencil
-** needs a stack frame: 'luaJ_h_tabslow' redoes the whole instruction
-** (savedpc[-1]) as lvm.c, with its 'Protect' tail, and continues at
-** CONT; 'luaJ_h_tabbarrier' is the GC barrier of a fast set.
-*/
 
 /* the last key of a constructor (template TPL) gets nil in its new table 'h': the
    others stay where they are, and the key goes ('cutof', ljit_r_table.c); or go on */
@@ -61,7 +47,7 @@
 /* the class of a method that is called: its changes are to be seen */
 #define T_WATCH(t)  \
   if (isself) ((Table *)(uintptr_t)(t))->flags |= WATCHED;
-/* leave for the generic path (the fast attempts had no side effects) */
+/* leave for the generic path, TAIL-called, so that no stencil needs a frame */
 #define T_SLOW()  \
   { JIT_SAVESTATE();  \
     JIT_TAILHELPER(luaJ_h_tabslow)(L, ci, base, JIT_ADDR(CONT)); }
@@ -322,21 +308,21 @@ int t_selfmt (lua_State *L, Table *mt, const TString *key, int hk, TValue *res) 
   return 0;
 }
 
-/* GETTABUP/GETFIELD body: R[A] := t[K[C]].  (The usual case apart, so that the
-   rest takes no register of it) */
+/* GETTABUP/GETFIELD body: R[A] := t[K[C]] */
 #define T_GETSTR(t)  \
-  if (jit_likely(ttistable(t))) { T_GETSTRH(hvalue(t)) }  \
-  T_SLOW()
-#define T_GETSTRH(h)  \
-    const TValue *v_ = t_cached(h, tsvalue(JIT_KC), T_CACHE0);  \
+  if (jit_likely(ttistable(t))) {  \
+    const TValue *v_ = t_cached(hvalue(t), tsvalue(JIT_KC), T_CACHE0);  \
     if (jit_likely(v_ != NULL && !isempty(v_))) {  \
       setobj(L, s2v(ra), v_);  \
       JIT_NEXT();  \
     }  \
     if (v_ == NULL)  \
-      v_ = t_uncached(h, tsvalue(JIT_KC), T_HK_KC, T_CACHE0, T_CACHE3, 1);  \
-    if (t_getstr(L, h, tsvalue(JIT_KC), T_HK_KC, v_, s2v(ra), 0))  \
-      JIT_NEXT();
+      v_ = t_uncached(hvalue(t), tsvalue(JIT_KC), T_HK_KC, T_CACHE0,  \
+                      T_CACHE3, 1);  \
+    if (t_getstr(L, hvalue(t), tsvalue(JIT_KC), T_HK_KC, v_, s2v(ra), 0))  \
+      JIT_NEXT();  \
+  }  \
+  T_SLOW()
 
 /* SELF body: R[A] := the method K[C] of the object 'o' with tag 'tt' */
 #define T_GETMETHOD(o,tt)  \

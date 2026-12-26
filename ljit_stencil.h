@@ -471,7 +471,7 @@ unsigned jit_hashmod (const Table *h, unsigned u) {
 }
 
 
-/* is 'n' an integer '*i' ('luaV_flttointns' with F2Ieq)?  (JIT_F2I gives an
+/* is 'n' an integer '*i' ('luaV_flttointeger' with F2Ieq)?  (JIT_F2I gives an
    integer that is not 'n' when it is out of range) */
 static inline __attribute__((always_inline))
 int jit_ftoi (lua_Number n, lua_Integer *i) {
