@@ -159,7 +159,7 @@ Bugs of stock Lua 5.5 are the same here: they are reported upstream, not fixed i
 
 Independent reviewers found what these checks had passed, each time after a large change: six bugs in the region compiler, a crash after a hook had yielded, a call into a freed function, a loop counter changed to a float by `debug.setlocal`. All are fixed and have a case. **A large change needs such a review.**
 
-The last crash was found only on the morning of 2026-12-26, by a generated program (`fuzzgen_reg.lua`, seed 7032), after the final review of `jit-next3`: a loop that called the function in a variable twice could read upvalues before the check which function it was, with default settings, too. It is cured in 3feed500 (case `t2_val_isguard.lua`). When this was written, the full check on 3feed500 was still running, so its result is not in this report.
+The last crash was found only on the morning of 2026-12-26, by a generated program (`fuzzgen_reg.lua`, seed 7032), after the final review of `jit-next3`: a loop that called the function in a variable twice could read upvalues before the check which function it was, with default settings, too. It is cured in 3feed500 (case `t2_val_isguard.lua`). `check.sh` passed on 3feed500 afterwards, all 61 steps, and so did all test files and 2,000 new seeds of the 82 generators in a separate run.
 
 Four reviewers looked at the code of 2026-12-22, three of them only at mixtures of subsystems: collector, barriers, closures and finalizers; coroutines, to-be-closed variables, errors and the stack; hooks and the debug library. About 100,000 more programs: no wrong result. Their generators (`gc`, `coro`, `hook`) are part of the check. 400,000 programs of the eight older generators passed too.
 
@@ -225,9 +225,10 @@ Measured on 2026-12-24 and 25 and left out (instructions, if nothing else is sai
 
 ### Known losses of speed
 
-Results are right in all of them. Found by the reviews of 2026-12-26; all but the one about shared methods were measured again on 79f4c174.
+Results are right in all of them. Found by the reviews of 2026-12-26 and, `lua-bint`, by its author; all but those about `lua-bint` and shared methods were measured again on 79f4c174.
 
 - A `while` that is the first statement in the body of a `for`: both loops begin at the same instruction, and the region compiler refuses the outer one (`vloops`, `ljit_v_scan.c`). 2.3 times the time of the same loop with a `local` before the `while`.
+- Big integers with the library `lua-bint` take longer than on `jit-next2`: secp256k1 30%, risc0 19%, rsa2048 15%, secp521r1 13% (3feed500). The region compiler has no operation for `table.unpack`, so it does not know the table that `setmetatable({table.unpack(t)}, class)` makes, and stores to it in inner loops run as in tier 1; and `bint.__mul`, called with big integers and with numbers, is compiled in up to 9 versions, of which the later ones are slower. Work on both has begun.
 - Functions made by `load` and run once, with loops of about 100 turns, take 2.4 times as long as without the JIT: tier 1 compiles them for a few turns. With 1,000 turns both are level, with 1,600 the JIT loses again (1.2 to 1.3 times, tier 2), with 5,000 it takes 0.6 of the time. Counting a function's size into the threshold may help.
 - Methods shared by classes whose objects have different layouts: about 1.2 times slower than before 27e84e15, which made arena_game 15 to 33% faster.
 - With the collector stopped, a loop that makes tables which nothing needs until `collectgarbage("count")` has grown: 100 times slower than the interpreter, since those tables are not made and the count hardly grows.
