@@ -234,7 +234,7 @@ typedef struct VLoop {
   VR phiof[VNAMES], start[VNAMES];  /* start: of its turns */
   unsigned char slots[VNAMES]; int nphi;
   int n, nb, nsn, nse, nk, npend, nfr, nob, nn, ne, nl, room;  /* the table's size before it */
-  uint64_t ntag;
+  uint64_t ntag, nput;
 } VLoop;
 
 typedef struct VSnap { int f, pc, at, n; int x, open; } VSnap;  /* f: the frame */
@@ -2498,6 +2498,7 @@ static void vremember (VC *V, VLoop *L) {
   L->n = V->n; L->nb = V->nb; L->nsn = V->nsn; L->nse = V->nse; L->nk = V->nk;
   L->npend = V->npend; L->nfr = V->nfr; L->ne = V->ne;
   L->room = V->room; L->nob = V->nob; L->nn = V->nn; L->ntag = V->ntag;
+  L->nput = V->nput;
   if (L == V->lp || L >= V->lp + VMAXLOOP) L->nl = V->nl;
 }
 
@@ -2657,7 +2658,8 @@ static void vcut (VC *V, int l) {
   V->nb = L->nb; V->nsn = L->nsn; V->nse = L->nse; V->nk = L->nk; V->npend = L->npend;
   V->nfr = L->nfr; V->ne = L->ne; V->room = L->room; V->nob = L->nob; V->nn = L->nn;
   V->st = L->in; V->cur = L->outer; V->nl = L->nl; V->dead = 0;
-  if (!luaJ_mutated("t2.val.ntagcut")) V->ntag = L->ntag;
+  if (!luaJ_mutated("t2.val.ntagcut"))  /* (a store before the loop: 'vnumtag' again) */
+    V->ntag &= L->ntag | ~L->nput;
   memset(&V->st.s[V->nn], 0, (size_t)(VNAMES - V->nn) * sizeof(VR));
   for (i = 0; i < V->nob; i++)  /* keys that objects got since then */
     while (V->ob[i].n > 0 && V->ob[i].name[V->ob[i].n - 1] >= V->nn) V->ob[i].n--;
