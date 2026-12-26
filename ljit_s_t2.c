@@ -644,6 +644,11 @@ T2_STENCIL(name##_##k) {  \
         (r_ == 0 && (!__builtin_signbit(a) || JIT_MUTATED("t2.fmod.zero"))))) ||  \
       JIT_MUTATED("t2.fmod.up"))) {  \
     a = r_; T2_NEXT(); }
+#define T2_MODP(a,b,d)  \
+  r_ = __builtin_fma(-__builtin_floor((a) * T2_KF), b, a);  \
+  if (jit_likely(r_ > 0 || (r_ == 0 && (!__builtin_signbit(a) ||  \
+                                        JIT_MUTATED("t2.fmodp.zero"))))) {  \
+    d = r_; T2_NEXT(); }
 /* math.fmod: only of a positive a */
 #define T2_CMOD(a,b)  \
   lua_Number r_ = __builtin_fma(-__builtin_floor(a / b), b, a);  \
@@ -652,6 +657,7 @@ T2_STENCIL(name##_##k) {  \
 #else
 #define T2_FMOD(a,b,quot)	/* empty */
 #define T2_CMOD(a,b)	/* empty */
+#define T2_MODP(a,b,d)	/* empty */
 #endif
 #define FCALLM(name,k,quot)  \
   FCALLK(name, k, T2_FMOD(F(7), F(6), quot), ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))
@@ -662,7 +668,7 @@ T2_STENCIL(name##_##k) {  \
   FCALLK(t2_fcall2, k, , ((T2Fn2)JIT_U64(PC0))(F(7), F(6)))
 T2_FD(FCALL, x)
 FCALLK(t2_fcall1, 7, , ((T2Fn1)JIT_U64(PC0))(F(7)))
-/* t2_vcall2_5_<k>, t2_vcallm_5_<k>, t2_vcallp_5_<k>: as t2_fcall2, m and p (and
+/* t2_vcall2_5_<k>, t2_vcallm_5_<k>: as t2_fcall2 and m (and
    t2_vcallf_5_<k>: math.fmod), but the
    second argument is in I5, as bits, so that no float register has to be free;
    t2_vbits_5_<s> puts it there */
@@ -672,13 +678,23 @@ FCALLK(t2_fcall1, 7, , ((T2Fn1)JIT_U64(PC0))(F(7)))
   FCALLK(t2_vcall2_5, k, VARG2, ((T2Fn2)JIT_U64(PC0))(F(7), y))  \
   FCALLK(t2_vcallm_5, k, VARG2 T2_FMOD(F(7), y, F(7) / y),  \
          ((T2Fn2)JIT_U64(PC0))(F(7), y))  \
-  FCALLK(t2_vcallp_5, k, VARG2 T2_FMOD(F(7), y, F(7) * T2_KF),  \
-         ((T2Fn2)JIT_U64(PC0))(F(7), y))  \
   FCALLK(t2_vcallf_5, k, VARG2 T2_CMOD(F(7), y),  \
          ((T2Fn2)JIT_U64(PC0))(F(7), y))  \
 T2_STENCIL(t2_vbits_5_##k) {  \
   lua_Integer b_; __builtin_memcpy(&b_, &F(k), sizeof(b_)); I(5) = b_; T2_NEXT(); }
 T2_FD(VCALL, x) VCALL(x, 7)
+/* t2_fmodp_<d>_<a>: '%' by a power of 2 from 1 on, whose bits are PC0 and 1 / it KC:
+   the quotient is exact or nearly 0, so that r > 0 is all there is to ask */
+#define FMODP(a,d)  \
+T2_STENCIL(t2_fmodp_##d##_##a) {  \
+  uint64_t b_ = JIT_U64(PC0); lua_Number y, r_ = 0;  \
+  __builtin_memcpy(&y, &b_, sizeof(y));  \
+  T2_MODP(F(a), y, F(d))  \
+  T2_KEEP(r_ = luaJ_h_nummod(F(a), y))  \
+  F(d) = r_;  \
+  T2_NEXT(); }
+#define FMODPD(x,a)	T2_FD(FMODP, a) FMODP(a, 7)
+T2_FS(FMODPD, x) FMODPD(x, 7)
 /* OP_CLOSE of slot RA with nothing to close */
 T2_STENCIL(tr_noclose) {
   StkId ra = JIT_RA;

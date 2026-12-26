@@ -799,22 +799,31 @@ static int vnolearn (const TRFb *f) {
 
 /* the type that is expected of slot 's' at the start of era 'e', and the object: as a
    failed check has taught ('*f'), as before it, or else as seen; 0: none */
+/* the type that a slot has if it is no nil, when it had the types 'seen' and one of the
+   first three is the only one beside nil; or 0 */
+static int voptseen (int seen) {
+  int ty;
+  for (ty = TY_TAB; ty > 0 && seen != (1 << ty | 1 << TY_NIL); ty--) ;
+  return ty;
+}
+
 static int vsaw (const VC *V, int e, int s, void **ex, const TRFb **f) {
   TR *R = V->R;
+  TRFb *g;
   const TValue *o = s < R->nr ? frameval(R, s) : s2v(R->base + s);  /* (an inlined function's:
                                       what a call of it left there; no dead objects, see
                                       'traversethread') */
   const void *key = vslotkey(V, V->er[e].snap, s);
   VR r;
   int ty;
-  if ((*f = vfact(V, key)) != NULL) {
+  if ((*f = g = (TRFb *)(uintptr_t)vfact(V, key)) != NULL) {
     TValue u;  /* (what was there when it failed) */
-    if (vnolearn(*f)) return 0;
-    settt_(&u, cast_byte((*f)->nc));
+    if (vnolearn(g)) return 0;
+    settt_(&u, cast_byte(g->nc));
+    g->slot |= (short)(1 << vtypeof(&u));
+    if ((ty = voptseen(g->slot)) != 0) settt_(&u, vtags[ty]);
     *ex = (o && rawtt(o) == rawtt(&u) && iscollectable(o)) ? gcvalue(o) : NULL;
-    ty = (*f)->here & (1 << TY_INT | 1 << TY_FLT);
-    if (ttisnil(&u) && (ty == 1 << TY_INT || ty == 1 << TY_FLT)) return TY_OPT;
-    return vexpect(V, key, vtypeof(&u));
+    return ty ? TY_OPT : vexpect(V, key, vtypeof(&u));
   }
   for (; (r = V->er[e].old[s]) == 0 && e != 0; e = V->er[e].up) ;
   if (r == 0 || r == VDEAD || VI(r)->ty == TY_WAYS) {
@@ -882,12 +891,14 @@ static VR vrd (VC *V, VState *q, int s) {
     if (vinslot(V, r, s) && V->bl[VI(r)->block].era == e) return r;
   ty = vsaw(V, e, s, &ex, &b);
   if (ty == 0) { V->R->why = "v:slot type"; return 1; }
-  if (ty == TY_OPT) {  /* (it was a number, and then nil) */
-    ty = b->here >> TY_INT & 1 ? TY_INT : TY_FLT;
+  if (ty == TY_OPT) {
+    ty = voptseen(b->slot);
     r = append(V, VO_SLOTIS, TY_INT, 0, 0, ty, s, V->er[e].block);
     VI(r)->d = V->er[e].snap;
-    return append(V, VO_OPT, TY_OPT, append(V, VO_SLOTV, ty, 0, 0, 0, s, V->er[e].block),
-                  r, 0, 0, V->er[e].block);
+    e = V->er[e].block;
+    ty = append(V, VO_SLOTV, ty, 0, 0, 0, s, e);
+    V->ex[ty] = ex;
+    return append(V, VO_OPT, TY_OPT, ty, r, 0, 0, e);
   }
   r = append(V, ty == TY_MIX ? VO_SLOTN : VO_SLOT, ty == TY_MIX ? TY_FLT : ty,
              0, 0, 0, s, V->er[e].block);
@@ -1505,7 +1516,7 @@ static uint64_t vwhy (const VC *V, const VIns *i) {
            i->op == VO_SLOTIS || i->op == VO_GROW || (i->op == VO_TMP && (i->k & 3) == 1) ? 3 :
            ISNUMTY(i->ty) ? i->ty : 0;
   if (i->op == VO_SLOT || i->op == VO_SLOTN || i->op == VO_SLOTIS)
-    return ADDR(vslotkey(V, i->d, i->k)) | ty;
+    return ADDR(vslotkey(V, i->d, i->k)) | ty | OWN_EXPECT(i->op == VO_SLOT ? i->ty : 0);
   if (i->op != VO_TAG && i->op != VO_ALL && i->op != VO_ITEMN && i->op != VO_TMP &&
       i->op != VO_TMPIS && i->op != VO_GROW) ty = 0;
   if (i->op == VO_TMP || i->op == VO_TMPIS)
@@ -4356,6 +4367,14 @@ static int vlibcode (VC *V, VR r, int d) {
              exititem(R, newitem(R, stidx("%s_%d_7", f->st, d)),
                       vcheckref(V, i));
     default:  /* a C function: the floats that are needed after it are saved */
+      if (f->how == 'm' && ISK(i->b) && knum(V, i->b) >= 1 && ispow2f(knum(V, i->b))) {
+        lua_Number m = knum(V, i->b);
+        if ((a = vfreg(V, i->a, 7)) < 0 ||
+            !(t = item(R, stidx("t2_fmodp_%d_%d", d, a)))) return 0;
+        memcpy(&t->pc0, &m, sizeof(m));
+        t->kc = poolf(R, 1 / m);
+        return 1;
+      }
       k = vfloats(V, r);
       if (i->b == 0) t = NULL;
       else if (ISK(i->b)) {
@@ -4366,11 +4385,9 @@ static int vlibcode (VC *V, VR r, int d) {
       }
       else if (vget(V, i->b, 7) < 0 || newitem(R, stidx("t2_vbits_5_7")) < 0) return 0;
       if ((a = vfreg(V, i->a, 7)) < 0 || !movereg(R, TY_FLT, 7, a)) return 0;
-      b = f->how == 'm' && ISK(i->b) && knum(V, i->b) != 0 && ispow2f(knum(V, i->b));
       if (!(t = item(R, stidx("t2_%s_%d", i->b == 0 ? "fcall1" : f->how != 'm' ?
-                              (f->x ? "vcallf_5" : "vcall2_5") : b ? "vcallp_5" : "vcallm_5", k)))) return 0;
+                              (f->x ? "vcallf_5" : "vcall2_5") : "vcallm_5", k)))) return 0;
       t->pc0 = ADDR(f->f);
-      if (b) t->kc = poolf(R, 1 / knum(V, i->b));
       return movereg(R, TY_FLT, d, 7);
   }
 }

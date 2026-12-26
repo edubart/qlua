@@ -168,6 +168,7 @@ typedef int State;
 #define OWN_SLOT	((uint64_t)1 << 63)	/* (in the key) of a slot, its frame at
 				   that of bit 48 on; 'nc': its tag then,
 				   and 0x100 */
+#define OWN_EXPECT(ty)	((uint64_t)(ty) << 40)  /* and the type that it did not have */
 #define OWN_WAY		((uint64_t)1 << 60)	/* no check: a rare way to there */
 #define OWN_SET		32	/* (in 'here') a store may be of any item */
 #define OWN_GROW	((uint64_t)1 << 61)	/* a store that was none after the last item */
@@ -2203,9 +2204,10 @@ static int newcallee (lua_State *L, TRVer *v, const TRGuard *g, const Instructio
 static int learnown (lua_State *L, TRVer *v, const TRGuard *g, uint64_t why,
                      int tag, int now) {
   int bit = (why & OWN_FAR) ? OWN_EACH : (why & OWN_GROW) ? OWN_SET : 1 << (why & 3);
-  int tmp = !(why & OWN_SLOT) && (why & OWN_TMP);
+  int tmp = !(why & OWN_SLOT) && (why & OWN_TMP), ty = 0;
   const void *key;
   TRFb *f;
+  if (why & OWN_SLOT) { ty = (int)(why >> 40 & 15); why &= ~OWN_EXPECT(15); }
   if (tmp) why &= ((uint64_t)1 << 48) - 1;
   key = (const void *)(uintptr_t)(why & ~(OWN_GROW | OWN_FAR | 3));
   if (!(why & (OWN_SLOT | OWN_WAY))) {
@@ -2219,8 +2221,9 @@ static int learnown (lua_State *L, TRVer *v, const TRGuard *g, uint64_t why,
     if (f->ty == FB_OWN && f->key == key) break;
   if (f == v->fb + v->nfb) {
     v->nfb++;
-    f->p = g->p; f->pc = g->pc; f->slot = -1; f->ty = FB_OWN; f->key = key;
+    f->p = g->p; f->pc = g->pc; f->slot = 0; f->ty = FB_OWN; f->key = key;
   }
+  if (ty) f->slot |= (short)(1 << ty);
   if (tag >= 0) f->nc = 0x100u | (uint32_t)tag;
   if (tmp && (GET_OPCODE(*(const Instruction *)key) == OP_GETFIELD ||
               GET_OPCODE(*(const Instruction *)key) == OP_GETTABUP))
@@ -2696,7 +2699,8 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
   }
   if ((g->n < luaJ_threshold(L, 1) * (uint64_t)(r->nver < 3 ? r->nver : 3) *
               g->v->size / 2048 &&  /* (3: loops with many facts get there sooner) */
-       (g->fb != FB_OWN || g->n < luaJ_threshold(L, 1) / 8)) ||
+       (g->fb != FB_OWN ||  /* (more checks fail until then, for one version) */
+        g->n < (luaJ_threshold(L, 1) / 8) << (r->nver < 7 ? r->nver - 1 : 6))) ||
       g->n * 32 < r->nentry ||
       r->state != T2S_ON || (r->size >= T2_MAXCODE &&
                              !luaJ_mutated("t2.ver.cap"))) return NULL;
