@@ -315,8 +315,6 @@ typedef struct JitCtx {
 LUAJ_FUNC int luaJ_select_call (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_cmp (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_table (JitCtx *J, int pc);
-LUAJ_FUNC int luaJ_intr_of (lua_CFunction cf, Instruction i);
-LUAJ_FUNC int luaJ_intr_many (int st);
 LUAJ_FUNC int luaJ_select_intr (JitCtx *J, int pc);  /* (OP_CALL) */
 LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);  /* ljit_r_intr.c */
 
@@ -367,20 +365,6 @@ typedef struct JitLibEntry { lua_CFunction cf; JitLibFn f; } JitLibEntry;
 	((const JitLibEntry *)(void *)((const JitHint *)(void *)G(L)->jit + 1))
 /* where the search for function 'f' starts in the table */
 #define luaJ_libslot(f)	((unsigned)((size_t)(f) >> 4) & (JIT_LIBTAB - 1))
-/* where regions found methods, after 'libtab': the metatable 'mt' leads to 'v' for
-   'key', its closure, or (plus 1) the table in '__index', which had no such key
-   (regions look there again), or (plus 2) a C function;
-   both tables are watched, and nothing has changed since 'seen' */
-typedef struct JitMethod {
-  const Table *mt; const TString *key; unsigned long seen; uintptr_t v;
-} JitMethod;
-#define JIT_METHODS	1024
-/* its place.  (A sum of two addresses would be the same for many pairs) */
-#define luaJ_method(L,mt,hash)  \
-	((JitMethod *)(void *)((char *)(size_t)  \
-	  (luaJ_libtab(L) + JIT_LIBTAB + JIT_LIBPAD) +  \
-	  ((((unsigned)(size_t)(mt) * 0x9E3779B1u >> 17) ^ (unsigned)(hash) << 5) &  \
-	   (JIT_METHODS - 1) * sizeof(JitMethod))))
 LUAJ_FUNC unsigned luaJ_num2str (const TValue *o, char *buff);
 LUAJ_FUNC void luaJ_numtostr (lua_State *L, TValue *o);
 extern double luaJ_strtod (const char *s, char **end);
@@ -394,8 +378,6 @@ LUAJ_FUNC int luaJ_setkey (lua_State *L, Table *t, GCObject *key, const TValue *
 LUAJ_FUNC int luaJ_nextkey (lua_State *L, Table *t, const TValue *key, StkId out);
 LUAJ_FUNC int luaJ_getany (Table *t, const TValue *key, TValue *v);
 LUAJ_FUNC int luaJ_setany (lua_State *L, Table *t, const TValue *key, const TValue *v);
-LUAJ_FUNC int luaJ_newitem (lua_State *L, Table *t, const TValue *key,
-                            const TValue *v);
 LUAJ_FUNC int luaJ_append (lua_State *L, const TValue *o, lua_Integer key,
                            const TValue *v, int region);
 LUAJ_FUNC TString *luaJ_newlstr (lua_State *L, const char *s, size_t l);
@@ -508,10 +490,6 @@ LUAJ_FUNC JitTpl *luaJ_tplkey (lua_State *L, const JitTpl *tpl, TString *key);
 LUAJ_HELPER int luaJ_h_haslid (lua_State *L, Table *t, int want);
 LUAJ_FUNC int luaJ_givelid (lua_State *L, Table *t);
 LUAJ_FUNC int luaJ_lidlacks (lua_State *L, const Table *t, const void *key);
-LUAJ_FUNC int luaJ_lidhas (lua_State *L, int id, uint32_t off, unsigned lsize,
-                           const void *key);
-LUAJ_FUNC int luaJ_lidof (lua_State *L, uint32_t off, unsigned lsize,
-                           const void *key);
 LUAJ_HELPER void luaJ_h_growlist (lua_State *L, Table *t, unsigned na);
 /* t2, and tr (trdeopt) */
 struct JitT2Ref; struct TRGuard;

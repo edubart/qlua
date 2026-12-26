@@ -117,27 +117,12 @@ lua_CFunction luaJ_intr_cfn (int st) {
   return k < NCFNINTR ? luaJ_libfn(cfnintr[k].lib, cfnintr[k].name) : NULL;
 }
 
-/* does it give any number of results? */
-int luaJ_intr_many (int st) {
-  int k = rowof(st);
-  return k < NCFNINTR && cfnintr[k].c == 3;
-}
-
 /* does row 'k' fit the CALL or TAILCALL 'i'? */
 static int fits (int k, Instruction i) {
   int c = GETARG_C(i);
   return GETARG_B(i) == cfnintr[k].n + 1 &&
          (GET_OPCODE(i) == OP_TAILCALL ? cfnintr[k].c == 0 :
           cfnintr[k].c == 3 ? 1 : cfnintr[k].c ? c == cfnintr[k].c : (c == 2 || c == 0));
-}
-
-/* the stencil with hole CFN for a call 'i' of 'cf', or JIT_ST_NONE */
-int luaJ_intr_of (lua_CFunction cf, Instruction i) {
-  int k;
-  for (k = 0; k < NCFNINTR; k++)
-    if (fits(k, i) && luaJ_libfn(cfnintr[k].lib, cfnintr[k].name) == cf)
-      return cfnintr[k].st;
-  return JIT_ST_NONE;
 }
 
 

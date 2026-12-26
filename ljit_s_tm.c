@@ -1,7 +1,7 @@
 /*
 ** $Id: ljit_s_tm.c $
-** Copy-and-patch JIT, tier 2: register-preserving copies of the tier-1
-** stencils (ljit_v.c), and access to upvalues, arrays and fields
+** Copy-and-patch JIT, tier 2: upvalues, arrays, fields, strings and library
+** functions, for values in registers (ljit_v_code.c)
 ** See Copyright Notice in lua.h
 **
 ** Integer and float registers of a region pass through.  What needs a helper leaves
@@ -19,11 +19,9 @@
 #include "ljit_t2regs.h"
 
 #undef JIT_STENCIL
-#undef JIT_STENCIL_STRAIGHT
 #undef JIT_NEXT
 #undef JIT_GOTO
 #define JIT_STENCIL(name)	JIT_PN uintptr_t jit_st_tm_##name (T2_PARAMS)
-#define JIT_STENCIL_STRAIGHT(name)	JIT_STENCIL(name)
 #define JIT_NEXT()	T2_NEXT()
 #define JIT_GOTO(h)	T2_GOTO(h)
 
@@ -117,115 +115,6 @@ JIT_STENCIL(newt_5_##k) {  \
   if (jit_unlikely(t == NULL)) JIT_GOTO(X0);  \
   I(5) = (lua_Integer)(uintptr_t)t; JIT_NEXT(); }
 EACHF(NEWT) NEWT(7)
-
-
-/* what table 'h' itself has for 'key' goes to R[A]; if it has nothing, all goes on */
-#define TM_OWN(h,key)  \
-  { const Node *n = MAINPOS(h, JIT_S32(KC_HASH));  \
-    for (;;) {  \
-      int nx;  \
-      if (jit_unlikely(keyval(n).gc == obj2gco(key))) {  \
-        T_COLDREGS();  \
-        if (!isempty(gval(n)) && keyisshrstr(n)) {  \
-          setobj(L, s2v(ra), gval(n)); JIT_NEXT(); }  \
-      }  \
-      nx = gnext(n);  \
-      if (jit_likely(nx == 0)) break;  \
-      n += nx;  \
-    } }
-/* what the metatable 'mt' leads to for 'key', if that is known, or 3 */
-#define TM_WAY(m,mt,key)  \
-  ((jit_likely((m)->mt == mt) || JIT_MUTATED("t2.method.mt")) &&  \
-   (jit_likely((m)->key == key) || JIT_MUTATED("t2.method.key")) &&  \
-   (jit_likely((m)->seen == luaJ_changes) ||  \
-    JIT_MUTATED("t2.method.seen")) ? (m)->v : 3)
-#if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
-/* test builds look all the same: did any store forget 'luaJ_ifwatched'? */
-#define TM_CKWAY(v,mt,key)  \
-  if (v != 3) {  \
-    const TValue *f_ = t_hgetstr(mt, G(L)->tmname[TM_INDEX]);  \
-    const Table *h_ = (f_ != NULL && ttistable(f_)) ? hvalue(f_) : NULL;  \
-    if (h_ != NULL && !(v & 1)) f_ = t_hgetstr(h_, key);  \
-    if (h_ == NULL || !((v & 1) ? v == (uintptr_t)h_ + 1 : f_ != NULL &&  \
-        (ttisLclosure(f_) ? v == (uintptr_t)gcvalue(f_) :  \
-         ttislcf(f_) && v == (uintptr_t)fvalue(f_) + 2)))  \
-      luaJ_h_assertfail(__LINE__);  \
-  }
-#else
-#define TM_CKWAY(v,mt,key)
-#endif
-/* the method K[C] of an object: its own, or along the metatables whose way is
-   known ('JitMethod'), else looked for and noted */
-JIT_STENCIL(SELF) {
-  StkId ra = JIT_RA;
-  TValue *rb = JIT_vRB;
-  Value o = rb->value_;
-  lu_byte tt = rawtt(rb);
-  const TString *key = tsvalue(JIT_KC);
-  Table *mt;
-  JitMethod *m;
-  uintptr_t v;
-  int k;
-  s2v(ra + 1)->value_ = o; settt_(s2v(ra + 1), tt);
-  if (jit_likely(tt == ctb(LUA_VTABLE))) {
-    const Table *h = gco2t(o.gc);
-    TM_OWN(h, key)
-    mt = h->metatable;
-  }
-  else if (novariant(tt) == LUA_TSTRING) mt = G(L)->mt[LUA_TSTRING];
-  else if (tt == ctb(LUA_VUSERDATA)) mt = gco2u(o.gc)->metatable;
-  else JIT_GOTO(X0);
-  m = luaJ_method(L, mt, JIT_S32(KC_HASH));
-  v = TM_WAY(m, mt, key); TM_CKWAY(v, mt, key)
-  if (jit_likely((v & 3) == 0)) {
-    s2v(ra)->value_.p = (void *)v; settt_(s2v(ra), ctb(LUA_VLCL));
-    JIT_NEXT();
-  }
-  T_COLDREGS();
-  for (k = 0; k < 100; k++) {  /* (it may be a circle) */
-    const Table *h;
-    if (v == 3) {
-      const TValue *f;
-      if (mt == NULL) {
-        if (rawtt(s2v(ra + 1)) != ctb(LUA_VTABLE)) break;  /* an error */
-        setnilvalue(s2v(ra)); JIT_NEXT();
-      }
-      f = t_hgetstr(mt, G(L)->tmname[TM_INDEX]);
-      if (f == NULL || !ttistable(f)) break;
-      h = hvalue(f);
-      f = t_hgetstr(h, key);
-      if (f == NULL || isempty(f)) v = (uintptr_t)h + 1;
-      else if (ttisLclosure(f)) v = (uintptr_t)gcvalue(f);
-      else if (ttislcf(f) && !((uintptr_t)fvalue(f) & 3))
-        v = (uintptr_t)fvalue(f) + 2;
-      else { setobj(L, s2v(ra), f); JIT_NEXT(); }
-      mt->flags |= WATCHED; ((Table *)(uintptr_t)h)->flags |= WATCHED;
-      m->mt = mt; m->key = key; m->seen = luaJ_changes; m->v = v;
-    }
-    if (!(v & 1)) {
-      s2v(ra)->value_.p = (void *)(v & ~(uintptr_t)2);
-      settt_(s2v(ra), v & 2 ? LUA_VLCF : ctb(LUA_VLCL));
-      JIT_NEXT();
-    }
-    h = (const Table *)(v - 1);
-    TM_OWN(h, key)
-    mt = h->metatable;
-    m = luaJ_method(L, mt, JIT_S32(KC_HASH));
-    v = TM_WAY(m, mt, key); TM_CKWAY(v, mt, key)
-  }
-  JIT_GOTO(X0);
-}
-
-#if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
-#define BK_CKSEEN(h,TWO,k,f)  \
-  { const TValue *v_ = t_hgetstr(h, (TString *)k[0]);  \
-    if (TWO && v_ != NULL && ttistable(v_))  \
-      v_ = t_hgetstr(hvalue(v_), (TString *)k[1]);  \
-    if (v_ == NULL || !ttislcf(v_) || v_->value_.p != f)  \
-      luaJ_h_assertfail(__LINE__); }
-#else
-#define BK_CKSEEN(h,TWO,k,f)	{}
-#endif
 
 
 /* the same with a constant key: its index is in the code */
