@@ -107,7 +107,7 @@ static VR vmethod (VC *V, VR t, const TString *key) {
   if (!ISTAB(t)) return 1;
   if (!(f && (f->here & OWN_AGAIN)) || (VI(t)->ty == TY_TAB && f->slot == 0 &&
       (f->here & (1 | OWN_SET | OWN_STUCK)) == OWN_SET)) {
-    r = vclassfn(V, t, key, f && (f->here & OWN_AGAIN));
+    r = vclassfn(V, t, key, f && (f->here & (OWN_AGAIN | OWN_EACH)));
     if (V->R->why == NULL || VI(t)->ty != TY_TAB) return r;
   }
   if (VI(t)->ty != TY_TAB) return (VR)!fail(V->R, "v:method");

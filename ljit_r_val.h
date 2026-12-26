@@ -1814,8 +1814,9 @@ static uint64_t vwhy (const VC *V, const VIns *i) {
       i->op != VO_TMPIS && i->op != VO_GROW) ty = 0;
   if (i->op == VO_TMP || i->op == VO_TMPIS)
     ty |= OWN_TMP | (uint64_t)VTMPAT(V, i) << 48 | (VI(i->a)->ty == TY_WAYS ? OWN_ANY : 0);
-  if (i->op == VO_GROW || i->op == VO_GETA || (i->op == VO_LID &&
-      (GET_OPCODE(*q) == OP_SETFIELD || GET_OPCODE(*q) == OP_SETTABUP))) ty = OWN_GROW;
+  if (i->op == VO_GROW || i->op == VO_GETA || i->op == VO_KEY) ty = OWN_GROW;
+  if (i->op == VO_LID && GET_OPCODE(*q) >= OP_GETTABUP && GET_OPCODE(*q) <= OP_SELF)
+    ty = OWN_FAR;  /* (see 'vfixed') */
   return ADDR(q) | ty;
 }
 
@@ -2178,6 +2179,20 @@ static VR vanynamed (VC *V, VR t, const TString *key) {
   return vanyfield(V, t, name, (TRFb *)(uintptr_t)vfact(V, VF->code + V->pc));
 }
 
+/* Is field 'key' of 't' read or stored at the place that was seen?  If there were other
+   layouts ('f') the key may still be there ('vnamed', VO_KEY), unless that failed, too;
+   'any': or else ('f->here') */
+static int vfixed (VC *V, VR t, const TString *key, const TRFb *f, int any) {
+  Table *h = (Table *)V->ex[t];
+  const TValue *o;
+  if (h == NULL || ISFRESH(t)) return h != NULL;
+  if (f && (f->here & any)) return 0;
+  if (f && (f->here & OWN_EACH)) VI(t)->exact = 1;
+  if (!VI(t)->exact) return 1;
+  o = vseenkey(V, h, key);
+  return V->R->why == NULL && !isempty(o);
+}
+
 /* field 'key' by the layout that was seen, unless that failed twice, or that one does not
    tell (a dead key) */
 static VR vgetfield (VC *V, VR t, const TString *key) {
@@ -2185,35 +2200,35 @@ static VR vgetfield (VC *V, VR t, const TString *key) {
   Table *h;
   if (V->R->why || !ISTAB(t)) return 1;
   h = (Table *)V->ex[t];
-  if (h != NULL && isabstkey(vseenkey(V, h, key)) && !isdummy(h) &&
-      luaJ_givelid(V->R->L, h) == 0) h = NULL;  /* (large: no layout tells it) */
-  if (V->R->why == NULL && h != NULL && !(f && (f->here & (OWN_AGAIN | 1))))
+  if (!(h != NULL && isabstkey(vseenkey(V, h, key)) && !isdummy(h) &&
+        luaJ_givelid(V->R->L, h) == 0) &&  /* (large: no layout tells it) */
+      V->R->why == NULL && vfixed(V, t, key, f, OWN_SET | OWN_AGAIN | 1))
     return vnamed(V, t, key, 0);
   return vanynamed(V, t, key);
 }
 
-/* field 'key' of 't' becomes 'v': by the layout that was seen, or by the name if that
-   failed.  (Names of metamethods: tier 1, if so) */
+/* field 'key' of 't' becomes 'v': at its place, or by its name if that failed.
+   (Names of metamethods: tier 1, if so) */
 static void vsetfield (VC *V, VR t, const TString *key, VR v) {
   const TRFb *f = vfact(V, VF->code + V->pc);
-  Table *h;
   VR name;
-  int meta = getshrstr(key)[0] == '_' && getshrstr(key)[1] == '_';
   if (V->R->why || !ISTAB(t)) return;
-  h = (Table *)V->ex[t];
-  if (meta || (h != NULL && !(f && (f->here & OWN_SET)))) {
+  if ((getshrstr(key)[0] == '_' && getshrstr(key)[1] == '_') ||
+      vfixed(V, t, key, f, OWN_SET)) {
     (void)vnamed(V, t, key, v);
     return;
   }
   name = vkbits(V, TY_STR, ADDR(key));
   V->ex[name] = (void *)(uintptr_t)key;
-  vsetany(V, t, 0, name, 0, v);
+  if (VISOBJ(v)) v = vreal(V, v);
+  if (V->R->why == NULL) vsetany(V, t, 0, name, 0, v);
 }
 
 static VR vinherit (VC *V, VR t, const TString *key) { return vinheritm(V, vmeta(V, t), key); }
 
 /* field 'key' of table 't': loaded, or 'v' is stored */
 static VR vnamed (VC *V, VR t, const TString *key, VR v) {
+  const TRFb *g = vfact(V, VF->code + V->pc);
   const TValue *o;
   Table *h;
   const TRFb *f;
@@ -2227,7 +2242,8 @@ static VR vnamed (VC *V, VR t, const TString *key, VR v) {
     vsetany(V, t, 0, vkbits(V, TY_STR, ADDR(key)), 0, v);
     return 0;
   }
-  if (h != NULL && !isabstkey(o = vseenkey(V, h, key)) && luaJ_givelid(V->R->L, h) == 0) {
+  if (h != NULL && !isabstkey(o = vseenkey(V, h, key)) && !ISFRESH(t) &&
+      (VI(t)->exact || (g && (g->here & OWN_EACH)) || luaJ_givelid(V->R->L, h) == 0)) {
     WORLD(VO_KEY, 0, t, vkbits(V, TY_STR, ADDR(key)), (int)BARE(nodenc(h, o)));
     V->floor = V->at;  /* (a large table) */
   }
