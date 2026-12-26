@@ -388,34 +388,10 @@ static void vtonext (VC *V, VR p, VR v, int pc, VR poll) {
   }
 }
 
-/* the end of the turn of the current loop, at 'pc'.  -1: a value does not fit into that
-   of its start, or an object ('V->bad') has to be a table before it: 'vreopen' */
-static int vclose (VC *V, int pc) {
-  TR *R = V->R;
-  VLoop *L = &V->lp[V->cur];
-  int i, s, to = L->run ? pc + 2 : L->a >= 0 ? pc + 1 : L->head, b;
-  int own = L->a + (L->run ? 3 : 0), owns = L->a < 0 ? 0 : L->run ? 2 : 3;
-#define OWN(s)	((s) >= own && (s) < own + owns)  /* its slots */
-  int again = 0;
-  VR poll;
-  if (L->mem) {
-    if (V->nob && V->st.snap == 0) V->st.snap = vsnap(V, L->head, &V->st);
-    vputs(V, &V->st, L->head, 0); poll = vempty(V, L->head); L->nphi = 0;
-  }
-  else poll = vsnap(V, L->a >= 0 ? pc : L->head, &V->st);  /* (a new one: with the
-                                       values that the next turn begins with) */
-  if (V->nob && !L->mem && (i = vobclose(V, L)) <= 0) return i;
-  if (L->a >= 0) {  /* values that go on after it */
-    VHeld h;
-    vheld(V, &V->st, to, &h);
-    for (s = 0; s < V->nn; s++)
-      if (V->st.s[s] != VDEAD && (V->st.s[s] & 0x80ff) == (VLAZY | V->cur))
-        V->st.s[s] = h.on[s] && !OWN(s) ? RDS(s) : VDEAD;
-  }
-  if (L->a >= 0 && L->iv == 0) {  /* its step is no constant */
-    s = L->a + 2;
-    V->st.s[s] = viarith(V, VO_ADD, L->phiof[s], V->st.s[s - 1]);
-  }
+/* the values at the end of a turn become those of the next one's start: 1; or -1 if one
+   does not fit */
+static int vnextvals (VC *V, const VLoop *L, int pc, VR poll) {
+  int i, s, again = 0;
   for (i = 0; i < L->nphi; i++) {
     VR p = L->phiof[s = L->slots[i]], v = V->st.s[s] == VDEAD ? p : RDS(s), u;
     if (VISOBJ(v)) { vreal(V, v); v = RDS(s); }
@@ -430,12 +406,69 @@ static int vclose (VC *V, int pc) {
       V->st.s[s] = u;
     }
   }
-  if (R->why) return 0;
+  if (V->R->why) return 0;
   if (again) return -1;
   for (i = 0; i < L->nphi; i++) {
     VR p = L->phiof[s = L->slots[i]];
     vtonext(V, p, V->st.s[s] == VDEAD ? p : RDS(s), pc, poll);
   }
+  return V->R->why == NULL;
+}
+
+/* the slots of the counted loop 'L' itself */
+#define VOWN(L,s)	((s) >= (L)->a + ((L)->run ? 3 : 0) && \
+			 (s) < (L)->a + ((L)->run ? 5 : 3))
+
+/* the way out of the counted loop 'L', whose last block is 'b' */
+static int vafter (VC *V, const VLoop *L, int b) {
+  int s = newblock(V, b);
+  if (s == 0) return 0;
+  V->bl[b].succ[1] = (VR)s; V->bl[b].likely = 1;
+  V->bl[s].pred[0] = (VR)b; V->bl[s].np = 1;
+  V->st.block = (VR)s; V->st.snap = 0;
+  for (s = 0; s < V->nn; s++) {
+    lua_Integer k;
+    VR v = V->st.s[s];
+    if (VOWN(L, s)) { V->st.s[s] = VDEAD; continue; }
+    if (v < V->n && VI(v)->ty == TY_INT && L->iv &&
+        vbase(V, v, &k) == L->iv)
+      V->st.s[s] = PURE(VO_LAST, TY_INT, L->iv, vkint(V, intop(-, k, L->step)), 0);
+  }
+  if (L->kill && !luaJ_mutated("t2.val.stored")) {  /* (what was stored may be the
+                                                      index, too) */
+    VR mk = vmarker(V);
+    for (s = 0; s < 64; s++) if (L->kill >> s & 1) V->st.v[s] = mk;
+  }
+  return 1;
+}
+
+/* the end of the turn of the current loop, at 'pc'.  -1: a value does not fit into that
+   of its start, or an object ('V->bad') has to be a table before it: 'vreopen' */
+static int vclose (VC *V, int pc) {
+  TR *R = V->R;
+  VLoop *L = &V->lp[V->cur];
+  int i, s, to = L->run ? pc + 2 : pc + 1, b;
+  VR poll;
+  if (L->mem) {
+    if (V->nob && V->st.snap == 0) V->st.snap = vsnap(V, L->head, &V->st);
+    vputs(V, &V->st, L->head, 0); poll = vempty(V, L->head); L->nphi = 0;
+  }
+  else poll = vsnap(V, L->a >= 0 ? pc : L->head, &V->st);  /* (a new one: with the
+                                       values that the next turn begins with) */
+  if (V->nob && !L->mem && (i = vobclose(V, L)) <= 0) return i;
+  if (L->a >= 0) {  /* values that go on after it */
+    VHeld h;
+    vheld(V, &V->st, to, &h);
+    for (s = 0; s < V->nn; s++)
+      if (V->st.s[s] != VDEAD && (V->st.s[s] & 0x80ff) == (VLAZY | V->cur))
+        V->st.s[s] = h.on[s] && !VOWN(L, s) ? RDS(s) : VDEAD;
+  }
+  if (L->a >= 0 && L->iv == 0) {  /* its step is no constant */
+    s = L->a + 2;
+    V->st.s[s] = viarith(V, VO_ADD, L->phiof[s], V->st.s[s - 1]);
+  }
+  if (R->why) return 0;
+  if ((i = vnextvals(V, L, pc, poll)) <= 0) return i;
   if (L->a >= 0 && !L->mem) {
     vcarry(V, V->cur, TY_INT); vcarry(V, V->cur, TY_FLT);
     if (R->why) return 0;
@@ -448,23 +481,7 @@ static int vclose (VC *V, int pc) {
     append(V, VO_LOOP, 0, L->cnt, L->iv, 0, L->step, b);
     V->bl[b].term = VT_LOOP;
     V->cur = L->outer;
-    if ((s = newblock(V, b)) == 0) return 0;
-    V->bl[b].succ[1] = (VR)s; V->bl[b].likely = 1;
-    V->bl[s].pred[0] = (VR)b; V->bl[s].np = 1;
-    V->st.block = (VR)s; V->st.snap = 0;
-    for (s = 0; s < V->nn; s++) {
-      lua_Integer k;
-      VR v = V->st.s[s];
-      if (OWN(s)) { V->st.s[s] = VDEAD; continue; }
-      if (v < V->n && VI(v)->ty == TY_INT && L->iv &&
-          vbase(V, v, &k) == L->iv)
-        V->st.s[s] = PURE(VO_LAST, TY_INT, L->iv, vkint(V, intop(-, k, L->step)), 0);
-    }
-    if (L->kill && !luaJ_mutated("t2.val.stored")) {  /* (what was stored may be the
-                                                        index, too) */
-      VR mk = vmarker(V);
-      for (s = 0; s < 64; s++) if (L->kill >> s & 1) V->st.v[s] = mk;
-    }
+    if (!vafter(V, L, b)) return 0;
   }
   else {
     V->bl[b].term = VT_FALL;
