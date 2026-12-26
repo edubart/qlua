@@ -266,10 +266,13 @@ typedef struct JitPcInfo {
 ** make, with these keys in the nodes where the stock functions put them,
 ** but without values.  NEWTABLE copies it.  A key without a value is as
 ** good as none, but for the places of others, and so for the order of
-** 'next', which depends on the hash seed anyway.  Another template, 'more',
-** also has the keys that many tables get later ('latekey').
+** 'next': when one of these gets nil, the table gets the places without them
+** ('luaJ_h_nilfield').  Another template, 'more', also has the keys that all
+** tables get later ('latekey').
 */
+#define MAXTPLNODES	32  /* limits of templates */
 #define MAXLATE	256	/* that many copies are looked at */
+#define MAXLATEKEYS	12
 typedef struct JitTpl {
   struct JitTpl *next;  /* others of the same prototype */
   struct JitTpl *more;  /* NULL, or the one to use instead */
@@ -277,8 +280,10 @@ typedef struct JitTpl {
   unsigned nbytes, abytes;  /* sizes of the blocks for nodes and array */
   unsigned total;       /* of all blocks */
   unsigned nhead;       /* bytes before the nodes ('lastfree', ltable.c) */
-  unsigned made, late;  /* copies; those that got a new key: 'latekey' */
-  unsigned seen;        /* 'made' at the last of these */
+  unsigned made;        /* copies, up to MAXLATE */
+  const TString *late[MAXLATEKEYS];  /* the keys that they got later ('latekey') */
+  lu_byte nlate[MAXLATEKEYS];  /* ... and how many of them */
+  lu_byte n, at[MAXTPLNODES];  /* ('base') its keys: their nodes in their order */
   Table t;              /* (no object: not known to the collector) */
 } JitTpl;
 
@@ -318,7 +323,7 @@ LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);  /* ljit_r_intr.c */
 
 /* tier-2 emitter support (ljit.c, for ljit_r_tr.c) */
 LUAJ_FUNC const JitStencil *luaJ_stencil (int st);
-LUAJ_FUNC int luaJ_findstencil (const char *name);
+LUAJ_FUNC int luaJ_findstencil (const char *name, uint32_t h);
 LUAJ_FUNC unsigned char *luaJ_codealloc (lua_State *L, size_t size);
 LUAJ_FUNC int luaJ_codeseal (lua_State *L, unsigned char *code, size_t size);
 LUAJ_FUNC void luaJ_codefree (struct JitState *js, unsigned char *code,
@@ -486,6 +491,8 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_tabbarrier (lua_State *L, CallInfo *ci,
 LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
                                   unsigned na);
 LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, JitTpl *tpl);
+LUAJ_HELPER JIT_PN uintptr_t luaJ_h_nilfield (lua_State *L, CallInfo *ci,
+                                      StkId base, const JitTpl *tpl, void *cont);
 LUAJ_FUNC JitTpl *luaJ_tplkey (lua_State *L, const JitTpl *tpl, TString *key);
 LUAJ_HELPER int luaJ_h_haslid (lua_State *L, Table *t, int want);
 LUAJ_FUNC int luaJ_givelid (lua_State *L, Table *t);

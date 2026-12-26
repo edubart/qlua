@@ -40,6 +40,7 @@
 
 #if defined(JIT_T2MODE)  /* register-preserving copies (ljit_s_tm.c) */
 #define T_SLOW()	JIT_GOTO(X0);
+#define T_NILFIELD()	T_SLOW()
 #define T_INTKEY(k)	jit_unlikely(ttisinteger(k))  /* (others are typed) */
 #define T_STRFIRST(k)	jit_likely(ttisshrstring(k))
 /* 'ci->top' of the instruction's function, which may be inlined ('ci' is
@@ -61,6 +62,10 @@
 #define T_SLOW()  \
   { JIT_SAVESTATE();  \
     JIT_TAILHELPER(luaJ_h_tabslow)(L, ci, base, JIT_ADDR(CONT)); }
+#define T_NILFIELD()  \
+  { JIT_SAVESTATE();  \
+    JIT_TAILHELPER(luaJ_h_nilfield)(L, ci, base, (JitTpl *)JIT_U64(TPL),  \
+                                    JIT_ADDR(CONT)); }
 
 /* 'luaC_barrierback(L, h, v)' (value parts already loaded), then CONT */
 #define T_BARRIERNEXT(h,vt,vv)  \
@@ -874,6 +879,9 @@ JIT_STENCIL(LEN) {
       invalidateTMcache(h);  \
       JIT_NEXT();  \
     }  \
+    if (ttisnil(v_) && (mt_ == NULL || (mt_->flags & (1u << TM_NEWINDEX)) ||  \
+                        JIT_MUTATED("t1.newkey.nilindex")))  \
+      JIT_NEXT();  /* (no new key) */  \
   }
 
 #define T_SETTABUP(name,isk)  \
@@ -927,6 +935,8 @@ T_SETTABLE(SETTABLE__k, 1)
 JIT_STENCIL(name) {  \
   StkId ra = JIT_RA;  \
   TValue *rc = T_RKC(isk);  \
+  if (istpl && !isk && jit_unlikely(ttisnil(rc)) && !JIT_MUTATED("t1.setstr.niltpl"))  \
+    T_NILFIELD()  \
   T_SETSTR_FAST(s2v(ra), rc, istpl)  \
   T_SLOW()  \
 }

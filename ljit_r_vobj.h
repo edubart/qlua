@@ -41,7 +41,7 @@ static uint64_t vlivemask (const VC *V, const VState *q, int pc) {
   uint64_t l = VBIT(q->open && q->open != VOPENMEM ? q->open - F->off : p->maxstacksize) - 1;
   int s;
   if (pc >= F->sc->h && pc <= F->sc->e) return l & F->sc->live[pc - F->sc->h];
-  l &= vlocals(p, pc);
+  l &= vlocals(F->sc, pc);
   for (s = 0; s < p->maxstacksize; s++)  /* (what is no variable is not read there) */
     if (q->s[F->off + s] == VDEAD) l &= ~VBIT(s);
   return l;
@@ -50,7 +50,7 @@ static uint64_t vlivemask (const VC *V, const VState *q, int pc) {
 static uint64_t vlivearound (const VC *V, const VState *q, const VFrame *F) {
   const VFrame *P = &V->fr[F->parent];
   int a = VFUNC(F) - P->off;
-  uint64_t l = P->sc->live[F->callpc + 1 - P->sc->h] | vlocals(P->sc->p, F->callpc);
+  uint64_t l = P->sc->live[F->callpc + 1 - P->sc->h] | vlocals(P->sc, F->callpc);
   if (F->res < P->off + a && q->s[F->res] == VDEAD) l &= ~VBIT(F->res - P->off);
   return l & ~VFROM(a);
 }
@@ -161,6 +161,7 @@ static const JitTpl *vlatetpl (VC *V, const VOb *o, const unsigned char *on, int
   const JitTpl *d = o->tpl, *m = d->more;
   int j, l, item;
   uint32_t at[VMAXKEYS], to[VMAXKEYS];
+  if (o->bare && (d = luaJ_tplkey(V->R->L, d, NULL)) == NULL) return NULL;
   for (j = 0; j < n; j++)
     if (vobplace(o, d, on[j], &item) == 0 &&
         (item || (d = luaJ_tplkey(V->R->L, d, (TString *)(uintptr_t)o->key[on[j]])) == NULL))
@@ -292,7 +293,13 @@ static int vobset (VC *V, VR r, const TString *key, lua_Integer i, VR v) {
     if (V->R->why) return 1;
     o->n++;
   }
-  if (key != NULL && key != VMT && vobplace(o, o->tpl, j, &l) == 0) {
+  if (key != NULL && key != VMT && V->st.s[o->name[j]] == 0 && VI(v)->ty == TY_NIL &&
+      !luaJ_mutated("t2.obj.nilfield")) {  /* no new key */
+    VDECIDED(v);
+    o->bare |= vobplace(o, o->tpl, j, &l) != 0;
+    return 1;
+  }
+  if (key != NULL && key != VMT && (o->bare || vobplace(o, o->tpl, j, &l) == 0)) {
     /* 'vreal' gives such keys their places in the order of their numbers */
     VDECIDED(v);
     if (VI(v)->ty == TY_NIL) return V->st.s[o->name[j]] == 0;

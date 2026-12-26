@@ -192,12 +192,14 @@
 ** then: it is prefetched, never read.  First field of JitState.
 */
 struct TString;
+#define NCOPIES	4
+typedef struct JitCopy { const Table *t; struct JitTpl *tpl; } JitCopy;
 typedef struct JitHint {
   const Node *node; unsigned mask;
   TString *name[15];  /* those of types, then: */
   struct JitLid *lids; unsigned nlids;  /* layouts: 'luaJ_givelid' */
   unsigned short lidof[256];
-  const Table *last; struct JitTpl *tpl;  /* the last copy of a template: 'latekey' */
+  JitCopy copy[NCOPIES]; unsigned ncopy;  /* the last copies of templates: 'latekey' */
 } JitHint;
 enum { NM_INTEGER = 9, NM_FLOAT, NM_META, NM_TOSTRING, NM_TRUE, NM_FALSE, NM_ALL };
 #define luaJ_name(L,nm)	(((const JitHint *)(const void *)G(L)->jit)->name[nm])

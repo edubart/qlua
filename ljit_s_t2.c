@@ -325,6 +325,12 @@ T2_STENCIL(fmin_7_m) { SETMIN(F(7), T2_MF(JIT_vRA)); T2_NEXT(); }
 T2_STENCIL(fmax_7_m) { SETMAX(F(7), T2_MF(JIT_vRA)); T2_NEXT(); }
 T2_STENCIL(fmin_7_k) { SETMIN(F(7), T2_KF); T2_NEXT(); }
 T2_STENCIL(fmax_7_k) { SETMAX(F(7), T2_KF); T2_NEXT(); }
+/* I5 = the bit in which the tags of an integer and of a float differ, if F7 is less than
+   's'; else 0 */
+#define TLESS(s,x)  \
+T2_STENCIL(tless_5_7_##s) { I(5) = (lua_Integer)(F(7) < (x)) << 4; T2_NEXT(); }
+#define TLESS_S(x,s)	TLESS(s, F(s))
+T2_FD(TLESS_S, x) TLESS(m, T2_MF(JIT_vRA)) TLESS(k, T2_KF)
 #define IMINMAX_DS(d,s)  \
 T2_STENCIL(imin_##d##_##s) { SETMIN(I(d), I(s)); T2_NEXT(); }  \
 T2_STENCIL(imax_##d##_##s) { SETMAX(I(d), I(s)); T2_NEXT(); }
