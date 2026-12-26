@@ -208,9 +208,20 @@ const TValue *vseenkey (VC *V, Table *h, const TString *key) {
   return o;
 }
 
-/* the metatable 'm' (0: none) has no metamethod 'e' */
+/* the metatable 'm' (0: none) has no metamethod 'e'.  One with too many keys for a layout
+   says so by its 'flags', where any new key clears that */
 void vhasnt (VC *V, VR m, TMS e, VR guard) {
-  if (m && vlayout(V, m, &guard) && !isabstkey(vseenkey(V, (Table *)V->example[m], VEVENT(V, e))))
+  Table *h = (Table *)V->example[m];
+  if (m && h && e <= TM_EQ && !isdummy(h) && luaJ_givelid(V->R->L, h) == 0) {
+    if (gfasttm(G(V->R->L), h, e) != NULL) V->R->why = "v:metamethod";  /* (it sets them) */
+    else {
+      VR f = vemit(V, VO_BYTE, TY_INT, m, vconstint(V, (int)offsetof(Table, flags)), 0, 0,
+                   VK_TAGS, guard);
+      if (!luaJ_mutated("t2.val.flags"))
+        PURE(VO_NZ, 0, vintarith(V, VO_BAND, f, vconstint(V, 1 << e)), 0, 0);
+    }
+  }
+  else if (m && vlayout(V, m, &guard) && !isabstkey(vseenkey(V, (Table *)V->example[m], VEVENT(V, e))))
     V->R->why = "v:metamethod";
 }
 
