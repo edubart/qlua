@@ -24,9 +24,10 @@
 	((r) != 0 && (r) != VDEAD && !((r) & VLAZY) && VI(r)->ty == TY_OBJ)
 #define OB(r)	(&V->ob[VI(r)->k])
 #define VMT	((const TString *)&vmt)
-#define VTMP	0xff	/* the slot after the frames, in a VO_PUT */
 #define VTAGOF	0x1000	/* | slot: the tag of the number stored there before as a float */
 #define VISOF	0x2000	/* | slot: 0 if the value stored there before is a nil */
+#define VSPARE	0x4000	/* | that of the slots after the frames */
+#define VTMP	VSPARE	/* the first of these */
 /* of a value of two parts: what the second one is for its slot */
 #define VPAIR(r)	(VI(r)->ty == TY_MIX ? VTAGOF : VI(r)->ty == TY_OPT ? VISOF : 0)
 #define VS_OBJ	0xffff
@@ -150,6 +151,7 @@ static void vsetmeta (VC *V, VR t, VR m, int now) {
   VI(t)->c = m; ((Table *)V->ex[t])->metatable = (Table *)V->ex[m];
   if (now) append(V, VO_STORE, TY_TAB, t, 0, m, at, V->st.block);
   else vwrite(V, VO_STORE, TY_TAB, t, 0, m, 0, at, VK_WORLD);
+  VI(t)->exact = V->st.v[VK_WORLD];
 }
 
 /* the template for a table with the 'n' keys 'on' of object 'o': as the stock functions
@@ -188,6 +190,7 @@ static VR vreal (VC *V, VR r) {
     if (V->st.s[o->name[j]] == 0 || o->key[j] == VMT) continue;
     x = V->st.s[o->name[j]] = vonlyflt(V, vrd(V, &V->st, o->name[j]));
     VDECIDED(x);  /* (a nil is not stored) */
+    if (VI(x)->ty == TY_WAYS) V->R->why = "v:any";
     if (VI(x)->ty != TY_NIL) on[n++] = (unsigned char)j;
     if (VISOBJ(x)) vreal(V, x);
   }
@@ -198,7 +201,7 @@ static VR vreal (VC *V, VR r) {
   t = append(V, VO_NEW, TY_TAB, 0, 0, 0, k, V->st.block);
   VI(t)->d = x;
   V->ex[t] = e;
-  VI(t)->ver = V->st.v[VK_TAGS];
+  VI(t)->ver = V->st.v[VK_TAGS]; VI(t)->exact = V->st.v[VK_WORLD];  /* (of 'c') */
   if (m) vsetmeta(V, t, m, 1);
   for (j = 0; j < o->n; j++) {  /* (no exit has to know of these stores) */
     int at, kt;

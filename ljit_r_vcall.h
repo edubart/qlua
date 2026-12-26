@@ -260,7 +260,7 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail, int alt) {
   own = (alt != 1 || cl == R->cl) && visproto(V, fn, cl);
   V->floor = 0;
   if (tail) {  /* in the place of this function */
-    for (k = 0; k < b - 1; k++) args[k] = RDO(a + 1 + k);
+    for (k = 0; k < b - 1; k++) args[k] = RDW(a + 1 + k);
     off = F->off - F->va;
   }
   if (isvararg(cl->p)) va = 1 + (b - 1 > n ? b - 1 : n);
@@ -349,7 +349,7 @@ static int vcall (VC *V, int pc) {
   if (b == 0) b = V->st.open - (F->off + a);
   V->st.open = 0;
   if (V->R->why) return 0;
-  if (VI(fn)->ty == TY_CFN || VI(fn)->ty == TY_CCL) return vlibcall(V, i, b - 1);
+  if (VI(fn)->ty == TY_CFN || VI(fn)->ty == TY_CCL) return vlibcall(V, pc, b - 1);
   return venter(V, pc, fn, a, b, tail, alt);
 }
 
@@ -484,7 +484,7 @@ static int vreturn (VC *V, int pc) {
     return n;
   }
   for (k = 0; k < want; k++)  /* (each goes further down) */
-    V->st.s[to + k] = k < n ? RDO(GETARG_A(i) + k) : vkbits(V, TY_NIL, 0);
+    V->st.s[to + k] = k < n ? RDW(GETARG_A(i) + k) : vkbits(V, TY_NIL, 0);
   k = to == func ? to + k : func;
   for (; k < V->top; k++) V->st.s[k] = VDEAD;
   if (V->R->why) return 0;
