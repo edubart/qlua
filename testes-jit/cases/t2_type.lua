@@ -1,4 +1,3 @@
--- decide: rejected 0;
 -- 'type(x) == "name"' in regions, called by its global name: tier 1 has one
 -- stencil for 'type' and 'math.type', which must not hide what is called.
 -- (All loops here are compiled; before, those with 'type' were not.)

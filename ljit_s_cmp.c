@@ -21,9 +21,7 @@
 
 #include "ljit_stencil.h"
 
-#if !defined(JIT_T2MODE)
 #define T2_KEEP(call)	call;
-#endif
 
 
 /*
@@ -40,9 +38,6 @@
 ** Protect does, then reload base and poll the trap; with hooks on, exit
 ** at the boundary the compare goes to (TARGET or pc+2).
 */
-#if defined(JIT_T2MODE)
-#define CMP_PROTECT(cond,exp,K)	{ cond = 0; JIT_GOTO(X0); }
-#else
 #define CMP_PROTECT(cond,exp,K) do {  \
 	JIT_SAVESTATE();  \
 	cond = (exp);  \
@@ -52,7 +47,6 @@
 	  else if ((cond) == (K)) JIT_GOTO(XT);  \
 	  else JIT_GOTO(X2);  \
 	} } while (0)
-#endif
 
 
 /* define the two variants of an opcode from 'BODY(K)' */
@@ -189,11 +183,7 @@ CMP_DEFINE(EQI, BODY_EQI)
 #define BODY_EQKi(K)	CMP_EQINT(JIT_S32(KB_I), K)
 CMP_DEFINE(EQK_i, BODY_EQKi)
 
-#if defined(JIT_T2MODE)
-#define CMP_LSTREQ(cond,ra)	{ cond = 0; JIT_GOTO(X0); }
-#else
 #define CMP_LSTREQ(cond,ra)	cond = luaV_equalobj(NULL, ra, JIT_DADDR(KB));
-#endif
 /* short-string constant: short strings are interned; a long string can
    still be equal (external strings), so it takes the full test */
 #define BODY_EQKs(K) {  \
@@ -215,13 +205,11 @@ CMP_DEFINE(EQK_s, BODY_EQKs)
 	CMP_JUMP(cond, K); }
 CMP_DEFINE(EQK_t, BODY_EQKt)
 
-#if !defined(JIT_T2MODE)
 /* any other constant */
 #define BODY_EQKg(K) {  \
 	int cond = luaV_equalobj(NULL, JIT_vRA, JIT_DADDR(KB));  \
 	CMP_JUMP(cond, K); }
 CMP_DEFINE(EQK_g, BODY_EQKg)
-#endif
 
 
 /* OP_TEST */

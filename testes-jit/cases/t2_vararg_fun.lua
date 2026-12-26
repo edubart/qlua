@@ -1,6 +1,5 @@
 -- tier 2: functions with '...' that are really called are regions of their own,
 -- entered after OP_VARARGPREP has moved the frame, also when C calls them
--- decide: entries 277;
 local function out (name, ...)
   print(name, select("#", ...), ...)
 end

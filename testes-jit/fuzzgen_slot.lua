@@ -1,4 +1,4 @@
--- fuzzgen_slot.lua: integers without a register (ljit_r_tr.c, 'isint',
+-- fuzzgen_slot.lua: integers without a register (ljit_v.c, 'isint',
 -- 'lowforloop'), shifts by constants, float fields.  usage: lua fuzzgen_slot.lua SEED
 -- Many live integers, so that some stay in their slots, and slots that hold
 -- other types by turns: variables that change between integer and float,

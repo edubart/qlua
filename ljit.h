@@ -25,15 +25,13 @@
 **   LUA_JIT_STRESS=exit   leave to the driver before every instruction
 **                         (re-enter through the pcmap; with a hook set
 **                         since the last poll, go on): tests only
-**   LUA_JIT_VIRTUAL=1     tables are not created also where that does not
-**                         pay (test builds: LUAJ_T2CHECK, LUAJ_MUTATE)
 **   LUA_JIT_FORCE=seed    checks of regions fail on purpose (test builds
-**                         only: ljit_r_force.h)
+**                         only: ljit_v_test.c)
 **   LUA_JIT_STATS=1       tier 2: a line per region, a summary at exit
 **   LUA_JIT_DUMP=dir      write the code of every compiled function
 **                         (testes-jit/dumpcheck.lua, bench/profile.sh)
 ** Test builds have two more: LUA_JIT_MUTATE (ljit_emit.h) and
-** LUA_JIT_T2REGS (ljit_r_tr.c).
+** LUA_JIT_T2REGS (ljit_v.c).
 **
 ** CORRECTNESS CONTRACT (compiled code must obey; lvm.c line numbers are
 ** for 5.5.1)

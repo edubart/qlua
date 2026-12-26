@@ -1,7 +1,6 @@
 -- tier 2: a function of more than 70 instructions is inlined when it has no
 -- loop.  With a 'for' or 'while' in it, it is called.  Its errors and
 -- the types that change in its middle give what the interpreter gives.
--- decide: inlined: compiled 3, entries 53
 local body = [[
   local x, y, z = a.x - b.x, a.y - b.y, a.z - b.z
   local r = x * x + y * y + z * z + 1

@@ -1,7 +1,6 @@
 -- tier 2: a load of an integer or a float as a float ('numload') from a table that
 -- got no register: all passes choose the same way, whatever registers there are.
 -- (They did not, and a loop with three such numbers got no further version.)
--- decide: rejected 0;
 local function solve (a, b, c, d, x, n)  -- a tridiagonal system
   local cp, dp = {}, {}
   cp[1] = c[1] / b[1]

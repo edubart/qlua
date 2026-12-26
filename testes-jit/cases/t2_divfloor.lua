@@ -1,5 +1,5 @@
 -- tier 2: 'math.floor(x / y)' of two integers is one division, without floats
--- (fusediv, ljit_r_tr.c).  The result has to be that of the rounded quotient:
+-- (fusediv, ljit_v.c).  The result has to be that of the rounded quotient:
 -- around 2^53 and beyond, for divisors that are negative, 0 or large, and for
 -- what is no integer in the end.  Every value is printed; run by run.sh
 local harness = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")

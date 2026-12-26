@@ -3,7 +3,7 @@
 -- One hot loop of short statements that read and write them in every way: operands,
 -- keys (integers, floats, constants), rows, fields, upvalues, inlined callees, with
 -- calls of C functions in between, which destroy the scratch register (ISCR,
--- ljit_r_tr.c).  Late, a value or an item gets another type or goes away.
+-- ljit_v.c).  Late, a value or an item gets another type or goes away.
 -- Rules for generators: README.md.
 local _, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 local ints={} for i=1,R(5,9) do ints[i]="i"..i end

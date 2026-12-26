@@ -1,7 +1,7 @@
 /*
 ** $Id: ljit_r_t2.c $
 ** Copy-and-patch JIT, tier 2: candidates, their states, statistics
-** (overview: ljit_t2.h; the region compiler: ljit_r_tr.c)
+** (overview: ljit_t2.h; the region compiler: ljit_v.c)
 ** See Copyright Notice in lua.h
 */
 
@@ -172,7 +172,7 @@ static void freedeps (JitT2Ref *r) {
 void *luaJ_h_t2enter (lua_State *L, CallInfo *ci, JitT2Ref *r) {
   r->state = T2S_OFF;
   if (luaJ_t2_stats(G(L)->jit)->off ||
-      costof(2, luaJ_tr_compile(L, ci, r, NULL, 0)) == NULL) {
+      !costof(2, luaJ_tr_compile(L, ci, r, NULL))) {
     luaJ_t2_stats(G(L)->jit)->nrejected++;
     luaJ_t2_unprobe(r);
     return NULL;

@@ -750,6 +750,38 @@ int luaJ_f_call (lua_State *L, StkId a, int n) {
   return luaJ_f_calls(L, a, n);
 }
 
+/* is it a pattern with which string.find cannot fail?  Those with captures, which may
+   be strings to be made, do not count.  (Matching nests no deeper than it has items) */
+int luaJ_issure (const TString *ts) {
+  size_t l;
+  const char *p = getlstr(ts, l), *e = p + l;
+  if (l >= 100) return 0;
+  while (p < e) {
+    int c = *p++, set = (c == '[');
+    if (c == '(' || c == ')') return 0;
+    if (set && p < e && *p == '^') p++;
+    if (set) c = *p++;  /* (the first one is no end) */
+    do {
+      if (p > e) return 0;
+      if (c == '%') {
+        if (p == e || (!set && (lisdigit(cast_uchar(*p)) || *p == 'b' || *p == 'f')))
+          return 0;
+        p++;
+      }
+    } while (set && (c = *p++) != ']');
+  }
+  return 1;
+}
+
+/* string.find with one: no error to be caught, no string made */
+int luaJ_f_sure (lua_State *L, StkId a, int n) {
+  UNUSED(n);
+  if (L->hookmask || L->ci->next == NULL ||
+      L->stack_last.p - L->top.p < JIT_CALLROOM - 8) return REFUSE;
+  docall(L, a);
+  return 1;
+}
+
 /* the same for string.find, mostly without a call */
 int luaJ_f_find (lua_State *L, StkId a, int n) {
   int r = f_find(L, a + 1, n - 1);
@@ -861,19 +893,22 @@ static int f_format (lua_State *L, StkId a, int n) {
     }
     else {
       if (*f == 'd' || *f == 'x') {
+        lua_Integer v;
         lua_Unsigned u;
         char *p = e;
-        if (!ok("fmt.d", ttisinteger(o))) return REFUSE;
-        u = l_castS2U(ivalue(o));
+        if (ttisinteger(o)) v = ivalue(o);
+        else if (!ok("fmt.d", ttisfloat(o) && luaV_flttointeger(fltvalue(o), &v, F2Ieq)))
+          return REFUSE;
+        u = l_castS2U(v);
         if (*f == 'x')
           do { *--p = "0123456789abcdef"[u & 15]; } while ((u >>= 4) != 0);
         else {
           unsigned long long w;
-          if (width == 0 && (l = jit_int2word(ivalue(o), &w)) > 0) {
+          if (width == 0 && (l = jit_int2word(v, &w)) > 0) {
             memcpy(b, &w, 8); b += l;
             continue;
           }
-          neg = (ivalue(o) < 0);
+          neg = (v < 0);
           p = digits(p, neg ? 0u - u : u);
         }
         s = p;

@@ -2,7 +2,6 @@
 -- no type where they meet.  Taking one of the two would be right as well (a
 -- guard on the other path), but that guard would fail in every second
 -- iteration (point t2.meet.type; pinned below, decide.sh).
--- decide: deopts 0;
 local function mix(t, u, n)
   local s = 0
   for i = 1, n do

@@ -1,4 +1,4 @@
--- Strings in the value compiler (ljit_r_vstr.h): length, bytes, characters, pieces,
+-- Strings in the value compiler (ljit_v_lib.c): length, bytes, characters, pieces,
 -- their order and equality, what makes new ones, names of types; indices outside,
 -- long and empty strings, a metatable of strings that changes.
 local long, long2 = ("abcde"):rep(20), ("abcde"):rep(19) .. "abcde"

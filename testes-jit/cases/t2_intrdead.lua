@@ -1,4 +1,4 @@
--- a builtin compiled in memory (ljit_r_tr.c, 'memop'): it may write the two
+-- a builtin compiled in memory (ljit_v.c, 'memop'): it may write the two
 -- slots above its arguments, so a value a register has for one is stored first
 -- dead temporaries only show in a run without debug information, where a region
 -- stores them (no slot has a name there)

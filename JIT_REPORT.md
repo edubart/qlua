@@ -36,7 +36,7 @@ Not measured again since 2026-12-23: the i9-14900K, and peak memory (then 1.4 ti
 ## How it works
 
 - **Tier 1** (`ljit.c`, `ljit_r_*.c`, `ljit_s_*.c`): every bytecode becomes a stencil; values stay on the Lua stack. Inline caches for string keys and classes, inline array access, common library functions without a C frame.
-- **Tier 2** (`ljit_r_tr.c`, whose head says what lies in which file, `ljit_s_t2.c`, `ljit_s_tm.c`): compiles regions, that is loops, loop nests and function bodies, with any opcode.
+- **Tier 2** (`ljit_v.c`, whose head says what lies in which file, `ljit_s_t2.c`, `ljit_s_tm.c`): compiles regions, that is loops, loop nests and function bodies, with any opcode.
   - Numbers and table pointers are in registers, chosen for the whole region.
   - An opcode without a register form runs its tier-1 stencil and comes back.
   - Small Lua functions are inlined. Of others, as recursive functions, the ways to a return that have no effect are inlined, and where it takes another way the call is made for real from the start (`part` in `inlinefn`), without looking again at what is known: the function, its entry, the room.

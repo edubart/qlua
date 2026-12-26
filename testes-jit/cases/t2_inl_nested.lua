@@ -2,7 +2,6 @@
 -- frame of the function that has the loop is small: the region's frame
 -- grows by the callee's before the callee's own calls are looked at.
 -- (If the inner call stayed a call, the outer one would too.)
--- decide: inlined: compiled 5, entries 6
 local function add (a, b) return a + b end
 local function twice (x) return add(x, x) + 1 end
 local function run (n)

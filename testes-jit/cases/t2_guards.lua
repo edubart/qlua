@@ -1,5 +1,5 @@
 -- tier 2: one section per check or decision of the region compiler
--- (ljit_r_tr.c, ljit_s_tm.c) that no other case needs; the mutation point is
+-- (ljit_v.c, ljit_s_tm.c) that no other case needs; the mutation point is
 -- named at each.  Loops are compiled at their first run (threshold 0), so
 -- the first argument set is what a region was compiled for and the later ones
 -- fail its checks.  Every value is printed.

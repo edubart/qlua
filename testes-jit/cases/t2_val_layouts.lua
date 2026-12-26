@@ -176,3 +176,25 @@ run("method", function (t, k)
   if k == 55 then C.get = function (o, x) return x end end
   return s
 end)
+-- one object, many keys that are not always at their place, or missing
+do
+  local N = {}; N.__index = N
+  local objs, s = {}, 0
+  for i = 1, 40 do
+    local o = setmetatable({x = i, y = i, g = 0}, N)
+    if i % 3 == 0 then o.closed = false; o.opened = false
+    elseif i % 3 == 1 then o.opened = false; o.closed = i % 2 == 0 end
+    o.h = 1; objs[i] = o
+  end
+  local function each (l)
+    for i, n in ipairs(l) do
+      if not n.closed then
+        if not n.opened then n.g = i; n.h = nil end
+        if n.x + n.y > 3 then s = s + n.g end
+        n.h = 2; n.last = i % 5
+      end
+    end
+  end
+  for _ = 1, 100 do each(objs) end
+  print(s, objs[1].last, objs[4].last, objs[3].h, objs[4].h)
+end

@@ -12,7 +12,7 @@
 ** follow (the extra registers are then dead); a tier-1 stencil can jump to a
 ** region entry (which loads the registers).
 **
-** Names (the region compiler, ljit_r_tr.c, builds them with 'stidx'):
+** Names (the region compiler, ljit_v_link.c, builds them with 'stidx'):
 **   t2_fop_<op>_<d>_<a>_<s|k|m>  Fd = Fa op Fs   op: add sub mul div
 **   t2_iop_<op>_<d>_<s|k>  Id = Id op Is   op: add sub mul band bor bxor shl
 **     shr mod idiv (t2_idivchk_<s>: X0 for divisors 0, -1); t2_iop_<op>_5_m:
@@ -33,7 +33,7 @@
 **     load unchecked; t2_st<t>_<d> store; t2_smi_5 only the value, the tag
 **     being there; t2_sts_<i|m> store the sum of an integer (m: slot RB) and
 **     KO; t2_chk<t> only guard.  <t>: f, i, or t: a table, its pointer in an
-**     integer register (type TAB of ljit_r_tr.c), while the slot may be out
+**     integer register (type TAB of ljit_v.c), while the slot may be out
 **     of date
 **   tm_* (ljit_s_tm.c): tier 1's stencils and table accesses, registers kept
 **   tr_*: calls and guards of regions
@@ -69,7 +69,6 @@
 #else
 #define T2_F2I(n,v,l)	JIT_F2IGO(n, v, l)
 #endif
-
 
 
 /*
@@ -191,7 +190,7 @@ T2_ID(IMOV_D, x)
 T2_ID(IOP_D, mod)
 T2_ID(IOP_D, idiv)
 
-/* by a constant greater than 0 ('idivk' in ljit_r_tr.c): a power of 2, or the
+/* by a constant greater than 0 ('idivk' in ljit_v_link.c): a power of 2, or the
    multiplier, shift and divisor at KC.  A negative n is floored through its
    complement: floor(n / c) == ~floor(~n / c) */
 static inline __attribute__((always_inline))
@@ -395,10 +394,6 @@ FCMPI(lt) FCMPI(le) FCMPI(eq) FCMPI(nlt) FCMPI(nle) FCMPI(neq)
 
 CMPS(lt) CMPS(le) CMPS(eq) CMPS(nlt) CMPS(nle) CMPS(neq)
 
-/* compares with an integer slot (the first operand is in the scratch I5) */
-#define ICMPM(c)  \
-  T2_STENCIL(icmp_##c##_5_m) CMP_BODY(c, I(5), T2_MI(JIT_vRA))
-ICMPM(lt) ICMPM(le) ICMPM(eq) ICMPM(nlt) ICMPM(nle) ICMPM(neq)
 
 /* OP_MOVE of a slot kept in memory */
 T2_STENCIL(movemem) { setobjs2s(L, JIT_RA, JIT_RB); T2_NEXT(); }
@@ -406,7 +401,7 @@ T2_STENCIL(movemem) { setobjs2s(L, JIT_RA, JIT_RB); T2_NEXT(); }
 #define MOVEMEM(t,tag)  \
 T2_STENCIL(movemem_##t) {  \
   TValue *v_ = JIT_vRA; v_->value_ = JIT_vRB->value_; settt_(v_, tag); T2_NEXT(); }
-MOVEMEM(i, LUA_VNUMINT) MOVEMEM(f, LUA_VNUMFLT) MOVEMEM(t, ctb(LUA_VTABLE))
+MOVEMEM(i, LUA_VNUMINT) MOVEMEM(f, LUA_VNUMFLT)
 
 /* }====================================================== */
 
@@ -433,7 +428,7 @@ T2_STENCIL(st##t##_##d) {  \
   SLOT_D(i, I, d, i, LUA_VNUMINT) SLOT_D(t, I, d, i, ctb(LUA_VTABLE))
 T2_FD(SLOTF_D, x) SLOTF_D(x, 7)
 T2_ID(SLOTI_D, x)
-/* only the value: the tag of the slot is not that of an object, see 'vbare' in ljit_r_val.h */
+/* only the value: the tag of the slot is not that of an object, see 'vbare' in ljit_v_code.c */
 #define SLOTV_F(x,d)	T2_STENCIL(smf_##d) { JIT_vRA->value_.n = F(d); T2_NEXT(); }
 #define SLOTV_I(x,d)	T2_STENCIL(smi_##d) { JIT_vRA->value_.i = I(d); T2_NEXT(); }
 T2_FD(SLOTV_F, x) SLOTV_F(x, 7)
@@ -445,12 +440,6 @@ T2_STENCIL(sts_##d) {  \
 #define STSUM_D(x,d)	STSUM(x, d, I(d))
 T2_IR(STSUM_D, x) STSUM(x, m, T2_MI(JIT_vRB))
 
-/* only check the type of a slot */
-#define CHK(t,tag)  \
-T2_STENCIL(chk##t) {  \
-  T2_X0IF(rawtt(JIT_vRA) != (tag), "t2.entry.chk")  \
-  T2_NEXT(); }
-CHK(f, LUA_VNUMFLT) CHK(i, LUA_VNUMINT) CHK(t, ctb(LUA_VTABLE))
 
 /* a slot that has an integer or a float, as a float operand */
 T2_STENCIL(ldn_7) {
@@ -532,7 +521,7 @@ T2_STENCIL(forloopm_##nm) {  \
   T2_GOTO(TARGET); }
 #define FORLOOPM_D(x,d)	FORLOOPM(d, I(d))
 T2_IR(FORLOOPM_D, x)
-FORLOOPM(m, s2v(JIT_RB + 1)->value_.i)
+
 
 /* }====================================================== */
 
@@ -559,24 +548,13 @@ FORLOOPM(m, s2v(JIT_RB + 1)->value_.i)
 #define T2_INFRAME(v)  \
 	((uintptr_t)(v) - (uintptr_t)s2v(base) -  \
 	 (JIT_MUTATED("t2.upv.base") ? 1 : 0) < JIT_U32(FSIZE))
-T2_STENCIL(tr_upok) {
-  T2_X0IF(T2_INFRAME(JIT_UPVAL()->v.p), "t2.upv.ok")
-  T2_NEXT(); }
-T2_STENCIL(tr_upself) {  /* that upvalue is the running closure */
-  const TValue *v = JIT_UPVAL()->v.p;
-  T2_X0IF(!ttisLclosure(v) || gcvalue(v) != gcvalue(s2v(base - 1)), "t2.self.fn")
-  T2_NEXT(); }
-T2_STENCIL(tr_movup) { setobj(L, JIT_vRA, JIT_UPVAL()->v.p); T2_NEXT(); }
+
 
 /* upvalue B of the inlined callee, the Lua closure in slot RB */
 #define T2_UPVCL	(*(UpVal **)JIT_PLUS(clLvalue(JIT_vRB), UVB))
 #define T2_UPVC	(T2_UPVCL->v.p)
-T2_STENCIL(tr_upokc) {
-  T2_X0IF(T2_INFRAME(T2_UPVC), "t2.upv.cframe")
-  T2_NEXT(); }
-T2_STENCIL(t2_upm_c) {
-  TValue *v_ = T2_UPVC;
-  setobj2s(L, JIT_RA, v_); T2_NEXT(); }
+
+
 #define UPC_D(t,R,d,fld,tag)  \
 T2_STENCIL(t2_up##t##_c_##d) {  \
   TValue *v_ = T2_UPVC;  \
@@ -590,13 +568,7 @@ T2_ID(UPIC_D, x)
 T2_ID(UPTC_D, x)
 T2_FD(UPFC_D, x)
 
-/* that upvalue := slot RA (when it needs a barrier tier 1 stores), or Id, Fd */
-T2_STENCIL(t2_setupm) {
-  UpVal *uv = T2_UPVCL;
-  TValue *v = uv->v.p, *ra = JIT_vRA;
-  if (iscollectable(ra) && isblack(uv) && iswhite(gcvalue(ra)) &&
-      !JIT_MUTATED("t2.upv.cbarrier")) T2_GOTO(X0);
-  setobj(L, v, ra); T2_NEXT(); }
+
 #define SUPC_D(t,R,d,fld,tag)  \
 T2_STENCIL(t2_setup##t##_##d) {  \
   TValue *v = T2_UPVC;  \
@@ -607,34 +579,7 @@ T2_STENCIL(t2_setup##t##_##d) {  \
 T2_ID(SUPIC_D, x)
 T2_FD(SUPFC_D, x)
 
-/* the integer in slot RA is the constant KC, or X0 */
-T2_STENCIL(t2_step) {
-  T2_X0IF(T2_MI(JIT_vRA) != T2_KI, "t2.carry.step")
-  T2_NEXT(); }
 
-/*
-** Builtins.  t2_chkfn: the light C function in slot RA is the one at PC0
-** (t2_chkfnu: in the upvalue; t2_ufn_c: in upvalue B of the closure in slot RB).
-** t2_room_<d> holds when the real call, by a callee inlined 'd' - 1 deep, would
-** neither allocate a CallInfo ('next_ci') nor grow the stack
-** ('checkstackGCp'): stack_last - base > A bytes (its top + LUA_MINSTACK).
-** Both exit through X0.
-** t2_fcall<n>_<k>: F7 = the C function at PC0 of F7 (and F6, with n 2), a
-** pure function of floats.  F0 to F<k-1> and the integers are preserved: the
-** region compiler chooses 'k', so that only registers in use are saved.
-*/
-#define T2_ISFN(v,f)	(ttislcf(v) && (uintptr_t)fvalue(v) == (uintptr_t)(f))
-T2_STENCIL(t2_chkfn) {
-  T2_X0IF(!T2_ISFN(JIT_vRA, JIT_U64(PC0)), "t2.bi.fn")
-  T2_NEXT(); }
-T2_STENCIL(t2_chkfnu) {
-  const TValue *v = JIT_UPVAL()->v.p;
-  T2_X0IF(!T2_ISFN(v, JIT_U64(PC0)), "t2.bi.fnu")
-  T2_NEXT(); }
-T2_STENCIL(t2_ufn_c) {
-  const TValue *v = T2_UPVC;
-  T2_X0IF(!T2_ISFN(v, JIT_U64(PC0)), "t2.bi.fnc")
-  T2_NEXT(); }
 typedef lua_Number (*T2Fn1) (lua_Number);
 typedef lua_Number (*T2Fn2) (lua_Number, lua_Number);
 #define FCALLK(name,k,pre,call)  \
@@ -711,13 +656,6 @@ T2_STENCIL(tr_noclose) {
   T2_X0IF(L->tbclist.p >= ra, "t2.close.tbc")
   T2_X0IF(jit_likely(L->openupval != NULL) && uplevel(L->openupval) >= ra, "t2.close.upval")
   T2_NEXT(); }
-/* math.min and math.max of an integer and a float, in the slots after RA: the
-   one it is to RA, and to the slot after them, as the C function pushes it.
-   Compared as floats: rounding keeps the order, but may make them equal */
-#define T2_MIXNUM(n,v)  \
-  if (ttisfloat(v)) n = fltvalue(v);  \
-  else if (ttisinteger(v) || JIT_MUTATED("t2.mix.num")) n = cast_num(ivalue(v));  \
-  else T2_GOTO(X0);
 /* 'a' < 'b', both of which are 'n' as floats */
 static inline __attribute__((always_inline))
 int t2_lttie (const TValue *a, const TValue *b, lua_Number n) {
@@ -726,43 +664,18 @@ int t2_lttie (const TValue *a, const TValue *b, lua_Number n) {
   if ((!ia && !ib) || (n == 0x1p63 && !(ia && ib))) return ia && !ib;
   return (ia ? ivalue(a) : (lua_Integer)n) < (ib ? ivalue(b) : (lua_Integer)n);
 }
-/* (the slot after the operands gets the result too) */
-#define T2_MIXMM(name,a,b,x,y)  \
-T2_STENCIL(name) {  \
-  StkId ra = JIT_RA, p, e = JIT_RB;  \
-  const TValue *v = s2v(ra + 1), *w;  \
-  lua_Number nv, nw;  \
-  T2_MIXNUM(nv, v)  \
-  for (p = ra + 2; p < e; p++) {  \
-    w = s2v(p);  \
-    T2_MIXNUM(nw, w)  \
-    if (luai_numlt(x, y) || (jit_unlikely(nv == nw) && t2_lttie(a, b, nv)))  \
-      { v = w; nv = nw; }  \
-  }  \
-  setobj(L, s2v(ra), v);  \
-  setobj(L, s2v(e), v);  \
-  T2_NEXT(); }
-T2_MIXMM(tr_mixmin, w, v, nw, nv)
-T2_MIXMM(tr_mixmax, v, w, nv, nw)
+
+
 /* the top after an open call: the slot after its only result */
 T2_STENCIL(tr_settop) { L->top.p = JIT_RA; T2_NEXT(); }
-/* no code: the instruction gives slot RA the function PC0, for which the
-   template A is.  (For the self-check: maybe nobody stores it) */
-T2_STENCIL(tr_isknown) { T2_NEXT(); }
-/* R[A] := the C function PC0 */
-T2_STENCIL(tr_setfn) {
-  TValue *v = JIT_vRA;
-  v->value_.f = (lua_CFunction)JIT_U64(PC0); settt_(v, LUA_VLCF);
-  T2_NEXT(); }
+
+
 /* R[A] := the number with the bits PC0 */
 T2_STENCIL(tr_seti) { setivalue(JIT_vRA, l_castU2S(JIT_U64(PC0))); T2_NEXT(); }
 T2_STENCIL(tr_setf) {
   settt_(JIT_vRA, LUA_VNUMFLT); val_(JIT_vRA).i = l_castU2S(JIT_U64(PC0));
   T2_NEXT(); }
-/* slot RA is not false (assert) */
-T2_STENCIL(tr_true) {
-  T2_X0IF(l_isfalse(JIT_vRA), "t2.bi.true")
-  T2_NEXT(); }
+
 /*
 ** Inlined calls.  tr_room_<d>: the region is still valid (PC1: its 'entry',
 ** cleared when a Proto it inlined is freed; the address may be another
@@ -786,7 +699,6 @@ T2_STENCIL(name##_##d) {  \
 /* tr_roomc_<d>: and the C calls that 'd' metamethods count as */
 #define TR_ROOM(d)  \
   TR_ROOM_(tr_room, d, T2_ALIVE)  \
-  TR_ROOM_(tr_rooms, d, )  \
   TR_ROOM_(tr_roomc, d, T2_ALIVE  \
     T2_X1IF(getCcalls(L) >= LUAI_MAXCCALLS - 4, "t2.room.ccalls"))
 TR_ROOM(1) TR_ROOM(2) TR_ROOM(3) TR_ROOM(4)
@@ -808,52 +720,14 @@ T2_STENCIL(tr_nodue) {
 T2_STENCIL(tr_ccalls) {
   T2_X0IF(getCcalls(L) + 1 >= LUAI_MAXCCALLS, "t2.bi.ccalls")
   T2_NEXT(); }
-/* R[A] is a closure of the Proto PC0 (tr_chkfnu: the upvalue is) */
-#define T2_ISCL(v)	(ttisLclosure(v) &&  \
-	(uint64_t)(uintptr_t)clLvalue(v)->p == JIT_U64(PC0))
-T2_STENCIL(tr_chkfn) {
-  T2_X0IF(!T2_ISCL(JIT_vRA), "t2.call.fn")
-  T2_NEXT(); }
-T2_STENCIL(tr_chkup) {  /* the upvalue B of this closure is the slot RB */
-  T2_X0IF(clLvalue(JIT_vRA)->upvals[JIT_U32(B)]->v.p != JIT_vRB, "t2.call.up")
-  T2_NEXT(); }
-T2_STENCIL(tr_isfn) {  /* (one of several: to its code) */
-  if (T2_ISCL(JIT_vRA) || JIT_MUTATED("t2.call.isfn")) T2_GOTO(TARGET);
-  T2_NEXT(); }
-T2_STENCIL(tr_chkfnu) {  /* (which is no slot of the running frame) */
-  T2_X0IF(!T2_ISCL(JIT_UPVAL()->v.p), "t2.call.fnu")
-  T2_NEXT(); }
-/* R[A] is the closure PC1, of the Proto PC0 (its address may be another's by
-   now); := that closure */
-T2_STENCIL(tr_chkcl) {
-  const TValue *v = JIT_vRA;
-  T2_X0IF(!ttisLclosure(v) || (uint64_t)(uintptr_t)gcvalue(v) != JIT_U64(PC1) ||
-          (uint64_t)(uintptr_t)clLvalue(v)->p != JIT_U64(PC0), "t2.method.cl")
-  T2_NEXT(); }
-T2_STENCIL(tr_setcl) {
-  TValue *v = JIT_vRA;
-  v->value_.gc = (GCObject *)JIT_U64(PC1); settt_(v, ctb(LUA_VLCL));
-  T2_NEXT(); }
+
+
 /* the node of string 'k' in table 't', or NULL */
 #define TR_FIND(n,t,k)  \
   for (n = MAINPOS(t, gco2ts(k)->hash);  \
        !(keyval(n).gc == (k) && keyisshrstr(n));  \
        n += gnext(n)) if (gnext(n) == 0) { n = NULL; break; }
-/* R[A] is a table with metatable PC1 that has no string PC0, like all tables of
-   layout B ('luaJ_lidlacks') */
-#define TR_OBJOF(nm,obj)  \
-T2_STENCIL(nm) {  \
-  const TValue *o = obj;  \
-  GCObject *key;  \
-  const Node *n;  \
-  T2_X0IF(!ttistable(o), "t2.class.table")  \
-  T2_X0IF((uint64_t)(uintptr_t)hvalue(o)->metatable != JIT_U64(PC1), "t2.class.other")  \
-  if (jit_likely(hvalue(o)->node->u.lid == JIT_U32(B)) ||  \
-      JIT_MUTATED("t2.class.lid")) { TR_CKLID  T2_NEXT(); }  \
-  key = (GCObject *)JIT_U64(PC0);  \
-  TR_FIND(n, hvalue(o), key)  \
-  T2_X0IF(n != NULL, "t2.class.own")  \
-  T2_NEXT(); }
+
 #if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
 #define TR_CKLID  \
   key = (GCObject *)JIT_U64(PC0);  \
@@ -861,8 +735,8 @@ T2_STENCIL(nm) {  \
 #else
 #define TR_CKLID
 #endif
-TR_OBJOF(tr_objof, JIT_vRA)
-TR_OBJOF(tr_objof_u, JIT_UPVAL()->v.p)  /* (_u: in an upvalue) */
+
+  /* (_u: in an upvalue) */
 /* its metatable, K[2], leads to the closure PC1, of the Proto K[0], for this
    key: with '__index' (K[1]) in the node A, K of the metatable and the key in
    the node BX, AX of that table (1); over one more table, whose metatable has
@@ -942,45 +816,8 @@ TR_LEADSTO(tr_leadsto2,
     hvalue(gval(n))->flags |= WATCHED;
   }
   t = hvalue(gval(n));)
-TR_LEADSTO(tr_mtleads1, TR_SAME, )
-/* the metatable itself has the closure, in the node A, K */
-T2_STENCIL(tr_mtleads0) {
-  Table *t = (Table *)TR_K(2);
-  const Node *n;
-  if (jit_likely(TR_SEEN == luaJ_changes || JIT_MUTATED("t2.class.seen"))) {
-    TR_CKOWN  T2_NEXT(); }
-  TR_AT(n, t, A, K, (GCObject *)JIT_U64(PC0), ctb(LUA_VLCL))
-  T2_X0IF(!TR_ISM(gval(n)), "t2.class.method")
-  if (TR_SEEN != NEVERSEEN) { t->flags |= WATCHED; TR_SEEN = luaJ_changes; }
-  T2_NEXT(); }
-/* R[A] is a table with the metatable PC1; is the table PC1 */
-T2_STENCIL(tr_hasmt) {
-  const TValue *o = JIT_vRA;
-  T2_X0IF(!ttistable(o), "t2.class.table")
-  T2_X0IF((uint64_t)(uintptr_t)hvalue(o)->metatable != JIT_U64(PC1), "t2.class.other")
-  T2_NEXT(); }
-T2_STENCIL(tr_ismt) {
-  T2_X0IF((uint64_t)(uintptr_t)gcvalue(JIT_vRA) != JIT_U64(PC1), "t2.class.mt")
-  T2_NEXT(); }
-/* the same for strings, to the C function PC1 */
-T2_STENCIL(tr_strlib) {
-  const Table *t = G(L)->mt[LUA_TSTRING];
-  const Node *n;
-  T2_X0IF(t == NULL, "t2.str.nomt")
-  TR_AT(n, t, A, K, obj2gco(G(L)->tmname[TM_INDEX]), ctb(LUA_VTABLE))
-  t = hvalue(gval(n));
-  TR_AT(n, t, BX, AX, (GCObject *)JIT_U64(PC0), LUA_VLCF)
-  T2_X0IF((uint64_t)(uintptr_t)fvalue(gval(n)) != JIT_U64(PC1), "t2.str.fn")
-  T2_NEXT(); }
-T2_STENCIL(tr_isstr) {
-  T2_X0IF(!ttisstring(JIT_vRA), "t2.str.type")
-  T2_NEXT(); }
-T2_STENCIL(tr_isshr) {
-  T2_X0IF(!ttisshrstring(JIT_vRA), "t2.eqs.type")
-  T2_NEXT(); }
-T2_STENCIL(tr_eqshr) {  /* the short string in slot RA is that at PC0 */
-  if ((uint64_t)(uintptr_t)JIT_vRA->value_.gc != JIT_U64(PC0)) T2_GOTO(TARGET);
-  T2_NEXT(); }
+
+
 /* Id = the byte of the string in slot RB at a position, if it has it */
 #define SBYTE(d,nm,i)  \
 T2_STENCIL(t2_sbyte_##d##_##nm) {  \
@@ -990,185 +827,24 @@ T2_STENCIL(t2_sbyte_##d##_##nm) {  \
   T2_X0IF(k - 1 >= len, "t2.str.range")  \
   I(d) = cast_uchar(getstr(s)[k - 1]); T2_NEXT(); }
 #define SBYTE_S(d,s)	SBYTE(d, s, I(s))
-#define SBYTE_D(x,d)  T2_IR(SBYTE_S, d) SBYTE(d, m, T2_MI(JIT_vRA))
+#define SBYTE_D(x,d)  T2_IR(SBYTE_S, d)
 T2_ID(SBYTE_D, x)
-/* R[A] = the string of the character at position Is of the string in slot RB */
-#define SCHAR(x,i)  \
-T2_STENCIL(tr_schar_##i) {  \
-  TString *c = jit_charstr(G(L), tsvalue(JIT_vRB), I(i));  \
-  if (jit_unlikely(c == NULL)) T2_GOTO(X0);  \
-  JIT_vRA->value_.gc = obj2gco(c); settt_(JIT_vRA, ctb(LUA_VSHRSTR));  \
-  T2_NEXT(); }
-T2_IS(SCHAR, x)
-/* (after 16 the classes form a cycle, maybe: that is an error in Lua) */
-#define TR_LEADSANY(nm,obj)  \
-T2_STENCIL(nm) {  \
-  GCObject *key = (GCObject *)JIT_U64(PC0);  \
-  GCObject *index = obj2gco(G(L)->tmname[TM_INDEX]);  \
-  const Table *t = hvalue(obj);  \
-  int turns;  \
-  for (turns = 0; turns < 16 || JIT_MUTATED("t2.class.cycle"); turns++) {  \
-    const Node *n;  \
-    t = t->metatable;  \
-    T2_X0IF(t == NULL, "t2.class.end")  \
-    TR_FIND(n, t, index)  \
-    if ((jit_unlikely(n == NULL) || jit_unlikely(!ttistable(gval(n)))) &&  \
-        !JIT_MUTATED("t2.class.index")) T2_GOTO(X0);  \
-    t = hvalue(gval(n));  \
-    TR_FIND(n, t, key)  \
-    if (n != NULL) {  \
-      T2_X0IF(!ttisLclosure(gval(n)) || !TR_ISM(gval(n)), "t2.class.far")  \
-      T2_NEXT();  \
-    }  \
-  }  \
-  T2_GOTO(X0);  \
-}
-TR_LEADSANY(tr_leadsto, JIT_vRA)
-TR_LEADSANY(tr_leadsto_u, JIT_UPVAL()->v.p)
-/* the '__index' function, of Proto PC0, of the table in slot RB, which does not
-   have the key: the string PC1, or an integer or string in the slot PC1; B, C:
-   the node of '__index' in the metatable, as in the baked accesses
-   (ljit_s_tm.c).  To slot RA, and the key two slots on */
-#define TR_MMINDEX(name,KEY,PLACE)  \
-T2_STENCIL(name) {  \
-  const TValue *o = JIT_vRB;  \
-  const TValue *k = (const TValue *)((char *)base + JIT_U64(PC1));  \
-  const Table *h, *mt;  \
-  const Node *n;  \
-  GCObject *key = KEY;  \
-  StkId ra = JIT_RA;  \
-  int tt = ctb(LUA_VSHRSTR);  \
-  T2_X0IF(!ttistable(o), "t2.mm.table")  \
-  h = hvalue(o);  \
-  PLACE  \
-  for (;;) {  \
-    int nx = gnext(n);  \
-    if (jit_unlikely(keyval(n).gc == key) && keytt(n) == tt &&  \
-        !isempty(gval(n)) && !JIT_MUTATED("t2.mm.key")) T2_GOTO(X0);  \
-    if (nx == 0) break;  \
-    n += nx;  \
-  }  \
-  mt = h->metatable;  \
-  T2_X0IF(mt == NULL, "t2.mm.nomt")  \
-  T2_X0IF(mt->lsizenode != JIT_U32(C), "t2.mm.size")  \
-  n = (const Node *)((char *)mt->node + JIT_U32(B));  \
-  T2_X0IF(keyval(n).gc != obj2gco(G(L)->tmname[JIT_U32(A)]), "t2.mm.event")  \
-  o = gval(n);  \
-  T2_X0IF(!T2_ISCL(o), "t2.mm.fn")  \
-  s2v(ra)->value_.gc = o->value_.gc; settt_(s2v(ra), ctb(LUA_VLCL));  \
-  s2v(ra + 2)->value_.gc = key; settt_(s2v(ra + 2), cast_byte(tt));  \
-  T2_NEXT(); }
-#define MM_STR	n = MAINPOS(h, gco2ts(key)->hash);
-/* (that of an integer: 'hashint') */
-#define MM_ANY  \
-  tt = rawtt(k);  \
-  if (tt == LUA_VNUMINT) {  \
-    lua_Unsigned u = l_castS2U(ivalue(k));  \
-    if (u - 1u < h->asize && !tagisempty(*getArrTag(h, u - 1u)) &&  \
-        !JIT_MUTATED("t2.mm.item")) T2_GOTO(X0);  \
-    n = (h->lsizenode == 0) ? gnode(h, 0) : u <= cast_uint(INT_MAX)  \
-      ? gnode(h, jit_hashmod(h, (unsigned)u))  \
-      : gnode(h, u % ((sizenode(h)-1u) | 1u));  \
-  }  \
-  else if (tt == ctb(LUA_VSHRSTR) || JIT_MUTATED("t2.mm.keytype")) { MM_STR }  \
-  else T2_GOTO(X0);
-TR_MMINDEX(tr_mmindex, (UNUSED(k), (GCObject *)JIT_U64(PC1)), MM_STR)
-TR_MMINDEX(tr_mmindexk, k->value_.gc, MM_ANY)
-T2_STENCIL(tr_setk) {
-  const TValue *k = (const TValue *)JIT_U64(PC0);
-  setobj(L, JIT_vRA, k); T2_NEXT(); }
-/* is the value in slot RA of type A, or has it this tag (KO: what counts of its
-   tag)?  TARGET if it is not, or if it is */
-T2_STENCIL(tr_typeis) {
-  if ((rawtt(JIT_vRA) & (int)JIT_U32(KO)) != (int)JIT_U32(A)) T2_GOTO(TARGET);
-  T2_NEXT(); }
-T2_STENCIL(tr_typeisnt) {
-  if ((rawtt(JIT_vRA) & (int)JIT_U32(KO)) == (int)JIT_U32(A)) T2_GOTO(TARGET);
-  T2_NEXT(); }
-T2_STENCIL(tr_istrue) { setbtvalue(JIT_vRA); T2_NEXT(); }
+
+
 T2_STENCIL(tr_nil) { setnilvalue(JIT_vRA); T2_NEXT(); }
 
-/* 'n': the node of table 'h' at the offset in hole 'off', if the table has the
-   size in hole 'sz' and this node the string 'k' */
-#define T2_NODE(n,h,sz,off,k,mut)  \
-  T2_X0IF((h)->lsizenode != JIT_U32(sz), "t2." mut ".size")  \
-  n = (const Node *)((char *)(h)->node + JIT_U32(off));  \
-  T2_X0IF(keyval(n).gc != (k) || !keyisshrstr(n), "t2." mut ".key")
-
-/* operators: the metamethod named PC1, of Proto PC0, of the table in slot RB
-   (operv: RB has the metatable itself); B, C: its node, as above.  To slot RA */
-#define T2_OPER(name,get)  \
-T2_STENCIL(name) {  \
-  const TValue *o = JIT_vRB;  \
-  const Table *mt;  \
-  const Node *n;  \
-  TValue *ra = JIT_vRA;  \
-  get  \
-  T2_NODE(n, mt, C, B, (GCObject *)JIT_U64(PC1), "op")  \
-  o = gval(n);  \
-  T2_X0IF(!T2_ISCL(o), "t2.op.fn")  \
-  ra->value_.gc = o->value_.gc; settt_(ra, ctb(LUA_VLCL));  \
-  T2_NEXT(); }
-T2_OPER(tr_oper,
-  T2_X0IF(!ttistable(o), "t2.op.table")
-  mt = hvalue(o)->metatable;
-  T2_X0IF(mt == NULL, "t2.op.nomt"))
-T2_OPER(tr_operv, mt = hvalue(o);)
-/* '==': two tables; the same one is equal without a call */
-T2_STENCIL(tr_same) {
-  const TValue *o = JIT_vRA, *o2 = JIT_vRB;
-  T2_X0IF(!ttistable(o) || !ttistable(o2), "t2.op.eqtab")
-  if (hvalue(o) == hvalue(o2) && !JIT_MUTATED("t2.op.same")) T2_GOTO(TARGET);
-  T2_NEXT(); }
-/* numbers have no metatable (isnum: and slot RA is one) */
-#define T2_NUMMT  \
-  T2_X0IF(G(L)->mt[LUA_TNUMBER] != NULL, "t2.op.nummt")
-T2_STENCIL(tr_nummt) { T2_NUMMT T2_NEXT(); }
-T2_STENCIL(tr_isnum) {
-  T2_X0IF(!ttisnumber(JIT_vRA), "t2.op.num")
-  T2_NUMMT T2_NEXT(); }
 
 /*
-** Virtual tables (ljit_r_virt.h).
+** Tables that are not made (ljit_v_obj.c).
 */
 T2_STENCIL(tr_notnil) {
   T2_X0IF(ttisnil(JIT_vRA), "t2.virt.nil")
   T2_NEXT(); }
-/* a metatable that the collector does not care for: neither '__gc' nor '__mode'
-   (bits that luaT_gettm sets) */
-#define T2_PLAINMT(v)  \
-  T2_X0IF(!ttistable(v) ||  \
-          (~hvalue(v)->flags & (1u << TM_GC | 1u << TM_MODE)) != 0, "t2.virt.mt")
-T2_STENCIL(tr_mtok) { const TValue *v = JIT_vRA; T2_PLAINMT(v) T2_NEXT(); }
-/* and may get no '__newindex' with a new key of a table that has it */
-T2_STENCIL(tr_nonew) {
-  if (jit_unlikely(!(hvalue(JIT_vRA)->flags & (1u << TM_NEWINDEX)))) T2_GOTO(X0);
-  T2_NEXT(); }
-/* 'pairs' of slot RA is 'next' with it */
-T2_STENCIL(tr_nomt) {
-  T2_X0IF(!ttistable(JIT_vRA), "t2.pairs.table")
-  T2_X0IF(hvalue(JIT_vRA)->metatable != NULL, "t2.pairs.mt")
-  T2_NEXT(); }
 
-/* RA := setmetatable(RA+1, RA+2), of a table that has none */
-T2_STENCIL(tr_setmt) {
-  StkId ra = JIT_RA;
-  const TValue *v = s2v(ra + 2);
-  Table *h;
-  if (jit_unlikely(!ttistable(s2v(ra + 1)))) T2_GOTO(X0);
-  h = hvalue(s2v(ra + 1));
-  T2_PLAINMT(v)
-  if (jit_unlikely(h->metatable != NULL) || jit_unlikely(isblack(h))) T2_GOTO(X0);
-  h->metatable = hvalue(v);
-  setobj(L, s2v(ra), s2v(ra + 1));
-  T2_NEXT(); }
-T2_STENCIL(tr_gcdue) {
-  T2_X0IF(G(L)->GCdebt <= 0, "t2.virt.gc")
-  T2_NEXT(); }
 
 #if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
 /* a check that fails on purpose, a poll that finds a hook, and the count of an
-   exit (ljit_r_force.h; PC1: its Force: down from [0], again from [1], hits [2],
+   exit (ljit_v_test.c; PC1: its Force: down from [0], again from [1], hits [2],
    the hook's count [3]; PC0: the hook) */
 #define T2_FORCE(nm,c,...)  \
 T2_STENCIL(nm) {  \
@@ -1210,14 +886,10 @@ JIT_STENCIL(t2_probe) {
   JIT_GOTO(TARGET);
 }
 
-/* a type guard failed (PC1: its TRGuard, ljit_r_tr.c); all registers are
-   already in their slots: on in the version made for it, if there is one (or
-   is now), else in tier 1 */
+/* a type guard failed (PC1: its TRGuard, ljit_v.c); all registers are
+   already in their slots: on in tier 1 */
 JIT_STENCIL(tr_deopt) {
-  void *e = *(void **)JIT_U64(PC1);  /* 'to' */
-  if (jit_likely(e != NULL)) JIT_JUMP(e);
-  e = luaJ_h_trdeopt(L, ci, (struct TRGuard *)JIT_U64(PC1));
-  if (e != NULL) JIT_JUMP(e);
+  luaJ_h_trdeopt(L, ci, (struct TRGuard *)JIT_U64(PC1));
   JIT_GOTO(TARGET);
 }
 

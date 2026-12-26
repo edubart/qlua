@@ -1,7 +1,7 @@
 -- Builtins with one result that need no memory (ljit_s_intr.c, from
 -- CALL__tonumber on): every result with its subtype for every class of
 -- arguments, called by its name, by another one (in regions 'cst' in
--- ljit_r_tr.c), as a method, as the last argument of another call and in a tail
+-- ljit_v.c), as a method, as the last argument of another call and in a tail
 -- call; what a call leaves in dead slots; other functions under the names.
 local mi, ma = math.mininteger, math.maxinteger
 local proxy = setmetatable({}, {__metatable = "locked", __len = function () return 9 end,

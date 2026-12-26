@@ -1,6 +1,6 @@
 -- fuzzgen_press.lua SEED: loops with more live integers, floats and tables than
 -- there are registers, most values used once or twice; results that may take the
--- register of an operand ('reuse', 'lend' in ljit_r_tr.c); items and fields that
+-- register of an operand ('reuse', 'lend' in ljit_v.c); items and fields that
 -- change their type, metamethods, errors, hooks and calls in between
 local seed, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 math.randomseed(seed, 17)

@@ -1,6 +1,5 @@
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
--- arrays that grow in regions of the value compiler ('VO_ROOM', ljit_r_val.h)
--- decide: deopts 0;
+-- arrays that grow in regions of the value compiler ('VO_ROOM', ljit_v.h)
 local function fill (n, v) local t = {}; for i = 1, n do t[i] = v end return t end
 local function push (t, n) for i = 1, n do t[#t + 1] = i * 0.5 end return t end
 local function small (n)

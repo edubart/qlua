@@ -1,5 +1,5 @@
 -- fuzzgen_vpairs.lua SEED: loops over 'pairs' and 'next' in the value compiler
--- (vnextturn, ljit_r_val.h): tables with fields, items, holes, both or nothing; keys and
+-- (vnextturn, ljit_v_loop.c): tables with fields, items, holes, both or nothing; keys and
 -- values of one type or several; nested ones, breaks, stores to fields that exist.  The
 -- order of string keys depends on the seed of their hash: only with STRKEYS set, for two
 -- builds with the same fixed 'luai_makeseed'

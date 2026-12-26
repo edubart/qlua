@@ -57,3 +57,12 @@ local closed = 0
 local tbc = setmetatable({}, {__close = function() closed = closed + 1 end})
 local function closing(t, c) local n = 0; for _, v in next, t, nil, c do out("NO_SUCH"); n = n + v end return n end
 for i = 1, 100 do local n = closing(list, i % 3 == 0 and tbc or nil); if i % 30 == 0 then print(n, closed) end end
+-- the key 'true' may keep in its node what its slot held before: a string that is a key, too
+local function count(t) local n = 0; for k in next, t do n = n + 1; if n > 30 then return "endless" end out("NO_SUCH") end return n end
+local bad = 0
+for i = 1, 60 do  -- (compiled code would not keep it: a new function each time)
+  local t = load("local a = ...; local b = a; if b == a then b = true end return {[b] = 2, [a] = 1}")("key" .. i)
+  for j = 1, 2 do t[j] = j end  -- (all keys get new nodes)
+  if count(t) ~= 4 then bad = bad + 1 end
+end
+print(bad)

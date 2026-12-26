@@ -1,5 +1,5 @@
 -- fuzzgen_known.lua SEED: random conditions made of small functions that return
--- true, false, nil or something else ('knowntest' in ljit_r_tr.c)
+-- true, false, nil or something else ('knowntest' in ljit_v.c)
 local seed, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 math.randomseed(seed, 91)
 local out = {}

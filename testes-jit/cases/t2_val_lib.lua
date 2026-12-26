@@ -1,4 +1,4 @@
--- Library functions in the value compiler (ljit_r_vstr.h, luaJ_f_call): find, match,
+-- Library functions in the value compiler (ljit_v_lib.c, luaJ_f_call): find, match,
 -- gsub and concat through a call that changes nothing, tonumber of strings, items
 -- added and taken at the end, several bytes, the larger of mixed numbers; results
 -- that are nil on one way, errors, collections, metatables, long buffers.

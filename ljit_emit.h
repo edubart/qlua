@@ -320,7 +320,7 @@ LUAJ_FUNC int luaJ_intr_many (int st);
 LUAJ_FUNC int luaJ_select_intr (JitCtx *J, int pc);  /* (OP_CALL) */
 LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);  /* ljit_r_intr.c */
 
-/* tier-2 emitter support (ljit.c, for ljit_r_tr.c) */
+/* tier-2 emitter support (ljit.c, for ljit_v.c) */
 LUAJ_FUNC const JitStencil *luaJ_stencil (int st);
 LUAJ_FUNC uint32_t luaJ_t1saw (const Proto *p, int pc);
 LUAJ_FUNC int luaJ_findstencil (const char *name, uint32_t h);
@@ -336,7 +336,7 @@ LUAJ_FUNC int luaJ_patchreloc (lua_State *L, const JitStencil *s,
 LUAJ_FUNC const void *luaJ_pcaddr (const Proto *p, int pc);
 LUAJ_FUNC int luaJ_statson (lua_State *L);
 LUAJ_FUNC unsigned luaJ_threshold (lua_State *L, int guard);
-/* tier-1 items inside a region (ljit_r_tr.c): the stencils tier 1 selects
+/* tier-1 items inside a region (ljit_v.c): the stencils tier 1 selects
    for every pc of the compiled 'p', the value of a value/data
    hole at 'pc', and the pc a code hole leads to (-1: none) */
 LUAJ_FUNC const JitPcInfo *luaJ_t1select (const Proto *p);
@@ -411,6 +411,8 @@ LUAJ_FUNC int luaJ_f_find (lua_State *L, StkId a, int n);
 LUAJ_FUNC int luaJ_f_tonumber (lua_State *L, StkId a, int n);
 LUAJ_FUNC JitLibFn luaJ_libkeep (lua_CFunction cf, int *kind);
 LUAJ_FUNC int luaJ_istext (const TString *ts);
+LUAJ_FUNC int luaJ_issure (const TString *ts);
+LUAJ_FUNC int luaJ_f_sure (lua_State *L, StkId a, int n);
 LUAJ_HELPER TString *luaJ_h_numstr (lua_State *L, const TValue *o);
 LUAJ_HELPER TString *luaJ_h_char (lua_State *L, lua_Integer c);
 LUAJ_HELPER int luaJ_libfast (lua_State *L, CallInfo *ci, StkId func,
@@ -515,7 +517,7 @@ LUAJ_HELPER void luaJ_h_growlist (lua_State *L, Table *t, unsigned na);
 struct JitT2Ref; struct TRGuard;
 LUAJ_HELPER void *luaJ_h_t2enter (lua_State *L, CallInfo *ci,
                                   struct JitT2Ref *r) LUAJ_COLD;
-LUAJ_HELPER void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci,
+LUAJ_HELPER void luaJ_h_trdeopt (lua_State *L, CallInfo *ci,
                                   struct TRGuard *g);
 LUAJ_HELPER void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl);
 LUAJ_HELPER void luaJ_h_gcstep (lua_State *L, CallInfo *ci,

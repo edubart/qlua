@@ -1,7 +1,6 @@
 /*
-** $Id: ljit_r_vobj.h $
-** Copy-and-patch JIT, tier 2: tables that a region makes (included by
-** ljit_r_val.h)
+** $Id: ljit_v_obj.c $
+** The region compiler (ljit_v.h): tables that are not made
 ** See Copyright Notice in lua.h
 **
 ** The table of a constructor is an OBJECT first: a value without code (VO_OBJ).
@@ -20,22 +19,21 @@
 ** region leaves, and every exit that made a table looks.
 */
 
-#define VISOBJ(r)  \
-	((r) != 0 && (r) != VDEAD && !((r) & VLAZY) && VI(r)->ty == TY_OBJ)
-#define OB(r)	(&V->ob[VI(r)->k])
-#define VMT	((const TString *)&vmt)
-#define VTAGOF	0x1000	/* | slot: the tag of the number stored there before as a float */
-#define VISOF	0x2000	/* | slot: 0 if the value stored there before is a nil */
-#define VSPARE	0x4000	/* | that of the slots after the frames */
-#define VTMP	VSPARE	/* the first of these */
-/* of a value of two parts: what the second one is for its slot */
-#define VPAIR(r)	(VI(r)->ty == TY_MIX ? VTAGOF : VI(r)->ty == TY_OPT ? VISOF : 0)
-#define VS_OBJ	0xffff
+#define ljit_v_obj_c
 
-static const char vmt = 0;
+#include "lprefix.h"
+
+#include "lua.h"
+
+#include "ljit.h"
+
+#if defined(LUA_USE_JIT)
+
+#include "ljit_v.h"
+
 
 /* the registers of the frame that are read from 'pc' on, in the state 'q' */
-static uint64_t vlivemask (const VC *V, const VState *q, int pc) {
+uint64_t vlivemask (const VC *V, const VState *q, int pc) {
   const VFrame *F = VF;
   const Proto *p = F->sc->p;
   uint64_t l = VBIT(q->open && q->open != VOPENMEM ? q->open - F->off : p->maxstacksize) - 1;
@@ -46,8 +44,9 @@ static uint64_t vlivemask (const VC *V, const VState *q, int pc) {
     if (q->s[F->off + s] == VDEAD) l &= ~VBIT(s);
   return l;
 }
+
 /* those of the frame around 'F' that are read after the call, or can be seen */
-static uint64_t vlivearound (const VC *V, const VState *q, const VFrame *F) {
+uint64_t vlivearound (const VC *V, const VState *q, const VFrame *F) {
   const VFrame *P = &V->fr[F->parent];
   int a = VFUNC(F) - P->off;
   uint64_t l = P->sc->live[F->callpc + 1 - P->sc->h] | vlocals(P->sc, F->callpc);
@@ -67,11 +66,13 @@ static void vholds (VC *V, const VState *q, VR r, VHeld *h) {
       vholds(V, q, q->s[o->name[j]], h);
     }
 }
+
 static void vheldin (VC *V, const VState *q, int lo, uint64_t l, VHeld *h) {
   for (; l != 0; l >>= 1, lo++)
     if (l & 1) { h->on[lo] = 1; vholds(V, q, q->s[lo], h); }
 }
-static void vheld (VC *V, const VState *q, int pc, VHeld *h) {
+
+void vheld (VC *V, const VState *q, int pc, VHeld *h) {
   const VFrame *F = VF;
   memset(h, 0, sizeof(*h));
   vheldin(V, q, F->off, vlivemask(V, q, pc), h);
@@ -92,13 +93,14 @@ static VR vnewob (VC *V, const VOb *like) {
   r = append(V, VO_OBJ, TY_OBJ, 0, 0, 0, V->nob++, V->st.block);
   return r;
 }
+
 static int vnewname (VC *V) {
   if (V->nn == VNAMES) { V->R->why = "v:names"; return VNAMES - 1; }
   return V->nn++;
 }
 
 /* index of the key 'k', or 'i' if that is NULL; or -1 */
-static int vobkey (const VOb *o, const TString *k, lua_Integer i) {
+int vobkey (const VOb *o, const TString *k, lua_Integer i) {
   int j;
   for (j = 0; j < o->n; j++)
     if (o->key[j] == k && (k != NULL || o->ikey[j] == i)) return j;
@@ -106,7 +108,7 @@ static int vobkey (const VOb *o, const TString *k, lua_Integer i) {
 }
 
 /* the metatable of object 'r', or 0 */
-static VR vobmeta (VC *V, VR r) {
+VR vobmeta (VC *V, VR r) {
   int j = vobkey(OB(r), VMT, 0);
   return j < 0 || V->st.s[OB(r)->name[j]] == 0 ? 0 : vrd(V, &V->st, OB(r)->name[j]);
 }
@@ -126,6 +128,7 @@ static uint32_t vobplace (const VOb *o, const JitTpl *d, int j, int *item) {
 
 /* a table that looks like the copies of the template 'd' (V->ex), behind 'd' */
 #define EXTPL(e)	(((const JitTpl *const *)(const void *)(e))[-1])
+
 static Table *vexample (VC *V, const JitTpl *d) {
   const Table *s = &d->t;
   size_t nb = isdummy(s) ? 0 : d->nbytes;
@@ -146,7 +149,7 @@ static Table *vexample (VC *V, const JitTpl *d) {
 }
 
 /* 'm' is the metatable of the table 't' that was made here; 'now': just now */
-static void vsetmeta (VC *V, VR t, VR m, int now) {
+void vsetmeta (VC *V, VR t, VR m, int now) {
   int at = (int)offsetof(Table, metatable);
   VI(t)->c = m; ((Table *)V->ex[t])->metatable = (Table *)V->ex[m];
   if (now) append(V, VO_STORE, TY_TAB, t, 0, m, at, V->st.block);
@@ -168,7 +171,7 @@ static const JitTpl *vlatetpl (VC *V, const VOb *o, const unsigned char *on, int
 }
 
 /* a table for object 'r', for all names in the current state */
-static VR vreal (VC *V, VR r) {
+VR vreal (VC *V, VR r) {
   int k = VI(r)->k, j, s, item, ev = 0, n = 0;
   unsigned char on[VMAXKEYS];
   VR t, x, m = vobmeta(V, r);
@@ -192,8 +195,8 @@ static VR vreal (VC *V, VR r) {
   VI(t)->ver = V->st.v[VK_TAGS]; VI(t)->exact = V->st.v[VK_WORLD];  /* (of 'c') */
   if (m) vsetmeta(V, t, m, 1);
   for (j = 0; j < o->n; j++) {  /* (no exit has to know of these stores) */
-    int at, kt;
-    VR base;
+    VPlace P;
+    int at;
     TValue y;
     if (V->st.s[o->name[j]] == 0 || o->key[j] == VMT) continue;
     x = vrd(V, &V->st, o->name[j]);
@@ -208,27 +211,17 @@ static VR vreal (VC *V, VR r) {
     y.value_.gc = (GCObject *)V->ex[x];
     if (item) {
       obj2arr(e, (unsigned)at - 1, &y);
-      kt = at - 1 + (int)sizeof(unsigned); at *= -8;
+      P = vitemat(ARRAYOF(t), 0, at, NULL);
     }
     else {
       at = (int)(BARE((uint32_t)at) >> 8);
       { TValue *o_ = (TValue *)(void *)((char *)e->node + at);
         o_->value_ = y.value_; settt_(o_, y.tt_); }  /* (the object may be unknown) */
-      kt = at + (int)offsetof(TValue, tt_);
+      P = vfieldat(WORLD(VO_PTR, TY_TAB, t, 0, (int)offsetof(Table, node)), at, 0, NULL);
     }
-    base = vemit(V, VO_PTR, TY_TAB, t, 0, 0, item ? (int)offsetof(Table, array) :
-                 (int)offsetof(Table, node), item ? VK_ARR : VK_WORLD);
-    if (VI(x)->ty == TY_MIX || VI(x)->ty == TY_WAYS) {
-      int mix = (VI(x)->ty == TY_MIX);
-      append(V, VO_PUTNUM, VI(x)->ty, base, 0, mix ? VI(x)->b : x,
-             item ? kt + 1 - (int)sizeof(unsigned) : VFIELD + at, V->st.block);
-      if (mix) VI(V->n - 1)->d = VI(x)->a;
-      if (!luaJ_mutated("t2.val.freshnum")) VI(t)->ver = t;  /* (not ISFRESH: the tag in
-                                                        'e' is one of several) */
-      continue;
-    }
-    if (VI(x)->ty != TY_BOOL) append(V, VO_STORE, VI(x)->ty, base, 0, x, at, V->st.block);
-    append(V, VO_STAG, VI(x)->ty, base, 0, x, kt, V->st.block);
+    vputat(V, &P, x, 0, -1);
+    if ((VI(x)->ty == TY_MIX || VI(x)->ty == TY_WAYS) && !luaJ_mutated("t2.val.freshnum"))
+      VI(t)->ver = t;  /* (not ISFRESH: the tag in 'e' is one of several) */
   }
   for (s = 0; s < V->nn; s++)
     if (V->st.s[s] == r) V->st.s[s] = t;
@@ -236,7 +229,7 @@ static VR vreal (VC *V, VR r) {
 }
 
 /* the same in the state 'q' */
-static void vrealin (VC *V, VState *q, VR r) {
+void vrealin (VC *V, VState *q, VR r) {
   if (q == &V->st) vreal(V, r);
   else {
     VState st = V->st;
@@ -262,7 +255,7 @@ static int vobhas (VC *V, VR r, VR x) {
 
 /* may the object 'r' have the metamethod 'e'?  0: no (a check); 1: it had; -1: or it is
    not known */
-static int vobevent (VC *V, VR r, TMS e) {
+int vobevent (VC *V, VR r, TMS e) {
   VR m = vobmeta(V, r);
   const Table *mt;
   uint32_t nc;
@@ -281,7 +274,7 @@ static int vobevent (VC *V, VR r, TMS e) {
 	((VI(r)->ty == TY_WAYS || VI(r)->ty == TY_OPT) && !luaJ_mutated("t2.obj.maynil")))
 
 /* object 'r' [key] = v.  0: it needs a table */
-static int vobset (VC *V, VR r, const TString *key, lua_Integer i, VR v) {
+int vobset (VC *V, VR r, const TString *key, lua_Integer i, VR v) {
   VOb *o = OB(r);
   int j = vobkey(o, key, i), l;
   VR old = j < 0 ? 0 : V->st.s[o->name[j]];
@@ -350,9 +343,7 @@ static int vobnone (VC *V, VR r) {
   return !n || luaJ_mutated("t2.obj.len");
 }
 
-/* instruction 'pc' with an object.  -1: none, or it is a table now */
-static VR vrkc (VC *V, Instruction i);
-static int vlowobj (VC *V, int pc) {
+int vlowobj (VC *V, int pc) {
   TR *R = V->R;
   Instruction i = VF->code[pc];
   const TValue *k = VF->sc->p->k;
@@ -462,7 +453,7 @@ static VR vcopyob (VC *V, const VState *q, VR r) {
 }
 
 /* two ways meet at 'pc': the same objects in both, or tables */
-static int vobmeet (VC *V, VState *x, VState *y, int pc) {
+int vobmeet (VC *V, VState *x, VState *y, int pc) {
   VHeld hx, hy;
   int s, j;
  again:
@@ -508,7 +499,7 @@ static VR vobtwice (VC *V, const VHeld *h, VR r) {
 
 /* names that loop 'l' sets, 'set' of its registers: in 'w'.  First 'real' (before
    it): objects there that somebody else has, too */
-static void vobset_ (VC *V, int l, uint64_t set, VHeld *h, unsigned char *w) {
+void vobset_ (VC *V, int l, uint64_t set, VHeld *h, unsigned char *w) {
   const VLoop *L = &V->lp[l];
   int s, k, j;
   set &= VBIT(VF->sc->p->maxstacksize) - 1;
@@ -534,7 +525,7 @@ static void vobset_ (VC *V, int l, uint64_t set, VHeld *h, unsigned char *w) {
 
 /* the start of loop 'l': names that it sets ('w') have a value for each turn; an
    object gets one that stands for all */
-static void vobopen (VC *V, int l, VHeld *h, unsigned char *w) {
+void vobopen (VC *V, int l, VHeld *h, unsigned char *w) {
   VLoop *L = &V->lp[l];
   int s, j;
   for (s = 0; s < V->nn && V->R->why == NULL; s++) {  /* (it grows) */
@@ -561,7 +552,7 @@ static void vobopen (VC *V, int l, VHeld *h, unsigned char *w) {
    the same keys, that nobody else has, and its fields become those of the next
    turn.  -1: a slot had something else, try with the first turn apart ('first');
    or 'V->bad' has to be a table before the loop */
-static int vobclose (VC *V, VLoop *L, int first) {
+int vobclose (VC *V, VLoop *L, int first) {
   struct { int s; VR h, v; } q[VNAMES];
   VHeld held;
   VState then;
@@ -631,8 +622,9 @@ static void vsnapob (VC *V, VState *q, VR r, unsigned char *done) {
       if (two) { V->se[V->nse].s = VTAGOF; V->se[V->nse++].v = VI(v)->b; }
     }
 }
+
 /* those of the slots in the exit from 'at' on */
-static void vsnapobs (VC *V, VState *q, int at) {
+void vsnapobs (VC *V, VState *q, int at) {
   unsigned char done[VMAXOB] = {0};
   int j, from = V->nse;
   for (j = at; j < from; j++) vsnapob(V, q, V->se[j].v, done);
@@ -641,7 +633,7 @@ static void vsnapobs (VC *V, VState *q, int at) {
 
 /* the code that makes object 'r' in slot 's', its 'n' fields 'f' being in the
    slots after it, and what the exit needs up to 'top' (a collection keeps that) */
-static int vobmake (VC *V, VR r, int s, const VSlot *f, int n, int top) {
+int vobmake (VC *V, VR r, int s, const VSlot *f, int n, int top) {
   TR *R = V->R;
   const VOb *o = OB(r);
   VTpl y, *d;
@@ -684,3 +676,15 @@ static int vobmake (VC *V, VR r, int s, const VSlot *f, int n, int top) {
   t = &R->items[j]; t->pc0 = ADDR(d);
   return 1;
 }
+
+/* the code of VO_NEW */
+int vnewcode (VC *V, VR r, int d) {
+  TR *R = V->R;
+  Item *t;
+  if (!(t = item(R, stidx("tm_newt_5_%d", vfloats(V, r))))) return 0;
+  t->pc1 = ADDR(EXTPL(V->ex[r]));
+  t->x0 = vexitref(V, VI(r)->d, EX_T1);  /* a collection is due */
+  return movereg(R, TY_TAB, d, ISCR);
+}
+
+#endif
