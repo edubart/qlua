@@ -1002,6 +1002,14 @@ int vinpairs (VC *V, int a) {
   return V->R->why == NULL;
 }
 
+/* Did tier 1 never see what the call at 'pc' gives?  Then this way was not taken yet, and
+   what it would make unknown where it meets others stays known */
+static int vunseen (const VC *V, int pc) {
+  Instruction i = VF->code[pc];
+  return GET_OPCODE(i) == OP_CALL && GETARG_C(i) != 1 && luaJ_t1saw(VF->scan->p, pc) == 0 &&
+         luaJ_threshold(V->R->L, 0) > 1 && vfact(V, &VF->code[pc]) == NULL;
+}
+
 /* The instruction at 'pc' was refused: it is a VO_T1; or else the call to its
    function, as when it is in a loop of that, or in a metamethod: what is called may
    yield, and that makes such a frame CIST_FRESH.  Where to go on, or -1 */
@@ -1009,6 +1017,13 @@ int vrefused (VC *V, int pc, int *isnew) {
   int l, g, q, p = -1, f = V->frame;
   int real = f == 0 && VF->seen[pc - VF->scan->head].alt == VREAL;  /* (its short way is in) */
   if ((f == 0 && !V->refused) || V->full) return -1;
+  if (V->refused && vunseen(V, pc)) {
+    V->R->why = NULL; V->redo = V->refused = V->bad = 0;
+    vdropway(V, pc, f);
+    vcut(V, f == 0 ? 0 : VMAXLOOP + VF->depth);
+    vexit(V, pc, EX_GUARD); V->dead = 1;
+    return pc + 1;
+  }
   if (luaJ_statson(V->R->L))
     fprintf(stderr, "[jit] tier2: as in tier 1: op %d, line %d: %s\n",
             (int)GET_OPCODE(VF->code[pc]), luaG_getfuncline(VF->scan->p, pc),
