@@ -16,22 +16,18 @@
 #include "ljit_stencil.h"
 
 
-#if !defined(JIT_T2MODE)
 JIT_STENCIL(MOVE) {
   setobjs2s(L, JIT_RA, JIT_RB);
   JIT_NEXT();
 }
-#endif
 
 
 /* after an instruction of 'saws' (ljit.c): the type of what it gave.  The five bits
    tell all types but those of C functions with upvalues from Lua's */
-#if !defined(JIT_T2MODE)
 JIT_STENCIL(t1_saw) {
   *(uint32_t *)JIT_U64(TPL) |= (uint32_t)1 << (rawtt(JIT_vRA) & 31);
   JIT_NEXT();
 }
-#endif
 
 
 JIT_STENCIL(LOADI) {
@@ -74,12 +70,10 @@ JIT_STENCIL(LOADNIL) {
 }
 
 
-#if !defined(JIT_T2MODE)
 JIT_STENCIL(LOADKX) {
   setobj2s(L, JIT_RA, JIT_KAX);
   JIT_NEXT();  /* CONT skips the EXTRAARG */
 }
-#endif
 
 
 JIT_STENCIL(LFALSESKIP) {
@@ -98,22 +92,6 @@ JIT_STENCIL(NOT) {
 }
 
 
-#if defined(JIT_T2MODE)
-/* strings and numbers, with a short result.  When a collection is due tier 1
-   does it this time; otherwise the site may be better off without */
-JIT_STENCIL(CONCAT) {
-  if (jit_likely(G(L)->GCdebt > 0)) {
-    int ok;
-    T2_KEEP(ok = luaJ_h_join(L, JIT_RA, (unsigned int)JIT_U32(B), JIT_RA))
-    if (jit_likely(ok)) JIT_GOTO(CONT);  /* (JIT_NEXT would add moves) */
-    if (G(L)->GCdebt > 0) JIT_GOTO(X1);
-  }
-  JIT_GOTO(X0);
-}
-#endif
-
-
-#if !defined(JIT_T2MODE)
 JIT_STENCIL(GETUPVAL) {
   setobj2s(L, JIT_RA, JIT_UPVAL()->v.p);
   JIT_NEXT();
@@ -189,4 +167,3 @@ JIT_STENCIL(ERRNNIL) {
   }
   JIT_NEXT();
 }
-#endif

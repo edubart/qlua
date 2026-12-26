@@ -106,22 +106,18 @@ JIT_STENCIL(OP) { ARITHF_AUX(JIT_vRB, JIT_KC, fop) }
 ARITH_RR(ADD, ji_add, jf_add)
 ARITH_RR(SUB, ji_sub, jf_sub)
 ARITH_RR(MUL, ji_mul, jf_mul)
-#if !defined(JIT_T2MODE)
 ARITH_RR(MOD, ji_mod, jf_mod)
 ARITH_RR(IDIV, ji_idiv, jf_idiv)
 ARITHF_RR(POW, jf_pow)
-#endif
 ARITHF_RR(DIV, jf_div)
 
 ARITH_K(ADDK, ji_add, jf_add)
 ARITH_K(SUBK, ji_sub, jf_sub)
 ARITH_K(MULK, ji_mul, jf_mul)
-#if !defined(JIT_T2MODE)
 ARITH_K(MODK, ji_mod, jf_mod)
 ARITH_K(IDIVK, ji_idiv, jf_idiv)
 ARITHF_K(POWK, jf_pow)
 ARITHF_K(DIVK, jf_div)
-#endif
 
 
 /* op_arithI: R[B] + sC */
@@ -142,7 +138,6 @@ JIT_STENCIL(ADDI) {
 /* }====================================================== */
 
 
-#if !defined(JIT_T2MODE)
 /*
 ** {======================================================
 ** Bitwise (op_bitwise / op_bitwiseK, SHLI, SHRI)
@@ -244,8 +239,6 @@ JIT_STENCIL(MMBINK) { AR_MM() }
 
 /* }====================================================== */
 
-#endif
-
 
 /*
 ** {======================================================
@@ -253,9 +246,6 @@ JIT_STENCIL(MMBINK) { AR_MM() }
 ** =======================================================
 */
 
-#if defined(JIT_T2MODE)
-#define AR_MM()	JIT_GOTO(X0);
-#endif
 
 JIT_STENCIL(UNM) {
   TValue *rb = JIT_vRB;
@@ -272,7 +262,6 @@ JIT_STENCIL(UNM) {
   AR_MM()
 }
 
-#if !defined(JIT_T2MODE)
 JIT_STENCIL(BNOT) {
   TValue *rb = JIT_vRB;
   lua_Integer ib;
@@ -282,7 +271,6 @@ JIT_STENCIL(BNOT) {
   }
   AR_MM()
 }
-#endif
 
 /* }====================================================== */
 
