@@ -822,6 +822,7 @@ static int vfieldplace (VC *V, VR t, const TString *key, VR guard, VPlace *P) {
   Table *h = (Table *)V->example[t];
   const TValue *o;
   if (h != NULL && !isabstkey(o = vseenkey(V, h, key)) && !ISFRESH(t) &&
+      (const char *)o - (const char *)h->node < 1 << 24 &&  /* ('nodenc') */
       (VI(t)->moved || (f && (f->failed & FAILED_EARLY)) || luaJ_givelid(V->R->L, h) == 0))
     guard = WORLDG(VO_KEY, 0, t, vkname(V, key), (int)BARE(nodenc(h, o)), guard);
   else if (!vlayout(V, t, &guard)) return 0;
