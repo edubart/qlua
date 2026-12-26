@@ -32,7 +32,8 @@ int vdom (const VC *V, int a, int b) {
   return a == b;
 }
 
-/* a table has no more room */
+/* the region cannot be compiled, nor if one instruction is left to tier 1: mostly a table
+   has no more room */
 int vfull (VC *V, const char *why) {
   V->full = 1;
   return fail(V->R, why);

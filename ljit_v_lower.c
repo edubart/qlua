@@ -694,29 +694,6 @@ int vsimple (Instruction i) {
   }
 }
 
-/* does the instruction at 'pc' raise an error, as an operand is known to be nil? */
-static int vraises (VC *V, int pc) {
-  Instruction i = VF->code[pc];
-  OpCode op = GET_OPCODE(i);
-  int n = op >= OP_ADD && op <= OP_SHR ? 2 : op == OP_LT || op == OP_LE ? 3 :
-          (op >= OP_LTI && op <= OP_GEI) ? 4 : op == OP_GETTABLE || op == OP_GETI ||
-          op == OP_GETFIELD || op == OP_SELF || (op >= OP_ADDI && op <= OP_SHRI) ||
-          op == OP_UNM || op == OP_LEN;
-  int k, regs[3];  /* (n: B; B and C; A and B; A) */
-  if (n == 0) return 0;  /* (others may have no B) */
-  regs[0] = n < 3 ? GETARG_B(i) : GETARG_A(i);
-  regs[1] = n == 2 ? GETARG_C(i) : GETARG_B(i);
-  for (k = 0; k < (n == 4 ? 1 : n == 3 ? 2 : n); k++) {
-    VR r = RDW(regs[k]);
-    if (VI(r)->ty == TY_NIL && !(VI(r)->op == VO_SLOT && VI(r)->guess == 0 &&
-                                 V->bl[VI(r)->block].era != 0)) {  /* (no guess) */
-      VDECIDED(r);
-      return 1;
-    }
-  }
-  return 0;
-}
-
 /* the instruction in work is refused, for the reason 'why' or one that is known */
 static int vrefuse (VC *V, const char *why) {
   if (why) V->R->why = why;
@@ -868,7 +845,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
   /* (for when it is refused later) */
   vremember(V, &V->lp[V->f == 0 ? 0 : VMAXLOOP + F->depth]);
   if (op != OP_JMP) vsnapnow(V);  /* (early: before there are values between instructions) */
-  if (vraises(V, pc) || viserror(V, pc)) {
+  if (viserror(V, pc)) {
     vexit(V, pc, EX_T1); V->dead = 1;
     return pc + 1;
   }
