@@ -69,7 +69,7 @@ do
   for i = 1, 8 do print(run(os, 1000 + i)) end
   local n = 0
   os[7] = setmetatable({}, {__index = function (t, k) n = n + 1; return cs[3].get end})
-  os[9] = setmetatable({}, {__index = {get = math.max}})
+  os[9] = setmetatable({}, {__index = {get = function (o, x) return -x end}})
   for i = 1, 4 do print(run(os, 200 + i), n) end
   os[11] = {}
   print(pcall(run, os, 200))

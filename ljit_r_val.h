@@ -275,6 +275,7 @@ typedef struct VFrame {
                           for a tail call */
   int depth, tail;     /* tail: it was entered by a tail call */
   int mm;              /* called by an instruction that is no call */
+  int pcall;           /* 1: 'pcall' calls it, 2: something in what that calls */
   int self;            /* its function is the region's own closure */
   int res, want;       /* the slot for its results, and how many, or -1: all */
   int va;              /* of one with '...': so many slots before it have its function
@@ -2144,6 +2145,8 @@ static int vt1 (VC *V, int pc) {
   VState st;
   const Proto *q = NULL;
   int kind;
+  if (VF->pcall && !luaJ_mutated("t2.val.pcallt1")) return fail(R, "v:pcall");  /* (it may
+                                                    raise an error; nothing else does) */
   if (op == OP_TFORPREP && pc + 2 + GETARG_Bx(i) > V->fr[0].sc->e)
     return fail(R, "v:loops");  /* (a 'break' of it ends the region) */
   kind = op == OP_CALL ? vdirect(V, pc, &q) : 0;
@@ -4154,6 +4157,11 @@ static int vexitcode (VC *V, Exit *x) {
   }
   if (!x->pushed && !vpush(V, s->f)) return 0;
   if (s->open && slotitem(R, JIT_ST_tr_settop, s->open - V->fr[s->f].off) < 0) return 0;
+  if (V->fr[s->f].pcall) {  /* the rest of it, in C and with a handler */
+    if (!(t = item(R, JIT_ST_tr_pcrest))) return 0;
+    t->pc0 = ADDR(u);
+    return 1;
+  }
   if (x->room) {  /* for the frames and values in memory */
     if (!(t = item(R, JIT_ST_tr_moreroom))) return 0;
     t->pc0 = ADDR(u + 1);

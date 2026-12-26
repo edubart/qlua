@@ -261,10 +261,12 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail, int alt) {
   if (VI(fn)->ty != TY_FN || (cl = (const LClosure *)V->ex[fn]) == NULL)
     return fail(R, "v:function");
   if (b < 1 || (tail && V->f == 0)) return fail(R, "v:tail call");
-  if ((cl->p->flag & PF_VATAB) || F->depth + !tail > VMAXDEPTH ||
+  if ((cl->p->flag & PF_VATAB) || F->depth + !tail + (N->pcall == 1) > VMAXDEPTH ||
       (N->mm && isvararg(cl->p))) return fail(R, "v:callee");
   for (k = 1, n = cl->p->sizecode; k < V->nfr; k++) n += V->fr[k].sc->p->sizecode;
   if (n > VMAXINL) return fail(R, "v:size");
+  if (N->pcall && (cl->p->sizep > 0 || isvararg(cl->p) || (F->pcall && N->pcall == 1 && !tail)))
+    return fail(R, "v:pcall");  /* (its slots move: 'luaJ_h_pushpcall') */
   n = cl->p->numparams;
   for (f = V->f; f >= 0; f = V->fr[f].parent)
     self += (V->fr[f].sc->p == cl->p);
@@ -288,7 +290,7 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail, int alt) {
     V->st.s[off - 1] = fn;
     N->parent = F->parent; N->callpc = F->callpc; N->depth = F->depth;
   }
-  else { N->parent = V->f; N->callpc = pc; N->depth = F->depth + 1; }
+  else { N->parent = V->f; N->callpc = pc; N->depth = F->depth + 1 + (N->pcall == 1); }
   N->tail = tail;
   N->back = V->f; N->backpc = pc;
   if (N->depth > V->er[V->st.era].depth) V->er[V->st.era].depth = N->depth;
@@ -350,20 +352,30 @@ static int vcall (VC *V, int pc) {
   int a = GETARG_A(i), b = GETARG_B(i), tail = (GET_OPCODE(i) == OP_TAILCALL), alt = 0;
   VR fn;
   if (V->nfr >= VMAXFR) return fail(V->R, "v:frames");
-  N->mm = ISITER(i); N->want = GETARG_C(i) - 1;
+  N->mm = ISITER(i); N->want = GETARG_C(i) - 1; N->pcall = F->pcall ? 2 : 0;
   if (N->mm) {
     VR *ra = &V->st.s[F->off + a];
     ra[5] = RDO(a + 3); ra[4] = RDO(a + 1); ra[3] = RD(a);
     a += 3; b = 3; N->want++;
   }
   N->res = F->off + a;
-  if (tail) { N->mm = F->mm; N->want = F->want; N->res = F->res; }
+  if (tail) { N->mm = F->mm; N->want = F->want; N->res = F->res; N->pcall = F->pcall; }
   fn = RD(a);
   if (V->R->why) return 0;
   if (!N->mm && VI(fn)->ty == TY_FN) alt = vchoose(V, pc, fn);
   if (b == 0) b = V->st.open - (F->off + a);
   V->st.open = 0;
   if (V->R->why) return 0;
+  if (VI(fn)->ty == TY_CFN && b > 1 && N->want >= 0 && !tail && !N->mm && !F->pcall) {
+    VR f = RD(a + 1);
+    if (VI(f)->ty == TY_FN && V->ex[f] && V->ex[fn] == (void *)(uintptr_t)luaJ_pcall) {
+      (void)vkfn(V, fn);
+      if (V->room < F->off + a + 3 + LUA_MINSTACK) V->room = F->off + a + 3 + LUA_MINSTACK;
+      N->pcall = 1; V->mm = 1;
+      return venter(V, pc, f, a + 1, b - 1, 0, 0);
+    }
+    if (V->R->why) return 0;
+  }
   if (VI(fn)->ty == TY_CFN || VI(fn)->ty == TY_CCL) return vlibcall(V, pc, b - 1);
   return venter(V, pc, fn, a, b, tail, alt);
 }
@@ -420,7 +432,7 @@ static int vevcall (VC *V, int pc, VR fn, VR x, VR y, VR z, int res) {
   int a = F->sc->p->maxstacksize, s = F->off + a;
   if (fn == 0) return fail(V->R, "v:operand");
   if (V->R->why || V->nfr >= VMAXFR || !vtop(V, s + 4)) return fail(V->R, "v:frames");
-  N->mm = 1; N->want = (z == 0); N->res = F->off + res;
+  N->mm = 1; N->want = (z == 0); N->res = F->off + res; N->pcall = F->pcall ? 2 : 0;
   V->st.s[s] = fn; V->st.s[s + 1] = x; V->st.s[s + 2] = y; V->st.s[s + 3] = z ? z : VDEAD;
   return venter(V, pc, fn, a, 3 + (z != 0), 0, 0);
 }
@@ -485,6 +497,7 @@ static int vreturn (VC *V, int pc) {
   int k, f = V->f, func = VFUNC(F), to = F->res, want = F->want;
   if (n < 0) n = V->st.open - (F->off + GETARG_A(i));
   V->st.open = 0;
+  if (F->pcall == 1 && want > 0) { V->st.s[to++] = vkbool(V, 1); want--; }
   if (want < 0) {
     want = n; V->st.open = (VR)(to + n);
     if (!vtop(V, to + n)) return 0;
@@ -510,13 +523,13 @@ static int vreturn (VC *V, int pc) {
 }
 
 /* (code) the frames of inlined functions up to 'f' */
-static int vpush (VC *V, int f) {
+static int vpushto (VC *V, int f, const VFrame *to) {
   const VFrame *F = &V->fr[f], *P;
   const Proto *p;
   Item *t;
   if (f == 0) return 1;
   P = &V->fr[F->parent]; p = P->sc->p;
-  if (!vpush(V, F->parent) || !(t = item(V->R, JIT_ST_tr_push))) return 0;
+  if (!vpushto(V, F->parent, to) || !(t = item(V->R, JIT_ST_tr_push))) return 0;
   t->rb = SLOTS(F->off - P->off);
   t->a = SLOTS(F->sc->p->maxstacksize);
   t->cs = (uint32_t)(F->want + 1) | (F->tail ? (uint32_t)CIST_TAIL : 0);
@@ -528,12 +541,20 @@ static int vpush (VC *V, int f) {
     t->cs = (uint32_t)((const char *)luaJ_pcaddr(p, F->callpc + 1) - (const char *)p->jit_entry);
     t->pc1 = ADDR(luaJ_h_mmpost);
   }
+  else if (F->pcall == 1) {  /* and that of 'pcall'; 'to': the innermost one */
+    t->st = JIT_ST_tr_pushpc;
+    t->baked = 1; t->bn[0].off = 0;
+    t->bn[0].lsz = (uint32_t)(2 * (to->off - F->off + to->sc->p->maxstacksize + 1) + F->tail);
+    t->cs = (uint32_t)(F->want + 1) | (uint32_t)CIST_C;
+  }
   else if (F->va) {
     t->st = JIT_ST_tr_pushva;
     t->baked = 1; t->bn[0].off = (uint32_t)(F->va - 1 - F->sc->p->numparams);
   }
   return 1;
 }
+
+static int vpush (VC *V, int f) { return vpushto(V, f, &V->fr[f]); }
 
 /* (code) at the entry or in an era, with the exit 'sn': there is room for 'depth'
    frames and for values in memory */
