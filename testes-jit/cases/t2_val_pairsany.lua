@@ -60,3 +60,21 @@ end
 print(pcall(set, plain, vs, #vs), get(plain, ks, #ks))
 ks[3] = nil
 print(pcall(set, {}, ks, 9))
+
+-- a variable that was a number in the inner loop, and is nil when that starts again
+do
+  local function found (t, u, key)
+    local last = 0
+    for k, v in pairs(t) do
+      for a in next, u do
+        if a == key then last = a end
+      end
+      last = nil
+    end
+    return last
+  end
+  local t, u = {}, {}
+  for i = 1, 7 do t[i * 1000] = i == 6 and "a" or i end
+  for i = 1, 9 do u[0.25 + i] = i % 3 == 0 end
+  for turn = 1, 4 do print(turn, found(t, u, 3.25)) end
+end

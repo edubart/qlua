@@ -998,14 +998,16 @@ static VR vrd (VC *V, VState *q, int s) {
     if (L->phiof[s] == 0) {
       const VFrame *F = &V->fr[L->f];
       VR in = vrd(V, &L->in, s), tag;
-      const uint64_t *was = s >= F->off && s - F->off < VSLOTS && s < VFLD ?
-                            F->seen[L->head - F->sc->h].opt : NULL;
+      const VSeen *was = s >= F->off && s - F->off < VSLOTS && s < VFLD ?
+                         &F->seen[L->head - F->sc->h] : NULL;
+      int num = was && (was->num >> (s - F->off) & 1);
       int has = VI(in)->ty == TY_OPT ? voptty(V, in) : 0;
       if (VI(in)->ty != TY_OPT)
-        for (has = TY_TAB; has > 0 && !(was && was[has - 1] >> (s - F->off) & 1); has--) ;
-      if (VI(in)->ty == TY_WAYS) {  /* (its other operand is a VO_PUT, too) */
+        for (has = TY_TAB; has > 0 && !(was && was->opt[has - 1] >> (s - F->off) & 1); has--) ;
+      if (VI(in)->ty == TY_WAYS || (!has && num && !ISNUM(in))) {  /* (its other operand
+                                                                    is a VO_PUT, too) */
         L->phiof[s] = append(V, VO_ANY, TY_WAYS, 0, 0, 0, vanyto(V, in, L->pre), L->first);
-        V->ity[L->phiof[s]] = V->ity[in];
+        V->ity[L->phiof[s]] = VI(in)->ty == TY_WAYS ? V->ity[in] : TY_NIL;
       }
       else if (has) {  /* (its other operand: 'vclose') */
         VR x = voptof(V, in, has, &tag);
@@ -1014,8 +1016,7 @@ static VR vrd (VC *V, VState *q, int s) {
         tag = append(V, VO_PHI, TY_INT, tag, 0, 0, 0, L->first);
         L->phiof[s] = append(V, VO_OPT, TY_OPT, x, tag, 0, 0, L->first);
       }
-      else if (VI(in)->ty == TY_MIX || (s >= F->off && s - F->off < VSLOTS && s < VFLD &&
-                              F->seen[L->head - F->sc->h].num >> (s - F->off) & 1)) {
+      else if (VI(in)->ty == TY_MIX || num) {
         int f = V->f, cur = V->cur;
         V->f = L->f; V->cur = L->outer;
         in = vfloatof(V, in, &L->in, L->head, &tag);
