@@ -1,4 +1,4 @@
--- numbers of both types loaded as floats ('numload'); late the table has other keys, no such field, a string, an inherited number or another layout
+-- numbers of both types loaded as floats; late the table has other keys, no such field, a string, an inherited number or another layout
 local function deep(n) if n > 0 then return 1 + deep(n - 1) end return 0 end
 local function what(f, ...) local ok, r = pcall(f, ...) return ok and tostring(r) or (r:gsub("^[^:]*:%d+: attempt to ", "")) end
 local meta = {__index = function(_, k) return k == "x" and 100 or 200.5 end}

@@ -6,9 +6,8 @@
 ** Owns: FORPREP (TARGET = loop exit), FORLOOP (TARGET = back-edge,
 ** trap poll), TFORPREP (TARGET = the TFORCALL), TFORCALL, TFORLOOP
 ** (TARGET = back-edge).
-** Helpers: ljit_r_loop.c (FORPREP) and ljit_r_call.c (TFORCALL); the family
-** has no variants (no selector).  See the family author guide at the top of
-** ljit_stencil.h.
+** The helper of TFORCALL is in ljit_r_call.c; the family has no variants (no
+** selector).  See the family author guide at the top of ljit_stencil.h.
 */
 
 #define ljit_s_loop_c
@@ -31,9 +30,8 @@ lua_Unsigned t_turns (lua_Unsigned n, lua_Unsigned d) {
 }
 
 /*
-** OP_FORPREP: inline integer loop with an integer limit (the 'forprep'
-** and 'forlimit' of lvm.c specialized); anything else (float loops,
-** coercions, errors, zero step) in the helper, after 'savestate'.
+** OP_FORPREP for integers ('forprep' and 'forlimit' of lvm.c specialized);
+** the interpreter does any other (float loops, coercions, errors, step 0).
 ** TARGET = pc + Bx + 2 (skip the loop).
 */
 JIT_STENCIL(FORPREP) {
@@ -61,17 +59,13 @@ JIT_STENCIL(FORPREP) {
       count = t_turns(count, l_castS2U(-(step + 1)) + 1u);
     }
     else
-      goto slow;  /* step zero: error raised by the helper */
+      JIT_GOTO(X0);  /* step zero: an error */
     chgivalue(s2v(ra), l_castU2S(count));  /* change init to count */
     setivalue(s2v(ra + 1), step);  /* change limit to step */
     chgivalue(s2v(ra + 2), init);  /* change step to init */
     JIT_NEXT();
   }
- slow: ;
-  JIT_SAVESTATE();  /* in case of errors */
-  if (luaJ_h_forprep(L, ra))
-    JIT_GOTO(TARGET);  /* skip the loop */
-  JIT_NEXT();
+  JIT_GOTO(X0);
 }
 
 

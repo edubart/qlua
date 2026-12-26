@@ -405,7 +405,7 @@ static int vcmpany (VC *V, int pc, VR x) {
     else if (VI(y)->ty == TY_STR && (k = vtypename(V, x, (const TString *)V->ex[y])) >= 0)
       return vtest(V, pc, VI(x)->b, vkint(V, k), VC_EQ);
   }
-  if (vseveral(V)) {
+  if (vfactat(V, siteof(VF->code + pc, AT_OPERAND))) {  /* one had several types */
     VR y = vright(V, i, 1);
     if (VI(x)->ty == TY_WAYS || VI(y)->ty == TY_WAYS) {
       x = vways(V, x); y = vways(V, y);
@@ -488,9 +488,15 @@ static int vcmptab (VC *V, int pc, VR x, VR y) {
   return vevcall(V, pc, fn, x, y, 0, VF->sc->p->maxstacksize);
 }
 
-/* 'x < y' or 'x <= y' at 'pc' by a metamethod */
+/* 'x < y' or 'x <= y' at 'pc' by a metamethod.  With nil it is an error or, more likely,
+   a field seen too early: the region leaves there and learns its type.  (Not where one is
+   a constant: programs gain and lose by what else is inlined then) */
 static int vcmpevent (VC *V, int pc, VR x, VR y, int cond) {
   Instruction i = VF->code[pc];
+  if (GET_OPCODE(i) < OP_LTI && (VI(x)->ty == TY_NIL || VI(y)->ty == TY_NIL)) {
+    vexit(V, pc, EX_T1); V->dead = 1;
+    return 1;
+  }
   if (GET_OPCODE(i) >= OP_LTI && GETARG_C(i)) y = vtoflt(V, y);
   if (!ISNUM(x) && VI(x)->ty != TY_TAB && !VISOBJ(x)) return fail(V->R, "v:compare");
   if (V->R->why) return 0;

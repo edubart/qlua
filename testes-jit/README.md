@@ -122,7 +122,7 @@ line prints its rerun command.
 
   The mm generator (`fuzzgen_mm.lua`) writes loops over objects with metamethods that are Lua functions, mostly `__index` functions that give methods, and brings other objects, methods, upvalues, yields, errors, hooks and the limit of C calls late.
 
-  The virt generator (`fuzzgen_virt.lua`) writes loops over a small class of its own, whose constructors, methods and operators are random: objects that are not needed, or needed late (another path, an exit, a yield, an error, a closure, a collection), with fields that are missing, nil, constants, functions or other objects, two classes and userdata. With `LUA_JIT_VIRTUAL=1` in the environment a test build (`-DLUAJ_T2CHECK` or the mutate build) also keeps tables virtual where that does not pay, which reaches much more of the code that creates them late.
+  The virt generator (`fuzzgen_virt.lua`) writes loops over a small class of its own, whose constructors, methods and operators are random: objects that are not needed, or needed late (another path, an exit, a yield, an error, a closure, a collection), with fields that are missing, nil, constants, functions or other objects, two classes and userdata.
 
   The obj generator (`fuzzgen_obj.lua`) writes loops over objects that lead to each other: methods and metamethods that return objects, chains `o:a():b()`, objects in upvalues, several names of one object, behind `__index` functions and tables. (The mm generator has methods with scalar results only.)
 

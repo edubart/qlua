@@ -316,6 +316,7 @@ LUAJ_FUNC int luaJ_select_table (JitCtx *J, int pc);
 /* tier-2 emitter support (ljit.c, for ljit_v.c) */
 LUAJ_FUNC const JitStencil *luaJ_stencil (int st);
 LUAJ_FUNC uint32_t luaJ_t1saw (const Proto *p, int pc);
+LUAJ_FUNC int luaJ_t1moved (const Proto *p, int pc);
 LUAJ_FUNC int luaJ_findstencil (const char *name, uint32_t h);
 LUAJ_FUNC unsigned char *luaJ_codealloc (lua_State *L, size_t size);
 LUAJ_FUNC int luaJ_codeseal (lua_State *L, unsigned char *code, size_t size);
@@ -340,8 +341,6 @@ LUAJ_FUNC const void *luaJ_postaddr (const Proto *p, int pc);
 
 
 /* metamethods that are Lua functions, called without C (ljit_r_mm.c) */
-LUAJ_FUNC CallInfo *luaJ_mmframe (lua_State *L, CallInfo *ci, const TValue *f,
-    const TValue *p1, const TValue *p2, const TValue *p3, void *cont);
 LUAJ_FUNC CallInfo *luaJ_mmget (lua_State *L, CallInfo *ci, const TValue *t,
     TValue *key, StkId val, lu_byte tag, void *cont);
 LUAJ_FUNC CallInfo *luaJ_mmset (lua_State *L, CallInfo *ci, const TValue *t,
@@ -454,10 +453,6 @@ LUAJ_HELPER void luaJ_h_concat (lua_State *L, CallInfo *ci, StkId ra,
                                 unsigned int n);
 LUAJ_HELPER void luaJ_h_close (lua_State *L, CallInfo *ci, StkId ra);
 LUAJ_HELPER void luaJ_h_tbc (lua_State *L, CallInfo *ci, StkId ra);
-LUAJ_HELPER l_noret luaJ_h_errnnil (lua_State *L, CallInfo *ci,
-                                    unsigned int bx) LUAJ_COLD;
-/* loop */
-LUAJ_HELPER int luaJ_h_forprep (lua_State *L, StkId ra) LUAJ_COLD;
 /* mm */
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_mmpost (lua_State *L, CallInfo *ci,
                                             StkId base);

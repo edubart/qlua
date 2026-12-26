@@ -1,8 +1,8 @@
 -- Regions: 'o:a():b()' with '__index' functions.  What the first method
 -- returns is in a register of its dead frame, which is where the frame of the
--- '__index' function of the second call goes: 'lowmm' must look for the object
+-- '__index' function of the second call goes: the region must look for the object
 -- after it gave the copies of these slots their values, not before.
--- (The third function: an object with a known method, 'lowself'.)
+-- (The third function: an object with a known method.)
 local P = {}
 function P.next (o, i) return o.nxt end
 function P.get (o) return o.v end

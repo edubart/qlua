@@ -1,6 +1,6 @@
 -- '/', '%', '//' and '^' of floats with numbers known when a loop is compiled:
 -- a power of 2 as divisor (t2_fcallp), as a constant, in a slot or an outer
--- variable ('samediv'); and powers and quotients of known numbers ('divisor')
+-- variable; and powers and quotients of known numbers ('divisor')
 local huge, tiny = math.huge, 0x1p-1074
 local vals = {
   0.0, -0.0, 1.0, -1.0, 3.0, -3.0, 0.1, -0.1, 255.5, -255.5, 256.0, -256.0, 8191.0,

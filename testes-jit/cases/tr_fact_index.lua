@@ -31,7 +31,7 @@ for _, st in ipairs(STORE) do for _, use in ipairs(USE) do
 end end
 
 -- the item's variable is a copy of the index when the next item is loaded
--- ('lowipairs'; without its guard only the self-check, -DLUAJ_T2CHECK, sees it)
+-- (without its guard only the self-check, -DLUAJ_T2CHECK, sees it)
 local function copy (t) local s = 0.0
   for q = 1, 4 do
     for i, v in ipairs(t) do s = s * 0.5 + v * v; v = i; s = s + v end

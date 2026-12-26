@@ -1,6 +1,6 @@
 -- tier 2: operands of which nothing is known are taken for integers; the
 -- first that is a float makes the next version take them all for floats, and
--- one more that is an integer, for any number ('noidea' in ljit_v.c),
+-- one more that is an integer, for any number,
 -- instead of one version for each of them.
 -- decide: rejected 0;
 local function get (o, i) return (select(i, table.unpack(o))) end

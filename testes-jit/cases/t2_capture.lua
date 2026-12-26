@@ -1,6 +1,6 @@
 -- Tier 2: a function made by the running one, inlined into it: its upvalues
 -- that are local variables of the running function are slots ('capture').
--- Each call checks that they are these variables, open ('lowcapture').
+-- Each call checks that they are these variables, open.
 
 local N = 3000
 

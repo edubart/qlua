@@ -1,5 +1,5 @@
--- Numbers in upvalues of inlined functions, which a loop keeps in registers
--- ('upslot', ljit_v.c): what gives such an upvalue another value.
+-- Numbers in upvalues of inlined functions, which a loop keeps in registers:
+-- what gives such an upvalue another value.
 local seed, scale, count = 42, 3, 0
 local function random()
   seed = (seed * 3877 + 29573) % 139968

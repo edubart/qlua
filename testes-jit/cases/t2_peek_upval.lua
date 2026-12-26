@@ -1,5 +1,5 @@
 -- tier 2: an upvalue of an INLINED callee, which has more of them than the
--- function around it, changes its type: 'loadtype' (ljit_v.c) only knows
+-- function around it, changes its type: the region only knows
 -- the closure of the region, and must not be asked
 local a, b, c, d, e, x = 1, 2, 3, 4, 5, 1
 local function get(k) return a + b + c + d + e + x * k end

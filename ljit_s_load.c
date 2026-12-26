@@ -161,9 +161,7 @@ JIT_STENCIL(TBC) {
 
 
 JIT_STENCIL(ERRNNIL) {
-  if (jit_unlikely(!ttisnil(JIT_vRA))) {
-    JIT_SAVEPC();
-    luaJ_h_errnnil(L, ci, (unsigned int)JIT_U32(BX));
-  }
+  if (jit_unlikely(!ttisnil(JIT_vRA)))
+    JIT_GOTO(X0);  /* the interpreter raises the error */
   JIT_NEXT();
 }

@@ -1,5 +1,5 @@
 -- '#o' and 'a .. b' of objects whose '__len' and '__concat' are Lua functions:
--- regions go on in these functions ('tryoper', 'lowoper')
+-- regions go on in these functions
 local mt = {}
 mt.__index = mt
 function mt.__len (o) return o.n end

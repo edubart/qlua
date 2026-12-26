@@ -120,20 +120,21 @@ static VR vclassfn (VC *V, VR t, const TString *key, int any) {
 }
 
 /* the method 'key' of 't': by its layout; if that check failed, of its class with any
-   layout; and if that failed too, whatever it has there */
+   layout; and if that failed too, or tier 1 saw several classes, whatever it has there */
 VR vmethod (VC *V, VR t, const TString *key) {
   const TRFact *f = vfact(V, VF->code + V->pc);
-  int failed = f ? f->failed : 0, again = failed & FAILED_AGAIN;
-  int onlyplace = again && f->types == 0 &&
+  int failed = f ? f->failed : 0, istab = (VI(t)->ty == TY_TAB);
+  int onlyplace = f && f->types == 0 &&
                   (failed & (FAILED_OTHER | FAILED_PLACE | FAILED_STUCK)) == FAILED_PLACE;
   VR r;
   if (VI(t)->ty == TY_STR) return vstrself(V, key);
   if (!ISTAB(t)) return 1;
-  if (!again || (onlyplace && VI(t)->ty == TY_TAB)) {
+  if (!istab ? !(failed & FAILED_AGAIN) : !luaJ_t1moved(VF->sc->p, V->pc) &&
+                                (!(failed & (FAILED_AGAIN | FAILED_OTHER)) || onlyplace)) {
     r = vclassfn(V, t, key, failed & (FAILED_AGAIN | FAILED_EARLY));
-    if (V->R->why == NULL || VI(t)->ty != TY_TAB) return r;
+    if (V->R->why == NULL || !istab) return r;
   }
-  if (VI(t)->ty != TY_TAB) return (VR)!fail(V->R, "v:method");
+  if (!istab) return (VR)!fail(V->R, "v:method");
   return vanynamed(V, t, key);
 }
 
@@ -762,7 +763,7 @@ static int vpushto (VC *V, int f, int end) {
           (luaJ_mutated("t2.val.callcm") ? 0 : (uint32_t)F->cm << CIST_CCMT);
   t->pc0 = ADDR(p->code + F->callpc + 1);
   t->pc1 = ADDR(luaJ_postaddr(p, F->callpc));
-  if (F->mm) {  /* as 'luaJ_mmframe' does it */
+  if (F->mm) {  /* as 'mmframe' does it */
     t->st = JIT_ST_tr_pushmm;
     t->baked = 1; t->bn[0].off = t->cs;
     t->cs = (uint32_t)((const char *)luaJ_pcaddr(p, F->callpc + 1) - (const char *)p->jit_entry);

@@ -1,5 +1,5 @@
 -- a small function that stores 'r[k] = v': new items in a loop over 'pairs' do
--- not end its inlining, which the other loop needs ('leaveset')
+-- not end its inlining, which the other loop needs
 collectgarbage("incremental")
 local function put (r, k, v) r[k] = v end
 local t, a, s = {}, {}, 0

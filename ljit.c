@@ -96,6 +96,7 @@ typedef struct JitState {
   int stress;       /* LUA_JIT_STRESS=exit */
   int stats;        /* LUA_JIT_STATS */
   const char *dump; /* LUA_JIT_DUMP: directory for code dumps, or NULL */
+  short st[NUM_OPCODES];  /* default stencil of each opcode, 'jit_st_<OPNAME>' */
   int noroom;       /* 'arenasfreed' + 1 when there was no room, or 0 */
   unsigned char *arena;  /* NULL until the first compilation */
   void *helpers[JIT_NHELPERS + 1];
@@ -133,9 +134,6 @@ static int envint (const char *name, int def) {
 }
 
 
-/* default stencil of each opcode ('jit_st_<OPNAME>'), or JIT_ST_NONE */
-static int jit_default[NUM_OPCODES];
-
 #define jit_stname(i)	(jit_stencil_nblob + jit_stencil_noff[i])
 
 /* the stencil of a name, by the generated hash table 'jit_byname' (numbers + 1;
@@ -147,26 +145,6 @@ int luaJ_findstencil (const char *name, uint32_t h) {
        h = (h + 1) & ((1u << JIT_NAMEBITS) - 1))
     if (strcmp(jit_stname(i - 1), name) == 0) return i - 1;
   return JIT_ST_NONE;
-}
-
-
-/* fill the process-wide tables, once: the first states of two threads may
-   come here together */
-static void inittables (void) {
-  static int once = 0;  /* 1: being filled, 2: filled */
-  int op, none = 0;
-  if (__atomic_load_n(&once, __ATOMIC_ACQUIRE) == 2) return;
-  if (__atomic_compare_exchange_n(&once, &none, 1, 0, __ATOMIC_ACQUIRE,
-                                  __ATOMIC_ACQUIRE)) {
-    for (op = 0; op < NUM_OPCODES; op++) {
-      const char *s = opnames[op];
-      uint32_t h = 0;
-      while (*s != '\0') h = h * 31 + (unsigned char)*s++;
-      jit_default[op] = luaJ_findstencil(opnames[op], h);
-    }
-    __atomic_store_n(&once, 2, __ATOMIC_RELEASE);
-  }
-  else while (__atomic_load_n(&once, __ATOMIC_ACQUIRE) != 2) ;
 }
 
 
@@ -186,6 +164,7 @@ static int threshold (int def) {
 void luaJ_initstate (lua_State *L) {
   global_State *g = G(L);
   JitState *js;
+  int op;
   g->jit = NULL;
   if (envint("LUA_JIT", 1) == 0)
     return;
@@ -206,7 +185,12 @@ void luaJ_initstate (lua_State *L) {
   js->stats = envint("LUA_JIT_STATS", 0);
   js->dump = getenv("LUA_JIT_DUMP");
   if (js->dump != NULL && *js->dump == '\0') js->dump = NULL;
-  inittables();
+  for (op = 0; op < NUM_OPCODES; op++) {
+    const char *s = opnames[op];
+    uint32_t h = 0;
+    while (*s != '\0') h = h * 31 + (unsigned char)*s++;
+    js->st[op] = (short)luaJ_findstencil(opnames[op], h);
+  }
   g->jit = js;
 }
 
@@ -477,7 +461,7 @@ static int selectst (Comp *C, int pc) {
     st = (sj < 0) ? JIT_ST_JMP__back : JIT_ST_JMP;
   }
   if (st == JIT_ST_NONE)
-    st = jit_default[op];
+    st = C->js->st[op];
   if (st == JIT_ST_NONE)
     st = JIT_ST_exit;
   return st;
@@ -903,6 +887,19 @@ uint32_t luaJ_t1saw (const Proto *p, int pc) {
   return p->jit != NULL ? p->jit->saw[pc] : 0;
 }
 
+/* did tier 1 find the field or method of the instruction at 'pc' at more than one place?
+   (Its second cache is used then: T_CACHE3, of a store T_CACHE1) */
+int luaJ_t1moved (const Proto *p, int pc) {
+  int k = 3;
+  switch (GET_OPCODE(p->code[pc])) {
+    case OP_SETFIELD: k = 1; break;
+    case OP_GETFIELD: case OP_SELF: break;
+    default: return 0;
+  }
+  return p->jit != NULL &&
+         p->jit->saw[(pc - p->sizecode) * JIT_NCACHE_N + k] != JIT_NONODE;
+}
+
 static int compile (lua_State *L, JitState *js, Proto *p) {
   int n = p->sizecode;
   int pc, it, entryit, ok = 0;
@@ -1275,37 +1272,29 @@ void luaJ_t2_relink (JitT2Ref *r, const void *to) {
   JitState *js = r->owner->js;
   JitT2Probe *pr = &r->probe;
   const JitStencil *s;
-  unsigned char *lo = NULL, *hi = NULL;
-  int k;
+  size_t size;
+  uint32_t off;
+  int i;
   if (!js->on || pr->code == NULL) return;
   s = &jit_stencils[pr->st];
-  for (k = 0; k < 2; k++) {  /* 0: extent; 1: patch */
-    int i;
-    for (i = 0; i < s->nrel; i++) {
-      const JitReloc *R = &jit_strel(s)[i];
-      unsigned char *P;
-      if (R->target != JIT_T_HOLE || R->id != pr->hole ||
-          (R->offset >= pr->size && R->offset < s->size))
-        continue;
-      P = (R->offset < s->size ? pr->code : pr->cold) + R->offset;
-      if (k == 0) {
-        if (lo == NULL || P - 1 < lo) lo = P - 1;
-        if (hi == NULL || P + 8 > hi) hi = P + 8;
-      }
-      else if (!jit_arch_patch(P, R->kind, (uint64_t)(uintptr_t)to +
-                                           (uint64_t)(int64_t)R->addend))
-        lua_assert(0);  /* (it was patched once with a target as near) */
-      else if (P + 4 == (const unsigned char *)to && P + 4 == pr->code + pr->size)
-        jit_arch_nopjump(P);  /* a prologue falls into pc 0 again */
-    }
-    if (lo == NULL) break;
-    if (k == 0 && !setprot(js, (uint32_t)(lo - js->arena),
-                           (size_t)(hi - lo), JIT_OS_RW))
-      return;  /* (as it was; a dead region leaves by itself: tr_room) */
+  off = (uint32_t)(pr->code - js->arena);
+  size = (size_t)(pr->cold + s->size + s->csize - pr->code);
+  if (!setprot(js, off, size, JIT_OS_RW))
+    return;  /* (as it was; a dead region leaves by itself: tr_room) */
+  for (i = 0; i < s->nrel; i++) {
+    const JitReloc *R = &jit_strel(s)[i];
+    unsigned char *P = (R->offset < s->size ? pr->code : pr->cold) + R->offset;
+    if (R->target != JIT_T_HOLE || R->id != pr->hole ||
+        (R->offset >= pr->size && R->offset < s->size))
+      continue;
+    if (!jit_arch_patch(P, R->kind, (uint64_t)(uintptr_t)to +
+                                    (uint64_t)(int64_t)R->addend))
+      lua_assert(0);  /* (it was patched once with a target as near) */
+    else if (P + 4 == (const unsigned char *)to && P + 4 == pr->code + pr->size)
+      jit_arch_nopjump(P);  /* a prologue falls into pc 0 again */
   }
-  if (lo == NULL) return;
-  (void)jit_arch_flush(lo, (size_t)(hi - lo));
-  if (!setprot(js, (uint32_t)(lo - js->arena), (size_t)(hi - lo), JIT_OS_RX))
+  (void)jit_arch_flush(pr->code, size);
+  if (!setprot(js, off, size, JIT_OS_RX))
     js->on = 0;
 }
 

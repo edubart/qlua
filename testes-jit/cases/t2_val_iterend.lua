@@ -1,4 +1,4 @@
--- A loop whose iterator is called as in tier 1 (LUA_JIT_VAL=2): it ends at the first
+-- A loop whose iterator is called as in tier 1: it ends at the first
 -- nil, not one turn later, also if only the next turn needs the type of its variable.
 local rip = ipairs
 local function next3(t, i) i = i + 1; if i <= 3 then return i, t[i] end end

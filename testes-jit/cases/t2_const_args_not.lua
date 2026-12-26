@@ -1,4 +1,4 @@
--- arguments of inlined functions that look like constants and are none ('argk')
+-- arguments of inlined functions that look like constants and are none
 local N = 400
 local function add (x, k) return x + k end
 local function add3 (x, y, k) return x + y * k end

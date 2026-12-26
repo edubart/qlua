@@ -1,7 +1,7 @@
 -- tier 2: 'return sqrt(o:d2(p))' and 'floor(f(x))': once the call that gives the
 -- last argument is inlined, the library function around it is computed in the
 -- region as well, also in a function that is inlined itself, where its RETURN
--- goes on in the caller ('trycall', 'returns')
+-- goes on in the caller
 local sqrt, floor = math.sqrt, math.floor
 local P = {} P.__index = P
 function P:d2(o) local x, y = self.x - o.x, self.y - o.y return x * x + y * y end

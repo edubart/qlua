@@ -1,5 +1,5 @@
 -- Tables that are loaded more than once in a turn from a place of an object
--- that changes every turn stay in a slot of their own ('kepttab').
+-- that changes every turn stay in a slot of their own.
 -- Mutants: t2.keep.tabst, t2.keep.sum.
 
 local N = 40

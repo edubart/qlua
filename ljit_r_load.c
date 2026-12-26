@@ -4,7 +4,7 @@
 ** See Copyright Notice in lua.h
 **
 ** Of the opcodes of ljit_s_load.c these have a helper: CLOSURE, CONCAT,
-** CLOSE, TBC and ERRNNIL.
+** CLOSE and TBC.
 */
 
 #define ljit_r_load_c
@@ -21,7 +21,6 @@
 #include <string.h>
 
 #include "lapi.h"
-#include "ldebug.h"
 #include "lfunc.h"
 #include "lgc.h"
 #include "lstate.h"
@@ -194,13 +193,6 @@ void luaJ_h_close (lua_State *L, CallInfo *ci, StkId ra) {
 void luaJ_h_tbc (lua_State *L, CallInfo *ci, StkId ra) {
   L->top.p = ci->top.p;
   luaF_newtbcupval(L, ra);
-}
-
-
-/* OP_ERRNNIL with R[A] ~= nil: 'halfProtect(luaG_errnnil(...))' */
-l_noret luaJ_h_errnnil (lua_State *L, CallInfo *ci, unsigned int bx) {
-  L->top.p = ci->top.p;
-  luaG_errnnil(L, clLvalue(s2v(ci->func.p)), cast_int(bx));
 }
 
 #endif
