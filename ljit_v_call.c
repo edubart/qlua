@@ -392,13 +392,17 @@ void vnoway (VC *V) {
   V->dead = 1;
 }
 
+/* what is known of the function: nothing; which it is, from a comparison; or that it has to
+   be the last one of several, which the region checks */
+enum { CALLEE_ANY, CALLEE_KNOWN, CALLEE_LAST };
+
 /* What a call asks for.  'vcall' and 'vevcall' fill it in, 'venter' does it */
 typedef struct VCall {
   int pc;              /* of the instruction */
   VR fn;               /* the function */
   int a, b;            /* that is in register a, and b - 1 arguments after it */
   int tail, mm, cm, pcall, res, want;  /* see 'VFrame' */
-  int alt;             /* see 'vchoose' */
+  int known;           /* CALLEE_... */
 } VCall;
 
 /* why the function 'p' can't be inlined where 'C' calls it, or NULL */
@@ -429,7 +433,7 @@ static int vlevels (const VC *V, const Proto *p) {
    through 'p' are inlined, and then the CALL may still be made ('vnoway') */
 static int vshortcall (VC *V, const VCall *C, const Proto *p, VFrame *N) {
   size_t size = (size_t)C->b * sizeof(VR);
-  if (C->want < 0 || C->tail || C->alt || C->mm || C->cm || C->pcall || isvararg(p) ||
+  if (C->want < 0 || C->tail || C->known || C->mm || C->cm || C->pcall || isvararg(p) ||
       (N->way = vshortway(V, p)) == NULL || (N->in = (VR *)tmem(V->R, size)) == NULL)
     return fail(V->R, "v:recursion");
   N->nin = C->b;
@@ -478,8 +482,8 @@ static int venter (VC *V, const VCall *C) {
                 !isvararg(cl->p) ? 2 : 0) && !vshortcall(V, C, cl->p, N)) return 0;
   if (VI(C->fn)->op == VO_TMP && get->op == VO_GET && get->c)
     voneof(V, get->a, get->c, cl->p);
-  N->guard = C->alt ? vhere(V, V->st.block) : F->guard;
-  N->self = (C->alt != 1 || cl == R->cl) && visproto(V, C->fn, cl, N->guard);
+  N->guard = C->known ? vhere(V, V->st.block) : F->guard;
+  N->self = (C->known != CALLEE_KNOWN || cl == R->cl) && visproto(V, C->fn, cl, N->guard);
   for (k = 0; moved && k < n; k++) args[k] = RDW(C->a + !C->cm + k);
   if (isvararg(cl->p)) va = 1 + (n > cl->p->numparams ? n : cl->p->numparams);
   vfroom(V);
@@ -499,37 +503,48 @@ static int venter (VC *V, const VCall *C) {
   return R->why == NULL;
 }
 
-/* The CALL at 'pc' found functions of several Protos.  Each gets a way of its own: when
-   'vbuild' is through one, it comes back to the CALL for the next.  Of 'fn' it is then
-   known which it is (1), or it has to be the last one (2).  0: nothing is known */
-static int vchoose (VC *V, int pc, VR fn) {
-  unsigned char *alt = &VF->seen[pc - VF->sc->h].alt;
+/* the functions, one of each Proto, that the CALL at 'pc' found, to 'c'.  '*isnew': none
+   of them is that of 'fn', which was seen now */
+static int vcallees (VC *V, int pc, VR fn, LClosure **c, int *isnew) {
   const TRFact *f = V->R->v->fact, *e = f + V->R->v->nfact;
-  LClosure *c[MAXCALLEE], *cl = (LClosure *)V->ex[fn];
-  int n = 0, k = *alt - 1, yes, no;  /* (-1: the first time, 'cl' was seen now) */
-  VPend *p;
-  if (*alt == VREAL) return fail(V->R, "v:call");
-  *alt = 0;
+  const LClosure *cl = (const LClosure *)V->ex[fn];
+  int n = 0;
+  *isnew = 1;
   for (; f < e && VI(fn)->op != VO_FUN; f++)
     if (f->callee && f->key == VF->code + pc &&
         (c[n] = luaJ_keptfn(V->R->L, f->callee)) != NULL) {
-      if (k < 0 && (cl == NULL || cl->p == f->callee)) k = 0;
+      *isnew &= (cl != NULL && cl->p != f->callee);
       n++;
     }
-  if (n == 0 && vfact(V, VF->code + pc) == NULL) return 0;
-  if (k >= 0) V->ex[fn] = cl = c[k];
+  return n;
+}
+
+/* The CALL at 'pc' found functions of several Protos.  Each gets a way of its own: when
+   'vbuild' is through one, it comes back to the CALL for the next.  What is known of 'fn'
+   on this one: CALLEE_... */
+static int vchoose (VC *V, int pc, VR fn) {
+  unsigned char *alt = &VF->seen[pc - VF->sc->h].alt;
+  LClosure *c[MAXCALLEE];
+  int n, isnew, k, yes, no;
+  VPend *p;
+  if (*alt == VREAL) return fail(V->R, "v:call");
+  n = vcallees(V, pc, fn, c, &isnew);
+  k = *alt ? *alt - 1 : isnew ? -1 : 0;  /* (-1: that of 'fn' as it is) */
+  *alt = 0;
+  if (n == 0 && vfact(V, VF->code + pc) == NULL) return CALLEE_ANY;
+  if (k >= 0) V->ex[fn] = c[k];
   if (k == n - 1 || n == 0) {  /* the check is here, not before a loop: 'newcallee' */
     V->st.snap = vsnap(V, pc, &V->st);
-    return luaJ_mutated("t2.val.callee") ? 1 : 2;
+    return luaJ_mutated("t2.val.callee") ? CALLEE_KNOWN : CALLEE_LAST;
   }
   if (V->npend >= VMAXPEND) return vfull(V, "v:ways");
   vbranch(V, VC_EQ, PURE(VO_PTR, TY_INT, fn, 0, (int)offsetof(LClosure, p)),
-          vkint(V, (lua_Integer)(uintptr_t)cl->p), &yes, &no);
+          vkint(V, (lua_Integer)(uintptr_t)((LClosure *)V->ex[fn])->p), &yes, &no);
   p = &V->pend[V->npend++];
   p->f = V->f; p->pc = pc; p->cold = 0; p->st = V->st; p->st.block = (VR)no;
   V->st.block = (VR)yes;
   *alt = (unsigned char)(k + 2);
-  return 1;
+  return CALLEE_KNOWN;
 }
 
 /* 'pcall(f, ...)', the call 'C': it becomes one of f, if that is a Lua function.  0: it is
@@ -566,7 +581,7 @@ int vcall (VC *V, int pc) {
   }
   C.fn = RD(C.a);
   if (V->R->why) return 0;
-  if (!C.mm && VI(C.fn)->ty == TY_FN) C.alt = vchoose(V, pc, C.fn);
+  if (!C.mm && VI(C.fn)->ty == TY_FN) C.known = vchoose(V, pc, C.fn);
   if (V->R->why) return 0;
   if (C.b == 0) C.b = V->st.open - (F->off + C.a);
   V->st.open = 0;
