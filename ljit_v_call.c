@@ -119,15 +119,17 @@ static VR vclassfn (VC *V, VR t, const TString *key, int any) {
   return r;
 }
 
-/* the same for any layout, once that check failed twice, and then for any class */
+/* the method 'key' of 't': by its layout; if that check failed, of its class with any
+   layout; and if that failed too, whatever it has there */
 VR vmethod (VC *V, VR t, const TString *key) {
   const TRFact *f = vfact(V, VF->code + V->pc);
+  int here = f ? f->here : 0, again = here & OWN_AGAIN;
+  int onlyset = again && f->types == 0 && (here & (1 | OWN_SET | OWN_STUCK)) == OWN_SET;
   VR r;
   if (VI(t)->ty == TY_STR) return vstrself(V, key);
   if (!ISTAB(t)) return 1;
-  if (!(f && (f->here & OWN_AGAIN)) || (VI(t)->ty == TY_TAB && f->types == 0 &&
-      (f->here & (1 | OWN_SET | OWN_STUCK)) == OWN_SET)) {
-    r = vclassfn(V, t, key, f && (f->here & (OWN_AGAIN | OWN_EACH)));
+  if (!again || (onlyset && VI(t)->ty == TY_TAB)) {
+    r = vclassfn(V, t, key, here & (OWN_AGAIN | OWN_EACH));
     if (V->R->why == NULL || VI(t)->ty != TY_TAB) return r;
   }
   if (VI(t)->ty != TY_TAB) return (VR)!fail(V->R, "v:method");
@@ -196,13 +198,20 @@ static void vfroom (VC *V) {
   PUREG(VO_FROOM, 0, 0, 0, 0, V->cur ? 0 : vhere(V, V->st.block));
 }
 
+/* that is for the slots before 'end', and in this era for 'depth' frames */
+static void vframes (VC *V, int end, int depth) {
+  VEra *e = &V->er[V->st.era];
+  if (end > V->room) V->room = end;
+  if (depth > e->depth) e->depth = depth;
+}
+
 /* Is it known what the CALL at 'pc' calls: a compiled function, in '*q' (1), or the
    function of the region, which is entered at its start (2)?  With checks of that, and
    that there is room for its frame */
 int vdirect (VC *V, int pc, const Proto **q) {
   TR *R = V->R;
   Instruction i = VF->code[pc];
-  int a = GETARG_A(i), b = GETARG_B(i), k, kind = 1;
+  int a = GETARG_A(i), b = GETARG_B(i), kind = 1;
   VR fn = V->st.s[VF->off + a];
   const LClosure *cl;
   const TRFact *f = vfact(V, VF->code + pc);
@@ -214,10 +223,8 @@ int vdirect (VC *V, int pc, const Proto **q) {
   if (visproto(V, fn, cl, 0) && R->r->fun && R->h == 0 && !isvararg(cl->p) &&
       b > cl->p->numparams && (V->f == 0 || VF->self)) kind = 2;  /* (it copies the caller) */
   else if (cl->p != R->p) usesfn(R, cl->p);  /* (the region lives as long) */
-  k = VF->off + a + b + cl->p->maxstacksize;
-  if (k > V->room) V->room = k;
   vfroom(V);
-  if (VF->depth + 1 > V->er[V->st.era].depth) V->er[V->st.era].depth = VF->depth + 1;
+  vframes(V, VF->off + a + b + cl->p->maxstacksize, VF->depth + 1);
   return kind;
 }
 
@@ -455,7 +462,7 @@ static int venter (VC *V, const VCall *C) {
   const VFrame *F = VF;
   VFrame *N = &V->fr[V->nfr];
   const LClosure *cl = (const LClosure *)V->ex[C->fn];
-  int n = C->b - 1 + C->cm, moved = C->tail || C->cm, k, levels, va = 0, room;
+  int n = C->b - 1 + C->cm, moved = C->tail || C->cm, k, levels, va = 0;
   int off = C->tail ? F->off - F->va : F->off + C->a + 1;  /* (in the place of this one) */
   const VIns *get = VI(VI(C->fn)->a);
   const char *why;
@@ -480,9 +487,7 @@ static int venter (VC *V, const VCall *C) {
   N->back = N->parent = V->f; N->backpc = N->callpc = C->pc;
   N->depth = F->depth + 1 + (C->pcall == 1);
   if (C->tail) { N->parent = F->parent; N->callpc = F->callpc; N->depth = F->depth; }
-  if (N->depth > V->er[V->st.era].depth) V->er[V->st.era].depth = N->depth;
-  room = F->off + C->a + 1 + n + va + cl->p->maxstacksize;  /* (what a call asks for) */
-  if (room > V->room) V->room = room;
+  vframes(V, F->off + C->a + 1 + n + va + cl->p->maxstacksize, N->depth);
   V->level |= (levels > 0);
   V->mm |= N->mm;  /* (it counts as a C call) */
   vparams(V, N, C->fn, moved ? args : NULL, n);
@@ -538,13 +543,12 @@ static int vchoose (VC *V, int pc, VR fn) {
    none */
 static int vispcall (VC *V, VCall *C) {
   VR f;
-  int room = VF->off + C->a + 3 + LUA_MINSTACK;
   if (VI(C->fn)->ty != TY_CFN || V->ex[C->fn] != (void *)(uintptr_t)luaJ_pcall ||
       C->b < 2 || C->want < 0 || C->tail || C->mm || C->pcall) return 0;
   f = RD(C->a + 1);
   if (VI(f)->ty != TY_FN || V->ex[f] == NULL) return 0;
   (void)vkfn(V, C->fn);
-  if (V->room < room) V->room = room;
+  vframes(V, VF->off + C->a + 3 + LUA_MINSTACK, 0);
   C->fn = f; C->a++; C->b--; C->pcall = 1;
   V->mm = 1;
   return 1;
