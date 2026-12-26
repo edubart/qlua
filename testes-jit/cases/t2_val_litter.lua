@@ -39,6 +39,17 @@ local T = {
     repeat local x = {} until w[1] == nil or not go()
     done = (w[1] == nil)
   end,
+  function ()  -- (no way out but an error)
+    local ok, e = pcall(function ()
+      for i = 1, math.maxinteger do
+        local t = {i}
+        if done or n > 3000000 then error("x", 0) end
+        n = n + 1
+      end
+    end)
+    assert(not ok and e == "x")
+  end,
+  function () while go() do local x = assert({}) end end,  -- (made for 'assert', not used)
 }
 for r = 1, 4 do
   for i = 1, #T do
@@ -52,3 +63,9 @@ local m = collectgarbage("count")
 for r = 1, 3 do arm(); T[1](); T[4]() end
 collectgarbage(); collectgarbage()
 print(math.abs(collectgarbage("count") - m) < 100)
+-- with the collector stopped memory grows
+collectgarbage("stop")
+m = collectgarbage("count"); n = 0
+while n < 3000000 and collectgarbage("count") < m + 300 do local t = {}; n = n + 1 end
+print(n < 3000000)
+collectgarbage("restart")

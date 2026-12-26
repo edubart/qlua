@@ -472,7 +472,8 @@ static int vlateorder (const VOb *o, int j, int i, int *last) {
 static int vsameob (VC *V, const VState *q, VR r, const VState *z, VR p) {
   const VOb *o = OB(r), *w = OB(p);
   int j, i, n = 0, last = -1;
-  if (!vsametpl(o->tpl, w->tpl)) return 0;
+  if (!vsametpl(o->tpl, w->tpl) ||
+      (o->bare != w->bare && !luaJ_mutated("t2.obj.bareways"))) return 0;
   for (j = 0; j < w->n; j++) n += (z->s[w->f[j].name] != 0);
   for (j = 0; j < o->n; j++) {
     if (q->s[o->f[j].name] == 0) continue;
@@ -602,7 +603,8 @@ static int vobnext (VC *V, const VLoop *L, const VHeld *held, VR h, VR v) {
   if (v != h && !(VISOBJ(v) && o->loop == (int)(L - V->loops) &&
                   (held->n[VI(v)->k] == 1 || luaJ_mutated("t2.obj.shared")))) return 0;
   w = OB(v);
-  if (!vsametpl(o->tpl, w->tpl)) return 0;
+  if (!vsametpl(o->tpl, w->tpl) ||
+      (o->bare != w->bare && !luaJ_mutated("t2.obj.bareways"))) return 0;
   for (j = 0; j < w->n; j++)
     if (V->st.s[w->f[j].name] != 0 && vobname(o, &w->f[j]) < 0) return 0;
   for (j = 0; j < o->n; j++) {

@@ -474,6 +474,16 @@ static int vafter (VC *V, const VLoop *L, int b) {
   return 1;
 }
 
+/* may 'L' wait for a finalizer?  A 'for' does if it has a way out, or so many turns that an
+   error or a yield has to end it */
+static int vwaits (const VC *V, const VLoop *L) {
+  const TValue *o;
+  if (L->a < 0 || L->left) return 1;
+  o = frameval(V->R, L->a);
+  return (ISK(L->count) && KINT(L->count) >> 32 != 0) ||
+         (o != NULL && ttisinteger(o) && ivalue(o) >> 32 != 0);
+}
+
 /* the end of the turn of the current loop, at 'pc'.  -1: a value does not fit into that
    of its start, or an object ('V->bad') has to be a table before it: 'vreopen' */
 static int vclose (VC *V, int pc) {
@@ -509,8 +519,7 @@ static int vclose (VC *V, int pc) {
   }
   b = V->st.block;
   V->blocks[b].snap = poll;
-  if (L->a < 0 || L->left)  /* (it may wait for a finalizer) */
-    VI(append(V, VO_LITTER, 0, 0, 0, 0, L->first, b))->exit = poll;
+  if (vwaits(V, L)) VI(append(V, VO_LITTER, 0, 0, 0, 0, L->first, b))->exit = poll;
   L->last = (VR)(V->nblocks - 1);
   V->blocks[b].succ[0] = L->first; V->blocks[L->first].pred[1] = (VR)b; V->blocks[L->first].np = 2;
   if (L->a >= 0) {
@@ -572,6 +581,9 @@ int vforprep (VC *V, int pc) {
     if (ISK(c) && ISK(by)) c = vconstint(V, KINT(c) / KINT(by));
     else c = vintarith(V, VO_IDIV, c, by);
   }
+  if (!ISK(c) && !vleft(VF->code, pc + 1, FORPREPTO(pc, i) - 1) &&
+      !luaJ_mutated("t2.val.forever"))
+    PURE(VO_GE, 0, vconstint(V, 0xffffffff), c, 0);  /* (see 'vwaits') */
   V->st.s[s] = c; V->st.s[s + 1] = step; V->st.s[s + 2] = init;
   return V->R->why == NULL;
 }

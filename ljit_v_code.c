@@ -594,7 +594,8 @@ static int vunmade (const VC *V, VR r, int to) {
   VR t;
   memset(on, 0, sizeof(on));
   for (t = V->chain[VO_NEW]; t; t = VI(t)->prev)
-    if (VI(t)->k == VI(r)->k) on[VI(t)->block] = 2;
+    if (VI(t)->k == VI(r)->k && (V->need[t] || luaJ_mutated("t2.val.litterneed")))
+      on[VI(t)->block] = 2;
   for (on[b] |= 1; b < to; b++) {
     const VBlock *B = &V->blocks[b];
     if (on[b] != 1) continue;

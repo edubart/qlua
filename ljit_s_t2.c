@@ -538,7 +538,9 @@ T2_STENCIL(tr_nodue) {
 T2_STENCIL(tr_litter) {
   global_State *g = G(L);
   g->GCtotalbytes -= (l_mem)JIT_U32(A);
-  if (jit_unlikely((g->GCdebt -= (l_mem)JIT_U32(A)) <= 0) && gcrunning(g)) T2_GOTO(X0);
+  if (jit_unlikely((g->GCdebt -= (l_mem)JIT_U32(A)) <= 0) &&
+      !(g->gcstp & ~GCSTPUSR)) T2_GOTO(X0);  /* (stopped by the user: the turns there make
+                                                tables, for loops that wait for memory) */
   T2_NEXT(); }
 /* an iterator may be called: it counts as a C call */
 T2_STENCIL(tr_ccalls) {
