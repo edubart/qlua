@@ -1722,7 +1722,8 @@ JIT_STENCIL(vsub_5_##k) {  \
     T_COLDREGS();  \
     T2_KEEP(r = luaJ_h_substr(L, s, I(5), j))  \
     FDEADS(k) FDEAD(k,7)  \
-    if (jit_unlikely(r == NULL)) JIT_GOTO(X0); }  \
+    if (jit_unlikely(r == NULL)) JIT_GOTO(X0);  \
+    I(5) = (lua_Integer)(uintptr_t)r; JIT_NEXT(); }  /* (else floats are copied) */  \
   I(5) = (lua_Integer)(uintptr_t)r; JIT_NEXT(); }
 EACHF(VSUB) VSUB(7)
 #define VSTR2  \
