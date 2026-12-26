@@ -424,7 +424,7 @@ static int vcompare (VC *V, int pc) {
   }
   else if (VI(x)->ty == TY_STR && VI(y)->ty == TY_STR) {
     if (x == y && eq) { x = y = vkbool(V, 1); }
-    else if (!eq || !vshort(V, x) || !vshort(V, y)) {
+    else if (!eq || !(vshort(V, x) || vshort(V, y))) {  /* (a long one is no short one) */
       int le = (op == OP_LE);  /* x <= y: not y < x */
       x = eq ? PURE(VO_LIB, TY_BOOL, x, y, VL_EQ) :
           WORLD(VO_LIB, TY_BOOL, le ? y : x, le ? x : y, VL_LESS);  /* (the locale) */

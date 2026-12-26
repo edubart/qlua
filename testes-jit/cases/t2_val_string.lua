@@ -35,6 +35,7 @@ local function order (S, n)
     if x > y then c = c + i end
     if x == y then d = d + i end
     if x ~= long then d = d + 100 end
+    if x == "ab" then d = d + 50 end  -- (one is short: no call)
     if x >= "b" then d = d * 2 & 0xffff end
   end
   return a, b, c, d
