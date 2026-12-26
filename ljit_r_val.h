@@ -1797,6 +1797,11 @@ static VR vinheritm (VC *V, VR m, const TString *key) {
   }
   return vkbits(V, TY_NIL, 0);
 }
+/* (that of an example, 'vreal', has the tag of its type, but maybe no object) */
+static void vrawcopy (TValue *o, const TValue *from) {
+  o->value_ = from->value_; settt_(o, rawtt(from));
+}
+
 /* field 'key', a string or an object, of tables of more than one layout, or what their
    metatables lead to.  'f->slot': the types that were seen */
 static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
@@ -1811,7 +1816,8 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
   for (i = 0; h != NULL && i < 8; i++) {
     const TValue *ix;
     setnilvalue(o);
-    luaH_get((Table *)(uintptr_t)h, &k, o);
+    if (ttisshrstring(&k)) vrawcopy(o, luaH_Hgetshortstr((Table *)(uintptr_t)h, tsvalue(&k)));
+    else luaH_get((Table *)(uintptr_t)h, &k, o);
     if (!ttisnil(o) || h->metatable == NULL) break;
     ix = luaH_Hgetshortstr(h->metatable, VEVENT(V, TM_INDEX));
     if (ttisnil(ix)) break;
@@ -1821,7 +1827,7 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
   if (all != NULL && ttisnil(o)) {  /* what others have there it may have later */
     for (i = 0; i < 64 && i < (int)sizenode(all) && isempty(gval(gnode(all, i))); i++) ;
     if (i < 64 && i < (int)sizenode(all)) {
-      setobj(V->R->L, o, gval(gnode(all, i)));
+      vrawcopy(o, gval(gnode(all, i)));
       seen |= 1 << vtypeof(o) | 1 << TY_NIL;
     }
     i = 0;
