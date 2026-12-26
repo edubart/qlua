@@ -729,6 +729,8 @@ int luaJ_f_calls (lua_State *L, StkId a, int n) {
   if (!ok("pcall.gc", g->GCdebt > 0) || L->hookmask || ci->next == NULL ||
       L->stack_last.p - L->top.p < JIT_CALLROOM - 8) return REFUSE;
   g->gcstp |= GCSTPGC; g->gcstopem = 1; L->errfunc = 0;
+  /* an error looks for the line in the frame of the region, which need not have a pc */
+  ci->u.l.savedpc = clLvalue(s2v(ci->func.p))->p->code + 1;
   st = luaD_rawrunprotected(L, docall, a);
   if (l_unlikely(st != LUA_OK)) {
     L->ci = ci; L->allowhook = hooks;

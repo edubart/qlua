@@ -109,7 +109,8 @@ static int vckmem (lua_State *L, StkId s, int n) {
 static VR vverify (VC *V, int op, int ty, int a, int b, int c, int k, int mem, VR r, int how) {
   int isval = op == VO_LOAD || op == VO_PTR;
   VR u;
-  if (vckoff() || V->R->why || ty == TY_NIL || VI(r)->op == VO_NUM || VI(r)->ty == TY_NIL)
+  if (vckoff() || V->R->why || ty == TY_NIL || VI(r)->op == VO_NUM || VI(r)->ty == TY_NIL ||
+      luaP_isIT(VF->code[V->pc]))  /* (that needs L->top, which the call does not keep) */
     return r;
   if (isval ? VI(r)->ty != ty
             : op != VO_TAG && op != VO_LID && op != VO_BOUND && op != VO_ALL) return r;
