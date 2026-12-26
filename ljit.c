@@ -139,12 +139,10 @@ static int jit_default[NUM_OPCODES];
 #define jit_stname(i)	(jit_stencil_nblob + jit_stencil_noff[i])
 
 /* the stencil of a name, by the generated hash table 'jit_byname' (numbers + 1;
-   one that finds its place taken is in the next free one) */
-int luaJ_findstencil (const char *name) {
-  const char *s;
-  uint32_t h = 0;
+   one that finds its place taken is in the next free one).  h: for each letter c of it
+   h * 31 + c */
+int luaJ_findstencil (const char *name, uint32_t h) {
   int i;
-  for (s = name; *s != '\0'; s++) h = h * 31 + (unsigned char)*s;
   for (h = h * 2654435761u >> (32 - JIT_NAMEBITS); (i = jit_byname[h]) != 0;
        h = (h + 1) & ((1u << JIT_NAMEBITS) - 1))
     if (strcmp(jit_stname(i - 1), name) == 0) return i - 1;
@@ -160,8 +158,12 @@ static void inittables (void) {
   if (__atomic_load_n(&once, __ATOMIC_ACQUIRE) == 2) return;
   if (__atomic_compare_exchange_n(&once, &none, 1, 0, __ATOMIC_ACQUIRE,
                                   __ATOMIC_ACQUIRE)) {
-    for (op = 0; op < NUM_OPCODES; op++)
-      jit_default[op] = luaJ_findstencil(opnames[op]);
+    for (op = 0; op < NUM_OPCODES; op++) {
+      const char *s = opnames[op];
+      uint32_t h = 0;
+      while (*s != '\0') h = h * 31 + (unsigned char)*s++;
+      jit_default[op] = luaJ_findstencil(opnames[op], h);
+    }
     __atomic_store_n(&once, 2, __ATOMIC_RELEASE);
   }
   else while (__atomic_load_n(&once, __ATOMIC_ACQUIRE) != 2) ;

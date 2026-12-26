@@ -694,30 +694,33 @@ enum { P_BRIDGE, P_TM, P_ARITH, P_UNM, P_CMP, P_MOVE, P_LOADN, P_GET, P_SET,
 static int stidx (const char *fmt, ...) __attribute__((format(printf, 1, 2)));
 static int stidx (const char *fmt, ...) {
   char buf[64], *b = buf;
+  uint32_t h = 0;  /* (its hash) */
   va_list ap;
+#define ADDC(c)	(*b = (char)(c), h = h * 31 + (unsigned char)*b, b++)
   va_start(ap, fmt);
   for (; *fmt; fmt++) {
     lua_assert(b < buf + sizeof(buf) - 32);
-    if (*fmt != '%') *b++ = *fmt;
-    else if (*++fmt == 'c') *b++ = (char)va_arg(ap, int);
+    if (*fmt != '%') ADDC(*fmt);
+    else if (*++fmt == 'c') ADDC(va_arg(ap, int));
     else if (*fmt == 's') {
       const char *t = va_arg(ap, const char *);
-      while (*t) *b++ = *t++;
+      while (*t) { ADDC(*t); t++; }
     }
     else {
       int d = va_arg(ap, int);
       lua_assert(*fmt == 'd' && -10 < d && d < 100);
-      if (d < 0) { *b++ = '-'; d = -d; }
-      if (d > 9) *b++ = (char)('0' + d / 10);
-      *b++ = (char)('0' + d % 10);
+      if (d < 0) { ADDC('-'); d = -d; }
+      if (d > 9) { ADDC('0' + d / 10); d %= 10; }
+      ADDC('0' + d);
     }
   }
   va_end(ap);
   *b = '\0';
 #if defined(VDUMP)
-  if (luaJ_findstencil(buf) < 0) fprintf(stderr, "no stencil %s\n", buf);
+  if (luaJ_findstencil(buf, h) < 0) fprintf(stderr, "no stencil %s\n", buf);
 #endif
-  return luaJ_findstencil(buf);
+#undef ADDC
+  return luaJ_findstencil(buf, h);
 }
 
 /* did 'upslots' make the access to an upvalue at 'pc' one to a slot? */
