@@ -199,6 +199,7 @@ typedef struct VBlock {
   unsigned char term, kind;  /* kind: of the exit */
   unsigned char np, likely;  /* number of 'pred'; which of 'succ' comes next */
   unsigned char cut;   /* 'vcut' takes some of it away */
+  unsigned char late;  /* there is a check behind 'store' */
 } VBlock;
 
 typedef struct VState {
@@ -982,11 +983,11 @@ static VR vrd (VC *V, VState *q, int s) {
     if (L->phiof[s] == 0) {
       const VFrame *F = &V->fr[L->f];
       VR in = vrd(V, &L->in, s), tag;
-      const uint64_t *opt = s >= F->off && s - F->off < VSLOTS && s < VFLD ?
+      const uint64_t *was = s >= F->off && s - F->off < VSLOTS && s < VFLD ?
                             F->seen[L->head - F->sc->h].opt : NULL;
       int has = VI(in)->ty == TY_OPT ? voptty(V, in) : 0;
       if (VI(in)->ty != TY_OPT)
-        for (has = TY_TAB; has > 0 && !(opt && opt[has - 1] >> (s - F->off) & 1); has--) ;
+        for (has = TY_TAB; has > 0 && !(was && was[has - 1] >> (s - F->off) & 1); has--) ;
       if (VI(in)->ty == TY_WAYS) { V->R->why = "v:types in loop"; return 1; }
       if (has) {  /* (its other operand: 'vclose') */
         VR x = voptof(V, in, has, &tag);
@@ -1187,9 +1188,9 @@ static VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem) {
   }
 #define EARLY(x)	(ISK(x) || VI(x)->block != blk || (x) < B->store)
   if (isc && blk == V->st.block && B->store && EARLY(a) && EARLY(b) && EARLY(c) &&
-      EARLY(m)) {
+      EARLY(m) && !(B->late && V->floor == blk)) {
     /* a check goes before the first store: then all share one exit.  (Not what that
-       store or a later one made of the world: 'm') */
+       store or a later one made of the world: 'm'; nor what needs a check behind it) */
     VR last = B->last, *at = B->before ? &VI(B->before)->next : &B->first;
     r = append(V, op, ty, a, b, c, k, blk);
     VI(last)->next = 0; B->last = last;
@@ -1199,6 +1200,7 @@ static VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem) {
     return r;
   }
   if (isc) snap = (blk == V->st.block) ? vsnapnow(V) : V->bl[blk].snap;
+  if (isc && blk == V->st.block && B->store) B->late = 1;
   r = append(V, op, ty, a, b, c, k, blk);
   VI(r)->ver = m; VI(r)->d = snap;
   V->at = blk;
