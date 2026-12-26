@@ -1123,6 +1123,39 @@ JIT_STENCIL(vputa_5) {
   JIT_NEXT();
 }
 JIT_STENCIL(vsloti_5) { I(5) = rawtt(JIT_vRA); JIT_NEXT(); }
+/* slot RA becomes the value at the address I5 + SC with the tag at I5 + KI */
+JIT_STENCIL(vgetn_5) {
+  const char *p = (const char *)(uintptr_t)I(5);
+  JIT_vRA->value_ = *(const Value *)(const void *)(p + JIT_DISP(SC));
+  settt_(JIT_vRA, *(const lu_byte *)(p + JIT_DISP(KI)));
+  JIT_NEXT();
+}
+/* are the values in slots RA and RB equal?  X0: maybe by '__eq' */
+JIT_STENCIL(vsame_5) {
+  const TValue *a = JIT_vRA, *b = JIT_vRB;
+  int same;
+  if (rawtt(a) == rawtt(b) && !ttisfloat(a) &&
+      (a->value_.i == b->value_.i || ttisnil(a) || ttisboolean(a))) same = 1;
+  else if (ttypetag(a) != ttypetag(b)) {
+    same = ttisnumber(a) && ttisnumber(b) &&
+           (ttisfloat(a) ? luai_numeq(fltvalue(a), cast_num(ivalue(b))) &&
+                           l_castS2U(ivalue(b)) + (1ull << 53) <= (1ull << 54)
+                         : luai_numeq(fltvalue(b), cast_num(ivalue(a))) &&
+                           l_castS2U(ivalue(a)) + (1ull << 53) <= (1ull << 54));
+    T2_X0IF(ttisnumber(a) && ttisnumber(b) && !same &&
+            l_castS2U(ttisfloat(a) ? ivalue(b) : ivalue(a)) + (1ull << 53) > (1ull << 54),
+            "t2.val.samebig")
+  }
+  else if (ttisfloat(a)) same = luai_numeq(fltvalue(a), fltvalue(b));
+  else {
+    same = 0;
+    T2_X0IF((ttistable(a) && (hvalue(a)->metatable != NULL ||
+                              hvalue(b)->metatable != NULL)) ||
+            ttisfulluserdata(a) || ttislngstring(a), "t2.val.same")
+  }
+  I(5) = same;
+  JIT_NEXT();
+}
 /* is the value in slot RA the string PC0 with the tag B? */
 JIT_STENCIL(vanyeq_5) {
   I(5) = JIT_EQ8(rawtt(JIT_vRA), B) && val_(JIT_vRA).gc == (GCObject *)JIT_U64(PC0);
@@ -1309,6 +1342,19 @@ JIT_STENCIL(nm##_5_##t) {  \
   T2_KEEP(done = luaJ_setkey(L, h, key, r))  \
   if (done) JIT_NEXT();  \
   JIT_GOTO(X1); }
+/* the same for the key in slot RB, of any type */
+#define VANYKEY(t)  \
+JIT_STENCIL(vgetw_##t) {  \
+  int done;  \
+  T2_KEEP(done = luaJ_getany(PH(t), JIT_vRB, JIT_vRA))  \
+  if (jit_likely(done)) JIT_NEXT();  \
+  JIT_GOTO(X0); }  \
+JIT_STENCIL(vsetw_##t) {  \
+  int done;  \
+  T2_KEEP(done = luaJ_setany(L, PH(t), JIT_vRB, JIT_vRA))  \
+  if (jit_likely(done)) JIT_NEXT();  \
+  JIT_GOTO(X1); }
+EACHR(VANYKEY)
 #define VSETV(t)  \
   VSETV_(vsets, t, (TValue *)(uintptr_t)t_hgetstr(h, (const TString *)(const void *)key))  \
   VSETV_(vsetv, t, t_hgetgco(h, key))
