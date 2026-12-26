@@ -63,9 +63,9 @@ JIT_FINGERPRINT(JIT_FPCHK)
 */
 
 /* tier 2 waits longer for a region: compiling one costs far more, which runs
-   of a few milliseconds do not get back.  A failing guard waits this often
-   for each 2 KB of code and version of its region: what a new one costs
-   (both measured on 109 programs and on short runs of 50 of them) */
+   of a few milliseconds do not get back.  'worthwhile' (ljit_v_learn.c)
+   says how long a failing guard waits, by the size of its version.  (Both measured
+   on 109 programs and on short runs of 50 of them) */
 #define JIT_DEF_THRESHOLD	64
 #define JIT_DEF_T2REGION	1024
 #define JIT_DEF_T2GUARD		256

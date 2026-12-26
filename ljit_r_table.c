@@ -385,10 +385,10 @@ static void tplkey (lua_State *L, void *ud) {
   u->c = morekeys(L, u->tpl, &u->tpl->t, u->key);
 }
 
-/* 'tpl' with the new key 'key' (a name), or without any (NULL): the tables of a region get it before anyone
-   sees them.  NULL: there is none.  (The frames of inlined functions are not there
-   yet when a region is compiled, and what they hold may be behind the top: nothing is
-   collected, and the slot of 'morekeys' stays as it was) */
+/* 'tpl' with the new key 'key' (a name), or without any (NULL): the tables of a
+   region get it before anyone sees them.  NULL: there is none.  (The frames of inlined
+   functions are not there yet when a region is compiled, and what they hold may be
+   behind the top: nothing is collected, and the slot of 'morekeys' stays as it was) */
 JitTpl *luaJ_tplkey (lua_State *L, const JitTpl *tpl, TString *key) {
   global_State *g = G(L);
   StkId top = L->top.p;

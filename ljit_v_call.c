@@ -351,7 +351,7 @@ static void voneof (VC *V, VR t, VR key, const Proto *p) {
   TValue k, o;
   int j, n = 0;
   if (V->example[key] == NULL || V->example[t] == NULL ||
-      (i->op == VO_NEW && !luaJ_mutated("t2.val.newex"))) return;  /* (it is made like 'ex') */
+      (i->op == VO_NEW && !luaJ_mutated("t2.val.newex"))) return;  /* (made as seen) */
   setgcovalue(V->R->L, &k, (GCObject *)V->example[key]);
   if (vhasmethod(V, (const Table *)V->example[t], &k, p)) return;
   V->example[t] = NULL;

@@ -651,8 +651,8 @@ JIT_STENCIL(nm##_##t##_##c) {  \
 T2_IR(VALLS)
 
 /* I5 := how many items of the table in register t, from index I5 + 1 on, have the
-   tag B ('e': or its variant without bit 4).  After them 'ipairs' must end: with no item in the array part, nor in the
-   hash part, nor by '__index' */
+   tag B ('e': or its variant without bit 4).  After them 'ipairs' must end:
+   with no item in the array part, nor in the hash part, nor by '__index' */
 #define VRUN_(nm,t,M)  \
 JIT_STENCIL(nm##_5_##t) {  \
   Table *h = PH(t);  \

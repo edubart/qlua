@@ -2,33 +2,39 @@
 
 A copy-and-patch method JIT for Lua 5.5 on 64-bit little-endian machines: Linux on amd64, arm64 and riscv64, and Windows on amd64, built with GCC or, on amd64 and arm64 Linux, clang. No tracing, no assembler at run time, no library dependencies.
 
-## Where it stands (2026-12-25, branch `jit-next`)
+## Where it stands (2026-12-26, branch `jit-next3`)
 
-Speed against LuaJIT 2.1: geomeans of wall time, above 1 means faster. The three engines in each row ran in the same rounds, on a cloud machine with 4 CPUs (Xeon, Cascade Lake; clock corrected), plain `make`. The means move by 2 to 4% from run to run.
+Speed against LuaJIT 2.1: geomeans of wall time, above 1 means faster. A cloud machine with 4 CPUs (clock corrected), plain `make`. The last two columns ran in the same rounds, the first one a day before. The means move by 2 to 4% from run to run.
 
-| programs | start, b3c5975 (2026-12-23) | **now, 658a2a70** | stock Lua 5.5 |
+| programs | start, b3c5975 (2026-12-23) | `jit-next2`, ccf9ce64 | **`jit-next3`, 33893f3b** |
 |:---|---:|---:|---:|
-| benchmarks, numeric (19, `bench/README.md`) | 0.70 | **1.15** | 0.12 |
-| benchmarks, other (13) | 0.66 | **1.02** | 0.21 |
-| sealed programs, numeric (10) | 0.73 | **1.17** | 0.28 |
-| sealed programs, everyday (10) | 0.87 | **1.47** | 0.45 |
-| all 20 sealed programs | 0.80 | **1.31** | 0.35 |
+| `bench/programs`, numeric (19) | 0.69 | 1.13 | **1.37** |
+| `bench/programs`, other (13) | 0.67 | 1.07 | **1.14** |
+| `bench/more`, numeric (19) | 0.77 | 1.13 | **1.30** |
+| `bench/more`, other (13) | 1.05 | 1.48 | **1.47** |
+| `bench/apps`, numeric (9) | 0.73 | 1.01 | **1.27** |
+| `bench/apps`, other (26) | 0.91 | 1.41 | **1.38** |
+| `bench/judge`, numeric (12) | 0.80 | 1.40 | **1.66** |
+| `bench/judge`, other (12) | 0.88 | 1.53 | **1.46** |
+| `bench/exam`, numeric (10) | 0.74 | 1.20 | **1.37** |
+| `bench/exam`, other (10) | 0.87 | 1.51 | **1.46** |
+| faster than LuaJIT, of 178 programs | 54 | 134 | **147** |
 
-So the goal, 1.0x LuaJIT, is reached on each of the sets, though only just on the 13 other benchmarks, whose lead is within the noise. Not on every program: of the 20 sealed ones 15 are faster than with LuaJIT, two level (0.97, 1.00) and three slower (0.66, 0.87, 0.90).
+So the goal, 1.0x LuaJIT, is reached on each of the sets, but not on every program. The 178 programs are these and 35 more, which are not in the tree (1.56 and 1.49). All print the same as stock Lua.
 
-The sealed programs (open since, in `bench/exam`) are the ones to judge by: nobody who worked on the JIT had read or run them, and they were timed once, on the final state. All print the same as stock Lua, and each is at least 1.26 times as fast as at the start. A second set of 24, which was timed again and again but never read, gives 1.36 (numeric) and 1.50 (everyday); LuaJIT does badly on one of its 12 numeric programs (a factor of 5), which alone lifts that mean by about 15%.
+`jit-next2` has the optimizer of the first two rounds, `jit-next3` another one (below) in its place: numeric programs take 0.86 of the time, everyday ones 0.99. The state in the table is not the last one: what came after it was measured in instructions, or only simplified.
 
 Not measured again since 2026-12-23: the i9-14900K, and peak memory (then 1.4 times stock's, 1.2 times LuaJIT's). `bench/run.sh` gives the tables per program (`bench/results/`).
 
-- **Size**: 22,946 lines in `ljit*.c` and `ljit*.h`, without the generated `ljit_stencils.h` and what only test builds contain (`ljit_v_test.c`, `ljit_r_mutate.c`). The limit is twice Lua's core, 45,128.
-- **Compiling**: tier 1 compiles a function after 64 calls or loop turns, tier 2 a loop or function after 1024 more and a new version after 256 failures of a check for each 2 KB of code, times its version (three at most).
+- **Size**: 22,049 lines in `ljit*.c` and `ljit*.h`, without the generated `ljit_stencils.h` and what only test builds contain (`ljit_v_test.c`, `ljit_r_mutate.c`). The limit is twice Lua's core, 45,128.
+- **Compiling**: tier 1 compiles a function after 64 calls or loop turns, tier 2 a loop or function after 1024 more. A region gets a new version when one check has failed once for each 512 bytes of its code, twice as often with each version before it, 32 times at least, and in one of 32 entries (`worthwhile` in `ljit_v_learn.c`).
 
 ## Goal and rules
 
 - Beat LuaJIT on a broad set of programs, with Lua 5.5; the work goes on until that is true. Fast numeric code in general (nbody, mandelbrot, matmul, bigint) is a goal of its own.
 - Correctness, then efficiency, then simplicity. Between two solutions that do about equally well, the simpler one wins.
 - Machine code comes from stencils compiled by GCC at build time; machine-specific code stays in few files, so that arm64 and riscv64 can follow.
-- Every mechanism earns its size. General mechanisms are preferred, and a change needs a gain on programs it was not tuned on. Exceptions are the owner's decision (table facts and array items were one).
+- Every mechanism earns its size. General mechanisms are preferred, and a change needs a gain on programs it was not tuned on. Exceptions are the owner's decision.
 - Behaviour equals stock Lua, with errors, hooks, the debug API and the collector. Every guard has a test that fails without it.
 - Time and CPUs are limited: a test runs where its answer is worth the wait. Fast tests while writing, review beside the checks, new random programs on idle CPUs, everything on all machines at milestones (`testes-jit/README.md`).
 - No tuning for single programs. After a large round, somebody who has not seen the JIT writes a few new programs; they are timed once.
@@ -38,11 +44,11 @@ Not measured again since 2026-12-23: the i9-14900K, and peak memory (then 1.4 ti
 - **Tier 1** (`ljit.c`, `ljit_r_*.c`, `ljit_s_*.c`): every bytecode becomes a stencil; values stay on the Lua stack. Inline caches for string keys and classes, inline array access, common library functions without a C frame.
 - **Tier 2** (`ljit_v.h`, whose head says what lies in which file, `ljit_v*.c`, `ljit_s_t2.c`, `ljit_s_tm.c`): compiles regions, that is loops, loop nests and function bodies, with any opcode.
   - The compiler has one table of numbered values, checks and stores (operations: `ljit_v_ops.h`). It goes once over the bytecode and makes each value by one function, which folds it, finds an equal one that was made before, or puts it before the outermost loop that changes nothing of it. Then it goes back over the table to see what is needed, gives registers, and writes the code.
-  - What is known about a table (layout, types of fields and items) or a function is a check in the same table, so it is made once, and before loops where that is possible. No code in a region changes the type of a field or the size of an array without a check that stays true.
-  - Every exit stores what changed since the region began and goes on in tier 1; many checks share one exit.
+  - What is known about a table (layout, types of fields and items) or a function is a check in the same table of values, so it is made once, and before loops where that is possible. It holds until a store changes the kind of memory that it read.
+  - Every exit stores what changed and goes on in tier 1; many checks share one exit.
   - Lua functions are inlined, also through methods and metamethods. Some library functions have code of their own (table `vlib`); others are called without a C frame.
   - Tables that nothing needs as tables are not made (`ljit_v_obj.c`): their fields are values like others. An exit makes those that are still in use.
-  - An instruction that has no operation runs its tier-1 stencil, and nothing is known after it.
+  - An instruction that has no operation runs its tier-1 stencil, and nothing is known after it: values stay in registers only from one such place to the next.
   - A check that keeps failing gives another version of the region, for the type seen. Only the place that failed gets less typed; this run goes on in tier 1.
 - **Generator** (`ljitgen.lua`): turns GCC's object files into tables at build time and lays each stencil out again, hot path first.
 - **Allocator**: the `lua` executable has its own (`lrpalloc.c`), single-threaded, written for Lua after rpmalloc. `liblua.a` keeps the C library's. `make RPMALLOC=0` builds without it.
@@ -87,7 +93,7 @@ Rules for changes in tier 2:
 
 ## Difference from stock Lua
 
-`git diff master` over Lua's own files: +219 / -3 lines in 16 C files and headers; the most in `lvm.c` (+87: entry, return and back-edge hooks). And `makefile` (+262 / -9) and `.gitignore`. With `LUA_USE_JIT` undefined the `.c` files give the same tokens as stock, except for one GCC attribute on `luaV_execute` and four statements in `ldo.c` for `coyield` (`ljit_r_call.c`), which do nothing then.
+`git diff master` over Lua's own files: +242 / -4 lines in 17 C files and headers; the most in `lvm.c` (+87: entry, return and back-edge hooks). And `makefile` (+264 / -10) and `.gitignore`. With `LUA_USE_JIT` undefined the `.c` files give the same tokens as stock, except for one GCC attribute on `luaV_execute` and four statements in `ldo.c` for `coyield` (`ljit_r_call.c`), which do nothing then.
 
 Known differences in behaviour. All are harmless for ordinary programs; every new one must be added here.
 
@@ -133,18 +139,18 @@ Bugs of stock Lua 5.5 are the same here: they are reported upstream, not fixed i
 `testes-jit/check.sh` (about 3 minutes on 16 CPUs) and `check.sh --full` (10 to 15). The full check has:
 
 - the upstream suite with everything compiled, with an exit after every instruction and with the JIT off, also with assertions, sanitizers and a stack that moves at every chance;
-- about 650 Lua programs compared with stock Lua (`testes-jit/run.sh`: 595 cases of the JIT, and a suite with libraries of other authors), without the JIT, with tier 1 only and with both tiers; the suite and the cases of that time ran 96% of the lines of stock's C code;
-- about 38,000 generated programs from 66 generators, 8,000 of them without debug information;
-- mutation testing: each of the about 660 guards and decisions is removed once, and a test must notice (known exceptions: `KNOWN` in `mutate.sh`);
-- a self-check of the region compiler against a second model of registers and slots;
+- about 790 Lua programs compared with stock Lua (`testes-jit/run.sh`: 741 cases of the JIT, and a suite with libraries of other authors), without the JIT, with tier 1 only and with both tiers; the suite and the cases of that time ran 96% of the lines of stock's C code;
+- tens of thousands of generated programs from 81 generators, some without debug information;
+- mutation testing: each of the about 450 guards and decisions is removed once, and a test must notice (known exceptions: `KNOWN` in `mutate.sh`);
+- checks of regions while they run (`ljit_v_test.c`): each value that is used again, and each tag, layout and bound that a region relies on, is compared with memory by plain C;
 - checks of regions that fail on purpose (`LUA_JIT_FORCE`, test builds only), so that exits are taken which a program hardly ever takes;
 - a verifier of the machine code against what GCC produced.
 
 Independent reviewers found what these checks had passed, each time after a large change: six bugs in the region compiler, a crash after a hook had yielded, a call into a freed function, a loop counter changed to a float by `debug.setlocal`. All are fixed and have a case. **A large change needs such a review.**
 
-Four reviewers looked at the final code, three of them only at mixtures of subsystems: collector, barriers, closures and finalizers; coroutines, to-be-closed variables, errors and the stack; hooks and the debug library. About 100,000 more programs: no wrong result. Their generators (`gc`, `coro`, `hook`) are part of the check. 400,000 programs of the eight older generators passed too.
+Four reviewers looked at the code of 2026-12-22, three of them only at mixtures of subsystems: collector, barriers, closures and finalizers; coroutines, to-be-closed variables, errors and the stack; hooks and the debug library. About 100,000 more programs: no wrong result. Their generators (`gc`, `coro`, `hook`) are part of the check. 400,000 programs of the eight older generators passed too.
 
-Final verification on amd64 (2026-12-22), no fault of the JIT found:
+Verification on amd64 of that state, no fault of the JIT found:
 
 - 400,000 programs of eight generators against stock Lua.
 - 101,500 of eleven generators with the cost rule of that time off, so that nearly every loop became a region.
@@ -179,14 +185,14 @@ Measured on 2026-12-24 and 25 and left out (instructions, if nothing else is sai
 | regions that go on after a slow path taken in every turn | benchmarks +1.3%; with every loss cured 0.2% |
 | one register for a value in some places and another elsewhere (live ranges split anywhere) | bound 1.8%; a prototype made matrixlib 10 times slower |
 | fields and operands seen as integer and as float taken as "any number" at once | raytrace -5%, loans +60%, bigsum +17% |
-| what one region learned about types shared with other regions | 0.0%, small loops -28 to +36% |
+| what one region learned about types shared with other regions (`jit-next3` does it for the types of items) | 0.0%, small loops -28 to +36% |
 | aligned loop heads, other flags for GCC (112 sets) | 0 |
 | prefaulting, a smaller threshold for huge pages, static linking | 0 |
 | 24 other settings of 15 constants (thresholds, sizes to inline, weights of registers) | none better on all sets |
 | real calls kept inside inlined functions, arguments in registers between functions | bound 1% of general programs for over 150 lines, not built |
 | values stored to fields kept in registers over a loop | 0 to -0.35% |
 
-**The region compiler** was gone through part by part on 2026-12-25. Each mechanism was switched off alone over 163 programs, and what is left has a program or a small loop that loses: upvalues in extra slots (motor_tuning +51%, a loop over globals 4 times), fields at several places (arena_game +2.6%), integer tags not stored again (perms, regsfull +1 to 1.5%), methods behind conditions (100 instead of 61 instructions). The sets do not show everything: a counter in an upvalue takes 1.4 times as long, and joining numbers to a string 2.4 times, without mechanisms that looked worthless there. So a part is removed only after a small loop made for it agrees.
+**The region compiler of `jit-next2`** was gone through part by part on 2026-12-25. Each mechanism was switched off alone over 163 programs, and what is left has a program or a small loop that loses: upvalues in extra slots (motor_tuning +51%, a loop over globals 4 times), fields at several places (arena_game +2.6%), integer tags not stored again (perms, regsfull +1 to 1.5%), methods behind conditions (100 instead of 61 instructions). The sets do not show everything: a counter in an upvalue takes 1.4 times as long, and joining numbers to a string 2.4 times, without mechanisms that looked worthless there. So a part is removed only after a small loop made for it agrees.
 
 ## Known faults and open questions
 
@@ -194,8 +200,8 @@ Measured on 2026-12-24 and 25 and left out (instructions, if nothing else is sai
 - Mode `force` sets a hook count of 1 in builds with assertions, because larger ones fail an assertion about `L->top` that is not understood yet.
 - A stress mode that gives regions up at random is missing: real give-ups take many failures, so tests seldom reach them.
 - coroutines rarely (about 1 process in 80) took 30 to 65% more cycles for the same instructions; not looked at since 2026-12-23.
-- The work since 2026-12-24 looked at GCC on Linux and amd64 only. arm64, riscv64, Windows and clang have to be built and tested again; what this report says about them is from before.
-- The self-check of regions repeats the compiler's assumptions about aliasing. When an assumption itself is wrong, only the comparison with stock Lua shows it.
+- The work since 2026-12-24, and so all of the region compiler, looked at GCC on Linux and amd64 only. arm64, riscv64, Windows and clang have to be built and tested again; what this report says about them is from before.
+- The checks of regions compare values with memory. Wrong exits and wrong ways through a program are not their business: only the comparison with stock Lua shows those.
 
 ## Next
 

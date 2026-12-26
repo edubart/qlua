@@ -105,8 +105,9 @@ JIT_STENCIL(CALL__post) {
 
 
 /*
-** OP_TAILCALL.  Fast path (compiled Lua callee, room on the stack): 'luaD_pretailcall' inline, then jump to the
-** callee's prologue, which finds no missing parameters and checks hooks.
+** OP_TAILCALL.  Fast path (compiled Lua callee, room on the stack): 'luaD_pretailcall'
+** inline, then a jump to the callee's prologue, which finds no missing
+** parameters and checks hooks.
 ** Everything else is TAIL-called into 'luaJ_h_tailslow' (no frame here).
 */
 /* (raises nothing and leaves the stack; L->top above all variables, as there) */

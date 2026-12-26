@@ -218,7 +218,7 @@ static void vliveness (VScan *S) {
   } while (again);
 }
 
-/* the pcs 'h' to 'e' of 'p'.  What cannot be compiled is found out only when a way
+/* what the pcs 'h' to 'e' of 'p' do.  What cannot be compiled is found out only when a way
    leads there */
 const VScan *vscan (VC *V, const Proto *p, int h, int e) {
   TR *R = V->R;

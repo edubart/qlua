@@ -81,7 +81,7 @@ static void vclobber (VC *V, int mem) {
 static void vtagged (VC *V, int ty, int to, VR r) {
   int num = ISNUMTY(ty) || ty == TY_MIX, tonum = ISNUMTY(to) || to == TY_MIX, k;
   uint64_t m = VBIT(VK_TAGS);
-  if (ty == 0) m |= VBIT(7) | VBIT(8) | VBIT(VK_NUM) | VBIT(VK_OTHER);
+  if (ty == 0) m |= VBIT(VK_TAGINT) | VBIT(VK_TAGFLT) | VBIT(VK_NUM) | VBIT(VK_OTHER);
   else if (ty != TY_NIL && !num) m |= VBIT(VK_OTHER);
   if (num) {
     if (ty != TY_FLT && to != TY_INT) m |= VBIT(VK_TAG(TY_INT));

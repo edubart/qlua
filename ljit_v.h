@@ -17,10 +17,10 @@
 ** what is used, how long and how often.  'vregs' gives registers, and 'vcode'
 ** writes the code.
 ** What makes this simple:
-** - nothing in such a region changes the type of a field or an item, the size of
-**   an array or the layout of a table: a store first checks that the old value
-**   has the type of the new one.  So checks hold in the whole region, and can
-**   be made before loops.
+** - memory is of some kinds ('VK_*'), each with a version, which a store of that kind
+**   changes: a loaded value, or a check of a type, a size or a layout, holds as long
+**   as the version is the same.  Most stores find a value of the same type, and so
+**   change no type: then checks hold in the whole region, and go before its loops.
 ** - the slots in memory keep what they had at the region's entry; an exit stores
 **   what changed ('VSnap').  It may go back to an earlier instruction, up to the
 **   last store: so many checks share one exit.
@@ -359,7 +359,7 @@ typedef struct VSnap { int frame, pc, at, n; int x, open; } VSnap;
 typedef struct VSlot { VR s, v; } VSlot;
 typedef struct VPend { int frame, pc, cold; VState st; } VPend;
 
-/* what 'vscan' finds out about the pcs h to e of a function: [pc - h] */
+/* what 'vscan' finds out about the pcs head to end of a function: [pc - head] */
 typedef struct VScan {
   const Proto *p; int head, end;
   uint64_t *live;      /* registers that are read later */
@@ -428,15 +428,15 @@ typedef struct VFrame {
   unsigned char *way;  /* only its ways to a return without an effect are inlined: where
                           they go on ('vshortway'); or NULL */
   VR *in; int nargs;   /* then: the function and arguments of the call */
-  struct VSeen *seen;  /* [pc - h] */
+  struct VSeen *seen;  /* [pc - head] */
 } VFrame;
 
 typedef struct VC {
   TR *R;
   VIns *ir; int nir;
-  void **example;      /* [n] of a pointer: the object that was seen there; of a
+  void **example;      /* [nir] of a pointer: the object that was seen there; of a
                           number in an outer variable: the variable */
-  unsigned char *itemty;  /* [n] of a table: the type of an item that was stored; of
+  unsigned char *itemty;  /* [nir] of a table: the type of an item that was stored; of
                           VO_LEN: it may look for the length */
   uint64_t *consts; int nconsts;  /* constants */
   VBlock *blocks; int nblocks;
@@ -456,7 +456,7 @@ typedef struct VC {
   int room, mm;        /* the slots that stock Lua would ask for; is a metamethod inlined? */
   int alias;           /* 'valiases' */
   int redo;            /* a loop to begin again: it changes more than was known */
-  unsigned char *tier1;  /* [pc - h] of the region's function: is a VO_T1 */
+  unsigned char *tier1;  /* [pc - head] of the region's function: is a VO_T1 */
   int refused;         /* the last instruction needs one */
   int full;            /* no more room in one of the tables: nothing else helps */
   VR chain[VO_MAX];
@@ -466,11 +466,11 @@ typedef struct VC {
   struct { const void *key; int types; } names[32];  /* 'vnametypes' */
   int calltop;         /* where the arguments of all calls of C functions end */
   int nargs;           /* the most of a VO_FAST */
-  /* what follows is [n], and used by 'vneeds' and 'vregs' */
+  /* what follows is [nir], and used by 'vneeds' and 'vregs' */
   unsigned char *need; /* 1: only in exits; 2: in the code */
   int *pos, *end;      /* where it is made, and used last */
   int *turn;           /* where a turn of its loop uses it last (of a phi) */
-  int *bpos;           /* [nb] the end of a block */
+  int *bpos;           /* [nblocks] the end of a block */
   unsigned *weight;    /* how often it is used */
   VR *iv;              /* of a load or store: the index whose count it may take ('vlasts') */
   VR *hint;            /* a value that would like the same register */

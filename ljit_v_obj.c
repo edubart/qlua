@@ -132,7 +132,7 @@ static uint32_t vobplace (const VOb *o, const JitTpl *d, int j, int *item) {
   return isabstkey(v) ? 0 : nodenc(t, v);
 }
 
-/* a table that looks like the copies of the template 'd' (V->ex), behind 'd' */
+/* a table that looks like the copies of the template 'd' (for V->example), behind 'd' */
 #define EXTPL(e)	(((const JitTpl *const *)(const void *)(e))[-1])
 
 static Table *vexample (VC *V, const JitTpl *d) {

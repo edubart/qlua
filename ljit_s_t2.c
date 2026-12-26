@@ -29,9 +29,10 @@
 **   t2_fcmp_<c>_7_<s|k|m>, t2_icmp_<c>_<a|k>_<s|k>  c: lt le eq (TARGET when
 **     true), nlt nle neq (when false)
 **   t2_ld<t>_<d>  guard the tag of slot RA and load (X0 fails); t2_st<t>_<d>
-**     store; t2_lm<t>_<d>, t2_sm<t>_<d> only the value; t2_sts_<i|m> store the sum of an integer (m: slot RB) and
-**     KO.  <t>: f, i, or t: a table, its pointer in an integer register,
-**     while the slot may be out of date
+**     store; t2_lm<t>_<d>, t2_sm<t>_<d> only the value; t2_sts_<i|m> store the
+**     sum of an integer (m: slot RB) and KO.  <t>: f, i, or
+**     t: a table, its pointer in an integer register, while the slot may be out
+**     of date
 **   tm_* (ljit_s_tm.c): tables, upvalues, strings and library functions
 **   tr_*: calls and guards of regions
 ** Tier-1 ABI: t2_probe (back-edges and prologues that enter regions).
@@ -611,7 +612,8 @@ TR_LEADSTO(tr_leadsto1, TR_SAME, )
    layout number */
 TR_LEADSTO(tr_leadsto2,
   const Table *c = (const Table *)TR_K(4);
-  if (jit_likely((uintptr_t)c->node->u.lid == (uintptr_t)TR_K(6) || JIT_MUTATED("t2.class.midlid")) &&
+  if (jit_likely((uintptr_t)c->node->u.lid == (uintptr_t)TR_K(6) ||
+                 JIT_MUTATED("t2.class.midlid")) &&
       jit_likely(c->metatable == (Table *)TR_K(5) || JIT_MUTATED("t2.class.over"))) {
     TR_CKSEEN2  T2_NEXT(); },
   if (t != TR_K(4)) flags = 0;

@@ -185,7 +185,7 @@ VR vsettle (VC *V, VR r, int is) {
   return is ? v : vconstbits(V, TY_NIL, 0);
 }
 
-/* the value of any type that 'r' is, or was before its type was asked for ('vtyped_'); or 0 */
+/* the value of any type that 'r' is, or was before 'vsettle' or a check gave it one; or 0 */
 VR vanyof (const VC *V, VR r) {
   if (VI(r)->op == VO_NUM) r = VI(r)->a;
   if (VI(r)->op == VO_TMP) r = VI(r)->a;

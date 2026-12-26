@@ -32,7 +32,7 @@ static int maxregs (int n) {
 #define VISPUT(op)	(vopinfo[op].what & V_PUT)  /* (without a value) */
 
 /* the index of a loop that only exits need: they make it from its last value and the
-   count ('vindices') */
+   count ('vindexes') */
 #define VREST(i)	((i)->op == VO_PHI && (i)->c)
 
 /* the operands of 'r' that its code reads (of a phi: one for each way), but for an index
@@ -406,7 +406,7 @@ static int vthreeinmem (VC *V) {
 
 /* Give registers in the order of the code.  When there are none, the value that is
    used least for its life goes to memory.  0: integers need more registers for those in
-   memory ('few') */
+   memory ('fewregs') */
 static int vgive (VC *V) {
   static const signed char ints[] = {0, 1, 2, 3, 4, 6, 7};
   int act[2][8] = {{0}};  /* the value in a register ... */
