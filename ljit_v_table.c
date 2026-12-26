@@ -769,7 +769,7 @@ VR vanynamed (VC *V, VR t, const TString *key) {
 /* Is field 'key' of 't' read or stored at the place that was seen?  If there were other
    layouts ('f') the key may still be there ('vnamed', VO_KEY), unless that failed, too
    (or did for three keys of 't': its 'moved' counts them), or tier 1 saw it at several
-   places; 'any': or else ('f->failed') */
+   places (in an inlined function: maybe for other callers); 'any': or else ('f->failed') */
 static int vfixed (VC *V, VR t, const TString *key, const TRFact *f, int any) {
   Table *h = (Table *)V->example[t];
   const TValue *o;
@@ -779,7 +779,7 @@ static int vfixed (VC *V, VR t, const TString *key, const TRFact *f, int any) {
       (VI(t)->moved == 0 || ((f->failed & FAILED_PLACE) && VI(t)->moved < 3)))
     VI(t)->moved++;
   if ((f && (f->failed & any)) || VI(t)->moved > 2 ||
-      luaJ_t1moved(VF->scan->p, V->pc)) return 0;
+      (V->frame == 0 && luaJ_t1moved(VF->scan->p, V->pc))) return 0;
   if (!VI(t)->moved) return 1;
   o = vseenkey(V, h, key);
   return V->R->why == NULL && !isempty(o);
