@@ -2038,7 +2038,7 @@ static VR vfound (VC *V, VR t, VR key, int ty) {
     if (!luaJ_mutated("t2.val.findfloor")) V->floor = V->at;
   }
   r = ty == TY_MIX ? vnumber(V, node, 0, VFIELD, VFIELD, mem) :  /* (no store uses 'node') */
-      vload(V, ty, node, 0, 0, mem);
+      vload(V, ty, node, 0, ty == TY_BOOL ? (int)offsetof(TValue, tt_) : 0, mem);
   if (!opt && ty == TY_TAB && !vdom(V, V->floor, VI(r)->block)) {
     /* loaded before a test for nil: what is read from it stays behind this check */
     VR q = append(V, VO_SOME, TY_TAB, r, 0, 0, 0, V->st.block);
@@ -2114,7 +2114,7 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
   else if (some != seen) ty += TY_OPT;
   if (f) f->slot = (short)seen;
   if (ISK(key) && strisshr((const TString *)V->ex[key]) && !(seen >> TY_POS & 1) &&
-      ty != TY_NIL && ty != TY_BOOL && ty != TY_WAYS &&
+      ty != TY_NIL && ty != TY_WAYS &&
       (h == NULL ? ty != TY_FN && ty != TY_CFN :  /* (methods are inherited, most often) */
        known && (ttisnil(o) ||  /* (it does not inherit it) */
                  !isempty(luaH_Hgetshortstr((Table *)(uintptr_t)h, tsvalue(&k))))) &&
