@@ -302,7 +302,7 @@ static void vtophi (VC *V, const VLoop *L, VR r, VR a, VR b) {
   i->prev = *p; *p = r;
   for (p = &V->bl[L->first].phi; *p > r; p = &VI(*p)->next) ;
   i->next = *p; *p = r;
-  i->op = VO_PHI; i->a = a; i->b = b; i->c = 0; i->k = 0; i->ver = 0; i->block = L->first;
+  i->op = VO_PHI; i->a = a; i->b = b; i->c = 0; i->k = 0; i->mem = 0; i->block = L->first;
 }
 
 /* An item that each turn of the counted loop 'l' stores, and the next one loads: it is
@@ -315,20 +315,20 @@ static void vcarry (VC *V, int l, int ty) {
   VR s = V->st.v[m], r, prev, t, q, inv, from;
   const VIns *S = VI(s);
   if (!(L->kill >> m & 1) || (L->kill >> VK_TAG(ty) & 1) || S->op != VO_STORE ||
-      S->ver != L->mk || S->b == 0 ||
+      S->mem != L->mk || S->b == 0 ||
       VI(S->a)->op != VO_PTR || !vdom(V, VI(S->a)->block, L->pre) ||
       vinduct(V, S->b, &inv, &sub) != l) return;
   t = VI(S->a)->a;
   for (r = V->chain[VO_LOAD]; r >= L->n; r = prev) {
     const VIns *i = VI(r);
     prev = i->prev;
-    if (i->a != S->a || i->b != S->b || i->ver != S->ver || i->ty != ty ||
+    if (i->a != S->a || i->b != S->b || i->mem != S->mem || i->ty != ty ||
         (i->k != S->k + 8 * sub * L->step && !luaJ_mutated("t2.val.carry"))) continue;
     from = vfirst(V, L, inv, sub, -i->k / 8, &kf);
     for (q = V->chain[VO_ALL]; q; q = VI(q)->prev) {
       const VIns *c = VI(q);
       if (c->a == t && c->b == from && c->c == L->count && c->ty == ty &&
-          c->k == VALLK(kf, sub * L->step) && c->ver == V->st.v[VK_TAG(ty)] &&
+          c->k == VALLK(kf, sub * L->step) && c->mem == V->st.v[VK_TAG(ty)] &&
           vdom(V, c->block, L->pre)) break;
     }
     if (q) {
@@ -794,7 +794,7 @@ int vnextturn (VC *V, int pc, int a, int first) {
     if (k + 1 >= VMAXSPARE) { R->why = "v:types"; return -1; }
     V->tmp = k + 2;
     q = append(V, VO_NEXTK, TY_INT, t, q, 0, k, V->st.block);
-    VI(q)->d = sn;
+    VI(q)->exit = sn;
   }
   else q = vemit(V, VO_NEXT, hash ? TY_POS : TY_INT, t, q, 0, 0, hash && !first ? VK_KEYS : VK_TAGS, 0);
   vbranch(V, VC_EQ, q, vkint(V, 0), &yes, &no);

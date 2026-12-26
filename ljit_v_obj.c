@@ -160,7 +160,7 @@ void vsetmeta (VC *V, VR t, VR m, int now) {
   VI(t)->c = m; ((Table *)V->ex[t])->metatable = (Table *)V->ex[m];
   if (now) append(V, VO_STORE, TY_TAB, t, 0, m, at, V->st.block);
   else vwrite(V, VO_STORE, TY_TAB, t, 0, m, 0, at, VK_WORLD);
-  VI(t)->exact = V->st.v[VK_WORLD];
+  VI(t)->d = V->st.v[VK_WORLD];
 }
 
 /* the template for a table with the 'n' keys 'on' of object 'o': as the stock functions
@@ -197,9 +197,10 @@ VR vreal (VC *V, VR r) {
   if (d == NULL || (e = vexample(V, d)) == NULL) return 1;
   x = vsnapnow(V);
   t = append(V, VO_NEW, TY_TAB, 0, 0, 0, k, V->st.block);
-  VI(t)->d = x;
+  VI(t)->exit = x;
   V->ex[t] = e;
-  VI(t)->ver = V->st.v[VK_TAGS]; VI(t)->exact = V->st.v[VK_WORLD];  /* (of 'c') */
+  VI(t)->moved = 3;  /* (once it is not fresh any more) */
+  VI(t)->mem = V->st.v[VK_TAGS]; VI(t)->d = V->st.v[VK_WORLD];  /* (of 'c') */
   if (m) vsetmeta(V, t, m, 1);
   for (j = 0; j < o->n; j++) {  /* (no exit has to know of these stores) */
     const VObField *f = &o->f[j];
@@ -229,7 +230,7 @@ VR vreal (VC *V, VR r) {
     }
     vputat(V, &P, x, 0, -1);
     if ((VI(x)->ty == TY_MIX || VI(x)->ty == TY_WAYS) && !luaJ_mutated("t2.val.freshnum"))
-      VI(t)->ver = t;  /* (not ISFRESH: the tag in 'e' is one of several) */
+      VI(t)->mem = t;  /* (not ISFRESH: the tag in 'e' is one of several) */
   }
   for (s = 0; s < V->nn; s++)
     if (V->st.s[s] == r) V->st.s[s] = t;
@@ -700,7 +701,7 @@ int vnewcode (VC *V, VR r, int d) {
   Item *t;
   if (!(t = item(R, stidx("tm_newt_5_%d", vfloats(V, r))))) return 0;
   t->pc1 = ADDR(EXTPL(V->ex[r]));
-  t->x0 = vexitref(V, VI(r)->d, EX_T1);  /* a collection is due */
+  t->x0 = vexitref(V, VI(r)->exit, EX_T1);  /* a collection is due */
   return movereg(R, TY_TAB, d, ISCR);
 }
 

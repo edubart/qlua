@@ -100,7 +100,7 @@ void vputs (VC *V, VState *q, int pc, int all) {
     if (on[s] && VISOBJ(q->s[s])) vrealin(V, q, q->s[s]);
   for (s = 0; s < V->top; s++) {
     VR r = q->s[s], before = B->last;
-    int any = r != VDEAD && !(r & VLAZY) && VI(r)->op == VO_SLOT && VI(r)->ver == 0;
+    int any = r != VDEAD && !(r & VLAZY) && VI(r)->op == VO_SLOT && VI(r)->guess == 0;
     if (r == 0 || r == VDEAD) continue;
     if (!on[s] && !(all && !(r & VLAZY) && (any || ISPTR(VI(r)->ty)))) continue;
     if (any && VI(r)->k < 64 && !(set >> VI(r)->k & 1) && V->bl[VI(r)->block].era == q->era) {
@@ -641,7 +641,7 @@ static int vraises (VC *V, int pc) {
   regs[1] = n == 2 ? GETARG_C(i) : GETARG_B(i);
   for (k = 0; k < (n == 4 ? 1 : n == 3 ? 2 : n); k++) {
     VR r = RDW(regs[k]);
-    if (VI(r)->ty == TY_NIL && !(VI(r)->op == VO_SLOT && VI(r)->ver == 0 &&
+    if (VI(r)->ty == TY_NIL && !(VI(r)->op == VO_SLOT && VI(r)->guess == 0 &&
                                  V->bl[VI(r)->block].era != 0)) {  /* (no guess) */
       VDECIDED(r);
       return 1;

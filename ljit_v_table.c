@@ -29,7 +29,7 @@ VR vload (VC *V, int ty, VR a, VR b, int k, int mem, VR guard) {
 }
 
 /* a table that was made here, and since then nothing changed any type or layout */
-#define ISFRESH(t)	(VI(t)->op == VO_NEW && VI(t)->ver == V->st.v[VK_TAGS])
+#define ISFRESH(t)	(VI(t)->op == VO_NEW && VI(t)->mem == V->st.v[VK_TAGS])
 
 /* the loops around here change this, too: those that did not know it begin again.
    'which': 0: these kinds of memory; 1: these slots of the region's function */
@@ -56,7 +56,7 @@ void vwrite (VC *V, int op, int ty, VR a, VR b, VR c, VR d, int k, int mem) {
   VR r;
   vchanges(V, 0, VBIT(mem));
   r = veffect(V, op, ty, a, b, c, k);
-  VI(r)->d = d; VI(r)->ver = V->st.v[mem];
+  VI(r)->d = d; VI(r)->mem = V->st.v[mem];
   V->st.v[mem] = r;
 }
 
@@ -176,7 +176,7 @@ VR vmeta (VC *V, VR t, VR *guard) {
   Table *h = (Table *)V->ex[t];
   VR m;
   *guard = 0;
-  if (ISFRESH(t) && VI(t)->exact == V->st.v[VK_WORLD]) return VI(t)->c;  /* (as it was
+  if (ISFRESH(t) && VI(t)->d == V->st.v[VK_WORLD]) return VI(t)->c;  /* (as it was
                                               set on this way, and in this turn) */
   m = WORLD(VO_PTR, TY_TAB, t, 0, (int)offsetof(Table, metatable));
   if (h == NULL || h->metatable == NULL) *guard = PURE(VO_IS, 0, m, vkint(V, 0), 0);
@@ -217,7 +217,7 @@ void vexof (VC *V, VR r, const TValue *o) {
 static VR vnumberat (VC *V, const VPlace *P) {
   int mem = vplacemem(P, TY_MIX), k = VNUMAT(P);
   VR m = P->kind == VP_ITEM ? 0 : V->st.v[mem], r, tag;
-  for (; VI(m)->op == VO_STORE || VI(m)->op == VO_PUTNUM; m = VI(m)->ver) {
+  for (; VI(m)->op == VO_STORE || VI(m)->op == VO_PUTNUM; m = VI(m)->mem) {
     const VIns *i = VI(m);
     int put = (i->op == VO_PUTNUM);
     if (i->b != 0) break;
@@ -413,7 +413,7 @@ int vistab (VC *V, VR r) {
 VR vtmp (VC *V, VR g, int at, int ty, VR sn) {
   VR r = append(V, VO_TMP, ty == TY_MIX ? TY_FLT : ty, g, 0, 0,
                 at << 2 | (ty == TY_MIX), V->st.block);
-  VI(r)->d = sn;
+  VI(r)->exit = sn;
   if (ty == TY_NIL) return vkbits(V, TY_NIL, 0);
   if (ty != TY_MIX) return r;
   g = append(V, VO_TMPI, TY_INT, g, 0, 0, at << 2, V->st.block);
@@ -424,7 +424,7 @@ VR vtmp (VC *V, VR g, int at, int ty, VR sn) {
    way of a slot */
 VR vany (VC *V, VR t, VR b, VR name, int k, int ty) {
   VR sn = vsnapnow(V), g = append(V, VO_GET, 0, t, b, name, k, V->st.block), r;
-  VI(g)->d = sn;
+  VI(g)->exit = sn;
   if (V->tmp == 0) V->tmp = 1;
   if (ty == TY_WAYS) {  /* (the next one comes to the same slot) */
     if (V->tmp >= VMAXSPARE) { V->R->why = "v:types"; return 1; }
@@ -434,7 +434,7 @@ VR vany (VC *V, VR t, VR b, VR name, int k, int ty) {
   if (ty >= TY_OPT) {  /* that, or a nil */
     r = append(V, VO_TMP, ty -= TY_OPT, g, 0, 0, 2, V->st.block);
     g = append(V, VO_TMPIS, TY_INT, g, 0, 0, ty, V->st.block);
-    VI(r)->d = VI(g)->d = sn;
+    VI(r)->exit = VI(g)->exit = sn;
     return append(V, VO_OPT, TY_OPT, r, g, 0, 0, V->st.block);
   }
   return vtmp(V, g, 0, ty, sn);
@@ -447,7 +447,8 @@ static void vsetany (VC *V, VR t, VR b, VR name, int k, VR v) {
   if (V->tmp == 0) V->tmp = 1;
   append(V, VO_PUT, 0, mix ? VI(v)->a : v, 0, 0, VTMP, V->st.block);
   if (mix) append(V, VO_PUT, 0, VI(v)->b, 0, 0, VTAGOF | VTMP, V->st.block);
-  vwrite(V, VO_SET, 0, t, b, name, sn, k, VK_ARR);
+  vwrite(V, VO_SET, 0, t, b, name, 0, k, VK_ARR);
+  VI(V->st.v[VK_ARR])->exit = sn;
   vtagged(V, 0, VI(v)->ty == TY_WAYS ? 0 : VI(v)->ty, V->st.v[VK_ARR]);
   for (j = VK_ITEM(TY_INT); j <= VK_ITEM(TY_TAB); j++) vclobber(V, j);
   if (name) {  /* (a new key may move the nodes) */
@@ -463,13 +464,16 @@ static void vputitem (VC *V, VR t, VR b, lua_Integer k, VR v, int ty) {
   int vt = VI(v)->ty;
   const TRFact *f = vfact(V, VF->code + V->pc);
   VPlace P;
+  VR sn;
   if (f && (f->here & (OWN_SET | OWN_AGAIN))) { vsetany(V, t, b, 0, (int)k, v); return; }
   if (ty == TY_NIL) {
     vnometa(V, t, TM_NEWINDEX);
     if (vt == TY_NIL) { WORLD(VO_BOUND, 0, t, b, (int)k - 1); ty = 0; }
     else {
       V->ity[t] = (unsigned char)vt;
-      vwrite(V, VO_GROW, ISNUM(v) ? TY_MIX : vt, t, b, 0, vsnapnow(V), (int)k - 1, VK_ARR);
+      sn = vsnapnow(V);
+      vwrite(V, VO_GROW, ISNUM(v) ? TY_MIX : vt, t, b, 0, 0, (int)k - 1, VK_ARR);
+      VI(V->st.v[VK_ARR])->exit = sn;
       if (ISNUM(v)) ty = TY_MIX;
       else if (vt != TY_TAB && vt != TY_STR && vt != TY_BOOL) ty = 0;  /* (variants) */
     }
@@ -583,7 +587,7 @@ VR vitem (VC *V, VR t, VR i, VR v) {
   if (ISNUMTY(ty) && (own & (9 | OWN_SET)) == 1) {
     VR sn = vsnapnow(V);
     r = append(V, VO_GETA, ty, t, b, 0, (int)k, V->st.block);
-    VI(r)->d = sn;
+    VI(r)->exit = sn;
   }
   else if (ty == 0 || ty == TY_NIL || (own & 9) ||
            (!ttisnil(&o) && ((const Table *)V->ex[t])->asize == 0))  /* (in the hash part) */
@@ -746,15 +750,15 @@ VR vanynamed (VC *V, VR t, const TString *key) {
 
 /* Is field 'key' of 't' read or stored at the place that was seen?  If there were other
    layouts ('f') the key may still be there ('vnamed', VO_KEY), unless that failed, too
-   (or did for three keys of 't': its 'exact' counts them); 'any': or else ('f->here') */
+   (or did for three keys of 't': its 'moved' counts them); 'any': or else ('f->here') */
 static int vfixed (VC *V, VR t, const TString *key, const TRFact *f, int any) {
   Table *h = (Table *)V->ex[t];
   const TValue *o;
   if (h == NULL || ISFRESH(t)) return h != NULL;
-  if (f && (f->here & (OWN_SET | OWN_EACH)))  /* what fails here will for its other keys */
-    VI(t)->exact = (VR)(VI(t)->exact + (VI(t)->exact == 0 || (f->here & OWN_SET)));
-  if ((f && (f->here & any)) || VI(t)->exact > 2) return 0;
-  if (!VI(t)->exact) return 1;
+  if (f && (f->here & (OWN_SET | OWN_EACH)) &&  /* what fails here will for its other keys */
+      (VI(t)->moved == 0 || ((f->here & OWN_SET) && VI(t)->moved < 3))) VI(t)->moved++;
+  if ((f && (f->here & any)) || VI(t)->moved > 2) return 0;
+  if (!VI(t)->moved) return 1;
   o = vseenkey(V, h, key);
   return V->R->why == NULL && !isempty(o);
 }
@@ -795,7 +799,7 @@ static int vfieldplace (VC *V, VR t, const TString *key, VR guard, VPlace *P) {
   Table *h = (Table *)V->ex[t];
   const TValue *o;
   if (h != NULL && !isabstkey(o = vseenkey(V, h, key)) && !ISFRESH(t) &&
-      (VI(t)->exact || (f && (f->here & OWN_EACH)) || luaJ_givelid(V->R->L, h) == 0))
+      (VI(t)->moved || (f && (f->here & OWN_EACH)) || luaJ_givelid(V->R->L, h) == 0))
     guard = WORLDG(VO_KEY, 0, t, vkname(V, key), (int)BARE(nodenc(h, o)), guard);
   else if (!vlayout(V, t, &guard)) return 0;
   else o = vseenkey(V, h, key);

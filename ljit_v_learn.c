@@ -352,7 +352,7 @@ uint64_t vwhy (const VC *V, const VIns *i) {
            i->op == VO_SLOTIS || i->op == VO_GROW || (i->op == VO_TMP && (i->k & 3) == 1) ? 3 :
            ISNUMTY(i->ty) ? i->ty : 0;
   if (i->op == VO_SLOT || i->op == VO_SLOTN || i->op == VO_SLOTIS)
-    return vslotwhy(V, ADDR(vslotkey(V, i->d, i->k)), i->k, 1 << ty,
+    return vslotwhy(V, ADDR(vslotkey(V, i->exit, i->k)), i->k, 1 << ty,
                     i->op == VO_SLOT ? i->ty : 0);
   if (i->op == VO_ATIS || i->op == VO_ATTAG)
     ty = 3 | OWN_TMP | (uint64_t)V->top << 48;

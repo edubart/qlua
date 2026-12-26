@@ -53,7 +53,7 @@ void vfall (VC *V, int b, int to) {
 }
 
 void vwant (VC *V, VR r, int ty) {
-  if (VGUESSED(r) && VI(r)->ver == 0) {
+  if (VGUESSED(r) && VI(r)->guess == 0) {
     VI(r)->ty = (unsigned char)ty; V->ex[r] = NULL;
   }
 }
@@ -298,7 +298,7 @@ VR vrd (VC *V, VState *q, int s) {
   }
   if (ty == TY_OPT) {
     r = append(V, VO_SLOTIS, TY_INT, 0, 0, opt, s, V->er[e].block);
-    VI(r)->d = V->er[e].snap;
+    VI(r)->exit = V->er[e].snap;
     e = V->er[e].block;
     ty = append(V, VO_SLOTV, opt, 0, 0, 0, s, e);
     V->ex[ty] = ex;
@@ -306,8 +306,8 @@ VR vrd (VC *V, VState *q, int s) {
   }
   r = append(V, ty == TY_MIX ? VO_SLOTN : VO_SLOT, ty == TY_MIX ? TY_FLT : ty,
              0, 0, 0, s, V->er[e].block);
-  VI(r)->d = V->er[e].snap; V->ex[r] = ex;
-  if (b != NULL) VI(r)->ver = 2;  /* (no guess) */
+  VI(r)->exit = V->er[e].snap; V->ex[r] = ex;
+  if (b != NULL) VI(r)->guess = VG_LEARNED;
   if (ty != TY_MIX) return r;
   return append(V, VO_NUM, TY_MIX, r, append(V, VO_SLOTI, TY_INT, 0, 0, 0, s,
                 V->er[e].block), 0, 0, V->er[e].block);
@@ -410,7 +410,7 @@ VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem, VR guard) 
     for (r = V->chain[op]; r >= from; r = VI(r)->prev) {
       const VIns *i = VI(r);
       if (i->a == a && i->b == b && i->k == k && i->ty == ty && i->c == c &&
-          i->ver == m && V->bl[i->block].era == B->era && vdom(V, i->block, blk))
+          i->mem == m && V->bl[i->block].era == B->era && vdom(V, i->block, blk))
         return VERIFY(r, VCSAME);
     }
     if (mem < 0 || m == 0 || VI(m)->op != VO_STORE) break;
@@ -418,7 +418,7 @@ VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem, VR guard) 
       return VERIFY(VI(m)->c, VCSTORED);  /* what was stored there */
     if ((VI(a)->op == VO_FIND && !luaJ_mutated("t2.val.findapart")) ||
         !vapart(VI(m), b, sk)) break;
-    m = VI(m)->ver;
+    m = VI(m)->mem;
   }
   for (; l; l = V->lp[l].outer) {
     int pre = V->lp[l].pre;
@@ -433,19 +433,19 @@ VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem, VR guard) 
 #define EARLY(x)	(ISK(x) || VI(x)->block != blk || (x) < B->store)
   if (isc && blk == V->st.block && B->store && EARLY(a) && EARLY(b) && EARLY(c) &&
       EARLY(m) && (EARLY(guard) || VI(guard)->op == VO_NOP ||
-                   (VISCHK(VI(guard)->op) && VI(guard)->d == B->osnap))) {
+                   (VISCHK(VI(guard)->op) && VI(guard)->exit == B->osnap))) {
     /* a check goes before the first store: then all share one exit.  (Not what that
        store or a later one made of the world: 'm'; nor what needs a check behind it) */
     VR last = B->last, *at = B->before ? &VI(B->before)->next : &B->first;
     r = append(V, op, ty, a, b, c, k, blk);
     VI(last)->next = 0; B->last = last;
     VI(r)->next = *at; *at = r; B->before = r;
-    VI(r)->ver = m; VI(r)->d = B->osnap;
+    VI(r)->mem = m; VI(r)->exit = B->osnap;
     return r;
   }
   if (isc) snap = (blk == V->st.block) ? vsnapnow(V) : V->bl[blk].snap;
   r = append(V, op, ty, a, b, c, k, blk);
-  VI(r)->ver = m; VI(r)->d = snap;
+  VI(r)->mem = m; VI(r)->exit = snap;
   return VERIFY(r, blk == V->st.block ? VCLOADED : VCMOVED);
 }
 

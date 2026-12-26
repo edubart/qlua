@@ -137,13 +137,11 @@ VR vverify (VC *V, int op, int ty, int a, int b, int c, int k, int mem, VR r, in
   else if (how == VCLOADED) return r;
   for (u = V->chain[VO_VERIFY]; u; u = VI(u)->prev)  /* (once for each instruction) */
     if (VI(u)->a == a && VI(u)->b == b && VI(u)->c == c && VI(u)->block == V->st.block &&
-        VI(u)->k == (op | ty << 8) && V->kv[VI(u)->ver] == (uint64_t)k &&
+        (VI(u)->k & 0xffff) == (op | ty << 8) && (intptr_t)V->ex[u] == k &&
         V->pc == (VI(u)->from & 0xffffff)) return r;
-  V->kv[V->nk] = (uint64_t)k;
-  u = append(V, VO_VERIFY, 0, a, b, c, op | ty << 8, V->st.block);
+  u = append(V, VO_VERIFY, 0, a, b, c, op | ty << 8 | how << 16, V->st.block);
   if (V->R->why) return r;
-  VI(u)->ver = (VR)V->nk++;
-  VI(u)->d = isval ? r : 0; VI(u)->exact = (VR)how;
+  VI(u)->d = isval ? r : 0; V->ex[u] = (void *)(intptr_t)k;
   VDECIDED(r);
   return r;
 }
@@ -159,7 +157,7 @@ int vverifycode (VC *V, VR r) {
   const VIns *i = VI(r);
   int to = V->top + V->nspill + V->nargs, op = i->k & 255, pc = i->from & 0xffffff, j, a, it;
   VR o[4];
-  vops(i, o);
+  vops(V, r, o);
   if ((op == VO_LOAD || op == VO_PTR) && VNOWHERE(i->d) && !ISK(i->d)) return 1;
   for (j = 0; j < 4; j++) {
     int flt = o[j] != 0 && VISFLT(o[j]);
@@ -169,9 +167,9 @@ int vverifycode (VC *V, VR r) {
     else if ((a = flt ? vfreg(V, o[j], 7) : vireg(V, o[j], ISCR)) < 0 ||
              !storeslot(R, flt ? TY_FLT : TY_INT, a, to + j)) return 0;
   }
-  if (!vckput(R, (lua_Integer)i->k | (lua_Integer)i->exact << 16 | (lua_Integer)pc << 24,
+  if (!vckput(R, (lua_Integer)i->k | (lua_Integer)pc << 24,
               to + VCWHAT) ||
-      !vckput(R, (int)V->kv[i->ver], to + VCK) ||
+      !vckput(R, (int)(intptr_t)V->ex[r], to + VCK) ||
       !vckput(R, (lua_Integer)ADDR(V->fr[i->from >> 24].sc->p), to + VCPROTO)) return 0;
   if ((it = slotitem(R, JIT_ST_tm_vfast_7, to)) < 0) return 0;
   R->items[it].a = VCN;
@@ -221,10 +219,10 @@ int vlint (VC *V) {
     for (r = B->first; r; r = VI(r)->next) {
       if (V->need[r] < 2) continue;
       if (VI(r)->op == VO_LEADS) vlintleads(V, r);
-      for (n = vops(VI(r), o), j = 0; j < n; j++)
+      for (n = vops(V, r, o), j = 0; j < n; j++)
         vlintuse(V, r, o[j], b, V->pos[r], "operand");
-      if (VHASX(VI(r)->op) && VI(r)->d && (VI(r)->op != VO_ITEMN || VI(r)->exact)) {
-        const VSnap *s = &V->sn[VI(r)->d];
+      if (VHASX(VI(r)->op) && VI(r)->exit && (VI(r)->op != VO_ITEMN || VI(r)->exact)) {
+        const VSnap *s = &V->sn[VI(r)->exit];
         for (j = 0; j < s->n; j++) vlintuse(V, r, V->se[s->at + j].v, b, V->pos[r], "exit");
       }
     }
@@ -390,7 +388,7 @@ void vdump (VC *V) {
           else if (ISK(o)) { if (VI(o)->ty == TY_FLT) fprintf(stderr, " %g", knum(V, o));
             else fprintf(stderr, " #%lld", (long long)KINT(o)); }
           else fprintf(stderr, " v%d", o); }
-        fprintf(stderr, " k=%d d=%d ty=%d ver=%d", i->k, i->d, i->ty, i->ver);
+        fprintf(stderr, " k=%d d=%d ty=%d mem=%d", i->k, i->d, i->ty, i->mem);
         if (V->loc[r] != VNOLOC) fprintf(stderr, V->loc[r] >= 0 ? "  -> r%d" : "  -> m%d", V->loc[r] >= 0 ? V->loc[r] : -1 - V->loc[r]);
         fprintf(stderr, " w%u\n", V->w[r]);
       }

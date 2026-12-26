@@ -285,12 +285,15 @@ enum { VT_FALL, VT_CMP, VT_LOOP, VT_EXIT, VT_T1, VT_LAST };
 
 typedef struct VIns {
   unsigned char op, ty;
-  VR a, b, c, d;       /* operands; d of a check: its exit ('VSnap') */
-  VR ver;              /* of what depends on memory: the store or marker before it;
-                          of a VO_SLOT: 1: something depends on its type; 2: it was
-                          learned */
+  unsigned char exact; /* a float that stands for an integer has to be the same: a check
+                          (2: with what its exit needs) */
+  unsigned char guess; /* of a type that is guessed (VGUESSED): VG_*, or 0: still open */
+  unsigned char moved; /* of a table: so many of its keys were not where they were seen */
+  VR a, b, c, d;       /* operands: see ljit_v_ops.h */
+  VR exit;             /* where a check goes that fails ('VSnap') */
+  VR mem;              /* of what depends on memory: the store or marker before it */
   VR prev, next;       /* one with this operation; in its block */
-  VR block, exact;     /* exact: a float that stands for an integer has to be the same */
+  VR block;
   int k;
   int from;            /* of a check: see 'vwhy' */
 } VIns;
@@ -463,6 +466,7 @@ typedef struct VC {
   int *turn;           /* where a turn of its loop uses it last (of a phi) */
   int *bpos;           /* [nb] the end of a block */
   unsigned *w;         /* how often it is used */
+  VR *iv;              /* of a load or store: the index whose count it may take ('vlasts') */
   VR *hint;            /* a value that would like the same register */
   short *loc;          /* its register, or the slot in memory -1 - loc, or none */
   int tmp;             /* spare slots after the frames: one of VO_GET, and of VO_ANY */
@@ -541,7 +545,9 @@ enum { VP_ITEM = -1, VP_UPV = -2 };
    another one may set it */
 #define VGUESSED(r)	(VI(r)->op == VO_SLOT || VI(r)->op == VO_TMP)
 
-#define VDECIDED(r)	((void)(VGUESSED(r) && (VI(r)->ver = 1)))
+enum { VG_DECIDED = 1, VG_LEARNED };
+
+#define VDECIDED(r)	((void)(VGUESSED(r) && (VI(r)->guess = VG_DECIDED)))
 #define vkbool(V,b)	vkbits(V, TY_BOOL, (uint64_t)(b))
 #define RDW(a)	RDS(VF->off + (a))  /* register 'a' of the frame */
 
@@ -594,7 +600,7 @@ enum { VB_TABLE = -1, VB_WATCH = -2 };  /* else: the number of an upvalue */
 #define VNOLOC	(-1000)
 #define VSPILL	(-999)	/* in memory, still without a slot */
 #define INMEM(r)	((r) && !VHASREG(r))
-#define vcheckref(V,i)	vwhyref(V, (i)->d, vwhy(V, i))
+#define vcheckref(V,i)	vwhyref(V, (i)->exit, vwhy(V, i))
 
 
 /* ljit_v.c */
@@ -812,7 +818,7 @@ V_FUNC int vbuild (VC *V);
 
 
 /* ljit_v_regs.c */
-V_FUNC int vops (const VIns *i, VR *o);
+V_FUNC int vops (const VC *V, VR r, VR *o);
 V_FUNC int vneeds (VC *V);
 V_FUNC int vregs (VC *V);
 

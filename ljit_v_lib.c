@@ -248,7 +248,7 @@ static VR vfast (VC *V, int k, const VR *arg, int n) {
   for (i = 0; i < j; i += 3)
     append(V, VO_ARG, 0, arg[i], arg[i + 1], arg[i + 2], i, V->st.block);
   r = append(V, VO_FAST, TY_STR, a, b, c, k, V->st.block);
-  VI(r)->d = V->st.snap;
+  VI(r)->exit = V->st.snap;
   return r;
 }
 
@@ -450,7 +450,7 @@ static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int
         (ISPTR(VI(a[j])->ty) || VI(a[j])->ty > TY_NIL)) k &= ~VPLAIN;
   j = (n - 1) / 3 * 3;
   r = append(V, VO_FAST, fork ? TY_BOOL : 0, a[j], a[j + 1], a[j + 2], k, V->st.block);
-  VI(r)->d = sn;
+  VI(r)->exit = sn;
   if (fork) {
     int yes, no;
     VState st;
@@ -742,12 +742,12 @@ int vrandcode (VC *V, const VIns *i, int d) {
    below this one */
 int vfloats (const VC *V, VR r) {
   int k = 0, j;
-  const VSnap *s = &V->sn[VHASX(VI(r)->op) ? VI(r)->d : 0];
+  const VSnap *s = &V->sn[VHASX(VI(r)->op) ? VI(r)->exit : 0];
   VR u;
   for (u = 1; u < V->n; u++)
     if (V->loc[u] >= k && VISFLT(u) && V->pos[u] < V->pos[r] &&
         V->end[u] > V->pos[r]) k = V->loc[u] + 1;
-  for (j = VI(r)->d == 0 || luaJ_mutated("t2.val.exitf") ? 0 : s->n; j-- > 0; ) {
+  for (j = VI(r)->exit == 0 || luaJ_mutated("t2.val.exitf") ? 0 : s->n; j-- > 0; ) {
     u = V->se[s->at + j].v;
     if (VISFLT(u) && !ISK(u) && V->loc[u] >= k) k = V->loc[u] + 1;
   }
@@ -775,14 +775,14 @@ int vfastcode (VC *V, VR r, int d) {
     else if ((a = vireg(V, i->a, ISCR)) < 0 || !storeslot(R, TY_INT, a, to)) return 0;
     if ((a = vireg(V, i->b, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, a)) return 0;
     it = slotitem(R, stidx("%s_%d", vlib[i->k & 255].st, vfloats(V, r)), to);
-    return exititem(R, it, vexitref(V, i->d, EX_INTERP)) && movereg(R, TY_INT, d, ISCR);
+    return exititem(R, it, vexitref(V, i->exit, EX_INTERP)) && movereg(R, TY_INT, d, ISCR);
   }
   if (!vargcode(V, i, (n - 1) / 3 * 3) ||
       (it = slotitem(R, stidx("tm_vfast_%d", vfloats(V, r)), to)) < 0) return 0;
   R->items[it].a = (uint32_t)n;
   R->items[it].pc0 = ADDR(f != luaJ_f_call || !(i->k & VPLAIN) ? f : i->k & VSURE ? luaJ_f_sure :
                          vlib[i->k & 255].x != 0 && !(i->k & VPATTERN) ? luaJ_f_find : luaJ_f_calls);
-  R->items[it].x0 = vexitref(V, i->d, EX_INTERP);
+  R->items[it].x0 = vexitref(V, i->exit, EX_INTERP);
   R->items[it].x1 = vcheckref(V, i);
   if (i->ty == 0) return 1;
   if (i->ty == TY_BOOL)
@@ -825,7 +825,7 @@ int vlibcode (VC *V, VR r, int d) {
     case 'C':
       return (a = vireg(V, i->a, ISCR)) >= 0 &&
              exititem(R, newitem(R, stidx("%s_%d_%d", f->st, d, a)),
-                      vexitref(V, i->d, EX_INTERP));
+                      vexitref(V, i->exit, EX_INTERP));
     case 's':
       if ((b = vireg(V, i->b, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, b) ||
           newitem(R, JIT_ST_tm_vfbits_5) < 0 ||

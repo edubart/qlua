@@ -439,7 +439,7 @@ static Item *vtemplate (VC *V, const VIns *i, int d, const char *name, int holes
   if (holes & H_MEMB) t->rb = SLOTS(-1 - V->loc[i->b]);
   if (holes & (H_TAG | H_KTAG)) { t->baked = 1; t->bn[0].off = vtags[tag]; }
   if (holes & H_WHY) t->x0 = vcheckref(V, i);
-  if (holes & H_T1) t->x0 = vexitref(V, i->d, EX_T1);
+  if (holes & H_T1) t->x0 = vexitref(V, i->exit, EX_T1);
   return t;
 }
 
@@ -508,7 +508,7 @@ static int vallcode (VC *V, const VIns *i) {
   if (known) t->kc = pooli(R, KINT(i->c));
   t->ko = (uint32_t)(i->k & 255); t->a = (uint32_t)(i->k >> 8);
   t->pc1 = vtags[i->ty] * (uint64_t)0x0101010101010101u;
-  t->x1 = vwhyref(V, i->d, vwhy(V, i) | OWN_FAR); t->x0 = vcheckref(V, i);
+  t->x1 = vwhyref(V, i->exit, vwhy(V, i) | OWN_FAR); t->x0 = vcheckref(V, i);
   return 1;
 }
 
@@ -527,7 +527,7 @@ static int vanycode (VC *V, const VIns *i) {
   else if (ty == TY_WAYS) t->rb = SLOTS(-1 - V->loc[i->c]);
   else if (k) t->pc0 = l_castS2U(KINT(i->c));
   t->ra = SLOTS(V->top);
-  x = vexitref(V, i->d, EX_T1);
+  x = vexitref(V, i->exit, EX_T1);
   if (get) t->x0 = x; else t->x1 = x;
   return 1;
 }
@@ -560,8 +560,8 @@ static int vcopycode (VC *V, const VIns *i) {
 
 /* VO_ROOM */
 static int vroomcode (VC *V, const VIns *i) {
-  const VFrame *F = &V->fr[V->sn[i->d].f];  /* the exit's */
-  Ref x = vexitref(V, i->d, EX_T1);
+  const VFrame *F = &V->fr[V->sn[i->exit].f];  /* the exit's */
+  Ref x = vexitref(V, i->exit, EX_T1);
   Item *t;
   if (x.v < 0 || !(t = item(V->R, stidx("t2_room_%d", i->k + 1)))) return 0;
   V->R->exits[x.v].room = NEEDROOM(V->calltop + LUA_MINSTACK - F->off, i->k - F->depth + 1);
@@ -609,7 +609,7 @@ static int vinscode (VC *V, VR r) {
     case VO_GET: case VO_SET: return vanycode(V, i);
     case VO_COPY: return vcopycode(V, i);
     case VO_ROOM: return vroomcode(V, i);
-    case VO_FROOM: return vroom(V, V->er[V->bl[i->block].era].depth, i->d);
+    case VO_FROOM: return vroom(V, V->er[V->bl[i->block].era].depth, i->exit);
     case VO_IS: case VO_GE: return viscode(V, i);
     case VO_PUT: return vtoslot(V, i->a, i->k);
     case VO_T1: {
@@ -619,7 +619,7 @@ static int vinscode (VC *V, VR r) {
     }
     case VO_SLOTA:
       USE("MOVE", 0); t->ra = SLOTS(V->top + (int)i->d); t->rb = SLOTS(i->k); return 1;
-    case VO_NODUE: USE("tr_nodue", 0); t->x0 = vexitref(V, i->d, EX_INTERP); return 1;
+    case VO_NODUE: USE("tr_nodue", 0); t->x0 = vexitref(V, i->exit, EX_INTERP); return 1;
     case VO_LEADS: if (!(t = vleads(V, i))) return 0; t->x0 = vcheckref(V, i); return 1;
     case VO_KEY:
       USE("tm_vkey_%a", H_WHY);
@@ -637,7 +637,7 @@ static int vinscode (VC *V, VR r) {
       return 1;
     case VO_GROW:
       USE("tm_grow_%B7_%a", H_K | H_TAG | H_WHY);
-      t->bn[0].off &= 0x0f; t->x1 = vexitref(V, i->d, EX_T1);
+      t->bn[0].off &= 0x0f; t->x1 = vexitref(V, i->exit, EX_T1);
       return 1;
     case VO_PUTNUM:
       if (i->ty == TY_WAYS) { USE("tm_vputa_5", H_A5); t->ra = SLOTS(-1 - V->loc[i->c]); }

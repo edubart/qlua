@@ -6,7 +6,7 @@
 ** OP(name, what it is, its operands, its template, the holes of that): the operands are
 ** 'a' to 'd' of VIns; k is its constant.  What:
 ** V_VAL    a value
-** V_CHK    a check: if it is not so, the region is left by the exit 'd', and may learn
+** V_CHK    a check: if it is not so, the region is left by its 'exit', and may learn
 ** V_PUT    it changes memory, and has no value
 ** V_RAND   it changes memory, and has a value
 ** V_EXIT   it is no check, but has an exit too
@@ -23,8 +23,8 @@
 ** H_K      A is k                      H_SLOT   RA is slot k, or that of a VO_GET's result
 ** H_TAG    B is the tag of type 'ty'   H_KTAG   B is the tag of type k
 ** H_MEMA   RA is the slot where a is   H_MEMB   RB is the slot where b is
-** H_WHY    X0 is the exit d, which learns why
-** H_T1     X0 is the exit d, where tier 1 goes on
+** H_WHY    X0 is its exit, which learns why
+** H_T1     X0 is its exit, where tier 1 goes on
 ** H_A5     a comes in register 5       H_B5, H_C5: so does b, or c
 ** H_IN5    something else is in register 5
 ** H_OUT    the result is left in the scratch register, 5 or, of a float, 7
@@ -44,7 +44,9 @@ OP(SLOTIS,  V_VAL,          U_AB)   /* 1, or 0 if slot k is nil (a check, too: t
 OP(SLOTA,   V_VAL,          U_AB)   /* what was in slot k, of any type, now in spare slot
                                        d */
 OP(SLOTI,   V_VAL,          U_AB,   "tm_vsloti_5", H_SLOT | H_OUT)   /* the tag of slot k */
-OP(PHI,     V_VAL,          U_AB)
+OP(PHI,     V_VAL,          U_AB)   /* a or b, by the way that led here. An index of a loop
+                                       that counts down: c is its last value, d the
+                                       count */
 OP(ADD,     V_VAL,          U_AB)
 OP(SUB,     V_VAL,          U_AB)
 OP(MUL,     V_VAL,          U_AB)
@@ -104,7 +106,7 @@ OP(RUN,     V_VAL | V_CHK,  U_AB,   "tm_vrun%e_5_%a7", H_B5 | H_KTAG | H_WHY | H
                too: that it ends there) */
 OP(NEXTK,   V_VAL | V_CHK,  U_AB)   /* the first entry of table a after the key b goes to
                                        the spare slots k and k + 1, values of any type; 0:
-                                       none. Not found: exit d */
+                                       none. Not found: its exit */
 OP(NEXT,    V_VAL | V_CHK,  U_AB)   /* the first entry of table a after b (0: none, or
                                        before all): an index of its array part or, of type
                                        TY_POS, a node (a check, too: that it has only this
@@ -136,7 +138,9 @@ OP(STAG,    V_PUT,          U_ABC)  /* the tag of c, whose type is 'ty', := the 
 OP(BARR,    V_PUT,          U_AB)   /* see 'vbarrier' */
 OP(PUTNUM,  V_PUT,          U_ABCD) /* item b + k, or that field, becomes the number (d, c)
                                        as in VO_NUM, or the TY_WAYS c (then b is 0) */
-OP(NEW,     V_VAL | V_EXIT, U_AB)   /* a table with the keys of object k; no store */
+OP(NEW,     V_VAL | V_EXIT, U_AB)   /* a table with the keys of object k; no store. Its
+                                       metatable is c while the world is d; it is like
+                                       the one that was seen while the tags are 'mem' */
 OP(BOUND,   V_CHK,          U_AB,   "tm_vbnd_%B7_%a", H_K | H_WHY)
             /* b + k is an index of the array of table a (from 0) */
 OP(TAG,     V_CHK,          U_AB,   "tm_vtag%e_%B7_%a", H_K | H_TAG | H_WHY)
