@@ -440,6 +440,7 @@ typedef struct VC {
                           number in an outer variable: the variable */
   unsigned char *itemty;  /* [nir] of a table: the type of an item that was stored; of
                           VO_LEN: it may look for the length */
+  struct { VR t, b; lua_Integer k; int ty; } read;  /* the item that was read last */
   uint64_t *consts; int nconsts;  /* constants */
   VBlock *blocks; int nblocks;
   VLoop *loops; int nloops;  /* (0: the last instruction of the region's function) */

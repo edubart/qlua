@@ -556,9 +556,15 @@ static int vitemtype (VC *V, VR t, VR b, lua_Integer k, int store, TValue *o) {
     if (ty == 0 && !store) ty = vsuchitem(V, t, 0, o);
   }
   else if (store && f == NULL && vappends(V, t, b, k)) ty = 0;
+  if (store && ty == 0 && V->read.t == t && V->read.b == b && V->read.k == k)
+    ty = V->read.ty;
   ty = vexpect(VFACT, ty);
-  if (!store && ty == 0 && f == NULL && b && vinduct(V, b, &inv, &sub))
-    ty = TY_FLT;  /* (a table that a loop goes through will have items) */
+  if (!store && ty == 0 && f == NULL) {
+    int saw = vtier1saw(VF->scan->p, V->pc);
+    if (saw == 1 << TY_INT || saw == 1 << TY_FLT) ty = vonetype(saw);
+    else if (b && vinduct(V, b, &inv, &sub))
+      ty = TY_FLT;  /* (a table that a loop goes through will have items) */
+  }
   return ty;
 }
 
@@ -616,6 +622,7 @@ VR vitem (VC *V, VR t, VR i, VR v) {
     if (V->R->why) return 1;
     r = vreadat(V, &P, ty);
   }
+  V->read.t = t; V->read.b = b; V->read.k = k; V->read.ty = VI(r)->ty;
   if (V->example[r] == NULL && vtypeof(&o) == VI(r)->ty)
     vexof(V, r, &o);  /* (what was just stored there has its own) */
   return r;
