@@ -67,3 +67,22 @@ do
   end
   for r = 1, 5 do print(f({{x=1}, {x=2}}, 12, 0.5)) print(f({}, 5, 1.5)) end
 end
+
+-- an item that was a table when it was looked at, read again after a string was
+-- stored there: the string keeps its type
+do
+  local function f(A, n, D)
+    for i = n, 1, -1 do
+      if i == 7 then
+        for j = 5, 2, -1 do A[i + 1] = 's'; D[i] = A[i + 1] end
+      end
+    end
+  end
+  local A = {}
+  for i = 1, 40 do A[i] = {} end
+  for turn = 1, 7 do
+    local D = {}
+    f(A, 13, D); print(type(A[8]), D[7])
+    if turn % 3 == 0 then A[8] = {} end
+  end
+end
