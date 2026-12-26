@@ -448,16 +448,28 @@ static int vsametpl (const JitTpl *a, const JitTpl *b) {
                          gnode(t, 0)->u.lid == gnode(u, 0)->u.lid)));
 }
 
+/* may key 'j' of 'o', which the template has no place for, come before key 'last' of 'w'?
+   ('vreal' gives such keys their places in this order) */
+static int vlateorder (const VOb *o, int j, int i, int *last) {
+  int item;
+  if (luaJ_mutated("t2.obj.lateorder")) return 1;
+  if (o->f[j].key == VMT || vobplace(o, o->tpl, j, &item) != 0) return 1;
+  if (i < *last) return 0;
+  *last = i;
+  return 1;
+}
+
 /* have 'r' in the state 'q' and 'p' in 'z' the same keys?  (Of one template) */
 static int vsameob (VC *V, const VState *q, VR r, const VState *z, VR p) {
   const VOb *o = OB(r), *w = OB(p);
-  int j, i, n = 0;
+  int j, i, n = 0, last = -1;
   if (!vsametpl(o->tpl, w->tpl)) return 0;
   for (j = 0; j < w->n; j++) n += (z->s[w->f[j].name] != 0);
   for (j = 0; j < o->n; j++) {
     if (q->s[o->f[j].name] == 0) continue;
     i = vobname(w, &o->f[j]);
     if (i < 0 || z->s[i] == 0) return 0;
+    if (!vlateorder(o, j, vobkey(w, o->f[j].key, o->f[j].i), &last)) return 0;
     if (o->f[j].key == VMT && q->s[o->f[j].name] != z->s[i]) return 0;
     n--;
   }
@@ -577,7 +589,7 @@ void vobopen (VC *V, int l, VHeld *h, unsigned char *w) {
 /* may 'v', in a slot at the end of a turn of 'L', be the object 'h' of the next one? */
 static int vobnext (VC *V, const VLoop *L, const VHeld *held, VR h, VR v) {
   const VOb *o = OB(h), *w;
-  int j;
+  int j, last = -1;
   if (v != h && !(VISOBJ(v) && o->loop == (int)(L - V->loops) &&
                   (held->n[VI(v)->k] == 1 || luaJ_mutated("t2.obj.shared")))) return 0;
   w = OB(v);
@@ -588,6 +600,7 @@ static int vobnext (VC *V, const VLoop *L, const VHeld *held, VR h, VR v) {
     VR start = L->start[o->f[j].name];
     int m = vobname(w, &o->f[j]);
     if (m < 0 || (start == 0) != (V->st.s[m] == 0)) return 0;
+    if (!vlateorder(o, j, vobkey(w, o->f[j].key, o->f[j].i), &last)) return 0;
     if (o->f[j].key == VMT && V->st.s[m] != start && !luaJ_mutated("t2.obj.metaloop")) return 0;
   }
   return 1;

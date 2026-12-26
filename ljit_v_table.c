@@ -880,6 +880,11 @@ VR vnamed (VC *V, VR t, const TString *key, VR v, VR guard) {
       P.guard = vemit(V, VO_TAG, TY_STR, P.base, 0, 0, P.off + (int)offsetof(Node, u.key_tt),
                       VK_TAGS, P.guard);
   }
+  if (ty == TY_NIL && v == 0 && !luaJ_mutated("t2.val.rawnil") &&
+      (meta || GET_OPCODE(VF->code[V->pc]) == OP_CALL)) {
+    V->R->why = "v:field"; return 1;  /* (a nil that was just stored; 'rawget' and metamethods
+                                         do not inherit) */
+  }
   if (v) { vputfield(V, t, &P, v, ty); return 0; }
   return ty == TY_NIL ? vinherit(V, t, key) : vreadat(V, &P, ty);
 }
