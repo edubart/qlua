@@ -156,6 +156,7 @@ enum { VO_NOP, VO_K, VO_OBJ, VO_SLOT,
   VO_T1,     /* the instruction k (VT1PC, in the frame VT1FR) as in tier 1: all is in the
                 slots.  c: L->top before it, or 0.  ty: 1: the function is known, 2: it is
                 the region's own */
+  VO_VERIFY, /* (test builds) what instruction k found at a, b and c is still so: d */
   VO_CMP,    /* a and b by the condition k: where the block goes */
   VO_LOOP,   /* count a, index b, step k: the end of a turn */
   VO_MAX };
@@ -1070,6 +1071,18 @@ static VR vempty (VC *V, int pc) {
    or the same kind of field, but another constant) */
 static int vapart (const VIns *s, int b, int k) { return s->b == b && s->k != k; }
 
+/* 'r' is what 'vemit' gives, and 'how' it came by that: the same operation before, a store,
+   a new one before a loop, or here.  Test builds check it in the region (ljit_r_vck.h) */
+enum { VCSAME = 1, VCSTORED, VCMOVED, VCLOADED };
+#if defined(LUAJ_T2CHECK)
+static VR vverify (VC *V, int op, int ty, int a, int b, int c, int k, int mem, VR r, int how);
+static int vverifycode (VC *V, VR r);
+#define VERIFY(r,how)	vverify(V, op, ty, a, b, c, k, mem, r, how)
+#define VERIFYROOM	8	/* slots above the frames for it */
+#else
+#define VERIFY(r,how)	((void)(how), r)
+#define VERIFYROOM	0
+#endif
 /* A value that is given by its operation and its operands: one that was made
    before, or a new one before the outermost loop that changes nothing of it;
    not before block 'floor', where a check is that it needs.  'mem': its kind of
@@ -1086,12 +1099,12 @@ static VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem) {
       const VIns *i = VI(r);
       if (i->a == a && i->b == b && i->k == k && i->ty == ty && i->c == c &&
           i->ver == m && V->bl[i->block].era == B->era && vdom(V, i->block, blk)) {
-        V->at = i->block; return r;
+        V->at = i->block; return VERIFY(r, VCSAME);
       }
     }
     if (mem < 0 || m == 0 || VI(m)->op != VO_STORE) break;
     if (VI(m)->a == a && VI(m)->b == b && VI(m)->k == sk) {
-      V->at = blk; return VI(m)->c;  /* what was stored there */
+      V->at = blk; return VERIFY(VI(m)->c, VCSTORED);  /* what was stored there */
     }
     if ((VI(a)->op == VO_FIND && !luaJ_mutated("t2.val.findapart")) ||
         !vapart(VI(m), b, sk)) break;
@@ -1124,7 +1137,7 @@ static VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem) {
   r = append(V, op, ty, a, b, c, k, blk);
   VI(r)->ver = m; VI(r)->d = snap;
   V->at = blk;
-  return r;
+  return VERIFY(r, blk == V->st.block ? VCLOADED : VCMOVED);
 }
 /* 'r' as another integer (0: none) plus the constant '*k' */
 static VR vbase (VC *V, VR r, lua_Integer *k) {
@@ -3932,6 +3945,7 @@ static int vops (const VIns *i, VR *o) {
     case VO_PUTNUM: o[1] = i->b; o[2] = i->c; o[3] = i->d; return 4;
     case VO_FAST: case VO_ARG: o[1] = i->b; o[2] = i->c; return 3;
     case VO_T1: return 0;
+    case VO_VERIFY: o[1] = i->b; o[2] = i->c; o[3] = i->d; return 4;
     case VO_LOAD: o[1] = i->ty == TY_BOOL ? i->b : i->ver ? 0 : i->c; return 2;
     case VO_ALL: case VO_GET: case VO_SET: o[1] = i->b; o[2] = i->c; return 3;
     default: o[1] = i->b; return 2;
@@ -4840,6 +4854,9 @@ static int vinscode (VC *V, VR r) {
   int d = !mem ? V->loc[r] : VISFLT(r) ? 7 : ISCR, a, b, c, k, ok = 1;
   char n[2];
   switch (i->op) {
+#if defined(LUAJ_T2CHECK)
+    case VO_VERIFY: return vverifycode(V, r);
+#endif
     case VO_SLOT: case VO_TMP:
       k = i->op == VO_TMP ? VTMPAT(V, i) : i->k;
       if (i->op == VO_TMP && (i->k & 3) == 1) goto number;
@@ -5469,7 +5486,7 @@ static void vdump (VC *V) {
     "set", "tmpi", "itemt", "load", "store", "stag", "barr", "putnum", "new", "bound",
     "tag", "attag", "all", "lid", "key", "room", "nz", "ge", "below", "fit", "grow", "tmp", "tmpis",
     "ups", "nups", "self", "froom", "leads", "is", "item", "ccalls", "nodue", "closed",
-    "put", "copy", "t1", "cmp", "loop", "max"};
+    "put", "copy", "t1", "verify", "cmp", "loop", "max"};
   int b, j, ph; VR r;
   for (b = 0; b < V->nb; b++) {
     VBlock *B = &V->bl[b];
@@ -5496,6 +5513,10 @@ static void vdump (VC *V) {
     fprintf(stderr, "\n");
   }
 }
+#endif
+
+#if defined(LUAJ_T2CHECK)
+#include "ljit_r_vck.h"
 #endif
 
 /* the whole region: its code, or NULL: for the other compiler */
@@ -5553,7 +5574,11 @@ static unsigned char *vregion (TR *R) {
   V->er = (VEra *)tmemraw(R, VMAXER * sizeof(VEra));
   V->pend = (VPend *)tmemraw(R, VMAXPEND * sizeof(VPend));
   if (R->why) return NULL;
-  if (vbuild(V) && vneeds(V) && vregs(V) &&
+  if (vbuild(V) && vneeds(V) &&
+#if defined(LUAJ_T2CHECK)
+      vlint(V) &&
+#endif
+      vregs(V) &&
 #if defined(VDUMP)
       (getenv("VDUMP") ? vdump(V) : (void)0, 1) &&
 #endif
