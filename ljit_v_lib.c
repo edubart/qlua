@@ -676,7 +676,7 @@ static VR vsetmetatable (VC *V, const VLibCall *c) {
 /* rawget(t, "name"), where the layout of 't' tells whether the field is there.  (An
    operator's metamethod that calls it could not be compiled in place otherwise) */
 static VR vfieldof (VC *V, const VLibCall *c) {
-  VR t = c->arg[0], key = c->arg[1], guard;
+  VR t = c->arg[0], key = c->arg[1], guard = 0;
   Table *h = (Table *)V->ex[t];
   const TString *s = (const TString *)V->ex[key];
   const TValue *o;
