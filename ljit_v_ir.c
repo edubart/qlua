@@ -404,32 +404,10 @@ VR vhere (VC *V, int b) {
    or the same kind of field, but another constant) */
 static int vapart (const VIns *s, int b, int k) { return s->b == b && s->k != k; }
 
-/* A value that is given by its operation and its operands: one that was made
-   before, or a new one before the outermost loop that changes nothing of it;
-   not before 'guard', a check that makes it safe (or 0).  'mem': its kind of memory, or
-   -1 (it never changes) */
-VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem, VR guard) {
-  int blk = V->st.block, l = V->cur, isc = VISCHK(op);
-  int sk = (op != VO_LOAD && k >= VFIELD) ? k - VFIELD : k;  /* (as a store has it) */
-  VBlock *B = &V->bl[blk];
-  VR r, m = 0, snap = 0, from = V->er[B->era].from;
-  if (V->R->why) return 1;
-  if (mem >= 0) m = V->st.v[mem];
-  for (;;) {
-    for (r = V->chain[op]; r >= from; r = VI(r)->prev) {
-      const VIns *i = VI(r);
-      if (i->a == a && i->b == b && i->k == k && i->ty == ty && i->c == c &&
-          i->mem == m && V->bl[i->block].era == B->era && vdom(V, i->block, blk))
-        return VERIFY(r, VCSAME);
-    }
-    if (mem < 0 || m == 0 || VI(m)->op != VO_STORE) break;
-    if (VI(m)->a == a && VI(m)->b == b && VI(m)->k == sk)
-      return VERIFY(VI(m)->c, VCSTORED);  /* what was stored there */
-    if ((VI(a)->op == VO_FIND && !luaJ_mutated("t2.val.findapart")) ||
-        !vapart(VI(m), b, sk)) break;
-    m = VI(m)->mem;
-  }
-  for (; l; l = V->lp[l].outer) {
+/* the block for a new value or check: before the outermost loop that changes nothing of it */
+static int vearliest (VC *V, int op, int a, int b, int c, int mem, VR guard) {
+  int blk = V->st.block, l;
+  for (l = V->cur; l; l = V->lp[l].outer) {
     int pre = V->lp[l].pre;
     if (!vdom(V, VI(a)->block, pre) || !vdom(V, VI(b)->block, pre) ||
         !vdom(V, VI(c)->block, pre) || !vdom(V, VI(guard)->block, pre) ||
@@ -439,6 +417,36 @@ VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem, VR guard) 
         (mem >= 0 && (V->lp[l].kill >> mem & 1)) || V->lp[l].mem) break;
     blk = pre;
   }
+  return blk;
+}
+
+/* A value that is given by its operation and its operands: one that was made
+   before, or a new one at its earliest place; not before 'guard', a check that makes it
+   safe (or 0).  'mem': its kind of memory, or -1 (it never changes) */
+VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem, VR guard) {
+  int blk = V->st.block, isc = VISCHK(op), to = vearliest(V, op, a, b, c, mem, guard);
+  int sk = (op != VO_LOAD && k >= VFIELD) ? k - VFIELD : k;  /* (as a store has it) */
+  VBlock *B = &V->bl[blk];
+  VR r, m = 0, snap = 0, from = V->er[B->era].from;
+  if (V->R->why) return 1;
+  if (mem >= 0) m = V->st.v[mem];
+  for (;;) {
+    for (r = V->chain[op]; r >= from; r = VI(r)->prev) {
+      const VIns *i = VI(r);
+      if (i->a == a && i->b == b && i->k == k && i->ty == ty && i->c == c &&
+          i->mem == m && V->bl[i->block].era == B->era && vdom(V, i->block, blk) &&
+          /* (what follows a check may go as far up as that could: not over this one) */
+          (!isc || vdom(V, i->block, to) || luaJ_mutated("t2.val.checkto")))
+        return VERIFY(r, VCSAME);
+    }
+    if (mem < 0 || m == 0 || VI(m)->op != VO_STORE) break;
+    if (VI(m)->a == a && VI(m)->b == b && VI(m)->k == sk)
+      return VERIFY(VI(m)->c, VCSTORED);  /* what was stored there */
+    if ((VI(a)->op == VO_FIND && !luaJ_mutated("t2.val.findapart")) ||
+        !vapart(VI(m), b, sk)) break;
+    m = VI(m)->mem;
+  }
+  blk = to;
 #define EARLY(x)	(ISK(x) || VI(x)->block != blk || (x) < B->store)
   if (isc && blk == V->st.block && B->store && EARLY(a) && EARLY(b) && EARLY(c) &&
       EARLY(m) && (EARLY(guard) || VI(guard)->op == VO_NOP ||
