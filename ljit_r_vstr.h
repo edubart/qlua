@@ -69,6 +69,7 @@ static const VLib vlib[] = {
   {'m', "abs", "i", 'i', 'd', "t2_iabs", NULL, 0},
   {'m', "abs", "f", 'f', 'd', "t2_fabs", NULL, 0},
   {'m', "sqrt", "n", 'f', 'd', "t2_fsqrt", NULL, 0},
+#define VL_IMIN	17
   {'m', "min", "ii+", 'i', 'b', "t2_imin", NULL, 0},
 #define VL_FMIN	18
   {'m', "min", "ff+", 'f', 'b', "t2_fmin", NULL, 0},
@@ -183,6 +184,22 @@ static VR vbyte (VC *V, VR s, VR i) {
   V->floor = 0;
   return p;
 }
+/* the same where the string was too short once: maybe nil.  The byte after the last is
+   there, too, and is taken for all that lie behind it */
+static VR vbyteopt (VC *V, VR s, VR i) {
+  const TRFb *f = vfact(V, VF->code + V->pc);
+  Instruction c = VF->code[V->pc];
+  VR len = vstrlen(V, s), p, is;
+  if (f == NULL || !(f->here & 1) || GET_OPCODE(c) != OP_CALL || GETARG_C(c) == 0)
+    return vbyte(V, s, i);  /* (all results: it would give none) */
+  i = ISK(i) && KINT(i) < 0 ? varith(V, VO_ADD, len, i) : vaddk(V, i, -1);
+  PURE(VO_GE, 0, i, vkint(V, 0), 0);
+  i = PURE(VO_LIB, TY_INT, i, len, VL_IMIN);
+  is = PURE(VO_LIB, TY_INT, viarith(V, VO_SUB, len, i), vkint(V, 1), VL_IMIN);
+  p = PURE(VO_LIB, TY_INT, s, 0, VL_CHARS);
+  p = PURE(VO_BYTE, TY_INT, p, i, 0);
+  return append(V, VO_OPT, TY_OPT, p, is, 0, 0, V->st.block);
+}
 
 /* a string by row 'k' of 'n' values */
 static VR vfast (VC *V, int k, const VR *arg, int n) {
@@ -245,7 +262,7 @@ static VR vlibval (VC *V, int k, const VR *arg, int n) {
   switch (f->how) {
     case '=': return x;
     case 'L': return vstrlen(V, x);
-    case 'B': return vbyte(V, x, n > 1 ? arg[1] : vkint(V, 1));
+    case 'B': return vbyteopt(V, x, n > 1 ? arg[1] : vkint(V, 1));
     case 'S': return PURE(VO_LIBX, TY_STR, vbyte(V, x, arg[1]), 0, VL_CHAR);
     case 'K':
       vbelow(V, x, 0, vkint(V, 256));
@@ -561,7 +578,8 @@ static int vlibcall (VC *V, int pc, int n) {
         y - x > 99)  /* (too many are an error) */
       return fail(R, "v:arguments");
     vccall(V, a + 1 + n);
-    for (j = 0; j < c - 1; j++) V->st.s[VF->off + a + j] = vbyte(V, arg[0], vaddk(V, arg[1], j));
+    for (j = 0; j < c - 1; j++)
+      V->st.s[VF->off + a + j] = vbyteopt(V, arg[0], vaddk(V, arg[1], j));
     return R->why == NULL;
   }
   if (c > 2 && (k == NVLIB || vlib[k].how != 'P')) return fail(R, "v:arguments");
