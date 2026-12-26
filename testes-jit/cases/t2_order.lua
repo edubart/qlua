@@ -66,11 +66,17 @@ end
 
 -- a function called for a value of the constructor changes the table, or a field that
 -- only some get
-local function meddle()  -- gives a field to the table that the caller makes
+local grow
+local function meddle()  -- gives a field to the table that the caller makes, or makes it larger
   for i = 1, 20 do
     local n, v = debug.getlocal(2, i)
     if not n then return nil end
-    if n == "(temporary)" and type(v) == "table" then v.zz = 5 return nil end
+    if n == "(temporary)" and type(v) == "table" then
+      if not grow then v.zz = 5 return nil end
+      for j = 1, 6 do v["y" .. j] = j end
+      for j = 1, 6 do v["y" .. j] = nil end
+      return nil
+    end
   end
 end
 for k = 1, 5 do
@@ -82,4 +88,7 @@ for k = 1, 5 do
       s = i % 3 ~= 0 and o.aK + o.cK + o.dK + (o.zz or 100) + (o.bK or 0) or s
     end return s]]):gsub("K", k)))
   print(f(meddle, order, 40), f(function () end, order, 40), f(meddle, order, 40))
+  grow = true
+  print(f(meddle, order, 40))
+  grow = false
 end
