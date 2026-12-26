@@ -573,6 +573,7 @@ enum { VG_DECIDED = 1, VG_LEARNED };
 	((r) != 0 && (r) != VDEAD && !((r) & VLAZY) && VI(r)->ty == TY_OBJ)
 #define OB(r)	(&V->ob[VI(r)->k])
 #define VMT	((const TString *)&vmt)
+#define VISEVENT(key)	(getshrstr(key)[0] == '_' && getshrstr(key)[1] == '_')
 #define VTAGOF	0x1000	/* | slot: the tag of the number stored there before as a float */
 #define VISOF	0x2000	/* | slot: 0 if the value stored there before is a nil */
 #define VSPARE	0x4000	/* | that of the slots after the frames */
@@ -629,6 +630,7 @@ V_FUNC void freever (struct JitState *js, TRVer *v);
 V_FUNC TRVer *newver (lua_State *L, const JitT2Ref *r, const TRGuard *g);
 V_FUNC TRFact *vfactat (const VC *V, TRSite at);
 V_FUNC TRFact *vfact (const VC *V, const Instruction *pc);
+#define VFACT	vfact(V, VF->code + V->pc)  /* of the current instruction */
 V_FUNC int vexpect (const TRFact *f, int ty);
 V_FUNC TRSite siteof (const Instruction *pc, int part);
 V_FUNC int vnolearn (const TRFact *f);
