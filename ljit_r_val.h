@@ -1806,7 +1806,7 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
   int seen = f && f->slot > 0 ? f->slot : 0, ty, some, i;
   VR r;
   if (!ISTAB(t)) return 1;
-  setnilvalue(o);
+  setnilvalue(o); setnilvalue(&u);
   if (h) setgcovalue(V->R->L, &k, (GCObject *)V->ex[key]);
   for (i = 0; h != NULL && i < 8; i++) {
     const TValue *ix;
@@ -1830,7 +1830,8 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
   some = seen & ~(1 << TY_NIL);
   for (ty = 1; ty < TY_NIL && some != 1 << ty; ty++) ;
   if (some == 0 && seen) ty = TY_NIL;
-  else if (some == (1 << TY_INT | 1 << TY_FLT) && some == seen) ty = TY_MIX;
+  else if (some == (1 << TY_INT | 1 << TY_FLT) && (some == seen || (f->nc && !ttisnil(&u))))
+    ty = TY_MIX;  /* (only an example had a nil: maybe one for another way) */
   else if (seen == 0) ty = TY_FLT;  /* (it will tell) */
   else if (ty == TY_NIL) { V->R->why = "v:field types"; return 1; }
   else if (some != seen) {
