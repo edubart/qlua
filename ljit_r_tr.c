@@ -2519,10 +2519,7 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   r->owner->work += (uint32_t)p->sizecode;
   R->maxvn = p->sizecode + 2 + TR_MAXINL;
  fresh:
-  PERPC(code, 1); PERPC(ctxof, 1); PERPC(retto, 1); PERPC(inl, 1); PERPC(cst, 1);
-  PERPC(cfn, 1); PERPC(open, 1); PERPC(cold, 1); PERPC(ipair, 1); PERPC(pred, 1);
-  for (pc = 1; pc < NBUILTIN; pc++)
-    R->fns[pc] = luaJ_libfn(builtins[pc].lib, builtins[pc].name);
+  PERPC(code, 1); PERPC(ctxof, 1); PERPC(retto, 1); PERPC(open, 1); PERPC(cst, 1);
   R->nctx = 1; R->nr = p->maxstacksize; R->nv = 0;
   R->ctx[0].p = p; R->ctx[0].cl = R->cl; R->ctx[0].n = p->sizecode;
   R->ctx[0].pi = luaJ_t1select(p);
@@ -2539,6 +2536,10 @@ void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
   if (luaJ_statson(L)) fprintf(stderr, "[jit] tier2: not new: %s\n", R->why ? R->why : "-");
   if (R->only) goto done;
   R->why = NULL; R->nctx = 1; R->vn = p->sizecode + 2; R->pop = 0;
+  PERPC(inl, 1); PERPC(cfn, 1); PERPC(cold, 1); PERPC(ipair, 1); PERPC(pred, 1);
+  for (pc = 1; pc < NBUILTIN; pc++)
+    R->fns[pc] = luaJ_libfn(builtins[pc].lib, builtins[pc].name);
+  if (R->why != NULL) goto done;
   for (pc = R->h; pc <= R->e; pc++) R->cold[pc] = (unsigned char)never(R, pc);
   prepare(R, R->h, R->e + 1, 0);
   inlineall(R, R->full);
