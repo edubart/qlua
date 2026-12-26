@@ -666,6 +666,20 @@ end
 -- many states, each with its own compiled code
 print("states", states(150))
 
+-- code that was compiled before the system refuses new code goes on, and new
+-- functions run without any
+do
+  local function new (k)
+    return load("local n = ... local function f (x) return x + " .. k ..
+                " end local s = 0 for i = 1, n do s = s + f(i) end return s")
+  end
+  local old = {new(1), new(2)}
+  print("sandbox", old[1](500), old[2](1))
+  print("sandbox", sandbox(function ()
+    for k = 3, 12 do print("sandbox", new(k)(500), old[1](500), old[2](500)) end
+  end))
+end
+
 -- a yield in a thread without 'lua_resume' (ljit_r_call.c): stock jumps to
 -- the handler of the main thread, the 'dofile' that runs this file, which
 -- ends without an error: this must stay last

@@ -33,6 +33,9 @@
 **       runs the last again; true if all had room for compiled code, or at
 **       least 60 had and the last one, which had none, got the room of the
 **       first (or none has any: the JIT is off).  (Nothing to do with hooks: a host.)
+**   sandbox(f)  calls 'f' in a child process, where the system refuses to make
+**       memory executable (Linux 6.3 or newer; else it does not); true if
+**       that ended without an error or a crash
 ** usage: asynchook SCRIPT.lua (run under each LUA_JIT mode; the outputs
 ** must agree: testes-jit/check.sh)
 */
@@ -41,7 +44,10 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/prctl.h>
 #include <sys/time.h>
+#include <sys/wait.h>
+#include <unistd.h>
 
 #include "lua.h"
 #include "lauxlib.h"
@@ -224,6 +230,22 @@ static int l_states (lua_State *L) {
 }
 
 
+static int l_sandbox (lua_State *L) {
+  int st = -1;
+  pid_t p;
+  fflush(stdout);
+  if ((p = fork()) == 0) {
+    prctl(65, 1, 0, 0, 0);  /* PR_SET_MDWE, PR_MDWE_REFUSE_EXEC_GAIN */
+    st = lua_pcall(L, 0, 0, 0);
+    fflush(stdout);
+    _exit(st);
+  }
+  if (p > 0) waitpid(p, &st, 0);
+  lua_pushboolean(L, st == 0);
+  return 1;
+}
+
+
 int main (int argc, char **argv) {
   lua_State *L;
   int st;
@@ -241,6 +263,7 @@ int main (int argc, char **argv) {
   lua_register(L, "callthread", l_callthread);
   lua_register(L, "hookyield", l_hookyield);
   lua_register(L, "states", l_states);
+  lua_register(L, "sandbox", l_sandbox);
   st = luaL_dofile(L, argv[1]);
   if (st != LUA_OK)
     fprintf(stderr, "asynchook: %s\n", lua_tostring(L, -1));

@@ -357,7 +357,7 @@ static int arenainit (JitState *js) {
    0 when there is none */
 static uint32_t heapalloc (JitState *js, int iscode, size_t size) {
   unsigned char *map = js->arena + ARENA_CODE;
-  unsigned char *p = map + (iscode ? ARENA_PAGE : ARENA_CODE + ARENA_MAP) /
+  unsigned char *p = map + (iscode ? 2 * ARENA_PAGE : ARENA_CODE + ARENA_MAP) /
                            CODE_ALIGN;
   unsigned char *end = map + (iscode ? ARENA_CODE : ARENA_SIZE) / CODE_ALIGN;
   size_t n = alignup(size) / CODE_ALIGN;
@@ -385,6 +385,20 @@ static int setprot (JitState *js, uint32_t off, size_t size, int prot) {
   uintptr_t e = (uintptr_t)(js->arena + off + size + ARENA_PAGE - 1) &
                 ~(uintptr_t)(ARENA_PAGE - 1);
   return jit_os_protect((void *)s, e - s, prot);
+}
+
+/* Make code writable, whose pages have other code, too.  First the second page, which has
+   none, shows that the system still makes such pages executable again: a program can
+   enter a sandbox that refuses it (PR_SET_MDWE, seccomp).  Then what is compiled stays
+   in use, and nothing more is compiled */
+static int opencode (JitState *js, uint32_t off, size_t size) {
+  unsigned char *p = js->arena + ARENA_PAGE;
+  if (!js->on || !jit_os_protect(p, ARENA_PAGE, JIT_OS_RW)) return 0;
+  if (!jit_os_protect(p, ARENA_PAGE, JIT_OS_RX) && !luaJ_mutated("t1.code.refused")) {
+    js->on = 0;
+    return 0;
+  }
+  return setprot(js, off, size, JIT_OS_RW);
 }
 
 /* }====================================================== */
@@ -1262,7 +1276,7 @@ unsigned char *luaJ_codealloc (lua_State *L, size_t size) {
   uint32_t off;
   off = heapalloc(js, 1, size);
   if (off == 0) return NULL;
-  if (!setprot(js, off, size, JIT_OS_RW)) {
+  if (!opencode(js, off, size)) {
     heapfree(js, off, size);
     return NULL;
   }
@@ -1307,11 +1321,11 @@ void luaJ_t2_relink (JitT2Ref *r, const void *to) {
   size_t size;
   uint32_t off;
   int i;
-  if (!js->on || pr->code == NULL) return;
+  if (pr->code == NULL) return;
   s = &jit_stencils[pr->st];
   off = (uint32_t)(pr->code - js->arena);
   size = (size_t)(pr->cold + s->size + s->csize - pr->code);
-  if (!setprot(js, off, size, JIT_OS_RW))
+  if (!opencode(js, off, size))
     return;  /* (as it was; a dead region leaves by itself: tr_room) */
   for (i = 0; i < s->nrel; i++) {
     const JitReloc *R = &jit_strel(s)[i];
