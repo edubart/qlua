@@ -119,15 +119,23 @@ static Item *vleads (VC *V, const VIns *i) {
   TR *R = V->R;
   const LClosure *cl = (const LClosure *)(uintptr_t)KINT(i->c);
   const Table *mt = (const Table *)(uintptr_t)KINT(i->a);
-  uint64_t k[4] = {ADDR(cl->p), ADDR(G(R->L)->tmname[TM_INDEX]), 0, 0};
+  const TString *key = (const TString *)(uintptr_t)KINT(i->b);
+  uint64_t k[7] = {ADDR(cl->p), ADDR(G(R->L)->tmname[TM_INDEX]), ADDR(mt), seenat(R)};
   uint32_t n[3];
   Item *t;
-  k[2] = ADDR(mt); k[3] = seenat(R);
-  vmethodof(V, mt, (const TString *)(uintptr_t)KINT(i->b), n);
+  vmethodof(V, mt, key, n);
+  if (n[1]) {  /* (see 'tr_leadsto2') */
+    const TValue *o = nodeof(mt, G(R->L)->tmname[TM_INDEX], n);
+    Table *c = hvalue(o);
+    int id = luaJ_givelid(R->L, c);
+    if (id > 0 && luaJ_lidlacks(R->L, c, key) == id) {
+      k[4] = ADDR(c); k[5] = ADDR(c->metatable); k[6] = (uint64_t)id;
+    }
+  }
   if (!(t = item(R, n[1] ? JIT_ST_tr_leadsto2 : JIT_ST_tr_leadsto1))) return NULL;
   bakenode(t, 1, n[0]); bakenode(t, 0, n[1]); bakenode(t, 2, n[2]);
   t->pc0 = (uint64_t)KINT(i->b); t->pc1 = ADDR(cl);
-  return (t->kc = poolk(R, k, 4)) >= 0 ? t : NULL;
+  return (t->kc = poolk(R, k, 7)) >= 0 ? t : NULL;
 }
 
 /* A global or a field of an upvalue, at 'pc', that was never read, though its
@@ -312,6 +320,8 @@ static void vnoway (VC *V) {
   p->f = F->parent; p->pc = F->callpc; p->cold = 0; p->st = V->st;
   for (k = func; k < V->top && !luaJ_mutated("t2.val.wayargs"); k++)
     p->st.s[k] = k - func < F->nin ? F->in[k - func] : VDEAD;
+  if (GETARG_B(P->code[F->callpc]) == 0 && !luaJ_mutated("t2.val.wayopen"))
+    p->st.open = (VR)(func + F->nin);
   P->seen[F->callpc - P->sc->h].alt = VREAL;
   V->dead = 1;
 }
@@ -444,8 +454,8 @@ static int vcall (VC *V, int pc) {
   if (V->R->why) return 0;
   if (!N->mm && VI(fn)->ty == TY_FN) alt = vchoose(V, pc, fn);
   if (b == 0) b = V->st.open - (F->off + a);
-  V->st.open = 0;
   if (V->R->why) return 0;
+  V->st.open = 0;
   if (VI(fn)->ty == TY_CFN && b > 1 && N->want >= 0 && !tail && !N->mm && !F->pcall &&
       V->ex[fn] == (void *)(uintptr_t)luaJ_pcall) {
     VR f = RD(a + 1);

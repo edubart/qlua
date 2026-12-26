@@ -194,11 +194,12 @@
 struct TString;
 typedef struct JitHint {
   const Node *node; unsigned mask;
-  TString *name[15];  /* those of types, then: */
+  TString *name[16];  /* those of types, then: */
   struct JitLid *lids; unsigned nlids;  /* layouts: 'luaJ_givelid' */
   unsigned short lidof[256];
 } JitHint;
-enum { NM_INTEGER = 9, NM_FLOAT, NM_META, NM_TOSTRING, NM_TRUE, NM_FALSE, NM_ALL };
+enum { NM_INTEGER = 9, NM_FLOAT, NM_META, NM_TOSTRING, NM_TRUE, NM_FALSE,
+       NM_PAIRS, NM_ALL };
 #define luaJ_name(L,nm)	(((const JitHint *)(const void *)G(L)->jit)->name[nm])
 #define JIT_HINTSIZE	8	/* log2 of the smallest size */
 

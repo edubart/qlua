@@ -130,12 +130,12 @@ CMP_DEFINE(GTI, BODY_GTI)
 CMP_DEFINE(GEI, BODY_GEI)
 
 
-#if defined(JIT_T2MODE)
 /* a metatable known to have no '__eq' */
 #define CMP_NOEQ(mt)	((mt) == NULL || ((mt)->flags & (1u << TM_EQ)) ||  \
 			 JIT_MUTATED("t2.eq.meta"))
-/* no call: values of one tag compare raw (but tables and userdata with a
-   metatable, and long strings); other pairs by the generic code */
+/* values of one tag compare raw (but tables and userdata with a metatable, and
+   long strings); other pairs by the generic code */
+#define EQ_SLOW(K)	CMP_PROTECT(cond, luaV_equalobj(L, SRA, SRB), K)
 #define BODY_EQ(K) {  \
 	int cond;  \
 	const TValue *a_ = JIT_vRA, *b_ = JIT_vRB;  \
@@ -151,31 +151,17 @@ CMP_DEFINE(GEI, BODY_GEI)
 	    else if (ta_ == ctb(LUA_VSHRSTR)) cond = 0;  \
 	    else if (ta_ == ctb(LUA_VTABLE) && CMP_NOEQ(hvalue(a_)->metatable)  \
 	             && CMP_NOEQ(hvalue(b_)->metatable)) cond = 0;  \
-	    else JIT_GOTO(X0);  \
+	    else EQ_SLOW(K);  \
 	  }  \
 	  else if (ta_ == LUA_VNIL || ta_ == LUA_VFALSE || ta_ == LUA_VTRUE)  \
 	    cond = 1;  \
-	  else JIT_GOTO(X0);  \
+	  else EQ_SLOW(K);  \
 	}  \
 	else if (novariant(ta_) != novariant(tb_) ||  \
 	         novariant(ta_) == LUA_TBOOLEAN) cond = 0;  \
 	else if (cmp_flt(a_, &na) && cmp_flt(b_, &nb)) cond = luai_numeq(na, nb);  \
-	else JIT_GOTO(X0);  \
+	else EQ_SLOW(K);  \
 	CMP_JUMP(cond, K); }
-#else
-/* OP_EQ: luaV_equalobj, Protect-ed as in lvm.c except for the inline
-   int/int and float/float cases */
-#define BODY_EQ(K) {  \
-	int cond;  \
-	lua_Number na, nb;  \
-	if (jit_likely(ttisinteger(JIT_vRA) && ttisinteger(JIT_vRB)))  \
-	  cond = (ivalue(JIT_vRA) == ivalue(JIT_vRB));  \
-	else if (cmp_flt(SRA, &na) && cmp_flt(SRB, &nb))  \
-	  cond = luai_numeq(na, nb);  \
-	else  \
-	  CMP_PROTECT(cond, luaV_equalobj(L, SRA, SRB), K);  \
-	CMP_JUMP(cond, K); }
-#endif
 CMP_DEFINE(EQ, BODY_EQ)
 
 

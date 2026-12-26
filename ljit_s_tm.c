@@ -1156,6 +1156,23 @@ JIT_STENCIL(vsame_5) {
   I(5) = same;
   JIT_NEXT();
 }
+/* I5 = the metatable of the value in slot RA, or 0; X0: it has a "__metatable" */
+JIT_STENCIL(vmtof_5) {
+  const TValue *x = JIT_vRA;
+  const Table *mt = ttistable(x) ? hvalue(x)->metatable :
+                    ttisfulluserdata(x) ? uvalue(x)->metatable : G(L)->mt[ttype(x)];
+  if (mt != NULL) {
+    const TString *k = luaJ_name(L, NM_META);
+    const Node *n = MAINPOS(mt, k->hash);
+    while (1) {
+      T2_X0IF(keyisshrstr(n) && keystrval(n) == k, "t2.val.mtof")
+      if (jit_likely(gnext(n) == 0)) break;
+      n += gnext(n);
+    }
+  }
+  I(5) = (lua_Integer)(uintptr_t)mt;
+  JIT_NEXT();
+}
 /* is the value in slot RA the string PC0 with the tag B? */
 JIT_STENCIL(vanyeq_5) {
   I(5) = JIT_EQ8(rawtt(JIT_vRA), B) && val_(JIT_vRA).gc == (GCObject *)JIT_U64(PC0);
@@ -1176,11 +1193,13 @@ JIT_STENCIL(vputb_##d) { settt_(JIT_vRA, cast_byte(LUA_VFALSE | I(d) << 4)); JIT
 EACHI(VPUTP)
 
 /*
-** {======================================================
+** {===============================================  JIT_NEXT();
+}
 ** The value compiler (ljit_r_val.h): flat memory.  A place is the address in
 ** register t, plus 8 times register n (for bytes: once; _k: no such register),
 ** plus the constant SC
-** =======================================================
+** ================================================  JIT_NEXT();
+}
 */
 
 #define VAT(t)	((char *)(uintptr_t)I(t) + JIT_DISP(SC))
@@ -1340,21 +1359,23 @@ TValue *t_hgetgco (const Table *h, const GCObject *key) {
 JIT_STENCIL(nm##_5_##t) {  \
   Table *h = PH(t);  \
   GCObject *key = (GCObject *)(uintptr_t)I(5);  \
+  TValue *v = NULL;  \
   int done;  \
-  if (jit_likely((NOBARRIER(h, JIT_vRA) || JIT_MUTATED("t2.val.setvblack")) &&  \
-                 (!(h->flags & WATCHED) || JIT_MUTATED("t2.val.setvwatch")) &&  \
-                 key->tt != LUA_VLNGSTR)) {  \
-    TValue *v = FIND;  \
-    if (v != NULL && (!isempty(v) || h->metatable == NULL ||  \
-                      h->metatable->flags & (1u << TM_NEWINDEX) ||  \
-                      JIT_MUTATED("t2.val.setvnew"))) {  \
+  if (jit_likely(key->tt != LUA_VLNGSTR)) {  \
+    v = FIND;  \
+    if (v != NULL &&  \
+        (NOBARRIER(h, JIT_vRA) || JIT_MUTATED("t2.val.setvblack")) &&  \
+        (!(h->flags & WATCHED) || JIT_MUTATED("t2.val.setvwatch")) &&  \
+        (!isempty(v) || h->metatable == NULL ||  \
+         h->metatable->flags & (1u << TM_NEWINDEX) || JIT_MUTATED("t2.val.setvnew"))) {  \
       if (isempty(v) && !JIT_MUTATED("t2.val.setvflags")) invalidateTMcache(h);  \
       v->value_ = JIT_vRA->value_; settt_(v, rawtt(JIT_vRA)); JIT_NEXT();  \
     }  \
   }  \
   { Table *volatile h1 = h; GCObject *volatile key1 = key;  /* (h, key: any register) */  \
+    TValue *volatile v1 = v;  \
     T_COLDREGS();  \
-    T2_KEEP(done = luaJ_setkey(L, h1, key1, JIT_vRA)) }  \
+    T2_KEEP(done = luaJ_setkey(L, h1, key1, JIT_vRA, v1)) }  \
   if (done) JIT_NEXT();  \
   JIT_GOTO(X1); }
 /* the same for the key in slot RB, of any type */
@@ -1699,6 +1720,15 @@ JIT_STENCIL(vnexta_5_##t) {  \
   while (u < n && tagisempty(*getArrTag(h, u))) u++;  \
   if (jit_unlikely(u >= n)) { T2_X0IF(!isdummy(h), "t2.val.nexthash") u = ~(lua_Unsigned)0; }  \
   I(5) = l_castU2S(u + 1u); JIT_NEXT(); }  \
+JIT_STENCIL(vnopairs_##t) {  \
+  const Table *mt = PH(t)->metatable;  \
+  T2_X0IF(mt != NULL && !intr_lacks(mt, luaJ_name(L, NM_PAIRS)), "t2.val.pairsmt")  \
+  JIT_NEXT(); }  \
+JIT_STENCIL(vnextk_5_##t) {  \
+  int more;  \
+  T2_KEEP(more = luaJ_nextkey(L, PH(t), JIT_vRA, (StkId)(void *)JIT_vRB))  \
+  if (jit_unlikely(more < 0)) JIT_GOTO(X0);  \
+  I(5) = more; JIT_NEXT(); }  \
 JIT_STENCIL(vnode_5_##t) {  \
   const Table *h = PH(t);  \
   const TValue *k = JIT_vRA;  \
@@ -1836,6 +1866,14 @@ JIT_STENCIL(vstreq_5_##k) {  \
   lua_Integer r = (a == b);  \
   if (!r && jit_unlikely(!strisshr(a) || !strisshr(b)) && !JIT_MUTATED("t2.val.long"))  \
     T2_KEEP(r = luaS_eqstr(a, b))  \
+  FDEADS(k) FDEAD(k,7)  \
+  I(5) = r; JIT_NEXT(); }  \
+JIT_STENCIL(vstrtab_5_##k) {  /* two tables; 2: one may have a '__eq' that says it */  \
+  VSTR2  \
+  lua_Integer r = (a == b);  \
+  if (!r && jit_unlikely(!checknoTM(gco2t(obj2gco(a))->metatable, TM_EQ) ||  \
+                         !checknoTM(gco2t(obj2gco(b))->metatable, TM_EQ)))  \
+    T2_KEEP(r = luaJ_f_tabeq(L, gco2t(obj2gco(a)), gco2t(obj2gco(b))))  \
   FDEADS(k) FDEAD(k,7)  \
   I(5) = r; JIT_NEXT(); }  \
 JIT_STENCIL(vstrfn_5_##k) {  \
