@@ -740,10 +740,21 @@ static uint64_t vwaykey (const VC *V, int f, int pc) {
   return ADDR(V->fr[f].code + pc) | OWN_WAY;
 }
 
-/* the key of the check of slot 's' at the exit 'sn' */
+/* the frame of slot 's' at the exit 'sn', and where that frame is */
+static const VFrame *vslotof (const VC *V, int sn, int s, int *pc) {
+  const VFrame *F = &V->fr[V->sn[sn].f];
+  *pc = V->sn[sn].pc;
+  for (; F->parent >= 0 && s < VFUNC(F); F = &V->fr[F->parent]) *pc = F->callpc;
+  return F;
+}
+
+/* the key of the check of slot 's' at the exit 'sn': the same in all versions and
+   regions */
 static const void *vslotkey (const VC *V, int sn, int s) {
-  return (const void *)(uintptr_t)(OWN_SLOT | (uint64_t)V->fr[V->sn[sn].f].off << 48 |
-                    (uint64_t)V->sn[sn].f << 32 | (uint64_t)(V->sn[sn].pc + 1) << 16 | (uint64_t)s << 2);
+  int pc;
+  const VFrame *F = vslotof(V, sn, s, &pc);
+  return (const void *)(uintptr_t)(OWN_SLOT | ADDR(F->code + pc) |
+                                   (uint64_t)((s - F->off) & 0xff) << 48);
 }
 
 /* two numbers of either type meet at the start of a block: floats, and what says
@@ -858,8 +869,6 @@ static int vnolearn (const TRFb *f) {
   return op != OP_GETTABLE && op != OP_GETI && op != OP_CALL;  /* (table.remove) */
 }
 
-/* the type that is expected of slot 's' at the start of era 'e', and the object: as a
-   failed check has taught ('*f'), as before it, or else as seen; 0: none */
 /* the type that a slot has if it is no nil, when it had the types 'seen' and one of the
    first three is the only one beside nil; or 0 */
 static int voptseen (int seen) {
@@ -868,7 +877,41 @@ static int voptseen (int seen) {
   return ty;
 }
 
-static int vsaw (const VC *V, int e, int s, void **ex, const TRFb **f) {
+/* the types (a bit each) that tier 1 saw the instruction at 'pc' of 'p' give */
+static int vt1saw (const Proto *p, int pc) {
+  uint32_t m = luaJ_t1saw(p, pc);
+  int b, types = 0;
+  for (b = 0; m >> b; b++)
+    if (m >> b & 1) {
+      TValue u;
+      settt_(&u, cast_byte(b == 20 || (b >= 4 && b <= 8) ? ctb(b) : b));
+      types |= 1 << (ttisnil(&u) ? TY_NIL : vtypeof(&u));
+    }
+  return types;
+}
+
+/* the types that slot 's' had in tier 1 at the exit 'sn', if an instruction just before
+   gives its value; or else 0 */
+static int vslotsaw (const VC *V, int sn, int s) {
+  int k, pc;
+  const VFrame *F = vslotof(V, sn, s, &pc);
+  s -= F->off;
+  for (k = pc - 1; k >= 0 && k > pc - 6; k--) {
+    Instruction i = F->code[k];
+    OpCode op = GET_OPCODE(i);
+    if (testAMode(op) && GETARG_A(i) == s) return vt1saw(F->sc->p, k);
+    if (op == OP_CALL && s > GETARG_A(i)) return 0;
+    if (op == OP_SELF && s == GETARG_A(i) + 1) return 0;
+    if (op == OP_JMP || VISCMP(op) || op == OP_FORLOOP || op == OP_TFORLOOP ||
+        op == OP_TFORCALL || op == OP_LOADNIL) return 0;
+  }
+  return 0;
+}
+
+/* the type that is expected of slot 's' at the start of era 'e', and the object: as a
+   failed check has taught ('*f'), as before it, or else as seen; 0: none.  TY_OPT: '*opt'
+   or nil */
+static int vsaw (const VC *V, int e, int s, void **ex, const TRFb **f, int *opt) {
   TR *R = V->R;
   TRFb *g;
   const TValue *o = s < R->nr ? frameval(R, s) : s2v(R->base + s);  /* (an inlined function's:
@@ -876,13 +919,13 @@ static int vsaw (const VC *V, int e, int s, void **ex, const TRFb **f) {
                                       'traversethread') */
   const void *key = vslotkey(V, V->er[e].snap, s);
   VR r;
-  int ty;
+  int ty, saw;
   if ((*f = g = (TRFb *)(uintptr_t)vfact(V, key)) != NULL) {
     TValue u;  /* (what was there when it failed) */
     if (vnolearn(g)) return 0;
     settt_(&u, cast_byte(g->nc));
     g->slot |= (short)(1 << vtypeof(&u));
-    if ((ty = voptseen(g->slot)) != 0) settt_(&u, vtags[ty]);
+    if ((ty = *opt = voptseen(g->slot)) != 0) settt_(&u, vtags[ty]);
     *ex = (o && rawtt(o) == rawtt(&u) && iscollectable(o)) ? gcvalue(o) : NULL;
     if (ty) return TY_OPT;
     ty = vtypeof(&u);  /* (what failed may have been left there by others) */
@@ -901,7 +944,18 @@ static int vsaw (const VC *V, int e, int s, void **ex, const TRFb **f) {
       ty = o && ttisnil(o) ? TY_NIL : VI(VI(r)->a)->ty; *ex = V->ex[VI(r)->a];
     }
   }
-  return ty != TY_MIX ? ty : (o && ttisinteger(o)) ? TY_INT : TY_FLT;
+  if (ty == TY_MIX) ty = (o && ttisinteger(o)) ? TY_INT : TY_FLT;
+  if ((saw = vslotsaw(V, V->er[e].snap, s)) == 0) return ty;
+  if (saw == (1 << TY_INT | 1 << TY_FLT)) return TY_MIX;
+  if ((*opt = voptseen(saw)) != 0) {
+    if (ty != *opt) *ex = NULL;
+    return TY_OPT;
+  }
+  if (!(saw & 1 << ty)) {  /* (what is there now is of another place) */
+    for (ty = 1; !(saw & 1 << ty); ty++) ;
+    *ex = NULL;
+  }
+  return ty;
 }
 
 /* the value of slot 's' in the state 'q'.  Those of a loop are made here, when
@@ -910,7 +964,7 @@ static VR vrd (VC *V, VState *q, int s) {
   VR r = q->s[s];
   const TRFb *b;
   void *ex;
-  int e, ty;
+  int e, ty, opt;
   if (r == VDEAD) { V->R->why = "v:dead"; return 1; }
   if (r & VLAZY) {
     VLoop *L = &V->lp[r & 0xff];
@@ -954,7 +1008,7 @@ static VR vrd (VC *V, VState *q, int s) {
     if (vinslot(V, r, s) && V->bl[VI(r)->block].era == e) return r;
   for (r = V->chain[VO_SLOTA]; r >= V->er[e].from; r = VI(r)->prev)
     if (vinslot(V, r, s) && V->bl[VI(r)->block].era == e) return r;
-  ty = vsaw(V, e, s, &ex, &b);
+  ty = vsaw(V, e, s, &ex, &b, &opt);
   if (ty == 0) {
     const TValue *o = s < V->R->nr ? frameval(V->R, s) : NULL;
     int k = V->tmp ? V->tmp : 1;
@@ -967,11 +1021,10 @@ static VR vrd (VC *V, VState *q, int s) {
     return r;
   }
   if (ty == TY_OPT) {
-    ty = voptseen(b->slot);
-    r = append(V, VO_SLOTIS, TY_INT, 0, 0, ty, s, V->er[e].block);
+    r = append(V, VO_SLOTIS, TY_INT, 0, 0, opt, s, V->er[e].block);
     VI(r)->d = V->er[e].snap;
     e = V->er[e].block;
-    ty = append(V, VO_SLOTV, ty, 0, 0, 0, s, e);
+    ty = append(V, VO_SLOTV, opt, 0, 0, 0, s, e);
     V->ex[ty] = ex;
     return append(V, VO_OPT, TY_OPT, ty, r, 0, 0, e);
   }
@@ -1673,14 +1726,28 @@ static VR vkeyed (VC *V, VR t, VR i, VR v) {
 	             (i)->op != VO_TMPIS && (i)->k >> 2 ? (V)->nspill + ((i)->k >> 2) - 1 : 0))
 #define VSPARED(i)	((i)->op == VO_ANY ? (i)->k : (int)(i)->d)  /* its spare slot */
 
-/* what failed at check 'i': the instruction, or a slot; and the type in two bits */
+static uint64_t vslotwhy (const VC *V, uint64_t key, int slot, int bit, int ty) {
+  SlotWhy *w, **l = &V->R->v->whys;
+  for (w = *l; w != NULL; w = w->next)
+    if (w->key == key && w->slot == slot && w->bit == bit && w->ty == ty) break;
+  if (w == NULL) {
+    if ((w = (SlotWhy *)malloc(sizeof(SlotWhy))) == NULL) return 0;
+    w->next = *l; w->key = key; w->slot = slot; w->bit = bit; w->ty = ty;
+    *l = w;
+  }
+  return ADDR(w) | OWN_SLOT;
+}
+
+/* what failed at check 'i': the instruction and the type in two bits, or a SlotWhy (0:
+   out of memory) */
 static uint64_t vwhy (const VC *V, const VIns *i) {
   const Instruction *q = V->fr[i->from >> 24].code + (i->from & 0xffffff);
   uint64_t ty = i->ty == TY_MIX || i->op == VO_ITEMN || i->op == VO_SLOTN ||
            i->op == VO_SLOTIS || i->op == VO_GROW || (i->op == VO_TMP && (i->k & 3) == 1) ? 3 :
            ISNUMTY(i->ty) ? i->ty : 0;
   if (i->op == VO_SLOT || i->op == VO_SLOTN || i->op == VO_SLOTIS)
-    return ADDR(vslotkey(V, i->d, i->k)) | ty | OWN_EXPECT(i->op == VO_SLOT ? i->ty : 0);
+    return vslotwhy(V, ADDR(vslotkey(V, i->d, i->k)), i->k, 1 << ty,
+                    i->op == VO_SLOT ? i->ty : 0);
   if (i->op == VO_ATIS || i->op == VO_ATTAG)
     ty = 3 | OWN_TMP | (uint64_t)V->top << 48;
   else if (i->op != VO_TAG && i->op != VO_ALL && i->op != VO_ITEMN && i->op != VO_TMP &&
@@ -2053,7 +2120,7 @@ static VR vgetfield (VC *V, VR t, const TString *key) {
   Table *h = (Table *)V->ex[t];
   if (V->R->why || VI(t)->ty != TY_TAB) return vnamed(V, t, key, 0);
   if (h != NULL) (void)vseenkey(V, h, key);
-  if (V->R->why == NULL && h != NULL && !(f && (f->here & OWN_AGAIN)))
+  if (V->R->why == NULL && h != NULL && !(f && (f->here & (OWN_AGAIN | 1))))
     return vnamed(V, t, key, 0);
   return vanynamed(V, t, key);
 }
@@ -2377,7 +2444,8 @@ static int visfn (VC *V, int a) {
   VR r = V->st.s[a];
   void *ex;
   const TRFb *f;
-  return r != VDEAD && (r == 0 ? vsaw(V, V->st.era, a, &ex, &f) : VI(RD(a))->ty) == TY_FN;
+  int opt;
+  return r != VDEAD && (r == 0 ? vsaw(V, V->st.era, a, &ex, &f, &opt) : VI(RD(a))->ty) == TY_FN;
 }
 
 /* the code of the inlined function goes to that of the region: instructions there can
@@ -4386,6 +4454,7 @@ static Ref vwhyref (VC *V, int sn, uint64_t why) {
   TR *R = V->R;
   int k;
   Exit *x;
+  if (why == 0) return ref(K_EXIT, -1);
   for (k = R->nexits - 1; k >= 0 && k > R->nexits - 8; k--)
     if (R->exits[k].why == why && R->exits[k].slot == sn) return ref(K_EXIT, k);
   GROW(R, R->exits, R->nexits, R->maxexits, Exit, ref(K_EXIT, -1))
