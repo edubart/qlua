@@ -32,9 +32,15 @@ int vdom (const VC *V, int a, int b) {
   return a == b;
 }
 
+/* a table has no more room */
+int vfull (VC *V, const char *why) {
+  V->full = 1;
+  return fail(V->R, why);
+}
+
 int newblock (VC *V, int idom) {
   VBlock *b = &V->bl[V->nb];
-  if (V->nb >= VMAXBL - 1) { V->R->why = "v:blocks"; return 0; }
+  if (V->nb >= VMAXBL - 1) return vfull(V, "v:blocks");
   memset(b, 0, sizeof(*b));
   b->idom = (VR)idom; b->loop = (VR)V->cur; b->era = V->st.era;
   b->depth = (VR)(V->nb > 0 ? V->bl[idom].depth + 1 : 0);
@@ -54,7 +60,7 @@ void vwant (VC *V, VR r, int ty) {
 
 VR append (VC *V, int op, int ty, int a, int b, int c, int k, int block) {
   VIns *i = &V->ir[V->n];
-  if (V->n >= VMAXIR - 1) { V->R->why = "v:values"; return 1; }
+  if (V->n >= VMAXIR - 1) return (VR)!vfull(V, "v:values");
   memset(i, 0, sizeof(*i));
   i->op = (unsigned char)op; i->ty = (unsigned char)ty;
   i->a = (VR)a; i->b = (VR)b; i->c = (VR)c; i->k = k; i->block = (VR)block;
@@ -263,7 +269,7 @@ VR vrd (VC *V, VState *q, int s) {
   const TRFact *b;
   void *ex;
   int e, ty, opt;
-  if (r == VDEAD) { V->R->why = "v:dead"; return 1; }
+  if (r == VDEAD) return (VR)!vfull(V, "v:dead");
   if (r & VLAZY) {
     VLoop *L = &V->lp[r & 0xff];
     if (L->phiof[s] == 0) {
@@ -339,7 +345,7 @@ static void vsnapslots (VC *V, VState *q, int lo, uint64_t l) {
   for (; l != 0; l >>= 1, lo++) {
     VR r = q->s[lo];
     if (!(l & 1) || r == 0) continue;
-    if (r == VDEAD) { V->R->why = "v:dead"; continue; }
+    if (r == VDEAD) { vfull(V, "v:dead"); continue; }
     r = vrd(V, q, lo);
     if (vinslot(V, r, lo)) continue;
     V->se[V->nse].s = (VR)lo; V->se[V->nse++].v = VPAIR(r) ? VI(r)->a : r;
@@ -356,7 +362,7 @@ VR vsnap (VC *V, int pc, VState *q) {
   uint64_t l = vlivemask(V, q, pc);
   if (n >= VMAXSN - 1 || at >= VMAXSE - 2 * VNAMES ||
       open - F->off > 63) {  /* (masks have 64 bits) */
-    V->R->why = "v:exits"; return 1;
+    return !vfull(V, "v:exits");
   }
   vsnapslots(V, q, F->off, l);
   for (; F->parent >= 0; F = &V->fr[F->parent]) {  /* and the frames around it */

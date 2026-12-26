@@ -391,7 +391,7 @@ static int vchoose (VC *V, int pc, VR fn) {
     V->st.snap = vsnap(V, pc, &V->st);
     return luaJ_mutated("t2.val.callee") ? 1 : 2;
   }
-  if (V->npend >= VMAXPEND) return fail(V->R, "v:ways");
+  if (V->npend >= VMAXPEND) return vfull(V, "v:ways");
   vbranch(V, VC_EQ, PURE(VO_PTR, TY_INT, fn, 0, (int)offsetof(LClosure, p)),
           vkint(V, (lua_Integer)(uintptr_t)cl->p), &yes, &no);
   p = &V->pend[V->npend++];

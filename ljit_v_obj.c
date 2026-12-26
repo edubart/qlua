@@ -630,7 +630,7 @@ static void vsnapob (VC *V, VState *q, VR r, unsigned char *done) {
   done[VI(r)->k] = 1;
   o = OB(r);
   for (j = 0; j < o->n; j++) vsnapob(V, q, q->s[o->name[j]], done);
-  if (V->nse >= VMAXSE - 2 * VMAXKEYS - 2) { V->R->why = "v:exits"; return; }
+  if (V->nse >= VMAXSE - 2 * VMAXKEYS - 2) { vfull(V, "v:exits"); return; }
   V->se[V->nse].s = VS_OBJ; V->se[V->nse++].v = r;
   for (j = 0; j < o->n; j++)
     if (q->s[o->name[j]] != 0) {
