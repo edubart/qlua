@@ -1130,11 +1130,17 @@ JIT_STENCIL(vanyeq_5) {
 }
 JIT_STENCIL(vbool_5) { I(5) = rawtt(JIT_vRA) >> 4; JIT_NEXT(); }
 JIT_STENCIL(vsome_5) { I(5) = !ttisnil(JIT_vRA); JIT_NEXT(); }
-JIT_STENCIL(vtagk) { settt_(JIT_vRA, cast_byte(JIT_U32(B))); JIT_NEXT(); }
-JIT_STENCIL(vtags) {
-  settt_(JIT_vRA, ctb(val_(JIT_vRA).gc->tt)); JIT_NEXT(); }
-JIT_STENCIL(vtagb) {
-  settt_(JIT_vRA, cast_byte(LUA_VFALSE | val_(JIT_vRA).i << 4)); JIT_NEXT(); }
+/* slot RA := the constant PC0 with the tag B; the pointer in register d with the tag B;
+   the string there; the boolean there */
+JIT_STENCIL(vputk) {
+  JIT_vRA->value_.i = l_castU2S(JIT_U64(PC0)); JIT_SET8(JIT_vRA->tt_, B) JIT_NEXT(); }
+#define VPUTP(d)  \
+JIT_STENCIL(vputp_##d) { JIT_vRA->value_.i = I(d); JIT_SET8(JIT_vRA->tt_, B) JIT_NEXT(); }  \
+JIT_STENCIL(vputs_##d) {  \
+  JIT_vRA->value_.i = I(d);  \
+  settt_(JIT_vRA, ctb(((const GCObject *)(uintptr_t)I(d))->tt)); JIT_NEXT(); }  \
+JIT_STENCIL(vputb_##d) { settt_(JIT_vRA, cast_byte(LUA_VFALSE | I(d) << 4)); JIT_NEXT(); }
+EACHI(VPUTP)
 
 /*
 ** {======================================================
