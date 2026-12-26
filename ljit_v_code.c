@@ -930,6 +930,7 @@ int vcode (VC *V) {
   int b, k, next = 0, all = V->nb + V->nl + 1;
   R->role = R->pop = 0; R->pc = R->h;
   if ((R->stubs = (int *)tmemraw(R, (size_t)all * sizeof(int))) == NULL) return 0;
+  R->nstubs = all;
   for (k = 0; k < all; k++) R->stubs[k] = -1;
   if ((b = newitem(R, JIT_ST_t2_count)) < 0) return 0;
   R->items[b].pc1 = ADDR(&R->r->nentry);
