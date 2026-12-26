@@ -155,27 +155,16 @@ static void vsetmeta (VC *V, VR t, VR m, int now) {
 }
 
 /* the template for a table with the 'n' keys 'on' of object 'o': as the stock functions
-   would have it, or that of 'more', which most tables of that constructor get, if 'next'
-   cannot tell: the same layout is worth more than room.  NULL: there is none */
+   would have it.  NULL: there is none */
 static const JitTpl *vlatetpl (VC *V, const VOb *o, const unsigned char *on, int n) {
-  const JitTpl *d = o->tpl, *m = d->more;
-  int j, l, item;
-  uint32_t at[VMAXKEYS], to[VMAXKEYS];
+  const JitTpl *d = o->tpl;
+  int j, item;
   if (o->bare && (d = luaJ_tplkey(V->R->L, d, NULL)) == NULL) return NULL;
   for (j = 0; j < n; j++)
     if (vobplace(o, d, on[j], &item) == 0 &&
         (item || (d = luaJ_tplkey(V->R->L, d, (TString *)(uintptr_t)o->key[on[j]])) == NULL))
       return NULL;
-  if (m == NULL) return d;
-  for (j = 0; j < n; j++) {
-    at[j] = BARE(vobplace(o, d, on[j], &item)); to[j] = BARE(vobplace(o, m, on[j], &item));
-    if (item) { at[j] = to[j] = 0; continue; }
-    if (to[j] == 0) return d;
-    for (l = 0; l < j; l++)
-      if (at[l] && (at[l] < at[j]) != (to[l] < to[j]))
-        return d;  /* (`fuzzgen_late.lua 10 order` shows it) */
-  }
-  return m;
+  return d;
 }
 
 /* a table for object 'r', for all names in the current state */

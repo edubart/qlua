@@ -1236,8 +1236,8 @@ JIT_STENCIL(vget_##nm##_##t) {  \
   setnilvalue(r);  \
   JIT_NEXT(); }
 /* slot RA becomes the field 'key' of a table, or what its metatables lead to; or X0:
-   that is a function, or far away.  The key is PC0, or (vgetv) I5: any object, but
-   no long string (X0) */
+   that is a function, or far away.  The key is PC0, or I5: a string (vgets), but no
+   long one (X0), or another object (vgetv) */
 #define VGETF_(nm,t,T,k,CK,FIND)  \
 JIT_STENCIL(nm##_5_##t) {  \
   const Table *h = PH(t);  \
@@ -1258,12 +1258,10 @@ JIT_STENCIL(nm##_5_##t) {  \
     h = hvalue(v);  \
   }  \
 }
-/* the value that 'h' has for an object, or NULL */
+/* the value that 'h' has for an object that is no string, or NULL */
 static inline __attribute__((always_inline))
 TValue *t_hgetgco (const Table *h, const GCObject *key) {
-  const Node *n = key->tt == LUA_VSHRSTR ?
-    MAINPOS(h, ((const TString *)(const void *)key)->hash) :
-    gnode(h, jit_hashmod(h, point2uint(key)));
+  const Node *n = gnode(h, jit_hashmod(h, point2uint(key)));
   for (;;) {
     int nx = gnext(n);
     if (keyval(n).gc == key && keytt(n) == ctb(key->tt)) return gval((Node *)(uintptr_t)n);
@@ -1273,11 +1271,12 @@ TValue *t_hgetgco (const Table *h, const GCObject *key) {
 }
 #define VGETF(t)  \
   VGETF_(vgetf, t, TString, JIT_U64(PC0), , t_hgetstr)  \
-  VGETF_(vgetv, t, GCObject, (uintptr_t)I(5),  \
-         T2_X0IF(key->tt == LUA_VLNGSTR, "t2.val.getlong"), t_hgetgco)
-/* the field I5, as in 'vgetv', becomes slot RA; or X1: tier 1 does it */
-#define VSETV(t)  \
-JIT_STENCIL(vsetv_5_##t) {  \
+  VGETF_(vgets, t, TString, (uintptr_t)I(5),  \
+         T2_X0IF(key->tt == LUA_VLNGSTR, "t2.val.getlong"), t_hgetstr)  \
+  VGETF_(vgetv, t, GCObject, (uintptr_t)I(5), , t_hgetgco)
+/* the field I5, as in 'vgets' and 'vgetv', becomes slot RA; or X1: tier 1 does it */
+#define VSETV_(nm,t,FIND)  \
+JIT_STENCIL(nm##_5_##t) {  \
   Table *h = PH(t);  \
   GCObject *key = (GCObject *)(uintptr_t)I(5);  \
   const TValue *r = JIT_vRA;  \
@@ -1286,7 +1285,7 @@ JIT_STENCIL(vsetv_5_##t) {  \
                   JIT_MUTATED("t2.val.setvblack")) &&  \
                  (!(h->flags & WATCHED) || JIT_MUTATED("t2.val.setvwatch")) &&  \
                  key->tt != LUA_VLNGSTR)) {  \
-    TValue *v = t_hgetgco(h, key);  \
+    TValue *v = FIND;  \
     if (v != NULL && (!isempty(v) || JIT_MUTATED("t2.val.setvnew"))) {  \
       v->value_ = r->value_; settt_(v, rawtt(r)); JIT_NEXT();  \
     }  \
@@ -1294,6 +1293,9 @@ JIT_STENCIL(vsetv_5_##t) {  \
   T2_KEEP(done = luaJ_setkey(L, h, key, r))  \
   if (done) JIT_NEXT();  \
   JIT_GOTO(X1); }
+#define VSETV(t)  \
+  VSETV_(vsets, t, (TValue *)(uintptr_t)t_hgetstr(h, (const TString *)(const void *)key))  \
+  VSETV_(vsetv, t, t_hgetgco(h, key))
 /* the item becomes slot RA, wherever it is; or X1: tier 1 does it */
 #define VSET(nm,x,t)  \
 JIT_STENCIL(vset_##nm##_##t) {  \
@@ -1721,7 +1723,8 @@ JIT_STENCIL(vsub_5_##k) {  \
     T_COLDREGS();  \
     T2_KEEP(r = luaJ_h_substr(L, s, I(5), j))  \
     FDEADS(k) FDEAD(k,7)  \
-    if (jit_unlikely(r == NULL)) JIT_GOTO(X0); }  \
+    if (jit_unlikely(r == NULL)) JIT_GOTO(X0);  \
+    I(5) = (lua_Integer)(uintptr_t)r; JIT_NEXT(); }  /* (else floats are copied) */  \
   I(5) = (lua_Integer)(uintptr_t)r; JIT_NEXT(); }
 EACHF(VSUB) VSUB(7)
 #define VSTR2  \

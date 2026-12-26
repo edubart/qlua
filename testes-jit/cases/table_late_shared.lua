@@ -1,4 +1,4 @@
--- fields that tables get after others were made at the same place ('latekey'):
+-- fields that tables get after others were made at the same place:
 -- trees whose nodes get 'left' or 'right' first, classes that share one 'new',
 -- a third field after two were learned, and lists from a place of records
 local function insert (root, k)

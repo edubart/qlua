@@ -1,6 +1,4 @@
--- Tables that get more fields after their constructor: when most of them do, new ones
--- have the keys at once, without values ('latekey', ljit_r_table.c).
--- And a key without a value that a collection made dead comes back to its node ('revive').
+-- Tables that get more fields after their constructor.  And a key without a value that a collection made dead comes back to its node ('revive').
 local function dump (t)
   local r = {}
   for k, v in pairs(t) do r[#r + 1] = tostring(k) .. "=" .. tostring(v) end
