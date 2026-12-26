@@ -354,7 +354,7 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail, int alt) {
     self += (V->fr[f].sc->p == cl->p);
   if (self > (cl->p == R->p && R->r->fun && cl->p->sizecode <= VMAXSELF &&
               !isvararg(cl->p) ? 2 : 0)) {
-    if (N->want < 0 || tail || alt || N->mm || F->pcall || N->pcall || isvararg(cl->p) ||
+    if (N->want < 0 || tail || alt || N->mm || N->cm || F->pcall || N->pcall || isvararg(cl->p) ||
         (N->way = vshortway(V, cl->p)) == NULL ||
         (N->in = (VR *)tmem(R, (size_t)b * sizeof(VR))) == NULL) return fail(R, "v:recursion");
     N->nin = b;
@@ -366,18 +366,19 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail, int alt) {
   V->floor = N->floor;
   own = (alt != 1 || cl == R->cl) && visproto(V, fn, cl);
   V->floor = 0;
-  if (tail) {  /* in the place of this function */
-    for (k = 0; k < b - 1; k++) args[k] = RDW(a + 1 + k);
-    off = F->off - F->va;
-  }
+  b += N->cm;
+  for (k = 0; (tail || N->cm) && k < b - 1; k++) args[k] = RDW(a + !N->cm + k);
+  if (tail) off = F->off - F->va;  /* in the place of this function */
   if (isvararg(cl->p)) va = 1 + (b - 1 > n ? b - 1 : n);
   if (va > 62) return fail(R, "v:callee");  /* (see 'vsnap') */
   vfroom(V);
   if (R->why || !vframe(V, cl, off + va)) return 0;
   N->va = va; N->self = own;
-  if (tail) {
+  if (tail || N->cm) {
     for (k = 0; k < b - 1; k++) V->st.s[off + k] = args[k];
     V->st.s[off - 1] = fn;
+  }
+  if (tail) {
     N->parent = F->parent; N->callpc = F->callpc; N->depth = F->depth;
   }
   else { N->parent = V->f; N->callpc = pc; N->depth = F->depth + 1 + (N->pcall == 1); }
@@ -435,6 +436,8 @@ static int vchoose (VC *V, int pc, VR fn) {
   return 1;
 }
 
+static VR vevent (VC *V, VR x, TMS e);
+
 /* the call at 'pc'; if it is one of a Lua function, the walk goes on in that */
 static int vcall (VC *V, int pc) {
   const VFrame *F = VF;
@@ -443,7 +446,7 @@ static int vcall (VC *V, int pc) {
   int a = GETARG_A(i), b = GETARG_B(i), tail = (GET_OPCODE(i) == OP_TAILCALL), alt = 0;
   VR fn;
   if (V->nfr >= VMAXFR) return fail(V->R, "v:frames");
-  N->mm = ISITER(i); N->want = GETARG_C(i) - 1; N->pcall = F->pcall ? 2 : 0;
+  N->cm = 0; N->mm = ISITER(i); N->want = GETARG_C(i) - 1; N->pcall = F->pcall ? 2 : 0;
   if (N->mm) {
     VR *ra = &V->st.s[F->off + a];
     ra[5] = RDO(a + 3); ra[4] = RDO(a + 1); ra[3] = RD(a);
@@ -469,6 +472,11 @@ static int vcall (VC *V, int pc) {
     if (V->R->why) return 0;
   }
   if (VI(fn)->ty == TY_CFN || VI(fn)->ty == TY_CCL) return vlibcall(V, pc, b - 1);
+  if ((!N->mm || tail) && (VI(fn)->ty == TY_TAB || VISOBJ(fn))) {
+    VR m = vevent(V, fn, TM_CALL);
+    if (m) { fn = m; N->cm = 1; }
+    if (V->R->why) return 0;
+  }
   return venter(V, pc, fn, a, b, tail, alt);
 }
 
@@ -524,7 +532,7 @@ static int vevcall (VC *V, int pc, VR fn, VR x, VR y, VR z, int res) {
   int a = F->sc->p->maxstacksize, s = F->off + a;
   if (fn == 0) return fail(V->R, "v:operand");
   if (V->R->why || V->nfr >= VMAXFR || !vtop(V, s + 4)) return fail(V->R, "v:frames");
-  N->mm = 1; N->want = (z == 0); N->res = F->off + res; N->pcall = F->pcall ? 2 : 0;
+  N->cm = 0; N->mm = 1; N->want = (z == 0); N->res = F->off + res; N->pcall = F->pcall ? 2 : 0;
   V->st.s[s] = fn; V->st.s[s + 1] = x; V->st.s[s + 2] = y; V->st.s[s + 3] = z ? z : VDEAD;
   return venter(V, pc, fn, a, 3 + (z != 0), 0, 0);
 }
@@ -624,7 +632,8 @@ static int vpushto (VC *V, int f, int end) {
   if (!vpushto(V, F->parent, end) || !(t = item(V->R, JIT_ST_tr_push))) return 0;
   t->rb = SLOTS(F->off - P->off);
   t->a = SLOTS(F->sc->p->maxstacksize);
-  t->cs = (uint32_t)(F->want + 1) | (F->tail ? (uint32_t)CIST_TAIL : 0);
+  t->cs = (uint32_t)(F->want + 1) | (F->tail ? (uint32_t)CIST_TAIL : 0) |
+          (luaJ_mutated("t2.val.callcm") ? 0 : (uint32_t)F->cm << CIST_CCMT);
   t->pc0 = ADDR(p->code + F->callpc + 1);
   t->pc1 = ADDR(luaJ_postaddr(p, F->callpc));
   if (F->mm) {  /* as 'luaJ_mmframe' does it */

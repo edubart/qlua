@@ -300,6 +300,7 @@ typedef struct VFrame {
                           for a tail call */
   int depth, tail;     /* tail: it was entered by a tail call */
   int mm;              /* called by an instruction that is no call */
+  int cm;              /* a '__call' of what is called, which is its first argument */
   int pcall;           /* 1: 'pcall' calls it, 2: something in what that calls */
   int self;            /* its function is the region's own closure */
   int res, want;       /* the slot for its results, and how many, or -1: all */
