@@ -1930,12 +1930,26 @@ static int vappends (const VC *V, VR t, VR b, lua_Integer k) {
   return l_castS2U(k) >= h->asize || tagisempty(*getArrTag(h, k));
 }
 
+/* '*o' is a value of type 'ty' that the table which was seen as 't' has anywhere, or nil */
+static void vsuchitem (VC *V, VR t, int ty, TValue *o) {
+  const Table *h = (const Table *)V->ex[t];
+  int i, n = h == NULL || isdummy(h) ? 0 : (int)sizenode(h);
+  setnilvalue(o);
+  for (i = 1; h != NULL && i <= 64 && i <= (int)h->asize; i++)
+    if (vseen(V, t, i, o) == ty) return;
+  for (i = 0; i < 64 && i < n; i++) {
+    vrawcopy(o, gval(gnode(h, i)));
+    if (vtypeof(o) == ty) return;
+  }
+  setnilvalue(o);
+}
+
 static VR vitem (VC *V, VR t, VR i, VR v) {
   const TRFb *f = vfact(V, VF->code + V->pc);
   TValue o;
   lua_Integer k;
   VR b, arr, r;
-  int ty, vt = v ? VI(v)->ty : 0, tag;
+  int ty, vt = v ? VI(v)->ty : 0, tag, some;
   if (!ISTAB(t)) return 1;
   if (ISNUM(i)) i = vtoint(V, i);
   if (V->R->why) return 1;
@@ -1950,6 +1964,17 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
   ty = vexpect(V, VF->code + V->pc, ty);
   if (v == 0 && ty == 0 && f == NULL && b && vinduct(V, b, &arr, &tag))
     ty = TY_FLT;  /* (a table that a loop goes through will have items) */
+  if (v == 0 && f && (f->here & (9 | OWN_AGAIN))) {  /* 'slot': the types that were seen */
+    int seen = f->slot | (ty ? 1 << ty : 0);
+    if (seen & 1 << TY_POS) seen = (seen & ~(1 << TY_POS)) | 1 << TY_NIL;
+    ((TRFb *)(uintptr_t)f)->slot = (short)seen;
+    if ((some = voptseen(seen)) != 0) {
+      r = vany(V, t, b, 0, (int)k, TY_OPT + some);
+      if (vtypeof(&o) != some) vsuchitem(V, t, some, &o);
+      if (iscollectable(&o)) V->ex[VI(r)->a] = val_(&o).p;
+      return r;
+    }
+  }
   if (v == 0 && f && (f->here & OWN_AGAIN)) {
     r = vany(V, t, b, 0, (int)k, TY_WAYS);
     V->ity[r] = (unsigned char)vexpect(V, VF->code + V->pc, ty);
