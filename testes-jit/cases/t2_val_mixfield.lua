@@ -1,5 +1,5 @@
 -- A new table with a field that is an integer on one way and a float on the other
--- (t2.val.mixfresh): the field is read, and written, right after that.
+-- (t2.val.freshnum): the field is read, and written, right after that.
 local function read (keep, n)
   local s = 0.0
   for i = 1, n do
