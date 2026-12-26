@@ -743,6 +743,8 @@ static void ckclaims (Ck *K, CkSt *S, int m, Val *L, int in) {
       if ((R->nodes[m].facts[s] >> i & 1) && R->layout[i].ty == LY_INDEX)
         L[(d[s] & ST_COPY) ? (int)SRC(d[s]) : s] = L[s] = ckindex(L, &R->layout[i]);
   for (s = 0; s < R->nkept && in; s++) ckkeptis(R, L, d, s);
+  for (s = 0; s < R->nr && in; s++)  /* (a fact of an earlier slot may name it) */
+    if (d[s] & ST_COPY) L[s] = L[SRC(d[s])];
   for (s = 0; s < ROOM(R); s++) {
     int v = d[s], ty = TYPE(v);
     if (v == 0 && ISKEPT(R, s)) {
