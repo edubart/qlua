@@ -385,76 +385,109 @@ void vnoway (VC *V) {
   V->dead = 1;
 }
 
-/* a call by the instruction at 'pc' of the function 'fn' in register 'a', with the
-   b - 1 values after it: the walk goes on in it.  'N' of 'vcall' or 'vopcall' has
-   its 'mm', 'res' and 'want'.  'alt': see 'vchoose' */
-static int venter (VC *V, int pc, VR fn, int a, int b, int tail, int alt) {
+/* What a call asks for.  'vcall' and 'vevcall' fill it in, 'venter' does it */
+typedef struct VCall {
+  int pc;              /* of the instruction */
+  VR fn;               /* the function */
+  int a, b;            /* that is in register a, and b - 1 arguments after it */
+  int tail, mm, cm, pcall, res, want;  /* see 'VFrame' */
+  int alt;             /* see 'vchoose' */
+} VCall;
+
+/* why the function 'p' can't be inlined where 'C' calls it, or NULL */
+static const char *vnoinline (const VC *V, const VCall *C, const Proto *p) {
+  const VFrame *F = VF;
+  int k, size = p->sizecode, va = isvararg(p);
+  if (C->b < 1 || (C->tail && V->f == 0)) return "v:tail call";
+  if (F->way && !luaJ_mutated("t2.val.wayeffect")) return "v:effect";  /* (it may not
+                                                                          begin one) */
+  if ((p->flag & PF_VATAB) || F->depth + !C->tail + (C->pcall == 1) > VMAXDEPTH ||
+      (va && (C->mm || C->b + C->cm > 62 || p->numparams > 61)))  /* (62: 'vsnap') */
+    return "v:callee";
+  for (k = 1; k < V->nfr; k++) size += V->fr[k].sc->p->sizecode;
+  if (size > VMAXINL) return "v:size";
+  if (C->pcall && (p->sizep > 0 || va || (F->pcall && C->pcall == 1 && !C->tail)))
+    return "v:pcall";  /* (its slots move: 'luaJ_h_pushpcall') */
+  return NULL;
+}
+
+/* how many of the frames around this place have the function 'p' */
+static int vlevels (const VC *V, const Proto *p) {
+  int f, n = 0;
+  for (f = V->f; f >= 0; f = V->fr[f].parent) n += (V->fr[f].sc->p == p);
+  return n;
+}
+
+/* the call 'C' is one too many of a recursion: in the frame 'N' only the short ways
+   through 'p' are inlined, and then the CALL may still be made ('vnoway') */
+static int vshortcall (VC *V, const VCall *C, const Proto *p, VFrame *N) {
+  size_t size = (size_t)C->b * sizeof(VR);
+  if (C->want < 0 || C->tail || C->alt || C->mm || C->cm || C->pcall || isvararg(p) ||
+      (N->way = vshortway(V, p)) == NULL || (N->in = (VR *)tmem(V->R, size)) == NULL)
+    return fail(V->R, "v:recursion");
+  N->nin = C->b;
+  memcpy(N->in, &V->st.s[VF->off + C->a], size);
+  return 1;
+}
+
+/* the slots of the new frame 'N' of the function 'fn', which gets 'n' arguments: they are
+   there, or in 'args'.  One with '...' begins after them, as OP_VARARGPREP does it */
+static void vparams (VC *V, const VFrame *N, VR fn, const VR *args, int n) {
+  int k, np = N->cl->p->numparams, off = N->off - N->va, end;
+  VR *s = V->st.s;
+  if (args) {
+    memcpy(&s[off], args, (size_t)n * sizeof(VR));
+    s[off - 1] = fn;
+  }
+  for (k = n; k < np; k++) s[off + k] = vkbits(V, TY_NIL, 0);
+  end = N->off + np;
+  if (N->va) {
+    for (k = 0; k < np; k++) {
+      s[N->off + k] = RDS(off + k);
+      s[off + k] = vkbits(V, TY_NIL, 0);
+    }
+    s[N->off - 1] = fn; s[end++] = vkbits(V, TY_NIL, 0);
+  }
+  for (k = end; k < V->top; k++) s[k] = VDEAD;
+}
+
+/* the call 'C' is inlined: the walk goes on in the function */
+static int venter (VC *V, const VCall *C) {
   TR *R = V->R;
   const VFrame *F = VF;
   VFrame *N = &V->fr[V->nfr];
-  int k, f, off = F->off + a + 1, va = 0, n, self = 0, own;
-  const LClosure *cl;
+  const LClosure *cl = (const LClosure *)V->ex[C->fn];
+  int n = C->b - 1 + C->cm, moved = C->tail || C->cm, k, levels, va = 0, room;
+  int off = C->tail ? F->off - F->va : F->off + C->a + 1;  /* (in the place of this one) */
+  const VIns *get = VI(VI(C->fn)->a);
+  const char *why;
   VR args[256];
   if (R->why) return 0;
-  if (VI(fn)->ty != TY_FN || (cl = (const LClosure *)V->ex[fn]) == NULL)
-    return fail(R, "v:function");
-  if (b < 1 || (tail && V->f == 0)) return fail(R, "v:tail call");
-  if (F->way && !luaJ_mutated("t2.val.wayeffect")) return fail(R, "v:effect");  /* (it may not begin one) */
+  if (VI(C->fn)->ty != TY_FN || cl == NULL) return fail(R, "v:function");
+  if ((why = vnoinline(V, C, cl->p)) != NULL) return fail(R, why);
   N->way = NULL;
-  if ((cl->p->flag & PF_VATAB) || F->depth + !tail + (N->pcall == 1) > VMAXDEPTH ||
-      (N->mm && isvararg(cl->p))) return fail(R, "v:callee");
-  for (k = 1, n = cl->p->sizecode; k < V->nfr; k++) n += V->fr[k].sc->p->sizecode;
-  if (n > VMAXINL) return fail(R, "v:size");
-  if (N->pcall && (cl->p->sizep > 0 || isvararg(cl->p) || (F->pcall && N->pcall == 1 && !tail)))
-    return fail(R, "v:pcall");  /* (its slots move: 'luaJ_h_pushpcall') */
-  n = cl->p->numparams;
-  for (f = V->f; f >= 0; f = V->fr[f].parent)
-    self += (V->fr[f].sc->p == cl->p);
-  if (self > (cl->p == R->p && R->r->fun && cl->p->sizecode <= VMAXSELF &&
-              !isvararg(cl->p) ? 2 : 0)) {
-    if (N->want < 0 || tail || alt || N->mm || N->cm || F->pcall || N->pcall || isvararg(cl->p) ||
-        (N->way = vshortway(V, cl->p)) == NULL ||
-        (N->in = (VR *)tmem(R, (size_t)b * sizeof(VR))) == NULL) return fail(R, "v:recursion");
-    N->nin = b;
-    memcpy(N->in, &V->st.s[F->off + a], (size_t)b * sizeof(VR));
-  }
-  if (VI(fn)->op == VO_TMP && VI(VI(fn)->a)->op == VO_GET && VI(VI(fn)->a)->c)
-    voneof(V, VI(VI(fn)->a)->a, VI(VI(fn)->a)->c, cl->p);
-  N->guard = alt ? vhere(V, V->st.block) : F->guard;
-  own = (alt != 1 || cl == R->cl) && visproto(V, fn, cl, N->guard);
-  b += N->cm;
-  for (k = 0; (tail || N->cm) && k < b - 1; k++) args[k] = RDW(a + !N->cm + k);
-  if (tail) off = F->off - F->va;  /* in the place of this function */
-  if (isvararg(cl->p)) va = 1 + (b - 1 > n ? b - 1 : n);
-  if (va > 62) return fail(R, "v:callee");  /* (see 'vsnap') */
+  levels = vlevels(V, cl->p);
+  if (levels > (cl->p == R->p && R->r->fun && cl->p->sizecode <= VMAXSELF &&
+                !isvararg(cl->p) ? 2 : 0) && !vshortcall(V, C, cl->p, N)) return 0;
+  if (VI(C->fn)->op == VO_TMP && get->op == VO_GET && get->c)
+    voneof(V, get->a, get->c, cl->p);
+  N->guard = C->alt ? vhere(V, V->st.block) : F->guard;
+  N->self = (C->alt != 1 || cl == R->cl) && visproto(V, C->fn, cl, N->guard);
+  for (k = 0; moved && k < n; k++) args[k] = RDW(C->a + !C->cm + k);
+  if (isvararg(cl->p)) va = 1 + (n > cl->p->numparams ? n : cl->p->numparams);
   vfroom(V);
   if (R->why || !vframe(V, cl, off + va)) return 0;
-  N->va = va; N->self = own;
-  if (tail || N->cm) {
-    for (k = 0; k < b - 1; k++) V->st.s[off + k] = args[k];
-    V->st.s[off - 1] = fn;
-  }
-  if (tail) {
-    N->parent = F->parent; N->callpc = F->callpc; N->depth = F->depth;
-  }
-  else { N->parent = V->f; N->callpc = pc; N->depth = F->depth + 1 + (N->pcall == 1); }
-  N->tail = tail;
-  N->back = V->f; N->backpc = pc;
+  N->va = va; N->tail = C->tail; N->mm = C->mm; N->cm = C->cm; N->pcall = C->pcall;
+  N->res = C->res; N->want = C->want;
+  N->back = N->parent = V->f; N->backpc = N->callpc = C->pc;
+  N->depth = F->depth + 1 + (C->pcall == 1);
+  if (C->tail) { N->parent = F->parent; N->callpc = F->callpc; N->depth = F->depth; }
   if (N->depth > V->er[V->st.era].depth) V->er[V->st.era].depth = N->depth;
-  k = F->off + a + b + va + cl->p->maxstacksize;  /* (what a call asks for) */
-  if (k > V->room) V->room = k;
-  V->level |= (self > 0);
+  room = F->off + C->a + 1 + n + va + cl->p->maxstacksize;  /* (what a call asks for) */
+  if (room > V->room) V->room = room;
+  V->level |= (levels > 0);
   V->mm |= N->mm;  /* (it counts as a C call) */
-  for (k = b - 1; k < n; k++) V->st.s[off + k] = vkbits(V, TY_NIL, 0);
-  if (va) {  /* as OP_VARARGPREP does it: the frame begins after the arguments */
-    for (k = 0; k < n; k++) {
-      V->st.s[off + va + k] = RDS(off + k);
-      V->st.s[off + k] = vkbits(V, TY_NIL, 0);
-    }
-    off += va;
-    V->st.s[off - 1] = fn; V->st.s[off + n++] = vkbits(V, TY_NIL, 0);
-  }
-  for (k = off + n; k < V->top; k++) V->st.s[k] = VDEAD;
+  vparams(V, N, C->fn, moved ? args : NULL, n);
   V->f = V->nfr - 1;
   return R->why == NULL;
 }
@@ -492,46 +525,54 @@ static int vchoose (VC *V, int pc, VR fn) {
   return 1;
 }
 
+/* 'pcall(f, ...)', the call 'C': it becomes one of f, if that is a Lua function.  0: it is
+   none */
+static int vispcall (VC *V, VCall *C) {
+  VR f;
+  int room = VF->off + C->a + 3 + LUA_MINSTACK;
+  if (VI(C->fn)->ty != TY_CFN || V->ex[C->fn] != (void *)(uintptr_t)luaJ_pcall ||
+      C->b < 2 || C->want < 0 || C->tail || C->mm || C->pcall) return 0;
+  f = RD(C->a + 1);
+  if (VI(f)->ty != TY_FN || V->ex[f] == NULL) return 0;
+  (void)vkfn(V, C->fn);
+  if (V->room < room) V->room = room;
+  C->fn = f; C->a++; C->b--; C->pcall = 1;
+  V->mm = 1;
+  return 1;
+}
+
 /* the call at 'pc'; if it is one of a Lua function, the walk goes on in that */
 int vcall (VC *V, int pc) {
   const VFrame *F = VF;
-  VFrame *N = &V->fr[V->nfr];
   Instruction i = F->code[pc];
-  int a = GETARG_A(i), b = GETARG_B(i), tail = (GET_OPCODE(i) == OP_TAILCALL), alt = 0;
-  VR fn;
+  VCall C = {.pc = pc, .a = GETARG_A(i), .b = GETARG_B(i), .want = GETARG_C(i) - 1,
+             .pcall = F->pcall ? 2 : 0};
   if (V->nfr >= VMAXFR) return fail(V->R, "v:frames");
-  N->cm = 0; N->mm = GET_OPCODE(i) == OP_TFORCALL; N->want = GETARG_C(i) - 1; N->pcall = F->pcall ? 2 : 0;
-  if (N->mm) {
-    VR *ra = &V->st.s[F->off + a];
-    ra[5] = RDO(a + 3); ra[4] = RDO(a + 1); ra[3] = RD(a);
-    a += 3; b = 3; N->want++;
+  if (GET_OPCODE(i) == OP_TFORCALL) {
+    VR *ra = &V->st.s[F->off + C.a];
+    ra[5] = RDO(C.a + 3); ra[4] = RDO(C.a + 1); ra[3] = RD(C.a);
+    C.a += 3; C.b = 3; C.want++; C.mm = 1;
   }
-  N->res = F->off + a;
-  if (tail) { N->mm = F->mm; N->want = F->want; N->res = F->res; N->pcall = F->pcall; }
-  fn = RD(a);
+  C.res = F->off + C.a;
+  if (GET_OPCODE(i) == OP_TAILCALL) {  /* (it returns where this function does) */
+    C.tail = 1; C.mm = F->mm; C.want = F->want; C.res = F->res; C.pcall = F->pcall;
+  }
+  C.fn = RD(C.a);
   if (V->R->why) return 0;
-  if (!N->mm && VI(fn)->ty == TY_FN) alt = vchoose(V, pc, fn);
-  if (b == 0) b = V->st.open - (F->off + a);
+  if (!C.mm && VI(C.fn)->ty == TY_FN) C.alt = vchoose(V, pc, C.fn);
   if (V->R->why) return 0;
+  if (C.b == 0) C.b = V->st.open - (F->off + C.a);
   V->st.open = 0;
-  if (VI(fn)->ty == TY_CFN && b > 1 && N->want >= 0 && !tail && !N->mm && !F->pcall &&
-      V->ex[fn] == (void *)(uintptr_t)luaJ_pcall) {
-    VR f = RD(a + 1);
-    if (VI(f)->ty == TY_FN && V->ex[f]) {
-      (void)vkfn(V, fn);
-      if (V->room < F->off + a + 3 + LUA_MINSTACK) V->room = F->off + a + 3 + LUA_MINSTACK;
-      N->pcall = 1; V->mm = 1;
-      return venter(V, pc, f, a + 1, b - 1, 0, 0);
+  if (!vispcall(V, &C)) {
+    int ty = VI(C.fn)->ty;
+    if (V->R->why) return 0;
+    if (ty == TY_CFN || ty == TY_CCL) return vlibcall(V, pc, C.b - 1);
+    if ((!C.mm || C.tail) && (ty == TY_TAB || VISOBJ(C.fn))) {
+      VR m = vevent(V, C.fn, TM_CALL);
+      if (m) { C.fn = m; C.cm = 1; }
     }
-    if (V->R->why) return 0;
   }
-  if (VI(fn)->ty == TY_CFN || VI(fn)->ty == TY_CCL) return vlibcall(V, pc, b - 1);
-  if ((!N->mm || tail) && (VI(fn)->ty == TY_TAB || VISOBJ(fn))) {
-    VR m = vevent(V, fn, TM_CALL);
-    if (m) { fn = m; N->cm = 1; }
-    if (V->R->why) return 0;
-  }
-  return venter(V, pc, fn, a, b, tail, alt);
+  return venter(V, &C);
 }
 
 /* the metamethod 'e' of the value 'x', a table that has one; or 0 */
@@ -577,13 +618,14 @@ int vnoevent (VC *V, VR x, TMS e) {
    walk goes on in that */
 int vevcall (VC *V, int pc, VR fn, VR x, VR y, VR z, int res) {
   const VFrame *F = VF;
-  VFrame *N = &V->fr[V->nfr];
-  int a = F->sc->p->maxstacksize, s = F->off + a;
+  VCall C = {.pc = pc, .fn = fn, .a = F->sc->p->maxstacksize, .b = 3 + (z != 0), .mm = 1,
+             .pcall = F->pcall ? 2 : 0, .res = F->off + res, .want = (z == 0)};
+  VR *s = &V->st.s[F->off + C.a];
   if (fn == 0) return fail(V->R, "v:operand");
-  if (V->R->why || V->nfr >= VMAXFR || !vtop(V, s + 4)) return fail(V->R, "v:frames");
-  N->cm = 0; N->mm = 1; N->want = (z == 0); N->res = F->off + res; N->pcall = F->pcall ? 2 : 0;
-  V->st.s[s] = fn; V->st.s[s + 1] = x; V->st.s[s + 2] = y; V->st.s[s + 3] = z ? z : VDEAD;
-  return venter(V, pc, fn, a, 3 + (z != 0), 0, 0);
+  if (V->R->why || V->nfr >= VMAXFR || !vtop(V, F->off + C.a + 4))
+    return fail(V->R, "v:frames");
+  s[0] = fn; s[1] = x; s[2] = y; s[3] = z ? z : VDEAD;
+  return venter(V, &C);
 }
 
 /* the metamethod for 'x' and 'y', one of which is a table; or 0 */
@@ -635,32 +677,37 @@ VR vindexer (VC *V, VR t, const TString *key, VR v) {
   return vevent(V, t, e);
 }
 
+/* the metamethod of a comparison returns 'r': its way goes on where that leads */
+static int vcompared (VC *V, VR r) {
+  int k, f = V->f, ok;
+  for (k = VFUNC(VF); k < V->top; k++) V->st.s[k] = VDEAD;
+  if (V->R->why) return 0;
+  k = VF->callpc;
+  V->f = VF->parent;
+  ok = vtest(V, k, r, vkbool(V, 1), VC_EQ);
+  V->f = f;
+  return ok;
+}
+
 /* the return at 'pc' of an inlined function.  (Its variables are no upvalues and not
    to be closed: that needs OP_CLOSURE or OP_TBC, or an iterator with more) */
 int vreturn (VC *V, int pc) {
   const VFrame *F = VF;
   Instruction i = F->code[pc];
   OpCode op = GET_OPCODE(i);
-  int n = (op == OP_RETURN0) ? 0 : (op == OP_RETURN1) ? 1 : GETARG_B(i) - 1;
+  int a = GETARG_A(i), n = (op == OP_RETURN0) ? 0 : (op == OP_RETURN1) ? 1 : GETARG_B(i) - 1;
   int k, f = V->f, func = VFUNC(F), to = F->res, want = F->want;
-  if (n < 0) n = V->st.open - (F->off + GETARG_A(i));
+  if (n < 0) n = V->st.open - (F->off + a);
   V->st.open = 0;
   if (F->pcall == 1 && want > 0) { V->st.s[to++] = vkbool(V, 1); want--; }
   if (want < 0) {
     want = n; V->st.open = (VR)(to + n);
     if (!vtop(V, to + n)) return 0;
   }
-  if (VISCMP(GET_OPCODE(V->fr[F->parent].code[F->callpc]))) {
-    VR r = n > 0 ? RDO(GETARG_A(i)) : vkbool(V, 0);
-    for (k = func; k < V->top; k++) V->st.s[k] = VDEAD;
-    if (V->R->why) return 0;
-    V->f = F->parent;
-    n = vtest(V, F->callpc, r, vkbool(V, 1), VC_EQ);
-    V->f = f;
-    return n;
-  }
+  if (VISCMP(GET_OPCODE(V->fr[F->parent].code[F->callpc])))
+    return vcompared(V, n > 0 ? RDO(a) : vkbool(V, 0));
   for (k = 0; k < want; k++)  /* (each goes further down) */
-    V->st.s[to + k] = k < n ? RDW(GETARG_A(i) + k) : vkbits(V, TY_NIL, 0);
+    V->st.s[to + k] = k < n ? RDW(a + k) : vkbits(V, TY_NIL, 0);
   k = to == func ? to + k : func;
   for (; k < V->top; k++) V->st.s[k] = VDEAD;
   if (V->R->why) return 0;
