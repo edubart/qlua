@@ -100,9 +100,9 @@ static VR vclassfn (VC *V, VR t, const TString *key, int any) {
   const TValue *o;
   uint32_t n[3];
   int id;
-  VR r, f;
+  VR r, f, guard;
   h = (const Table *)V->ex[t];
-  if (h == NULL || nodeof(h, key, n) != NULL) return vnamed(V, t, key, 0);
+  if (h == NULL || nodeof(h, key, n) != NULL) return vnamed(V, t, key, 0, 0);
   if ((id = luaJ_givelid(V->R->L, (Table *)V->ex[t])) == 0 ||
       luaJ_lidlacks(V->R->L, h, key) != id ||  /* (it may be there with nil) */
       (o = vmethodof(V, h->metatable, key, n)) == NULL)
@@ -111,17 +111,15 @@ static VR vclassfn (VC *V, VR t, const TString *key, int any) {
   if (any) {
     r = vkbits(V, TY_STR, ADDR(key)); V->ex[r] = (void *)(uintptr_t)key;
     if (V->tmp == 0) V->tmp = 1;  /* (as in 'vfound') */
-    vemit(V, VO_ATTAG, TY_NIL, WORLD(VO_FIND, TY_TAB, t, r, 0), 0, 0, TY_NIL, VK_TAGS);
+    guard = TAGGED(VO_ATTAG, TY_NIL, WORLD(VO_FIND, TY_TAB, t, r, 0), 0, TY_NIL);
   }
-  else WORLD(VO_LID, 0, t, 0, id);
-  V->floor = V->at;
+  else guard = WORLD(VO_LID, 0, t, 0, id);
   r = vkint(V, (lua_Integer)(uintptr_t)h->metatable);
-  PURE(VO_IS, TY_INT, WORLD(VO_PTR, TY_INT, t, 0, (int)offsetof(Table, metatable)), r, 0);
-  V->floor = V->at;
-  vemit(V, VO_LEADS, 0, r, vkint(V, (lua_Integer)(uintptr_t)key), f, 0, VK_FIELD(key));  /* (such a store may change it) */
-  V->floor = V->at;
-  r = PURE(VO_FUN, TY_FN, f, 0, 0);
-  V->floor = 0;
+  guard = PURE(VO_IS, TY_INT, WORLDG(VO_PTR, TY_INT, t, 0, (int)offsetof(Table, metatable), guard),
+               r, 0);
+  guard = vemit(V, VO_LEADS, 0, r, vkint(V, (lua_Integer)(uintptr_t)key), f, 0,
+                VK_FIELD(key), guard);  /* (such a store may change it) */
+  r = PUREG(VO_FUN, TY_FN, f, 0, 0, guard);
   V->ex[r] = clLvalue(o);
   return r;
 }
@@ -197,20 +195,18 @@ int vnever (VC *V, int pc) {
 
 /* a check that 'fn' is the closure 'cl', if that is the one that runs in the region
    (then 1), or else one of the same Proto */
-static int visproto (VC *V, VR fn, const LClosure *cl) {
-  if (cl == V->R->cl) PURE(VO_SELF, 0, fn, 0, 0);
+static int visproto (VC *V, VR fn, const LClosure *cl, VR guard) {
+  if (cl == V->R->cl) PUREG(VO_SELF, 0, fn, 0, 0, guard);
   else if (VI(fn)->op != VO_FUN)
-    PURE(VO_IS, TY_INT, PURE(VO_PTR, TY_INT, fn, 0, (int)offsetof(LClosure, p)),
-         vkint(V, (lua_Integer)(uintptr_t)cl->p), 0);
+    PUREG(VO_IS, TY_INT, PUREG(VO_PTR, TY_INT, fn, 0, (int)offsetof(LClosure, p), guard),
+          vkint(V, (lua_Integer)(uintptr_t)cl->p), 0, guard);
   return cl == V->R->cl;
 }
 
 /* there is room for the frames of this era: known before the loops, or else only
    where a call comes (the last ones of a recursion make none) */
 static void vfroom (VC *V) {
-  if (!V->cur) V->floor = V->st.block;
-  PURE(VO_FROOM, 0, 0, 0, 0);
-  V->floor = 0;
+  PUREG(VO_FROOM, 0, 0, 0, 0, V->cur ? 0 : vhere(V, V->st.block));
 }
 
 /* Is it known what the CALL at 'pc' calls: a compiled function, in '*q' (1), or the
@@ -228,7 +224,7 @@ int vdirect (VC *V, int pc, const Proto **q) {
       (cl = (const LClosure *)V->ex[fn]) == NULL || VF->depth >= VMAXDEPTH ||
       R->nfn == TR_MAXFN || luaJ_t2_depsof(R->L, cl->p) == NULL) return 0;
   *q = cl->p;
-  if (visproto(V, fn, cl) && R->r->fun && R->h == 0 && !isvararg(cl->p) &&
+  if (visproto(V, fn, cl, 0) && R->r->fun && R->h == 0 && !isvararg(cl->p) &&
       b > cl->p->numparams && (V->f == 0 || VF->self)) kind = 2;  /* (it copies the caller) */
   else if (cl->p != R->p) usesfn(R, cl->p);  /* (the region lives as long) */
   k = VF->off + a + b + cl->p->maxstacksize;
@@ -424,10 +420,8 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail, int alt) {
   }
   if (VI(fn)->op == VO_TMP && VI(VI(fn)->a)->op == VO_GET && VI(VI(fn)->a)->c)
     voneof(V, VI(VI(fn)->a)->a, VI(VI(fn)->a)->c, cl->p);
-  N->floor = alt ? V->st.block : F->floor;
-  V->floor = N->floor;
-  own = (alt != 1 || cl == R->cl) && visproto(V, fn, cl);
-  V->floor = 0;
+  N->guard = alt ? vhere(V, V->st.block) : F->guard;
+  own = (alt != 1 || cl == R->cl) && visproto(V, fn, cl, N->guard);
   b += N->cm;
   for (k = 0; (tail || N->cm) && k < b - 1; k++) args[k] = RDW(a + !N->cm + k);
   if (tail) off = F->off - F->va;  /* in the place of this function */
@@ -548,39 +542,34 @@ VR vevent (VC *V, VR x, TMS e) {
   if (VISOBJ(x)) {
     if ((m = vobmeta(V, x)) == 0 || (mt = (const Table *)V->ex[m]) == NULL ||
         nodeof(mt, G(V->R->L)->tmname[e], &nc) == NULL) return 0;
-    return vnamed(V, m, G(V->R->L)->tmname[e], 0);
+    return vnamed(V, m, G(V->R->L)->tmname[e], 0, 0);
   }
   if (VI(x)->ty != TY_TAB || (h = (const Table *)V->ex[x]) == NULL ||
       (mt = h->metatable) == NULL ||
       nodeof(mt, G(V->R->L)->tmname[e], &nc) == NULL) return 0;
   m = WORLD(VO_PTR, TY_TAB, x, 0, (int)offsetof(Table, metatable));
   V->ex[m] = (void *)(uintptr_t)mt;
-  PURE(VO_IS, TY_INT, m, vkint(V, 0), 1);
-  V->floor = V->at;
-  return vnamed(V, m, G(V->R->L)->tmname[e], 0);
+  return vnamed(V, m, G(V->R->L)->tmname[e], 0, PURE(VO_IS, TY_INT, m, vkint(V, 0), 1));
 }
 
 /* a check that table 't' has a layout without 'key', as the one seen; or 0 */
-int vlacks (VC *V, VR t, const TString *key) {
+int vlacks (VC *V, VR t, const TString *key, VR guard) {
   Table *h = (Table *)V->ex[t];
   int id = h ? luaJ_givelid(V->R->L, h) : 0;
   if (id == 0 || luaJ_lidlacks(V->R->L, h, key) != id) return 0;
-  WORLD(VO_LID, 0, t, 0, id);
-  V->floor = 0;
+  WORLDG(VO_LID, 0, t, 0, id, guard);
   return 1;
 }
 
 /* checks that table 'x' has no metamethod 'e'; or 0 */
 int vnoevent (VC *V, VR x, TMS e) {
   const Table *h = (const Table *)V->ex[x];
-  VR m;
+  VR m, guard;
   if (h == NULL) return 0;
   m = WORLD(VO_PTR, TY_TAB, x, 0, (int)offsetof(Table, metatable));
   V->ex[m] = (void *)(uintptr_t)h->metatable;
-  PURE(VO_IS, TY_INT, m, vkint(V, 0), h->metatable != NULL);
-  if (h->metatable == NULL) return 1;
-  V->floor = V->at;
-  return vlacks(V, m, G(V->R->L)->tmname[e]);
+  guard = PURE(VO_IS, TY_INT, m, vkint(V, 0), h->metatable != NULL);
+  return h->metatable == NULL || vlacks(V, m, G(V->R->L)->tmname[e], guard);
 }
 
 /* the metamethod 'fn' is called by the instruction at 'pc' with 'x', 'y' and, if that
@@ -642,8 +631,7 @@ VR vindexer (VC *V, VR t, const TString *key, VR v) {
   if (VI(t)->ty != TY_TAB || h == NULL || h->metatable == NULL ||
       nodeof(h, key, &nc) != NULL ||
       (o = nodeof(h->metatable, G(V->R->L)->tmname[e], &nc)) == NULL ||
-      !ttisLclosure(o) || !vlacks(V, t, key)) return 0;
-  V->floor = V->at;
+      !ttisLclosure(o) || !vlacks(V, t, key, 0)) return 0;
   return vevent(V, t, e);
 }
 

@@ -456,7 +456,6 @@ static int vcompare (VC *V, int pc) {
     }
     if (fn == 0 || R->why) {  /* (tables of several classes) */
       R->why = NULL;
-      V->floor = 0;
       x = WORLD(VO_LIB, TY_INT, x, y, VL_TABEQ);
       if (!luaJ_mutated("t2.val.tabeq")) PURE(VO_IS, TY_INT, x, vkint(V, 2), 1);
       return vtest(V, pc, x, vkint(V, 1), VC_EQ);
@@ -671,7 +670,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
     }
     if (!vopen(V, pc, -1, 0)) return -1;
   }
-  *isnew = V->refused = V->floor = 0;
+  *isnew = V->refused = 0;
   /* (for when it is refused later) */
   vremember(V, &V->lp[V->f == 0 ? 0 : VMAXLOOP + F->depth]);
   if (op != OP_JMP) vsnapnow(V);  /* (early: before there are values between instructions) */

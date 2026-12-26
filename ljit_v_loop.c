@@ -147,20 +147,18 @@ static void vrunvars (VC *V, int pc, int a, VR i, const VSeen *seen) {
   TValue o;
   if (vseen(V, t, 1, &o) != ty) { V->R->why = "v:item type"; return; }
   P = vitemat(ARRAYOF(t), b, k, &o);
-  V->floor = V->st.block;  /* (item 1, a constant, is there only in this turn) */
+  P.guard = vhere(V, V->st.block);  /* (item 1, a constant, is there only in this turn) */
   if (V->st.v[VK_TAG(ty)] != seen->tver && !luaJ_mutated("t2.val.runtag")) {
-    V->floor = 0;
     V->st.s[VF->off + a + 3] = vaddk(V, i, -1);  /* (an exit asks for the item again) */
     V->st.s[VF->off + a + 4] = VDEAD;
     V->st.snap = vsnap(V, pc, &V->st);
-    V->floor = vitemchk(V, t, &P, &ty);
+    vitemchk(V, t, &P, &ty);
     if (ty != seen->run) V->R->why = "v:item type";
     V->st.snap = 0;  /* (that is over: what then leaves the loop must come further) */
   }
   V->st.s[VF->off + a + 3] = i;
   V->st.s[VF->off + a + 4] = GETARG_C(VF->code[pc]) == 1 ? VDEAD :  /* (one variable) */
                              vreadat(V, &P, ty);
-  V->floor = 0;
 }
 
 /* such a loop, of the TFORCALL at 'pc', has ended with item 'i': the other slots stay
@@ -334,7 +332,7 @@ static void vcarry (VC *V, int l, int ty) {
     if (q) {
       VState st = V->st;
       V->st = L->in; V->cur = L->outer; V->st.block = L->pre;
-      from = vload(V, ty, S->a, from, -8 * kf, m);
+      from = vload(V, ty, S->a, from, -8 * kf, m, 0);
       V->cur = l; V->st = st;
       vtophi(V, L, r, from, S->c);
     }
@@ -599,7 +597,7 @@ int vinrun (VC *V, int a, int nvars) {
   ty = vseen(V, t, 1, &o);
   if (nvars == 2) {
     WORLD(VO_ITEM, 0, t, i, a + 4);
-    vemit(V, VO_TAG, ty, ARRAYOF(t), i, 0, -1 + (int)sizeof(unsigned), VK_TAG(ty));
+    vemit(V, VO_TAG, ty, ARRAYOF(t), i, 0, -1 + (int)sizeof(unsigned), VK_TAG(ty), 0);
   }
   VF->seen[0].count = TAGGED(VO_RUN, TY_INT, t, i, ty);
   VF->seen[0].ver = V->st.v[VK_TAGS];
@@ -761,7 +759,7 @@ int vnextturn (VC *V, int pc, int a, int first) {
              GETARG_Bx(F->code[call + 1]), n = GETARG_C(F->code[call]), yes, no, ty[2], hash, whole,
       k = 0;
   VSeen *seen = &F->seen[head - F->sc->h];
-  VR t = RD(a + 1), q, v = VDEAD;
+  VR t = RD(a + 1), q, v = VDEAD, guard;
   VState st;
   TValue o[2];
   V->refused = 1;
@@ -796,7 +794,7 @@ int vnextturn (VC *V, int pc, int a, int first) {
     q = append(V, VO_NEXTK, TY_INT, t, q, 0, k, V->st.block);
     VI(q)->d = sn;
   }
-  else q = vemit(V, VO_NEXT, hash ? TY_POS : TY_INT, t, q, 0, 0, hash && !first ? VK_KEYS : VK_TAGS);
+  else q = vemit(V, VO_NEXT, hash ? TY_POS : TY_INT, t, q, 0, 0, hash && !first ? VK_KEYS : VK_TAGS, 0);
   vbranch(V, VC_EQ, q, vkint(V, 0), &yes, &no);
   st = V->st;
   V->st.block = (VR)yes;
@@ -806,7 +804,7 @@ int vnextturn (VC *V, int pc, int a, int first) {
   V->st = st;
   V->st.block = (VR)no;
   V->bl[no].snap = V->st.snap;
-  V->floor = luaJ_mutated("t2.val.nextfloor") ? 0 : no;  /* (there is an entry only here) */
+  guard = luaJ_mutated("t2.val.nextguard") ? 0 : vhere(V, no);  /* (there is an entry only here) */
   if (whole) {
     if (first) ra[a + 2] = vkbits(V, TY_NIL, 0);
     ra[a + 3] = vspare(V, k, &o[0]);
@@ -815,16 +813,16 @@ int vnextturn (VC *V, int pc, int a, int first) {
   else if (hash) {
     if (n > 1 && ty[1] == TY_WAYS) v = ventry(V, q, 0, &o[1]);
     else if (n > 1) {
-      vemit(V, VO_TAG, ty[1], q, 0, 0, (int)offsetof(TValue, tt_), VK_TAG(ty[1]));
+      vemit(V, VO_TAG, ty[1], q, 0, 0, (int)offsetof(TValue, tt_), VK_TAG(ty[1]), guard);
       v = append(V, VO_LOAD, ty[1], q, 0, 0, ty[1] == TY_BOOL ? (int)offsetof(TValue, tt_) : 0,
                  V->st.block);  /* (stores to fields do not know it) */
       if (iscollectable(&o[1]) || ttislcf(&o[1])) V->ex[v] = val_(&o[1]).p;
     }
-    if (ty[0] != TY_WAYS) WORLD(VO_TAG, ty[0], q, 0, (int)offsetof(Node, u.key_tt));
     if (ty[0] == TY_WAYS) ra[a + 3] = ventry(V, q, 1, &o[0]);
     else {
       VPlace P = {q, 0, (int)offsetof(Node, u.key_val), (int)offsetof(Node, u.key_tt),
-                  VK_WORLD, &o[0]};
+                  VK_WORLD, &o[0], 0};
+      P.guard = WORLDG(VO_TAG, ty[0], q, 0, P.tagoff, guard);
       ra[a + 3] = vreadat(V, &P, ty[0]);
     }
     ra[a + 2] = q;
@@ -836,13 +834,13 @@ int vnextturn (VC *V, int pc, int a, int first) {
     }
     else if (n > 1) {
       VPlace P = vitemat(ARRAYOF(t), q, 0, &o[1]);
-      vemit(V, VO_TAG, ty[1], P.base, q, 0, P.tagoff, VK_TAG(ty[1]));
+      P.guard = vemit(V, VO_TAG, ty[1], P.base, q, 0, P.tagoff, VK_TAG(ty[1]), guard);
       v = vreadat(V, &P, ty[1]);
     }
     ra[a + 2] = vkbits(V, TY_NIL, 0);
     ra[a + 3] = q;
   }
-  ra[a + 4] = v; V->floor = 0;
+  ra[a + 4] = v;
   if (R->why) return -1;
   if (first) { V->st.snap = 0; return head; }  /* (what is before the loop leaves there) */
   return vback(V, call + 1, head, call + 1, -1, 0);

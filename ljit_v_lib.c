@@ -194,16 +194,17 @@ VR vstrlen (VC *V, VR s) {
   return PURE(VO_LIB, TY_INT, s, 0, VL_LEN);
 }
 
-/* 'i' + 'k' is not negative and less than 'n' */
-static void vbelow (VC *V, VR i, int k, VR n) {
-  if (!ISK(i)) PURE(VO_BELOW, 0, i, n, k);
-  else if (!ISK(n)) PURE(VO_BELOW, 0, vkint(V, KINT(i) + k), n, 0);
-  else if (l_castS2U(KINT(i)) + (lua_Unsigned)k >= l_castS2U(KINT(n))) V->R->why = "v:range";
+/* 'i' + 'k' is not negative and less than 'n': the guard of what depends on that */
+static VR vbelow (VC *V, VR i, int k, VR n) {
+  if (!ISK(i)) return PURE(VO_BELOW, 0, i, n, k);
+  if (!ISK(n)) return PURE(VO_BELOW, 0, vkint(V, KINT(i) + k), n, 0);
+  if (l_castS2U(KINT(i)) + (lua_Unsigned)k >= l_castS2U(KINT(n))) V->R->why = "v:range";
+  return 0;
 }
 
 /* the byte of string 's' at index 'i' */
 static VR vbyte (VC *V, VR s, VR i) {
-  VR len = vstrlen(V, s), p;
+  VR len = vstrlen(V, s), p, guard;
   lua_Integer k;
   if (ISK(i) && KINT(i) < 0) i = varith(V, VO_ADD, len, i);
   else i = vaddk(V, i, -1);
@@ -212,12 +213,9 @@ static VR vbyte (VC *V, VR s, VR i) {
     if (k < 0 || k > 1000000) { V->R->why = "v:byte"; return 1; }
     i = vkint(V, k); k = 0;
   }
-  vbelow(V, i, (int)k, len);
-  V->floor = V->at;
-  p = PURE(VO_LIB, TY_INT, s, 0, VL_CHARS);
-  p = PURE(VO_BYTE, TY_INT, p, i, (int)k);
-  V->floor = 0;
-  return p;
+  guard = vbelow(V, i, (int)k, len);
+  p = PUREG(VO_LIB, TY_INT, s, 0, VL_CHARS, guard);
+  return PUREG(VO_BYTE, TY_INT, p, i, (int)k, guard);
 }
 
 /* the same where the string was too short once: maybe nil.  The byte after the last is
@@ -243,7 +241,7 @@ static VR vfast (VC *V, int k, const VR *arg, int n) {
   VR a = arg[j], b = j + 1 < n ? arg[j + 1] : 0, c = j + 2 < n ? arg[j + 2] : 0, r;
   if (n > V->nargs) V->nargs = n;
   k |= n << 8;
-  if (n <= 3) return vemit(V, VO_FAST, TY_STR, a, b, c, k, VK_WORLD);  /* (the
+  if (n <= 3) return vemit(V, VO_FAST, TY_STR, a, b, c, k, VK_WORLD, 0);  /* (the
                                      locale; metatables of strings and numbers) */
   if (V->R->why) return 1;
   vsnapnow(V);
@@ -321,7 +319,7 @@ static VR vlibval (VC *V, int k, const VR *arg, int n) {
       if (t == LUA_TSTRING) WORLD(VO_LID, 0, x, 0, luaJ_givelid(V->R->L, mt));
       else  /* (its name is before the other; as items it is found downwards) */
         return vload(V, TY_STR, vkint(V, (lua_Integer)ADDR(&luaJ_name(V->R->L, NM_FALSE))),
-                        arg[0], 0, -1);
+                        arg[0], 0, -1, 0);
       return arg[0];
     }
     case 'T':
@@ -334,7 +332,7 @@ static VR vlibval (VC *V, int k, const VR *arg, int n) {
                       : vkbits(V, TY_NIL, 0);
     case 'R':
       vnometa(V, x, TM_LEN);
-      return vtake(V, x, vemit(V, VO_LEN, TY_INT, x, 0, 0, 0, VK_TAGS));
+      return vtake(V, x, vemit(V, VO_LEN, TY_INT, x, 0, 0, 0, VK_TAGS, 0));
     case 'A':
       if (VI(x)->ty == TY_NIL) V->R->why = "v:assert";
       else if (VI(x)->ty == TY_BOOL) PURE(VO_IS, 0, x, vkbool(V, 1), 0);
@@ -363,10 +361,8 @@ static VR vrandom (VC *V, VR fn, const VR *arg, int n) {
   V->R->why = "v:random"; return 1;
 #endif
   f = PURE(VO_PTR, TY_INT, fn, 0, (int)offsetof(CClosure, f));
-  PURE(VO_IS, 0, f, vkint(V, (lua_Integer)ADDR(luaJ_libfn('r', ""))), 0);
-  V->floor = V->at;
-  st = PURE(VO_PTR, TY_TAB, fn, 0, (int)offsetof(CClosure, upvalue));
-  V->floor = 0;
+  st = PUREG(VO_PTR, TY_TAB, fn, 0, (int)offsetof(CClosure, upvalue),
+             PURE(VO_IS, 0, f, vkint(V, (lua_Integer)ADDR(luaJ_libfn('r', ""))), 0));
   if (n == 0) return veffect(V, VO_RAND, TY_FLT, st, 0, 0, 0);
   lo = n == 1 ? vkint(V, 1) : arg[0]; up = arg[n - 1];
   if (VI(lo)->ty != TY_INT || VI(up)->ty != TY_INT || n > 2 ||
@@ -500,13 +496,12 @@ static int vpick (VC *V, int pc, VR x, VR y, int max, int to) {
 /* getmetatable(t): that of a class without '__metatable', by its layout, or if that failed
    by a look for it */
 static VR vgetmt (VC *V, VR t) {
-  VR m = vmeta(V, t);
-  V->floor = 0;
+  VR guard, m = vmeta(V, t, &guard);
   if (V->ex[t] == NULL) V->R->why = "v:metatable";
   if (V->R->why || m == 0) return vkbits(V, TY_NIL, 0);
   if (vfact(V, VF->code + V->pc) != NULL ||
-      !vlacks(V, m, luaJ_name(V->R->L, NM_META))) {
-    VR h = WORLD(VO_LIB, TY_INT, m, m, VL_HIDDEN);
+      !vlacks(V, m, luaJ_name(V->R->L, NM_META), guard)) {
+    VR h = WORLDG(VO_LIB, TY_INT, m, m, VL_HIDDEN, guard);
     if (!luaJ_mutated("t2.val.hidden")) PURE(VO_IS, TY_INT, h, vkint(V, 0), 0);
   }
   return m;
@@ -517,12 +512,12 @@ static VR vrawfield (VC *V, VR t, VR key) {
   Table *h = (Table *)V->ex[t];
   const TString *s = (const TString *)V->ex[key];
   const TValue *o;
-  if (h == NULL || !ISK(key) || VI(key)->ty != TY_STR || !strisshr(s) || !vlayout(V, t))
+  VR guard = 0;
+  if (h == NULL || !ISK(key) || VI(key)->ty != TY_STR || !strisshr(s) || !vlayout(V, t, &guard))
     return 0;
-  V->floor = 0;
   o = vseenkey(V, h, s);
   if (V->R->why == NULL && isabstkey(o)) return vkbits(V, TY_NIL, 0);
-  return V->R->why || ttisnil(o) ? 0 : vnamed(V, t, s, 0);
+  return V->R->why || ttisnil(o) ? 0 : vnamed(V, t, s, 0, 0);
 }
 
 /* setmetatable(t, m), where 't' was made here and has none yet */
@@ -533,14 +528,15 @@ static VR vsetmt (VC *V, VR t, VR m) {
   if (V->R->why) return 1;
   if (VI(m)->ty == TY_TAB && V->ex[m] != NULL &&
       nodeof((const Table *)V->ex[m], VEVENT(V, TM_GC), &nc) == NULL) {
-    vhasnt(V, m, TM_GC);
+    vhasnt(V, m, TM_GC, 0);
     if (VISOBJ(t) && vobmeta(V, t) == 0) {
       if (vobset(V, t, VMT, 0, m)) return t;
       t = vreal(V, t);
     }
     if (V->R->why) return 1;
     if (VI(t)->op == VO_NEW && VI(t)->c == 0) {
-      (void)vmeta(V, t);  /* (it has none) */
+      VR guard;
+      (void)vmeta(V, t, &guard);  /* (it has none) */
       vbarrier(V, t, m, VB_TABLE);
       vsetmeta(V, t, m, 0);
       return t;
@@ -600,7 +596,7 @@ int vlibcall (VC *V, int pc, int n) {
     VR x = RDW(a + 1), y = viarith(V, VO_BAND, PURE(VO_TMPI, TY_INT, x, 0, 0), vkint(V, 15));
     vccall(V, a + 1 + n);
     return vcresult(V, i, vemit(V, VO_LOAD, TY_STR,
-                    vkint(V, (lua_Integer)ADDR(&luaJ_name(R->L, 0))), y, y, 0, -1));
+                    vkint(V, (lua_Integer)ADDR(&luaJ_name(R->L, 0))), y, y, 0, -1, 0));
   }
   if (n == 1 && c <= 2 && ISLIB('b', "getmetatable") && VI(RDW(a + 1))->ty == TY_WAYS &&
       vfact(V, VF->code + pc) == NULL) {  /* of a value of any type, that or nil */
@@ -642,7 +638,7 @@ int vlibcall (VC *V, int pc, int n) {
     VR x = viarith(V, VO_BAND, viarith(V, VO_SHR, VI(arg[0])->b, vkint(V, 4)), vkint(V, 1));
     vccall(V, a + 1 + n);
     return vcresult(V, i, vemit(V, VO_LOAD, TY_STR,
-                    vkint(V, (lua_Integer)ADDR(&luaJ_name(R->L, NM_INTEGER))), x, x, 0, -1));
+                    vkint(V, (lua_Integer)ADDR(&luaJ_name(R->L, NM_INTEGER))), x, x, 0, -1, 0));
   }
   if (n == 1 && VI(arg[0])->ty == TY_MIX) {  /* some take the float for the integer, too */
     VR x = vtoexact(V, arg[0]), tag = VI(arg[0])->b;
@@ -692,14 +688,12 @@ int vlibcall (VC *V, int pc, int n) {
   if (k < NVLIB && vlib[k].how == 'I') {
     if (c != 1) return fail(R, "v:arguments");
     vnometa(V, arg[0], TM_LEN); vnometa(V, arg[0], TM_NEWINDEX);
-    vitem(V, arg[0], vaddk(V, vemit(V, VO_LEN, TY_INT, arg[0], 0, 0, 0, VK_TAGS), 1), arg[1]);
+    vitem(V, arg[0], vaddk(V, vemit(V, VO_LEN, TY_INT, arg[0], 0, 0, 0, VK_TAGS, 0), 1), arg[1]);
     return R->why == NULL;
   }
   if (!V->cur && k < NVLIB && vlib[k].res == 's') {  /* its string may be one that is
                                        there, but a collection runs (a loop makes more) */
-    V->floor = V->st.block;
-    PURE(VO_NODUE, 0, 0, 0, 0);
-    V->floor = 0;
+    PUREG(VO_NODUE, 0, 0, 0, 0, vhere(V, V->st.block));
   }
   return vcresult(V, i, k == NVLIB ? vrandom(V, fn, arg, n) : vlibval(V, k, arg, n));
 }
@@ -720,7 +714,7 @@ VR vconcat (VC *V, int a, int n) {
 VR vstrself (VC *V, const TString *key) {
   global_State *g = G(V->R->L);
   if (g->mt[LUA_TSTRING] == NULL) { V->R->why = "v:method"; return 1; }
-  return vnamed(V, vnamed(V, vmetaof(V, LUA_TSTRING), g->tmname[TM_INDEX], 0), key, 0);
+  return vnamed(V, vnamed(V, vmetaof(V, LUA_TSTRING), g->tmname[TM_INDEX], 0, 0), key, 0, 0);
 }
 
 /* x ^ y */

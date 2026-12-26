@@ -262,7 +262,7 @@ int vobevent (VC *V, VR r, TMS e) {
   if (m == 0) return 0;
   if ((mt = (const Table *)V->ex[m]) == NULL) return -1;
   if (nodeof(mt, G(V->R->L)->tmname[e], &nc) != NULL) return 1;
-  vhasnt(V, m, e);
+  vhasnt(V, m, e, 0);
   return 0;
 }
 
@@ -331,7 +331,7 @@ static VR vobget (VC *V, VR r, const TString *key, lua_Integer i) {
     if (VI(v)->ty != TY_NIL) return 0;
   }
   if ((j = vobevent(V, r, TM_INDEX)) == 0) return vkbits(V, TY_NIL, 0);
-  return j > 0 && key != NULL ? vinheritm(V, m, key) : 0;
+  return j > 0 && key != NULL ? vinheritm(V, m, key, 0) : 0;
 }
 
 /* has object 'r' no items, and no room for them?  ('#' of a table with room for items

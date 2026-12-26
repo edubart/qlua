@@ -165,11 +165,8 @@ VR vsettle (VC *V, VR r, int is) {
   int s;
   if (!is) v = append(V, VO_NONE, TY_NIL, r, 0, 0, 0, V->st.block);
   else if (VI(v)->ty == TY_TAB) {  /* (its loads must not go before the test) */
-    int at = V->at, floor = V->floor;
-    V->floor = V->st.block;
-    v = PURE(VO_SOME, TY_TAB, v, 0, r);
+    v = PUREG(VO_SOME, TY_TAB, v, 0, r, vhere(V, V->st.block));
     V->ex[v] = V->ex[VI(r)->a];
-    V->at = at; V->floor = floor;
   }
   for (s = 0; s < V->top; s++) {
     VR q = V->st.s[s];
@@ -383,15 +380,22 @@ VR vempty (VC *V, int pc) {
   return vsnap(V, pc, &q);
 }
 
+/* something in block 'b', as a guard: for what is only so on the way that leads there */
+VR vhere (VC *V, int b) {
+  VR r;
+  for (r = V->chain[VO_NOP]; r; r = VI(r)->prev) if (VI(r)->block == b) return r;
+  return append(V, VO_NOP, 0, 0, 0, 0, 0, b);
+}
+
 /* are the places of store 's' and of a load surely different?  (The same index,
    or the same kind of field, but another constant) */
 static int vapart (const VIns *s, int b, int k) { return s->b == b && s->k != k; }
 
 /* A value that is given by its operation and its operands: one that was made
    before, or a new one before the outermost loop that changes nothing of it;
-   not before block 'floor', where a check is that it needs.  'mem': its kind of
-   memory, or -1 (it never changes).  'at': the block where it is */
-VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem) {
+   not before 'guard', a check that makes it safe (or 0).  'mem': its kind of memory, or
+   -1 (it never changes) */
+VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem, VR guard) {
   int blk = V->st.block, l = V->cur, isc = VISCHK(op);
   int sk = (op != VO_LOAD && k >= VFIELD) ? k - VFIELD : k;  /* (as a store has it) */
   VBlock *B = &V->bl[blk];
@@ -402,14 +406,12 @@ VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem) {
     for (r = V->chain[op]; r >= from; r = VI(r)->prev) {
       const VIns *i = VI(r);
       if (i->a == a && i->b == b && i->k == k && i->ty == ty && i->c == c &&
-          i->ver == m && V->bl[i->block].era == B->era && vdom(V, i->block, blk)) {
-        V->at = i->block; return VERIFY(r, VCSAME);
-      }
+          i->ver == m && V->bl[i->block].era == B->era && vdom(V, i->block, blk))
+        return VERIFY(r, VCSAME);
     }
     if (mem < 0 || m == 0 || VI(m)->op != VO_STORE) break;
-    if (VI(m)->a == a && VI(m)->b == b && VI(m)->k == sk) {
-      V->at = blk; return VERIFY(VI(m)->c, VCSTORED);  /* what was stored there */
-    }
+    if (VI(m)->a == a && VI(m)->b == b && VI(m)->k == sk)
+      return VERIFY(VI(m)->c, VCSTORED);  /* what was stored there */
     if ((VI(a)->op == VO_FIND && !luaJ_mutated("t2.val.findapart")) ||
         !vapart(VI(m), b, sk)) break;
     m = VI(m)->ver;
@@ -417,8 +419,8 @@ VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem) {
   for (; l; l = V->lp[l].outer) {
     int pre = V->lp[l].pre;
     if (!vdom(V, VI(a)->block, pre) || !vdom(V, VI(b)->block, pre) ||
-        !vdom(V, VI(c)->block, pre) || !vdom(V, V->floor, pre) ||
-        !vdom(V, VF->floor, pre) ||
+        !vdom(V, VI(c)->block, pre) || !vdom(V, VI(guard)->block, pre) ||
+        !vdom(V, VI(VF->guard)->block, pre) ||
         (op == VO_LEN && blk != V->lp[l].first &&  /* (it writes the table's hint) */
          !luaJ_mutated("t2.val.len")) ||
         (mem >= 0 && (V->lp[l].kill >> mem & 1)) || V->lp[l].mem) break;
@@ -426,7 +428,8 @@ VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem) {
   }
 #define EARLY(x)	(ISK(x) || VI(x)->block != blk || (x) < B->store)
   if (isc && blk == V->st.block && B->store && EARLY(a) && EARLY(b) && EARLY(c) &&
-      EARLY(m) && !(B->late && V->floor == blk)) {
+      EARLY(m) && (EARLY(guard) || VI(guard)->op == VO_NOP ||
+                   (VISCHK(VI(guard)->op) && VI(guard)->d == B->osnap))) {
     /* a check goes before the first store: then all share one exit.  (Not what that
        store or a later one made of the world: 'm'; nor what needs a check behind it) */
     VR last = B->last, *at = B->before ? &VI(B->before)->next : &B->first;
@@ -434,14 +437,11 @@ VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem) {
     VI(last)->next = 0; B->last = last;
     VI(r)->next = *at; *at = r; B->before = r;
     VI(r)->ver = m; VI(r)->d = B->osnap;
-    V->at = blk;
     return r;
   }
   if (isc) snap = (blk == V->st.block) ? vsnapnow(V) : V->bl[blk].snap;
-  if (isc && blk == V->st.block && B->store) B->late = 1;
   r = append(V, op, ty, a, b, c, k, blk);
   VI(r)->ver = m; VI(r)->d = snap;
-  V->at = blk;
   return VERIFY(r, blk == V->st.block ? VCLOADED : VCMOVED);
 }
 
@@ -532,7 +532,7 @@ VR vtoint (VC *V, VR r) {
     if (luaV_flttointeger(knum(V, r), &n, F2Ieq)) return vkint(V, n);
     V->R->why = "v:no integer"; return 1;
   }
-  return vemit(V, VO_LIBX, TY_INT, vtoexact(V, r), 0, 0, VL_TOI, -1);
+  return vemit(V, VO_LIBX, TY_INT, vtoexact(V, r), 0, 0, VL_TOI, -1, 0);
 }
 
 /* a number as a float of the same value, and in 'tag' if it is an integer.  A check
