@@ -42,6 +42,7 @@ typedef unsigned short VR;  /* the number of a value */
 #define VMAXFR	64	/* frames */
 #define VMAXPEND	100
 #define VMAXSN	800
+#define VMAXFACTS	200	/* what failed checks taught */
 #define VMAXER	200
 #define VMAXSE	6000
 #define VMAXSPARE	32	/* slots of VO_ANY */
@@ -1668,7 +1669,7 @@ static uint64_t vwhy (const VC *V, const VIns *i) {
       i->op != VO_TMPIS && i->op != VO_GROW) ty = 0;
   if (i->op == VO_TMP || i->op == VO_TMPIS)
     ty |= OWN_TMP | (uint64_t)VTMPAT(V, i) << 48 | (VI(i->a)->ty == TY_WAYS ? OWN_ANY : 0);
-  if (i->op == VO_GROW || i->op == VO_GETA) ty = OWN_GROW;
+  if (i->op == VO_GROW || i->op == VO_GETA || i->op == VO_LID) ty = OWN_GROW;
   return ADDR(V->fr[i->from >> 24].code + (i->from & 0xffffff)) | ty;
 }
 
@@ -2036,6 +2037,24 @@ static VR vgetfield (VC *V, VR t, const TString *key) {
   if (V->R->why == NULL && h != NULL && !(f && (f->here & OWN_AGAIN)))
     return vnamed(V, t, key, 0);
   return vanynamed(V, t, key);
+}
+
+/* field 'key' of 't' becomes 'v': by the layout that was seen, unless that failed or does
+   not have it.  (Names of metamethods: tier 1, if so) */
+static void vsetfield (VC *V, VR t, const TString *key, VR v) {
+  const TRFb *f = vfact(V, VF->code + V->pc);
+  Table *h = (Table *)V->ex[t];
+  VR name;
+  int meta = getshrstr(key)[0] == '_' && getshrstr(key)[1] == '_';
+  if (meta || VI(t)->ty != TY_TAB || (h != NULL && !(f && (f->here & OWN_SET)) &&
+                                      !isabstkey(vseenkey(V, h, key)))) {
+    (void)vnamed(V, t, key, v);
+    return;
+  }
+  V->R->why = NULL;  /* (that of 'vseenkey') */
+  name = vkbits(V, TY_STR, ADDR(key));
+  V->ex[name] = (void *)(uintptr_t)key;
+  vsetany(V, t, 0, name, 0, v);
 }
 
 static VR vinherit (VC *V, VR t, const TString *key) { return vinheritm(V, vmeta(V, t), key); }
@@ -3241,7 +3260,7 @@ static int vlower (VC *V, int pc) {
                  !luaJ_mutated("t2.val.nilfield"))
           return fail(R, "v:nil field");  /* ('luaJ_h_nilfield') */
       }
-      vnamed(V, RD(a), tsvalue(&k[b]), vrkc(V, i)); return R->why == NULL;
+      vsetfield(V, RD(a), tsvalue(&k[b]), vrkc(V, i)); return R->why == NULL;
     case OP_VARARG: return vvarargs(V, i);
     case OP_GETVARG:
       t = RD(c);
@@ -3254,7 +3273,7 @@ static int vlower (VC *V, int pc) {
       ra[a + 1] = t; break;
     case OP_GETTABUP: r = vgetfield(V, vupval(V, b, 0), tsvalue(&k[c])); break;
     case OP_SETTABUP:
-      vnamed(V, vupval(V, a, 0), tsvalue(&k[b]), vrkc(V, i)); return R->why == NULL;
+      vsetfield(V, vupval(V, a, 0), tsvalue(&k[b]), vrkc(V, i)); return R->why == NULL;
     case OP_CLOSE:
       WORLD(VO_CLOSED, 0, 0, 0, VF->off + a); return R->why == NULL;
     case OP_LEN:
@@ -5489,7 +5508,7 @@ static unsigned char *vregion (TR *R) {
 #endif
   for (s = 0; s < R->v->nfb; s++)
     if ((R->v->fb[s].ty != FB_CALLEE && vnolearn(&R->v->fb[s]) &&
-         (all == 0 || R->v->fb[s].ty != FB_OWN)) || s >= 32)
+         (all == 0 || R->v->fb[s].ty != FB_OWN)) || s >= VMAXFACTS)
       { R->why = "v:facts"; return NULL; }
   if (off || (V = (VC *)tmem(R, sizeof(VC))) == NULL) return NULL;
   V->R = R; F = &V->fr[0]; V->allt1 = all;
