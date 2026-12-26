@@ -722,6 +722,7 @@ V_FUNC VR varith (VC *V, int op, VR a, VR b);
 V_FUNC VR vload (VC *V, int ty, VR a, VR b, int k, int mem, VR guard);
 V_FUNC void vchanges (VC *V, int which, uint64_t m);
 V_FUNC VR veffect (VC *V, int op, int ty, VR a, VR b, VR c, int k);
+V_FUNC void vclobber (VC *V, int mem);
 V_FUNC void vwrite (VC *V, int op, int ty, VR a, VR b, VR c, VR d, int k, int mem);
 V_FUNC VPlace vitemat (VR arr, VR b, lua_Integer k, const TValue *seen);
 V_FUNC VPlace vfieldat (VR a, int off, int kind, const TValue *seen);

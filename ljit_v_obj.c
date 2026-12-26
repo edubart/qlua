@@ -159,7 +159,12 @@ void vsetmeta (VC *V, VR t, VR m, int now) {
   int at = (int)offsetof(Table, metatable);
   VI(t)->c = m; ((Table *)V->example[t])->metatable = (Table *)V->example[m];
   if (now) append(V, VO_STORE, TY_TAB, t, 0, m, at, V->st.block);
-  else vwrite(V, VO_STORE, TY_TAB, t, 0, m, 0, at, VK_WORLD);
+  else {
+    int fresh = (VI(t)->mem == V->st.v[VK_TAGS]);
+    vwrite(V, VO_STORE, TY_TAB, t, 0, m, 0, at, VK_WORLD);
+    if (!luaJ_mutated("t2.val.lenmt")) vclobber(V, VK_TAGS);  /* (lengths: '__len') */
+    if (fresh) VI(t)->mem = V->st.v[VK_TAGS];
+  }
   VI(t)->d = V->st.v[VK_WORLD];
 }
 

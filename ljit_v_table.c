@@ -72,7 +72,7 @@ void vwrite (VC *V, int op, int ty, VR a, VR b, VR c, VR d, int k, int mem) {
 }
 
 /* what was read of memory of kind 'mem' does not hold any more */
-static void vclobber (VC *V, int mem) {
+void vclobber (VC *V, int mem) {
   vchanges(V, 0, VBIT(mem));
   V->st.v[mem] = append(V, VO_NOP, 0, 0, 0, 0, 0, V->st.block);
 }
