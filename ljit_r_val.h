@@ -204,6 +204,7 @@ typedef struct VState {
    do not change there before its end */
 typedef struct VEra {
   VR block, snap, up;  /* its first block and exit; the one before it */
+  VR from;             /* its values begin here */
   int call, depth;     /* after a VO_T1; how many frames are in each other */
   VR old[VFLD];      /* what slots had before (0: see 'up'), VDEAD: new ones */
 } VEra;
@@ -235,6 +236,7 @@ typedef struct VScan {
   const Proto *p; int h, e;
   uint64_t *live;      /* registers that are read later */
   uint64_t *set, *up, *kill;  /* of the loop from here, see 'VLoop' */
+  unsigned char *nlocal;  /* 'vnlocal' */
   int *lend;           /* the last instruction of the loop from here: other jumps
                           back go to that jump */
   int ctx;             /* its code in 'R->code', for those of tier 1, or 0 */
@@ -329,6 +331,7 @@ typedef struct VC {
 } VC;
 
 #define VF	(&V->fr[V->f])
+#define VNEXT(s)	((s) + 1 == V->top ? VFLD : (s) + 1)  /* the name after 's' that is used */
 #define VAT_(f,pc)	((pc) - V->fr[f].sc->h)
 #define VI(r)	(&V->ir[r])
 #define ISK(r)	(V->ir[r].op == VO_K)
@@ -441,12 +444,19 @@ static int vsuccs (const Instruction *code, int pc, int *t) {
   return 1;
 }
 
-/* the slots of the variables at 'pc', and those of a loop that ends there */
-static uint64_t vlocals (const Proto *p, int pc) {
-  OpCode op = pc < p->sizecode ? GET_OPCODE(p->code[pc]) : OP_RETURN0;
+/* the number of variables at 'pc' */
+static int vnlocal (const Proto *p, int pc) {
   int k, n = 0;
   for (k = 0; k < p->sizelocvars && p->locvars[k].startpc <= pc; k++)
     n += p->locvars[k].endpc > pc;
+  return n;
+}
+
+/* the slots of the variables at 'pc', and those of a loop that ends there */
+static uint64_t vlocals (const VScan *S, int pc) {
+  const Proto *p = S->p;
+  OpCode op = pc < p->sizecode ? GET_OPCODE(p->code[pc]) : OP_RETURN0;
+  int n = (pc >= S->h && pc <= S->e + 1) ? S->nlocal[pc - S->h] : vnlocal(p, pc);
   if ((op == OP_FORLOOP || op == OP_TFORCALL) && !luaJ_mutated("t2.val.loopout"))
     n = GETARG_A(p->code[pc]) + (op == OP_FORLOOP ? 3 : 4);
   return VBIT(n) - 1;
@@ -478,7 +488,8 @@ static const VScan *vscan (VC *V, const Proto *p, int h, int e) {
   S->p = p; S->h = h; S->e = e;
   S->live = (uint64_t *)tmem(R, (size_t)(n + 1) * 4 * sizeof(uint64_t));
   S->lend = (int *)tmem(R, (size_t)(n + 1) * sizeof(int));
-  if (!S->live || !S->lend) return NULL;
+  S->nlocal = (unsigned char *)tmem(R, (size_t)n + 1);
+  if (!S->live || !S->lend || !S->nlocal) return NULL;
   S->set = S->live + n + 1; S->kill = S->set + n + 1; S->up = S->kill + n + 1;
 #define L_(pc)	((pc) - h)
   for (pc = h; pc <= e; pc++) {
@@ -521,7 +532,12 @@ static const VScan *vscan (VC *V, const Proto *p, int h, int e) {
     }
   }
   /* registers that are read later, or are variables that can be seen */
-  for (pc = h; pc <= e + 1; pc++) S->live[L_(pc)] = vlocals(p, pc);
+  for (j = 0; j < p->sizelocvars && p->locvars[j].startpc <= e + 1; j++) {
+    int end = p->locvars[j].endpc;
+    pc = p->locvars[j].startpc;
+    for (pc = pc < h ? h : pc; pc < end && pc <= e + 1; pc++) S->nlocal[L_(pc)]++;
+  }
+  for (pc = h; pc <= e + 1; pc++) S->live[L_(pc)] = vlocals(S, pc);
   do {
     again = 0;
     for (pc = e; pc >= h; pc--) {
@@ -531,11 +547,11 @@ static const VScan *vscan (VC *V, const Proto *p, int h, int e) {
       uint64_t u = 0, old = S->live[L_(pc)];
       for (j = 0; j < m; j++)
         if (t[j] >= h && t[j] <= e + 1) u |= S->live[L_(t[j])];
-        else u |= vlocals(p, t[j]);  /* (loops are no parts of expressions) */
+        else u |= vlocals(S, t[j]);  /* (loops are no parts of expressions) */
       if (op != OP_FORLOOP && op != OP_FORPREP && op != OP_TESTSET) u &= ~vsets(i);
       u |= vuses(i);
       if ((op == OP_RETURN || op == OP_TAILCALL) && TESTARG_k(i) &&
-          !luaJ_mutated("t2.val.closes")) u |= vlocals(p, pc);  /* upvalues of others */
+          !luaJ_mutated("t2.val.closes")) u |= vlocals(S, pc);  /* upvalues of others */
       if (m == 0) old = S->live[L_(pc)] = u;  /* (variables end here) */
       if (u & ~old) {
         S->live[L_(pc)] = u | old;
@@ -551,17 +567,20 @@ static const VScan *vscan (VC *V, const Proto *p, int h, int e) {
 /* the slot of the function of a frame; before its R[0] are its extra arguments */
 #define VFUNC(F)	((F)->off - (F)->va - 1)
 
-/* is slot 's' read after 'pc' of the frame, or in those around it? */
-static int vlive (const VC *V, int s, int pc) {
+/* 'on': which slots of all frames are read after 'pc' of the frame, or in those around
+   it */
+static void vlive (const VC *V, int pc, unsigned char *on) {
   const VFrame *F = VF;
   uint64_t l = 0;
-  for (; s < VFUNC(F); F = &V->fr[F->parent]) {
-    l = vlocals(V->fr[F->parent].sc->p, F->callpc); pc = F->callpc + 1;
+  int s, end = V->top;
+  for (;; F = &V->fr[F->parent]) {
+    l |= pc >= F->sc->h && pc <= F->sc->e + 1 ? F->sc->live[pc - F->sc->h] : vlocals(F->sc, pc);
+    for (s = F->off; s < end; s++)
+      on[s] = (unsigned char)(s - F->off < VSLOTS && (l >> (s - F->off) & 1));
+    if (F->parent < 0) return;
+    for (s = end = VFUNC(F); s < F->off; s++) on[s] = 1;
+    l = vlocals(V->fr[F->parent].sc, F->callpc); pc = F->callpc + 1;
   }
-  s -= F->off;
-  if (s < 0 || s >= VSLOTS) return s < 0;
-  return (l | (pc >= F->sc->h && pc <= F->sc->e + 1 ? F->sc->live[pc - F->sc->h] :
-               vlocals(F->sc->p, pc))) >> s & 1;
 }
 
 /* }====================================================== */
@@ -884,11 +903,11 @@ static VR vrd (VC *V, VState *q, int s) {
   }
   if (r != 0) return VI(r)->op == VO_NONE ? vkbits(V, TY_NIL, 0) : r;
   e = V->bl[q->block].era;
-  for (r = V->chain[VO_SLOT]; r; r = VI(r)->prev)
+  for (r = V->chain[VO_SLOT]; r >= V->er[e].from; r = VI(r)->prev)
     if (VI(r)->k == s && V->bl[VI(r)->block].era == e) return r;
-  for (r = V->chain[VO_NUM]; r; r = VI(r)->prev)
+  for (r = V->chain[VO_NUM]; r >= V->er[e].from; r = VI(r)->prev)
     if (vinslot(V, r, s) && V->bl[VI(r)->block].era == e) return r;
-  for (r = V->chain[VO_OPT]; r; r = VI(r)->prev)
+  for (r = V->chain[VO_OPT]; r >= V->er[e].from; r = VI(r)->prev)
     if (vinslot(V, r, s) && V->bl[VI(r)->block].era == e) return r;
   ty = vsaw(V, e, s, &ex, &b);
   if (ty == 0) { V->R->why = "v:slot type"; return 1; }
@@ -984,12 +1003,12 @@ static int vapart (const VIns *s, int b, int k) { return s->b == b && s->k != k;
 static VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem) {
   int blk = V->st.block, l = V->cur, isc = VISCHK(op);
   int sk = (op != VO_LOAD && k >= VFIELD) ? k - VFIELD : k;  /* (as a store has it) */
-  VR r, m = 0, snap = 0;
   VBlock *B = &V->bl[blk];
+  VR r, m = 0, snap = 0, from = V->er[B->era].from;
   if (V->R->why) return 1;
   if (mem >= 0) m = V->st.v[mem];
   for (;;) {
-    for (r = V->chain[op]; r; r = VI(r)->prev) {
+    for (r = V->chain[op]; r >= from; r = VI(r)->prev) {
       const VIns *i = VI(r);
       if (i->a == a && i->b == b && i->k == k && i->ty == ty && i->c == c &&
           i->ver == m && V->bl[i->block].era == B->era && vdom(V, i->block, blk)) {
@@ -1901,7 +1920,7 @@ static void vgoto (VC *V, int pc, int cold) {
   }
   if (V->npend >= VMAXPEND) { V->R->why = "v:ways"; return; }
   vheld(V, &V->st, pc, &h);
-  for (s = 0; s < V->nn; s++) {  /* values of loops that it leaves */
+  for (s = V->nl ? 0 : V->nn; s < V->nn; s = VNEXT(s)) {  /* values of loops that it leaves */
     VR r = V->st.s[s];
     if (r == VDEAD || !(r & VLAZY) || !vleaves(V, r & 0xff, pc)) continue;
     V->st.s[s] = h.on[s] ? RDS(s) : VDEAD;
@@ -1935,14 +1954,16 @@ static VR vmarker (VC *V) { return append(V, VO_NOP, 0, 0, 0, 0, 0, V->st.block)
 static void vputs (VC *V, VState *q, int pc, int all) {
   VBlock *B = &V->bl[q->block];
   uint64_t set = 0;  /* slots below 64 that have another value now */
+  unsigned char on[VFLD];
   int s;
+  vlive(V, pc, on);
   for (s = 0; s < V->top; s++)  /* (first: it may leave) */
-    if (vlive(V, s, pc) && VISOBJ(q->s[s])) vrealin(V, q, q->s[s]);
+    if (on[s] && VISOBJ(q->s[s])) vrealin(V, q, q->s[s]);
   for (s = 0; s < V->top; s++) {
     VR r = q->s[s], before = B->last;
     int any = r != VDEAD && !(r & VLAZY) && VI(r)->op == VO_SLOT && VI(r)->ver == 0;
     if (r == 0 || r == VDEAD) continue;
-    if (!vlive(V, s, pc) && !(all && !(r & VLAZY) && (any || ISPTR(VI(r)->ty)))) continue;
+    if (!on[s] && !(all && !(r & VLAZY) && (any || ISPTR(VI(r)->ty)))) continue;
     if (any && VI(r)->k < 64 && !(set >> VI(r)->k & 1) && V->bl[VI(r)->block].era == q->era) {
       if (VI(r)->k == s) continue;
       r = append(V, VO_COPY, 0, 0, 0, 0, s, q->block);
@@ -1966,15 +1987,17 @@ static void vputs (VC *V, VState *q, int pc, int all) {
 static int vera (VC *V, int b, int pc, int call, uint64_t set) {
   VEra *E;
   VState *q = &V->st;
+  unsigned char on[VFLD];
   int s;
   VR mk;
   if (b == 0 || V->ne >= VMAXER - 1) return fail(V->R, "v:eras");
   E = &V->er[++V->ne];
-  E->up = q->era; E->call = call; E->depth = VF->depth;
+  E->up = q->era; E->from = (VR)V->n; E->call = call; E->depth = VF->depth;
+  vlive(V, pc, on);
   for (s = 0; s < V->top; s++) {
     E->old[s] = (s >= VF->off && s < VF->off + VSLOTS && (set >> (s - VF->off) & 1)) ?
                 VDEAD : q->s[s];
-    q->s[s] = vlive(V, s, pc) ? 0 : VDEAD;
+    q->s[s] = on[s] ? 0 : VDEAD;
   }
   for (; s < VFLD; s++) E->old[s] = VDEAD;
   memset(&q->s[VFLD], 0, (VNAMES - VFLD) * sizeof(VR));  /* (no objects) */
@@ -2143,7 +2166,7 @@ static int vmeet (VC *V, VState *x, VState *y, int pc) {
   if ((j = newblock(V, a)) == 0) return 0;
   vfall(V, x->block, j); vfall(V, y->block, j);
   if (x->era != y->era) return vera(V, j, pc, 0, 0);
-  for (s = 0; s < V->nn; s++) {
+  for (s = 0; s < V->nn; s = VNEXT(s)) {
     VR u = q.s[s], v = y->s[s];
     if (u == v) continue;
     if (!h.on[s]) { x->s[s] = VDEAD; continue; }
@@ -2194,6 +2217,8 @@ static int vclash (VC *V, VState *x, VState *y, int pc) {
 /* all ways to 'pc' */
 static int varrive (VC *V, int pc) {
   int i, pass;
+  for (i = 0; i < V->npend && (V->pend[i].pc != pc || V->pend[i].f != V->f); i++) ;
+  if (i == V->npend) return 1;  /* (most have none) */
   for (pass = 0; pass < 2; pass++)  /* (first the usual ones) */
     for (i = 0; i < V->npend; i++) {
       VPend *p = &V->pend[i];
@@ -3415,7 +3440,7 @@ static int vbuild (VC *V) {
   int pc = S->h, s, f, isnew = 0;
   VR r, next, prev, at;
   V->n = 2; V->nsn = 1; V->nb = 0;  /* (1: given after a failure) */
-  memset(&V->er[0], 0, sizeof(VEra)); V->er[0].snap = 1;
+  memset(&V->er[0], 0, sizeof(VEra)); V->er[0].snap = V->er[0].from = 1;
   memset(V->ir, 0, 2 * sizeof(VIns)); V->ex[0] = V->ex[1] = NULL;
   for (s = V->top; s < VFLD; s++) V->st.s[s] = VDEAD;
   V->nn = VFLD;

@@ -41,7 +41,7 @@ static uint64_t vlivemask (const VC *V, const VState *q, int pc) {
   uint64_t l = VBIT(q->open && q->open != VOPENMEM ? q->open - F->off : p->maxstacksize) - 1;
   int s;
   if (pc >= F->sc->h && pc <= F->sc->e) return l & F->sc->live[pc - F->sc->h];
-  l &= vlocals(p, pc);
+  l &= vlocals(F->sc, pc);
   for (s = 0; s < p->maxstacksize; s++)  /* (what is no variable is not read there) */
     if (q->s[F->off + s] == VDEAD) l &= ~VBIT(s);
   return l;
@@ -50,7 +50,7 @@ static uint64_t vlivemask (const VC *V, const VState *q, int pc) {
 static uint64_t vlivearound (const VC *V, const VState *q, const VFrame *F) {
   const VFrame *P = &V->fr[F->parent];
   int a = VFUNC(F) - P->off;
-  uint64_t l = P->sc->live[F->callpc + 1 - P->sc->h] | vlocals(P->sc->p, F->callpc);
+  uint64_t l = P->sc->live[F->callpc + 1 - P->sc->h] | vlocals(P->sc, F->callpc);
   if (F->res < P->off + a && q->s[F->res] == VDEAD) l &= ~VBIT(F->res - P->off);
   return l & ~VFROM(a);
 }
