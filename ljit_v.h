@@ -680,6 +680,7 @@ V_FUNC void vbarrier (VC *V, VR a, VR b, int k);
 V_FUNC int vlayout (VC *V, VR t, VR *guard);
 V_FUNC VR vmeta (VC *V, VR t, VR *guard);
 V_FUNC const TValue *vseenkey (VC *V, Table *h, const TString *key);
+V_FUNC void vexof (VC *V, VR r, const TValue *o);
 V_FUNC void vhasnt (VC *V, VR m, TMS e, VR guard);
 V_FUNC void vnometa (VC *V, VR t, TMS e);
 V_FUNC VR vreadat (VC *V, const VPlace *P, int ty);

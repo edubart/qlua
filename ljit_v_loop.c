@@ -816,7 +816,7 @@ int vnextturn (VC *V, int pc, int a, int first) {
       vemit(V, VO_TAG, ty[1], q, 0, 0, (int)offsetof(TValue, tt_), VK_TAG(ty[1]), guard);
       v = append(V, VO_LOAD, ty[1], q, 0, 0, ty[1] == TY_BOOL ? (int)offsetof(TValue, tt_) : 0,
                  V->st.block);  /* (stores to fields do not know it) */
-      if (iscollectable(&o[1]) || ttislcf(&o[1])) V->ex[v] = val_(&o[1]).p;
+      vexof(V, v, &o[1]);
     }
     if (ty[0] == TY_WAYS) ra[a + 3] = ventry(V, q, 1, &o[0]);
     else {

@@ -195,6 +195,8 @@ const TValue *vseenkey (VC *V, Table *h, const TString *key) {
   return o;
 }
 
+#define VISEVENT(key)	(getshrstr(key)[0] == '_' && getshrstr(key)[1] == '_')
+
 /* the metatable 'm' (0: none) has no metamethod 'e' */
 void vhasnt (VC *V, VR m, TMS e, VR guard) {
   if (m && vlayout(V, m, &guard) && !isabstkey(vseenkey(V, (Table *)V->ex[m], VEVENT(V, e))))
@@ -204,6 +206,11 @@ void vhasnt (VC *V, VR m, TMS e, VR guard) {
 void vnometa (VC *V, VR t, TMS e) {  /* and 't' */
   VR guard, m = vmeta(V, t, &guard);
   vhasnt(V, m, e, guard);
+}
+
+/* the object 'o', if it is one, is an example of the value 'r' */
+void vexof (VC *V, VR r, const TValue *o) {
+  if (iscollectable(o) || ttislcf(o)) V->ex[r] = val_(o).p;
 }
 
 /* the number of either type at 'P', which may just have been written */
@@ -234,8 +241,7 @@ VR vreadat (VC *V, const VPlace *P, int ty) {
   if (ty == TY_MIX) return vnumberat(V, P);
   r = vload(V, ty, P->base, P->index, ty == TY_BOOL ? P->tagoff : P->off, vplacemem(P, ty),
             P->guard);
-  if (o && (iscollectable(o) || ttislcf(o)) && V->ex[r] == NULL && vtypeof(o) == ty)
-    V->ex[r] = val_(o).p;
+  if (o && V->ex[r] == NULL && vtypeof(o) == ty) vexof(V, r, o);
   return r;
 }
 
@@ -347,7 +353,8 @@ static VR vkeyed (VC *V, VR t, VR i, VR v) {
   TRFact *f = (TRFact *)(uintptr_t)vfact(V, VF->code + V->pc);
   Table *h = (Table *)V->ex[t];
   int ty = VI(i)->ty, k;
-  VR r = 0, node;
+  VR r;
+  VPlace P;
   TValue key, o;
   if (!ISPTR(ty) || ty == TY_LUD || ty == TY_CFN) i = vways(V, i);
   setnilvalue(&o);  /* (absent, or not known) */
@@ -363,20 +370,19 @@ static VR vkeyed (VC *V, VR t, VR i, VR v) {
     vsetany(V, t, 0, i, 0, v);
     return 0;
   }
-  node = WORLD(VO_FIND, TY_TAB, t, i, 0);
-  vemit(V, VO_TAG, ty, node, 0, 0, (int)offsetof(TValue, tt_), VK_TAG(ty), 0);
+  P = vfieldat(WORLD(VO_FIND, TY_TAB, t, i, 0), 0, VK_FIELD0, &o);
+  vcheckat(V, &P, &ty);
   if (V->R->why) return 1;
   if (v == 0) {  /* (any field may be this one: it stays here) */
     if (ty == TY_NIL) return vkbits(V, TY_NIL, 0);
-    r = append(V, VO_LOAD, ty, node, 0, 0, ty == TY_BOOL ? (int)offsetof(TValue, tt_) : 0,
-               V->st.block);
-    if (iscollectable(&o) || ttislcf(&o)) V->ex[r] = val_(&o).p;
+    r = append(V, VO_LOAD, ty, P.base, 0, 0, ty == TY_BOOL ? P.tagoff : 0, V->st.block);
+    vexof(V, r, &o);
     return r;
   }
-  for (k = VK_FIELD0; k < 64; k++) vchanges(V, 0, VBIT(k));
-  vwrite(V, VO_STORE, ty, node, 0, v, 0, 0, VK_FIELD0);
-  node = append(V, VO_NOP, 0, 0, 0, 0, 0, V->st.block);
-  for (k = VK_FIELD0; k < 64; k++) V->st.v[k] = node;
+  vchanges(V, 0, VFROM(VK_FIELD0));
+  vwriteat(V, &P, v, ty);
+  r = append(V, VO_NOP, 0, 0, 0, 0, 0, V->st.block);
+  for (k = VK_FIELD0; k < 64; k++) V->st.v[k] = r;
   return 0;
 }
 
@@ -541,8 +547,7 @@ VR vitem (VC *V, VR t, VR i, VR v) {
       r = vany(V, t, b, 0, (int)k, is);
       if (is == TY_WAYS) V->ity[r] = (unsigned char)ty;
       else if (vtypeof(&o) != some) vsuchitem(V, t, some, &o);
-      if ((iscollectable(&o) || ttislcf(&o)) && vtypeof(&o) == some)
-        V->ex[is == TY_WAYS ? r : VI(r)->a] = val_(&o).p;
+      if (vtypeof(&o) == some) vexof(V, is == TY_WAYS ? r : VI(r)->a, &o);
       return r;
     }
     if (is) ty = is;
@@ -568,8 +573,8 @@ VR vitem (VC *V, VR t, VR i, VR v) {
     if (V->R->why) return 1;
     r = vreadat(V, &P, ty);
   }
-  if ((iscollectable(&o) || ttislcf(&o)) && V->ex[r] == NULL && vtypeof(&o) == VI(r)->ty)
-    V->ex[r] = val_(&o).p;  /* (what was just stored there has its own) */
+  if (V->ex[r] == NULL && vtypeof(&o) == VI(r)->ty)
+    vexof(V, r, &o);  /* (what was just stored there has its own) */
   return r;
 }
 
@@ -691,8 +696,7 @@ static VR vanyfield (VC *V, VR t, VR key, TRFact *f) {
     r = vfound(V, t, key, ty);
   else
     r = vany(V, t, 0, key, 0, ty);
-  if ((known || all != NULL) && (iscollectable(o) || ttislcf(o)))
-    V->ex[ty >= TY_OPT && ty != TY_WAYS ? VI(r)->a : r] = val_(o).p;
+  if (known || all != NULL) vexof(V, ty >= TY_OPT && ty != TY_WAYS ? VI(r)->a : r, o);
   if (ty == TY_WAYS) V->ity[r] = (unsigned char)vtypeof(o);
   return r;
 }
@@ -737,8 +741,7 @@ void vsetfield (VC *V, VR t, const TString *key, VR v) {
   const TRFact *f = vfact(V, VF->code + V->pc);
   VR name;
   if (V->R->why || !ISTAB(t)) return;
-  if ((getshrstr(key)[0] == '_' && getshrstr(key)[1] == '_') ||
-      vfixed(V, t, key, f, OWN_SET)) {
+  if (VISEVENT(key) || vfixed(V, t, key, f, OWN_SET)) {
     (void)vnamed(V, t, key, v, 0);
     return;
   }
@@ -755,11 +758,10 @@ static VR vinherit (VC *V, VR t, const TString *key) {
 
 /* field 'key' of table 't': loaded, or 'v' is stored.  'guard': what 't' needs */
 VR vnamed (VC *V, VR t, const TString *key, VR v, VR guard) {
-  const TRFact *g = vfact(V, VF->code + V->pc);
+  const TRFact *f = vfact(V, VF->code + V->pc);
   const TValue *o;
   Table *h;
-  const TRFact *f;
-  int ty, off, meta = getshrstr(key)[0] == '_' && getshrstr(key)[1] == '_';
+  int ty, off, meta = VISEVENT(key);
   VR r = 0;
   if (!ISTAB(t)) return 1;
   h = (Table *)V->ex[t];
@@ -770,7 +772,7 @@ VR vnamed (VC *V, VR t, const TString *key, VR v, VR guard) {
     return 0;
   }
   if (h != NULL && !isabstkey(o = vseenkey(V, h, key)) && !ISFRESH(t) &&
-      (VI(t)->exact || (g && (g->here & OWN_EACH)) || luaJ_givelid(V->R->L, h) == 0)) {
+      (VI(t)->exact || (f && (f->here & OWN_EACH)) || luaJ_givelid(V->R->L, h) == 0)) {
     guard = WORLDG(VO_KEY, 0, t, vkbits(V, TY_STR, ADDR(key)), (int)BARE(nodenc(h, o)), guard);
   }
   else if (!vlayout(V, t, &guard)) return 1;
@@ -789,8 +791,7 @@ VR vnamed (VC *V, VR t, const TString *key, VR v, VR guard) {
                  VK_FIELD(key), o);
     P.guard = guard;
     if (!ISFRESH(t)) {
-      f = v ? vfact(V, VF->code + V->pc) : NULL;
-      if (f && (f->here & (1 | OWN_AGAIN)))
+      if (v && f && (f->here & (1 | OWN_AGAIN)))
         ty = 0;  /* (it was another each time) */
       else if (off < VFIELD / 2)
         ty = (v && VI(v)->ty == TY_MIX && ISNUMTY(ty)) ? TY_MIX :
