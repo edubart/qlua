@@ -489,7 +489,11 @@ static __attribute__((noinline)) void latekey (lua_State *L, const Table *t,
 #define EACH(j,made)  ((j) < MAXLATEKEYS && (tpl->nlate[j] >= (made) ||  \
                        (luaJ_mutated("t1.latekey.each") && tpl->nlate[j] > 0)))
   if (tpl->made < 8 || EACH(j + 1, tpl->made - 1)) return;
-  for (k = 0; k <= j; k++) if (!EACH(k, tpl->made)) return;
+  for (k = 0; k <= j; k++) {  /* and 't' has them (it may be another table there) */
+    for (i = 0; i < sizenode(t) && k < j &&
+         (isempty(gval(gnode(t, i))) || keystrval(gnode(t, i)) != tpl->late[k]); i++) ;
+    if (!EACH(k, tpl->made) || i == sizenode(t)) return;
+  }
   for (k = 0; k < j; k++) {  /* (one that got a key twice may stand for one without) */
     for (i = 0; i < sizenode(t); i++)
       if (!isempty(gval(gnode(t, i))) && keystrval(gnode(t, i)) == tpl->late[k]) break;
