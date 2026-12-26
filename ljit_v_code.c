@@ -532,8 +532,9 @@ static int vallcode (VC *V, const VIns *i) {
 
 /* VO_GET and VO_SET of an item or, with a key c, of what that finds */
 static int vanycode (VC *V, const VIns *i) {
-  int get = i->op == VO_GET, k = get && i->c && ISK(i->c);
-  int ty = i->c ? VI(i->c)->ty : TY_NIL;
+  int get = i->op == VO_GET, ty = i->c ? VI(i->c)->ty : TY_NIL;
+  int k = get && ty == TY_STR && ISK(i->c) && (luaJ_mutated("t2.val.getklong") ||
+          strisshr((const TString *)V->example[i->c]));  /* (a long one: tier 1) */
   static const char *const names[2][5] = {
     {"tm_vset_%B7_%a", "", "tm_vsetw_%a7", "tm_vsets_5_%a7", "tm_vsetv_5_%a7"},
     {"tm_vget_%B7_%a", "tm_vgetf_5_%a7", "tm_vgetw_%a7", "tm_vgets_5_%a7", "tm_vgetv_5_%a7"}};
