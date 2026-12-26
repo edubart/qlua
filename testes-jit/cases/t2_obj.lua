@@ -77,28 +77,27 @@ case("shared in a way", function (it)
   end
   return s
 end)
--- t2.obj.keys: a field that comes later, on one way only (after a few of them
--- the template has room for it)
+-- t2.obj.keys: two constructors, and a field that comes later on one of the ways
 do
   local function f (n)
+    local s = 0
     for i = 1, n do
-      local a = {x = i}
-      if i % 5 < 3 then a.y = i else a.x = 3 end
-      if i == n then return a end
+      local a
+      if i % 5 < 3 then a = {x = i, z = 1}; a.y = i else a = {x = 3, z = 2} end
+      s = s + a.x + (a.y or 7)
     end
+    return s
   end
   local function g (n)
+    local s = 0
     for i = 1, n do
-      local a = {x = i}
-      if i % 5 > 2 then a.x = 3 else a.y = i end
-      if i == n then return a end
+      local a
+      if i % 5 > 2 then a = {x = 3, z = 1} else a = {x = i, z = 2}; a.y = i end
+      s = s + a.x + (a.y or 7)
     end
+    return s
   end
-  for i = 1, 12 do
-    local _, a = pcall(f, 20 + i % 5)
-    local _, b = pcall(g, 20 + i % 5)
-    print("key in a way", a.x, a.y, b.x, b.y)
-  end
+  for i = 1, 6 do print("key in a way", f(40), g(40)) end
 end
 -- t2.obj.shape: the same keys, but in tables of another form
 do
@@ -130,3 +129,20 @@ case("list", function (it)
   end
   return s
 end)
+-- t2.val.lateevent: a metatable made in a loop, whose events come after its constructor
+do
+  local function metas(n, f)
+    local r = {}
+    for i = 1, n do
+      local mt = {kind = i}
+      mt.__index = f; mt.__len = f
+      r[i] = mt
+    end
+    return r
+  end
+  for r = 1, 5 do
+    local list = metas(30, function (t, k) return r end)
+    local o, p = setmetatable({}, list[7]), setmetatable({}, list[30])
+    print("late events", o.x, #o, p.x, #p, list[7].kind)
+  end
+end

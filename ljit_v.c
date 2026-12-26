@@ -81,11 +81,8 @@ static unsigned char *vregion (TR *R) {
 #if defined(VDUMP)
   for (s = 0; getenv("VDUMP") && s < R->v->nfact; s++) {
     const TRFact *f = &R->v->fact[s];
-    if (!f->callee && !((uintptr_t)f->key & (OWN_SLOT | OWN_WAY | OWN_ANY)))
-      fprintf(stderr, "fact: op %d tag %d here %x\n",
-              GET_OPCODE(*(const Instruction *)f->key), f->tag, f->here);
-    else fprintf(stderr, "fact: key %llx tag %d here %x\n",
-                 (unsigned long long)(uintptr_t)f->key, f->tag, f->here);
+    fprintf(stderr, "fact: op %d part %d tag %d failed %x\n", GET_OPCODE(*f->at.pc),
+            f->at.part, f->tag, f->failed);
   }
 #endif
   if (R->v->nfact > VMAXFACTS) { R->why = "v:facts"; return NULL; }

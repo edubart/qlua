@@ -83,7 +83,7 @@ typedef struct JitT2Ref {
                              before the Proto: a frame may return into it */
   int nver;
   size_t size;            /* bytes of their code */
-  uint64_t why;           /* the check that failed last (ljit_v.c) */
+  uint64_t failed;        /* the check that failed last, of its version (ljit_v.c) */
 } JitT2Ref;
 
 typedef struct JitT2Proto {

@@ -291,7 +291,7 @@ LUAI_FUNC void luaJ_mmunwind (lua_State *L);
 ** A table where compiled code found a method (or the table with it, at
 ** '__index') is WATCHED: when a string key there gets another value, or the
 ** table's nodes are freed, 'luaJ_changes' counts it, and what leads to
-** methods is looked at again ('tr_leadsto1', ljit_s_t2.c).  One count for
+** methods is looked at again ('TR_SEEN', ljit_s_t2.c).  One count for
 ** all states, which may run in different threads.
 */
 #define WATCHED		(1 << 7)  /* in 'Table.flags' */

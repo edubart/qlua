@@ -105,7 +105,7 @@ static VR vclassfn (VC *V, VR t, const TString *key, int any) {
   f = vkint(V, (lua_Integer)(uintptr_t)clLvalue(o));
   if (any) {
     r = vkname(V, key);
-    if (V->tmp == 0) V->tmp = 1;  /* (as in 'vfound') */
+    vnewspare(V, 0);  /* (as in 'vfound') */
     guard = TAGGED(VO_ATTAG, TY_NIL, WORLD(VO_FIND, TY_TAB, t, r, 0), 0, TY_NIL);
   }
   else guard = WORLD(VO_LID, 0, t, 0, id);
@@ -123,13 +123,14 @@ static VR vclassfn (VC *V, VR t, const TString *key, int any) {
    layout; and if that failed too, whatever it has there */
 VR vmethod (VC *V, VR t, const TString *key) {
   const TRFact *f = vfact(V, VF->code + V->pc);
-  int here = f ? f->here : 0, again = here & OWN_AGAIN;
-  int onlyset = again && f->types == 0 && (here & (1 | OWN_SET | OWN_STUCK)) == OWN_SET;
+  int failed = f ? f->failed : 0, again = failed & FAILED_AGAIN;
+  int onlyplace = again && f->types == 0 &&
+                  (failed & (FAILED_OTHER | FAILED_PLACE | FAILED_STUCK)) == FAILED_PLACE;
   VR r;
   if (VI(t)->ty == TY_STR) return vstrself(V, key);
   if (!ISTAB(t)) return 1;
-  if (!again || (onlyset && VI(t)->ty == TY_TAB)) {
-    r = vclassfn(V, t, key, here & (OWN_AGAIN | OWN_EACH));
+  if (!again || (onlyplace && VI(t)->ty == TY_TAB)) {
+    r = vclassfn(V, t, key, failed & (FAILED_AGAIN | FAILED_EARLY));
     if (V->R->why == NULL || VI(t)->ty != TY_TAB) return r;
   }
   if (VI(t)->ty != TY_TAB) return (VR)!fail(V->R, "v:method");
@@ -255,7 +256,7 @@ static VR vextra (VC *V, lua_Integer n) {
    begins with 'c'; 0: neither */
 VR vgetextra (VC *V, VR key, int c) {
   const VFrame *F = VF;
-  int k = V->tmp ? V->tmp : 1;
+  int k;
   const CallInfo *ci = V->R->L->ci;
   const TValue *o = s2v(V->R->base - 2);  /* (the last one, as an example) */
   if (V->R->why || (F->va == 0 && V->f > 0)) return 0;
@@ -267,9 +268,8 @@ VR vgetextra (VC *V, VR key, int c) {
   }
   if (VI(key)->ty != TY_INT || (ISK(key) && KINT(key) < 1)) return 0;
   if (F->va) return ISK(key) ? vextra(V, KINT(key)) : 0;
-  if (k >= VMAXSPARE) return 0;
+  if ((k = vnewspare(V, 1)) == 0) return 0;
   if (!ISK(key) && !luaJ_mutated("t2.val.extrapos")) PURE(VO_GE, 0, key, vkint(V, 1), 0);
-  V->tmp = k + 1;
   append(V, VO_EXTRA, 0, key, 0, 0, VSPARE | k, V->st.block);
   if (ISK(key) && KINT(key) <= ci->u.l.nextraargs)
     o = s2v(V->R->base - 2 - ci->u.l.nextraargs + (int)KINT(key));
@@ -321,33 +321,36 @@ static int vframe (VC *V, const LClosure *cl, int off) {
   return 1;
 }
 
+/* is the method 'key' of table 'h' one of 'p'? */
+static int vhasmethod (VC *V, const Table *h, const TValue *key, const Proto *p) {
+  TValue o;
+  return vlookup(V, h, key, &o) && ttisLclosure(&o) && val_(&o).gc != NULL &&
+         clLvalue(&o)->p == p;
+}
+
 /* An object for 't', whose method 'key' is one of 'p', instead of the one seen there,
    which may be of another class: from the array where it is, or any that was seen */
 static void voneof (VC *V, VR t, VR key, const Proto *p) {
   const VIns *i = VI(t);
   TValue k, o;
   int j, n = 0;
-#define ISEX(h)	(vlookup(V, h, &k, &o) && ttisLclosure(&o) && val_(&o).gc != NULL &&  \
-		 clLvalue(&o)->p == p)
   if (V->ex[key] == NULL || V->ex[t] == NULL ||
       (i->op == VO_NEW && !luaJ_mutated("t2.val.newex"))) return;  /* (it is made like 'ex') */
   setgcovalue(V->R->L, &k, (GCObject *)V->ex[key]);
-  if (ISEX((const Table *)V->ex[t])) return;
+  if (vhasmethod(V, (const Table *)V->ex[t], &k, p)) return;
   V->ex[t] = NULL;
-  if (i->op == VO_LOAD && VI(i->a)->op == VO_PTR)
-    for (j = 1; j <= 16; j++) {
-      TValue u;
-      setnilvalue(&u);
-      if (vseen(V, VI(i->a)->a, j, &u) == TY_TAB && ISEX(hvalue(&u))) {
-        V->ex[t] = hvalue(&u); return;
-      }
+  for (j = 1; j <= 16 && i->op == VO_LOAD && VI(i->a)->op == VO_PTR; j++) {
+    setnilvalue(&o);
+    if (vseen(V, VI(i->a)->a, j, &o) == TY_TAB && vhasmethod(V, hvalue(&o), &k, p)) {
+      V->ex[t] = hvalue(&o); return;
     }
-  for (j = V->n - 1; j > 1 && n < 32; j--)
-    if (VI(j)->ty == TY_TAB && V->ex[j] && ((GCObject *)V->ex[j])->tt == LUA_VTABLE) {
-      n++;
-      if (ISEX((const Table *)V->ex[j])) { V->ex[t] = V->ex[j]; return; }
-    }
-#undef ISEX
+  }
+  for (j = V->n - 1; j > 1 && n < 32; j--) {
+    const Table *h = (const Table *)V->ex[j];
+    if (VI(j)->ty != TY_TAB || h == NULL || h->tt != LUA_VTABLE) continue;
+    n++;
+    if (vhasmethod(V, h, &k, p)) { V->ex[t] = V->ex[j]; return; }
+  }
 }
 
 /* From which instructions of 'p' does it return without an effect, whatever is not known:
@@ -503,7 +506,7 @@ static int vcallees (VC *V, int pc, VR fn, LClosure **c, int *isnew) {
   int n = 0;
   *isnew = 1;
   for (; f < e && VI(fn)->op != VO_FUN; f++)
-    if (f->callee && f->key == VF->code + pc &&
+    if (f->callee && f->at.pc == VF->code + pc &&
         (c[n] = luaJ_keptfn(V->R->L, f->callee)) != NULL) {
       *isnew &= (cl != NULL && cl->p != f->callee);
       n++;

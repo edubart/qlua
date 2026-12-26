@@ -16,7 +16,7 @@
 **   runs what is left: the C frames are lost and the count starts again.
 **   Then these frames become CIST_FRESH, as the others are, for 'unroll' to
 **   finish ('luaJ_mmunwind').
-** Whatever is not that simple is left to C: 'mmframe' returns NULL.
+** Whatever is not that simple is left to C: 'luaJ_mmframe' returns NULL.
 */
 
 #define ljit_r_mm_c

@@ -22,24 +22,9 @@
 #include "ljit_stencil.h"
 
 
-/* integer operations of lvm.c (l_addi, ...) */
-#define ji_add(a,b)	intop(+, a, b)
-#define ji_sub(a,b)	intop(-, a, b)
-#define ji_mul(a,b)	intop(*, a, b)
-#define ji_band(a,b)	intop(&, a, b)
-#define ji_bor(a,b)	intop(|, a, b)
-#define ji_bxor(a,b)	intop(^, a, b)
-#define ji_shl(a,b)	jit_shiftl(a, b)
-#define ji_shr(a,b)	jit_shiftl(a, intop(-, 0, b))  /* luaV_shiftr */
-
+/* those that are not in ljit_stencil.h */
 #define ji_idiv(a,b)	ar_idiv(L, ci, a, b)
 #define ji_mod(a,b)	ar_mod(L, ci, a, b)
-
-/* float operations (luai_num* of llimits.h) */
-#define jf_add(a,b)	luai_numadd(L, a, b)
-#define jf_sub(a,b)	luai_numsub(L, a, b)
-#define jf_mul(a,b)	luai_nummul(L, a, b)
-#define jf_div(a,b)	luai_numdiv(L, a, b)
 #define jf_mod(a,b)	luaJ_h_nummod(a, b)
 #define jf_pow(a,b)	luaJ_h_numpow(L, a, b)
 #define jf_idiv(a,b)	luaJ_h_numidiv(L, a, b)
@@ -144,19 +129,10 @@ JIT_STENCIL(ADDI) {
 ** =======================================================
 */
 
-/* float -> integer conversion of 'tointegerns' (returned in rax:rdx, so
-   that no local has its address taken across the tail call) */
-static inline __attribute__((always_inline))
-int jit_flt2int (lua_Number n, lua_Integer *i) {
-  JitI2 r = luaJ_h_flt2int(n);
-  *i = r.v;
-  return r.ok;
-}
-
-/* 'tointegerns': integers inline, floats through the core */
+/* 'tointegerns' */
 #define TOINT(v,i)  \
   (jit_likely(ttisinteger(v)) ? ((i) = ivalue(v), 1) :  \
-   (ttisfloat(v) && jit_flt2int(fltvalue(v), &(i))))
+   (ttisfloat(v) && jit_ftoi(fltvalue(v), &(i))))
 
 #define BITWISE_RR(OP,op)  \
 JIT_STENCIL(OP) {  \

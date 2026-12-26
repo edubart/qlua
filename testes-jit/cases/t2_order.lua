@@ -1,6 +1,8 @@
 -- Two tables that are filled the same way list their fields in the same order, also when a
 -- field of the constructor is nil: it takes no place (luaJ_h_nilfield, 'newtpl',
 -- 'vlatetpl').  Which names collide depends on the hash seed, so there are many.
+-- no hooks: one that arrives between two fields of a constructor leaves the rest to the
+-- interpreter, where a field that is nil keeps the place that the first tier made for it
 local function order(t)
   local s = {}
   for k in next, t do s[#s + 1] = k end

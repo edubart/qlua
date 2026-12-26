@@ -223,8 +223,8 @@ JIT_DECL_HOLE(BX); JIT_DECL_HOLE(AX); JIT_DECL_HOLE(K);
 JIT_DECL_HOLE(CALLST); JIT_DECL_HOLE(NPARAMS); JIT_DECL_HOLE(FSIZE);
 /* tier 2: what is added to an integer key: a number in [0, 255] plus 127 */
 JIT_DECL_HOLE(KO);
-/* tier 2: a constant key: its index in an array, and the offset of its value */
-JIT_DECL_HOLE(KI); JIT_DECL_HOLE(KV);
+/* tier 2: a displacement, beside SC */
+JIT_DECL_HOLE(KI);
 /* signed operands */
 JIT_DECL_HOLE(SB); JIT_DECL_HOLE(SC); JIT_DECL_HOLE(SBX);
 /* constant-derived values (0 when K[B] is not an integer fitting in 32
@@ -411,6 +411,20 @@ void jit_setkvtags (TValue *v, uint32_t tt) {
 }
 
 
+/* operations of lvm.c on integers (l_addi, ...) and on floats (llimits.h) */
+#define ji_add(a,b)	intop(+, a, b)
+#define ji_sub(a,b)	intop(-, a, b)
+#define ji_mul(a,b)	intop(*, a, b)
+#define ji_band(a,b)	intop(&, a, b)
+#define ji_bor(a,b)	intop(|, a, b)
+#define ji_bxor(a,b)	intop(^, a, b)
+#define ji_shl(a,b)	jit_shiftl(a, b)
+#define ji_shr(a,b)	jit_shiftl(a, intop(-, 0, b))  /* luaV_shiftr */
+#define jf_add(a,b)	luai_numadd(L, a, b)
+#define jf_sub(a,b)	luai_numsub(L, a, b)
+#define jf_mul(a,b)	luai_nummul(L, a, b)
+#define jf_div(a,b)	luai_numdiv(L, a, b)
+
 /* copies of luaV_shiftl, luaV_idiv and luaV_mod (lvm.c), so that they inline;
    the last two for divisors other than 0 and -1.  (A division of 32 bits is
    faster, on older CPUs several times) */
@@ -457,7 +471,7 @@ unsigned jit_hashmod (const Table *h, unsigned u) {
 }
 
 
-/* is 'n' an integer '*i' ('luaV_flttointns' with F2Ieq)?  (JIT_F2I gives an
+/* is 'n' an integer '*i' ('luaV_flttointeger' with F2Ieq)?  (JIT_F2I gives an
    integer that is not 'n' when it is out of range) */
 static inline __attribute__((always_inline))
 int jit_ftoi (lua_Number n, lua_Integer *i) {

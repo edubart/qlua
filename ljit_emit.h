@@ -391,7 +391,7 @@ LUAJ_FUNC int luaJ_f_call (lua_State *L, StkId a, int n);
 LUAJ_FUNC int luaJ_f_calls (lua_State *L, StkId a, int n);
 LUAJ_FUNC int luaJ_f_find (lua_State *L, StkId a, int n);
 LUAJ_FUNC int luaJ_f_tonumber (lua_State *L, StkId a, int n);
-LUAJ_FUNC JitLibFn luaJ_libkeep (lua_CFunction cf, int *kind);
+LUAJ_FUNC JitLibFn luaJ_fastlib (char lib, const char *name);
 LUAJ_FUNC int luaJ_istext (const TString *ts);
 LUAJ_FUNC int luaJ_issure (const TString *ts);
 LUAJ_FUNC int luaJ_f_sure (lua_State *L, StkId a, int n);
@@ -433,11 +433,9 @@ l_sinline int luaJ_libcall (lua_State *L, CallInfo *ci, StkId func,
 */
 
 /* arith */
-typedef struct JitI2 { lua_Integer v; lua_Integer ok; } JitI2;
 LUAJ_HELPER lua_Number luaJ_h_numpow (lua_State *L, lua_Number a, lua_Number b);
 LUAJ_HELPER lua_Number luaJ_h_numidiv (lua_State *L, lua_Number a, lua_Number b);
 LUAJ_HELPER lua_Number luaJ_h_nummod (lua_Number a, lua_Number b);
-LUAJ_HELPER JitI2 luaJ_h_flt2int (lua_Number n);
 /* call */
 LUAJ_HELPER void luaJ_h_pushpcall (lua_State *L, CallInfo *ci, StkId base, int n,
                                    l_uint32 fsize);

@@ -17,10 +17,7 @@
 #include "ljit_v.h"
 
 
-#define OWN_GROW	((uint64_t)1 << 61)	/* a store that was none after the last item */
-#define OWN_TMP		((uint64_t)1 << 62)	/* the value is in the slot of bit 48 on */
 #define MAXINHERIT	16
-#define SLOTWHY(why)	((const SlotWhy *)(uintptr_t)((why) & ~OWN_SLOT))
 
 /* the value in slot 's' of the live frame, or NULL */
 const TValue *frameval (TR *R, int s) {
@@ -38,16 +35,23 @@ void freever (struct JitState *js, TRVer *v) {
     v->tpls = d->next;
     free(d);
   }
-  while (v->whys != NULL) {
-    SlotWhy *w = v->whys;
-    v->whys = w->next;
-    free(w);
-  }
   if (v->code) luaJ_codefree(js, v->code, v->size);
+  free(v->checks);
   free(v);
 }
 
-/* the check 'why' failed for the CALL '*i': was it of a function that is new there? */
+TRSite siteof (const Instruction *pc, int part) {
+  TRSite a; a.pc = pc; a.part = part; return a;
+}
+
+static int samesite (TRSite a, TRSite b) { return a.pc == b.pc && a.part == b.part; }
+
+static int samecheck (const TRCheck *a, const TRCheck *b) {
+  return samesite(a->at, b->at) && a->slot == b->slot && a->expected == b->expected &&
+         a->ty == b->ty;
+}
+
+/* a check failed for the CALL '*i': was it of a function that is new there? */
 static int newcallee (lua_State *L, TRVer *v, const TRGuard *g, const Instruction *i) {
   const TValue *o;
   TRFact *f, *e = v->fact + v->nfact;
@@ -57,72 +61,61 @@ static int newcallee (lua_State *L, TRVer *v, const TRGuard *g, const Instructio
   if (!ttisLclosure(o)) return 0;
   luaJ_keepfn(L, clLvalue(o));
   for (f = v->fact; f < e; f++)
-    if (f->callee != NULL && f->key == i) {
-      if (f->callee == clLvalue(o)->p) return f->here++ < 2;  /* (it was collected) */
+    if (f->callee != NULL && f->at.pc == i) {
+      if (f->callee == clLvalue(o)->p) return f->ncallee++ < 2;  /* (it was collected) */
       n++;
     }
   if (n == MAXCALLEE) return 0;
   v->nfact++;
-  f->callee = clLvalue(o)->p; f->key = i;
+  f->callee = clLvalue(o)->p; f->at = siteof(i, AT_VALUE);
   return 1;
 }
 
-/* (the version 'v' to be) the check 'why' failed; 'tag': what it saw; 'now': just now.
+/* (the version 'v' to be) check 'c' failed; 'tag': what it saw, or -1; 'now': just now.
    0: nothing new */
-static int learnown (lua_State *L, TRVer *v, const TRGuard *g, uint64_t why,
-                     int tag, int now) {
-  int bit = (why & OWN_FAR) ? OWN_EACH : (why & OWN_GROW) ? OWN_SET : 1 << (why & 3);
-  int tmp = !(why & OWN_SLOT) && (why & OWN_TMP), ty = 0;
-  int op = -1;  /* of its instruction */
-  const void *key;
+static int learn (lua_State *L, TRVer *v, const TRGuard *g, const TRCheck *c,
+                  int tag, int now) {
+  int bit = c->expected, op = c->at.part == AT_VALUE ? (int)GET_OPCODE(*c->at.pc) : -1;
   TRFact *f;
-  if (why & OWN_SLOT) {
-    const SlotWhy *w = SLOTWHY(why);
-    ty = w->ty; bit = w->bit; why = w->key;
-  }
-  if (tmp) why &= ((uint64_t)1 << 48) - 1;
-  key = (const void *)(uintptr_t)(why & ~(OWN_GROW | OWN_FAR | 3));
-  if (!(why & (OWN_SLOT | OWN_WAY | OWN_ANY)))
-    op = GET_OPCODE(*(const Instruction *)key);
   if (op == OP_CALL || op == OP_TAILCALL) {
     if (!now) return 0;  /* (which function was that?) */
-    if (newcallee(L, v, g, (const Instruction *)key)) return 1;
+    if (newcallee(L, v, g, c->at.pc)) return 1;
   }
   for (f = v->fact; f < v->fact + v->nfact; f++)
-    if (f->callee == NULL && f->key == key) break;
-  if (f == v->fact + v->nfact) { v->nfact++; f->key = key; }
-  if (ty) f->types |= 1 << ty;
+    if (f->callee == NULL && samesite(f->at, c->at)) break;
+  if (f == v->fact + v->nfact) { v->nfact++; f->at = c->at; }
+  if (c->ty) f->types |= 1 << c->ty;
   if (tag >= 0) f->tag = 0x100u | (uint32_t)tag;
-  if (tmp && op >= 0) {
+  if (c->slot >= 0 && op >= 0) {
     int isnew = tag >= 0 && vnewtype(f, tag);
     if (op == OP_GETFIELD || op == OP_GETTABUP || op == OP_SELF) {
       if (isnew) return 1;  /* (see 'vanyfield') */
-      bit = OWN_SET;
+      bit = FAILED_PLACE;
     }
-    else if ((op == OP_GETTABLE || op == OP_GETI) && isnew && (f->here & OWN_AGAIN))
+    else if ((op == OP_GETTABLE || op == OP_GETI) && isnew && (f->failed & FAILED_AGAIN))
       return 1;  /* (see 'vitem') */
   }
-  bit = (f->here & bit) == 0 ? bit : (f->here & OWN_AGAIN) == 0 ? OWN_AGAIN : OWN_STUCK;
-  if (f->here & bit) return 0;
-  if (bit == OWN_STUCK && (f - v->fact >= g->v->nfact || !(g->v->fact[f - v->fact].here & OWN_AGAIN)))
+  if (f->failed & bit) bit = (f->failed & FAILED_AGAIN) ? FAILED_STUCK : FAILED_AGAIN;
+  if (f->failed & bit) return 0;
+  if (bit == FAILED_STUCK && (f - v->fact >= g->v->nfact ||
+                              !(g->v->fact[f - v->fact].failed & FAILED_AGAIN)))
     return 1;  /* (another check of it in the same version) */
-  f->here |= bit;
+  f->failed |= bit;
   return 1;
 }
 
-/* the check that 'g' just met, for 'learnown' */
+/* the check that 'g' just met, for 'learn' */
 static void notefailed (CallInfo *ci, const TRGuard *g) {
   TRVer *v = g->v;
-  uint64_t why = g->r->why;
-  int i, s = -1;
-  for (i = 0; i < v->nfailed && v->failed[i].why != why; i++) ;
-  if (i == MAXFAILED) i--;  /* (the last one is the newest) */
-  if (i == v->nfailed) v->nfailed++;
-  if (v->failed[i].why != why) v->failed[i].n = 0;
-  if (why & OWN_SLOT) s = SLOTWHY(why)->slot - g->fslot;
-  else if (why & OWN_TMP) s = (int)(why >> 48 & 0x3fff) - g->fslot;
-  v->failed[i].why = why; v->failed[i].n++;
-  v->failed[i].tag = s < 0 ? -1 : rawtt(s2v(ci->func.p + 1 + s));
+  int i, k = (int)g->r->failed;
+  const TRCheck *c = &v->checks[k];
+  for (i = 0; i < v->nfailed && v->failed[i].check != k; i++) ;
+  if (i == v->nfailed)  /* (at another exit?) */
+    for (i = 0; i < v->nfailed && !samecheck(&v->checks[v->failed[i].check], c); i++) ;
+  if (i == MAXFAILED) v->failed[--i].n = 0;  /* (the last one is the newest) */
+  else if (i == v->nfailed) v->nfailed++;
+  v->failed[i].check = k; v->failed[i].n++;
+  v->failed[i].tag = c->slot < 0 ? -1 : rawtt(s2v(ci->func.p + 1 + c->slot - g->fslot));
 }
 
 /* the first version 'v' of region 'r' begins with what other regions of the function
@@ -136,16 +129,17 @@ static void inherit (TRVer *v, const JitT2Ref *r, int n) {
   for (i = 0; i < o->n; i++) {
     if (o->r[i].ver == NULL) continue;
     for (f = o->r[i].ver->fact, e = f + o->r[i].ver->nfact; f < e; f++) {
-      const Instruction *at = (const Instruction *)f->key;
-      if (f->callee != NULL || at < code + r->head || at > code + r->end) continue;
+      const Instruction *at = f->at.pc;
+      if (f->callee != NULL || f->at.part != AT_VALUE ||
+          at < code + r->head || at > code + r->end) continue;
       if (GET_OPCODE(*at) != OP_GETTABLE && GET_OPCODE(*at) != OP_GETI &&
           GET_OPCODE(*at) != OP_SETTABLE && GET_OPCODE(*at) != OP_SETI) continue;
-      for (q = v->fact; q < v->fact + v->nfact && q->key != f->key; q++) ;
+      for (q = v->fact; q < v->fact + v->nfact && !samesite(q->at, f->at); q++) ;
       if (q == v->fact + v->nfact) {
         if (v->nfact == n) return;
         *q = *f; v->nfact++;
       }
-      else q->here |= f->here;
+      else q->failed |= f->failed;
     }
   }
 }
@@ -161,33 +155,32 @@ TRVer *newver (lua_State *L, const JitT2Ref *r, const TRGuard *g) {
   memcpy(v->fact, g->v->fact, (size_t)g->v->nfact * sizeof(TRFact));
   v->nfact = g->v->nfact;
   for (i = 0; i < g->v->nfailed; i++) {
-    uint64_t why = g->v->failed[i].why;
-    int now = (why == g->r->why);
+    const TRCheck *c = &g->v->checks[g->v->failed[i].check];
+    int now = samecheck(c, &g->v->checks[g->r->failed]);
     if (now || g->v->failed[i].n > 1)
-      news |= learnown(L, v, g, why, g->v->failed[i].tag, now);
+      news |= learn(L, v, g, c, g->v->failed[i].tag, now);
   }
   if (news) return v;
   free(v);
   return NULL;
 }
 
-/* what a failed check at 'key' (as in 'vwhy') has taught, or NULL */
-const TRFact *vfact (const VC *V, const void *key) {
-  const TRFact *f = V->R->v->fact, *e = f + V->R->v->nfact;
-  for (; f < e; f++) if (f->key == key) return f;
+/* what failed checks have taught there, or NULL */
+TRFact *vfactat (const VC *V, TRSite at) {
+  TRFact *f = V->R->v->fact, *e = f + V->R->v->nfact;
+  for (; f < e; f++) if (samesite(f->at, at)) return f;
   return NULL;
 }
 
-/* the type to expect there when 'ty' was seen: a number of either type if a check for
-   that one failed before, or for floats: integers among them seldom are all */
-int vexpect (const VC *V, const void *key, int ty) {
-  const TRFact *f = ISNUMTY(ty) ? vfact(V, key) : NULL;
-  return f != NULL && (f->here & (1 << ty | 1 << TY_FLT)) ? TY_MIX : ty;
+/* the same for what instruction 'pc' does or gives */
+TRFact *vfact (const VC *V, const Instruction *pc) {
+  return vfactat(V, siteof(pc, AT_VALUE));
 }
 
-/* that of a way out before 'pc' */
-uint64_t vwaykey (const VC *V, int f, int pc) {
-  return ADDR(V->fr[f].code + pc) | OWN_WAY;
+/* the type to expect when 'ty' was seen: a number of either type if a check for
+   that one failed before, or for floats: integers among them seldom are all */
+int vexpect (const TRFact *f, int ty) {
+  return ISNUMTY(ty) && f != NULL && (f->failed & (1 << ty | FAILED_FLT)) ? TY_MIX : ty;
 }
 
 /* the frame of slot 's' at the exit 'sn', and where that frame is */
@@ -198,39 +191,33 @@ static const VFrame *vslotof (const VC *V, int sn, int s, int *pc) {
   return F;
 }
 
-/* the key of the check of slot 's' at the exit 'sn': the same in all versions and
-   regions */
-static const void *vslotkey (const VC *V, int sn, int s) {
+/* the site of the check of slot 's' at the exit 'sn' */
+static TRSite vslotsite (const VC *V, int sn, int s) {
   int pc;
   const VFrame *F = vslotof(V, sn, s, &pc);
-  return (const void *)(uintptr_t)(OWN_SLOT | ADDR(F->code + pc) |
-                                   (uint64_t)((s - F->off) & 0xff) << 48);
+  return siteof(F->code + pc, s - F->off);
 }
 
 /* did the check fail again although it was changed (or it is a 'callee')?  Then the
    instruction runs as in tier 1, or nothing is taken for granted */
 int vnolearn (const TRFact *f) {
-  OpCode op;
+  int isval = f->at.part == AT_VALUE;
   if (f->callee) return 1;
-  if ((uintptr_t)f->key & OWN_ANY) return 0;  /* ('vnotany') */
-  if (f->key && !((uintptr_t)f->key & (OWN_SLOT | OWN_WAY))) {
-    op = GET_OPCODE(*(const Instruction *)f->key);
-    if ((op == OP_SETTABLE || op == OP_SETI) && !(f->here & OWN_STUCK))
-      return 0;  /* (VO_SET takes all but keys that are no integers) */
-    if ((op == OP_GETFIELD || op == OP_GETTABUP || op == OP_SELF ||
-         op == OP_GETTABLE || op == OP_GETI) && !(f->here & OWN_STUCK))
-      return 0;  /* ('vanyfield', and 'vitem' gives a TY_WAYS) */
-    if ((op == OP_SETFIELD || op == OP_SETTABUP || op == OP_TFORCALL ||
-         op == OP_TFORPREP) && !(f->here & OWN_STUCK))
-      return 0;  /* (one of any type, 'vnamed'; 'ventries') */
-    if (op == OP_CALL && !(f->here & OWN_STUCK) &&
-        GET_OPCODE(((const Instruction *)f->key)[1]) == OP_TFORPREP) return 0;  /* ('veach') */
+  if (f->at.part == AT_OPERAND) return 0;  /* ('vnotany') */
+  if (isval && !(f->failed & FAILED_STUCK)) switch (GET_OPCODE(*f->at.pc)) {
+    case OP_SETTABLE: case OP_SETI:  /* (VO_SET takes all but keys that are no integers) */
+    case OP_GETFIELD: case OP_GETTABUP: case OP_SELF:  /* ('vanyfield') */
+    case OP_GETTABLE: case OP_GETI:  /* ('vitem' gives a TY_WAYS) */
+    case OP_SETFIELD: case OP_SETTABUP:  /* (one of any type, 'vnamed') */
+    case OP_TFORCALL: case OP_TFORPREP: return 0;  /* ('ventries') */
+    case OP_CALL:
+      if (GET_OPCODE(f->at.pc[1]) == OP_TFORPREP) return 0;  /* ('veach') */
+      break;
+    default: break;
   }
-  if (f->here & OWN_AGAIN) return 1;
-  if (!(f->here >> 3 & 1)) return 0;  /* (it was no number of either type) */
-  if ((uintptr_t)f->key & (OWN_SLOT | OWN_WAY)) return 1;
-  op = GET_OPCODE(*(const Instruction *)f->key);
-  return op != OP_GETTABLE && op != OP_GETI && op != OP_CALL;  /* (table.remove) */
+  if (f->failed & FAILED_AGAIN) return 1;
+  return (f->failed & FAILED_NUM) &&
+         !(isval && GET_OPCODE(*f->at.pc) == OP_CALL);  /* (table.remove) */
 }
 
 /* the type that a slot has if it is no nil, when it had the types 'seen' and one of the
@@ -275,16 +262,15 @@ static int vslotsaw (const VC *V, int sn, int s) {
 /* the type that is expected of slot 's' at the start of era 'e', and the object: as a
    failed check has taught ('*f'), as before it, or else as seen; 0: none.  TY_OPT: '*opt'
    or nil */
-int vsaw (const VC *V, int e, int s, void **ex, const TRFact **f, int *opt) {
+int vsaw (const VC *V, int e, int s, void **ex, TRFact **f, int *opt) {
   TR *R = V->R;
   TRFact *g;
   const TValue *o = frameval(R, s);  /* (an inlined function's:
                                       what a call of it left there; no dead objects, see
                                       'traversethread') */
-  const void *key = vslotkey(V, V->er[e].snap, s);
   VR r;
   int ty, saw;
-  if ((*f = g = (TRFact *)(uintptr_t)vfact(V, key)) != NULL) {
+  if ((*f = g = vfactat(V, vslotsite(V, V->er[e].snap, s))) != NULL) {
     TValue u;  /* (what was there when it failed) */
     if (vnolearn(g)) return 0;
     settt_(&u, cast_byte(g->tag));
@@ -293,7 +279,7 @@ int vsaw (const VC *V, int e, int s, void **ex, const TRFact **f, int *opt) {
     *ex = (o && rawtt(o) == rawtt(&u) && iscollectable(o)) ? gcvalue(o) : NULL;
     if (ty) return TY_OPT;
     ty = vtypeof(&u);  /* (what failed may have been left there by others) */
-    return ISNUMTY(ty) && (g->here >> ty & 1) ? TY_MIX : ty;
+    return ISNUMTY(ty) && (g->failed >> ty & 1) ? TY_MIX : ty;
   }
   for (; (r = V->er[e].old[s]) == 0 && e != 0; e = V->er[e].up) ;
   if (r == 0 || r == VDEAD || VI(r)->ty == TY_WAYS) {
@@ -325,46 +311,39 @@ int vsaw (const VC *V, int e, int s, void **ex, const TRFact **f, int *opt) {
 
 /* 'r', of any type, goes to a new spare slot at the end of block 'b' */
 int vanyto (VC *V, VR r, int b) {
-  int k = V->tmp ? V->tmp : 1;
-  if (k >= VMAXSPARE) { V->R->why = "v:types"; return 1; }
-  V->tmp = k + 1;
-  vputspare(V, r, k, b);
+  int k = vnewspare(V, 1);
+  if (k) vputspare(V, r, k, b);
   return k;
 }
 
-static uint64_t vslotwhy (const VC *V, uint64_t key, int slot, int bit, int ty) {
-  SlotWhy *w, **l = &V->R->v->whys;
-  for (w = *l; w != NULL; w = w->next)
-    if (w->key == key && w->slot == slot && w->bit == bit && w->ty == ty) break;
-  if (w == NULL) {
-    if ((w = (SlotWhy *)malloc(sizeof(SlotWhy))) == NULL) return 0;
-    w->next = *l; w->key = key; w->slot = slot; w->bit = bit; w->ty = ty;
-    *l = w;
-  }
-  return ADDR(w) | OWN_SLOT;
-}
-
-/* what failed at check 'i': the instruction and the type in two bits, or a SlotWhy (0:
-   out of memory) */
-uint64_t vwhy (const VC *V, const VIns *i) {
+/* what the check 'i' is about */
+TRCheck vcheckof (const VC *V, const VIns *i) {
   const Instruction *q = V->fr[i->from >> 24].code + (i->from & 0xffffff);
-  uint64_t ty = i->ty == TY_MIX || i->op == VO_ITEMN || i->op == VO_SLOTN ||
-           i->op == VO_SLOTIS || i->op == VO_GROW || (i->op == VO_TMP && (i->k & 3) == 1) ? 3 :
-           ISNUMTY(i->ty) ? i->ty : 0;
-  if (i->op == VO_SLOT || i->op == VO_SLOTN || i->op == VO_SLOTIS)
-    return vslotwhy(V, ADDR(vslotkey(V, i->d, i->k)), i->k, 1 << ty,
-                    i->op == VO_SLOT ? i->ty : 0);
-  if (i->op == VO_ATIS || i->op == VO_ATTAG)
-    ty = 3 | OWN_TMP | (uint64_t)V->top << 48;
-  else if (i->op != VO_TAG && i->op != VO_ALL && i->op != VO_ITEMN && i->op != VO_TMP &&
-      i->op != VO_TMPIS && i->op != VO_GROW) ty = 0;
-  if (i->op == VO_TMP || i->op == VO_TMPIS)
-    ty |= OWN_TMP | (uint64_t)VTMPAT(V, i) << 48 | (VI(i->a)->ty == TY_WAYS ? OWN_ANY : 0);
-  if (i->op == VO_GROW || i->op == VO_GETA || i->op == VO_KEY ||
-      i->op == VO_NEXT) ty = OWN_GROW;
-  if (i->op == VO_LID && GET_OPCODE(*q) >= OP_GETTABUP && GET_OPCODE(*q) <= OP_SELF)
-    ty = OWN_FAR;  /* (see 'vfixed') */
-  return ADDR(q) | ty;
+  int ty = i->ty == TY_MIX ? FAILED_NUM : ISNUMTY(i->ty) ? 1 << i->ty : FAILED_OTHER;
+  TRCheck c;
+  c.at = siteof(q, AT_VALUE); c.slot = -1; c.expected = FAILED_OTHER; c.ty = 0;
+  switch (i->op) {
+    case VO_SLOT: case VO_SLOTN: case VO_SLOTIS:
+      c.at = vslotsite(V, i->exit, i->k); c.slot = (short)i->k;
+      c.expected = (unsigned char)(i->op == VO_SLOT ? ty : FAILED_NUM);
+      if (i->op == VO_SLOT) c.ty = i->ty;
+      break;
+    case VO_TMP: case VO_TMPIS:
+      if (VI(i->a)->ty == TY_WAYS) c.at.part = AT_OPERAND;
+      c.slot = (short)VTMPAT(V, i);
+      c.expected = (unsigned char)(i->op == VO_TMP && (i->k & 3) == 1 ? FAILED_NUM : ty);
+      break;
+    case VO_ATIS: case VO_ATTAG: c.slot = (short)V->top; c.expected = FAILED_NUM; break;
+    case VO_ITEMN: c.expected = FAILED_NUM; break;
+    case VO_TAG: case VO_ALL: c.expected = (unsigned char)ty; break;
+    case VO_GROW: case VO_GETA: case VO_KEY: case VO_NEXT: c.expected = FAILED_PLACE; break;
+    case VO_LID:
+      if (GET_OPCODE(*q) >= OP_GETTABUP && GET_OPCODE(*q) <= OP_SELF)
+        c.expected = FAILED_EARLY;  /* (see 'vfixed') */
+      break;
+    default: break;
+  }
+  return c;
 }
 
 /* how often guard 'g' fails before the region gets a version for it.  A compile takes time

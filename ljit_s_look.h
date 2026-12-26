@@ -1,6 +1,6 @@
 /*
 ** $Id: ljit_s_look.h $
-** Copy-and-patch JIT: what the templates of both tiers use of tables, and
+** Copy-and-patch JIT: what the stencils of both tiers use of tables, and
 ** random numbers
 ** See Copyright Notice in lua.h
 */
@@ -12,35 +12,23 @@
 
 
 /*
-** luaH_Hgetshortstr inlined, with the key's hash known when compiling
-** (hole KC_HASH/KB_HASH): walk the collision chain from the main
-** position.  Returns the value slot, or NULL when the key is absent.
-** 'cache' is a per-site slot (hole NCACHE) holding the node index where
-** the key was last found: that node is tried first (masked, so always in
-** range; a live short-string key occupies at most one node, so a match
-** there is the key's node), and a hit elsewhere updates it.  This skips
-** the chain walk when the key is off its main position.
-*/
-/*
-** Cache slot encoding: '(byte offset of the node << 8) | lsizenode'
-** of the table it was taken from.  A slot is used only when the table's
-** lsizenode equals its low byte, so the node it names is always inside
-** the node array; then the node address is one add away from 'h->node'
-** (no mask computed on the hit path).  A slot is JIT_NONODE at first.  Offsets
-** of 2^24 bytes or more are not cached.
+** luaH_Hgetshortstr inlined, with the key's hash known when compiling (hole
+** KC_HASH/KB_HASH): walk the collision chain from the main position.  Returns the
+** value slot, or NULL when the key is absent.  A per-site slot (hole NCACHE) says
+** where the key was last found: that node is tried first, which skips the chain
+** walk when the key is off its main position.
+** The slot is '(byte offset of the node << 8) | lsizenode' of the table it was
+** taken from, JIT_NONODE at first.  It is used only when the table's lsizenode
+** equals its low byte, so the node it names is always inside the node array (and
+** a live short-string key occupies at most one node); then the node address is one
+** add away from 'h->node' (no mask computed on the hit path).  Offsets of 2^24
+** bytes or more are not cached.
 */
 #define T_CMAXOFF	(1u << 24)
 #define T_CENC(off,lsz)	(((uint32_t)(off) << 8) | (uint32_t)(lsz))
 #define T_CNODE(h,c)	((Node *)((char *)(h)->node + ((c) >> 8)))
 #define T_CVALID(h,c)	((lu_byte)(c) == (h)->lsizenode)
 
-/*
-** 'cache2', when 'way2', is a second way: tables of one site often come
-** in two layouts (instances built by one constructor with some fields
-** nil, so other collisions).  A miss in both ways moves 'cache' to
-** 'cache2' and puts the new node in 'cache'; a hit in the second way swaps
-** them, since the tables of today often all have the layout seen later.
-*/
 /*
 ** The key's hash, read only on the miss paths ('hk' is a constant: 1 and
 ** 2 are the holes KC_HASH and KB_HASH, 0 the string's own field), so
@@ -53,8 +41,14 @@
 	((hk) == T_HK_KC ? (unsigned)JIT_S32(KC_HASH) :  \
 	 (hk) == T_HK_KB ? (unsigned)JIT_S32(KB_HASH) : (key)->hash)
 
-/* else, when it is somewhere else (all of the above but the first
-   try).  way2: 0 one slot, 1 two, -1 none */
+/*
+** The value of 'key' when it is not where 'cache' says.  way2: 0 one slot, 1 two,
+** -1 none.  The second way: tables of one site often come in two layouts (instances
+** built by one constructor with some fields nil, so other collisions).  A miss in
+** both ways moves 'cache' to 'cache2' and puts the new node in 'cache'; a hit in
+** the second way swaps them, since the tables of today often all have the layout
+** seen later.
+*/
 static inline __attribute__((always_inline))
 TValue *t_uncached (const Table *h, const TString *key, int hk,
                     uint32_t *cache, uint32_t *cache2, int way2) {
@@ -93,21 +87,11 @@ TValue *t_uncached (const Table *h, const TString *key, int hk,
 
 /* t_hgetshortstr without a cache (key known only at run time) */
 #define t_hgetstr(h,key)	t_uncached(h, key, T_HK_STR, NULL, NULL, -1)
+
 #define T_CHANGED(h)  /* 'luaJ_changed' */  \
 	((h)->flags &= cast_byte(~WATCHED),  \
 	 __atomic_fetch_add(&luaJ_changes, 1, __ATOMIC_RELAXED), 1)
 
-/*
-** Array-part fast paths (luaH_fastgeti/luaH_fastseti on the hit side
-** only), indexed by the Lua key 'k' itself: the value of key k is at
-** array[-k] and its tag at (lu_byte*)array + sizeof(unsigned) - 1 + k.
-** Every load happens before any store, so that GCC does not reload
-** 'array' after the byte store of the tag (a char store aliases all).
-** On a hit they continue at CONT (an empty slot, or a key outside the
-** array of a table with no hash part, in a table without a metatable
-** reads nil); otherwise they fall through and the stencil
-** runs its generic path from scratch.
-*/
 /*
 ** Integer keys outside the array part (sparse tables, maps with integer
 ** keys, queues whose keys move past the array): 'getintfromhash' of

@@ -32,7 +32,8 @@ int vdom (const VC *V, int a, int b) {
   return a == b;
 }
 
-/* a table has no more room */
+/* the region cannot be compiled, nor if one instruction is left to tier 1: mostly a table
+   has no more room */
 int vfull (VC *V, const char *why) {
   V->full = 1;
   return fail(V->R, why);
@@ -53,7 +54,7 @@ void vfall (VC *V, int b, int to) {
 }
 
 void vwant (VC *V, VR r, int ty) {
-  if (VGUESSED(r) && VI(r)->ver == 0) {
+  if (VGUESSED(r) && VI(r)->guess == 0) {
     VI(r)->ty = (unsigned char)ty; V->ex[r] = NULL;
   }
 }
@@ -258,13 +259,55 @@ static VR vloopphi (VC *V, VLoop *L, int s) {
   return r;
 }
 
+/* the first of 'n' new spare slots, or 0: there are too many.  (Slot 0 is that of a VO_GET) */
+int vnewspare (VC *V, int n) {
+  int k = V->tmp ? V->tmp : 1;
+  if (k + n > VMAXSPARE) return fail(V->R, "v:types");
+  V->tmp = k + n;
+  return k;
+}
+
+/* the value that slot 's' has in the memory of era 'e': found again, or made at its start */
+static VR vslot (VC *V, int e, int s) {
+  static const unsigned char ops[] = {VO_SLOT, VO_NUM, VO_OPT, VO_SLOTA};
+  int b = V->er[e].block, j, ty, opt;
+  TRFact *f;
+  void *ex;
+  VR r, is;
+  for (j = 0; j < 4; j++)
+    for (r = V->chain[ops[j]]; r >= V->er[e].from; r = VI(r)->prev)
+      if (vinslot(V, r, s) && V->bl[VI(r)->block].era == e) return r;
+  ty = vsaw(V, e, s, &ex, &f, &opt);
+  if (ty == 0) {  /* it had several */
+    const TValue *o = frameval(V->R, s);
+    int k;
+    if (f == NULL) V->R->why = "v:slot type";
+    if (f == NULL || (k = vnewspare(V, 1)) == 0) return 1;
+    r = append(V, VO_SLOTA, TY_WAYS, 0, 0, 0, s, b);
+    VI(r)->d = (VR)k;
+    V->ity[r] = (unsigned char)vtypeof(o);  /* (a guess) */
+    V->ex[r] = (o && (iscollectable(o) || ttislcf(o))) ? val_(o).p : NULL;
+    return r;
+  }
+  if (ty == TY_OPT) {
+    is = append(V, VO_SLOTIS, TY_INT, 0, 0, opt, s, b);
+    VI(is)->exit = V->er[e].snap;
+    r = append(V, VO_SLOTV, opt, 0, 0, 0, s, b);
+    V->ex[r] = ex;
+    return append(V, VO_OPT, TY_OPT, r, is, 0, 0, b);
+  }
+  r = append(V, ty == TY_MIX ? VO_SLOTN : VO_SLOT, ty == TY_MIX ? TY_FLT : ty, 0, 0, 0, s, b);
+  VI(r)->exit = V->er[e].snap; V->ex[r] = ex;
+  if (f != NULL) VI(r)->guess = VG_LEARNED;
+  if (ty != TY_MIX) return r;
+  is = append(V, VO_SLOTI, TY_INT, 0, 0, 0, s, b);
+  return append(V, VO_NUM, TY_MIX, r, is, 0, 0, b);
+}
+
 /* the value of slot 's' in the state 'q'.  Those of a loop are made here, when
    they are asked for the first time */
 VR vrd (VC *V, VState *q, int s) {
   VR r = q->s[s];
-  const TRFact *b;
-  void *ex;
-  int e, ty, opt;
   if (r == VDEAD) return (VR)!vfull(V, "v:dead");
   if (r & VLAZY) {
     VLoop *L = &V->lp[r & 0xff];
@@ -275,54 +318,20 @@ VR vrd (VC *V, VState *q, int s) {
     return L->phiof[s];
   }
   if (r != 0) return VI(r)->op == VO_NONE ? vkbits(V, TY_NIL, 0) : r;
-  e = V->bl[q->block].era;
-  for (r = V->chain[VO_SLOT]; r >= V->er[e].from; r = VI(r)->prev)
-    if (VI(r)->k == s && V->bl[VI(r)->block].era == e) return r;
-  for (r = V->chain[VO_NUM]; r >= V->er[e].from; r = VI(r)->prev)
-    if (vinslot(V, r, s) && V->bl[VI(r)->block].era == e) return r;
-  for (r = V->chain[VO_OPT]; r >= V->er[e].from; r = VI(r)->prev)
-    if (vinslot(V, r, s) && V->bl[VI(r)->block].era == e) return r;
-  for (r = V->chain[VO_SLOTA]; r >= V->er[e].from; r = VI(r)->prev)
-    if (vinslot(V, r, s) && V->bl[VI(r)->block].era == e) return r;
-  ty = vsaw(V, e, s, &ex, &b, &opt);
-  if (ty == 0) {
-    const TValue *o = frameval(V->R, s);
-    int k = V->tmp ? V->tmp : 1;
-    if (b == NULL || k >= VMAXSPARE) { V->R->why = "v:slot type"; return 1; }
-    V->tmp = k + 1;
-    r = append(V, VO_SLOTA, TY_WAYS, 0, 0, 0, s, V->er[e].block);
-    VI(r)->d = (VR)k;
-    V->ity[r] = (unsigned char)vtypeof(o);  /* (a guess) */
-    V->ex[r] = (o && (iscollectable(o) || ttislcf(o))) ? val_(o).p : NULL;
-    return r;
-  }
-  if (ty == TY_OPT) {
-    r = append(V, VO_SLOTIS, TY_INT, 0, 0, opt, s, V->er[e].block);
-    VI(r)->d = V->er[e].snap;
-    e = V->er[e].block;
-    ty = append(V, VO_SLOTV, opt, 0, 0, 0, s, e);
-    V->ex[ty] = ex;
-    return append(V, VO_OPT, TY_OPT, ty, r, 0, 0, e);
-  }
-  r = append(V, ty == TY_MIX ? VO_SLOTN : VO_SLOT, ty == TY_MIX ? TY_FLT : ty,
-             0, 0, 0, s, V->er[e].block);
-  VI(r)->d = V->er[e].snap; V->ex[r] = ex;
-  if (b != NULL) VI(r)->ver = 2;  /* (no guess) */
-  if (ty != TY_MIX) return r;
-  return append(V, VO_NUM, TY_MIX, r, append(V, VO_SLOTI, TY_INT, 0, 0, 0, s,
-                V->er[e].block), 0, 0, V->er[e].block);
+  return vslot(V, V->bl[q->block].era, s);
 }
 
+/* the same in the state now, but for one of any type: that has the type that it had when a
+   check failed here, or that a test of 'type' asked for */
 VR vnotany (VC *V, int s) {
   VR r = RDS(s), any = r, sn;
-  const void *key = (const void *)(uintptr_t)(ADDR(VF->code + V->pc) | OWN_ANY);
   const TRFact *f;
   int ty = V->ity[r], j;
   if (VI(r)->ty != TY_WAYS || V->R->why) return r;
-  if ((f = vfact(V, key)) != NULL) {
+  if ((f = vfactat(V, siteof(VF->code + V->pc, AT_OPERAND))) != NULL) {
     TValue u;
     settt_(&u, cast_byte(f->tag));
-    ty = (f->here & OWN_AGAIN) ? 0 : vexpect(V, key, vtypeof(&u));
+    ty = (f->failed & FAILED_AGAIN) ? 0 : vexpect(f, vtypeof(&u));
   }
   else if (ty == 0) ty = TY_FLT;  /* (it will tell) */
   if (ty == 0) { V->R->why = "v:any"; return 1; }
@@ -410,7 +419,7 @@ VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem, VR guard) 
     for (r = V->chain[op]; r >= from; r = VI(r)->prev) {
       const VIns *i = VI(r);
       if (i->a == a && i->b == b && i->k == k && i->ty == ty && i->c == c &&
-          i->ver == m && V->bl[i->block].era == B->era && vdom(V, i->block, blk))
+          i->mem == m && V->bl[i->block].era == B->era && vdom(V, i->block, blk))
         return VERIFY(r, VCSAME);
     }
     if (mem < 0 || m == 0 || VI(m)->op != VO_STORE) break;
@@ -418,7 +427,7 @@ VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem, VR guard) 
       return VERIFY(VI(m)->c, VCSTORED);  /* what was stored there */
     if ((VI(a)->op == VO_FIND && !luaJ_mutated("t2.val.findapart")) ||
         !vapart(VI(m), b, sk)) break;
-    m = VI(m)->ver;
+    m = VI(m)->mem;
   }
   for (; l; l = V->lp[l].outer) {
     int pre = V->lp[l].pre;
@@ -433,19 +442,19 @@ VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem, VR guard) 
 #define EARLY(x)	(ISK(x) || VI(x)->block != blk || (x) < B->store)
   if (isc && blk == V->st.block && B->store && EARLY(a) && EARLY(b) && EARLY(c) &&
       EARLY(m) && (EARLY(guard) || VI(guard)->op == VO_NOP ||
-                   (VISCHK(VI(guard)->op) && VI(guard)->d == B->osnap))) {
+                   (VISCHK(VI(guard)->op) && VI(guard)->exit == B->osnap))) {
     /* a check goes before the first store: then all share one exit.  (Not what that
        store or a later one made of the world: 'm'; nor what needs a check behind it) */
     VR last = B->last, *at = B->before ? &VI(B->before)->next : &B->first;
     r = append(V, op, ty, a, b, c, k, blk);
     VI(last)->next = 0; B->last = last;
     VI(r)->next = *at; *at = r; B->before = r;
-    VI(r)->ver = m; VI(r)->d = B->osnap;
+    VI(r)->mem = m; VI(r)->exit = B->osnap;
     return r;
   }
   if (isc) snap = (blk == V->st.block) ? vsnapnow(V) : V->bl[blk].snap;
   r = append(V, op, ty, a, b, c, k, blk);
-  VI(r)->ver = m; VI(r)->d = snap;
+  VI(r)->mem = m; VI(r)->exit = snap;
   return VERIFY(r, blk == V->st.block ? VCLOADED : VCMOVED);
 }
 
@@ -525,9 +534,6 @@ VR vtoexact (VC *V, VR r) {
   return r;
 }
 
-#define VL_MOD	0	/* rows of 'vlib' */
-#define VL_TOI	10
-
 /* a number as an integer of the same value (a check) */
 VR vtoint (VC *V, VR r) {
   lua_Integer n;
@@ -577,7 +583,7 @@ static VR vouter (VC *V, VR r, int want) {
   for (k = V->chain[VO_IS]; k; k = VI(k)->prev)
     if (VI(k)->a == r && vdom(V, VI(k)->block, V->st.block)) return VI(k)->b;
   if (!want || !V->cur || V->bl[VI(r)->block].loop || !ttisinteger(o) || ivalue(o) <= 0 ||
-      (f && (f->here & 1))) return r;
+      (f && (f->failed & FAILED_OTHER))) return r;
   k = vkint(V, ivalue(o));
   if (!luaJ_mutated("t2.val.outer")) PURE(VO_IS, TY_INT, r, k, 0);
   return k;
@@ -620,8 +626,8 @@ VR varith (VC *V, int op, VR a, VR b) {
   }
   a = vtoflt(V, a); b = vtoflt(V, b);
   if (op == VO_MOD) return PURE(VO_LIB, TY_FLT, a, b, VL_MOD);
-  if ((op == VO_ADD || op == VO_MUL) && ISK(a)) {  /* (else the order counts: the
-                                                 sign of a NaN) */
+  if ((op == VO_ADD || op == VO_MUL) && ISK(a) && knum(V, a) == knum(V, a)) {
+    /* (else the order counts: the sign of a NaN) */
     VR t = a; a = b; b = t;
   }
   return PURE(op, TY_FLT, a, b, 0);

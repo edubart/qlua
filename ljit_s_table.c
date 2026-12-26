@@ -9,18 +9,11 @@
 ** Helpers and the selector live in ljit_r_table.c.  See the family
 ** author guide at the top of ljit_stencil.h.
 **
-** Every stencil mirrors its case in luaV_execute (lvm.c): the fast paths
-** are the core's luaV_fastget/fastgeti/fastset/fastseti (copied as
-** T_FAST* with branch hints; they inline the array part), the slow
-** paths are 'Protect'-ed calls to luaV_finishget/luaV_finishset
-** (metamethods: may reallocate the stack, yield or set hooks), followed
-** by a base reload and a trap poll.
-** In front of them: constant short-string keys probe the node chain
-** inline with the hash known at compile time (t_hgetshortstr), gets
-** resolve the class idiom (__index = plain table) inline, sets
-** handle live and dead keys inline, and integer keys hit the array part
-** through T_ARRGET/T_ARRSET.  A miss in any of them falls into the
-** unchanged generic path, which redoes the access from scratch.
+** A get or set has fast paths without calls: constant short strings look at
+** the node where they were last (t_cached) and then walk the chain, gets go
+** on to the class (__index = plain table), and integer keys take the array
+** part (T_ARRGET/T_ARRSET).  They have no side effects when they fail:
+** then 'luaJ_h_tabslow' does the whole instruction as luaV_execute (lvm.c).
 ** Variants '__k' take the value to store (RKC) from K[C] instead of
 ** R[C]; NEWTABLE/SETLIST '__k' add the EXTRAARG.
 */
@@ -31,13 +24,6 @@
 #include "ljit_s_look.h"
 #include "lapi.h"
 
-
-/*
-** Slow paths, TAIL-called (ljit_r_table.c), so that no get/set stencil
-** needs a stack frame: 'luaJ_h_tabslow' redoes the whole instruction
-** (savedpc[-1]) as lvm.c, with its 'Protect' tail, and continues at
-** CONT; 'luaJ_h_tabbarrier' is the GC barrier of a fast set.
-*/
 
 /* the last key of a constructor (template TPL) gets nil in its new table 'h': the
    others stay where they are, and the key goes ('cutof', ljit_r_table.c); or go on */
@@ -58,15 +44,10 @@
       JIT_NEXT();  \
     } }
 
-#define T2_KEEP(call)	call;
-#define T_CITOP	(ci->top.p)
-#define T_COLDREGS()	{}
-#define T_INTKEY(k)	jit_likely(ttisinteger(k))
-#define T_STRFIRST(k)	0
 /* the class of a method that is called: its changes are to be seen */
 #define T_WATCH(t)  \
   if (isself) ((Table *)(uintptr_t)(t))->flags |= WATCHED;
-/* leave for the generic path (the fast attempts had no side effects) */
+/* leave for the generic path, TAIL-called, so that no stencil needs a frame */
 #define T_SLOW()  \
   { JIT_SAVESTATE();  \
     JIT_TAILHELPER(luaJ_h_tabslow)(L, ci, base, JIT_ADDR(CONT)); }
@@ -327,22 +308,21 @@ int t_selfmt (lua_State *L, Table *mt, const TString *key, int hk, TValue *res) 
   return 0;
 }
 
-/* GETTABUP/GETFIELD body: R[A] := t[K[C]].  (The usual case apart, so that the
-   rest takes no register of it: T_COLDREGS) */
+/* GETTABUP/GETFIELD body: R[A] := t[K[C]] */
 #define T_GETSTR(t)  \
-  if (jit_likely(ttistable(t))) { T_GETSTRH(hvalue(t)) }  \
-  T_SLOW()
-#define T_GETSTRH(h)  \
-    const TValue *v_ = t_cached(h, tsvalue(JIT_KC), T_CACHE0);  \
+  if (jit_likely(ttistable(t))) {  \
+    const TValue *v_ = t_cached(hvalue(t), tsvalue(JIT_KC), T_CACHE0);  \
     if (jit_likely(v_ != NULL && !isempty(v_))) {  \
       setobj(L, s2v(ra), v_);  \
       JIT_NEXT();  \
     }  \
-    T_COLDREGS();  \
     if (v_ == NULL)  \
-      v_ = t_uncached(h, tsvalue(JIT_KC), T_HK_KC, T_CACHE0, T_CACHE3, 1);  \
-    if (t_getstr(L, h, tsvalue(JIT_KC), T_HK_KC, v_, s2v(ra), 0))  \
-      JIT_NEXT();
+      v_ = t_uncached(hvalue(t), tsvalue(JIT_KC), T_HK_KC, T_CACHE0,  \
+                      T_CACHE3, 1);  \
+    if (t_getstr(L, hvalue(t), tsvalue(JIT_KC), T_HK_KC, v_, s2v(ra), 0))  \
+      JIT_NEXT();  \
+  }  \
+  T_SLOW()
 
 /* SELF body: R[A] := the method K[C] of the object 'o' with tag 'tt' */
 #define T_GETMETHOD(o,tt)  \
@@ -406,6 +386,17 @@ lua_Integer t_arrkey (lua_Unsigned u) {
   return l_castU2S(u + 1u);
 }
 
+/*
+** Array-part fast paths (luaH_fastgeti/luaH_fastseti on the hit side
+** only), indexed by the Lua key 'k' itself: the value of key k is at
+** array[-k] and its tag at (lu_byte*)array + sizeof(unsigned) - 1 + k.
+** Every load happens before any store, so that GCC does not reload
+** 'array' after the byte store of the tag (a char store aliases all).
+** On a hit they continue at CONT (an empty slot, or a key outside the
+** array of a table with no hash part, in a table without a metatable
+** reads nil); otherwise they fall through and the stencil
+** runs its generic path from scratch.
+*/
 #define T_ARRGET(t,key,res)  \
   if (jit_likely(ttistable(t))) {  \
     Table *h_ = hvalue(t);  \
@@ -506,8 +497,8 @@ JIT_STENCIL_STRAIGHT(GETTABLE) {
   TValue *rb = JIT_vRB;
   TValue *rc = JIT_vRC;
   lua_Integer k = rc->value_.i;  /* (if it is one) */
-  if (!T_STRFIRST(rc) && (T_INTKEY(rc) ||
-      (ttisfloat(rc) && jit_ftoi(fltvalue(rc), &k)))) {
+  if (jit_likely(ttisinteger(rc)) ||
+      (ttisfloat(rc) && jit_ftoi(fltvalue(rc), &k))) {
     T_ARRGET(rb, k, s2v(ra))
   }
 #define T_HASHGET(get)  \
@@ -563,9 +554,8 @@ JIT_STENCIL(LEN) {
     Table *h = hvalue(rb);
     if (T_NOLEN(h)) {
       T_LENGTH(h, k, { setivalue(JIT_vRA, (lua_Integer)k); JIT_NEXT(); },
-                     { T_COLDREGS();
-                       T2_KEEP(setivalue(JIT_vRA,
-                         l_castU2S(luaH_getn(L, hvalue(JIT_vRB)))))
+                     { setivalue(JIT_vRA,
+                         l_castU2S(luaH_getn(L, hvalue(JIT_vRB))));
                        JIT_NEXT(); })
     }
   }
@@ -630,7 +620,7 @@ JIT_STENCIL(LEN) {
             !JIT_MUTATED("t1.setstr.nilval"))  \
           JIT_NEXT();  \
         if (!istpl || (isblack(h_) && iswhite(tsvalue(JIT_KB))))  \
-          sethvalue2s(L, T_CITOP, h_);  /* (else as a key not there: below) */  \
+          sethvalue2s(L, ci->top.p, h_);  /* (else as a key not there: below) */  \
         slot_->value_ = vv_; settt_(slot_, vt_);  \
         invalidateTMcache(h_);  \
         T_BARRIERNEXT(h_, vt_, vv_)  \
@@ -715,8 +705,8 @@ JIT_STENCIL_STRAIGHT(name) {  \
   TValue *rb = JIT_vRB;  /* key (table is in 'ra') */  \
   TValue *rc = T_RKC(isk);  /* value */  \
   lua_Integer k = rb->value_.i;  /* (if it is one) */  \
-  if (!T_STRFIRST(rb) && (T_INTKEY(rb) ||  \
-      (ttisfloat(rb) && jit_ftoi(fltvalue(rb), &k)))) {  \
+  if (jit_likely(ttisinteger(rb)) ||  \
+      (ttisfloat(rb) && jit_ftoi(fltvalue(rb), &k))) {  \
     T_ARRSET(s2v(ra), k, rc)  \
   }  \
   else if (jit_likely(ttisshrstring(rb)) && jit_likely(ttistable(s2v(ra))))  \

@@ -31,7 +31,7 @@
 **     has for an argument; C functions may destroy it; JIT_T2_I7: (optional)
 **     one more like it, for values; JIT_T2_PINNED(i1,i2): (optional) I1 and I2
 **     are in their registers here (else GCC moves them aside and back in
-**     stencils with several ends); JIT_ADDTO(c,m), JIT_F2I(n,v,l), JIT_I2DT(i): (optional, see there)
+**     stencils with several ends); JIT_F2I(n,v,l), JIT_I2DT(i): (optional, see there)
 **     JIT_V64(h): any 64-bit value; JIT_DECJNZ(c,l); JIT_I2D(i): (optional)
 **     an integer as a double; JIT_SHIFTK(ins,o,x,h): (optional) 'x o h' for a
 **     shift 'o' (instruction 'ins') by a hole in [0, 63]; JIT_PLUSIDX(i,h):
@@ -144,9 +144,9 @@ char *jit_plus (const void *p, const void *s) {
 /* s32: any int32; 'movq $imm32' is sign-extending (R_X86_64_32S only) */
 #define JIT_S32(h)	({ int64_t v_;  \
 	__asm__("movq $%c1, %0" : "=r"(v_) : "i"(_JIT_##h)); v_; })
-/* the same as an immediate or a displacement (with mutation points GCC loads it
-   into a register, where the sign matters) */
-#if !defined(LUAJ_MUTATE)
+/* the same as an immediate or a displacement (with mutation points, and always on
+   Windows, it gets into a register, where the sign matters) */
+#if !defined(LUAJ_MUTATE) && !defined(_WIN64)
 #define JIT_DISP(h)	JIT_U32(h)
 #endif
 /* u64: any 64-bit value (movabs, R_X86_64_64) */
@@ -217,8 +217,6 @@ char *jit_plus (const void *p, const void *s) {
    save it) */
 #define JIT_I2DT(i)	({ register double d_ __asm__("xmm8");  \
 	__asm__("pxor %0, %0; cvtsi2sdq %1, %0" : "=x"(d_) : "r"((int64_t)(i))); d_; })
-/* c += the integer 'm' in memory (GCC often adds in another register) */
-#define JIT_ADDTO(c,m)	__asm__ ("addq %1, %0" : "+r"(c) : "m"(m) : "cc")
 
 #endif				/* } */
 
