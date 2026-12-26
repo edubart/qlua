@@ -3854,8 +3854,7 @@ static int vneeds (VC *V) {
     if (VHASX(i->op) && i->d) MARKSNAP(i->d);
     if ((i->op == VO_SLOT && i->ver == 1) || i->op == VO_SLOTN || i->op == VO_SLOTIS)
       V->need[r] = 2;  /* (its type decided something) */
-    if (i->op == VO_RUN) continue;  /* (it looks at all
-                    items, in vain when that loop then has all in memory in each turn) */
+    if (i->op == VO_RUN) continue;  /* (it looks at all items: only if used) */
     if (VISCHK(i->op) || VISEFF(i->op) || i->op >= VO_PUT)
       vmark(V, stack, r, 2);
   }
@@ -4804,7 +4803,7 @@ static int vinscode (VC *V, VR r) {
                               a, n)))) return 0;
       if (ISK(i->c)) t->kc = pooli(R, KINT(i->c));
       t->ko = (uint32_t)(i->k & 255); t->a = (uint32_t)(i->k >> 8);
-      t->baked = 1; t->bn[0].off = vtags[i->ty];
+      t->pc1 = vtags[i->ty] * (uint64_t)0x0101010101010101u;
       t->x1 = vwhyref(V, i->d, vwhy(V, i) | OWN_FAR);
       break;
     case VO_FIND: {

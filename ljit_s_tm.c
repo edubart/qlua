@@ -1444,15 +1444,16 @@ EACHI(V_T)
 
 /* the items of the table in register t from index I5 plus KO on, up to that
    plus SC times register c (or a constant), are in its array part (X1) and all have
-   the tag B ('e': or its variant without bit 4) */
+   the tag that PC1 has 8 times ('e': or its variant without bit 4).  VSAME: how many
+   of 8 tags are the same, from the last one down */
+#define VSAME(w)	(__builtin_clzg((w), 64) >> 3)
 #define VALL(nm,t,c,N,M)  \
 JIT_STENCIL(nm##_5_##t##_##c) {  \
   const Table *h = PH(t);  \
   lua_Integer n = (N) * (lua_Integer)JIT_S32(SC);  \
   lua_Unsigned u = l_castS2U(JIT_KEYPLUS(I(5))) - 1u, v = u + l_castS2U(n);  \
-  uint64_t w, x = JIT_U32(B) * (uint64_t)0x0101010101010101u;  \
+  uint64_t w, x = JIT_U64(PC1);  \
   const lu_byte *p, *e;  \
-  __asm__("" : "+r"(x));  \
   if (jit_unlikely((l_castS2U(N) >= h->asize && !JIT_MUTATED("t2.val.count")) ||  \
                    (u >= h->asize && !JIT_MUTATED("t2.val.first")) ||  \
                    (v >= h->asize && !JIT_MUTATED("t2.val.last"))))  \
@@ -1462,9 +1463,8 @@ JIT_STENCIL(nm##_5_##t##_##c) {  \
   /* the last 8 (of fewer, those before the first: values and size are there) */  \
   __builtin_memcpy(&w, p + n - 7, 8);  \
   w = (w | (M)) ^ x;  \
-  if (jit_likely(n < 8)) w >>= (n ^ 7) * 8;  \
-  T2_X0IF(w != 0, "t2.val.tail")  \
-  if (jit_unlikely(n >= 8)) {  \
+  if (jit_unlikely(VSAME(w) <= n)) {  \
+    T2_X0IF(n < 8 || w != 0, "t2.val.tail")  \
     e = p + n + 1;  \
     T2_TAGS32(p, e, x, (M))  \
     for (; p < e - 8; p += 8) {  \
@@ -1478,18 +1478,17 @@ JIT_STENCIL(nm##_5_##t##_##c) {  \
 JIT_STENCIL(nm##_##t##_##c) {  \
   const Table *h = PH(t);  \
   lua_Unsigned u = (U), n = l_castS2U(N);  \
-  uint64_t w, x = JIT_U32(B) * (uint64_t)0x0101010101010101u;  \
+  uint64_t w, x = JIT_U64(PC1);  \
   const lu_byte *e;  \
-  __asm__("" : "+r"(x));  \
-  if (jit_unlikely((u >= h->asize && !JIT_MUTATED("t2.val.first1")) ||  \
+  if (jit_unlikely((!__builtin_constant_p(U) &&  \
+                    u >= h->asize && !JIT_MUTATED("t2.val.first1")) ||  \
                    (n >= h->asize - u && !JIT_MUTATED("t2.val.last1"))))  \
     JIT_GOTO(X1);  \
   e = getArrTag(h, u) + n;  \
   __builtin_memcpy(&w, e - 7, 8);  \
   w = (w | (M)) ^ x;  \
-  if (jit_likely(n < 8)) w >>= (n ^ 7) * 8;  \
-  T2_X0IF(w != 0, "t2.val.tail1")  \
-  if (jit_unlikely(n >= 8)) {  \
+  if (jit_unlikely(l_castS2U(VSAME(w)) <= n)) {  \
+    T2_X0IF(n < 8 || w != 0, "t2.val.tail1")  \
     const lu_byte *p = e - n;  \
     e++;  \
     T2_TAGS32(p, e, x, (M))  \
