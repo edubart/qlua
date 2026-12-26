@@ -4350,6 +4350,14 @@ static int vlibcode (VC *V, VR r, int d) {
              exititem(R, newitem(R, stidx("%s_%d_7", f->st, d)),
                       vcheckref(V, i));
     default:  /* a C function: the floats that are needed after it are saved */
+      if (f->how == 'm' && ISK(i->b) && knum(V, i->b) >= 1 && ispow2f(knum(V, i->b))) {
+        lua_Number m = knum(V, i->b);
+        if ((a = vfreg(V, i->a, 7)) < 0 ||
+            !(t = item(R, stidx("t2_fmodp_%d_%d", d, a)))) return 0;
+        memcpy(&t->pc0, &m, sizeof(m));
+        t->kc = poolf(R, 1 / m);
+        return 1;
+      }
       k = vfloats(V, r);
       if (i->b == 0) t = NULL;
       else if (ISK(i->b)) {
@@ -4360,11 +4368,9 @@ static int vlibcode (VC *V, VR r, int d) {
       }
       else if (vget(V, i->b, 7) < 0 || newitem(R, stidx("t2_vbits_5_7")) < 0) return 0;
       if ((a = vfreg(V, i->a, 7)) < 0 || !movereg(R, TY_FLT, 7, a)) return 0;
-      b = f->how == 'm' && ISK(i->b) && knum(V, i->b) != 0 && ispow2f(knum(V, i->b));
       if (!(t = item(R, stidx("t2_%s_%d", i->b == 0 ? "fcall1" : f->how != 'm' ?
-                              (f->x ? "vcallf_5" : "vcall2_5") : b ? "vcallp_5" : "vcallm_5", k)))) return 0;
+                              (f->x ? "vcallf_5" : "vcall2_5") : "vcallm_5", k)))) return 0;
       t->pc0 = ADDR(f->f);
-      if (b) t->kc = poolf(R, 1 / knum(V, i->b));
       return movereg(R, TY_FLT, d, 7);
   }
 }
