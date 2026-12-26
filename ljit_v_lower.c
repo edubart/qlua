@@ -186,7 +186,7 @@ static int visnext (const VC *V, VR r, const void *ex) {
 static int visfn (VC *V, int a) {
   VR r = V->st.s[a];
   void *ex = NULL;
-  const TRFact *f;
+  TRFact *f;
   int ty, opt;
   if (r == VDEAD) return 0;
   ty = r == 0 ? vsaw(V, V->st.era, a, &ex, &f, &opt) : VI(r = RD(a))->ty;

@@ -102,7 +102,7 @@ int varrive (VC *V, int pc) {
           vfall(V, b, V->st.block);
         }
       }
-      else if (p->cold && !vfact(V, (void *)(uintptr_t)vwaykey(V, V->f, pc)) &&
+      else if (p->cold && !vfactat(V, siteof(VF->code + pc, AT_WAY)) &&
                vclash(V, &V->st, &p->st, pc)) {
         VState st = V->st;
         V->st = p->st; vexit(V, pc, EX_GUARD); V->st = st;
@@ -747,7 +747,7 @@ static VR ventry (VC *V, VR q, int key, const TValue *o) {
 /* did a table at 'pc' have the other part, too? */
 static int vfailed (VC *V, const Instruction *pc) {
   const TRFact *f = vfact(V, pc);
-  return f && (f->here & OWN_SET);
+  return f && (f->failed & FAILED_PLACE);
 }
 
 /* a way to the next entry in a loop over 'next' with the slots from 'a' on: from the

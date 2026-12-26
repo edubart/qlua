@@ -123,13 +123,14 @@ static VR vclassfn (VC *V, VR t, const TString *key, int any) {
    layout; and if that failed too, whatever it has there */
 VR vmethod (VC *V, VR t, const TString *key) {
   const TRFact *f = vfact(V, VF->code + V->pc);
-  int here = f ? f->here : 0, again = here & OWN_AGAIN;
-  int onlyset = again && f->types == 0 && (here & (1 | OWN_SET | OWN_STUCK)) == OWN_SET;
+  int failed = f ? f->failed : 0, again = failed & FAILED_AGAIN;
+  int onlyplace = again && f->types == 0 &&
+                  (failed & (FAILED_OTHER | FAILED_PLACE | FAILED_STUCK)) == FAILED_PLACE;
   VR r;
   if (VI(t)->ty == TY_STR) return vstrself(V, key);
   if (!ISTAB(t)) return 1;
-  if (!again || (onlyset && VI(t)->ty == TY_TAB)) {
-    r = vclassfn(V, t, key, here & (OWN_AGAIN | OWN_EACH));
+  if (!again || (onlyplace && VI(t)->ty == TY_TAB)) {
+    r = vclassfn(V, t, key, failed & (FAILED_AGAIN | FAILED_EARLY));
     if (V->R->why == NULL || VI(t)->ty != TY_TAB) return r;
   }
   if (VI(t)->ty != TY_TAB) return (VR)!fail(V->R, "v:method");
@@ -506,7 +507,7 @@ static int vcallees (VC *V, int pc, VR fn, LClosure **c, int *isnew) {
   int n = 0;
   *isnew = 1;
   for (; f < e && VI(fn)->op != VO_FUN; f++)
-    if (f->callee && f->key == VF->code + pc &&
+    if (f->callee && f->at.pc == VF->code + pc &&
         (c[n] = luaJ_keptfn(V->R->L, f->callee)) != NULL) {
       *isnew &= (cl != NULL && cl->p != f->callee);
       n++;

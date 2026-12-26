@@ -64,34 +64,43 @@ int vfreg (VC *V, VR v, int scr) {
   return vget(V, v, scr);
 }
 
+/* a new exit with 'sn', or NULL */
+static Exit *newexit (VC *V, int sn, int kind) {
+  TR *R = V->R;
+  Exit *x;
+  GROW(R, R->exits, R->nexits, R->maxexits, Exit, NULL)
+  x = &R->exits[R->nexits];
+  memset(x, 0, sizeof(*x));
+  x->kind = kind; x->pc = V->sn[sn].pc; x->item = -1;
+  x->sn = sn; x->check = -1;
+  return x;
+}
+
 /* the exit with 'sn' */
 Ref vexitref (VC *V, int sn, int kind) {
   TR *R = V->R;
   Exit *x;
-  VSnap *s = &V->sn[sn];
-  if (kind == EX_GUARD && s->x >= 0) return ref(K_EXIT, s->x);
-  GROW(R, R->exits, R->nexits, R->maxexits, Exit, ref(K_EXIT, -1))
-  x = &R->exits[R->nexits];
-  memset(x, 0, sizeof(*x));
-  x->kind = kind; x->pc = s->pc; x->item = -1;
-  x->sn = sn; x->pushed = R->pop;
-  if (kind == EX_GUARD) s->x = R->nexits;
+  if (kind == EX_GUARD && V->sn[sn].x >= 0) return ref(K_EXIT, V->sn[sn].x);
+  if ((x = newexit(V, sn, kind)) == NULL) return ref(K_EXIT, -1);
+  x->pushed = R->pop;
+  if (kind == EX_GUARD) V->sn[sn].x = R->nexits;
   return ref(K_EXIT, R->nexits++);
 }
 
 /* the way out with 'sn' for a check or a way that failed: it says which one it was */
-Ref vwhyref (VC *V, int sn, uint64_t why) {
+Ref vfailref (VC *V, int sn, TRCheck c) {
   TR *R = V->R;
+  TRVer *v = R->v;
   int k;
   Exit *x;
-  if (why == 0) return ref(K_EXIT, -1);
   for (k = R->nexits - 1; k >= 0 && k > R->nexits - 8; k--)
-    if (R->exits[k].why == why && R->exits[k].sn == sn) return ref(K_EXIT, k);
-  GROW(R, R->exits, R->nexits, R->maxexits, Exit, ref(K_EXIT, -1))
-  x = &R->exits[R->nexits];
-  memset(x, 0, sizeof(*x));
-  x->kind = EX_GUARD; x->pc = V->sn[sn].pc; x->item = -1;
-  x->sn = sn; x->why = why;
+    if (R->exits[k].check >= 0 && R->exits[k].sn == sn &&
+        samecheck(&v->checks[R->exits[k].check], &c)) return ref(K_EXIT, k);
+  GROW(R, v->checks, v->ncheck, v->maxcheck, TRCheck, ref(K_EXIT, -1))
+  v->checks[v->ncheck] = c;
+  x = newexit(V, sn, EX_GUARD);
+  if (x == NULL) return ref(K_EXIT, -1);
+  x->check = v->ncheck++;
   return ref(K_EXIT, R->nexits++);
 }
 
@@ -185,10 +194,10 @@ static int vexitcode (VC *V, Exit *x) {
   Item *t;
   x->item = R->nitems;
   R->pc = R->h;
-  if (x->why) {
+  if (x->check >= 0) {
     Ref on = vexitref(V, x->sn, EX_GUARD);
     if (on.v < 0 || !(t = item(R, JIT_ST_tr_why))) return 0;
-    t->pc0 = x->why; t->pc1 = ADDR(&R->r->why); t->target = on;
+    t->pc0 = (uint64_t)x->check; t->pc1 = ADDR(&R->r->failed); t->target = on;
     return 1;
   }
   for (j = 0; j < s->n; j++) {
@@ -500,6 +509,7 @@ static int vallcode (VC *V, const VIns *i) {
   static const char *const names[3][2] = {  /* [][known] */
     {"tm_vall%e_5_%a7_%c", "tm_vall%e_5_%a7_k"}, {"tm_vall%e1_5_%a7_%c", "tm_vall%e_5_%a7_k"},
     {"tm_vall%e0_%a7_%c", "tm_vall%e0_%a7_k"}};
+  TRCheck c = vcheckof(V, i);
   Item *t;
   if (!first && !(i->b ? vinreg(V, i->b, ISCR) :
                          kitem(R, stidx("t2_imov_%d_k", ISCR), pooli(R, 0)))) return 0;
@@ -508,7 +518,9 @@ static int vallcode (VC *V, const VIns *i) {
   if (known) t->kc = pooli(R, KINT(i->c));
   t->ko = (uint32_t)(i->k & 255); t->a = (uint32_t)(i->k >> 8);
   t->pc1 = vtags[i->ty] * (uint64_t)0x0101010101010101u;
-  t->x1 = vwhyref(V, i->exit, vwhy(V, i) | OWN_FAR); t->x0 = vcheckref(V, i);
+  t->x0 = vcheckref(V, i);
+  c.expected = FAILED_EARLY;
+  t->x1 = vfailref(V, i->exit, c);
   return 1;
 }
 
@@ -870,8 +882,9 @@ static int vblockcode (VC *V, int b, int *next) {
   switch (B->term) {
     case VT_EXIT: {
       const VSnap *s = &V->sn[B->snap];
-      return jump(R, B->kind != EX_GUARD ? vexitref(V, B->snap, B->kind) :
-                     vwhyref(V, B->snap, vwaykey(V, s->f, s->pc)));
+      TRCheck way = {siteof(V->fr[s->f].code + s->pc, AT_WAY), -1, FAILED_OTHER, 0};
+      return jump(R, B->kind != EX_GUARD ? vexitref(V, B->snap, B->kind)
+                                         : vfailref(V, B->snap, way));
     }
     case VT_T1: *next = to; return 1;
     case VT_LAST: return 1;

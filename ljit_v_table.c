@@ -294,7 +294,7 @@ void vitemchk (VC *V, VR t, VPlace *P, int *pty) {
   const TRFact *far = vfact(V, VF->code + V->pc);
   int ty = *pty, sub, l = b ? vinduct(V, b, &inv, &sub) : 0;
   VR in;
-  if (far && far->here & OWN_EACH) l = 0;
+  if (far && far->failed & FAILED_EARLY) l = 0;
   if (l && vdom(V, VI(t)->block, V->lp[l].pre) &&
       (!vkills(V, l, VK_TAG(ty)) || luaJ_mutated("t2.val.all"))) {  /* all of the loop at once */
     VLoop *L = &V->lp[l];
@@ -331,8 +331,8 @@ static void vrawget (const Table *h, const TValue *k, TValue *o) {
 
 /* did a value of any type have several types at this instruction? */
 int vseveral (VC *V) {
-  const TRFact *f = vfact(V, (const void *)(uintptr_t)(ADDR(VF->code + V->pc) | OWN_ANY));
-  return f && (f->here & OWN_AGAIN);
+  const TRFact *f = vfactat(V, siteof(VF->code + V->pc, AT_OPERAND));
+  return f && (f->failed & FAILED_AGAIN);
 }
 
 /* 'r' as a value of any type, in a spare slot */
@@ -356,7 +356,7 @@ static GCObject *vseenobj (VC *V, VR r) {
 
 /* t[i], where i is a string or an object; 'v': the value to be stored, or 0 */
 static VR vkeyed (VC *V, VR t, VR i, VR v) {
-  TRFact *f = (TRFact *)(uintptr_t)vfact(V, VF->code + V->pc);
+  TRFact *f = vfact(V, VF->code + V->pc);
   Table *h = (Table *)V->ex[t];
   int ty = VI(i)->ty, k;
   GCObject *obj;
@@ -465,7 +465,10 @@ static void vputitem (VC *V, VR t, VR b, lua_Integer k, VR v, int ty) {
   const TRFact *f = vfact(V, VF->code + V->pc);
   VPlace P;
   VR sn;
-  if (f && (f->here & (OWN_SET | OWN_AGAIN))) { vsetany(V, t, b, 0, (int)k, v); return; }
+  if (f && (f->failed & (FAILED_PLACE | FAILED_AGAIN))) {
+    vsetany(V, t, b, 0, (int)k, v);
+    return;
+  }
   if (ty == TY_NIL) {
     vnometa(V, t, TM_NEWINDEX);
     if (vt == TY_NIL) { WORLD(VO_BOUND, 0, t, b, (int)k - 1); ty = 0; }
@@ -539,7 +542,7 @@ static int vitemtype (VC *V, VR t, VR b, lua_Integer k, int store, TValue *o) {
     if (ty == 0 && !store) ty = vsuchitem(V, t, 0, o);
   }
   else if (store && f == NULL && vappends(V, t, b, k)) ty = 0;
-  ty = vexpect(V, VF->code + V->pc, ty);
+  ty = vexpect(vfact(V, VF->code + V->pc), ty);
   if (!store && ty == 0 && f == NULL && b && vinduct(V, b, &inv, &sub))
     ty = TY_FLT;  /* (a table that a loop goes through will have items) */
   return ty;
@@ -556,11 +559,11 @@ static VR vmanyitem (VC *V, VR t, VR b, lua_Integer k, int is, int ty, TValue *o
 
 /* t[i], or 'v' is stored there */
 VR vitem (VC *V, VR t, VR i, VR v) {
-  TRFact *f = (TRFact *)(uintptr_t)vfact(V, VF->code + V->pc);
+  TRFact *f = vfact(V, VF->code + V->pc);
   TValue o;
   lua_Integer k;
   VR b, r;
-  int ty, own = f ? f->here : 0;
+  int ty, failed = f ? f->failed : 0;
   if (!ISTAB(t)) return 1;
   if (ISNUM(i)) i = vtoint(V, i);
   if (V->R->why) return 1;
@@ -570,26 +573,26 @@ VR vitem (VC *V, VR t, VR i, VR v) {
   if (v && VI(v)->ty == TY_WAYS) { vsetany(V, t, b, 0, (int)k, v); return 0; }
   ty = vitemtype(V, t, b, k, v != 0, &o);
   if (v) {
-    if (ty == 0 || (own & 9) || (k == 1 && b && VI(b)->op == VO_LEN))
+    if (ty == 0 || (failed & FAILED_TYPE) || (k == 1 && b && VI(b)->op == VO_LEN))
       ty = TY_NIL;  /* (it was not there once, or never is) */
     else if (ISNUM(v) && ISNUMTY(ty) && VI(v)->ty != ty) ty = TY_MIX;
     vputitem(V, t, b, k, v, ty);
     return 0;
   }
-  if (own & (9 | OWN_AGAIN)) {  /* 'types': those that were seen */
+  if (failed & (FAILED_TYPE | FAILED_AGAIN)) {  /* 'types': those that were seen */
     int is;
     if (ty) f->types |= ty == TY_MIX ? 1 << TY_INT | 1 << TY_FLT : 1 << ty;
     is = vonetype(f->types);
-    if ((own & OWN_AGAIN) && is < TY_OPT) is = TY_WAYS;
+    if ((failed & FAILED_AGAIN) && is < TY_OPT) is = TY_WAYS;
     if (is >= TY_OPT) return vmanyitem(V, t, b, k, is, ty, &o);
     if (is) ty = is;
   }
-  if (ISNUMTY(ty) && (own & (9 | OWN_SET)) == 1) {
+  if (ISNUMTY(ty) && (failed & (FAILED_TYPE | FAILED_PLACE)) == FAILED_OTHER) {
     VR sn = vsnapnow(V);
     r = append(V, VO_GETA, ty, t, b, 0, (int)k, V->st.block);
     VI(r)->exit = sn;
   }
-  else if (ty == 0 || ty == TY_NIL || (own & 9) ||
+  else if (ty == 0 || ty == TY_NIL || (failed & FAILED_TYPE) ||
            (!ttisnil(&o) && ((const Table *)V->ex[t])->asize == 0))  /* (in the hash part) */
     r = vany(V, t, b, 0, (int)k, ty ? ty : TY_FLT);
   else {
@@ -745,19 +748,21 @@ static VR vanyfield (VC *V, VR t, VR key, TRFact *f) {
 /* the same for the field of this instruction, once its layout did not tell */
 VR vanynamed (VC *V, VR t, const TString *key) {
   V->R->why = NULL;
-  return vanyfield(V, t, vkname(V, key), (TRFact *)(uintptr_t)vfact(V, VF->code + V->pc));
+  return vanyfield(V, t, vkname(V, key), vfact(V, VF->code + V->pc));
 }
 
 /* Is field 'key' of 't' read or stored at the place that was seen?  If there were other
    layouts ('f') the key may still be there ('vnamed', VO_KEY), unless that failed, too
-   (or did for three keys of 't': its 'moved' counts them); 'any': or else ('f->here') */
+   (or did for three keys of 't': its 'moved' counts them); 'any': or else ('f->failed') */
 static int vfixed (VC *V, VR t, const TString *key, const TRFact *f, int any) {
   Table *h = (Table *)V->ex[t];
   const TValue *o;
   if (h == NULL || ISFRESH(t)) return h != NULL;
-  if (f && (f->here & (OWN_SET | OWN_EACH)) &&  /* what fails here will for its other keys */
-      (VI(t)->moved == 0 || ((f->here & OWN_SET) && VI(t)->moved < 3))) VI(t)->moved++;
-  if ((f && (f->here & any)) || VI(t)->moved > 2) return 0;
+  /* what fails here will for its other keys */
+  if (f && (f->failed & (FAILED_PLACE | FAILED_EARLY)) &&
+      (VI(t)->moved == 0 || ((f->failed & FAILED_PLACE) && VI(t)->moved < 3)))
+    VI(t)->moved++;
+  if ((f && (f->failed & any)) || VI(t)->moved > 2) return 0;
   if (!VI(t)->moved) return 1;
   o = vseenkey(V, h, key);
   return V->R->why == NULL && !isempty(o);
@@ -767,7 +772,8 @@ static int vfixed (VC *V, VR t, const TString *key, const TRFact *f, int any) {
    tell (a dead key) */
 VR vgetfield (VC *V, VR t, const TString *key) {
   if (V->R->why || !ISTAB(t)) return 1;
-  if (vfixed(V, t, key, vfact(V, VF->code + V->pc), OWN_SET | OWN_AGAIN | 1)) {
+  if (vfixed(V, t, key, vfact(V, VF->code + V->pc),
+             FAILED_PLACE | FAILED_AGAIN | FAILED_OTHER)) {
     VR r = vnamed(V, t, key, 0, 0);
     if (V->R->why == NULL) return r;
   }
@@ -779,7 +785,7 @@ VR vgetfield (VC *V, VR t, const TString *key) {
 void vsetfield (VC *V, VR t, const TString *key, VR v) {
   const TRFact *f = vfact(V, VF->code + V->pc);
   if (V->R->why || !ISTAB(t)) return;
-  if (VISEVENT(key) || vfixed(V, t, key, f, OWN_SET)) {
+  if (VISEVENT(key) || vfixed(V, t, key, f, FAILED_PLACE)) {
     (void)vnamed(V, t, key, v, 0);
     return;
   }
@@ -799,7 +805,7 @@ static int vfieldplace (VC *V, VR t, const TString *key, VR guard, VPlace *P) {
   Table *h = (Table *)V->ex[t];
   const TValue *o;
   if (h != NULL && !isabstkey(o = vseenkey(V, h, key)) && !ISFRESH(t) &&
-      (VI(t)->moved || (f && (f->here & OWN_EACH)) || luaJ_givelid(V->R->L, h) == 0))
+      (VI(t)->moved || (f && (f->failed & FAILED_EARLY)) || luaJ_givelid(V->R->L, h) == 0))
     guard = WORLDG(VO_KEY, 0, t, vkname(V, key), (int)BARE(nodenc(h, o)), guard);
   else if (!vlayout(V, t, &guard)) return 0;
   else o = vseenkey(V, h, key);
@@ -847,11 +853,11 @@ VR vnamed (VC *V, VR t, const TString *key, VR v, VR guard) {
   if (isabstkey(P.seen)) return vinherit(V, t, key);
   vnametypes(V, key, 1 << ty);
   if (!ISFRESH(t)) {
-    if (v && f && (f->here & (1 | OWN_AGAIN)))
+    if (v && f && (f->failed & (FAILED_OTHER | FAILED_AGAIN)))
       ty = 0;  /* (it was another each time) */
     else if (P.off < VFIELD / 2)
       ty = (v && VI(v)->ty == TY_MIX && ISNUMTY(ty)) ? TY_MIX :
-           vexpect(V, VF->code + V->pc, ty);
+           vexpect(vfact(V, VF->code + V->pc), ty);
     vcheckat(V, &P, &ty);
     if (v && (ty == 0 || ty == TY_NIL))  /* the key may be dead */
       P.guard = vemit(V, VO_TAG, TY_STR, P.base, 0, 0, P.off + (int)offsetof(Node, u.key_tt),
@@ -869,7 +875,7 @@ static int vupslot (const VC *V, int n, const TValue *o) {
   const TRFact *f = vfact(V, VF->code + V->pc);
   const TValue *base = s2v(V->R->base);
   int i = 0;
-  if (f && (f->here & 1) && q->upvalues[n].instack)
+  if (f && (f->failed & FAILED_OTHER) && q->upvalues[n].instack)
     for (; i < p->sizep; i++) if (p->p[i] == q) return q->upvalues[n].idx;
   return (o >= base && o < s2v(V->R->base + p->maxstacksize)) ?
          (int)((const StackValue *)o - V->R->base) : -1;
@@ -900,7 +906,8 @@ VR vupval (VC *V, int n, VR v) {
     }
     UPAT(VO_NUPS, 0, a, 0);
   }
-  ty = (v && VI(v)->ty == TY_MIX && ISNUMTY(ty)) ? TY_MIX : vexpect(V, VF->code + V->pc, ty);
+  ty = (v && VI(v)->ty == TY_MIX && ISNUMTY(ty)) ? TY_MIX :
+       vexpect(vfact(V, VF->code + V->pc), ty);
   if (v && ty != TY_MIX) v = vonlyflt(V, v);
   if (ty == 0 || (v && V->f > 0 && ISPTR(VI(v)->ty))) {  /* (the barrier) */
     V->R->why = "v:upvalue"; return 1;

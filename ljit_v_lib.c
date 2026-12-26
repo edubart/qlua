@@ -224,7 +224,7 @@ static VR vbyteopt (VC *V, VR s, VR i) {
   const TRFact *f = vfact(V, VF->code + V->pc);
   Instruction c = VF->code[V->pc];
   VR len = vstrlen(V, s), p, is;
-  if (f == NULL || !(f->here & 1) || GET_OPCODE(c) != OP_CALL || GETARG_C(c) == 0)
+  if (f == NULL || !(f->failed & FAILED_OTHER) || GET_OPCODE(c) != OP_CALL || GETARG_C(c) == 0)
     return vbyte(V, s, i);  /* (all results: it would give none) */
   i = ISK(i) && KINT(i) < 0 ? varith(V, VO_ADD, len, i) : vaddk(V, i, -1);
   PURE(VO_GE, 0, i, vkint(V, 0), 0);
@@ -276,7 +276,7 @@ static VR vfloordiv (VC *V, VR x) {
   const VIns *i = VI(x), *b = VI(i->b);
   VR y, a;
   lua_Integer n;
-  if (i->op != VO_DIV || VI(i->a)->op != VO_I2F || (f && (f->here & 1))) return 0;
+  if (i->op != VO_DIV || VI(i->a)->op != VO_I2F || (f && (f->failed & FAILED_OTHER))) return 0;
   a = VI(i->a)->a;
   if (b->op == VO_K && lua_numbertointeger(knum(V, i->b), &n) && n > 0 && fitsf(n) &&
       cast_num(n) == knum(V, i->b)) y = vkint(V, n);
@@ -418,7 +418,7 @@ static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int
   Instruction next;
   VR a[10], r, sn;
   const TRFact *b = vfact(V, VF->code + pc);
-  if (b && (b->here & 9)) return fail(V->R, "v:failed");  /* (other types) */
+  if (b && (b->failed & FAILED_TYPE)) return fail(V->R, "v:failed");  /* (other types) */
   if (want < 0) {  /* (how many is known only of some) */
     if (t != f->st && !own && !(f->st[2] == '\0' && n > 1 && vonecap(V, arg[1])))
       return fail(V->R, "v:arguments");
@@ -470,7 +470,7 @@ static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int
     }
     if (*t == 'n') {
       const TValue *o = frameval(V->R, to);
-      ty = vexpect(V, VF->code + pc, o && ttisfloat(o) ? TY_FLT : TY_INT);
+      ty = vexpect(vfact(V, VF->code + pc), o && ttisfloat(o) ? TY_FLT : TY_INT);
     }
     V->st.s[to + j] = vtmp(V, r, j + 1, ty, sn);
     if (t[1]) t++;

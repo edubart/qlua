@@ -81,42 +81,47 @@
 #define ISCR	5	/* the scratch register of integers: for the items of one
 			   instruction, up to a call */
 
-/* 'why' says which check failed: the address of its instruction, and in the last two
-   bits what it expected; or a SlotWhy; with these: */
-#define OWN_SLOT	((uint64_t)1 << 63)	/* a SlotWhy; in the key of a fact: the
-				   register of bit 48 on, before the instruction */
+/* where a check is, and so what a failed one teaches: the same in all versions and
+   regions.  part: the register of that function before the instruction 'pc' (-1: the
+   function itself), or: */
+#define AT_VALUE	(-2)	/* what the instruction does or gives */
+#define AT_OPERAND	(-3)	/* the type of its operand that had several */
+#define AT_WAY		(-4)	/* no check: a rare way to there */
+typedef struct TRSite { const Instruction *pc; int part; } TRSite;
 
-#define OWN_WAY		((uint64_t)1 << 60)	/* no check: a rare way to there */
-#define OWN_FAR		((uint64_t)1 << 59)	/* a loop does not reach all of its items */
-#define OWN_ANY		((uint64_t)1 << 47)	/* the type of a value that had several */
+/* a check: 'failed' of a fact gets the bit of what it expected: */
+#define FAILED_OTHER	1	/* no number; or it has no type */
+#define FAILED_INT	(1 << TY_INT)
+#define FAILED_FLT	(1 << TY_FLT)
+#define FAILED_NUM	8	/* a number of either type, or one of several types */
+#define FAILED_TYPE	(FAILED_OTHER | FAILED_NUM)
+#define FAILED_PLACE	32	/* a field where it was seen; an item that exists */
+#define FAILED_EARLY	128	/* all items of a loop, before it; a layout */
+/* or, when that was known: */
+#define FAILED_AGAIN	16
+#define FAILED_STUCK	64	/* nothing that was tried helped */
+typedef struct TRCheck {
+  TRSite at;
+  short slot;          /* in the region's frame: what is there then had another type;
+                          or -1 */
+  unsigned char expected;  /* the bit */
+  unsigned char ty;    /* of a slot: the type that it did not have, or 0 */
+} TRCheck;
 
-/* bits of TRFact.here, after those for what was expected */
-#define OWN_AGAIN	16
-
-#define OWN_SET		32	/* a store may be of any item */
-#define OWN_STUCK	64	/* nothing that was tried helped */
-#define OWN_EACH	128	/* each item is checked when the loop gets there */
-
+/* what checks at one site have taught */
 typedef struct TRFact {
-  const void *key;     /* the place of the check: 'why' without what was expected */
-  const Proto *callee; /* the CALL at 'key' was once of this one (a fact of its own
+  TRSite at;
+  const Proto *callee; /* the CALL there was once of this one (a fact of its own
                           for each; only compared); else NULL */
+  int ncallee;         /* how often that was new */
+  int failed;          /* the bits above */
   uint32_t tag;        /* 0x100 and the tag that was there last, or 0 */
-  int types;           /* of a slot: the types that it did not have, or had */
-  int here;            /* see above; of a 'callee': how often it was new */
+  int types;           /* the types that it had, or that a slot did not have */
 } TRFact;
 
 #define MAXCALLEE	4	/* functions to choose among at a CALL */
 #define MAXFAILED	12
 #define MAXSEEN	32	/* (the last one is for all others: NEVERSEEN) */
-
-/* what fails at a check of a slot */
-typedef struct SlotWhy {
-  struct SlotWhy *next;
-  uint64_t key;        /* of the fact ('vslotkey') */
-  int slot;            /* in the region's frame */
-  int bit, ty;         /* the bit of 'here'; the type that it did not have, or 0 */
-} SlotWhy;
 
 /* one compiled version of a region */
 typedef struct TRVer {
@@ -125,13 +130,13 @@ typedef struct TRVer {
   size_t size;
   struct TRGuard *guards;
   struct VTpl *tpls;
-  SlotWhy *whys;
+  TRCheck *checks; int ncheck, maxcheck;  /* those of its exits */
   int nseen;
   unsigned long seen[MAXSEEN];  /* 'luaJ_changes' when all that leads to a
                                    method was looked at */
   int nfailed;
-  struct { uint64_t why; int tag, n; } failed[MAXFAILED];  /* its checks: with what
-                                   tag last, and how often */
+  struct { int check, tag, n; } failed[MAXFAILED];  /* which ones, with what tag last,
+                                   and how often */
   int nfact;
   TRFact fact[1];      /* [nfact]: what it was compiled with */
 } TRVer;
@@ -183,7 +188,7 @@ typedef struct Exit {
   int sn;              /* its 'VSnap' */
   int pushed, item;
   int room;            /* for a lack of CallInfos or stack slots, maybe (NEEDROOM) */
-  uint64_t why;        /* the check that comes here, to be learned */
+  int check;           /* that comes here, of the version's, or -1 */
 } Exit;
 
 enum { EX_T1, EX_INTERP, EX_GUARD };
@@ -295,7 +300,7 @@ typedef struct VIns {
   VR prev, next;       /* one with this operation; in its block */
   VR block;
   int k;
-  int from;            /* of a check: see 'vwhy' */
+  int from;            /* of a check: see 'vcheckof' */
 } VIns;
 
 typedef struct VBlock {
@@ -600,7 +605,7 @@ enum { VB_TABLE = -1, VB_WATCH = -2 };  /* else: the number of an upvalue */
 #define VNOLOC	(-1000)
 #define VSPILL	(-999)	/* in memory, still without a slot */
 #define INMEM(r)	((r) && !VHASREG(r))
-#define vcheckref(V,i)	vwhyref(V, (i)->exit, vwhy(V, i))
+#define vcheckref(V,i)	vfailref(V, (i)->exit, vcheckof(V, i))
 
 
 /* ljit_v.c */
@@ -613,14 +618,15 @@ V_FUNC int usesfn (TR *R, const Proto *p);
 V_FUNC const TValue *frameval (TR *R, int s);
 V_FUNC void freever (struct JitState *js, TRVer *v);
 V_FUNC TRVer *newver (lua_State *L, const JitT2Ref *r, const TRGuard *g);
-V_FUNC const TRFact *vfact (const VC *V, const void *key);
-V_FUNC int vexpect (const VC *V, const void *key, int ty);
-V_FUNC uint64_t vwaykey (const VC *V, int f, int pc);
+V_FUNC TRFact *vfactat (const VC *V, TRSite at);
+V_FUNC TRFact *vfact (const VC *V, const Instruction *pc);
+V_FUNC int vexpect (const TRFact *f, int ty);
+V_FUNC TRSite siteof (const Instruction *pc, int part);
 V_FUNC int vnolearn (const TRFact *f);
 V_FUNC int voptseen (int seen);
-V_FUNC int vsaw (const VC *V, int e, int s, void **ex, const TRFact **f, int *opt);
+V_FUNC int vsaw (const VC *V, int e, int s, void **ex, TRFact **f, int *opt);
 V_FUNC int vanyto (VC *V, VR r, int b);
-V_FUNC uint64_t vwhy (const VC *V, const VIns *i);
+V_FUNC TRCheck vcheckof (const VC *V, const VIns *i);
 
 
 /* ljit_v_scan.c */
@@ -828,7 +834,7 @@ V_FUNC int vget (VC *V, VR v, int d);
 V_FUNC int vireg (VC *V, VR v, int scr);
 V_FUNC int vfreg (VC *V, VR v, int scr);
 V_FUNC Ref vexitref (VC *V, int sn, int kind);
-V_FUNC Ref vwhyref (VC *V, int sn, uint64_t why);
+V_FUNC Ref vfailref (VC *V, int sn, TRCheck c);
 V_FUNC int vtoslot (VC *V, VR v, int slot);
 V_FUNC int vcode (VC *V);
 

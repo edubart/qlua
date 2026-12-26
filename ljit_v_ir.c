@@ -262,7 +262,7 @@ static VR vloopphi (VC *V, VLoop *L, int s) {
    they are asked for the first time */
 VR vrd (VC *V, VState *q, int s) {
   VR r = q->s[s];
-  const TRFact *b;
+  TRFact *b;
   void *ex;
   int e, ty, opt;
   if (r == VDEAD) return (VR)!vfull(V, "v:dead");
@@ -315,14 +315,13 @@ VR vrd (VC *V, VState *q, int s) {
 
 VR vnotany (VC *V, int s) {
   VR r = RDS(s), any = r, sn;
-  const void *key = (const void *)(uintptr_t)(ADDR(VF->code + V->pc) | OWN_ANY);
   const TRFact *f;
   int ty = V->ity[r], j;
   if (VI(r)->ty != TY_WAYS || V->R->why) return r;
-  if ((f = vfact(V, key)) != NULL) {
+  if ((f = vfactat(V, siteof(VF->code + V->pc, AT_OPERAND))) != NULL) {
     TValue u;
     settt_(&u, cast_byte(f->tag));
-    ty = (f->here & OWN_AGAIN) ? 0 : vexpect(V, key, vtypeof(&u));
+    ty = (f->failed & FAILED_AGAIN) ? 0 : vexpect(f, vtypeof(&u));
   }
   else if (ty == 0) ty = TY_FLT;  /* (it will tell) */
   if (ty == 0) { V->R->why = "v:any"; return 1; }
@@ -577,7 +576,7 @@ static VR vouter (VC *V, VR r, int want) {
   for (k = V->chain[VO_IS]; k; k = VI(k)->prev)
     if (VI(k)->a == r && vdom(V, VI(k)->block, V->st.block)) return VI(k)->b;
   if (!want || !V->cur || V->bl[VI(r)->block].loop || !ttisinteger(o) || ivalue(o) <= 0 ||
-      (f && (f->here & 1))) return r;
+      (f && (f->failed & FAILED_OTHER))) return r;
   k = vkint(V, ivalue(o));
   if (!luaJ_mutated("t2.val.outer")) PURE(VO_IS, TY_INT, r, k, 0);
   return k;
