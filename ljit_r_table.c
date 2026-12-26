@@ -1016,12 +1016,13 @@ static void newtpl (JitCtx *J, int pc) {
       const TValue *key = luaJ_k(J, GETARG_B(i));
       TValue one;
       setivalue(&one, 1);
-      if (TESTARG_k(i) && ttisnil(luaJ_k(J, GETARG_C(i))) &&
-          !luaJ_mutated("t1.newtpl.nil")) continue;  /* no key */
       if (q < end || (!TESTARG_k(i) && GETARG_C(i) == r) ||
           strncmp(getshrstr(tsvalue(key)), "__", 2) == 0 ||
-          !tagisempty(luaH_getshortstr(&tpl->t, tsvalue(key), &one)))
+          (!tagisempty(luaH_getshortstr(&tpl->t, tsvalue(key), &one)) &&
+           !luaJ_mutated("t1.newtpl.twice")))
         break;
+      if (TESTARG_k(i) && ttisnil(luaJ_k(J, GETARG_C(i))) &&
+          !luaJ_mutated("t1.newtpl.nil")) continue;  /* no key */
       setivalue(&one, 1);
       luaH_set(J->L, &tpl->t, key, &one);  /* (there is room) */
       J->pcinfo[q].tpl = tpl;
