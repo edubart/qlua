@@ -31,6 +31,11 @@ local function tree (i) return shape(i, i % 2 == 0 and {key = i} or nil, i) end
 
 run("integers", hot, sum, int, none)
 run("floats", hot, sum, function(i) return shape(i + 0.5, nil, i) end, none)
+run("either number", hot, sum, function(i) return shape(i * 0.5, nil, i) end,
+    function(ts) ts[3] = shape(7, nil, 4) end)
+run("numbers, then a string", hot, "last = o.key " .. sum,
+    function(i) return shape(i % 3 == 0 and i or i + 0.5, nil, i) end,
+    function(ts) ts[3] = shape("7", nil, 4) end)
 run("strings", hot, "last = o.key s = s + #o.key ", function(i) return shape("k" .. i, nil, i) end, none)
 run("long strings", hot, "last = #o.key s = s + #o.key ",
     function(i) return shape(("k"):rep(i % 2 == 0 and 50 or 5), nil, i) end, none)
@@ -106,6 +111,8 @@ local function store (body, ...)
   return r
 end
 run("the same", store, "s = s * 0.5 + o.key o.key = i s = s + o.key ")
+run("either number stored", store, "s = s * 0.5 + o.key o.key = i * 0.5 s = s + o.key o.key = i s = s * 0.5 + o.key + o.key // 2 p.key = i + 0.5 s = s + o.key ")
+run("either number by another name", store, "s = s * 0.5 + o.key p.key = i s = s + o.key p.key = i + 0.5 s = s + o.key // 1 ")
 run("alias", store, "s = s * 0.5 + o.key p.key = i s = s + o.key ")
 run("known node", store, "local q = {key = i, w = i} for j = 1, 2 do s = s * 0.5 + o.key q.key = j ts[1].key = q.key s = s + o.key + q.key end ")
 run("by a variable", store, "s = s * 0.5 + o.key p[k] = i s = s + o.key ", "key")

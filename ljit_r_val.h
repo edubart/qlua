@@ -1945,10 +1945,11 @@ static VR vfound (VC *V, VR t, VR key, int ty) {
   if (opt) is = TAGGED(VO_ATIS, TY_INT, node, t, ty -= TY_OPT);
   else {
     vemit(V, VO_ATTAG, ty, node, 0, 0, ty,  /* (see 'vnumtag') */
-          ISNUMTY(ty) && !luaJ_mutated("t2.val.findnum") ? VK_TAGS : VK_TAG(ty));
+          (ISNUMTY(ty) || ty == TY_MIX) && !luaJ_mutated("t2.val.findnum") ? VK_TAGS : VK_TAG(ty));
     if (!luaJ_mutated("t2.val.findfloor")) V->floor = V->at;
   }
-  r = vload(V, ty, node, 0, 0, mem);
+  r = ty == TY_MIX ? vnumber(V, node, 0, VFIELD, VFIELD, mem) :  /* (no store uses 'node') */
+      vload(V, ty, node, 0, 0, mem);
   V->floor = 0;
   return opt ? append(V, VO_OPT, TY_OPT, r, is, 0, 0, V->st.block) : r;
 }
@@ -2019,7 +2020,7 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
   else if (some != seen) ty += TY_OPT;
   if (f) f->slot = (short)seen;
   if (ISK(key) && strisshr((const TString *)V->ex[key]) && !(seen >> TY_POS & 1) &&
-      ty != TY_NIL && ty != TY_MIX && ty != TY_BOOL && ty != TY_WAYS &&
+      ty != TY_NIL && ty != TY_BOOL && ty != TY_WAYS &&
       (h == NULL ? ty != TY_FN && ty != TY_CFN :  /* (methods are inherited, most often) */
        known && (ttisnil(o) ||  /* (it does not inherit it) */
                  !isempty(luaH_Hgetshortstr((Table *)(uintptr_t)h, tsvalue(&k))))) &&
