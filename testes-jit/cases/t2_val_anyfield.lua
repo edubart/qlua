@@ -46,3 +46,31 @@ for i = 1, 9 do fs[i] = load("return function (x) return x + " .. i .. " end")()
 local s = 0
 for i = 1, 90 do s = s + map({1, 2, 3}, fs[i % 9 + 1]) end
 print(s)
+-- methods of objects of many classes and layouts, and of none
+do
+  local cs = {}
+  for c = 1, 7 do
+    local C = {}; C.__index = C
+    C.get = load("return function (o, x) return x + " .. c .. " end")()
+    cs[c] = C
+  end
+  cs[8] = setmetatable({}, cs[1]); cs[8].__index = cs[8]  -- (one level more)
+  local os = {}
+  for i = 1, 40 do
+    local o = i % 9 == 0 and {get = cs[2].get} or setmetatable({}, cs[i % 8 + 1])
+    for k = 1, i % 5 do o["f" .. k] = k end
+    os[i] = o
+  end
+  local function run (os, n)
+    local s = 0
+    for i = 1, n do local o = os[i % #os + 1]; s = s + o:get(i) end
+    return s
+  end
+  for i = 1, 8 do print(run(os, 1000 + i)) end
+  local n = 0
+  os[7] = setmetatable({}, {__index = function (t, k) n = n + 1; return cs[3].get end})
+  os[9] = setmetatable({}, {__index = {get = math.max}})
+  for i = 1, 4 do print(run(os, 200 + i), n) end
+  os[11] = {}
+  print(pcall(run, os, 200))
+end

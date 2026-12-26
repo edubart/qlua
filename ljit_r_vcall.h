@@ -65,16 +65,14 @@ static const TValue *vmethodof (VC *V, const Table *mt, const TString *key, uint
   return (o != NULL && ttisLclosure(o)) ? o : NULL;
 }
 
-/* the function 'key' of table 't': in it, or by its metatable.  That a layout has no
-   such key is known here */
-static VR vmethod (VC *V, VR t, const TString *key) {
+/* the function 'key' of table 't': in it, or by its metatable, of the class that was
+   seen.  That a layout has no such key is known here */
+static VR vclassfn (VC *V, VR t, const TString *key) {
   const Table *h;
   const TValue *o;
   uint32_t n[3];
   int id;
   VR r, f;
-  if (VI(t)->ty == TY_STR) return vstrself(V, key);
-  if (!ISTAB(t)) return 1;
   h = (const Table *)V->ex[t];
   if (h == NULL || nodeof(h, key, n) != NULL) return vnamed(V, t, key, 0);
   if ((id = luaJ_givelid(V->R->L, (Table *)V->ex[t])) == 0 ||
@@ -93,6 +91,20 @@ static VR vmethod (VC *V, VR t, const TString *key) {
   V->floor = 0;
   V->ex[r] = clLvalue(o);
   return r;
+}
+
+/* the same for any class, once that check failed twice */
+static VR vmethod (VC *V, VR t, const TString *key) {
+  const TRFb *f = vfact(V, VF->code + V->pc);
+  VR r;
+  if (VI(t)->ty == TY_STR) return vstrself(V, key);
+  if (!ISTAB(t)) return 1;
+  if (!(f && (f->here & OWN_AGAIN))) {
+    r = vclassfn(V, t, key);
+    if (V->R->why == NULL || VI(t)->ty != TY_TAB) return r;
+  }
+  if (VI(t)->ty != TY_TAB) return (VR)!fail(V->R, "v:method");
+  return vanynamed(V, t, key);
 }
 
 /* (code) */

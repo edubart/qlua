@@ -2226,7 +2226,8 @@ static int learnown (lua_State *L, TRVer *v, const TRGuard *g, uint64_t why,
   if (ty) f->slot |= (short)(1 << ty);
   if (tag >= 0) f->nc = 0x100u | (uint32_t)tag;
   if (tmp && (GET_OPCODE(*(const Instruction *)key) == OP_GETFIELD ||
-              GET_OPCODE(*(const Instruction *)key) == OP_GETTABUP))
+              GET_OPCODE(*(const Instruction *)key) == OP_GETTABUP ||
+              GET_OPCODE(*(const Instruction *)key) == OP_SELF))
     bit = OWN_SET;  /* (see 'vanyfield') */
   bit = (f->here & bit) == 0 ? bit : (f->here & OWN_AGAIN) == 0 ? OWN_AGAIN : OWN_STUCK;
   if (f->here & bit) return 0;
@@ -2243,8 +2244,8 @@ static void notefailed (CallInfo *ci, const TRGuard *g) {
   if (i == MAXFAILED) i--;  /* (the last one is the newest) */
   if (i == v->nfailed) v->nfailed++;
   if (v->failed[i].why != why) v->failed[i].n = 0;
-  if (why & OWN_SLOT) s = (int)(why >> 2 & 0x3fff) - (int)(why >> 48 & 0x3fff);
-  else if (why & OWN_TMP) s = (int)(why >> 48 & 0x3fff);
+  if (why & OWN_SLOT) s = (int)(why >> 2 & 0x3fff) - g->fslot;
+  else if (why & OWN_TMP) s = (int)(why >> 48 & 0x3fff) - g->fslot;
   v->failed[i].why = why; v->failed[i].n++;
   v->failed[i].tag = s < 0 ? -1 : rawtt(s2v(ci->func.p + 1 + s));
 }
