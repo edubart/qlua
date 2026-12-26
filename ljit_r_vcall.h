@@ -312,6 +312,8 @@ static void vnoway (VC *V) {
   p->f = F->parent; p->pc = F->callpc; p->cold = 0; p->st = V->st;
   for (k = func; k < V->top && !luaJ_mutated("t2.val.wayargs"); k++)
     p->st.s[k] = k - func < F->nin ? F->in[k - func] : VDEAD;
+  if (GETARG_B(P->code[F->callpc]) == 0 && !luaJ_mutated("t2.val.wayopen"))
+    p->st.open = (VR)(func + F->nin);
   P->seen[F->callpc - P->sc->h].alt = VREAL;
   V->dead = 1;
 }
@@ -444,8 +446,8 @@ static int vcall (VC *V, int pc) {
   if (V->R->why) return 0;
   if (!N->mm && VI(fn)->ty == TY_FN) alt = vchoose(V, pc, fn);
   if (b == 0) b = V->st.open - (F->off + a);
-  V->st.open = 0;
   if (V->R->why) return 0;
+  V->st.open = 0;
   if (VI(fn)->ty == TY_CFN && b > 1 && N->want >= 0 && !tail && !N->mm && !F->pcall &&
       V->ex[fn] == (void *)(uintptr_t)luaJ_pcall) {
     VR f = RD(a + 1);
