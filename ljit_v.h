@@ -489,6 +489,17 @@ typedef struct VC {
 #define VK_FIELD0	17
 #define VISUP(m)	((m) == VK_UPNUM || ((m) >= VK_UPV(TY_INT) && (m) <= VK_UPV(TY_TAB)))
 #define VK_FIELD(k)	(VK_FIELD0 + (int)((k)->hash % (64 - VK_FIELD0)))
+/* A place in memory that has a value of Lua: an item, a field, an upvalue */
+typedef struct VPlace {
+  VR base, index;
+  int off;             /* the value is at base + 8 * -index + off */
+  int tagoff;          /* its tag at base + index + tagoff */
+  int kind;            /* VP_*; of the others the kind of their memory (VK_*) */
+  const TValue *seen;  /* what was there, or NULL */
+} VPlace;
+
+enum { VP_ITEM = -1, VP_UPV = -2 };
+
 #define VFROM(a)	(~(uint64_t)0 << (a))  /* register a and all after it */
 #define FORPREPTO(pc,i)	((pc) + GETARG_Bx(i) + 2)
 #define VISCMP(op)	((op) >= OP_EQ && (op) <= OP_TESTSET)
@@ -644,16 +655,19 @@ V_FUNC VR vload (VC *V, int ty, VR a, VR b, int k, int mem);
 V_FUNC void vchanges (VC *V, int which, uint64_t m);
 V_FUNC VR veffect (VC *V, int op, int ty, VR a, VR b, VR c, int k);
 V_FUNC void vwrite (VC *V, int op, int ty, VR a, VR b, VR c, VR d, int k, int mem);
+V_FUNC VPlace vitemat (VR arr, VR b, lua_Integer k, const TValue *seen);
+V_FUNC VPlace vfieldat (VR a, int off, int kind, const TValue *seen);
+V_FUNC VR vputat (VC *V, const VPlace *P, VR v, int ty, int mem);
 V_FUNC void vbarrier (VC *V, VR a, VR b, int k);
 V_FUNC int vlayout (VC *V, VR t);
 V_FUNC VR vmeta (VC *V, VR t);
 V_FUNC const TValue *vseenkey (VC *V, Table *h, const TString *key);
 V_FUNC void vhasnt (VC *V, VR m, TMS e);
 V_FUNC void vnometa (VC *V, VR t, TMS e);
-V_FUNC VR vtyped (VC *V, int ty, VR a, VR b, int k, int kt, int mem, const TValue *o);
+V_FUNC VR vreadat (VC *V, const VPlace *P, int ty);
 V_FUNC int vinduct (VC *V, VR x, VR *inv, int *sub);
 V_FUNC VR vfirst (VC *V, const VLoop *L, VR inv, int sub, lua_Integer k, int *kf);
-V_FUNC int vitemchk (VC *V, VR t, VR arr, VR b, lua_Integer k, int *pty);
+V_FUNC int vitemchk (VC *V, VR t, const VPlace *P, int *pty);
 V_FUNC int vseveral (VC *V);
 V_FUNC VR vways (VC *V, VR r);
 V_FUNC int vseen (VC *V, VR t, lua_Integer k, TValue *o);

@@ -138,27 +138,27 @@ static VR vstepk (VC *V, int head, int a) {
 /* the variables of a loop over 'ipairs': 'i' and that item (maybe not asked for),
    which the TFORCALL at 'pc' gives */
 static void vrunvars (VC *V, int pc, int a, VR i, const VSeen *seen) {
-  VR t = RD(a + 1), arr;
+  VR t = RD(a + 1);
+  VPlace P;
   int ty = seen->run;
   lua_Integer k;
   VR b = vbase(V, i, &k);
   TValue o;
   if (vseen(V, t, 1, &o) != ty) { V->R->why = "v:item type"; return; }
-  arr = ARRAYOF(t);
+  P = vitemat(ARRAYOF(t), b, k, &o);
   V->floor = V->st.block;  /* (item 1, a constant, is there only in this turn) */
   if (V->st.v[VK_TAG(ty)] != seen->tver && !luaJ_mutated("t2.val.runtag")) {
     V->floor = 0;
     V->st.s[VF->off + a + 3] = vaddk(V, i, -1);  /* (an exit asks for the item again) */
     V->st.s[VF->off + a + 4] = VDEAD;
     V->st.snap = vsnap(V, pc, &V->st);
-    V->floor = vitemchk(V, t, arr, b, k, &ty);
+    V->floor = vitemchk(V, t, &P, &ty);
     if (ty != seen->run) V->R->why = "v:item type";
     V->st.snap = 0;  /* (that is over: what then leaves the loop must come further) */
   }
   V->st.s[VF->off + a + 3] = i;
   V->st.s[VF->off + a + 4] = GETARG_C(VF->code[pc]) == 1 ? VDEAD :  /* (one variable) */
-                             vtyped(V, ty, arr, b, (int)-k * 8, (int)(k - 1) +
-                               (int)sizeof(unsigned), VK_ITEM(ty), &o);
+                             vreadat(V, &P, ty);
   V->floor = 0;
 }
 
@@ -779,8 +779,12 @@ int vnextturn (VC *V, int pc, int a, int first) {
       if (iscollectable(&o[1]) || ttislcf(&o[1])) V->ex[v] = val_(&o[1]).p;
     }
     if (ty[0] != TY_WAYS) WORLD(VO_TAG, ty[0], q, 0, (int)offsetof(Node, u.key_tt));
-    ra[a + 3] = ty[0] == TY_WAYS ? ventry(V, q, 1, &o[0]) : vtyped(V, ty[0], q, 0, (int)offsetof(Node, u.key_val),
-                       (int)offsetof(Node, u.key_tt), VK_WORLD, &o[0]);
+    if (ty[0] == TY_WAYS) ra[a + 3] = ventry(V, q, 1, &o[0]);
+    else {
+      VPlace P = {q, 0, (int)offsetof(Node, u.key_val), (int)offsetof(Node, u.key_tt),
+                  VK_WORLD, &o[0]};
+      ra[a + 3] = vreadat(V, &P, ty[0]);
+    }
     ra[a + 2] = q;
   }
   else {
@@ -789,9 +793,9 @@ int vnextturn (VC *V, int pc, int a, int first) {
       V->ity[v] = (unsigned char)vtypeof(&o[1]);
     }
     else if (n > 1) {
-      VR arr = ARRAYOF(t);
-      vemit(V, VO_TAG, ty[1], arr, q, 0, -1 + (int)sizeof(unsigned), VK_TAG(ty[1]));
-      v = vtyped(V, ty[1], arr, q, 0, -1 + (int)sizeof(unsigned), VK_ITEM(ty[1]), &o[1]);
+      VPlace P = vitemat(ARRAYOF(t), q, 0, &o[1]);
+      vemit(V, VO_TAG, ty[1], P.base, q, 0, P.tagoff, VK_TAG(ty[1]));
+      v = vreadat(V, &P, ty[1]);
     }
     ra[a + 2] = vkbits(V, TY_NIL, 0);
     ra[a + 3] = q;
