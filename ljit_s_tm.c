@@ -144,6 +144,15 @@ JIT_STENCIL(vextra_5) {
 JIT_STENCIL(vsame_5) {
   const TValue *a = JIT_vRA, *b = JIT_vRB;
   int same;
+  /* (of most types without a branch: which one comes is often random) */
+  const uint64_t slow = 1ull << LUA_VNUMFLT | 1ull << LUA_VLNGSTR | 1ull << LUA_VTABLE |
+                        1ull << LUA_VUSERDATA;
+  if (jit_likely(!((slow >> ttypetag(a) | slow >> ttypetag(b)) & 1))) {
+    I(5) = (rawtt(a) == rawtt(b)) &
+           ((a->value_.i == b->value_.i) | (ttypetag(a) == LUA_VNIL) |
+            (ttypetag(a) == LUA_VFALSE) | (ttypetag(a) == LUA_VTRUE));
+    JIT_NEXT();
+  }
   if (rawtt(a) == rawtt(b) && !ttisfloat(a) &&
       (a->value_.i == b->value_.i || ttisnil(a) || ttisboolean(a))) same = 1;
   else if (ttypetag(a) != ttypetag(b)) {
