@@ -179,6 +179,18 @@ static void vlintuse (VC *V, VR r, VR o, int b, int p, const char *what) {
   }
 }
 
+/* the class whose method 'r' looks at, a constant, is that of an object known before: else
+   it may be freed already */
+static void vlintleads (VC *V, VR r) {
+  VR u;
+  for (u = V->chain[VO_IS]; u; u = VI(u)->prev)
+    if (VI(u)->b == VI(r)->a && V->pos[u] < V->pos[r] &&
+        vdom(V, VI(u)->block, VI(r)->block)) return;
+  fprintf(stderr, "value compiler check: a method before its class, pc %d\n",
+          (VI(r)->from & 0xffffff) + 1);
+  abort();
+}
+
 /* does the table hold together?  Each operand is made before its use, and so is all that
    an exit needs */
 static int vlint (VC *V) {
@@ -194,6 +206,7 @@ static int vlint (VC *V) {
     }
     for (r = B->first; r; r = VI(r)->next) {
       if (V->need[r] < 2) continue;
+      if (VI(r)->op == VO_LEADS) vlintleads(V, r);
       for (n = vops(VI(r), o), j = 0; j < n; j++)
         vlintuse(V, r, o[j], b, V->pos[r], "operand");
       if (VHASX(VI(r)->op) && VI(r)->d && (VI(r)->op != VO_ITEMN || VI(r)->exact)) {
