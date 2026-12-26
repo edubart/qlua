@@ -154,19 +154,21 @@ static void vsetmeta (VC *V, VR t, VR m, int now) {
   VI(t)->exact = V->st.v[VK_WORLD];
 }
 
-/* the template for a table with the keys of object 'o', which are at the places that the
-   stock functions would give them in 'd'.  Most tables of that constructor get those of
-   its 'more', and the same layout is worth more than room, if 'next' cannot tell */
-static const JitTpl *vlatetpl (VC *V, const VOb *o, const JitTpl *d) {
-  const JitTpl *m = o->tpl->more;
+/* the template for a table with the 'n' keys 'on' of object 'o': as the stock functions
+   would have it, or that of 'more', which most tables of that constructor get, if 'next'
+   cannot tell: the same layout is worth more than room.  NULL: there is none */
+static const JitTpl *vlatetpl (VC *V, const VOb *o, const unsigned char *on, int n) {
+  const JitTpl *d = o->tpl, *m = d->more;
   int j, l, item;
   uint32_t at[VMAXKEYS], to[VMAXKEYS];
+  for (j = 0; j < n; j++)
+    if (vobplace(o, d, on[j], &item) == 0 &&
+        (item || (d = luaJ_tplkey(V->R->L, d, (TString *)(uintptr_t)o->key[on[j]])) == NULL))
+      return NULL;
   if (m == NULL) return d;
-  for (j = 0; j < o->n; j++) {
-    at[j] = 0;
-    if (o->key[j] == NULL || o->key[j] == VMT || V->st.s[o->name[j]] == 0 ||
-        VI(V->st.s[o->name[j]])->ty == TY_NIL) continue;
-    at[j] = BARE(vobplace(o, d, j, &item)); to[j] = BARE(vobplace(o, m, j, &item));
+  for (j = 0; j < n; j++) {
+    at[j] = BARE(vobplace(o, d, on[j], &item)); to[j] = BARE(vobplace(o, m, on[j], &item));
+    if (item) { at[j] = to[j] = 0; continue; }
     if (to[j] == 0) return d;
     for (l = 0; l < j; l++)
       if (at[l] && (at[l] < at[j]) != (to[l] < to[j]))
@@ -177,24 +179,23 @@ static const JitTpl *vlatetpl (VC *V, const VOb *o, const JitTpl *d) {
 
 /* a table for object 'r', for all names in the current state */
 static VR vreal (VC *V, VR r) {
-  int k = VI(r)->k, j, s, item, ev = 0;
+  int k = VI(r)->k, j, s, item, ev = 0, n = 0;
+  unsigned char on[VMAXKEYS];
   VR t, x, m = vobmeta(V, r);
   Table *e;
   VOb *o = &V->ob[k];
-  const JitTpl *d = o->tpl;  /* and what came after the constructor: as the stock
-                                functions would have it */
+  const JitTpl *d;
   for (j = 0; j < o->n; j++) {
     if (V->st.s[o->name[j]] == 0 || o->key[j] == VMT) continue;
     x = V->st.s[o->name[j]] = vonlyflt(V, vrd(V, &V->st, o->name[j]));
     VDECIDED(x);  /* (a nil is not stored) */
-    if (vobplace(o, d, j, &item) == 0 && VI(x)->ty != TY_NIL) {
-      if (!item) d = luaJ_tplkey(V->R->L, d, (TString *)(uintptr_t)o->key[j]);
-      if (item || d == NULL) { V->R->why = "v:late key"; return 1; }
-    }
     if (VI(x)->ty == TY_WAYS) V->R->why = "v:any";
+    if (VI(x)->ty != TY_NIL) on[n++] = (unsigned char)j;
     if (VISOBJ(x)) vreal(V, x);
   }
-  if (V->R->why || (e = vexample(V, d = vlatetpl(V, o, d))) == NULL) return 1;
+  if (V->R->why) return 1;
+  if ((d = vlatetpl(V, o, on, n)) == NULL) V->R->why = "v:late key";
+  if (d == NULL || (e = vexample(V, d)) == NULL) return 1;
   x = vsnapnow(V);
   t = append(V, VO_NEW, TY_TAB, 0, 0, 0, k, V->st.block);
   VI(t)->d = x;
@@ -630,17 +631,26 @@ static int vobmake (VC *V, VR r, int s, const VSlot *f, int n) {
   const VOb *o = OB(r);
   VTpl y, *d;
   Item *t;
+  const JitTpl *c;
+  unsigned char on[VMAXKEYS];
   int j, m, item, at = s + 1;
+  for (j = m = 0; m < n; m++) {
+    int k = f[m].s, l = j;
+    if ((k & VTAGOF) || o->key[k] == VMT || VI(f[m].v)->ty == TY_NIL) continue;
+    for (; l > 0 && on[l - 1] > k; l--) on[l] = on[l - 1];  /* (in their order) */
+    on[l] = (unsigned char)k; j++;
+  }
+  if ((c = vlatetpl(V, o, on, j)) == NULL) c = o->tpl;  /* ('luaJ_h_real' adds them) */
   memset(&y, 0, sizeof(y));
-  y.na = o->tpl->t.asize;
+  y.na = o->tpl->t.asize;  /* (without a template it grows step by step) */
   y.nh = isdummy(&o->tpl->t) ? 0 : sizenode(&o->tpl->t);
-  y.tpl = o->tpl; y.whole = 1; y.id = -1 - s;
+  y.tpl = c; y.whole = 1; y.id = -1 - s;
   for (j = m = 0; m < n; m++) {
     int k = f[m].s;
     uint32_t nc;
     if (k & VTAGOF) continue;
     if (o->key[k] == VMT) { y.mt = at++; continue; }
-    nc = vobplace(o, o->tpl, k, &item);
+    nc = vobplace(o, c, k, &item);
     y.f[j].key = (TString *)(uintptr_t)o->key[k];
     y.f[j].i = o->ikey[k]; y.f[j].slot = at++;
     y.f[j].at = (item || nc == 0) ? VNOTPL : BARE(nc) >> 8;
