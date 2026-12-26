@@ -137,6 +137,7 @@ line prints its rerun command.
   The fixed generator (`fuzzgen_fixed.lua`) writes loops over fields and items that stay the same in every turn, and changes some of them late: by a store to a field of the same name, to an item, in a call or through a metatable.
   The store generator (`fuzzgen_store.lua`) writes loops that store to a field or an item and load it again in the next turn, with second names, parents, `__index` and `__newindex` that lead to different tables, changes from outside, errors and yields.
   `fuzzgen_stpress.lua` has more such places than registers, and `fuzzgen_parents.lua` looks fields up through long or cyclic chains of parents that change.
+  The meta generator (`fuzzgen_meta.lua`) changes metatables, classes, their metamethods and fields in the middle of hot loops, between two equal reads: by name, `rawget`, methods, operators, `#`, calls, `getmetatable`.
   `fuzzgen_long.lua` calls functions of 60 to 260 instructions without loops, which are inlined, with returns, types and functions that change late;
   `fuzzgen_concat.lua` joins strings and numbers of all kinds with `..`, also in small functions, as keys and in fields of tables that need not be created.
 

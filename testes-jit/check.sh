@@ -200,6 +200,7 @@ else
     step fuzz-mm fuzz mm $(from 1000) def,thr0,exit,r0,r1
     step fuzz-obj fuzz obj $(from 1700) def,thr0,exit,t7,r0,r1
     step fuzz-chain fuzz chain $(from 1700) def,thr0,exit,t7,r0,r1
+    step fuzz-meta fuzz meta $(from 1700) def,thr0,exit,r1
     step fuzz-fact fuzz fact $(from 1700) def,thr0,exit,t7,r0,r1
     step fuzz-mix fuzz mix $(from 1000)
     step fuzz-glob fuzz glob $(from 1000)
@@ -247,6 +248,7 @@ else
     step fuzz-mm fuzz mm 1..500 def,thr0,exit,r1
     step fuzz-obj fuzz obj 1..500 def,thr0,exit,r1
     step fuzz-chain fuzz chain 1..500 def,thr0,exit,r1
+    step fuzz-meta fuzz meta 1..500 def,thr0,exit
     step fuzz-fact fuzz fact 1..500 def,thr0,exit,r1
     step fuzz-mix fuzz mix 1..300
     step fuzz-glob fuzz glob 1..500
