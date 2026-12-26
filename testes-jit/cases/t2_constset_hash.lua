@@ -1,6 +1,5 @@
 -- a constant stored under a sparse integer key: the region learns to look in
 -- the hash part and stays
--- decide: rejected 0; entries 82;
 local function marks (n)
   local mark, a, b = {}, 1, 2
   for i = 0, 63 do mark[i * 1000003] = false end

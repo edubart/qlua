@@ -12,39 +12,25 @@
 ** (LUA_JIT_THRESHOLD), which keeps integers, floats and table pointers in
 ** machine registers.
 **
-** A region accepts every opcode.  What it has no register version for
-** runs its tier-1 stencil, either a copy that leaves the registers alone
-** or, after writing them back, the ordinary one (a "bridge"); whatever
-** can run Lua code that is not inlined, raise, yield or start a collection
-** is a bridge, so nothing else ever sees a stale stack slot.  Every way out of a region
-** writes the registers back (value and tag) and continues in the tier-1
-** code, or in the interpreter, at an instruction boundary.  Signals only
-** set the trap, which back-edges poll.
+** A region accepts nearly every opcode.  What it has no operation for runs its tier-1
+** stencil, after all values that changed are in their slots; after it nothing is known
+** any more.  Every way out of a region stores what changed (value and tag), makes the
+** frames of inlined calls, and continues in the tier-1 code, or in the interpreter,
+** at an instruction boundary.  Signals only set the trap, which back-edges poll.
 **
-** The types a region is compiled for come from the live frame and are
-** only a guess: each is checked where the code depends on it.  When a
-** check keeps failing, the region gets another VERSION: compiled for what
-** this check and those that led to its code saw (its facts).  Only the
-** place that failed gets less typed (newver), so a chain of versions ends by
-** itself; T2_MAXCODE limits its memory and the time to compile it.  There
-** are two cases:
-** - a load gave another type: the new version is where the region is
-**   entered from now on; until then this run goes on in tier 1;
-** - a slot had another type: the new version is one more choice.  It has a
-**   second entry, from the Lua slots, where the check failed, and the check
-**   goes there by itself from now on (TRGuard.to).
-** Versions share no code, no registers and no belief about a value: what one
-** expects of a slot it checks at its entries.  A check only leads to
-** versions younger than its own, so no two can send control back and forth.
+** The types a region is compiled for come from the live frame, and from what tier 1
+** saw; they are only a guess: each is checked where the code depends on it.  When
+** checks keep failing, the region gets another VERSION, which knows what they saw (its
+** facts) and is entered from then on; this run goes on in tier 1.  A fact only makes
+** the place that failed less typed, so a chain of versions ends by itself; T2_MAXCODE
+** limits its memory and the time to compile it.
 ** A candidate that cannot become a region loses its probe for good
 ** (luaJ_t2_unprobe).
 **
-** Calls of Lua functions are inlined when the callee is known (the value
-** seen when compiling, guarded by its Proto) and needs no bridge.  The
-** frames of inlined calls are only made real for a bridge or an exit
-** inside them.  A region dies when a Proto it inlined is freed
+** Calls of Lua functions are inlined when the callee is known (the value seen when
+** compiling, guarded by its closure or Proto).  A region dies when a Proto it inlined is freed
 ** (luaJ_t2_depsfree): its entry is NULL from then on, which each way into
-** its code looks at (emitentry in ljit_r_tr.c lists them).
+** its code looks at.
 */
 
 #ifndef ljit_t2_h
@@ -134,7 +120,7 @@ typedef struct JitT2Stats {
   void *mem;  /* kept from one compilation to the next (ljit_r_tr.c), or NULL */
 } JitT2Stats;
 
-/* how a virtual table (ljit_r_virt.h) gets real */
+/* how a table that was not made (ljit_r_vobj.h) is made after all */
 #define VMAXKEYS	8
 #define VNOTPL	(~0u)	/* (not in it) */
 typedef struct VTpl {
@@ -152,8 +138,8 @@ typedef struct VTpl {
 
 /* ljit_r_tr.c, for ljit_r_t2.c */
 struct TRGuard;
-T2_FUNC void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
-                               const struct TRGuard *g, int ty);
+T2_FUNC int luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
+                             const struct TRGuard *g);
 T2_FUNC void luaJ_tr_free (struct JitState *js, JitT2Ref *r);
 /* ljit_r_t2.c, for ljit_r_tr.c */
 T2_FUNC int luaJ_t2_adddep (lua_State *L, JitT2Ref *r, Proto *p);

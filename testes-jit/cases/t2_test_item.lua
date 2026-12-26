@@ -1,5 +1,4 @@
 -- tier 2: an item of any type that is tested first ('local v = t[k]; if not v ...').
--- decide: deopts 1;
 local function fill (t, n)
   local s, made = 0, 0
   for i = 1, n do

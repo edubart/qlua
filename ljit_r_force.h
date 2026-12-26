@@ -1,13 +1,13 @@
 /*
 ** $Id: ljit_r_force.h $
 ** Copy-and-patch JIT: checks of regions that fail on purpose (test builds
-** only: included by ljit_r_tr.c after ljit_r_trck.h)
+** only: included by ljit_r_tr.c)
 ** See Copyright Notice in lua.h
 **
 ** LUA_JIT_FORCE=SEED puts an item in front of checks, chosen by the seed,
 ** that counts down and at 0 goes where the check goes when it fails:
 ** - tr_force: to its exit.  Only where the state before the check is the one
-**   that the exit expects, which 'ckregion' verifies after this: not for the
+**   that the exit expects: not for the
 **   way of a branch that was not compiled (the condition is part of the
 **   state; tr_notnil is the end of a loop), nor to a MMBIN (which takes no
 **   numbers);
@@ -20,7 +20,7 @@
 
 typedef struct Force {
   uint32_t n, period, hits, count;  /* (as tr_force and tr_hook need them) */
-  const char *what, *where;
+  const char *what;
   int kind, ver;
   struct Force *next;
 } Force;
@@ -30,12 +30,18 @@ static Force *forced = NULL;  /* all of the process: code may be freed */
 static void forcestats (void) {
   const Force *f;
   for (f = forced; f != NULL; f = f->next)
-    fprintf(stderr, "[jit] force: %s to %c%d %s v%d: %u\n", f->what,
-            "TIGSL"[f->kind & 7], f->kind >> 3, f->where, f->ver, f->hits);
+    fprintf(stderr, "[jit] force: %s to %c v%d: %u\n", f->what, "TIG"[f->kind],
+            f->ver, f->hits);
 }
 
 static void offhook (lua_State *L, lua_Debug *ar) {
   UNUSED(ar); lua_sethook(L, NULL, 0, 0);
+}
+
+static uint64_t mixbits (uint64_t x) {
+  x = (x ^ x >> 30) * 0xbf58476d1ce4e5b9u;
+  x = (x ^ x >> 27) * 0x94d049bb133111ebu;
+  return x ^ x >> 31;
 }
 
 /* 1 to 1023, small ones as likely as large ones */
@@ -46,7 +52,7 @@ static uint32_t forcenum (uint64_t h) {
 /* a stencil 'st' that counts for the exit 'x', before the item 't' */
 static int forceitem (TR *R, int st, const Exit *x, const Item *t, uint64_t h) {
   Force *f = (Force *)calloc(1, sizeof(Force));
-  int it, c = R->ctxof[x->tpc];
+  int it;
   R->pc = t->srcpc; R->role = t->role;
   if (f == NULL || (it = newitem(R, st)) < 0) return -1;
   if (forced == NULL && luaJ_statson(R->L)) atexit(forcestats);
@@ -61,8 +67,7 @@ static int forceitem (TR *R, int st, const Exit *x, const Item *t, uint64_t h) {
   f->count = 1;
 #endif
   f->what = luaJ_stencilname(st == JIT_ST_tr_exit ? st : t->st);
-  f->where = c == 0 ? "body" : R->ctx[c].mm ? "index" : "call";
-  f->kind = x->kind | x->fb << 3; f->ver = R->r->nver + 1;
+  f->kind = x->kind; f->ver = R->r->nver + 1;
   R->items[it].pc0 = (uint64_t)(uintptr_t)offhook;
   R->items[it].pc1 = (uint64_t)(uintptr_t)f;
   return it;
@@ -84,8 +89,8 @@ static Ref *forceable (TR *R, Item *t, int *st) {
         r->kind != K_EXIT || t->st == JIT_ST_tr_notnil) continue;
     x = &R->exits[r->v];
     if (x->kind == EX_INTERP) { if (!res) { res = r; *st = JIT_ST_tr_hook; } }
-    else if (x->kind >= EX_SLOW || ((h == JIT_HOLE_X0 || h == JIT_HOLE_X1) &&
-             (t->t1pc < 0 || x->tpc == t->srcpc))) {
+    else if ((h == JIT_HOLE_X0 || h == JIT_HOLE_X1) &&
+             (t->t1 == NULL || x->pc == t->srcpc)) {
       res = r; *st = JIT_ST_tr_force;
     }
   }
@@ -111,9 +116,9 @@ static int force (TR *R) {
     Item *t = &old[it];
     int st, x = map[it] - 1;
     /* (by the place, so that a seed does the same again) */
-    uint64_t h = vmix(vmix(seed << 32 | (uint32_t)R->p->linedefined) +
-                      ((uint64_t)R->h << 40 | (uint64_t)R->r->nver << 20 |
-                       (uint64_t)it) * 4);
+    uint64_t h = mixbits(mixbits(seed << 32 | (uint32_t)R->p->linedefined) +
+                         ((uint64_t)R->h << 40 | (uint64_t)R->r->nver << 20 |
+                          (uint64_t)it));
     Ref *r = forceable(R, t, &st);
     map[it] = R->nitems;
     if (x >= 0 && forceitem(R, JIT_ST_tr_exit, &R->exits[x], t, h) < 0) break;
@@ -123,7 +128,7 @@ static int force (TR *R) {
       if ((k = forceitem(R, st, &R->exits[r->v], t, h)) < 0) break;
       R->items[k].x0 = *r;
     }
-    if ((k = newitem_(R, t->st)) < 0) break;
+    if ((k = newitem(R, t->st)) < 0) break;
     R->items[k] = *t;
   }
   free(old);
@@ -138,9 +143,7 @@ static int force (TR *R) {
     }
   }
 #define MAPPED(x)	((x) = (x) < 0 ? (x) : map[x])
-  for (k = 0; k < R->nnodes; k++) MAPPED(R->nodes[k].item);
-  for (k = 0; k < R->nstubs; k++) MAPPED(R->stubs[k].item);
+  for (k = 0; k < R->nstubs; k++) MAPPED(R->stubs[k]);
   for (k = 0; k < R->nexits; k++) MAPPED(R->exits[k].item);
-  MAPPED(R->xitem);
   return 1;
 }
