@@ -634,8 +634,8 @@ static void vsnapobs (VC *V, VState *q, int at) {
 }
 
 /* the code that makes object 'r' in slot 's', its 'n' fields 'f' being in the
-   slots after it */
-static int vobmake (VC *V, VR r, int s, const VSlot *f, int n) {
+   slots after it, and what the exit needs up to 'top' (a collection keeps that) */
+static int vobmake (VC *V, VR r, int s, const VSlot *f, int n, int top) {
   TR *R = V->R;
   const VOb *o = OB(r);
   VTpl y, *d;
@@ -665,7 +665,7 @@ static int vobmake (VC *V, VR r, int s, const VSlot *f, int n) {
     y.f[j].at = (item || nc == 0) ? VNOTPL : BARE(nc) >> 8;
     y.whole &= (y.f[j++].at != VNOTPL);
   }
-  y.top = at; y.n = j;
+  y.top = top; y.n = j;
   for (d = R->v->tpls; d != NULL; d = d->next) {
     y.next = d->next;
     if (memcmp(d, &y, sizeof(y)) == 0) break;

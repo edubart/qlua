@@ -3160,7 +3160,8 @@ static int vcompare (VC *V, int pc) {
     if (VI(y)->ty == TY_STR && vshort(V, y))
       return vtest(V, pc, PURE(VO_ANYEQ, TY_BOOL, x, y, 0), vkbool(V, 1), VC_EQ);
   }
-  if (op == OP_EQK && (k = vtypename(V, x, tsvalue(&F->sc->p->k[GETARG_B(i)]))) >= 0)
+  if (op == OP_EQK && ttisstring(&F->sc->p->k[GETARG_B(i)]) &&
+      (k = vtypename(V, x, tsvalue(&F->sc->p->k[GETARG_B(i)]))) >= 0)
     return vtest(V, pc, VI(x)->b, vkint(V, k), VC_EQ);
   x = RDO(op == OP_TESTSET ? GETARG_B(i) : a);
   if (op == OP_TEST || op == OP_TESTSET) return vtest(V, pc, x, vkbool(V, 1), VC_EQ);
@@ -4554,9 +4555,10 @@ static int vexitcode (VC *V, Exit *x) {
   for (j = 0; j < s->n; j++) {
     int slot = V->se[s->at + j].s;
     VR v = V->se[s->at + j].v;
-    if (slot == VS_OBJ) { o = j; at++; continue; }
-    if (o >= 0) slot = slot & VTAGOF ? VTAGOF + at - 1 : at++;  /* a field */
-    if (VI(v)->ty != TY_OBJ && !vtoslot(V, v, slot)) return 0;
+    if (slot == VS_OBJ) { o = j; slot = at++; }
+    else if (o >= 0) slot = slot & VTAGOF ? VTAGOF + at - 1 : at++;  /* a field */
+    if (VI(v)->ty != TY_OBJ) { if (!vtoslot(V, v, slot)) return 0; }
+    else if (o >= 0 && slotitem(R, JIT_ST_tr_nil, slot) < 0) return 0;  /* (not yet) */
   }
   /* objects, those in fields first, then the slots that have them */
   for (j = o < 0 ? s->n : 0; j < s->n && V->se[s->at + j].s != VS_OBJ; j++) ;
@@ -4565,7 +4567,7 @@ static int vexitcode (VC *V, Exit *x) {
       if (VISOBJ(V->se[s->at + k].v) &&
           !vobcopy(V, s, V->se[s->at + k].v, area, k)) return 0;
     if (!vobmake(V, V->se[s->at + j].v, area + vobat(V, s, j), &V->se[s->at + j + 1],
-                 k - j - 1)) return 0;
+                 k - j - 1, at)) return 0;
   }
   for (j = 0; o >= 0 && V->se[s->at + j].s != VS_OBJ; j++)
     if (VISOBJ(V->se[s->at + j].v) && !vobcopy(V, s, V->se[s->at + j].v, area, j)) return 0;
