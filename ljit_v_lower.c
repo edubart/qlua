@@ -488,9 +488,18 @@ static int vcmptab (VC *V, int pc, VR x, VR y) {
   return vevcall(V, pc, fn, x, y, 0, VF->sc->p->maxstacksize);
 }
 
-/* 'x < y' or 'x <= y' at 'pc' by a metamethod */
+/* the instruction at 'pc' raises an error: the region leaves there */
+static int vraise (VC *V, int pc) {
+  vexit(V, pc, EX_T1);
+  V->dead = 1;
+  return 1;
+}
+
+/* 'x < y' or 'x <= y' at 'pc' by a metamethod.  With nil it is an error or, more likely, a
+   type seen too early: the region leaves there and learns the type */
 static int vcmpevent (VC *V, int pc, VR x, VR y, int cond) {
   Instruction i = VF->code[pc];
+  if (VI(x)->ty == TY_NIL || VI(y)->ty == TY_NIL) return vraise(V, pc);
   if (GET_OPCODE(i) >= OP_LTI && GETARG_C(i)) y = vtoflt(V, y);
   if (!ISNUM(x) && VI(x)->ty != TY_TAB && !VISOBJ(x)) return fail(V->R, "v:compare");
   if (V->R->why) return 0;
@@ -854,10 +863,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
   /* (for when it is refused later) */
   vremember(V, &V->lp[V->f == 0 ? 0 : VMAXLOOP + F->depth]);
   if (op != OP_JMP) vsnapnow(V);  /* (early: before there are values between instructions) */
-  if (viserror(V, pc)) {
-    vexit(V, pc, EX_T1); V->dead = 1;
-    return pc + 1;
-  }
+  if (viserror(V, pc)) return pc + vraise(V, pc);
   if (V->f == 0 && vist1(V, pc)) return vast1(V, pc, isnew);
   if ((fact = vfact(V, F->code + pc)) != NULL && vnolearn(fact) &&
       !(V->f == 0 && VISEND(op) && V->lp[V->cur].mem)) {
