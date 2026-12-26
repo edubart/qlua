@@ -83,6 +83,7 @@ static VR vclassfn (VC *V, VR t, const TString *key, int any) {
   f = vkint(V, (lua_Integer)(uintptr_t)clLvalue(o));
   if (any) {
     r = vkbits(V, TY_STR, ADDR(key)); V->ex[r] = (void *)(uintptr_t)key;
+    if (V->tmp == 0) V->tmp = 1;  /* (as in 'vfound') */
     vemit(V, VO_ATTAG, TY_NIL, WORLD(VO_FIND, TY_TAB, t, r, 0), 0, 0, TY_NIL, VK_TAGS);
   }
   else WORLD(VO_LID, 0, t, 0, id);
@@ -104,8 +105,8 @@ static VR vmethod (VC *V, VR t, const TString *key) {
   VR r;
   if (VI(t)->ty == TY_STR) return vstrself(V, key);
   if (!ISTAB(t)) return 1;
-  if (!(f && (f->here & OWN_AGAIN)) || ((f->here & (1 | OWN_SET | OWN_STUCK)) == OWN_SET &&
-      f->slot == 0)) {
+  if (!(f && (f->here & OWN_AGAIN)) || (VI(t)->ty == TY_TAB && f->slot == 0 &&
+      (f->here & (1 | OWN_SET | OWN_STUCK)) == OWN_SET)) {
     r = vclassfn(V, t, key, f && (f->here & OWN_AGAIN));
     if (V->R->why == NULL || VI(t)->ty != TY_TAB) return r;
   }
