@@ -425,7 +425,8 @@ typedef struct VFrame {
   int nextra;          /* of one with '...': so many slots before it have its function
                           and arguments, as the call left them */
   const LClosure *cl;  /* one that was seen there */
-  VR guard;            /* what is in the block after the choice of it among several, or 0 */
+  VR guard;            /* the check that it is this function, or what is in the block after the
+                          choice of it among several, or 0 */
   unsigned char *way;  /* only its ways to a return without an effect are inlined: where
                           they go on ('vshortway'); or NULL */
   VR *in; int nargs;   /* then: the function and arguments of the call */

@@ -199,14 +199,13 @@ int vneverread (const VC *V, int pc) {
          JIT_NONODE;
 }
 
-/* a check that 'fn' is the closure 'cl', if that is the one that runs in the region
-   (then 1), or else one of the same Proto */
-static int visproto (VC *V, VR fn, const LClosure *cl, VR guard) {
-  if (cl == V->R->cl) PUREG(VO_SELF, 0, fn, 0, 0, guard);
-  else if (VI(fn)->op != VO_FUN)
-    PUREG(VO_IS, TY_INT, PUREG(VO_PTR, TY_INT, fn, 0, (int)offsetof(LClosure, p), guard),
-          vconstint(V, (lua_Integer)(uintptr_t)cl->p), 0, guard);
-  return cl == V->R->cl;
+/* the check that 'fn' is the closure 'cl', if that is the one that runs in the region, or else
+   one of the same Proto; or 'guard' if that is known */
+static VR visproto (VC *V, VR fn, const LClosure *cl, VR guard) {
+  if (cl == V->R->cl) return PUREG(VO_SELF, 0, fn, 0, 0, guard);
+  if (VI(fn)->op == VO_FUN) return guard;
+  return PUREG(VO_IS, TY_INT, PUREG(VO_PTR, TY_INT, fn, 0, (int)offsetof(LClosure, p), guard),
+               vconstint(V, (lua_Integer)(uintptr_t)cl->p), 0, guard);
 }
 
 /* there is room for the frames of this era: known before the loops, or else only
@@ -237,7 +236,8 @@ int vdirect (VC *V, int pc, const Proto **q) {
       (cl = (const LClosure *)V->example[fn]) == NULL || VF->depth >= VMAXDEPTH ||
       R->nfn == TR_MAXFN || luaJ_t2_depsof(R->L, cl->p) == NULL) return 0;
   *q = cl->p;
-  if (visproto(V, fn, cl, 0) && R->ref->fun && R->head == 0 && !isvararg(cl->p) &&
+  (void)visproto(V, fn, cl, 0);
+  if (cl == R->cl && R->ref->fun && R->head == 0 && !isvararg(cl->p) &&
       b > cl->p->numparams && (V->frame == 0 || VF->self)) kind = 2;  /* (it copies the caller) */
   else if (cl->p != R->p) usesfn(R, cl->p);  /* (the region lives as long) */
   vframeroom(V);
@@ -497,7 +497,12 @@ static int venter (VC *V, const VCall *C) {
   if (VI(C->fn)->op == VO_TMP && get->op == VO_GET && get->c)
     voneof(V, get->a, get->c, cl->p);
   N->guard = C->known ? vhere(V, V->st.block) : F->guard;
-  N->self = (C->known != CALLEE_KNOWN || cl == R->cl) && visproto(V, C->fn, cl, N->guard);
+  N->self = (cl == R->cl);
+  if (C->known != CALLEE_KNOWN || N->self) {
+    VR is = visproto(V, C->fn, cl, N->guard);  /* (maybe that of an earlier call, in a loop) */
+    if (vdom(V, VI(N->guard)->block, VI(is)->block) && !luaJ_mutated("t2.val.isguard"))
+      N->guard = is;
+  }
   for (k = 0; moved && k < n; k++) args[k] = RDW(C->a + !C->cm + k);
   if (isvararg(cl->p)) va = 1 + (n > cl->p->numparams ? n : cl->p->numparams);
   vframeroom(V);
