@@ -1850,6 +1850,8 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
   else if ((ty = b ? vusual(V, t, b, k, &o) : vseen(V, t, k, &o)) == 0) ty = V->ity[t];
   else if (v && f == NULL && vappends(V, t, b, k)) ty = 0;
   ty = vexpect(V, VF->code + V->pc, ty);
+  if (v == 0 && ty == 0 && f == NULL && b && vinduct(V, b, &arr, &tag))
+    ty = TY_FLT;  /* (a table that a loop goes through will have items) */
   if (v == 0 && f && (f->here & OWN_AGAIN)) {
     r = vany(V, t, b, 0, (int)k, TY_WAYS);
     V->ity[r] = (unsigned char)vexpect(V, VF->code + V->pc, ty);
