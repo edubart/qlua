@@ -41,9 +41,6 @@ register lua_Integer gi7 __asm__(JIT_T2_I7);
 #if !defined(JIT_T2_PINNED)
 #define JIT_T2_PINNED(i1,i2)
 #endif
-#if !defined(JIT_ADDTO)
-#define JIT_ADDTO(c,m)	c = intop(+, c, m)
-#endif
 
 /* the string of the character 'b', in Lua's cache of strings, else found where
    'internshrstr' (lstring.c) would, or NULL when there is none, it is dead, or a

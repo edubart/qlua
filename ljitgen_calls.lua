@@ -12,8 +12,7 @@
 --   "gives"    so, but I5 has the result, or its old value again
 --   "leaves"   I7 is lost: the code goes on without the region's registers
 local calls = {
-  t2_fcall1 = "keeps", t2_fcall2 = "keeps", t2_fcallm = "keeps",
-  t2_fcallp = "keeps", t2_fmodp = "keeps", t2_vcall2 = "keeps",
+  t2_fcall1 = "keeps", t2_fmodp = "keeps", t2_vcall2 = "keeps",
   t2_vcallf = "keeps", t2_vcallm = "keeps", tm_grow = "keeps",
   tm_vbaru = "keeps", tm_vfast = "keeps", tm_vgetw = "keeps",
   tm_vset = "keeps", tm_vsets = "keeps", tm_vsetv = "keeps",
