@@ -3,7 +3,11 @@
 local function count ()
   collectgarbage(); collectgarbage()
   local n = 0
-  for _, v in pairs(debug.getregistry()) do if v then n = n + 1 end end
+  for k, v in pairs(debug.getregistry()) do  -- ('luaJ_own')
+    if type(k) == "userdata" and type(v) == "table" then
+      for _ in pairs(v) do n = n + 1 end
+    end
+  end
   return n
 end
 local before, fs = count(), {}

@@ -181,10 +181,6 @@ static int str_byte (lua_State *L) {
 }
 
 
-#if defined(LUA_USE_JIT)  /* the JIT computes it inline (ljit_s_call.c) */
-#endif
-
-
 static int str_char (lua_State *L) {
   int n = lua_gettop(L);  /* number of arguments */
   int i;

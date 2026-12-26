@@ -475,6 +475,7 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_nilfield (lua_State *L, CallInfo *ci,
                                       StkId base, const JitTpl *tpl, void *cont);
 LUAJ_FUNC int luaJ_tplplaces (lua_State *L, Table *t, const JitTpl *tpl,
                               const TString *no);
+LUAJ_FUNC Table *luaJ_own (lua_State *L);
 LUAJ_FUNC JitTpl *luaJ_tplkey (lua_State *L, const JitTpl *tpl, TString *key);
 LUAJ_HELPER int luaJ_h_haslid (lua_State *L, Table *t, int want);
 LUAJ_FUNC int luaJ_givelid (lua_State *L, Table *t);

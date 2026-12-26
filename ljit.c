@@ -100,7 +100,7 @@ typedef struct JitState {
   int noroom;       /* 'arenasfreed' + 1 when there was no room, or 0 */
   unsigned char *arena;  /* NULL until the first compilation */
   void *helpers[JIT_NHELPERS + 1];
-  Table *fns;       /* see 'luaJ_keepfn', or NULL */
+  int own;          /* 'luaJ_own' was made */
   JitT2Stats t2;
 } JitState;
 
@@ -213,8 +213,39 @@ void luaJ_closestate (lua_State *L) {
 }
 
 
+/* what 'js' has as its key in 't': a table, or NULL */
+static Table *tableof (const JitState *js, Table *t) {
+  TValue k, v;
+  setpvalue(&k, (void *)(uintptr_t)js);
+  return (t != NULL && luaH_get(t, &k, &v) == LUA_VTABLE) ? hvalue(&v) : NULL;
+}
+
+/* The JIT's own table in the registry, or NULL.  It is made with the first Proto, before
+   any program runs: a new key in the registry could disturb one that traverses it */
+Table *luaJ_own (lua_State *L) {
+  return tableof(G(L)->jit, hvalue(&G(L)->l_registry));
+}
+
+static void newown (lua_State *L, void *ud) {
+  JitState *js = (JitState *)ud;
+  Table *reg = hvalue(&G(L)->l_registry);
+  TValue k, v;
+  sethvalue(L, &v, luaH_new(L));
+  setpvalue(&k, js);
+  luaH_set(L, reg, &k, &v);
+  luaC_barrierback(L, obj2gco(reg), &v);
+  js->own = 1;
+}
+
+
 void luaJ_initproto (lua_State *L, Proto *p) {
   JitState *js = G(L)->jit;
+  if (js != NULL && !js->own) {
+    lu_byte stop = G(L)->gcstopem;
+    G(L)->gcstopem = 1;  /* (nothing refers to 'p' yet) */
+    (void)luaD_rawrunprotected(L, newown, js);
+    G(L)->gcstopem = stop;
+  }
   p->jit = NULL;
   p->jit_entry = NULL;
   p->jithot = (js != NULL && js->on) ? js->threshold : JIT_HOT_NEVER;
@@ -1075,16 +1106,16 @@ static int compileproto (lua_State *L, Proto *p) {
 
 /* One closure of each Proto that a call in a region found (up to NFNS): its upvalues
    show what those of others will be.  They are in a table with weak values, which
-   the registry has */
+   'luaJ_own' has */
 #define NFNS	64
 static void newfns (lua_State *L, void *ud) {
   JitState *js = (JitState *)ud;
-  Table *reg = hvalue(&G(L)->l_registry), *mt, *t = luaH_new(L);
+  Table *own = luaJ_own(L), *mt, *t = luaH_new(L);
   TValue k, v;
   sethvalue2s(L, L->top.p, t); L->top.p++;
   setpvalue(&k, js);
-  luaH_set(L, reg, &k, s2v(L->top.p - 1));
-  luaC_barrierback(L, obj2gco(reg), s2v(L->top.p - 1));
+  luaH_set(L, own, &k, s2v(L->top.p - 1));
+  luaC_barrierback(L, obj2gco(own), s2v(L->top.p - 1));
   luaH_resize(L, t, NFNS, 0);
   t->metatable = mt = luaH_new(L);
   luaC_objbarrier(L, t, mt);
@@ -1092,29 +1123,29 @@ static void newfns (lua_State *L, void *ud) {
   setsvalue(L, &v, G(L)->tmname[TM_DIV]);  /* (a mode with a 'v', never collected) */
   luaH_set(L, mt, &k, &v);
   invalidateTMcache(mt);
-  js->fns = t;
 }
 
 #define FNAT(p)		((lua_Integer)((uintptr_t)(p) / 64 % NFNS) + 1)
 /* 'cl' is one of them; NULL: make the table (nothing is above the frame) */
 void luaJ_keepfn (lua_State *L, LClosure *cl) {
   JitState *js = G(L)->jit;
+  Table *own = luaJ_own(L), *t = tableof(js, own);
   TValue v;
-  if (cl == NULL && js->fns == NULL) {
+  if (cl == NULL && own != NULL && t == NULL) {
     ptrdiff_t top = savestack(L, L->top.p);
     if (L->top.p < L->ci->top.p) L->top.p = L->ci->top.p;
     (void)luaD_rawrunprotected(L, newfns, js);
     L->top.p = restorestack(L, top);
   }
-  if (cl == NULL || js->fns == NULL) return;
+  if (cl == NULL || t == NULL) return;
   setclLvalue(L, &v, cl);
-  luaH_setint(L, js->fns, FNAT(cl->p), &v);
-  luaC_barrierback(L, obj2gco(js->fns), &v);
+  luaH_setint(L, t, FNAT(cl->p), &v);
+  luaC_barrierback(L, obj2gco(t), &v);
 }
 
 /* that of 'p', or NULL */
 LClosure *luaJ_keptfn (lua_State *L, const Proto *p) {
-  Table *t = G(L)->jit->fns;
+  Table *t = tableof(G(L)->jit, luaJ_own(L));
   TValue v;
   if (t == NULL || luaH_getint(t, FNAT(p), &v) != ctb(LUA_VLCL)) return NULL;
   return clLvalue(&v)->p == p ? clLvalue(&v) : NULL;
@@ -1131,9 +1162,10 @@ void luaJ_freeproto_ (lua_State *L, Proto *p) {
   luaJ_t2_depsfree(jp->t2deps);  /* regions that inlined 'p' die with it */
   for (t = jp->tpls; t != NULL && !(G(L)->gcstp & GCSTPCLS); t = t->next) {
     TValue at;  /* the names that 'morekeys' keeps for it */
+    Table *own = luaJ_own(L);
     setpvalue(&at, t);
-    if (t->base != t && !luaJ_mutated("t1.morekeys.drop"))
-      (void)luaH_pset(hvalue(&G(L)->l_registry), &at, &G(L)->nilvalue);
+    if (t->base != t && own != NULL && !luaJ_mutated("t1.morekeys.drop"))
+      (void)luaH_pset(own, &at, &G(L)->nilvalue);
   }
   freejp(js, jp);
 }

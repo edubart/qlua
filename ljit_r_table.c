@@ -356,9 +356,10 @@ static int likecopy (const Table *t, const JitTpl *tpl) {
 static JitTpl *morekeys (lua_State *L, JitTpl *tpl, const Table *t,
                          const TValue *key) {
   JitTpl *base = tpl->base, *c;
-  Table *st;
+  Table *st, *own = luaJ_own(L);
   TValue one;
   unsigned k, n = isdummy(t) ? 0 : sizenode(t);
+  if (own == NULL) return NULL;
   st = luaH_new(L);
   sethvalue2s(L, L->top.p, st);  /* (as long as the template lives, it keeps the */
   L->top.p++;                    /*  names: others at their addresses are not they) */
@@ -389,8 +390,8 @@ static JitTpl *morekeys (lua_State *L, JitTpl *tpl, const Table *t,
     if (n >= 8) LASTFREE(c->t.node) = c->t.node + (LASTFREE(st->node) - st->node);
     c->next = base->next; base->next = c;
     setpvalue(&one, c);
-    luaH_set(L, hvalue(&G(L)->l_registry), &one, s2v(L->top.p - 1));
-    luaC_barrierback(L, gcvalue(&G(L)->l_registry), s2v(L->top.p - 1));
+    luaH_set(L, own, &one, s2v(L->top.p - 1));
+    luaC_barrierback(L, obj2gco(own), s2v(L->top.p - 1));
     luaJ_givelid(L, &c->t);
   }
   L->top.p--;
