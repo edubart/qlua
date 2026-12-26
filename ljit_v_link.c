@@ -286,6 +286,7 @@ unsigned char *finish (TR *R) {
           case JIT_HOLE_PC0: hv = item->pc0; break;
           case JIT_HOLE_PC1: hv = item->pc1; break;
           case JIT_HOLE_MUT: hv = luaJ_muthole; break;
+          case JIT_HOLE_CHANGES: hv = ADDR(&luaJ_changes(G(R->L))); break;
           case JIT_HOLE_KC:
             if (item->kc < 0) { R->why = "no constant"; goto bad; }
             hv = (uint64_t)(uintptr_t)(blk + (size_t)item->kc * 8);

@@ -145,7 +145,7 @@ typedef struct TRVer {
   struct VTpl *tpls;
   TRCheck *checks; int ncheck, maxcheck;  /* those of its exits */
   int nseen;
-  unsigned long seen[MAXSEEN];  /* 'luaJ_changes' when all that leads to a
+  uint64_t seen[MAXSEEN];  /* 'luaJ_changes' when all that leads to a
                                    method was looked at */
   int nfailed;
   struct { int check, tag, n; } failed[MAXFAILED];  /* which ones, with what tag last,

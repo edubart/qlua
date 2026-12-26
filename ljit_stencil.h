@@ -238,6 +238,8 @@ JIT_DECL_HOLE(UVB);
 /* tier 2: the JitT2Ref of the region a back-edge enters (ljit_t2.h) */
 JIT_DECL_HOLE(T2REF);
 JIT_DECL_HOLE(TPL);
+/* tier 2: the address of 'luaJ_changes' */
+JIT_DECL_HOLE(CHANGES);
 /* -DLUAJ_MUTATE builds: luaJ_muthash of the active mutant, or 0 */
 JIT_DECL_HOLE(MUT);
 /* per-pc u32 slots (JIT_NCACHE_N of them, JIT_NONODE at first),
@@ -250,7 +252,7 @@ JIT_DECL_DATA(NCACHE, JitNCache);
 ** Values of holes; the backend (ljit_<machine>.h) defines:
 **   JIT_U32(h)     a value in [0, 2^31)
 **   JIT_S32(h)     any int32, sign-extended
-**   JIT_U64(h)     an address (PC0, PC1, T2REF, TPL)
+**   JIT_U64(h)     an address (PC0, PC1, T2REF, TPL, CHANGES), of at most 48 bits
 **   JIT_ADDR(h)    address of code hole 'h' as a value
 **   JIT_DADDR(h)   address of data hole 'h' as a value
 **   JIT_FNADDR(f)  address of external function 'f' as a value

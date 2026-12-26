@@ -395,7 +395,7 @@ static void freehash (lua_State *L, Table *t) {
   if (!isdummy(t)) {
     /* get pointer to the beginning of Node array */
     char *arr = cast_charp(t->node) - extraLastfree(t);
-    luaJ_ifwatched(t, 1);
+    luaJ_ifwatched(G(L), t);
     luaM_freearray(L, arr, sizehash(t));
   }
 }
@@ -1092,7 +1092,6 @@ static int psetint (Table *t, lua_Integer key, TValue *val) {
 int luaH_psetshortstr (Table *t, TString *key, TValue *val) {
   const TValue *slot = luaH_Hgetshortstr(t, key);
   if (!ttisnil(slot)) {  /* key already has a value? (all too common) */
-    luaJ_ifwatched(t, !luaV_rawequalobj(slot, val));
     setobj(((lua_State*)NULL), cast(TValue*, slot), val);  /* update it */
     return HOK;  /* done */
   }
@@ -1189,7 +1188,7 @@ void luaH_finishset (lua_State *L, Table *t, const TValue *key,
 ** barrier and invalidate the TM cache.
 */
 void luaH_set (lua_State *L, Table *t, const TValue *key, TValue *value) {
-  int hres = luaH_pset(t, key, value);
+  int hres = (luaJ_storingk(L, t, key, value), luaH_pset(t, key, value));
   if (hres != HOK)
     luaH_finishset(L, t, key, value, hres);
 }

@@ -195,6 +195,7 @@ typedef struct JitHint {
   TString *name[16];  /* those of types, then: */
   struct JitLid *lids; unsigned nlids;  /* layouts: 'luaJ_givelid' */
   unsigned short lidof[256];
+  uint64_t changes;  /* see WATCHED */
 } JitHint;
 enum { NM_INTEGER = 9, NM_FLOAT, NM_META, NM_TOSTRING, NM_TRUE, NM_FALSE,
        NM_PAIRS, NM_ALL };
@@ -298,9 +299,8 @@ LUAI_FUNC void luaJ_mmunwind (lua_State *L);
 /*
 ** A table where compiled code found a method (or the table with it, at
 ** '__index') is WATCHED: when a string key there gets another value, or the
-** table's nodes are freed, 'luaJ_changes' counts it, and what leads to
-** methods is looked at again ('TR_SEEN', ljit_s_t2.c).  One count for
-** all states, which may run in different threads.
+** table's nodes are freed, 'changes' in the state counts it, and what leads
+** to methods is looked at again ('TR_SEEN', ljit_s_t2.c).
 */
 #define WATCHED		(1 << 7)  /* in 'Table.flags' */
 /* is short string 'k' the name of a table by which methods or library functions
@@ -314,15 +314,32 @@ LUAI_FUNC void luaJ_mmunwind (lua_State *L);
 #define TABLENAME(g,k)  \
 	((k) == (g)->tmname[TM_INDEX] || ISNAME(k, "math") ||  \
 	 ISNAME(k, "string") || ISNAME(k, "table"))
-#define NEVERSEEN	(~0ul)    /* in place of a count: there is no room for one */
-extern JIT_HIDDEN unsigned long luaJ_changes;
-LUAI_FUNC void luaJ_changed (Table *t);
-#define luaJ_ifwatched(t,c)  \
-	{ if (l_unlikely((t)->flags & WATCHED) && (c)) luaJ_changed(t); }
+#define NEVERSEEN	(~(uint64_t)0)    /* in place of a count: there is no room for one */
+#define luaJ_changes(g)	(((JitHint *)(void *)(g)->jit)->changes)
+#define luaJ_ifwatched(g,t)  \
+	{ if (l_unlikely((t)->flags & WATCHED)) {  \
+	    (t)->flags &= cast_byte(~WATCHED); luaJ_changes(g)++; } }
+LUAI_FUNC void luaJ_stores (lua_State *L, Table *t, const TString *key,
+                            const TValue *v);
+/* before 'v' is stored in 't' by the key 'k', a string or any value */
+#define luaJ_storing(L,t,k,v)  \
+	(l_unlikely((t)->flags & WATCHED) ? luaJ_stores(L, t, k, v) : (void)0)
+#define luaJ_storingk(L,t,k,v)  \
+	(l_unlikely((t)->flags & WATCHED) && ttisshrstring(k)  \
+	 ? luaJ_stores(L, t, tsvalue(k), v) : (void)0)
+/* these do not know the state, but who calls them does */
+#if !defined(ltable_c)
+#include "ltable.h"
+#define luaH_psetshortstr(t,k,v)  \
+	(luaJ_storing(L, t, k, v), luaH_psetshortstr(t, k, v))
+#define luaH_psetstr(t,k,v)	(luaJ_storing(L, t, k, v), luaH_psetstr(t, k, v))
+#define luaH_pset(t,k,v)	(luaJ_storingk(L, t, k, v), luaH_pset(t, k, v))
+#endif
 
 #else
 
-#define luaJ_ifwatched(t,c)	{}
+#define luaJ_ifwatched(g,t)	{}
+#define luaJ_storingk(L,t,k,v)	((void)0)
 
 #endif
 

@@ -1,7 +1,7 @@
 /*
 ** icstress.c -- new code at the addresses of old code, run by another CPU
 ** (instruction cache and context synchronization: only hardware can fail).
-** Pairs of threads share a state and pass it on through an atomic variable,
+** Pairs of threads share a state and pass it on under a spin lock, that is
 ** without system calls.  Each turn runs the function the other thread has
 ** compiled, checks its result, frees it, and compiles and runs another one,
 ** of other instructions, that gets the same memory.
@@ -26,7 +26,8 @@
 
 typedef struct Pair {
   lua_State *L;
-  int turn;		/* atomic: 0, 1, or 2 (the end) */
+  pthread_spinlock_t lock;	/* of: */
+  int turn;		/* 0, 1, or 2 (the end) */
   uint32_t seed;
   uint64_t want;	/* f(3) of the function on the stack */
   unsigned long n, bad;
@@ -72,6 +73,12 @@ static void run (Pair *p) {
   lua_pop(p->L, 1);
 }
 
+static int turnof (Pair *p) {
+  int t;
+  pthread_spin_lock(&p->lock); t = p->turn; pthread_spin_unlock(&p->lock);
+  return t;
+}
+
 static void *side (void *ud) {
   Side *s = (Side *)ud;
   Pair *p = s->p;
@@ -80,7 +87,7 @@ static void *side (void *ud) {
   pthread_setaffinity_np(pthread_self(), sizeof(c), &c);  /* (may fail) */
   for (;;) {
     int t;
-    while ((t = __atomic_load_n(&p->turn, __ATOMIC_ACQUIRE)) != s->me)
+    while ((t = turnof(p)) != s->me)
       if (t == 2) return NULL;
     run(p);
     lua_settop(p->L, 0);
@@ -88,7 +95,7 @@ static void *side (void *ud) {
     newfunction(p);
     run(p);
     t = (++p->n % 64 == 0 && time(NULL) >= end) ? 2 : !s->me;
-    __atomic_store_n(&p->turn, t, __ATOMIC_RELEASE);
+    pthread_spin_lock(&p->lock); p->turn = t; pthread_spin_unlock(&p->lock);
   }
 }
 
@@ -105,6 +112,7 @@ int main (int argc, char **argv) {
   t = calloc((size_t)n * 2, sizeof(pthread_t));
   end = time(NULL) + secs;
   for (i = 0; i < n; i++) {
+    pthread_spin_init(&p[i].lock, PTHREAD_PROCESS_PRIVATE);
     p[i].L = luaL_newstate(); p[i].seed = (uint32_t)i + 1; p[i].cpu = 2 * i;
     newfunction(&p[i]);
   }

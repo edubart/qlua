@@ -663,6 +663,18 @@ do
   end
 end
 
+-- a method that compiled code relies on gets another value by the C API
+-- ('luaJ_storing', ljit.h; stores by Lua code: cases/t2_class_watch.lua)
+for how = 1, 3 do
+  local run = load("local o, n = ... local s = 0 for i = 1, n do s = s + o:get() + i % 3 end return s")
+  local C = {name = 1, get = function (o) return o.x end}
+  C.__index = C
+  local o = setmetatable({x = 1}, C)
+  for i = 1, 30 do run(o, 200) end
+  store(C, "get", function (o) return o.x * 2 end, how)
+  print("store", how, run(o, 300))
+end
+
 -- many states, each with its own compiled code
 print("states", states(150))
 

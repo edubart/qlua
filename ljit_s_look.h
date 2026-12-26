@@ -88,9 +88,9 @@ TValue *t_uncached (const Table *h, const TString *key, int hk,
 /* t_hgetshortstr without a cache (key known only at run time) */
 #define t_hgetstr(h,key)	t_uncached(h, key, T_HK_STR, NULL, NULL, -1)
 
-#define T_CHANGED(h)  /* 'luaJ_changed' */  \
+#define T_CHANGED(h)  /* 'luaJ_ifwatched' */  \
 	((h)->flags &= cast_byte(~WATCHED),  \
-	 __atomic_fetch_add(&luaJ_changes, 1, __ATOMIC_RELAXED), 1)
+	 luaJ_changes(G(L))++, 1)
 
 /*
 ** Integer keys outside the array part (sparse tables, maps with integer

@@ -48,6 +48,7 @@ local HOLES = {
   { "UVB", "u32" },
   { "MUT", "u32" },
   { "TPL", "u64" },
+  { "CHANGES", "u64" },
 }
 local HOLEIDX = {}
 for i, h in ipairs(HOLES) do HOLEIDX[h[1]] = { id = i - 1, cls = h[2] } end

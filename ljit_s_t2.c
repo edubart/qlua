@@ -568,8 +568,9 @@ T2_STENCIL(tr_ccalls) {
 #define TR_ISM(v)	((uint64_t)(uintptr_t)gcvalue(v) == JIT_U64(PC1) &&  \
 	(clLvalue(v)->p == (Proto *)TR_K(0) ||  \
 	 JIT_MUTATED("t2.class.proto")))
-/* (1) 'luaJ_changes' when all this was seen last, of tables that are watched */
-#define TR_SEEN	(*(unsigned long *)TR_K(3))
+/* (1) 'luaJ_changes' when all this was seen last, of tables that are watched; and now */
+#define TR_SEEN	(*(uint64_t *)TR_K(3))
+#define TR_NOW	(*(const uint64_t *)JIT_U64(CHANGES))
 #if defined(LUAI_ASSERT) || defined(LUAJ_T2CHECK)
 /* test builds look all the same: did any store forget 'luaJ_ifwatched'? */
 #define TR_CKSEEN  \
@@ -598,14 +599,14 @@ T2_STENCIL(nm) {  \
   const Table *t = (const Table *)TR_K(2), *mt = t;  \
   const Node *n;  \
   int flags = mt->flags;  \
-  if (jit_likely(TR_SEEN == luaJ_changes)) { SAME }  \
+  if (jit_likely(TR_SEEN == TR_NOW)) { SAME }  \
   TR_AT(n, t, A, K, index, ctb(LUA_VTABLE))  \
   t = hvalue(gval(n));  \
   parent  \
   TR_AT(n, t, BX, AX, key, ctb(LUA_VLCL))  \
   T2_X0IF(!TR_ISM(gval(n)), "t2.class.method")  \
   if ((flags & t->flags & WATCHED) && TR_SEEN != NEVERSEEN)  \
-    TR_SEEN = luaJ_changes;  \
+    TR_SEEN = TR_NOW;  \
   T2_NEXT(); }
 #define TR_SAME	TR_CKSEEN  T2_NEXT();
 TR_LEADSTO(tr_leadsto1, TR_SAME, )

@@ -792,7 +792,7 @@ static void clearbykeys (global_State *g, GCObject *l) {
     Table *h = gco2t(l);
     Node *limit = gnodelast(h);
     Node *n;
-    luaJ_ifwatched(h, 1);
+    luaJ_ifwatched(g, h);
     for (n = gnode(h, 0); n < limit; n++) {
       if (iscleared(g, gckeyN(n)))  /* unmarked key? */
         setempty(gval(n));  /* remove entry */
@@ -813,7 +813,7 @@ static void clearbyvalues (global_State *g, GCObject *l, GCObject *f) {
     Node *n, *limit = gnodelast(h);
     unsigned int i;
     unsigned int asize = h->asize;
-    luaJ_ifwatched(h, 1);
+    luaJ_ifwatched(g, h);
     for (i = 0; i < asize; i++) {
       GCObject *o = gcvalarr(h, i);
       if (iscleared(g, o))  /* value was collected? */

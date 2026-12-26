@@ -97,8 +97,8 @@ typedef struct JitState {
   int stats;        /* LUA_JIT_STATS */
   const char *dump; /* LUA_JIT_DUMP: directory for code dumps, or NULL */
   short st[NUM_OPCODES];  /* default stencil of each opcode, 'jit_st_<OPNAME>' */
-  int noroom;       /* 'arenasfreed' + 1 when there was no room, or 0 */
   unsigned char *arena;  /* NULL until the first compilation */
+  unsigned nwant;   /* how often one was wanted */
   void *helpers[JIT_NHELPERS + 1];
   int own;          /* 'luaJ_own' was made */
   JitT2Stats t2;
@@ -120,10 +120,6 @@ typedef struct JitProto {
                                    (ljit_v.c) or NULL */
   JitTpl *tpls;                 /* templates of its constructors */
 } JitProto;
-
-/* arenas unmapped so far in this process: a state that found no room for
-   its own tries again after that */
-static int arenasfreed = 0;
 
 JitT2Stats *luaJ_t2_stats (JitState *js) { return &js->t2; }
 
@@ -172,7 +168,7 @@ void luaJ_initstate (lua_State *L) {
   js = (JitState *)calloc(1, sizeof(JitState));
   if (js == NULL)
     return;  /* JIT off */
-  js->on = 1;
+  js->on = 1; js->hint.changes = 1;
   luaJ_libinit(js->libtab);
   js->threshold = threshold(JIT_DEF_THRESHOLD);
   js->t2region = threshold(JIT_DEF_T2REGION);
@@ -202,10 +198,7 @@ void luaJ_closestate (lua_State *L) {
 #if defined(LUAJ_STATS)
   luaJ_costprint();
 #endif
-  if (js->arena != NULL) {
-    jit_os_unmap(js->arena, ARENA_SIZE);
-    __atomic_add_fetch(&arenasfreed, 1, __ATOMIC_RELAXED);
-  }
+  if (js->arena != NULL) jit_os_unmap(js->arena, ARENA_SIZE);
   free(js->t2.mem);
   free(js->hint.lids);
   free(js);
@@ -1101,10 +1094,9 @@ static int compileproto (lua_State *L, Proto *p) {
   if (p->jit != NULL) return 1;
   if (js == NULL || !js->on) { p->jithot = JIT_HOT_NEVER; return 0; }
   if (js->arena == NULL) {
-    int now = __atomic_load_n(&arenasfreed, __ATOMIC_RELAXED) + 1;
-    if (js->noroom == now || !costof(1, arenainit(js))) {
-      js->noroom = now;
-      p->jithot = 1 << 14;  /* see again later */
+    unsigned n = ++js->nwant;  /* (looking for room 128 times takes long) */
+    if (((n & (n - 1)) != 0 && n % 64 != 0) || !costof(1, arenainit(js))) {
+      p->jithot = 1 << 14;  /* see again later: another state may have ended */
       return 0;
     }
   }

@@ -427,10 +427,12 @@ JitTpl *luaJ_tplkey (lua_State *L, const JitTpl *tpl, TString *key) {
 }
 
 
-unsigned long luaJ_changes = 1;
-void luaJ_changed (Table *t) {
-  t->flags &= cast_byte(~WATCHED);
-  __atomic_fetch_add(&luaJ_changes, 1, __ATOMIC_RELAXED);
+/* a WATCHED table gets 'v' by the key 'key': is that another value than it has? */
+void luaJ_stores (lua_State *L, Table *t, const TString *key, const TValue *v) {
+  const TValue *o;
+  if (!strisshr(key)) return;
+  o = luaH_Hgetshortstr(t, (TString *)(uintptr_t)key);
+  if (!ttisnil(o) && !luaV_rawequalobj(o, v)) luaJ_ifwatched(G(L), t)
 }
 
 

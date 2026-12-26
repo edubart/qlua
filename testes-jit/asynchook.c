@@ -246,6 +246,16 @@ static int l_sandbox (lua_State *L) {
 }
 
 
+/* store(t, k, v, how): by a function of the C API */
+static int l_store (lua_State *L) {
+  int how = (int)luaL_checkinteger(L, 4);
+  lua_settop(L, 3);
+  if (how == 1) lua_setfield(L, 1, lua_tostring(L, 2));
+  else if (how == 2) lua_settable(L, 1);
+  else lua_rawset(L, 1);
+  return 0;
+}
+
 int main (int argc, char **argv) {
   lua_State *L;
   int st;
@@ -260,6 +270,7 @@ int main (int argc, char **argv) {
   lua_register(L, "fired", l_fired);
   lua_register(L, "alarm", l_alarm);
   lua_register(L, "tick", l_tick);
+  lua_register(L, "store", l_store);
   lua_register(L, "callthread", l_callthread);
   lua_register(L, "hookyield", l_hookyield);
   lua_register(L, "states", l_states);
