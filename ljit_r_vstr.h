@@ -493,31 +493,36 @@ static int vcresult (VC *V, Instruction i, VR r) {
   return V->R->why == NULL;
 }
 
+#define ISLIB(l,s)	(lib == (l) && strcmp(name, s) == 0)
+
 /* the call of a C function at 'pc' with 'n' arguments */
 static int vlibcall (VC *V, int pc, int n) {
   Instruction i = VF->code[pc];
   TR *R = V->R;
   int a = GETARG_A(i), c = GET_OPCODE(i) == OP_TAILCALL ? 0 : GETARG_C(i), k, j;
   lua_CFunction cf = NULL;
+  char lib;
+  const char *name;
   VR fn = RD(a), arg[8];
   if (VI(fn)->ty == TY_CFN) { fn = vkfn(V, fn); cf = (lua_CFunction)(uintptr_t)KINT(fn); }
   else if (V->ex[fn]) cf = ((CClosure *)V->ex[fn])->f;
   if (cf == NULL || (VI(fn)->ty == TY_CCL) != (cf == luaJ_libfn('r', "")))
     return fail(R, "v:function");
   if (ISITER(i) || n < 0 || n > 8) return fail(R, "v:arguments");
+  name = luaJ_libname(cf, &lib);
   for (j = 0; j < n; j++) {
     arg[j] = RD(a + 1 + j); VDECIDED(arg[j]);
-    if (VISOBJ(arg[j]) && cf != luaJ_libfn('b', "type") && cf != luaJ_libfn('b', "setmetatable"))
+    if (VISOBJ(arg[j]) && !ISLIB('b', "type") && !ISLIB('b', "setmetatable"))
       arg[j] = vreal(V, arg[j]);
   }
   if (R->why) return 0;
-  if (n == 2 && cf == luaJ_libfn('b', "setmetatable")) {
+  if (n == 2 && ISLIB('b', "setmetatable")) {
     vccall(V, a + 1 + n);
     return vcresult(V, i, vsetmt(V, arg[0], arg[1]));
   }
   for (j = 0; j < n && ISNUM(arg[j]); j++) ;
-  k = (cf == luaJ_libfn('m', "max"));
-  if (n > 1 && j == n && (k || cf == luaJ_libfn('m', "min"))) {
+  k = ISLIB('m', "max");
+  if (n > 1 && j == n && (k || ISLIB('m', "min"))) {
     for (j = 1; j < n && VI(arg[j])->ty == VI(arg[0])->ty; j++) ;
     if (j < n || VI(arg[0])->ty == TY_MIX) {
       vccall(V, a + 1 + n);
@@ -527,7 +532,7 @@ static int vlibcall (VC *V, int pc, int n) {
   if (n == 1 && VI(arg[0])->ty == TY_MIX) {  /* some take the float for the integer, too */
     VR x = vtoexact(V, arg[0]), tag = VI(arg[0])->b;
     for (k = VL_NAMED; k < NVLIB; k++)
-      if (strcmp(vlib[k].args, "f") == 0 && cf == luaJ_libfn(vlib[k].lib, vlib[k].name)) {
+      if (ISLIB(vlib[k].lib, vlib[k].name) && strcmp(vlib[k].args, "f") == 0) {
         vccall(V, a + 1 + n);
         x = vlibval(V, k, &x, n);
         if (VI(x)->ty == TY_FLT) {  /* (abs, of the least integer, too; tonumber) */
@@ -540,7 +545,7 @@ static int vlibcall (VC *V, int pc, int n) {
   for (j = 0, k = NVLIB; j < 2 && k == NVLIB; j++) {
     if (j) for (k = 0; k < n; k++) arg[k] = vonlyflt(V, arg[k]);
     for (k = VL_NAMED; k < NVLIB; k++)
-      if (cf == luaJ_libfn(vlib[k].lib, vlib[k].name) && vfits(V, k, arg, n)) break;
+      if (ISLIB(vlib[k].lib, vlib[k].name) && vfits(V, k, arg, n)) break;
   }
   if (k == NVLIB && VI(fn)->ty == TY_CFN) return fail(R, "v:library function");
   if (k < NVLIB && vlib[k].how == 'Y') {

@@ -189,6 +189,7 @@ typedef struct VBlock {
   VR succ[2], pred[2];
   unsigned char term, kind;  /* kind: of the exit */
   unsigned char np, likely;  /* number of 'pred'; which of 'succ' comes next */
+  unsigned char cut;   /* 'vcut' takes some of it away */
 } VBlock;
 
 typedef struct VState {
@@ -500,17 +501,17 @@ static const VScan *vscan (VC *V, const Proto *p, int h, int e) {
   if (!S->live || !S->lend || !S->nlocal) return NULL;
   S->set = S->live + n + 1; S->kill = S->set + n + 1; S->up = S->kill + n + 1;
 #define L_(pc)	((pc) - h)
-  for (pc = h; pc <= e; pc++) {
+  for (pc = h, again = 0; pc <= e; pc++) {
     int t[2];
     for (j = vsuccs(code, pc, t); j-- > 0; )
       if (t[j] <= pc) {
         if (t[j] < h || (S->lend[L_(t[j])] != 0 && GET_OPCODE(code[pc]) != OP_JMP)) {
           R->why = "v:loops"; return NULL;
         }
-        S->lend[L_(t[j])] = pc;
+        S->lend[L_(t[j])] = pc; again = 1;
       }
   }
-  for (pc = h; pc <= e; pc++) {  /* does a 'goto' enter one in the middle? */
+  for (pc = again ? h : e + 1; pc <= e; pc++) {  /* (it has loops) does a 'goto' enter one in the middle? */
     int t[2];
     if (GET_OPCODE(code[pc]) == OP_TFORPREP) continue;  /* (to its end) */
     for (j = vsuccs(code, pc, t); j-- > 0; )
@@ -541,11 +542,15 @@ static const VScan *vscan (VC *V, const Proto *p, int h, int e) {
   }
   /* registers that are read later, or are variables that can be seen */
   for (j = 0; j < p->sizelocvars && p->locvars[j].startpc <= e + 1; j++) {
-    int end = p->locvars[j].endpc;
-    pc = p->locvars[j].startpc;
-    for (pc = pc < h ? h : pc; pc < end && pc <= e + 1; pc++) S->nlocal[L_(pc)]++;
+    int from = p->locvars[j].startpc, end = p->locvars[j].endpc;
+    if (end <= h || end <= from) continue;
+    S->nlocal[from < h ? 0 : L_(from)]++;
+    if (end <= e + 1) S->nlocal[L_(end)]--;
   }
-  for (pc = h; pc <= e + 1; pc++) S->live[L_(pc)] = vlocals(S, pc);
+  for (pc = h; pc <= e + 1; pc++) {
+    if (pc > h) S->nlocal[L_(pc)] = (unsigned char)(S->nlocal[L_(pc)] + S->nlocal[L_(pc) - 1]);
+    S->live[L_(pc)] = vlocals(S, pc);
+  }
   do {
     again = 0;
     for (pc = e; pc >= h; pc--) {
@@ -617,7 +622,7 @@ static VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem);
 #define RDS(s)	vrd(V, &V->st, s)
 
 static int vdom (const VC *V, int a, int b) {
-  while (V->bl[b].depth > V->bl[a].depth) b = V->bl[b].idom;
+  while (b > a) b = V->bl[b].idom;  /* (it is less) */
   return a == b;
 }
 
@@ -2526,7 +2531,10 @@ static int vopen (VC *V, int head, int a, int run) {
 static void vcut (VC *V, int l) {
   VLoop *L = &V->lp[l];
   int i, b;
-  for (i = V->n - 1; i >= L->n; i--) V->chain[VI(i)->op] = VI(i)->prev;
+  for (i = V->n - 1; i >= L->n; i--) {
+    V->chain[VI(i)->op] = VI(i)->prev;
+    V->bl[VI(i)->block].cut = 1;
+  }
   V->n = L->n;
   for (b = 0; b < L->nb; b++) {
     VBlock *B = &V->bl[b];
@@ -2534,6 +2542,8 @@ static void vcut (VC *V, int l) {
     while (B->phi >= L->n) B->phi = VI(B->phi)->next;
     if (B->store >= L->n) B->store = 0;
     if (B->snap >= L->nsn) B->snap = 0;
+    if (!B->cut) continue;
+    B->cut = 0;
     for (r = B->first; r; r = VI(r)->next)
       if (r < L->n) {
         if (r == B->store) B->before = last;

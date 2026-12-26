@@ -929,14 +929,26 @@ fasts[] = {
 };
 
 
+static const luaL_Reg *library (char lib) {
+  return (lib == 't') ? luaJ_tablib : (lib == 's') ? luaJ_strlib
+       : (lib == 'b') ? luaJ_baselib : luaJ_mathlib;
+}
+
 /* the C function registered as 'name' in library 'lib' */
 lua_CFunction luaJ_libfn (char lib, const char *name) {
-  const luaL_Reg *r = (lib == 't') ? luaJ_tablib
-                    : (lib == 's') ? luaJ_strlib
-                    : (lib == 'b') ? luaJ_baselib : luaJ_mathlib;
+  const luaL_Reg *r = library(lib);
   if (lib == 'r') return luaJ_random;  /* (needs its state) */
   while (strcmp(r->name, name) != 0) r++;  /* (it is there) */
   return r->func;
+}
+
+/* the name of 'cf' and its library, or "" and 0 */
+const char *luaJ_libname (lua_CFunction cf, char *lib) {
+  const char *s;
+  const luaL_Reg *r;
+  for (s = "tsbm"; (*lib = *s) != 0; s++)
+    for (r = library(*s); r->name != NULL; r++) if (r->func == cf) return r->name;
+  return "";
 }
 
 
