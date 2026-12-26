@@ -162,3 +162,22 @@ local function scan (src)
   return n, table.concat(out, ",")
 end
 for i = 1, 4 do print("scan", scan(("ab 12 + c%d * (7 - zz) "):format(i):rep(20))) end
+
+-- new tables with a number of either type in a field and an item
+local function numbers (src, list)
+  local pos = 1
+  while true do
+    local s, e, text = src:find("([%d.]+)", pos)
+    if not s then return list end
+    list[#list + 1] = {at = s, value = tonumber(text), tonumber(text), text}
+    pos = e + 1
+  end
+end
+for i = 1, 4 do
+  local sum = 0
+  for j, v in ipairs(numbers(("1 2.5 7. 30 4 0.25 "):rep(i == 1 and 1 or 15), {})) do
+    sum = sum + v.value * v[1]
+    if j <= 6 then io.write(v.at, " ", v.value, " ", math.type(v.value), " ", v[1], " ", math.type(v[1]), " ", v[2], "\n") end
+  end
+  print(sum)
+end
