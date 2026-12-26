@@ -148,6 +148,7 @@ enum { VO_NOP, VO_K, VO_OBJ, VO_SLOT,
   VO_T1,     /* the instruction k (VT1PC, in the frame VT1FR) as in tier 1: all is in the
                 slots.  c: L->top before it, or 0.  ty: 1: the function is known, 2: it is
                 the region's own */
+  VO_VERIFY, /* (test builds) what instruction k found at a, b and c is still so: d */
   VO_CMP,    /* a and b by the condition k: where the block goes */
   VO_LOOP,   /* count a, index b, step k: the end of a turn */
   VO_MAX };
@@ -1012,6 +1013,98 @@ static int vapart (const VIns *s, int b, int k) { return s->b == b && s->k != k;
    before, or a new one before the outermost loop that changes nothing of it;
    not before block 'floor', where a check is that it needs.  'mem': its kind of
    memory, or -1 (it never changes).  'at': the block where it is */
+#if defined(LUAJ_T2CHECK)
+typedef struct VfDesc { int op, ty, k, pc, r, how; const Proto *p; } VfDesc;
+static uint64_t vfcount[64];
+static void vfstat (void) {
+  fprintf(stderr, "verified %llu: same %llu, stored %llu, hoisted %llu, loads %llu\n", (unsigned long long)vfcount[0],
+          (unsigned long long)vfcount[1], (unsigned long long)vfcount[2], (unsigned long long)vfcount[3],
+          (unsigned long long)vfcount[4]);
+}
+static int vfbad (const VfDesc *d, const char *what, uint64_t x, uint64_t y) {
+  fprintf(stderr, "verify: %s: op %d ty %d k %d value %d how %d at pc %d line %d: %llx %llx\n",
+          what, d->op, d->ty, d->k, d->r, d->how, d->pc + 1, luaG_getfuncline(d->p, d->pc),
+          (unsigned long long)x, (unsigned long long)y);
+  abort();
+}
+/* the operands a, b and c and the value are in slots; what the table says of the
+   instruction is found out anew from memory */
+static int vfcheck (lua_State *L, StkId s, int n) {
+  uint64_t a = val_(s2v(s)).i, b = val_(s2v(s + 1)).i, c = val_(s2v(s + 2)).i,
+           v = val_(s2v(s + 3)).i, w = 0;
+  const VfDesc *d = (const VfDesc *)val_(s2v(s + 4)).p;
+  (void)n;
+  if (vfcount[0]++ == 0 && getenv("VFSTAT")) atexit(vfstat);
+  vfcount[d->how & 7]++;
+  switch (d->op) {
+    case VO_LOAD:
+      if (d->ty == TY_BOOL) {
+        w = *(lu_byte *)(uintptr_t)(a + b + (uint64_t)(int64_t)d->k) >> 4 & 1;
+        break;
+      }
+      b = a + 8 * c + (uint64_t)(int64_t)d->k;
+      if (d->how >> 8) {
+        const lu_byte *t = (const lu_byte *)(uintptr_t)(d->how >> 8 == 2 ? b + 8 :
+                               a + sizeof(unsigned) + (a - 8 - b) / 8);
+        int g = VEITHER(d->ty) ? *t | 0x10 : *t;
+        if (g != vtags[d->ty]) vfbad(d, "loaded tag", vtags[d->ty], (uint64_t)*t);
+      }
+      memcpy(&w, (void *)(uintptr_t)b, 8); break;
+    case VO_PTR: memcpy(&w, (void *)(uintptr_t)(a + (uint64_t)(int64_t)d->k), 8); break;
+    case VO_TAG:
+      w = *(lu_byte *)(uintptr_t)(a + b + (uint64_t)(int64_t)d->k); v = vtags[d->ty];
+      if (VEITHER(d->ty)) w |= 0x10;
+      break;
+    case VO_LID:
+      if (gnode((Table *)(uintptr_t)a, 0)->u.lid != (unsigned)d->k && !luaJ_h_haslid(L, (Table *)(uintptr_t)a, d->k)) vfbad(d, "layout", a, 0);
+      return 1;
+    case VO_BOUND:
+      if (b + (uint64_t)(int64_t)d->k >= ((Table *)(uintptr_t)a)->asize)
+        vfbad(d, "bound", b, ((Table *)(uintptr_t)a)->asize);
+      return 1;
+    case VO_ALL: {
+      const Table *h = (const Table *)(uintptr_t)a;
+      int64_t i, u = (int64_t)b + (d->k & 255) - 127 - 1, st = d->k >> 8;
+      for (i = 0; i <= (int64_t)c; i++) {
+        uint64_t x = (uint64_t)(u + i * st);
+        if (x >= h->asize) vfbad(d, "items", x, h->asize);
+        w = *getArrTag(h, x);
+        if (VEITHER(d->ty)) w |= 0x10;
+        if (w != vtags[d->ty]) vfbad(d, "item's tag", x, w);
+      }
+      return 1;
+    }
+    default: return 1;
+  }
+  if (w != v) vfbad(d, "value", v, w);
+  return 1;
+}
+static VR vverify (VC *V, int op, int ty, int a, int b, int c, int k, VR r, int how) {
+  static int off = -1;
+  VR u;
+  if (off < 0) off = getenv("NOVERIFY") != NULL;
+  if (off || V->R->why || ty == TY_NIL || (VI(r)->op == VO_NUM) || VI(r)->ty == TY_NIL) return r;
+  if (op != VO_LOAD && op != VO_PTR && op != VO_TAG && op != VO_LID && op != VO_BOUND &&
+      op != VO_ALL) return r;
+  if ((op == VO_LOAD || op == VO_PTR) && VI(r)->ty != ty) return r;
+  /* (once for each place) */
+  for (u = V->chain[VO_VERIFY]; u; u = VI(u)->prev)
+    if (VI(u)->a == a && VI(u)->b == b && VI(u)->c == c && VI(u)->block == V->st.block &&
+        VI(u)->k == (op << 8 | ty) && V->kv[VI(u)->ver] == (uint64_t)k &&
+        V->pc == (VI(u)->from & 0xffffff)) return r;
+  V->kv[V->nk] = (uint64_t)k;
+  u = append(V, VO_VERIFY, 0, a, b, c, op << 8 | ty, V->st.block);
+  if (V->R->why) return r;
+  VI(u)->ver = (VR)V->nk++;
+  VI(u)->d = (op == VO_LOAD || op == VO_PTR) ? r : 0; VI(u)->exact = (VR)how;
+  VDECIDED(r);
+  return r;
+}
+#define VERIFY(r,how)	vverify(V, op, ty, a, b, c, k, r, how)
+#else
+#define VERIFY(r,how)	(r)
+#endif
+
 static VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem) {
   int blk = V->st.block, l = V->cur, isc = VISCHK(op);
   int sk = (op != VO_LOAD && k >= VFIELD) ? k - VFIELD : k;  /* (as a store has it) */
@@ -1024,12 +1117,12 @@ static VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem) {
       const VIns *i = VI(r);
       if (i->a == a && i->b == b && i->k == k && i->ty == ty && i->c == c &&
           i->ver == m && V->bl[i->block].era == B->era && vdom(V, i->block, blk)) {
-        V->at = i->block; return r;
+        V->at = i->block; return VERIFY(r, 1);
       }
     }
     if (mem < 0 || m == 0 || VI(m)->op != VO_STORE) break;
     if (VI(m)->a == a && VI(m)->b == b && VI(m)->k == sk) {
-      V->at = blk; return VI(m)->c;  /* what was stored there */
+      V->at = blk; return VERIFY(VI(m)->c, 2);  /* what was stored there */
     }
     if (!vapart(VI(m), b, sk)) break;
     m = VI(m)->ver;
@@ -1061,7 +1154,16 @@ static VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem) {
   r = append(V, op, ty, a, b, c, k, blk);
   VI(r)->ver = m; VI(r)->d = snap;
   V->at = blk;
-  return r;
+#if defined(LUAJ_T2CHECK)
+  if (op == VO_LOAD && ty != TY_BOOL) {  /* each load: the value, and its tag */
+    int how = blk == V->st.block ? 4 : 3;
+    if (mem < 3 && VI(a)->op == VO_PTR && VI(a)->k == (int)offsetof(Table, array)) how |= 1 << 8;
+    else if (mem >= VK_FIELD0 || VISUP(mem)) how |= 2 << 8;
+    V->at = blk;
+    return VERIFY(r, how);
+  }
+#endif
+  return blk == V->st.block ? r : VERIFY(r, 3);
 }
 /* 'r' as another integer (0: none) plus the constant '*k' */
 static VR vbase (VC *V, VR r, lua_Integer *k) {
@@ -3685,6 +3787,7 @@ static int vops (const VIns *i, VR *o) {
     case VO_PUTNUM: o[1] = i->b; o[2] = i->c; o[3] = i->d; return 4;
     case VO_FAST: case VO_ARG: o[1] = i->b; o[2] = i->c; return 3;
     case VO_T1: return 0;
+    case VO_VERIFY: o[1] = i->b; o[2] = i->c; o[3] = i->d; return 4;
     case VO_LOAD: o[1] = i->ty == TY_BOOL ? i->b : i->ver ? 0 : i->c; return 2;
     case VO_ALL: case VO_GET: case VO_SET: o[1] = i->b; o[2] = i->c; return 3;
     default: o[1] = i->b; return 2;
@@ -4582,6 +4685,37 @@ static int vlibcode (VC *V, VR r, int d) {
   }
 }
 
+#if defined(LUAJ_T2CHECK)
+static int vverifycode (VC *V, VR r) {
+  TR *R = V->R;
+  const VIns *i = VI(r);
+  int to = V->top + V->nspill + V->nargs, j, a, it;
+  VR o[4];
+  VfDesc *d = (VfDesc *)calloc(1, sizeof(*d));
+  d->op = i->k >> 8; d->ty = i->k & 255; d->k = (int)V->kv[i->ver]; d->r = r; d->how = i->exact;
+  d->pc = i->from & 0xffffff; d->p = V->fr[i->from >> 24].sc->p;
+  vops(i, o);
+  if (d->op == VO_LOAD || d->op == VO_PTR) if (VNOWHERE(i->d) && !ISK(i->d)) return 1;
+  for (j = 0; j < 4; j++) {
+    if (o[j] == 0) {
+      if (!kitem(R, stidx("t2_imov_%d_k", ISCR), pooli(R, 0)) ||
+          !storeslot(R, TY_INT, ISCR, to + j)) return 0;
+    }
+    else if (VISFLT(o[j])) {
+      if ((a = vfreg(V, o[j], 7)) < 0 || !storeslot(R, TY_FLT, a, to + j)) return 0;
+    }
+    else if ((a = vireg(V, o[j], ISCR)) < 0 || !storeslot(R, TY_INT, a, to + j)) return 0;
+  }
+  if (!kitem(R, stidx("t2_imov_%d_k", ISCR), pooli(R, (lua_Integer)ADDR(d))) ||
+      !storeslot(R, TY_INT, ISCR, to + 4)) return 0;
+  if ((it = slotitem(R, JIT_ST_tm_vfast_7, to)) < 0) return 0;
+  R->items[it].a = 5;
+  R->items[it].pc0 = ADDR(vfcheck);
+  R->items[it].x0 = R->items[it].x1 = ref(K_ITEM, R->nitems);
+  return 1;
+}
+#endif
+
 static int vinscode (VC *V, VR r) {
   TR *R = V->R;
   const VIns *i = VI(r);
@@ -4590,6 +4724,9 @@ static int vinscode (VC *V, VR r) {
   int d = !mem ? V->loc[r] : VISFLT(r) ? 7 : ISCR, a, b, c, k, ok = 1;
   char n[2];
   switch (i->op) {
+#if defined(LUAJ_T2CHECK)
+    case VO_VERIFY: return vverifycode(V, r);
+#endif
     case VO_SLOT: case VO_TMP:
       k = i->op == VO_TMP ? VTMPAT(V, i) : i->k;
       if (i->op == VO_TMP && (i->k & 3) == 1) goto number;
@@ -5207,6 +5344,45 @@ static void vdump (VC *V) {
 }
 #endif
 
+#if defined(LUAJ_T2CHECK)
+/* does the table hold together?  Each operand is made before its use on every way, and
+   so is all that an exit needs */
+static void vlintuse (VC *V, VR r, VR o, int b, int p, const char *what) {
+  int ob;
+  if (o == 0 || ISK(o) || o >= VDEAD || VI(o)->op == VO_OBJ) return;
+  ob = VI(o)->block;
+  if (o >= V->n || !vdom(V, ob, b) || (ob == b && V->pos[o] > p)) {
+    fprintf(stderr, "lint: %s: value %d (op %d, block %d) in value %d (op %d, block %d), pc %d\n",
+            what, o, VI(o)->op, ob, r, VI(r)->op, b, (VI(r)->from & 0xffffff) + 1);
+    abort();
+  }
+}
+static int vlint (VC *V) {
+  int b, j, n;
+  VR r, o[4];
+  if (getenv("NOLINT")) return 1;
+  for (b = 0; b < V->nb; b++) {
+    VBlock *B = &V->bl[b];
+    for (r = B->phi; r; r = VI(r)->next) {
+      if (V->need[r] < 2) continue;
+      vlintuse(V, r, VI(r)->a, B->pred[0], V->bpos[B->pred[0]], "first way");
+      if (VI(r)->b) vlintuse(V, r, VI(r)->b, B->pred[1], V->bpos[B->pred[1]], "second way");
+    }
+    for (r = B->first; r; r = VI(r)->next) {
+      if (V->need[r] < 2) continue;
+      if (VI(r)->block != b) vlintuse(V, r, r, -1, 0, "block");
+      for (n = vops(VI(r), o), j = 0; j < n; j++)
+        vlintuse(V, r, o[j], b, V->pos[r], "operand");
+      if (VHASX(VI(r)->op) && VI(r)->d && (VI(r)->op != VO_ITEMN || VI(r)->exact)) {
+        const VSnap *s = &V->sn[VI(r)->d];
+        for (j = 0; j < s->n; j++) vlintuse(V, r, V->se[s->at + j].v, b, V->pos[r], "exit");
+      }
+    }
+  }
+  return 1;
+}
+#endif
+
 /* the whole region: its code, or NULL: for the other compiler */
 static unsigned char *vregion (TR *R) {
   static int off = -1, all;
@@ -5262,7 +5438,11 @@ static unsigned char *vregion (TR *R) {
   V->er = (VEra *)tmemraw(R, VMAXER * sizeof(VEra));
   V->pend = (VPend *)tmemraw(R, VMAXPEND * sizeof(VPend));
   if (R->why) return NULL;
-  if (vbuild(V) && vneeds(V) && vregs(V) &&
+  if (vbuild(V) && vneeds(V) &&
+#if defined(LUAJ_T2CHECK)
+      vlint(V) &&
+#endif
+      vregs(V) &&
 #if defined(VDUMP)
       (getenv("VDUMP") ? vdump(V) : (void)0, 1) &&
 #endif
