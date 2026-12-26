@@ -384,7 +384,8 @@ static JitTpl *morekeys (lua_State *L, JitTpl *tpl, const Table *t,
     memcpy(c->t.node, st->node, n * sizeof(Node));
     for (k = 0; k < n; k++) {
       const Node *o = gnode(&c->t, k);
-      if (!keyisnil(o) && strncmp(getshrstr(keystrval(o)), "__", 2) == 0)
+      if (!keyisnil(o) && strncmp(getshrstr(keystrval(o)), "__", 2) == 0 &&
+          !luaJ_mutated("t2.val.lateevent"))
         invalidateTMcache(&c->t);  /* (regions store to it without that) */
       setempty(gval(gnode(&c->t, k)));
     }
@@ -576,10 +577,9 @@ int luaJ_setitem (lua_State *L, Table *t, lua_Integer key, const TValue *v) {
   return 1;
 }
 
-/* the same for a key that is an object.  (A WATCHED table: tier 1 tells it) */
+/* the same for a key that is an object.  ('luaH_set' tells of a WATCHED table) */
 static int setobject (lua_State *L, Table *t, const TValue *key, const TValue *v) {
   TValue o;
-  if (t->flags & WATCHED && !luaJ_mutated("t2.val.setkwatch")) return 0;
   if (tagisempty(luaH_get(t, key, &o))) return newitem(L, t, key, v, HOK);
   luaH_set(L, t, key, (TValue *)(uintptr_t)v);
   luaC_barrierback(L, obj2gco(t), v);
