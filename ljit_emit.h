@@ -322,6 +322,7 @@ LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);  /* ljit_r_intr.c */
 
 /* tier-2 emitter support (ljit.c, for ljit_r_tr.c) */
 LUAJ_FUNC const JitStencil *luaJ_stencil (int st);
+LUAJ_FUNC uint32_t luaJ_t1saw (const Proto *p, int pc);
 LUAJ_FUNC int luaJ_findstencil (const char *name, uint32_t h);
 LUAJ_FUNC unsigned char *luaJ_codealloc (lua_State *L, size_t size);
 LUAJ_FUNC int luaJ_codeseal (lua_State *L, unsigned char *code, size_t size);
