@@ -566,6 +566,7 @@ static int f_rawget (lua_State *L, StkId a, int n) {
   TValue *k = s2v(a + 1);
   if (!ok("rawget.n", n == 2) || !ok("rawget.table", ttistable(s2v(a))))
     return REFUSE;
+  UNUSED(L);
   if (tagisempty(luaH_get(hvalue(s2v(a)), k, k))) setnilvalue(k);
   return 1;
 }

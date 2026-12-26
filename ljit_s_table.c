@@ -31,7 +31,7 @@
   { Table *h = h_;  \
     const JitTpl *p_ = (const JitTpl *)JIT_U64(TPL);  \
     Node *n = h->node + p_->cut - 1;  \
-    if (jit_likely(p_->cut != 0) && !JIT_MUTATED("t1.cut.off") &&  \
+    if (jit_likely(p_->cut != 0) &&  \
         (jit_likely(h->node->u.lid == p_->t.node->u.lid) || JIT_MUTATED("t1.cut.lid")) &&  \
         (jit_likely(keyval(n).gc == obj2gco(tsvalue(JIT_KB))) ||  \
          JIT_MUTATED("t1.cut.last")) &&  \
