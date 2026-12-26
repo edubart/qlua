@@ -1115,7 +1115,19 @@ JIT_STENCIL(vslotis_5) {
   I(5) = !ttisstrictnil(JIT_vRA);
   JIT_NEXT();
 }
+/* the value in slot RA goes to the address I5 + SC, and its tag to I5 + KI */
+JIT_STENCIL(vputa_5) {
+  char *p = (char *)(uintptr_t)I(5);
+  *(Value *)(void *)(p + JIT_DISP(SC)) = JIT_vRA->value_;
+  *(lu_byte *)(p + JIT_DISP(KI)) = rawtt(JIT_vRA);
+  JIT_NEXT();
+}
 JIT_STENCIL(vsloti_5) { I(5) = rawtt(JIT_vRA); JIT_NEXT(); }
+/* is the value in slot RA the string PC0 with the tag B? */
+JIT_STENCIL(vanyeq_5) {
+  I(5) = JIT_EQ8(rawtt(JIT_vRA), B) && val_(JIT_vRA).gc == (GCObject *)JIT_U64(PC0);
+  JIT_NEXT();
+}
 JIT_STENCIL(vbool_5) { I(5) = rawtt(JIT_vRA) >> 4; JIT_NEXT(); }
 JIT_STENCIL(vsome_5) { I(5) = !ttisnil(JIT_vRA); JIT_NEXT(); }
 JIT_STENCIL(vtagk) { settt_(JIT_vRA, cast_byte(JIT_U32(B))); JIT_NEXT(); }
