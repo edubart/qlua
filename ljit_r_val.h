@@ -2610,6 +2610,8 @@ static int vclose (VC *V, int pc) {
       v = voptof(V, v, voptty(V, p), &is);
       VI(VI(p)->a)->b = v; VI(VI(p)->b)->b = is;
     }
+    else if (VI(v)->ty == TY_OPT && VI(p)->ty == TY_OPT && !luaJ_mutated("t2.val.opts"))
+      apart = 2;  /* (or nil, but else of another type) */
     else if (VI(v)->ty == VI(p)->ty) VI(p)->b = v;
     else if (peel && s >= VF->off && s < VFLD && (ty = VI(p)->ty == TY_NIL ? voptty(V, v) :
              VI(v)->ty == TY_NIL || VI(v)->ty == TY_OPT ? voptty(V, p) : 0) != 0)

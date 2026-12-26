@@ -86,3 +86,21 @@ do
     if turn % 3 == 0 then A[8] = {} end
   end
 end
+
+-- a variable that is a table or nil when a loop begins, and a number or nil after
+-- a turn
+do
+  local function f(n, t, k)
+    local v, s, i = nil, 0, 0
+    if n > k then v = t end
+    while i < n do
+      i = i + 1
+      if v then s = s * 3 % 1000 + i end
+      if i % 3 == 0 then v = nil else v = i + 0.5 end
+    end
+    return s, v
+  end
+  local r, t = {}, {}
+  for i = 1, 60 do r[i] = f(i % 7 + 3, t, i % 5) end
+  print(table.concat(r, " ")); print(f(20, t, 3)); print(f(20, t, 30))
+end
