@@ -66,3 +66,23 @@ for i = 1, 60 do  -- (compiled code would not keep it: a new function each time)
   if count(t) ~= 4 then bad = bad + 1 end
 end
 print(bad)
+-- 2.0 finds the item 2, but is no key to go on from: the error of 'next' itself,
+-- without a position (t2.val.nextkeyflt)
+do
+  local function key (v)
+    for i = 1, 9 do
+      if debug.getlocal(2, i) == "a" then debug.setlocal(2, i, v) end
+    end
+  end
+  local function f (t, at, v)
+    local n = 0
+    for a, b in next, t do
+      n = n + a
+      if a == at then key(v) end
+    end
+    return n
+  end
+  local t = {10, 20, 30, 40, [2.5] = 1, [3.5] = 2}
+  for i = 1, 40 do f(t, 2.5, 2.5) f(t, 3, 3) f(t) end
+  for i = 1, 10 do print("float key", pcall(f, t, 3, 2.0)) print(pcall(f, t, 2.5, 3.0)) end
+end

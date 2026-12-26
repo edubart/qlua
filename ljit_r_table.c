@@ -624,8 +624,11 @@ int luaJ_nextkey (lua_State *L, Table *t, const TValue *key, StkId out) {
     i = asize + cast_uint(n - gnode(t, 0)) + 1;
   }
   else if (!ttisnil(key)) {
+    lua_Integer k;
     setobj(L, s2v(out), key);
-    if (tagisempty(luaH_get(t, key, s2v(out + 1)))) return -1;
+    if (tagisempty(luaH_get(t, key, s2v(out + 1))) ||  /* (2.0 is no key, but finds 2) */
+        (ttisfloat(key) && luaV_tointegerns(key, &k, F2Ieq) &&
+         !luaJ_mutated("t2.val.nextkeyflt"))) return -1;
     return luaH_next(L, t, out);
   }
   for (; i < asize; i++) {
