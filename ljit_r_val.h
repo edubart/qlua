@@ -90,6 +90,8 @@ enum { VO_NOP, VO_K, VO_OBJ, VO_SLOT,
   VO_LIBX,   /* as VO_LIB, but it may refuse (a check, too) */
   VO_FIND,   /* the address of what table a has for the string or object b (a check,
                 too: that it is no long string) */
+  VO_ATIS,   /* 1, or 0 if a, which is a VO_FIND in table b, leads to a nil and b has no
+                metatable (a check, too: that it has type k otherwise) */
   VO_FAST,   /* function k & 255 of 'vlib', of k >> 8 & 255 values, a, b and c the last
                 ones (a check, too) */
   VO_ARG,    /* a, b and c are values k and on for the next VO_FAST */
@@ -115,6 +117,7 @@ enum { VO_NOP, VO_K, VO_OBJ, VO_SLOT,
   VO_NEW,    /* a table with the keys of object k; no store */
   VO_BOUND,  /* b + k is an index of the array of table a (from 0) */
   VO_TAG,    /* the byte at a + b + k is the tag of type 'ty' */
+  VO_ATTAG,  /* a VO_FIND a leads to a value of type k */
   VO_ALL,    /* items b + k and so on, c more, have type 'ty';
                 k: VALLK */
   VO_LID,    /* table a has layout k */
@@ -155,7 +158,7 @@ enum { VO_NOP, VO_K, VO_OBJ, VO_SLOT,
 	((op) == VO_LEN || (op) == VO_LIBX || (op) == VO_RUN || (op) == VO_FAST ||  \
 	 (op) == VO_NEXT || (op) == VO_NODE || (op) == VO_ITEMN || (op) == VO_TMP ||  \
 	 (op) == VO_TMPIS || \
-	 (op) == VO_FIND || (op) == VO_FIX || (op) == VO_GETA)
+	 (op) == VO_FIND || (op) == VO_FIX || (op) == VO_GETA || (op) == VO_ATIS)
 #define VISPUT(op)  /* (without a value) */  \
 	((op) == VO_STORE || (op) == VO_STAG || (op) == VO_PUTNUM ||  \
 	 (op) == VO_BARR || (op) == VO_GROW || (op) == VO_GET || (op) == VO_ARG ||  \
@@ -189,6 +192,7 @@ typedef struct VBlock {
   VR succ[2], pred[2];
   unsigned char term, kind;  /* kind: of the exit */
   unsigned char np, likely;  /* number of 'pred'; which of 'succ' comes next */
+  unsigned char cut;   /* 'vcut' takes some of it away */
 } VBlock;
 
 typedef struct VState {
@@ -500,17 +504,17 @@ static const VScan *vscan (VC *V, const Proto *p, int h, int e) {
   if (!S->live || !S->lend || !S->nlocal) return NULL;
   S->set = S->live + n + 1; S->kill = S->set + n + 1; S->up = S->kill + n + 1;
 #define L_(pc)	((pc) - h)
-  for (pc = h; pc <= e; pc++) {
+  for (pc = h, again = 0; pc <= e; pc++) {
     int t[2];
     for (j = vsuccs(code, pc, t); j-- > 0; )
       if (t[j] <= pc) {
         if (t[j] < h || (S->lend[L_(t[j])] != 0 && GET_OPCODE(code[pc]) != OP_JMP)) {
           R->why = "v:loops"; return NULL;
         }
-        S->lend[L_(t[j])] = pc;
+        S->lend[L_(t[j])] = pc; again = 1;
       }
   }
-  for (pc = h; pc <= e; pc++) {  /* does a 'goto' enter one in the middle? */
+  for (pc = again ? h : e + 1; pc <= e; pc++) {  /* (it has loops) does a 'goto' enter one in the middle? */
     int t[2];
     if (GET_OPCODE(code[pc]) == OP_TFORPREP) continue;  /* (to its end) */
     for (j = vsuccs(code, pc, t); j-- > 0; )
@@ -541,11 +545,15 @@ static const VScan *vscan (VC *V, const Proto *p, int h, int e) {
   }
   /* registers that are read later, or are variables that can be seen */
   for (j = 0; j < p->sizelocvars && p->locvars[j].startpc <= e + 1; j++) {
-    int end = p->locvars[j].endpc;
-    pc = p->locvars[j].startpc;
-    for (pc = pc < h ? h : pc; pc < end && pc <= e + 1; pc++) S->nlocal[L_(pc)]++;
+    int from = p->locvars[j].startpc, end = p->locvars[j].endpc;
+    if (end <= h || end <= from) continue;
+    S->nlocal[from < h ? 0 : L_(from)]++;
+    if (end <= e + 1) S->nlocal[L_(end)]--;
   }
-  for (pc = h; pc <= e + 1; pc++) S->live[L_(pc)] = vlocals(S, pc);
+  for (pc = h; pc <= e + 1; pc++) {
+    if (pc > h) S->nlocal[L_(pc)] = (unsigned char)(S->nlocal[L_(pc)] + S->nlocal[L_(pc) - 1]);
+    S->live[L_(pc)] = vlocals(S, pc);
+  }
   do {
     again = 0;
     for (pc = e; pc >= h; pc--) {
@@ -617,7 +625,7 @@ static VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem);
 #define RDS(s)	vrd(V, &V->st, s)
 
 static int vdom (const VC *V, int a, int b) {
-  while (V->bl[b].depth > V->bl[a].depth) b = V->bl[b].idom;
+  while (b > a) b = V->bl[b].idom;  /* (it is less) */
   return a == b;
 }
 
@@ -1031,7 +1039,8 @@ static VR vemit (VC *V, int op, int ty, int a, int b, int c, int k, int mem) {
     if (VI(m)->a == a && VI(m)->b == b && VI(m)->k == sk) {
       V->at = blk; return VI(m)->c;  /* what was stored there */
     }
-    if (!vapart(VI(m), b, sk)) break;
+    if ((VI(a)->op == VO_FIND && !luaJ_mutated("t2.val.findapart")) ||
+        !vapart(VI(m), b, sk)) break;
     m = VI(m)->ver;
   }
   for (; l; l = V->lp[l].outer) {
@@ -1539,6 +1548,17 @@ static VR vnamed (VC *V, VR t, const TString *key, VR v);
 static VR vanyfield (VC *V, VR t, VR i, TRFb *f);
 static void vsetany (VC *V, VR t, VR b, VR name, int k, VR v);
 
+/* (that of an example, 'vreal', has the tag of its type, but maybe no object) */
+static void vrawcopy (TValue *o, const TValue *from) {
+  o->value_ = from->value_; settt_(o, rawtt(from));
+}
+/* what table 'h' has at 'k' */
+static void vrawget (const Table *h, const TValue *k, TValue *o) {
+  Table *t = (Table *)(uintptr_t)h;
+  if (ttisshrstring(k)) vrawcopy(o, luaH_Hgetshortstr(t, tsvalue(k)));
+  else luaH_get(t, k, o);
+}
+
 /* t[i], where i is a string or an object; 'v': the value to be stored, or 0 */
 static VR vkeyed (VC *V, VR t, VR i, VR v) {
   TRFb *f = (TRFb *)(uintptr_t)vfact(V, VF->code + V->pc);
@@ -1551,7 +1571,7 @@ static VR vkeyed (VC *V, VR t, VR i, VR v) {
   if (h && V->ex[i]) {
     setgcovalue(V->R->L, &key, (GCObject *)V->ex[i]);
     if (ttisshrstring(&key) && ISK(i)) return vnamed(V, t, tsvalue(&key), v);
-    luaH_get(h, &key, &o);
+    vrawget(h, &key, &o);
   }
   ty = vtypeof(&o);
   if (f || h == NULL || V->ex[i] == NULL || ttislngstring(&key) || ty == 0 ||
@@ -1589,7 +1609,9 @@ static uint64_t vwhy (const VC *V, const VIns *i) {
            ISNUMTY(i->ty) ? i->ty : 0;
   if (i->op == VO_SLOT || i->op == VO_SLOTN || i->op == VO_SLOTIS)
     return ADDR(vslotkey(V, i->d, i->k)) | ty | OWN_EXPECT(i->op == VO_SLOT ? i->ty : 0);
-  if (i->op != VO_TAG && i->op != VO_ALL && i->op != VO_ITEMN && i->op != VO_TMP &&
+  if (i->op == VO_ATIS || i->op == VO_ATTAG)
+    ty = 3 | OWN_TMP | (uint64_t)V->top << 48;
+  else if (i->op != VO_TAG && i->op != VO_ALL && i->op != VO_ITEMN && i->op != VO_TMP &&
       i->op != VO_TMPIS && i->op != VO_GROW) ty = 0;
   if (i->op == VO_TMP || i->op == VO_TMPIS)
     ty |= OWN_TMP | (uint64_t)VTMPAT(V, i) << 48;
@@ -1806,9 +1828,21 @@ static VR vinheritm (VC *V, VR m, const TString *key) {
   }
   return vkbits(V, TY_NIL, 0);
 }
-/* (that of an example, 'vreal', has the tag of its type, but maybe no object) */
-static void vrawcopy (TValue *o, const TValue *from) {
-  o->value_ = from->value_; settt_(o, rawtt(from));
+/* field 'key' of 't', a 'ty' (TY_OPT + ty: or nil, and then 't' has no metatable), which
+   may be in another node each time.  A check that fails leaves the value in the slot VTMP */
+static VR vfound (VC *V, VR t, VR key, int ty) {
+  int opt = ty >= TY_OPT, mem = VK_FIELD((const TString *)V->ex[key]);
+  VR node = WORLD(VO_FIND, TY_TAB, t, key, 0), is = 0, r;
+  if (V->tmp == 0) V->tmp = 1;
+  if (opt) is = TAGGED(VO_ATIS, TY_INT, node, t, ty -= TY_OPT);
+  else {
+    vemit(V, VO_ATTAG, ty, node, 0, 0, ty,  /* (see 'vnumtag') */
+          ISNUMTY(ty) && !luaJ_mutated("t2.val.findnum") ? VK_TAGS : VK_TAG(ty));
+    if (!luaJ_mutated("t2.val.findfloor")) V->floor = V->at;
+  }
+  r = vload(V, ty, node, 0, 0, mem);
+  V->floor = 0;
+  return opt ? append(V, VO_OPT, TY_OPT, r, is, 0, 0, V->st.block) : r;
 }
 
 /* what 'key' of 'h' is, there or by its metatables ('*o'); 0: not known */
@@ -1817,8 +1851,7 @@ static int vlookup (VC *V, const Table *h, const TValue *key, TValue *o) {
   for (i = 0; h != NULL && i < 8; i++) {
     const TValue *ix;
     setnilvalue(o);
-    if (ttisshrstring(key)) vrawcopy(o, luaH_Hgetshortstr((Table *)(uintptr_t)h, tsvalue(key)));
-    else luaH_get((Table *)(uintptr_t)h, key, o);
+    vrawget(h, key, o);
     if (!ttisnil(o) || h->metatable == NULL) return 1;
     ix = luaH_Hgetshortstr(h->metatable, VEVENT(V, TM_INDEX));
     if (ttisnil(ix)) return 1;
@@ -1846,8 +1879,11 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
       seen |= 1 << vtypeof(o) | 1 << TY_NIL;
     }
   }
-  if (f && f->nc) { settt_(&u, cast_byte(f->nc)); seen |= 1 << vtypeof(&u); }
-  some = seen & ~(1 << TY_NIL);
+  if (f && f->nc) {
+    settt_(&u, cast_byte(f->nc));
+    seen |= isabstkey(&u) ? 1 << TY_POS : 1 << vtypeof(&u);  /* (nil, with a metatable) */
+  }
+  some = seen & ~(1 << TY_NIL | 1 << TY_POS);
   for (ty = 1; ty < TY_NIL && some != 1 << ty; ty++) ;
   if (some == 0 && seen) ty = TY_NIL;
   else if (some == (1 << TY_INT | 1 << TY_FLT) && (some == seen || (f->nc && !ttisnil(&u))))
@@ -1859,7 +1895,13 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
     ty += TY_OPT;
   }
   if (f) f->slot = (short)seen;
-  r = vany(V, t, 0, key, 0, ty);
+  if (known && ISK(key) && ttisshrstring(&k) && !(seen >> TY_POS & 1) && ty != TY_NIL &&
+      ty != TY_MIX && ty != TY_BOOL && (h->metatable == NULL || (ty < TY_OPT &&
+       !isempty(luaH_Hgetshortstr((Table *)(uintptr_t)h, tsvalue(&k))))) &&
+      !luaJ_mutated("t2.val.find"))
+    r = vfound(V, t, key, ty);
+  else
+    r = vany(V, t, 0, key, 0, ty);
   if ((known || all != NULL) && (iscollectable(o) || ttislcf(o)))
     V->ex[ty >= TY_OPT ? VI(r)->a : r] = val_(o).p;
   return r;
@@ -2521,7 +2563,10 @@ static int vopen (VC *V, int head, int a, int run) {
 static void vcut (VC *V, int l) {
   VLoop *L = &V->lp[l];
   int i, b;
-  for (i = V->n - 1; i >= L->n; i--) V->chain[VI(i)->op] = VI(i)->prev;
+  for (i = V->n - 1; i >= L->n; i--) {
+    V->chain[VI(i)->op] = VI(i)->prev;
+    V->bl[VI(i)->block].cut = 1;
+  }
   V->n = L->n;
   for (b = 0; b < L->nb; b++) {
     VBlock *B = &V->bl[b];
@@ -2529,6 +2574,8 @@ static void vcut (VC *V, int l) {
     while (B->phi >= L->n) B->phi = VI(B->phi)->next;
     if (B->store >= L->n) B->store = 0;
     if (B->snap >= L->nsn) B->snap = 0;
+    if (!B->cut) continue;
+    B->cut = 0;
     for (r = B->first; r; r = VI(r)->next)
       if (r < L->n) {
         if (r == B->store) B->before = last;
@@ -4806,8 +4853,30 @@ static int vinscode (VC *V, VR r) {
       t->pc1 = vtags[i->ty] * (uint64_t)0x0101010101010101u;
       t->x1 = vwhyref(V, i->d, vwhy(V, i) | OWN_FAR);
       break;
+    case VO_ATIS: case VO_ATTAG:
+      c = i->op == VO_ATIS;
+      if ((a = vireg(V, i->a, ISCR)) < 0 || (c && ((b = vireg(V, i->b, 7)) < 0 ||
+                                                   !movereg(R, TY_INT, ISCR, a))) ||
+          !(t = item(R, c ? stidx("tm_vatis_5_%d", b) :
+                       stidx("tm_vattag%s_%d", VEITHER(i->k) ? "e" : "", a)))) return 0;
+      t->ra = SLOTS(V->top); t->baked = 1; t->bn[0].off = vtags[i->k];
+      t->x0 = vcheckref(V, i);
+      if (!c) return 1;
+      if (!movereg(R, TY_INT, d, ISCR)) return 0;
+      t = NULL;
+      break;
     case VO_FIND: {
+      const TString *s = VI(i->b)->ty == TY_STR && ISK(i->b) ?
+                         (const TString *)V->ex[i->b] : NULL;
       int obj = VI(i->b)->ty != TY_STR;
+      if (s && s->tt == LUA_VSHRSTR) {
+        if ((a = vireg(V, i->a, 7)) < 0 ||
+            !(t = item(R, stidx("tm_vfindk_5_%d", a)))) return 0;
+        t->pc0 = ADDR(s); t->ko = s->hash; t->pc1 = ADDR(&G(R->L)->nilvalue);
+        if (!movereg(R, TY_INT, d, ISCR)) return 0;
+        t = NULL;
+        break;
+      }
       if ((b = vireg(V, i->b, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, b) ||
           (a = vireg(V, i->a, 7)) < 0 ||
           !(t = item(R, stidx(obj ? "tm_vfindp_5_%d" : "tm_vfind_5_%d", a)))) return 0;
