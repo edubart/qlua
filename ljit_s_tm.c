@@ -121,7 +121,7 @@ EACHF(NEWT) NEWT(7)
 
 /* what table 'h' itself has for 'key' goes to R[A]; if it has nothing, all goes on */
 #define TM_OWN(h,key)  \
-  { const Node *n = MAINPOS(h, JIT_S32(KC_HASH));  \
+  { const Node *n = MAINPOSK(h, JIT_S32(KC_HASH));  \
     for (;;) {  \
       int nx;  \
       if (jit_unlikely(keyval(n).gc == obj2gco(key))) {  \
@@ -241,7 +241,8 @@ JIT_STENCIL(SELF) {
    the tag of what was stored there: B, a string's, a boolean's */
 JIT_STENCIL(vis) { T2_X0IF(!JIT_EQ8(rawtt(JIT_vRA), B), "t2.val.is") JIT_NEXT(); }
 JIT_STENCIL(vise) {
-  T2_X0IF((lu_byte)(rawtt(JIT_vRA) | 0x10) != (lu_byte)JIT_U32(B), "t2.val.ise") JIT_NEXT(); }
+  lu_byte g = rawtt(JIT_vRA) | 0x10;
+  T2_X0IF(!JIT_EQ8(g, B), "t2.val.ise") JIT_NEXT(); }
 /* F7 = the number in slot RA, which is the same as a float; its tag */
 JIT_STENCIL(vslotn) {
   const TValue *v = JIT_vRA;
@@ -674,7 +675,7 @@ EACHR(VFINDS)
 JIT_STENCIL(vfindk_5_##t) {  \
   const Table *h = PH(t);  \
   const Node *n;  \
-  for (n = MAINPOS(h, JIT_U32(KO));  \
+  for (n = MAINPOSK(h, JIT_U32(KO));  \
        jit_unlikely((uint64_t)(uintptr_t)keyval(n).gc != JIT_U64(PC0) || !keyisshrstr(n));  \
        n += gnext(n))  \
     if (gnext(n) == 0) { I(5) = JIT_U64(PC1); JIT_NEXT(); }  \
