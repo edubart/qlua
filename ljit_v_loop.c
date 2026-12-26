@@ -727,7 +727,7 @@ static int ventries (VC *V, VR t, int *ty, TValue *o) {
 #define VNODES(t)	WORLD(VO_PTR, TY_INT, t, 0, (int)offsetof(Table, node))
 
 /* what the spare slot k has got, like 'o' if that is not nil */
-static VR vspare (VC *V, int k, const TValue *o) {
+VR vspare (VC *V, int k, const TValue *o) {
   VR r = append(V, VO_ANY, TY_WAYS, 0, 0, 0, k, V->st.block);
   V->ity[r] = (unsigned char)(ttisnil(o) ? 0 : vtypeof(o));
   return r;

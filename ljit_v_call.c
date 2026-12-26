@@ -246,11 +246,52 @@ int vtop (VC *V, int to) {
 }
 
 /* the extra argument 'n' of an inlined function */
-VR vextra (VC *V, lua_Integer n) {
+static VR vextra (VC *V, lua_Integer n) {
   const VFrame *F = VF;
   int extra = F->va - 1 - F->sc->p->numparams;
   return l_castS2U(n) - 1u < (lua_Unsigned)extra ? RDS(F->off - 2 - extra + (int)n)
                                                 : vkbits(V, TY_NIL, 0);
+}
+
+/* the extra argument 'key', an integer from 1 on, or their number if it is a string that
+   begins with 'c'; 0: neither */
+VR vgetextra (VC *V, VR key, int c) {
+  const VFrame *F = VF;
+  int k = V->tmp ? V->tmp : 1;
+  const CallInfo *ci = V->R->L->ci;
+  const TValue *o = s2v(V->R->base - 2);  /* (the last one, as an example) */
+  if (V->R->why || (F->va == 0 && V->f > 0)) return 0;
+  if (VI(key)->ty == TY_STR) {
+    const char *s = ISK(key) ? getstr((const TString *)V->ex[key]) : "";
+    if (s[0] != c || (c == 'n' && s[1] != '\0')) return 0;
+    return F->va ? vkint(V, F->va - 1 - F->sc->p->numparams) :
+                   PURE(VO_NEXTRA, TY_INT, 0, 0, 0);
+  }
+  if (VI(key)->ty != TY_INT || (ISK(key) && KINT(key) < 1)) return 0;
+  if (F->va) return ISK(key) ? vextra(V, KINT(key)) : 0;
+  if (k >= VMAXSPARE) return 0;
+  if (!ISK(key) && !luaJ_mutated("t2.val.extrapos")) PURE(VO_GE, 0, key, vkint(V, 1), 0);
+  V->tmp = k + 1;
+  append(V, VO_EXTRA, 0, key, 0, 0, VSPARE | k, V->st.block);
+  if (ISK(key) && KINT(key) <= ci->u.l.nextraargs)
+    o = s2v(V->R->base - 2 - ci->u.l.nextraargs + (int)KINT(key));
+  return vspare(V, k, o);
+}
+
+/* 'select(n, ...)' with one result: the OP_VARARG at 'pc' and the call after it.  0: that
+   is something else */
+VR vselect (VC *V, int pc) {
+  const Instruction *i = VF->code + pc;
+  int a = GETARG_A(*i);
+  VR fn, r;
+  if (GETARG_C(*i) != 0 || GETARG_k(*i) || GET_OPCODE(i[1]) != OP_CALL ||
+      GETARG_A(i[1]) != a - 2 || GETARG_C(i[1]) != 2) return 0;
+  fn = RD(a - 2);
+  if (VI(fn)->ty != TY_CFN || (lua_CFunction)V->ex[fn] != luaJ_libfn('b', "select")) return 0;
+  if ((r = vgetextra(V, RD(a - 1), '#')) == 0) return 0;
+  (void)vkfn(V, fn);
+  vccall(V, a);
+  return r;
 }
 
 /* OP_VARARG in an inlined function */

@@ -552,9 +552,8 @@ static int vlower (VC *V, int pc) {
       vsetfield(V, RD(a), tsvalue(&k[b]), vrkc(V, i)); return R->why == NULL;
     case OP_VARARG: return vvarargs(V, i);
     case OP_GETVARG:
-      t = RD(c);
-      if (VF->va == 0 || !ISK(t) || VI(t)->ty != TY_INT) return fail(R, "v:vararg");
-      r = vextra(V, KINT(t)); break;
+      if ((r = vgetextra(V, RD(c), 'n')) == 0) return fail(R, "v:vararg");
+      break;
     case OP_SELF:
       t = RD(b); VDECIDED(t);
       r = vmethod(V, t, tsvalue(&k[c]));
@@ -777,6 +776,10 @@ static int vinstr (VC *V, int pc, int *isnew) {
       vcut(V, 0); R->why = NULL;
       return vlast(V, pc) ? pc + 1 : -1;
     case OP_MMBIN: case OP_MMBINI: case OP_MMBINK: case OP_EXTRAARG: return pc + 1;
+    case OP_VARARG:
+      if ((t = vselect(V, pc)) == 0) goto lower;
+      V->st.s[F->off + a - 2] = t;
+      return pc + 2;  /* (the call is done, too) */
     case OP_UNM:
       t = RD(GETARG_B(i));
       if (VI(t)->ty == TY_TAB || VISOBJ(t))

@@ -522,6 +522,9 @@ static int vinscode (VC *V, VR r) {
       if (!(t = item(R, stidx("tm_vbyte_5_%d_%s", d, n)))) return 0;
       t->a = (uint32_t)(i->k + (ISK(i->b) ? KINT(i->b) : 0));
       break;
+    case VO_NEXTRA:
+      if (!item(R, stidx("tm_vnextra_%d", d))) return 0;
+      break;
     case VO_UPV:
       if (!(t = item(R, stidx("tm_vupv_%d", d)))) return 0;
       t->uvb = UPVOFF(i->k); break;
@@ -817,6 +820,9 @@ static int vinscode (VC *V, VR r) {
       break;
     case VO_FROOM: return vroom(V, V->er[V->bl[i->block].era].depth, i->d);
     case VO_ANY: return 1;
+    case VO_EXTRA:
+      return (a = vireg(V, i->a, ISCR)) >= 0 && movereg(R, TY_INT, ISCR, a) &&
+             slotitem(R, JIT_ST_tm_vextra_5, V->top + (i->k & 0xff)) >= 0;
     case VO_PUT: return vtoslot(V, i->a, i->k);
     case VO_COPY:
       if (i->a) {
