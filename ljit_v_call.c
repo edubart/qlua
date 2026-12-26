@@ -37,11 +37,6 @@ static int viscalled (const Proto *p, int pc) {
   return (op == OP_CALL || op == OP_TAILCALL) && GETARG_A(p->code[pc]) == a;
 }
 
-/* has the inline cache of tier 1 at 'pc' seen a node? */
-static int vsawnode (lua_State *L, const Proto *p, int pc) {
-  return *(const uint32_t *)(uintptr_t)luaJ_t1hole(L, p, pc, JIT_HOLE_NCACHE) != JIT_NONODE;
-}
-
 /* does the function of the frame begin at 'pc' with a test of a constant, or return
    one to a test?  Then ways to it need not meet there */
 int vknown (const VC *V, int pc) {
@@ -163,34 +158,26 @@ Item *vleads (VC *V, const VIns *i) {
   return (t->kc = poolk(R, k, 7)) >= 0 ? t : NULL;
 }
 
-/* A global or a field of an upvalue, at 'pc', that was never read, though its
-   function has been running: the region leaves there instead of having what
-   follows (2: it reads 'error' to call it, which is no failure) */
-int vnever (VC *V, int pc) {
-  lua_State *L = V->R->L;
+/* Does the instruction at 'pc' read the function 'error' to call it?  The region leaves
+   there, which is no failure */
+int viserror (const VC *V, int pc) {
   const VFrame *F = VF;
   const Proto *p = F->sc->p;
-  Instruction i = F->code[pc], up = pc > 0 ? F->code[pc - 1] : 0;
+  Instruction i = F->code[pc], up = i;  /* (up: the one that names the upvalue) */
   OpCode op = GET_OPCODE(i);
   const TValue *o;
-  int k;
-  if (op == OP_GETUPVAL || op == OP_GETTABUP) up = i;
-  else if (op != OP_GETFIELD || pc == 0 || GET_OPCODE(up) != OP_GETUPVAL ||
-           GETARG_A(up) != GETARG_B(i)) return 0;
+  if (op == OP_GETFIELD) {
+    if (pc == 0) return 0;
+    up = F->code[pc - 1];
+    if (GET_OPCODE(up) != OP_GETUPVAL || GETARG_A(up) != GETARG_B(i)) return 0;
+  }
+  else if (op != OP_GETUPVAL && op != OP_GETTABUP) return 0;
   o = F->cl->upvals[GETARG_B(up)]->v.p;
   if (op != OP_GETUPVAL) {
     if (!ttistable(o)) return 0;
     o = luaH_Hgetshortstr(hvalue(o), tsvalue(&p->k[GETARG_C(i)]));
   }
-  if (ttislcf(o) && fvalue(o) == luaJ_error && viscalled(p, pc)) return 2;
-  if (op == OP_GETUPVAL || isempty(o) || vsawnode(L, p, pc)) return 0;
-  if (luaJ_threshold(L, 0) > 1 && (V->f == 0 || luaJ_t2_ran(L, p))) return 1;
-  for (k = 0; k < p->sizecode; k++) {
-    op = GET_OPCODE(p->code[k]);
-    if ((op == OP_GETTABUP || op == OP_GETFIELD || op == OP_SELF) &&
-        vsawnode(L, p, k)) return 1;
-  }
-  return 0;
+  return ttislcf(o) && fvalue(o) == luaJ_error && viscalled(p, pc);
 }
 
 /* a check that 'fn' is the closure 'cl', if that is the one that runs in the region

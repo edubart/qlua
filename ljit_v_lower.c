@@ -674,8 +674,8 @@ static int vinstr (VC *V, int pc, int *isnew) {
   /* (for when it is refused later) */
   vremember(V, &V->lp[V->f == 0 ? 0 : VMAXLOOP + F->depth]);
   if (op != OP_JMP) vsnapnow(V);  /* (early: before there are values between instructions) */
-  if ((p = vraises(V, pc) ? 2 : vnever(V, pc)) != 0) {
-    vexit(V, pc, p == 2 ? EX_T1 : EX_GUARD); V->dead = 1;
+  if (vraises(V, pc) || viserror(V, pc)) {
+    vexit(V, pc, EX_T1); V->dead = 1;
     return pc + 1;
   }
   if (V->f == 0) {
