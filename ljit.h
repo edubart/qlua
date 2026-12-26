@@ -212,6 +212,12 @@ LUAI_FUNC uintptr_t luaJ_run (lua_State *L, CallInfo *ci);
 LUAI_FUNC void luaJ_interp (lua_State *L, CallInfo *ci);
 LUAI_FUNC void luaJ_halfmade (lua_State *L, CallInfo *ci);
 LUAI_FUNC void luaJ_mmreturned (lua_State *L, CallInfo *ci);
+#if defined(lvm_c)
+/* 'trap' may still be set since the stack moved: compiled code goes on all the same, as only
+   that knows of constructors that are not done ('luaJ_halfmade') */
+#define luaJ_mmreturned(L,ci)  \
+	{ luaJ_mmreturned(L, ci); if ((L)->hookmask == 0) trap = 0; }
+#endif
 LUAI_FUNC void luaJ_mmunwind (lua_State *L);
 
 /* a new state makes the names after the reserved words */

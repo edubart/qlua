@@ -43,3 +43,17 @@ for i = 1, 30 do
   bad = bad + f()
 end
 print(bad)
+
+-- the same where the stack moves in a function that the constructor calls and that is not compiled
+-- (that of a coroutine grows, that of the program shrinks in a collection): the interpreter must not go on with the table that compiled code began
+bad = 0
+for i = 1, 40 do
+  local f = load((("return function (x, ...) return {A = 1, B = x(), C = 2, D = 3} end"):gsub("%f[%w]([ABCD]) =",
+      function (c) return c:lower() .. i * c:byte() .. " =" end)))()
+  for _ = 1, 100 do f(function () return 1 end) end
+  local first = order(f(function () return 1 end))
+  local g = load("local function p () collectgarbage(); return 1 end return (p())")
+  if order(f(g)) ~= first then bad = bad + 1 end
+  if order(coroutine.wrap(f)(g, table.unpack({}, 1, 8 + i % 12))) ~= first then bad = bad + 1 end
+end
+print(bad)
