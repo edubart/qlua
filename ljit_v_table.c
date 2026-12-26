@@ -626,7 +626,8 @@ VR vtake (VC *V, VR t, VR i) {
   lua_Integer k;
   VR r = vitem(V, t, i, 0), b = vbase(V, i, &k);
   if (V->R->why || VI(r)->ty == TY_NIL) return (VR)!fail(V->R, "v:item type");
-  vputitem(V, t, b, k, vconstbits(V, TY_NIL, 0), VI(r)->ty);
+  if (VI(r)->ty > TY_NIL) vsetany(V, t, b, 0, (int)k, vconstbits(V, TY_NIL, 0));
+  else vputitem(V, t, b, k, vconstbits(V, TY_NIL, 0), VI(r)->ty);
   return r;
 }
 
