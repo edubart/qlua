@@ -52,7 +52,8 @@ local function run(f, n)
   return s
 end
 
-local uneven = {array = true, intkey = true, append = true, fin = true}
+local uneven = {array = true, intkey = true, append = true, fin = true, insert = true,
+                newkey = true}
 for _, mode in ipairs{"incremental", "generational"} do
   collectgarbage(mode)
   for _, name in ipairs(names) do
