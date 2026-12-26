@@ -80,18 +80,18 @@ static void vmark (VC *V, VR *stack, VR v, int need) {
   }
 }
 
-/* the ways of an exact phi are exact, too, and so is an item whose tag is needed */
+/* the ways of an exact phi are exact, too, as what 'vextreme' chooses from, and so is an item whose tag is needed */
 static void vexacts (VC *V) {
-  int more;
+  int more, op;
   VR r;
   if (luaJ_mutated("t2.val.exact")) return;
   for (r = V->chain[VO_ITEMT]; r; r = VI(r)->prev)
     if (V->need[r] && !VI(VI(r)->d)->exact) VI(VI(r)->d)->exact = 1;
   do {
     more = 0;
-    for (r = V->chain[VO_PHI]; r; r = VI(r)->prev) {
+    for (op = 0; op < 2; op++) for (r = V->chain[op ? VO_LIB : VO_PHI]; r; r = VI(r)->prev) {
       VIns *i = VI(r);
-      if (!i->exact || i->ty != TY_FLT) continue;
+      if (!i->exact || i->ty != TY_FLT || (op && i->k != VL_FMIN && i->k != VL_FMAX)) continue;
       if (!VI(i->a)->exact) more = VI(i->a)->exact = 1;
       if (!VI(i->b)->exact) more = VI(i->b)->exact = 1;
     }

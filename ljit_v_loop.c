@@ -437,6 +437,22 @@ static int vcopies (VC *V, const VLoop *L) {
   return res;
 }
 
+/* The same for fields of objects, which an exit at the end of the turn needs ('vobclose'
+   then gives them those of the next one).  They were asked for before */
+static int vfieldcopies (VC *V, const VLoop *L) {
+  int s, res = 0;
+  for (s = VFLD; s < V->nobnames; s++) {
+    VR v = V->st.s[s];
+    if (v == (VLAZY | V->loop)) v = L->phiof[s];
+    if (v == 0 || (v & VLAZY) || VI(v)->op != VO_ANY || VI(v)->block != L->first ||
+        luaJ_mutated("t2.val.fieldcopy")) continue;
+    res = vtospare(V, v, V->st.block);
+    V->st.s[s] = append(V, VO_ANY, TY_WAYS, 0, 0, 0, res, V->st.block);
+    V->itemty[V->st.s[s]] = V->itemty[v];
+  }
+  return res;
+}
+
 /* the values at the end of a turn become those of the next one's start: 1; or -1 if one
    does not fit */
 static int vnextvals (VC *V, const VLoop *L, int pc, VR poll) {
@@ -499,7 +515,7 @@ static int vclose (VC *V, int pc) {
   }
   else {  /* (a new one: with the values that the next turn begins with) */
     poll = vsnap(V, L->a >= 0 ? pc : L->head, &V->st);
-    if (vcopies(V, L)) poll = vsnap(V, L->a >= 0 ? pc : L->head, &V->st);
+    if (vcopies(V, L) | vfieldcopies(V, L)) poll = vsnap(V, L->a >= 0 ? pc : L->head, &V->st);
   }
   if (V->nobjs && !L->mem && (i = vobclose(V, L)) <= 0) return i;
   if (L->a >= 0) {  /* values that go on after it */
