@@ -459,7 +459,7 @@ typedef struct Comp {
    go by them ('vslotsaw') */
 static int saws (Instruction i) {
   switch (GET_OPCODE(i)) {
-    case OP_CALL: return GETARG_C(i) > 1;
+    case OP_CALL: return GETARG_C(i) != 1;
     case OP_GETTABLE: case OP_GETI: case OP_GETFIELD: case OP_GETTABUP: return 1;
     default: return 0;
   }
