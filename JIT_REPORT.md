@@ -81,12 +81,12 @@ Not measured again since 2026-12-23: the i9-14900K, and peak memory (then 1.4 ti
   - Results are stock's. A profile would change which NaN `fmod` and `%` give for two NaNs, so there is one `fmod` without a profile (`lfmod.c`). With `JIT=0` as well, the sign of `nan + nan` may differ.
   - No two of these binaries are equal: the counts depend on hash seeds and addresses.
 - **Machines**: one header, `ljit_<machine>.h` (the interface is described at the top of `ljit_x86_64.h`), one file of the generator, `ljitgen_<machine>.lua`, and a few flags in the makefile. Both tiers run on each of the three. Everything else gets the plain interpreter.
-  - arm64 and riscv64 (rv64gc, lp64d) were tested under qemu only. Speed, caches of several cores and other page sizes need real hardware: `testes-jit/hw.sh pack ARCH` here, then `./hw.sh run` there.
-  - `make CC=clang` builds the JIT on Linux for amd64 and arm64 (tested: clang 23 and 24), about 5% slower than GCC's. Another compiler in the same tree rebuilds everything. icx, and clang on riscv64, build the interpreter.
+  - arm64 and riscv64 (rv64gc, lp64d) were tested under qemu only (2026-12-26, both tiers). Speed, caches of several cores and other page sizes need real hardware: `testes-jit/hw.sh pack ARCH` here, then `./hw.sh run` there.
+  - `make CC=clang` builds the JIT on Linux for amd64 and arm64 (tested: clang 23), about 5% slower than GCC's when that was measured, before the present region compiler. Another compiler in the same tree rebuilds everything. icx, and clang on riscv64, build the interpreter.
   - `make CC=x86_64-w64-mingw32-gcc HOSTCC=gcc` builds `lua.exe` for 64-bit Windows, tested only under wine (`testes-jit/port.sh windows`). An error runs no C++ destructors or SEH handlers in the C functions it leaves, and exceptions cannot cross compiled code.
   - macOS has the interpreter; the JIT's parts for it, never run, are on branch `port/macos`.
   - What the JIT needs from the system is in `ljit_os.h`.
-  - Cross build: `make CC=riscv64-linux-gnu-gcc HOSTCC=gcc AR="riscv64-linux-gnu-gcc-ar rc" RANLIB=riscv64-linux-gnu-gcc-ranlib` (arm64: `aarch64-linux-gnu-`). Test: `testes-jit/port.sh arm64` or `riscv64`, about 5 minutes.
+  - Cross build: `make CC=riscv64-linux-gnu-gcc HOSTCC=gcc AR="riscv64-linux-gnu-gcc-ar rc" RANLIB=riscv64-linux-gnu-gcc-ranlib` (arm64: `aarch64-linux-gnu-`). Test: `testes-jit/port.sh arm64` or `riscv64`, about 10 minutes on 6 CPUs.
   - arm64 stencils avoid two errata of the Cortex-A53 (`ljitgen` refuses the sequence of 843419) and never use x18.
 
 Rules for changes in tier 2:
@@ -140,6 +140,7 @@ Known differences in behaviour. All are harmless for ordinary programs; every ne
 - arm64 and riscv64: a function with more than about 1 MB of machine code (some thousands of instructions) stays in the interpreter; on riscv64 also one with more than 127 registers.
 - arm64: where `malloc` returns pointers with a tag in the top byte (Android, HWASan, MTE), nothing is compiled.
 - arm64: a state that goes to another thread without a system call could in theory run stale code on the new CPU after code memory was reused (`testes-jit/icstress.c` tests it on hardware).
+- arm64 and riscv64: a region with slots further than 255 (riscv64: 127) from the start of its frame is not compiled; its loop stays in tier 1.  On riscv64 that is one or two regions in 3 of 12 benchmarks.
 - riscv64: a sandbox that refuses the system call for flushing instruction caches after the JIT has started is not noticed.
 - arm64: with two NaNs, `+` and `*` return the first, as on amd64; stock built by GCC 16 for arm64 returns the second. Only the sign that `-(0/0) + 0/0` prints can differ.
 
@@ -156,6 +157,18 @@ Bugs of stock Lua 5.5 are the same here: they are reported upstream, not fixed i
 - checks of regions while they run (`ljit_v_test.c`): each value that is used again, and each tag, layout and bound that a region relies on, is compared with memory by plain C;
 - checks of regions that fail on purpose (`LUA_JIT_FORCE`, test builds only), so that exits are taken which a program hardly ever takes;
 - a verifier of the machine code against what GCC produced.
+
+The Lua tests alone, without generated programs, run 98.5% of the lines and 91% of the branches of the JIT's C code, on amd64, arm64 and riscv64 (gcov), and 194 of the 213 kinds of templates of regions; the others are on ways out, in test builds or without a user.  `testes-jit/fuzzall.sh` runs a few new programs of all generators for a minute.
+
+**Other machines and compilers** (2026-12-26). The region compiler had been written for amd64 and GCC. What it got wrong elsewhere, each found by the ordinary cases:
+
+- Templates of tier 1 ran while registers of the region were in use (`MOVE`, `tr_why`): on riscv64, and with clang, they destroy other registers than with GCC on amd64. What runs before the registers are stored needs the signature of tier 2.
+- It counted on seven integer registers where only amd64 had them. Now every machine has them.
+- Constants of 64 bits went where only addresses fit (48 bits on arm64), and hashes above 2^31 where riscv64 takes a signed number: regions were refused.
+- arm64: the prologue of a function did not reach a region over 1 MB away, so each call went through the probe. Only a build with assertions showed it.
+- Windows: `long` has 4 bytes there, and strings of 8 to 15 bytes were copied wrongly, also without the JIT.
+
+The JIT uses no atomic operations and no variables that states share: what counts the changes of classes belongs to the state (`luaJ_changes`).
 
 Independent reviewers found what these checks had passed, each time after a large change: six bugs in the region compiler, a crash after a hook had yielded, a call into a freed function, a loop counter changed to a float by `debug.setlocal`. All are fixed and have a case. **A large change needs such a review.**
 
@@ -213,7 +226,10 @@ Measured on 2026-12-24 and 25 and left out (instructions, if nothing else is sai
 - Mode `force` sets a hook count of 1 in builds with assertions, because larger ones fail an assertion about `L->top` that is not understood yet.
 - A stress mode that gives regions up at random is missing: real give-ups take many failures, so tests seldom reach them.
 - coroutines rarely (about 1 process in 80) took 30 to 65% more cycles for the same instructions; not looked at since 2026-12-23.
-- The work since 2026-12-24, and so all of the region compiler, looked at GCC on Linux and amd64 only. arm64, riscv64, Windows and clang have to be built and tested again; what this report says about them is from before.
+- `testes-jit/recover.sh` fails where `perf` can count instructions: its lists of loops that stay slower are from a machine without. About 14 of its kinds differ (2026-12-26, i9-14900K; the results of the programs are right).
+- No code of the JIT was run on real arm64, riscv64 or Windows.
+- A build without fused multiply-add (`MARCH=x86-64`) has no template for `//` of floats, so a region with one stays in tier 1.
+- `fuzzgen_method.lua` keeps methods in weak tables: what such a program prints depends on when a collection comes, which differs from stock in the generational mode (seed 11521187; the same as stock after `collectgarbage("incremental")`).
 - Some templates in `ljit_s_t2.c` have no user any more (`t2_iop_fdiv_*`, `t2_ifdivk_*`, `t2_ifdivp_*`, `t2_isk_*`, `t2_stt_*`, `t2_ldn_7`), and `stencilrefs.lua` does not see it, since its names with wildcards match them.
 - The checks of regions compare values with memory. Wrong exits and wrong ways through a program are not their business: only the comparison with stock Lua shows those.
 
