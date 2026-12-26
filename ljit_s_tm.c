@@ -1194,6 +1194,24 @@ JIT_STENCIL(grow_##nm##_##t) {  \
     if (done < 0) JIT_GOTO(X0);  \
     JIT_GOTO(X1);  \
   } }
+/* Item n + SC of table t (from 1 on) has the type of the name, in the array or not: F7
+   or I5 becomes it */
+#define VGETA(ty,nm,tt,to,fld,x,t)  \
+JIT_STENCIL(vgeta##ty##_##nm##_##t) {  \
+  const Table *h = PH(t);  \
+  const TValue *v;  \
+  lua_Integer k = JIT_PLUSS32(x, SC);  \
+  lua_Unsigned u = l_castS2U(k) - 1u;  \
+  if (jit_likely(u < h->asize)) {  \
+    T2_X0IF(*getArrTag(h, u) != tt, "t2.val.getaty")  \
+    to = getArrVal(h, u)->fld; JIT_NEXT();  \
+  }  \
+  v = t_hgetint(h, k);  \
+  T2_X0IF(v == NULL || rawtt(v) != tt, "t2.val.getahash")  \
+  to = v->value_.fld;  \
+  JIT_NEXT(); }
+#define VGETAS(nm,x,t)  \
+  VGETA(f, nm, LUA_VNUMFLT, F(7), n, x, t) VGETA(i_5, nm, LUA_VNUMINT, I(5), i, x, t)
 /* slot RA becomes item n + SC of table t, from 1 on */
 #define VGET(nm,x,t)  \
 JIT_STENCIL(vget_##nm##_##t) {  \
@@ -1311,7 +1329,7 @@ JIT_STENCIL(vtstc_##c##_##nm##_##t) {  \
 #define V_NT(t,n)  \
   VTSTBS(n, VOFS(n, 1), t)  \
   VGROW(n, JIT_PLUSS32(I(n), SC), t) VGET(n, I(n), t) VSET(n, I(n), t)  \
-  VPUTT(n, VOFS(n, 1), t)  \
+  VGETAS(n, I(n), t) VPUTT(n, VOFS(n, 1), t)  \
   T2_FD(VPUTN_N,n,t) VPUTN_N(n,t,7) T2_FD(VNUM_N,n,t) VNUM_N(n,t,7)  \
   VTAGE(n, VOFS(n, 1), t) VGETB(n, VOFS(n, 1), t) VGETT(n, VOFS(n, 1), t)  \
   T2_FD(VNUMF_N,n,t) VNUMF_N(n,t,7)  \
@@ -1352,7 +1370,7 @@ JIT_STENCIL(vbnd_##nm##_##t) {  \
 #define VBND_N(t,n)	VBND(n, JIT_PLUSS32(I(n), SC), t)
 #define V_T(t)  \
   VTSTBS(k, 0, t)  \
-  VGROW(k, JIT_S32(SC), t) VGET(k, 0, t) VSET(k, 0, t) VPUTT(k, 0, t)  \
+  VGROW(k, JIT_S32(SC), t) VGETAS(k, 0, t) VGET(k, 0, t) VSET(k, 0, t) VPUTT(k, 0, t)  \
   T2_FD(VPUTN_K,t) VPUTN_K(t,7) T2_FD(VNUM_K,t) VNUM_K(t,7)  \
   VTAGE(k, 0, t) VGETB(k, 0, t) VGETT(k, 0, t)  \
   T2_IR(V_NT,t) T2_FD(VNUMF_K,t) VNUMF_K(t,7) T2_FD(VFK_D,t) VFK_D(t,7)  \

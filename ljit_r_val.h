@@ -97,6 +97,7 @@ enum { VO_NOP, VO_K, VO_OBJ, VO_SLOT,
   VO_NODE,   /* the node of table a whose key is in slot k (a check, too) */
   VO_ITEMN,  /* item b + k of the array at a (k >= VFIELD: the field at a + k - VFIELD),
                 a number, as a float (a check, too: that it is the same, if 'exact') */
+  VO_GETA,   /* item b + k of table a, in its array or not (a check, too: its type) */
   VO_GET,    /* slot k becomes item b + c of table a, whatever it is */
   VO_SET,    /* item b + k of table a becomes slot VTMP */
   VO_TMPI,   /* the tag of what is in slot k */
@@ -144,7 +145,7 @@ enum { VO_NOP, VO_K, VO_OBJ, VO_SLOT,
 #define VHASVAL(op)  /* (of the checks) */  \
 	((op) == VO_LEN || (op) == VO_LIBX || (op) == VO_RUN || (op) == VO_FAST ||  \
 	 (op) == VO_NEXT || (op) == VO_NODE || (op) == VO_ITEMN || (op) == VO_TMP ||  \
-	 (op) == VO_FIND || (op) == VO_FIX)
+	 (op) == VO_FIND || (op) == VO_FIX || (op) == VO_GETA)
 #define VISPUT(op)  /* (without a value) */  \
 	((op) == VO_STORE || (op) == VO_STAG || (op) == VO_PUTNUM ||  \
 	 (op) == VO_BARR || (op) == VO_GROW || (op) == VO_GET || (op) == VO_ARG ||  \
@@ -1444,7 +1445,7 @@ static uint64_t vwhy (const VC *V, const VIns *i) {
   if (i->op != VO_TAG && i->op != VO_ALL && i->op != VO_ITEMN && i->op != VO_TMP &&
       i->op != VO_GROW) ty = 0;
   if (i->op == VO_TMP) ty |= OWN_TMP | (uint64_t)(V->top - V->fr[V->sn[i->d].f].off) << 48;
-  if (i->op == VO_GROW) ty = OWN_GROW;
+  if (i->op == VO_GROW || i->op == VO_GETA) ty = OWN_GROW;
   return ADDR(V->fr[i->from >> 24].code + (i->from & 0xffffff)) | ty;
 }
 
@@ -1560,7 +1561,12 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
     vputitem(V, t, b, k, v, ty);
     return 0;
   }
-  if (ty == 0 || ty == TY_NIL || (f && (f->here & 9)))
+  if (f && (f->here & (9 | OWN_SET)) == 1 && ISNUMTY(ty)) {
+    VR sn = vsnapnow(V);
+    r = append(V, VO_GETA, ty, t, b, 0, (int)k, V->st.block);
+    VI(r)->d = sn;
+  }
+  else if (ty == 0 || ty == TY_NIL || (f && (f->here & 9)))
     r = vany(V, t, b, (int)k, ty ? ty : TY_FLT);
   else {
     arr = ARRAYOF(t);
@@ -4266,6 +4272,13 @@ static int vinscode (VC *V, VR r) {
       if (i->exact) t->x0 = vcheckref(V, i);
       t = NULL;
       break;
+    case VO_GETA:
+      if (!vplace(V, i->a, i->b, &a, n) ||
+          !(t = item(R, stidx(VISFLT(r) ? "tm_vgetaf_%s_%d" : "tm_vgetai_5_%s_%d", n, a))))
+        return 0;
+      t->a = (uint32_t)i->k; t->x0 = vcheckref(V, i); t = NULL;
+      ok = movereg(R, i->ty, d, VISFLT(r) ? 7 : ISCR);
+      break;
     case VO_GET:
       if (!vplace(V, i->a, i->b, &a, n) ||
           !(t = item(R, stidx("tm_vget_%s_%d", n, a)))) return 0;
@@ -4700,7 +4713,7 @@ static void vdump (VC *V) {
     "nop", "k", "obj", "slot", "slotn", "slotv", "slotis", "sloti", "phi", "add", "sub",
     "mul", "div", "mod", "idiv", "band", "bor", "bxor", "shl", "shr", "neg", "i2f",
     "lib", "byte", "rand", "num", "opt", "none", "some", "last", "upv", "ptr", "fun",
-    "fix", "len", "libx", "find", "fast", "arg", "run", "next", "node", "itemn", "get",
+    "fix", "len", "libx", "find", "fast", "arg", "run", "next", "node", "itemn", "geta", "get",
     "set", "tmpi", "itemt", "load", "store", "stag", "barr", "putnum", "new", "bound",
     "tag", "all", "lid", "key", "room", "nz", "ge", "below", "fit", "grow", "tmp",
     "ups", "nups", "self", "froom", "leads", "is", "item", "ccalls", "nodue", "closed",
