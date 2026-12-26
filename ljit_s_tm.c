@@ -276,6 +276,18 @@ JIT_STENCIL(vgetn_5) {
   settt_(JIT_vRA, *(const lu_byte *)(p + JIT_DISP(KI)));
   JIT_NEXT();
 }
+/* Id = the number of extra arguments; slot RA becomes the one with number I5 >= 1, or nil */
+#define VNEXTRA(d)  \
+JIT_STENCIL(vnextra_##d) { I(d) = JIT_CI->u.l.nextraargs; JIT_NEXT(); }
+EACHI(VNEXTRA)
+JIT_STENCIL(vextra_5) {
+  lua_Unsigned n = cast_uint(JIT_CI->u.l.nextraargs), left = n - l_castS2U(I(5));
+  if (left < n || JIT_MUTATED("t2.val.extranil")) {
+    setobjs2s(L, JIT_RA, base - 2 - l_castU2S(left));
+  }
+  else { setnilvalue2s(JIT_RA); }
+  JIT_NEXT();
+}
 /* are the values in slots RA and RB equal?  X0: maybe by '__eq' */
 JIT_STENCIL(vsame_5) {
   const TValue *a = JIT_vRA, *b = JIT_vRB;
@@ -339,13 +351,11 @@ JIT_STENCIL(vputb_##d) { settt_(JIT_vRA, cast_byte(LUA_VFALSE | I(d) << 4)); JIT
 EACHI(VPUTP)
 
 /*
-** {===============================================  JIT_NEXT();
-}
+** {======================================================
 ** The value compiler (ljit_v.c): flat memory.  A place is the address in
 ** register t, plus 8 times register n (for bytes: once; _k: no such register),
 ** plus the constant SC
-** ================================================  JIT_NEXT();
-}
+** =======================================================
 */
 
 #define VAT(t)	((char *)(uintptr_t)I(t) + JIT_DISP(SC))

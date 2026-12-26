@@ -195,8 +195,8 @@ VR vreal (VC *V, VR r) {
   VI(t)->ver = V->st.v[VK_TAGS]; VI(t)->exact = V->st.v[VK_WORLD];  /* (of 'c') */
   if (m) vsetmeta(V, t, m, 1);
   for (j = 0; j < o->n; j++) {  /* (no exit has to know of these stores) */
-    int at, kt;
-    VR base;
+    VPlace P;
+    int at;
     TValue y;
     if (V->st.s[o->name[j]] == 0 || o->key[j] == VMT) continue;
     x = vrd(V, &V->st, o->name[j]);
@@ -211,27 +211,17 @@ VR vreal (VC *V, VR r) {
     y.value_.gc = (GCObject *)V->ex[x];
     if (item) {
       obj2arr(e, (unsigned)at - 1, &y);
-      kt = at - 1 + (int)sizeof(unsigned); at *= -8;
+      P = vitemat(ARRAYOF(t), 0, at, NULL);
     }
     else {
       at = (int)(BARE((uint32_t)at) >> 8);
       { TValue *o_ = (TValue *)(void *)((char *)e->node + at);
         o_->value_ = y.value_; settt_(o_, y.tt_); }  /* (the object may be unknown) */
-      kt = at + (int)offsetof(TValue, tt_);
+      P = vfieldat(WORLD(VO_PTR, TY_TAB, t, 0, (int)offsetof(Table, node)), at, 0, NULL);
     }
-    base = vemit(V, VO_PTR, TY_TAB, t, 0, 0, item ? (int)offsetof(Table, array) :
-                 (int)offsetof(Table, node), item ? VK_ARR : VK_WORLD);
-    if (VI(x)->ty == TY_MIX || VI(x)->ty == TY_WAYS) {
-      int mix = (VI(x)->ty == TY_MIX);
-      append(V, VO_PUTNUM, VI(x)->ty, base, 0, mix ? VI(x)->b : x,
-             item ? kt + 1 - (int)sizeof(unsigned) : VFIELD + at, V->st.block);
-      if (mix) VI(V->n - 1)->d = VI(x)->a;
-      if (!luaJ_mutated("t2.val.freshnum")) VI(t)->ver = t;  /* (not ISFRESH: the tag in
-                                                        'e' is one of several) */
-      continue;
-    }
-    if (VI(x)->ty != TY_BOOL) append(V, VO_STORE, VI(x)->ty, base, 0, x, at, V->st.block);
-    append(V, VO_STAG, VI(x)->ty, base, 0, x, kt, V->st.block);
+    vputat(V, &P, x, 0, -1);
+    if ((VI(x)->ty == TY_MIX || VI(x)->ty == TY_WAYS) && !luaJ_mutated("t2.val.freshnum"))
+      VI(t)->ver = t;  /* (not ISFRESH: the tag in 'e' is one of several) */
   }
   for (s = 0; s < V->nn; s++)
     if (V->st.s[s] == r) V->st.s[s] = t;
@@ -560,9 +550,10 @@ void vobopen (VC *V, int l, VHeld *h, unsigned char *w) {
 
 /* The end of a turn: what was an object at the start of the loop must be one with
    the same keys, that nobody else has, and its fields become those of the next
-   turn.  -1: a slot had something else, try with the first turn apart ('first');
-   or 'V->bad' has to be a table before the loop */
-int vobclose (VC *V, VLoop *L, int first) {
+   turn.  -1: a slot had something else, try with the first turn apart; or 'V->bad'
+   has to be a table before the loop */
+int vobclose (VC *V, VLoop *L) {
+  VSeen *seen = &V->fr[L->f].seen[L->head - V->fr[L->f].sc->h];
   struct { int s; VR h, v; } q[VNAMES];
   VHeld held;
   VState then;
@@ -579,7 +570,7 @@ int vobclose (VC *V, VLoop *L, int first) {
     if (h == VDEAD) continue;
     if (!VISOBJ(h)) {
       if (!VISOBJ(v)) { then.s[q[i].s] = v; continue; }
-      if (first) return -1;
+      if (seen->peel == PEEL_NONE) { seen->peel = PEEL_NOW; return -1; }
       vreal(V, v);
       goto again;
     }
@@ -622,7 +613,7 @@ static void vsnapob (VC *V, VState *q, VR r, unsigned char *done) {
   done[VI(r)->k] = 1;
   o = OB(r);
   for (j = 0; j < o->n; j++) vsnapob(V, q, q->s[o->name[j]], done);
-  if (V->nse >= VMAXSE - 2 * VMAXKEYS - 2) { V->R->why = "v:exits"; return; }
+  if (V->nse >= VMAXSE - 2 * VMAXKEYS - 2) { vfull(V, "v:exits"); return; }
   V->se[V->nse].s = VS_OBJ; V->se[V->nse++].v = r;
   for (j = 0; j < o->n; j++)
     if (q->s[o->name[j]] != 0) {

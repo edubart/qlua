@@ -78,17 +78,18 @@ int vthread (VC *V, int pc) {
 }
 
 /* the closure to which the metatable 'mt' leads by 'key', over one '__index' or two;
-   'n': the nodes on the way */
+   'n': the nodes on the way.  (An example of a table made here has fields without
+   a value: 'vexample') */
 static const TValue *vmethodof (VC *V, const Table *mt, const TString *key, uint32_t *n) {
   const TValue *o = NULL;
   int d;
   for (d = 0; d < 2 && o == NULL && mt != NULL; d++) {
     o = nodeof(mt, G(V->R->L)->tmname[TM_INDEX], &n[d]);
-    if (o == NULL || !ttistable(o)) return NULL;
+    if (o == NULL || !ttistable(o) || hvalue(o) == NULL) return NULL;
     mt = hvalue(o)->metatable; o = nodeof(hvalue(o), key, &n[2]);
   }
   if (d < 2) n[1] = 0;
-  return (o != NULL && ttisLclosure(o)) ? o : NULL;
+  return (o != NULL && ttisLclosure(o) && val_(o).gc != NULL) ? o : NULL;
 }
 
 /* the function 'key' of table 't': in it, or by its metatable, of the class that was
@@ -245,11 +246,52 @@ int vtop (VC *V, int to) {
 }
 
 /* the extra argument 'n' of an inlined function */
-VR vextra (VC *V, lua_Integer n) {
+static VR vextra (VC *V, lua_Integer n) {
   const VFrame *F = VF;
   int extra = F->va - 1 - F->sc->p->numparams;
   return l_castS2U(n) - 1u < (lua_Unsigned)extra ? RDS(F->off - 2 - extra + (int)n)
                                                 : vkbits(V, TY_NIL, 0);
+}
+
+/* the extra argument 'key', an integer from 1 on, or their number if it is a string that
+   begins with 'c'; 0: neither */
+VR vgetextra (VC *V, VR key, int c) {
+  const VFrame *F = VF;
+  int k = V->tmp ? V->tmp : 1;
+  const CallInfo *ci = V->R->L->ci;
+  const TValue *o = s2v(V->R->base - 2);  /* (the last one, as an example) */
+  if (V->R->why || (F->va == 0 && V->f > 0)) return 0;
+  if (VI(key)->ty == TY_STR) {
+    const char *s = ISK(key) ? getstr((const TString *)V->ex[key]) : "";
+    if (s[0] != c || (c == 'n' && s[1] != '\0')) return 0;
+    return F->va ? vkint(V, F->va - 1 - F->sc->p->numparams) :
+                   PURE(VO_NEXTRA, TY_INT, 0, 0, 0);
+  }
+  if (VI(key)->ty != TY_INT || (ISK(key) && KINT(key) < 1)) return 0;
+  if (F->va) return ISK(key) ? vextra(V, KINT(key)) : 0;
+  if (k >= VMAXSPARE) return 0;
+  if (!ISK(key) && !luaJ_mutated("t2.val.extrapos")) PURE(VO_GE, 0, key, vkint(V, 1), 0);
+  V->tmp = k + 1;
+  append(V, VO_EXTRA, 0, key, 0, 0, VSPARE | k, V->st.block);
+  if (ISK(key) && KINT(key) <= ci->u.l.nextraargs)
+    o = s2v(V->R->base - 2 - ci->u.l.nextraargs + (int)KINT(key));
+  return vspare(V, k, o);
+}
+
+/* 'select(n, ...)' with one result: the OP_VARARG at 'pc' and the call after it.  0: that
+   is something else */
+VR vselect (VC *V, int pc) {
+  const Instruction *i = VF->code + pc;
+  int a = GETARG_A(*i);
+  VR fn, r;
+  if (GETARG_C(*i) != 0 || GETARG_k(*i) || GET_OPCODE(i[1]) != OP_CALL ||
+      GETARG_A(i[1]) != a - 2 || GETARG_C(i[1]) != 2) return 0;
+  fn = RD(a - 2);
+  if (VI(fn)->ty != TY_CFN || (lua_CFunction)V->ex[fn] != luaJ_libfn('b', "select")) return 0;
+  if ((r = vgetextra(V, RD(a - 1), '#')) == 0) return 0;
+  (void)vkfn(V, fn);
+  vccall(V, a);
+  return r;
 }
 
 /* OP_VARARG in an inlined function */
@@ -336,7 +378,7 @@ void vnoway (VC *V) {
   VFrame *P = &V->fr[F->parent];
   VPend *p = &V->pend[V->npend];
   int k, func = VFUNC(F);
-  if (V->npend >= VMAXPEND) { V->R->why = "v:ways"; return; }
+  if (V->npend >= VMAXPEND) { vfull(V, "v:ways"); return; }
   V->npend++;
   p->f = F->parent; p->pc = F->callpc; p->cold = 0; p->st = V->st;
   for (k = func; k < V->top && !luaJ_mutated("t2.val.wayargs"); k++)
@@ -446,7 +488,7 @@ static int vchoose (VC *V, int pc, VR fn) {
     V->st.snap = vsnap(V, pc, &V->st);
     return luaJ_mutated("t2.val.callee") ? 1 : 2;
   }
-  if (V->npend >= VMAXPEND) return fail(V->R, "v:ways");
+  if (V->npend >= VMAXPEND) return vfull(V, "v:ways");
   vbranch(V, VC_EQ, PURE(VO_PTR, TY_INT, fn, 0, (int)offsetof(LClosure, p)),
           vkint(V, (lua_Integer)(uintptr_t)cl->p), &yes, &no);
   p = &V->pend[V->npend++];

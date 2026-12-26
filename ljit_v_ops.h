@@ -56,6 +56,8 @@ OP(ANY,     V_VAL,          U_AB)   /* what the ways to this block put into spar
 OP(ANYEQ,   V_VAL,          U_AB)   /* is the VO_ANY or VO_SLOTA a the constant b? */
 OP(LAST,    V_VAL,          U_AB)   /* a + b after the loop with index a, which has made its
                                        last step */
+OP(NEXTRA,  V_VAL,          U_AB)   /* the number of extra arguments of the region's
+                                       function */
 OP(UPV,     V_VAL,          U_AB)   /* the address of upvalue k */
 OP(PTR,     V_VAL,          U_AB)   /* the pointer at a + k, which stays the same */
 OP(FUN,     V_VAL,          U_AB)   /* the closure a, where checks say that it still is
@@ -150,6 +152,8 @@ OP(CLOSED,  V_CHK,          U_AB)   /* no variable from slot k on is an upvalue 
 OP(PUT,     V_DO,           U_AB)   /* a in the slot k, before a VO_T1 or a loop with one */
 OP(COPY,    V_DO,           U_AB)   /* the slot k becomes what slot d has, of any type; or
                                        the value of node a or, if d is 1, its key */
+OP(EXTRA,   V_DO,           U_AB)   /* the slot k becomes extra argument a (from 1 on) of
+                                       the region's function, or nil */
 OP(T1,      V_DO,           0)      /* the instruction k (VT1PC, in the frame VT1FR) as in
                                        tier 1: all is in the slots. c: L->top before it, or
                                        0. ty: 1: the function is known, 2: it is the

@@ -32,9 +32,15 @@ int vdom (const VC *V, int a, int b) {
   return a == b;
 }
 
+/* a table has no more room */
+int vfull (VC *V, const char *why) {
+  V->full = 1;
+  return fail(V->R, why);
+}
+
 int newblock (VC *V, int idom) {
   VBlock *b = &V->bl[V->nb];
-  if (V->nb >= VMAXBL - 1) { V->R->why = "v:blocks"; return 0; }
+  if (V->nb >= VMAXBL - 1) return vfull(V, "v:blocks");
   memset(b, 0, sizeof(*b));
   b->idom = (VR)idom; b->loop = (VR)V->cur; b->era = V->st.era;
   b->depth = (VR)(V->nb > 0 ? V->bl[idom].depth + 1 : 0);
@@ -54,7 +60,7 @@ void vwant (VC *V, VR r, int ty) {
 
 VR append (VC *V, int op, int ty, int a, int b, int c, int k, int block) {
   VIns *i = &V->ir[V->n];
-  if (V->n >= VMAXIR - 1) { V->R->why = "v:values"; return 1; }
+  if (V->n >= VMAXIR - 1) return (VR)!vfull(V, "v:values");
   memset(i, 0, sizeof(*i));
   i->op = (unsigned char)op; i->ty = (unsigned char)ty;
   i->a = (VR)a; i->b = (VR)b; i->c = (VR)c; i->k = k; i->block = (VR)block;
@@ -141,16 +147,8 @@ VR voptof (VC *V, VR r, int ty, VR *is) {
   return VI(r)->ty == TY_NIL ? vkbits(V, ty, 0) : r;
 }
 
-/* the type that both 'u' and 'v' have where they are not nil, or 0 */
-int vcanopt (const VC *V, VR u, VR v) {
-  int ty = voptty(V, VI(u)->ty == TY_NIL ? v : u);
-  return (VI(u)->ty == TY_NIL || voptty(V, u) == ty) &&
-         (VI(v)->ty == TY_NIL || voptty(V, v) == ty) ? ty : 0;
-}
-
-/* 'u' and 'v' of 'vcanopt' meet at the start of block 'blk' */
-VR vphiopt (VC *V, VR u, VR v, int blk) {
-  int ty = vcanopt(V, u, v);
+/* 'u' and 'v', each of type 'ty' or nil, meet at the start of block 'blk' */
+VR vphiopt (VC *V, VR u, VR v, int ty, int blk) {
   VR x, a, b;
   x = VI(u)->ty == TY_NIL ? v : u;
   x = VI(x)->ty == TY_OPT ? VI(x)->a : x;
@@ -208,6 +206,54 @@ int vinslot (const VC *V, VR r, int s) {
          VI(r)->k == s;
 }
 
+/* What a slot has to hold: a type, or, a step up from that, TY_MIX: an integer or a
+   float; TY_OPT + a type: that or nil; TY_WAYS: anything */
+int vrange (const VC *V, VR r) {
+  return VI(r)->ty == TY_OPT ? TY_OPT + voptty(V, r) : VI(r)->ty;
+}
+
+/* the least one for both 'a' and 'b' (0: nothing) */
+int vjoin (int a, int b) {
+  int x = a >= TY_OPT ? a - TY_OPT : a == TY_NIL ? 0 : a;
+  int y = b >= TY_OPT ? b - TY_OPT : b == TY_NIL ? 0 : b;  /* (without the nil) */
+  if (a == b || b == 0) return a;
+  if (a == 0) return b;
+  if ((ISNUMTY(a) || a == TY_MIX) && (ISNUMTY(b) || b == TY_MIX)) return TY_MIX;
+  if ((x == 0 || y == 0 || x == y || luaJ_mutated("t2.val.optopt")) &&
+      x <= TY_TAB && y <= TY_TAB) return TY_OPT + (x ? x : y);
+  return TY_WAYS;
+}
+
+/* the value that slot 's' has at the start of each turn of 'L'.  Its next one comes
+   in 'vclose' */
+static VR vloopphi (VC *V, VLoop *L, int s) {
+  const VFrame *F = &V->fr[L->f];
+  const unsigned char *want = F->seen[L->head - F->sc->h].want;
+  VR in = vrd(V, &L->in, s), r, x, tag;
+  int ty = vjoin(vrange(V, in), want && s < VFLD ? want[s] : 0);
+  if (ty == TY_WAYS) {
+    r = append(V, VO_ANY, TY_WAYS, 0, 0, 0, vanyto(V, in, L->pre), L->first);
+    V->ity[r] = VI(in)->ty == TY_WAYS ? V->ity[in] : TY_NIL;
+  }
+  else if (ty > TY_OPT) {
+    x = voptof(V, in, ty - TY_OPT, &tag);
+    x = append(V, VO_PHI, ty - TY_OPT, x, 0, 0, 0, L->first);
+    V->ex[x] = V->ex[in];
+    tag = append(V, VO_PHI, TY_INT, tag, 0, 0, 0, L->first);
+    r = append(V, VO_OPT, TY_OPT, x, tag, 0, 0, L->first);
+  }
+  else if (ty == TY_MIX) {
+    int f = V->f, cur = V->cur;
+    V->f = L->f; V->cur = L->outer;
+    x = vfloatof(V, in, &L->in, L->head, &tag);
+    V->f = f; V->cur = cur;
+    r = vphinum(V, x, 0, tag, 0, L->first);
+  }
+  else r = append(V, VO_PHI, ty, in, 0, 0, 0, L->first);
+  V->ex[r] = V->ex[in];
+  return r;
+}
+
 /* the value of slot 's' in the state 'q'.  Those of a loop are made here, when
    they are asked for the first time */
 VR vrd (VC *V, VState *q, int s) {
@@ -215,40 +261,11 @@ VR vrd (VC *V, VState *q, int s) {
   const TRFact *b;
   void *ex;
   int e, ty, opt;
-  if (r == VDEAD) { V->R->why = "v:dead"; return 1; }
+  if (r == VDEAD) return (VR)!vfull(V, "v:dead");
   if (r & VLAZY) {
     VLoop *L = &V->lp[r & 0xff];
     if (L->phiof[s] == 0) {
-      const VFrame *F = &V->fr[L->f];
-      VR in = vrd(V, &L->in, s), tag;
-      const VSeen *was = s >= F->off && s - F->off < VSLOTS && s < VFLD ?
-                         &F->seen[L->head - F->sc->h] : NULL;
-      int num = was && (was->num >> (s - F->off) & 1);
-      int has = VI(in)->ty == TY_OPT ? voptty(V, in) : 0;
-      if (VI(in)->ty != TY_OPT)
-        for (has = TY_TAB; has > 0 && !(was && was->opt[has - 1] >> (s - F->off) & 1 &&
-             (VI(in)->ty == has || VI(in)->ty == TY_NIL)); has--) ;
-      if (VI(in)->ty == TY_WAYS || (!has && num && !ISNUM(in))) {  /* (its other operand
-                                                                    is a VO_PUT, too) */
-        L->phiof[s] = append(V, VO_ANY, TY_WAYS, 0, 0, 0, vanyto(V, in, L->pre), L->first);
-        V->ity[L->phiof[s]] = VI(in)->ty == TY_WAYS ? V->ity[in] : TY_NIL;
-      }
-      else if (has) {  /* (its other operand: 'vclose') */
-        VR x = voptof(V, in, has, &tag);
-        x = append(V, VO_PHI, has, x, 0, 0, 0, L->first);
-        V->ex[x] = V->ex[in];
-        tag = append(V, VO_PHI, TY_INT, tag, 0, 0, 0, L->first);
-        L->phiof[s] = append(V, VO_OPT, TY_OPT, x, tag, 0, 0, L->first);
-      }
-      else if (VI(in)->ty == TY_MIX || num) {
-        int f = V->f, cur = V->cur;
-        V->f = L->f; V->cur = L->outer;
-        in = vfloatof(V, in, &L->in, L->head, &tag);
-        V->f = f; V->cur = cur;
-        L->phiof[s] = vphinum(V, in, 0, tag, 0, L->first);
-      }
-      else L->phiof[s] = append(V, VO_PHI, VI(in)->ty, in, 0, 0, 0, L->first);
-      V->ex[L->phiof[s]] = V->ex[in];
+      L->phiof[s] = vloopphi(V, L, s);
       L->slots[L->nphi++] = (unsigned char)s;
     }
     return L->phiof[s];
@@ -320,7 +337,7 @@ static void vsnapslots (VC *V, VState *q, int lo, uint64_t l) {
   for (; l != 0; l >>= 1, lo++) {
     VR r = q->s[lo];
     if (!(l & 1) || r == 0) continue;
-    if (r == VDEAD) { V->R->why = "v:dead"; continue; }
+    if (r == VDEAD) { vfull(V, "v:dead"); continue; }
     r = vrd(V, q, lo);
     if (vinslot(V, r, lo)) continue;
     V->se[V->nse].s = (VR)lo; V->se[V->nse++].v = VPAIR(r) ? VI(r)->a : r;
@@ -337,7 +354,7 @@ VR vsnap (VC *V, int pc, VState *q) {
   uint64_t l = vlivemask(V, q, pc);
   if (n >= VMAXSN - 1 || at >= VMAXSE - 2 * VNAMES ||
       open - F->off > 63) {  /* (masks have 64 bits) */
-    V->R->why = "v:exits"; return 1;
+    return !vfull(V, "v:exits");
   }
   vsnapslots(V, q, F->off, l);
   for (; F->parent >= 0; F = &V->fr[F->parent]) {  /* and the frames around it */
