@@ -47,7 +47,8 @@ for k = 1, 25 do
       k, nil, nil)
   try("late", "{aK = 1, bK = x, cK = i, dK = 3} !eK=i; !fK=1;", k, 1, 1, 1, 1, nil, nil)
 end
-for k = 1, 25 do  -- fields that not all get, or not in the same order ('latekey')
+for k = 1, 25 do  -- fields that not all get, or not in the same order
+  try("skipped", "{aK = 1} if x then !bK=2; end !cK=3; !dK=4;", k, 1, 1, 1, 1, nil, nil)
   try("some", "{aK = 1} !bK=i; if i % 4 == 1 then !cK=i; end !dK=i;", k, 1, 1, 1)
   try("ways", "{aK = 1} if i % 2 == 1 then !bK=i; !cK=1; else !cK=i; !bK=1; end", k, 1, 1, 1)
 end
