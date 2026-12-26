@@ -157,6 +157,8 @@ T2_FUNC void *luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r,
 T2_FUNC void luaJ_tr_free (struct JitState *js, JitT2Ref *r);
 /* ljit_r_t2.c, for ljit_r_tr.c */
 T2_FUNC int luaJ_t2_adddep (lua_State *L, JitT2Ref *r, Proto *p);
+LUAJ_FUNC void luaJ_keepfn (lua_State *L, LClosure *cl);
+LUAJ_FUNC LClosure *luaJ_keptfn (lua_State *L, const Proto *p);
 
 /* ljit_r_t2.c, for ljit.c */
 T2_FUNC void *luaJ_t2_select (struct JitCtx *J);

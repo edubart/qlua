@@ -167,7 +167,9 @@ static int vdirect (VC *V, int pc, const Proto **q) {
   int a = GETARG_A(i), b = GETARG_B(i), k, kind = 1;
   VR fn = V->st.s[VF->off + a];
   const LClosure *cl;
-  if (b == 0 || fn == 0 || fn == VDEAD || (fn & VLAZY) || VI(fn)->ty != TY_FN ||
+  const TRFb *f = vfact(V, VF->code + pc);
+  if ((f != NULL && vnolearn(f)) || b == 0 || fn == 0 || fn == VDEAD ||
+      (fn & VLAZY) || VI(fn)->ty != TY_FN ||
       (cl = (const LClosure *)V->ex[fn]) == NULL || VF->depth >= VMAXDEPTH ||
       R->nctx >= TR_MAXCTX || luaJ_t2_depsof(R->L, cl->p) == NULL) return 0;
   *q = cl->p;
@@ -234,8 +236,8 @@ static int vframe (VC *V, const LClosure *cl, int off) {
 
 /* a call by the instruction at 'pc' of the function 'fn' in register 'a', with the
    b - 1 values after it: the walk goes on in it.  'N' of 'vcall' or 'vopcall' has
-   its 'mm', 'res' and 'want' */
-static int venter (VC *V, int pc, VR fn, int a, int b, int tail) {
+   its 'mm', 'res' and 'want'.  'alt': see 'vchoose' */
+static int venter (VC *V, int pc, VR fn, int a, int b, int tail, int alt) {
   TR *R = V->R;
   const VFrame *F = VF;
   VFrame *N = &V->fr[V->nfr];
@@ -253,7 +255,10 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail) {
     self += (V->fr[f].sc->p == cl->p);
   if (self > (cl->p == R->p && R->r->fun && cl->p->sizecode <= VMAXSELF &&
               !isvararg(cl->p) ? 2 : 0)) return fail(R, "v:recursion");
-  own = visproto(V, fn, cl);
+  N->floor = alt ? V->st.block : F->floor;
+  V->floor = N->floor;
+  own = (alt != 1 || cl == R->cl) && visproto(V, fn, cl);
+  V->floor = 0;
   if (tail) {  /* in the place of this function */
     for (k = 0; k < b - 1; k++) args[k] = RDW(a + 1 + k);
     off = F->off - F->va;
@@ -290,12 +295,44 @@ static int venter (VC *V, int pc, VR fn, int a, int b, int tail) {
   return R->why == NULL;
 }
 
+/* The CALL at 'pc' found functions of several Protos.  Each gets a way of its own: when
+   'vbuild' is through one, it comes back to the CALL for the next.  Of 'fn' it is then
+   known which it is (1), or it has to be the last one (2).  0: nothing is known */
+static int vchoose (VC *V, int pc, VR fn) {
+  unsigned char *alt = &VF->seen[pc - VF->sc->h].alt;
+  const TRFb *f = V->R->v->fb, *e = f + V->R->v->nfb;
+  LClosure *c[MAXCALLEE], *cl = (LClosure *)V->ex[fn];
+  int n = 0, k = *alt - 1, yes, no;  /* (-1: the first time, 'cl' was seen now) */
+  VPend *p;
+  *alt = 0;
+  for (; f < e && VI(fn)->op != VO_FUN; f++)
+    if (f->ty == FB_CALLEE && f->key == VF->code + pc &&
+        (c[n] = luaJ_keptfn(V->R->L, f->p)) != NULL) {
+      if (k < 0 && (cl == NULL || cl->p == f->p)) k = 0;
+      n++;
+    }
+  if (n == 0 && vfact(V, VF->code + pc) == NULL) return 0;
+  if (k >= 0) V->ex[fn] = cl = c[k];
+  if (k == n - 1 || n == 0) {  /* the check is here, not before a loop: 'newcallee' */
+    V->st.snap = vsnap(V, pc, &V->st);
+    return luaJ_mutated("t2.val.callee") ? 1 : 2;
+  }
+  if (V->npend >= VMAXPEND) return fail(V->R, "v:ways");
+  vbranch(V, VC_EQ, PURE(VO_PTR, TY_INT, fn, 0, (int)offsetof(LClosure, p)),
+          vkint(V, (lua_Integer)(uintptr_t)cl->p), &yes, &no);
+  p = &V->pend[V->npend++];
+  p->f = V->f; p->pc = pc; p->cold = 0; p->st = V->st; p->st.block = (VR)no;
+  V->st.block = (VR)yes;
+  *alt = (unsigned char)(k + 2);
+  return 1;
+}
+
 /* the call at 'pc'; if it is one of a Lua function, the walk goes on in that */
 static int vcall (VC *V, int pc) {
   const VFrame *F = VF;
   VFrame *N = &V->fr[V->nfr];
   Instruction i = F->code[pc];
-  int a = GETARG_A(i), b = GETARG_B(i), tail = (GET_OPCODE(i) == OP_TAILCALL);
+  int a = GETARG_A(i), b = GETARG_B(i), tail = (GET_OPCODE(i) == OP_TAILCALL), alt = 0;
   VR fn;
   if (V->nfr >= VMAXFR) return fail(V->R, "v:frames");
   N->mm = ISITER(i); N->want = GETARG_C(i) - 1;
@@ -307,11 +344,13 @@ static int vcall (VC *V, int pc) {
   N->res = F->off + a;
   if (tail) { N->mm = F->mm; N->want = F->want; N->res = F->res; }
   fn = RD(a);
+  if (V->R->why) return 0;
+  if (!N->mm && VI(fn)->ty == TY_FN) alt = vchoose(V, pc, fn);
   if (b == 0) b = V->st.open - (F->off + a);
   V->st.open = 0;
   if (V->R->why) return 0;
   if (VI(fn)->ty == TY_CFN || VI(fn)->ty == TY_CCL) return vlibcall(V, pc, b - 1);
-  return venter(V, pc, fn, a, b, tail);
+  return venter(V, pc, fn, a, b, tail, alt);
 }
 
 /* the metamethod 'e' of the value 'x', a table that has one; or 0 */
@@ -368,7 +407,7 @@ static int vevcall (VC *V, int pc, VR fn, VR x, VR y, VR z, int res) {
   if (V->R->why || V->nfr >= VMAXFR || !vtop(V, s + 4)) return fail(V->R, "v:frames");
   N->mm = 1; N->want = (z == 0); N->res = F->off + res;
   V->st.s[s] = fn; V->st.s[s + 1] = x; V->st.s[s + 2] = y; V->st.s[s + 3] = z ? z : VDEAD;
-  return venter(V, pc, fn, a, 3 + (z != 0), 0);
+  return venter(V, pc, fn, a, 3 + (z != 0), 0, 0);
 }
 
 /* the metamethod for 'x' and 'y', one of which is a table; or 0 */

@@ -260,17 +260,20 @@ void luaJ_h_real (lua_State *L, StkId base, StkId ra, void *tpl) {
     luaJ_h_newtable(L, ra, d->nh, d->na);
     t = hvalue(s2v(ra));
   }
+  for (k = 0; copy && k < d->n; k++)  /* (first: a new key may move the others) */
+    if (d->f[k].at != VNOTPL) {
+      TValue *o = (TValue *)((char *)t->node + d->f[k].at);
+      setobj(L, o, s2v(base + d->f[k].slot));
+    }
   for (k = 0; k < d->n; k++) {
     TValue *v = s2v(base + d->f[k].slot);
     TString *key = d->f[k].key;
     if (key == NULL && l_castS2U(d->f[k].i) - 1u < t->asize)
       obj2arr(t, (unsigned)d->f[k].i - 1, v);
     else if (key == NULL) luaH_setint(L, t, d->f[k].i, v);
-    else if (copy && d->f[k].at != VNOTPL) {
-      TValue *o = (TValue *)((char *)t->node + d->f[k].at);
-      setobj(L, o, v);
+    else if (!copy || d->f[k].at == VNOTPL) {
+      TValue ks; setsvalue(L, &ks, key); luaH_set(L, t, &ks, v);
     }
-    else { TValue ks; setsvalue(L, &ks, key); luaH_set(L, t, &ks, v); }
   }
   invalidateTMcache(t);
   if (isblack(t)) luaC_barrierback_(L, obj2gco(t));  /* (after such a one) */
