@@ -490,6 +490,11 @@ static __attribute__((noinline)) void latekey (lua_State *L, const Table *t,
                        (luaJ_mutated("t1.latekey.each") && tpl->nlate[j] > 0)))
   if (tpl->made < 8 || EACH(j + 1, tpl->made - 1)) return;
   for (k = 0; k <= j; k++) if (!EACH(k, tpl->made)) return;
+  for (k = 0; k < j; k++) {  /* (one that got a key twice may stand for one without) */
+    for (i = 0; i < sizenode(t); i++)
+      if (!isempty(gval(gnode(t, i))) && keystrval(gnode(t, i)) == tpl->late[k]) break;
+    if (i == sizenode(t)) return;
+  }
   for (more = tpl, k = 0; k <= j; k++) {
     const JitTpl *c = luaJ_tplkey(L, more, (TString *)(uintptr_t)tpl->late[k]);
     if (c == NULL) break;
@@ -984,6 +989,27 @@ static int tplskips (const Proto *p, Instruction i, int r) {
 }
 
 
+/* how 'tpl' looks without its last key: 'old', if no other key had to move for it */
+static void cutof (lua_State *L, JitTpl *tpl, Node *old) {
+  unsigned k, last = tpl->at[tpl->n - 1], links = 0;
+  Table t = tpl->t;
+  for (k = 0; k < sizenode(&t); k++) {
+    const Node *n = gnode(&tpl->t, k);
+    if (k != last && (n->u.key_tt != old[k].u.key_tt ||
+                      (!keyisnil(n) && keyval(n).gc != keyval(old + k).gc))) return;
+    if (k != last && gnext(n) != gnext(old + k)) {
+      links++; tpl->prev = cast_byte(k); tpl->prevnext = gnext(old + k);
+    }
+  }
+  if (links > 1 || !keyisnil(old + last)) return;
+  if (links == 0) { tpl->prev = cast_byte(last); tpl->prevnext = 0; }
+  t.node = old;
+  old->u.lid = 0;
+  tpl->cutlid = (unsigned short)luaJ_givelid(L, &t);
+  tpl->cut = cast_byte(tpl->cutlid ? last + 1 : 0);
+}
+
+
 /*
 ** Make the template of the NEWTABLE at 'pc', if it is small, and note it
 ** for the instruction and for the SETFIELDs of its keys.  These run once
@@ -995,6 +1021,7 @@ static void newtpl (JitCtx *J, int pc) {
   Instruction i = luaJ_instr(J, pc);
   int r = GETARG_A(i), q, end = 0;
   const TValue *ks[MAXTPLNODES];
+  Node old[MAXTPLNODES];  /* before the last key */
   unsigned nh = cast_uint(GETARG_vB(i)), na = cast_uint(GETARG_vC(i)), nn = 0, k;
   JitTpl *tpl;
   if (nh > 0) nh = 1u << (nh - 1);
@@ -1024,6 +1051,8 @@ static void newtpl (JitCtx *J, int pc) {
       if (TESTARG_k(i) && ttisnil(luaJ_k(J, GETARG_C(i))) &&
           !luaJ_mutated("t1.newtpl.nil")) continue;  /* no key */
       setivalue(&one, 1);
+      memcpy(old, tpl->t.node, nh * sizeof(Node));
+      if (nh >= 8) tpl->cutfree = cast_byte(LASTFREE(tpl->t.node) - tpl->t.node);
       luaH_set(J->L, &tpl->t, key, &one);  /* (there is room) */
       J->pcinfo[q].tpl = tpl;
       ks[nn++] = key;
@@ -1039,6 +1068,7 @@ static void newtpl (JitCtx *J, int pc) {
     tpl->at[k] = cast_byte((const Node *)(const void *)
         luaH_Hgetshortstr(&tpl->t, tsvalue(ks[k])) - tpl->t.node);
   tpl->n = cast_byte(nn);
+  if (nn > 0) cutof(J->L, tpl, old);
   for (k = 0; k < nh; k++) setempty(gval(gnode(&tpl->t, k)));
   luaJ_givelid(J->L, &tpl->t);
 #else

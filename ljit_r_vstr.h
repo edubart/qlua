@@ -342,13 +342,20 @@ static void vccall (VC *V, int end) {
   PURE(VO_CCALLS, 0, 0, 0, 0);
 }
 
+/* the MOVEs from 'pc' to 'end' */
+static void vmoved (VC *V, int pc, int end) {
+  for (; pc < end; pc++)
+    V->st.s[VF->off + GETARG_A(VF->code[pc])] = V->st.s[VF->off + GETARG_B(VF->code[pc])];
+}
+
 /* the call of row 'k' at 'pc' with its results in the slots of VO_FAST: 'want' go to
    those from 'to' on, all if that is negative.  A way of its own begins when there is
    none and a test follows */
 static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int want) {
   const VLib *f = &vlib[k];
   const char *t = f->st + (*f->st == '?');
-  int j, own = (JitLibFn)f->f != luaJ_f_call, fork, at = to;
+  int j, own = (JitLibFn)f->f != luaJ_f_call, fork, at = to, test = pc + 1;
+  int nr = own ? 1 : t == f->st ? (int)strlen(t) : 0;  /* it gives as many (0: ?) */
   Instruction next;
   VR a[10], r, sn;
   const TRFb *b = vfact(V, VF->code + pc);
@@ -361,7 +368,7 @@ static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int
   }
   if (want > 8) return fail(V->R, "v:arguments");
   /* a test of the first result comes next, maybe after moves to variables */
-  for (j = pc + 1; GET_OPCODE(next = VF->code[j]) == OP_MOVE; j++)
+  for (; GET_OPCODE(next = VF->code[test]) == OP_MOVE; test++)
     if (VF->off + GETARG_B(next) == to) at = VF->off + GETARG_A(next);
   fork = t != f->st && GET_OPCODE(next) == OP_TEST && VF->off + GETARG_A(next) == at &&
          want > 0 && VF->sc->lend[pc + 1 - VF->sc->h] == 0;
@@ -387,11 +394,15 @@ static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int
     st = V->st;
     V->st.block = (VR)no;
     for (j = 0; j < want; j++) V->st.s[to + j] = vkbits(V, TY_NIL, 0);
-    vgoto(V, pc + 1, 0);
+    vmoved(V, pc + 1, test);
+    vgoto(V, test, 0);
     V->st = st; V->st.block = (VR)yes;
   }
   for (j = 0; j < want; j++) {
     int ty = *t == 's' ? TY_STR : TY_INT;
+    if (nr > 0 && j >= nr && !luaJ_mutated("t2.val.fewer")) {  /* (it gives no more) */
+      V->st.s[to + j] = vkbits(V, TY_NIL, 0); continue;
+    }
     if (*t == 'n') {
       const TValue *o = to < V->R->nr ? frameval(V->R, to) : NULL;
       ty = vexpect(V, VF->code + pc, o && ttisfloat(o) ? TY_FLT : TY_INT);
@@ -399,7 +410,7 @@ static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int
     V->st.s[to + j] = vtmp(V, r, j + 1, ty, sn);
     if (t[1]) t++;
   }
-  if (fork) { vgoto(V, pc + 1, 0); V->dead = 1; }
+  if (fork) { vmoved(V, pc + 1, test); vgoto(V, test, 0); V->dead = 1; }
   return V->R->why == NULL;
 }
 
