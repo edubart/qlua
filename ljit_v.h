@@ -524,6 +524,9 @@ typedef struct VC {
 static const char vmt = 0;
 #define VMT	((const TString *)&vmt)  /* the 'key' of its metatable */
 
+/* a table made by 'vcopylist' */
+#define VISCOPY(r)	(VI(r)->op == VO_FAST && VI(r)->ty == TY_TAB)
+
 /*
 ** Slots, and their values in the current state
 */

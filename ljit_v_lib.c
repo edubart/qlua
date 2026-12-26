@@ -113,7 +113,7 @@ typedef struct VLib {
 
 static MakeFn vsame, vfloor, vdeg, vrad, vrem, vextreme, vmathtype, vrandom, vlenof, vonebyte,
   vbytes, vcharof, vsub, vnewstr, vresults, vtostring, vtype, vassert, vgetmeta,
-  vsetmetatable, vfieldof, vinsert, vremove;
+  vsetmetatable, vfieldof, vcopylist, vinsert, vremove;
 
 static const VLib vlib[] = {
   [VL_MOD] =    {0, "", "ff", OP_(C_MOD, TY_FLT, "t2_vcallm_5", luaJ_h_nummod)},
@@ -189,6 +189,7 @@ static const VLib vlib[] = {
 
   {'t', "concat", "t",       RESULTS("s", 0)},
   {'t', "concat", "t.+",     RESULTS("s", 0)},
+  {'t', "unpack", "t",       .f = (FltFn)luaJ_f_copylist, MAKE(vcopylist)},
   {'t', "insert", "t.",      MAKE(vinsert)},
   {'t', "remove", "t",       MAKE(vremove)},
 
@@ -683,7 +684,8 @@ static VR vsetmetatable (VC *V, const VLibCall *c) {
       t = vreal(V, t);
     }
     if (V->R->why) return 0;
-    if (VI(t)->op == VO_NEW && VI(t)->c == 0) {
+    if (VISCOPY(t) ? ((const Table *)V->example[t])->metatable == NULL :
+                     VI(t)->op == VO_NEW && VI(t)->c == 0) {
       VR guard;
       (void)vmeta(V, t, &guard);  /* (it has none) */
       vbarrier(V, t, m, VB_TABLE);
@@ -707,6 +709,35 @@ static VR vfieldof (VC *V, const VLibCall *c) {
   if (V->R->why == NULL && isabstkey(o)) return vconstbits(V, TY_NIL, 0);
   if (V->R->why || ttisnil(o)) return (VR)fail(V->R, "v:rawget");
   return luaJ_mutated("t2.val.rawnil") ? vnamed(V, t, s, 0, 0) : vrawnamed(V, t, s);
+}
+
+/* {table.unpack(t)}: a copy of the list, made at once; the SETLIST that follows has nothing
+   left to do ('voblist').  It looks like 't' */
+static VR vcopylist (VC *V, const VLibCall *c) {
+  Instruction i = VF->code[c->pc + 1];
+  VR t = c->arg[0], o, x, r;
+  const JitTpl *d;
+  Table *e;
+  int s;
+  if (c->want >= 0 || GET_OPCODE(i) != OP_SETLIST || GETARG_vC(i) != 0 || TESTARG_k(i) || VFACT ||
+      (V->frame == 0 && V->tier1[c->pc + 1 - VF->scan->head]) ||
+      (o = V->st.s[c->to - 1], !VISOBJ(o)) || OB(o)->n > 0 ||
+      (d = OB(o)->tpl, d->t.asize > 0 || !isdummy(&d->t))) return (VR)fail(V->R, "v:list");
+  if ((e = (Table *)tmem(V->R, sizeof(*e))) == NULL) return 0;
+  *e = d->t;
+  if (V->example[t]) {
+    e->array = ((const Table *)V->example[t])->array;
+    e->asize = ((const Table *)V->example[t])->asize;
+  }
+  if (V->nargs < 2) V->nargs = 2;
+  x = vsnapnow(V);
+  r = append(V, VO_FAST, TY_TAB, t, vconstint(V, (lua_Integer)ADDR(d)), 0, c->k | 2 << 8,
+             V->st.block);
+  VI(r)->exit = x;
+  V->example[r] = e;
+  for (s = 0; s < V->nobnames; s++)
+    if (V->st.s[s] == o) V->st.s[s] = r;
+  return 0;
 }
 
 /* table.insert(t, v) */

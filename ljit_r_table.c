@@ -896,6 +896,43 @@ Table *luaJ_h_newtpl (lua_State *L, JitTpl *tpl) {
 
 
 /*
+** {table.unpack(a[0])}, for a region ('vcopylist'); a[1]: the template of the constructor.
+** A copy that is refused for the collector's sake alone makes it due
+*/
+#define okl(p,c)	((c) || luaJ_mutated("t2.copylist." p))
+int luaJ_f_copylist (lua_State *L, StkId a, int n) {
+  const Table *mt;
+  Table *t = hvalue(s2v(a)), *c;
+  JitTpl d = *(const JitTpl *)(uintptr_t)ivalue(s2v(a + 1));
+  unsigned i, size;
+  UNUSED(n);
+  mt = t->metatable;
+  if (!okl("len", checknoTM(mt, TM_LEN))) return -1;
+  size = cast_uint(luaH_getn(L, t));
+  if (!okl("size", size <= t->asize) ||  /* (some are in the hash part) */
+      !okl("many", size < 100000)) return -1;  /* ("too many results to unpack") */
+  if (size > 0) {
+    if (!manyfull(getArrTag(t, 0), size) && !okl("index", checknoTM(mt, TM_INDEX))) return -1;
+    d.t.asize = size; d.abytes = (unsigned)ARRBYTES(size); d.total += d.abytes;
+  }
+  if ((c = luaJ_h_newtpl(L, &d)) == NULL) {
+    if (d.total < 4096 && G(L)->GCdebt > 0) luaE_setdebt(G(L), 0);
+    return -1;
+  }
+  if (size > 0) {
+    memcpy(c->array - size, t->array - size, size * sizeof(Value));
+    memcpy(getArrTag(c, 0), getArrTag(t, 0), size);
+  }
+  for (i = 0; i < size; i++)  /* (nil, as SETLIST has it) */
+    if (tagisempty(*getArrTag(c, i))) *getArrTag(c, i) = LUA_VNIL;
+  sethvalue2s(L, L->top.p, c);
+  L->top.p++;
+  return 1;
+}
+#undef okl
+
+
+/*
 ** Table 't', maybe a copy of a template by 'tpl' that not all of its fields are stored
 ** into yet, gets only the keys that have a value, in their order, as the stock functions
 ** put them.  (One that is no copy, as a collection was due, has just these places
