@@ -56,3 +56,20 @@ A.__metatable = D
 print(count(vals, 1000))
 A.__metatable = nil
 print(count(vals, 1000), any(vals, 3) == getmetatable(""), any(vals, 7) == getmetatable(ud))
+
+-- rawget in metamethods, of fields that are there, absent, or come later
+local R = {}
+R.__index = function (t, k) return rawget(t, "base") and k end
+R.__le = function (a, b) return rawget(a, "n") <= rawget(b, "n") end
+local function ordered (a, b, n)
+  local r = 0
+  for i = 1, n do
+    if a <= b then r = r + 1 end
+    if a.none == "none" then r = r + 1000 end
+  end
+  return r
+end
+local x, y = setmetatable({n = 1}, R), setmetatable({n = 2, base = true}, R)
+print(ordered(x, y, 300), ordered(y, x, 300))
+x.base = true; print(ordered(x, y, 300))
+x.n = 2.5; print(ordered(x, y, 300)); x.n = nil; print(pcall(ordered, x, y, 300))
