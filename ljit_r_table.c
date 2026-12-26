@@ -593,11 +593,10 @@ int luaJ_setitem (lua_State *L, Table *t, lua_Integer key, const TValue *v) {
 
 /* the same for a key that is an object.  (A WATCHED table: tier 1 tells it) */
 int luaJ_setkey (lua_State *L, Table *t, GCObject *key, const TValue *v) {
-  TValue k, o;
+  TValue k;
   if (t->flags & WATCHED && !luaJ_mutated("t2.val.setkwatch")) return 0;
   setgcovalue(L, &k, key);
-  if (tagisempty(luaH_get(t, &k, &o))) return luaJ_newitem(L, t, &k, v);
-  luaH_set(L, t, &k, (TValue *)(uintptr_t)v);
+  if (luaH_pset(t, &k, cast(TValue *, v)) != HOK) return luaJ_newitem(L, t, &k, v);
   luaC_barrierback(L, obj2gco(t), v);
   return 1;
 }
