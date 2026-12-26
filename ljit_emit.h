@@ -388,6 +388,7 @@ LUAJ_FUNC void luaJ_libinit (JitLibEntry *tab);
 LUAJ_FUNC lua_CFunction luaJ_libfn (char lib, const char *name);
 LUAJ_FUNC int luaJ_growitem (lua_State *L, Table *t, lua_Unsigned u);
 LUAJ_FUNC int luaJ_setitem (lua_State *L, Table *t, lua_Integer key, const TValue *v);
+LUAJ_FUNC int luaJ_setkey (lua_State *L, Table *t, GCObject *key, const TValue *v);
 LUAJ_FUNC int luaJ_newitem (lua_State *L, Table *t, const TValue *key,
                             const TValue *v);
 LUAJ_FUNC int luaJ_append (lua_State *L, const TValue *o, lua_Integer key,
@@ -398,6 +399,7 @@ LUAJ_FUNC int luaJ_f_concat (lua_State *L, StkId a, int n);
 LUAJ_FUNC int luaJ_f_strless (TString *a, TString *b);
 #define JIT_CALLROOM	64	/* stack slots that it needs after its arguments */
 LUAJ_FUNC int luaJ_f_call (lua_State *L, StkId a, int n);
+LUAJ_FUNC int luaJ_f_calls (lua_State *L, StkId a, int n);
 LUAJ_FUNC int luaJ_f_tonumber (lua_State *L, StkId a, int n);
 LUAJ_FUNC JitLibFn luaJ_libkeep (lua_CFunction cf, int *kind);
 LUAJ_FUNC int luaJ_istext (const TString *ts);
