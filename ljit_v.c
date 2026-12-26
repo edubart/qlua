@@ -79,38 +79,38 @@ static unsigned char *vregion (TR *R) {
   VFrame *F;
   int s;
 #if defined(VDUMP)
-  for (s = 0; getenv("VDUMP") && s < R->v->nfact; s++) {
-    const TRFact *f = &R->v->fact[s];
+  for (s = 0; getenv("VDUMP") && s < R->ver->nfact; s++) {
+    const TRFact *f = &R->ver->fact[s];
     fprintf(stderr, "fact: op %d part %d tag %d failed %x\n", GET_OPCODE(*f->at.pc),
             f->at.part, f->tag, f->failed);
   }
 #endif
-  if (R->v->nfact > VMAXFACTS) { R->why = "v:facts"; return NULL; }
+  if (R->ver->nfact > VMAXFACTS) { R->why = "v:facts"; return NULL; }
   if ((V = (VC *)tmem(R, sizeof(VC))) == NULL) return NULL;
-  V->R = R; F = &V->fr[0];
-  V->top = R->p->maxstacksize; V->nfr = 1; V->alias = valiases(R->p);
+  V->R = R; F = &V->frames[0];
+  V->top = R->p->maxstacksize; V->nframes = 1; V->alias = valiases(R->p);
   F->parent = F->back = -1; F->code = R->p->code; F->cl = R->cl;
-  s = R->e + (VISCMP(GET_OPCODE(R->p->code[R->e])));  /* (with its jump) */
-  if (!(F->sc = vscan(V, R->p, R->h, s)) ||
-      !(F->seen = (VSeen *)tmem(R, (size_t)(s - R->h + 1) * sizeof(VSeen))) ||
-      !(V->t1 = (unsigned char *)tmem(R, (size_t)(s - R->h + 1)))) return NULL;
-  for (s = R->h; s <= F->sc->e; s++) {
+  s = R->end + (VISCMP(GET_OPCODE(R->p->code[R->end])));  /* (with its jump) */
+  if (!(F->scan = vscan(V, R->p, R->head, s)) ||
+      !(F->seen = (VSeen *)tmem(R, (size_t)(s - R->head + 1) * sizeof(VSeen))) ||
+      !(V->tier1 = (unsigned char *)tmem(R, (size_t)(s - R->head + 1)))) return NULL;
+  for (s = R->head; s <= F->scan->end; s++) {
     uint64_t d = vsets(F->code[s]);
     OpCode op = GET_OPCODE(F->code[s]);
     if (op == OP_CLOSURE) V->alias = 2;
-    if (VNEEDST1(op)) vsett1(V, s, 1);
+    if (VNEEDST1(op)) vsettier1(V, s, 1);
     V->written |= GET_OPCODE(F->code[s]) == OP_CALL ? VFROM(GETARG_A(F->code[s])) : d;
   }
-  V->ity = (unsigned char *)tmemraw(R, VMAXIR);
-  V->ob = (VOb *)tmemraw(R, VMAXOB * sizeof(VOb));
+  V->itemty = (unsigned char *)tmemraw(R, VMAXIR);
+  V->objs = (VOb *)tmemraw(R, VMAXOB * sizeof(VOb));
   V->ir = (VIns *)tmemraw(R, VMAXIR * sizeof(VIns));
-  V->ex = (void **)tmemraw(R, VMAXIR * sizeof(void *));
-  V->kv = (uint64_t *)tmemraw(R, VMAXIR * sizeof(uint64_t));
-  V->bl = (VBlock *)tmemraw(R, VMAXBL * sizeof(VBlock));
-  V->lp = (VLoop *)tmemraw(R, (VMAXLOOP + VMAXDEPTH + 1) * sizeof(VLoop));
-  V->sn = (VSnap *)tmemraw(R, VMAXSN * sizeof(VSnap));
-  V->se = (VSlot *)tmemraw(R, VMAXSE * sizeof(VSlot));
-  V->er = (VEra *)tmemraw(R, VMAXER * sizeof(VEra));
+  V->example = (void **)tmemraw(R, VMAXIR * sizeof(void *));
+  V->consts = (uint64_t *)tmemraw(R, VMAXIR * sizeof(uint64_t));
+  V->blocks = (VBlock *)tmemraw(R, VMAXBL * sizeof(VBlock));
+  V->loops = (VLoop *)tmemraw(R, (VMAXLOOP + VMAXDEPTH + 1) * sizeof(VLoop));
+  V->snaps = (VSnap *)tmemraw(R, VMAXSN * sizeof(VSnap));
+  V->snapslots = (VSlot *)tmemraw(R, VMAXSE * sizeof(VSlot));
+  V->eras = (VEra *)tmemraw(R, VMAXER * sizeof(VEra));
   V->pend = (VPend *)tmemraw(R, VMAXPEND * sizeof(VPend));
   if (R->why) return NULL;
   if (vbuild(V) && vneeds(V) &&
@@ -120,13 +120,14 @@ static unsigned char *vregion (TR *R) {
       (getenv("VDUMP") ? vdump(V) : (void)0, 1) &&
 #endif
       vcode(V) && force(R)) {
-    R->pc = R->h;
-    for (s = 0; s < V->nsc; s++)  /* (the region lives as long as they do) */
-      if (V->sc[s].p != R->p && !usesfn(R, V->sc[s].p)) return NULL;
+    R->pc = R->head;
+    for (s = 0; s < V->nscans; s++)  /* (the region lives as long as they do) */
+      if (V->scans[s].p != R->p && !usesfn(R, V->scans[s].p)) return NULL;
 #if defined(VDUMP)
     for (s = 0; getenv("VDUMP") && s < R->nitems && R->items[s].role < 2; s++) {
       Item *t = &R->items[s]; int q;
-      for (q = 0; q < V->nb + V->nl; q++) if (R->stubs[q] == s) fprintf(stderr, " B%d:", q);
+      for (q = 0; q < V->nblocks + V->nloops; q++)
+        if (R->stubs[q] == s) fprintf(stderr, " B%d:", q);
       fprintf(stderr, " %d %s a=%d", s, luaJ_stencilname(t->st), (int)t->a);
       if (t->target.kind) fprintf(stderr, " -> %c%d", "NBXIA"[t->target.kind], t->target.v);
       if (t->x0.kind) fprintf(stderr, " x%d", t->x0.v);
@@ -148,14 +149,14 @@ int luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r, const TRGuard *g) 
   void **kept = &luaJ_t2_stats(G(L)->jit)->mem;
   memset(R, 0, sizeof(*R));
   if (g == NULL) luaJ_keepfn(L, NULL);
-  if ((R->v = newver(L, r, g)) == NULL) return 0;
-  R->L = L; R->p = p; R->r = r; R->h = r->head; R->e = r->end;
+  if ((R->ver = newver(L, r, g)) == NULL) return 0;
+  R->L = L; R->p = p; R->ref = r; R->head = r->head; R->end = r->end;
   R->base = ci->func.p + 1; R->cl = clLvalue(s2v(ci->func.p));
   if ((R->mem = (TRChunk *)*kept) != NULL) {
     R->mem->next = NULL; *kept = NULL;
     R->top = (char *)(R->mem + 1); R->left = R->mem->size;
   }
-  if (R->e - R->h + 1 > TR_MAXPC || p->maxstacksize > 250) R->why = "too large";
+  if (R->end - R->head + 1 > TR_MAXPC || p->maxstacksize > 250) R->why = "too large";
   else if (r->owner->work >= T2_MAXWORK && !luaJ_mutated("t2.work"))
     R->why = "too many regions";
   else {
@@ -173,12 +174,12 @@ int luaJ_tr_compile (lua_State *L, CallInfo *ci, JitT2Ref *r, const TRGuard *g) 
     else
       fprintf(stderr, "[jit] tier2: compiled %s at pc %d-%d (line %d): "
               "%d bytes, %d inlined, version %d\n", what, r->head + 1,
-              r->end + 1, line, (int)R->v->size, R->nfn, r->nver + 1);
+              r->end + 1, line, (int)R->ver->size, R->nfn, r->nver + 1);
   }
-  if (code == NULL) freever(G(L)->jit, R->v);
+  if (code == NULL) freever(G(L)->jit, R->ver);
   else {
     JitT2Stats *t = luaJ_t2_stats(G(L)->jit);
-    R->v->next = r->ver; r->ver = R->v; r->nver++; r->size += R->v->size;
+    R->ver->next = r->ver; r->ver = R->ver; r->nver++; r->size += R->ver->size;
     costadd(2, R->v->size);
     t->ncompiled++; t->ninlcomp += (R->nfn > 0);
     r->entry = code; luaJ_t2_relink(r, code);

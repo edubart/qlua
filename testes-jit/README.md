@@ -300,7 +300,7 @@ kernel with pages of 16 or 64 KB too, if there is one.
   shared code/relocation storage.
 - `stencilrefs.lua [SRCDIR]` lists the stencils that no emitter can select:
   not an opcode's default, no `JIT_ST_<name>` in the macro-expanded
-  `ljit.c`/`ljit_r_*.c`, and no match of a tier-2 `stidx` format. It fails if
+  `ljit.c`/`ljit_r_*.c`, and no match of a tier-2 `stencilnamed` format. It fails if
   there is any.
 - `dumpcheck.lua [-arm64 | -riscv64] DIR` checks code dumped with `LUA_JIT_DUMP=DIR`:
   - item and cold-part boundaries;

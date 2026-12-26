@@ -228,7 +228,7 @@ static int visarg (const VC *V, VR r, char t) {
 }
 
 /* does row 'k' take these arguments? */
-static int vfits (const VC *V, int k, const VR *arg, int n) {
+static int vlibfits (const VC *V, int k, const VR *arg, int n) {
   const char *t = vlib[k].args;
   int j;
   for (j = 0; j < n; j++) {
@@ -243,7 +243,7 @@ static int vrow (const VC *V, char lib, const char *name, const VR *arg, int n) 
   int k;
   for (k = VL_NAMED; k < NVLIB; k++)
     if (vlib[k].lib == lib && strcmp(vlib[k].name, name) == 0 &&
-        (n < 0 || vfits(V, k, arg, n))) return k;
+        (n < 0 || vlibfits(V, k, arg, n))) return k;
   return 0;
 }
 
@@ -271,10 +271,10 @@ static VR voperation (VC *V, const VLibCall *c) {
 static VR vsame (VC *V, const VLibCall *c) { UNUSED(V); return c->arg[0]; }
 
 static VR vdeg (VC *V, const VLibCall *c) {
-  return varith(V, VO_MUL, vtoflt(V, c->arg[0]), vkflt(V, 180.0 / MATH_PI));
+  return varith(V, VO_MUL, vtoflt(V, c->arg[0]), vconstflt(V, 180.0 / MATH_PI));
 }
 static VR vrad (VC *V, const VLibCall *c) {
-  return varith(V, VO_MUL, vtoflt(V, c->arg[0]), vkflt(V, MATH_PI / 180.0));
+  return varith(V, VO_MUL, vtoflt(V, c->arg[0]), vconstflt(V, MATH_PI / 180.0));
 }
 
 static VR vrem (VC *V, const VLibCall *c) {
@@ -296,11 +296,11 @@ static VR vfloor (VC *V, const VLibCall *c) {
     return voperation(V, c);
   a = VI(i->a)->a;
   if (b->op == VO_K && lua_numbertointeger(knum(V, i->b), &n) && n > 0 && fitsf(n) &&
-      cast_num(n) == knum(V, i->b)) y = vkint(V, n);
+      cast_num(n) == knum(V, i->b)) y = vconstint(V, n);
   else if (b->op == VO_I2F) PURE(VO_FIT, TY_INT, y = b->a, 0, 0);
   else return voperation(V, c);
   if (!luaJ_mutated("t2.val.floordiv")) PURE(VO_FIT, TY_INT, a, 0, 0);
-  return viarith(V, VO_IDIV, a, y);
+  return vintarith(V, VO_IDIV, a, y);
 }
 
 /* math.max or math.min of integers and floats: a float, and the tag of the one that it is */
@@ -312,9 +312,9 @@ static VR vextreme (VC *V, const VLibCall *c) {
     if (V->R->why) break;
     if (ta != tb) {
       t = PURE(VO_LIB, TY_INT, max ? a : b, max ? b : a, VL_LTTAG);  /* (it is 'b') */
-      tb = viarith(V, VO_BXOR, ta, tb);
-      if (!ISK(tb)) t = viarith(V, VO_BAND, t, tb);
-      ta = viarith(V, VO_BXOR, ta, t);
+      tb = vintarith(V, VO_BXOR, ta, tb);
+      if (!ISK(tb)) t = vintarith(V, VO_BAND, t, tb);
+      ta = vintarith(V, VO_BXOR, ta, t);
     }
     a = PURE(VO_LIB, TY_FLT, a, b, max ? VL_FMAX : VL_FMIN);
   }
@@ -329,14 +329,14 @@ static VR vrandom (VC *V, const VLibCall *c) {
 #endif
   f = PURE(VO_PTR, TY_INT, c->fn, 0, (int)offsetof(CClosure, f));
   st = PUREG(VO_PTR, TY_TAB, c->fn, 0, (int)offsetof(CClosure, upvalue),
-             PURE(VO_IS, 0, f, vkint(V, (lua_Integer)ADDR(luaJ_libfn('r', ""))), 0));
+             PURE(VO_IS, 0, f, vconstint(V, (lua_Integer)ADDR(luaJ_libfn('r', ""))), 0));
   if (c->n == 0) return veffect(V, VO_RAND, TY_FLT, st, 0, 0, 0);
-  lo = c->n == 1 ? vkint(V, 1) : c->arg[0]; up = c->arg[c->n - 1];
+  lo = c->n == 1 ? vconstint(V, 1) : c->arg[0]; up = c->arg[c->n - 1];
   if (ISK(lo) && ISK(up) && KINT(lo) > KINT(up))  /* (0 has a sense, too) */
     return (VR)fail(V->R, "v:random");
   if (!ISK(lo) || !ISK(up)) PURE(VO_GE, 0, up, lo, 0);
-  return viarith(V, VO_ADD,
-                 veffect(V, VO_RAND, TY_INT, st, viarith(V, VO_SUB, up, lo), 0, 0), lo);
+  return vintarith(V, VO_ADD,
+                 veffect(V, VO_RAND, TY_INT, st, vintarith(V, VO_SUB, up, lo), 0, 0), lo);
 }
 
 /* x ^ y */
@@ -344,7 +344,7 @@ VR vpow (VC *V, VR x, VR y) {
   if (!ISNUM(x) || !ISNUM(y)) { V->R->why = "v:operand"; return 1; }
   x = vtoflt(V, x); y = vtoflt(V, y);
   if (ISK(y) && knum(V, y) == 2) return varith(V, VO_MUL, x, x);
-  if (ISK(x) && ISK(y)) return vkflt(V, fpow(knum(V, x), knum(V, y)));
+  if (ISK(x) && ISK(y)) return vconstflt(V, fpow(knum(V, x), knum(V, y)));
   return PURE(VO_LIB, TY_FLT, x, y, VL_POW);
 }
 
@@ -358,7 +358,7 @@ VR vpow (VC *V, VR x, VR y) {
 */
 
 VR vstrlen (VC *V, VR s) {
-  if (ISK(s)) return vkint(V, (lua_Integer)tsslen((TString *)V->ex[s]));
+  if (ISK(s)) return vconstint(V, (lua_Integer)tsslen((TString *)V->example[s]));
   return PURE(VO_LIB, TY_INT, s, 0, VL_LEN);
 }
 static VR vlenof (VC *V, const VLibCall *c) { return vstrlen(V, c->arg[0]); }
@@ -366,7 +366,7 @@ static VR vlenof (VC *V, const VLibCall *c) { return vstrlen(V, c->arg[0]); }
 /* 'i' + 'k' is not negative and less than 'n': the guard of what depends on that */
 static VR vbelow (VC *V, VR i, int k, VR n) {
   if (!ISK(i)) return PURE(VO_BELOW, 0, i, n, k);
-  if (!ISK(n)) return PURE(VO_BELOW, 0, vkint(V, KINT(i) + k), n, 0);
+  if (!ISK(n)) return PURE(VO_BELOW, 0, vconstint(V, KINT(i) + k), n, 0);
   if (l_castS2U(KINT(i)) + (lua_Unsigned)k >= l_castS2U(KINT(n))) V->R->why = "v:range";
   return 0;
 }
@@ -380,7 +380,7 @@ static VR vbyte (VC *V, VR s, VR i) {
   i = vbase(V, i, &k);
   if (k != (int)k || i == 0) {
     if (k < 0 || k > 1000000) { V->R->why = "v:byte"; return 1; }
-    i = vkint(V, k); k = 0;
+    i = vconstint(V, k); k = 0;
   }
   guard = vbelow(V, i, (int)k, len);
   p = PUREG(VO_LIB, TY_INT, s, 0, VL_CHARS, guard);
@@ -395,15 +395,15 @@ static VR vbyteopt (VC *V, const VLibCall *c, VR i) {
   if (f == NULL || !(f->failed & FAILED_OTHER) || c->want < 0)
     return vbyte(V, s, i);  /* (if all results are wanted, it would give none) */
   i = ISK(i) && KINT(i) < 0 ? varith(V, VO_ADD, len, i) : vaddk(V, i, -1);
-  PURE(VO_GE, 0, i, vkint(V, 0), 0);
+  PURE(VO_GE, 0, i, vconstint(V, 0), 0);
   i = PURE(VO_LIB, TY_INT, i, len, VL_IMIN);
-  is = PURE(VO_LIB, TY_INT, viarith(V, VO_SUB, len, i), vkint(V, 1), VL_IMIN);
+  is = PURE(VO_LIB, TY_INT, vintarith(V, VO_SUB, len, i), vconstint(V, 1), VL_IMIN);
   p = PURE(VO_LIB, TY_INT, s, 0, VL_CHARS);
   p = PURE(VO_BYTE, TY_INT, p, i, 0);
   return append(V, VO_OPT, TY_OPT, p, is, 0, 0, V->st.block);
 }
 static VR vonebyte (VC *V, const VLibCall *c) {
-  return vbyteopt(V, c, c->n > 1 ? c->arg[1] : vkint(V, 1));
+  return vbyteopt(V, c, c->n > 1 ? c->arg[1] : vconstint(V, 1));
 }
 
 /* the results of the call go to 'n' slots, where all are wanted */
@@ -426,18 +426,18 @@ static VR vbytes (VC *V, const VLibCall *c) {
 }
 
 static VR vcharof (VC *V, const VLibCall *c) {
-  vbelow(V, c->arg[0], 0, vkint(V, 256));
+  vbelow(V, c->arg[0], 0, vconstint(V, 256));
   return PURE(VO_LIBX, TY_STR, c->arg[0], 0, VL_CHAR);
 }
 
 /* a string by row 'k' of 'n' values */
-static VR vfast (VC *V, int k, const VR *arg, int n) {
+static VR vfaststr (VC *V, int k, const VR *arg, int n) {
   int j = (n - 1) / 3 * 3, i;
   VR a = arg[j], b = j + 1 < n ? arg[j + 1] : 0, c = j + 2 < n ? arg[j + 2] : 0, r;
   if (n > V->nargs) V->nargs = n;
   k |= n << 8;
   if (n <= 3) {
-    int old = V->n;  /* (memory: the locale; metatables of strings and numbers) */
+    int old = V->nir;  /* (memory: the locale; metatables of strings and numbers) */
     r = vemit(V, VO_FAST, TY_STR, a, b, c, k, VK_WORLD, 0);
     if (r < old || VI(r)->block != V->st.block)  /* it is not made here (VO_LITTER) */
       append(V, VO_NOP, 0, 0, 0, 0, 1, V->st.block);
@@ -451,13 +451,13 @@ static VR vfast (VC *V, int k, const VR *arg, int n) {
   VI(r)->exit = V->st.snap;
   return r;
 }
-static VR vnewstr (VC *V, const VLibCall *c) { return vfast(V, c->k, c->arg, c->n); }
+static VR vnewstr (VC *V, const VLibCall *c) { return vfaststr(V, c->k, c->arg, c->n); }
 
 static VR vsub (VC *V, const VLibCall *c) {
-  VR a[3] = {c->arg[0], c->arg[1], c->n > 2 ? c->arg[2] : vkint(V, -1)};
+  VR a[3] = {c->arg[0], c->arg[1], c->n > 2 ? c->arg[2] : vconstint(V, -1)};
   if (a[1] == a[2] && c->n > 2)
     return PURE(VO_LIBX, TY_STR, vbyte(V, a[0], a[1]), 0, VL_CHAR);
-  return vfast(V, c->k, a, 3);
+  return vfaststr(V, c->k, a, 3);
 }
 
 /* the 'n' values from slot 'a' on, joined */
@@ -468,8 +468,8 @@ VR vconcat (VC *V, int a, int n) {
   for (j = 0; j < n; j++) { arg[j] = RD(a + j); VDECIDED(arg[j]); }
   if (V->R->why) return 1;
   for (j = 0; j < n; j++) arg[j] = vonlyflt(V, arg[j]);
-  if (!vfits(V, VL_JOIN, arg, n)) { V->R->why = "v:concat"; return 1; }
-  return vfast(V, VL_JOIN, arg, n);
+  if (!vlibfits(V, VL_JOIN, arg, n)) { V->R->why = "v:concat"; return 1; }
+  return vfaststr(V, VL_JOIN, arg, n);
 }
 
 /* a string that compiled code knows, by its number */
@@ -477,16 +477,16 @@ VR vconcat (VC *V, int a, int n) {
 
 /* that with the number 'nm' + 'i' */
 static VR vnameat (VC *V, int nm, VR i) {  /* (upwards: b is not used) */
-  return vemit(V, VO_LOAD, TY_STR, vkint(V, (lua_Integer)ADDR(&luaJ_name(V->R->L, nm))), i, i,
+  return vemit(V, VO_LOAD, TY_STR, vconstint(V, (lua_Integer)ADDR(&luaJ_name(V->R->L, nm))), i, i,
                0, -1, 0);
 }
 
 /* the metatable of all values of basic type 't', which has to be the same */
 static VR vmetaof (VC *V, int t) {
   Table **p = &G(V->R->L)->mt[t], *mt = *p;
-  VR r = WORLD(VO_PTR, TY_TAB, vkint(V, (lua_Integer)ADDR(p)), 0, 0);
-  V->ex[r] = mt;
-  WORLD(VO_IS, 0, r, vkbits(V, TY_TAB, ADDR(mt)), 0);
+  VR r = WORLD(VO_PTR, TY_TAB, vconstint(V, (lua_Integer)ADDR(p)), 0, 0);
+  V->example[r] = mt;
+  WORLD(VO_IS, 0, r, vconstbits(V, TY_TAB, ADDR(mt)), 0);
   return r;
 }
 
@@ -516,7 +516,7 @@ static VR vtype (VC *V, const VLibCall *c) {
   VR x = c->arg[0];
   int ty = VI(x)->ty;
   if (ty == TY_WAYS)
-    return vnameat(V, 0, viarith(V, VO_BAND, PURE(VO_TMPI, TY_INT, x, 0, 0), vkint(V, 15)));
+    return vnameat(V, 0, vintarith(V, VO_BAND, PURE(VO_TMPI, TY_INT, x, 0, 0), vconstint(V, 15)));
   return VNAME(V, novariant(ty == TY_BOOL ? LUA_VFALSE : ty == TY_NIL ? LUA_VNIL :
                             ISNUM(x) ? LUA_VNUMFLT : VISOBJ(x) ? ctb(LUA_VTABLE) : vtags[ty]));
 }
@@ -524,10 +524,11 @@ static VR vtype (VC *V, const VLibCall *c) {
 static VR vmathtype (VC *V, const VLibCall *c) {
   VR x = c->arg[0];
   if (VI(x)->ty == TY_MIX)  /* by its tag */
-    return vnameat(V, NM_INTEGER, viarith(V, VO_BAND,
-                                    viarith(V, VO_SHR, VI(x)->b, vkint(V, 4)), vkint(V, 1)));
+    return vnameat(V, NM_INTEGER, vintarith(V, VO_BAND,
+                                    vintarith(V, VO_SHR, VI(x)->b, vconstint(V, 4)),
+                                    vconstint(V, 1)));
   return ISNUM(x) ? VNAME(V, VI(x)->ty == TY_INT ? NM_INTEGER : NM_FLOAT)
-                  : vkbits(V, TY_NIL, 0);
+                  : vconstbits(V, TY_NIL, 0);
 }
 
 /* the MOVEs from 'pc' to 'end' */
@@ -541,7 +542,7 @@ static int vonecap (const VC *V, VR p) {
   const char *s, *e, *c;
   size_t l;
   if (!ISK(p) || VI(p)->ty != TY_STR) return 0;
-  s = getlstr((TString *)V->ex[p], l); e = s + l;
+  s = getlstr((TString *)V->example[p], l); e = s + l;
   c = (const char *)memchr(s, '(', l);
   return c == NULL || memchr(c + 1, '(', cast_sizet(e - c) - 1) == NULL;
 }
@@ -558,9 +559,9 @@ static int vcallrow (const VC *V, const VLibCall *c) {
   }
   if (!isfind) return VL_CALLS;
   if (c->n < 2 || c->n > 3 || !ISK(a[1]) || VI(a[1])->ty != TY_STR ||
-      luaJ_istext((TString *)V->ex[a[1]])) return VL_FINDS;
+      luaJ_istext((TString *)V->example[a[1]])) return VL_FINDS;
   return VI(a[0])->ty == TY_STR && (c->n < 3 || VI(a[2])->ty == TY_INT) &&
-         luaJ_issure((TString *)V->ex[a[1]]) ? VL_SURE : VL_CALLS;
+         luaJ_issure((TString *)V->example[a[1]]) ? VL_SURE : VL_CALLS;
 }
 
 /* a call with the results 'gives', in the slots of a VO_FAST.  A way of its own begins when
@@ -588,7 +589,7 @@ static VR vresults (VC *V, const VLibCall *c) {
   for (; GET_OPCODE(next = VF->code[test]) == OP_MOVE; test++)
     if (VF->off + GETARG_B(next) == to) at = VF->off + GETARG_A(next);
   fork = opt && GET_OPCODE(next) == OP_TEST && VF->off + GETARG_A(next) == at &&
-         want > 0 && VF->sc->lend[c->pc + 1 - VF->sc->h] == 0;
+         want > 0 && VF->scan->lend[c->pc + 1 - VF->scan->head] == 0;
   a[0] = c->fn;
   memcpy(a + !own, c->arg, (size_t)n * sizeof(VR));
   k = own ? c->k : vcallrow(V, c);
@@ -608,7 +609,7 @@ static VR vresults (VC *V, const VLibCall *c) {
     if (V->R->why) return 0;
     st = V->st;
     V->st.block = (VR)no;
-    for (j = 0; j < want; j++) V->st.s[to + j] = vkbits(V, TY_NIL, 0);
+    for (j = 0; j < want; j++) V->st.s[to + j] = vconstbits(V, TY_NIL, 0);
     vmoved(V, c->pc + 1, test);
     vgoto(V, test, 0);
     V->st = st; V->st.block = (VR)yes;
@@ -616,7 +617,7 @@ static VR vresults (VC *V, const VLibCall *c) {
   for (j = 0; j < want; j++) {
     int ty = *t == 's' ? TY_STR : TY_INT;
     if (nr > 0 && j >= nr && !luaJ_mutated("t2.val.fewer")) {  /* (it gives no more) */
-      V->st.s[to + j] = vkbits(V, TY_NIL, 0); continue;
+      V->st.s[to + j] = vconstbits(V, TY_NIL, 0); continue;
     }
     if (*t == 'n') {
       const TValue *o = frameval(V->R, to);
@@ -642,12 +643,12 @@ static VR vresults (VC *V, const VLibCall *c) {
    by a look for it */
 static VR vgetmeta (VC *V, const VLibCall *c) {
   VR t = c->arg[0], guard, m = vmeta(V, t, &guard);
-  if (V->ex[t] == NULL) V->R->why = "v:metatable";
-  if (V->R->why || m == 0) return vkbits(V, TY_NIL, 0);
+  if (V->example[t] == NULL) V->R->why = "v:metatable";
+  if (V->R->why || m == 0) return vconstbits(V, TY_NIL, 0);
   if (vfact(V, VF->code + V->pc) != NULL ||
       !vlacks(V, m, luaJ_name(V->R->L, NM_META), guard)) {
     VR h = WORLDG(VO_LIB, TY_INT, m, m, VL_HIDDEN, guard);
-    if (!luaJ_mutated("t2.val.hidden")) PURE(VO_IS, TY_INT, h, vkint(V, 0), 0);
+    if (!luaJ_mutated("t2.val.hidden")) PURE(VO_IS, TY_INT, h, vconstint(V, 0), 0);
   }
   return m;
 }
@@ -659,8 +660,8 @@ static VR vsetmetatable (VC *V, const VLibCall *c) {
   if (VI(m)->ty == TY_NIL && VISOBJ(t) && vobmeta(V, t) == 0) return t;
   if (VISOBJ(m)) m = vreal(V, m);
   if (V->R->why) return 0;
-  if (VI(m)->ty == TY_TAB && V->ex[m] != NULL &&
-      nodeof((const Table *)V->ex[m], VEVENT(V, TM_GC), &nc) == NULL) {
+  if (VI(m)->ty == TY_TAB && V->example[m] != NULL &&
+      nodeof((const Table *)V->example[m], VEVENT(V, TM_GC), &nc) == NULL) {
     vhasnt(V, m, TM_GC, 0);
     if (VISOBJ(t) && vobmeta(V, t) == 0) {
       if (vobset(V, t, VMT, 0, m)) return t;
@@ -682,13 +683,13 @@ static VR vsetmetatable (VC *V, const VLibCall *c) {
    operator's metamethod that calls it could not be compiled in place otherwise) */
 static VR vfieldof (VC *V, const VLibCall *c) {
   VR t = c->arg[0], key = c->arg[1], guard = 0;
-  Table *h = (Table *)V->ex[t];
-  const TString *s = (const TString *)V->ex[key];
+  Table *h = (Table *)V->example[t];
+  const TString *s = (const TString *)V->example[key];
   const TValue *o;
   if (h == NULL || !ISK(key) || !strisshr(s) || !vlayout(V, t, &guard))
     return (VR)fail(V->R, "v:rawget");
   o = vseenkey(V, h, s);
-  if (V->R->why == NULL && isabstkey(o)) return vkbits(V, TY_NIL, 0);
+  if (V->R->why == NULL && isabstkey(o)) return vconstbits(V, TY_NIL, 0);
   if (V->R->why || ttisnil(o)) return (VR)fail(V->R, "v:rawget");
   return vnamed(V, t, s, 0, 0);
 }
@@ -726,15 +727,15 @@ static VR vassert (VC *V, const VLibCall *c) {
   if (VI(x)->ty == TY_BOOL) PURE(VO_IS, 0, x, vkbool(V, 1), 0);
   if (c->want < 0 && !vallopen(V, c, want)) return 0;
   for (j = 0; j < want; j++)
-    V->st.s[c->to + j] = j < c->n ? c->arg[j] : vkbits(V, TY_NIL, 0);
+    V->st.s[c->to + j] = j < c->n ? c->arg[j] : vconstbits(V, TY_NIL, 0);
   return 0;
 }
 
 /* the C function 'r' as the constant that it is now (a check) */
-VR vkfn (VC *V, VR r) {
+VR vconstfn (VC *V, VR r) {
   VR k;
   if (ISK(r) || VI(r)->ty != TY_CFN) return r;
-  k = vkbits(V, TY_CFN, ADDR(V->ex[r]));
+  k = vconstbits(V, TY_CFN, ADDR(V->example[r]));
   PURE(VO_IS, TY_CFN, r, k, 0);
   return k;
 }
@@ -773,10 +774,10 @@ int vlibcall (VC *V, int pc, int n) {
   c.pc = pc; c.n = n; c.fn = RD(a); c.to = VF->off + a;
   c.want = (GET_OPCODE(i) == OP_TAILCALL ? 0 : GETARG_C(i)) - 1;
   if (VI(c.fn)->ty == TY_CFN) {
-    c.fn = vkfn(V, c.fn);
+    c.fn = vconstfn(V, c.fn);
     name = luaJ_libname((lua_CFunction)(uintptr_t)KINT(c.fn), &lib);
   }
-  else if (V->ex[c.fn] == NULL || ((CClosure *)V->ex[c.fn])->f != luaJ_libfn('r', ""))
+  else if (V->example[c.fn] == NULL || ((CClosure *)V->example[c.fn])->f != luaJ_libfn('r', ""))
     return fail(R, "v:function");
   if (GET_OPCODE(i) == OP_TFORCALL || n < 0 || n > 8) return fail(R, "v:arguments");
   if ((k = vrow(V, lib, name, NULL, -1)) == 0) return fail(R, "v:library function");
@@ -792,7 +793,7 @@ int vlibcall (VC *V, int pc, int n) {
     if ((c.k = vrow(V, lib, name, c.arg, n)) == 0) return fail(R, "v:library function");
   }
   vccall(V, a + 1 + n);
-  if (!V->cur && vlib[c.k].res == TY_STR) {  /* its string may be one that is there, but a
+  if (!V->loop && vlib[c.k].res == TY_STR) {  /* its string may be one that is there, but a
                                                 collection runs (a loop makes more) */
     PUREG(VO_NODUE, 0, 0, 0, 0, vhere(V, V->st.block));
   }
@@ -804,7 +805,7 @@ int vlibcall (VC *V, int pc, int n) {
   }
   if (c.want < 0) { V->st.s[c.to] = r; V->st.open = (VR)(c.to + 1); }
   for (j = 0; j < c.want && (j == 0 || !luaJ_mutated("t2.val.oneresult")); j++)
-    V->st.s[c.to + j] = j == 0 ? r : vkbits(V, TY_NIL, 0);
+    V->st.s[c.to + j] = j == 0 ? r : vconstbits(V, TY_NIL, 0);
   return R->why == NULL;
 }
 
@@ -820,26 +821,26 @@ int vlibcall (VC *V, int pc, int n) {
 /* a random number to register 'd' */
 int vrandcode (VC *V, const VIns *i, int d) {
   TR *R = V->R;
-  int a = vireg(V, i->a, i->b ? 7 : ISCR), b;
+  int a = vintreg(V, i->a, i->b ? 7 : ISCR), b;
   if (a < 0) return 0;
   if (i->ty == TY_FLT)
-    return newitem(R, stidx("tm_vrndf_%d", a)) >= 0 && movereg(R, TY_FLT, d, 7);
-  if (ISK(i->b)) b = kitem(R, stidx("t2_imov_%d_k", ISCR), pooli(R, KINT(i->b)));
-  else b = (b = vireg(V, i->b, ISCR)) >= 0 && movereg(R, TY_INT, ISCR, b);
-  return b && newitem(R, stidx("tm_vrndi_5_%d", a)) >= 0 && movereg(R, TY_INT, d, ISCR);
+    return newitem(R, stencilnamed("tm_vrndf_%d", a)) >= 0 && movereg(R, TY_FLT, d, 7);
+  if (ISK(i->b)) b = kitem(R, stencilnamed("t2_imov_%d_k", ISCR), pooli(R, KINT(i->b)));
+  else b = (b = vintreg(V, i->b, ISCR)) >= 0 && movereg(R, TY_INT, ISCR, b);
+  return b && newitem(R, stencilnamed("tm_vrndi_5_%d", a)) >= 0 && movereg(R, TY_INT, d, ISCR);
 }
 
 /* the floats that are needed after 'r', a call, or at its exit are in registers
    below this one */
 int vfloats (const VC *V, VR r) {
   int k = 0, j;
-  const VSnap *s = &V->sn[VHASX(VI(r)->op) ? VI(r)->exit : 0];
+  const VSnap *s = &V->snaps[VHASX(VI(r)->op) ? VI(r)->exit : 0];
   VR u;
-  for (u = 1; u < V->n; u++)
+  for (u = 1; u < V->nir; u++)
     if (V->loc[u] >= k && VISFLT(u) && V->pos[u] < V->pos[r] &&
         V->end[u] > V->pos[r]) k = V->loc[u] + 1;
   for (j = VI(r)->exit == 0 || luaJ_mutated("t2.val.exitf") ? 0 : s->n; j-- > 0; ) {
-    u = V->se[s->at + j].v;
+    u = V->snapslots[s->at + j].v;
     if (VISFLT(u) && !ISK(u) && V->loc[u] >= k) k = V->loc[u] + 1;
   }
   return k;
@@ -861,13 +862,13 @@ int vfastcode (VC *V, VR r, int d) {
   if (vlib[k].make == vsub) {  /* (it has a stencil) */
     if (!vinreg(V, i->c, ISCR) || newitem(R, JIT_ST_tm_vfbits_5) < 0) return 0;
     if (V->loc[i->a] < 0 && V->loc[i->a] > VSPILL) to = -1 - V->loc[i->a];
-    else if ((a = vireg(V, i->a, ISCR)) < 0 || !storeslot(R, TY_INT, a, to)) return 0;
+    else if ((a = vintreg(V, i->a, ISCR)) < 0 || !storeslot(R, TY_INT, a, to)) return 0;
     if (!vinreg(V, i->b, ISCR)) return 0;
-    it = slotitem(R, stidx("tm_vsub_5_%d", vfloats(V, r)), to);
+    it = slotitem(R, stencilnamed("tm_vsub_5_%d", vfloats(V, r)), to);
     return exititem(R, it, vexitref(V, i->exit, EX_INTERP)) && movereg(R, TY_INT, d, ISCR);
   }
   if (!vargcode(V, i, (n - 1) / 3 * 3) ||
-      (it = slotitem(R, stidx("tm_vfast_%d", vfloats(V, r)), to)) < 0) return 0;
+      (it = slotitem(R, stencilnamed("tm_vfast_%d", vfloats(V, r)), to)) < 0) return 0;
   R->items[it].a = (uint32_t)n;
   R->items[it].pc0 = ADDR(vlibfast(k));
   R->items[it].x0 = vexitref(V, i->exit, EX_INTERP);
@@ -875,12 +876,12 @@ int vfastcode (VC *V, VR r, int d) {
   if (i->ty == 0) return 1;
   if (i->ty == TY_BOOL)
     return slotitem(R, JIT_ST_tm_vsome_5, to) >= 0 && movereg(R, TY_INT, d, ISCR);
-  return slotitem(R, stidx("t2_lmi_%d", d), to + n) >= 0;
+  return slotitem(R, stencilnamed("t2_lmi_%d", d), to + n) >= 0;
 }
 
 /* the float 'v' in F7 */
 static int vinf7 (VC *V, VR v) {
-  int s = vfreg(V, v, 7);
+  int s = vfltreg(V, v, 7);
   return s >= 0 && movereg(V->R, TY_FLT, 7, s);
 }
 
@@ -890,20 +891,20 @@ static int vbinary (VC *V, const VIns *i, int d) {
   const VLib *f = &vlib[i->k];
   int a, b, ok;
   if (!VISFLT(i->a)) {
-    if ((b = vireg(V, i->b, d == ISCR ? 7 : ISCR)) < 0) return 0;
+    if ((b = vintreg(V, i->b, d == ISCR ? 7 : ISCR)) < 0) return 0;
     if (b == d && f->code == C_REM) {
       if (!movereg(R, TY_INT, ISCR, b)) return 0;
       b = ISCR;
     }
-    if (b == d) { b = vireg(V, i->a, ISCR); a = d; }
-    else a = vireg(V, i->a, d);
+    if (b == d) { b = vintreg(V, i->a, ISCR); a = d; }
+    else a = vintreg(V, i->a, d);
     return a >= 0 && b >= 0 && movereg(R, TY_INT, d, a) &&
-           newitem(R, stidx("%s_%d_%d", f->st, d, b)) >= 0;
+           newitem(R, stencilnamed("%s_%d_%d", f->st, d, b)) >= 0;
   }
   if (!vinf7(V, i->a)) return 0;
-  if (ISK(i->b)) ok = kitem(R, stidx("%s_7_k", f->st), poolf(R, knum(V, i->b)));
-  else if (VHASREG(i->b)) ok = newitem(R, stidx("%s_7_%d", f->st, V->loc[i->b])) >= 0;
-  else ok = slotitem(R, stidx("%s_7_m", f->st), -1 - V->loc[i->b]) >= 0;
+  if (ISK(i->b)) ok = kitem(R, stencilnamed("%s_7_k", f->st), poolf(R, knum(V, i->b)));
+  else if (VHASREG(i->b)) ok = newitem(R, stencilnamed("%s_7_%d", f->st, V->loc[i->b])) >= 0;
+  else ok = slotitem(R, stencilnamed("%s_7_m", f->st), -1 - V->loc[i->b]) >= 0;
   return ok && movereg(R, i->ty, d, f->res == TY_FLT ? 7 : ISCR);
 }
 
@@ -921,36 +922,36 @@ int vlibcode (VC *V, VR r, int d) {
       t->x0 = vexitref(V, i->exit, EX_INTERP);
       return 1;
     case C_UNARY:
-      return (a = VISFLT(i->a) ? vfreg(V, i->a, d) : vireg(V, i->a, d)) >= 0 &&
-             movereg(R, VI(i->a)->ty, d, a) && newitem(R, stidx("%s_%d", f->st, d)) >= 0;
+      return (a = VISFLT(i->a) ? vfltreg(V, i->a, d) : vintreg(V, i->a, d)) >= 0 &&
+             movereg(R, VI(i->a)->ty, d, a) && newitem(R, stencilnamed("%s_%d", f->st, d)) >= 0;
     case C_BINARY: case C_REM: return vbinary(V, i, d);
     case C_ROUND:
       return vinf7(V, i->a) &&
-             exititem(R, newitem(R, stidx("%s_%d_7", f->st, d)), vcheckref(V, i));
+             exititem(R, newitem(R, stencilnamed("%s_%d_7", f->st, d)), vcheckref(V, i));
     case C_STRINGS:
       if (!vinreg(V, i->b, ISCR) || newitem(R, JIT_ST_tm_vfbits_5) < 0 ||
-          !vinreg(V, i->a, ISCR) || !(t = item(R, stidx("%s_%d", f->st, vfloats(V, r)))))
+          !vinreg(V, i->a, ISCR) || !(t = item(R, stencilnamed("%s_%d", f->st, vfloats(V, r)))))
         return 0;
       t->pc0 = ADDR(f->f);
       return movereg(R, TY_INT, d, ISCR);
     default:  /* C_MOD, by a stencil of its own for a power of 2; C_CALL */
       if (f->code == C_MOD && ISK(i->b) && knum(V, i->b) >= 1 && ispow2f(knum(V, i->b))) {
         lua_Number m = knum(V, i->b);
-        if ((a = vfreg(V, i->a, 7)) < 0 ||
-            !(t = item(R, stidx("t2_fmodp_%d_%d", d, a)))) return 0;
+        if ((a = vfltreg(V, i->a, 7)) < 0 ||
+            !(t = item(R, stencilnamed("t2_fmodp_%d_%d", d, a)))) return 0;
         memcpy(&t->pc0, &m, sizeof(m));
         t->kc = poolf(R, 1 / m);
         return 1;
       }
       if (i->b == 0) ;
       else if (ISK(i->b)) {
-        if (!kitem(R, stidx("t2_imov_%d_k", ISCR), poolf(R, knum(V, i->b)))) return 0;
+        if (!kitem(R, stencilnamed("t2_imov_%d_k", ISCR), poolf(R, knum(V, i->b)))) return 0;
       }
       else if (VHASREG(i->b)) {
-        if (newitem(R, stidx("t2_vbits_5_%d", V->loc[i->b])) < 0) return 0;
+        if (newitem(R, stencilnamed("t2_vbits_5_%d", V->loc[i->b])) < 0) return 0;
       }
-      else if (vget(V, i->b, 7) < 0 || newitem(R, stidx("t2_vbits_5_7")) < 0) return 0;
-      if (!vinf7(V, i->a) || !(t = item(R, stidx("%s_%d", f->st, vfloats(V, r))))) return 0;
+      else if (vget(V, i->b, 7) < 0 || newitem(R, stencilnamed("t2_vbits_5_7")) < 0) return 0;
+      if (!vinf7(V, i->a) || !(t = item(R, stencilnamed("%s_%d", f->st, vfloats(V, r))))) return 0;
       t->pc0 = ADDR(f->f);
       return movereg(R, TY_FLT, d, 7);
   }

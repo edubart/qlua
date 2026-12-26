@@ -1,6 +1,7 @@
 /*
 ** $Id: ljit_v_learn.c $
-** The region compiler (ljit_v.h): versions of a region: what types to expect, and what failed checks teach
+** The region compiler (ljit_v.h): versions of a region: what types to expect, and what
+** failed checks teach
 ** See Copyright Notice in lua.h
 */
 
@@ -167,7 +168,7 @@ TRVer *newver (lua_State *L, const JitT2Ref *r, const TRGuard *g) {
 
 /* what failed checks have taught there, or NULL */
 TRFact *vfactat (const VC *V, TRSite at) {
-  TRFact *f = V->R->v->fact, *e = f + V->R->v->nfact;
+  TRFact *f = V->R->ver->fact, *e = f + V->R->ver->nfact;
   for (; f < e; f++) if (samesite(f->at, at)) return f;
   return NULL;
 }
@@ -185,9 +186,9 @@ int vexpect (const TRFact *f, int ty) {
 
 /* the frame of slot 's' at the exit 'sn', and where that frame is */
 static const VFrame *vslotof (const VC *V, int sn, int s, int *pc) {
-  const VFrame *F = &V->fr[V->sn[sn].f];
-  *pc = V->sn[sn].pc;
-  for (; F->parent >= 0 && s < VFUNC(F); F = &V->fr[F->parent]) *pc = F->callpc;
+  const VFrame *F = &V->frames[V->snaps[sn].frame];
+  *pc = V->snaps[sn].pc;
+  for (; F->parent >= 0 && s < VFUNC(F); F = &V->frames[F->parent]) *pc = F->callpc;
   return F;
 }
 
@@ -229,7 +230,7 @@ int voptseen (int seen) {
 }
 
 /* the types (a bit each) that tier 1 saw the instruction at 'pc' of 'p' give */
-static int vt1saw (const Proto *p, int pc) {
+static int vtier1saw (const Proto *p, int pc) {
   uint32_t m = luaJ_t1saw(p, pc);
   int b, types = 0;
   for (b = 0; m >> b; b++)
@@ -244,7 +245,7 @@ static int vt1saw (const Proto *p, int pc) {
 /* those that it saw the current instruction give, but for numbers: one that gave integers
    and floats most often gives one of them here */
 static int vt1others (const VC *V) {
-  return vt1saw(VF->sc->p, V->pc) & ~(1 << TY_INT | 1 << TY_FLT);
+  return vtier1saw(VF->scan->p, V->pc) & ~(1 << TY_INT | 1 << TY_FLT);
 }
 
 /* the types that slot 's' had in tier 1 at the exit 'sn', if an instruction just before
@@ -256,7 +257,7 @@ static int vslotsaw (const VC *V, int sn, int s) {
   for (k = pc - 1; k >= 0 && k > pc - 6; k--) {
     Instruction i = F->code[k];
     OpCode op = GET_OPCODE(i);
-    if (testAMode(op) && GETARG_A(i) == s) return vt1saw(F->sc->p, k);
+    if (testAMode(op) && GETARG_A(i) == s) return vtier1saw(F->scan->p, k);
     if (op == OP_CALL && s > GETARG_A(i)) return 0;
     if (op == OP_SELF && s == GETARG_A(i) + 1) return 0;
     if (op == OP_JMP || VISCMP(op) || op == OP_FORLOOP || op == OP_TFORLOOP ||
@@ -268,7 +269,7 @@ static int vslotsaw (const VC *V, int sn, int s) {
 /* the type that is expected of slot 's' at the start of era 'e', and the object: as a
    failed check has taught ('*f'), as before it, or else as seen; 0: none.  TY_OPT: '*opt'
    or nil */
-int vsaw (const VC *V, int e, int s, void **ex, TRFact **f, int *opt) {
+int vslottype (const VC *V, int e, int s, void **ex, TRFact **f, int *opt) {
   TR *R = V->R;
   TRFact *g;
   const TValue *o = frameval(R, s);  /* (an inlined function's:
@@ -276,7 +277,7 @@ int vsaw (const VC *V, int e, int s, void **ex, TRFact **f, int *opt) {
                                       'traversethread') */
   VR r;
   int ty, saw;
-  if ((*f = g = vfactat(V, vslotsite(V, V->er[e].snap, s))) != NULL) {
+  if ((*f = g = vfactat(V, vslotsite(V, V->eras[e].snap, s))) != NULL) {
     TValue u;  /* (what was there when it failed) */
     if (vnolearn(g)) return 0;
     settt_(&u, cast_byte(g->tag));
@@ -287,22 +288,22 @@ int vsaw (const VC *V, int e, int s, void **ex, TRFact **f, int *opt) {
     ty = vtypeof(&u);  /* (what failed may have been left there by others) */
     return ISNUMTY(ty) && (g->failed >> ty & 1) ? TY_MIX : ty;
   }
-  for (; (r = V->er[e].old[s]) == 0 && e != 0; e = V->er[e].up) ;
+  for (; (r = V->eras[e].old[s]) == 0 && e != 0; e = V->eras[e].up) ;
   if (r == 0 || r == VDEAD || VI(r)->ty == TY_WAYS) {
     if (s >= R->p->maxstacksize && (o == NULL || ttisnil(o)))
-      o = (V->f > 0 && VF->sc->p == R->p && s >= VF->off) ? frameval(R, s - VF->off) : NULL;
+      o = (V->frame > 0 && VF->scan->p == R->p && s >= VF->off) ? frameval(R, s - VF->off) : NULL;
     ty = vtypeof(o);
     *ex = ty != 0 && (iscollectable(o) || ttislcf(o)) ? val_(o).p : NULL;
   }
   else {
     ty = VI(r)->ty;
-    *ex = ty == TY_CFN && ISK(r) ? (void *)(uintptr_t)KINT(r) : V->ex[r];
+    *ex = ty == TY_CFN && ISK(r) ? (void *)(uintptr_t)KINT(r) : V->example[r];
     if (ty == TY_OPT) {
-      ty = o && ttisnil(o) ? TY_NIL : VI(VI(r)->a)->ty; *ex = V->ex[VI(r)->a];
+      ty = o && ttisnil(o) ? TY_NIL : VI(VI(r)->a)->ty; *ex = V->example[VI(r)->a];
     }
   }
   if (ty == TY_MIX) ty = (o && ttisinteger(o)) ? TY_INT : TY_FLT;
-  if ((saw = vslotsaw(V, V->er[e].snap, s)) == 0) return ty;
+  if ((saw = vslotsaw(V, V->eras[e].snap, s)) == 0) return ty;
   if (saw == (1 << TY_INT | 1 << TY_FLT)) return TY_MIX;
   if ((*opt = voptseen(saw)) != 0) {
     if (ty != *opt) *ex = NULL;
@@ -316,7 +317,7 @@ int vsaw (const VC *V, int e, int s, void **ex, TRFact **f, int *opt) {
 }
 
 /* 'r', of any type, goes to a new spare slot at the end of block 'b' */
-int vanyto (VC *V, VR r, int b) {
+int vtospare (VC *V, VR r, int b) {
   int k = vnewspare(V, 1);
   if (k) vputspare(V, r, k, b);
   return k;
@@ -324,7 +325,7 @@ int vanyto (VC *V, VR r, int b) {
 
 /* what the check 'i' is about */
 TRCheck vcheckof (const VC *V, const VIns *i) {
-  const Instruction *q = V->fr[i->from >> 24].code + (i->from & 0xffffff);
+  const Instruction *q = V->frames[i->from >> 24].code + (i->from & 0xffffff);
   int ty = i->ty == TY_MIX ? FAILED_NUM : ISNUMTY(i->ty) ? 1 << i->ty : FAILED_OTHER;
   TRCheck c;
   c.at = siteof(q, AT_VALUE); c.slot = -1; c.expected = FAILED_OTHER; c.ty = 0;
