@@ -2165,9 +2165,11 @@ static VR vanynamed (VC *V, VR t, const TString *key) {
    tell (a dead key) */
 static VR vgetfield (VC *V, VR t, const TString *key) {
   const TRFb *f = vfact(V, VF->code + V->pc);
-  Table *h = (Table *)V->ex[t];
-  if (V->R->why || VI(t)->ty != TY_TAB) return vnamed(V, t, key, 0);
-  if (h != NULL) (void)vseenkey(V, h, key);
+  Table *h;
+  if (V->R->why || !ISTAB(t)) return 1;
+  h = (Table *)V->ex[t];
+  if (h != NULL && isabstkey(vseenkey(V, h, key)) && !isdummy(h) &&
+      luaJ_givelid(V->R->L, h) == 0) h = NULL;  /* (large: no layout tells it) */
   if (V->R->why == NULL && h != NULL && !(f && (f->here & (OWN_AGAIN | 1))))
     return vnamed(V, t, key, 0);
   return vanynamed(V, t, key);
@@ -2177,10 +2179,12 @@ static VR vgetfield (VC *V, VR t, const TString *key) {
    failed.  (Names of metamethods: tier 1, if so) */
 static void vsetfield (VC *V, VR t, const TString *key, VR v) {
   const TRFb *f = vfact(V, VF->code + V->pc);
-  Table *h = (Table *)V->ex[t];
+  Table *h;
   VR name;
   int meta = getshrstr(key)[0] == '_' && getshrstr(key)[1] == '_';
-  if (meta || VI(t)->ty != TY_TAB || (h != NULL && !(f && (f->here & OWN_SET)))) {
+  if (V->R->why || !ISTAB(t)) return;
+  h = (Table *)V->ex[t];
+  if (meta || (h != NULL && !(f && (f->here & OWN_SET)))) {
     (void)vnamed(V, t, key, v);
     return;
   }
