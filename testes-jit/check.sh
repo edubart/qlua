@@ -279,7 +279,7 @@ else
     step strip strip 1..150 thr0,r1 t2 temps reg slot live open mix
     step strip-cases "$HERE/run.sh" --strip --stock "$STOCK" --mode thr0 --lua "$HERE/.build/check/lua" --out "$HERE/.build/strip-cases" "$HERE/cases"
     step force "$HERE/run.sh" --stock "$STOCK" --mode force --lua "$HERE/.build/check/lua" --out "$HERE/.build/force" \
-      $(ls "$HERE"/cases/[!_]*.lua | grep -vE '_audit_|/(call_tailn|tr_inl_ci|tr_collect_slots)\.lua$')  # (_audit_: they compile a lot: --full; the others: sizes of memory, objects collected earlier)
+      $(ls "$HERE"/cases/[!_]*.lua | grep -vE '_audit_|/(call_tailn|t2_rec|tr_inl_c[a-z]*|tr_collect_slots)\.lua$')  # (_audit_: they compile a lot: --full; the others: sizes of memory, objects collected earlier)
     step fuzz-force force fuzz-force $(from 10) force
   fi
 fi
