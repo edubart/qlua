@@ -4703,7 +4703,7 @@ static int vfastcode (VC *V, VR r, int d) {
       (it = slotitem(R, stidx("tm_vfast_%d", vfloats(V, r)), to)) < 0) return 0;
   R->items[it].a = (uint32_t)n;
   R->items[it].pc0 = ADDR(f != luaJ_f_call || !(i->k & VPLAIN) ? f :
-                         vlib[i->k & 255].x != 0 ? luaJ_f_find : luaJ_f_calls);
+                         vlib[i->k & 255].x != 0 && !(i->k & VPATTERN) ? luaJ_f_find : luaJ_f_calls);
   R->items[it].x0 = vexitref(V, i->d, EX_INTERP);
   R->items[it].x1 = vcheckref(V, i);
   if (i->ty == 0) return 1;

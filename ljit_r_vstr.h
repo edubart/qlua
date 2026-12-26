@@ -129,6 +129,7 @@ static const VLib vlib[] = {
 };
 #define NVLIB	((int)(sizeof(vlib) / sizeof(vlib[0])))
 #define VPLAIN		0x10000  /* in k of a VO_FAST: no arguments but strings, numbers ... */
+#define VPATTERN	0x20000  /* and it looks for a pattern that is no plain text */
 #define VLIBP(k)	(vlib[k].how == 'P' ? (JitLibFn)vlib[k].f : NULL)
 
 /* the function of row 'k' of values in slots */
@@ -400,6 +401,8 @@ static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int
   for (j = !own; j < n; j++)
     if (a[j] && VI(a[j])->ty != TY_STR &&
         (ISPTR(VI(a[j])->ty) || VI(a[j])->ty > TY_NIL)) k &= ~VPLAIN;
+  if (!own && n > 2 && n < 5 && VI(a[2])->ty == TY_STR && ISK(a[2]) &&
+      !luaJ_istext((TString *)V->ex[a[2]])) k |= VPATTERN;
   j = (n - 1) / 3 * 3;
   r = append(V, VO_FAST, fork ? TY_BOOL : 0, a[j], a[j + 1], a[j + 2], k, V->st.block);
   VI(r)->d = sn;
@@ -566,7 +569,9 @@ static int vlibcall (VC *V, int pc, int n) {
       }
   }
   for (j = 0, k = NVLIB; j < 2 && k == NVLIB; j++) {
-    if (j) for (k = 0; k < n; k++) arg[k] = vonlyflt(V, arg[k]);
+    if (j) for (k = 0; k < n; k++)
+      arg[k] = lib == 's' && !ISLIB('s', "format") && ISNUM(arg[k]) ? vtoint(V, arg[k])
+                                                                   : vonlyflt(V, arg[k]);
     for (k = VL_NAMED; k < NVLIB; k++)
       if (ISLIB(vlib[k].lib, vlib[k].name) && vfits(V, k, arg, n)) break;
   }
