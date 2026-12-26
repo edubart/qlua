@@ -2686,6 +2686,16 @@ static int seentype (CallInfo *ci, const TRGuard *g) {
                  : clLvalue(s2v(ci->func.p))->upvals[g->fslot - g->nr]->v.p);
 }
 
+/* how often guard 'g' fails before the region gets a version for it.  A compile takes time
+   by its size.  Checks of the value compiler wait shorter, but twice as long as in the
+   version before: then a version learns from several of them */
+static uint64_t worthwhile (lua_State *L, const JitT2Ref *r, const TRGuard *g) {
+  uint64_t n = luaJ_threshold(L, 1), size = n * g->v->size;
+  if (g->fb != FB_OWN) return size * (uint64_t)(r->nver < 3 ? r->nver : 3) / 2048;
+  size = (size << (r->nver < 7 ? r->nver - 1 : 6)) >> 19;
+  return size > n / 8 ? size : n / 8;
+}
+
 /* a type guard failed (all registers are in their slots; what was inlined
    has no frame yet): when it keeps failing, make a version for what it saw */
 void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
@@ -2699,10 +2709,7 @@ void *luaJ_h_trdeopt (lua_State *L, CallInfo *ci, TRGuard *g) {
     ty = seentype(ci, g);
     g->num = ((ty == TY_INT || ty == TY_FLT) && ty != g->ty);
   }
-  if ((g->n < luaJ_threshold(L, 1) * (uint64_t)(r->nver < 3 ? r->nver : 3) *
-              g->v->size / 2048 &&  /* (3: loops with many facts get there sooner) */
-       (g->fb != FB_OWN ||  /* (more checks fail until then, for one version) */
-        g->n < (luaJ_threshold(L, 1) / 8) << (r->nver < 7 ? r->nver - 1 : 6))) ||
+  if (g->n < worthwhile(L, r, g) ||
       g->n * 32 < r->nentry ||
       r->state != T2S_ON || (r->size >= T2_MAXCODE &&
                              !luaJ_mutated("t2.ver.cap"))) return NULL;
