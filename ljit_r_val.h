@@ -1927,35 +1927,6 @@ static int vzeroth (VC *V, VR t, VR b) {
          !vinduct(V, b, &inv, &sub);
 }
 
-/* the type of item 'k' of table 't' in 'o', and the layout of a table; 0: not known (the
-   table may be a pattern, without objects) */
-static int vkind (VC *V, VR t, lua_Integer k, TValue *o) {
-  int ty = vseen(V, t, k, o);
-  if (ty == 0 || (iscollectable(o) && gcvalue(o) == NULL)) return 0;
-  return ty != TY_TAB ? ty : 256 + luaJ_givelid(V->R->L, hvalue(o));
-}
-
-/* like 'vseen', for the index 'b' + 'k': the first item stands for all, unless the two
-   where 'b' was in the last turn are of another kind */
-static int vusual (VC *V, VR t, VR b, lua_Integer k, TValue *o) {
-  TValue p[2];
-  int ty = vseen(V, t, 1, o), l, s, kind;
-  if (VI(b)->op == VO_SLOT) s = VI(b)->k;
-  else {
-    for (l = V->cur; l && (V->lp[l].a < 0 || V->lp[l].iv != b); l = V->lp[l].outer) ;
-    if (l == 0) return ty;
-    s = V->fr[V->lp[l].f].off + V->lp[l].a + 2;
-  }
-  if (V->R->base + s >= V->R->L->stack_last.p || !ttisinteger(s2v(V->R->base + s)))
-    return ty;
-  k = intop(+, k, ivalue(s2v(V->R->base + s)));
-  kind = vkind(V, t, k, &p[0]);
-  if (kind == 0 || kind != vkind(V, t, intop(-, k, 1), &p[1]) ||
-      kind == vkind(V, t, 1, &p[1])) return ty;
-  *o = p[0];
-  return vtypeof(o);
-}
-
 /* does table 't' have no item at the index 'b' + 'k' of the next turn of the region's
    loop?  Then its turns append items */
 static int vappends (const VC *V, VR t, VR b, lua_Integer k) {
@@ -1997,7 +1968,7 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
   if (v && vt == TY_WAYS) { vsetany(V, t, b, 0, (int)k, v); return 0; }
   setnilvalue(&o);
   if (f && f->nc) { settt_(&o, cast_byte(f->nc)); ty = vtypeof(&o); setnilvalue(&o); }
-  else if ((ty = b ? vusual(V, t, b, k, &o) : vseen(V, t, k, &o)) == 0) ty = V->ity[t];
+  else if ((ty = vseen(V, t, b ? 1 : k, &o)) == 0) ty = V->ity[t];
   else if (v && f == NULL && vappends(V, t, b, k)) ty = 0;
   ty = vexpect(V, VF->code + V->pc, ty);
   if (v == 0 && ty == 0 && f == NULL && b && vinduct(V, b, &arr, &tag))
