@@ -168,7 +168,7 @@ void vsetmeta (VC *V, VR t, VR m, int now) {
 static const JitTpl *vlatetpl (VC *V, const VOb *o, const unsigned char *on, int n) {
   const JitTpl *d = o->tpl;
   int j, item;
-  if (o->bare && (d = luaJ_tplkey(V->R->L, d, NULL)) == NULL) return NULL;
+  if (o->bare && !isdummy(&d->t) && (d = luaJ_tplkey(V->R->L, d, NULL)) == NULL) return NULL;
   for (j = 0; j < n; j++)
     if (vobplace(o, d, on[j], &item) == 0 &&
         (item || (d = luaJ_tplkey(V->R->L, d, (TString *)(uintptr_t)o->f[on[j]].key)) == NULL))
@@ -319,17 +319,21 @@ int vobset (VC *V, VR r, const TString *key, lua_Integer i, VR v) {
   }
   f = &o->f[j];
   isnew = (V->st.s[f->name] == 0);
-  if (key != NULL && key != VMT) {
-    int place = (vobplace(o, o->tpl, j, &l) != 0);
-    if (isnew && VI(v)->ty == TY_NIL && !luaJ_mutated("t2.obj.nilfield")) {  /* no new key */
-      VDECIDED(v);
-      o->bare |= place;
-      return 1;
-    }
-    if (o->bare || !place) {
-      VDECIDED(v);
-      if (VI(v)->ty == TY_NIL) return isnew;
-      if (isnew && !luaJ_mutated("t2.obj.late") && !voblate(V, o, j)) return 0;
+  if (key != VMT) {
+    int item, place = (vobplace(o, o->tpl, j, &item) != 0);
+    if (!(item && place)) {
+      if ((isnew || !place || o->bare) && !luaJ_mutated("t2.obj.newguess"))
+        VDECIDED(v);  /* (nil or not: the order of the keys depends on it) */
+      if (isnew && VI(v)->ty == TY_NIL && !luaJ_mutated("t2.obj.nilfield")) {  /* no new key */
+        o->bare |= place;
+        return 1;
+      }
+      if (o->bare || !place) {
+        if (VI(v)->ty == TY_NIL) return isnew;
+        if (isnew && !luaJ_mutated("t2.obj.late") && !voblate(V, o, j)) return 0;
+        if (item || o->tpl->t.asize > 0)  /* no template ('luaJ_tplkey') */
+          o->bare |= !luaJ_mutated("t2.obj.bareitem");
+      }
     }
   }
   for (l = V->loop; l; l = V->loops[l].outer)  /* an older one? */
@@ -453,7 +457,7 @@ static int vsametpl (const JitTpl *a, const JitTpl *b) {
 static int vlateorder (const VOb *o, int j, int i, int *last) {
   int item;
   if (luaJ_mutated("t2.obj.lateorder")) return 1;
-  if (o->f[j].key == VMT || vobplace(o, o->tpl, j, &item) != 0) return 1;
+  if (o->f[j].key == VMT || (!o->bare && vobplace(o, o->tpl, j, &item) != 0)) return 1;
   if (i < *last) return 0;
   *last = i;
   return 1;
@@ -697,7 +701,8 @@ int vobmake (VC *V, VR r, int s, const VSlot *f, int n, int top) {
     for (; l > 0 && on[l - 1] > k; l--) on[l] = on[l - 1];  /* (in their order) */
     on[l] = (unsigned char)k; j++;
   }
-  if ((c = vlatetpl(V, o, on, j)) == NULL) c = o->tpl;  /* ('luaJ_h_real' adds them) */
+  if ((c = vlatetpl(V, o, on, j)) == NULL && (!o->bare || luaJ_mutated("t2.obj.bare")))
+    c = o->tpl;  /* ('luaJ_h_real' adds them) */
   memset(&y, 0, sizeof(y));
   y.na = o->tpl->t.asize;  /* (without a template it grows step by step) */
   y.nh = isdummy(&o->tpl->t) ? 0 : sizenode(&o->tpl->t);
@@ -707,10 +712,10 @@ int vobmake (VC *V, VR r, int s, const VSlot *f, int n, int top) {
     uint32_t nc;
     if (k & VTAGOF) continue;
     if (o->f[k].key == VMT) { y.mt = at++; continue; }
-    nc = vobplace(o, c, k, &item);
+    nc = c ? vobplace(o, c, k, &item) : 0;
     y.f[j].key = (TString *)(uintptr_t)o->f[k].key;
     y.f[j].i = o->f[k].i; y.f[j].slot = at++;
-    y.f[j].at = (item || nc == 0) ? VNOTPL : BARE(nc) >> 8;
+    y.f[j].at = (nc == 0 || item) ? VNOTPL : BARE(nc) >> 8;
     y.whole &= (y.f[j++].at != VNOTPL);
   }
   y.top = top; y.n = j;
