@@ -561,7 +561,7 @@ T2_ID(VATTAGS)
 #define VBND(t,x)  \
 JIT_STENCIL(vbnd_##x##_##t) {  \
   /* (a constant that is not negative can be a part of the comparison) */  \
-  T2_X0IF((__builtin_constant_p(I(x)) ? JIT_U32(SC) : l_castS2U(VIDX(x))) >=  \
+  T2_X0IF(l_castS2U(__builtin_constant_p(I(x)) ? JIT_DISP(SC) : VIDX(x)) >=  \
           PH(t)->asize, "t2.val.bound")  \
   JIT_NEXT(); }
 

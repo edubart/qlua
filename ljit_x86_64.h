@@ -144,9 +144,9 @@ char *jit_plus (const void *p, const void *s) {
 /* s32: any int32; 'movq $imm32' is sign-extending (R_X86_64_32S only) */
 #define JIT_S32(h)	({ int64_t v_;  \
 	__asm__("movq $%c1, %0" : "=r"(v_) : "i"(_JIT_##h)); v_; })
-/* the same as an immediate or a displacement (with mutation points GCC loads it
-   into a register, where the sign matters) */
-#if !defined(LUAJ_MUTATE)
+/* the same as an immediate or a displacement (with mutation points, and always on
+   Windows, it gets into a register, where the sign matters) */
+#if !defined(LUAJ_MUTATE) && !defined(_WIN64)
 #define JIT_DISP(h)	JIT_U32(h)
 #endif
 /* u64: any 64-bit value (movabs, R_X86_64_64) */
