@@ -1,0 +1,397 @@
+/*
+** $Id: ljit_v_regs.c $
+** The region compiler (ljit_v.h): what values are needed, and their registers
+** See Copyright Notice in lua.h
+*/
+
+#define ljit_v_regs_c
+
+#include "lprefix.h"
+
+#include "lua.h"
+
+#include "ljit.h"
+
+#if defined(LUA_USE_JIT)
+
+#include "ljit_v.h"
+
+
+/* checked builds: LUA_JIT_T2REGS=N: at most N registers per class */
+#if defined(TR_CHECK)
+static int maxregs (int n) {
+  static int m = -1;
+  if (m < 0) { const char *s = getenv("LUA_JIT_T2REGS"); m = s ? atoi(s) : 99; }
+  return n < m ? n : m;
+}
+#else
+#define maxregs(n)	(n)
+#endif
+
+#define VISVAL(op)	(vopinfo[op].what & V_VAL)
+#define VISPUT(op)	(vopinfo[op].what & V_PUT)  /* (without a value) */
+
+/* the index of a loop that only exits need: they make it from its last value and the
+   count ('vindices') */
+#define VREST(i)	((i)->op == VO_PHI && (i)->c)
+
+/* the operands of 'i' that its code reads (of a phi: one for each way) */
+int vops (const VIns *i, VR *o) {
+  int uses = vopinfo[i->op].uses, n = 0;
+  if (i->op == VO_LOAD && i->ty == TY_BOOL) uses = 1 | 2;
+  else if ((i->op == VO_LOAD || i->op == VO_STORE) && i->ver) uses &= ~(i->op == VO_LOAD ? 4 : 8);
+  if (uses & 1) o[n++] = i->a;
+  if (uses & 2) o[n++] = i->b;
+  if (uses & 4) o[n++] = i->c;
+  if (uses & 8) o[n++] = i->d;
+  return n;
+}
+
+/* 'v' is needed, and so is what it needs.  (At most as deep as the table) */
+static void vmark (VC *V, VR *stack, VR v, int need) {
+  int n = 0;
+  stack[n++] = v;
+  V->need[v] |= (unsigned char)(need << 4);  /* (to be done) */
+  while (n > 0) {
+    const VIns *i;
+    VR o[4];
+    int k, no = 0, nd;
+    v = stack[--n];
+    nd = V->need[v] >> 4; V->need[v] &= 15;
+    if (nd >= 2) nd = 2;
+    if (VI(v)->op == VO_SLOT) V->need[v] = 2;  /* (its type is checked) */
+    if (V->need[v] >= nd || VNOWHERE(v)) continue;
+    V->need[v] = (unsigned char)nd;
+    i = VI(v);
+    if (nd == 1 && VSUM(i)) { o[no++] = i->a; }
+    else if (nd == 1 && VREST(i)) { /* (see 'vneeds') */ }
+    else {
+      nd = V->need[v] = 2;
+      no = vops(i, o);
+    }
+    for (k = 0; k < no; k++)
+      if (o[k] && V->need[o[k]] < nd) {
+        if (V->need[o[k]] >> 4 == 0) stack[n++] = o[k];
+        V->need[o[k]] |= (unsigned char)(nd << 4);
+      }
+  }
+}
+
+/* the ways of an exact phi are exact, too, and so is an item whose tag is needed */
+static void vexacts (VC *V) {
+  int more;
+  VR r;
+  if (luaJ_mutated("t2.val.exact")) return;
+  for (r = V->chain[VO_ITEMT]; r; r = VI(r)->prev)
+    if (V->need[r] && !VI(VI(r)->d)->exact) VI(VI(r)->d)->exact = 1;
+  do {
+    more = 0;
+    for (r = V->chain[VO_PHI]; r; r = VI(r)->prev) {
+      VIns *i = VI(r);
+      if (!i->exact || i->ty != TY_FLT) continue;
+      if (!VI(i->a)->exact) more = VI(i->a)->exact = 1;
+      if (!VI(i->b)->exact) more = VI(i->b)->exact = 1;
+    }
+  } while (more);
+}
+
+/* a use of 'v' at position 'p' in block 'b' */
+static void vuse (VC *V, VR v, int b, int p, unsigned w) {
+  int l;
+  if (v == 0 || VNOWHERE(v)) return;
+  if (V->need[v] == 1 && VSUM(VI(v))) v = VI(v)->a;
+  if (V->need[v] == 1 && VREST(VI(v))) { vuse(V, VI(v)->c, b, p, w); v = VI(v)->d; }
+  if (ISK(v)) return;
+  for (l = V->bl[b].loop; l && VI(v)->block < V->lp[l].first; l = V->lp[l].outer)
+    if (V->lp[l].last) p = V->bpos[V->lp[l].last];
+  if (p > V->end[v]) V->end[v] = p;
+  if (l && VI(v)->block == V->lp[l].first && p > V->turn[v]) V->turn[v] = p;
+  V->w[v] += w;
+}
+
+static void vsnapuse (VC *V, int sn, int b, int p) {
+  const VSnap *s = &V->sn[sn];
+  int j;
+  for (j = 0; j < s->n; j++) vuse(V, V->se[s->at + j].v, b, p, 0);
+}
+
+#define VWEIGHT(b)	(1u << (3 * (V->bl[b].deep > 8 ? 8 : V->bl[b].deep)))
+
+/* A loop with step 1 counts down to 0: its index is its last value minus the count.  So
+   the value at a + 8 * -(index + inv) of an array is at
+   (a - 8 * (last + inv)) + 8 * count, and often nothing but exits needs the index */
+static int vlasts (VC *V) {
+  int l, j, n = 0;
+  VR r;
+  for (l = 1; l <= V->nl; l++) {
+    const VLoop *L = &V->lp[l];
+    const VIns *c;
+    if (L->iv == 0 || L->mem || !L->last ||
+        (L->step != 1 && !luaJ_mutated("t2.val.laststep"))) continue;
+    V->cur = L->outer; V->st.block = L->pre; V->floor = 0;
+    c = VI(L->count);
+    r = c->op == VO_SUB && c->b == L->init ? c->a : viarith(V, VO_ADD, L->count, L->init);
+    VI(L->iv)->c = r; VI(L->iv)->d = L->cnt;
+    VI(V->bl[L->last].last)->b = 0;  /* (until it is known to be needed) */
+  }
+  for (j = VO_LOAD; j <= VO_STORE; j++)
+    for (r = V->chain[j]; r; r = VI(r)->prev) {
+      VIns *i = VI(r);
+      VR x = j == VO_LOAD ? i->c : i->d, iv, inv = 0;
+      i->ver = 0;
+      if (x == 0 || VI(x)->op != VO_NEG) continue;
+      iv = VI(x)->a;
+      if (VI(iv)->op == VO_ADD && !ISK(VI(iv)->b)) {
+        inv = VI(iv)->b; iv = VI(iv)->a;
+        if (!VREST(VI(iv))) { x = iv; iv = inv; inv = x; }
+      }
+      if (!VREST(VI(iv))) continue;
+      l = V->bl[VI(iv)->block].loop;
+      if (!vdom(V, VI(i->a)->block, V->lp[l].pre) || !vdom(V, VI(inv)->block, V->lp[l].pre))
+        continue;
+      i->ver = iv; i->b = inv; n++;
+    }
+  return n;
+}
+
+/* load or store 'r', of which 'vlasts' says that it may, takes the count for its index */
+static void vbycount (VC *V, VR r) {
+  VIns *i = VI(r);
+  int l = V->bl[VI(i->ver)->block].loop;
+  lua_Integer k;
+  VR a = i->a, x = VI(i->ver)->c;
+  V->cur = V->lp[l].outer; V->st.block = V->lp[l].pre;
+  if (i->b) x = viarith(V, VO_ADD, x, i->b);
+  x = vbase(V, x, &k);
+  if (k > (1 << 27) || k < -(1 << 27)) { x = vaddk(V, x, k); k = 0; }
+  if (x) {
+    x = PURE(VO_NEG, TY_INT, x, 0, 0);
+    a = PURE(VO_ADD, TY_INT, a, PURE(VO_SHL, TY_INT, x, 0, 3), 0);
+  }
+  i = VI(r); i->a = a; i->k -= (int)k * 8;
+  *(i->op == VO_LOAD ? &i->c : &i->d) = VI(i->ver)->d;
+}
+
+/* needs, positions, lives and weights */
+int vneeds (VC *V) {
+  TR *R = V->R;
+  size_t n;
+  int b, l, j, p = 0, more;
+  VR r, *stack;
+  j = vlasts(V);
+  n = (size_t)(V->n + 8 * j);  /* (for 'vbycount') */
+  stack = (VR *)tmemraw(R, n * sizeof(VR));
+  V->need = (unsigned char *)tmem(R, n);
+  V->pos = (int *)tmem(R, n * sizeof(int));
+  V->end = (int *)tmem(R, n * sizeof(int));
+  V->turn = (int *)tmem(R, n * sizeof(int));
+  V->w = (unsigned *)tmem(R, n * sizeof(int));
+  V->hint = (VR *)tmem(R, n * sizeof(VR));
+  V->loc = (short *)tmemraw(R, n * sizeof(short));
+  V->bpos = (int *)tmem(R, (size_t)V->nb * sizeof(int));
+  if (!stack || !V->need || !V->pos || !V->end || !V->turn || !V->w || !V->hint || !V->loc ||
+      !V->bpos) return 0;
+#define MARKSNAP(x)  \
+	for (j = 0; j < V->sn[x].n; j++) vmark(V, stack, V->se[V->sn[x].at + j].v, 1)
+  for (r = 1; r < V->n; r++) {
+    const VIns *i = VI(r);
+    if (i->op == VO_ITEMN) continue;
+    if (VHASX(i->op) && i->d) MARKSNAP(i->d);
+    if ((i->op == VO_SLOT && i->ver == 1) || i->op == VO_SLOTN || i->op == VO_SLOTIS)
+      V->need[r] = 2;  /* (its type decided something) */
+    if (i->op == VO_RUN) continue;  /* (it looks at all items: only if used) */
+    if (VISCHK(i->op) || VISEFF(i->op) || i->op >= VO_PUT)
+      vmark(V, stack, r, 2);
+  }
+  for (b = 0; b < V->nb; b++) {
+    VBlock *B = &V->bl[b];
+    if (B->term == VT_EXIT || (B->succ[0] <= b && b > 0)) MARKSNAP(B->snap);
+  }
+  do {  /* items that have to be exact: checks, whose exits need more */
+    vexacts(V);
+    for (more = 0, r = V->chain[VO_ITEMN]; r; r = VI(r)->prev)
+      if (VI(r)->exact == 1 && V->need[r]) {
+        VI(r)->exact = 2; more = 1;
+        MARKSNAP(VI(r)->d);
+      }
+  } while (more);
+  for (l = V->nl; l > 0; l--) {  /* (the last value may be the index of an outer loop) */
+    VLoop *L = &V->lp[l];
+    const VIns *i = VI(L->iv);
+    L->left = V->need[L->iv] == 2;  /* it needs its index */
+    if (VREST(i) && V->need[L->iv] == 1) {
+      vmark(V, stack, i->c, 2); vmark(V, stack, i->d, 2);
+    }
+  }
+  for (b = VO_LOAD; b <= VO_STORE; b++)
+    for (r = V->chain[b]; r; r = VI(r)->prev) {
+      VIns *i = VI(r);
+      if (i->ver == 0 || V->need[r] < 2) continue;
+      if (!V->lp[V->bl[VI(i->ver)->block].loop].left) vbycount(V, r);
+      i->ver = 0;
+      vmark(V, stack, i->a, 2);
+      vmark(V, stack, b == VO_LOAD ? i->c : i->d, 2);
+    }
+  for (l = 1; l <= V->nl; l++) {
+    const VLoop *L = &V->lp[l];
+    if (L->a >= 0 && L->iv && L->last && V->need[L->iv] == 2)
+      VI(V->bl[L->last].last)->b = L->iv;
+  }
+  for (b = 0; b < V->nb; b++) {
+    VBlock *B = &V->bl[b];
+    for (B->deep = 0, l = B->loop; l; l = V->lp[l].outer) B->deep++;
+    if (B->loop && !vdom(V, b, V->bl[V->lp[B->loop].first].pred[1]))
+      B->deep--;  /* (not in each turn) */
+    ++p;
+    for (r = B->phi; r; r = VI(r)->next) V->pos[r] = V->end[r] = p;
+    for (r = B->first; r; r = VI(r)->next) V->pos[r] = V->end[r] = ++p;
+    V->bpos[b] = ++p;
+  }
+  for (b = 0; b < V->nb; b++) {
+    VBlock *B = &V->bl[b];
+    unsigned w = VWEIGHT(b);
+    int e = V->bpos[b];
+    for (r = B->phi; r; r = VI(r)->next) {
+      const VIns *i = VI(r);
+      if (!V->need[r] || (V->need[r] == 1 && VREST(i))) continue;
+      vuse(V, i->a, B->pred[0], V->bpos[B->pred[0]], VWEIGHT(B->pred[0]));
+      if (i->b) vuse(V, i->b, B->pred[1], V->bpos[B->pred[1]], VWEIGHT(B->pred[1]));
+      if (i->a && V->hint[i->a] == 0) V->hint[i->a] = r;
+      if (i->b) V->hint[i->b] = r;
+    }
+    for (r = B->first; r; r = VI(r)->next) {
+      const VIns *i = VI(r);
+      VR o[4];
+      p = V->pos[r];
+      if (V->need[r] < 2) continue;
+      V->w[r] += w;
+      if (i->op == VO_LOOP) p = e;
+      for (j = vops(i, o); j-- > 0; ) vuse(V, o[j], b, p, w);
+      if (VHASX(i->op) && i->d && (i->op != VO_ITEMN || i->exact))
+        vsnapuse(V, i->d, b, p);
+    }
+    if (B->term == VT_EXIT || (B->succ[0] <= b && b > 0)) vsnapuse(V, B->snap, b, e);
+  }
+  return R->why == NULL;
+}
+
+/* may 'r' be in the register of 'h', whose value for the next turn it is?  'h' may
+   live on for the ways out, which are all before 'r' */
+static int vnext (VC *V, VR r, VR h) {
+  const VIns *i = VI(h);
+  const VBlock *B = &V->bl[i->block];
+  return i->op == VO_PHI && B->pred[1] >= i->block && i->b == r && VI(r)->block == B->pred[1] &&
+         V->bl[B->pred[1]].term == VT_FALL && V->turn[h] <= V->pos[r] &&
+         V->end[r] <= V->bpos[B->pred[1]] && V->end[r] <= V->end[h];
+}
+
+/* Slots for the values in memory, in the order of the code.  One that becomes another
+   at the end of a block gets the same slot when that is free by then: nothing has to
+   move.  Those that are written in a loop get their tag before it, see 'vbare' */
+static int vspills (VC *V) {
+  int end[256], ty[256];  /* of each slot: until where it is taken, and by what */
+  int b, k, j, phase;
+  VR r;
+  for (b = 0; b <= V->ne; b++) V->er[b].bare = 0;
+  for (b = 0; b < V->nb; b++)
+    for (phase = 0; phase < 2; phase++)
+      for (r = phase ? V->bl[b].first : V->bl[b].phi; r; r = VI(r)->next) {
+        const VIns *i = VI(r);
+        VR u = r, h[8];
+        int n = 0;
+        if (V->loc[r] != VSPILL) continue;
+        if (i->op == VO_PHI) { h[n++] = i->a; h[n++] = i->b; }
+        for (j = 0; j < 3 && (u = V->hint[u]) != 0; j++) { h[n++] = u; h[n++] = VI(u)->a; }
+        for (j = 0, k = -1; j < n && k < 0; j++) {
+          k = V->loc[h[j]] < 0 && V->loc[h[j]] > VSPILL ? -1 - V->loc[h[j]] - V->top : -1;
+          if (k >= V->tmp && (ty[k] != VISFLT(r) ||
+              (end[k] > V->pos[r] && !luaJ_mutated("t2.val.slotend")))) k = -1;
+        }
+        if (k < V->tmp) {
+          k = V->nspill++;
+          if (k >= 200) return fail(V->R, "v:registers");
+          end[k] = 0; ty[k] = VISFLT(r);
+        }
+        V->loc[r] = (short)(-1 - V->top - k);
+        if (k < 64 && V->bl[b].deep > V->bl[V->er[V->bl[b].era].block].deep)
+          V->er[V->bl[b].era].bare |= (uint64_t)1 << k;
+        if (V->end[r] > end[k]) end[k] = V->end[r];
+      }
+  return 1;
+}
+
+/* give registers in the order of the code.  When there are none, the value that is
+   used least for its life is in memory: a slot's in its slot, if that never
+   changes (a boolean is only in the tag there) */
+int vregs (VC *V) {
+  static const signed char ints[] = {0, 1, 2, 3, 4, 6, 7};
+  int act[2][8] = {{0}};  /* the value in a register ... */
+  VR next[2][8] = {{0}};  /* ... and the one that shares it (vnext) */
+  int b, k, j;
+  VR r;
+  V->nspill = V->tmp;
+  V->R->usesci = V->few > 1;
+  for (r = 0; r < V->n; r++)
+    V->loc[r] = (short)(VI(r)->ty == TY_WAYS ? -1 - (V->top + VSPARED(VI(r))) : VNOLOC);
+  for (b = 0; b < V->nb; b++) {
+    int phase;
+    for (phase = 0; phase < 2; phase++)
+      for (r = phase ? V->bl[b].first : V->bl[b].phi; r; r = VI(r)->next) {
+        const VIns *i = VI(r);
+        int f = i->ty == TY_FLT, p = V->pos[r], c = -1, nr = maxregs(f ? 7 : 7 - V->few);
+        int *a = act[f], h[3];
+        if (V->need[r] < 2 || VNOWHERE(r) || i->op == VO_NOP || i->ty == TY_WAYS || VISPUT(i->op) ||
+            (VISCHK(i->op) && !VISVAL(i->op)) || i->op >= VO_PUT) continue;
+        k = V->hint[r];
+        if (i->op == VO_PHI && k && (i->a == k || i->b == k) && V->loc[k] == VSPILL) {
+          V->loc[r] = VSPILL;  /* (one way changes nothing of what is in memory) */
+          continue;
+        }
+#define ISFREE(c)	(a[c] == 0 || V->end[a[c]] <= p)
+        for (h[0] = V->hint[r], j = 0; h[0] && !VHASREG(h[0]) && j < 8; j++)
+          h[0] = V->hint[h[0]];  /* (one given later: what that one wants) */
+        h[1] = i->a;
+        h[2] = (i->op == VO_PHI || i->op == VO_LOAD) ? i->b : 0;
+        for (j = 0; j < 3; j++)
+          if (h[j] && VHASREG(h[j]) && VISFLT(h[j]) == f) {
+            c = V->loc[h[j]];
+            if (ISFREE(c)) break;
+            if (a[c] == h[j] && vnext(V, r, (VR)h[j])) break;
+            c = -1;
+          }
+        for (k = 0; k < nr && c < 0; k++) {
+          int x = f ? k : ints[k];
+          if (ISFREE(x)) c = x;
+        }
+        if (c < 0) {  /* the least useful one goes to memory */
+          VR v = r;
+          for (k = 0; k < nr; k++) {
+            VR u = (VR)a[f ? k : ints[k]], n = next[f][V->loc[u]];
+            if (V->end[n] <= p && V->w[u] * (uint64_t)(V->end[v] - V->pos[v] + 1) <
+                V->w[v] * (uint64_t)(V->end[u] - V->pos[u] + 1)) v = u;
+          }
+          c = V->loc[v];
+          V->loc[v] = (VI(v)->op == VO_SLOT && VI(v)->ty != TY_BOOL && VI(v)->k < 64 &&
+                       !(V->written >> VI(v)->k & 1)) ?  /* (more: of an inlined one) */
+                      (short)(-1 - VI(v)->k) :
+                      VSPILL;
+          if (!f && !V->few) { V->few = 1; return vregs(V); }
+          if (v == r) continue;
+        }
+        V->loc[r] = (short)c;
+        if (ISFREE(c) || !VHASREG(a[c])) a[c] = r; else next[f][c] = r;
+        if (!f && c == 6) V->R->usesci = 1;
+      }
+  }
+  for (r = 1; r < V->n && V->few == 1; r++) {  /* three in memory at once? */
+    const VIns *i = VI(r);
+    if (V->need[r] >= 2 && (i->op == VO_STORE ? i->ty != TY_FLT && INMEM(i->a) &&
+         INMEM(i->d) && INMEM(i->c) : (i->op == VO_ALL && INMEM(i->a) && INMEM(i->c)) ||
+         ((i->op == VO_STAG || i->op == VO_GROW || i->op == VO_PUTNUM) && INMEM(i->a) && INMEM(i->b)))) {
+      V->few = 2; return vregs(V);
+    }
+  }
+  return vspills(V);
+}
+
+#endif

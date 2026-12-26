@@ -117,7 +117,7 @@ typedef struct JitProto {
   uint32_t *postmap;            /* [sizecode] of the CALLs' return points */
   void *t2;                     /* tier-2 regions (ljit_r_t2.c) or NULL */
   void *t2deps;                 /* tier-2 regions that inlined this Proto
-                                   (ljit_r_tr.c) or NULL */
+                                   (ljit_v.c) or NULL */
   JitTpl *tpls;                 /* templates of its constructors */
 } JitProto;
 
@@ -1223,7 +1223,7 @@ void luaJ_interp (lua_State *L, CallInfo *ci) {
 
 
 /*
-** Tier-2 emitter support (ljit_r_tr.c): stencils, code blocks in the
+** Tier-2 emitter support (ljit_v.c): stencils, code blocks in the
 ** arena (RW until sealed) and relocation patching.
 */
 const JitStencil *luaJ_stencil (int st) {

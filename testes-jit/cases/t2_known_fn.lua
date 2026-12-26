@@ -1,4 +1,4 @@
--- Functions that regions know ('deffn', ljit_r_tr.c) are not in their slot
+-- Functions that regions know ('deffn', ljit_v.c) are not in their slot
 -- until something needs them there: a use as a value, an exit, a call that is
 -- not inlined, or a place that another way reaches with another value
 

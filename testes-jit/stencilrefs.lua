@@ -71,7 +71,7 @@ for _, f in ipairs(srcs) do
   end
 end
 
--- (test builds only: ljit_r_force.h)
+-- (test builds only: ljit_v_test.c)
 reach.tr_force, reach.tr_hook, reach.tr_exit = true, true, true
 
 local dead = {}

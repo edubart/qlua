@@ -1,5 +1,5 @@
 -- tier 2: a MOVE is done late, when one of its two slots changes (state
--- COPY of ljit_r_tr.c), and inner loops have separate nodes for their first
+-- COPY of ljit_v.c), and inner loops have separate nodes for their first
 -- iteration.  Prints values after the copies' sources changed, in loops
 -- that leave in the middle, across calls and through dead slots.
 -- dead temporaries only show in a run without debug information, where a region

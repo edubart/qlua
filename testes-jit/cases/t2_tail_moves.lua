@@ -1,5 +1,5 @@
 -- a tail call's moves: 'b' still is a pending copy of 'a' (an integer) while its register
--- is planned for the float that comes there (killcopies, ljit_r_tr.c; seen by the self-check)
+-- is planned for the float that comes there (killcopies, ljit_v.c; seen by the self-check)
 local function g(a, b, c, d, e) return a + b end
 local function f(a) local b = a return g(a * 2, a + 0.5, a, a, a) end
 local function r(a) local b = a return 1, a, a + 0.5, a, a, a, a, a end

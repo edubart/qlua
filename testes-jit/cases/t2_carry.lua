@@ -1,4 +1,4 @@
--- items kept from one turn of a loop to the next ('carry' in ljit_r_tr.c):
+-- items kept from one turn of a loop to the next ('carry' in ljit_v.c):
 -- t[i-1] is the number that the turn before stored in t[i]; not when another
 -- store was in between, by any name of the table, or with another step.
 

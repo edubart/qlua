@@ -1,7 +1,7 @@
 -- fuzzgen_swap.lua SEED: loops that look up methods, library functions and
 -- fields in every turn or on some ways only, and store there, too, all the time:
 -- first what is there already, so that the stores belong to the region, and
--- later something else ('given' in ljit_r_tr.c)
+-- later something else ('given' in ljit_v.c)
 local seed, R, pick = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 math.randomseed(seed, 91)
 local out = {}

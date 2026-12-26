@@ -68,14 +68,10 @@ JIT_STENCIL(FORPREP) {
     JIT_NEXT();
   }
  slow: ;
-#if defined(JIT_T2MODE)
-  JIT_GOTO(X0);
-#else
   JIT_SAVESTATE();  /* in case of errors */
   if (luaJ_h_forprep(L, ra))
     JIT_GOTO(TARGET);  /* skip the loop */
   JIT_NEXT();
-#endif
 }
 
 
@@ -114,7 +110,6 @@ JIT_STENCIL(FORLOOP) {
 }
 
 
-#if !defined(JIT_T2MODE)
 /*
 ** OP_TFORPREP: swap the control and closing variables, mark the closing
 ** variable as to-be-closed (halfProtect), then go to the TFORCALL
@@ -251,4 +246,3 @@ JIT_STENCIL(TFORLOOP) {
   }
   JIT_NEXT();
 }
-#endif

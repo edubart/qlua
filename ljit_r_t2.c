@@ -1,7 +1,7 @@
 /*
 ** $Id: ljit_r_t2.c $
 ** Copy-and-patch JIT, tier 2: candidates, their states, statistics
-** (overview: ljit_t2.h; the region compiler: ljit_r_tr.c)
+** (overview: ljit_t2.h; the region compiler: ljit_v.c)
 ** See Copyright Notice in lua.h
 */
 

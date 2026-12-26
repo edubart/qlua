@@ -1,6 +1,6 @@
 local case = dofile((arg[0]:match(".*/") or "") .. "_harness.lua")
 -- objects that a loop makes and that are tables only where they leave it
--- (ljit_r_vobj.h; points t2.obj.*)
+-- (ljit_v_obj.c; points t2.obj.*)
 case("carried", function (it)
   local a = {x = 0.0, y = 0}
   for i = 1, 20 + (it & 3) do a = {x = a.x + i * 0.5, y = a.y + i} end

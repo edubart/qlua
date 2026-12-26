@@ -1,5 +1,5 @@
 -- an inlined tail call needs the room that stock Lua asks for: above the call, before
--- the frame moves down (room, ljit_r_tr.c); the depth and the line of the overflow
+-- the frame moves down (room, ljit_v.c); the depth and the line of the overflow
 local function g(x)
   if x < 0 then local a1,a2,a3,a4,a5,a6,a7,a8,a9,b1,b2,b3,b4,b5,b6,b7,b8,b9 = x end
   return x+1

@@ -1,6 +1,6 @@
 -- fuzzgen_fill.lua SEED: arrays that are filled in loops, from 0, 1 or elsewhere on,
 -- upwards, downwards, with holes or by '#t + 1', with integers, floats, both, tables,
--- strings, booleans; and read again in sums and products, also over 'ipairs' (ljit_r_val.h)
+-- strings, booleans; and read again in sums and products, also over 'ipairs' (ljit_v.c)
 local seed, R, pick, w, finish, chance, percent = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 w [[
 local function show (v, d)

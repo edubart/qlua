@@ -1,5 +1,5 @@
 -- fuzzgen_opt.lua SEED: variables that are nil in some turns of a loop, else integers,
--- floats or tables; tests of them, copies, results of inlined functions (ljit_r_val.h)
+-- floats or tables; tests of them, copies, results of inlined functions (ljit_v.c)
 local seed, R, pick, w, finish, chance, percent = dofile((arg[0]:match(".*/") or "") .. "_gen.lua")
 w [[
 local OUT = {}

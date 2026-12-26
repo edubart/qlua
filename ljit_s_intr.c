@@ -22,6 +22,7 @@
 #define ljit_s_intr_c
 
 #include "ljit_stencil.h"
+#include "ljit_s_look.h"
 
 
 /*
@@ -45,13 +46,6 @@
 /* the CALL's state (savedpc for memory errors; L->top covers the
    arguments; the return point for a Lua callee reached through the
    real call) and the real call */
-#if defined(JIT_T2MODE)
-#define INTR_PRE  \
-  StkId ra = JIT_RA;  \
-  TValue *f = s2v(ra);  \
-  StkId top = (StkId)JIT_PLUS(ra, RB);
-#define INTR_SLOW	JIT_GOTO(X0);
-#else
 #define INTR_PRE	INTR_PRE_((StkId)JIT_PLUS(ra, RB))
 #define INTR_PRE_(end)  \
   StkId ra = JIT_RA;  \
@@ -66,7 +60,6 @@
 #define INTR_SLOW  \
   JIT_TAILHELPER(luaJ_h_callslow)(L, ci, base, ra,  \
                         (int)JIT_U32(C) - 1, JIT_ADDR(POST));
-#endif
 
 /* the end of a guard's block, and the real call */
 #define INTR_END  \
@@ -84,20 +77,12 @@
 ** plus the other guards of INTR_GUARD.  One mutation point for each
 ** function's identity, shared ones for the others.
 */
-#if defined(JIT_T2MODE)  /* checked before, for the region (see 'memop') */
-#define MATH_GUARD(name,top)	((void)f, (void)(top), JIT_CALLSOK)
-#define GUARD_(name,istype,fn,top)  \
-  ((void)(top), JIT_CALLSOK && (istype) &&  \
-   ((fn) == (lua_CFunction)JIT_U64(CFN) || JIT_MUTATED("t2.im.id")))
-#else
 #define MATH_GUARD(name,top)  jit_likely(MATH_GUARD_(name,top))
 #define MATH_GUARD_(name,top)	GUARD_(name, ttislcf(f), fvalue(f), top)
 #define GUARD_(name,istype,fn,top)  \
   (JIT_CALLSOK && (istype) &&  \
    ((fn) == (lua_CFunction)JIT_U64(CFN) ||  \
     JIT_MUTATED("t1.im." name ".id")) && CALL_FREE(top))
-#endif
-
 
 
 /* 'string.sub(s, i [, j])' (str_sub of lstrlib.c) */
@@ -155,9 +140,7 @@ JIT_STENCIL(name) {  \
 }
 
 SELECT(CALL__isel, INTR_PRE)
-#if !defined(JIT_T2MODE)
 SELECT(CALL__isel0, INTR_PRE_(L->top.p))
-#endif
 
 
 /*
@@ -185,15 +168,11 @@ JIT_STENCIL(VARARG__sel) {
       JIT_GOTO(SKIP);
     }
   }
-#if defined(JIT_T2MODE)
-  JIT_GOTO(X0);
-#else
   JIT_SAVESTATE();
   luaT_getvarargs(L, ci, ra, -1, -1);
   JIT_RELOADBASE();
   JIT_POLL(X1);
   JIT_NEXT();
-#endif
 }
 
 
@@ -268,29 +247,6 @@ TREMOVE(CALL__tremove, 1)
 TREMOVE(CALL__tremove0, 0)
 
 
-#if defined(JIT_T2MODE)
-/*
-** Any library function with a fast version (PC1: 'luaJ_libkeep'), for a fixed
-** number of arguments and results.  When it refuses for the collector's sake
-** tier 1 does the call this time; otherwise the site may be better off without.
-*/
-JIT_STENCIL(CALL__lib) {
-  INTR_PRE
-  if (jit_likely(JIT_CALLSOK && ttislcf(f)) &&  /* ('|': one call below) */
-      jit_likely((fvalue(f) == (lua_CFunction)JIT_U64(CFN)) |
-                 JIT_MUTATED("t2.lib.id"))) {
-    int ok;
-    L->top.p = top;
-    T2_KEEP(ok = luaJ_libfast(L, JIT_CI, ra, (int)JIT_U32(C) - 1,
-                              (JitLibFn)JIT_U64(PC1)))
-    if (jit_likely(ok)) JIT_NEXT();
-    if (G(L)->GCdebt <= 0) JIT_GOTO(X0);
-  }
-  JIT_GOTO(X1);
-}
-#endif
-
-
 /*
 ** {======================================================
 ** The math library (lmathlib.c), and what is like it.  Each computes
@@ -317,11 +273,7 @@ JIT_STENCIL(CALL__lib) {
 
 /* the result: in R[A] and, as the library's push, in the dead slot (regions
    leave that one out) */
-#if defined(JIT_T2MODE)
-#define PUSHED(st)
-#else
 #define PUSHED(st)	st;
-#endif
 #define MATH_RETI(v)  \
   { lua_Integer r_ = (v);  \
     PUSHED(setivalue(s2v(top), r_)) setivalue(f, r_); goto done; }
@@ -580,31 +532,10 @@ JIT_STENCIL(CALL__next1) {
   MATH_END
 }
 
-/* is the short string 'k' no key of 'mt'? */
-static inline __attribute__((always_inline))
-int intr_lacks (const Table *mt, const TString *k) {
-  const Node *n = MAINPOS(mt, k->hash);
-  while (!keyisshrstr(n) || keystrval(n) != k) {
-    if (jit_likely(gnext(n) == 0)) return 1;
-    n += gnext(n);
-  }
-  return 0;
-}
 
 /* the end of those that take only some values: a region then does without, but
    for a step of the collector tier 1 does the call this time */
-#if defined(JIT_T2MODE)
-#define MATH_ENDX	}  \
-  goto slow;  \
- slow:  \
-  if (JIT_GCDUE(G(L))) JIT_GOTO(X0);  \
-  JIT_GOTO(X1);  \
- done:  \
-  L->top.p = ra + 1;  \
-  JIT_NEXT();
-#else
 #define MATH_ENDX	MATH_END
-#endif
 
 /* tostring(x) of a string, a boolean, nil or a number, if its type has no
    "__tostring" (the metatable of strings is there, as that of booleans is not).
@@ -640,9 +571,7 @@ JIT_STENCIL(CALL__tostr) {
 }
 
 /* string.char(x) */
-#if !defined(JIT_T2MODE)
 #define jit_bytestr(g,b)	NULL
-#endif
 JIT_STENCIL(CALL__char) {
   MATH_BEGIN("char")
     if (jit_likely(ttisinteger(x) || JIT_MUTATED("t1.im.char.int")) &&
@@ -677,25 +606,6 @@ JIT_STENCIL(CALL__getmt) {
   MATH_END
 }
 
-/*
-** math.random() and math.random([m,] n), 'nextrand' and 'project' of
-** lmathlib.c: a C closure, whose upvalue is the generator's state.
-*/
-#define ROTL(v,n)	(((v) << (n)) | ((v) >> (64 - (n))))
-static inline __attribute__((always_inline)) uint64_t nextrand (uint64_t *s) {
-  uint64_t s0 = s[0], s1 = s[1], s2 = s[2] ^ s0, s3 = s[3] ^ s1;
-  s[0] = s0 ^ s3; s[1] = s1 ^ s2; s[2] = s2 ^ (s1 << 17); s[3] = ROTL(s3, 45);
-  return ROTL(s1 * 5, 7) * 9;
-}
-/* 0 to 'n', as 'project' does it */
-static inline __attribute__((always_inline)) uint64_t randomto (uint64_t *s, uint64_t n) {
-  uint64_t lim = n ? ~(uint64_t)0 >> __builtin_clzll(n) : 0, r;
-  do {
-    r = nextrand(s) & lim;
-    __asm__("" : "+m"(*(uint64_t (*)[4])s));  /* (not in registers) */
-  } while (jit_unlikely(r > n));
-  return r;
-}
 
 /* 'low', 'up': the limits, checked before the state changes */
 #define RANDOM(nargs,low,up)  \
@@ -817,7 +727,6 @@ JIT_STENCIL(st) {  \
 MATH_FLT1(CALL__msqrt, "sqrt", __builtin_sqrt(d))
 MATH_FLT1(CALL__mdeg, "deg", d * (180.0 / MATH_PI))
 MATH_FLT1(CALL__mrad, "rad", d * (MATH_PI / 180.0))
-#if !defined(JIT_T2MODE)
 MATH_FLT1(CALL__msin, "sin", sin(d))
 MATH_FLT1(CALL__mcos, "cos", cos(d))
 MATH_FLT1(CALL__mtan, "tan", tan(d))
@@ -826,7 +735,6 @@ MATH_FLT1(CALL__macos, "acos", acos(d))
 MATH_FLT1(CALL__matan, "atan", atan2(d, 1))
 MATH_FLT1(CALL__mexp, "exp", exp(d))
 MATH_FLT1(CALL__mlog, "log", log(d))
-#endif
 
 
 /* }====================================================== */

@@ -1,4 +1,4 @@
--- loops over 'pairs' and 'next' in the value compiler (vnextturn, ljit_r_val.h).
+-- loops over 'pairs' and 'next' in the value compiler (vnextturn, ljit_v_loop.c).
 -- Tables with one string key, or keys whose order does not depend on a hash seed
 local function sum (t)
   local n, s = 0, 0

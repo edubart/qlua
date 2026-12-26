@@ -1,5 +1,5 @@
 -- loops that read and write items by their index plus or minus values that the
--- loop does not change ('byindex', ljit_r_tr.c): checked at once, as a[i] is
+-- loop does not change ('byindex', ljit_v.c): checked at once, as a[i] is
 local N <const> = 12
 local function new (n, f)
   local t = {}
