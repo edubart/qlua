@@ -1234,16 +1234,18 @@ JIT_STENCIL(vget_##nm##_##t) {  \
   T2_X0IF(h->metatable != NULL, "t2.val.getmt")  \
   setnilvalue(r);  \
   JIT_NEXT(); }
-/* slot RA becomes the field PC0 of a table, or what its metatables lead to; or X0:
-   that is a function, or far away */
-#define VGETF(t)  \
-JIT_STENCIL(vgetf_5_##t) {  \
+/* slot RA becomes the field 'key' of a table, or what its metatables lead to; or X0:
+   that is a function, or far away.  The key is PC0, or (vgetv) I5: any object, but
+   no long string (X0) */
+#define VGETF_(nm,t,T,k,CK,FIND)  \
+JIT_STENCIL(nm##_5_##t) {  \
   const Table *h = PH(t);  \
-  const TString *key = (const TString *)JIT_U64(PC0);  \
+  const T *key = (const T *)k;  \
   TValue *r = JIT_vRA;  \
   int left = 16;  /* (they may lead in a circle) */  \
+  CK  \
   for (;;) {  \
-    const TValue *v = t_hgetstr(h, key);  \
+    const TValue *v = FIND(h, key);  \
     if (v != NULL && !isempty(v)) {  \
       r->value_ = v->value_; settt_(r, rawtt(v)); JIT_NEXT();  \
     }  \
@@ -1255,6 +1257,42 @@ JIT_STENCIL(vgetf_5_##t) {  \
     h = hvalue(v);  \
   }  \
 }
+/* the value that 'h' has for an object, or NULL */
+static inline __attribute__((always_inline))
+TValue *t_hgetgco (const Table *h, const GCObject *key) {
+  const Node *n = key->tt == LUA_VSHRSTR ?
+    MAINPOS(h, ((const TString *)(const void *)key)->hash) :
+    gnode(h, jit_hashmod(h, point2uint(key)));
+  for (;;) {
+    int nx = gnext(n);
+    if (keyval(n).gc == key && keytt(n) == ctb(key->tt)) return gval((Node *)(uintptr_t)n);
+    if (nx == 0) return NULL;
+    n += nx;
+  }
+}
+#define VGETF(t)  \
+  VGETF_(vgetf, t, TString, JIT_U64(PC0), , t_hgetstr)  \
+  VGETF_(vgetv, t, GCObject, (uintptr_t)I(5),  \
+         T2_X0IF(key->tt == LUA_VLNGSTR, "t2.val.getlong"), t_hgetgco)
+/* the field I5, as in 'vgetv', becomes slot RA; or X1: tier 1 does it */
+#define VSETV(t)  \
+JIT_STENCIL(vsetv_5_##t) {  \
+  Table *h = PH(t);  \
+  GCObject *key = (GCObject *)(uintptr_t)I(5);  \
+  const TValue *r = JIT_vRA;  \
+  int done;  \
+  if (jit_likely((!(isblack(obj2gco(h)) && iscollectable(r)) ||  \
+                  JIT_MUTATED("t2.val.setvblack")) &&  \
+                 (!(h->flags & WATCHED) || JIT_MUTATED("t2.val.setvwatch")) &&  \
+                 key->tt != LUA_VLNGSTR)) {  \
+    TValue *v = t_hgetgco(h, key);  \
+    if (v != NULL && (!isempty(v) || JIT_MUTATED("t2.val.setvnew"))) {  \
+      v->value_ = r->value_; settt_(v, rawtt(r)); JIT_NEXT();  \
+    }  \
+  }  \
+  T2_KEEP(done = luaJ_setkey(L, h, key, r))  \
+  if (done) JIT_NEXT();  \
+  JIT_GOTO(X1); }
 /* the item becomes slot RA, wherever it is; or X1: tier 1 does it */
 #define VSET(nm,x,t)  \
 JIT_STENCIL(vset_##nm##_##t) {  \
@@ -1392,7 +1430,7 @@ JIT_STENCIL(vbnd_##nm##_##t) {  \
   JIT_NEXT(); }
 #define VBND_N(t,n)	VBND(n, JIT_PLUSS32(I(n), SC), t)
 #define V_T(t)  \
-  VGETF(t)  \
+  VGETF(t) VSETV(t)  \
   VTSTBS(k, 0, t)  \
   VGROW(k, JIT_S32(SC), t) VGETAS(k, 0, t) VGET(k, 0, t) VSET(k, 0, t) VPUTT(k, 0, t)  \
   T2_FD(VPUTN_K,t) VPUTN_K(t,7) T2_FD(VNUM_K,t) VNUM_K(t,7)  \
@@ -1432,9 +1470,40 @@ JIT_STENCIL(nm##_5_##t##_##c) {  \
     }  \
   }  \
   JIT_NEXT(); }
+/* the same for step 1 (u: the first), and from index 1 on (vall0, vall0e) */
+#define VALL1(nm,t,c,N,M,U)  \
+JIT_STENCIL(nm##_##t##_##c) {  \
+  const Table *h = PH(t);  \
+  lua_Unsigned u = (U), n = l_castS2U(N);  \
+  uint64_t w, x = JIT_U32(B) * (uint64_t)0x0101010101010101u;  \
+  const lu_byte *e;  \
+  __asm__("" : "+r"(x));  \
+  if (jit_unlikely((u >= h->asize && !JIT_MUTATED("t2.val.first1")) ||  \
+                   (n >= h->asize - u && !JIT_MUTATED("t2.val.last1"))))  \
+    JIT_GOTO(X1);  \
+  e = getArrTag(h, u) + n;  \
+  __builtin_memcpy(&w, e - 7, 8);  \
+  w = (w | (M)) ^ x;  \
+  if (jit_likely(n < 8)) w >>= (n ^ 7) * 8;  \
+  T2_X0IF(w != 0, "t2.val.tail1")  \
+  if (jit_unlikely(n >= 8)) {  \
+    const lu_byte *p = e - n;  \
+    e++;  \
+    T2_TAGS32(p, e, x, (M))  \
+    for (; p < e - 8; p += 8) {  \
+      __builtin_memcpy(&w, p, 8);  \
+      T2_X0IF((w | (M)) != x, "t2.val.tags1")  \
+    }  \
+  }  \
+  JIT_NEXT(); }
+#define VALLKC	(*(const lua_Integer *)&JIT_DATA(KC))
 #define VALL_C(nm,M,t,c)	VALL(nm, t, c, I(c), M)
+#define VALL1_C(nm,M,t,c)  \
+  VALL1(nm##1_5, t, c, I(c), M, l_castS2U(JIT_KEYPLUS(I(5))) - 1u)  \
+  VALL1(nm##0, t, c, I(c), M, 0)
 #define VALL_(nm,M,t)  \
-  T2_IR(VALL_C,nm,M,t) VALL(nm, t, k, *(const lua_Integer *)&JIT_DATA(KC), M)
+  T2_IR(VALL_C,nm,M,t) VALL(nm, t, k, VALLKC, M)  \
+  T2_IR(VALL1_C,nm,M,t) VALL1(nm##0, t, k, VALLKC, M, 0)
 #define VALLS(t)	VALL_(vall, 0, t) VALL_(valle, 0x1010101010101010u, t)
 EACHR(VALLS)
 

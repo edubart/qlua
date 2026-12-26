@@ -388,6 +388,7 @@ LUAJ_FUNC void luaJ_libinit (JitLibEntry *tab);
 LUAJ_FUNC lua_CFunction luaJ_libfn (char lib, const char *name);
 LUAJ_FUNC int luaJ_growitem (lua_State *L, Table *t, lua_Unsigned u);
 LUAJ_FUNC int luaJ_setitem (lua_State *L, Table *t, lua_Integer key, const TValue *v);
+LUAJ_FUNC int luaJ_setkey (lua_State *L, Table *t, GCObject *key, const TValue *v);
 LUAJ_FUNC int luaJ_newitem (lua_State *L, Table *t, const TValue *key,
                             const TValue *v);
 LUAJ_FUNC int luaJ_append (lua_State *L, const TValue *o, lua_Integer key,
