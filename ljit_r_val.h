@@ -5077,7 +5077,7 @@ static int vinscode (VC *V, VR r) {
       if ((a = vireg(V, i->a, ISCR)) < 0 || (c && ((b = vireg(V, i->b, 7)) < 0 ||
                                                    !movereg(R, TY_INT, ISCR, a))) ||
           !(t = item(R, c ? stidx("tm_vatis_5_%d", b) :
-                       stidx("tm_vattag%s_%d", VEITHER(i->k) ? "e" : "", a)))) return 0;
+                       stidx("tm_vat%s_%d", i->k == TY_NIL ? "nil" : VEITHER(i->k) ? "tage" : "tag", a)))) return 0;
       t->ra = SLOTS(V->top); t->baked = 1; t->bn[0].off = vtags[i->k];
       if (c) t->pc0 = ADDR(V->ex[VI(i->a)->b]);
       t->x0 = vcheckref(V, i);
