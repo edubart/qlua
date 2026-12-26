@@ -30,7 +30,7 @@ for i = 1, 300 do s = s + raw(objs[i % 2 + 1]) + (rawname(objs[1]) == nil and 1 
 objs[1].x = nil
 for i = 1, 300 do s = s + (raw(objs[i % 3 + 1]) or 7) end
 print(s, pcall(raw, 1)); print(pcall(rawget, A))
--- of values of any type: a '__metatable' comes and goes
+-- of values of any type; t2.val.mtof: a '__metatable' comes and goes
 local D = {name = "d"}
 local ud = io.stdout
 local vals = {objs[1], 1, "s", objs[4], 2.5, nil, ud, true, print, setmetatable({}, D)}
