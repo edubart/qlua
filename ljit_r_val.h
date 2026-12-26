@@ -4227,7 +4227,7 @@ static int vexitcode (VC *V, Exit *x) {
     t->pc1 = ADDR(g);
     t->target = ref(K_ITEM, R->nitems);
   }
-  if (!x->pushed && !vpush(V, s->f)) return 0;
+  if (!x->pushed && !vpush(V, s->f, s->open)) return 0;
   if (s->open && slotitem(R, JIT_ST_tr_settop, s->open - V->fr[s->f].off) < 0) return 0;
   if (V->fr[s->f].pcall) {  /* the rest of it, in C and with a handler */
     if (!(t = item(R, JIT_ST_tr_pcrest))) return 0;
@@ -4275,7 +4275,7 @@ static int vt1code (VC *V, int k, int to, int open, int kind, const Proto *q) {
   if (open && slotitem(R, JIT_ST_tr_settop, open) < 0) return 0;
   if (R->usesci && newitem(R, JIT_ST_tr_ci) < 0) return 0;
   V->f = VT1FR(k);
-  if (!vpush(V, V->f) || (it = newitem(R, st)) < 0) return 0;
+  if (!vpush(V, V->f, 0) || (it = newitem(R, st)) < 0) return 0;
   R->pop = V->f;  /* (exits and items have the frames) */
 #define ATPC(pc,kind)	vexitref(V, vempty(V, pc), kind)
   t = &R->items[it];

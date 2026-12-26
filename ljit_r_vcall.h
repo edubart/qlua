@@ -523,13 +523,13 @@ static int vreturn (VC *V, int pc) {
 }
 
 /* (code) the frames of inlined functions up to 'f' */
-static int vpushto (VC *V, int f, const VFrame *to) {
+static int vpushto (VC *V, int f, int end) {
   const VFrame *F = &V->fr[f], *P;
   const Proto *p;
   Item *t;
   if (f == 0) return 1;
   P = &V->fr[F->parent]; p = P->sc->p;
-  if (!vpushto(V, F->parent, to) || !(t = item(V->R, JIT_ST_tr_push))) return 0;
+  if (!vpushto(V, F->parent, end) || !(t = item(V->R, JIT_ST_tr_push))) return 0;
   t->rb = SLOTS(F->off - P->off);
   t->a = SLOTS(F->sc->p->maxstacksize);
   t->cs = (uint32_t)(F->want + 1) | (F->tail ? (uint32_t)CIST_TAIL : 0);
@@ -544,7 +544,7 @@ static int vpushto (VC *V, int f, const VFrame *to) {
   else if (F->pcall == 1) {  /* and that of 'pcall'; 'to': the innermost one */
     t->st = JIT_ST_tr_pushpc;
     t->baked = 1; t->bn[0].off = 0;
-    t->bn[0].lsz = (uint32_t)(2 * (to->off - F->off + to->sc->p->maxstacksize + 1) + F->tail);
+    t->bn[0].lsz = (uint32_t)(2 * (end - F->off + 1) + F->tail);
     t->cs = (uint32_t)(F->want + 1) | (uint32_t)CIST_C;
   }
   else if (F->va) {
@@ -554,7 +554,11 @@ static int vpushto (VC *V, int f, const VFrame *to) {
   return 1;
 }
 
-static int vpush (VC *V, int f) { return vpushto(V, f, &V->fr[f]); }
+static int vpush (VC *V, int f, int open) {
+  int end = V->fr[f].off + V->fr[f].sc->p->maxstacksize;
+  return vpushto(V, f, open > end && !luaJ_mutated("t2.pcall.open") ? open : end);  /* (open
+                                                     results may lie above it) */
+}
 
 /* (code) at the entry or in an era, with the exit 'sn': there is room for 'depth'
    frames and for values in memory */
