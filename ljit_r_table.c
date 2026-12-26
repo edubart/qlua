@@ -63,19 +63,11 @@ static void clearnodes (Table *t, unsigned head) {
   if (head > 0) LASTFREE(t->node) = gnode(t, n);
 }
 
-/* has every node of a small hash part (without 'lastfree') a value, and
-   none a key that an array part could hold?  Two or more have to be strings */
+/* has the only node of the hash part a value, and no key for an array part? */
 static int hashfull (const Table *t) {
-  int i;
-  if (t->lsizenode >= 3) return 0;  /* (not worth the time) */
-  for (i = 0; i < (int)sizenode(t); i++) {
-    const Node *n = gnode(t, i);
-    if (!ok("free", !isempty(gval(n))) ||
-        !ok("intkey", keyisshrstr(n) || (t->lsizenode == 0 &&
-                                         !(keyisinteger(n) && keyival(n) > 0))))
-      return 0;
-  }
-  return 1;
+  const Node *n = gnode(t, 0);
+  return t->lsizenode == 0 && ok("free", !isempty(gval(n))) &&
+         ok("intkey", !(keyisinteger(n) && keyival(n) > 0));
 }
 
 /* a node for the short string 'k', which is not there, among 'mask' + 1 nodes of
@@ -101,19 +93,6 @@ static inline Node *newnode (Node *node, unsigned mask, TString *k, Node **top) 
   mp->u.key_tt = ctb(LUA_VSHRSTR);
   keyval(mp).gc = obj2gco(k);
   return mp;
-}
-
-/* would the nodes of a full hash part, put in again as 'rehash' does it, be where
-   they are?  (Else 'next' would list them in another order than in stock Lua) */
-static int hashstays (const Table *t) {
-  Node n[4], *top = n + sizenode(t);
-  int i, size = (int)sizenode(t);
-  if (size == 1) return 1;
-  for (i = 0; i < size; i++) { setnilkey(n + i); gnext(n + i) = 0; }
-  for (i = 0; i < size; i++)
-    newnode(n, (unsigned)size - 1, keystrval(gnode(t, i)), &top);
-  for (i = 0; i < size && keystrval(n + i) == keystrval(gnode(t, i)); i++) ;
-  return i == size;
 }
 
 /* do all 'n' tags stand for values?  (Eight at a time: with the lower half
@@ -151,7 +130,7 @@ __attribute__((noinline, hot)) int luaJ_append (lua_State *L,
   t = hvalue(o);
   n = t->asize;
   if (!ok("key", l_castS2U(key) == cast(lua_Unsigned, n) + 1u) ||
-      !(isdummy(t) || (hashfull(t) && ok("order", hashstays(t)))) ||
+      !(isdummy(t) || hashfull(t)) ||
       !ok("mt", t->metatable == NULL ||
                 (t->metatable->flags & (1u << TM_NEWINDEX))) ||
       !ok("nil", !ttisnil(v)) ||  /* creates no key */
@@ -438,7 +417,7 @@ void luaJ_changed (Table *t) {
 
 /* The collector makes a key without a value dead, also in a table that its
    constructor still fills.  When 'key' comes (back), it gets its old node, so
-   that tables from one place keep their fields at the same places.  (A dead key may
+   that the fields keep stock Lua's order.  (A dead key may
    be another string, which had this address: as elsewhere, a key that is not at
    its own place must not be where other keys begin to look) */
 #define NOTHOME(t,n)  (!isempty(gval(n)) && (!keyisshrstr(n) ||  \
@@ -976,27 +955,6 @@ static int tplskips (const Proto *p, Instruction i, int r) {
 }
 
 
-/* how 'tpl' looks without its last key: 'old', if no other key had to move for it */
-static void cutof (lua_State *L, JitTpl *tpl, Node *old) {
-  unsigned k, last = tpl->at[tpl->n - 1], links = 0;
-  Table t = tpl->t;
-  for (k = 0; k < sizenode(&t); k++) {
-    const Node *n = gnode(&tpl->t, k);
-    if (k != last && (n->u.key_tt != old[k].u.key_tt ||
-                      (!keyisnil(n) && keyval(n).gc != keyval(old + k).gc))) return;
-    if (k != last && gnext(n) != gnext(old + k)) {
-      links++; tpl->prev = cast_byte(k); tpl->prevnext = gnext(old + k);
-    }
-  }
-  if (links > 1 || !keyisnil(old + last)) return;
-  if (links == 0) { tpl->prev = cast_byte(last); tpl->prevnext = 0; }
-  t.node = old;
-  old->u.lid = 0;
-  tpl->cutlid = (unsigned short)luaJ_givelid(L, &t);
-  tpl->cut = cast_byte(tpl->cutlid ? last + 1 : 0);
-}
-
-
 /*
 ** Make the template of the NEWTABLE at 'pc', if it is small, and note it
 ** for the instruction and for the SETFIELDs of its keys.  These run once
@@ -1008,7 +966,6 @@ static void newtpl (JitCtx *J, int pc) {
   Instruction i = luaJ_instr(J, pc);
   int r = GETARG_A(i), q, end = 0;
   const TValue *ks[MAXTPLNODES];
-  Node old[MAXTPLNODES];  /* before the last key */
   unsigned nh = cast_uint(GETARG_vB(i)), na = cast_uint(GETARG_vC(i)), nn = 0, k;
   JitTpl *tpl;
   if (nh > 0) nh = 1u << (nh - 1);
@@ -1038,8 +995,6 @@ static void newtpl (JitCtx *J, int pc) {
       if (TESTARG_k(i) && ttisnil(luaJ_k(J, GETARG_C(i))) &&
           !luaJ_mutated("t1.newtpl.nil")) continue;  /* no key */
       setivalue(&one, 1);
-      memcpy(old, tpl->t.node, nh * sizeof(Node));
-      if (nh >= 8) tpl->cutfree = cast_byte(LASTFREE(tpl->t.node) - tpl->t.node);
       luaH_set(J->L, &tpl->t, key, &one);  /* (there is room) */
       J->pcinfo[q].tpl = tpl; tpl->last = q;
       ks[nn++] = key;
@@ -1055,7 +1010,6 @@ static void newtpl (JitCtx *J, int pc) {
     tpl->at[k] = cast_byte((const Node *)(const void *)
         luaH_Hgetshortstr(&tpl->t, tsvalue(ks[k])) - tpl->t.node);
   tpl->n = cast_byte(nn);
-  if (nn > 0) cutof(J->L, tpl, old);
   for (k = 0; k < nh; k++) setempty(gval(gnode(&tpl->t, k)));
   luaJ_givelid(J->L, &tpl->t);
 #else

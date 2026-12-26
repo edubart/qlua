@@ -1,5 +1,5 @@
 -- a constructor whose last field is nil, after others that are nil: the new table then
--- has another layout than the one that its last field is cut from (t1.cut.lid)
+-- lacks more than its last field
 local function make (keys)
   local names, fields = {}, {}
   for i, k in ipairs(keys) do

@@ -25,25 +25,6 @@
 #include "lapi.h"
 
 
-/* the last key of a constructor (template TPL) gets nil in its new table 'h': the
-   others stay where they are, and the key goes ('cutof', ljit_r_table.c); or go on */
-#define T_CUTFIELD(h_)  \
-  { Table *h = h_;  \
-    const JitTpl *p_ = (const JitTpl *)JIT_U64(TPL);  \
-    Node *n = h->node + p_->cut - 1;  \
-    if (jit_likely(p_->cut != 0) &&  \
-        (jit_likely(h->node->u.lid == p_->t.node->u.lid) || JIT_MUTATED("t1.cut.lid")) &&  \
-        (jit_likely(keyval(n).gc == obj2gco(tsvalue(JIT_KB))) ||  \
-         JIT_MUTATED("t1.cut.last")) &&  \
-        (jit_likely(isempty(gval(n)) && h->metatable == NULL) ||  \
-         JIT_MUTATED("t1.cut.changed"))) {  \
-      setnilkey(n);  \
-      gnext(n) = 0; gnext(h->node + p_->prev) = p_->prevnext;  \
-      if (h->lsizenode >= 3) ((Node **)(void *)h->node)[-1] = h->node + p_->cutfree;  \
-      h->node->u.lid = p_->cutlid;  \
-      JIT_NEXT();  \
-    } }
-
 /* the class of a method that is called: its changes are to be seen */
 #define T_WATCH(t)  \
   if (isself) ((Table *)(uintptr_t)(t))->flags |= WATCHED;
@@ -51,9 +32,8 @@
 #define T_SLOW()  \
   { JIT_SAVESTATE();  \
     JIT_TAILHELPER(luaJ_h_tabslow)(L, ci, base, JIT_ADDR(CONT)); }
-#define T_NILFIELD(h)  \
-  { T_CUTFIELD(h)  \
-    JIT_SAVESTATE();  \
+#define T_NILFIELD()  \
+  { JIT_SAVESTATE();  \
     JIT_TAILHELPER(luaJ_h_nilfield)(L, ci, base, (JitTpl *)JIT_U64(TPL),  \
                                     JIT_ADDR(CONT)); }
 
@@ -726,7 +706,7 @@ JIT_STENCIL(name) {  \
   TValue *rc = T_RKC(isk);  \
   if (istpl && !isk && jit_unlikely(ttisnil(rc)) && !JIT_MUTATED("t1.setstr.niltpl") &&  \
       (jit_likely(ttistable(s2v(ra))) || JIT_MUTATED("t1.setstr.niltab")))  \
-    T_NILFIELD(hvalue(s2v(ra)))  \
+    T_NILFIELD()  \
   T_SETSTR_FAST(s2v(ra), rc, istpl)  \
   T_SLOW()  \
 }
