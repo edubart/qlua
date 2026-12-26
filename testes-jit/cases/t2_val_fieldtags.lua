@@ -1,6 +1,5 @@
--- Types of fields that are kept over stores which change the types of others, in the value
--- compiler ("vnumtag"); the guess whether a loop appends to an array ("vappends").
--- mutate: t2.val.numtag
+-- Types of fields that are kept over stores which change the types of others; the guess
+-- whether a loop appends to an array ("vappends").
 local function run(o, p, n, w)
   local s = 0.0
   for i = 1, n do

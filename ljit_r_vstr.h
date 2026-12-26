@@ -458,18 +458,6 @@ static int vpick (VC *V, int pc, VR x, VR y, int max, int to) {
   return V->R->why == NULL;
 }
 
-/* the table 'm' as the first value that was the same one (a check): objects of a class
-   are then alike, wherever they were made */
-static VR vfirstof (VC *V, VR m) {
-  VR r, old = m;
-  if (vfact(V, VF->code + V->pc) != NULL) return m;  /* (it failed once) */
-  for (r = V->chain[VO_LOAD]; r; r = VI(r)->prev)
-    if (V->ex[r] == V->ex[m] && VI(r)->ty == TY_TAB &&
-        V->bl[VI(r)->block].era == V->st.era && vdom(V, VI(r)->block, V->st.block)) old = r;
-  if (old != m) PURE(VO_IS, TY_TAB, m, old, 0);
-  return old;
-}
-
 /* getmetatable(t): that of a class without '__metatable', by its layout, or if that failed
    by a look for it */
 static VR vgetmt (VC *V, VR t) {
@@ -506,7 +494,6 @@ static VR vsetmt (VC *V, VR t, VR m) {
   if (V->R->why) return 1;
   if (VI(m)->ty == TY_TAB && V->ex[m] != NULL &&
       nodeof((const Table *)V->ex[m], VEVENT(V, TM_GC), &nc) == NULL) {
-    m = vfirstof(V, m);
     vhasnt(V, m, TM_GC);
     if (VISOBJ(t) && vobmeta(V, t) == 0) {
       if (vobset(V, t, VMT, 0, m)) return t;
