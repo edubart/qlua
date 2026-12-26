@@ -198,7 +198,7 @@ static const VLib vlib[] = {
   {'b', "type", "w",         MAKESTR(vtype)},
   {'b', "assert", ".+",      MAKE(vassert)},
   {'b', "rawlen", "s",       MAKE(vlenof)},
-  {'b', "getmetatable", "t", MAKE(vgetmeta)},
+  {'b', "getmetatable", "w", MAKE(vgetmeta)},
   {'b', "setmetatable", "oo", MAKE(vsetmetatable)},
   {'b', "rawget", "ts",      MAKE(vfieldof)},
 };
@@ -639,10 +639,25 @@ static VR vresults (VC *V, const VLibCall *c) {
 ** =======================================================
 */
 
+/* getmetatable of a value of any type: that or nil */
+static VR vanymeta (VC *V, VR x) {
+  VR m;
+  if (vfact(V, VF->code + V->pc) != NULL)  /* (one has a '__metatable') */
+    return (VR)fail(V->R, "v:metatable");
+  m = WORLD(VO_MTOF, TY_TAB, x, 0, 0);
+  return append(V, VO_OPT, TY_OPT, m,
+                vintarith(V, VO_SHR, PURE(VO_NEG, TY_INT, m, 0, 0), vconstint(V, 63)), 0, 0,
+                V->st.block);
+}
+
 /* getmetatable(t): that of a class without '__metatable', by its layout, or if that failed
    by a look for it */
 static VR vgetmeta (VC *V, const VLibCall *c) {
-  VR t = c->arg[0], guard, m = vmeta(V, t, &guard);
+  VR t = c->arg[0], guard, m;
+  if (VI(t)->ty == TY_WAYS) return vanymeta(V, t);
+  if (VISOBJ(t)) t = vreal(V, t);
+  if (VI(t)->ty != TY_TAB) return (VR)fail(V->R, "v:metatable");
+  m = vmeta(V, t, &guard);
   if (V->example[t] == NULL) V->R->why = "v:metatable";
   if (V->R->why || m == 0) return vconstbits(V, TY_NIL, 0);
   if (vfact(V, VF->code + V->pc) != NULL ||

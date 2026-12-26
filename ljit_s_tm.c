@@ -168,6 +168,23 @@ JIT_STENCIL(vsame_5) {
   I(5) = same;
   JIT_NEXT();
 }
+/* I5 = the metatable of the value in slot RA, or 0; X0: it has a "__metatable" */
+JIT_STENCIL(vmtof_5) {
+  const TValue *x = JIT_vRA;
+  const Table *mt = ttistable(x) ? hvalue(x)->metatable :
+                    ttisfulluserdata(x) ? uvalue(x)->metatable : G(L)->mt[ttype(x)];
+  if (mt != NULL) {
+    const TString *k = luaJ_name(L, NM_META);
+    const Node *n = MAINPOS(mt, k->hash);
+    while (1) {
+      T2_X0IF(keyisshrstr(n) && keystrval(n) == k, "t2.val.mtof")
+      if (jit_likely(gnext(n) == 0)) break;
+      n += gnext(n);
+    }
+  }
+  I(5) = (lua_Integer)(uintptr_t)mt;
+  JIT_NEXT();
+}
 /* is the value in slot RA the string PC0 with the tag B? */
 JIT_STENCIL(vanyeq_5) {
   const TValue *a = JIT_vRA;
