@@ -270,7 +270,8 @@ static void voneof (VC *V, VR t, VR key, const Proto *p) {
   int j, n = 0;
 #define ISEX(h)	(vlookup(V, h, &k, &o) && ttisLclosure(&o) && val_(&o).gc != NULL &&  \
 		 clLvalue(&o)->p == p)
-  if (V->ex[key] == NULL || V->ex[t] == NULL) return;
+  if (V->ex[key] == NULL || V->ex[t] == NULL ||
+      (i->op == VO_NEW && !luaJ_mutated("t2.val.newex"))) return;  /* (it is made like 'ex') */
   setgcovalue(V->R->L, &k, (GCObject *)V->ex[key]);
   if (ISEX((const Table *)V->ex[t])) return;
   V->ex[t] = NULL;
