@@ -117,7 +117,7 @@ void vremember (VC *V, VLoop *L) {
   L->in = V->st; L->pre = V->st.block; L->outer = (VR)V->cur;
   L->n = V->n; L->nb = V->nb; L->nsn = V->nsn; L->nse = V->nse; L->nk = V->nk;
   L->npend = V->npend; L->nfr = V->nfr; L->ne = V->ne;
-  L->room = V->room; L->nob = V->nob; L->nn = V->nn;
+  L->room = V->room; L->nob = V->nob; L->nn = V->nn; L->tmp = V->tmp;
   if (L == V->lp || L >= V->lp + VMAXLOOP) L->nl = V->nl;
 }
 
@@ -187,7 +187,7 @@ int vopen (VC *V, int head, int a, int run) {
   unsigned char w[VNAMES];
   VR mk;
   int mem = (S->kill[head - S->h] == ~(uint64_t)0);
-  if (V->nl >= VMAXLOOP - 1) return fail(R, "v:loops");
+  if (V->nl >= VMAXLOOP - 1) return vfull(V, "v:loops");
   if (mem && run) vrunvars(V, S->lend[head - S->h] - 1, a, RD(a + 3), &VF->seen[head - S->h]);
   if (mem) { a = -1; run = 0; }
   if (V->bl[pre].snap == 0) {
@@ -279,6 +279,7 @@ void vcut (VC *V, int l) {
   V->bl[L->pre].term = 0;
   V->nb = L->nb; V->nsn = L->nsn; V->nse = L->nse; V->nk = L->nk; V->npend = L->npend;
   V->nfr = L->nfr; V->ne = L->ne; V->room = L->room; V->nob = L->nob; V->nn = L->nn;
+  V->tmp = L->tmp;
   V->st = L->in; V->cur = L->outer; V->nl = L->nl; V->dead = 0;
   memset(&V->st.s[V->nn], 0, (size_t)(VNAMES - V->nn) * sizeof(VR));
   for (i = 0; i < V->nob; i++)  /* keys that objects got since then */
@@ -907,8 +908,7 @@ int vinpairs (VC *V, int a) {
 int vrefused (VC *V, int pc, int *isnew) {
   int l, g, q, p = -1, f = V->f;
   int real = f == 0 && VF->seen[pc - VF->sc->h].alt == VREAL;  /* (its short way is in) */
-  if ((f == 0 && !V->refused) || (V->R->why &&
-      strstr("v:blocks v:values v:exits v:eras v:ways v:dead v:loops", V->R->why))) return -1;
+  if ((f == 0 && !V->refused) || V->full) return -1;
   if (luaJ_statson(V->R->L))
     fprintf(stderr, "[jit] tier2: as in tier 1: op %d, line %d: %s\n",
             (int)GET_OPCODE(VF->code[pc]), luaG_getfuncline(VF->sc->p, pc),

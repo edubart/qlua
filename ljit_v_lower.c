@@ -57,7 +57,7 @@ void vgoto (VC *V, int pc, int cold) {
     V->dead = dead;  /* (the caller may go on with another way) */
     return;
   }
-  if (V->npend >= VMAXPEND) { V->R->why = "v:ways"; return; }
+  if (V->npend >= VMAXPEND) { vfull(V, "v:ways"); return; }
   vheld(V, &V->st, pc, &h);
   for (s = V->nl ? 0 : V->nn; s < V->nn; s = VNEXT(s)) {  /* values of loops that it leaves */
     VR r = V->st.s[s];
@@ -129,7 +129,7 @@ int vera (VC *V, int b, int pc, int call, uint64_t set) {
   unsigned char on[VFLD];
   int s;
   VR mk;
-  if (b == 0 || V->ne >= VMAXER - 1) return fail(V->R, "v:eras");
+  if (b == 0 || V->ne >= VMAXER - 1) return vfull(V, "v:eras");
   E = &V->er[++V->ne];
   E->up = q->era; E->from = (VR)V->n; E->call = call; E->depth = VF->depth;
   vlive(V, pc, on);
@@ -208,7 +208,7 @@ int vt1 (VC *V, int pc) {
   if (VF->pcall && !luaJ_mutated("t2.val.pcallt1")) return fail(R, "v:pcall");  /* (it may
                                                     raise an error; nothing else does) */
   if (op == OP_TFORPREP && pc + 2 + GETARG_Bx(i) > V->fr[0].sc->e)
-    return fail(R, "v:loops");  /* (a 'break' of it ends the region) */
+    return vfull(V, "v:loops");  /* (a 'break' of it ends the region) */
   kind = op == OP_CALL ? vdirect(V, pc, &q) : 0;
   if (kind == 2) V->st.s[VF->off + GETARG_A(i)] = VDEAD;  /* (it stores the function) */
   vputs(V, &V->st, pc, 1);
@@ -713,10 +713,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
       if (!vcompare(V, pc)) goto refuse;
       return V->f == p ? pc + 1 : 0;
     case OP_FORPREP:
-      if (!vforprep(V, pc)) {
-        V->refused = R->why && (!strcmp(R->why, "v:for") || !strcmp(R->why, "v:step"));
-        return -1;
-      }
+      if (!vforprep(V, pc)) goto refuse;
       if (V->dead) return pc + 1;
       *isnew = 1;
       return vopen(V, pc + 1, a, 0) ? pc + 1 : -1;

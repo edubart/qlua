@@ -340,7 +340,7 @@ typedef struct VLoop {
   VState in;
   VR phiof[VNAMES], start[VNAMES];  /* start: of its turns */
   unsigned char slots[VNAMES]; int nphi;
-  int n, nb, nsn, nse, nk, npend, nfr, nob, nn, ne, nl, room;  /* the table's size before it */
+  int n, nb, nsn, nse, nk, npend, nfr, nob, nn, ne, nl, room, tmp;  /* the table's size before it */
 } VLoop;
 
 typedef struct VSnap { int f, pc, at, n; int x, open; } VSnap;  /* f: the frame */
@@ -436,6 +436,7 @@ typedef struct VC {
   int redo;            /* a loop to begin again: it changes more than was known */
   unsigned char *t1;   /* [pc - h] of the region's function: is a VO_T1 */
   int refused;  /* the last instruction needs one */
+  int full;     /* no more room in one of the tables: nothing else helps */
   VR chain[VO_MAX];
   VState st; int dead;
   int cur, floor, at;  /* the loop; see 'vemit' */
@@ -622,6 +623,7 @@ V_FUNC int vtypeof (const TValue *o);
 V_FUNC int vnewtype (TRFact *f, int tag);
 V_FUNC VR vkval (VC *V, const TValue *o);
 V_FUNC VR vphinum (VC *V, VR a, VR b, VR ta, VR tb, int blk);
+V_FUNC int vfull (VC *V, const char *why);
 V_FUNC int voptty (const VC *V, VR r);
 V_FUNC int vrange (const VC *V, VR r);
 V_FUNC int vjoin (int a, int b);
