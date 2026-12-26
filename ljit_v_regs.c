@@ -80,7 +80,8 @@ static void vmark (VC *V, VR *stack, VR v, int need) {
   }
 }
 
-/* the ways of an exact phi are exact, too, as what 'vextreme' chooses from, and so is an item whose tag is needed */
+/* the ways of an exact phi are exact, too, as what 'vextreme' chooses from, and so is an
+   item whose tag is needed */
 static void vexacts (VC *V) {
   int more, op;
   VR r;

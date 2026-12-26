@@ -22,7 +22,7 @@ Speed against LuaJIT 2.1: geomeans of wall time, above 1 means faster. A cloud m
 
 So the goal, 1.0x LuaJIT, is reached on each of the sets, but not on every program. The 178 programs are these and 35 more, which are not in the tree (1.56 and 1.49). All print the same as stock Lua.
 
-`jit-next2` has the optimizer of the first two rounds, `jit-next3` another one (below) in its place: numeric programs take 0.86 of the time, everyday ones 0.99. The state in the table is not the last one: what came after it was measured in instructions, or only simplified.
+`jit-next2` has the optimizer of the first two rounds, `jit-next3` another one (below) in its place: numeric programs take 0.84 of the time, everyday ones 0.98. The table shows an earlier state, 33893f3b. 289a1347, measured in the same way, takes 0.99 of its time: 1.41 times LuaJIT's speed over the 178 programs (`jit-next2`: 1.29), and 150 are faster. On 24 other programs, which nobody has looked at while working on the JIT, numeric ones run at 1.15 times LuaJIT's speed (`jit-next2`: 0.93) and everyday ones at 1.55 times (`jit-next2`: 1.62, so there it is still 5% ahead).
 
 Not measured again since 2026-12-23: the i9-14900K, and peak memory (then 1.4 times stock's, 1.2 times LuaJIT's). `bench/run.sh` gives the tables per program (`bench/results/`).
 
