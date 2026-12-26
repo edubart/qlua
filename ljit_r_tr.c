@@ -2245,11 +2245,15 @@ static int learnown (lua_State *L, TRVer *v, const TRGuard *g, uint64_t why,
   }
   if (ty) f->slot |= (short)(1 << ty);
   if (tag >= 0) f->nc = 0x100u | (uint32_t)tag;
-  if (tmp && !(why & OWN_ANY) && (GET_OPCODE(*(const Instruction *)key) == OP_GETFIELD ||
-              GET_OPCODE(*(const Instruction *)key) == OP_GETTABUP ||
-              GET_OPCODE(*(const Instruction *)key) == OP_SELF)) {
-    if (tag >= 0 && vnewtype(f, tag)) return 1;  /* (see 'vanyfield') */
-    bit = OWN_SET;
+  if (tmp && !(why & OWN_ANY)) {
+    OpCode op = GET_OPCODE(*(const Instruction *)key);
+    int isnew = tag >= 0 && vnewtype(f, tag);
+    if (op == OP_GETFIELD || op == OP_GETTABUP || op == OP_SELF) {
+      if (isnew) return 1;  /* (see 'vanyfield') */
+      bit = OWN_SET;
+    }
+    else if ((op == OP_GETTABLE || op == OP_GETI) && isnew && (f->here & OWN_AGAIN))
+      return 1;  /* (see 'vitem') */
   }
   bit = (f->here & bit) == 0 ? bit : (f->here & OWN_AGAIN) == 0 ? OWN_AGAIN : OWN_STUCK;
   if (f->here & bit) return 0;

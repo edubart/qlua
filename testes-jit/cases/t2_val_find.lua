@@ -31,6 +31,11 @@ local function tree (i) return shape(i, i % 2 == 0 and {key = i} or nil, i) end
 
 run("integers", hot, sum, int, none)
 run("floats", hot, sum, function(i) return shape(i + 0.5, nil, i) end, none)
+run("either number", hot, sum, function(i) return shape(i * 0.5, nil, i) end,
+    function(ts) ts[3] = shape(7, nil, 4) end)
+run("numbers, then a string", hot, "last = o.key " .. sum,
+    function(i) return shape(i % 3 == 0 and i or i + 0.5, nil, i) end,
+    function(ts) ts[3] = shape("7", nil, 4) end)
 run("strings", hot, "last = o.key s = s + #o.key ", function(i) return shape("k" .. i, nil, i) end, none)
 run("long strings", hot, "last = #o.key s = s + #o.key ",
     function(i) return shape(("k"):rep(i % 2 == 0 and 50 or 5), nil, i) end, none)
@@ -106,6 +111,8 @@ local function store (body, ...)
   return r
 end
 run("the same", store, "s = s * 0.5 + o.key o.key = i s = s + o.key ")
+run("either number stored", store, "s = s * 0.5 + o.key o.key = i * 0.5 s = s + o.key o.key = i s = s * 0.5 + o.key + o.key // 2 p.key = i + 0.5 s = s + o.key ")
+run("either number by another name", store, "s = s * 0.5 + o.key p.key = i s = s + o.key p.key = i + 0.5 s = s + o.key // 1 ")
 run("alias", store, "s = s * 0.5 + o.key p.key = i s = s + o.key ")
 run("known node", store, "local q = {key = i, w = i} for j = 1, 2 do s = s * 0.5 + o.key q.key = j ts[1].key = q.key s = s + o.key + q.key end ")
 run("by a variable", store, "s = s * 0.5 + o.key p[k] = i s = s + o.key ", "key")
@@ -164,3 +171,32 @@ for i = 1, 200 do root = insert(root, i * 37 % 211) end
 local s = 0
 for _ = 1, 3 do for i = 1, 200 do s = s + (depth(root, i) or 0) end end
 print("tree", root.height, s)
+
+-- items that are a table (a number) or nil, in the array part or not, and what comes later
+do
+  local function items (name, far, val, use, late)
+    local f = load("local t, far, n = ... local s = 0.0 for i = 1, n do local v = t[i % 9 + far] " ..
+                   "if v then " .. use .. " else s = s + 1 end end return s")
+    local t = {}
+    for i = 0, 8, 2 do t[i + far] = val(i) end
+    for _ = 1, 6 do f(t, far, 60) end
+    local s = f(t, far, 60)
+    late(t, far)
+    print(name, s, pcall(f, t, far, 61))
+  end
+  local function list (i) return {i, i * 2, i * 3} end
+  local each = "for _, x in ipairs(v) do s = s * 0.5 + x end"
+  for _, far in ipairs{1, 1000} do
+    items("lists", far, list, each, none)
+    items("lists, then more", far, list, each, function(t) t[far + 3] = {5.5, "6", 7} end)
+    items("lists, then a string", far, list, "s = s * 0.5 + #v", function(t) t[far + 3] = "text" end)
+    items("lists, then a number", far, list, "s = s * 0.5 + #v", function(t) t[far + 4] = 5 end)
+    items("lists, then inherited", far, list, each,
+          function(t) setmetatable(t, {__index = function(_, i) return {i} end}) end)
+    items("numbers", far, function(i) return i + 0.5 end, "s = s * 0.5 + v", none)
+    items("integers, then floats", far, function(i) return i end, "s = s * 0.5 + v",
+          function(t) t[far + 3] = 2.5 end)
+    items("integers, then true", far, function(i) return i end, "s = s * 0.5 + (v == true and 9 or v)",
+          function(t) t[far + 3] = true end)
+  end
+end

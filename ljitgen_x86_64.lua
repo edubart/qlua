@@ -95,7 +95,7 @@ end
 -- have all registers in their slots.  (Failed assertions do not return)
 local callers = { "^t2_fcall[12mp]_", "^t2_fmodp_", "^t2_vcall[2mf]_5_", "^tm_LEN$", "^tm_len_5_", "^tm_newt_5_", "^tm_sub_5_", "^tm_vfast_", "^tm_vstr", "^tm_vsub_", "^tm_CALL__", "^tm_CONCAT$", "^tm_L[TE]__",
                   "^tr_deopt$", "^t2_probe$", "^tr_real$", "^tr_gcstep$",
-                  "^tr_moreroom$", "^tm_grow_", "^tm_vset_", "^tm_vset[sv]_", "^tm_vlen_", "^tr_pushpc$",
+                  "^tr_moreroom$", "^tm_grow_", "^tm_vset_", "^tm_vset[svw]_", "^tm_vgetw_", "^tm_vlen_", "^tr_pushpc$",
                   "^tm_lid_", "^tm_vbaru_" }
 local function hasi5 (name)
   name = name:gsub("^t2_fcvt_%d", ""):gsub("^(tm_%a[gs]etf)_%d", "%1")
