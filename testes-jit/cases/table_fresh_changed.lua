@@ -21,20 +21,23 @@ local forms = {
   "return {a = 1, x = o.x, b = {i}, c = 'fresh-CHUNK'}",
   "return {x = 1 + o, new_CHUNK = 'fresh', b = u, c = v}",
   "return {x = o.x, b = 6, c = nil}",
+  "return {b = 6, c = o.n}",
+  "return {b = 6, c = o.n, new_CHUNK = v}",
 }
 local N <const> = 12
 for nf, form in ipairs(forms) do
   for _, name in ipairs(names) do
     collectgarbage "incremental"
     local on = 0   -- (the event comes at this call)
-    local function event()
+    local function event(_, key)
       on = on - 1
-      if on ~= 0 then return 1 end
+      local r = key ~= "n" and 1 or nil
+      if on ~= 0 then return r end
       for n = 1, 20 do
         local k, t = debug.getlocal(2, n)
         if k == "(temporary)" and type(t) == "table" then events[name](t, n) break end
       end
-      return 2
+      return r and 2
     end
     local o = setmetatable({}, {__index = event, __add = event})
     local id = nf .. name

@@ -33,6 +33,9 @@ for k = 1, 25 do
   try("variable", "{aK = 1, bK = x, cK = i, dK = 3} !eK=i;", k, 1, nil, 2, nil)
   try("variable always", "{aK = 1, bK = x, cK = i, dK = 3} !eK=i;", k, nil, nil)
   try("taken away", "{aK = 1, bK = true, cK = i} !cK=nil; !fK=i; !gK=2; !bK=i;", k, 1, 1)
+  try("last", "{aK = 1, bK = true, cK = x} !fK=i; !gK=2;", k, 1, nil, 1, nil)
+  try("last always", "{aK = 1, bK = true, cK = i, dK = 2, eK = i, fK = x} !gK=i; !hK=2; !iK=3;",
+      k, nil, nil)
   try("two", "{aK = x, bK = i, cK = x} !dK=i; !eK=i;", k, nil, 1, nil)
   try("eight", "{aK = 1, bK = x, cK = i, dK = 3, eK = x, fK = 1} !gK=i; !hK=1; !iK=2;", k,
       1, nil, nil)
