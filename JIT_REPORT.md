@@ -26,7 +26,7 @@ So the goal, 1.0x LuaJIT, is reached on each of the sets, but not on every progr
 
 Not measured again since 2026-12-23: the i9-14900K, and peak memory (then 1.4 times stock's, 1.2 times LuaJIT's). `bench/run.sh` gives the tables per program (`bench/results/`).
 
-- **Size**: 22,049 lines in `ljit*.c` and `ljit*.h`, without the generated `ljit_stencils.h` and what only test builds contain (`ljit_v_test.c`, `ljit_r_mutate.c`). The limit is twice Lua's core, 45,128.
+- **Size**: 22,242 lines in `ljit*.c` and `ljit*.h`, without the generated `ljit_stencils.h` and what only test builds contain (`ljit_v_test.c`, `ljit_r_mutate.c`). The limit is twice Lua's core, 45,128.
 - **Compiling**: tier 1 compiles a function after 64 calls or loop turns, tier 2 a loop or function after 1024 more. A region gets a new version when one check has failed once for each 512 bytes of its code, twice as often with each version before it, 32 times at least, and in one of 32 entries (`worthwhile` in `ljit_v_learn.c`).
 
 ## Goal and rules
@@ -124,7 +124,7 @@ Known differences in behaviour. All are harmless for ordinary programs; every ne
 - A nesting level Lua to C to Lua needs 40-120 bytes more C stack.
 - Each state reserves 32 MB of addresses near the executable. There is room for about 120 states (60 without PIE); others run in the interpreter until one is closed.
 - A state holds at most 24 MB of compiled code. Functions compiled later stay in the interpreter. A function with thousands of loops gets tier 2 only for the first ones that get hot.
-- If a process gives up the right to make memory executable after the first compilation (`PR_SET_MDWE`, a seccomp filter on `mprotect`), the next compilation can crash it. Given up earlier, the JIT stays off.
+- If a process gives up the right to make memory executable after the first compilation (`PR_SET_MDWE`, a seccomp filter on `mprotect`), what is compiled stays in use and nothing more is compiled. Given up earlier, the JIT stays off.
 - The JIT needs 64-bit integers and doubles; `LUA_32BITS` needs `JIT=0`.
 
 *Machines*
@@ -142,8 +142,8 @@ Bugs of stock Lua 5.5 are the same here: they are reported upstream, not fixed i
 `testes-jit/check.sh` (about 3 minutes on 16 CPUs) and `check.sh --full` (10 to 15). The full check has:
 
 - the upstream suite with everything compiled, with an exit after every instruction and with the JIT off, also with assertions, sanitizers and a stack that moves at every chance;
-- about 790 Lua programs compared with stock Lua (`testes-jit/run.sh`: 741 cases of the JIT, and a suite with libraries of other authors), without the JIT, with tier 1 only and with both tiers; the suite and the cases of that time ran 96% of the lines of stock's C code;
-- tens of thousands of generated programs from 81 generators, some without debug information;
+- about 800 Lua programs compared with stock Lua (`testes-jit/run.sh`: 753 cases of the JIT, and a suite with libraries of other authors), without the JIT, with tier 1 only and with both tiers; the suite and the cases of that time ran 96% of the lines of stock's C code;
+- tens of thousands of generated programs from 82 generators, some without debug information;
 - mutation testing: each of the about 450 guards and decisions is removed once, and a test must notice (known exceptions: `KNOWN` in `mutate.sh`);
 - checks of regions while they run (`ljit_v_test.c`): each value that is used again, and each tag, layout and bound that a region relies on, is compared with memory by plain C;
 - checks of regions that fail on purpose (`LUA_JIT_FORCE`, test builds only), so that exits are taken which a program hardly ever takes;
