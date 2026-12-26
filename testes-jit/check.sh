@@ -18,7 +18,8 @@
 # all steps run at the same time, their jobs sharing one CPU each of GATE_CPUS
 # (default 16-31; pool.sh).  One line per step as it ends, logs in
 # .build/check/; exit status 1 if any step failed.
-# CC=clang in the environment: the same with clang.
+# CC=clang in the environment: the same with clang.  NOFUZZ=1:
+# a minute of all generators (fuzzall.sh) in place of a batch of each.
 set -u
 export CC=${CC:-gcc}
 HERE=$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)
@@ -49,6 +50,7 @@ T0=$(date +%s%N); STMO=${STEP_TIMEOUT:-$((FULL ? 3600 : 300))}
 # $LOG/NAME.log, then print one line and add it to $LOG/steps
 step() {
   local name=$1; shift
+  case ${NOFUZZ:+$name} in fuzz-*|corohost|strip|strip-force) return ;; esac
   { local rc st out t0=$(date +%s%N)
     timeout -k 5 "$STMO" bash -c '"$@"' _ "$@" > "$LOG/$name.log" 2>&1; rc=$?
     case $rc in 0) st=PASS ;; 124|137) st=TIMEOUT ;; *) st=FAIL ;; esac
@@ -110,7 +112,7 @@ fuzz() {       # GEN SEEDS [MODES]: fuzz.sh against stock with the release binar
   [ -n "${3:-}" ] && m=(--mode "$3")
   "$HERE/fuzz.sh" "${g[@]}" --seeds "$2" --lua "$HERE/.build/check/lua" --stock "$STOCK" "${m[@]}" "${@:4}"
 }
-strip() {      # SEEDS MODES GEN...: the same without debug information
+nodebug() {    # SEEDS MODES GEN...: the same without debug information
   local g rc=0
   for g in "${@:3}"; do fuzz "$g" "$1" "$2" --strip --out "$HERE/.build/fuzz-strip-$g" || rc=1; done
   return $rc
@@ -139,7 +141,7 @@ BASE=${FUZZ_BASE:-$((RANDOM * 32768 + RANDOM + 100000))}
 [ $FULL = 0 ] || export FUZZ_NOTEMPS=1
 from() { echo "$BASE..$((BASE + $1 - 1))"; }  # N: that many seeds, --full
 
-export -f corohost rpalloc asynchook dump1 dumpcheck fuzz strip force runjobs
+export -f corohost rpalloc asynchook dump1 dumpcheck fuzz nodebug force runjobs
 export SRC HERE REL STOCK CPUS NCPU
 
 # the builds; if one fails, the gate step reports it
@@ -175,6 +177,7 @@ else
     step run-ltests "$HERE/run.sh" --self --mode def,thr0,exit --lua "$HERE/.build/ltests/lua" --out "$HERE/.build/run-ltests"
   step decide pooljob "$HERE/decide.sh" --lua "$REL/lua"
   step recover pooljob "$HERE/recover.sh" --lua "$REL/lua"
+  [ -z "${NOFUZZ:-}" ] || step fuzzall "$HERE/fuzzall.sh" --stock "$STOCK" --mode thr0,def,r1
   fi
   if [ $FULL = 1 ]; then
     ASAN_OPTIONS=detect_leaks=0 step rpalloc-san rpalloc san 3 -O1 \
@@ -229,7 +232,7 @@ else
     step fuzz-open fuzz open $(from 1000)
     step fuzz-dead fuzz dead $(from 1000)
     step fuzz-temps fuzz temps $(from 1000) def,thr0,exit,r0,r1
-    step strip strip $(from 1000) thr0,exit,r1 t2 temps reg slot live open mix
+    step strip nodebug $(from 1000) thr0,exit,r1 t2 temps reg slot live open mix
     step force "$HERE/run.sh" --stock "$STOCK" --mode force,force --lua "$HERE/.build/check/lua" --out "$HERE/.build/force"
     for g in ltests asan; do
       [ -x "$HERE/.build/$g/lua" ] && step "force-$g" "$HERE/run.sh" --self --mode force --lua "$HERE/.build/$g/lua" --out "$HERE/.build/force-$g" "$HERE/cases"
@@ -276,7 +279,7 @@ else
     step fuzz-live fuzz live 1..300
     step fuzz-dead fuzz dead 1..200
     step fuzz-temps fuzz temps 1..500 def,thr0,exit,r0,r1
-    step strip strip 1..150 thr0,r1 t2 temps reg slot live open mix
+    step strip nodebug 1..150 thr0,r1 t2 temps reg slot live open mix
     step strip-cases "$HERE/run.sh" --strip --stock "$STOCK" --mode thr0 --lua "$HERE/.build/check/lua" --out "$HERE/.build/strip-cases" "$HERE/cases"
     step force "$HERE/run.sh" --stock "$STOCK" --mode force --lua "$HERE/.build/check/lua" --out "$HERE/.build/force" \
       $(ls "$HERE"/cases/[!_]*.lua | grep -vE '_audit_|/(call_tailn|t2_rec|tr_inl_c[a-z]*|tr_collect_slots)\.lua$')  # (_audit_: they compile a lot: --full; the others: sizes of memory, objects collected earlier)

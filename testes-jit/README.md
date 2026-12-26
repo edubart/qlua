@@ -6,11 +6,13 @@ One entry point:
 |---|---|---|
 | `testes-jit/check.sh` | quick check, run after every change | 3 min on 16 CPUs |
 | `testes-jit/check.sh --full` | at a milestone; its fuzz seeds are new in every run (`FUZZ_BASE=N` repeats one) | 10 to 15 min on 16 CPUs |
-| `testes-jit/port.sh ARCH` | a port (arm64, riscv64), cross-compiled, under qemu-user: the Lua tests (but for `late*.lua`, too slow there), pinned decisions, upstream files, hooks, 100 fuzz seeds per generator, the code verifiers, against stock Lua; its header says what it leaves out | 5 min on 8 CPUs |
+| `testes-jit/port.sh ARCH` | a port (arm64, riscv64), cross-compiled, under qemu-user: the Lua tests (but for `late*.lua`, too slow there), pinned decisions, upstream files, hooks, a minute of generated programs, the code verifiers, against stock Lua; its header says what it leaves out | 5 min on 8 CPUs |
 | `testes-jit/port.sh windows` | 64-bit Windows: built by MinGW GCC, run by wine, all Lua tests and the rest against stock Lua for Windows; its header says what it leaves out | 1 min; the first time 2 |
 | `CC=clang testes-jit/check.sh [--full]` | the same checks with clang on amd64, against stock Lua built by clang (`.build/stock-clang`): the order in which C evaluates arguments shows in a few error messages.  `CC=clang testes-jit/port.sh arm64`: the port. On riscv64 clang has no `preserve_none`, and builds the interpreter | as above |
 | `testes-jit/port.sh --quick ARCH` | between two full runs of a port: the build, the stencils, a quarter of the cases (another one each time), some fuzz seeds | under 1 min |
 | `CC=clang testes-jit/check.sh --light` | the same for clang | under 1 min |
+| `testes-jit/fuzzall.sh [SECONDS]` | generated programs: three new ones of every generator at a time, until the time is up (default one minute, thousands of programs) | 1 min |
+| `NOFUZZ=1 testes-jit/check.sh` | the quick check with `fuzzall.sh` in place of a batch of each generator | about 2 min |
 | `testes-jit/soak.sh [MINUTES]` | generated programs with new seeds, on CPU time that nobody else wants; failures in `.build/soak/FAILED` | runs beside the work |
 | `testes-jit/hw.sh` | first run on a real arm64 or riscv64 machine (see below) | a few min |
 

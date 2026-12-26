@@ -114,6 +114,7 @@ function M.instrs (path)
     end
   end
   p:close()
+  if next(secs) == nil then return nil end  -- (no disassembly)
   return function (sec) return secs[sec] end
 end
 

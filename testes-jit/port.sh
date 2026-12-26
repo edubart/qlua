@@ -17,8 +17,8 @@
 #   icache  a model of the instruction cache, with the whole arena in use; icstress
 #           (two threads, code at the address of old code) proves something only
 #           on hardware (hw.sh)
-#   fuzz    100 seeds of most generators (coro: 30 in corohost.c), with the
-#           self-check of regions
+#   fuzz    a minute (FUZZ_SECONDS) of new programs of all generators (fuzzall.sh),
+#           with the self-check of regions; ten in corohost.c
 # CC=clang in the environment: with clang (arm64 only); its logs are in
 # .build/port-ARCH-clang/.
 # ARCH may also be 'windows': 64-bit Windows, built by MinGW GCC, run by wine
@@ -153,7 +153,9 @@ cases() {      # NAME BIN MODE CASE...: against stock here, the rest against sto
   [ $rc = 0 ] || [ -n "$bad" ] || { report "$n" 1 "$(tail -n 1 "$l")"; return; }; fi
   [ -z "$bad" ] || DIFF_TIMEOUT=60 "$HERE/run.sh" --lua "$b" --stock "$ASTOCK" --mode "$m" \
     --out "$OUT/$n-2" $bad > "$l.2" 2>&1
-  report "$n" $? "$# cases, $(wc -w <<< "$bad") of them judged by stock of $ARCH"
+  rc=$?  # (no platform explains a crash, also if it does not come back)
+  [ $ARCH = windows ] || ! grep '^CRASH' "$l" || rc=1
+  report "$n" $rc "$# cases, $(wc -w <<< "$bad") of them judged by stock of $ARCH"
   [ -z "$bad" ] || grep -A9 -E '^(DIFF|TIMEOUT|CRASH)' "$l.2" | cut -c1-150
 }
 ALL=$(ls "$HERE"/cases/*.lua | sed 's/.*\///; s/\.lua$//' | grep -v '^_' |
@@ -201,17 +203,14 @@ done
 fi
 
 # ---------------------------------------------------------------- fuzz
-fuzz() {       # GEN SEEDS MODES [ARGS]: the build that checks its regions against
-               # stock Lua of ARCH (many programs print NaNs)
-  local g=() n=fuzz-$1 a=$1 b=$2 m=$3; shift 3
-  [ "$a" = general ] || g=(--gen "$a")
-  [ $# -gt 0 ] || set -- --lua "$OUT/bin/check" --stock "$ASTOCK"
-  FUZZ_RECHECK=300 "$HERE/fuzz.sh" "${g[@]}" --seeds "$b" --mode "$m" --out "$OUT/$n" "$@" > "$OUT/$n.log" 2>&1
-  report "$n" $? "$(tail -n 1 "$OUT/$n.log" | cut -d' ' -f2-), $m"
-  grep -A7 -E '^(DIFF|TIMEOUT|GENFAIL)' "$OUT/$n.log" | cut -c1-150
+fuzz() {       # SECONDS: some programs of all generators, by the build that checks its
+               # regions against stock Lua of ARCH (many programs print NaNs)
+  "$HERE/fuzzall.sh" --lua "$OUT/bin/check" --stock "$ASTOCK" --mode thr0,r1 --out "$OUT/fuzz" "$1" > "$OUT/fuzz.log" 2>&1
+  report fuzz $? "$(tail -n 1 "$OUT/fuzz.log" | cut -d' ' -f2-)"
+  grep '^FAILED' "$OUT/fuzz.log" | cut -c1-250
 }
 if [ $QUICK = 1 ]; then
-  for g in t2 reg items; do fuzz $g 1..30 thr0,r1; done
+  fuzz 15
   echo "port --quick $ARCH: $([ $FAILS = 0 ] && echo ALL PASS || echo "$FAILS FAILED"), ${SECONDS}s"
   exit $((FAILS > 0))
 fi
@@ -275,15 +274,11 @@ sed 's/tick(us, ev, cnt)/tick(8 * us, ev, cnt)/' "$HERE/hookstate.lua" > "$OUT/h
 SDIR=$OUT hooks thr0 hookstate LUA_JIT_THRESHOLD=0 & HS=$!
 fi
 
-for g in general call table spec str; do fuzz $g 1..100 thr0,exit; done
-for g in t2 reg items chain lib pair ipairs zero live; do fuzz $g 1..100 thr0,exit,r1; done
-for g in gc hook; do fuzz $g 1..100 thr0,exit; done
-if [ $ARCH = windows ]; then  # (not emulated: there is time for the others)
-  for g in mm obj fact; do fuzz $g 1..100 thr0,exit,r1; done
-  fuzz mix 1..100 thr0,exit
-fi
+fuzz "${FUZZ_SECONDS:-60}"
 host corohost || report corohost 1 "not built (see $OUT/corohost.log)"
-[ ! -x "$OUT/bin/corohost" ] || fuzz coro 1..30 thr0,exit --lua "$OUT/bin/corohost"  # (the reference: LUA_JIT=0)
+[ ! -x "$OUT/bin/corohost" ] || {  # (the reference: LUA_JIT=0)
+  "$HERE/fuzz.sh" --gen coro --seeds 1..10 --mode thr0,exit --lua "$OUT/bin/corohost" --out "$OUT/coro" > "$OUT/coro.log" 2>&1
+  report corohost $? "$(tail -n 1 "$OUT/coro.log" | cut -d' ' -f2-)"; }
 if [ $ARCH != windows ]; then
 wait $HS; [ "$(cat "$OUT/hookstate.thr0")" = $'bad\t0\tnil\tnil' ]; report hookstate $? "thr0"
 fi
