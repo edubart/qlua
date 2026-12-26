@@ -83,6 +83,21 @@ do
   run("in a loop, a number", f, shape(1, 77, 5), a, 20)
 end
 
+-- a store makes an integer a float, or back, before it is read again
+do
+  local function f (o, p, n)
+    local s = 0.0
+    for i = 1, n do
+      s = s * 0.5 + p.key
+      o.key = i * 0.5
+    end
+    return s
+  end
+  local function new (i, k) return i % 2 == 0 and {key = k} or {w = 1, key = k} end
+  for i = 1, 60 do f(new(2, i), new(i, i), 20) end
+  for i = 1, 4 do local o = new(2, 7); print("another number", f(o, o, 9)) end
+end
+
 -- a tree whose nodes get their children in either order
 local function insert (t, k)
   if not t then return {key = k, height = 1} end

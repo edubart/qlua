@@ -1426,6 +1426,43 @@ JIT_STENCIL(nm##_5_##t) {  \
   VFIND(vfindp, t, , gnode(h, jit_hashmod(h, point2uint(key))),  \
         keytt(n) == JIT_U32(B))
 EACHR(VFINDS)
+/* the same for the short string PC0 with hash KO */
+#define VFINDK(t)  \
+JIT_STENCIL(vfindk_5_##t) {  \
+  const Table *h = PH(t);  \
+  const Node *n;  \
+  for (n = MAINPOS(h, JIT_U32(KO));  \
+       jit_unlikely((uint64_t)(uintptr_t)keyval(n).gc != JIT_U64(PC0) || !keyisshrstr(n));  \
+       n += gnext(n))  \
+    if (gnext(n) == 0) { I(5) = JIT_U64(PC1); JIT_NEXT(); }  \
+  I(5) = (lua_Integer)(uintptr_t)gval(n);  \
+  JIT_NEXT(); }  \
+/* I5 = 0 if the value at I5 is a nil, and the table without a metatable; 1 if its tag is  \
+   B; else it goes to slot RA (a nil: as an absent key) and X0 */  \
+JIT_STENCIL(vatis_5_##t) {  \
+  const TValue *v = (const TValue *)(uintptr_t)I(5);  \
+  TValue *r = JIT_vRA;  \
+  if (jit_likely(JIT_EQ8(rawtt(v), B))) { I(5) = 1; JIT_NEXT(); }  \
+  if (jit_likely(ttisnil(v) && (PH(t)->metatable == NULL || JIT_MUTATED("t2.val.atmeta")))) {  \
+    I(5) = 0; JIT_NEXT();  \
+  }  \
+  r->value_ = v->value_; settt_(r, ttisnil(v) ? LUA_VABSTKEY : rawtt(v));  \
+  T2_X0IF(1, "t2.val.atis")  \
+  JIT_NEXT(); }
+EACHR(VFINDK)
+/* the value at register t has the tag B (vattage: with bit 4), or as before */
+#define VATTAG(nm,t,SAME)  \
+JIT_STENCIL(nm##_##t) {  \
+  const TValue *v = (const TValue *)(const void *)PH(t);  \
+  TValue *r = JIT_vRA;  \
+  if (jit_likely(SAME)) JIT_NEXT();  \
+  r->value_ = v->value_; settt_(r, rawtt(v));  \
+  T2_X0IF(1, "t2.val.attag")  \
+  JIT_NEXT(); }
+#define VATTAGS(t)  \
+  VATTAG(vattag, t, JIT_EQ8(rawtt(v), B))  \
+  VATTAG(vattage, t, (lu_byte)(rawtt(v) | 0x10) == (lu_byte)JIT_U32(B))
+EACHI(VATTAGS)
 /* the index (register n plus SC, or SC) is one of the array part of the table */
 #define VBND(nm,u,t)  \
 JIT_STENCIL(vbnd_##nm##_##t) {  \
