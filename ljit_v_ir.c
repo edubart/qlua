@@ -599,7 +599,7 @@ static VR vouter (VC *V, VR r, int want) {
   VR k;
   if (ISK(r) || VI(r)->ty != TY_INT || o == NULL) return r;
   for (k = V->chain[VO_IS]; k; k = VI(k)->prev)
-    if (VI(k)->a == r && vdom(V, VI(k)->block, V->st.block)) return VI(k)->b;
+    if (VI(k)->a == r && VI(k)->k == 0 && vdom(V, VI(k)->block, V->st.block)) return VI(k)->b;
   if (!want || !V->cur || V->bl[VI(r)->block].loop || !ttisinteger(o) || ivalue(o) <= 0 ||
       (f && (f->failed & FAILED_OTHER))) return r;
   k = vkint(V, ivalue(o));

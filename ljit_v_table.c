@@ -656,8 +656,8 @@ static VR vfound (VC *V, VR t, VR key, int ty) {
     if (luaJ_mutated("t2.val.findguard")) P.guard = 0;
   }
   r = vreadat(V, &P, ty);
-  if (!opt && ty == TY_TAB && !vdom(V, VI(P.guard)->block, VI(r)->block)) {
-    /* loaded before a test for nil: what is read from it stays behind this check */
+  if (!opt && ty == TY_TAB && (r < P.guard || !vdom(V, VI(P.guard)->block, VI(r)->block))) {
+    /* loaded before this check, maybe as nil: what is read from it stays behind it */
     VR q = append(V, VO_SOME, TY_TAB, r, 0, 0, 0, V->st.block);
     V->ex[q] = V->ex[r]; r = q;
   }
