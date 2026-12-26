@@ -2,6 +2,18 @@
 ** $Id: ljit_v_table.c $
 ** The region compiler (ljit_v.h): arrays, fields and upvalues
 ** See Copyright Notice in lua.h
+**
+** Each access has three steps:
+**   1. where: the PLACE of an item ('vitemat'), a field ('vfieldplace': as in the table
+**      that was seen, with a check that this one is laid out like it) or an upvalue;
+**   2. what: a check that the value there has the type that was seen ('vitemchk' for all
+**      items of a loop at once or for one, 'vcheckat' for the others);
+**   3. 'vreadat' or 'vwriteat', which need that check: it is the place's 'guard'.
+** What had other layouts is searched by its name ('vfound'), and what had several types
+** goes by way of a slot, with its tag ('vany', 'vsetany').
+**   Memory is of several kinds (VK_*), and the state has a version of each: a load of
+** the same place in the same version is the same value.  A store makes a new version
+** of the kinds that it may change ('vwrite', 'vtagged').
 */
 
 #define ljit_v_table_c
