@@ -1,4 +1,3 @@
--- decide: entries 1968; deopts 0;
 -- a loop with more calls than can be inlined: those of the loop inside come
 -- first (point t2.inl.inner: else they are real calls, which enter regions)
 local function add(x) return x + 1 end

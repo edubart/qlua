@@ -3,9 +3,8 @@
 ** Copy-and-patch JIT, tier 2: the value compiler (included by ljit_r_tr.c)
 ** See Copyright Notice in lua.h
 **
-** A second optimizer for regions of numbers, arrays, fields and calls of Lua
-** functions that it can inline; all others, and those
-** where one of its checks failed, get the one of ljit_r_tr.c.
+** It compiles a region: a loop, or a function's body, with the Lua functions that it
+** can inline.
 **
 ** The data: one flat table 'ir' of numbered values, checks and stores.  Each has
 ** an operation, a type and operands, which are numbers of others.  A slot of Lua
@@ -251,7 +250,6 @@ typedef struct VScan {
   unsigned char *nlocal;  /* 'vnlocal' */
   int *lend;           /* the last instruction of the loop from here: other jumps
                           back go to that jump */
-  int ctx;             /* its code in 'R->code', for those of tier 1, or 0 */
 } VScan;
 
 typedef struct VOb {   /* an object */
@@ -320,10 +318,10 @@ typedef struct VC {
   int top;             /* the slots of all frames */
   int level;           /* is a function inlined in itself? */
   int room, mm;        /* the slots that stock Lua would ask for; is a metamethod inlined? */
-  int alias;           /* 'aliases' */
+  int alias;           /* 'valiases' */
   int redo;            /* a loop to begin again: it changes more than was known */
   unsigned char *t1;   /* [pc - h] of the region's function: is a VO_T1 */
-  int allt1, refused;  /* the last instruction needs one */
+  int refused;  /* the last instruction needs one */
   VR chain[VO_MAX];
   VState st; int dead;
   int cur, floor, at;  /* the loop; see 'vemit' */
@@ -355,6 +353,23 @@ typedef struct VC {
 #define ISNUM(r)	(V->ir[r].ty <= TY_FLT || V->ir[r].ty == TY_MIX)
 #define ISPTR(ty)	((ty) == TY_TAB || ((ty) >= TY_STR && (ty) < TY_BOOL))
 #define KINT(r)	((lua_Integer)V->kv[V->ir[r].k])
+
+/* is the integer 'i' exact as a float, as all others up to it? */
+static int fitsf (lua_Integer i) {
+  const lua_Unsigned m = (lua_Unsigned)1 << 53;
+  return m + l_castS2U(i) <= 2 * m || luaJ_mutated("t2.cmp.fitk");
+}
+
+/* may an upvalue of the function be a slot of the region's frame?  Only if it makes
+   closures over its variables: 'lua_upvaluejoin' gives a closure no variable that no
+   closure has */
+static int valiases (const Proto *p) {
+  int k, j;
+  for (k = 0; k < p->sizep; k++)
+    for (j = 0; j < p->p[k]->sizeupvalues; j++)
+      if (p->p[k]->upvalues[j].instack) return !luaJ_mutated("t2.upv.alias");
+  return 0;
+}
 
 static lua_Number knum (VC *V, VR r) {
   lua_Number x; memcpy(&x, &V->kv[VI(r)->k], sizeof(x)); return x;
@@ -397,8 +412,8 @@ static lua_Number knum (VC *V, VR r) {
 /* the registers that 'i' reads */
 static uint64_t vuses (Instruction i) {
   OpCode op = GET_OPCODE(i);
-  int m = regargs(i), a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B);
-  uint64_t u = 0;
+  int a = GETARG_A(i), b = getarg(i, POS_B, SIZE_B), c = getarg(i, POS_C, SIZE_C);
+  uint64_t rc = GETARG_k(i) ? 0 : VBIT(c);
   switch (op) {
     case OP_CALL: case OP_TAILCALL: return b ? VSPAN(a, b) : VFROM(a);
     case OP_RETURN: return b ? VSPAN(a, b - 1) : VFROM(a);
@@ -408,8 +423,13 @@ static uint64_t vuses (Instruction i) {
     case OP_TFORPREP: case OP_TFORCALL: return VSPAN(a, 4);
     case OP_TFORLOOP: return VBIT(a + 3);
     case OP_RETURN1: case OP_TBC: case OP_ERRNNIL: return VBIT(a);
-    case OP_GETVARG: return VBIT(b) | VBIT(GETARG_C(i));
-    case OP_SELF: return VBIT(b);
+    case OP_GETVARG: case OP_GETTABLE: return VBIT(b) | VBIT(c);
+    case OP_SETTABUP: return rc;
+    case OP_SETTABLE: return VBIT(a) | VBIT(b) | rc;
+    case OP_SETI: case OP_SETFIELD: return VBIT(a) | rc;
+    case OP_EQ: case OP_LT: case OP_LE: return VBIT(a) | VBIT(b);
+    case OP_MOVE: case OP_GETI: case OP_GETFIELD: case OP_SELF: case OP_TESTSET:
+    case OP_UNM: case OP_BNOT: case OP_NOT: case OP_LEN: return VBIT(b);
     case OP_JMP: case OP_RETURN0: case OP_LOADI: case OP_LOADF: case OP_LOADK:
     case OP_LOADKX: case OP_LOADFALSE: case OP_LFALSESKIP: case OP_LOADTRUE:
     case OP_LOADNIL: case OP_GETUPVAL: case OP_GETTABUP: case OP_NEWTABLE:
@@ -417,11 +437,8 @@ static uint64_t vuses (Instruction i) {
     case OP_EXTRAARG: case OP_MMBIN: case OP_MMBINI: case OP_MMBINK: return 0;
     default: break;
   }
-  if (testAMode(op)) m &= ~1;
-  if (m & 1) u |= VBIT(a);
-  if (m & 2) u |= VBIT(b);
-  if (m & 4) u |= VBIT(GETARG_C(i));
-  return u;
+  if (op >= OP_ADDI && op <= OP_SHR) return VBIT(b) | (op >= OP_ADD ? VBIT(c) : 0);
+  return testAMode(op) ? 0 : VBIT(a);
 }
 
 /* the slots that have a new value, or none, after 'i' */
@@ -547,7 +564,7 @@ static const VScan *vscan (VC *V, const Proto *p, int h, int e) {
       S->set[L_(pc)] |= vsets(i);
       if (op == OP_SETTABLE || op == OP_SETI) S->kill[L_(pc)] |= 3 | VBIT(VK_NUM);
       else if (op == OP_SETUPVAL) S->kill[L_(pc)] |= (uint64_t)7 << VK_UPV(1) | VBIT(VK_UPNUM);
-      else if (SETSFIELD(i))
+      else if (op == OP_SETFIELD || op == OP_SETTABUP)
         S->kill[L_(pc)] |= VBIT(VK_FIELD(tsvalue(&p->k[GETARG_B(i)])));
     }
   }
@@ -706,13 +723,13 @@ static int vtypeof (const TValue *o) {
 }
 
 /* a field that is read had a value with this tag: a type that was not seen there? */
-static int vnewtype (TRFb *f, int tag) {
+static int vnewtype (TRFact *f, int tag) {
   TValue u;
   int is;
   settt_(&u, cast_byte(tag));
   is = 1 << (isabstkey(&u) ? TY_POS : vtypeof(&u));  /* (nil, but inherited) */
-  if (f->slot & is) return 0;
-  f->slot |= (short)is;
+  if (f->types & is) return 0;
+  f->types |= is;
   return 1;
 }
 
@@ -733,8 +750,8 @@ static void vbranch (VC *V, int cond, VR a, VR b, int *yes, int *no);
 static int vtop (VC *V, int to);
 
 /* what a failed check at 'key' (as in 'vwhy') has taught, or NULL */
-static const TRFb *vfact (const VC *V, const void *key) {
-  const TRFb *f = V->R->v->fb, *e = f + V->R->v->nfb;
+static const TRFact *vfact (const VC *V, const void *key) {
+  const TRFact *f = V->R->v->fact, *e = f + V->R->v->nfact;
   for (; f < e; f++) if (f->key == key) return f;
   return NULL;
 }
@@ -742,7 +759,7 @@ static const TRFb *vfact (const VC *V, const void *key) {
 /* the type to expect there when 'ty' was seen: a number of either type if a check for
    that one failed before, or for floats: integers among them seldom are all */
 static int vexpect (const VC *V, const void *key, int ty) {
-  const TRFb *f = ISNUMTY(ty) ? vfact(V, key) : NULL;
+  const TRFact *f = ISNUMTY(ty) ? vfact(V, key) : NULL;
   return f != NULL && (f->here & (1 << ty | 1 << TY_FLT)) ? TY_MIX : ty;
 }
 
@@ -857,12 +874,12 @@ static int vinslot (const VC *V, VR r, int s) {
          VI(r)->k == s;
 }
 
-/* is this a case for the old compiler: what a check of its own met, or one here that
-   failed again although it was changed? */
-static int vnolearn (const TRFb *f) {
+/* did the check fail again although it was changed (or it is a 'callee')?  Then the
+   instruction runs as in tier 1, or nothing is taken for granted */
+static int vnolearn (const TRFact *f) {
   OpCode op;
-  if (f->ty != FB_OWN) return 1;
-  if (f->ty == FB_OWN && ((uintptr_t)f->key & OWN_ANY)) return 0;  /* ('vnotany') */
+  if (f->callee) return 1;
+  if ((uintptr_t)f->key & OWN_ANY) return 0;  /* ('vnotany') */
   if (f->key && !((uintptr_t)f->key & (OWN_SLOT | OWN_WAY))) {
     op = GET_OPCODE(*(const Instruction *)f->key);
     if ((op == OP_SETTABLE || op == OP_SETI) && !(f->here & OWN_STUCK))
@@ -922,21 +939,21 @@ static int vslotsaw (const VC *V, int sn, int s) {
 /* the type that is expected of slot 's' at the start of era 'e', and the object: as a
    failed check has taught ('*f'), as before it, or else as seen; 0: none.  TY_OPT: '*opt'
    or nil */
-static int vsaw (const VC *V, int e, int s, void **ex, const TRFb **f, int *opt) {
+static int vsaw (const VC *V, int e, int s, void **ex, const TRFact **f, int *opt) {
   TR *R = V->R;
-  TRFb *g;
-  const TValue *o = s < R->nr ? frameval(R, s) : s2v(R->base + s);  /* (an inlined function's:
+  TRFact *g;
+  const TValue *o = frameval(R, s);  /* (an inlined function's:
                                       what a call of it left there; no dead objects, see
                                       'traversethread') */
   const void *key = vslotkey(V, V->er[e].snap, s);
   VR r;
   int ty, saw;
-  if ((*f = g = (TRFb *)(uintptr_t)vfact(V, key)) != NULL) {
+  if ((*f = g = (TRFact *)(uintptr_t)vfact(V, key)) != NULL) {
     TValue u;  /* (what was there when it failed) */
     if (vnolearn(g)) return 0;
-    settt_(&u, cast_byte(g->nc));
-    g->slot |= (short)(1 << vtypeof(&u));
-    if ((ty = *opt = voptseen(g->slot)) != 0) settt_(&u, vtags[ty]);
+    settt_(&u, cast_byte(g->tag));
+    g->types |= 1 << vtypeof(&u);
+    if ((ty = *opt = voptseen(g->types)) != 0) settt_(&u, vtags[ty]);
     *ex = (o && rawtt(o) == rawtt(&u) && iscollectable(o)) ? gcvalue(o) : NULL;
     if (ty) return TY_OPT;
     ty = vtypeof(&u);  /* (what failed may have been left there by others) */
@@ -944,7 +961,7 @@ static int vsaw (const VC *V, int e, int s, void **ex, const TRFb **f, int *opt)
   }
   for (; (r = V->er[e].old[s]) == 0 && e != 0; e = V->er[e].up) ;
   if (r == 0 || r == VDEAD || VI(r)->ty == TY_WAYS) {
-    if (s >= R->nr && (R->base + s >= R->L->stack_last.p || ttisnil(o)))
+    if (s >= R->p->maxstacksize && (o == NULL || ttisnil(o)))
       o = (V->f > 0 && VF->sc->p == R->p && s >= VF->off) ? frameval(R, s - VF->off) : NULL;
     ty = vtypeof(o);
     *ex = ty != 0 && (iscollectable(o) || ttislcf(o)) ? val_(o).p : NULL;
@@ -973,7 +990,7 @@ static int vsaw (const VC *V, int e, int s, void **ex, const TRFb **f, int *opt)
    they are asked for the first time */
 static VR vrd (VC *V, VState *q, int s) {
   VR r = q->s[s];
-  const TRFb *b;
+  const TRFact *b;
   void *ex;
   int e, ty, opt;
   if (r == VDEAD) { V->R->why = "v:dead"; return 1; }
@@ -1021,7 +1038,7 @@ static VR vrd (VC *V, VState *q, int s) {
     if (vinslot(V, r, s) && V->bl[VI(r)->block].era == e) return r;
   ty = vsaw(V, e, s, &ex, &b, &opt);
   if (ty == 0) {
-    const TValue *o = s < V->R->nr ? frameval(V->R, s) : NULL;
+    const TValue *o = frameval(V->R, s);
     int k = V->tmp ? V->tmp : 1;
     if (b == NULL || k >= VMAXSPARE) { V->R->why = "v:slot type"; return 1; }
     V->tmp = k + 1;
@@ -1055,12 +1072,12 @@ static VR vtmp (VC *V, VR g, int at, int ty, VR sn);
 static VR vnotany (VC *V, int s) {
   VR r = RDS(s), any = r, sn;
   const void *key = (const void *)(uintptr_t)(ADDR(VF->code + V->pc) | OWN_ANY);
-  const TRFb *f;
+  const TRFact *f;
   int ty = V->ity[r], j;
   if (VI(r)->ty != TY_WAYS || V->R->why) return r;
   if ((f = vfact(V, key)) != NULL) {
     TValue u;
-    settt_(&u, cast_byte(f->nc));
+    settt_(&u, cast_byte(f->tag));
     ty = (f->here & OWN_AGAIN) ? 0 : vexpect(V, key, vtypeof(&u));
   }
   else if (ty == 0) ty = TY_FLT;  /* (it will tell) */
@@ -1339,7 +1356,7 @@ static VR vonlyflt (VC *V, VR r) {
    ('want'), after a check before the loops; then it is one elsewhere, too */
 static VR vouter (VC *V, VR r, int want) {
   const TValue *o = (const TValue *)V->ex[r];
-  const TRFb *f = want ? vfact(V, VF->code + V->pc) : NULL;
+  const TRFact *f = want ? vfact(V, VF->code + V->pc) : NULL;
   VR k;
   if (ISK(r) || VI(r)->ty != TY_INT || o == NULL) return r;
   for (k = V->chain[VO_IS]; k; k = VI(k)->prev)
@@ -1654,7 +1671,7 @@ static VR vfirst (VC *V, const VLoop *L, VR inv, int sub, lua_Integer k, int *kf
    'floor' is where that is known */
 static int vitemchk (VC *V, VR t, VR arr, VR b, lua_Integer k, int *pty) {
   VR inv;
-  const TRFb *far = vfact(V, VF->code + V->pc);
+  const TRFact *far = vfact(V, VF->code + V->pc);
   int ty = *pty, sub, l = b ? vinduct(V, b, &inv, &sub) : 0, f;
   if (far && far->here & OWN_EACH) l = 0;
   if (l && vdom(V, VI(t)->block, V->lp[l].pre) &&
@@ -1681,7 +1698,7 @@ static int vitemchk (VC *V, VR t, VR arr, VR b, lua_Integer k, int *pty) {
 
 static VR vnamed (VC *V, VR t, const TString *key, VR v);
 static int vlacks (VC *V, VR t, const TString *key);
-static VR vanyfield (VC *V, VR t, VR i, TRFb *f);
+static VR vanyfield (VC *V, VR t, VR i, TRFact *f);
 static void vsetany (VC *V, VR t, VR b, VR name, int k, VR v);
 
 /* (that of an example, 'vreal', has the tag of its type, but maybe no object) */
@@ -1697,7 +1714,7 @@ static void vrawget (const Table *h, const TValue *k, TValue *o) {
 
 /* t[i], where i is a string or an object; 'v': the value to be stored, or 0 */
 static VR vkeyed (VC *V, VR t, VR i, VR v) {
-  TRFb *f = (TRFb *)(uintptr_t)vfact(V, VF->code + V->pc);
+  TRFact *f = (TRFact *)(uintptr_t)vfact(V, VF->code + V->pc);
   Table *h = (Table *)V->ex[t];
   int ty = VI(i)->ty, k;
   VR r = 0, node;
@@ -1841,7 +1858,7 @@ static void vsetany (VC *V, VR t, VR b, VR name, int k, VR v) {
    it may be the item after the last one */
 static void vputitem (VC *V, VR t, VR b, lua_Integer k, VR v, int ty) {
   int vt = VI(v)->ty, num = ISNUM(v);
-  const TRFb *f = vfact(V, VF->code + V->pc);
+  const TRFact *f = vfact(V, VF->code + V->pc);
   VR arr;
   if (f && (f->here & (OWN_SET | OWN_AGAIN))) { vsetany(V, t, b, 0, (int)k, v); return; }
   if (ty == TY_NIL) {
@@ -1931,7 +1948,7 @@ static int vappends (const VC *V, VR t, VR b, lua_Integer k) {
 }
 
 static VR vitem (VC *V, VR t, VR i, VR v) {
-  const TRFb *f = vfact(V, VF->code + V->pc);
+  const TRFact *f = vfact(V, VF->code + V->pc);
   TValue o;
   lua_Integer k;
   VR b, arr, r;
@@ -1944,7 +1961,7 @@ static VR vitem (VC *V, VR t, VR i, VR v) {
   if (k > (1 << 27) || k < -(1 << 27)) { V->R->why = "v:index"; return 1; }
   if (v && vt == TY_WAYS) { vsetany(V, t, b, 0, (int)k, v); return 0; }
   setnilvalue(&o);
-  if (f && f->nc) { settt_(&o, cast_byte(f->nc)); ty = vtypeof(&o); setnilvalue(&o); }
+  if (f && f->tag) { settt_(&o, cast_byte(f->tag)); ty = vtypeof(&o); setnilvalue(&o); }
   else if ((ty = b ? vusual(V, t, b, k, &o) : vseen(V, t, k, &o)) == 0) ty = V->ity[t];
   else if (v && f == NULL && vappends(V, t, b, k)) ty = 0;
   ty = vexpect(V, VF->code + V->pc, ty);
@@ -2079,12 +2096,12 @@ static int vother (VC *V, VR t) {
 }
 
 /* field 'key', a string or an object, of tables of more than one layout, or what their
-   metatables lead to.  'f->slot': the types that were seen */
-static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
+   metatables lead to.  'f->types': the types that were seen */
+static VR vanyfield (VC *V, VR t, VR key, TRFact *f) {
   const Table *all = ISK(key) ? NULL : (const Table *)V->ex[t];
   const Table *h = V->ex[key] ? (const Table *)V->ex[t] : NULL;
   TValue u, k, o_, *o = &o_;
-  int seen = f && f->slot > 0 ? f->slot : 0, ty, some, i, known;
+  int seen = f ? f->types : 0, ty, some, i, known;
   VR r;
   if (!ISTAB(t)) return 1;
   setnilvalue(o); setnilvalue(&u);
@@ -2097,8 +2114,8 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
       seen |= 1 << vtypeof(o) | 1 << TY_NIL;
     }
   }
-  if (f && f->nc) {
-    settt_(&u, cast_byte(f->nc));
+  if (f && f->tag) {
+    settt_(&u, cast_byte(f->tag));
     seen |= isabstkey(&u) ? 1 << TY_POS : 1 << vtypeof(&u);  /* (nil, but inherited) */
   }
   if (ISK(key) && (ty = vnametypes(V, V->ex[key], seen)) && seen == 0 && !vother(V, t))
@@ -2106,12 +2123,12 @@ static VR vanyfield (VC *V, VR t, VR key, TRFb *f) {
   some = seen & ~(1 << TY_NIL | 1 << TY_POS);
   for (ty = 1; ty < TY_NIL && some != 1 << ty; ty++) ;
   if (some == 0 && seen) ty = TY_NIL;
-  else if (some == (1 << TY_INT | 1 << TY_FLT) && (some == seen || (f && f->nc && !ttisnil(&u))))
+  else if (some == (1 << TY_INT | 1 << TY_FLT) && (some == seen || (f && f->tag && !ttisnil(&u))))
     ty = TY_MIX;  /* (only an example had a nil: maybe one for another way) */
   else if (seen == 0) ty = TY_FLT;  /* (it will tell) */
   else if (ty == TY_NIL || (some != seen && ty > TY_TAB)) ty = TY_WAYS;
   else if (some != seen) ty += TY_OPT;
-  if (f) f->slot = (short)seen;
+  if (f) f->types = seen;
   if (ISK(key) && strisshr((const TString *)V->ex[key]) && !(seen >> TY_POS & 1) &&
       ty != TY_NIL && ty != TY_MIX && ty != TY_BOOL && ty != TY_WAYS &&
       (h == NULL ? ty != TY_FN && ty != TY_CFN :  /* (methods are inherited, most often) */
@@ -2132,13 +2149,13 @@ static VR vanynamed (VC *V, VR t, const TString *key) {
   VR name = vkbits(V, TY_STR, ADDR(key));
   V->R->why = NULL;
   V->ex[name] = (void *)(uintptr_t)key;
-  return vanyfield(V, t, name, (TRFb *)(uintptr_t)vfact(V, VF->code + V->pc));
+  return vanyfield(V, t, name, (TRFact *)(uintptr_t)vfact(V, VF->code + V->pc));
 }
 
 /* field 'key' by the layout that was seen, unless that failed twice, or that one does not
    tell (a dead key) */
 static VR vgetfield (VC *V, VR t, const TString *key) {
-  const TRFb *f = vfact(V, VF->code + V->pc);
+  const TRFact *f = vfact(V, VF->code + V->pc);
   Table *h = (Table *)V->ex[t];
   if (V->R->why || VI(t)->ty != TY_TAB) return vnamed(V, t, key, 0);
   if (h != NULL) (void)vseenkey(V, h, key);
@@ -2150,7 +2167,7 @@ static VR vgetfield (VC *V, VR t, const TString *key) {
 /* field 'key' of 't' becomes 'v': by the layout that was seen, or by the name if that
    failed.  (Names of metamethods: tier 1, if so) */
 static void vsetfield (VC *V, VR t, const TString *key, VR v) {
-  const TRFb *f = vfact(V, VF->code + V->pc);
+  const TRFact *f = vfact(V, VF->code + V->pc);
   Table *h = (Table *)V->ex[t];
   VR name;
   int meta = getshrstr(key)[0] == '_' && getshrstr(key)[1] == '_';
@@ -2169,7 +2186,7 @@ static VR vinherit (VC *V, VR t, const TString *key) { return vinheritm(V, vmeta
 static VR vnamed (VC *V, VR t, const TString *key, VR v) {
   const TValue *o;
   Table *h;
-  const TRFb *f;
+  const TRFact *f;
   int ty, off, meta = getshrstr(key)[0] == '_' && getshrstr(key)[1] == '_';
   VR node, r = 0;
   if (!ISTAB(t)) return 1;
@@ -2234,7 +2251,7 @@ static VR vnamed (VC *V, VR t, const TString *key, VR v) {
    that of the turn before has its own variables) */
 static int vupslot (const VC *V, int n, const TValue *o) {
   const Proto *p = V->fr[0].sc->p, *q = VF->sc->p;
-  const TRFb *f = vfact(V, VF->code + V->pc);
+  const TRFact *f = vfact(V, VF->code + V->pc);
   const TValue *base = s2v(V->R->base);
   int i = 0;
   if (f && (f->here & 1) && q->upvalues[n].instack)
@@ -2465,27 +2482,9 @@ static void vsett1 (VC *V, int pc, int how) {
 static int visfn (VC *V, int a) {
   VR r = V->st.s[a];
   void *ex;
-  const TRFb *f;
+  const TRFact *f;
   int opt;
   return r != VDEAD && (r == 0 ? vsaw(V, V->st.era, a, &ex, &f, &opt) : VI(RD(a))->ty) == TY_FN;
-}
-
-/* the code of the inlined function goes to that of the region: instructions there can
-   be as in tier 1 */
-static int vctx (VC *V) {
-  TR *R = V->R;
-  VScan *S = &V->sc[VF->sc - V->sc];
-  Ctx *c = &R->ctx[R->nctx];
-  int k, n = S->p->sizecode;
-  if (S->ctx) return 1;
-  if (R->nctx >= TR_MAXCTX || R->vn + n + 5 > R->maxvn) return fail(R, "v:size");
-  memset(c, 0, sizeof(*c));
-  c->p = (Proto *)(uintptr_t)S->p; c->start = R->vn; c->n = n; c->pi = luaJ_t1select(c->p);
-  memcpy(R->code + R->vn, S->p->code, (size_t)n * sizeof(Instruction));
-  for (k = 0; k < n; k++) R->ctxof[R->vn + k] = (short)R->nctx;
-  R->vn += n;
-  S->ctx = R->nctx++;
-  return 1;
 }
 
 static int vdirect (VC *V, int pc, const Proto **q);
@@ -2507,7 +2506,6 @@ static int vt1 (VC *V, int pc) {
   if (op == OP_TFORPREP && pc + 2 + GETARG_Bx(i) > V->fr[0].sc->e)
     return fail(R, "v:loops");  /* (a 'break' of it ends the region) */
   kind = op == OP_CALL ? vdirect(V, pc, &q) : 0;
-  if (V->f > 0 && !vctx(V)) return 0;
   if (kind == 2) V->st.s[VF->off + GETARG_A(i)] = VDEAD;  /* (it stores the function) */
   vputs(V, &V->st, pc, 1);
   append(V, VO_T1, kind, 0, 0, vtakes(i) && V->st.open != VOPENMEM ? V->st.open : 0,
@@ -2516,10 +2514,10 @@ static int vt1 (VC *V, int pc) {
   if (V->bl[b].store == 0) { V->bl[b].store = V->bl[b].last; V->bl[b].osnap = 0; }
   V->st.open = 0;
   st = V->st;
-  n = VISCMP(op) ? pc + 2 : two ? pc + 1 : V->f > 0 ? luaJ_t1target(VF->sc->p, pc, JIT_HOLE_CONT) :
-      tgt(R, pc, op == OP_TFORPREP ? JIT_HOLE_TARGET : JIT_HOLE_CONT);
+  n = VISCMP(op) ? pc + 2 : two ? pc + 1 :
+      luaJ_t1target(VF->sc->p, pc, op == OP_TFORPREP ? JIT_HOLE_TARGET : JIT_HOLE_CONT);
   if (two) {
-    t = tgt(R, pc, JIT_HOLE_TARGET);
+    t = luaJ_t1target(VF->sc->p, pc, JIT_HOLE_TARGET);
     V->bl[b].term = VT_T1;
     if ((V->bl[b].succ[0] = (VR)newblock(V, b)) == 0 ||
         (V->bl[b].succ[1] = (VR)newblock(V, b)) == 0) return 0;
@@ -2578,7 +2576,7 @@ static VR vputany (VC *V, VR u, VR v, const VState *x, const VState *y, int j) {
 /* the return or tail call at 'pc' of the region's function, as in tier 1 */
 static int vlast (VC *V, int pc) {
   VBlock *B = &V->bl[V->st.block];
-  Instruction i = V->R->code[pc];
+  Instruction i = VF->code[pc];
   vputs(V, &V->st, pc, 1);
   append(V, VO_T1, 0, 0, 0, vtakes(i) && V->st.open != VOPENMEM ? V->st.open : 0, pc,
          V->st.block);
@@ -3075,7 +3073,7 @@ static int vforprep (VC *V, int pc) {
     return fail(V->R, "v:for");
   if (ISK(step)) down = (KINT(step) < 0);
   else {  /* as the last one was, which is still there */
-    const TValue *o = s + 1 < V->R->nr ? frameval(V->R, s + 1) : NULL;
+    const TValue *o = frameval(V->R, s + 1);
     down = (o != NULL && ttisinteger(o) && ivalue(o) < 0);
   }
   if (down) by = viarith(V, VO_SUB, vkint(V, 0), step);
@@ -3718,7 +3716,7 @@ static int vsimple (Instruction i) {
 static int vrefused (VC *V, int pc, int *isnew) {
   int l, g, q, p = -1, a, f = V->f;
   const VLoop *L;
-  if (!V->allt1 || (f == 0 && !V->refused) || (V->R->why &&
+  if ((f == 0 && !V->refused) || (V->R->why &&
       strstr("v:blocks v:values v:exits v:eras v:ways v:dead v:loops", V->R->why))) return -1;
   if (luaJ_statson(V->R->L))
     fprintf(stderr, "[jit] tier2: as in tier 1: op %d, line %d: %s\n",
@@ -3813,8 +3811,8 @@ static int vinstr (VC *V, int pc, int *isnew) {
       return vopen(V, pc + 1, op == OP_FORPREP ? a : -1, 0) ? pc + 1 : -1;
     }
   }
-  if (V->allt1) {
-    const TRFb *f = vfact(V, F->code + pc);
+  {
+    const TRFact *f = vfact(V, F->code + pc);
     if (f != NULL && vnolearn(f) && !(V->f == 0 && VISEND(op) && V->lp[V->cur].mem)) {
       R->why = "v:failed";
       if (op != OP_FORLOOP) goto refuse;
@@ -3950,13 +3948,12 @@ static int vbuild (VC *V) {
            !ttisLclosure(frameval(R, GETARG_A(S->p->code[S->e])))) {
     int a = GETARG_A(S->p->code[S->e]);
     int isnext = ttislcf(frameval(R, a)) && fvalue(frameval(R, a)) == luaJ_next;
-    const TRFb *o = vfact(V, S->p->code + S->e - 1);
+    const TRFact *o = vfact(V, S->p->code + S->e - 1);
     vremember(V, &V->lp[0]);
     isnew = !isnext;
     V->pc = S->e - 1;  /* (what fails here is about that) */
     if (S->kill[0] == ~(uint64_t)0 || (o != NULL && vnolearn(o)) ||
         !(isnext ? vinpairs(V, a) : vinrun(V, a, GETARG_C(S->p->code[S->e - 1])))) {
-      if (!V->allt1) return fail(R, R->why);
       R->why = NULL;
       vcut(V, 0); vsett1(V, S->e, 1);
       if (!vopen(V, pc, -1, 0)) return 0;
@@ -4466,8 +4463,8 @@ static Ref vexitref (VC *V, int sn, int kind) {
   GROW(R, R->exits, R->nexits, R->maxexits, Exit, ref(K_EXIT, -1))
   x = &R->exits[R->nexits];
   memset(x, 0, sizeof(*x));
-  x->kind = kind; x->tpc = x->gpc = s->pc; x->item = -1; x->fb = FB_OWN;
-  x->slot = sn; x->pushed = R->pop;
+  x->kind = kind; x->pc = s->pc; x->item = -1;
+  x->sn = sn; x->pushed = R->pop;
   if (kind == EX_GUARD) s->x = R->nexits;
   return ref(K_EXIT, R->nexits++);
 }
@@ -4479,12 +4476,12 @@ static Ref vwhyref (VC *V, int sn, uint64_t why) {
   Exit *x;
   if (why == 0) return ref(K_EXIT, -1);
   for (k = R->nexits - 1; k >= 0 && k > R->nexits - 8; k--)
-    if (R->exits[k].why == why && R->exits[k].slot == sn) return ref(K_EXIT, k);
+    if (R->exits[k].why == why && R->exits[k].sn == sn) return ref(K_EXIT, k);
   GROW(R, R->exits, R->nexits, R->maxexits, Exit, ref(K_EXIT, -1))
   x = &R->exits[R->nexits];
   memset(x, 0, sizeof(*x));
-  x->kind = EX_GUARD; x->tpc = x->gpc = V->sn[sn].pc; x->item = -1; x->fb = FB_OWN;
-  x->slot = sn; x->why = why;
+  x->kind = EX_GUARD; x->pc = V->sn[sn].pc; x->item = -1;
+  x->sn = sn; x->why = why;
   return ref(K_EXIT, R->nexits++);
 }
 #define vcheckref(V,i)	vwhyref(V, (i)->d, vwhy(V, i))
@@ -4571,7 +4568,7 @@ static int vobcopy (VC *V, const VSnap *s, VR r, int area, int j) {
 
 static int vexitcode (VC *V, Exit *x) {
   TR *R = V->R;
-  const VSnap *s = &V->sn[x->slot];
+  const VSnap *s = &V->sn[x->sn];
   const Proto *p = V->fr[s->f].sc->p;
   const Instruction *u = p->code + s->pc;
   int j, k, o = -1, area = V->top + V->nspill, at = area;
@@ -4579,7 +4576,7 @@ static int vexitcode (VC *V, Exit *x) {
   x->item = R->nitems;
   R->pc = R->h;
   if (x->why) {
-    Ref on = vexitref(V, x->slot, EX_GUARD);
+    Ref on = vexitref(V, x->sn, EX_GUARD);
     if (on.v < 0 || !(t = item(R, JIT_ST_tr_why))) return 0;
     t->pc0 = x->why; t->pc1 = ADDR(&R->r->why); t->target = on;
     return 1;
@@ -4608,10 +4605,9 @@ static int vexitcode (VC *V, Exit *x) {
     TRGuard *g = (TRGuard *)calloc(1, sizeof(TRGuard));
     if (g == NULL) return fail(R, "out of memory");
     g->r = R->r; g->v = R->v; g->next = R->v->guards; R->v->guards = g;
-    g->p = p; g->pc = s->pc; g->at = (s->f || s->open) ? -1 : s->pc; g->nr = R->nr;
-    g->fb = FB_OWN; g->off = -1;
+    g->pc = u;
     g->fslot = x->pushed ? V->fr[s->f].off : 0;  /* (where the slots of 'ci' begin) */
-    g->slot = V->fr[s->f].off - g->fslot;  /* (R[0] of 'p' from there) */
+    g->slot = V->fr[s->f].off - g->fslot;  /* (R[0] of the function of 'pc' from there) */
     if (!(t = item(R, JIT_ST_tr_deopt))) return 0;
     t->pc1 = ADDR(g);
     t->target = ref(K_ITEM, R->nitems);
@@ -4652,12 +4648,12 @@ static int vt1code (VC *V, int k, int to, int open, int kind, const Proto *q) {
   TR *R = V->R;
   int pc = VT1PC(k);
   const VFrame *F = &V->fr[VT1FR(k)];
-  int own = F->sc->ctx ? R->ctx[F->sc->ctx].start + pc : pc;  /* (in 'R->code') */
+  const JitPcInfo *pi = &luaJ_t1select(F->sc->p)[pc];
   OpCode op = GET_OPCODE(F->code[pc]);
   int it, n = VISCMP(op) ? pc + 2 : to >= 0 ? pc + 1 : VISLAST(op) ? pc :
       luaJ_t1target(F->sc->p, pc, op == OP_TFORPREP ? JIT_HOLE_TARGET : JIT_HOLE_CONT);
-  int post = PI(R, own)->post, st = op == OP_VARARG ? JIT_ST_VARARG : PI(R, own)->st;  /* (another one has the
-                                                           call after it done) */
+  int post = pi->post, st = op == OP_VARARG ? JIT_ST_VARARG : pi->st;  /* (another one has
+                                                           the call after it done) */
   Item *t;
   if (kind) st = kind == 2 ? JIT_ST_tr_callself : JIT_ST_tr_call;
   R->pc = pc;
@@ -4674,14 +4670,14 @@ static int vt1code (VC *V, int k, int to, int open, int kind, const Proto *q) {
     t->a = SLOTS(q->maxstacksize); t->cs = (uint32_t)GETARG_C(i);
     t->pc0 = ADDR(F->code + pc + 1); t->pc1 = ADDR(q->jit_entry);
   }
-  else t->t1pc = own;
+  else { t->t1 = F->sc->p; t->t1pc = pc; }
   t->x0 = ATPC(pc, EX_INTERP);
   t->x1 = ATPC(n == pc + 2 ? pc + 1 : n, EX_INTERP);
   t->x2 = ATPC(VISCMP(op) ? pc + 2 : n, EX_INTERP);
   t->cont = t->skip = t->target = t->xt = ref(K_ITEM, it + 1);
   if (to >= 0) {
     t->target = ref(K_STUB, to);
-    t->xt = ATPC(tgt(R, pc, JIT_HOLE_TARGET), EX_INTERP);
+    t->xt = ATPC(luaJ_t1target(F->sc->p, pc, JIT_HOLE_TARGET), EX_INTERP);
   }
   else if (op >= OP_ADDI && op <= OP_SHR) t->target = ATPC(pc + 1, EX_T1);  /* (its
                                                                 metamethod) */
@@ -4689,13 +4685,13 @@ static int vt1code (VC *V, int k, int to, int open, int kind, const Proto *q) {
   if (post != JIT_ST_NONE) {
     if (newitem(R, post) < 0) return 0;
     t = &R->items[it + 1];
-    t->t1pc = own; t->x1 = ATPC(pc + 1, EX_INTERP);
+    t->t1 = F->sc->p; t->t1pc = pc; t->x1 = ATPC(pc + 1, EX_INTERP);
     t[-1].post = ref(K_ITEM, it + 1); t[-1].cont = ref(K_ITEM, it + 2);
   }
   if (op >= OP_SETTABUP && op <= OP_SETFIELD) {  /* a table may have grown, and the calls
                                        that collect in tier 1 may be compiled here */
     if (!(t = item(R, JIT_ST_tr_gcstep))) return 0;
-    t->pc0 = ADDR(F->sc->p->code + pc + 1);  /* (R->code is a copy) */
+    t->pc0 = ADDR(F->code + pc + 1);
     t->x0 = ATPC(pc + 1, EX_INTERP); t->cont = ref(K_ITEM, R->nitems);
   }
   R->pop = 0;
@@ -4727,7 +4723,7 @@ static int vintop (VC *V, const VIns *i, int d) {
     if (i->op == VO_NEG) return newitem(R, stidx("t2_ineg_%d", d)) >= 0;
     if (i->op == VO_SHL) return shiftk(R, "shl", d, i->k);
     if (i->op == VO_SHR) return shiftk(R, "shr", d, i->k);
-    if (i->op == VO_MOD || i->op == VO_IDIV) return idivk(R, *op, d, KINT(i->b));
+    if (i->op == VO_MOD || i->op == VO_IDIV) return idivk(R, i->op == VO_MOD, d, KINT(i->b));
     return kitem(R, stidx("t2_iop_%s_%d_k", op, d), pooli(R, KINT(i->b)));
   }
   b = VHASREG(i->b) ? V->loc[i->b] : -1;
@@ -4742,10 +4738,25 @@ static int vintop (VC *V, const VIns *i, int d) {
   return newitem(R, stidx("t2_iop_%s_%d_%d", op, d, b)) >= 0;
 }
 
-static int vfltop (VC *V, const VIns *i, int d) {
+/* Fd := Fa op the second operand of 'i' */
+static int vfop (VC *V, const VIns *i, int d, int a) {
   static const char *const names[] = {"add", "sub", "mul", "div", "", "idiv"};
+  const char *op = names[i->op - VO_ADD];
   TR *R = V->R;
-  Opnd o;
+  if (ISK(i->b)) {
+    lua_Number n = knum(V, i->b);
+    if (i->op == VO_MUL && n == 2)
+      return newitem(R, stidx("t2_fop_add_%d_%d_%d", d, a, a)) >= 0;
+    if (i->op == VO_DIV && ispow2f(n)) { op = "mul"; n = 1 / n; }
+    return kitem(R, stidx("t2_fop_%s_%d_%d_k", op, d, a), poolf(R, n));
+  }
+  if (!VHASREG(i->b))
+    return slotitem(R, stidx("t2_fop_%s_%d_%d_m", op, d, a), -1 - V->loc[i->b]) >= 0;
+  return newitem(R, stidx("t2_fop_%s_%d_%d_%d", op, d, a, V->loc[i->b])) >= 0;
+}
+
+static int vfltop (VC *V, const VIns *i, int d) {
+  TR *R = V->R;
   int a;
   if (i->op == VO_I2F)
     return (a = vireg(V, i->a, ISCR)) >= 0 &&
@@ -4753,16 +4764,10 @@ static int vfltop (VC *V, const VIns *i, int d) {
   if (i->op == VO_NEG)
     return (a = vfreg(V, i->a, d)) >= 0 && movereg(R, TY_FLT, d, a) &&
            newitem(R, stidx("t2_fneg_%d", d)) >= 0;
-  a = vfreg(V, i->a, 7);
-  memset(&o, 0, sizeof(o));
-  o.ty = TY_FLT;
-  if ((o.isk = ISK(i->b)) != 0) o.n = knum(V, i->b);
-  else if (VHASREG(i->b)) o.reg = V->loc[i->b];
-  else { o.mem = 1; o.slot = -1 - V->loc[i->b]; }
-  if (i->op == VO_IDIV)
-    return movereg(R, TY_FLT, 7, a) && fop(R, "idiv", 7, 7, &o) &&
-           movereg(R, TY_FLT, d, 7);
-  return fop(R, names[i->op - VO_ADD], d, a, &o);
+  if ((a = vfreg(V, i->a, 7)) < 0) return 0;
+  if (i->op == VO_IDIV)  /* (its templates work there) */
+    return movereg(R, TY_FLT, 7, a) && vfop(V, i, 7, 7) && movereg(R, TY_FLT, d, 7);
+  return vfop(V, i, d, a);
 }
 
 /* a place in memory: '*t' its base, 'n' the name of its index */
@@ -4977,7 +4982,7 @@ static int vinscode (VC *V, VR r) {
       if (i->op == VO_TMP && (i->k & 3) == 1) goto number;
       if (i->op == VO_TMP && (i->k & 3) == 2) goto some;
       if (i->ty <= TY_TAB)
-        ok = exititem(R, slotitem(R, stidx("t2_ld%c_%d", TYC(i->ty), d), k),
+        ok = exititem(R, slotitem(R, stidx("t2_ld%c_%d", "?ift"[i->ty], d), k),
                       vcheckref(V, i));
       else {
         ok = vtagitem(R, VEITHER(i->ty) ? JIT_ST_tm_vise : JIT_ST_tm_vis, k,
@@ -5468,7 +5473,7 @@ static int vblockcode (VC *V, int b, int *next) {
   Item *t;
   VR r, tested = vtested(V, B);
   *next = -1;
-  R->stubs[b].item = R->nitems;
+  R->stubs[b] = R->nitems;
   if (V->er[B->era].block == b && V->er[B->era].call &&
       !vroom(V, 0, V->er[B->era].snap)) return 0;
   if (V->er[B->era].block == b && !luaJ_mutated("t2.val.bare") && !vbare(V, B->era)) return 0;
@@ -5520,7 +5525,7 @@ static int vblockcode (VC *V, int b, int *next) {
     default:
       if (to > b) {
         if (!vmoves(V, b, to)) return 0;
-        if (R->stubs[to].item >= 0) return jump(R, ref(K_STUB, to));
+        if (R->stubs[to] >= 0) return jump(R, ref(K_STUB, to));
         *next = to;
         return 1;
       }
@@ -5537,32 +5542,27 @@ static int vblockcode (VC *V, int b, int *next) {
 static int vcode (VC *V) {
   TR *R = V->R;
   int b, k, next = 0, all = V->nb + V->nl + 1;
-  R->mode = M_EMIT;
   R->role = R->pop = 0; R->pc = R->h;
-  R->nitems = R->nexits = R->nstubs = R->npool = 0;
-  while (R->nstubs < all) {
-    GROW(R, R->stubs, R->nstubs, R->maxstubs, Stub, 0)
-    memset(&R->stubs[R->nstubs], 0, sizeof(Stub));
-    R->stubs[R->nstubs++].item = -1;
-  }
+  if ((R->stubs = (int *)tmemraw(R, (size_t)all * sizeof(int))) == NULL) return 0;
+  for (k = 0; k < all; k++) R->stubs[k] = -1;
   if ((b = newitem(R, JIT_ST_t2_count)) < 0) return 0;
   R->items[b].pc1 = ADDR(&R->r->nentry);
   if (!vroom(V, 0, 1)) return 0;
   for (k = 0; k < V->nb; ) {  /* the likely way first */
-    if (next < 0 || R->stubs[next].item >= 0) {
-      if (R->stubs[k].item >= 0 || (V->bl[k].np == 0 && k > 0)) { k++; continue; }
+    if (next < 0 || R->stubs[next] >= 0) {
+      if (R->stubs[k] >= 0 || (V->bl[k].np == 0 && k > 0)) { k++; continue; }
       next = k; R->role = 1;
     }
     b = next;
     if (!vblockcode(V, b, &next)) return 0;
-    if (next >= 0 && R->stubs[next].item >= 0 && !jump(R, ref(K_STUB, next))) return 0;
+    if (next >= 0 && R->stubs[next] >= 0 && !jump(R, ref(K_STUB, next))) return 0;
   }
   for (k = 1; k <= V->nl; k++) {
     const VLoop *L = &V->lp[k];
     const VIns *i;
     int back = 0;
     VR r;
-    R->stubs[V->nb + k].item = R->nitems;
+    R->stubs[V->nb + k] = R->nitems;
     if (L->a < 0 || !L->last || vearly(V, L->last, L->first)) continue;
     i = VI(V->bl[L->last].last);  /* (it has stepped the index) */
     for (r = V->bl[L->first].phi; r; r = VI(r)->next)
@@ -5571,16 +5571,15 @@ static int vcode (VC *V) {
         (back && !vstep(V, i->b, back)) || !jump(R, ref(K_STUB, L->first))) return 0;
   }
   for (k = 0; k < all; k++) {  /* jumps to jumps */
-    Stub *s = &R->stubs[k];
-    int turns = 0;
-    while (s->item >= 0 && s->item < R->nitems && R->items[s->item].st == JIT_ST_t2_jmp &&
-           R->items[s->item].target.kind == K_STUB && turns++ < 20)
-      s->item = R->stubs[R->items[s->item].target.v].item;
+    int *s = &R->stubs[k], turns = 0;
+    while (*s >= 0 && *s < R->nitems && R->items[*s].st == JIT_ST_t2_jmp &&
+           R->items[*s].target.kind == K_STUB && turns++ < 20)
+      *s = R->stubs[R->items[*s].target.v];
   }
   for (k = 0; k < R->nitems; k++) {
     Ref *t = &R->items[k].target;
-    if (t->kind == K_STUB && R->items[R->stubs[t->v].item].st == JIT_ST_t2_jmp)
-      *t = R->items[R->stubs[t->v].item].target;
+    if (t->kind == K_STUB && R->items[R->stubs[t->v]].st == JIT_ST_t2_jmp)
+      *t = R->items[R->stubs[t->v]].target;
   }
   R->role = 2;
   for (k = 0; k < R->nexits; k++) {
@@ -5634,39 +5633,27 @@ static void vdump (VC *V) {
 #include "ljit_r_vck.h"
 #endif
 
-/* the whole region: its code, or NULL: for the other compiler */
+/* the whole region: its code, or NULL */
 static unsigned char *vregion (TR *R) {
-  static int off = -1, all;
   VC *V;
   VFrame *F;
-  unsigned char *code;
   int s;
-  if (off < 0) {
-    const char *e = getenv("LUA_JIT_VAL");
-    off = (e != NULL && *e == '0');
-    all = (e != NULL && *e >= '2') + (e != NULL && *e == '3');  /* (with VO_T1; 3:
-                                                     and no other compiler) */
-  }
-  R->only = all > 1;
 #if defined(VDUMP)
-  for (s = 0; getenv("VDUMP") && s < R->v->nfb; s++) {
-    const TRFb *f = &R->v->fb[s];
-    if (f->ty == FB_OWN && !((uintptr_t)f->key & (OWN_SLOT | OWN_WAY | OWN_ANY)))
+  for (s = 0; getenv("VDUMP") && s < R->v->nfact; s++) {
+    const TRFact *f = &R->v->fact[s];
+    if (!f->callee && !((uintptr_t)f->key & (OWN_SLOT | OWN_WAY | OWN_ANY)))
       fprintf(stderr, "fact: op %d tag %d here %x\n",
-              GET_OPCODE(*(const Instruction *)f->key), f->nc, f->here);
+              GET_OPCODE(*(const Instruction *)f->key), f->tag, f->here);
     else fprintf(stderr, "fact: key %llx tag %d here %x\n",
-                 (unsigned long long)(uintptr_t)f->key, f->nc, f->here);
+                 (unsigned long long)(uintptr_t)f->key, f->tag, f->here);
   }
 #endif
-  for (s = 0; s < R->v->nfb; s++)
-    if ((R->v->fb[s].ty != FB_CALLEE && vnolearn(&R->v->fb[s]) &&
-         (all == 0 || R->v->fb[s].ty != FB_OWN)) || s >= VMAXFACTS)
-      { R->why = "v:facts"; return NULL; }
-  if (off || (V = (VC *)tmem(R, sizeof(VC))) == NULL) return NULL;
-  V->R = R; F = &V->fr[0]; V->allt1 = all;
-  V->top = R->p->maxstacksize; V->nfr = 1; V->alias = aliases(R);
+  if (R->v->nfact > VMAXFACTS) { R->why = "v:facts"; return NULL; }
+  if ((V = (VC *)tmem(R, sizeof(VC))) == NULL) return NULL;
+  V->R = R; F = &V->fr[0];
+  V->top = R->p->maxstacksize; V->nfr = 1; V->alias = valiases(R->p);
   F->parent = F->back = -1; F->code = R->p->code; F->cl = R->cl;
-  s = R->e + (VISCMP(GET_OPCODE(R->code[R->e])));  /* (with its jump) */
+  s = R->e + (VISCMP(GET_OPCODE(R->p->code[R->e])));  /* (with its jump) */
   if (!(F->sc = vscan(V, R->p, R->h, s)) ||
       !(F->seen = (VSeen *)tmem(R, (size_t)(s - R->h + 1) * sizeof(VSeen))) ||
       !(V->t1 = (unsigned char *)tmem(R, (size_t)(s - R->h + 1)))) return NULL;
@@ -5674,7 +5661,7 @@ static unsigned char *vregion (TR *R) {
     uint64_t d = vsets(F->code[s]);
     OpCode op = GET_OPCODE(F->code[s]);
     if (op == OP_CLOSURE) V->alias = 2;
-    if (all && VNEEDST1(op)) vsett1(V, s, 1);
+    if (VNEEDST1(op)) vsett1(V, s, 1);
     V->written |= GET_OPCODE(F->code[s]) == OP_CALL ? VFROM(GETARG_A(F->code[s])) : d;
   }
   V->ity = (unsigned char *)tmemraw(R, VMAXIR);
@@ -5700,22 +5687,18 @@ static unsigned char *vregion (TR *R) {
       vcode(V) && force(R)) {
     R->pc = R->h;
     for (s = 0; s < V->nsc; s++)  /* (the region lives as long as they do) */
-      if (V->sc[s].p != R->p && V->sc[s].ctx == 0) {
-        if (R->nctx >= TR_MAXCTX) { R->nctx = 1; return NULL; }
-        R->ctx[R->nctx++].p = (Proto *)(uintptr_t)V->sc[s].p;
-      }
+      if (V->sc[s].p != R->p && !usesfn(R, V->sc[s].p)) return NULL;
 #if defined(VDUMP)
     for (s = 0; getenv("VDUMP") && s < R->nitems && R->items[s].role < 2; s++) {
       Item *t = &R->items[s]; int q;
-      for (q = 0; q < V->nb + V->nl; q++) if (R->stubs[q].item == s) fprintf(stderr, " B%d:", q);
+      for (q = 0; q < V->nb + V->nl; q++) if (R->stubs[q] == s) fprintf(stderr, " B%d:", q);
       fprintf(stderr, " %d %s a=%d", s, luaJ_stencilname(t->st), (int)t->a);
-      if (t->target.kind) fprintf(stderr, " -> %c%d", "NnBXIA"[t->target.kind], t->target.v);
+      if (t->target.kind) fprintf(stderr, " -> %c%d", "NBXIA"[t->target.kind], t->target.v);
       if (t->x0.kind) fprintf(stderr, " x%d", t->x0.v);
       fprintf(stderr, "\n");
     }
 #endif
-    if ((code = finish(R)) != NULL) return code;
-    R->nctx = 1;
+    return finish(R);
   }
   return NULL;
 }

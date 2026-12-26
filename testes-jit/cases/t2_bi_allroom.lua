@@ -2,7 +2,6 @@
 -- callees around it, also when that one never runs; what is missing is made at
 -- the exit, or every entry would leave (from the 1000th on, T2_LACKS;
 -- pinned: 85257 entries without it)
--- decide: entries 6015;
 local floor, max, sqrt = math.floor, math.max, math.sqrt
 local function d3 (x) return max(x, 3, 1, 2, 4) end
 local function d2 (x) if x < 0 then return d3(x) + 1 end return x end

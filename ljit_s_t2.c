@@ -1107,7 +1107,7 @@ T2_STENCIL(tr_isnum) {
   T2_NUMMT T2_NEXT(); }
 
 /*
-** Virtual tables (ljit_r_virt.h).
+** Tables that are not made (ljit_r_vobj.h).
 */
 T2_STENCIL(tr_notnil) {
   T2_X0IF(ttisnil(JIT_vRA), "t2.virt.nil")
@@ -1189,13 +1189,9 @@ JIT_STENCIL(t2_probe) {
 }
 
 /* a type guard failed (PC1: its TRGuard, ljit_r_tr.c); all registers are
-   already in their slots: on in the version made for it, if there is one (or
-   is now), else in tier 1 */
+   already in their slots: on in tier 1 */
 JIT_STENCIL(tr_deopt) {
-  void *e = *(void **)JIT_U64(PC1);  /* 'to' */
-  if (jit_likely(e != NULL)) JIT_JUMP(e);
-  e = luaJ_h_trdeopt(L, ci, (struct TRGuard *)JIT_U64(PC1));
-  if (e != NULL) JIT_JUMP(e);
+  luaJ_h_trdeopt(L, ci, (struct TRGuard *)JIT_U64(PC1));
   JIT_GOTO(TARGET);
 }
 

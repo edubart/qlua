@@ -20,6 +20,14 @@ static lua_Number flogb (lua_Number x, lua_Number b) {
 /* (as lmathlib.c has it: GCC's own code gives other NaNs than the C library) */
 static lua_Number ffmod (lua_Number x, lua_Number y) { return l_mathop(fmod)(x, y); }
 
+static lua_Number fatan (lua_Number x) { return l_mathop(atan2)(x, 1); }
+static lua_Number fpow (lua_Number x, lua_Number y) {
+  return luai_numpow(NULL, x, y);
+}
+
+typedef void (*FltFn) (void);  /* a C function, whatever its type */
+#define FN(f)	((FltFn)(f))
+
 /* 'args': the type of each: i, f, s; n: any number, made a float; #: a number or a
    string; ?: or a boolean; .: anything; +: more like that before it.  'res': of the
    result.  'how' it is made:
@@ -190,7 +198,7 @@ static VR vbyte (VC *V, VR s, VR i) {
 /* the same where the string was too short once: maybe nil.  The byte after the last is
    there, too, and is taken for all that lie behind it */
 static VR vbyteopt (VC *V, VR s, VR i) {
-  const TRFb *f = vfact(V, VF->code + V->pc);
+  const TRFact *f = vfact(V, VF->code + V->pc);
   Instruction c = VF->code[V->pc];
   VR len = vstrlen(V, s), p, is;
   if (f == NULL || !(f->here & 1) || GET_OPCODE(c) != OP_CALL || GETARG_C(c) == 0)
@@ -241,7 +249,7 @@ static VR vmetaof (VC *V, int t) {
    an integer division (the float is too near to an integer above it only for larger
    ones), or 0 */
 static VR vfloordiv (VC *V, VR x) {
-  const TRFb *f = vfact(V, VF->code + V->pc);
+  const TRFact *f = vfact(V, VF->code + V->pc);
   const VIns *i = VI(x), *b = VI(i->b);
   VR y, a;
   lua_Integer n;
@@ -378,7 +386,7 @@ static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int
   int nr = own ? 1 : t == f->st ? (int)strlen(t) : 0;  /* it gives as many (0: ?) */
   Instruction next;
   VR a[10], r, sn;
-  const TRFb *b = vfact(V, VF->code + pc);
+  const TRFact *b = vfact(V, VF->code + pc);
   if (b && (b->here & 9)) return fail(V->R, "v:failed");  /* (other types) */
   if (want < 0) {  /* (how many is known only of some) */
     if (t != f->st && !own) return fail(V->R, "v:arguments");
@@ -426,7 +434,7 @@ static int vmany (VC *V, int pc, int k, VR fn, const VR *arg, int n, int to, int
       V->st.s[to + j] = vkbits(V, TY_NIL, 0); continue;
     }
     if (*t == 'n') {
-      const TValue *o = to < V->R->nr ? frameval(V->R, to) : NULL;
+      const TValue *o = frameval(V->R, to);
       ty = vexpect(V, VF->code + pc, o && ttisfloat(o) ? TY_FLT : TY_INT);
     }
     V->st.s[to + j] = vtmp(V, r, j + 1, ty, sn);
@@ -560,7 +568,7 @@ static int vlibcall (VC *V, int pc, int n) {
   else if (V->ex[fn]) cf = ((CClosure *)V->ex[fn])->f;
   if (cf == NULL || (VI(fn)->ty == TY_CCL) != (cf == luaJ_libfn('r', "")))
     return fail(R, "v:function");
-  if (ISITER(i) || n < 0 || n > 8) return fail(R, "v:arguments");
+  if (GET_OPCODE(i) == OP_TFORCALL || n < 0 || n > 8) return fail(R, "v:arguments");
   name = luaJ_libname(cf, &lib);
   if (n == 1 && ISLIB('b', "type") && VI(RDW(a + 1))->ty == TY_WAYS) {
     VR x = RDW(a + 1), y = viarith(V, VO_BAND, PURE(VO_TMPI, TY_INT, x, 0, 0), vkint(V, 15));
