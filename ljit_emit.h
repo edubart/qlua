@@ -267,11 +267,12 @@ typedef struct JitPcInfo {
 ** but without values.  NEWTABLE copies it.  A key without a value is as
 ** good as none, but for the places of others, and so for the order of
 ** 'next': when one of these gets nil, the table gets the places without them
-** ('luaJ_h_nilfield').  Another template, 'more', also has the keys that many
+** ('luaJ_h_nilfield').  Another template, 'more', also has the keys that all
 ** tables get later ('latekey').
 */
 #define MAXTPLNODES	32  /* limits of templates */
 #define MAXLATE	256	/* that many copies are looked at */
+#define MAXLATEKEYS	12
 typedef struct JitTpl {
   struct JitTpl *next;  /* others of the same prototype */
   struct JitTpl *more;  /* NULL, or the one to use instead */
@@ -279,8 +280,9 @@ typedef struct JitTpl {
   unsigned nbytes, abytes;  /* sizes of the blocks for nodes and array */
   unsigned total;       /* of all blocks */
   unsigned nhead;       /* bytes before the nodes ('lastfree', ltable.c) */
-  unsigned made, late;  /* copies; those that got a new key: 'latekey' */
-  unsigned seen;        /* 'made' at the last of these */
+  unsigned made;        /* copies, up to MAXLATE */
+  const TString *late[MAXLATEKEYS];  /* the keys that they got later ('latekey') */
+  lu_byte nlate[MAXLATEKEYS];  /* ... and how many of them */
   lu_byte n, at[MAXTPLNODES];  /* ('base') its keys: their nodes in their order */
   Table t;              /* (no object: not known to the collector) */
 } JitTpl;

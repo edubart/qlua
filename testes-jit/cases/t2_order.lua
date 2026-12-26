@@ -13,13 +13,12 @@ local function try(name, make, k, ...)
   make = make:gsub("K", k)
   local f = assert(load("local n, x, G = ... for i = 1, n do local o = " ..
                         make:gsub("!(%w+)=([^;]*);", "o.%1 = %2 ") .. " G[i % 4 + 1] = o end"))
-  local g = assert(load("local n, x = ... local i = 1 local o = " ..
+  local g = assert(load("local n, x, i = ... local o = " ..
                   make:gsub("!(%w+)=([^;]*);", "rawset(o, '%1', %2) ") .. " return o"))
   for j = 1, select("#", ...) do
     local x, t = select(j, ...), {}
     f(40, x, t)
-    local ref = order(g(1, x))
-    for l = 1, 4 do if order(t[l]) ~= ref then bad[name] = (bad[name] or 0) + 1 end end
+    for l = 1, 4 do if order(t[l]) ~= order(g(1, x, l - 1)) then bad[name] = (bad[name] or 0) + 1 end end
   end
 end
 
@@ -38,6 +37,10 @@ for k = 1, 25 do
   try("table", "tab({}); !aK=1; !bK=x; !cK=i; o = {aK = 1, bK = tab(o) and x, cK = i, dK = 3} !eK=i;",
       k, nil, nil)
   try("late", "{aK = 1, bK = x, cK = i, dK = 3} !eK=i; !fK=1;", k, 1, 1, 1, 1, nil, nil)
+end
+for k = 1, 25 do  -- fields that not all get, or not in the same order ('latekey')
+  try("some", "{aK = 1} !bK=i; if i % 4 == 1 then !cK=i; end !dK=i;", k, 1, 1, 1)
+  try("ways", "{aK = 1} if i % 2 == 1 then !bK=i; !cK=1; else !cK=i; !bK=1; end", k, 1, 1, 1)
 end
 for k, n in pairs(bad) do print("other order:", k, n) end
 

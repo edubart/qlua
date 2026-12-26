@@ -362,10 +362,11 @@ static void tplsizes (JitTpl *tpl, unsigned nh) {
    place makes lists, too, which these keys only slow down */
 static void unlate (lua_State *L, const TValue *t) {
   const JitHint *h = (const JitHint *)(const void *)G(L)->jit;
-  if (ttistable(t) && h->last == hvalue(t) && h->tpl->base != h->tpl &&
+  const JitCopy *c = &h->copy[h->ncopy];
+  if (ttistable(t) && c->t == hvalue(t) && c->tpl->base != c->tpl &&
       !luaJ_mutated("t1.unlate")) {
-    h->tpl->base->more = NULL;
-    h->tpl->base->made = MAXLATE;  /* (for good) */
+    c->tpl->base->more = NULL;
+    c->tpl->base->made = MAXLATE;  /* (for good) */
   }
 }
 
@@ -383,10 +384,10 @@ static int likecopy (const Table *t, const JitTpl *tpl) {
 }
 
 /* a template like 'tpl' with the keys of 't' and 'key' (NULL: with none, but the room
-   of 't'); 'most': a larger table is no reason against it.  Or NULL */
+   of 't').  Or NULL */
 static JitTpl *morekeys (lua_State *L, JitTpl *tpl, const Table *t,
-                         const TValue *key, int most) {
-  JitTpl *base = tpl->base, *c = NULL;
+                         const TValue *key) {
+  JitTpl *base = tpl->base, *c;
   Table *st;
   TValue one;
   unsigned k, n = isdummy(t) ? 0 : sizenode(t);
@@ -405,8 +406,7 @@ static JitTpl *morekeys (lua_State *L, JitTpl *tpl, const Table *t,
   n = sizenode(st);
   for (c = base->next; c != NULL; c = c->next)
     if (c->base == base && likecopy(st, c)) { L->top.p--; return c; }
-  if (most || n == sizenode(t))  /* (larger tables only when most need them) */
-    c = (JitTpl *)calloc(1, sizeof(JitTpl) + (n + 1) * sizeof(Node));
+  c = (JitTpl *)calloc(1, sizeof(JitTpl) + (n + 1) * sizeof(Node));
   if (c != NULL) {
     c->t = tpl->t; c->base = base;
     tplsizes(c, n);
@@ -431,7 +431,7 @@ static JitTpl *morekeys (lua_State *L, JitTpl *tpl, const Table *t,
 typedef struct TplKey { JitTpl *tpl, *c; const TValue *key; } TplKey;
 static void tplkey (lua_State *L, void *ud) {
   TplKey *u = (TplKey *)ud;
-  u->c = morekeys(L, u->tpl, &u->tpl->t, u->key, 1);
+  u->c = morekeys(L, u->tpl, &u->tpl->t, u->key);
 }
 
 /* 'tpl' with the new key 'key' (a name), or without any (NULL): the tables of a region get it before anyone
@@ -457,43 +457,45 @@ JitTpl *luaJ_tplkey (lua_State *L, const JitTpl *tpl, TString *key) {
 }
 
 /*
-** Table 't', the last that was copied from template 'tpl' ('last') or one that
-** has just its keys, gets the new key 'key'.  When many do, the next copies
-** have it, too, and all others that 't' has by then, without values and at the
-** places that the stock functions gave them: they need not grow then, and have
-** their fields at the same places.  Each time there is one key more at least.
-** A last copy teaches a learned template only early: regions know its layout.
-** (The string of such a key may be freed one day, and 't' may be another table
-** at the address of the last copy: only 'base' and 't' are read, and of 't' no
-** key without a value.)
+** 't' gets the new key 'key'.  If it is one of the last copies of a template, and each
+** one before got the same keys in the same order, the next copies have these, too, as
+** 'more', without values and at the places that the stock functions give them: they need
+** not grow then, and have their fields at the same places.  (Were it only most of them,
+** the others would list their fields in another order than stock Lua.)
+** (The strings in 'late' may be freed: only those that 't' has are used.)
 */
-static __attribute__((noinline)) void latekey (lua_State *L, JitTpl *tpl,
-                                               const Table *t, const TValue *key,
-                                               int last) {
-  JitTpl *base = tpl->base;
-  unsigned k, n = isdummy(t) ? 0 : sizenode(t);
-  int most = tpl->made == 0;
-  if (tpl != (base->more ? base->more : base)) return;
-  if (!most) {
-    if (tpl->seen == tpl->made) return;  /* (one key for each copy counts) */
-    tpl->seen = tpl->made;
-    if (++tpl->late < 8) return;
-    most = tpl->late >= tpl->made / 2;
-    if (last && (!most || (tpl != base && tpl->made > MAXLATE / 8 &&
-                          !luaJ_mutated("t1.latekey.old")))) return;
+static __attribute__((noinline)) void latekey (lua_State *L, const Table *t,
+                                               TString *key) {
+  const JitHint *h = (const JitHint *)(const void *)G(L)->jit;
+  const JitTpl *more;
+  JitTpl *tpl;
+  unsigned i, k, j = 0;
+  for (i = 0; i < NCOPIES && h->copy[i].t != t; i++) ;
+  if (i == NCOPIES || (tpl = h->copy[i].tpl)->made == MAXLATE || tpl->base != tpl ||
+      tpl->more != NULL || (t->asize | tpl->t.asize) > 0) return;
+  for (k = 0; k < sizenode(t); k++) {
+    const Node *n = gnode(t, k);
+    if (isempty(gval(n))) continue;
+    if (!keyisshrstr(n) || keystrval(n) == key) return;
+    j++;
   }
-  if ((t->asize | base->t.asize) > 0 || n > MAXTPLNODES / 2 ||  /* (no lists) */
-      !isabstkey(luaH_Hgetshortstr(cast(Table *, t), tsvalue(key)))) return;
-  for (k = 0; k < n; k++)  /* only names */
-    if (!keyisnil(gnode(t, k)) &&
-        (!keyisshrstr(gnode(t, k)) || isempty(gval(gnode(t, k))))) return;
-  for (k = 0; !isdummy(&base->t) && k < sizenode(&base->t); k++) {
-    const Node *o = gnode(&base->t, k);  /* (all those of the constructor?) */
-    if (!keyisnil(o) && !luaJ_mutated("t1.latekey.all") &&
-        isabstkey(luaH_Hgetshortstr(cast(Table *, t), keystrval(o)))) return;
+  for (k = 0; k < tpl->n; k++)  /* all those of the constructor? */
+    if (isempty(luaH_Hgetshortstr(cast(Table *, t), keystrval(gnode(&tpl->t, tpl->at[k])))) &&
+        !luaJ_mutated("t1.latekey.all")) return;
+  if ((j -= tpl->n) >= MAXLATEKEYS) return;
+  if (tpl->late[j] == NULL) tpl->late[j] = key;
+  else if (tpl->late[j] != key && !luaJ_mutated("t1.latekey.order")) return;
+  tpl->nlate[j]++;
+#define EACH(j,made)  ((j) < MAXLATEKEYS && (tpl->nlate[j] >= (made) ||  \
+                       (luaJ_mutated("t1.latekey.each") && tpl->nlate[j] > 0)))
+  if (tpl->made < 8 || EACH(j + 1, tpl->made - 1)) return;
+  for (k = 0; k <= j; k++) if (!EACH(k, tpl->made)) return;
+  for (more = tpl, k = 0; k <= j; k++) {
+    const JitTpl *c = luaJ_tplkey(L, more, (TString *)(uintptr_t)tpl->late[k]);
+    if (c == NULL) break;
+    more = c;
   }
-  tpl = morekeys(L, tpl, t, key, most);
-  if (tpl != NULL) ((JitHint *)(void *)G(L)->jit)->tpl = base->more = tpl;
+  if (more != tpl) tpl->more = (JitTpl *)(uintptr_t)more;
 }
 
 
@@ -754,12 +756,8 @@ uintptr_t luaJ_h_tabslow (lua_State *L, CallInfo *ci, StkId base,
       TValue *rb = k + GETARG_B(i);
       TValue *rc = RKC;
       if (ttistable(s2v(ra)) && !ttisnil(rc)) {
-        const JitHint *h = (const JitHint *)(void *)G(L)->jit;
-        const Table *t = hvalue(s2v(ra));
         revive(L, hvalue(s2v(ra)), rb);
-        if (h->tpl != NULL && h->tpl->made < MAXLATE &&
-            (h->last == t || likecopy(t, h->tpl)))
-          latekey(L, h->tpl, t, rb, h->last == t);
+        latekey(L, hvalue(s2v(ra)), tsvalue(rb));
       }
       if (newsmall(s2v(ra), rb, rc)) { prot = 1; break; }
       luaV_fastset(s2v(ra), tsvalue(rb), rc, hres, luaH_psetshortstr);
@@ -879,7 +877,8 @@ Table *luaJ_h_newtpl (lua_State *L, JitTpl *tpl) {
   g->allgc = obj2gco(t);
   if (tpl->made < MAXLATE || tpl->base != tpl) {  /* ('unlate': at any time) */
     JitHint *h = (JitHint *)(void *)g->jit;
-    h->last = t; h->tpl = tpl;
+    h->ncopy = (h->ncopy + 1) % NCOPIES;
+    h->copy[h->ncopy].t = t; h->copy[h->ncopy].tpl = tpl;
     tpl->made += (tpl->made < MAXLATE);
   }
   return t;
