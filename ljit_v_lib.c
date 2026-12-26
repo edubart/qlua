@@ -60,18 +60,18 @@ typedef struct VLibCall {
 /* its result; or 0: they are in their slots, or it is refused ('why') */
 typedef VR MakeFn (VC *V, const VLibCall *c);
 
-/* the code of a VO_LIB or VO_LIBX: stencil 'st' and the registers <d> of the result, <a>
-   and <b> of the arguments */
+/* the code of a VO_LIB or VO_LIBX: what is added to the name 'st' of its stencil, and where
+   its values are */
 enum {
-  C_UNARY = 1,  /* st_<d>, from there to there */
-  C_BINARY,  /* st_<d>_<b>, from d and b to d, in any order; floats: in F7 (an integer of
-                floats: in I5).  With more arguments: again with the next one */
-  C_REM,     /* the same in this order, integers */
-  C_ROUND,   /* st_<d>_7, of F7, to d; it may refuse */
-  C_READ,    /* st_<d>_<a>, of a, to d */
+  C_READ = 1,  /* a name as in ljit_v_ops.h */
   C_CHAR,    /* the same, but it may refuse, for now */
-  C_STRINGS, /* st_<floats to keep>, of two pointers in I5 and F7, maybe by 'f' */
-  C_CALL,    /* st_<floats to keep>, which calls 'f' of one or two floats */
+  C_UNARY,   /* _<r>, of r, to the register r of the result */
+  C_BINARY,  /* _<r>_<b>, of r and b, to r, in any order; floats: in F7, to F7 (an integer of
+                floats: to I5).  With more arguments: again with the next one */
+  C_REM,     /* the same in this order, integers */
+  C_ROUND,   /* _<r>_7, of F7, to r; it may refuse */
+  C_STRINGS, /* _<floats to keep>, of two pointers in I5 and F7, to I5, maybe by 'f' */
+  C_CALL,    /* _<floats to keep>, which calls 'f' of F7, and I5, to F7 */
   C_MOD      /* the same for x % y: 'f' does it if it has to */
 };
 
@@ -120,9 +120,9 @@ static const VLib vlib[] = {
   [VL_POW] =    {0, "", "ff", CALL2(fpow)},
   [VL_TOI] =    {0, "", "f",  ROUND("t2_ftoi")},
   [VL_LTTAG] =  {0, "", "ff", BINARY(TY_INT, "t2_tless_5")},
-  [VL_LEN] =    {0, "", "s",  READ("tm_vslen")},
-  [VL_CHARS] =  {0, "", "s",  READ("tm_vsptr")},
-  [VL_CHAR] =   {0, "", "i",  OP_(C_CHAR, TY_STR, "tm_vchar", 0)},
+  [VL_LEN] =    {0, "", "s",  READ("tm_vslen_%r_%a")},
+  [VL_CHARS] =  {0, "", "s",  READ("tm_vsptr_%r_%a")},
+  [VL_CHAR] =   {0, "", "i",  OP_(C_CHAR, TY_STR, "tm_vchar_%r_%a", 0)},
   [VL_EQ] =     {0, "", "ss", STRINGS("tm_vstreq_5", 0)},
   [VL_LESS] =   {0, "", "ss", STRINGS("tm_vstrfn_5", luaJ_f_strless)},
   [VL_TABEQ] =  {0, "", "tt", STRINGS("tm_vstrtab_5", 0)},
@@ -393,8 +393,8 @@ static VR vbyte (VC *V, VR s, VR i) {
 static VR vbyteopt (VC *V, const VLibCall *c, VR i) {
   const TRFact *f = vfact(V, VF->code + V->pc);
   VR s = c->arg[0], len = vstrlen(V, s), p, is;
-  if (f == NULL || !(f->failed & FAILED_OTHER) || c->want < 0)  /* (all results: it would give none) */
-    return vbyte(V, s, i);
+  if (f == NULL || !(f->failed & FAILED_OTHER) || c->want < 0)
+    return vbyte(V, s, i);  /* (if all results are wanted, it would give none) */
   i = ISK(i) && KINT(i) < 0 ? varith(V, VO_ADD, len, i) : vaddk(V, i, -1);
   PURE(VO_GE, 0, i, vkint(V, 0), 0);
   i = PURE(VO_LIB, TY_INT, i, len, VL_IMIN);
@@ -468,12 +468,9 @@ VR vconcat (VC *V, int a, int n) {
   return vfast(V, VL_JOIN, arg, n);
 }
 
-/* a string that compiled code knows */
-static VR vname (VC *V, int nm) {
-  TValue o;
-  setsvalue(V->R->L, &o, luaJ_name(V->R->L, nm));
-  return vkval(V, &o);
-}
+/* a string that compiled code knows, by its number */
+#define VNAME(V,nm)	vkname(V, luaJ_name((V)->R->L, nm))
+
 /* that with the number 'nm' + 'i' */
 static VR vnameat (VC *V, int nm, VR i) {  /* (upwards: b is not used) */
   return vemit(V, VO_LOAD, TY_STR, vkint(V, (lua_Integer)ADDR(&luaJ_name(V->R->L, nm))), i, i,
@@ -516,7 +513,7 @@ static VR vtype (VC *V, const VLibCall *c) {
   int ty = VI(x)->ty;
   if (ty == TY_WAYS)
     return vnameat(V, 0, viarith(V, VO_BAND, PURE(VO_TMPI, TY_INT, x, 0, 0), vkint(V, 15)));
-  return vname(V, novariant(ty == TY_BOOL ? LUA_VFALSE : ty == TY_NIL ? LUA_VNIL :
+  return VNAME(V, novariant(ty == TY_BOOL ? LUA_VFALSE : ty == TY_NIL ? LUA_VNIL :
                             ISNUM(x) ? LUA_VNUMFLT : VISOBJ(x) ? ctb(LUA_VTABLE) : vtags[ty]));
 }
 
@@ -525,7 +522,7 @@ static VR vmathtype (VC *V, const VLibCall *c) {
   if (VI(x)->ty == TY_MIX)  /* by its tag */
     return vnameat(V, NM_INTEGER, viarith(V, VO_BAND,
                                     viarith(V, VO_SHR, VI(x)->b, vkint(V, 4)), vkint(V, 1)));
-  return ISNUM(x) ? vname(V, VI(x)->ty == TY_INT ? NM_INTEGER : NM_FLOAT)
+  return ISNUM(x) ? VNAME(V, VI(x)->ty == TY_INT ? NM_INTEGER : NM_FLOAT)
                   : vkbits(V, TY_NIL, 0);
 }
 
@@ -574,6 +571,8 @@ static VR vresults (VC *V, const VLibCall *c) {
   VR a[10], r, sn;
   const TRFact *b = vfact(V, VF->code + c->pc);
   if (b && (b->failed & FAILED_TYPE)) return (VR)fail(V->R, "v:failed");  /* (other types) */
+  for (j = 0; j < n; j++)  /* a number of either type has no slot of its own */
+    if (VI(c->arg[j])->ty == TY_MIX) return (VR)fail(V->R, "v:arguments");
   if (want < 0) {  /* (how many is known only of some) */
     if (nr == 0 && (t[1] != '\0' || n < 2 || !vonecap(V, c->arg[1])))
       return (VR)fail(V->R, "v:arguments");
@@ -841,11 +840,10 @@ int vfastcode (VC *V, VR r, int d) {
   const VIns *i = VI(r);
   int k = i->k & 0xff, n = i->k >> 8, to = V->top + V->nspill, it, a;
   if (vlib[k].make == vsub) {  /* (it has a stencil) */
-    if ((a = vireg(V, i->c, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, a) ||
-        newitem(R, JIT_ST_tm_vfbits_5) < 0) return 0;
+    if (!vinreg(V, i->c, ISCR) || newitem(R, JIT_ST_tm_vfbits_5) < 0) return 0;
     if (V->loc[i->a] < 0 && V->loc[i->a] > VSPILL) to = -1 - V->loc[i->a];
     else if ((a = vireg(V, i->a, ISCR)) < 0 || !storeslot(R, TY_INT, a, to)) return 0;
-    if ((a = vireg(V, i->b, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, a)) return 0;
+    if (!vinreg(V, i->b, ISCR)) return 0;
     it = slotitem(R, stidx("tm_vsub_5_%d", vfloats(V, r)), to);
     return exititem(R, it, vexitref(V, i->exit, EX_INTERP)) && movereg(R, TY_INT, d, ISCR);
   }
@@ -859,6 +857,12 @@ int vfastcode (VC *V, VR r, int d) {
   if (i->ty == TY_BOOL)
     return slotitem(R, JIT_ST_tm_vsome_5, to) >= 0 && movereg(R, TY_INT, d, ISCR);
   return slotitem(R, stidx("t2_lmi_%d", d), to + n) >= 0;
+}
+
+/* the float 'v' in F7 */
+static int vinf7 (VC *V, VR v) {
+  int s = vfreg(V, v, 7);
+  return s >= 0 && movereg(V->R, TY_FLT, 7, s);
 }
 
 /* C_BINARY and C_REM */
@@ -877,7 +881,7 @@ static int vbinary (VC *V, const VIns *i, int d) {
     return a >= 0 && b >= 0 && movereg(R, TY_INT, d, a) &&
            newitem(R, stidx("%s_%d_%d", f->st, d, b)) >= 0;
   }
-  if ((a = vfreg(V, i->a, 7)) < 0 || !movereg(R, TY_FLT, 7, a)) return 0;
+  if (!vinf7(V, i->a)) return 0;
   if (ISK(i->b)) ok = kitem(R, stidx("%s_7_k", f->st), poolf(R, knum(V, i->b)));
   else if (VHASREG(i->b)) ok = newitem(R, stidx("%s_7_%d", f->st, V->loc[i->b])) >= 0;
   else ok = slotitem(R, stidx("%s_7_m", f->st), -1 - V->loc[i->b]) >= 0;
@@ -889,28 +893,25 @@ int vlibcode (VC *V, VR r, int d) {
   TR *R = V->R;
   const VIns *i = VI(r);
   const VLib *f = &vlib[i->k];
-  int a, b;
+  int a;
   Item *t;
   switch (f->code) {
+    case C_READ: return vtemplate(V, i, d, f->st, 0) != NULL;
+    case C_CHAR:
+      if (!(t = vtemplate(V, i, d, f->st, 0))) return 0;
+      t->x0 = vexitref(V, i->exit, EX_INTERP);
+      return 1;
     case C_UNARY:
       return (a = VISFLT(i->a) ? vfreg(V, i->a, d) : vireg(V, i->a, d)) >= 0 &&
              movereg(R, VI(i->a)->ty, d, a) && newitem(R, stidx("%s_%d", f->st, d)) >= 0;
     case C_BINARY: case C_REM: return vbinary(V, i, d);
     case C_ROUND:
-      return (a = vfreg(V, i->a, 7)) >= 0 && movereg(R, TY_FLT, 7, a) &&
+      return vinf7(V, i->a) &&
              exititem(R, newitem(R, stidx("%s_%d_7", f->st, d)), vcheckref(V, i));
-    case C_READ:
-      return (a = vireg(V, i->a, ISCR)) >= 0 &&
-             newitem(R, stidx("%s_%d_%d", f->st, d, a)) >= 0;
-    case C_CHAR:
-      return (a = vireg(V, i->a, ISCR)) >= 0 &&
-             exititem(R, newitem(R, stidx("%s_%d_%d", f->st, d, a)),
-                      vexitref(V, i->exit, EX_INTERP));
     case C_STRINGS:
-      if ((b = vireg(V, i->b, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, b) ||
-          newitem(R, JIT_ST_tm_vfbits_5) < 0 ||
-          (a = vireg(V, i->a, ISCR)) < 0 || !movereg(R, TY_INT, ISCR, a) ||
-          !(t = item(R, stidx("%s_%d", f->st, vfloats(V, r))))) return 0;
+      if (!vinreg(V, i->b, ISCR) || newitem(R, JIT_ST_tm_vfbits_5) < 0 ||
+          !vinreg(V, i->a, ISCR) || !(t = item(R, stidx("%s_%d", f->st, vfloats(V, r)))))
+        return 0;
       t->pc0 = ADDR(f->f);
       return movereg(R, TY_INT, d, ISCR);
     default:  /* C_MOD, by a stencil of its own for a power of 2; C_CALL */
@@ -930,8 +931,7 @@ int vlibcode (VC *V, VR r, int d) {
         if (newitem(R, stidx("t2_vbits_5_%d", V->loc[i->b])) < 0) return 0;
       }
       else if (vget(V, i->b, 7) < 0 || newitem(R, stidx("t2_vbits_5_7")) < 0) return 0;
-      if ((a = vfreg(V, i->a, 7)) < 0 || !movereg(R, TY_FLT, 7, a) ||
-          !(t = item(R, stidx("%s_%d", f->st, vfloats(V, r))))) return 0;
+      if (!vinf7(V, i->a) || !(t = item(R, stidx("%s_%d", f->st, vfloats(V, r))))) return 0;
       t->pc0 = ADDR(f->f);
       return movereg(R, TY_FLT, d, 7);
   }

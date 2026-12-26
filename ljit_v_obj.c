@@ -253,13 +253,15 @@ void vrealin (VC *V, VState *q, VR r) {
   }
 }
 
-/* has object 'r' the object 'x' in a field, or is it that one? */
-static int vobhas (VC *V, VR r, VR x) {
+/* has object 'r' the object 'x' in a field, or is it that one?  Each is asked once:
+   'seen' has a bit for those that were */
+static int vobhas (VC *V, VR r, VR x, uint64_t *seen) {
   int j;
   if (r == x) return 1;
-  if (!VISOBJ(r)) return 0;
+  if (!VISOBJ(r) || (*seen & VBIT(VI(r)->k))) return 0;
+  *seen |= VBIT(VI(r)->k);
   for (j = 0; j < OB(r)->n; j++)
-    if (vobhas(V, V->st.s[OB(r)->f[j].name], x)) return 1;
+    if (vobhas(V, V->st.s[OB(r)->f[j].name], x, seen)) return 1;
   return 0;
 }
 
@@ -305,12 +307,13 @@ int vobset (VC *V, VR r, const TString *key, lua_Integer i, VR v) {
   VOb *o = OB(r);
   const VObField *f;
   int j = vobkey(o, key, i), l, isnew;
+  uint64_t seen = 0;
   VR old = j < 0 ? 0 : V->st.s[o->f[j].name];
   if (key != VMT && vobmeta(V, r)) {
     if (old != 0) { old = vrd(V, &V->st, o->f[j].name); VDECIDED(old); }
     if ((old == 0 || VMAYNIL(old)) && vobevent(V, r, TM_NEWINDEX) != 0) return 0;
   }
-  if (VISOBJ(v) && vobhas(V, v, r) && !luaJ_mutated("t2.obj.cycle")) return 0;
+  if (VISOBJ(v) && vobhas(V, v, r, &seen) && !luaJ_mutated("t2.obj.cycle")) return 0;
   if (j < 0) {
     if (o->n == VMAXKEYS) return 0;
     j = o->n;

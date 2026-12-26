@@ -71,6 +71,19 @@ void vgoto (VC *V, int pc, int cold) {
   p->f = V->f; p->pc = pc; p->cold = cold; p->st = V->st;
 }
 
+/* two ways lead on from the end of block 'b', which is a 'term' */
+static int vfork (VC *V, int b, int term) {
+  int k;
+  V->bl[b].term = (unsigned char)term;
+  for (k = 0; k < 2; k++) {
+    int to = newblock(V, b);
+    V->bl[b].succ[k] = (VR)to;
+    if (to == 0) return 0;
+    V->bl[to].pred[0] = (VR)b; V->bl[to].np = 1;
+  }
+  return 1;
+}
+
 /* both ways after a comparison; a block that is 0 is never reached */
 void vbranch (VC *V, int cond, VR a, VR b, int *yes, int *no) {
   int at = V->st.block, res = -1;
@@ -79,14 +92,16 @@ void vbranch (VC *V, int cond, VR a, VR b, int *yes, int *no) {
     lua_Integer x = KINT(a), y = KINT(b);
     res = cond == VC_LT ? x < y : cond == VC_LE ? x <= y : x == y;
   }
-  *yes = res != 0 ? newblock(V, at) : 0;
-  *no = res != 1 ? newblock(V, at) : 0;
-  if (res >= 0) { vfall(V, at, res ? *yes : *no); return; }
+  *yes = *no = 0;
+  if (res >= 0) {
+    int to = newblock(V, at);
+    vfall(V, at, to);
+    if (res) *yes = to; else *no = to;
+    return;
+  }
   append(V, VO_CMP, 0, a, b, 0, cond, at);
-  V->bl[at].term = VT_CMP;
-  V->bl[at].succ[0] = (VR)*yes; V->bl[at].succ[1] = (VR)*no;
-  V->bl[*yes].pred[0] = V->bl[*no].pred[0] = (VR)at;
-  V->bl[*yes].np = V->bl[*no].np = 1;
+  if (!vfork(V, at, VT_CMP)) return;
+  *yes = V->bl[at].succ[0]; *no = V->bl[at].succ[1];
 }
 
 VR vmarker (VC *V) { return append(V, VO_NOP, 0, 0, 0, 0, 0, V->st.block); }
@@ -196,6 +211,16 @@ static int visfn (VC *V, int a) {
   return ty == TY_FN || (ty == TY_CFN && visnext(V, r, ex));
 }
 
+/* a VO_T1 of 'kind' for the instruction at 'pc', at the end of the current block */
+static void vputt1 (VC *V, int pc, int kind) {
+  VBlock *B = &V->bl[V->st.block];
+  vputs(V, &V->st, pc, 1);
+  append(V, VO_T1, kind, 0, 0,
+         vtakes(VF->code[pc]) && V->st.open != VOPENMEM ? V->st.open : 0,
+         V->f << 25 | pc, V->st.block);
+  if (B->store == 0) { B->store = B->last; B->osnap = 0; }
+}
+
 /* the instruction at 'pc' as in tier 1.  After OP_TFORLOOP the way is that to the
    next turn.  In an inlined function: one after which it goes on in one place */
 int vt1 (VC *V, int pc) {
@@ -214,22 +239,15 @@ int vt1 (VC *V, int pc) {
     return vfull(V, "v:loops");  /* (a 'break' of it ends the region) */
   kind = op == OP_CALL ? vdirect(V, pc, &q) : 0;
   if (kind == 2) V->st.s[VF->off + GETARG_A(i)] = VDEAD;  /* (it stores the function) */
-  vputs(V, &V->st, pc, 1);
-  append(V, VO_T1, kind, 0, 0, vtakes(i) && V->st.open != VOPENMEM ? V->st.open : 0,
-         V->f << 25 | pc, b);
+  vputt1(V, pc, kind);
   V->ex[V->n - 1] = (void *)(uintptr_t)q;
-  if (V->bl[b].store == 0) { V->bl[b].store = V->bl[b].last; V->bl[b].osnap = 0; }
   V->st.open = 0;
   st = V->st;
   n = VISCMP(op) ? pc + 2 : two ? pc + 1 :
       luaJ_t1target(VF->sc->p, pc, op == OP_TFORPREP ? JIT_HOLE_TARGET : JIT_HOLE_CONT);
   if (two) {
     t = luaJ_t1target(VF->sc->p, pc, JIT_HOLE_TARGET);
-    V->bl[b].term = VT_T1;
-    if ((V->bl[b].succ[0] = (VR)newblock(V, b)) == 0 ||
-        (V->bl[b].succ[1] = (VR)newblock(V, b)) == 0) return 0;
-    V->bl[V->bl[b].succ[0]].pred[0] = V->bl[V->bl[b].succ[1]].pred[0] = (VR)b;
-    V->bl[V->bl[b].succ[0]].np = V->bl[V->bl[b].succ[1]].np = 1;
+    if (!vfork(V, b, VT_T1)) return 0;
     if (loop) { int x = n; n = t; t = x; }
     else t = vahead(V, t, pc);
     if (!vera(V, V->bl[b].succ[!loop], t, 1, vsets(i))) return 0;
@@ -283,11 +301,7 @@ VR vputany (VC *V, VR u, VR v, const VState *x, const VState *y, int j) {
 /* the return or tail call at 'pc' of the region's function, as in tier 1 */
 static int vlast (VC *V, int pc) {
   VBlock *B = &V->bl[V->st.block];
-  Instruction i = VF->code[pc];
-  vputs(V, &V->st, pc, 1);
-  append(V, VO_T1, 0, 0, 0, vtakes(i) && V->st.open != VOPENMEM ? V->st.open : 0, pc,
-         V->st.block);
-  if (B->store == 0) { B->store = B->last; B->osnap = 0; }
+  vputt1(V, pc, 0);
   B->term = VT_LAST; B->snap = vempty(V, pc);
   V->dead = 1;
   return V->R->why == NULL;
@@ -430,8 +444,7 @@ static void vcmpobj (VC *V, VR *x, VR *y) {
 static void vcmpstr (VC *V, OpCode op, VR *x, VR *y) {
   int le = (op == OP_LE);  /* x <= y: not y < x */
   if (op != OP_LT && !le) {
-    if (*x == *y || vshort(V, *x) || vshort(V, *y)) return;  /* (a long one is no short
-                                                                 one) */
+    if (*x == *y || (vshort(V, *x) && vshort(V, *y))) return;
     *x = PURE(VO_LIB, TY_BOOL, *x, *y, VL_EQ);
   }
   else *x = WORLD(VO_LIB, TY_BOOL, le ? *y : *x, le ? *x : *y, VL_LESS);  /* (the locale) */
@@ -681,29 +694,6 @@ int vsimple (Instruction i) {
   }
 }
 
-/* does the instruction at 'pc' raise an error, as an operand is known to be nil? */
-static int vraises (VC *V, int pc) {
-  Instruction i = VF->code[pc];
-  OpCode op = GET_OPCODE(i);
-  int n = op >= OP_ADD && op <= OP_SHR ? 2 : op == OP_LT || op == OP_LE ? 3 :
-          (op >= OP_LTI && op <= OP_GEI) ? 4 : op == OP_GETTABLE || op == OP_GETI ||
-          op == OP_GETFIELD || op == OP_SELF || (op >= OP_ADDI && op <= OP_SHRI) ||
-          op == OP_UNM || op == OP_LEN;
-  int k, regs[3];  /* (n: B; B and C; A and B; A) */
-  if (n == 0) return 0;  /* (others may have no B) */
-  regs[0] = n < 3 ? GETARG_B(i) : GETARG_A(i);
-  regs[1] = n == 2 ? GETARG_C(i) : GETARG_B(i);
-  for (k = 0; k < (n == 4 ? 1 : n == 3 ? 2 : n); k++) {
-    VR r = RDW(regs[k]);
-    if (VI(r)->ty == TY_NIL && !(VI(r)->op == VO_SLOT && VI(r)->guess == 0 &&
-                                 V->bl[VI(r)->block].era != 0)) {  /* (no guess) */
-      VDECIDED(r);
-      return 1;
-    }
-  }
-  return 0;
-}
-
 /* the instruction in work is refused, for the reason 'why' or one that is known */
 static int vrefuse (VC *V, const char *why) {
   if (why) V->R->why = why;
@@ -855,7 +845,7 @@ static int vinstr (VC *V, int pc, int *isnew) {
   /* (for when it is refused later) */
   vremember(V, &V->lp[V->f == 0 ? 0 : VMAXLOOP + F->depth]);
   if (op != OP_JMP) vsnapnow(V);  /* (early: before there are values between instructions) */
-  if (vraises(V, pc) || viserror(V, pc)) {
+  if (viserror(V, pc)) {
     vexit(V, pc, EX_T1); V->dead = 1;
     return pc + 1;
   }
