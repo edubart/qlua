@@ -339,13 +339,11 @@ JIT_STENCIL(vputb_##d) { settt_(JIT_vRA, cast_byte(LUA_VFALSE | I(d) << 4)); JIT
 EACHI(VPUTP)
 
 /*
-** {===============================================  JIT_NEXT();
-}
+** {======================================================
 ** The value compiler (ljit_v.c): flat memory.  A place is the address in
 ** register t, plus 8 times register n (for bytes: once; _k: no such register),
 ** plus the constant SC
-** ================================================  JIT_NEXT();
-}
+** =======================================================
 */
 
 #define VAT(t)	((char *)(uintptr_t)I(t) + JIT_DISP(SC))

@@ -78,17 +78,18 @@ int vthread (VC *V, int pc) {
 }
 
 /* the closure to which the metatable 'mt' leads by 'key', over one '__index' or two;
-   'n': the nodes on the way */
+   'n': the nodes on the way.  (An example of a table made here has fields without
+   a value: 'vexample') */
 static const TValue *vmethodof (VC *V, const Table *mt, const TString *key, uint32_t *n) {
   const TValue *o = NULL;
   int d;
   for (d = 0; d < 2 && o == NULL && mt != NULL; d++) {
     o = nodeof(mt, G(V->R->L)->tmname[TM_INDEX], &n[d]);
-    if (o == NULL || !ttistable(o)) return NULL;
+    if (o == NULL || !ttistable(o) || hvalue(o) == NULL) return NULL;
     mt = hvalue(o)->metatable; o = nodeof(hvalue(o), key, &n[2]);
   }
   if (d < 2) n[1] = 0;
-  return (o != NULL && ttisLclosure(o)) ? o : NULL;
+  return (o != NULL && ttisLclosure(o) && val_(o).gc != NULL) ? o : NULL;
 }
 
 /* the function 'key' of table 't': in it, or by its metatable, of the class that was
