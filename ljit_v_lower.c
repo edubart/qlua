@@ -27,7 +27,9 @@ void vexit (VC *V, int pc, int kind) {
 int vtruth (const VC *V, VR r) {
   int ty = VI(r)->ty;
   VDECIDED(r);
-  return ty == TY_NIL ? 0 : ty == TY_OPT || ty == TY_WAYS ? -1 : ty != TY_BOOL ? 1 : ISK(r) ? (int)KINT(r) : -1;
+  if (ty == TY_OPT || ty == TY_WAYS) return -1;
+  if (ty == TY_BOOL) return ISK(r) ? (int)KINT(r) : -1;
+  return ty != TY_NIL;
 }
 
 int visnil (const VC *V, VR r) {
@@ -121,7 +123,8 @@ void vputs (VC *V, VState *q, int pc, int all) {
     int any = r != VDEAD && !(r & VLAZY) && VI(r)->op == VO_SLOT && VI(r)->guess == 0;
     if (r == 0 || r == VDEAD) continue;
     if (!on[s] && !(all && !(r & VLAZY) && (any || ISPTR(VI(r)->ty)))) continue;
-    if (any && VI(r)->k < 64 && !(set >> VI(r)->k & 1) && V->bl[VI(r)->block].era == q->era) {
+    if (any && VI(r)->k < 64 && !(set >> VI(r)->k & 1) &&
+        V->bl[VI(r)->block].era == q->era) {
       if (VI(r)->k == s) continue;
       r = append(V, VO_COPY, 0, 0, 0, 0, s, q->block);
       VI(r)->d = (VR)VI(q->s[s])->k;
@@ -136,7 +139,10 @@ void vputs (VC *V, VState *q, int pc, int all) {
     else append(V, VO_PUT, 0, r, 0, 0, s, q->block);
    stored:
     if (s < 64) set |= (uint64_t)1 << s;
-    if (B->store == 0) { B->store = before ? VI(before)->next : B->first; B->before = before; B->osnap = q->snap; }
+    if (B->store == 0) {
+      B->store = before ? VI(before)->next : B->first;
+      B->before = before; B->osnap = q->snap;
+    }
   }
 }
 
@@ -320,7 +326,10 @@ int vtest (VC *V, int pc, VR x, VR y, int cond) {
   else if (VI(x)->ty == TY_WAYS) {  /* by its tag: 'y' is nil or a boolean, or 0: is it true? */
     VR tag = PURE(VO_TMPI, TY_INT, x, 0, 0);
     if (y == 0) { x = vkint(V, LUA_VFALSE); y = tag; cond = VC_LT; }
-    else { x = tag; y = vkint(V, VI(y)->ty == TY_NIL ? LUA_VNIL : KINT(y) ? LUA_VTRUE : LUA_VFALSE); }
+    else {
+      y = vkint(V, VI(y)->ty == TY_NIL ? LUA_VNIL : KINT(y) ? LUA_VTRUE : LUA_VFALSE);
+      x = tag;
+    }
   }
   else if (cond == VC_EQ && VI(y)->ty == TY_BOOL && (w = vtruth(V, x)) >= 0) x = vkbool(V, w);
   vbranch(V, cond, x, y, &yes, &no);

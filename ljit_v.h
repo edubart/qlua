@@ -856,6 +856,7 @@ V_FUNC int vbuild (VC *V);
 
 /* ljit_v_regs.c */
 V_FUNC int vops (const VC *V, VR r, VR *o);
+V_FUNC VR vexitof (const VIns *i);
 V_FUNC int vneeds (VC *V);
 V_FUNC int vregs (VC *V);
 

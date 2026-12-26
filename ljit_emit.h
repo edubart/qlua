@@ -267,7 +267,8 @@ typedef struct JitPcInfo {
 ** but without values.  NEWTABLE copies it.  A key without a value is as
 ** good as none, but for the places of others, and so for the order of
 ** 'next': when one of these gets nil, the table gets the places without them
-** ('luaJ_h_nilfield').  (So there is no room for keys that a table may get later: one
+** ('luaJ_h_nilfield'), and also before the interpreter goes on between two of the
+** SETFIELDs ('luaJ_halfmade').  (So there is no room for keys that a table may get later: one
 ** that does not get them all would list the others in another order.)
 */
 #define MAXTPLNODES	32  /* limits of templates */
@@ -283,6 +284,7 @@ typedef struct JitTpl {
   lu_byte cutfree;      /* LASTFREE without it (8 nodes or more) */
   unsigned short cutlid;  /* the layout without it, and the link of 'prev' */
   int prevnext;
+  int pc, last, reg;    /* its NEWTABLE, the SETFIELD of its last key, and their A */
   Table t;              /* (no object: not known to the collector) */
 } JitTpl;
 
@@ -315,8 +317,6 @@ typedef struct JitCtx {
 LUAJ_FUNC int luaJ_select_call (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_cmp (JitCtx *J, int pc);
 LUAJ_FUNC int luaJ_select_table (JitCtx *J, int pc);
-LUAJ_FUNC int luaJ_select_intr (JitCtx *J, int pc);  /* (OP_CALL) */
-LUAJ_FUNC lua_CFunction luaJ_intr_cfn (int st);  /* ljit_r_intr.c */
 
 /* tier-2 emitter support (ljit.c, for ljit_v.c) */
 LUAJ_FUNC const JitStencil *luaJ_stencil (int st);
@@ -395,8 +395,6 @@ LUAJ_FUNC JitLibFn luaJ_fastlib (char lib, const char *name);
 LUAJ_FUNC int luaJ_istext (const TString *ts);
 LUAJ_FUNC int luaJ_issure (const TString *ts);
 LUAJ_FUNC int luaJ_f_sure (lua_State *L, StkId a, int n);
-LUAJ_HELPER TString *luaJ_h_numstr (lua_State *L, const TValue *o);
-LUAJ_HELPER TString *luaJ_h_char (lua_State *L, lua_Integer c);
 LUAJ_HELPER int luaJ_libfast (lua_State *L, CallInfo *ci, StkId func,
                               int wanted, JitLibFn f);
 
@@ -410,10 +408,9 @@ l_sinline void luaJ_moveres (lua_State *L, StkId func, int n, int wanted) {
     return;
   }
   if (wanted == LUA_MULTRET) wanted = n;
-  for (i = 0; i < wanted; i++) {
-    if (i < n) { setobjs2s(L, func + i, from + i); }
-    else setnilvalue(s2v(func + i));
-  }
+  if (n > wanted) n = wanted;
+  for (i = 0; i < n; i++) setobjs2s(L, func + i, from + i);
+  for (; i < wanted; i++) setnilvalue(s2v(func + i));
   L->top.p = func + wanted;
 }
 
@@ -452,7 +449,6 @@ LUAJ_HELPER JIT_PN uintptr_t luaJ_h_retclose (lua_State *L, CallInfo *ci,
 LUAJ_HELPER void luaJ_h_varargprep (lua_State *L, CallInfo *ci);
 LUAJ_HELPER void luaJ_h_tforcall (lua_State *L, StkId func, int nresults);
 /* intr */
-LUAJ_HELPER int luaJ_h_sub (lua_State *L, StkId func, StkId top);
 LUAJ_HELPER TString *luaJ_h_substr (lua_State *L, const TString *str,
                                     lua_Integer i, lua_Integer j);
 LUAJ_HELPER int luaJ_h_strless (lua_State *L, const TValue *x, const TValue *y);
@@ -484,6 +480,8 @@ LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
 LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, JitTpl *tpl);
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_nilfield (lua_State *L, CallInfo *ci,
                                       StkId base, const JitTpl *tpl, void *cont);
+LUAJ_FUNC int luaJ_tplplaces (lua_State *L, Table *t, const JitTpl *tpl,
+                              const TString *no);
 LUAJ_FUNC JitTpl *luaJ_tplkey (lua_State *L, const JitTpl *tpl, TString *key);
 LUAJ_HELPER int luaJ_h_haslid (lua_State *L, Table *t, int want);
 LUAJ_FUNC int luaJ_givelid (lua_State *L, Table *t);

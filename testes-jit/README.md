@@ -114,6 +114,7 @@ line prints its rerun command.
   The fill generator (`fuzzgen_fill.lua`) fills arrays in such loops: from 0 or 1 on, downwards, with holes or by `#t + 1`, with integers, floats, both, tables, strings and nil, and reads them again.
   The late generator (`fuzzgen_late.lua`) has objects that get keys after their constructor, on some ways only.
   The opt generator (`fuzzgen_opt.lua`) has variables in such loops that are nil until something is found: numbers and tables, tested, given up and found again.
+  The ways generator (`fuzzgen_ways.lua`) has loops that call one of several functions, whose checked operations the loop repeats itself, with rare operands for which these checks fail.
 
   The alias generator (`fuzzgen_alias.lua`) has one array under several names, and between a load of an item and the next store what may end the knowledge that the item is there: another key, a nil, the hash part, a swap, a call.
 
@@ -176,7 +177,7 @@ line prints its rerun command.
 
   The slot generator (`fuzzgen_slot.lua`) asks which type a slot has in memory: more live integers than registers, variables that turn from integers to floats and back, slots that blocks, loops and calls use in turn, locals written from outside, loops without a turn.  Live variables are dumped, temporaries are not.
 
-  The builtin generator (`fuzzgen_builtin.lua`) calls the small library functions of `ljit_s_intr.c` in loops and small functions: by name, by other names, as arguments and in tail calls, with arguments whose types change and functions that are replaced.  The rand generator (`fuzzgen_rand.lua`) does it for `math.random`.
+  The builtin generator (`fuzzgen_builtin.lua`) calls the small library functions of `ljit_r_lib.c` in loops and small functions: by name, by other names, as arguments and in tail calls, with arguments whose types change and functions that are replaced.  The rand generator (`fuzzgen_rand.lua`) does it for `math.random`.
   The pcall generator (`fuzzgen_pcall.lua`) calls small functions by `pcall` in loops; at some turns an operand has another type, and its metamethods show the frames, count C calls, raise errors, yield, set hooks or change values.
 
   The gc generator (`fuzzgen_gc.lua`) mixes barriers, upvalues, weak tables, finalizers, loaded functions and collections in hot loops. Odd seeds print finalizer order and weak tables (collector stopped, full collections only), even seeds let it run. With the test library, and with `GCFUZZ_HARD=1` in a build with `-DHARDMEMTESTS`, it reaches far more: see its header.

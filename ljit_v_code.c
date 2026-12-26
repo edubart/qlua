@@ -273,7 +273,6 @@ static int vt1code (VC *V, int k, int to, int open, int kind, const Proto *q) {
       luaJ_t1target(F->sc->p, pc, op == OP_TFORPREP ? JIT_HOLE_TARGET : JIT_HOLE_CONT);
   int post = pi->post, st = pi->st;
   Item *t;
-  if (st == JIT_ST_VARARG__sel) st = JIT_ST_VARARG__hid;  /* (the call comes, too) */
   if (kind) st = kind == 2 ? JIT_ST_tr_callself : JIT_ST_tr_call;
   R->pc = pc;
   if (open && slotitem(R, JIT_ST_tr_settop, open) < 0) return 0;

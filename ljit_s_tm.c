@@ -561,7 +561,7 @@ T2_ID(VATTAGS)
 #define VBND(t,x)  \
 JIT_STENCIL(vbnd_##x##_##t) {  \
   /* (a constant that is not negative can be a part of the comparison) */  \
-  T2_X0IF(l_castS2U(__builtin_constant_p(I(x)) ? JIT_DISP(SC) : VIDX(x)) >=  \
+  T2_X0IF(l_castS2U(__builtin_constant_p(I(x)) ? (lua_Integer)JIT_DISP(SC) : VIDX(x)) >=  \
           PH(t)->asize, "t2.val.bound")  \
   JIT_NEXT(); }
 
@@ -708,7 +708,7 @@ JIT_STENCIL(vnexta_5_##t) {  \
   I(5) = l_castU2S(u + 1u); JIT_NEXT(); }  \
 JIT_STENCIL(vnopairs_##t) {  \
   const Table *mt = PH(t)->metatable;  \
-  T2_X0IF(mt != NULL && !intr_lacks(mt, luaJ_name(L, NM_PAIRS)), "t2.val.pairsmt")  \
+  T2_X0IF(mt != NULL && !t_lacks(mt, luaJ_name(L, NM_PAIRS)), "t2.val.pairsmt")  \
   JIT_NEXT(); }  \
 JIT_STENCIL(vnextk_5_##t) {  \
   int more;  \

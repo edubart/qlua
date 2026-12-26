@@ -86,30 +86,14 @@ static int coyield (lua_State *L, StkId func, int nresults) {
 
 
 /*
-** The call of TFORCALL: 'luaD_call', but 'next' (lbaselib.c) with a table, that
-** is, a loop over 'pairs', is computed here.  It has a frame for its error
-** ("invalid key to 'next'"), and leaves the same values above its results.
+** The call of TFORCALL: 'luaD_call', but the fast version of a C function that
+** has one ('next').
 */
 void luaJ_h_tforcall (lua_State *L, StkId func, int nresults) {
-  CallInfo *ci;
-  if (ttislcf(s2v(func)) && ok("next.ident", fvalue(s2v(func)) == luaJ_next) &&
-      ok("next.tab", ttistable(s2v(func + 1))) &&
-      ok("next.ccalls", getCcalls(L) + 1 < LUAI_MAXCCALLS) &&
-      (ci = cframe(L, func, nresults)) != NULL) {
-    int j = 1;
-    L->nCcalls++;
-    if (luaH_next(L, hvalue(s2v(func + 1)), func + 2)) {
-      if (nresults >= 2) { setobjs2s(L, func + 1, func + 3); }
-      j = 2;
-    }
-    else setnilvalue(s2v(func + 2));
-    setobjs2s(L, func, func + 2);
-    for (; j < nresults; j++) setnilvalue(s2v(func + j));
-    L->top.p = func + nresults;
-    L->nCcalls--;
-    L->ci = ci->previous;
-  }
-  else luaD_call(L, func, nresults);
+  const TValue *f = s2v(func);
+  if (!ttislcf(f) || !ok("next.ccalls", getCcalls(L) + 1 < LUAI_MAXCCALLS) ||
+      !luaJ_libcall(L, L->ci, func, fvalue(f), nresults))
+    luaD_call(L, func, nresults);
 }
 
 
@@ -434,23 +418,13 @@ void luaJ_h_varargprep (lua_State *L, CallInfo *ci) {
 int luaJ_select_call (JitCtx *J, int pc) {
   Instruction i = luaJ_instr(J, pc);
   switch (GET_OPCODE(i)) {
-    case OP_CALL: {
-      int st = luaJ_select_intr(J, pc);  /* library intrinsics */
+    case OP_CALL:
       J->pcinfo[pc].post = JIT_ST_CALL__post;
-      if (st != JIT_ST_NONE) return st;
       return (GETARG_B(i) == 0) ? JIT_ST_CALL__b0 : JIT_ST_CALL;
-    }
     case OP_VARARGPREP:  /* (hid: hidden varargs, no vararg table) */
       return (J->p->flag & PF_VATAB) ? JIT_ST_NONE : JIT_ST_VARARGPREP__hid;
-    case OP_VARARG: {
-      Instruction n = luaJ_instr(J, pc + 1);
-      if (GETARG_k(i)) return JIT_ST_NONE;
-      if (GETARG_C(i) == 0 && GET_OPCODE(n) == OP_CALL && GETARG_B(n) == 0 &&
-          GETARG_A(n) + 2 == GETARG_A(i) && GETARG_C(n) == 2 &&
-          luaJ_select_intr(J, pc + 1) == JIT_ST_CALL__isel0)
-        return JIT_ST_VARARG__sel;
-      return JIT_ST_VARARG__hid;
-    }
+    case OP_VARARG:
+      return GETARG_k(i) ? JIT_ST_NONE : JIT_ST_VARARG__hid;
     case OP_TAILCALL:
       if (GETARG_B(i) == 0) return GETARG_C(i) || GETARG_k(i) ? JIT_ST_TAILCALL__b0
                                                             : JIT_ST_TAILCALL__v;
