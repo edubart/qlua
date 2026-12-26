@@ -267,7 +267,8 @@ typedef struct JitPcInfo {
 ** but without values.  NEWTABLE copies it.  A key without a value is as
 ** good as none, but for the places of others, and so for the order of
 ** 'next': when one of these gets nil, the table gets the places without them
-** ('luaJ_h_nilfield').  (So there is no room for keys that a table may get later: one
+** ('luaJ_h_nilfield'), and also before the interpreter goes on between two of the
+** SETFIELDs ('luaJ_halfmade').  (So there is no room for keys that a table may get later: one
 ** that does not get them all would list the others in another order.)
 */
 #define MAXTPLNODES	32  /* limits of templates */
@@ -283,6 +284,7 @@ typedef struct JitTpl {
   lu_byte cutfree;      /* LASTFREE without it (8 nodes or more) */
   unsigned short cutlid;  /* the layout without it, and the link of 'prev' */
   int prevnext;
+  int pc, last, reg;    /* its NEWTABLE, the SETFIELD of its last key, and their A */
   Table t;              /* (no object: not known to the collector) */
 } JitTpl;
 
@@ -484,6 +486,8 @@ LUAJ_HELPER void luaJ_h_newtable (lua_State *L, StkId ra, unsigned nh,
 LUAJ_HELPER Table *luaJ_h_newtpl (lua_State *L, JitTpl *tpl);
 LUAJ_HELPER JIT_PN uintptr_t luaJ_h_nilfield (lua_State *L, CallInfo *ci,
                                       StkId base, const JitTpl *tpl, void *cont);
+LUAJ_FUNC int luaJ_tplplaces (lua_State *L, Table *t, const JitTpl *tpl,
+                              const TString *no);
 LUAJ_FUNC JitTpl *luaJ_tplkey (lua_State *L, const JitTpl *tpl, TString *key);
 LUAJ_HELPER int luaJ_h_haslid (lua_State *L, Table *t, int want);
 LUAJ_FUNC int luaJ_givelid (lua_State *L, Table *t);

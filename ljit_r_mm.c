@@ -138,6 +138,7 @@ void luaJ_mmreturned (lua_State *L, CallInfo *ci) {
     if (ISCMP(pc[-1]) && ci->u.l.savedpc == pc && !luaJ_mutated("t1.mm.cmpjump"))
       ci->u.l.savedpc = pc + 1 + GETARG_sJ(*pc);  /* (nor the JMP of these) */
   }
+  if (l_unlikely(L->hookmask)) luaJ_halfmade(L, ci);
 }
 
 /* bit of 'callstatus': 'luaJ_mmunwind' saw this frame, and all below it */

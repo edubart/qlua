@@ -1205,10 +1205,26 @@ uintptr_t luaJ_run (lua_State *L, CallInfo *ci) {
 }
 
 
+/* The interpreter goes on in 'ci', which may have run compiled code, at 'savedpc'.  If that
+   is inside of table constructors, their keys without a value get out of the way: the
+   interpreter would leave those that are nil in their places, which changes the order of
+   'next' (cases/t2_order.lua) */
+void luaJ_halfmade (lua_State *L, CallInfo *ci) {
+  const Proto *p = ci_func(ci)->p;
+  const JitTpl *t = p->jit != NULL ? p->jit->tpls : NULL;
+  int pc = cast_int(ci->u.l.savedpc - p->code);
+  for (; t != NULL && !luaJ_mutated("t1.halfmade"); t = t->next) {
+    const TValue *o = s2v(ci->func.p + 1 + t->reg);
+    if (t->pc < pc && pc <= t->last && ttistable(o))
+      luaJ_tplplaces(L, hvalue(o), t, NULL);
+  }
+}
+
+
 /* compiled code exited (J_INTERP) before the instruction at savedpc */
 void luaJ_interp (lua_State *L, CallInfo *ci) {
   Proto *p = ci_func(ci)->p;
-  (void)L;
+  luaJ_halfmade(L, ci);
   /* (an exit may leave the 'top' of a call before; no instruction reads it) */
   lua_assert(luaP_isIT(*ci->u.l.savedpc) || (cast_void(L->top.p = ci->top.p), 1));
   if (p->jit != NULL) p->jithot = 0;
