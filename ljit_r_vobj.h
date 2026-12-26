@@ -276,6 +276,10 @@ static int vobevent (VC *V, VR r, TMS e) {
 /* the value 'v' of any type is no nil (a check) */
 #define vnotnil(V,v)	PURE(VO_NZ, 0, PURE(VO_TMPI, TY_INT, v, 0, 0), 0, 0)
 
+/* may the value 'r' be nil?  Then a metamethod may count, and the key may be none */
+#define VMAYNIL(r)	(VI(r)->ty == TY_NIL ||  \
+	((VI(r)->ty == TY_WAYS || VI(r)->ty == TY_OPT) && !luaJ_mutated("t2.obj.maynil")))
+
 /* object 'r' [key] = v.  0: it needs a table */
 static int vobset (VC *V, VR r, const TString *key, lua_Integer i, VR v) {
   VOb *o = OB(r);
@@ -283,7 +287,7 @@ static int vobset (VC *V, VR r, const TString *key, lua_Integer i, VR v) {
   VR old = j < 0 ? 0 : V->st.s[o->name[j]];
   if (key != VMT && vobmeta(V, r)) {
     if (old != 0) { old = vrd(V, &V->st, o->name[j]); VDECIDED(old); }
-    if ((old == 0 || VI(old)->ty == TY_NIL) && vobevent(V, r, TM_NEWINDEX) != 0) return 0;
+    if ((old == 0 || VMAYNIL(old)) && vobevent(V, r, TM_NEWINDEX) != 0) return 0;
   }
   if (VISOBJ(v) && vobhas(V, v, r) && !luaJ_mutated("t2.obj.cycle")) return 0;
   if (j < 0) {
@@ -330,7 +334,8 @@ static VR vobget (VC *V, VR r, const TString *key, lua_Integer i) {
     v = vrd(V, &V->st, OB(r)->name[j]);
     if (m == 0 || VISOBJ(v)) return v;
     VDECIDED(v);
-    if (VI(v)->ty != TY_NIL) return v;
+    if (!VMAYNIL(v)) return v;
+    if (VI(v)->ty != TY_NIL) return 0;
   }
   if ((j = vobevent(V, r, TM_INDEX)) == 0) return vkbits(V, TY_NIL, 0);
   return j > 0 && key != NULL ? vinheritm(V, m, key) : 0;
@@ -343,6 +348,7 @@ static int vobitems (VC *V, VR r) {
   for (j = 0; j < o->n; j++) {
     VR v = o->key[j] || o->ikey[j] < 1 ? 0 : V->st.s[o->name[j]];
     if (v != 0) { v = vrd(V, &V->st, o->name[j]); VDECIDED(v); }
+    if (v != 0 && VI(v)->ty != TY_NIL && VMAYNIL(v)) return -1;
     if (v != 0 && VI(v)->ty != TY_NIL) {
       n++;
       if (o->ikey[j] > most) most = (int)o->ikey[j];
