@@ -12,25 +12,26 @@
 ** follow (the extra registers are then dead); a tier-1 stencil can jump to a
 ** region entry (which loads the registers).
 **
-** Names (the region compiler, ljit_v_link.c, builds them with 'stidx'):
+** Names (ljit_v_ops.h says which operation has which, and ljit_v_code.c the rest):
+** <d> is the register of the result, <a>, <s>, <i> those of operands.  Where it is
+** said, an operand is also k, the constant at KC, or m, the number in slot RA.
 **   t2_fop_<op>_<d>_<a>_<s|k|m>  Fd = Fa op Fs   op: add sub mul div
-**   t2_iop_<op>_<d>_<s|k>  Id = Id op Is   op: add sub mul band bor bxor shl
-**     shr mod idiv (t2_idivchk_<s>: X0 for divisors 0, -1); t2_iop_<op>_5_m:
-**     I5 op= slot RA
+**   t2_iop_<op>_<d>_<s|k|m>  Id = Id op Is   op: add sub mul band bor bxor shl
+**     shr mod idiv (t2_idivchk_<s>: X0 for divisors 0, -1)
 **   t2_ishl, t2_ishr, t2_isar _<d>  Id << A, Id >> A (sar: with the sign)
 **   t2_idivk, t2_imodk _<d>  Id // k, Id % k
-**   t2_iop_fdiv_<d>_<s|m>, t2_ifdivk_<d>, t2_ifdivp_<d>  math.floor(Id / s): by a
-**     register or slot, the constant k, 2^A (X0 when the result is no integer)
+**   t2_iop_fdiv_<d>_<s|m>, t2_ifdivk_<d>, t2_ifdivp_<d>  math.floor(Id / s), or by
+**     the constant k, by 2^A (X0 when the result is no integer)
 **   t2_fmov, t2_imov _<d>_<s|k>, t2_fneg, t2_ineg _<d>, t2_fcvt_<d>_<i>
-**   t2_ftoi_5_7  I5 = F7, which has an integer value (else X0)
+**   t2_ftoi_<d>_7  Id = F7, which has an integer value (else X0)
 **   t2_ffloor, t2_fceil _<d>_7  Id = the integer below or above F7
 **   t2_fmin, t2_fmax _7_<s|k|m>, t2_imin, t2_imax _<d>_<s>
 **   t2_fcvtx_7_<i>  t2_fcvt_7_<i>, X0 when it may not be exact
-**   t2_fcmp_<c>_<a>_<b>, t2_icmp_<c>_<a>_<b>  a, b: register, k, or m (slot
-**     RA); c: lt le eq (TARGET when true), nlt nle neq (when false)
+**   t2_fcmp_<c>_7_<s|k|m>, t2_icmp_<c>_<a|k>_<s|k>  c: lt le eq (TARGET when
+**     true), nlt nle neq (when false)
 **   t2_fcmpi_<c>_7_<i>  F7 with an integer, X0 as t2_fcvtx
 **   t2_ld<t>_<d>  guard the tag of slot RA and load (X0 fails); t2_lm<t>_<d>
-**     load unchecked; t2_st<t>_<d> store; t2_smi_5 only the value, the tag
+**     load unchecked; t2_st<t>_<d> store; t2_sm<t>_<d> only the value, the tag
 **     being there; t2_sts_<i|m> store the sum of an integer (m: slot RB) and
 **     KO.  <t>: f, i, or t: a table, its pointer in an integer register,
 **     while the slot may be out of date

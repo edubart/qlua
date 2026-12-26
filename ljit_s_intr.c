@@ -55,8 +55,6 @@
   JIT_SAVEPC();  \
   ci->u.l.jitret = JIT_ADDR(POST);
 
-#define T2_KEEP(call)	call;
-
 #define INTR_SLOW  \
   JIT_TAILHELPER(luaJ_h_callslow)(L, ci, base, ra,  \
                         (int)JIT_U32(C) - 1, JIT_ADDR(POST));
@@ -89,9 +87,7 @@
 JIT_STENCIL(CALL__sub) {
   INTR_PRE
   if (MATH_GUARD("sub", top)) {
-    int done;
-    T2_KEEP(done = luaJ_h_sub(L, ra, top))
-    if (jit_likely(done)) JIT_NEXT();
+    if (jit_likely(luaJ_h_sub(L, ra, top))) JIT_NEXT();
   }
   INTR_SLOW
 }
@@ -271,15 +267,13 @@ TREMOVE(CALL__tremove0, 0)
   L->top.p = ra + 1;  \
   JIT_NEXT();
 
-/* the result: in R[A] and, as the library's push, in the dead slot (regions
-   leave that one out) */
-#define PUSHED(st)	st;
+/* the result: in R[A] and, as the library's push, in the dead slot */
 #define MATH_RETI(v)  \
   { lua_Integer r_ = (v);  \
-    PUSHED(setivalue(s2v(top), r_)) setivalue(f, r_); goto done; }
+    setivalue(s2v(top), r_); setivalue(f, r_); goto done; }
 #define MATH_RETF(v)  \
   { lua_Number r_ = (v);  \
-    PUSHED(setfltvalue(s2v(top), r_)) setfltvalue(f, r_); goto done; }
+    setfltvalue(s2v(top), r_); setfltvalue(f, r_); goto done; }
 
 
 /* 'lua_numbertointeger' range: [-2^63, 2^63) (false for NaN) */
@@ -365,8 +359,7 @@ JIT_STENCIL(CALL__tonumber) {
     if (jit_likely(ttisnumber(x))) { setobj(L, f, x); goto done; }
     if (ttisstring(x)) {
       TString *ts = tsvalue(x);
-      size_t n;
-      T2_KEEP(n = luaO_str2num(getstr(ts), s2v(top)))
+      size_t n = luaO_str2num(getstr(ts), s2v(top));
       if (n == tsslen(ts) + 1 || JIT_MUTATED("t1.im.tonumber.len")) {
         setobj(L, f, s2v(top)); goto done;
       }
@@ -428,7 +421,7 @@ JIT_STENCIL(CALL__rawequal) {
     if (rawtt(x) == rawtt(y) && !ttisfloat(x) && !ttislngstring(x))
       r = (ttisnil(x) || ttisboolean(x) || val_(x).i == val_(y).i ||
            JIT_MUTATED("t1.im.rawequal.val"));
-    else T2_KEEP(r = luaV_rawequalobj(x, y))
+    else r = luaV_rawequalobj(x, y);
     MATH_RETB(r)
   MATH_END
 }
@@ -438,8 +431,7 @@ JIT_STENCIL(CALL__rawequal) {
 JIT_STENCIL(name) {  \
   MATH_BEGIN(id)  \
     if (table) {  \
-      lua_Unsigned n;  \
-      T2_KEEP(n = luaH_getn(L, hvalue(x)))  \
+      lua_Unsigned n = luaH_getn(L, hvalue(x));  \
       MATH_RETI(l_castU2S(n))  \
     }  \
     if (ttisstring(x) || JIT_MUTATED("t1.im." id ".str"))  \
@@ -490,7 +482,7 @@ JIT_STENCIL(CALL__rawget) {
         if (!tagisempty(tag)) farr2val(h, k, tag, y);
       }
       else {
-        T2_KEEP(tag = luaH_get(hvalue(x), y, y))
+        tag = luaH_get(hvalue(x), y, y);
         if (tagisempty(tag)) setnilvalue(y);
       }
      got:
@@ -524,7 +516,7 @@ JIT_STENCIL(CALL__next1) {
         MATH_RETNIL()
       }
       setnilvalue(y);
-      T2_KEEP(more = luaH_next(L, hvalue(x), ra + 2))
+      more = luaH_next(L, hvalue(x), ra + 2);
       if (!more) setnilvalue(y);
       setobj(L, f, y);
       goto done;
@@ -549,9 +541,9 @@ JIT_STENCIL(CALL__tostr) {
         if (jit_likely(mt != NULL && (intr_lacks(mt, luaJ_name(L, NM_TOSTRING)) ||
                                       JIT_MUTATED("t1.im.tostring.smeta")))) {
           r = tsvalue(x);
-          PUSHED(setnilvalue(s2v(top + 1)))  /* (what the search leaves) */
+          setnilvalue(s2v(top + 1));  /* (what the search leaves) */
          got:
-          PUSHED(setsvalue(L, s2v(top), r))
+          setsvalue(L, s2v(top), r);
           setsvalue(L, f, r);
           goto done;
         }
@@ -562,7 +554,7 @@ JIT_STENCIL(CALL__tostr) {
           goto got;
         }
         if (ttisnumber(x) || JIT_MUTATED("t1.im.tostring.num")) {
-          T2_KEEP(r = luaJ_h_numstr(L, x))
+          r = luaJ_h_numstr(L, x);
           if (jit_likely(r != NULL)) goto got;
         }
       }
@@ -571,16 +563,14 @@ JIT_STENCIL(CALL__tostr) {
 }
 
 /* string.char(x) */
-#define jit_bytestr(g,b)	NULL
 JIT_STENCIL(CALL__char) {
   MATH_BEGIN("char")
     if (jit_likely(ttisinteger(x) || JIT_MUTATED("t1.im.char.int")) &&
         jit_likely(l_castS2U(ivalue(x)) <= UCHAR_MAX || JIT_MUTATED("t1.im.char.range"))) {
-      TString *r = jit_bytestr(G(L), cast_uchar(ivalue(x)));
-      if (jit_unlikely(r == NULL)) T2_KEEP(r = luaJ_h_char(L, ivalue(x)))
+      TString *r = luaJ_h_char(L, ivalue(x));
       if (jit_likely(r != NULL)) {
-        PUSHED(setsvalue(L, s2v(top), r);
-               setpvalue(s2v(top + 1), (void *)L))  /* (the library's buffer) */
+        setsvalue(L, s2v(top), r);
+        setpvalue(s2v(top + 1), (void *)L);  /* (the library's buffer) */
         setsvalue(L, f, r);
         goto done;
       }
@@ -599,8 +589,8 @@ JIT_STENCIL(CALL__getmt) {
     if ((!JIT_GCDUE(G(L)) || JIT_MUTATED("t1.im.getmetatable.gc")) &&
         jit_likely(intr_lacks(mt, luaJ_name(L, NM_META)) ||
                    JIT_MUTATED("t1.im.getmetatable.field"))) {
-      PUSHED(sethvalue(L, s2v(top + 1), mt); setnilvalue(s2v(top + 2));
-             sethvalue(L, s2v(top), mt))  /* (what the search leaves) */
+      sethvalue(L, s2v(top + 1), mt); setnilvalue(s2v(top + 2));
+      sethvalue(L, s2v(top), mt);  /* (what the search leaves) */
       sethvalue(L, f, mt); goto done;
     }
   MATH_END
@@ -674,8 +664,8 @@ JIT_STENCIL(name) {  \
     if (jit_likely(k > 0) && jit_likely(!tagisempty(tags[k])) &&  \
         (k < h->asize ? tagisempty(tags[k + 1]) : isdummy(h)))  \
       e = (lua_Integer)k;  \
-    else T2_KEEP(e = l_castU2S(luaH_getn(L, hvalue(x)))) }
-#define UNPACKL		PUSHED(if (n == 0) setivalue(s2v(top), e))  /* ('luaL_len') */
+    else e = l_castU2S(luaH_getn(L, hvalue(x))); }
+#define UNPACKL		if (n == 0) setivalue(s2v(top), e);  /* ('luaL_len') */
 UNPACK(CALL__unpack1, 1, UNPACKN, UNPACKL)
 UNPACK(CALL__unpack2, UNPACKI(y, 0), UNPACKN, UNPACKL)
 /* (the library asks for the length here too, which moves the hint) */
@@ -697,8 +687,8 @@ JIT_STENCIL(name) {  \
       n = i > e ? 0 : intop(+, intop(-, e, i), 1);  \
       if ((i >= 1 || JIT_MUTATED("t1.im.bytes.start")) &&  \
           (n <= LUA_MINSTACK || JIT_MUTATED("t1.im.bytes.room"))) {  \
-        PUSHED(for (lua_Integer k = 0; k < n; k++)  \
-                 setivalue(s2v(top + k), cast_uchar(s[i + k])))  \
+        for (lua_Integer k = 0; k < n; k++)  \
+          setivalue(s2v(top + k), cast_uchar(s[i + k]));  \
         MATH_RETMANY({ setivalue(r, cast_uchar(s[i + k])); })  \
       }  \
     }  \

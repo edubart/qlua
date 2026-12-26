@@ -21,8 +21,6 @@
 
 #include "ljit_stencil.h"
 
-#define T2_KEEP(call)	call;
-
 
 /*
 ** Final branch: jump to TARGET when 'cond == K', else fall through to
@@ -83,7 +81,7 @@ int cmp_flt (const TValue *o, lua_Number *n) {
 	  cond = opf(na, nb);  \
 	else if ((ttisstring(SRA) || JIT_MUTATED("t1.cmp.str")) &&  \
 	         ttisstring(SRB) && JIT_CALLSOK)  \
-	  T2_KEEP(cond = strs)  \
+	  cond = strs;  \
 	else  /* large integers with floats, metamethods */  \
 	  CMP_PROTECT(cond, full(L, SRA, SRB), K);  \
 	CMP_JUMP(cond, K); }

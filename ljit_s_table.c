@@ -58,11 +58,6 @@
       JIT_NEXT();  \
     } }
 
-#define T2_KEEP(call)	call;
-#define T_CITOP	(ci->top.p)
-#define T_COLDREGS()	{}
-#define T_INTKEY(k)	jit_likely(ttisinteger(k))
-#define T_STRFIRST(k)	0
 /* the class of a method that is called: its changes are to be seen */
 #define T_WATCH(t)  \
   if (isself) ((Table *)(uintptr_t)(t))->flags |= WATCHED;
@@ -328,7 +323,7 @@ int t_selfmt (lua_State *L, Table *mt, const TString *key, int hk, TValue *res) 
 }
 
 /* GETTABUP/GETFIELD body: R[A] := t[K[C]].  (The usual case apart, so that the
-   rest takes no register of it: T_COLDREGS) */
+   rest takes no register of it) */
 #define T_GETSTR(t)  \
   if (jit_likely(ttistable(t))) { T_GETSTRH(hvalue(t)) }  \
   T_SLOW()
@@ -338,7 +333,6 @@ int t_selfmt (lua_State *L, Table *mt, const TString *key, int hk, TValue *res) 
       setobj(L, s2v(ra), v_);  \
       JIT_NEXT();  \
     }  \
-    T_COLDREGS();  \
     if (v_ == NULL)  \
       v_ = t_uncached(h, tsvalue(JIT_KC), T_HK_KC, T_CACHE0, T_CACHE3, 1);  \
     if (t_getstr(L, h, tsvalue(JIT_KC), T_HK_KC, v_, s2v(ra), 0))  \
@@ -406,6 +400,17 @@ lua_Integer t_arrkey (lua_Unsigned u) {
   return l_castU2S(u + 1u);
 }
 
+/*
+** Array-part fast paths (luaH_fastgeti/luaH_fastseti on the hit side
+** only), indexed by the Lua key 'k' itself: the value of key k is at
+** array[-k] and its tag at (lu_byte*)array + sizeof(unsigned) - 1 + k.
+** Every load happens before any store, so that GCC does not reload
+** 'array' after the byte store of the tag (a char store aliases all).
+** On a hit they continue at CONT (an empty slot, or a key outside the
+** array of a table with no hash part, in a table without a metatable
+** reads nil); otherwise they fall through and the stencil
+** runs its generic path from scratch.
+*/
 #define T_ARRGET(t,key,res)  \
   if (jit_likely(ttistable(t))) {  \
     Table *h_ = hvalue(t);  \
@@ -506,8 +511,8 @@ JIT_STENCIL_STRAIGHT(GETTABLE) {
   TValue *rb = JIT_vRB;
   TValue *rc = JIT_vRC;
   lua_Integer k = rc->value_.i;  /* (if it is one) */
-  if (!T_STRFIRST(rc) && (T_INTKEY(rc) ||
-      (ttisfloat(rc) && jit_ftoi(fltvalue(rc), &k)))) {
+  if (jit_likely(ttisinteger(rc)) ||
+      (ttisfloat(rc) && jit_ftoi(fltvalue(rc), &k))) {
     T_ARRGET(rb, k, s2v(ra))
   }
 #define T_HASHGET(get)  \
@@ -563,9 +568,8 @@ JIT_STENCIL(LEN) {
     Table *h = hvalue(rb);
     if (T_NOLEN(h)) {
       T_LENGTH(h, k, { setivalue(JIT_vRA, (lua_Integer)k); JIT_NEXT(); },
-                     { T_COLDREGS();
-                       T2_KEEP(setivalue(JIT_vRA,
-                         l_castU2S(luaH_getn(L, hvalue(JIT_vRB)))))
+                     { setivalue(JIT_vRA,
+                         l_castU2S(luaH_getn(L, hvalue(JIT_vRB))));
                        JIT_NEXT(); })
     }
   }
@@ -630,7 +634,7 @@ JIT_STENCIL(LEN) {
             !JIT_MUTATED("t1.setstr.nilval"))  \
           JIT_NEXT();  \
         if (!istpl || (isblack(h_) && iswhite(tsvalue(JIT_KB))))  \
-          sethvalue2s(L, T_CITOP, h_);  /* (else as a key not there: below) */  \
+          sethvalue2s(L, ci->top.p, h_);  /* (else as a key not there: below) */  \
         slot_->value_ = vv_; settt_(slot_, vt_);  \
         invalidateTMcache(h_);  \
         T_BARRIERNEXT(h_, vt_, vv_)  \
@@ -715,8 +719,8 @@ JIT_STENCIL_STRAIGHT(name) {  \
   TValue *rb = JIT_vRB;  /* key (table is in 'ra') */  \
   TValue *rc = T_RKC(isk);  /* value */  \
   lua_Integer k = rb->value_.i;  /* (if it is one) */  \
-  if (!T_STRFIRST(rb) && (T_INTKEY(rb) ||  \
-      (ttisfloat(rb) && jit_ftoi(fltvalue(rb), &k)))) {  \
+  if (jit_likely(ttisinteger(rb)) ||  \
+      (ttisfloat(rb) && jit_ftoi(fltvalue(rb), &k))) {  \
     T_ARRSET(s2v(ra), k, rc)  \
   }  \
   else if (jit_likely(ttisshrstring(rb)) && jit_likely(ttistable(s2v(ra))))  \

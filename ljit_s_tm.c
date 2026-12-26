@@ -37,27 +37,7 @@
 	{ __asm__ volatile ("" : : : "memory"); T2_MOVED(gi1) T2_MOVED(gi2) T2_MOVED(base) }
 
 
-#define TM_KKEY	(JIT_S32(KI) + 1)
-
 #define PH(t)	((Table *)(uintptr_t)I(t))
-
-/* 'v' with tag 'tg', a number: of the frequent kind, into its scratch register,
-   or of the other one, into the slot and on at TARGET */
-#define WAYS(tg,ASSIGN,tag,v,other)  {  \
-  if (jit_likely((tg) == (tag))) { ASSIGN; JIT_NEXT(); }  \
-  if (jit_likely((tg) == (other)) || JIT_MUTATED("t2.way.tag")) {  \
-    TValue *ra_ = JIT_vRA;  \
-    ra_->value_ = *(v); settt_(ra_, other); JIT_GOTO(TARGET); } }
-#define WAYS_5(tg,v)	WAYS(tg, I(5) = (v)->i, LUA_VNUMINT, v, LUA_VNUMFLT)
-#define WAYS_7(tg,v)	WAYS(tg, F(7) = (v)->n, LUA_VNUMFLT, v, LUA_VNUMINT)
-
-
-/* the value with tag 'tg' of table 'h' is only looked at: TARGET if it is false
-   (v), nil (n), or not the string PC1 (s) */
-#define LOOK_v(tg,v)	((tg) != LUA_VFALSE || JIT_MUTATED("t2.look.false"))
-#define LOOK_n(tg,v)	1
-#define LOOK_s(tg,v)	(((tg) == ctb(LUA_VSHRSTR) || JIT_MUTATED("t2.look.tag")) &&  \
-			 (v).gc == (GCObject *)JIT_U64(PC1))
 
 
 #if defined(__SSE4_1__)
@@ -106,15 +86,6 @@ JIT_STENCIL(newt_5_##k) {  \
   if (jit_unlikely(t == NULL)) JIT_GOTO(X0);  \
   I(5) = (lua_Integer)(uintptr_t)t; JIT_NEXT(); }
 T2_FD7(NEWT)
-
-
-/* the same with a constant key: its index is in the code */
-#undef T_ARRIDX
-#undef T_ARRVAL
-#undef T_ARRKEY
-#define T_ARRIDX(u,k)	lua_Unsigned u = JIT_DISP(KI);
-#define T_ARRVAL(arr,u)	(*(Value *)((char *)(arr) + JIT_DISP(KV)))
-#define T_ARRKEY(u)	TM_KKEY
 
 
 /* slot RA: its tag is the constant B (vise: with bit 4); a boolean from its tag; and
