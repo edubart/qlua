@@ -58,11 +58,12 @@ one() {
   file=$DIR/$name.lua; [[ $name == empty ]] && file=$TMP/empty.lua
   taskset -pc "$(cut -d' ' -f$((SLOT + 1)) <<<"$CPULIST")" $BASHPID >/dev/null
   IFS=' =' read -r _ kind _ small <"$file"
-  [[ -n "$SMALL" ]] && n=$small || n=
+  [[ -n "$SMALL" ]] && n=${small%% *} || n=
   [[ "$1" == *:* ]] && n=${1#*:}
   for ((r = 0; r < RUNS; r++)); do
     # (every other round in the opposite order)
     while IFS= read -r e; do
+      [[ $e == luajit=* && $small == *lua5.5 ]] && continue   # (it has no such integers)
       read -ra cmd <<<"${e#*=}"
       timeout 60 "$W/runperf" "$TMP/$name.perf" "${cmd[@]}" "$file" $n \
           >"$TMP/$name.out" 2>"$TMP/$name.err" </dev/null ||

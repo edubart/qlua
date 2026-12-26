@@ -72,7 +72,7 @@ Since 2026-12-25, for the second round of optimizations, twice as many programs,
 | folder | programs | what |
 |:---|:---|:---|
 | `bench/more` | 19 numeric, 13 other | well-known algorithms, 40 to 300 lines |
-| `bench/apps` | 9 numeric, 26 other | small applications from many fields; 17 of them use a real library under a free licence, copied into the file (`apps/LICENSES.md`) |
+| `bench/apps` | 10 numeric, 26 other | small applications from many fields; 18 of them use a real library under a free licence, copied into the file (`apps/LICENSES.md`) |
 | `bench/judge` | 12 numeric, 12 other | programs that nobody who worked on the JIT had read in the first round; its merges were judged by them |
 | `bench/exam` | 10 numeric, 10 other | the sealed programs of the first round, run once at its end (JIT_REPORT.md) |
 
@@ -142,7 +142,7 @@ The machine has other users. So:
 ## A program
 
 1. Runs as `<engine> file.lua [N]`. The default N takes stock Lua 0.5 to 1 s, never more than 2 s. The first line gives its kind and the size of a short run: `--@ numeric small=60`.
-2. Runs unchanged on Lua 5.5 and LuaJIT: Lua 5.1 syntax, integers below 2^53, numbers printed with `string.format`. What only one side has (bit operators, `//`) is chosen when the program is loaded, by replacing text in its source, so that both run the same algorithm: see `sha256`.
+2. Runs unchanged on Lua 5.5 and LuaJIT: Lua 5.1 syntax, integers below 2^53, numbers printed with `string.format`. What only one side has (bit operators, `//`) is chosen when the program is loaded, by replacing text in its source, so that both run the same algorithm: see `sha256`. One that needs Lua 5.5 has `lua5.5` at the end of its first line, and LuaJIT is left out (`secp256k1_bint`).
 3. Is deterministic: no time, no `math.random`, nothing that depends on the order of `pairs`.
 4. Prints one line, a checksum of all its work (the other folders: a few lines).
 5. Needs no `require` and less than 500 MB. Programs from outside keep their author and licence (`programs/LICENSES.md`).
