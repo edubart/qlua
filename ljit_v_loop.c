@@ -212,16 +212,6 @@ static void vcounters (VC *V, VLoop *L, int a) {
   else { L->phiof[L->a] = L->counter; if (L->index) L->phiof[L->a + 2] = L->index; }
 }
 
-/* may 'L' wait for a finalizer?  A 'for' does if it has a way out, or so many turns that an
-   error or a yield has to end it */
-static int vwaits (const VC *V, const VLoop *L) {
-  const TValue *o;
-  if (L->a < 0 || L->left) return 1;
-  o = frameval(V->R, L->a);
-  return (ISK(L->count) && KINT(L->count) >> 32 != 0) ||
-         (o != NULL && ttisinteger(o) && ivalue(o) >> 32 != 0);
-}
-
 /* the loop from 'head' on begins with the current state; 'a': its slots, if it
    is a counted one, or one over 'ipairs' whose items have the type 'run'.  The
    exit of what is put before it is in the block */
@@ -255,8 +245,6 @@ int vopen (VC *V, int head, int a, int run) {
   memset(L->phiof, 0, sizeof(L->phiof));
   L->run = 0; L->index = 0;
   if (a >= 0 && !vlimits(V, L, a, run)) return 0;
-  if (!run && !vwaits(V, L) && !ISK(L->count) && !luaJ_mutated("t2.val.forever"))
-    PURE(VO_IS, TY_INT, vintarith(V, VO_SHR, L->count, vconstint(V, 32)), vconstint(V, 0), 0);
   if (a >= 0 && !run) set &= ~VBIT(a + 1);  /* (its step) */
   if (!L->mem) vobwritten(V, l, set, &h, w);
   vremember(V, L);
