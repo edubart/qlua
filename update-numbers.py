@@ -61,20 +61,16 @@ def ordered(engine):
             f'<path class="us" d="{area(rs[lost:], lost)}"/><path class="lj" d="{area(rs[:lost], 0)}"/></svg></div>')
 langs = json.load(open(src / "languages.json"))
 mean = langs["geomean_times_c"]
+short = {"lua": "stock Lua", "node": "Node.js", "luajit": "LuaJIT", "luajato": "LuaJato", "pypy": "PyPy", "ruby": "Ruby", "cpython-jit": "CPython JIT"}
+def engines(times, name):
+    """A bar for the time of each engine as a multiple of C's, in the order of the means."""
+    cls, full = {"luajato": "us", "luajit": "lj"}, max(times.values())
+    return "".join(f'<div>{name(e)}<i class="{cls.get(e, "st")}" style="--v:{times[e] / full:.4f}">{times[e]:.{int(times[e] < 99.5)}f}×</i></div>' for e in sorted(mean, key=mean.get))
 def languages():
-    """The mean time of each engine, as a multiple of C's."""
-    full = max(mean.values())
-    cls = {"luajato": "us", "luajit": "lj"}
-    return '<ul class="speeds langs">\n<li>' + "".join(f'<div>{"stock " if e == "lua" else ""}{langs["engines"][e]}<i class="{cls.get(e, "st")}" style="--v:{v / full:.4f}">{v:.1f}×</i></div>'
-        for e, v in sorted(mean.items(), key=lambda m: m[1])) + "</li>\n</ul>"
+    return '<ul class="speeds langs">\n<li>' + engines(mean, lambda e: ("stock " if e == "lua" else "") + langs["engines"][e]) + "</li>\n</ul>"
 def programs():
-    """The same for each program. Narrow screens leave the columns of class w out."""
-    names = {"luajato": "LuaJato", "node": "Node.js", "luajit": "LuaJIT", "pypy": "PyPy", "ruby": "Ruby", "lua": "Lua", "cpython-jit": "CPython JIT", "cpython": "CPython"}
-    cell = lambda tag, e, text: f'<{tag}{" class=w" if e in ("lua", "cpython-jit", "cpython") else ""}>{text}</{tag}>'
-    show = lambda v: f"{v:.0f}" if v >= 99.5 else f"{v:.1f}"
-    row = lambda name, get: f"<tr><th>{name}</th>" + "".join(cell("td", e, get(e)) for e in names) + "</tr>\n"
-    return ('<table class="times">\n<thead>' + row("", names.get).replace("td", "th").strip() + "</thead>\n<tbody>\n"
-        + "".join(row(p, lambda e: show(langs["times_c"][p][e])) for p in langs["programs"]) + "</tbody>\n</table>")
+    """The same for each program, where the longest bar is the slowest engine of that program."""
+    return ('<ul class="speeds programs">\n' + "".join(f'<li>{p}{engines(langs["times_c"][p], lambda e: short.get(e, langs["engines"][e].split()[0]))}</li>\n' for p in langs["programs"]) + "</ul>")
 charts = {"LANGUAGES": languages, "PROGRAMS": programs, "ALL": all_cases, "KINDS": kinds, "STOCK": lambda: ordered("stock"), "LUAJIT": lambda: ordered("luajit")}
 
 for page in site.glob("*.html"):
