@@ -151,6 +151,7 @@ exit: slot 2 = v9</code></pre>
 <ul>
 <li><b>Lua's own test suite</b> passes, with the JIT on and off.</li>
 <li><b>Differential testing.</b> Over 900 test programs, and random programs from over 90 generators, have to print exactly what they print in stock Lua. For 0.2 we also compared about 19,000 Lua programs from the internet.</li>
+<li><b>Fuzzing.</b> The random programs ran for more than 24 hours of machine time at the end of 0.2's development without a new fault.</li>
 <li><b>Mutation testing.</b> The compiler's guards are removed one at a time, and a test has to notice.</li>
 <li><b>Forced failures.</b> Test builds make guards fail on purpose, so that exits which are rare in practice run, too.</li>
 <li><b>Review.</b> Before the release, two rounds in a row, each with 27 AI reviewers working apart, found no wrong result.</li>

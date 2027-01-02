@@ -62,7 +62,8 @@ make -j
 <p>To embed it, link <code>liblua.a</code> as with stock Lua. The <a href="https://github.com/edubart/luajato/blob/jit/docs/BUILD.md">build guide</a> has the options and the other platforms.</p>
 
 <h2 id="status">Status</h2>
-<p>LuaJato is an experiment. It was mostly written by AI, with human steering and supervision, and it is a beta. It passes Lua's own test suite, and over 900 test programs, new random programs in every run and about 19,000 Lua programs from the internet were compared with stock Lua.</p>
+<p>LuaJato is an experiment. It was mostly written by AI, with human steering and supervision, and it is a beta.</p>
+<p>It passes Lua's own test suite. In differential testing against stock Lua 5.5, over 900 test programs and about 19,000 Lua programs from the internet gave the same results. Version 0.2 also passed more than 24 hours of fuzzing with random programs, and mutation testing checks that the tests notice when a guard of the compiler is missing.</p>
 <p>Version 0.2 is faster and fixes wrong results that 0.1.0-beta could give in rare programs, so please update. If a program behaves differently than with stock Lua, please open an <a href="https://github.com/edubart/luajato/issues">issue</a>.</p>
 </main>
 
