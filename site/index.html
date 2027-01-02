@@ -31,7 +31,7 @@
 
 <h2>Overview</h2>
 <ul>
-<li><b>Current Lua.</b> LuaJIT keeps the API and ABI of Lua 5.1. LuaJato has the language of Lua 5.5, with integers, <code>&lt;close&gt;</code> variables and generational garbage collection.</li>
+<li><b>Lua 5.5 first.</b> LuaJato targets the current version of Lua and has all of its language, with 64-bit integers, <code>&lt;close&gt;</code> variables and generational garbage collection.</li>
 <li><b>A drop-in replacement.</b> The interpreter, the libraries and the C API are Lua's own. Scripts run unchanged and C modules built for Lua 5.5 load as they are. The little that a program may notice is in the <a href="https://github.com/edubart/luajato/blob/jit/docs/DIFFERENCES.md">list of differences</a>.</li>
 <li><b>Fast.</b> On average over <span data-n="all.stock.cases">756</span> benchmarks it is <span data-n="all.stock" data-d="1">5.6</span> times as fast as stock Lua, without type annotations or changes to the program.</li>
 <li><b>Small.</b> The JIT has fewer lines than Lua itself, depends on no library and changes little in Lua's own files.</li>
