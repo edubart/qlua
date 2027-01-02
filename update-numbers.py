@@ -30,11 +30,11 @@ def both(group, only):
     if n != g["luajit"]["cases"]: sys.exit(f"{group}: {n} cases, but {g['luajit']['cases']} with LuaJIT")
     ours = math.exp((math.log(g["stock"]["speed"]) * g["stock"]["cases"] - sum(out55)) / n)
     return n, ours / g["luajit"]["speed"], ours
-def rows(groups):
+def rows(groups, cls="speeds"):
     """groups: (name, LuaJIT, LuaJato), as times the speed of stock Lua"""
     full = max(max(g[1:]) for g in groups)
     bar = lambda cls, who, v: f'<div>{who}<i class="{cls}" style="--v:{v / full:.4f}">{v:.1f}×</i></div>'
-    return '<ul class="speeds">\n' + "".join(f'<li>{name}{bar("st", "stock Lua", 1)}{bar("lj", "LuaJIT", lj)}{bar("us", "LuaJato", us)}</li>\n'
+    return f'<ul class="{cls}">\n' + "".join(f'<li>{name}{bar("st", "stock Lua", 1)}{bar("lj", "LuaJIT", lj)}{bar("us", "LuaJato", us)}</li>\n'
         for name, lj, us in groups) + "</ul>"
 def all_cases():
     n, lj, us = both("all", lambda c: True)
@@ -46,7 +46,7 @@ def kinds():
         if k not in ("all", "train", "holdout", "evaluation") and g["luajit"] and g["luajit"]["cases"] >= 5:
             n, lj, us = both(k, lambda c: c[0].startswith(k + "/"))
             out.append((f'{names.get(k, k)} <span class="dim">{n}</span>', lj, us))
-    return rows(sorted(out, key=lambda r: -r[2]))
+    return rows(sorted(out, key=lambda r: -r[2]), "speeds two")
 
 lo, hi = 1 / 6, max(r[-1] for r in ratios.values()) * 1.1
 y = lambda v: 100 * (1 - math.log(v / lo) / math.log(hi / lo))
@@ -70,7 +70,7 @@ def languages():
     return '<ul class="speeds langs">\n<li>' + engines(mean, lambda e: ("stock " if e == "lua" else "") + langs["engines"][e]) + "</li>\n</ul>"
 def programs():
     """The same for each program, where the longest bar is the slowest engine of that program."""
-    return ('<ul class="speeds programs">\n' + "".join(f'<li>{p}{engines(langs["times_c"][p], lambda e: short.get(e, langs["engines"][e].split()[0]))}</li>\n' for p in langs["programs"]) + "</ul>")
+    return ('<ul class="speeds two">\n' + "".join(f'<li>{p}{engines(langs["times_c"][p], lambda e: short.get(e, langs["engines"][e].split()[0]))}</li>\n' for p in langs["programs"]) + "</ul>")
 charts = {"LANGUAGES": languages, "PROGRAMS": programs, "ALL": all_cases, "KINDS": kinds, "STOCK": lambda: ordered("stock"), "LUAJIT": lambda: ordered("luajit")}
 
 for page in site.glob("*.html"):

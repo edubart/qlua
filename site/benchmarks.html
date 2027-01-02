@@ -26,7 +26,7 @@
 <figure>
 <figcaption>How many times as fast as stock Lua 5.5. Geometric mean over the benchmarks that all three can run. The number beside a name counts its benchmarks.</figcaption>
 <!-- KINDS -->
-<ul class="speeds">
+<ul class="speeds two">
 <li>loops <span class="dim">40</span><div>stock Lua<i class="st" style="--v:0.0802">1.0×</i></div><div>LuaJIT<i class="lj" style="--v:0.7321">9.1×</i></div><div>LuaJato<i class="us" style="--v:1.0000">12.5×</i></div></li>
 <li>numeric <span class="dim">36</span><div>stock Lua<i class="st" style="--v:0.0802">1.0×</i></div><div>LuaJIT<i class="lj" style="--v:0.5425">6.8×</i></div><div>LuaJato<i class="us" style="--v:0.7303">9.1×</i></div></li>
 <li>calls, objects and closures <span class="dim">115</span><div>stock Lua<i class="st" style="--v:0.0802">1.0×</i></div><div>LuaJIT<i class="lj" style="--v:0.3724">4.6×</i></div><div>LuaJato<i class="us" style="--v:0.6695">8.4×</i></div></li>
@@ -70,7 +70,7 @@
 <figure>
 <figcaption>Time as a multiple of C's, as above. Each program has a scale of its own.</figcaption>
 <!-- PROGRAMS -->
-<ul class="speeds programs">
+<ul class="speeds two">
 <li>binary-trees<div>C<i class="st" style="--v:0.0547">1.0×</i></div><div>LuaJato<i class="us" style="--v:0.1466">2.7×</i></div><div>Node.js<i class="st" style="--v:0.0662">1.2×</i></div><div>LuaJIT<i class="lj" style="--v:0.4011">7.3×</i></div><div>PyPy<i class="st" style="--v:0.2821">5.2×</i></div><div>Ruby<i class="st" style="--v:0.1157">2.1×</i></div><div>stock Lua<i class="st" style="--v:0.5583">10.2×</i></div><div>CPython JIT<i class="st" style="--v:0.9917">18.1×</i></div><div>CPython<i class="st" style="--v:1.0000">18.3×</i></div></li>
 <li>fannkuch-redux<div>C<i class="st" style="--v:0.0373">1.0×</i></div><div>LuaJato<i class="us" style="--v:0.0674">1.8×</i></div><div>Node.js<i class="st" style="--v:0.0536">1.4×</i></div><div>LuaJIT<i class="lj" style="--v:0.0840">2.3×</i></div><div>PyPy<i class="st" style="--v:0.1452">3.9×</i></div><div>Ruby<i class="st" style="--v:0.4628">12.4×</i></div><div>stock Lua<i class="st" style="--v:0.4466">12.0×</i></div><div>CPython JIT<i class="st" style="--v:0.5384">14.5×</i></div><div>CPython<i class="st" style="--v:1.0000">26.8×</i></div></li>
 <li>fasta<div>C<i class="st" style="--v:0.0619">1.0×</i></div><div>LuaJato<i class="us" style="--v:0.1395">2.3×</i></div><div>Node.js<i class="st" style="--v:0.1344">2.2×</i></div><div>LuaJIT<i class="lj" style="--v:0.1978">3.2×</i></div><div>PyPy<i class="st" style="--v:0.3714">6.0×</i></div><div>Ruby<i class="st" style="--v:0.5117">8.3×</i></div><div>stock Lua<i class="st" style="--v:0.6048">9.8×</i></div><div>CPython JIT<i class="st" style="--v:0.7158">11.6×</i></div><div>CPython<i class="st" style="--v:1.0000">16.2×</i></div></li>
