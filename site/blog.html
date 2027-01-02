@@ -28,7 +28,7 @@
 <li><b>It has an optimizing method JIT.</b> It compiles whole loops and functions, without traces and without type annotations.</li>
 <li><b>All of its machine code is copy-and-patch</b>, in the optimizing tier, too. Registers are allocated by choosing among stencils.</li>
 </ul>
-<p>Over our <span data-n="all.stock.cases">756</span> benchmarks, version 0.2 is on average <span data-n="all.stock" data-d="1">5.6</span> times as fast as stock Lua. Over the <span data-n="all.luajit.cases">656</span> that LuaJIT, our reference, can run, it is <span data-n="all.luajit">1.51</span> times as fast as LuaJIT. LuaJIT is still ahead in <span data-n="all.luajit.slower">150</span> of them. See <a href="#evaluation">Evaluation</a> for what these numbers mean.</p>
+<p>Over our <span data-n="all.stock.cases">756</span> benchmarks, LuaJato is on average <span data-n="all.stock" data-d="1">5.6</span> times as fast as stock Lua. Over the <span data-n="all.luajit.cases">656</span> that LuaJIT, our reference, can run, it is <span data-n="all.luajit">1.51</span> times as fast as LuaJIT. LuaJIT is still ahead in <span data-n="all.luajit.slower">150</span> of them. See <a href="#evaluation">Evaluation</a> for what these numbers mean.</p>
 <h2>Copy and patch</h2>
 <p>A JIT compiler usually ends in an assembler, which knows how each instruction of the CPU is encoded. <a href="https://arxiv.org/abs/2011.13127">Copy-and-patch</a>, published by Haoran Xu and Fredrik Kjolstad, avoids it. You write what each bytecode does as a small C function, a <i>stencil</i>, and an ordinary compiler translates it in advance. Where the function needs something that is only known later, such as the number of a register, it refers to a symbol that doesn't exist. So the compiler leaves a relocation there, the <i>hole</i>. At run time the JIT copies the bytes and fills the holes. The stencils are written in continuation-passing style. Each ends in a tail call to the next one, which becomes a fall-through when they are laid out in a row.</p>
 <p>This is the start of the stencil for the bytecode <code>ADD</code>, with its macros shortened.</p>
@@ -135,14 +135,8 @@ exit: slot 2 = v9</code></pre>
 <li>The inputs are small. There are no large heaps and no runs of minutes.</li>
 </ul>
 
-<h2>What is new in 0.2</h2>
-<ul>
-<li>It is 4 to 7% faster than the beta on average. <code>table.sort</code> and long <code>table.concat</code> results gain most.</li>
-<li>Fewer programs lose time to compiling. When stock Lua has run for 30 ms, fewer than 1 in 100 benchmarks are still over 10% behind it.</li>
-<li>It fixes wrong results that the beta could give in rare programs, so please update.</li>
-</ul>
 <h2>How it was made</h2>
-<p>I am Eduardo, and LuaJato is an experiment of mine. The beta was made in about a week, and 0.2 in a few more days. I wanted to give AI agents more control, let them build a real tool, and learn in the process how to use them as a software factory. I chose something that I find cool and may put to use myself, and I am glad to share it with others.</p>
+<p>I am Eduardo, and LuaJato is an experiment of mine. It was made in less than two weeks. I wanted to give AI agents more control, let them build a real tool, and learn in the process how to use them as a software factory. I chose something that I find cool and may put to use myself, and I am glad to share it with others.</p>
 <p>The agents (Claude) wrote most of the code. They worked in parallel, each on its own subject, and others only reviewed and tested. I steered the design, set many constraints, and took part in the verification and the orchestration. I have not read much of the implementation in detail. So the trust in this code has to come from <a href="#trust">how it is tested</a>, more than from my reading.</p>
 <p>The compiler can be optimized further. But I was not willing to give up some of my constraints for more speed. The price would have been more complexity, and verification that takes much more computing. I believe that others can go far beyond this, with enough computing and AI tokens.</p>
 
@@ -150,8 +144,8 @@ exit: slot 2 = v9</code></pre>
 <p>LuaJato has to give the same results as stock Lua, and that is how it is tested.</p>
 <ul>
 <li><b>Lua's own test suite</b> passes, with the JIT on and off.</li>
-<li><b>Differential testing.</b> Over 900 test programs, and random programs from over 90 generators, have to print exactly what they print in stock Lua. For 0.2 we also compared about 19,000 Lua programs from the internet.</li>
-<li><b>Fuzzing.</b> The random programs ran for more than 24 hours of machine time at the end of 0.2's development without a new fault.</li>
+<li><b>Differential testing.</b> Over 900 test programs, and random programs from over 90 generators, have to print exactly what they print in stock Lua. We also compared about 19,000 Lua programs from the internet.</li>
+<li><b>Fuzzing.</b> The random programs ran for more than 24 hours of machine time before the release without a new fault.</li>
 <li><b>Mutation testing.</b> The compiler's guards are removed one at a time, and a test has to notice.</li>
 <li><b>Forced failures.</b> Test builds make guards fail on purpose, so that exits which are rare in practice run, too.</li>
 <li><b>Review.</b> Before the release, two rounds in a row, each with 27 AI reviewers working apart, found no wrong result.</li>
