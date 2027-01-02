@@ -31,11 +31,11 @@ def both(group, only):
     ours = math.exp((math.log(g["stock"]["speed"]) * g["stock"]["cases"] - sum(out55)) / n)
     return n, ours / g["luajit"]["speed"], ours
 def rows(groups):
-    """groups: (name, LuaJIT, LuaJato); the first one shows stock Lua, too"""
+    """groups: (name, LuaJIT, LuaJato), as times the speed of stock Lua"""
     full = max(max(g[1:]) for g in groups)
-    bar = lambda cls, who, v: f'<div>{who}<i class="{cls}" style="--v:{v / full:.4f}">{v:.1f}</i></div>'
-    return '<ul class="speeds">\n' + "".join(f'<li>{name}{"" if k else bar("st", "stock Lua", 1)}{bar("lj", "LuaJIT", lj)}{bar("us", "LuaJato", us)}</li>\n'
-        for k, (name, lj, us) in enumerate(groups)) + "</ul>"
+    bar = lambda cls, who, v: f'<div>{who}<i class="{cls}" style="--v:{v / full:.4f}">{v:.1f}×</i></div>'
+    return '<ul class="speeds">\n' + "".join(f'<li>{name}{bar("st", "stock Lua", 1)}{bar("lj", "LuaJIT", lj)}{bar("us", "LuaJato", us)}</li>\n'
+        for name, lj, us in groups) + "</ul>"
 def all_cases():
     n, lj, us = both("all", lambda c: True)
     return rows([(f"{n} benchmarks", lj, us)])
