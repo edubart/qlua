@@ -2,11 +2,11 @@
 <html lang="en">
 <head>
 <meta charset="utf-8">
-<title>LuaJato: Lua 5.5 with a copy-and-patch JIT</title>
+<title>LuaJato: a Just-In-Time compiler for Lua 5.5</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="LuaJato runs the same programs as stock Lua 5.5, and compiles what runs often to machine code. It has no assembler, because GCC makes the machine code when Lua is built.">
-<meta property="og:title" content="LuaJato: Lua 5.5 with a copy-and-patch JIT">
-<meta property="og:description" content="Runs the same programs as stock Lua, and compiles what runs often to machine code.">
+<meta name="description" content="A Just-In-Time compiler for Lua 5.5, built into the stock Lua sources. Method JIT, two tiers, copy-and-patch, no dependencies.">
+<meta property="og:title" content="LuaJato: a Just-In-Time compiler for Lua 5.5">
+<meta property="og:description" content="A Just-In-Time compiler for Lua 5.5, built into the stock Lua sources. Method JIT, two tiers, copy-and-patch, no dependencies.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://edubart.github.io/luajato/">
 <meta property="og:image" content="https://edubart.github.io/luajato/card.png">
@@ -15,170 +15,57 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-
-<header class="sky">
-<svg viewBox="0 0 1440 640" preserveAspectRatio="xMaxYMid slice" aria-hidden="true">
-  <defs>
-    <linearGradient id="t" gradientUnits="userSpaceOnUse" x1="1252" y1="126" x2="690" y2="650"><stop offset="0" stop-color="var(--trail)"/><stop offset=".45" stop-color="var(--trail)" stop-opacity=".85"/><stop offset="1" stop-color="var(--trail)" stop-opacity="0"/></linearGradient>
-    <clipPath id="disc"><circle cx="1060" cy="318" r="236"/></clipPath>
-  </defs>
-  <g class="stars"><circle cx="760" cy="90" r="1.6"/><circle cx="812" cy="214" r="1.1"/><circle cx="792" cy="128" r="1.3"/><circle cx="1392" cy="236" r="1.7"/><circle cx="1346" cy="420" r="1.1"/><circle cx="1410" cy="552" r="1.4"/><circle cx="742" cy="402" r="1.2"/><circle cx="690" cy="168" r="1"/><circle cx="1366" cy="60" r="1.2"/><circle cx="1290" cy="596" r="1.5"/><circle cx="520" cy="38" r="1.2"/><circle cx="610" cy="580" r="1.1"/><circle cx="260" cy="60" r="1"/><circle cx="-60" cy="330" r="1.2"/><circle cx="-190" cy="120" r="1.5"/><circle cx="-330" cy="470" r="1.1"/><circle cx="-520" cy="210" r="1.4"/><circle cx="-700" cy="390" r="1.2"/><circle cx="1530" cy="330" r="1.3"/><circle cx="1650" cy="120" r="1.1"/><circle cx="1740" cy="480" r="1.6"/><circle cx="1900" cy="240" r="1.2"/><circle cx="2080" cy="400" r="1.4"/></g>
-  <circle cx="1060" cy="318" r="236" fill="var(--moon)"/>
-  <g clip-path="url(#disc)" fill="var(--mare)">
-    <path d="M905 190c44-52 126-64 164-28 26 24 10 62-28 76-30 11-34 40-70 44-52 6-96-56-66-92z"/>
-    <path d="M1122 214c36-18 84-4 92 32 7 32-24 52-56 46-40-7-72-58-36-78z"/>
-    <path d="M1168 330c30-10 70 6 70 42 0 40-44 58-74 40-28-17-30-71 4-82z"/>
-    <path d="M846 330c26-22 74-14 96 18 26 38 74 32 82 74 9 46-44 76-92 58-62-24-124-112-86-150z"/>
-    <circle cx="1096" cy="478" r="17"/><circle cx="1036" cy="516" r="9"/><circle cx="1072" cy="300" r="8"/>
-  </g>
-  <path d="M1246 130 676 640h34L1252 135zM1258 142 744 640h36L1264 147z" fill="url(#t)"/>
-  <path transform="translate(1276 112) rotate(47) scale(1.05)" d="M0-46C5-38 6-28 6-16L46 14v8L6 10 4 34 18 44v6L0 45-18 50v-6L-4 34-6 10-46 22v-8L-6-16C-6-28-5-38 0-46z" fill="var(--plane)"/>
-</svg>
-<div class="wrap">
-<nav aria-label="Site"><a class="name" href="./" aria-current="page">LuaJato</a><a href="#how">How it works</a><a href="benchmarks.html">Benchmarks</a><a href="blog.html">Blog</a><a data-repo="" href="https://github.com/edubart/luajato">Source</a></nav>
-<div class="lead">
-<h1>Lua 5.5 with a <span class="nw">copy-and-patch</span> JIT</h1>
-<p>LuaJato runs the same programs as stock Lua, and compiles what runs often to machine code.</p>
-<a class="btn" href="#try">Try it</a><a class="btn alt" href="#how">How it works</a>
-<p class="small">A <a href="#beta">beta</a> for Linux on x86-64. Other platforms are experimental.</p>
-</div>
-</div>
-</header>
+<nav aria-label="Site"><a class="name" href="./" aria-current="page"><img src="icon.svg" alt="">LuaJato</a><a href="./" aria-current="page">About</a><a href="benchmarks.html">Benchmarks</a><a href="blog.html">Blog</a><a href="https://github.com/edubart/luajato">Source</a></nav>
 
 <main>
-<section class="band"><div class="wrap cols claims">
-<div><h2>It is Lua</h2><p>The interpreter, the libraries and the C API are Lua's own. Your scripts run unchanged, and C modules built for Lua 5.5 load as they are.</p></div>
-<div><h2>It is fast</h2><p>On average over our benchmarks it is 5 times as fast as stock Lua, and it compares well with LuaJIT, our reference.</p></div>
-<div><h2>It is small</h2><p>The compiler has fewer lines than Lua itself. It needs no library, and few changes to Lua's own files.</p></div>
-</div></section>
+<h1>A Just-In-Time compiler for Lua 5.5</h1>
+<p><a href="https://www.lua.org/about.html">Lua</a> is a small language made to be embedded in other programs. LuaJato is stock Lua 5.5 with a method JIT added. It runs the same programs and keeps the same C API, and compiles what runs often to machine code. <i>Jato</i> is Portuguese for jet.</p>
+<table class="facts">
+<tr><th>Version</th><td><a href="https://github.com/edubart/luajato/releases/tag/v0.2.0">0.2.0</a>, 2 January 2027, beta</td></tr>
+<tr><th>Language</th><td>Lua 5.5, complete, with 64-bit integers</td></tr>
+<tr><th>C API and ABI</th><td>Lua 5.5, unchanged</td></tr>
+<tr><th>Compiler</th><td>Two tiers, copy-and-patch, no tracing, no assembler</td></tr>
+<tr><th>Platforms</th><td>Linux x86-64. Experimental on Linux arm64 and riscv64, Windows x86-64 and macOS arm64</td></tr>
+<tr><th>License</th><td>MIT, like Lua</td></tr>
+</table>
 
-<section class="band tint" id="why"><div class="wrap">
-<h2>Why LuaJato</h2>
-<div class="cols">
-<div>
-<p>LuaJIT showed how fast Lua can be, but it stays close to Lua 5.1. We wanted something like it for Lua 5.5.</p>
-<p>It should be correct first, then efficient, simple and minimal, in this order. Its constraints follow from that.</p>
-</div>
-<div>
-<p><b>Close to stock Lua.</b> We change few of Lua's own lines, so that programs keep behaving the same.</p>
-<p><b>No tracing.</b> Loops and functions are compiled as they are written. That is simpler to reason about than recorded paths.</p>
-<p><b>No assembler.</b> The C compiler makes the machine code, which leaves less for us to get wrong and to port.</p>
-<p><b>Small.</b> Lua is small, and its JIT should be too.</p>
-</div>
-</div>
-</div></section>
-
-<section class="band" id="speed"><div class="wrap">
-<h2>Next to stock Lua and LuaJIT</h2>
-<figure class="race">
-<figcaption>Average speed (geometric mean) over the benchmarks that all three can run. The line is stock Lua 5.5 = 1. <span class="keys"><span class="key" style="--c:var(--luajit)"></span>LuaJIT 2.1 <span class="key" style="--c:var(--jet)"></span>LuaJato</span></figcaption>
-<!-- BARS -->
-<ul class="speeds" style="--one:0.0773">
-<li class="sum"><span>All <span class="dim">656</span></span><div><i class="lj" style="--v:0.2833"><span class="sr">LuaJIT </span>3.7</i><i class="us" style="--v:0.4204"><span class="sr">LuaJato </span>5.4</i></div></li>
-<li class="sum"><span>Unseen <span class="dim">104</span></span><div><i class="lj" style="--v:0.2481"><span class="sr">LuaJIT </span>3.2</i><i class="us" style="--v:0.3178"><span class="sr">LuaJato </span>4.1</i></div></li>
-<li><span>loops <span class="dim">40</span></span><div><i class="lj" style="--v:0.7047"><span class="sr">LuaJIT </span>9.1</i><i class="us" style="--v:1.0000"><span class="sr">LuaJato </span>12.9</i></div></li>
-<li><span>numeric <span class="dim">36</span></span><div><i class="lj" style="--v:0.5183"><span class="sr">LuaJIT </span>6.7</i><i class="us" style="--v:0.7148"><span class="sr">LuaJato </span>9.2</i></div></li>
-<li><span>calls, objects, closures <span class="dim">115</span></span><div><i class="lj" style="--v:0.3514"><span class="sr">LuaJIT </span>4.5</i><i class="us" style="--v:0.6256"><span class="sr">LuaJato </span>8.1</i></div></li>
-<li><span>classic <span class="dim">110</span></span><div><i class="lj" style="--v:0.3590"><span class="sr">LuaJIT </span>4.6</i><i class="us" style="--v:0.5105"><span class="sr">LuaJato </span>6.6</i></div></li>
-<li><span>graphics <span class="dim">14</span></span><div><i class="lj" style="--v:0.2268"><span class="sr">LuaJIT </span>2.9</i><i class="us" style="--v:0.4333"><span class="sr">LuaJato </span>5.6</i></div></li>
-<li><span>algorithms <span class="dim">57</span></span><div><i class="lj" style="--v:0.2159"><span class="sr">LuaJIT </span>2.8</i><i class="us" style="--v:0.4306"><span class="sr">LuaJato </span>5.6</i></div></li>
-<li><span>standard library <span class="dim">61</span></span><div><i class="lj" style="--v:0.2337"><span class="sr">LuaJIT </span>3.0</i><i class="us" style="--v:0.3091"><span class="sr">LuaJato </span>4.0</i></div></li>
-<li><span>applications <span class="dim">95</span></span><div><i class="lj" style="--v:0.2003"><span class="sr">LuaJIT </span>2.6</i><i class="us" style="--v:0.2975"><span class="sr">LuaJato </span>3.8</i></div></li>
-<li><span>languages <span class="dim">24</span></span><div><i class="lj" style="--v:0.1447"><span class="sr">LuaJIT </span>1.9</i><i class="us" style="--v:0.2412"><span class="sr">LuaJato </span>3.1</i></div></li>
-<li><span>libraries <span class="dim">103</span></span><div><i class="lj" style="--v:0.2147"><span class="sr">LuaJIT </span>2.8</i><i class="us" style="--v:0.2409"><span class="sr">LuaJato </span>3.1</i></div></li>
+<h2>Overview</h2>
+<ul>
+<li><b>Current Lua.</b> LuaJIT keeps the API and ABI of Lua 5.1. LuaJato has the language of Lua 5.5, with integers, <code>&lt;close&gt;</code> variables and generational garbage collection.</li>
+<li><b>A drop-in replacement.</b> The interpreter, the libraries and the C API are Lua's own. Scripts run unchanged and C modules built for Lua 5.5 load as they are. The little that a program may notice is in the <a href="https://github.com/edubart/luajato/blob/jit/docs/DIFFERENCES.md">list of differences</a>.</li>
+<li><b>Fast.</b> On average over <span data-n="all.stock.cases">756</span> benchmarks it is <span data-n="all.stock" data-d="1">5.6</span> times as fast as stock Lua, without type annotations or changes to the program.</li>
+<li><b>Small.</b> The JIT has fewer lines than Lua itself, depends on no library and changes little in Lua's own files.</li>
+<li><b>No assembler.</b> The C compiler makes all the machine code when Lua is built, so another CPU needs little more than one header and one file of the generator.</li>
 </ul>
-<!-- /BARS -->
-</figure>
-<p class="read">The unseen benchmarks were kept away from the work on the JIT. They are the fairest ones, since nothing was tuned on them. LuaJIT is our reference for a fast Lua, and is still ahead in some benchmarks. The <a href="benchmarks.html">benchmarks page</a> has every case, and the <a data-repo="/blob/BRANCH/docs/SLOW.md" href="https://github.com/edubart/luajato/blob/jit/docs/SLOW.md">list of slow cases</a> says what to write instead.</p>
-</div></section>
 
-<section class="band tint" id="try"><div class="wrap">
-<h2>Try it</h2>
-<div class="cols">
-<div>
-<h3>Build and run</h3>
-<pre data-lang="sh"><code>git clone \
-  <span data-repo-text>https://github.com/edubart/luajato</span>
+<h2>Performance</h2>
+<figure>
+<figcaption>Geometric mean over the benchmarks that all three can run. Stock Lua 5.5 is 1, and longer is faster.</figcaption>
+<!-- ALL -->
+<ul class="speeds">
+<li>656 benchmarks<div>stock Lua<i class="st" style="--v:0.1793">1.0</i></div><div>LuaJIT<i class="lj" style="--v:0.6623">3.7</i></div><div>LuaJato<i class="us" style="--v:1.0000">5.6</i></div></li>
+</ul>
+<!-- /ALL -->
+</figure>
+<p>LuaJIT is our reference for a fast Lua. The <a href="benchmarks.html">benchmarks page</a> has more, and how it was measured.</p>
+
+<h2>How it works</h2>
+<p>When Lua is built, GCC compiles a small C function, a <i>stencil</i>, for each bytecode. At run time the JIT copies this machine code and patches in the operands.</p>
+<p>Functions start in Lua's interpreter. Tier 1 compiles them bytecode by bytecode. Tier 2 then optimizes hot loops and functions. It specializes on types, inlines calls, allocates registers, hoists checks out of loops and removes allocations that do not escape. If a speculation fails, execution continues in tier 1. The <a href="blog.html">blog post</a> has the design, its limits and how it was evaluated.</p>
+
+<h2 id="download">Download and build</h2>
+<p><a href="https://github.com/edubart/luajato/releases">Binary archives</a> for all five platforms have the program, the library and the headers. To build it you need GNU make and GCC 14 or newer.</p>
+<pre><code>git clone https://github.com/edubart/luajato
 cd luajato
 make -j
 ./lua program.lua</code></pre>
-<p>You need GNU make, and GCC 14+ or clang 20+. <a data-repo="/releases" href="https://github.com/edubart/luajato/releases">Ready-made archives</a> have the program, the libraries and the headers.</p>
-</div>
-<div>
-<h3>Use it in a C program</h3>
-<pre data-lang="c"><code>lua_State *L = luaL_newstate();
-luaL_openlibs(L);
-luaL_dofile(L, "program.lua");</code></pre>
-<pre data-lang="sh"><code>gcc host.c liblua.a -lm -ldl</code></pre>
-<p>This is the API of Lua 5.5, and your code stays as it is.</p>
-</div>
-</div>
-</div></section>
+<p>To embed it, link <code>liblua.a</code> as with stock Lua. The <a href="https://github.com/edubart/luajato/blob/jit/docs/BUILD.md">build guide</a> has the options and the other platforms.</p>
 
-<section class="band" id="how"><div class="wrap">
-<h2>How it works</h2>
-<ol class="flow run brief">
-<li><b>Interpreter</b><p>Lua's own. Every function starts here.</p><i>runs often</i></li>
-<li><b>Tier 1</b><p>Machine code, copied bytecode by bytecode.</p><i>runs very often</i></li>
-<li><b>Tier 2</b><p>Optimized, with values in registers.</p></li>
-<li class="back" style="--at:1"><span>From tier 1 to the interpreter: </span>hook or error</li>
-<li class="back" style="--at:2"><span>From tier 2 to tier 1: </span>check failed, or loop left</li>
-</ol>
-<div class="cols">
-<div>
-<p><b>Copy and patch.</b> When Lua is built, GCC compiles a small C function for each bytecode. At run time the JIT copies this machine code and fills in the values. There is no assembler and no tracing.</p>
-<p><b>Two optimization tiers.</b> What runs often is compiled quickly at first, to code that is not yet as fast as it could be. What runs very often is then optimized, with calls inlined, values in registers, and tables left out that nothing needs.</p>
-<p>The <a href="blog.html">blog post</a> shows the whole pipeline, and what the second tier optimizes.</p>
-</div>
-<div>
-<h4>With integers, an iteration of this loop</h4>
-<pre data-lang="lua"><code>for i = 1, n do s = s + t[i] end</code></pre>
-<h4>is four instructions</h4>
-<pre data-lang="asm"><code>loop: mov   rbx, [rbp+r15*8]  <span class="dim">; t[i]</span>
-      add   rdi, rbx          <span class="dim">; s = s + t[i]</span>
-      sub   r15w, 1           <span class="dim">; one iteration less</span>
-      jae   loop</code></pre>
-</div>
-</div>
-</div></section>
-
-<section class="band tint" id="same"><div class="wrap cols">
-<div>
-<h2>The same as stock Lua</h2>
-<p>Programs give the same results, errors and messages. The <a data-repo="/blob/BRANCH/docs/DIFFERENCES.md" href="https://github.com/edubart/luajato/blob/jit/docs/DIFFERENCES.md">list of differences</a> has the little that a program may notice, such as when garbage is collected. Any other difference is a bug.</p>
-</div>
-<div>
-<h2>How that is tested</h2>
-<p>Lua's own test suite, many hundreds of test programs and new random ones in every run are compared with stock Lua, byte for byte. The <a data-repo="/blob/BRANCH/testes-jit/README.md" href="https://github.com/edubart/luajato/blob/jit/testes-jit/README.md">test guide</a> has the details.</p>
-</div>
-</div></section>
-
-<section class="band" id="beta"><div class="wrap">
-<h2>This is a beta</h2>
-<div class="cols">
-<div>
-<p>LuaJato is an experiment. The compiler was developed in about a week, and mostly written by AI with human steering and supervision.</p>
-<p>It was stress tested extensively, with fuzzing and real-world programs, and reviewed by AI. It might still contain bugs. If a program behaves differently than with stock Lua, please open an <a data-repo="/issues" href="https://github.com/edubart/luajato/issues">issue</a>.</p>
-</div>
-<div>
-<table class="stack">
-<thead><tr><th>Platform</th><th>Status</th></tr></thead>
-<tbody>
-<tr><td>Linux, x86-64</td><td>Tested with all tests, on GCC 14+ and clang 20+</td></tr>
-<tr><td>Linux, arm64 and riscv64</td><td>Experimental, tested under emulation</td></tr>
-<tr><td>Windows, x86-64</td><td>Experimental, tested under wine</td></tr>
-<tr><td>macOS 26, arm64</td><td>Experimental, tested only briefly</td></tr>
-<tr><td>Others</td><td>Interpreter only</td></tr>
-</tbody></table>
-</div>
-</div>
-</div></section>
+<h2 id="status">Status</h2>
+<p>LuaJato is an experiment. It was mostly written by AI, with human steering and supervision, and it is a beta. It passes Lua's own test suite, and over 900 test programs, new random programs in every run and about 19,000 Lua programs from the internet were compared with stock Lua.</p>
+<p>Version 0.2 is faster and fixes wrong results that 0.1.0-beta could give in rare programs, so please update. If a program behaves differently than with stock Lua, please open an <a href="https://github.com/edubart/luajato/issues">issue</a>.</p>
 </main>
 
-<footer><div class="wrap">
-<p>Lua is made by the <a href="https://www.lua.org/">Lua team at PUC-Rio</a>. Please don't bother them with problems of LuaJato. The license is Lua's (MIT).</p>
-</div></footer>
-<script src="site.js"></script>
-<script src="code.js"></script>
+<footer><p>LuaJato is free software under the MIT license, like Lua. Lua is made by the <a href="https://www.lua.org/">Lua team at PUC-Rio</a>, who have no part in LuaJato. Please don't report its bugs to them.</p></footer>
 </body>
 </html>

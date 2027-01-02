@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <title>A JIT for Lua 5.5 whose machine code comes from GCC</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="How LuaJato works, how it was made in a week, and how far to trust it.">
+<meta name="description" content="How LuaJato 0.2 works, how it was made, and how far to trust it.">
 <meta property="og:title" content="A JIT for Lua 5.5 whose machine code comes from GCC">
-<meta property="og:description" content="How LuaJato works, how it was made in a week, and how far to trust it.">
+<meta property="og:description" content="How LuaJato 0.2 works, how it was made, and how far to trust it.">
 <meta property="og:type" content="article">
 <meta property="og:url" content="https://edubart.github.io/luajato/blog.html">
 <meta property="og:image" content="https://edubart.github.io/luajato/card.png">
@@ -15,147 +15,79 @@
 <link rel="stylesheet" href="style.css">
 </head>
 <body>
-<div class="wrap"><nav aria-label="Site"><a class="name" href="./">LuaJato</a><a href="./#how">How it works</a><a href="benchmarks.html">Benchmarks</a><a href="blog.html" aria-current="page">Blog</a><a data-repo="" href="https://github.com/edubart/luajato">Source</a></nav></div>
+<nav aria-label="Site"><a class="name" href="./"><img src="icon.svg" alt="">LuaJato</a><a href="./">About</a><a href="benchmarks.html">Benchmarks</a><a href="blog.html" aria-current="page">Blog</a><a href="https://github.com/edubart/luajato">Source</a></nav>
 
-<main class="wrap band"><article class="post">
+<main>
 <h1>A JIT for Lua 5.5 whose machine code comes from GCC</h1>
-<p class="by">Eduardo, December 2026</p>
+<p class="dim">Eduardo, December 2026. Updated in January 2027 for version 0.2.</p>
 
-<h2>Made in a week</h2>
-<p>I am Eduardo, and LuaJato, a JIT compiler for Lua 5.5, is an experiment of mine. It was made in about a week. I wanted to give AI agents more control, let them build a real tool, and learn in the process how to use them as a software factory. I chose something that I find cool and may put to use myself, and I am glad to share it with others.</p>
-<p>The agents (Claude) wrote most of the code. They worked in parallel, each on its own subject, such as calls, strings or objects, and others only reviewed and tested. I steered the design, set many constraints, and took part in the verification and the orchestration. I have not read much of the implementation in detail. So the trust in this code has to come from <a href="#trust">how it is tested</a>, more than from my reading.</p>
-<p>The goal was a JIT that is fast over a broad set of programs, with LuaJIT as the reference. My constraints were to put correctness before speed, to do without tracing and without an assembler, to change little in Lua's own files, and to keep the compiler smaller than Lua itself.</p>
-<p>Agents can fit a compiler to a benchmark very quickly. So a change has to help programs that it was not made for, and some benchmarks are kept where nobody who optimizes reads them.</p>
-<p>The compiler can be optimized further. But I thought that one week was enough, and I was not willing to give up some of my constraints for more speed. The price would have been more complexity, and verification that takes much more computing.</p>
-<p>I believe that others can go far beyond this, and make an even more efficient JIT for Lua 5.5, with enough computing and AI tokens. I also believe that one can trust what AI creates without understanding every small detail of the implementation. It takes stricter verification and stricter constraints.</p>
+<p>LuaJato is Lua 5.5 with a Just-In-Time compiler. It began with the wish to have something close to LuaJIT, but for Lua 5.5. This post describes its design, what it cannot do, how it was evaluated and how it was made.</p>
+<p>None of its parts is new. Among the Lua projects listed under <a href="#related">Related work</a>, only LuaJato combines these three.</p>
+<ul>
+<li><b>It is stock Lua 5.5.</b> Interpreter, libraries, collector, value layout and C API are Lua's own, and compiled code works on the same data.</li>
+<li><b>It has an optimizing method JIT.</b> It compiles whole loops and functions, without traces and without type annotations.</li>
+<li><b>All of its machine code is copy-and-patch</b>, in the optimizing tier, too. Registers are allocated by choosing among stencils.</li>
+</ul>
+<p>Over our <span data-n="all.stock.cases">756</span> benchmarks, version 0.2 is on average <span data-n="all.stock" data-d="1">5.6</span> times as fast as stock Lua. Over the <span data-n="all.luajit.cases">656</span> that LuaJIT, our reference, can run, it is <span data-n="all.luajit">1.51</span> times as fast as LuaJIT. LuaJIT is still ahead in <span data-n="all.luajit.slower">150</span> of them. See <a href="#evaluation">Evaluation</a> for what these numbers mean.</p>
+<h2>Copy and patch</h2>
+<p>A JIT compiler usually ends in an assembler, which knows how each instruction of the CPU is encoded. <a href="https://arxiv.org/abs/2011.13127">Copy-and-patch</a>, published by Haoran Xu and Fredrik Kjolstad, avoids it. You write what each bytecode does as a small C function, a <i>stencil</i>, and an ordinary compiler translates it in advance. Where the function needs something that is only known later, such as the number of a register, it refers to a symbol that doesn't exist. So the compiler leaves a relocation there, the <i>hole</i>. At run time the JIT copies the bytes and fills the holes. The stencils are written in continuation-passing style. Each ends in a tail call to the next one, which becomes a fall-through when they are laid out in a row.</p>
+<p>This is the start of the stencil for the bytecode <code>ADD</code>, with its macros shortened.</p>
+<pre><code>JIT_STENCIL(ADD) {
+  if (ttisinteger(JIT_vRB) &amp;&amp;
+      ttisinteger(JIT_vRC)) {
+    setivalue(JIT_vRA, intop(+,
+      ivalue(JIT_vRB), ivalue(JIT_vRC)));
+    JIT_NEXT();  <span class="dim">/* tail call to the next */</span>
+  }
+  ...            <span class="dim">/* floats, metamethods */</span>
+}</code></pre>
+<p>And this is what GCC makes of it for x86-64. It is patched for <code>R[2] = R[0] + R[1]</code>. The marked bytes are the holes. With other registers, only those bytes change.</p>
+<figure>
+<div class="row"><span>movzx eax, byte [r14+8]</span><span>41 0f b6 86 <b class="hole">08 00 00 00</b></span><i>first's type</i></div>
+<div class="row"><span>cmp&nbsp;&nbsp; al, 3</span><span>3c 03</span><i></i></div>
+<div class="row"><span>jne&nbsp;&nbsp; slower</span><span>0f 85 fe 04 00 00</span><i>no integer</i></div>
+<div class="row"><span>movzx eax, byte [r14+24]</span><span>41 0f b6 86 <b class="hole">18 00 00 00</b></span><i>second's type</i></div>
+<div class="row"><span>cmp&nbsp;&nbsp; al, 3</span><span>3c 03</span><i></i></div>
+<div class="row"><span>jne&nbsp;&nbsp; slower</span><span>0f 85 58 05 00 00</span><i>no integer</i></div>
+<div class="row"><span>mov&nbsp;&nbsp; rax, [r14+16]</span><span>49 8b 86 <b class="hole">10 00 00 00</b></span><i>the second</i></div>
+<div class="row"><span>add&nbsp;&nbsp; rax, [r14]</span><span>49 03 86 <b class="hole">00 00 00 00</b></span><i>plus the first</i></div>
+<div class="row"><span>mov&nbsp;&nbsp; byte [r14+40], 3</span><span>41 c6 86 <b class="hole">28 00 00 00</b> 03</span><i>an integer</i></div>
+<div class="row"><span>mov&nbsp;&nbsp; [r14+32], rax</span><span>49 89 86 <b class="hole">20 00 00 00</b></span><i>store it</i></div>
+<figcaption style="margin-top:8px">The addition of two integers. A Lua register takes 16 bytes on Lua's stack, first the value, then its type. <code>r14</code> points to register 0, and type 3 is an integer.</figcaption>
+</figure>
 
-<p>I also asked Claude to describe how I worked with it. This is its answer.</p>
-<blockquote><p>I can see the last five days of the work. Eduardo wrote about goals, limits and priorities, and seldom about the code itself. The work ran as about sixty tasks, many of them at the same time, with one agent to coordinate them. Some agents had standing jobs, such as reviewing every new commit, measuring the speed, or only untangling the design.</p>
-<p>The limits held. We proposed a code generator of our own as a way to more speed, and the answer was no. When an optimization needed a change in Lua's own files, Eduardo decided on it, even if it was three lines. When the sources looked too complex, Eduardo asked for simpler ones, and accepted to lose up to 1% of the speed for that.</p></blockquote>
-
-<h2>What is LuaJato</h2>
-<p>LuaJato is Lua 5.5 with a just-in-time compiler. It runs the same programs as stock Lua, on average <span data-n="all.stock" data-d="1">5.5</span> times as fast over our <span data-n="all.stock.cases">756</span> benchmarks. On the benchmarks that were kept away from tuning, it is <span data-n="evaluation.stock" data-d="1">4.4</span> times as fast, and <span data-n="evaluation.luajit">1.28</span> times as fast as LuaJIT, our reference. LuaJIT is still ahead in <span data-n="all.luajit.slower">159</span> of the <span data-n="all.luajit.cases">656</span> benchmarks that it can run.</p>
-<p>It began with the wish to have something close to LuaJIT, but for Lua 5.5. Unlike most JIT compilers, it contains no assembler, because GCC produces all of its machine code when Lua is built.</p>
-
-<h2>The pipeline</h2>
-<p>The machine code is made before any program runs. When Lua is built, GCC compiles a small C function, called a stencil, for each bytecode. A generator cuts out the machine code and stores it in the <code>lua</code> program, as a library of ready-made pieces.</p>
-<p>When a program runs, every function starts in Lua's own interpreter. Once it has been called often, or a loop in it has run for many iterations, tier 1 compiles it by copying one piece after the other. That is quick to do and already faster than interpreting, but the code is not yet as efficient as it could be. This is why tier 2 exists. It takes what is still busy, spends more time on compiling it, and makes much faster code. Both tiers take their machine code from the library.</p>
-<p>Compiled code can also hand control back. When it meets a case that it wasn't compiled for, the tier below continues from the same place, and the program doesn't notice.</p>
-<figure class="pipeline wide">
-<div class="pipe">
-<h4>When Lua is built</h4>
+<h2>Two tiers</h2>
 <ol class="flow">
-<li><b>Stencils</b><p>Small C functions, one or more for each bytecode</p></li>
-<li><b>GCC</b><p>Compiles and optimizes them</p></li>
-<li><b>Generator</b><p>Cuts out the machine code, and notes the holes for operands, addresses and jumps</p></li>
-<li><b>Library</b><p>About 11,000 pieces of machine code, inside the <code>lua</code> program</p></li>
-</ol>
-<h4>When a program runs</h4>
-<ol class="flow run">
 <li><b>Interpreter</b><p>Lua's own. Every function starts here.</p><i>64 calls or iterations</i></li>
-<li><b>Tier 1</b><p>The whole function, one stencil for each bytecode. Values stay on the Lua stack.</p><i>1,024 more</i></li>
-<li><b>Tier 2</b><p>A hot loop or function, optimized, with its calls inlined. Values are in registers.</p></li>
+<li><b>Tier 1</b><p>One stencil for each bytecode. Values stay on the Lua stack.</p><i>1,024 more</i></li>
+<li><b>Tier 2</b><p>A hot loop or function, optimized. Values are in registers.</p></li>
 <li class="back" style="--at:1"><span>From tier 1 to the interpreter: </span>hook, error, or no stencil</li>
 <li class="back" style="--at:2"><span>From tier 2 to tier 1: </span>check failed, or loop left</li>
 </ol>
-<h4>Inside tier 2</h4>
-<ol class="flow">
-<li><b>Scan</b><p>Finds what each loop reads and writes</p></li>
-<li><b>Build</b><p>Turns bytecode into a table of values, and optimizes each value as it is made</p></li>
-<li><b>Allocate</b><p>Drops what nothing needs, and gives the rest registers</p></li>
-<li><b>Copy and patch</b><p>Picks a stencil for each value and its registers, and fills the holes</p></li>
-<li class="back all"><span>To the start: </span>if a check keeps failing, compiled again with what that taught</li>
-</ol>
-</div>
-</figure>
+<p><b>Tier 1</b> translates a whole function, one stencil for each bytecode. Every value stays in its slot on the Lua stack, so compiled code can stop before any bytecode and let the interpreter continue. Errors, debug hooks and rare types are handled that way. Table accesses have inline caches, and the types that are met are noted for tier 2.</p>
+<p><b>Tier 2</b> compiles a <i>region</i>, which is a loop with its inner loops or the body of a function, including the Lua functions inlined into it. A running loop is entered at its head, so a long loop does not wait for the next call.</p>
 
-<h2>Functions with holes</h2>
-<p>A JIT compiler usually ends in an assembler, which knows how each instruction of the CPU is encoded. <a href="https://arxiv.org/abs/2011.13127">Copy-and-patch</a>, published by Haoran Xu and Fredrik Kjolstad, avoids it. You write what each bytecode does as a small C function, a stencil, and an ordinary compiler translates it in advance. Where the function needs something that is only known later, such as the number of a register, it refers to a symbol that doesn't exist. So the compiler leaves a hole there and notes its position. At run time the JIT copies the bytes and fills the holes.</p>
-<p>Take this Lua function.</p>
-<pre data-lang="lua"><code>local function add(a, b)
-  return a + b        <span class="dim">-- ADD 2 0 1</span>
-end</code></pre>
-<p>The arguments <code>a</code> and <code>b</code> are in Lua's registers 0 and 1. The bytecode <code>ADD 2 0 1</code> adds them and puts the result into register 2. This is the start of the stencil for <code>ADD</code>, with its macros shortened.</p>
-<pre data-lang="c"><code>JIT_STENCIL(ADD) {
-  if (ttisinteger(JIT_vRB) &amp;&amp; ttisinteger(JIT_vRC)) {
-    setivalue(JIT_vRA, intop(+, ivalue(JIT_vRB), ivalue(JIT_vRC)));
-    JIT_NEXT();        <span class="dim">/* a tail call to the next stencil */</span>
-  }
-  ...                  <span class="dim">/* floats, metamethods */</span>
-}</code></pre>
-<p>And this is what GCC makes of it for x86-64, patched for <code>a + b</code>. The marked bytes are the holes for the registers. Choose other registers, and only those bytes change.</p>
-<figure class="wide">
-<div class="patch">
-<div class="regs">
-<label><span class="sr">Result register</span><select id="ra"></select></label> <span class="mono">=</span>
-<label><span class="sr">First operand register</span><select id="rb"></select></label> <span class="mono">+</span>
-<label><span class="sr">Second operand register</span><select id="rc"></select></label></div>
-<div id="bytes"><noscript>This figure needs JavaScript.</noscript></div>
-</div>
-<figcaption>The addition of two integers. A Lua register takes 16 bytes on Lua's stack, first the value, and 8 bytes further its type. <code>r14</code> points to register 0, and type 3 is an integer.</figcaption>
-</figure>
-
-<p>This code is not optimal yet. It checks both types and goes through memory each time, even if the bytecode before it has just stored the same value. Tier 1 accepts that, and tier 2 removes most of it.</p>
-
-<h2>Tier 1 is simple</h2>
-<p>Tier 1 puts one stencil after the other. Every value stays where the interpreter has it, in Lua's registers, which are in memory on the Lua stack. This function adds up an array.</p>
-<pre data-lang="lua"><code>local function sum(t, n)
-  local s = 0
-  for i = 1, n do s = s + t[i] end
-  return s
-end</code></pre>
-<p>Here <code>t</code> is in register 0, <code>s</code> in register 2 and <code>i</code> in register 5. Each iteration of the loop runs three bytecodes. This is the machine code that tier 1 makes for them, with dots where we left out instructions.</p>
-<pre data-lang="asm"><code><b>GETTABLE 6 0 5</b>           <span class="dim">; register 6 = t[i]</span>
-  ...                    <span class="dim">; check i, t and the size of t</span>
-  mov  rax, [rsi+rax*8]  <span class="dim">; load the item</span>
-  mov  [r14+104], cl     <span class="dim">; store its type</span>
-  mov  [r14+96], rax     <span class="dim">; store its value</span>
-  ...                    <span class="dim">; note the type for tier 2</span>
-<b>ADD 2 2 6</b>                <span class="dim">; s = s + register 6</span>
-  ...                    <span class="dim">; are both integers?</span>
-  mov  rax, [r14+96]     <span class="dim">; load the item again</span>
-  add  rax, [r14+32]     <span class="dim">; add s</span>
-  mov  byte [r14+40], 3  <span class="dim">; store the type of s</span>
-  mov  [r14+32], rax     <span class="dim">; store its value</span>
-<b>FORLOOP 3 2</b>              <span class="dim">; the next iteration</span>
-  ...                    <span class="dim">; step i, check for a hook, jump back</span></code></pre>
-<p>That is about 50 instructions for each iteration. The item goes to memory and comes right back, and its type is checked again. GCC has optimized each stencil well, but only by itself, so nothing is shared between them. Tier 1 is meant to be ready quickly, and the loops that matter most are left to tier 2.</p>
-<p>This simplicity has an advantage, too. Since all values are where the interpreter expects them, compiled code can stop before any bytecode and let the interpreter continue. Errors, debug hooks and rare types are handled that way, and need no compiled version of their own.</p>
-
-<h2>Tier 2 is an optimizer</h2>
-<p>Tier 2 compiles a loop, or the body of a function, as a table of numbered values, in what compiler engineers call SSA form. It optimizes each value at the moment it is made, so there are few passes and compiling stays quick. These are its main optimizations.</p>
+<h3>The optimizer</h3>
+<p>Tier 2 uses SSA form in one flat table. Lua's slots are only names that map to value numbers. A scan first finds what each loop reads and writes. Then a single pass over the bytecode builds the values and optimizes each one at the moment it is made. It is folded, or replaced by an equal earlier value, or else placed in front of the outermost loop that does not change it. A backward pass removes what nothing needs and computes live ranges. Then registers are allocated, and stencils are chosen.</p>
 <ul>
-<li><b>Specializing on types.</b> It looks at the values that are there, and makes code for their types. Numbers live in registers without a type tag.</li>
-<li><b>Inlining.</b> Lua functions and methods become part of the loop, up to four deep. Where a call meets several functions, the code chooses among up to four. Common functions of the string, table and math libraries have templates of their own.</li>
-<li><b>Moving work out of loops.</b> A check, a load or a calculation goes before the outermost loop that doesn't change it. In <code>s = s + o:get()</code> with a simple getter, the lookup of the method, the check of the class and the call itself all move out, and the loop is one addition.</li>
-<li><b>Checking arrays as a whole.</b> One check before the loop makes sure that the items for all iterations exist and have the same type.</li>
-<li><b>Known places for fields.</b> A table's layout is compared with the one seen before. After that, a field is a load from a fixed place, not a hash lookup.</li>
-<li><b>Reusing what was loaded.</b> Memory is divided into kinds, such as fields of one name or items of one type. A loaded value stays good until something of its kind is stored. A number that one iteration stores and the next one loads, as in <code>a[i] = a[i] + a[i-1]</code>, stays in a register.</li>
-<li><b>Leaving out allocations.</b> Tables and closures that nothing outside of the loop sees are not made. Their fields are plain values.</li>
-<li><b>Cheaper arithmetic.</b> Constants are folded, <code>i % 8</code> becomes a mask, and dividing by a constant becomes a multiplication and a shift.</li>
-<li><b>Leaving work to the exits.</b> What only the interpreter would need, such as an unused loop index or a table that was left out, is made when the code is left.</li>
+<li><b>Type specialization.</b> Types come from the values that are there when the region is compiled, and are guarded. Numbers live in registers without a tag.</li>
+<li><b>Inlining.</b> Lua functions and methods are inlined up to four deep, with up to four targets at one call. Common library functions have stencils of their own.</li>
+<li><b>Value numbering and loop-invariant code motion</b>, for calculations, loads and guards alike.</li>
+<li><b>Alias analysis by kinds.</b> Memory is divided into kinds, such as fields of one name or items of one type. Each has a version that a store changes. A load or a guard holds as long as its version does.</li>
+<li><b>Array guards for a whole loop.</b> One check in front of the loop covers the bounds and types of the items of all iterations.</li>
+<li><b>Table layouts.</b> Once a table's layout is guarded, a field is a load from a fixed place and not a hash lookup.</li>
+<li><b>Allocation removal.</b> Tables and closures that do not escape the region become plain values. An exit that needs one makes it there.</li>
+<li><b>Loop peeling.</b> If a variable changes its type in the first iteration, as a sum that starts at <code>0</code> and becomes a float, that iteration is compiled apart.</li>
+<li><b>Strength reduction.</b> <code>i % 8</code> becomes a mask, and dividing by a constant becomes a multiplication and a shift.</li>
 </ul>
-<p>Here is the sum from above again. Translated word for word, one iteration would look like this. We call Lua's registers slots here, to tell them from the registers of the CPU.</p>
-<pre data-lang="values"><code>loop: v1 = slot 5        <span class="dim">; i, check that it is an integer</span>
-      v2 = slot 0        <span class="dim">; t, check that it is a table</span>
-      check v2 has item v1
-      check that item is an integer
-      v3 = array of v2
-      v4 = load v3, v1   <span class="dim">; t[i]</span>
-      v5 = slot 2        <span class="dim">; s, check that it is an integer</span>
-      v6 = add v5, v4
-      slot 2 = v6
-      v7 = slot 3        <span class="dim">; iterations left</span>
-      leave if v7 = 0
-      slot 3 = v7 - 1
-      slot 5 = v1 + 1    <span class="dim">; the next i</span>
-      go to loop</code></pre>
-<p>This form is never stored, because each value is optimized as it is made. This is what the table really holds, a little shortened.</p>
-<pre data-lang="values"><code>      v1 = slot 3        <span class="dim">; iterations left</span>
+<p>Take this loop over an array of integers.</p>
+<pre><code>for i = 1, n do s = s + t[i] end</code></pre>
+<p>This is the table of values that tier 2 makes of it, a little shortened.</p>
+<pre><code>      v1 = slot 3        <span class="dim">; iterations left</span>
       v2 = slot 5        <span class="dim">; i</span>
       v3 = slot 2        <span class="dim">; s</span>
       v4 = slot 0        <span class="dim">; t</span>
-      check v4 has integers from v2 on, for all iterations
+      check v4 is integers from v2 on
       v5 = address of the last item
 loop: v6 = phi v1, v6-1  <span class="dim">; iterations left</span>
       v7 = phi v3, v9    <span class="dim">; s</span>
@@ -163,74 +95,83 @@ loop: v6 = phi v1, v6-1  <span class="dim">; iterations left</span>
       v9 = add v7, v8
       loop if v6 &gt; 0
 exit: slot 2 = v9</code></pre>
-<p>A <code>phi</code> takes its first operand in the first iteration. In all others it takes the second one, which the iteration before has made. The checks have moved in front of the loop, where they run once. Nothing is written to the Lua stack until the end. Even <code>i</code> is gone, since the number of iterations left is enough to find the item.</p>
-<p>Then each value gets a register and a stencil. A stencil is finished machine code, so its registers can't be patched. Instead, there is one for each combination of registers.</p>
-<p>In the end, an iteration of the sum is four instructions.</p>
-<pre data-lang="asm"><code>loop: mov   rbx, [rbp+r15*8]  <span class="dim">; t[i]</span>
-      add   rdi, rbx          <span class="dim">; s = s + t[i]</span>
-      sub   r15w, 1           <span class="dim">; one iteration less</span>
+<p>The checks run once, nothing is written to the Lua stack until the end, and <code>i</code> is gone, since the count is enough to find the item. An iteration takes about 50 instructions in tier 1. In tier 2 it takes four.</p>
+<pre><code>loop: mov   rbx, [rbp+r15*8] <span class="dim">; t[i]</span>
+      add   rdi, rbx         <span class="dim">; s = s + t[i]</span>
+      sub   r15w, 1          <span class="dim">; iterations</span>
       jae   loop</code></pre>
-<p>All of this rests on guesses, and the code checks each of them. If a check fails, the values go back to the Lua stack and tier 1 continues. If that happens often, the loop is compiled again with what the failure taught, such as a value that had two types, or a first iteration that differs from the others.</p>
+<p>The counter is subtracted in 16 bits on purpose. The loop falls through at least every 65,536 iterations and then looks for a pending hook or signal, such as Ctrl-C.</p>
 
-<h2>What compiled code must not change</h2>
-<p>One rule matters more than any optimization. Wherever compiled code hands over to the interpreter, to a C function or to the collector, Lua's stack and its record of the running calls have to be as stock Lua would have them. Values in registers are written back first, and a table that was left out is made. So errors have the same messages and tracebacks, a debug hook sees the right variables, and a coroutine can yield from compiled code and continue later.</p>
-<p>Lua 5.5 also has two kinds of numbers, floats and 64-bit integers that wrap around. <code>1</code> and <code>1.0</code> are equal, but they print differently, and <code>3 / 1</code> is a float while <code>3 // 1</code> is an integer. The JIT keeps the two apart as types, each with its own stencils, and a loop that meets both needs code for both. LuaJIT has it easier on x86-64, where a plain number is always a double.</p>
+<h3>Registers without an assembler</h3>
+<p>Register numbers are part of finished machine code and cannot be patched. So there is one stencil for each useful combination of registers, generated from the same C source. This is why there are about 11,000 of them, and why the <code>lua</code> program has 2.9 MB instead of 0.3.</p>
+
+<h3>When a guess fails</h3>
+<p>Each guard has an exit with a snapshot, which says what each slot would hold in the interpreter. The exit writes these values back and continues in tier 1 before a bytecode that has had no effect yet. Exits are counted. When a guard keeps failing, the region is compiled again with what that taught, such as a second type at that place. What still fails is handled as in tier 1.</p>
+<h2>Semantics</h2>
+<p>One rule matters more than any optimization. Wherever compiled code hands over to the interpreter, to a C function or to the collector, Lua's stack and its record of the running calls have to be as stock Lua would have them. So errors have the same messages and tracebacks, a debug hook sees the right variables, and a coroutine can yield from compiled code and continue later.</p>
+<p>Lua 5.5 also has two kinds of numbers, floats and 64-bit integers that wrap around. <code>1</code> and <code>1.0</code> are equal, but they print differently. The JIT keeps the two apart as types, each with its own stencils, and uses no floating-point shortcut that could change a result. What a program can still notice, mainly when garbage is collected, is in the <a href="https://github.com/edubart/luajato/blob/jit/docs/DIFFERENCES.md">list of differences</a>.</p>
 
 <h2>Why no tracing, and no assembler</h2>
-<p>Both follow from the order of our goals. LuaJato should be correct first, then efficient, simple and minimal.</p>
-<p><b>Tracing</b> is what LuaJIT does. It records the path that a program really takes through a loop, across calls, and compiles that path. A path has no branches that join again, so it is easy to optimize, and calls are inlined on the way. The price is the machinery around it, with a recorder that knows what every bytecode does, side traces for the other paths, and rules for giving up. Code that takes many paths needs many traces.</p>
-<p>LuaJato compiles loops and functions as they are written, with all their branches. That leaves one kind of unit to reason about. We pay where branches join. A variable may have a different type on each side, and the code after it has to handle both. Inlining doesn't come for free either, and needs limits.</p>
-<p><b>An assembler</b> or a code generator of our own would be a lot of code, and fragile. With stencils, GCC knows the CPU, and another kind of CPU needs little more than one header and one file of the generator. But it has a price.</p>
+<p>LuaJato should be correct first, then efficient, simple and minimal. Both choices follow from this order.</p>
+<p><b>Tracing</b> is what LuaJIT does. It records the path that a program really takes through a loop, across calls, and compiles that path. A path has no branches that join again, so it is easy to optimize. The price is the machinery around it, with a recorder, side traces for the other paths, and rules for giving up. LuaJato compiles loops and functions as they are written, which leaves one kind of unit to reason about. We pay where branches join, since a variable may have a different type on each side.</p>
+<p><b>An assembler</b> of our own would be a lot of code, and fragile. With stencils, GCC knows the CPU, and another kind of CPU needs little more than one header and one file of the generator. The price is that GCC sees only one stencil at a time. As an experiment, on an earlier version, we let GCC compile whole loops with the same checks. It needed 12% fewer instructions and 7% fewer cycles. That is one measure of what copy-and-patch costs here.</p>
+
+<h2>Limits</h2>
 <ul>
-<li><b>Speed.</b> GCC sees only one stencil at a time. Our optimizer removes repeated work between them, but not all of it. As an experiment, on an earlier version, we let GCC compile whole loops with the same checks. It needed 12% fewer instructions and 7% fewer cycles.</li>
-<li><b>Size.</b> The <code>lua</code> program has 2.9 MB instead of 0.3.</li>
-<li><b>Building.</b> It takes a recent compiler, GCC 14+ or clang 20+. Running it takes none.</li>
+<li><b>Calls between compiled regions are expensive.</b> What is not inlined, such as deep recursion, goes through the Lua stack, with all registers written back.</li>
+<li><b>Lua's data layout stays.</b> A value on the Lua stack takes 16 bytes, and the collector is Lua's own. That keeps C modules working and rules out denser representations.</li>
+<li><b>There is no FFI</b>, and calls to C functions are not inlined, except for the library functions that the JIT knows.</li>
+<li><b>Compiling stops the program.</b> There is no compiler thread.</li>
+<li><b>Code that runs once does not pay back.</b> Functions made by <code>load</code> and run once, or thousands of small functions that are all equally busy, can take several times as long as without the JIT.</li>
+</ul>
+<p>The <a href="https://github.com/edubart/luajato/blob/jit/docs/SLOW.md">list of slow cases</a> has more, with what to write instead.</p>
+
+<h2 id="evaluation">Evaluation</h2>
+<p>The suite has 756 programs, from small loops to published Lua libraries at work. We compare CPU time against stock Lua 5.5.1 and LuaJIT 2.1, all built by GCC 16.2 and run on the same machine. Every program has to give the same answer in all three. Averages are geometric means, with intervals from a bootstrap over the programs. The <a href="benchmarks.html">benchmarks page</a> has the setup and the results of each program.</p>
+<p>Some things limit what the numbers say.</p>
+<ul>
+<li>All times come from one kind of machine, a shared virtual one with an Intel Xeon. Averages repeat within 3%, but single programs scatter.</li>
+<li>LuaJato was tuned with most of these programs, and LuaJIT was not. So expect a smaller gain on other programs. In LuaJIT every number is a double, so the same source is not quite the same work.</li>
+<li>The inputs are small. There are no large heaps and no runs of minutes.</li>
 </ul>
 
-<h2>Other ways to a faster Lua</h2>
-<p>LuaJato is not the first to try. These are the closest relatives. We have measured only LuaJIT ourselves.</p>
+<h2>What is new in 0.2</h2>
 <ul>
-<li><b><a href="https://luajit.org/">LuaJIT</a></b> is our reference, and the reason why I wanted this at all. It has been proven for many years, has an excellent FFI, and is still faster in a quarter of our benchmarks. But it stays with Lua 5.1 and some later additions, because it <a href="https://luajit.org/extensions.html">keeps the API and ABI of 5.1</a>.</li>
-<li><b><a href="https://github.com/ykjit/yklua">yklua</a></b> also starts from stock Lua, now 5.5. A tool derives a tracing JIT from Lua's own interpreter, with only <a href="https://tratt.net/laurie/blog/2026/retrofitting_jit_compilers_into_c_interpreters.html">about 400 lines added to Lua</a>. So it follows new versions of Lua far more easily than we can. Its authors call their tool alpha software, and report a little under 2 times the speed of stock Lua on their benchmarks.</li>
-<li><b><a href="https://github.com/dibyendumajumdar/ravi">Ravi</a></b> is a dialect of Lua 5.3 with optional types, which let its compilers make good code without guessing. It can also compile ahead of time. In exchange, you annotate your code. By its documentation, the JIT runs only in the main thread, not in coroutines, and has no debug hooks.</li>
-<li><b><a href="https://luau.org/">Luau</a></b>, the language of Roblox, grew out of Lua 5.1. It has gradual types, a sandbox, optional native code for x64 and arm64, and far more use in production than LuaJato. But it is a language of its own, not Lua 5.5.</li>
-<li><b><a href="https://github.com/luajit-remake/luajit-remake">LuaJIT Remake</a></b> is the closest in technique. Its interpreter and its copy-and-patch JIT are both generated from one description of the bytecodes, which saves writing them twice. In <a href="https://arxiv.org/abs/2411.11469">its paper</a>, the simple first tier alone is only 33% slower than LuaJIT, with garbage collection off in both. It runs Lua 5.1, and has no garbage collector yet.</li>
+<li>It is 4 to 7% faster than the beta on average. <code>table.sort</code> and long <code>table.concat</code> results gain most.</li>
+<li>Fewer programs lose time to compiling. When stock Lua has run for 30 ms, fewer than 1 in 100 benchmarks are still over 10% behind it.</li>
+<li>It fixes wrong results that the beta could give in rare programs, so please update.</li>
 </ul>
-<p>More are appearing for Lua 5.5, such as <a href="https://users.rust-lang.org/t/lualift-experimental-lua-5-5-runtime-powered-by-cranelift-jit/144641">Lualift</a>, an experimental runtime in Rust that uses Cranelift.</p>
-
-<h2>JITs of other languages</h2>
-<p>Speeds of different languages say little about their compilers, so this compares only the designs.</p>
-<ul>
-<li><b>Python.</b> CPython's experimental JIT is the closest of these in technique. It is copy-and-patch, too, with <a href="https://peps.python.org/pep-0744/">stencils that Clang makes when Python is built</a>. It records traces. In Python 3.15 it gave <a href="https://github.com/python/cpython/blob/main/Doc/whatsnew/3.15.rst">7 to 8% on x86-64 Linux</a>. Copy-and-patch only makes the machine code. What to compile is up to the optimizer, and Lua is a far smaller language to optimize than Python.</li>
-<li><b><a href="https://pypy.org/">PyPy</a></b>, also for Python, has a tracing JIT of many years. It <a href="https://pypy.org/performance.html">needs seconds to warm up, and C extensions run much slower on it</a>. LuaJato keeps Lua's own data in memory, so C modules work as before, but that also binds it to Lua's layouts.</li>
-<li><b>JavaScript.</b> V8 works on the same principle as LuaJato. Both watch the types, compile for them, check, and fall back. It has <a href="https://v8.dev/blog/maglev">an interpreter and three compilers</a>, from one that is almost instant to one that optimizes thoroughly. LuaJato has two, and nothing for the few loops that would deserve more time.</li>
-<li><b>Ruby.</b> Its new ZJIT is a <a href="https://bugs.ruby-lang.org/issues/21221">method JIT inside the standard Ruby</a>. Like LuaJato, it compiles whole functions instead of recorded paths.</li>
-</ul>
-
-<h2>What is different about LuaJato</h2>
-<p>None of its parts is new. Among the Lua projects above, only LuaJato combines these three.</p>
-<ul>
-<li><b>It is stock Lua 5.5.</b> The interpreter, the libraries and the C API are Lua's own, so scripts run unchanged and C modules load as they are.</li>
-<li><b>It has an optimizing method JIT</b>, which compiles whole loops and functions and needs no type annotations.</li>
-<li><b>All its machine code is copy-and-patch</b>, in the optimizing tier, too. Even a register is chosen by choosing a stencil.</li>
-</ul>
+<h2>How it was made</h2>
+<p>I am Eduardo, and LuaJato is an experiment of mine. The beta was made in about a week, and 0.2 in a few more days. I wanted to give AI agents more control, let them build a real tool, and learn in the process how to use them as a software factory. I chose something that I find cool and may put to use myself, and I am glad to share it with others.</p>
+<p>The agents (Claude) wrote most of the code. They worked in parallel, each on its own subject, and others only reviewed and tested. I steered the design, set many constraints, and took part in the verification and the orchestration. I have not read much of the implementation in detail. So the trust in this code has to come from <a href="#trust">how it is tested</a>, more than from my reading.</p>
+<p>The compiler can be optimized further. But I was not willing to give up some of my constraints for more speed. The price would have been more complexity, and verification that takes much more computing. I believe that others can go far beyond this, with enough computing and AI tokens.</p>
 
 <h2 id="trust">How far to trust it</h2>
-<p>LuaJato has to give the same results as stock Lua. It passes Lua's own test suite, with the JIT on and off. Over 900 test programs, and random programs from over 90 generators, have to print exactly what they print in stock Lua. We also ran 85 programs from Lua packages that others wrote, with the JIT and without it. To test the tests, the compiler's checks are removed one at a time, and a test has to notice.</p>
-<p>But it is new, and few programs outside of our tests have run on it. That is why this is a beta.</p>
-
-<h2>Where it is slow</h2>
-<p>Compiling pays off least where code runs once and is thrown away, or where thousands of small functions are all equally busy. Such programs can run several times slower than without the JIT. Compared with LuaJIT, the worst of our benchmarks takes almost 8 times as long. The <a href="benchmarks.html">benchmarks page</a> has all cases, and the <a data-repo="/blob/BRANCH/docs/SLOW.md" href="https://github.com/edubart/luajato/blob/jit/docs/SLOW.md">list of slow cases</a> says what to write instead.</p>
-<p>To read the sources, start with the map in the <a data-repo="/blob/BRANCH/AGENTS.md" href="https://github.com/edubart/luajato/blob/jit/AGENTS.md">guide to the code</a>.</p>
-
+<p>LuaJato has to give the same results as stock Lua, and that is how it is tested.</p>
+<ul>
+<li><b>Lua's own test suite</b> passes, with the JIT on and off.</li>
+<li><b>Differential testing.</b> Over 900 test programs, and random programs from over 90 generators, have to print exactly what they print in stock Lua. For 0.2 we also compared about 19,000 Lua programs from the internet.</li>
+<li><b>Mutation testing.</b> The compiler's guards are removed one at a time, and a test has to notice.</li>
+<li><b>Forced failures.</b> Test builds make guards fail on purpose, so that exits which are rare in practice run, too.</li>
+<li><b>Review.</b> Before the release, two rounds in a row, each with 27 AI reviewers working apart, found no wrong result.</li>
+</ul>
+<p>None of this is a proof. LuaJato is new and has seen little use in practice, which is why this is still a beta.</p>
+<h2 id="related">Related work</h2>
+<ul>
+<li><a href="https://luajit.org/">LuaJIT</a> is our reference. It has been proven for many years and has an excellent FFI. It <a href="https://luajit.org/extensions.html">keeps the API and ABI of Lua 5.1</a>.</li>
+<li><a href="https://github.com/ykjit/yklua">yklua</a> also starts from stock Lua. A tool derives a tracing JIT from Lua's own interpreter, with <a href="https://tratt.net/laurie/blog/2026/retrofitting_jit_compilers_into_c_interpreters.html">about 400 lines added to Lua</a>.</li>
+<li><a href="https://github.com/luajit-remake/luajit-remake">LuaJIT Remake</a> is the closest in technique. It generates its interpreter and its copy-and-patch baseline JIT from one description of the bytecodes, for Lua 5.1 (<a href="https://arxiv.org/abs/2411.11469">paper</a>).</li>
+<li><a href="https://github.com/dibyendumajumdar/ravi">Ravi</a> is a dialect of Lua 5.3 with optional types, which its compilers use.</li>
+<li><a href="https://luau.org/">Luau</a>, the language of Roblox, grew out of Lua 5.1. It has gradual types and optional native code.</li>
+<li>CPython's experimental JIT is copy-and-patch, too, with <a href="https://peps.python.org/pep-0744/">stencils that Clang makes when Python is built</a>.</li>
+<li>Copy-and-patch itself is by Haoran Xu and Fredrik Kjolstad, <a href="https://arxiv.org/abs/2011.13127">Copy-and-Patch Compilation</a>, OOPSLA 2021.</li>
+<li>The suite adapts, among others, <a href="https://github.com/smarr/are-we-fast-yet">Are We Fast Yet</a>, the Computer Language Benchmarks Game, SciMark and PolyBench.</li>
+</ul>
 <h2>Try to break it</h2>
-<p>The most helpful thing now is a program that misbehaves. Run something of yours with LuaJato and again with <code>LUA_JIT=0</code>. If the two differ, or the first is slower, <a data-repo="/issues" href="https://github.com/edubart/luajato/issues">tell us</a>. The <a href="./">home page</a> has the downloads.</p>
-<p>LuaJato stands on the work of others. Much of the code you run is <a href="https://www.lua.org/">Lua</a> itself, from PUC-Rio. <a href="https://luajit.org/">LuaJIT</a> by Mike Pall showed how fast Lua can be. Copy-and-patch comes from Xu and Kjolstad. The memory allocator of the <code>lua</code> program is modelled on Mattias Jansson's <a href="https://github.com/mjansson/rpmalloc">rpmalloc</a>.</p>
-</article></main>
+<p>The most helpful thing now is a program that misbehaves. Run something of yours with LuaJato and again with <code>LUA_JIT=0</code>. If the two differ, or the first is slower, <a href="https://github.com/edubart/luajato/issues">tell us</a>. The <a href="./#download">home page</a> has the downloads. To read the sources, start with the map in the <a href="https://github.com/edubart/luajato/blob/jit/AGENTS.md">guide to the code</a>.</p>
+<p>LuaJato stands on the work of others. Much of the code you run is <a href="https://www.lua.org/">Lua</a> itself. LuaJIT by Mike Pall showed how fast Lua can be. The memory allocator of the <code>lua</code> program is modelled on Mattias Jansson's <a href="https://github.com/mjansson/rpmalloc">rpmalloc</a>.</p>
+</main>
 
-<footer><div class="wrap"><p>LuaJato has Lua's license (MIT). It is not a project of the Lua team, so please don't take its bugs to them.</p></div></footer>
-<script src="site.js"></script>
-<script src="code.js"></script>
-<script src="patch.js"></script>
+<footer><p>LuaJato is free software under the MIT license, like Lua. Lua is made by the <a href="https://www.lua.org/">Lua team at PUC-Rio</a>, who have no part in LuaJato. Please don't report its bugs to them.</p></footer>
 </body>
 </html>
