@@ -59,6 +59,9 @@ figcaption{font-size:14.5px;color:var(--mute);margin:0 0 10px}
 .row{display:grid;grid-template-columns:24ch 24ch 1fr;gap:0 14px;padding:4px 0;border-top:1px solid var(--line);font:14px/1.5 ui-monospace,Menlo,Consolas,"DejaVu Sans Mono",monospace}
 .row i{font-style:normal;color:var(--mute)}
 .hole{font-weight:normal;background:var(--jet);color:var(--bg);padding:1px 3px;white-space:nowrap}
+.langs div{grid-template-columns:10.5em minmax(0,1fr)}
+.times{width:100%;font-size:15px}.times th{font-weight:normal;color:inherit}.times td,.times thead th{text-align:right;padding:4px 0 4px 8px}.times th:first-child{text-align:left;padding:4px 0;white-space:nowrap}
+.times tr>:nth-child(2){font-weight:bold}
 
 /* a bar for each benchmark */
 .sorted{position:relative;height:240px;margin:0 0 28px;padding-left:44px}
@@ -69,6 +72,7 @@ figcaption{font-size:14.5px;color:var(--mute);margin:0 0 10px}
 .tip{position:absolute;bottom:100%;padding:5px 9px;background:var(--bg);border:1px solid var(--ink);font-size:14px;line-height:1.4;white-space:nowrap;pointer-events:none}
 
 @media(max-width:640px){
+  .times .w{display:none}.times{font-size:14px}.times td,.times thead th{padding-left:4px}
   h1{font-size:27px}
   nav .name{flex-basis:100%}
   pre{padding:10px 8px;font-size:11.4px}

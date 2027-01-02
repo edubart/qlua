@@ -1,7 +1,7 @@
 #!/usr/bin/env python3
 """update-numbers.py DATA_DIR: puts a measurement into the pages of site/.
 
-DATA_DIR has short-cases.tsv, short-summary.json and long-summary.json.
+DATA_DIR has short-cases.tsv, short-summary.json, long-summary.json and languages.json (from bench/languages).
 Writes the text of every <span data-n="[long.]GROUP.ENGINE[.FIELD]"> and the charts between <!-- NAME --> and <!-- /NAME -->.
 The pages read by scrolling only, without a script. With a mouse, hover.js names the benchmarks of the charts from site/cases.js, which this writes, too."""
 import csv, json, math, pathlib, re, sys
@@ -59,7 +59,23 @@ def ordered(engine):
     lines = "".join(f'<b{" class=one" if v == 1 else ""} style="top:{y(v):.2f}%">{v:g}×</b>' for v in (0.2, 1, 5, 20, 100, 500) if lo < v < hi)
     return (f'<div class="sorted" data-at="{1 + list(ratios).index(engine)}">{lines}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="LuaJato is faster in {len(rs) - lost} and slower in {lost} of {len(rs)} benchmarks">'
             f'<path class="us" d="{area(rs[lost:], lost)}"/><path class="lj" d="{area(rs[:lost], 0)}"/></svg></div>')
-charts = {"ALL": all_cases, "KINDS": kinds, "STOCK": lambda: ordered("stock"), "LUAJIT": lambda: ordered("luajit")}
+langs = json.load(open(src / "languages.json"))
+mean = langs["geomean_times_c"]
+def languages():
+    """The mean time of each engine, as a multiple of C's."""
+    full = max(mean.values())
+    cls = {"luajato": "us", "luajit": "lj"}
+    return '<ul class="speeds langs">\n<li>' + "".join(f'<div>{"stock " if e == "lua" else ""}{langs["engines"][e]}<i class="{cls.get(e, "st")}" style="--v:{v / full:.4f}">{v:.1f}×</i></div>'
+        for e, v in sorted(mean.items(), key=lambda m: m[1])) + "</li>\n</ul>"
+def programs():
+    """The same for each program. Narrow screens leave the columns of class w out."""
+    names = {"luajato": "LuaJato", "node": "Node.js", "luajit": "LuaJIT", "pypy": "PyPy", "ruby": "Ruby", "lua": "Lua", "cpython-jit": "CPython JIT", "cpython": "CPython"}
+    cell = lambda tag, e, text: f'<{tag}{" class=w" if e in ("lua", "cpython-jit", "cpython") else ""}>{text}</{tag}>'
+    show = lambda v: f"{v:.0f}" if v >= 99.5 else f"{v:.1f}"
+    row = lambda name, get: f"<tr><th>{name}</th>" + "".join(cell("td", e, get(e)) for e in names) + "</tr>\n"
+    return ('<table class="times">\n<thead>' + row("", names.get).replace("td", "th").strip() + "</thead>\n<tbody>\n"
+        + "".join(row(p, lambda e: show(langs["times_c"][p][e])) for p in langs["programs"]) + "</tbody>\n</table>")
+charts = {"LANGUAGES": languages, "PROGRAMS": programs, "ALL": all_cases, "KINDS": kinds, "STOCK": lambda: ordered("stock"), "LUAJIT": lambda: ordered("luajit")}
 
 for page in site.glob("*.html"):
     old = page.read_text()

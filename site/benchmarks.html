@@ -4,9 +4,9 @@
 <meta charset="utf-8">
 <title>LuaJato benchmarks</title>
 <meta name="viewport" content="width=device-width,initial-scale=1">
-<meta name="description" content="LuaJato against stock Lua 5.5 and LuaJIT over 756 benchmarks, and how it was measured.">
+<meta name="description" content="LuaJato against stock Lua 5.5, LuaJIT and the JITs of other languages, and how it was measured.">
 <meta property="og:title" content="LuaJato benchmarks">
-<meta property="og:description" content="LuaJato against stock Lua 5.5 and LuaJIT over 756 benchmarks, and how it was measured.">
+<meta property="og:description" content="LuaJato against stock Lua 5.5, LuaJIT and the JITs of other languages, and how it was measured.">
 <meta property="og:type" content="website">
 <meta property="og:url" content="https://edubart.github.io/luajato/benchmarks.html">
 <meta property="og:image" content="https://edubart.github.io/luajato/card.png">
@@ -19,7 +19,7 @@
 
 <main>
 <h1>Benchmarks</h1>
-<p>LuaJato 0.2 is on average <span data-n="all.stock" data-d="1">5.6</span> times as fast as stock Lua 5.5 over <span data-n="all.stock.cases">756</span> benchmarks. Each number on this page says how many times as fast LuaJato is, and below 1 it is slower.</p>
+<p>LuaJato 0.2 is on average <span data-n="all.stock" data-d="1">5.6</span> times as fast as stock Lua 5.5 over <span data-n="all.stock.cases">756</span> benchmarks.</p>
 <p>LuaJIT can run <span data-n="all.luajit.cases">656</span> of them, and there LuaJato is <span data-n="all.luajit">1.51</span> times as fast. Averages are geometric means. The 95% intervals, by bootstrap over the benchmarks, are <span data-n="all.stock.low95">5.25</span> to <span data-n="all.stock.high95">6.05</span> against stock Lua and <span data-n="all.luajit.low95">1.44</span> to <span data-n="all.luajit.high95">1.59</span> against LuaJIT.</p>
 
 <h2>By kind of program</h2>
@@ -55,6 +55,39 @@
 <p>LuaJIT is faster in <span data-n="all.luajit.slower">150</span> of the <span data-n="all.luajit.cases">656</span> that it can run, in <span data-n="all.luajit.twice">13</span> of them at least twice as fast, and at most <span data-n="all.luajit.worst" data-d="1">4.1</span> times as fast.</p>
 <p>These are short runs, in which the time for compiling counts. In runs twenty times as long, LuaJato is <span data-n="long.all.stock" data-d="1">6.2</span> times as fast as stock Lua and <span data-n="long.all.luajit" data-d="2">1.55</span> times as fast as LuaJIT.</p>
 
+<h2 id="languages">Other languages</h2>
+<p>Ten programs that are often used to compare languages, written in the same way in Lua, JavaScript, Python, Ruby and C. They use the plain arrays and tables of each language, without NumPy, typed arrays or FFI. C is the reference.</p>
+<figure>
+<figcaption>Time as a multiple of C's, so shorter is faster. Geometric mean over the ten programs.</figcaption>
+<!-- LANGUAGES -->
+<ul class="speeds langs">
+<li><div>C<i class="st" style="--v:0.0331">1.0×</i></div><div>LuaJato 0.2<i class="us" style="--v:0.0735">2.2×</i></div><div>Node.js 26.15<i class="st" style="--v:0.0761">2.3×</i></div><div>LuaJIT 2.1<i class="lj" style="--v:0.0951">2.9×</i></div><div>PyPy 8.1<i class="st" style="--v:0.1899">5.7×</i></div><div>Ruby 4.1, YJIT<i class="st" style="--v:0.3538">10.7×</i></div><div>stock Lua 5.5<i class="st" style="--v:0.5633">17.0×</i></div><div>CPython 3.15, JIT on<i class="st" style="--v:0.6429">19.4×</i></div><div>CPython 3.15<i class="st" style="--v:1.0000">30.2×</i></div></li>
+</ul>
+<!-- /LANGUAGES -->
+</figure>
+<p>LuaJato and Node.js are level. In runs about four times as long Node.js is slightly ahead, with 2.18 against 2.25.</p>
+<h3>Each program</h3>
+<p class="dim">Time as a multiple of C's, as above.</p>
+<!-- PROGRAMS -->
+<table class="times">
+<thead><tr><th></th><th>LuaJato</th><th>Node.js</th><th>LuaJIT</th><th>PyPy</th><th>Ruby</th><th class=w>Lua</th><th class=w>CPython JIT</th><th class=w>CPython</th></tr></thead>
+<tbody>
+<tr><th>binary-trees</th><td>2.7</td><td>1.2</td><td>7.3</td><td>5.2</td><td>2.1</td><td class=w>10.2</td><td class=w>18.1</td><td class=w>18.3</td></tr>
+<tr><th>fannkuch-redux</th><td>1.8</td><td>1.4</td><td>2.3</td><td>3.9</td><td>12.4</td><td class=w>12.0</td><td class=w>14.5</td><td class=w>26.8</td></tr>
+<tr><th>fasta</th><td>2.3</td><td>2.2</td><td>3.2</td><td>6.0</td><td>8.3</td><td class=w>9.8</td><td class=w>11.6</td><td class=w>16.2</td></tr>
+<tr><th>k-nucleotide</th><td>1.3</td><td>4.0</td><td>0.8</td><td>3.2</td><td>6.3</td><td class=w>3.9</td><td class=w>3.7</td><td class=w>4.3</td></tr>
+<tr><th>mandelbrot</th><td>1.0</td><td>1.1</td><td>1.2</td><td>4.6</td><td>14.8</td><td class=w>10.7</td><td class=w>15.0</td><td class=w>34.9</td></tr>
+<tr><th>n-body</th><td>1.8</td><td>1.6</td><td>2.6</td><td>8.1</td><td>32.2</td><td class=w>40.9</td><td class=w>48.9</td><td class=w>84.0</td></tr>
+<tr><th>spectral-norm</th><td>1.4</td><td>2.0</td><td>1.5</td><td>2.6</td><td>27.9</td><td class=w>40.8</td><td class=w>59.6</td><td class=w>109</td></tr>
+<tr><th>fib</th><td>5.9</td><td>6.3</td><td>4.9</td><td>37.3</td><td>7.9</td><td class=w>41.6</td><td class=w>43.6</td><td class=w>62.3</td></tr>
+<tr><th>sieve</th><td>1.6</td><td>4.9</td><td>4.8</td><td>6.0</td><td>17.0</td><td class=w>11.8</td><td class=w>14.8</td><td class=w>19.7</td></tr>
+<tr><th>richards</th><td>8.6</td><td>2.4</td><td>7.9</td><td>4.7</td><td>8.0</td><td class=w>49.7</td><td class=w>24.5</td><td class=w>47.7</td></tr>
+</tbody>
+</table>
+<!-- /PROGRAMS -->
+<p>LuaJato is weakest in richards, which is method calls on objects of many kinds, and in fib, which is only calls. For fib, GCC turns part of the recursion into loops.</p>
+<p>These are times of whole processes, with starting and compiling, as medians of 5 runs. C is compiled with <code>gcc -O2</code>. The machine is not the one of the benchmarks above, so the two sets of numbers don't compare. Ten programs are few, and others would give other means. LuaJato was tuned with other versions of most of them. The <a href="https://github.com/edubart/luajato/tree/exp/bench-languages/bench/languages">programs</a> are in the repository, with what each one stresses.</p>
+
 <h2>What the JIT costs</h2>
 <ul>
 <li><b>Pauses.</b> Compiling stops the program. The longest stop in the benchmarks is 3.5 ms, and in 99 of 100 no stop is over 2.3 ms.</li>
@@ -64,6 +97,7 @@
 <p>Some shapes of code run slower than in the interpreter. The <a href="https://github.com/edubart/luajato/blob/jit/docs/SLOW.md">list of slow cases</a> says what to write instead.</p>
 
 <h2>How it was measured</h2>
+<p>This is about the comparison with stock Lua and LuaJIT.</p>
 <ul>
 <li>LuaJato 0.2.0, built by plain <code>make</code>. Stock Lua 5.5.1 (febad3d2) and LuaJIT 2.1.1795877850 (b82d612f), built by their own makefiles. All with GCC 16.2.</li>
 <li>A cloud machine with 4 CPUs of an Intel Xeon at 2.1 GHz, on Linux. Other machines run beside it, so single numbers scatter, and the averages repeat within 3%.</li>
