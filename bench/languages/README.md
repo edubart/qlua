@@ -32,6 +32,7 @@ Time as a multiple of that of C, so lower is better. The medians of 5 rounds, me
 
 - **LuaJato and Node.js are level** on average. In runs about four times as long (2 rounds, the sieve unchanged) the means were 2.25 for LuaJato, 2.18 for Node.js, 2.91 for LuaJIT, 5.27 for PyPy and 11.1 for Ruby. Node.js takes about 20 ms to start, which is part of its time above.
 - **Single programs** decide much of a mean over ten, and other programs give other ratios. LuaJato is weakest here in `richards` and `fib`.
+- **LuaJato knew most of them.** Other versions of these classics are in the suite that the JIT was tuned with.
 - **Machine:** a cloud VM with 4 CPUs of an Intel Xeon at 2.3 GHz, Linux. Other machines run beside it, so single times scatter, mostly by less than 15%.
 - **Builds:** C, LuaJato, stock Lua, LuaJIT, CPython (`--enable-optimizations --with-lto --enable-experimental-jit`) and Ruby by GCC 16.2.0. Node.js and PyPy are the official binaries.
 
