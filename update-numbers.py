@@ -3,7 +3,7 @@
 
 DATA_DIR has short-cases.tsv, short-summary.json and long-summary.json.
 Writes the text of every <span data-n="[long.]GROUP.ENGINE[.FIELD]"> and the charts between <!-- NAME --> and <!-- /NAME -->.
-The pages have no script, so that they can be read by scrolling only."""
+The pages read by scrolling only, without a script. With a mouse, hover.js names the benchmarks of the charts from site/cases.js, which this writes, too."""
 import csv, json, math, pathlib, re, sys
 
 src, site = pathlib.Path(sys.argv[1]), pathlib.Path(__file__).parent / "site"
@@ -57,7 +57,7 @@ def ordered(engine):
         d = f"M{first * w:.1f} {y(1):.2f}" + "".join(f"V{y(r):.2f}H{(first + k + 1) * w:.1f}" for k, r in enumerate(part)) + f"V{y(1):.2f}Z"
         return d
     lines = "".join(f'<b{" class=one" if v == 1 else ""} style="top:{y(v):.2f}%">{v:g}×</b>' for v in (0.2, 1, 5, 20, 100, 500) if lo < v < hi)
-    return (f'<div class="sorted">{lines}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="LuaJato is faster in {len(rs) - lost} and slower in {lost} of {len(rs)} benchmarks">'
+    return (f'<div class="sorted" data-at="{1 + list(ratios).index(engine)}">{lines}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="LuaJato is faster in {len(rs) - lost} and slower in {lost} of {len(rs)} benchmarks">'
             f'<path class="us" d="{area(rs[lost:], lost)}"/><path class="lj" d="{area(rs[:lost], 0)}"/></svg></div>')
 charts = {"ALL": all_cases, "KINDS": kinds, "STOCK": lambda: ordered("stock"), "LUAJIT": lambda: ordered("luajit")}
 
@@ -66,3 +66,10 @@ for page in site.glob("*.html"):
     new = re.sub(r'(<(\w+) data-n="([^"]+)"(?: data-d="(\d)")?>)[^<]*(?=</\2>)', lambda m: m[1] + text(m[3], int(m[4] or 2)), old)
     new = re.sub(r"(<!-- ([A-Z]+) -->).*?(?=<!-- /\2 -->)", lambda m: m[1] + "\n" + charts[m[2]]() + "\n", new, flags=re.S)
     if new != old: page.write_text(new); print("changed", page.name)
+
+named = []
+for r in csv.DictReader(open(src / "short-cases.tsv"), delimiter="\t"):
+    name = "" if re.fullmatch(r"evaluation \d+", r["case"]) else r["case"]
+    if name and r["split"] == "evaluation": sys.exit("the evaluation cases must not have names here")
+    named.append([name, num(r["stock_ratio"]), num(r["luajit_ratio"])])
+(site / "cases.js").write_text("const CASES = [\n" + ",\n".join(json.dumps(c, separators=(",", ":")) for c in named) + "];\n")
