@@ -60,11 +60,11 @@ def ordered(engine):
     return (f'<div class="sorted" data-at="{1 + list(ratios).index(engine)}">{lines}<svg viewBox="0 0 1000 100" preserveAspectRatio="none" role="img" aria-label="LuaJato is faster in {len(rs) - lost} and slower in {lost} of {len(rs)} benchmarks">'
             f'<path class="us" d="{area(rs[lost:], lost)}"/><path class="lj" d="{area(rs[:lost], 0)}"/></svg></div>')
 langs = json.load(open(src / "languages.json"))
-mean = langs["geomean_times_c"]
+mean = {e: v for e, v in langs["geomean_times_c"].items() if e != "cpython"}  # only engines with a JIT, beside C and stock Lua
 short = {"lua": "stock Lua", "node": "Node.js", "luajit": "LuaJIT", "luajato": "LuaJato", "pypy": "PyPy", "ruby": "Ruby", "cpython-jit": "CPython JIT"}
 def engines(times, name):
     """A bar for the time of each engine as a multiple of C's, in the order of the means."""
-    cls, full = {"luajato": "us", "luajit": "lj"}, max(times.values())
+    cls, full = {"luajato": "us", "luajit": "lj"}, max(times[e] for e in mean)
     return "".join(f'<div>{name(e)}<i class="{cls.get(e, "st")}" style="--v:{times[e] / full:.4f}">{times[e]:.{int(times[e] < 99.5)}f}×</i></div>' for e in sorted(mean, key=mean.get))
 def languages():
     return '<ul class="speeds langs">\n<li>' + engines(mean, lambda e: ("stock " if e == "lua" else "") + langs["engines"][e]) + "</li>\n</ul>"
