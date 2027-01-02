@@ -57,6 +57,6 @@ Geometric means over the cases, with a 95% interval that says how much they depe
 
 ## Reference
 
-[Lower-level commands, adding a case](GUIDE.md) · [Statistics of pairs](paired/README.md) · [Hardware counters and memory](metrics/README.md) · [Opcode profiles](diversity/README.md) · [Methodology](METHODOLOGY.md) · [Catalog](CATALOG.md) · [Licenses](licenses/)
+[Other languages](languages/README.md) · [Lower-level commands, adding a case](GUIDE.md) · [Statistics of pairs](paired/README.md) · [Hardware counters and memory](metrics/README.md) · [Opcode profiles](diversity/README.md) · [Methodology](METHODOLOGY.md) · [Catalog](CATALOG.md) · [Licenses](licenses/)
 
 `tools/test.sh [LUA [SOURCES]]` tests the scripts themselves (LUA and SOURCES as absolute paths).
