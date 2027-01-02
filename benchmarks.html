@@ -24,19 +24,19 @@
 
 <h2>By kind of program</h2>
 <figure>
-<figcaption>Geometric mean over the benchmarks that all three can run. Stock Lua 5.5 is 1, and longer is faster. The number beside a name counts its benchmarks.</figcaption>
+<figcaption>How many times as fast as stock Lua 5.5. Geometric mean over the benchmarks that all three can run. The number beside a name counts its benchmarks.</figcaption>
 <!-- KINDS -->
 <ul class="speeds">
-<li>loops <span class="dim">40</span><div>stock Lua<i class="st" style="--v:0.0802">1.0</i></div><div>LuaJIT<i class="lj" style="--v:0.7321">9.1</i></div><div>LuaJato<i class="us" style="--v:1.0000">12.5</i></div></li>
-<li>numeric <span class="dim">36</span><div>LuaJIT<i class="lj" style="--v:0.5425">6.8</i></div><div>LuaJato<i class="us" style="--v:0.7303">9.1</i></div></li>
-<li>calls, objects and closures <span class="dim">115</span><div>LuaJIT<i class="lj" style="--v:0.3724">4.6</i></div><div>LuaJato<i class="us" style="--v:0.6695">8.4</i></div></li>
-<li>classic benchmarks <span class="dim">110</span><div>LuaJIT<i class="lj" style="--v:0.3718">4.6</i></div><div>LuaJato<i class="us" style="--v:0.5265">6.6</i></div></li>
-<li>algorithms <span class="dim">57</span><div>LuaJIT<i class="lj" style="--v:0.2284">2.8</i></div><div>LuaJato<i class="us" style="--v:0.4562">5.7</i></div></li>
-<li>graphics <span class="dim">14</span><div>LuaJIT<i class="lj" style="--v:0.2261">2.8</i></div><div>LuaJato<i class="us" style="--v:0.4499">5.6</i></div></li>
-<li>standard library <span class="dim">61</span><div>LuaJIT<i class="lj" style="--v:0.2474">3.1</i></div><div>LuaJato<i class="us" style="--v:0.3368">4.2</i></div></li>
-<li>applications <span class="dim">95</span><div>LuaJIT<i class="lj" style="--v:0.2087">2.6</i></div><div>LuaJato<i class="us" style="--v:0.3072">3.8</i></div></li>
-<li>libraries <span class="dim">103</span><div>LuaJIT<i class="lj" style="--v:0.2218">2.8</i></div><div>LuaJato<i class="us" style="--v:0.2761">3.4</i></div></li>
-<li>interpreters and parsers <span class="dim">24</span><div>LuaJIT<i class="lj" style="--v:0.1540">1.9</i></div><div>LuaJato<i class="us" style="--v:0.2644">3.3</i></div></li>
+<li>loops <span class="dim">40</span><div>stock Lua<i class="st" style="--v:0.0802">1.0×</i></div><div>LuaJIT<i class="lj" style="--v:0.7321">9.1×</i></div><div>LuaJato<i class="us" style="--v:1.0000">12.5×</i></div></li>
+<li>numeric <span class="dim">36</span><div>stock Lua<i class="st" style="--v:0.0802">1.0×</i></div><div>LuaJIT<i class="lj" style="--v:0.5425">6.8×</i></div><div>LuaJato<i class="us" style="--v:0.7303">9.1×</i></div></li>
+<li>calls, objects and closures <span class="dim">115</span><div>stock Lua<i class="st" style="--v:0.0802">1.0×</i></div><div>LuaJIT<i class="lj" style="--v:0.3724">4.6×</i></div><div>LuaJato<i class="us" style="--v:0.6695">8.4×</i></div></li>
+<li>classic benchmarks <span class="dim">110</span><div>stock Lua<i class="st" style="--v:0.0802">1.0×</i></div><div>LuaJIT<i class="lj" style="--v:0.3718">4.6×</i></div><div>LuaJato<i class="us" style="--v:0.5265">6.6×</i></div></li>
+<li>algorithms <span class="dim">57</span><div>stock Lua<i class="st" style="--v:0.0802">1.0×</i></div><div>LuaJIT<i class="lj" style="--v:0.2284">2.8×</i></div><div>LuaJato<i class="us" style="--v:0.4562">5.7×</i></div></li>
+<li>graphics <span class="dim">14</span><div>stock Lua<i class="st" style="--v:0.0802">1.0×</i></div><div>LuaJIT<i class="lj" style="--v:0.2261">2.8×</i></div><div>LuaJato<i class="us" style="--v:0.4499">5.6×</i></div></li>
+<li>standard library <span class="dim">61</span><div>stock Lua<i class="st" style="--v:0.0802">1.0×</i></div><div>LuaJIT<i class="lj" style="--v:0.2474">3.1×</i></div><div>LuaJato<i class="us" style="--v:0.3368">4.2×</i></div></li>
+<li>applications <span class="dim">95</span><div>stock Lua<i class="st" style="--v:0.0802">1.0×</i></div><div>LuaJIT<i class="lj" style="--v:0.2087">2.6×</i></div><div>LuaJato<i class="us" style="--v:0.3072">3.8×</i></div></li>
+<li>libraries <span class="dim">103</span><div>stock Lua<i class="st" style="--v:0.0802">1.0×</i></div><div>LuaJIT<i class="lj" style="--v:0.2218">2.8×</i></div><div>LuaJato<i class="us" style="--v:0.2761">3.4×</i></div></li>
+<li>interpreters and parsers <span class="dim">24</span><div>stock Lua<i class="st" style="--v:0.0802">1.0×</i></div><div>LuaJIT<i class="lj" style="--v:0.1540">1.9×</i></div><div>LuaJato<i class="us" style="--v:0.2644">3.3×</i></div></li>
 </ul>
 <!-- /KINDS -->
 </figure>
